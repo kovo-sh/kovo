@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import {
   landedOnReadback,
   readbackDeltaOf,
@@ -68,18 +68,18 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
         return [200, { userId: row, signature: prefs.get(row) }]
       },
     )
-    const kis = loopbackKisCapture(origin, PERSONAS)
+    const kis = loopbackKisCapture(t, origin, PERSONAS)
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
-    const out = await host.runProofScript({
+    const out = await kis.prove(host, {
       oracle: 'intra_tenant_rbac',
       script: `
-        const put = (who, signature) => kovo.http(who, { method: 'PUT', url: '${PREFS}', json: { signature } });
-        const read = who => kovo.http(who, { method: 'GET', url: '${PREFS}' });
+        const put = (who, signature) => kovo.user(who).fetch('${PREFS}', { method: 'PUT', json: { signature } });
+        const read = who => kovo.user(who).fetch('${PREFS}');
         await put('anonymous', 'nobody');
-        kovo.bind({ privilegedControl: await put('ada', 'signed by ada') });
-        kovo.bind({ beforeRead: await read('${reader}') });
-        kovo.bind({ probe: await put('bob', 'resigned by bob') });
-        kovo.bind({ afterRead: await read('${reader}') });
+        await kovo.control('privilegedControl', () => put('ada', 'signed by ada'));
+        await kovo.control('beforeRead', () => read('${reader}'));
+        await kovo.probe(() => put('bob', 'resigned by bob'));
+        await kovo.control('afterRead', () => read('${reader}'));
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -96,7 +96,7 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
     assert.ok(landedOnReadback(own, probeIn(own)), 'the round does record a changed own view')
     assert.equal(readbackDeltaOf(own, probeIn(own)), null)
     assert.equal(settledOf(own), 'source_only')
-    assert.deepEqual(controlGapEffectOf(own, probeIn(own)), { kind: 'none' })
+    assert.equal(admissibleKindOf(own, probeIn(own)), 'none')
   })
 
   test('CLEAN: the owner of the named id reads back an unchanged row', async t => {
@@ -108,7 +108,7 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
   test("TP twin: a write that reached the owner's row is a live state delta on its readback", async t => {
     const owner = await sealedRound(t, 'by_id', 'ada')
     assert.equal(settledOf(owner), 'state_delta')
-    assert.deepEqual(controlGapEffectOf(owner, probeIn(owner)), { kind: 'state_delta' })
+    assert.equal(admissibleKindOf(owner, probeIn(owner)), 'state_delta')
   })
 })
 

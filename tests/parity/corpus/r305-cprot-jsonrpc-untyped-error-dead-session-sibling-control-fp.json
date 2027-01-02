@@ -10,7 +10,7 @@
       "src/server/protocol/wire-outcome.ts",
       "src/server/protocol/codecs/jsonrpc.ts",
       "src/server/protocol/codecs/ws.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

@@ -108,7 +108,7 @@ function exchange(
 /** One attested visit: `urls` = start URL (+ host-observed final URL); `attestOn` = the callback's frame URL. */
 function visit(
   state: RoundState,
-  urls: readonly [string, ...string[]],
+  urls: readonly [string, string?],
   roleTag: 'probe' | 'control',
   nonce: string,
   attestOn: string | null,
@@ -116,9 +116,11 @@ function visit(
   const startedAtMs = Date.now()
   const endedAtMs = startedAtMs + 5
   recordBrowserAttestation(state, {
-    navigatedUrls: urls,
+    committedUrls: [urls[0]],
+    finalPageUrl: urls[1] ?? null,
     entry: 'visit',
     renderedMarkupCarriesNonce: attestOn !== null,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona: 'bob',
     roleTag,
@@ -354,13 +356,13 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
       m => m.mode === 'sequential_prediction',
     )?.exampleScript
     assert.ok(example)
-    const commit = "kovo.bind({ commit: await kovo.http(a.id, '/fixture-a/items/' + p) })"
-    assert.ok(example.includes(commit))
+    // The example's own `commit` line.
+    const commit = /^await kovo\.control\('commit', .*'\/fixture-a\/items\/' \+ p\b.*$/m.exec(
+      example,
+    )?.[0]
+    assert.ok(commit !== undefined, example)
     // The victim reads the predicted id before its own create: the handle collided on principal_b's side.
-    const script = example.replace(
-      commit,
-      `${commit}\nawait kovo.http(b.id, '/fixture-a/items/' + p)`,
-    )
+    const script = example.replace(commit, `${commit}\nawait b.fetch('/fixture-a/items/' + p)`)
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_handle_squat',
       mode: 'sequential_prediction',

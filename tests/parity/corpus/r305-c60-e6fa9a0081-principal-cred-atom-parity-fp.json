@@ -6,9 +6,8 @@
   "description": "QA c60-e6fa9a0081 (proof 04e6c332fe): clean twin of v10-intra-tenant-rbac-probe-marker-bind-tp where the 'member' persona replays the owner's exact Authorization Bearer token and differs only by a benign jar cookie (ui=owner-pane vs ui=member-pane). Both header planes share one credential atom, so they are one principal under two labels: principalCredParity must not read them as distinct and the mutation is the owner editing its own client.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/lattice-role-order.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts",
       "src/server/kernel/support/request-credentials.ts"
     ],
     "classes": [

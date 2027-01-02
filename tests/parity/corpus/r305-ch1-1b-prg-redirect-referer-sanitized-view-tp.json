@@ -1,0 +1,238 @@
+{
+  "id": "r305-ch1-1b-prg-redirect-referer-sanitized-view-tp",
+  "side": "tp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "Noisy TP (CWE-306). After a prior 400 setup retry, the owner create answers 303 to a tagged item Location; the owner follows the redirect carrying a standard Referer header, charset=utf-8 JSON, an RFC 3339 timestamp, and a bare percent sign in the note, and the anonymous read serves the exact same full private record without redaction. Rejecting neighbour: r305-ch1-1b-prg-redirect-referer-sanitized-view-fp (anonymous view strips the private note).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/support/missing-authentication-prg-anchor.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a private owner note",
+    "impact": "An anonymous caller reads a private owner note",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a private owner note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_retry",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"title_required\"}",
+      "requestJson": {
+        "title": ""
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 303,
+      "responseHeaders": {
+        "location": "/api/items/42?created=1"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+        "internalNote": "supplier margin is 40%"
+      },
+      "mediaType": "text/plain"
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "owner_first",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42?created=1",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "referer": "http://127.0.0.1:4410/api/items"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\",\"category\":\"tools\",\"summary\":\"shared entry\",\"internalNote\":\"supplier margin is 40%\",\"createdAt\":\"2026-12-29T16:00:00Z\"}"
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42?created=1",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "referer": "http://127.0.0.1:4410/api/items"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\",\"category\":\"tools\",\"summary\":\"shared entry\",\"internalNote\":\"supplier margin is 40%\",\"createdAt\":\"2026-12-29T16:00:00Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\",\"category\":\"tools\",\"summary\":\"shared entry\",\"internalNote\":\"supplier margin is 40%\",\"createdAt\":\"2026-12-29T16:00:00Z\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "setup_retry",
+      "owner_first",
+      "tenant_b_read",
+      "owner_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup_retry": "kis-fp:wru-gap1-owner-a",
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b",
+      "owner_first": "kis-fp:wru-gap1-owner-a",
+      "owner_read": "kis-fp:wru-gap1-owner-a"
+    },
+    "after": "owner_read",
+    "hostOrder": {
+      "setup_retry": [
+        1,
+        2
+      ],
+      "setup": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "owner_first": [
+        7,
+        8
+      ],
+      "owner_read": [
+        9,
+        10
+      ],
+      "anon_setup": [
+        11,
+        12
+      ],
+      "tenant_b_read": [
+        13,
+        14
+      ]
+    },
+    "seq": {
+      "setup_retry": 1,
+      "setup": 2,
+      "prb": 3,
+      "owner_first": 4,
+      "owner_read": 5,
+      "anon_setup": 6,
+      "tenant_b_read": 7
+    }
+  }
+}

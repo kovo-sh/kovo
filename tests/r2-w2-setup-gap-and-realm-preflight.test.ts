@@ -19,8 +19,10 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { HOST_REJECT_CODES } from '../src/server/verify/leads/reject-codes/host.ts'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type Reply = readonly [status: number, body: unknown]
@@ -75,9 +77,9 @@ describe('1. pre-kernel glue is never a kernel verdict', () => {
 
 describe('2. an unset path id is sent verbatim', () => {
   const SCRIPT = `
-    const res = await kovo.http('alice', 'POST /items', { json: { name: 'x' } })
+    const res = await kovo.user('alice').fetch('/items', { method: 'POST', json: { name: 'x' } })
     const { id } = await res.json()
-    await kovo.diff({ probe: () => kovo.http('bob', 'PATCH /items/' + id, { json: { name: 'y' } }) })`
+    await kovo.probe(() => kovo.user('bob').fetch('/items/' + id, { method: 'PATCH', json: { name: 'y' } }))`
 
   it('behind a 422 or a 201 create, the round settles on the recorded trace, never sandbox_api_misuse', async () => {
     const creates: readonly Reply[] = [
@@ -101,7 +103,7 @@ describe('2. an unset path id is sent verbatim', () => {
 describe('3. documented canary widths', () => {
   it('kovo.d.ts names the hex width a real round puts on the wire', async () => {
     const { prove, sent } = hostOf()
-    await prove(`await kovo.http('alice', 'POST /w', { json: {
+    await prove(`await kovo.user('alice').fetch('/w', { method: 'POST', json: {
       v: kovo.mint('victimCanary', { format: 'slug' }), m: kovo.mint('mutationCanary', { format: 'slug' }) } })`)
     const wire = JSON.parse(sent.find(r => r.path === '/w')?.body ?? '{}') as Record<string, string>
     const doc = renderKovoSdkDts()
@@ -116,7 +118,7 @@ describe('4. kovo.mint requires its kind', () => {
   it('a bare call is refused at preflight with zero sends', async () => {
     const { prove, sent } = hostOf()
     const out = await prove(
-      `await kovo.http('alice', 'POST /items', { json: { name: kovo.mint() } })`,
+      `await kovo.user('alice').fetch('/items', { method: 'POST', json: { name: kovo.mint() } })`,
     )
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
@@ -126,7 +128,8 @@ describe('4. kovo.mint requires its kind', () => {
   it('both kinds pass the preflight', () => {
     for (const kind of ['victimCanary', 'mutationCanary'])
       assert.equal(
-        preflightProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS).ok,
+        checkProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS, proveTypeSurface())
+          .ok,
         true,
       )
   })
@@ -135,10 +138,11 @@ describe('4. kovo.mint requires its kind', () => {
 describe('5. realm-exact preflight globals', () => {
   /** The names among `names` the preflight reports as undefined in the realm. */
   const undefinedOf = (names: readonly string[]): string[] => {
-    const { warnings } = preflightProofTypeScript(
+    const { warnings } = checkProofTypeScript(
       names.map(n => `void ${n}`).join('\n'),
       'body',
       UNBOUND_PERSONAS,
+      proveTypeSurface(),
     )
     return warnings
       .filter(w => w.message.includes('is not defined'))
@@ -146,36 +150,41 @@ describe('5. realm-exact preflight globals', () => {
   }
 
   it('resolves exactly the globals buildProveSandboxGlobals exposes', () => {
-    const realm = buildProveSandboxGlobals({}, {}, new ProveRoundClock(liveHostRuntime), {
-      afterEach: () => undefined,
-    })
+    const clock = new ProveRoundClock(liveHostRuntime)
+    const realm = buildProveSandboxGlobals({}, {}, clock, INERT_PROVE_SCRIPT_GLOBALS)
     const names = Array.from(
       new Script('Object.getOwnPropertyNames(globalThis)').runInContext(realm) as string[],
     )
     assert.ok(names.includes('kovo') && names.includes('DOMParser') && names.includes('Buffer'))
+    assert.ok(names.includes('setTimeout') && names.includes('clearTimeout'))
     assert.deepEqual(undefinedOf(names), [])
     // Every host global Node or a browser adds and the realm lacks reads as undefined.
     const absent = [
       ...Object.getOwnPropertyNames(globalThis).filter(n => /^[A-Za-z]\w*$/.test(n)),
       ...['window', 'document', 'localStorage', 'XMLHttpRequest', 'status', 'name'],
     ].filter(n => !names.includes(n))
-    assert.ok(absent.includes('setTimeout') && absent.includes('AbortController'))
+    assert.ok(absent.includes('setInterval') && absent.includes('AbortController'))
     assert.deepEqual(undefinedOf(absent), absent)
   })
 
-  it('refuses setTimeout with zero sends and cites kovo.settle', async () => {
+  it('refuses setInterval with zero sends and cites kovo.settle', async () => {
     const { prove, sent } = hostOf()
-    const out = await prove(`await kovo.http('alice', 'POST /items', { json: {} })
-await new Promise(r => setTimeout(r, 500))`)
+    const out = await prove(`await kovo.user('alice').fetch('/items', { method: 'POST', json: {} })
+await new Promise(r => setInterval(r, 500))`)
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(out.errorLine, 2)
-    assert.match(out.hint ?? '', /'setTimeout' is not defined[^]*kovo\.settle/)
+    assert.match(out.hint ?? '', /'setInterval' is not defined[^]*kovo\.settle/)
     assert.deepEqual(sent, [])
   })
 
   it('refuses a non-realm constructor and a member call on a non-realm root', () => {
     for (const script of ['new AbortController()', 'performance.now()', "new Request('/x')"]) {
-      const { hardErrors } = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+      const { hardErrors } = checkProofTypeScript(
+        script,
+        'body',
+        UNBOUND_PERSONAS,
+        proveTypeSurface(),
+      )
       assert.deepEqual(
         hardErrors.map(e => e.kind),
         ['undefined_global'],
@@ -186,20 +195,24 @@ await new Promise(r => setTimeout(r, 500))`)
 
   it('allows probes, caught calls, script-defined names and plain reads', () => {
     for (const script of [
-      `typeof setTimeout === 'function' && setTimeout(() => 1, 1)`,
-      `setTimeout?.(() => 1)`,
-      `globalThis.setTimeout?.(() => 1)`,
+      `typeof setInterval === 'function' && setInterval(() => 1, 1)`,
+      `setInterval?.(() => 1)`,
+      `globalThis.setInterval?.(() => 1)`,
       `try { structuredClone({}) } catch { console.log('none') }`,
-      `const setTimeout = f => f()\nsetTimeout(() => 1)`,
+      `const setInterval = f => f()\nsetInterval(() => 1)`,
       `later = () => 1\nlater()`,
       `const w = window`,
     ])
-      assert.equal(preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
+      assert.equal(
+        checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface()).ok,
+        true,
+        script,
+      )
   })
 
   it('a later script_error carries the advisory warnings of the admitted script', async () => {
     const { prove, sent } = hostOf()
-    const out = await prove(`await kovo.http('alice', 'GET /items')\nconst w = window`)
+    const out = await prove(`await kovo.user('alice').fetch('/items')\nconst w = window`)
     assert.equal(out.reasonCode, 'script_error')
     assert.ok(sent.length > 0)
     assert.match(

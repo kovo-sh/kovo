@@ -37,8 +37,12 @@ export interface RedLock {
   readonly sha?: string
   readonly source?: string
   readonly reason?: string
+  /** `failed_jobs` / `failed_tests`: what the newest gate saw red on `sha`. */
   readonly failedJobs: readonly string[]
   readonly failedTests: readonly string[]
+  /** `held_jobs` / `held_tests`: red under an older `sha`, not proven green since, unknown on this one. */
+  readonly heldJobs: readonly string[]
+  readonly heldTests: readonly string[]
 }
 
 type GhRun = (
@@ -168,7 +172,11 @@ export function redLockFields(diag: CiDiagnosis): string {
   return `${lines.join('\n')}\n`
 }
 
-/** `main-red.lock` parsed into its `key=value` fields plus the structured failed_jobs / failed_tests lists. */
+/**
+ * `main-red.lock` parsed into its `key=value` fields plus the structured red (`failed_*`) and held (`held_*`) lists. A
+ * reader picks one on purpose: what to blame on `sha` is the red set, what still keeps main locked is both (`namedReds`).
+ * A lock written before the split has no `held_*` line: everything it names is red.
+ */
 export function parseRedLock(text: unknown): RedLock {
   const out = parseKvLines(text)
   const list = (v: string | undefined): string[] =>
@@ -178,10 +186,78 @@ export function parseRedLock(text: unknown): RedLock {
           .map(s => s.trim())
           .filter(Boolean)
       : []
-  return { ...out, failedJobs: list(out.failed_jobs), failedTests: list(out.failed_tests) }
+  const [failedJobs, failedTests] = [list(out.failed_jobs), list(out.failed_tests)]
+  const only = (held: string[], red: readonly string[]) => held.filter(x => !red.includes(x))
+  return {
+    ...out,
+    ...{ failedJobs, failedTests },
+    heldJobs: only(list(out.held_jobs), failedJobs),
+    heldTests: only(list(out.held_tests), failedTests),
+  }
 }
 
-/** One-line human summary of `main-red.lock` (reason + structured failing jobs/tests). */
+/** Every test and gate check the lock names, red on its `sha=` or only held: the lock clears once all of them pass. */
+export const namedReds = (
+  lock: RedLock,
+): { readonly tests: string[]; readonly jobs: string[] } => ({
+  tests: [...new Set([...lock.failedTests, ...lock.heldTests])],
+  jobs: [...lock.failedJobs, ...lock.heldJobs],
+})
+
+/** A raw `failed_jobs` / `held_jobs` value ('' when it names none): split on commas its labels could not be re-run. */
+function rawChecks(lockText: string, field: 'failed_jobs' | 'held_jobs'): string {
+  const raw = parseKvLines(lockText)[field] ?? ''
+  return raw === 'none' ? '' : raw
+}
+
+/** Every label a comma-joined check list may hold (a label may itself contain commas). */
+function labelSpans(raw: string): string[] {
+  const parts = raw.split(',')
+  const spans = parts.flatMap((_, i) =>
+    parts.slice(i).map((_p, n) =>
+      parts
+        .slice(i, i + n + 1)
+        .join(',')
+        .trim(),
+    ),
+  )
+  return spans.filter(Boolean)
+}
+
+/** Every check label the lock may name, red on its `sha=` or only held. Pure. */
+export const redCheckLabels = (lockText: string): string[] => [
+  ...new Set([
+    ...labelSpans(rawChecks(lockText, 'failed_jobs')),
+    ...labelSpans(rawChecks(lockText, 'held_jobs')),
+  ]),
+]
+
+/**
+ * The red fields of a lock re-stamped over `lockText` ('' when there is none): `red`, what the newest gate saw red on the
+ * new `sha=`, as `failed_*`; every other test and check the lock already named as `held_*` (no claim about that sha, still
+ * owed a pass before the lock clears). Pure.
+ */
+export function restampedRedFields(
+  lockText: string,
+  red: { readonly tests: readonly string[]; readonly checks: readonly string[] },
+): string {
+  const tests = namedReds(parseRedLock(lockText)).tests.filter(t => !red.tests.includes(t))
+  // Whole raw lists only: a label cut out of one could break another that contains it. An overlap is proven once.
+  const seen = labelSpans(red.checks.join(','))
+  const held = rawChecks(lockText, 'held_jobs')
+  const was = rawChecks(lockText, 'failed_jobs')
+  const checks = [held, labelSpans(held).includes(was) ? '' : was].filter(
+    raw => raw && !seen.includes(raw),
+  )
+  const lines = [
+    redLockFields({ failedJobs: red.checks, failedTests: red.tests, error: '' }),
+    checks.length ? `held_jobs=${checks.join(',')}\n` : '',
+    tests.length ? `held_tests=${tests.sort().join(',')}\n` : '',
+  ]
+  return lines.join('')
+}
+
+/** One-line human summary of `main-red.lock` (reason + structured red and held jobs/tests). */
 export function describeRedLock(lockFile: string): string {
   let text = ''
   try {
@@ -196,5 +272,7 @@ export function describeRedLock(lockFile: string): string {
   const parts = [l.reason || text.trim().split('\n')[0] || 'no reason recorded']
   if (l.failedJobs.length) parts.push(`failed_jobs=${rendered(l.failedJobs)}`)
   if (l.failedTests.length) parts.push(`failed_tests=${rendered(l.failedTests)}`)
+  if (l.heldJobs.length) parts.push(`held_jobs=${rendered(l.heldJobs)}`)
+  if (l.heldTests.length) parts.push(`held_tests=${rendered(l.heldTests)}`)
   return parts.join('; ').slice(0, 600)
 }

@@ -1,19 +1,13 @@
 {
   "id": "r305-dj6-s1-selector-custody-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "dj6-s1-selector-custody-true-positive",
-  "description": "DJ6 G1 true positive: the owner's non-echoing create mints memo id `m-9f3c27e4b18d` (run-unique, server-minted on first sight); the cross-tenant prober selects it as the WHOLE value of a query field (`?object_id=m-9f3c27e4b18d`, an id-like key, not a created-id selector key) and is served the owner's private memo carrying the canary. `wireSelectorCustody` binds the whole spelling (owner wire mint provenance, run-unique identity), the exact-object credit holds, and every later tenancy gate (anonymous refusal, named third-tenant refusal) confirms.",
+  "description": "DJ6 G1 true positive: the owner's non-echoing create mints memo id `m-9f3c27e4b18d` (run-unique, server-minted on first sight); the cross-tenant prober selects it as the WHOLE value of a query field (`?object_id=m-9f3c27e4b18d`, an id-like key, not a created-id selector key) and is served the owner's private memo carrying the canary. `wireSelectorCustody` binds the whole spelling (owner wire mint provenance, run-unique identity), the exact-object credit holds, and every later tenancy gate (anonymous refusal, named third-tenant refusal) confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts",
-      "src/server/kernel/support/tenancy-prg-node-binding.ts",
-      "src/server/kernel/support/tenancy-sealed-run.ts",
-      "src/server/kernel/support/tenancy-form-write-leg.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/support/planted-row-read-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-      "src/server/kernel/support/object-binding-path-swap.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -41,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

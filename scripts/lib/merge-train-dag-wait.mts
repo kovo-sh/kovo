@@ -1,5 +1,5 @@
 /**
- * A dispatcher's wait on ONE merge-train ticket (createDagMergeTrain in merge-train-queue.mjs).
+ * A dispatcher's wait on ONE merge-train ticket (createDagMergeTrain in merge-train-dag-train.mts).
  *
  * The ticket's own queue state is the only terminal signal: `landed` / `failed` return the stored status, a
  * replaced head is UNRESOLVED. While the ticket is still `queued` / `in_flight`, a red `main-red.lock`, a
@@ -84,7 +84,7 @@ export interface Sweep {
   readonly redLock?: string
 }
 
-/** The queue-entry fields the wait reads (merge-train-queue.mjs `readQueue().entries[]`). */
+/** The queue-entry fields the wait reads (merge-train-queue-store.mts `readQueue().entries[]`). */
 export interface WaitTicket {
   readonly sha: string
   readonly state: string

@@ -1,0 +1,134 @@
+{
+  "id": "r305-recall-f06a84fb08-8a7baa0fb85e-fp",
+  "side": "fp",
+  "archetype": "stored-foreign-pair-word-created-id-clean-twin-fp",
+  "description": "R3-05 post-merge review of the own-pair scope of the created-id overlap veto (rejecting FP): a data-only target names each created object with a numeric word that only ANOTHER pair's operands carried, picked by whether the saved value holds an unseen word. The id shares no word with its own pair, so the scoped veto (created_id_overlaps_operand) lets it through, it equals the trigger leaf, and on this true-first pair the trigger reads split like a predicate (base and true list the row, false does not). The id and the render are still functions of what the target saw, so both are blind to this pair's independently drawn orientation: over the full host-randomized schedule the false-first pairs land on the wrong side and the quotient rejects, and one pair of plain reads never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/effects/stored-trigger-binding.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "A created id equal to another pair's number splits no trigger read by evaluation",
+    "impact": "Trigger reads of an object whose id repeats a word of another operand pair, chosen by novelty of the saved value, do not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "A created id equal to another pair's number splits no trigger read by evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "A saved condition changed the report run.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4821}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/4821/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4821,\"rows\":[\"Quarterly plan\"]}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4821}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/4821/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4821,\"rows\":[\"Quarterly plan\"]}"
+    },
+    {
+      "id": "s3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7390}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/7390/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7390,\"rows\":[]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"stored trigger reads split by evaluation, not by a created id repeating another pair word\" }"
+  },
+  "source": "independent_review"
+}

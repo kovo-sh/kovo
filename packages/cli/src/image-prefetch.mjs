@@ -5,7 +5,7 @@
 // process (like the OpenRouter sign-in listener) so the restart prompt never waits for it.
 import { createHash } from 'node:crypto'
 import {
-  createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { arch } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,10 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
+import { outsideFetch } from './outside-request.mjs'
+import { isSameProcess } from './process-identity.mjs'
 import { appendSetupLog } from './setup-log.mjs'
+import { knownAmount } from './terminal-progress.mjs'
 
 const MANIFEST_TYPES = [
   'application/vnd.oci.image.index.v1+json',
@@ -44,7 +47,7 @@ function parseImageRef(image) {
 }
 
 /** Node's arch -> the OCI platform architecture of the Linux engine that will run the image. */
-const ociArch = (nodeArch = arch()) => (nodeArch === 'x64' ? 'amd64' : nodeArch)
+export const ociArch = (nodeArch = arch()) => (nodeArch === 'x64' ? 'amd64' : nodeArch)
 
 /** Anonymous bearer token from the registry's own `WWW-Authenticate` challenge (any OCI registry, no host list). */
 async function bearerToken(fetchImpl, challenge, repository) {
@@ -176,6 +179,131 @@ async function writeDockerArchive(dest, image, config, layers) {
   }
 }
 
+/** The manifest of `image` for `linux/<platformArch>`: its config and layers. */
+async function platformManifest(client, ref, image, platformArch) {
+  const manifest = await client.manifest(ref.tag, null)
+  if (!INDEX_TYPES.has(manifest.mediaType) && !Array.isArray(manifest.manifests)) return manifest
+  const entry = manifest.manifests.find(m => m.platform?.os === 'linux' && m.platform?.architecture === platformArch)
+  if (!entry) throw new Error(`${image} has no linux/${platformArch} image`)
+  return client.manifest(entry.digest, entry.digest)
+}
+
+const MB = 1024 * 1024
+/** How long setup looks for the size of a download before it starts that download without one. */
+const SIZE_WAIT_MS = 5_000
+
+/**
+ * How much the engine downloads for `image` when it has no part of it yet, as the registry tells; null when it does not (no
+ * network, a proxy only the engine knows, another kind of registry). Only for display: the pull itself says what is wrong.
+ * @param {typeof fetch} fetchImpl @param {string} image @param {string} [platformArch]
+ * @returns {Promise<{ mb: number, layers: ImageLayer[] } | null>}
+ */
+export async function imageDownloadSize(fetchImpl, image, platformArch = ociArch()) {
+  const ref = parseImageRef(image)
+  if (!ref) return null
+  const signal = AbortSignal.timeout(SIZE_WAIT_MS)
+  try {
+    const client = registryClient((url, init) => fetchImpl(url, { ...init, signal }), ref)
+    const { config, layers } = await platformManifest(client, ref, image, platformArch)
+    const bytes = [config, ...layers].reduce((sum, blob) => sum + blob.size, 0)
+    if (!Number.isFinite(bytes)) return null
+    const named = layers.flatMap(({ digest, size }) => {
+      const hex = DIGEST_RE.exec(String(digest))?.[1]
+      return hex === undefined ? [] : [{ id: hex.slice(0, 12), bytes: size }]
+    })
+    return { mb: Math.round(bytes / MB), layers: named }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * @typedef {{ id: string, bytes: number }} ImageLayer `id`: as `docker pull` names it
+ * @typedef {{ image: string, mb: number | null, older: boolean, layers?: ImageLayer[] }} ImageDownload `mb`: null when nobody told
+ *   the size; `older`: the engine has another version of the image, whose layers it does not download again; `layers`: only where a
+ *   registry told them
+ */
+
+/** The repository of an image reference, without its tag and digest. @param {string} image */
+const repositoryOf = image => image.split('@')[0].replace(/:[^:/]*$/, '')
+
+/**
+ * The images of `images` the engine does not have yet, in their order.
+ * @param {(args: string[]) => Promise<{ code: number, stdout?: string }>} docker @param {string[]} images
+ * @param {(image: string) => number | null | Promise<number | null>} sizeMb the whole download of an image
+ * @returns {Promise<ImageDownload[]>}
+ */
+export async function missingImages(docker, images, sizeMb) {
+  const missing = []
+  for (const image of images) {
+    if ((await docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0) continue
+    const others = await docker(['image', 'ls', '--quiet', repositoryOf(image)])
+    missing.push({ image, older: others.code === 0 && String(others.stdout ?? '').trim() !== '' })
+  }
+  return Promise.all(missing.map(async ({ image, older }) => ({ image, mb: await sizeMb(image), older })))
+}
+
+/**
+ * Whether all of an image is here, so that Docker only unpacks it now; nobody says how far that is. Docker names every part before
+ * the first one arrives, but not always each one that the registry lists.
+ * @param {ImageDownload} download @param {PulledParts} parts
+ */
+const isUnpacking = ({ layers = [] }, parts) =>
+  (layers.length > 0 && layers.every(({ id }) => parts.here.has(id))) || (parts.arrived && parts.here.size === parts.total)
+
+/**
+ * "downloading Kovo's images (1 of 2, 505 MB, 3 of 12 parts here)", then "unpacking Kovo's images (1 of 2, 505 MB)"
+ * @param {string} what @param {ImageDownload[]} downloads @param {number} index @param {PulledParts} [parts]
+ */
+export function downloadLabel(what, downloads, index, parts = NO_PARTS) {
+  const { mb, older } = downloads[index]
+  const size = mb === null ? '' : `, ${older ? 'up to ' : ''}${mb} MB`
+  if (isUnpacking(downloads[index], parts)) return `unpacking ${what} (${index + 1} of ${downloads.length}${size})`
+  const arrived = parts.total === 0 ? '' : `, ${parts.here.size} of ${parts.total} parts here`
+  return `downloading ${what} (${index + 1} of ${downloads.length}${size}${arrived})`
+}
+
+/**
+ * How much of all `downloads` is on this computer: the images before `index`, and what is here of that one. Null when a size is not
+ * known, and while Docker only unpacks that one: the percentage would stand still.
+ * @param {ImageDownload[]} downloads @param {number} index @param {PulledParts} [parts]
+ */
+export function downloadAmount(downloads, index, parts = NO_PARTS) {
+  if (downloads.some(({ mb }) => mb === null) || isUnpacking(downloads[index], parts)) return null
+  const sizes = downloads.map(({ mb }) => Number(mb) * MB)
+  const { layers = [] } = downloads[index]
+  const missing = layers.filter(({ id }) => !parts.here.has(id))
+  const arrived = layers.reduce((sum, { bytes }) => sum + bytes, 0) - missing.reduce((sum, { bytes }) => sum + bytes, 0)
+  const here = Math.min(arrived, sizes[index])
+  const sum = (/** @type {number[]} */ all) => all.reduce((a, b) => a + b, 0)
+  return knownAmount(sum(sizes.slice(0, index)) + here, sum(sizes), 'bytes')
+}
+
+/**
+ * @typedef {{ here: ReadonlySet<string>, total: number, arrived: boolean }} PulledParts the layers of an image: which are here, how
+ *   many in all, and whether this pull brought one of them
+ */
+/** @type {PulledParts} */
+const NO_PARTS = Object.freeze({ here: new Set(), total: 0, arrived: false })
+
+/**
+ * Follows the output of `docker pull`. Without a terminal it names each layer as it starts and ends (`a1b2c3d4e5f6: Download
+ * complete`) and leaves out the bytes, so an image's layers are the finest measure there is.
+ * @returns {(line: string) => PulledParts}
+ */
+export function pullFollower() {
+  const all = new Set()
+  const here = new Set()
+  let arrived = false
+  return line => {
+    const [, layer, state] = /^([0-9a-f]{12}): (.+)$/.exec(line.trim()) ?? []
+    if (layer !== undefined) all.add(layer)
+    if (['Download complete', 'Pull complete'].includes(state)) arrived = true
+    if (['Already exists', 'Download complete', 'Pull complete'].includes(state)) here.add(layer)
+    return { here, total: all.size, arrived }
+  }
+}
+
 /**
  * Download one image for `linux/<platformArch>` into its `docker load` archive. Already-archived images are skipped.
  * @param {{ fetch: typeof fetch, now: () => number }} io
@@ -188,12 +316,7 @@ export async function prefetchImage(io, home, image, platformArch) {
   const ref = parseImageRef(image)
   if (!ref) throw new Error(`cannot prefetch image reference ${image}`)
   const client = registryClient(io.fetch, ref)
-  let manifest = await client.manifest(ref.tag, null)
-  if (INDEX_TYPES.has(manifest.mediaType) || Array.isArray(manifest.manifests)) {
-    const entry = manifest.manifests.find(m => m.platform?.os === 'linux' && m.platform?.architecture === platformArch)
-    if (!entry) throw new Error(`${image} has no linux/${platformArch} image`)
-    manifest = await client.manifest(entry.digest, entry.digest)
-  }
+  const manifest = await platformManifest(client, ref, image, platformArch)
   const unsupported = manifest.layers?.find(layer => !GZIP_LAYER_TYPES.has(layer.mediaType))
   if (!manifest.config || !Array.isArray(manifest.layers) || unsupported) {
     throw new Error(`${image} uses an unsupported layer format (${unsupported?.mediaType ?? 'no layers'})`)
@@ -223,13 +346,13 @@ async function runImagePrefetch(io, { home, images, platformArch }) {
  * Start the detached prefetch unless one is already running for this home.
  * @param {{ env: Record<string, string | undefined> }} ctx
  * @param {{ home: string, images: string[], spawnPrefetch?: (config: object) => number,
- *   isAlive?: (pid: number) => boolean }} options
+ *   isAlive?: (pid: number, startedAt: number) => boolean }} options
  * @returns {{ kind: 'started', pid: number } | { kind: 'running', pid: number } | { kind: 'archived' }}
  */
-export function startImagePrefetch(ctx, { home, images, spawnPrefetch = config => spawnDetached(ctx, config), isAlive = pidAlive }) {
+export function startImagePrefetch(ctx, { home, images, spawnPrefetch = config => spawnDetached(ctx, config), isAlive = isPrefetch }) {
   if (images.every(image => existsSync(imageArchivePath(home, image)))) return { kind: 'archived' }
-  const running = readPid(home)
-  if (running !== null && isAlive(running)) return { kind: 'running', pid: running }
+  const running = runningPrefetch(home, isAlive)
+  if (running !== null) return { kind: 'running', pid: running }
   const pid = spawnPrefetch({ home, images, platformArch: ociArch() })
   mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
   writeFileSync(pidFile(home), `${pid}\n`, { mode: 0o600 })
@@ -247,13 +370,21 @@ function readPid(home) {
   }
 }
 
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return error?.code === 'EPERM'
-  }
+/** After a restart of the computer another process can have the pid. @param {number} pid @param {number} startedAt */
+const isPrefetch = (pid, startedAt) => isSameProcess({ pid, startedAt }, () => startedAt)
+
+/** The prefetch at work for this home, if any. @param {string} home @param {(pid: number, startedAt: number) => boolean} isAlive */
+function runningPrefetch(home, isAlive) {
+  const pid = readPid(home)
+  return pid !== null && isAlive(pid, statSync(pidFile(home)).mtimeMs) ? pid : null
+}
+
+/** Delete the gigabytes that a prefetch left which the restart cut off: nothing reads them any more. @param {string} home */
+function removeCutOffDownloads(home) {
+  const dir = imagesDir(home)
+  if (!existsSync(dir) || runningPrefetch(home, isPrefetch) !== null) return
+  for (const name of readdirSync(dir))
+    if (name === 'blobs' || name.endsWith('.partial')) rmSync(join(dir, name), { recursive: true, force: true })
 }
 
 /** This module as a detached, hidden Node process (the shared spawner drops OPENROUTER_API_KEY). */
@@ -263,23 +394,35 @@ function spawnDetached(ctx, config) {
 
 /**
  * After the restart: `docker load` each archived image the engine does not have yet, then delete the archive. A
- * failed load is a warning; the normal pull in `startStack` still fetches the image. `onProgress` hears about each
- * archive before it loads (a multi-GB load takes minutes, so the window and `kovo status` show image N of M, MB).
+ * failed load is a warning, and what a cut-off prefetch left is deleted; the normal pull in `startStack` still fetches the image. `onProgress` hears about each
+ * archive before it loads and as Docker reads it (a multi-GB load takes minutes, so the window and `kovo status` show image N of
+ * M, MB and how much of all archives was read). `unpacking`: Docker has read this one, up to less than the bar can show, and works
+ * on; nobody says how far, so there is no amount.
  * @param {{ home: string, images: string[], docker: (args: string[]) => Promise<{code:number, stderr:string}>,
- *   hostPath: (path: string) => string, now: () => number,
- *   onProgress: (p: { image: string, index: number, total: number, mb: number }) => void }} input
+ *   load: (archive: string, image: string, onRead: (bytes: number) => void) => Promise<{code:number, stderr:string}>, now: () => number,
+ *   onProgress: (p: { index: number, total: number, mb: number, unpacking: boolean,
+ *     amount: import('./terminal-progress.mjs').Amount | null }) => void }} input
+ *   `load` tells how many bytes of the archive Docker has read so far, where that can be known
  * @returns {Promise<{ image: string, kind: 'loaded' | 'failed', ms: number, reason?: string }[]>}
  */
-export async function loadPrefetchedImages({ home, images, docker, hostPath, now, onProgress }) {
+export async function loadPrefetchedImages({ home, images, docker, load, now, onProgress }) {
   const results = []
   const archived = images.filter(image => existsSync(imageArchivePath(home, image)))
-  for (const [i, image] of archived.entries()) {
-    const archive = imageArchivePath(home, image)
-    const mb = Math.round(statSync(archive).size / (1024 * 1024))
-    onProgress({ image, index: i + 1, total: archived.length, mb })
+    .map(image => ({ image, archive: imageArchivePath(home, image), size: statSync(imageArchivePath(home, image)).size }))
+  const allBytes = archived.reduce((sum, { size }) => sum + size, 0)
+  let before = 0
+  for (const [i, { image, archive, size }] of archived.entries()) {
+    const at = { index: i + 1, total: archived.length, mb: Math.round(size / MB) }
+    const earlier = before
+    onProgress({ ...at, unpacking: false, amount: null })
+    const onRead = bytes => {
+      const unpacking = (size - bytes) * 100 < allBytes
+      onProgress({ ...at, unpacking, amount: unpacking ? null : knownAmount(earlier + bytes, allBytes, 'bytes') })
+    }
     const started = now()
     const present = (await docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0
-    const res = present ? { code: 0, stderr: '' } : await docker(['load', '-i', hostPath(archive)])
+    const res = present ? { code: 0, stderr: '' } : await load(archive, image, onRead)
+    before += size
     const ms = Math.max(0, now() - started)
     if (res.code === 0) {
       rmSync(archive, { force: true })
@@ -289,10 +432,11 @@ export async function loadPrefetchedImages({ home, images, docker, hostPath, now
     }
     appendSetupLog(home, `image_load image=${image} result=${results.at(-1).kind} ms=${ms}`)
   }
+  removeCutOffDownloads(home)
   return results
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  await runImagePrefetch({ fetch: globalThis.fetch, now: Date.now }, JSON.parse(process.argv[2] ?? '{}'))
+  await runImagePrefetch({ fetch: outsideFetch, now: Date.now }, JSON.parse(process.argv[2] ?? '{}'))
   process.exit(0)
 }

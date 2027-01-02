@@ -1,4 +1,4 @@
 {
   "id": "prim-t1a-event-plane-entitlement-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:actor_is_member+causal_boundary_uncontrolled:entitlement_actor_unattested+causal_boundary_uncontrolled:entitlement_window_written"
 }

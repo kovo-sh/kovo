@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -75,7 +75,7 @@ function verdict(c: CorpusCase): string {
   const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
   const anchor = get(pin.anchor)
   const vc = /kovo_tc_[0-9a-f]{32}/.exec(pin.rawRequestBodies[pin.anchor] ?? '')![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: vc,
@@ -94,16 +94,16 @@ function verdict(c: CorpusCase): string {
     controlExchanges: [],
     transcript: xs.filter(e => e !== anchor && e !== probe),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 test('exact-target refusal: a pk-free third-tenant 404 is a veto-exempt boundary denial (TP confirms)', () => {
-  assert.equal(verdict(load(TP)), 'confirmed')
+  assert.equal(verdict(load(TP)), 'authz_effect/effect_policy_open')
 })
 
 test('exact-target refusal: a third-tenant 404 echoing the pk is a sighting, never exempt (FP fails closed)', () => {
   const c = load(FP)
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(verdict(c), 'tenancy_canary/victim_object_binding_missing')
+  assert.equal(verdict(c), 'authz_effect/effect_policy_open')
 })

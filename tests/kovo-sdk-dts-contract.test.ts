@@ -8,12 +8,22 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { get as httpGet } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
+import { openCrossSiteOriginServer } from '../src/server/boundary/browser/cross-site-origin-server.ts'
+import { mintCrossSiteVirtualHost } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import {
+  kovoCrossSiteApi,
+  type KovoCrossSiteDeps,
+} from '../src/server/verify/coding-prove/prove-cross-site.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
   renderKovoSdkDts,
@@ -45,7 +55,7 @@ const exact = (name: string, type: string, values: Iterable<string>) =>
   `const ${name}: [Exclude<${type}, ${union(values)}>] extends [never] ? ([Exclude<${union(values)}, ${type}>] ` +
   `extends [never] ? true : false) : false = true`
 
-/** The runtime truth a real proof round reports: `kovo.*` members, `kovo.browser` members, admitted mint kinds. */
+/** The runtime truth a real proof round reports: `kovo.*` members, admitted mint kinds. */
 function loopbackHost(sent: string[] = []) {
   return createCodingProveHost({
     ...proveHostTestPorts(),
@@ -61,18 +71,96 @@ function loopbackHost(sent: string[] = []) {
   })
 }
 
+/** The real `kovo.crossSite()` API over the real loopback virtual-origin server (no Chromium: no page is opened). */
+async function openLoopbackCrossSite() {
+  const targetOrigin = 'http://127.0.0.1:9'
+  const controller = new AbortController()
+  const server = await openCrossSiteOriginServer(
+    new URL(targetOrigin),
+    mintCrossSiteVirtualHost(),
+    {
+      scheme: 'http:',
+      universe: CANONICAL_LOGIN,
+      extraUpstreams: new Map(),
+      wsCookies: { kind: 'unobserved' },
+      custody: { kind: 'read_only' },
+      isLabOrigin: () => false,
+    },
+    controller.signal,
+  )
+  const deps: KovoCrossSiteDeps = {
+    gate: <T>(op: () => Promise<T>) => op(),
+    callScript: () => assert.fail('no script callback is passed'),
+    onCounter: undefined,
+    port: {
+      kind: 'bound',
+      dial: async () => CANONICAL_DIAL,
+      open: async () => ({
+        kind: 'open',
+        dial: CANONICAL_DIAL,
+        origin: server.origin,
+        targetOrigin,
+        setRoutes: server.setRoutes.bind(server),
+        requests: server.requests.bind(server),
+        onRequest: server.onRequest.bind(server),
+        newPage: async () => assert.fail('no page is opened'),
+        close: () => server.close(),
+      }),
+    },
+    targetOrigin,
+    allowedOrigins: [],
+    hasPersona: () => false,
+    custody: {
+      resolveUrl: (u: string) => u,
+      resolveText: (t: string) => t,
+      resolveMatcher: (t: string) => ({ hostMatcher: t }),
+    },
+    mask: (t: string) => t,
+    secrets: {
+      placeholders: new Map(),
+      port: {
+        allowedOrigins: new Set<string>(),
+        personaLoginOrigins: () => new Set<string>(),
+        vaultSecret: () => null,
+        stepUpFactorCode: () => null,
+      },
+    },
+    signal: controller.signal,
+    emitCounter: () => undefined,
+    onOriginOpened: () => undefined,
+    onPageOpened: () => undefined,
+    uncoveredOrigins: new Set(),
+    sinkNonce: () => ({ kind: 'unarmed' }),
+    liveEntry: (_persona, _custody, op) => op(),
+  }
+  const api = await kovoCrossSiteApi(deps)()
+  const get = (path: string) =>
+    new Promise<void>((resolve, reject) => {
+      const headers = {
+        host: new URL(server.origin).host,
+        'proxy-authorization': server.proxy.authorizationHeader,
+        connection: 'close',
+      }
+      const { port } = server.proxy
+      httpGet({ host: '127.0.0.1', port, path: server.origin + path, headers }, res =>
+        res.resume().on('end', resolve),
+      ).on('error', reject)
+    })
+  return { api, get, [Symbol.asyncDispose]: () => api.close() }
+}
+
 async function runtimeSurface() {
   const out = await loopbackHost().runProofScript({
     oracle: 'tenancy_canary',
     script: `
       console.log('members', Object.keys(kovo).sort().join(','))
-      console.log('browser', Object.keys(kovo.browser).sort().join(','))
+      console.log('crossSite', Object.keys(kovo.crossSite).sort().join(','))
       // Computed kind: the static pre-flight linter rejects literal unknown kinds before any round runs.
       const probeKind = ['__unknown', 'kind__'].join('_')
       try { kovo.mint(probeKind) } catch (e) {
         console.log('mintKinds', /one of: \\[([^\\]]*)\\]/.exec(e.message)[1].split(', ').join(','))
       }
-      await kovo.http('alice', { url: '/api/x' })
+      await kovo.user('alice').fetch('/api/x')
     `,
   })
   const notes = consoleNotesOf(out)
@@ -84,7 +172,7 @@ async function runtimeSurface() {
     )
     return list
   }
-  return { members: note('members'), browser: note('browser'), mintKinds: note('mintKinds') }
+  return { members: note('members'), mintKinds: note('mintKinds'), crossSite: note('crossSite') }
 }
 
 function compile(files: Readonly<Record<string, string>>): string[] {
@@ -140,6 +228,42 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     assert.match(mintDoc, /kovo\.mint\('victimCanary', \{ format: 'slug' \}\)/)
   })
 
+  it('documents crossSite.waitForRequest: `timeout` (not `timeoutMs`) and `r.method` as a string property', () => {
+    const block = (name: string) =>
+      new RegExp(`interface ${name} \\{\\n[\\s\\S]*?\\n\\}`).exec(dts)?.[0] ?? ''
+    const request = block('KovoCrossSiteRequest')
+    assert.match(request, /string property: read `r\.method`, not `r\.method\(\)`/)
+    assert.match(request, /\n  readonly method: string\n/)
+    const origin = block('KovoCrossSiteOrigin')
+    assert.match(origin, /`\{ timeout\?: number \}` in ms \(not `timeoutMs`\)/)
+    assert.match(origin, /`r\.method` is a property/)
+  })
+
+  it('crossSite.waitForRequest refuses { timeoutMs } by name and accepts { timeout } on a real capture', async () => {
+    await using xs = await openLoopbackCrossSite()
+    for (const options of [{ timeoutMs: 1000 }, { timeout: 1000, timeoutMs: 1000 }])
+      assert.throws(
+        () => xs.api.waitForRequest('/cb', options),
+        (err: unknown) => {
+          assert.ok(err instanceof ProveSandboxApiMisuseError)
+          assert.equal(err.reasonCode, 'sandbox_api_misuse')
+          assert.ok(
+            err.message.includes(
+              "crossSite.waitForRequest uses Playwright's { timeout } (ms), not timeoutMs",
+            ),
+            err.message,
+          )
+          return true
+        },
+      )
+    assert.throws(() => xs.api.waitForRequest('/cb', { delay: 1 }), /unknown option "delay"/)
+    const pending = xs.api.waitForRequest('/cb', { timeout: 1000 })
+    await xs.get('/cb')
+    const seen = await pending
+    assert.equal(seen.method, 'GET')
+    assert.equal(seen.path, '/cb')
+  })
+
   it('is deterministic and transpiles without syntax errors', () => {
     assert.equal(renderKovoSdkDts(), dts)
     const out = ts.transpileModule(dts, { fileName: 'kovo.ts', reportDiagnostics: true })
@@ -159,7 +283,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       ${exact('canonicalOracles', 'KovoCanonicalOracle', CANONICAL_PROVE_ORACLES)}
       ${exact('mintKinds', 'KovoMintKind', surface.mintKinds)}
       ${exact('members', 'keyof typeof kovo', surface.members)}
-      ${exact('browserMembers', 'keyof typeof kovo.browser', surface.browser)}
+      ${exact('crossSiteMembers', 'keyof KovoCrossSiteApi', surface.crossSite)}
       const dialectOracles: KovoOracleName[] = [${lit(oracles.flatMap(r => r.dialects.map(d => d.oracle)))}]
       const noteRoles: KovoExchangeRole[] = [${lit(noteRoles)}]
       async function proof(): Promise<void> {
@@ -167,21 +291,24 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const canary: string = kovo.mint('victimCanary', { format: 'uuid' })
         const email: string = kovo.mint('mutationCanary', { format: 'email' })
         const cb: string = kovo.mint('mutationCanary', { format: 'httpsUrl' })
-        const setup = await kovo.http(victim, '/api/items', { method: 'POST', json: { name: canary } })
-        kovo.bind({ victimSetup: setup })
+        const setup = await kovo.setup(() => kovo.user(victim).fetch('/api/items', { method: 'POST', json: { name: canary } }))
         const id = String(((await setup.json()) as { id: string }).id)
-        const probe = (await kovo.diff({ probe: () => kovo.http('attacker', 'GET /api/items/' + id) })).probe
+        const probe = (await kovo.probe(() => kovo.user('attacker').fetch('/api/items/' + id))).probe
         if (!probe.ok) console.log('status', probe.status)
         const owner = kovo.personas.find(p => p.authenticated && p.id !== victim)?.id ?? victim
-        kovo.bind({ beforeRead: await kovo.http(owner, '/api/items/' + id) })
-        await kovo.http('attacker', '/api/items/' + id, { method: 'PATCH', json: { pid: owner } })
-        kovo.bind({ control: await kovo.http('anonymous', '/api/items/' + id) })
+        await kovo.control('recheck', () => kovo.user(owner).fetch('/api/items/' + id), {
+          observe: () => kovo.user(owner).fetch('/api/items'),
+        })
+        await kovo.user('attacker').fetch('/api/items/' + id, { method: 'PATCH', json: { pid: owner } })
+        await kovo.control(() => kovo.users.anon.fetch('/api/items/' + id))
         // @ts-expect-error: the role / seed builders are gone (host-synthesized negative controls)
         kovo.principals('cross_tenant')
         // @ts-expect-error: the linear sugar is gone (user.fetch / kovo.users)
         await kovo.view(owner, '/api/items/' + id)
         const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
-        kovo.bind({ trueArm: await kovo.http(victim, '/search', { query: { q: pair.trueArm } }) })
+        await kovo.control('trueArm', () => kovo.user(victim).fetch('/search', { query: { q: pair.trueArm } }))
+        // @ts-expect-error: a control names a settlement slot, never the probe's own
+        await kovo.control('probe', () => kovo.user(victim).fetch('/search'))
         const math = kovo.mint('mathChallenge', { mode: 'ssti' })
         const fs = kovo.mint('fsSentinel', { webRoot: '/srv/www' })
         const ops = kovo.mint('booleanOperands', { format: 'alphanumeric' })
@@ -202,7 +329,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const guest: KovoUser = kovo.users.anon
         const viewers = async (u: KovoUser) => (await u.fetch('/api/items')).status
         console.log('anon', [guest.authenticated, await viewers(guest)])
-        const res = await kovo.http(victim, '/x')
+        const res = await kovo.user(victim).fetch('/x')
         const text: string = (await res.text())
         console.log('decoded', [text.length, (await res.json())])
         // @ts-expect-error: a Web Response body is a ReadableStream | null, never a string (read await res.text())
@@ -215,18 +342,29 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         kovo.mint('redirectCanary', { format: 'email' })
         // @ts-expect-error: unknown canary format
         kovo.mint('mutationCanary', { format: 'phone' })
-        kovo.bind({ probe, victimSetup: setup.exchangeId })
+        const recorded: (string | null)[] = [probe.exchangeId, setup.exchangeId]
+        console.log('recorded', recorded)
         // @ts-expect-error: kovo.matrix is retired (the host auto-matrix sweeps planted owner rows itself)
         await kovo.matrix({ template: '/n/1', owner: victim })
-        // @ts-expect-error: the v1 helpers are gone (plain kovo.http stored order / kovo.diff / user.loginAs)
-        await kovo.storedCompute({ store: async () => 1, read: () => kovo.http(victim, '/notes/seed') })
+        // @ts-expect-error: the v1 helpers are gone (kovo.setup / kovo.control / kovo.probe / user.loginAs)
+        await kovo.storedCompute({ store: async () => 1, read: () => kovo.user(victim).fetch('/notes/seed') })
+        // @ts-expect-error: the v1 proof marker is gone (kovo.setup / kovo.control / kovo.probe)
+        await kovo.prove({ probe: () => kovo.user(victim).fetch('/x') })
+        // @ts-expect-error: the v1 differential is gone (kovo.control / kovo.probe)
+        await kovo.diff({ probe: () => kovo.user(victim).fetch('/x') })
+        // @ts-expect-error: the v1 slot binder is gone (kovo.control('<slot>', fn))
+        kovo.bind({ afterRead: probe })
+        // @ts-expect-error: the v1 transport is gone (user.fetch)
+        await kovo.http(victim, '/x')
+        // @ts-expect-error: the v1 browser bridge is gone (user.newPage())
+        await kovo.browser.visit(victim, '/x')
         // @ts-expect-error: the vault placeholder is per user (kovo.users.owner.secret(slot))
         kovo.secret(victim, 'password')
         const page = await kovo.fetchPageBundles(victim, '/', { match: /api\\//, maxBundles: 4 })
-        const visit = await kovo.browser.visit(victim, '/', { attest: true })
+        const view = await kovo.user(victim).newPage()
+        await view.goto('/')
         const ws = await kovo.ws(victim, { url: '/ws' })
-        kovo.bind({ control: ws })
-        console.log('seen', [page.bundleUrls.length, visit.c8Attested, ws.connected, kovo.state?.keys()])
+        console.log('seen', [page.bundleUrls.length, view.url(), ws.connected, kovo.state?.keys()])
         const hmac = await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
         const mac: ArrayBuffer = await crypto.subtle.sign('HMAC', hmac, new TextEncoder().encode('m'))
         const zip: Uint8Array = archive.zip([{ name: '../x.txt', data: 'x' }, { name: 'b', data: new Uint8Array(mac) }])
@@ -235,10 +373,10 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         console.log('archive', [zip.length, form.has('file')])
         // @ts-expect-error: archive entries are { name, data }
         archive.zip([{ path: 'a', data: 'x' }])
-        afterEach(async () => { await kovo.http(victim, '/api/items/' + id, { method: 'DELETE' }) })
+        afterEach(async () => { await kovo.user(victim).fetch('/api/items/' + id, { method: 'DELETE' }) })
         // @ts-expect-error: not a mint kind the host admits
         kovo.mint('notAMintKind')
-        // @ts-expect-error: the top-level verbs are gone (user.fetch / kovo.http with { method })
+        // @ts-expect-error: the top-level verbs are gone (user.fetch with { method })
         await kovo.get(victim, '/x')
         const first = kovo.users.owner
         if (first) await first.fetch('/x', { method: 'POST', json: {} })
@@ -249,18 +387,39 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const xsAnonPage: KovoPage = await xs.newPage()
         const xsOwnerPage: KovoPage = await xs.newPage(first ?? kovo.users.anon)
         const xsReq: KovoCrossSiteRequest = await xs.waitForRequest('/cb', { timeout: 1000 })
+        const xsMethod: string = xsReq.method
+        // @ts-expect-error: a captured cross-site request's method is a string property, not a method
+        xsReq.method()
+        // @ts-expect-error: waitForRequest takes Playwright's { timeout }, not { timeoutMs }
+        await xs.waitForRequest('/cb', { timeoutMs: 1000 })
+        const xsPageMethod: string = (await xsAnonPage.waitForRequest('/cb', { timeout: 1000 })).method()
         const xsReqs: readonly KovoCrossSiteRequest[] = xs.requests()
         await xsAnonPage.close()
         await xsOwnerPage.close()
         await xs.close()
-        console.log('xs', [xs.origin, xsReq.method, xsReqs.length])
+        const sent = await kovo.crossSite.submitForm(kovo.users.anon, {
+          action: '/x', method: 'POST', enctype: 'multipart/form-data', fields: { a: canary }, waitMs: 1000,
+          files: [{ name: 'f', filename: 'f.txt', contentType: 'text/plain', content: 'x' }],
+        })
+        const sentStatus: number = sent.status
+        const heard = await kovo.crossSite.ws('attacker', {
+          url: '/ws', protocol: ['v1'], messages: ['hi'], waitMessages: 1, timeoutMs: 1000,
+        })
+        const heardAll: [boolean, number | null, readonly string[], string] =
+          [heard.connected, heard.closeCode, heard.messages, heard.origin]
+        console.log('transports', [sentStatus, sent.origin, heardAll])
+        // @ts-expect-error: a form sends GET or POST only
+        await kovo.crossSite.submitForm(kovo.users.anon, { action: '/x', method: 'PUT', fields: {} })
+        // @ts-expect-error: a browser socket takes no headers
+        await kovo.crossSite.ws(kovo.users.anon, { url: '/ws', headers: {} })
+        console.log('xs', [xs.origin, xsMethod, xsPageMethod, xsReqs.length])
         // @ts-expect-error: the old CSRF-only wrapper options are gone
         await kovo.crossSite({ victim: kovo.users.anon, method: 'POST', url: '/x', read: '/me' })
       }
       // SDK v2: every user carries { id, role, tenant } metadata and (await res.json()) is any (read fields directly).
       const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
       const jsonIsAny: 0 extends 1 & Awaited<ReturnType<KovoResponse['json']>> ? true : false = true
-      void [oracleNames, canonicalOracles, mintKinds, members, browserMembers, dialectOracles]
+      void [oracleNames, canonicalOracles, mintKinds, members, crossSiteMembers, dialectOracles]
       void [noteRoles, proof, userMeta, jsonIsAny]
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.ts': sample }), [])
@@ -292,7 +451,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     const moduleScript = `
       export async function proof(): Promise<number> {
         const c: string = kovo.mint('mutationCanary', { format: 'slug' })
-        const res = (await kovo.diff({ probe: () => kovo.http('alice', '/api/x', { method: 'POST', json: { c } }) })).probe
+        const res = (await kovo.probe(() => kovo.user('alice').fetch('/api/x', { method: 'POST', json: { c } }))).probe
         return res.status
       }
     `
@@ -321,7 +480,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         }
         await kovo.users.anon.fetch('/rpc', init)
         await kovo.users.anon.fetch(new URL('/rpc', kovo.origin), { credentials: 'include', cache: 'no-store' })
-        await kovo.http('anonymous', new URL('/rpc', kovo.origin), { mode: 'cors', keepalive: true })
+        await kovo.users.anon.fetch(new URL('/rpc', kovo.origin), { mode: 'cors', keepalive: true })
         await kovo.jar().fetch(new URL('/rpc', kovo.origin), { credentials: 'include' })
         const bytes: Uint8Array<ArrayBufferLike> = new Uint8Array(4)
         await kovo.users.anon.fetch('/rpc', { method: 'PUT', headers: new Headers([['x-a', '1']]), body: bytes })
@@ -356,7 +515,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       oracle: 'tenancy_canary',
       script: `
         for (const format of ${JSON.stringify(formats)}) {
-          await kovo.http('alice', '/api/x', { method: 'POST', json: { format, v: kovo.mint('mutationCanary', { format }) } })
+          await kovo.user('alice').fetch('/api/x', { method: 'POST', json: { format, v: kovo.mint('mutationCanary', { format }) } })
         }
       `,
     })

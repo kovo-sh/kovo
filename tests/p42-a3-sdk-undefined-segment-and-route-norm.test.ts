@@ -79,10 +79,9 @@ const sendersOf = (url: string): readonly string[] => {
   const u = JSON.stringify(url)
   const abs = JSON.stringify(new URL(url, ORIGIN).href)
   return [
-    `await kovo.http('alice', ${u})`,
-    `await kovo.http('alice', ${u}, { method: 'DELETE' })`,
-    `await kovo.http({ persona: 'alice', url: ${abs} })`,
     `await alice.fetch(${u})`,
+    `await alice.fetch(${u}, { method: 'DELETE' })`,
+    `await alice.fetch({ url: ${abs} })`,
     `await alice.fetch(${abs}, { method: 'POST', json: {} })`,
     `await alice.fetch(new URL(${abs}).href)`,
   ]

@@ -5,11 +5,14 @@
 import type { ResolvedBrokerPersonaHeaders } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import {
+  type CookieSlotScope,
   mergeJarAndVaultCookieMaps,
   moreSpecificCookiePath,
   selectEligibleJarCookies,
   selectVaultHopCookies,
+  type VaultCookieScope,
   type VaultHopCookies,
+  vaultCookieScopeOf,
 } from './broker-hop-cookies.ts'
 import { jarCookieSupersedesVault, personaVaultUpdatedAtMs } from './broker-jar-cookies.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
@@ -42,16 +45,21 @@ export interface HopCookieMergeInput extends VaultCookieCredential {
   readonly activeMethod: string
 }
 
+/** Every cookie the vault holds of `login`, in the scope it was issued with. */
+export const loginCookieScopes = (
+  persona: ResolvedPersona | undefined,
+  login: VaultCookieCredential['login'],
+): readonly VaultCookieScope[] =>
+  login.isolatedKey === null
+    ? (persona?.session?.bundle?.cookies ?? []).map(vaultCookieScopeOf)
+    : login.isolatedCookieScopes
+
 /** The vault cookies a request to `pathname` presents (`selectVaultHopCookies` over the login's own scopes). */
 export function vaultCookiesAt(
   { personaCookieRaw, persona, login }: VaultCookieCredential,
   pathname: string,
 ): VaultHopCookies {
-  const scopes =
-    login.isolatedKey === null
-      ? (persona?.session?.bundle?.cookies ?? [])
-      : login.isolatedCookieScopes
-  return selectVaultHopCookies(personaCookieRaw, scopes, { pathname })
+  return selectVaultHopCookies(personaCookieRaw, loginCookieScopes(persona, login), { pathname })
 }
 
 /**
@@ -62,6 +70,7 @@ export function vaultCookiesAt(
 export function mergeHopCookies(input: HopCookieMergeInput): {
   readonly binding: HopCookieBinding
   readonly vaultCookies: Map<string, string>
+  readonly vaultCookieScopes: ReadonlyMap<string, CookieSlotScope>
   readonly personaUpdatedAtMs: number
 } {
   const { jarCookies, persona, login, url, isCrossSiteHop, activeMethod } = input
@@ -73,8 +82,14 @@ export function mergeHopCookies(input: HopCookieMergeInput): {
     }),
     vaultCookies: vault.cookies,
     supersedes: (entry, vaultVal) =>
-      !moreSpecificCookiePath(vault.pathByName.get(entry.cookie.name) ?? '/', entry.cookie.path) &&
+      !moreSpecificCookiePath(
+        vault.scopeByName.get(entry.cookie.name)?.path ?? '/',
+        entry.cookie.path,
+      ) &&
       jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, input.jarVaultRefreshedAtMs),
   })
-  return { binding, vaultCookies: vault.cookies, personaUpdatedAtMs }
+  return {
+    ...{ binding, personaUpdatedAtMs },
+    ...{ vaultCookies: vault.cookies, vaultCookieScopes: vault.scopeByName },
+  }
 }

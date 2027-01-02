@@ -16,8 +16,13 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pipedChildExit } from './exit-settled-spawn.mts'
 import { parseShardTestList } from './gate-batch-dispatch.mts'
-import { type ChildExit, exitStatus } from './merge-infra-verdict.mts'
-import { gateFailureArgs, type GateFailureSource } from './pre-enqueue-gate-failures.mts'
+import type { SentGateFailures } from './gate-failure-history.mts'
+import { assertNever, type ChildExit, exitStatus } from './merge-infra-verdict.mts'
+import {
+  gateFailureArgs,
+  gateFailureShellArgs,
+  type GateFailureSource,
+} from './pre-enqueue-gate-failures.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 
 export const PLAN_MARKER = 'PRE_ENQUEUE_PLAN '
@@ -29,11 +34,36 @@ const PLAN_FAULT_EXIT = 75
 export interface ShardPlan {
   readonly tests: string[]
   readonly selection: string
+  /** Affected tests over the budget, for tests-only machines alone (pre-enqueue-extra-tests.mts); absent: none. */
+  readonly extra?: readonly string[]
 }
 /** The `PRE_ENQUEUE_PLAN` body: the selection (null = do not shard) and the plan's own wall on the node. */
 export interface PlanLine {
   readonly plan: ShardPlan | null
   readonly planMs: number
+}
+
+/** What one remote run of the fanout does: shard 1's plan + checks overlap, one half of it, or a test-only shard. */
+export type TreeRole =
+  | { readonly kind: 'plan' | 'plan-checks' | 'checks' }
+  | { readonly kind: 'tests'; readonly files: readonly string[]; readonly stream: string | null }
+
+/** The node command of `role`; a test shard's is `treeTestsCmd` (tests-only-gate.mts). */
+export function treeCommand(
+  req: { readonly main: string; readonly tip: string; readonly gateFailures: SentGateFailures },
+  role: Exclude<TreeRole, { readonly kind: 'tests' }>,
+): string {
+  const range = `--main ${req.main} --tip ${req.tip}`
+  switch (role.kind) {
+    case 'plan':
+      return `node ${PLAN_SCRIPT} ${range}${gateFailureShellArgs(req.gateFailures)}`
+    case 'plan-checks':
+      return `node ${PLAN_SCRIPT} ${range} --checks${gateFailureShellArgs(req.gateFailures)}`
+    case 'checks':
+      return `node ${TREE_SCRIPT} tree ${range} --checks-only`
+    default:
+      return assertNever(role.kind)
+  }
 }
 
 export const formatPlanLine = (line: PlanLine): string => `${PLAN_MARKER}${JSON.stringify(line)}`
@@ -55,7 +85,10 @@ export function parsePlanLine(text: string): PlanLine | string {
   const p = o.plan as Record<string, unknown> | undefined
   const tests = p && typeof p === 'object' ? parseShardTestList(JSON.stringify(p.tests)) : null
   if (!tests || typeof p?.selection !== 'string') return 'plan line is off-contract'
-  return { plan: { tests, selection: p.selection }, planMs }
+  if (p.extra === undefined) return { plan: { tests, selection: p.selection }, planMs }
+  const extra = parseShardTestList(JSON.stringify(p.extra))
+  if (!extra) return 'plan line names unsafe extra files'
+  return { plan: { tests, selection: p.selection, extra }, planMs }
 }
 
 /** One node-side child: its relayed stdout lines go to `onLine`; `done` is its end. */
@@ -147,9 +180,9 @@ export async function awaitPlanLine(o: {
   for (;;) {
     // Exit observed before the read: a final read sees every line the run wrote.
     const ended = o.exited()
-    const line = read(o.logPath)
-      .split('\n')
-      .find(l => l.startsWith(PLAN_MARKER))
+    const lines = read(o.logPath).split('\n')
+    if (!ended) lines.pop() // a long plan line may still be written
+    const line = lines.find(l => l.startsWith(PLAN_MARKER))
     if (line) {
       const parsed = parsePlanLine(line.slice(PLAN_MARKER.length))
       if (typeof parsed === 'string') return { kind: 'no-fanout', detail: parsed }

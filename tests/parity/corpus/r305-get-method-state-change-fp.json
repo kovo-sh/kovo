@@ -5,8 +5,9 @@
   "description": "R3-05 FP pin (GET-method state change): identical to the TP twin except an uncited owner GET (2xx) to a sibling state route runs between beforeRead and the probe. Once a GET may mutate, any uncited 2xx exchange in the readback window may have caused the delta, so the kernel rejects (get_probe_window_uncited_exchange).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

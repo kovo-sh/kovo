@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants as fsConstants, statSync } from 'node:fs'
 import { availableParallelism, release } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
+import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import {
   classifyContainerRuntime,
   parseProbeDoc,
@@ -18,6 +19,7 @@ import {
   type RuntimeClassification,
   type WorkerPortabilityPlan,
 } from './container-runtime-profile.ts'
+import { isRemovalInProgress } from './sandbox-exit-hooks.ts'
 import { dockerHost, isContainerUid10001 } from './worker-backend-docker.ts'
 import type { DockerRunner } from './worker-backend-types.ts'
 import { WorkerSandboxStartupError } from './worker-sandbox-startup-error.ts'
@@ -196,7 +198,7 @@ export function cachedWorkerPortabilityPlan(env: NodeJS.ProcessEnv): WorkerPorta
 }
 
 /** Absolute path of an executable `name` on `searchPath` (the restricted CLI env `PATH`), or null. */
-function executableOnPath(name: string, searchPath: string | undefined): string | null {
+export function executableOnPath(name: string, searchPath: string | undefined): string | null {
   for (const dir of (searchPath ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue // relative / empty PATH entries never resolve engine binaries
     const candidate = join(dir, name)
@@ -325,7 +327,7 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled worker portability value ${JSON.stringify(value)}`)
 }
 
-/** Delay before re-issuing `rm --force` when the first removal failed (the daemon may finish an aborted create). */
+/** Delay before each re-issued `rm --force` (the daemon may finish an aborted create, or a removal under way). */
 export const ORPHAN_RM_RETRY_DELAY_MS = 750
 
 /** Whether a worker container is confirmed gone; a `retained` one may still run and write to its mounts. */
@@ -336,8 +338,10 @@ export type WorkerRemoval =
 /**
  * Remove a worker container whose create may have been aborted mid-flight. An aborted `docker container create`
  * kills the CLI, but the daemon can still materialize the container afterwards, so a failed first `rm --force`
- * ("No such container") is retried once after a short delay. When both fail, only a listing the engine answers
- * without the name proves the container absent (never the error text); anything else is `retained`.
+ * ("No such container") is retried once after a short delay. A retry refused because Docker is already removing the
+ * container is no answer yet: it is asked again until that removal ends, for at most `LAB_CONTAINER_RM_TIMEOUT_MS`.
+ * After a last failure, only a listing the engine answers without the name proves the container absent (never the
+ * error text); anything else is `retained`.
  */
 export async function removeContainerConfirmed(
   docker: DockerRunner,
@@ -349,11 +353,15 @@ export async function removeContainerConfirmed(
       (): WorkerRemoval => ({ kind: 'gone', how: 'removed' }),
       (error: unknown): WorkerRemoval => ({ kind: 'retained', name, error: errorText(error) }),
     )
+  const giveUpAt = Date.now() + LAB_CONTAINER_RM_TIMEOUT_MS
   const first = await rm()
   if (first.kind === 'gone') return first
-  await new Promise<void>(resolve => setTimeout(resolve, retryDelayMs))
-  const retried = await rm()
-  if (retried.kind === 'gone') return retried
+  let retried: WorkerRemoval
+  do {
+    await new Promise<void>(resolve => setTimeout(resolve, retryDelayMs))
+    retried = await rm()
+    if (retried.kind === 'gone') return retried
+  } while (isRemovalInProgress(retried.error) && Date.now() < giveUpAt)
   const listing = ['container', 'ls', '--all', '--filter', `name=${name}`, '--format', '{{.Names}}']
   try {
     const names = (await docker(listing, AbortSignal.timeout(5_000))).split('\n')

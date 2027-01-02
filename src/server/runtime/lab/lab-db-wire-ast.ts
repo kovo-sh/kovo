@@ -49,7 +49,8 @@ function boundParamCountOf(sql: string, dialect: SqlDialect): number | null {
   if (lexed.kind === 'unreadable') return null
   const bound = lexed.tokens.flatMap(token => {
     if (token.kind !== 'bound_param') return []
-    return [token.placeholder.kind === 'numbered' ? token.placeholder.text : String(token.start)]
+    const { placeholder } = token
+    return [placeholder.kind === 'positional' ? String(token.start) : placeholder.text]
   })
   return new Set(bound).size
 }

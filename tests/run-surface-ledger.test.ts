@@ -31,6 +31,9 @@ const sighting = (exchangeId: string, persona: string, status: number) => ({
   status,
   authenticated: persona !== 'anonymous',
   locationTemplate: null,
+  credentialBearing: { kind: 'none' } as const,
+  wireObservedServedIdParams: [],
+  attestedOwners: [],
   workerId: 'w1',
   roundId: 'r1',
 })
@@ -257,6 +260,8 @@ const prove = (outcome: 'confirmed' | 'open', receiptId?: string) => ({
   path: '/items/7',
   oracle: 'cross_tenant_read',
   persona: 'bob',
+  attestedOwners: [],
+  wireObservedServedIdParams: [],
   verdict: judgedVerdictOf(outcome, receiptId),
   reasonCode: null,
 })
@@ -278,7 +283,11 @@ test('each distinct prove verdict keeps its own row and counts its rounds', () =
 
 test("a fork's answer never takes the live target's slot, nor another fork's", () => {
   const ledger = new RunSurfaceLedger()
-  const fork = (forkId: string) => ({ kind: 'fork' as const, forkId })
+  const fork = (forkId: string) => ({
+    kind: 'fork' as const,
+    forkId,
+    baselineEpoch: { kind: 'unread' as const },
+  })
   const drawn = [
     { ...get('/items/1', 'ex-f1'), universe: fork('f1') },
     { ...get('/items/1', 'ex-f2'), universe: fork('f2') },

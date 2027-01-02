@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
+import { sqliteCheckCommand, sqliteCheckIn } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -22,13 +23,15 @@ import {
   SQLITE_HELPER_IMAGE,
   sqliteClientArgv,
   sqliteClientProbeArgv,
+  sqliteScriptFrame,
+  sqliteSessionArgv,
 } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import {
   describeSqliteClientResolution,
   resolveSqliteClient,
 } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-sqlite-ladder-'))
@@ -62,14 +65,18 @@ function spawnClient(cmd: string, args: readonly string[], env: Record<string, s
  * A lab engine whose app container ships only `present` clients: an `exec` of an absent client fails as the engine
  * does (exit 127), a present one runs on the host with exactly the argv's `--env` values; `run` is the helper image.
  */
-function engine(present: ReadonlySet<Client>, log: string[][]): DbPlantExecutor {
+function engine(
+  present: ReadonlySet<Client>,
+  log: string[][],
+  helperImage = SQLITE_HELPER_IMAGE,
+): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       log.push([...argv])
       if (argv[0] === 'run') {
         if (!present.has('helper')) throw new Error('Docker command failed (run): pull denied')
-        const image = argv.indexOf(SQLITE_HELPER_IMAGE)
+        const image = argv.indexOf(helperImage)
         assert.ok(image > 0, JSON.stringify(argv))
         const [cmd, ...args] = argv.slice(image + 1)
         assert.equal(cmd, 'python3')
@@ -87,6 +94,7 @@ function engine(present: ReadonlySet<Client>, log: string[][]): DbPlantExecutor 
       }
       return spawnClient(cmd === 'node' ? process.execPath : cmd!, args, envPairs(argv, 1))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -120,11 +128,19 @@ const request = {
 } as const
 
 /** Introspect, insert one owned row and read it back through the port; asserts the canary landed in the file. */
-async function plantsThrough(present: ReadonlySet<Client>, name: string): Promise<string[][]> {
+async function plantsThrough(
+  present: ReadonlySet<Client>,
+  name: string,
+  helperImage?: string,
+): Promise<string[][]> {
   const file = join(dir, `${name}.sqlite`)
   seed(file)
   const log: string[][] = []
-  const plant = createDbPlant({ engine: 'sqlite', container: 'app', file }, engine(present, log))
+  const conn: DbConnection = {
+    ...{ engine: 'sqlite', container: 'app', file },
+    ...(helperImage === undefined ? {} : { helperImage }),
+  }
+  const plant = createDbPlant(conn, engine(present, log, helperImage))
   const graph = await plant.introspect(signal)
   assert.deepEqual([...graph.tables.keys()].sort(), ['notes', 'tenants'])
   const [out] = await plant.insertOwned([request], signal)
@@ -184,8 +200,21 @@ describe(
       for (const run of runs.slice(1)) assert.equal(run[run.indexOf('--user') + 1], owned)
       for (const run of runs) {
         assert.equal(run[run.indexOf('--network') + 1], 'none')
-        assert.equal(run[run.indexOf('--volumes-from') + 1], 'app')
+        const access = run.includes('write') ? 'app' : 'app:ro'
+        assert.equal(run[run.indexOf('--volumes-from') + 1], access)
         assert.ok(run.includes('--rm') && run.includes('--read-only'))
+      }
+      assert.ok(runs.some(run => run.includes('write')) && runs.some(run => run.includes('read')))
+    })
+
+    it("runs the helper by the connection's own ref of it, never by the pinned one", async () => {
+      const loaded = `sha256:${'b'.repeat(64)}`
+      const log = await plantsThrough(new Set(['helper']), 'helper-loaded', loaded)
+      const runs = log.filter(a => a[0] === 'run')
+      assert.ok(runs.length >= 3, 'the probe plus every read / write ride the helper')
+      for (const run of runs) {
+        assert.equal(run[run.indexOf('--volumes-from') + 2], loaded)
+        assert.equal(run.includes(SQLITE_HELPER_IMAGE), false)
       }
     })
 
@@ -199,6 +228,119 @@ describe(
     })
   },
 )
+
+/** How a container's `node` differs from Node: Bun's `-e` drops what follows `--`; a broken one fails the probe. */
+type NodeFault = 'drops_positionals' | 'drops_env' | 'no_sqlite_module'
+
+/** The host argv and env of a `node` exec in a container whose `node` has `fault`. */
+function faultyNode(argv: readonly string[], fault: NodeFault) {
+  assertSandboxRuleArgv(argv, 'lab')
+  const at = argv.indexOf('node')
+  const args = argv.slice(at + 1)
+  const end = args.indexOf('--')
+  // Node names the module's absence by this very throw; the script after it never runs.
+  if (fault === 'no_sqlite_module')
+    args[args.indexOf('-e') + 1] = `throw new Error("Cannot find module 'node:sqlite'")`
+  return {
+    args: fault === 'drops_positionals' && end >= 0 ? args.slice(0, end) : args,
+    env: fault === 'drops_env' ? {} : envPairs(argv.slice(0, at), 1),
+  }
+}
+
+/** {@link engine} whose `node` has `fault`. */
+function faultyEngine(
+  present: ReadonlySet<Client>,
+  log: string[][],
+  fault: NodeFault,
+): DbPlantExecutor {
+  const inner = engine(present, log)
+  return {
+    ...inner,
+    async run(argv, ...rest) {
+      if (argv[0] !== 'exec' || !argv.includes('node')) return inner.run(argv, ...rest)
+      log.push([...argv])
+      const { args, env } = faultyNode(argv, fault)
+      return spawnClient(process.execPath, args, env)
+    },
+  }
+}
+
+describe('a container whose node is Bun (`-e` drops every argument after `--`)', () => {
+  const node = { kind: 'node_sqlite' } as const
+  const connOf = (name: string) => {
+    const file = join(dir, name)
+    seed(file)
+    return { engine: 'sqlite', container: 'app', file } as const
+  }
+  const ran = (argv: readonly string[]): string => {
+    const { args, env } = faultyNode(argv, 'drops_positionals')
+    return spawnClient(process.execPath, args, env)
+  }
+
+  it('probes, writes, reads and holds a session by --env alone', () => {
+    const conn = connOf("bun it's = $HOME.sqlite")
+    assert.equal(ran(sqliteClientProbeArgv(conn, 'node_sqlite')), '')
+    ran(sqliteClientArgv(conn, node, "INSERT INTO tenants\nVALUES (3, 'a=b')", 'write'))
+    const rows = '1|alpha\n2|beta\n3|a=b\n'
+    const sql = 'SELECT id, name FROM tenants ORDER BY id'
+    assert.equal(ran(sqliteClientArgv(conn, node, sql, 'read')), rows)
+    assert.throws(
+      () => ran(sqliteClientArgv(conn, node, 'DELETE FROM tenants', 'read')),
+      /readonly database/,
+    )
+
+    const { args, env } = faultyNode(sqliteSessionArgv(conn, node), 'drops_positionals')
+    const session = spawnSync(process.execPath, args, {
+      env: { ...env, PATH: process.env.PATH ?? '' },
+      input: sqliteScriptFrame(sql, 'end-1') + sqliteScriptFrame('SELECT 7', 'end-2'),
+      encoding: 'utf8',
+    })
+    assert.equal(session.status, 0, session.stderr)
+    assert.equal(session.stdout, `${rows}end-1\n7\nend-2\n`)
+  })
+
+  it('plants through the whole ladder', async () => {
+    const conn = connOf('bun-plant.sqlite')
+    const log: string[][] = []
+    const plant = createDbPlant(conn, faultyEngine(new Set(['node']), log, 'drops_positionals'))
+    const [out] = await plant.insertOwned([request], signal)
+    assert.ok(out?.kind === 'planted', JSON.stringify(out))
+    assert.equal(cell(conn.file, out.canary.cell.pk), out.canary.plaintext)
+    assert.ok(execClients(log).includes('node'))
+  })
+
+  it("the copy gate's check of a file gets its path by --env", async () => {
+    const { file } = connOf('bun-check.sqlite')
+    const { cmd, env } = sqliteCheckCommand(file)
+    const argv = ['exec', ...env.flatMap(kv => ['--env', kv]), 'reader', ...cmd]
+    assert.equal(sqliteCheckIn({ exitCode: 0, stdout: ran(argv) }), 'whole')
+  })
+
+  for (const fault of ['drops_env', 'no_sqlite_module'] as const)
+    it(`a node that fails its probe (${fault}) is passed over for the next rung`, async t => {
+      if (!hasPython) return t.skip('python3 with sqlite3 missing')
+      const conn = connOf(`${fault}.sqlite`)
+      const log: string[][] = []
+      const exec = faultyEngine(new Set(['node', 'helper']), log, fault)
+      const resolution = await resolveSqliteClient(conn, exec, signal)
+      assert.deepEqual(
+        resolution.probes.map(p => `${p.rung}:${p.code}`),
+        [
+          'sqlite3_cli:absent',
+          'python3_stdlib:absent',
+          'node_sqlite:absent',
+          'helper_container:available',
+        ],
+      )
+      assert.equal(resolution.kind === 'client' && resolution.client.kind, 'helper_container')
+      assert.deepEqual(execClients(log), ['sqlite3', 'python3', 'node', 'helper'])
+
+      // With python3 in the container, the ladder never asks its node at all.
+      const both = faultyEngine(new Set(['python3', 'node']), [], fault)
+      const first = await resolveSqliteClient(conn, both, signal)
+      assert.equal(first.kind === 'client' && first.client.kind, 'python3_stdlib')
+    })
+})
 
 describe('SQLite client ladder verdicts', () => {
   it('re-throws the fast-path failure verbatim when sqlite3 is present (no other rung runs)', async () => {
@@ -296,6 +438,23 @@ describe('SANDBOX-RULE --volumes-from admission', () => {
     it(`refuses --volumes-from with ${what}`, () => {
       assert.throws(() => assertSandboxRuleArgv(argv, 'lab'), /SANDBOX-RULE violation/)
     })
+
+  it('names the image of a session, a statement and a probe by the ref of the connection', () => {
+    const helperImage = `sha256:${'b'.repeat(64)}`
+    const client = { kind: 'helper_container', user: '1000:1000' } as const
+    for (const [at, image] of [
+      [conn, SQLITE_HELPER_IMAGE],
+      [{ ...conn, helperImage }, helperImage],
+    ] as const)
+      for (const argv of [
+        sqliteSessionArgv(at, client),
+        sqliteClientArgv(at, client, 'SELECT 1', 'read'),
+        sqliteClientProbeArgv(at, 'helper_container'),
+      ]) {
+        assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'run')
+        assert.equal(argv[argv.indexOf('--volumes-from') + 2], image)
+      }
+  })
 
   it('refuses --volumes-from outside the lab role and on create', () => {
     assert.throws(() => assertSandboxRuleArgv(helper, 'relay'), /SANDBOX-RULE violation/)

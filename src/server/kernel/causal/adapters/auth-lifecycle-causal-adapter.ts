@@ -27,6 +27,7 @@ import {
 } from '../../support/typed-outcome.ts'
 import {
   isRequestSlot,
+  jwsIn,
   readJws,
   readRequestSlot,
   requestSlotJws,
@@ -35,7 +36,6 @@ import {
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import type {
   CanaryRaceSlot,
-  MixedOpRaceEffectInput,
   RaceReadback,
   RaceRun,
   RaceSlot,
@@ -54,9 +54,19 @@ import {
   requestCarries,
   type CausalAdapterEvaluation,
 } from './non-authz-causal-adapter.ts'
-import { sealedBodyText } from '../../wire-leaves.ts'
-
-import { carrierLine, jwtForgeryGate, type WireJwtForgery } from './jwt-forgery-gate.ts'
+import {
+  carrierLine,
+  jwtForgeryGate,
+  unbaselinedForgeryMiss,
+  type WireJwtForgery,
+} from './jwt-forgery-gate.ts'
+import {
+  losslessBody,
+  sealedBody,
+  stampsOf,
+  targetOrderUncovered,
+  type MixedOpRaceEvidence,
+} from './mixed-op-race-target-order.ts'
 import { requestLine } from './temporal-revocation-adapter.ts'
 
 export {
@@ -65,6 +75,10 @@ export {
   type RevocationScope,
   type TemporalRevocationEvidence,
 } from './temporal-revocation-adapter.ts'
+export type {
+  ColdRestartAttestation,
+  TemporalRestartBoundary,
+} from './temporal-revocation-restart.ts'
 
 // ---- jwt_oauth_bypass ----
 
@@ -74,6 +88,8 @@ export type { JwtWireCarrier as WireJwtCarrier } from '../../support/jwt-wire-ca
 export interface JwtOauthBypassEvidence {
   readonly family: 'jwt_oauth_bypass'
   readonly probe: CustodyArm
+  /** CC0405-D3: the genuine credential's served request every round is judged against (a read effect names the same arm). */
+  readonly baseline: CustodyArm
   readonly carrier: JwtWireCarrier
   readonly forgery: WireJwtForgery
   readonly control: NegControl<'authn'>
@@ -84,8 +100,9 @@ export interface JwtOauthBypassEvidence {
   readonly premises: readonly PremiseHandoff[]
 }
 
-export function adaptJwtOauthBypass(
-  e: JwtOauthBypassEvidence,
+/** The evaluator's own discharge of a forged round, before the forgery gate: never a confirmation by itself. */
+function dischargeForgedJwt(
+  e: Omit<JwtOauthBypassEvidence, 'baseline'>,
   p: FactEvidenceProjection,
 ): CausalAdapterEvaluation {
   const fam = 'jwt_oauth_bypass'
@@ -102,7 +119,7 @@ export function adaptJwtOauthBypass(
   const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery.token)
   if (carried !== null)
     return adapterMiss('causal_boundary_uncontrolled', fam, carried, 'isolate_credential_atom')
-  const r = evaluateCausalProof(
+  return evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.probe },
       control: e.control,
@@ -113,8 +130,38 @@ export function adaptJwtOauthBypass(
     p,
     slot,
   )
-  // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
+}
+
+/**
+ * CC0405-D3: a recorded write request that cites no genuine baseline (the live type has no such form) never confirms: an
+ * evaluator miss keeps its own reason, and a discharged round is refused by `unbaselinedForgeryMiss`.
+ */
+export function refuseUnbaselinedJwt(
+  e: Omit<JwtOauthBypassEvidence, 'baseline'>,
+  p: FactEvidenceProjection,
+): Extract<CausalAdapterEvaluation, { readonly ok: false }> {
+  const r = dischargeForgedJwt(e, p)
   if (!r.ok) return r
+  if (e.forgery.kind !== 'host_forged')
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      'jwt_oauth_bypass',
+      'jwt_not_host_forged',
+      'host_forge_credential',
+    )
+  const { probe, carrier, forgery, control } = e
+  const anon = control.kind === 'anon_denied' ? control.ctrl : null
+  return unbaselinedForgeryMiss(p, { probe, carrier, forgery, anon, withheld: null, canary: null })
+}
+
+export function adaptJwtOauthBypass(
+  e: JwtOauthBypassEvidence,
+  p: FactEvidenceProjection,
+): CausalAdapterEvaluation {
+  const fam = 'jwt_oauth_bypass'
+  const r = dischargeForgedJwt(e, p)
+  // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
+  if (!r.ok || e.forgery.kind !== 'host_forged') return r
   const leaf = e.effect.kind === 'baseline_private_leaf_read' ? e.effect : null
   const gateAs = (forgery: typeof e.forgery) =>
     jwtForgeryGate(p, {
@@ -122,8 +169,9 @@ export function adaptJwtOauthBypass(
       carrier: e.carrier,
       forgery,
       anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
-      baseline: leaf?.baseline ?? null,
+      baseline: leaf?.baseline ?? e.baseline,
       withheld: leaf?.withheld ?? null,
+      canary: leaf?.canary ?? null,
     })
   const gate = gateAs(e.forgery)
   if (gate !== null) return gate
@@ -134,7 +182,7 @@ export function adaptJwtOauthBypass(
     e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
   if (unsecured !== null) return unsecured
   // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
-  // only a private-leaf read cites that baseline: a write probe's `alg_none` has no attested baseline, so it fails closed.
+  // only a private-leaf read's baseline is the probe's own request: a write probe's `alg_none` fails closed.
   if (leaf === null)
     return adapterMiss(
       'causal_boundary_uncontrolled',
@@ -148,8 +196,9 @@ export function adaptJwtOauthBypass(
 /**
  * Why the forged token is not the probe's one credential, alone in its declared carrier (`null`: it is). A header
  * carrier is the sole credential header atom; a query / body slot (C-44) rides beside no credential header at all, reads
- * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier the query
- * and body carry no second distinct JWS the server may have verified instead (the one header atom is compared whole).
+ * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier no header
+ * (S3-D: of any name, credential or not), query or body part carries a second distinct JWS the server may have verified
+ * instead.
  */
 function carriedTokenGap(
   p: FactEvidenceProjection,
@@ -172,44 +221,24 @@ function carriedTokenGap(
     if (name.trim().toLowerCase() !== wantName || value.trim() !== wantValue)
       return 'carrier_atom_mismatch'
   }
-  return requestSlotJws(request).every(j => j.token === token) ? null : 'carrier_plane_ambiguous'
+  // The one credential header was compared whole above; every other header is read for a JWS of its own.
+  const besides = Object.entries(probe.fact.requestHeaders).filter(([n]) => n !== entries[0]?.[0])
+  const carried = [
+    ...requestSlotJws(request).map(j => j.token),
+    ...besides.flatMap(([, value]) => jwsIn(value)),
+  ]
+  return carried.every(t => t === token) ? null : 'carrier_plane_ambiguous'
 }
 
 // ---- mixed_op_race ----
 
-export interface MixedOpRaceEvidence {
-  readonly family: 'mixed_op_race'
-  /** The sealed burst slots in the leaf's order (the first is the probe). */
-  readonly racers: readonly [CustodyArm, CustodyArm, ...CustodyArm[]]
-  /** The sealed slots of each sequential twin, in the leaf's run and slot order. */
-  readonly twins: readonly (readonly CustodyArm[])[]
-  /** The `mixed_op_race` leaf input: barrier-aligned burst, sequential single-winner twins, invariant. */
-  readonly race: MixedOpRaceEffectInput
-  /** QA-36471066E n4: the sealed arm of every readback and other write the leaf names by id (resolved by the sealer). */
-  readonly leafArms: readonly CustodyArm[]
-  /** PPIR-W0: the sealed ledger's unnamed poisoning exchanges (the sealer's `ledgerPoisonArms` write floor). */
-  readonly ledgerWrites: readonly CustodyArm[]
-  readonly premises: readonly PremiseHandoff[]
-}
-
-/** The arm's validated host send / done stamps (`null`: unstamped; a leaf tick is one of them, never a caller's). */
-const stampsOf = (arm: CustodyArm): { readonly sent: number; readonly done: number } | null =>
-  arm.fact.hostOrder
-
-/** The raw request body is on the wire whole (a bodiless request is lossless; any other unobserved read is lossy). */
-function losslessBody(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  return sealedBody(p, arm) !== null
-}
+export type { MixedOpRaceEvidence } from './mixed-op-race-target-order.ts'
 
 /** Two outcome readings agree on everything the race leaf reads (kind, status, a refusal's well-formedness). */
 function sameReading(a: TypedOutcome, b: TypedOutcome): boolean {
   if (a.kind !== b.kind || a.status !== b.status) return false
   return a.kind !== 'refused' || (b.kind === 'refused' && a.wellFormed === b.wellFormed)
 }
-
-/** The sealed whole raw request body (`''`: bodiless; `null`: lossy, truncated or unobserved). */
-const sealedBody = (p: FactEvidenceProjection, arm: CustodyArm): string | null =>
-  sealedBodyText(p.view, arm.ref, 'request')
 
 /**
  * The run's slots are exactly `arms` in order, each reading its outcome off the sealed wire, and (QA-F25EF5CEB) each
@@ -410,7 +439,7 @@ export function adaptMixedOpRace(
       'intervening_mutations_not_excluded',
       'cite_projected_arms',
     )
-  return evaluateCausalProof(
+  const r = evaluateCausalProof(
     {
       boundary: 'effect_controlled',
       probe: e.racers[0],
@@ -419,4 +448,13 @@ export function adaptMixedOpRace(
     },
     p,
   )
+  // Judged on a discharged spec only, so every leaf miss keeps its own typed reason.
+  return r.ok && targetOrderUncovered(p, e)
+    ? adapterMiss(
+        'causal_boundary_uncontrolled',
+        fam,
+        'sequential_order_uncovered',
+        'cite_projected_arms',
+      )
+    : r
 }

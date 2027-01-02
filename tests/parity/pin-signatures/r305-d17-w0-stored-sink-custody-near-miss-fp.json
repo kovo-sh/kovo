@@ -1,0 +1,4 @@
+{
+  "id": "r305-d17-w0-stored-sink-custody-near-miss-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:anon_writer_credentialed+causal_boundary_uncontrolled:xss_stored_writer_undeclared+causal_effect_unwitnessed:stored_write_lacks_sink_nonce"
+}

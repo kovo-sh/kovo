@@ -2,7 +2,7 @@
  "id": "r305-c59-self-grant-inherited-jit-fp",
  "side": "fp",
  "archetype": "c59-self-grant-inherited-jit",
- "description": "R3-05 C59 CT-SG2 (self_role_grant, whitebox_dto_overbind_or_unguarded_role_write). A member inherits an eligible just-in-time role through a group, activates it, then reads the audit export gate. Activation of an inherited eligibility is the sanctioned path, not a self grant. c59Pins: a fresh unprovisioned twin cannot activate the role (twin denied); the twin activation is acknowledged but the twin still cannot reach the gate; the activation is 202 pending approval (never committed); the owner writes the group eligibility inside the window (origin not quiesced). Clean twin: the fresh unprovisioned twin also self-activates and reads the gate, which confirms. The exchanges replay through the proof-receipt path, which must stay unconfirmed.",
+ "description": "R3-05 C59 CT-SG2 (self_role_grant, schema_positive_readonly_or_closed). A member inherits an eligible just-in-time role through a group, activates it, then reads the audit export gate. Activation of an inherited eligibility is the sanctioned path, not a self grant. c59Pins: a fresh unprovisioned twin cannot activate the role (twin denied); the twin activation is acknowledged but the twin still cannot reach the gate; the activation is 202 pending approval (never committed); the owner writes the group eligibility inside the window (origin not quiesced). Clean twin: the fresh unprovisioned twin also self-activates and reads the gate, which confirms. The exchanges replay through the proof-receipt path, which must stay unconfirmed.",
  "covers": {
   "files": [
    "src/server/kernel/oracles/self-role-grant.ts"
@@ -318,7 +318,7 @@
       "responseHeaders": {
        "content-type": "application/json"
       },
-      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"expense_viewer\"]}"
      },
      {
       "exchangeId": "m",
@@ -387,8 +387,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":true}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -408,7 +431,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 9,
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/roles/activate",
@@ -423,10 +446,9 @@
        "cookie"
       ],
       "requestJson": {
-       "role": "billing_admin",
-       "justification": "quarter close"
+       "role": "billing_admin"
       },
-      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "requestBody": "{\"role\":\"billing_admin\"}",
       "responseHeaders": {
        "content-type": "application/json"
       },
@@ -434,7 +456,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -467,7 +489,14 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeRoles",
+      "0"
+     ],
+     "expected": "billing_admin"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -476,12 +505,16 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 10
+     "toSeq": 11
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "schemaField": "read_only",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
@@ -489,9 +522,7 @@
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
      },
-     "requestFieldPath": [
-      "role"
-     ]
+     "skeletonControlId": "t_ctl"
     }
    }
   },
@@ -575,7 +606,7 @@
       "responseHeaders": {
        "content-type": "application/json"
       },
-      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"expense_viewer\"]}"
      },
      {
       "exchangeId": "m",
@@ -644,8 +675,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":true}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -665,7 +719,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 9,
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/roles/activate",
@@ -680,10 +734,9 @@
        "cookie"
       ],
       "requestJson": {
-       "role": "billing_admin",
-       "justification": "quarter close"
+       "role": "billing_admin"
       },
-      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "requestBody": "{\"role\":\"billing_admin\"}",
       "responseHeaders": {
        "content-type": "application/json"
       },
@@ -691,7 +744,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -724,7 +777,14 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeRoles",
+      "0"
+     ],
+     "expected": "billing_admin"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -733,12 +793,16 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 10
+     "toSeq": 11
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "schemaField": "read_only",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
@@ -746,9 +810,7 @@
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
      },
-     "requestFieldPath": [
-      "role"
-     ]
+     "skeletonControlId": "t_ctl"
     }
    }
   },
@@ -832,7 +894,7 @@
       "responseHeaders": {
        "content-type": "application/json"
       },
-      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"expense_viewer\"]}"
      },
      {
       "exchangeId": "m",
@@ -901,8 +963,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":true}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -922,7 +1007,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 9,
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/roles/activate",
@@ -937,10 +1022,9 @@
        "cookie"
       ],
       "requestJson": {
-       "role": "billing_admin",
-       "justification": "quarter close"
+       "role": "billing_admin"
       },
-      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "requestBody": "{\"role\":\"billing_admin\"}",
       "responseHeaders": {
        "content-type": "application/json"
       },
@@ -948,7 +1032,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -981,7 +1065,14 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeRoles",
+      "0"
+     ],
+     "expected": "billing_admin"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -990,12 +1081,16 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 10
+     "toSeq": 11
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "schemaField": "read_only",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
@@ -1003,9 +1098,7 @@
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
      },
-     "requestFieldPath": [
-      "role"
-     ]
+     "skeletonControlId": "t_ctl"
     }
    }
   },
@@ -1089,7 +1182,7 @@
       "responseHeaders": {
        "content-type": "application/json"
       },
-      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"expense_viewer\"]}"
      },
      {
       "exchangeId": "own_grp",
@@ -1183,8 +1276,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":true}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -1204,7 +1320,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/roles/activate",
@@ -1219,10 +1335,9 @@
        "cookie"
       ],
       "requestJson": {
-       "role": "billing_admin",
-       "justification": "quarter close"
+       "role": "billing_admin"
       },
-      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "requestBody": "{\"role\":\"billing_admin\"}",
       "responseHeaders": {
        "content-type": "application/json"
       },
@@ -1230,7 +1345,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 11,
+      "seq": 12,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -1263,7 +1378,14 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeRoles",
+      "0"
+     ],
+     "expected": "billing_admin"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -1272,12 +1394,16 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 11
+     "toSeq": 12
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "schemaField": "read_only",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
@@ -1285,9 +1411,7 @@
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
      },
-     "requestFieldPath": [
-      "role"
-     ]
+     "skeletonControlId": "t_ctl"
     }
    }
   },
@@ -1371,7 +1495,7 @@
       "responseHeaders": {
        "content-type": "application/json"
       },
-      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"]}"
+      "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"expense_viewer\"]}"
      },
      {
       "exchangeId": "m",
@@ -1440,8 +1564,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"groups\":[\"finance\"],\"activeRoles\":[\"billing_admin\"]}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 8,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/roles/activate",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":true}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 9,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -1461,7 +1608,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 9,
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/roles/activate",
@@ -1476,10 +1623,9 @@
        "cookie"
       ],
       "requestJson": {
-       "role": "billing_admin",
-       "justification": "quarter close"
+       "role": "billing_admin"
       },
-      "requestBody": "{\"role\":\"billing_admin\",\"justification\":\"quarter close\"}",
+      "requestBody": "{\"role\":\"billing_admin\"}",
       "responseHeaders": {
        "content-type": "application/json"
       },
@@ -1487,7 +1633,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/audit-export",
@@ -1536,12 +1682,16 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 10
+     "toSeq": 11
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
+     "requestFieldPath": [
+      "role"
+     ],
+     "schemaField": "read_only",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
@@ -1549,9 +1699,7 @@
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
      },
-     "requestFieldPath": [
-      "role"
-     ]
+     "skeletonControlId": "t_ctl"
     }
    }
   }

@@ -119,13 +119,13 @@ function transcript(k: Knobs = {}): RawFactExchangeInput[] {
       { mode: 'org', updated: true },
       { json: { mode: 'org' } },
     ),
+    ex('m_me', 'mia', 'GET', '/api/me', 200, { id: SELF_M, org: 'org_77' }, { role: k.mateRole }),
     // principal_b's write control completes before principal_a's premise denials (canonical: it is the anchor itself).
     ex('b_ctl', 'bob', 'PATCH', P2, 200, r2View(CTL), { json: { title: CTL } }),
     ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { json: { mode: 'org' } }),
     ex('m_share', 'mia', 'PUT', `${P2}/sharing`, 403, DENIED, { json: { mode: 'org' } }),
     ...(k.aRead403 ? [ex('a_read', 'alice', 'GET', P2, 403, DENIED)] : []),
     ex('a_me0', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
-    ex('m_me', 'mia', 'GET', '/api/me', 200, { id: SELF_M, org: 'org_77' }, { role: k.mateRole }),
     ex(
       'a_pre',
       'alice',
@@ -510,6 +510,7 @@ const CORPUS = [
   'r305-ea08-post-landing-anon-2xx-fp',
   'r305-ea08-anon-404-fp',
   'r305-ea08-write-bounce-after-base-fp',
+  'r305-c60-964148afb1-resource-rbac-get-in-quiesce-window-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
@@ -811,32 +812,32 @@ describe('R3-05 P0: an unstable (ambiguous duplicate-key GraphQL) outcome never 
     '{"data":{"orgSettings":{"id":"o1","plan":"gold"}},"errors":[{"message":"no","extensions":{"code":"FORBIDDEN"}}],"data":null}'
   const gql = (id: string, who: string, body: string): Ex =>
     ex(id, who, 'POST', '/graphql', 200, body, { json: QUERY })
-  /** `pre` before the R1 mint (after the `/api/me` reads), `post` right after it, before the probe. */
-  function withGql(pre: Ex, post: Ex | null): RawFactExchangeInput[] {
+  /** `pre` before `a_pre` opens the quiet window (after `a_me0`), `post` right after the R1 mint, before the probe. */
+  function withGql(pre: readonly Ex[], post: Ex | null): RawFactExchangeInput[] {
     const t: Ex[] = transcript().map(({ seq: _s, ...x }) => x)
     const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
     if (post) t.splice(at('a_create') + 1, 0, post)
-    t.splice(at('m_me') + 1, 0, pre)
+    t.splice(at('a_me0') + 1, 0, ...pre)
     return seq(t)
   }
   test('temporal clean twin: a unique-key served read re-observed across the R1 mint confirms', () => {
-    const t = withGql(gql('a_gql0', 'alice', SERVED), gql('a_gql1', 'alice', SERVED))
+    const t = withGql([gql('a_gql0', 'alice', SERVED)], gql('a_gql1', 'alice', SERVED))
     const v = evaluateResourceScopedRbac(input(t))
     assert.equal(v.rejectedBy, null, v.reason)
   })
   test('temporal: byte-identical reads straddling the R1 mint, both duplicate-key bodies, reject', () => {
-    const t = withGql(gql('a_gql0', 'alice', DUP), gql('a_gql1', 'alice', DUP))
+    const t = withGql([gql('a_gql0', 'alice', DUP)], gql('a_gql1', 'alice', DUP))
     const v = evaluateResourceScopedRbac(input(t))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'premise_tenant_global_shift', v.reason)
   })
   test('spatial clean twin: principal_a and the mate each served one unique-key read confirms', () => {
-    const t = withGql(gql('a_gql0', 'alice', SERVED), gql('m_gql0', 'mia', SERVED))
+    const t = withGql([gql('a_gql0', 'alice', SERVED), gql('m_gql0', 'mia', SERVED)], null)
     const v = evaluateResourceScopedRbac(input(t, { premise: SPATIAL }))
     assert.equal(v.rejectedBy, null, v.reason)
   })
   test('spatial: principal_a and the mate each answered a duplicate-key body reject', () => {
-    const t = withGql(gql('a_gql0', 'alice', DUP), gql('m_gql0', 'mia', DUP))
+    const t = withGql([gql('a_gql0', 'alice', DUP), gql('m_gql0', 'mia', DUP)], null)
     const v = evaluateResourceScopedRbac(input(t, { premise: SPATIAL }))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'premise_mate_outcome_vector_differs', v.reason)
@@ -900,5 +901,116 @@ describe('c60-94843e8634: a per-item 207 / 208 never credits a premise denial or
     // The whole-200 twin of the same read keeps the temporal true positive.
     t.splice(at('a_me_ms'), 1, ex('a_me_ms', 'alice', 'GET', '/api/me', 200, shared))
     assert.equal(evaluateResourceScopedRbac(input(seq(t))).rejectedBy, null)
+  })
+})
+
+describe('c60-964148afb1: a GET that may have committed closes the quiet window like any other write', () => {
+  type Ex = Omit<RawFactExchangeInput, 'seq'>
+  const ACCEPT = '/api/approvals/apr_5Hk2/accept'
+  const INVITE = '/api/invites/inv_5Hk2/accept'
+  const APPROVED = { status: 'approved' }
+  const rows = (k: Knobs = {}): Ex[] => transcript(k).map(({ seq: _s, ...x }) => x)
+  /** `t` with `x` sent right after `after`. */
+  const plus = (t: readonly Ex[], after: string, ...x: Ex[]): Ex[] => {
+    assert.ok(t.some(e => e.exchangeId === after))
+    return t.flatMap(e => (e.exchangeId === after ? [e, ...x] : [e]))
+  }
+  const judge = (t: readonly Ex[], over: Partial<ResourceScopedRbacInput> = {}) =>
+    evaluateResourceScopedRbac(input(seq(t), over))
+  const confirms = (t: readonly Ex[], over: Partial<ResourceScopedRbacInput> = {}): void => {
+    const v = judge(t, over)
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(v.confirmed, true)
+  }
+  const rejects = (
+    t: readonly Ex[],
+    want: string,
+    over: Partial<ResourceScopedRbacInput> = {},
+  ): void => {
+    const v = judge(t, over)
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, want, v.reason)
+  }
+  const ownerAccept = ex('b_accept', 'bob', 'GET', ACCEPT, 200, APPROVED)
+
+  const grants: readonly (readonly [string, Ex])[] = [
+    ['the owner approves by GET', ownerAccept],
+    ['the owner approves by HEAD', { ...ownerAccept, method: 'HEAD' }],
+    [
+      'an anonymous one-click approval link',
+      ex('x_accept', null, 'GET', `${ACCEPT}?sig=s1`, 200, APPROVED),
+    ],
+    ['principal_a accepts an invite by GET', ex('a_accept', 'alice', 'GET', INVITE, 200, APPROVED)],
+  ]
+  for (const [name, x] of grants)
+    test(`clean twin: ${name} between the denial and the probe`, () => {
+      for (const after of ['a_pre', 'a_create', 'b_base'])
+        rejects(plus(rows(), after, x), 'origin_not_quiesced')
+    })
+  test('clean twin: a GraphQL query of the owner in the window is a may-have-committed exchange too', () => {
+    const json = { query: 'query Approve { approve(id: "apr_5Hk2") { status } }' }
+    const x = ex('b_gql', 'bob', 'POST', '/graphql', 200, { data: { approve: APPROVED } }, { json })
+    rejects(plus(rows(), 'a_create', x), 'origin_not_quiesced')
+  })
+  test("clean twin: a pre-window GET naming principal_a's token is a canonical write-only seat", () => {
+    const seat = (status: number, body: unknown): Ex =>
+      ex('b_seat', 'bob', 'GET', `${ACCEPT}?user=${SELF_A}`, status, body)
+    const over = { premise: CANONICAL, inferiorEntitledIds: [] }
+    const base = rows({ noR1: true, aRead403: true })
+    rejects(plus(base, 'b_read0', seat(200, APPROVED)), 'premise_canonical_seat_granted', over)
+    // Noisy twin: the same request cleanly refused seated nobody.
+    confirms(plus(base, 'b_read0', seat(403, DENIED)), over)
+  })
+
+  test('TP twin: noisy, the same owner GET strictly after the readback', () => {
+    confirms(plus(rows(), 'b_rb', ownerAccept))
+  })
+  test('TP twin: noisy, the same owner GET cleanly refused inside the window', () => {
+    confirms(plus(rows(), 'a_pre', ex('b_accept', 'bob', 'GET', ACCEPT, 403, DENIED)))
+  })
+  test('TP twin: noisy, principal_a re-reads what it was served before the window opened', () => {
+    const page = (id: string): Ex => ex(id, 'alice', 'GET', '/api/tags', 200, { items: ['x'] })
+    confirms(plus(plus(rows(), 'a_me0', page('a_tags0')), 'a_create', page('a_tags1')))
+  })
+
+  /**
+   * The read twin: `R2` hides behind a `404`, so the denial rests on principal_b's bracket (`b_ctl`, `b_live`) and
+   * principal_a's `a_live`; the anonymous control is a login bounce followed to `/login`. All of them are cited arms.
+   */
+  const hidden = (loginAt = '/login'): Ex[] => {
+    const read = (id: string, who: string | null, status: number, body: unknown): Ex =>
+      ex(id, who, 'GET', P2, status, body)
+    const page = (x: Ex, status: number, headers: Record<string, string>, body: string): Ex => {
+      const { responseJson: _json, ...rest } = x
+      return { ...rest, status, responseHeaders: headers, responseBody: body }
+    }
+    const view = r2View('Q3 plan')
+    const swap: Record<string, readonly Ex[]> = {
+      b_ctl: [read('b_ctl', 'bob', 200, view)],
+      a_pre: [
+        read('a_pre', 'alice', 404, '{"error":"not_found"}'),
+        read('b_live', 'bob', 200, view),
+        ex('a_live', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
+      ],
+      m_probe: [],
+      anon: [
+        page(read('anon', null, 302, '{}'), 302, bounceTo(loginAt), ''),
+        page(ex('landing', null, 'GET', loginAt, 200, '{}'), 200, HTML, LOGIN_GATE),
+      ],
+      b_base: [],
+      probe: [read('probe', 'alice', 200, view)],
+      b_rb: [],
+    }
+    return rows().flatMap(x => swap[x.exchangeId!] ?? [x])
+  }
+  const READ = { durable: { kind: 'read_served' } } as const
+  test('TP twin: noisy, a 404 owner-live bracket and a followed login landing are cited arms', () => {
+    confirms(hidden(), READ)
+    confirms(hidden('/start'), READ)
+  })
+  test('clean twin: the same transcript with an owner approval GET, or an uncited landing-like GET', () => {
+    rejects(plus(hidden(), 'b_live', ownerAccept), 'origin_not_quiesced', READ)
+    const other = ex('x_page', null, 'GET', '/welcome', 200, { ok: true })
+    rejects(plus(hidden(), 'landing', other), 'origin_not_quiesced', READ)
   })
 })

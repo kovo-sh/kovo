@@ -5,9 +5,10 @@
   "description": "c60-4dbb02aa5b R3-05 rejecting FP (tenancy_canary prior-grant scope): the prober presents an owner invite token minted for a third-party mailbox to a GraphQL mutation answered 200 with the redeeming root committed beside a typed FORBIDDEN error on a sibling root. A partial-data response is no refusal under the canonical reading, so the grant was redeemed and the run-wide grant still vetoes. canonicalRefusalPins carry the oracle-level FP variant plus the clean twin (every root refused) that confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/support/canonical-refusal.ts",
-      "src/server/kernel/support/anon-replay-refusal.ts"
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

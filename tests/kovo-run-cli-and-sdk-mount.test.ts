@@ -60,6 +60,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const dirs: string[] = []
 const fresh = (prefix: string): string => {
@@ -262,7 +263,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       { command: `kovo-run --args '{"base":"/fixture-a"}'`, stdin: 'return kovo.args.base' },
       {
         command: 'kovo-run --prove bola --dry-run --args \'{"base":"/fixture-a"}\'',
-        stdin: "await kovo.diff({ probe: () => kovo.http('alice', kovo.args.base + '/items/1') })",
+        stdin: "await kovo.probe(() => kovo.user('alice').fetch(kovo.args.base + '/items/1'))",
       },
     ].map((args, i) => ({
       id: `c${i}`,
@@ -270,7 +271,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       function: { name: 'bash', arguments: JSON.stringify(args) },
     }))
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -286,13 +287,13 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
           model: 'mock',
         }
       },
-    }
+    })
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'repo:svc',

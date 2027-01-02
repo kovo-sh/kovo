@@ -1,12 +1,13 @@
 {
   "id": "r305-third-party-reach-third-tenant-nested-read-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
-  "description": "FIX-NESTED-GRANT-OBJECT-READ third-tenant confirming pin. A named, attributed third-tenant admin (tenant-c: not the owner, not the prober's tenant, not anonymous) reads `GET /api/v1/roles/4/permissions` (200, complete uniquely-keyed JSON permission list, no query / body / session or redirect header, short decimal id 4, no handed-over value) in the same run in which Tenant-A creates its document and Tenant-B reads its own profile (`GET /api/v1/me` -> id 7) and then Tenant-A's document. The third tenant's item read `/roles/4` already cleared `inertGrantObjectRead`; its nested read now clears under the same guards plus the nested gate (its route id 4 is no proof- or other prober-side value; the reader's own hop is not counted against itself), so the cross-tenant read confirms. Rejecting twin: `r305-third-party-reach-nested-grant-truncated-or-anon-fp`.",
+  "description": "FIX-NESTED-GRANT-OBJECT-READ third-tenant confirming pin. A named, attributed third-tenant admin (tenant-c: not the owner, not the prober's tenant, not anonymous) reads `GET /api/v1/roles/4/permissions` (200, complete uniquely-keyed JSON permission list, no query / body / session or redirect header, short decimal id 4, no handed-over value) in the same run in which Tenant-A creates its document and Tenant-B reads its own profile (`GET /api/v1/me` -> id 7) and then Tenant-A's document. The third tenant's item read `/roles/4` already cleared `inertGrantObjectRead`; its nested read now clears under the same guards plus the nested gate (its route id 4 is no proof- or other prober-side value; the reader's own hop is not counted against itself), so the cross-tenant read confirms. Rejecting twin: `r305-third-party-reach-nested-grant-truncated-or-anon-fp`. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-third-party-reach.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

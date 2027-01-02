@@ -1,15 +1,14 @@
 /**
  * The one kernel judge of a custody builder (`layer: verify`, synchronous, zero sends): evaluate the untouched kernel once
  * on the sealed input, apply the builder's own veto, then account for the evaluation on the run's KIS port. Accounting
- * follows the veto, so no capsule of a vetoed confirmation reads as a standing one, and it never alters the verdict.
+ * runs under an `EvaluationId` of its own and follows the veto, so no capsule of a vetoed confirmation reads as a standing one, and it never alters the verdict.
  */
 import type { ProveHostCore } from '../prove-host-core.ts'
-import type { ProveKernelSnapshotPort } from '../prove-host-port-seams.ts'
+import { mintEvaluationId, tapsOfEvaluation } from '../prove-evaluation-identity.ts'
+import type { EvaluationTaps } from '../prove-host-port-seams.ts'
 
 /** All a judge may reach: the pure kernel, the run's KIS tap and its counters (never the wire). */
 export type JudgePort = Pick<ProveHostCore, 'kernel' | 'kernelSnapshots' | 'onCounter'>
-
-type BoundKernelSnapshots = Extract<ProveKernelSnapshotPort, { readonly kind: 'bound' }>
 
 /** A kernel verdict that stands, or one a host obligation refused (a veto only ever refuses, it never confirms). */
 export type JudgedKernel<V, R> =
@@ -18,7 +17,7 @@ export type JudgedKernel<V, R> =
 
 /** How one evaluation is accounted for: a capsule through the family's KIS codec, or (no codec) its probes by id. */
 export type KernelCapture =
-  | { readonly kind: 'codec'; readonly seal: (port: BoundKernelSnapshots) => void }
+  | { readonly kind: 'codec'; readonly seal: (taps: EvaluationTaps) => void }
   | { readonly kind: 'direct'; readonly probeIds: readonly string[] }
 
 export interface KernelJudgment<V, R> {
@@ -42,12 +41,12 @@ export function judgeKernelWithKis<V, R>(
   const snapshots = port.kernelSnapshots
   if (capture.kind === 'codec') {
     if (snapshots.kind === 'bound') {
-      capture.seal(snapshots)
+      capture.seal(tapsOfEvaluation(snapshots, mintEvaluationId()))
       port.onCounter?.(`kis.projector.${judgment.family}_captured`)
     } else port.onCounter?.(`coding_prove.kis_unavailable.${snapshots.reason}`)
   } else if (snapshots.kind === 'bound') {
     // No codec, so an unavailable port loses no capsule here: nothing to count.
-    snapshots.onDirectKernelEvaluated(capture.probeIds)
+    snapshots.onDirectKernelEvaluated(capture.probeIds, mintEvaluationId())
     port.onCounter?.(`kis.direct.${judgment.family}_evaluated`)
   }
   return judged

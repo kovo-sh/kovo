@@ -5,7 +5,7 @@
   "description": "batch-5apps P0-2: the member's denied control on a state-changing operation is an anti-forgery 403 (the member request omitted the anti-forgery header the owner control carried), not a role denial; the same member later succeeds on the identical request once it carries its own valid anti-forgery token. The owner 2xx plus member anti-forgery 403 is no role differential, so the member's success unlocks nothing and the kernel must reject intra_tenant_rbac.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts",
       "src/server/core/http/credential-headers.ts"
     ],

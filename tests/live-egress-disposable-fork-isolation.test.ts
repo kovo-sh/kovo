@@ -23,6 +23,7 @@ const FORK: DisposableEgressHop = {
     loopbackOrigin: 'http://127.0.0.1:59001',
     canonicalOrigin: LAB,
     s0Epoch: null,
+    templateId: null,
   },
 }
 
@@ -199,6 +200,31 @@ describe('a read whose IDs the host could not see taints its collection (find-or
       feed(port, CANONICAL, { ...FIND, status: 202 }, { id: 7 })
       feed(port, CANONICAL, { ...FIND, respHeaders: { location: '/api/items/7' } }, undefined)
       assert.equal(lookup(ledger), 'not_disposable')
+    }
+  })
+
+  it('an unfollowed 302 / 303 to a row of a tainted collection never binds it', () => {
+    const list = { method: 'GET', pathAndQuery: '/notes', status: 200, body: '<li>7</li>' }
+    const redirect = (status: number, id: string) => ({
+      ...{ method: 'POST', pathAndQuery: '/notes', status, body: '' },
+      respHeaders: { location: `/notes/${id}` },
+    })
+    const mint = 'kovo_canary1234abcd'
+    for (const status of [302, 303]) {
+      const { port, ledger } = tracked()
+      feed(port, CANONICAL, list, undefined)
+      feed(port, CANONICAL, redirect(status, '7'), undefined)
+      assert.equal(lookup(ledger, '/notes/7'), 'not_disposable')
+      // The run's own mint in the Location proves the row is new.
+      feed(port, { roundMints: [mint] }, redirect(status, mint), undefined)
+      assert.equal(lookup(ledger, `/notes/${mint}`), 'disposable_run_created')
+
+      // Clean twins: a list read in full, and a row created before the unreadable read.
+      const seen = tracked()
+      feed(seen.port, CANONICAL, { ...list, body: '[{"id":1}]' }, [{ id: 1 }])
+      feed(seen.port, CANONICAL, redirect(status, '7'), undefined)
+      feed(seen.port, CANONICAL, list, undefined)
+      assert.equal(lookup(seen.ledger, '/notes/7'), 'disposable_run_created')
     }
   })
 

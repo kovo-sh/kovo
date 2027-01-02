@@ -48,7 +48,8 @@ export const isFrozenForkRole = (role: string): boolean => role.includes(FROZEN_
 /**
  * Optional structural isolation marker: `'isolated'` keeps a baseline persona request on its own
  * assignment-siloed jar (verification / ephemeral clones). Verification group roles
- * (`setup` / `control` / `probe` / `cleanup`) and explicit `session` labels are always isolated.
+ * (`setup` / `control` / `probe` / `cleanup`) and explicit `session` labels are always isolated. With a `session` label
+ * the jar also stands alone: it neither clones nor fills the persona's baseline (`JarPolicyInput.standsAlone`).
  */
 export interface JarIsolationScope {
   jarIsolation?: 'isolated'

@@ -1,7 +1,8 @@
 /**
- * Canonical test factory for a run's `SwarmBoard` with its REQUIRED fact plane bound (exact-value vault scrubber,
- * counter sink, durable mirror) — the same binding `coordinator-engine.ts` performs right after construction.
+ * Canonical test factory for a run's `SwarmBoard` with its REQUIRED fact plane (exact-value vault scrubber, counter sink,
+ * durable mirror) and an empty surface ledger bound — the same binding `coordinator-engine.ts` performs right after construction.
  */
+import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import type { BoardLeadHost } from '../../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import type { WorkerStopCause } from '../../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
@@ -24,11 +25,10 @@ export interface FactBoundBoard {
 
 export function factBoundBoard(
   opts: {
-    readonly onTruncated?: (omittedBytes: number) => void
     readonly secrets?: readonly NamedSecret[]
   } = {},
 ): FactBoundBoard {
-  const board = new SwarmBoard(opts.onTruncated ?? (() => undefined))
+  const board = new SwarmBoard()
   const mirrored: SwarmSharedFact[] = []
   const counters = new Map<string, number>()
   board.bindFactPlane({
@@ -36,13 +36,13 @@ export function factBoundBoard(
     count: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     mirror: fact => void mirrored.push(fact),
   })
+  board.leads.bindDeclaredVariants(new RunSurfaceLedger())
   return { board, mirrored, counters }
 }
 
-/** The lead verbs' host facts for a run with no checkout and no recorded exchange (`over` replaces members). */
+/** The lead verbs' host facts for a run with no recorded exchange (`over` replaces members). */
 export function boardLeadHost(over: Partial<BoardLeadHost> = {}): BoardLeadHost {
   return {
-    repoRoot: () => null,
     readWire: cursor => ({ rows: [], cursor }),
     recordAcquittal: () => undefined,
     ...over,

@@ -1,54 +1,81 @@
 /**
  * Middle layer of the `ContainerSupervisor` class chain: Docker container/artifact removal with
  * registry-row reconciliation, signal-hook arming, synchronous crash reaping, and graceful stop.
- * Label scans and orphan recovery live in the `ContainerSupervisor` facade class.
+ * Label scans and orphan recovery live in the `ContainerSupervisor` facade class; the bounded forwarder close and the
+ * snapshot-VM kill pass live in `container-supervisor-forwarders.ts` and `container-supervisor-vm-reap.ts`.
  */
-import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Server as TcpServer, Socket } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS,
   LAB_CONTAINER_RM_TIMEOUT_MS,
 } from '../../run-safety-budgets.ts'
-import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
+import { isOk } from '../../core/fx/result.ts'
+import { LAB_LABELS, removeLabTempDirs, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import {
+  isStoppingIn,
+  type Lab,
+  type LabStop,
+  On,
+  onlyContainers,
+  servingIn,
+  stackIn,
+} from '../lab/lab-machine.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
+import { resourcesEmpty, resumeContainer } from './container-supervisor-artifact-helpers.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
   LabArtifactCleanup,
   LabContainerStore,
   LabRecoveryResult,
+  LabVmCloneRecord,
+  LabVmTemplateRecord,
+  LedgerClaim,
   PersistedLabContainerRef,
-  RunArtifact,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
+import {
+  FORWARDER_CLOSE_GRACE_MS,
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from './container-supervisor-forwarders.ts'
 import {
   detachRunNetworkEndpoints,
   isDockerProxyDeniedError,
   removeDockerArtifact,
 } from './container-supervisor-proxy-denial.ts'
-import { removeLabRunRecord } from './container-supervisor-records.ts'
+import { readLabRunRecord, removeLabRunRecord } from './container-supervisor-records.ts'
 import { ContainerSupervisorRegistry, errorText } from './container-supervisor-registry.ts'
+import { VM_EXIT_POLL_MS, reapVms } from './container-supervisor-vm-reap.ts'
+import type { VmCustody, VmReap } from './container-supervisor-vm-reap.ts'
 import {
   dockerArgvBatches,
   exitReapDeadline,
+  isRemovalInProgress,
   labContainerRmArgs,
   registerExitReaper,
   removeContainersSync,
 } from './sandbox-exit-hooks.ts'
 
+export {
+  FORWARDER_CLOSE_GRACE_MS,
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from './container-supervisor-forwarders.ts'
+export type { ForwarderCloseOutcome } from './container-supervisor-forwarders.ts'
+export {
+  PROC_VM_PROCESSES,
+  VM_EXIT_POLL_MS,
+  killVmGroup,
+  vmNameIn,
+} from './container-supervisor-vm-reap.ts'
 export { labContainerRmArgs } from './sandbox-exit-hooks.ts'
 
-/**
- * Docker refused a `container rm` only because the container is momentarily busy: another removal of it is already in
- * progress, or its mounts are still releasing. Anything else (a hard failure) is never retried.
- */
-function isTransientRemovalBusy(failure: string): boolean {
-  const msg = failure.toLowerCase()
-  return msg.includes('is already in progress') || msg.includes('device or resource busy')
-}
+/** Docker tried a `container rm` and failed only because the container's mounts are still releasing. */
+const isMountBusy = (failure: string): boolean =>
+  failure.toLowerCase().includes('device or resource busy')
 
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
@@ -99,67 +126,51 @@ async function listRunLabel(
   }
 }
 
-/**
- * Grace window for in-flight forwarder traffic during teardown. `server.close()` alone waits for
- * every client socket, so a lingering keep-alive / SSE / WebSocket client would stall teardown
- * before `docker rm --force`; after the grace the tracked sockets are destroyed, and after a second
- * grace teardown proceeds regardless (removing the proxy container severs any untracked relay).
- */
-// kovo-cap: physical:LAB_TEARDOWN_LIVENESS_GUARD — bounded forwarder close before docker rm --force.
-export const FORWARDER_CLOSE_GRACE_MS = 1_000
-
-/** Live client sockets per forwarder; weakly keyed so a dropped server never pins its sockets. */
-const FORWARDER_SOCKETS = new WeakMap<TcpServer, Set<Socket>>()
-
-export function trackForwarderSockets(server: TcpServer): void {
-  if (FORWARDER_SOCKETS.has(server)) return
-  const sockets = new Set<Socket>()
-  FORWARDER_SOCKETS.set(server, sockets)
-  server.on('connection', (socket: Socket) => {
-    sockets.add(socket)
-    socket.once('close', () => sockets.delete(socket))
-  })
-}
-
-export type ForwarderCloseOutcome = 'closed' | 'forced' | 'abandoned'
-
-/**
- * Close a run's loopback forwarder within a bounded time: graceful close first, then destroy the
- * tracked client sockets, then give up waiting. Never hangs teardown on a client-held socket.
- */
-export async function closeForwarderBounded(
-  server: TcpServer,
-  graceMs: number = FORWARDER_CLOSE_GRACE_MS,
-): Promise<ForwarderCloseOutcome> {
-  // The close callback also fires with ERR_SERVER_NOT_RUNNING for an already-closed server.
-  const closed = new Promise<true>(res => server.close(() => res(true)))
-  const waitGrace = async (): Promise<boolean> => {
-    let timer: NodeJS.Timeout | undefined
-    const expired = new Promise<false>(res => {
-      timer = setTimeout(() => res(false), graceMs)
-      timer.unref()
-    })
-    try {
-      return await Promise.race([closed, expired])
-    } finally {
-      clearTimeout(timer)
+/** Claims by what removes them. */
+function claimedNames(claims: readonly LedgerClaim[]) {
+  const containers: string[] = []
+  const volumes: string[] = []
+  const forkNetworks: string[] = []
+  const scratchDirs: string[] = []
+  const images: string[] = []
+  const pausedContainers: string[] = []
+  const vmTemplates: LabVmTemplateRecord[] = []
+  const vmClones: LabVmCloneRecord[] = []
+  for (const claim of claims) {
+    switch (claim.kind) {
+      case 'container':
+        containers.push(claim.name)
+        break
+      case 'volume':
+        volumes.push(claim.name)
+        break
+      case 'fork_network':
+        forkNetworks.push(claim.name)
+        break
+      case 'proxy_dir':
+      case 'left_dir':
+        scratchDirs.push(claim.path)
+        break
+      case 'image':
+        images.push(claim.name)
+        break
+      case 'paused_container':
+        pausedContainers.push(claim.containerId)
+        break
+      case 'vm_template':
+        vmTemplates.push({ templateDir: claim.templateDir, pidNs: claim.pidNs })
+        break
+      case 'vm_clone': {
+        const { vmToken, overlayDir, socketDir, pidNs } = claim
+        vmClones.push({ vmToken, overlayDir, socketDir, pidNs })
+        break
+      }
+      default:
+        assertNever(claim)
     }
   }
-  if (await waitGrace()) return 'closed'
-  for (const socket of FORWARDER_SOCKETS.get(server) ?? []) socket.destroy()
-  return (await waitGrace()) ? 'forced' : 'abandoned'
-}
-
-/** Claim names by the engine verb that removes them. */
-function claimedNames(claims: readonly RunArtifact[]) {
-  const named = (kind: 'container' | 'volume' | 'fork_network'): string[] =>
-    claims.flatMap(c => (c.kind === kind ? [c.name] : []))
-  return {
-    containers: named('container'),
-    volumes: named('volume'),
-    forkNetworks: named('fork_network'),
-    proxyDirs: claims.flatMap(c => (c.kind === 'proxy_dir' ? [c.path] : [])),
-  }
+  const names = { containers, volumes, forkNetworks, scratchDirs, images, pausedContainers }
+  return { ...names, vmTemplates, vmClones }
 }
 
 export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegistry {
@@ -183,17 +194,53 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     },
   ): Promise<LabRecoveryResult[]>
 
+  /** {@link reapVms} for the async paths, under the same bound as one container removal. */
+  protected async drainVms(runId: string, vms: VmCustody): Promise<VmReap> {
+    const deadlineAtMs = Date.now() + LAB_CONTAINER_RM_TIMEOUT_MS
+    const pass = reapVms(runId, vms, this.vmProcesses, this.ownerPidNs, deadlineAtMs)
+    let step = pass.next()
+    while (!step.done) {
+      await delay(VM_EXIT_POLL_MS)
+      step = pass.next()
+    }
+    return step.value
+  }
+
+  /**
+   * Resume the live containers a freeze of this run left paused (a crash between its `pause` and `unpause`). They are the
+   * target's, not the run's: none is ever removed. Returns the ones that may still be paused.
+   */
+  protected async resumePaused(runId: string, ids: readonly string[]): Promise<string[]> {
+    const outcomes = await Promise.all(
+      ids.map(id => resumeContainer((argv, signal) => this.docker(argv, signal), id)),
+    )
+    const resumed = outcomes.filter(outcome => outcome === 'removed').length
+    if (resumed > 0)
+      console.warn(
+        `[container-supervisor] lab run ${runId}: resumed ${resumed} live container(s) an S_0 freeze left paused`,
+      )
+    return ids.filter((_, i) => outcomes[i] === 'retained')
+  }
+
+  private drainVmsSync(runId: string, vms: VmCustody, deadlineAtMs: number): VmReap {
+    const pass = reapVms(runId, vms, this.vmProcesses, this.ownerPidNs, deadlineAtMs)
+    const pause = new Int32Array(new SharedArrayBuffer(4))
+    let step = pass.next()
+    while (!step.done) {
+      Atomics.wait(pause, 0, 0, VM_EXIT_POLL_MS)
+      step = pass.next()
+    }
+    return step.value
+  }
+
   protected override onArtifactClaimed(): void {
     registerExitReaper(this)
   }
 
-  registerActiveRun(runId: string, state: SupervisedTargetState): void {
+  override registerActiveRun(runId: string, state: SupervisedTargetState): void {
     registerExitReaper(this)
     trackForwarderSockets(state.forwarder)
-    this.inFlightBootIds.delete(runId)
-    this.absorbBootRecord(runId, state)
-    this.active.set(runId, state)
-    this.persistState(runId)
+    super.registerActiveRun(runId, state)
   }
 
   async tryDocker(args: string[], signal?: AbortSignal): Promise<boolean> {
@@ -236,13 +283,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       ['container', 'stop', '--time', '0', containerName],
       AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS),
     )
-    const rm = labContainerRmArgs(containerName)
-    let rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
-    if (rmFailure !== null && isTransientRemovalBusy(rmFailure)) {
-      // A competing removal (or a still-unmounting volume) holds the container: re-issue once after a short backoff.
-      await delay(LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS)
-      rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
-    }
+    const rmFailure = await this.settledRmFailure(containerName)
     if (rmFailure === null) {
       this.deleteContainerRow(storage, runId, containerName)
       return 'removed'
@@ -267,6 +308,32 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         (stopFailure === null ? '' : `; docker container stop --time 0 failed: ${stopFailure}`),
     )
     return 'retained'
+  }
+
+  /**
+   * `container rm`, answered once Docker has settled it: `null` on success, else the failure's text. A removal already in
+   * progress is no answer yet (on a loaded engine a `--rm` container takes seconds to go), so it is asked again until it
+   * ends, for as long as one removal may take; if that removal failed, the next `rm` says why. Busy mounts get one
+   * re-issue; any other failure none.
+   */
+  private async settledRmFailure(containerName: string): Promise<string | null> {
+    const rm = () =>
+      this.dockerFailure(
+        labContainerRmArgs(containerName),
+        AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS),
+      )
+    const giveUpAt = Date.now() + LAB_CONTAINER_RM_TIMEOUT_MS
+    let failure = await rm()
+    let mountRetried = false
+    while (failure !== null) {
+      if (isRemovalInProgress(failure)) {
+        if (Date.now() >= giveUpAt) break
+      } else if (isMountBusy(failure) && !mountRetried) mountRetried = true
+      else break
+      await delay(LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS)
+      failure = await rm()
+    }
+    return failure
   }
 
   /**
@@ -417,7 +484,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
 
   /**
    * Sweep a failed boot's containers. What the engine still holds is claimed into the write-ahead record, which
-   * `clearBooting` disowns for `recoverAll`. Never throws: the caller is already reporting the boot failure.
+   * the end of that boot disowns for `recoverAll`. Never throws: the caller is already reporting the boot failure.
    */
   async sweepFailedBoot(runId: string): Promise<void> {
     const sweep = await this.sweepOrphanContainersForRun(runId)
@@ -465,8 +532,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
 
   /**
    * Synchronous best-effort reaping used from SIGINT/SIGTERM/SIGHUP/exit handlers where async cleanup
-   * cannot run: the containers of every active run and every ledgered claim (attach-only runs, forks) go first in
-   * shared batches, then each run's artifacts.
+   * cannot run: live containers a freeze paused are resumed first; the containers of every active run and every ledgered claim (attach-only runs, forks) go first in
+   * shared batches, then each run's artifacts. VM clones are signalled even past the deadline (no engine call).
    * No engine command starts past `deadlineAtMs`. `spawnDockerSync` yields `''` on any failure, so a
    * network/volume counts as removed only when Docker echoes its name back; otherwise the crash record is
    * kept so the next `recoverAll` reaps it (and its `/28` subnet) instead of leaking it unrecorded.
@@ -480,11 +547,17 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       name !== '' && engine(args).trim().split(/\s+/).includes(name)
     const containers: string[] = []
     const runs = new Map(
-      [...new Set([...this.active.keys(), ...this.ledgeredRunIds()])].map(runId => [
+      [...new Set([...this.labs.known(), ...this.ledgeredRunIds()])].map(runId => [
         runId,
-        { state: this.active.get(runId), claims: this.ownedArtifacts(runId) },
+        { state: stackIn(this.labs.read(runId)), claims: this.ownedArtifacts(runId) },
       ]),
     )
+    const resumed = new Set<string>()
+    for (const { claims } of runs.values())
+      for (const id of claimedNames(claims).pausedContainers) {
+        const isPaused = ['inspect', '--type', 'container', '--format', '{{.State.Paused}}', id]
+        if (removedSync(['unpause', id], id) || engine(isPaused).trim() === 'false') resumed.add(id)
+      }
     for (const [runId, { state, claims }] of runs) {
       const listed = engine(['ps', '-aq', '--filter', `label=${LAB_LABELS.run}=${runId}`])
       containers.push(
@@ -502,7 +575,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       if (args[1] === 'rm') for (const name of out.trim().split(/\s+/)) containersGone.add(name)
       return out
     })
-    const claimGone = (claim: RunArtifact): boolean => {
+    const claimGone = (claim: LedgerClaim, vmsLeft: VmCustody): boolean => {
       switch (claim.kind) {
         case 'container':
           return containersGone.has(claim.name)
@@ -514,14 +587,23 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
           return gone
         }
         case 'proxy_dir':
-          safeRemoveLabTempDir(claim.path, [LAB_PATHS.proxyPrefix])
-          return !existsSync(claim.path)
+        case 'left_dir':
+          return removeLabTempDirs([claim.path]).left.length === 0
+        case 'image':
+          return removedSync(['image', 'rm', '--force', claim.name], claim.name)
+        case 'paused_container':
+          return resumed.has(claim.containerId)
+        case 'vm_template':
+          return !vmsLeft.vmTemplates.some(vm => vm.templateDir === claim.templateDir)
+        case 'vm_clone':
+          return !vmsLeft.vmClones.some(vm => vm.vmToken === claim.vmToken)
         default:
           return assertNever(claim)
       }
     }
     for (const [runId, { state, claims }] of runs) {
-      const claimsGone = claims.filter(claimGone)
+      const vmsLeft = this.drainVmsSync(runId, claimedNames(claims), deadlineAtMs)
+      const claimsGone = claims.filter(claim => claimGone(claim, vmsLeft))
       const claimsLeft = claims.length - claimsGone.length
       if (!state) {
         for (const claim of claimsGone) this.releaseArtifact(runId, claim, 'removed')
@@ -540,31 +622,62 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         image =>
           LAB_IMAGE_REF_RE.test(image) && !removedSync(['image', 'rm', '--force', image], image),
       )
-      safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-      safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
+      const dirsLeft = removeLabTempDirs([state.handle.sanitizedRepoDir, state.proxyDir]).left
       this.dropClaims(runId, claims)
-      if (networkGone && volumesLeft.length + imagesLeft.length + claimsLeft === 0) {
-        if (!this.inFlightBootIds.has(runId)) removeLabRunRecord(this.stateDir, runId)
+      if (
+        networkGone &&
+        volumesLeft.length + imagesLeft.length + dirsLeft.length + claimsLeft === 0
+      ) {
+        if (!this.isBooting(runId)) removeLabRunRecord(this.stateDir, runId)
       } else
         console.warn(
           `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll ` +
-            `(${imagesLeft.length} image(s), ${claimsLeft} claimed artifact(s) pending)`,
+            `(${imagesLeft.length} image(s), ${dirsLeft.length} scratch folder(s), ${claimsLeft} claimed artifact(s) pending)`,
         )
     }
-    this.active.clear()
+    for (const runId of runs.keys()) this.labs.send(runId, On.Reaped())
   }
 
+  /** Stops the run's lab, or what `by` knows of the run when it has none. Every caller waits until it is really gone. */
+  async stopLab(runId: string, by: LabStop): Promise<void> {
+    // A boot that failed by itself first gives back what it took; that end is its own, not this stop's.
+    const own = (s: Lab) => isStoppingIn(s) && s.then.kind === 'fail'
+    if (own(this.labs.read(runId))) await this.labs.until(runId, s => !own(s))
+    this.labs.send(runId, On.Stop({ by }))
+    const end = await this.labs.until(runId, s => !isStoppingIn(s))
+    if (end.kind === 'Failed') throw end.failure.error
+  }
+
+  /** Stops only the containers. A boot is not cancelled: the lab it replaces goes, and it goes on. */
   async stopRun(runId: string): Promise<void> {
-    const state = this.active.get(runId)
+    if (this.labs.read(runId).kind === 'Booting') return this.removeReplaced(runId)
+    await this.stopLab(runId, onlyContainers)
+  }
+
+  /**
+   * For the boot's own work: removes the lab it replaces, and the boot goes on. A stop that came first removes that
+   * lab itself, but only after this boot has ended: waiting for it here would never end.
+   */
+  async removeReplaced(runId: string): Promise<void> {
+    const now = this.labs.read(runId)
+    const old = now.kind === 'Booting' ? servingIn(now) : undefined
+    if (old === undefined) return
+    this.labs.send(runId, On.Replace())
+    await this.removeContainers(runId, old)
+  }
+
+  protected override async removeContainers(
+    runId: string,
+    state: SupervisedTargetState | undefined,
+  ): Promise<void> {
     if (!state) {
-      // A booting run's write-ahead record is owned by the boot, and one naming live claims by the forks that hold
-      // them: neither is dropped by a stray stop.
-      if (!this.inFlightBootIds.has(runId) && !this.hasOwnedArtifacts(runId))
-        removeLabRunRecord(this.stateDir, runId)
+      // A record naming live claims is owned by the forks that hold them: a stray stop never drops it. Nor does it
+      // drop one still naming anything, or one that cannot be read.
+      if (this.hasOwnedArtifacts(runId)) return
+      const record = readLabRunRecord(this.stateDir, runId)
+      if (isOk(record) && resourcesEmpty(record.value)) removeLabRunRecord(this.stateDir, runId)
       return
     }
-    this.active.delete(runId)
-
     const forwarderClose = await closeForwarderBounded(state.forwarder)
     if (forwarderClose === 'abandoned') {
       console.warn(
@@ -575,6 +688,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     // Forks are disposed before their run stops: a claim still held is one their teardown could not remove.
     const claims = this.ownedArtifacts(runId)
     const claimed = claimedNames(claims)
+    const pausedContainers = await this.resumePaused(runId, claimed.pausedContainers)
     const containerTargets = [
       ...new Set([state.proxyContainerName, ...state.containerNames, ...claimed.containers]),
     ]
@@ -583,19 +697,20 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     )
     const sweep = await this.sweepOrphanContainersForRun(runId)
     const labelledImages = await this.labelListing('image', runId)
+    const vms = await this.drainVms(runId, claimed)
     const bridges = await this.drainNetworks(claimed.forkNetworks, new Set())
     const leftover = await this.cleanupDockerArtifacts({
       runId,
       volumes: [...state.volumes, ...claimed.volumes],
       images: [
         ...state.builtImages,
+        ...claimed.images,
         ...(labelledImages.kind === 'listed' ? labelledImages.ids : []),
       ],
       networkName: state.handle.networkName,
     })
-    safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-    for (const dir of [state.proxyDir, ...claimed.proxyDirs])
-      safeRemoveLabTempDir(dir, [LAB_PATHS.proxyPrefix])
+    const { sanitizedRepoDir, startedAt } = state.handle
+    const dirs = removeLabTempDirs([sanitizedRepoDir, state.proxyDir, ...claimed.scratchDirs])
     this.dropClaims(runId, claims) // whatever the engine still holds is in the residual below
     this.settleRunRecord(
       runId,
@@ -608,18 +723,13 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         forkNetworks: bridges.remaining,
         volumes: leftover.volumes,
         images: leftover.images,
+        pausedContainers,
+        vmTemplates: vms.vmTemplates,
+        vmClones: vms.vmClones,
+        leftDirs: dirs.left,
         listingIncomplete: labelledImages.kind === 'unlisted' || sweep.kind === 'unproven',
       },
-      {
-        sanitizedRepoDir: state.handle.sanitizedRepoDir,
-        proxyDir: state.proxyDir,
-        startedAt: state.handle.startedAt,
-      },
+      startedAt,
     )
-  }
-
-  async stopAll(): Promise<void> {
-    const ids = [...this.active.keys()]
-    await Promise.all(ids.map(id => this.stopRun(id)))
   }
 }

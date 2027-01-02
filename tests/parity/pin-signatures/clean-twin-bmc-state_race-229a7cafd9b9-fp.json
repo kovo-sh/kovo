@@ -1,4 +1,4 @@
 {
   "id": "clean-twin-bmc-state_race-229a7cafd9b9-fp",
-  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+  "signature": "surviving_evaluator/causal_trace:probe_value_monotonic"
 }

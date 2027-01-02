@@ -29,9 +29,13 @@
  *    `merge_checks_first` admits only the merge train's own class (pool-admission-order `merge-gate`: `merge-gate` and
  *    `merge-train-check` kinds), refuses every other class with `node_role_gate_only`, and is ranked first for merge
  *    checks (pool-scheduler `selectNode` via `partitionByNodeRole`); remaining shards spill through normal placement.
- *  - `gateDisabled` (compute-pool.json node flag, pool-registry): whatever its role, the node refuses the gate classes
- *    (`merge-gate`, `static-check`: merge gates, merge-train checks, worker gates, pre-enqueue checks, KVM certs) with
- *    `node_gate_disabled`, and keeps taking `worker`-class jobs (coding workers, research, ops). For a slower node.
+ *    Its `admitsKinds` are admitted too, beside a running merge gate as well, under the room rules of every other node
+ *    (W3-CHECKS-BESIDE-GATES a).
+ *  - `gateDisabled` (compute-pool.json node flag, pool-registry): whatever its role, the node refuses the `merge-gate`
+ *    class (merge gates, merge-train checks: a landing waits for its slowest shard) with `node_gate_disabled`. It takes
+ *    every other class: pre-enqueue checks and the rest of `static-check`, coding workers, research, ops
+ *    (PRECHECK-W4 a: barred there too, each pre-enqueue check ran beside the landing gates). A static check waits while
+ *    a scan holds a `*.quiet.lock` there (pool-headroom `scan_running`). For a slower node.
  */
 
 export const RESERVES = Object.freeze({
@@ -110,7 +114,11 @@ export const JOB_PROFILES = Object.freeze({
     headlessOnly: true,
     sandbox: 'untrusted_target',
   }),
-  /** kovo-dispatch post-job pinned-Opus session (R3-05 reviewer / pre-merge self-repair): a coding worker. */
+  /**
+   * kovo-dispatch post-job pinned session (R3-05 reviewer / pre-merge self-repair): a coding worker. Billed I/O-bound
+   * like every `requiresClaude` kind (pool-headroom-cost `billedProfile`: 0.5 cores, 2 GB), never at these numbers; the
+   * tests a session starts are covered by the node's live load. The repair after a rejection is a `coding-worker`.
+   */
   'kernel-review': profile(4, 8, 5, { requiresClaude: true, remoteWorkerRamBudget: true }),
   /** kovo-dispatch post-job `worker-gate.sh --preflight` (scripts/lib/post-job-placement.mts): a gate. */
   'preflight-review': profile(8, 20, 10),
@@ -168,16 +176,23 @@ export const DEFAULT_POOL = Object.freeze([
   Object.freeze({ name: 'kovo-worker-3', host: 'kovo-worker-3', local: false, interactive: false }),
 ])
 
-/** Placement roles: the workload classes (pool-admission-order `WorkloadClass`) each role admits. */
+/** Placement roles: the workload classes (pool-admission-order `WorkloadClass`) each role admits, plus extra job kinds. */
 const NODE_ROLES = Object.freeze({
-  general: Object.freeze({ admits: Object.freeze(['merge-gate', 'static-check', 'worker']) }),
-  merge_checks_first: Object.freeze({ admits: Object.freeze(['merge-gate']) }),
+  general: Object.freeze({
+    admits: Object.freeze(['merge-gate', 'static-check', 'worker']),
+    admitsKinds: Object.freeze([]),
+  }),
+  merge_checks_first: Object.freeze({
+    admits: Object.freeze(['merge-gate']),
+    // W3-CHECKS-BESIDE-GATES a: pre-queue checks also run here, under the same room rules as on other nodes.
+    admitsKinds: Object.freeze(['pre-enqueue-check']),
+  }),
 })
-/** kovo-worker-3 (MS-A2, 32 cores, 60 GB) is dedicated to merge-gate / merge-train-check (GATE-NODE a). */
+/** kovo-worker-3 (MS-A2, 32 cores, 60 GB) puts merge-gate / merge-train-check first (GATE-NODE a). */
 const NODE_ROLE_ASSIGNMENTS = Object.freeze({ 'kovo-worker-3': 'merge_checks_first' })
 /** Permanent refusal reason of a class a node's role does not admit. */
 const NODE_ROLE_GATE_ONLY_REASON = 'node_role_gate_only'
-/** Permanent refusal reason of a gate class on a `gateDisabled` node. */
+/** Permanent refusal reason of the `merge-gate` class on a `gateDisabled` node. */
 const NODE_GATE_DISABLED_REASON = 'node_gate_disabled'
 
 /**
@@ -192,12 +207,13 @@ export function nodeRole(node) {
 }
 
 /**
- * Split placeable nodes for a job of `workloadClass`: `admitted` (role admits the class), `refused` rejection rows
- * (`node_role_gate_only`, or `node_gate_disabled` for a gate class on a `gateDisabled` node), and `preferred` (the
- * admitted `merge_checks_first` nodes: ranked first for merge checks;
- * empty for every other class). Throws on an unknown role or class (fail closed, never a silent admit).
+ * Split placeable nodes for a job of kind `jobKind` and class `workloadClass`: `admitted` (the role admits it),
+ * `refused` rejection rows (permanent: `node_role_gate_only`, or `node_gate_disabled` for the `merge-gate`
+ * class on a `gateDisabled` node), and `preferred` (the admitted `merge_checks_first` nodes: ranked first for merge
+ * checks; empty for every other class). Live leases play no part: room is judged later, per node. Throws on an unknown
+ * role or class (fail closed, never a silent admit).
  */
-export function partitionByNodeRole(nodes, workloadClass) {
+export function partitionByNodeRole(nodes, { jobKind, workloadClass }) {
   if (!NODE_ROLES.general.admits.includes(workloadClass))
     throw new TypeError(`pool-profiles: unknown workload class ${JSON.stringify(workloadClass)}`)
   const admitted = []
@@ -208,10 +224,11 @@ export function partitionByNodeRole(nodes, workloadClass) {
     const spec = Object.hasOwn(NODE_ROLES, role) ? NODE_ROLES[role] : null
     if (!spec) throw new TypeError(`pool-profiles: unknown node role ${JSON.stringify(role)}`)
     if (!spec.admits.includes(workloadClass)) {
-      refused.push({ node: node.name, reason: NODE_ROLE_GATE_ONLY_REASON, role })
+      if (spec.admitsKinds.includes(jobKind)) admitted.push(node)
+      else refused.push({ node: node.name, reason: NODE_ROLE_GATE_ONLY_REASON, role })
       continue
     }
-    if (workloadClass !== 'worker' && node.gateDisabled === true) {
+    if (workloadClass === 'merge-gate' && node.gateDisabled === true) {
       refused.push({ node: node.name, reason: NODE_GATE_DISABLED_REASON, role })
       continue
     }

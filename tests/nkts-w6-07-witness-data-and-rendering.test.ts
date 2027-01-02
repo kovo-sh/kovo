@@ -6,7 +6,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import type { CdpWitnessBus } from '../src/server/boundary/browser/browser-witness-cdp.ts'
 import {
   crossSiteFrameWitness,
   viewportPoint,
@@ -16,6 +15,7 @@ import {
   POST_MESSAGE_DATA_READER,
   postMessageCarries,
 } from '../src/server/boundary/browser/cross-site-post-message.ts'
+import { cdpTargetStandIn, witnessBusStandIn } from './helpers/real-browser-ports.ts'
 
 /** What the host holds after `expression` was posted: read in the page, sent over the binding, decoded. */
 const received = (expression: string) =>
@@ -77,7 +77,10 @@ async function hitOver(script: Partial<FrameScript>) {
   }
   const answer =
     (hit: object, backendNodeId: number) =>
-    async (method: string, params: Record<string, unknown> = {}): Promise<object> => {
+    async (
+      method: string,
+      params: Record<string, unknown> = {},
+    ): Promise<Record<string, unknown>> => {
       switch (method) {
         case 'Page.getLayoutMetrics':
           return { cssLayoutViewport: { pageX: 0, pageY: 0 } }
@@ -100,10 +103,11 @@ async function hitOver(script: Partial<FrameScript>) {
           return {}
       }
     }
-  const bus = {
-    page: { send: answer({ nodeName: 'IFRAME', frameId: 'F' }, 41) },
-    children: () => [{ frameId: 'F', send: answer({ nodeName: 'BUTTON' }, CONTROL) }],
-  } as unknown as CdpWitnessBus
+  const button = answer({ nodeName: 'BUTTON' }, CONTROL)
+  const bus = witnessBusStandIn({
+    page: cdpTargetStandIn({ send: answer({ nodeName: 'IFRAME', frameId: 'F' }, 41) }),
+    children: () => [cdpTargetStandIn({ target: 'oopif', frameId: 'F', send: button })],
+  })
   return crossSiteFrameWitness({ kind: 'unarmed' }).over(bus).hitTest(viewportPoint(50, 40))
 }
 

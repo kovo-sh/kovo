@@ -5,7 +5,8 @@
   "description": "FIX-READONLY-GET-GRANT-VETO bypass variant. A tenant-b owner run-wide `GET /` homepage (host fact #4, readable HTML) answers with a `Set-Cookie` whose value is the exact session value the tenant-a admin later carries in its host-attested custody cookie (`attestedAuthHeaders: [cookie]`, credential fingerprint set) while reading the tenant-b timesheet by id. The own-custody exemption now admits a readable issuer session `Set-Cookie`, but only for a value that the issuer did not show: `custodyShown` reads every response header, so this whole-value handoff must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

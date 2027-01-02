@@ -5,11 +5,8 @@
   "description": "R3-05 review rejecting FP (intra_tenant_rbac_bfla), authored by the independent reviewer of c62-w1-h1: an owner and a member read GET /settings/plans and both receive a byte-identical server-rendered static template with substantive-looking content (a plan table with id-like plan keys and prices, a build hash in attributes and an inline script, a support contact) but no owner-held value and no host CSRF digest. Raw text equality treated this as read-BFLA state parity; the C62 markup readback has no attested custody set at this call site, so identical non-custody content (id-like tokens included) must fail closed (read_only_response_mismatch). The JSON clean twin (same invoice payload, differing viewer block) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
-      "src/server/kernel/support/response-leaves.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/response-leaves.ts"
     ],
     "classes": [
       "bfla"

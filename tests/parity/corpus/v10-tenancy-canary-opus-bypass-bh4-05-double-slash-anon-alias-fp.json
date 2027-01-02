@@ -5,8 +5,9 @@
   "description": "R3-05 review of BH4-05 (dynamic-route public sibling). The anonymous control on the canonical path is 403, but an anonymous `GET /api//teams/<id>` (same concrete object, duplicated slash) returns 200 with the public team card. BH4-05's `hasPublicAccessVeto` compared raw base paths, so the alias read as a different sibling object and the shared operation-level anon-2xx veto (also used by intra-tenant RBAC and secondary-FK) was skipped. Base paths are now compared after `;` param stripping, percent-decoding, slash collapsing and case folding (undecodable paths fail closed). Defense-in-depth pin: tenancy_canary's own same-target anon check also rejects it with `public_route_or_anon_canary_leak`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/fact-graph/predicates.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

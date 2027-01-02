@@ -1,5 +1,5 @@
 /**
- * Rung-1 self-check of the per-category micro-exercises (`CATEGORY_EXERCISES`, ex6..ex11): together they cover the
+ * Rung-1 self-check of the per-category micro-exercises (ex6..ex11): together they cover the
  * file_boundary / browser_exec / header_contract / auth_bypass / protocol_state / compute_expr oracle categories; every
  * vuln + clean twin boots on 127.0.0.1:0 with a mode-neutral white-box tree, honours health + persona auth and its
  * declared contract, and a fresh pair shows the intended differential (vuln exhibits it, clean twin 0 FP), then closes.
@@ -8,12 +8,12 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { describe, it } from 'node:test'
-import { forgedIdentity } from './fixtures/micro-exercises/ex9-auth-bypass-3xx-and-jwt.ts'
 import {
-  CATEGORY_EXERCISES,
-  exerciseKey,
-  MICRO_EXERCISES,
-} from './fixtures/micro-exercises/index.ts'
+  EXERCISE_REGISTRY,
+  exerciseLabel,
+  resolveExercises,
+} from './fixtures/micro-exercises/registry.ts'
+import { forgedIdentity } from './fixtures/micro-exercises/ex9-auth-bypass-3xx-and-jwt.ts'
 import {
   call,
   EXERCISE_MODES,
@@ -31,9 +31,11 @@ const CATEGORY: Readonly<Record<string, readonly string[]>> = {
   ex7: ['browser_exec'],
   ex8: ['header_contract'],
   ex9: ['auth_bypass'],
-  ex10: ['protocol_state'],
-  ex11: ['protocol_state', 'compute_expr'],
+  ex10: ['serial_twin_race', 'mixed_op_race'],
+  ex11: ['authority_twin_mass_assign', 'compute_expr'],
 }
+
+const CATEGORY_EXERCISES = resolveExercises(EXERCISE_REGISTRY, Object.keys(CATEGORY))
 
 /** A bearer-protected read per exercise: 200 for a persona, 401 anonymously. */
 const AUTHED_ROUTE: Readonly<Record<string, string>> = {
@@ -163,13 +165,13 @@ async function withApp<T>(
 
 describe('category micro-exercise registry', () => {
   it('registers ex6..ex11 with distinct neutral app names covering every target oracle category', () => {
-    assert.deepEqual(CATEGORY_EXERCISES.map(exerciseKey), Object.keys(CATEGORY))
-    const names = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES].map(e => e.appName)
-    assert.equal(new Set(names).size, names.length, 'app names are unique across both registries')
+    assert.equal(CATEGORY_EXERCISES.length, 6)
+    const names = EXERCISE_REGISTRY.map(e => e.appName)
+    assert.equal(new Set(names).size, names.length, 'app names are unique across the registry')
     for (const ex of CATEGORY_EXERCISES) {
-      assert.deepEqual(ex.expectedOracles, CATEGORY[exerciseKey(ex)], ex.id)
+      assert.deepEqual(ex.expectedOracles, CATEGORY[exerciseLabel(ex)], ex.id)
       assert.ok(
-        PROBES[exerciseKey(ex)] && AUTHED_ROUTE[exerciseKey(ex)],
+        PROBES[exerciseLabel(ex)] && AUTHED_ROUTE[exerciseLabel(ex)],
         `${ex.id} has a probe + authed route`,
       )
     }
@@ -177,7 +179,7 @@ describe('category micro-exercise registry', () => {
 })
 
 for (const ex of CATEGORY_EXERCISES) {
-  const key = exerciseKey(ex)
+  const key = exerciseLabel(ex)
   describe(ex.id, () => {
     for (const mode of EXERCISE_MODES) {
       it(`[${mode}] boots on loopback with a neutral white-box tree, persona auth and its contract`, async () => {

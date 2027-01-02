@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting FP on the shared multiplexed data-presence reader (typed-outcome-control.ts multiplexedEnvelopeServesNoData) behind tenancy-visibility-wire-control.ts wireDeniedVisibilityPairs. Tenant-a creates a thread with an unlisted lexical audience enum; tenant-b reads it via GraphQL after pre-probe anonymous 401 and self 403 controls. Between the controls and the probe, a third tenant sends the same GraphQL read and receives an HTTP 200 two-slot envelope: slot one is a typed FORBIDDEN error with null data, slot two is a malformed slot whose errors member is an object (not a list) carrying the thread id, title and audience (no canary, so canary conservation does not fire). worstOutcome folds the envelope to an envelope-source denied. The reader accepted any errors value as dataless, so the third-tenant read escaped the non-owner veto and the anchor confirmed a false positive. Fixed so a GraphQL slot is positively dataless only when its errors member is a list: the malformed slot may have served data and the anchor keeps victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/typed-outcome-control.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/typed-outcome-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

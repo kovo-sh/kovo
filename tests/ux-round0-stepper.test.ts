@@ -26,6 +26,7 @@ import { responseReview } from '../src/server/storage/store-session-check-rules.
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountOpenProjectSource } from './helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 /** The title the production planner gives the Round-0 worker (`exec-recon-planner.ts` `claimThreatModelWorker`). */
@@ -126,33 +127,33 @@ function withSqlite<T>(dataDir: string, fn: (db: DatabaseSync) => T): T {
 }
 
 const SAMPLE_27_ORIGINS = [
-  'https://app.acme-cloud.example',
-  'https://api.acme-cloud.example',
-  'https://auth.acme-cloud.example',
-  'https://admin.acme-cloud.example',
-  'https://billing.acme-cloud.example',
-  'https://portal.acme-cloud.example',
-  'https://console.acme-cloud.example',
-  'https://graphql.acme-cloud.example',
-  'https://gateway.acme-cloud.example',
-  'https://accounts.acme-cloud.example',
-  'https://sso.acme-cloud.example',
-  'https://docs.acme-cloud.example',
-  'https://status.acme-cloud.example',
-  'https://dashboard.acme-cloud.example',
-  'https://webhooks.acme-cloud.example',
-  'https://files.acme-cloud.example',
-  'https://media.acme-cloud.example',
-  'https://cdn.acme-cloud.example',
-  'https://staging.acme-cloud.example',
-  'https://beta.acme-cloud.example',
-  'https://sandbox.acme-cloud.example',
-  'https://internal.acme-cloud.example',
-  'https://metrics.acme-cloud.example',
-  'https://support.acme-cloud.example',
-  'https://mail.acme-cloud.example',
-  'https://help.acme-cloud.example',
-  'https://blog.acme-cloud.example',
+  'https://app.acme-cloud.localhost',
+  'https://api.acme-cloud.localhost',
+  'https://auth.acme-cloud.localhost',
+  'https://admin.acme-cloud.localhost',
+  'https://billing.acme-cloud.localhost',
+  'https://portal.acme-cloud.localhost',
+  'https://console.acme-cloud.localhost',
+  'https://graphql.acme-cloud.localhost',
+  'https://gateway.acme-cloud.localhost',
+  'https://accounts.acme-cloud.localhost',
+  'https://sso.acme-cloud.localhost',
+  'https://docs.acme-cloud.localhost',
+  'https://status.acme-cloud.localhost',
+  'https://dashboard.acme-cloud.localhost',
+  'https://webhooks.acme-cloud.localhost',
+  'https://files.acme-cloud.localhost',
+  'https://media.acme-cloud.localhost',
+  'https://cdn.acme-cloud.localhost',
+  'https://staging.acme-cloud.localhost',
+  'https://beta.acme-cloud.localhost',
+  'https://sandbox.acme-cloud.localhost',
+  'https://internal.acme-cloud.localhost',
+  'https://metrics.acme-cloud.localhost',
+  'https://support.acme-cloud.localhost',
+  'https://mail.acme-cloud.localhost',
+  'https://help.acme-cloud.localhost',
+  'https://blog.acme-cloud.localhost',
 ]
 
 function makeRound0Input(overrides?: {
@@ -186,7 +187,6 @@ function makeRound0Input(overrides?: {
       endpointParams: [],
       exchangesSummary: [],
       threatModel: null,
-      chainSteps: [],
       projection: { totals: { endpoints: 0, endpointParams: 0, exchanges: 0 } },
       ...overrides?.detail,
     },
@@ -215,19 +215,19 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     const worker = (phase: string, stepId: string | null, title: string) => ({ phase, stepId, title })
     assert.equal(isRound0ThreatModelWorker(worker('threat_model', null, ROUND0_PRODUCER_TITLE)), true)
     assert.equal(isRound0ThreatModelWorker(worker('threat_model', null, 'Any renamed recon pass')), true)
-    assert.equal(isRound0ThreatModelWorker(worker('discovery', null, 'Baseline capture · app.acme-cloud.example')), false)
+    assert.equal(isRound0ThreatModelWorker(worker('discovery', null, 'Baseline capture · app.acme-cloud.localhost')), false)
     assert.equal(isRound0ThreatModelWorker(worker('threat_model', 'step-1', ROUND0_PRODUCER_TITLE)), false)
     assert.equal(isRound0ThreatModelWorker(worker('investigation', 'step-1', 'Round-0 follow-up check')), false)
   })
 
-  it('derives empty start state cleanly (Step 1 active, Steps 2-5 pending)', () => {
+  it('derives empty start state cleanly (Step 1 active, Steps 2-3 pending)', () => {
     const state = deriveRound0PipelineState(makeRound0Input())
     assert.equal(state.isComplete, false)
     assert.equal(state.doneSteps, 0)
     assert.equal(state.activeStepIndex, 0)
-    assert.equal(state.stageBadge, 'Stage 1/5 · Fingerprint')
-    assert.equal(state.stageShort, '1/5 Fingerprint')
-    assert.deepEqual(state.steps.map(s => s.status), ['active', 'pending', 'pending', 'pending', 'pending'])
+    assert.equal(state.stageBadge, 'Stage 1/3 · Specs')
+    assert.equal(state.stageShort, '1/3 Specs')
+    assert.deepEqual(state.steps.map(s => s.status), ['active', 'pending', 'pending'])
     assert.equal(state.counts.totalHosts, 27)
     assert.equal(state.counts.mappedHosts, 0)
     assert.equal(state.counts.endpoints, 0)
@@ -239,7 +239,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     const mapped14 = SAMPLE_27_ORIGINS.slice(0, 14)
     const sampleEndpoints = [
       ...Array.from({ length: 12 }, (_, i) => ({
-        origin: 'https://api.acme-cloud.example',
+        origin: 'https://api.acme-cloud.localhost',
         method: 'GET',
         pathTemplate: `/api/v1/projects/:id/items-${i}`,
         source: 'openapi',
@@ -247,7 +247,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
         authRequirement: null,
       })),
       {
-        origin: 'https://admin.acme-cloud.example',
+        origin: 'https://admin.acme-cloud.localhost',
         method: 'GET',
         pathTemplate: '/admin/users',
         source: 'spa_crawl',
@@ -255,7 +255,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
         authRequirement: 'persona:admin',
       },
       {
-        origin: 'https://admin.acme-cloud.example',
+        origin: 'https://admin.acme-cloud.localhost',
         method: 'POST',
         pathTemplate: '/admin/audit-export',
         source: 'spa_crawl',
@@ -272,10 +272,10 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       })),
     ]
     const exchangesSummary = [
-      { id: 'ex-1', assignmentId: 'worker-round0', origin: 'https://api.acme-cloud.example', method: 'GET', pathAndQuery: '/api/v1/me', status: 401 },
-      { id: 'ex-2', assignmentId: 'worker-round0', origin: 'https://admin.acme-cloud.example', method: 'GET', pathAndQuery: '/admin/users', status: 403 },
-      { id: 'ex-3', assignmentId: 'worker-round0', origin: 'https://admin.acme-cloud.example', method: 'GET', pathAndQuery: '/admin/health', status: 500 },
-      { id: 'ex-4', assignmentId: 'worker-round0', origin: 'https://app.acme-cloud.example', method: 'GET', pathAndQuery: '/', status: 200 },
+      { id: 'ex-1', assignmentId: 'worker-round0', origin: 'https://api.acme-cloud.localhost', method: 'GET', pathAndQuery: '/api/v1/me', status: 401 },
+      { id: 'ex-2', assignmentId: 'worker-round0', origin: 'https://admin.acme-cloud.localhost', method: 'GET', pathAndQuery: '/admin/users', status: 403 },
+      { id: 'ex-3', assignmentId: 'worker-round0', origin: 'https://admin.acme-cloud.localhost', method: 'GET', pathAndQuery: '/admin/health', status: 500 },
+      { id: 'ex-4', assignmentId: 'worker-round0', origin: 'https://app.acme-cloud.localhost', method: 'GET', pathAndQuery: '/', status: 200 },
     ]
 
     // 1. Historical run WITHOUT phase0.stage: its legacy phase0.crawl_paged event is ignored; endpoints drive the stage
@@ -290,12 +290,12 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
         {
           kind: 'phase0.crawl_paged',
           message: 'State-graph crawl read 251 endpoint rows.',
-          detail: { origin: 'https://api.acme-cloud.example', considered: 251, used: 180, pages: 1 },
+          detail: { origin: 'https://api.acme-cloud.localhost', considered: 251, used: 180, pages: 1 },
         },
       ],
     }))
     assert.equal(historical.activeStepIndex, 1)
-    assert.deepEqual(historical.steps.map(s => s.status), ['done', 'active', 'pending', 'pending', 'pending'])
+    assert.deepEqual(historical.steps.map(s => s.status), ['done', 'active', 'pending'])
     assert.equal(historical.counts.endpoints, 251)
     assert.equal(historical.counts.params, 44)
     assert.equal(historical.counts.totalHosts, 27)
@@ -304,18 +304,18 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     assert.equal(historical.counts.privileged, 2)
     assert.equal(historical.counts.requests, 148)
     assert.deepEqual(historical.frameworks, ['Express', 'Next.js'])
-    assert.match(historical.steps[1]!.metric ?? '', /14\/27 hosts · 251 endpoints/)
-    assert.equal(historical.hosts[0]?.origin, 'https://api.acme-cloud.example')
-    assert.equal(historical.hosts[1]?.origin, 'https://admin.acme-cloud.example')
+    assert.equal(historical.steps[1]!.metric, '14/27 hosts')
+    assert.equal(historical.hosts[0]?.origin, 'https://api.acme-cloud.localhost')
+    assert.equal(historical.hosts[1]?.origin, 'https://admin.acme-cloud.localhost')
     assert.equal(historical.hosts[1]?.status403, 1)
     assert.equal(historical.hosts[1]?.status5xx, 1)
 
-    // 2. Live run WITH the two real phase0.stage stages (static_ast -> host_fingerprint) -> ranking
+    // 2. Live run WITH the two real phase0.stage stages (static_ast -> host_fingerprint) -> routes saved
     const liveStatic = deriveRound0PipelineState(makeRound0Input({
       events: [{ kind: 'phase0.stage', detail: { stage: 'static_ast', hostsDone: 0, hostsTotal: 27, endpointsDiscovered: 12 } }],
     }))
     assert.equal(liveStatic.activeStepIndex, 0)
-    assert.equal(liveStatic.stageBadge, 'Stage 1/5 · Fingerprint')
+    assert.equal(liveStatic.stageBadge, 'Stage 1/3 · Specs')
 
     const liveCrawl = deriveRound0PipelineState(makeRound0Input({
       assignment: { requestsUsed: 148 },
@@ -327,11 +327,11 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       events: [
         {
           kind: 'phase0.stage',
-          message: 'Probed origin liveness for https://api.acme-cloud.example.',
+          message: 'Probed origin liveness for https://api.acme-cloud.localhost.',
           detail: {
             stage: 'host_fingerprint',
-            label: 'Probed origin liveness for https://api.acme-cloud.example.',
-            origin: 'https://api.acme-cloud.example',
+            label: 'Probed origin liveness for https://api.acme-cloud.localhost.',
+            origin: 'https://api.acme-cloud.localhost',
             hostsDone: 14,
             hostsTotal: 27,
             endpointsDiscovered: 251,
@@ -343,10 +343,10 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       ],
     }))
     assert.equal(liveCrawl.activeStepIndex, 1)
-    assert.equal(liveCrawl.stageBadge, 'Stage 2/5 · Crawl')
-    assert.equal(liveCrawl.currentOrigin, 'https://api.acme-cloud.example')
+    assert.equal(liveCrawl.stageBadge, 'Stage 2/3 · Hosts')
+    assert.equal(liveCrawl.currentOrigin, 'https://api.acme-cloud.localhost')
 
-    const liveRanking = deriveRound0PipelineState(makeRound0Input({
+    const liveRoutes = deriveRound0PipelineState(makeRound0Input({
       assignment: { requestsUsed: 312 },
       run: { phase0CompletedAt: Date.now() },
       detail: { endpoints: sampleEndpoints, exchangesSummary, projection: { totals: { endpoints: 251, endpointParams: 44, exchanges: 312 } } },
@@ -354,12 +354,12 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
         { kind: 'phase0.discovery', detail: { requestsUsed: 312, endpointsDiscovered: 251, paramsDiscovered: 44, frameworksDetected: ['Express', 'Next.js', 'GraphQL'] } },
       ],
     }))
-    assert.equal(liveRanking.activeStepIndex, 4)
-    assert.deepEqual(liveRanking.steps.map(s => s.status), ['done', 'done', 'done', 'done', 'active'])
-    assert.deepEqual(liveRanking.frameworks, ['Express', 'GraphQL', 'Next.js'])
+    assert.equal(liveRoutes.activeStepIndex, 2)
+    assert.deepEqual(liveRoutes.steps.map(s => s.status), ['done', 'done', 'active'])
+    assert.deepEqual(liveRoutes.frameworks, ['Express', 'GraphQL', 'Next.js'])
   })
 
-  it('derives post-threat_model.saved completed state (all 5 steps done + ranked/steps metric)', () => {
+  it('derives post-threat_model.saved completed state (all 3 steps done + route list metric)', () => {
     const state = deriveRound0PipelineState(makeRound0Input({
       assignment: { status: 'complete', requestsUsed: 340 },
       run: { phase: 'investigation', status: 'running', phase0CompletedAt: 1_700_000_050_000 },
@@ -367,7 +367,6 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
         threatModel: {
           entries: SAMPLE_27_ORIGINS.map(origin => ({ origin, riskTier: 'high' })),
         },
-        chainSteps: Array.from({ length: 8 }, (_, i) => ({ id: `step-${i + 1}` })),
         projection: { totals: { endpoints: 251, endpointParams: 63, exchanges: 340 } },
       },
       events: [
@@ -376,11 +375,11 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       ],
     }))
     assert.equal(state.isComplete, true)
-    assert.equal(state.doneSteps, 5)
-    assert.equal(state.stageBadge, '5/5 · Ranked')
-    assert.equal(state.stageShort, '5/5 Ranked')
-    assert.deepEqual(state.steps.map(s => s.status), ['done', 'done', 'done', 'done', 'done'])
-    assert.equal(state.steps[4]!.metric, '27 ranked · 8 steps')
+    assert.equal(state.doneSteps, 3)
+    assert.equal(state.stageBadge, '3/3 · Done')
+    assert.equal(state.stageShort, '3/3 Done')
+    assert.deepEqual(state.steps.map(s => s.status), ['done', 'done', 'done'])
+    assert.equal(state.steps[2]!.metric, '251 endpoints · 63 params')
     assert.equal(state.counts.mappedHosts, 27)
   })
 
@@ -448,10 +447,11 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       })
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       await page.getByLabel('Project name').fill('Acme Cloud Round-0')
-      await page.getByLabel('Sites').fill('https://app.acme-cloud.example\nhttps://api.acme-cloud.example\nhttps://admin.acme-cloud.example')
+      await page.getByLabel('Sites').fill('https://app.acme-cloud.localhost\nhttps://api.acme-cloud.localhost\nhttps://admin.acme-cloud.localhost')
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
 
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -555,8 +555,8 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           `INSERT INTO broker_exchanges (
              id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins,
              method, path_and_query, persona_handle, status, media_type, req_headers, resp_headers,
-             body_preview, body_sha256, secret_matches, duration_ms, created_at
-           ) VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, NULL, ?, 'application/json', '{}', '{}', '{}', ?, '[]', 42, ?)`,
+             body_preview, body_sha256, secret_matches, duration_ms, created_at, extent
+           ) VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, NULL, ?, 'application/json', '{}', '{}', '{}', ?, '[]', 42, ?, 'whole')`,
         )
         for (let i = 0; i < 28; i += 1) {
           const origin = SAMPLE_27_ORIGINS[i % 10]!
@@ -591,11 +591,11 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           runRow.workspace_id,
           runId,
           'phase0.stage',
-          'Fingerprinting https://app.acme-cloud.example (1/27).',
+          'Fingerprinting https://app.acme-cloud.localhost (1/27).',
           JSON.stringify({
             stage: 'host_fingerprint',
-            label: 'Fingerprinting https://app.acme-cloud.example (1/27).',
-            origin: 'https://app.acme-cloud.example',
+            label: 'Fingerprinting https://app.acme-cloud.localhost (1/27).',
+            origin: 'https://app.acme-cloud.localhost',
             hostsDone: 1,
             hostsTotal: 27,
             endpointsDiscovered: 18,
@@ -612,7 +612,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           'State-graph crawl read 251 endpoint row(s) across 1 page(s); 180 route(s) resolved.',
           JSON.stringify({
             phase: 'state_graph',
-            origin: 'https://api.acme-cloud.example',
+            origin: 'https://api.acme-cloud.localhost',
             considered: 251,
             used: 180,
             truncated: false,
@@ -625,11 +625,11 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           runRow.workspace_id,
           runId,
           'phase0.stage',
-          'Probed origin liveness for https://api.acme-cloud.example.',
+          'Probed origin liveness for https://api.acme-cloud.localhost.',
           JSON.stringify({
             stage: 'host_fingerprint',
-            label: 'Probed origin liveness for https://api.acme-cloud.example.',
-            origin: 'https://api.acme-cloud.example',
+            label: 'Probed origin liveness for https://api.acme-cloud.localhost.',
+            origin: 'https://api.acme-cloud.localhost',
             hostsDone: 14,
             hostsTotal: 27,
             endpointsDiscovered: 251,
@@ -648,7 +648,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       await kovo?.stop()
     })
 
-    it('renders the 5-step stepper, discovery counters, top hosts, collapsed network log, and hides 0/150 turns at 1280x720 and 1440x900', async t => {
+    it('renders the 3-step stepper, discovery counters, top hosts, collapsed network log, and hides 0/150 turns at 1280x720 and 1440x900', async t => {
       if (skipReason || !page || !kovo) {
         t.skip(skipReason ?? 'Playwright unavailable')
         return
@@ -668,14 +668,13 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
 
       const stepper = page.getByTestId('round0-stage-stepper')
       await stepper.waitFor({ state: 'visible', timeout: 15_000 })
-      await page.locator('[data-testid="round0-stage-fingerprint"][data-stage-status="done"]').waitFor({ state: 'visible', timeout: 10_000 })
+      await page.locator('[data-testid="round0-stage-sources"][data-stage-status="done"]').waitFor({ state: 'visible', timeout: 10_000 })
 
-      // 1. Verify 5-step stepper states (Step 1 done, Step 2 active, Steps 3-5 pending)
-      assert.equal(await page.getByTestId('round0-stage-fingerprint').getAttribute('data-stage-status'), 'done')
-      assert.equal(await page.getByTestId('round0-stage-crawl').getAttribute('data-stage-status'), 'active')
-      assert.equal(await page.getByTestId('round0-stage-templates').getAttribute('data-stage-status'), 'pending')
-      assert.equal(await page.getByTestId('round0-stage-auth').getAttribute('data-stage-status'), 'pending')
-      assert.equal(await page.getByTestId('round0-stage-ranking').getAttribute('data-stage-status'), 'pending')
+      // 1. Verify 3-step stepper states (Step 1 done, Step 2 active, Step 3 pending)
+      assert.equal(await page.getByTestId('round0-stage-sources').getAttribute('data-stage-status'), 'done')
+      assert.equal(await page.getByTestId('round0-stage-hosts').getAttribute('data-stage-status'), 'active')
+      assert.equal(await page.getByTestId('round0-stage-routes').getAttribute('data-stage-status'), 'pending')
+      assert.equal(await stepper.locator('li').count(), 3)
 
       // 2. Verify discovery counters + frameworks pills
       const countersText = await page.getByTestId('round0-discovery-counters').innerText()
@@ -700,7 +699,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       await round0Card.waitFor({ state: 'visible', timeout: 10_000 })
       const cardText = await round0Card.innerText()
       assert.equal(/0\/150\s+turns/i.test(cardText), false, 'NodeCard must not show "0/150 turns" for Round-0')
-      assert.match(cardText, /2\/5 Crawl/)
+      assert.match(cardText, /2\/3 Hosts/)
       assert.match(cardText, /14\/27 hosts/)
       assert.match(cardText, /148 req/)
 

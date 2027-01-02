@@ -13,9 +13,15 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
-import { nodeCompileCacheShellLines } from './node-compile-cache.mts'
+import { MAC_PROCS_JS } from './host-counters.mts'
+import {
+  CHECKOUT_COMPILE_CACHE_DIR,
+  checkoutCompileCacheShellLines,
+} from './node-compile-cache.mts'
+import { GATE_JOB_KINDS } from './pool-headroom-limits.mts'
 import { shellQuote } from './shell-quote.mts'
 
 export { shellQuote } from './shell-quote.mts'
@@ -23,7 +29,7 @@ export { shellQuote } from './shell-quote.mts'
 /** Extra wall time past the ssh connect timeout before a cleanup / signal ssh is killed. */
 export const SSH_KILL_GRACE_MS = 2000
 /** Output ceiling of a captured helper command (git / scp / ssh probes); the dirty patch passes its own. */
-const EXEC_MAX_BUFFER_BYTES = 32 * 1024 * 1024
+export const EXEC_MAX_BUFFER_BYTES = 32 * 1024 * 1024
 
 /** `-o ConnectTimeout=<s> -o BatchMode=yes` for every non-interactive pool ssh / scp. */
 export function sshConnectArgs(sshTimeoutMs: number): string[] {
@@ -237,12 +243,9 @@ export function removeRemoteTmp({
   remoteTmp,
   ...io
 }: RemoteSshIo & { readonly remoteTmp: string }) {
-  const args = [
-    ...sshConnectArgs(io.sshTimeoutMs),
-    '--',
-    io.host,
-    `rm -rf ${shellQuote(remoteTmp)}`,
-  ]
+  // The bundle first: what a half-done removal leaves is no result (remote-job-result.mts).
+  const rm = `rm -f ${shellQuote(`${remoteTmp}/out.bundle`)}; rm -rf ${shellQuote(remoteTmp)}`
+  const args = [...sshConnectArgs(io.sshTimeoutMs), '--', io.host, rm]
   return io.execCmd(io.sshBin, args, {
     env: io.env,
     timeoutMs: io.sshTimeoutMs + SSH_KILL_GRACE_MS,
@@ -267,12 +270,7 @@ const WORKTREE_TEARDOWN_UNDER_LOCK = [
 // Linux exposes the physical cwd even after a process has been reparented or its worktree has been unlinked.
 // Open each matching proc directory before rechecking the cwd. Its descriptor still names the original
 // process if the numeric pid is reused, so we can check that identity again before sending a signal.
-const REAP_WORKTREE_CWDS = String.raw`
-const fs = require('node:fs');
-const path = require('node:path');
-const wt = process.argv[1];
-const root = path.join(fs.realpathSync(path.dirname(wt)), path.basename(wt));
-const stopped = new Map();
+const REAP_CWDS_LINUX = String.raw`
 function read(fn) {
   try { return fn(); } catch (err) {
     if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(err.code)) throw err;
@@ -297,7 +295,6 @@ function running(fd) {
   // D is a kernel sleep. A pending stop/kill will take effect before userspace resumes.
   return stat && !'TtZXD'.includes(stat[stat.lastIndexOf(') ') + 2]);
 }
-const wait = new Int32Array(new SharedArrayBuffer(4));
 try {
   let found;
   do {
@@ -337,6 +334,69 @@ try {
   }
   if (killed) console.error('worktree cleanup: SIGKILLed ' + killed + ' process(es) in ' + wt);
 }
+`
+
+// macOS has neither /proc nor a descriptor that pins a process, so a process is its pid plus its start time, and a pass
+// that reads both again comes right before the kill. A group whose every member works in the worktree is stopped as
+// one, so a fork in it cannot get away; anything else (a member in a sibling worktree, this script's own group) is taken
+// process by process, only where the folder is inside. If a pass cannot be read, all go on running and the clean-up fails.
+const REAP_CWDS_DARWIN = String.raw`
+${MAC_PROCS_JS}
+const groups = new Set();
+const inside = (cwd) => cwd !== undefined && (cwd === root || cwd.startsWith(root + '/'));
+function send(target, signal) {
+  try { return process.kill(target, signal); } catch (err) {
+    if (err.code !== 'ESRCH') throw err;
+    return false;
+  }
+}
+try {
+  for (;;) {
+    const cwds = macCwds();
+    const procs = macProcs();
+    for (const [pid, start] of stopped) {
+      if (procs.get(pid)?.start === start && inside(cwds.get(pid))) continue;
+      stopped.delete(pid);
+      send(pid, 'SIGCONT');
+    }
+    // A group stop also reaches a member that left the worktree since the pass before: it runs on.
+    for (const [pid, p] of procs) if (groups.has(p.pgid) && !inside(cwds.get(pid))) send(pid, 'SIGCONT');
+    const fresh = [...cwds].filter(([pid, cwd]) => pid !== process.pid && inside(cwd) && procs.has(pid) && !stopped.has(pid));
+    const own = procs.get(process.pid).pgid;
+    const whole = (pgid) => pgid > 1 && pgid !== own &&
+      [...procs].every(([pid, p]) => p.pgid !== pgid || p.stat.startsWith('Z') || inside(cwds.get(pid)));
+    const targets = new Set();
+    for (const [pid] of fresh) {
+      const { pgid, start } = procs.get(pid);
+      if (whole(pgid)) groups.add(pgid);
+      targets.add(groups.has(pgid) ? -pgid : pid);
+      stopped.set(pid, start);
+    }
+    for (const target of targets) send(target, 'SIGSTOP');
+    // U is a kernel sleep: a pending stop takes effect before the process runs again.
+    if (!fresh.length && [...stopped.keys()].every((pid) => /^[TU]/.test(procs.get(pid).stat))) break;
+    if (!fresh.length) Atomics.wait(wait, 0, 0, 5);
+  }
+} catch (err) {
+  for (const target of [...stopped.keys(), ...[...groups].map((pgid) => -pgid)]) send(target, 'SIGCONT');
+  throw err;
+}
+let killed = 0;
+for (const pid of stopped.keys()) if (send(pid, 'SIGKILL')) killed++;
+if (killed) console.error('worktree cleanup: SIGKILLed ' + killed + ' process(es) in ' + wt);
+`
+
+/** Kill every process of this user that works in the worktree `argv[1]`, and nothing else. */
+const REAP_WORKTREE_CWDS = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const wt = process.argv[1];
+const root = path.join(fs.realpathSync(path.dirname(wt)), path.basename(wt));
+const stopped = new Map();
+const wait = new Int32Array(new SharedArrayBuffer(4));
+if (process.platform === 'linux') {${REAP_CWDS_LINUX}
+} else if (process.platform === 'darwin') {${REAP_CWDS_DARWIN}
+} else throw new Error('worktree cleanup: unsupported_system_' + process.platform);
 `
 
 /**
@@ -399,40 +459,37 @@ export function remoteWorktreeCleanupLines(faultExit: number): string[] {
     `    printf '\\n%s%s (staging: %s)\\n' ${shellQuote(REMOTE_WORKTREE_CLEANUP_FAILED)} "$WT" "$REMOTE_TMP" >&2`,
     '    KEEP_TMP=1',
     `    if [ "$rc" -eq 0 ]; then rc=${faultExit}; fi`,
+    '  else wt_reaped=1; fi',
+  ]
+}
+
+/**
+ * What a slot's compile cache may keep between two gates: twice what one checkout fills. Measured 2027-01-01 in 15 slots: up
+ * to 26,000 entries of the checkout's own modules, 195 MB and a part block each. The trim takes what was written first (the
+ * disks record no reads), which is what the next gate reads, so at 200 MB nearly every gate started cold.
+ */
+const GATE_SLOT_CACHE_MB = 400
+
+/**
+ * Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. A slot that keeps its
+ * checkout keeps its compile cache, trimmed here once no process is left in the checkout; a disposed slot takes it along.
+ */
+export function remoteGateSlotReleaseLines(): string[] {
+  // Read here, not on import: a tool that copies only the imported modules (run-babysitter.mjs alone) has no .sh file.
+  const prune = readFileSync(new URL('./node-compile-cache-prune.sh', import.meta.url), 'utf8')
+  return [
+    '  if [ -n "$SLOT_DIR" ]; then',
+    `    slot_cache="$SLOT_DIR/${CHECKOUT_COMPILE_CACHE_DIR}"`,
+    '    if [ ! -e "$SLOT_DIR/wt" ] && [ ! -L "$SLOT_DIR/wt" ]; then',
+    '      rm -rf -- "$slot_cache" || true',
+    '      rmdir -- "$SLOT_DIR" 2>/dev/null || true',
+    '    elif [ "$wt_reaped" = 1 ] && [ -d "$slot_cache" ]; then',
+    `      bash -c ${shellQuote(`${prune}kovo_prune_compile_cache "$1" "$2"`)} kovo-cache-trim ` +
+      `"$slot_cache" ${GATE_SLOT_CACHE_MB * 1024} >&2 || echo "node-compile-cache: could not trim $slot_cache" >&2`,
+    '    fi',
     '  fi',
   ]
 }
-
-const GATE_SLOT_CACHE_MB = 200
-const FAST_TEST_CACHE_BASE_MB = 2048
-
-/** Match worker-gate and fast tests, with room for each stable checkout plus shared dependencies. */
-export function remoteGateCacheLines(): string[] {
-  return [
-    'gate_cache_default="$HOME/.cache/kovo/node-compile-cache"',
-    'export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$gate_cache_default}"',
-    'if [ "${KOVO_NODE_COMPILE_CACHE:-}" = 0 ]; then',
-    '  export NODE_DISABLE_COMPILE_CACHE=1 KOVO_FAST_TEST_COMPILE_CACHE=0',
-    'else',
-    '  case "${KOVO_FAST_TEST_COMPILE_CACHE:-}" in',
-    '    0|off) ;;',
-    '    *) export NODE_COMPILE_CACHE="${KOVO_FAST_TEST_COMPILE_CACHE:-$NODE_COMPILE_CACHE}"',
-    '       export KOVO_FAST_TEST_COMPILE_CACHE="$NODE_COMPILE_CACHE" ;;',
-    '  esac',
-    'fi',
-    `gate_cache_slot_mb=$((slots * ${GATE_SLOT_CACHE_MB}))`,
-    'export KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB="$gate_cache_slot_mb"',
-    `gate_cache_mb=$((${FAST_TEST_CACHE_BASE_MB} + gate_cache_slot_mb))`,
-    'export KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-$gate_cache_mb}"',
-  ]
-}
-
-/** Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. */
-export const REMOTE_GATE_SLOT_RELEASE_LINES = [
-  '  if [ -n "$SLOT_DIR" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; then',
-  '    rmdir -- "$SLOT_DIR" 2>/dev/null || true',
-  '  fi',
-]
 
 /**
  * Link the shared checkout's node_modules into $WT. Self-heal first: a nested `<dep>/node_modules` symlink is always
@@ -449,14 +506,63 @@ export const REMOTE_WORKTREE_DEPS_LINES: readonly string[] = Object.freeze([
 ])
 
 /**
+ * Who limits the memory of a remote command. `worker-scope`: this script starts it in a scope with the limit of a
+ * coding job (worker-memcap.mjs `hand-scope-argv`). `own-slice`: a gate, which places itself in `kovo-gates.slice`.
+ */
+export type CommandMemory = 'worker-scope' | 'own-slice'
+
+/**
+ * A gate is told by its job kind, never by the text of its command. `bash scripts/worker-gate.sh` under another kind
+ * needs no exception: its own `systemd-run --scope` moves the gate out of this scope into `kovo-gates.slice`.
+ */
+export function commandMemory(jobKind: string | null | undefined): CommandMemory {
+  return jobKind && GATE_JOB_KINDS.includes(jobKind) ? 'own-slice' : 'worker-scope'
+}
+
+const MEM_CLI = 'scripts/lib/worker-memcap.mjs'
+
+/**
+ * Sets `mem_argv` (one word per line) to what goes in front of the command, or leaves it empty and says why on stderr.
+ * The job's checkout can be older than the CLI mode or another repo; the node's own guardian checkout is asked next.
+ */
+const MEMORY_SCOPE_LINES: readonly string[] = [
+  `mem_argv=; mem_unit=; mem_why='no ${MEM_CLI} with hand-scope-argv on this node'`,
+  'for mem_dir in "$WT" "${KOVO_POOL_GUARDIAN_ROOT:-$REMOTE_REPO}"; do',
+  `  grep -qs hand-scope-argv "$mem_dir/${MEM_CLI}" || continue`,
+  `  if mem_out=$(cd "$mem_dir" && node ${MEM_CLI} hand-scope-argv </dev/null) && [ -n "$mem_out" ]; then`,
+  '    mem_argv=$mem_out',
+  `    mem_unit=$(printf '%s\\n' "$mem_argv" | sed -n 's/^--unit=//p')`,
+  '  else mem_why=${mem_out:-worker-memcap failed}; fi',
+  '  break',
+  'done',
+  'if [ -z "$mem_argv" ]; then echo "remote command: running without a memory limit ($mem_why)" >&2; fi',
+]
+
+/** After the command: one stderr line when the limit ended it. `cmd_rc` stays the command's own. */
+const MEMORY_SCOPE_EXIT_LINES: readonly string[] = [
+  'if [ -n "$mem_unit" ] && [ "$cmd_rc" -ne 0 ]; then',
+  `  (cd "$mem_dir" && node ${MEM_CLI} hand-scope-exit "$mem_unit" "$cmd_rc" </dev/null >&2)`,
+  'fi',
+]
+
+/**
  * Run `cmd` in $WT as its own session / process group (BH7-08), record the group leader with `cmdPidLine` (the
  * rescue kit's CMD_PID file line) for the SIGTERM rescue, and turn INT / TERM / HUP into a whole-group kill
  * (TERM, 3s, KILL) that exits 128+signal through the EXIT trap. Leaves `cmd_rc` set and `set +e` active.
- * Every remote command inherits the persistent on-disk `NODE_COMPILE_CACHE` (see node-compile-cache.mts).
+ * Every remote command gets the compile cache folder of its checkout (see node-compile-cache.mts).
+ * `setsid`, `env` and `systemd-run --scope` each exec the next one, so CMD_PID stays the pid and group of the command.
  */
-export function remoteProcessGroupRunLines(cmd: string, cmdPidLine: string): string[] {
+export function remoteProcessGroupRunLines(
+  cmd: string,
+  cmdPidLine: string,
+  memory: CommandMemory,
+): string[] {
+  const scoped = memory === 'worker-scope'
+  // Unquoted on purpose: one word per line of $mem_argv, and no word at all when it is empty.
+  const enter = scoped ? `cd "$WT" && set -f && IFS='\n' && exec` : 'cd "$WT" && exec'
+  const prefix = scoped ? '$mem_argv ' : ''
   return [
-    ...nodeCompileCacheShellLines(),
+    ...checkoutCompileCacheShellLines(),
     'CMD_PID=""',
     'on_signal() {',
     '  sig_rc=$1',
@@ -473,17 +579,19 @@ export function remoteProcessGroupRunLines(cmd: string, cmdPidLine: string): str
     "trap 'on_signal 143' TERM",
     "trap 'on_signal 129' HUP",
     'set +e',
+    ...(scoped ? MEMORY_SCOPE_LINES : []),
     'if command -v setsid >/dev/null 2>&1; then',
     // The parent owns any checkout lease. A surviving detached descendant must never retain its fd.
-    `  (cd "$WT" && exec setsid bash -c ${shellQuote(cmd)} 9>&-) &`,
+    `  (${enter} setsid ${prefix}bash -c ${shellQuote(cmd)} 9>&-) &`,
     'else',
-    `  (cd "$WT" && exec bash -c ${shellQuote(cmd)} 9>&-) &`,
+    `  (${enter} ${prefix}bash -c ${shellQuote(cmd)} 9>&-) &`,
     'fi',
     'CMD_PID=$!',
     cmdPidLine,
     'wait "$CMD_PID"',
     'cmd_rc=$?',
     'CMD_PID=""',
+    ...(scoped ? MEMORY_SCOPE_EXIT_LINES : []),
   ]
 }
 

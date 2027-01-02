@@ -10,12 +10,12 @@ The page was built in parallel by four agents; the map below is kept as the modu
 (who owns what is now just "whoever changes it", see `README.md`). Shared modules are the
 foundation row; view modules depend on them, never on each other's internals.
 
-| Area                    | Files                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Foundation** (shared) | `shell.tsx`, `data.tsx`, `model.ts`, `nav.tsx`, `decisions.tsx`, `keyboard.tsx`, `palette.tsx`, `toast.tsx`, `motion.tsx`, `display.tsx`, `controls.tsx`, `glyphs.tsx`, `icons.tsx`, `meta.ts`, `format.ts`, `theme.ts`, `pane.tsx`, `coordinator.tsx`, `rail.tsx`, `header.tsx`, `overlays.tsx`, `run.css`, `views/index.tsx`, `views/overview.tsx`, `views/consent.tsx`, `views/lab.tsx`, `CONTRACT.md` |
-| **Agent Q**             | `views/queue.tsx`, `views/findings.tsx`, `views/queue-findings.css` (+ new files `views/queue-*.tsx`, `views/findings-*.tsx`)                                                                                                                                                                                                                                                                             |
-| **Agent W**             | `views/workflow.tsx`, `views/workflow.css` (+ `views/workflow-*.tsx`)                                                                                                                                                                                                                                                                                                                                     |
-| **Agent S**             | `views/surface.tsx`, `views/exchanges.tsx`, `views/activity.tsx`, `views/report.tsx`, `views/surface-lists.css` (+ `views/surface-*.tsx` etc.)                                                                                                                                                                                                                                                            |
+| Area                    | Files                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Foundation** (shared) | `shell.tsx`, `data.tsx`, `model.ts`, `nav.tsx`, `keyboard.tsx`, `palette.tsx`, `toast.tsx`, `motion.tsx`, `display.tsx`, `controls.tsx`, `glyphs.tsx`, `icons.tsx`, `meta.ts`, `format.ts`, `theme.ts`, `pane.tsx`, `coordinator.tsx`, `rail.tsx`, `header.tsx`, `overlays.tsx`, `run.css`, `views/index.tsx`, `views/overview.tsx`, `views/consent.tsx`, `views/lab.tsx`, `CONTRACT.md` |
+| **Agent Q**             | `views/findings.tsx`, `views/queue-findings.css` (+ new files `views/findings-*.tsx`)                                                                                                                                                                                                                                                                                                    |
+| **Agent W**             | `views/workflow.tsx`, `views/workflow.css` (+ `views/workflow-*.tsx`)                                                                                                                                                                                                                                                                                                                    |
+| **Agent S**             | `views/surface.tsx`, `views/exchanges.tsx`, `views/activity.tsx`, `views/report.tsx`, `views/surface-lists.css` (+ `views/surface-*.tsx` etc.)                                                                                                                                                                                                                                           |
 
 Each view module keeps two named exports, already wired into the router
 (`views/index.tsx`):
@@ -29,20 +29,19 @@ export const findingsInspectors: InspectorMap = {    // right-pane inspectors yo
 
 Selection kinds (each has exactly one inspector; kinds are unique across views):
 
-| Kind       | Id                                                                                                               | Inspector (file)                                    |
-| ---------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `evidence` | evidence artifact id                                                                                             | `EvidenceInspector` (`pane.tsx`)                    |
-| `queue`    | queue item key: `ap:<approvalId>`, `cv:<coverageId>`, `f:<findingId>`, `b:<checkId>:<status>`, `consent:<phase>` | `QueueInspector` (`views/queue.tsx`)                |
-| `finding`  | finding id                                                                                                       | `FindingInspector` (`views/findings-inspector.tsx`) |
-| `worker`   | assignment id                                                                                                    | `WorkerInspector` (`views/workflow-inspector.tsx`)  |
-| `stack`    | stack group id (collapsed sibling workers in the graph)                                                          | `StackInspector`                                    |
-| `steps`    | `queued` (the queued-steps node: planned chain steps not yet dispatched)                                         | `StepsInspector`                                    |
-| `step`     | chain step id (a queued step without a worker)                                                                   | `StepInspector`                                     |
-| `cell`     | `<origin>\|<category>` (surface matrix cell)                                                                     | `CellInspector` (`views/surface.tsx`)               |
-| `host`     | origin                                                                                                           | `HostInspector` (`views/surface.tsx`)               |
-| `endpoint` | endpoint id (Surface → Endpoints mode)                                                                           | `EndpointInspector` (`views/surface-endpoints.tsx`) |
-| `exchange` | exchange id, or `ev:<eventId>` for a broker denial                                                               | `ExchangeInspector` (`views/exchanges.tsx`)         |
-| `event`    | event id                                                                                                         | `EventInspector` (`views/activity.tsx`)             |
+| Kind       | Id                                                                           | Inspector (file)                                    |
+| ---------- | ---------------------------------------------------------------------------- | --------------------------------------------------- |
+| `evidence` | evidence artifact id                                                         | `EvidenceInspector` (`pane.tsx`)                    |
+| `finding`  | finding id                                                                   | `FindingInspector` (`views/findings-inspector.tsx`) |
+| `worker`   | assignment id                                                                | `WorkerInspector` (`views/workflow-inspector.tsx`)  |
+| `stack`    | stack group id (collapsed sibling workers in the graph)                      | `StackInspector`                                    |
+| `steps`    | `queued` (the open-follow-ups node: sent, but not yet answered by the model) | `StepsInspector`                                    |
+| `step`     | chain step id (a follow-up of the operator)                                  | `StepInspector`                                     |
+| `cell`     | `<origin>\|<category>` (surface matrix cell)                                 | `CellInspector` (`views/surface.tsx`)               |
+| `host`     | origin                                                                       | `HostInspector` (`views/surface.tsx`)               |
+| `endpoint` | endpoint id (Surface → Endpoints mode)                                       | `EndpointInspector` (`views/surface-endpoints.tsx`) |
+| `exchange` | exchange id, or `ev:<eventId>` for a broker denial                           | `ExchangeInspector` (`views/exchanges.tsx`)         |
+| `event`    | event id                                                                     | `EventInspector` (`views/activity.tsx`)             |
 
 A kind without an inspector would render `FallbackInspector` ("TODO"); none should remain.
 
@@ -69,21 +68,20 @@ const v = useVerdict() // B's headline + confidence (also the Findings strip and
   live. `eventsReady` turns true once the replay settles. Thousands of rows: virtualise.
 - `model` (see `model.ts` for types and comments):
   - `findings` (current, non-superseded) / `allFindings`, `findingById`
-  - `workerById`, `stepById`, `stepByWorker`, `exchangeById`, `evidenceById`, `factById`, `approvalById`
+  - `workerById`, `stepById`, `exchangeById`, `evidenceById`, `factById`
   - `factsByWorker`, `evidenceByWorker`, `exchangesByWorker`, `exchangesByOrigin`
   - cross-links: `findingWorkers` (finding → worker ids that recorded its cited evidence or made its cited exchanges;
     chain-fact authors are upstream inputs, not counted),
     `workerFindings`, `exchangeFindings`, `evidenceFindings`
   - `risk` (threat-model entry by origin), `scopeOrigins`, `report` (latest), `needsModel`
-  - `queue` (E's Decide / Review / Follow up / Done base, with baseline-check bundling) and `queueItem` by key
-  - `surface`: D's matrix model: `origins` (host, risk tier, tags, counts), `apex`, `cov[origin][category]`,
-    `findingsByOrigin`, `findingsByCell[origin|category]`, `workersByOrigin`, `approvalsByOrigin`; helpers `cellKey`, `cellStatus`
+  - `surface`: `origins` (host, risk tier, tags, counts), `apex`, `cov[origin][category]`,
+    `findingsByOrigin`, `findingsByCell[origin|category]`, `workersByOrigin`; helper `cellKey`
   - `workflow`: `phases` (columns), `byPhase`, `edges` (`handoff` = input_assignment_id, `causal` = parent facts and
     step dependencies), `upstream`/`downstream`
   - `coordinatorMessages`, `workerMessages`; `base` / `end` timestamps
   - helpers: `worstSeverity`, `coverageCounts`, `trafficHistogram`
 - Vocabulary lives in `meta.ts` (`VIEWS`, `SEV*`, `normFStatus` (confirmed covers `static_verified`),
-  `stLabel`, `stepLabel` (chain-step / approval scope), `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISK*`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
+  `stLabel`, `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISKL`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
 
 ## 3. Selection, the inspector, cross-links
 
@@ -94,7 +92,7 @@ The URL holds the view and selection: `/runs/<id>?view=findings&sel=finding:<id>
 const nav = useNav()
 nav.view, nav.sel                              // { kind, id } | null
 nav.select({ kind: 'finding', id })            // open in the inspector (current view); `{ push: true }` keeps Back
-nav.select(sel, { anim: 'left' })              // queue advance: next item slides in from the right
+nav.select(sel, { anim: 'left' })              // next item slides in from the right
 nav.setView('surface')                         // restores that view's last selection
 nav.open('workflow', { kind: 'worker', id })   // cross-view jump; pushes the current selection on the Back stack
 nav.back(); nav.close()                        // Esc pops the stack, then closes
@@ -102,14 +100,12 @@ nav.openChat({ label: item.title, sel })       // coordinator in the pane with a
 
 const links = useLinks()   // preferred for cross-links (all push Back):
 links.finding(id) · links.worker(id) · links.exchange(id) · links.cell(origin, category) · links.host(origin)
-links.queueItem(key) · links.event(id) · links.evidence(id) (opens in the current view) · links.view(v)
+links.event(id) · links.evidence(id) (opens in the current view) · links.view(v)
 ```
 
 Views own their selection highlight: a row is "current" when `nav.sel?.kind === yourKind && nav.sel.id === row.id`.
-When nothing is selected (and on Overview/Report) the pane shows the Board (`coordinator.tsx`: roster, pinned
-approvals, filters, board posts merged with the coordinator thread, composer). `useBoardUnread()` feeds the Board
+When nothing is selected (and on Overview/Report) the pane shows the Board (`coordinator.tsx`: roster, filters, board posts merged with the coordinator thread, composer). `useBoardUnread()` feeds the Board
 button badge in `PaneHeader`.
-**Queue**: the run lands on Queue when approvals are pending; select the first open item on mount if `nav.sel` is empty.
 
 Inspector skeleton (F's `.d` content, `.sec` sections, `.props` grid, `.linkrow` links):
 
@@ -141,34 +137,24 @@ useShortcuts(
 const { index } = useListNav({ ids: flatRowIds, kind: 'finding' }) // J/K/↓/↑ select, ↵/O open
 ```
 
-The shell already binds: ⌘K, ?, G+letter and 1–8, [ ], ⇧T, C, Esc (chat → Back → close), Z / ⌘Z
-(undo toast, then last local queue decision). Bindings are skipped while typing unless `allowInInput`;
+The shell already binds: ⌘K, ?, G+letter and 1–7, [ ], ⇧T, C, Esc (chat → Back → close), Z / ⌘Z
+(undo toast). Bindings are skipped while typing unless `allowInInput`;
 Enter/Space on a focused control are left alone. View keys from F's sheet are yours to implement
-(Queue A/D/F/C, Workflow arrows/+/−/0/↵/L/⇧R/Space, Surface arrows/↵/Esc, Lists `/` and ⇧G).
+(Workflow arrows/+/−/0/↵/L/⇧R/Space, Surface arrows/↵/Esc, Lists `/` and ⇧G).
 The help sheet is `SHORTCUT_SHEET` in `palette.tsx` (already lists them all).
 
 Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Add view commands while mounted:
 `usePaletteCommands([{ id: 'wf.replay', section: 'Actions', label: 'Replay the run in the workflow graph', icon: 'replay', keys: ['⇧','R'], run }])`.
 
-## 5. Commands, decisions, toasts
+## 5. Commands, toasts
 
 - **Only** mutate through `send(command)` from `useRun()` (`Command` = `runCommand` minus runId/requestId).
-  It resolves after the detail refreshed, rejects on failure (an error toast is shown for you).
-  Real commands available: `decide_approval`, `approve_similar_endpoint`, `approve_all_pending` (carries the
-  operator-visible `approvalIds`; use `q.approveAllPending()`), `retest_finding`,
-  `cancel_step`, `inject_hint`, `message`, `raise_budget`, `set_approval_policy`, `scope`, `candidate`, `revise`,
-  `discover`, `pause`, `resume`, `stop`. There is **no** server API for accepting/dismissing/false-positive on
-  findings: those stay local triage (decision store, persisted per run).
-- Queue decisions go through the **shared decision store** (also used by the coordinator's pinned approvals and the
-  consent sheet): `const q = useDecisions()` → `q.sections`, `q.openCount`, `q.decideCount`, `q.get(key)`,
-  `q.canAct(key, act)`, `q.decide(key, act, { command?, message? })`, `q.reopen(key)`, `actionsFor(item)`,
-  `ACTIONS[act]` (label/tone/icon for stamps), `approvalCommand(id, 'approve'|'deny')`.
-  With a `command` the decision stamps now and **sends when the 6 s undo window closes** (Undo/Z sends nothing).
-  Suggested mapping: approval A/D → `approvalCommand`; follow-up "Queue follow-up" → `inject_hint` with the
-  coverage summary and `targetAssetId` when known; findings A/D/F → local.
+  It resolves after the detail refreshed, rejects on failure (an error toast is shown for you;
+  pass `{ showsDenialInline: true }` when your view shows a permission denial itself).
+  Real commands used here: `retest_finding`, `cancel_step`, `inject_hint`, `message`, `raise_budget`, `scope`, `revise`,
+  `discover`, `pause`, `resume`, `stop`.
 - Toasts: `const toast = useToast()`; `toast.show(text, { icon, sub, tone: 'error' })`;
-  `toast.undoable({ message, icon, sub, commit, undo })` for any other irreversible action (stop, approve-all, scope
-  revision already use it). One toast at a time; a new undoable commits the previous one.
+  `toast.undoable({ message, icon, sub, commit, undo })` for any other irreversible action (stop already uses it). One toast at a time; a new undoable commits the previous one.
 
 ## 6. Motion and tokens
 
@@ -176,8 +162,7 @@ Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Ad
   for toasts, switches, stamps. JS: `ease(t)`, `DUR`, `EASE_CSS`, `tween(from, to, ms, onFrame)`.
 - `useReducedMotion()` (render) / `reducedMotion()` / `T(ms)` (handlers, rAF): every animation must become instant.
   CSS animations/transitions are globally disabled under `prefers-reduced-motion` inside `.rw`.
-- Primitives: `AnimatedNumber` (420 ms tick from the previous value; reuse ids like `'q.open'` so they tick on run
-  switch), `Meter` (grows from its previous value), `usePulse(value)` (badge pulse). The view cross-fade and the
+- Primitives: `Meter` (grows from its previous value). The view cross-fade and the
   inspector entrance (`nav.select(sel, { anim })`) are done by the shell. WAAPI (`el.animate`) and smooth scrolling
   are not covered by the CSS kill switch: guard them with `reducedMotion()`.
 - Tokens (`run.css`, light + dark, driven by the app's `html[data-appearance]`): `--bg --rail --panel --sunk --raise`,
@@ -188,12 +173,12 @@ Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Ad
 - Inter, 13px/20px, tabular numerals (`.num`), mono via `.mono`. Rows are 36px, toolbars 42px, pane header 44px.
 - Display components (`display.tsx`): `Kbd`, `KbdGroup`, `Tag`, `EmptyState` (F's empty state), `Skeleton`,
   `HostLabel` (bold label + dimmed apex, middle truncation), `LinkRow`, `Seg`, `Section`, `Props`.
-  Glyphs (`glyphs.tsx`): `SevGlyph`, `StatusGlyph`, `EventGlyph`, `CovSwatch`, `PinGlyph`, `TierBars`.
+  Glyphs (`glyphs.tsx`): `SevGlyph`, `StatusGlyph`, `EventGlyph`, `CovSwatch`, `TierBars`.
   Icons: `<Icon name="…" />` (one 1.5-stroke family).
 - Toolbar and list controls (`controls.tsx`, used by every list view): `Tabs` (F's toolbar tabs; what doesn't fit
   folds into "More · n"), `FilterBox` (`/` focuses, ↓/↵ jump to the first match, Esc clears then leaves), `Dropdown`
   (F's `.dd`, closes on outside click / Esc), `VList` (variable-height windowed list with scroll anchoring for
-  prepends), `Tip` (cursor tooltip), `matchQ`, `useDebounced`.
+  prepends), `matchQ`, `useDebounced`.
 - Exchanges anywhere: `<ExchangeLink id />` (`pane.tsx`, method · status · path row that opens Exchanges; rows outside
   the newest-500 window are read by id) and `useFullExchange(id)` / `loadExchange` (`data.tsx`, one shared cache for
   headers + body). `prettyBody` (`format.ts`) formats bodies.

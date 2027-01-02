@@ -1,6 +1,6 @@
 /**
  * Real-Chromium Mode 2 `browser_cswsh` end-to-end loopback (zero internal mocks): a real `CodingProveHost`
- * (`kovo.crossSite` + `kovo.diff` -> `prove-cross-site-settlement.ts` -> `judgeCrossSiteCswsh` -> untouched
+ * (`kovo.crossSite` + `kovo.control` / `kovo.probe` -> `prove-cross-site-settlement.ts` -> `judgeCrossSiteCswsh` -> untouched
  * `evaluateBrowserCswsh`) over a real `node:http` RFC 6455 upgrade, with every handshake and frame read off CDP by
  * `cross-site-ws-recorder.ts` (never a page script's claim).
  *
@@ -24,7 +24,7 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { sealedCswshSession } from '../src/server/verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -196,7 +196,8 @@ function hostFor(app: App, sameSite: 'None' | 'Lax') {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
+      open: req =>
+        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, new RequestBroker()),
     },
   }
   return createCodingProveHost({
@@ -250,7 +251,8 @@ const cswshScript = (firstFrame: string, seed: string, observe: string) => `
     await page.goto(xs.origin)
     await page.waitForURL(u => u.hash === '#done')
   }
-  await kovo.diff({ ${observe} control: () => run(anon), probe: () => run(owner) })
+  await kovo.control(() => run(anon), { ${observe} })
+  await kovo.probe(() => run(owner), { ${observe} })
 `
 
 /** The same one socket opened by a sandboxed frame the cross-site page serves (its `Origin` is `null`). */
@@ -271,7 +273,8 @@ const SANDBOX_SCRIPT = `
     await page.goto(xs.origin)
     await page.waitForURL(u => u.hash === '#done')
   }
-  await kovo.diff({ control: () => run(anon), probe: () => run(owner) })
+  await kovo.control(() => run(anon))
+  await kovo.probe(() => run(owner))
 `
 
 let chromiumGap: string | null = null
@@ -440,12 +443,13 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       {
         targetOrigin: app.origin,
         universe: CANONICAL_LOGIN,
+        cookieSource: { kind: 'persona_baseline' },
         upstreams: new Map(),
         custody: { kind: 'guarded', admit: async () => undefined }, // the recorder is the subject, not the judge
         signal: AbortSignal.timeout(30_000),
       },
       grantFor(app.origin, 'None'),
-      () => [],
+      new RequestBroker(),
     )
     assert.equal(opened.kind, 'open')
     if (opened.kind !== 'open') throw new Error('unreachable')

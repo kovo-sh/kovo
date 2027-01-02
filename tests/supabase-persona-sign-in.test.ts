@@ -9,6 +9,7 @@
  * Hermetic: the real store, RPC handlers, route guard and write gate, and the CLI against a loopback server. The same page in
  * a real Chromium: `tests/ui/supabase-sign-in-real-browser.test.ts`; the real gateway: `tests/lab-supabase-docker.test.ts`.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -18,6 +19,7 @@ import { after, describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabPublicHeader } from '../src/domain.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { labBootRpc } from './helpers/lab-boot-rpc.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-supabase-sign-in-'))
 process.env.KOVO_DATA_DIR = DATA
@@ -36,8 +38,9 @@ const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { installFormLoginRouteGuard } =
   await import('../src/server/boundary/auth/persona-auth-browser.ts')
-const { blockedSignInReason, createSignInBlockRecorder } =
+const { createSignInBlockRecorder } =
   await import('../src/server/boundary/auth/sign-in-blocked-requests.ts')
+const { blockedSignInReason, withCause } = await import('./helpers/sign-in-cause.ts')
 const { SignInCustodyGate } = await import('../src/server/boundary/auth/form-login-write-guard.ts')
 const { readSignInRequest } = await import('../src/server/boundary/auth/sign-in-write-surface.ts')
 const { LabVendorSession } = await import('../src/server/boundary/egress/lab-vendor-route.ts')
@@ -66,19 +69,7 @@ const PASSWORD = 'lab-ada$1'
 const SECRET = { kind: 'secret', typed: PASSWORD, account: EMAIL } as const
 const BODY = JSON.stringify({ email: EMAIL, password: PASSWORD, gotrue_meta_security: {} })
 
-/** What `kovo lab boot` calls, on the real store: each handler behind the validator `src/actions.ts` gives it. */
-const HANDLERS: Record<string, [{ parse: (data: unknown) => unknown }, unknown]> = {
-  createProject: [domain.newProject, projectsRpc.createProject],
-  addProjectAsset: [domain.projectAsset, projectsRpc.addProjectAsset],
-  registerLabGateway: [domain.registerLabGatewaySchema, personasRpc.registerLabGateway],
-}
-const rpc = async (name: string, data: unknown): Promise<unknown> => {
-  const ctx = createActionContext()
-  if (name === 'workspaceData') return projectsRpc.workspaceData(ctx)
-  if (name === 'projectData') return projectsRpc.projectData(ctx, data as { projectId: string })
-  const [schema, handler] = HANDLERS[name] ?? assert.fail(name)
-  return (handler as (ctx: unknown, data: unknown) => unknown)(ctx, schema.parse(data))
-}
+const rpc = await labBootRpc()
 
 /** A lab with Supabase, its keys minted and its project registered. */
 async function bootedLab(t: TestContext) {
@@ -106,6 +97,7 @@ async function ruling(
     target: 'subresource',
     headers: asRawCallerHeaders({ 'Content-Type': 'application/json', authorization }),
     body: { kind: 'bytes', bytes: Buffer.from(body) },
+    sentBy: 'app_page',
     declaredHeaders: { operator: asRawCallerHeaders({}), lab },
   })
   return await gate.withSubmit(SECRET, 5, () => gate.onBeforeRequest(asked))
@@ -150,7 +142,8 @@ describe("the lab's public keys", () => {
     }
     assert.ok(publicHeaders.length > 0 && publicHeaders.every(h => h.origin === GATEWAY))
     const again = await registerLabProject(rpc, projectId, APP, 'app-a', { kind: 'none' })
-    assert.deepEqual(again, { kind: 'registered', projectId })
+    const oldGateway = { kind: 'removed', origins: [GATEWAY] }
+    assert.deepEqual(again, { kind: 'registered', projectId, oldGateway, taken: 'whole' })
     assert.deepEqual(store().boundaryRows.projectLabGateway(projectId), { kind: 'none' })
   })
 
@@ -163,9 +156,9 @@ describe("the lab's public keys", () => {
     await assert.rejects(register(projectId, 'http://app-b-supabase:8000'), /own origins/)
     const seeds = ['https://app-a.example']
     const live = store().createProject({
-      ...{ requestId: randomUUID(), name: 'live', seeds, environment: 'public' },
+      ...{ requestId: randomUUID(), name: 'live', seeds },
     })
-    await assert.rejects(register(live.id, seeds[0]!), /Only a local-lab project/)
+    await assert.rejects(register(live.id, GATEWAY), /Only a local-lab project/)
   })
 
   test("are never kept as the account's session, and never replace its own token", async t => {
@@ -208,7 +201,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
   const cdp = { send: async () => ({}), on: () => undefined, detach: async () => undefined }
   let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
   await installFormLoginRouteGuard(
-    { timeoutMs: 1_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+    { timeoutMs: 1_000, browserHostSafety: async () => ok({ safe: true, addresses: [] }) },
     {
       route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
       browser: () => ({ newBrowserCDPSession: async () => cdp }),
@@ -222,9 +215,11 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
         ...{ onNavigationOrigin: undefined, publicHeaders: [] },
         provenHeaderNames: new Set(),
       }),
-      vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
+      vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: () => [] },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
+      hidden: () => [],
+      listedOrigins: new Set(),
     },
   )
   const told: string[] = []
@@ -256,7 +251,7 @@ describe("a request the account's origins do not cover", () => {
         ['https://stats.example.test/a.js', 'scope_denied', false, 'origin_limit'],
       ],
     )
-    const said = blockedSignInReason(blocked, []) ?? ''
+    const said = blockedSignInReason(blocked) ?? ''
     assert.ok(said.includes(`${GATEWAY}/auth/v1/token`), said)
     assert.match(
       said,
@@ -273,7 +268,7 @@ describe("a request the account's origins do not cover", () => {
       blocked.map(b => b.needed),
       [false],
     )
-    assert.equal(blockedSignInReason(blocked, []), null, 'so a wrong password still reads as one')
+    assert.equal(blockedSignInReason(blocked), null, 'so a wrong password still reads as one')
   })
 })
 
@@ -288,7 +283,7 @@ test('a refused request keeps the words of its path; values stay redacted', () =
     ...{ url, origin: GATEWAY, code: 'scope_denied' },
     reason: 'it was signed with a credential header ("authorization") of h-secret-1',
   })
-  const said = blockedSignInReason(blocks.blockedRequests(['h-secret-1']), []) ?? ''
+  const said = blockedSignInReason(blocks.blockedRequests(['h-secret-1'])) ?? ''
   assert.equal(redact(said, []), said)
   assert.match(said, /needs, \/auth\/v1\/token \(it was signed .* of \[redacted\]\)/)
   assert.doesNotMatch(said, /secret-1/)
@@ -364,11 +359,11 @@ describe('an account of a lab with a gateway', () => {
   test('with the app alone, the test names the origin to add and leaves the secret alone', async t => {
     const { blocked } = await routed([APP], [SIGN_IN])
     const inputs = { identifier: true, password: true, oneTimeCode: false, ssoLink: false }
-    const signIn = {
+    const signIn = withCause({
       ...{ step: 'completion', url: `${APP}/login`, httpStatus: 200, inputs },
       ...{ errorResponses: [], blockedRequests: blocked, providerControl: null },
-    }
-    const authHint = blockedSignInReason(blocked, [])
+    })
+    const authHint = blockedSignInReason(blocked)
     const answer = { outcome: 'failed', origin: APP, path: '/', status: null, authHint, signIn }
     const loginConfig = { adapter: 'browser_session', email: EMAIL }
     const row = { id: 'id-ada', handle: 'ada', authKind: 'login', loginConfig }

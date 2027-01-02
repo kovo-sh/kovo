@@ -1,23 +1,33 @@
 // `kovo setup` preflight: OS/version gate + sandbox backend, CPU arch, RAM, free disk, Windows virtualization,
 // proxy/custom-CA hints, and reachability of the download hosts. Every host probe goes through injected
-// `exec` / `fetch` / `statfs` so tests run hermetically. Proxy values are never reported (they may embed credentials).
+// `exec` / `fetch` / `statfs` so tests run hermetically. Of a proxy only host and port are reported (its value may embed credentials).
 import { statfs } from 'node:fs/promises'
 import { arch, release, totalmem } from 'node:os'
+import { OPENROUTER_PLACE, providerAt } from './model-providers.mjs'
+import { outsideFetch, ProxyError, proxyUse } from './outside-request.mjs'
+import { sandboxOnDisk } from './sandbox-disk.mjs'
+import { assertNever } from './util.mjs'
 
 export const MIN_WINDOWS_BUILD = 19045
 export const WINDOWS_11_BUILD = 22000
 export const RECOMMENDED_RAM_BYTES = 8 * 1024 ** 3
+/**
+ * A whole new install. Kovo's two images take 5.4 GiB of it (measured, `sandbox-disk.mjs`); the rest is an estimate for the
+ * sandbox's own system and the images, build cache and data of a lab. An install with one lab was seen to take 8.6 GB.
+ */
 export const REQUIRED_DISK_BYTES = 12 * 1024 ** 3
+/**
+ * Below this nothing works, also when all images are there. An estimate: Docker's programs or the VM's system image (0.2 GiB,
+ * `runtime/vm-manifests.mjs`) may have to come back, and containers, logs and Kovo's database need room to write.
+ */
+export const MIN_DISK_BYTES = 1024 ** 3
 export const REACHABILITY_TIMEOUT_MS = 5000
-export const REACHABILITY_TARGETS = Object.freeze([
+/** @param {string} endpoint the address of the model provider */
+const reachabilityTargets = endpoint => [
   { host: 'ghcr.io', url: 'https://ghcr.io/v2/', purpose: 'Kovo container images' },
   { host: 'nodejs.org', url: 'https://nodejs.org/dist/', purpose: 'the pinned Node runtime' },
-  {
-    host: 'openrouter.ai',
-    url: 'https://openrouter.ai/api/v1/models',
-    purpose: 'the model provider',
-  },
-])
+  { host: new URL(endpoint).host, url: `${endpoint}/models`, purpose: 'the model provider' },
+]
 const PROXY_VARS = [
   'HTTPS_PROXY',
   'https_proxy',
@@ -52,6 +62,7 @@ const TLS_TRUST_CODES = new Set([
  * @typedef {{platform:string, osVersion:string|null, arch:string, totalMemBytes:number, freeDiskBytes:number|null,
  *   backend:SandboxBackend|null, windows:{virtualizationEnabled:boolean|null, vmPlatformEnabled:boolean|null}|null,
  *   proxyVars:string[], caVars:string[]}} PreflightFacts
+ * @typedef {import('./outside-request.mjs').ProxyUse} ProxyUse
  * @typedef {{kind:'ready', facts:PreflightFacts, checks:PreflightCheck[], warnings:PreflightCheck[]}
  *   | {kind:'blocked', reason:string, remediation:Remediation[], facts:PreflightFacts, checks:PreflightCheck[],
  *       blockers:PreflightCheck[], warnings:PreflightCheck[]}} PreflightReport
@@ -60,7 +71,9 @@ const TLS_TRUST_CODES = new Set([
  * @typedef {{platform:string, arch:string, osRelease:string, totalMemBytes:number, kovoHome:string,
  *   env:Record<string,string|undefined>, exec:Exec, fetch:(url:string, init:{method:string, signal:AbortSignal}) =>
  *   Promise<{status:number}>, statfs:(path:string) => Promise<{bavail:number|bigint, bsize:number|bigint}>,
- *   timeoutMs?:number}} PreflightContext
+ *   sandbox:() => Promise<import('./sandbox-disk.mjs').SandboxOnDisk>, modelEndpoint?:string, timeoutMs?:number}} PreflightContext
+ *   `sandbox`: what is already here of the sandbox; asked only when the disk has no room for a new install; `modelEndpoint`: the
+ *   address of the AI model, absent for OpenRouter's
  */
 
 const ok = (id, summary) => ({ kind: 'ok', id, summary })
@@ -179,10 +192,11 @@ async function checkOs(ctx) {
       }
     }
     case 'linux':
+      // Only the plan: the runtime step chooses, and its own record (`details.engine`) names the choice.
       return {
         osVersion: ctx.osRelease,
         backend: 'docker',
-        check: ok('os', `Linux ${ctx.osRelease}; sandbox: Docker (existing or rootless)`),
+        check: ok('os', `Linux ${ctx.osRelease}; planned sandbox: the Kovo VM, or Docker on this machine without KVM`),
       }
     default:
       return {
@@ -221,12 +235,46 @@ function checkRam(ctx) {
   )
 }
 
+/** @param {PreflightContext} ctx @param {string} path @returns {Promise<number>} */
+async function freeBytes(ctx, path) {
+  const st = await ctx.statfs(path)
+  return Number(st.bavail) * Number(st.bsize)
+}
+
+/**
+ * What this install still needs: setup stops below `need`, and warns below `want`.
+ * @param {import('./sandbox-disk.mjs').SandboxOnDisk} sandbox @returns {{need:number, want:number}}
+ */
+function diskNeed(sandbox) {
+  switch (sandbox.kind) {
+    case 'new': {
+      const need = Math.max(MIN_DISK_BYTES, REQUIRED_DISK_BYTES - sandbox.bytes)
+      return { need, want: need }
+    }
+    case 'kept': {
+      // Only the missing images are certain. What labs still take is not: the kept data may have them already.
+      const need = MIN_DISK_BYTES + sandbox.missingImageBytes
+      return { need, want: Math.max(need, REQUIRED_DISK_BYTES - sandbox.bytes) }
+    }
+    case 'unknown':
+      return { need: MIN_DISK_BYTES, want: REQUIRED_DISK_BYTES }
+    default:
+      return assertNever(sandbox, 'sandbox on disk')
+  }
+}
+
+/** @param {import('./sandbox-disk.mjs').SandboxOnDisk} sandbox @param {number} want @returns {string} */
+function lowDiskReason(sandbox, want) {
+  return sandbox.kind === 'unknown'
+    ? `Kovo could not tell how much of it is already on this computer (${sandbox.reason}). A new install needs about ${gib(want)}.`
+    : `Kovo can start with the data it kept here, but a new lab may need more: about ${gib(want)} free is safe.`
+}
+
 /** @param {PreflightContext} ctx @returns {Promise<{check:PreflightCheck, freeDiskBytes:number|null}>} */
 async function checkDisk(ctx) {
-  let free
+  let home
   try {
-    const st = await ctx.statfs(ctx.kovoHome)
-    free = Number(st.bavail) * Number(st.bsize)
+    home = await freeBytes(ctx, ctx.kovoHome)
   } catch (error) {
     return {
       freeDiskBytes: null,
@@ -238,21 +286,28 @@ async function checkDisk(ctx) {
       ),
     }
   }
-  if (free >= REQUIRED_DISK_BYTES)
-    return { freeDiskBytes: free, check: ok('disk', `${gib(free)} free disk`) }
-  return {
-    freeDiskBytes: free,
-    check: blocked(
+  const result = check => ({ freeDiskBytes: home, check })
+  // Enough for everything: no need to look at what is there, which can take a while.
+  if (home >= REQUIRED_DISK_BYTES) return result(ok('disk', `${gib(home)} free disk`))
+  const sandbox = await ctx.sandbox()
+  const { need, want } = diskNeed(sandbox)
+  // The sandbox may grow on another disk than the home folder (`/var/lib/docker`). A folder this computer does not have is in
+  // the VM of that Docker, whose disk is in the home folder.
+  const elsewhere = sandbox.folder === null ? null : await freeBytes(ctx, sandbox.folder).catch(() => null)
+  const free = elsewhere ?? home
+  const stop = (has, needs, where) =>
+    result(blocked(
       'disk',
-      `${gib(free)} free disk`,
-      `Kovo needs about ${gib(REQUIRED_DISK_BYTES)} free in your home folder for the sandbox and images.`,
-      [
-        manual(
-          `Free up at least ${gib(REQUIRED_DISK_BYTES - free)} of disk space, then run setup again.`,
-        ),
-      ],
-    ),
-  }
+      `${gib(has)} free disk`,
+      `Kovo needs about ${gib(needs)} free in ${where} for the sandbox and images.`,
+      [manual(`Free up at least ${gib(needs - has)} of disk space, then run setup again.`)],
+    ))
+  if (free < need) return stop(free, need, free === home ? 'your home folder' : sandbox.folder)
+  if (home < MIN_DISK_BYTES) return stop(home, MIN_DISK_BYTES, 'your home folder')
+  if (free >= want) return result(ok('disk', `${gib(free)} free disk`))
+  return result(warn('disk', `${gib(free)} free disk`, lowDiskReason(sandbox, want), [
+    manual('Setup goes on. If the disk gets full, free some space and run setup again.'),
+  ]))
 }
 
 // One non-admin PowerShell call: firmware virtualization per CPU, whether a hypervisor already runs (Windows reports
@@ -326,34 +381,73 @@ async function checkWindowsVirtualization(ctx) {
   return { facts: { virtualizationEnabled: enabled, vmPlatformEnabled }, checks }
 }
 
-/** Names (never values) of proxy and custom-CA variables that are set. @param {Record<string,string|undefined>} env */
-function checkNetworkHints(env) {
-  const proxyVars = PROXY_VARS.filter(k => typeof env[k] === 'string' && env[k] !== '')
-  const caVars = CA_VARS.filter(k => typeof env[k] === 'string' && env[k] !== '')
-  if (proxyVars.length === 0 && caVars.length === 0)
-    return { proxyVars, caVars, check: ok('network_hints', 'No proxy or custom CA configured') }
-  const parts = [
-    proxyVars.length ? `proxy (${proxyVars.join(', ')})` : '',
-    caVars.length ? `custom CA (${caVars.join(', ')})` : '',
-  ].filter(Boolean)
-  return {
-    proxyVars,
-    caVars,
-    check: warn(
-      'network_hints',
-      `Detected ${parts.join(' and ')}`,
-      'The sandbox and lab containers must use the same proxy and trust the same CA as this machine.',
-      [
-        manual(
-          'If image pulls or model calls fail, make sure the proxy allows ghcr.io and openrouter.ai and that your CA bundle is readable.',
-        ),
-      ],
-    ),
+/**
+ * What of Kovo does not use the proxy yet. Each part was read from the code: the engines get no proxy setting, the gate of a lab
+ * build connects directly, and the Kovo server refuses a proxy for its requests.
+ * @param {string} platform
+ */
+function proxyGap(platform) {
+  switch (platform) {
+    case 'win32':
+      return "the installation of Docker in Kovo's WSL sandbox, image downloads and lab builds in it, and the Kovo server when it " +
+        'calls the model'
+    case 'darwin':
+      return 'lab builds, and the Kovo server when it calls the model. For image downloads in Kovo\'s Mac VM it is not known'
+    default:
+      return "the installation of Docker in the Kovo VM, image downloads and lab builds (in the VM and in Kovo's own Docker), and the " +
+        'Kovo server when it calls the model. A Docker you installed yourself downloads images through the proxy only if you gave it one'
   }
 }
 
-/** @param {PreflightContext} ctx @param {{host:string, url:string, purpose:string}} target */
-async function checkReachable(ctx, target) {
+/** What Kovo does with the proxy; none is no check of its own. @param {ProxyUse} proxy @param {string[]} vars @param {string} platform */
+function checkProxy(proxy, vars, platform) {
+  const summary = `Detected proxy (${vars.join(', ')})`
+  switch (proxy.kind) {
+    case 'none':
+      return []
+    case 'unused':
+      return [warn('proxy', summary, proxy.reason, [manual(proxy.fix)])]
+    case 'used':
+      return [warn(
+        'proxy',
+        summary,
+        `Kovo's own downloads and the OpenRouter sign-in go through the proxy ${proxy.address}. Not yet through it: ${proxyGap(platform)}.`,
+        [manual('If this computer reaches the internet only through the proxy, setup will stop at one of these parts. Use a network ' +
+          'that also lets this computer out directly.')],
+      )]
+    default:
+      return assertNever(proxy, 'proxy use')
+  }
+}
+
+/**
+ * What `kovo setup` tells the user of the proxy while setup goes on: a later step can stop because of it. Null: nothing.
+ * @param {{checks?: PreflightCheck[]}} report @returns {string | null}
+ */
+export function proxyNote({ checks = [] }) {
+  const check = checks.find(c => c.id === 'proxy')
+  return check?.kind === 'warn' ? [check.reason, ...check.remediation.map(r => r.text)].join(' ') : null
+}
+
+/** Names (never values) of the variables of `names` that are set. @param {Record<string,string|undefined>} env @param {string[]} names */
+const setVars = (env, names) => names.filter(k => typeof env[k] === 'string' && env[k] !== '')
+
+/** @param {string[]} caVars @param {ProxyUse} proxy */
+function checkCustomCa(caVars, proxy) {
+  if (caVars.length === 0) return proxy.kind === 'none' ? [ok('network_hints', 'No proxy or custom CA configured')] : []
+  return [warn(
+    'network_hints',
+    `Detected custom CA (${caVars.join(', ')})`,
+    'The sandbox and lab containers must trust the same CA as this machine.',
+    [manual('If image pulls or model calls fail, make sure that your CA bundle is readable.')],
+  )]
+}
+
+/**
+ * @param {PreflightContext} ctx @param {ProxyUse} proxy @param {{host:string, url:string, purpose:string}} target
+ * @returns {Promise<PreflightCheck>}
+ */
+async function checkReachable(ctx, proxy, target) {
   const id = `reach_${target.host}`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), ctx.timeoutMs ?? REACHABILITY_TIMEOUT_MS)
@@ -374,7 +468,18 @@ async function checkReachable(ctx, target) {
         ],
       )
     }
-    const why = controller.signal.aborted ? 'timed out' : code ? String(code) : 'connection failed'
+    if (error instanceof ProxyError) {
+      return warn(
+        id,
+        `${target.host} unreachable`,
+        `Could not reach ${target.host}, needed for ${target.purpose}: ${error.message.replace(/\.$/, '')}.`,
+        [manual(proxy.kind === 'unused'
+          ? proxy.fix
+          : `Check the proxy settings of this computer (${PROXY_VARS.filter(k => ctx.env[k]).join(', ')}), then run setup again.`)],
+      )
+    }
+    const timedOut = proxy.kind === 'used' ? `timed out; ${proxy.variable} names the proxy ${proxy.address}` : 'timed out'
+    const why = controller.signal.aborted ? timedOut : code ? String(code) : 'connection failed'
     return warn(
       id,
       `${target.host} unreachable`,
@@ -387,36 +492,44 @@ async function checkReachable(ctx, target) {
 }
 
 /**
+ * None of the download hosts can be reached.
+ * @param {ProxyUse} proxy @param {PreflightCheck} first the check of the first host @param {string} modelHost @returns {PreflightCheck}
+ */
+function offline(proxy, first, modelHost) {
+  const none = `None of ghcr.io, nodejs.org or ${modelHost} is reachable, so Kovo cannot download its sandbox or call the model.`
+  if (proxy.kind === 'none' || first.kind === 'ok') {
+    return blocked('network', 'Offline', none, [manual('Connect to the internet (or configure HTTPS_PROXY), then run setup again.')])
+  }
+  return blocked('network', proxy.kind === 'used' ? 'No way out through the proxy' : 'Offline', `${none} ${first.reason}`, first.remediation)
+}
+
+/**
  * Run every preflight probe and fold them into a typed report. Blocked when any check blocks, or when none of the
  * download hosts is reachable (offline).
  * @param {PreflightContext} ctx @returns {Promise<PreflightReport>}
  */
 export async function preflight(ctx) {
+  const proxy = proxyUse(ctx.env)
+  const targets = reachabilityTargets(ctx.modelEndpoint ?? providerAt(OPENROUTER_PLACE).endpoint)
   const [osResult, disk, windows, reach] = await Promise.all([
     checkOs(ctx),
     checkDisk(ctx),
     ctx.platform === 'win32' ? checkWindowsVirtualization(ctx) : Promise.resolve(null),
-    Promise.all(REACHABILITY_TARGETS.map(t => checkReachable(ctx, t))),
+    Promise.all(targets.map(t => checkReachable(ctx, proxy, t))),
   ])
-  const hints = checkNetworkHints(ctx.env)
+  const [proxyVars, caVars] = [setVars(ctx.env, PROXY_VARS), setVars(ctx.env, CA_VARS)]
   const checks = [
     osResult.check,
     checkArch(ctx),
     checkRam(ctx),
     disk.check,
     ...(windows?.checks ?? []),
-    hints.check,
+    ...checkProxy(proxy, proxyVars, ctx.platform),
+    ...checkCustomCa(caVars, proxy),
     ...reach,
   ]
   if (reach.every(c => c.kind !== 'ok')) {
-    checks.push(
-      blocked(
-        'network',
-        'Offline',
-        'None of ghcr.io, nodejs.org or openrouter.ai is reachable, so Kovo cannot download its sandbox or call the model.',
-        [manual('Connect to the internet (or configure HTTPS_PROXY), then run setup again.')],
-      ),
-    )
+    checks.push(offline(proxy, reach[0], targets[2].host))
   }
   const facts = {
     platform: ctx.platform,
@@ -426,8 +539,8 @@ export async function preflight(ctx) {
     freeDiskBytes: disk.freeDiskBytes,
     backend: osResult.backend,
     windows: windows?.facts ?? null,
-    proxyVars: hints.proxyVars,
-    caVars: hints.caVars,
+    proxyVars,
+    caVars,
   }
   const blockers = checks.filter(c => c.kind === 'blocked')
   const warnings = checks.filter(c => c.kind === 'warn')
@@ -445,7 +558,7 @@ export async function preflight(ctx) {
 
 /**
  * Real host probes for `preflight`, built from the CLI context (`createContext`): its runner, env and platform.
- * @param {{platform:string, env:Record<string,string|undefined>, runner:Exec}} cliCtx @param {string} kovoHome
+ * @param {ReturnType<typeof import('./util.mjs').createContext>} cliCtx @param {string} kovoHome
  * @returns {PreflightContext}
  */
 export function hostPreflightContext(cliCtx, kovoHome) {
@@ -457,7 +570,8 @@ export function hostPreflightContext(cliCtx, kovoHome) {
     kovoHome,
     env: cliCtx.env,
     exec: cliCtx.runner,
-    fetch: (url, init) => globalThis.fetch(url, init),
+    fetch: outsideFetch,
     statfs: path => statfs(path),
+    sandbox: () => sandboxOnDisk(cliCtx, kovoHome),
   }
 }

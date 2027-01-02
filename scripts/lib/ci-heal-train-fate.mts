@@ -5,12 +5,23 @@
  *
  * Landed means the heal branch landed on `origin/<branch>` past the failed head (`landedOnMain`, the one landing
  * primitive: own commits, revert-aware, or the train's MERGED record of that exact tip). Otherwise the train's ticket
- * for the heal branch decides: a live ticket (queued / in_flight, or `landed` on the train with the push not fetched
- * yet) is still in flight; any other state, or no ticket at all, is rejected and the run heals on. An unreadable queue
- * is a fault: no verdict, never a second dispatch over a heal that may still land.
+ * for the heal branch decides, at whatever head it stands: the enqueue's formatting commit and the train's sibling
+ * rebase both move a ticket past the head that was handed over (2026-12-29). A live ticket (queued / in_flight, or
+ * `landed` on the train with the push not fetched yet) is still in flight; so is a `failed` one whose branch a live
+ * repair owner holds (`readRepairOwner`, the claim the orphan sweep and every repair dispatch take): the repair pushes a
+ * new head under the same ticket. An owner that cannot be read counts as live, one HEAL_REPAIR_OWNER_UNREADABLE line per
+ * tick, until the ticket stood for the repair waiters' own deadline (MERGE_LOCK_TIMEOUT_MS). Any other state, or no
+ * ticket at all, is rejected and the run heals on. Every move takes the branch ref along, so a `landed` ticket at another head than the
+ * branch's tip is an earlier handoff of a reused branch: no ticket of this one. An unreadable queue is a fault: no
+ * verdict, never a second dispatch over a heal that may still land.
  */
 import { MERGE_TRAIN_QUEUE_CLI } from './ci-heal-enqueue.mts'
+import { HEAL_ALREADY_ON_MAIN } from './ci-heal-state.mts'
+import { MERGE_LOCK_TIMEOUT_MS } from './kovo-dispatch-merge-lock.mjs'
+import { type RepairOwner, readRepairOwner } from './kovo-dispatch-repair-claim.mts'
 import { type LandingRecord, landedOnMain, spawnGitRun } from './landed-on-main.mts'
+import { assertNever } from './merge-infra-verdict.mts'
+import { streamKeyOf } from './merge-train-stream-key.mts'
 
 interface ExecResult {
   readonly code: number
@@ -22,30 +33,30 @@ type Exec = (cmd: string, args: string[], opts?: { cwd: string; maxBuffer?: numb
 interface HandedAttempt {
   readonly outcome: string
   readonly stream?: unknown
-  readonly sha?: unknown
 }
 interface HandedRun {
   readonly attempts?: readonly HandedAttempt[]
-  readonly ownedFix?: { readonly status: string; readonly stream: string; readonly sha?: unknown }
-}
-
-/** One handed-off heal: its branch and (when recorded) the exact sha handed to the train. */
-interface Handoff {
-  readonly branch: string
-  readonly sha: string | null
+  readonly ownedFix?: { readonly status: string; readonly stream: string }
 }
 
 export interface TrainTicketFate {
   readonly branch: string
+  /** The head the train's ticket stands at now; null: no ticket. */
   readonly sha: string | null
   readonly state: string | null
   readonly status: string | null
+  readonly updatedAt: string | null
 }
 
 export type HealHandoffFate =
   | { readonly kind: 'none' }
   | { readonly kind: 'landed'; readonly via: string; readonly branch: string }
-  | { readonly kind: 'in_train'; readonly ticket: TrainTicketFate }
+  /** `repair`: the owner repairing a `failed` ticket's branch; null: the train itself still holds the ticket. */
+  | {
+      readonly kind: 'in_train'
+      readonly ticket: TrainTicketFate
+      readonly repair: RepairOwner | null
+    }
   | { readonly kind: 'rejected'; readonly tickets: readonly TrainTicketFate[] }
   | { readonly kind: 'fault'; readonly detail: string }
 
@@ -57,20 +68,21 @@ const inTrain = (t: TrainTicketFate): boolean =>
 
 const shaOf = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null)
 
+/** The branch a heal of `rs` merged, if any, and every branch one handed to the train. */
 function handoffsOf(rs: HandedRun | undefined): {
-  merged: string | null
-  enqueued: Handoff[]
+  readonly merged: string | null
+  readonly enqueued: ReadonlySet<string>
 } {
   let merged: string | null = null
-  const enqueued: Handoff[] = []
-  const add = (outcome: string, stream: unknown, sha: unknown) => {
+  const enqueued = new Set<string>()
+  const add = (outcome: string, stream: unknown) => {
     if (typeof stream !== 'string' || !stream) return
     const branch = `agents/${stream}`
-    if (outcome === 'merged') merged ??= branch
-    else if (outcome === 'enqueued') enqueued.push({ branch, sha: shaOf(sha) })
+    if (outcome === 'merged' || outcome === HEAL_ALREADY_ON_MAIN) merged ??= branch
+    else if (outcome === 'enqueued') enqueued.add(branch)
   }
-  for (const a of rs?.attempts ?? []) add(a.outcome, a.stream, a.sha)
-  if (rs?.ownedFix) add(rs.ownedFix.status, rs.ownedFix.stream, rs.ownedFix.sha)
+  for (const a of rs?.attempts ?? []) add(a.outcome, a.stream)
+  if (rs?.ownedFix) add(rs.ownedFix.status, rs.ownedFix.stream)
   return { merged, enqueued }
 }
 
@@ -79,6 +91,7 @@ interface QueueEntry {
   readonly sha?: unknown
   readonly state?: unknown
   readonly status?: unknown
+  readonly updatedAt?: unknown
 }
 
 /** The queue `status` CLI's last stdout line is the queue JSON document (`{ schema, entries }`). */
@@ -108,11 +121,55 @@ const landingRecordsOf = (entries: readonly QueueEntry[]): LandingRecord[] =>
       : [],
   )
 
-function ticketFor(entries: readonly QueueEntry[], h: Handoff): TrainTicketFate {
-  const mine = entries.filter(e => e?.branch === h.branch && (h.sha === null || e.sha === h.sha))
-  const e = mine.at(-1)
+/**
+ * The train holds one ticket per branch: the newest entry is the heal's, wherever its head moved since, unless it
+ * landed an earlier head than the branch's `tip` (undefined: the branch resolves to none, so nothing contradicts it).
+ */
+function ticketFor(
+  entries: readonly QueueEntry[],
+  branch: string,
+  tip: string | undefined,
+): TrainTicketFate {
+  const newest = entries.findLast(x => x?.branch === branch)
+  const earlier = newest?.state === 'landed' && tip !== undefined && newest.sha !== tip
+  const e = earlier ? undefined : newest
   const str = (v: unknown) => (typeof v === 'string' ? v : null)
-  return { branch: h.branch, sha: h.sha, state: str(e?.state), status: str(e?.status) }
+  return {
+    branch,
+    sha: shaOf(e?.sha),
+    state: str(e?.state),
+    status: str(e?.status),
+    updatedAt: str(e?.updatedAt),
+  }
+}
+
+/** The live (or, within the deadline, unreadable) owner repairing a `failed` ticket's branch; null: nobody does. */
+function repairOwnerOf(
+  t: TrainTicketFate,
+  env: NodeJS.ProcessEnv,
+  say: (line: string) => void,
+): RepairOwner | null {
+  if (t.state !== 'failed') return null
+  const owner = readRepairOwner(streamKeyOf(t.branch), env)
+  switch (owner.kind) {
+    case 'holding':
+    case 'between_passes':
+      return owner
+    case 'ended':
+    case 'unclaimed':
+      return null
+    case 'unreadable': {
+      // A ticket without a readable clock is past it: a wait is never unbounded.
+      const pending = Date.now() - Date.parse(t.updatedAt ?? '') < MERGE_LOCK_TIMEOUT_MS
+      say(
+        `HEAL_REPAIR_OWNER_UNREADABLE branch=${t.branch} failed_at=${t.updatedAt ?? '-'} ` +
+          `deadline_h=${MERGE_LOCK_TIMEOUT_MS / 3_600_000} verdict=${pending ? 'pending' : 'rejected'} ${owner.detail}`,
+      )
+      return pending ? owner : null
+    }
+    default:
+      return assertNever(owner)
+  }
 }
 
 /**
@@ -121,12 +178,17 @@ function ticketFor(entries: readonly QueueEntry[], h: Handoff): TrainTicketFate 
  */
 export function healHandoffFate({
   exec,
+  env,
+  say,
   root,
   branch,
   failedHead,
   rs,
 }: {
   exec: Exec
+  /** Names the state dir of the repair claims. */
+  env: NodeJS.ProcessEnv
+  say: (line: string) => void
   root: string
   branch: string
   failedHead: string
@@ -134,15 +196,16 @@ export function healHandoffFate({
 }): HealHandoffFate {
   const { merged, enqueued } = handoffsOf(rs)
   if (merged) return { kind: 'landed', via: 'merged', branch: merged }
-  if (enqueued.length === 0) return { kind: 'none' }
+  if (enqueued.size === 0) return { kind: 'none' }
   // The train's own document, unbounded: it grows with every ticket, and past 8 MiB a cut read made every tick a fault.
   const read = readEntries(
     exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: Infinity }),
   )
   if (typeof read === 'string') return { kind: 'fault', detail: read }
+  const tips = new Map<string, string>()
   if (SHA_RE.test(failedHead)) {
     const landingRecords = landingRecordsOf(read)
-    for (const b of new Set(enqueued.map(h => h.branch))) {
+    for (const b of enqueued) {
       let v: ReturnType<typeof landedOnMain>
       try {
         v = landedOnMain(
@@ -161,11 +224,54 @@ export function healHandoffFate({
       }
       // `main_absent` (origin/<branch> unresolvable) judges nothing landed: the ticket decides.
       if (v.kind === 'landed') return { kind: 'landed', via: v.via, branch: b }
+      if ('tip' in v) tips.set(b, v.tip)
     }
   }
-  const tickets = enqueued.map(h => ticketFor(read, h))
+  const tickets = [...enqueued].map(b => ticketFor(read, b, tips.get(b)))
   const live = tickets.find(inTrain)
-  return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
+  if (live) return { kind: 'in_train', ticket: live, repair: null }
+  for (const ticket of tickets) {
+    const repair = repairOwnerOf(ticket, env, say)
+    if (repair) return { kind: 'in_train', ticket, repair }
+  }
+  return { kind: 'rejected', tickets }
+}
+
+export type HandFixes =
+  | { readonly kind: 'files'; readonly files: readonly string[] }
+  | { readonly kind: 'fault'; readonly detail: string }
+
+/**
+ * Which of `files` (a red run's failing tests) somebody else is already fixing: main changed one past the failed head,
+ * whose CI has not judged it yet, or a queued / in-flight ticket of any branch changes it. A person's fix has no heal
+ * record, so a worker used to start beside it (2026-12-26). It holds the red only until that fix is judged: a later
+ * run that is still red has the fix in its own head and heals.
+ */
+export function handFixedFiles(o: {
+  readonly exec: Exec
+  readonly root: string
+  readonly branch: string
+  readonly failedHead: string
+  readonly files: readonly string[]
+}): HandFixes {
+  const { exec, root, files } = o
+  if (files.length === 0) return { kind: 'files', files: [] }
+  const read = readEntries(
+    exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: Infinity }),
+  )
+  if (typeof read === 'string') return { kind: 'fault', detail: read }
+  const main = `origin/${o.branch}`
+  const live = read.flatMap(e =>
+    e?.state === 'queued' || e?.state === 'in_flight' ? (shaOf(e.sha) ?? []) : [],
+  )
+  // An unreadable range names no fix: the red heals as before.
+  const changedIn = (range: string): string[] => {
+    const args = ['-C', root, 'diff', '--name-only', '--no-renames', range, '--', ...files]
+    const r = exec('git', args)
+    return r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []
+  }
+  const ranges = [`${o.failedHead}..${main}`, ...live.map(sha => `${main}...${sha}`)]
+  return { kind: 'files', files: [...new Set(ranges.flatMap(changedIn))].sort() }
 }
 
 interface FailedJob {

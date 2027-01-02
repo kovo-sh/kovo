@@ -15,7 +15,7 @@
  * request (`peerOwn`: the victim key swapped for the peer's own row key in the request target only), cites every round
  * exchange inside `(sPre, probe)` as a control, and hands the kernel a `CrossTenantDbBracketRequest` carrying a
  * `db_row_read` bracket (`evaluateDbRowReadStage` judges it alone, KIS captured by `evaluateCausalProofWithKis`). A
- * seq-span race (`db_row_diff_origin_not_quiesced` on a raced span) marks the round for its one quiet-window replay.
+ * seq-span race (`db_row_diff_origin_not_quiesced`) rejects the bracket.
  * The round's bracket state rides its own ledger (`RoundState.dbRowSnapshots.read`, disposed with the round).
  * G5b: a `kovo.bind({ probe: await kovo.http(...) })` read is sent before any bracket can open around it, so at
  * settlement (`replayBracketedDbRowRead`) the host re-sends that served read once, byte-exact as its own actor (a
@@ -52,6 +52,7 @@ import { causalMissRejection, evaluateCausalProofWithKis } from './causal/produc
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
+  bracketReadOf,
   selectDischargingPeer,
   captureOn,
   discoverPeerRow,
@@ -61,6 +62,7 @@ import {
 } from './prove-db-bracket-peer.ts'
 import { bracketPlantOf } from './prove-db-bracket-plant.ts'
 import { foreignTargetOf } from './prove-db-bracket-target.ts'
+import { readRowsOf, steerUnlinkedTarget } from './prove-db-link-steer.ts'
 import {
   buildLiveDbBracketScope,
   dbBracketRequestOf,
@@ -83,12 +85,12 @@ import {
   type SignedBracketRead,
 } from './prove-db-bracket-scope.ts'
 import { boundSnapshotPort, snapshotPortOfRound, snapshotPortOn } from './prove-db-universe-port.ts'
-import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
+import { isAttestedGraphqlReadExchange } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { noteQuietWindowRace, type HopPlantProvenance } from './prove-quiet-window.ts'
+import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -106,6 +108,8 @@ export interface ReadBracketState extends BracketAddress {
   readonly canary: HostCanary
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
+  /** The persona whose hop the bracket was opened around: the probe's actor. */
+  readonly actor: string
   /** The lab database both reads ride: the one the target's canary was located in. */
   readonly plant: DbPlantChoice
   readonly cursor: DbBracketQuiesceCursor
@@ -176,8 +180,8 @@ async function readTargetOf(
 ): Promise<LocatedTarget | null> {
   const targets = located.map(l => l.target)
   const hits = targets.filter(t => addresses(hop, t.pk))
-  const target = await foreignTargetOf(core, state, { hits, targets, located }, hop, signal)
-  return located.find(l => l.target === target) ?? null
+  const at = await foreignTargetOf(core, state, { hits, located }, hop, signal)
+  return at.kind === 'row' ? (located.find(l => l.target === at.target) ?? null) : null
 }
 
 /** The request slot the hop addresses `pk` through (a small integer key only ever rides the request target). */
@@ -201,8 +205,9 @@ async function captureRead(
   const port = boundSnapshotPort(core, state)
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
+  const context = bracketReadOf(b, b.reads.get('sPre'), [])
   const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
-    captureOn(port, b.plant, b.targets, b.ownership, signal),
+    captureOn(port, b.plant, b.targets, context, signal),
   )
   // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
   if (signed === null) return null
@@ -323,6 +328,7 @@ export async function bracketDbRowReadPreWindow(
     ...address,
     canary,
     ownership: scope.ownership,
+    actor: hop.persona,
     plant: placed.plant,
     targets: peerRow === null ? placed.targets : [...placed.targets, peerRow],
     cursor,
@@ -501,30 +507,23 @@ async function settleOnce(
     dbRowDiff,
   }
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
-  const held = buffer.hold(
-    (port): { readonly miss: string | null; readonly result: RoundExecutionResult } => {
-      const verdict = evaluateCausalProofWithKis(port, request)
-      if (!verdict.ok) {
-        const miss = vetoCodeOf(verdict)
-        port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
-        return { miss, result: causalMissRejection(pathTemplate, verdict) }
-      }
-      port.onCounter?.('coding_prove.db_row_read.confirmed')
-      const { verdict: witness, family } = verdict
-      const receipt = {
-        ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
-        exchangeIds,
-      }
-      return {
-        miss: null,
-        result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
-      }
-    },
-  )
-  const { miss, result } = held.value
-  // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
-  if (miss !== null)
-    noteQuietWindowRace(core, state.session, sealed.raced ? miss : null, 'kernel_input')
+  const held = buffer.hold((port): RoundExecutionResult => {
+    const verdict = evaluateCausalProofWithKis(port, request)
+    if (!verdict.ok) {
+      const miss = vetoCodeOf(verdict)
+      port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
+      return causalMissRejection(pathTemplate, verdict)
+    }
+    port.onCounter?.('coding_prove.db_row_read.confirmed')
+    const { verdict: witness, family } = verdict
+    const receipt = {
+      ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
+      exchangeIds,
+    }
+    return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
+  })
+  const result = held.value
+  steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, readRowsOf(sPre))
   return { outcome: { kind: result.confirmed ? 'confirmed' : 'refuted', result }, held }
 }
 
@@ -545,21 +544,13 @@ const vetoCodeOf = (miss: Extract<CausalProofFacadeResult, { readonly ok: false 
 
 /**
  * The served probe's wire read class: a bodiless replay-safe read, a wire-attested GraphQL query (`POST` carrying its
- * body: every operation a query whose response answers it, `isWireAttestedGraphqlRead`), else not a read (never
+ * body: every operation a query whose response answers it, `isAttestedGraphqlReadExchange`), else not a read (never
  * replayed: a mutation re-sent would write twice).
  */
 function replayableReadOf(probe: RecordedProveExchange): 'bodiless' | 'graphql_read' | null {
   const body = probe.requestBody ?? ''
   if (isReplaySafeReadMethod(probe.method) && body === '') return 'bodiless'
-  const fact = {
-    origin: probe.origin,
-    method: probe.method,
-    pathAndQuery: probe.pathAndQuery,
-    requestHeaders: probe.requestHeaders,
-    rawRequestBody: probe.requestBody ?? null,
-    rawResponseBody: probe.responseBody,
-  }
-  return body !== '' && isWireAttestedGraphqlRead(fact) ? 'graphql_read' : null
+  return body !== '' && isAttestedGraphqlReadExchange(probe) ? 'graphql_read' : null
 }
 
 /**

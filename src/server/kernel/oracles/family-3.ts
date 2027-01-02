@@ -18,7 +18,7 @@ import {
   type JsonLeaf,
 } from '../support/bounded-json-walk.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import {
   decodeUrlencodedPlane,
   type UrlencodedPlaneReading,
@@ -31,7 +31,7 @@ import {
   originsCompat,
   type GuardChronoEntry,
 } from '../support/hydrated-entry-primitives.ts'
-import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
+import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import { VOLATILE_TRANSPORT_REQUEST_HEADERS } from '../../core/http/header-read.ts'
 import {
@@ -72,6 +72,7 @@ import {
   isPlainKey,
   scanTenantMarkers,
   type HEntry,
+  targetReadings,
   tryDecodeSeg,
   words,
   ownEntries,
@@ -592,10 +593,7 @@ export function scanPayloadShape(parsed: unknown): {
 export function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): boolean {
   const raw = normStr(stepPq(entry))
   if (own.size === 0 || !raw) return false
-  const [p, q] = splitPq(raw)
-  for (const seg of p.split('/').filter(Boolean))
-    if (matchesAnyOwn(tryDecodeSeg(seg).split(';', 1)[0], own)) return true
-  return Boolean(q) && [...new URLSearchParams(q).values()].some(v => matchesAnyOwn(v, own))
+  return targetReadings(raw).some(v => matchesAnyOwn(v, own))
 }
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i

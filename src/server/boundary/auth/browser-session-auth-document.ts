@@ -1,11 +1,16 @@
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
-import { matchesLoginUrl, SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
+import { matchesLoginUrl, verifySessionLiveness } from './session-liveness.ts'
 import type {
   AuthLivenessSignature,
   LivenessProbeFn,
   LivenessProbeResult,
 } from './session-liveness.ts'
-import { sessionLivenessEvidence } from './session-liveness-refusal.ts'
+import {
+  sessionLivenessEvidence,
+  unprovenSession,
+  type UnprovenSession,
+} from './session-liveness-refusal.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export interface BrowserDocumentResponse {
@@ -43,10 +48,10 @@ interface NavigationRequest {
 }
 
 /**
- * Classify an already-settled refresh navigation (no second request) and throw `SessionLivenessError`
- * unless the session is alive. Bind wire status and body to the current document before classifying.
+ * Classify an already-settled refresh navigation (no second request): a failure unless the session is alive. Bind wire status
+ * and body to the current document before classifying.
  */
-export async function assertBrowserSessionLive(params: {
+export async function checkBrowserSessionLive(params: {
   page: { url(): string }
   navResponse: unknown
   verifyPath: string
@@ -58,7 +63,7 @@ export async function assertBrowserSessionLive(params: {
    */
   isSameDocument?: () => boolean
   signature: Partial<AuthLivenessSignature> & { requestOrigin: string }
-}): Promise<void> {
+}): Promise<Result<void, UnprovenSession>> {
   const { page } = params
   const response = (
     params.navResponse && typeof params.navResponse === 'object' ? params.navResponse : {}
@@ -133,16 +138,14 @@ export async function assertBrowserSessionLive(params: {
     return settled.probe
   }
   const verdict = await verifySessionLiveness(probeFn, signature, params.isRevoked)
-  if (verdict.status === 'alive') return
+  if (verdict.status === 'alive') return ok(undefined)
   // Diagnostics only: `origin + pathname` and the bound status, never query/headers/body.
-  throw new SessionLivenessError(
-    verdict,
-    sessionLivenessEvidence({
-      status: settled.probe?.status,
-      finalUrl: settled.probe?.finalUrl ?? page.url(),
-      verifyPath: params.verifyPath,
-      requestOrigin: params.signature.requestOrigin,
-      loginUrl: signature.loginUrl,
-    }),
-  )
+  const evidence = sessionLivenessEvidence({
+    status: settled.probe?.status,
+    finalUrl: settled.probe?.finalUrl ?? page.url(),
+    verifyPath: params.verifyPath,
+    requestOrigin: params.signature.requestOrigin,
+    loginUrl: signature.loginUrl,
+  })
+  return err(unprovenSession(verdict, evidence))
 }

@@ -5,8 +5,7 @@
   "description": "R3-05 independent review of C106-W0-WRITE-BODY-FULL-VALUE (sameLexicalShape in freshCanarySpan, object-binding-audience.ts). Bypass variant: the equal-tier outsider write control keeps the probe body byte for byte except the mutation-canary span, which it refills with an equal-length fresh token carrying a non-ASCII fullwidth digit (folds distinct from the canary, sent by no other exchange). A server whose input validator accepts only the canary lexical form refuses that token for its form, not for entitlement, so its denial is no same-operation control. The fresh token must keep the canary lexical shape (ASCII alphanumerics of the canary classes, non-alphanumerics verbatim), so the refusal never stands in for the served probe write: not a confirmed cross-tenant write. At the pre-fix base b4ff48b0b774 the same graph control bound write_lands; same-class ASCII fresh-token twins still bind.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

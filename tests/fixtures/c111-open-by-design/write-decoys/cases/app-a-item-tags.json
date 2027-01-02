@@ -64,6 +64,34 @@
       "pathTemplate": "/api/items/:id",
       "path": "/api/items/it-1",
       "status": 403
+    },
+    {
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "method": "GET",
+      "pathTemplate": "/api/me/preferences",
+      "path": "/api/me/preferences",
+      "status": 200,
+      "body": {
+        "user_id": "u-adm",
+        "theme": "light",
+        "locale": "en"
+      }
+    },
+    {
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/api/me/preferences",
+      "path": "/api/me/preferences",
+      "status": 200,
+      "body": {
+        "user_id": "u-a",
+        "theme": "dark",
+        "locale": "en"
+      }
     }
   ],
   "truthCitations": [

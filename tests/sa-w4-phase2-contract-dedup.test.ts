@@ -1,13 +1,12 @@
 /**
- * Rung-1 (<5s, no network, no LLM): the post-loop review argues one operation once per CONTRACT.
- *   1. a sealed live effect that settled (`judged`, or acquitted `label_intentionally_open`) takes the source-only
- *      siblings of its own contract with it, and never one of another contract on the same operation;
- *   2. board posts on one operation are one case per contract and actors, carrying every claim: a cross-tenant claim, a
- *      same-tenant role claim and an untagged one are three cases, whichever comes first;
- *   3. a board lead takes its origin from the routes persisted DURING the run, not only the session-open ones.
+ * Rung-1 (<5s, no network, no LLM): the post-loop review spends its conversations on host-sealed live effects alone.
+ *   1. a sealed live effect is argued and settles the same (`judged`, acquitted or unsettled) whatever stands beside it;
+ *   2. a served-only sibling and every board post on the operation are excluded at `$0`, whatever their class or order;
+ *   3. a run that left board posts alone skips the pass: no wall, no reviewer.
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
@@ -16,7 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
@@ -30,24 +29,15 @@ import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  runTier2JudgedPass,
-  type AttorneyPort,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import {
-  selectUnifiedReviewCandidates,
-  type BoardLeadPost,
-  type SourceReviewFactsOfRun,
-} from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import type { BoardLeadPost } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   factScopeOf,
   reviewedContractOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -57,38 +47,22 @@ import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { evidenceOf, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
-const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
+const VIOLATED = 'high'
+const OPEN = 'open'
+const UNSETTLED = 'low'
 
 type Cite = { readonly path: string; readonly startLine: number; readonly endLine: number }
 
-/** The submitted verdict: the restriction facts apply to an access-control review only. */
-const verdictArgs = (label: string, scope: string, cites: readonly Cite[]) => {
-  const ac = scope === 'access_control'
+/** The submitted verdict. */
+const verdictArgs = (label: string, cites: readonly Cite[]) => {
   return {
-    violationCase: 'The handler runs with no check.',
-    steelmanDefense: 'A router could check first.',
-    platformGlobalAuthority: ac ? 'none' : 'not_applicable',
-    executedBranchData: ac ? 'tenant_private_or_state_change' : 'not_applicable',
-    executedBranchPolicy: ac ? 'restricted_or_bypassed' : 'not_applicable',
-    restrictionBasis: ac ? 'same_entity_read_restricted' : 'not_applicable',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: cites.flatMap(c =>
-      ['unguarded_path', 'restriction'].map(role => ({
-        path: c.path,
-        startLine: c.startLine,
-        endLine: c.endLine,
-        role,
-      })),
-    ),
+    reasoning: 'The handler runs with no check.',
+    confidence: label,
+    citations: cites.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
   }
-}
-const CONSISTENT: AttorneyPort['spanClaims'] = {
-  verify: async () => ({ kind: 'consistent' }),
 }
 
 /** One sealed access-control effect answered `label`, beside a source-only kernel reject of `siblingClass`. */
@@ -113,25 +87,22 @@ async function siblingRun(
   const route = `${sealed.method} ${sealed.pathTemplate}`
   const argued: string[] = []
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     repo: await stageAppRepo(item.app, dir),
     leads: [sibling, sealed],
     snapshotOf: (_, w) =>
       w.kind === 'sealed' && w.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
-    source: {
-      ...NO_SOURCE_FACTS,
-      approvedOrigins: [g4OriginOf(item.app)],
-      boardLeads: boardLeads.map(p => ({ ...p, route })),
-    },
+    source: { ...NO_SOURCE_FACTS, boardLeads: boardLeads.map(p => ({ ...p, route })) },
     attorney: {
       argue: async brief => {
         argued.push(brief.leadId === sealed.id ? 'sealed' : brief.leadId)
         await new Promise(resolve => setImmediate(resolve))
         const answer = brief.leadId === sealed.id ? label : VIOLATED
-        return { kind: 'submitted', args: verdictArgs(answer, brief.scope, item.truthCitations) }
+        return { kind: 'submitted', args: verdictArgs(answer, item.truthCitations) }
       },
-      spanClaims: CONSISTENT,
     },
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
@@ -140,74 +111,52 @@ async function siblingRun(
     random: { kind: 'seeded', seed: 1 },
     secrets: [],
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     signal: new AbortController().signal,
   })
   return { argued, outcomes: summary.outcomes }
 }
 
-const post = (id: string, oracle: string | null, route = 'GET /api/docs/{id}'): BoardLeadPost => ({
-  id,
-  area: 'src',
-  route,
-  origin: null,
-  routePath: null,
-  oracle,
-  text: `claim ${id}`,
+const post = (id: string, oracle: string | null): BoardLeadPost => ({
+  ...{ id, area: 'src', route: null, origin: null, routePath: null, oracle, text: `claim ${id}` },
 })
 
-test('F-10 A: a settled live effect takes its same-question siblings with it, convicted or acquitted', async t => {
-  for (const siblingClass of ['bola', 'idor', 'cross_tenant_write']) {
-    assert.deepEqual(await siblingRun(t, OPEN, siblingClass), {
-      argued: ['sealed'],
-      outcomes: {
-        'abstain.label_intentionally_open': 1,
-        'source_excluded.covered_by_live_effect': 1,
-      },
-    })
-    assert.deepEqual(await siblingRun(t, VIOLATED, siblingClass), {
-      argued: ['sealed'],
-      outcomes: { judged: 1, 'source_excluded.already_corroborated': 1 },
-    })
-  }
-  // The cross-tenant review settles nothing about a same-tenant role claim on the operation: it is still read.
-  for (const siblingClass of ['intra_tenant_rbac', 'bfla']) {
-    assert.deepEqual(await siblingRun(t, OPEN, siblingClass), {
-      argued: ['sealed', 'sibling'],
-      outcomes: { 'abstain.label_intentionally_open': 1, source_evidenced: 1 },
-    })
-    assert.deepEqual(await siblingRun(t, VIOLATED, siblingClass), {
-      argued: ['sealed', 'sibling'],
-      outcomes: { judged: 1, source_evidenced: 1 },
-    })
-  }
-  // Control: a review that settled nothing is no acquittal, so the source is still read.
-  assert.deepEqual(await siblingRun(t, UNSETTLED, 'bola'), {
-    argued: ['sealed', 'sibling'],
-    outcomes: { 'abstain.label_insufficient_evidence': 1, source_evidenced: 1 },
-  })
+/** How the sealed review of each label settles in its one conversation. */
+const SETTLED = [
+  [VIOLATED, 'judged', ['sealed']],
+  [OPEN, 'abstain.label_intentionally_open', ['sealed']],
+  [UNSETTLED, 'abstain.label_insufficient_evidence', ['sealed']],
+] as const
+
+test('a served-only sibling is never argued, whatever its class and whatever the live effect settled', async t => {
+  for (const siblingClass of ['bola', 'intra_tenant_rbac', 'query_differential', 'csrf'])
+    for (const [label, key, argued] of SETTLED)
+      assert.deepEqual(
+        await siblingRun(t, label, siblingClass),
+        {
+          argued,
+          outcomes: { [key]: 1, 'source_excluded.unwitnessed_source_only': 1 },
+        },
+        `${siblingClass} ${label}`,
+      )
 })
 
-test('a claim the sealed live effect does not answer is argued, whichever post comes first', async t => {
-  const posts = [post('tenant', 'auth_bypass'), post('role', 'intra_tenant_rbac')]
-  for (const board of [posts, posts.toReversed()]) {
-    const { argued, outcomes } = await siblingRun(t, OPEN, 'bola', board)
-    // The sealed cross-tenant acquittal settles its sibling and the post naming no actors, never the same-tenant role claim.
-    assert.deepEqual(argued.toSorted(), ['role', 'sealed'])
-    assert.deepEqual(outcomes, {
-      'abstain.label_intentionally_open': 1,
-      source_evidenced: 1,
-      'source_excluded.covered_by_live_effect': 2,
-    })
-  }
-  // Clean twin: every post answered by the sealed review opens nothing.
-  const { argued } = await siblingRun(t, OPEN, 'bola', [
-    post('a', 'auth_bypass'),
-    post('b', 'bola'),
-  ])
-  assert.deepEqual(argued, ['sealed'])
+test('board posts beside a live effect add no outcome, whichever comes first', async t => {
+  const posts = [
+    post('tenant', 'auth_bypass'),
+    post('role', 'intra_tenant_rbac'),
+    post('render', 'xss_stored'),
+    post('untagged', null),
+  ]
+  for (const board of [posts, posts.toReversed()])
+    for (const [label, key, argued] of SETTLED)
+      assert.deepEqual(await siblingRun(t, label, 'bola', board), {
+        argued,
+        outcomes: { [key]: 1, 'source_excluded.unwitnessed_source_only': 1 },
+      })
 })
 
-test('the attorney pass reviews and stores the served alternate of a refused own witness', async t => {
+test('a lead is argued on the live witness it has, own or alternate, and on none that was only served', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-alternate-witness-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -218,8 +167,10 @@ test('the attorney pass reviews and stores the served alternate of a refused own
   const stored = storedLeadOf('alternate-witness', wire!)
   const run = async (snapshots: Readonly<Record<string, typeof served>>) => {
     const [own, ...alternates] = Object.keys(snapshots)
-    const recorded: (string | null)[] = []
+    const argued: string[] = []
+    const judged: string[] = []
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
       leads: [
@@ -231,143 +182,49 @@ test('the attorney pass reviews and stores the served alternate of a refused own
         },
       ],
       snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots[w.kisSnapshotId] ?? null) : null),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
-      source: {
-        ...NO_SOURCE_FACTS,
-        approvedOrigins: [g4OriginOf(item.app)],
-        record: (_subject, verdict) =>
-          void recorded.push(verdict.wireWitness?.kisSnapshotId ?? null),
-      },
+      source: NO_SOURCE_FACTS,
       attorney: {
-        argue: async brief => ({
-          kind: 'submitted',
-          args: verdictArgs(VIOLATED, brief.scope, item.truthCitations),
-        }),
-        spanClaims: CONSISTENT,
+        argue: async brief => {
+          argued.push(brief.leadId)
+          return {
+            kind: 'submitted',
+            args: verdictArgs(VIOLATED, item.truthCitations),
+          }
+        },
       },
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
-      record: () => assert.fail('no live effect exists'),
+      record: lead => void judged.push(lead.id),
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: 1 },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
-    return { recorded, outcomes: summary.outcomes }
+    return { argued, judged, outcomes: summary.outcomes }
   }
-  const reviewed = { recorded: ['kis-served'], outcomes: { source_evidenced: 1 } }
-  assert.deepEqual(await run({ 'kis-refused': refused, 'kis-served': served }), reviewed)
-  assert.deepEqual(await run({ 'kis-served': served, 'kis-refused': refused }), reviewed)
-  // Clean twin: no witness was served, so nothing is argued.
-  assert.deepEqual(await run({ 'kis-refused': refused, 'kis-refused-2': refused }), {
-    recorded: [],
-    outcomes: { 'abstain.probe_not_served': 1 },
-  })
-})
-
-test('F-17: a sibling of another contract on the operation is argued whatever the live effect settled', async t => {
-  const board = [post('render', 'xss_stored'), post('untagged', null)]
-  for (const [label, key, untagged] of [
-    [VIOLATED, 'judged', 'already_corroborated'],
-    [OPEN, 'abstain.label_intentionally_open', 'covered_by_live_effect'],
-  ] as const) {
-    const { argued, outcomes } = await siblingRun(t, label, 'query_differential', board)
-    assert.deepEqual(argued.toSorted(), ['render', 'sealed', 'sibling', 'untagged'])
-    assert.deepEqual(outcomes, {
-      [key]: 1,
-      source_evidenced: 3,
-      // The settled sealed review answered the untagged post as an access-control claim, never as a defect.
-      [`source_excluded.${untagged}`]: 1,
-    })
+  const excluded = {
+    ...{ argued: [], judged: [] },
+    outcomes: { 'source_excluded.unwitnessed_source_only': 1 },
   }
-})
-
-test('an object-access verdict never hides a field-allowlist or request-origin claim on the operation', async t => {
-  for (const [siblingClass, boardOracle] of [
-    ['mass_assignment', 'csrf'],
-    ['csrf', 'mass_assignment'],
-    ['browser_csrf', 'mass-assignment'],
-  ] as const)
-    for (const [label, key, bola] of [
-      [VIOLATED, 'judged', 'already_corroborated'],
-      [OPEN, 'abstain.label_intentionally_open', 'covered_by_live_effect'],
-    ] as const) {
-      const board = [post('split', boardOracle), post('object', 'bola')]
-      const { argued, outcomes } = await siblingRun(t, label, siblingClass, board)
-      assert.deepEqual(argued.toSorted(), ['sealed', 'sibling', 'split'], siblingClass)
-      // Clean twin: the object-access claim itself is still settled by the sealed review.
-      assert.deepEqual(outcomes, {
-        [key]: 1,
-        source_evidenced: 2,
-        [`source_excluded.${bola}`]: 1,
+  assert.deepEqual(await run({ 'kis-refused': refused, 'kis-served': served }), excluded)
+  assert.deepEqual(await run({ 'kis-served': served, 'kis-refused': refused }), excluded)
+  // TP twin: a live effect beside either one is argued, in any order.
+  for (const other of [refused, served])
+    for (const snapshots of [
+      { 'kis-other': other, 'kis-live': live },
+      { 'kis-live': live, 'kis-other': other },
+    ])
+      assert.deepEqual(await run(snapshots), {
+        ...{ argued: [stored.id], judged: [stored.id], outcomes: { judged: 1 } },
       })
-    }
-})
-
-const boardIntake = (
-  boardLeads: readonly BoardLeadPost[],
-  source: Partial<SourceReviewFactsOfRun> = {},
-) =>
-  selectUnifiedReviewCandidates(
-    {
-      leads: [],
-      witnessesOf: () => leadWitnessesOf([]),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], boardLeads, ...source },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 1 }),
-  ).map(e => {
-    if (e.kind === 'excluded') return e.reason
-    assert.ok(e.kind === 'source_review' && e.case.origin.kind === 'board_lead')
-    return [e.case.vulnClass, ...e.case.origin.claims]
+  // Clean twin: no witness was served, so the lead is refused.
+  assert.deepEqual(await run({ 'kis-refused': refused, 'kis-refused-2': refused }), {
+    ...{ argued: [], judged: [], outcomes: { 'abstain.probe_not_served': 1 } },
   })
-
-test('F-10 B: board posts on one operation are one case per contract and actors, carrying every claim', () => {
-  const posts = [
-    post('a', null),
-    post('b', 'bola', 'GET /api/docs/:docId'),
-    post('c', 'query_differential'),
-    post('d', 'intra_tenant_rbac'),
-    post('e', 'xss_stored'),
-    // An alias of the injection route's own oracle.
-    post('f', 'sqli_boolean'),
-    post('g', 'bola', 'DELETE /api/docs/{id}'),
-    post('h', 'idor'),
-    post('i', 'bfla'),
-  ]
-  assert.deepEqual(boardIntake(posts), [
-    ['unspecified', 'claim a'],
-    ['unspecified_input_handling', 'claim a'],
-    ['bola', 'claim b', 'claim h'],
-    ['query_differential', 'claim c', 'claim f'],
-    ['intra_tenant_rbac', 'claim d', 'claim i'],
-    ['xss_stored', 'claim e'],
-    ['bola', 'claim g'],
-  ])
-  assert.deepEqual(boardIntake([post('a', null)]), [
-    ['unspecified', 'claim a'],
-    ['unspecified_input_handling', 'claim a'],
-  ])
-})
-
-test('F-10 B: an earlier close settles its question, whichever of its classes labelled the row', () => {
-  const reviewed = [
-    { origin: ORIGIN, operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
-  ]
-  const posts = [post('a', 'bfla'), post('b', 'xss_stored'), post('c', 'bola'), post('d', null)]
-  assert.deepEqual(boardIntake(posts, { reviewed }), [
-    'already_source_reviewed',
-    ['xss_stored', 'claim b'],
-    // A same-tenant role review says nothing about a caller of another tenant.
-    ['bola', 'claim c'],
-    // Nor did it argue the untagged claim: a stored row settles the identical question only.
-    ['unspecified', 'claim d'],
-    ['unspecified_input_handling', 'claim d'],
-  ])
 })
 
 test('the contract key folds access control only', () => {
@@ -383,13 +240,10 @@ test('the contract key folds access control only', () => {
   assert.equal(reviewedContractOf('sqli_boolean'), reviewedContractOf('query_differential'))
 })
 
-const SECOND_ORIGIN = 'http://127.0.0.1:4411'
-
-/** The origin a board lead's Tier 3 row is persisted under; `discovered`: its route is stored after the session opened. */
-async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<string[]> {
+test('a run that left a board lead alone skips the pass: no conversation, no reviewer, no wall', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-contract-routes-'))
   const storage = new Store(dir)
-  const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN, SECOND_ORIGIN] })
+  const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   const broker = new RequestBroker({ transport: async () => assert.fail('no network') })
   t.after(async () => {
     await broker.closeTransport()
@@ -409,7 +263,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,
@@ -425,15 +279,6 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     storage.run(runId),
   )
   const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
-  if (discovered)
-    storage.upsertEndpoint({
-      runId,
-      origin: SECOND_ORIGIN,
-      method: 'GET',
-      pathTemplate: '/api/docs/{id}',
-      source: 'surface_probe',
-    })
-  assert.ok(!session.routes.some(r => r.pathTemplate === '/api/docs/{id}'), 'not a session route')
   bindSwarmLeadPersistence(
     storage,
     storage.run(runId),
@@ -452,35 +297,24 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     oracle: 'bola',
     text: 'The read has no owner check.',
   })
-  const cite = { path: 'src/docs.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
     {
+      timeline: UNRECORDED_REVIEW,
       leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
       evidence: evidenceOf(session.graph, session.run.id),
     },
     (s, plan, intake, wall) =>
-      startTier2JudgedPass(s, plan, intake, wall, () => ({
-        kind: 'bound',
-        model: 'scripted',
-        port: {
-          argue: async brief => ({
-            kind: 'submitted',
-            args: verdictArgs(VIOLATED, brief.scope, [cite]),
-          }),
-          spanClaims: CONSISTENT,
-        },
-        close: async () => undefined,
-        spendUsd: () => 0,
-      })),
+      startTier2JudgedPass(s, plan, intake, wall, () => assert.fail('no reviewer is bound')),
     brandPhase2AbortSignal(graph.signal),
+    Promise.resolve(),
   )
-  assert.ok(review !== null)
-  await review
-  return storage.listSourceEvidencedFindingsForRun(runId).map(r => r.origin)
-}
-
-test('F-23: a board lead on a route discovered mid-run is reviewed on that route own origin', async t => {
-  assert.deepEqual(await boardRowOrigins(t, true), [SECOND_ORIGIN])
-  assert.deepEqual(await boardRowOrigins(t, false), [ORIGIN])
+  assert.equal(review, null)
+  assert.equal(storage.listBoardLeads(runId).length, 1)
+  const pass = storage.eventsAfter(runId, 0).filter(e => e.kind.startsWith('policy.tier2_judged.'))
+  assert.deepEqual(
+    pass.map(e => [e.kind, (e.detail as { reason: unknown }).reason]),
+    [['policy.tier2_judged.skipped', 'no_open_leads']],
+  )
+  assert.equal(graph.trace.get('policy.review.candidates_argued'), 0)
 })

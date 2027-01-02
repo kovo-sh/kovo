@@ -24,6 +24,7 @@ import {
   type FileBackedContainer,
   type FileBackedEngine,
 } from './helpers/file-backed-db-server.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const CHILD = join(import.meta.dirname, 'helpers', 'target-log-crash-child.ts')
 /** A reader that never lets go of a stuck engine call fails the test instead of hanging the suite. */
@@ -56,7 +57,11 @@ function lab(t: TestContext, engine: FileBackedEngine, initial: DbServerState = 
     },
     /** A fresh process's startup hook over the same engine and state dir. */
     startup: (answer = (argv: readonly string[]) => dbServerAnswer(file, engine, argv)) =>
-      new LabRunner({ docker: async argv => answer(argv), stateDir }).recoverOnStartup(),
+      new LabRunner({
+        listSqliteFiles: noSqliteSearch,
+        docker: async argv => answer(argv),
+        stateDir,
+      }).recoverOnStartup(),
     reader: (
       answer: (argv: readonly string[]) => string | Promise<string> = argv =>
         dbServerAnswer(file, engine, argv),
@@ -74,6 +79,7 @@ function lab(t: TestContext, engine: FileBackedEngine, initial: DbServerState = 
           containerEnvValues: [],
         }),
         engine: {
+          listSqliteFiles: noSqliteSearch,
           run: async argv => {
             const bytes = Buffer.from(await answer(argv), 'utf8')
             return { bytes, truncated: false, totalBytes: bytes.length }

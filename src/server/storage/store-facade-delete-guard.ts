@@ -106,7 +106,9 @@ async function stopRunsBeforeDelete(
     try {
       const current = db.run(runId)
       if (!isTerminalRunStatus(current.status)) {
-        db.command({ requestId: randomUUID(), runId, action: 'stop' })
+        db.lostAnswers.endBeforeForcing(runId, () =>
+          db.command({ requestId: randomUUID(), runId, action: 'stop' }),
+        )
       }
     } catch (error) {
       // Run may already be stopped, ended, or concurrently deleted; never swallow unexpected storage bugs.
@@ -138,6 +140,8 @@ async function stopRunsBeforeDelete(
     }
   }
   if (timedOutRuns.size > 0) {
+    // They stay, so what they stored has to last. The files of a run that goes now need no disk.
+    for (const runId of runIds) await db.lostAnswers.settleEnd(runId)
     throw new RunDeleteBusyError([...timedOutRuns])
   }
 }
@@ -147,7 +151,7 @@ export async function deleteRunWithActiveGuard(
   exec: DeleteExecutionControl,
   labRunner: DeleteLabControl,
   input: { runId: string; stopActive?: boolean; waitTimeoutMs?: number },
-): Promise<{ deleted: boolean; projectId: string; runId: string }> {
+): Promise<ReturnType<Store['deleteRun']>> {
   const activity = getRunDeleteActivity(db, exec, labRunner, input.runId)
   const needsStop = isRunDeleteBlocked(activity)
   if (needsStop && !input.stopActive) {
@@ -200,10 +204,11 @@ export async function deleteProjectWithActiveGuard(
   exec: DeleteExecutionControl,
   labRunner: DeleteLabControl,
   input: { projectId: string; stopActive?: boolean; waitTimeoutMs?: number },
-): Promise<{ deleted: boolean; projectId: string; deletedRuns: number }> {
+): Promise<ReturnType<Store['deleteProject']>> {
   // `null` only when the project row is already gone; tenant/storage errors propagate (no blanket catch).
   const allRunIds = db.projectsRepo.projectRunIdsForDelete(input.projectId)
-  if (!allRunIds) return { deleted: false, projectId: input.projectId, deletedRuns: 0 }
+  if (!allRunIds)
+    return { deleted: false, projectId: input.projectId, deletedRuns: 0, leftOnDisk: [] }
   const blockedRunIds = allRunIds.filter(runId =>
     isRunDeleteBlocked(getRunDeleteActivity(db, exec, labRunner, runId)),
   )

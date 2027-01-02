@@ -5,8 +5,8 @@
   "description": "C21 R3-05 rejecting FP (tenancy_canary): A shared/public collection lists the victim object in the attacker own-tenant baseline as well, so the header-swapped read is not a cross-tenant disclosure. c21Pins carry the oracle-level FP variant (must reject with baseline_object_in_attacker_collection) plus its confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

@@ -5,10 +5,11 @@
   "description": "BH45 run fact-log identity, kernel side. The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. Between that probe and the owner's readback, a sibling worker running as the tenant-A owner holds a WebSocket conversation on a different socket path that removes the parent project. That cascade removes the note, so the owner's readback is 404 only because of the sibling conversation. Before BH45, host-minted WebSocket fact-log ids were scoped by round number alone, so a second proof call's conversation reused an earlier call's id. The run log kept the earlier, unrelated fact, and the sibling conversation never entered the proof window. A WebSocket conversation is never a replay-safe read and a 101 upgrade may have committed, so once it is in the window it must reject with `intervening_mutation`. Clean twin: the sibling's upgrade cleanly refused (4xx) leaves the window and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/tenancy-window-soundness.ts",
-      "src/server/host-fact-log.ts"
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

@@ -104,7 +104,6 @@ test('run-batch: a job whose other eligible node is reserved by a blocked job ne
       { name: 'node-busy', host: 'node-busy' },
     ]),
     KOVO_POOL_OFF: '',
-    CI: '',
     [POOL_NODES_OFFLINE_DEADLINE_ENV]: '1000',
   })
   const jobs = join(dir, 'jobs.json')
@@ -207,7 +206,6 @@ test('run-batch: an all-reserved empty view ends the offline streak (no stale PO
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_POOL_OFF: '',
-    CI: '',
     [POOL_NODES_OFFLINE_DEADLINE_ENV]: String(DEADLINE_MS),
   }
   const jobsFile = join(dir, 'jobs.json')
@@ -291,7 +289,6 @@ async function runPinnedBehindBlocker(t: TestContext, extraArgs: string[]) {
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_POOL_OFF: '',
-    CI: '',
     [POOL_NODES_OFFLINE_DEADLINE_ENV]: String(FULL_SLOT_DEADLINE_MS),
   }
   const done = join(dir, 'blocker-done')

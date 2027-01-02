@@ -69,7 +69,7 @@ async function sandboxPersonas(personas: readonly CodingProvePersonaInfo[]): Pro
     oracle: 'tenancy_canary',
     mode: 'read',
     script: `console.log('views', JSON.stringify(kovo.personas))
-      await kovo.http(kovo.personas[0].id, '/')`,
+      await kovo.user(kovo.personas[0].id).fetch('/')`,
   })
   const json = consoleNotesOf(out)['views']
   assert.ok(json, JSON.stringify(out))
@@ -85,7 +85,7 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
       ]),
     )
     const dir = planeDir(t)
-    const published = publishPlanePersonas(dir, prove)
+    const published = publishPlanePersonas(dir, prove, 'shared_recon_readonly')
     assert.equal(published.hostPath, join(dir, PLANE_PERSONAS_FILE))
     const plane = JSON.parse(readFileSync(published.hostPath, 'utf8')) as {
       personas: { id: string; label: string | null }[]
@@ -106,7 +106,7 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
     const label = prove.find(p => p.id === 'member_p')?.label ?? ''
     assert.match(label, /^member /)
     const dir = planeDir(t)
-    publishPlanePersonas(dir, prove)
+    publishPlanePersonas(dir, prove, 'shared_recon_readonly')
     const body = readFileSync(join(dir, PLANE_PERSONAS_FILE), 'utf8')
     const sandbox = JSON.stringify(await sandboxPersonas(prove))
     for (const surface of [label, body, sandbox]) {
@@ -125,7 +125,10 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
     const tainted = [
       { id: 'member_p', tenant: MARKER, role: 'member', authenticated: true, routingHeaders: {} },
     ]
-    assert.throws(() => publishPlanePersonas(dir, tainted), /host canary marker/)
+    assert.throws(
+      () => publishPlanePersonas(dir, tainted, 'shared_recon_readonly'),
+      /host canary marker/,
+    )
     assert.equal(existsSync(join(dir, PLANE_PERSONAS_FILE)), false)
   })
 
@@ -135,13 +138,12 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
         seamWith([grantPersona('member_p', roleLabel, SECRET, [])]),
       )
       const rt: WorkerPromptRuntime = {
-        repo: null,
         allowedOrigins: ['https://app.test'],
         personas: summaries,
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => undefined },
       }
-      return buildWorkerSystemPrompt(rt, 'https://app.test', 'child_verify')
+      return buildWorkerSystemPrompt(rt, 'https://app.test', 'child_prover')
     }
     const plain = promptOf('member')
     assert.equal(promptOf(DISPOSABLE_LABEL), plain)

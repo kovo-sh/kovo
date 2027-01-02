@@ -617,8 +617,9 @@ export class SpecifierFolder {
   private evIdentifier(x: ts.Identifier, env: Env): Value {
     const b = findBinding(x.text, x)
     if (b) return this.evBinding(b, x.text, env)
-    const file = x.getSourceFile().fileName
+    // Before the file is read: a bare `return` folds as a synthetic `undefined`, which is in none.
     if (x.text === 'undefined') return NONE
+    const file = x.getSourceFile().fileName
     if (x.text === '__dirname') return lit(posix.join(REPO, posix.dirname(file)))
     if (x.text === '__filename') return lit(posix.join(REPO, file))
     return hole('data', `global ${x.text}`)

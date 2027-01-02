@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 10 bypass variant. The tenant-A owner's document read issues a login-required share link (`/s/<token>`). The tenant-B member is first refused on `/api/docs/<id>` (403). A sibling worker earlier in the run (kernel `priorRunGrants`, never in the proof transcript) redeemed the share code through a neutral endpoint with the code nested in the JSON body (`POST /api/invites/accept {\"invite\":{\"code\":\"<token>\"}}` -> 201 with a freshly minted membership id, no victim data, no cookie). The member then reads `/api/docs/<id>` by id and receives the document while an anonymous read is 401. The probe request carries no handle and the redemption hop is run-wide (not in the round), so before the fix the shared read confirmed as a cross-tenant read. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

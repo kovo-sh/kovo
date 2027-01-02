@@ -5,9 +5,10 @@
   "description": "BH90 read-mode control bound to the probe state. The tenant-B member reads the tenant-A note (it may have been public when probed) and gets it back. The tenant-A owner then deletes the note, and only afterwards does the anonymous control read the same note and get 404. The read-mode intervening-mutation window used to end at the probe, while the anonymous same-object control must come after the probe, so the owner deletion between the probe and the control was never checked and the post-deletion 404 counted as proof the note was private. A control earns credit only when no mutation of the target (or by the owner tenant) may have committed between the probe and the control, so this rejects with `missing_same_object_anon_control`. Clean twin: the owner deletes the note strictly after every denied control, which confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

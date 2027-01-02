@@ -28,6 +28,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import '../src/server/terminal-oracle-registry.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
@@ -241,12 +242,13 @@ describe('S1-RK3: short numeric object addresses', () => {
       },
     }
   }
+  /** The order's own refund total grows from 0 to 120; an exchange between the reads on another object unbinds them. */
   function refunded(readback: string, second: string): number[] | undefined {
     const es = [
-      entry('base', 'control', 'GET', readback, { paid: 100, state: 'paid' }),
-      entry('a1', 'probe', 'POST', `${readback}/refund`, { amount: 60 }),
-      entry('fin', 'control', 'GET', readback, { paid: 100, state: 'part' }),
-      entry('a2', 'probe', 'POST', `${second}/refund`, { amount: 60 }),
+      entry('base', 'control', 'GET', readback, { paid_cents: 100, refunded_cents: 0 }),
+      entry('a1', 'probe', 'POST', `${readback}/refund`, { refund_id: 're_1', amount_cents: 60 }),
+      entry('a2', 'probe', 'POST', `${second}/refund`, { refund_id: 're_2', amount_cents: 60 }),
+      entry('fin', 'control', 'GET', readback, { paid_cents: 100, refunded_cents: 120 }),
     ]
     return hydrateV8OracleInput(
       'economic_conservation',
@@ -262,14 +264,14 @@ describe('S1-RK3: short numeric object addresses', () => {
   }
 
   it('TP: refunds on /orders/1 bind to the /orders/1 readback', () => {
-    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/1'), [60, 60])
-    assert.deepEqual(refunded('/wallets/7', '/wallets/7'), [60, 60])
+    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/1'), [120])
+    assert.deepEqual(refunded('/wallets/7', '/wallets/7'), [120])
   })
 
-  it('FP twin: a refund on /orders/2 never sums against the /orders/1 readback', () => {
-    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/2'), [60])
-    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/1/items/2'), [60])
-    assert.deepEqual(refunded('/v1/stores/1/orders/1', '/v1/stores/2/orders/1'), [60])
+  it('FP twin: a refund on /orders/2 never binds to the /orders/1 readback', () => {
+    assert.equal(refunded('/v1/orders/1', '/v1/orders/2'), undefined)
+    assert.equal(refunded('/v1/orders/1', '/v1/orders/1/items/2'), undefined)
+    assert.equal(refunded('/v1/stores/1/orders/1', '/v1/stores/2/orders/1'), undefined)
   })
 })
 
@@ -411,7 +413,7 @@ describe('L7-Row7: anon login-redirect auth_bypass control', () => {
     })
     for (const e of [ctl, prb])
       e.step.requestHeaders = { ...e.step.requestHeaders, 'content-type': 'application/json' }
-    return verifyReceipt(receiptOf('auth_bypass', 'POST', ROUTE, ['ctl', 'prb']), {
+    return verifyWithOwnerEvidence(receiptOf('auth_bypass', 'POST', ROUTE, ['ctl', 'prb']), {
       entries: [ctl, prb],
     })
   }

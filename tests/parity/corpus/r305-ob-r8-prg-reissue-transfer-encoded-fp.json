@@ -5,9 +5,8 @@
   "description": "OB R8 rejecting near-miss for the PRG create's reissue veto (`freshPrgMint` / `requestRawMentionsId` 3-state `RequestMention`, `object-binding-controls.ts` + `object-binding-prg-mention.ts`). The victim's create `POST /notes/add/` sends a clean multipart body (it never names the id) and answers `302 Location: /notes/77/`; the owner reads the show page twice, the anonymous reads are refused and tenant-B is served the canary at `/notes/77/`. Later the owner sends a SECOND `POST /notes/add/` answered with the SAME `Location: /notes/77/`, so the server issued 77 to another request too and the first create never provably minted it. Its multipart body carries a `Content-Transfer-Encoding` part, whose bytes no reader can attest: the body is `unreadable`. Before R8 that unreadable reading counted as the second request naming 77 in the exemption polarity too, so its `Location` was skipped and the canary confirmed; now only a decoded slot exempts and the claim rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

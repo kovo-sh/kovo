@@ -12,7 +12,7 @@ Key fields returned on `RUN_FULL`:
 
 - `headSha`, `range` (`<lastAuditedSha>..HEAD`, `null` on initial run), `nonTestCommits`, `nonTestChangedLoc`, `thresholds`.
 - `lenses`: every lens in `LENSES` (`scripts/bug-hunt-gate.mjs`), dispatched on `opus` ([SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full)).
-- `adtDebtHotspots`: top clusters from the `scripts/check-adt-primitive-debt.mts` scan, also attached to the `golden-arch` entry in `lenses`; paste them into that lens prompt and into matching Step 3d briefs.
+- `adtDebtHotspots` (from `scripts/check-adt-primitive-debt.mts`): paste into the `golden-arch` lens prompt and matching Step 3d briefs.
 - `deltaShards`, `hotspotLenses`, `siblingSweeps`: lens scopes per [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full).
 - `activeLeaseFiles` (+ `activeLeaseFilesTruncated`, `worktrees`): dirty files in non-main worktrees — never overlap.
 - `knownOpenFingerprints` (`open` | `in_flight`) and `knownFixedFingerprints` (`fixed` | `wont_fix`): paste into every lens prompt as "already tracked, do not re-report".
@@ -22,11 +22,12 @@ Key fields returned on `RUN_FULL`:
 Precompute + pool split: [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full). Commands:
 
 ```bash
-# Lens A: remote read-only audit over attached delta shards (each job sets "attach")
-node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-delta-shards.json" --pool remote
+node scripts/pool-scheduler.mjs status
 
-# lenses + hotspotLenses + siblingSweeps: remote-eligible wide fan-out batch
-node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
+# One single-job manifest per reader: bh-remote-*.json for Lens A (sets "attach"), bh-auto-*.json for all other lenses.
+# At most 8 wait or run; the next starts when one ends.
+for pool in remote auto; do printf "$pool %s\n" "$SCRATCH"/bh-$pool-*.json; done |
+  xargs -P 8 -L 1 sh -c 'node scripts/kovo-dispatch.mjs --dag "$1" --pool "$0"'
 ```
 
 ```json
@@ -37,20 +38,6 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
     "model": "opus",
     "mode": "research",
     "out": "lens-<lens>.out.md"
-  },
-  {
-    "stream": "bh-hotspot-<slug>-<short-sha>",
-    "promptFile": "hotspot-<slug>.md",
-    "model": "opus",
-    "mode": "research",
-    "out": "hotspot-<slug>.out.md"
-  },
-  {
-    "stream": "bh-sibling-<short-sha>",
-    "promptFile": "sibling-sweep.md",
-    "model": "opus",
-    "mode": "research",
-    "out": "sibling-sweep.out.md"
   }
 ]
 ```
@@ -65,7 +52,7 @@ Every lens prompt MUST:
   `siblingSweeps`) so remote workers need neither shell nor local scratch files, and list `knownOpenFingerprints` + `knownFixedFingerprints`;
 - enforce slice-only reads (`Grep`/`Glob` first, `Read` in 50–150 line ranges; zero raw debug dumps, benchmark logs, or
   concrete probe strings);
-- return structured rows only:
+- return structured rows only (P0/P1 only for [serious bugs](SKILL.md#step-3b--prosecutor-pass)):
   `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, confidence }`
   (`class` = short kebab-case failure class: `lost-update`, `lease-leak`, `silent-catch`, `unbounded-cap`, `over-veto`, `recall-drop`, ...;
   `over-veto` and `recall-drop` rows also carry `tpTwin` and `cleanTwin`: one-line exchange summaries of the rejected true positive and its clean twin).
@@ -88,7 +75,7 @@ node scripts/kovo-dispatch.mjs --stream "bh-proof-<slug>-<short-sha>" --prompt-f
    Proof-verdict: {"verdict":"CONFIRMED|REFUTED|INCONCLUSIVE","kind":"over-veto|recall-drop","test":"<path>","failingAssertion":"<one line>","confirmsAtParent":true|false|null,"cleanTwinRejects":true|false,"notes":"<<=3 lines>"}
    ```
 
-   `CONFIRMED` needs the TP arm to fail on HEAD and the clean twin to reject on HEAD; `REFUTED` if the true positive is not a real flaw or its evidence is not wire-attested.
+   `CONFIRMED` needs the TP arm to fail on HEAD and the clean twin to reject on HEAD; `REFUTED` if the true positive is not a real flaw or its evidence is not wire-attested. For a kernel row, `CONFIRMED` also needs `confirmsAtParent: true`, or a recorded live-app or benchmark miss, given as `"recordedMiss": "<run id and case>"`.
 
 Lease: new test files under `tests/` only; no production code edits.
 
@@ -105,5 +92,5 @@ Close once ALL lenses returned (pass Step 1's `headSha`, never a newer `HEAD`; d
 
 ```bash
 node scripts/bug-hunt-gate.mjs --mark-audited <headSha> \
-  --summary '{"lenses":["delta",<each gate lenses[] id>,"hotspots","sibling-sweeps"],"newP0":0,"newP1":0,"soakOk":true}'
+  --summary '{"lenses":["delta",<each gate lenses[].lens>,"hotspots","sibling-sweeps"],"newP0":0,"newP1":0,"soakOk":true}'
 ```

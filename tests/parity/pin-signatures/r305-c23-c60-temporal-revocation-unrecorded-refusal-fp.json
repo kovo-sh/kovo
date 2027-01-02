@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-c60-temporal-revocation-unrecorded-refusal-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:read_replay_unrevoked"
 }

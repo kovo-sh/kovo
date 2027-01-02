@@ -6,7 +6,7 @@
 import { z } from 'zod'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { isAsciiHex } from '../../core/text/ascii-chars.ts'
+import { everyChar, isAsciiHex } from '../../core/text/ascii-chars.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CUSTODY_MANIFEST, SIGN_IN_HEADER_CUSTODY } from './custody-manifest-schema.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
@@ -296,7 +296,7 @@ export const appSessionStorage = (
 const BODY_FP = z
   .string()
   .length(32)
-  .refine(fp => isAsciiHex(fp) && fp === fp.toLowerCase())
+  .refine(fp => everyChar(fp, isAsciiHex) && fp === fp.toLowerCase())
 const LIVENESS_CALIBRATION = z.object({
   url: z.url(),
   bodySource: z.literal('response').optional(),
@@ -506,6 +506,8 @@ export function snapshotOfSession(
     ),
     custodyManifest: session.custodyManifest ?? null,
     headerCustody: session.headerCustody ?? null,
+    // Only a lab whose gateway asks has it: an older server refuses a file with a field that it does not know.
+    ...(session.signedInAs === undefined ? {} : { signedInAs: session.signedInAs }),
   }
 }
 
@@ -524,6 +526,7 @@ export function sessionOfSnapshot(snapshot: ScopedSnapshot): MintedPersonaSessio
     ...(bundle ? { bundle } : {}),
     ...(snapshot.custodyManifest ? { custodyManifest: snapshot.custodyManifest } : {}),
     ...(snapshot.headerCustody ? { headerCustody: snapshot.headerCustody } : {}),
+    ...(snapshot.signedInAs === undefined ? {} : { signedInAs: snapshot.signedInAs }),
   }
 }
 
@@ -592,7 +595,8 @@ const CORE = {
   ),
   custodyManifest: CUSTODY_MANIFEST.nullable(),
 }
-const STORED_FILE = z.strictObject({
+/** A new field has to be optional, and no secret's only place: the way back leaves it out (`storage/files-for-older-kovo.ts`). */
+export const STORED_FILE = z.strictObject({
   v: z.literal(3),
   revision: z.number().int().positive(),
   updatedAt: TIME,
@@ -622,6 +626,7 @@ const STORED_FILE = z.strictObject({
         }),
       ),
       headerCustody: SIGN_IN_HEADER_CUSTODY.nullable(),
+      signedInAs: z.strictObject({ issuer: z.string(), subject: z.string() }).optional(),
     })
     .nullable(),
   capture: z

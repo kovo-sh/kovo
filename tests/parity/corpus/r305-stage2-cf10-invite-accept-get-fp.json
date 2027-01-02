@@ -6,8 +6,9 @@
   "description": "R3-05 Stage-2 CF-10 S1-RK4 rejecting FP: principal_b's live read of its own loan record (the anchor) is followed in window by an owner-tenant admin read of one role record (GET /api/v1/roles/1, cleared as an inert grant-object read: inertGrantObjectRead only, never inertOutsideHop) and by the probing actor's own invite-accept GET (prober-issued, a grant route verb, an opaque invite handle). The accept hop is a redemption, so v1 keeps intervening_share_or_grant and the causal tenancy_canary effect rejects the live-anchor round (live_anchor_round_may_grant): the cross-tenant read stays rejected.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

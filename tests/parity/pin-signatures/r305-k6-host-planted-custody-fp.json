@@ -1,4 +1,4 @@
 {
   "id": "r305-k6-host-planted-custody-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_after_probe+causal_effect_unwitnessed:effect_no_delta+causal_effect_unwitnessed:entity_not_server_minted+causal_effect_unwitnessed:planted_entity_pre_anchor_poisoned+causal_effect_unwitnessed:planted_marker_sent_by_non_owner+causal_effect_unwitnessed:probe_value_absent+causal_effect_unwitnessed:probe_value_ambiguous+causal_effect_unwitnessed:stability_drift+causal_spec_malformed:entity_tenants_unnamed+causal_spec_malformed:stability_unread"
 }

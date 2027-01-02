@@ -32,6 +32,7 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -165,7 +166,6 @@ test('imported paste formats authenticate against a local app, refresh from cust
     requestId: randomUUID(),
     name: 'Imported Custody Local App',
     seeds: [server.origin],
-    environment: 'local-lab',
   })
 
   const authManager = new PersonaAuthManager()
@@ -191,7 +191,7 @@ test('imported paste formats authenticate against a local app, refresh from cust
       secret: c.pasted,
       canaryMarkers: [],
     })
-    const authRes = await authManager.authenticatePersona(storage, projectId, created.id)
+    const authRes = succeeded(await authManager.authenticatePersona(storage, projectId, created.id))
     assert.equal(authRes.adapterUsed, 'imported', c.handle)
     assert.equal(authRes.headerType, c.headerType, c.handle)
   }
@@ -215,7 +215,6 @@ test('imported paste formats authenticate against a local app, refresh from cust
     requestId: randomUUID(),
     name: 'Imported Custody Refresh Project',
     seeds: [server.origin],
-    environment: 'local-lab',
   })
   const primary = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -233,7 +232,9 @@ test('imported paste formats authenticate against a local app, refresh from cust
   const personaBefore = resolvedBefore.get('imported_user')!
   assert.equal(buildPersonaHeader(personaBefore, requireCanonicalOrigin(server.origin)), null)
 
-  const initialAuth = await authManager.authenticatePersona(storage, project2, primary.id)
+  const initialAuth = succeeded(
+    await authManager.authenticatePersona(storage, project2, primary.id),
+  )
   assert.equal(initialAuth.adapterUsed, 'imported')
   assert.equal(initialAuth.headerType, 'cookie')
   assert.equal(initialAuth.expiresAt, (nowSec + 600) * 1000)
@@ -244,7 +245,7 @@ test('imported paste formats authenticate against a local app, refresh from cust
   })
 
   // The exp-scheduled refresh re-mints from custody without contacting the app.
-  await initialAuth.refresh!()
+  succeeded(await initialAuth.refresh!())
   assert.deepEqual(buildPersonaHeader(personaBefore, requireCanonicalOrigin(server.origin)), {
     Cookie: `sid=${jwt1}`,
   })
@@ -260,7 +261,7 @@ test('imported paste formats authenticate against a local app, refresh from cust
     loginConfig: { adapter: 'imported' },
     secret: `sid=${jwt2}`,
   })
-  const reimported = await authManager.authenticatePersona(storage, project2, primary.id)
+  const reimported = succeeded(await authManager.authenticatePersona(storage, project2, primary.id))
   assert.equal(reimported.adapterUsed, 'imported')
   assert.equal(reimported.expiresAt, (nowSec + 1_200) * 1000)
   const reimportedPersona = resolveRunPersonas(storage, project2, [primary.id]).get(
@@ -281,7 +282,6 @@ test('imported paste formats authenticate against a local app, refresh from cust
     requestId: randomUUID(),
     projectId: project2,
     goal: 'Test imported refresher + session pool',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [primary.id],
     budgetUsd: 10,
@@ -328,7 +328,6 @@ test('imported custody fails closed on malformed, expired, or empty credentials 
     requestId: randomUUID(),
     name: 'Imported Failure Project',
     seeds: [origin],
-    environment: 'public',
   })
   const createImported = (handle: string, secret: string) =>
     createProjectPersona(storage, {
@@ -350,10 +349,10 @@ test('imported custody fails closed on malformed, expired, or empty credentials 
   const malformedSecret = 'imported malformed secret value 9988'
   const malformed = createImported('malformed_user', malformedSecret)
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, malformed.id),
+    manager.authenticatePersona(storage, projectId, malformed.id).then(succeeded),
     err =>
-      err instanceof PersonaAuthError &&
-      err.code === 'INVALID_CREDENTIALS' &&
+      err instanceof SignInFailed &&
+      err.kind === 'credentials_refused' &&
       !err.message.includes(malformedSecret),
   )
 
@@ -365,7 +364,7 @@ test('imported custody fails closed on malformed, expired, or empty credentials 
   )
   const expired = createImported('expired_user', `Cookie: sid=${expiredJwt}`)
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, expired.id),
+    manager.authenticatePersona(storage, projectId, expired.id).then(succeeded),
     err =>
       err instanceof PersonaAuthError &&
       err.code === 'AUTH_FAILED' &&

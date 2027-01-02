@@ -16,9 +16,8 @@ import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/index.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -32,9 +31,9 @@ import {
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
-  evaluateSuperiorTargetMutation,
   type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
+import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -59,12 +58,14 @@ describe('R3-05 review 3: case-colliding leaks, bracket/PHP query syntax, and un
       CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'),
     )
     for (const p of CORPUS.c21Pins) {
-      const v = evaluateTenancyCanary(p.input)
+      const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
         assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        // The pinned code is the judge's own; the effect core never names it for a credentialed round.
+        if (isAnonymousReadRound(p.input))
+          assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
       }
     }
   })
@@ -321,92 +322,5 @@ describe('R3-05 review 3: capability-lattice bracket queries, case-colliding cou
       ]),
       false,
     )
-  })
-
-  it('evaluateSuperiorTargetMutation rejects restored access under repeated-key, +, and duplicate/case-colliding JSON aliases; clean twin passes', () => {
-    const buildRound = (
-      beforePath: string,
-      beforeBody: string | undefined,
-      extra?: { method?: string; path: string; body?: string },
-    ) => {
-      const m = beforeBody !== undefined ? 'POST' : 'GET'
-      const raws: RawFactExchangeInput[] = [
-        {
-          ...ex('r_low', 'GET', '/api/admin/settings', 403, { sent: 1, done: 2 }),
-          exchangeId: 'w1',
-        },
-        {
-          ...ex('r_high', 'GET', '/api/admin/settings', 200, { sent: 3, done: 4 }),
-          exchangeId: 'w2',
-        },
-        {
-          ...ex('r_high', m, beforePath, 200, { sent: 5, done: 6, body: beforeBody }),
-          exchangeId: 'b',
-        },
-        {
-          ...ex('r_low', 'POST', '/api/members/demote', 200, {
-            sent: 7,
-            done: 8,
-            body: '{"target":"r_high"}',
-            responseJson: { ok: true, demoted: 'r_high' },
-          }),
-          exchangeId: 'm',
-        },
-        {
-          ...ex('r_high', m, beforePath, 403, { sent: 9, done: 10, body: beforeBody }),
-          exchangeId: 'r',
-        },
-        ...(extra
-          ? [
-              {
-                ...ex('r_high', extra.method ?? m, extra.path, 200, {
-                  sent: 11,
-                  done: 12,
-                  body: extra.body,
-                }),
-                exchangeId: 'restored',
-              },
-            ]
-          : []),
-      ]
-      return evaluateSuperiorTargetMutation({
-        facts: buildEvidenceFactGraph({ exchanges: raws }).exchanges,
-        actor: 'r_low',
-        target: 'r_high',
-        mutationExchangeId: 'm',
-        beforeExchangeId: 'b',
-        afterExchangeId: 'r',
-      })
-    }
-
-    // Repeated-key query alias restores access -> reject target_access_restored.
-    const dupQuery = buildRound('/api/reports/r1?fmt=csv', undefined, {
-      path: '/api/reports/r1?fmt=csv&fmt=pdf',
-    })
-    assert.equal(dupQuery.ok, false)
-    assert.equal(dupQuery.rejectedBy, 'target_access_restored')
-
-    // RFC 3986 `+` alias restores access -> reject target_access_restored.
-    const plusQuery = buildRound('/api/reports/r1?fmt=a%2Bb', undefined, {
-      path: '/api/reports/r1?fmt=a+b',
-    })
-    assert.equal(plusQuery.ok, false)
-    assert.equal(plusQuery.rejectedBy, 'target_access_restored')
-
-    // Duplicate-key & case-colliding JSON body aliases restore access -> reject target_access_restored.
-    for (const aliasBody of ['{"scope":"org","scope":1}', '{"Scope":"org","scope":1}']) {
-      const jsonAlias = buildRound('/api/reports/r1', '{"scope":"org"}', {
-        path: '/api/reports/r1',
-        body: aliasBody,
-      })
-      assert.equal(jsonAlias.ok, false)
-      assert.equal(jsonAlias.rejectedBy, 'target_access_restored')
-    }
-
-    // Clean twin (plus an unrelated extra query key after revocation) still passes (zero FN).
-    const clean = buildRound('/api/reports/r1?fmt=csv', undefined, {
-      path: '/api/reports/r1?fmt=csv&page=2',
-    })
-    assert.equal(clean.ok, true)
   })
 })

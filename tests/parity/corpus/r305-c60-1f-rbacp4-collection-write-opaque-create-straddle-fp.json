@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review of C60-1F-RBACP-4 (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). The branch tightened non-collection foreign writes in entityCreatedByAttacker to require host-order precedence before every non-4xx probe write, but kept a collection-path exemption (mintsE = addr === collection) that skipped probe writes not naming E. That exemption still confirmed false positives when an opaque (id-free) or Location-header-only probe create straddled (or preceded) an owner collection PATCH/PUT bulk update, read-over-POST array response, upsert naming E, or find-or-create POST on E collection. Any foreign write settling E must now be host-ordered before the probe and every non-4xx probe-principal write, matching the pre-existence read invariant (sibling_entity_not_bound_by_probe). Clean twin with the owner collection create host-ordered before the opaque probe create confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

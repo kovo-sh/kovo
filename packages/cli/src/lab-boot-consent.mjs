@@ -2,19 +2,20 @@
 // committed lab, the lab that ran before `kovo lab down`). A file in `.kovo/` that changed since setup last had a reason
 // to trust it is somebody's work in progress: only an explicit `kovo lab boot` says it is ready.
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { advance, loadSetupState, nextStep } from './setup-state.mjs'
+import { advance, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
 
 /**
- * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string }} LabBootConsent `ask`: setup reports `reason` and waits
- *   for `kovo lab boot`
+ * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string, changed: string[] }} LabBootConsent `ask`: setup reports `reason`
+ *   and waits for `kovo lab boot`, or asks the person at the terminal; `changed`: the files, in the app folder
  */
 
 /**
  * Kovo itself writes these: the `.gitignore` that keeps the secrets out of git, and the secrets file the lab boot fills
- * (sign-in clients, Supabase keys) before it can fail.
+ * (sign-in clients, Supabase keys) before it can fail. `lab.json` is not one of them, because the user and the agent edit
+ * it too: Kovo's own writes there keep the time of their last edit (`lab-repo-config.mjs` `writeLabManifest`).
  */
 const KOVO_WRITTEN = new Set(['.gitignore', posix.basename(LAB_ENV_FILE)])
 
@@ -30,12 +31,13 @@ function trustedSince(state) {
 }
 
 /**
- * No lab file yet is `boot`: the boot itself reports that it is missing.
- * @param {import('./setup-state.mjs').SetupState} state @param {string} repo @returns {LabBootConsent}
+ * No lab file yet, or no `.kovo/` folder (the named lab file is outside it), is `boot`: the boot itself reports what is wrong.
+ * @param {import('./setup-state.mjs').SetupState} state @param {string} repo
+ * @param {string} [composeFile] the lab file that setup would boot @returns {LabBootConsent}
  */
-export function labBootConsent(state, repo) {
-  if (!existsSync(join(repo, LAB_COMPOSE_FILE))) return { kind: 'boot' }
+export function labBootConsent(state, repo, composeFile = LAB_COMPOSE_FILE) {
   const dir = join(repo, '.kovo')
+  if (!existsSync(resolve(repo, composeFile)) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { kind: 'boot' }
   const since = Date.parse(trustedSince(state))
   // Subfolders hold what Kovo writes (`runs/`, `emulate/`).
   const changed = readdirSync(dir, { withFileTypes: true })
@@ -45,6 +47,7 @@ export function labBootConsent(state, repo) {
   if (changed.length === 0) return { kind: 'boot' }
   return {
     kind: 'ask',
+    changed,
     reason: `Setup did not boot the lab on its own, because its files changed since setup started or last booted it (${changed.join(', ')}). ` +
       'Finish writing them, then boot the lab.',
   }
@@ -55,9 +58,21 @@ export function labBootConsent(state, repo) {
  * it. Once the step is done, only a successful boot updates it: it is the lab's new last successful boot, so files the
  * user explicitly booted are trusted for setup's later re-boots; a failed re-boot leaves the earlier success standing.
  * @param {string} home @param {import('./setup-state.mjs').StepOutcome} outcome @param {() => number} now
+ * @param {number | null} [tookMs] how long the boot took; null: not known
  */
-export function recordLabBoot(home, outcome, now) {
+export function recordLabBoot(home, outcome, now, tookMs = null) {
   const state = loadSetupState(home, now())
   const reboot = outcome.kind === 'done' && state.steps.lab_boot.status === 'done'
-  if (nextStep(state) === 'lab_boot' || reboot) advance(home, 'lab_boot', outcome, now())
+  if (nextStep(state) === 'lab_boot' || reboot) advance(home, 'lab_boot', outcome, now(), tookMs)
+}
+
+/**
+ * Record a finished `kovo lab boot` of an app setup has not chosen: when setup is told to test that app, the files the user
+ * booted are trusted.
+ * @param {string} home @param {string} repo @param {import('./setup-state.mjs').StepOutcome} outcome @param {() => number} now
+ */
+export function recordOtherLabBoot(home, repo, outcome, now) {
+  const state = loadSetupState(home, now())
+  if (outcome.kind !== 'done' || state.app === null) return
+  saveSetupState(home, { ...state, labBoots: { ...state.labBoots, [repo]: new Date(now()).toISOString() } })
 }

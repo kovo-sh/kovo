@@ -22,6 +22,7 @@ declare const scopedArtifactPathTag: unique symbol
 declare const exchangeIdTag: unique symbol
 declare const kernelConfirmedVerdictTag: unique symbol
 declare const redactedWireBodyTag: unique symbol
+declare const shownTextTag: unique symbol
 declare const evidenceViewSealTag: unique symbol
 declare const attestedExchangeRefTag: unique symbol
 declare const boundEvidenceTag: unique symbol
@@ -39,16 +40,15 @@ declare const losslessHeaderListTag: unique symbol
 declare const attestedTenantIdTag: unique symbol
 declare const attestedObjectIdTag: unique symbol
 declare const confirmedPremiseTag: unique symbol
-declare const roleOrderProofTag: unique symbol
 declare const hostVerifiedPremiseTag: unique symbol
 declare const nonEmptyStringTag: unique symbol
 declare const wireHitUnboundCandidateTag: unique symbol
 declare const policyCorroboratedVerdictTag: unique symbol
-declare const sourceEvidencedVerdictTag: unique symbol
 declare const statePlaneIdTag: unique symbol
 declare const identityLaneIdTag: unique symbol
 declare const forkIdTag: unique symbol
 declare const s0EpochIdTag: unique symbol
+declare const admittedJobTag: unique symbol
 
 /** Custody identifiers that become filesystem segments: pairwise non-assignable string brands. */
 export type RunId = string & { readonly [runIdTag]: true }
@@ -93,6 +93,12 @@ export type ScopedArtifactPath = ScopedPath & { readonly [scopedArtifactPathTag]
  * plain `string`; only `src/server/core/redact/redact-heuristic.ts` mints this brand.
  */
 export type RedactedWireBody = string & { readonly [redactedWireBodyTag]: true }
+
+/**
+ * Text that tells how to repeat a finding: only fixed words and values that went through the run's whole redaction policy.
+ * Only `src/server/app/export/reproduction/shown-text.ts` mints it, so no sentence, command or script holds a raw value.
+ */
+export type ShownText = string & { readonly [shownTextTag]: true }
 
 /*
  * C60 typed-kernel EvidenceView brands (value-less). The single owner and minter is
@@ -172,13 +178,6 @@ export type AttestedObjectId = string & { readonly [attestedObjectIdTag]: true }
  */
 export type ConfirmedPremise<K extends string> = { readonly [confirmedPremiseTag]: (kind: K) => K }
 
-/**
- * C108-W0-K2 wire role-order token (value-less). Only `src/server/kernel/causal/role-order-witness.ts` mints it, after a
- * `RoleOrderWitness` (global / scoped capability dominance, or an evidence-carrying equal-tier peer) was discharged on
- * one sealed view. A role name never mints it. Invariant in the witness kind `K`: a scoped order never widens to global.
- */
-export type RoleOrderProof<K extends string> = { readonly [roleOrderProofTag]: (kind: K) => K }
-
 /*
  * C111 W1-E verdict lattice (Tier 1 Proven / Tier 2 Judged / Tier 3 Source-Evidenced, plus the kernel's Suspected wire
  * candidate). Each tier is a distinct nominal brand, so no lower tier is assignable to `KernelConfirmedVerdict` (Tier 1,
@@ -213,43 +212,15 @@ export type PolicyCorroboratedVerdict<T extends object> = Readonly<T> & {
 }
 
 /**
- * Where a Tier 3 Source-Evidenced review started: an agent's `kovo-board lead` (no wire context at all), a
- * kernel-rejected, KIS-bound lead Tier 2 never LLM-reviewed (its host-witnessed wire context `W` is always carried), or a
- * raw served exchange no prove round sealed (it names its recorded exchanges, never a kernel snapshot).
- */
-export type SourceEvidenceIntake<W extends object> =
-  | { readonly intakeSource: 'board_lead'; readonly wireWitness: null }
-  | { readonly intakeSource: 'kernel_reject_unreviewed'; readonly wireWitness: Readonly<W> }
-  | {
-      readonly intakeSource: 'explore_wire'
-      readonly wireWitness: null
-      readonly probeExchangeId: string
-      readonly exchangeIds: readonly string[]
-    }
-
-/**
- * Tier 3 Source-Evidenced: a blind Defense-Attorney argued a defect over source spans the host re-read at the pinned
- * intake commit. Explicitly NOT wire proof (`wireProven: false`), never runtime-confirmed, never counted as confirmed,
- * CI exit locked to `0`, and it carries no `confirmed` verdict at all, so it is unassignable to `KernelConfirmedVerdict`
- * (Tier 1) and `PolicyCorroboratedVerdict` (Tier 2). Minted only by
- * `src/server/verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`.
- */
-export type SourceEvidencedVerdict<T extends object, W extends object> = Readonly<T> &
-  SourceEvidenceIntake<W> & {
-    readonly [sourceEvidencedVerdictTag]: true
-    readonly tier: 'source_evidenced'
-    readonly wireProven: false
-    readonly runtimeConfirmed: false
-    readonly countsTowardConfirmed: false
-    readonly ciExitPolicy: 0
-    readonly confirmed?: never
-  }
-
-/**
  * A role / tenancy premise the host verified on the wire (value-less, invariant in the premise kind `K`). Reserved tag:
- * its minter allowlist is `scripts/check-adt-boundary-bans.mts` (`HOST_VERIFIED_PREMISE_MINTERS`); a counterfactual
- * replay (`kernel.replayCounterfactualPremise`) never mints it.
+ * its minter allowlist is `scripts/check-adt-boundary-bans.mts` (`HOST_VERIFIED_PREMISE_MINTERS`).
  */
 export type HostVerifiedPremise<K extends string> = {
   readonly [hostVerifiedPremiseTag]: (kind: K) => K
 }
+
+/**
+ * A job registered in its engine's list of active jobs. Only `src/server/orchestration/active-jobs.ts#ActiveJobs.admit`
+ * mints it; a broker grant is built only for an admitted job.
+ */
+export type AdmittedJob<J extends object> = J & { readonly [admittedJobTag]: true }

@@ -15,13 +15,13 @@ node scripts/next-council-gate.mjs --record-proposal \
 
 Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` with raw facts and repo/history pointers (zero secrets or raw probe strings; do **not** censor granular failure evidence):
 
-1. **North-star scoreboard:** live warm-farm recall & `confirmed` count across recent sweeps and completed councils (`trajectoryAudit.evidence.window` + ledger entries), split by AuthZ vs. non-AuthZ and `--no-llm` vs. `agentic`, with clean-twin FP (`0.0%` invariant) per sweep.
+1. **North-star scoreboard:** live warm-farm recall & `confirmed` count across recent sweeps and completed councils (`trajectoryAudit.evidence.window` + ledger entries), split by AuthZ vs. non-AuthZ, with clean-twin FP (`0.0%` invariant) per sweep.
 2. **Proof-GT ceiling & Gate 0:** latest Gate 0 `PROVABLE_0FP` ceiling and held-out proof-feasibility counts so seats can separate recall/harness gaps from eval/GT ceilings.
 3. **Cost & wall-clock trend:** `$/FINDING` and `WALL_S` from latest warm-farm / `scripts/arena-race.ts` scorecards when available.
 4. **Codebase LOC split (non-test TS from `HEAD`), paired with each recent council's `netLocDelta`:**
    ```bash
    loc() { git ls-files -- "$@" | grep -E '\.ts$' | grep -vE '(^|/)tests?/|\.test\.ts$' | xargs -r cat | wc -l; }
-   echo "kernel $(loc src/server/kernel)"
+   echo "kernel $(loc src/server/kernel src/server/proof-kernel)"
    echo "middle $(loc src/server/verify src/server/discovery src/server/engine src/server/orchestration)"
    echo "boundary $(loc src/server/boundary)"
    ```
@@ -29,7 +29,7 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` with raw facts
 
 ## 3. Step 2 — Open Strategic Question & 5-Seat Dispatch
 
-Give every seat the **byte-identical** Step 1 raw-facts brief and this single open-ended strategic question:
+Ask every seat this question:
 
 > _"Given our north star (held-out real-world SaaS TP recall at strict `0.0%` clean-twin FP), our real numbers, and the codebase at `HEAD`: are we on the right trajectory? If you were leading this project from today, what is the single highest-leverage structural bet (deletion, kernel/contract change, architecture pivot, eval fix, or staying the course) and the cheapest way to falsify it? Challenge any assumption; check `HEAD` + git history first so you don't re-propose what already exists or was tried and rejected."_
 
@@ -58,7 +58,7 @@ Write `<artifactDir>/trajectory-audit-<slug>.md` with:
 
 - **Convergence, splits & `HEAD`/history check:** summarize where seats converged across model families vs. where they split, flag any proposal already present on `HEAD` or previously rejected in `git log`, and state each viable bet's cheapest falsifier and `0.0%` clean-twin FP guardrail.
 
-Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; **no pivot option is `recommended`**):
+Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; `recommended` only as [SKILL.md Step 3](SKILL.md#step-3--triangulate--one-data-driven-card) allows, **never on a pivot**):
 
 ```bash
 node scripts/next-council-gate.mjs --record-proposal \
@@ -68,16 +68,24 @@ node scripts/next-council-gate.mjs --record-proposal \
 Build the `<pino-action tag="TRAJECTORY-AUDIT-<N>">` card **directly from what the 5 seats actually converged or split on** (never a hardcoded challenger template). List one concrete option per distinct viable bet (naming seat support, scope, and cheapest falsifier), and always include a final `Stay the course / snooze 24h` option:
 
 ```xml
-<pino-action tag="TRAJECTORY-AUDIT-<N>" question="<1-line summary of the audit finding and key strategic fork>">
-  <evidence>Lean: <take|hold|against> <option> — <one-line reason citing seat convergence>
-  BL check (Neon High <short-id>): cut …; kept …</evidence>
-  <option key="a" title="<convergent bet #1, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Convergent bet #1 (N/5 seats, families) — scope + cheapest falsifier (0.0% clean-twin FP invariant)></option>
-  <option key="b" title="<split bet #2, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Distinct split bet #2 if seats diverged (M/5 seats) — scope + cheapest falsifier></option>
-  <option key="c" title="Stay the course; snooze audit 24h" lean="take|hold|against" before="<today>" after="<after>">Stay the course: resume the next-council slate and snooze trajectory-audit for 24h</option>
+<pino-context for="TRAJECTORY-AUDIT-<N>" title="<1-line audit finding>">
+Lean: <take|hold|against> <option> — <one-line reason citing seat convergence>
+BL check (Neon High <short-id>): cut …; kept …
+
+| Option | Seats | Today | After |
+| --- | --- | --- | --- |
+| a | <N/5, families> | <today> | <after> |
+| b | <M/5> | <today> | <after> |
+| c | <seats> | <today> | <after> |
+</pino-context>
+<pino-action tag="TRAJECTORY-AUDIT-<N>" question="<the key strategic fork, as one question>">
+  <option key="a" title="<convergent bet #1, ≤60 chars>" lean="take|hold|against"><Scope + cheapest falsifier (0.0% clean-twin FP invariant)></option>
+  <option key="b" title="<split bet #2, ≤60 chars>" lean="take|hold|against"><Distinct split bet if seats diverged: scope + cheapest falsifier></option>
+  <option key="c" title="Stay the course; snooze audit 24h" lean="take|hold|against">Resume the next-council slate and snooze trajectory-audit for 24h.</option>
 </pino-action>
 ```
 
-_(Adjust option count `a`..`d` to the actual convergence/splits.)_
+_(Adjust option count `a`..`d` to the actual convergence/splits. When the `lean=take` option needs sign-off, add `signoff=` and `rule=` per [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md).)_
 
 **On answer:**
 

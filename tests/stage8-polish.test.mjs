@@ -130,7 +130,8 @@ test('only the sh.kovo.one-shot label marks a seed nobody waits on', () => {
 test('a labelled seed still running at the boot deadline fails, naming it', async () => {
   let now = 0
   const ctx = { now: () => now, sleep: async ms => void (now += ms) }
-  const states = async () => [{ service: 'seed', state: 'running', exitCode: null, health: '' }]
+  const running = { service: 'seed', state: 'running', exitCode: null, health: '' }
+  const states = async () => ({ kind: 'known', states: [running] })
   const outcome = await oneshot.awaitLabelledOneShots(ctx, states, new Set(['seed']), 1_000)
   assert.equal(outcome.kind, 'failed')
   assert.equal(outcome.service, 'seed')

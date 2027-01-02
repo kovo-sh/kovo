@@ -17,7 +17,9 @@
  * envelope the broker framed (its boundary, text parts verbatim, binary bytes as a content digest) plus the host
  * attestation of the round canaries those bytes carry, so a retest settles an upload on the facts it was confirmed on.
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import { hostCustodyFactStamps } from '../../boundary/transport/broker-host-cookie-custody.ts'
 import {
   type BrokerRawCapture,
   currentWireSecrets,
@@ -34,6 +36,8 @@ import {
   responseEgressAttestationOf,
   responseEvidenceInvalidOf,
   responseHeaderCustodyOf,
+  responsePersonaSessionOf,
+  responseSessionDoubtOf,
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
@@ -58,8 +62,7 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../fact-credential-custody.ts'
-
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+import { recordFactResponseBinary } from '../fact-response-custody.ts'
 
 /** Activation signal: a retest hop's multipart / raw binary request was sent and recorded (`onWireBodyRecorded`). */
 export const RETEST_WIRE_BODY_RECORDED = 'retest.prove_hop.wire_body_recorded'
@@ -155,15 +158,23 @@ const carriesWireBody = (req: BrokerHttpRequest): boolean =>
 
 /**
  * The fact's request headers: the caller's under the broker's outbound ones. The broker owns a multipart boundary, so
- * no spelling of a caller `content-type` stays beside the one that frames the recorded envelope.
+ * no spelling of a caller `content-type` stays beside the one that frames the recorded envelope. A caller name the wire
+ * carried is recorded once, as sent: `X-Hop` beside the wire's `x-hop` would read as a repeated header. A name the
+ * caller itself repeated keeps every spelling.
  */
 function recordedRequestHeaders(
   req: BrokerHttpRequest,
   outbound: Readonly<Record<string, string>>,
 ): Record<string, string> {
-  const caller = Object.entries(req.headers ?? {}).filter(
-    ([k]) => !req.multipartParts?.length || k.toLowerCase() !== 'content-type',
-  )
+  const sent = new Set(Object.keys(outbound).map(k => k.toLowerCase()))
+  const names = Object.keys(req.headers ?? {}).map(k => k.toLowerCase())
+  const isRecordedAsSent = (name: string) =>
+    sent.has(name) && names.indexOf(name) === names.lastIndexOf(name)
+  const caller = Object.entries(req.headers ?? {}).filter(([k]) => {
+    const name = k.toLowerCase()
+    if (req.multipartParts?.length && name === 'content-type') return false
+    return !isRecordedAsSent(name)
+  })
   return { ...Object.fromEntries(caller), ...outbound }
 }
 
@@ -206,24 +217,36 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
   )
   const provenance = personaHopWireProvenance(Boolean(req.persona), res.wireCredentialProvenance)
   const jarLineage = hopJarLineageOf(res)
+  const actor = res.personaHandle ?? req.persona ?? null
   const fact = hop.factLog.recordExchange({
     exchangeId: hop.exchangeId,
     op: 'http',
     method: res.method || req.method,
     origin: res.origin || req.origin,
-    pathAndQuery: res.pathAndQuery || req.pathAndQuery,
+    // As `live-egress.ts`: the sent target. The broker result's own is `redact()`ed, so a secret-named query value is lost.
+    pathAndQuery: req.pathAndQuery,
     status: res.status,
-    requestHeaders: recordedRequestHeaders(req, res.reqHeaders),
+    ...hostCustodyFactStamps(
+      hop.scriptRequest.hostCookieCustody,
+      recordedRequestHeaders(req, res.reqHeaders),
+      // As `live-egress.ts`: the answer as the wire spelled it, never its masked octets.
+      { status: res.status, body: res.bodyTruncated ? '' : (wire?.body ?? projected) },
+    ),
     rawRequestBody: recordedRequestBody(hop.scriptRequest, res.reqHeaders) ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: factHeaders,
     rawResponseBody: factBody,
-    actor: res.personaHandle ?? req.persona ?? null,
+    actor,
     actorTenant: hop.actorTenant,
+    // One stamp rule with the live seam: the grant's typed privilege, so a retest settles the writer gates as the scan did.
+    actorPrivilege: actor === null ? null : (hop.grant.personas?.get(actor)?.privilege ?? null),
     durationMs: res.durationMs,
     ...hop.clock,
     timestampMs: hop.clock.startedAt,
-    ...(req.session ? { sessionId: req.session } : {}),
+    ...responseEgressAttestationOf(res),
+    // One stamp rule with the live seam: an anonymous hop's round jar is broker isolation, never an actor identity. A
+    // cookie that jar replays stays on the fact's own recorded `Cookie` header.
+    ...(req.persona && req.session ? { sessionId: req.session } : {}),
     // ABN R8: one stamp rule with the live seam: a persona hop's provenance only.
     ...(provenance ? { wireCredentialProvenance: provenance } : {}),
     ...(res.secretMatches?.length
@@ -253,6 +276,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
   })
   // EP-PROBE-ISO P0-2: the hop's immutable exchange-time credential custody (the identity `priorRunGrants` read).
   recordFactCredentialCustody(fact, credentialCustodySnapshotOf(res))
+  if (res.rawResponseBodyBase64 !== undefined) recordFactResponseBinary(fact)
   const scriptView: RuntimeHttpResponse = {
     status: res.status,
     headers: { ...view.headers, ...mark, [EXCHANGE_ID_HEADER]: hop.exchangeId },
@@ -265,6 +289,8 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...responseWireRequestAttestationOf(hop.scriptRequest.headers, hop.brokerRequest, res),
     ...responseEgressAttestationOf(res),
     ...responseEvidenceInvalidOf(res),
+    ...responseSessionDoubtOf(res),
+    ...responsePersonaSessionOf(res),
   }
   return { fact, view: scriptView }
 }

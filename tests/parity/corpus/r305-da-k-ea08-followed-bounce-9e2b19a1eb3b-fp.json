@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/anon-replay-refusal.ts",
-      "src/server/kernel/causal/wire-role-dominance-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

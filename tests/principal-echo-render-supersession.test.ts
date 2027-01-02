@@ -5,8 +5,8 @@
  *
  * - Pure `assessForgeryPlaneCustody` pins on HTML form renders (rotated, consumed, re-rendered same token, rotation
  *   only after the control).
- * - R3-05 corpus `r305-gap2a-render-supersession-7323f09b0b6b-fp`: browser_exec cross-tenant typed deltas (no anonymous
- *   control, so no NC-B1 `forgery_plane_drift` backstop) replay through `kernel.evaluateCausalProof`.
+ * - R3-05 corpus `r305-gap2a-render-supersession-7323f09b0b6b-fp`: `sensitive_disclosure` cross-tenant reads over POST (the
+ *   anonymous read needs no header parity, so no NC-B1 `forgery_plane_drift` backstop) replay through the kernel facade.
  *
  * Defensive QA verification only: in-process sealed fixtures, no network.
  */
@@ -24,7 +24,6 @@ import {
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import { withSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
@@ -225,11 +224,11 @@ for (const CASE of CASES) {
       const pins = corpus.causalSealerPins
       assert.ok(pins.some(p => p.side === 'tp' && p.expected.confirmed))
       assert.ok(pins.some(p => p.side === 'fp' && !p.expected.confirmed))
-      for (const p of pins) assert.equal(p.request.family, 'browser_exec', p.id)
+      for (const p of pins) assert.equal(p.request.family, 'sensitive_disclosure', p.id)
     })
     for (const pin of corpus.causalSealerPins)
       test(`${pin.side} ${pin.id}`, () => {
-        const r = kernel.evaluateCausalProof(withSinkCustody(pin.request))
+        const r = kernel.evaluateCausalProof(pin.request)
         assert.equal(r.confirmed, pin.expected.confirmed, verdictOf(r))
         if (!pin.expected.confirmed) assert.equal(verdictOf(r), pin.expected.reason)
       })

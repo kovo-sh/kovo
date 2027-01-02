@@ -8,7 +8,9 @@
  * roles = required roles in chronology groups separated by `>` (unordered inside a group), then `?` + optional roles.
  */
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { CausalProofFamily } from '../../kernel/index.ts'
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
+import type { V8OracleFamilyId } from '../../oracle-spec.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 
 export interface OracleParamSpec {
@@ -32,7 +34,7 @@ export interface ModeRow {
   readonly ex: string
   readonly aliases?: Readonly<Record<string, readonly string[]>>
   /**
-   * Roles a `kovo.diff` round of this mode leaves to the host: its `protocol_state` variant's diff hooks send each one
+   * Roles a `kovo.probe` round of this mode leaves to the host: its `protocol_state` variant's diff hooks send each one
    * the round leaves unbound (`prove-protocol-state-diff-synthesis.ts`); a subset of the mode's roles.
    */
   readonly hostRoles?: readonly string[]
@@ -71,10 +73,25 @@ export type IsolationClaim =
  */
 export type RouteEffectPlane = 'state' | 'sink_boundary' | 'cross_site_boundary'
 
+/** The question about an operation a proof of the route answers. A verdict never answers another family's question. */
+export type ProofFamily =
+  /** Who may reach it (tenancy, role, missing authentication, disclosure). */
+  | 'authz'
+  /** What its input reaches: an interpreter, a file, a callback, a browser script. */
+  | 'input_execution'
+  /** What its response headers let through: a redirect, a CORS grant, a split header. */
+  | 'header_contract'
+  /** What another site's page can do with it (CSRF, framing, socket hijack, sign-in leak). */
+  | 'cross_site'
+  /** Whether its state machine holds (races, tokens, session ends). */
+  | 'protocol_state'
+  /** Whether a limit it sets holds (request rate, failed sign-ins, a stated quota, an upload size). */
+  | 'usage_limit'
+
 /**
  * Who sends the anonymous denied control a route's `+anon` mode contracts read:
  * - `host_replay`: the settlement asks the negative-control planner for the host's anonymous replay of its probe.
- * - `host_role_legs`: a `kovo.diff` round leaves registry host roles (`hostRoles`) of a `+anon` mode to the host, which
+ * - `host_role_legs`: a `kovo.probe` round leaves registry host roles (`hostRoles`) of a `+anon` mode to the host, which
  *   sends one leg per unbound role, never a same-operation replay.
  * - `script_bound`: the kernel reads the control the script binds; the host never sends one.
  * - `none`: no mode of the route reads an anonymous control.
@@ -87,6 +104,20 @@ export type AnonControlPolicy = 'host_replay' | 'host_role_legs' | 'script_bound
  */
 export type PreProbeIntent = 'tenancy' | 'intra_tenant_rbac' | 'none'
 
+/**
+ * What an anonymous 2xx on the probed object says of a claim:
+ * - `refutes`: the object is public, so nobody was let past a restriction. Implied for an AuthZ route and an unknown name;
+ * - `immaterial`: the claim stands on its own custody (a sink, a session's end) or IS the anonymous serve. Implied for a
+ *   non-AuthZ route.
+ */
+export type PublicServeBearing = 'refutes' | 'immaterial'
+/** A family whose kernel round has no capsule codec, so its capsule is sealed as `kernel_direct` under the route's name. */
+type DirectKernelFamily = 'auth_bypass'
+/** A route's own exceptions, by the capsule family it seals its claim under. */
+export type PublicServeDeclaration = Readonly<
+  Partial<Record<CausalProofFamily | V8OracleFamilyId | DirectKernelFamily, PublicServeBearing>>
+>
+
 /** One per-oracle route row: `route` = `[canonical, settlement, kernelVulnClass]`. */
 export interface RouteRow {
   /**
@@ -96,6 +127,11 @@ export interface RouteRow {
   readonly menuRank: number
   readonly route: readonly [canonical: string, settlement: string, kernelVulnClass: string]
   readonly personas: PersonaPairing
+  /**
+   * The pairing every confirm of the route crossed, where a run needs less to call it: the kernel confirms an
+   * authenticated probe of the route only against another tenant's refused principal.
+   */
+  readonly confirmedPairing?: PersonaPairing
   /** The origin isolation the route's verdict needs (see {@link IsolationClaim}). */
   readonly isolation: IsolationClaim
   /**
@@ -105,12 +141,36 @@ export interface RouteRow {
   readonly nonAuthz: boolean
   /** Where the effect the route claims shows (see {@link RouteEffectPlane}). */
   readonly effectPlane: RouteEffectPlane
+  /** The question a proof of the route answers (see {@link ProofFamily}); `proofFamiliesOf` is its one reader. */
+  readonly proofFamily: ProofFamily
   /** Who sends the anonymous control the route's `+anon` modes read (see {@link AnonControlPolicy}). */
   readonly anonControlPolicy: AnonControlPolicy
   /** Which kernel's pre-probe arms the host may broker for the route (see {@link PreProbeIntent}). */
   readonly preProbeIntent: PreProbeIntent
+  /**
+   * What an anonymous 2xx on the probed object says of a claim sealed under each named capsule family, where that is not
+   * what `nonAuthz` implies (see {@link PublicServeBearing}).
+   */
+  readonly publicServe?: PublicServeDeclaration
+  /**
+   * The route credits an id or token the attacker sent although no answer showed it. Every template clone of one VM
+   * snapshot draws the same ids and tokens, so a sibling may have shown it: such a claim is decided on an independent boot.
+   */
+  readonly predictsTargetIds?: true
+  /**
+   * An AuthZ route that proves one check of the caller's credential can be skipped (a token's signature, a second factor).
+   * No tenancy or role verdict on the operation answers that, so its reviews are a contract of their own.
+   */
+  readonly provesCredentialCheck?: true
+  /**
+   * The roles whose anonymous `2xx` response mints, at `params.credentialPath`, a credential the round then presents: the
+   * host lets the round redeem it (`prove-redeemed-token-custody.ts`). An enrollment write may issue the new factor.
+   */
+  readonly credentialMintRoles?: readonly string[]
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
+  /** The oracle name a single-hop `control` + `probe` round of the route is judged and sealed under, when another's. */
+  readonly singleHopSealedAs?: string
   readonly aliases?: readonly string[]
   readonly summary: string
   readonly defaultMode?: string

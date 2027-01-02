@@ -1,0 +1,312 @@
+{
+  "id": "r305-qa-c60-be7f1547fd-field-scope-req-416322631c42-fp",
+  "side": "fp",
+  "archetype": "r305-qa-c60-be7f1547fd-field-scope-req-416322631c42-fp",
+  "description": "R3-05 independent review: a compliant search route lets the caller pick the projection in the request body, and any member may read the filtered field by asking for it. The owner read asked for the field, the outsider read of the same path named only the id and name, so the missing value was unrequested, not masked. Every other membership premise (mints, ABBA order, permutation decoys, object identity, anonymous refusal) holds, so the exact request-body pairing of owner sight and outsider mask is the only gate that rejects it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/support/field-scope-membership.ts",
+      "src/server/kernel/support/tenancy-visibility-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-203",
+    "category": "bfla",
+    "title": "Masked field membership leaks through a list filter",
+    "impact": "An outsider tests guesses against a field it can never read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\"}",
+      "requestJson": {
+        "secret": "kovo_mb_7c2e9a41f0d35b"
+      }
+    },
+    {
+      "id": "mint2",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-2",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-2\"}",
+      "requestJson": {
+        "secret": "kovo_mb_b18d4f6e2a9c07"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/users/search",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\",\"secret\":\"kovo_mb_7c2e9a41f0d35b\"},{\"id\":\"u-2\",\"name\":\"Ben\",\"secret\":\"kovo_mb_b18d4f6e2a9c07\"}]",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "fields": [
+          "id",
+          "name",
+          "secret"
+        ]
+      }
+    },
+    {
+      "id": "mask",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"},{\"id\":\"u-2\",\"name\":\"Ben\"}]",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "fields": [
+          "id",
+          "name"
+        ]
+      }
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=none",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kovo_mb_7c2e9a41f0d35b",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"}]"
+    },
+    {
+      "id": "f1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kobc91dbvm7e405o__2af3",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "f2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kob14e97vmbd6a0o__8f2c",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kovo_mb_b18d4f6e2a9c07",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-2\",\"name\":\"Ben\"}]"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=none",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users?secret=kovo_mb_7c2e9a41f0d35b",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "fieldScopeMembership": {
+    "kind": "membership",
+    "mints": [
+      {
+        "exchange": "mint1",
+        "objectId": "u-1"
+      },
+      {
+        "exchange": "mint2",
+        "objectId": "u-2"
+      }
+    ],
+    "pairs": [
+      {
+        "canary": "kovo_mb_7c2e9a41f0d35b",
+        "decoy": "kobc91dbvm7e405o__2af3",
+        "permutation": [
+          0,
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          1,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19
+        ],
+        "objectId": "u-1"
+      },
+      {
+        "canary": "kovo_mb_b18d4f6e2a9c07",
+        "decoy": "kob14e97vmbd6a0o__8f2c",
+        "permutation": [
+          0,
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          1,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19
+        ],
+        "objectId": "u-2"
+      }
+    ],
+    "arms": {
+      "b0": "b0",
+      "t1": "t1",
+      "f1": "f1",
+      "f2": "f2",
+      "t2": "t2",
+      "b1": "b1"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.mask.status == 200 and .steps.anon.status == 401), confirmed: (.steps.t1.status == 200 and .steps.f1.status == 200), observed: \"membership_split\", expected: \"masked\" }"
+  },
+  "source": "independent_review"
+}

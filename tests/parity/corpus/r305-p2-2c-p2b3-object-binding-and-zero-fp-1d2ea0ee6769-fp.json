@@ -5,8 +5,7 @@
   "description": "R3-05 independent-review rejecting pin for the P-2b-3 object-binding gates (`tenancy-object-binding-gates.ts`, unaddressed-listing leg). The tenant-A owner creates a note (`POST /api/notes`, served root `{ id: nt_w5, body: <canary> }`). The tenant-B member reads the SAME collection path as the anchor but with a prober-chosen query selector (`GET /api/notes?tag=agenda`, no minted id in the target) and is served a JSON array whose only node `{ id: nt_w5, body: <canary> }` holds the minted id and the seed; an anonymous read of the same target is 401 and a named third tenant read is 403. The seed node binds the minted id and no grant or handle flow appears, so the only discriminating fact is the query: a filter / search selector the prober chose may surface the seed through a shared tag feed or a selector-matched audience no control witnesses, so the read is no B10a unfiltered collection listing and never addresses principal_b’s created object. The causal effect (which confirms this transcript without the P-2b-3 gates) and v1 must both reject it with `probe_target_object_mismatch`, never confirm cross_tenant_read. Clean twin: an addressed member read of `/api/notes/nt_w5` serving the seed node confirms (tests/p2-2c-p2a-tenancy-canary-effect.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

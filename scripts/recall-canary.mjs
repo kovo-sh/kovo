@@ -2,7 +2,7 @@
 /**
  * recall-canary: first-class ~3-minute live OSS recall canary (fail-closed gate) over the warm-farm cluster.
  *
- *   node scripts/recall-canary.mjs [flags]   (see USAGE; `--no-repo` = black-box race, no /repos mount)
+ *   node scripts/recall-canary.mjs [flags]   (see USAGE)
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
  * Engines: `--engines <csv>` (default `coordinator`; one engine = vuln + twin = 2 cells). Short aliases resolve to
@@ -39,6 +39,7 @@
  * Cassettes: recording defaults to `<runDir>/cassettes`. When supported, the foundry cluster runner forwards the
  * mode and directory to its `arena-race.ts` cells. The report counts `.json` and `.jsonl` files in nested directories.
  * Playback uses an existing cassette directory and skips the live provider preflight.
+ * A `--run-id` that was already raced is refused (`stale_run_artifacts`, see `lib/recall-canary-freshness.mts`).
  * Exit: 0 PASS, 1 FAIL, 2 usage.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -52,7 +53,6 @@ import {
   lastJsonLine,
   loadTargetManifest,
   parsePreflightReport,
-  readJsonOrNull,
 } from './lib/recall-canary-collect.mjs'
 import { runArgv, runPreflightOnSnapshot } from './lib/recall-canary-exec.mts'
 import {
@@ -67,6 +67,12 @@ import {
   fairnessGateFailures,
   scheduledCanaryCells,
 } from './lib/recall-canary-fairness.mts'
+import {
+  canaryFreshnessStep,
+  claimCanaryRace,
+  findPriorRunArtifacts,
+  readFreshRace,
+} from './lib/recall-canary-freshness.mts'
 import { canarySyncStep, syncCanaryRemote } from './lib/recall-canary-sync.mts'
 import { ENGINE_ALIASES, resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
@@ -99,9 +105,10 @@ export { ENGINE_ALIASES, resolveEngineAlias }
 export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs --target <app> [--host <ssh-host|local>]
-    [--engines <csv>] [--timeout-sec <s>] [--budget-usd <usd>] [--no-clean-twin] [--no-repo]
+    [--engines <csv>] [--timeout-sec <s>] [--budget-usd <usd>] [--no-clean-twin]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
-    [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run] [--no-sync-remote]
+    [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>]
+    [--run-id <new-id>] [--dry-run] [--no-sync-remote]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
@@ -210,7 +217,6 @@ export function parseCanaryArgs(argv, env = process.env) {
         '--no-record-cassettes': ['recordCassettes', false],
         '--dry-run': ['dryRun', true],
         '--no-sync-remote': ['noSyncRemote', true],
-        '--no-repo': ['noRepo', true],
       },
       optionals: { '--record-cassettes': ['recordCassettes', true, 'recordCassettesDir'] },
     },
@@ -319,13 +325,13 @@ export function buildCanaryPlan(opts, env = process.env) {
     runId,
     '--out',
     paths.racePath,
-    ...(opts.noRepo ? ['--no-repo'] : []), // before the cassette pair: raceHelp may slice it off
     ...(cassetteFlag ? [cassetteFlag, paths.cassetteDir] : []),
   ]
   // Exit 1 with a written scorecard = scored without a WINNER: not an anomaly for the babysitter.
   const normalize =
     'rc=0; "$@" || rc=$?; if [ "$rc" = 1 ] && [ -s "$KOVO_CANARY_RACE_JSON" ]; then rc=0; fi; exit $rc'
-  const transcriptsRel = `.cache/kovo/arena-cluster/${runId}/transcripts`
+  const racedRunRel = `.cache/kovo/arena-cluster/${runId}`
+  const transcriptsRel = `${racedRunRel}/transcripts`
   const transcriptsDir = join(env.HOME || homedir(), transcriptsRel)
   const remoteTranscripts = `"$HOME"/${shellQuote(transcriptsRel)}`
   const collectArgs = ['--engines', opts.engines.join(','), '--targets', targets.join(',')]
@@ -340,13 +346,19 @@ export function buildCanaryPlan(opts, env = process.env) {
     budgetUsd: opts.budgetUsd,
     timeoutSec: opts.timeoutSec,
     recordCassettes: opts.recordCassettes,
-    noRepo: Boolean(opts.noRepo),
     cassetteFlag,
     foundryDir,
     targetLabels: opts.targetLabels ?? null,
     remoteSync: canarySyncStep(opts, local, remotePathExpr),
     ...paths,
     steps: {
+      freshness: canaryFreshnessStep({
+        runDir,
+        racePath: paths.racePath,
+        sshHost: local ? null : opts.host,
+        racedRunDir: join(env.HOME || homedir(), racedRunRel),
+        racedRunDirExpr: `"$HOME"/${shellQuote(racedRunRel)}`,
+      }),
       raceHelp: cassetteFlag ? [process.execPath, raceScript, '--help'] : null,
       // `--data-dir <snapshot>` is appended at run time (see snapshotPreflightDataDir).
       preflight: {
@@ -552,6 +564,7 @@ export function formatCanaryTable(rows, failures = []) {
 
 export const defaultCanaryDeps = () => ({
   syncRemote: plan => syncCanaryRemote(plan.remoteSync, { repoDir: REPO_ROOT, env: process.env }),
+  priorArtifacts: plan => findPriorRunArtifacts(plan.steps.freshness, runArgv),
   preflight: plan => runPreflightOnSnapshot(plan.steps.preflight),
   race: async plan => {
     let argv = plan.steps.race
@@ -580,7 +593,6 @@ export const defaultCanaryDeps = () => ({
     })
     return { ...race, cassetteWarning }
   },
-  readRace: plan => readJsonOrNull(plan.racePath),
   collect: async plan => {
     const c = plan.steps.collect
     if (c.local) {
@@ -627,7 +639,6 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     engines: plan.engines,
     budgetUsd: plan.budgetUsd,
     timeoutSec: plan.timeoutSec,
-    noRepo: Boolean(plan.noRepo),
     targetManifest: plan.targetManifest ?? null,
     cassetteDir: plan.cassetteDir,
     racePath: plan.racePath,
@@ -640,6 +651,8 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     fairness: null,
   }
   if (sync.failures.length > 0) return report
+  report.failures.push(...(await deps.priorArtifacts(plan)))
+  if (report.failures.length > 0) return report
   report.providerPreflight = null
   if (plan.cassetteFlag !== '--playback-cassettes') {
     const pre = await deps.preflight(plan)
@@ -655,6 +668,8 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
       return report
     }
   }
+  report.failures.push(...claimCanaryRace(plan.steps.freshness))
+  if (report.failures.length > 0) return report
   const race = await deps.race(plan)
   report.race = { code: race.code }
   if (race.cassetteWarning) report.warnings.push(race.cassetteWarning)
@@ -669,15 +684,12 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
   const cassettes = deps.listCassettes(plan)
   report.cassetteFiles = cassettes.length
   if (plan.recordCassettes && cassettes.length === 0) report.warnings.push('cassettes_not_recorded')
-  const raceDoc = deps.readRace(plan)
-  if (!raceDoc) {
-    report.failures.push({
-      engine: null,
-      reason: 'race_failed',
-      detail: `exit=${race.code}, no scorecard`,
-    })
+  const read = readFreshRace(plan.steps.freshness, race.code)
+  if (read.kind === 'refused') {
+    report.failures.push(read.failure)
     return report
   }
+  const raceDoc = read.doc
   report.fairness = canaryFairnessFromRace(raceDoc)
   let telemetry = null
   let collectErrorCode = null

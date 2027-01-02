@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review pin for c60-e882e018db (the OB R5 enclosing-parent read control binds to the parent's own address). Same sealed round as r305-ob-r6-derived-from-tp: the ledger attests folder fld_q3w8 as the container of principal_b's private doc, principal_a clones the whole folder and reads the host-minted seed back off its own copy, the direct read of the source doc is 404 and the anonymous read and clone replay are 401. But principal_a never reads the folder's own address: its only refused reads naming the folder are a role-gated sibling-collection route ending in the folder id (403) and an unknown sub-route under the folder (404). Neither witnesses the folder itself unreadable to principal_a (a template folder every member may read and clone stays an authorized clone), so derived_copy rejects missing_direct_read_denied_control. Before the fix any refused principal_a read naming the folder credited the parent control and the round confirmed; a refused GET of the folder's own path (the paired TP) keeps confirming.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

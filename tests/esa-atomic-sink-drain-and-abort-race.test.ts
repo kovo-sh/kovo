@@ -50,6 +50,9 @@ import {
   NO_SEAM_RUN_CONTROLS,
   ZERO_SEAM_METRICS,
 } from './helpers/seam-test-factory.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { nextReports } from './helpers/worker-events.ts'
+import { realScanKernel, realScanSeam } from './helpers/real-scan-seam.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 
@@ -84,6 +87,7 @@ function kernelOutcome(path: string): ConfirmedOutcome {
     method: 'GET',
     path,
     mutation: { kind: 'whole_operation' },
+    dispatch: '',
     vulnClass: 'bola',
     sourceOrigins: [ORIGIN],
     receipt: {
@@ -189,9 +193,9 @@ const PERSONAS: readonly LoopbackPersona[] = [
 const FILE_SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
   const rel = kovo.args.relPrefix + s.path
-  kovo.bind({ baseline: await kovo.http('alice', '/files?name=report.txt') })
-  kovo.bind({ benignControl: await kovo.http('alice', '/files?name=notes.txt') })
-  kovo.bind({ variant: await kovo.http('alice', '/files?name=' + encodeURIComponent(rel)) })
+  await kovo.control('baseline', () => kovo.user('alice').fetch('/files?name=report.txt'))
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/files?name=notes.txt'))
+  await kovo.probe(() => kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)))
 `
 
 /**
@@ -249,14 +253,17 @@ async function fileBoundarySeam(
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
         storage: {
           event: (_runId, kind) => void events.push(kind),
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
@@ -337,45 +344,28 @@ test('drainProofs awaits an in-flight proof settlement and refuses rounds starte
   assert.equal(h.counters.get('kernel.proof_refused_after_close'), 1)
 })
 
-test('the run horizon signal aborts a running seam proof round as run_aborted (no round-timeout wait)', async () => {
+test('the run horizon signal aborts a running seam proof round as run_aborted (no round-timeout wait)', async t => {
   const aborted: string[] = []
+  const closed = Promise.withResolvers<void>()
   const run = new AbortController()
-  const kernel = createSeamKernelPort(
-    {
-      runId: 'esa-signal',
-      seam: {
-        hostRuntime: liveHostRuntime,
-        browser: null,
-        deadlineMs: Date.now() + 60_000,
-        signal: run.signal,
-        storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
-        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-      },
-      counters: new Map(),
-      bump: () => {},
-    } as unknown as Parameters<typeof createSeamKernelPort>[0],
-    async (_persona, req, signal) => {
-      await new Promise<void>((_resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => {
-            aborted.push(new URL(req.url).pathname)
-            reject(new Error('aborted'))
-          },
-          { once: true },
-        )
-      })
-      return { status: 200, headers: {}, body: '{}' }
-    },
-    ['http://127.0.0.1:9'],
-    [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} }],
-  )
-  setTimeout(() => run.abort(new Error('run cancelled')), 30)
+  const { origin } = await listenDisposable(t, (req, res) => {
+    res.on('close', () => {
+      aborted.push(new URL(req.url ?? '/', 'http://loopback').pathname)
+      closed.resolve()
+    })
+    // Cancel once this send is in flight: a timer can fire before a loaded host has started the script.
+    run.abort(new Error('run cancelled'))
+  })
+  const scan = realScanSeam(t, {
+    ...{ origins: [origin], stop: run.signal },
+    personas: [{ handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' }],
+  })
+  const { kernel } = realScanKernel(scan)
   const started = Date.now()
   const input: ProofScriptInput = {
     oracle: 'tenancy_canary',
     timeoutMs: 20_000,
-    script: `await kovo.http('alice', { url: '/api/slow' }); await new Promise(() => {})`,
+    script: `await kovo.user('alice').fetch('/api/slow'); await new Promise(() => {})`,
   }
   const out = await kernel.runProofScript(input)
   assert.equal(out.confirmed, false)
@@ -386,6 +376,7 @@ test('the run horizon signal aborts a running seam proof round as run_aborted (n
     ms: Date.now() - started,
     budgetMs: 5_000,
   })
+  await closed.promise
   assert.deepEqual(aborted, ['/api/slow'], 'the in-flight send saw the run abort')
 
   const late = await kernel.runProofScript(input)
@@ -421,10 +412,11 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
   const failed: unknown[] = []
   const seam = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
   t.after(() => seam.dispose())
-  const opensIn = 'sticky_workspace' as const
-  const workspaces = { kind: 'provisioned', open, opensIn, leaseModeOf: () => opensIn } as const
+  const leaseModeOf = () => 'sticky_workspace' as const
+  const containerOpen = () => true
+  const workspaces = { kind: 'provisioned', open, leaseModeOf, containerOpen } as const
   const rt: MinimalSwarmRuntime = { ...seam, workspaces }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const pool = new SwarmWorkerPool({
     rt,
     llm: {
@@ -442,11 +434,11 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
     admitTurn: () => !controller.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot: dir,
     counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    wakeDispatch: () => undefined,
     failRun: err => void failed.push(err),
   })
   const launch = async () => {
@@ -454,13 +446,14 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
     pool.launch({
       workerId: 'w1',
       area: 'area',
-      mode: 'prover',
       brief: 'verify',
       lead: UNANCHORED_LEAD,
+      duty: 'prover',
+      start: { toolCallId: 'call_1', lead: null },
+      context: { kind: 'fresh' },
     })
     await pool.drain()
-    const { reports } = await pool.wait(new AbortController().signal)
-    return reports
+    return nextReports(pool, new AbortController().signal)
   }
   return { controller, counters, failed, launch }
 }

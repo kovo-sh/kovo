@@ -173,7 +173,6 @@ export const LEGACY_ORDER_PINS: Readonly<Record<string, number>> = {
   // the strict-order vetoes (`isStrictlyAfter` anchors); span-licensing consumers read the clock directly (`spanBefore`).
   'src/server/kernel/evidence-view/seal.ts': 1,
   'src/server/kernel/invariants/crypto-forgery.ts': 2,
-  'src/server/kernel/invariants/victim-setup-idor.ts': 3,
   'src/server/kernel/oracles/anti-abuse-parity.ts': 4,
   'src/server/kernel/support/oob-custody-trigger.ts': 2,
 }

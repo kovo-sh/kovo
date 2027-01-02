@@ -22,8 +22,8 @@ import {
   exchangeMentions,
   exchangeShowsMention,
   extractServerMintedLocationId,
-} from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/created-location-id.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,

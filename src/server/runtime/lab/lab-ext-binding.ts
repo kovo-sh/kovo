@@ -16,6 +16,7 @@ export function labExtServicesBinding(input: {
 }): LabRunExtServicesBinding {
   const { host, endpoints, signal, close } = input
   return {
+    host,
     endpoints,
     canonical: [{ service: 'oidc', origin: host.oidc.issuer }],
     planeCaptures: {

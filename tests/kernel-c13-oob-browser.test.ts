@@ -20,6 +20,7 @@ import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,
+  memberWritten,
   oobBoundaryPinCausalDelta,
   settleOobBoundaryPin,
   type OobBoundaryPinInput,
@@ -85,7 +86,8 @@ const judge = judgeLegacyBrowserPin
  * The recorded round replayed control-first (`TWIN_FIRST`): the probe arm, its callbacks, its readback receipt and its
  * afterRead span shift later as one block, to 100 ms after the inert control ended (every token stays as recorded).
  */
-const controlFirst = (input: OobBoundaryPinInput): OobBoundaryPinInput => {
+const controlFirst = (recorded: OobBoundaryPinInput): OobBoundaryPinInput => {
+  const input = memberWritten(recorded)
   const ctrl = input.inertControl
   if (!ctrl || ctrl.startedAtMs < input.probe.startedAtMs) return input
   const at = (ms: number) => ms + ctrl.endedAtMs + 100 - input.probe.startedAtMs

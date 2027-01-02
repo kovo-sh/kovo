@@ -7,8 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/support/object-binding-lineage-seal.ts",
-      "src/server/kernel/support/object-binding-minted-int-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

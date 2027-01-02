@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { extractCandidateEphemeralTokens } from '../src/server/boundary/transport/broker-ephemeral-tokens.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
@@ -33,6 +33,7 @@ import {
 import { sessionScopeOf } from '../src/server/core/auth/principal-binding.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const b64u = (v: unknown): string => Buffer.from(JSON.stringify(v), 'utf8').toString('base64url')
@@ -43,17 +44,8 @@ const ORIGIN = 'https://app.wireauth.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const PERSONA_JWT = jws({ alg: 'HS256', typ: 'JWT' }, { sub: 'user-1', role: 'member' }, 32)
 
-type Ev = { kind: string; detail: Record<string, unknown> | undefined }
-
-function eventStore(events: Ev[]) {
-  return {
-    insertSecondOrderCanary: () => {
-      throw new Error('unused')
-    },
-    event: (_r: string | null, kind: string, _m: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail }),
-  }
-}
+const RUNS = ['run-a', 'run-guest', 'run-atoms', 'run-derive', 'run-other']
+const eventStore = () => realRunStore(after, { runs: RUNS, expectNoCanary: true })
 
 describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
   const input = (overrides: Partial<WireAuthCustodyInput> = {}): WireAuthCustodyInput => ({
@@ -83,8 +75,8 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
 
   test('header, cookie and provenance-only query atoms bind values under a keyed HMAC, never a bare digest', () => {
     const custody = new BrokerWireAuthCustody()
-    const events: Ev[] = []
-    const out = projectWireAuthCustody(custody, eventStore(events), 'run-a', input())
+    const { store, events } = eventStore()
+    const out = projectWireAuthCustody(custody, store, 'run-a', input())
     assert.deepEqual(
       out.wireCredentialAtoms.map(a => `${a.carrier}:${a.name}`),
       ['cookie:sid', 'cookie:theme', 'header:authorization', 'query:api_key'],
@@ -99,7 +91,8 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
     )
     const minted = out.setCookieTransitions[0]
     assert.equal(minted?.kind === 'minted' && minted.valueHmac, custody.bind('run-a', 'next-gen-1'))
-    assert.deepEqual(events, [
+    const stored = events().map(({ kind, detail }) => ({ kind, detail }))
+    assert.deepEqual(stored, [
       {
         kind: WIRE_AUTH_ATOMS_PROJECTED_EVENT,
         detail: {
@@ -126,15 +119,15 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
   })
 
   test('no credential plane and no Set-Cookie: empty custody, no event', () => {
-    const events: Ev[] = []
-    const out = projectWireAuthCustody(new BrokerWireAuthCustody(), eventStore(events), 'run-a', {
+    const { store, events } = eventStore()
+    const out = projectWireAuthCustody(new BrokerWireAuthCustody(), store, 'run-a', {
       ...input(),
       outboundHeaders: { accept: 'application/json' },
       url: new URL(`${ORIGIN}/api?page=2`),
       rawResponseHeaders: {},
     })
     assert.deepEqual(out, { wireCredentialAtoms: [], setCookieTransitions: [] })
-    assert.deepEqual(events, [])
+    assert.deepEqual(events(), [])
   })
 })
 
@@ -180,14 +173,14 @@ describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', ()
 
   test('a cookie minted on a guest-only control-jar hop is an ephemeral_guest atom when it rides that jar back', () => {
     const custody = new BrokerWireAuthCustody()
-    const events: Ev[] = []
-    const warm = projectWireAuthCustody(custody, eventStore(events), RUN, {
+    const { store, events } = eventStore()
+    const warm = projectWireAuthCustody(custody, store, RUN, {
       ...hop(mint('app_session=guest-1; Path=/; HttpOnly', 'XSRF-TOKEN=tok-1; Path=/')),
     })
     assert.equal(warm.wireCredentialAtoms.length, 0)
     const write = projectWireAuthCustody(
       custody,
-      eventStore(events),
+      store,
       RUN,
       hop({ outboundHeaders: { cookie: 'app_session=guest-1; XSRF-TOKEN=tok-1' } }),
     )
@@ -200,7 +193,7 @@ describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', ()
       [...(host.guestAtomHmacs ?? [])].sort(),
       write.wireCredentialAtoms.map(a => a.valueHmac).sort(),
     )
-    assert.equal(events.at(-1)?.detail?.guestAtoms, 2)
+    assert.equal(events().at(-1)?.detail.guestAtoms, 2)
     // The same value on another jar (or the closure jar) is never a guest stamp.
     assert.deepEqual(
       guestOf(custody, {
@@ -397,7 +390,7 @@ describe('ephemeral-token digesting: every scalar leaf within registered budgets
 
 describe('broker integration', () => {
   function harness() {
-    const events: Ev[] = []
+    const { store: storage, events } = eventStore()
     const seen: Array<Record<string, string>> = []
     const broker = new SealedRunBroker({
       resolve: async () => [PUBLIC_ADDR],
@@ -428,7 +421,7 @@ describe('broker integration', () => {
       canRead: o => o === ORIGIN,
       audit: () => {},
       personas: new Map([[persona.handle, persona]]),
-      storage: eventStore(events),
+      storage,
     }
     return { broker, grant, events, seen }
   }
@@ -459,7 +452,7 @@ describe('broker integration', () => {
       res.wireAuth?.setCookieTransitions.map(t => `${t.kind}:${t.name}`),
       ['minted:sid'],
     )
-    assert.equal(events.filter(e => e.kind === WIRE_AUTH_ATOMS_PROJECTED_EVENT).length, 1)
+    assert.equal(events(WIRE_AUTH_ATOMS_PROJECTED_EVENT).length, 1)
   })
 
   test('a host-derived (kid_inject) JWS is admitted on the caller plane; any other signed JWS is denied', async t => {
@@ -501,7 +494,7 @@ describe('broker integration', () => {
       )
     const ok = await send(derived)
     assert.equal(ok.status, 200)
-    assert.equal(events.filter(e => e.kind === DERIVED_JWT_HANDLE_ADMITTED_EVENT).length, 1)
+    assert.equal(events(DERIVED_JWT_HANDLE_ADMITTED_EVENT).length, 1)
     for (const forged of [PERSONA_JWT, jws({ alg: 'HS256' }, { sub: 'admin' }, 32)])
       await assert.rejects(
         send(forged),

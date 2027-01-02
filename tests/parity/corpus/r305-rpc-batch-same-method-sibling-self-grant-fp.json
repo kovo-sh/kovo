@@ -5,11 +5,7 @@
   "description": "R3-05 independent-review rejecting negative control for the KU-2 `wire_role_dominance` `rpc_batch_item` scope (batched JSON-RPC 2.0): a same-method sibling near-miss. Clean twin: every batch call is authorized exactly like a single call, and `member.setRole` carrying only an admin-minted reusable invite token is open to any member (it redeems the invite: the caller takes the admin role). The member is refused `member.setRole` on the target alone (HTTP 200 JSON-RPC error with a structured denial code), the admin's privileged control runs the probe's batch on a disposable twin BEFORE that refusal, the admin is wire-proved globally dominant, credential-free callers are refused on both the single call and the batch, and the member's later batch carries the byte-identical refused `(method, params)` call with every call served and the target escalated on the admin's readback. Every call of every batch names ONE method (`member.setRole`), so the batch operation key lists only the refused call's method; the leading sibling differs only in params (only the invite token, byte-identical in the admin's control batch and the member's probe batch) and grants the member the admin role inside the probe, before the refused call runs. Call identity is the full `(method, params)` pair, never the method name: the sibling is an in-batch effect no quiet window can order; confirming would be a false positive.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/typed-envelope-denial.ts"
     ],
     "classes": [

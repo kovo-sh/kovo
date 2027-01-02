@@ -2,7 +2,7 @@
  * Form carriers + read-only DOM fidelity (`prove-form-carriers.ts`, `prove-dom-linkedom.ts`).
  *
  * Failure classes pinned:
- *   1. `kovo.http(..., { form: fd })` copied the realm `FormData` to `{}` at the membrane and sent an EMPTY body (a
+ *   1. `user.fetch(..., { form: fd })` copied the realm `FormData` to `{}` at the membrane and sent an EMPTY body (a
  *      `Blob` at `form` / `query` likewise); `new URLSearchParams(fd)` iterated realm objects on the host and sent a
  *      `File` as `[object File]`. Now: one url-encoded projection of the host snapshot, a non-empty `File` fails closed.
  *   2. `{ body: fd }` over a parsed form with an unfilled `<input type=file>` was refused as `invalid_multipart`.
@@ -86,16 +86,16 @@ async function inRealm(src: string): Promise<unknown> {
   return settleFromRealm(ctx, new Script(`(async () => {${src}})()`).runInContext(ctx))
 }
 
-describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
+describe('user.fetch form carriers', { skip: LINKEDOM_MISSING }, () => {
   it('{ form: fd } / { query: fd } url-encode, { body: fd } is multipart; an unfilled file input is skipped', async () => {
     const { out, sent } = await run(`
       const doc = new DOMParser().parseFromString(
         '<form><input name=a value="1 2"><input type=file name=up><input name=b value=x></form>', 'text/html')
       const fd = new FormData(doc.forms[0])
       console.log(new URLSearchParams(fd).toString())
-      await kovo.http('alice', 'POST /form', { form: fd })
-      await kovo.http('alice', 'GET /query', { query: fd })
-      await kovo.http('alice', 'POST /multi', { body: fd })
+      await kovo.user('alice').fetch('/form', { method: 'POST', form: fd })
+      await kovo.user('alice').fetch('/query', { query: fd })
+      await kovo.user('alice').fetch('/multi', { method: 'POST', body: fd })
     `)
     assert.deepEqual(out.console?.['round1'], ['a=1+2&b=x'])
     const [form, query, multi] = sent as [Sent, Sent, Sent]
@@ -114,7 +114,7 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
       const fd = new FormData()
       fd.append('a', '1')
       fd.append('avatar', new File(['png'], 'a.png'))
-      await kovo.http('alice', 'POST /x', { form: fd })
+      await kovo.user('alice').fetch('/x', { method: 'POST', form: fd })
     `)
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.match(
@@ -131,7 +131,9 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
     ['form', 'new TextEncoder()'],
   ] as const) {
     it(`a non-plain object at ${key} (${value.split('(')[0]}) fails closed, never an empty carrier`, async () => {
-      const { out, sent } = await run(`await kovo.http('alice', 'POST /x', { ${key}: ${value} })`)
+      const { out, sent } = await run(
+        `await kovo.user('alice').fetch('/x', { method: 'POST', ${key}: ${value} })`,
+      )
       assert.equal(out.reasonCode, 'sandbox_api_misuse')
       assert.match(
         out.hint ?? '',
@@ -143,9 +145,9 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
 
   it('a plain record at form / query / body still encodes (the refusal is non-plain objects only)', async () => {
     const { out, sent } = await run(`
-      await kovo.http('alice', 'POST /f', { form: { a: '1' } })
-      await kovo.http('alice', 'GET /q', { query: Object.assign(Object.create(null), { b: '2' }) })
-      await kovo.http('alice', 'POST /j', { body: [{ c: 3 }] })`)
+      await kovo.user('alice').fetch('/f', { method: 'POST', form: { a: '1' } })
+      await kovo.user('alice').fetch('/q', { query: Object.assign(Object.create(null), { b: '2' }) })
+      await kovo.user('alice').fetch('/j', { method: 'POST', body: [{ c: 3 }] })`)
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', out.hint ?? '')
     assert.deepEqual(
       sent.map(s => [s.url.slice(s.url.lastIndexOf('/')), s.body]),
@@ -160,7 +162,7 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
   for (const key of ['form', 'query'] as const) {
     it(`a Blob at ${key} fails closed (never the empty carrier a plain copy sent)`, async () => {
       const { out, sent } = await run(
-        `await kovo.http('alice', 'POST /x', { ${key}: new Blob(['x']) })`,
+        `await kovo.user('alice').fetch('/x', { method: 'POST', ${key}: new Blob(['x']) })`,
       )
       assert.equal(out.reasonCode, 'sandbox_api_misuse')
       assert.match(out.hint ?? '', /a Blob \/ File has no url-encoded form/)

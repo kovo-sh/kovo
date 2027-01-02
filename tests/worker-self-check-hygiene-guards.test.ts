@@ -6,13 +6,14 @@
  *     scripts/check-contract-change.ts, always run: the checker alone decides kernel membership) and, in the same step,
  *     the TP-twin rule (stubbed here; the real one runs in self-check-tp-twins.test.ts);
  *   - the zero-contention registries / generated-index ratchet, run with `--base <fork point>`.
+ * With `--fix`, a branch that adds a `side: "tp"` parity corpus case also refreshes the TP-invariance baseline.
  * The real self-check runs in a temp git checkout; only tsc, oxfmt, test selection, the static ratchets and the
  * kernel purity / manifest freshness and the zero-contention checker are stubs (its own behavior is pinned by its suites; here: wiring + base + failure surfacing).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,6 +47,15 @@ const TWIN_STUB =
   'if (process.env.TWIN_RC === "1") console.error("  - Rejecting FP pin \\"veto-fp\\" has no confirming TP twin")\n' +
   'process.exit(Number(process.env.TWIN_RC ?? 0))\n'
 
+/** The TP-invariance fuzzer stub: exit 0 rewrites the baseline, exit $TP_RC refuses. */
+const TP_STUB =
+  'import { writeFileSync } from "node:fs"\n' +
+  'console.log("tp-invariance argv: " + process.argv.slice(2).join(" "))\n' +
+  'const rc = Number(process.env.TP_RC ?? 0)\n' +
+  'if (rc === 0) writeFileSync("scripts/tp-invariance-baseline.json", "refreshed\\n")\n' +
+  'else console.error("kernel-tp-invariance-fuzzer: baseline not written: stub refusal")\n' +
+  'process.exit(rc)\n'
+
 function checkout(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'self-check-hygiene-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -62,6 +72,9 @@ function checkout(t: { after(fn: () => void): void }) {
   put('scripts/lib/pre-enqueue-static-ratchets.mts', stub(['static ratchets: PASS'], 0))
   put('scripts/check-zero-contention-registries.ts', ZC_STUB)
   put('scripts/check-kernel-review.ts', TWIN_STUB)
+  put('scripts/kernel-tp-invariance-fuzzer.mts', TP_STUB)
+  put('scripts/tp-invariance-baseline.json', 'recorded\n')
+  put('tests/parity/corpus/old-tp.json', JSON.stringify({ id: 'old-tp', side: 'tp' }))
   put('node_modules/typescript/bin/tsc', stub([], 0))
   put(SELF_CHECK_SELECT, selectionStub([]))
   put(SELF_CHECK_RUN, '')
@@ -91,12 +104,12 @@ function checkout(t: { after(fn: () => void): void }) {
   return { dir, commit }
 }
 
-const selfCheck = (dir: string, env: NodeJS.ProcessEnv = {}) => {
+const selfCheck = (dir: string, env: NodeJS.ProcessEnv = {}, flags: readonly string[] = []) => {
   const e: NodeJS.ProcessEnv = { ...process.env, TMPDIR: dir, ...env }
   delete e.NODE_TEST_CONTEXT
   delete e.KOVO_WORKER_BRIEF
   delete e.KOVO_GATE_BASE_REF
-  return spawnSync('bash', ['scripts/worker-self-check.sh', '--base', 'main'], {
+  return spawnSync('bash', ['scripts/worker-self-check.sh', '--base', 'main', ...flags], {
     cwd: dir,
     env: e,
     encoding: 'utf8',
@@ -238,4 +251,67 @@ test('real process: a run that writes nothing at the root passes the root-hygien
   const r = selfCheck(dir)
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^no new untracked files at the worktree root$/m)
+})
+
+const TP_STEP = 'TP-invariance baseline (new TP corpus cases)'
+const corpusFile = (id: string, side: string) => ({
+  [`tests/parity/corpus/${id}.json`]: JSON.stringify({ id, side }),
+})
+const baselineOf = (dir: string) =>
+  readFileSync(join(dir, 'scripts/tp-invariance-baseline.json'), 'utf8')
+
+test('real process: --fix refreshes the TP-invariance baseline for a new TP case, committed or untracked', t => {
+  const committed = checkout(t)
+  committed.commit(corpusFile('new-tp', 'tp'), 'test: tp case')
+  const untracked = checkout(t)
+  for (const [rel, body] of Object.entries(corpusFile('new-tp', 'tp')))
+    writeFileSync(join(untracked.dir, rel), body)
+  for (const { dir } of [committed, untracked]) {
+    const r = selfCheck(dir, {}, ['--fix'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^new TP corpus case\(s\): tests\/parity\/corpus\/new-tp\.json$/m)
+    assert.match(r.stdout, /^tp-invariance argv: --update-baseline$/m)
+    assert.match(r.stdout, /^note: scripts\/tp-invariance-baseline\.json is refreshed: commit it/m)
+    assert.equal(baselineOf(dir), 'refreshed\n')
+  }
+})
+
+test('real process: a refused baseline update or an unreadable corpus case fails the --fix step', t => {
+  const { dir, commit } = checkout(t)
+  commit(corpusFile('new-tp', 'tp'), 'test: tp case')
+  for (const rc of ['1', '2']) {
+    const r = selfCheck(dir, { TP_RC: rc }, ['--fix'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(failedSteps(r.stdout), TP_STEP)
+    assert.match(r.stdout, /^ {3}\| .*baseline not written: stub refusal$/m)
+    assert.equal(baselineOf(dir), 'recorded\n')
+  }
+  commit({ 'tests/parity/corpus/torn.json': '{' }, 'test: torn case')
+  const torn = selfCheck(dir, {}, ['--fix'])
+  assert.equal(torn.status, 1, torn.stdout + torn.stderr)
+  assert.equal(failedSteps(torn.stdout), TP_STEP)
+})
+
+test('real process: no baseline update without --fix, for an fp case, or for an edited or deleted TP case', t => {
+  const plain = checkout(t)
+  plain.commit(corpusFile('new-tp', 'tp'), 'test: tp case')
+  const fp = checkout(t)
+  fp.commit(corpusFile('new-fp', 'fp'), 'test: fp case')
+  const edited = checkout(t)
+  edited.commit({ 'tests/parity/corpus/old-tp.json': '{"side":"tp","edited":1}' }, 'test: edit')
+  const deleted = checkout(t)
+  deleted.commit(corpusFile('new-tp', 'tp'), 'test: tp case')
+  rmSync(join(deleted.dir, 'tests/parity/corpus/new-tp.json'))
+  const runs = [
+    [plain.dir, []],
+    [fp.dir, ['--fix']],
+    [edited.dir, ['--fix']],
+    [deleted.dir, ['--fix']],
+  ] as const
+  for (const [dir, flags] of runs) {
+    const r = selfCheck(dir, {}, flags)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /tp-invariance argv/)
+    assert.equal(baselineOf(dir), 'recorded\n')
+  }
 })

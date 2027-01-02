@@ -54,6 +54,7 @@ function stateOf(probeForm: string): ReturnType<typeof csrfTokenStateOf> {
   const rerender = ex(3, { html: formPage(TOKEN, NONCE_2) })
   const probe = ex(4, { form: probeForm })
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [form, control, rerender, probe] } as never,
     control: control as never,
     probe: probe as never,
@@ -157,18 +158,18 @@ const script = (probeFields: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
   const fields = async () => {
-    const html = (await (await kovo.http('victim', kovo.args.base + '/form')).text())
+    const html = (await (await kovo.user('victim').fetch(kovo.args.base + '/form')).text())
     const value = name => new RegExp('name="' + name + '" value="([^"]+)"').exec(html)[1]
     return { csrftoken: value('csrftoken'), nonce: value('nonce') }
   }
   const ctl = await fields()
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', form: { ...ctl, bio: 'ctl-bio-1' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit' }) })
-  kovo.bind({ beforeRead: await kovo.http('victim', url) })
+  await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', form: { ...ctl, bio: 'ctl-bio-1' } }))
+  await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit' }))
+  await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   const fresh = await fields()
   const headers = { origin: 'https://fixture-m.invalid' }
-  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', form: { ...(${probeFields}), bio: c }, headers, csrf: 'omit' }) })
-  kovo.bind({ afterRead: await kovo.http('victim', url) })`
+  await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', form: { ...(${probeFields}), bio: c }, headers, csrf: 'omit' }))
+  await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`
 
 describe('csrf_bypass over a multi-carrier form through the prove host', () => {
   it('a probe that drops the token field but sends a valid fresh nonce never confirms (0 FP)', async t => {

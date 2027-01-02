@@ -10,7 +10,8 @@
  *   7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool;
  *   8. the pass wall is monotonic in the lead count within the registered ceiling.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -19,15 +20,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { pairedDenials, servedSideOf } from './helpers/paired-denials.ts'
 import { bindLiveAttorney } from '../src/server/orchestration/run-session-judged.ts'
 import { reviewWrapUpNoticeOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
+import { reviewWallAfter, runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import {
   resolveTier2JudgedWallMs,
@@ -46,8 +47,7 @@ import {
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -100,6 +100,7 @@ const lead = (id: string): StoredVerificationLead =>
     method: 'post',
     pathTemplate: '/api/orgs/{id}/api-keys/rotate',
     operationKey: 'POST /api/orgs/:id/api-keys/rotate',
+    vulnClass: 'access_control',
     kisSnapshotId: `kis-${id}`,
     evidence: {},
   }) as StoredVerificationLead
@@ -107,15 +108,9 @@ const lead = (id: string): StoredVerificationLead =>
 const violation = {
   kind: 'submitted' as const,
   args: {
-    violationCase: 'Key rotation may be admin-only.',
-    steelmanDefense: 'Members may be intended to rotate keys.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'src/keys.js', startLine: 2, endLine: 2 }),
+    reasoning: 'Key rotation may be admin-only.',
+    confidence: 'high',
+    citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },
 }
 
@@ -149,8 +144,11 @@ test('1. case file drops priorRunGrants-only siblings and keeps every claim-refe
     })
   const trimmed = docOf(bloated)
   assert.equal(trimmed.timeline.length, base.facts.length)
+  // Each is counted, and readable on request (`omitted-exchange-tools.ts`), apart from what the file shows.
+  const { omittedExchanges, omittedCatalogSha256: _named, ...shown } = trimmed
+  assert.equal(omittedExchanges.length, grants.length)
   assert.deepEqual(
-    trimmed,
+    { ...shown, ...NOTHING_OMITTED },
     docOf(base),
     'claim-referenced facts are byte-identical to the untrimmed claim',
   )
@@ -165,26 +163,33 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const { repo } = await pinnedRepo(t)
   const wall = new AbortController()
   const recorded: string[] = []
+  let given = 0
   const attorney: AttorneyPort = {
     // `hang` ignores its signal entirely: the pass must still settle at the wall.
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
-    argue: brief =>
-      brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
+    argue: brief => {
+      if (brief.leadId === 'hang') return new Promise(() => undefined)
+      given += 1
+      // Both convictions are given, and wait for the hanging sibling, when the wall comes.
+      if (given === 2) setImmediate(() => wall.abort(new Error('wall')))
+      return Promise.resolve(violation)
+    },
   }
   const pass = runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: l => {
       if (l.id === 'fault') throw new Error('store fault')
       recorded.push(l.id)
-      if (recorded.length === 1) setImmediate(() => wall.abort(new Error('wall')))
     },
     attorney,
     liveness: LEXICAL_SPAN_LIVENESS,
@@ -248,6 +253,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
       void events.push({ kind, detail }),
     listVerificationLeadsForRun: () => [lead('done'), lead('hang')],
     listKernelInputSnapshots: () => [],
+    run: () => ({ budgetUsd: 1, spentUsd: 0, reservedUsd: 0 }),
     client: { prepare: () => ({ all: () => [] }) }, // no earlier close recorded an event
     listBoardLeads: () => [],
     listPolicyCorroboratedAssessmentsForRun: () => [],
@@ -276,9 +282,9 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     turnSource: 'llm',
     routes: [],
     personas: new Map(),
-    maxDurationMs: 150,
+    maxDurationMs: 60_000,
     graph: {
-      runtime: liveHostRuntime,
+      runtime: reviewWallAfter(150),
       trace: createSeamTrace(),
       storage,
       signal: new AbortController().signal,
@@ -289,12 +295,14 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.
   const live = bindLiveAttorney({
+    timeline: UNRECORDED_REVIEW,
     session,
     config: { kind: 'run_pool' },
     repo,
     leadCount: 2,
     signal: livePhase2Signal(),
     deadlineMs: Date.now() + 1_000,
+    expireWallIfDue: () => undefined,
     maxWallMs: 1_000,
   })
   assert.equal(live.kind, 'bound')
@@ -305,11 +313,14 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
 
   // A lead that never returns cannot hold the pass past its wall, nor erase the sibling's verdict.
   const attorney: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief =>
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
   const snap = snapshot()
+  // Its own probe exchange: two leads on one exchange are one review.
+  const ownProbe = JSON.parse(
+    JSON.stringify(snap).replaceAll(JSON.stringify(snap.claims.probe), '"hang-probe"'),
+  )
   const withSnapshots = {
     ...session,
     graph: {
@@ -318,10 +329,9 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
         ...storage,
         listKernelInputSnapshots: () => [
           { id: 'kis-done', snapshotJson: JSON.stringify(snap) },
-          { id: 'kis-hang', snapshotJson: JSON.stringify(snap) },
+          { id: 'kis-hang', snapshotJson: JSON.stringify(ownProbe) },
         ],
         createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-        sealedEffectFacts: { port: () => ({ kind: 'wire_only' }) },
       },
     },
   } as unknown as JudgedPassSession
@@ -390,7 +400,7 @@ const ROUTES = [
 const KEY_SECRET = 'k3y-SECRET-0123456789'
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 const row = (
   method: string,
@@ -399,6 +409,7 @@ const row = (
   status: number,
   extra: Partial<BrokerRow> = {},
 ): BrokerRow => ({
+  id: `${method} ${pathAndQuery} ${personaHandle} ${status}`,
   origin: ORIGIN,
   method,
   pathAndQuery,
@@ -449,11 +460,12 @@ const rotateLead = {
 
 test('6. observed denials: actor + same-tenant peers of every rank, one per route, neutral claim tokens, P2 byte-identity', () => {
   const denialsOf = observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: BROKER_ROWS,
     routes: ROUTES,
     personas: PERSONAS,
   })
-  const facts = denialsOf(rotateLead)
+  const facts = pairedDenials(denialsOf(rotateLead))
   assert.deepEqual(
     facts.map(
       f => `${f.method} ${f.routeTemplate} ${f.refused.persona.handle}>${f.served.persona.handle}`,
@@ -509,6 +521,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const refusalOf = (role: string, tenantRef = 'tenant-a'): ObservedDenialFact => {
     const path = `/api/orgs/org-a/${role}-area`
     return {
+      kind: 'object_denial',
       method: 'GET',
       routeTemplate: `/api/orgs/{orgId}/${role}-area`,
       refused: {
@@ -551,23 +564,24 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   const del = doc.observedDenials.find(
     d => d.operation.startsWith('DELETE ') && d.outcome === 'refused',
   )!
-  assert.deepEqual(del.served, {
+  assert.deepEqual(servedSideOf(del), {
     party: owner,
     path: '/api/orgs/org-a/api-keys/[REDACTED:key]',
     status: 204,
+    fork: 'unattested',
   })
   // The rows are host-shuffled, so the listing is found by its own operation.
   const list = doc.observedDenials.find(d => d.operation === 'GET /api/orgs/{orgId}/api-keys')!
   const claimPersonas = new Set(
     [doc.actor, ...doc.exchanges.map(x => x.party)].map(p => (p === 'none' ? '' : p.persona)),
   )
-  assert.match(list.served.party.persona, /^P\d+$/)
+  assert.match(servedSideOf(list).party.persona, /^P\d+$/)
   assert.ok(
-    !claimPersonas.has(list.served.party.persona),
+    !claimPersonas.has(servedSideOf(list).party.persona),
     'an unseen persona draws a fresh neutral token',
   )
-  assert.match(list.served.party.tenant, /^T\d+$/)
-  assert.notEqual(list.served.party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
+  assert.match(servedSideOf(list).party.tenant, /^T\d+$/)
+  assert.notEqual(servedSideOf(list).party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
 
   const text = projectDefenseCaseFile(doc)
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
@@ -586,8 +600,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     base.reasonCode!,
   ])
     assert.ok(!text.includes(leak), `case file leaks ${leak}`)
-  for (const label of DEFENSE_ATTORNEY_LABELS)
-    assert.ok(!text.includes(label), `case file leaks ${label}`)
+  assert.doesNotMatch(text, /confidence|verdict|violation/i, 'the case file names no outcome')
   assert.ok(
     !projectDefenseCaseFile(docOf(base, [])).includes('observed denials'),
     'no denials: no section',
@@ -639,38 +652,16 @@ test('6b. a denial party is a handle and a tenant: no privilege tier and no role
     ],
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
-  const [fact] = observedDenialIndexOf({
-    rows: BROKER_ROWS,
-    routes: ROUTES,
-    personas,
-  })(rotateLead)
+  const [fact] = pairedDenials(
+    observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
+      rows: BROKER_ROWS,
+      routes: ROUTES,
+      personas,
+    })(rotateLead),
+  )
   assert.deepEqual(fact?.refused.persona, { handle: 'member_a', tenantRef: 'tenant-a' })
   assert.deepEqual(fact?.served.persona, { handle: 'owner_a', tenantRef: null }, 'unprovisioned')
-})
-
-test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {
-  for (const surface of [defenseAttorneySystemPromptOf('access_control')].map(s =>
-    s.replace(/\s+/g, ' '),
-  )) {
-    for (const acquittal of [
-      'public resources',
-      'read-open / write-restricted',
-      'capability/share token',
-      'isPublic/visibility',
-      "self-scoping to the caller's own records",
-    ])
-      assert.ok(surface.includes(acquittal), `acquits ${acquittal}`)
-    assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*same entity/)
-    assert.match(
-      surface,
-      /BOTH the unguarded handler AND the guarding\/filtering sibling or shared policy/,
-    )
-    assert.match(surface, /violationCase[^]*steelmanDefense/)
-  }
-  assert.match(
-    defenseAttorneySystemPromptOf('access_control'),
-    /never\s+tests, comments, docs, or OpenAPI text/,
-  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {
@@ -688,7 +679,7 @@ test('8. the pass wall is monotonic in the lead count and stays within the regis
     for (let leads = 0; leads <= 128; leads++) {
       const wall = resolveTier2JudgedWallMs(runWallMs, leads)
       assert.ok(wall >= prev, `non-decreasing at ${runWallMs}ms x ${leads} leads`)
-      assert.ok(wall <= ceiling && wall <= runWallMs, `bounded at ${runWallMs}ms x ${leads} leads`)
+      assert.ok(wall <= ceiling, `bounded at ${runWallMs}ms x ${leads} leads`)
       prev = wall
     }
   }
@@ -698,5 +689,5 @@ test('8. the pass wall is monotonic in the lead count and stays within the regis
     resolveTier2JudgedWallMs(1_200_000, Number.NaN),
     resolveTier2JudgedWallMs(1_200_000, 0),
   )
-  assert.equal(resolveTier2JudgedWallMs(150, 2), 150, 'a tiny run wall still bounds the pass')
+  assert.equal(resolveTier2JudgedWallMs(150, 2), 240_000, 'a tiny run wall does not bound the pass')
 })

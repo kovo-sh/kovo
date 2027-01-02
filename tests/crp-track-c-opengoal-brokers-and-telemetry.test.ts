@@ -8,6 +8,7 @@
  * The judges are SYNTHETIC claims (labelled per case), each deciding through the kernel's own `evaluateObligationTree`
  * over the sealed round transcript, so every open goal is an UNSAT the kernel evaluator minted.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { proveGapKindOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
@@ -19,7 +20,7 @@ import {
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   all,
   evaluateObligationTree,
@@ -441,6 +442,7 @@ const FACTS = {
   proveCalls: 1,
   witnesses: new Set(),
   mintKinds: new Set(),
+  arms: { kind: 'none' },
 } as unknown as SealedRoundFacts
 
 describe('(2) a universal round discharges several distinct tactics', () => {
@@ -479,10 +481,10 @@ describe('(2) a universal round discharges several distinct tactics', () => {
       const settled: SettledCandidate[] = []
       const settleOne = async () => {
         const result = await judge()
-        settled.push({ result, plan: PLAN, tactics })
+        settled.push({ candidateKey: 'cross_tenant_read', result, plan: PLAN, tactics })
         return result
       }
-      const candidates = [{ oracle: 'cross_tenant_read', settle: settleOne }]
+      const candidates = [{ oracle: 'cross_tenant_read', mode: null, settle: settleOne }]
       return universalPassOf(await settleUniversalSet(FACTS, candidates, () => {}), settled)
     }
     const { settled } = await runOpenGoalTactics({
@@ -527,6 +529,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
     const sends: string[] = []
     const count = (tactic: string) => ({
       kind: 'broker' as const,
+      phase: 'read_only_prep' as const,
       discharge: async () => (sends.push(tactic), { kind: 'sent' as const }),
     })
     const tactics = {
@@ -537,14 +540,17 @@ describe('(2) a universal round discharges several distinct tactics', () => {
     const out = {
       confirmed: false,
       reasonCode: 'x',
-      witness: { kind: 'unconfirmed', candidates: [], rejects: [] },
+      witness: { kind: 'unconfirmed', candidates: [], rejects: [], scopedVetoes: [] },
     } as unknown as RoundExecutionResult
     let passes = 0
     const loop = await runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
       pass: async () => {
         passes += 1
-        const settled = goals.map(spec => ({ result: missing(spec), plan: PLAN, tactics }))
+        const settled = goals.map(spec => ({
+          candidateKey: 'cross_tenant_read',
+          ...{ result: missing(spec), plan: PLAN, tactics },
+        }))
         return universalPassOf(out, settled)
       },
       onCounter: () => {},
@@ -560,8 +566,8 @@ describe('(2) a universal round discharges several distinct tactics', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('(3) no_round | host_unarmed | kernel_open', () => {
-  const op = { oracle: 'cross_tenant_write', opId: 'PATCH /api/records/7' }
-  const reject = { confirmed: false } as const
+  const op = { oracle: 'cross_tenant_write' }
+  const reject = { confirmed: false, ...decisiveOn('PATCH /api/records/7') } as const
   const cases = [
     [
       'no_round',
@@ -579,7 +585,7 @@ describe('(3) no_round | host_unarmed | kernel_open', () => {
         failedStage: 'self_role_grant.premise_unbound',
       },
     ],
-    ['host_unarmed', { confirmed: true }],
+    ['host_unarmed', { ...confirmedOn('PATCH /api/records/7'), receiptId: undefined }],
     ['kernel_open', { ...reject, reasonCode: 'victim_object_binding_missing' }],
     ['kernel_open', { ...reject, reasonCode: 'causal_write_unarmed' }],
     ['kernel_open', { ...reject, reasonCode: 'a_code_no_table_names' }],
@@ -600,6 +606,7 @@ describe('(3) no_round | host_unarmed | kernel_open', () => {
     for (const [, evidence] of cases)
       tally.settle(op, { ...evidence, oracle: op.oracle, round: 1 } as never)
     assert.deepEqual(tally.facts().split, {
+      policySealed: 0,
       notApplicable: 0,
       noRound: 2,
       hostUnarmed: 4,

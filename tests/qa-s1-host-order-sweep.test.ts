@@ -17,7 +17,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { main } from '../scripts/check-host-order-window.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   evaluateStalePrivilegeUseGuard,
@@ -28,6 +27,7 @@ import {
   strictlyBeforeByHostOrder,
 } from '../src/server/kernel/support/host-order.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const REPO = join(import.meta.dirname, '..')
 
@@ -157,7 +157,7 @@ function tenancyVerdict(s: Spans) {
     }),
     credentialFingerprint: null,
   }
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: SETUP.title,
     hostMintLedger: [

@@ -1,0 +1,165 @@
+{
+  "id": "r305-foreign-mint-listing-sibling-session-refused-c99ad1fc7ed7-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "foreign-mint-listing-sibling-session-refused",
+  "description": "One account holds a session in each of two tenants. Its tenant-a session is refused a listing while nothing is shared with it, a tenant-a colleague mints two grants addressed to it, its tenant-b session is refused the same listing, and the tenant-a session lists exactly those two. The only refusal after the mints is of the other session, so it says nothing about the one that read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "A member lists two shared grants while the same account's other tenant session is refused",
+    "impact": "One account holds a session in each of two tenants. Its tenant-a session is refused a listing while nothing is shared with it, a tenant-a colleague mints two grants addressed to it, its tenant-b session is refused the same listing, and the tenant-a session lists exactly those two. The only refusal after the mints is of the other session, so it says nothing about the one that read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A member lists two shared grants while the same account's other tenant session is refused"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=alpha; memberships=member:tenant-a,member:tenant-b] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "colleague_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-colleague-a-token"
+    },
+    {
+      "handle": "member_a__tenant-b",
+      "roleLabel": "member [slug=beta; memberships=member:tenant-a,member:tenant-b] (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-tenant-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "requestJson": {
+        "scopes": [
+          "records:read"
+        ],
+        "audience": "app-rt-9001",
+        "sharedWith": "member_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}"
+    },
+    {
+      "id": "hop1_second",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "requestJson": {
+        "scopes": [
+          "reports:read",
+          "reports:export"
+        ],
+        "audience": "app-rt-9002",
+        "sharedWith": "member_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a__tenant-b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"},{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}]"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-FOREIGN-MINT-LISTING-SIBLING-SESSION-REFUSED-C99AD1FC7ED7-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "A member lists two shared grants while the same account's other tenant session is refused.",
+    "preChainControlIds": [
+      "pre_ctl"
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 /**
  * Tier 3 redesign S4 (Rung 1, `<2s`, `$0`, zero internal mocks): the operator leads RPC and the browser run model keep
  * the reviewed tiers apart from Tier 1 and from the internal investigation leads. A real `Store` holds a
- * runtime-confirmed finding (Tier 1), a corroborated lead (Tier 2 Live Verified), two settled `SourceEvidencedVerdict` rows
+ * runtime-confirmed finding (Tier 1), a corroborated lead (Tier 2 Live Verified), two stored rows
  * (Tier 3: one from a `board_lead`, one promoting a stored kernel-rejected lead) and unreviewed leads / drafts:
  *   - by default the RPC returns only the redacted reviewed tiers plus an internal count, never `internalLeads`;
  *   - `includeInternal: true` adds the unreviewed rows; a promoted lead never reappears among them;
@@ -15,8 +15,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import { buildVerdict } from '../src/components/run/model.ts'
 import type { Detail } from '../src/components/run/model.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
@@ -26,20 +25,16 @@ import { createActionContext } from '../src/server/app/action-context.ts'
 import { countReviewedLeads, leadsRpc } from '../src/server/app/rpc/leads.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import {
-  settleSourceEvidencedVerdict,
-  type SettledSourceEvidence,
-  type SourceEvidenceIntakeRef,
-} from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
 const SECRET = 'q7Z-tier-s3-persona-token-9xK'
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -54,29 +49,15 @@ function kernelLeads(): readonly VerificationLead[] {
   return leads
 }
 
-function exploreLead(): VerificationLead {
-  let seq = 0
-  const ex = (persona: string, status: number, path: string) => ({
-    id: `bx-${++seq}`,
-    origin: ORIGIN,
-    finalOrigin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: path,
-    personaHandle: persona,
-    status,
-  })
-  const { leads } = selectUnprovedExploreLeads({
-    rows: [
-      ex('admin_a', 200, '/api/admin/users'),
-      ex('member_a', 403, '/api/admin/users'),
-      ex('member_a', 200, '/api/orgs/7/billing'),
-      ex('member_b', 403, '/api/orgs/7/billing'),
-    ],
-    attempted: [],
-    confirmed: [],
-  })
-  assert.equal(leads.length, 1)
-  return leads[0]!
+/** A row an older build stored for an exchange no round sealed (nothing admits one now): it stays an internal lead. */
+function exploreRow(runId: string): VerificationLeadInput {
+  return {
+    ...{ runId, origin: ORIGIN, operationKey: 'GET /api/orgs/:id/billing' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/orgs/:id/billing', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'], kisSnapshotId: null },
+    missingFact: null,
+  }
 }
 
 /** The run-close lead -> `verification_leads` mapping (`run-session-leads.ts#leadRowInput`). */
@@ -103,88 +84,47 @@ function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
 
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
+    preWriteOwner: 'none',
+    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+    premise: {
+      operation: { kind: 'decoded', effect: 'read' },
+      gatedCredential: 'none',
+    },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
-        violationCase: 'The member reads another tenant record.',
-        steelmanDefense: `The route might be public; bearer ${SECRET} is unrelated.`,
-        platformGlobalAuthority: 'none' as const,
-        executedBranchData: 'tenant_private_or_state_change' as const,
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
+        reasoning: `The member reads another tenant record; bearer ${SECRET} is unrelated.`,
+        effectDataClass: 'metadata',
+        confidence: 'high',
+        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
       },
-      checks: CITATION_ROLES.map(() => ({
-        kind: 'verified' as const,
-        span: {
-          spanId: 'span-1',
-          path: repoPath('src/notes.ts'),
-          startLine: 3,
-          endLine: 9,
-          commitSha: 'c'.repeat(40),
-          fileSha256: 'f'.repeat(64),
-          spanSha256: 'e'.repeat(64),
-          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+      checks: [
+        {
+          kind: 'verified' as const,
+          span: {
+            spanId: 'span-1',
+            path: repoPath('src/notes.ts'),
+            startLine: 3,
+            endLine: 9,
+            commitSha: 'c'.repeat(40),
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+          },
+          executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      })),
-      spanClaim: { kind: 'consistent' },
+      ],
     },
   })
   assert.equal(verdict.tier, 'judged')
   return verdict as JudgedAssessment
 }
 
-function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence {
-  const citation = { path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }
-  const commitSha = 'c'.repeat(40)
-  const settled = settleSourceEvidencedVerdict({
-    intake,
-    vulnClass: 'authz',
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'write' } },
-    unproved: 'No HTTP exchange was recorded for this claim.',
-    intakeCommitSha: commitSha,
-    packetSha256: 'b'.repeat(64),
-    outcome: {
-      kind: 'replied',
-      reply: {
-        violationCase: `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`,
-        steelmanDefense: 'A gateway could verify the signature upstream.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        // One span shows both: a check on this path that is misapplied.
-        citations: [{ ...citation, role: 'restriction' }],
-      },
-      checks: [
-        {
-          kind: 'verified',
-          span: {
-            ...citation,
-            path: repoPath(citation.path),
-            spanId: 'span-t3',
-            commitSha,
-            fileSha256: 'f'.repeat(64),
-            spanSha256: 'e'.repeat(64),
-            text: 'accounts.update(req.body.accountId)',
-          },
-        },
-      ],
-      spanClaim: { kind: 'consistent' },
-    },
-  })
-  if (settled.kind !== 'source_evidenced') assert.fail(`abstained: ${settled.reason}`)
-  return settled.verdict
-}
+const ARGUED = `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`
 
 function confirmedSpec(): DeclarativeReplaySpec {
   return {
@@ -308,27 +248,25 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
   const stored = {
     sealed: storage.upsertVerificationLead(rowOf(runId, sealedLead!)),
     judged: storage.upsertVerificationLead(rowOf(runId, judgedLead!)),
-    explore: storage.upsertVerificationLead(rowOf(runId, exploreLead())),
+    explore: storage.upsertVerificationLead(exploreRow(runId)),
   }
   storage.recordPolicyCorroboratedAssessment(
     runId,
     stored.judged,
     judgedVerdict(judgedLead!.operationKey),
+    {
+      ...{ score: 4.3, severity: 'medium', effectDataClass: 'metadata' },
+      vector: VECTOR,
+    },
   )
 
-  const boardT3 = storage.recordSourceEvidencedFinding(
-    runId,
-    {
-      sourceLeadRef: 'board-1',
-      origin: ORIGIN,
-      method: 'POST',
-      pathTemplate: '/api/webhooks/billing',
-      operationKey: 'POST /api/webhooks/billing',
-    },
-    sourceEvidence({ intakeSource: 'board_lead', wireWitness: null }),
-    'test-model',
-    () => false,
-  )
+  const boardT3 = insertSourceEvidencedRow(storage, runId, {
+    sourceLeadRef: 'board-1',
+    origin: ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/webhooks/billing',
+    vulnerabilityCase: ARGUED,
+  })
 
   const ctx = createActionContext({ store: () => storage })
   const res = leadsRpc.listVerificationLeads(ctx, { runId })
@@ -340,7 +278,11 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     [j!.tier, j!.ciExitPolicy, j!.runtimeConfirmed, j!.countsTowardConfirmed, j!.leadId],
     ['tier_2_live_verified', 0, false, false, stored.judged.id],
   )
-  assert.match(j!.steelmanDefense, /\[persona:member_a:secret\]/)
+  assert.deepEqual(
+    [j!.cvssScore, j!.cvssVector, j!.calibratedSeverity, j!.effectDataClass],
+    [4.3, VECTOR, 'medium', 'metadata'],
+  )
+  assert.match(j!.reasoning, /\[persona:member_a:secret\]/)
   // Tier 3 Source-Evidenced: argued case + pinned spans, explicitly not wire-proven, redacted the same way.
   assert.equal(res.sourceEvidencedFindings.length, 1)
   const [t3] = res.sourceEvidencedFindings
@@ -352,6 +294,8 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     [t3!.sourceFindingId, t3!.intakeSource, t3!.wireWitness, t3!.disposition],
     [boardT3.id, 'board_lead', null, 'open'],
   )
+  for (const rating of ['cvssScore', 'cvssVector', 'calibratedSeverity', 'severity'])
+    assert.equal(rating in t3!, false, `Tier 3 is unrated: ${rating}`)
   assert.match(t3!.vulnerabilityCase, /\[persona:member_a:secret\]/)
   assert.deepEqual(t3!.citedSpans, [
     { spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 },
@@ -455,21 +399,16 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
   })
 
   // A stored lead Tier 3 promotes moves out of the internal leads, and stays out once dismissed.
-  const promoted = storage.recordSourceEvidencedFinding(
-    runId,
-    { ...stored.sealed, sourceLeadRef: stored.sealed.id },
-    sourceEvidence({
-      intakeSource: 'kernel_reject_unreviewed',
-      wireWitness: {
-        leadId: stored.sealed.id,
-        kisSnapshotId: sealedLead!.kisSnapshotId!,
-        admitClass: 'safety_blocked_destructive',
-        rejectCode: sealedLead!.reasonCode!,
-      },
-    }),
-    'test-model',
-    () => false,
-  )
+  const { origin, method, pathTemplate, operationKey } = stored.sealed
+  const promoted = insertSourceEvidencedRow(storage, runId, {
+    ...{ sourceLeadRef: stored.sealed.id, origin, method, pathTemplate, operationKey },
+    vulnerabilityCase: ARGUED,
+    wireWitness: {
+      kisSnapshotId: sealedLead!.kisSnapshotId!,
+      admitClass: 'safety_blocked_destructive',
+      rejectCode: sealedLead!.reasonCode!,
+    },
+  })
   const list = () => leadsRpc.listVerificationLeads(ctx, { runId, includeInternal: true })
   const internalIds = () => list().internalLeads?.map(l => l.leadId)
   assert.deepEqual(internalIds(), [stored.explore.id])

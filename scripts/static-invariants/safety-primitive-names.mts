@@ -1,16 +1,19 @@
 /**
- * The watched safety primitives have ONE body, in `src/server/safety-primitives.ts` (R3-10 safety-primitive dedup,
- * formerly half of `check-clones.ts`): no other `src/server/**` file defines a function, method or function-valued
- * binding/property with one of these names (a divergent copy is a silent circumvention of the audited primitive).
+ * Each watched safety primitive has ONE body, in its authority module (R3-10 safety-primitive dedup, formerly half of
+ * `check-clones.ts`): no other `src/server/**` file defines a function, method or function-valued binding/property with
+ * one of these names (a divergent copy is a silent circumvention of the audited primitive).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const AUTHORITY = 'src/server/safety-primitives.ts'
-const NAMES: ReadonlySet<string> = new Set([
-  'isSensitiveRepoEntry',
-  'isSensitiveRepoRelativePath',
-  'constantTimeStringEqual',
+const SECRET_PATH_AUTHORITY = 'src/server/core/fs/secret-workspace-path.ts'
+/** Primitive name -> the one module that defines it. */
+const AUTHORITY_OF: ReadonlyMap<string, string> = new Map([
+  ['constantTimeStringEqual', AUTHORITY],
+  ['isSecretWorkspacePath', SECRET_PATH_AUTHORITY],
+  ['isSecretWorkspaceDir', SECRET_PATH_AUTHORITY],
+  ['workspacePathCustodyOf', SECRET_PATH_AUTHORITY],
 ])
 
 /** The declared name of a function-like node with a body (own name, or the binding / property it initializes). */
@@ -28,18 +31,21 @@ function definedName(n: ts.Node): string | null {
 
 export const invariant: RepoInvariant = {
   id: 'safety-primitive-names',
-  description: `isSensitiveRepoEntry / isSensitiveRepoRelativePath / constantTimeStringEqual are defined only in ${AUTHORITY}`,
+  description:
+    'each watched safety primitive (secret-path custody, constant-time compare) is defined only in its authority',
   check(ctx) {
     const out: string[] = []
     for (const rel of ctx.files('src/server')) {
-      if (!/\.m?tsx?$/.test(rel) || ctx.canonical(rel) === AUTHORITY) continue
-      if (![...NAMES].some(name => ctx.read(rel).includes(name))) continue
+      if (!/\.m?tsx?$/.test(rel)) continue
+      const self = ctx.canonical(rel)
+      if (![...AUTHORITY_OF.keys()].some(name => ctx.read(rel).includes(name))) continue
       const sf = ctx.sourceFile(rel)
       const visit = (n: ts.Node): void => {
         const name = definedName(n)
-        if (name !== null && NAMES.has(name)) {
+        const authority = name === null ? undefined : AUTHORITY_OF.get(name)
+        if (authority !== undefined && authority !== self) {
           const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-          out.push(`${rel}:${line} redefines safety primitive ${name}; import it from ${AUTHORITY}`)
+          out.push(`${rel}:${line} redefines safety primitive ${name}; import it from ${authority}`)
         }
         ts.forEachChild(n, visit)
       }
@@ -60,7 +66,7 @@ export const invariant: RepoInvariant = {
       [AUTHORITY]:
         'export function constantTimeStringEqual(a: string, b: string): boolean {\n  return a === b\n}\n',
       'src/server/b.ts':
-        'export const isSensitiveRepoRelativePath = (p: string): boolean => p.startsWith(".env")\n',
+        'export const isSecretWorkspacePath = (p: string): boolean => p.startsWith(".env")\n',
     },
   },
 }

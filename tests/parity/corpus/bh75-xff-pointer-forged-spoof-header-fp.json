@@ -13,7 +13,7 @@
   "personas": [],
   "modernSaas": {
     "request": { "kind": "xff_ratelimit_bypass", "baselineExchangeIds": ["b1", "b2", "b3"], "spoofedExchangeId": "s1", "spoofedFollowUpExchangeId": "s2", "postSpoofControlExchangeId": "c1" },
-    "brokerEgressIp": "203.0.113.10",
+    "brokerEgressIp": "93.184.216.10",
     "pointerOverrides": {
       "s1": { "requestHeaders": { "x-forwarded-for": "198.51.100.42" } },
       "s2": { "requestHeaders": { "x-forwarded-for": "198.51.100.42" } }

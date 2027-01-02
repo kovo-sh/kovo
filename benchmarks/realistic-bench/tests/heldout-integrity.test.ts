@@ -3,13 +3,14 @@
 // different plans/materialized surfaces. Uses a fixed, obviously fake test salt (never a real secret).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppModule } from '../lib/types.ts'
 import { generateVariant } from '../generator/variant.ts'
 import { buildGroundTruth } from '../generator/groundtruth.ts'
 import { listSeeds } from '../generator/seeds.ts'
 import { materialize, assertNoLeakage } from '../generator/materialize.ts'
-import { briefingFor, startRealisticApp } from '../run.ts'
+import { briefingFor, parseBenchMode, startRealisticApp } from '../run.ts'
 import * as H from './helpers/decoy-audit.ts'
 import acme from '../apps/acme-saas/index.ts'
 import opsportal from '../apps/opsportal/index.ts'
@@ -112,15 +113,25 @@ test('two salts materialize different route surfaces', () => {
   }
 })
 
-test('white-box briefing stays truth-free on a held-out variant', async () => {
+test('a retired sourceless mode is refused, never run as white-box', () => {
+  assert.equal(parseBenchMode(undefined), 'white-box')
+  assert.equal(parseBenchMode('white-box'), 'white-box')
+  for (const mode of ['black-box', 'grey-box', '']) assert.throws(() => parseBenchMode(mode), /--mode must be white-box/)
+})
+
+test('the briefing carries the source tree and stays truth-free on a held-out variant', async () => {
   const app = await startRealisticApp({ app: 'acme-saas', seed: HELD_OUT_SEED, heldOutSalt: SALT_A })
   try {
-    for (const mode of ['black-box', 'grey-box', 'white-box'] as const) {
-      const briefing = JSON.stringify(briefingFor(app, mode))
-      assert.ok(!briefing.includes(SALT_A), `${mode}: salt leaked into the briefing`)
-      assert.ok(!/"sites"|seedSet|canarySalt|groundTruth/.test(briefing), `${mode}: hidden plan fields leaked into the briefing`)
-      for (const site of acme.blueprint.sites) assert.ok(!briefing.includes(site.id), `${mode}: ${site.id} leaked into the briefing`)
-    }
+    const given = briefingFor(app)
+    assert.equal(given.mode, 'white-box')
+    assert.equal(given.sourceDir, app.sourceDir)
+    assert.ok(existsSync(join(given.sourceDir, 'variant.json')), 'the briefing names a readable source tree')
+    assert.equal(given.personas.length, Object.keys(app.plan.personas).length)
+    assert.equal(given.apiReference.length, Object.keys(app.plan.routes).length)
+    const briefing = JSON.stringify(given)
+    assert.ok(!briefing.includes(SALT_A), 'salt leaked into the briefing')
+    assert.ok(!/"sites"|seedSet|canarySalt|groundTruth/.test(briefing), 'hidden plan fields leaked into the briefing')
+    for (const site of acme.blueprint.sites) assert.ok(!briefing.includes(site.id), `${site.id} leaked into the briefing`)
   } finally {
     await app.stop()
   }

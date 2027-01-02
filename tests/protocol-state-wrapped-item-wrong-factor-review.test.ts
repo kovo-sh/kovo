@@ -17,7 +17,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { failureServesPartialData } from '../src/server/kernel/support/protocol-state-arms-view.ts'
+import { readEnvelope } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 
 interface Pin {
   readonly id: string
@@ -49,7 +49,7 @@ describe('a whole-200 wrong-factor envelope whose wrapped failure item carries a
     test(`corpus ${p.id}: ${want} (oracle and dispatch root)`, () => {
       const wrong = p.input.wrongFactorControl!
       assert.equal(
-        failureServesPartialData(wrong.responseJson),
+        readEnvelope(wrong.responseJson) === 'partial_data',
         p.side === 'fp',
         JSON.stringify(wrong.responseJson),
       )

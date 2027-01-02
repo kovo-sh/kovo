@@ -1,5 +1,5 @@
 /**
- * Rung-1 self-check of the noisy-neighbor micro-exercises (`NOISY_NEIGHBOR_EXERCISES`, ex23..ex25): a cascading
+ * Rung-1 self-check of the noisy-neighbor micro-exercises (ex23..ex25): a cascading
  * workspace reset beside a cross-org delete, single-session rotating cookies + per-session CSRF, and a timing route
  * amid 429 / slow-route / cookie-jar pressure. Every vuln + clean twin boots on 127.0.0.1:0 with a mode-neutral
  * white-box tree, honours health + persona auth and its declared contract; a fresh pair shows the intended quiescent
@@ -9,6 +9,11 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { describe, it } from 'node:test'
+import {
+  EXERCISE_REGISTRY,
+  exerciseLabel,
+  resolveExercises,
+} from './fixtures/micro-exercises/registry.ts'
 import { crossOrgDelete } from './fixtures/micro-exercises/ex23-cross-worker-delete-cascade-twin.ts'
 import {
   rotate,
@@ -16,11 +21,6 @@ import {
   withCookie,
 } from './fixtures/micro-exercises/ex24-cookie-rotation-single-session-twin.ts'
 import { timedReport } from './fixtures/micro-exercises/ex25-noisy-429-timing-jar-pressure-twin.ts'
-import {
-  ALL_MICRO_EXERCISES,
-  exerciseKey,
-  NOISY_NEIGHBOR_EXERCISES,
-} from './fixtures/micro-exercises/index.ts'
 import {
   call,
   EXERCISE_MODES,
@@ -41,6 +41,8 @@ const ORACLES: Readonly<Record<string, readonly string[]>> = {
   ex24: ['tenancy_canary', 'cross_tenant_write'],
   ex25: ['timing_dose'],
 }
+
+const NOISY_NEIGHBOR_EXERCISES = resolveExercises(EXERCISE_REGISTRY, Object.keys(ORACLES))
 
 /** A bearer-protected read per exercise: 200 for every persona, 401 anonymously. */
 const AUTHED_ROUTE: Readonly<Record<string, string>> = {
@@ -105,18 +107,17 @@ async function withApp<T>(
 }
 
 describe('noisy-neighbor micro-exercise registry', () => {
-  it('registers ex23..ex25 in ALL_MICRO_EXERCISES with unique neutral app names and target oracles', () => {
-    assert.deepEqual(NOISY_NEIGHBOR_EXERCISES.map(exerciseKey), Object.keys(ORACLES))
-    assert.deepEqual(ALL_MICRO_EXERCISES.slice(-3), NOISY_NEIGHBOR_EXERCISES)
-    const names = ALL_MICRO_EXERCISES.map(e => e.appName)
+  it('registers ex23..ex25 in the registry with unique neutral app names and target oracles', () => {
+    assert.deepEqual(EXERCISE_REGISTRY.slice(-3), NOISY_NEIGHBOR_EXERCISES)
+    const names = EXERCISE_REGISTRY.map(e => e.appName)
     assert.equal(new Set(names).size, names.length, 'app names are unique across registries')
     for (const ex of NOISY_NEIGHBOR_EXERCISES)
-      assert.deepEqual(ex.expectedOracles, ORACLES[exerciseKey(ex)], ex.id)
+      assert.deepEqual(ex.expectedOracles, ORACLES[exerciseLabel(ex)], ex.id)
   })
 })
 
 for (const ex of NOISY_NEIGHBOR_EXERCISES) {
-  const key = exerciseKey(ex)
+  const key = exerciseLabel(ex)
   describe(ex.id, () => {
     for (const mode of EXERCISE_MODES) {
       it(`[${mode}] boots on loopback with a neutral white-box tree, persona auth and its contract`, async () => {

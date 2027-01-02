@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review rejecting FP pin for pmr-e2e316e43b7a (drop unread IntraTenantRbacVerdict.unsat, restoring traceReadbackChain to ReadbackChain | null and findInterveningMutationId to string | null in intra_tenant_rbac_bfla). Pins four near-miss bypasses across the modified callers (checkUnlock and committed4xxWrite) plus two clean twins: (1) capability-unlock after-read sent while the probe is still in flight (traceReadbackChain returns null -> readback_sequence_invalid); (2) paired off-origin capability-unlock before/after readbacks on a distinct origin from the probe (sameReadbackObject passes, settlePair rejects readback_operation_mismatch); (3) an owner write landing inside the capability-unlock window (findInterveningMutationId returns the bare exchangeId string -> intervening_role_mutation with C74 citations); (4) a 4xx write probe whose after-read overlaps the probe in host order (committed4xxWrite's traceReadbackChain !== null fails closed -> probe_not_ok). Both clean twins confirm, and every verdict carries only consumed keys.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -18,7 +18,8 @@
  *                         runtime or a refused write is counted + evented (`coding_swarm.source_lead.*`), never silent.
  *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
  *                         secret-free capsule): the lead tap's `premise_gap` admission replays it.
- *   - Verdict events   -> every final `runProofScript` verdict emits ONE `v9.option7.verify_result` event
+ *   - Verdict events   -> a static preflight refusal (0 requests) emits only `coding_prove.preflight_refused`; every
+ *                         other final `runProofScript` verdict emits ONE `v9.option7.verify_result` event
  *                         + its `VerifyResultLinkage` record (decisive probe -> KIS capsule id, or a pre-kernel stage).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
@@ -47,11 +48,15 @@ import {
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
+import type { SettledClaim } from '../../verify/coding-prove/prove-confirmed-claims.ts'
 import {
   buildPersistedProveArtifact,
+  foldedProveArtifact,
   type PersistedProveArtifact,
 } from '../../verify/coding-prove/prove-artifact.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
+import { UNDECLARED_OPERATIONS, type OperationReader } from '../../verify/confirmed-dispatch.ts'
+import { NO_FINDING_PLACES, type FindingPlaceReader } from './finding-place.ts'
 import { seamCredentialVaultPort } from './seam-credential-vault.ts'
 import {
   bindRecordedEvidence,
@@ -66,17 +71,21 @@ import type {
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
+import { vaultGuestEntryPages } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
+  reportPreflightRefusal,
   reportSeamVerdict,
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
-import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
+import { outcomeTargetRouteOf, withAttestedProbe } from './seam-verdict-target-route.ts'
+import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { HostReceiptRefusalCode } from '../../core/ports/reject-reason-codes.ts'
 import {
   calibrationFieldOf,
+  hostReceiptMutationOf,
   hostReceiptTargetOf,
   isHostSettledIdentity,
   type HostConfirmedProofReceipt,
@@ -88,8 +97,9 @@ import { roundCancelOf } from './seam-worker-identity.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { seamLogsPort } from './seam-logs-port.ts'
 import { ForkBootMeter } from './fork-boot-meter.ts'
+import type { ForkWaitPort } from './fork-wait-stalls.ts'
 import { recordingForkUniverse } from './refused-write-lead.ts'
-import { persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
+import { madeUpTwinRecorder, persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
 import { refusedExploreOutcome } from '../../verify/coding-prove/prove-explore-refused.ts'
 
 export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-custody.ts'
@@ -112,6 +122,9 @@ declare module '../index.ts' {
     readonly v9FsSentinel: SeamFsSentinelBinding
   }
 }
+
+/** The artifacts one proof has persisted, by finding: a second claim folded into a finding joins the first. */
+type ProofArtifacts = Map<string, PersistedProveArtifact>
 
 /** The prove host's sentinel port for the seam's declared binding. */
 export function seamFsSentinelPort(
@@ -173,6 +186,17 @@ export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   liveCounters(): Readonly<Record<string, number>>
 }
 
+/** What the run makes of a final verdict: the engine's outage reading (`OriginLivenessMonitor.classifyProve`). */
+export type RelabelVerdict = (verdict: ProofScriptOutcome) => ProofScriptOutcome
+
+/** What the engine binds into the kernel rounds of its run. */
+export interface KernelBindings {
+  /** Where an agent's fork-checkout waits are credited (`fork-wait-stalls.ts`). */
+  readonly forkWaits: ForkWaitPort
+  /** Binds the last word on each proof's verdict, before the run records or returns it. */
+  readonly relabelVerdicts: (relabel: RelabelVerdict) => void
+}
+
 /** The bridge state the kernel port reads (run id, seam, counter sink). */
 export interface SeamKernelState {
   readonly runId: string
@@ -207,6 +231,16 @@ export function createSeamKernelPort(
   personas: readonly CodingProvePersonaInfo[],
   /** Each proof-script verdict + its decisive probe exchange (the run's surface ledger records it). */
   onOutcome?: CodingProveHostOptions['onOutcome'],
+  /** Names the function in the scanned source that answered a confirmed finding's request. */
+  placeOf: FindingPlaceReader = NO_FINDING_PLACES,
+  /** The declared routes the run holds. */
+  declaredRoutes: CodingProveHostOptions['declaredRoutes'] = {
+    kind: 'unavailable',
+    reason: 'seam_no_surface_ledger',
+  },
+  /** Reads which operation a confirmed request names, off the run's surface ledger. */
+  operationOf: OperationReader = UNDECLARED_OPERATIONS,
+  relabel: RelabelVerdict = verdict => verdict,
 ): SeamKernelPort {
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
@@ -249,6 +283,8 @@ export function createSeamKernelPort(
     runtime: rounds.runtime,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
+    uncoveredOrigins: st.seam.swarmRuntime?.uncoveredOrigins ?? [],
+    guestEntryPages: () => vaultGuestEntryPages(st.seam.swarmRuntime?.personas ?? new Map()),
     // A live read: a stall-credited horizon's deadline moves (`horizonEngineBounds`).
     runHorizon:
       runBounds.deadlineMs === undefined
@@ -285,11 +321,11 @@ export function createSeamKernelPort(
     forkRoleWitnesses: createForkRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),
-    sourceRepo: st.seam.v9RepoDir
-      ? { kind: 'mounted', repoRoot: st.seam.v9RepoDir }
-      : { kind: 'unavailable', reason: 'seam_black_box_no_repo' },
+    sourceRepo: { kind: 'mounted', repoRoot: st.seam.v9RepoDir },
+    declaredRoutes,
     kernelSnapshots: kis.port,
     onCounter: (name, delta) => st.bump(name, delta),
+    onMadeUpTwin: madeUpTwinRecorder(st),
     // `kovo.ws` hops of a proof round re-enter the round's quiesce lease on the run broker (as `send` above).
     sendWebsocket: recording.websocket(rounds.sendWebsocket),
     // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser`, its round subrequests on the round's lease (as `ws`).
@@ -324,10 +360,11 @@ export function createSeamKernelPort(
       const startedMs = st.seam.hostRuntime.monotonicNow() // monotonic: the bridge's `transcript.close()` awaits this drain (no timer)
       if (inFlight.size > 0) st.bump('kernel.proof_drain_awaited', inFlight.size)
       await Promise.allSettled([...inFlight])
-      await proveHost.closeExploreForks()
       if (first)
         st.bump('kernel.proof_drain_ms', Math.round(st.seam.hostRuntime.monotonicNow() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
+      // An aborted round leaves its saves behind: they land here, and a breach among them still fails the run.
+      await kis.close()
     },
     runProofScript,
   }
@@ -360,41 +397,120 @@ export function createSeamKernelPort(
     st.bump('kernel.prove_calls')
     const cancel = roundCancelOf(runSignal, input.caller) // a swarm worker's round also aborts on its own stop
     const decisive = await proveHost.runProofScriptDecisive(input, cancel)
-    const { outcome, probeExchangeId } = decisive
+    const { outcome } = decisive
+    // No verdict settles, links or persists before the capsules of its kernel evaluations are saved and read back.
+    await kis.saved()
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+    const artifacts: ProofArtifacts = new Map()
     const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
-      : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-    const probeOrigin = probeExchangeId ? factLog?.getExchange(probeExchangeId)?.origin : undefined
-    const settled = probeOrigin === undefined ? verdict : { ...verdict, probeOrigin }
-    // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
-    if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
-    reportSeamVerdict(
-      verdicts,
-      'two_round',
-      'agent_prove',
-      {
-        confirmed: settled.confirmed,
-        // A confirmed bare `--prove` reports the child oracle it settled through (the persisted identity's route).
-        oracle: settled.confirmed ? settled.oracle : input.oracle,
-        reasonCode: settled.reasonCode ?? null,
-        failedStage: settled.failedStage ?? 'kernel_prove',
-        findingId: settled.receiptId ?? null,
-        witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
-      },
-      unroutable
-        ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-        : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
-      verdictTargetRouteOf(factLog, probeExchangeId ?? null),
+      : settleProofScriptOutcome(input, outcome, decisive.probeExchangeId, artifacts)
+    const ownReceiptId = verdict.receiptId ?? null
+    const persisted = settleAdditionalClaims(input, decisive.additional, ownReceiptId, artifacts)
+    // Where the sink refused the first claim but holds another, the proof confirmed that one: it is the verdict.
+    const [head, ...additional] =
+      verdict.confirmed || persisted.length === 0
+        ? [{ outcome: verdict, probeExchangeId: decisive.probeExchangeId }, ...persisted]
+        : persisted
+    const { probeExchangeId } = head!
+    const route = outcomeTargetRouteOf(
+      factLog,
+      verdict.confirmed ? head!.outcome : outcome,
+      probeExchangeId,
     )
+    const { additionalConfirmations: _unpersisted, ...own } = head!.outcome as ProofScriptOutcome
+    const settled: ProofScriptOutcome = {
+      ...withAttestedProbe(own, route, factLog),
+      ...(additional.length > 0 ? { additionalConfirmations: additional.map(c => c.outcome) } : {}),
+    }
+    // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
+    if (decisive.hostGap !== null) await kis.captureHostGap(decisive.hostGap)
+    // A static refusal sent nothing, so it is no live-round verdict (an unroutable oracle keeps its `pre_kernel` row).
+    if (settled.preflightRefused === true && !unroutable)
+      reportPreflightRefusal(verdicts, 'agent_prove', {
+        oracle: input.oracle,
+        reasonCode: settled.reasonCode ?? 'preflight_refused',
+        failedStage: settled.failedStage ?? 'preflight',
+      })
+    else
+      reportSeamVerdict(
+        verdicts,
+        'two_round',
+        'agent_prove',
+        {
+          confirmed: settled.confirmed,
+          // A confirmed bare `--prove` reports the child oracle it settled through (the persisted identity's route).
+          oracle: settled.confirmed ? settled.oracle : input.oracle,
+          reasonCode: settled.reasonCode ?? null,
+          failedStage: settled.failedStage ?? 'kernel_prove',
+          findingId: settled.receiptId ?? null,
+          witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
+        },
+        unroutable
+          ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
+          : { kind: 'kernel', probeExchangeId },
+        route,
+      )
+    for (const c of additional) reportAdditionalClaim(c)
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'
         : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
     )
-    onOutcome?.(settled, probeExchangeId)
-    return settled
+    // The events above keep the kernel's own reason; the run records what its caller is told.
+    const final = relabel(settled)
+    onOutcome?.(final, probeExchangeId)
+    for (const c of additional) onOutcome?.(c.outcome, c.probeExchangeId)
+    return final
+  }
+
+  /**
+   * Persist every further claim a confirmed proof stands on, each under its own receipt. One the sink refuses is counted and
+   * dropped: it never downgrades a sibling. One it folds into a row this proof already holds is no further finding.
+   */
+  function settleAdditionalClaims(
+    input: ProofScriptInput,
+    claims: readonly SettledClaim[],
+    ownReceiptId: string | null,
+    artifacts: ProofArtifacts,
+  ): readonly SettledClaim[] {
+    const held = new Set(ownReceiptId === null ? [] : [ownReceiptId])
+    return claims.flatMap(({ outcome, probeExchangeId }) => {
+      const settled = settleProofScriptOutcome(input, outcome, probeExchangeId, artifacts)
+      if (!settled.confirmed || settled.receiptId === undefined) {
+        const reasonCode = settled.reasonCode ?? 'unpersisted'
+        st.bump(`kernel.script_additional_receipt_refused.${reasonCode}`)
+        const detail = { oracle: outcome.oracle, reasonCode }
+        const message = 'A further confirmed claim of a proof was not persisted'
+        recordSeamEvent(st, 'kernel.script_additional_receipt_refused', message, detail)
+        return []
+      }
+      if (held.has(settled.receiptId)) {
+        st.bump('kernel.script_additional_receipt_folded')
+        return []
+      }
+      held.add(settled.receiptId)
+      st.bump('kernel.script_additional_receipt_persisted')
+      const at = outcomeTargetRouteOf(factLog, outcome, probeExchangeId)
+      return [{ outcome: withAttestedProbe(settled, at, factLog), probeExchangeId }]
+    })
+  }
+
+  /** A further confirmed claim's own verdict row: run forensics read one per finding. */
+  function reportAdditionalClaim({ outcome, probeExchangeId }: SettledClaim): void {
+    const { confirmed, oracle, reasonCode, receiptId } = outcome
+    reportSeamVerdict(
+      verdicts,
+      'two_round',
+      'agent_prove',
+      {
+        ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
+        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
+      },
+      { kind: 'kernel', probeExchangeId },
+      outcomeTargetRouteOf(factLog, outcome, probeExchangeId),
+    )
   }
 
   /** Hand one kernel-confirmed receipt to the run's FindingSink (the one persistence authority); promote a composite. */
@@ -411,11 +527,14 @@ export function createSeamKernelPort(
     }
     let ref: ReturnType<typeof persist>
     try {
-      ref = persist(receipt)
+      ref = persist(receipt, placeOf, operationOf)
     } catch (err) {
       return persistFailed(receipt, err)
     }
-    if (ref && receipt.target.kind === 'chain_composite') st.bump('finding.chain_promoted')
+    // A proof with parents is counted once, where its lineage is checked (`seam-confirmed-escalation.ts`).
+    const isOwnChain =
+      receipt.target.kind === 'chain_composite' && !receipt.parentReceiptIds?.length
+    if (ref && isOwnChain) st.bump('finding.chain_promoted')
     if (ref) return { kind: 'persisted', ref }
     return {
       kind: 'refused',
@@ -450,12 +569,14 @@ export function createSeamKernelPort(
 
   /**
    * Persist the host-confirmed script as the finding's `PersistedProveArtifact` (Gate-6 `retestProveScript` input).
+   * A finding that already holds a claim of this proof (`artifacts`) keeps it beside the new one.
    * Auxiliary to the verdict: a missing persistence port / write failure is counted, never a downgrade.
    */
   function persistProveArtifact(
     input: ProofScriptInput,
     findingId: string,
-    receipt: ProofScriptOutcome['receipt'],
+    { receipt, settledClaim }: ProofScriptOutcome,
+    artifacts: ProofArtifacts,
   ): PersistedProveArtifact | null {
     const persist = st.seam.swarmRuntime?.persistProveArtifact
     if (!persist) {
@@ -463,14 +584,18 @@ export function createSeamKernelPort(
       return null
     }
     try {
-      const artifact = buildPersistedProveArtifact({
+      const own = buildPersistedProveArtifact({
         proof: input,
         targetOrigin: allowedOrigins[0]!,
         personas,
         receipt,
+        ...(settledClaim === undefined ? {} : { settledClaim }),
         createdAt: st.seam.hostRuntime.wallNow(),
       })
+      const held = artifacts.get(findingId)
+      const artifact = held === undefined ? own : foldedProveArtifact(held, own)
       persist(findingId, artifact)
+      artifacts.set(findingId, artifact)
       st.bump('prove_artifact.persisted')
       return artifact
     } catch (err) {
@@ -491,6 +616,7 @@ export function createSeamKernelPort(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
     probeExchangeId: string | null,
+    artifacts: ProofArtifacts,
   ): ProofScriptOutcome {
     if (!outcome.confirmed) return outcome
     const identity = hostReceiptIdentity(o => proveHost.routesOracle(o), input.oracle, outcome)
@@ -499,7 +625,7 @@ export function createSeamKernelPort(
       const hint = `No run FindingSink can persist ${input.oracle} (settled as ${outcome.oracle}).`
       return sinkRejected(input, outcome, identity.reasonCode, hint)
     }
-    const persisted = persistReceipt({
+    const receipt: HostConfirmedProofReceipt = {
       oracle: identity.oracle,
       vulnClass: identity.vulnClass,
       confirmed: outcome.confirmed,
@@ -510,16 +636,20 @@ export function createSeamKernelPort(
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'two_round',
       ...(input.parentReceiptIds?.length ? { parentReceiptIds: input.parentReceiptIds } : {}),
-    })
+    }
+    const persisted = persistReceipt(receipt)
     if (persisted.kind === 'refused') {
       st.bump(`kernel.script_sink_rejected.${persisted.reasonCode}`)
       return sinkRejected(input, outcome, persisted.reasonCode, persisted.hint)
     }
     st.bump('kernel.script_host_receipt_persisted')
     const receiptId = persisted.ref.findingId
+    proveHost.recordConfirmedReceipt(receiptId, outcome)
     // The run's receipt capsule plane takes the persisted proof + its host calibration (`shared-plane-receipts.ts`).
-    const artifact = persistProveArtifact(input, receiptId, outcome.receipt)
-    publishHostConfirmedProof(st.runId, persisted.ref, artifact)
+    const artifact = persistProveArtifact(input, receiptId, outcome, artifacts)
+    const mutation: MutationIdentity =
+      factLog === null ? { kind: 'unrecorded' } : hostReceiptMutationOf(receipt, factLog)
+    publishHostConfirmedProof(st.runId, persisted.ref, artifact, mutation)
     return { ...outcome, receiptId, ...calibrationFieldOf(persisted.ref) }
   }
 

@@ -4,26 +4,23 @@
  * codes. Every case spawns the real script over synthetic fixtures.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIGEST = join(REPO_ROOT, 'scripts', 'bench-trajectory-digest.mts')
 const WHY = join(REPO_ROOT, 'scripts', 'kovo-why.ts')
-const REPLAY = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
+const FLIPS = join(REPO_ROOT, 'scripts', 'check-kis-flips.mts')
 const CANARY = 'kovo_tc_4b2d8f6a0c1e3957bd2a4c6e8f0a1b3d'
 
 function scratch(t: TestContext): string {
@@ -142,7 +139,7 @@ function whyDb(root: string, runs: ReadonlyArray<readonly [string, number]>): st
         transcript: [exchange('anon', 3, null, null, 401)],
         priorRunGrants: [],
       }
-      const verdict = evaluateTenancyCanary(input)
+      const verdict = judgeRecordedTenancy(input)
       assert.equal(verdict.confirmed, false, verdict.reason)
       const saved = saveKernelInputSnapshot(
         {
@@ -220,6 +217,22 @@ describe('INSPECT-W3 scripts over the session-query core', { concurrency: true }
     assert.equal(run.trajectory, null)
   })
 
+  test('bench-trajectory-digest reports sessions it may not open as `unreadable`, never `missing`', async t => {
+    if (process.getuid?.() === 0) return t.skip('root may open every folder')
+    const dataDir = digestRunDir(scratch(t))
+    const sessions = join(dataDir, 'agent-sessions')
+    const args = [DIGEST, '--db', join(dataDir, 'kovo.sqlite'), '--json']
+    chmodSync(sessions, 0o400) // its files can be listed and not opened
+    const res = await spawnAsync(t, process.execPath, args, {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    }).finally(() => chmodSync(sessions, 0o700))
+    assert.equal(res.status, 0, res.stderr)
+    const [run] = JSON.parse(res.stdout).runs
+    assert.equal(run.transcript.status, 'unreadable')
+    assert.equal(run.trajectory, null)
+  })
+
   test('kovo-why scans every run in run order, and `--run` scopes the scan to one run', async t => {
     const db = whyDb(scratch(t), [
       ['run-b', 1],
@@ -257,14 +270,21 @@ describe('INSPECT-W3 scripts over the session-query core', { concurrency: true }
     )
   })
 
-  test('replay-gate2-transcripts fails closed when run discovery is depth-truncated', async t => {
+  test('check-kis-flips replays a run DB at any depth; a twin-free corpus is exit 2 only under --require-complete', async t => {
     const root = scratch(t)
-    mkdirSync(join(root, ...Array.from({ length: 14 }, (_, i) => `d${i}`)), { recursive: true })
-    const res = await spawnAsync(t, process.execPath, [REPLAY, '--run-dir', root, '--json'], {
-      cwd: REPO_ROOT,
-      signal: t.signal,
-    })
-    assert.equal(res.status, 2)
-    assert.match(res.stderr, /exceeded WALK_DEPTH 12/)
+    const deep = join(root, ...Array.from({ length: 14 }, (_, i) => `d${i}`))
+    mkdirSync(deep, { recursive: true })
+    whyDb(deep, [['run-a', 2]])
+    const flips = (...flags: readonly string[]) =>
+      spawnAsync(t, process.execPath, [FLIPS, '--runs-dir', root, '--json', ...flags], {
+        cwd: REPO_ROOT,
+        signal: t.signal,
+      })
+    const [open, strict] = await Promise.all([flips('--fail-on-fp'), flips('--require-complete')])
+    assert.deepEqual([open.status, strict.status], [0, 2], open.stderr + strict.stderr)
+    const report = JSON.parse(strict.stdout)
+    assert.equal(report.totals.replayed, 2)
+    assert.equal(report.outcome, 'incomplete')
+    assert.deepEqual(report.gaps, ['cohort_without_clean_twin'])
   })
 })

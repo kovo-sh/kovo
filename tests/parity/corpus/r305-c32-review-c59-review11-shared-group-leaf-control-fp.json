@@ -5,10 +5,7 @@
   "description": "C59 R3-05 review 11 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the review-9 marker-swap exemption for the in-window privileged control compared control vs probe modulo the host-marker leaf only, so a leaf the control repeats VERBATIM from the probe (a group / ACL holder reference the actor belongs to, never the actor's own ids) passed the swap and the unfixed branch confirmed while main rejected the share- and ACL-shaped keys (retired wordlist). A repeated leaf is not decided by the swap and can itself be the in-window authorization change, so every unswapped probe leaf (JSON body, codec args incl. form fields, query values) must name the probe's own target (path segment, page-gate targetSubject, collection-gate listed item, same_owner_entity E); otherwise intervening_role_mutation. Clean twins (marker-only body; target-id + marker positional/form bodies) still confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

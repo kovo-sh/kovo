@@ -51,6 +51,8 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
+import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -189,8 +191,9 @@ describe('proof-receipt-2 webhookReadbackBound: an unread pre-probe baseline vet
     endedAt: T0 + ex.startedAtOffsetMs + 20,
   })
   const bound = (second: ImpactStep): boolean => {
-    const steps = [stepOf(b1), second, stepOf(ctl), stepOf(probe), stepOf(rb)]
-    return webhookReadbackBound(steps, 3, steps[3]!.requestJson)
+    const at = (s: ImpactStep, ms: number) => ({ ...s, startedAt: T0 + ms, endedAt: T0 + ms + 20 })
+    const steps = [stepOf(ctl), at(stepOf(b1), 130), at(second, 160), stepOf(probe), stepOf(rb)]
+    return webhookReadbackBound(citedSteps(steps), 0, 3, steps[3]!.requestJson)
   }
 
   test('clean twin: both readable baselines lack the id, so the delivered record binds', () => {
@@ -353,15 +356,19 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
       claimedDelta:
         'A forged proxy identity header bypassed the denied control and returned admin settings.',
     }
-    return verifyReceipt(receipt, { entries })
+    return verifyWithOwnerEvidence(receipt, { entries })
   }
 
   test('noisy TP twins: substantive plain text and a parsed JSON record still confirm', () => {
     const text = verdict('retentionDays=30 ownerEmail=ops@tenant-a.example ssoEnforced=on')
     assert.equal(text.confirmed, true, text.reason)
     const settings = { settings: { retentionDays: 30, ownerEmail: 'ops@tenant-a.example' } }
-    const json = verdict(`)]}'\n${JSON.stringify(settings)}`, settings)
+    const json = verdict(JSON.stringify(settings), settings)
     assert.equal(json.confirmed, true, json.reason)
+    // The receipt now reads a guarded body as the causal kernel does: unread, even beside a recorded reading.
+    const guarded = verdict(`)]}'\n${JSON.stringify(settings)}`, settings)
+    assert.equal(guarded.confirmed, false, guarded.reason)
+    assert.match(guarded.reason, /no single host reading/)
   })
 
   test('a 200 XSSI-guarded denial envelope with no host reading rejects as unread', () => {

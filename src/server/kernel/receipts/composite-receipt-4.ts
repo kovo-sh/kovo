@@ -9,19 +9,19 @@ import {
   canonicalTenantOf,
   collectCitedReceiptExchanges,
   evaluateExchangeTenantPrivilege,
+  isDynamicResourceIdSegment,
   parsePersonaPrivilegeProfile as parsePrivProf,
 } from '../../composite-terminal.ts'
 import {
   canAllowCredentiallessRootWithoutAuthHop,
+  hasBracketingBaselineDelta,
   isCredentiallessEntry,
+  isZeroDeltaPostMutationReadback,
   isSyntheticSentinelCredentiallessEntry,
   sha256Hex,
 } from '../invariants/index.ts'
-import {
-  findVictimSetupCandidate,
-  isProtocolSucceedingEntry as isSuccProbe,
-  type VictimSetupActorHelpers,
-} from '../invariants/victim-setup-idor.ts'
+import { evaluateCompositeAuthzTerminal } from '../authz/composite-authz-adapter.ts'
+import type { ChainPersonas } from '../authz/owner-planted-control.ts'
 import {
   collectElevatedTenants,
   hasAuthorityInTenant,
@@ -55,7 +55,7 @@ import {
   oobBoundToProbes,
   type AnyRec,
 } from './composite-receipt-1.ts'
-import { collectEntryDigests, recordHopCapabilities } from './composite-receipt-2.ts'
+import { recordHopCapabilities } from './composite-receipt-2.ts'
 import {
   type ReceiptCtx,
   type ProvenanceOk,
@@ -336,10 +336,9 @@ export function verifyAttackerProvenance(
   }
   const isAllowed = (a: StrOpt, r: StrOpt = null, rl?: StrOpt): boolean =>
     allowedSet ? a !== null && !isBlockedByList(a) : !isForbiddenStatic(a, r, rl)
-  const victimSetupHelpers: VictimSetupActorHelpers = {
+  const personas: ChainPersonas<Ex> = {
     canonKey,
     sameAccount: c.sameAcct,
-    sameCredIdentity: c.sameCredAl,
     tenantOf: c.tenantOf,
     isLoginCap: c.isLogin,
     isAllowedAttacker: a => !allowedSet || inSet(allowedSet, a),
@@ -349,12 +348,9 @@ export function verifyAttackerProvenance(
       return p.alwaysForbidden || p.isMixedDual || p.adminTenants.size > 0 || authIn(a, r, rl, null)
     },
     roleOf,
-    isSucceedingEntry: isSuccProbe,
     isCredentialless: isCredentiallessEntry,
-    collectEntryDigests: (e, side) => collectEntryDigests(e, side, undefined, 'exclude'),
-    sha256Hex,
   }
-  const victimSetup = findVictimSetupCandidate({
+  const owned = evaluateCompositeAuthzTerminal({
     receipt: c.r,
     entriesById: c.exMap,
     verifiedEdges: c.ves,
@@ -362,8 +358,13 @@ export function verifyAttackerProvenance(
     contract: c.contract,
     isPrivEscCls: c.isPrivEsc,
     ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
-    helpers: victimSetupHelpers,
+    helpers: personas,
+    isObjectId: isDynamicResourceIdSegment,
+    movedSinceBaseline: (rb, t) =>
+      hasBracketingBaselineDelta(rb, t, c.exMap) &&
+      !isZeroDeltaPostMutationReadback(rb, t, c.exMap),
   })
+  const planted = owned.kind === 'qualified' ? owned : owned.planted
   const rootSet = new Set(c.dag.roots),
     dagCaps = new Set<string>(),
     probeTenants = new Set<string>(),
@@ -416,9 +417,9 @@ export function verifyAttackerProvenance(
       const em = c.capIdx.emitterActorOf(cap)
       const skipVictim =
         allowVictimCap &&
-        victimSetup &&
-        victimSetup.boundCap === cap &&
-        em?.exchangeId === victimSetup.setupEx.exchangeId &&
+        planted &&
+        planted.boundCap === cap &&
+        em?.exchangeId === planted.setupEx.exchangeId &&
         !c.isLogin(cap)
       if (em && !skipVictim) {
         if (isForbiddenOnEntry(em.actor, em.role, em.roleLabel, e, isTermHop))
@@ -524,7 +525,7 @@ export function verifyAttackerProvenance(
     const hop = c.dag.hopsById.get(hopId)!,
       isRoot = rootSet.has(hopId),
       isTermHop = hopId === c.ti.terminalHopId
-    const isVictimHop = Boolean(victimSetup && hopId === victimSetup.setupHopId)
+    const isVictimHop = planted?.setupHopId === hopId
     const nonControls = hop.exchangeIds
         .map(id => c.exOf(id)!)
         .filter(e => e.step.arm !== 'control'),
@@ -689,14 +690,14 @@ export function verifyAttackerProvenance(
       ...OK,
       derivedCapabilities: [...dagCaps],
       attackerTenants: acctSpan ? admPT : probeTenants,
-      victimSetup,
-      victimSetupHelpers,
+      owned,
     }
   )
 }
 /**
  * QA-7D9F4030B veto polarity: the first terminal-evidence tenant where an upstream attacker-arm actor holds owner/admin
- * standing. An unreadable request keeps its host path tenants and, its response tenants unknowable, can never rule a
+ * standing. An unreadable request keeps its host path tenants and, its response tenants unknowable (a clipped response
+ * likewise keeps the tenants it showed), can never rule a
  * privileged tenant out: it vetoes whenever such standing exists (fail closed), never reading as "no tenant".
  */
 function privilegedVictimTenantHit(c: ReceiptCtx, privTenants: ReadonlySet<string>): string | null {
@@ -713,6 +714,12 @@ function privilegedVictimTenantHit(c: ReceiptCtx, privTenants: ReadonlySet<strin
         const hit = [...m.pathMarkers].find(t => privTenants.has(t))
         if (hit || privTenants.size > 0)
           return `"${hit ?? [...privTenants].sort().join('", "')}" (unreadable request body)`
+        break
+      }
+      case 'clipped': {
+        const hit = [...m.seenMarkers].find(t => privTenants.has(t))
+        if (hit || privTenants.size > 0)
+          return `"${hit ?? [...privTenants].sort().join('", "')}" (response past the read ceiling)`
         break
       }
       default:

@@ -1,7 +1,7 @@
 /** The `header_contract` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
+import { minted } from '../prove-sealed-round-facts.ts'
 
 const HEADER_ALIASES = { variant: ['probe'], control: ['benignControl'] }
 
@@ -9,6 +9,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
   effectPlane: 'sink_boundary',
+  proofFamily: 'header_contract',
   anonControlPolicy: 'host_replay',
   preProbeIntent: 'none',
   menuRank: 130,
@@ -24,17 +25,18 @@ export const spec: RouteRow = {
       // The host auto-sends the anonymous control of the same surface (`preparations/header-contract.ts`).
       spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | variant ? control',
       aliases: HEADER_ALIASES,
-      ex: `kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanaryOrigin') } }) })`,
+      ex: `const origin = kovo.mint('corsCanaryOrigin')
+await kovo.probe(() => a.fetch('/fixture-b/me', { headers: { Origin: origin } }))`,
     },
     {
       spec: 'header_contract_open_redirect open_redirect | redirectCanary | control variant',
       aliases: HEADER_ALIASES,
-      ex: `kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') } }) })
-kovo.bind({ control: await kovo.http(a.id, '/fixture-b/go', { query: { next: '/home' } }) })`,
+      ex: `const go = next => a.fetch('/fixture-b/go', { query: { next } })
+await kovo.probe(() => go(kovo.mint('redirectCanary')))
+await kovo.control('benignControl', () => go('/home'))`,
     },
   ],
 }
 
 /** Universal `kovo-run --prove` candidate (auto): a host-minted CORS canary origin / redirect canary. */
-export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) && minted(f, 'corsCanaryOrigin', 'redirectCanary')
+export const canSettle: RouteCanSettle = f => minted(f, 'corsCanaryOrigin', 'redirectCanary')

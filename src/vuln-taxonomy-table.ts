@@ -67,6 +67,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'broken object-level authorization',
+    plainTitle: "A user can reach another user's data by changing the id in a request",
     impact: 'An authenticated actor read or changed a resource owned by another tenant or user.',
     remediation:
       'Enforce an object-level authorization check on every request that names a resource id.',
@@ -80,6 +81,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant ABAC authorization bypass',
+    plainTitle: "One customer's account can reach the data of another customer",
     impact:
       'An actor crossed a multi-tenant or role-matrix authorization boundary via a chained sequence.',
     remediation:
@@ -101,6 +103,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant data access',
+    plainTitle: "One customer's account can read the data of another customer",
     impact:
       'An authenticated actor in one tenant read or changed an object that another tenant’s account created.',
     remediation:
@@ -136,6 +139,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'broken-access-control',
     label: 'broken function-level authorization',
+    plainTitle: 'An account can use a function that its role should not have',
     impact: 'A lower-privileged actor invoked a privileged function that should be role-gated.',
     remediation: 'Gate the function server-side on the caller role, not on client-side visibility.',
   },
@@ -148,6 +152,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'broken-access-control',
     label: 'mass assignment',
+    plainTitle:
+      'A request can set fields that the user must not change, such as an owner or a role',
     impact: 'An over-posted field persisted a value the actor was not allowed to set.',
     remediation: 'Allowlist assignable fields and bind them explicitly server-side.',
   },
@@ -167,6 +173,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'broken-access-control',
     label: 'path traversal',
+    plainTitle: 'A request can read or write files outside the folder the app means to use',
     impact: 'Path input escaped the intended base directory on the server.',
     remediation:
       'Resolve canonical paths and verify they remain inside the allowed root directory.',
@@ -180,6 +187,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'broken-access-control',
     label: 'archive entry traversal',
+    plainTitle: 'An uploaded archive can place files outside the folder the app unpacks it to',
     impact:
       'An archive served to another principal carried an entry name that escapes the extraction root when unpacked.',
     remediation:
@@ -214,6 +222,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'SQL injection',
+    plainTitle:
+      'Input from a request becomes part of a database query, so a user can read or change data they should not reach',
     impact:
       'Injected input changed the SQL query structure or timing of the server-side operation.',
     remediation:
@@ -229,6 +239,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'NoSQL injection',
+    plainTitle:
+      'Input from a request changes the meaning of a database query, so a user can get around its conditions',
     impact: 'Injected query operators or predicates altered a server-side NoSQL query.',
     remediation:
       'Validate and coerce input types strictly and reject untrusted query operator objects.',
@@ -242,6 +254,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'server-side template injection',
+    plainTitle: 'The app runs text that a user entered as template code on the server',
     impact: 'Untrusted input was evaluated by a server-side template engine.',
     remediation:
       'Pass user input as template data rather than compiling it as template source; use a logic-less or sandboxed template context.',
@@ -264,6 +277,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'command injection',
+    plainTitle: 'Input from a request runs as a command on the server',
     impact: 'Injected input altered a server-side OS command execution.',
     remediation:
       'Pass arguments as an argv array without a shell and strictly allowlist dynamic parameters.',
@@ -279,6 +293,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'injection',
+    plainTitle: 'Input from a request is run as code or as part of a command',
     impact:
       'Injected input changed the query/command structure or timing of the server-side operation.',
     remediation:
@@ -293,6 +308,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'XML external entity injection',
+    plainTitle:
+      'An uploaded or sent XML document can make the server read its own files or call other addresses',
     impact: 'The XML parser resolved an attacker-supplied external entity or out-of-band canary.',
     remediation: 'Disable external entities and DTD processing in the XML parser.',
   },
@@ -316,6 +333,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'parser / cache differential boundary bypass',
+    plainTitle:
+      'Two parts of the app read the same request differently, so a request can get past a check or be served to someone else',
     impact:
       'A parser or cache key differential between surfaces bypassed access or tenant isolation.',
     remediation:
@@ -343,6 +362,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'cross-site scripting',
+    plainTitle:
+      'Text that a user controls runs as a script in the browser of whoever opens the page',
     impact:
       'Actor-supplied markup was stored or reflected and executed in another user’s browser context.',
     remediation:
@@ -357,6 +378,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'cross-site request forgery',
+    plainTitle: "Another website can make a signed-in user's browser change data in the app",
     impact:
       'A cross-site request performed a state change as the victim without a valid intent token.',
     remediation:
@@ -371,6 +393,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'insecure postMessage origin validation',
+    plainTitle: 'The app trusts messages from any website that opens or embeds it',
     impact: 'A client-side postMessage handler trusted messages from an unverified origin.',
     remediation:
       'Validate event.origin against an explicit allowlist before acting on postMessage payloads.',
@@ -384,6 +407,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'permissive CORS configuration',
+    plainTitle: 'The app lets other websites read its answers',
     impact:
       'Cross-origin responses reflected untrusted origins or exposed authenticated data cross-origin.',
     remediation:
@@ -398,6 +422,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'misconfig-exposure',
     label: 'missing or weak security headers',
+    plainTitle: 'Answers of the app lack headers that tell the browser to protect the user',
     impact:
       'Missing browser protection headers weakened defense-in-depth against client-side attacks.',
     remediation:
@@ -412,6 +437,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'crypto-tls-transport',
     label: 'insecure cookie attributes',
+    plainTitle:
+      'A cookie of the app lacks the settings that protect it from scripts or unencrypted connections',
     impact: 'Session cookies lacked Secure, HttpOnly, or SameSite attributes.',
     remediation:
       'Set Secure, HttpOnly, and an appropriate SameSite attribute on all authentication cookies.',
@@ -425,6 +452,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'crypto-tls-transport',
     label: 'weak transport or cryptographic posture',
+    plainTitle:
+      'The app protects data on the way or at rest with encryption that is missing or weak',
     impact: 'Traffic or secrets relied on weak TLS/cipher settings or unencrypted transport.',
     remediation: 'Enforce modern TLS (1.2+) with HSTS and strong AEAD cipher suites.',
   },
@@ -437,6 +466,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'ssrf-redirects',
     label: 'server-side request forgery',
+    plainTitle: 'A user can make the server send requests to addresses of their choice',
     impact: 'The target fetched an attacker-supplied destination or out-of-band canary.',
     remediation:
       'Allowlist outbound destinations and block private, loopback, and link-local IP ranges after DNS resolution.',
@@ -450,6 +480,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'ssrf-redirects',
     label: 'cross-surface multi-hop privilege pivot',
+    plainTitle:
+      'Several weak points together let a user reach something that each one alone would not give',
     impact:
       'An attacker-origin chain pivoted across application surfaces to reach a protected internal or privileged action.',
     remediation:
@@ -464,6 +496,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'not_access_control',
     owaspCategory: 'ssrf-redirects',
     label: 'open redirect',
+    plainTitle: 'A link to the app can send the visitor on to any other website',
     impact: 'An attacker-controlled redirect target sent users to an untrusted external origin.',
     remediation:
       'Restrict redirect targets to relative paths or an explicit allowlist of trusted origins.',
@@ -477,6 +510,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'webhook signature forgery',
+    plainTitle:
+      'The app accepts messages that only a partner service should send, without checking who sent them',
     impact:
       'A webhook handler accepted an unsigned or forged payload without validating its cryptographic signature.',
     remediation:
@@ -491,6 +526,7 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'JWT / token forgery authentication bypass',
+    plainTitle: 'The app accepts a sign-in token that it did not issue',
     impact:
       'A forged or improperly verified authentication token bypassed authentication on a protected route.',
     remediation:

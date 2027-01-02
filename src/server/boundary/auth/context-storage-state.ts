@@ -62,6 +62,26 @@ async function readSessionStorage(
 }
 
 /**
+ * How Firestore's browser library names the store in which it keeps documents, if the app wants that: `firestore/<name of the
+ * Firebase app>/<project>[.<database>]/main`, in version 8 as in 13. Only the name of the app may have a slash in it.
+ */
+// @syntactic-regex: wire-grammar `indexedDbStoragePrefix` of the `firebase` library — the whole name of its store
+const FIRESTORE_STORE = /^firestore\/.+\/[^/]+\/main$/s
+
+/**
+ * `state` without the documents that Firestore's library keeps in the browser. They are the app's data and no part of a session,
+ * the library loads them anew, and there may be more of them than a saved session may hold.
+ */
+const withoutDocuments = (state: PlaywrightStorageState): PlaywrightStorageState => ({
+  ...state,
+  origins: state.origins.map(entry => {
+    if (entry.indexedDB === undefined) return entry
+    const isKept = ({ name }: { name?: unknown }): boolean => !FIRESTORE_STORE.test(String(name))
+    return { ...entry, indexedDB: entry.indexedDB.filter(isKept) }
+  }),
+})
+
+/**
  * Snapshot a sign-in context including IndexedDB, where some apps keep their session, and `page`'s `sessionStorage`
  * (Playwright's snapshot has none). Playwright fails the whole snapshot when one database cannot be serialized, so
  * cookies and localStorage are then read alone and the loss is named.
@@ -71,7 +91,7 @@ export async function readContextStorageState(
   page: Pick<AuthBrowserPage, 'evaluate' | 'url'>,
 ): Promise<ContextStorageRead> {
   const unread: UnreadStoragePlane[] = []
-  const state = await context.storageState({ indexedDB: true }).catch(async (err: unknown) => {
+  const whole = await context.storageState({ indexedDB: true }).catch(async (err: unknown) => {
     const plain = await context.storageState()
     unread.push({
       plane: 'indexeddb',
@@ -80,6 +100,7 @@ export async function readContextStorageState(
     })
     return plain
   })
+  const state = withoutDocuments(whole)
   const session = await readSessionStorage(page)
   if (session.kind === 'unread') return { state, unread: [...unread, session.plane] }
   const sessionStorage = session.entries

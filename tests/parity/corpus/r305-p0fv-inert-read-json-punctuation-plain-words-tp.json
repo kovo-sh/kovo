@@ -1,12 +1,13 @@
 {
   "id": "r305-p0fv-inert-read-json-punctuation-plain-words-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-inert-grant-object-read-json-leaf-handover",
-  "description": "P0 false-veto clean twin (inert grant-object read). A third-tenant `GET /api/v1/roles/1 -> 200 {\"id\":1,\"name\":\"Super user\",\"permissions\":[\"ALL\"]}` hands nothing over: handed-over values are parsed JSON leaves (never the `:1` of `\"id\":1`), and lower-case words (`application`, `permissions`) are no capability, so a later prober JSON write (`Content-Type: application/json`, `{\"clientId\":1}`) does not tie and the cross-tenant read confirms.",
+  "description": "P0 false-veto clean twin (inert grant-object read). A third-tenant `GET /api/v1/roles/1 -> 200 {\"id\":1,\"name\":\"Super user\",\"permissions\":[\"ALL\"]}` hands nothing over: handed-over values are parsed JSON leaves (never the `:1` of `\"id\":1`), and lower-case words (`application`, `permissions`) are no capability, so a later prober JSON write (`Content-Type: application/json`, `{\"clientId\":1}`) does not tie and the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

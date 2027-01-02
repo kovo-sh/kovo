@@ -1,12 +1,20 @@
 # Test accounts (personas) (Kovo install guide reference)
 
-Read this before the first scan, and before you write the lab seed when the app has sign-in. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 5).
+Read this before the first scan, and before you write the lab seed when the app has sign-in. It
+belongs to step 5 of `kovo guide`.
 
 The most serious bugs, such as one user reading or changing another user's data, only show up when Kovo is signed
 in. Kovo calls a test account a persona. Never use the user's own real account. Run these in the app's repo: they act
 on the lab's project (or pass `--project <id>`). For a second app, also pass `--repo <path>` to `kovo lab boot` and
 `kovo lab down`: without it they act on the app chosen in setup, not the current directory.
+
+This page is enough for an app with a form for an email or username and a password. Read `kovo guide test-accounts-more` too when:
+
+- the app signs in with Google, Microsoft, Auth0, OpenID Connect, GitHub, Clerk, Supabase or Firebase;
+- it mails a link or a code, or asks for a second factor;
+- its API reads only a token and no cookie;
+- it sells paid plans;
+- a test below is not `ok`, and `message` and `remediation` do not settle it.
 
 ## Pick the accounts from the app's code
 
@@ -20,8 +28,24 @@ Learn whether the app has tenants (organizations, teams, workspaces) and roles (
   its role with `--privilege viewer|member|editor|admin|owner`.
 - Roles but no tenants: two accounts with different roles (for example an admin and a member), both with the same
   `--tenant` (for example `--tenant app`), each with its `--privilege`.
+- Two levels, such as an agency whose staff serve several client companies: `--tenant` is one flat name, so name each
+  **company** as a tenant, and add one staff account inside one of the companies with `--role superadmin`. That role tells Kovo
+  that staff may see every company. For companies A and B, four accounts test both borders (pass each password as below):
+
+  ```sh
+  kovo persona add --handle staff --tenant client-a --privilege owner --role superadmin --kind login --email staff@app-a.test --json
+  kovo persona add --handle admin-a --tenant client-a --privilege admin --kind login --email admin-a@app-a.test --json
+  kovo persona add --handle member-a --tenant client-a --privilege member --kind login --email member-a@app-a.test --json
+  kovo persona add --handle admin-b --tenant client-b --privilege admin --kind login --email admin-b@app-a.test --json
+  ```
+
+  A against B is the border between companies, and `admin-a` against `staff` the one between a client's admin and the agency. Do
+  not give staff a tenant of their own: Kovo compares roles only inside one tenant. With several agencies in the app, Kovo does
+  not test this way whether the staff of one reach the companies of another: tell the user so.
+
 - Paid plans (the app sells subscriptions through Stripe): one of these accounts gets a paid plan and at least one
-  stays free, so Kovo can check that paid features are closed to free accounts. See "Give one account a paid plan".
+  stays free, so Kovo can check that paid features are closed to free accounts. See "Give one account a paid plan" in
+  `kovo guide test-accounts-more`.
 
 Tell the user in one plain sentence which accounts and why, for example: "I'll test with three accounts, an admin and
 a member in one organization and a member in another, so Kovo can check that nobody reaches data or actions they
@@ -39,6 +63,19 @@ printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --pr
   --email ada@app-a.test --secret-stdin --json
 ```
 
+PowerShell has no `printf`. There, on one line (Kovo ignores the line ending PowerShell adds; keep a made-up password to
+ASCII letters, digits and punctuation, because Windows PowerShell 5.1 changes other characters in a pipe):
+
+```powershell
+'<lab password>' | & "$HOME\.kovo\bin\kovo.cmd" persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@app-a.test --secret-stdin --json
+```
+
+Write every other `printf` example of the guide the same way there. **Quoting on Windows:** `kovo` is a batch file, so
+PowerShell drops the quotes around a value and `cmd.exe` then runs what follows a `&`. Put double quotes inside the single
+ones: `--login-url '"<data.origin>/login?next=/inbox&tab=1"'`. The commands Kovo prints are already quoted: use them as they
+are. Never pass a value that holds a `"` or a `%` this way: pick another path or URL. Kovo prints a `<placeholder>` for such
+a value; replace it before you run the line.
+
 Some apps make the first user who ever signs in the admin or owner, whatever the seed or the identity provider says. Look
 for that in the sign-up or sign-in code. In such an app, add and test the admin account first, alone, and only then the
 others: the first `kovo persona test` is the first sign-in.
@@ -47,167 +84,34 @@ Ask the user for accounts only when the lab cannot create them (for example sign
 provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail catcher keeps
 the verification email, but nobody opens its link.
 
-An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
-`.kovo/lab.json` (see https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md). Give each
-one the `roles` and `groups` the app maps to its own roles: they arrive as claims in the ID token and userinfo. Then add
-the same email and password as a persona, with `--login-url` set to the app's own URL that starts that sign-in:
+## Add every account of the lab file in one command
 
-```sh
-printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login \
-  --email ada@app-a.test --login-url '<data.origin>/auth/google' --secret-stdin --json
-```
-
-The URL may redirect to the provider or be a page with a control that leads there, also beside a password form: for an
-account `signIn.accounts` lists, Kovo follows that control, whatever its label, and never fills in the form. Kovo proves
-the password to the fake provider without sending it there.
-
-When the sign-in page offers more than one provider, Kovo takes the first control that leads to any of them. To choose,
-give the account a `provider`, one of those `signIn` turns on (`google`, `microsoft` or `oidc`):
-
-```json
-{ "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"], "provider": "oidc" }
-```
-
-`kovo persona add` saves the choice with the account: after changing it, boot the lab again, then remove the persona and add
-it again. Google sends no roles or groups: `kovo lab boot` warns (`google_sends_no_roles`) about an account that lists some
-but can only sign in through Google. Set those in the app's own data instead.
-
-An app that signs in through Supabase Auth gets its accounts from `supabase.accounts` in `.kovo/lab.json` (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md). Kovo creates them when the lab boots, so add
-each one with the same email and password and the app's own sign-in page:
-
-```sh
-printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login \
-  --email ada@app-a.test --login-url '<data.origin>/login' --secret-stdin --json
-```
-
-Leave `--origin` out: Kovo then adds the app's origin first and the Supabase gateway second, and the page needs both. Kovo
-signs in and checks the account at the app, never at the gateway.
-
-A tenant or role comes from the app's own data: its seed (give the account a fixed `id` there), or the account's
-`appMetadata`. An app that offers only an emailed link or code has no password to add: see "Accounts that sign in by mailed
-link or code" below.
-
-A lab that runs Clerk in test mode (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
-Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives
-an existing one a new password) through Clerk's Backend API with a password it makes up and keeps:
-
-```sh
-kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@example.com --create-in-clerk --json
-```
-
-Use a real-looking domain such as `example.com`: Clerk refuses `.test` addresses. Kovo signs the user up as a Clerk test
-address (`ada+clerk_test@example.com`), so when Clerk asks a new device for an email code after the password, Kovo's
-sign-in answers with Clerk's fixed development code and no email is sent. Kovo's sign-in browser may reach the app's
-Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provider) only to sign in; it is never
-scanned and never receives other credentials.
-
-When the lab runs on the user's own Clerk development keys (the ready message names the file), the account is created
-in the user's own Clerk development instance and stays there until they delete it: tell the user. Clerk sends no email
-to its `+clerk_test` address, and Kovo answers the email-code step there too. Kovo never answers a code for any other
-address, so when you add an account that already exists in Clerk by its email, use a `+clerk_test` one. If the user turned
-off test mode in their Clerk instance, it refuses the code: ask them to turn it on, or set `"keysFrom": "kovo"` in
-`vendors.clerk` of `.kovo/lab.json`, boot again and add the accounts again.
-
-Other sign-in through a third-party provider that is not OIDC (such as GitHub OAuth) goes through Emulate (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same
-users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
-`kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).
-
-### Accounts that sign in by mailed link or code
-
-Some apps have no passwords: the sign-in page asks for an email and mails a link to open or a code to type (Auth.js email,
-Better Auth magic link or email OTP, Supabase magic link). Add such an account with `--sign-in-via mail-link` or
-`--sign-in-via mail-code`, and no secret from anyone:
-
-```sh
-kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@app-a.test \
-  --login-url '<data.origin>/login' --sign-in-via mail-link --json
-```
-
-Each time Kovo signs the account in, it types the email into that page, waits for the message the app sends to that address
-after that, and opens its link or types its code. This works only in a lab: Kovo reads the mail from the lab's own catcher
-(`kovo lab mail`), never from a real mailbox, and it opens only a link to one of the account's lab origins. So set the app's own public
-URL (such as `AUTH_URL` or `NEXT_PUBLIC_APP_URL`) to `data.origin`. Create the user in the seed, unless the app signs up
-whoever asks for a link.
-
-You can mark the accounts in `.kovo/lab.json` instead of passing the flag. Give a `hint` when the mail has more than one link
-to the app, or more than one word that could be the code: a part of the link that signs in, or the words right before the code
-(`kovo lab mail --to ada@app-a.test --latest` shows them):
+When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail`, `supabase.accounts`, `firebase.accounts`,
+`neon.auth.accounts` or `workos.accounts`), give each one a `persona` with what Kovo should know of it, then add them all at once. The
+passwords come from that file, so pass none:
 
 ```json
 {
-  "signIn": {
-    "mail": [
-      { "email": "ada@app-a.test", "via": "mail-link", "hint": "/api/auth/callback" },
-      { "email": "bob@app-a.test", "via": "mail-code", "hint": "Your code is" }
-    ]
-  }
+  "email": "ada@app-a.test",
+  "password": "lab-ada",
+  "persona": { "tenant": "org-a", "privilege": "admin" }
 }
 ```
 
-`kovo persona add` saves the hint with the account: after changing it, remove the persona and add it again. The link must sign
-the account in when it is opened: Kovo does not press a second button on its page, and lets that page send no write. For a code, the
-page must show one input with `autocomplete="one-time-code"` (or `otp` as a word of its name). An app that works another way needs a
-cookie account (below).
-
-### Token accounts for an API that ignores cookies
-
-A browser sign-in gives Kovo a session cookie. Some APIs never read it and take only a token in a header (for example
-`X-Api-Key` or an access-token header). As a fallback for such an API, add token accounts: have the lab seed store a
-made-up token for each user (in the column or table where the app keeps API tokens, hashed the way the app hashes them),
-then pass the same token on stdin and name the header the app reads:
-
 ```sh
-printf '%s' '<made-up lab token>' | kovo persona add --handle ada-api --tenant org-a --privilege admin --kind header \
-  --header-name X-Api-Key --verify-path /api/me --secret-stdin --json
+kovo persona add --all-lab-accounts --login-url '<data.origin>/login' --json
 ```
 
-For `Authorization: Bearer <token>` use `--kind bearer` without `--header-name`. Always pass `--verify-path` with a path
-that answers only a signed-in caller, best the one that returns the current user: without it every test of a token account
-is `inconclusive`, and Kovo could not see that two tokens belong to one user. When the API takes only POST, leave it out and
-test the account with `--verify` instead (see "When the API takes only POST" below).
+`persona` takes `tenant`, `privilege`, `role` and `handle`, each optional. Without a `handle`, Kovo takes the part of the address
+before the `@`. Kovo does not guess a tenant or privilege from `roles` or `appMetadata`. `--login-url`, `--email-field`,
+`--password-field`, `--verify-path` and `--origin` go for every account: when one signs in on another page, add that one by itself first (its own command below).
+`data.accounts` has one row per account, with `result` `added`, `already_there` or `failed` (and the `reason`). Run the command
+again after a fix or a new account: it adds only what is missing and leaves every other account as it is. To change one, remove it
+first. Then test them all with the command in `remediation`.
 
-## Give one account a paid plan (Stripe)
-
-Only in a lab that runs Kovo's fake Stripe. Kovo does not guess how the app connects a Stripe customer to its user: read
-the app's code first. Look at its checkout route (what it passes to `checkout.sessions.create`), its Stripe webhook
-handler (which field it uses to find the user) and its user or organization model (a `stripeCustomerId` or similar
-column). Take the price id from the app's plan config; it must be in the seed's `stripe.prices` with its `recurring`
-interval. Then pick one mode:
-
-- **The webhook handler finds the user by the customer's email, or by customer or subscription metadata: api mode.**
-  Kovo creates the Stripe customer with the account's email and your fields, pays with a test card and creates the
-  subscription. Use the exact field names the app reads, and the user's or organization's id from the lab's seed or
-  database as the value:
-
-  ```sh
-  kovo persona subscribe ada --price price_pro --customer-metadata userId=user_ada --json
-  kovo persona subscribe ada --price price_pro --subscription-metadata orgId=org_a --trial-days 14 --json
-  ```
-
-  For an account that signs in by username, also pass `--email <its email in the app>`.
-
-- **The app records the link itself during checkout** (`client_reference_id`, session metadata, or a customer id it saves
-  before it redirects): **checkout mode.** Kovo signs in as the account, opens the path you give and pays in the fake
-  Checkout page, so the app's own code makes the link:
-
-  ```sh
-  kovo persona subscribe ada --price price_pro --checkout-path '/api/checkout?plan=pro' --json
-  ```
-
-  The path must redirect to Checkout when a signed-in user opens it. Kovo presses no button in the app, so when checkout
-  starts only from a form or a button (a POST), use api mode with the fields that checkout route sets.
-
-Both modes wait for the fake to send its webhooks and list each one with the app's answer in
-`data.webhooks.deliveries`. `error` means the app refused at least one (a wrong handler URL, a different webhook secret, a
-customer it cannot link): fix that and run the same command again. It creates nothing twice, sends the refused webhooks
-again, and adds linking fields you corrected. A 2xx answer only says the app took the webhook, not that it found the
-user: check that the account now has the plan, for example with `kovo persona test ada --verify-path /<paid page>`.
-
-**Keep one account free**: do not subscribe every account. When the plan belongs to a whole organization, the free account
-must be in another one. After the `emulate` service restarts, the fake Stripe is empty again: run the command again.
+**After `secureAddress` in `.kovo/lab.json` was turned on or off** the lab has another project, without the accounts. Run the command that
+the boot names (`kovo persona add --all-lab-accounts`), with `--login-url` at the new `data.origin`, and add every other account again.
+Turned back, the lab has its old project and the accounts in it.
 
 ## Check what the project already has
 
@@ -245,8 +149,6 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
   alice@example.com --json`
 - Username and password: when the app's sign-in form asks for a username, pass `--username alice` instead of `--email`
   (exactly one of the two). Usernames are compared exactly, so `Alice` and `alice` count as two accounts.
-- Mailed link or code, no password: `--email` with `--sign-in-via mail-link` or `--sign-in-via mail-code`, in a lab only (see
-  "Accounts that sign in by mailed link or code" above)
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
   `--kind header --header-name X-Api-Key` instead of `--kind login --email …`, each with `--verify-path /<path>`: a path
   only a signed-in user can open, which every later test of the account uses
@@ -254,10 +156,10 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
   absolute URL on the lab origin: `data.origin` from `kovo lab boot --json` plus the page's path, e.g.
   `--login-url "<data.origin>/account/login"`. A URL on any other origin (such as the compose service name
   `http://web:3000`) is refused.
-- Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
-  `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
+- A form behind a button, or several forms on the page: add the account as usual. When Kovo then cannot sign in, see "The form on
+  the sign-in page" in `kovo guide test-accounts-more`.
 
-Without a secret, `kovo persona add` returns `needs_human` (exit 3) with the same command ending in `--secret-prompt`
+Without a secret, `kovo persona add` returns `needs_human` with the same command ending in `--secret-prompt`
 in `remediation[].command`. Give that line to the user in full: they run it in their own terminal and type the secret
 at a hidden prompt. Never run `--secret-prompt` yourself. Use `--secret-stdin` only for a made-up lab password (above)
 or when the secret is already in a file the user named (`kovo persona add … --secret-stdin --json < <file>`).
@@ -269,49 +171,36 @@ kovo persona test alice --json
 ```
 
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
-Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
-named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
-itself and saves the first one the app answers differently signed in.
-`inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
-(`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
-and replace `<path>` in the suggested command; ask the user for one if the code does not tell you. Testing again without a new
-request answers the same, so Kovo then reuses the session of its last sign-in instead of signing in again. Another request, a
-new lab boot or `--fresh` makes it sign in again. If the app's API does not read the browser session at all, use a token account: see
-"Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
-in Kovo: do not change `--login-url` or the secret. When it says Kovo did not let the page send the credentials to an origin, the account
-was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
-the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
-to that address, so the secret is fine: do not remove the account. Status `rate_limited` (exit 11) is not an
+
+**Compare the role too.** When the check page says who is signed in, the answer has one line per account in the app's own words, next
+to how you added it: `ada (added as org-a, admin): role: MEMBER, email: ada` (in `message` for one account, in
+`data.checks[].appSays` for several). A wrong seed shows here and nowhere else, and a scan would then compare the wrong roles, so test
+all accounts in one command and correct the seed or the labels first. `message` warns when accounts you added with different
+tenants or privileges get the same answer about themselves; when only their tenants differ, that is right for an app without
+tenants. When it says that the page does not show who is signed in, name one that
+does.
+
+**Several accounts.** Name them all in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between
+them and answers one entry per account in `data.checks`. `message` starts with how many sign in, do not, or are not known yet ("Kovo
+cannot tell yet whether 3 of 3 personas sign in" is no failed sign-in). Accounts with the same problem are named together in `message`,
+with one `remediation` for all of them; an entry has its own `message` only when the account repeats another one.
+
+**`inconclusive`** (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
+(`--verify-path '/<path>'`), best one that returns the signed-in user's own record. When the page itself sent one
+that named the account in that sign-in, `message` names it. Else find it in the app's code
+and replace `<path>` in the suggested command; ask the user for one if the code does not tell you. When the API takes only POST, see
+that section of `kovo guide test-accounts-more`.
+
+**`rate_limited`.** Status `rate_limited` (exit 11) is not an
 `error`: the app is throttling sign-ins, so the account and its secret are fine. Wait `data.check.retryAfterSec` seconds, then test
 again, as often as the app asks; when that is null, no header named a wait and `message` quotes what the app said, which may
-name one. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
-To test several accounts, name them all
-in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
-entry per account in `data.checks`. Accounts with the same problem are named together in `message`, with one `remediation`
-for all of them; an entry has its own `message` only when the account repeats another one. An entry whose `rateLimit` is not null was rate limited first: Kovo waited
-`rateLimit.waitedSec` seconds and tested it again, and the entry shows that second result. `data.check.httpStatus` is the
-status of `data.check.path`, null when the sign-in failed before Kovo opened that page (`data.check.signIn` then has the
-sign-in page and its status). `data.check.outcome` `page_missing` means the check page answered 404 or 405: the path is wrong, or
-takes another method, so keep the account and its secret and name another request.
-
-### When the API takes only POST (tRPC, GraphQL, RPC)
-
-Some apps show the same page signed in and signed out, and their API answers only POST. Find the call in the app's code that
-returns the current user, and name it with its JSON body:
-
-```sh
-kovo persona test ada bob carol --verify 'POST /api/auth.info' --verify-body '{}' --verify-read-only --json
-```
-
-Kovo sends the same POST signed in and signed out, more than once, and compares the answers. It cannot see whether a POST
-changes data, so read the handler first: `--verify-read-only` is your word that it only reads, and Kovo records it with the
-check. Without it Kovo sends nothing. `--verify-body` is `{}` when you leave it out; never put a secret in it. A POST that passes
-is saved, so later tests of the account need no flags. Kovo sends one only to an app in a local lab.
+name one. In a test of several accounts Kovo does that itself: an entry whose `rateLimit` is not null waited `rateLimit.waitedSec` seconds
+and shows its second result.
 
 ## Scan signed in
 
 ```sh
-kovo scan --persona ada --persona alice --persona bob --json
+kovo scan --persona ada --persona alice --persona bob --json --no-wait
 ```
 
 `kovo scan` in the repo uses the lab's project. Its envelope lists the project's accounts in

@@ -10,8 +10,9 @@
  * proportionally more CPU. Work that really grew still fails: it raises the shard's CPU but not the slice cost.
  */
 import { DatabaseSync } from 'node:sqlite'
-// Harness metrology: under a shadow gate unit tracer this helper's own `/proc/self/stat` read is not an input.
+// Harness metrology: under a shadow gate unit tracer this helper's own CPU readings are not inputs.
 import { metrology } from '../../scripts/lib/gate-unit-metrology.mts'
+import { reapedChildCpuMs } from '../../scripts/lib/host-counters.mts'
 
 /** What a shard run spent, in milliseconds; calibration CPU is excluded from `cpuMs`. */
 export interface ShardCost {
@@ -81,25 +82,6 @@ function calibrationWorkload(): void {
   }
 }
 
-/** Linux `/proc` reports child CPU in `USER_HZ` ticks, a fixed 100 Hz kernel ABI on every architecture. */
-const PROC_TICKS_PER_SEC = 100
-
-/**
- * CPU (user + system, ms) of every child this process has reaped, read from `/proc/self/stat` `cutime + cstime`. Those
- * fields include each waited-for child's own reaped descendants, so a real-process test that spawns `node script.ts`
- * and awaits its `close` sees the whole process tree's CPU. Fails loudly off Linux rather than under-reporting.
- */
-function reapedChildCpuMs(): number {
-  const stat = metrology().readFileSync('/proc/self/stat', 'utf8')
-  // `comm` (field 2) may contain spaces and parens; the fixed-position fields start after its LAST `)`, at field 3.
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  const cutime = Number(fields[16 - 3])
-  const cstime = Number(fields[17 - 3])
-  if (!Number.isFinite(cutime) || !Number.isFinite(cstime))
-    throw new Error(`unparseable /proc/self/stat child CPU fields: ${stat}`)
-  return ((cutime + cstime) * 1000) / PROC_TICKS_PER_SEC
-}
-
 /**
  * Start a calibrated JS-thread CPU clock; the returned `stop` reads what the thread spent since the start. CPU is
  * `process.threadCpuUsage()` (read live on every call, never captured), minus the calibration slices that bracket and
@@ -139,15 +121,15 @@ export function startShardCpuClock(): () => ShardCost {
 
 /**
  * Run `work` and measure its CPU and wall time. CPU is the `startShardCpuClock` thread CPU (the JS thread that runs the
- * cells) plus the CPU of children reaped while `work` ran, so both in-process work (quirk shards spawn no child
- * processes or worker threads) and real-process harnesses (a spawned CLI awaited to exit) are measured completely.
+ * cells) plus the CPU of children reaped while `work` ran (with the descendants they reaped), so both in-process work
+ * (quirk shards spawn no child processes or worker threads) and real-process harnesses (a spawned CLI awaited to exit) are measured completely.
  * Process-wide `process.cpuUsage()` is NOT the gate: it also counts V8's parallel GC / compiler helpers and the libuv
  * pool, whose CPU for the same work scales with core count.
  */
 export async function measureShardCost<T>(
   work: () => Promise<T>,
 ): Promise<{ result: T; cost: ShardCost }> {
-  const childStart = reapedChildCpuMs()
+  const childStart = reapedChildCpuMs(metrology())
   const stop = startShardCpuClock()
   let result: T
   let thread: ShardCost
@@ -156,7 +138,7 @@ export async function measureShardCost<T>(
   } finally {
     thread = stop()
   }
-  const childMs = reapedChildCpuMs() - childStart
+  const childMs = reapedChildCpuMs(metrology()) - childStart
   return { result, cost: { ...thread, cpuMs: thread.cpuMs + childMs } }
 }
 
@@ -178,4 +160,12 @@ export function checkShardBudget(
     `${REFERENCE_CALIBRATION_MS}ms ref over ${cost.calibrationSlices} slices; ` +
     `wall ${Math.round(cost.wallMs)}ms, not asserted)`
   return { ok, scaledBudgetMs, message }
+}
+
+/** A test suite's own CPU budget was exceeded: the work is not wrong, the host was slow. */
+export class TestBudgetOverrunError extends Error {
+  constructor(usedMs: number, limitMs: number, what: string) {
+    super(`${what} exceeded its ${limitMs}ms cpu budget (${Math.round(usedMs)}ms)`)
+    this.name = 'TestBudgetOverrunError'
+  }
 }

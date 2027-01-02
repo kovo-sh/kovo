@@ -3,7 +3,7 @@
  *
  *   - The session preamble and `kovo-run --help` both name `kovo.chain`; the retired slot primitives are in neither.
  *   - Roster labels tag `[explore-only]` (a dedicated recon seat) and `[prove-only]` (outside the explore lane
- *     `sharedReconExplorePersonasOf`: an elevated `shared_any` account is untagged, a reserved seat stays prove-only).
+ *     `exploreReconPersonasOf`: an elevated `shared_any` account and a reserved seat are both prove-only).
  *   - `primitiveOptions` (every `kovo.diff` / `kovo.prove` options object) lists the sorted allowed
  *     keys beside the unknown one.
  */
@@ -35,6 +35,14 @@ describe('SDK recipes: preamble and kovo-run --help', () => {
       assert.ok(recipe.includes(call), call)
   })
 
+  it('the session preamble teaches standard console.log and never a kovo.log alias', () => {
+    assert.match(
+      CODING_SWARM_PROOF_API_PREAMBLE,
+      /returns a Response; standard console\.log\(\.\.\.\) prints\.$/m,
+    )
+    assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.log\b/)
+  })
+
   it('kovo-run --help prints one usage line per recipe primitive', () => {
     const help = renderKovoRunHelp().split('\n')
     assert.ok(help.some(l => l.includes('kovo.chain()')))
@@ -58,30 +66,48 @@ describe('persona roster lane tags', () => {
     role: null,
   }
 
-  it('dedicated recon seats are explore-only, shared members prove-only, the elevated shared owner any (P25-3b)', () => {
-    const labels = personaPromptLabels([
-      persona('scout-a', { custody: 'recon_only' }),
-      persona('scout-b', { custody: 'recon_only', tenant: 't2' }),
-      persona('dave'),
-      persona('owner', { role: 'owner' }),
-      ANON,
-    ])
+  it('dedicated recon seats are explore-only, shared members and the elevated shared owner prove-only', () => {
+    const labels = personaPromptLabels(
+      [
+        persona('scout-a', { custody: 'recon_only' }),
+        persona('scout-b', { custody: 'recon_only', tenant: 't2' }),
+        persona('dave'),
+        persona('owner', { role: 'owner' }),
+        ANON,
+      ],
+      'shared_recon_readonly',
+    )
     assert.deepEqual(labels, [
       'scout-a (tenant=t1, role=member) [explore-only]',
       'scout-b (tenant=t2, role=member) [explore-only]',
       'dave (tenant=t1, role=member) [prove-only]',
-      'owner (tenant=t1, role=owner)',
+      'owner (tenant=t1, role=owner) [prove-only]',
       'anonymous (unauthenticated)',
     ])
   })
 
-  it('an elevated account on an explicit prove_lane / round_disposable_pool seat stays prove-only', () => {
-    const labels = personaPromptLabels([
-      persona('alice'),
-      persona('bob', { tenant: 't2' }),
-      persona('erin', { custody: 'prove_lane', role: 'admin' }),
-      persona('frank', { custody: 'round_disposable_pool', role: 'owner', tenant: 't2' }),
+  it('an elevated shared_any account beside two non-elevated recon actors is prove-only without recon seats too', () => {
+    const labels = personaPromptLabels(
+      [persona('alice'), persona('bob', { tenant: 't2' }), persona('owner', { role: 'owner' })],
+      'shared_recon_readonly',
+    )
+    assert.deepEqual(labels, [
+      'alice (tenant=t1, role=member)',
+      'bob (tenant=t2, role=member)',
+      'owner (tenant=t1, role=owner) [prove-only]',
     ])
+  })
+
+  it('an elevated account on an explicit prove_lane / round_disposable_pool seat stays prove-only', () => {
+    const labels = personaPromptLabels(
+      [
+        persona('alice'),
+        persona('bob', { tenant: 't2' }),
+        persona('erin', { custody: 'prove_lane', role: 'admin' }),
+        persona('frank', { custody: 'round_disposable_pool', role: 'owner', tenant: 't2' }),
+      ],
+      'shared_recon_readonly',
+    )
     assert.deepEqual(labels, [
       'alice (tenant=t1, role=member)',
       'bob (tenant=t2, role=member)',
@@ -91,11 +117,14 @@ describe('persona roster lane tags', () => {
   })
 
   it('a reserved prove_lane account is prove-only; recon-lane accounts carry no tag', () => {
-    const labels = personaPromptLabels([
-      persona('alice'),
-      persona('bob', { tenant: 't2' }),
-      persona('carol', { custody: 'prove_lane', tenant: 't3' }),
-    ])
+    const labels = personaPromptLabels(
+      [
+        persona('alice'),
+        persona('bob', { tenant: 't2' }),
+        persona('carol', { custody: 'prove_lane', tenant: 't3' }),
+      ],
+      'shared_recon_readonly',
+    )
     assert.deepEqual(labels, [
       'alice (tenant=t1, role=member)',
       'bob (tenant=t2, role=member)',

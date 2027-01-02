@@ -11,17 +11,20 @@
 // answered. A second run for the same account and price finds the subscription, sends the webhooks the app refused again,
 // and creates nothing. Only for a lab whose Stripe is Kovo's fake. The fake is called from inside its own container
 // (`docker exec`, the request on stdin), so its key is never an argument, and no key or webhook secret is printed.
+import { deliveryLine } from '../assets/lab-sign-in/events.mjs'
 import { randomUUID } from 'node:crypto'
 import { redactText } from './fix-prompt.mjs'
-import { labEngine } from './lab-boot.mjs'
+import { labEngine } from './lab-engine.mjs'
 import { runningEmulate } from './lab-emulate.mjs'
-import { lastLine } from './lab-network.mjs'
-import { readLabSecrets } from './lab-repo-config.mjs'
+import { labSecretsToHide } from './lab-repo-config.mjs'
+import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { labVendorDecision } from './lab-vendors.mjs'
+import { requestInLab } from './lab-webhook-delivery.mjs'
 import { connect, personaLab, personaProject, personaRef, pickPersona, textEmit, usage } from './persona-context.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand } from './runs.mjs'
-import { userShellQuote } from './user-command.mjs'
+import { checkPrintable } from './persona-verify-request.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption } from './util.mjs'
 
 /**
@@ -37,9 +40,7 @@ import { CliError, parseIntOption } from './util.mjs'
  * @typedef {{ customer: string, subscription: any, created: boolean, checkout: CheckoutReport | null }} Subscribed
  * @typedef {{ session: string, landedOn: string | null, httpStatus: number | null }} CheckoutReport the app page the
  *   browser ended on after paying, and its HTTP status
- * @typedef {{ event: string, type: string, url: string, state: 'pending' | 'delivered' | 'failed', attempts: number,
- *   answer: { kind: 'none' } | { kind: 'http', status: number, body: string, bodyChars: number }
- *     | { kind: 'error', reason: string } }} Delivery
+ * @typedef {import('./lab-webhook-delivery.mjs').Delivery} Delivery
  * @typedef {{ state: PersonaEntitlement['webhooks'], endpoints: number, deliveries: Delivery[] }} WebhookReport
  */
 
@@ -57,13 +58,6 @@ const FAKE_CALL_TIMEOUT_MS = 30_000
 const CHECKOUT_RPC_TIMEOUT_MS = 180_000
 const EXAMPLE = 'kovo persona subscribe ada --price price_pro --customer-metadata userId=<id>'
 const DELIVERIES = '/kovo/webhook_deliveries'
-
-/** `node -e` inside the Emulate container: sends the one request described on stdin, prints `{ status, body }`. */
-const CALL_SCRIPT =
-  'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",d=>{s+=d});process.stdin.on("end",()=>{' +
-  'const q=JSON.parse(s);fetch(q.url,{method:q.method,headers:q.headers,body:q.body??undefined,redirect:"manual",' +
-  'signal:AbortSignal.timeout(q.timeoutMs)}).then(async r=>console.log(JSON.stringify({status:r.status,body:await r.text()})))' +
-  '.catch(e=>{console.error(String(e?.cause?.code??e?.name??e));process.exit(1)})})'
 
 /** `--customer-metadata k=v ...` as an object. @param {string} flag @param {string[] | undefined} entries @returns {Metadata} */
 function metadataFlag(flag, entries = []) {
@@ -97,6 +91,7 @@ function subscribeMode(flags) {
   }
   if (!path.startsWith('/') || path.startsWith('//'))
     throw usage('--checkout-path must be a path on the app that starts with "/" (for example /api/checkout?plan=pro).', EXAMPLE)
+  checkPrintable('--checkout-path', path, EXAMPLE)
   return /** @type {SubscribeMode} */ ({ kind: 'checkout', path })
 }
 
@@ -157,9 +152,10 @@ async function fakeStripe(engine, lab) {
     ...(Array.isArray(seed.webhooks) ? seed.webhooks : [])
       .filter(h => typeof h?.secret === 'string' && h.secret !== '')
       .map(h => ({ name: 'webhook secret', value: h.secret })),
-    ...readLabSecrets(lab.repo),
-  ].sort((a, b) => b.value.length - a.value.length)
-  const scrub = text => redactText(secrets.reduce((out, s) => out.replaceAll(s.value, `[${s.name}]`), String(text)))
+    ...labSecretsToHide(lab.repo),
+  ].map(secret => ({ ...secret, from: 'the lab' }))
+  const hide = labSecretScrub(secrets, ({ name }) => `[${name}]`)
+  const scrub = text => redactText(hide(String(text)))
   /** @type {FakeStripe['call']} */
   const call = async (method, path, params = {}) => {
     const form = new URLSearchParams(params).toString()
@@ -174,12 +170,9 @@ async function fakeStripe(engine, lab) {
       body: method === 'POST' ? form : null,
       timeoutMs: FAKE_CALL_TIMEOUT_MS,
     }
-    const res = await engine.docker(['exec', '-i', container, 'node', '-e', CALL_SCRIPT], {
-      input: Buffer.from(JSON.stringify(request)),
-      timeoutMs: 2 * FAKE_CALL_TIMEOUT_MS,
-    })
-    if (res.code !== 0) throw new CliError(`Kovo could not reach the lab's fake Stripe (${scrub(lastLine(res))}).`, { hint: 'kovo lab boot --json' })
-    const answer = JSON.parse(res.stdout)
+    const answer = await requestInLab(engine, container, request)
+    if (answer.kind === 'error')
+      throw new CliError(`Kovo could not reach the lab's fake Stripe (${scrub(answer.reason)}).`, { hint: 'kovo lab boot --json' })
     let body = null
     try {
       body = JSON.parse(answer.body)
@@ -314,7 +307,7 @@ async function subscribeByCheckout(stripe, { path, email, price, handle, recorde
       throw new CliError(`${stripe.scrub(paid.reason)} Use the api mode (without --checkout-path) instead.`, { hint: apiMode })
     case 'sign_in_failed':
       throw new CliError(`Persona ${handle} did not sign in, so Kovo did not open the checkout: ${stripe.scrub(paid.reason)}`,
-        { hint: `kovo persona test ${handle} --json` })
+        { hint: kovoCommand(['persona', 'test', handle, '--json']) })
     case 'no_checkout':
       throw new CliError(`Opening ${path} as ${handle} did not lead to the lab's fake Stripe Checkout: the browser ended on ${where}. `
         + `${stripe.scrub(paid.reason)} ${noCheckoutCause(path, handle, paid.httpStatus ?? null)} Kovo opens the path with a plain `
@@ -355,21 +348,6 @@ async function settledWebhooks(ctx, stripe, customer) {
   const has = state => deliveries.some(d => d.state === state)
   const state = deliveries.length === 0 ? 'none' : has('failed') ? 'failed' : has('pending') ? 'pending' : 'delivered'
   return { state, endpoints: answer.endpoints, deliveries }
-}
-
-/** One undelivered webhook as the message names it. @param {Delivery} d */
-function deliveryLine(d) {
-  const { answer } = d
-  switch (answer.kind) {
-    case 'http':
-      return `${d.type}: HTTP ${answer.status}${answer.body.trim() === '' ? '' : ` ${answer.body.trim()}`}`
-    case 'error':
-      return `${d.type}: no answer (${answer.reason})`
-    case 'none':
-      return `${d.type}: not answered yet`
-    default:
-      throw new CliError('Unexpected webhook answer.')
-  }
 }
 
 /**
@@ -436,15 +414,14 @@ function accountEmail(detail, persona, flags) {
 
 /** The command that repeats this call. */
 function againCommand(ctx, flags, mode, handle, projectId) {
-  const parts = ['kovo persona subscribe', handle, '--project', projectId, '--price', flags.price]
-  const quoted = value => userShellQuote(ctx, value)
-  if (mode.kind === 'checkout') parts.push('--checkout-path', quoted(mode.path))
+  const args = ['persona', 'subscribe', handle, '--project', projectId, '--price', flags.price]
+  if (mode.kind === 'checkout') args.push('--checkout-path', mode.path)
   else {
     for (const name of ['customer-metadata', 'subscription-metadata'])
-      for (const entry of flags[name] ?? []) parts.push(`--${name}`, quoted(entry))
-    for (const name of ['trial-days', 'email']) if (flags[name] !== undefined) parts.push(`--${name}`, quoted(flags[name]))
+      for (const entry of flags[name] ?? []) args.push(`--${name}`, entry)
+    for (const name of ['trial-days', 'email']) if (flags[name] !== undefined) args.push(`--${name}`, String(flags[name]))
   }
-  return parts.join(' ')
+  return kovoCommand(args, ctx)
 }
 
 /** `kovo persona subscribe <handle|id> --price <price id> [--checkout-path /... | linking fields]`. */
@@ -488,8 +465,8 @@ export function cmdPersonaSubscribe(ctx, flags, positionals) {
       case 'checkout':
         done = await subscribeByCheckout(stripe, {
           path: mode.path, email, price, handle: persona.handle, recorded: persona.entitlement,
-          apiMode: `kovo persona subscribe ${persona.handle} --project ${projectId} --price ${price} `
-            + `${email === null ? "--email '<email>' " : ''}--customer-metadata '<field>=<value>'`,
+          apiMode: kovoCommand(['persona', 'subscribe', persona.handle, '--project', projectId, '--price', price,
+            ...(email === null ? ['--email', '<email>'] : []), '--customer-metadata', '<field>=<value>'], ctx),
           pay: path => rpcCall(ctx, conn, 'payPersonaCheckout', { projectId, personaId: persona.id, path }, { timeoutMs: CHECKOUT_RPC_TIMEOUT_MS }),
         })
         break
@@ -518,7 +495,7 @@ export function cmdPersonaSubscribe(ctx, flags, positionals) {
         data, [])
     }
     const result = verdict(webhooks, done.checkout, {
-      handle: persona.handle, again, test: `kovo persona test ${persona.handle} --project ${projectId}`,
+      handle: persona.handle, again, test: kovoCommand(['persona', 'test', persona.handle, '--project', projectId], ctx),
     })
     const head = `${persona.handle} ${done.created ? 'is now' : 'was already'} subscribed to ${price} (${entitlement.status}) in the lab's fake Stripe.`
     return emit(result.status, `${head} ${result.message}`, data, result.fixes)

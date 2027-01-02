@@ -21,8 +21,9 @@
  * budget (`MERGE_GATE_HANG_BUDGETS.remoteGateWallMs`: one gate's wall-clock ceiling), never a new number; past it
  * the pass is FAST_LANE_FAIL lock_busy.
  * Each branch's head is fixed before the wait (its open ticket's SHA, the enqueue check; else its tip) and landed
- * `--pin`ned to it. Under the flock, right before landing, the queue's operator admission (`branchAdmission`, the
- * same check the claim pass uses) is re-read: a held, dropped or re-headed branch, or a tip that moved, never lands.
+ * `--pin`ned to it. Under the flock, right before landing, the queue's operator admission (`BranchAdmission`,
+ * with the hold check every landing takes, `landingHold`) is re-read: a held, dropped or re-headed branch, or a tip
+ * that moved, never lands.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -31,9 +32,13 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { hostSystem, macWords, readMacCommands } from './host-counters.mts'
+import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
-import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
-import { branchAdmission, heldLine, type BranchAdmission } from './merge-train-operator.mts'
+import { markLanded } from './merge-train-settlement.mts'
+import { queuePath, readQueue } from './merge-train-queue-store.mts'
+import { hostHoldFacts, landingHold } from './merge-train-hold-sweep.mts'
+import { heldLine, ticketAdmission, type BranchAdmission } from './merge-train-operator.mts'
 import { clearFastLaneWait, writeFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import { acquireConsumerFlockAsFastLane } from './merge-train-consumer-flock.mts'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
@@ -210,7 +215,7 @@ export function trainStallLine(s: TrainStall): string | null {
 }
 
 // --------------------------------------------------------------------------------------------
-// Default probes (git common dir, owner.json, /proc cmdline)
+// Default probes (git common dir, owner.json, process arguments)
 // --------------------------------------------------------------------------------------------
 
 /** `owner.json` of the merge lock dir; null when the lock is free. A torn owner ages by the dir mtime. */
@@ -233,8 +238,16 @@ export function readMergeLockOwner(lockDir: string): MergeLockOwner | null {
   }
 }
 
-/** `/proc/<pid>/cmdline` argv; null when the process is gone or unreadable (never throws). */
+/**
+ * `/proc/<pid>/cmdline` argv; null when the process is gone or unreadable (never throws). On macOS the words of its joined
+ * arguments: a path with a space is cut, and its last word still names the script a caller looks for, so no holder or
+ * consumer is missed. There a process table that cannot be read throws: it does not say that the process is gone.
+ */
 export function readProcCmdline(pid: number): string[] | null {
+  if (hostSystem() === 'darwin') {
+    const p = readMacCommands().get(pid)
+    return p?.own && p.args ? macWords(p.args) : null
+  }
   try {
     const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean)
     return argv.length ? argv : null
@@ -319,7 +332,7 @@ export interface FastLaneDeps {
   readonly branchHead: (branch: string) => string | null
   /** `merge-batch <branch> --pin <branch>=<pin>`: lands exactly the checked head, never a later tip. */
   readonly runMergeBatch: (branch: string, pin: string) => MergeBatchOutcome
-  /** The queue's operator admission for `branch` (merge-train-operator.mts `branchAdmission`; holds, drops). */
+  /** The queue's operator admission for `branch` (merge-train-operator.mts `BranchAdmission`; holds, drops). */
   readonly admission: (branch: string) => BranchAdmission
   /** Settle `branch`'s open queue ticket as landed iff its sha equals `head` (the queue CAS decides). */
   readonly settleTicket: (branch: string, head: string, landedSha: string) => TicketSettle
@@ -500,7 +513,7 @@ export async function runFastLane(
 export interface FastLaneCliOpts {
   readonly repo: string
   readonly base: string
-  readonly remoteGate: string
+  readonly remoteGate: TrainRemoteGate
   readonly push: boolean | null
 }
 
@@ -567,9 +580,12 @@ export function defaultFastLaneDeps(
       const settled = markLanded(branch, head, { file, landedSha })
       return { kind: settled ? 'landed' : 'settle_skipped', ticket: ticket.sha }
     },
-    admission: branch => branchAdmission(readQueue(queuePath(process.env)), branch),
+    admission: branch => {
+      const q = readQueue(queuePath(process.env))
+      const hold = landingHold(q, branch, hostHoldFacts(opts.repo, process.env, Date.now()))
+      return hold ? { kind: 'held', hold } : ticketAdmission(q, branch)
+    },
     runMergeBatch: (branch, pin) => {
-      const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
       const args = [
         MERGE_BATCH_SCRIPT,
         branch,
@@ -577,14 +593,12 @@ export function defaultFastLaneDeps(
         `${branch}=${pin}`,
         '--base',
         opts.base,
-        '--remote-gate',
-        gate,
+        ...batchLandingArgs(opts),
         // Holds / drops issued while this gate runs are re-checked before the publish (not only in fastLaneSkip).
         '--admission-queue',
         queuePath(process.env),
         '--json',
       ]
-      if (opts.push === true) args.push('--push')
       const r = spawnSync(process.execPath, args, {
         cwd: opts.repo,
         encoding: 'utf8',

@@ -5,7 +5,8 @@
   "description": "C47 FP-08 FN-fix R3-05 review 1 boundary pin (equal sequence). Same run-wide owner read issuing the share link + opaque invite-accept redemption as the same-run pin, but the issuer and the redemption carry the same sequence number in the run log (unordered pair) and no later victim echo exists. Equal / unknown order must fail closed toward the veto. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

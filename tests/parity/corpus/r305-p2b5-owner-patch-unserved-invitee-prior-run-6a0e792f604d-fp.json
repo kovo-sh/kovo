@@ -5,9 +5,7 @@
   "description": "Near-miss pin for the P-2b-5 owner-private prior-run hop (synthetic; review of 6a0e792f604d). In a prior run the owner (tenant-b) patches its own workspace resource itself (`PATCH /api/workspaces/ws-b1` with `{\"invitee\": \"grp-3m8x\"}`, `200`, opaque `{\"ok\":1}` answer): no grant route, no directory read, and an id that no arm in the round was ever served, so the pre-fix outsider scan (`requestNamesOutsider`: prober persona / tenant or an outsider-only served value) had nothing to match and the causal audience scan missed the key. The owner then plants its seed in that workspace (`POST /api/workspaces/ws-b1/items`, `201`), the prober (tenant-a) reads `/api/workspaces/ws-b1/items/it-7f3k` and is served it, and the anonymous replay is a `401`. The patch may have legitimately shared the item, so the round is uncontrolled. Before the fix the causal `tenancy_canary` effect excused this write (`ownerPrivateHop`) and confirmed; after it every unrefused prior-run write vetoes (`prior_run_grant`). v1 rejects with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

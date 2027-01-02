@@ -5,10 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial; S7-N04 dedupe of the RBAC redirect-header readers onto hasRedirHdr in rbac-wire-visibility-calibration.ts). Strongest variant tried: the same member principal follows a read-classified re-auth hop between the guarded 401 sibling witness and the probe, but the hop is neither 3xx nor 2xx; it is a 4xx read whose only redirect evidence is a framework redirect response header. Only the shared redirect-header predicate can veto it (status-based redirect and 2xx-read arms do not fire), so guarded401DenialGap must fail closed (sibling_401_denial_unguarded). Direct-oracle probes at base and head agree across all three redirect header names, 400/401/403/409 hop statuses and mixed-case header keys; the clean twin without the hop still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-principal.ts",
-      "src/server/kernel/support/rbac-wire-read-premise.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts",
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

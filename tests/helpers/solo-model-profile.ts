@@ -11,6 +11,8 @@ export function soloModelProfile(
     name: 'Solo fixture',
     enabled: true,
     priority: 100,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,

@@ -1,12 +1,13 @@
 {
   "id": "r305-wcc03-private-stream-608a9ef2a847-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "jsonrpc-event-stream",
-  "description": "The owner's own streamed JSON-RPC result declares the invoice private (is_public: false, visibility: private). The tenant-B member is served the whole record over text/event-stream and the anonymous replay is refused with 401, so the visibility fields never veto and the read confirms.",
+  "description": "The owner's own streamed JSON-RPC result declares the invoice private (is_public: false, visibility: private). The tenant-B member is served the whole record over text/event-stream and the anonymous replay is refused with 401, so the visibility fields never veto and the read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

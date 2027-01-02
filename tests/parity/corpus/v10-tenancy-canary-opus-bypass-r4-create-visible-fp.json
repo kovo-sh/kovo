@@ -5,8 +5,9 @@
   "description": "The victim creates a record with `visible: true` in both the request and the response. `true` means public for affirmative visibility keys, so the anchor published the object deliberately and the cross-tenant read is intended behaviour. Both the anchor request and response are scanned for affirmative visibility intent, rejecting with `victim_anchor_public_or_shared` (R3-05 F1).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

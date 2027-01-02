@@ -13,7 +13,6 @@
     "src/components/run/views/workflow-graph.tsx": 1,
     "src/findings-view.ts": 1,
     "src/routeTree.gen.ts": 8,
-    "src/server/app/export/advisory-export.ts": 1,
     "src/server/boundary/auth/browser-session-auth-persona.ts": 1,
     "src/server/boundary/browser/scoped-browser-probe-snapshot.ts": 1,
     "src/server/boundary/custody/vault.ts": 3,
@@ -33,7 +32,6 @@
     "src/server/runtime/llm/provider-core-tool-args.ts": 1,
     "src/server/runtime/sandbox/untrusted-compute-pool-core.ts": 2,
     "src/server/storage/store-projects.ts": 1,
-    "src/server/store.ts": 1,
     "src/server/verify/replay/kernel-input-snapshot.ts": 2
   },
   "legacyRedeclarations": []

@@ -14,10 +14,14 @@
  * - The answer is the tunnel's first final status line (interim `1xx` blocks skipped, `101` is final), joined only to
  *   the one provable key of that tunnel's own upgrade. Bytes sent before the upgrade completed, a malformed status line
  *   or a key seen twice leave it `unanswered`, never a guessed status.
+ * - A redirect answer (`isRedirectStatus`) also seals its `Location`, read off that same final header block once it is complete: exactly one
+ *   ASCII line is `single`, none is `absent`, and anything else (repeated, empty, non-ASCII, a malformed, unfinished or
+ *   over-ceiling block) is `unproven`.
  *
  * Custody: values are HMAC'd as the block completes and its raw bytes are dropped; no plaintext value is kept or logged.
  * The records live and die with the one proxy that owns the observer.
  */
+import { isRedirectStatus } from './gateway-headers.ts'
 
 /** The cookies on one observed upgrade (values HMAC'd), or `truncated` when the block does not prove them. */
 export type ObservedWsHandshakeCookies =
@@ -27,9 +31,15 @@ export type ObservedWsHandshakeCookies =
     }
   | { readonly kind: 'truncated' }
 
-/** The server's own answer to one observed upgrade: its final status, or none the wire proves. */
+/** The `Location` of one redirect handshake answer (`unproven`: its headers name no one target, never a guess). */
+export type WsRedirectLocation =
+  | { readonly kind: 'single'; readonly uri: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unproven' }
+
+/** The server's own answer to one observed upgrade: its final status (a redirect with its `location`), or none proven. */
 export type ObservedWsHandshakeResponse =
-  | { readonly kind: 'answered'; readonly status: number }
+  | { readonly kind: 'answered'; readonly status: number; readonly location?: WsRedirectLocation }
   | { readonly kind: 'unanswered' }
 
 /** One upgrade as the wire carried it, both directions. */
@@ -64,6 +74,7 @@ export const BLOCK_END = '\r\n\r\n'
 const GET_PREFIX = 'GET '
 const TRUNCATED: ObservedWsHandshakeCookies = { kind: 'truncated' }
 const UNANSWERED: ObservedWsHandshakeResponse = { kind: 'unanswered' }
+export const UNPROVEN_LOCATION: WsRedirectLocation = { kind: 'unproven' }
 
 export interface HeaderBlock {
   readonly requestLine: string
@@ -116,14 +127,30 @@ function cookiesOf(
   return { kind: 'lossless', cookies }
 }
 
+/** The one target a complete header set's `Location` values name; a repeated line proves none, even an equal one. */
+export function redirectLocationOf(values: readonly string[]): WsRedirectLocation {
+  const [only, ...extra] = values
+  if (only === undefined) return { kind: 'absent' }
+  const uri = only.trim()
+  return extra.length === 0 && uri !== '' && ASCII_FIELD_VALUE.test(uri)
+    ? { kind: 'single', uri }
+    : UNPROVEN_LOCATION
+}
+
 /** One provable upgrade: its key and the record a server answer may still complete. */
 interface JoinableUpgrade {
   readonly key: string
   readonly record: ObservedWsHandshake
 }
 
-/** The final answer status at the head of `bytes`, `null` when they prove none, or `more` while it is incomplete. */
-function finalStatusOf(bytes: Buffer): number | 'more' | null {
+/** A final answer; `settled` is false while a redirect's header block, and so its `Location`, is still incomplete. */
+interface FinalAnswer {
+  readonly response: ObservedWsHandshakeResponse
+  readonly settled: boolean
+}
+
+/** The final answer at the head of `bytes`, `null` when they prove none, or `more` while its status is incomplete. */
+function finalAnswerOf(bytes: Buffer): FinalAnswer | 'more' | null {
   let at = 0
   for (;;) {
     const lineEnd = bytes.indexOf(LINE_END, at)
@@ -132,8 +159,18 @@ function finalStatusOf(bytes: Buffer): number | 'more' | null {
     if (line === null) return null
     const status = Number(line[1])
     // RFC 9110 §15.2: an interim answer precedes the final one; `101` ends HTTP on the connection.
-    if (status >= 200 || status === 101) return status
+    const final = status >= 200 || status === 101
+    if (final && !isRedirectStatus(status))
+      return { response: { kind: 'answered', status }, settled: true }
     const blockEnd = bytes.indexOf(BLOCK_END, lineEnd)
+    if (final) {
+      const block = blockEnd < 0 ? null : parseBlock(bytes.toString('latin1', at, blockEnd))
+      const location =
+        block?.wellFormed === true
+          ? redirectLocationOf(valuesOf(block, 'location'))
+          : UNPROVEN_LOCATION
+      return { response: { kind: 'answered', status, location }, settled: block !== null }
+    }
     if (blockEnd < 0) return 'more'
     at = blockEnd + BLOCK_END.length
   }
@@ -167,10 +204,17 @@ export function createWsHandshakeWireObserver(
     }
     return joinable
   }
-  const answer = ({ key, record }: JoinableUpgrade, status: number): void => {
+  /** Joins the answer to its upgrade; returns the upgrade a later reading of the same answer still completes. */
+  const answer = (
+    upgrade: JoinableUpgrade,
+    response: ObservedWsHandshakeResponse,
+  ): JoinableUpgrade => {
+    const { key, record } = upgrade
     // A later upgrade that reused the key replaced the record: the answer is no longer attributable.
-    if (byKey.get(key) === record)
-      byKey.set(key, { ...record, response: { kind: 'answered', status } })
+    if (byKey.get(key) !== record) return upgrade
+    const answered: ObservedWsHandshake = { ...record, response }
+    byKey.set(key, answered)
+    return { key, record: answered }
   }
   return {
     openTunnel: () => {
@@ -194,10 +238,10 @@ export function createWsHandshakeWireObserver(
         // Bytes before this tunnel's own provable upgrade answer nothing.
         if (upgrade === null) return void (answerBytes = null)
         answerBytes = Buffer.concat([answerBytes, chunk])
-        const status = finalStatusOf(answerBytes.subarray(0, WS_HANDSHAKE_HEADER_MAX_BYTES))
-        if (status === 'more' && answerBytes.byteLength < WS_HANDSHAKE_HEADER_MAX_BYTES) return
-        answerBytes = null
-        if (typeof status === 'number') answer(upgrade, status)
+        const read = finalAnswerOf(answerBytes.subarray(0, WS_HANDSHAKE_HEADER_MAX_BYTES))
+        const open = read === 'more' || read?.settled === false
+        if (!open || answerBytes.byteLength >= WS_HANDSHAKE_HEADER_MAX_BYTES) answerBytes = null
+        if (read !== null && read !== 'more') upgrade = answer(upgrade, read.response)
       }
       return { fromClient, fromTarget }
     },

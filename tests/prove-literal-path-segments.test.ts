@@ -1,5 +1,5 @@
 /**
- * Rung-1 guard (<5s, loopback): `kovo.http` keeps exact `fetch()` semantics for a path segment a script interpolated as
+ * Rung-1 guard (<5s, loopback): `user.fetch` keeps exact `fetch()` semantics for a path segment a script interpolated as
  * `undefined` / `null` / `NaN`. The request reaches the wire verbatim and the untouched kernel judges the app's real
  * answer; the host never refuses it as `sandbox_api_misuse`.
  */
@@ -47,10 +47,12 @@ async function harness(t: TestContext) {
       oracle: 'tenancy_canary',
       mode: 'read',
       script: `
-        const res = await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: kovo.mint('victimCanary') } });
-        kovo.bind({ victimSetup: res });
+        const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', {
+          method: 'POST',
+          json: { body: kovo.mint('victimCanary') },
+        }));
         const created = await res.json();
-        await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + ${idExpression} }) });
+        await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + ${idExpression}));
       `,
     })
   return { prove, wire }
@@ -67,10 +69,10 @@ describe('prove literal path segments', () => {
     })
   }
 
-  it('control: the same script with the created id confirms the unchecked read', async t => {
+  it('control: the same script with the created id leaves open the unchecked read', async t => {
     const { prove, wire } = await harness(t)
     const out = await prove('created.id')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(!wire.some(line => line.endsWith('/undefined')))
   })
 })

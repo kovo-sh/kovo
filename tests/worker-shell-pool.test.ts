@@ -31,7 +31,8 @@ const OK: ShellExecResult = {
 
 interface Opened {
   readonly id: string
-  readonly options: WorkerSessionOptions
+  /** What the session is opened with, apart from the slow-start callback every open carries. */
+  readonly options: Omit<WorkerSessionOptions, 'onSlowStart'>
   closed: number
 }
 
@@ -39,7 +40,8 @@ interface Opened {
 function fakeBackend(shape: { closeFails?: boolean } = {}) {
   const opened: Opened[] = []
   const backend: WorkerShellBackendPort = {
-    async openSession(id, _signal, options) {
+    async openSession(id, _signal, { onSlowStart, ...options }) {
+      assert.equal(typeof onSlowStart, 'function')
       const rec: Opened = { id, options, closed: 0 }
       opened.push(rec)
       const close = async () => {
@@ -63,6 +65,7 @@ function pool(
     reposDir: '/host/repos',
     capacity: 1,
     onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
+    onSlowStart: () => undefined,
     ...extra,
   })
 }
@@ -113,15 +116,6 @@ describe('worker shell pool', () => {
       opened.map(o => o.closed),
       [1, 1],
     )
-  })
-
-  it('a black-box pool (reposDir null) opens sessions without a /repos mount', async () => {
-    const { backend, opened } = fakeBackend()
-    const p = pool(backend, { reposDir: null })
-    const lease = await p.acquire(signal())
-    assert.deepEqual(opened[0]!.options, { runId: 'run-pool' })
-    await lease.release()
-    await p.close()
   })
 
   it('a waiter past capacity receives the released session (hand-off, no new open)', async () => {

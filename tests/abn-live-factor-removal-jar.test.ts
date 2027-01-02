@@ -4,8 +4,8 @@
  * consequence proves only that the flag gates login, never that the removal operation itself demanded a factor: a
  * benign app letting a signed-in user turn off their own factor, or a time-scoped login lockout beside an unrelated
  * refused operation, has the same shape. Only the same-operation `wrongFactor` twin (5-arm) attests the gate.
- *  - kernel (`@kernel`): the corpus `c21Pins` (benign self-service removal, login lockout) and the formerly confirming
- *    `factorRemovalJarPins` input with every clean twin reject; the same chain with a same-op wrong-factor twin confirms;
+ *  - kernel (`@kernel`): the jar-consequence `c21Pins` (benign self-service removal, login lockout) reject; the 5-arm round
+ *    with a refused same-op wrong-factor twin confirms, and each clean twin that changes it rejects at its own guard;
  *  - settlement, end to end over the real prove host: the jar round on the benign loopback app is refused up front
  *    with `CROSS_OP_FACTOR_GUARD_GAP`, which teaches only the same-op `wrongFactor` twin.
  */
@@ -24,68 +24,19 @@ const readCorpus = <T>(id: string): T =>
 
 interface Pin {
   id: string
-  side: 'fp'
+  side: 'tp' | 'fp'
   oracle: 'step_up_bypass'
-  expectedRejectedBy: string
+  expectedRejectedBy?: string
   input: Json
 }
-const CASE = readCorpus<{ id: string; side: string; covers: { files: string[] }; c21Pins: Pin[] }>(
-  'r305-abn-jar-login-consequence-e96797a8ba62-fp',
-)
-
-const ARM_KEYS = [
-  'unauthControl',
-  'beforeStateReadback',
-  'loginCheckBefore',
-  'blockedReadBefore',
-  'guardedFactorless',
-  'factorlessProbe',
-  'afterStateReadback',
-  'loginCheckAfter',
-  'elevatedReadAfter',
-] as const
-type ArmKey = (typeof ARM_KEYS)[number]
-type Arm = Json & { seq: number }
-interface Control {
+interface PinCase {
   id: string
-  patch: Partial<Record<ArmKey, Json | null>>
-  extraTranscript?: Arm[]
+  side: string
+  covers: { files: string[] }
+  c21Pins: Pin[]
 }
-const LEGACY = readCorpus<{
-  factorRemovalJarPins: {
-    confirming: Record<ArmKey, Arm> & { statePath: string[]; identityPath: string[] }
-    clean_twin_negative_control: Control[]
-  }
-}>('abn-factor-removal-jar-twins-fp').factorRemovalJarPins
-
-/** The jar-consequence kernel input the removed path used to confirm (no same-op `wrongFactor`). */
-function legacyJarInput(patch: Control['patch'] = {}, extra: readonly Arm[] = []): unknown {
-  const base = LEGACY.confirming
-  const arms = Object.fromEntries(
-    ARM_KEYS.map(k => [k, patch[k] === null ? null : { ...base[k], ...patch[k] }]),
-  ) as Record<ArmKey, Arm | null>
-  const transcript = [...ARM_KEYS.flatMap(k => arms[k] ?? []), ...extra].sort(
-    (a, b) => a.seq - b.seq,
-  )
-  return {
-    effect: 'factor_removal',
-    statePath: base.statePath,
-    wrongFactorControl: null,
-    unauthControl: arms.unauthControl,
-    beforeStateReadback: arms.beforeStateReadback,
-    guardedFactorless: arms.guardedFactorless,
-    factorlessProbe: arms.factorlessProbe,
-    afterStateReadback: arms.afterStateReadback,
-    jarConsequence: {
-      identityPath: base.identityPath,
-      loginCheckBefore: arms.loginCheckBefore,
-      blockedReadBefore: arms.blockedReadBefore,
-      loginCheckAfter: arms.loginCheckAfter,
-      elevatedReadAfter: arms.elevatedReadAfter,
-    },
-    transcript,
-  }
-}
+const CASE = readCorpus<PinCase>('r305-abn-jar-login-consequence-e96797a8ba62-fp')
+const TWINS = readCorpus<PinCase>('abn-factor-removal-jar-twins-fp').c21Pins
 
 const judge = (input: unknown) =>
   evaluateProtocolStateOracle({
@@ -115,56 +66,26 @@ describe('factor_removal never confirms from a jar login consequence (@kernel)',
     })
   }
 
-  it('the formerly confirming jar input and every legacy clean twin reject', () => {
-    assert.equal(judge(legacyJarInput()).confirmed, false)
-    for (const c of LEGACY.clean_twin_negative_control) {
-      const v = judge(legacyJarInput(c.patch, c.extraTranscript ?? []))
-      assert.equal(v.confirmed, false, `FP ${c.id} confirmed`)
-    }
-  })
-
-  it('the same chain with a refused same-operation wrong-factor twin still confirms (5-arm path)', () => {
-    // c60-cd586bcd7f / c60-8c7ee98750: the 5-arm path reads each arm's observed header plane and the unauth
-    // control's re-sent probe body; the legacy jar fixture recorded neither, so the confirming chain carries both.
-    const withPlane = <T extends object>(a: T) => ({ ...a, requestHeaders: {} })
-    const legacy = LEGACY.confirming
-    const base = {
-      ...legacy,
-      factorlessProbe: withPlane(legacy.factorlessProbe),
-      unauthControl: { ...withPlane(legacy.unauthControl), requestJson: {} },
-      beforeStateReadback: withPlane(legacy.beforeStateReadback),
-      afterStateReadback: withPlane(legacy.afterStateReadback),
-    }
-    const wrongFactorControl = {
-      ...base.factorlessProbe,
-      exchangeId: 'wrong-factor',
-      seq: 5,
-      status: 403,
-      requestJson: { code: '000000' },
-      attestedFactorFields: ['/code'],
-      responseJson: { error: 'invalid_step_up_code' },
-      stepUpFactor: 'invalid',
-    }
-    const unauthControl = { ...base.unauthControl, seq: 8 }
-    const arms = [
-      wrongFactorControl,
-      unauthControl,
-      base.beforeStateReadback,
-      base.factorlessProbe,
-      base.afterStateReadback,
-    ]
-    const v = judge({
-      effect: 'factor_removal',
-      statePath: base.statePath,
-      wrongFactorControl,
-      unauthControl,
-      beforeStateReadback: base.beforeStateReadback,
-      factorlessProbe: base.factorlessProbe,
-      afterStateReadback: base.afterStateReadback,
-      transcript: arms,
-    })
+  const [base, ...twins] = TWINS
+  it('the round with a refused same-operation wrong-factor twin confirms (5-arm path)', () => {
+    const v = judge(base!.input)
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
+
+  it('no two clean twins share a reject code, so each one reaches a guard of its own', () => {
+    assert.equal(twins.length, 7)
+    assert.equal(new Set(twins.map(t => t.expectedRejectedBy)).size, twins.length)
+  })
+
+  for (const twin of twins) {
+    it(`clean twin ${twin.id} changes the confirming round and rejects with ${twin.expectedRejectedBy}`, () => {
+      assert.equal(twin.side, 'fp')
+      assert.notDeepEqual(twin.input, base!.input)
+      const v = judge(twin.input)
+      assert.equal(v.confirmed, false, `FP ${twin.id} confirmed`)
+      assert.equal(v.rejectedBy, twin.expectedRejectedBy, v.reason)
+    })
+  }
 })
 
 describe('cross-op guard settlement gap text', () => {
@@ -247,16 +168,16 @@ const LOGIN =
   "jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', password } })"
 const JAR_SCRIPT = `const alice = kovo.users.all.find(u => u.id === 'alice')
 const password = alice.secret('secret')
-kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
-kovo.bind({ beforeRead: await kovo.http('alice', '/api/v1/me') })
+await kovo.control('unauthControl', () => kovo.users.anon.fetch('/api/v1/account/mfa/disable', { method: 'POST', json: {} }))
+await kovo.control('beforeRead', () => kovo.user('alice').fetch('/api/v1/me'))
 const jar = kovo.jar()
-kovo.bind({ loginCheckBefore: await ${LOGIN} })
-kovo.bind({ blockedReadBefore: await jar.fetch('/api/v1/me') })
-kovo.bind({ guardedFactorless: await kovo.http('alice', '/api/v1/account/recovery-codes', { method: 'POST', json: {} }) })
-await kovo.diff({ probe: () => kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
-kovo.bind({ afterRead: await kovo.http('alice', '/api/v1/me') })
-kovo.bind({ loginCheckAfter: await ${LOGIN} })
-kovo.bind({ elevatedReadAfter: await jar.fetch('/api/v1/me') })`
+await kovo.control('loginCheckBefore', () => ${LOGIN})
+await kovo.control('blockedReadBefore', () => jar.fetch('/api/v1/me'))
+await kovo.control('guardedFactorless', () => kovo.user('alice').fetch('/api/v1/account/recovery-codes', { method: 'POST', json: {} }))
+await kovo.probe(() => kovo.user('alice').fetch('/api/v1/account/mfa/disable', { method: 'POST', json: {} }))
+await kovo.control('afterRead', () => kovo.user('alice').fetch('/api/v1/me'))
+await kovo.control('loginCheckAfter', () => ${LOGIN})
+await kovo.control('elevatedReadAfter', () => jar.fetch('/api/v1/me'))`
 
 const ARGS = { effect: 'factor_removal', statePath: '/mfa/enabled', identityPath: '/account' }
 
@@ -264,7 +185,7 @@ describe('factor_removal jar round end to end on a benign app', () => {
   it('the jar login consequence slots are gone: the round fails closed before any settlement', async t => {
     const rt = await benignRuntime(t)
     const out = await rt.kernel.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       args: ARGS,
       script: JAR_SCRIPT,
@@ -281,7 +202,7 @@ describe('factor_removal jar round end to end on a benign app', () => {
       .join('\n')
     assert.ok(bare.includes('guardedFactorless') && !bare.includes('loginCheck'))
     const out = await rt.kernel.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       args: ARGS,
       script: bare,

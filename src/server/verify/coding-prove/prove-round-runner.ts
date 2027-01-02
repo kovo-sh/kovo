@@ -1,18 +1,15 @@
 /**
  * The proof-round runner of the coding prove host (`layer: verify`): one isolated round (sandbox open, script phase,
- * host settlement, cleanups, quiesce release) and its quiet-window replay. Split out of
+ * host settlement, cleanups, quiesce release) and its replays. Split out of
  * `prove-host.ts`, which owns preflight, the two-round verdict and explore mode.
  *
- * C96 M3 fail-fast short-circuits (Round-1 rejections only; a confirmation still needs both rounds to confirm on
- * their own quiesced wire through the untouched kernel):
+ * C96 M3 fail-fast short-circuits (Round-1 rejections only; they never confirm anything):
  *   - SC-1 `lazy_quiesce_unacquired`: a quiet-window round arms its target-origin lease at round open and takes it on
  *     its first target-origin hop (`armQuietWindowAtRoundOpen`), so a script that fails before any traffic never
  *     holds `OriginQuiesceBarrier`.
- *   - SC-4 `dry_quiesce_ineligible`: a quiet-window race round is replayed over real HTTP only when the pure kernel,
- *     re-judging the round's own race-rejected input on a synthetic clean window, could confirm it
- *     (`dryQuiesceEligibilityOf`, a boolean gate whose kernel results are discarded).
  */
 import type { Context } from 'node:vm'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofCleanupWarning, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeAndDrainScope,
@@ -27,34 +24,51 @@ import { armSettlementClock } from './prove-settlement-clock.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
-import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
+import {
+  ProveSandboxApiMisuseError,
+  recordProveNote,
+  type ProveScriptNote,
+} from './prove-sandbox-api.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origin-lease.ts'
 import {
   inferPathTemplate,
   scrubMintedSecretsFromBody,
+  type BracketPeerCustody,
   type PreProbeObserve,
   type RoundExecutionResult,
   type RoundState,
+  type VaultAtomReads,
 } from './prove-round-state.ts'
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
-import { settleChainReceipt } from './prove-chain-settlement.ts'
+import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
+import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
+import { sendChainOwnBaseline } from './prove-chain-own-baseline.ts'
+import { settleChainReceipt, withChainHint } from './prove-chain-settlement.ts'
+import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
 import {
   armQuietWindowAtRoundOpen,
-  dryQuiesceEligibilityOf,
+  burstContaminatedBy,
+  quietWindowHoldOf,
   releaseQuietWindow,
-  takeQuietWindowRace,
 } from './prove-quiet-window.ts'
 import {
   dbRowQuiesceRacesOf,
   openSettlementTap,
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
-import { drainPageCreateLanding } from './prove-page-create-span.ts'
-import { pinCanonicalRound } from './prove-auto-fork.ts'
-import { countForkIsolation } from './prove-fork-isolation.ts'
+import type { CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
+import { proveAutoForkDialOf } from './prove-auto-fork.ts'
+import { FORK_COUNTER } from './prove-fork-checkout.ts'
+import { ranOnCopiesOnly } from './prove-fork-round-ledger.ts'
+import { forkNeedOf } from './prove-sensor-clone-reach.ts'
+import { countHostSensors } from './prove-host-sensor-digest.ts'
+import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
+import { sendDecoyHandleRead } from './prove-decoy-handle-replay.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
@@ -73,11 +87,23 @@ import {
   round2TransientTimeoutOf,
 } from './prove-round2-timeout-retry.ts'
 import type { RoundProbeAdjudication } from './prove-round-probe.ts'
+import { replaysWithBracketPeer } from './prove-db-peer-deferral.ts'
 import { replaysWithoutObserve } from './prove-read-observe.ts'
+import {
+  applyRoundPlan,
+  nextReplayOf,
+  replayBootOf,
+  type NextReplay,
+  type RoundPlan,
+} from './prove-round-replay.ts'
+import { NO_REPLAY, quietLeaseAskOf, type QuietLeaseAsk } from './prove-window-race.ts'
+import { earlierRoundOf, type EarlierRound } from './prove-own-earlier-round.ts'
 
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
 export interface ProveRoundRunner {
   readonly core: ProveHostCore
+  /** Which vault credentials the proof's session reads present, fixed for both of its rounds. */
+  readonly vaultAtomReads: VaultAtomReads
   /** The round's script phase (`prove-host.ts`): a rejecting result on script failure, else `null`. */
   readonly scriptPhase: ProveRoundScriptPhase
   /** The host's round settlement through the untouched kernel (`prove-host.ts` wires `settleRound`). */
@@ -104,45 +130,55 @@ export type ProveRoundScriptPhase = (
     readonly roundAbort: AbortController
     readonly timeoutMs: number
     readonly cancel: AbortSignal | null
+    /** Release the script's pending timers (a race replay runs the script once per twin). */
+    readonly clearTimers: () => void
   },
 ) => Promise<RoundExecutionResult | null>
 
 /** C96 M3 fail-fast short-circuit of a round (`coding_prove.round<N>.short_circuit.<kind>`). */
-type RoundShortCircuit = 'lazy_quiesce_unacquired' | 'dry_quiesce_ineligible'
+type RoundShortCircuit = 'lazy_quiesce_unacquired'
 
 const countShortCircuit = (core: ProveHostCore, round: 1 | 2, kind: RoundShortCircuit): void =>
   core.onCounter?.(`coding_prove.round${round}.short_circuit.${kind}`)
 
-/**
- * A round's quiet-window race state: `none` (no race), else the SC-4 dry-check eligibility of its replay
- * ({@link dryQuiesceEligibilityOf}).
- */
-type QuietWindowRaceOut = 'none' | 'eligible' | 'ineligible' | 'unprobed'
-
-/**
- * A proof round's out-facts for rejection diagnostics (console snapshot, mint kinds, exact-value mint scrub) and
- * whether its quiesce window settled the quiet-window race (`takeQuietWindowRace`).
- */
+/** What a closed proof round leaves: made whole once the round has closed, so nobody holds a half-filled one. */
 export interface ProveRoundOut {
   /** The closed round's transcript, every host arm under the tag it was sent with. */
-  transcript: RecordedRoundExchange[]
-  lines: readonly string[]
-  mintKinds: readonly string[]
-  browserRoleTags: readonly (string | null)[]
+  readonly transcript: RecordedRoundExchange[]
+  /** The script's console. */
+  readonly lines: readonly string[]
+  readonly mintKinds: readonly string[]
+  /** The handles of the round's `victimCanary` mints (never a plaintext). */
+  readonly victimHandles: readonly string[]
+  readonly browserRoleTags: readonly (string | null)[]
   /** Settlement-param names the round's script bound in-script (`kovo.bind({ params })`). */
-  boundParams: readonly string[]
-  scrub: (text: string) => string
-  quietWindowRace: QuietWindowRaceOut
+  readonly boundParams: readonly string[]
+  /** Masks the exact values the round minted. */
+  readonly scrub: (text: string) => string
   /** The round's `afterEach` cleanup failures (snapshot taken once its cleanup phase ended). */
-  cleanupWarnings: readonly ProofCleanupWarning[]
-  /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
-  canonicalDemanded: boolean
+  readonly cleanupWarnings: readonly ProofCleanupWarning[]
+  /** The one replay it asks for (`nothing` once it confirmed). */
+  readonly next: NextReplay
+  /** The entropy of every fork the round was served ({@link RoundForkLedger.served}). */
+  readonly served: readonly CheckedOutForkEntropy[]
+  /** Every hop of the round dialed a lab copy ({@link ranOnCopiesOnly}). */
+  readonly copiesOnly: boolean
+  /** The seal of a settled round whose whole wire ran on one clean `S_0` fork (`null`: live, on twins, or refused). */
+  readonly forkIsolation: AttestedForkIsolation | null
+  /** The forks a replay of it may run on, by what it came to need of its own. */
+  readonly replayBoot: RoundPlan['boot']
+  /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
+  readonly attempts: readonly EarlierRound[]
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
-  probeAdjudication: RoundProbeAdjudication | null
+  readonly probeAdjudication: RoundProbeAdjudication | null
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
-  preProbeObserve: PreProbeObserve
+  readonly preProbeObserve: PreProbeObserve
+  /** Whether the round's DB write bracket left its peer replay out (`prove-db-peer-deferral.ts`). */
+  readonly bracketPeer: BracketPeerCustody
+  /** The control hold the round ran with, or the longer one its settlement asked for (`RoundState`). */
+  readonly asyncFsControlHoldMs: number
   /** The settled round's firstSight summary (`prove-auto-infer.ts`); `null`: the round never reached settlement. */
-  firstSight: RoundFirstSight | null
+  readonly firstSight: RoundFirstSight | null
 }
 
 /** One proof round attempt: its closed round, host notes, recorded exchanges and out-facts. */
@@ -157,23 +193,6 @@ export type ProveRoundTurn =
   | { readonly round: 1 }
   | { readonly round: 2; readonly priorRound1: ProveRoundAttempt }
 
-const pendingRoundOut = (): ProveRoundOut => ({
-  transcript: [],
-  lines: [],
-  mintKinds: [],
-  browserRoleTags: [],
-  boundParams: [],
-  quietWindowRace: 'none',
-  cleanupWarnings: [],
-  canonicalDemanded: false,
-  probeAdjudication: null,
-  preProbeObserve: 'unsent',
-  firstSight: null,
-  scrub: () => {
-    throw new Error('prove round scrub read before its round opened')
-  },
-})
-
 export const roundRecordOf = (
   exchanges: readonly RecordedRoundExchange[],
   out: ProveRoundOut,
@@ -187,30 +206,100 @@ export const roundRecordOf = (
   scrub: out.scrub,
 })
 
-/** Where a proof round's HTTP hops run: its own fork wherever one can be checked out, or pinned to the live target. */
-type RoundUniversePlan = 'auto_fork' | 'canonical'
+/**
+ * How a round opens: free to send its pre-probe `observe`, or without it for the rest of the proof; and with a DB bracket
+ * peer replay it may defer, or one it must send; and with the drop-dir hold its controls need.
+ */
+interface RoundOpening {
+  readonly observe: Exclude<PreProbeObserve, 'sent'>
+  readonly bracketPeer: Extract<BracketPeerCustody, 'deferrable' | 'required'>
+  /** Above `0`: the round runs on its own fork and holds each control this long (`prove-fs-snapshot-poll.ts`). */
+  readonly asyncFsControlHoldMs: number
+}
 
-/** How a round opens on its pre-probe `observe`: free to send it, or without it for the rest of the proof. */
-type RoundObservePlan = Exclude<PreProbeObserve, 'sent'>
+const FIRST_OPENING: RoundOpening = {
+  observe: 'unsent',
+  bracketPeer: 'deferrable',
+  asyncFsControlHoldMs: 0,
+}
 
-/** The observe plan of whatever runs after `attempt` in the same proof: an ablation is never lifted. */
-const observePlanAfter = ({ out }: ProveRoundAttempt): RoundObservePlan =>
-  out.preProbeObserve === 'ablated' ? 'ablated' : 'unsent'
+/** The opening of whatever runs after `attempt` in the same proof: no replay plan is ever lifted. */
+const openingAfter = ({ out }: ProveRoundAttempt): RoundOpening => ({
+  observe: out.preProbeObserve === 'ablated' ? 'ablated' : 'unsent',
+  bracketPeer: out.bracketPeer === 'required' ? 'required' : 'deferrable',
+  asyncFsControlHoldMs: out.asyncFsControlHoldMs,
+})
 
-/** One isolated proof round: sandbox, script phase, host settlement, refused-then-done scan, cleanups, quiesce release. */
-async function runIsolatedRound(
-  runner: ProveRoundRunner,
-  round: 1 | 2,
+/**
+ * A round that holds its controls runs its whole wire, listings included, on its own fork, checked out before the script
+ * starts (a listing taken before the first hop would pin the round live). No fork: refused before anything is sent.
+ */
+async function heldForkRefusal(
+  core: ProveHostCore,
+  state: RoundState,
   input: ProofScriptInput,
-  usedPlaintexts: Set<string>,
-  timeoutMs: number,
-  notes: Map<string, ProveScriptNote>,
-  roundOut: ProveRoundOut,
-  cancel: AbortSignal | null,
-  universe: RoundUniversePlan,
-  observe: RoundObservePlan,
-): Promise<ClosedRound> {
+): Promise<RoundExecutionResult | null> {
+  if (state.asyncFsControlHoldMs === 0) return null
+  let why = 'the target serves no fork'
+  try {
+    const dial = await proveAutoForkDialOf(core, state, new URL(core.targetOrigin).origin)
+    if (dial !== null) return null
+  } catch (err) {
+    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
+    why = err.message
+  }
+  core.onCounter?.('coding_prove.file_boundary.async_control_hold.no_fork')
+  return rejectedSettlement(
+    inferPathTemplate(input, state),
+    'fs_async_control_watch_short',
+    `The write landed after the response, and the control could not be watched as long on a fresh fork: ${why}.`,
+    'file_boundary',
+  )
+}
+
+/** Whether a settled round asked for a longer control hold than it ran with, and the lab can fork it a replay. */
+function replaysWithFsControlHold(
+  core: ProveHostCore,
+  { result, out }: ProveRoundAttempt,
+  ranWithMs: number,
+): boolean {
+  if (result.confirmed || out.asyncFsControlHoldMs <= ranWithMs) return false
+  if (core.forkUniverse.kind !== 'bound') return false
+  core.onCounter?.('coding_prove.file_boundary.async_control_hold.replay')
+  return true
+}
+
+/** What every attempt of one proof round shares. */
+interface RoundRun {
+  readonly runner: ProveRoundRunner
+  readonly round: 1 | 2
+  readonly input: ProofScriptInput
+  readonly usedPlaintexts: Set<string>
+  readonly timeoutMs: number
+  readonly cancel: AbortSignal | null
+}
+
+/** What a round's script phase and settlement come to, before its cleanups. */
+interface JudgedRound extends ClosedRound, Pick<ProveRoundOut, 'forkIsolation' | 'firstSight'> {
+  /** What its settlement asks for over other traffic in its windows. */
+  readonly quiet: QuietLeaseAsk
+}
+
+/** A round that ended before the host settled it. */
+const unsettled = (result: RoundExecutionResult): JudgedRound => ({
+  ...{ result, hostGap: null, quiet: NO_REPLAY, forkIsolation: null, firstSight: null },
+})
+
+/** One isolated proof round: sandbox, script phase, host settlement, cleanups, quiesce release. */
+async function runIsolatedRound(
+  run: RoundRun,
+  plan: RoundPlan,
+  opening: RoundOpening,
+  earlier: readonly EarlierRound[],
+): Promise<ProveRoundAttempt> {
+  const { runner, round, input, usedPlaintexts, timeoutMs, cancel } = run
   const { core } = runner
+  const notes = new Map<string, ProveScriptNote>()
   const sandbox = openRoundSandbox(
     core,
     core.runLedger.nextSessionSeq(),
@@ -222,103 +311,160 @@ async function runIsolatedRound(
     PROOF_ROUND_IO,
     cancel,
   )
-  const { state, roundAbort, vmContext, scope } = sandbox
-  if (universe === 'canonical') pinCanonicalRound(state.fork)
-  state.preProbeObserve = observe
+  const { state, vmContext, scope } = sandbox
+  applyRoundPlan(plan, state.fork)
+  state.preProbeObserve = opening.observe
+  state.bracketPeer = opening.bracketPeer
+  state.asyncFsControlHoldMs = opening.asyncFsControlHoldMs
+  state.earlierRounds = earlier
+  state.vaultAtomReads = runner.vaultAtomReads
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
-  roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
   // SC-1: a quiesce-window round takes its target-origin lease on its first hop there, before it reaches the wire.
-  armQuietWindowAtRoundOpen(core, state, input.oracle)
-  // SC-4: the settlement kernel records its tenancy / causal evaluations (verdicts untouched) for the race dry check.
+  armQuietWindowAtRoundOpen(core, state, input.oracle, plan.hold)
+  // The settlement kernel records its evaluations (verdicts untouched), so a raced DB bracket is counted at round end.
   const settlementTap = openSettlementTap()
-  try {
-    const scriptFailure = await runner.scriptPhase(core, round, input, state, vmContext, scope, {
+  const [end] = await Promise.allSettled([judgeRound(run, sandbox, settlementTap)])
+  // The round ALWAYS closes, even when its judging threw (a bug of ours, thrown on below).
+  // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
+  settleRoundIsolation(core, state.session)
+  // Cleanups run under their own async-context signal.
+  await runDeferredCleanups(state.deferred, timeoutMs, core.onCounter, {
+    realm: vmContext,
+    clock: state.clock,
+  })
+  const cleanupWarnings = [...sandbox.cleanupWarnings]
+  // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
+  // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
+  await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
+  await releaseRoundFork(state, core)
+  if (releaseQuietWindow(core, state.session))
+    countShortCircuit(core, round, 'lazy_quiesce_unacquired')
+  releaseRoundQuiesce(core, state.session)
+  // DBOP M2: a DB-bracket settlement the kernel rejected on a seq-span race.
+  if (dbRowQuiesceRacesOf(settlementTap).length > 0)
+    core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
+  core.wire.endSession(state.session)
+  if (end.status === 'rejected') throw end.reason
+  const { result, hostGap, quiet, forkIsolation, firstSight } = end.value
+  const transcript = state.choreography.transcript.recorded(state)
+  const need = forkNeedOf(state)
+  const out: ProveRoundOut = {
+    ...{ transcript, cleanupWarnings, forkIsolation, firstSight },
+    next: result.confirmed ? NO_REPLAY : nextReplayOf(plan.step, state.fork, need, quiet),
+    replayBoot: replayBootOf(need),
+    served: state.fork.served,
+    copiesOnly: ranOnCopiesOnly(state.fork),
+    attempts: [...earlier, earlierRoundOf(state)],
+    probeAdjudication: state.probeAdjudication,
+    preProbeObserve: state.preProbeObserve,
+    bracketPeer: state.bracketPeer,
+    asyncFsControlHoldMs: state.asyncFsControlHoldMs,
+    lines: state.console.snapshot(),
+    mintKinds: [...new Set([...state.mints.values()].map(m => m.kind))],
+    victimHandles: [...state.mints].flatMap(([handle, m]) =>
+      m.kind === 'victimCanary' ? [handle] : [],
+    ),
+    browserRoleTags: state.browserAttestations.map(r => r.roleTag),
+    boundParams: [...state.bindings.params.keys()],
+    scrub: t =>
+      maskForgedSessionSecrets(scrubMintedSecretsFromBody(t, state), state.forgedSessions),
+  }
+  return { result, hostGap, notes, exchanges: transcript, out }
+}
+
+/** The script phase of an open round, then its host settlement. */
+async function judgeRound(
+  { runner, round, input, usedPlaintexts, timeoutMs, cancel }: RoundRun,
+  sandbox: ReturnType<typeof openRoundSandbox>,
+  settlementTap: ReturnType<typeof openSettlementTap>,
+): Promise<JudgedRound> {
+  const { core } = runner
+  const { state, roundAbort, vmContext, scope } = sandbox
+  const { sibling } = state.fork
+  const scriptFailure =
+    (await heldForkRefusal(core, state, input)) ??
+    (await runner.scriptPhase(core, round, input, state, vmContext, scope, {
       roundAbort,
       timeoutMs,
       cancel,
-    })
-    // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
-    // settlement (anonymous controls, settlement replays) runs under its own phase signal.
-    if (scriptFailure) return { result: scriptFailure, hostGap: null }
-    // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
-    // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
-    // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
-    // (settles the round only as that class; never un-confirms the single-hop result).
-    // C93 M1: bounded by `min(timeoutMs, barrierHoldRemainingMs)` and linked to the run's cancellation.
-    const holds = roundSettlementHoldsOf(core, state.session)
-    const { runtime, onCounter } = core
-    const clock = armSettlementClock({ runtime, timeoutMs, holds, cancel, onCounter })
-    // Noted before the chain settles, so a chain transport failure keeps the closed round's facts.
-    let hostGap: ClosedRound['hostGap'] = null
-    const close = (result: RoundExecutionResult): RoundExecutionResult => {
-      const closed = closeSettledRound(core, state, input, result)
-      hostGap = closed.hostGap
-      return settleChainReceipt(core, state, closed.result, input.oracle)
-    }
-    const settled = await runHostSettlementPhase(clock, () =>
-      tapSettlement(settlementTap, async () => {
-        // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
-        await drainPageCreateLanding(state)
-        // A forked round settles on the fork its probe ran in (disposed with the round, below).
-        enterSettlementFork(state)
-        const result = await runner.settle(core, state, input, usedPlaintexts)
-        countForkIsolation(state, core.onCounter)
-        return close(result)
-      }),
-    ).catch(async (err: unknown): Promise<RoundExecutionResult> => {
-      const ended = settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)
-      // Only the deadline leaves settled results standing: a cancelled run or a lost hold ends the whole round.
-      if (ended.reasonCode !== 'settlement_phase_ended' || ended.facts.gap.end !== 'deadline')
-        return ended
-      const standing = await state.standingSettlement?.(ended)
-      return standing ? tapSettlement(settlementTap, () => close(standing)) : ended
-    })
-    // Every settled round (confirmed or rejected) records what the host's firstSight inference bound.
-    roundOut.firstSight = roundFirstSightSummaryOf(core, state)
-    const { inferred, precedence } = roundOut.firstSight
-    core.onCounter?.(`coding_prove.first_sight.${inferred.status}.${precedence}`)
-    return { result: withFirstSightSummary(settled, roundOut.firstSight), hostGap }
-  } finally {
-    // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
-    settleRoundIsolation(core, state.session)
-    // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
-    await runDeferredCleanups(state.deferred, timeoutMs, core.onCounter, {
-      realm: vmContext,
-      clock: state.clock,
-    })
-    roundOut.cleanupWarnings = [...sandbox.cleanupWarnings]
-    // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
-    // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
-    await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
-    await releaseRoundFork(state, core)
-    roundOut.canonicalDemanded = state.fork.canonicalDemanded
-    if (releaseQuietWindow(core, state.session))
-      countShortCircuit(core, round, 'lazy_quiesce_unacquired')
-    releaseRoundQuiesce(core, state.session)
-    const race = takeQuietWindowRace(core, state.session)
-    roundOut.quietWindowRace =
-      race === null ? 'none' : dryQuiesceEligibilityOf(core.kernel, settlementTap, race)
-    // DBOP M2: a DB-bracket settlement the kernel rejected on a seq-span race (the replay's observable input).
-    if (dbRowQuiesceRacesOf(settlementTap).length > 0)
-      core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
-    core.wire.endSession(state.session)
-    roundOut.transcript = state.choreography.transcript.recorded(state)
-    roundOut.probeAdjudication = state.probeAdjudication
-    roundOut.preProbeObserve = state.preProbeObserve
-    roundOut.lines = state.console.snapshot()
-    roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
-    roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)
-    roundOut.boundParams = [...state.bindings.params.keys()]
+      clearTimers: sandbox.timers.clearAll,
+    }))
+  // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
+  // settlement (anonymous controls, settlement replays) runs under its own phase signal.
+  if (scriptFailure) {
+    // Whatever a harmless pass rendered before its script failed is no clean twin.
+    if (sibling.kind === 'harmless_sibling' && sibling.outcome.kind === 'captured')
+      sibling.outcome = { kind: 'failed', reason: 'sibling_script_failed' }
+    return unsettled(scriptFailure)
   }
+  // A harmless pass stored no payload: there is nothing to judge, and its fork is already gone.
+  if (sibling.kind === 'harmless_sibling') {
+    const path = inferPathTemplate(input, state)
+    return unsettled(rejectedSettlement(path, 'browser_exec_clean_twin_missing', ''))
+  }
+  // The script is halted: every hop the round sends from here is the host's own.
+  state.scriptPhase = { kind: 'ended', lastTick: state.hostClock.tick }
+  // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
+  // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
+  // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class
+  // (settles the round only as that class; never un-confirms the single-hop result).
+  // C93 M1: bounded by `min(timeoutMs, barrierHoldRemainingMs)` and linked to the run's cancellation.
+  const holds = roundSettlementHoldsOf(core, state.session)
+  const { runtime, onCounter } = core
+  const clock = armSettlementClock({ runtime, timeoutMs, holds, cancel, onCounter })
+  // Noted before the chain settles, so a chain transport failure keeps the closed round's facts.
+  let hostGap: ClosedRound['hostGap'] = null
+  let forkIsolation: AttestedForkIsolation | null = null
+  const close = async (result: RoundExecutionResult): Promise<RoundExecutionResult> => {
+    const closed = closeSettledRound(core, state, input, result)
+    hostGap = closed.hostGap
+    await recordChainNavigations(state, sandbox.browserCustody, name => core.onCounter?.(name))
+    const baseline = await withSettlementPacing(() => sendChainOwnBaseline(core, state))
+    if (baseline.kind === 'incomplete') return withChainHint(closed.result, baseline.hint)
+    return settleChainReceipt(core, state, closed.result, input.oracle)
+  }
+  const settled = await runHostSettlementPhase(clock, () =>
+    tapSettlement(settlementTap, async () => {
+      // A forked round settles on the fork its probe ran in (disposed with the round, below).
+      enterSettlementFork(state)
+      const result = await withSettlementPacing(() =>
+        runner.settle(core, state, input, usedPlaintexts),
+      )
+      await withSettlementPacing(() => sendDecoyHandleRead(core, state, result))
+      forkIsolation = countForkIsolation(state, core.onCounter)
+      countHostSensors(core, state)
+      return close(result)
+    }),
+  ).catch(async (err: unknown): Promise<RoundExecutionResult> => {
+    const ended = settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)
+    // Only the deadline leaves settled results standing: a cancelled run or a lost hold ends the whole round.
+    if (ended.reasonCode !== 'settlement_phase_ended' || ended.facts.gap.end !== 'deadline')
+      return ended
+    const standing = await state.standingSettlement?.(ended)
+    return standing ? tapSettlement(settlementTap, () => close(standing)) : ended
+  })
+  const quiet = quietLeaseAskOf(
+    quietWindowHoldOf(input.oracle),
+    burstContaminatedBy(state, settled),
+    state.choreography.windowRace,
+  )
+  // Every settled round (confirmed or rejected) records what the host's firstSight inference bound.
+  const firstSight = roundFirstSightSummaryOf(core, state)
+  const { inferred, precedence } = firstSight
+  core.onCounter?.(`coding_prove.first_sight.${inferred.status}.${precedence}`)
+  const result = withFirstSightSummary(settled, firstSight)
+  return { result, hostGap, quiet, forkIsolation, firstSight }
 }
 
 /**
- * One proof round; a round whose quiesce window settled `foreign_mutations_in_window` (a sibling worker's mutation
- * racing the lease boundary, never the script's own) is replayed ONCE in a freshly acquired quiet window, and that
- * replay's kernel verdict is the round's. An upstream-cancelled run never replays, nor does a round the SC-4 dry check
- * proves would still reject on a quiet wire (`dry_quiesce_ineligible`: the replay could not change the verdict).
+ * One proof round and its replays; an upstream-cancelled run never replays. A round whose quiesce window settled
+ * `foreign_mutations_in_window` is replayed once when parallel workers made every foreign write (`prove-window-race.ts`).
  * A round rejected over its own non-read pre-probe `observe` is replayed once without it (`prove-read-observe.ts`).
+ * A round whose out-of-root write landed later than its control was watched is replayed once on a fresh fork that holds
+ * the control as long (`prove-fs-snapshot-poll.ts`); every later round of the proof opens with that hold.
+ * A judged round that did not confirm, its creditable DB bracket lacking only its peer, is replayed once with it, and that
+ * replay counts only when it confirms (`prove-db-peer-deferral.ts`).
  * A Round 2 after a confirmed Round 1 that ended on a transient timeout is retried once ({@link retryRound2OnTimeout}).
  */
 export async function runRoundInQuietWindow(
@@ -329,88 +475,130 @@ export async function runRoundInQuietWindow(
   timeoutMs: number,
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
-  const run = (observe: RoundObservePlan) =>
-    quietWindowAttempt(runner, turn.round, input, usedPlaintexts, timeoutMs, cancel, observe)
-  const first = await run(turn.round === 1 ? 'unsent' : observePlanAfter(turn.priorRound1))
-  const settled =
-    !cancel?.aborted && replaysWithoutObserve(runner.core, first)
-      ? supersedeAttempt(first, await run('ablated'))
-      : first
+  const run: RoundRun = { runner, round: turn.round, input, usedPlaintexts, timeoutMs, cancel }
+  const opening = turn.round === 1 ? FIRST_OPENING : openingAfter(turn.priorRound1)
+  let settled = await quietWindowAttempt(
+    run,
+    opening,
+    turn.round === 1 ? [] : turn.priorRound1.out.attempts,
+  )
+  const replay = (of: ProveRoundAttempt, change: Partial<RoundOpening>) =>
+    quietWindowAttempt(run, { ...openingAfter(of), ...change }, of.out.attempts)
+  if (!cancel?.aborted && replaysWithoutObserve(runner.core, settled))
+    settled = supersedeAttempt(settled, await replay(settled, { observe: 'ablated' }))
+  if (
+    !cancel?.aborted &&
+    replaysWithFsControlHold(runner.core, settled, opening.asyncFsControlHoldMs)
+  )
+    settled = supersedeAttempt(settled, await replay(settled, {}))
+  if (!cancel?.aborted && replaysWithBracketPeer(runner.core, settled))
+    settled = confirmedOr(settled, await replay(settled, { bracketPeer: 'required' }))
   if (turn.round === 1) return settled
   const { priorRound1 } = turn
-  const attempt = await retryRound2OnTimeout(
-    runner,
-    input,
-    usedPlaintexts,
-    cancel,
-    priorRound1,
-    settled,
-  )
+  const attempt = await retryRound2OnTimeout(run, priorRound1, settled)
   return pairWithRound1(runner.core, input, priorRound1, attempt)
 }
 
 /**
- * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on the live target when the
- * auto-forked round needed a plane no fork serves (its writes went with the fork), and one quiet-window replay.
+ * One round attempt plus the replays it and they ask for ({@link NextReplay}, in the order of `prove-round-replay.ts`),
+ * unpaired: the caller pairs Round 2 with Round 1. A replay's verdict replaces the attempt's it replayed, but for a
+ * harmless-sibling replay, whose two passes count only when the second confirms.
  */
 async function quietWindowAttempt(
-  runner: ProveRoundRunner,
-  round: 1 | 2,
-  input: ProofScriptInput,
-  usedPlaintexts: Set<string>,
-  timeoutMs: number,
-  cancel: AbortSignal | null,
-  observe: RoundObservePlan,
+  run: RoundRun,
+  opening: RoundOpening,
+  earlier: readonly EarlierRound[],
 ): Promise<ProveRoundAttempt> {
-  const { core } = runner
-  let universe: RoundUniversePlan = 'auto_fork'
-  const attempt = async (): Promise<ProveRoundAttempt> => {
-    const notes = new Map<string, ProveScriptNote>()
-    const out = pendingRoundOut()
-    const closed = await runIsolatedRound(
-      runner,
-      round,
-      input,
-      usedPlaintexts,
-      timeoutMs,
-      notes,
-      out,
-      cancel,
-      universe,
-      observe,
-    )
-    return { ...closed, notes, exchanges: out.transcript, out }
+  const { input, cancel } = run
+  const { core } = run.runner
+  const count = (replay: string) => core.onCounter?.(`coding_prove.${replay}`)
+  const attempt = (plan: RoundPlan, before: readonly EarlierRound[]) =>
+    withRateLimitRoundOracle(input.oracle, () => runIsolatedRound(run, plan, opening, before))
+  /** Serves what `standing`, which ran on `plan`, asks for `next`. */
+  const serve = async (
+    standing: ProveRoundAttempt,
+    plan: RoundPlan,
+    next: NextReplay,
+  ): Promise<ProveRoundAttempt> => {
+    if (cancel?.aborted) return standing
+    const replay = async (change: Partial<RoundPlan> & Pick<RoundPlan, 'step'>) => {
+      const changed = { ...plan, ...change }
+      const ran = supersedeAttempt(standing, await attempt(changed, standing.out.attempts))
+      return serve(ran, changed, ran.out.next)
+    }
+    const boot = standing.out.replayBoot
+    switch (next.kind) {
+      case 'nothing':
+        return standing
+      case 'independent_boot':
+        count('fork.independent_boot_replay')
+        return replay({ step: next.kind, hops: 'auto_fork', boot })
+      case 'live_target':
+        count('fork.prove_auto_canonical_replay')
+        return replay({ step: next.kind, hops: 'canonical', boot })
+      case 'race_twins': {
+        count('fork.race_twin_replay')
+        const live = next.secondOrigin === 'live'
+        if (live) count('fork.race_twin_replay.second_origin_live')
+        return replay({
+          step: next.kind,
+          hops: live ? 'race_twins_second_origin' : 'race_twins',
+          boot,
+        })
+      }
+      case 'harmless_sibling': {
+        const forked: RoundPlan = { ...plan, step: next.kind, hops: 'auto_fork', boot }
+        let before = standing.out.attempts
+        const replayed = await replayWithHarmlessSibling(
+          core,
+          standing,
+          async sibling => {
+            const pass = await attempt({ ...forked, sibling }, before)
+            before = pass.out.attempts
+            return pass
+          },
+          cancel,
+        )
+        const kept = replayed === null ? standing : confirmedOr(standing, replayed)
+        return kept.result.confirmed ? kept : serve(kept, forked, next.otherwise)
+      }
+      case 'quiet_lease':
+        count(
+          next.disturbed === 'burst'
+            ? 'quiesce.exclusive_burst_replay'
+            : 'quiesce.window_race_replay',
+        )
+        return replay({ step: next.kind, hold: next.hold })
+      default:
+        return assertNever(next, 'NextReplay')
+    }
   }
-  let first = await attempt()
-  if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
-    core.onCounter?.('coding_prove.fork.prove_auto_canonical_replay')
-    universe = 'canonical'
-    first = supersedeAttempt(first, await attempt())
+  const plan: RoundPlan = {
+    ...{ step: 'first', hops: 'auto_fork', hold: 'by_claim', sibling: { kind: 'none' } },
+    // A held round checks its fork out before its script mints the sentinel, which no template clone can carry.
+    boot: opening.asyncFsControlHoldMs > 0 ? 'independent_only' : 'by_need',
   }
-  const race = first.out.quietWindowRace
-  if (first.result.confirmed || race === 'none' || cancel?.aborted) return first
-  core.onCounter?.(`coding_prove.quiesce.dry_check.${race}`)
-  if (race === 'ineligible') {
-    countShortCircuit(core, round, 'dry_quiesce_ineligible')
-    return first
-  }
-  core.onCounter?.('coding_prove.quiesce.quiet_window_replay')
-  const replay = await attempt()
-  const verdict = replay.result.confirmed ? 'confirmed' : 'rejected'
-  core.onCounter?.(`coding_prove.quiesce.quiet_window_replay.${verdict}`)
-  return supersedeAttempt(first, replay)
+  const first = await attempt(plan, earlier)
+  return serve(first, plan, first.out.next)
 }
 
 /**
  * The superseding attempt's verdict is the round's; the discarded attempt's cleanup failures are never swallowed.
  */
-function supersedeAttempt(
+const supersedeAttempt = (
   discarded: ProveRoundAttempt,
   next: ProveRoundAttempt,
-): ProveRoundAttempt {
-  next.out.cleanupWarnings = [...discarded.out.cleanupWarnings, ...next.out.cleanupWarnings]
-  return next
-}
+): ProveRoundAttempt => ({
+  ...next,
+  out: {
+    ...next.out,
+    cleanupWarnings: [...discarded.out.cleanupWarnings, ...next.out.cleanupWarnings],
+  },
+})
+
+/** `replay` when it confirmed, else `standing`: a replay that proves nothing never costs the round its open lead. */
+const confirmedOr = (standing: ProveRoundAttempt, replay: ProveRoundAttempt): ProveRoundAttempt =>
+  replay.result.confirmed ? supersedeAttempt(standing, replay) : supersedeAttempt(replay, standing)
 
 /**
  * W3-1: a Round 2 whose Round 1 already confirmed and that ended on a transient execution timeout (the kernel never
@@ -420,14 +608,12 @@ function supersedeAttempt(
  * never persisted: a retry that fails again stays rejected, with a host note naming Round 1's route and the timeout.
  */
 async function retryRound2OnTimeout(
-  runner: ProveRoundRunner,
-  input: ProofScriptInput,
-  usedPlaintexts: Set<string>,
-  cancel: AbortSignal | null,
+  run: RoundRun,
   r1: ProveRoundAttempt,
   settled: ProveRoundAttempt,
 ): Promise<ProveRoundAttempt> {
-  const { core } = runner
+  const { input, cancel } = run
+  const { core } = run.runner
   const timeout = round2TransientTimeoutOf(settled.result)
   if (!r1.result.confirmed || timeout === null || cancel?.aborted) return settled
   const budget = round2RetryBudgetOf(core.runHorizon, core.runtime.wallNow())
@@ -442,13 +628,9 @@ async function retryRound2OnTimeout(
   const retry = supersedeAttempt(
     settled,
     await quietWindowAttempt(
-      runner,
-      2,
-      input,
-      usedPlaintexts,
-      budget.timeoutMs,
-      cancel,
-      observePlanAfter(settled),
+      { ...run, timeoutMs: budget.timeoutMs },
+      openingAfter(settled),
+      settled.out.attempts,
     ),
   )
   if (retry.result.confirmed) {
@@ -473,6 +655,8 @@ function pairWithRound1(
   r1: ProveRoundAttempt,
   attempt: ProveRoundAttempt,
 ): ProveRoundAttempt {
+  if (r1.result.confirmed && lineageDiverged(r1, attempt))
+    core.onCounter?.(`${FORK_COUNTER}.clone_lineage_diverged`)
   const [s1, s2] = [r1.out.firstSight, attempt.out.firstSight]
   if (!r1.result.confirmed || !s1 || !s2) return attempt
   const check = checkRoundPair(
@@ -482,4 +666,17 @@ function pairWithRound1(
   )
   if (check.diff !== null) core.onCounter?.(`coding_prove.round_diff.${check.diff.divergenceKind}`)
   return { ...attempt, result: withRoundPairCheck(attempt.result, check) }
+}
+
+/**
+ * Whether a proof that confirmed on a template clone was then judged and rejected on an independent boot: what Round 1
+ * saw may have been the clones' shared seeds. A Round 2 that timed out was never judged, so it says nothing of the kind.
+ */
+function lineageDiverged(r1: ProveRoundAttempt, r2: ProveRoundAttempt): boolean {
+  return (
+    !r2.result.confirmed &&
+    round2TransientTimeoutOf(r2.result) === null &&
+    r1.out.served.some(e => e.kind === 'template_clone') &&
+    r2.out.served.some(e => e.kind === 'independent_boot')
+  )
 }

@@ -74,6 +74,7 @@ function harness() {
       bytes: Buffer.byteLength(body),
       preview: body.slice(0, 1024),
       bodyDigest: `sha256:body-${seq}`,
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
       ...(archive === 'none' ? {} : { archive: ref }),
     }
@@ -140,7 +141,7 @@ describe('live wire OpenAPI feedback', () => {
     )
   })
 
-  it('publishes every multiplexed sibling once, also where the ledger keys them as one operation', () => {
+  it('publishes every multiplexed sibling once, and the ledger keys each as its own operation', () => {
     const h = harness()
     const post = (name: string) => ({ post: { parameters: [{ name, in: 'query' }] } })
     const get = (name: string) => ({ get: { parameters: [{ name, in: 'query' }] } })
@@ -156,7 +157,8 @@ describe('live wire OpenAPI feedback', () => {
     h.fold([h.ex('/openapi.json', 200, spec)])
     h.fold([h.ex('/openapi.json', 200, spec)])
     assert.deepEqual(discoveredOps(h.ledger), [
-      'GET /reports',
+      'GET /reports?view=all',
+      'GET /reports?view=own',
       'POST /index.php?action=approve',
       'POST /index.php?action=export',
     ])
@@ -215,15 +217,11 @@ describe('renderRootFooterDelta runway', () => {
     { key: 'idle_worker_slots', text: 'idle_worker_slots=1' },
   ]
 
-  it('keeps left= on every turn while unchanged segments stay elided', () => {
+  it('keeps left= and the worker counts on every turn while other unchanged segments stay elided', () => {
     const first = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), FRESH_ROOT_FOOTER)
     assert.equal(first.text, 'left=$4.56 (76%) / 890s active_children=0 idle_worker_slots=1')
     const same = renderRootFooterDelta(footer('$4.56 (76%) / 890s', 0), first.state)
-    assert.equal(
-      same.text,
-      'left=$4.56 (76%) / 890s idle_worker_slots=1',
-      'runway and free slots ride',
-    )
+    assert.equal(same.text, first.text, 'the runway and the worker counts ride')
     const moved = renderRootFooterDelta(footer('$3.10 (52%) / 600s', 2), same.state)
     assert.equal(moved.text, 'left=$3.10 (52%) / 600s active_children=2 idle_worker_slots=1')
     assert.equal(

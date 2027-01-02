@@ -6,8 +6,7 @@
   "description": "DJ7-S3 R3-05 rejecting FP (SV05 embedded-JSON markup readback). An admin-only board feed write: the member probe 303s, and the isolated admin readback is a text/html page whose sole embedded JSON record still holds the control value, while an <aside> notice and a sticky <input value> echo the refused submission. The embedded record never carries the marker, so the page binds no committed write: markup_readback_unbound (inconclusive), never confirmed and never refuted. dj7S3Twin.after is the 1-change twin (the embedded record overwritten in place, marker spelled once) that confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-markup-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "privilege_escalation",

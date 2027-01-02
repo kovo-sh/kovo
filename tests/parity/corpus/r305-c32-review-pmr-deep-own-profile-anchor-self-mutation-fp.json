@@ -5,10 +5,7 @@
   "description": "Post-merge P0 pmr-900961faee73 rejecting FP (intra_tenant_rbac_bfla): the member’s same-credential own-profile read nests its record {\"id\":\"u_member3\",<member custody email>} at JSON depth 7/8, below the retired silent depth-6 stop of the self-set widening walk. The widening walk must use the registered bounded walk (depth 16 / 4096 nodes) so the own row joins the self set; an exhausted walk fails closed. Member self-mutation PATCH /api/users/u_member3 (collection_read_gate) or a page-gate action on targetSubject u_member3 (server_page_gate) must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/bounded-json-walk.ts"
     ],
     "classes": [

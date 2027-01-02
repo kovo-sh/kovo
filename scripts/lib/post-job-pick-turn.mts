@@ -1,7 +1,7 @@
 /**
  * Pool picks, one asker at a time (PICK_TURN). Every post-job placement waiting for the same thing (`group`) stands in
  * one line, critical lane first, then oldest. When a lease is released, or the safety re-probe is due, only the head of
- * the line runs `pool-scheduler.mjs pick`:
+ * the line (the first one still without an answer) runs `pool-scheduler.mjs pick`:
  *   - refused: its decision is published and answers everyone behind it, who sleep again without a pick of their own;
  *   - placed: it leaves the line, and the next one probes at once (the release may have freed more than one slot).
  * The pool ledger stays the only authority: a published refusal never grants a slot, it only saves a pick that would
@@ -42,13 +42,15 @@ interface Refusal {
 export type PickTurn =
   | { readonly kind: 'probe'; readonly reason: WakeReason }
   | { readonly kind: 'answered'; readonly decision: PickDecision; readonly mark: ReleaseMark }
+  /** The waiter needs no node any more. */
+  | { readonly kind: 'settled' }
 
 export interface PickLine {
   /**
    * Block until this waiter must probe, or another waiter's refusal answers for it. `ms`: the safety re-probe interval;
-   * `stopAt`: the caller's own deadline, when it always probes for itself.
+   * `stopAt`: the caller's own deadline, when it always probes for itself; `settled`: its work is done without a node.
    */
-  next(since: ReleaseMark, ms: number, stopAt: number): PickTurn
+  next(since: ReleaseMark, ms: number, stopAt: number, settled: () => boolean): PickTurn
   /** This waiter's own pick, started at `at` from `mark`, placed nothing. */
   refused(mark: ReleaseMark, at: number, decision: PickDecision | null): void
   /** Leave the line (placed, or gave up). */
@@ -59,11 +61,14 @@ const laneRank = (lane: string): number => {
   const i = (TICKET_PRIORITIES as readonly string[]).indexOf(lane)
   return i === -1 ? TICKET_PRIORITIES.length : i
 }
-const inLine = (a: BoardWaiter, b: BoardWaiter): number =>
+/** Line order of two waiters: critical lane first, then oldest. */
+export const inLine = (a: BoardWaiter, b: BoardWaiter): number =>
   laneRank(a.priority) - laneRank(b.priority) ||
   a.since - b.since ||
   (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : 0)
 
+const shortHash = (v: unknown): string =>
+  createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16)
 function readRefusal(file: string): Refusal | null {
   const text = readFileTextOrNull(file)
   return text === null ? null : (JSON.parse(text) as Refusal) // renamed into place: never torn
@@ -91,12 +96,18 @@ export function joinPickLine(o: {
   const { clock, lane } = o
   const boardDir = admissionBoardDir(o.env as NodeJS.ProcessEnv)
   if (boardDir === null) return null
-  const name = createHash('sha256').update(JSON.stringify(o.group)).digest('hex').slice(0, 16)
-  const dir = join(dirname(boardDir), 'pool-pick-line', name)
-  const refusalFile = join(dir, 'last-refusal')
+  const dir = join(dirname(boardDir), 'pool-pick-line', shortHash(o.group))
   const board = fileBoard(dir)
+  const refusalFile = join(dir, 'last-refusal')
   const owner = `${process.pid}.${randomBytes(4).toString('hex')}`
-  const me = { owner, pid: process.pid, job: o.job, priority: lane, since: clock.now(), nodes: [] }
+  const me: BoardWaiter = {
+    owner,
+    pid: process.pid,
+    job: o.job,
+    priority: lane,
+    since: clock.now(),
+    nodes: [],
+  }
   /** Start of the last pick that answered this waiter (its own or another's). */
   let answeredAt = me.since
   let usable = true
@@ -112,20 +123,25 @@ export function joinPickLine(o: {
     }
   }
   guarded('join', undefined, () => board.put(owner, me))
-  const isHead = () =>
-    guarded('read', true, () => {
-      const first = [...board.list()].sort(inLine)[0]
-      return first === undefined || first.owner === owner
-    })
-  /** A refusal of an equal or more urgent lane that started after `releasedAt` (or, with none, after the last answer). */
-  const answer = (releasedAt: number | null, size: number): Refusal | null => {
+  /**
+   * The refusal, if it answers `w`: by an equal or more urgent lane, started after `releasedAt` (or, with none,
+   * after this waiter's last answer).
+   */
+  const answer = (w: BoardWaiter, releasedAt: number | null, size: number): Refusal | null => {
     const r = guarded('read-refusal', null, () => readRefusal(refusalFile))
-    if (r === null || laneRank(r.lane) > laneRank(lane)) return null
+    if (r === null || laneRank(r.lane) > laneRank(w.priority)) return null
     if (r.offset > size) return null // from before the journal rotated: says nothing about this one
     return (releasedAt === null ? r.at > answeredAt : r.offset >= releasedAt) ? r : null
   }
+  /** Everyone ahead of this waiter has its answer. */
+  const isTurn = (releasedAt: number | null, size: number): boolean =>
+    guarded('read', true, () => {
+      const line = [...board.list()].sort(inLine)
+      const next = line.find(w => w.owner === owner || answer(w, releasedAt, size) === null)
+      return next === undefined || next.owner === owner
+    })
   return {
-    next(since, ms, stopAt) {
+    next(since, ms, stopAt, settled) {
       const start = clock.now()
       if (since.path === null)
         return { kind: 'probe', reason: clock.wake(since, Math.min(ms, stopAt - start)) }
@@ -134,18 +150,20 @@ export function joinPickLine(o: {
       const dueAt = answeredAt + ms
       let turnSince: number | null = null
       for (;;) {
+        if (settled()) return { kind: 'settled' }
         const now = clock.now()
         const { releasedAt, size } = cursor.look()
         const reason = releasedAt === null ? 'timeout' : 'release'
         if (now >= stopAt) return { kind: 'probe', reason }
         if (releasedAt !== null || now >= dueAt) {
           turnSince ??= now
-          const r = answer(releasedAt, size)
+          const turn = isTurn(releasedAt, size) // read first: what let it pass its like answers it below
+          const r = answer(me, releasedAt, size)
           if (r !== null) {
             answeredAt = r.at
             return { kind: 'answered', decision: r.decision, mark: { path, offset: r.offset } }
           }
-          if (isHead() || now - turnSince >= ms) return { kind: 'probe', reason }
+          if (turn || now - turnSince >= ms) return { kind: 'probe', reason }
         }
         clock.sleep(RELEASE_CHECK_MS)
       }

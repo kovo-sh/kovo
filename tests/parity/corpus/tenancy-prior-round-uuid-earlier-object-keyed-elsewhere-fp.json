@@ -5,8 +5,9 @@
   "description": "TENANCY-PRIOR-ROUND-ID-SLOT rejecting twin. As in the UUID true positive, but the victim's earlier create answered `X` under a different key (`ref`) than the key serving the victim id `V` on the anchor (`id`): `X` is not proven an object id of `V`'s role (it may be an opaque handle the route also accepts), so the earlier probe presenting it stays a redemption of a victim-issued handle. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-prior-round-id-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

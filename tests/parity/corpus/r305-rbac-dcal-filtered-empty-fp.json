@@ -6,9 +6,7 @@
   "description": "R3-05 K5 rejecting clean-twin FP (intra_tenant_rbac_bfla, same_handler_read_framing): the member's extended-framing read of report 42 answers the filtered-empty rendering (lines: []) while the owner sees the line items. Both callers also render a caller-self viewer block, which the shared calibration pair on the member-entitled report 43 (owner and member exact-request reads, never written) puts in D_cal. Calibration never excuses the filtered list, and the probe keeps no owner-first canary, so it rejects: read_framing_no_custody_residue. 1-change confirming mutation (c32Pins tp): the probe carries the owner's line items.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/support/rbac-premise-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

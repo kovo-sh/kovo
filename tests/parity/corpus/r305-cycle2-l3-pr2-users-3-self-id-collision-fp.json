@@ -5,11 +5,7 @@
   "description": "Cycle2-L3 PR-2 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the probe `PATCH /api/users/3` addresses serial id 3, which is the actor's own attested custody id (single-digit, so it never anchors a read but stays veto-side). Admitting one-digit REST path parameters must never let a self-addressed in-window control pass the swap exemption; must reject with intervening_role_mutation. Clean twin (`/api/users/4`, same custody) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

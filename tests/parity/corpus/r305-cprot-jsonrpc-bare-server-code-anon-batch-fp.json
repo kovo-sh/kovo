@@ -9,7 +9,8 @@
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/protocol/operation-ir.ts",
       "src/server/protocol/wire-error.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",

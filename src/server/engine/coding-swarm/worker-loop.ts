@@ -11,7 +11,6 @@
 import { SWARM_ROOT_EMPTY_RESPONSE_RESETS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { settleDeadlineMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   attestedOriginOf,
   confirmedSubjectOf,
@@ -31,17 +30,17 @@ import { settledOracleRefsOf } from './seam-receipt-identity.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
-import { renderSwarmBoardEvent } from './swarm-board.ts'
 import type { Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import { UNRECORDED_AGENT, type LoopTimeline } from '../../observability/loop-timeline.ts'
+import type { CallFacts } from '../../observability/loop-call-facts.ts'
 import { redact } from '../../redact.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
-import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import type { SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
+import type { DutyCall } from './worker-mode.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER, type SwarmRoleMeter } from './types.ts'
 import { buildWorkerSystemPrompt, sessionKindOf } from './swarm-prompt-doctrine.ts'
-import { emptySendTally } from './swarm-floor.ts'
-import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 import {
   KOVO_RUN_EXIT,
   kovoRunRouteOf,
@@ -60,11 +59,14 @@ import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
 import {
   dispatchCodingSwarmToolCall,
+  endTaskReportOf,
   runToolCallBatch,
   NO_RELAY_USAGE,
+  shellWordsOf,
   usageError,
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   type KovoRunOrigin,
+  type RelayedToolHandlers,
   type ShellHostBuiltins,
   type ShellTimeoutClass,
   type CodingSwarmToolOutput,
@@ -74,26 +76,33 @@ import {
   errorSummary,
   kovoRunHostError,
   WorkerScratch,
-  type RunSharedPlane,
   type SwarmWorkspace,
   type SwarmWorkspaceProvider,
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
 import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape.ts'
-import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { ContractBreachLatch } from './swarm-contracts.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
-import { SourceRouteSink } from './source-route-sink.ts'
-import { isContextLengthRejection } from './swarm-llm-types.ts'
+import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
-import { RunReplayStore } from './run-replay-store.ts'
+import type { KernelBindings } from './seam-kernel-port.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
+import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
-import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
+import { unreadRouteFileLine } from './source-read-ranges.ts'
+import { WorkerShellHealth } from './shell-health.ts'
+import type { AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
+import { CallObserver, watchLeads, type BoardedClaim } from './worker-call-facts.ts'
+import {
+  acknowledgeWorkerEvents,
+  freshTurnBoundary,
+  runRootTurnBoundary,
+  type TurnBoundaryDeps,
+} from './turn-boundary.ts'
 
 export type {
   SwarmLlmToolCall,
@@ -107,7 +116,7 @@ export type {
 export type SwarmPersonaSummary = SwarmFloorPersona
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */
-export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
+export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts, KernelBindings {
   /** The run's id: keys its broker feeds, receipt plane and transcript sessions. */
   readonly runId: string
   readonly llm?: SwarmLlmPort | null
@@ -116,6 +125,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly personas?: readonly SwarmPersonaSummary[]
   /** The seam send's scrubbed per-hop feed (the engine subscribes the run's route ledger). */
   readonly hopTap: RouteHopTap
+  /** Adds a proof attempt that ended to the stored count of the run. */
+  readonly recordProofAttempt: (end: AttemptEnd) => void
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles?(prefix?: string): Promise<readonly string[]>
@@ -127,81 +138,17 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runScratchDir?: string | null
   /** Where this session records its Turn-0 steps. */
   readonly timeline: Turn0Timeline
-  /** Where the Root records each turn of its loop. */
+  /** Where every agent records the turns of its loop, and the host each sub-worker's start and stop. */
   readonly loopTimeline: LoopTimeline
 }
 
-/** Run ledger: the Root and every worker write into the same one. */
-export interface SwarmRunLedger extends SwarmFloorLedger {
-  /** Completed LLM turns across all workers (including workers that later fail). */
-  turns: number
-  /** Every session's settled sandbox shell calls (the run-end dead-shell gate reads it: `shell-health.ts`). */
-  readonly shell: ShellHealthTally
-  /** Every explore round's script + `kovo.state` by `<worker>:r<N>`: what `--prove --from` replays, run-wide. */
-  readonly replays: RunReplayStore
-  readonly sourceRoutes: SourceRouteSink // `kovo-board route` rows + verified anchors (the coordinator binds the run)
-}
-
-export function createSwarmRunLedger(): SwarmRunLedger {
-  const shell = emptyShellHealthTally()
-  return {
-    ...emptySendTally(),
-    turns: 0,
-    confirmedByOracle: {},
-    shell,
-    replays: new RunReplayStore(),
-    sourceRoutes: new SourceRouteSink(),
-  }
-}
-
-/** One kernel-settled confirmation a worker scored (receipt-bearing; `subject`: its method-exact operation, or `null`). */
-export interface MinimalConfirmation {
-  readonly oracle: string
-  readonly subject: string | null
-  /** The origin the host recorded its probe on (`null`: none attested). */
-  readonly origin: CanonicalOrigin | null
-  readonly receiptId: string
-}
-
-/** Where a session's commands run: its own container, or none (host-only scratch beside the run's one host plane). */
-export type WorkerExecutionPlane =
-  | { readonly kind: 'workspace'; readonly workspace: SwarmWorkspace }
-  | { readonly kind: 'host_only'; readonly hostPlane: RunSharedPlane }
-
-/** The run budget a session reports: the USD budget + live deadline read (epoch ms, `null` = none), or no bound at all. */
-export type WorkerRunway =
-  | {
-      readonly kind: 'bounded'
-      readonly budgetUsd: number
-      readonly deadlineMs: () => number | null
-    }
-  | { readonly kind: 'unbounded' }
-
-export interface MinimalWorkerOptions {
-  readonly rt: MinimalSwarmRuntime
-  readonly llm: SwarmLlmPort
-  /** The run's one board: notes, leads, lifecycle and receipt-deduplicated confirmations. */
-  readonly board: SwarmBoard
-  readonly ledger: SwarmRunLedger
-  readonly workerId: string
-  readonly area: string
-  readonly target: string
-  /** Durable transcript session id (one per worker). */
-  readonly sessionId: string
-  /** This worker's private host scratch dir (spills + checkpoint + explore archive); the workspace's when bound. */
-  readonly scratchDir: string
-  readonly executionPlane: WorkerExecutionPlane
-  readonly signal: AbortSignal
-  /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
-  readonly admitTurn: () => boolean
-  /** Resolved model-profile context window in tokens (`resolveProfileContextWindow`); drives the overflow guard. */
-  readonly contextWindow: number
-  /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
-  readonly toolOutputMaxBytes: number
-  /** Root (control tools, non-terminal narration) or a Root-spawned child with its brief. */
-  readonly role: role.SwarmSessionRole
-  readonly runway: WorkerRunway
-}
+export { createSwarmRunLedger, type SwarmRunLedger } from './swarm-run-ledger.ts'
+export type {
+  MinimalConfirmation,
+  MinimalWorkerOptions,
+  WorkerExecutionPlane,
+  WorkerRunway,
+} from './worker-session-options.ts'
 
 /** `empty_response`: the provider kept returning empty turns (0 tool calls, 0 text) past the glitch retries. */
 export type MinimalWorkerStopReason = 'finished' | 'budget' | 'aborted' | 'empty_response'
@@ -215,7 +162,7 @@ export interface MinimalWorkerResult {
   readonly checkpointResets: number
   readonly confirmed: readonly MinimalConfirmation[]
   readonly stopReason: MinimalWorkerStopReason
-  /** The session's final text reply, else an explicit `empty_exit` fact line (`WorkerTurnShape.exitSummary`). */
+  /** The session's `end_task` report, else its last prose or an `empty_exit` fact line (`WorkerTurnShape.exitSummary`). */
   readonly summary: string
 }
 
@@ -231,17 +178,17 @@ class MinimalCodingWorker {
   private readonly session: WorkerSession
   private turns = 0
   private toolCalls = 0
-  private finished = false // the Root's accepted `finish_scan` (ends its session after the batch commits)
+  private taskEnded = false // a sub-worker's `end_task` was accepted
   /** Last explore round number (`r<N>`); the round's script is persisted as `exchanges/r<N>.js`. */
   private exploreSeq = 0
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
   private proveSeq = 0
   private readonly progress: TurnProgress // host progress meter (its line reads `unbounded` / `none` without a runway)
+  private readonly boundary: TurnBoundaryDeps // what runs between two model calls (`turn-boundary.ts`)
+  private readonly shown = freshTurnBoundary() // what the boundary already showed this session
   private readonly workspace: SwarmWorkspace | null
   private readonly deadlineMs: () => number | null
   private emptyResets = 0 // fresh sessions the Root's spent empty-response retries opened
-  private seenResets = 0 // the checkpoint reset whose resume facts were appended
-  private roleProgress = role.FRESH_ROLE_PROGRESS // the role facts this session was already shown
   private readonly turnShape = new WorkerTurnShape()
   private readonly breach = new ContractBreachLatch()
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
@@ -250,17 +197,40 @@ class MinimalCodingWorker {
   readonly usage = new WorkerUsageTally()
   private recorder = UNRECORDED_AGENT // observes only; opened once the opening message (a Turn-0 step) is appended
   private readonly o: MinimalWorkerOptions
-  readonly toolHandlers: CodingSwarmToolHandlers = {
-    kovoRun: (argv, stdin, origin) =>
-      this.breach.watch(async () =>
-        this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
+  private readonly observer: CallObserver
+  /** Serves the builtins this session's shell commands call. */
+  readonly relayedHandlers: RelayedToolHandlers = {
+    serve: ({ builtin, argv, stdin }, run) =>
+      this.recorder.relayed({ builtin, argv, stdin, save: this.observer.save }, facts =>
+        run(this.handlersFor(facts)),
       ),
-    kovoBoard: (argv, stdin) => this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin),
-    kovoGraph: (argv, stdin) =>
-      this.refuseAfterStop('kovo-graph') ??
-      runKovoGraphBuiltin(this.scratch.shared, argv, stdin, this.swarmCounter),
-    shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(...call),
-    counter: name => this.counter(name),
+  }
+
+  /** The host builtins and shell that answer one call; `facts` takes what its timeline record says of it. */
+  private handlersFor(facts: CallFacts): CodingSwarmSessionHandlers {
+    return {
+      kovoRun: async (argv, stdin, origin) =>
+        this.refuseOutsideDuty({ builtin: 'kovo-run' }) ??
+        this.breach.watch(async () =>
+          this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin, facts), n =>
+            this.counter(n),
+          ),
+        ),
+      kovoBoard: (argv, stdin) =>
+        this.refuseAfterStop('kovo-board') ??
+        this.refuseOutsideDuty({ builtin: 'kovo-board', verb: argv[0] }) ??
+        this.kovoBoard(argv, stdin, facts),
+      kovoGraph: (argv, stdin) => {
+        facts.describe(() => ({ kind: 'code_graph' }))
+        return (
+          this.refuseAfterStop('kovo-graph') ??
+          runKovoGraphBuiltin(this.scratch.shared, argv, stdin, this.swarmCounter)
+        )
+      },
+      shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(facts, ...call),
+      endTask: summary => this.endTask(summary),
+      counter: name => this.counter(name),
+    }
   }
 
   constructor(o: MinimalWorkerOptions) {
@@ -276,16 +246,18 @@ class MinimalCodingWorker {
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.rt.hostRuntime.wallNow
     this.leads = new SourceLeadEmitter({ ...o, plane: this.scratch.shared })
+    const openedMs = this.now()
     this.shellExec = new SessionShell({
       scratch: this.scratch,
       outputsDir: this.outputsDir,
       toolOutputMaxBytes: o.toolOutputMaxBytes,
       health: new WorkerShellHealth(o.ledger.shell, o.workerId),
       signal: o.signal,
-      deadlineMs: settleDeadlineMs(this.deadlineMs() ?? undefined, this.now()), // a relayed proof round may still be settling
+      deadlineMs: () => settleDeadlineMs(this.deadlineMs() ?? undefined, openedMs), // a relayed proof round may still be settling
       now: this.now,
       counter: name => this.counter(name),
     })
+    this.observer = new CallObserver(o.rt, o.workerId, this.scratch.exploreDir)
     this.session = new WorkerSession({
       o,
       scratch: this.scratch,
@@ -299,6 +271,7 @@ class MinimalCodingWorker {
         toolCalls: this.toolCalls,
         spills: this.shellExec.spills,
       }),
+      observeRestart: (reason, restart) => this.recorder.restart(reason, restart),
     })
     this.progress = createTurnProgress({
       spendUsd: () => o.rt.telemetry.spendUsd(),
@@ -308,6 +281,16 @@ class MinimalCodingWorker {
       now: this.now,
       counter: (name, delta) => this.counter(name, delta),
     })
+    this.boundary = {
+      o,
+      session: this.session,
+      progress: this.progress,
+      swarmCounter: this.swarmCounter,
+      turns: () => this.turns,
+      beginTurn: () => this.recorder.beginTurn(this.turns + 1),
+      latestRound: () => (this.exploreSeq > 0 ? `r${this.exploreSeq}` : null),
+      readWire: this.leads.readWire,
+    }
   }
 
   async run(): Promise<MinimalWorkerResult> {
@@ -320,27 +303,10 @@ class MinimalCodingWorker {
     this.recorder = rt.loopTimeline.openAgent({ kind, sessionId, signal, scrub })
     let stopReason: MinimalWorkerStopReason = 'finished'
     for (;;) {
-      if (signal.aborted) {
-        stopReason = 'aborted'
+      const next = await runRootTurnBoundary(this.boundary, this.shown)
+      if (next.kind === 'stop') {
+        stopReason = next.reason
         break
-      }
-      this.recorder.beginTurn(this.turns + 1)
-      await this.deliverBoardDelta()
-      await session.checkpointIfOverflowing()
-      if (session.checkpointResets !== this.seenResets) await this.appendResumeFacts()
-      if (!this.o.admitTurn()) {
-        stopReason = 'budget'
-        break
-      }
-      // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact); a fresh
-      // session opens with its brief. An unbounded run has no runway to report: only its role facts carry a line.
-      if (session.sessionTurns > 0) {
-        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.roleProgress)
-        this.roleProgress = roleFacts.state
-        if (this.o.runway.kind === 'bounded' || roleFacts.text !== '') {
-          const content = `${this.progress.line(this.turns)}${roleFacts.text}`
-          await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
-        }
       }
       let res: SwarmLlmResponse
       const turnStartMs = this.now()
@@ -351,26 +317,27 @@ class MinimalCodingWorker {
             messages: session.snapshot(),
             tools: role.sessionTools(this.o.role),
             toolChoice: 'auto',
-            conversation: { id: session.conversationId(), turn: session.sessionTurns },
+            conversation: session.conversation(),
             signal,
           }),
         )
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
         else if (isRunRefusal(err)) stopReason = 'budget'
-        else if (isContextLengthRejection(err) && session.sessionTurns > 0) {
-          // Reactive twin of the proactive guard (Coordinator parity): the provider rejected the physical window
-          // (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
-          // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed.
+        else if (isPromptTooLarge(err) && (session.sessionTurns > 0 || session.isForked)) {
+          // Reactive twin of the proactive guard (Coordinator parity): the provider rejected the physical window, or
+          // Kovo its own request size limit (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
+          // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed; a forked
+          // one sheds the conversation it inherited.
           this.counter('checkpoint_reset.reactive_context_overflow')
-          await session.checkpointAndReset()
+          await session.checkpointAndReset('context_overflow')
           continue
         } else throw err
         break
       }
       this.usage.noteServed(res) // billed even when served after the stop
       if (signal.aborted) {
-        // Served after the stop: its tool calls never run, but a tool-less reply is the session's paid-for last word.
+        // Served after the stop: its tool calls never run, but a reply or `end_task` report is the paid-for last word.
         this.counter('turn.served_after_stop')
         await this.keepReplyAfterStop(res, turnStartMs)
         stopReason = 'aborted'
@@ -381,6 +348,7 @@ class MinimalCodingWorker {
       // The first turn after a checkpoint reset had only pointers to the archived results: it read no delivery yet.
       const resumed = session.checkpointResets > 0 && session.sessionTurns === 0
       if (!resumed) role.acknowledgeRoleDeliveries(this.o.role)
+      acknowledgeWorkerEvents(this.o.role, res)
       this.o.board.reads.acknowledge(workerId, session.seenSeq)
       session.noteResponse(res) // re-bases the proactive overflow estimate on the provider-reported usage
       this.o.ledger.turns += 1
@@ -393,6 +361,7 @@ class MinimalCodingWorker {
       await this.appendServedTurn(res, turnStartMs)
       if (signal.aborted) {
         if (res.toolCalls.length === 0) this.leads.finalReply(this.turnShape.reply)
+        this.turnShape.endTask(endTaskReportOf(res.toolCalls) ?? '')
         stopReason = 'aborted' // stopped while the pre-stop turn was appended: its tool calls never execute
         break
       }
@@ -409,50 +378,48 @@ class MinimalCodingWorker {
       if (res.toolCalls.length === 0) {
         // An empty glitch (0 tool calls, 0 text) is re-asked with one appended host notice, never a clean finish.
         const textOnly = this.turnShape.textOnlyTurn()
-        if (textOnly.kind === 'retry') {
+        if (textOnly.kind === 'thought_only' && role.parksOnThought(this.o.role, this.turnShape))
+          continue
+        if (textOnly.kind === 'retry' || textOnly.kind === 'thought_only') {
           this.counter('llm.empty_response_retry')
           const metadata = { emptyResponseNotice: true }
           await session.append({ role: 'user', content: textOnly.notice }, { metadata })
           continue
         }
         if (textOnly.kind === 'exhausted' && (await this.emptyResponseReset())) continue
-        // A Root reply never ends the scan; a child's second text-only reply ends its session.
-        const notice = textOnly.kind === 'reply' ? role.narrationNotice(this.o.role) : null
-        if (notice !== null) {
-          await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })
+        if (textOnly.kind === 'reply') {
+          // Narration never ends a session: the Root finishes with `finish_scan`, a child with `end_task`.
+          const after = role.afterReply(this.o.role, this.o.board)
+          if (after.kind === 'notice') {
+            const metadata = { narration: true }
+            await session.append({ role: 'user', content: after.text }, { metadata })
+          }
           continue
         }
-        if (textOnly.kind === 'reply') {
-          this.leads.finalReply(this.turnShape.reply) // persisted before the session ends
-          // A note or confirmation landed while this reply was generated: the child reads it before it may exit.
-          const late = await this.deliverBoardDelta()
-          const unread = late.some(e => e.kind !== 'lifecycle')
-          if (unread) this.counter('board.read_before_finish')
-          const warning = this.turnShape.endWarning()
-          if (warning !== null) {
-            this.counter('llm.text_only_warning')
-            const metadata = { textOnlyWarning: true }
-            await session.append({ role: 'user', content: warning }, { metadata })
-          }
-          if (unread || warning !== null) {
-            this.turnShape.holdReply()
-            continue
-          }
-        }
-        stopReason = textOnly.kind === 'exhausted' ? 'empty_response' : 'finished'
+        stopReason = 'empty_response'
         break
       }
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       this.breach.rethrow()
-      if (this.finished) break // the Root's accepted finish_scan (stopReason stays `finished`)
+      if (!signal.aborted && res.finishReason !== 'length') session.publishContext()
+      if (this.isFinished()) break // stopReason stays `finished`
     }
-    // A cut reply the stop left without its continuation is still the session's last word.
-    if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.unfinishedReply)
+    // The `end_task` report, or the prose a session stopped by something else leaves.
+    if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.lastWord)
     const { turns, toolCalls, confirmed, o } = this
     const spills = this.shellExec.spills
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
-    const summary = this.turnShape.exitSummary()
+    const summary = [this.turnShape.exitSummary(), ...this.auditedFileFacts()].join('\n')
     return { workerId, area: o.area, ...counts, confirmed, stopReason, summary }
+  }
+
+  /** The `unread=` line of each route file an auditor leaves: appended to its report once it ended, never a hold on it. */
+  private auditedFileFacts(): string[] {
+    const { role: session, ledger, workerId } = this.o
+    if (session.kind !== 'subworker' || session.duty !== 'auditor') return []
+    const files = ledger.sourceRoutes.unreadRouteFiles(workerId)
+    if (files.length > 0) this.counter('auditor.route_file_facts', files.length)
+    return files.map(unreadRouteFileLine)
   }
 
   /**
@@ -465,21 +432,8 @@ class MinimalCodingWorker {
     if (this.emptyResets >= SWARM_ROOT_EMPTY_RESPONSE_RESETS) return false
     this.emptyResets += 1
     this.counter('checkpoint_reset.root_empty_response')
-    await session.checkpointAndReset()
+    await session.checkpointAndReset('empty_response_retries')
     return true
-  }
-
-  /** Append the role's unseen board events (one `user` message) and advance the session's board cursor. */
-  private async deliverBoardDelta(): Promise<readonly SwarmBoardEvent[]> {
-    const { session } = this
-    const { cursor, events } = role.unseenBoardEvents(this.o, session.seenSeq, this.swarmCounter)
-    if (events.length > 0) {
-      const title = `Board update (#${session.seenSeq + 1}..#${cursor}):`
-      const content = [title, ...events.map(renderSwarmBoardEvent)].join('\n')
-      await session.append({ role: 'user', content })
-    }
-    session.seenSeq = cursor
-    return events
   }
 
   /** One served turn, appended verbatim with its usage. */
@@ -489,26 +443,16 @@ class MinimalCodingWorker {
 
   /** A tool-less reply served after the stop: durable lead, report summary and transcript (no counted turn). */
   private async keepReplyAfterStop(res: SwarmLlmResponse, turnStartMs: number): Promise<void> {
-    if (res.toolCalls.length > 0 || res.text.trim() === '') return
+    const report = endTaskReportOf(res.toolCalls)
+    if (report === null && (res.toolCalls.length > 0 || res.text.trim() === '')) return
     const { board, workerId } = this.o
     if (board.isDisposed()) return this.counter('turn.final_reply_after_dispose') // abandoned past the drain grace
     this.counter('turn.final_reply_after_stop')
     this.turnShape.noteTurn(res)
+    this.turnShape.endTask(report ?? '')
     board.reads.acknowledge(workerId, this.session.seenSeq)
-    this.leads.finalReply(this.turnShape.reply)
+    this.leads.finalReply(report ?? this.turnShape.reply)
     await this.appendServedTurn(res, turnStartMs)
-  }
-
-  /** A fresh `wN.rK` session's resume facts (latest `r<N>`); the role's footer re-bases to a full one. */
-  private async appendResumeFacts(): Promise<void> {
-    this.seenResets = this.session.checkpointResets
-    const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    this.roleProgress = role.FRESH_ROLE_PROGRESS
-    const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
-    await this.session.append(
-      { role: 'user', content },
-      { metadata: { checkpointResumeFacts: true } },
-    )
   }
 
   private counter(name: string, delta = 1): void {
@@ -521,26 +465,28 @@ class MinimalCodingWorker {
   private readonly toolBatch: ToolCallBatch<ToolOutput> = {
     schedule: call => role.sessionCallScheduling(this.o.role, call),
     execute: call =>
-      this.recorder.tool(call, async () => {
+      this.recorder.tool(call, async facts => {
         this.toolCalls += 1
-        const control = await role.dispatchRootControl(this.o.role, call)
-        if (control === null) return dispatchCodingSwarmToolCall(call, this.toolHandlers)
-        this.finished ||= control.finished
-        return control.output
+        const control = await role.dispatchRootControl(this.o.role, call, decision =>
+          facts.settle(() => ({ kind: 'result', result: decision })),
+        )
+        return control ?? dispatchCodingSwarmToolCall(call, this.handlersFor(facts))
       }),
     commit: async (call, out) => {
       const content = await this.shellExec.shape(out)
       const msg = { role: 'tool', tool_call_id: call.id, content } as const
       await this.session.append(msg, { toolName: call.function.name })
       role.noteRoleToolResult(this.o.role, call)
+      this.o.ledger.sourceRoutes.noteServedText(shellWordsOf(call), content)
       if (!this.o.signal.aborted) this.usage.noteActive(this.now())
     },
-    stopped: () => this.finished || this.o.signal.aborted, // an abort mid-batch skips every later call
+    stopped: () => this.isFinished() || this.o.signal.aborted, // an abort mid-batch skips every later call
     counter: name => this.swarmCounter(name),
   }
 
   /** Every command but one plain builtin call; `relayed` builtins need the workspace's relay shims. */
   private async shell(
+    facts: CallFacts,
     command: string,
     argv: string[],
     stdin: string | undefined,
@@ -553,11 +499,13 @@ class MinimalCodingWorker {
       this.counter('tool.relay_without_workspace')
       return usageError(NO_RELAY_USAGE)
     }
+    facts.describe(() => ({ kind: 'shell' })) // from here on a relayed builtin may name this call as its parent
     if (hostBuiltins === 'relayed') this.counter('tool.relay_compound')
     const sandbox = workspace?.sandbox ?? rt.sandbox
     // Unmounted host scratch / `/kovo-sdk` are invisible to the run sandbox: only those reads are served host-side.
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
       const r = await this.shellExec.exec(sandbox, command, stdin, timeout)
+      this.observer.shellAnswered(facts, r)
       // A shell command is never live-probe progress: only `kovo-run` explores advance `explores_since_prove`.
       return r.output
     }
@@ -572,13 +520,20 @@ class MinimalCodingWorker {
   }
 
   /** `kovo-run`: help, `--premise`, explore (one zero-custody round) or a proof (`kovo.prove(...)` / `--oracle`). */
-  private async kovoRun(argv: string[], stdin: string | undefined, origin: KovoRunOrigin) {
+  private async kovoRun(
+    argv: string[],
+    stdin: string | undefined,
+    origin: KovoRunOrigin,
+    facts: CallFacts,
+  ) {
     const refused = this.refuseAfterStop('kovo-run')
     if (refused !== null) return refused
     const command = parseKovoRunCommand(argv)
     // Zero-LLM help: no round, no request, no `kovo-run` count.
     if (typeof command === 'object' && command.kind === 'help')
       return { exitCode: KOVO_RUN_EXIT.ok, text: renderKovoRunHelp() }
+    if (typeof command === 'object' && command.kind === 'premise')
+      facts.describe(() => ({ kind: 'role_facts' }))
     role.countKovoRun(this.o.role, this.swarmCounter)
     if (typeof command === 'string') return this.invalidArgs(command)
     // `-e <code>` or the heredoc / stdin script: ONE script source, the same preflight + round either way.
@@ -589,13 +544,13 @@ class MinimalCodingWorker {
     const route = kovoRunRouteOf(command, script ?? '')
     this.counter(`kovo_run.route.${route}`)
     if (command.kind === 'premise') return this.kovoRunPremise(command, script)
-    if (command.kind === 'prove') return this.kovoRunProve(command, script)
+    if (command.kind === 'prove') return this.kovoRunProve(command, script, facts)
     const routeUsage = kovoRunRouteUsageError(command, route)
     if (routeUsage !== null) return this.invalidArgs(routeUsage)
-    if (route === 'explore') return this.kovoRunExplore(script, command, origin)
+    if (route === 'explore') return this.kovoRunExplore(script, command, origin, facts)
     // An inline `kovo.prove(...)` settles through the universal set settlement (bare `--prove`).
     const prove = { ...command, kind: 'prove', oracle: UNIVERSAL_PROVE_ORACLE } as const
-    return this.kovoRunProve(prove, script)
+    return this.kovoRunProve(prove, script, facts)
   }
 
   private invalidArgs(usage: string): ToolOutput {
@@ -615,6 +570,7 @@ class MinimalCodingWorker {
     script: string | undefined,
     a: KovoRunScriptCommand,
     origin: KovoRunOrigin,
+    facts: CallFacts,
   ) {
     const { rt, ledger, workerId } = this.o
     if (script === undefined)
@@ -628,6 +584,7 @@ class MinimalCodingWorker {
       this.counter('kovo_run.explore_script_stage_error')
       return kovoRunHostError('kovo-run: host error: ', err)
     }
+    this.observer.probeStarted(facts, id)
     ledger.replays.begin(workerId, id, script)
     this.progress.noteExplore()
     let out: ExploreScriptOutcome
@@ -646,10 +603,9 @@ class MinimalCodingWorker {
     } finally {
       ledger.replays.settle(workerId, id, () => readExploreStateSnapshot(this.scratch.root))
     }
+    this.observer.probeEnded(facts, id, out)
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
     tallyExploreExchanges(ledger, this.o.target, out.exchanges, n => this.counter(n))
-    // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
-    this.counter(`kovo_run.diff_settle.${out.autoSettle.kind}`)
     // The round already ran: a failed share is a host note on its outcome, never a retryable host error.
     const projections = new RoundProjections('explore', this.swarmCounter)
     projections.run('archive_share', undefined, () =>
@@ -662,6 +618,7 @@ class MinimalCodingWorker {
   private async kovoRunProve(
     args: KovoRunProveCommand,
     proofScript: string | undefined,
+    facts: CallFacts,
   ): Promise<ToolOutput> {
     const { oracle } = args
     const replays = this.o.ledger.replays.viewOf(this.o.workerId)
@@ -684,11 +641,14 @@ class MinimalCodingWorker {
     }
     if (!args.dryRun) this.progress.noteProve(this.turns)
     let outcome: ProofScriptOutcome
+    const seq = ++this.proveSeq
+    const requests = this.observer.collectProofRequests()
     try {
       outcome = await rt.kernel.runProofScript({
         oracle,
         script,
         stateSnapshot,
+        roundId: `${this.o.workerId}:p${seq}`,
         ...(args.hypothesis ? { hypothesis: args.hypothesis } : {}),
         ...(args.op ? { opId: args.op } : {}),
         ...(args.path ? { targetPath: args.path } : {}),
@@ -702,11 +662,14 @@ class MinimalCodingWorker {
       this.breach.note(err)
       this.counter('prove.error')
       return kovoRunHostError('kovo-run --prove: kernel error: ', err)
+    } finally {
+      requests.stop()
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
-    const seq = ++this.proveSeq
-    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])]
-    this.o.board.leads.observeProof(this.o.workerId, rounds, outcome)
+    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])] as const
+    const { board, workerId } = this.o
+    const observe = () => board.leads.observeProof(workerId, rounds, outcome)
+    const { leads: sealed } = watchLeads(board, observe)
     const req = {
       oracle,
       dryRun: args.dryRun,
@@ -714,29 +677,38 @@ class MinimalCodingWorker {
       output: args.json ? ('json' as const) : ('text' as const),
       savedSeq: seq,
       ...(args.mode ? { mode: args.mode } : {}),
-      ...(args.op ? { op: args.op } : {}),
       ...(target ? { target } : {}),
     }
     const r = renderProveRun(req, outcome, this.session.recipeCards)
     if (r.recipe !== undefined) this.counter('kovo_run.recipe_card')
+    let boarded: readonly BoardedClaim[] = []
     if (outcome.confirmed && !r.confirmed) {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
     } else if (r.confirmed && outcome.receiptId) {
-      // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
-      const settled = settledOracleOf(oracle, outcome)
-      const subject = confirmedSubjectOf(outcome, args.op ?? undefined)
-      const origin = attestedOriginOf(outcome)
-      const settles = settledOracleRefsOf(settled, args.mode ?? null, outcome)
-      const { receiptId } = outcome
-      this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, settles, script)
+      // A universal proof (bare `--prove`) boards every claim its set settlement confirmed, each under its own receipt.
+      const board = (claim: ProofScriptOutcome, receiptId: string) => {
+        const settled = settledOracleOf(oracle, claim)
+        const subject = confirmedSubjectOf(claim)
+        const origin = attestedOriginOf(claim)
+        const settles = settledOracleRefsOf(settled, args.mode ?? null, claim)
+        return this.boardConfirmation(
+          { oracle: settled, subject, origin, receiptId },
+          settles,
+          script,
+        )
+      }
+      boarded = [outcome, ...(outcome.additionalConfirmations ?? [])].flatMap(claim =>
+        claim.receiptId === undefined ? [] : [board(claim, claim.receiptId)],
+      )
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
     const run = { script, output: r.text, exitCode: r.exitCode, outcome, confirmed: r.confirmed }
     const at = { mode: args.mode, opKey: target ?? null, dryRun: args.dryRun }
+    const stage = { ...run, ...at }
     try {
-      this.scratch.stageProveRun(seq, { ...run, ...at }, n => this.counter(n))
+      this.scratch.stageProveRun(seq, stage, n => this.counter(n))
     } catch (err) {
       // The verdict stands (never a retryable host error); `--json` stays one parseable document (counted only).
       this.counter('kovo_run.prove_run_stage_error')
@@ -744,8 +716,32 @@ class MinimalCodingWorker {
         const notice = `[host notice] exchanges/p${seq}.json not written (this verdict is final): ${errorSummary(err)}`
         return { exitCode: r.exitCode, text: `${r.text}\n${notice}` }
       }
+    } finally {
+      this.observer.proofEnded(facts, seq, { stage, requests: requests.read(), sealed, boarded })
     }
     return { exitCode: r.exitCode, text: r.text }
+  }
+
+  /** `end_task`: accepted on its first call. The Root ends its scan with `finish_scan`. */
+  private endTask(summary: string): ToolOutput {
+    if (this.o.role.kind === 'root')
+      return usageError("end_task: a sub-worker's tool; the Root ends the scan with finish_scan")
+    this.taskEnded = true
+    this.turnShape.endTask(summary)
+    this.counter('end_task')
+    return { exitCode: 0, text: 'end_task accepted: your report is with the Root' }
+  }
+
+  /** An accepted `finish_scan` / `end_task` ends the session once its batch is committed. */
+  private isFinished(): boolean {
+    return this.taskEnded || role.isScanFinished(this.o.role)
+  }
+
+  private refuseOutsideDuty(call: DutyCall): ToolOutput | null {
+    const refusal = role.roleRefusal(this.o.role, call)
+    if (refusal === null) return null
+    this.counter('tool.refused_outside_duty')
+    return usageError(refusal)
   }
 
   /** Board one kernel receipt: deduplicated by receipt id AND `confirmationDedupKey` (one evidence set never scores twice). */
@@ -753,23 +749,29 @@ class MinimalCodingWorker {
     c: MinimalConfirmation,
     settles: readonly OracleRef[],
     script: string,
-  ): void {
+  ): BoardedClaim {
     const { board, ledger, workerId } = this.o
     const input = agenticConfirmationOf(board, workerId, { ...c, settles }, script)
-    if (recordBoardConfirmation(board, ledger, input, this.swarmCounter).kind === 'boarded') {
-      this.confirmed.push(c)
-      this.counter('confirmed')
-    } else this.counter('confirmed.duplicate')
+    const { value, leads } = watchLeads(board, () =>
+      recordBoardConfirmation(board, ledger, input, this.swarmCounter),
+    )
+    const scored = value.kind === 'boarded'
+    if (scored) this.confirmed.push(c)
+    this.counter(scored ? 'confirmed' : 'confirmed.duplicate')
+    return { oracle: c.oracle, receiptId: c.receiptId, scored, leads }
   }
 
   private refuseAfterStop(builtin: string): ToolOutput | null {
     if (this.o.signal.aborted) this.counter('tool.refused_after_abort') // relayed: until unbind
     return this.o.signal.aborted ? usageError(`${builtin}: refused: the run was aborted`) : null
   }
-  private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {
+  private kovoBoard(argv: string[], stdin: string | undefined, facts: CallFacts): ToolOutput {
     this.counter('tool.kovo_board')
     try {
-      return this.leads.runBoardCommand(argv, stdin)
+      const run = () => this.leads.runBoardCommand(argv, stdin)
+      const { value, leads } = watchLeads(this.o.board, run)
+      facts.describe(() => ({ kind: 'leads_board', leads }))
+      return value
     } catch (err) {
       this.breach.note(err)
       throw err
@@ -784,7 +786,7 @@ export async function runMinimalCodingWorker(
   const { executionPlane: plane } = opts
   const unbindRelay =
     plane.kind === 'workspace'
-      ? plane.workspace.bindBuiltinRelayDispatcher(worker.toolHandlers)
+      ? plane.workspace.bindBuiltinRelayDispatcher(worker.relayedHandlers)
       : undefined
   return worker.run().finally(() => {
     unbindRelay?.()

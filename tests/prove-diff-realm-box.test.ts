@@ -1,12 +1,12 @@
 /**
- * Rung-1 (<1s, `$0`) guard for the choreography primitive's realm-value custody (`kovo.diff`): a script callback's
+ * Rung-1 (<1s, `$0`) guard for the phase engine's realm-value custody (`runDiffArms`, under every phase block): a script callback's
  * result crosses every host await sealed in its `realmCallValue` box, so host promise resolution never reads a realm
  * `then` (a getter, a Proxy trap, a thenable) outside the round watchdog. The value is unboxed only into the frozen
  * result record handed back to the script.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { kovoDiffApi, type KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
 import {
   recordScopedExchange,
   type ScriptCallback,
@@ -16,6 +16,7 @@ import {
   realmCallValue,
   unboxRealmValue,
 } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
+import { runTestArms } from './helpers/diff-arms.ts'
 
 function harness() {
   const settled = new WeakSet<object>()
@@ -46,6 +47,7 @@ function harness() {
     bind: () => {},
     view: recorded => Object.freeze({ id: recorded.exchangeId }),
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -65,12 +67,12 @@ function harness() {
   return { deps, http, sealed, hostThenReads: () => hostReads }
 }
 
-describe('kovo.diff keeps callback results boxed across host awaits', () => {
+describe('a differential keeps callback results boxed across host awaits', () => {
   it('the setup value reaches every arm and the result record unread by the host', async () => {
     const h = harness()
     const created = h.sealed('created')
     const seen: unknown[] = []
-    const res = await kovoDiffApi(h.deps)({
+    const res = await runTestArms(h.deps, {
       setup: async () => {
         await h.http('owner', 'POST', '/notes')
         return created

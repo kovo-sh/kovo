@@ -6,8 +6,7 @@
   "description": "R3-05 rejecting FP (review of kernel-r305-dj7-s3-html-json-0690627f2884-p0-cc9f7c284c). Script-channel twin of the data-attribute notice pin: an admin-only board feed write, the member probe 303s and is refused. The isolated admin readback is a text/html page that renders the record in markup (the committed control value) and whose sole embedded JSON document is a <script type=\"application/json\"> last-submission state holding the target id and the last submitted feed_url (the control value before, the refused marker after, spelled once on the page). The document is shaped like the record, but nothing on the wire shows it is the page resource, so an embedded reading never binds the marker: markup_readback_unbound (inconclusive), never confirmed and never refuted.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-markup-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "privilege_escalation",

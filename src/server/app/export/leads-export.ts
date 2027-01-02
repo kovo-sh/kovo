@@ -21,17 +21,25 @@ import {
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import type { RedactionPolicy } from '../../redact.ts'
 import type {
+  StoredAssessmentGrade,
   StoredCitedSpan,
   StoredPolicyCorroboratedAssessment,
 } from '../../storage/repos/policy-corroborated-assessments.ts'
-import {
-  isStandingSourceEvidence,
-  type StoredSourceEvidencedFinding,
-  type StoredSourceEvidenceWireWitness,
-  type StoredSourceSpan,
+import { openSourceEvidence, standingReviewedLeads } from '../../storage/repos/reviewed-leads.ts'
+import type {
+  StoredSourceEvidencedFinding,
+  StoredSourceEvidenceWireWitness,
+  StoredSourceSpan,
 } from '../../storage/repos/source-evidenced-findings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { cweOfJudgedClass } from '../../verify/judged-lead-class.ts'
+import type { StorePart } from '../../store.ts'
+import {
+  attributedAssessmentsOf,
+  type ActorPersonaStore,
+  type AttributedAssessment,
+} from './judged-actor-persona.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
 
 /** One internal investigation lead (debug RPC only). */
@@ -61,20 +69,42 @@ export interface UnverifiedLeadRecord {
   exchangeIds: string[]
 }
 
+/** A Tier 2 row's advisory CVSS v3.1 grade, as every surface shows it; all `null`: the row has none. */
+export type JudgedGradeFields = {
+  readonly [K in keyof StoredAssessmentGrade]: StoredAssessmentGrade[K] | null
+}
+
+export const judgedGradeFieldsOf = ({
+  grade,
+}: Pick<StoredPolicyCorroboratedAssessment, 'grade'>): JudgedGradeFields => ({
+  cvssScore: grade?.cvssScore ?? null,
+  cvssVector: grade?.cvssVector ?? null,
+  calibratedSeverity: grade?.calibratedSeverity ?? null,
+  effectDataClass: grade?.effectDataClass ?? null,
+})
+
 /** A Tier 2 Live Verified lead: advisory corroboration over host-attested source spans, CI exit `0`, never confirmed. */
-export interface JudgedLeadExportRecord {
+export interface JudgedLeadExportRecord extends JudgedGradeFields {
   readonly tier: typeof LIVE_VERIFIED_EXPORTED_TIER
   readonly runtimeConfirmed: false
   readonly countsTowardConfirmed: false
   readonly ciExitPolicy: 0
   readonly assessmentId: string
   readonly leadId: string
+  /** The backing lead's stored class, as `verification_leads` holds it. */
+  readonly vulnClass: string
+  /** Canonical `CWE-<number>` of the defect class verified in the cited source, else of `vulnClass`; never empty. */
+  readonly cwe: string
   readonly origin: string
   readonly method: string
   readonly pathTemplate: string
   readonly operationKey: string
+  /** The persona the host recorded as the sender of the judged request; `'unattested'` when none is on record. */
+  readonly actorPersona: string
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
-  readonly steelmanDefense: string
+  /** How sure the reviewer was (`unstated`: recorded before confidence levels were). */
+  readonly confidence: AttributedAssessment['confidence']
+  readonly reasoning: string
   readonly packetSha256: string
   readonly citedSpans: readonly StoredCitedSpan[]
 }
@@ -151,7 +181,7 @@ export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedL
 
 /** Project one persisted Judged assessment into its exported Tier 2 record (span text is never stored). */
 export function buildJudgedLeadExportRecord(
-  assessment: StoredPolicyCorroboratedAssessment,
+  assessment: AttributedAssessment,
 ): JudgedLeadExportRecord {
   return {
     tier: assessment.exportedTier,
@@ -160,12 +190,17 @@ export function buildJudgedLeadExportRecord(
     ciExitPolicy: assessment.ciExitPolicy,
     assessmentId: assessment.id,
     leadId: assessment.leadId,
+    vulnClass: assessment.standing.vulnClass,
+    cwe: cweOfJudgedClass(assessment.verifiedCitedDefectClass ?? assessment.standing.vulnClass),
+    ...judgedGradeFieldsOf(assessment),
     origin: assessment.origin,
     method: assessment.method,
     pathTemplate: assessment.pathTemplate,
     operationKey: assessment.operationKey,
+    actorPersona: assessment.actorPersona,
     label: assessment.label,
-    steelmanDefense: assessment.steelmanDefense,
+    confidence: assessment.confidence,
+    reasoning: assessment.reasoning,
     packetSha256: assessment.packetSha256,
     citedSpans: assessment.citedSpans.map(s => ({ ...s })),
   }
@@ -235,15 +270,16 @@ export function selectInternalLeads(
 }
 
 /** The run's advisory stores (the `Store` facade). */
-export interface RunLeadStores {
-  listVerificationLeadsForRun(runId: string): StoredVerificationLead[]
-  listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[]
-  listSourceEvidencedFindingsForRun(runId: string): StoredSourceEvidencedFinding[]
-}
+export type RunLeadStores = ActorPersonaStore &
+  StorePart<
+    | 'listPolicyCorroboratedAssessmentsForRun'
+    | 'listSourceEvidencedFindingsForRun'
+    | 'listVerificationLeadsForRun'
+  >
 
 /** What every user-facing surface reads: the two reviewed tiers, and the internal leads as a count. */
 export interface RunReviewedLeads {
-  readonly judged: readonly StoredPolicyCorroboratedAssessment[]
+  readonly judged: readonly AttributedAssessment[]
   readonly sourceEvidenced: readonly StoredSourceEvidencedFinding[]
   readonly internalLeadCount: number
 }
@@ -254,16 +290,11 @@ export function loadRunReviewedLeads(
   runId: string,
   inScope: (origin: string) => boolean,
 ): RunReviewedLeads {
-  const judged = stores
-    .listPolicyCorroboratedAssessmentsForRun(runId)
-    .filter(a => a.standing.kind === 'standing' && inScope(a.origin))
-  const reviewed = stores
-    .listSourceEvidencedFindingsForRun(runId)
-    .filter(f => isStandingSourceEvidence(f) && inScope(f.origin))
+  const { judged, sourceEvidenced: reviewed } = standingReviewedLeads(stores, runId, inScope)
   const stored = stores.listVerificationLeadsForRun(runId).filter(l => inScope(l.origin))
   return {
-    judged,
-    sourceEvidenced: reviewed.filter(f => f.operatorDisposition === 'open'),
+    judged: attributedAssessmentsOf(stores, runId, judged, stored),
+    sourceEvidenced: openSourceEvidence(reviewed),
     // A dismissed Tier 3 row still promoted its lead: the operator settled it, so it is not back under investigation.
     internalLeadCount: selectInternalLeads(stored, judged, reviewed).length,
   }
@@ -328,16 +359,22 @@ export function buildReviewedLeadsAppendix(
     lines.push(
       sectionHeading(LIVE_VERIFIED_EXPORTED_TIER, judged.length),
       '',
-      'Advisory corroboration over host-attested source spans (CI exit 0); not runtime-confirmed.',
+      'Advisory corroboration over host-attested source spans (CI exit 0); not runtime-confirmed. ' +
+        'The calibrated impact is a CVSS v3.1 score from recorded wire facts; it does not block CI.',
       '',
-      '| Lead | Method | Path template | Label | Steelman defense | Cited spans | Packet |',
-      '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+      '| Lead | Calibrated impact | Method | Path template | Confidence | Reasoning | Cited spans | Packet |',
+      '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     )
-    for (const j of judged)
+    for (const j of judged) {
+      const impact =
+        j.cvssScore === null || j.cvssVector === null
+          ? '—'
+          : `${j.cvssScore.toFixed(1)} ${j.calibratedSeverity} (${codeSpan(j.cvssVector, policy)})`
       lines.push(
-        `| ${cell(j.operationKey)} (live-verified) | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${cell(j.label)} | ` +
-          `${cell(j.steelmanDefense)} | ${spansOf(j.citedSpans)} | ${codeSpan(j.packetSha256, policy)} |`,
+        `| ${cell(j.operationKey)} (live-verified) | ${impact} | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${j.confidence} | ` +
+          `${cell(j.reasoning)} | ${spansOf(j.citedSpans)} | ${codeSpan(j.packetSha256, policy)} |`,
       )
+    }
     lines.push('')
   }
   if (sourceEvidenced.length) {

@@ -22,7 +22,7 @@ import {
   CANONICAL_TARGET_DIAL,
   createLoopbackTargetDial,
 } from '../src/server/core/ports/universe-dial.ts'
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 
 type Denial = Parameters<NonNullable<EgressPolicy['onDenied']>>[0]
 interface Seen {
@@ -66,6 +66,7 @@ async function openProxy(
   const proxy = await createLoopbackProxy({
     targetDial: CANONICAL_TARGET_DIAL,
     admitForward: admitAnyForward,
+    labTargetOrigin: noLabTarget,
     onDenied: event => denied.push(event),
     ...policy,
   })
@@ -74,7 +75,13 @@ async function openProxy(
 }
 
 function dialOf(forkId: string, loopbackOrigin: string, canonicalOrigin: string) {
-  const fork = createLoopbackTargetDial({ forkId, loopbackOrigin, canonicalOrigin, s0Epoch: null })
+  const fork = createLoopbackTargetDial({
+    forkId,
+    loopbackOrigin,
+    canonicalOrigin,
+    s0Epoch: null,
+    templateId: null,
+  })
   assert.ok(fork)
   return fork
 }
@@ -177,7 +184,7 @@ describe('fork-bound loopback proxy', () => {
     const [live, fork] = await Promise.all([startCopy(t, 'live'), startCopy(t, 'fork')])
     const targetDial = dialOf('fork-1', fork.origin, live.origin)
     const { proxy } = await openProxy(t, { ...OPEN, targetDial })
-    const open = { ...OPEN, admitForward: admitAnyForward }
+    const open = { ...OPEN, admitForward: admitAnyForward, labTargetOrigin: noLabTarget }
     const binding = proxy.registerContextPolicy({ ...open, targetDial: { ...targetDial } })
     const read = async () => (await get(proxy, `${live.origin}/`, binding.authorizationHeader)).body
     assert.equal(await read(), 'fork')

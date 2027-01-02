@@ -1,6 +1,6 @@
 /**
  * One wire codec for `network inspect --format '{{json .Containers}}'` (`layer: runtime`), shared by every lab sensor
- * that reads a network's member map (`lab-fork-pg-peers.ts`, `lab-proxy-egress-sink.ts`). The engines disagree on the
+ * that reads a network's member map (`lab-fork-pg-bridge.ts`, `lab-proxy-egress-sink.ts`). The engines disagree on the
  * member shape:
  *
  *   - Docker: `{ "<id>": { "Name": "app-a-1", "IPv4Address": "172.18.0.2/16", "IPv6Address": "" } }`

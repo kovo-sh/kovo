@@ -5,8 +5,9 @@
   "description": "BH95 R3-05 review 3: host-ordered pre-anchor grant split. In a stamped proof round the tenant-A owner shares a sibling annotation with a tenant-A colleague; the share is sent after the victim anchor read was sent and lands before the anchor response (seq is completion order, so it sorts before the anchor). Before BH95 `windowGrantVetoes` classified it as a scoped prior grant by seq alone, the sibling exemption held and the read confirmed. The share may have committed inside the anchor -> probe window, so it is no prior grant: must reject with `intervening_share_or_grant`. Clean twin: the same share completed before the anchor was sent stays a scoped sibling prior grant and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

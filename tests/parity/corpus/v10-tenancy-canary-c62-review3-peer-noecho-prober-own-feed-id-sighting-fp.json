@@ -5,10 +5,11 @@
   "description": "C62 R3-05 review round 3 near-miss (peer createdObjectBinding + persona-scoped E2). The victim member's create is non-echoing (it returns only the new folder id), so the probed id is bound only through W10 `createdObjectBinding`, which C62 newly runs for same-tenant peer claims. Before the probe, the prober's own activity feed already names that id (no canary), so the prober was already entitled to the folder. The sighting is id-only, so E2 must match it through the W10-bound `victimId` token, persona-scoped to the prober. `peerIsolation` must reject with `attacker_already_entitled`. Clean twin (no feed sighting) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -16,22 +16,23 @@
  * free flock alone is NOT "owner done": only a free flock whose recorded holder process has ended is (that process
  * can run no further pass). A free flock with a live or unrecorded holder is inconclusive (merge-infra-verdict.mts).
  *
- * Auto-salvage (`attachAutoSalvage`): before a merge-failed row is repaired, its full merge-gate log is planned by
- * repair-brief `planAutoSalvage`. A salvaged row carries `autoSalvage` (the 1..3 failing unleased test files appended
- * to the repair lease, rendered by `buildRepairPrompt`); an `unknown` bounce additionally gets the gate log's failing
- * test lines restored into its merge summary, and is salvaged only when the dispatcher's own classifier then reads it
- * as repairable (no hard stop, no red main). Every other outcome logs AUTO_SALVAGE_REFUSED and keeps today's path.
+ * Auto-salvage (`planAttemptSalvage`, asked by `runAutoRepair` before every attempt): the 1..3 failing test files the
+ * attempt may edit besides its own, planned by repair-brief `planAutoSalvage` from the failure THAT attempt is for.
+ * A failed pre-queue check writes no merge-gate log: its failing files come from the structured `preEnqueueFailedFiles`.
+ * Every other bounce is read from its full merge-gate log. An `unknown` bounce additionally gets the gate log's failing
+ * test lines restored into its merge summary, and is salvaged only when the dispatcher's own classifier then reads it as
+ * repairable (no hard stop, no red main). Every other outcome is refused (AUTO_SALVAGE_REFUSED) and keeps its own path.
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { classifyMergeResult } from './kovo-dispatch-merge-failure.mts'
 import {
-  type AutoSalvageLease,
   type AutoSalvagePlan,
   type LeaseHolders,
+  type SalvageFailure,
   AUTO_SALVAGE_REFUSAL,
-  autoSalvageLogLine,
   planAutoSalvage,
 } from './kovo-dispatch-repair-brief.mts'
 import {
@@ -59,7 +60,7 @@ interface QueueLock {
 type AcquireLock = (lockPath: string, waitSeconds: number) => QueueLock | null
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { acquireQueueLock, queueStateDir, queuePath, readQueue } = (await import(
-  sibling('./merge-train-queue.mjs')
+  sibling('./merge-train-queue-store.mts')
 )) as {
   acquireQueueLock: AcquireLock
   queueStateDir(env: Env): string
@@ -217,30 +218,61 @@ export function flockHeld(lockPath: string): InfraVerdict<boolean> {
 }
 
 /**
- * Waiter-side owner probe (never records a holder, never takes the claim) -> conclusive(false) while the claim is
- * held, conclusive(true) once it is free AND its recorded last holder is proven ended (boot-safe: a reused PID or
- * another boot is not the owner), else inconclusive (a live owner released between passes and may re-take the claim,
- * a missing / unreadable record, or an unreadable lock table).
+ * Who owns `stream`'s repair, read without taking the claim or recording a holder. `holding`: the claim is held.
+ * `between_passes`: it is free, but its recorded last holder is alive and may re-take it. `ended`: that holder is
+ * proven ended (boot-safe: a reused PID or another boot is not the owner). `unclaimed`: no dispatch ever took it.
+ * `unreadable`: a claim without a readable holder record, or an unreadable lock table.
  */
-function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
-  if (held.has(stream)) return conclusive(false)
+export type RepairOwner =
+  | { readonly kind: 'holding'; readonly pid: string }
+  | { readonly kind: 'between_passes'; readonly pid: string }
+  | { readonly kind: 'ended' }
+  | { readonly kind: 'unclaimed' }
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+export function readRepairOwner(stream: string, env: Env = process.env): RepairOwner {
+  if (held.has(stream)) return { kind: 'holding', pid: String(process.pid) }
   const path = repairClaimPath(stream, env)
-  return foldInfraVerdict(flockHeld(path), {
-    conclusive: (busy: boolean): InfraVerdict<boolean> =>
-      busy
-        ? conclusive(false)
-        : foldInfraVerdict(recordedHolder(path), {
-            conclusive: rec =>
-              ownerAlive(rec.pid, rec.owner)
-                ? inconclusive(
-                    'no_verdict',
-                    `claim released by live owner pid=${rec.pid} (between passes)`,
-                  )
-                : conclusive(true),
-            inconclusive,
-          }),
-    inconclusive,
+  const unreadable = (_fault: string, detail: string): RepairOwner => ({
+    kind: 'unreadable',
+    detail,
   })
+  return foldInfraVerdict(flockHeld(path), {
+    conclusive: (busy: boolean): RepairOwner => {
+      if (busy) return { kind: 'holding', pid: repairClaimOwner(path) }
+      if (!existsSync(path) && holderSnapshot(path).kind === 'absent') return { kind: 'unclaimed' }
+      return foldInfraVerdict(recordedHolder(path), {
+        conclusive: (rec: HolderRecord): RepairOwner =>
+          ownerAlive(rec.pid, rec.owner)
+            ? { kind: 'between_passes', pid: String(rec.pid) }
+            : { kind: 'ended' },
+        inconclusive: unreadable,
+      })
+    },
+    inconclusive: unreadable,
+  })
+}
+
+/** Waiter-side: only a proven-ended owner is done; a live one between passes or an unreadable one is inconclusive. */
+function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
+  const owner = readRepairOwner(stream, env)
+  switch (owner.kind) {
+    case 'holding':
+      return conclusive(false)
+    case 'ended':
+      return conclusive(true)
+    case 'between_passes':
+      return inconclusive(
+        'no_verdict',
+        `claim released by live owner pid=${owner.pid} (between passes)`,
+      )
+    case 'unclaimed':
+      return inconclusive('no_verdict', 'claim released with no holder record (ENOENT)')
+    case 'unreadable':
+      return inconclusive('no_verdict', owner.detail)
+    default:
+      return assertNever(owner)
+  }
 }
 
 function claimHandle(stream: string): RepairClaim {
@@ -442,7 +474,7 @@ const LIVE_DAG_NODE_STATUSES: ReadonlySet<string> = new Set(['pending', 'active'
  * (`activeRegistryHolds`). Rows of `self.stream` never count. An abandoned run dir (unreadable, owner dead) holds
  * nothing; an unreadable one whose owner may be live, or an unreadable registry -> null (fail closed).
  */
-function liveLeaseHolders(
+export function liveLeaseHolders(
   env: Env,
   self: { readonly stream: string; readonly branch: string | null },
 ): LeaseHolders {
@@ -480,12 +512,15 @@ function liveLeaseHolders(
   }
 }
 
-interface SalvageMerge {
-  readonly line?: string
-  readonly summary?: string
+/** The merge result fields a salvage reads. */
+type SalvageMerge = NonNullable<Parameters<typeof classifyMergeResult>[0]> & {
   readonly logPath?: string | null
 }
-type ClassifyMerge = (merge: SalvageMerge) => { repairable: boolean; reason: string }
+/** `classifyMergeResult`, passed in: a runtime import from here closes an import cycle through this module's awaits. */
+type ClassifyMerge = (merge: SalvageMerge) => {
+  readonly repairable: boolean
+  readonly reason: string
+}
 /** Verdicts a salvage may follow: `unknown` (would AUTO_REPAIR_STOP) and `fast-test` (repaired, lease widened). */
 const SALVAGE_VERDICTS: ReadonlySet<string> = new Set(['unknown', 'fast-test'])
 
@@ -503,34 +538,13 @@ function readGateLog(stream: string, logPath: string | null | undefined, say: Sa
   }
 }
 
-/**
- * The row to repair, salvaged when its bounce qualifies (see module doc): `autoSalvage` attached and, for an
- * `unknown` bounce, the failing-test evidence restored into `merge.summary`. Verdicts come from the dispatcher's own
- * `classifyMergeResult` with the kernel scope unknown (every hard stop stays armed).
- */
-async function attachAutoSalvage<R extends RepairRow>(
-  row: R,
-  deps: { readonly say: Say; readonly holders: LeaseHolders },
-): Promise<R | (R & { readonly autoSalvage: AutoSalvageLease })> {
-  const { classifyMergeResult } = (await import(sibling('./kovo-dispatch-results.mjs'))) as {
-    classifyMergeResult: ClassifyMerge
-  }
-  const merge = (row.merge ?? null) as SalvageMerge | null
-  if (!merge || !SALVAGE_VERDICTS.has(classifyMergeResult(merge).reason)) return row
-  const log = readGateLog(row.stream, merge.logPath, deps.say)
-  const planned = await planAutoSalvage(log, deps.holders)
-  const { plan, salvaged } = restoreSalvageEvidence(merge, planned, classifyMergeResult)
-  deps.say(autoSalvageLogLine(row.stream, plan))
-  return plan.kind === 'salvage' ? { ...row, merge: salvaged, autoSalvage: plan.lease } : row
-}
-
 /** An `unknown` bounce gets its failing-test lines back; still unrepairable -> refused `not_reclassified`. */
-function restoreSalvageEvidence(
-  merge: SalvageMerge,
+function restoreSalvageEvidence<M extends SalvageMerge>(
+  merge: M,
   plan: AutoSalvagePlan,
   classify: ClassifyMerge,
-): { plan: AutoSalvagePlan; salvaged: SalvageMerge } {
-  if (plan.kind !== 'salvage' || classify(merge).repairable) return { plan, salvaged: merge }
+): { readonly plan: AutoSalvagePlan; readonly merge: M } {
+  if (plan.kind !== 'salvage' || classify(merge).repairable) return { plan, merge }
   const { files } = plan.lease
   // merge-stream.sh's failure_digest shape (`first-failing-test: <file>`) plus every salvaged file.
   const evidence = [
@@ -539,17 +553,35 @@ function restoreSalvageEvidence(
   ]
   const base = merge.summary || merge.line || ''
   const salvaged = { ...merge, summary: [base, ...evidence].filter(Boolean).join('\n') }
-  if (classify(salvaged).repairable) return { plan, salvaged }
-  return {
-    plan: { kind: 'refused', reason: AUTO_SALVAGE_REFUSAL.notReclassified, files },
-    salvaged: merge,
-  }
+  if (classify(salvaged).repairable) return { plan, merge: salvaged }
+  return { plan: { kind: 'refused', reason: AUTO_SALVAGE_REFUSAL.notReclassified, files }, merge }
+}
+
+/**
+ * The salvage of the attempt that is about to repair `merge`, or null when its verdict is never salvaged. Verdicts come
+ * from the dispatcher's own `classifyMergeResult` with the kernel scope unknown (every hard stop stays armed). The
+ * returned `merge` is the given one unless an `unknown` bounce got its evidence restored.
+ */
+export async function planAttemptSalvage<M extends SalvageMerge>(
+  stream: string,
+  merge: M | null | undefined,
+  deps: { readonly say: Say; readonly holders: LeaseHolders; readonly classify: ClassifyMerge },
+): Promise<{ readonly plan: AutoSalvagePlan; readonly merge: M } | null> {
+  if (!merge || !SALVAGE_VERDICTS.has(deps.classify(merge).reason)) return null
+  const failure: SalvageFailure =
+    merge.preEnqueueReason === 'fast-test'
+      ? {
+          kind: 'pre_queue',
+          failedFiles: merge.preEnqueueFailedFiles ?? null,
+          report: merge.summary ?? '',
+        }
+      : { kind: 'merge_gate', log: readGateLog(stream, merge.logPath, deps.say) }
+  return restoreSalvageEvidence(merge, await planAutoSalvage(failure, deps.holders), deps.classify)
 }
 
 /**
  * Settle every job row and repair each merge-failed one as soon as IT settles. `settle(job)` -> row;
- * `repairRow(row)` -> the repair result merged over the row (after `attachAutoSalvage` under the stream's claim).
- * Rows keep `jobs` order.
+ * `repairRow(row)` -> the repair result merged over the row, run under the stream's claim. Rows keep `jobs` order.
  */
 export function settleAndRepairRows<J, R extends RepairRow>(
   jobs: readonly J[],
@@ -559,23 +591,16 @@ export function settleAndRepairRows<J, R extends RepairRow>(
     readonly repairRow: (row: R) => Promise<Record<string, unknown>>
   },
 ): Promise<R[]> {
-  const { settle, attempts, repairRow, env = process.env, say = () => {} } = deps
-  const salvageThenRepair = async (row: R) => {
-    const holders = liveLeaseHolders(env, { stream: row.stream, branch: branchOf(row) })
-    return repairRow(await attachAutoSalvage(row, { say, holders }))
-  }
+  const { settle, attempts, repairRow } = deps
   return Promise.all(
     jobs.map(async job => {
       const row = await settle(job)
       if (!needsMergeRepair(row, attempts)) return row
-      const r = await withRepairClaim(row.stream, () => salvageThenRepair(row), deps)
+      const r = await withRepairClaim(row.stream, () => repairRow(row), deps)
       return r.owned ? { ...row, repairSkipped: REPAIR_OWNED_DETAIL } : { ...row, ...r.value }
     }),
   )
 }
-
-const branchOf = (row: RepairRow): string | null =>
-  typeof row.branch === 'string' && row.branch ? row.branch : null
 
 interface PlanJob {
   readonly stream: string

@@ -1,5 +1,6 @@
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../../composite-receipt.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { segmentReadings } from '../invariants/impact-step-binding.ts'
 import { isOwnerTenantKey } from '../support/tenant-nouns.ts'
 import {
   parseRoleMemberships,
@@ -17,6 +18,8 @@ import {
   isJobOrHandleStub,
   normalizeGuardPath,
   originsAgree,
+  scanTenantMarkers,
+  type TenantMarkerScan,
 } from '../../v8-oracle-families.ts'
 import {
   buildCapOriginIndex,
@@ -41,14 +44,10 @@ const exSet = (bases: string, extras: string, sfx = 'exchangeid'): StrSet =>
 export const tl = (v: string | null | undefined): string => (v ?? '').trim().toLowerCase()
 export const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isPos = (v: unknown): v is number => isNum(v) && v > 0
-export const decSeg = (s: string): string => {
-  if (!s.includes('%')) return s
-  try {
-    return decodeURIComponent(s)
-  } catch {
-    return s
-  }
-}
+/** Credit reading of one URL part: decoded when every escape decodes, else exactly as sent (never a second spelling). */
+const strictSeg = (s: string): string => segmentReadings(s, 'credit')[0]
+/** Veto text of a URL part: every reading a server may give it, one per line. Only ever searched, never matched whole. */
+export const decSeg = (s: string): string => segmentReadings(s, 'veto').join('\n')
 const pathOnly = (raw: string | null | undefined): string =>
   (raw ?? '').split(/[?#]/, 1)[0]!.replace(/\/+$/, '')
 export const rawPath = (e: HE): string => e.step.pathAndQuery ?? e.step.route ?? ''
@@ -145,7 +144,7 @@ export function resolveCompositeTerminalExchange<T extends CompositeTerminalExch
 }
 /** True when a decoded URL path segment is a dynamic resource/job/export ID, not a static route noun. */
 export function isDynamicResourceIdSegment(rawSegment: string): boolean {
-  const seg = decSeg(rawSegment.trim())
+  const seg = strictSeg(rawSegment.trim())
   if (!seg) return false
   const low = seg.toLowerCase()
   if (/^\d+$/.test(low) || UUID_SEG_RE.test(low) || HEX_ID_SEG_RE.test(low)) return true
@@ -171,7 +170,7 @@ export function normalizeCompositeTerminalEndpoint(
       .split('/')
       .map(s => {
         if (!s) return ''
-        const d = decSeg(s)
+        const d = strictSeg(s)
         return (eid && d.toLowerCase() === eid) || /^\d+$/.test(d) || isDyn(d) ? ':id' : d
       })
       .join('/'),
@@ -513,7 +512,11 @@ export function parsePersonaPrivilegeProfile(
     allTenants: new Set([...adminTenants, ...lowPrivTenants]),
   }
 }
-const normMatrixSeg = (raw: string): string => tl(decSeg(raw).split(';', 1)[0])
+const normMatrixSeg = (raw: string): string => tl(strictSeg(raw).split(';', 1)[0])
+/**
+ * The tenants a route names, as sent: an admin tenant found here also allows a prime hop, so a second spelling of a broken
+ * escape never adds one.
+ */
 export function extractRouteTenantMarkers(
   rawPathOrRoute: string | null | undefined,
   known?: StrSet,
@@ -543,17 +546,26 @@ export function extractRouteTenantMarkers(
   return out
 }
 /** Response JSON markers plus host-known CSV/TSV/KV text markers (text fallback is inert without `known`). */
-export const respTenants = (e: Entry, known?: StrSet): Set<string> =>
-  extractTenantMarkers(e.step.json, e.step.body, false, known)
+export const respTenants = (e: Entry, known?: StrSet): TenantMarkerScan =>
+  scanTenantMarkers(e.step.json, e.step.body, false, known)
 /** Veto-scope known set: every CSV/TSV/KV body token counts, so a non-host-known text tenant value stays a marker. */
 export const withTextTokens = (known: StrSet, e: Entry): StrSet =>
   e.step.json === undefined && typeof e.step.body === 'string'
     ? new Set([...known, ...e.step.body.toLowerCase().split(/[^\w.@-]+/)])
     : known
-/** Extract host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. */
-export function extractEntryTenantMarkers(entry: Entry, knownTenants?: StrSet): Set<string> {
-  const resp = respTenants(entry, knownTenants)
-  return resp.size > 0 ? resp : extractRouteTenantMarkers(rawPath(entry), knownTenants)
+/**
+ * Scan host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. `walk` stays the
+ * response's own; `respKnown` widens only the response text scan.
+ */
+export function scanEntryTenantMarkers(
+  entry: Entry,
+  knownTenants?: StrSet,
+  respKnown = knownTenants,
+): TenantMarkerScan {
+  const resp = respTenants(entry, respKnown)
+  return resp.markers.size > 0
+    ? resp
+    : { ...resp, markers: extractRouteTenantMarkers(rawPath(entry), knownTenants) }
 }
 export interface ExchangeTenantPrivilegeResult {
   forbidden: boolean
@@ -565,7 +577,7 @@ export const splitCleanSegs = (raw: string | null | undefined): string[] =>
   pathOnly(raw)
     .split('/')
     .filter(Boolean)
-    .map(s => decSeg(s).toLowerCase())
+    .map(s => strictSeg(s).toLowerCase())
 export function compareNormalizedCtrlPaths(
   cRaw: string | null | undefined,
   rRaw: string | null | undefined,

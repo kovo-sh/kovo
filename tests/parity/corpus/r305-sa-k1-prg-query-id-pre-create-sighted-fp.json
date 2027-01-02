@@ -5,8 +5,7 @@
   "description": "Clean twin of r305-sa-k1-prg-query-id-minted-token-read-tp (F-18 must reject): before the create, tenant-B was already served a page linking `/resource/view?id=<uuid>`: the value pre-existed the create, so it is no id the create minted. The owner readback and tenant-B both render the canary on that shared page; the value never identifies the object, so the PRG leg must not bind it (0 FP).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-arms.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

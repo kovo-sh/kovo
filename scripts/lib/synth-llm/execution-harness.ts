@@ -16,6 +16,7 @@ import {
 } from '../../../src/domain.ts'
 import { getAppRuntime } from '../../../src/server/app-runtime.ts'
 import { Execution } from '../../../src/server/execution.ts'
+import { createLlmTurnSource } from '../../../src/server/orchestration/run-session-turn-sources.ts'
 import { getSharedLabRunner } from '../../../src/server/lab-runner.ts'
 import type { LabFsSentinelMount } from '../../../src/server/runtime/lab/lab-runner-types.ts'
 import { listProjectPersonas } from '../../../src/server/boundary/custody/vault.ts'
@@ -183,6 +184,8 @@ export interface SynthExecutionResult {
   readonly turnsUsed: number
   readonly durableTranscriptTurns: number
   readonly verifyRejections: number
+  /** Proofs the host refused in static preflight (`coding_prove.preflight_refused`: 0 requests, no verdict row). */
+  readonly preflightRefusals: number
   readonly verifyConfirmations: number
   readonly eventKinds: Readonly<Record<string, number>>
   /** Secret-free `failedStage|errorCode` tuples of rejected verdicts (structured failure evidence). */
@@ -201,7 +204,8 @@ export interface SynthExecutionResult {
   readonly personas: readonly SynthPersonaSnapshot[]
 }
 
-const V9_WORKER_TITLE = 'Option 7 v9 Engine'
+/** Read from the product: a copy that goes stale finds no worker, and the transcript invariant (I5) then checks nothing. */
+const SWARM_WORKER_TITLE = createLlmTurnSource().worker.title
 /** `paused`: a failed persona login (`persona.auth_failed`) pauses the run; never wait out the idle budget on it. */
 const TERMINAL = new Set(['complete', 'failed', 'stopped', 'budget_paused', 'paused'])
 
@@ -245,7 +249,12 @@ export async function waitSynthRunTerminal(
 
 type EventSnapshot = Pick<
   SynthExecutionResult,
-  'eventKinds' | 'verifyRejections' | 'verifyConfirmations' | 'topRejected' | 'verifyBySource'
+  | 'eventKinds'
+  | 'verifyRejections'
+  | 'preflightRefusals'
+  | 'verifyConfirmations'
+  | 'topRejected'
+  | 'verifyBySource'
 > &
   LeadEventCounts
 
@@ -255,6 +264,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
     .all(runId) as Array<{ kind: string; detail: string | null }>
   const eventKinds: Record<string, number> = {}
   let verifyRejections = 0
+  let preflightRefusals = 0
   let verifyConfirmations = 0
   const topRejected: Record<string, number> = {}
   const verifyBySource = Object.fromEntries(
@@ -265,6 +275,13 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
   ) as Record<VerifySettlementSource | 'untagged', { confirmed: number; rejected: number }>
   for (const row of rows) {
     eventKinds[row.kind] = (eventKinds[row.kind] ?? 0) + 1
+    if (row.kind === 'coding_prove.preflight_refused' && row.detail) {
+      const { failedStage, reasonCode } = JSON.parse(row.detail) as Record<string, unknown>
+      const key = `${String(failedStage)}|${String(reasonCode)}`
+      preflightRefusals += 1
+      topRejected[key] = (topRejected[key] ?? 0) + 1
+      continue
+    }
     if (row.kind !== 'v9.option7.verify_result' || !row.detail) continue
     const d = JSON.parse(row.detail) as Record<string, unknown>
     const bySource = verifyBySource[verifySettlementSourceOf(d)]
@@ -283,6 +300,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
   return {
     eventKinds,
     verifyRejections,
+    preflightRefusals,
     verifyConfirmations,
     topRejected,
     verifyBySource,
@@ -291,7 +309,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
 }
 
 function transcriptTurns(storage: Store, runId: string): { turnsUsed: number; durable: number } {
-  const worker = storage.workerList(runId).find(w => w.title === V9_WORKER_TITLE)
+  const worker = storage.workerList(runId).find(w => w.title === SWARM_WORKER_TITLE)
   if (!worker || worker.turnsUsed === 0) return { turnsUsed: worker?.turnsUsed ?? 0, durable: 0 }
   return {
     turnsUsed: worker.turnsUsed,

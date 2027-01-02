@@ -22,10 +22,7 @@ import test from 'node:test'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { SealInput } from '../src/server/kernel/evidence-view/types.ts'
-import {
-  victimPrivateObjectHandle,
-  workerClaimObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
+import { victimPrivateObjectHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { firstSight, type SightingExchange } from '../src/server/kernel/support/first-sight.ts'
 import {
   addressedObjectId,
@@ -258,7 +255,7 @@ test('clean twins: unaddressed, listed, duplicated or unattested lookups never e
     false,
   )
   assert.equal(credits(touch(req('GET', `/api/plans?q=owner:${SLUG}`))), false)
-  const claim = touch(req('GET', `/api/plans?slug=${SLUG}`), workerClaimObjectHandle(SLUG))
+  const claim = touch(req('GET', `/api/plans?slug=${SLUG}`), { kind: 'worker_claim', claim: SLUG })
   assert.deepEqual(claim, { kind: 'undecidable', gap: 'handle_not_attested' })
   assert.equal(credits(claim), false)
 })

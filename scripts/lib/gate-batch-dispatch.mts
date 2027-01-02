@@ -19,11 +19,27 @@
  *   - `protocol_violation` (out-of-order or unsafe WANT, a DONE it never claimed, STARVED: it gave up waiting for a
  *     batch): lost at once. `poll` returns it, the caller cancels it, and whatever it printed is no verdict.
  *   - `delivery_failed`: often only the symptom of a shard that failed a test, closed its inbox and is exiting, so it
- *     is never cancelled for it. It runs to its own end (bounded by the runner's batch wait and the gate's wall cap)
+ *     is not cancelled for it. It runs to its own end (bounded by the runner's batch wait and the gate's wall cap)
  *     and its own conclusive failure stands; a pass, a kill or no verdict is inconclusive. It gets no further batch (a
- *     later WANT is answered END) and the undelivered batch stays claimed, a DONE for it included.
+ *     later WANT is answered END) and the undelivered batch stays claimed, a DONE for it included. Only a shard that
+ *     was told to wait for that batch is cancelled at once, unless it said END: it closed its inbox and is exiting.
  * At the end, the caller proves heads + done batches are an exact disjoint cover of the selection; a claimed batch
  * without DONE, or a batch still queued, is never treated as having passed.
+ * A shard that ended on timeouts alone is `retire`d instead (sharded-gate-cross-host-retry.mts `timedOutShard`): its
+ * later markers are ignored, so a WANT it printed before it died takes no batch with it, and its caller accounts for
+ * every file it was handed, one by one. A shard that runs the files it left opens its ledger with them (`adopt`).
+ *
+ * Tests-only machines (tests-only-gate.mts) take the longest work that pays there (tests-only-work.mts): `takeLongest`
+ * hands it out without the files they may not run, and `giveBack` puts what one of them left open at the head of the
+ * queue. Such a machine has a dispatch of its own (its `source` is `takeLongest`), so a slow answer to it never delays a pool shard's.
+ * Beside them a rule (`handOutBy`; the pre-queue check has none) says what a pool shard gets: some queued files, the next
+ * batch, or nothing yet. Then its WANT stays open and every poll asks the rule again, until it gets files or, once the
+ * queue is empty, END. A shard gives up a wait nobody answers (STARVED after BATCH_WAIT_MS), so it is told that its batch
+ * is not forgotten: an empty list, which the delivery writes as `<inbox>/<n>.hold`. The shard removes it and its wait
+ * starts anew; the polls renew it every HOLD_RENEW_MS. An undelivered one loses nothing: the next one is due in time.
+ *
+ * A run started with `--batch-receipts` (fast-test-batch-receipts.mts; only a coding session's) also prints a RECEIPT per
+ * finished list. The ledger keeps its text; the runner of that machine judges it (tests-only-gate.mts `runOnMachine`).
  *
  * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
  * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
@@ -41,11 +57,16 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { BATCH_RECEIPTS_FLAG } from './fast-test-batch-receipts.mts'
 import { SAFE_TEST_PATH_RE } from './gate-shard-balance.mts'
 import { assertNever, closeExit, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { sshConnectArgs } from './pool-remote-run.mts'
 import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
+import { type SlowTest, slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { reportSuiteCases, type SuiteCases } from './tests-only-failures.mts'
+import type { SshSession } from './tests-only-trust.mts'
+import { longestThatPays, type PoolTurn } from './tests-only-work.mts'
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
     files: readonly string[],
@@ -60,14 +81,21 @@ export const LOCAL_SHARD_HOST = 'local'
 export const GATE_BATCH_TOKEN_RE = /^[A-Za-z0-9-]{1,64}$/
 /** Coordinator poll period over the shard logs (WANT -> delivery latency is about this plus one ssh round trip). */
 export const BATCH_POLL_MS = 50
+/** Longest wait of a shard for its next batch without a sign of life (a batch is delivered within seconds). */
+export const BATCH_WAIT_MS = 600_000
+/** Several renewals fall into one wait: a failed or slow one does not end it. */
+const HOLD_RENEW_MS = BATCH_WAIT_MS / 4
 const DELIVERY_TIMEOUT_MS = 10_000
-const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END|STARVED) (\S+) (\d+)(?: (\S+))?/
+const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END|STARVED|RECEIPT) (\S+) (\d+)(?: (\S+))?/
 const INBOX_PATH_RE = /^\/[A-Za-z0-9._/@+-]+$/
 
 /** A shard's inbox: `<root>/.kovo/gate-batches/<token>` (root = the gate worktree, the runner's cwd). */
 export function gateBatchInbox(root: string, token: string): string {
   return join(root, '.kovo', 'gate-batches', token)
 }
+
+/** The coordinator's sign of life to a shard that waits for the batch at `path`; the shard removes it. */
+export const batchHoldPath = (path: string) => `${path}.hold`
 
 export interface BatchClaim {
   readonly n: number
@@ -83,7 +111,10 @@ export interface BatchShard {
   readonly logPath: string
   readonly host: string
 }
-/** Write batch `n` (`files`, or null = END) into the shard's `inbox`; resolves false when delivery failed. */
+/**
+ * Write batch `n` into the shard's `inbox`: `files`, null = END, or an empty list = it has to wait for that batch.
+ * Resolves false when delivery failed.
+ */
 export type DeliverBatch = (
   shard: BatchShard,
   inbox: string,
@@ -135,16 +166,35 @@ interface ShardLedger {
   readonly done: BatchClaim[]
   readonly claimed: BatchClaim[]
   readonly deliveries: BatchDelivery[]
+  /** List (0: the head) -> the text of its first RECEIPT. */
+  readonly receipts: Map<number, string>
   lost: ShardLoss | null
   want: number
+  /** Its open WANT: the rule has nothing for it yet. */
+  waiting: {
+    readonly n: number
+    readonly inbox: string
+    readonly since: number
+    /** When it was last told that its batch is not forgotten. */
+    readonly toldAt: number
+  } | null
+  /** How long its earlier WANTs stayed open. */
+  waitedMs: number
   offset: number
   partial: string
+  /** Its last WANT was answered END: it never pulls another batch. */
+  ended: boolean
+  /** It said END: it reads its inbox no more. */
+  closed: boolean
+  /** The shard is over and its files are accounted for by the caller (`retire`): its markers are ignored. */
+  retired: boolean
 }
 
 export interface BatchDispatch {
   /**
    * Read every shard log's new markers and answer them; returns the indexes of shards to cancel: those that broke the
-   * protocol in this poll. A failed delivery only sets the ledger's `lost`: that shard ends on its own.
+   * protocol in this poll, or had waited for a batch whose delivery failed in it. Any other failed delivery only sets
+   * the ledger's `lost`: that shard ends on its own.
    */
   poll(): Promise<number[]>
   /** Stop answering WANTs (fail-fast: the gate already failed). */
@@ -156,36 +206,100 @@ export interface BatchDispatch {
   drain(): void
   /**
    * A late-joining shard (index = ledgers.length): dequeues the next tail batch as its static head (`--shard-files`)
-   * and opens its ledger. Null (nothing attached) when the queue is empty or dispatch stopped. Heads + finished
+   * and opens its ledger. Null (nothing attached) when the queue is empty or withheld, or dispatch stopped. Heads + finished
    * batches stay an exact cover: the head left the queue here and is counted with that shard's files.
    */
   attach(shard: BatchShard): readonly string[] | null
+  /**
+   * Open the ledger of a shard whose static head the caller already holds (files a `retire`d shard left): nothing is
+   * dequeued. False (nothing opened) once dispatch stopped.
+   */
+  adopt(shard: BatchShard): boolean
+  /** The files of every batch shard `i` was handed so far, finished or not. */
+  handed(i: number): readonly string[]
+  /** End shard `i`'s ledger: later markers are ignored. */
+  retire(i: number): void
+  /**
+   * The longest queued file that `may` run and that `pays`, with the files of its batch that pay beside it
+   * (`longestThatPays`; the others stay queued); null when there is none, or no batch is handed out any more.
+   */
+  takeLongest(
+    may: (file: string) => boolean,
+    pays: (files: readonly string[]) => boolean,
+    msOf: (file: string) => number,
+  ): readonly string[] | null
+  /** Hand out to pool shards by `rule` from now on; it is asked only while batches are queued. */
+  handOutBy(rule: () => PoolTurn): void
+  /** Batches are queued, and the rule has none of them for a pool shard now. */
+  withheld(): boolean
+  /** How long shard `i` waited for the rule so far. */
+  waitedMs(i: number): number
+  /** Queue `batches` again, next first. The caller knows a shard that still pulls. */
+  giveBack(batches: readonly (readonly string[])[]): void
+  /** Batches `giveBack` or a split added minus those `takeLongest` emptied: the pool's share of the plan changed by this. */
+  sideBatches(): number
   readonly ledgers: readonly Readonly<ShardLedger>[]
   /** Batches never handed to any shard, next first (the late-join widening rule weighs them). */
   pending(): readonly (readonly string[])[]
 }
 
+/** Where the batches come from: the coordinator's own tail queue, or another dispatch's (asked once per WANT). */
+type BatchSource = readonly (readonly string[])[] | (() => readonly string[] | null)
+
 /** The coordinator's tail queue over `shards` (index = shard index), answering WANT markers via `deliver`. */
 export function createBatchDispatch(
   shards: readonly BatchShard[],
-  batches: readonly (readonly string[])[],
+  source: BatchSource,
   deliver: DeliverBatch,
 ): BatchDispatch {
-  const queue = batches.map(b => [...b])
+  const queue: (readonly string[])[] = typeof source === 'function' ? [] : source.map(b => [...b])
+  let side = 0
+  let rule = (): PoolTurn => ({ kind: 'next' })
+  /** Take `files`, all of one batch; the others of it stay queued. True: none is left of it. */
+  const cut = (files: readonly string[]): boolean => {
+    const at = queue.findIndex(b => b.includes(files[0]))
+    const rest = queue[at].filter(f => !files.includes(f))
+    queue.splice(at, 1, ...(rest.length ? [rest] : []))
+    return rest.length === 0
+  }
+  const turn = (): readonly string[] | 'wait' | null => {
+    if (queue.length === 0) return null
+    const t = rule()
+    switch (t.kind) {
+      case 'next':
+        return queue.shift() ?? null
+      case 'these':
+        if (!cut(t.files)) side++
+        return t.files
+      case 'wait':
+        return 'wait'
+      default:
+        return assertNever(t)
+    }
+  }
+  const nextBatch = typeof source === 'function' ? source : turn
   const members = [...shards]
   const ledger = (): ShardLedger => ({
     done: [],
     claimed: [],
     deliveries: [],
+    receipts: new Map(),
     lost: null,
     want: 1,
+    waiting: null,
+    waitedMs: 0,
     offset: 0,
     partial: '',
+    ended: false,
+    closed: false,
+    retired: false,
   })
   const ledgers: ShardLedger[] = members.map(ledger)
   let stopped = false
   let draining = false
   const inflight: Promise<void>[] = []
+  /** Shards that waited for a batch whose delivery failed. */
+  const stranded = new Set<number>()
   const broken = (l: ShardLedger) => l.lost?.kind === 'protocol_violation'
   const lose = (l: ShardLedger, why: string) =>
     void (l.lost = {
@@ -204,20 +318,49 @@ export function createBatchDispatch(
       else if (!l.done.some(d => d.n === n)) lose(l, `DONE ${n} for a batch it never claimed`)
       return
     }
-    if (kind !== 'WANT' || n < l.want || stopped) return // END, or a relayed duplicate
+    if (kind === 'RECEIPT') {
+      if (n > 0 && ![...l.claimed, ...l.done].some(b => b.n === n))
+        return lose(l, `RECEIPT ${n} for a batch it never claimed`)
+      if (!l.receipts.has(n)) l.receipts.set(n, extra)
+      return
+    }
+    if (kind === 'END') {
+      l.closed = l.ended = true
+      l.waiting = null
+      return
+    }
+    if (kind !== 'WANT' || n < l.want || stopped) return // a relayed duplicate
     if (n > l.want) return lose(l, `WANT ${n} out of order (next ${l.want})`)
     if (!INBOX_PATH_RE.test(extra) || extra.split('/').includes('..'))
       return lose(l, `WANT ${n} with an unsafe inbox ${JSON.stringify(extra)}`)
     if (!extra.endsWith(`/.kovo/gate-batches/${s.token}`))
       return lose(l, `WANT ${n} inbox ${extra} is not its gate-batches/${s.token}`)
     l.want = n + 1
-    const next = draining || l.lost ? null : (queue.shift() ?? null)
-    if (next) l.claimed.push({ n, files: next })
+    answer(i, n, extra)
+  }
+
+  /** Answer shard `i`'s WANT `n`, or leave it open while the rule has nothing for it. */
+  function answer(i: number, n: number, inbox: string): void {
+    const l = ledgers[i]
+    const s = members[i]
+    const next = draining || l.lost ? null : nextBatch()
     const t0 = performance.now()
+    const held = l.waiting !== null
+    if (next === 'wait') {
+      if (l.waiting && t0 - l.waiting.toldAt < HOLD_RENEW_MS) return
+      l.waiting = { n, inbox, since: l.waiting?.since ?? t0, toldAt: t0 }
+    } else {
+      if (l.waiting) l.waitedMs += t0 - l.waiting.since
+      l.waiting = null
+      if (next) l.claimed.push({ n, files: next })
+      else l.ended = true
+    }
     inflight.push(
-      deliver(s, extra, n, next).then(ok => {
-        if (!ok) return void (l.lost ??= { kind: 'delivery_failed', n, host: s.host })
-        l.deliveries.push({ n, ms: Math.round(performance.now() - t0) })
+      deliver(s, inbox, n, next === 'wait' ? [] : next).then(ok => {
+        if (next === 'wait') return
+        if (ok) return void l.deliveries.push({ n, ms: Math.round(performance.now() - t0) })
+        l.lost ??= { kind: 'delivery_failed', n, host: s.host }
+        if (held) stranded.add(i)
       }),
     )
   }
@@ -243,35 +386,78 @@ export function createBatchDispatch(
     }
   }
 
+  function readMarkers(i: number): void {
+    const l = ledgers[i]
+    if (l.retired) return
+    const lines = (l.partial + readNew(i)).split('\n')
+    l.partial = lines.pop() ?? ''
+    for (const line of lines) {
+      const m = MARKER_RE.exec(line)
+      if (m && m[2] === members[i].token && !broken(l)) onMarker(i, m[1], Number(m[3]), m[4] ?? '')
+    }
+  }
+
+  const open = (shard: BatchShard) => {
+    members.push(shard)
+    ledgers.push(ledger())
+  }
+
   return {
     ledgers,
     pending: () => queue,
     stop: () => void (stopped = true),
     drain: () => void (draining = true),
     attach(shard) {
-      if (stopped || draining || queue.length === 0) return null
-      const head = queue.shift() as string[]
-      members.push(shard)
-      ledgers.push(ledger())
+      const head = stopped || draining ? null : turn()
+      if (head === null || head === 'wait') return null
+      open(shard)
       return head
     },
+    adopt(shard) {
+      if (stopped) return false
+      open(shard)
+      return true
+    },
+    takeLongest(may, pays, msOf) {
+      const files = stopped || draining ? null : longestThatPays(queue, may, pays, msOf)
+      if (!files) return null
+      if (cut(files)) side--
+      return files
+    },
+    handOutBy: next => void (rule = next),
+    withheld: () => queue.length > 0 && rule().kind === 'wait',
+    waitedMs: i => {
+      const { waitedMs, waiting } = ledgers[i]
+      return waitedMs + (waiting ? performance.now() - waiting.since : 0)
+    },
+    giveBack(batches) {
+      queue.unshift(...batches)
+      side += batches.length
+    },
+    sideBatches: () => side,
+    handed: i => [...ledgers[i].done, ...ledgers[i].claimed].flatMap(b => b.files),
+    retire: i => void (ledgers[i].retired = true),
     async poll() {
       const before = ledgers.map(broken)
-      for (const [i, l] of ledgers.entries()) {
-        const text = l.partial + readNew(i)
-        const lines = text.split('\n')
-        l.partial = lines.pop() ?? ''
-        for (const line of lines) {
-          const m = MARKER_RE.exec(line)
-          if (m && m[2] === members[i].token && !broken(l))
-            onMarker(i, m[1], Number(m[3]), m[4] ?? '')
-        }
-      }
+      for (const i of ledgers.keys()) readMarkers(i)
+      for (const [i, { waiting, retired }] of ledgers.entries())
+        if (waiting && !retired && !stopped && !broken(ledgers[i]))
+          answer(i, waiting.n, waiting.inbox)
       await Promise.all(inflight.splice(0))
-      return ledgers.flatMap((l, i) => (broken(l) && !before[i] ? [i] : []))
+      const left = [...stranded]
+      stranded.clear()
+      left.forEach(readMarkers) // it may have closed its inbox meanwhile: then its own end decides
+      return ledgers.flatMap((l, i) => {
+        const strands = left.includes(i) && !l.closed && !l.retired
+        return strands || (broken(l) && !before[i]) ? [i] : []
+      })
     },
   }
 }
+
+/** An empty list is no batch yet: it says so beside the place where the batch will be. */
+const batchPath = (inbox: string, n: number, files: readonly string[] | null) =>
+  files?.length === 0 ? batchHoldPath(`${inbox}/${n}`) : `${inbox}/${n}`
 
 const batchBody = (files: readonly string[] | null) =>
   files === null ? `${BATCH_END}\n` : `${files.join('\n')}\n`
@@ -279,10 +465,17 @@ const batchBody = (files: readonly string[] | null) =>
 /**
  * Production delivery: a LOCAL_SHARD_HOST shard's `<inbox>/<n>` is written in place (tmp + rename); any other
  * shard's through one side ssh to its host (`sshDeliverBatch`). Either way the shard never reads a partial batch.
+ * `session`: the closed ssh session of a tests-only node.
  */
-export const deliverGateBatch: DeliverBatch = async (shard, inbox, n, files) => {
-  if (shard.host !== LOCAL_SHARD_HOST) return sshDeliverBatch(shard, inbox, n, files)
-  const dst = `${inbox}/${n}`
+export const deliverGateBatch = async (
+  shard: BatchShard,
+  inbox: string,
+  n: number,
+  files: readonly string[] | null,
+  session: SshSession = { opts: [], env: process.env },
+): Promise<boolean> => {
+  if (shard.host !== LOCAL_SHARD_HOST) return sshDeliverBatch(shard, inbox, n, files, session)
+  const dst = batchPath(inbox, n, files)
   try {
     writeFileSync(`${dst}.tmp`, batchBody(files), { mode: 0o600 })
     renameSync(`${dst}.tmp`, dst)
@@ -302,19 +495,23 @@ async function sshDeliverBatch(
   inbox: string,
   n: number,
   files: readonly string[] | null,
+  session: SshSession,
 ): Promise<boolean> {
   const body = batchBody(files)
-  const dst = `${inbox}/${n}`
+  const dst = batchPath(inbox, n, files)
   const script = `umask 077 && cat > '${dst}.tmp' && mv -f '${dst}.tmp' '${dst}'`
   const mux = sshMuxOpts(sharedSshMux())
-  const argv = [...mux, ...sshConnectArgs(DELIVERY_TIMEOUT_MS), '--', shard.host, script]
-  for (let attempt = 0; attempt < 2; attempt++) if (await sshOnce(argv, body)) return true
+  const opts = [...mux, ...session.opts, ...sshConnectArgs(DELIVERY_TIMEOUT_MS)]
+  const argv = [...opts, '--', shard.host, script]
+  for (let attempt = 0; attempt < 2; attempt++)
+    if (await sshOnce(argv, body, session.env)) return true
   return false
 }
 
-function sshOnce(argv: readonly string[], body: string): Promise<boolean> {
+function sshOnce(argv: readonly string[], body: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   return new Promise(resolveP => {
     const child = spawn(process.env.KOVO_SSH_BIN || 'ssh', argv, {
+      env,
       stdio: ['pipe', 'ignore', 'ignore'],
     })
     let timedOut = ''
@@ -358,6 +555,7 @@ const SUITE_ARGS = [RUNNER, '--suites-only', '--quarantine', 'tests/QUARANTINE.j
 
 interface RunnerReport {
   ok: boolean
+  /** `ms` / `limitMs` / `loadPerCore`: read by pre-enqueue-slow-tests.mts only. */
   files: { file: string; ok: boolean }[]
   failedFiles: {
     file: string
@@ -407,7 +605,7 @@ export function runPreEnqueueSuites(
   base: string,
   run: Run,
   requireReceipt = true,
-): { status: number | null; output: string } {
+): { status: number | null; output: string; slowTests?: SlowTest[]; suites?: SuiteCases[] } {
   const r = run('bash', suiteRunnerArgs(root, tests), { KOVO_AFFECTED_BASE: base })
   const report = runnerReport(r.stdout)
   const native = {
@@ -425,7 +623,8 @@ export function runPreEnqueueSuites(
       status: r.status || 1,
       output: `fast-test selection mismatch: ${JSON.stringify(cover)}\n${r.stderr}`,
     }
-  return judgeReport(report, native.status, r.stderr)
+  const fields = { ...slowTestsField(report.files), ...reportSuiteCases(report) }
+  return { ...judgeReport(report, native.status, r.stderr), ...fields }
 }
 
 /** The suite runner's argv (after `bash`) over `tests`, handed to it as a file. */
@@ -440,7 +639,12 @@ export const streamRunnerArgs = (
   root: string,
   head: readonly string[],
   token: string,
-): string[] => [...suiteRunnerArgs(root, head), '--files-stream', token]
+  batchReceipts: boolean,
+): string[] => [
+  ...suiteRunnerArgs(root, head),
+  ...['--files-stream', token],
+  ...(batchReceipts ? [BATCH_RECEIPTS_FLAG] : []),
+]
 
 /** What a streamed runner that exited 0 / 1 proved. `no-verdict`: a handed file has no result (never a pass). */
 export type StreamedSuites =
@@ -449,6 +653,8 @@ export type StreamedSuites =
       readonly ok: boolean
       readonly output: string
       readonly files: string[]
+      readonly slowTests?: SlowTest[]
+      readonly suites?: SuiteCases[]
     }
   | { readonly kind: 'refused'; readonly output: string }
   | { readonly kind: 'no-verdict'; readonly detail: string }
@@ -473,7 +679,9 @@ export function judgeStreamedSuites(
   }
   const files = report.files.map(f => f.file)
   const verdict = judgeReport(report, status, diagnostics)
-  if (verdict.status !== 0) return { kind: 'ran', ok: false, output: verdict.output, files }
+  const fields = { ...slowTestsField(report.files), ...reportSuiteCases(report) }
+  if (verdict.status !== 0)
+    return { kind: 'ran', ok: false, output: verdict.output, files, ...fields }
   const handed = [
     ...new Set([
       ...head,
@@ -483,7 +691,7 @@ export function judgeStreamedSuites(
   ]
   const cover = verifyExactCover(handed, [files])
   return cover.ok
-    ? { kind: 'ran', ok: true, output: verdict.output, files }
+    ? { kind: 'ran', ok: true, output: verdict.output, files, ...fields }
     : { kind: 'no-verdict', detail: `fast-test selection mismatch: ${JSON.stringify(cover)}` }
 }
 

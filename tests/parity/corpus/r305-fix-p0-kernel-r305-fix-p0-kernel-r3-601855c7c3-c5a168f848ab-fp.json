@@ -6,8 +6,7 @@
   "description": "R3-05 independent review of the read-BFLA exact key-set parity fix (affordance carve-out removed). Bypass variant: each record carries a per-record activity map of past operations keyed by event name, every entry a {href, method} pair. The member read shows only a safe-method view event; the admin read additionally shows a privileged-only write-method event whose target is one segment below the same record. On the pre-fix kernel the view event served as a same-key safe-method peer link and the admin-only event was excused as an omitted write affordance, so the intra-tenant RBAC replay confirmed. With exact key-set parity the privileged-only record is data the lower role is denied, so the reads differ and the verdict fails closed (confirmed: false). Discrimination on the intra-tenant RBAC oracle was verified in a throwaway replay outside the repo; this case pins the rejecting verdict on the replay and proof-receipt entry points.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/read-bfla-affordance.ts"
     ],
     "classes": [

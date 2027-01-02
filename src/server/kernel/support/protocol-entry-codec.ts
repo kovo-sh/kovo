@@ -1,9 +1,10 @@
 /**
  * Protocol entry codec (pure, zero-I/O): one host transcript entry's request body custody, its decoded protocol request
  * and response, and the control-vs-probe semantic-denial binding of the multiplexed transports. Extracted verbatim from
- * `invariants/victim-setup-idor.ts`, which re-exports the public helpers for its importers.
+ * the retired victim-setup oracle.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import {
   hasNextActionRequestDifferential,
   nextActionRequestBodiesAgree,
@@ -17,7 +18,7 @@ import {
   inspectGraphqlRequestSlots,
   isBatchOperation,
   isProtocolReadOperation,
-  isSemanticDenial,
+  isRestReplyServed,
   isSemanticSuccess,
   typedErrorOutcome,
   type DecodedOperation,
@@ -29,11 +30,7 @@ import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import * as FG from '../fact-graph/builder.ts'
 import { isHttp2xx as is2xx, typedOutcomeIsRefusal } from '../fact-graph/predicates.ts'
-import {
-  jsonText,
-  parsedOrUndefined,
-  readResponseJson,
-} from '../invariants/victim-setup-idor-response.ts'
+import { jsonText, parsedOrUndefined, readResponseJson } from './response-json.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
@@ -190,7 +187,9 @@ export const isProtocolSucceedingEntry = (
   if (!is2xx(e.step.status)) return false
   const dReq = decodedReq ?? decodeEntryRequest(e),
     dRes = decodedRes ?? decodeEntryResponse(e, dReq)
-  return dReq.transport === 'rest' ? !isSemanticDenial(dRes) : isSemanticSuccess(dRes)
+  return dReq.transport === 'rest'
+    ? isRestReplyServed(dRes, toEntryResInput(e))
+    : isSemanticSuccess(dRes)
 }
 /** QA-7D9F4030B (n1): graph commit admission (PRG 3xx/202/5xx/no status); R3-05: a 2xx with codec substantive data (GraphQL batch) too. */
 export const isMutationPossiblyLanded = (e: HostTranscriptEntry): boolean => {
@@ -434,13 +433,44 @@ function protocolArgsFolded(e: HostTranscriptEntry, transport: string): boolean 
   }
   return false
 }
+/** The URL query text of a hop, from its first `?` (`''`: none). */
+const rawQueryOf = (e: HostTranscriptEntry): string => {
+  const rawPath = entryRawPath(e),
+    q = rawPath.indexOf('?')
+  return q < 0 ? '' : rawPath.slice(q + 1)
+}
+/** Whether a query has one reading, as the address planes read it: it decodes, and repeats no case-folded key. */
+const hasOneReading = (query: string): boolean =>
+  !query.includes('?') &&
+  !query.includes('#') &&
+  parseDecodedQueryPlane(query, { caseFoldKeys: true }).kind === 'unique'
+/**
+ * The one reading of a call's arguments, for the control binding and the owner-planted core alike: a call one of them can
+ * read and the other cannot would bind a control outside that core's refusals. JSON-RPC decodes no query pair into `args`,
+ * so its body alone is asked beside a query with one reading; the caller compares or scans that query itself.
+ */
+export function decodeEntryCallArgs(
+  e: HostTranscriptEntry,
+  req: DecodedOperation,
+): ReturnType<typeof decodeRequestArgsMeta> {
+  const input = toEntryReqInput(e)
+  if (req.transport !== 'jsonrpc') return decodeRequestArgsMeta(input, req)
+  const call = decodeRequestArgsMeta({ ...input, path: input.path.split('?', 1)[0]! }, req)
+  return { ...call, decodeSucceeded: call.decodeSucceeded && hasOneReading(rawQueryOf(e)) }
+}
 /**
  * c60-99eabd3ad7: the codec read every argument the tRPC / JSON-RPC request carries. A dropped or cut argument list
  * (multipart tRPC, scalar JSON-RPC params, positional params past the decode bound) leaves `args` empty or a prefix, equal
  * across calls on different objects; a call that carries no argument decodes. GraphQL binds on its per-slot signature.
  */
 const protocolArgsDecoded = (e: HostTranscriptEntry, req: DecodedOperation): boolean =>
-  decodeRequestArgsMeta(toEntryReqInput(e), req).decodeSucceeded
+  decodeEntryCallArgs(e, req).decodeSucceeded
+/**
+ * recall-e86cac805e: a JSON-RPC endpoint may take its scope from the URL (`/rpc?workspace=w1`), which the call's `args`
+ * never hold. Both arms must send the same query text: another value, spelling or order may address another object.
+ */
+const jsonRpcQueriesAgree = (c: HostTranscriptEntry, termEx: HostTranscriptEntry): boolean =>
+  rawQueryOf(c) === rawQueryOf(termEx)
 /** B1+B2 fail-closed control-vs-probe argument, per-slot GraphQL query text, and persisted-hash matcher. */
 export function protocolControlArgsMatch(
   c: HostTranscriptEntry,
@@ -469,7 +499,11 @@ export function protocolControlArgsMatch(
       cSlots.some((s, i) => s.canonicalSignature !== tSlots[i]!.canonicalSignature)
     )
       return NO_ARG_MATCH
-  } else if (!protocolArgsDecoded(c, cReq) || !protocolArgsDecoded(termEx, tReq)) {
+  } else if (
+    !protocolArgsDecoded(c, cReq) ||
+    !protocolArgsDecoded(termEx, tReq) ||
+    (tReq.transport === 'jsonrpc' && !jsonRpcQueriesAgree(c, termEx))
+  ) {
     return NO_ARG_MATCH
   }
   const cKeys = Object.keys(cReq.args).sort(),

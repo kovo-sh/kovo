@@ -7,8 +7,9 @@
  *
  * Markers, in order: explicit metadata (`cohort: clean_twin` from `oss-corpus-manifest.mjs`, arena `role: twin`, pack
  * `kind: clean_twin` / `variant: clean` / `cleanTwin: true`) and the warm-farm pair-suffix convention (`<app>-clean` /
- * `<app>-twin`). An un-suffixed label without twin metadata is the pair's target. When an explicit marker and the
- * suffix disagree, the cell is `unknown`.
+ * `<app>-twin`). `cleanTwin: true` wins over the cohort, which is only a split: a declared twin can be pinned
+ * `held_out_*` or `graduated_eval`. An un-suffixed label without twin metadata is the pair's target. When an explicit
+ * marker and the suffix disagree, the cell is `unknown`.
  */
 
 export const PAIR_ROLES = Object.freeze({
@@ -34,7 +35,9 @@ const TWIN_SUFFIX_RE = /-(?:twin|clean)$/
 /** Explicit metadata polarity: `true` = clean twin, `false` = target, `null` = none, `undefined` = contradiction. */
 function explicitTwin(cell: PairCell): boolean | null | undefined {
   const markers: boolean[] = []
-  if (typeof cell.cohort === 'string') markers.push(cell.cohort === 'clean_twin')
+  // A cohort names the split, so it never contradicts a declared clean twin.
+  if (typeof cell.cohort === 'string' && cell.cleanTwin !== true)
+    markers.push(cell.cohort === 'clean_twin')
   if (typeof cell.role === 'string')
     markers.push(cell.role === 'twin' || cell.role === 'clean_twin')
   if (typeof cell.kind === 'string') markers.push(cell.kind === 'clean_twin')

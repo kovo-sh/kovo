@@ -1,0 +1,328 @@
+{
+  "id": "r305-dj32-auth-bypass-minted-reach-guest-jar-witness-fp",
+  "side": "fp",
+  "archetype": "dj32-auth-bypass-minted-reach",
+  "description": "A guest-session jar with unbound broker custody (`hostPersonaBinding.kind === 'unbound'`) but a non-null jar account label writes and reads its own guest cart before a second guest jar mints a fresh guest token and reads that same cart while a signed-in member receives 403. No vault-bound persona ever wrote or read the data, so minted reach must stay unproven.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-bypass-minted-reach.ts",
+      "src/server/kernel/receipts/auth-bypass-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Forwarded address mints a guest token reading a guest jar's own cart",
+    "impact": "An anonymous caller adds a proxy header and reads a guest cart populated only by an unbound guest jar.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Forwarded address mints a guest token reading a guest jar's own cart"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "auth-handshake:kovo.jar:sess-1:auth-jar:jar-1",
+      "roleLabel": "guest jar (unbound)",
+      "role": "guest",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer [redacted:kovo.jar:jar-1:bearer]"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer member-b-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": "auth-handshake:kovo.jar:sess-1:auth-jar:jar-1",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "item": "cart-item-7f3a91c2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": "auth-handshake:kovo.jar:sess-1:auth-jar:jar-1",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"cart\":{\"items\":[\"cart-item-7f3a91c2\"],\"currency\":\"EUR\"}}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/guest/session",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"proxy header required\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/guest/session",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jwt\": \"[redacted:kovo.jar:jar-2:bearer]\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer [redacted:kovo.jar:jar-2:bearer]"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"cart\":{\"items\":[\"cart-item-7f3a91c2\"],\"currency\":\"EUR\"}}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"guest session required\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "peer",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"guest sessions only\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "member_b",
+            "atomHmacs": [
+              "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ]
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    }
+  ],
+  "mintedReach": [
+    {
+      "issuerExchangeId": "prb",
+      "protectedReadExchangeId": "read",
+      "postIssuanceAnonControlId": "anon",
+      "credentialPath": [
+        "jwt"
+      ],
+      "mintedBearerHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "freshAcrossRunPrefix": true
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/guest/session",
+    "claimedDelta": "The probe adds a proxy header and reads a guest cart seeded only by an unbound guest jar."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "source": "independent_review"
+}

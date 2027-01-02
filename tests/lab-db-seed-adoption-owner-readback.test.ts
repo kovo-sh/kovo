@@ -30,6 +30,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -67,7 +68,6 @@ function sqliteEngine(dbFile: string): DbPlantExecutor {
           [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`],
           '/srv',
         ])
-      if (argv[2] === 'find') return `${CONTAINER_DB_FILE}\n`
       const db = new DatabaseSync(dbFile)
       try {
         const sql = argv.at(-1)!
@@ -80,6 +80,7 @@ function sqliteEngine(dbFile: string): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: sqliteFiles([CONTAINER_DB_FILE]),
     readSession: HERMETIC_READS,
   }
 }
@@ -159,7 +160,7 @@ if (argv[0] === 'inspect') {
   process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv']))
   process.exit(0)
 }
-if (argv[0] === 'exec' && argv[2] === 'find') { process.stdout.write(${JSON.stringify(CONTAINER_DB_FILE)} + '\\n'); process.exit(0) }
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

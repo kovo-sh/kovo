@@ -5,7 +5,8 @@
   "description": "FIX-TENANCY-SIBLING-SLOT-READ rejecting twin. In an earlier round the tenant-b victim's create under parent 7 answered an opaque share token, and the tenant-a prober presented that token in the probe operation's own id slot (`GET /api/parents/7/children/<token>`, a response echoing the token and a short `1`). The sibling-read exemption admits only decimal ids in the victim-id slot, so a share token stays a redeemed capability. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

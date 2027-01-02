@@ -5,8 +5,9 @@
   "description": "VOBM-A clean twin (FP pin c): the in-place update and durable owner readback hold, but no cross-tenant boundary denial was recorded (record 45 may be a shared object), so the binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

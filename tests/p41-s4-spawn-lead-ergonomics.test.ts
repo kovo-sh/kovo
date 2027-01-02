@@ -24,11 +24,12 @@ import {
 import { settlementTransportRejection } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 
 function harness() {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const host: RootOrchestrationHost = {
@@ -36,21 +37,27 @@ function harness() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0.25,
+    mainPartMoney: () => moneyLeft(20, 0.25),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }
@@ -63,12 +70,17 @@ function harness() {
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
   const spawn = async (focus: Record<string, unknown>): Promise<string> => {
-    const args = JSON.stringify({ area: 'src/items', brief: 'check the handler', ...focus })
+    const args = JSON.stringify({
+      duty: 'prover',
+      area: 'src/items',
+      brief: 'check the handler',
+      ...focus,
+    })
     const out = await root.dispatch({
       id: 'c-spawn',
       type: 'function',
@@ -86,7 +98,7 @@ describe('spawn_worker lead focus', () => {
     for (const [i, focus] of [{ lead: 0 }, { lead: null }, { lead: undefined }].entries()) {
       const text = await spawn(focus)
       assert.ok(text.startsWith(`spawned w${i + 1} area='src/items'; `), text)
-      assert.equal(launched[i]?.mode, 'finder')
+      assert.ok(launched[i]?.brief.startsWith('[prover] '))
       assert.ok(launched[i]?.brief.endsWith('\ncheck the handler'))
       assert.ok(!launched[i]?.brief.includes('[lead]'))
     }
@@ -121,8 +133,8 @@ describe('spawn_worker lead focus', () => {
       type: 'integer',
       minimum: 1,
       description:
-        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the finder should explore around ' +
-        '(its prover is started by the host)',
+        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the prover should settle ' +
+        'first',
     })
   })
 })

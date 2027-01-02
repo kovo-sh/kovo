@@ -8,8 +8,8 @@
  *  - `ad-hoc-request-plane`: it decodes a request plane itself (`decodeMultipartEnvelope`, `extractSelectorPlanes`) or
  *    declares a local multipart framing reader (`multipartFramingValues`) instead of reading the primitive's planes;
  *  - `folded-record-read`: a module whose folded `responseJson` record is banned reads it (the primitive reads both
- *    readings of the raw wire text). `tenancy-visibility-defaults.ts` keeps its value-at-path credit reads and the
- *    union readings beside its raw sealed text, so only the plane decoders are banned there;
+ *    readings of the raw wire text). A module whose record reads are no veto plane keeps them, so only the plane decoders are
+ *    banned there;
  *  - `query-plane-dropped` (QA-CAAB-B): a conditional whose one branch reads a `.query` plane and the other does not (a
  *    hand-picked plane subset: `r.decoded ? [...r.decoded.values] : [r.query, r.bodyText]` dropped the raw query of
  *    every decoded hop, so an owner key sent only as `?<key>` never reached the owner-sent veto);
@@ -50,7 +50,6 @@ const PRIMITIVE_READERS: ReadonlySet<string> = new Set([
 /** Whether a migrated module may still read the builder's folded `responseJson` record. */
 type FoldedRecord = { readonly kind: 'banned' } | { readonly kind: 'kept'; readonly why: string }
 const MIGRATED: readonly (readonly [string, FoldedRecord])[] = [
-  [`${KERNEL}/support/owner-sent-capability.ts`, { kind: 'banned' }],
   [`${KERNEL}/causal/db-row-insert-stage.ts`, { kind: 'banned' }],
   [`${KERNEL}/support/clean-wire-refusal.ts`, { kind: 'banned' }],
   [
@@ -59,10 +58,6 @@ const MIGRATED: readonly (readonly [string, FoldedRecord])[] = [
       kind: 'kept',
       why: 'attach-exemption leaf rewrites and codec-root projections, never a veto plane',
     },
-  ],
-  [
-    `${KERNEL}/support/tenancy-visibility-defaults.ts`,
-    { kind: 'kept', why: 'value-at-path credit reads and union readings beside raw sealed text' },
   ],
 ]
 
@@ -252,9 +247,6 @@ const CLEAN: Readonly<Record<string, string>> = {
     'export const sameBody = (a, b) => sealedRequestOf(a)?.text === sealedRequestOf(b)?.text',
     '',
   ].join('\n'),
-  [`${KERNEL}/support/owner-sent-capability.ts`]: routedModule(
-    'export const sent = f => principalPlanesOf(f).request',
-  ),
   [`${KERNEL}/causal/db-row-insert-stage.ts`]: routedModule(
     'export const pub = x => [principalPlanesOf(x.fact).response.text, ...Object.values(x.fact.responseHeaders)]',
   ),
@@ -264,10 +256,6 @@ const CLEAN: Readonly<Record<string, string>> = {
   ),
   [`${KERNEL}/support/clean-wire-refusal.ts`]: routedModule(
     'export const has = f => structuredResultOf(f, principalPlanesOf(f)) === "served"',
-  ),
-  [`${KERNEL}/support/tenancy-visibility-defaults.ts`]: routedModule(
-    'export const bid = (a, b) => valueAtSamePath(a.responseJson, b.responseJson)\n' +
-      'export const served = f => structuredResultOf(f, principalPlanesOf(f)) !== "none"',
   ),
 }
 const VIOLATING: Readonly<Record<string, string>> = {
@@ -282,16 +270,14 @@ const VIOLATING: Readonly<Record<string, string>> = {
     'export const requestContainsLiteral = (f, t) => f.pathAndQuery.includes(t)',
     '',
   ].join('\n'),
-  [`${KERNEL}/support/owner-sent-capability.ts`]: [
+  [`${KERNEL}/support/clean-wire-refusal.ts`]: [
     'function multipartFramingValues(f, text) {',
     '  return decodeMultipartEnvelope(f.ct, text)?.parts ?? []',
     '}',
     'export const sent = f => [...multipartFramingValues(f, f.body), ...extractSelectorPlanes(f.args, true).values]',
+    'export const has = f => f.responseJson?.result != null',
     '',
   ].join('\n'),
-  [`${KERNEL}/support/clean-wire-refusal.ts`]: routedModule(
-    'export const has = f => principalPlanesOf(f) && f.responseJson?.result != null',
-  ),
   [`${KERNEL}/causal/db-row-insert-stage.ts`]: routedModule(
     'export const pub = x => principalPlanesOf(x.fact).response.text',
   ),

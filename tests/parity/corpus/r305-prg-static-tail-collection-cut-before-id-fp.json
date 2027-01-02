@@ -5,9 +5,10 @@
   "description": "Write mode over a server-rendered PRG create (J-N1b), near miss of the static-tail relaxation. The owner (tenant-b) submits a form create carrying the victim canary to `/tenant-b/items/new`, which answers `303 Location: /tenant-b/items/p_4119/edit` (one fresh slug id, static tail). The owner reads the edit form back twice (the second readback binds the PRG object), but the before-read is the COLLECTION listing `/tenant-b/items`, cut before the id segment, whose rows echo the victim canary. The prober (tenant-a) submits its mutation canary to `/tenant-a/items/p_4119/edit` and the owner's later read of the same listing echoes it. A listing is not the created object: a row there can come from any object the listing aggregates, so the before-read must keep the id segment (`bfSegs.length > obj.index`) and leave only static segments after it (`isStaticTail`). The slug id keeps a literal route template, so J-N2 never binds either, and the oracle rejects with `victim_object_binding_missing`. The twin with the before-read and after-read on `/tenant-b/items/p_4119` confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

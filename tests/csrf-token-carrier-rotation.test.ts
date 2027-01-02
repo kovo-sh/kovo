@@ -46,6 +46,7 @@ function stateOf(probe: ReturnType<typeof ex>) {
   const after = ex(6, { responseJson: { notes: [{ text: 'hello' }, { text: CANARY }] } })
   const state = { exchanges: [me, control, refresh, read, probe, after] }
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: state as never,
     control: control as never,
     probe: probe as never,

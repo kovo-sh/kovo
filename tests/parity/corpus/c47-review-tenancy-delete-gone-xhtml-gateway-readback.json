@@ -5,9 +5,10 @@
   "description": "C47 W0-K1 independent-review bypass variant (readback soundness). The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. The owner's JSON anchor read (application/json with a charset parameter) returned the note. An edge gateway answers the owner's afterRead with 410 Gone as application/xhtml+xml; the API never does. A gateway page never speaks for the API object, so it must not prove deletion. Must reject with `victim_canary_not_deleted`. Clean twin: a JSON 404 from the API confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/support/tenancy-window-soundness.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-window-soundness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

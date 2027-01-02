@@ -10,8 +10,8 @@
  * Allowed:
  *   - Fenced code blocks (``` or ~~~, any indent) — illustrative legacy examples and wire-format samples.
  *   - Live operator prompt / wire-format tags in `ALLOWED_TAGS` (e.g. `ACTION:`, `RELEASE:`).
- *   - Mixed-case commit trailers (`Reviewed-by:`, `Kernel-cosmetic:`, `Verdict-flip:`, `Expedited-kernel-fix:`,
- *     `Post-review:`, `Closes-post-review:`, `Agent-docs-author:`) never match the all-caps pattern.
+ *   - Mixed-case commit trailers (`Reviewed-by:`, `Kernel-cosmetic:`, `Verdict-flip:`,
+ *     `Agent-docs-author:`) never match the all-caps pattern.
  * An unclosed code fence fails closed: it would otherwise hide the rest of the file from the scan.
  *
  * Exit 0 when clean, 1 on any hit or unreadable doc.

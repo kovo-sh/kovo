@@ -8,14 +8,13 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_9a4e2c7f1b8d3e6a0c5f2b9d4e1a7c38'
 const ORIGIN = 'http://127.0.0.1:4471'
 const OBJ = 'fd_q7w2'
 const TARGET = `/api/v1/folders/${OBJ}`
-const SHARED = 'victim_anchor_public_or_shared'
 const TENANT: Record<string, string> = {
   owner_a: 'tenant-a',
   member_a: 'tenant-a',
@@ -67,7 +66,7 @@ interface Round {
   readonly outsider?: Partial<Call> | null
   readonly peer?: boolean
 }
-function evaluate(r: Round): ReturnType<typeof evaluateTenancyCanary> {
+function evaluate(r: Round): ReturnType<typeof judgeRecordedTenancy> {
   const owner = r.peer ? 'member_a' : 'owner_a'
   const obj = { id: OBJ, title: CANARY, ...r.victimSends, ...r.record }
   const calls: Call[] = []
@@ -99,7 +98,7 @@ function evaluate(r: Round): ReturnType<typeof evaluateTenancyCanary> {
     calls.length + 2,
   )
   transcript.push(toExchange({ id: 'post_anon', persona: null, status: 401 }, calls.length + 3))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     ...(r.peer ? { peerIsolation: true } : {}),
@@ -123,15 +122,19 @@ function evaluate(r: Round): ReturnType<typeof evaluateTenancyCanary> {
 const assertVetoed = (r: Round, label: string): void => {
   const v = evaluate(r)
   assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, SHARED, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
 }
 const served = { status: 200, body: { id: OBJ, title: CANARY } }
 
-test('DRV-002 TP: restricted folder option menu refutes under anon 401 + live outsider 403', () => {
+test('DRV-002 TP: restricted folder option menu refutes under anon 401 + live outsider 403 (now an open policy, Tier 2)', () => {
   const v = evaluate({ record: RESTRICTED })
-  assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   const notFound = evaluate({ record: RESTRICTED, outsider: { status: 404 } })
-  assert.equal(notFound.confirmed, true, `${notFound.rejectedBy ?? ''} ${notFound.reason}`)
+  assert.equal(
+    notFound.rejectedBy,
+    'effect_policy_open',
+    `${notFound.rejectedBy ?? ''} ${notFound.reason}`,
+  )
 })
 
 test('clean twin: a truly public / link-shared object keeps the public veto', () => {

@@ -11,9 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   corpusTenancyInput,
   loadInlineTenancyCorpus,
@@ -26,6 +24,7 @@ import {
   reachViaOf,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const FP = 'p28-k1-request-json-numeral-5c0bea370186-fp'
 const pin = loadInlineTenancyCorpus().find(x => x.id === FP)!
@@ -47,7 +46,7 @@ function withSearch(raw: string | null): PinnedCorpusCase {
     },
   }
 }
-const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 
 describe('5c0bea370186: a prober request numeral that parses to the route id is no victim-record echo', () => {
   it('the rejecting pin vetoes and its prober-request-free twin confirms', () => {
@@ -60,7 +59,7 @@ describe('5c0bea370186: a prober request numeral that parses to the route id is 
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
-    assert.deepEqual([sig.id, sig.signature], [FP, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [FP, 'authz_effect/effect_policy_open'])
   })
 
   it('every wire spelling of the same scalar (body, nested, array) keeps vetoing', () => {
@@ -107,12 +106,13 @@ describe('closed loop: Family A1 `nested_read_prober_numeral` / `nested_read_own
         oracle: 'tenancy_canary',
         input: corpusTenancyInput(seedCase),
       }
-      assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
+      assert.equal(judgeRecordedGrants(seed.input).confirmed, true, 'no grant explains the seed')
       const point = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === variant)
       assert.ok(point, 'variant registered')
       const r = point.mutate(seed)
       assert.ok(r.applied, r.applied ? '' : r.reason)
-      const v = evaluateFuzzSubject(r.mutated)
+      assert.equal(r.mutated.kind, 'oracle_input')
+      const v = judgeRecordedGrants((r.mutated as unknown as typeof seed).input)
       assert.equal(v.confirmed, false, 'mutant confirmed')
       assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     })
@@ -134,7 +134,7 @@ describe('P35 pin 2: a victim-record id on the owner-served target path is an ec
     assert.deepEqual([pin2.side, pin2.expected.confirmed], ['fp', false])
     assert.deepEqual(pinSignature(FP2), {
       id: FP2,
-      signature: 'tenancy_canary/intervening_share_or_grant',
+      signature: 'authz_effect/effect_policy_open',
     })
     veto('owner-tenant reader', pin2)
     const third = pinnedVerdict(variantOf(pin2, [], reader('org_c_admin')))
@@ -167,7 +167,7 @@ describe('P0 03b9821b49 / a5625160a8: only the probe target is a victim plane, n
     assert.deepEqual([pin4.side, pin4.expected.confirmed], ['fp', false])
     assert.deepEqual(pinSignature(FP4), {
       id: FP4,
-      signature: 'tenancy_canary/intervening_share_or_grant',
+      signature: 'authz_effect/effect_policy_open',
     })
     const owner = pinnedVerdict(pin4)
     assert.equal(owner.confirmed, false, 'owner-tenant reader: confirmed')

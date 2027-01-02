@@ -55,12 +55,11 @@ const PERSONAS: readonly LoopbackPersona[] = [
 ]
 /** An anonymous control and a forged-token probe of one admin path, both denied by the clean twin. */
 const FORGED_TOKEN_SCRIPT = `
-  kovo.bind({ control: await kovo.http('anonymous', kovo.args.path) })
-  await kovo.diff({
-    probe: () => kovo.http('anonymous', {
-      method: 'GET', url: kovo.args.path, headers: { authorization: 'Bearer kovo-invalid-probe' },
-    }),
-  })
+  await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.path))
+  await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.path, {
+    method: 'GET',
+    headers: { authorization: 'Bearer kovo-invalid-probe' },
+  }))
 `
 
 const roots: string[] = []
@@ -85,10 +84,12 @@ async function seamHarness(t: TestContext) {
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: (kind, _message, detail) => {
@@ -96,6 +97,7 @@ async function seamHarness(t: TestContext) {
         },
         storage: {
           event: () => {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: { persistSwarmLead: () => {}, factLog },
@@ -142,8 +144,8 @@ function deathMapVerifyHistogram(details: readonly Rec[]): unknown[][] {
 
 describe('rejected proof: structured reasonCode survives seam -> sqlite -> funnel reader', () => {
   for (const [oracle, expected] of [
-    // The kernel names only a `failureCode` beside its prose reason.
-    ['auth_state_machine', 'oracle_disagreement'],
+    // The kernel names its own code beside its prose reason.
+    ['auth_state_machine', 'auth_bypass_probe_not_served'],
     ['sqli', 'missing_host_boolean_pair'],
     // The kernel's reason is itself code-shaped.
     ['economic_conservation', 'missing_baseline_readback_record'],

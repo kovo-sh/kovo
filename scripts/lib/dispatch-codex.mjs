@@ -33,7 +33,9 @@
  * Workstation headroom (FIX-LOCAL-CODEX-INNER-CPU b): the local spawn runs under `nice -n 10` (inherited by every
  * tsc / node --test child), the child env carries the worker `KOVO_FAST_TEST_JOBS` cap + a default
  * `UV_THREADPOOL_SIZE=4`, and the prompt asks for `node --test --test-concurrency=4` (Node rejects that flag in
- * NODE_OPTIONS). Remote Claude workers never pass through this module; concurrent codex workers are not capped.
+ * NODE_OPTIONS). Each session and all it starts also run under the worker memory cap (child-mem-cap.mts); a kill by it
+ * exits 137 with reason `codex-oom:...`. Remote Claude workers never pass through this module; the number of concurrent
+ * codex workers is not capped.
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -46,6 +48,9 @@ import { createLogSink, resolveWorkerEnv, resolveWorkerLogPath } from '../dispat
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { withoutJobEnv } from './dispatch-job-env.mts'
+import { capInvocation } from './child-mem-cap.mts'
+import { OOM_EXIT_CODE } from './worker-memcap.mjs'
+import { resolveWorkerLauncher } from './node-runtime-pin.mts'
 import { isKovoWorktree } from './dispatch-velocity-preamble.mts'
 import { deliverablePinnedPaths, preExitMechanicalLines } from './pre-exit-mechanical-fixer.mts'
 import { excludeBrokerNodes } from './pool-registry.mts'
@@ -445,18 +450,24 @@ export function codexJobPlanFields(job, { cwd, env = process.env }) {
   }
 }
 
+/** One codex process under the worker memory cap: whatever its session starts shares the cap. */
 function spawnCodex({ cmd, args, cwd, env, input, signal, spawnImpl, sink }) {
+  const capped = capInvocation(
+    { command: cmd, args, env },
+    { role: 'codex', cwd, hostEnv: env, capKills: 'scope' },
+  )
   return new Promise(settle => {
     const collector = createCodexEventCollector()
     let done = false
     let stdinError = null
-    const finish = (code, spawnError = null) => {
+    const finish = (code, exitSignal, spawnError = null) => {
       if (done) return
       done = true
       signal?.removeEventListener('abort', onAbort)
       settle({
         code,
         spawnError,
+        memKill: capped.finish({ exitCode: code, signal: exitSignal }),
         stdinError,
         aborted: Boolean(signal?.aborted),
         events: collector.finish(),
@@ -465,11 +476,16 @@ function spawnCodex({ cmd, args, cwd, env, input, signal, spawnImpl, sink }) {
     let child
     const onAbort = () => child?.kill('SIGTERM')
     try {
-      child = spawnImpl(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+      child = spawnImpl(capped.command, capped.args, {
+        cwd,
+        env: capped.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
     } catch (err) {
-      finish(null, err?.code ?? 'spawn-throw')
+      finish(null, null, err?.code ?? 'spawn-throw')
       return
     }
+    capped.track()
     signal?.addEventListener('abort', onAbort, { once: true })
     if (signal?.aborted) onAbort()
     child.stdout.setEncoding('utf8')
@@ -478,13 +494,13 @@ function spawnCodex({ cmd, args, cwd, env, input, signal, spawnImpl, sink }) {
       collector.push(c)
     })
     child.stderr.on('data', c => sink.write(c))
-    child.on('error', err => finish(null, err?.code ?? 'spawn-error'))
+    child.on('error', err => finish(null, null, err?.code ?? 'spawn-error'))
     child.stdin.on('error', err => {
       stdinError = err?.code ?? err?.message ?? 'stdin-error'
     })
     // ChildProcess 'close' does not wait on stdin: settle only once the prompt flushed or failed (EPIPE).
     const stdinSettled = new Promise(res => finished(child.stdin, { readable: false }, () => res()))
-    child.on('close', code => void stdinSettled.then(() => finish(code)))
+    child.on('close', (code, exitSignal) => void stdinSettled.then(() => finish(code, exitSignal)))
     child.stdin.end(input)
   })
 }
@@ -521,6 +537,9 @@ function codexExit(r) {
   if (r.missingCap) return { exitCode: 1, reason: `requires_${r.missingCap}` }
   if (r.aborted) return { exitCode: ABORT_EXIT_CODE, reason: 'aborted' }
   if (r.spawnError) return { exitCode: 1, reason: `codex-spawn-error:${r.spawnError}` }
+  // Before the stdin check: a session killed mid-prompt also breaks its pipe, and the cap is the cause.
+  if (r.code !== 0 && r.memKill)
+    return { exitCode: OOM_EXIT_CODE, reason: `codex-${r.memKill}`, oom: true }
   // Checked before the exit code: codex exits non-zero on a failed turn, and the gate must stay distinguishable.
   if (r.events.error && !r.events.turnCompleted && CODEX_HARDWARE_KEY_GATE_RE.test(r.events.error))
     return { exitCode: r.code || 1, reason: CODEX_HARDWARE_KEY_GATE_REASON }
@@ -549,20 +568,24 @@ export async function runCodexWorker(o) {
   const c = resolveCodexModel(o.model, o.serviceTier)
   if (!c) throw new Error(`not a codex model: ${JSON.stringify(o.model)}`)
   const argv = codexArgvFor(mode, c, worktree)
-  const bin = resolveCodexBin(env)
+  const launcher = resolveWorkerLauncher(resolveCodexBin(env), env)
+  const bin = launcher.kind === 'direct' ? launcher.bin : resolveCodexBin(env)
   const logPath = o.logPath ?? resolveWorkerLogPath({ worktree, branch: o.stream ?? null, env })
   const startHead = mode === 'implement' ? headOf(worktree, git) : null
   const sink = createLogSink(logPath)
   let r
   try {
     // Local placement requires the `codex` capability: a missing CLI fails fast (no spawn, no host commit).
-    if (!localCodexAvailable(env)) {
-      sink.write(
-        `[dispatch-codex] ${bin}: codex CLI not found on the local node (requires_${CODEX_CAPABILITY})\n`,
-      )
+    if (launcher.kind === 'unresolved' || !localCodexAvailable(env)) {
+      const why =
+        launcher.kind === 'unresolved'
+          ? launcher.line
+          : `${bin}: codex CLI not found on the local node`
+      sink.write(`[dispatch-codex] ${why} (requires_${CODEX_CAPABILITY})\n`)
       r = {
         code: null,
         spawnError: null,
+        memKill: null,
         stdinError: null,
         aborted: false,
         missingCap: CODEX_CAPABILITY,
@@ -585,7 +608,7 @@ export async function runCodexWorker(o) {
   } finally {
     sink.close()
   }
-  const { exitCode, reason } = codexExit(r)
+  const { exitCode, reason, oom = false } = codexExit(r)
   let committed = false
   let preExitMech = []
   if (exitCode === 0 && mode === 'implement') {
@@ -604,6 +627,7 @@ export async function runCodexWorker(o) {
     return {
       exitCode,
       reason,
+      oom,
       ...ex,
       committed,
       preExitMech,

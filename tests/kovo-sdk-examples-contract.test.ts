@@ -20,6 +20,7 @@ import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   lintProofScriptBeforeRun,
@@ -44,7 +45,8 @@ const examples = Object.keys(KOVO_SDK_DOCS)
 
 /** A two-tenant run that can settle every oracle (topology / capability never refuse the call). */
 const ORACLES: ProvePreflightOracles = {
-  routesOracle: oracle => resolveOracleRoute(oracle) !== null,
+  // As `CodingProveHost.routesOracle`: the route table, or a kernel family the host settles.
+  routesOracle: oracle => resolveOracleRoute(oracle) !== null || v8FamilySpecOf(oracle) !== null,
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
   personas: UNBOUND_PERSONAS,
@@ -95,7 +97,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
   it('every example passes the --prove preflight and is dry-run ready with its contract fully literal', async () => {
     for (const e of examples) {
       const input = { oracle: e.oracle, mode: e.mode, script: e.script }
-      const refused = lintProofScriptBeforeRun(input, ORACLES)
+      const refused = await lintProofScriptBeforeRun(input, ORACLES, undefined)
       assert.equal(refused, null, `${e.name}: ${JSON.stringify(refused?.diagnostic)}`)
       const dry = await dryRunContract(input)
       assert.equal(dry.ready, true, `${e.name}: ${dry.lines.join(' | ')}`)
@@ -105,7 +107,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
     }
   })
 
-  it('every example type-checks under --strict against the generated kovo.d.ts', () => {
+  it('every example type-checks under --strict against the generated kovo.d.ts', async () => {
     const files: Record<string, string> = { '/kovo-sdk/kovo.d.ts': renderKovoSdkDts() }
     for (const e of examples) files[`/work/${e.name}`] = asRound(e.script)
     assert.deepEqual(strictDiagnostics(files), [])
@@ -118,17 +120,19 @@ describe('/kovo-sdk/examples proof scripts', () => {
       typo.some(d => d.includes("'gett' does not exist")),
       typo.join('\n'),
     )
-    const annotated = lintProofScriptBeforeRun(
+    const annotated = await lintProofScriptBeforeRun(
       {
         oracle: 'auth_bypass',
-        script: "const route: string = '/x'\nawait kovo.http('anonymous', route)",
+        script: "const route: string = '/x'\nawait kovo.users.anon.fetch(route)",
       },
       ORACLES,
+      undefined,
     )
     assert.equal(annotated, null)
   })
 
   it('every example runs a real proof round to a settlement on a stub target (never a script error)', async () => {
+    let created = 6
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'kovo-sdk-examples-contract',
@@ -138,10 +142,11 @@ describe('/kovo-sdk/examples proof scripts', () => {
         { id: 'bob', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
         { id: 'carol', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
-      send: async () => ({
+      // Every create names a new record: the two twins of a race must not share one.
+      send: async (_persona, req) => ({
         status: 200,
         headers: { 'content-type': 'application/json' },
-        body: '{"id":"7","count":1}',
+        body: JSON.stringify({ id: String(req.method === 'POST' ? ++created : created), count: 1 }),
       }),
     })
     for (const e of examples) {
@@ -150,6 +155,11 @@ describe('/kovo-sdk/examples proof scripts', () => {
       assert.equal(out.confirmed, false, detail) // the stub is no vulnerable app
       // This host binds no rendered browser: kovo.browser fails closed before any visit.
       if (out.reasonCode === 'browser_unavailable') continue
+      // Nor a cross-site origin: these two reach that exact refusal (`cross-site-transport-helpers.test.ts` runs them for real).
+      if (e.oracle === 'browser_csrf' || e.oracle === 'browser_cswsh') {
+        assert.match(out.hint ?? '', /cross_site_unavailable: test_no_rendered_browser/, detail)
+        continue
+      }
       assert.equal(out.errorClass, undefined, detail)
     }
   })

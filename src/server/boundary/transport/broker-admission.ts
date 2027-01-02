@@ -11,14 +11,12 @@ import { egressDenied } from './broker-lifecycle-custody.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
-  classifyTargetClass,
   classifyTargetLoadStatus,
   resolveThrottleCooldownMs,
   resolveThrottleScope,
   stepThrottlePacing,
   stepThrottleRecovery,
   TARGET_LOAD_POLICY_DEFAULTS,
-  type TargetClass,
   type ThrottleScope,
 } from '../../target-load-policy.ts'
 import { isApplicationErrorStatus } from './breaker-status-exemptions.ts'
@@ -29,16 +27,18 @@ import {
 } from './request-admission.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { withAbort } from './wire-helpers.ts'
+import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
+import { ForkAdmissionLanes, loadSourceOf } from './broker-fork-admission.ts'
+import { resolveRunOriginBudgetBreaker } from './origin-budget-breaker.ts'
 import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
-  BrokerCircuitOpen,
   type BrokerHttpRequest,
-  BrokerThrottled,
   type GrantScopeCheck,
+  normalizeRunKey,
   type OriginHealth,
   type PublicAddress,
   routeCircuitKey,
@@ -49,7 +49,9 @@ import {
   type RouteThrottleHealth,
   toBrokerDenied,
 } from './broker-types.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
+import { vaultHeaderGuard } from './broker-redeemed-admission.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { parseRateLimitHeaders } from './rate-limit-headers.ts'
 
@@ -69,6 +71,13 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
    */
   protected readonly originThrottleEvidence = new Map<string, OriginThrottleEvidence>()
 
+  /** Fork hops admit on their fork's own lane, so forks never pace or trip each other or the live target. */
+  protected readonly forkAdmission = new ForkAdmissionLanes((lane, runKey) => {
+    this.resetCircuit(lane)
+    this.origins.delete(lane)
+    resolveRunOriginBudgetBreaker(runKey)?.forgetForkLane(lane)
+  })
+
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
     ...args: Parameters<RequestBroker['isEphemeralTokenAuthorized']>
@@ -79,34 +88,33 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   protected abstract isRedeemedTokenAdmitted(
     ...args: Parameters<RequestBroker['isRedeemedTokenAdmitted']>
   ): ReturnType<RequestBroker['isRedeemedTokenAdmitted']>
+  protected abstract personaVaultValues(
+    ...args: Parameters<RequestBroker['personaVaultValues']>
+  ): ReturnType<RequestBroker['personaVaultValues']>
 
   /**
    * Admission lease wrapper. Callers arm the per-request wire deadline only AFTER this returns, so Retry-After / token /
-   * queue waits never consume the network timeout; an admission abort while queued (run still live) is a typed
-   * `BrokerThrottled` deferral, never a `TimeoutError` that host breakers would count as an origin hang.
+   * queue waits never consume the network timeout; an admission abort while queued (run still live) is a `throttled`
+   * refusal, never a `TimeoutError` that host breakers would count as an origin hang. A refusal of the lease itself
+   * (open circuit, or a deferral that already carries its own wait) passes through unchanged.
    */
   protected async admitWithinBudget(
     origin: string,
+    lane: string,
     run: AbortSignal,
     admission: AbortSignal,
-    lease: () => Promise<() => void>,
-  ): Promise<() => void> {
+    lease: () => Promise<Result<() => void, SlotRefusal>>,
+  ): Promise<Result<() => void, SlotRefusal>> {
     try {
       return await lease()
-    } catch (err) {
-      if (
-        run.aborted ||
-        !admission.aborted ||
-        err instanceof BrokerCircuitOpen ||
-        err instanceof KillSwitchTrippedError
-      )
-        throw err
-      const until = this.origins.get(origin)?.retryAfterUntil
-      throw new BrokerThrottled(
-        origin,
-        Math.max(0, (until ?? this.now()) - this.now()),
-        'admission queue wait exceeded its budget',
-      )
+    } catch (cause) {
+      if (run.aborted || !admission.aborted || cause instanceof KillSwitchTrippedError) throw cause
+      const until = this.origins.get(lane)?.retryAfterUntil
+      return err({
+        ...{ kind: 'throttled', origin },
+        retryAfterMs: Math.max(0, (until ?? this.now()) - this.now()),
+        detail: 'admission queue wait exceeded its budget',
+      })
     }
   }
 
@@ -114,7 +122,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     origin: string,
     status: number,
     audit: Grant['audit'],
-    meta?: {
+    meta: {
       routeTemplate?: RouteScope
       headers?: IncomingHttpHeaders
       configuredRps?: number
@@ -123,41 +131,36 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       /** A rate-limit probe's own 429 is its evidence: it arms the declared cooldown for others but never paces. */
       rawRateLimitProbe?: boolean
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
+      /** The admission lane that answered (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
+      lane: string
     },
   ) {
-    const state = this.health(origin, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
+    const { lane } = meta
+    const state = this.health(lane, meta.configuredRps ?? defaultMaxRpsPerOrigin)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold5xx =
       this.options.circuit5xxThreshold ?? TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold
     const threshold429 =
       this.options.circuit429Threshold ?? TARGET_LOAD_POLICY_DEFAULTS.circuit429Threshold
-    const targetClass =
-      meta?.targetClass ??
-      classifyTargetClass(origin, {
-        ...(this.options.targetClassOverride !== undefined
-          ? { targetClassOverride: this.options.targetClassOverride }
-          : {}),
-      })
     const statusClass = classifyTargetLoadStatus(status)
     state.errors5xx = state.errors5xx.filter(ts => now - ts < windowMs)
     state.errors429 = state.errors429.filter(ts => now - ts < windowMs)
     state.probeInduced5xx = state.probeInduced5xx.filter(ts => now - ts < windowMs)
     const echoCredit = this.liveThrottleEchoCredit(state, now, windowMs)
     // Server-declared rate-limit facts: the reset is the authoritative cooldown; the windowed quota caps recovery.
-    const declared = parseRateLimitHeaders(meta?.headers, now)
+    const declared = parseRateLimitHeaders(meta.headers, now)
     if (declared.policy !== null) state.declaredQuota = declared.policy
 
     if (statusClass === 'throttled') {
       const retryAfter = declared.resetSec
-      const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
-      const routeTemplate = meta?.routeTemplate
-      const scope = this.recordRouteThrottle(origin, routeTemplate, retryAfter, now, windowMs)
+      const configured = Math.max(1, meta.configuredRps ?? defaultMaxRpsPerOrigin)
+      const routeTemplate = meta.routeTemplate
+      const scope = this.recordRouteThrottle(lane, routeTemplate, retryAfter, now, windowMs)
       // Self-induced (exclusive burst holder) 429s never pace the shared origin; they only answer an in-flight slot.
       // A rate-limit probe's own 429 is its evidence: like a self-induced one it never paces the origin.
-      const unpaced = scope === 'self_induced' || meta?.rawRateLimitProbe === true
+      const unpaced = scope === 'self_induced' || meta.rawRateLimitProbe === true
       const step = unpaced
         ? { pacing: 'echo' as const, echoCredit: Math.max(0, echoCredit - 1) }
         : stepThrottlePacing({ echoCredit, othersInFlight: state.inFlight })
@@ -189,9 +192,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       this.emitLoadEvent(
         {
           kind: 'broker.target_throttled',
-          runId: meta?.runId ?? null,
+          runId: meta.runId ?? null,
           origin,
-          targetClass,
+          from: loadSourceOf(requireCanonicalOrigin(origin), lane),
           status,
           statusClass,
           ...(retryAfter !== null ? { retryAfterSec: retryAfter } : {}),
@@ -207,13 +210,13 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
                 }; ${rpsNote}).`
               : `${where} returned HTTP ${status} (${rpsNote}).`,
         },
-        meta?.storage,
+        meta.storage,
       )
       if (paced && scope === 'origin' && state.errors429.length >= threshold429) {
         this.armOriginThrottleCooldown(origin, state, now, windowMs, {
-          runId: meta?.runId ?? null,
-          targetClass,
-          storage: meta?.storage,
+          runId: meta.runId ?? null,
+          storage: meta.storage,
+          lane,
           status,
           declaredResetSec: retryAfter,
         })
@@ -235,7 +238,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           state,
           `Observed ${state.errors5xx.length} HTTP ${status} responses within ${Math.round(windowMs / 1000)}s.`,
           audit,
-          { runId: meta?.runId ?? null, targetClass, storage: meta?.storage, status },
+          { runId: meta.runId ?? null, storage: meta.storage, status, lane },
         )
       }
       return
@@ -252,18 +255,18 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     }
 
     if (statusClass === 'transient') {
-      const routeTemplate = meta?.routeTemplate ?? routeTemplateForPath('/')
+      const routeTemplate = meta.routeTemplate ?? routeTemplateForPath('/')
       this.recordRouteStatus(origin, routeTemplate, status, audit, {
-        runId: meta?.runId ?? null,
-        targetClass,
-        storage: meta?.storage,
+        runId: meta.runId ?? null,
+        storage: meta.storage,
+        lane,
       })
       return
     }
 
     // Any 2xx–4xx (non-429) response proves the origin is up — and that no origin-wide limiter rejected it.
     this.markOriginAnswered(state, now)
-    this.recordOriginAdmission(origin, meta?.routeTemplate, now)
+    this.recordOriginAdmission(lane, meta.routeTemplate, now)
     // Healthy response: recover an adaptive RPS cap toward the configured ceiling.
     if (statusClass === 'healthy') {
       state.throttleCooldowns = 0
@@ -271,7 +274,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         // AIMD additive increase: one `+1 req/s` step per recovery window, capped by the declared quota rate.
         const step = stepThrottleRecovery({
           adaptiveRps: state.adaptiveRps,
-          configuredRps: Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin),
+          configuredRps: Math.max(1, meta.configuredRps ?? defaultMaxRpsPerOrigin),
           // A rate decreased before this field existed anchors its first window at this response.
           lastStepAt: state.adaptiveStepAt ?? now,
           now,
@@ -285,9 +288,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     }
 
     // Any non-5xx response from a route proves half-open recovery for that route only.
-    if (status < 500 && meta?.routeTemplate) {
+    if (status < 500 && meta.routeTemplate) {
       const route = this.routeCircuits.get(
-        routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate),
+        routeCircuitKey(requireCanonicalOrigin(lane), meta.routeTemplate),
       )
       if (route) {
         route.failures = []
@@ -296,7 +299,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         route.openUntil = undefined
       }
       const throttle = this.routeThrottles.get(
-        routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate),
+        routeCircuitKey(requireCanonicalOrigin(lane), meta.routeTemplate),
       )
       if (throttle && now >= throttle.retryAfterUntil) throttle.consecutive = 0
     }
@@ -383,7 +386,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   /**
    * Origin-wide 429 exhaustion is pacing, never a breaker: the target is up and asking us to slow down. Arm an origin
    * cooldown on `retryAfterUntil` (doubling per consecutive exhaustion until a healthy response, at least the
-   * target's Retry-After) so admissions wait — or surface a typed `BrokerThrottled` past their budget — and drop the
+   * target's Retry-After) so admissions wait — or are refused as `throttled` past their budget — and drop the
    * banked burst. Never throws and never sets `openReason`: the response that tripped it is still delivered, and only
    * gateway/edge 5xx and transport failures open the hard `BrokerCircuitOpen`.
    */
@@ -394,8 +397,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     windowMs: number,
     meta: {
       runId: string | null
-      targetClass: TargetClass
       storage: SecondOrderStore | undefined
+      /** The admission lane `state` belongs to. */
+      lane: string
       status: number
       /** Server-declared reset (`parseRateLimitHeaders`); authoritative cooldown when positive. */
       declaredResetSec: number | null
@@ -415,7 +419,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         kind: 'broker.target_throttled',
         runId: meta.runId,
         origin,
-        targetClass: meta.targetClass,
+        from: loadSourceOf(requireCanonicalOrigin(origin), meta.lane),
         status: meta.status,
         statusClass: classifyTargetLoadStatus(meta.status),
         ...(meta.declaredResetSec !== null ? { retryAfterSec: meta.declaredResetSec } : {}),
@@ -459,6 +463,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     return Math.max(0, Math.max(state.retryAfterUntil ?? 0, routeUntil) - now)
   }
 
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    this.forkAdmission.disposeRun(normalizeRunKey(runId))
+  }
+
   override resetCircuit(origin?: string): void {
     super.resetCircuit(origin)
     if (origin === undefined) {
@@ -489,7 +498,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       ? (digest: string) => this.isLedgerDerivedJwsAdmitted(runKey, digest, req, grant)
       : undefined
     const isRedeemedToken = grant
-      ? (digest: string) => this.isRedeemedTokenAdmitted(runKey, digest, req, grant)
+      ? (digest: string) => this.isRedeemedTokenAdmitted(runKey, digest, req, grant, req.origin)
+      : undefined
+    const isVaultSecretValue = grant
+      ? vaultHeaderGuard(req, () => this.personaVaultValues(req, grant))
       : undefined
     const personaHandle = req.persona ?? req.personaHandle ?? null
     return {
@@ -505,10 +517,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       execMints: req.execMints,
       personaHandle,
       authMutation: req.authMutation,
-      scopeHook: req.scopeHook ?? null,
       ...(isAuthorizedEphemeralBearer ? { isAuthorizedEphemeralBearer } : {}),
       ...(isLedgerDerivedJws ? { isLedgerDerivedJws } : {}),
       ...(isRedeemedToken ? { isRedeemedToken } : {}),
+      ...(isVaultSecretValue ? { isVaultSecretValue } : {}),
       isRaceBurst: opts.raceBurst === true,
       runId: req.runId,
       assignmentId: req.assignmentId,
@@ -658,6 +670,14 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           allowHttp: true,
           // The broker already scope-admitted THIS origin, so it is the explicit local-lab grant (B5 rebind guard).
           allowLocalLabOrigin: origin => origin === validationOrigin,
+          labTargetOrigin: origin => {
+            // A sign-in provider or a page's asset host is no target: it keeps its public address.
+            const role =
+              grant.scopePolicy && defaultScopeEvaluator.originRole(grant.scopePolicy, origin)
+            const isSupport =
+              role === 'auth' || role === 'asset' || grant.pageAssetOrigin === origin
+            return localLab && !isSupport
+          },
           ...(customResolve
             ? { resolveHost: async host => (await customResolve(host)).map(a => a.address) }
             : {}),
@@ -671,7 +691,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         const reason =
           err.code === 'metadata_blocked'
             ? 'The target hostname resolved to a link-local/metadata address; cloud metadata and link-local endpoints are never permitted.'
-            : 'The target hostname did not resolve exclusively to public addresses.'
+            : err.code === 'lab_not_running' ||
+                err.code === 'public_ip_blocked' ||
+                err.code === 'dns_failed'
+              ? err.message
+              : 'The target hostname did not resolve exclusively to public addresses.'
         this.auditDenied(
           grant,
           originForAudit,

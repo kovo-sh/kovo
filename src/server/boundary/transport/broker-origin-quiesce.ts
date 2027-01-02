@@ -61,6 +61,8 @@ export interface QuiesceHopInput extends QuiesceLaneHop {
 export interface QuiesceHopGrant {
   readonly stamp: OriginQuiesceStamp
   readonly release: () => void
+  /** The hop runs on when its caller ends (`BrokerHttpRequest.askedBy`): {@link OriginQuiesceHop.outliveLease}. */
+  readonly outliveLease: () => void
 }
 
 export class BrokerOriginQuiesce {
@@ -109,9 +111,19 @@ export class BrokerOriginQuiesce {
     return this.#registry.forRun(runKey).snapshotLease(leaseToken)
   }
 
+  /** Whether a hop may still enter with `leaseToken` (`OriginQuiesceBarrier.hasLiveLease`). */
+  hasLiveLease(runKey: string, leaseToken: string): boolean {
+    return this.#registry.forRun(runKey).hasLiveLease(leaseToken)
+  }
+
   /** Read-only revocation deadline of the lease's live exclusive hold (`OriginQuiesceBarrier.holdDeadlineMs`). */
   holdDeadlineMs(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
     return this.#registry.forRun(runKey).holdDeadlineMs(leaseToken)
+  }
+
+  /** Restart the revocation clock of the lease's live exclusive hold (`OriginQuiesceBarrier.renewHold`). */
+  renewHold(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
+    return this.#registry.forRun(runKey).renewHold(leaseToken)
   }
 
   /** Close the lease window (dropping exclusivity) and return its final snapshot. */
@@ -149,7 +161,7 @@ export class BrokerOriginQuiesce {
       hop.release()
       if (ownLease) releaseHopLease(barrier, leaseToken)
     }
-    return { stamp, release }
+    return { stamp, release, outliveLease: () => hop.outliveLease() }
   }
 
   disposeRun(runKey: string): void {

@@ -2,27 +2,28 @@
  * Phase-Agnostic Orphan Reaper (`R3-07`) and the authoritative assignment-claim facade.
  *
  * The claim owner (`claimAssignment`, `ClaimHandle`, `AssignmentClaimRegistry`, lease budgeting,
- * idempotent settlement with paired chain-step co-transitions) lives in
+ * idempotent settlement) lives in
  * `storage/repos/runs-claim.ts` so `RunsRepository` reaches it without an upward import; this
  * module re-exports the SAME bindings for `Execution` (`execution.ts`) and adds the reaper.
  */
 import { settleOrReport, type SettlementErrorReporter } from './run-disposers.ts'
+import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run } from './storage/store-session.ts'
 import {
-  applyPairedStepCoTransition,
   type AssignmentClaimRegistry,
   type AssignmentClaimStore,
+  sendAsHolder,
 } from './storage/repos/runs-claim.ts'
 
 export {
   AssignmentClaimRegistry,
   claimAssignment,
+  sendAsHolder,
   type AssignmentClaimStore,
   type ClaimAssignmentInput,
   type ClaimHandle,
   type ClaimSettleInput,
   type ClaimSettleResult,
-  type ClaimTerminalOrParkedStatus,
 } from './storage/repos/runs-claim.ts'
 
 export interface ReapOrphanedRunningOptions {
@@ -94,17 +95,9 @@ export function reapOrphanedRunningAssignments(
       run.id,
       'assignment.reap_orphan',
       () => store.transaction(() => {
-        const cur = store.worker(w.id)
-        if (cur.status !== 'running' || cur.lease !== w.lease) return false
-        store.updateWorker(cur.id, {
-          status: 'failed',
-          lease: null,
-          leaseExpiresAt: null,
-          outcome: reason,
-        })
-        if (cur.phase === 'investigation' && cur.stepId) {
-          applyPairedStepCoTransition(store, run.id, cur.id, cur.stepId, 'ready', true)
-        }
+        const answer = sendAsHolder(store, w, OnWorker.Fail(), { outcome: reason })
+        if (!answer.ok) return false
+        const cur = answer.value
         store.event(
           run.id,
           'assignment.reaped',
@@ -126,31 +119,4 @@ export function reapOrphanedRunningAssignments(
   }
 
   return { reapedIds, skippedLiveHandle, skippedParkedOrNonRunning }
-}
-
-/**
- * Purge all in-memory active jobs and claim handles belonging to `runId` during
- * `Execution.cleanupRunState(runId)` so a leaked entry never keeps `isRunTrackedActive`
- * true or triggers spurious `RunDeleteBusyError` (`R3-07`).
- */
-export function purgeActiveJobsForRun<
-  T extends { assignment: { runId: string }; controller: AbortController },
->(
-  active: Map<string, T>,
-  runId: string,
-  claimRegistry?: AssignmentClaimRegistry,
-): number {
-  let removed = 0
-  for (const [id, job] of [...active.entries()]) {
-    if (job.assignment.runId !== runId) continue
-    try {
-      job.controller.abort(new Error('run state cleaned up'))
-    } catch (abortErr) {
-      void abortErr
-    }
-    active.delete(id)
-    removed += 1
-  }
-  claimRegistry?.disposeRun(runId)
-  return removed
 }

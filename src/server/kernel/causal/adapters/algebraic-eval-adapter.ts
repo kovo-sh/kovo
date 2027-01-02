@@ -10,12 +10,19 @@
  *  - citation custody: every cited exchange id resolves to exactly one ledger arm (`arm_uncited`, `ledger_duplicate`);
  *  - clock custody: every ledger span sits on one epoch, is canonical decimal with `start < end`, and no reading
  *    repeats (one strictly monotonic host clock never returns a reading twice: `span_not_monotonic`);
- *  - the shared raw-echo veto (`rawExpressionEchoExplainsOutput`): a challenge response whose echo of the expression
- *    explains the answer is never an evaluation witness (`raw_expression_echoed`).
+ *  - the operand-echo veto ({@link showsBothOperands}): a challenge response that shows both host-minted operands beside
+ *    the answer is a calculator's layout, never an evaluation witness (`raw_expression_echoed`). It reads the numbers,
+ *    not the sent spelling, anywhere in the body or a recorded `Location`: an app may trim, space or unwrap the formula.
+ * {@link evalResponseOutcomeOf} is the one fold from a recorded response to the effect's closed outcome allowlist.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
-import { rawExpressionEchoExplainsOutput } from '../../support/compute-expr-wire.ts'
+import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
+import { authDenialOf, methodRewritingRedirectStatus } from '../../../protocol/wire-outcome.ts'
+import { echoViews } from '../../support/compute-expr-wire.ts'
+import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
+import { decodeComponentOrNull, wireHeaderValues } from '../../wire-leaves.ts'
 import {
+  evalEchoPlanes,
   evaluateAlgebraicEvalEffect,
   type AlgebraicChallenge,
   type AlgebraicEvalEffectInput,
@@ -24,10 +31,54 @@ import {
   type EvalActorBoundary,
   type EvalArm,
   type EvalDelivery,
+  type EvalOutcome,
   type HostOperands,
   type LeafFrame,
   type TwinDelivery,
 } from '../effects/algebraic-eval-effect.ts'
+
+/**
+ * The one `Location` a redirect names, raw and percent-decoded. `null`: absent, repeated (as separate values or folded
+ * into one `a, b` line, whose space no URI reference holds) or carrying a malformed escape.
+ */
+function singleLocationOf(
+  locations: readonly string[],
+): { readonly raw: string; readonly decoded: string } | null {
+  const raw = locations.length === 1 ? locations[0]!.trim() : ''
+  if (raw === '' || raw.includes(', ')) return null
+  const decoded = decodeComponentOrNull(raw)
+  return decoded === null ? null : { raw, decoded }
+}
+
+/**
+ * Folds one recorded response into the effect's closed outcome allowlist, beside every `Location` it recorded. A login /
+ * SSO redirect is an auth denial; any status or redirect shape off the allowlist is `refused`.
+ */
+export function evalResponseOutcomeOf(ex: OutcomeExchange): {
+  readonly outcome: EvalOutcome
+  readonly locations: readonly string[]
+} {
+  const locations = wireHeaderValues(ex.responseHeaders).values.get('location') ?? []
+  const o = foldOutcome(ex)
+  const sealed = (outcome: EvalOutcome) => ({ outcome, locations })
+  if (outcomeIsOk(o)) return sealed({ kind: 'ok' })
+  if (authDenialOf(o).kind === 'denied') return sealed({ kind: 'auth_denied' })
+  // A wire `not_found` that is not `gone` is exactly a 404 (a 2xx envelope reading has source `envelope`).
+  if (o.kind === 'not_found' && !o.gone && o.source === 'wire')
+    return sealed({ kind: 'not_found_body', status: 404 })
+  const status = methodRewritingRedirectStatus(o)
+  if (status !== null) {
+    const at = singleLocationOf(locations)
+    if (at !== null)
+      return sealed({
+        kind: 'redirect_location',
+        status,
+        rawLocation: at.raw,
+        decodedLocation: at.decoded,
+      })
+  }
+  return sealed({ kind: 'refused', status: o.status ?? 0 })
+}
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
 type ArmId = string
@@ -54,6 +105,15 @@ export type CitedActorBoundary =
       readonly actor: 'privileged'
       readonly lowerReplay:
         | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: ArmId }
+        | {
+            readonly kind: 'observed_stored'
+            readonly privilege: 'low' | 'anon'
+            /** The fresh challenge only this store carries, in challenge A's syntax. */
+            readonly operands: HostOperands
+            readonly store: ArmId
+            readonly renders: readonly ArmId[]
+          }
+        | { readonly kind: 'replay_failed' }
         | { readonly kind: 'not_replayed' }
     }
 /** One host-sealed expression-evaluation round. */
@@ -130,13 +190,55 @@ function answerOf(ch: AlgebraicChallenge): string | null {
   }
 }
 
+/** The decimal digits of `text` in order: one reading of a number under any digit grouping or per-digit markup. */
+function digitsOf(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) if (isDigit(text.charCodeAt(i))) out += text[i]
+  return out
+}
+
+/**
+ * The response shows both operands, in any order, spelling or encoding (raw, HTML references, percent, JSON). Hex
+ * operands are read outside the answer's own occurrences, since a concatenation answer holds both.
+ */
+function showsBothOperands(
+  seen: EvalArm,
+  op: AlgebraicOp,
+  operands: Extract<HostOperands, { readonly kind: 'host_minted' }>,
+  answer: string,
+): boolean {
+  const locations = seen.response.kind === 'whole' ? seen.response.locations : []
+  const decimal = op === 'mul' || op === 'add'
+  const readings = [...evalEchoPlanes(seen), ...locations]
+    .flatMap(p => [...new Set([p, decodeHtmlCharRefs(p, 'text')])])
+    .flatMap(echoViews)
+    .map(v => (decimal ? digitsOf(v) : v.toLowerCase().split(answer).join(' ')))
+  return [operands.left, operands.right].every(n => readings.some(r => r.includes(n)))
+}
+
 const deliveryIds = (d: CitedEvalDelivery): ArmId[] =>
   d.kind === 'stored' ? [d.store, d.render] : [d.arm]
 const twinIds = (t: CitedTwin): ArmId[] => (t.kind === 'observed' ? deliveryIds(t.delivery) : [])
 
+/** The exchange ids of the lower-tier replay (none unless one reached the wire). */
+function lowerIds(b: CitedActorBoundary): ArmId[] {
+  if (b.actor !== 'privileged') return []
+  const r = b.lowerReplay
+  switch (r.kind) {
+    case 'observed':
+      return [r.arm]
+    case 'observed_stored':
+      return [r.store, ...r.renders]
+    case 'replay_failed':
+    case 'not_replayed':
+      return []
+    default:
+      throw new TypeError(`unhandled lower replay ${String(r satisfies never)}`)
+  }
+}
+
 /** Every exchange id the round cites (the probe, control, challenges, both twins and the lower-tier replay). */
 function citedIds(round: AlgebraicEvalRound): ArmId[] {
-  const b = round.actorBoundary
   return [
     round.probe,
     ...deliveryIds(round.control.delivery),
@@ -145,19 +247,36 @@ function citedIds(round: AlgebraicEvalRound): ArmId[] {
       ...twinIds(c.separatorTwin),
       ...twinIds(c.malformedTwin),
     ]),
-    ...(b.actor === 'privileged' && b.lowerReplay.kind === 'observed' ? [b.lowerReplay.arm] : []),
+    ...lowerIds(round.actorBoundary),
   ]
 }
 
 function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorBoundary {
   if (b.actor !== 'privileged') return { actor: b.actor }
   const r = b.lowerReplay
-  return r.kind === 'observed'
-    ? {
+  switch (r.kind) {
+    case 'observed':
+      return {
         actor: 'privileged',
         lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) },
       }
-    : { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+    case 'observed_stored':
+      return {
+        actor: 'privileged',
+        lowerReplay: {
+          kind: 'observed_stored',
+          privilege: r.privilege,
+          operands: r.operands,
+          store: arm(r.store),
+          renders: r.renders.map(arm),
+        },
+      }
+    case 'replay_failed':
+    case 'not_replayed':
+      return { actor: 'privileged', lowerReplay: { kind: r.kind } }
+    default:
+      throw new TypeError(`unhandled lower replay ${String(r satisfies never)}`)
+  }
 }
 
 /** Settles one sealed `algebraic_eval` round (module doc); pure: the same round always yields the same result. */
@@ -204,11 +323,7 @@ export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEv
     const answer = answerOf(c)
     if (o.kind !== 'host_minted' || answer === null) return spec('operands_not_host_minted')
     const seen = c.delivery.kind === 'stored' ? c.delivery.render : c.delivery.arm
-    const expr = c.prefix + o.left + c.separator + o.right + c.suffix
-    if (
-      seen.response.kind !== 'whole' ||
-      rawExpressionEchoExplainsOutput(seen.response.text, expr, answer)
-    )
+    if (showsBothOperands(seen, c.op, o, answer))
       return fail('causal_effect_unwitnessed', 'raw_expression_echoed', 'redraw_host_entropy')
   }
   return verdict

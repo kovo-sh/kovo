@@ -16,7 +16,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Candidate, CheckCoverage, SelectedChecks } from '../../domain.ts'
 import { isSafeMetadataPath, redact, secretMatchKinds } from '../redact.ts'
 import type { NamedSecret, SecretMatch } from '../redact.ts'
-import { withBusyRetry } from './db-context.ts'
+import { withBusyRetry, type DbWriteOptions } from './db-context.ts'
 import { accessPolicyReviews, responseReview } from './store-session-check-rules.ts'
 import * as tables from './schema.ts'
 import { StoreSessionArtifacts } from './store-session-artifacts.ts'
@@ -38,8 +38,6 @@ export {
 export type {
   AgentScriptProofRecord,
   AppendTenantAuditLogInput,
-  ApprovalLeaseRow,
-  ApprovalRequest,
   Assignment,
   BenchmarkRunRow,
   BoardMemberRow,
@@ -80,6 +78,7 @@ export type {
   ResourceSampleTableRow,
   RetestRun,
   Run,
+  RunMissing,
   RunDetailOptions,
   RunEventPayload,
   RunShellIndexEntry,
@@ -97,6 +96,7 @@ export type {
   WorkspaceRecentRunSummary,
   WorkspaceRow,
   WorkspaceSummary,
+  OpenRun,
 } from './store-session-types.ts'
 export {
   TenantIsolationError,
@@ -106,7 +106,6 @@ export {
 export {
   assessmentAssignments,
   dataDirectory,
-  evidenceTitle,
   inconclusiveReasons,
   inventoryTitle,
   normalizeFactKind,
@@ -118,7 +117,8 @@ export {
   artifactBucket,
   artifactShardFile,
   capUtf8Bytes,
-  cleanupRunFilesOnDisk,
+  filesOfRun,
+  removeBlobFiles,
   isSafePathSegment,
   readArtifactFileOnDisk,
   safeFileSize,
@@ -128,7 +128,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 16
+export const STORE_SCHEMA_VERSION = 23
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -141,8 +141,9 @@ export class SchemaDowngradeError extends Error {
 
   constructor(dbVersion: number, supportedVersion: number) {
     super(
-      `Database schema version ${dbVersion} is newer than supported version ${supportedVersion}. `
-      + 'Refusing to open to prevent downgrade corruption; upgrade Kovo before opening this data directory.',
+      `A newer Kovo changed this database (form ${dbVersion}; this Kovo reads forms up to ${supportedVersion}), `
+      + 'so this Kovo did not open it. '
+      + 'Install the newer Kovo again, or run `kovo upgrade --back`, which puts back the copy from before that update.',
     )
     this.name = 'SchemaDowngradeError'
     this.dbVersion = dbVersion
@@ -223,20 +224,24 @@ export function runSqliteMigrations(
   }
 
   const ctx = sqliteMigrationContext(client)
+  // In a transaction of the caller each step is a savepoint, and only the caller's commit keeps any of them.
+  const [begin, commit, rollback] = client.isTransaction
+    ? ['SAVEPOINT migration_step', 'RELEASE migration_step', 'ROLLBACK TO migration_step; RELEASE migration_step']
+    : ['BEGIN EXCLUSIVE', 'COMMIT', 'ROLLBACK']
 
   const applied: Array<{ version: number; name: string }> = []
   let activeVersion = currentVersion
   for (const step of steps) {
     if (step.version <= activeVersion) continue
-    withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
+    withBusyRetry(() => client.exec(begin))
     try {
       step.up(ctx)
       client.exec(`PRAGMA user_version = ${step.version};`)
-      withBusyRetry(() => client.exec('COMMIT'))
+      withBusyRetry(() => client.exec(commit))
       activeVersion = step.version
       applied.push({ version: step.version, name: step.name })
     } catch (error) {
-      try { client.exec('ROLLBACK') } catch { /* ignore rollback error */ }
+      try { client.exec(rollback) } catch { /* ignore rollback error */ }
       const detail = error instanceof Error ? error.message : String(error)
       const wrapped = new Error(`Migration v${step.version} (${step.name}) failed: ${detail}`)
       ;(wrapped as Error & { cause?: unknown }).cause = error
@@ -526,8 +531,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
 
   protected applyDeadLetterAccounting(item: PendingExchangeWrite, error: string): void {
     const { runId, assignmentId } = item.row
-    this.client.prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?').run(runId)
-    this.client.prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?').run(assignmentId)
+    this.bumpRequests(runId, assignmentId)
     this.runEvents.append(runId, 'broker.exchange_dead_letter', redact(item.eventMessage), {
       ...item.eventDetail,
       exchangeId: item.row.id,
@@ -535,7 +539,18 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     })
   }
 
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result {
+  private bumpRequests(runId: string, assignmentId: string): void {
+    this.client.prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?').run(runId)
+    this.client.prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?').run(assignmentId)
+  }
+
+  chargeRequest(runId: string, assignmentId: string): void {
+    this.dbContext.write(() => this.bumpRequests(runId, assignmentId))
+  }
+
+  operate<Result extends { id: string }>(
+    input: { requestId: string }, apply: () => Result, options: Pick<DbWriteOptions, 'durable'> = {},
+  ): Result {
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     return this.transaction(() => {
       const existing = this.db.select().from(tables.operations).where(and(
@@ -551,7 +566,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         id: input.requestId, workspaceId: this.workspace.id, fingerprint, result: JSON.stringify(result), createdAt: Date.now(),
       }).run()
       return result
-    }, { behavior: 'immediate' })
+    }, { behavior: 'immediate', ...options })
   }
 
   message(
@@ -578,6 +593,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   } {
     const runTenant = this.effectiveRunTenant(runId) ?? 'default'
     const { sessionIds, artifactIds } = this.collectRunCleanupFiles(runId)
+    this.forgetUnsettledEnd(runId)
 
     // Note: tenant_audit_log is an append-only immutable audit table with a BEFORE DELETE trigger
     // and no FK to runs, so it is intentionally preserved on both cascade and legacy paths.
@@ -593,7 +609,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'replay_specs',
         'facts',
         'broker_exchanges',
-        'approval_requests',
         'evidence',
         'endpoint_params',
         'api_dependencies',
@@ -605,7 +620,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'board_members',
         'resource_samples',
         'second_order_canaries',
-        'approval_leases',
         'patch_proposals',
         'findings',
         'coverage_entries',

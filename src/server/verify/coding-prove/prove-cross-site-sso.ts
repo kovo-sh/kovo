@@ -25,18 +25,26 @@ import {
   type SsoExchange,
   type SsoLoginCsrfInput,
 } from '../../kernel/oracles/browser-sso.ts'
+import { losslessBodyText } from '../../kernel/support/browser-stack-custody.ts'
+import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type {
   CrossSiteHostSpan,
   CrossSiteRecordedHeaders,
-  CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { callbackMessagesOf } from './cross-site-callback-messages.ts'
 import { unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import {
+  callbackCitationOf,
+  citableMinterOf,
+  type CallbackMinter,
+} from './prove-cross-site-sso-citation.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
@@ -65,6 +73,8 @@ export interface SsoJudgedOutcome {
   readonly judgement: CrossSiteSsoJudgement
   readonly path: string | null
   readonly exchangeIds: readonly string[]
+  /** The request the finding names when no cited exchange is it (`null`: a cited exchange is). */
+  readonly navigatedTarget: ProofNavigatedTarget | null
 }
 
 /**
@@ -225,30 +235,22 @@ export function hostCanariesOf(core: ProveHostCore, state: RoundState): readonly
 }
 
 /**
- * Find a prior sealed 3xx hop on a foreign origin whose `Location` resolves to `dest` on `receiverOrigin`: the resolved
- * `Location` and the hop's origin (the callback's sender).
+ * The redirect that caused `dest`: `hop`, the hop just before it in its own chain, when that hop is a sealed 3xx of a
+ * foreign origin whose `Location` resolves to `dest` on `receiverOrigin`. Yields the resolved `Location` and the hop's
+ * origin (the callback's sender). A self-origin hop (a page route that redirects) authored its own query: never a callback.
  */
-function foreignRedirectLocationFor(
-  entries: readonly CrossSiteRecordedWireExchange[],
-  index: number,
+function foreignRedirectLocationOf(
+  hop: CrossSiteWireExchange | undefined,
   receiverOrigin: string,
   dest: URL,
 ): { readonly location: URL; readonly senderOrigin: string } | null {
-  for (let j = index - 1; j >= 0; j--) {
-    const hop = entries[j]!.exchange
-    if (!hop.sealed || hop.status < 300 || hop.status >= 400) continue
-    const hopUrl = URL.parse(hop.url)
-    if (hopUrl === null || hopUrl.origin === receiverOrigin) continue
-    for (const rawLoc of headerValuesCI(hop.responseHeaders, 'location')) {
-      const resolved = URL.parse(rawLoc, hopUrl.href)
-      if (
-        resolved !== null &&
-        resolved.origin === receiverOrigin &&
-        resolved.pathname === dest.pathname
-      ) {
-        return { location: resolved, senderOrigin: hopUrl.origin }
-      }
-    }
+  if (hop === undefined || !hop.sealed || hop.status < 300 || hop.status >= 400) return null
+  const hopUrl = URL.parse(hop.url)
+  if (hopUrl === null || hopUrl.origin === receiverOrigin) return null
+  for (const rawLoc of headerValuesCI(hop.responseHeaders, 'location')) {
+    const location = URL.parse(rawLoc, hopUrl.href)
+    if (location?.origin === receiverOrigin && location.pathname === dest.pathname)
+      return { location, senderOrigin: hopUrl.origin }
   }
   return null
 }
@@ -286,10 +288,11 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       push(msg.isTrusted, receiverOrigin, msg.origin, artifacts, msg.receivedAt)
     }
 
-    const entries = witnessedExchangesOf(page.session.wireLog())
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!
+    const lastHopOf = new Map<string, CrossSiteWireExchange>()
+    for (const entry of witnessedExchangesOf(page.session.wireLog())) {
       const ex = entry.exchange
+      const priorHop = lastHopOf.get(entry.requestId)
+      lastHopOf.set(entry.requestId, ex)
       if (!ex.sealed) continue
       const exUrl = URL.parse(ex.url)
       if (exUrl === null || exUrl.origin !== page.origin) continue
@@ -297,7 +300,7 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       const artifacts = new Set<string>()
       let senderOrigin: string
       if (entry.redirectFollowUp) {
-        const hop = foreignRedirectLocationFor(entries, i, page.origin, exUrl)
+        const hop = foreignRedirectLocationOf(priorHop, page.origin, exUrl)
         if (hop === null) continue
         senderOrigin = hop.senderOrigin
         collectUrlArtifacts(hop.location, artifacts)
@@ -349,6 +352,7 @@ function exchangeCarriesArtifact(ex: SsoExchange, artifact: string): boolean {
 interface AnonymousPair {
   readonly recorded: RecordedProveExchange
   readonly sso: SsoExchange
+  readonly url: URL | null
 }
 
 /** One way a redemption may have disclosed the private data, and the further exchanges it cites. */
@@ -404,12 +408,15 @@ export function judgeCrossSiteSso3A(
   state: RoundState,
   pages: readonly SsoPageRef[],
   spanOf: (ex: RecordedProveExchange) => CrossSiteHostSpan | null,
+  judge: CrossSiteKernelJudge,
 ): SsoJudgedOutcome | null {
   const receipts = collect3ACallbackReceipts(pages)
   const anonPairs = state.exchanges
     .filter(e => e.actorPersona === ANONYMOUS_PERSONA)
-    .map(e => ({ recorded: e, sso: proveExchangeToSso(e, spanOf) }))
-    .filter((x): x is AnonymousPair => x.sso !== null)
+    .flatMap((recorded): readonly AnonymousPair[] => {
+      const sso = proveExchangeToSso(recorded, spanOf)
+      return sso === null ? [] : [{ recorded, sso, url: URL.parse(sso.url) }]
+    })
   if (receipts.length === 0 || anonPairs.length === 0) return null
 
   const canaries = hostCanariesOf(core, state)
@@ -418,24 +425,30 @@ export function judgeCrossSiteSso3A(
   let leakVeto: SsoJudgedOutcome | null = null
   let firstRejection: SsoJudgedOutcome | null = null
   const rejectCodes = new Set<string>()
+  const judgedReceipts = new Set<string>()
 
   for (const receipt of receipts) {
+    const beforeReceipt = anonPairs.filter(a => a.sso.hostSpan.done < receipt.hostSpan.sent)
     const afterReceipt = anonPairs.filter(a => a.sso.hostSpan.sent > receipt.hostSpan.done)
+    // The kernel reads a receipt's time only against these exchanges, and each count names one exact set of them: a
+    // repeated callback with the same key can only repeat its verdicts.
+    const { artifact, isTrusted, receiverOrigin, senderOrigin } = receipt
+    const window = [beforeReceipt.length, afterReceipt.length]
+    const key = JSON.stringify([artifact, isTrusted, receiverOrigin, senderOrigin, ...window])
+    if (judgedReceipts.has(key)) continue
+    judgedReceipts.add(key)
     const carrying = afterReceipt.filter(a => exchangeCarriesArtifact(a.sso, receipt.artifact))
     const redeemList = carrying.length > 0 ? carrying : afterReceipt
-    for (const redeem of redeemList) {
-      const redeemUrl = URL.parse(redeem.sso.url)
-      const beforeReceipt = anonPairs.filter(a => a.sso.hostSpan.done < receipt.hostSpan.sent)
-      const sameEndpoint = beforeReceipt.filter(a => {
-        const baseUrl = URL.parse(a.sso.url)
-        return (
-          baseUrl !== null &&
+    nextRedemption: for (const redeem of redeemList) {
+      const redeemUrl = redeem.url
+      const sameEndpoint = beforeReceipt.filter(
+        ({ url, sso }) =>
+          url !== null &&
           redeemUrl !== null &&
-          baseUrl.origin === redeemUrl.origin &&
-          baseUrl.pathname === redeemUrl.pathname &&
-          a.sso.method === redeem.sso.method
-        )
-      })
+          url.origin === redeemUrl.origin &&
+          url.pathname === redeemUrl.pathname &&
+          sso.method === redeem.sso.method,
+      )
       const baseList = sameEndpoint.length > 0 ? sameEndpoint : beforeReceipt
       for (const canary of canaryCandidates) {
         // One anonymous read of the endpoint already disclosing the canary vetoes every sibling control: the artifact
@@ -454,7 +467,7 @@ export function judgeCrossSiteSso3A(
               anonymousRedemption: redeem.sso,
               disclosure,
             }
-            const v = evaluateBrowserSso(input)
+            const v = judge(() => evaluateBrowserSso(input))
             const outcome: SsoJudgedOutcome = {
               judgement: {
                 oracle: v.oracle,
@@ -471,6 +484,7 @@ export function judgeCrossSiteSso3A(
                 redeem.recorded.exchangeId,
                 ...exchangeIds,
               ],
+              navigatedTarget: null,
             }
             if (v.reasonCode === 'sso_baseline_leaks_canary') {
               leaked = true
@@ -484,6 +498,14 @@ export function judgeCrossSiteSso3A(
             }
             rejectCodes.add(v.reasonCode)
             firstRejection ??= outcome
+            // On the direct arm these are decided by the receipt and this redemption alone: no baseline, canary or later
+            // read changes them. On a derived arm the kernel also returns `unbound` for that one follow-up read.
+            if (
+              disclosure.kind === 'direct' &&
+              (v.reasonCode === 'sso_redemption_unbound' ||
+                v.reasonCode === 'sso_callback_untrusted')
+            )
+              continue nextRedemption
           }
         }
         if (confirmed !== null && !leaked) return confirmed
@@ -528,40 +550,53 @@ function preCallbackCookieCustodyOf(
   }
 }
 
-/** The control context's own readback of `url` before its tampered callback, when it made one. */
-function controlPreCallbackOf(
+/**
+ * What the control context may cite from before its tampered callback: its own readback of `url`, which vouches for the
+ * cookies that readback presented, and `none`, under which the kernel accepts only a post readback whose every cookie the
+ * tampered callback minted. That holds whatever the context held earlier, so an unprovable pre-callback custody does not
+ * void it. A readback that already showed a canary, or whose body is unreadable, is contrary evidence: never left out.
+ */
+function controlPreCallbacksOf(
   session: CrossSiteOriginPageSession,
   rpOrigin: string,
   url: string,
   callback: CrossSiteWireExchange,
-): ControlPreCallback {
-  const pre = witnessedExchangesOf(session.wireLog())
+  canaries: readonly string[],
+): readonly ControlPreCallback[] {
+  const pres = witnessedExchangesOf(session.wireLog())
     .map(e => e.exchange)
-    .findLast(
+    .filter(
       ex =>
         ex.sealed &&
         ex.method === 'GET' &&
         ex.url === url &&
         ex.hostSpan.done < callback.hostSpan.sent,
     )
-  if (pre === undefined) return { kind: 'none' }
-  return {
+  const pre = pres.at(-1)
+  if (pre === undefined) return [{ kind: 'none' }]
+  const tested: ControlPreCallback = {
     kind: 'tested',
     preReadback: wireExchangeToSso(pre),
     preCallbackSetCookies: preCallbackCookieCustodyOf(session, rpOrigin, pre, callback),
   }
+  const withheld = pres.every(ex => {
+    const text = losslessBodyText(wireExchangeToSso(ex).responseEntity)
+    return text !== null && !canaries.some(c => carriesCanaryBytes(text, c))
+  })
+  return withheld ? [tested, { kind: 'none' }] : [tested]
 }
 
 interface AttackerCallbackCandidate {
   readonly browserContextId: string
   readonly callbackUrl: string
-  /** The recorded round exchange whose `Location` minted the callback (`null`: minted in a Chromium page). */
-  readonly exchangeId: string | null
+  /** `location`: a `Location` answer named the URL; `visited`: the context only requested it. */
+  readonly minted: 'location' | 'visited'
+  readonly minter: CallbackMinter
 }
 
 function collectAttackerCallbacks(
-  core: ProveHostCore,
-  state: RoundState,
+  { targetOrigin }: Pick<ProveHostCore, 'targetOrigin'>,
+  state: Pick<RoundState, 'exchanges' | 'session'>,
   pages: readonly SsoPageRef[],
 ): readonly AttackerCallbackCandidate[] {
   const out: AttackerCallbackCandidate[] = []
@@ -570,23 +605,25 @@ function collectAttackerCallbacks(
     browserContextId: string,
     rawUrl: string,
     base: string,
-    exchangeId: string | null,
+    minted: AttackerCallbackCandidate['minted'],
+    minter: CallbackMinter,
   ): void => {
     const resolved = URL.parse(rawUrl, base)
-    if (resolved === null || resolved.origin !== core.targetOrigin) return
-    const key = `${browserContextId}\0${resolved.href}`
+    if (resolved === null || resolved.origin !== targetOrigin) return
+    const key = `${browserContextId}\0${minted}\0${resolved.href}`
     if (seen.has(key)) return
     seen.add(key)
-    out.push({ browserContextId, callbackUrl: resolved.href, exchangeId })
+    out.push({ browserContextId, callbackUrl: resolved.href, minted, minter })
   }
   for (const page of pages) {
     if (!page.session.authenticated) continue
+    const minter: CallbackMinter = { kind: 'page', persona: page.session.persona }
     for (const entry of witnessedExchangesOf(page.session.wireLog())) {
       const ex = entry.exchange
       for (const loc of headerValuesCI(ex.responseHeaders, 'location')) {
-        push(page.session.browserContextId, loc, ex.url, null)
+        push(page.session.browserContextId, loc, ex.url, 'location', minter)
       }
-      push(page.session.browserContextId, ex.url, core.targetOrigin, null)
+      push(page.session.browserContextId, ex.url, targetOrigin, 'visited', minter)
     }
   }
   for (const ex of state.exchanges) {
@@ -599,9 +636,28 @@ function collectAttackerCallbacks(
     const loc = Object.entries(ex.responseHeaders).find(
       ([k]) => k.toLowerCase() === 'location',
     )?.[1]
-    if (loc !== undefined) push(ctxId, loc.trim(), base, ex.exchangeId)
+    if (loc !== undefined) {
+      push(ctxId, loc.trim(), base, 'location', { kind: 'exchange', exchangeId: ex.exchangeId })
+    }
   }
   return out
+}
+
+/**
+ * Whether an unauthenticated page of the round requested a relying-party URL an authenticated context of it minted: the
+ * callback request {@link judgeCrossSiteSso3B} judges. Only a `Location` answer mints one here: a URL two pages merely
+ * both visited is no callback.
+ */
+export function replaysMintedCallback(
+  state: Pick<RoundState, 'exchanges' | 'session'>,
+  pages: readonly SsoPageRef[],
+): boolean {
+  return pages.some(page => {
+    if (page.session.authenticated) return false
+    const minted = collectAttackerCallbacks(page, state, pages).filter(c => c.minted === 'location')
+    const urls = new Set(minted.map(c => c.callbackUrl))
+    return witnessedExchangesOf(page.session.wireLog()).some(e => urls.has(e.exchange.url))
+  })
 }
 
 /** Judge SSO 3B (`sso_login_csrf`) from recorded round facts through `evaluateBrowserSso`. */
@@ -609,6 +665,7 @@ export function judgeCrossSiteSso3B(
   core: ProveHostCore,
   state: RoundState,
   pages: readonly SsoPageRef[],
+  judge: CrossSiteKernelJudge,
 ): SsoJudgedOutcome | null {
   const unauthPages = pages.filter(p => !p.session.authenticated)
   const attackerCallbacks = collectAttackerCallbacks(core, state, pages)
@@ -632,7 +689,7 @@ export function judgeCrossSiteSso3B(
     )
 
     for (const cb of cbCandidates) {
-      const attacker = attackerCallbacks.find(a => a.callbackUrl === cb.url)
+      const attacker = citableMinterOf(attackerCallbacks.filter(a => a.callbackUrl === cb.url))
       if (attacker === undefined) continue
       const cbUrl = URL.parse(cb.url)
       const preCandidates = rpGets.filter(ex => ex.hostSpan.done < cb.hostSpan.sent)
@@ -666,18 +723,22 @@ export function judgeCrossSiteSso3B(
                 ex.url === pre.url &&
                 ex.hostSpan.sent > ctlCb.hostSpan.done,
             )
+            const ctlPres = controlPreCallbacksOf(
+              ctlPage.session,
+              core.targetOrigin,
+              pre.url,
+              ctlCb,
+              canaries,
+            )
             for (const ctlPost of ctlPosts) {
-              controls.push({
-                browserContextId: ctlPage.session.browserContextId,
-                preCallback: controlPreCallbackOf(
-                  ctlPage.session,
-                  core.targetOrigin,
-                  pre.url,
-                  ctlCb,
-                ),
-                callbackNavigation: wireExchangeToSso(ctlCb),
-                postReadback: wireExchangeToSso(ctlPost),
-              })
+              for (const preCallback of ctlPres) {
+                controls.push({
+                  browserContextId: ctlPage.session.browserContextId,
+                  preCallback,
+                  callbackNavigation: wireExchangeToSso(ctlCb),
+                  postReadback: wireExchangeToSso(ctlPost),
+                })
+              }
             }
           }
           const controlList = controls.length > 0 ? controls : [null]
@@ -707,7 +768,7 @@ export function judgeCrossSiteSso3B(
                 },
                 invalidCallbackControl: control,
               }
-              const v = evaluateBrowserSso(input)
+              const v = judge(() => evaluateBrowserSso(input))
               const outcome: SsoJudgedOutcome = {
                 judgement: {
                   oracle: v.oracle,
@@ -719,7 +780,7 @@ export function judgeCrossSiteSso3B(
                   reason: v.reason,
                 },
                 path: cbUrl?.pathname ?? null,
-                exchangeIds: attacker.exchangeId === null ? [] : [attacker.exchangeId],
+                ...callbackCitationOf(attacker.minter, state.exchanges, canary, ownerPage, cb),
               }
               if (outcome.judgement.confirmed) return outcome
               rejectCodes.add(v.reasonCode)

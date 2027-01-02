@@ -1,5 +1,5 @@
 /**
- * `kovo.http` handle admission (the membrane's `resolves` policy + `hostSearchParamsOf`): deciding whether a value
+ * `user.fetch` handle admission (the membrane's `resolves` policy + `hostSearchParamsOf`): deciding whether a value
  * crosses by reference must never run script code on the host queue. The decision is key-first, then a registry
  * lookup, then a Proxy-free prototype chain; never `instanceof` (its prototype walk runs a script
  * `getPrototypeOf` trap) and never a live shim no host registry resolves (its patchable `toJSON` would run).
@@ -48,14 +48,14 @@ const COUNTING_PROXY = `
   })
 `
 
-describe('kovo.http handle admission never runs script code on the host', () => {
+describe('user.fetch handle admission never runs script code on the host', () => {
   it('a shim at a non-carrier key (json) is copied without walking its hijacked prototype chain', async () => {
     // A realm shim with its exact prototype crosses the realm boundary by identity; its prototype's prototype is
     // script-settable, so a host `instanceof` on it would run the trap outside the watchdog.
     const { notes } = await runScript(`${COUNTING_PROXY}
       Object.setPrototypeOf(Blob.prototype, counting(Object.prototype))
       try {
-        await kovo.http('alice', { method: 'POST', url: '/api/items', json: new Blob(['x']) })
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', json: new Blob(['x']) })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -69,7 +69,7 @@ describe('kovo.http handle admission never runs script code on the host', () => 
       const params = new URLSearchParams({ q: '1' })
       Object.setPrototypeOf(URLSearchParams.prototype, counting(Object.prototype))
       try {
-        await kovo.http('alice', { url: '/api/items', query: params })
+        await kovo.user('alice').fetch('/api/items', { query: params })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -85,7 +85,7 @@ describe('kovo.http handle admission never runs script code on the host', () => 
       let ran = 0
       URL.prototype.toJSON = function () { ran++; return 'patched' }
       try {
-        await kovo.http('alice', { method: 'POST', url: '/api/items', body: new URL('http://x.test/a') })
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', body: new URL('http://x.test/a') })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -111,9 +111,8 @@ describe('kovo.http handle admission never runs script code on the host', () => 
 
   it('positive control: realm and host URLSearchParams carriers still cross by their registry', async () => {
     const { sent } = await runScript(`
-      await kovo.http('alice', {
+      await kovo.user('alice').fetch('/api/items', {
         method: 'POST',
-        url: '/api/items',
         query: new URLSearchParams({ q: '1' }),
         body: new URLSearchParams({ a: 'b' }),
       })
@@ -129,14 +128,14 @@ describe('kovo.http handle admission never runs script code on the host', () => 
 const ORIGIN = 'http://127.0.0.1:9'
 
 describe('fetch takes a standard URL and the benign RequestInit fields', () => {
-  it('user.fetch / kovo.http / jar.fetch send the href of a realm URL', async () => {
+  it('user.fetch / jar.fetch send the href of a realm URL', async () => {
     const { notes, sent } = await runScript(`
       const { outsider } = kovo.users
       const res = await outsider.fetch(new URL('/api/x', kovo.origin), { credentials: 'include', cache: 'no-store' })
       console.log('status', String(res.status))
       const u = new URL('/api/y?a=1', kovo.origin)
       u.searchParams.set('b', '2')
-      await kovo.http('alice', u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
+      await kovo.user('alice').fetch(u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
       await kovo.jar().fetch(new URL('/api/z', kovo.origin), { credentials: 'include' })
     `)
     assert.equal(notes['status'], '200')
@@ -196,7 +195,6 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
       }
       const senders = {
         user: init => owner.fetch('/x', init),
-        http: init => kovo.http('alice', '/x', init),
         jar: init => kovo.jar().fetch('/x', init),
       }
       for (const [s, send] of Object.entries(senders))
@@ -208,8 +206,16 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
         console.log('mint', 'sent')
       } catch (e) { console.log('mint', e.reasonCode) }
     `)
-    assert.equal(Object.keys(notes).length, 28)
-    for (const [k, v] of Object.entries(notes)) assert.equal(v, 'sandbox_api_misuse', k)
+    assert.equal(Object.keys(notes).length, 19)
+    const NARROWED: Readonly<Record<string, string>> = {
+      role: 'misuse_legacy_role_option',
+      signal: 'misuse_unknown_fetch_option',
+      unknown: 'misuse_unknown_fetch_option',
+      referrer: 'misuse_unknown_fetch_option',
+      integrity: 'misuse_unknown_fetch_option',
+    }
+    for (const [k, v] of Object.entries(notes))
+      assert.equal(v, NARROWED[k.split('.')[1] ?? ''] ?? 'sandbox_api_misuse', k)
     assert.deepEqual(sent, [])
   })
 

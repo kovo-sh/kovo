@@ -14,7 +14,7 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" \
   --title "<= 8 plain words" --why "<= 15-word purpose" [--hold]
 
 # Small host-plumbing job on Opus (mechanical non-kernel work defaults to Codex sol: rules/routing-ladder.md)
-node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --effort medium --no-pre-enqueue-check [--hold]
+node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --no-pre-enqueue-check [--hold]
 
 # Codebase research / forensics / architecture lookups (read-only: Read,Grep,Glob,Agent; --out written locally)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --out "$OUT"
@@ -27,7 +27,7 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode 
 # (Bash,Read,Grep,Glob — no Edit/Write, local current checkout (remote if the pool registry parks `local`), no commits; never merges, incompatible with --kernel-review)
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode ops --out "$OUT"
 
-# Manual R3-05 kernel review in a FRESH Opus session (read-only; run from branch worktree). Default landings need none: --kernel-review stamps Post-review: pending and post-land-orchestrator.mts reviews after landing
+# Manual extra kernel review in a FRESH Opus session (read-only; run from branch worktree). Normal landings need none: --kernel-review reviews the branch before it is enqueued
 node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" --mode review --out "$OUT"
 
 # Parallel wave / DAG: ONE background task, ONE summary table (auto-merge and `--hold` as above)
@@ -49,8 +49,9 @@ node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF" --model sol 
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode research --model sol --out "$OUT"
 ```
 
-- **Codex CLI backend (`scripts/lib/dispatch-codex.mjs`):** `--model sol` (`sol-fast` = legacy alias) = `gpt-6.2-sol`; `sol-6` = `gpt-6-sol` + `-c daybreak=true`; `sol-61` = `gpt-6.1-sol`; `astra` = `gpt-6.3-astra`; any `gpt-6.<n>-*` passes through. All Codex aliases use the standard (non-fast) tier by default; `--service-tier fast` (or `priority` | `flex`) is an explicit opt-in. Modes: `research` (`-s read-only`), `ops` and `implement` (`--yolo`; implement runs on `agents/<stream>` and the host commits the clean diff), **`review` rejected** (R3-05 Opus pin). Placed local when the local node is `codexAttested` (the default), else over SSH on attested remote nodes; no attested node → `CODEX_AUTH_MISSING` (`CODEX_LOCAL_DISABLED_NO_ATTESTED_REMOTE` when `local` is parked) (`~/.codex/auth.json` is never copied or synced to workers); skips Claude quota gate; non-zero exit → next ladder tier (keep hardware-key / auth failures distinct from safety stops).
-- **Pool & flags:** `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. When `compute-pool.json` disables `local` (devbox), `--pool local` fails closed (`LOCAL_POOL_DISABLED`): use `--pool remote` + `--attach`. An existing clean `agents/<stream>` resumes remotely from its tip; uncommitted local edits, an unresolvable tip or `--pool local` pin it to `local`. `implement` jobs auto-merge via `scripts/lib/merge-train-queue.mjs` unless `--hold` / `"hold": true`; kernel diffs need `--allow-kernel --kernel-review` (details: `--help`).
+- **Codex CLI backend (`scripts/lib/dispatch-codex.mjs`):** `--model sol` (`sol-fast` = legacy alias) = `gpt-6.2-sol`; `sol-6` = `gpt-6-sol` + `-c daybreak=true`; `sol-61` = `gpt-6.1-sol`; `astra` = `gpt-6.3-astra`; any `gpt-6.<n>-*` passes through. All Codex aliases use the standard (non-fast) tier by default; `--service-tier fast` (or `priority` | `flex`) is an explicit opt-in. Modes: `research` (`-s read-only`), `ops` and `implement` (`--yolo`; implement runs on `agents/<stream>` and the host commits the clean diff), **`review` rejected** (Codex never reviews). Placed local when the local node is `codexAttested` (the default), else over SSH on attested remote nodes; no attested node → `CODEX_AUTH_MISSING` (`CODEX_LOCAL_DISABLED_NO_ATTESTED_REMOTE` when `local` is parked) (`~/.codex/auth.json` is never copied or synced to workers); skips Claude quota gate; non-zero exit → next ladder tier (keep hardware-key / auth failures distinct from safety stops).
+- **Keep progress visible:** run a dispatch as a background task whose output goes straight to its log file. Never pipe it through `tail`, `head` or another filter that prints only at the end, because that hides `POOL_WAIT` (waiting for a free worker). Never wrap it in an outer `timeout`: a busy pool can queue a job for many minutes, and the kill looks like a failed job. Use `--timeout-sec` to limit the job itself.
+- **Pool & flags:** `--pool auto` (default; `local` under `KOVO_POOL_OFF=1`) | `local` | `remote`. When `compute-pool.json` disables `local` (devbox), `--pool local` fails closed (`LOCAL_POOL_DISABLED`): use `--pool remote` + `--attach`. An existing clean `agents/<stream>` resumes remotely from its tip; uncommitted local edits, an unresolvable tip or `--pool local` pin it to `local`. Kernel diffs need `--allow-kernel --kernel-review` (details: `--help`).
 
 ## 2. Bridge Internals & Per-Worker Memory Caps (`scripts/dispatch-worker.mjs`)
 

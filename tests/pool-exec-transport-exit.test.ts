@@ -9,11 +9,26 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { planReviewRoutes } from '../scripts/lib/opus-diff-review-remote.mts'
+import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts'
 import { classifyRemoteExecEnd, remoteExecEndExit } from '../scripts/lib/pool-exec-exit.mts'
+import { runRemoteCommand } from '../scripts/lib/pool-exec-remote.mts'
+import { runRemoteGate } from '../scripts/lib/pool-remote-gate.mts'
+import { runRemoteJob } from '../scripts/lib/pool-remote-job.mts'
+import type { spawnStreamingPromise } from '../scripts/lib/pool-remote-run.mts'
+import { SSH_KEEPALIVE_OPTS } from '../scripts/lib/pool-remote-ship.mts'
 // @ts-expect-error untyped .mjs CLI module
 import { aggregateFastTestShards, runPoolExec } from '../scripts/pool-exec.mjs'
 
@@ -46,6 +61,8 @@ function fixture() {
     join(bin, 'ssh'),
     [
       '#!/usr/bin/env bash',
+      // The exec stream's own ssh options, one per line.
+      `case "$*" in *cmd_rc*) for a in "$@"; do [ "$a" = -- ] && break; echo "$a"; done >"${root}/stream-opts" ;; esac`,
       argLoop,
       'shift',
       // Only the exec stream (it carries cmd_rc) is faulted; preflight / cleanup ssh calls stay healthy.
@@ -160,6 +177,90 @@ describe('pool-exec remote exit: only a read-back command status is a verdict', 
     assert.equal(remoteExecEndExit(classifyRemoteExecEnd(1, null)), INFRA_FAULT_EXIT)
     assert.equal(remoteExecEndExit(classifyRemoteExecEnd(75, 0)), INFRA_FAULT_EXIT)
     assert.equal(remoteExecEndExit(classifyRemoteExecEnd(2, 2)), 2)
+  })
+})
+
+/** `opts` holds the shared keepalive pairs (`-o ServerAliveInterval=…`, `-o ServerAliveCountMax=…`). */
+function assertKeepalive(opts: readonly string[], transport: string) {
+  for (const opt of SSH_KEEPALIVE_OPTS.filter(o => o !== '-o')) {
+    const at = opts.indexOf(opt)
+    assert.ok(at > 0 && opts[at - 1] === '-o', `${transport}: ${opt} missing from ${opts}`)
+  }
+}
+
+describe('a dead node ends a long ssh stream', () => {
+  it('pool-exec streams over ssh keepalives; a quiet command still ends with its own exit', async () => {
+    const f = fixture()
+    const { res, err } = await runRemote(f, 'sleep 1; exit 3')
+    assert.equal(res.exitCode, 3, err)
+    const opts = readFileSync(join(f.root, 'stream-opts'), 'utf8').trim().split('\n')
+    assertKeepalive(opts, 'pool-exec')
+    assert.ok(opts.includes('BatchMode=yes'), 'the connect options stay')
+  })
+
+  it('every streaming ssh transport carries the same keepalives', async () => {
+    const f = fixture()
+    const host = 'kovo-worker-1'
+    const sink = { write: () => true }
+    const env = {
+      ...process.env,
+      KOVO_SSH_BIN: join(f.bin, 'ssh'),
+      KOVO_SCP_BIN: join(f.bin, 'scp'),
+      KOVO_COMPUTE_POOL: `local,${host}`,
+    }
+    const streamArgv = async (
+      run: (deps: { spawnStreaming: typeof spawnStreamingPromise }) => Promise<unknown>,
+    ) => {
+      const calls: (readonly string[])[] = []
+      await run({
+        spawnStreaming: async (_cmd, args) => {
+          calls.push(args)
+          return { code: 255 }
+        },
+      })
+      assert.equal(calls.length, 1, 'one stream per run')
+      return calls[0] ?? []
+    }
+    const remoteRepoDir = join(f.remoteHome, 'repo')
+    const io = { host, repoDir: f.local, remoteRepoDir, env, stdout: sink, stderr: sink }
+    const sha = execFileSync('git', ['-C', f.local, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+    }).trim()
+    const node = { name: host, host, layout: { repo: remoteRepoDir } }
+    const plan = await planReviewRoutes(
+      {
+        env,
+        claudeArgs: [],
+        killSwitchEnv: {},
+        reviewed: { repoDir: f.local, base: sha, sha },
+      },
+      {
+        loadPool: () => [node],
+        probe: async () => ({ nodes: [{ ...node, online: true, hasClaude: true }] }),
+        select: () => ({ action: 'wait' }),
+        authWarning: () => 'none',
+        proxyCustody: () => ({ ok: false, reason: 'cyber-env-missing', detail: 'test' }),
+      } as unknown as ReviewRouteDeps,
+    )
+    const review = plan.routes.find(r => r.kind === 'remote')
+    const streams = {
+      'pool-exec': await streamArgv(deps =>
+        runRemoteCommand({
+          ...io,
+          jobKind: 'generic',
+          commandArgs: ['true'],
+          shipDirty: false,
+          sshTimeoutMs: 5000,
+          deps,
+        }),
+      ),
+      'remote-exec': await streamArgv(deps => runRemoteJob({ ...io, cmd: 'true', deps })),
+      'remote-gate': await streamArgv(deps => runRemoteGate({ ...io, sha, gateCmd: 'true', deps })),
+      'remote review': review?.args ?? [],
+    }
+    for (const [transport, argv] of Object.entries(streams)) {
+      assertKeepalive(argv.slice(0, argv.indexOf('--')), transport)
+    }
   })
 })
 

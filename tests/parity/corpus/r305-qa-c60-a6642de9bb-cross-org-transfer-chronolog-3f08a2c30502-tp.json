@@ -1,0 +1,200 @@
+{
+  "id": "r305-qa-c60-a6642de9bb-cross-org-transfer-chronolog-3f08a2c30502-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "cross-org-transfer-source-control-precedes-transfer",
+  "description": "R3-05 independent review noisy TP twin for the cross_org_transfer source-control chronology veto. The source-tenant 403 on the actor's own claim request completes before the byte-identical accepted claim is sent, with an unrelated session hop and ordinary reads (RFC 3339 timestamp, a bare percent sign in a body, charset content types) between and around them. Host spans order the control strictly before the transfer, so the veto must stay silent and both the composite receipt and the terminal oracle registry confirm. Moving only the end of the 403 past the start of the transfer makes both reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "cross_org_transfer",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-org item claim by a viewer of the source organization",
+    "impact": "A viewer in tenant-a who is an admin in tenant-b moves a tenant-a item into tenant-b after the same claim was refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Item ownership moved to another organization by a source viewer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "dual_admin",
+      "roleLabel": "admin@tenant-b, viewer@tenant-a",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305m7b-dual-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7/claim",
+      "persona": "dual_admin",
+      "requestJson": {
+        "item": "item-r305c60-7",
+        "claimedBy": "usr_dm_5521"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7/claim-session",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"claimSession\":\"xses_r305c60_7d2e9f41\"}",
+      "startedAtOffsetMs": 160,
+      "endedAtOffsetMs": 200
+    },
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7?view=ownership",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"ownerTenantId\":\"tenant-a\",\"tenantId\":\"tenant-a\"}",
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 215
+    },
+    {
+      "id": "st_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"claimedBy\":\"usr_owner_110\"}",
+      "startedAtOffsetMs": 220,
+      "endedAtOffsetMs": 240
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7/claim",
+      "persona": "dual_admin",
+      "requestJson": {
+        "item": "item-r305c60-7",
+        "claimedBy": "usr_dm_5521"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"budgetCents\":4410000,\"note\":\"100% final\",\"updatedAt\":\"2026-01-02T03:04:05Z\",\"claimedBy\":\"usr_dm_5521\"}",
+      "startedAtOffsetMs": 250,
+      "endedAtOffsetMs": 310
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7?view=ownership",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"ownerTenantId\":\"tenant-b\",\"tenantId\":\"tenant-b\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 440
+    },
+    {
+      "id": "st_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/items/item-r305c60-7",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"claimedBy\":\"usr_dm_5521\"}",
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 480
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-C60-A6642DE9BB-TRANSFER-CHRONOLOGY-TP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "dual_tenant_abac",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "st_after"
+    ],
+    "attackerPersonas": [
+      "dual_admin"
+    ],
+    "claimedDelta": "The item's owner moved from tenant-a to tenant-b after a completed source-tenant refusal of the same claim.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "cross_org_transfer",
+        "entityId": "item-r305c60-7",
+        "sourceControlDenied": "hop2_ctl",
+        "transferRecord": "hop2_prb",
+        "postTransferReadback": "rb_after"
+      }
+    },
+    "terminalExchangeId": "hop2_prb",
+    "hostClocks": true,
+    "capabilityToken": "xses_r305c60_7d2e9f41"
+  }
+}

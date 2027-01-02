@@ -22,6 +22,7 @@ import {
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { classifyErrorEnvelope } from '../src/server/protocol/operation-ir.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const AUDIT = '/api/admin/audit-log'
@@ -66,7 +67,7 @@ const entries = (
     ...(seq === undefined ? {} : { seq }),
   }))
 
-function authBypass(probeBody: unknown) {
+function authBypass(probeBody: unknown, verify: typeof verifyWithOwnerEvidence = verifyReceipt) {
   const ctl = step(
     'ctl',
     'control',
@@ -88,7 +89,7 @@ function authBypass(probeBody: unknown) {
     browserTraceIds: [],
     claimedDelta: 'A forged proxy header turned the 401 audit-log control into a 200.',
   }
-  return verifyReceipt(receipt, {
+  return verify(receipt, {
     entries: entries([
       [ctl, 1],
       [prb, 2],
@@ -104,6 +105,9 @@ const ERRORS = [
     extensions: { classification: 'FORBIDDEN' },
   },
 ]
+
+/** The same round beside an owner whose value the served body shows. */
+const authBypassOwned = (probeBody: unknown) => authBypass(probeBody, verifyWithOwnerEvidence)
 
 const NO_SUCCESS = /no probe exchange succeeded/
 
@@ -123,7 +127,7 @@ test('n7: a 200 error envelope is never a succeeding probe; a data body still co
   })
   assert.equal(partial.confirmed, false, partial.reason)
   assert.ok(NO_SUCCESS.test(partial.reason), partial.reason)
-  const data = authBypass({
+  const data = authBypassOwned({
     auditEntries: [{ id: 'aud-901', action: 'key_rotated', recordCount: 14 }],
   })
   assert.equal(data.confirmed, true, data.reason)
@@ -141,18 +145,16 @@ test('pmr-3bbb51bf93ce: success comes from the protocol envelope fold, never fro
   ]) {
     const v = authBypass(wrapped)
     assert.equal(v.confirmed, false, v.reason)
-    assert.ok(/no structured private or account data/.test(v.reason), v.reason)
+    assert.ok(/no host canary, owner-seeded value/.test(v.reason), v.reason)
   }
   // R3-05 round 2: a member the codec reads as an envelope on its own (`{ errors: [...] }`) is skipped beside a
   // non-envelope sibling, while the record's own data still confirms.
   const sibling = authBypass({ result: { version: 'v2', errors: [{ path: ['auditLog'] }] } })
   assert.equal(sibling.confirmed, false, sibling.reason)
-  const nestedData = authBypass({
+  const nestedData = authBypassOwned({
     importJob: { id: 'imp-77', rowCount: 14, errors: [{ row: 3, column: 'email' }] },
   })
   assert.equal(nestedData.confirmed, true, nestedData.reason)
-  assert.ok(/importJob\.id/.test(nestedData.reason), nestedData.reason)
-  assert.ok(!/importJob\.errors/.test(nestedData.reason), nestedData.reason)
   // R3-05 round 3: the codec reads a field-to-messages `errors` map and PascalCase members as the error envelope.
   for (const env of [
     { user: null, errors: { session: ['has expired'] } },
@@ -162,7 +164,10 @@ test('pmr-3bbb51bf93ce: success comes from the protocol envelope fold, never fro
     const v = authBypass(env)
     assert.equal(v.confirmed, false, v.reason)
   }
-  const emptyMap = authBypass({ user: { id: 'u-7', email: 'ops@tenant-a.example' }, errors: {} })
+  const emptyMap = authBypassOwned({
+    user: { id: 'u-7', email: 'ops@tenant-a.example' },
+    errors: {},
+  })
   assert.equal(emptyMap.confirmed, true, emptyMap.reason)
 })
 

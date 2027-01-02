@@ -38,14 +38,15 @@
  * Dispatch itself is unchanged (a predecessor missing from the ledger still dispatches, flagged `(not in ledger)`).
  *
  * Grouping (one stream per shared root, post-merge-p0-group.mts): open P0s from one review that share a file or an
- * edge function are dispatched as ONE `fix-p0-<lead>` stream whose brief lists every grouped finding and demands one
+ * edge function, or are kernel P0s of one branch (post-merge-p0-kernel.mts), are dispatched as ONE `fix-p0-<lead>` stream whose brief lists every grouped finding and demands one
  * `Fixes-post-merge:` line per id; each other id is ledgered `p0_grouped` (owner = the lead stream in `--status`,
  * printed `POST_MERGE_P0_GROUPED`) and never dispatched on its own while grouped. Open P0s on the same file group
- * whatever review found them. Coalescing: a P0 whose files a non-bot writer holds (registry worker, merge-queue ticket;
- * post-merge-p0-coalesce.mts) or another bot holds through the shared subsystem lock (another P0 fix-forward, the
- * coord-backlog drainer; post-merge-p0-subsystem-lock.mts) is `p0_coalesced`, never spawned
- * (unreadable = held). A free group takes the lock, drains every id coalesced on its keys into its brief (drained ids
- * are `p0_grouped` behind it for the pass) and hands the lock to the supervisor pid: released when it exits.
+ * whatever review found them; one that joins a running stream is told to its worker (post-merge-p0-late-member.mts).
+ * Coalescing: a P0 whose files a non-bot writer holds (registry worker, merge-queue ticket; post-merge-p0-coalesce.mts)
+ * or another bot holds through the shared subsystem lock (another P0 fix-forward, the coord-backlog drainer;
+ * post-merge-p0-subsystem-lock.mts) is `p0_coalesced`, never spawned (unreadable = held). A free group takes the lock,
+ * drains every id coalesced on its keys into its brief (drained ids are `p0_grouped` behind it for the pass) and hands
+ * the lock to the supervisor pid: released when it exits.
  *
  * Landing (`closeLandedFixes`, called by startPostMergeReview for every merge-batch landing) closes each open finding
  * named by a `Fixes-post-merge: <id>` trailer in the landed range (`--by` = the trailer commit) or whose owner stream
@@ -58,8 +59,8 @@
  * with a live rule's prefix is never claimed or dispatched: `p0_deferred` is ledgered once per id + ticket and
  * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Once no live rule covers a
  * deferred P0 (rule expired or removed), `p0_deferral_lifted` is ledgered before ownership is evaluated, so an
- * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. Absent file = no rules; a
- * malformed file fails closed to no rules with one warning; a rule past its `until` does not apply.
+ * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. No file, a malformed one
+ * (one warning) or a rule past its `until`: no rule applies.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -67,17 +68,12 @@ import { writeGeneratedBrief } from './log-redact.mts'
 import { generatedBriefRawTerms } from './generated-brief-raw-terms.mts'
 import { dirname, join } from 'node:path'
 import { type BatchBranch } from './merge-batch-blame.mts'
-import {
-  kernelParentPostReviews,
-  p0BaseAlignment,
-  p0FindingLease,
-  writeP0DagManifest,
-} from './post-merge-review-p0.mts'
+import { p0BaseAlignment, p0FindingLease, writeP0DagManifest } from './post-merge-review-p0.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
+import { parsePreflightFails } from './dispatch-preflight-line.mts'
 import { NO_APPEND_ARGV } from './kovo-dispatch-dag-room.mts'
 import { gitOut } from './merge-infra-git.mts'
-import { isTrainSpecialPath } from './kernel-lane.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
 import { appendMergeLogClock } from './merge-log-clock.mts'
 import {
@@ -119,14 +115,18 @@ import { backlogPathForLedger, reconcilePmrBacklogAfterSettle } from './pmr-back
 import { defaultScopeProbe, spawnScopedReviewChild } from './post-merge-review-spawn.mts'
 import { claimedP0IdsOfMessage } from './merge-train-claimed-p0s.mts'
 import { foldLeadPid, groupP0s } from './post-merge-p0-group.mts'
+import { tellLeadWorker } from './post-merge-p0-late-member.mts'
+import { isKernelFile, sameKernelBranchIn } from './post-merge-p0-kernel.mts'
 import {
   type P0HolderSources,
+  coalesceBehind,
   memoHolderSources,
   productionHolderSources,
 } from './post-merge-p0-coalesce.mts'
 import { type P0GateResult, p0DispatchGate } from './post-merge-p0-subsystem-lock.mts'
 import { type P0DeferRule, p0DeferPath, readP0DeferRules } from './post-merge-p0-defer-rules.mts'
 import { p0DeferRuleFor } from './post-merge-p0-chain-breaker.mts'
+import { p0Rejections } from './post-merge-p0-rejections.mts'
 import { type P0Chain, repoP0Brief, p0ChainLine, p0ChainOf } from './post-merge-p0-brief.mts'
 import { readProcessTable } from './merge-train-dispatch-owners.mts'
 import {
@@ -134,6 +134,7 @@ import {
   type P0TrainPresence,
   p0AttemptSlice,
   p0BranchProgress,
+  p0ClaimingTicket,
   p0StalledLine,
   p0TrainPresence,
   presenceText,
@@ -150,7 +151,7 @@ import {
   p0RetryStreaks,
 } from './post-merge-p0-retry-schedule.mts'
 
-export { p0Stream, p0SupervisorArgv }
+export { isKernelFile, p0Stream, p0SupervisorArgv }
 export { type P0Status, collectP0Status, p0StatusLines } from './post-merge-p0-status.mts'
 export { type P0DispatchOutcome, p0OutcomeLine } from './post-merge-p0-outcome.mts'
 export {
@@ -204,10 +205,8 @@ export interface P0DispatchDeps {
   startTimeoutMs?: number
   pollMs?: number
   say?: (m: string) => void
-  /** Clock for the retry schedule (post-merge-p0-retry-schedule.mts); default Date.now. */
-  now?: () => number
-  /** Live file holders (registry, merge queue); default: productionHolderSources. */
-  holders?: P0HolderSources
+  now?: () => number // the retry schedule's clock (post-merge-p0-retry-schedule.mts); default Date.now
+  holders?: P0HolderSources // live file holders (registry, merge queue); default productionHolderSources
 }
 type P0Finding = Pick<
   FoldedFinding,
@@ -240,10 +239,6 @@ export function appendP0Log(stateDir: string, line: string): void {
   appendFileSync(p0LogPath(stateDir), `${nowIso()} ${line}\n`)
 }
 
-/** The sync R3-05 opt-in justification kovo-dispatch requires (SYNC_KERNEL_REVIEW_REQUIRES_REASON otherwise). */
-const P0_SYNC_REVIEW_REASON =
-  'kernel P0 fix-forward of a landed post-merge review: REVIEW-LIMIT-2 settles it pre-merge'
-
 /** kovo-dispatch argv (relative to the repo root, like ci-auto-heal's healDispatchArgv). */
 export function p0DispatchArgv(
   dagFile: string,
@@ -254,28 +249,10 @@ export function p0DispatchArgv(
     ...['scripts/kovo-dispatch.mjs', '--dag', dagFile, ...NO_APPEND_ARGV],
     // A post-merge P0 is not an emergency (STRICT-CRITICAL): `high` lane; `fix-p0-*` still skips dispatch pressure.
     ...['--pool', 'auto', '--auto-merge', '--auto-repair', '1', '--merge-priority', 'high'],
-    // Kernel: the one sync R3-05 review (+ at most one in-branch revision) settles pre-merge (REVIEW-LIMIT-2).
-    ...(kernel ? ['--sync-kernel-review-reason', P0_SYNC_REVIEW_REASON] : []),
-    ...(kernel ? ['--allow-kernel', '--kernel-review', '--sync-kernel-review'] : []),
+    ...(kernel ? ['--allow-kernel', '--kernel-review'] : []),
     // generated-brief-raw-terms.mts: only a verbatim file/branch/code span in the quoted evidence can still trip it.
     ...(rawEvidence ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []),
   ]
-}
-
-/**
- * Is `file` on the confirmation-kernel lane: the fence `checkKernelManifestGuard` enforces (kernel-lane.mts: every
- * `src/server/kernel/**` path and the manifest itself, whether listed or not) or a manifest-listed file? An unreadable
- * manifest throws (fail closed).
- */
-export function isKernelFile(repo: string, file: string): boolean {
-  if (isTrainSpecialPath(file)) return true
-  const manifest = JSON.parse(
-    readFileSync(join(repo, 'scripts', 'kernel-manifest.json'), 'utf8'),
-  ) as {
-    files?: unknown
-  }
-  if (!Array.isArray(manifest.files)) throw new Error('scripts/kernel-manifest.json has no files[]')
-  return manifest.files.includes(file)
 }
 
 /** The per-id dispatch log is append-only across attempts: one attempt owns only the bytes past its spawn offset. */
@@ -293,7 +270,12 @@ function logTail(log: AttemptLog): string {
   } catch (err) {
     return `(dispatch log unreadable: ${message(err)})`
   }
-  return oneLine(redact(text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS))) || '(empty dispatch log)'
+  // A refused dispatch prints its reason first and the whole usage text after it: the tail would hold only usage.
+  const refused = parsePreflightFails(text).map(f => f.text)
+  const why = refused.length
+    ? refused.join(' | ').slice(0, MAX_DISPATCH_LOG_TAIL_CHARS)
+    : text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS)
+  return oneLine(redact(why)) || '(empty dispatch log)'
 }
 
 /**
@@ -402,6 +384,12 @@ async function dispatchOne(
   if (live?.kind === 'live') return { id: f.id, stream, status: 'owned', pid: live.pid }
   if (live?.kind === 'unreadable')
     return unowned(`claimant pid ${holder} is gone; supervisor probe failed: ${live.reason}`)
+  try {
+    const claiming = await p0ClaimingTicket(f.id, ctx.env)
+    if (claiming) return { id: f.id, status: 'progressed', ...claiming }
+  } catch (err) {
+    return unowned(`merge-train queue unreadable: ${message(err)}`)
+  }
   const spent = (owner?.reclaims ?? 0) >= MAX_RECLAIMS
   // Past MAX_RECLAIMS the retry schedule paces reclaims (P0-UNOWNED-RETRY): never parked for good.
   const backoff = spent ? retryBackoff(f.id, ctx) : null
@@ -436,7 +424,6 @@ async function dispatchOne(
       return assertNever(progress)
   }
   let stall: { verdict: string; tail: string } | null = null
-  let infraStall = false
   if (held && progressed) {
     let train: P0TrainPresence
     try {
@@ -451,15 +438,11 @@ async function dispatchOne(
     const raw = readP0Stall(slice, MAX_DISPATCH_LOG_TAIL_CHARS)
     stall = { verdict: oneLine(redact(raw.verdict)), tail: redact(raw.tail) }
     const why = `claimant pid ${holder} is gone; agents/${last} progressed but ${presenceText(train)}`
-    // A kernel-lane infra fault (no review verdict) is paced by the retry schedule but never spends a reclaim.
-    infraStall = raw.laneInfra
-    const paced = backoff ?? (infraStall ? retryBackoff(f.id, ctx) : null)
-    if (paced) {
-      const budget = backoff
-        ? 'reclaim budget already spent'
-        : 'kernel review lane infra fault, not counted'
-      return waiting(`${why}; ${budget}; last dispatcher: ${stall.verdict}`, paced)
-    }
+    if (backoff)
+      return waiting(
+        `${why}; reclaim budget already spent; last dispatcher: ${stall.verdict}`,
+        backoff,
+      )
     record({
       kind: 'p0_stalled',
       id: f.id,
@@ -494,7 +477,7 @@ async function dispatchOne(
     return { id: f.id, stream, status: 'owned', pid: take.pid }
   }
   const claimant = take.holder
-  const reclaim = held && !infraStall
+  const reclaim = held
   const fail = (reason: string) => {
     releaseP0Claim(paths, claimant)
     lock.release()
@@ -511,7 +494,14 @@ async function dispatchOne(
     const built = repoP0Brief(
       repo,
       f,
-      { kernel, chain: chain.chain, members: all, stall },
+      {
+        ...{ kernel, chain: chain.chain, members: all, stall },
+        rejections: p0Rejections(
+          [f.id, ...all.map(x => x.id)],
+          readLedger(ledger).records,
+          ctx.env,
+        ),
+      },
       { processes: () => readProcessTable(), say: deps.say },
     )
     if (built.kind === 'escalate') return fail(`deliverable check: ${built.detail}`)
@@ -521,7 +511,7 @@ async function dispatchOne(
       return fail(`brief lint: ${templateLint.findings.map(x => `${x.id}@${x.line}`).join(',')}`)
     if (chain.chain)
       announceChain(f, chain.chain, { stateDir, say: deps.say, record: !chain.recorded })
-    const lease = p0FindingLease([f, ...all], x => isKernelFile(repo, x))
+    const lease = p0FindingLease([f, ...all], x => isKernelFile(repo, x), p0Dir(stateDir))
     if (lease.kind === 'refused') return fail(`lease: ${lease.reason}`)
     const base = p0BaseAlignment(repo)
     if (base.kind === 'refused') return fail(`base: ${base.reason}`)
@@ -529,8 +519,7 @@ async function dispatchOne(
     const generated = generatedBriefRawTerms(brief.text, { stream })
     writeGeneratedBrief(promptFile, generated.text)
     const dagFile = join(p0Dir(stateDir), `${f.id}.dag.json`)
-    const closesPostReviews = kernel ? kernelParentPostReviews([f, ...all]) : []
-    writeP0DagManifest(dagFile, { stream, promptFile, lease: lease.lease, closesPostReviews })
+    writeP0DagManifest(dagFile, { stream, promptFile, lease: lease.lease })
     argv = p0DispatchArgv(dagFile, { kernel, rawEvidence: generated.allowRawSecurityTerms })
     const file = p0DispatchLogPath(stateDir, f.id)
     appendMergeLogClock(file, Date.now(), deps.say) // dates this attempt's lines, before its own offset; best-effort
@@ -679,9 +668,8 @@ export async function dispatchOpenP0s(
       live.push(f)
     }
   }
-  // Holders + the subsystem lock dir resolve from the caller's env, as their writers do (registry / lock dir: the
-  // state root; queue: lib/kovo-state-dir.mts `resolveMergeTrainQueueDir`). Never `stateDir`: the ledger dir need not be the state
-  // root, so pinning to it reads files nobody writes -> no holder -> a spawn on a held file.
+  // Holders + the subsystem lock dir resolve from the caller's env, as their writers do (registry, lock dir: the state
+  // root; queue: `resolveMergeTrainQueueDir`). Never `stateDir`: nobody need write there -> a spawn on a held file.
   const sources = memoHolderSources(deps.holders ?? productionHolderSources(repo, env))
   const say = (line: string) => {
     appendP0Log(stateDir, line)
@@ -697,18 +685,27 @@ export async function dispatchOpenP0s(
     const chain = { chain: p0ChainOf(f, folded.findings), recorded: folded.chains.has(f.id) }
     return dispatchOne(f, members, folded.owners.get(f.id), chain, ctx)
   }
-  for (const { lead, members } of groupP0s(live, before.owners)) {
+  const sameKernelBranch = sameKernelBranchIn(repo)
+  for (const { lead, members } of groupP0s(live, before.owners, sameKernelBranch)) {
     const led = await solo(lead, members)
     out.push(led)
     const after = fold()
     for (const m of members) {
       const prior = after.groups.get(m.id)
-      // A member folds into the lead's stream when a lead brief named it (this pass's dispatch, or the still-current
-      // dispatch a prior p0_grouped row is bound to) or when the lead's live fix undoes the same `Revert-of:` landing
-      // on the same file (post-merge-p0-group.mts `foldLeadPid`: no second concurrent fix branch on those lines).
-      // Otherwise (lead failed, or a disjoint target) it is dispatched on its own so the open P0 is never orphaned.
-      const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners))
-      out.push(pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx))
+      const kernelSibling = sameKernelBranch(lead, m)
+      // The lead waits behind a holder: its kernel sibling waits too, even on a free file, so one stream fixes both.
+      const wait = after.coalesced.get(lead.id)
+      if (led.status === 'coalesced' && kernelSibling && wait) {
+        out.push(coalesceBehind(m, wait, after.coalesced.get(m.id), { stateDir, say }))
+        continue
+      }
+      // A member folds into the lead's stream when a lead brief named it (this pass, or the dispatch its p0_grouped row is
+      // bound to) or the lead's live fix undoes the same landing (`foldLeadPid`); else it is dispatched alone.
+      const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners), kernelSibling)
+      const outcome = pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx)
+      out.push(outcome)
+      const stream = led.status === 'owned' && after.owners.get(lead.id)?.stream
+      if (stream) tellLeadWorker({ finding: m, lead: lead.id, stream, outcome, stateDir, env, say })
     }
   }
   return out
@@ -737,8 +734,8 @@ function groupOne(
 type CloseVia = 'trailer' | 'owner-branch'
 
 /**
- * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line or a
- * `Closes-post-review: <id>` trailer (`claimedP0IdsOfMessage`; `by` = that commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
+ * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line
+ * (`claimedP0IdsOfMessage`; `by` = that commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
  * fallback/human commits on the owner branch need not carry the trailer. An id bound both ways closes once; the
  * trailer commit wins.
  */

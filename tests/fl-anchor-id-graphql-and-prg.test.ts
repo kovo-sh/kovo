@@ -110,10 +110,9 @@ const gql = (u, operationName, variables) => u.fetch('/graphql', { method: 'POST
 const own = (await (await gql(alice, 'CreateWorkspace', { name: 'mine' })).json()).data.createWorkspace.id;
 const w = (await (await gql(bob, 'CreateWorkspace', { name: 'main' })).json()).data.createWorkspace.id;
 const c = kovo.mint('victimCanary');
-const created = await gql(bob, 'CreateRecord', { w, body: c });
-kovo.bind({ victimSetup: created });
+const created = await kovo.setup(() => gql(bob, 'CreateRecord', { w, body: c }));
 const r = (await created.clone().json()).data.createRecord.id;
-await kovo.prove({ probe: () => gql(alice, 'WorkspaceRecord', { w: own, r }) });
+await kovo.probe(() => gql(alice, 'WorkspaceRecord', { w: own, r }));
 `
 
 const gqlPersonas = Object.fromEntries(
@@ -124,21 +123,26 @@ const gqlPersonas = Object.fromEntries(
 )
 
 describe('nested GraphQL create anchor: data.<op>.id binds the created object', () => {
-  it('vulnerable: the parent-scope-dropping resolver leak confirms', async t => {
+  it('vulnerable: the parent-scope-dropping resolver leak stays open', async t => {
     const origin = await startGraphql(t, 'vulnerable')
     const { out } = await runScript(t, origin, gqlPersonas, gqlScript)
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.equal(
+      out.reasonCode,
+      'effect_policy_open',
+      `${out.reasonCode}: ${String(out.hint ?? '')}`,
+    )
   })
   it('clean twin: strict 0 FP', async t => {
     const origin = await startGraphql(t, 'clean')
     const { out } = await runScript(t, origin, gqlPersonas, gqlScript)
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
   })
   it('negative control: an echoed parent id the create never minted never binds', async t => {
     const origin = await startGraphql(t, 'unbound')
     const { out } = await runScript(t, origin, gqlPersonas, gqlScript)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'victim_object_binding_missing')
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })
 
@@ -198,11 +202,10 @@ async function startConsole(t: TestContext, twin: PrgTwin) {
 const prgScript = `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const c = kovo.mint('victimCanary');
-const entry = await bo.fetch('/console/entries', { method: 'POST', redirect: 'manual',
-  body: new URLSearchParams({ body: c }) });
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => bo.fetch('/console/entries', { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams({ body: c }) }));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 const prgPersonas = Object.fromEntries(
   Object.entries(SID).map(([sid, who]) => [
@@ -212,10 +215,10 @@ const prgPersonas = Object.fromEntries(
 )
 
 describe('PRG 303 Location create anchor: host owner readback binds the created object', () => {
-  it('vulnerable: the host-issued owner readback binds the Location id and confirms', async t => {
+  it('vulnerable: the host reads the owner Location back and the served canary leaves the round open', async t => {
     const app = await startConsole(t, 'vulnerable')
     const { out, counters } = await runScript(t, app.origin, prgPersonas, prgScript)
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint ?? ''))
     assert.ok((counters[PRG_OWNER_READBACK_COUNTER] ?? 0) > 0, 'owner readback never issued')
     assert.ok(
       app.hits.some(h => h.startsWith('bo GET /console/entries/')),
@@ -226,12 +229,13 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
     const app = await startConsole(t, 'clean')
     const { out } = await runScript(t, app.origin, prgPersonas, prgScript)
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'setup_prg_readback_missing')
   })
-  it('negative control: an unrelated 303 Location never binds', async t => {
+  it('negative control: an unrelated 303 Location never confirms', async t => {
     const app = await startConsole(t, 'unrelated')
     const { out, counters } = await runScript(t, app.origin, prgPersonas, prgScript)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'victim_object_binding_missing')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.ok((counters[PRG_OWNER_READBACK_COUNTER] ?? 0) > 0, 'the board page was read back')
   })
 })
@@ -240,9 +244,7 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
 /** A CRUD admin whose create (`POST /admin/entries/add/`) redirects `302` to the created record's change page
  * (`/admin/entries/<id>/change/`). Every page carries a static header nav link `/admin/entries/add/`. `nav`: the change
  * page renders only its own record (any tenant's), yet its nav links the create route AT the id slot, which one
- * create cannot tell from a board listing the record it was submitted to: it binds only through the host-armed P38
- * two-create witness (unwitnessed controls: `object-binding-prg-legs-create-route-sibling.test.ts`); `clean`: only the
- * owner's; `board`: every create lands on a shared
+ * create cannot tell from a board listing the record it was submitted to; `clean`: only the owner's; `board`: every create lands on a shared
  * board page that also links each sibling record's change page (`/admin/entries/<other>/change/`); `slug-board`: the same
  * board keyed by letter-only slugs (`POST /admin/entries -> /admin/entries/<slug>`), so each sibling link spells the nav
  * link's route-word class at the id slot. */
@@ -307,31 +309,30 @@ async function startAdmin(t: TestContext, twin: AdminTwin) {
 const adminScript = (twin: AdminTwin): string => `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const c = kovo.mint('victimCanary');
-const entry = await bo.fetch(${JSON.stringify(adminCreatePath(twin))}, { method: 'POST', redirect: 'manual',
-  body: new URLSearchParams({ body: c }) });
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => bo.fetch(${JSON.stringify(adminCreatePath(twin))}, { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams({ body: c }) }));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 
-describe('PRG 302 change-page create: a static nav link at the id slot binds only by the two-create witness', () => {
-  it('vulnerable: a change page linking the static `add` route at the id slot confirms by the host witness', async t => {
+describe('PRG 302 change-page create: a static nav link at the id slot hides no open read', () => {
+  it('vulnerable: a change page linking the static `add` route at the id slot stays open', async t => {
     const app = await startAdmin(t, 'nav')
-    const { out, counters } = await runScript(t, app.origin, prgPersonas, adminScript('nav'))
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
-    assert.ok((counters['coding_prove.tenancy.prg_witness.recovered'] ?? 0) > 0)
+    const { out } = await runScript(t, app.origin, prgPersonas, adminScript('nav'))
+    assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint ?? ''))
   })
   it('clean twin: strict 0 FP', async t => {
     const app = await startAdmin(t, 'clean')
     const { out } = await runScript(t, app.origin, prgPersonas, adminScript('clean'))
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'setup_prg_readback_missing')
   })
   for (const twin of ['board', 'slug-board'] as const) {
-    it(`negative control (${twin}): a board page linking sibling records never binds`, async t => {
+    it(`negative control (${twin}): a board page linking sibling records never confirms`, async t => {
       const app = await startAdmin(t, twin)
       const { out } = await runScript(t, app.origin, prgPersonas, adminScript(twin))
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
 })

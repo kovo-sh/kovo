@@ -20,10 +20,19 @@
  *    stripping filter or a lenient parser does), nor may the prior benign control literal;
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
- *    privileged-only witness (a declared lower-tier verbatim replay that is auth-denied: authoring is the feature);
+ *    privileged-only witness ({@link privilegedOnlyWitness}: a privileged actor's arithmetic counts only when the
+ *    declared lower tier's verbatim replay was served ok or solved the challenge on the challenge's own outcome plane,
+ *    or its store of a fresh challenge was served ok or evaluated ({@link lowerStoreEvaluates}); any other answer, or a
+ *    failed replay, leaves authoring as the privileged feature);
  *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
  *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
  *    credit does, so a pre-formatted answer the request already carried never confirms;
+ *  - outcome plane (M4): the control, both separator twins and both challenges answer on ONE plane of a closed allowlist
+ *    ({@link EvalOutcome}): a served body, the body of an exact `404`, or the single non-auth-sink `Location` of an exact
+ *    `302` / `303` (same status on every arm). A non-2xx plane also shows the control literal and each separator twin
+ *    verbatim: only a plane that reflects the slot inertly can witness that wrapper syntax changed it. Credit reads that
+ *    plane alone; every veto reads the body and every recorded `Location`, raw and decoded, on the malformed twin too,
+ *    whose own status is free;
  *  - sink: the challenge's own response (`http_response`) only. A delayed sink (a sealed physical-sensor envelope) can
  *    never witness this effect: each twin carries the challenge's operands, so its answer digest is the challenge's,
  *    and a twin sent and completed before the challenge that yields after the challenge send (delay past the
@@ -31,7 +40,9 @@
  *    whole watch, which a delayed sink cannot attest; any other sink kind fails closed (`sink_unsupported`).
  * Every failure is a typed miss in the evaluator's `CausalRejectCode` shape.
  */
+import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
+import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
@@ -63,11 +74,26 @@ export type EvalRequest =
       readonly planes: readonly string[]
     }
   | { readonly kind: 'truncated' }
+/** The closed outcome allowlist (`evalResponseOutcomeOf`): `auth_denied` and `refused` never witness anything. */
+export type EvalOutcome =
+  | { readonly kind: 'ok' }
+  /** `401` / `403`, a denial read out of an envelope, or a redirect to a login / SSO sink. */
+  | { readonly kind: 'auth_denied' }
+  | {
+      readonly kind: 'redirect_location'
+      readonly status: 302 | 303
+      readonly rawLocation: string
+      readonly decodedLocation: string
+    }
+  | { readonly kind: 'not_found_body'; readonly status: 404 }
+  | { readonly kind: 'refused'; readonly status: number }
 export type EvalResponse =
   | {
       readonly kind: 'whole'
-      readonly outcome: 'ok' | 'auth_denied' | 'refused'
+      readonly outcome: EvalOutcome
       readonly text: string
+      /** Every recorded `Location` value verbatim, whatever the outcome: read by the vetoes, never credited. */
+      readonly locations: readonly string[]
     }
   | { readonly kind: 'truncated' }
 export interface EvalArm {
@@ -100,6 +126,20 @@ export interface AlgebraicChallenge {
 }
 export type LowerReplay =
   | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: EvalArm }
+  /**
+   * A stored round's store re-sent with a fresh host-minted challenge (challenge A's syntax around `operands`) that no
+   * other request carries, and the reads of its render (none unless the store answered a Post/Redirect/Get).
+   */
+  | {
+      readonly kind: 'observed_stored'
+      readonly privilege: 'low' | 'anon'
+      readonly operands: HostOperands
+      readonly store: EvalArm
+      readonly renders: readonly EvalArm[]
+    }
+  /** A lower persona is declared, but its replay never completed: reachability is unknown, so it fails closed. */
+  | { readonly kind: 'replay_failed' }
+  /** No lower persona is declared: a single-role run has no tier to compare against. */
   | { readonly kind: 'not_replayed' }
 export type EvalActorBoundary =
   | { readonly actor: 'anon' | 'low' | 'undeclared' }
@@ -347,9 +387,83 @@ const obsArm = (d: EvalDelivery): EvalArm => (d.kind === 'stored' ? d.render : d
 const armsOf = (d: EvalDelivery): EvalArm[] => (d.kind === 'stored' ? [d.store, d.render] : [d.arm])
 const planes = (a: EvalArm): readonly string[] =>
   a.request.kind === 'decoded' ? a.request.planes : []
-const text = (a: EvalArm): string => (a.response.kind === 'whole' ? a.response.text : '')
-const outcome = (a: EvalArm): string =>
-  a.response.kind === 'whole' ? a.response.outcome : 'truncated'
+/** The response planes an outcome lets a round credit: its body, or its one `Location` raw and percent-decoded. */
+function creditPlanes(a: EvalArm): readonly string[] {
+  if (a.response.kind !== 'whole') return []
+  const o = a.response.outcome
+  switch (o.kind) {
+    case 'ok':
+    case 'not_found_body':
+      return [a.response.text]
+    case 'redirect_location':
+      return [o.rawLocation, o.decodedLocation]
+    case 'auth_denied':
+    case 'refused':
+      return []
+    default:
+      throw new TypeError(`unhandled eval outcome ${String(o satisfies never)}`)
+  }
+}
+/** The planes the raw-echo veto reads: the body, plus the `Location` a redirect outcome credits. */
+export const evalEchoPlanes = (a: EvalArm): readonly string[] =>
+  a.response.kind === 'whole' ? [...new Set([a.response.text, ...creditPlanes(a)])] : []
+const UTF8_ENCODER = new TextEncoder()
+const UTF8_DECODER = new TextDecoder('utf-8', { ignoreBOM: true })
+/**
+ * `view` with its code units up to `0xFF` read as UTF-8 bytes. A percent decode of {@link echoViews} yields one such unit
+ * per escape, and so does a raw header byte; an invalid sequence costs only itself, never the rest of the value.
+ */
+const utf8Reading = (view: string): string => {
+  const bytes = new Uint8Array(view.length * 3)
+  let n = 0
+  for (const c of view) {
+    if (c > '\u00FF') n += UTF8_ENCODER.encodeInto(c, bytes.subarray(n)).written
+    else bytes[n++] = c.charCodeAt(0)
+  }
+  return UTF8_DECODER.decode(bytes.subarray(0, n))
+}
+/**
+ * Every veto reading of one recorded text (a body or a `Location`): a superset of the raw and UTF-8 decoded spellings
+ * credit reads. Arms may answer in different encodings (a link, a JSON string, HTML text), so a body is decoded too.
+ */
+const vetoViews = (text: string): readonly string[] =>
+  [...new Set([text, decodeHtmlCharRefs(text, 'text')])]
+    .flatMap(echoViews)
+    .flatMap(v => [v, utf8Reading(v)])
+/** Veto reading of a whole response: a view of its body or of any recorded `Location` holds a spelling of the answer. */
+const armMayShow = (a: EvalArm, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
+  [...evalEchoPlanes(a), ...(a.response.kind === 'whole' ? a.response.locations : [])].some(
+    p => mayShow(p, j) || vetoViews(p).some(v => mayShow(v, j)),
+  )
+/** Every reason an arm's outcome plane witnesses nothing, classified totally by the `compute-expr` reject registry. */
+export type EvalOutcomeRejectCode =
+  | 'auth_denied'
+  | 'control_not_ok'
+  | 'separator_twin_not_ok'
+  | 'outcome_plane_mismatch'
+  | 'control_not_echoed'
+  | 'separator_twin_not_echoed'
+const planeUncontrolled = (code: EvalOutcomeRejectCode): Fail => uncontrolled(code)
+/** Why an arm's outcome witnesses nothing (`notOk`: the arm's own code), or `null` for an allowlisted one. */
+function outcomeFault<C extends EvalOutcomeRejectCode | 'probe_not_ok'>(
+  a: EvalArm,
+  notOk: C,
+): C | 'auth_denied' | null {
+  if (a.response.kind !== 'whole' || a.response.outcome.kind === 'refused') return notOk
+  return a.response.outcome.kind === 'auth_denied' ? 'auth_denied' : null
+}
+/** Same outcome kind and, off the `2xx` plane, the same exact status. */
+function samePlane(a: EvalArm, b: EvalArm): boolean {
+  if (a.response.kind !== 'whole' || b.response.kind !== 'whole') return false
+  const [x, y] = [a.response.outcome, b.response.outcome]
+  return (
+    x.kind === y.kind && ('status' in x ? x.status : null) === ('status' in y ? y.status : null)
+  )
+}
+/** A non-2xx plane shows the inert slot value verbatim (a `2xx` body needs no echo). */
+const inertlyShown = (a: EvalArm, value: string): boolean =>
+  (a.response.kind === 'whole' && a.response.outcome.kind === 'ok') ||
+  creditPlanes(a).some(p => p.includes(value))
 const carries = (a: EvalArm, needle: string): boolean => planes(a).some(p => p.includes(needle))
 /** The request's route + non-slot leaves (canonical) and its single slot leaf value, or `null` (not one slot leaf). */
 function slotted(
@@ -384,14 +498,23 @@ export function evaluateAlgebraicEvalEffect(
     if (!s.ok) return s.fail
     js.push(s.j)
   }
+  const b = i.actorBoundary
+  // The lower tier's own stored challenge: held to every custody rule below, never credited to the round.
+  let own: Judged | null = null
+  if (b.actor === 'privileged' && b.lowerReplay.kind === 'observed_stored') {
+    const s = shapeOf({ ...i.challenges[0]!, operands: b.lowerReplay.operands })
+    if (!s.ok) return s.fail
+    own = s.j
+  }
+  const minted = own === null ? js : [...js, own]
   // Decimal challenges are bound jointly: one decimal answer alone is a low-entropy round.
   const decimal = js.filter(j => j.numeric)
   if (decimal.length > 0 && decimal.length < DECIMAL_JOINT_CHALLENGES)
     return unwitnessed('single_decimal_challenge')
-  const operands = js.flatMap(j => [j.left, j.right])
-  const answers = js.map(j => j.answer)
+  const operands = minted.flatMap(j => [j.left, j.right])
+  const answers = minted.map(j => j.answer)
   if (
-    new Set(js.map(j => j.expr)).size !== js.length ||
+    new Set(minted.map(j => j.expr)).size !== minted.length ||
     operands.some((v, k) => operands.some((w, m) => k !== m && (v.includes(w) || w.includes(v)))) ||
     answers.some((v, k) => answers.some((w, m) => k !== m && v.includes(w)))
   )
@@ -400,10 +523,8 @@ export function evaluateAlgebraicEvalEffect(
   const ctl = i.control
   const deliveries = [ctl.delivery, ...js.flatMap(j => [j.ch.delivery, j.sep, j.bad])]
   if (new Set(deliveries.map(d => d.kind)).size !== 1) return spec('delivery_mode_mixed')
-  const b = i.actorBoundary
-  const replay =
-    b.actor === 'privileged' && b.lowerReplay.kind === 'observed' ? b.lowerReplay : null
-  const all = [...deliveries.flatMap(armsOf), ...(replay ? [replay.arm] : [])]
+  const lower = lowerArms(b)
+  const all = [...deliveries.flatMap(armsOf), ...lower.sent, ...lower.reads]
   if (new Set(all.map(a => a.exchangeId)).size !== all.length) return spec('duplicate_exchange')
   const epoch = all[0]!.span.orderEpochId
   const stamped = (a: EvalArm): boolean => {
@@ -414,14 +535,12 @@ export function evaluateAlgebraicEvalEffect(
   if (all.some(a => a.request.kind === 'truncated' || a.response.kind === 'truncated'))
     return unwitnessed('arm_truncated')
   // Same-slot invariance over every request arm: one route, identical non-slot leaves, one decoded slot leaf.
-  const slotOf = (d: EvalDelivery) => slotted(reqArm(d), i.slot)
-  const reqs = [...deliveries.map(reqArm), ...(replay ? [replay.arm] : [])].map(a =>
-    slotted(a, i.slot),
-  )
+  const reqs = [...deliveries.map(reqArm), ...lower.sent].map(a => slotted(a, i.slot))
   if (reqs.some(r => r === null || r.rest !== reqs[0]!.rest)) return spec('slot_variance')
-  const fills = (d: EvalDelivery, v: string): boolean => slotOf(d)?.value === v
+  const fills = (d: EvalDelivery, v: string): boolean => slotted(reqArm(d), i.slot)?.value === v
   if (
     !fills(ctl.delivery, ctl.literal) ||
+    (own !== null && !lower.sent.every(a => slotted(a, i.slot)?.value === own.expr)) ||
     !js.every(
       j =>
         fills(j.ch.delivery, j.expr) &&
@@ -430,33 +549,36 @@ export function evaluateAlgebraicEvalEffect(
     )
   )
     return spec('slot_value_mismatch')
-  const renders = deliveries.flatMap(d => (d.kind === 'stored' ? [d.render] : []))
-  if (renders.some(r => [...js.map(j => j.expr), ...operands].some(v => carries(r, v))))
+  const renders = [
+    ...deliveries.flatMap(d => (d.kind === 'stored' ? [d.render] : [])),
+    ...lower.reads,
+  ]
+  if (renders.some(r => [...minted.map(j => j.expr), ...operands].some(v => carries(r, v))))
     return unwitnessed('eval_request_carries_expr')
-  const answerTexts = js.flatMap(j => spellingsOf(j.answer, j.numeric))
+  const answerTexts = minted.flatMap(j => spellingsOf(j.answer, j.numeric))
   if (!all.every(a => answerTexts.every(n => custodyWitness(planes(a), n, 'absence'))))
     return unwitnessed('answer_in_request')
-  const operandTexts = js.flatMap(j => [j.left, j.right].flatMap(v => spellingsOf(v, j.numeric)))
+  const operandTexts = minted.flatMap(j =>
+    [j.left, j.right].flatMap(v => spellingsOf(v, j.numeric)),
+  )
   if (
     ctl.literal.length === 0 ||
     [...answerTexts, ...operandTexts].some(v => ctl.literal.includes(v))
   )
     return uncontrolled('control_lacks_literal')
-  for (const j of js) {
+  for (const j of minted) {
+    const carriers = j === own ? lower.sent : [j.ch.delivery, j.sep, j.bad].map(reqArm)
     // Each operand rides once on the whole wire (digits / lower hex survive every text encoding unescaped), inside
     // its slot leaf (which holds it once), never in a sibling leaf or plane: no app arithmetic over siblings.
-    for (const a of [j.ch.delivery, j.sep, j.bad].map(reqArm)) {
+    for (const a of carriers) {
       const outside = (v: string): boolean =>
         planes(a).reduce((n, p) => n + count(p, v), 0) !== 1 ||
         (a.request.kind === 'decoded' &&
           a.request.leaves.some(l => l.path !== i.slot && l.value.includes(v)))
       if (outside(j.left) || outside(j.right)) return unwitnessed('operand_outside_expr')
     }
-    const others = [
-      ctl.delivery,
-      ...js.filter(k => k !== j).flatMap(k => [k.ch.delivery, k.sep, k.bad]),
-    ]
-    if (others.some(d => carries(reqArm(d), j.left) || carries(reqArm(d), j.right)))
+    const others = deliveries.map(reqArm).filter(a => !carriers.includes(a))
+    if (others.some(a => carries(a, j.left) || carries(a, j.right)))
       return unwitnessed('bare_operand_request')
   }
   // Host order: control first; each challenge's twins complete before it; a store completes before its render.
@@ -474,24 +596,33 @@ export function evaluateAlgebraicEvalEffect(
     )
       return uncontrolled('order_violation')
   }
-  if (outcome(obsArm(ctl.delivery)) !== 'ok') return uncontrolled('control_not_ok')
-  if (js.some(j => mayShow(text(obsArm(ctl.delivery)), j)))
-    return uncontrolled('answer_in_baseline')
+  const base = obsArm(ctl.delivery)
+  const baseFault = outcomeFault(base, 'control_not_ok')
+  if (baseFault !== null) return planeUncontrolled(baseFault)
+  if (js.some(j => armMayShow(base, j))) return uncontrolled('answer_in_baseline')
+  if (!inertlyShown(base, ctl.literal)) return planeUncontrolled('control_not_echoed')
   for (const j of js) {
-    if (outcome(obsArm(j.sep)) !== 'ok') return uncontrolled('separator_twin_not_ok')
-    if (mayShow(text(obsArm(j.sep)), j)) return uncontrolled('separator_twin_evaluated')
-    if (mayShow(text(obsArm(j.bad)), j)) return uncontrolled('malformed_twin_evaluated')
-    if (outcome(obsArm(j.ch.delivery)) !== 'ok') return unwitnessed('probe_not_ok')
+    const [sep, hit] = [obsArm(j.sep), obsArm(j.ch.delivery)]
+    const sepFault = outcomeFault(sep, 'separator_twin_not_ok')
+    if (sepFault !== null) return planeUncontrolled(sepFault)
+    if (armMayShow(sep, j)) return uncontrolled('separator_twin_evaluated')
+    if (armMayShow(obsArm(j.bad), j)) return uncontrolled('malformed_twin_evaluated')
+    const hitFault = outcomeFault(hit, 'probe_not_ok')
+    if (hitFault !== null) return unwitnessed(hitFault)
+    if (!samePlane(base, sep) || !samePlane(base, hit))
+      return planeUncontrolled('outcome_plane_mismatch')
+    if (!inertlyShown(sep, j.left + j.ch.separator + j.right))
+      return planeUncontrolled('separator_twin_not_echoed')
   }
   // Stale cross-talk: a response may show another challenge's answer only once that challenge was already observed.
   for (const x of js)
     for (const y of js)
-      if (x !== y && mayShow(text(obsArm(x.ch.delivery)), y))
+      if (x !== y && armMayShow(obsArm(x.ch.delivery), y))
         if (!nsBefore(obsArm(y.ch.delivery), obsArm(x.ch.delivery)))
           return unwitnessed('stale_answer_cross_talk')
   const sinkFail = httpSink(js)
   if (sinkFail) return sinkFail
-  if (replay && privilegedOnlyWitness(replay.arm, js, i.slot))
+  if (privilegedOnlyWitness(b, js, own, i.slot))
     return uncontrolled('privileged_actor_arithmetic_only')
   const jointDecimalBits = decimal.reduce((n, j) => n + j.bits, 0)
   const spans = [
@@ -501,28 +632,84 @@ export function evaluateAlgebraicEvalEffect(
   return Object.freeze({ ok: true, entropyBits: Math.min(...spans) })
 }
 
+/** The arm's credited response planes hold the challenge's answer. */
+const solves = (a: EvalArm, j: Judged): boolean => creditPlanes(a).some(p => solvedIn(p, j))
 function httpSink(js: readonly Judged[]): Fail | null {
-  const solved = (j: Judged): boolean => solvedIn(text(obsArm(j.ch.delivery)), j)
-  return js.every(solved) ? null : unwitnessed('challenge_unsolved')
+  return js.every(j => solves(obsArm(j.ch.delivery), j)) ? null : unwitnessed('challenge_unsolved')
 }
 
-/** A declared lower-tier replay re-sending a challenge request verbatim, later, auth-denied and never evaluated. */
-function privilegedOnlyWitness(replay: EvalArm, js: readonly Judged[], slot: string): boolean {
-  const r = slotted(replay, slot)
-  const denied = replay.response.kind === 'whole' && replay.response.outcome === 'auth_denied'
-  return js.some(j => {
-    const req = reqArm(j.ch.delivery)
-    const c = slotted(req, slot)
-    return (
-      denied &&
-      r !== null &&
-      c !== null &&
-      r.rest === c.rest &&
-      r.value === c.value &&
-      nsBefore(obsArm(j.ch.delivery), replay) &&
-      !mayShow(text(replay), j)
-    )
-  })
+/** The request a lower tier replayed and the render reads behind it (none when no replay reached the wire). */
+function lowerArms(b: EvalActorBoundary): {
+  readonly sent: readonly EvalArm[]
+  readonly reads: readonly EvalArm[]
+} {
+  if (b.actor !== 'privileged') return { sent: [], reads: [] }
+  const lower = b.lowerReplay
+  switch (lower.kind) {
+    case 'observed':
+      return { sent: [lower.arm], reads: [] }
+    case 'observed_stored':
+      return { sent: [lower.store], reads: lower.renders }
+    case 'replay_failed':
+    case 'not_replayed':
+      return { sent: [], reads: [] }
+    default:
+      throw new TypeError(`unhandled lower replay ${String(lower satisfies never)}`)
+  }
+}
+/**
+ * The lower tier's own store is evaluated: it was served ok, or its answer (or a later render's) shows the product of the
+ * challenge only that store carried. No other request held `own`'s operands, so whoever reads the render, and whatever
+ * else it shows, the server evaluated the lower tier's input.
+ */
+const lowerStoreEvaluates = (
+  { store, renders }: Extract<LowerReplay, { readonly kind: 'observed_stored' }>,
+  own: Judged,
+): boolean =>
+  (store.response.kind === 'whole' && store.response.outcome.kind === 'ok') ||
+  solves(store, own) ||
+  renders.some(r => nsBefore(store, r) && solves(r, own))
+
+/**
+ * A privileged actor's arithmetic that no lower tier is shown to reach. Reachability is positive: the lower tier's later
+ * verbatim replay of a challenge request must be served ok, or solve that challenge on the challenge's own outcome plane
+ * (a shared `302` / `404` route evaluates for it too). A store of its `own` challenge that only redirects says nothing by
+ * itself ({@link lowerStoreEvaluates}). Any other answer rejects, whatever its status.
+ */
+function privilegedOnlyWitness(
+  b: EvalActorBoundary,
+  js: readonly Judged[],
+  own: Judged | null,
+  slot: string,
+): boolean {
+  if (b.actor !== 'privileged') return false
+  const lower = b.lowerReplay
+  switch (lower.kind) {
+    case 'not_replayed':
+      return false
+    case 'replay_failed':
+      return true
+    case 'observed_stored':
+      return own === null || !lowerStoreEvaluates(lower, own)
+    case 'observed': {
+      const { response } = lower.arm
+      if (response.kind === 'whole' && response.outcome.kind === 'ok') return false
+      const r = slotted(lower.arm, slot)
+      return js.some(j => {
+        const c = slotted(reqArm(j.ch.delivery), slot)
+        return (
+          r !== null &&
+          c !== null &&
+          r.rest === c.rest &&
+          r.value === c.value &&
+          nsBefore(obsArm(j.ch.delivery), lower.arm) &&
+          !(samePlane(obsArm(j.ch.delivery), lower.arm) && solves(lower.arm, j))
+        )
+      })
+    }
+    default:
+      throw new TypeError(`unhandled lower replay ${String(lower satisfies never)}`)
+  }
 }
 
 /**

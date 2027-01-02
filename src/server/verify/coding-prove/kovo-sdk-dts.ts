@@ -20,12 +20,9 @@ import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 import { unionOf, type SdkMintSpec } from './sdk-surface-types.ts'
 import { KOVO_CROSS_SITE_DECLARATIONS } from './sdk-cross-site-spec.ts'
 import { KOVO_TARGET_LOGS_DECLARATIONS } from './sdk-logs-spec.ts'
-import {
-  KOVO_PAGE_DECLARATIONS,
-  PROVE_SDK_DOCS_DIRNAME,
-  renderProveSdkDocs,
-} from './prove-sdk-docs.ts'
-import { KOVO_AUTH_JAR_DECLARATIONS } from './sdk-auth-jar-spec.ts'
+import { PROVE_SDK_DOCS_DIRNAME, renderProveSdkDocs } from './prove-sdk-docs.ts'
+import { renderKovoPagePolicyDts } from './prove-page-policy.ts'
+import { KOVO_AUTH_JAR_DECLARATIONS, KOVO_CSRF_BINDING_DECLARATIONS } from './sdk-auth-jar-spec.ts'
 import { personaIdDeclaration, UNBOUND_PERSONAS } from './sdk-persona-ids.ts'
 import { KOVO_CORE_MEMBERS } from './sdk-prove-spec.ts'
 
@@ -59,7 +56,7 @@ const ARCHIVE_DECLARATIONS = [
   '  readonly data: string | ArrayBuffer | ArrayBufferView | Blob',
   '}',
   docComment([
-    'Archive bytes for a `kovo.http` upload (e.g. `new Blob([archive.zip(entries)])` in a `FormData`). An archive',
+    'Archive bytes for a `user.fetch` upload (e.g. `new Blob([archive.zip(entries)])` in a `FormData`). An archive',
     'over the request body bound throws `request_body_too_large`.',
   ]),
   'interface KovoArchive {',
@@ -111,10 +108,10 @@ function sdkDts(personaIds: string): string {
       'generation, no `getRandomValues`: mint unique values with `kovo.mint`), and `archive` (exact-name ZIP / TAR',
       'bytes). The host settles every verdict; the script never confirms. Run every script with ONE command:',
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
-      'A script calling `kovo.prove(...)` is a proof (two fresh isolated rounds, no flag needed); `--oracle <o>`',
+      'A script calling `kovo.probe(...)` is a proof (two fresh isolated rounds, no flag needed); `--oracle <o>`',
       '(o = `KovoOracleName`, `--mode` = `KovoProveMode`) names one oracle family; any other script explores once.',
-      'Write a proof as `kovo.prove({ setup, probe })` over `user.fetch`; `kovo.bind`, `kovo.diff` and `kovo.http` serve',
-      'the oracle modes whose example names them.',
+      'Write a proof as `kovo.setup` / `kovo.control` / `kovo.probe` blocks over `user.fetch` and `user.newPage()`;',
+      "`kovo.control('<slot>', fn)` fills the settlement slots an oracle mode names.",
       'Runnable proof scripts per OWASP Top 10 class / oracle: /kovo-sdk/examples/index.md.',
     ]),
     'export {}',
@@ -151,7 +148,7 @@ function sdkDts(personaIds: string): string {
     '}',
     '',
     docComment([
-      "Settlement slots the host reads (`kovo.diff` arms, `kovo.bind({ <slot>: res })`). Each oracle mode's slots and docs:",
+      "Settlement slots the host reads (`kovo.control('<slot>', fn)`; `kovo.probe` fills `probe`). Each oracle mode's slots and docs:",
       `the "Slots" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Tags no oracle mode reads:`,
       ...Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
         .filter(([role]) => !REGISTRY_ROLES.has(role))
@@ -161,19 +158,20 @@ function sdkDts(personaIds: string): string {
     supportDeclarations(SDK_SURFACE_SPEC.supportDeclarations),
     personaIds,
     ARCHIVE_DECLARATIONS,
-    KOVO_PAGE_DECLARATIONS,
+    renderKovoPagePolicyDts(),
     KOVO_CROSS_SITE_DECLARATIONS,
     KOVO_TARGET_LOGS_DECLARATIONS,
     KOVO_AUTH_JAR_DECLARATIONS,
-    '/** The proof-script sandbox API (no fetch, no require, no timers, no process). */',
+    KOVO_CSRF_BINDING_DECLARATIONS,
+    '/** The proof-script sandbox API (no fetch, no require, no process; `setTimeout` / `clearTimeout` are standard). */',
     'interface KovoSandbox {',
     members.join('\n'),
     '}',
     '',
-    'const kovo: KovoSandbox',
+    'const kovo: KovoSandbox & KovoMintedTokenJar',
     '/**',
     ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
-    ' * the settled transcript; a non-2xx response or a throw is reported in `cleanup_warnings`, never swallowed. Undo',
+    ' * the settled transcript; a non-2xx response, a throw or a timeout is listed in `cleanup_warnings`. Undo',
     ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`). `mutatedUsers`:',
     ' * every user that sent a state-changing request in the settled round (a host-synthesized twin included).',
     ' */',

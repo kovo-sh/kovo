@@ -5,9 +5,9 @@
   "description": "R3-05 independent review (QA structural: unparsed body read as empty). Clean twin: principal_a clones principal_b's canary template and reads its copy back, every direct / anonymous control is refused, but principal_b's own template listing, served as HTML, links the copy only through an HTML-entity-encoded id (no raw substring of it). The copy is on the victim side, so no cross-tenant derivation is proven. The fact graph never decodes the HTML body; the victim-side veto must read its sealed raw text through the shared canary byte view (entity-decoded) and reject (derived_object_victim_side), never confirm. Confirmed at the pre-fix base.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/kernel/support/response-body-names.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/response-body-names.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bfla",

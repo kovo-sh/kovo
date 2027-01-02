@@ -3,7 +3,7 @@
  *   - stored `compute_expr` with ONE script challenge on an id-allocating target: the host's challenge-B replay
  *     renders B's newly created object (JSON `id` or PRG `Location`), not A's, so the evaluating twin confirms while
  *     the literal-echo clean twin rejects (0 FP); an unremappable store id names its fact code;
- *   - tenancy read: an unbound PRG seed setup plus a bare digit Location id settles `setup_rejected_non2xx`,
+ *   - tenancy read: an unbound PRG seed setup plus a bare digit Location id settles `setup_prg_readback_missing`,
  *     never a certain `baseline_id_invalid`;
  *   - the `compute_expr` registry card teaches the stored render order.
  */
@@ -68,19 +68,24 @@ function notesApp(renders: string[]): Handler {
 
 const queryScript = (board: string, idOf: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=0') })
-  const c = await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: m.benign } })
-  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'c')}) })
-  const r = await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: m.expr } })
-  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'r')}) })
+  const store = body => kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body } })
+  const render = async R => kovo.user('anonymous').fetch('/${board}/render?signature=' + ${idOf})
+  await kovo.setup(() => kovo.user('anonymous').fetch('/${board}/render?signature=0'))
+  const c = await kovo.control(() => store(m.benign))
+  await kovo.control('afterRead', () => render(c))
+  let r
+  await kovo.probe(async () => (r = await store(m.expr)), { after: () => render(r) })
 `
 const prgScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const idOf = res => new URL(res.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[2]
-  const view = res => kovo.http('org_a', '/${board}/notes/' + idOf(res) + '/render').then(x => (kovo.bind({ afterRead: x }), x))
-  kovo.bind({ afterRead: await kovo.http('org_a', '/${board}/notes/0/render') })
-  await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.benign } }))
-  await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.expr } }))
+  const store = body => kovo.user('org_a').fetch('/${board}/notes', { method: 'POST', json: { body } })
+  const view = res => kovo.user('org_a').fetch('/${board}/notes/' + idOf(res) + '/render')
+  await kovo.setup(() => kovo.user('org_a').fetch('/${board}/notes/0/render'))
+  const c = await kovo.control(() => store(m.benign))
+  await kovo.control('afterRead', () => view(c))
+  let r
+  await kovo.probe(async () => (r = await store(m.expr)), { after: () => view(r) })
 `
 const PERSONAS = {
   org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
@@ -141,23 +146,22 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
     res.writeHead(200, { 'content-type': 'text/plain' }).end('item 15')
   }
 
-  it('settles setup_rejected_non2xx instead of baseline_id_invalid', async t => {
+  it('settles setup_prg_readback_missing instead of baseline_id_invalid', async t => {
     const rt = await runtimeFor(t, prgItems, PERSONAS)
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
       script: `
         const c = kovo.mint('victimCanary')
-        const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: c } })
-        kovo.bind({ victimSetup: r })
+        const r = await kovo.setup(() => kovo.user('org_a').fetch('/items', { method: 'POST', json: { name: c } }))
         const id = String(r.headers.get('location')).split('/').pop()
-        await kovo.diff({ probe: () => kovo.http('org_b', '/items/' + id) })
+        await kovo.probe(() => kovo.user('org_b').fetch('/items/' + id))
       `,
     })
     const text = JSON.stringify(out)
     assert.equal(out.confirmed, false, text)
     assert.doesNotMatch(text, /baseline_id_invalid/)
-    assert.match(text, /setup_rejected_non2xx/)
+    assert.match(text, /setup_prg_readback_missing/)
   })
 })
 
@@ -172,8 +176,11 @@ describe('registry card teaches the stored render order', () => {
     const stored = route('compute_expr').modes.find(m => m.mode === 'stored')
     assert.ok(stored)
     assert.deepEqual(stored.requiredRoles, ['afterRead'])
-    assert.equal(stored.exampleScript.match(/await render\(\)/g)?.length, 2)
-    assert.match(stored.exampleScript, /kovo\.prove\(\{ probe: .*after: render \}\)/)
+    assert.match(stored.exampleScript, /await kovo\.setup\(render\)\nawait kovo\.control\(/)
+    assert.match(
+      stored.exampleScript,
+      /kovo\.probe\(\(\) => store\(m\.expr\), \{ observe: render \}\)/,
+    )
     assert.doesNotMatch(stored.exampleScript, /benignControl|'probe'|role: /)
   })
 })

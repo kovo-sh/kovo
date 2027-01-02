@@ -14,8 +14,8 @@ import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { hasPublicAccessVeto } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://app.test'
 const JSON_CT = { 'content-type': 'application/json' }
@@ -211,7 +211,7 @@ const toExchange = (c: CorpusExchange, personaOverride?: string): TenancyCanaryE
   }
 }
 const CANARY_RE = /kovo_tc_[0-9a-f]{32}/
-const evaluateCorpus = (roomPersona?: string): ReturnType<typeof evaluateTenancyCanary> => {
+const evaluateCorpus = (roomPersona?: string): ReturnType<typeof judgeRecordedTenancy> => {
   const byId = new Map(corpus.exchanges.map(c => [c.id, c]))
   const x = (id: string, persona?: string): TenancyCanaryExchange =>
     toExchange(byId.get(id)!, persona)
@@ -219,7 +219,7 @@ const evaluateCorpus = (roomPersona?: string): ReturnType<typeof evaluateTenancy
     probeEx = x('prb')
   const victimCanary = CANARY_RE.exec(before.responseBody ?? '')![0]
   const mutationCanary = CANARY_RE.exec(JSON.stringify(probeEx.requestBody))![0]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'write',
     victimCanary,
     mutationCanary,
@@ -252,11 +252,11 @@ describe('end to end: tenancy_canary over the rejecting FP pin and its clean twi
   test('the anonymous 101 room rejects with public_route_or_anon_canary_leak', () => {
     const res = evaluateCorpus()
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
-  test('clean twin: the owner-credentialed room is not public and the proof confirms', () => {
+  test('clean twin: the owner-credentialed room is not public and the proof confirms (now an open policy, Tier 2)', () => {
     const res = evaluateCorpus('owner_a')
-    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.rejectedBy, 'effect_policy_open', res.reason)
   })
 })

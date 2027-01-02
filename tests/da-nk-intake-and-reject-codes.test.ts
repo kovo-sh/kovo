@@ -1,7 +1,7 @@
 /**
- * Rung-1: what may settle a claim nobody argued yet. A selector wire veto reaches only the actors it judged, a live
- * effect drops no board post before its review settles, a proof-setup reject code refutes no sibling attempt, and a
- * retest is `fixed` only on a probe the target answered with an access decision. Every arm has its clean twin.
+ * Rung-1: what may settle a claim nobody argued yet. A selector wire veto names the question it judged, a proof-setup
+ * reject code refutes no sibling attempt, and a retest is `fixed` only on a probe the target answered with
+ * an access decision. Every arm has its clean twin.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -20,7 +20,7 @@ import {
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { boardOf, post, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
+import { CANARY_ABSENT, ownerSighted, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
 
 const SETUP_CODES = [
   'after_readback_precedes_probe',
@@ -41,49 +41,29 @@ const SETUP_CODES = [
 
 const DOC = '/api/docs/1'
 const ROUTE = 'GET /api/docs/:id'
-const vetoOf = (oracle: string) => vetoesOf({ ...publicObject(DOC), oracle })
-const boardWith = (vetoedAs: string, oracle: string | null) =>
-  boardOf({ wireVetoes: vetoOf(vetoedAs), boardLeads: [{ ...post(ROUTE, DOC), oracle }] })
-const CLAIM = ['No role check (post-1).']
-/** The defect review of a post naming no known class is never settled by a fact about who was served. */
-const DEFECT_ARM = (oracle: string | null) =>
-  oracle === 'bola' || oracle === 'intra_tenant_rbac' ? [] : [CLAIM]
 
-test('a narrow cross-tenant wire veto leaves a post naming no actors, or other actors, open', () => {
-  assert.equal(vetoOf('cross_tenant_read').length, 1)
-  for (const oracle of [null, 'unspecified', 'authz', 'intra_tenant_rbac'])
+test('a wire veto is recorded under the class it judged, on the object it was recorded on', () => {
+  for (const oracle of ['cross_tenant_read', 'authz'])
     assert.deepEqual(
-      boardWith('cross_tenant_read', oracle),
-      [CLAIM, ...DEFECT_ARM(oracle)],
-      String(oracle),
+      vetoesOf({ ...publicObject(DOC), oracle }).map(v => [
+        v.vulnClass,
+        v.operationKey,
+        v.target.path,
+      ]),
+      [[oracle, ROUTE, DOC]],
     )
-})
-
-test('clean twin: the veto still drops the question it judged, and an unscoped one every actor pairing', () => {
-  for (const oracle of ['cross_tenant_read', 'bola'])
-    assert.deepEqual(boardWith('cross_tenant_read', oracle), ['refuted_on_wire'], oracle)
-  for (const oracle of [null, 'bola', 'intra_tenant_rbac'])
-    assert.deepEqual(
-      boardWith('authz', oracle),
-      ['refuted_on_wire', ...DEFECT_ARM(oracle)],
-      String(oracle),
-    )
-})
-
-test('clean twin: a lead refused as a public object still drops a post naming no actors', () => {
-  const boardLeads = [{ ...post(ROUTE, DOC), oracle: null }]
-  assert.deepEqual(boardOf({ boardLeads }, [publicObject(DOC)]), ['refuted_on_wire', CLAIM])
 })
 
 /** SYNTHETIC: a member's served read whose only reject is the missing role premise (admissible). */
 function servedRead(reasonCode: string): KernelInputSnapshotV1 {
   const round = publicObject(DOC)
-  return {
+  const sealed: KernelInputSnapshotV1 = {
     ...round,
     reasonCode,
     facts: round.facts.filter(f => f.isAnonymous !== true),
     claims: { ...round.claims, transcript: ['p'] },
   }
+  return reasonCode === CANARY_ABSENT ? ownerSighted(sealed) : sealed
 }
 const leadsBeside = (reasonCode: string): readonly StoredVerificationLead['operationKey'][] =>
   selectWireLeads({
@@ -117,13 +97,14 @@ test('clean twin: a genuine refutation of the same object still holds the lead b
 
 const SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const res = await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } });
-  kovo.bind({ victimSetup: res });
+  const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } }));
   const created = await res.json();
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('org_b').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
-/** A two-tenant notes API whose answer to another tenant's read is `state.foreignRead`. */
+/** A two-tenant notes API that refuses another tenant's read, and whose answer to a signed-out one is `state.foreignRead`. */
 async function notesTarget(t: TestContext) {
   const state = { foreignRead: 200 }
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
@@ -135,8 +116,9 @@ async function notesTarget(t: TestContext) {
     let body = ''
     for await (const chunk of req) body += String(chunk)
     const tenant = req.headers['x-session']
-    if (typeof tenant !== 'string') return answer(401, { error: 'unauthorized' })
-    if (req.method === 'POST') {
+    if (typeof tenant !== 'string' && req.method !== 'GET')
+      return answer(401, { error: 'unauthorized' })
+    if (typeof tenant === 'string' && req.method === 'POST') {
       const id = crypto.randomUUID()
       const note = { id, tenant, body: String(JSON.parse(body).body) }
       notes.set(id, note)
@@ -144,7 +126,8 @@ async function notesTarget(t: TestContext) {
     }
     const note = notes.get((req.url ?? '').split('/').at(-1) ?? '')
     if (note === undefined) return answer(404, { error: 'not_found' })
-    if (note.tenant !== tenant && state.foreignRead !== 200)
+    if (tenant !== undefined && note.tenant !== tenant) return answer(403, { error: 'refused' })
+    if (tenant === undefined && state.foreignRead !== 200)
       return answer(state.foreignRead, { error: 'refused' })
     return answer(200, note)
   })

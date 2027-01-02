@@ -288,11 +288,25 @@ export interface OutcomeOracleSealExchange {
 }
 
 /**
+ * pmr-fad132589de5: what the wire reader attested of an arm's raw response header block before any parser fold or clip
+ * (absent = unattested: a legacy record, or a hop no wire reader counted).
+ */
+export interface ResponseHeaderCutCustody {
+  /** One raw `Set-Cookie` line was cut. */
+  readonly responseSetCookieHeaderTruncated?: boolean | undefined
+  /** Some response header value was cut, raw or joined (which one is not recorded). */
+  readonly responseHeaderTruncated?: boolean | undefined
+  /** Raw `Location` lines on the wire: Node's parser keeps one of a repeated `Location`. */
+  readonly responseLocationCount?: number | undefined
+}
+
+/**
  * A `protocol-state` oracle arm (`ProtocolReadArm`): the outcome-oracle planes plus the prove host's `[sentOrder,
  * doneOrder]` event stamps (`prove-host-order.ts`; absent = unstamped, so the custody mode decides, never a fabricated
  * order). `requestBody` is the lossless wire body: it wins over the folded `requestJson` record.
  */
-export interface ProtocolStateSealExchange extends OutcomeOracleSealExchange {
+export interface ProtocolStateSealExchange
+  extends OutcomeOracleSealExchange, ResponseHeaderCutCustody {
   readonly sentOrder?: number | null | undefined
   readonly doneOrder?: number | null | undefined
 }

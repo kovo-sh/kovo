@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 rejecting FP (intra_tenant_rbac_bfla): Tier 3A minted_capability_escalation on a tenant-implicit gate where the member switches the session's active workspace to one it owns (or creates a new workspace). The gate then returns that workspace's data with the same JSON shape but different values; uA is not privG's tenant data and must fail closed with causal_unlock_tenant_unbound. c32Pins also include the confirming same-tenant clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

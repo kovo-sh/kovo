@@ -3,7 +3,7 @@
  * stdin over the workspace relay to a real worker session (`runMinimalCodingWorker`). Only the LLM and the prove kernel
  * port are scripted. Pins the command grammar end to end:
  *   - a `--prove` usage error is one actionable text line, or one JSON document only when `--json` asked for it;
- *   - `--help`, explore, inline `kovo.prove(...)`, `--oracle` and `--dry-run` each take their one host path, and a
+ *   - `--help`, explore, inline `kovo.probe(...)`, `--oracle` and `--dry-run` each take their one host path, and a
  *     refused command sends nothing to the kernel;
  *   - a session without a runway still gets its role facts.
  */
@@ -35,11 +35,12 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -88,7 +89,9 @@ async function realBashWorkspace(t: TestContext): Promise<SwarmWorkspace> {
       const origin = { kind: 'relayed' } as const
       dispatch = async ({ builtin, argv, stdin }) => ({
         outcome: 'relay_builtin',
-        ...(await dispatchCodingSwarmBuiltin(builtin, [...argv], stdin, handlers, origin)),
+        ...(await handlers.serve({ builtin, argv, stdin }, own =>
+          dispatchCodingSwarmBuiltin(builtin, [...argv], stdin, own, origin),
+        )),
       })
       return () => void (dispatch = refuseInContainerBuiltin)
     },
@@ -100,7 +103,7 @@ async function realBashWorkspace(t: TestContext): Promise<SwarmWorkspace> {
 async function runCommands(
   t: TestContext,
   commands: readonly string[],
-  role: SwarmSessionRole = { kind: 'subworker', brief: '' },
+  role: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' },
 ) {
   const proofs: ProofScriptInput[] = []
   const explores: ExploreScriptInput[] = []
@@ -108,7 +111,7 @@ async function runCommands(
   const progress: string[] = []
   const counters = new Map<string, number>()
   let turn = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => turn,
@@ -138,7 +141,7 @@ async function runCommands(
       }
       return res
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
@@ -155,7 +158,6 @@ async function runCommands(
           consoleLines: ['explored'],
           notes: [],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
           exchanges: [],
         }
       },
@@ -171,12 +173,13 @@ async function runCommands(
       },
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
@@ -185,7 +188,7 @@ async function runCommands(
   await runMinimalCodingWorker({
     rt,
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'api',
@@ -241,7 +244,7 @@ test('each command kind takes its one host path through the shim', async t => {
   const { results, proofs, explores } = await runCommands(t, [
     viaShim('--prove bola --help'),
     viaShim(`-e 'console.log(1)' --args '{"k":1}'`),
-    viaShim(`--op 'GET /a' -e 'await kovo.prove({})'`),
+    viaShim(`--op 'GET /a' -e 'await kovo.probe(() => {})'`),
     viaShim(`--op 'GET /a' -e 'console.log(1)'`),
     viaShim(`--oracle bola --mode read -e 'return 1'`),
     viaShim('--prove bola --dry-run'),
@@ -262,7 +265,7 @@ test('each command kind takes its one host path through the shim', async t => {
   assert.deepEqual(
     proofs.map(p => [p.oracle, p.mode, p.opId, p.script, p.dryRun]),
     [
-      [UNIVERSAL_PROVE_ORACLE, undefined, 'GET /a', 'await kovo.prove({})', undefined],
+      [UNIVERSAL_PROVE_ORACLE, undefined, 'GET /a', 'await kovo.probe(() => {})', undefined],
       ['bola', 'read', undefined, 'return 1', undefined],
       ['bola', undefined, undefined, '', true],
     ],

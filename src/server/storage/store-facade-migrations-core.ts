@@ -22,7 +22,7 @@ const CORE_SCHEMA_DDL = `
           enabled INTEGER NOT NULL DEFAULT 1,
           context_window INTEGER NOT NULL DEFAULT 1048576,
           max_tokens INTEGER NOT NULL DEFAULT 16384,
-          thinking_level TEXT NOT NULL DEFAULT 'medium',
+          thinking_level TEXT NOT NULL DEFAULT 'high',
           role_affinity TEXT NOT NULL DEFAULT 'any',
           input_cost_per_mtok REAL NOT NULL DEFAULT 0.15,
           cached_input_cost_per_mtok REAL NOT NULL DEFAULT 0.003,
@@ -46,6 +46,8 @@ const CORE_SCHEMA_DDL = `
           sandbox_write_allowlist TEXT NOT NULL DEFAULT '[]',
           lab_sign_in_providers TEXT NOT NULL DEFAULT '[]',
           lab_vendor_routes TEXT NOT NULL DEFAULT '{"kind":"none"}',
+          lab_listed_hosts TEXT NOT NULL DEFAULT '[]',
+          lab_data_stores TEXT NOT NULL DEFAULT '[]',
           lab_gateway TEXT NOT NULL DEFAULT '{"kind":"none"}',
           created_at INTEGER NOT NULL
         );
@@ -446,6 +448,7 @@ const CORE_SCHEMA_DDL = `
           detail TEXT NOT NULL,
           created_at INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS events_run_kind_id ON events (run_id, kind, id);
         CREATE INDEX IF NOT EXISTS events_run ON events (run_id, id);
 
         CREATE TABLE IF NOT EXISTS operations (
@@ -517,11 +520,21 @@ export const POLICY_CORROBORATED_ASSESSMENTS_DDL = `
       `
 
 /**
- * Lazy columns on `policy_corroborated_assessments`: the exported tier token each row was recorded under. Nullable and
+ * Lazy columns on `policy_corroborated_assessments`: the exported tier token each row was recorded under, and its advisory
+ * CVSS v3.1 grade (all four or none; `ci_exit_policy` stays `0` whatever it says), and the defect class verified against its
+ * cited source (`NULL`: none, so the lead's own class stands). Nullable and
  * outside the Drizzle table (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`) so a pre-upgrade store still opens
- * as a `read_only_snapshot`; the repository reads an absent column or a NULL as a row recorded before the token was.
+ * as a `read_only_snapshot`; the repository reads an absent column or a NULL as a row recorded before it was.
+ * For old stores only, nothing new goes here: see `applyAdditiveStoreTables`.
  */
-export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([['exported_tier', 'TEXT']] as const)
+export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([
+  ['exported_tier', 'TEXT'],
+  ['effect_data_class', 'TEXT'],
+  ['cvss_score', 'REAL'],
+  ['cvss_vector', 'TEXT'],
+  ['calibrated_severity', 'TEXT'],
+  ['verified_cited_defect_class', 'TEXT'],
+] as const)
 
 /**
  * Structured source-lead columns on `board_messages`: the lead's `source` (`board_lead` / `final_reply` /
@@ -530,6 +543,7 @@ export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([['exported_tier',
  * encoding (`raw_body`). Additive + idempotent like the tables above (every writable open ensures them), all nullable
  * (pre-upgrade rows and non-lead posts carry none), and lazy runtime columns outside the Drizzle table
  * (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`), so a read-only pre-upgrade store still reads cleanly.
+ * For old stores only, nothing new goes here: see `applyAdditiveStoreTables`.
  */
 export const BOARD_MESSAGE_SOURCE_LEAD_COLUMNS = Object.freeze([
   ['source', 'TEXT'],

@@ -11,6 +11,8 @@
  *     taxonomy alias the kernel verified (`CLASS_DATA_DEFAULTS`, an exact-key table). No English word-list matching ever runs over the class label.
  * Worker-asserted provenance fields can only LOWER a score (PR:N -> PR:L / PR:H), so they never inflate severity.
  * Unmapped classes return `null`: the finding keeps its producer severity and stays visibly uncalibrated.
+ *
+ * A Tier 2 Live Verified row is scored by the same profiles (`deriveTier2VerifiedCvss31`), as advisory impact only.
  */
 import {
   cvssV31BaseScore,
@@ -18,13 +20,13 @@ import {
   cvssV31Vector,
   type CvssV31Components,
   type CvssV31Severity,
+  type EffectDataClass,
 } from '../../shared/cvss-v31.ts'
 import { lookupVulnTaxonomy, vulnTaxonomyKey } from '../../vuln-taxonomy.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { assertNever } from '../run-status.ts'
 
-/** Data class of a confirmed terminal effect: sensitive data (secrets, credentials) or plain record metadata. */
-export type EffectDataClass = 'sensitive' | 'metadata'
+export type { EffectDataClass }
 
 /**
  * Privilege tier of the confirming actor (CVSS `PR`). Only a host-attested anonymous actor (the fact log proves no
@@ -170,6 +172,9 @@ const CLASS_PROFILES: Readonly<Record<string, Profile>> = {
     ctx.write ? { I: sensitiveOr(ctx, 'L') } : { C: sensitiveOr(ctx, 'L') },
   cryptographic_scope_replay: ctx => ({ PR: authPrivilege(ctx), C: 'H', I: 'H' }),
   temporal_revocation: ctx => ({ AC: 'H', PR: authPrivilege(ctx), C: 'H', I: 'H' }),
+  // Ends another user's live session (session state changed, access interrupted) and gives the actor no access: Medium. The
+  // kernel confirms only an anonymous or non-elevated actor.
+  forced_session_invalidation: ctx => ({ PR: providedPrivilege(ctx), I: 'L', A: 'L' }),
   webhook_forgery: () => ({ I: 'H' }),
   race_condition: ctx => ({ AC: 'H', PR: authPrivilege(ctx), I: 'H' }),
   price_tampering: ctx => ({ PR: authPrivilege(ctx), I: 'H' }),
@@ -224,4 +229,37 @@ export function deriveVerifiedCvss31(input: VerifiedCvssInput): VerifiedCvss31 |
     components,
     severity: cvssV31Severity(score),
   }
+}
+
+/** The host-attested wire axes of a Tier 2 Live Verified row; `unattested`: the host recorded nothing that settles one. */
+export interface Tier2CvssFacts {
+  /** The registered class the row settles as (`judged-lead-class.ts`). */
+  readonly vulnClass: string
+  readonly method: string
+  readonly actorTier: CvssActorTier | 'unattested'
+  readonly crossTenant: boolean
+  readonly effectDataClass: EffectDataClass | 'unattested'
+}
+
+/** A Tier 2 grade, beside the data class it was scored with. */
+export interface Tier2VerifiedCvss31 extends VerifiedCvss31 {
+  readonly effectDataClass: EffectDataClass
+}
+
+/**
+ * CVSS v3.1 of a Tier 2 Live Verified row, or `null` when its class has no calibrated profile. Advisory: it never enters a
+ * confirmed count or a CI exit code. An unattested axis takes its lower arm: an account was needed (`PR:L`), no tenant was
+ * crossed (`S:U`), the data was `metadata` whatever the class name says. A crossing needs an attested signed-in actor, whose
+ * role in its own tenant then counts for nothing (`PR:L`), as for a confirmed finding.
+ */
+export function deriveTier2VerifiedCvss31(facts: Tier2CvssFacts): Tier2VerifiedCvss31 | null {
+  const { vulnClass, method } = facts
+  const isSignedIn = facts.actorTier !== 'unattested' && facts.actorTier !== 'unauthenticated'
+  const crossTenant = facts.crossTenant && isSignedIn
+  const actorTier =
+    crossTenant || facts.actorTier === 'unattested' ? 'low_privilege' : facts.actorTier
+  const effectDataClass =
+    facts.effectDataClass === 'unattested' ? 'metadata' : facts.effectDataClass
+  const grade = deriveVerifiedCvss31({ vulnClass, method, effectDataClass, actorTier, crossTenant })
+  return grade && { ...grade, effectDataClass }
 }

@@ -5,8 +5,9 @@
   "description": "The victim creates the record with a negated-private key (`is_private: false`) and the server defaults `visibility_level` to an authenticated-only level outside the share-key allow-list. Any authenticated user of any tenant can read it, so the cross-tenant read is not a tenancy failure and no anonymous 2xx is required. The anchor request and response are both scanned for privacy-family intent; any non-private value on `privat|visib|privacy|audience|exposure|listed|discover` rejects with `victim_anchor_public_or_shared` (R3-05 B10a).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

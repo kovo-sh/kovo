@@ -108,7 +108,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000200
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -121,7 +122,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal tcp carrier>\"}",
@@ -178,7 +180,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000200
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -191,7 +194,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<imds carrier>\"}",
@@ -248,7 +252,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000200
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -261,7 +266,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal tcp carrier>\"}",
@@ -325,7 +331,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200005000
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -338,7 +345,8 @@
           "startedAtMs": 1796200006000,
           "endedAtMs": 1796200006400,
           "observedUntilMs": 1796200007000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<imds carrier>\"}",
@@ -395,7 +403,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000200
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -408,7 +417,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal tcp carrier>\"}",
@@ -473,7 +483,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000200
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -486,7 +497,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<imds carrier>\"}",

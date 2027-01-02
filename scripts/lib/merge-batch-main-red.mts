@@ -2,8 +2,9 @@
  * MAIN_RED classification for scripts/merge-batch.mjs: a batch gate that fails ONLY on tests that also fail on
  * the batch base SHA (main without the batch) is main-wide red, not the branches' fault.
  *
- *   - failingTestFilesFromGateLog(): failing test files named by the gate log (run-fast-tests `FAIL tests/...`,
- *     `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`).
+ *   - failingTestFilesFromGateLog() (from gate-failure-naming.mts): failing test files named by the gate log
+ *     (run-fast-tests `FAIL tests/...`, `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`), minus the
+ *     timeouts a sharded gate cleared on another node (`HOST_TIMEOUT_CLEARED`, merge-batch-gate-log-lines.mts).
  *   - rerunTestsOnBase(): re-runs exactly those files present on the base SHA (`git cat-file -e`; none present =
  *     conclusive clean, nothing run) through the base's own scoped runner (`bash scripts/run-fast-tests.sh --files
  *     a,b`, per-file wall cap SCOPED_FILE_TIMEOUT_SEC): in a detached worktree here, or, when the pool registry
@@ -25,17 +26,22 @@
  *     base reproduction is red (as before). A FLAKY file only
  *     explains this gate's failure when the gate log lists EVERY failing case of it and each one also failed on
  *     base (case-level, so a branch breaking case B beside a base-flaky case A is still blamed); else the file is
- *     branch-caused. A flaky-only verdict never lands the failed gate itself: merge-batch re-gates once.
+ *     branch-caused. So is a gate with a failure no test file names (`unattributed`: a STALE entry, a bare `FAIL:`):
+ *     a red or flaky base explains only the named files. A flaky-only verdict never lands the failed gate itself:
+ *     merge-batch re-gates once.
  *     Per-run memo (baseSha -> file -> fails/runs) so bisect sub-gates on the same base never re-run a file twice;
  *     `redOn(baseSha)` lists the tests confirmed red on that base. Only CONCLUSIVE runs are memoized: an errored /
  *     killed re-run leaves its files unknown (the next classify re-runs them), and a gate whose failures are all
  *     red/flaky-or-unknown on base (>= 1 unknown) is `inconclusive`, never branch blame.
  *   - writeMainRedLock(): stamps `main-red.lock` through main-red-lock-ownership.mts with
- *     `source=merge_batch_main_red`, `sha=<base>` and the structured `failed_tests=` fields (redLockFields), removed
- *     only by a PASS landing (--clear-red-lock); a lock another writer owns (manual / CI) is never overwritten.
+ *     `source=merge_batch_main_red`, `sha=<base>` and the structured `failed_*` / `held_*` fields (restampedRedFields),
+ *     removed only once all it names passes (main-red-lock-proof.mts); a lock another writer owns (manual / CI) is never
+ *     overwritten.
  */
 import { readFileSync } from 'node:fs'
 import { readGateLog } from './merge-batch-gate-log.mts'
+import { type GateFailures, readGateFailures } from './gate-failure-naming.mts'
+export { failingTestFilesFromGateLog } from './gate-failure-naming.mts'
 import {
   type GitRun,
   probeBaseFiles,
@@ -49,14 +55,21 @@ import {
   loadBaseRerunGate,
 } from './merge-batch-base-rerun-place.mts'
 import { stampRedLock } from './main-red-lock-ownership.mts'
-import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
+import {
+  type InfraFault,
+  type InfraVerdict,
+  assertNever,
+  conclusive,
+  inconclusive,
+} from './merge-infra-verdict.mts'
 import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
-import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
+import { restampedRedFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
 import {
   type BaseCheckVerdict,
   type RerunChecksOnBase,
+  type TypecheckOnBase,
   createBaseCheckClassifier,
   failedGatePhases,
 } from './merge-batch-main-red-checks.mts'
@@ -74,16 +87,6 @@ export const MAIN_RED_UNKNOWN = 'MAIN_RED_UNKNOWN'
 export type MainRedFact = typeof MAIN_RED_UNKNOWN
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-
-/** Sorted unique failing test files named by a gate log (no traversal segments). Pure. */
-export function failingTestFilesFromGateLog(text: string): string[] {
-  const files = new Set<string>()
-  for (const raw of String(text || '').split('\n')) {
-    const file = gateFailFile(raw)
-    if (file) files.add(file)
-  }
-  return [...files].sort()
-}
 
 /** One base re-run: conclusive reproduced failures, or inconclusive (base state unknown). */
 export type BaseRerun = InfraVerdict<FailedCases>
@@ -158,7 +161,14 @@ async function rerunOnPoolNode(
     const timeoutMs = remoteRerunBudgetMs(present, LANDING_GIT_TIMEOUT_MS)
     const [scheduler, gate] = [await io.scheduler(), await io.gate()]
     const place = gatePlacement(gate, { label: 'base-rerun', budgetMs: timeoutMs, say: io.say })
-    const run = { label: 'base-rerun', cwd: req.repo, baseRef: req.baseSha, jobKind: 'merge-gate' }
+    const run = {
+      label: 'base-rerun',
+      cwd: req.repo,
+      baseRef: req.baseSha,
+      jobKind: 'merge-gate',
+      requiredCap: null,
+      wait: null,
+    }
     const argv = ['bash', '-c', remoteRerunCmd(present)]
     const via = { scheduler, env: ensureKovoTmpEnv(), say: io.say }
     out = await runOnPlacedPoolNodeAtRef({ ...run, ...via, argv, writes: [], timeoutMs }, place)
@@ -171,7 +181,7 @@ async function rerunOnPoolNode(
   switch (out.where) {
     case 'unplaced':
       return inconclusive(
-        'remote',
+        'unplaced',
         `${LOCAL_DISABLED}; no pool node ran the base re-run: ${out.reason}`,
       )
     case 'remote': {
@@ -353,8 +363,11 @@ export interface MainRedVerdict {
   /** Every failing test of this gate also fails on its base: the group is main-red, not to blame. */
   readonly mainRed: boolean
   readonly tests: readonly string[]
-  /** No failing test is known branch-caused, but >= 1 base re-run was inconclusive (errored / killed): blame unknown. */
-  readonly inconclusive: boolean
+  /**
+   * No failing test is known branch-caused, but >= 1 base re-run was inconclusive: blame unknown. Its fault decides who
+   * pays for the retry (`faultClass`: no head for a pool that placed nothing). Null: the base state is known.
+   */
+  readonly unknown: InfraFault | null
   /** Every failing case is FLAKY on base (no red, no branch-caused): noise; merge-batch re-gates once, lands on a pass. */
   readonly flakyOnly: boolean
   /** Failing tests of this gate observed FLAKY on base (ledgered whatever the group's verdict). */
@@ -472,7 +485,7 @@ export function createMainRedClassifier(opts: {
   async function confirm(
     baseSha: string,
     files: readonly string[],
-  ): Promise<Map<string, BaseTally> | null> {
+  ): Promise<InfraVerdict<ReadonlyMap<string, BaseTally>>> {
     const fails = new Map(files.map(f => [f, 0]))
     const cases = new Map(files.map(f => [f, new Set<string>()]))
     const first = new Set<string>()
@@ -490,7 +503,7 @@ export function createMainRedClassifier(opts: {
           `merge-batch: base re-run on ${short(baseSha)} inconclusive (${r.fault}: ${r.detail}; ` +
             `run ${i + 1}/${BASE_CONFIRM_RUNS}); retried on the next classify`,
         )
-        return null
+        return r
       }
       for (const f of files) {
         // Presence (never array truthiness) is the reproduction: inconclusive files made the run inconclusive.
@@ -512,25 +525,27 @@ export function createMainRedClassifier(opts: {
       firstCases: new Map(nn.map(f => [f, caseList(f)])),
       say: opts.say,
     })
-    return new Map(
-      files.map(f => {
-        const n = fails.get(f) ?? 0
-        const v = second.get(f)
-        const extra =
-          v?.kind === 'confirmed_two_hosts' || v?.kind === 'host_specific_flaky' ? v : null
-        const t = {
-          fails: n + (extra?.kind === 'confirmed_two_hosts' ? extra.fails : 0),
-          runs: BASE_CONFIRM_RUNS + (extra?.runs ?? 0),
-          confirmed: n >= RED_CONFIRM_MIN_FAILS && v?.kind !== 'host_specific_flaky',
-        }
-        return [f, { ...t, cases: caseList(f) }]
-      }),
+    return conclusive(
+      new Map(
+        files.map(f => {
+          const n = fails.get(f) ?? 0
+          const v = second.get(f)
+          const extra =
+            v?.kind === 'confirmed_two_hosts' || v?.kind === 'host_specific_flaky' ? v : null
+          const t = {
+            fails: n + (extra?.kind === 'confirmed_two_hosts' ? extra.fails : 0),
+            runs: BASE_CONFIRM_RUNS + (extra?.runs ?? 0),
+            confirmed: n >= RED_CONFIRM_MIN_FAILS && v?.kind !== 'host_specific_flaky',
+          }
+          return [f, { ...t, cases: caseList(f) }]
+        }),
+      ),
     )
   }
   const none: MainRedVerdict = {
     mainRed: false,
     tests: [],
-    inconclusive: false,
+    unknown: null,
     flakyOnly: false,
     flaky: [],
     note: '',
@@ -538,18 +553,19 @@ export function createMainRedClassifier(opts: {
   async function classify(req: {
     readonly baseSha: string
     readonly logPath: string
+    readonly typecheck: TypecheckOnBase
   }): Promise<MainRedVerdict> {
     const read = readGateLog(req.logPath)
     if (read.kind === 'unknown') {
       opts.say(`merge-batch: ${MAIN_RED_UNKNOWN}: ${read.why}`)
-      return { ...none, inconclusive: true, note: `${MAIN_RED_UNKNOWN}: ${read.why}` }
+      return { ...none, unknown: 'no_verdict', note: `${MAIN_RED_UNKNOWN}: ${read.why}` }
     }
     const log = read.text
-    const files = failingTestFilesFromGateLog(log)
-    const t = files.length ? await classifyTests(req, log, files) : null
+    const failures = readGateFailures(log, 'log')
+    const t = failures.named.length ? await classifyTests(req, log, failures) : null
     const phases = failedGatePhases(log)
     const c: BaseCheckVerdict = phases.length
-      ? await checksOnBase(req.baseSha, phases)
+      ? await checksOnBase(req.baseSha, phases, req.typecheck)
       : { kind: 'none' }
     const v = withBaseChecks(t, c)
     // A check-only MAIN_RED names no test: remember its red checks so redOn's lock names them (else nothing locks).
@@ -567,7 +583,7 @@ export function createMainRedClassifier(opts: {
    * base registry does not declare stays unexplained (normal blame, as before).
    */
   function withBaseChecks(t: MainRedVerdict | null, c: BaseCheckVerdict): MainRedVerdict {
-    const testBlame = !!t && !t.mainRed && !t.inconclusive && !t.flakyOnly
+    const testBlame = !!t && !t.mainRed && t.unknown === null && !t.flakyOnly
     const base = t ?? none
     switch (c.kind) {
       case 'none':
@@ -576,7 +592,7 @@ export function createMainRedClassifier(opts: {
         return {
           ...base,
           mainRed: false,
-          inconclusive: false,
+          unknown: null,
           flakyOnly: false,
           note: `${c.clean.join(' | ')} pass on base`,
         }
@@ -586,11 +602,11 @@ export function createMainRedClassifier(opts: {
           ...base,
           mainRed: false,
           flakyOnly: false,
-          inconclusive: true,
+          unknown: c.fault,
           note: `${MAIN_RED_UNKNOWN}: ${c.detail}`,
         }
       case 'red': {
-        if (testBlame || t?.inconclusive || (!t && c.unmatched.length)) return base
+        if (testBlame || base.unknown !== null || (!t && c.unmatched.length)) return base
         const note = `MAIN_RED: gate check(s) ${c.red.join(' | ')} also fail on base today${t ? `; ${t.note}` : ''}`
         return { ...base, mainRed: true, flakyOnly: false, note }
       }
@@ -601,21 +617,21 @@ export function createMainRedClassifier(opts: {
   async function classifyTests(
     req: { readonly baseSha: string; readonly logPath: string },
     log: string,
-    files: readonly string[],
+    { named: files, unattributed }: GateFailures,
   ): Promise<MainRedVerdict> {
     const known = memo.get(req.baseSha) ?? new Map<string, BaseTally>()
     memo.set(req.baseSha, known)
     const unknown = files.filter(f => !known.has(f))
     // An errored / killed re-run proves nothing either way: leave its files unknown so a later classify retries.
-    const tallies = unknown.length ? await confirm(req.baseSha, unknown) : null
-    for (const [f, t] of tallies ?? []) known.set(f, t)
+    const ran = unknown.length ? await confirm(req.baseSha, unknown) : null
+    if (ran?.kind === 'conclusive') for (const [f, t] of ran.value) known.set(f, t)
     const base = short(req.baseSha)
     let open: ReadonlySet<string>
     try {
       open = openFor(files, known, base)
     } catch (err) {
       const why = `flaky ledger unreadable (${(err as Error).message})`
-      return { ...none, inconclusive: true, note: `${MAIN_RED_UNKNOWN}: ${why}` }
+      return { ...none, unknown: 'setup', note: `${MAIN_RED_UNKNOWN}: ${why}` }
     }
     const gateCases = failingCasesFromGateLog(log)
     const flaky: FlakyHit[] = files.flatMap(f => {
@@ -643,18 +659,21 @@ export function createMainRedClassifier(opts: {
       const t = known.get(f)
       return !!t && (t.fails === 0 || (isFlaky(f, t, open) && !explained(f, t)))
     })
-    const undecided = files.filter(f => !known.has(f))
-    if (undecided.length && !clean.length) {
+    if (ran?.kind === 'inconclusive' && !clean.length) {
       return {
         ...none,
         tests: red,
-        inconclusive: true,
+        unknown: ran.fault,
         flaky,
-        note: `${MAIN_RED_UNKNOWN}: base re-run on ${base} inconclusive for ${undecided.join(',')}`,
+        note: `${MAIN_RED_UNKNOWN}: base re-run on ${base} inconclusive for ${unknown.join(',')}`,
       }
     }
     const tally = (f: string) => `${f} ${known.get(f)?.fails}/${known.get(f)?.runs}`
-    if (clean.length) {
+    if (unattributed.length)
+      opts.say(
+        `merge-batch: failure(s) no test file names, never main-red: ${unattributed.join(' | ')}`,
+      )
+    if (clean.length || unattributed.length) {
       const noise = [...red, ...flaky.map(h => h.test).filter(f => !clean.includes(f))]
       if (noise.length)
         opts.say(
@@ -734,30 +753,31 @@ export function lockRedBase(
  * Stamp `main-red.lock` for a base SHA whose tests are red on their own, never over a lock someone else owns:
  * main-red-lock-ownership.mts `stampRedLock(…, 'refresh-own')` creates the lock (create-only link, fresh `lockId=`)
  * or rewrites an existing `merge_batch_main_red` lock keeping its id (red-revert's `--clear-red-lock-if <lockId>`
- * stays valid across the re-stamp). A lock of any other source (manual `--set-red-lock`, `ci_check` /
- * `ci_auto_heal`) stays byte-identical and is reported as `MAIN_RED_LOCK_KEPT` on stderr: main is locked either way,
- * and red-revert only reverts its own.
+ * stays valid across the re-stamp) and, as `held_*`, every test and check it already names that this gate did not see red:
+ * only a proof on the current head drops them (main-red-lock-proof.mts, all at once). A lock of any other source (manual
+ * `--set-red-lock`, `ci_check` / `ci_auto_heal`) stays byte-identical and is reported as `MAIN_RED_LOCK_KEPT` on stderr:
+ * main is locked either way, and red-revert only reverts its own.
  */
-export function writeMainRedLock(
-  lockFile: string,
-  req: {
-    readonly base: string
-    readonly baseSha: string
-    readonly tests: readonly string[]
-    readonly checks: readonly string[]
-    readonly at: string
-  },
-): void {
+export function writeMainRedLock(lockFile: string, req: MainRedStamp): void {
+  const r = stampRedLock(lockFile, held => mainRedLockBody(req, held), 'refresh-own')
+  if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
+}
+
+export interface MainRedStamp extends RedOnBase {
+  readonly base: string
+  readonly baseSha: string
+  readonly at: string
+}
+
+/** The lock text (without its id) of `req`'s reds on `baseSha`, stamped over the lock text `held` ('' : none). */
+export function mainRedLockBody(req: MainRedStamp, held: string): string {
   const what = [
     ...(req.tests.length ? [`${req.tests.length} gate-failing test(s)`] : []),
     ...(req.checks.length ? [`${req.checks.length} gate check(s)`] : []),
   ].join(' and ')
   const reason = `merge-batch MAIN_RED: ${what} also fail on ${req.base}@${req.baseSha.slice(0, 8)}`
   const head = `locked_at=${req.at}\nbase=${req.base}\nsha=${req.baseSha}\nreason=${reason}\nsource=${MAIN_RED_LOCK_SOURCE}\n`
-  const body =
-    head + redLockFields({ failedJobs: [...req.checks], failedTests: [...req.tests], error: '' })
-  const r = stampRedLock(lockFile, body, 'refresh-own')
-  if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
+  return head + restampedRedFields(held, req)
 }
 
 function keptForeignLock(lockFile: string, source: string): void {

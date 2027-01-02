@@ -5,9 +5,10 @@
   "description": "R3-05 P0 4f9b0c1f25 bypass pin (flash slot consumed by a non-substantive read). Delete mode over a multi-step PRG create. Between the commit's 302 and its landing page, the owner's GET of the collection page is answered 302 with an HTML body that carries the canary; a redirect renders no page, so it never consumes the pending one-shot session data. The landing then echoes the canary once from that session data and is cited as the delete before-read; after the tenant-a prober's delete the owner re-reads the landing canary-free (flash consumed) although nothing was deleted, and a later durable owner read still serves the object. The landing is still the commit's flash slot, so it neither binds the wizard id nor anchors the delete bracket. Never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

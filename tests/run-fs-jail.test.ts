@@ -29,7 +29,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RUN_FS_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-run-fs.ts'
-import type { ActionContext } from '../src/server/app/action-context.ts'
+import { createActionContext } from '../src/server/app/action-context.ts'
 import {
   listRunFiles,
   readRunFileSlice,
@@ -52,6 +52,8 @@ import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pi
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 /** Bounded run horizon: a stalled engine loop aborts in seconds instead of hanging the file-level timeout. */
 const RUN_DEADLINE_MS = 20_000
@@ -61,18 +63,20 @@ const NEEDLE = 'persona-canary-needle-7f3a9c'
 const SECRETS = [{ value: NEEDLE, placeholder: '[REDACTED:persona]' }]
 const SCRUB = { secrets: SECRETS, zdr: false }
 
-let dataDir = ''
-beforeEach(() => {
-  dataDir = mkdtempSync(join(tmpdir(), 'kovo-run-fs-'))
+/** The files two runs left in the data folder `dir`. */
+function leaveRunFiles(dir: string): void {
   for (const run of [RUN_A, RUN_B])
-    mkdirSync(join(dataDir, 'scratch', run, 'outputs'), { recursive: true })
-  writeFileSync(
-    join(dataDir, 'scratch', RUN_A, 'outputs', 'turn-1.txt'),
-    `seen ${NEEDLE} here\nok\n`,
-  )
-  writeFileSync(join(dataDir, 'scratch', RUN_B, 'private.txt'), 'run b only\n')
+    mkdirSync(join(dir, 'scratch', run, 'outputs'), { recursive: true })
+  writeFileSync(join(dir, 'scratch', RUN_A, 'outputs', 'turn-1.txt'), `seen ${NEEDLE} here\nok\n`)
+  writeFileSync(join(dir, 'scratch', RUN_B, 'private.txt'), 'run b only\n')
+}
+
+let [tempDir, dataDir] = ['', '']
+beforeEach(() => {
+  dataDir = tempDir = mkdtempSync(join(tmpdir(), 'kovo-run-fs-'))
+  leaveRunFiles(dataDir)
 })
-afterEach(() => rmSync(dataDir, { recursive: true, force: true }))
+afterEach(() => rmSync(tempDir, { recursive: true, force: true }))
 
 const code = (fn: () => unknown): string => {
   try {
@@ -242,16 +246,17 @@ describe('run-fs jail', () => {
 })
 
 describe('run-fs RPC ownership', () => {
-  const ctx = (projectId: string): ActionContext =>
-    ({
-      store: () => ({
-        directory: dataDir,
-        run: (runId: string) => ({ id: runId, projectId, approvedPersonaIds: [] }),
-        boundaryRows: { runKeyringPersonaIds: () => [] },
-      }),
-    }) as unknown as ActionContext
-
-  test('serves the owning project and refuses another project or another run id', () => {
+  test('serves the owning project and refuses another project or another run id', t => {
+    /** A workspace in which both runs are those of `projectId`. */
+    const ctx = (projectId: string) => {
+      const onTeardown = (fn: () => void) => t.after(fn)
+      const { store } = realRunStore(onTeardown, {
+        runs: [RUN_A, RUN_B],
+        project: { id: projectId },
+      })
+      leaveRunFiles(store.directory)
+      return createActionContext({ store: () => store })
+    }
     const req = {
       projectId: 'p1',
       runId: RUN_A,
@@ -309,13 +314,15 @@ describe('orphan sweep retains run-keyed scratch while the run row is retained',
 
 describe('run scratch producer -> run-file viewer loopback', () => {
   const RUN_C = 'run_charlie_0003'
-  const ctx = {
-    store: () => ({
-      directory: dataDir,
-      run: (runId: string) => ({ id: runId, projectId: 'p1', approvedPersonaIds: [] }),
-      boundaryRows: { runKeyringPersonaIds: () => [] },
-    }),
-  } as unknown as ActionContext
+  const closesStore: (() => void)[] = []
+  let ctx: ReturnType<typeof createActionContext>
+  beforeEach(() => {
+    const seed = { runs: [RUN_C], project: { id: 'p1' } }
+    const { store } = realRunStore(fn => void closesStore.push(fn), seed)
+    dataDir = store.directory
+    ctx = createActionContext({ store: () => store })
+  })
+  afterEach(() => closesStore.splice(0).forEach(close => close()))
   const list = (path: string) =>
     runsRpc.listRunFiles(ctx, { projectId: 'p1', runId: RUN_C, root: 'scratch', path })
   const read = (path: string) =>
@@ -441,6 +448,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         recordEvent: () => undefined,
         recordCounter: () => undefined,
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(1, 0),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },

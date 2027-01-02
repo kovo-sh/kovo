@@ -81,7 +81,7 @@ async function harness(t: TestContext, run: AbortController) {
       rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
         timeoutMs: 20_000,
-        script: `await kovo.http('alice', { url: '${path}' })`,
+        script: `await kovo.user('alice').fetch('${path}')`,
       })
     return { controller, prove }
   }

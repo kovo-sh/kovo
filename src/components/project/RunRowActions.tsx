@@ -5,6 +5,7 @@ import { createRun, removeRun } from '../../actions.ts'
 import { getRunRerunPresetAction, listProjectRunLabelsAction } from '../../actions-run-controls.ts'
 import { confirmedLeadsLabel, runLeadsCount } from '../../report-summary.ts'
 import { isRunDeleteBlocked } from '../../shared/run-status.ts'
+import { leftOnDiskMessage } from '../left-on-disk.ts'
 import { runLabel } from '../run/format.ts'
 import { Icon } from '../run/icons.tsx'
 import { cn } from '../../lib/cn.ts'
@@ -21,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog.tsx'
+import { SOURCE_REQUIRED_TITLE, useProjectSourceStatus } from './project-source-status.ts'
 import type { ProjectLoaderData } from './types.ts'
 
 type ProjectRun = ProjectLoaderData['runs'][number]
@@ -85,6 +87,8 @@ export function useProjectRunActions(
     }
   }, [project.id, runIdsKey])
 
+  const source = useProjectSourceStatus(project.id)
+
   const displayRunLabel = (run: ProjectRun): string => runLabel(run.goal, runLabels[run.id])
 
   // No enabled model profile: Re-run opens the in-place quick-add sheet, then re-runs once saved.
@@ -103,7 +107,11 @@ export function useProjectRunActions(
     try {
       const preset = await getRunRerunPresetAction({ data: { runId: run.id } })
       const created = await createRun({ data: { requestId: crypto.randomUUID(), ...preset } })
-      await navigate({ to: '/runs/$runId', params: { runId: created.id } })
+      await navigate({
+        to: '/runs/$runId',
+        params: { runId: created.id },
+        state: { reviewError: created.reviewError },
+      })
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not start a re-run.')
       setRerunningRunId(null)
@@ -138,7 +146,15 @@ export function useProjectRunActions(
     displayRunLabel,
     actionError,
     rerunningRunId,
-    rerunDisabled: rerunningRunId !== null || quickAddModel.opening,
+    source,
+    rerunDisabled: rerunningRunId !== null || quickAddModel.opening || source.kind === 'missing',
+    /** Why Re-run is not available as is, or undefined. */
+    rerunHint:
+      source.kind === 'missing'
+        ? `${SOURCE_REQUIRED_TITLE}.`
+        : hasModel
+          ? undefined
+          : 'Configure an AI model provider to re-run this scan.',
     handleRerun,
     requestDelete: setRunToDelete,
     overlays,
@@ -158,12 +174,14 @@ function DeleteRunDialog({
 }) {
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
+  const [leftOnDisk, setLeftOnDisk] = useState<readonly string[]>([])
   const needsStop = run !== null && isRunDeleteBlocked(run.activity)
   const parkedOnly = run !== null && !run.activity.hasLiveWork && run.activity.hasParkedApprovals
 
   function close() {
     if (deleting) return
     setError('')
+    setLeftOnDisk([])
     onClose()
   }
 
@@ -172,8 +190,9 @@ function DeleteRunDialog({
     setDeleting(true)
     setError('')
     try {
-      await removeRun({ data: { runId: run.id, stopActive: needsStop } })
-      onClose()
+      const result = await removeRun({ data: { runId: run.id, stopActive: needsStop } })
+      setLeftOnDisk(result.leftOnDisk)
+      if (result.leftOnDisk.length === 0) onClose()
       await onDeleted()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete the run.')
@@ -251,15 +270,15 @@ function DeleteRunDialog({
                   </span>
                 </div>
               )}
-              {error && (
-                <p className="m-0 text-[12px] text-danger" role="alert">
-                  {error}
+              {(error || leftOnDisk.length > 0) && (
+                <p className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]" role="alert">
+                  {error || leftOnDiskMessage('run', leftOnDisk)}
                 </p>
               )}
             </DialogBody>
             <DialogFooter>
               <Button type="button" variant="ghost" disabled={deleting} onClick={close}>
-                Cancel
+                {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
               </Button>
               <Button
                 type="button"
@@ -268,7 +287,7 @@ function DeleteRunDialog({
                   'data-[slot=button]:bg-danger data-[slot=button]:text-white',
                   'data-[slot=button]:hover:bg-danger hover:brightness-[1.08]',
                 )}
-                disabled={deleting}
+                disabled={deleting || leftOnDisk.length > 0}
                 onClick={() => void confirmDelete()}
               >
                 <Icon name="trash" size={13} />

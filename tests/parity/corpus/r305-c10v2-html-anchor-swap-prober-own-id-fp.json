@@ -5,9 +5,10 @@
   "description": "C10V2-HTML-ANCHOR-TENANT-PREFIX R3-05 review near-miss: the J-N1 tenant_ref swap lands on an id the prober already owns under its own prefix (per-tenant id sequences). `owner_b` (tenant-b) submits a server-rendered form create (`POST /tenant-b/submissions/start/`, `302 Location: /tenant-b/dashboard/`, no object id), follows to the dashboard, then reads `/tenant-b/submissions/42/`, whose HTML echoes the canary. Cross-tenant `member_a` (tenant-a) first lists its own submissions, which already link `/tenant-a/submissions/42/`, then reads that swapped path and gets the canary while the anonymous read is sent to login. The swapped path is a non-owner principal's previously sighted object, never proven to be the owner's: `victim_object_binding_missing`. Without the prober's prior sighting of the id the same swap confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,7 +6,7 @@
   "description": "Independent R3-05 review pin for FIX-D4B5D17C7-FACT-ADAPTER-DUP-QUERY (intra_tenant_rbac_bfla, server_page_gate). Differential server_page_gate witness and probe with reordered case-alias query parameters: ownerPage and memberDeniedPage request GET /admin/settings with lowercase tab first and uppercase TAB second, while the member probe targets POST /admin/settings with uppercase TAB first and lowercase tab second (no intervening mutation in the witness-to-probe window, clean headers and readback). Folding queryValues into a key-sorted JSON object discarded wire order across case/snake/kebab alias keys, letting a case-insensitive first-wins server bind two distinct tabs as one address and confirm the clean-twin FP. Delegating samePathAndQuery query identity to exactResourceKey keeps alias-folded keys in wire order while still failing closed on undecodable or multi-delimiter queries, rejecting with page_gate_owner_not_ok; single-key and distinct-parameter-reordered clean twins confirm (tests/kernel-c60-rbac-helpers-ev.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

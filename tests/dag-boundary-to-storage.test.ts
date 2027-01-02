@@ -36,7 +36,6 @@ describe('boundary -> storage DAG', () => {
         requestId: randomUUID(),
         name,
         seeds: [ORIGIN],
-        environment: 'public',
       }).id
     const projectId = project('DAG boundary persona rows')
     const otherProjectId = project('DAG boundary other project')

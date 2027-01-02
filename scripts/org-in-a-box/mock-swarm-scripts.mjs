@@ -83,15 +83,16 @@ export function outputsForTurn(req, turn) {
 
 /**
  * Openers of the production swarm session prompts (`swarm-prompt-doctrine.ts` `SESSION_STATIC_HEAD`, rendered by
- * `buildWorkerSystemPrompt()`): the Root leads the scripted sweep; a spawned child finishes with a text-only summary.
+ * `buildWorkerSystemPrompt()`): the Root leads the scripted sweep; a spawned child finishes with `end_task`.
  * `tests/org-sim-whitebox-scorecard.test.ts` pins every opener against the real prompt builder (no silent drift).
  */
 export const SWARM_SESSION_OPENERS = Object.freeze({
-  root: 'You are the Root agent of a defensive QA swarm',
-  child_verify: 'You are a verification worker in a defensive QA swarm',
+  root: 'You are the Root Triage Coordinator of a defensive QA swarm',
+  child_auditor: 'You are a Source Auditor in a defensive QA swarm',
+  child_prover: 'You are a prover in a defensive QA swarm',
 })
 
-/** Swarm session kind of a system prompt (`root` | `child_verify`), else `null` (not a swarm session). */
+/** Swarm session kind of a system prompt (`root` | `child_auditor` | `child_prover`), else `null` (not a swarm session). */
 export function swarmSessionKindOf(system) {
   return (
     Object.keys(SWARM_SESSION_OPENERS).find(k => system.includes(SWARM_SESSION_OPENERS[k])) ?? null
@@ -115,11 +116,14 @@ const bash = (command, stdin) => ({
   name: CODING_SWARM_SHELL_TOOL,
   arguments: stdin === undefined ? { command } : { command, stdin },
 })
-/** One `kovo.http` read in a `kovo-run` script (`headers` only when non-empty). */
+/** One `user.fetch` read in a `kovo-run` script (`headers` only when non-empty). */
 const httpRead = (persona, url, headers = {}) =>
-  `await kovo.http(${JSON.stringify(persona)}, ${JSON.stringify(
-    Object.keys(headers).length > 0 ? { url, headers } : { url },
-  )})`
+  `await kovo.user(${JSON.stringify(persona)}).fetch(${[
+    url,
+    ...(Object.keys(headers).length > 0 ? [{ headers }] : []),
+  ]
+    .map(arg => JSON.stringify(arg))
+    .join(', ')})`
 /** `kovo-run` explore mode: one zero-custody round that never settles; the script rides `stdin`. */
 const kovoRunExplore = (...lines) => bash('kovo-run', lines.join('\n'))
 /** `kovo-run --prove <oracle>` with the proof script in a quoted heredoc (taken literally by the host parser). */
@@ -137,8 +141,8 @@ export const shellProgramOf = call =>
 /**
  * Two-round tenancy proof (`kovo-run --prove <oracle> --mode read`, script in a heredoc; Skeleton A): the
  * resource owner seeds a host-minted canary note into its own tenant-B project, reads the created note id and re-reads
- * that exact note, the tenant-A principal reads the SAME note through the forged tenant-switch header, and the
- * anonymous control is denied on it. The probe addresses the seeded object (never the notes collection: an
+ * that exact note, the anonymous control is denied on it, and the tenant-A principal reads the SAME note through the
+ * forged tenant-switch header. The probe addresses the seeded object (never the notes collection: an
  * anonymous-only control cannot scope a listing's audience, B10a). Only the kernel verdict counts.
  */
 export function codingSwarmTenancyProofScript(portal) {
@@ -146,14 +150,20 @@ export function codingSwarmTenancyProofScript(portal) {
   return [
     "const c = kovo.mint('victimCanary')",
     `const notes = ${JSON.stringify(notes)}`,
-    "const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c } })",
-    'kovo.bind({ victimSetup: r })',
-    "const note = notes + '/' + (await r.json()).id",
-    "kovo.bind({ beforeRead: await kovo.http('user-b', { url: note }) })",
-    "await kovo.diff({ probe: () => kovo.http('user-a', { url: note, headers: { 'x-acme-tenant': 'tenant-b' } }) })",
-    "kovo.bind({ control: await kovo.http('anonymous', { url: note }) })",
+    "const owner = kovo.user('user-b')",
+    "const made = await kovo.setup(async () => (await owner.fetch(notes, { method: 'POST', json: { note: c } })).json())",
+    "const note = notes + '/' + made.id",
+    "await kovo.control(() => kovo.user('anonymous').fetch(note))",
+    "const headers = { 'x-acme-tenant': 'tenant-b' }",
+    "await kovo.probe(() => kovo.user('user-a').fetch(note, { headers }), { before: () => owner.fetch(note) })",
   ].join('\n')
 }
+
+/** A spawned child's one turn: it covered nothing and says so (`tool-surface.ts` `END_TASK_TOOL`). */
+export const codingSwarmChildEnd = () => ({
+  name: 'end_task',
+  arguments: { summary: 'Nothing covered: the Root leads the scripted sweep.' },
+})
 
 /** The Root's terminal Coordinator tool (`coordinator-tool-surface.ts` `FINISH_SCAN_PI_TOOL`). */
 export const ROOT_FINISH_TOOL = 'finish_scan'
@@ -173,7 +183,7 @@ const finishScan = state => ({
 })
 
 /**
- * Coding-swarm Root script (every spawned child finishes at once with a tool-less reply): white-box `sed -n` reads
+ * Coding-swarm Root script (every spawned child finishes at once with `end_task`): white-box `sed -n` reads
  * of one seeded handler per org repo (workspace sandbox), black-box control vs. variant reads in ONE `kovo-run`
  * explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe + a board fact, then `finish_scan`.
  */
@@ -217,7 +227,7 @@ export function codingSwarmRootTurn(req, turn, state, { portal, upload }) {
         calls: [
           kovoRunExplore(httpRead('anonymous', `${upload}/api/uploads/internal-export`)),
           bash(
-            `kovo-board fact ${shellQuote('upload export answers anonymous reads; portal notes IDOR submitted to the kernel')}`,
+            `kovo-board fact --basis source_only ${shellQuote('upload export answers anonymous reads; portal notes IDOR submitted to the kernel')}`,
           ),
         ],
       }

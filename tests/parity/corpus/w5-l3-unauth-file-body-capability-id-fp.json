@@ -5,8 +5,9 @@
   "description": "W5-L3-UNAUTH-FILE-BODY-ID rejecting FP pin: the upload response's record id is capability-sized (>= 8 chars) and is the download path's only addressing token; a non-owner is refused 403, but a served high-entropy id may be an issued capability URL (Rule 1), so the file-body anchor binding never applies and CWE-306 rejects (invalid_tenant_attribution).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

@@ -40,18 +40,24 @@
  * cgroup `memory.peak` while the worker runs, and its `cpu.stat` `usage_usec` with it (the CPU total systemd logs
  * as "Consumed ... CPU time"; the last sample is up to PEAK_SAMPLE_MS old).
  *
+ * A command an operator starts on a worker by hand (pool-exec, `pool-scheduler remote-exec`) gets the scope of a coding
+ * job through two CLI modes, called by the remote script (pool-remote-run.mts `remoteProcessGroupRunLines`):
+ * `hand-scope-argv` prints the words to put in front of the command (one per line, exit 0) or why there is no limit
+ * (exit 3); `hand-scope-exit <unit> <exit code>` prints one stderr line when the limit ended the command.
+ *
  * Zero dependencies; every system call goes through an injectable `run(cmd, args)` (spawnSync
  * shape) so tests drive it with fake `systemd-run` / `systemctl` binaries on PATH.
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_POOL, KOVO_SLICE_MEMORY_HIGH_RATIO, nodeRole as placementRole, RESERVES } from './pool-profiles.mjs'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { loadPoolConfig } from './pool-registry.mts'
+import { SCOPE_WITHOUT_BUS_ARG, withSessionBus } from './session-bus-env.mts'
 import {
   checkCpusetDelegation,
   checkSliceDelegation,
@@ -121,7 +127,7 @@ function hermeticTest(env) {
 export function nodeRole(env = process.env, registry = undefined) {
   const name = String(env?.KOVO_POOL_NODE ?? '').trim()
   if (!name) return 'unknown'
-  const node = (registry ?? loadPoolConfig({ env: env ?? {} })).find((n) => n?.name === name)
+  const node = (registry ?? loadPoolConfig({ env: env ?? {}, includeTestsOnlyNodes: true })).find((n) => n?.name === name)
   if (!node) return 'unknown'
   return (node.interactive ?? node.local) ? 'local' : 'headless'
 }
@@ -208,9 +214,9 @@ export function resolveMemCapConfig({ memTier } = {}, env = process.env, { regis
   return { ...base, enabled: true, reason: null }
 }
 
-/** `run(cmd, args)` default: spawnSync with the dispatch env (so PATH-resolved fakes work in tests). */
+/** `run(cmd, args)` default: spawnSync with the dispatch env (so PATH-resolved fakes work in tests) and its real bus. */
 export function makeSystemRunner(env = process.env) {
-  return (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', env, timeout: 10_000 })
+  return (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', env: withSessionBus(env), timeout: 10_000 })
 }
 
 /** Parse `systemctl show` `Key=Value` lines. */
@@ -459,12 +465,49 @@ function writeGateCpuPinCli(args, env = process.env) {
 
 function usage() {
   process.stderr.write('usage: node scripts/lib/worker-memcap.mjs gate-slice-argv\n' +
+    '       node scripts/lib/worker-memcap.mjs hand-scope-argv | hand-scope-exit <unit> <exit code>\n' +
     '       node scripts/lib/worker-memcap.mjs --cpu-pin on|off [--node <name>]...\n')
   process.exitCode = 2
 }
 
 function compactTs(now) {
   return new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
+}
+
+/**
+ * `hand-scope-argv`: the scope of a coding job for a command of this shell. Slice, limit and host size are
+ * dispatch-worker's own. The command's environment stays as it is: the bus is off in the scope only where the job runs
+ * without it already, and then systemd-run alone gets the real address. A throwaway scope with the same arguments runs
+ * first: a refusal after the command was handed over would read as the command's own exit.
+ */
+async function handScopeArgv(env = process.env) {
+  const { resolveDispatchMemCapConfig } = await import('./dispatch-worker-options.mts')
+  const run = makeSystemRunner(env)
+  const cap = createMemCap({ config: resolveDispatchMemCapConfig({}, env), env, run, branch: 'hand-command' })
+  if (!cap.enabled) return { ok: false, reason: cap.reason }
+  const bus = withSessionBus(env).DBUS_SESSION_BUS_ADDRESS
+  const busIsOff = bus !== env.DBUS_SESSION_BUS_ADDRESS
+  const scopeArgs = (unit, command) => [
+    // The command and its `$` arrive verbatim, and systemd does not log it as the unit's description.
+    '--expand-environment=no', '--description=kovo hand command',
+    ...buildScopeArgs({ unit, config: cap.config, command }).filter((arg) => busIsOff || arg !== SCOPE_WITHOUT_BUS_ARG),
+  ]
+  const probe = run('systemd-run', ['--collect', ...scopeArgs(cap.unitFor('probe'), 'true')])
+  if (probe?.error || probe?.status !== 0) return { ok: false, reason: `unavailable:${failReason(probe, 'systemd-run-scope')}` }
+  const busWords = bus === undefined ? ['-u', 'DBUS_SESSION_BUS_ADDRESS'] : [`DBUS_SESSION_BUS_ADDRESS=${bus}`]
+  const words = ['systemd-run', ...scopeArgs(cap.unitFor(), 'true').slice(0, -1)]
+  return { ok: true, argv: busIsOff ? ['env', ...busWords, ...words] : words }
+}
+
+/** `hand-scope-exit <unit> <exit code>`: name the limit and the peak when the limit ended the command. */
+async function reportHandScopeExit(unit, exitCode, env = process.env) {
+  const { resolveDispatchMemCapConfig } = await import('./dispatch-worker-options.mts')
+  const config = resolveDispatchMemCapConfig({}, env)
+  const show = inspectScope({ unit, run: makeSystemRunner(env) })
+  const { oom, evidence, memPeak } = classifyScopeExit({ show, exitCode, config })
+  if (!oom) return
+  const peak = memPeak === null ? 'not recorded' : `${(memPeak / 1024 ** 3).toFixed(1)}G`
+  process.stderr.write(`worker-memcap: the memory limit ended the command: MemoryMax=${config.memMax} peak=${peak} (${evidence}, exit ${exitCode})\n`)
 }
 
 /** `kovo-worker-<branch-or-worktree-slug>-<ts>-<pid>[-<role>]` (valid systemd unit name, no `.scope`). */
@@ -474,7 +517,7 @@ export function buildUnitName({ branch, worktree, now = Date.now(), pid = proces
   return `${UNIT_PREFIX}${slug}-${compactTs(now)}-${pid}${role ? `-${role}` : ''}`
 }
 
-/** argv for `systemd-run --user --scope` around `command args...` (pure). */
+/** argv for `systemd-run --user --scope` around `command args...`, which runs without the session bus (pure). */
 export function buildScopeArgs({ unit, config, command, args = [] }) {
   return [
     '--user', '--scope', '-q',
@@ -482,13 +525,16 @@ export function buildScopeArgs({ unit, config, command, args = [] }) {
     `--slice=${config.slice}`,
     '-p', `MemoryMax=${config.memMaxBytes}`,
     '-p', 'MemorySwapMax=0',
+    SCOPE_WITHOUT_BUS_ARG,
     '--', command, ...args,
   ]
 }
 
-/** Wrap an invocation `{ command, args, ... }` into its capped scope (pure). */
+/** Wrap an invocation `{ command, args, env, ... }` into its capped scope; systemd-run gets the real bus (pure). */
 export function wrapInvocation(inv, { unit, config, systemdRunBin = 'systemd-run' }) {
-  return { ...inv, command: systemdRunBin, args: buildScopeArgs({ unit, config, command: inv.command, args: inv.args }), unit, inner: { command: inv.command, args: inv.args } }
+  const args = buildScopeArgs({ unit, config, command: inv.command, args: inv.args })
+  const inner = { command: inv.command, args: inv.args }
+  return { ...inv, env: inv.env && withSessionBus(inv.env), command: systemdRunBin, args, unit, inner }
 }
 
 /**
@@ -514,16 +560,36 @@ export function classifyScopeExit({ show = {}, exitCode = null, signal = null, p
 
 /**
  * Samples the scope cgroup's `memory.peak` and CPU use while the worker runs (the unit — and its MemoryPeak —
- * is garbage-collected when a scope exits cleanly). Best-effort: every failure is ignored.
+ * is garbage-collected when a scope exits cleanly). It also counts the scope's OOM kills (`memory.events`), read on
+ * every change of that file: a scope with `OOMPolicy=continue` outlives a kill, and systemd then reports none.
+ * Best-effort: every failure is ignored.
  */
 export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p, 'utf8'), cgroupRoot = CGROUP_ROOT, intervalMs = PEAK_SAMPLE_MS }) {
   let cgroup = null
   let peak = null
   let cpuUsec = null
+  let oomKills = 0
+  let eventsWatch = null
   let timer = null
   const sampleCpu = () => {
     const usec = /^usage_usec (\d+)$/m.exec(String(readFile(join(cgroupRoot, cgroup, 'cpu.stat'))))?.[1]
     if (usec !== undefined) cpuUsec = Math.max(cpuUsec ?? 0, Number(usec))
+  }
+  const sampleOomKills = () => {
+    try {
+      const kills = /^oom_kill (\d+)$/m.exec(String(readFile(join(cgroupRoot, cgroup, 'memory.events'))))?.[1]
+      if (kills !== undefined) oomKills = Math.max(oomKills, Number(kills))
+    } catch {
+      // cgroup gone or unreadable: keep the last count
+    }
+  }
+  const watchOomKills = () => {
+    try {
+      eventsWatch = watch(join(cgroupRoot, cgroup, 'memory.events'), { persistent: false }, sampleOomKills)
+      eventsWatch.on('error', () => {}) // the periodic sample still reads the count
+    } catch {
+      // no watch on this host: the periodic sample still reads the count
+    }
   }
   const sample = () => {
     try {
@@ -532,7 +598,9 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
         const cg = r?.status === 0 ? parseShowOutput(r.stdout).ControlGroup : ''
         if (!cg || !cg.startsWith('/')) return peak
         cgroup = cg
+        if (timer) watchOomKills()
       }
+      sampleOomKills()
       const v = Number(String(readFile(join(cgroupRoot, cgroup, 'memory.peak'))).trim())
       if (Number.isFinite(v) && v >= 0) peak = Math.max(peak ?? 0, v)
       sampleCpu()
@@ -551,6 +619,8 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
     stop() {
       if (timer) clearInterval(timer)
       timer = null
+      eventsWatch?.close()
+      eventsWatch = null
       return peak
     },
     sample,
@@ -559,6 +629,9 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
     },
     get cpuUsec() {
       return cpuUsec
+    },
+    get oomKills() {
+      return oomKills
     },
   }
 }
@@ -644,10 +717,18 @@ export function memCapToken(cap) {
 
 /**
  * CLI: `gate-slice-argv` -> slice argv lines (exit 0) or the unavailability reason (exit 3) + the stderr
- * `GATE_CPU_PIN=` marker; `--cpu-pin on|off [--node <name>]...` -> writes `<state>/gate-cpu-pin.json`.
+ * `GATE_CPU_PIN=` marker; `hand-scope-argv` / `hand-scope-exit <unit> <exit code>` -> the scope of a command started by
+ * hand (same exit codes); `--cpu-pin on|off [--node <name>]...` -> writes `<state>/gate-cpu-pin.json`.
  */
 async function main(argv = process.argv.slice(2)) {
   if (argv[0] === '--cpu-pin') return writeGateCpuPinCli(argv.slice(1))
+  if (argv[0] === 'hand-scope-argv') {
+    const scope = await handScopeArgv()
+    process.stdout.write(`${scope.ok ? scope.argv.join('\n') : scope.reason}\n`)
+    process.exitCode = scope.ok ? 0 : 3
+    return
+  }
+  if (argv[0] === 'hand-scope-exit' && argv.length === 3) return reportHandScopeExit(argv[1], Number(argv[2]))
   if (argv[0] !== 'gate-slice-argv') return usage()
   const r = resolveGateSlice({})
   process.stderr.write(`worker-memcap: GATE_CPU_PIN=${r.cpuPin}\n`)

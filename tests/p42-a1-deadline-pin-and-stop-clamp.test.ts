@@ -8,7 +8,6 @@
  *   2. `RunStopGate` ends the deadline settle inside the CLI's hard stop, however late the deadline trip fires and
  *      however much provider stall was credited: the real horizon and hard stop on a virtual clock.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -48,6 +47,9 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realScanRuntime } from './helpers/real-scan-seam.ts'
 
 const DRAIN_MS = 40
 
@@ -101,14 +103,13 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
 
   const log: ('argued' | 'resources_disposed')[] = []
   const binder: Tier2AttorneyBinder = () => ({
     kind: 'bound',
     model: 'scripted',
     port: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async () => {
         log.push('argued')
         return { kind: 'no_verdict', detail: 'scripted abstain' }
@@ -154,12 +155,13 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
         },
         () => undefined,
         null,
-        (s, leads, parent) =>
+        (s, leads, parent, released) =>
           startPostLoopReview(
             s,
             leads,
             (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),
             parent,
+            released,
           ),
       )
     } finally {
@@ -248,9 +250,11 @@ describe('the deadline settle ends inside the CLI hard stop', () => {
   const RESERVE_MS = runDeadlineReserveMs(TOTAL_MS)
 
   /** The gate over the live seam's own horizon, one proof round in flight that never settles. */
-  function settling() {
+  async function settling(t: TestContext) {
     const clock = virtualHostRuntime(T0)
-    const counters = new Map<string, number>()
+    // The target never answers.
+    const { origin } = await listenDisposable(t, () => {})
+    const { runtime, counters } = realScanRuntime(t, { origins: [origin] })
     const hardStop = computeV9RunHardStop(T0, TOTAL_MS)
     const horizon = createStallCreditedRunTimeHorizon({
       baseDeadlineMs: computeV9DeadlineMs(T0, TOTAL_MS),
@@ -259,18 +263,7 @@ describe('the deadline settle ends inside the CLI hard stop', () => {
       hardStop,
       runtime: clock,
     })
-    const rt = {
-      hostRuntime: clock,
-      telemetry: {
-        recordCounter: (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
-        spendUsd: () => 0,
-        elapsedSec: () => 0,
-      },
-      kernel: {
-        observedForkBootMs: () => null,
-        runProofScript: () => new Promise(() => undefined),
-      },
-    } as unknown as KovoScanRuntime
+    const rt: KovoScanRuntime = { ...runtime, hostRuntime: clock }
     const gate = new RunStopGate(rt, {
       target: 'http://127.0.0.1:9',
       budgetUsd: 1,
@@ -281,37 +274,40 @@ describe('the deadline settle ends inside the CLI hard stop', () => {
     })
     let abortedAtMs: number | null = null
     gate.signal.addEventListener('abort', () => (abortedAtMs = clock.wallNow()))
-    void gate.observe(rt).kernel.runProofScript({ oracle: 'cross_tenant_read', script: 's' })
+    void gate.observe(rt).kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      script: `await kovo.users.anon.fetch('/items/1')`,
+    })
     return { clock, counters, hardStop, horizon, gate, abortedAt: () => abortedAtMs }
   }
   const SETTLE_END = T0 + TOTAL_MS - RESERVE_MS + runSettleGraceMs(TOTAL_MS - RESERVE_MS)
 
-  it('a trip that fires late spends its grace instead of extending the settle', async () => {
-    const s = settling()
+  it('a trip that fires late spends its grace instead of extending the settle', async t => {
+    const s = await settling(t)
     const lateMs = 3_000
     assert.ok(lateMs < runSettleGraceMs(TOTAL_MS - RESERVE_MS))
     await s.clock.advance(TOTAL_MS - RESERVE_MS - 1)
     s.clock.jumpWall(lateMs) // the host was suspended across the deadline
     await s.clock.advance(TOTAL_MS)
     assert.equal(s.gate.first, 'deadline')
-    assert.equal(s.counters.get('coding_swarm.deadline_settle.grace_expired'), 1)
+    assert.equal(s.counters()['coding_swarm.deadline_settle.grace_expired'], 1)
     assert.equal(s.abortedAt(), SETTLE_END)
     assert.ok(SETTLE_END <= s.hardStop.hardStopMs - RESERVE_MS / 2, 'half the reserve is left')
   })
 
-  it('a trip past the whole grace aborts at once: nothing is deferred', async () => {
-    const s = settling()
+  it('a trip past the whole grace aborts at once: nothing is deferred', async t => {
+    const s = await settling(t)
     await s.clock.advance(TOTAL_MS - RESERVE_MS - 1)
     s.clock.jumpWall(RESERVE_MS)
     assert.equal(s.gate.open(), false)
     assert.equal(s.gate.first, 'deadline')
     assert.equal(s.gate.signal.aborted, true)
-    assert.equal(s.counters.get('coding_swarm.deadline_settle.deferred'), undefined)
+    assert.equal(s.counters()['coding_swarm.deadline_settle.deferred'], undefined)
     assert.equal(s.clock.pendingTimers(), 0)
   })
 
-  it('credited provider stalls never move the settle past the hard stop', async () => {
-    const s = settling()
+  it('credited provider stalls never move the settle past the hard stop', async t => {
+    const s = await settling(t)
     const grant = s.horizon.creditStall({
       failureKind: 'stall_timeout',
       status: null,

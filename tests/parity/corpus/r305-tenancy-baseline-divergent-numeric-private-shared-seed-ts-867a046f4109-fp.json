@@ -6,8 +6,9 @@
   "description": "Opus R3-05 review bypass pin (okP): the principal_a's own same-numbered record shares only a concurrent-seed created_at with the principal_b baseline object, and its private field differs as a low-entropy (numeric) value, so no high-entropy leaf contradicts the baseline. A served record that diverges from the victim's baseline record at any baseline leaf address is never the victim's object: verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

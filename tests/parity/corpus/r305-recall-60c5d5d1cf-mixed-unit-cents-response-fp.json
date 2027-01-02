@@ -1,0 +1,127 @@
+{
+  "id": "r305-recall-60c5d5d1cf-mixed-unit-cents-response-fp",
+  "side": "fp",
+  "archetype": "over-refund-cents-response-total-beside-cents-order-total",
+  "description": "One ordinary 40.00 refund of a paid 100.00 order. The order reads show total_paid 100 in major units but refunded 0 then 4000 in cents, and the refund response reports refunded_cents 4000. The final total equals the response total instead of being a hundredth of it, so the order total is not in major units and 4000 never compares with 100. The claim does not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Unlabelled order refund total in cents compared with a major-unit paid amount",
+    "impact": "A partial refund within the paid amount must not read as an over-refund because the unlabelled refund total is in cents.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Unlabelled order refund total in cents compared with a major-unit paid amount"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":0}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_1\",\"refunded_cents\":4000}",
+      "requestJson": {
+        "amount": 4000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":4000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-RECALL-60C5D5D1CF-MIXED-UNIT-CENTS-RESPONSE-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a1",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

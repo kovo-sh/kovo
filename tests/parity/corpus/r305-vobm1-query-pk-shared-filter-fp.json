@@ -5,8 +5,9 @@
   "description": "PGT-VOBM-1 query-parameter planted pk, shared-filter clean twin. `owner_a` reads `GET /items/show?record=7319` (the host-planted row pk as a query value) and is served its planted marker; a third tenant `member_c` is refused that exact target (403) while served the same route with only `record` changed (its own row), so a pk-specific third-tenant denial exists. A fourth tenant `member_d` is, however, served the exact target (200, canary-free filter results): the query value is a shared filter answered to every signed-in tenant, not a tenant-private object selector. `member_b` then reads the target and sees the marker; an anonymous read is refused (401). Any outsider 2xx on the exact target vetoes the query-pk binding, so the claim must reject `victim_object_binding_missing`, never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,8 +6,9 @@
   "description": "Opus R3-05 Blocker #2 FP bypass pin: after org_b_owner's baseline GET /api/teams, an intervening 303 redirect POST /api/teams/team_a_9f3c2a1b/move transfers/mutates the team before the probe runs. Outcome-based intervening mutation scanning MUST catch 303 redirect mutations and fail closed with intervening_victim_mutation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

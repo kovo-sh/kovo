@@ -5,7 +5,7 @@
   "description": "R3-05 review of c60-e6da52db78 (QA-8222489F9-CAUSAL-VETO-HOST-MINTED, rejecting FP). A pre-run planted persona seed marker is ledgered as `grant_seed` and, through a grant-seed binding, again as the in-run `victim_seed`. Its two ledger spellings differ only in letter case. The new `hostMinted` allow-list dropped pre-existing values with a case-sensitive deny-set, but causal grant provenance folds case. So the lowercase `victim_seed` copy stayed host-minted, cleared the H2 `unattested_cross_tenant_link` veto for the prior-run prober hop that already received the marker, and the cross-tenant read confirmed. The fix folds case in the deny-set. `c21Pins` run in tests/tenancy-prior-grant-planted-seed-case-fold.test.ts (fp: case-variant ledger vetoes; tp: an in-run-only `victim_seed` clean twin confirms).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
     ],
     "classes": [
       "bola",

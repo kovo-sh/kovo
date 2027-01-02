@@ -5,8 +5,7 @@
   "description": "Clean twin (P-2b-2 E7 anchor-audience gate, server-default plane): principal_b creates a doc whose request body declares no audience; the server defaults the new object to a workspace-wide visibility in its served response only. principal_a then reads the concrete minted object by id and is served the canary, and the anonymous control of the byte-identical request is refused 401. Every other leg (custody, anon control, quiet grant window, minted-id address) holds, so only the anchor-declared audience separates this from a cross-tenant read: an unrefuted non-private visibility value in the anchor response is an intended share and must reject (victim_anchor_public_or_shared), never confirm cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

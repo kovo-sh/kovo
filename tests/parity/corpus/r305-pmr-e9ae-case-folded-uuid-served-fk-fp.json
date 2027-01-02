@@ -5,8 +5,9 @@
   "description": "PMR-E9AED9593BE3 (R2) custody gate, case-fold near-miss: the victim create mints its own `media_id` UUID FK server-side on first sight (lowercase), and a third-tenant persona's 2xx listing returned that same UUID in canonical uppercase spelling (UUIDs are case-insensitive) after the create and before the probe. A value served to a non-victim principal in any letter case is not victim custody, so the read-mode FK path never binds it and the innermost record id `41` stays bound. Rejected with `probe_target_object_mismatch`; the pre-review custody gate matched bodies case-sensitively (only the minted spelling and its lowercase percent-encoding) and confirmed this.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

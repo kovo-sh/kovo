@@ -5,9 +5,10 @@
   "description": "C60-S6B (bh-proof-0e9146e52-12) rejecting FP pin (tenancy_canary read): the tenant-a owner's own read of the victim record carries the host-minted canary, and the same record grants an open audience (`access: anyone`) seven containers below the record inside its victim scope. The response-scope share scan (`responseNodeHasShare`) stopped at depth six and read the cut remainder as 'not shared', so tenant-b's read of an anyone-readable record confirmed as a cross-tenant leak. The fact-graph share scan never flags a bare caller-relation `access` value, so only tenancy-visibility's own scan can veto it. After S6B the scan is unpruned to the registered ceiling (a cut scan vetoes) and the anchor is public: victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

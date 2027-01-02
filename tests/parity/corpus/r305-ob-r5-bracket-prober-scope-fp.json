@@ -6,9 +6,7 @@
   "description": "OB R5 rejecting clean twin for the live list-bracket (Primitive 2: bracket_span -> list_bracket_created) and swapped-scope (Primitive 3: prober_scope) producers. The tenant-a owner creates an item through an HTML form whose response names no id; two owner reads of the SAME list page bracket the create (L0 without the canary, L1 with the new item link and the canary). The tenant-b member then reads the item under its OWN tenant scope (/orgs/tenant-b/items/<id>: the prober_scope slot shape) and the page shows the canary while the anonymous replay is refused. Before the probe the same tenant-b member was also served the tenant-a list page itself (2xx, canary and item link included), so the item was already shared to the prober's tenant and the swapped-scope read is entitled. Base and head reject it identically (proof_receipt oracle_disagreement), and so does the same transcript without the shared list arm: an id-less create binds nothing outside the PRG leg, and the bracket / prober_scope producers only name checks the object-binding graph fails closed on (consumed in refutation polarity), never a binding. A producer that bought a binding from the bracket or the prober's own scope slot would confirm this claim; it must stay unconfirmed through the proof-receipt and replay entry points.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

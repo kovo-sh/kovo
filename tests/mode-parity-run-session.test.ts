@@ -5,7 +5,6 @@
  *
  * Hermetic: temp data dir, loopback-free egress stub (no request leaves the process), < 5s.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,9 +18,8 @@ import {
 } from '../src/server/core/contracts/index.ts'
 import { composeRun, type RunComposeDeps } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker.ts'
+import type { Transport } from '../src/server/boundary/transport/broker.ts'
 import { capturedWireTierCounters } from '../src/server/engine/captured-wire-vault.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   openRunSession,
   runRunSession,
@@ -35,31 +33,17 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
+import { brokerOver } from './helpers/real-never-casts.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://parity.example.test'
 
 /** Every probe answers a JSON 404: the session shape, not a verdict, is under test. */
-const broker = {
-  runtime: liveHostRuntime,
-  ...brokerQuiesceLeaseMethods(),
-  releaseRoundSessionJar: () => 0,
-  bindRunEgressSeal: () => undefined,
-  executeHttp: async (req: BrokerHttpRequest) => ({
-    origin: req.origin,
-    finalOrigin: req.origin,
-    redirectOrigins: [],
-    method: req.method,
-    pathAndQuery: req.pathAndQuery,
-    personaHandle: null,
-    status: 404,
-    mediaType: 'application/json',
-    reqHeaders: {},
-    respHeaders: { 'content-type': 'application/json' },
-    body: '{"error":"not found"}',
-    durationMs: 1,
-  }),
+const answer: Transport = async () => {
+  const body = '{"error":"not found"}'
+  const headers = { 'content-type': 'application/json' }
+  return { status: 404, headers, body, bodyBytes: body.length }
 }
 
 /** A mounted white-box repo: one declared OpenAPI route, one declared GraphQL SDL mutation, and handler source. */
@@ -114,13 +98,12 @@ async function whiteBoxRun(t: TestContext) {
     pathTemplate: '/api/notes/:id',
     source: 'openapi',
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => disposeRunScope(runId))
   const deps: RunComposeDeps = {
     storage,
-    broker: broker as never,
+    ...brokerOver(storage, answer),
     personaAuth: new PersonaAuthManager(),
-    canaryBroker: new CanaryBroker({ storage }),
     profiles: [],
     signal: new AbortController().signal,
     maxDurationMs: 60_000,

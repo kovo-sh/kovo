@@ -5,8 +5,8 @@
   "description": "R3-05 independent review of the DJ-GFT S3 prober seal (strongest tested variant). The probe persona `analyst_b` (tenant-b) declares a tenant-scoped `member` role, but the broker credential fingerprint it sends is the same credential another exchange of the round presents under a separator-folded, membership-suffixed platform-scope role (`console_b`). The prober's 200 read of the owner's canary record is the declared instance-wide authority of that one credential, never a cross-tenant isolation break: the seal keys the principal by credential fingerprint as well as persona and folds the role spelling, so the claim rejects `prober_platform_scope`; it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-admission.ts",
-      "src/server/kernel/support/tenant-boundary-relation.ts"
+      "src/server/kernel/support/tenant-boundary-relation.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,11 +1,13 @@
 /**
  * Rung-1 (<5s, no Docker, no real LLM): the post-loop review's span-claim check and reviewer recovery.
  *
- * The span check reads the class's own scope, a refuted steelman, a `#[...]` attribute line and a structured
- * contradiction list; citations keep the mount prefix `rg` prints; the reviewer survives a cut-off or text-only turn.
+ * The span check reads a `#[...]` attribute line and a structured contradiction list; citations keep the mount prefix
+ * `rg` prints; the reviewer survives a cut-off or text-only turn.
  * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
  * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -13,47 +15,32 @@ import {
 import { livePhase2Signal, repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { SWARM_EMPTY_RESPONSE_RETRIES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   maskedSpanText,
   pinRepoIntake,
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  decodeSpanClaimReport,
-  spanClaimSystemPromptOf,
-  type SpanClaimCheckInput,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import type { FactScope } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { decodeSpanClaimReport } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
+import { DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const SEALED = { kind: 'sealed_effect' } as const
-const SOURCE_CLAIM = { kind: 'source_claim', operation: 'GET /search' } as const
-const RECORDED = { kind: 'recorded_wire_unproved' } as const
-const ESTABLISHES_CHECK = 'no cited span holds executable code that establishes the check;'
 
 const CONTROLLER = [
   '<?php',
@@ -68,7 +55,7 @@ const CONTROLLER = [
 ].join('\n')
 
 async function pinned(t: TestContext): Promise<PinnedRepo> {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sa-w1-'))
+  const dir = storeScratchDir('kovo-sa-w1-')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
   for (const [path, text] of Object.entries({
@@ -93,51 +80,7 @@ async function pinned(t: TestContext): Promise<PinnedRepo> {
   return pin.repo
 }
 
-const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
-  review: SOURCE_CLAIM,
-  scope,
-  violationCase: 'The query string reaches the raw statement.',
-  steelmanDefense: 'The driver might escape it; the cited call does not.',
-  platformGlobalAuthority: 'not_applicable',
-  executedBranchData: 'not_applicable',
-  executedBranchPolicy: 'not_applicable',
-  restrictionBasis: 'not_applicable',
-  requirementBasis: 'executable_production_code',
-  citedSpans: [],
-})
-
-describe('span-claim prompt', () => {
-  test('F-01: only an access-control class must cite code that establishes the check', () => {
-    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(ESTABLISHES_CHECK))
-    const sink = flat(judgedSpanClaimMessagesOf(inputOf('not_access_control')).system)
-    assert.ok(!sink.includes(ESTABLISHES_CHECK))
-    assert.match(sink, /carries the untrusted input into the sink/)
-    assert.match(sink, /or a cited line sanitizes, validates or parameterizes that input/)
-    // Nothing asks a sink class for an access-control fact.
-    const sealed = flat(spanClaimSystemPromptOf(SEALED, 'not_access_control'))
-    assert.ok(flat(spanClaimSystemPromptOf(RECORDED, 'not_access_control')).startsWith(sealed))
-    for (const authz of ['restricted_or_bypassed', 'same_entity_', 'authority flag'])
-      assert.ok(!sink.includes(authz), authz)
-  })
-
-  test('F-01: the source-only rules ask a sink class for the sink path, not for a guard', () => {
-    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf(scope, 'source_claim'))
-    const guard = 'A handler without a guard is not a violation by itself'
-    assert.ok(of('access_control').includes(guard))
-    assert.ok(!of('not_access_control').includes(guard))
-    assert.match(of('not_access_control'), /nothing on the path sanitizes, validates, escapes/)
-  })
-
-  test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {
-    for (const review of [SEALED, RECORDED, SOURCE_CLAIM]) {
-      const prompt = flat(spanClaimSystemPromptOf(review, 'access_control'))
-      assert.match(prompt, /a hypothetical defense it raises and the CITED SPANS refute is NOT a/)
-      assert.match(prompt, /steelmanDefense concedes the executed branch is a deliberate open over/)
-    }
-    const sourceOnly = flat(spanClaimSystemPromptOf(SOURCE_CLAIM, 'access_control'))
-    assert.match(sourceOnly, /steelmanDefense concedes as fact that a real guard/)
-  })
-})
+const INPUT = disclaimerInputOf()
 
 test('F-11: a guard attribute is shown tagged, never live; a commented-out one stays masked', async t => {
   const repo = await pinned(t)
@@ -148,21 +91,42 @@ test('F-11: a guard attribute is shown tagged, never live; a commented-out one s
   assert.equal(LEXICAL_SPAN_LIVENESS.liveLines('src/Keys.php', CONTROLLER)[2], false)
   const [alone] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ ...span, endLine: 3 }])
   assert.ok(alone!.kind === 'rejected' && alone!.reason === 'prose_only')
-  assert.match(flat(SPAN_CLAIM_SYSTEM_PROMPT), /but alone it never establishes a restriction/)
+})
+
+test('F-11: a Rust attribute and a wrapped operand are shown untagged; prose stays masked', () => {
+  const shown = (path: string, text: string) => LEXICAL_SPAN_LIVENESS.maskedLines(path, text)
+  const rust = ['#![allow(dead_code)]', '#[protect("ROLE_ADMIN")]', '// #[attr]', 'fn f() {}']
+  assert.deepEqual(shown('src/keys.rs', rust.join('\n')), [rust[0], rust[1], '[masked]', rust[3]])
+  assert.deepEqual(shown('src/keys.rs', '#[protect("A")] // why'), ['#[protect("A")] [masked]'])
+  assert.deepEqual(shown('app/keys.py', '#[note]'), ['#[note] [attribute or comment]'])
+  assert.deepEqual(shown('src/Keys.php', '# comment\n// #[attr]'), ['[masked]', '[masked]'])
+  const call = ['authorize(', '  user,', "  'project:delete'", ')']
+  assert.deepEqual(shown('src/keys.ts', call.join('\n')), call)
+  assert.deepEqual(shown('src/keys.ts', "'use strict'\nf()"), ['[masked]', 'f()'])
+  const py = 'def f(user):\n    "Owners only."\n    return 1'
+  assert.deepEqual(shown('app/keys.py', py), ['def f(user):', '[masked]', '    return 1'])
 })
 
 test('F-12: contradictions are a list; any entry beside consistent, or a malformed list, fails closed', () => {
   const decode = (contradictions: unknown, verdict: string) =>
-    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }))
-  const entry = { claim: 'line 3 has no guard', evidence: '#[IsGranted]' }
+    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => ['  #[IsGranted]'])
+  const entry = {
+    claim: 'line 3 has no guard',
+    opposingQuote: '#[IsGranted]',
+    line: 'src/Keys.php:3',
+  }
   assert.deepEqual(decode([], 'consistent'), { kind: 'consistent' })
-  assert.equal(decode([entry], 'consistent').kind, 'unverifiable')
-  assert.deepEqual(decode([entry], 'contradicted'), {
-    kind: 'contradicted',
-    detail: 'line 3 has no guard -> #[IsGranted]',
-  })
-  for (const malformed of ['', 'None', null, ['x'], [{ claim: 'x' }], [{ ...entry, extra: 1 }]])
-    assert.equal(decode(malformed, 'consistent').kind, 'unverifiable', JSON.stringify(malformed))
+  for (const verdict of ['consistent', 'contradicted'])
+    assert.deepEqual(decode([entry], verdict), {
+      kind: 'contradicted',
+      detail: 'line 3 has no guard -> src/Keys.php:3: #[IsGranted]',
+    })
+  for (const malformed of ['', 'None', null])
+    assert.equal(decode(malformed, 'consistent').kind, 'decode_failed', JSON.stringify(malformed))
+  // An entry of another shape quotes nothing that can be checked: asked again, never read as consistent.
+  for (const malformed of [['x'], [{ claim: 'x' }], [{ ...entry, extra: 1 }]])
+    for (const verdict of ['consistent', 'contradicted'])
+      assert.equal(decode(malformed, verdict).kind, 'decode_failed', JSON.stringify(malformed))
 })
 
 test('NA-02: one mount prefix is dropped; every escape still fails closed', async t => {
@@ -235,7 +199,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sa-w1-store-'))
+  const dir = storeScratchDir('kovo-sa-w1-store-')
   const storage = openPrimedStore(dir)
   const repo = await pinned(t)
   const { runId } = await setupApprovedRun(storage, { budgetUsd: 10 })
@@ -243,6 +207,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   const backend = stubWorkerBackend({ openSession: async () => stubWorkerSession() })
   const profile = synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100)
   const bound = bindPinnedRepoReviewer({
+    timeline: UNRECORDED_REVIEW,
     session: {
       run: storage.run(runId),
       assignment: { id: 'w-sa-w1' } as never,
@@ -261,6 +226,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
     leadCount: 1,
     signal: brandPhase2AbortSignal(signal),
     deadlineMs: Date.now() + 600_000,
+    expireWallIfDue: () => undefined,
     maxWallMs: 600_000,
     reviewerId: 'tier2-attorney',
     sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
@@ -280,6 +246,8 @@ async function reviewerOver(t: TestContext, answer: Answer) {
         leadId: 'lead-1',
         system: 'Review the source.',
         caseFile: 'One case.',
+        priorBodies: [],
+        ...NOTHING_OMITTED,
         verdictTool: {
           name: 'submit_verdict',
           description: 'Submit.',
@@ -288,6 +256,8 @@ async function reviewerOver(t: TestContext, answer: Answer) {
       },
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
+        turnEnded: () => undefined,
+        exchangeRead: () => undefined,
         unfinished: () => 'unfinished',
       },
       signal,
@@ -295,7 +265,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   return { bodies, review, spanCheck: () => bound.spanClaimsOf(judgedSpanClaimMessagesOf), signal }
 }
 
-const REPORT = { contradictions: [], verdict: 'consistent' }
+const REPORT = DISCLAIMS
 /** The host notices one request carries, oldest first. */
 const noticesOf = (body: WireBody): string[] =>
   body.input
@@ -318,6 +288,15 @@ describe('F-13: the reviewer recovers from a turn without a tool call', () => {
     assert.doesNotMatch(notices[2]!, /VIOLATED|INTENTIONALLY|INSUFFICIENT/)
   })
 
+  test('a model that only ever gets cut off ends unfinished after the registered streak', async t => {
+    const run = await reviewerOver(t, () => ({
+      text: 'The handler',
+      fault: { kind: 'incomplete_truncated' },
+    }))
+    assert.equal(await run.review(), 'unfinished')
+    assert.equal(run.bodies.length, SWARM_EMPTY_RESPONSE_RETRIES + 1)
+  })
+
   test('the second text-only turn ends the review without a verdict', async t => {
     const run = await reviewerOver(t, () => ({ text: 'It looks open.' }))
     assert.equal(await run.review(), 'unfinished')
@@ -330,8 +309,8 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
   test('`required` reaches the provider', async t => {
     const run = await reviewerOver(t, () => ({ call: 'report_span_check' }))
     const check = run.spanCheck()
-    const finding = await check.verify(inputOf('not_access_control'), run.signal)
-    assert.deepEqual(finding, { kind: 'consistent' })
+    const finding = await check.verify(INPUT, run.signal, UNWATCHED_FACT_CHECK)
+    assert.deepEqual(finding, DISCLAIMED)
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
       ['required'],
@@ -346,8 +325,8 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
       return 'answered'
     })
     const check = run.spanCheck()
-    for (const scope of ['not_access_control', 'access_control'] as const)
-      assert.deepEqual(await check.verify(inputOf(scope), run.signal), { kind: 'consistent' })
+    for (const input of [INPUT, { ...INPUT }])
+      assert.deepEqual(await check.verify(input, run.signal, UNWATCHED_FACT_CHECK), DISCLAIMED)
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
       ['required', undefined, undefined],

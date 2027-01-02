@@ -1,17 +1,19 @@
 /**
  * A P0 fix-forward is floored to the `high` lane by its commit trailers, never its branch or stream name
- * (STRICT-CRITICAL: a post-merge P0 is not critical): merge-train-queue.mjs `branchLaneFacts` reads every
- * `Fixes-post-merge:` / `Closes-post-review:` id of the real `main..head` commits (`claimedP0s`, stored on the ticket)
+ * (STRICT-CRITICAL: a post-merge P0 is not critical): merge-train-git-facts.mts `branchLaneFacts` reads every
+ * `Fixes-post-merge:` id of the real `main..head` commits (`claimedP0s`, stored on the ticket)
  * and `admitTicketLane` floors the first open, non-deferred P0 among them to `high`. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
  * P0 id). Hermetic: temp state dir / queue file / repo.
+ * Also `branchNeedsDocker`, asked when a landing check gave no pass: does a branch's landing run a live-Docker suite.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { branchNeedsDocker } from '../scripts/lib/merge-train-git-facts.mts'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
@@ -75,6 +77,17 @@ function setup(t: TestContext) {
     git('checkout', '-q', '-b', branch, 'main')
     git('commit', '-q', '--allow-empty', '-m', message)
   }
+  /** Commit `files` (path -> text) on `branch`, made from main when new. */
+  const commit = (branch: string, files: Readonly<Record<string, string>>) => {
+    if (branch !== 'main') git('checkout', '-q', '-B', branch, 'main')
+    else git('checkout', '-q', 'main')
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), text)
+    }
+    git('add', '-A')
+    git('commit', '-q', '-m', `change ${branch}`)
+  }
   const enqueue = (branch: string, priority: string) => {
     const r = spawnSync(
       process.execPath,
@@ -101,16 +114,17 @@ function setup(t: TestContext) {
       stderr: r.stderr,
     }
   }
-  return { branchWith, enqueue }
+  const needsDocker = (ref: string) => branchNeedsDocker(repo, 'main', ref)
+  return { branchWith, commit, enqueue, needsDocker }
 }
 
 const trailers = (...lines: string[]) =>
   `fix\n\nbody\n\n${lines.join('\n')}\nCo-Authored-By: t <t@t>`
 
 describe('P0 lane admission from commit trailers', () => {
-  test('a branch named without a P0 id whose commit Closes-post-review an open P0 is capped to high', t => {
+  test('a branch named without a P0 id whose commit fixes an open P0 is capped to high', t => {
     const s = setup(t)
-    s.branchWith(BRANCH, trailers(`Closes-post-review: ${OPEN_ID}`))
+    s.branchWith(BRANCH, trailers(`Fixes-post-merge: ${OPEN_ID}`))
     const { ticket, stderr } = s.enqueue(BRANCH, 'critical')
     assert.equal(ticket.priority, 'high')
     assert.deepEqual(ticket.claimedP0s, [OPEN_ID])
@@ -119,11 +133,11 @@ describe('P0 lane admission from commit trailers', () => {
     assert.match(stderr, /PRIORITY_CAPPED branch=\S+ from=critical to=high reason=open_p0 /)
   })
 
-  test('the first OPEN claim wins over closed / deferred ones (Fixes-post-merge too)', t => {
+  test('the first OPEN claim wins over closed / deferred ones', t => {
     const s = setup(t)
     s.branchWith(
       'agents/multi',
-      trailers(`Fixes-post-merge: ${CLOSED_ID}`, `Closes-post-review: ${OPEN_ID}`),
+      trailers(`Fixes-post-merge: ${CLOSED_ID}`, `Fixes-post-merge: ${OPEN_ID}`),
     )
     const { ticket, stderr } = s.enqueue('agents/multi', 'normal')
     assert.equal(ticket.priority, 'high')
@@ -142,7 +156,7 @@ describe('P0 lane admission from commit trailers', () => {
     const closed = s.enqueue('agents/closed', 'critical')
     assert.equal(closed.ticket.priority, 'high')
     assert.equal(closed.ticket.laneAdmission.kind, 'capped')
-    s.branchWith('agents/deferred', trailers(`Closes-post-review: ${DEFERRED_ID}`))
+    s.branchWith('agents/deferred', trailers(`Fixes-post-merge: ${DEFERRED_ID}`))
     const deferred = s.enqueue('agents/deferred', 'critical')
     assert.equal(deferred.ticket.priority, 'high')
     assert.match(
@@ -159,5 +173,29 @@ describe('P0 lane admission from commit trailers', () => {
     assert.deepEqual(asked.ticket.claimedP0s, [])
     s.branchWith('agents/plain-normal', 'another plain change')
     assert.equal(s.enqueue('agents/plain-normal', 'normal').ticket.priority, 'normal')
+  })
+})
+
+describe('branchNeedsDocker: does the landing of the branch run a live-Docker suite', () => {
+  const SUITE = 'tests/lab-x-docker.test.ts'
+  const TAGGED = '/**\n * @landing-docker-images postgres:16-alpine\n */\n'
+
+  test('yes for a Docker source path and a tagged suite file, no for an unrelated diff, null when git cannot read it', t => {
+    const s = setup(t)
+    s.commit('main', { [SUITE]: TAGGED, 'tests/plain.test.ts': '// plain\n' })
+    s.commit('agents/source', { 'src/server/runtime/lab/lab-fork-pg-server.ts': '1\n' })
+    s.commit('agents/suite', { [SUITE]: `${TAGGED}// changed\n` })
+    s.commit('agents/other', { 'src/ui/x.ts': '1\n', 'tests/plain.test.ts': '// changed\n' })
+    const facts = ['agents/source', 'agents/suite', 'agents/other', 'e'.repeat(40)].map(
+      s.needsDocker,
+    )
+    assert.deepEqual(facts, [true, true, false, null])
+  })
+
+  test("only the branch's own diff counts, not what main gained since", t => {
+    const s = setup(t)
+    s.commit('agents/other', { 'src/ui/x.ts': '1\n' })
+    s.commit('main', { 'worker/a.ts': '1\n' }) // main moved on, by a Docker path
+    assert.equal(s.needsDocker('agents/other'), false)
   })
 })

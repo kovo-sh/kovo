@@ -5,9 +5,10 @@
   "description": "C10V4-HTML-MULTI-ID-BINDING rejecting pin for the chained PRG create-then-fill binding. Write mode. The owner (tenant-b) makes a canary-free form create at `/articles`, which answers `302 Location: /articles/42/edit`, and reads that edit form. ANOTHER principal of the same tenant (`peer_b`, on its own session) then fills `/articles/42` with the victim canary. The owner's before-read of `/articles/42` echoes the canary. The prober (tenant-a) posts its mutation canary to `/articles/42`, and the owner's later read echoes it. The chain only binds a fill by the SAME principal, on the create's own credential lineage, so the canary-carrying write never inherits the server-minted redirect id (`victim_object_binding_missing`). The twin, where the owner sends the fill, confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

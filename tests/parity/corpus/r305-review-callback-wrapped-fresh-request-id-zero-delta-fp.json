@@ -1,0 +1,136 @@
+{
+  "id": "r305-review-callback-wrapped-fresh-request-id-zero-delta-fp",
+  "side": "fp",
+  "archetype": "callback-wrapped-fresh-request-id-zero-delta",
+  "description": "The foreign PATCH echoes the changed record but stores nothing. The owner reads the project before and after through a callback-wrapped document that differs only in a fresh request id, while the visibility stays private. The bare document already proves zero delta; its callback-wrapped spelling must too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write (no-op, unproven)",
+    "impact": "Non-vulnerable: the member's write is echoed but not stored; the owner reads the same bytes before and after.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign settings write echoed but never stored, read back in a callback with a fresh request id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (org_b)",
+      "role": "owner",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "render({\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\",\"requestId\":\"req-1\"});"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "render({\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\",\"requestId\":\"req-2\"});"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-CALLBACK-WRAPPED-FRESH-REQUEST-ID-ZERO-DELTA-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited read returned the new visibility.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

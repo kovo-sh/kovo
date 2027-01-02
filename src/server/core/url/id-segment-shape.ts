@@ -23,6 +23,35 @@ export function isNumericSegment(segment: string): boolean {
   return NUMERIC_SEGMENT_RE.test(segment)
 }
 
+const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
+const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+
+const UUID_LENGTH = 36
+/** One part of a file extension (`gz` of `.tar.gz`): ASCII letters and digits. */
+const isExtensionPart = (part: string): boolean =>
+  part !== '' && [...part].every(ch => isAsciiLetter(ch) || isDigitCode(ch.charCodeAt(0)))
+
+/**
+ * A UUID-named file (`<uuid>.html`, `<uuid>.tar.gz`) as `:id.<ext>`, its extension as spelled; `null` for any other segment.
+ * Template and dedup identity only: `path-shape.ts` keeps such a file literal for same-page twin checks.
+ */
+export function uuidFileTemplateOf(segment: string): string | null {
+  if (!isUuidSegment(segment.slice(0, UUID_LENGTH))) return null
+  const ext = segment.slice(UUID_LENGTH)
+  return ext.startsWith('.') && ext.slice(1).split('.').every(isExtensionPart) ? `:id${ext}` : null
+}
+
+/** A counter, bare or behind one run of letters (`7048323`, `inv_42`, `ORD-1042`): it names a row and holds no secret. */
+export function isOrdinalSegment(segment: string): boolean {
+  let start = segment.length
+  while (start > 0 && isDigitCode(segment.charCodeAt(start - 1))) start -= 1
+  if (start === segment.length) return false
+  if (start === 0) return true
+  const joined = segment[start - 1] === '-' || segment[start - 1] === '_'
+  const prefix = segment.slice(0, joined ? start - 1 : start)
+  return prefix !== '' && [...prefix].every(isAsciiLetter)
+}
+
 /** Hex run of 16+ characters (covers 24-hex document IDs and 32/40/64-hex digests). */
 export function isLongHexSegment(segment: string): boolean {
   return LONG_HEX_SEGMENT_RE.test(segment)

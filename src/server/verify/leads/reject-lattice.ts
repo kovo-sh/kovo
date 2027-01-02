@@ -26,7 +26,10 @@
  *                             probe it blocked reaches Tier 2 intake (an anon-public access claim still drops)
  */
 import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
+import type { MissingAuthenticationRejectCode } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
+import type { SandboxEnvironmentCode } from '../../core/coverage/prove-outcome-classifier.ts'
 import { mergeRejectCodeTable } from './reject-codes/registry.ts'
 import type {
   IntegrityReading,
@@ -57,10 +60,12 @@ const HOST_CODE_CLASS: Readonly<Record<string, NonRefutedRejectClass>> =
  */
 export type ProveSandboxMisuseCode =
   | 'sandbox_api_misuse'
+  | 'misuse_legacy_role_option'
+  | 'misuse_unknown_fetch_option'
+  | 'misuse_mint_coercion'
   | 'unknown_persona'
   | 'persona_reserved_for_prove'
   | 'browser_origin_denied'
-  | 'browser_persona_denied'
   | 'match_regex_failed'
   | 'sentinel_inside_web_root'
   | 'invalid_base64'
@@ -68,7 +73,6 @@ export type ProveSandboxMisuseCode =
   | 'request_body_too_large'
   | 'binary_substitution_length_mismatch'
   | 'browser_unavailable'
-  | 'browser_scratch_unavailable'
   | 'fs_sentinel_unavailable'
   | 'fs_sentinel_read_only'
   | 'burst_not_quiesced'
@@ -91,10 +95,12 @@ export type ProveSandboxMisuseCode =
  */
 const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   sandbox_api_misuse: 'script_error',
+  misuse_legacy_role_option: 'script_error',
+  misuse_unknown_fetch_option: 'script_error',
+  misuse_mint_coercion: 'script_error',
   unknown_persona: 'script_error',
   persona_reserved_for_prove: 'script_error',
   browser_origin_denied: 'script_error',
-  browser_persona_denied: 'script_error',
   match_regex_failed: 'script_error',
   sentinel_inside_web_root: 'script_error',
   invalid_base64: 'script_error',
@@ -102,7 +108,6 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   request_body_too_large: 'script_error',
   binary_substitution_length_mismatch: 'script_error',
   browser_unavailable: 'environment',
-  browser_scratch_unavailable: 'environment',
   fs_sentinel_unavailable: 'environment',
   fs_sentinel_read_only: 'environment',
   burst_not_quiesced: 'environment',
@@ -123,7 +128,11 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   // P5C: the run has no lab fork universe (or its checkout failed); `kovo.ws` / `kovo.browser` inside a fork.
   fork_unavailable: 'environment',
   fork_scope_unsupported: 'script_error',
-} satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
+} satisfies {
+  readonly [C in ProveSandboxMisuseCode]: C extends SandboxEnvironmentCode
+    ? 'environment'
+    : 'script_error'
+} & Record<SandboxEnvironmentCode, 'environment'>)
 
 const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const
 
@@ -149,6 +158,16 @@ export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisu
 /** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
 const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
 
+/**
+ * A browser execution refused only for who wrote it, a privileged writer (`refuted`) or one of no declared privilege
+ * (`flash_suppliable`), or because its silent twin is another page (`inconclusive`), unless the host sealed stored input
+ * running in the browser of another principal the writer does not outrank.
+ */
+const refusesStoredExecution = (c: string): boolean =>
+  c === 'xss_stored_privileged_writer' ||
+  c === 'xss_stored_writer_undeclared' ||
+  c === 'clean_twin_not_same_page'
+
 /** What a reject code is read beside: nothing (`code_only`), or the wire facts of the capsule that sealed it. */
 export type RejectCodeWitness =
   | { readonly kind: 'code_only' }
@@ -162,6 +181,10 @@ export type RejectCodeWitness =
       readonly bodyless204WriteNoReadback: boolean
       /** The sealed capsule carries a host-verified role premise (`policyPremise.hostVerified === true`). */
       readonly policyPremiseVerified: boolean
+      /** A write sent with no credential changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
+      readonly anonymousWriteEffect: boolean
+      /** Stored input ran in the browser of another principal its writer does not outrank (`isCrossPrincipalStoredExecution`). */
+      readonly crossPrincipalStoredExecution: boolean
     }
 
 /**
@@ -187,6 +210,15 @@ function readbacklessCeilingClass(c: string, witness: RejectCodeWitness): LeadRe
   if (readbackGap && witness.bodyless204WriteNoReadback) return 'structural_block'
   return c === 'markup_readback_unbound' ? 'structural_block' : null
 }
+
+/**
+ * What the kernel answers when a round holds no signed-in send of the probed operation to compare with. A receiver of
+ * another service's events has no signed-in caller, so beside a sealed effect only that control is missing. The kernel
+ * literals stay a script defect in every other round.
+ */
+const lacksSignedInTwin = (c: string): boolean =>
+  c === ('missing_arms' satisfies MissingAuthenticationRejectCode) ||
+  c === ('operation_mismatch' satisfies MissingAuthenticationRejectCode)
 
 const own = (table: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(table, key)
@@ -263,6 +295,14 @@ function registeredClassOf(c: string, witness: RejectCodeWitness): LeadRejectCla
     const anonDenied = witness.kind === 'sealed_capsule' && witness.anonDeniedOnSameObject
     return anonDenied ? 'unseedable_custody' : 'refuted'
   }
+  if (
+    refusesStoredExecution(c) &&
+    witness.kind === 'sealed_capsule' &&
+    witness.crossPrincipalStoredExecution
+  )
+    return 'structural_block'
+  if (lacksSignedInTwin(c) && witness.kind === 'sealed_capsule' && witness.anonymousWriteEffect)
+    return 'control_gap'
   const ceiling = readbacklessCeilingClass(c, witness)
   if (ceiling !== null) return ceiling
   if (own(KERNEL_CODE_CLASS, c)) return classOfReading(KERNEL_CODE_CLASS[c]!)
@@ -310,9 +350,24 @@ export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
 }
 
+/** Whose object the host facts beside a reject code show its probe selected. */
+export type ProbeSelection = 'owner_object' | 'unattested'
+
+/** An absent canary shows the target safe only on the object that holds it; anywhere else the probe was mistargeted. */
+const CANARY_ABSENT_FROM_PROBE = 'canary_absent_from_probe_data'
+
+/** An uninvoked binding shows the target safe only on a page the host saw render without the nonce. */
+export const BINDING_NOT_INVOKED = 'binding_not_invoked'
+
 /** What a `refuted` code says beyond its own attempt. A code no `refuted` table holds only ever speaks for itself. */
-export function refutedReadingOf(code: string): RefutedReading {
+export function refutedReadingOf(
+  code: string,
+  selection: ProbeSelection = 'unattested',
+  reflection: NonceReflection = 'unattested',
+): RefutedReading {
   const c = bareKernelRejectCode(code.trim().toLowerCase())
+  if (c === CANARY_ABSENT_FROM_PROBE && selection === 'owner_object') return 'target_safe'
+  if (c === BINDING_NOT_INVOKED && reflection === 'absent') return 'target_safe'
   return own(REFUTED_KERNEL_REJECT_CODES, c) ? REFUTED_KERNEL_REJECT_CODES[c]! : 'attempt_defect'
 }
 
@@ -326,7 +381,23 @@ export function integrityReadingOf(code: string): IntegrityReading {
 }
 
 /**
- * Classes that can never become a lead regardless of witnesses. `refuted` and `integrity` are the 0% FP bedrock; an
+ * The rejection says only that this attempt fell short: it names no safe target, no entitled actor and no tainted value, so
+ * a sealed effect beside it may still be reviewed.
+ */
+export function isAttemptDefect(cls: LeadRejectClass, code: string): boolean {
+  switch (cls) {
+    case 'refuted':
+      return refutedReadingOf(code) === 'attempt_defect'
+    case 'integrity':
+      return integrityReadingOf(code) === 'script_defect'
+    default:
+      return true
+  }
+}
+
+/**
+ * Classes that can never become a lead as they stand. A target shown safe and a provenance taint are the 0% FP bedrock
+ * (`isAttemptDefect` tells the rest of `refuted` and `integrity` apart); an
  * anonymous-public operation drops separately in the wire selector (`operation_anon_2xx`), whatever its class.
  */
 export function isHardDropRejectClass(

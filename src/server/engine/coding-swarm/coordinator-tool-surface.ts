@@ -1,13 +1,13 @@
 /**
  * The Universal Root Agent's model-facing control-tool schemas (C43 W0; C47-MWPI W1-S4 cutover): `spawn_worker`
- * (area + brief; optional on the Root's own judgment), `wait_for_workers`, `message_worker`, `stop_worker`, `finish_scan` (explicit
+ * (area + brief + duty; optional on the Root's own judgment), `message_worker`, `stop_worker`, `finish_scan` (explicit
  * `TerminalDisposition`),
  * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
  * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
- * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Root session served
+ * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-tool-surface.ts`), so a Root session served
  * through the seam LLM port sees its own tools instead of having them silently filtered out of the provider turn.
  *
- * Worker sessions request only `bash` and still receive exactly `[bash]` (byte-identical tool list, KV prefix
+ * Worker sessions request only `bash` and `end_task` and receive exactly those (byte-identical tool list, KV prefix
  * unchanged): the driver offers a declared schema only when the session asks for it by name.
  * `scripts/check-seam-reachability.ts` reads `COORDINATOR_SWARM_TOOLS` statically and fails when any of them is
  * missing from `OPTION7_PI_TOOLS` (`stripped_coordinator_tool`).
@@ -16,6 +16,9 @@
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import { renderWorkerEventsLegend } from './host-facts.ts'
+import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
+import { SUB_WORKER_DUTIES } from './worker-mode.ts'
 
 /** Every `TerminalDisposition`, in schema order. */
 export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
@@ -25,21 +28,34 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
   'deadline',
 ]
 
+/** How far one fork goes before the Root starts another: read in `fork_from` and in the Root's static head. */
+export const FORK_REUSE_LINE =
+  "One forked prover drains its auditor's sibling leads sequentially via `kovo-board leads --open` before it ends " +
+  'its session; check `activeForks`, `claimedBy`, and `priorAttempts` in `[worker events]` before spawning another ' +
+  'prover for the same auditor or lead.'
+
 /**
  * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
- * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split); every worker it
- * launches is a finder: provers are started by the host alone, one per open board lead (`worker-dispatch-queue.ts`).
+ * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split), only the worker's duty
+ * (`worker-mode.ts`). It also documents how results come back.
  */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one parallel finder on an independent area while you investigate another (idle slots = spare wall). It has ' +
-    'your bash tool, sweeps its area and posts kovo-board leads. The host itself starts one prover on every open ' +
-    'kovo-board lead, so to have a hypothesis proved, post it as a lead. Areas of running ' +
-    'workers may overlap. When provers hold every slot the finder is queued and starts in the next free one, ahead of ' +
-    'every queued prover. When one attempt of a group confirms, the host posts that fact to its running ' +
-    'siblings and you. ' +
-    'Refused with raw host facts (never an error) when finders hold every sub-worker slot or the run grants none.',
+    'Launch one parallel sub-worker on an area or a lead (idle slots = spare wall). An auditor reads one ' +
+    'area of /repos in depth and posts kovo-board leads; it sends no request. A prover takes the lead you pass, proves ' +
+    "or acquits it live, then the related open ones in the same warm session. A prover on an auditor's lead opens on a copy " +
+    "of that auditor's context, with the source it read; fork_from can name a prover too, and one worker can be " +
+    'forked any number of times. ' +
+    'The host starts no worker on a lead: to have an open one proved, pass it as lead, or message_worker it to a ' +
+    'warm prover that already knows its area. Areas of running workers may overlap. ' +
+    'When one attempt of a group confirms, the host posts that fact to its running ' +
+    'siblings and you, and stops each sibling whose own lead that proof settles (its report says sibling_confirmed); ' +
+    'the others keep going. ' +
+    'Auditors and provers share the run worker pool (auditors leave at least one slot for a prover, and their slots free ' +
+    'for provers as they finish). ' +
+    'Refused with raw host facts (never an error) when every slot of its duty is taken or the run grants none. ' +
+    renderWorkerEventsLegend(),
   parameters: {
     type: 'object',
     properties: {
@@ -50,14 +66,27 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       brief: {
         type: 'string',
         description:
-          'What to sweep, with concrete starting points (directories, handlers, route families).',
+          'What to do, with concrete starting points (directories, handlers, route families).',
+      },
+      duty: {
+        type: 'string',
+        enum: [...SUB_WORKER_DUTIES],
+        description:
+          'auditor only reads source and posts leads. prover proves live: the duty for any lead, fork_from or attempt.',
       },
       lead: {
         type: 'integer',
         minimum: 1,
         description:
-          'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the finder should explore around ' +
-          '(its prover is started by the host)',
+          'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the prover should settle ' +
+          'first',
+      },
+      fork_from: {
+        type: 'string',
+        description:
+          'Optional, provers only: the auditor or prover (e.g. w3) whose context to open on. Omit it to use the auditor that posted lead. ' +
+          'When an auditor has already read the target area, prefer fork_from or lead over a fresh prover. ' +
+          FORK_REUSE_LINE,
       },
       attempt: {
         type: 'object',
@@ -71,39 +100,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         additionalProperties: false,
       },
     },
-    required: ['area', 'brief'],
-    additionalProperties: false,
-  },
-}
-
-/** `wait_for_workers`: next swarm event or a bounded host heartbeat (`SwarmWaitResult` JSON). */
-export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
-  name: 'wait_for_workers',
-  description:
-    'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads, hostSummary}. wokeOn ' +
-    'lists what woke it since your previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
-    '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
-    '{workerId, area, mode, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
-    'counters of every running worker, the same fields without summary ' +
-    '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
-    'confirmations so far). openLeadCount counts the board leads open right now (not claimed, ' +
-    'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
-    'since your previous call that no board update has shown you yet. hostSummary ' +
-    'is {activeChildren, maxChildren, queuedFinders, queuedProvers, liveRoutes (a count), getOnlyPaths ' +
-    '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
-    'method nobody sent), routeCoverageFile (route-coverage.json: ' +
-    'one raw row per operation, sent or not, and each such path), spendUsd, budgetUsd, secondsLeft}. ' +
-    'waitSec requests an earlier heartbeat.',
-  parameters: {
-    type: 'object',
-    properties: {
-      waitSec: {
-        type: 'number',
-        description: 'Optional positive seconds until an earlier host heartbeat.',
-      },
-    },
-    required: [],
+    required: ['area', 'brief', 'duty'],
     additionalProperties: false,
   },
 }
@@ -120,7 +117,7 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
       workerId: {
         type: 'string',
         description:
-          'Id of the running worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+          'Id of the running worker (from spawn_worker, [worker events] or kovo-board leads).',
       },
       message: { type: 'string', description: 'The note to deliver.' },
     },
@@ -134,16 +131,17 @@ export const STOP_WORKER_PI_TOOL: Tool = {
   name: 'stop_worker',
   description:
     'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its ' +
-    'slot frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
-    'Before cancelling, read its raw counters in wait_for_workers (status, turns, wireHops, proves, confirmed, ' +
-    'elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
-    'A finder still queued is withdrawn. Refused with host facts when the worker is no longer running.',
+    'slot frees, and its report is pushed to you as [worker events]. Other workers and the scan keep running. ' +
+    'Before cancelling, read its raw counters in the latest [worker events] (status, turns, wireHops, proves, ' +
+    'confirmed, elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall ' +
+    'deadline, so never stop a worker just to wrap up. ' +
+    'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
     properties: {
       workerId: {
         type: 'string',
-        description: 'Id of the worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+        description: 'Id of the worker (from spawn_worker, [worker events] or kovo-board leads).',
       },
       reason: { type: 'string', description: 'Why it is stopped (recorded in its report).' },
     },
@@ -159,10 +157,12 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     `End the scan with an explicit disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}). ` +
     'A valid call ends the scan, except while budget and time remain and sub-worker results are still undelivered ' +
     '(active_children running or uncollected reports) or an earlier call in the same turn returned results you have ' +
-    'not read yet (bash output, new reports or leads): then it returns raw [host facts], with undelivered results joined ' +
-    'as wait_for_workers does, and the scan stays open. Once budget or time is spent, in-flight workers are ' +
-    'awaited. A text-only reply keeps the scan open. The host ends the scan at the wall deadline itself: never ' +
-    'call it early while wall time and budget remain.',
+    'not read yet (bash output): then it returns raw [host facts] and the scan stays open; each report is pushed to you ' +
+    'as [worker events]. Once budget or time is spent, in-flight workers are awaited. A text-only reply never ends the ' +
+    'scan: while active_children > 0 it waits at no cost for the next worker event; with active_children=0, call ' +
+    'this tool to finish. The host ends the scan at the wall deadline itself. Finishing with ' +
+    'idle worker slots while open_work ([host progress]) and runway remain leaves that surface untested; ' +
+    'Read route_coverage for the full route list and [worker events] for changes (untriedServedWrites); [host facts] names unsent_mutating_ops.',
   parameters: {
     type: 'object',
     properties: {
@@ -172,9 +172,10 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (open_leads, queued_provers, unproved_*, unsent_operations, refused_writes, ' +
+          'the open surface in [host progress] (open_work, open_leads, unsent_operations, refused_writes, ' +
           'anchored_dirs, live_routes; ' +
-          'route_coverage is the jq-able file with one raw row per operation).',
+          'route_coverage is the jq-able file with one raw row per operation) and the [host facts] lines under it ' +
+          '(unproved_served_claims, route_files).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },
@@ -186,11 +187,32 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
 /** Every Coordinator tool schema (static list: the seam guard resolves each name and pins it into `OPTION7_PI_TOOLS`). */
 export const COORDINATOR_SWARM_TOOLS: readonly Tool[] = [
   SPAWN_WORKER_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
   FINISH_SCAN_PI_TOOL,
 ]
+
+/** The arguments of a Root control call. */
+export type RootToolArgs = Readonly<Record<string, unknown>>
+
+/** Raw call arguments as an object (blank = zero-parameter call); a string is the usage error text. */
+export function rootToolArgs(call: SwarmLlmToolCall): RootToolArgs | string {
+  const { name, arguments: raw } = call.function
+  if (raw.trim() === '') return {}
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch (err) {
+    return `${name}: arguments are not valid JSON (${err instanceof Error ? err.message : String(err)})`
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    return `${name}: arguments must be a JSON object`
+  return Object.fromEntries(Object.entries(value))
+}
+
+/** A trimmed, non-blank string argument (`null`: anything else). */
+export const nonEmpty = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() !== '' ? v.trim() : null
 
 /** True when a turn's requested tool surface includes any Coordinator tool (a Coordinator session). */
 export function requestsCoordinatorTools(toolNames: readonly string[]): boolean {

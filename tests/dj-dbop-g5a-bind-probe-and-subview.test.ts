@@ -1,6 +1,6 @@
 /**
  * DJ-DB-OWNERSHIP-PLANE G5a, end to end through the production sealer (`settleDbRowDiff`) on signed DB brackets:
- *  1. a `kovo.bind({ probe })` read: the script's own byte-exact actor read of the probe sits in the SAME round strictly
+ *  1. a replayed read probe: the script's own byte-exact actor read of the probe sits in the SAME round strictly
  *     before `sPre` (the host replays it inside the bracket), so it is the judged claim re-run, never an echo; a
  *     byte-exact actor read inside the bracket, an actor listing, or another sender's disclosure still vetoes;
  *  2. a small integer key on a REST sub-view route (`/notes/1/edit`) binds its deepest path slot
@@ -39,7 +39,7 @@ import {
   type Raw,
 } from './helpers/dj-dbop-bracket.ts'
 
-/** The `kovo.bind` micro-window: `pre` exchanges of the same round, then `sPre ≺ controls ≺ probe ≺ sPost`. */
+/** The replayed probe's micro-window: `pre` exchanges of the same round, then `sPre ≺ controls ≺ probe ≺ sPost`. */
 const bindWindow =
   (pre: (p: Raw) => readonly Raw[]): BracketScenario['timeline'] =>
   p => [
@@ -51,7 +51,7 @@ const bindWindow =
     snap('sPost'),
   ]
 
-describe('G5a fix 1: a same-round byte-exact actor read before sPre is the kovo.bind claim re-run', () => {
+describe('G5a fix 1: a same-round byte-exact actor read before sPre is the claim re-run', () => {
   test('paired TP: the script’s read before sPre, then the host’s bracketed replay, confirms', () => {
     assertConfirmed({ timeline: bindWindow(p => [p]) })
   })

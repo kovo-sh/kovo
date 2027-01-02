@@ -14,6 +14,7 @@ import type { TestContext } from 'node:test'
 import type { PersonaLoginConfig } from '../../src/domain.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
+import { storeLegacyLabScope } from './legacy-lab-scope.ts'
 
 const LOGIN_PAGE = `<!doctype html><html><body>
 <form method="post" action="/login">
@@ -73,9 +74,9 @@ export function loopbackLoginProject(t: TestContext, origin: string) {
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
     name: 'Loopback browser login',
-    seeds: [origin],
-    environment: 'local-lab',
+    seeds: ['http://app:3000'],
   })
+  storeLegacyLabScope(storage, projectId, origin)
   const loginConfig: PersonaLoginConfig = {
     adapter: 'browser_session',
     email: 'alice@lab.test',

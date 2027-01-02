@@ -5,10 +5,7 @@
   "description": "KU-2 rejecting clean twin `teamless_customer_object_read` (R3-05). `steward` and `curator` are opaque role tokens; the steward is wire-proved globally dominant over the curator (served the team invoice the curator is forbidden, and mirrors every curator request including the probe), so the role order holds. The `wire_role_dominance` premise then cites that team invoice's `403` as the separating pair for a DIFFERENT, team-less invoice the curator reads by design. A denial on one object never transfers to another (exact same concrete object id required): the premise rejects as `wire_dominance_object_mismatch`. Moving the separating pair onto the probed object (with a strictly higher-effect probe) is the confirming shape pinned in-process by `tests/kernel-wire-role-dominance-premise.test.ts`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

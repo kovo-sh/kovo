@@ -5,9 +5,8 @@
  *
  * - Entries (real process): the `--fast` CLI refuses a full run and names the full entry; both reject bad flags (exit 2).
  * - Pre-check (real process): the dispatcher helper turns a fuzzer counterexample into a persisted structured
- *   rejection, and spawns the real fuzzer script on this worktree end to end with its production argv
- *   (`--fast`), pinning the real CLI's summary: all seven BMC families, no unrealized cell, no retired-grid lane. The
- *   same pre-check then runs the real TP-invariance fuzzer: clean HEAD passes.
+ *   rejection. Its runs of the real fuzzers on this worktree are in
+ *   `tests/kernel-clean-twin-fuzzer-precheck-real-{clean-twin,tp-invariance}.test.ts`, one fuzzer run per file.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -16,12 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import {
-  CLEAN_TWIN_FUZZER_REL,
-  TP_INVARIANCE_FUZZER_REL,
-} from '../scripts/lib/kernel-clean-twin-precheck.mts'
 import { cleanTwinPrecheckHarness, REPO } from './helpers/clean-twin-precheck-harness.ts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-precheck-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -115,51 +109,5 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     const next = run(stubWorktree('wt-in-time', 'process.exitCode = 0\n'), state)
     assert.equal(next.out, null, JSON.stringify(next))
     assert.ok(next.lines.some(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream')))
-  })
-  test('the real fuzzer on this worktree passes the pre-check (the --fast summary)', () => {
-    const spawned: { args: string[]; ms: number; stdout: string; stderr: string }[] = []
-    const timed = ((cmd: string, args: readonly string[], opts: object) => {
-      const started = performance.now()
-      const r = spawnSync(cmd, args, opts)
-      const ms = performance.now() - started
-      spawned.push({ args: [...args], ms, stdout: String(r.stdout), stderr: String(r.stderr) })
-      return r
-    }) as typeof spawnSync
-    const { out, lines } = run(REPO, join(scratch, 'state-real'), timed)
-    assert.deepEqual(
-      spawned.map(s => s.args),
-      [[CLEAN_TWIN_FUZZER_REL, '--fast'], [TP_INVARIANCE_FUZZER_REL]],
-    )
-    const [cleanTwin, tpInvariance] = spawned as [(typeof spawned)[0], (typeof spawned)[0]]
-    const { stderr } = cleanTwin
-    for (const [name, ms] of [
-      ['clean-twin-fuzzer-fast-cli', cleanTwin.ms],
-      ['tp-invariance-fuzzer-cli', tpInvariance.ms],
-    ] as const)
-      checkPerfBudget({ file: import.meta.filename, name, ms, budgetMs: 5000 })
-    assert.equal(out, null, JSON.stringify(out))
-    const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
-    assert.match(
-      pass ?? lines.join('\n'),
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ bmc_families=7 bmc_checked=[1-9]\d* bmc_unrealized=0 bmc_tp=[1-9]\d* bmc_missing_guards=0 bmc_tp_cells=[1-9]\d* bmc_indeterminate=\d+ bmc_known_live=\d+ persisted_capsules=[1-9]\d* persisted_mutants=[1-9]\d* persisted_fp=0 persisted_fn=0 persisted_known_drift=\d+ elapsedMs=\d+/,
-    )
-    assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
-    // Only a BMC family's declared live pin may print one, each counted in the summary.
-    const known = stderr.split('\n').filter(l => l.startsWith('KNOWN_LIVE_P0 '))
-    assert.ok(
-      known.every(l => l.includes('"bmc":')),
-      stderr,
-    )
-    assert.equal(String(known.length), / bmc_known_live=(\d+) /.exec(pass ?? '')?.[1], stderr)
-    // The TP-invariance lane: non-vacuous (TP cells survived, decoys replayed), 0 mirror-decoy FPs, 0 regressions.
-    assert.match(
-      lines.find(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_PASS job=fuzz-stream ')) ??
-        lines.join('\n'),
-      /fixtures tp=[1-9]\d* fp=[1-9]\d* .*single_survival=[1-9]\d*\/[1-9]\d* .*decoys=[1-9]\d* mirrorDecoyFp=0 regressions=0 /,
-    )
-    assert.doesNotMatch(
-      tpInvariance.stderr,
-      /^(?:MIRROR_DECOY_FP|FP_IDENTITY_MISS|TP_INVARIANCE_REGRESSION) /m,
-    )
   })
 })

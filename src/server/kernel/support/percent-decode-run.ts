@@ -76,3 +76,23 @@ export function textCarriesPercentDecoded(text: string, needle: string): boolean
   const decoded = percentDecodeRuns(text)
   return decoded === null ? null : decoded.includes(needle)
 }
+
+const isAlnum = (c = ''): boolean => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+/**
+ * Whether `text` spells the folded key `needle`, raw or percent-decoded, quoted or bare, and not as a piece of a longer
+ * word (`req-1` in `req-12`). An escape with no one reading may, and a text that still holds an escape (`\n`, a
+ * twice-encoded `%252D`) shows no sure word before the needle.
+ */
+export function carriesAtAlnumEdge(text: string, needle: string): boolean {
+  const decoded = percentDecodeRuns(text)
+  if (decoded === null) return true
+  return [text, decoded, decoded.replaceAll('"', '')].some(spelled => {
+    const s = spelled.toLowerCase(),
+      escaped = s.includes('\\') || s.includes('%')
+    for (let at = s.indexOf(needle); at >= 0; at = s.indexOf(needle, at + 1)) {
+      const inWord = !escaped && isAlnum(s[at - 1]) && isAlnum(needle[0])
+      if (!inWord && !(isAlnum(needle.at(-1)) && isAlnum(s[at + needle.length]))) return true
+    }
+    return false
+  })
+}

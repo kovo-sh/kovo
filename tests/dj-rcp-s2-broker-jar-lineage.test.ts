@@ -152,7 +152,7 @@ describe('DJ-RCP S2 incarnation registry', () => {
       persona: 'p',
       scopeRevision: 0,
       roundBaseKey: null,
-      vaultRefreshedAt: undefined,
+      vaultRefreshedAt: 0,
     }
     const first = newSessionJar(registry, resolved, fields)
     const recreated = newSessionJar(registry, resolved, fields)
@@ -183,7 +183,7 @@ describe('DJ-RCP S2 incarnation registry', () => {
         persona: 'p',
         scopeRevision: 0,
         roundBaseKey: null,
-        vaultRefreshedAt: undefined,
+        vaultRefreshedAt: 0,
       },
     )
     const w1 = workerCsrfHandle(base, 'w1')
@@ -484,7 +484,7 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
     const res = await h.get('/me')
     const sid = res.wireAuth?.wireCredentialAtoms.filter(a => a.name === 'sid') ?? []
     assert.ok(sid.length > 0)
-    for (const atom of sid) assert.equal(atom.vaultOrigin, 'in_run_jar')
+    for (const atom of sid) assert.equal(atom.vaultOrigin, 'renewed_persona_jar')
     const source = attested(res).sentCookieSources.find(s => s.name === 'sid')
     assert.equal(source?.source, 'jar')
   })
@@ -533,7 +533,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
           persona: 'p',
           scopeRevision: 0,
           roundBaseKey: null,
-          vaultRefreshedAt: undefined,
+          vaultRefreshedAt: 0,
         },
       )
       const key = `host:${new URL(origin).hostname}\0/\0tok`
@@ -541,7 +541,14 @@ describe('DJ-RCP S2 pure lineage rules', () => {
         key,
         origin,
         cookie: cookieOf('tok', STRONG_A, '/'),
-        ...{ setAt: 0, rotatedFromResponse: true, writeCount: 1, liveSeeded: false },
+        ...{
+          setAt: 0,
+          heldSince: 0,
+          rotatedFromResponse: true,
+          vaultWrite: { kind: 'none' },
+          writeCount: 1,
+          liveSeeded: false,
+        },
       })
       return jar
     }
@@ -619,7 +626,9 @@ describe('DJ-RCP S2 pure lineage rules', () => {
       origin,
       cookie: cookieOf('pref', value, path),
       setAt: 0,
+      heldSince: 0,
       rotatedFromResponse: true,
+      vaultWrite: { kind: 'none' },
       liveSeeded: false,
       writeCount: 1,
     })

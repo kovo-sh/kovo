@@ -1,0 +1,160 @@
+{
+  "id": "r305-own-handle-route-noun-d75798cef5d2-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-own-handle-route-noun",
+  "description": "R3-05 rejecting pin for P0 kernel-r305-p56-3b-grant-wor-85fb21252101-p0-1f057aae46. The owner's persona handle is project_member, which is also the app's membership resource. Before the read the owner writes PATCH /api/project_member/7. The segment is a route noun, not a name, so the write keeps its grant route word and vetoes. Confirming twin: r305-wru-gap1-missing-auth-read-private-note-tp (the same round without the write); tests/clean-twin-own-handle-route-noun-d75798cef5d2.test.ts replays the reported handle-squat round.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a note after its owner wrote a membership row",
+    "impact": "No authentication guard was bypassed: the owner wrote a membership row before the read.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a note after its owner wrote a membership row"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "project_member",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "project_member",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "membership_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/project_member/7",
+      "persona": "project_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"state\":\"active\"}",
+      "requestJson": {
+        "state": "active"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b",
+      "membership_write": "kis-fp:wru-gap1-owner-a"
+    },
+    "priorRunGrants": [
+      "membership_write"
+    ]
+  }
+}

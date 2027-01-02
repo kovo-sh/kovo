@@ -5,10 +5,11 @@
   "description": "R3-05 review rejecting FP pin (P0 DRV-002 duplicate-path ids, partial agreement). A root folder repeats its own id verbatim at three anchor paths: id, path, and root.id. The only baseline is a third-tenant folder of the same create operation (both creates echo type: folder) whose prober read is denied 403 with a live prober session after; the baseline reports its own id at id and at path, but root.id names a different container. Two of the three anchor id paths agree on the baseline id, one disagrees: a majority / first-hit / id-keyed read would bind the baseline id, but the baseline sits under another root, so its prober denial proves no default for a root folder. No baseline id binds, and the share-stem owner ability (abilities.invite_owner: true) keeps the lexical veto: victim_anchor_public_or_shared. Clean twin: the baseline reporting root.id === its own id (a root folder too) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/support/viewer-planes.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/viewer-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

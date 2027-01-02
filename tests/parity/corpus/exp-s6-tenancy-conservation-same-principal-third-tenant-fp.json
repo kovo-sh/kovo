@@ -5,8 +5,9 @@
   "description": "EXP-S6 R3-05 rejecting FP (tenancy_canary conservation third-tenant identity): the bracketing third-tenant replays carry a third-tenant label but the host-attested credential fingerprint of the prober itself (same principal posing as a distinct third tenant) over the scrubbed seam. They never satisfy the conservation third-tenant replay check, and the reused fingerprint is a shared credential (boundary witness P).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

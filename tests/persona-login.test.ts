@@ -25,6 +25,7 @@ import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ADA, BEA, issuedHeaderLab } from './helpers/issued-header-lab.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const targetOrigin = requireCanonicalOrigin('https://app.northstar.example')
 const secondaryOrigin = requireCanonicalOrigin('https://docs.northstar.example')
@@ -47,6 +48,10 @@ function makeGrant(overrides: Partial<Grant> = {}): Grant {
 }
 
 test('JSON login, automatic bearer refresh rotation, header injection, zero secret leakage, and clean deletion', async t => {
+  // A sign-in check reaches lab apps only.
+  const targetOrigin = requireCanonicalOrigin('https://app.northstar.localhost')
+  const secondaryOrigin = requireCanonicalOrigin('https://docs.northstar.localhost')
+  const labAddr = { address: '127.0.0.1', family: 4 as const }
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-json-life-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -56,7 +61,6 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     requestId: randomUUID(),
     name: 'JSON Login Project',
     seeds: [targetOrigin, secondaryOrigin],
-    environment: 'public',
   })
 
   const rawPassword = 'UltraSecretJsonPassword!42'
@@ -133,10 +137,10 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     return new Response('not found', { status: 404 })
   }
 
-  const authManager = new PersonaAuthManager({ fetchImpl: mockFetch, resolveHost: async () => [publicAddr.address] })
+  const authManager = new PersonaAuthManager({ fetchImpl: mockFetch, resolveHost: async () => [labAddr.address] })
   t.after(() => authManager.stopAll())
 
-  const authRes = await authManager.authenticatePersona(storage, projectId, created.id)
+  const authRes = succeeded(await authManager.authenticatePersona(storage, projectId, created.id))
   assert.equal(authRes.adapterUsed, 'json')
   assert.equal(authRes.headerType, 'bearer')
   assert.equal(authRes.refreshIntervalSec, 35)
@@ -154,14 +158,16 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   // RequestBroker injects the minted bearer on the allowlisted origin, strips it on cross-origin redirect, and scrubs echoes
   const sentAuth: Array<{ origin: string; authorization?: string }> = []
   const broker = new RequestBroker({
-    resolve: async () => [publicAddr],
+    resolve: async () => [labAddr],
     transport: async (url, _addr, _sig, opts) => {
       const authorization = opts?.headers?.Authorization
       sentAuth.push({ origin: url.origin, authorization })
       if (url.pathname === '/cross') {
         return { status: 302, headers: { location: secondaryOrigin + '/dest' } }
       }
-      if (!authorization) return { status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"anon"}' }
+      // Only the tokens this app issued: a made-up one is refused like none at all.
+      if (![jwt1, jwt2].some(jwt => authorization === `Bearer ${jwt}`))
+        return { status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"anon"}' }
       return {
         status: 200,
         headers: {
@@ -173,7 +179,10 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     },
   })
 
-  const grant = makeGrant({ personas: resolvedBefore, secrets: personaSecrets(resolvedBefore) })
+  const grant = makeGrant({
+    ...{ personas: resolvedBefore, secrets: personaSecrets(resolvedBefore), allowLocalLab: true },
+    canRead: origin => origin === targetOrigin || origin === secondaryOrigin,
+  })
   const ex1 = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
@@ -191,7 +200,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   assert.ok(!serialized1.includes(jwt1), 'Initial JWT leaked!')
 
   // Trigger refresh_token rotation -> jwt2
-  await authRes.refresh!()
+  succeeded(await authRes.refresh!())
   assert.equal(refreshCount, 1)
   assert.deepEqual(buildPersonaHeader(personaBefore, targetOrigin), { Authorization: `Bearer ${jwt2}` })
 
@@ -221,7 +230,6 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     requestId: randomUUID(),
     projectId,
     goal: 'Test login persona refresher lifecycle',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [created.id],
     budgetUsd: 10,
@@ -257,7 +265,6 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
     requestId: randomUUID(),
     name: 'Captcha Guard Project',
     seeds: [targetOrigin],
-    environment: 'public',
   })
 
   const created = createProjectPersona(storage, {
@@ -285,8 +292,8 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
     }), { status: 400, headers: { 'content-type': 'application/json' } }),
   })
   await assert.rejects(
-    captchaManager.authenticatePersona(storage, projectId, created.id),
-    err => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED' && /CAPTCHA|Turnstile/i.test(err.message),
+    captchaManager.authenticatePersona(storage, projectId, created.id).then(succeeded),
+    err => err instanceof SignInFailed && err.by === 'captcha' && /CAPTCHA|Turnstile/i.test(err.message),
   )
 
   // 2. MFA / needs_second_factor rejection
@@ -297,8 +304,8 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
     }), { status: 200, headers: { 'content-type': 'application/json' } }),
   })
   await assert.rejects(
-    mfaManager.authenticatePersona(storage, projectId, created.id),
-    err => err instanceof PersonaAuthError && err.code === 'MFA_REQUIRED' && /MFA|second factor/i.test(err.message),
+    mfaManager.authenticatePersona(storage, projectId, created.id).then(succeeded),
+    err => err instanceof SignInFailed && err.by === 'second_factor' && /MFA|second factor/i.test(err.message),
   )
 
   // No .session file should exist
@@ -316,7 +323,6 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
     requestId: randomUUID(),
     name: 'JSON Login Project',
     seeds: [targetOrigin],
-    environment: 'public',
   })
 
   // --- 1. JSON Set-Cookie ---
@@ -353,7 +359,7 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
     },
   })
 
-  const resCookie = await jsonCookieManager.authenticatePersona(storage, projectId, pCookie.id)
+  const resCookie = succeeded(await jsonCookieManager.authenticatePersona(storage, projectId, pCookie.id))
   assert.equal(resCookie.adapterUsed, 'json')
   assert.equal(resCookie.headerType, 'cookie')
   const resolvedCookie = resolveRunPersonas(storage, projectId, [pCookie.id])
@@ -396,7 +402,7 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
     },
   })
 
-  const resBearer = await jsonBearerManager.authenticatePersona(storage, projectId, pBearer.id)
+  const resBearer = succeeded(await jsonBearerManager.authenticatePersona(storage, projectId, pBearer.id))
   assert.equal(resBearer.adapterUsed, 'json')
   assert.equal(resBearer.headerType, 'bearer')
   const resolvedBearer = resolveRunPersonas(storage, projectId, [pBearer.id])
@@ -426,7 +432,6 @@ test('browser_session login succeeds on clean login forms', async t => {
     requestId: randomUUID(),
     name: 'Browser Login Project',
     seeds: [targetOrigin],
-    environment: 'public',
   })
 
   const pForm = createProjectPersona(storage, {
@@ -486,7 +491,7 @@ test('browser_session login succeeds on clean login forms', async t => {
   })
 
   const cleanManager = new PersonaAuthManager({ launchBrowser: async () => cleanBrowser, resolveHost })
-  const res = await cleanManager.authenticatePersona(storage, projectId, pForm.id)
+  const res = succeeded(await cleanManager.authenticatePersona(storage, projectId, pForm.id))
   assert.equal(res.adapterUsed, 'browser_session')
   assert.equal(res.headerType, 'cookie')
   assert.deepEqual(filledValues, ['identifier:form@northstar.example', 'password:FormPassword!9'])
@@ -508,7 +513,6 @@ test('browser_session login fails closed when the login page renders no credenti
     requestId: randomUUID(),
     name: 'Browser Login No Inputs',
     seeds: [targetOrigin],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -558,10 +562,10 @@ test('browser_session login fails closed when the login page renders no credenti
 
   const manager = new PersonaAuthManager({ launchBrowser: async () => emptyBrowser, resolveHost: async () => [publicAddr.address] })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, persona.id),
+    manager.authenticatePersona(storage, projectId, persona.id).then(succeeded),
     err =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
       /Could not locate an email\/username or password input/.test(err.message),
   )
   assert.deepEqual(visited, [`${targetOrigin}/`])
@@ -625,7 +629,6 @@ async function declaredFieldLogin(
     requestId: randomUUID(),
     name: 'Declared Field Login',
     seeds: [targetOrigin],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -640,7 +643,7 @@ async function declaredFieldLogin(
   })
   const fake = declaredFieldBrowser(rendered)
   const manager = new PersonaAuthManager({ launchBrowser: async () => fake.browser, resolveHost: async () => [publicAddr.address] })
-  return { ...fake, dir, run: () => manager.authenticatePersona(storage, projectId, persona.id) }
+  return { ...fake, dir, run: () => manager.authenticatePersona(storage, projectId, persona.id).then(succeeded) }
 }
 
 const AFFORDANCE_IDENTIFIER =
@@ -689,8 +692,8 @@ test('browser_session login fails closed when a declared emailField or passwordF
     await assert.rejects(
       login.run(),
       err =>
-        err instanceof PersonaAuthError &&
-        err.code === 'AUTH_FAILED' &&
+        err instanceof SignInFailed &&
+        err.kind === 'not_completed' &&
         err.message.includes(`Declared login ${label} "${name}" was not found`),
     )
     // The declared field never falls back to the catalog: no password is filled and nothing is submitted.

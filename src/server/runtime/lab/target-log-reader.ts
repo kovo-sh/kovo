@@ -14,6 +14,7 @@
  *     (`target-log-sql-arm.ts`, crash-safe). Postgres logs to the DB container's stderr, MySQL / MariaDB to
  *     `mysql.general_log`, and Kovo's own sessions are never logged; SQLite has no server query log
  *     (`sqlite_no_server_query_log`).
+ * `source: 'all'` keeps the server lines when the SQL channel alone fails, and says why in `sqlUnavailableReason`.
  * Fail closed: no sanitizer is `sanitizer_unavailable`, no resolvable target `no_lab_target`, a timed-out engine call
  * `read_timeout`, any other engine failure `read_error`; a caller abort propagates.
  */
@@ -35,10 +36,17 @@ import {
   TARGET_LOG_READ_TIMEOUT_MS,
   TARGET_SQL_LOG_MAX_ROWS,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgvTail,
+  type EngineArgvTail,
+} from './container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
+import { inspectEngineContainers } from './lab-engine-list.ts'
+import { portClaimantsAmong } from './lab-netns-owner.ts'
+import type { PortClaimant } from './lab-netns-owner.ts'
 import {
   createLogLineStream,
   createTargetLogSanitizer,
@@ -57,11 +65,16 @@ export type { TargetLogReaderPort }
 /** Runs one admitted lab argv keeping the newest `maxBytes` of output (`logs` merges the container's stderr). */
 export interface TargetLogEngine {
   run(argv: readonly string[], signal: AbortSignal, maxBytes: number): Promise<EngineArgvTail>
+  /** Keeps nothing but the names, so no limit on output applies. */
+  readonly listSqliteFiles: DbPlantExecutor['listSqliteFiles']
 }
 
-/** The live engine binding: `runEngineArgvTail` under the `lab` role. */
+/** The live engine binding: the engine runner under the `lab` role. */
 export function labTargetLogEngine(env: NodeJS.ProcessEnv): TargetLogEngine {
-  return { run: (argv, signal, maxBytes) => runEngineArgvTail(argv, signal, 'lab', env, maxBytes) }
+  return {
+    run: (argv, signal, maxBytes) => runEngineArgvTail(argv, signal, 'lab', env, maxBytes),
+    listSqliteFiles: (query, signal) => listSqliteFiles(query, signal, env),
+  }
 }
 
 /**
@@ -139,6 +152,12 @@ class TargetLogUnavailable extends Error {
   }
 }
 
+/** Why the SQL channel of a `source: 'all'` read failed, when its own read threw. */
+function sqlFailureReason(err: unknown, timedOut: boolean): SqlLogUnavailableReason {
+  if (err instanceof TargetLogUnavailable && err.reason === 'log_driver_none') return err.reason
+  return timedOut ? 'read_timeout' : 'read_error'
+}
+
 // ------------------------------------------------------------------------------------------------ cursor + time
 
 export interface CursorState {
@@ -181,6 +200,24 @@ function rfc3339Ns(token: string): bigint | null {
   if (!Number.isFinite(ms)) return null
   return BigInt(ms) * NS_PER_MS + BigInt(frac.padEnd(9, '0').slice(0, 9))
 }
+
+/** The length of `line`'s leading engine stamp, its separator included (0: unstamped). */
+function stampLength(line: string): number {
+  const space = line.indexOf(' ')
+  const token = space === -1 ? line : line.slice(0, space)
+  return rfc3339Ns(token) === null ? 0 : Math.min(token.length + 1, line.length)
+}
+
+/**
+ * `sanitize` over what the container wrote, never over the stamp the engine put before it: an SQL literal an earlier
+ * line left open would mask the stamp too, and the line could no longer be ordered or polled.
+ */
+const sanitizeAfterStamp =
+  (sanitize: LogLineSanitize): LogLineSanitize =>
+  (line, clipped) => {
+    const at = stampLength(line)
+    return line.slice(0, at) + sanitize(line.slice(at), clipped)
+  }
 
 /** Stamps every line by its first token; an unstamped line inherits the previous stamp (0 at the start). */
 function stampLines(channel: Channel, lines: readonly string[]): TimedLine[] {
@@ -332,33 +369,38 @@ interface OriginPublisher {
   readonly labels: Record<string, unknown>
   /** Whether it answers at every address `origin` dials. */
   readonly owns: boolean
+  /** `unattested`: it runs in the network of another container, which is not known to publish the port. */
+  readonly netns: PortClaimant<never>['netns']
 }
 
-/** Every {@link OriginPublisher} of `origin`; an engine fault rejects. */
+/**
+ * Every {@link OriginPublisher} of `origin`, without the containers that only run in the network of another one
+ * (`lab-netns-owner.ts`); an engine fault rejects.
+ */
 export async function originPublishers(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   origin: string,
   signal: AbortSignal,
 ): Promise<readonly OriginPublisher[]> {
-  const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
-    .split('\n')
-    .map(id => id.trim())
-    .filter(id => id.length > 0)
-  if (ids.length === 0) return []
-  const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
-  const holders: OriginPublisher[] = []
-  for (const line of (
-    await run(exec, ['inspect', '--type', 'container', '--format', format, ...ids], signal)
-  ).split('\n')) {
-    if (line.trim().length === 0) continue
-    const [id, ports, labels] = JSON.parse(line) as [unknown, unknown, unknown]
+  const format =
+    '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}},{{json .Name}},{{json .HostConfig.NetworkMode}}]'
+  const lines = await inspectEngineContainers(exec, 'running', format, signal)
+  const listed = lines.map(line => {
+    const [id, ports, labels, name, networkMode] = JSON.parse(line) as unknown[]
     if (typeof id !== 'string')
       throw new Error('container engine: an inspected container has no Id')
-    const { kind } = originPublicationOf(ports, origin)
-    if (kind !== 'none')
-      holders.push({ id, labels: (labels ?? {}) as Record<string, unknown>, owns: kind === 'owns' })
-  }
-  return holders
+    return {
+      ...{ id, name: typeof name === 'string' ? name : '', networkMode },
+      labels: (labels ?? {}) as Record<string, unknown>,
+      publication: originPublicationOf(ports, origin).kind,
+    }
+  })
+  return portClaimantsAmong(listed, c => c.publication !== 'none').map(
+    ({ container: { id, labels, publication }, netns }) => ({
+      ...{ id, labels, netns },
+      owns: publication === 'owns',
+    }),
+  )
 }
 
 /** The compose projects a container's labels name (Compose's own, or podman's), once each. */
@@ -372,7 +414,8 @@ export function composeProjectsOf(labels: Readonly<Record<string, unknown>>): st
  * or podman's `io.podman.compose.project`). Podman-safe: lists every running container and matches the published
  * port bindings host-side (`inspect`), never through an engine `ps --filter publish=` that a compat API may ignore.
  * No holder, several holders, one that answers at only some of the addresses `origin` dials (`localhost` is both loopback
- * families), or a holder in several projects is `unresolved` (fail closed, never guessed).
+ * families), one in the network of a container that is not known to publish the port, or a holder in several projects is
+ * `unresolved` (fail closed, never guessed).
  */
 export async function resolveAttachContainersByOrigin(
   exec: DbPlantExecutor,
@@ -389,6 +432,11 @@ export async function resolveAttachContainersByOrigin(
     const count = holder === undefined ? 0 : others.length + 1
     return { kind: 'unresolved', detail: `${count} running containers publish port ${port}` }
   }
+  if (holder.netns === 'unattested')
+    return {
+      kind: 'unresolved',
+      detail: `port ${port} is published in the network of a container that is not known to publish it`,
+    }
   if (!holder.owns)
     return {
       kind: 'unresolved',
@@ -473,6 +521,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_READ_MAX_BYTES} bytes`)
       return out.bytes.toString('utf8')
     },
+    listSqliteFiles: (query, signal) => engine.listSqliteFiles(query, signal),
     readSession: { kind: 'startup_one_shot' },
   }
   const arms = createSqlLogArms(exec, input.stateDir)
@@ -509,7 +558,9 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     const argv = ['logs', '--timestamps', '--tail', String(tail + 1), container]
     assertSandboxRuleArgv(argv, 'lab')
     const out = await engine.run(argv, signal, TARGET_LOG_READ_MAX_BYTES)
-    const stream = createLogLineStream(sanitize, { headTruncated: out.truncated })
+    const stream = createLogLineStream(sanitizeAfterStamp(sanitize), {
+      headTruncated: out.truncated,
+    })
     const lines = stampLines(channel, [...stream.push(out.bytes), ...stream.end(false)])
     return { lines: lines.slice(-tail), truncated: out.truncated || lines.length > tail }
   }
@@ -614,7 +665,13 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       }
       let sql: SqlStatus | null = null
       if (source !== 'server') {
-        sql = await readSql(facts.dbConnections, sanitizer, tail, sig)
+        try {
+          sql = await readSql(facts.dbConnections, sanitizer, tail, sig)
+        } catch (err) {
+          signal?.throwIfAborted()
+          if (source === 'sql') throw err
+          sql = { status: 'unavailable', reason: sqlFailureReason(err, timeout.aborted) }
+        }
         if (sql.status === 'unavailable' && source === 'sql')
           return {
             available: false,

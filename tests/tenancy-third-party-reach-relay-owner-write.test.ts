@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
@@ -15,11 +14,13 @@ import type {
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PIN = 'r305-relay-owner-write-ce30f7346e6d-fp'
 const TEAM = 'team_Hn5Vx2Kq8R'
@@ -44,11 +45,11 @@ const input = (
     }),
   )
 const confirms = (patches: Patches, drop?: readonly string[]): void => {
-  const v = evaluateTenancyCanary(input(patches, drop))
+  const v = judgeRecordedGrants(input(patches, drop))
   assert.equal(v.confirmed, true, v.reason)
 }
 const vetoes = (patches: Patches): void => {
-  const v = evaluateTenancyCanary(input(patches))
+  const v = judgeRecordedGrants(input(patches))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant')
   assert.match(v.reason, /run-wide grant catalog/)
@@ -72,7 +73,8 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
   })
   it('FP: an owner write naming a reference shown inside a longer string leaf, or as a whole one, vetoes', () => {
     vetoes({})
@@ -109,8 +111,9 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
   it('FP (review): the member-name pin rejects with its signed signature and with fork stamps', () => {
     const v = pinnedVerdict(pinnedCase(SLUG_PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(SLUG_PIN).signature)
-    const stamped = evaluateTenancyCanary(input({}, [], SLUG_PIN))
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(SLUG_PIN)), pinSignature(SLUG_PIN).signature)
+    const stamped = judgeRecordedGrants(input({}, [], SLUG_PIN))
     assert.equal(stamped.confirmed, false)
     assert.equal(stamped.rejectedBy, 'intervening_share_or_grant')
   })

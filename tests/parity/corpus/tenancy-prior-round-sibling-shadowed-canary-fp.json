@@ -5,7 +5,8 @@
   "description": "FIX-TENANCY-SIBLING-SLOT-READ bypass pin. Same earlier-round victim child create and prober same-operation sibling read as the true positive, but the sibling wire body repeats a JSON key: the first `note` carries the victim canary, the second (the parsed value) does not. The exemption reads the sealed wire text, so the shadowed canary marks the hop and it stays a redeemer of the victim-issued id. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

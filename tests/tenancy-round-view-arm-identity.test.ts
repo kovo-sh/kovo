@@ -11,6 +11,7 @@
  *
  * Defensive QA verification only: in-memory fact log, synthetic personas.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -23,14 +24,17 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-isolation.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { roundKernelView } from '../src/server/verify/coding-prove/prove-derived-copy-plan.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { liveFactArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
 
 /** A round whose host dispatched nothing: every exchange reads unstamped. */
-const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
+const UNSTAMPED_ROUND = {
+  choreography: newRoundChoreographyState(),
+  hostClock: newRoundOrderClock(),
+} as RoundState
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const hex = (c: string): string => c.repeat(64)

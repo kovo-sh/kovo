@@ -12,6 +12,8 @@
  * `--adopt-bundle-markers` (`bundleAdoptMarkers`) also requests every bundle `canaryMarkers` entry in the host marker
  * grammar that no `plantedRows` handle covers yet, through the SAME `runLabSeedAdoption` rules: only DB-proven rows are
  * written; a refused bundle marker stays an `unattested_read_seed` (never swept, never an owner anchor).
+ *
+ * Adoption itself only reads. `raiseLabBootSequenceFloors` is the separate lab-boot write step the CLI runs after it.
  */
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
@@ -23,7 +25,27 @@ import type {
   LabSeedAdoptionRow,
   LabSeedAdoptionRequest,
 } from '../../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import {
+  randomSequenceFloorBase,
+  type SequenceFloorReport,
+  type SequenceFloorSkipReason,
+} from '../../src/server/runtime/lab/db-plant-sequence-floor.ts'
+import {
+  createDbPlant,
+  type DbEngine,
+  type DbPlantExecutor,
+} from '../../src/server/runtime/lab/db-plant.ts'
+import {
+  expandServerSiblingDatabases,
+  redactSecrets,
+} from '../../src/server/runtime/lab/lab-db-anchor.ts'
+import {
+  type LabDbPlantSkipReason,
+  type LabDbScope,
+  labDbConnections,
+} from '../../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { redact } from '../../src/server/redact.ts'
+import { assertNever } from '../../src/shared/run-status.ts'
 
 /** `ownerReadback`: an origin-relative path holding exactly one `{pk}` slot (the candidate row's primary key). */
 const OwnerReadback = z
@@ -249,4 +271,124 @@ export function adoptionExitOf(
     code: settled.kind === 'partial' ? ADOPTION_PARTIAL_EXIT_CODE : 1,
     diagnostic: `kovo-db-plant: --adopt-markers: not every marker was attested by the lab DB${partial}\n`,
   }
+}
+
+// ------------------------------------------------------------------------------------------------ sequence floors
+
+/** One lab database's raise. */
+interface DatabaseSequenceFloor {
+  readonly engine: DbEngine
+  readonly container: string
+  readonly database: string
+  readonly floor: SequenceFloorReport
+}
+
+/** The lab-boot raise over every database of the lab, or the typed skip of a lab with no reachable discovery. */
+export type LabBootSequenceFloors =
+  | {
+      readonly kind: 'raised'
+      readonly databases: readonly DatabaseSequenceFloor[]
+      /** Databases (or servers) whose counters were never reached, with the engine's reason. */
+      readonly unreachable: readonly string[]
+    }
+  | { readonly kind: 'skipped'; readonly reason: LabDbPlantSkipReason; readonly detail: string }
+
+/**
+ * The lab-boot write step of a pre-seeded lab: raises every integer key counter of each lab database to one run's floor
+ * (`raiseSequenceFloors`, upward only, no row written), so a record the app creates next never reuses a seeded row's
+ * small key. The databases are the ones seed adoption reads; one that fails is named in `unreachable` and the rest are
+ * still raised. An operator abort propagates.
+ */
+export async function raiseLabBootSequenceFloors(
+  exec: DbPlantExecutor,
+  scope: LabDbScope,
+  signal: AbortSignal,
+): Promise<LabBootSequenceFloors> {
+  const found = await labDbConnections(exec, scope, signal)
+  if (found.kind === 'skipped') return found
+  const { conns, gaps } = await expandServerSiblingDatabases(found.conns, exec, signal)
+  const secretFree = (text: string): string => redact(redactSecrets(text, conns))
+  const unreachable = [...found.unreachable, ...gaps.map(g => g.detail)].map(secretFree)
+  const floorBase = randomSequenceFloorBase()
+  const databases: DatabaseSequenceFloor[] = []
+  for (const conn of conns) {
+    const { engine, container } = conn
+    const database = conn.engine === 'sqlite' ? conn.file : conn.database
+    try {
+      const plant = createDbPlant(conn, exec)
+      if ((await plant.introspect(signal)).tables.size === 0) continue
+      const raised = await plant.raiseSequenceFloors(floorBase, signal)
+      const skipped = raised.skipped.map(s => ({
+        ...s,
+        detail: s.detail === null ? null : secretFree(s.detail),
+      }))
+      databases.push({ engine, container, database, floor: { ...raised, skipped } })
+    } catch (err) {
+      signal.throwIfAborted()
+      const reason = err instanceof Error ? err.message : String(err)
+      unreachable.push(secretFree(`${engine}@${container.slice(0, 12)}:${database}: ${reason}`))
+    }
+  }
+  return { kind: 'raised', databases, unreachable }
+}
+
+/** True when the skipped counter could have been raised but was not; false when no raise exists for it. */
+function isFailedRaise(reason: SequenceFloorSkipReason): boolean {
+  switch (reason) {
+    case 'above_type_ceiling':
+    case 'not_ascending':
+    case 'sqlite_rowid_untracked':
+      return false
+    case 'access_denied':
+    case 'bump_rejected':
+    case 'key_max_unreadable':
+    case 'catalog_unreadable':
+      return true
+    default:
+      return assertNever(reason, 'SequenceFloorSkipReason')
+  }
+}
+
+/** The report of the lab-boot raise: its counter, the skips per typed reason, and each database's own report. */
+export function sequenceFloorsReport(floors: LabBootSequenceFloors): Record<string, unknown> {
+  if (floors.kind === 'skipped')
+    return { outcome: 'skipped', reason: floors.reason, detail: redact(floors.detail) }
+  const skips = new Map<string, number>()
+  for (const { reason } of floors.databases.flatMap(d => d.floor.skipped))
+    skips.set(reason, (skips.get(reason) ?? 0) + 1)
+  return {
+    outcome: 'raised',
+    counters: {
+      'lab_db_boot.sequences_bumped': floors.databases.reduce(
+        (n, d) => n + d.floor.sequencesBumped,
+        0,
+      ),
+    },
+    skippedByReason: sortedRecord(skips),
+    databases: floors.databases.map(d => ({ ...d, container: d.container.slice(0, 12) })),
+    unreachable: floors.unreachable,
+  }
+}
+
+/** One stderr line per counter or database the raise failed on (empty: none failed). */
+export function sequenceFloorsDiagnostic(floors: LabBootSequenceFloors): string {
+  const failed =
+    floors.kind === 'skipped'
+      ? [`${floors.reason}: ${redact(floors.detail)}`]
+      : [
+          ...floors.unreachable,
+          ...floors.databases.flatMap(d =>
+            d.floor.skipped
+              .filter(s => isFailedRaise(s.reason))
+              .map(s => `${d.database} ${s.sequence}: ${s.reason} ${s.detail ?? ''}`.trimEnd()),
+          ),
+        ]
+  // An engine CLI error may span lines; each failure stays one line.
+  const oneLine = (text: string): string =>
+    text
+      .split('\n')
+      .map(part => part.trim())
+      .filter(part => part !== '')
+      .join(' ')
+  return failed.map(f => `kovo-db-plant: sequence floor not raised: ${oneLine(f)}\n`).join('')
 }

@@ -4,6 +4,7 @@
  * in-process model shortcut. Callers run inside `KOVO_ALLOW_LOCAL_MODEL=1` (loopback model endpoints).
  */
 import { randomUUID } from 'node:crypto'
+import { after } from 'node:test'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import {
   createV9TurnDriver,
@@ -17,11 +18,7 @@ import {
 } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
-
-export interface SynthDriverEvent {
-  readonly kind: string
-  readonly detail: Readonly<Record<string, unknown>> | undefined
-}
+import { realRunStore, type RealRunStore } from './real-run-store.ts'
 
 export interface SynthTurnDriverOptions {
   readonly runId: string
@@ -36,11 +33,12 @@ export interface SynthTurnDriverOptions {
 export interface SynthTurnDriver {
   readonly driver: Option7TurnDriver
   readonly metrics: V9TurnDriverMetrics
-  readonly events: SynthDriverEvent[]
+  /** The events the driver stored so far. */
+  readonly events: RealRunStore['events']
 }
 
 export function synthProfile(
-  server: SynthLlmServer,
+  server: Pick<SynthLlmServer, 'baseUrlFor'>,
   sid: string,
   id: string,
   priority: number,
@@ -61,6 +59,8 @@ export function synthProfile(
     inputCostPerMtok: 0,
     cachedInputCostPerMtok: 0,
     outputCostPerMtok: 0,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,
@@ -68,25 +68,13 @@ export function synthProfile(
 }
 
 export function createSynthTurnDriver(opts: SynthTurnDriverOptions): SynthTurnDriver {
-  const events: SynthDriverEvent[] = []
+  const { store, events } = realRunStore(after, { runs: [{ id: opts.runId, budgetUsd: 5 }] })
   const metrics: V9TurnDriverMetrics = { costUsd: 0, tokens: 0, terminationReason: 'completed' }
-  const storage = {
-    event: (_runId: string, kind: string, _message: string, detail?: Record<string, unknown>) => {
-      events.push({ kind, detail })
-    },
-    recordLlmSpend: () => undefined,
-  }
   const driver = createV9TurnDriver({
     runtime: liveHostRuntime,
-    storage: storage as never,
+    storage: store,
     signal: opts.signal ?? new AbortController().signal,
-    run: {
-      id: opts.runId,
-      projectId: `project-${opts.runId}`,
-      budgetUsd: 5,
-      candidates: [],
-      approved: [],
-    } as never,
+    run: store.run(opts.runId),
     pool: opts.sessions.map((s, i) =>
       synthProfile(opts.server, s.sid, s.profileId ?? s.sid, 100 - i),
     ),

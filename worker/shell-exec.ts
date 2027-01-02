@@ -12,7 +12,7 @@
  * Executables stay on the immutable rootfs (`/usr/local/bin`); `/tmp` is mounted `noexec`.
  * Runtime imports are `node:*` only and protocol imports are type-only (Node type stripping in the image).
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type {
@@ -101,13 +101,31 @@ export function buildShellEnv(
   return env
 }
 
-/** SIGKILL the whole process group; ESRCH (group already gone) is the only tolerated failure. */
+/**
+ * Whether a member of process group `pgid` still runs on this Mac: `ps` marks a finished one `Z`, one on its way out `E`.
+ * Each column has its own `-o`: BSD `ps` takes all that follows a `=` as the column's title.
+ */
+function macGroupRuns(pgid: number): boolean {
+  const rows = execFileSync('ps', ['-ax', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8' })
+  return rows.split('\n').some(row => {
+    const [group, state = ''] = row.trim().split(/\s+/)
+    return Number(group) === pgid && !state.startsWith('Z') && !state.includes('E')
+  })
+}
+
+/**
+ * SIGKILL the whole process group; a group already gone is the only tolerated failure. That is ESRCH, and on macOS also
+ * EPERM when all members have finished but are not collected yet; a live member that refuses the signal still throws.
+ */
 function killProcessGroup(pid: number | undefined): void {
   if (!pid) return
   try {
     process.kill(-pid, 'SIGKILL')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ESRCH') return
+    if (code === 'EPERM' && process.platform === 'darwin' && !macGroupRuns(pid)) return
+    throw error
   }
 }
 

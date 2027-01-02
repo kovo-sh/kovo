@@ -21,7 +21,7 @@ import type {
   PersonaAuthKind,
   PersonaEntitlement,
   PersonaSignInCheck,
-  PersonaVerifyRequest,
+  PersonaSavedRequest,
   PersonaLoginConfig,
   PersonaPrivilege,
 } from '../../../domain.ts'
@@ -64,8 +64,8 @@ export interface PersonaRow {
   entitlement: PersonaEntitlement | null
   /** The path a cookie, bearer or header persona is checked on; null for the app root (login: `loginConfig`). */
   verifyPath: string | null
-  /** The `POST` checks send instead of opening the verify path; null for none. */
-  verifyRequest: PersonaVerifyRequest | null
+  /** What checks send instead of opening the verify path: a `POST`, or a page at another address; null for none. */
+  verifyRequest: PersonaSavedRequest | null
   /** The last sign-in check; null until one ran since the persona was added or edited. */
   signInCheck: PersonaSignInCheck | null
   originAllowlist: string[]
@@ -126,6 +126,13 @@ export interface BoundaryRowsPort {
   projectLabVendorRoutes(projectId: string): LabVendorRoutes
   /** Replace the project's faked vendor routes (the caller admitted them). */
   setProjectLabVendorRoutes(projectId: string, routes: LabVendorRoutes): void
+  /** The outside hosts the project's lab file lists, as its last `kovo lab boot` registered them. */
+  projectLabListedHosts(projectId: string): string[]
+  setProjectLabListedHosts(projectId: string, hosts: readonly string[]): void
+  /** Where the project's lab keeps its data (`db (postgres:16)`), as its last `kovo lab boot` registered it. */
+  projectLabDataStores(projectId: string): string[]
+  /** Replace the project's data stores (the caller admitted every entry: they end up in a prompt). */
+  setProjectLabDataStores(projectId: string, places: readonly string[]): void
   /** The API gateway `kovo lab boot` registered for the project (`domain/lab-gateway.ts`). */
   projectLabGateway(projectId: string): LabGateway
   /** Replace the project's API gateway (the caller admitted it). */

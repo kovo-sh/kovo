@@ -5,7 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (recall-f8063c3ef8, intra_tenant_rbac_bfla, write_field_mask) over the record-binding requirement this diff adds to the off-target text veto in rbac-dynamic-premise-eval.ts actorSeesField/textShowsPrior. The owner and the member read one ticket; the member JSON read on the target route withholds internalNote, and the member PATCHes it with the host marker, which the owner reads back. A second member 2xx read on an off-target route (a dashboard HTML page whose request target and text never name the ticket id) renders the privileged prior in clear behind HTML character references, a different letter case and collapsed whitespace, and binds the target record only through another member value (the ticket title), itself spelled behind HTML character references, a different letter case and a split whitespace run. F is open to the actor on a page bound to the target record, so no field-level mask holds: the premise must reject with field_mask_actor_exposed on every enabled entry point. A binding test that matched the member verbatim only, or only the id, would let this benign twin confirm. Dropping the title from the page is the unbound twin the diff deliberately lets confirm (consistent with the JSON arm's primary-id binding).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

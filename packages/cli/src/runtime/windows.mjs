@@ -1,69 +1,54 @@
-// Windows sandbox runtime: reuse a working Docker Desktop, else a hidden Kovo-owned WSL2 distro `kovo`
+// Windows sandbox runtime: a first setup reuses a working Docker Desktop, else makes a hidden Kovo-owned WSL2 distro `kovo`
 // (Alpine + Docker) whose engine never listens on TCP; compose runs INSIDE the distro via `wsl -d kovo --exec`.
+// This module detects, installs and removes it. Its parts: `windows-engine.mjs` (dockerd in the distro), `windows-distro.mjs`
+// (the distro's life), `windows-folders.mjs` (it shares nothing with Windows), `windows-files.mjs` (how files get in),
+// `windows-features.mjs` (Windows features, WSL and the admin step) and `windows-desktop.mjs`.
 // Every process / network / file effect goes through the injected `ctx`, so tests drive it with fakes.
 import { createHash } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { windowsExe } from '../windows-exe.mjs'
+import { basename, join } from 'node:path'
+import { knownAmount } from '../terminal-progress.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
+import { downloadErrorText } from './download-error.mjs'
+import { usersDockerBlocked, usersDockerMissing, usersDockerSilent } from './last-docker.mjs'
+import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
+import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
+import * as folders from './windows-folders.mjs'
+import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
+import {
+  elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslIsGone, wslPackage,
+} from './windows-features.mjs'
+import {
+  blocked, DISTRO, distroDir, distroDisk, exists, kovoDir, listsKovo, RESUME_COMMAND, run, tellPart, wslFailure, wslText,
+} from './windows-host.mjs'
+
+export {
+  APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
+} from './windows-desktop.mjs'
+export { importRepo } from './windows-distro.mjs'
+export { distroStopped, startsDockerd, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { feedDistro, usersFiles } from './windows-files.mjs'
+export { setToShare, sharedFolders } from './windows-folders.mjs'
+export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
+export { DISTRO, RESUME_COMMAND, wslFailure } from './windows-host.mjs'
 
 /**
- * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
- * @typedef {(cmd: string, args: string[], opts?: { input?: string, env?: Record<string, string> }) => Promise<ExecResult>} Exec
- * @typedef {{
- *   mkdir(path: string, opts: { recursive: true }): Promise<unknown>,
- *   writeFile(path: string, data: Uint8Array | string): Promise<void>,
- *   readFile(path: string, encoding: 'utf8'): Promise<string>,
- *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
- * }} RuntimeFs
- * @typedef {{
- *   exec: Exec, fetch: typeof fetch, fs: RuntimeFs, homedir: () => string, log: (line: string) => void,
- *   interactive: boolean, arch: 'x64' | 'arm64', notice: (event: RuntimeNotice) => void,
- *   sleep: (ms: number) => Promise<void>,
- * }} RuntimeCtx
- * @typedef {{ kind: 'uac_waiting', message: string } | { kind: 'uac_settled' } | { kind: 'windows_busy' }} RuntimeNotice
- * @typedef {{ title: string, command: string }} Remediation
- * @typedef {{ kind: 'ready', engine: 'docker-desktop' | 'wsl-kovo',
- *   composeArgv: (args: string[]) => string[], dockerArgv: (args: string[]) => string[] }} Ready
- * @typedef {{ kind: 'blocked', reason: string, remediation: Remediation[] }} Blocked
- * @typedef {Ready | { kind: 'missing', plan: string } | Blocked} DetectResult
- * @typedef {Ready
- *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string }
- *   | { kind: 'restart_required', resumeCommand: string }
- *   | Blocked} InstallResult
+ * @typedef {import('./windows-host.mjs').RuntimeCtx} RuntimeCtx
+ * @typedef {import('./windows-host.mjs').RuntimeNotice} RuntimeNotice
+ * @typedef {import('./windows-host.mjs').Ready} Ready
+ * @typedef {import('./windows-host.mjs').Blocked} Blocked
+ * @typedef {import('./windows-host.mjs').DetectResult} DetectResult
+ * @typedef {import('./windows-host.mjs').InstallResult} InstallResult
  */
 
-export const DISTRO = 'kovo'
-export const RESUME_COMMAND = 'kovo setup --resume'
-/** Per-user logon scheduled task that re-runs setup in a visible window until it reaches `ready`. */
-export const RESUME_TASK = 'Kovo setup'
-/** Per-user AppUserModelID toasts are attributed to (registered by a Start-menu shortcut, no admin). */
-export const APP_ID = 'Kovo'
-const KOVO_BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'kovo.mjs')
 const LXSS_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss'
-const ASSETS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'windows')
 const UAC_ACTION = 'Approve the Windows permission prompt within about 2 minutes of it appearing to turn on virtualization'
 /** Windows cancels an unanswered consent prompt after about 2 minutes; that reads exactly like a "No". */
 /** Shown to the user verbatim (window, toast): plain words for them, no instructions addressed to the agent. */
 const UAC_DECLINED = 'The Windows permission prompt was declined or timed out (Windows cancels it after about 2 minutes). '
   + 'It appears again when setup retries: click Yes within about 2 minutes.'
-/** What setup shows (status, window) while the elevated step waits on the UAC dialog. */
-export const UAC_WAITING = 'Waiting for you to approve the Windows permission prompt within about 2 minutes'
-/** How often the elevated step checks whether the user approved the dialog (elevate.ps1 writes the marker). */
-const UAC_POLL_MS = 1000
-/**
- * What setup shows while the WSL installer waits behind Windows Installer / Windows Update (enable-wsl.ps1 writes the
- * busy marker). Plain words for the person at the computer: nothing is stuck, Windows goes first.
- */
-export const WINDOWS_BUSY = 'Windows is installing updates first; this can take a while'
-/** The launcher inside the distro; also the wsl.conf boot command (provision.sh). */
-const DOCKERD_UP = '/usr/local/bin/kovo-dockerd-up'
-/** Atomically (re)install the launcher from stdin, then run it: existing distros pick up a fixed script. */
-const DOCKERD_UP_INSTALL = `cat > ${DOCKERD_UP}.new && chmod 0755 ${DOCKERD_UP}.new && mv -f ${DOCKERD_UP}.new ${DOCKERD_UP} && exec ${DOCKERD_UP}`
-const SETUP_RETRY = 'kovo setup --json'
-const PS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
+/** Stopping a distro takes seconds; this bounds a WSL that hangs. */
+const TERMINATE_TIMEOUT_MS = 2 * 60_000
 const RESTART_CODES = new Set([3010, 1641])
-const SHORTCUT_REMOVE = "$l = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Kovo.lnk'; "
-  + "if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force; 'KOVO_SHORTCUT_REMOVED' }"
 
 /** Pinned official downloads (exact version + SHA-256, verified before use). */
 export const PINS = {
@@ -89,44 +74,9 @@ export const PINS = {
   },
 }
 
-const kovoDir = ctx => join(ctx.homedir(), '.kovo')
-const distroDir = ctx => join(kovoDir(ctx), 'wsl')
 const downloadsDir = ctx => join(kovoDir(ctx), 'downloads', 'windows')
-const blocked = (reason, remediation = [{ title: 'Retry Kovo setup', command: RESUME_COMMAND }]) => ({ kind: 'blocked', reason, remediation })
-
-/** `C:\Users\a\x` -> `/mnt/c/Users/a/x`; non-drive paths are returned unchanged. */
-export function toWslPath(winPath) {
-  const m = /^([A-Za-z]):[\\/](.*)$/.exec(winPath)
-  return m ? `/mnt/${m[1].toLowerCase()}/${m[2].replaceAll('\\', '/')}` : winPath
-}
-
-/**
- * Full argv running `docker <args>` inside the `kovo` distro (Windows drive paths, e.g. a temp file, mapped to /mnt).
- * `--exec` runs docker directly: `--` would hand the joined command line to the distro's login shell, which re-parses
- * every argument (inline build scripts break, and `$(...)` in a lab-file value would run).
- */
-const wslDockerArgv = args => ['wsl', '-d', DISTRO, '--exec', 'docker', ...args.map(toWslPath)]
-const wslRuntime = () => ({ kind: 'ready', engine: 'wsl-kovo', composeArgv: wslComposeArgv, dockerArgv: wslDockerArgv })
-
-/** Full argv running `docker compose <args>` inside the `kovo` distro (Windows drive paths mapped to /mnt). */
-export function wslComposeArgv(args) {
-  return wslDockerArgv(['compose', ...args])
-}
 const desktopDockerArgv = args => ['docker', ...args]
 const desktopComposeArgv = args => desktopDockerArgv(['compose', ...args])
-
-/** wsl.exe prints UTF-16LE; decoded as UTF-8 that leaves NULs between characters. */
-const wslText = s => String(s).replaceAll('\0', '').replace(/^\uFEFF/, '')
-/** Why a `wsl` call failed: its stderr, else its stdout, else its exit code (never an empty reason). */
-const wslFailure = r => wslText(r.stderr).trim() || wslText(r.stdout).trim() || `wsl exited with code ${r.code}`
-
-async function run(ctx, cmd, args, opts) {
-  try {
-    return await ctx.exec(cmd, args, opts)
-  } catch (err) {
-    return { code: -1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }
-  }
-}
 
 /** Suppress the first-run WSL welcome window. Must run before the first `wsl` call. */
 async function markWslOobeComplete(ctx) {
@@ -134,95 +84,85 @@ async function markWslOobeComplete(ctx) {
   if (r.code !== 0) ctx.log(`windows: could not set OOBEComplete (code ${r.code}): ${r.stderr.trim()}`)
 }
 
-async function kovoDistroExists(ctx) {
-  const r = await run(ctx, 'wsl', ['--list', '--quiet'])
-  return r.code === 0 && wslText(r.stdout).split(/\r?\n/).some(line => line.trim() === DISTRO)
-}
-
-const exists = (ctx, path) => ctx.fs.readFile(path, 'utf8').then(() => true, () => false)
-/** Present while the last kovo-dockerd-up failed: a second failure in a row is a repeated, diagnosed one. */
-const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed')
-
 /**
- * wsl.exe's own notices (`wsl: Nested virtualization is not supported on this machine.`) share stderr with the
- * launcher's output. They say nothing about dockerd, so the user message leaves them out (the log keeps them).
- * @param {string} text @returns {string}
+ * Is Kovo's distro there? `wsl --list` also fails where there is no distro at all, or no WSL, and says so in the language of the user:
+ * what Windows itself records tells these two from a WSL that does not answer.
+ * @param {RuntimeCtx} ctx
+ * @returns {Promise<{ kind: 'there' } | { kind: 'absent' } | { kind: 'unknown', reason: string }>} `absent`: nothing uses its disk
  */
-function withoutWslNotices(text) {
-  const kept = text.split(/\r?\n/).filter(line => !line.startsWith('wsl: '))
-  return kept.join('\n').trim()
-}
-
-/** Longest dockerd log tail a failure message carries (the full stderr is in the setup log). */
-const ENGINE_LOG_TAIL = 600
-
-/**
- * The dockerd log as its own sentence, `" Engine log: ...<tail>."`: a tail cut mid-text starts with "...", and the
- * log always ends with a period so the next sentence never runs into it ('' when there is no log).
- * @param {string} log @returns {string}
- */
-function engineLogTail(log) {
-  if (!log) return ''
-  const tail = log.length > ENGINE_LOG_TAIL ? `...${log.slice(-ENGINE_LOG_TAIL).trimStart()}` : log
-  return ` Engine log: ${tail}${/[.!?]$/.test(tail) ? '' : '.'}`
-}
-
-/**
- * Rewrite the distro's kovo-dockerd-up launcher from kovo-dockerd-up.sh, then run it: start dockerd idempotently
- * and wait for its unix socket. A failure is a retry (dockerd often starts on the next try); remediation commands
- * stay safe retries. Only a second failure in a row also names removing Kovo, in the message, as the user's last
- * resort (never as a command an agent would run).
- * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'up' } | Blocked>}
- */
-async function ensureDistroDockerd(ctx) {
-  const launcher = await ctx.fs.readFile(join(ASSETS, 'kovo-dockerd-up.sh'), 'utf8')
-  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', DOCKERD_UP_INSTALL], { input: launcher })
-  const marker = dockerdFailedMarker(ctx)
-  if (r.code === 0) {
-    await ctx.fs.rm(marker, { recursive: true, force: true })
-    return { kind: 'up' }
+async function kovoDistro(ctx) {
+  const list = await run(ctx, 'wsl', ['--list', '--quiet'])
+  if (list.code === 0) return { kind: listsKovo(list) ? 'there' : 'absent' }
+  const distros = await registeredDistros(ctx)
+  // Windows can still record the distro of a WSL that is gone.
+  if ((distros !== null && !distros.includes(DISTRO)) || (await wslIsGone(ctx))) return { kind: 'absent' }
+  if (distros !== null) return { kind: 'there' }
+  const failed = wslFailure(list).replace(/[.\s]+$/, '')
+  return {
+    kind: 'unknown',
+    reason: `Kovo could not find out whether its WSL distro "${DISTRO}" is still there: \`wsl --list\` failed (${failed}), `
+      + 'and Windows did not give its own list of the distros.',
   }
-  const stderr = wslText(r.stderr).trim()
-  ctx.log(`windows: kovo-dockerd-up failed (code ${r.code}): ${stderr}`)
-  const repeated = await exists(ctx, marker)
-  await ctx.fs.mkdir(dirname(marker), { recursive: true })
-  await ctx.fs.writeFile(marker, `${r.code}\n`)
-  const again = repeated ? ' again' : ''
-  const lastResort = repeated
-    ? ' If it keeps failing after a retry, uninstalling Kovo (kovo uninstall) and installing it again resets the engine.'
-    : ''
-  return blocked(`The Docker engine in the Kovo WSL distro did not start${again}.${engineLogTail(withoutWslNotices(stderr))}${lastResort}`, [
-    { title: 'Retry Kovo setup; the Docker engine usually starts on the next try', command: SETUP_RETRY },
-  ])
 }
 
 /**
- * A distro provisioned before Kovo installed buildx gets Alpine's signed `docker-cli-buildx` package (compose builds
- * through buildx; without it compose falls back to the classic builder). A failure is logged, never fatal.
+ * Written once Kovo's admin step turned WSL on (or installed it) on a computer that had none: the uninstall then says that it
+ * stays. Older versions also wrote it where the user already had WSL, so {@link cleanup} looks for other distros too.
  */
-async function ensureDistroBuildx(ctx) {
-  const script = 'docker buildx version >/dev/null 2>&1 || apk add --no-cache docker-cli-buildx'
-  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', script])
-  if (r.code !== 0) ctx.log(`windows: adding docker buildx failed (code ${r.code}): ${wslText(r.stderr).trim()}`)
+const wslTurnedOnMarker = ctx => join(kovoDir(ctx), 'wsl-turned-on')
+/** A value beside WSL's own settings that a purge by a build of December 2026 left behind: {@link cleanup} only deletes it. */
+const OLD_WSL_NOTE = 'KovoTurnedOnWsl'
+
+/** Docker Desktop, which the user starts and stops; null when it does not answer. @param {RuntimeCtx} ctx */
+async function detectDesktop(ctx) {
+  const desktop = engineAnswer(await run(ctx, 'docker', [...ENGINE_VERSION_ARGS]))
+  if (desktop.kind === 'silent') return null
+  ctx.log(`windows: reusing Docker Desktop ${desktop.version}`)
+  return /** @type {Ready} */ ({ kind: 'ready', engine: 'docker-desktop', composeArgv: desktopComposeArgv, dockerArgv: desktopDockerArgv })
 }
 
-/** @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
-export async function detect(ctx) {
-  const desktop = await run(ctx, 'docker', ['info', '--format', '{{.ServerVersion}}'])
-  if (desktop.code === 0 && desktop.stdout.trim() !== '') {
-    ctx.log(`windows: reusing Docker Desktop ${desktop.stdout.trim()}`)
-    return { kind: 'ready', engine: 'docker-desktop', composeArgv: desktopComposeArgv, dockerArgv: desktopDockerArgv }
-  }
+/** Kovo's own distro, started when it is there. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
+async function detectDistro(ctx) {
   await markWslOobeComplete(ctx)
-  if (await kovoDistroExists(ctx)) {
+  const distro = await kovoDistro(ctx)
+  // Not `missing`: setup would then make a new, empty distro in the place of one that may be there.
+  if (distro.kind === 'unknown') return blocked(distro.reason)
+  if (distro.kind === 'there') {
     const engine = await ensureDistroDockerd(ctx)
-    return engine.kind === 'up' ? wslRuntime() : engine
+    if (engine.kind !== 'up') return engine
+    // A distro from before Kovo did this.
+    if (!(await exists(ctx, hiddenMarker(ctx)))) await hideDistro(ctx)
+    return wslRuntime()
   }
   return {
     kind: 'missing',
     plan: 'Turn on WSL2 if needed (one Windows permission prompt, maybe a restart), then create a private "kovo" '
       + 'WSL distro (Alpine + Docker) under ~/.kovo/wsl.',
   }
+}
+
+/** For a first setup: a Docker Desktop that runs is reused. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
+export const detect = async ctx => (await detectDesktop(ctx)) ?? detectDistro(ctx)
+
+/**
+ * The Docker that Kovo runs in, for a command that only looks. {@link detect} starts the distro, and so does every other `wsl` command
+ * in it: nothing is asked in a distro that is off.
+ * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
+ * @returns {Promise<Ready | import('./docker-answer.mjs').NotStarted>}
+ */
+export async function look(ctx, last) {
+  const desktop = last.kind === 'own' ? null : await detectDesktop(ctx)
+  if (desktop !== null) return desktop
+  if (last.kind === 'users') return usersDockerSilent()
+  if (!(await distroRuns(ctx))) {
+    const isOff = await distroProvenOff(ctx)
+    return notStarted(isOff ? "Kovo's WSL distro is off" : "WSL did not say whether Kovo's WSL distro is on")
+  }
+  const runtime = wslRuntime()
+  const [command, ...args] = runtime.dockerArgv([...ENGINE_VERSION_ARGS])
+  return engineAnswer(await run(ctx, command, args)).kind === 'answers'
+    ? runtime
+    : notStarted("Kovo's WSL distro is on, and its Docker does not answer")
 }
 
 /**
@@ -234,12 +174,38 @@ export function ensureRunning(ctx) {
   return detect(ctx)
 }
 
+/**
+ * The bytes of an answer. `onAmount` hears how much is here when the server says how much comes.
+ * @param {Response} res @param {(amount: import('./windows-host.mjs').Amount | null) => void} onAmount
+ */
+async function bodyBytes(res, onAmount) {
+  if (!res.body) return new Uint8Array(await res.arrayBuffer())
+  // The length of a body that is compressed on the way is not that of the file.
+  const total = res.headers.has('content-encoding') ? NaN : Number(res.headers.get('content-length') ?? NaN)
+  const known = Number.isFinite(total)
+  const chunks = []
+  let done = 0
+  for await (const chunk of res.body) {
+    chunks.push(chunk)
+    done += chunk.length
+    if (known) onAmount(knownAmount(done, total, 'bytes'))
+  }
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
 /** Fetch a pinned artifact into ~/.kovo/downloads/windows, verifying SHA-256 before it is written or used. */
-async function download(ctx, pin) {
+async function download(ctx, pin, step, label) {
+  const tell = amount => tellPart(ctx, step, label, amount)
+  tell(null)
   const dest = join(downloadsDir(ctx), basename(new URL(pin.url).pathname))
-  const res = await ctx.fetch(pin.url)
-  if (!res.ok) return { kind: 'failed', reason: `Download failed (${res.status}) for ${pin.url}` }
-  const bytes = new Uint8Array(await res.arrayBuffer())
+  let bytes
+  try {
+    const res = await ctx.fetch(pin.url)
+    if (!res.ok) return { kind: 'failed', reason: `Download failed (${res.status}) for ${pin.url}` }
+    bytes = await bodyBytes(res, tell)
+  } catch (error) {
+    return { kind: 'failed', reason: downloadErrorText(pin.url, error) }
+  }
   const actual = createHash('sha256').update(bytes).digest('hex')
   if (actual !== pin.sha256) return { kind: 'failed', reason: `SHA-256 mismatch for ${pin.url}: got ${actual}` }
   await ctx.fs.mkdir(downloadsDir(ctx), { recursive: true })
@@ -247,159 +213,78 @@ async function download(ctx, pin) {
   return { kind: 'ok', path: dest }
 }
 
-/** State of the two Windows features via CIM (readable without admin): InstallState 1 = enabled. */
-async function featuresEnabled(ctx) {
-  const query = "(Get-CimInstance Win32_OptionalFeature | Where-Object { $_.Name -in "
-    + "'VirtualMachinePlatform','Microsoft-Windows-Subsystem-Linux' -and $_.InstallState -eq 1 }).Count"
-  const r = await run(ctx, 'powershell', [...PS, '-Command', query])
-  return r.code === 0 && r.stdout.trim() === '2'
-}
-
-/** The inbox wsl.exe stub rejects `--version`; the real (MSI/Store) WSL answers it. */
-async function wslPackageInstalled(ctx) {
-  return (await run(ctx, 'wsl', ['--version'])).code === 0
-}
-
-/**
- * The visible, branded "Kovo setup" window: resume.ps1 runs this CLI's `setup --resume` with the pinned Node,
- * printing one line per step, and stays open with the final message. Shared by the logon task and the Start-menu
- * shortcut that registers the toast AppUserModelID.
- * @returns {{ exe: string, args: string }}
- */
-export function resumeLauncher() {
-  const quote = value => `"${value}"`
-  return {
-    exe: windowsExe('powershell.exe'),
-    args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Normal', '-File', quote(join(ASSETS, 'resume.ps1')),
-      '-Node', quote(process.execPath), '-Cli', quote(KOVO_BIN)].join(' '),
-  }
-}
-
-/** Launcher + names for the asset scripts; passed via env so paths with spaces need no extra quoting. */
-const launcherEnv = () => {
-  const { exe, args } = resumeLauncher()
-  return { KOVO_TASK_NAME: RESUME_TASK, KOVO_APP_ID: APP_ID, KOVO_LAUNCH_EXE: exe, KOVO_LAUNCH_ARGS: args }
-}
-
-/**
- * Register (or replace) the per-user, no-admin logon task that resumes setup at every logon until setup reaches
- * `ready` (setup then calls {@link unregisterResumeTask}).
- * @param {RuntimeCtx} ctx
- */
-export async function registerResumeTask(ctx) {
-  const r = await run(ctx, 'powershell', [...PS, '-File', join(ASSETS, 'register-resume.ps1')], { env: launcherEnv() })
-  if (r.code !== 0) ctx.log(`windows: registering the "${RESUME_TASK}" task failed (code ${r.code}): ${r.stderr.trim()}`)
-  return r.code === 0
-}
-
-/**
- * Delete the resume task (setup reached `ready`, or uninstall). Deleting a missing task is not an error.
- * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'removed' } | { kind: 'absent' }>}
- */
-export async function unregisterResumeTask(ctx) {
-  const r = await run(ctx, 'schtasks', ['/delete', '/tn', RESUME_TASK, '/f'])
-  return r.code === 0 ? { kind: 'removed' } : { kind: 'absent' }
-}
-
-/** Poll for a marker the elevated scripts write until it appears (true) or the elevated step ends (false). */
-async function markerSeen(ctx, file, ended) {
-  while (!ended()) {
-    if (await exists(ctx, file)) return true
-    await ctx.sleep(UAC_POLL_MS)
-  }
-  return false
-}
-
-/**
- * The single UAC step: enable features and/or install the pinned WSL MSI. The dialog is "settled" as soon as the user
- * approves it (elevate.ps1 writes the marker before dism + the MSI run for minutes), else when the step ends. After
- * that, enable-wsl.ps1's busy marker (the MSI waits behind Windows Installer / Windows Update) becomes a
- * `windows_busy` notice, so setup says why the step takes long instead of a bare "finishing the sandbox".
- */
-async function elevate(ctx, { enableFeatures, msi }) {
-  const approved = join(kovoDir(ctx), 'run', 'uac-approved')
-  const busy = join(kovoDir(ctx), 'run', 'windows-busy')
-  await ctx.fs.rm(approved, { recursive: true, force: true })
-  await ctx.fs.rm(busy, { recursive: true, force: true })
-  await ctx.fs.mkdir(dirname(approved), { recursive: true })
-  const args = [...PS, '-File', join(ASSETS, 'elevate.ps1'), '-Script', join(ASSETS, 'enable-wsl.ps1'), '-ApprovedFile', approved,
-    '-BusyFile', busy]
-  if (enableFeatures) args.push('-EnableFeatures')
-  if (msi) args.push('-MsiPath', msi.path, '-MsiSha256', msi.sha256)
-  ctx.notice({ kind: 'uac_waiting', message: UAC_WAITING })
-  let ended = false
-  let settled = false
-  const settle = () => {
-    if (!settled) ctx.notice({ kind: 'uac_settled' })
-    settled = true
-  }
-  let r
-  try {
-    const step = run(ctx, 'powershell', args).finally(() => {
-      ended = true
-    })
-    const watch = markerSeen(ctx, approved, () => ended).then(async seen => {
-      if (!seen) return
-      settle()
-      if (await markerSeen(ctx, busy, () => ended)) ctx.notice({ kind: 'windows_busy' })
-    })
-    r = await step
-    await watch
-  } finally {
-    settle()
-    await ctx.fs.rm(approved, { recursive: true, force: true })
-    await ctx.fs.rm(busy, { recursive: true, force: true })
-  }
-  if (r.stdout.includes('KOVO_UAC_DECLINED')) return { kind: 'declined' }
-  const m = /KOVO_ELEVATED_EXIT=(-?\d+)/.exec(r.stdout)
-  if (r.code !== 0 || !m) return { kind: 'failed', reason: `Elevation helper failed (code ${r.code}): ${r.stderr.trim()}` }
-  return { kind: 'exited', code: Number(m[1]) }
-}
-
 /** Import the pinned Alpine rootfs as the `kovo` distro, provision Docker, and start dockerd. */
 async function createDistro(ctx) {
-  const rootfs = await download(ctx, PINS.alpineRootfs[ctx.arch])
+  const earlier = await earlierDisk(ctx)
+  if (earlier === 'there') return adoptDistro(ctx)
+  if (earlier === 'unreachable') {
+    return blocked(`Kovo could not check whether the disk of its sandbox is still at ${distroDisk(ctx)}: the folder is a link that ` +
+      'leads nowhere. Setup installed nothing. If it is on a drive that is not connected, connect it, then run setup again.')
+  }
+  const rootfs = await download(ctx, PINS.alpineRootfs[ctx.arch], 2, 'downloading Alpine Linux for the sandbox')
   if (rootfs.kind === 'failed') return blocked(rootfs.reason)
+  tellPart(ctx, 2, 'creating the sandbox')
   await ctx.fs.mkdir(distroDir(ctx), { recursive: true })
   const imp = await run(ctx, 'wsl', ['--import', DISTRO, distroDir(ctx), rootfs.path, '--version', '2'])
   if (imp.code !== 0) return blocked(`wsl --import failed (code ${imp.code}): ${wslText(imp.stderr || imp.stdout).trim()}`)
-  const script = await ctx.fs.readFile(join(ASSETS, 'provision.sh'), 'utf8')
-  const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s'], { input: script })
-  if (prov.code !== 0 || !prov.stdout.includes('KOVO_PROVISIONED')) {
-    return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [
-      { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall' },
-    ])
-  }
-  // Restart the distro so the wsl.conf written by provisioning takes effect.
-  await run(ctx, 'wsl', ['--terminate', DISTRO])
-  const engine = await ensureDistroDockerd(ctx)
-  if (engine.kind !== 'up') return engine
-  ctx.log('windows: kovo distro ready')
-  return wslRuntime()
+  return provisionDistro(ctx, { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall --purge' })
 }
 
-/** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
-export async function install(ctx) {
-  const found = await detect(ctx)
+/** For a first setup, like {@link detect}. @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
+export const install = ctx => installUnless(ctx, detect)
+
+/**
+ * The runtime for a home whose Kovo already ran in one of the two Dockers: only that one counts, whether or not the other runs.
+ * @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last @returns {OneDocker}
+ */
+export function stayIn(last) {
+  if (last.kind === 'own') return INSTALLED_DISTRO
+  return REUSED_DESKTOP
+}
+
+/** @typedef {{ detect: typeof detect, ensureRunning: typeof detect, install: typeof install }} OneDocker */
+
+/** @type {OneDocker} */
+const INSTALLED_DISTRO = Object.freeze({
+  detect: detectDistro, ensureRunning: detectDistro, install: ctx => installUnless(ctx, detectDistro),
+})
+/** @type {typeof detect} */
+const findDesktop = async ctx => (await detectDesktop(ctx)) ?? usersDockerMissing()
+/** @type {OneDocker} */
+const REUSED_DESKTOP = Object.freeze({
+  detect: findDesktop, ensureRunning: findDesktop, install: async ctx => (await detectDesktop(ctx)) ?? usersDockerBlocked(),
+})
+
+/**
+ * Install Kovo's distro, unless `find` has a Docker.
+ * @param {RuntimeCtx} ctx @param {typeof detect} find @returns {Promise<InstallResult>}
+ */
+async function installUnless(ctx, find) {
+  const found = await find(ctx)
   if (found.kind === 'ready' && found.engine === 'wsl-kovo') await ensureDistroBuildx(ctx)
   if (found.kind !== 'missing') return found
   if (!Object.hasOwn(PINS.wslMsi, ctx.arch)) return blocked(`Unsupported Windows architecture: ${ctx.arch}`, [])
-  const enableFeatures = !(await featuresEnabled(ctx))
-  const needMsi = !(await wslPackageInstalled(ctx))
-  if (enableFeatures || needMsi) {
+  const features = await windowsFeatures(ctx)
+  const wsl = await wslPackage(ctx)
+  const needMsi = wsl !== 'usable'
+  if (features.missing.length > 0 || needMsi) {
     let msi
     if (needMsi) {
       const pin = PINS.wslMsi[ctx.arch]
-      const got = await download(ctx, pin)
+      const got = await download(ctx, pin, 1, 'downloading WSL')
       if (got.kind === 'failed') return blocked(got.reason)
       msi = { path: got.path, sha256: pin.sha256 }
     }
-    ctx.log(`windows: elevating (features=${enableFeatures}, msi=${needMsi})`)
-    const up = await elevate(ctx, { enableFeatures, msi })
+    ctx.log(`windows: elevating (features=${features.missing.join(',') || 'none'}, msi=${needMsi})`)
+    const up = await elevate(ctx, { features: features.missing, msi })
     if (up.kind === 'declined') {
       return { kind: 'needs_human', reason: UAC_DECLINED, action: UAC_ACTION, resumeCommand: RESUME_COMMAND }
     }
     if (up.kind === 'failed') return blocked(up.reason)
+    // A distro could run before: WSL 1 with its component, WSL 2 with the VM platform and the package.
+    const hadWsl = features.kind === 'unread' || features.enabled.includes(WSL_COMPONENT) ||
+      (features.enabled.includes(VM_PLATFORM) && wsl !== 'absent')
+    if (!hadWsl && (up.code === 0 || RESTART_CODES.has(up.code))) await ctx.fs.writeFile(wslTurnedOnMarker(ctx), '')
     if (RESTART_CODES.has(up.code)) {
       if (!(await registerResumeTask(ctx))) {
         return blocked('Windows needs a restart, but Kovo could not register itself to resume after it.', [
@@ -416,124 +301,130 @@ export async function install(ctx) {
   return createDistro(ctx)
 }
 
-/**
- * Restart Windows now. Only call after the user explicitly chose "Restart now".
- * @param {RuntimeCtx} ctx @param {{ consent: true }} opts
- */
-export async function restartNow(ctx, opts) {
-  if (opts?.consent !== true) throw new TypeError('restartNow requires explicit { consent: true }')
-  const r = await run(ctx, 'shutdown', ['/r', '/t', '0'])
-  return r.code === 0 ? { kind: 'restarting' } : blocked(`shutdown /r failed (code ${r.code}): ${r.stderr.trim()}`)
-}
+/** Is Kovo's distro on this computer? Its disk says so, also while it is off. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+export const ownSandboxHere = ctx => ctx.fs.access(distroDisk(ctx)).then(() => true, () => false)
 
 /**
- * Make the given files (NUL-separated on stdin, via xargs) executable. A tracked file may be absent from the copy
- * (deleted, or under node_modules), so only regular files are touched. With `-f` and an empty IFS an unquoted `$f`
- * stays one word, and the script needs no double quotes to survive the Windows command line.
- */
-const CHMOD_EXEC = 'set -f; IFS=; for f do if [ -f $f ] && [ ! -L $f ]; then chmod 0755 $f || exit 1; fi; done'
-
-/**
- * Set the executable bit on every file git records as 100755 in the checkout at `winPath`. A folder that is not a
- * readable git checkout (or a Windows without git) has no recorded modes to restore.
- * @param {RuntimeCtx} ctx @param {string} winPath @param {string} distroPath
- * @returns {Promise<{ kind: 'restored', files: number } | Blocked>}
- */
-async function restoreExecBits(ctx, winPath, distroPath) {
-  const listed = await run(ctx, 'git', ['-C', winPath, '-c', 'core.fsmonitor=false', 'ls-files', '-s', '-z'])
-  if (listed.code !== 0) {
-    ctx.log(`windows: no git file modes for the repo copy (code ${listed.code}): ${listed.stderr.trim()}`)
-    return { kind: 'restored', files: 0 }
-  }
-  const files = listed.stdout.split('\0').filter(entry => entry.startsWith('100755 '))
-    .map(entry => `${distroPath}/${entry.slice(entry.indexOf('\t') + 1)}`)
-  if (files.length === 0) return { kind: 'restored', files: 0 }
-  const input = files.map(file => `${file}\0`).join('')
-  const set = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'xargs', '-0', 'sh', '-c', CHMOD_EXEC, 'sh'], { input })
-  if (set.code !== 0) return blocked(`Restoring the repo's executable files in the distro failed (code ${set.code}): ${wslFailure(set).slice(-400)}`)
-  ctx.log(`windows: restored the executable bit on ${files.length} file(s)`)
-  return { kind: 'restored', files: files.length }
-}
-
-/**
- * Copy a Windows-side repo into the distro (reading C: from inside WSL is ~15x slower). Windows' bundled
- * tar.exe reads the tree natively into one archive that busybox tar inside the distro unpacks. Windows files carry no
- * executable bit, so the ones git records are set again on the copy.
- * @param {RuntimeCtx} ctx @param {string} winPath
- * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
- */
-export async function importRepo(ctx, winPath) {
-  if (!/^[A-Za-z]:\\[^"%^&|<>\r\n]*$/.test(winPath)) {
-    return blocked(`Unsupported repo path for import (need an absolute drive path without " % ^ & | < >): ${winPath}`)
-  }
-  const trimmed = winPath.replace(/\\+$/, '')
-  const slug = basename(trimmed.replaceAll('\\', '/')).replace(/[^A-Za-z0-9._-]/g, '_') || 'app'
-  const id = createHash('sha256').update(trimmed.toLowerCase()).digest('hex').slice(0, 8)
-  const distroPath = `/var/lib/kovo/apps/${slug}-${id}`
-  const engine = await ensureDistroDockerd(ctx)
-  if (engine.kind !== 'up') return engine
-  // Each step runs its program directly (`--exec`): the path is an argv entry, never part of a shell script.
-  for (const step of [['rm', '-rf', distroPath], ['mkdir', '-p', distroPath]]) {
-    const prep = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', ...step])
-    if (prep.code !== 0) return blocked(`Could not prepare ${distroPath} in the distro (${step[0]}): ${wslFailure(prep)}`)
-  }
-  // No cmd.exe pipe: cmd re-quotes the path (tar then cannot chdir to `"C:\..."`). Windows' tar.exe writes an archive
-  // under ~/.kovo with Node quoting each argv entry, and busybox tar unpacks it via `--exec` (no Linux shell).
-  const archive = join(kovoDir(ctx), 'run', `repo-import-${id}.tar`)
-  await ctx.fs.mkdir(dirname(archive), { recursive: true })
-  try {
-    const pack = await run(ctx, 'tar.exe', ['-cf', archive, '--exclude=node_modules', '-C', trimmed, '.'])
-    if (pack.code !== 0) return blocked(`Packing the repo failed (code ${pack.code}): ${pack.stderr.trim().slice(-400)}`)
-    const unpack = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'tar', '-xf', toWslPath(archive), '-C', distroPath])
-    if (unpack.code !== 0) {
-      return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslFailure(unpack).slice(-400)}`)
-    }
-  } finally {
-    await ctx.fs.rm(archive, { recursive: true, force: true })
-  }
-  const modes = await restoreExecBits(ctx, trimmed, distroPath)
-  if (modes.kind === 'blocked') return modes
-  ctx.log(`windows: imported repo into ${distroPath}`)
-  return { kind: 'imported', distroPath }
-}
-
-/** Open the dashboard in the default browser. The URL may carry a sign-in token, so it goes via env, not argv. */
-export async function openDashboard(ctx, url) {
-  const r = await run(ctx, 'powershell', [...PS, '-Command', 'Start-Process $env:KOVO_OPEN_URL'], { env: { KOVO_OPEN_URL: url } })
-  return r.code === 0 ? { kind: 'opened' } : { kind: 'fallback', message: `Open this URL in your browser: ${url}` }
-}
-
-/**
- * Windows toast attributed to "Kovo" (notify.ps1 registers the per-user AppUserModelID through a Start-menu
- * shortcut on first use); on failure the caller prints `message` instead. Text goes via env, never argv.
- */
-export async function notify(ctx, title, body, url) {
-  const r = await run(ctx, 'powershell', [...PS, '-File', join(ASSETS, 'notify.ps1')], {
-    env: { ...launcherEnv(), KOVO_NOTIFY_TITLE: title, KOVO_NOTIFY_BODY: body, KOVO_NOTIFY_URL: url ?? '' },
-  })
-  if (r.code === 0) return { kind: 'toast' }
-  ctx.log(`windows: toast failed (code ${r.code}); falling back to printing`)
-  return { kind: 'fallback', message: url ? `${title}: ${body} ${url}` : `${title}: ${body}` }
-}
-
-/**
- * Remove only what Kovo installed: the `kovo` distro, the resume logon task, the toast Start-menu shortcut,
- * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them).
+ * Would a first setup start a distro of Kovo's that is there? Not when Docker Desktop answers, which the setup takes. It starts nothing.
  * @param {RuntimeCtx} ctx
  */
-export async function cleanup(ctx) {
+export const setupStartsDistro = async ctx => (await ownSandboxHere(ctx)) && (await detectDesktop(ctx)) === null
+
+/**
+ * The Docker that Kovo does not run in, and that may hold a Kovo too: Docker Desktop, or Kovo's distro. It starts neither.
+ * @param {RuntimeCtx} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
+ * @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
+ */
+export async function otherDockers(ctx, last) {
+  if (last.kind === 'own')
+    return [{ own: false, engine: 'docker-desktop', seenHome: home => home, docker: args => run(ctx, 'docker', args) }]
+  if (!(await ownSandboxHere(ctx))) return []
+  const docker = async (/** @type {string[]} */ args) => {
+    const [wsl, ...argv] = wslRuntime().dockerArgv(args)
+    return run(ctx, wsl, argv)
+  }
+  return [{ own: true, engine: 'wsl-kovo', seenHome: toWslPath, docker: (await distroRuns(ctx)) ? docker : null }]
+}
+
+/** In no other answer of WSL: `Error code: Wsl/Service/E_UNEXPECTED`. The words around it are translated. */
+const WSL_ERROR = /\bWsl\//
+
+/**
+ * Does the `kovo` distro run? No other `wsl` command can tell: each starts it. Without `--quiet`, WSL also exits with a code when no distro
+ * runs, but names no error then. @param {RuntimeCtx} ctx @returns {Promise<boolean | null>} null: the look failed
+ */
+export async function distroRuns(ctx) {
+  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  if (running.code === 0) return listsKovo(running)
+  if (!WSL_ERROR.test(wslFailure(running))) return false
+  ctx.log(`windows: could not list the running distros: ${wslFailure(running)}`)
+  return null
+}
+
+/**
+ * Is the `kovo` distro off for certain? A list that WSL gave, and that does not name it, says so, and else only that this computer has no
+ * WSL: a `wsl` that does not start names no error of WSL either ({@link distroRuns}).
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function distroProvenOff(ctx) {
+  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  return running.code === 0 ? !listsKovo(running) : wslIsGone(ctx)
+}
+
+/**
+ * Stop the `kovo` distro and keep it with its disk, so that the next start is of the same distro (`kovo down`, and an uninstall
+ * without --purge). Its Docker ends first, in order: `wsl --terminate` is a power cut for what still runs. Only this distro: never
+ * `wsl --shutdown`, which would end the user's own distros too.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function stop(ctx) {
+  if (await distroRuns(ctx)) await stopDistroDockerd(ctx)
+  const runs = await terminateDistro(ctx)
+  return runs === null ? { kind: 'stopped' } : { kind: 'failed', reason: `Kovo could not stop its WSL distro "${DISTRO}": ${runs}` }
+}
+
+/** Why the `kovo` distro still runs after Kovo stopped it; null when it does not. @param {RuntimeCtx} ctx */
+async function terminateDistro(ctx) {
+  const end = await run(ctx, 'wsl', ['--terminate', DISTRO], { timeoutMs: TERMINATE_TIMEOUT_MS })
+  if (end.code !== 0) {
+    // Windows can still list the distro of a WSL that is gone.
+    if (await distroProvenOff(ctx)) return null
+    // WSL also refuses a distro it does not know, and one that is not registered does not run.
+    const distros = await registeredDistros(ctx)
+    return distros !== null && !distros.includes(DISTRO) ? null : wslFailure(end)
+  }
+  return (await distroRuns(ctx)) ? 'it is still running.' : null
+}
+
+/** Start the distro of an older Kovo anew, without the drives of Windows. @param {RuntimeCtx} ctx */
+export const closeFolders = ctx => folders.closeFolders(ctx, terminateDistro)
+
+/** End the distro so that an older Kovo finds the drives of Windows in it. @param {RuntimeCtx} ctx @param {string} home */
+export const openFolders = (ctx, home) => folders.openFolders(ctx, home, terminateDistro)
+
+/**
+ * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then {@link stop}.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function retire(ctx) {
+  // `schtasks /delete` fails the same way for a task that is not there and for one it could not delete.
+  if ((await unregisterResumeTask(ctx)).kind === 'absent' && (await run(ctx, 'schtasks', ['/query', '/tn', RESUME_TASK])).code === 0) {
+    return { kind: 'failed', reason: `Kovo could not delete its scheduled task "${RESUME_TASK}", which opens setup when you sign in.` }
+  }
+  await removeStartMenu(ctx)
+  return stop(ctx)
+}
+
+/**
+ * Remove only what Kovo installed: the `kovo` distro, the resume logon task, what {@link START_MENU_REMOVE} names,
+ * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
+ * `wsl` says so when Kovo turned them on, WSL is still there and no other distro is registered. A purge forgets who turned
+ * WSL on, so only the first one says it.
+ * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts
+ * @returns {Promise<{ kind: 'cleaned', removed: string[], wsl: 'kept' | 'none' } | Blocked>}
+ */
+export async function cleanup(ctx, { purge }) {
   const removed = []
-  if (await kovoDistroExists(ctx)) {
+  const again = [{ title: 'Try the uninstall again', command: purge ? 'kovo uninstall --purge' : 'kovo uninstall' }]
+  const distro = await kovoDistro(ctx)
+  if (distro.kind === 'unknown') return blocked(`${distro.reason} Its disk is in ${distroDir(ctx)}, so nothing there was deleted.`, again)
+  if (distro.kind === 'there') {
     const r = await run(ctx, 'wsl', ['--unregister', DISTRO])
-    if (r.code !== 0) return blocked(`wsl --unregister ${DISTRO} failed (code ${r.code}): ${wslText(r.stderr).trim()}`)
+    if (r.code !== 0) return blocked(`wsl --unregister ${DISTRO} failed (code ${r.code}): ${wslText(r.stderr).trim()}`, again)
     removed.push(`wsl distro ${DISTRO}`)
   }
   if ((await unregisterResumeTask(ctx)).kind === 'removed') removed.push(`scheduled task ${RESUME_TASK}`)
-  const shortcut = await run(ctx, 'powershell', [...PS, '-Command', SHORTCUT_REMOVE])
-  if (shortcut.code === 0 && shortcut.stdout.includes('KOVO_SHORTCUT_REMOVED')) removed.push('Start-menu shortcut Kovo')
+  removed.push(...(await removeStartMenu(ctx)))
   for (const dir of [distroDir(ctx), downloadsDir(ctx)]) {
     await ctx.fs.rm(dir, { recursive: true, force: true })
     removed.push(dir)
   }
-  return { kind: 'cleaned', removed }
+  const ours = (await exists(ctx, wslTurnedOnMarker(ctx))) && (await wslPackage(ctx)) !== 'absent'
+  // Without purge the marker stays: a later purge still has to say that WSL stays.
+  if (purge) {
+    // `reg delete` fails the same way for a value that is not there, which is the usual case.
+    await run(ctx, 'reg', ['delete', LXSS_KEY, '/v', OLD_WSL_NOTE, '/f'])
+    await ctx.fs.rm(wslTurnedOnMarker(ctx), { recursive: true, force: true })
+  }
+  return { kind: 'cleaned', removed, wsl: ours && !(await wslInUse(ctx)) ? 'kept' : 'none' }
 }

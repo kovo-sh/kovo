@@ -19,7 +19,7 @@
       "src/server/protocol/wire-error.ts",
       "src/server/protocol/wire-outcome.ts",
       "src/server/protocol/wire-payload.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

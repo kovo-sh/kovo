@@ -12,9 +12,11 @@
  *   re-enters the same hold (`roundQuiesceLeaseOf`); round end releases it after settlement, under the barrier's
  *   registered `ORIGIN_QUIESCE_HOLD_MAX_MS` revocation ceiling.
  * - Settlement: a window that still settles `foreign_mutations_in_window` (a sibling worker's mutation racing the lease
- *   boundary) marks the round session; the prove host replays that round ONCE inside a freshly acquired quiet window
- *   before the reject surfaces. The replay is judged by the same untouched kernel: a replay never confirms anything the
- *   kernel would not confirm on its own window.
+ *   boundary) rejects the round. It is run once more, under a fresh lease, only when every writer is a recorded request
+ *   of another worker (`prove-window-race.ts`).
+ * - Burst replay: a settlement that rejected over an exchange inside its burst window ({@link burstContaminatedBy}) is
+ *   replayed ONCE under an `exclusive_burst` hold when another worker's traffic really overlapped the round. The first
+ *   attempt never pays for that stricter hold, so no oracle name decides who gets it.
  * - Restore custody (C59): a self-grant round whose post-write read of `G` was served (confirmed or not) leaves the
  *   principal's privilege epoch open until the round's own `afterEach` restore ran. The host re-probes `G` and the
  *   principal's self read LAST in the cleanup phase, still under the round's exclusive lease; a principal `G` no longer
@@ -24,31 +26,30 @@
  */
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { assertNever } from '../../run-status.ts'
-import type { BoundKernel } from '../../kernel/index.ts'
 import type { IsolationClaim } from './oracle-spec-row-helpers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import {
-  DB_ROW_QUIESCE_RACE_REJECT,
-  dbRowQuiesceRacesOf,
-  type SettlementTap,
-} from './prove-settlement-tenancy-tap.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import { onForksOnly, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
+  onForksOnly,
+  originDispatchLedgerOf,
+  type UnrecordedDispatch,
+} from './prove-origin-dispatch-ledger.ts'
+import {
+  isNonMutatingHop,
+  NO_SIGN_IN_CREDIT,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
   roundQuiesceScopeOf,
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { RoundState } from './prove-round-state.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
-
-/** The kernel window-soundness reject a quiet-window replay retries (a non-agent concurrency race). */
-export const QUIET_WINDOW_RACE_REJECT = 'foreign_mutations_in_window'
+import { noteWindowRace } from './prove-window-race.ts'
 
 /**
  * The quiet-window hold a proof round of `oracle` takes at round open (`null`: none; unroutable oracles never do):
@@ -181,6 +182,21 @@ export function oracleReadsQuiesceWindow(oracle: string): boolean {
 /** Host reject of a quiet-window round whose exclusive target-origin lease was refused (contested past the wait ceiling). */
 export const QUIET_WINDOW_LEASE_CONTESTED = 'quiesce_lease_contested'
 
+/** How a round attempt holds its origin: by its oracle's own claim, or (a replay of a disturbed round) under this hold. */
+export type RoundHoldPlan = 'by_claim' | QuiesceHoldKind
+
+/**
+ * Whether an exchange the round never sent voided a burst window of its rejected settlement (the settlement that found it
+ * names it on the round). A script that wrote its own request into the window would only do it again: never replayed.
+ */
+export const burstContaminatedBy = (
+  state: Pick<RoundState, 'choreography' | 'exchanges'>,
+  result: Pick<RoundExecutionResult, 'confirmed'>,
+): boolean =>
+  !result.confirmed &&
+  state.choreography.burstIntruder !== null &&
+  !state.exchanges.some(e => e.exchangeId === state.choreography.burstIntruder)
+
 /**
  * Round open (C96 M3 SC-1): arm the round's exclusive target-origin quiet window WITHOUT touching the barrier. The
  * round's first target-origin hop acquires it (`roundHopQuiesceOf`) before that hop reaches the wire, so every
@@ -191,9 +207,11 @@ export function armQuietWindowAtRoundOpen(
   core: ProveHostCore,
   state: Pick<RoundState, 'explore' | 'session'>,
   oracle: string,
+  hold: RoundHoldPlan = 'by_claim',
 ): void {
   if (state.explore) return
-  const claim = isolationClaimOf(oracle)
+  const claim: IsolationClaim =
+    hold === 'by_claim' ? isolationClaimOf(oracle) : { kind: 'quiet_window', hold }
   // C100 M3: every proof round's hops resolve their isolation witness from this claim (`roundHopQuiesceOf`).
   core.roundIsolation.set(state.session, { phase: 'proving', claim })
   if (core.originQuiesce.kind !== 'bound' || claim.kind !== 'quiet_window') return
@@ -232,43 +250,54 @@ export function releaseQuietWindow(core: ProveHostCore, session: string): boolea
 }
 
 /**
- * Where a settlement met the quiet-window race: `kernel_input` (tenancy / DB bracket: the kernel judged the raced window,
- * so the settlement tap holds an input to re-judge) or `host_window` (RBAC / self-grant: the host's own window check
- * stopped the claim, so nothing tells what a quiet wire would settle).
+ * The sign-ins a write proof on lab forks may credit to its round ({@link RoundSignInCredit} `before_baseline`), read off
+ * the judged facts. The window must end on a read, and hold the same request of the same account, served, before every
+ * write of another account. Both reads must have reached the same fork: two forks may differ for reasons no write in the
+ * window explains. The two answers must differ: when they agree, whatever changed the app did so before the first one,
+ * and that may have been the sign-in. Anything else credits none.
  */
-export type QuietWindowRace = 'kernel_input' | 'host_window'
-
-/**
- * Settlement: mark the round session when its window settled a quiet-window race reject: the tenancy window's
- * {@link QUIET_WINDOW_RACE_REJECT}, or (DBOP M2, E10) a DB bracket's `db_row_diff_origin_not_quiesced` on a seq span
- * the host saw a foreign writer (or a yielded hold) race (the DB settler passes `null` for any other unquiesced span).
- * One `host_window` race keeps the round's mark, whatever else raced beside it.
- */
-export function noteQuietWindowRace(
-  core: Pick<ProveHostCore, 'quietWindowRaces'>,
+function forkWriteSignInCreditOf(
+  core: Pick<ProveHostCore, 'evidence' | 'roundLeases'>,
   session: string,
-  reject: string | null,
-  race: QuietWindowRace,
-): void {
-  if (reject !== QUIET_WINDOW_RACE_REJECT && reject !== DB_ROW_QUIESCE_RACE_REJECT) return
-  if (core.quietWindowRaces.get(session) !== 'host_window') core.quietWindowRaces.set(session, race)
-}
-
-/** Round end: the session's quiet-window race, `null` when none (the mark is dropped, bounded by live rounds). */
-export function takeQuietWindowRace(
-  core: Pick<ProveHostCore, 'quietWindowRaces'>,
-  session: string,
-): QuietWindowRace | null {
-  const race = core.quietWindowRaces.get(session) ?? null
-  core.quietWindowRaces.delete(session)
-  return race
+  judged: readonly RecordedProveExchange[],
+): RoundSignInCredit {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) return NO_SIGN_IN_CREDIT
+  const facts = judged.flatMap(e => factLog.getExchange(e.exchangeId) ?? [])
+  const dispatches = originDispatchLedgerOf(factLog)
+  if (facts.length !== judged.length || !onForksOnly(dispatches.universesOf(facts)))
+    return NO_SIGN_IN_CREDIT
+  const bySeq = facts.toSorted((a, b) => a.seq - b.seq)
+  const last = bySeq.at(-1)
+  if (last === undefined || !isNonMutatingHop(last)) return NO_SIGN_IN_CREDIT
+  const blamed = facts.filter(f => f.actor !== last.actor && !isNonMutatingHop(f))
+  if (blamed.length === 0) return NO_SIGN_IN_CREDIT
+  const lastReadFork = dispatches.universesOf([last])
+  const first = bySeq.findLast(
+    f =>
+      f !== last &&
+      dispatches.mayReach(f, lastReadFork) &&
+      f.method === last.method &&
+      f.origin === last.origin &&
+      f.pathAndQuery === last.pathAndQuery &&
+      f.rawRequestBody === last.rawRequestBody &&
+      f.actor === last.actor &&
+      blamed.every(w => dispatches.dispatchedAfterSeq(w) >= f.seq),
+  )
+  const status = first?.status ?? 0
+  if (first === undefined || status < 200 || status >= 300) return NO_SIGN_IN_CREDIT
+  if (status === last.status && first.rawResponseBody === last.rawResponseBody)
+    return NO_SIGN_IN_CREDIT
+  const held = [...(core.roundLeases.get(session)?.values() ?? [])]
+  const forks = held.flatMap(h => (h.forkId !== null && h.settled !== null ? [h.forkId] : []))
+  return { kind: 'before_baseline', session, forks: new Set(forks), reads: { first, last } }
 }
 
 /**
  * C47 W1-S3b: the round's proof-window origin quiescence off the run fact log (`window` = the anchor .. readback
  * exchanges the kernel judges; absent slots skipped; of `verdictControls` only the last after the anchor extends the
  * end, see `ProveQuiesceSpan`) and its SE-08 telemetry: `kernel.<family>.quiesce_proof_verified`
- * when the minted proof holds, `coding_prove.quiesce.rejected.<code>` when it does not. A race reject marks the session.
+ * when the minted proof holds, `coding_prove.quiesce.rejected.<code>` when it does not.
  *
  * EP-W0 M4a: a foreign fact the run dispatch ledger holds no send mark for under its observed `concurrent_live` mode
  * is `unstamped` and counts as sent before the readback (overlapping the window, never skipped as post-window); the
@@ -277,28 +306,41 @@ export function takeQuietWindowRace(
  */
 export function roundQuiesceWindowOf(
   core: ProveHostCore,
-  state: Pick<RoundState, 'exchanges' | 'session'>,
+  state: Pick<RoundState, 'choreography' | 'exchanges' | 'session'>,
   window: readonly (RecordedProveExchange | undefined)[],
   mode: string,
   family: 'tenancy' | 'rbac',
   verdictControls: readonly RecordedProveExchange[],
 ): ProveQuiesceWindow {
   const judged = window.filter((e): e is RecordedProveExchange => e !== undefined)
+  // A write proof concludes that nothing else wrote, and no record says what the round's own sign-in did to the app.
+  const signInCredit: RoundSignInCredit =
+    mode === 'read'
+      ? { kind: 'own', session: state.session }
+      : forkWriteSignInCreditOf(core, state.session, judged)
   const quiesce = proveOriginQuiesceWindow(
     core.evidence,
     state.exchanges,
     { judged, verdictControls },
-    roundQuiesceScopeOf(core, state.session),
+    { ...roundQuiesceScopeOf(core, state.session, 'none'), signInCredit },
   )
+  noteWindowRace(state.choreography, quiesce.race)
   const reject = quiesceWindowReject(quiesce, mode)
-  const race = family === 'rbac' ? 'host_window' : 'kernel_input'
-  noteQuietWindowRace(core, state.session, reject, race)
   const factLog = evidenceFactLog(core.evidence)
   if (factLog) {
     const dispatches = originDispatchLedgerOf(factLog)
     core.onCounter?.(`dispatch_ledger.mode.${dispatches.mode}`)
     if (onForksOnly(dispatches.universesOf([...judged, ...verdictControls])))
       core.onCounter?.('coding_prove.quiesce.fork_universe_isolated')
+    const anchorSeq = Math.min(...judged.map(e => factLog.getExchange(e.exchangeId)?.seq ?? 0))
+    const isInWindow = (d: UnrecordedDispatch) => (d.settledAfterSeq ?? anchorSeq) >= anchorSeq
+    if (
+      signInCredit.kind === 'before_baseline' &&
+      dispatches
+        .unrecorded()
+        .some(d => isInWindow(d) && isCreditedSignIn(d, signInCredit, dispatches))
+    )
+      core.onCounter?.('coding_prove.quiesce.fork_sign_in_before_baseline')
   }
   // EP-PROBE-ISO E9: the run-window quiescence proof (M5's stamped post-window cutoff reads the same run axis).
   if (quiesce.kind === 'run_window')
@@ -311,52 +353,4 @@ export function roundQuiesceWindowOf(
         : `kernel.${family}.quiesce_proof_verified`,
   )
   return quiesce
-}
-
-/**
- * A synthetic quiet broker window over every host tick (zero foreign mutations, epoch span = own mutations): the dry
- * check's stand-in for a raced DB bracket's `unquiesced` span (the kernel's other judgments stay untouched).
- */
-const QUIET_DB_WINDOW = Object.freeze({
-  kind: 'broker_origin_quiesced',
-  uncertainEpoch: false,
-  foreignMutationsInWindow: 0,
-  ownMutatingExchanges: 0,
-  epochDelta: 0,
-  windowStartOrder: 0,
-  windowEndOrder: Number.MAX_SAFE_INTEGER,
-} as const)
-
-/**
- * Whether replaying a quiet-window race round over real HTTP could possibly confirm (C96 M3 SC-4): every tenancy kernel
- * evaluation of the round that rejected exactly {@link QUIET_WINDOW_RACE_REJECT}, and (DBOP M2, E10) every DB-bracket
- * causal evaluation rejected `db_row_diff_origin_not_quiesced`, is re-judged in memory by the same pure kernel on a
- * synthetic clean window (zero foreign mutations, epoch span = the worker's own mutations). A pure eligibility gate,
- * never a verdict: its kernel results are discarded (no KIS tap, no receipt), and only a round whose every race
- * evaluation would STILL reject on a quiet wire skips the replay (`ineligible`). `unprobed`: some race of the round was
- * settled where no kernel input exists (`host_window`), so no re-judged sibling candidate can rule the replay out.
- */
-export function dryQuiesceEligibilityOf(
-  kernel: BoundKernel,
-  tap: Pick<SettlementTap, 'tenancy' | 'causal'>,
-  race: QuietWindowRace,
-): 'eligible' | 'ineligible' | 'unprobed' {
-  let raced = 0
-  for (const { request } of dbRowQuiesceRacesOf({ tenancy: [], causal: tap.causal })) {
-    if (!('dbRowDiff' in request) || request.dbRowDiff === undefined) continue
-    raced += 1
-    const dbRowDiff = { ...request.dbRowDiff, originQuiesce: QUIET_DB_WINDOW }
-    if (kernel.evaluateCausalProof({ ...request, dbRowDiff }).ok) return 'eligible'
-  }
-  for (const { input, verdict } of tap.tenancy) {
-    const proof = input.originQuiesceProof
-    if (verdict.confirmed || verdict.rejectedBy !== QUIET_WINDOW_RACE_REJECT) continue
-    if (proof?.kind !== 'broker_origin_quiesced') continue
-    raced += 1
-    const epochEnd = proof.epochStart + proof.ownMutatingExchanges
-    const quiet = { ...proof, foreignMutationsInWindow: 0, epochEnd }
-    if (kernel.evaluateTenancyCanary({ ...input, originQuiesceProof: quiet }).confirmed)
-      return 'eligible'
-  }
-  return raced === 0 || race === 'host_window' ? 'unprobed' : 'ineligible'
 }

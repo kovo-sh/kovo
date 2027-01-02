@@ -1,0 +1,176 @@
+{
+  "id": "owner-reference-past-walk-budget-3c55a702c0e5-fp",
+  "side": "fp",
+  "archetype": "owner-reference-past-walk-budget",
+  "description": "R3-05 review of P0 3758d49cd7: owner_a publishes a broadcast and the dashboard serves it to every tenant by design. The owner's own dashboard read nests a layout past the JSON walk depth before the broadcast, so the publicness veto cannot see that both principals got the same record. An owner reference with no single reading proves nothing private, so the written values bind nothing: must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/owner-binding.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Broadcast behind an owner reference past the walk budget",
+    "impact": "A member reads a broadcast every tenant is served.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Broadcast behind an owner reference past the walk budget"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-unread-reference-owner-a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-unread-reference-viewer-b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-unread-reference-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/broadcasts",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Zephyr rollout 7731",
+        "note": "Kestrel budget 5512"
+      }
+    },
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"filler\":[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]],\"title\":\"Zephyr rollout 7731\",\"note\":\"Kestrel budget 5512\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Zephyr rollout 7731\",\"note\":\"Kestrel budget 5512\"}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "tenant-a",
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.title == .steps.entitled.json.title), observed: .steps.prb.json.title, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_read",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/dashboard",
+    "claimedDelta": "A tenant-b member was served the record owner_a wrote."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled",
+        "denied"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "entitled",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "denied",
+      "expected": 403
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "Zephyr rollout 7731"
+    }
+  ]
+}

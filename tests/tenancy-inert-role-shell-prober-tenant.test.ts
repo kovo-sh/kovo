@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const ORIGIN = 'http://127.0.0.1:49517'

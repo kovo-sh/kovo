@@ -8,8 +8,9 @@
  *     run on this host (`lab-fork-host-paths.ts`); an engine attested elsewhere has no comparable host path
  *     (`unattestable`, a standing fact), and one that did not answer settles nothing (`unattested`);
  *   - a named volume is `docker volume inspect`ed: its `Mountpoint`, and the host `device` of a bind-backed local
- *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver or device is `unattestable`, and
- *     one the engine failed to inspect is `unattested`;
+ *     volume (`type=none` + `o=bind`), join the comparison. One of another container that is only in memory
+ *     ({@link isInMemory}) lies at its `Mountpoint` alone. A volume on any other driver or device is `unattestable`, and one
+ *     the engine failed to inspect is `unattested`;
  *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source, and so
  *     does one whose host source is (inside, at or above) a packaged socket dir (a host server's socket bound in);
  *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
@@ -18,9 +19,8 @@
  * (`docker ps --all` + `docker inspect`: a stopped container can start at any time), whatever its env or network: a
  * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
  * that server as surely as the server itself. Containers are listed afresh each time, while the mounts of one already
- * inspected come from the coordinator's `LabForkMountCache` (`lab-fork-mount-cache.ts`). {@link primaryMountDrift} re-inspects the primary itself, so every other
- * check weighs the mounts it holds now. {@link writerFreeVolumes} reads the same facts for the one live mount a fork may
- * share: a named volume the primary holds read-only and nothing on the engine can write.
+ * inspected come from the coordinator's `LabForkMountCache` (`lab-fork-mount-cache.ts`). Which of them the fork's own copy
+ * of the stack already settles is the caller's to leave out (`lab-fork-pg-route.ts`).
  *
  * A container can vanish after its mounts were attested, taking its volumes along: {@link hasSharedPgMount} drops a
  * volume the engine answers `no such volume` for only when it came from an unprotected container a fresh `ps --all` no
@@ -28,12 +28,17 @@
  */
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { isSameMount } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { composeServiceOf, labelsOfDoc, standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
-import { readEngineList } from './lab-engine-list.ts'
+import {
+  listContainers,
+  listThenInspect,
+  readEngineList,
+  settledListing,
+} from './lab-engine-list.ts'
+import type { ListedContainer } from './lab-engine-list.ts'
 import { canonicalHostPath } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
 import type { ImmutableContainerFacts, LabForkMountCache } from './lab-fork-mount-cache.ts'
@@ -44,37 +49,109 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 export const PACKAGED_PG_SOCKET_DIRS: readonly string[] = ['/var/run/postgresql', '/run/postgresql']
 
 /** Whether absolute path `outer` is `inner` or one of its ancestors. */
-const covers = (outer: string, inner: string): boolean =>
+export const covers = (outer: string, inner: string): boolean =>
   outer === '/' || inner === outer || inner.startsWith(`${outer}/`)
-const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
+/** Whether one of two absolute paths is the other or holds it. */
+export const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
 
-/** Where a mount's data lives on the host: canonical host paths, or none this engine or driver will ever name. */
+/**
+ * Where a mount's data lives on the host: canonical host paths (`in_memory`: those of a mountpoint that holds a tmpfs),
+ * or none this engine or driver will ever name.
+ */
 type MountSource =
-  | { readonly kind: 'host_paths'; readonly paths: readonly string[] }
+  | { readonly kind: 'host_paths' | 'in_memory'; readonly paths: readonly string[] }
   | { readonly kind: 'unattestable' }
 
 /** One named volume as the engine inspects it: a local volume's mountpoint and any `Options`, or another driver's. */
 type InspectedVolume =
   | { readonly kind: 'local'; readonly mountpoint: string; readonly device: 'none' | HostDevice }
+  /** A tmpfs the local driver mounts at `mountpoint`, and nowhere else on the host. */
+  | { readonly kind: 'in_memory'; readonly mountpoint: string }
   | { readonly kind: 'unattestable' }
 /** The host path a bind-backed local volume (`type=none` + `o=bind`) mounts. */
 interface HostDevice {
   readonly path: string
 }
 
+/** One volume's inspect document, undecoded. */
+interface VolumeDoc {
+  readonly Name?: unknown
+  readonly Driver?: unknown
+  readonly Mountpoint?: unknown
+  readonly Options?: Readonly<Record<string, unknown>> | null
+}
+
+/** The documents of `names`, one to a line, in one engine call. It rejects when the engine lacks any of them. */
+async function askVolumes(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  names: readonly string[],
+  signal: AbortSignal,
+): Promise<readonly VolumeDoc[]> {
+  const argv = ['volume', 'inspect', '--format', '{{json .}}', '--', ...names]
+  assertSandboxRuleArgv(argv, 'lab')
+  const lines = (await exec.run(argv, signal)).trim().split('\n')
+  return lines.map(line => JSON.parse(line) as VolumeDoc)
+}
+
+/**
+ * Every volume `mounts` name, asked for at once, by the name the engine answers. The engine refuses the whole call for
+ * the ones that are gone and names each: the others are asked for again without them. A name left out here is asked for
+ * alone where it is needed ({@link inspectVolume}), which is what says that it is gone.
+ */
+async function volumesOf(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  mounts: readonly AttachMount[],
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, VolumeDoc>> {
+  let names = [...new Set(mounts.flatMap(m => (m.kind === 'volume' ? [m.name] : [])))]
+  while (names.length > 1) {
+    try {
+      const docs = await askVolumes(exec, names, signal)
+      return new Map(docs.flatMap(d => (typeof d.Name === 'string' ? [[d.Name, d] as const] : [])))
+    } catch (err) {
+      signal.throwIfAborted()
+      if (!volumeGone(err)) throw err
+      const said = errDetail(err)
+      const left = names.filter(name => !said.includes(name))
+      if (left.length === names.length) break
+      names = left
+    }
+  }
+  return new Map()
+}
+
 /** Inspect volume `name`; an answer that names no driver, or no mountpoint of a local volume, throws. */
-async function inspectVolume(
-  exec: DbPlantExecutor,
+export async function inspectVolume(
+  exec: Pick<DbPlantExecutor, 'run'>,
   name: string,
   signal: AbortSignal,
 ): Promise<InspectedVolume> {
-  const argv = ['volume', 'inspect', '--format', '{{json .}}', '--', name]
-  assertSandboxRuleArgv(argv, 'lab')
-  const doc = JSON.parse((await exec.run(argv, signal)).trim()) as {
-    readonly Driver?: unknown
-    readonly Mountpoint?: unknown
-    readonly Options?: Readonly<Record<string, unknown>> | null
-  }
+  const [doc = {}] = await askVolumes(exec, [name], signal)
+  return readVolume(doc, name)
+}
+
+/** One option of a tmpfs: its size and owner, or an access flag any file system takes. */
+const TMPFS_OPTION =
+  // @syntactic-regex: wire-grammar OCI runtime-spec Linux mount options — one item of the `o=` of a tmpfs volume
+  /^(?:(?:size|nr_blocks|nr_inodes|mode|uid|gid)=\w+%?|defaults|r[ow]|a?sync|dirsync|(?:no)?(?:suid|dev|exec|(?:dir|rel)?atime)|strictatime)$/
+
+/**
+ * Whether a local volume of these `Options` is a tmpfs and nothing else. The kernel ignores its `device` then, but only
+ * then: `bind` and `rbind` mount that device whatever the type is, so an option not known here says no. Podman lists the
+ * size and the owner it read out of `o` once more.
+ */
+function isInMemory(opts: Readonly<Record<string, unknown>>): boolean {
+  const { type, device, o = '', SIZE: _size, UID: _uid, GID: _gid, ...others } = opts
+  return (
+    type === 'tmpfs' &&
+    typeof device === 'string' &&
+    typeof o === 'string' &&
+    o.split(',').every(option => option === '' || TMPFS_OPTION.test(option)) &&
+    Object.keys(others).length === 0
+  )
+}
+
+function readVolume(doc: VolumeDoc, name: string): InspectedVolume {
   if (typeof doc.Driver !== 'string' || doc.Driver === '')
     throw new Error(`volume inspect ${name} named no driver`)
   if (doc.Driver !== 'local') return { kind: 'unattestable' }
@@ -83,6 +160,7 @@ async function inspectVolume(
   const mountpoint = doc.Mountpoint
   const opts = doc.Options ?? {}
   if (opts.device === undefined) return { kind: 'local', mountpoint, device: 'none' }
+  if (isInMemory(opts)) return { kind: 'in_memory', mountpoint }
   const bind = typeof opts.o === 'string' && opts.o.split(',').includes('bind')
   return bind && typeof opts.device === 'string'
     ? { kind: 'local', mountpoint, device: { path: opts.device } }
@@ -91,6 +169,12 @@ async function inspectVolume(
 
 type SettledLocality = Exclude<EngineLocality, { readonly kind: 'unsettled' }>
 
+/** What one comparison knows of the engine: where it runs, and the volumes it answered for at once. */
+interface MountReading {
+  readonly locality: SettledLocality
+  readonly volumes: ReadonlyMap<string, VolumeDoc>
+}
+
 /**
  * A mount's host data. On an engine attested to run elsewhere a bind source (or a volume's bind device) is
  * unattestable, while a volume's own mountpoint compares as the engine spells it.
@@ -98,7 +182,7 @@ type SettledLocality = Exclude<EngineLocality, { readonly kind: 'unsettled' }>
 async function mountSource(
   exec: DbPlantExecutor,
   mount: AttachMount,
-  locality: SettledLocality,
+  { locality, volumes }: MountReading,
   signal: AbortSignal,
 ): Promise<MountSource> {
   const local = locality.kind === 'local'
@@ -106,8 +190,14 @@ async function mountSource(
     return local
       ? { kind: 'host_paths', paths: [canonicalHostPath(mount.source)] }
       : { kind: 'unattestable' }
-  const volume = await inspectVolume(exec, mount.name, signal)
+  const doc = volumes.get(mount.name)
+  const volume =
+    doc === undefined ? await inspectVolume(exec, mount.name, signal) : readVolume(doc, mount.name)
   if (volume.kind === 'unattestable') return volume
+  if (volume.kind === 'in_memory') {
+    const { kind, mountpoint } = volume
+    return { kind, paths: [local ? canonicalHostPath(mountpoint) : posix.normalize(mountpoint)] }
+  }
   if (!local)
     return volume.device === 'none'
       ? { kind: 'host_paths', paths: [posix.normalize(volume.mountpoint)] }
@@ -125,15 +215,16 @@ async function mountSource(
 async function otherMountSource(
   exec: DbPlantExecutor,
   other: OtherContainerMount,
-  locality: SettledLocality,
+  reading: MountReading,
   signal: AbortSignal,
 ): Promise<MountSource | 'vanished'> {
   try {
-    return await mountSource(exec, other.mount, locality, signal)
+    return await mountSource(exec, other.mount, reading, signal)
   } catch (err) {
     signal.throwIfAborted()
     if (other.owner === 'protected' || !volumeGone(err)) throw err
-    if ((await listedIds(exec, signal)).includes(other.containerId)) throw err
+    const now = await listContainers(exec, 'any', signal)
+    if (now.some(({ id }) => id === other.containerId)) throw err
     return 'vanished'
   }
 }
@@ -236,20 +327,23 @@ export async function hasSharedPgMount(
   const sharers = new Set(byName)
   const unattestable = new Set<LiveMount>()
   try {
+    const mounts = [...primaryMounts, ...liveMounts.map(({ mount }) => mount)]
+    const reading = { locality, volumes: await volumesOf(exec, mounts, signal) }
     const live: { readonly at: LiveMount; readonly source: MountSource }[] = []
     for (const at of liveMounts) {
       const source =
         at.kind === 'container'
-          ? await otherMountSource(exec, at.from, locality, signal)
-          : await mountSource(exec, at.mount, locality, signal)
+          ? await otherMountSource(exec, at.from, reading, signal)
+          : await mountSource(exec, at.mount, reading, signal)
       if (source !== 'vanished') live.push({ at, source })
     }
     const canonicalDirs = locality.kind === 'local' ? packagedSocketDirs.map(canonicalHostPath) : []
     const hostSocketDirs = [...new Set([...packagedSocketDirs, ...canonicalDirs])]
     for (const mount of primaryMounts) {
-      const source = await mountSource(exec, mount, locality, signal)
+      const source = await mountSource(exec, mount, reading, signal)
       const pairs = live.filter(l => writablePair(mount, l.at))
-      if (source.kind === 'unattestable') {
+      // No fork gets a copy of the lab's own volume in memory: it stays as refused as one without a host path.
+      if (source.kind !== 'host_paths') {
         if (hostSocketDirs.length === 0 && pairs.length === 0) continue
         const why = locality.kind === 'remote' ? locality.detail : 'its volume driver names none'
         const detail = `its mount at ${mount.target} has no attestable host source: ${why}`
@@ -266,7 +360,7 @@ export async function hasSharedPgMount(
   }
   if (sharers.size > 0) return sharedBy([...sharers], [...unattestable])
   if (unattestable.size === 0) return { kind: 'unshared' }
-  const detail = 'another container holds a mount with no attestable host source'
+  const detail = unattestableDetail([...unattestable])
   const holders = containersOf([...unattestable])
   return { kind: 'unattestable', via: 'other_mount', holders, detail }
 }
@@ -276,6 +370,18 @@ const isServiceMount = (live: LiveMount): boolean =>
 
 const containersOf = (mounts: readonly LiveMount[]): SurveyedContainer[] =>
   mounts.flatMap(l => (l.kind === 'container' ? [l.from] : []))
+
+/** Who holds the first of `mounts` that a container is known for, which mount it is, and how many more there are. */
+function unattestableDetail(mounts: readonly LiveMount[]): string {
+  const at = mounts.find(({ kind }) => kind === 'container') ?? mounts[0]
+  if (at === undefined) throw new Error('no mount without an attestable host source')
+  const { mount } = at
+  const holder =
+    at.kind === 'container' ? `container ${at.from.containerName}` : 'a live database server'
+  const what = mount.kind === 'volume' ? `volume ${mount.name}` : `host path ${mount.source}`
+  const more = mounts.length > 1 ? ` (and ${mounts.length - 1} more like it)` : ''
+  return `${holder} holds ${what} at ${mount.target}, which has no attestable host source${more}`
+}
 
 const sharedBy = (
   sharers: readonly LiveMount[],
@@ -289,6 +395,8 @@ const sharedBy = (
 
 /** One mount of another container, and whether that container may vanish (`protected`: a live server or the primary). */
 export interface OtherContainerMount extends SurveyedContainer {
+  /** For a diagnostic only: its name, or its short id when it has none. */
+  readonly containerName: string
   readonly owner: 'protected' | 'unprotected'
   readonly mount: AttachMount
 }
@@ -355,6 +463,14 @@ function inspectedName(doc: Record<string, unknown>): string {
   return name.startsWith('/') ? name.slice(1) : name
 }
 
+const immutableFactsOf = (
+  doc: Record<string, unknown>,
+  rawMounts: readonly unknown[],
+): ImmutableContainerFacts => ({
+  ...{ name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts },
+  networkMode: asRecord(doc.HostConfig).NetworkMode,
+})
+
 /** One listed container as it was read: its immutable facts, and the compose service it is. */
 interface ReadContainer {
   readonly id: string
@@ -373,7 +489,7 @@ function readInspected(
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
   const mounts = readEngineList(doc.Mounts, '.Mounts')
   if (mounts.kind === 'malformed') return { unattested: `inspect of ${id}: ${mounts.detail}` }
-  const facts = { name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: mounts.items }
+  const facts = immutableFactsOf(doc, mounts.items)
   mountCache.remember(id, facts)
   return { id, facts, service: standingServiceOf(doc) }
 }
@@ -405,10 +521,11 @@ function containerMounts(
     labels[LAB_LABELS.run] === input.runId &&
     input.ownForkRoles.has(role)
   if (ownFork) return 'skip'
-  const mounts = inspectedMounts(rawMounts, name === '' ? shortId(id) : name)
+  const containerName = name === '' ? shortId(id) : name
+  const mounts = inspectedMounts(rawMounts, containerName)
   if ('unattested' in mounts) return mounts
   const owner = isProtected(id, input.protectedIds) ? 'protected' : 'unprotected'
-  return mounts.map(mount => ({ containerId: id, service, owner, mount }))
+  return mounts.map(mount => ({ containerId: id, containerName, service, owner, mount }))
 }
 
 /** The mounts of `ids` in listing order: each one `cached`, else in `inspected`, else gone from the engine (none). */
@@ -432,16 +549,6 @@ function mountsOfRead(
   return { kind: 'attested', mounts, services }
 }
 
-/** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */
-async function listedIds(exec: DbPlantExecutor, signal: AbortSignal): Promise<string[]> {
-  const ps = ['ps', '--all', '--quiet', '--no-trunc']
-  assertSandboxRuleArgv(ps, 'lab')
-  return (await exec.run(ps, signal))
-    .split('\n')
-    .map(line => line.trim())
-    .filter(id => id !== '')
-}
-
 /** Whether engine id `id` (full, as `ps --no-trunc` lists it) is `ref`, a full or 12-hex short id. */
 const isId = (id: string, ref: string): boolean => id === ref || shortId(id) === ref
 
@@ -450,23 +557,33 @@ const isProtected = (id: string, protectedIds: ReadonlySet<string>): boolean =>
   [...protectedIds].some(ref => isId(id, ref))
 
 /** The listed ids but `primary`'s. */
-const othersOf = (ids: readonly string[], primary: { readonly id: string }): string[] =>
-  ids.filter(id => !isId(id, primary.id))
+const othersOf = (listed: readonly ListedContainer[], primary: { readonly id: string }): string[] =>
+  listed.flatMap(({ id }) => (isId(id, primary.id) ? [] : [id]))
 
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-/**
- * Whether an engine CLI rejection is the engine's own answer that a container no longer exists (Docker `No such
- * container`, Podman `no such container` / `no such object`); a daemon error, timeout or abort never is.
- */
-export function containerGone(err: unknown): boolean {
-  // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown container id — Docker / Podman
-  return /no such (container|object)/i.test(errDetail(err))
-}
 
 /** Whether an engine CLI rejection is the engine's own answer that a volume does not exist. */
 // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown volume name — Docker / Podman
 const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(err))
+
+/** Every one of `ids` as one `inspect` answers it, in order; an answer that attests one of them otherwise throws. */
+async function inspectBatch(
+  exec: DbPlantExecutor,
+  ids: readonly string[],
+  mountCache: LabForkMountCache,
+  signal: AbortSignal,
+): Promise<readonly ReadContainer[]> {
+  const argv = ['inspect', '--type', 'container', ...ids]
+  assertSandboxRuleArgv(argv, 'lab')
+  const docs = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
+  if (!Array.isArray(docs) || docs.length !== ids.length)
+    throw new Error(`inspect answered ${ids.length} containers otherwise`)
+  return ids.map((id, at) => {
+    const container = readInspected(docs[at], id, mountCache)
+    if ('unattested' in container) throw new Error(container.unattested)
+    return container
+  })
+}
 
 /**
  * The mounts of every container, running or stopped, but the fork's live `primary` (which every fork already shares) and this run's
@@ -477,8 +594,8 @@ const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(e
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
  * Containers are listed afresh every time; only those `mountCache` does not know are inspected (all of them when `read`
- * is `live`), in one batch. A batch the engine rejects ONLY because a container no longer exists (an unrelated container
- * removed between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
+ * is `live`), in one batch ({@link listThenInspect}). A batch the engine rejects ONLY because a container no longer exists (an unrelated container
+ * removed between `ps` and `inspect`) falls back once to a fresh `ps`, inspected again in ever smaller batches; any other rejection
  * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
  * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
  * confirming `ps` no longer lists it (a removed container holds no mount). A protected container
@@ -488,190 +605,35 @@ export async function otherContainerMounts(
   exec: DbPlantExecutor,
   input: OtherContainerMountsInput,
 ): Promise<OtherContainerMounts> {
-  const { primary, mountCache, signal } = input
+  const { primary, protectedIds, mountCache, signal } = input
+  let listings = 0
+  let cached: ReadonlyMap<string, ReadContainer> = new Map()
   try {
-    const listed = await listedIds(exec, signal)
-    mountCache.retainListed(listed)
-    const others = othersOf(listed, primary)
-    const cached = readCached(others, input)
-    const unread = others.filter(id => !cached.has(id))
-    const inspected = new Map<string, ReadContainer>()
-    if (unread.length === 0) return mountsOfRead(others, cached, inspected, input)
-    const inspect = ['inspect', '--type', 'container', ...unread]
-    assertSandboxRuleArgv(inspect, 'lab')
-    let batch: string
-    try {
-      batch = await exec.run(inspect, signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      if (!containerGone(err)) return { kind: 'unattested', detail: errDetail(err) }
-      return await inspectEachLive(exec, input)
-    }
-    const docs = JSON.parse(batch.trim()) as unknown
-    if (!Array.isArray(docs) || docs.length !== unread.length)
-      return {
-        kind: 'unattested',
-        detail: `inspect answered ${unread.length} containers otherwise`,
-      }
-    for (const [at, id] of unread.entries()) {
-      const container = readInspected(docs[at], id, mountCache)
-      if ('unattested' in container) return { kind: 'unattested', detail: container.unattested }
-      inspected.set(id, container)
-    }
-    return mountsOfRead(others, cached, inspected, input)
+    const { listed, read } = settledListing(
+      await listThenInspect({
+        list: async () => {
+          const now = await listContainers(exec, 'any', signal)
+          mountCache.retainListed(now.map(({ id }) => id))
+          const lost = [...protectedIds].filter(ref => !now.some(({ id }) => isId(id, ref)))
+          if (listings++ > 0 && lost.length > 0)
+            throw new Error(`protected container ${lost.join(', ')} is gone`)
+          return now
+        },
+        select: now => {
+          const others = othersOf(now, primary)
+          cached = readCached(others, input)
+          return others.filter(id => !cached.has(id))
+        },
+        inspect: ids => inspectBatch(exec, ids, mountCache, signal),
+        afterRefusal: 'fresh_listing',
+        isProtected: id => isProtected(id, protectedIds),
+        signal,
+      }),
+    )
+    const inspected = new Map(read.map(container => [container.id, container]))
+    return mountsOfRead(othersOf(listed, primary), cached, inspected, input)
   } catch (err) {
     signal.throwIfAborted()
     return { kind: 'unattested', detail: errDetail(err) }
   }
-}
-
-/**
- * The names of the volumes among the primary's `mounts` a fork may mount live, `readonly`: held read-only by every
- * container on the engine, running or stopped ({@link otherContainerMounts}), and by the primary itself. A live writer
- * could serve a unix socket in the volume or change it under the fork. A bind-backed local volume (`o=bind`) is a host
- * bind by another name, and a volume the engine cannot attest is unknown: neither is ever listed. When the engine cannot
- * attest every container's mounts the answer is empty (the caller clones). An abort still rejects.
- */
-export async function writerFreeVolumes(
-  exec: DbPlantExecutor,
-  input: Omit<OtherContainerMountsInput, 'read'> & { readonly mounts: readonly AttachMount[] },
-): Promise<ReadonlySet<string>> {
-  const { mounts, signal } = input
-  const free = new Set<string>()
-  const names = new Set(
-    mounts.flatMap(m => (m.kind === 'volume' && m.readOnly && m.name !== '' ? [m.name] : [])),
-  )
-  if (names.size === 0) return free
-  // Only the mounts count here, and those a listed container never changes.
-  const others = await otherContainerMounts(exec, { ...input, read: 'cached' })
-  if (others.kind === 'unattested') {
-    console.warn(`[lab] fork clones its read-only volumes: ${others.detail}`)
-    return free
-  }
-  const written = new Set(
-    [...mounts, ...others.mounts.map(other => other.mount)].flatMap(m =>
-      m.kind === 'volume' && !m.readOnly ? [m.name] : [],
-    ),
-  )
-  for (const name of names) {
-    if (written.has(name)) continue
-    try {
-      const volume = await inspectVolume(exec, name, signal)
-      if (volume.kind === 'local' && volume.device === 'none') free.add(name)
-    } catch (err) {
-      signal.throwIfAborted()
-      console.warn(`[lab] fork clones volume ${name}: ${errDetail(err)}`)
-    }
-  }
-  return free
-}
-
-/** Whether the live primary still is the one a fork's mounts were read from. */
-export type PrimaryMountDrift =
-  | { readonly kind: 'held' }
-  | {
-      readonly kind: 'moved'
-      readonly fault: 'fork_primary_drifted' | 'fork_mounts_unattested'
-      readonly detail: string
-    }
-
-/**
- * How the live primary differs from the one the fork's mounts were read from: the engine must
- * still answer container `primary.id` under `primary.name`, holding every one of `mounts` with the same source, target
- * and access. A stack that removed or recreated its primary (a `:ro` mount turned `rw`) drifted; one the engine failed to
- * inspect is unattested (an abort still rejects). Neither is a standing fact of the target. Mounts the primary holds
- * beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift.
- */
-export async function primaryMountDrift(
-  exec: DbPlantExecutor,
-  input: {
-    readonly primary: { readonly name: string; readonly id: string }
-    readonly mounts: readonly AttachMount[]
-    readonly signal: AbortSignal
-  },
-): Promise<PrimaryMountDrift> {
-  const { primary, signal } = input
-  const moved = (
-    fault: Extract<PrimaryMountDrift, { kind: 'moved' }>['fault'],
-    detail: string,
-  ): PrimaryMountDrift => ({ kind: 'moved', fault, detail })
-  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', primary.id]
-  assertSandboxRuleArgv(argv, 'lab')
-  let doc: Record<string, unknown>
-  try {
-    doc = asRecord(JSON.parse((await exec.run(argv, signal)).trim()) as unknown)
-  } catch (err) {
-    signal.throwIfAborted()
-    const fault = containerGone(err) ? 'fork_primary_drifted' : 'fork_mounts_unattested'
-    return moved(fault, `primary ${primary.name} is unattested: ${errDetail(err)}`)
-  }
-  if (!isId(asString(doc.Id), primary.id) || inspectedName(doc) !== primary.name)
-    return moved('fork_primary_drifted', `primary ${primary.name} was replaced`)
-  const mounts = readEngineList(doc.Mounts, '.Mounts')
-  if (mounts.kind === 'malformed')
-    return moved('fork_mounts_unattested', `primary ${primary.name}: ${mounts.detail}`)
-  const inspected = inspectedMounts(mounts.items, primary.name)
-  if ('unattested' in inspected) return moved('fork_mounts_unattested', inspected.unattested)
-  const onHost = (m: AttachMount): AttachMount =>
-    m.kind === 'bind' ? { ...m, source: canonicalHostPath(m.source) } : m
-  const held = inspected.map(onHost)
-  const drifted = input.mounts
-    .map(onHost)
-    .find(m => !held.some(h => isSameMount(h, m) && h.readOnly === m.readOnly))
-  if (drifted === undefined) return { kind: 'held' }
-  const access = drifted.readOnly ? 'read-only' : 'writable'
-  const lost = `primary ${primary.name} no longer holds its ${access} mount at ${drifted.target}`
-  return moved('fork_primary_drifted', lost)
-}
-
-/**
- * {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container: every
- * container the cache does not know inspected on its own, side by side, then one `ps` confirming all that answered
- * `no such` are gone.
- */
-async function inspectEachLive(
-  exec: DbPlantExecutor,
-  input: OtherContainerMountsInput,
-): Promise<OtherContainerMounts> {
-  const { primary, protectedIds, mountCache, signal } = input
-  const listed = await listedIds(exec, signal)
-  mountCache.retainListed(listed)
-  const lost = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
-  if (lost.length > 0)
-    return { kind: 'unattested', detail: `protected container ${lost.join(', ')} is gone` }
-  const others = othersOf(listed, primary)
-  const cached = readCached(others, input)
-  const unread = others.filter(id => !cached.has(id))
-  const answers = await Promise.allSettled(
-    unread.map(async id => {
-      const inspect = ['inspect', '--type', 'container', id]
-      assertSandboxRuleArgv(inspect, 'lab')
-      return exec.run(inspect, signal)
-    }),
-  )
-  signal.throwIfAborted()
-  const inspected = new Map<string, ReadContainer>()
-  const vanished = new Map<string, string>()
-  for (const [at, id] of unread.entries()) {
-    const answer = answers[at]
-    if (answer.status === 'rejected') {
-      const detail = errDetail(answer.reason)
-      if (isProtected(id, protectedIds) || !containerGone(answer.reason))
-        return { kind: 'unattested', detail: `container ${id}: ${detail}` }
-      vanished.set(id, detail)
-      continue
-    }
-    const docs = JSON.parse(answer.value.trim()) as unknown
-    if (!Array.isArray(docs) || docs.length !== 1)
-      return { kind: 'unattested', detail: `inspect answered container ${id} otherwise` }
-    const container = readInspected(docs[0], id, mountCache)
-    if ('unattested' in container) return { kind: 'unattested', detail: container.unattested }
-    inspected.set(id, container)
-  }
-  if (vanished.size > 0) {
-    const still = new Set(await listedIds(exec, signal))
-    for (const [id, detail] of vanished)
-      if (still.has(id)) return { kind: 'unattested', detail: `listed container ${id}: ${detail}` }
-  }
-  return mountsOfRead(others, cached, inspected, input)
 }

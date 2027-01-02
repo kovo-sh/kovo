@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import {
@@ -325,6 +326,8 @@ function oobRound(direct: DirectShape, arms: Arms = BROKER_ARMS): OobCausalHostR
     targetScope: OOB_DIRECT_TARGET,
     boundary: cohostedBlind,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0

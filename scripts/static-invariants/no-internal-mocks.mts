@@ -1,267 +1,56 @@
 /**
- * TEST-MOCK-POLICY TM-1: no NEW internal-module mocks in `tests/**\/*.test.{ts,mts}`.
+ * NO-INTERNAL-MOCKS: a change adds no new hand-made copy of our own code to `tests/`, helpers included.
  *
- * A test that swaps out one of Kovo's own `src/` / `worker/` seams (a wire codec, the seal, prove-host, the run
- * engine) proves the fake, not the product. Only the outer edges may be faked: external LLM provider HTTP/streams
- * and `127.0.0.1` loopback targets (a `globalThis.fetch` / `node:http` fake or a test-helper server), the
- * Docker/Podman exec boundary (`node:child_process` or a test-helper shim) and clocks / timers / transport faults
- * (`Date`, `performance`, `AbortSignal`, `mock.timers`, `node:*` builtins).
+ * A test that swaps out one of Kovo's own `src/` / `worker/` parts proves the copy, not the product. Only the outside may
+ * be scripted: model server, target app, container program, clock, network, `node:*` and packages. A fake is:
  *
- * The classification is structural, never a name list: the root binding of every mock target is resolved through
- * the file's own imports, dynamic `import()` and local initializers. A target whose origin is a relative import
- * resolving into `src/` or `worker/` is internal, and so (fail closed) is an untraceable local mock target (a
- * parameter, `this`); a
- * `node:*` / bare-package import, an undeclared global or a relative import outside `src/` / `worker/` (test
- * helpers) is an outer edge. Hit shapes:
+ *   - `mock-module`: `mock.module(spec)` / `vi.mock` / `vi.doMock` / `jest.mock` / `jest.doMock` of our module;
+ *   - `mock-method`: `mock.method|getter|setter|property(target, ..)` / `vi.spyOn` / `jest.spyOn` on our code, or on a
+ *     local value whose origin the file does not show;
+ *   - `prototype-patch`: `X.prototype.m = ..`, and `define-property`: `Object.defineProperty(target, ..)`, on our code;
+ *   - `forced-fake`: an object literal or local class with behaviour (a method, an accessor, a function-valued field) that
+ *     a cast forces into a type declared in `src/` / `worker/`, or that `as never` / `as any` forces into an argument, a
+ *     field or a declared type of our code. It is followed through variables, spreads, fields and local functions. Data
+ *     without functions is not a fake, and neither is our own class over a scripted outside.
  *
- *   - `mock-module`: `mock.module(spec)` / `vi.mock` / `vi.doMock` / `jest.mock` / `jest.doMock` of an internal spec;
- *   - `mock-method`: `mock.method|getter|setter|property(target, ..)` / `vi.spyOn` / `jest.spyOn` on an internal
- *     target;
- *   - `prototype-patch`: `X.prototype.m = ..` with `X` internal;
- *   - `define-property`: `Object.defineProperty(target, ..)` on an internal target;
- *   - `fake-double` (TM-1b): a hand-rolled double declared under a FAKE_DOUBLE_NAMES name that references an internal
- *     import and does not just return a real internal instance (`new RequestBroker({ resolve, transport })`);
- *   - `internal-cast` (TM-1b): `x as unknown as T` with `T` an internal seam type import, or a behavioural object
- *     literal (`{ event: () => {} } as never`) handed as an argument to an internal call or constructor.
+ * New means: not in the gate's base tree (`ctx.base()`). Fakes are compared by kind and code without white space, counted
+ * over all of `tests/`: moving code adds nothing, one more copy does. What is left pairs with a fake of the same kind that
+ * its own file lost, so an old fake may be edited where it stands. Without a readable base the rule fails.
  *
- * INTERNAL_MOCK_BASELINE pins the per-file hit count on main when the guard landed (shrink-only): a file absent from
- * it or above its pin fails; a file below its pin (or gone) fails until the pin is lowered or dropped in the same
- * diff, so TM-2 burns the map down to empty.
+ * An object forced into the confirmation kernel (`src/server/kernel/`) is no `forced-fake`: its input is made by hand on
+ * purpose. Syntax only, one file at a time: a
+ * plain object that a helper returns and another file casts is not seen, nor is a cast hidden behind a local wrapper. Our
+ * own interface over an outside program (a browser page) counts as our type: write such a stand-in without a cast.
  */
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
-import { unwrapExpression, unwrapParentheses } from '../lib/ts-unwrap-expression.mts'
-
-/**
- * Shrink-only per-file internal-mock hit counts on main (TM-1, widened by TM-1b after TM-2 Wave 2 to count fake
- * doubles and internal casts; TM-2 Waves 3-5 burn these to 0), keyed by test stem (`testStem`: the path under
- * `tests/` without `.test.{ts,mts}`): a debt ledger, never a suite selector.
- */
-export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
-  'arch-w4b1-kernel-registry': 1,
-  'asj-c1-kovo-diff-temporal-loopback': 1,
-  'asj-c4-rejection-dx-cards': 1,
-  'auth-state-machine-straddle-host-timing': 1,
-  'bl-t1-custody-clock-and-settlement': 1,
-  'blind-exec-sentinel-settlement': 1,
-  'boolean-pair-sql-breakout-mint': 1,
-  'boot-persona-custody-round-sign-in': 1,
-  'broker-exchange-timestamp-stamp': 1,
-  'broker-jar-fork-from-round': 1,
-  'broker-quiesce-and-custody-v2': 1,
-  'broker-round-jar-lazy-isolation': 1,
-  'broker-round-jar-vs-session-mint': 1,
-  'broker-run-scoped-jar-purge': 1,
-  'broker-throttle-pacing-prove-isolation': 1,
-  'browser-sso-callback-sender-provenance': 1,
-  'canaryless-custody-20-falsifiers': 1,
-  'causal-role-and-disclosure-entitlements': 1,
-  'cc-r3-read-rehome-producers': 1,
-  'coding-prove-binary-session-wire': 1,
-  'coding-prove-oob-custody-terminal-target': 1,
-  'coding-swarm-wired-workspace': 1,
-  'coordinator-horizon-drain-prefix': 1,
-  'dbadopt-option-a-async202-and-cta': 1,
-  'distilled-v4-boolean-diff-quote-frame': 1,
-  'dj-bhw-s3-body-handle-loopback': 1,
-  'dj-dbop-g7-batched-canary-locate': 1,
-  'dj-dbop-quiesce-cursor-and-replay': 1,
-  'dj-rcp-s3-host-plumbing': 1,
-  'dj-sdr-s2-soft-denial-rank': 1,
-  'dj-ssm-s2-live-submit-nav-dx': 1,
-  'dj-ssm-s3-temporal-revocation-custody': 1,
-  'dj3-s1-multileaf-targets': 1,
-  'djbl5-s3-scaffolds-governor-acceptance': 1,
-  'djblh-s1-thin-explore-fork': 1,
-  'djblh-w0c-lab-sensors-and-signing': 1,
-  'durable-sqlite-telemetry-reconciliation': 1,
-  'engine-progress-and-fairness': 1,
-  'engine-terminal-telemetry': 1,
-  'explore-recon-custody-isolation': 1,
-  'field-scope-rls-projection-and-wiring': 1,
-  'golden-arch-kis-ceiling-and-rejection-facts': 1,
-  'header-contract-obligation-citation-relay': 1,
-  'header-contract-open-redirect-http-arms-side-page': 1,
-  'host-all-causal-armers-control-first': 1,
-  'host-iso-m1-boot-roster-custody': 1,
-  'host-iso-m1a-contracts': 1,
-  'host-iso-m2-state-plane-quiesce': 1,
-  'host-iso-recon-lane-prove-isolation': 1,
-  'identity-binding-route-advertised': 1,
-  'inspect-s3-join-toolcall-usage': 1,
-  'isolation-witness-lock-free-scaling': 1,
-  'judged-uncaged-attorney': 1,
-  'kernel-c104a-custody-plumb': 1,
-  'kis-causal-replay': 1,
-  'kis-formatted-canary-replay': 1,
-  'kovo-next-wave1-f4-db-binding-and-custody': 1,
-  'lab-boot-timeout-derivation': 1,
-  'lab-rpc-inflight-sentinel-race': 1,
-  'lab-rpc-stop-during-inflight-boot': 1,
-  'live-egress-engine-response-wire-custody': 1,
-  'live-role-denial-ledger-visibility-plane': 1,
-  'llm-first-page-bundle-discovery': 1,
-  'nonauthz-oracle-menu-and-hints': 1,
-  'ob-r7-bracket-credit': 1,
-  'oob-receipt-citations-and-drain': 1,
-  'oracle-fact-adapter-custody-principal-parity': 1,
-  'origin-quiesce-anti-abuse-exclusive': 1,
-  'p2-2d4a1-algebraic-eval-adapter': 1,
-  'p2-2d4a2-observational-quotient-adapter': 1,
-  'password-canary-isolated-persona-mint': 1,
-  'persona-sign-in-defaults': 1,
-  'personas-expose-role-label': 1,
-  'pgi-w111-custody-and-derived-copy': 1,
-  'prove-anti-abuse-parity-settlement': 1,
-  'prove-app-stated-limits-route-loopback': 1,
-  'prove-auth-handshake-vault-wiring': 1,
-  'prove-browser-round-quiesce-lease': 1,
-  'prove-canaryless-host-dispatch': 1,
-  'prove-canaryless-read-settlement': 1,
-  'prove-canaryless-write-planted-row-custody': 1,
-  'prove-canaryless-write-seeded-anchor': 1,
-  'prove-canaryless-write-settlement-typed-delta': 1,
-  'prove-causal-authz-settlement': 1,
-  'prove-causal-veto': 1,
-  'prove-compute-expr-template-slots': 1,
-  'prove-cross-site-settlement-window': 1,
-  'prove-db-bracket-scope-attested-identity': 1,
-  'prove-db-bracket-scope-retest-identity-port': 1,
-  'prove-diff-playwright-attribution': 1,
-  'prove-field-scope-settlement-no-membership': 1,
-  'prove-file-boundary-archive-traversal': 1,
-  'prove-header-contract-settlement-side-page': 1,
-  'prove-host-delta-mint': 1,
-  'prove-host-evidence-binding': 1,
-  'prove-host-explicit-bindings': 1,
-  'prove-math-mint-operand-disjoint': 1,
-  'prove-mint-reflection-window': 1,
-  'prove-mint-reflection-window-disjoint': 1,
-  'prove-origin-state-epoch': 1,
-  'prove-persona-grant-routing-parity': 1,
-  'prove-retest-archive-binary-custody': 1,
-  'prove-retest-round-session-handle-parity': 1,
-  'prove-self-grant-adt-epoch': 1,
-  'prove-sensitive-disclosure-route': 1,
-  'prove-session-lifecycle-loopback': 1,
-  'prove-settlement-hints-pure-v2': 1,
-  'prove-settlement-unsat-relay': 1,
-  'prove-small-domain-calibrated-bridge': 1,
-  'prove-small-domain-command-calibration-bridge': 1,
-  'prove-temporal-revocation-settlement': 1,
-  'prove-typed-role-premise-facts': 1,
-  'prove-xff-ratelimit-anon-custody': 1,
-  'prove-xff-ratelimit-live-egress': 1,
-  'pulse4-canaryless-victim-setup-fallback': 1,
-  'pulse4-stepup-and-t2-canary': 1,
-  'pulse6-recon-isolation-and-persona-projection': 1,
-  'qa-9d39-d-swarm-stop-and-round-cancel': 1,
-  'qa-p1-systemic-5c6f57584f-hop-custody-required': 1,
-  'rbac-wire-auth-custody-projection': 1,
-  'recall-unlock-w2-s3-db-bracket-live-reverify-and-batch': 1,
-  'remediation-registry-policy-hops': 1,
-  'remediation-repo-exec-sl3': 1,
-  'replay-retest-signed-url-source-repo': 1,
-  'rsr-final-w0-live-tombstone-attribution': 1,
-  'seam-oob-custody-and-arena-listener': 1,
-  'seam-origin-circuit-recovery': 1,
-  'seam-wire-parity-ws-multipart': 1,
-  'seam-workspace-relay-release-exit': 1,
-  'seeded-canary-markers-prove-wiring': 1,
-  'settlement-quiesce-proof-ex23': 1,
-  'signed-url-handler-witness-custody': 1,
-  'small-domain-host-planted-custody': 1,
-  'small-domain-transition-host-wiring': 1,
-  'storage-maintenance-staged-repos': 1,
-  'swarm-floor-concrete-vault-and-preamble': 1,
-  'swarm-prompt-persona-topology': 1,
-  'temporal-revocation-extended-kinds': 1,
-  'temporal-revocation-fresh-login-denied': 1,
-  'temporal-revocation-no-auto-reauth': 1,
-  'temporal-revocation-replay-straddle': 1,
-  'tenancy-anon-state-refusal-peer-baseline-grant-ablation': 1,
-  'timing-dose-budget-and-censored-trials': 1,
-  'timing-dose-round-budget': 1,
-  'transcript-ack-abort': 1,
-  'transport-burst-and-login-scope': 1,
-  'untrusted-compute-pool': 1,
-  'verify-worker-persona-canaries': 1,
-  'xff-ratelimit-prove-route': 1,
-}
+import { newPlaces, placeCode } from '../lib/new-places.mts'
+import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 export type InternalMockKind =
   | 'mock-module'
   | 'mock-method'
   | 'prototype-patch'
   | 'define-property'
-  | 'fake-double'
-  | 'internal-cast'
+  | 'forced-fake'
 
 export interface InternalMockHit {
   readonly kind: InternalMockKind
   readonly line: number
-  /** The mocked module specifier or target expression text. */
+  /** The mocked module specifier, the target expression, or the forced object and its cast. */
   readonly target: string
+  /** The whole fake without white space: what the base is searched for. */
+  readonly code: string
 }
 
-const TEST_FILE = /\.test\.(?:ts|mts)$/
-const TESTS_DIR = 'tests/'
-
-/** The INTERNAL_MOCK_BASELINE key of a `tests/**\/*.test.{ts,mts}` path. */
-export const testStem = (rel: string): string =>
-  rel.slice(rel.startsWith(TESTS_DIR) ? TESTS_DIR.length : 0).replace(TEST_FILE, '')
-/**
- * TM-1b: the hand-rolled internal fake-double names the TM-2 waves burn down. A declaration under one of these names
- * is a hit only when it impersonates an internal seam (its declaration references a `src/` / `worker/` import) and
- * does not simply hand back a real internal instance (`return new RequestBroker({ resolve, transport })`: the
- * scripted-transport outer edge). Exec-edge hosts that touch no internal import (an installer `fakeHost` over a
- * Windows exec shim) stay outer edges.
- */
-const FAKE_DOUBLE_NAMES: ReadonlySet<string> = new Set([
-  'fakeHost',
-  'fakeBroker',
-  'brokerDouble',
-  'recordingBroker',
-  'throwingBroker',
-  'stubBroker',
-  'rawCaptureBroker',
-  'makeFakeBroker',
-  'makeMockLabRunner',
-  'fakeUniverse',
-])
-/** Raw-text prefilter (a superset of every AST seed, never a verdict): a file that cannot hit is never parsed. */
-const SEEDS = [
-  'mock',
-  'spyOn',
-  'prototype',
-  'defineProperty',
-  'as unknown as',
-  'as never',
-  ...FAKE_DOUBLE_NAMES,
-]
-/** TM-1b: internal class / port types an `as unknown as T` cast forges (plus every internal `*Seam*` type). */
-const INTERNAL_SEAM_TYPES: ReadonlySet<string> = new Set([
-  'RequestBroker',
-  'Store',
-  'LabRunner',
-  'CustodyHost',
-  'CodingProveHost',
-  'WorkerBackend',
-  'BoundKernel',
-  'V9Option7ExecutionSeam',
-  'PersonaAuthManager',
-  'ScopedBrowserRuntime',
-  'HostOobBrokerView',
-  'LabContainerStore',
-  'ProveHostCore',
-  'SeamKernelState',
-])
 const MODULE_MOCKERS: ReadonlySet<string> = new Set(['mock', 'doMock'])
 const MOCK_FRAMEWORKS: ReadonlySet<string> = new Set(['vi', 'jest'])
 const NODE_MOCK_TARGETERS: ReadonlySet<string> = new Set(['method', 'getter', 'setter', 'property'])
 /** `sealed-run-broker.ts` hands tests the real `RequestBroker`: faking or patching it is faking that seam. */
 const INTERNAL_ROOTS = ['src/', 'worker/', 'tests/helpers/sealed-run-broker.ts']
+
+const KERNEL = 'src/server/kernel/'
 
 /** `local`: a value born in the test itself (a parameter, `this`, an object literal) whose seam is unknown. */
 type Origin = 'internal' | 'local' | 'edge'
@@ -284,6 +73,17 @@ interface Bindings {
   /** Every name declared in the file (variables, parameters, functions, classes, catch clauses). */
   readonly declared: ReadonlySet<string>
 }
+
+const isKernelSpec = (spec: string, relPath: string): boolean =>
+  spec.startsWith('.') && posix.join(posix.dirname(relPath), spec).startsWith(KERNEL)
+
+/** The same bindings with every import from the kernel taken for an outside package. */
+const withoutKernel = (b: Bindings, relPath: string): Bindings => ({
+  ...b,
+  imports: new Map(
+    [...b.imports].map(([name, spec]) => [name, isKernelSpec(spec, relPath) ? 'kernel' : spec]),
+  ),
+})
 
 function collectBindings(sf: ts.SourceFile): Bindings {
   const imports = new Map<string, string>()
@@ -364,145 +164,356 @@ const isInternalImport = (name: string, b: Bindings, relPath: string): boolean =
   return spec !== undefined && specOrigin(spec, relPath) === 'internal'
 }
 
-/** True when any identifier under `node` (value or type position) names an internal import binding. */
-function referencesInternal(node: ts.Node, b: Bindings, relPath: string): boolean {
-  if (ts.isIdentifier(node)) return isInternalImport(node.text, b, relPath)
-  return node.forEachChild(c => (referencesInternal(c, b, relPath) ? true : undefined)) === true
-}
+const isFunctionValue = (n: ts.Node): boolean =>
+  (ts.isFunctionLike(n) && !ts.isConstructorDeclaration(n)) || ts.isCallExpression(n)
 
-/** `new X(..)` of an internal class: a real internal instance, never a hand-rolled double. */
-const isRealInternalInstance = (e: ts.Expression, b: Bindings, relPath: string): boolean => {
-  const u = unwrapExpression(e)
-  return ts.isNewExpression(u) && originOf(u.expression, b, relPath) === 'internal'
-}
+const memberName = (n: ts.PropertyName | ts.Expression | undefined): string | null =>
+  n !== undefined && (ts.isIdentifier(n) || ts.isPrivateIdentifier(n) || ts.isStringLiteralLike(n))
+    ? n.text
+    : null
 
 /** Every `return` expression of a function body, skipping nested functions. */
-function ownReturns(body: ts.Node): (ts.Expression | undefined)[] {
-  const out: (ts.Expression | undefined)[] = []
+function returnsOf(f: ts.Node): ts.Expression[] {
+  if (!('body' in f) || f.body === undefined) return []
+  const body = f.body as ts.ConciseBody
+  if (!ts.isBlock(body)) return [body]
+  const out: ts.Expression[] = []
   const visit = (n: ts.Node): void => {
-    if (ts.isReturnStatement(n)) out.push(n.expression)
-    else if (!ts.isFunctionLike(n)) n.forEachChild(visit)
+    if (ts.isReturnStatement(n)) {
+      if (n.expression !== undefined) out.push(n.expression)
+    } else if (!ts.isFunctionLike(n) && !ts.isClassLike(n)) n.forEachChild(visit)
   }
   body.forEachChild(visit)
   return out
 }
 
-/** A banned fake-double declaration that impersonates an internal seam (see FAKE_DOUBLE_NAMES). */
-function isInternalFakeDouble(n: ts.Node, b: Bindings, relPath: string): ts.Identifier | null {
-  let name: ts.Identifier | null = null
-  let produced: (ts.Expression | undefined)[] = []
-  if (ts.isVariableDeclaration(n) || ts.isPropertyDeclaration(n) || ts.isParameter(n)) {
-    if (!ts.isIdentifier(n.name)) return null
-    name = n.name
-    const init = n.initializer
-    if (init !== undefined) {
-      const u = unwrapExpression(init)
-      if (ts.isArrowFunction(u) || ts.isFunctionExpression(u))
-        produced = ts.isBlock(u.body) ? ownReturns(u.body) : [u.body]
-      else produced = [init]
+type Cast = ts.AsExpression | ts.TypeAssertion
+type NamedDeclaration =
+  | ts.VariableDeclaration
+  | ts.ParameterDeclaration
+  | ts.BindingElement
+  | ts.FunctionDeclaration
+  | ts.ClassDeclaration
+
+/** The two sides of `a ? b : c`, `a ?? b`, `a || b`, `a && b`: the operands an expression can yield. */
+const LOGICAL: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+])
+const isLogical = (n: ts.Node): n is ts.BinaryExpression =>
+  ts.isBinaryExpression(n) && LOGICAL.has(n.operatorToken.kind)
+
+/**
+ * The hand-made objects with behaviour of one file that a cast forces into our own code: `forced-fake`.
+ *
+ * Syntax only, within one file: variables are resolved by scope, calls of local functions to what they return.
+ */
+class ForcedFakes {
+  readonly #b: Bindings
+  readonly #rel: string
+  readonly #named = new Map<string, NamedDeclaration[]>()
+  readonly #types = new Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>()
+  readonly #casts: Cast[] = []
+  readonly #uses = new Map<string, ts.Identifier[]>()
+  /** Values of an expression; an entry in progress is empty, so a cycle ends. */
+  readonly #values = new Map<ts.Node, readonly ts.Node[]>()
+
+  constructor(sf: ts.SourceFile, b: Bindings, rel: string) {
+    this.#b = withoutKernel(b, rel)
+    this.#rel = rel
+    const visit = (n: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(n) ||
+        ts.isParameter(n) ||
+        ts.isBindingElement(n) ||
+        ts.isFunctionDeclaration(n) ||
+        ts.isClassDeclaration(n)
+      ) {
+        if (n.name !== undefined && ts.isIdentifier(n.name)) push(this.#named, n.name.text, n)
+      } else if (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n))
+        this.#types.set(n.name.text, n)
+      else if (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n)) this.#casts.push(n)
+      else if (ts.isIdentifier(n)) push(this.#uses, n.text, n)
+      n.forEachChild(visit)
     }
-  } else if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name)) {
-    name = n.name
-    produced = [n.initializer]
-  } else if (
-    (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) &&
-    n.name !== undefined &&
-    ts.isIdentifier(n.name) &&
-    n.body !== undefined
-  ) {
-    name = n.name
-    produced = ownReturns(n.body)
+    visit(sf)
   }
-  if (name === null || !FAKE_DOUBLE_NAMES.has(name.text)) return null
-  const real =
-    produced.length > 0 &&
-    produced.every(e => e !== undefined && isRealInternalInstance(e, b, relPath))
-  return !real && referencesInternal(n, b, relPath) ? name : null
-}
 
-/** The root identifier of a type reference (`A.B<C>` -> `B`'s binding root `A`, `Seam` -> `Seam`). */
-const typeRefRoot = (t: ts.TypeNode): { root: string; leaf: string } | null => {
-  if (!ts.isTypeReferenceNode(t)) return null
-  let q: ts.EntityName = t.typeName
-  const leaf = ts.isIdentifier(q) ? q.text : q.right.text
-  while (ts.isQualifiedName(q)) q = q.left
-  return { root: q.text, leaf }
-}
-
-const isSeamTypeName = (leaf: string): boolean =>
-  INTERNAL_SEAM_TYPES.has(leaf) || leaf.includes('Seam')
-
-/** The call / `new` whose argument list holds `n`, peeling object / array literal and paren layers. */
-function argumentOwner(n: ts.Node): ts.CallExpression | ts.NewExpression | null {
-  let cur: ts.Node = n
-  for (;;) {
-    const p: ts.Node = cur.parent
-    if (
-      ts.isParenthesizedExpression(p) ||
-      ts.isObjectLiteralExpression(p) ||
-      ts.isArrayLiteralExpression(p) ||
-      ts.isPropertyAssignment(p) ||
-      ts.isSpreadElement(p) ||
-      ts.isSpreadAssignment(p)
-    ) {
-      cur = p
-      continue
+  /** Each forced object once, with the first cast that forces it. */
+  find(): ReadonlyMap<ts.Node, Cast> {
+    const out = new Map<ts.Node, Cast>()
+    for (const cast of this.#casts) {
+      if (!this.#isForced(cast)) continue
+      for (const fake of this.#fakesIn(cast.expression)) if (!out.has(fake)) out.set(fake, cast)
     }
+    // An object written inside another fake is part of that one's code.
+    for (const fake of [...out.keys()])
+      for (let p = fake.parent; p !== undefined; p = p.parent)
+        if (out.has(p)) {
+          out.delete(fake)
+          break
+        }
+    return out
+  }
+
+  #isForced(cast: Cast): boolean {
+    const { kind } = cast.type
+    return kind === ts.SyntaxKind.NeverKeyword || kind === ts.SyntaxKind.AnyKeyword
+      ? this.#reachesOurCode(cast, new Set())
+      : this.#isOurType(cast.type)
+  }
+
+  /** Whether the value of `from` lands in an argument, a field or a declared type of our code. */
+  #reachesOurCode(from: ts.Node, seen: Set<ts.Node>): boolean {
+    const internal = (e: ts.Expression) => originOf(e, this.#b, this.#rel) === 'internal'
+    for (let cur = from, p = from.parent; ; cur = p, p = p.parent) {
+      if (seen.has(p)) return false
+      seen.add(p)
+      if (isTransparentExpressionWrapper(p)) {
+        if ('type' in p && this.#isOurType(p.type)) return true
+      } else if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
+        if (p.expression === cur) return false
+        if (internal(p.expression)) return true
+        if (!this.#isGlobal(p.expression)) return false
+      } else if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+        return p.right === cur && ts.isPropertyAccessExpression(p.left) && internal(p.left)
+      else if (ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === cur)) {
+        let f: ts.Node = p
+        while (!ts.isFunctionLike(f)) f = f.parent
+        return f.type !== undefined && this.#isOurType(f.type)
+      } else if (ts.isVariableDeclaration(p)) {
+        if (p.type !== undefined) return this.#isOurType(p.type)
+        if (!ts.isIdentifier(p.name)) return false
+        return (this.#uses.get(p.name.text) ?? []).some(
+          use =>
+            use !== p.name && this.#declarationOf(use) === p && this.#reachesOurCode(use, seen),
+        )
+      } else if (ts.isPropertyDeclaration(p) || ts.isParameter(p))
+        return p.type !== undefined && this.#isOurType(p.type)
+      else if (
+        !(
+          ts.isObjectLiteralExpression(p) ||
+          ts.isArrayLiteralExpression(p) ||
+          (ts.isPropertyAssignment(p) && p.initializer === cur) ||
+          ts.isShorthandPropertyAssignment(p) ||
+          ts.isSpreadElement(p) ||
+          ts.isSpreadAssignment(p) ||
+          ts.isConditionalExpression(p) ||
+          ts.isAwaitExpression(p) ||
+          isLogical(p)
+        )
+      )
+        return false
+    }
+  }
+
+  /** A type our code declares, also inside `Partial<..>`, `T[]`, `Parameters<typeof f>[0]` or an alias of this file. */
+  #isOurType(type: ts.Node, seen: Set<ts.Node> = new Set()): boolean {
+    if (seen.has(type)) return false
+    seen.add(type)
+    const ours = (n: ts.Node) => this.#isOurType(n, seen)
+    if (ts.isTypeReferenceNode(type) || ts.isExpressionWithTypeArguments(type)) {
+      let root: ts.Node = ts.isTypeReferenceNode(type) ? type.typeName : type.expression
+      while (ts.isQualifiedName(root)) root = root.left
+      if (!ts.isIdentifier(root)) return false
+      if (isInternalImport(root.text, this.#b, this.#rel)) return true
+      const local = this.#types.get(root.text)
+      if (local !== undefined && ts.isTypeAliasDeclaration(local) && ours(local.type)) return true
+      if (local !== undefined && ts.isInterfaceDeclaration(local))
+        return (local.heritageClauses ?? []).some(h => h.types.some(ours))
+      return (type.typeArguments ?? []).some(ours)
+    }
+    if (ts.isImportTypeNode(type)) {
+      const spec = ts.isLiteralTypeNode(type.argument) ? type.argument.literal : undefined
+      return (
+        spec !== undefined &&
+        ts.isStringLiteral(spec) &&
+        specOrigin(spec.text, this.#rel) === 'internal' &&
+        !isKernelSpec(spec.text, this.#rel)
+      )
+    }
+    if (ts.isTypeQueryNode(type)) {
+      let root = type.exprName
+      while (ts.isQualifiedName(root)) root = root.left
+      return ts.isIdentifier(root) && originOf(root, this.#b, this.#rel) === 'internal'
+    }
+    if (ts.isIndexedAccessTypeNode(type)) return ours(type.objectType)
     if (
-      (ts.isCallExpression(p) || ts.isNewExpression(p)) &&
-      p.arguments?.includes(cur as ts.Expression)
+      ts.isUnionTypeNode(type) ||
+      ts.isIntersectionTypeNode(type) ||
+      ts.isArrayTypeNode(type) ||
+      ts.isTupleTypeNode(type) ||
+      ts.isParenthesizedTypeNode(type) ||
+      ts.isTypeOperatorNode(type)
     )
-      return p
+      return type.forEachChild(c => (ours(c) ? true : undefined)) === true
+    return false
+  }
+
+  /** The hand-made objects and local classes with behaviour that `e` yields or holds. */
+  #fakesIn(e: ts.Expression, out: Set<ts.Node> = new Set(), seen: Set<ts.Node> = new Set()) {
+    for (const v of this.#valuesOf(e)) {
+      if (seen.has(v)) continue
+      seen.add(v)
+      if (ts.isClassLike(v)) {
+        if (v.members.some(m => this.#behaves(m))) out.add(v)
+      } else if (ts.isObjectLiteralExpression(v)) {
+        if (v.properties.some(p => this.#behaves(p))) out.add(v)
+        for (const p of v.properties) {
+          const held = ts.isSpreadAssignment(p) ? p.expression : fieldValue(p)
+          if (held !== null) this.#fakesIn(held, out, seen)
+        }
+      }
+    }
+    return out
+  }
+
+  #behaves(p: ts.ObjectLiteralElementLike | ts.ClassElement): boolean {
+    if (ts.isMethodDeclaration(p) || ts.isAccessor(p)) return true
+    const value = fieldValue(p)
+    return value !== null && this.#valuesOf(value).some(isFunctionValue)
+  }
+
+  /** The object literals, classes and functions of this file that `e` can yield. */
+  #valuesOf(e: ts.Expression): readonly ts.Node[] {
+    const u = unwrapExpression(e)
+    const known = this.#values.get(u)
+    if (known !== undefined) return known
+    this.#values.set(u, [])
+    const values = this.#resolve(u)
+    this.#values.set(u, values)
+    return values
+  }
+
+  #resolve(u: ts.Expression): readonly ts.Node[] {
+    const all = (es: readonly ts.Expression[]) => es.flatMap(x => this.#valuesOf(x))
+    if (
+      ts.isObjectLiteralExpression(u) ||
+      ts.isArrowFunction(u) ||
+      ts.isFunctionExpression(u) ||
+      ts.isClassExpression(u)
+    )
+      return [u]
+    if (ts.isIdentifier(u)) return this.#declared(this.#declarationOf(u))
+    if (ts.isArrayLiteralExpression(u)) return all(u.elements)
+    if (ts.isSpreadElement(u) || ts.isAwaitExpression(u)) return this.#valuesOf(u.expression)
+    if (ts.isConditionalExpression(u)) return all([u.whenTrue, u.whenFalse])
+    if (isLogical(u)) return all([u.left, u.right])
+    if (ts.isPropertyAccessExpression(u)) return this.#member(u.expression, u.name.text)
+    if (ts.isCallExpression(u) || ts.isNewExpression(u)) {
+      const { expression: callee } = u
+      if (nameOf(callee) === 'fn' && ts.isPropertyAccessExpression(callee)) {
+        if (isNodeMockTracker(callee.expression)) return [u]
+      }
+      // `Object.assign(real, { .. })`, `Promise.resolve({ .. })`, `new Proxy(real, { .. })`.
+      if (this.#isGlobal(callee)) return all(u.arguments ?? [])
+      const made = this.#valuesOf(callee)
+      return ts.isNewExpression(u)
+        ? made.filter(ts.isClassLike)
+        : made.flatMap(f => (ts.isFunctionLike(f) ? all(returnsOf(f)) : []))
+    }
+    return []
+  }
+
+  #declared(d: NamedDeclaration | null): readonly ts.Node[] {
+    if (d === null) return []
+    if (ts.isFunctionDeclaration(d) || ts.isClassDeclaration(d)) return [d]
+    if (!ts.isBindingElement(d))
+      return d.initializer === undefined ? [] : this.#valuesOf(d.initializer)
+    const owner = d.parent.parent
+    const name = memberName((d.propertyName ?? d.name) as ts.PropertyName)
+    const from = ts.isVariableDeclaration(owner) ? owner.initializer : undefined
+    return from === undefined || name === null || !ts.isObjectBindingPattern(d.parent)
+      ? []
+      : this.#member(from, name)
+  }
+
+  #member(owner: ts.Expression, name: string): readonly ts.Node[] {
+    return this.#valuesOf(owner).flatMap(v => {
+      const members = ts.isObjectLiteralExpression(v)
+        ? v.properties
+        : ts.isClassLike(v)
+          ? v.members
+          : []
+      return [...members].flatMap((m): readonly ts.Node[] => {
+        if (memberName(m.name) !== name) return []
+        const value = fieldValue(m)
+        return value !== null ? this.#valuesOf(value) : ts.isMethodDeclaration(m) ? [m] : []
+      })
+    })
+  }
+
+  /** A name nothing in the file declares or imports. */
+  #isGlobal(callee: ts.Expression): boolean {
+    let root = unwrapExpression(callee)
+    while (ts.isPropertyAccessExpression(root)) root = unwrapExpression(root.expression)
+    return (
+      ts.isIdentifier(root) && !this.#b.declared.has(root.text) && !this.#b.imports.has(root.text)
+    )
+  }
+
+  /** The declaration `use` refers to: the one in the closest scope around it. */
+  #declarationOf(use: ts.Identifier): NamedDeclaration | null {
+    const candidates = this.#named.get(use.text)
+    if (candidates === undefined) return null
+    const byScope = new Map(candidates.map(d => [scopeOf(d), d]))
+    for (let p: ts.Node = use; p !== undefined; p = p.parent) {
+      const d = byScope.get(p)
+      if (d !== undefined) return d
+    }
     return null
   }
 }
 
-/**
- * An internal-class forge: `x as unknown as T` with `T` an internal seam type import, or `x as never` handed (through
- * object / array literals) as an argument to an internal call or constructor.
- */
-function isInternalCast(n: ts.AsExpression, b: Bindings, relPath: string): boolean {
-  const inner = unwrapParentheses(n.expression)
-  if (ts.isAsExpression(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
-    const ref = typeRefRoot(n.type)
-    return ref !== null && isSeamTypeName(ref.leaf) && isInternalImport(ref.root, b, relPath)
-  }
-  if (n.type.kind !== ts.SyntaxKind.NeverKeyword) return false
-  const owner = argumentOwner(n)
-  return (
-    owner !== null &&
-    originOf(owner.expression, b, relPath) === 'internal' &&
-    isBehavioralObject(n.expression, b, new Set())
-  )
+const push = <T,>(map: Map<string, T[]>, key: string, value: T): void => {
+  const list = map.get(key)
+  if (list === undefined) map.set(key, [value])
+  else list.push(value)
 }
 
-const isFunctionValue = (e: ts.Expression): boolean => {
-  const u = unwrapExpression(e)
-  return ts.isArrowFunction(u) || ts.isFunctionExpression(u)
-}
+/** The value of a field: `x: v`, `x`, or a class's `x = v`. */
+const fieldValue = (p: ts.ObjectLiteralElementLike | ts.ClassElement): ts.Expression | null =>
+  ts.isPropertyAssignment(p)
+    ? p.initializer
+    : ts.isShorthandPropertyAssignment(p)
+      ? p.name
+      : ts.isPropertyDeclaration(p)
+        ? (p.initializer ?? null)
+        : null
 
-/**
- * A hand-rolled object with behaviour (a method, accessor or function-valued member), traced through local
- * initializers: a forged port, never a plain data input (`{ mode } as never`, `'bad_enum' as never`).
- */
-function isBehavioralObject(e: ts.Expression, b: Bindings, seen: Set<string>): boolean {
-  const u = unwrapExpression(e)
-  if (ts.isObjectLiteralExpression(u))
-    return u.properties.some(
-      p =>
-        ts.isMethodDeclaration(p) ||
-        ts.isGetAccessorDeclaration(p) ||
-        ts.isSetAccessorDeclaration(p) ||
-        (ts.isPropertyAssignment(p) && isFunctionValue(p.initializer)),
+function scopeOf(d: NamedDeclaration): ts.Node {
+  let p: ts.Node = d.parent
+  while (
+    !(
+      ts.isBlock(p) ||
+      ts.isSourceFile(p) ||
+      ts.isCaseBlock(p) ||
+      ts.isModuleBlock(p) ||
+      ts.isFunctionLike(p) ||
+      ts.isForStatement(p) ||
+      ts.isForOfStatement(p) ||
+      ts.isForInStatement(p) ||
+      ts.isCatchClause(p)
     )
-  if (!ts.isIdentifier(u) || b.imports.has(u.text) || seen.has(u.text)) return false
-  seen.add(u.text)
-  return (b.inits.get(u.text) ?? []).some(init => isBehavioralObject(init, b, seen))
+  )
+    p = p.parent
+  return p
 }
 
-/** The pure detector: every internal-mock hit in one test file's source text. */
+const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
+  sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+
+const codeOf = (n: ts.Node, sf: ts.SourceFile): string => placeCode(n.getText(sf))
+
+/** `{ run, event }` or `class FakeStore`. */
+const outlineOf = (fake: ts.Node): string =>
+  ts.isObjectLiteralExpression(fake)
+    ? `{ ${fake.properties.map(p => memberName(p.name) ?? '..').join(', ')} }`
+    : `class ${(ts.isClassLike(fake) ? fake.name?.text : undefined) ?? ''}`.trim()
+
+/** The pure detector: every fake in one file of `tests/`. */
 export function scanInternalMockHits(sourceText: string, relPath: string): InternalMockHit[] {
-  if (!SEEDS.some(seed => sourceText.includes(seed))) return []
   const sf = ts.createSourceFile(
     relPath,
     sourceText,
@@ -517,7 +528,7 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
   const b = collectBindings(sf)
   const hits: InternalMockHit[] = []
   const hit = (kind: InternalMockKind, node: ts.Node, target: string): void => {
-    hits.push({ kind, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, target })
+    hits.push({ kind, line: lineOf(sf, node), target, code: codeOf(node, sf) })
   }
   /** A mock / patch target fails closed: an internal seam or an untraceable test-local value. */
   const mockable = (e: ts.Expression): boolean => originOf(e, b, relPath) !== 'edge'
@@ -551,10 +562,6 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
         }
       }
     }
-    const fake = isInternalFakeDouble(n, b, relPath)
-    if (fake !== null) hit('fake-double', fake, fake.text)
-    if (ts.isAsExpression(n) && isInternalCast(n, b, relPath))
-      hit('internal-cast', n, n.getText(sf))
     if (
       ts.isBinaryExpression(n) &&
       n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -571,103 +578,70 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
     n.forEachChild(visit)
   }
   visit(sf)
+  for (const [fake, cast] of new ForcedFakes(sf, b, relPath).find()) {
+    const type = cast.type.getText(sf).replace(/\s+/g, ' ')
+    const target = `${outlineOf(fake)} forced by \`as ${type}\` (line ${lineOf(sf, cast.type)})`
+    hits.push({
+      kind: 'forced-fake',
+      line: lineOf(sf, fake),
+      target,
+      code: codeOf(fake, sf),
+    })
+  }
   return hits
 }
 
-/**
- * Shrink-only diff of the live per-file hits (keyed by repo path) against a baseline keyed by `testStem` (pure;
- * shared by the rule and its tests). A `.ts` / `.mts` pair sharing a stem shares one pin.
- */
-export function internalMockViolations(
-  live: ReadonlyMap<string, readonly InternalMockHit[]>,
-  baseline: Readonly<Record<string, number>>,
-): string[] {
-  const byStem = new Map<string, { rels: string[]; hits: InternalMockHit[] }>()
-  for (const [rel, hits] of live) {
-    const entry = byStem.get(testStem(rel)) ?? { rels: [], hits: [] }
-    entry.rels.push(rel)
-    entry.hits.push(...hits)
-    byStem.set(testStem(rel), entry)
-  }
-  const out: string[] = []
-  for (const stem of [...new Set([...byStem.keys(), ...Object.keys(baseline)])].sort()) {
-    const { rels, hits } = byStem.get(stem) ?? { rels: [], hits: [] }
-    const pin = baseline[stem] ?? 0
-    const where = rels.length > 0 ? rels.join(', ') : `${TESTS_DIR}${stem}`
-    if (hits.length > pin) {
-      const at = hits.map(h => `${h.kind} L${h.line} ${h.target}`).join('; ')
-      out.push(
-        `${where}: ${hits.length} internal mock(s) (baseline ${pin}): ${at}. Fake only outer edges (LLM ` +
-          'provider HTTP, 127.0.0.1 loopback / exec boundary, clocks/timers); drive internal seams for real',
-      )
-    } else if (hits.length < pin) {
-      out.push(
-        `${where}: internal mocks shrank to ${hits.length} (baseline ${pin}): lower or drop its ` +
-          `INTERNAL_MOCK_BASELINE['${stem}'] entry in the same diff (shrink-only)`,
-      )
-    }
-  }
-  return out
-}
+const isJudgedFile = (rel: string): boolean => rel.startsWith('tests/') && /\.m?ts$/.test(rel)
 
 function check(ctx: RepoInvariantContext): string[] {
-  const live = new Map<string, InternalMockHit[]>()
-  for (const rel of ctx.exists('tests') ? ctx.files('tests') : []) {
-    if (!TEST_FILE.test(rel)) continue
-    const text = ctx.read(rel)
-    if (!SEEDS.some(seed => text.includes(seed))) continue
-    const hits = scanSourceFile(ctx.sourceFile(rel), rel)
-    if (hits.length > 0) live.set(rel, hits)
-  }
-  return internalMockViolations(live, INTERNAL_MOCK_BASELINE)
+  const loaded = ctx.base()
+  if (loaded.kind === 'no_base') return [`could not judge which fakes are new: ${loaded.reason}`]
+  const { paths, old } = loaded.base
+  // A file that equals its base adds nothing, so only the changed ones are parsed.
+  const now = (ctx.exists('tests') ? ctx.files('tests') : [])
+    .filter(rel => isJudgedFile(rel) && (!paths.has(rel) || old.has(rel)))
+    .flatMap(path => scanSourceFile(ctx.sourceFile(path), path).map(h => ({ ...h, path })))
+  const was = [...old]
+    .filter(([rel]) => isJudgedFile(rel))
+    .flatMap(([path, text]) => scanInternalMockHits(text, path).map(h => ({ ...h, path })))
+  return [...newPlaces(now, was)]
+    .sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line)
+    .map(
+      h =>
+        `${h.path}:${h.line} new ${h.kind}: ${h.target}. This is a hand-made copy of our own code: the test proves the ` +
+        'copy, not the product. Use the real part and script only the outside (model server, target app, container ' +
+        'program, clock, network). tests/helpers has the real parts: `realRunStore` (real-run-store.ts), `realGrant` ' +
+        '(real-grant.ts), `realEgressContext` (real-egress-context.ts), and a stand-in for the browser of a sign-in ' +
+        '(sign-in-browser-stand-in.ts)',
+    )
 }
 
-const SRC_ENGINE = 'export class Engine {\n  start(): void {}\n}\n'
-const CLEAN_TEST =
-  "import { test } from 'node:test'\nimport { execFile } from 'node:child_process'\n" +
-  "import { Engine } from '../src/server/engine.ts'\n" +
-  "test('edges only', t => {\n  t.mock.method(Date, 'now', () => 0)\n" +
-  "  t.mock.method(globalThis, 'fetch', async () => new Response('{}'))\n" +
-  "  t.mock.method(console, 'warn', () => undefined)\n  void execFile\n  new Engine().start()\n})\n"
-
-// Fixture paths are assembled from stems so scripts-test-path-literals never counts them as suite selectors.
-const fixtureTest = (stem: string): string => `${TESTS_DIR}${stem}.test.ts`
-
-/** One planted internal hit per pinned count: the clean fixture rebuilds the baseline exactly. */
-function cleanTree(): Record<string, string> {
-  const files: Record<string, string> = {
-    'src/server/engine.ts': SRC_ENGINE,
-    [fixtureTest('edges')]: CLEAN_TEST,
-  }
-  for (const [stem, n] of Object.entries(INTERNAL_MOCK_BASELINE)) {
-    const rel = fixtureTest(stem)
-    const up = '../'.repeat(rel.split('/').length - 1)
-    files[rel] =
-      `import { mock } from 'node:test'\nimport { Engine } from '${up}src/server/engine.ts'\n` +
-      "mock.method(Engine.prototype, 'start')\n".repeat(n)
-  }
-  return files
-}
-
-const CLEAN: Readonly<Record<string, string>> = cleanTree()
+const ENGINE = 'export class Engine {\n  start(): void {}\n}\n'
+const IMPORT = "import { Engine } from '../src/server/engine.ts'\n"
+const OLD_FAKE = `${IMPORT}export const engine = { start: () => {} } as unknown as Engine\n`
+// Assembled, so that scripts-test-path-literals never counts a fixture path as a suite selector.
+const fixtureTest = (stem: string): string => `tests/${stem}.test.ts`
 
 export const invariant: RepoInvariant = {
   id: 'no-internal-mocks',
   description:
-    'tests/**/*.test.{ts,mts} never mock internal src/ or worker/ seams (shrink-only INTERNAL_MOCK_BASELINE); ' +
-    'only LLM-provider HTTP, loopback / exec-boundary and clock / timer fakes',
+    'a change adds no new hand-made copy of our own src/ or worker/ code to tests/ (helpers included): only the outside ' +
+    'is scripted',
   check,
   fixtures: {
-    clean: CLEAN,
+    base: { 'src/server/engine.ts': ENGINE, [fixtureTest('old')]: OLD_FAKE },
+    clean: {
+      'src/server/engine.ts': ENGINE,
+      'tests/helpers/moved.ts': OLD_FAKE.replace('../src', '../../src'),
+      [fixtureTest('edges')]:
+        `import { test } from 'node:test'\n${IMPORT}` +
+        "test('edges only', t => {\n  t.mock.method(Date, 'now', () => 0)\n" +
+        "  t.mock.method(globalThis, 'fetch', async () => new Response('{}'))\n  new Engine().start()\n})\n",
+    },
     violating: {
-      ...CLEAN,
-      [fixtureTest('internal')]:
-        "import { test, mock } from 'node:test'\nimport { Engine } from '../src/server/engine.ts'\n" +
-        "mock.module('../src/server/engine.ts', {})\nEngine.prototype.start = () => undefined\n" +
-        "test('x', t => {\n  const e = new Engine()\n  t.mock.method(e, 'start')\n})\n",
-      [fixtureTest('fake-double')]:
-        "import type { RequestBroker } from '../src/server/engine.ts'\n" +
-        'const fakeBroker = { executeHttp: async () => null } as unknown as RequestBroker\n',
+      'src/server/engine.ts': ENGINE,
+      [fixtureTest('old')]: OLD_FAKE,
+      [fixtureTest('copy')]: OLD_FAKE,
     },
   },
 }

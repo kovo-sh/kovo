@@ -41,6 +41,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const RUN_ID = 'egress-receipt-no-hollow-signature'
 const PERSONAS = [
@@ -48,11 +49,14 @@ const PERSONAS = [
   { id: 'bob', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TENANT: Readonly<Record<string, string>> = { alice: 't-a', bob: 't-b' }
-const SCRIPT = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: s })
-const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })
-for (const [n, role] of [[own, 'control'], [s, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
+const SCRIPT = `const s = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
+const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })
+const exportNote = async n => kovo.user('alice').fetch('/api/export', {
+  method: 'POST',
+  json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+})
+await kovo.control(() => exportNote(own))
+await kovo.probe(() => exportNote(s))`
 
 let target: Server
 let targetOrigin = ''
@@ -228,7 +232,8 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest, s
         OOB_DIRECT_TARGET,
         clock.watchClose,
       ),
-      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: TEST_SOURCE_REPO,
+      declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
@@ -301,13 +306,13 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
 
   // C-42: a bystander hop the broker bound to no persona stays in the transcript under its own unattested actor.
   const anonymousUnbound: BrokerBinding = label => (label === 'anonymous' ? null : label)
-  const seedLine = 'kovo.bind({ victimSetup: s })\n'
+  const seedLine = "json: { body: kovo.mint('victimCanary') } }))\n"
 
   it('an unattested bystander hop does not veto a round whose seed, control and probe are attested', async () => {
     const outcome = await proveOnClock(
       hostClock('none'),
       anonymousUnbound,
-      `await kovo.http('anonymous', '/openapi.json')\n${SCRIPT}`,
+      `await kovo.user('anonymous').fetch('/openapi.json')\n${SCRIPT}`,
     )
     assert.equal(outcome.confirmed, true, JSON.stringify(outcome))
   })
@@ -317,7 +322,7 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
     const outcome = await proveOnClock(
       hostClock('none'),
       anonymousUnbound,
-      SCRIPT.replace(seedLine, `${seedLine}await kovo.http('anonymous', '/api/feed')\n`),
+      SCRIPT.replace(seedLine, `${seedLine}await kovo.user('anonymous').fetch('/api/feed')\n`),
     )
     assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
     const rejection = outcome as unknown as Record<string, unknown>

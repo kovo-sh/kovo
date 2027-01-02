@@ -19,11 +19,11 @@
  *    and heavy process trees classified by executable, grouped by ppid ancestry (+ pgid), weighted per kind with a
  *    45s launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
- *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [0 [bench]]]]]]`
+ *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [scanLocks -1 [hasPodman [bench]]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
- *  - capabilities (CAPS: claude, codex, docker, kvm): scripts/lib/pool-capabilities.mts. `codex` runs on attested
+ *  - capabilities (CAPS: claude, codex, docker, kvm, podman): scripts/lib/pool-capabilities.mts. `codex` runs on attested
  *    nodes (CODEX-REMOTE-NODES): `local` or an attested remote node (`codexAttested`) advertises it when the codex CLI
- *    resolves where dispatch-codex spawns it. `kvm` = /dev/kvm R/W + qemu-system-x86_64 on PATH.
+ *    resolves where dispatch-codex spawns it. `kvm` = /dev/kvm R/W + the CPU's qemu-system-* on PATH.
  *  - both: `diskAvailGb`, `activeContainers`, `containerRssGb`, `standingWarmContainers`, `activeEphemeralContainers`
  *    (scripts/lib/pool-disk-quota.mjs). A timeout or error marks the node `offline` and never throws.
  *  - fixed probe source (tests only): `KOVO_POOL_PROBE_FIXTURE` = JSON `{ "<node name>": "<remote probe line>" }`
@@ -53,7 +53,10 @@
  * CLI:
  *   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
  *   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
- *        [--lease-pid <pid>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+ *        [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
+ *        [--job-id <id>]            (shared by all picks of one job, whatever their wait: pool-events.mjs `jobId`)
+ *        [--wait-id <id> [--wait-since <ms>] [--wait-asks first|more]]   (the job's wait across its picks: pool-critical-waiter.mts `JobWait`; a
+ *                                   refusal answers `waitSince`, its first one, for the next pick)
  *        [--min-headroom <ratio>]   (admission floor override, 0..1; default: the job's admissionFloor tier)
  *   node scripts/pool-scheduler.mjs release --lease-id <id>
  *   node scripts/pool-scheduler.mjs renew --lease-id <id>   (exit 0 renewed, 3 lease gone)
@@ -68,28 +71,29 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import {
   createMemoryLeaseStore,
   leasesDisabled,
   isLedgerUnavailable,
+  journalWait,
   readLeaseSnapshot,
   releasePlacementLease,
   renewPlacementLease,
   transactPlacement,
   withContainerReservations,
 } from './lib/pool-leases.mjs'
-import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores } from './lib/pool-coordinator-reserve.mts'
 import { formatCpuPressureRank } from './lib/pool-cpu-pressure-rank.mts'
 import { formatGateRank } from './lib/pool-gate-rank.mts'
 import { isGateUnitRole } from './lib/gate-unit-cache-store.mts'
 import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, validateRemoteRepoDir } from './lib/pool-registry.mts'
+import { receivedJobCost } from './lib/pool-job-cost.mts'
 import { JOB_PROFILES, leaseTtlMs } from './lib/pool-profiles.mjs'
 import { readUsageQuota } from './lib/pool-disk-quota.mjs'
 import {
   GATE_PRIORITY_ADMISSION_RATIO, STANDARD_ADMISSION_RATIO, computeHeadroom, gateDemandRemotes, leaseInflight,
 } from './lib/pool-headroom.mjs'
+import { GATE_HOST_UNHEALTHY_REASON, HELD_FOR_CRITICAL_REASON, withWithheldNodes } from './lib/pool-headroom-limits.mts'
 import { formatGateDemandStatus } from './lib/pool-gate-demand.mts'
 import { formatGateCoreReserve } from './lib/pool-gate-core-reserve.mts'
 import { gateReserveInflight } from './lib/pool-gate-reserve-demand.mts'
@@ -97,7 +101,7 @@ import { formatPlacementTelemetry, placementTelemetry } from './lib/pool-admissi
 import { recordGateHostOutcome } from './lib/gate-worker-health.mts'
 import { assertNodeCapability, nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
 import { PRIORITY_YIELD_REASON, placementLane, yieldToCritical } from './lib/pool-scheduler-priority.mts'
-import { boardWaiters, postCriticalWait, priorityBoard } from './lib/pool-critical-waiter.mts'
+import { boardWaiters, postCriticalWait, postJobWait, priorityBoard, receivedJobWait, receivedPoolJobId } from './lib/pool-critical-waiter.mts'
 import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT } from './lib/merge-infra-verdict.mts'
 import { ATTACH_FLAG } from './lib/dispatch-attachments.mts'
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
@@ -107,7 +111,7 @@ import { normalizeExtraRefs, validateBranchName, validateSha } from './lib/pool-
 import { REMOTE_UNREACHABLE_EXIT_CODE } from './lib/pool-remote-ship.mts'
 import { runRemoteGate } from './lib/pool-remote-gate.mts'
 import { runRemoteJob } from './lib/pool-remote-job.mts'
-export { dropCriticalWait } from './lib/pool-critical-waiter.mts'
+export { openCriticalWait } from './lib/pool-critical-waiter.mts'
 export { SSH_KILL_GRACE_MS, shellQuote } from './lib/pool-remote-run.mts'
 export { HEAVY_KIND_CORES, HEAVY_PS_ARGS, HEAVY_RAMP_MS, REMOTE_HEAVY_PROC_AWK, classifyHeavyArgs } from './lib/pool-heavy-procs.mjs'
 export { countHeavyProcesses, heavyGroupCores, parseHeavyField } from './lib/pool-heavy-procs.mjs'
@@ -133,7 +137,7 @@ export {
   GATE_PRIORITY_JOB_KINDS, admissionFloor, inflightLoad, resolveProfile, roleAdmittedNodes, selectNode,
 } from './lib/pool-node-select.mts'
 export {
-  DEFAULT_GATE_CMD, DEFAULT_REMOTE_REPO_DIR, PRELUDE_POOL_ENV, REMOTE_COMPILE_CACHE, REMOTE_RESCUE_KIT,
+  DEFAULT_GATE_CMD, DEFAULT_REMOTE_REPO_DIR, PRELUDE_POOL_ENV, REMOTE_RESCUE_KIT,
 } from './lib/pool-remote-script.mts'
 export { buildRemoteGateScript, buildRemoteJobScript, buildRemotePreflightScript, parseRemotePreflight } from './lib/pool-remote-script.mts'
 export { normalizeExtraRefs, remoteGateSlotLines, remotePathExpr, validateBranchName, validateSha } from './lib/pool-remote-script.mts'
@@ -150,17 +154,21 @@ const KB_PER_GB = 1024 * 1024
 export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
-      [--lease-pid <pid>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
-      [--min-headroom <ratio>] [--priority critical|high|normal|low|p0..p3]
+      [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
+      [--min-headroom <ratio>] [--priority critical|high|normal|low|p0..p3] [--job-id <id>]
+      [--cores <n> --ram-gb <n>]
+      [--wait-id <id> [--wait-since <ms>] [--wait-asks first|more]]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs gc [--node-name <name>] [--dry-run] [--json]
   node scripts/pool-scheduler.mjs remote-gate --host <host> [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--sha <sha>] [--base-sha <sha>] [--base-ref <ref>] [--gate-cmd <cmd>] [--full]
-      [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep] [--json]
+      [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep]
+      [--test-only-shard] [--json]
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
       (--gate-role: dispatch-ledger the run + the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, or enforce when this
        coordinator runs with KOVO_GATE_UNIT_CACHE=enforce; seed + pull)
+      (--test-only-shard: a pre-enqueue gate cmd that a testsOnly node may take: test files, the plan or the checks step)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]
@@ -170,6 +178,7 @@ Load-aware placement across the compute pool (KOVO_COMPUTE_POOL, else
 Job kinds: ${Object.keys(JOB_PROFILES).join(', ')}.
 pick records a cross-process placement lease (leaseId) in \${KOVO_STATE_DIR:-~/.config/kovo}/pool-leases.json
 (KOVO_POOL_LEASES_PATH overrides, KOVO_POOL_LEASES_OFF=1 disables); the lease pid defaults to the caller (ppid).
+--cores / --ram-gb state this one job's cost instead of its kind's; such picks spread evenly over the nodes with room.
 Docker kinds need >= 25 GiB free disk + room under the container ceiling; status shows the Claude usage-quota tier.
 gc prunes builder cache + orphan dev.kovo.lab=1 networks/volumes on idle nodes below 45 GiB free disk.
 pick exit: 0 placed, ${WAIT_EXIT_CODE} wait (pool saturated / no eligible node / lease ledger unavailable), ${USAGE_EXIT_CODE} usage error.
@@ -199,10 +208,12 @@ export function parseCliArgs(argv) {
     gateCmd: undefined,
     shardFilesFrom: undefined,
     forceFullGate: false,
+    testOnlyShard: false,
     execCmd: undefined,
     jobName: undefined,
     jobKind: undefined,
     nodeName: undefined,
+    nodeNames: [],
     excludeNode: undefined,
     noLease: false,
     dryRun: false,
@@ -210,7 +221,14 @@ export function parseCliArgs(argv) {
     leaseId: undefined,
     requiredCap: undefined,
     minHeadroom: undefined,
+    cores: undefined,
+    ramGb: undefined,
+    cost: undefined,
     priority: undefined,
+    waitId: undefined,
+    waitSince: undefined,
+    waitAsks: undefined,
+    jobId: undefined,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -223,6 +241,7 @@ export function parseCliArgs(argv) {
     if (flag === '-h' || flag === '--help') opts.help = true
     else if (flag === '--json') opts.json = true
     else if (flag === '--full') opts.forceFullGate = true
+    else if (flag === '--test-only-shard') opts.testOnlyShard = true
     else if (flag === '--no-lease') opts.noLease = true
     else if (flag === '--dry-run') opts.dryRun = true
     else if (flag === '--lease-id') opts.leaseId = take()
@@ -248,7 +267,7 @@ export function parseCliArgs(argv) {
     else if (flag === '--cmd-file') opts.execCmd = readFileSync(take(), 'utf8')
     else if (flag === '--job-name') opts.jobName = take()
     else if (flag === '--job-kind') opts.jobKind = take()
-    else if (flag === '--node-name') opts.nodeName = take()
+    else if (flag === '--node-name') opts.nodeNames.push((opts.nodeName = take()))
     else if (flag === '--gate-role') {
       const v = take()
       if (!isGateUnitRole(v)) throw new PoolConfigError(`--gate-role must be pre-enqueue|speculative|merge|sweep (got "${v}")`)
@@ -261,7 +280,13 @@ export function parseCliArgs(argv) {
       if (!/^(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)$/.test(v)) throw new PoolConfigError(`--min-headroom must be a ratio 0..1 (got "${v}")`)
       opts.minHeadroom = Number(v)
     }
+    else if (flag === '--cores') opts.cores = take()
+    else if (flag === '--ram-gb') opts.ramGb = take()
     else if (flag === '--priority') opts.priority = pickLane(take())
+    else if (flag === '--wait-id') opts.waitId = take()
+    else if (flag === '--wait-since') opts.waitSince = Number(take())
+    else if (flag === '--wait-asks') opts.waitAsks = take()
+    else if (flag === '--job-id') opts.jobId = take()
     else if (flag === '--ssh-timeout-ms') {
       const v = take()
       if (!/^[1-9]\d{2,5}$/.test(v)) throw new PoolConfigError(`--ssh-timeout-ms must be 100..999999 (got "${v}")`)
@@ -271,12 +296,35 @@ export function parseCliArgs(argv) {
   }
   if (opts.help) return opts
   if (!opts.cmd) throw new PoolConfigError('expected a command: status | pick | release | renew | gc | remote-gate | remote-exec')
-  for (const n of [opts.nodeName, opts.excludeNode]) {
+  for (const n of [...opts.nodeNames, opts.excludeNode]) {
     if (n !== undefined && !NODE_NAME_RE.test(n)) throw new PoolConfigError(`invalid node name ${JSON.stringify(n)}`)
   }
   if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
+  try {
+    opts.cost = receivedJobCost(opts.cores, opts.ramGb)
+  } catch (err) {
+    throw new PoolConfigError(err.message)
+  }
+  if (opts.cost !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--cores / --ram-gb apply to pick only')
   if (opts.priority !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--priority applies to pick only')
+  if (opts.jobId !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--job-id applies to pick only')
+  try {
+    receivedPoolJobId(opts.jobId)
+  } catch (err) {
+    throw new PoolConfigError(`--job-id: ${err.message}`)
+  }
+  if ((opts.waitId ?? opts.waitSince ?? opts.waitAsks) !== undefined) {
+    if (opts.cmd !== 'pick') throw new PoolConfigError('--wait-id / --wait-since / --wait-asks apply to pick only')
+    try {
+      const { waitId: id, waitSince: since, waitAsks: asks, job } = opts
+      // A job that runs already has no file on the board.
+      opts.wait = receivedJobWait({ id, since, asks, job, pid: opts.leasePid ?? process.ppid, stands: asks !== 'more' })
+    } catch (err) {
+      throw new PoolConfigError(`--wait-id / --wait-since / --wait-asks: ${err.message}`)
+    }
+  }
   if (opts.gateRole !== undefined && opts.cmd !== 'remote-gate') throw new PoolConfigError('--gate-role applies to remote-gate only')
+  if (opts.testOnlyShard && opts.gateRole !== 'pre-enqueue') throw new PoolConfigError('--test-only-shard applies to remote-gate --gate-role pre-enqueue only')
   if (opts.cmd === 'pick') {
     if (!opts.job) throw new PoolConfigError('pick requires --job <kind>')
     resolveProfile(opts.job)
@@ -311,17 +359,20 @@ const psi = (v) => (Number.isFinite(v) ? `${Math.round(v)}%` : '-')
 export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, activeLeases, gateDemand = null } = {}) {
   const head = ['NODE', 'STATE', 'LOAD1/5', 'CORES', 'FREE_RAM', 'HEADROOM', 'HEAVY', 'PSI', 'DISK', 'CTRS', 'CAPS']
   const rows = state.nodes.map((n) => {
-    if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})`, ...Array(head.length - 2).fill('-')]
+    const only = n.testsOnly ? ' (tests only)' : ''
+    const tier = n.placementTier === undefined ? '' : ` tier ${n.placementTier}`
+    if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})${only}${tier}`, ...Array(head.length - 2).fill('-')]
     const h = computeHeadroom(n, inflightByNode[n.name])
     const caps = nodeCapabilities(n).join(',') || '-'
     return [
       n.name,
-      n.interactive ? 'online(interactive)' : 'online(headless)',
+      `${n.testsOnly ? 'online(tests only)' : n.interactive ? 'online(interactive)' : 'online(headless)'}${tier}`,
       `${n.load1.toFixed(2)}/${n.load5.toFixed(2)}${h.cpuBusyCores == null ? '' : ` busy ${h.cpuBusyCores}c`}`,
       String(n.nproc),
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
       `${pct(h.effectiveFreeRatio)} (cpu ${pct(h.freeCpuRatio)} ram ${pct(h.freeRamRatio)})`,
-      `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`,
+      `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`
+        + (n.scanLocks > 0 ? ` +${n.scanLocks}quiet` : ''),
       `cpu ${psi(n.pressure?.cpu?.peak)} mem ${psi(n.pressure?.memory?.peak)} io ${psi(n.pressure?.io?.peak)}`,
       Number.isFinite(n.diskAvailGb) ? `${Math.round(n.diskAvailGb)}G` : '-',
       ctrs(n),
@@ -332,8 +383,9 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
   const fmt = (r) => r.map((cell, c) => cell.padEnd(widths[c])).join('  ').trimEnd()
   const leaseLine = activeLeases == null ? [] : [`active cross-process leases: ${activeLeases}`]
   const out = [fmt(head), ...rows.map(fmt), ...leaseLine, formatGateDemandStatus(gateDemand), '', 'next placement per job kind:']
+  const placeable = state.nodes.filter((n) => n.testsOnly !== true)
   for (const kind of Object.keys(JOB_PROFILES)) {
-    const d = selectNode(state, kind, inflightByNode, { lastPlacedAt, gateDemand })
+    const d = selectNode(placeable, kind, inflightByNode, { lastPlacedAt, gateDemand })
     out.push(`  ${kind.padEnd(14)} ${d.action === 'place' ? `${d.node} (headroom ${pct(d.effectiveFreeRatio)})` : `wait ${d.reason}${d.bestNode ? ` best=${d.bestNode}:${pct(d.bestHeadroom)}` : ''}`}`)
   }
   return `${out.join('\n')}\n`
@@ -357,41 +409,52 @@ let memoryLeaseStore = null
 /**
  * `pick`: ONE pool-leases transaction (the same accounting run-batch and pool-daemon use): live leases folded with
  * the turbo model (`leaseInflight`), pending container reservations (`withContainerReservations`), select, record.
- * `--dry-run` / `--no-lease` select against leases without recording; `--node-name` pins the candidates to one node and
+ * `--dry-run` / `--no-lease` select against leases without recording; `--node-name` pins the candidates to one node (given
+ * several times: to those nodes, and the first of them in the order given that admits the job takes it) and
  * `--exclude-node` drops one (name or ssh host; bisect pins / sibling retries). `--min-headroom` replaces the job's
  * admission floor inside the same transaction (a pinned pick that only has to beat a caller-measured bar, e.g. the
  * post-job saturated fallback's dispatcher headroom). A disabled file ledger falls back to a
  * process-local memory store; a ledger I/O error (a coded fs / lock-busy error) is a `lease_ledger_unavailable` wait,
  * never a lease-less placement. Any other throw (a TypeError, an unknown job kind) is a bug: it propagates, so a
- * polling caller fails instead of waiting forever.
+ * polling caller fails instead of waiting forever. `cost`: what this job costs instead of its kind's profile, for the fit
+ * check and the lease (pool-job-cost). `alone`: only a node without any lease takes it, and none is placed beside it
+ * while its lease lives (pool-headroom `held_alone`). `wait`: the job's wait across its picks (null: this is the only one).
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
-  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap } = opts
+  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap, wait = null, jobId, cost } = opts
+  const { alone = false } = opts
+  const pins = opts.nodeNames ?? (nodeName ? [nodeName] : [])
   const env = leaseOpts.env ?? process.env
   const priority = pickLane(opts.priority, env) // fleet lane: --priority, else KOVO_JOB_PRIORITY, else normal
   const floor = { priority, ...(opts.minHeadroom === undefined ? {} : { minHeadroom: opts.minHeadroom }) }
-  const prof = resolveProfile(job)
+  const prof = cost ? { ...resolveProfile(job), ...cost } : resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
   const all = Array.isArray(state) ? state : state?.nodes ?? []
-  // A gate class skips quarantined and drained hosts (lib/gate-worker-health.mts), before any pin. gateDisabled nodes
+  const workloadClass = prof.workloadClass ?? 'worker'
+  // Only the merge-gate class is barred from a gateDisabled node (pool-profiles `partitionByNodeRole`).
+  const barred = (n) => workloadClass === 'merge-gate' && n.gateDisabled === true
+  // A gate class skips quarantined and drained hosts (lib/gate-worker-health.mts), before any pin. Barred nodes
   // stay visible so selectNode refuses them (`node_gate_disabled`, permanent: pollers stop) instead of waiting.
   const eligible = gateHostNodes(all, prof, env)
-  const nodes = all.filter((n) => eligible.includes(n) || n.gateDisabled === true)
-    .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
+  const asked = all.filter((n) => (pins.length === 0 || pins.some((p) => is(n, p))) && !(excludeNode && is(n, excludeNode)))
+  const nodes = asked.filter((n) => eligible.includes(n) || barred(n))
   const now = leaseOpts.now ?? Date.now()
   let seen = []
-  const workloadClass = prof.workloadClass ?? 'worker'
-  // The nodes that can ever take this pick: a gate class drops gateDisabled nodes, unless they are all it can reach
+  // The nodes that can ever take this pick: the merge-gate class drops gateDisabled nodes, unless they are all it can reach
   // (then selectNode refuses it, permanent). One set feeds the P0 yield, selection and the critical waiter post, so a
   // yielding gate pick waits (`priority_yield`) instead of being refused by the gateDisabled node left over.
-  const gateTakers = nodes.filter((n) => n.gateDisabled !== true)
-  const takers = workloadClass === 'worker' ? nodes : gateTakers
+  const takers = nodes.filter((n) => !barred(n))
   const candidates = takers.length > 0 ? takers : nodes
   // P0 yield (lib/pool-scheduler-priority.mts): a non-critical check gives up the nodes a critical waiter is posted on.
   const ownerPid = leasePid ?? process.ppid
   const board = leaseOpts.board ?? priorityBoard(env)
   const contest = yieldToCritical(job, priority, candidates.map((n) => n.name), boardWaiters(board, job), ownerPid)
   const open = contest.kind === 'yield' ? candidates.filter((n) => !contest.nodes.has(n.name)) : candidates
+  // Nodes the selection below never sees, for a reason that passes: a refusal names them (pool-headroom-limits.mts).
+  const withheld = [
+    ...asked.filter((n) => !nodes.includes(n)).map((n) => ({ node: n.name, reason: GATE_HOST_UNHEALTHY_REASON })),
+    ...candidates.filter((n) => !open.includes(n)).map((n) => ({ node: n.name, reason: HELD_FOR_CRITICAL_REASON })),
+  ]
   const behind = contest.kind === 'yield' ? `${contest.by.job}:critical` : null
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
@@ -405,22 +468,29 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (yielded) return yielded
     const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
     reserveDemandLine = view.line
-    return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
-      { lastPlacedAt, requiredCap, gateDemand, ...floor })
+    const unheld = (cands) => (alone ? cands.filter((n) => !leases.some((l) => l.node === n.name)) : cands)
+    const among = (cands) => selectNode(withContainerReservations(unheld(cands), leases, now), job, view.inflight,
+      { lastPlacedAt, requiredCap, gateDemand, profile: prof, evenly: cost !== undefined, ...floor })
+    for (const p of pins.length > 1 ? pins : []) {
+      const d = among(open.filter((n) => is(n, p)))
+      if (d.action === 'place') return d
+    }
+    return withWithheldNodes(among(open), withheld)
   }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
-  // gate); else the pause renews and never lifts.
-  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(gateTakers, requiredCap).capable).length > 0
+  // gate); else the pause renews and never lifts. A gate that yields asks for no node, so it pauses nobody.
+  const trackGateDemand = !yielded && job === 'merge-gate' &&
+    gateDemandRemotes(partitionByCapability(takers, requiredCap).capable).length > 0
   const lease = dryRun || noLease
     ? null
     : () => ({
       jobKind: job, pid: leasePid ?? process.ppid, ttlMs: leaseTtlMs(job),
-      cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers,
+      cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers, alone,
     })
   const fileOff = !leaseOpts.store && (leaseOpts.path ? false : leasesDisabled(leaseOpts.env ?? process.env))
   const store = leaseOpts.store ?? (fileOff ? (memoryLeaseStore ??= createMemoryLeaseStore()) : undefined)
   try {
-    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, ...leaseOpts,
+    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, wait, jobId, ...leaseOpts,
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
     // Live CPU-pressure rank term per candidate (lib/pool-cpu-pressure-rank.mts); null on an unpressured fleet.
@@ -436,15 +506,23 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (gateCores) scoreLines.push(gateCores)
     if (reserveDemandLine) scoreLines.push(reserveDemandLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
-    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a gate class permanently.
-    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: takers, now })
+    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a merge gate permanently, and
+    // one without `--require-cap` (a suite that needs Podman) refuses every such pick.
+    const { capable } = partitionByCapability(takers, requiredCap)
+    if (priority === 'critical' && !dryRun) {
+      postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: capable, since: wait?.since ?? now })
+    }
+    if (wait && !dryRun) postJobWait(wait, res.decision.action, { board, env, priority })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {
     if (!isLedgerUnavailable(err)) throw err
     process.stderr.write(`[pool-scheduler] POOL_LEASE_UNAVAILABLE job=${job} (${err.code}: ${err.message}); not placing\n`)
     const decision = { action: 'wait', reason: 'lease_ledger_unavailable', bestHeadroom: null, bestNode: null, rejected: [] }
-    if (!dryRun) appendPoolEvent({ type: 'wait', jobKind: job }, { env: leaseOpts.env ?? process.env })
+    if (!dryRun) {
+      journalWait({ jobKind: job, wait, jobId, env })
+      if (wait) postJobWait(wait, 'wait', { board, env, priority })
+    }
     return { decision, lease: null, activeLeases: 0 }
   }
 }
@@ -459,8 +537,9 @@ function pickLane(raw, env) {
 }
 
 /** The CLI: `node scripts/pool-scheduler.mjs <argv>` resolves to this exit code; output goes to `io`. */
+/** `signalTarget`: whose SIGTERM / SIGINT cancels a remote run. */
 export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
-  const { stdout, stderr } = io
+  const { stdout, stderr, signalTarget = process } = io
   let opts
   let nodes
   try {
@@ -470,7 +549,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       return 0
     }
     if (opts.cmd === 'status' || opts.cmd === 'pick' || opts.cmd === 'gc') {
-      nodes = loadPoolConfig()
+      nodes = loadPoolConfig({ includeTestsOnlyNodes: opts.cmd === 'status' })
     }
   } catch (err) {
     if (err instanceof PoolConfigError) {
@@ -497,7 +576,8 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       gateRole: opts.gateRole ?? null,
       stdout: opts.json ? stderr : stdout,
       stderr,
-      deps: { signalTarget: process },
+      testOnlyShard: opts.testOnlyShard,
+      deps: { signalTarget },
     }).then((r) => {
       // Circuit breaker evidence (lib/gate-worker-health.mts): a passing verdict or a host-faulting no-verdict exit,
       // for every gate role (merge-batch, pre-enqueue, post-job); a throw is ours.
@@ -536,7 +616,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       sshTimeoutMs: opts.sshTimeoutMs,
       stdout: opts.json ? stderr : stdout,
       stderr,
-      deps: { signalTarget: process }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
+      deps: { signalTarget }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
     })
     if (opts.json) stdout.write(`${JSON.stringify(res)}\n`)
     return res.exitCode
@@ -568,12 +648,18 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     state.nodes = withContainerReservations(state.nodes, view.leases, Date.now())
     const usageQuota = readUsageQuota()
     if (opts.json) {
-      const recommend = (k) => [k, selectNode(state, k, inflightByNode, { lastPlacedAt, gateDemand })]
+      // `nodes` is what placement helpers read: a testsOnly node is listed apart, where none of them picks it up.
+      const placeable = state.nodes.filter((n) => n.testsOnly !== true)
+      const recommend = (k) => [k, selectNode(placeable, k, inflightByNode, { lastPlacedAt, gateDemand })]
       const recommendations = Object.fromEntries(Object.keys(JOB_PROFILES).map(recommend))
       const withTier = state.nodes.map((n) => ({ ...n, usageQuotaTier: usageQuota.tier }))
       const nodesOut = withTier.map((n) => (n.online ? { ...n, headroom: computeHeadroom(n, inflightByNode[n.name]) } : n))
       const floors = { minHeadroom: STANDARD_ADMISSION_RATIO, gateMinHeadroom: GATE_PRIORITY_ADMISSION_RATIO }
-      const out = { probedAt: state.probedAt, ...floors, activeLeases, gateDemand, usageQuota, nodes: nodesOut, recommendations }
+      const out = {
+        probedAt: state.probedAt, ...floors, activeLeases, gateDemand, usageQuota,
+        nodes: nodesOut.filter((n) => n.testsOnly !== true), testsOnlyNodes: nodesOut.filter((n) => n.testsOnly === true),
+        recommendations,
+      }
       stdout.write(`${JSON.stringify(out)}\n`)
     } else {
       stdout.write(formatStatus(state, inflightByNode, { lastPlacedAt, activeLeases, gateDemand }))
@@ -582,7 +668,9 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     return 0
   }
   const { decision: d, lease } = pickWithLeases(state, opts)
-  if (opts.json) stdout.write(`${JSON.stringify({ job: opts.job, ...d, ...(lease ? { leaseId: lease.id } : {}) })}\n`)
+  // The first refusal of the job's wait: its next pick, a process of its own, carries it on.
+  const refused = opts.wait && opts.wait.since !== null ? { waitSince: opts.wait.since } : {}
+  if (opts.json) stdout.write(`${JSON.stringify({ job: opts.job, ...d, ...(lease ? { leaseId: lease.id } : {}), ...refused })}\n`)
   else {
     const best = d.bestNode ? ` best=${d.bestNode}:${pct(d.bestHeadroom)}` : ''
     stdout.write(d.action === 'place' ? `${d.node}\n` : `wait ${d.reason}${best}\n`)
@@ -590,8 +678,12 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
   return d.action === 'place' ? 0 : WAIT_EXIT_CODE
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   installHangupAsTerm() // remote-exec: SIGHUP runs the SIGTERM remote rescue instead of dying mid-job
+  // A cancelled caller often dies with its whole group, and with it the reader of this output: a broken pipe must not
+  // end this process before the rescue has ended the remote job.
+  for (const out of [process.stdout, process.stderr])
+    out.on('error', (err) => { if (err.code !== 'EPIPE') throw err })
   main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => {
     process.stderr.write(`[pool-scheduler] fatal: ${err?.stack ?? err} (no verdict; exit ${INFRA_FAULT_EXIT})\n`)
     process.exitCode = INFRA_FAULT_EXIT

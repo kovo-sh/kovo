@@ -2,8 +2,15 @@
 # ---------------------------------------------------------------------------
 # Kovo Zero-LLM Flight Gate — pre-benchmark sanity gate.
 #
-# Runs in <20s wall-clock at $0.00 of model spend (every suite it touches is a
-# deterministic loopback simulator / property fuzzer that never calls a model):
+# Costs $0.00 of model spend (every suite it touches is a deterministic loopback
+# simulator / property fuzzer that never calls a model) and about 16 CPU-minutes.
+# Measured 2026-12-30 on a busy 32-core pool node, 87 suites: 2 minutes of wall
+# clock with the runner's own sizing, 9 minutes under a coding job's
+# KOVO_FAST_TEST_JOBS=4. The suites run through scripts/run-fast-tests.sh, so
+# they take the host's shared test slots and wait while merge gates and other
+# jobs hold them.
+#
+# It runs:
 #   1. fast static AST boundary checks (WS-20 + egress/loopback allowlists);
 #   2. every zero-LLM simulator, state-machine, kernel property-fuzz, and chaos
 #      suite discovered under tests/sim, tests/kernel-prop, tests/chaos, and tests/stateful-sim-* —
@@ -11,8 +18,9 @@
 #      (tests/sim/recall-default-on-replay.test.ts: all 4 Recall v10 flags UNSET), which
 #      the gate refuses to run without so the production default path stays guarded.
 #
-# Exits non-zero on any failure. Absent or empty suites directories are fine
-# (the gate runs cleanly both on an isolated stream and once all streams merge).
+# Exits non-zero on any failure, and when the runner leaves out a discovered suite.
+# Quarantined cases (tests/QUARANTINE.json) count as in the merge gate. Absent or
+# empty suites directories are fine (the gate runs cleanly both on an isolated stream and once all streams merge).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -30,7 +38,8 @@ print_banner() {
   tenths="$(elapsed_tenths)"
   printf 'sim-gate: %s (%d.%01ds, $0.00 LLM)\n' "$status" "$((tenths / 10))" "$((tenths % 10))"
 }
-trap 'code=$?; if [ "$code" -ne 0 ]; then print_banner FAIL >&2; fi' EXIT
+RUNNER_LOG=''
+trap 'code=$?; [ -z "$RUNNER_LOG" ] || rm -f -- "$RUNNER_LOG"; if [ "$code" -ne 0 ]; then print_banner FAIL >&2; fi' EXIT
 
 echo '==> sim-gate [1/2]: fast static AST / WS-20 boundary checks'
 if command -v tsx >/dev/null 2>&1; then
@@ -79,7 +88,18 @@ for lane in virtual loopback; do
   fi
 done
 
-printf '==> sim-gate: running %d zero-LLM suite(s) via node --test\n' "${#SIM_TESTS[@]}"
-node --test "${SIM_TESTS[@]}"
+printf '==> sim-gate: running %d zero-LLM suite(s) via scripts/run-fast-tests.sh\n' "${#SIM_TESTS[@]}"
+RUNNER_LOG="$(mktemp "${TMPDIR:-/tmp}/kovo-sim-gate-XXXXXX")"
+bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json "${SIM_TESTS[@]/#/--file=}" | tee "$RUNNER_LOG"
+
+# The runner also passes a run that left out an excluded file or took one from the unit cache. Its GATE_FILE_MS line
+# names every file that ran, so after its PASS a suite missing from that line did not run.
+RAN_LINE="$(grep '^GATE_FILE_MS ' "$RUNNER_LOG" || true)"
+NOT_RUN=()
+for candidate in "${SIM_TESTS[@]}"; do [[ "$RAN_LINE" == *"\"$candidate\":"* ]] || NOT_RUN+=("$candidate"); done
+if [ "${#NOT_RUN[@]}" -ne 0 ]; then
+  echo "sim-gate: FAIL — ${#NOT_RUN[@]} discovered suite(s) did not run to a PASS: ${NOT_RUN[*]}" >&2
+  exit 1
+fi
 
 print_banner PASS

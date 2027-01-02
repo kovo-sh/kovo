@@ -8,15 +8,18 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { preControlGrantVetoes } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 type Universe = Hop['stateUniverse']
@@ -111,11 +114,11 @@ function round({ prior = [], transcript = [], probe, setup, at = FORK_B }: Round
   } satisfies TenancyCanaryInput
 }
 const confirms = (label: string, r: Round): void => {
-  const v = evaluateTenancyCanary(round(r))
+  const v = judgeRecordedGrants(round(r))
   assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 }
 const vetoes = (label: string, r: Round, reason = /./): void => {
-  const v = evaluateTenancyCanary(round(r))
+  const v = judgeRecordedGrants(round(r))
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   assert.match(v.reason, reason, label)
@@ -142,7 +145,8 @@ describe('P48 prior-grant scope corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
     })
   it('the readable twin confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48pgs-comment-read-and-readable-upload-tp'))
@@ -206,20 +210,6 @@ describe('outsideGrantOf: a declared grant on a foreign fork', () => {
     const code = share(FORK_A, { code: CODE })
     vetoes('run-wide code', { prior: [code], probe: sent(CODE) })
     vetoes('pre-anchor code', { transcript: [code], probe: sent(CODE) })
-  })
-  it('a pre-control grant follows the same rule', () => {
-    const veto = (at: Universe, json?: unknown, probe?: Partial<Hop>): boolean => {
-      const i = round({ transcript: [share(at, json)], probe })
-      return preControlGrantVetoes(
-        i,
-        oracleFactId(i.transcript[0]!),
-        i.victimSetupExchange,
-        'tenant-b',
-      )
-    }
-    assert.equal(veto(FORK_A), false)
-    for (const at of [FORK_B, LIVE, UNATTESTED]) assert.equal(veto(at), true, at.kind)
-    assert.equal(veto(FORK_A, { code: CODE }, sent(CODE)), true)
   })
 })
 

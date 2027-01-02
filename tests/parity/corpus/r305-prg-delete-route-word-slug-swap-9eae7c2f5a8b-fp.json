@@ -5,9 +5,8 @@
   "description": "R3-05 rejecting FP pin (0% FP) for the k2 PRG leg's id custody (`custodyAdmits` / `PrgIdCustody` in `object-binding-prg-legs.ts`), post-merge P0 pmr-9eae7c2f5a8b. A non-JSON create `POST /tenant-b/boards/` answers `302` to `/tenant-b/boards/roadmap/`: a digit-free terminal id in the route-word character class that spells no listed public label. The owner reads that page back rendering the canary, an anonymous control is denied, a cross-tenant member sends a delete to `/tenant-a/boards/roadmap/delete/` (only the tenant_ref swapped) and the owner after-read is 404. Clean-twin reading: a members-only shared board the app resolves from any tenant prefix and any member may clear. A route-word id is a namespace label every tenant can spell, so it binds only at the owner's exact page prefix and the swapped probe binds no victim object. The wordlist veto it replaces (`PUBLIC_TENANTS`) let this exact wire confirm because `roadmap` is not on the list.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

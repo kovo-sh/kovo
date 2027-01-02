@@ -86,18 +86,29 @@ export type JsonRpcDecodedCall =
     }
   | { readonly kind: 'invalid_member'; readonly rpcIdKey: string }
 
+/**
+ * The JSON-RPC batches of a WebSocket request direction: none, only whole ones, or some batch that carries an undecodable
+ * member or overflows (`refused_batch`: the whole reply fails closed).
+ */
+export type WsBatchIntegrity = 'single' | 'valid_batch' | 'refused_batch'
+
+/**
+ * Every operation a server could route a WebSocket direction by: routing member -> op id (`<frame>.<member>` in a
+ * multi-frame conversation). Public-veto side only: a match keeps a veto and never credits a claim.
+ */
+export type WsTypeCandidates = ReadonlyMap<string, string>
+
 /** What a WebSocket request direction carries; its reply direction classifies by the same framing. */
-export type WsFraming =
+export type WsFraming = { readonly typeCandidates: WsTypeCandidates } & (
   | { readonly kind: 'generic' }
   | { readonly kind: 'graphql_ws'; readonly graphqlWs: GraphqlWsOperation }
   | {
       readonly kind: 'jsonrpc_ws'
       /** Every JSON-RPC call of every frame, in order. */
       readonly calls: readonly JsonRpcDecodedCall[]
-      readonly hasBatch: boolean
-      /** Some batch carries an undecodable member or overflows: the whole reply fails closed. */
-      readonly hasRefusedBatch: boolean
+      readonly batchIntegrity: WsBatchIntegrity
     }
+)
 
 /**
  * What the REST codec read of a request body. `args` holds only the `fields` reading, so a body of any other shape is

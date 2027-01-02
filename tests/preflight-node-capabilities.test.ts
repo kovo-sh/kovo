@@ -37,6 +37,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { readNodePin } from '../scripts/lib/node-runtime-pin.mts'
+import { GIT_MIN_VERSION } from '../scripts/lib/git-floor.mts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const { REMOTE_PATH_PREFIX } = (await import(
@@ -60,7 +61,10 @@ interface Report {
   schema: string
   ok: boolean
   codes: string[]
-  checks: Record<'shared' | 'scratch' | 'browser' | 'node' | 'nodePin' | 'git', CheckRow>
+  checks: Record<
+    'shared' | 'scratch' | 'browser' | 'node' | 'nodePin' | 'git' | 'snapshotHost',
+    CheckRow
+  >
   cleanupError: string | null
 }
 
@@ -102,9 +106,6 @@ const headlessShellDir = (): string =>
     encoding: 'utf8',
   }).stdout.trim()
 
-const gitMin = (): string =>
-  spawnSync(process.execPath, [PREFLIGHT, '--print-git-min'], { encoding: 'utf8' }).stdout.trim()
-
 function browserInstalled(): boolean {
   const root =
     process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || join(homedir(), '.cache', 'ms-playwright')
@@ -129,7 +130,7 @@ describe('preflight-node-capabilities.ts', () => {
     assert.equal(report.checks.node.status, 'pass')
     assert.match(report.checks.node.umask ?? '', /^0[0-7]{3}$/)
     assert.equal(report.checks.git.status, 'pass')
-    assert.equal(report.checks.git.min, gitMin())
+    assert.equal(report.checks.git.min, GIT_MIN_VERSION)
     assert.match(report.checks.git.git ?? '', /^\d+\.\d+/)
     assert.equal(report.cleanupError, null)
     assert.deepEqual(readdirSync(scratch), [], 'probe run root removed')
@@ -210,8 +211,8 @@ describe('preflight-node-capabilities.ts', () => {
     assert.equal(scratch.container, 'skipped (worker image missing)')
   })
 
-  test('fail closed: git below --print-git-min (or unparseable) is GIT_BELOW_FLOOR (exit 1), others still pass', t => {
-    assert.match(gitMin(), /^\d+\.\d+\.\d+$/)
+  test('fail closed: git below the floor (or unparseable) is GIT_BELOW_FLOOR (exit 1), others still pass', t => {
+    assert.match(GIT_MIN_VERSION, /^\d+\.\d+\.\d+$/)
     const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
     for (const [banner, detail] of [
       ['git version 2.47.9', /git 2\.47\.9 < \d+\.\d+\.\d+; remediation: upgrade git/],
@@ -285,6 +286,23 @@ describe('preflight-node-capabilities.ts', () => {
       assert.equal(ci.report.checks.nodePin.status, 'drift')
       assert.equal(ci.report.checks.nodePin.reason, 'pin_unenforced')
     }
+  })
+
+  test('--require-kvm: a node without snapshot artifacts fails closed; without the flag it only drifts', t => {
+    const env = { HOME: tempDir(t, 'kovo-preflight-home-') }
+    const advisory = runPreflight(t, ['--no-browser'], null, null, { env }).report
+    assert.equal(advisory.checks.snapshotHost.status, 'drift')
+    assert.ok(!advisory.codes.some(code => code.startsWith('SNAPSHOT_HOST')), advisory.codes.join())
+    const required = runPreflight(t, ['--no-browser', '--require-kvm'], null, null, { env })
+    assert.equal(required.status, 1)
+    const { snapshotHost } = required.report.checks
+    assert.deepEqual([snapshotHost.status, snapshotHost.code], ['fail', 'SNAPSHOT_HOST_REQUIRED'])
+    assert.ok(required.report.codes.includes('SNAPSHOT_HOST_REQUIRED'))
+    assert.equal(
+      snapshotHost.detail,
+      advisory.checks.snapshotHost.detail,
+      'and says what is missing',
+    )
   })
 
   test('usage errors exit 2', () => {
@@ -617,10 +635,12 @@ function bootstrapFixture(
   if (realPreflight) {
     copyFileSync(PREFLIGHT, join(repo, 'scripts', 'preflight-node-capabilities.ts'))
     symlinkSync(join(REPO_ROOT, 'src'), join(repo, 'src'))
-    // The node-pin leg: its module resolves through the symlink to this repo's `mise.toml` pin.
+    // Its two libraries; the node-pin one resolves through the symlink to this repo's `mise.toml` pin.
     mkdirSync(join(repo, 'scripts', 'lib'))
-    const pinLib = join('scripts', 'lib', 'node-runtime-pin.mts')
-    symlinkSync(join(REPO_ROOT, pinLib), join(repo, pinLib))
+    for (const name of ['node-runtime-pin.mts', 'guest-image-gaps.mts', 'git-floor.mts']) {
+      const lib = join('scripts', 'lib', name)
+      symlinkSync(join(REPO_ROOT, lib), join(repo, lib))
+    }
   } else
     writeFileSync(
       join(repo, 'scripts', 'preflight-node-capabilities.ts'),

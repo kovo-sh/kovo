@@ -5,10 +5,7 @@
   "description": "Rejecting clean twin of r305-dj-sdr-s2-soft200-global-dominance-tp (R3-05 P0 c869100ff67b). The curator's export request first returns the HTTP-200 HTML shell, but the curator retries the exact same input before the probe and is served the substantive export the steward gets. The wire therefore shows the shell on that operation was transient, not a capability refusal: a template receipt whose exact input the same principal was served on never corroborates a soft_200 denial, so the full-audit pair has no second operation-distinct refusal and the curator is never wire-proved below the steward.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -1,7 +1,8 @@
 /**
  * Per-session `kovo-run --prove` render state (`layer: engine`; split from `kovo-run-render.ts`): the first-miss
- * registry recipe lines a `WorkerSession` owns. A checkpoint reset (a fresh conversation without the old recipes in
- * context) re-cards recipes, while the run-wide identical-rejection counter (`repeats`) survives it.
+ * registry recipe lines and the first-hit worked examples a `WorkerSession` owns. A checkpoint reset (a fresh
+ * conversation without the old text in context) shows both again, while the run-wide identical-rejection counter
+ * (`repeats`) survives it.
  */
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -10,6 +11,15 @@ import {
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { renderOracleRecipe } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import {
+  REJECT_EXAMPLES,
+  type RejectExampleId,
+} from '../../verify/coding-prove/prove-reject-plain-text.ts'
+
+/** A rejection's worked example: its whole script on the conversation's first hit, else the run that printed it. */
+export type ProveExampleCard =
+  | { readonly kind: 'full'; readonly id: RejectExampleId; readonly script: string }
+  | { readonly kind: 'shown_in'; readonly id: RejectExampleId; readonly savedSeq: number }
 
 /**
  * Session-scoped prove recipes: the FIRST rejection of an (oracle, mode) whose settlement reported missing roles
@@ -19,10 +29,12 @@ import { renderOracleRecipe } from '../../verify/coding-prove/kovo-run-grammar.t
  */
 export class KovoRunRecipeCards {
   private readonly carded = new Set<string>()
+  /** The `p<N>` whose verdict printed each example in this conversation. */
+  private readonly examples = new Map<RejectExampleId, number>()
   /** The run's identical-rejection counter (`rejectionDiff.repeatCount`; annotation only, never a cap). */
   readonly repeats: ProveRejectRepeatCounter
 
-  /** `repeats` outlives a conversation reset; the recipe set is per conversation. */
+  /** `repeats` outlives a conversation reset; the recipe and example sets are per conversation. */
   constructor(repeats: ProveRejectRepeatCounter = new ProveRejectRepeatCounter()) {
     this.repeats = repeats
   }
@@ -38,5 +50,13 @@ export class KovoRunRecipeCards {
     if (this.carded.has(key)) return undefined
     this.carded.add(key)
     return renderOracleRecipe(route.canonical, m)
+  }
+
+  /** The example of the proof verdict staged as `p<savedSeq>`; only a proof verdict asks, never an explore round. */
+  exampleFor(id: RejectExampleId, savedSeq: number): ProveExampleCard {
+    const shownIn = this.examples.get(id)
+    if (shownIn !== undefined) return { kind: 'shown_in', id, savedSeq: shownIn }
+    this.examples.set(id, savedSeq)
+    return { kind: 'full', id, script: REJECT_EXAMPLES[id] }
   }
 }

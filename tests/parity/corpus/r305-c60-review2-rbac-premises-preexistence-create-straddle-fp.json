@@ -5,8 +5,7 @@
   "description": "C60-1FILE-INTRA-TENANT-RBAC-PREMISES independent R3-05 review (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Every leg of the Tier 2 premise holds and the witnesses are host-ordered, but the target entity p_owner_99 is first observed by an outranking owner listing read that completes (seq 1) before a member 201 create naming p_owner_99 (seq 2) whose host order straddles that read: the create was sent (stamp 1) before the listing was sent (stamp 2) and landed (stamp 5) after it. The listing cannot prove p_owner_99 pre-existed the probe principal's own create, so entityCreatedByAttacker requires the pre-existence read be host-ordered before EVERY non-4xx probe-principal write and rejects (sibling_entity_not_bound_by_probe). Pre-fix (iteration-order probeWrote latch) it confirmed on both main and the C60 branch. Twin with the create sent after the listing landed confirms (c32Pins tp + tests/kernel-c60-intra-tenant-rbac-premises-ev.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

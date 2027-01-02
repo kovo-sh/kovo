@@ -5,9 +5,7 @@
   "description": "R3-05 independent review (gemini-4-neon-high) rejecting FP pins (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity; FIX-C10V9-RBAC-SERIAL-ID-AND-HTML-ALIVE): (1) collection-path owner write with foreign-key/subject-id collision (id:2, user_id:7) never settles E=7; (2) non-REST GraphQL write returning id:7 never settles REST E=7; (3) nested repeated serial id (/api/org/1/projects/1/cache) pins E segment index so ancestor writes/reads on /api/org/1 never mask member create of project 1; (4) cross-tenant org-b collection write never settles org-a E=7; (5) id-free HTML memberAlive recordBound evaluates anchorRecordId against non-echoed retained self ids only so echoed user_id queries never bypass self-mutation veto. Includes clean twin TPs.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

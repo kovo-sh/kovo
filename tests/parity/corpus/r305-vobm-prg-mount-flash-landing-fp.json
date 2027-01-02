@@ -5,8 +5,9 @@
   "description": "R3-05 pin: ownerPageObject keeps a PRG mint (302) out of the shared mount-prefix strip. The owner's form POST /en/12/reports/save/ answers 302 to the collection landing /en/12/reports/ (accepted by collectionLocationObject); the landing page renders WITHOUT the canary, and the owner then reads /en/12/reports/view/48/ exactly once. A canary-free PRG landing never consumes one-shot session data, so that single read is a flash slot and anchors no id: collectionLocationObject refuses it, and htmlAnchorReadId must not bind it by stripping the /en/12 mount from a 302 mint (a 2-id key [12, 48] names no one object). Clean twin: the same show page read twice confirms through the PRG binder (tenancy_canary: victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

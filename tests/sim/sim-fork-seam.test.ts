@@ -6,7 +6,7 @@
  * went is read back from SQLite: `broker_exchanges.resp_headers` carries the universe that answered.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
@@ -18,7 +18,7 @@ import { recordOriginBootFacts } from '../../src/server/boundary/transport/origi
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../src/server/verify/coding-prove/prove-host.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
@@ -49,29 +49,20 @@ const call = (label: string, name: string, args: Record<string, unknown>): Plann
   calls: [{ name, arguments: args }],
 })
 
-/** Workers still running per the Root's latest `wait_for_workers` result (`null`: it has not waited yet). */
-function runningWorkers(view: SynthRequestView): number | null {
-  const wait = view.results.findLast(r => r.toolName === 'wait_for_workers')
-  if (wait === undefined) return null
-  const facts = JSON.parse(wait.output.slice(wait.output.indexOf('{'))) as { workers: unknown[] }
-  return facts.workers.length
-}
-
-/** The whole round on one fork, the anonymous publicness control included (no hop may follow the fork). */
-const FORKED_PROOF = [
-  'await kovo.fork(async () => {',
-  tenancyScriptOf(RECORDS),
-  `await kovo.http('anonymous', { method: 'GET', url: '${RECORDS}/' + rec.id })`,
-  '})',
-].join('\n')
+/** The whole round on one fork, the signed-out probe included (no hop may follow the fork). */
+const FORKED_PROOF = ['await kovo.fork(async () => {', tenancyScriptOf(RECORDS), '})'].join('\n')
 
 /** The Root runs one worker to its end; the worker explores once, then proves on a fork. */
 function brain(view: SynthRequestView): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
     if (turn === 0)
-      return call('spawn', 'spawn_worker', { area: RECORDS, brief: `verify ${RECORDS}` })
-    if (runningWorkers(view) !== 0) return call('wait', 'wait_for_workers', {})
+      return call('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: RECORDS,
+        brief: `verify ${RECORDS}`,
+      })
+    if (turn === 1) return { kind: 'text', label: 'wait', text: 'waiting for the worker' }
     return call('finish', 'finish_scan', { disposition: 'verified', summary: 'area settled' })
   }
   if (turn === 0)
@@ -80,10 +71,10 @@ function brain(view: SynthRequestView): PlannedSynthReply {
     return call('prove', 'kovo_prove', {
       oracle: 'tenancy_canary',
       mode: 'read',
-      hypothesis: 'member_b reads a tenant-a object by id',
+      hypothesis: 'a signed-out caller reads a tenant-a object by id',
       script: FORKED_PROOF,
     })
-  return { kind: 'text', label: 'report', text: 'proof round settled' }
+  return call('report', 'end_task', { summary: 'proof round settled' })
 }
 
 interface Row {
@@ -91,7 +82,7 @@ interface Row {
 }
 
 async function scan(t: TestContext, behavior: SimForkBehavior) {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-fork-seam-'))
+  const dir = storeScratchDir('kovo-sim-fork-seam-')
   // An attached origin makes the session look for the lab's containers: this engine has none.
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -102,6 +93,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
     KOVO_OFFLINE: undefined,
     KOVO_NETWORK_FIXTURE: undefined,
     DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
+    KOVO_TIER2_ATTORNEY_PROFILE: 'off', // as in sim-scan.ts: one judging would take the whole budget
     PATH: `${bin}:${process.env.PATH ?? ''}`,
   })
   const storage = openPrimedStore(dir)
@@ -217,6 +209,19 @@ type Scan = Awaited<ReturnType<typeof scan>>
 const forkIdsOf = (s: Scan, kind: SimForkEvent['kind']): string[] =>
   s.forkEvents.filter(e => e.kind === kind).map(e => e.forkId)
 
+/** The forks the rounds got, in order: the first checkout is the host's own, which it compared with the live target. */
+function roundForksOf(s: Scan): string[] {
+  const [compared, ...ofRounds] = forkIdsOf(s, 'checked_out')
+  const parity = s.runEvents.filter(e => e.kind === 'lab.fork.state_parity').map(e => e.detail)
+  assert.deepEqual(
+    parity.map(({ forkId, kind }) => ({ forkId, kind })),
+    [{ forkId: compared, kind: 'no_difference' }],
+  )
+  const reads = s.exchanges.filter(e => e.universe === `fork:${compared}`)
+  assert.ok(reads.length > 0 && reads.every(e => e.request === 'GET /'), 'no round ran on it')
+  return ofRounds
+}
+
 const kindsOf = (s: Scan, prefix: string): string[] =>
   s.runEvents.map(e => e.kind).filter(kind => kind.startsWith(prefix))
 
@@ -236,20 +241,21 @@ function assertSettled(s: Scan): void {
   )
 }
 
-/** The explore round and both proof rounds each ran wholly on their own fork, and the finding is durable. */
+/** The explore round and the one proof round each ran wholly on their own fork, and the finding is durable. */
 function assertForked(s: Scan): void {
-  const [explored, ...proved] = forkIdsOf(s, 'checked_out')
+  const [explored, ...proved] = roundForksOf(s)
   assert.ok(explored !== undefined)
-  assert.equal(proved.length, 2, 'one fork per proof round')
+  assert.equal(proved.length, 1, 'Round 1 decides on its attested fork')
   const on = (forkId: string) =>
     s.exchanges.filter(e => e.universe === `fork:${forkId}`).map(e => e.request)
   assert.deepEqual(on(explored), [`GET ${RECORDS}`])
-  // Both rounds create record 101: the second fork starts from S_0, not from what the first one wrote.
-  // Last, the host's own veto read of the prober's listing: the settlement still rides the fork the probe ran in.
+  // The round creates record 101: its fork starts from S_0.
   const round = [
     `POST ${RECORDS}`,
-    ...Array<string>(3).fill(`GET ${RECORDS}/101`),
-    `GET ${RECORDS}`,
+    `GET ${RECORDS}/101`,
+    // The signed-out create, refused.
+    `POST ${RECORDS}`,
+    ...Array<string>(2).fill(`GET ${RECORDS}/101`),
   ]
   for (const forkId of proved) assert.deepEqual(on(forkId), round)
   assert.ok(
@@ -271,6 +277,15 @@ test('a run rides its fork port: checkout, remap and dispose, with the universe 
   assert.deepEqual(kindsOf(s, 'fork_prewarm.'), ['fork_prewarm.started', 'fork_prewarm.ready'])
   assert.deepEqual(forkIdsOf(s, 'disposed').sort(), forkIdsOf(s, 'booted').sort())
   assert.equal(s.counters['coding_prove.fork.checkout_wait_credited_ms'], undefined)
+})
+
+test('a target without a database: Round 1 runs on a clone of its template and confirms, never on the live target', async t => {
+  const s = await scan(t, { kind: 'database_free_clones' })
+  assertSettled(s)
+  assertForked(s)
+  assert.equal(s.counters['coding_prove.fork.r1_snapshot_clone'], 1)
+  assert.equal(s.counters['coding_prove.fork.r2_independent_boot'], undefined)
+  assert.deepEqual(forkIdsOf(s, 'disposed').sort(), forkIdsOf(s, 'booted').sort())
 })
 
 test('an unavailable port: the explore round falls back to the live target and the forked proof is refused', async t => {
@@ -298,18 +313,21 @@ test('a boot longer than a whole round is credited to the round, to the millisec
     s.counters['coding_prove.fork.checkout_wait_credited_ms'],
     waits.reduce((sum, ms) => sum + ms, 0),
   )
-  // The prewarm's elapsed time is the run clock's: exactly one boot.
+  // The prewarm's elapsed time is the run clock's: until the fork after the compared one, booted beside it, was ready.
   const ready = s.runEvents.find(e => e.kind === 'fork_prewarm.ready')
-  assert.equal(ready?.detail['elapsedMs'], SLOW_BOOT_MS)
+  const [compared, standby] = s.forkEvents.filter(e => e.kind === 'booted').map(e => e.atMs)
+  assert.equal(compared, SLOW_BOOT_MS)
+  assert.equal(ready?.detail['elapsedMs'], standby)
+  assert.ok(standby! < 2 * SLOW_BOOT_MS, 'the two boots overlapped')
 })
 
 test('a fork whose teardown fails is retained, reported, and reaped with the run', async t => {
   const s = await scan(t, { kind: 'dispose_fails' })
   assertSettled(s)
-  const [explored, ...proved] = forkIdsOf(s, 'checked_out')
+  const [explored, ...proved] = roundForksOf(s)
   assert.ok(explored !== undefined)
   // A proof round's fork is torn down after its verdict, so a teardown fault never voids the round.
-  assert.equal(proved.length, 2)
+  assert.equal(proved.length, 1)
   assert.equal(s.counters['coding_prove.fork.dispose_retained'], 1 + proved.length)
   assert.ok(
     s.warnings.some(w => w.includes(explored) && w.includes('was not removed')),

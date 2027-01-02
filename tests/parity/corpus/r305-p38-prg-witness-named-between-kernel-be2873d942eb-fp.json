@@ -6,8 +6,7 @@
   "description": "R3-05 independent-review FP pin (P38 witness-id veto boundary). The confirming two-create witness shape (distinct fresh ids, identical nav chrome at the id slot, a minted witness canary read twice outside its flash slot), but a non-owner page listing the witness id as a bare markup value is host-UNORDERED with the witness create (its host-order window overlaps the create's). That sighting lies outside the create's scoped fresh-mint vetting (a bare attribute value is no address under the sibling-create scope) and is not surely before the witness create, so the namedBetween lower bound must still veto it: the witness never binds and the nav link at the id slot refuses the bind (victim_object_binding_missing). Pins the inclusive lower bound of the namedBetween window.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

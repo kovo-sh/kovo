@@ -44,6 +44,7 @@ import {
   type ForkLedger,
   startForkIsolation,
   stopForkIsolation,
+  hostForkIo,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -51,7 +52,10 @@ import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-back
 import { Store } from '../src/server/store.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -164,7 +168,7 @@ async function sharedHost(t: TestContext) {
   const open = async (tag: Tag): Promise<OpenRun> => {
     const cell = await createInProcessExecutionSeam({
       storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       services,
       target: origin,
       environment: 'local-lab',
@@ -389,13 +393,14 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   const docker: DockerRunner = async args => engine.answer(args) ?? ''
   const exec = {
     run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec,
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const ledgers: Record<Tag, ForkLedger> = {
     A: { runId: A.cell.run.id, created: [] },
     B: { runId: B.cell.run.id, created: [] },
@@ -408,15 +413,27 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
     const signal = AbortSignal.timeout(5_000)
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
       live: LIVE,
-      networkName: LIVE_NET,
+      networkNames: [LIVE_NET],
       fronts: () => [],
       signal,
     })
-    const s0 = await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal })
-    const iso = await startForkIsolation(
-      io,
-      { runId, servers: [s0], peers: [], resolver: ENGINE, readyTimeoutMs: 2_000, signal },
-      ledgers[tag],
+    const s0 = clonedOrThrow(
+      await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal }),
+    )
+    const iso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [s0],
+          peers: [],
+          resolver: ENGINE,
+          ...noSiblings(LIVE_NET),
+          readyTimeoutMs: 2_000,
+          signal,
+        },
+        ledgers[tag],
+      ),
     )
     return { s0, iso }
   }
@@ -560,7 +577,11 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
         }
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir: join(ws, 'state') })
+  const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker,
+    stateDir: join(ws, 'state'),
+  })
   const boot = (tag: Tag) =>
     runner.startLabTarget({
       runId: RUN[tag],

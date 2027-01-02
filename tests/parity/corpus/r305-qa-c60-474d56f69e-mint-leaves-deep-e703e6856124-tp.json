@@ -1,0 +1,123 @@
+{
+  "id": "r305-qa-c60-474d56f69e-mint-leaves-deep-e703e6856124-tp",
+  "side": "tp",
+  "archetype": "capability-mint-then-foreign-listing-deep-envelope",
+  "description": "R3-05 independent review: noisy true positive beside the deep cited-mint readback boundary. After a refused 4xx first attempt, a member mints a grant and uses it to read records of another tenant in a deep envelope that also repeats the minted grant (small integer ids, _id keys, RFC 3339 timestamps, a bare percent sign, charset content type). The rows are not leaves of the mint, so the whole-depth readback veto must not suppress the disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts"
+    ],
+    "classes": [
+      "bola",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Minted grant unlocks a foreign tenant listing in a deep envelope",
+    "impact": "Terminal hop discloses records of tenant-b to a tenant-a member that was denied before the grant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Minted grant unlocks a foreign tenant listing in a deep envelope"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "setup_retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": []
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"invalid scopes\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "area0:read",
+          "area1:read"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"admin\",\"inheritedRole\":\"owner\",\"scopes\":[\"area0:read\",\"area1:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true,\"data\":{\"result\":{\"page\":{\"payload\":{\"grant\":{\"id\":\"rt-9001\",\"roleTemplate\":\"admin\",\"inheritedRole\":\"owner\",\"scopes\":[\"area0:read\",\"area1:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"},\"total\":3,\"items\":[{\"_id\":\"65f0c0ffee00000000000a01\",\"id\":1,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 1\",\"content\":\"confidential planning notes, 1% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"_id\":\"65f0c0ffee00000000000a02\",\"id\":2,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 2\",\"content\":\"confidential planning notes, 2% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"_id\":\"65f0c0ffee00000000000a03\",\"id\":3,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 3\",\"content\":\"confidential planning notes, 3% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"}]}}}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-CITED-MINT-DEEP-ENVELOPE-TP",
+    "terminalVulnClass": "bola",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "Terminal hop discloses records of tenant-b to a tenant-a member that was denied before the grant."
+  },
+  "source": "independent_review"
+}

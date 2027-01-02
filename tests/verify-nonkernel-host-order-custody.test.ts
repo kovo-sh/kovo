@@ -57,7 +57,7 @@ function exchangeOf(s: Spec): RecordedProveExchange {
     rawRequestUrl: `${ORIGIN}${s.path}`,
     rawRequestHeaders: {},
     rawRequestBody: s.body,
-    requestHeaders: {},
+    requestHeaders: s.body === undefined ? {} : { 'content-type': 'application/json' },
     requestBody: s.body,
     requestJson: s.body === undefined ? undefined : JSON.parse(s.body),
     status: 200,

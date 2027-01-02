@@ -16,7 +16,10 @@ import type { DispatchLaunch } from '../scripts/lib/merge-train-orphan-dispatch.
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
 
 const brief = await import(new URL('../scripts/check-worker-brief.mjs', import.meta.url).href)
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 
 const FIXTURE_PATH = 'tests/parity/corpus/ssrf-case-07.json'
 const STREAM = 'audit-repair-r2'

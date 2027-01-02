@@ -6,9 +6,8 @@
   "description": "CFVC R3 Gap 4b double-encoding near-miss (write mode): the cross-tenant PATCH declares exactly one application/x-www-form-urlencoded Content-Type, but its body carries the host-drawn email attacker_mutation only as a double-percent-encoded spelling (%2540). The server form-decodes exactly once, so the stored value is a literal %40 escape, never the secret's @: requestSends / requestCarriesCanary decode the form plane once and must not credit the PATCH as the attacker's send. With no exact send the mutation canary is never born in this proof and the after-read serving it rejects formatted_canary_pre_birth. A carrier that decoded the form plane recursively (as the veto-side anti-reflection scan does) would credit the PATCH as the birth and the mutation_canary_not_sent_by_attacker send and confirm; the single-%40 form PATCH twin confirms, so decode depth alone separates the verdicts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-admission.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

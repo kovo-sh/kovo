@@ -26,6 +26,7 @@ import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 const NOT_ATTESTED: ArmedVisitFacts = {
   hydration: QUIESCED_HYDRATION,
   renderedMarkupCarriesNonce: false,
+  renderedMarkupTruncated: false,
   callback: null,
   callbackCount: 0,
   callbacks: [],
@@ -123,7 +124,9 @@ function host(
     exchanges,
     personas: ['alice', 'bob'],
     credentialOf: p => p,
+    declaredPrivilegeOf: () => 'low',
     port,
+    log: undefined,
     budget: { remainingMs },
     attestationNonce: 'sweep-nonce-0123456789abcdef',
     emitCounter: name => void counters.push(name),
@@ -137,7 +140,7 @@ describe('cross-principal render sweep', () => {
     const { port, visits } = fakePort(clock, () => ({}))
     const ledger = [exchange('alice', 'GET', '/comments'), exchange('bob', 'GET', '/comments')]
     const { h, counters } = host(ledger, port)
-    const twins = await capturePrewriteTwins(h, 'alice')
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     const write = exchange('alice', 'POST', '/comments', 201)
     ledger.push(write, exchange('alice', 'GET', '/comments/42'))
     clock.now = 1_500
@@ -174,7 +177,7 @@ describe('cross-principal render sweep', () => {
     )
     const ledger = [exchange('alice', 'GET', '/feed'), exchange('bob', 'GET', '/feed')]
     const { h } = host(ledger, port)
-    const twins = await capturePrewriteTwins(h, 'alice')
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     const write = exchange('alice', 'POST', '/feed', 201)
     ledger.push(write)
     afterWrite = true
@@ -320,7 +323,7 @@ describe('cross-principal render sweep', () => {
       exchange('bob', 'GET', '/denied', 403),
     ]
     const { h } = host(ledger, port)
-    const twins = await capturePrewriteTwins(h, 'alice')
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     assert.ok(twins)
     const fetchedByBob = [`${ORIGIN}/both`, `${ORIGIN}/items/12345`, `${ORIGIN}/search?q=x`]
     assert.deepEqual([...twins.of('bob').keys()], fetchedByBob)
@@ -331,12 +334,56 @@ describe('cross-principal render sweep', () => {
     )
   })
 
+  it('(c) counts every pre-write twin it drops by reason, and none it captured', async () => {
+    const { port } = fakePort({ now: 1_000 }, (_p, url) => {
+      if (url.endsWith('/unsafe')) return { wire: [{ method: 'POST', url: `${ORIGIN}/seen` }] }
+      return url.endsWith('/broken') ? { failed: true } : {}
+    })
+    const ledger = ['/unsafe', '/broken', '/ok'].map(path => exchange('bob', 'GET', path))
+    const dropped = async (remainingMs?: () => number | null) => {
+      const { h, counters } = host(ledger, port, remainingMs)
+      const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
+      const name = 'coding_prove.browser_render_sweep.prewrite_twin_dropped.'
+      assert.ok(counters.every(c => c.startsWith(name)))
+      return { kept: twins?.of('bob').size, reasons: counters.map(c => c.slice(name.length)) }
+    }
+    assert.deepEqual(await dropped(), { kept: 1, reasons: ['wire_unsafe_method', 'visit_failed'] })
+    assert.deepEqual(await dropped(() => 0), { kept: 0, reasons: ['budget_exhausted'] })
+    assert.deepEqual(await dropped(() => null), { kept: 0, reasons: ['round_clock_unarmed'] })
+  })
+
+  it('(c) twins of pages the round read leave the write room for as much as one more visit', async () => {
+    const clock = { now: 0 }
+    const { port, visits } = fakePort(clock, () => ({}))
+    const tookMs: number[] = []
+    const timed: RenderSweepBrowserPort = {
+      visit: async req => {
+        const from = clock.now
+        clock.now += 95
+        const visit = await port.visit(req)
+        tookMs.push(clock.now - from)
+        return visit
+      },
+    }
+    const ledger = Array.from({ length: 40 }, (_, i) => exchange('bob', 'GET', `/page-${i}`))
+    const { h, counters } = host(ledger, timed, () => Math.max(0, 1_000 - clock.now))
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
+    const leftMs = 1_000 - clock.now
+    const longestMs = Math.max(...tookMs)
+    assert.ok(leftMs >= longestMs, `left ${leftMs}ms, one visit took ${longestMs}ms`)
+    // It stops for the write alone: one more visit would have left less than that.
+    assert.ok(leftMs < 2 * longestMs, `left ${leftMs}ms, one visit took ${longestMs}ms`)
+    assert.equal(twins?.of('bob').size, visits.length)
+    assert.equal(counters.length, 40 - visits.length)
+    assert.ok(counters.every(c => c.endsWith('.prewrite_twin_dropped.left_to_write')))
+  })
+
   it('(c) twins captured after the write reached the ledger never pair', async () => {
     const { port } = fakePort({ now: 1_000 }, () => ({}))
     const write = exchange('alice', 'POST', '/both', 201)
     const ledger = [exchange('alice', 'GET', '/both'), exchange('bob', 'GET', '/both'), write]
     const { h } = host(ledger, port)
-    const late = await capturePrewriteTwins(h, 'alice')
+    const late = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     const res = await sweepCrossPrincipalRenders(
       h,
       { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },

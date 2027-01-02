@@ -21,7 +21,10 @@ import {
   type LedgerRecord,
 } from '../scripts/lib/post-merge-review-ledger.mts'
 
-const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
+const q = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const LINT = new URL('../scripts/check-worker-brief.mjs', import.meta.url).pathname
 const STREAM = 'app-cutover-real-r2'
 const BRANCH = `agents/${STREAM}`
@@ -39,6 +42,7 @@ function fixture(
   t: TestContext,
   claimedP0s: readonly string[] = [],
   gateLog: string | null = null,
+  globs: readonly string[] = ['src/**'],
 ) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-orphan-cutover-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -74,7 +78,7 @@ function fixture(
   git('commit', '-q', '-m', 'cutover')
   const sha = git('rev-parse', 'HEAD')
   git('checkout', '-q', 'main')
-  const lease = { kind: 'owner', globs: ['src/**'], allowLedgers: false }
+  const lease = { kind: 'owner', globs, allowLedgers: false }
   q.enqueueBranch({ branch: BRANCH, sha, stream: STREAM, lease, claimedP0s }, { file, env })
   const ticket = () =>
     q.readQueue(file).entries.find((e: { branch: string }) => e.branch === BRANCH)
@@ -146,6 +150,17 @@ test('a -cutover repair brief carries a branch-path Deliverable Check the brief 
   const rejected = lint(bare)
   assert.equal(rejected.status, 1)
   assert.match(rejected.stdout, /deliverable-check-required/)
+})
+
+test('a lease that names a kernel file keeps the kernel flag before the branch touches one', t => {
+  const f = fixture(t, [], null, ['src/**', 'src/server/kernel/rule.ts'])
+  assert.equal(f.sweep([]).length, 1, f.says.join('\n'))
+  const { args } = f.launches[0]!
+  assert.ok(args.includes('--kernel-review'))
+  assert.equal(JSON.parse(readFileSync(args[1]!, 'utf8')).jobs[0].allowKernel, true)
+  const plain = fixture(t)
+  plain.sweep([])
+  assert.ok(!plain.launches[0]!.args.includes('--kernel-review'))
 })
 
 test("the original brief's Deliverable Check is copied verbatim from a live dispatcher's job list", t => {

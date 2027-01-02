@@ -12,7 +12,8 @@ import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
-import { type FetchRedirectMode, normalizeFetchInit } from './prove-fetch-init.ts'
+import { type CsrfBinding, parseCsrfBinding } from './prove-csrf-binding.ts'
+import { type FetchRedirectMode, KOVO_HTTP_USAGE, normalizeFetchInit } from './prove-fetch-init.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import {
@@ -36,19 +37,12 @@ import {
 } from '../../protocol/request-body-encoder.ts'
 
 export * from './prove-handle-subst.ts'
+export { KOVO_HTTP_OPTION_KEYS } from './prove-fetch-init.ts'
 export { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 export {
   buildProveSandboxGlobals,
   type ProveScriptGlobals,
 } from './prove-sandbox-realm-membrane.ts'
-
-const KOVO_HTTP_REQ_FIELDS =
-  'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
-  'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "skipOrigin?, csrf?: 'omit', redirect?: 'manual' | 'error' | 'follow'"
-const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url | URL | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | ` +
-  'kovo.http(persona, { url, ... }) | kovo.http({ persona, url, ... }); persona = a persona id or a KovoUser'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
@@ -63,6 +57,8 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly skipOrigin?: boolean | undefined
   /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
   readonly csrf?: RuntimeCsrfMode | undefined
+  /** Return a 429 as-is and never wait out a Retry-After before this request (`prove-rate-limit-probe.ts`). */
+  readonly raw429?: boolean | undefined
   /** Host-owned settlement tag of a host arm send (never script-supplied: `kovo.http` takes no `role` option). */
   readonly role?: string | undefined
 }
@@ -74,30 +70,17 @@ interface NormalizedProveHttpCall {
   readonly redirect: FetchRedirectMode
 }
 
-/** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
-const KOVO_HTTP_OPTIONS = {
-  url: true,
-  method: true,
-  headers: true,
-  query: true,
-  cookies: true,
-  body: true,
-  json: true,
-  form: true,
-  bodyBase64: true,
-  multipart: true,
-  skipOrigin: true,
-  csrf: true,
-  redirect: true,
+/** A `user.fetch` call: `csrf` is what the script wrote, a declared token binding included (`req.csrf` never holds one). */
+interface NormalizedUserFetchCall extends NormalizedProveHttpCall {
+  readonly csrf: RuntimeCsrfMode | CsrfBinding | undefined
 }
-export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
 }
 
 function misuse(problem: string): ProveSandboxApiMisuseError {
-  return new ProveSandboxApiMisuseError(`kovo.http: ${problem}`, KOVO_HTTP_USAGE)
+  return new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, KOVO_HTTP_USAGE)
 }
 
 function isSet(raw: Record<string, unknown>, key: string): boolean {
@@ -119,7 +102,7 @@ export function asMisuse<T>(fn: () => T): T {
     if (err instanceof RequestCarrierError) throw misuse(err.problem)
     if (err instanceof ProveHttpBodyError) {
       throw new ProveSandboxApiMisuseError(
-        `kovo.http: ${err.message}`,
+        `user.fetch: ${err.message}`,
         KOVO_HTTP_USAGE,
         err.reasonCode,
       )
@@ -210,12 +193,23 @@ function requestShapeOf(args: readonly unknown[]): {
 
 /** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`
  *  (the senders resolve a `URL` to its href at the call, `urlArgumentOf`);
- *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. */
+ *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. A caller that sends exactly
+ *  one request (a `kovo.sync` arm) cannot read a token first, so a declared `csrf` binding is refused. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
+  const { csrf, ...call } = normalizeUserFetchCall(...args)
+  if (typeof csrf === 'object')
+    throw misuse(
+      "\"csrf\" must be 'auto' or 'omit' in kovo.sync; a { from, to } binding works on a plain user.fetch or jar.fetch",
+    )
+  return call
+}
+
+/** {@link normalizeProveHttpCall} for the sender that resolves a declared `csrf` binding (`bindCsrfRequest`). */
+export function normalizeUserFetchCall(...args: unknown[]): NormalizedUserFetchCall {
   return normalizeHttpArgs(args)
 }
 
-function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
+function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
   const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
@@ -226,8 +220,6 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
     throw misuse('persona must be a non-empty string')
   }
   const raw = normalizeFetchInit(shaped, misuse)
-  const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
-  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0)
     throw misuse('url must be a non-empty string')
@@ -250,9 +242,10 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   }
   const headerFields = new Map<string, string>()
   for (const [k, v] of realmHeaders ?? Object.entries(rawHeaders ?? {})) {
+    if (v === undefined) continue
     // Only a host primitive is ever coerced; a record (a structured mint, a nested object, a function stand-in) never
     // is (its `toString` / `valueOf` would run here): name the field to send instead.
-    if (v === null || v === undefined || isPrimitive(v)) headerFields.set(k, String(v))
+    if (v === null || isPrimitive(v)) headerFields.set(k, String(v))
     else throw misuse(`"headers.${k}" must be a string, number, or boolean`)
   }
   const headers = Object.fromEntries(headerFields)
@@ -262,9 +255,10 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   const skipOrigin = raw['skipOrigin']
   if (isSet(raw, 'skipOrigin') && typeof skipOrigin !== 'boolean')
     throw misuse('"skipOrigin" must be a boolean')
-  const csrf = raw['csrf']
-  if (isSet(raw, 'csrf') && csrf !== 'auto' && csrf !== 'omit')
-    throw misuse("\"csrf\" must be 'auto' or 'omit'")
+  const csrf = csrfOptionOf(raw['csrf'])
+  const raw429 = raw['raw429']
+  if (isSet(raw, 'raw429') && typeof raw429 !== 'boolean')
+    throw misuse('"raw429" must be a boolean')
   assertNoForgedMintHandle(url, 'url')
   for (const v of Object.values(headers)) assertNoForgedMintHandle(v, 'a header')
   if (body !== undefined) assertNoForgedMintHandle(body, 'the body')
@@ -276,6 +270,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   return {
     persona,
     redirect: raw.redirect,
+    csrf,
     req: {
       url,
       headers,
@@ -285,8 +280,16 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(typeof skipOrigin === 'boolean' ? { skipOrigin } : {}),
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
+      ...(typeof raw429 === 'boolean' ? { raw429 } : {}),
     },
   }
+}
+
+function csrfOptionOf(raw: unknown): RuntimeCsrfMode | CsrfBinding | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (raw === 'auto' || raw === 'omit') return raw
+  if (isPlainObject(raw)) return parseCsrfBinding(raw)
+  throw misuse("\"csrf\" must be 'auto' or 'omit', or a { from, to } binding")
 }
 
 /** The host's opaque mint-handle grammar (`prove-handle-subst.ts`), anchored at one index. */
@@ -308,8 +311,12 @@ export function assertNoForgedMintHandle(text: string, field: string): void {
   for (let at = text.indexOf(p); at !== -1; at = text.indexOf(p, at + p.length)) {
     MINT_HANDLE_AT_RE.lastIndex = at
     if (!MINT_HANDLE_AT_RE.test(text)) {
+      // Quoted up to its closing `__`, else up to whitespace or a string delimiter.
+      // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
+      const forged = /^__KOVO_MINT_(?:[^\s"'`\\]*?__|[^\s"'`\\]*)/.exec(text.slice(at))?.[0] ?? p
       throw new ProveSandboxApiMisuseError(
-        `${field} carries a ${p}... token kovo.mint never returned (an unminted placeholder or an edited handle)`,
+        `${field} carries ${JSON.stringify(forged)}, a ${p}... token kovo.mint never returned (an unminted ` +
+          `placeholder or an edited handle; a real handle matches ${p}<16+ hex>__)`,
         FORGED_HANDLE_USAGE,
       )
     }

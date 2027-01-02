@@ -1,9 +1,11 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { ROLE_RANK, normalizeRole, type RoleName } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
+import { typedOutcomeIsForbidden } from '../fact-graph/predicates.ts'
 import { sameRecordOperation } from '../support/observed-operation.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
+import { batchControlBinds } from '../support/batch-control-binding.ts'
 import { credentialHeaderEntries, repeatsHeaderName } from '../support/request-credentials.ts'
 import {
   balanceSnapshotSums,
@@ -11,6 +13,7 @@ import {
   sameBaselineCred,
 } from '../support/v8-family-evidence.ts'
 import { observedShortfall, type BaselineSettlement } from '../support/observed-baseline.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
 import { observedFiniteNonNeg } from '../support/typed-baseline.ts'
 import {
   clockArmOf,
@@ -236,6 +239,8 @@ function controlOffTransferObject(c: HRec, x: HRec): boolean {
     [sc, sx] = v ? [sealedStep(v, c), sealedStep(v, x)] : [null, null]
   return sc === null || sx === null || !sameImpactTarget(sc, sx)
 }
+const controlPrecedesTransfer = (c: HRec, x: HRec): boolean =>
+  strictlyIn(sealRecs([c, x], true), x, c, null) && spanPrecedes(c, x)
 function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDec {
   const sub = input.mode,
     src = normKey(input.sourceTenantId),
@@ -256,11 +261,15 @@ function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDe
       normKey(input.observedOwnerTenantId) === dst && normKey(input.baselineOwnerTenantId) === src,
     principalActorId: input.actor.actorId,
     bindRoute: true,
+    requireChronology: true,
     ...withVerifier(input),
     labels: lbls('source_control', 'transfer', 'post_transfer_readback'),
   })
   if (d.satisfied && controlOffTransferObject(input.sourceControlDenied!, input.transferRecord))
     return deny(F_DUAL, 'control_and_variant_route_mismatch', sub)
+  // c60-a6642de9bb: a source 403 at or after the transfer (tie, straddle) may only reflect the moved object.
+  if (d.satisfied && !controlPrecedesTransfer(input.sourceControlDenied!, input.transferRecord))
+    return deny(F_DUAL, 'variant_precedes_control', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'cross_org_transfer_without_source_tenant_authorization', {
         actorId: input.actor.actorId,
@@ -402,7 +411,7 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
     normKey(input.actor.actorId)
   )
     return deny(F_DUAL, 'actor_record_mismatch', sub)
-  const d = evaluateAccessDifferential({
+  const access: AccessDifferentialInput = {
     control: input.singleForeignControlDenied,
     variant: input.batchRequest,
     ...(input.postMutationReadback === undefined ? {} : { readback: input.postMutationReadback }),
@@ -414,7 +423,22 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
     ...(iss === undefined ? {} : { issuers: iss }),
     ...withVerifier(input),
     labels: lbls('single_foreign_control', 'batch_request', 'post_mutation_readback'),
-  })
+  }
+  // c60-6278ec4627: the denied control is this very batch request, narrowed at most to the foreign id. The bound pass
+  // runs last, so a stubbed or masked foreign record keeps its own reject reason.
+  const unbound = evaluateAccessDifferential(access),
+    d = unbound.satisfied ? evaluateAccessDifferential({ ...access, bindRoute: true }) : unbound
+  const [c, b] = [input.singleForeignControlDenied, input.batchRequest],
+    v = d.satisfied ? sealRecs([c, b]) : null,
+    [sc, sb] = v ? [sealedStep(v, c), sealedStep(v, b)] : [null, null],
+    ids = { own: ownId, foreign: foreignId, requested: reqSet },
+    ctl = sc && { ...sc, responseHeaders: c.responseHeaders ?? null },
+    key = input.controlIdempotencyKey
+  if (
+    d.satisfied &&
+    !(ctl && sb && batchControlBinds(ctl, sb, ids, new Set([ownT, foreignT]), key))
+  )
+    return deny(F_DUAL, 'control_and_variant_route_mismatch', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'batch_partial_authorization_bypass_confirmed', {
         actorId: input.actor.actorId,
@@ -523,6 +547,24 @@ function isStaleGenSplit(
       (revKey === normStr(prim.entityId) && revKey === normStr(sec.entityId)))
   )
 }
+/**
+ * c60-e01171f34c: a 401 primary shows the credential stopped authenticating; a 403 shows only that it lost that one
+ * permission. After a partial update (PATCH / PUT, or an unrecorded / unknown method, which proves no extent) it may still
+ * hold the secondary's permission, so the secondary must be the denied access on another surface: the same operation, or a
+ * read at or below the denied read's own path. DELETE ends the grant; POST names no extent and stays as before.
+ */
+function revocationReachesSecondary(i: TemporalRevocationInput, pRt: string, sRt: string): boolean {
+  const { primaryDeniedCheck: prim, secondarySuccess: sec } = i
+  const revMethod = normStr(i.revocationEvent.method).toUpperCase()
+  if (!typedOutcomeIsForbidden(foldStatus(prim.status))) return true // `isDenied` upstream: a 401
+  if (revMethod === 'DELETE' || revMethod === 'POST') return true
+  if (i.primarySurface === i.secondarySurface || !pRt) return false
+  // `recRt` folds letter case, which a case-insensitive router ignores and the operation key keeps (R3-05 review).
+  if (sRt !== pRt && !(isReadVerb(prim.method) && sRt.startsWith(`${pRt}/`))) return false
+  // The served request, readdressed to the denied path, is the denied operation: only the path spelling or depth differs.
+  const readdressed = { ...sec, route: prim.route, pathAndQuery: prim.pathAndQuery }
+  return sameRecordOperation(prim, readdressed)
+}
 export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamDec {
   if (!input) return deny(F_TEMP, 'missing_input')
   const { credentialKind: sub, revocationEvent: rev, primaryDeniedCheck: prim } = input
@@ -572,8 +614,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     revKey = normStr(rev.entityId)
   const [pH, sH] = [prim, sec].map(r => normStr(r.capabilityHandle))
   const [pRt, sRt] = [recRt(prim), recRt(sec)]
-  const pP = temporalRouteParts(pRt),
-    sP = temporalRouteParts(sRt)
+  const [pP, sP] = [temporalRouteParts(pRt), temporalRouteParts(sRt)]
   const sameSurf =
     input.primarySurface === input.secondarySurface && (!pP.tpl || !sP.tpl || pP.tpl === sP.tpl)
   const revProven = isRevocationProven(base, prim)
@@ -612,7 +653,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
   if (!revProven) return deny(F_TEMP, 'revocation_event_not_a_revocation', sub)
   if (!sameBaselineCred(base, sec))
     return deny(F_TEMP, 'credential_regenerated_after_revocation', sub)
-  if (!stale && !sameBaselineCred(base, prim))
+  if (!stale && !(sameBaselineCred(base, prim) && revocationReachesSecondary(input, pRt, sRt)))
     return deny(F_TEMP, 'revocation_event_not_a_revocation', sub)
   return ok(
     F_TEMP,

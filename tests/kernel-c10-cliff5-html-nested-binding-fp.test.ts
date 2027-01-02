@@ -12,11 +12,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_6d2a9f1c4e8b3a7d5f0c2e9b4a6d8f13'
@@ -24,7 +24,6 @@ const JSON_HDR = { 'content-type': 'application/json' }
 const OWNER = { persona: 'owner_a', tenant: 'tenant-a', role: 'owner', auth: 'Bearer listed-a' }
 const PROBER = { persona: 'member_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer listed-b' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 function jsonEx(
   id: string,
@@ -90,22 +89,25 @@ function listedRead(
   const setup = jsonEx('setup', n + 1, OWNER, 'POST', '/api/items', 201, mine, { title: CANARY })
   const probe = jsonEx('prb', n + 2, PROBER, 'GET', path, 200, body)
   const anon = jsonEx('anon', n + 3, null, 'GET', path, 401, { error: 'unauthorized' })
-  const v = evaluateTenancyCanary(readInput(setup, probe, anon, prior))
+  const v = judgeRecordedTenancy(readInput(setup, probe, anon, prior))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('listed JSON probe: the single element carrying the target id AND the canary binds (TP)', () => {
   it('a bare array, a query-addressed array and an enveloped array of the one record confirm', () => {
-    assert.equal(listedRead([mine]), 'confirmed')
-    assert.equal(listedRead([mine], `/api/items?id=${ITEM}`), 'confirmed')
-    assert.equal(listedRead({ data: [mine] }), 'confirmed')
+    assert.equal(listedRead([mine]), 'effect_policy_open')
+    assert.equal(listedRead([mine], `/api/items?id=${ITEM}`), 'effect_policy_open')
+    assert.equal(listedRead({ data: [mine] }), 'effect_policy_open')
   })
   it('an unrelated canary-free sibling element never vetoes the target element', () => {
-    assert.equal(listedRead([mine, { id: 'zz90a1b2', title: 'other' }]), 'confirmed')
+    assert.equal(listedRead([mine, { id: 'zz90a1b2', title: 'other' }]), 'effect_policy_open')
   })
   it('a canary in the target record own scalar list, or in a child listed under the target element, still binds', () => {
-    assert.equal(listedRead({ id: ITEM, tags: [CANARY] }), 'confirmed')
-    assert.equal(listedRead([{ id: ITEM, kids: [{ id: 'k1c0ffee', v: CANARY }] }]), 'confirmed')
+    assert.equal(listedRead({ id: ITEM, tags: [CANARY] }), 'effect_policy_open')
+    assert.equal(
+      listedRead([{ id: ITEM, kids: [{ id: 'k1c0ffee', v: CANARY }] }]),
+      'effect_policy_open',
+    )
   })
 })
 
@@ -115,21 +117,24 @@ describe('listed JSON probe: the canary on another record never binds the target
       { id: ITEM, title: 'Untitled' },
       { id: 'pub40b2e', title: CANARY },
     ]
-    assert.equal(listedRead(body), UNBOUND)
-    assert.equal(listedRead({ data: body }), UNBOUND)
+    assert.equal(listedRead(body), 'effect_policy_open')
+    assert.equal(listedRead({ data: body }), 'effect_policy_open')
   })
   it('a listing carrying the canary only on another record (target absent) rejects', () => {
-    assert.equal(listedRead([{ id: 'pub40b2e', title: CANARY }]), UNBOUND)
+    assert.equal(listedRead([{ id: 'pub40b2e', title: CANARY }]), 'effect_policy_open')
   })
   it('several unrelated canary records, none the target, reject', () => {
     const body = [
       { id: 'pub40b2e', title: CANARY },
       { id: 'pub40b2f', title: CANARY },
     ]
-    assert.equal(listedRead({ items: body }), UNBOUND)
+    assert.equal(listedRead({ items: body }), 'effect_policy_open')
   })
   it('an id-less canary element beside the target id on another element rejects', () => {
-    assert.equal(listedRead([{ id: ITEM, title: 'Untitled' }, { title: CANARY }]), UNBOUND)
+    assert.equal(
+      listedRead([{ id: ITEM, title: 'Untitled' }, { title: CANARY }]),
+      'effect_policy_open',
+    )
   })
   it('a probe of a prober-owned object listing the canary never binds the victim object', () => {
     const own = jsonEx('att_own', 1, PROBER, 'POST', '/api/items', 201, { id: 'own55d1e' }, {})
@@ -142,17 +147,17 @@ describe('R3-05 review: a wrapper element holding the target and the canary reco
   const other = { id: 'pub40b2e', title: CANARY }
   const target = { id: ITEM, title: 'Untitled' }
   it('a paged wrapper record, a nested array and an enveloped page array of the sibling listing reject', () => {
-    assert.equal(listedRead([{ id: 'page1', items: [target, other] }]), UNBOUND)
-    assert.equal(listedRead([{ items: [target, other] }]), UNBOUND)
-    assert.equal(listedRead([[target, other]]), UNBOUND)
-    assert.equal(listedRead({ pages: [{ items: [target, other] }] }), UNBOUND)
+    assert.equal(listedRead([{ id: 'page1', items: [target, other] }]), 'effect_policy_open')
+    assert.equal(listedRead([{ items: [target, other] }]), 'effect_policy_open')
+    assert.equal(listedRead([[target, other]]), 'effect_policy_open')
+    assert.equal(listedRead({ pages: [{ items: [target, other] }] }), 'effect_policy_open')
   })
   it('the canary on the targeted element inside the same wrapper still binds (TP)', () => {
     assert.equal(
       listedRead([{ id: 'page1', items: [mine, { id: 'pub40b2e', title: 'x' }] }]),
-      'confirmed',
+      'effect_policy_open',
     )
-    assert.equal(listedRead([[mine]]), 'confirmed')
+    assert.equal(listedRead([[mine]]), 'effect_policy_open')
   })
   it('corpus r305-c10-cliff5-review-wrapper-listed-sibling-fp replays rejected through the kernel', () => {
     const id = 'r305-c10-cliff5-review-wrapper-listed-sibling-fp'
@@ -162,7 +167,7 @@ describe('R3-05 review: a wrapper element holding the target and the canary reco
     const prb = (corpus.exchanges as { id: string; body: string }[]).find(e => e.id === 'prb')!
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
-    assert.equal(listedRead(JSON.parse(prb.body)), UNBOUND)
+    assert.equal(listedRead(JSON.parse(prb.body)), 'effect_policy_open')
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${id}.json`), 'utf8'),
     )
@@ -199,16 +204,16 @@ describe('R3-05 corpus clean twin r305-c10-cliff5-nested-id-wrong-object-fp', ()
       return jsonEx(e.id, i + 1, actor, e.method, e.pathAndQuery, e.status, body, e.requestJson)
     })
     const at = (k: string) => xs.find(x => x.exchangeId === k)!
-    return evaluateTenancyCanary(readInput(at('setup'), at('prb'), at('denied')))
+    return judgeRecordedTenancy(readInput(at('setup'), at('prb'), at('denied')))
   }
-  it('the corpus exchanges reject in the kernel; moving the canary onto the targeted element confirms', () => {
+  it('the corpus exchanges reject in the kernel; moving the canary onto the targeted element confirms (now an open policy, Tier 2)', () => {
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
     assert.equal(corpus.exchanges[1].body.includes(CANARY), true)
     const fp = fixture(false)
     assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, UNBOUND)
-    assert.equal(fixture(true).confirmed, true, fixture(true).reason)
+    assert.equal(fp.rejectedBy, 'effect_policy_open')
+    assert.equal(fixture(true).rejectedBy, 'effect_policy_open', fixture(true).reason)
   })
   it('pins a rejecting signature', () => {
     const sig = JSON.parse(
@@ -278,7 +283,7 @@ function htmlRead(probePath: string, location = '/dashboard/'): string {
   const anon = htmlEx('anon', 21, null, 'GET', probePath, 302, {
     headers: { location: `/login/?next=${probePath}` },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -302,10 +307,10 @@ function htmlRead(probePath: string, location = '/dashboard/'): string {
 
 describe('server-rendered create: the owner show page binds the fresh object id', () => {
   it('a form create redirecting to an id-free page binds through the owner show-page readback (TP)', () => {
-    assert.equal(htmlRead('/records/42/'), 'confirmed')
+    assert.equal(htmlRead('/records/42/'), 'effect_policy_open')
   })
   it('a create redirecting to the id-bearing show page binds via the owner second readback (TP)', () => {
-    assert.equal(htmlRead('/records/42/', '/records/42/'), 'confirmed')
+    assert.equal(htmlRead('/records/42/', '/records/42/'), 'effect_policy_open')
   })
   it('a prober-owned page id (linked from the prober listing) never binds (0 FP)', () => {
     assert.notEqual(htmlRead('/records/7/'), 'confirmed')

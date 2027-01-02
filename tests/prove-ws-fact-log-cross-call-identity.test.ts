@@ -21,6 +21,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -60,6 +61,7 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     truncatedBytes: 0,
     captureTruncated: false,
     originAttestation: null,
+    closeFrameReceived: false,
     closeCode: null,
     closeReason: null,
     error: null,
@@ -205,7 +207,11 @@ describe('kovo.ws fact-log ids are unique per proof call', () => {
       { kind: 'recorded', factLog: log, recordedIds: new Set() },
       members,
       judgedQuiesceSpan(members),
-      { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+      {
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      },
     )
     // Pre-fix, B's WS reused A's id: the run log kept A's earlier fact, the window saw no foreign mutation and the
     // origin read as quiesced, so a cross-tenant readback explained by B's write could confirm.

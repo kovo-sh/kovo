@@ -1,10 +1,10 @@
 /**
  * C103 recall pin for `(victim_anchor_public_or_shared, kernel)`: a private record rendered beside an unrelated public
- * notice whose id rotates per response. The kernel drops such a record only when two owner reads with no write between
- * them witness the rotation, and a script reads its anchor once, so the pre-probe spine replays that read
- * (`choreography/public-relation-reread.ts`). Real seam pool -> broker -> prove host -> untouched kernel.
+ * notice whose id rotates per response never costs a briefed seed its settled verdict. Real seam pool -> broker ->
+ * prove host -> untouched kernel.
  *
- * FP guard: a sibling that keeps its id across the owner's reads is a relation of the record and must keep refusing.
+ * FP guard: a sibling that keeps its id is a relation of the record, so the kernel refuses the anchor on a read seed it
+ * settles itself. The owner reads once there, so nothing witnesses a rotation and a rotating notice is refused too.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
@@ -18,7 +18,7 @@ import {
   recallMutatorById,
   singleMutation,
 } from './helpers/tp-scenarios/recall-killer-mutators.ts'
-import { assertPinnedRecall } from './helpers/tp-scenarios/recall-soft-200-write-frontier.ts'
+import { assertPinnedRecall } from './helpers/tp-scenarios/recall-pinned-contract.ts'
 import type { ScenarioEntry } from './helpers/tp-scenarios/record-cell.ts'
 
 const seedOf = async (stem: string): Promise<ScenarioEntry> => {
@@ -41,13 +41,12 @@ const stablePublicSibling: RecallKillerMutator = {
   },
 }
 
-/** Write seeds anchor on the owner's `beforeRead`; the read seed anchors on it only behind an empty `303` create. */
+/** The reported stacks: every one on a seed it once cost, plus a seed whose row scope rides a request header. */
 const PINS: readonly { readonly seed: string; readonly stacks: readonly string[] }[] = [
   {
     seed: '009ac57cb69e9e71',
     stacks: [
       'public_sibling_field',
-      // Its soft-200 anonymous denial is the write frontier: the vuln twin holds that verdict, never the anchor veto.
       'http200_error_envelope_with_trace_id+public_sibling_field',
       'public_sibling_field+compound_tenant_and_parent_prefix',
       'public_sibling_field+custom_auth_header_variant',
@@ -59,10 +58,10 @@ const PINS: readonly { readonly seed: string; readonly stacks: readonly string[]
       'public_sibling_field+masked_sibling_field_disclosure',
       'public_sibling_field+prefixed_opaque_record_id',
       'public_sibling_field+rate_limit_302_login_denial',
+      'public_sibling_field+top_level_json_array_read',
       'short_int_and_query_pk+public_sibling_field',
     ],
   },
-  // The row's scope rides a request header the replay must keep.
   { seed: '2a18aa3520193086', stacks: ['public_sibling_field'] },
   { seed: '0bae22b9d2eca453', stacks: ['public_sibling_field+http_303_see_other_write'] },
 ]
@@ -83,21 +82,8 @@ describe('a rotating public sibling beside the owner record keeps recall', () =>
       assertPinnedRecall(await fuzzRecallKillers(pool, seeds, mutations), seeds, mutations)
     })
 
-  test('kernel residual: a record served inside a root array keeps the anchor veto on both reads', async () => {
-    // `tenancy-anchor-volatile-records.ts` never drops a record inside an array (a position is no identity).
-    const seeds = [await seedOf('009ac57cb69e9e71')]
-    const stack = parseMutation('public_sibling_field+top_level_json_array_read')
-    const report = await fuzzRecallKillers(pool, seeds, [stack])
-    assert.deepEqual(report.invalid, [])
-    assert.deepEqual(report.cleanTwinFps, [])
-    assert.deepEqual(
-      report.discoveries.map(d => d.rejectCode),
-      ['victim_anchor_public_or_shared'],
-    )
-  })
-
   test('a public sibling that keeps its id across the owner reads still refuses the anchor', async () => {
-    const seeds = [await seedOf('009ac57cb69e9e71')]
+    const seeds = [await seedOf('20e1cd50d286a640')]
     const report = await fuzzRecallKillers(pool, seeds, [singleMutation(stablePublicSibling)])
     assert.deepEqual(report.invalid, [])
     assert.equal(report.cells.length, 2)

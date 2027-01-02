@@ -3,8 +3,8 @@
  * (a token fetch, a login) `role: 'control'` before the real mutating control; the kernel binds every control to the
  * probe's own route (`target_mismatch` otherwise), so the host cites the control that sends the probe's method and
  * path, never blindly the first. Among the controls sending the probe's operation (exact path-and-query first, else
- * path), the receipt is picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): two such writes,
- * two jars, or a request after the write refuse instead of citing a guess. The kernel still judges whatever is cited.
+ * path), the receipt is picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): two such writes
+ * or two jars refuse instead of citing a guess. The kernel still judges whatever is cited.
  */
 import { redact } from '../../redact.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
@@ -64,7 +64,7 @@ export function selectCsrfControl<E extends ControlCandidate>(
     refusal: null,
     mismatch:
       `none of the ${controls.length} control-slot steps [${sent}] sends the probe's operation ` +
-      `${probe.method.toUpperCase()} ${redact(probe.path)}; keep the control slot (kovo.diff control arm) for the ` +
+      `${probe.method.toUpperCase()} ${redact(probe.path)}; keep the control slot (the kovo.control arm) for the ` +
       'valid-token same-origin request of that exact operation and leave setup steps (token fetch, login) unbound',
   }
 }

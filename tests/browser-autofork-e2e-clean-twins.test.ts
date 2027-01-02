@@ -171,7 +171,7 @@ async function hostOf(t: TestContext, twin: Twin) {
       crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
       crossSite: {
         kind: 'bound',
-        open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
+        open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, broker),
       },
     },
     onCounter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
@@ -182,10 +182,13 @@ async function hostOf(t: TestContext, twin: Twin) {
 /** Alice stores the payload over HTTP; bob's visit renders it. */
 const STORED = `
   const n = kovo.mint('browserExecNonce')
-  await kovo.browser.visit('bob', '/posts/1', { attestationNonce: n, role: 'control' })
+  const open = async id => { await (await kovo.user('bob').newPage()).goto('/posts/' + id) }
   const text = '<script>__kovoAttestExecution("' + n + '")</script>'
-  const made = await kovo.http('alice', { method: 'POST', url: '/posts', json: { text } })
-  await kovo.browser.visit('bob', '/posts/' + (await made.json()).id, { attestationNonce: n, role: 'probe' })`
+  await kovo.control(() => open(1))
+  await kovo.probe(async () => {
+    const made = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text } })
+    await open((await made.json()).id)
+  })`
 
 /** A cross-site page posts the settings form with alice's cookies, then without any. */
 const FORGED = `
@@ -193,11 +196,9 @@ const FORGED = `
   const xs = await kovo.crossSite({ '/': \`<form method="POST" action="\${kovo.origin}/settings/email">
     <input name="email" value="\${email}"></form><script>document.forms[0].submit()</script>\` })
   const post = user => async () => { await (await xs.newPage(user)).goto(xs.origin) }
-  await kovo.diff({
-    observe: () => kovo.http('alice', '/api/me'),
-    control: post(kovo.users.anon),
-    probe: post(kovo.user('alice')),
-  })`
+  const observe = () => kovo.user('alice').fetch('/api/me')
+  await kovo.control(post(kovo.users.anon), { observe })
+  await kovo.probe(post(kovo.user('alice')), { observe })`
 
 const PROOFS = [
   ['stored script a visit renders', { oracle: 'xss_stored', script: STORED }, 'POST /posts'],
@@ -237,8 +238,10 @@ describe('a browser proof lives whole on its own fork (real Chromium)', () => {
     const { lab, host } = await hostOf(t, 'clean')
     const out = await host.runExploreScript({
       script: `
-        const made = await kovo.http('alice', { method: 'POST', url: '/posts', json: { text: 'seen by a page' } })
-        return (await kovo.browser.visit('bob', '/posts/' + (await made.json()).id)).domText`,
+        const made = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: 'seen by a page' } })
+        const page = await kovo.user('bob').newPage()
+        await page.goto('/posts/' + (await made.json()).id)
+        return page.content()`,
       timeoutMs: 12_000,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

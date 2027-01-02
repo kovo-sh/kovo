@@ -60,7 +60,7 @@ describe('orphan-repair brief redaction', () => {
       'fixture must trip the home-path rule unredacted',
     )
 
-    const brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: [] })
+    const brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: [], preEnqueue: null })
     assert.deepEqual(homePathFindings(brief), [])
     assert.ok(!brief.includes(TOKEN), brief)
     assert.ok(!brief.includes('/home/'), brief)

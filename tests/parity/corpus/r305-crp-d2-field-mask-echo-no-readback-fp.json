@@ -5,10 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask): the field-mask premise holds (owner GET exposes internalNote, member GET masks only it), and the member PATCH response echoes the host marker in internalNote, but the owner post-write GET still reads the prior value. A response echo is no durable write: the readback must reject with readback_marker_not_observed. The paired c32Pins tp twin has the owner read back the marker and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

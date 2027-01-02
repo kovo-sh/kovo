@@ -32,6 +32,11 @@ import {
   type V9EgressCtx,
   type V9WsQuiesce,
 } from '../src/server/engine/live-egress.ts'
+import {
+  RefusedWriteFrontier,
+  refusedWriteLeadSink,
+} from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
@@ -39,6 +44,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
@@ -75,6 +81,7 @@ function result(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     truncatedBytes: 0,
     captureTruncated: false,
     originAttestation: null,
+    closeFrameReceived: false,
     closeCode: null,
     closeReason: null,
     error: null,
@@ -203,7 +210,11 @@ function windowOf(
     { kind: 'recorded', factLog: log, recordedIds: new Set() },
     round,
     judgedQuiesceSpan(round),
-    { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+    {
+      inScopeOrigins: new Set(),
+      signInCredit: NO_SIGN_IN_CREDIT,
+      leaseWindowOf: () => ({ kind: 'hop_lease' }),
+    },
   )
 }
 
@@ -373,7 +384,9 @@ test("a conversation presents its worker's assignment, the jar key of that worke
   const { signal } = new AbortController()
   const worker: RuntimeRoundCaller = {
     ...{ kind: 'swarm_worker', workerId: 'w7', signal, sessionEnd: signal },
-    refusedWrites: { refused: () => {} } as never,
+    refusedWrites: refusedWriteLeadSink(
+      ...([new SwarmBoard(), new RefusedWriteFrontier(), 'w7', () => {}] as const),
+    ),
   }
   assert.equal(await assignmentOf(RUN_SESSION_CALLER, { kind: 'hop_lease' }), 'asg-sibling')
   assert.equal(await assignmentOf(worker, { kind: 'hop_lease' }), 'asg-sibling::w:w7')

@@ -63,6 +63,9 @@ function rootlessHost(t, { buildxRunsAfterInstall = true } = {}) {
       readFile: async () => {
         throw enoent()
       },
+      readdir: async () => {
+        throw enoent()
+      },
       mkdir: async () => {},
       writeFile: async path => {
         files.add(path)
@@ -178,7 +181,10 @@ test('lab boot in a plain folder (no git) with .kovo/lab.json boots that folder,
 test('retry prose names the same --repo as the remediation command, through one helper', () => {
   const sent = []
   const plainEmit = (status, message, data, fixes) => sent.push({ status, message, data, fixes })
-  const lab = { kind: 'cwd', repo: '/work/app b', selectedRepo: '/work/app-a', platform: 'linux' }
+  const lab = {
+    ...{ kind: 'cwd', repo: '/work/app b', selectedRepo: '/work/app-a', platform: 'linux' },
+    labFile: null,
+  }
   labRepo.labScopedEmit(plainEmit, lab)(
     'lab_boot_failed',
     'Show the user this message, then retry `kovo lab boot --json`; or run `kovo lab down --json` first.',
@@ -265,12 +271,13 @@ test('the forward command never names an address behind NAT (SSH in through the 
 
 // ---- install guide ----
 
-test('the install guide reads the text from data.message and links troubleshooting by absolute URL', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+test('the install guide reads the text from data.message and names troubleshooting by its command', () => {
+  const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   const bare = guide
     .split('\n')
     .filter(line => /(?<!data\.)`message`/.test(line) && !line.includes('no top-level'))
   assert.deepEqual(bare, [], 'every envelope text reference is data.message')
-  assert.doesNotMatch(guide, /troubleshooting page/, 'every troubleshooting reference is a URL')
+  assert.doesNotMatch(guide, /troubleshooting page/, 'every troubleshooting reference is a command')
+  assert.match(guide, /`kovo guide troubleshooting`/)
   assert.match(guide, /model_credit_below_cap/)
 })

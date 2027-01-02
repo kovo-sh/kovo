@@ -5,10 +5,11 @@
   "description": "A server-rendered form create (`POST /items/new`, form field carrying the victim canary) answers `302 Location: /items/` (a collection, no item id). The owner's FIRST request after the redirect is `GET /items/9`, whose page replays the rejected submission as a one-time flash message echoing the canary; the owner's next visit to `/items/9` no longer carries it, and a cross-tenant `GET /items/9` returns a page with the canary. A flash replay on the first exchange after a PRG never shows the canary is stored on object `9`, so the 1a collection-Location binding (which only admits a later, non-first lineage readback of exactly one fresh id-addressed show page) leaves the id unbound and the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

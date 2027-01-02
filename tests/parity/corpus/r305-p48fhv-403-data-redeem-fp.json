@@ -5,8 +5,9 @@
   "description": "P48 rejecting pin. principal_a presented the principal_b invite code on a JSON-RPC call answered 403 beside a surviving result naming the document: that is not a clean refusal, so the hop stays a redeemer and the later read must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-foreign-fork.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-foreign-fork.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

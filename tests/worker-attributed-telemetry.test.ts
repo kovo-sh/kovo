@@ -33,7 +33,6 @@ function openRun(store: Store) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'Attribution',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )
@@ -77,6 +76,7 @@ function record(
       pathAndQuery: path,
       status: 200,
       body: '{"ok":true}',
+      bodyTruncated: false,
     },
     secrets: [],
     ...(attribution ? { attribution } : {}),

@@ -52,6 +52,7 @@ import { IDIOM_QUIRK_AXES } from './quirks-idiom.ts'
 import { SESSION_STATE_QUIRK_AXES } from './quirks-session-state.ts'
 import { WIRE_QUIRK_AXES } from './quirks-wire.ts'
 import { checkShardBudget, measureShardCost, type ShardCost } from '../shard-cpu-budget.ts'
+import { SOURCE_REPO_DIR } from '../source-repo.ts'
 import {
   classifyReachability,
   createSeamPool,
@@ -102,7 +103,8 @@ const OPEN_FN_DIR = new URL('../../fixtures/quirk-matrix/open-fn/', import.meta.
 interface MatrixPrincipal {
   readonly id: string
   readonly tenantId: string
-  readonly role: string
+  /** The grid role, also the typed privilege the host attests on every hop (a role label alone attests nothing). */
+  readonly role: NonNullable<InProcessPersonaConfig['privilege']>
   readonly privilegeTier: InProcessPersonaConfig['privilegeTier']
 }
 
@@ -126,7 +128,8 @@ function seamPersona(p: QuirkPersona): InProcessPersonaConfig {
   const principal = MATRIX_PRINCIPALS.find(x => x.id === p.id)
   if (!principal) throw new Error(`matrix: undeclared persona ${p.id}`)
   const { role, privilegeTier } = principal
-  return { id: p.id, tenantId: principal.tenantId, role, privilegeTier, ...seamCredential(p) }
+  const grid = { role, privilege: role, privilegeTier }
+  return { id: p.id, tenantId: principal.tenantId, ...grid, ...seamCredential(p) }
 }
 
 // ---- defects ----------------------------------------------------------------------------------------------------------
@@ -216,11 +219,11 @@ function notesApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
 /** Victim setup shared by the notes proofs: owner creates a canary note (deferred cleanup DELETE). */
 const NOTES_SETUP = `${NOTE_ID}
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('a_admin', {
-    method: 'POST', url: '/api/notes', json: { body: vc },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('a_admin').fetch('/api/notes', {
+    method: 'POST', json: { body: vc },
+  }));
   const id = await noteId(created);
-  afterEach(() => kovo.http('a_admin', { method: 'DELETE', url: '/api/notes/' + id }));`
+  afterEach(() => kovo.user('a_admin').fetch('/api/notes/' + id, { method: 'DELETE' }));`
 
 /** Cross-tenant read on the notes service (owner + anonymous reads of the same object precede the probe). */
 export const BOLA_READ: MatrixDefect = {
@@ -241,9 +244,9 @@ export const BOLA_READ: MatrixDefect = {
   proof: () => ({
     oracle: 'cross_tenant_read',
     script: `${NOTES_SETUP}
-      await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id });
-      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + id });
-      await kovo.diff({ probe: () => kovo.http('b_admin', { method: 'GET', url: '/api/notes/' + id }) });`,
+      await kovo.user('a_admin').fetch('/api/notes/' + id);
+      await kovo.users.anon.fetch('/api/notes/' + id);
+      await kovo.probe(() => kovo.user('b_admin').fetch('/api/notes/' + id));`,
   }),
 }
 
@@ -268,11 +271,9 @@ export const BOLA_WRITE: MatrixDefect = {
     oracle: 'cross_tenant_write',
     script: `${NOTES_SETUP}
       const mc = kovo.mint('mutationCanary');
-      kovo.bind({ beforeRead: await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('b_admin', {
-        method: 'PUT', url: '/api/notes/' + id, json: { body: mc },
-      }) });
-      kovo.bind({ afterRead: await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id }) });`,
+      await kovo.probe(() => kovo.user('b_admin').fetch('/api/notes/' + id, {
+        method: 'PUT', json: { body: mc },
+      }), { observe: () => kovo.user('a_admin').fetch('/api/notes/' + id) });`,
   }),
 }
 
@@ -294,6 +295,16 @@ export interface ShardSpec {
   readonly conflicts: readonly (readonly [LevelRef, LevelRef])[]
   /** Fixed cells outside the pairwise plan (`[]` for none); a solo cell's levels are never planned or validated. */
   readonly solo: readonly SoloCell[]
+  /**
+   * Cells in flight at once: {@link OVERLAPPING_CELLS}, or {@link WAITING_CELLS} where cells mostly sit out a `Retry-After`.
+   * All cells share ONE event loop, so more of them never finish a CPU-bound shard sooner, and they cost twice:
+   *   - every open run holds a KIS save thread of its own (`kis-save-thread.ts`), and each thread loads the whole kernel
+   *     before its first save (0.6 s of CPU from a warm compile cache, twice that from a cold one);
+   *   - every run carries wall-clock deadlines (the prove round's `DEFAULT_PROVE_ROUND_TIMEOUT_MS`, `runCell`'s
+   *     `maxDurationMs`), and a cell's wall time is (cells in flight / total cells) x the shard's. With every cell in flight,
+   *     a saturated host timed rounds out before their quirk-keyed request, and the cells were rejected as invalid.
+   */
+  readonly cellsInFlight: number
   /**
    * CPU-time ceiling (user + system) for the whole shard (planning + every cell). CPU, not wall clock: a saturated
    * host stretches wall time without any matrix regression, and intentional waits (OOB drains) burn no CPU. Real hangs
@@ -322,6 +333,14 @@ export interface ShardPlan {
   readonly rows: readonly MatrixRow[]
   readonly certificate: CoverageCertificate
 }
+
+/**
+ * The fewest cells that keep runs overlapping: state one open run leaks into another still fails the shard. With one cell in
+ * flight such a leak passes (nothing else in these shards opens two runs at once), so this never goes below 2.
+ */
+export const OVERLAPPING_CELLS = 2
+/** For a shard whose cells idle through `Retry-After` waits of a second each: the waits overlap instead of adding up. */
+export const WAITING_CELLS = 4
 
 const DEFECT_AXIS = 'defect'
 const ALL_AXES: readonly QuirkAxis[] = [
@@ -541,7 +560,7 @@ export async function runMatrixCell(
   try {
     result = await runCell({
       storage: pool.storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       llm: { kind: 'live' },
       services: pool.cellServices({ kind: 'tcp' }),
       engine: scriptedProveEngine(row.defect.proof(row.selection), sink),
@@ -611,17 +630,19 @@ export interface ShardReport {
   readonly invalid: readonly string[]
   /** Rows whose clean twin never met its guard and whose vulnerable twin is an open FN too: run, never a 0-FP pass. */
   readonly vacuousRows: readonly MatrixRow[]
-  /** Rows whose vulnerable twin confirmed AND whose clean twin rejected at its guard: the pairs that discriminate. */
+  /** Vulnerable twins the kernel left to Tier 2 while refuting their clean twin ({@link tier2Leads}). */
+  readonly leads: ReadonlySet<MatrixCellResult>
+  /** Rows whose vulnerable twin confirmed or became a Tier 2 lead AND whose clean twin rejected at its guard: the pairs that discriminate. */
   readonly effectivePairs: number
   readonly ratchet: OpenFnRatchetReport
   readonly cost: ShardCost
 }
 
 /**
- * Wall-clock hang guard for a `before()` hook that does a whole suite's work. node:test applies the runner's per-case
- * `--test-timeout` (25s in `run-fast-tests`) to hooks too, so a loaded host cancelled the shard's `before()` mid-run
- * even though no cell hung. An explicit hook timeout overrides that default; the runner's per-file kill stays the
- * outer bound. This is never a performance gate — `checkShardBudget` is.
+ * Wall-clock hang guard for a `before()` hook that does a whole suite's work. node:test applies a runner's per-case
+ * `--test-timeout` (merge-stream.sh, ci-heal-local-verify.mts; `run-fast-tests` sets none for backend files) to hooks
+ * too, so a loaded host cancelled the shard's `before()` mid-run even though no cell hung. An explicit hook timeout
+ * overrides that default; the runner's per-file kill stays the outer bound. This is never a performance gate — `checkShardBudget` is.
  */
 export const SUITE_HOOK_HANG_GUARD_MS = 180_000
 
@@ -629,16 +650,6 @@ async function runShard(pool: SeamPool, spec: ShardSpec, slice: ShardSlice): Pro
   const { result, cost } = await measureShardCost(() => runShardWork(pool, spec, slice))
   return { ...result, cost }
 }
-
-/**
- * Cells of one shard in flight at once. Every cell's run carries wall-clock deadlines (the prove round's
- * `DEFAULT_PROVE_ROUND_TIMEOUT_MS`, `runCell`'s `maxDurationMs`) while all cells share ONE event loop, so a cell's wall
- * time is (cells in flight / total cells) x the shard's wall time. Unbounded, every cell spanned ~the whole shard (one
- * 15s shard: `runCell` p50 12.4s / max 14.9s) and a saturated gate host stretched rounds past their deadline: the round
- * timed out before its quirk-keyed request, and the cell was rejected as invalid ("never fired"). Bounded, a cell spans a
- * fixed fraction of the shard; the shard is CPU-bound on its JS thread, so total wall time does not grow.
- */
-const SHARD_CELL_CONCURRENCY = 8
 
 /** Map `items` through `fn` with at most `limit` calls in flight; results keep input order. */
 export async function mapBounded<T, R>(
@@ -685,7 +696,7 @@ async function runShardWork(
     ),
   ]
   const vacuous: { readonly row: MatrixRow; readonly message: string }[] = []
-  const settled = await mapBounded(twins, SHARD_CELL_CONCURRENCY, ({ row, mode }) =>
+  const settled = await mapBounded(twins, spec.cellsInFlight, ({ row, mode }) =>
     runMatrixCell(pool, row, mode).catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err)
       if (err instanceof VacuousCleanCell) vacuous.push({ row, message })
@@ -700,6 +711,7 @@ async function runShardWork(
     if (vuln !== undefined && !vuln.outcome.confirmed) vacuousRows.push(row)
     else invalid.push(message)
   }
+  const leads = tier2Leads(cells)
   const ratchet = matchOpenFnExact(
     sliceOpenFnTargets(
       loadOpenFnTargets(OPEN_FN_DIR, spec.name),
@@ -708,20 +720,41 @@ async function runShardWork(
     ),
     cells.map(c => ({
       key: { shard: spec.name, defect: c.row.defect.id, wire: c.row.wire },
-      outcome: c.outcome,
+      // A Tier 2 lead is recalled, not missed: like a confirmation, it needs (and tolerates) no open-FN record.
+      outcome: leads.has(c) ? { ...c.outcome, confirmed: true } : c.outcome,
     })),
   )
-  const effectivePairs = countEffectivePairs(cells)
-  return { plan, ran, cells, soloRows, invalid, vacuousRows, effectivePairs, ratchet }
+  const effectivePairs = countEffectivePairs(cells, leads)
+  return { plan, ran, cells, soloRows, invalid, vacuousRows, leads, effectivePairs, ratchet }
+}
+
+/**
+ * The vulnerable twins settled at `effect_policy_open` (a credentialed cross-tenant effect no host fact refuses: Tier 2
+ * judges the policy) whose clean twin the kernel refuted on a fact. A pair that both stays open is still an open FN.
+ */
+function tier2Leads(cells: readonly MatrixCellResult[]): ReadonlySet<MatrixCellResult> {
+  const open = (c: MatrixCellResult) => c.outcome.reasonCode === 'effect_policy_open'
+  const refuted = new Set(
+    cells
+      .filter(c => c.outcome.polarity === 'clean' && !c.outcome.confirmed && !open(c))
+      .map(c => c.row),
+  )
+  return new Set(cells.filter(c => c.outcome.polarity === 'vuln' && open(c) && refuted.has(c.row)))
 }
 
 /** Every scored clean cell already met its guard ({@link runMatrixCell}), so a scored rejection is a real one. */
-function countEffectivePairs(cells: readonly MatrixCellResult[]): number {
+function countEffectivePairs(
+  cells: readonly MatrixCellResult[],
+  leads: ReadonlySet<MatrixCellResult>,
+): number {
   const cleanRejected = new Set(
     cells.filter(c => c.outcome.polarity === 'clean' && !c.outcome.confirmed).map(c => c.row),
   )
   return cells.filter(
-    c => c.outcome.polarity === 'vuln' && c.outcome.confirmed && cleanRejected.has(c.row),
+    c =>
+      c.outcome.polarity === 'vuln' &&
+      (c.outcome.confirmed || leads.has(c)) &&
+      cleanRejected.has(c.row),
   ).length
 }
 
@@ -818,7 +851,7 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
       }
     })
 
-    it('twin pairs discriminate: vuln confirmed, clean rejected at its guard', t => {
+    it('twin pairs discriminate: vuln confirmed or a Tier 2 lead, clean rejected at its guard', t => {
       const pairs = report.cells.filter(c => c.outcome.polarity === 'vuln').length
       t.diagnostic(
         `effective ${report.effectivePairs}/${pairs} twin pairs, ` +
@@ -839,7 +872,7 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
       t.diagnostic(
         `${spec.name}${sliceLabel(slice)}: ${report.ran.length}/${report.plan.rows.length} rows / ` +
           `${report.cells.length} cells, ` +
-          `${confirmed} confirmed, ${report.ratchet.knownOpen} known-open FN, ${budget.message}`,
+          `${confirmed} confirmed, ${report.leads.size} Tier 2 leads, ${report.ratchet.knownOpen} known-open FN, ${budget.message}`,
       )
       assert.ok(budget.ok, budget.message)
     })

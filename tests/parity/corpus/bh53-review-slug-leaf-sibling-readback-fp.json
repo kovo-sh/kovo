@@ -6,8 +6,7 @@
   "description": "BH53 review: owner_invite_or_remove intra-tenant RBAC proof on an id-less slug route. The member probe removes /api/orgs/acme/members/alice (no id slot, so extractTargetHint yields null) but the owner before/after readbacks target sibling /api/orgs/acme/members/bob (200 then 404). The no-id branch must bind the readback to the probe's own literal resource, so a sibling slug's state change never proves the probe's delete (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

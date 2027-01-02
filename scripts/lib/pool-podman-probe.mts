@@ -18,6 +18,7 @@ import { accessSync, constants } from 'node:fs'
 import { join } from 'node:path'
 import { childVerdict, closeExit } from './merge-infra-verdict.mts'
 import type { ChildExit } from './merge-infra-verdict.mts'
+import { withSessionBus } from './session-bus-env.mts'
 
 const CGROUP_ROOT = '/sys/fs/cgroup'
 const CGROUP_USER_SLICE = `${CGROUP_ROOT}/user.slice`
@@ -116,7 +117,7 @@ export function localPodmanRunner(env: Readonly<Record<string, string | undefine
   return args => {
     const r = spawnSync(bin, args, {
       encoding: 'utf8',
-      env,
+      env: withSessionBus(env),
       timeout: PODMAN_PROBE_TIMEOUT_MS,
       stdio: ['ignore', 'pipe', 'pipe'],
     })

@@ -196,11 +196,13 @@ function plantHost(origin: string, ids: readonly PersonaId[], custody = true) {
 
 const readScript = (prober: PersonaId, opts: { readonly baseline?: boolean } = {}) =>
   [
-    `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${ITEM}' }) })`,
+    `await kovo.control('victimSetup', () => kovo.user('member_a').fetch('${ITEM}'))`,
     ...(opts.baseline
-      ? [`kovo.bind({ attackerBaseline: await kovo.http('${prober}', { url: '/api/records' }) })`]
+      ? [
+          `await kovo.control('attackerBaseline', () => kovo.user('${prober}').fetch('/api/records'))`,
+        ]
       : []),
-    `await kovo.diff({ probe: () => kovo.http('${prober}', { url: '${ITEM}' }) })`,
+    `await kovo.probe(() => kovo.user('${prober}').fetch('${ITEM}'))`,
   ].join('\n')
 
 describe('positive: a host-planted owner canary confirms through the untouched kernel', () => {
@@ -212,7 +214,7 @@ describe('positive: a host-planted owner canary confirms through the untouched k
       mode: 'read',
       script: readScript('member_b'),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
     assert.ok(app.hits.some(h => h.persona === 'anonymous' && h.path === ITEM))
   })
@@ -240,7 +242,7 @@ describe('FP pins: a planted marker the prober could have written never confirms
     await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: `await kovo.http('member_b', { url: '/api/records?q=${MARKER}' })`,
+      script: `await kovo.user('member_b').fetch('/api/records?q=${MARKER}')`,
     })
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -259,7 +261,7 @@ describe('FP pins: a planted marker the prober could have written never confirms
       oracle: 'tenancy_canary',
       mode: 'read',
       script: [
-        `const r = await kovo.http('member_b', { method: 'POST', url: '/api/records', json: { note: '${MARKER}' } })`,
+        `const r = await kovo.user('member_b').fetch('/api/records', { method: 'POST', json: { note: '${MARKER}' } })`,
         `console.log('created ' + r.status)`,
       ].join('\n'),
     })
@@ -268,11 +270,12 @@ describe('FP pins: a planted marker the prober could have written never confirms
       oracle: 'tenancy_canary',
       mode: 'read',
       script: [
-        `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '/api/feed' }) })`,
-        `await kovo.diff({ probe: () => kovo.http('member_b', { url: '/api/records/6001' }) })`,
+        `await kovo.control('victimSetup', () => kovo.user('member_a').fetch('/api/feed'))`,
+        `await kovo.probe(() => kovo.user('member_b').fetch('/api/records/6001'))`,
       ].join('\n'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_host_victim_canary')
   })
 
   it('prober echoes the marker in this round (query): rejected', async t => {
@@ -282,8 +285,8 @@ describe('FP pins: a planted marker the prober could have written never confirms
       oracle: 'tenancy_canary',
       mode: 'read',
       script: [
-        `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${ITEM}' }) })`,
-        `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${ITEM}?echo=${MARKER}' }) })`,
+        `await kovo.control('victimSetup', () => kovo.user('member_a').fetch('${ITEM}'))`,
+        `await kovo.probe(() => kovo.user('member_b').fetch('${ITEM}?echo=${MARKER}'))`,
       ].join('\n'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -336,7 +339,7 @@ describe('same-tenant tier: outranking / unequal-role principals are never peer 
     })
   }
 
-  it('cross-tenant admin reading the planted record still confirms', async t => {
+  it('cross-tenant admin reading the planted record still stays open', async t => {
     const app = await startApp(t, 'private', MARKER)
     const { host, counter } = plantHost(app.origin, ['member_a', 'admin_b'])
     const out = await host.runProofScript({
@@ -344,7 +347,7 @@ describe('same-tenant tier: outranking / unequal-role principals are never peer 
       mode: 'read',
       script: readScript('admin_b'),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
   })
 })

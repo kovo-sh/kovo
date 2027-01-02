@@ -5,9 +5,7 @@
   "description": "C60 R3-05 independent-review rejecting FP (intra_tenant_rbac_bfla): a Tier 2 dynamic_sibling_denial cites a member HTTP 200 refusal envelope as a soft-200 denial, but a credential-free caller also receives that envelope elsewhere in the run, on a 2xx response the capture cut short (Content-Length declares more bytes than the wire delivered). A template an anonymous caller also gets is a shared envelope (login shell / generic notice), never a role refusal. Read raw, the cut body decodes to a different partial skeleton, so the pre-C60 differential saw no anonymous template and confirmed. The sealed EvidenceView never shows a cut body, and an unseen anonymous 2xx may carry the template, so it vetoes (soft_denial_template_seen_anonymously): the kernel fails closed with sibling_witness_not_authz_denied. Clean twin: the same anonymous read delivered whole with public catalog data (no template) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

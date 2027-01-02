@@ -5,12 +5,13 @@
   "description": "R3-05 independent review (C78-W1A `Before` obligation, F3 tightening on write-mode probe -> afterRead order): the beforeRead anchor, attacker collection baseline, write probe, and same-object anonymous denial all carry disjoint prove-host send/done stamps, while the owner's afterRead carries only a completion seq. Before C78-W1A, seqOrderValid fell back to completion-seq order on mixed-stamp (`unordered`) pairs and confirmed this write proof even though the unstamped afterRead could have overlapped or preceded the probe. With C78-W1A, seqOrderValid discharges through sealedBefore (`Before` obligation on one sealed legacy host-window view), reads the mixed-stamp pair as `unordered`, and fails closed with `after_readback_precedes_probe`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
-      "src/server/kernel/primitives/obligation-types.ts"
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

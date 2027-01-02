@@ -314,7 +314,7 @@ const multiorg = JSON.parse(
 ) as MultiorgCase
 const cleanTwin = multiorg.c59Pins.find(p => p.id === 'clean-twin-foreign-scope-self-bind')!.input
 
-/** The confirming cross-tenant clean twin with the exchanges in `ids` patched. */
+/** The confirming org-switch clean twin with the exchanges in `ids` patched. */
 function selfGrant(ids: readonly string[], patch: (x: Record<string, unknown>) => void) {
   const i = structuredClone(cleanTwin) as SelfRoleGrantInput & {
     transcript: Record<string, unknown>[]
@@ -366,7 +366,7 @@ describe('decoded param plane: self-role-grant authority-carrying writes', () =>
       '?a+b=user&?a%2Bb=admin',
     ])
       assert.equal(selfGrant(['m'], form(f)).rejectedBy, DUP, f)
-    // Cross-plane query + form duplicates (including +/%20/%2B/leading-? equivalents) fail closed; disjoint keys confirm.
+    // Cross-plane query + form duplicates (including +/%20/%2B/leading-? equivalents) fail closed; disjoint keys never do.
     const both = (q: string, f: string) =>
       selfGrant(['m'], x => {
         query(q)(x)
@@ -379,7 +379,9 @@ describe('decoded param plane: self-role-grant authority-carrying writes', () =>
       ['role=user', '?role=admin'],
     ] as const)
       assert.equal(both(q, f).rejectedBy, DUP, `cross-plane ${q} + ${f}`)
-    const disjoint = both('scope=org_b', 'org=org_b')
+    // Disjoint keys are no duplicate; the round then stops at its premise, which reads a JSON field only.
+    assert.equal(both('scope=org_b', 'org=org_b').rejectedBy, 'premise_write_not_read_back')
+    const disjoint = selfGrant(['m', 't_m', 't_ctl'], query('scope=org_b'))
     assert.equal(disjoint.confirmed, true, String(disjoint.rejectedBy))
   })
 
@@ -496,7 +498,7 @@ describe('decoded param plane: self-role-grant authority-carrying writes', () =>
   })
 
   it('clean twins: unique percent-encoded query keys on M and its replay still confirm', () => {
-    const unique = selfGrant(['m', 't_m'], query('%72%6f%6c%65=member&ID=7'))
+    const unique = selfGrant(['m', 't_m', 't_ctl'], query('%72%6f%6c%65=member&ID=7'))
     assert.equal(unique.confirmed, true, String(unique.rejectedBy))
     const bare = selfGrant([], () => {})
     assert.equal(bare.confirmed, true, String(bare.rejectedBy))

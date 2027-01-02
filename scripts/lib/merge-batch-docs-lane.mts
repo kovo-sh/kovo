@@ -135,7 +135,7 @@ export function launchDocsLane(
   input: {
     readonly repo: string
     readonly branch: string
-    /** The rolling train's push decision (merge-train-queue.mjs `trainPush`): the fast lane pushes iff the train does. */
+    /** The rolling train's push decision (merge-train-git-facts.mts `trainPush`): the fast lane pushes iff the train does. */
     readonly push: boolean
     readonly logDir: string
     readonly env: Env
@@ -151,7 +151,7 @@ export function launchDocsLane(
     id: input.branch,
     unscopedTag: 'DOCS_LANE_UNSCOPED',
   }
-  const r = spawnScopedChild(name, input.push ? [...args, '--push'] : args, {
+  const r = spawnScopedChild(name, [...args, input.push ? '--push' : '--no-push'], {
     cwd: input.repo,
     env: input.env,
     output: { kind: 'append', logPath: log },

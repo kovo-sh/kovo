@@ -8,7 +8,8 @@
       "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
       "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
       "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
-      "src/server/kernel/causal/adapters/off-wire-handle-hop.ts"
+      "src/server/kernel/causal/adapters/off-wire-handle-hop.ts",
+      "src/server/kernel/support/bounded-contains.ts"
     ],
     "classes": [
       "bola"

@@ -9,11 +9,11 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const OTHER = 'http://127.0.0.1:4401'
@@ -108,7 +108,7 @@ function verdict(
     controlExchanges: [],
     transcript: xs.filter(x => x.exchangeId !== 'setup' && x.exchangeId !== 'prb'),
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `rejected:${v.rejectedBy}`
 }
 

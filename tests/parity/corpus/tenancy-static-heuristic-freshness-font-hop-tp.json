@@ -1,12 +1,13 @@
 {
   "id": "tenancy-static-heuristic-freshness-font-hop-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-tenancy-static-heuristic-freshness-font-hop-tp",
-  "description": "TENANCY-STATIC-HEURISTIC-FRESHNESS TP. An anonymous GET / links a stylesheet before any principal_b exchange. principal_b's own document page links the same stylesheet. A credential-less font fetch (200 font/woff, no Cache-Control / Expires / Pragma, Last-Modified before Date, no cookie, no redirect) sends the stylesheet URL as its Referer. RFC 9111 \u00a73 / \u00a74.2.2: any shared cache may store and reuse it, so it is a static hop and the public stylesheet token redeems nothing; the probe read leaks the victim canary and anonymous access is refused.",
+  "description": "TENANCY-STATIC-HEURISTIC-FRESHNESS TP. An anonymous GET / links a stylesheet before any principal_b exchange. principal_b's own document page links the same stylesheet. A credential-less font fetch (200 font/woff, no Cache-Control / Expires / Pragma, Last-Modified before Date, no cookie, no redirect) sends the stylesheet URL as its Referer. RFC 9111 \u00a73 / \u00a74.2.2: any shared cache may store and reuse it, so it is a static hop and the public stylesheet token redeems nothing; the probe read leaks the victim canary and anonymous access is refused. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-static-media.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-static-media.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

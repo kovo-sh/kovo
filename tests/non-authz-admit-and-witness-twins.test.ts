@@ -1,23 +1,23 @@
 /**
- * Rung-1 (<5s, `$0`): which rejected attempts reach a Tier 2 / Tier 3 review, and which refute a board post by
- * themselves. Every widened admission is paired with the clean twin that must stay out:
+ * Rung-1 (<5s, `$0`): which rejected attempts open a lead, and which refute their claim by themselves.
+ * Every widened admission is paired with the clean twin that must stay out:
  *   - CE-1: a lone safe-target refutation vetoes; an incomplete attempt (its sender, its verb, its controls) never does;
  *   - CE-2: broken or unjudged evidence never vetoes alone; a judged refutation does, blocked (`403`) or served;
  *   - CE-3: an operation a finding already proved is never vetoed by a sibling oracle's refutation;
  *   - CE-4: a causal sink claim is read by its registered leaf reason, an access-control one by its stage code;
  *   - CE-5: a sink claim's integrity failure refutes no other claim; an access-control one still does;
- *   - CE-6: an anonymous probe carries a sink claim (source review only), never an access-control one;
- *   - CE-7: no reviewer brief names `explore_unproved`.
+ *   - CE-6: an anonymous probe carries a sink claim (a lead no review is asked about), never an access-control one, but
+ *     for an `auth_bypass` beside an anonymous denial of the same object.
  * The loopback case drives the real seam runtime (prove host, broker, kernel, KIS taps, run store).
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { EXPLORE_UNPROVED_ORACLE, type LeadRejectClass } from '../src/lead.ts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
+import { type LeadRejectClass } from '../src/lead.ts'
+import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
 import { selectWireLeads, type LedgerOperation } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
-import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -32,10 +32,9 @@ import {
   createSeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { startJsonFixture } from './helpers/universal-prove-loopback.ts'
-import { boardOf, ORIGIN, post } from './helpers/wire-veto-intake.ts'
+import { CANARY_ABSENT, ORIGIN, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
-const REFUTED = ['refuted_on_wire']
 
 interface AttemptShape {
   readonly oracle: string
@@ -49,7 +48,7 @@ interface AttemptShape {
 /** SYNTHETIC: one kernel-rejected attempt on `GET /api/items/7`. */
 function attempt({ oracle, code, status = 200, persona = 'member_a', causal }: AttemptShape) {
   const rejected = { confirmed: false, reasonCode: code, rejectedBy: code, reason: 'rejected' }
-  return {
+  const sealed = {
     ...{ schemaVersion: causal === undefined ? 1 : 3, opId: null, outcome: 'rejected' },
     ...{ oracle: causal === undefined ? oracle : 'causal_authz', reasonCode: code },
     failedStage: causal?.leaf ?? null,
@@ -65,6 +64,7 @@ function attempt({ oracle, code, status = 200, persona = 'member_a', causal }: A
     ...{ canaries: [], policyPremise: null, verdict: rejected },
     ...(causal === undefined ? {} : { causal: { family: causal.family } }),
   } as unknown as KernelInputSnapshotV1
+  return code === CANARY_ABSENT ? ownerSighted(sealed) : sealed
 }
 
 const select = (
@@ -88,11 +88,12 @@ function reviewsOf(
     {
       leads: leads.map(l => storedLeadOf('run', l)),
       witnessesOf: lead => leadWitnessesOf([leadWitness(lead, byId.get(lead.kisSnapshotId!)!)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
+      source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
@@ -104,18 +105,9 @@ test('CE-1: a lone safe-target refutation vetoes its question; an incomplete att
   assert.equal(leads.length, 0)
   assert.deepEqual(Object.fromEntries(drops), { reject_class_not_admissible: 1 })
   assert.deepEqual(
-    wireVetoes.map(v => v.vulnClass),
-    ['tenancy_canary'],
+    wireVetoes.map(v => [v.vulnClass, v.target.path]),
+    [['tenancy_canary', ITEM]],
   )
-  const onItem = { ...post(`GET ${ITEM}`, ITEM), oracle: 'tenancy_canary' }
-  assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), REFUTED)
-  // TP twin: another object, or another question, stays argued.
-  const others = [
-    { ...post('GET /api/items/8', '/api/items/8'), oracle: 'tenancy_canary' },
-    { ...post(`GET ${ITEM}`, ITEM), oracle: 'xss_stored' },
-  ]
-  for (const other of others)
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [other] }), [[other.text]])
 
   for (const code of [
     'probe_anonymous',
@@ -130,7 +122,7 @@ test('CE-1: a lone safe-target refutation vetoes its question; an incomplete att
   }
 })
 
-test('CE-1: a field-scope round without its mask controls keeps the leak in source review; a safe answer does not', () => {
+test('CE-1: a field-scope round without its mask controls vetoes nothing; a safe answer does', () => {
   // The projector seals this oracle's kernel-judged round as `kernel_direct`.
   const vetoesOfCode = (code: string) =>
     select([
@@ -139,10 +131,6 @@ test('CE-1: a field-scope round without its mask controls keeps the leak in sour
         custody: 'kernel_direct',
       } as KernelInputSnapshotV1,
     ]).wireVetoes
-  const posts = ['cross_tenant_read', 'intra_tenant_rbac'].map(oracle => ({
-    ...post(`GET ${ITEM}`, ITEM),
-    oracle,
-  }))
   // TP twins: a missing, stale or unbound mask control, or a mask that itself served the field, shows nothing safe.
   for (const code of [
     'mask_not_replayed',
@@ -153,18 +141,11 @@ test('CE-1: a field-scope round without its mask controls keeps the leak in sour
     'intervening_grant',
   ]) {
     assert.equal(classifyKernelRejectCode(code), 'refuted', code)
-    const wireVetoes = vetoesOfCode(code)
-    assert.deepEqual(wireVetoes, [], code)
-    for (const lead of posts)
-      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [lead] }), [[lead.text]], code)
+    assert.deepEqual(vetoesOfCode(code), [], code)
   }
   // Clean twins: the bracketed probe was served without the owner's field, or the field is public.
-  for (const code of ['witness_no_canary', 'anon_public_veto']) {
-    const wireVetoes = vetoesOfCode(code)
-    assert.equal(wireVetoes.length, 1, code)
-    for (const lead of posts)
-      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [lead] }), REFUTED, code)
-  }
+  for (const code of ['witness_no_canary', 'anon_public_veto'])
+    assert.equal(vetoesOfCode(code).length, 1, code)
 })
 
 test('CE-2: integrity, inconclusive, and host-rejected evidence never vetoes alone; a judged 403 does', () => {
@@ -203,9 +184,21 @@ test('CE-4: a causal sink claim is read by its leaf reason, an access-control on
     [lead?.admitClass, lead?.reasonCode, lead?.oracle],
     ['structural_block', 'oob_external_blind_webhook_only', 'oob_custody'],
   )
-  // Clean twins: a refuted leaf is no lead and vetoes, an unregistered one keeps the stage code.
-  const safe = select([causal('browser_exec', 'binding_not_invoked')])
-  assert.deepEqual([safe.leads.length, safe.wireVetoes.length], [0, 1])
+  // Clean twin: an uninvoked binding vetoes on the host fact that the page rendered without the nonce. TP twin: a nonce
+  // in live markup, or a capsule that sealed no such fact, leaves the sink open. None of them is ever a lead.
+  const silent = (nonceReflection?: NonceReflection) =>
+    select([
+      {
+        ...causal('browser_exec', 'binding_not_invoked'),
+        ...(nonceReflection === undefined ? {} : { nonceReflection }),
+      } as KernelInputSnapshotV1,
+    ])
+  const settledBy = (s: ReturnType<typeof silent>) => [s.leads.length, s.wireVetoes.length]
+  assert.deepEqual(settledBy(silent('absent')), [0, 1])
+  assert.deepEqual(settledBy(silent('live_markup')), [0, 0])
+  assert.deepEqual(settledBy(silent('unattested')), [0, 0])
+  assert.deepEqual(settledBy(silent()), [0, 0])
+  // An unregistered leaf keeps the stage code.
   const unknown = select([causal('browser_exec', 'no_such_leaf')])
   assert.deepEqual([unknown.leads.length, unknown.wireVetoes.length], [0, 0])
   const access = select([causal('intra_tenant_rbac', 'binding_not_invoked')])
@@ -225,7 +218,7 @@ test('CE-5: a sink claim that fails integrity refutes no other claim; an access-
   assert.equal(select([access, premiseGap]).leads.length, 0)
 })
 
-test('CE-6: an anonymous probe carries a sink claim to a source review, never an access-control claim', () => {
+test('CE-6: an anonymous probe opens a lead for a sink claim, never for an access-control one', () => {
   const code = 'timing_dose_status_plateau'
   // SYNTHETIC: `timing_dose` has no capsule codec, so its kernel-judged round is sealed as `kernel_direct`.
   const anon = {
@@ -234,8 +227,9 @@ test('CE-6: an anonymous probe carries a sink claim to a source review, never an
   } as KernelInputSnapshotV1
   const [review, ...rest] = reviewsOf([{ id: 'kis-0', snapshot: anon }])
   assert.equal(rest.length, 0)
-  assert.ok(review?.kind === 'source_review', review?.kind)
-  assert.equal(review.case.premise.scope, 'not_access_control')
+  // It sealed no live effect, so the review is not asked about it.
+  assert.ok(review?.kind === 'excluded', review?.kind)
+  assert.equal(review.reason, 'unwitnessed_source_only')
 
   const dropsOf = (shape: AttemptShape) => {
     const { leads, drops } = select([attempt(shape)])
@@ -254,12 +248,33 @@ test('CE-6: an anonymous probe carries a sink claim to a source review, never an
   })
 })
 
-test('CE-7: an explore capsule is briefed as an access-control question; any other keeps its contract', () => {
-  const explore = attempt({ oracle: EXPLORE_UNPROVED_ORACLE, code: 'x' })
-  const facts = reviewerFactsOf(explore)
-  assert.equal(facts.oracle, 'access_control')
-  assert.ok(!JSON.stringify(facts).includes(EXPLORE_UNPROVED_ORACLE))
-  assert.equal(reviewerFactsOf(attempt({ oracle: 'timing_dose', code: 'x' })).oracle, 'timing_dose')
+test('CE-6: an anonymous bypass opens a lead only beside an anonymous denial of the same object', () => {
+  const bypass = (
+    oracle: string,
+    deniedPath: string | null,
+    code = 'auth_bypass_content_unproven',
+  ) => {
+    const lone = attempt({ oracle, code, persona: null })
+    const [probe] = lone.facts
+    assert.ok(probe)
+    const denied = { ...probe, exchangeId: 'c', status: 401, responseBody: '{"error":"no"}' }
+    const facts = deniedPath === null ? [] : [{ ...denied, path: deniedPath, seq: 0 }]
+    const snapshot = { ...lone, custody: 'kernel_direct', facts: [...facts, probe] }
+    const { leads, drops } = select([snapshot as unknown as KernelInputSnapshotV1])
+    return leads.length > 0 ? leads.map(l => l.admitClass) : Object.fromEntries(drops)
+  }
+  const dropped = { probe_anonymous_on_access_control: 1 }
+  assert.deepEqual(bypass('auth_bypass', ITEM), ['premise_gap'])
+  // A value the wire cannot tell from an access code reaches review; the prober's own replayed credential does not.
+  const shared = 'auth_bypass_shared_value_ambiguous'
+  assert.deepEqual(bypass('auth_bypass', ITEM, shared), ['premise_gap'])
+  assert.deepEqual(bypass('auth_bypass', null, shared), dropped)
+  assert.ok(!Array.isArray(bypass('auth_bypass', ITEM, 'auth_bypass_own_credential')))
+  assert.deepEqual(bypass('auth_bypass', null), dropped)
+  assert.deepEqual(bypass('auth_bypass', '/api/items/8'), dropped, 'a sibling object')
+  // An object served to anyone refutes a tenancy or role claim, so the same denial never lifts their drop.
+  for (const oracle of ['intra_tenant_rbac', 'tenancy_canary'])
+    assert.deepEqual(bypass(oracle, ITEM), dropped, oracle)
 })
 
 /** Every `structural_block` code of the six sink registries. */
@@ -336,8 +351,8 @@ async function anonymousTimingRound(t: TestContext, statusOfDosed: (nth: number)
     mode: 'mysql_sleep',
     script: `
       const dose = kovo.mint('timingDose', { unitSeconds: 0.05 })
-      await kovo.http('anonymous', '/items?id=1')
-      await kovo.http('anonymous', '/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')'))`,
+      await kovo.users.anon.fetch('/items?id=1')
+      await kovo.users.anon.fetch('/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')'))`,
   })
   assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
   const reader = host.storage.createKisExchangeReader(rt.cell.run.id)
@@ -350,7 +365,7 @@ async function anonymousTimingRound(t: TestContext, statusOfDosed: (nth: number)
   return { rows, ...selectWireLeads({ rows, confirmed: [] }) }
 }
 
-test('loopback: a pre-auth timing round a gateway cut off is source-reviewed; its flat twin is vetoed', async t => {
+test('loopback: a pre-auth timing round a gateway cut off opens a lead no review is asked about; its flat twin is vetoed', async t => {
   // The script sends the first dosed request; the gateway blocks the host's first dosed trial. The round's probe is its
   // last hop, whose dose the host draws at random, so every later trial is served.
   const blocked = await anonymousTimingRound(t, nth => (nth === 2 ? 403 : 200))
@@ -360,8 +375,8 @@ test('loopback: a pre-auth timing round a gateway cut off is source-reviewed; it
   )
   assert.deepEqual(blocked.wireVetoes, [])
   assert.deepEqual(
-    reviewsOf(blocked.rows).map(r => r.kind),
-    ['source_review'],
+    reviewsOf(blocked.rows).map(r => (r.kind === 'excluded' ? r.reason : r.kind)),
+    ['unwitnessed_source_only'],
   )
   const flat = await anonymousTimingRound(t, () => 200)
   assert.equal(flat.rows.length, 1)

@@ -2,7 +2,7 @@
  * P0 kernel-r305-recall-c556ec846-6a09b572fd8d-p0-b290722ecd (Gap 2A W0b H1 `renderSuperseded`, Rung 1, $0): the
  * clean-twin Family AN (`r305_an_unread_request_before_control`) interposes, between a peer's rendered anti-forgery token
  * and the peer denial re-presenting it, one exchange whose request body the view never reads whole (a broker-attested
- * credential-free one, or the prober's own session). Every app-frame `browser_exec` peer-denied corpus TP so mutated
+ * credential-free one, or the prober's own session). Every peer-denied corpus TP so mutated
  * must reject: the unread request may have consumed the token, so the denial never controls the tenant.
  *
  * Defensive QA verification only: in-process sealed fixtures, no network.
@@ -18,7 +18,10 @@ const FAMILY = 'r305_an_unread_request_before_control'
 
 describe('R3-05 b290722ecd clean-twin family r305_an_unread_request_before_control', () => {
   const family = CLEAN_TWIN_MUTATORS.filter(m => mutatorCategoryOf(m.name) === FAMILY)
-  const seeds = loadAllCorpusSeeds().browserExecPeerDenied
+  // The seeds the family rewrites: a `peer_denied` control re-presenting a placeholder an earlier exchange served.
+  const seeds = loadAllCorpusSeeds().causal.filter(s =>
+    family.some(m => m.mutate(s.subject).applied),
+  )
 
   test('registers both variants and seeds from the H1 form-plane corpus TPs', () => {
     assert.deepEqual(family.map(m => m.variant).sort(), ['credential_free', 'prober_session'])

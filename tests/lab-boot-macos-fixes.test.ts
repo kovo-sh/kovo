@@ -15,6 +15,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const PKG_SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const lab: any = await import(pathToFileURL(join(PKG_SRC, 'lab-boot.mjs')).href)
@@ -60,6 +61,7 @@ type Scenario = {
   volumes?: string
   running?: (service: string) => boolean
   projects?: object[]
+  forgetSessions?: () => object
 }
 
 /** Fake engine + RPC for one scenario; records the compose override, probes and RPC calls. */
@@ -118,11 +120,12 @@ function world(f: F, s: Scenario) {
   }
   const rpc = async (name: string, data: any) => {
     rpcCalls.push(name)
-    if (name === 'workspaceData') return { projects: s.projects ?? [] }
+    if (name === 'workspaceData') return { projects: s.projects ?? [], openRuns: [] }
     if (name === 'projectData') return { assets: [{ origin: f.origin('web', 3000) }] }
     if (name === 'createProject') return { id: NEW_ID }
     if (name === 'addProjectAsset') return { ok: data.projectId }
     if (name === 'registerLabVendorRoutes') return { hosts: [] }
+    if (name === 'forgetLabSignIns' && s.forgetSessions) return s.forgetSessions()
     return assert.fail(name)
   }
   const boot = (service: string | null = null, port: number | null = null) =>
@@ -137,7 +140,7 @@ function world(f: F, s: Scenario) {
       },
       {
         repo: f.repo,
-        labRoot: f.repo,
+        labSource: async () => ({ kind: 'host', path: f.repo }),
         composeFile: lab.LAB_COMPOSE_FILE,
         service,
         port,
@@ -154,15 +157,18 @@ function world(f: F, s: Scenario) {
 
 test('a lost lab record reuses the oldest local-lab project seeded with the origin; never a public one', async t => {
   const f = fixture(t)
-  const seeded = (id: string, createdAt: number, environment = 'local-lab') => ({
+  const seeded = (id: string, createdAt: number, ...others: string[]) => ({
     id,
     createdAt,
-    environment,
-    seeds: [f.origin('web', 3000)],
+    seeds: [f.origin('web', 3000), ...others],
   })
   const reuse = world(f, {
     model: model(f, { web: web(f) }),
-    projects: [seeded('dup-later', 20), seeded('public-one', 1, 'public'), seeded('first', 10)],
+    projects: [
+      seeded('dup-later', 20),
+      seeded('public-one', 1, 'https://app-a.example'),
+      seeded('first', 10),
+    ],
   })
   const ready = await reuse.boot()
   assert.equal(ready.kind, 'ready')
@@ -177,7 +183,37 @@ test('a lost lab record reuses the oldest local-lab project seeded with the orig
   })
   const created = await fresh.boot()
   assert.equal(created.projectId, NEW_ID)
-  assert.deepEqual(fresh.rpcCalls, ['workspaceData', 'createProject', 'registerLabVendorRoutes'])
+  // Whether the lab may run beside the running scans: before it starts, before Kovo joins it and after.
+  const beside = ['workspaceData', 'workspaceData', 'workspaceData']
+  const register = ['workspaceData', 'createProject', 'registerLabVendorRoutes']
+  assert.deepEqual(fresh.rpcCalls, [...beside, ...register])
+})
+
+test('the first start after kovo lab down has the server forget the old sessions, and is not ready before', async t => {
+  const f = fixture(t)
+  let refuses = true
+  const w = world(f, {
+    model: model(f, { web: web(f) }),
+    forgetSessions: () => {
+      if (refuses) throw new Error('The database is busy.')
+      return { sessions: 2 }
+    },
+  })
+  assert.equal((await w.boot()).kind, 'ready')
+  assert.ok(!w.rpcCalls.includes('forgetLabSignIns'), 'its data was never deleted')
+  // The server does not run then, so nobody has told it.
+  const empty = { docker: async () => ok(''), sandbox: idleSandbox(f.home) }
+  assert.equal((await lab.labDown(empty, f.home, f.project, 'keep')).kind, 'down')
+
+  const refused = await w.boot()
+  assert.deepEqual([refused.kind, refused.stage, refused.fixBy], ['failed', 'register', 'kovo'])
+  assert.match(refused.hint, /did not forget the sessions .*: The database is busy\./)
+  refuses = false
+  for (const calls of [1, 0]) {
+    w.rpcCalls.length = 0
+    assert.equal((await w.boot()).kind, 'ready')
+    assert.equal(w.rpcCalls.filter(name => name === 'forgetLabSignIns').length, calls)
+  }
 })
 
 test('several candidate ports: the one answering HTTP is the entry; a database port never is', async t => {

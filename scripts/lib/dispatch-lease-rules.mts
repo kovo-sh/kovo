@@ -6,7 +6,7 @@ import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
 import { TIMINGS_SEED_REL } from './fast-test-timings-refresh.mts'
 import { RETIRED_GENERATED_PATHS } from './merge-train-regen-registry.mts'
-import { scanSource } from './test-impact.ts'
+import { scanSource } from './test-impact-scan.mts'
 
 const require = createRequire(import.meta.url)
 
@@ -351,7 +351,7 @@ function readTrackedTest(path: string): string | null {
 
 /**
  * Pre-dispatch test-lease expansion (SPEED-PROCESS-NEXT b): the tracked `tests/**` suites that DIRECTLY import (a
- * runtime, non-type-only edge per test-impact.ts `scanSource`, the merge gate's own import scanner) a LITERAL leased
+ * runtime, non-type-only edge per test-impact-scan.mts `scanSource`, the merge gate's own import scanner) a LITERAL leased
  * `src/` / `scripts/` file, minus the tests the lease already covers, every kernel-fenced test (`isKernelFencedPath`) and every importer of
  * a kernel-manifest source (sorted). A
  * wildcard glob names files the worker may never edit, and its importer fan-out (hundreds of suites under one

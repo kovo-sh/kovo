@@ -3,6 +3,7 @@
  * with an optional single-flight session refresh. Hosted by `PersonaAuthManager`.
  */
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
@@ -10,6 +11,7 @@ import type {
   CredentialTargetScope,
   PersonaAuthStrategyDeps,
   PersonaSessionRenewer,
+  Renewal,
 } from './persona-auth-types.ts'
 import {
   cookieCodec,
@@ -22,7 +24,9 @@ import {
   readSourcedToken,
   rotateJsonSession,
 } from './persona-auth-json-bundle.ts'
-import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
+import { hiddenValues } from './login-observation.ts'
+import type { FailedAttempt, FailedRenewal } from './sign-in-failure.ts'
+import { throttledResponse } from './sign-in-rate-limit.ts'
 import { redirectTargetOf } from './sign-in-write-surface.ts'
 import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -33,6 +37,7 @@ import {
   csrfCookieNameRegex,
   doubleSubmitHeaderNameOf,
   extractCsrfFromBody,
+  isGenericMetaToken,
 } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe, JsonLoginSessionResult } from './persona-auth-json-bundle.ts'
 import { cookiePathMatches, recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
@@ -48,6 +53,7 @@ import type {
   ResolvedPersona,
 } from '../custody/vault.ts'
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
+import { frameForGateway, namedBySignIn } from '../custody/lab-gateway.ts'
 import { loginRequestHeaders } from '../custody/vault-login-headers.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -203,7 +209,7 @@ function jsonSessionRefresh(
   const flightKey = personaRefreshFlightKey('json', persona)
   recordPersonaRefreshToken(flightKey, refreshToken, runId)
   let currentRefreshToken = refreshToken
-  const doRefresh = (refreshSignal?: AbortSignal): Promise<void> => {
+  const doRefresh = (refreshSignal?: AbortSignal): ReturnType<PersonaSessionRenewer> => {
     deps.killSwitch.assertAllowed(tenantId ?? null)
     if (refreshSignal?.aborted) {
       return Promise.reject(
@@ -214,7 +220,7 @@ function jsonSessionRefresh(
     }
     return joinRunRefreshFlight(
       flightKey,
-      async flight => {
+      async (flight): Promise<Result<Renewal, FailedRenewal>> => {
         currentRefreshToken = latestPersonaRefreshToken(flightKey, currentRefreshToken)
         const refreshTarget = await deps.assertCredentialTarget(
           refreshUrl,
@@ -254,7 +260,10 @@ function jsonSessionRefresh(
         rejectUnexpectedRedirect(rr, 'JSON refresh')
         if (!rr.ok) {
           const secrets = [currentRefreshToken ?? '', password]
-          rejectRateLimitedResponse(rr, sanitizeErrorText(rt, secrets), 'POST', refreshUrl)
+          const said = sanitizeErrorText(rt, secrets)
+          const hidden = hiddenValues(secrets, [])
+          const throttled = throttledResponse(rr, said, 'POST', refreshUrl, hidden)
+          if (throttled !== null) return err(throttled)
           // kovo-cap: render:refresh-failure-detail-excerpt
           throw new PersonaAuthError(
             'AUTH_FAILED',
@@ -269,7 +278,7 @@ function jsonSessionRefresh(
         }
         currentRefreshToken = getJsonPath(rb, refreshTokenPath) ?? currentRefreshToken
         // Recorded before the session is judged: the token just sent may already be spent.
-        recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
+        if (currentRefreshToken) flight.rotated(currentRefreshToken)
         const rotated = rotateJsonSession(refreshPersonaSession(persona) ?? session, {
           headers: rr.headers,
           url: refreshTarget.url,
@@ -277,7 +286,10 @@ function jsonSessionRefresh(
           carrier,
           refreshToken: currentRefreshToken,
         })
-        commitPersonaSessionSnapshot(persona.sessionPath!, rotated)
+        // Who the account is, its login said: a renewal that answers with somebody else's token changes nothing of that.
+        const { signedInAs } = session
+        commitPersonaSessionSnapshot(persona.sessionPath!, { ...rotated, signedInAs })
+        return ok('renewed')
       },
       { persist: true, runId, signal: refreshSignal },
     )
@@ -297,21 +309,22 @@ interface CsrfDelivery {
  * (`loginInterstitialOf`): never by body wording, so a 2xx login whose page or JSON merely mentions a
  * challenge vendor or an MFA setting proceeds to session minting.
  */
-function rejectBlockedCredentialResponse(
+function blockedCredentialResponse(
   status: number,
   text: string,
   target: string,
   email: string,
   mfaAbortMessage: (email: string) => string,
-): void {
+): FailedAttempt | null {
   const interstitial = loginInterstitialOf(status, text)
+  const blocked = { kind: 'blocked', observation: null } as const
   switch (interstitial) {
     case null:
-      return
+      return null
     case 'captcha':
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(target))
+      return { ...blocked, by: 'captcha', message: captchaAbortMessage(target) }
     case 'mfa':
-      throw new PersonaAuthError('MFA_REQUIRED', mfaAbortMessage(email))
+      return { ...blocked, by: 'second_factor', message: mfaAbortMessage(email) }
     case 'lockout':
       throw new PersonaAuthError(
         'AUTH_FAILED',
@@ -328,7 +341,8 @@ function rejectBlockedCredentialResponse(
  * header name; a body token rides `DEFAULT_CSRF_REQUEST_HEADER` and, when it came from a JSON key, is echoed back in
  * the login body under that same key; a readable (non-`HttpOnly`) double-submit cookie pairs with its canonical
  * reader header, carrying the body token when the page rendered one (a masked form of the cookie secret) and else
- * the decoded cookie value. An undecodable or non-printable cookie value fails closed.
+ * the decoded cookie value. A generic `<meta name="*token">` counts only when neither a response header nor such a
+ * cookie carries a token. An undecodable or non-printable cookie value fails closed.
  */
 function detectCsrfDelivery(
   headers: Headers,
@@ -340,14 +354,17 @@ function detectCsrfDelivery(
     name => [name, headers.get(name)] as const,
   ).find(([, value]) => value)
   if (responseHeader?.[1]) delivery.headers.set(responseHeader[0], responseHeader[1])
-  const bodyToken = extractCsrfFromBody(headers.get('content-type') ?? '', text)
+  const echoCookie = cookies.find(c => !c.httpOnly && c.value && csrfCookieNameRegex.test(c.name))
+  const harvested = extractCsrfFromBody(headers.get('content-type') ?? '', text)
+  const outranked =
+    harvested && isGenericMetaToken(harvested) && (echoCookie || responseHeader?.[1])
+  const bodyToken = outranked ? null : harvested
   if (bodyToken) {
     if (!delivery.headers.has(DEFAULT_CSRF_REQUEST_HEADER))
       delivery.headers.set(DEFAULT_CSRF_REQUEST_HEADER, bodyToken.value)
     if (bodyToken.sourceKind === 'json')
       delivery.bodyField = { name: bodyToken.detectedName, token: bodyToken.value }
   }
-  const echoCookie = cookies.find(c => !c.httpOnly && c.value && csrfCookieNameRegex.test(c.name))
   if (echoCookie) {
     const header = doubleSubmitHeaderNameOf(echoCookie.name)
     delivery.headers.set(
@@ -385,11 +402,12 @@ export async function jsonLoginStrategy(
   tenantId?: string | null,
   persist = true,
   runId?: string,
-): Promise<AuthenticateResult> {
+): Promise<Result<AuthenticateResult, FailedAttempt>> {
   const credentialScope = { allowlist: persona.originAllowlist, plaintext }
   const loginUrl = config.loginUrl || `${targetOrigin}/api/auth/login`
   const emailField = config.emailField || 'email'
   const passwordField = config.passwordField || 'password'
+  const hidden = hiddenValues([password], [email])
   const contentType =
     Object.entries(config.headers ?? {}).find(
       ([name]) => name.toLowerCase() === 'content-type',
@@ -434,14 +452,13 @@ export async function jsonLoginStrategy(
       tenantId,
     )
     const csrfText = await csrfRes.text()
-    rejectRateLimitedResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl)
-    rejectBlockedCredentialResponse(
-      csrfRes.status,
-      csrfText,
-      config.csrfPrefetchUrl,
-      email,
-      deps.mfaAbortMessage,
-    )
+    const refused =
+      throttledResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl, hidden) ??
+      blockedCredentialResponse(
+        ...([csrfRes.status, csrfText, config.csrfPrefetchUrl, email] as const),
+        deps.mfaAbortMessage,
+      )
+    if (refused !== null) return err(refused)
     if (!csrfRes.ok)
       throw new PersonaAuthError('AUTH_FAILED', `CSRF prefetch failed (${csrfRes.status}).`)
 
@@ -489,8 +506,10 @@ export async function jsonLoginStrategy(
 
   const rawText = await res.text()
   rejectUnexpectedRedirect(res, 'JSON login')
-  rejectRateLimitedResponse(res, rawText, 'POST', loginUrl)
-  rejectBlockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
+  const refused =
+    throttledResponse(res, rawText, 'POST', loginUrl, hidden) ??
+    blockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
+  if (refused !== null) return err(refused)
 
   let body: unknown = null
   try {
@@ -503,10 +522,10 @@ export async function jsonLoginStrategy(
     const rec = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
     // kovo-cap: render:login-failure-detail-excerpt
     const detail = String(rec.error || rec.message || rawText.slice(0, 160) || `HTTP ${res.status}`)
-    throw new PersonaAuthError(
-      res.status === 401 || res.status === 403 ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED',
-      `JSON login failed (${res.status}): ${sanitizeErrorText(detail, [password])}`,
-    )
+    const message = `JSON login failed (${res.status}): ${sanitizeErrorText(detail, [password])}`
+    if (res.status === 401 || res.status === 403)
+      return err({ kind: 'credentials_refused', message, observation: null })
+    throw new PersonaAuthError('AUTH_FAILED', message)
   }
 
   const refreshTokenPath = config.refreshTokenJsonPath || 'refresh_token'
@@ -515,6 +534,7 @@ export async function jsonLoginStrategy(
     normalizeVerifyPath(config.verifyPath),
     config.verifyOrigin ?? loginTarget.url,
   ).href
+  const gateway = persona.labGateway ?? { kind: 'none' as const }
   const probe: JsonLoginReplayProbe = async (credential, cookieBundle, purpose) => {
     const probeTarget = await deps.assertCredentialTarget(
       probeUrl,
@@ -536,8 +556,15 @@ export async function jsonLoginStrategy(
       Accept: '*/*',
       ...credentialUserAgent(config.headers),
     }
-    if (credential) setHeader(headers, credential.name, credential.value)
-    if (frameCookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(frameCookies)
+    const own = credential ? { [credential.name]: credential.value } : {}
+    const sent = frameForGateway(
+      { headers: own, cookies: frameCookies, storage: null },
+      gateway,
+      probeOrigin,
+      { kind: 'as_given' },
+    )
+    for (const [name, value] of Object.entries(sent?.headers ?? {})) setHeader(headers, name, value)
+    if (sent?.cookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(sent.cookies)
     const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
     const probeRes = await deps.credentialFetch(
@@ -574,7 +601,9 @@ export async function jsonLoginStrategy(
     submittedSecrets: [email, password],
     probe,
   })
-  const session = deps.finishSession(persona.sessionPath, minted, persist)
+  const signedInAs = namedBySignIn(gateway, [minted.value])
+  const named = signedInAs === undefined ? minted : { ...minted, signedInAs }
+  const session = deps.finishSession(persona.sessionPath, named, persist)
   const { headerType, expiresAt } = session
   const holdsToken = tokenSource.kind !== 'cookie_only'
   // A cookie session has a refresh of its own only when the operator declared the cookie grant.
@@ -612,14 +641,14 @@ export async function jsonLoginStrategy(
         }),
       )
     : undefined
-  return {
+  return ok({
     personaId: persona.id,
     handle: persona.handle,
     adapterUsed: 'json',
     headerType,
-    pageGets: [],
+    ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session,
     ...(holdsToken ? { expiresAt } : {}),
     ...(renewer ? { refresh: renewer, refreshIntervalSec } : {}),
-  }
+  })
 }

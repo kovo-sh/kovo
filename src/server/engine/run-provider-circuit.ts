@@ -5,7 +5,8 @@
  * routes through the same `ProviderCircuitBreakerRouter` (configured with
  * `ProviderCircuitBreakerRouter.RUN_SHARED_COOLDOWN_POLICY`), so a `stall_timeout` / `rate_limited` /
  * repeated-5xx observed by one sibling cools that profile for all siblings immediately instead of each
- * one independently burning a 40-90s stall on it. Distinct runs never share health state.
+ * one independently burning a 40-90s stall on it. Repeated stream drops / stalls also move the sessions already pinned to
+ * that profile to a healthy sibling of the same model until its cooldown ends. Distinct runs never share health state.
  *
  * Lifecycle: entries are dropped by the `registerRunDisposer` hook when the run's state is cleaned up,
  * and the registry is bounded (`MAX_TRACKED_RUN_PROVIDER_CIRCUITS`, oldest evicted) as an OOM backstop.

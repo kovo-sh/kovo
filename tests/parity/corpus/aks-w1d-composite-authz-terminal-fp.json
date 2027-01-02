@@ -1,0 +1,135 @@
+{
+  "id": "aks-w1d-composite-authz-terminal-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "aks-w1d-composite-authz-terminal",
+  "description": "AuthZ kernel W1d. The same chain, but the other tenant gets only a receipt of its own request: the id it asked for, a link to it and a queue flag. The composite AuthZ adapter names the owner-planted object and refuses the terminal, because nothing the owner wrote was served.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An acknowledged request is not a read of the invoice",
+    "impact": "The reply repeats the requested id and a queue flag; no invoice content is served.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "An acknowledged request is not a read of the invoice"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/invoices",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Retainer March",
+        "content": "Settlement terms agreed with the northern office"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"href\":\"/api/invoices/inv_7Kq2Lm5x\",\"queued\":true}"
+    }
+  ],
+  "composite": {
+    "chainId": "AKS-W1D-COMPOSITE-AUTHZ-TERMINAL-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x and user_b of another tenant got an answer to a request naming it, while an anonymous read was refused.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "e311b95151a4e5a772b87952412e0592a9f72d89a551684ba1f16a1c8345af25",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "expectedFailedStage": "terminal_impact"
+  }
+}

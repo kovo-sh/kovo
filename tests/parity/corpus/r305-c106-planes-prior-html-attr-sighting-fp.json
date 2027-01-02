@@ -5,10 +5,11 @@
   "description": "C106 W0 rejecting pin for the HTML attribute plane (`html-attr-planes.ts` via `object-address-planes.ts` `htmlAttrAddressSlots`, read by `first-sight.ts`). Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `GET /dashboard` page showed the record code only as a start-tag attribute URL (`<a href=\"/records/rec_4Tp8Zq1\">`). A GET page's attribute is never a mint (html_attr mints only on a non-safe create or a verified owner chain) and the code was on the wire before the create, so the read claim must reject `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/first-sight.ts",
       "src/server/kernel/support/object-address-planes.ts",
-      "src/server/kernel/support/html-attr-planes.ts"
+      "src/server/kernel/support/html-attr-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

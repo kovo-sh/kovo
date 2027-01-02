@@ -8,9 +8,9 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
+import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import {
-  enableLocalLab,
+  restartServer,
   readState,
   resolveStackConfig,
   startStack,
@@ -33,12 +33,14 @@ const labFileMissing = async () => ({ kind: 'lab_file_missing', path: '.kovo/lab
 /** Setup got as far as writing the lab file with an older CLI, whose server still runs; then the CLI was reinstalled. */
 async function reinstalled(t) {
   const h = harness(t)
+  const labThatBoots = h.setup.labBoot
   h.setup.labBoot = labFileMissing
   const first = await h.cli(['setup', '--json', '--app-current'])
   assert.equal(first.envelope.status, 'lab_file_needed', first.stdout)
   const pinned = { kind: 'exact', tag: OLD_TAG, commit: OLD_REVISION }
   const running = { kind: 'labeled', version: null, revision: OLD_REVISION }
-  writeState(h.home, { tag: OLD_TAG, server: { pinned, running } })
+  const old = { tag: OLD_TAG, server: { pinned, running } }
+  writeState(h.home, old)
 
   const docker = { image: `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`, ups: 0, mislabeled: false }
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -76,7 +78,7 @@ async function reinstalled(t) {
   const withEngine = ctx => ({ ...ctx, stackRuntime: h.readyRuntime })
   const setup = {
     startStack: undefined,
-    enableLocalLab: (ctx, home) => enableLocalLab(withEngine(ctx), home),
+    restartServer: (ctx, home) => restartServer(withEngine(ctx), home),
     loadImages: async () => {},
   }
   const cli = (args, more = {}) => h.cli(args, { ...host, setup: { ...setup, ...more } })
@@ -84,7 +86,7 @@ async function reinstalled(t) {
     ...createContext({ ...host, env: {}, homedir: h.home, platform: 'linux' }),
     request: host.request,
   })
-  return { ...h, docker, cli, ctx }
+  return { ...h, docker, cli, ctx, old, labThatBoots }
 }
 
 test("setup's start step moves a healthy server an older CLI started, before the lab boot and only once", async t => {
@@ -103,6 +105,17 @@ test("setup's start step moves a healthy server an older CLI started, before the
 
   await r.cli(['setup', '--json'], { labBoot })
   assert.equal(r.docker.ups, 1, 'a server on the pin is left alone')
+
+  // The same once setup is finished: "Kovo is ready" is said of the server this CLI pins.
+  const labBooted = { labBoot: r.labThatBoots }
+  const finished = await r.cli(['setup', '--json'], labBooted)
+  assert.match(finished.envelope.data.message, /^Kovo is ready/, finished.stdout)
+  assert.equal(r.docker.ups, 1)
+  r.docker.image = `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`
+  writeState(r.home, r.old)
+  const ready = await r.cli(['setup', '--json'], labBooted)
+  assert.match(ready.envelope.data.message, /^Kovo is ready/, ready.stdout)
+  assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 2])
 })
 
 test('a lab boot run first after the reinstall restarts Kovo on the pin, whatever tag was saved', async t => {
@@ -129,7 +142,7 @@ test('a refused server image names no override, and its fix is the first remedia
   assert.equal(refused.envelope.remediation[0].command, 'kovo up --pull --json')
 
   // The restart a lab boot asks for (its command names the temp home, so it is read before the envelope).
-  const restart = await enableLocalLab(r.ctx, r.home)
+  const restart = await restartServer(r.ctx, r.home)
   assert.equal(restart.kind, 'failed')
   assert.doesNotMatch(restart.reason, /overrides the pin|--tag/)
   assert.deepEqual(
@@ -151,7 +164,7 @@ test('an explicit --tag still wins over the pin and the saved tag', async t => {
 test('a lab boot that cannot start the engine carries the setup command, not only a retry', async t => {
   const r = await reinstalled(t)
   // No engine is injected: the sandbox was removed, so the restart asks for setup.
-  const stopped = await r.cli(['lab', 'boot', '--json'], { enableLocalLab: undefined })
+  const stopped = await r.cli(['lab', 'boot', '--json'], { restartServer: undefined })
   assert.equal(stopped.envelope.status, 'lab_boot_failed')
   assert.equal(stopped.envelope.remediation[0].command, 'kovo setup --json')
 })

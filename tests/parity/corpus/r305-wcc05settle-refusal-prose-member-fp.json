@@ -5,7 +5,7 @@
   "description": "The cross-tenant read is refused in a 200 envelope whose prose names the item under `hint`, `description`, `userMessage` and `err_msg`, members the error-envelope grammar does not list. None repeats a member the owner was served, so no record is served and it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

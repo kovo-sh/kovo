@@ -4,8 +4,8 @@
  * from the persona's current files, so the retired values live on in a 0600 `<credentialId>.retired` sidecar
  * while any such run exists. The sidecar is removed once no run approves the persona, and with the persona.
  */
-import { randomUUID } from 'node:crypto'
-import { chmodSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { statSync, unlinkSync } from 'node:fs'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 import { readVerifiedSecretFile } from './vault-credential-files.ts'
 
@@ -41,14 +41,8 @@ export function writeRetiredPersonaNeedles(
   credentialPath: string,
   values: readonly string[],
 ): void {
-  const path = credentialPath + RETIRED_NEEDLES_SUFFIX
-  const staging = `${path}.${randomUUID()}.tmp`
-  writeFileSync(staging, JSON.stringify({ v: 1, values: [...new Set(values)] }), {
-    mode: 0o600,
-    flag: 'wx',
-  })
-  chmodSync(staging, 0o600)
-  renameSync(staging, path)
+  const body = JSON.stringify({ v: 1, values: [...new Set(values)] })
+  writeFileDurable(credentialPath + RETIRED_NEEDLES_SUFFIX, body)
 }
 
 export function removeRetiredPersonaNeedles(credentialPath: string): void {

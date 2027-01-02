@@ -26,10 +26,6 @@ const LEASE_REAP_CONSERVATION = defineContract(
   'runtime.lab_fork.lease_reap_conservation',
   'hard_abort',
 )
-const STANDING_REFUSAL_NON_RETRY = defineContract(
-  'runtime.lab_fork.standing_refusal_non_retry',
-  'diagnostic',
-)
 const PEERS_UNATTESTED_REFUSAL = defineContract(
   'runtime.lab_fork.peers_unattested_refusal',
   'diagnostic',
@@ -49,19 +45,6 @@ export function checkUniverseTupleAligned(live: number, forks: number): void {
 /** A torn-down run owns no fork any more: each one is gone, or retained for a later reap. */
 export function checkLeasesReaped(unaccounted: number, scope: ContractScope | null): void {
   post(LEASE_REAP_CONSERVATION, unaccounted === 0, { unaccounted }, scope)
-}
-
-/**
- * A stack whose "no database" is settled is never discovered again while its observed topology stays the same:
- * `settled` is the topology the last answer was kept for, `discovered` the one just looked through (`null`: unobserved).
- */
-export function checkSettledStackNotRediscovered(
-  settled: string | undefined,
-  discovered: string | null,
-): void {
-  invariant(STANDING_REFUSAL_NON_RETRY, discovered === null || settled !== discovered, {
-    observed: discovered !== null,
-  })
 }
 
 /**

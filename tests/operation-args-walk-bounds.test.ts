@@ -58,10 +58,6 @@ describe('GraphQL batch bound', () => {
       assert.equal(ir.decodeRequestArgsMeta(req, decoded).decodeSucceeded, ok, `batch ${n}`)
     }
   })
-
-  test('collection-selection matching refuses an over-bound batch', () => {
-    assert.equal(ir.graphqlCollectionSelectionMatches(gqlBatch(33), gqlBatch(33)), false)
-  })
 })
 
 describe('split IR surface', () => {

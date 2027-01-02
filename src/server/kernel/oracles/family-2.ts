@@ -4,6 +4,7 @@ import { readBodyJson } from '../support/json-leaves.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
+  collectJsonLeavesBounded,
   leafVisitor,
   walkJsonBounded,
 } from '../support/bounded-json-walk.ts'
@@ -11,6 +12,7 @@ import {
   buildEvidenceFactGraph,
   isAuthDenied,
   isHttpAuthDenied as isDenied,
+  isObjectIdKey,
 } from '../fact-graph/index.ts'
 import { isLoginBounce } from '../support/login-bounce.ts'
 import { SENSITIVE_DATA_KEY_RE, classifyTerminalEffect } from './effect-typing.ts'
@@ -92,6 +94,13 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
     else a.walk.nodes += 1
     return !a.walk.clipped
   }
+  // `dom` only grows and three domain leaves are never a stub at any status, so the count settles the scan even if a
+  // later node clips the walk.
+  const addDom = (n: number): boolean => {
+    a.dom += n
+    if (a.dom > 2) a.f |= S_SUB
+    return a.dom > 2
+  }
   if (Array.isArray(node)) {
     for (const x of node) {
       if (!spend()) return
@@ -140,6 +149,7 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
       ) {
         const c: StubScan = { n: 0, dom: 0, f: 0, walk: a.walk }
         scanStub(v, d + 1, c)
+        if (addDom(c.dom)) return
         // A clipped child is unread: a missing anchor or signal proves nothing, only substance it already saw counts.
         if (a.walk.clipped && !(c.f & S_SUB)) return
         if (c.f & S_SUB || (c.n > 0 && (!(c.f & S_ANCHOR) || !(c.f & S_SIGNAL)))) {
@@ -147,7 +157,6 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
           return
         }
         a.n += c.n
-        a.dom += c.dom
         a.f |= c.f & (S_ANCHOR | S_SIGNAL)
       } else scanStub(v, d + 1, a)
       continue
@@ -155,7 +164,7 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
     a.n += 1
     if (typeof v === 'boolean') {
       a.f |= S_BOOL
-      if (!isMetaKey(k)) a.dom += 1
+      if (!isMetaKey(k) && addDom(1)) return
       continue
     }
     if (typeof v === 'number') {
@@ -196,10 +205,10 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
       }
       if (isH || isUrl || isMetaKey(k)) continue
       if (SCOPE_KEY_RE.test(k)) {
-        if (/^(?:email|roles?|origin)$/i.test(k) && !ownH) a.dom += 1
+        if (/^(?:email|roles?|origin)$/i.test(k) && !ownH && addDom(1)) return
         continue
       }
-      a.dom += 1
+      if (addDom(1)) return
     }
   }
 }
@@ -228,35 +237,141 @@ const UNAPPROVED_BOOL_KEY_RE =
 const TERMINAL_BOOL_KEY_RE =
   /^(?:approved|settled|disbursed|verified|finalized|published|executed)$/i
 const COLLECTION_COUNT_KEY_RE = /^(?:count|total_?count|length|size|updated_?at|version)$/i
+type LifecycleMember =
+  | { readonly kind: 'state' | 'other'; readonly leaf: string }
+  | { readonly kind: 'flag'; readonly leaf: string; readonly pendingValue: 'true' | 'false' }
+/** What the member at `path` says about a lifecycle by its name; a `flag` is pending at `pendingValue`. */
+function lifecycleMemberOf(path: string, status: number | null | undefined): LifecycleMember {
+  const leaf = (
+    path
+      .replace(/\[\d+\]/g, '')
+      .split('.')
+      .pop() ?? ''
+  ).toLowerCase()
+  if (LIFECYCLE_STATE_KEY_RE.test(leaf)) return { kind: 'state', leaf }
+  if (UNAPPROVED_BOOL_KEY_RE.test(leaf)) return { kind: 'flag', leaf, pendingValue: 'true' }
+  if ((status === 201 || status === 202) && TERMINAL_BOOL_KEY_RE.test(leaf))
+    return { kind: 'flag', leaf, pendingValue: 'false' }
+  return { kind: 'other', leaf }
+}
+/** `k` may name the record or one it refers to (`guid`, `approvalID`, `ref`): over-matching only ever ends a match. */
+const namesRecord = (k: string): boolean => {
+  const lk = k.toLowerCase()
+  return lk.endsWith('id') || lk.endsWith('ref') || lk.endsWith('slug') || isObjectIdKey(k)
+}
+type JsonNode = Readonly<Record<string, unknown>>
+const isNode = (v: unknown): v is JsonNode => typeof v === 'object' && v !== null
+/** The node carries its own `id`: a reference (`itemId`, `tenantId`) never tells two records apart. */
+const isIdValue = (v: unknown): boolean => v != null && !isNode(v)
+const hasOwnRecordId = (v: JsonNode): boolean => isIdValue(v.id) || isIdValue(v._id)
+const sameContainer = (a: JsonNode, b: unknown): b is JsonNode =>
+  isNode(b) && Array.isArray(a) === Array.isArray(b)
+/** Strict JSON equality on an explicit stack; nested past the depth bound (a cycle included) is never equal. */
+function sameJson(left: unknown, right: unknown): boolean {
+  const work: (readonly [unknown, unknown, number])[] = [[left, right, 0]]
+  for (let next = work.pop(); next; next = work.pop()) {
+    const [a, b, depth] = next
+    if (a === b) continue
+    if (!isNode(a) || !sameContainer(a, b) || depth > KERNEL_JSON_WALK_MAX_NODES) return false
+    const keys = Object.keys(a)
+    if (keys.length !== Object.keys(b).length) return false
+    for (const k of keys) {
+      if (!Object.hasOwn(b, k)) return false
+      work.push([a[k], b[k], depth + 1])
+    }
+  }
+  return true
+}
+/** `before` as the baseline of `node`: the same container kind, and the same record by every identity key of either. */
+const baselineOf = (node: JsonNode, before: unknown): JsonNode | null =>
+  sameContainer(node, before) &&
+  (Array.isArray(node) ||
+    [...Object.keys(node), ...Object.keys(before)].every(
+      k => !namesRecord(k) || node[k] === before[k],
+    ))
+    ? before
+    : null
+/**
+ * Veto only: some lifecycle member of `json`, past the walk ceiling included, may show an unfinished state the bounded
+ * reading did not judge. A flag may at its pending value. A state may unless its value is finalized, echoes the HTTP
+ * status, or is one the reading already saw under that name (`seen`): an unlisted word is unread, never ordinary. An
+ * object / array is never read here. Only the identical primitive at the same path of the same records in `beforeJson`
+ * clears a member: its holder, and every array element around it, keeps its own `id` or is wholly unchanged, and no
+ * record around it is renamed. Nesting past the depth bound (a cycle included) may hold a member. It credits nothing.
+ */
+function mayHoldLifecycleState(
+  json: unknown,
+  status: number | null | undefined,
+  seen: ReadonlySet<string>,
+  beforeJson: unknown,
+): boolean {
+  const unread = (member: LifecycleMember, value: unknown): boolean => {
+    if (member.kind === 'other' || value === null) return false
+    if (typeof value === 'object') return true
+    const lv = String(value).trim().toLowerCase()
+    if (member.kind === 'flag') return lv === member.pendingValue
+    if (INTERMEDIATE_STATES.has(lv)) return true
+    return (
+      !FINALIZED_LIFECYCLE_STATES.has(lv) && value !== status && !seen.has(`${member.leaf} ${lv}`)
+    )
+  }
+  // `same`: this whole subtree already compared equal to its baseline, so nothing in it is compared again.
+  const work = [{ node: json, before: beforeJson, depth: 0, same: false }]
+  for (let next = work.pop(); next; next = work.pop()) {
+    const { node, before, depth } = next
+    if (!isNode(node)) continue
+    if (depth > KERNEL_JSON_WALK_MAX_NODES) return true
+    const base = baselineOf(node, before),
+      listed = Array.isArray(node)
+    let same = next.same
+    const sameRecord = (v: JsonNode, was: unknown): boolean =>
+      same || hasOwnRecordId(v) || sameJson(v, was)
+    for (const [k, v] of Object.entries(node)) {
+      if (!unread(lifecycleMemberOf(k, status), v)) continue
+      if (isNode(v) || !base || !Object.hasOwn(base, k) || base[k] !== v) return true
+      if (!sameRecord(node, base)) return true
+      same ||= !hasOwnRecordId(node)
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (!isNode(v)) continue
+      const was = base && Object.hasOwn(base, k) ? base[k] : undefined
+      const kept = !listed || sameRecord(v, was)
+      const equal = same || (listed && kept && !hasOwnRecordId(v))
+      work.push({ node: v, before: kept ? was : undefined, depth: depth + 1, same: equal })
+    }
+  }
+  return false
+}
 export function intermediateLifecycleState(
   json: unknown,
   status?: number | null,
   beforeFlat?: Map<string, string>,
+  beforeJson?: unknown,
 ): { state: string | null; existingMutated: boolean } {
   if (!json || typeof json !== 'object') return { state: null, existingMutated: false }
   let state: string | null = null,
     existingMutated = false
+  const seen = new Set<string>()
   for (const [path, rawVal] of flattenJson(json)) {
+    const member = lifecycleMemberOf(path, status),
+      lv = rawVal.trim().toLowerCase()
+    if (member.kind === 'state') seen.add(`${member.leaf} ${lv}`)
     const existed = Boolean(beforeFlat?.has(path))
     if (existed && beforeFlat!.get(path) === rawVal) continue
-    const leaf = (
-        path
-          .replace(/\[\d+\]/g, '')
-          .split('.')
-          .pop() ?? ''
-      ).toLowerCase(),
-      lv = rawVal.trim().toLowerCase()
-    if (LIFECYCLE_STATE_KEY_RE.test(leaf)) {
+    if (member.kind === 'state') {
       if (FINALIZED_LIFECYCLE_STATES.has(lv)) return { state: null, existingMutated }
       if (!state && INTERMEDIATE_STATES.has(lv)) state = lv
-    } else if (
-      !state &&
-      ((UNAPPROVED_BOOL_KEY_RE.test(leaf) && lv === 'true') ||
-        ((status === 201 || status === 202) && TERMINAL_BOOL_KEY_RE.test(leaf) && lv === 'false'))
-    )
-      state = 'unapproved'
-    else if (existed && !COLLECTION_COUNT_KEY_RE.test(leaf)) existingMutated = true
+    } else if (!state && member.kind === 'flag' && lv === member.pendingValue) state = 'unapproved'
+    else if (existed && !COLLECTION_COUNT_KEY_RE.test(member.leaf)) existingMutated = true
   }
+  // A state past the walk ceiling is unseen, never absent: a clipped reading holds the intermediate-state veto unless no
+  // lifecycle member anywhere in the body may show a state neither this reading nor the raw baseline accounts for.
+  if (
+    !state &&
+    collectJsonLeavesBounded(json).kind === 'exhausted' &&
+    mayHoldLifecycleState(json, status, seen, beforeJson)
+  )
+    state = 'unread'
   return { state, existingMutated }
 }
 export function isJobOrHandleStub(

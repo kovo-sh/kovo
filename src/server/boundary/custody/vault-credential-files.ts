@@ -9,6 +9,7 @@ import {
   SIGN_IN_HEADER_CUSTODY,
 } from './custody-manifest-schema.ts'
 import { issuedHeaderValues } from './vault-header-custody.ts'
+import { accountOfSession, frameForGateway, type GatewayAccount } from './lab-gateway.ts'
 import { staticPersonaFrame } from './persona-extra-headers.ts'
 import { loginPersonaFrame } from './vault-login-headers.ts'
 import { withPersonaRoutingHeaders } from './persona-routing-headers.ts'
@@ -121,7 +122,13 @@ export function readSessionFile(sessionPath: string): SessionFileRead | null {
   accessSync(path, constants.R_OK)
   const raw = readFileSync(path, 'utf8').trim()
   if (!raw) return null
-  const parsed = JSON.parse(raw) as SessionPayload & { readonly v?: unknown }
+  let parsed: SessionPayload & { readonly v?: unknown }
+  try {
+    parsed = JSON.parse(raw) as typeof parsed
+  } catch {
+    // The parser's own error quotes the file, which is a credential.
+    throw new Error('Persona session file is corrupted.')
+  }
   const stamp = { mtimeMs: stat.mtimeMs, ino: stat.ino }
   return parsed.v === 3
     ? { kind: 'v3', file: parseStoredSessionFile(parsed), stamp }
@@ -373,8 +380,10 @@ export function buildPersonaHeader(
 ): PersonaCredentialFrame['headers'] | null {
   if (!persona.originAllowlist.includes(origin)) return null
   let frame: PersonaCredentialFrame | null = null
+  let account: GatewayAccount = { kind: 'as_given' }
   if (persona.authKind === 'login') {
     const session = refreshPersonaSession(persona)
+    account = accountOfSession(session)
     frame = loginPersonaFrame(
       persona,
       session,
@@ -383,6 +392,8 @@ export function buildPersonaHeader(
   } else {
     frame = staticPersonaFrame(persona, refreshPersonaSecret(persona))
   }
+  if (frame && persona.labGateway)
+    frame = frameForGateway(frame, persona.labGateway, origin, account)
   if (frame) frame = withPersonaRoutingHeaders(frame, persona.routingHeaders)
   if (!frame || !Object.keys(frame.headers).length) return null
   return frame.headers

@@ -6,9 +6,7 @@
   "description": "C95-S4 tenancy-canary strangler split R3-05 rejecting FP (Stage 1 claim-kind partition). Same shape as the DET-M2 holder-custody clean twin (an admin of tenant A reads an integration, a member of tenant A gets the field-withheld view on the same operation, then exports it, and the anonymous export is denied), but no host-minted seed value exists: the only custody is the integration's object id (a baseline-id shape) and the member shares the admin's tenant. Same-tenant visibility of a tenant record is benign without seed custody, so Stage 1 (admitTenancyClaim) must reject before it tags a claim kind: the new AdmittedClaim kind ordering (unauth, peer, cross_tenant_baseline, cross_tenant_seed) leaves a peer + baseline shape unrepresentable only because the same-tenant veto fires first (heldAbove needs a seed mint). A split that derived the kind before the veto, or let the holder-custody waiver run without a seed, would confirm a legitimate same-tenant read. Oracle-level pin: evaluateTenancyCanary with purpose victim_baseline_id + peerIsolation rejects same_tenant_not_cross_tenant at base and head; the seed twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-admission.ts",
-      "src/server/kernel/oracles/tenancy-canary-orchestrator.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

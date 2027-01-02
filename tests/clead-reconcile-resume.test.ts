@@ -24,7 +24,7 @@ import {
   stripped,
 } from './helpers/close-scan.ts'
 import { committedFinding } from './helpers/committed-finding.ts'
-import { ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { confirmedOf, ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 test('a budget pause persists leads unreviewed; the resumed close retracts the one proven public', async t => {
   const s = await closeScan(t)
@@ -58,9 +58,13 @@ test('operator triage survives a close: dismissed is never argued, reverify_requ
   s.storage.setVerificationLeadDisposition(s.runId, rotate!, 'reverify_requested')
   s.storage.setVerificationLeadDisposition(s.runId, revoke!, 'dismissed')
   assert.deepEqual((await s.close(s.open(), 'budget_paused')).argued, [])
-  const acquitted = await s.close(s.open(), 'complete', async () => ACQUITS)
+  const acquitAsPaused = async () => {
+    s.pause()
+    return ACQUITS
+  }
+  const acquitted = await s.close(s.open(), 'complete', acquitAsPaused)
   assert.deepEqual(acquitted.argued, [rotate])
-  const again = await s.close(s.open(), 'complete', async () => ACQUITS)
+  const again = await s.close(s.open(), 'complete', acquitAsPaused)
   assert.deepEqual(again.argued, [rotate], 'a re-verify request bypasses the cached acquittal')
   // Newer evidence refutes the re-verify request: the operator's row stays, and is not argued.
   s.seal(provenPublic(stripped()))
@@ -102,7 +106,43 @@ test('only a session standing on the run settles its leads', async t => {
     return { argued: argued.length, settled: settled !== null }
   }
   assert.deepEqual(await stopped('passed'), { argued: 1, settled: true })
-  assert.deepEqual(await stopped('ahead'), { argued: 0, settled: false })
+  assert.deepEqual(await stopped('ahead'), { argued: 0, settled: true })
+})
+
+test('a run stopped before its deadline keeps its leads; a paused or replaced session settles none', async t => {
+  const after = async (...actions: ('pause' | 'resume' | 'stop')[]) => {
+    const s = await closeScan(t)
+    s.seal(stripped())
+    const session = s.open('ahead')
+    for (const action of actions)
+      s.storage.command({ requestId: randomUUID(), runId: s.runId, action })
+    const { argued, settled } = await s.close(session, null)
+    return { argued: argued.length, settled: settled !== null, leads: s.leads().length }
+  }
+  const nothing = { argued: 0, settled: false, leads: 0 }
+  assert.deepEqual(await after('stop'), { argued: 0, settled: true, leads: 1 })
+  assert.deepEqual(await after('pause'), nothing, 'a resume settles them')
+  assert.deepEqual(await after('pause', 'resume'), nothing, 'the newer session owns the run')
+  assert.deepEqual(await after('pause', 'resume', 'stop'), nothing, 'the newer session was stopped')
+})
+
+test('an early stop argues nothing when the deadline passes while the close reads the evidence', async t => {
+  const s = await closeScan(t)
+  s.seal(stripped())
+  s.seal(onPath(stripped(), REVOKE))
+  const session = s.open('ahead')
+  s.storage.command({ requestId: randomUUID(), runId: s.runId, action: 'stop' })
+  // Each look at the clock is 200 ms later, so the reading lets the event loop turn after its first capsule.
+  let elapsed = performance.now()
+  t.mock.method(performance, 'now', () => (elapsed += 200))
+  let settledBefore: number | null = null
+  setImmediate(() => {
+    settledBefore = s.leads().length
+    t.mock.method(Date, 'now', () => session.deadlineMs + 1)
+  })
+  const { argued, settled } = await s.close(session, null)
+  assert.equal(settledBefore, 0, 'the deadline passed before the leads were settled')
+  assert.deepEqual([argued, settled !== null, s.leads().length], [[], true, 2])
 })
 
 test('an unreadable capsule argues nothing and erases nothing', async t => {
@@ -127,8 +167,8 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
   const opId = 'gql:mutation:rotateKey'
   const query = 'mutation rotateKey { rotateKey { id } }'
   s.seal({
-    ...gql,
-    outcome: 'confirmed',
+    ...confirmedOf(gql),
+    opId,
     facts: gql.facts.map(f =>
       f.path === ROTATE
         ? { ...f, path: '/graphql', requestBody: { query, operationName: 'rotateKey' } }
@@ -138,8 +178,7 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
   // A confirmed round no finding cites: its operation stays open.
   const uncommitted = onPath(stripped(), REVOKE)
   s.seal({
-    ...uncommitted,
-    outcome: 'confirmed',
+    ...confirmedOf(uncommitted),
     facts: uncommitted.facts.map(f => ({ ...f, exchangeId: `lone-${f.exchangeId}` })),
     claims: { ...uncommitted.claims, probe: `lone-${uncommitted.claims.probe}` },
   } as KernelInputSnapshotV1)
@@ -150,9 +189,11 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
     ...{ runId: s.runId, origin: ORIGIN, method: 'GET', pathTemplate: '/api/files/:id' },
     ...{ operationKey: 'GET /api/files/:id', vulnClass: 'bola', oracle: 'bola' },
   })
-  s.storage.client
-    .prepare('UPDATE verification_leads SET superseded_by_finding_id = ? WHERE id = ?')
-    .run('finding-1', superseded.id)
+  const { runId, operationKey } = superseded
+  const settled = s.storage.supersedeVerificationLeadByOperation(
+    ...([runId, ORIGIN, operationKey, 'finding-1', () => true] as const),
+  )
+  assert.equal(settled, 1)
   const session = s.open()
   const operations = session.confirmedOperations.operations()
   assert.deepEqual(
@@ -178,6 +219,7 @@ test('an acquittal is durable while a sibling still argues, and is recorded once
     while (s.abstained().length === 0 && !signal.aborted)
       await new Promise(resolve => setImmediate(resolve))
     durableMidPass = s.abstained().filter(e => e.detail['acquittalKey'] !== null).length
+    s.pause()
     return { kind: 'no_verdict', detail: 'scripted fault' }
   })
   assert.equal(argued.length, 2)

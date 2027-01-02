@@ -10,6 +10,8 @@
  *   (b) two same-signature failures: exactly one POST_MERGE_P0_UNOWNED repeat-signature line, no further dispatch
  *   (c) a different signature on attempt 2 keeps retrying
  *   (d) a kernel-lane infra fault spends nothing
+ *   (e) a failed ticket under a live orphan repair is in hand: no second worker starts over beside it
+ *   (f) a queued ticket on any branch whose commits close the P0 owns it: a pass spawns no worker
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -26,13 +28,15 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { p0ClaimPaths, p0DispatchLogPath } from '../scripts/lib/post-merge-p0-dispatch.mts'
-import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
 import {
-  KERNEL_LANE_INFRA_FAULT_TOKEN,
-  p0RetryBudgets,
-  p0RetryLine,
-} from '../scripts/lib/post-merge-p0-retry-schedule.mts'
+  type P0DispatchDeps,
+  dispatchOpenP0s,
+  p0ClaimPaths,
+  p0DispatchLogPath,
+} from '../scripts/lib/post-merge-p0-dispatch.mts'
+import { p0TrainPresence } from '../scripts/lib/post-merge-p0-stall.mts'
+import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
+import { p0RetryBudgets, p0RetryLine } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
 import {
   type P0RetryTimerDeps,
   createP0RetryTimer,
@@ -41,12 +45,19 @@ import {
 import {
   type LedgerRecord,
   appendLedger,
+  foldLedger,
   ledgerPath,
   readLedger,
 } from '../scripts/lib/post-merge-review-ledger.mts'
 import { DISPATCH_LOG_PREFIX, formatPreEnqueueLine } from '../scripts/lib/pre-enqueue-check.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 
+const { queuePath, readQueue } = (await import(
+  new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href
+)) as {
+  queuePath(env: NodeJS.ProcessEnv): string
+  readQueue(file: string): { schema: unknown }
+}
 const { RESULT_MARKER } = (await import(
   new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
 )) as { RESULT_MARKER: string }
@@ -288,16 +299,58 @@ test('(c) a different signature on attempt 2 keeps retrying under the backoff', 
   assert.equal(rowOf(f, now + BUDGETS.capMs + 1_000)?.schedule.kind, 'due')
 })
 
-test('(d) a kernel-lane infra fault spends nothing', async () => {
+test('(e) a failed ticket is in hand while its orphan repair runs, and absent once it exited', async () => {
   const f = fixture()
-  const infra = `${DISPATCH_LOG_PREFIX}${KERNEL_LANE_INFRA_FAULT_TOKEN} stream=${f.stream} no review verdict\n`
-  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR) + infra, false)
-  assert.equal(records(f).filter(r => r.kind === 'p0_attempt_failed').length, 0)
-  assert.ok(
-    p0Log(f).some(
-      l => l.startsWith(`POST_MERGE_P0_ATTEMPT_FAILED id=${f.id}`) && l.includes('spent=0'),
-    ),
-  )
-  const row = rowOf(f, Date.now())
-  assert.equal(row?.schedule.attempt, 1, 'the streak did not advance')
+  const env = { ...ENV, KOVO_STATE_DIR: f.stateDir, KOVO_GATE_STATE_DIR: f.stateDir }
+  const sha = 'c'.repeat(40)
+  const presence = (repairPid: number | null) => {
+    const repair =
+      repairPid === null ? {} : { orphanRepairDispatch: { pid: repairPid, logOffset: 0 } }
+    const entry = { branch: `agents/${f.stream}`, sha, state: 'failed', ...repair }
+    const { schema } = readQueue(join(f.stateDir, 'absent.json'))
+    writeFileSync(queuePath(env), JSON.stringify({ schema, entries: [entry] }))
+    return p0TrainPresence(f.repo, f.stream, env)
+  }
+  assert.deepEqual(await presence(process.pid), { kind: 'repairing', sha, pid: process.pid })
+  const gone = spawnSync(process.execPath, ['-e', '']).pid
+  for (const pid of [gone, null]) assert.equal((await presence(pid)).kind, 'absent')
+})
+
+test('(f) a queued ticket on another branch that closes the P0 owns it: the pass starts no worker', async () => {
+  const f = fixture()
+  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false)
+  const env = { ...ENV, KOVO_STATE_DIR: f.stateDir, KOVO_GATE_STATE_DIR: f.stateDir }
+  const { schema } = readQueue(join(f.stateDir, 'absent.json'))
+  const sha = 'd'.repeat(40)
+  let spawns = 0
+  const pass = async (state: string, claimedP0s: readonly string[]) => {
+    const entry = { branch: 'agents/hand-merged-repair', sha, state, claimedP0s }
+    writeFileSync(queuePath(env), JSON.stringify({ schema, entries: [entry] }))
+    spawns = 0
+    const findings = foldLedger(readLedger(ledgerPath(f.stateDir)).records).findings
+    const deps: P0DispatchDeps = {
+      env,
+      isAlive: dead,
+      say: () => {},
+      spawn: (() => {
+        spawns += 1
+        throw new Error('no worker expected')
+      }) as unknown as P0DispatchDeps['spawn'],
+    }
+    const [outcome] = await dispatchOpenP0s({ repo: f.repo, stateDir: f.stateDir, findings }, deps)
+    return outcome
+  }
+  for (const state of ['queued', 'in_flight'])
+    assert.deepEqual(await pass(state, [f.id]), {
+      id: f.id,
+      stream: 'hand-merged-repair',
+      status: 'progressed',
+      train: { kind: 'ticket', state, sha },
+    })
+  assert.equal(spawns, 0)
+  for (const [state, ids] of [
+    ['queued', ['pmr-other']],
+    ['landed', [f.id]],
+  ] as const)
+    assert.notEqual((await pass(state, ids))?.status, 'progressed', `${state} ${ids[0]}`)
 })

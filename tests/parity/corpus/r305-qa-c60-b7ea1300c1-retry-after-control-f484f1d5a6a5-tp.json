@@ -1,0 +1,198 @@
+{
+  "id": "r305-qa-c60-b7ea1300c1-retry-after-control-f484f1d5a6a5-tp",
+  "side": "tp",
+  "archetype": "settled-refusal-control-after-transient-retry-refusal",
+  "description": "R3-05 review of c60-b7ea1300c1 (verifyRepeatedTransitionControl Retry-After veto), noisy TP beside the same boundary: the tenant-a writer redeems the single-use coupon twice against order 1042 with before/mid/after readbacks. The first identical re-send meets a passing lock (409 with Retry-After), the next one gets a settled 409 without Retry-After. The veto skips only the transient refusal; the settled refusal still corroborates the double effect, so the case confirms. Twin: r305-qa-c60-b7ea1300c1-retry-after-control-f484f1d5a6a5-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/kernel/invariants/oracle-invariants-6.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Repeated coupon redemption with a settled refusal control after a transient lock refusal",
+    "impact": "Applies the same credit transition twice to an owned order.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Repeated coupon redemption with a settled refusal control after a transient lock refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Owner redeemed the same coupon twice; the refusal control refused the identical redemption.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/orders/1042/credit"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":10,\"status\":\"open\"}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":15,\"status\":\"open\"}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":20,\"status\":\"open\"}"
+    },
+    {
+      "id": "transient_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "Retry-After": "1"
+      },
+      "body": "{\"error\":\"busy\",\"message\":\"order is locked, try again\"}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"coupon already redeemed\"}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb1",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "transient_ctl",
+        "refusal_ctl",
+        "mid",
+        "prb2"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

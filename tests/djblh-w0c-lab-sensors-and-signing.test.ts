@@ -13,7 +13,6 @@
  *   (4) signing ON vs OFF across the TP scenario twin cells (vuln + clean twin of every runnable family): zero verdict
  *       or KIS outcome flips.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,9 +21,11 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
+import type { Option7RunResult } from '../src/server/engine/engine-contracts.ts'
+import { runProviderCircuitSnapshot } from '../src/server/engine/run-provider-circuit.ts'
+import { initialToolCounts } from '../src/server/engine/tools/registry.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
@@ -43,6 +44,7 @@ import {
 import { Store } from '../src/server/store.ts'
 import { watchRunSecret } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 import { loadScenarioCatalog } from './helpers/tp-scenarios/record-cell.ts'
 import {
   executeTwinCell,
@@ -50,12 +52,27 @@ import {
   UNMUTATED_VARIANT,
   type TwinCellFactLogSigning,
 } from './helpers/tp-scenarios/twin-cell.ts'
+import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const HOST = { kind: 'host_observer' } as const
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+/** What an engine reports of a run that took no turn and found nothing. */
+const nothingFound = (runId: string): Option7RunResult => ({
+  ...{ runId, forksCreated: 0, prefixCachePreservedCount: 0, negativeCacheHits: 0 },
+  ...{ raceBurstsExecuted: 0, autoCompiledDrafts: 0, confirmedFindings: [], policyDenials: 0 },
+  ...{ toolCounts: initialToolCounts(), authXRaySummary: null },
+  ...{ circuitBreakerSnapshot: runProviderCircuitSnapshot(runId), turnsExecuted: 0 },
+  ...{ stopReason: 'finished', notes: [] },
+  swarm: {
+    ...{ runId, turnsUsed: 0, durableTranscriptTurns: 0, transcriptInvariantOk: true },
+    ...{ originsVisited: [], originsQuarantined: [], originsUncovered: [], peakConcurrency: 0 },
+  },
+})
 
 /** A run over the production composition root whose drive builds the live seam and settles it through `onComplete`. */
 async function driveLiveRun(
@@ -73,18 +90,13 @@ async function driveLiveRun(
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   if (bindLab) await bindLab(runId)
   const graph = composeRun(
     {
       storage,
-      broker: {
-        runtime: liveHostRuntime,
-        bindRunEgressSeal: () => undefined,
-        executeHttp: async () => Promise.reject(new Error('no network')),
-      } as never,
+      ...brokerOver(storage, NO_NETWORK),
       personaAuth: new PersonaAuthManager(),
-      canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
       signal: new AbortController().signal,
       maxDurationMs: 60_000,
@@ -101,7 +113,7 @@ async function driveLiveRun(
       bindingKind = session.labSensors.binding.kind
       const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
       drive(session, seam)
-      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never)
+      seam.onComplete?.(nothingFound(runId))
     },
   })
   const events = storage
@@ -137,9 +149,7 @@ function labPlanes(journal: LabPhysicalSensorJournal): LabExtPlaneCapturePort {
     },
     sensors: journal,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
 }
 
@@ -157,6 +167,7 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
         await labRunner.bindExternalServices(
           runId,
           {
+            host: NO_CLONE_HOST,
             endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
             canonical: [],
             planeCaptures: labPlanes(journal),
@@ -199,7 +210,13 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
         )
         for (const release of deferred) release()
         journal.record(
-          { kind: 'webhook_delivery', peer: HOST, method: 'POST', path: '/sink/w0c' } as never,
+          {
+            kind: 'webhook_delivery',
+            peer: HOST,
+            method: 'POST',
+            path: '/sink/w0c',
+            exchangeSeq: 1,
+          },
           { kind: 'bytes', bytes: Buffer.from(`leaked=${secret}`) },
         )
       },

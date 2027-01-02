@@ -5,10 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask, substring marker containment): the probe writes P- + the host marker into a field the member read as ****ab before the probe, the owner reads P- + marker back verbatim, but the member's own post-probe read of the target shows P- + marker unmasked: the redaction hid only the seeded value, never a mask. The premise must reject with field_mask_actor_exposed. The paired c32Pins tp twin writes the same P- + marker value, the member reads ****cd after the probe (the marker hidden from the member, verbatim on the owner readback), and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

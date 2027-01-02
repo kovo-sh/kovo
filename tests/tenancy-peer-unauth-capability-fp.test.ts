@@ -14,8 +14,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN_ID = 'r305-h3-p5-peer-unauth-capability-fp'
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -137,7 +137,7 @@ function run(id: string, p: Step, ...extra: Step[]): string {
   const ex = [setup(id), ANON_SETUP, ANON_LIST, ...extra, p].map((s, i) => wire(s, i + 1))
   const anchor = ex[0]!,
     prb = ex[ex.length - 1]!
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: CANARY,

@@ -27,7 +27,7 @@ import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-a
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
@@ -70,6 +70,7 @@ function lab(c: Container): { exec: DbPlantExecutor; calls: string[][] } {
       if (rest.length === 1 && rest[0] === '--version') return `${bin} from 11.4.4-MariaDB\n`
       return c.sql(argv.at(-1)!.replace(/^--execute=/, ''), argv)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, calls }
@@ -124,7 +125,10 @@ describe('MySQL-family client ladder (mariadb-only image configured through MYSQ
     }
     const { exec, calls } = lab({ ...MARIADB_11, env: [], sql: () => '' })
     try {
-      const run = sqlRunner({ ...APP, container: CTR }, { run: exec.run, readSession })
+      const run = sqlRunner(
+        { ...APP, container: CTR },
+        { run: exec.run, listSqliteFiles: noSqliteSearch, readSession },
+      )
       assert.equal(await run('SELECT 1', 'read', signal), '')
       assert.equal(spawnedArgv.length, 1)
       assert.deepEqual(spawnedArgv[0]!.slice(0, 6), [

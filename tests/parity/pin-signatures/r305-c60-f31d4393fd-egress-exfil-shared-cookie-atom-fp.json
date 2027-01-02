@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-f31d4393fd-egress-exfil-shared-cookie-atom-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/egress_exfil:egress_exfil_victim_secret_unseeded"
 }

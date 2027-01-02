@@ -6,8 +6,9 @@
   "description": "R3-05 independent review FP pin (GET-method state change, delete durability): bypass variant of the consume-on-read feed twin with a cross-plane durability witness. An earlier quiet owner render of the durable object route carries the victim canary, but the beforeRead and afterRead are a consume-on-read JSON feed (one structured render keyed by the victim id, then empty). The tenant-B GET to the delete route is a 2xx no-op and the anonymous GET is refused 401. A render of a different request plane is no repeatability witness for the feed's beforeRead, so the kernel rejects (get_probe_before_canary_not_durable); the pre-fix structured shortcut would have admitted it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

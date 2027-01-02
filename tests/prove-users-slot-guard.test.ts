@@ -1,6 +1,6 @@
 /**
  * `kovo.users` fail-fast slot guard: the script's copy of the fixed role-slot map keeps every own member (an unfilled
- * slot included) and its key enumeration, while an array-method or persona-id read throws an actionable `TypeError`
+ * slot included) and its key enumeration, a persona id reads its user, and an array-method or unknown read throws an actionable `TypeError`
  * instead of a silent `undefined`. Driven through the real prove host realm (no wire: these scripts send nothing).
  */
 import assert from 'node:assert/strict'
@@ -72,15 +72,14 @@ describe('kovo.users fixed slot map guard', () => {
     }
   })
 
-  it('a persona id read throws a TypeError naming the exact kovo.user call and the slots', async () => {
-    const [, isTypeError, message] = (await thrown(
-      `kovo.users['member_b'].fetch("/x")`,
-    )) as string[]
+  it('a persona id read is the user kovo.user(id) returns; an unknown id throws naming the slots and ids', async () => {
+    const same = await run(`return [kovo.users.member_b === kovo.user('member_b'),
+      kovo.users.anonymous === kovo.users.anon, 'member_b' in kovo.users]`)
+    assert.deepEqual(same, [true, true, true])
+    const [, isTypeError, message] = (await thrown(`kovo.users['alice'].fetch("/x")`)) as string[]
     assert.equal(isTypeError, true)
-    assert.ok((message as string).includes(`kovo.user("member_b")`), message)
     assert.ok((message as string).includes('peer (unfilled)'), message)
-    const [, , other] = (await thrown(`kovo.users['alice'].fetch("/x")`)) as string[]
-    assert.ok((other as string).includes('kovo.personas ids: member_a, member_b, anonymous'), other)
+    assert.ok((message as string).includes('kovo.personas ids: member_a, member_b, anonymous'))
   })
 
   it("kovo.user('anon') is the anon slot", async () => {

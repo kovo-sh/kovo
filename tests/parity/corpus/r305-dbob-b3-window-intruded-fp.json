@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
       "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
-      "src/server/kernel/support/tenancy-db-create-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

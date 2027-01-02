@@ -23,6 +23,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { KERNEL_MANIFEST_REL, kernelManifestFiles } from './lib/kernel-lane.mts'
 
 const TAG = 'add-parity-pin'
 const PIN_TEST_REL = 'tests/kernel-parity-pin.test.ts'
@@ -123,10 +124,12 @@ export function validateCorpusCase(raw: unknown, label: string): CorpusCase {
     paths.composite === true,
     Boolean(paths.proofReceipt),
     Boolean(paths.agentScriptReceipt),
+    paths.crossAccountEnrollment === true,
   ].filter(Boolean).length
   if (live < 1)
     fail(
-      'R2-11: corpus case must assert at least 1 live entry point (paths.composite | proofReceipt | agentScriptReceipt)',
+      'R2-11: corpus case must assert at least 1 live entry point (paths.composite | proofReceipt | agentScriptReceipt | ' +
+        'crossAccountEnrollment)',
     )
   const { id, side } = c
   if (
@@ -137,6 +140,24 @@ export function validateCorpusCase(raw: unknown, label: string): CorpusCase {
     return fail('unreachable: validated fields lost their types')
   }
   return { id, side, expectedConfirmed: expected.confirmed }
+}
+
+/**
+ * `covers` of a case under review, as the merge gate reads it (`tests/check-contract-change-history.test.ts`): kernel files
+ * and classes. The manifest changes with the files it lists and is no kernel file itself. Only `--check` asks: an old case
+ * may still name a file that has moved since.
+ */
+function assertCoversKernelFiles(raw: unknown, label: string, repoDir: string): void {
+  const covers = isRecord(raw) && isRecord(raw.covers) ? raw.covers : {}
+  for (const k of ['files', 'classes'] as const)
+    if (!Array.isArray(covers[k]) || covers[k].length === 0)
+      throw new ParityPinError(`${label}: covers.${k} must list at least one entry`)
+  const kernel = kernelManifestFiles(repoDir)
+  const outside = (covers.files as unknown[]).filter(f => typeof f !== 'string' || !kernel.has(f))
+  if (outside.length > 0)
+    throw new ParityPinError(
+      `${label}: covers.files must name only files listed in ${KERNEL_MANIFEST_REL}; remove ${outside.join(', ')}`,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -304,7 +325,9 @@ export function scaffoldParityPin(input: ScaffoldParityPinInput): ScaffoldParity
   } catch (e) {
     throw new ParityPinError(`${basename(casePath)}: invalid JSON (${(e as Error).message})`)
   }
-  const c = validateCorpusCase(raw, relative(repoDir, casePath).split(sep).join('/'))
+  const label = relative(repoDir, casePath).split(sep).join('/')
+  const c = validateCorpusCase(raw, label)
+  if (mode === 'check') assertCoversKernelFiles(raw, label, repoDir)
   const side = c.side
 
   const pinTestPath = join(repoDir, PIN_TEST_REL)

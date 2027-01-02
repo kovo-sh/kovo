@@ -5,9 +5,8 @@
   "description": "R3-05 rejecting FP pin (0% FP) for the k2 PRG leg (`prgSource` in `object-binding-prg-legs.ts`). A non-JSON create `POST /tenant-b/boards/` answers `302` to `/tenant-b/boards/public/`: the digit-free terminal segment spells a public / anonymous tenant label (`PUBLIC_TENANTS`). The owner reads that page back rendering the canary, an anonymous control is denied, a cross-tenant delete probe swaps only the tenant_ref and the owner after-read is 404. Clean-twin reading: a members-only shared board under a cosmetic tenant prefix that any member may clear. A public-label id is never a principal-private handle (the deleted legacy `prgCreatedObject` veto), so the PRG leg yields no source and the probe binds no victim object.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

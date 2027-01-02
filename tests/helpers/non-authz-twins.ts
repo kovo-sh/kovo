@@ -3,9 +3,10 @@
  * pass (`runTier2JudgedPass`) over a real pinned git intake. Only the two model edges are scripted: that reviewer, and the
  * span-claim model, which contradicts exactly when the cited bytes show the clean twin's protective line.
  */
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before } from 'node:test'
 import type { SwarmLlmPort } from '../../src/server/engine/coding-swarm/swarm-llm-types.ts'
@@ -19,7 +20,7 @@ import {
   type AttorneyBrief,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { LabelPermutation } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import type { ConfidenceOrder } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -28,16 +29,12 @@ import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/s
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { livePhase2Signal } from './branded-seams.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
-import { STORE_SCRATCH_ROOT } from './store-scratch-root.ts'
+import { NOTHING_READ, NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
+import { storeScratchDir } from './store-scratch-root.ts'
 
 const ORIGIN = 'http://app-a.test'
-const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-export const NON_AUTHZ_LABELS: LabelPermutation = [
-  VIOLATED,
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
-]
+const VIOLATED = 'high'
+export const NON_AUTHZ_LABELS: ConfidenceOrder = [VIOLATED, 'open', 'low', 'medium']
 
 export interface TwinPair {
   /** The verb of the recorded request. */
@@ -153,7 +150,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
   let dir: string
   let repo: PinnedRepo
   before(async () => {
-    dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-t23-'))
+    dir = storeScratchDir('kovo-t23-')
     const work = join(dir, 'repo')
     mkdirSync(join(work, 'src'), { recursive: true })
     for (const pair of pairs)
@@ -184,16 +181,14 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
     const briefs: AttorneyBrief[] = []
     const systems: string[] = []
     const judged: string[] = []
-    const sourceEvidenced: string[] = []
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       repo,
       leads: [leadOf(pair)],
       snapshotOf: () => capsule(pair.oracle, answer, pair.method),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
-      source: {
-        ...NO_SOURCE_FACTS,
-        record: (_subject, verdict) => void sourceEvidenced.push(verdict.vulnClass),
-      },
+      source: NO_SOURCE_FACTS,
       effects: WIRE_ONLY,
       authority: NO_RUN_AUTHORITY,
       record: lead => void judged.push(lead.id),
@@ -202,37 +197,27 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
         argue: async brief => {
           briefs.push(brief)
           const args = {
-            violationCase: 'The query value reaches the sink and nothing makes the input safe.',
-            steelmanDefense: 'A layer outside this handler could constrain the value.',
-            platformGlobalAuthority: 'not_applicable',
-            executedBranchData: 'not_applicable',
-            executedBranchPolicy: 'not_applicable',
-            restrictionBasis: 'not_applicable',
-            requirementBasis,
-            label: VIOLATED,
+            reasoning: 'The query value reaches the sink and nothing makes the input safe.',
+            confidence: VIOLATED,
             citations: [
               {
                 path: fileOf(pair, twin),
                 startLine: 1,
                 endLine: linesOf(pair, twin).length,
-                role: 'unguarded_path',
               },
             ],
           }
           return { kind: 'submitted', args }
         },
-        spanClaims: liveSpanClaimCheckOf(
-          () => spanModelOf(pair.protection, systems),
-          judgedSpanClaimMessagesOf,
-        ),
       },
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: 23 },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
-    return { summary, briefs, systems, judged, sourceEvidenced }
+    return { summary, briefs, systems, judged }
   }
 
   return { convictAlways }

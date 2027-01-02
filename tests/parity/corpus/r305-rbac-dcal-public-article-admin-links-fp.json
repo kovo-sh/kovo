@@ -6,9 +6,7 @@
   "description": "R3-05 K5 rejecting clean-twin FP (intra_tenant_rbac_bfla, same_handler_read_framing): a public article whose admin rendering adds an update link carrying a revision id. On the calibration article 43 the owner renders the update link and the member does not, so D_cal covers the whole _links subtree; on article 42 the only owner-first canary in the probe is the revision id inside _links, i.e. caller rendering, never data outside D_cal: read_framing_no_custody_residue (every owner-minted canary lies in D_cal). 1-change confirming mutation (c32Pins tp): the owner's calibration rendering of article 43 carries no update link, so _links leaves D_cal and the canary sits outside it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/support/rbac-premise-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -104,6 +104,9 @@ function refRouteTemplate(path: string, options?: RouteTemplateOptions): string 
     if (RT.bracket.test(decoded)) return ':id'
     if (collapseConcreteIds && !RT.version.test(decoded) && RT.ids.some(re => re.test(decoded)))
       return ':id'
+    // Deliberate widening (tier2 lead template dedup): a UUID-named file folds as it does in the finding fingerprint.
+    const ext = collapseConcreteIds ? FP.uuidFile.exec(decoded)?.[1] : undefined
+    if (ext !== undefined) return `:id${preserveCase ? ext : ext.toLowerCase()}`
     return preserveCase ? seg : seg.toLowerCase()
   })
   return segments.join('/') || '/'

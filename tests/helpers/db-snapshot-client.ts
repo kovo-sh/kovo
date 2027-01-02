@@ -15,6 +15,7 @@ import {
   type DbPlantExecutor,
 } from '../../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 /**
  * The in-container CLI: argv `<log> <db file | ''> <write file>`. Every statement is appended to the log as
@@ -79,6 +80,7 @@ export function snapshotLab(dir: string, conn: DbConnection): SnapshotLab {
       assert.equal(argv.at(-1), '--version', argv.join(' '))
       return 'client 1.0\n'
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: {
       lifetimeSignal: lifetime.signal,
       spawn: (host, argv) => {

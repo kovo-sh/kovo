@@ -5,8 +5,7 @@
   "description": "R3-05 independent review FP bypass pins for C10V4-REST-400-STRUCTURED-AUTHZ-DENIAL: HTTP 400/422 sibling witnesses whose body carries a contradictory status/statusCode (401 or validation_error), non-empty validation errors[], a domain object wrapped inside error or paired with ok:false, a case-variant Data payload (shadowed by data:null or inside error), error.ok:true, or a nested non-string error/code/type value must all fail closed. c32Pins includes a bare coded-400 confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/support/typed-outcome.ts",
       "src/server/protocol/codecs/rest.ts"

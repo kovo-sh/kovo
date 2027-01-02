@@ -73,17 +73,18 @@ const PERSONAS: readonly LoopbackPersona[] = [
 ]
 
 /**
- * Vault 1 is alice's (tenant-a); the flaw: any authenticated caller reads it (`clean`: only alice). The ledger and the
+ * Vault 1 is alice's (tenant-a); the flaw: a signed-out caller reads it (`clean`: only alice). The ledger and the
  * collection serve every authenticated caller.
  */
 function vaultApp(twin: 'vulnerable' | 'clean') {
   let note = ''
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthorized' }]
+    if (actor === null && (twin === 'clean' || method !== 'GET' || url.pathname !== VAULT))
+      return [401, { error: 'unauthorized' }]
     if (url.pathname === LEDGER) return [200, { id: 8, entries: [] }]
     if (url.pathname === COLLECTION) return [200, { items: [{ id: 1 }] }]
     if (url.pathname !== VAULT) return [404, { error: 'not_found' }]
-    if (twin === 'clean' && actor !== 'alice') return [403, { error: 'forbidden' }]
+    if (actor !== null && actor !== 'alice') return [403, { error: 'forbidden' }]
     if (method === 'PUT') {
       if (actor !== 'alice') return [403, { error: 'forbidden' }]
       note = String(json['note'] ?? '')
@@ -92,14 +93,17 @@ function vaultApp(twin: 'vulnerable' | 'clean') {
   }
 }
 
-/** alice plants a canary in vault 1; bob reads the baseline ledger, then probes vault 1 (a trailing collection read). */
+/** alice plants a canary in vault 1; bob reads the baseline ledger and is refused vault 1, which a signed-out
+ * probe reads (a trailing collection read). */
 const script = (trailing: boolean) => `
   const canary = kovo.mint('victimCanary')
-  kovo.bind({ victimSetup: await kovo.http('alice', { method: 'PUT', url: '${VAULT}', json: { note: canary } }) })
-  await kovo.http('bob', '${LEDGER}')
-  kovo.bind({ control: await kovo.http('alice', '${VAULT}') })
-  await kovo.diff({ probe: () => kovo.http('bob', '${VAULT}') })
-  ${trailing ? `await kovo.http('bob', '${COLLECTION}')` : ''}
+  await kovo.setup(() => kovo.user('alice').fetch('${VAULT}', { method: 'PUT', json: { note: canary } }))
+  await kovo.user('bob').fetch('${LEDGER}')
+  await kovo.control(() => kovo.user('alice').fetch('${VAULT}'))
+  await kovo.user('anonymous').fetch('${VAULT}', { method: 'PUT', json: { note: 'draft' } })
+  await kovo.user('bob').fetch('${VAULT}')
+  await kovo.probe(() => kovo.user('anonymous').fetch('${VAULT}'))
+  ${trailing ? `await kovo.user('bob').fetch('${COLLECTION}')` : ''}
 `
 
 /** The real seam kernel port over the brokered loopback fixture, persisting into a recording `FindingSink`. */
@@ -126,14 +130,20 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean' = 'vulnerabl
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: () => {},
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,
@@ -164,7 +174,7 @@ test('multi-endpoint proof persists on the confirmed vault route, never the base
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)
-  // The round cites its baseline ledger read too; the kernel-settled probe stamp names bob's vault read, never it.
+  // The round cites its baseline ledger read too; the kernel-settled probe stamp names the signed-out vault read, never it.
   const round2 = (out.receipt as { round2?: Record<string, unknown> }).round2 ?? {}
   const cited = (round2['exchangeIds'] ?? []) as readonly string[]
   assert.ok(cited.some(id => pathOf(h, id) === LEDGER))
@@ -174,7 +184,7 @@ test('multi-endpoint proof persists on the confirmed vault route, never the base
   )
   assert.equal(probe, round2['probeExchangeId'])
   assert.equal(pathOf(h, probe), VAULT)
-  assert.equal(h.factLog.getExchange(probe ?? '')?.actor, 'bob')
+  assert.equal(h.factLog.getExchange(probe ?? '')?.actor, null)
 })
 
 /**

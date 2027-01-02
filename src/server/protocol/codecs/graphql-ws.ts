@@ -195,7 +195,7 @@ export function decodeGraphqlWsResponse(
 ): TargetResponseDecode {
   const handshake = decodeWsResponse(
     { status: res.status, headers: res.headers },
-    { kind: 'generic' },
+    { kind: 'generic', typeCandidates: new Map() },
   )
   const frames = directionFrames(res.json, res.bodyText)
   const g = GRAMMARS[op.subprotocol]

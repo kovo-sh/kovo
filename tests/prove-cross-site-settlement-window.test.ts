@@ -11,7 +11,6 @@ import type {
   CrossSiteSessionCookie,
 } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteWireExchange } from '../src/server/core/ports/browser-witness.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { buildCrossSiteDiffRecord } from '../src/server/verify/coding-prove/prove-cross-site-record-assembly.ts'
 import {
   recordCrossSitePage,
@@ -31,9 +30,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const TARGET = 'http://app-a.test'
 const CANARY = 'http://canary.test'
@@ -45,6 +46,7 @@ function round() {
     hostClock: newRoundOrderClock(),
     exchanges: [] as RecordedProveExchange[],
     deferred: [],
+    phases: newRoundPhaseLedger(),
   } as unknown as RoundState
   let tick = 0
   const commit = (
@@ -117,10 +119,10 @@ function page(context: string, authenticated: boolean, at: number): CrossSitePag
 /** The settlement's host core: its target origin and every counter it emitted. */
 function countedCore() {
   const counters: string[] = []
-  const core = {
+  const core = testProveHostCore({
     targetOrigin: TARGET,
-    onCounter: (name: string) => void counters.push(name),
-  } as unknown as ProveHostCore
+    onCounter: name => void counters.push(name),
+  })
   return { core, counters }
 }
 

@@ -22,7 +22,7 @@ function boot(t, bucketsExit) {
   assert.equal(supabase.kind, 'on', supabase.reason)
   const full = withLabSupabase('{"services":{}}', model(), supabase, {
     origin: ORIGIN,
-    mount: '/repo/supabase',
+    inRepo: path => `/repo/${path}`,
   })
   const oneShots = oneShotServices(full.model)
   const services = Object.keys(full.model.services)

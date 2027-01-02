@@ -40,6 +40,9 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.test'
 const PREFIX = 'coding_swarm.worker_usage.w1.'
@@ -122,7 +125,7 @@ async function runStoppedWorker(): Promise<Run> {
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         executed.push(command)
@@ -136,15 +139,16 @@ async function runStoppedWorker(): Promise<Run> {
       recordCounter: (name, delta = 1) =>
         void counters.set(name, (counters.get(name) ?? 0) + delta),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 0,
     },
   }
   const root = tempDir('flash-worker-telemetry-')
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',
@@ -205,8 +209,9 @@ describe('per-worker usage telemetry', () => {
           attachTurnUsage(actions, { actualInputTokens: 10, actualOutputTokens: 2, costUsd: 0 })
           const tally = createLlmTurnTally()
           tally.bump(LLM_COUNTERS.profileFailovers, 2)
-          tally.seal(actions)
-          return actions as never
+          const turn = ok(actions as never)
+          tally.seal(turn)
+          return turn
         },
       },
       () => {},
@@ -234,13 +239,11 @@ describe('telemetry summary SQL against the real kovo.sqlite schema', () => {
         requestId: randomUUID(),
         name: 'Telemetry Summary',
         seeds: ['https://app.example.com'],
-        environment: 'public',
       })
       runId = storage.createRun({
         requestId: randomUUID(),
         projectId: project.id,
         goal: 'per-worker telemetry summary',
-        sourceMode: 'public',
         capabilityTier: 2,
         approvedPersonaIds: [],
         budgetUsd: 1,

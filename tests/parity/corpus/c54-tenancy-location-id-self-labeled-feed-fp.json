@@ -5,10 +5,11 @@
   "description": "A non-JSON victim create (`POST /api/posts`, `303`, empty body) Post-Redirect-Gets to `Location: /api/posts/trending`, a design-global feed view that labels itself `{\"id\": \"trending\"}` and lists every tenant's posts in an array. `trending` is a fresh, never-reflected child segment and the probe root's own `id` equals it, but the victim canary sits only inside a listed post (`p_...`), never on the root record itself, so the Location segment never identifies the victim's created object; the oracle must reject with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

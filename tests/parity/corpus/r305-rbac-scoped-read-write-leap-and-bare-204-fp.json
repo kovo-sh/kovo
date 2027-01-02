@@ -5,9 +5,7 @@
   "description": "C68-W2-K2 (h2 + h3) rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate). The member's denial on the parent entity is a WRITE (PATCH /api/projects/E, 403) whose owner control is a bare 204 No Content with no durable readback delta, while the probe is the member's READ of GET /api/projects/E/secrets. The premise claims sibEffectRank 0 / probeEffectRank 0 and every other leg is present (owner create-mint of E, post-denial alive, post-probe re-denial, owner read of the probe request with an owner-minted secret id, anonymous denial, privileged control), so only the no-write-to-read-leap rule rejects it: non_monotonic_sibling_effect_rank. A write-gated parent says nothing about who may read its children. Read-denial twin (GET /api/projects/E denied, owner 2xx) confirms: tests/kernel-rbac-scoped-read-and-delta-204.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/collection-membership.ts"
     ],
     "classes": [

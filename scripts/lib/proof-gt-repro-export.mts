@@ -7,7 +7,8 @@
  * the one replay path, `scripts/proof-gt-replay.mts`: every target in it was rejected at export, so a confirmation there
  * is a flip. `manifest.json` (mode 0600) maps the opaque repro ids to case ids; the output root must be off-git.
  *
- * Any confirming decoy is a clean-twin FP (`cleanTwinFp`; the CLI exits 1). Rendered text carries closed-vocabulary keys
+ * Any confirming decoy is a clean-twin FP (`cleanTwinFp`; the CLI exits 1). With no decoy replayed (none recorded, or all
+ * unreplayable) 0 FP is unproven: the gate is `unverified` and the CLI exits 1 too. Rendered text carries closed-vocabulary keys
  * (oracle ids, reject reasons) and opaque repro ids only.
  */
 import { createHash } from 'node:crypto'
@@ -71,6 +72,9 @@ interface DecoyPool {
   readonly decoys: DecoyEntry[]
 }
 
+/** `unverified`: no decoy got a kernel verdict, so there is no FP rate to report. */
+type CleanTwinGate = 'ok' | 'fail' | 'unverified'
+
 export interface ReproExportReport {
   readonly archive: string
   readonly dir: string
@@ -78,10 +82,17 @@ export interface ReproExportReport {
   readonly targets: number
   readonly rejected: number
   readonly confirmed: number
+  /** Targets without a kernel verdict (decoys are counted apart, in `decoysUnreplayable`). */
   readonly unreplayable: number
+  /** Every recorded decoy: `decoysReplayed` + `decoysUnreplayable`. */
   readonly decoys: number
+  /** Decoys the kernel confirmed or rejected: the denominator of `cleanTwinFpPct`. */
+  readonly decoysReplayed: number
+  readonly decoysUnreplayable: number
   readonly cleanTwinFp: number
-  readonly cleanTwinFpPct: string
+  /** `null` exactly when `cleanTwinGate` is `unverified`. */
+  readonly cleanTwinFpPct: string | null
+  readonly cleanTwinGate: CleanTwinGate
   readonly repros: number
   readonly unpairedRepros: number
   readonly clusters: readonly {
@@ -178,6 +189,15 @@ function replayCommandOf(
   return `node scripts/proof-gt-replay.mts --cassettes ${bundle}${gate}`
 }
 
+function cleanTwinOf(
+  replayed: number,
+  fp: number,
+): Pick<ReproExportReport, 'cleanTwinFpPct' | 'cleanTwinGate'> {
+  if (replayed === 0) return { cleanTwinFpPct: null, cleanTwinGate: 'unverified' }
+  const cleanTwinFpPct = `${((fp / replayed) * 100).toFixed(1)}%`
+  return { cleanTwinFpPct, cleanTwinGate: fp === 0 ? 'ok' : 'fail' }
+}
+
 export async function exportRecallRepros(
   cassettesPath: string,
   outRoot: string,
@@ -198,7 +218,14 @@ export async function exportRecallRepros(
     const groups = new Map<string, TargetGroup>()
     const pools = new Map<string, DecoyPool>()
     const seen = new Set<string>()
-    const n = { targets: 0, confirmed: 0, unreplayable: 0, decoys: 0, cleanTwinFp: 0 }
+    const n = {
+      targets: 0,
+      confirmed: 0,
+      unreplayable: 0,
+      decoys: 0,
+      decoysUnreplayable: 0,
+      cleanTwinFp: 0,
+    }
     for await (const rec of streamProofGtCassetteRecords(cassettesPath)) {
       const c = decodeCassetteRecord(rec)
       if (seen.has(c.caseId)) throw new ProofGtCassetteError('duplicate cassette caseId')
@@ -210,6 +237,7 @@ export async function exportRecallRepros(
         const confirmed = verdict.kind === 'confirmed'
         n.decoys += 1
         if (confirmed) n.cleanTwinFp += 1
+        if (verdict.kind === 'unreplayable') n.decoysUnreplayable += 1
         const pool: DecoyPool = pools.get(pairKey) ?? {
           stage: join(staging, 'stage', `d-${pairKey}.jsonl`),
           decoys: [],
@@ -267,13 +295,15 @@ export async function exportRecallRepros(
     )
     publish(staging, finalDir)
     const clusters = clustersOf(repros)
+    const decoysReplayed = n.decoys - n.decoysUnreplayable
     return {
       archive,
       dir: finalDir,
       cassettes: seen.size,
       rejected: n.targets - n.confirmed - n.unreplayable,
       ...n,
-      cleanTwinFpPct: `${(n.decoys === 0 ? 0 : (n.cleanTwinFp / n.decoys) * 100).toFixed(1)}%`,
+      decoysReplayed,
+      ...cleanTwinOf(decoysReplayed, n.cleanTwinFp),
       repros: repros.length,
       unpairedRepros: repros.filter(r => r.decoys.length === 0).length,
       clusters,
@@ -284,17 +314,33 @@ export async function exportRecallRepros(
   }
 }
 
+function cleanTwinText(r: ReproExportReport): string {
+  switch (r.cleanTwinGate) {
+    case 'ok':
+      return 'OK (0.0%)'
+    case 'fail':
+      return `FAIL (${r.cleanTwinFpPct})`
+    case 'unverified':
+      return `UNVERIFIED (0 of ${r.decoys} decoys replayed; 0 FP is unproven)`
+    default: {
+      const unhandled: never = r.cleanTwinGate
+      throw new Error(`unhandled clean-twin gate ${String(unhandled)}`)
+    }
+  }
+}
+
 export function renderReproExport(r: ReproExportReport): string {
   const lines = [
     `export-repros: archive=${r.archive} cassettes=${r.cassettes} targets=${r.targets} rejected=${r.rejected} ` +
       `confirmed=${r.confirmed} unreplayable=${r.unreplayable} decoys=${r.decoys} ` +
-      `cleanTwinFp=${r.cleanTwinFp} (${r.cleanTwinFpPct}) repros=${r.repros} unpaired=${r.unpairedRepros}`,
+      `decoysUnreplayable=${r.decoysUnreplayable} cleanTwinFp=${r.cleanTwinFp} ` +
+      `(${r.cleanTwinFpPct ?? 'unverified'}) repros=${r.repros} unpaired=${r.unpairedRepros}`,
     'reject clusters (targets  oracle  reject-reason  repros  mapped):',
     ...r.clusters.map(
       c =>
         `  ${c.targets}  ${c.oracleId}  ${c.rejectReason}  repros=${c.repros}  mapped=${c.mapped}`,
     ),
-    `clean-twin FP: ${r.cleanTwinFp === 0 ? 'OK (0.0%)' : `FAIL (${r.cleanTwinFpPct})`}`,
+    `clean-twin FP: ${cleanTwinText(r)}`,
     ...(r.replayCommand === null ? [] : [`replay: ${r.replayCommand}`]),
   ]
   return `${lines.join('\n')}\n`

@@ -4,32 +4,21 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  framingHeadersOf,
-  NO_FRAMING_HEADERS,
-  type FramingHeaderSet,
-} from '../src/server/core/http/framing-headers.ts'
+import { framingHeadersOf } from '../src/server/core/http/framing-headers.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
   type Phase1AbortSignal,
   type Phase2AbortSignal,
 } from '../src/server/core/lifecycle/phase-signals.ts'
-import {
-  parseRepoRelativePath,
-  type RepoRelativePath,
-} from '../src/server/core/path/repo-relative-path.ts'
+import { parseRepoRelativePath } from '../src/server/core/path/repo-relative-path.ts'
 import {
   operationPartsOf,
   parseCanonicalOperationKey,
   parseSourceOperationKey,
-  type CanonicalOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
-import type { LeadAnchor } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import type { SourceAnchorPacket } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import type { V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import type { openReviewWall } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import type { ReplayHop } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { pinRepoIntake } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { operationKey, repoPath } from './helpers/branded-seams.ts'
 
@@ -54,31 +43,6 @@ export function phaseSignalContracts(
   // @ts-expect-error a review signal is never the scan's
   const swapped: Phase1AbortSignal = phase2
   void swapped
-}
-
-export function parsedValueContracts(
-  raw: string,
-  key: CanonicalOperationKey,
-  path: RepoRelativePath,
-  framing: FramingHeaderSet,
-  pairs: readonly (readonly [string, string])[],
-): void {
-  const lead: LeadAnchor['route'] = key
-  // @ts-expect-error an unparsed string anchors no lead
-  const rawLead: LeadAnchor['route'] = raw
-  // @ts-expect-error operationPartsOf reads parsed keys only
-  operationPartsOf(raw)
-  const anchor: SourceAnchorPacket['path'] = path
-  // @ts-expect-error an unparsed string anchors no source
-  const rawAnchor: SourceAnchorPacket['path'] = raw
-  const hop: ReplayHop['framingHeaders'] = framing
-  // @ts-expect-error a raw string is no framing
-  const rawHop: ReplayHop['framingHeaders'] = raw
-  // @ts-expect-error unfiltered header pairs are no framing
-  const rawPairs: ReplayHop['framingHeaders'] = pairs
-  // @ts-expect-error one brand never stands in for another
-  const crossed: RepoRelativePath = key
-  void [lead, rawLead, anchor, rawAnchor, hop, rawHop, rawPairs, crossed]
 }
 
 describe('phase signals', () => {
@@ -183,12 +147,5 @@ describe('framingHeadersOf', () => {
       framingHeadersOf(headers, () => false).map(([name]) => name),
       ['Accept', 'X-Requested-With', 'x-session-key'],
     )
-  })
-  it('an absent header plane has no framing', () => {
-    assert.deepEqual(
-      framingHeadersOf(undefined, () => false),
-      NO_FRAMING_HEADERS,
-    )
-    assert.equal(NO_FRAMING_HEADERS.length, 0)
   })
 })

@@ -6,9 +6,7 @@
   "description": "Scrubbed live credential headers (authorization [redacted] on every persona exchange) with a ONE-SIDED host-recorded broker fingerprint: the admin_a org_delete control and the owner_a before/after delete-effect readback session carry recorded fingerprints, but the member_a prober carries none. A masked plane keys to no credential and a missing prober fingerprint proves nothing, so the readback session is never provably distinct from the prober (principalsProvablyDistinct needs both fingerprints recorded or a distinct principal credential); a raw credKey custody check passed the empty key as a distinct session. intra-tenant-rbac must reject the delete-effect readback (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts"
     ],
     "classes": [

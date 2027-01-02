@@ -243,10 +243,12 @@ function entry(
         sameSite: null,
       },
       json: o.json,
+      body: JSON.stringify(o.json),
       requestHeaders: handle ? { authorization: `Bearer tok-${handle}` } : {},
       responseHeaders: { 'content-type': 'application/json' },
     },
     timestampMs: o.timestampMs,
+    seq: o.timestampMs,
     actorPersona: handle,
     actorRoleLabel: handle ? `member (${tenant})` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),
@@ -442,7 +444,7 @@ describe('QA 799f24772: victim-setup IDOR walks fail closed on exhaustion', () =
     // C82-W2K: the over-deep setup request now fails closed earlier at the value_binding edge
     // (bounded collectEntryDigests walk); either rejection keeps the bypass closed.
     assert.ok(
-      /victim_setup_idor_missing_denied_control|Edge #0 \(value_binding .*digest not matched/.test(
+      /owner_planted_missing_denied_control|Edge #0 \(value_binding .*digest not matched/.test(
         reqBypass.reason,
       ),
       reqBypass.reason,

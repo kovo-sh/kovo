@@ -5,8 +5,9 @@
   "description": "R3-05 independent review of BH91 (self-link exemption near-miss). Two equal-tier members of one tenant. The peer's own unfiltered folder list is an OData v4 envelope: one row under `value` and an `@odata.nextLink` that is the baseline's own absolute URL (same origin, same path) plus a `$skiptoken` query. main's paging-key wordlist missed the `@odata.`-prefixed key (confirmed). The structural walk exempts only a self link with no query or fragment, so a next link that differs from the baseline only by its query must still mark the page incomplete: `peerIsolation` rejects with `missing_attacker_baseline_control`. Clean twin (a bare row envelope) stays confirmable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

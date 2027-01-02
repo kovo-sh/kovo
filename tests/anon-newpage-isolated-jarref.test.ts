@@ -45,6 +45,8 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const ORIGIN = 'https://app.anon-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -124,6 +126,7 @@ const custodyOf = (jarRef: string): LiveNavCustody =>
     () => undefined,
     () => [],
     () => NO_LIVE_LEASE,
+    () => false,
   ).custody
 
 /** The kernel's arm binding over two lease custodies (bound to their own sealed variant / control entries). */
@@ -205,7 +208,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
     assert.equal(owner.scope.forkFromRound, undefined)
   })
 
-  test('an anon page releases its own jar on teardown; a credentialed round page never releases the round jar', async () => {
+  test('an anon page releases its own jar on teardown; a credentialed round page never releases the round jar', async t => {
     for (const [persona, expected] of [
       [null, 1],
       ['owner', 0],
@@ -238,18 +241,17 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
         universe: CANONICAL_LOGIN,
         quiesceOf: HOP_LEASE_ONLY,
         requestGuard: UNGUARDED_REQUESTS,
-        dialogNonces: [],
+        dialogNonces: () => [],
         onExchange: null,
         scrub: text => text,
         entry: { kind: 'navigate' },
         jar: { jar: 'round', tap: roundTap() },
+        ...PLAIN_LIVE_PAGE,
       }
-      const grant = {
-        canRead: (o: string) => o === ORIGIN,
-        audit: () => undefined,
-        scopePolicy: { mode: 'staging_isolated', targetOrigins: [ORIGIN], runId: RUN },
-        secrets: [],
-      } as unknown as Grant
+      const grant = realGrant(t, {
+        environment: 'public',
+        origins: [ORIGIN],
+      }).grant
       await assert.rejects(
         openIsolatedLivePage(host, req, grant, controller.signal),
         /lease aborted/,

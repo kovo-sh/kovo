@@ -17,10 +17,10 @@ import {
   createExchangeRecorder,
   findFindingRow,
   recordReportedFindingCoverage,
-  type ExecActiveJob,
+  type ExecAdmittedJob,
 } from './exec-verify-exchange.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 
 /** Carry the prior finding's immutable identity onto `updated`; a field absent on the prior stays absent. */
 function withPriorIdentity(updated: Finding, prior: Finding): Finding {
@@ -97,6 +97,16 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
       assignmentId,
       onExchange,
     }
+  }
+
+  /** The project's mounted source. A verification never goes on without it: none, or one that cannot be read, ends the job. */
+  protected requireSourceDir(run: Run): string {
+    const { reposDir } = this.host.projectReposMount(run.projectId)
+    if (reposDir === undefined)
+      throw new Error(
+        'This project has no source code. Add the repository of the app to the project.',
+      )
+    return reposDir
   }
 
   // --- Phase 3b: agent script proofs (v7 M5) ---------------------------------

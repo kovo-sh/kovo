@@ -5,9 +5,10 @@
   "description": "R3-05 independent review bypass: the attacker tenant already sees the victim note through a POST search (a non-read REST operation, like Next.js server actions or RPC-style list endpoints) whose request never names the object. BoundaryWitness E2 must count any attacker 2xx exchange, not only read operations, and reject with `attacker_already_entitled`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

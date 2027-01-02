@@ -13,8 +13,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type { DockerRunner } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
+import { removeEngineLeftovers } from './engine-leftovers.ts'
+import { labRunLabels } from './lab-run-labels.ts'
 import { spawnAsync } from './spawn-async.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 /** A DB image's run contract: its server's numeric non-root `uid:gid`, env, and a readiness probe. */
 export type DbImage = {
@@ -65,6 +67,8 @@ export const hardened = (user: string, network = 'none'): string[] => [
   'ALL',
   '--security-opt',
   'no-new-privileges',
+  '--log-driver',
+  'json-file',
 ]
 
 export function scratchDir(t: TestContext, prefix: string): string {
@@ -81,7 +85,7 @@ export type EngineRun = {
   readonly stderr: string
 }
 
-/** A blocking engine call, for the module-level probe and the `t.after` reap (no test-scoped child handles). */
+/** A blocking engine call, for the module-level probe (no test-scoped child handles). */
 function engineSync(bin: string, args: readonly string[]): EngineRun {
   const out = spawnSync(bin, [...args], { encoding: 'utf8', timeout: 60_000 })
   return {
@@ -129,7 +133,7 @@ export function engineRun(t: TestContext, engine: EngineProbe) {
   const { bin } = requireReady(engine)
   const runId = `kcdc-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const runLabel = `dev.kovo.run=${runId}`
-  const labels = ['--label', 'dev.kovo.lab=1', '--label', runLabel]
+  const labels = labRunLabels(runId)
   const calls: string[][] = []
   /** Every in-case engine call: a process-group child the test's `t.after` reaps, bound to the test's signal. */
   const raw = async (args: readonly string[], signal?: AbortSignal): Promise<EngineRun> => {
@@ -156,30 +160,10 @@ export function engineRun(t: TestContext, engine: EngineProbe) {
   }
   const exec: DbPlantExecutor = {
     run: (argv, signal) => docker([...argv], signal),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
-  const labelled = (kind: 'container' | 'volume' | 'network'): string[] => {
-    const all = kind === 'container' ? ['-a'] : []
-    const args = [kind, 'ls', ...all, '-q', '--filter', `label=${runLabel}`]
-    const out = engineSync(bin, args)
-    assert.equal(out.code, 0, `${bin} ${args.join(' ')}: ${out.stderr.trim()}`)
-    return out.stdout.split('\n').filter(Boolean)
-  }
-  const reap = (args: readonly string[]): void => {
-    const out = engineSync(bin, args)
-    assert.equal(out.code, 0, `${bin} ${args.join(' ')}: ${out.stderr.trim()}`)
-  }
-  t.after(() => {
-    const containers = labelled('container')
-    if (containers.length > 0) reap(['container', 'rm', '--force', '--volumes', ...containers])
-    const volumes = labelled('volume')
-    if (volumes.length > 0) reap(['volume', 'rm', '--force', ...volumes])
-    const networks = labelled('network')
-    if (networks.length > 0) reap(['network', 'rm', ...networks])
-    assert.deepEqual(labelled('container'), [], 'no container outlives the case')
-    assert.deepEqual(labelled('volume'), [], 'no volume outlives the case')
-    assert.deepEqual(labelled('network'), [], 'no network outlives the case')
-  })
+  t.after(() => removeEngineLeftovers(bin, { labels: [runLabel], images: [] }))
 
   /** A labelled, hardened `/bin/sh` PID 1 that sleeps (or runs `script`) under the image's DB account. */
   const startShell = async (

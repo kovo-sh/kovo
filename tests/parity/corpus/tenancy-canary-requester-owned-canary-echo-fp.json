@@ -5,8 +5,9 @@
   "description": "Cross-tenant read with a canary the requesting tenant already owns (C-7). The host ledger lists the canary twice: as a world-seed mint for tenant-a's own inbox (the requesting tenant), and as a victim_seed bound to a tenant-b owner read. That tenant-b read echoes the tenant-a inbox, canary name included, inside a tenant-b thread record. The tenant-a owner then reads its own inbox and gets the same canary back. The kernel took the first victim_seed record, credited the canary to tenant-b, and confirmed a cross-tenant disclosure, but the requester only read back a token minted for its own tenant. A credited victim canary must be exclusively victim-owned: any host mint for the requesting tenant fails closed. Must reject with `canary_owned_by_attacker_tenant`. Twin: the same exchanges without the requester-owned mint record still confirm, so only the ownership check decides.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

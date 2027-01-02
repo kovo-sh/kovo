@@ -1,5 +1,5 @@
 /**
- * DJ-SSM S1 (<30s, $0): the stored principal-A -> principal-B sink auto-armer (`auto-armer/families/stored-sink.ts`)
+ * DJ-SSM S1 (<30s, $0): the stored principal-A -> principal-B sink auto-armer (`choreography/stored-sink.ts`)
  * against a 127.0.0.1 app, through the real render sweep and the untouched `browser_exec` kernel, plus the OOB
  * `retrigger_as` wiring (`attestOobRoundWithHostArms`) over a fake host-arm port.
  *
@@ -31,7 +31,7 @@ import {
   settleSealedBrowserExec,
   type SealedBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
-import { adoptStoredSink } from '../src/server/verify/coding-prove/auto-armer/families/stored-sink.ts'
+import { adoptStoredSink } from '../src/server/verify/coding-prove/projector/stored-sink-adopt.ts'
 import {
   armStoredSink,
   hasCallerAuthHeaders,
@@ -58,7 +58,7 @@ import type { ProveOobRoundAttestation } from '../src/server/verify/coding-prove
 import {
   attestOobRoundWithHostArms,
   type OobHostArmPort,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/host-arms.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -260,6 +260,8 @@ const sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }> = {
   port: scopedRenderSweepPort(loopbackRuntime, new AbortController().signal, () => undefined),
   personas: PERSONAS,
   credentialOf,
+  declaredPrivilegeOf: () => 'low',
+  log: undefined,
   budget: { remainingMs: () => 30_000 },
   openWriteSeal: openTestWriteSeal,
   emitCounter: () => undefined,
@@ -320,7 +322,13 @@ async function manualSelfProbe(state: RoundState, persona: string, nonce: string
   if (visit.kind !== 'loaded') return
   recordBrowserAttestation(state, {
     ...visit.attestation,
-    ...{ navigatedUrls: [url, visit.finalUrl], entry: 'visit', stepsCarryNonce: false, persona },
+    ...{
+      committedUrls: [url],
+      finalPageUrl: visit.finalUrl,
+      entry: 'visit',
+      stepsCarryNonce: false,
+      persona,
+    },
     ...{
       roleTag: 'probe',
       attestationNonce: nonce,
@@ -364,6 +372,9 @@ const PERSONA_INFOS = [
 /** Every run persona is visible to the round (the run roster and the round's `roundPersonasOf` view agree). */
 const ALL_VISIBLE = { run: PERSONA_INFOS, round: PERSONA_INFOS }
 
+/** The cookie personas here ride their credential on every view. */
+const OTHER_VIEW = { kind: 'credentialed_or_unattested' } as const
+
 /** Plan + arm a settled round exactly as `preparations/browser-exec.ts` and its builder do (production port shape). */
 async function armRound(
   state: RoundState,
@@ -379,13 +390,16 @@ async function armRound(
     surface: {
       kind: 'browser',
       manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),
+      view: OTHER_VIEW,
     },
   })
   const counters: string[] = []
   const onCounter = (name: string) => counters.push(name)
   const port: StoredSinkPort = {
     write,
+    view: OTHER_VIEW,
     sweepAs: (round, persona) => sweptNavigationsOf(round, { ...sweep, personas: [persona] }),
+    revisitAs: () => assert.fail('a credentialed view is never revisited'),
     seal,
     judge,
     mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),
@@ -537,7 +551,7 @@ describe('(a2) every distinct viewer and low writer gets its turn', () => {
         rejectCode,
         write: w,
         personas: storedSinkPersonasOf({ run: roster, round: roster }, w, credentialOf),
-        surface: { kind: 'browser', manualProbe: false },
+        surface: { kind: 'browser', manualProbe: false, view: OTHER_VIEW },
       })
       return plan.kind === 'steps' ? plan.steps.map(s => s.persona) : plan.reason
     }
@@ -738,14 +752,16 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
       rejectCode: rejected.confirmed ? null : rejected.reasonCode,
       write,
       personas: storedSinkPersonasOf(ALL_VISIBLE, write, credentialOf),
-      surface: { kind: 'browser', manualProbe: false },
+      surface: { kind: 'browser', manualProbe: false, view: OTHER_VIEW },
     })
     assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_foreign_seed_marker' })
     const ledger = state.exchanges.length
     const counters: string[] = []
     const attempts = await armStoredSink(state, plan, {
       write,
+      view: OTHER_VIEW,
       sweepAs: () => assert.fail('a declined plan never renders'),
+      revisitAs: () => assert.fail('a declined plan never revisits'),
       seal: () => assert.fail('a declined plan never seals a sub-round'),
       judge: () => assert.fail('a declined plan never judges'),
       mintNonce: () => assert.fail('a declined plan never mints'),
@@ -794,7 +810,7 @@ describe('(c2) state safety: a cross-round run persona seed marker is never repl
       rejectCode: rejected.reasonCode,
       write,
       personas,
-      surface: { kind: 'browser', manualProbe: false },
+      surface: { kind: 'browser', manualProbe: false, view: OTHER_VIEW },
     })
     assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_foreign_seed_marker' })
     // Round-scoped only (the pre-fix view), the same write would have been replanted as `bob`.
@@ -802,7 +818,7 @@ describe('(c2) state safety: a cross-round run persona seed marker is never repl
       rejectCode: rejected.reasonCode,
       write,
       personas: storedSinkPersonasOf(ALL_VISIBLE, write, credentialOf),
-      surface: { kind: 'browser', manualProbe: false },
+      surface: { kind: 'browser', manualProbe: false, view: OTHER_VIEW },
     })
     assert.equal(roundOnly.kind, 'steps')
   })
@@ -818,14 +834,14 @@ describe('(c2) state safety: a cross-round run persona seed marker is never repl
       rejectCode: 'xss_stored_privileged_writer',
       write,
       personas,
-      surface: { kind: 'browser', manualProbe: false },
+      surface: { kind: 'browser', manualProbe: false, view: OTHER_VIEW },
     })
     assert.deepEqual(replant, { kind: 'declined', reason: 'no_low_or_anon_writer' })
     const render = planStoredSinkArm({
       rejectCode: 'frame_is_writer_self_render',
       write,
       personas,
-      surface: { kind: 'browser', manualProbe: false },
+      surface: { kind: 'browser', manualProbe: false, view: OTHER_VIEW },
     })
     assert.deepEqual(render, { kind: 'declined', reason: 'no_distinct_principal' })
   })
@@ -864,7 +880,9 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
       },
       {
         write,
+        view: OTHER_VIEW,
         sweepAs: () => assert.fail('a replant never renders as principal_b'),
+        revisitAs: () => assert.fail('a replant never revisits'),
         seal: sealWith(ADMIN_ALICE),
         judge,
         mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),

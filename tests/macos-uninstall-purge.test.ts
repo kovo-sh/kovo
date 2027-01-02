@@ -5,9 +5,10 @@
  * Hermetic: a fake runtime ctx (no process, download or file write reaches the host).
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -16,7 +17,9 @@ const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, r
 const macos = await load('src/runtime/macos.mjs')
 const recovery = await load('src/setup-recovery.mjs')
 
-const HOME = '/home/tester'
+// Only the lock of a VM start is a real file.
+const HOME = mkdtempSync(join(tmpdir(), 'kovo-macos-purge-'))
+after(() => rmSync(HOME, { recursive: true, force: true }))
 
 type Call = { cmd: string; args: string[] }
 
@@ -45,8 +48,12 @@ function fakeCtx(existing: string[]) {
       rm: async () => {},
       chmod: async () => {},
       rename: async () => {},
+      readFile: async (path: string) => {
+        throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
+      },
       access: async (path: string) => {
-        if (!present.has(path)) throw new Error(`ENOENT ${path}`)
+        if (present.has(path)) return
+        throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
       },
     },
     homedir: () => HOME,
@@ -125,7 +132,7 @@ test('a first install is fresh and carries no notice', async () => {
 })
 
 test('install guide documents the setup resume command and the real Colima VM location', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   assert.ok(guide.includes(`\`${recovery.RESUME}\``), `guide must explain ${recovery.RESUME}`)
   assert.ok(guide.includes('`~/.colima`'))
   assert.ok(!guide.includes('macOS installs Colima/Lima into `~/.kovo`'))

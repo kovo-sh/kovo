@@ -4,8 +4,6 @@
  * - The REAL trusted proxy script (`LAB_PROXY_SCRIPT`, spawned on a scratch proxy dir) serves `fork.sock`: a host fork
  *   forwarder's `FORK <id>\n` preamble reaches only the host-written `fork-<id>.target` upstream (preamble stripped),
  *   an id with no target file is refused, and the live `target` file is never written.
- * - `rewriteForkDbEnv` keeps postgres env verbatim (`cloned_server`), redirects named-volume sqlite env to the fork
- *   and fails closed (`db_env_unrewritable`, `sqlite_tmpfs_unshareable`) when redirection cannot be guaranteed.
  * - The fork primary argv passes `assertSandboxRuleArgv` (non-root, `--cap-drop ALL`, `no-new-privileges`,
  *   `--read-only`, no live alias, no published port, `dev.kovo.role=fork`, no `--add-host`); an isolated fork joins
  *   only its own bridge on the engine resolver.
@@ -33,17 +31,11 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { LAB_PROXY_SCRIPT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor, LabRunner, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import {
-  ContainerSupervisor,
-  LabRunner,
-  readLabRunRecord,
-  writeLabRunRecord,
-} from '../src/server/lab-runner.ts'
-import {
-  bootedLabForks,
   buildLabForkRunArgs,
+  labForkTemplateOf,
 } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
@@ -68,16 +60,14 @@ import {
 } from './helpers/fork-ingress-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
-import {
-  labForkTemplateOf,
-  newLabLaunchProfile,
-  recordLabServiceLaunch,
-} from '../src/server/runtime/lab/lab-launch-profile.ts'
+import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -86,7 +76,6 @@ const LIVE_PG = {
   database: 'appdb',
   auth: { kind: 'container_local' },
 } as const
-const FORK_PG = { ...LIVE_PG, database: 'kovo_fork_00112233aabbccdd' } as const
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 
 function scratchDir(t: TestContext, prefix: string): string {
@@ -175,12 +164,12 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
     readFileSync(join(dir, 'fork-kovo_fork_aa11.target'), 'utf8'),
     `127.0.0.1:${upstreamPort}\n`,
   )
-  const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11', '127.0.0.1')
+  const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11', '127.0.0.1', t.signal)
   t.after(() => new Promise<void>(resolve => routed.server.close(() => resolve())))
   assert.match(await exchange(routed.port, 'GET /health HTTP/1.0\r\n\r\n'), /fork-ok$/)
   assert.deepEqual(received, ['GET /health HTTP/1.0\r\n\r\n'])
 
-  const unknown = await createForkLoopbackForwarder(dir, 'kovo_fork_bb22', '127.0.0.1')
+  const unknown = await createForkLoopbackForwarder(dir, 'kovo_fork_bb22', '127.0.0.1', t.signal)
   t.after(() => new Promise<void>(resolve => unknown.server.close(() => resolve())))
   assert.equal(await exchange(unknown.port, 'GET /health HTTP/1.0\r\n\r\n'), '')
   assert.equal(received.length, 1, 'an id without a target file reaches no upstream')
@@ -191,111 +180,20 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
   )
 })
 
-test('rewriteForkDbEnv keeps postgres env verbatim (the fork is isolated, never routed by env)', () => {
-  const base = {
-    pairs: [{ live: LIVE_PG, fork: FORK_PG }],
-    primaryData: { kind: 'none' },
-    primaryContainer: PRIMARY,
-  } as const
-  const rewritten = rewriteForkDbEnv({
-    ...base,
-    env: {
-      DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable',
-      PGDATABASE: 'appdb',
-      APP_NAME: 'shop',
-    },
-    extraEnv: {},
-  })
-  assert.deepEqual(rewritten, {
-    kind: 'cloned_server',
-    env: {
-      DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable',
-      PGDATABASE: 'appdb',
-      APP_NAME: 'shop',
-    },
-    extraEnv: {},
-  })
-  // A Postgres member whose fork is not Postgres cannot be isolated by a server clone: refused.
-  const mixed = rewriteForkDbEnv({
-    ...base,
-    pairs: [{ live: LIVE_PG, fork: { engine: 'sqlite', container: PRIMARY.id, file: '/a.db' } }],
-    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
-    extraEnv: {},
-  })
-  assert.deepEqual(mixed, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
-test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses tmpfs / foreign-container sqlite', () => {
-  const live = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' } as const
-  const fork = { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' } as const
-  const volume = {
-    kind: 'volume',
-    volumeName: 'kovo-lab-data-runforka-app-aa11',
-    volumeNonce: 'aa11',
-    dataDir: '/app/data',
-    baselineVolume: null,
-    user: '10001:10001',
-  } as const
-  const env = { DATABASE_URL: 'sqlite:/app/data/app.db' }
-  const ok = rewriteForkDbEnv({
-    env,
-    extraEnv: {},
-    pairs: [{ live, fork }],
-    primaryData: volume,
-    primaryContainer: PRIMARY,
-  })
-  assert.equal(ok.kind, 'rewritten')
-  if (ok.kind === 'rewritten') assert.equal(ok.env.DATABASE_URL, `sqlite:${fork.file}`)
-
-  const tmpfs = rewriteForkDbEnv({
-    env,
-    extraEnv: {},
-    pairs: [{ live, fork }],
-    primaryData: { kind: 'tmpfs', dataDir: '/app/data' },
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(tmpfs, { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' })
-  const foreign = rewriteForkDbEnv({
-    env,
-    extraEnv: {},
-    pairs: [{ live: { ...live, container: 'b'.repeat(64) }, fork }],
-    primaryData: volume,
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(foreign, { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' })
-  const unnamed = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'sqlite:/app/data/other.db' },
-    extraEnv: {},
-    pairs: [{ live, fork }],
-    primaryData: volume,
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(unnamed, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
 test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled role=fork', () => {
-  const rewrite = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
-    extraEnv: {},
-    pairs: [{ live: LIVE_PG, fork: FORK_PG }],
-    primaryData: { kind: 'none' },
-    primaryContainer: PRIMARY,
-  })
-  assert.equal(rewrite.kind, 'cloned_server')
-  if (rewrite.kind !== 'cloned_server') return
   const network = 'kovo-lab-forknet-001122aabbcc'
   const input = {
     containerName: 'kovo-lab-fork-001122aabbcc',
-    rewrite,
+    rootfs: { kind: 'own_image' },
     isolation: {
       network,
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
     },
-    volume: { kind: 'live_mounts' },
   } as const
+  const DATABASE_URL = 'postgres://app:pw@db:5432/appdb'
   const argv = buildLabForkRunArgs(
-    { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
-    { ...input, ownMounts: [], addedMounts: [] },
+    { runArgs: runArgsInput({ DATABASE_URL }) },
+    { ...input, ownMounts: [], addedMounts: [], droppedMounts: [] },
   )
   assertSandboxRuleArgv(argv, 'lab')
   const sep = argv.indexOf('--')
@@ -309,7 +207,7 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   assert.ok(flags.includes('dev.kovo.role=fork'))
   assert.ok(!flags.includes('--network-alias'), 'a fork answers no live service alias')
   assert.ok(!flags.some(f => f === '-p' || f === '--publish' || f === '-P'), 'no published port')
-  assert.ok(flags.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'), 'env rides verbatim')
+  assert.ok(flags.includes(`DATABASE_URL=${DATABASE_URL}`), 'env rides verbatim')
   assert.ok(
     !flags.includes('--add-host'),
     'no /etc/hosts pin: the fork bridge holds no live server',
@@ -325,13 +223,16 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
     live: { kind: 'volume', name: 'uploads', target: '/data', readOnly: false },
     value: 'type=volume,source=kovo-lab-fork-uploads,target=/data',
   } as const
+  const mountInput = { ...input, addedMounts: own, droppedMounts: [] }
   assert.throws(
-    () => buildLabForkRunArgs(template, { ...input, ownMounts: [], addedMounts: own }),
+    () => buildLabForkRunArgs(template, { ...mountInput, ownMounts: [] }),
     /volume uploads at \/data has no per-fork clone/,
   )
-  const mounted = buildLabForkRunArgs(template, { ...input, ownMounts: [clone], addedMounts: own })
+  const mounted = buildLabForkRunArgs(template, { ...mountInput, ownMounts: [clone] })
   assert.deepEqual(flagValues(mounted, '--mount'), [...own, clone.value])
   assert.ok(flagValues(mounted, '--tmpfs').includes('/run:rw'), 'a tmpfs owns no shared source')
+  const without = { ...mountInput, ownMounts: [], droppedMounts: [clone.live] }
+  assert.deepEqual(flagValues(buildLabForkRunArgs(template, without), '--mount'), own)
   // A bridge-IPv4 pin is never admitted any more (SANDBOX-RULE): `--add-host` is loopback-only.
   assert.throws(() =>
     assertSandboxRuleArgv(
@@ -343,7 +244,10 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
 
 /** The live server answers only its container name; its `kovo-db-tap` front answers the service alias `db`. */
 const RUN_PROXY = 'kovo-lab-proxy-0011aabbcc'
-const TAP = { container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] }
+const TAP: PgForkEngineHost = {
+  ...{ container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] },
+  labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-fork-a', 'dev.kovo.role': 'db-tap' },
+}
 
 async function routerHarness(
   t: TestContext,
@@ -398,16 +302,14 @@ async function routerHarness(
   const template: LabForkTemplate = {
     runArgs: { ...runArgsInput(env), mountArgs: [...mountArgs], resolver },
     primaryContainer: PRIMARY,
-    primaryData: { kind: 'none' },
     proxyContainer: RUN_PROXY,
     proxyDir,
-    services: [],
     liveOrigin: opts.tls?.liveOrigin ?? 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -416,6 +318,7 @@ async function routerHarness(
         calls.push([...argv])
         return engine.answer(argv) ?? assert.fail(argv.join(' '))
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
@@ -442,7 +345,7 @@ test('a fork of an https primary is probed over TLS and keeps the live scheme an
   const tls = { liveOrigin: 'https://localhost:9443', port }
   const env = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
   const h = await routerHarness(t, env, [], [], undefined, { tls })
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   if (outcome.kind === 'forked') assert.match(outcome.fork.origin, /^https:\/\/localhost:\d+$/)
 })
@@ -450,13 +353,13 @@ test('a fork of an https primary is probed over TLS and keeps the live scheme an
 test('bootedLabForks launches an isolated fork behind fork.sock and tears every piece down', async t => {
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' })
   assert.deepEqual(
-    bareRefusal(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000))),
+    bareRefusal(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000), FRESH_STATE)),
     {
       kind: 'unavailable',
       reason: 'template_retargeting',
     },
   )
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   if (outcome.kind !== 'forked') return
   const { fork } = outcome
@@ -488,7 +391,7 @@ test('bootedLabForks launches an isolated fork behind fork.sock and tears every 
     assert.ok(flagValues(clone, '--network-alias').includes(alias), `the clone answers ${alias}`)
   assert.ok(clone.includes('--read-only') && clone.includes('ALL'))
   const cloneName = clone[clone.indexOf('--name') + 1]!
-  assert.deepEqual(fork.connections, [{ ...LIVE_PG, container: cloneName }])
+  assert.deepEqual(databasesOf(fork).connections, [{ ...LIVE_PG, container: cloneName }])
   // The fork runs ONLY on its bridge with the env verbatim; nothing pins a live name.
   const run = h.calls.find(argv => argv[0] === 'run' && argv.includes('dev.kovo.role=fork'))
   assert.ok(run)
@@ -547,7 +450,9 @@ test('bootedLabForks refuses a primary sharing a PostgreSQL socket dir or mount 
     const mountArgs = ['--mount', mount]
     const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, mountArgs)
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000))),
+      bareRefusal(
+        await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      ),
       {
         kind: 'unavailable',
         reason,
@@ -601,7 +506,7 @@ test('bootedLabForks forks a sinkhole-armed booted Postgres lab: own sinkhole, b
   const h = await routerHarness(t, FORK_ENV, [], [...bridged, ...exempt], RUN_SINKHOLE, {
     forkResolver,
   })
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.equal(outcome.fork.backend, 'cloned_server')
@@ -666,13 +571,20 @@ test('bootedLabForks forks a sinkhole-armed booted Postgres lab: own sinkhole, b
 })
 
 test('bootedLabForks still refuses a fork whose bridge can never carry a peer or the live sinkhole', async t => {
-  const check = async (label: string, h: Awaited<ReturnType<typeof routerHarness>>) => {
+  const check = async (
+    label: string,
+    h: Awaited<ReturnType<typeof routerHarness>>,
+    reason: 'fork_peers_unattested' | 's0_freeze_refused' = 'fork_peers_unattested',
+  ) => {
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000))),
-      { kind: 'unavailable', reason: 'fork_peers_unattested' },
+      bareRefusal(
+        await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000), FRESH_STATE),
+      ),
+      { kind: 'unavailable', reason },
       label,
     )
     assert.deepEqual(h.engine.networks, [], `${label}: no fork bridge`)
+    assert.deepEqual(h.engine.dumps, [], `${label}: the live server was never dumped`)
     assert.deepEqual(h.engine.forkApps, [], `${label}: no fork launched`)
     await h.router.disposeRun('run-fork-a')
     assert.deepEqual(h.engine.removedVolumes, h.engine.volumes, `${label}: the run S_0 is removed`)
@@ -690,16 +602,30 @@ test('bootedLabForks still refuses a fork whose bridge can never carry a peer or
   for (const peer of [
     // A front answering a live server name AND another: no clone replaces it, the bridge never carries it.
     { container: 'app-a-pgbouncer-1', aliases: ['db', 'pool'] },
-    // A live compose sibling answering only its own names (a pooler, a worker, a cache), unlabelled or booted by this
-    // run without a bridge role: each can forward a fork's writes into a live server, so none is ever bridged.
-    { container: 'app-a-pgbouncer-2', aliases: ['pool'] },
-    { container: 'app-a-worker-1', aliases: ['worker'] },
-    { container: 'kovo-lab-cache-0011aabbcc', aliases: ['cache'], labels: OURS },
-    { container: 'kovo-lab-db2-0011aabbcc', aliases: ['reports-db'], labels: OURS },
+    // This run's own container that is no service of the lab holds nothing of the target to copy.
+    { container: 'kovo-lab-aux-0011aabbcc', aliases: ['aux'], labels: OURS },
     // A live-server tap front is never bridged, even with a bridge role stamped on it.
     { container: 'kovo-lab-dbtap-ffeeddccbb', aliases: ['db', 'pool'], labels: PROXY },
   ])
     await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]))
+  // A live compose sibling answering only its own names (a pooler, a worker, a cache), unlabelled or booted by this run
+  // without a bridge role: each can forward a fork's writes into a live server, so none is ever bridged. A fork gets its
+  // own frozen copy or, as from this scripted engine that can freeze none, nothing.
+  for (const peer of [
+    { container: 'app-a-pgbouncer-2', aliases: ['pool'] },
+    { container: 'app-a-worker-1', aliases: ['worker'] },
+    {
+      container: 'kovo-lab-cache-0011aabbcc',
+      aliases: ['cache'],
+      labels: { ...OURS, 'dev.kovo.service': 'cache' },
+    },
+    {
+      container: 'kovo-lab-db2-0011aabbcc',
+      aliases: ['reports-db'],
+      labels: { ...OURS, 'dev.kovo.service': 'db2' },
+    },
+  ])
+    await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]), 's0_freeze_refused')
   const uninspectable = { uninspectable: ['app-a-mystery-1'] }
   const mystery = await routerHarness(t, FORK_ENV, [], [], undefined, uninspectable)
   await check('uninspectable', mystery)
@@ -754,21 +680,13 @@ test('labForkTemplateOf is undefined until the primary launched and the proxy is
   assert.equal(labForkTemplateOf({ ...base, profile: undefined, target }), undefined)
   assert.equal(labForkTemplateOf({ ...base, profile, target }), undefined)
   const runArgs = { ...runArgsInput({}), mountArgs: ['--tmpfs', '/data:rw,mode=0700'] }
-  recordLabServiceLaunch(profile, runArgs, PRIMARY, true)
+  profile.primaryLaunch = { kind: 'launched', runArgs, container: PRIMARY }
   assert.equal(labForkTemplateOf({ ...base, profile, target: undefined }), undefined)
   assert.equal(labForkTemplateOf({ ...base, profile, target, proxy: undefined }), undefined)
   const template = labForkTemplateOf({ ...base, profile, target })
   assert.equal(template?.internalPort, 3000)
   assert.deepEqual([template?.proxyContainer, template?.proxyDir], [RUN_PROXY, '/p'])
-  assert.deepEqual(template?.services, [
-    {
-      service: runArgs.serviceName,
-      containerId: PRIMARY.id,
-      readOnlyRootfs: runArgs.readOnly !== false,
-      writableMounts: ['/data'],
-      sentinelWriteDirs: [],
-    },
-  ])
+  assert.deepEqual([template?.runArgs, template?.primaryContainer], [runArgs, PRIMARY])
 })
 
 function fakePlaneCaptures(): LabExtHostPlaneCaptures {
@@ -797,6 +715,7 @@ function fakePlaneCaptures(): LabExtHostPlaneCaptures {
 
 test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound before bind and after stop', async t => {
   const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
     docker: async () => '',
     stateDir: join(scratchDir(t, 'kfx-'), 'state'),
   })
@@ -811,6 +730,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   await runner.bindExternalServices(
     'run-ext-planes',
     {
+      host: NO_CLONE_HOST,
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,
@@ -840,7 +760,9 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
   assert.deepEqual(
     bareRefusal(
-      await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)),
+      await runner
+        .forkPortFor('run-ext-planes', { kind: 'lab' })
+        .fork(AbortSignal.timeout(1_000), FRESH_STATE),
     ),
     {
       kind: 'unavailable',

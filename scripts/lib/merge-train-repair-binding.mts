@@ -69,8 +69,9 @@ export interface BoundTicket {
 
 /**
  * Why a bound enqueue over `cur` is refused (null = allowed): the ticket is operator-parked and was parked at or
- * after the repair's dispatch (an unreadable park stamp fails closed). A ticket a human re-enqueued after the drop is
- * no longer parked, so the repair may follow it.
+ * after the repair's dispatch (an unreadable park stamp fails closed). A ticket a human re-enqueued since is no longer
+ * parked, so the repair may follow it, except after an operator drop, which is recorded apart from the ticket and still
+ * refuses the repair (merge-train-operator-drop.mts).
  */
 export function repairEnqueueRefusal(
   cur: BoundTicket | undefined,

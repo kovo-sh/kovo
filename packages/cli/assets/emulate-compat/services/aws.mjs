@@ -43,6 +43,7 @@ export const vendor = {
     { env: KEY_ID_ENV, prefix: 'KOVOFAKE' },
     { env: SECRET_ENV, prefix: 'kovofake' },
   ],
+  dataPages: 'the ones that show or download uploaded files',
   features: [
     { id: 's3_objects', fake: 'works' },
     { id: 's3_multipart', fake: 'works' },
@@ -81,6 +82,7 @@ export function fixes({ seed, env }) {
       id: 'aws-s3',
       probe: 'auth: made-up access key refused (S3 ListBuckets)',
       appliesTo: () => true,
+      kept: s3.kept,
       async onRequest(req) {
         const response = await s3(req)
         return { kind: 'respond', response, note: response.status === 403 ? 'refused' : 'served' }

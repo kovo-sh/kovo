@@ -5,8 +5,7 @@
   "description": "R305-ITR-MARKER-ONE-BINDING rejecting FP (intra_tenant_rbac_bfla, P0 520c8b8285): the member PATCH of mem_a1 is refused as a change, and the app records the refused submission in a pending slot beside the keyed member list. That sibling slot names mem_a1 and carries a same-named role it overwrites, while the target record keeps its committed role. The host-bound readbackField and the probe-bound landing share one target-record binding: the marker binds only in a direct member of the sole record naming the probe target, so the sibling slot never confirms (missing_readback_field). oneBindingPins replay the oracle-level host-bound and probe-bound sibling slots, positional queued / pending entries (c57faa8f3b), hidden-own-field shadows (309ed8c1a1) and the confirming target-record clean twins on both paths.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

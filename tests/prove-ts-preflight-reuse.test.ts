@@ -1,39 +1,37 @@
 /**
- * The `--prove` TypeScript preflight reuses its compiler host, declarations, previous program and last verdict across
+ * The `--prove` TypeScript preflight check reuses its compiler host, declarations and previous program across
  * calls. Reuse is an optimization only: every script gets the verdict a preflight that never saw another script gives.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 
-type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-preflight.ts')
+type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-check.ts')
 
-const CLEAN =
-  "const r = await kovo.http('alice', { method: 'GET', url: '/a' });\nawait kovo.prove({ probe: r });"
+const CLEAN = "const alice = kovo.user('alice');\nawait kovo.probe(() => alice.fetch('/a'));"
 const SCRIPTS = {
   clean: CLEAN,
   /** The clean script changed by one member name: an SDK misuse. */
-  misuse: CLEAN.replace('kovo.http(', 'kovo.htttp('),
+  misuse: CLEAN.replace('kovo.user(', 'kovo.userr('),
   missingArgument: 'await kovo.mint();',
-  undefinedGlobal: 'setTimeout(() => 1, 5);',
+  undefinedGlobal: 'setInterval(() => 1, 5);',
   warningOnly: 'const f = x => x;\nconst n: number = "s";\nconsole.log(f(n));',
   /** Declares names the other scripts read off the SDK and the realm: must not leak into a later program. */
   shadowing:
-    'const kovo: any = {};\nfunction setTimeout(f: unknown, n: number) {}\nsetTimeout(kovo.htttp, 1);',
+    'const kovo: any = {};\nfunction setInterval(f: unknown, n: number) {}\nsetInterval(kovo.userr, 1);',
   syntaxError: 'const = 1;',
 } as const
 type Name = keyof typeof SCRIPTS
 
 /** The verdict of a module instance that has compiled nothing else (the URL query makes Node evaluate it anew). */
-async function freshVerdict(
-  name: Name,
-): Promise<ReturnType<Preflight['preflightProofTypeScript']>> {
-  const url = new URL('../src/server/verify/coding-prove/prove-ts-preflight.ts', import.meta.url)
+async function freshVerdict(name: Name): Promise<ReturnType<Preflight['checkProofTypeScript']>> {
+  const url = new URL('../src/server/verify/coding-prove/prove-ts-check.ts', import.meta.url)
   url.searchParams.set('fresh', name)
   const mod = (await import(url.href)) as Preflight
-  assert.notEqual(mod.preflightProofTypeScript, preflightProofTypeScript)
-  return mod.preflightProofTypeScript(SCRIPTS[name], 'body', UNBOUND_PERSONAS)
+  assert.notEqual(mod.checkProofTypeScript, checkProofTypeScript)
+  return mod.checkProofTypeScript(SCRIPTS[name], 'body', UNBOUND_PERSONAS, proveTypeSurface())
 }
 
 test('a reused preflight gives every script its fresh verdict, also after it changes and changes back', async () => {
@@ -49,7 +47,7 @@ test('a reused preflight gives every script its fresh verdict, also after it cha
   const pairs = names.flatMap(a => names.flatMap(b => [a, b]))
   for (const [i, n] of [...changedAndBack, ...pairs].entries())
     assert.deepEqual(
-      preflightProofTypeScript(SCRIPTS[n], 'body', UNBOUND_PERSONAS),
+      checkProofTypeScript(SCRIPTS[n], 'body', UNBOUND_PERSONAS, proveTypeSurface()),
       fresh.get(n),
       `call ${i}: ${n}`,
     )

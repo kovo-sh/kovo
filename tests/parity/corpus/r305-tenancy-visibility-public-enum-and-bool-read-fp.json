@@ -5,8 +5,9 @@
   "description": "JUDGE-C-PUBLIC rejecting bypass pin: the victim's post comes back with an event timestamp (`published_at`), the GraphQL-style uppercase audience enum `visibility: \"PUBLIC\"` and the boolean `isPublic: true`. The timestamp is never a public flag and uppercase `PRIVATE` reads private, but uppercase `PUBLIC` and boolean `isPublic: true` each still mark the post publicly readable, so the cross-tenant read is intended exposure. Rejected with `victim_anchor_public_or_shared`; the unit twin in tests/tenancy-visibility-publicness-fixes.test.ts confirms once both markers read private.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

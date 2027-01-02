@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { phase0MountedRepos } from '../src/server/discovery/providers/phase0/repo-files.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
-import type { Run } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
 interface SeedModule {
@@ -47,22 +47,17 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     const spec = { openapi: '3.0.0', paths: { [`/api/${repo}/{id}`]: { get: { responses: {} } } } }
     writeFileSync(join(root, seed.GITHUB_ORG, repo, 'openapi.json'), JSON.stringify(spec))
   }
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
-    event: (_runId: string, kind: string, _message: string, detail: Record<string, unknown>) => {
-      events.push({ kind, detail })
-    },
-  }
+  const { store: storage, events } = realRunStore(after, { runs: ['run_org_surface'] })
   const graph = { signal: new AbortController().signal, storage } as unknown as LiveRunGraph
   const surface = buildSessionStaticSurface({
     graph,
-    run: { id: 'run_org_surface' } as Run,
+    run: storage.run('run_org_surface'),
     assignmentId: 'asg_org',
     repoDir: root,
     mountedRepos: phase0MountedRepos(root, undefined),
     deadlineMs: Number.POSITIVE_INFINITY,
   })
-  const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
+  const built = events('session.static_surface.built')[0]?.detail
   assert.ok(built, 'session.static_surface.built emitted')
   assert.equal(built.reposDetected, seed.ALL_REPOS.length, 'every mounted org repo detected')
   assert.ok(
@@ -99,20 +94,16 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
 test('a single (non-org) repo mount reports one detected repo', () => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-org-surface-single-'))
   roots.push(root)
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
-    event: (_r: string, kind: string, _m: string, detail: Record<string, unknown>) =>
-      events.push({ kind, detail }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: ['run_single'] })
   const surface = buildSessionStaticSurface({
     graph: { signal: new AbortController().signal, storage } as unknown as LiveRunGraph,
-    run: { id: 'run_single' } as Run,
+    run: storage.run('run_single'),
     assignmentId: 'asg_single',
     repoDir: root,
     mountedRepos: [],
     deadlineMs: Number.POSITIVE_INFINITY,
   })
-  const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
+  const built = events('session.static_surface.built')[0]?.detail
   assert.equal(built?.reposDetected, 1)
   assert.equal(built?.reposIndexed, 0, 'an empty repo indexes no files')
 })

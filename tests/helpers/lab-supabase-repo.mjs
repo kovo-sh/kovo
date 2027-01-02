@@ -38,7 +38,7 @@ export function lab(t, manifest, files = {}) {
   const signIn = readLabSignIn(repo)
   assert.notEqual(signIn.kind, 'invalid', signIn.reason)
   const secrets = () => Object.fromEntries(readLabSecrets(repo).map(s => [s.name, s.value]))
-  return { repo, signIn, secrets, read: () => readLabSupabase(repo, signIn, ALIAS) }
+  return { repo, signIn, secrets, read: () => readLabSupabase(repo, signIn, [ALIAS]) }
 }
 export const block = (more = {}) => ({ supabase: { accounts: [ADA], ...more } })
 
@@ -56,7 +56,7 @@ export function override(world) {
   }
   const full = withLabSupabase('{"services":{}}', model, supabase, {
     origin: ORIGIN,
-    mount: '/repo/supabase',
+    inRepo: path => `/repo/${path}`,
   })
   const text = egressOverride(full.aliases, full.model, [], { default: NET }, { kind: 'off' })
   const doc = JSON.parse(text.replaceAll(/!override (\[[^\]]*\])/g, '$1'))

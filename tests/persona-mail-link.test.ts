@@ -13,7 +13,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import type { SignInMail } from '../src/server/boundary/auth/sign-in-mail.ts'
+import { oneTimeSecrets, type SignInMail } from '../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
@@ -77,7 +77,7 @@ describe('Kovo refuses', () => {
     test(`a stale ${secret}: the message came before Kovo asked`, async t => {
       const app = await mailSignInApp(t, secret, () => [])
       app.deliverEarlier(ACCOUNT.email)
-      assert.match(await refusal(app.origin, app.mail()), /sent no message to alice@lab\.test/)
+      assert.match(await refusal(app.origin, app.mail()), /sent no message to ada after/)
       assert.deepEqual(app.used, [])
     })
 
@@ -85,7 +85,7 @@ describe('Kovo refuses', () => {
       const elsewhere = ['bob@lab.test']
       const app = await mailSignInApp(t, secret, normal => [{ ...normal, to: elsewhere }])
       const message = await refusal(app.origin, app.mail())
-      assert.match(message, /sent no message to alice@lab\.test.*1 to another address/)
+      assert.match(message, /sent no message to ada after.*1 to another address/)
       assert.deepEqual(app.used, [])
     })
   }
@@ -129,6 +129,20 @@ describe('Kovo refuses', () => {
   })
 })
 
+test('what no stand-in of the lab is sent: the mailed link with its token, and every code as a whole value', () => {
+  const token = 'Zk4nQ8xV2bT7mP1c'
+  const url = `https://app-a.example/verify?token=${token}&next=/home`
+  assert.deepEqual(oneTimeSecrets({ codes: [], areFor: 'app' }, { kind: 'link', url }), [
+    url,
+    token,
+  ])
+  const typed = { codes: ['7Q2X'], areFor: 'app' } as const
+  const code = { wholeValue: '7Q2X', isFor: 'app' }
+  // Before it is typed, too.
+  assert.deepEqual(oneTimeSecrets({ ...typed, codes: [] }, { kind: 'code', code: '7Q2X' }), [code])
+  assert.deepEqual(oneTimeSecrets(typed, null), [code])
+})
+
 describe('the write gate and a mailed link', () => {
   const APP = 'https://app-a.example'
   const LINK = `${APP}/verify?token=abc`
@@ -142,6 +156,7 @@ describe('the write gate and a mailed link', () => {
     readSignInRequest({
       ...{ id: `hop-${++hops}`, method, url: new URL(url), destination: 'exact', target },
       ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
   const answered = { kind: 'answered', status: 303, redirect: null } as const
@@ -181,6 +196,65 @@ describe('the write gate and a mailed link', () => {
       assert.equal(await commits(LINK), true)
     })
   })
+})
+
+describe('the write gate and the button behind a mailed link', () => {
+  const APP = 'https://app-a.example'
+  const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+  let hops = 0
+  const ask = (path: string, method: string, target: 'page_navigation' | 'subresource') =>
+    readSignInRequest({
+      ...{ id: `press-${++hops}`, method, url: new URL(path, APP), destination: 'exact', target },
+      ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
+      sentBy: 'app_page',
+      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+    })
+  const answered = { kind: 'answered', status: 200, redirect: null } as const
+  const answer = { ...answered, delivery: { kind: 'not_inspected' } } as const
+
+  /** A gate whose link was opened, in the step of the press; `pressed` first when the host did. */
+  async function inPress(run: (gate: SignInCustodyGate, press: () => void) => Promise<void>) {
+    const gate = new SignInCustodyGate({ allowLocalLab: true })
+    const url = `${APP}/verify?token=${TOKEN}`
+    await gate.withSubmit({ kind: 'mailed_link', url }, 5, async ({ press }) => {
+      press()
+      const opened = await ask(url, 'GET', 'page_navigation')
+      await gate.onBeforeRequest(opened)
+      gate.onBeforeResponse(opened, answer)
+    })
+    await gate.withSubmit({ kind: 'mailed_link_button', tokens: [TOKEN] }, 5, step =>
+      run(gate, step.press),
+    )
+  }
+
+  test('nothing is written before the press, not even with the token', async () => {
+    await inPress(async gate => {
+      for (const target of ['page_navigation', 'subresource'] as const) {
+        const write = await ask(`/confirm?token=${TOKEN}`, 'POST', target)
+        assert.equal((await gate.onBeforeRequest(write)).kind, 'refuse', target)
+      }
+    })
+  })
+
+  for (const [what, path, method, target] of [
+    ['the form it sends', '/confirm', 'POST', 'page_navigation'],
+    ['the page it goes to', '/confirm', 'GET', 'page_navigation'],
+    ['a write with the token', `/confirm?token=${TOKEN}`, 'POST', 'subresource'],
+    ['a read with the token', `/confirm?token=${TOKEN}`, 'GET', 'subresource'],
+  ] as const)
+    test(`the answer to ${what} ends the step, and nothing is written after it`, async () => {
+      await inPress(async (gate, press) => {
+        press()
+        const sent = await ask(path, method, target)
+        assert.equal((await gate.onBeforeRequest(sent)).kind, 'continue')
+        gate.onBeforeResponse(sent, answer)
+        for (const [again, by] of [
+          [`/confirm?token=${TOKEN}`, 'subresource'],
+          ['/logout', 'page_navigation'],
+        ] as const)
+          assert.equal((await gate.onBeforeRequest(await ask(again, 'POST', by))).kind, 'refuse')
+      })
+    })
 })
 
 test('the catcher gives the messages after an id, with the text of an HTML one line per element', async () => {
@@ -243,7 +317,7 @@ describe('kovo persona add', () => {
     assert.notEqual(registered[0].secret, registered[1].secret, 'a random value nobody types')
 
     const plain = await add({ handle: 'cyd', email: 'cyd@app-a.test' })
-    assert.equal(plain.code, 3)
+    assert.equal(plain.code, 0)
     assert.match(plain.message, /--sign-in-via mail-link/)
   })
 

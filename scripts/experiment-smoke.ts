@@ -30,11 +30,10 @@
  *
  * Cells (`runCell`): each micro-run owns a cell data dir (`--transcript-dir/<cell>`, else ephemeral) holding its Store:
  * an isolated copy of `--data-dir`'s enabled model profiles (`prepareIsolatedDataDir`), else an empty Store. `--no-llm`
- * binds `disabled_no_llm`; `--repo-dir` mounts the repo white-box (`whitebox`), else black-box.
+ * binds `disabled_no_llm`; `--repo-dir` names the source checkout a `--target` run mounts (required).
  *
  * Surface projection (shared `projectCodingSurface`): `--dry-run --surface-dir` projects with `--surface-mode`; a live
- * cell projects through `runCell`'s `surfaceOutDir` (mode follows the repo binding: `accelerated` with `--repo-dir`,
- * else `minimal`).
+ * cell projects through `runCell`'s `surfaceOutDir` (`accelerated`, over the mounted repo).
  *
  * `--coverage-dir <dir>` resumes each cell's surface ledger from `<dir>/<cell>.coverage.json` when
  * present (`coverageResume`) and writes the cell's `coverageSnapshot` back there after a non-aborted run.
@@ -171,7 +170,7 @@ function loadPersonaFile(path: string | null, url: string | null): Record<string
   return loadArenaPersonas(url ?? path, {
     personasJson: path,
     personasDir: null,
-    isTwin: false,
+    role: { kind: 'app' },
     targetUrl: url,
   })
 }
@@ -228,7 +227,7 @@ export function loadSmokePersonas(opts: SmokeOptions): SmokePersonaSet {
       twin = loadArenaPersonas(name, {
         personasJson: null,
         personasDir: stateDir,
-        isTwin: true,
+        role: { kind: 'twin', pairedApp: null }, // compared with the target's personas below
         targetUrl: opts.twin,
       })
   }
@@ -322,7 +321,7 @@ async function projectDryRunSurface(
   opts: SmokeOptions,
   personas: Readonly<Record<string, PersonaWire>>,
 ): Promise<ProjectCodingSurfaceResult | null> {
-  if (opts.target === null || opts.surfaceDir === null) return null
+  if (opts.target === null || opts.repoDir === null || opts.surfaceDir === null) return null
   return projectCodingSurface({
     outDir: opts.surfaceDir,
     targetUrl: opts.target,
@@ -434,14 +433,13 @@ async function microRun(
     SmokeOptions,
     | 'budgetUsd'
     | 'dataDir'
-    | 'repoDir'
     | 'surfaceDir'
     | 'transcriptDir'
     | 'coverageDir'
     | 'profileFilter'
     | 'requiresLlm'
     | 'windowMs'
-  >,
+  > & { readonly repoDir: string },
   twin: boolean,
   signal: AbortSignal,
 ): Promise<MicroRunResult> {
@@ -523,8 +521,7 @@ async function microRun(
     steps.unshift(async () => (services.ownsBrowser ? services.browser.close() : undefined))
     result = await runCell({
       storage,
-      repo:
-        opts.repoDir !== null ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: opts.repoDir },
       llm: opts.requiresLlm ? { kind: 'live' } : { kind: 'disabled_no_llm' },
       services,
       engine: bounded,
@@ -601,6 +598,9 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       "live mode runs registered experiments; smoke the 'default' engine via kovo-bench --out + --telemetry-json",
     )
   }
+  const { repoDir } = opts
+  if (repoDir === null) throw new SmokeUsageError('live mode needs --repo-dir <source checkout>')
+  const cellOpts = { ...opts, repoDir }
   const personas = loadSmokePersonas(opts)
   const errors: string[] = []
   let uncaughtErrors = 0
@@ -621,11 +621,11 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   const controller = new AbortController()
   const { signal } = controller
   const work = (async () => {
-    const main = await microRun(opts.engine, opts.target!, personas.target, opts, false, signal)
+    const main = await microRun(opts.engine, opts.target!, personas.target, cellOpts, false, signal)
     const twin =
       opts.twin === null
         ? null
-        : await microRun(opts.engine, opts.twin, personas.twin, opts, true, signal)
+        : await microRun(opts.engine, opts.twin, personas.twin, cellOpts, true, signal)
     return { main, twin }
   })()
   let exitCode = 0

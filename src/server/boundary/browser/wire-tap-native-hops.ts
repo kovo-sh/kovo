@@ -2,10 +2,14 @@
  * The page requests Playwright's `context.route` cannot hand the WireTap (`layer: boundary`), paused where they would
  * leave Chromium and handed to the same route handler:
  *
- *  - a document redirect hop: Playwright routes only the first URL of a redirect chain and continues every followed
- *    request itself, so it would leave without the broker (no `HttpOnly` cookie or auth header, no `Set-Cookie` custody);
+ *  - a redirect hop: Playwright routes only the first URL of a redirect chain and continues every followed request
+ *    itself, so it would leave without the broker (no `HttpOnly` cookie or auth header, no `Set-Cookie` custody). The
+ *    host follows none for the page: between two hops Chromium applies its own CORS rules (each answer must permit the
+ *    read, the redirect's included; `Origin` turns `null`; a preflight per app), which `cors-fulfill-parity.ts` feeds;
  *  - a request that declares a body Playwright shows no bytes of: it reports a bodiless request and an unreadable
- *    upload (a stream, a file on disk) alike, while `Fetch.requestPaused` tells them apart ({@link exposesNoBody}).
+ *    upload (a stream, a file on disk) alike, while `Fetch.requestPaused` tells them apart ({@link exposesNoBody});
+ *  - a request whose cookies Chromium must be asked for again (`CredentialMarkers.mustAskAgain`). A document, and a hop
+ *    that is at the gate already, are asked for again by a redirect to their own URL (`CredentialMarkers.sendBack`).
  *
  * One CDP `Fetch` session on the BROWSER target sits nearest to the network, behind Playwright's own routes: it sees only
  * what Playwright lets go, and Playwright keeps its own record of every hop (`redirectedFrom()`, `response.url()`).
@@ -16,7 +20,7 @@
  *  - a document fulfilled over CDP has no network address, so Chromium's Local Network Access check would refuse it a
  *    loopback socket: its origin alone is granted that permission;
  *  - Playwright answers the proxy's credential challenge for a request, never for a socket: the context's first
- *    followed hop passes that challenge on a URL the proxy answers itself, before the broker's answer replaces it.
+ *    followed document hop passes that challenge on a URL the proxy answers itself, before the broker's answer replaces it.
  * Every request and socket still passes the WireTap, the scope guard and the visit's proxy.
  */
 import { bindContractSnapshot, withoutContractScope } from '../../core/contracts/index.ts'
@@ -33,6 +37,11 @@ import type {
 import { attestEmptyBody, tappedBodyOf } from './wire-tap-resource-types.ts'
 import type { WireTapRoute } from './wire-tap.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
+import {
+  type CredentialMarkers,
+  isOwnAppRequest,
+  type SelfRedirect,
+} from './browser-credentials-mode.ts'
 
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
@@ -46,6 +55,7 @@ interface PausedRequest {
   readonly request: {
     readonly url: string
     readonly method: string
+    readonly headers: Readonly<Record<string, string>>
     readonly hasPostData?: boolean
     readonly postDataEntries?: readonly { readonly bytes?: string }[]
   }
@@ -60,6 +70,8 @@ interface ExpectedHop {
   readonly key: string
   readonly request: PlaywrightRequest
   readonly context: PlaywrightBrowserContext
+  /** The answer that has Chromium show the request once more, if the `headers` it shows now leave its cookies open. */
+  readonly sendBack: (headers: Readonly<Record<string, string>>) => Promise<SelfRedirect | null>
   readonly answer: (route: PageRoute) => Promise<void>
 }
 
@@ -70,7 +82,7 @@ function hopKey(method: string, rawUrl: string): string {
 }
 
 /** Chromium says the request carries no body byte. An entry without `bytes` is a body it does not show: never empty. */
-export function exposesNoBody(request: PausedRequest['request']): boolean {
+export function exposesNoBody(request: Omit<PausedRequest['request'], 'headers'>): boolean {
   if (request.hasPostData !== true) return true
   const entries = request.postDataEntries ?? []
   return entries.length > 0 && entries.every(entry => entry.bytes === '')
@@ -105,7 +117,7 @@ async function issuedIn(hop: ExpectedHop, frameId: string): Promise<boolean> {
 class NativeHopGate {
   readonly #session: Pick<PlaywrightCdpSession, 'send' | 'on'>
   readonly #expected = new Set<ExpectedHop>()
-  /** Followed hops at the proxy's own URL, by paused request id. */
+  /** Followed document hops at the proxy's own URL, by paused request id. */
   readonly #handshakes = new Map<string, { context: PlaywrightBrowserContext; done: () => void }>()
   readonly #proxied = new WeakSet<PlaywrightBrowserContext>()
 
@@ -160,13 +172,16 @@ class NativeHopGate {
     }
     const hop = alike.length === 1 ? alike[0] : await this.#issuerOf(alike, paused.frameId)
     if (hop === undefined || !this.#expected.delete(hop)) return await this.#refuse(requestId)
+    const route = this.#routeOf(requestId, hop.request)
+    const again = await hop.sendBack(request.headers)
+    if (again !== null) return await route.fulfill(again)
     if (exposesNoBody(request)) attestEmptyBody(hop.request)
-    if (hop.request.redirectedFrom() !== null) {
+    if (hop.request.redirectedFrom() !== null && hop.request.resourceType() === 'document') {
       const { origin } = new URL(request.url)
       await hop.context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin })
       await this.#passProxyChallenge(requestId, hop.context)
     }
-    await hop.answer(this.#routeOf(requestId, hop.request))
+    await hop.answer(route)
   }
 
   /** Chromium holds the context's proxy credentials once one of its requests passed the challenge. */
@@ -236,34 +251,53 @@ function bodyUndecided(request: PlaywrightRequest): boolean {
 
 /**
  * `context.route(url, handler)` for every request of the context, the ones Playwright does not route included. Call it
- * before the context opens a page. A structural context gets Playwright's route alone.
+ * before the context opens a page. A structural context gets Playwright's route alone. `pageOrigin`: the page's own app,
+ * whose requests carry every cookie, so that nobody asks Chromium about them.
  */
 export async function routeEveryHop(
   raw: unknown,
   url: string,
   handler: PageRouteHandler,
+  markers: CredentialMarkers,
+  pageOrigin: () => string | null,
 ): Promise<void> {
   const context = raw as PlaywrightBrowserContext
   const gate = await nativeHopGateOf(context)
   if (gate === null) return void (await context.route(url, handler))
   // The gate's session is shared: its events must not run in the async context of whichever visit opened it.
   const inOwner = bindContractSnapshot(handler)
+  const isOwn = (request: PlaywrightRequest): boolean =>
+    isOwnAppRequest(request, URL.parse(request.url()), pageOrigin())
+  const sendBack = async (
+    request: PlaywrightRequest,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<SelfRedirect | null> => {
+    if (isOwn(request)) return null
+    markers.read(request, headers)
+    return await markers.sendBack(request)
+  }
   const expect = (request: PlaywrightRequest): void =>
     gate.expect({
       key: hopKey(request.method(), request.url()),
       request,
       context,
+      sendBack: headers => sendBack(request, headers),
       answer: async route => await inOwner(route),
     })
   // Playwright reports a followed request as it continues it, before the gate can see it paused.
   context.on('request', request => {
-    if (request.redirectedFrom() !== null && request.resourceType() === 'document') expect(request)
+    if (request.redirectedFrom() !== null) expect(request)
   })
   context.on('requestfailed', request => gate.forget(request))
   context.on('close', () => gate.forget(context))
   await context.route(url, async (route: PlaywrightLiveRoute) => {
     const request = route.request()
-    if (!bodyUndecided(request)) return await handler(route)
+    if (request.resourceType() === 'document') {
+      const again = await sendBack(request, request.headers())
+      if (again !== null) return await route.fulfill(again)
+    }
+    const askAgain = !isOwn(request) && (await markers.mustAskAgain(request))
+    if (!askAgain && !bodyUndecided(request)) return await handler(route)
     expect(request)
     await route.continue()
   })

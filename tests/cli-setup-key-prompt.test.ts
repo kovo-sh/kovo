@@ -86,7 +86,7 @@ test('setup --key-prompt without a TTY returns needs_human telling the user to r
   const result = await cli(['setup', '--json', '--key-prompt'], {
     setup: { promptKey: async () => ({ kind: 'no_tty' }) },
   })
-  assert.equal(result.code, 3)
+  assert.equal(result.code, 0)
   assert.equal(result.envelope?.status, 'needs_human')
   assert.match(
     result.data.message,
@@ -111,7 +111,7 @@ test('setup --key-prompt with an invalid key stops before any setup step', async
   const result = await cli(['setup', '--json', '--key-prompt'], {
     setup: { promptKey: async () => ({ kind: 'invalid' }) },
   })
-  assert.equal(result.code, 3)
+  assert.deepEqual([result.envelope?.status, result.code], ['needs_human', 0])
   assert.match(result.data.message, /not an OpenRouter key/)
   assert.deepEqual(calls, [])
 })
@@ -119,10 +119,14 @@ test('setup --key-prompt with an invalid key stops before any setup step', async
 test('setup --key-prompt saves the typed key through the --key-stdin path and never prints it', async t => {
   const { cli, calls } = harness(t)
   let received: string | null = null
-  const connectOpenRouter = async (_ctx: unknown, _conn: unknown, options: Record<string, any>) => {
-    calls.push('model_key_direct')
+  const prepareOpenRouter = async (_ctx: unknown, options: Record<string, any>) => {
     assert.equal(options.keyStdin, true)
-    received = await options.readStdin()
+    const key = await options.readStdin()
+    return { kind: 'prepared', key, source: 'stdin', credit: { kind: 'ok', balanceUsd: 2 } }
+  }
+  const saveOpenRouter = async (_ctx: unknown, _conn: unknown, prepared: Record<string, any>) => {
+    calls.push('model_key_direct')
+    received = prepared.key
     return {
       kind: 'ready',
       source: 'stdin',
@@ -133,7 +137,11 @@ test('setup --key-prompt saves the typed key through the --key-stdin path and ne
     }
   }
   const result = await cli(['setup', '--json', '--key-prompt', '--app-current'], {
-    setup: { promptKey: async () => ({ kind: 'key', key: KEY }), connectOpenRouter },
+    setup: {
+      promptKey: async () => ({ kind: 'key', key: KEY }),
+      prepareOpenRouter,
+      saveOpenRouter,
+    },
   })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(received, KEY)
@@ -149,7 +157,7 @@ test('--key-prompt is refused together with --key-stdin or --skip-model-key', as
   assert.equal(skip.envelope?.status, 'usage')
 })
 
-test('the remote envelope leads with the keys page and the key-prompt line, with the Windows path on win32', () => {
+test('the answer that asks for a typed key leads with the keys page and the key-prompt line, with the Windows path on win32', () => {
   for (const [platform, command] of [
     ['linux', '~/.kovo/bin/kovo setup --key-prompt'],
     ['win32', '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt'],
@@ -162,27 +170,12 @@ test('the remote envelope leads with the keys page and the key-prompt line, with
         `Create a key at ${auth.OPENROUTER_KEYS_URL}, then run this in your own terminal`,
       ),
     )
-    assert.ok(steps.includes(command))
-    assert.match(steps, /Tell the agent when it is done\. Fallback: .*OPENROUTER_API_KEY/)
+    assert.ok(steps.split('\n').includes(`  ${command}`), steps)
+    assert.match(steps, /Your agent notices when it is done\. Fallback: .*OPENROUTER_API_KEY/)
     const outcome = recovery.modelOutcome(
-      { kind: 'remote', reason: steps, action: steps, command },
+      { kind: 'key_line', remote: true, reason: steps, action: steps, command },
       null,
     )
     assert.equal(outcome.fixes[0].command, command)
   }
-})
-
-test('a rejected OPENROUTER_API_KEY over SSH on Windows names the PowerShell key-prompt line', async () => {
-  const ctx = util.createContext({
-    env: { SSH_TTY: '/dev/pts/1', OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
-    homedir: '/nonexistent',
-    platform: 'win32',
-    request: async () => ({ status: 401, headers: {}, text: '{}' }),
-  })
-  const result = await auth.prepareOpenRouter(ctx, {
-    openUrl: async () => assert.fail('no browser'),
-  })
-  assert.equal(result.kind, 'remote')
-  assert.equal(result.command, '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt')
-  assert.match(result.reason, /set an OPENROUTER_API_KEY user environment variable/)
 })

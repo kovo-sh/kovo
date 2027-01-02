@@ -13,6 +13,7 @@ import {
   createZstdDecompress,
 } from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import type { BodilessReason } from '../../core/http/wire-contracts.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
@@ -36,6 +37,11 @@ export const DEFAULT_MAX_RESPONSE_BYTES = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
 // ---------------------------------------------------------------------------
 // Header / Body Helpers
 // ---------------------------------------------------------------------------
+
+export { isRedirectStatus } from '../../core/http/redirect-location.ts'
+
+/** Response header a recording transport stamps its host fact-log exchange id on; a target's own copy is never one. */
+export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
   // WHATWG `Headers` iterates lower-cased names. Repeated Set-Cookie entries keep the last value here.
@@ -71,9 +77,17 @@ export function isReservedProtoHeaderKey(name: string): boolean {
 }
 
 /**
+ * Names never ingested from the wire: reserved prototype keys, and the broker's own cut mark. Only the host stamps that
+ * mark, after ingestion, so an app that sends it cannot pass a whole response off as a cut one.
+ */
+function isDroppedWireHeader(lower: string): boolean {
+  return RESERVED_PROTO_HEADER_KEYS.has(lower) || lower === BROKER_CUT_MARK_HEADER
+}
+
+/**
  * R3-C-1: Parse Node's flat `IncomingMessage.rawHeaders` array directly into a null-prototype
  * `IncomingHttpHeaders` map, skipping reserved prototype accessor keys (`__proto__`, `constructor`,
- * `prototype`). Never touches Node's lazy `IncomingMessage.headers` getter, which assigns onto a
+ * `prototype`) and a forged broker cut mark. Never touches Node's lazy `IncomingMessage.headers` getter, which assigns onto a
  * plain object and throws `ERR_PROTO_ACCESS` when an upstream sends a reserved header name.
  */
 export function parseRawHeadersNullProto(
@@ -83,7 +97,7 @@ export function parseRawHeadersNullProto(
   if (!Array.isArray(rawHeaders)) return out
   for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
     const lower = String(rawHeaders[i]).toLowerCase()
-    if (!lower || RESERVED_PROTO_HEADER_KEYS.has(lower)) continue
+    if (!lower || isDroppedWireHeader(lower)) continue
     const value = String(rawHeaders[i + 1])
     if (lower === 'set-cookie') {
       const existing = out['set-cookie']
@@ -105,7 +119,7 @@ export function cloneNullProtoHeaders(headers: IncomingHttpHeaders): IncomingHtt
   const out = Object.create(null) as IncomingHttpHeaders
   for (const [key, value] of Object.entries(headers)) {
     if (value === undefined) continue
-    if (RESERVED_PROTO_HEADER_KEYS.has(key.toLowerCase())) continue
+    if (isDroppedWireHeader(key.toLowerCase())) continue
     out[key] = Array.isArray(value) ? [...value] : value
   }
   return out
@@ -117,7 +131,7 @@ export function responseHeadersFromRawHeaders(rawHeaders: readonly string[] | un
   for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
     const name = String(rawHeaders[i])
     const lower = name.toLowerCase()
-    if (!lower || RESERVED_PROTO_HEADER_KEYS.has(lower)) continue
+    if (!lower || isDroppedWireHeader(lower)) continue
     headers.append(name, String(rawHeaders[i + 1]))
   }
   return headers
@@ -136,10 +150,6 @@ export async function normalizeRequestBody(
     return Buffer.from(await (body as Blob).arrayBuffer())
   }
   return Buffer.from(String(body), 'utf8')
-}
-
-export function isRedirectStatus(status: number): boolean {
-  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
 }
 
 export function bindEgressKillSwitchSignal(
@@ -351,6 +361,59 @@ export function unsupportedContentEncodingError(contentEncoding: string): Error 
   return new Error(
     `Egress response body has an unsupported Content-Encoding: ${JSON.stringify(contentEncoding)}.`,
   )
+}
+
+/**
+ * Why the loopback proxy answered a plain-HTTP request itself, although it had let the request out: its own time limit ran
+ * out, the target refused or dropped the connection or sent what no HTTP parser reads, or the exchange failed otherwise.
+ */
+export type OwnAnswerReason =
+  | 'time_limit'
+  | 'connection_refused'
+  | 'connection_reset'
+  | 'unreadable_answer'
+  | 'failed'
+
+/**
+ * Marks such an answer, with its {@link OwnAnswerReason}. The proxy strips the name from every response it relays, so on a
+ * plain-HTTP exchange no target can set it; what comes through a CONNECT tunnel is the target's own words.
+ */
+export const OWN_ANSWER_HEADER = 'x-kovo-own-answer'
+
+/** The reason a failed connection to the target states by its Node error code (`HPE_*`: Node's HTTP parser). */
+export function connectionFailureReason(error: unknown): Exclude<OwnAnswerReason, 'time_limit'> {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined
+  if (typeof code === 'string' && code.startsWith('HPE_')) return 'unreadable_answer'
+  switch (code) {
+    case 'ECONNREFUSED':
+      return 'connection_refused'
+    case 'ECONNRESET':
+    case 'EPIPE':
+      return 'connection_reset'
+    default:
+      return 'failed'
+  }
+}
+
+/** Why the proxy itself made the answer to `url`, or null when the target answered. */
+export function ownAnswerReason(
+  url: string,
+  headers: Readonly<Record<string, string | readonly string[]>>,
+): OwnAnswerReason | null {
+  if (URL.parse(url)?.protocol !== 'http:') return null
+  const said = Object.entries(headers).find(
+    ([name]) => name.toLowerCase() === OWN_ANSWER_HEADER,
+  )?.[1]
+  switch (said) {
+    case 'time_limit':
+    case 'connection_refused':
+    case 'connection_reset':
+    case 'unreadable_answer':
+    case 'failed':
+      return said
+    default:
+      return null
+  }
 }
 
 /**

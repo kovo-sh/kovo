@@ -4,7 +4,6 @@
  * `unavailable` role-denial ledger / rendered browser / WebSocket ports (a test binds one by overriding the field), and
  * a fresh in-memory origin quiesce barrier (proof rounds hold real exclusive leases on it).
  */
-import { newRoleWitnessAttempts } from '../../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createHash } from 'node:crypto'
 import { BrokerWireAuthCustody } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -45,6 +44,7 @@ import type {
   HostOrderFields,
   WitnessDispatchOrder,
 } from '../../src/server/verify/coding-prove/prove-host-order.ts'
+import { TEST_SOURCE_REPO } from './source-repo.ts'
 
 /** Round-end jar disposal of a test host whose transport keeps no round jars. */
 export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
@@ -66,6 +66,8 @@ export function sessionEndingRoundsOver(
     },
     addressesSharedPrincipal: (pathname, shared) =>
       sharedPrincipalAddressedAmong(custody, runKey, pathname, shared),
+    // This host's transport judges no session, so its hops carry no stamp to ask about.
+    verifySessions: async () => [],
   }
 }
 
@@ -83,6 +85,7 @@ export function barrierQuiescePort(
     },
     snapshot: leaseToken => barrier.snapshotLease(leaseToken),
     holdDeadline: leaseToken => barrier.holdDeadlineMs(leaseToken),
+    renewHold: leaseToken => barrier.renewHold(leaseToken),
     assignmentOf: () => workerId,
   }
 }
@@ -161,7 +164,6 @@ export function boundKernelSnapshotTestPort(
 ): ProveKernelSnapshotPort {
   return {
     kind: 'bound',
-    onRbacKernel: () => undefined,
     onTenancyCanaryEvaluated: () => undefined,
     onProjectorSettled: () => undefined,
     onCausalProofEvaluated: () => undefined,
@@ -183,6 +185,7 @@ export function proveHostTestPorts(
   | 'redeemedTokens'
   | 'oobCustody'
   | 'sourceRepo'
+  | 'declaredRoutes'
   | 'kernelSnapshots'
   | 'getRoleDenialWitnesses'
   | 'forkRoleWitnesses'
@@ -206,7 +209,8 @@ export function proveHostTestPorts(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
+    declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
@@ -235,20 +239,17 @@ export function proveHostTestPorts(
  */
 export function boundRoleWitnessTestPort(
   witnesses: ProveRoleWitnesses,
-  aliveProbeTarget: (credKey: string, origin: string) => string | null = () => null,
   dispatchOrderOf: (
     exchange: RecordedRequestExchange,
   ) => WitnessDispatchOrder | null = sequentialTestDispatchOrder(),
   sameOriginExchanges: (origin: string) => SameOriginTranscript = () => ({ kind: 'truncated' }),
 ): ProveRoleWitnessPort {
-  const attempts = newRoleWitnessAttempts()
   return {
     kind: 'bound',
     witnesses,
-    aliveProbeTarget,
+    vetoWitnesses: () => [],
     dispatchOrderOf,
     sameOriginExchanges,
-    attempts,
   }
 }
 

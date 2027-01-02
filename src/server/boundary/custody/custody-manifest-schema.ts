@@ -1,6 +1,9 @@
 /**
  * The ONE persisted `ObservedCustodyManifest` schema, shared by the session snapshot codec
  * (`session-snapshot-codec.ts`) and the legacy session reader (`vault-credential-files.ts`).
+ *
+ * A new field has to be optional: an update finds files without it, and the way back to an older version, which refuses a field that it
+ * does not know, leaves it out (`storage/files-for-older-kovo.ts`).
  */
 import { z } from 'zod'
 
@@ -38,5 +41,20 @@ export const CUSTODY_MANIFEST = z.strictObject({
   // Manifests persisted before session-lifecycle capture recorded none: an absent list is an empty observation.
   loginEntryRoutes: z.array(CUSTODY_TUPLE).default([]),
   sessionEndRoutes: z.array(CUSTODY_TUPLE).default([]),
+  redirectTargets: z.array(CUSTODY_TUPLE).optional(),
+  guestEntryRoutes: z
+    .array(CUSTODY_TUPLE.extend({ cookieDomains: z.array(z.string().min(1)) }))
+    .optional(),
+  credentialUses: z
+    .array(
+      CUSTODY_TUPLE.partial({ method: true }).extend({
+        place: z.enum(['cookie', 'token', 'both']),
+      }),
+    )
+    // An entry persisted before uses named their method cannot say which requests it is about: it is no observation.
+    .transform(uses =>
+      uses.flatMap(({ method, ...use }) => (method === undefined ? [] : [{ ...use, method }])),
+    )
+    .optional(),
   truncated: z.boolean(),
 })

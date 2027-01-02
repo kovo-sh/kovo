@@ -5,9 +5,8 @@
   "description": "Same PRG create and owner readback; the prober was cleanly refused the owner-served show page, but its exact-slot swap `?copy_memo=999999` returned the owner's canary exactly like the probe `?copy_memo=3`. The page ignores the parameter (every value serves the same content), so the value never selects the owner's record and the PRG query selector stays unbound.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

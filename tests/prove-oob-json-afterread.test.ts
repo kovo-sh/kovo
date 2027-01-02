@@ -34,6 +34,7 @@ import {
   oobMintCarrierOf,
 } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { type VirtualOobGrace, virtualOobGrace } from './helpers/virtual-oob-grace.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 
@@ -46,10 +47,11 @@ const PERSONAS = [
 const TWO_STEP_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
+  await kovo.control(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/imported'))
+  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }), {
+    after: () => kovo.user('alice').fetch('/imported'),
+  })
 `
 
 let broker: CanaryBroker
@@ -79,9 +81,9 @@ function targetEgressHeaders(runId: string): Record<string, string> {
 const PROBE_CONTROL_AFTERREAD_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
+  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/imported'))
 `
 
 before(async () => {
@@ -173,7 +175,11 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
         bodyTruncated: false,
         durationMs: Date.now() - startedAt,
       } as never,
-      { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
+      {
+        actorTenant: persona === 'anonymous' ? null : 't-a',
+        actorPrivilege: persona === 'anonymous' ? null : 'member',
+        startedAt,
+      },
     )
     return {
       status: res.status,
@@ -183,16 +189,23 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
   }
 }
 
-/** The real broker port; `drainMs` narrows the host drain window so a silent twin does not wait it out in full. */
-function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oobCustody'] {
+/**
+ * The real broker port. A number narrows the host drain window so a silent twin does not wait it out in full; a
+ * `VirtualOobGrace` keeps the full window and runs it on a virtual clock.
+ */
+function brokerPort(
+  runId: string,
+  drain?: number | VirtualOobGrace,
+): CodingProveHostOptions['oobCustody'] {
   const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)
-  if (port.kind !== 'bound' || drainMs === undefined) return port
+  if (port.kind !== 'bound' || drain === undefined) return port
+  if (typeof drain !== 'number') return drain.over(port)
   return {
     ...port,
     drainOobEvents: (tokens, bound) =>
       port.drainOobEvents(tokens, {
         ...bound,
-        deadlineMs: Math.min(bound.deadlineMs, Date.now() + drainMs),
+        deadlineMs: Math.min(bound.deadlineMs, Date.now() + drain),
       }),
   }
 }
@@ -200,7 +213,7 @@ function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oo
 async function proveTwoStep(
   runId: string,
   targetMode: TargetMode,
-  drainMs?: number,
+  drain?: number | VirtualOobGrace,
   script = TWO_STEP_SCRIPT,
 ) {
   mode = targetMode
@@ -216,7 +229,7 @@ async function proveTwoStep(
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: brokerPort(runId, drainMs),
+    oobCustody: brokerPort(runId, drain),
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
@@ -245,11 +258,14 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
     assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
   })
 
-  it('clean twin A: a blind webhook whose readback never echoes the secret rejects (0 FP)', async () => {
-    const { outcome, factLog } = await proveTwoStep('oob-json-blind', 'blind')
+  it('clean twin A: a blind webhook whose readback never echoes the secret rejects (0 FP)', async t => {
+    const grace = virtualOobGrace(t)
+    const { outcome, factLog } = await proveTwoStep('oob-json-blind', 'blind', grace)
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
     assert.equal(factLog.listOobEvents().length, 0)
+    // The host-minted escalation carrier never calls back: only the full window settles it.
+    grace.assertWaitedOut()
   })
 
   it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_connection_hit (0 FP)', async () => {

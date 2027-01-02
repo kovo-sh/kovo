@@ -1,12 +1,13 @@
 // Production ports of the setup commands (tests override them), and picking the app to test.
-import * as fsp from 'node:fs/promises'
+import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown } from './lab-boot.mjs'
 import { stopLabJob } from './lab-lock.mjs'
+import { restLab } from './lab-stop.mjs'
 import { crlfScripts } from './line-endings.mjs'
 import { askLabVendors } from './lab-vendors.mjs'
-import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
+import { prepareOpenRouter, promptOpenRouterKey, readHiddenLine, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
   readStagedModel,
@@ -14,16 +15,23 @@ import {
   stageModel,
   stopSignInListener,
 } from './openrouter-signin.mjs'
+import { windowsUserKey } from './found-model-key.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
+import { enableModel, listSavedKeys, listSavedModels, moveModel } from './model-in-use.mjs'
+import { providerAt, wantedPlace } from './model-providers.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
-import { runtimeCommandContext } from './runtime/index.mjs'
+import { resolveHome } from './rpc.mjs'
+import { allowWslUp, appDriveNote, runtimeCommandContext, wslNews } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
+import { scanWorkerRemembered } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
-import { ask, bootId, openBrowser } from './setup-host.mjs'
+import { ask } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { jobDeps } from './setup-jobs.mjs'
+import { realPath } from './setup-windows.mjs'
+import { loadSetupState } from './setup-state.mjs'
 import { pullStackImages } from './stack.mjs'
 import { CliError } from './util.mjs'
 
@@ -49,18 +57,21 @@ export async function pickApp(ctx, flags, deps, interactive) {
   let choice = explicitApp(flags)
   const candidates = await deps.listCandidates(ctx)
   const current = candidates.find(item => item.kind === 'cwd_repo')
+  const currentIs = current?.pick.kind === 'folder' ? 'folder' : 'repository'
   const fixes = [
     ...(current
-      ? [remediation('Use the current repository', 'kovo setup --json --app-current')]
+      ? [remediation(`Use the current ${currentIs}`, 'kovo setup --json --app-current')]
       : []),
-    remediation('Choose a folder, a GitHub repository or a running app', 'kovo setup'),
+    remediation('Use another folder on this computer', 'kovo setup --json --app-folder <path>'),
+    remediation('Use a GitHub repository, which Kovo clones', 'kovo setup --json --app-github <url>'),
+    remediation('Use an app that already runs', 'kovo setup --json --app-url <url>'),
   ]
   if (!choice && interactive) choice = await askApp(deps, current)
   if (!choice)
     return {
       kind: 'needs_human',
       reason: current
-        ? `Which app should Kovo test? The current repository is ${current.pick.name}.`
+        ? `Which app should Kovo test? The current ${currentIs} is ${current.pick.name}.`
         : 'Which app should Kovo test? Choose a folder, a GitHub repository or a running URL.',
       fixes,
       candidates,
@@ -90,30 +101,39 @@ export async function pickApp(ctx, flags, deps, interactive) {
         candidates,
       }
   }
+  const known = path => {
+    const home = resolveHome(ctx)
+    return (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(loadSetupState(home, ctx.now())), path)
+  }
   const app =
     result.app.kind === 'url'
       ? { kind: 'url', url: result.app.origin }
       : choice.kind === 'github'
         ? { kind: 'github', url: choice.url, path: result.app.path }
-        : { kind: result.app.kind, path: result.app.path }
+        : { kind: result.app.kind, path: known(result.app.path) }
   // Kovo's own clone has the repository's bytes; a folder the user checked out may not.
   const scripts = app.kind === 'repo' || app.kind === 'folder' ? await deps.crlfScripts(ctx, app.path) : []
   return { kind: 'selected', app, crlfScripts: scripts }
 }
 
-const winCtx = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir })
-
 /** Production ports; each setup command spreads them under its `overrides`. */
 export const setupDeps = {
   ...jobDeps,
   ...runtimeChoiceDeps,
-  preflight: (ctx, home) => preflight(hostPreflightContext(ctx, home)),
+  preflight: (ctx, home) => {
+    const { endpoint: modelEndpoint } = providerAt(wantedPlace(loadSetupState(home, ctx.now())))
+    return preflight({ ...hostPreflightContext(ctx, home), modelEndpoint })
+  },
   pullStackImages,
   browserSignIn,
-  connectOpenRouter,
+  windowsUserKey,
   prepareOpenRouter,
   saveOpenRouter,
   testModel: testModelProfile,
+  listSavedModels,
+  listSavedKeys,
+  enableModel,
+  moveModel,
   stageModel,
   readStagedModel,
   listCandidates,
@@ -122,19 +142,23 @@ export const setupDeps = {
   gitTopLevel,
   labDown,
   stopLabJob,
-  askLabVendors: repo => askLabVendors(repo, process.stderr),
-  openBrowser,
-  bootId,
+  restLab,
+  askLabVendors: (repo, git) => askLabVendors(repo, process.stderr, git),
   ask,
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
   stopSignInListener,
   recordListenerFailure,
-  promptKey: () => promptOpenRouterKey({ input: process.stdin, output: process.stderr }),
+  promptKey: place => promptOpenRouterKey({ input: process.stdin, output: process.stderr, place }),
+  promptCode: signal => readHiddenLine({ input: process.stdin, output: process.stderr, prompt: 'Code (stays hidden): ', signal }),
+  allowWslUp,
+  wslNews,
+  appDriveNote,
+  scanWorkerRemembered,
   pickApp,
   probeRunningApp,
   registerRunningApp,
   startImagePrefetch,
-  notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
+  notify: (ctx, title, body, link) => windows.notify(runtimeCommandContext(ctx), title, body, link),
+  realPath,
   unregisterResumeTask: ctx => windows.unregisterResumeTask(runtimeCommandContext(ctx)),
-  importRepo: (ctx, repo) => windows.importRepo(winCtx(ctx), repo),
 }

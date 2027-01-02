@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 round-2 rejecting FP (intra_tenant_rbac_bfla): Tier 3A minted_capability_escalation where the owner edits the member's own user record (non-wordlist key) between memberBase and uB, and pf is a member session refresh. Role claims cached in the session explain the strict-403 uB; the refresh, not a member escalation, picks up the owner change. Any other-principal same-tenant exchange before uA that is not a byte-identical gate read must fail closed with intervening_role_mutation. c32Pins include an org-wide owner setting variant and the confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

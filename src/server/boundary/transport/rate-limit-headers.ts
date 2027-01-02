@@ -1,6 +1,6 @@
 /**
- * Server-declared rate-limit facts from standard response headers: `Retry-After` (delta seconds or HTTP-date), the
- * IETF `RateLimit` field (`reset=`/`t=` dictionary or list-item params), `RateLimit-Reset` / `X-RateLimit-Reset`
+ * Server-declared rate-limit facts from response headers: `Retry-After` (delta seconds or HTTP-date), `X-Retry-After` (the
+ * same, as some sign-in libraries name it), the IETF `RateLimit` field (`reset=`/`t=` dictionary or list-item params), `RateLimit-Reset` / `X-RateLimit-Reset`
  * (delta seconds, epoch seconds, or epoch milliseconds), and the windowed quota policy of `RateLimit-Limit` /
  * `RateLimit-Policy` (`q;w=`). The broker treats a declared reset as the authoritative cooldown and caps AIMD recovery
  * at the declared `quota / window` rate.
@@ -78,8 +78,12 @@ function resetDeltaSec(value: number, nowMs: number): number {
   return value
 }
 
-function retryAfterSec(headers: IncomingHttpHeaders | undefined, nowMs: number): number | null {
-  const text = headerText(headers, 'retry-after')
+function retryAfterSec(
+  headers: IncomingHttpHeaders | undefined,
+  name: 'retry-after' | 'x-retry-after',
+  nowMs: number,
+): number | null {
+  const text = headerText(headers, name)
   if (text === null) return null
   const asNumber = nonNegativeNumber(text)
   if (asNumber !== null) return asNumber
@@ -155,15 +159,16 @@ function quotaPolicy(headers: IncomingHttpHeaders | undefined): DeclaredQuotaPol
 
 /**
  * Seconds until the server says the throttled quota resets, exactly as declared (never clamped); null when undeclared.
- * Precedence: `Retry-After` (the explicit retry directive), then the `RateLimit` field, then `RateLimit-Reset`, then
- * `X-RateLimit-Reset`.
+ * Precedence: `Retry-After` (the explicit retry directive), then `X-Retry-After`, then the `RateLimit` field, then
+ * `RateLimit-Reset`, then `X-RateLimit-Reset`.
  */
 export function declaredResetSec(
   headers: IncomingHttpHeaders | undefined,
   nowMs: number,
 ): number | null {
   return (
-    retryAfterSec(headers, nowMs) ??
+    retryAfterSec(headers, 'retry-after', nowMs) ??
+    retryAfterSec(headers, 'x-retry-after', nowMs) ??
     structuredResetSec(headers, nowMs) ??
     plainResetSec(headers, 'ratelimit-reset', nowMs) ??
     plainResetSec(headers, 'x-ratelimit-reset', nowMs)

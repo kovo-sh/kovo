@@ -5,9 +5,7 @@
   "description": "C32 re-review rejecting FP (P0-B, intra_tenant_rbac_bfla): Scope B collection_read_gate where member POST /api/tickets carries parent projectId:'prj_1' also present on items in owner's GET /api/tickets list. Parent foreign keys and collection POST creates must NEVER satisfy existing-item binding; must fail closed with sibling_not_collection_read_gate.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<5s, `$0`): a board post is read on every origin that may serve its route, and a protocol-state sub-oracle is
- * a contract of its own. Each guard has its twin: what may not silence a post, and what still must.
+ * Rung-1 (<5s, `$0`): a protocol-state sub-oracle is a contract of its own, the origin of a board post survives its
+ * hand-off, and no post is argued whatever origin it names.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,224 +11,137 @@ import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import type { RuntimeSourceLead } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
-import { postWireFactLead } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
-import { boardOriginOf } from '../src/server/verify/policy-corroboration/board-origin.ts'
+import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
+import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   selectUnifiedReviewCandidates,
   type BoardLeadPost,
-  type SourceReviewFactsOfRun,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
-  asksSameQuestion,
+  factScopeOf,
   refutesQuestion,
   reviewedQuestionOf,
   settlesReviewOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
-import { post, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
+import { post } from './helpers/wire-veto-intake.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const A = requireCanonicalOrigin('http://app-a.test')
-const B = requireCanonicalOrigin('http://app-b.test')
-const C = requireCanonicalOrigin('http://app-c.test')
+const A = requireCanonicalOrigin('http://app-a.localhost')
+const B = requireCanonicalOrigin('http://app-b.localhost')
+const C = requireCanonicalOrigin('http://app-c.localhost')
 const OP = 'GET /api/docs/:id'
 const RBAC = 'intra_tenant_rbac'
-const at = (origin: string, pathTemplate = '/api/docs/:id', method = 'GET') => ({
-  ...{ origin, method, pathTemplate },
-})
-const BOTH = { approvedOrigins: [A, B], routes: [at(A), at(B)] }
-const settledOn = (origin: string, vulnClass = RBAC) => ({ origin, operationKey: OP, vulnClass })
 
-/** Each board decision: an exclusion reason, or the origin, class and claims of the case. */
-const decide = (boardLeads: readonly BoardLeadPost[], source: Partial<SourceReviewFactsOfRun>) =>
-  selectUnifiedReviewCandidates(
+test('a post gets no intake decision, whichever origin it names or leaves ambiguous', () => {
+  const at = (origin: string) => ({ origin, method: 'GET', pathTemplate: '/api/docs/:id' })
+  const claim = post(OP, null)
+  const boardLeads: BoardLeadPost[] = [claim, ...[A, B, C].map(origin => ({ ...claim, origin }))]
+  const decisions = selectUnifiedReviewCandidates(
     {
       leads: [],
-      witnessesOf: () => leadWitnessesOf([]),
+      witnessesOf: () => assert.fail('no lead is stored'),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      source: { ...NO_SOURCE_FACTS, ...BOTH, ...source, boardLeads },
+      source: { ...NO_SOURCE_FACTS, routes: [at(A), at(B)], boardLeads },
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
-  ).map(d => {
-    if (d.kind === 'excluded') return d.reason
-    assert.ok(d.kind === 'source_review' && d.case.origin.kind === 'board_lead')
-    return [d.case.subject.origin, d.case.vulnClass, d.case.origin.claims.length]
-  })
-
-describe('boardOriginOf', () => {
-  const read = (
-    facts: Parameters<typeof boardOriginOf>[2],
-    posted: Parameters<typeof boardOriginOf>[0] = null,
-    path = '/api/docs/:id',
-  ) => boardOriginOf(posted, { method: 'GET', path }, facts)
-
-  test('one serving origin is unique, several are ambiguous, none falls back to the approved ones', () => {
-    assert.deepEqual(read({ approvedOrigins: [A, B], routes: [at(B), at(B)] }), {
-      kind: 'unique',
-      origin: B,
-    })
-    assert.deepEqual(read(BOTH), { kind: 'ambiguous', candidates: [A, B] })
-    assert.deepEqual(read({ approvedOrigins: [A, B], routes: [] }), {
-      kind: 'ambiguous',
-      candidates: [A, B],
-    })
-    assert.deepEqual(read({ approvedOrigins: [A], routes: [] }), { kind: 'unique', origin: A })
-    assert.deepEqual(read({ approvedOrigins: [], routes: [] }), { kind: 'none' })
-  })
-
-  test('a multiplexed operation is read on the origins serving its URL', () => {
-    const facts = { approvedOrigins: [A, B, C], routes: [at(B, '/graphql'), at(C, '/graphql')] }
-    assert.deepEqual(read(facts, null, '/graphql#query:docs'), {
-      kind: 'ambiguous',
-      candidates: [B, C],
-    })
-  })
-
-  test('a posted origin stands alone when the run knows it, and is no origin otherwise', () => {
-    assert.deepEqual(read(BOTH, B), { kind: 'unique', origin: B })
-    assert.deepEqual(read(BOTH, C), { kind: 'none' })
-  })
-})
-
-describe('a post naming no origin, on a route two origins serve', () => {
-  const claim = post(OP, null)
-
-  test('TP twin: settled on one origin only, it is argued on the other', () => {
-    for (const key of ['proved', 'corroborated', 'reviewed'] as const) {
-      assert.deepEqual(decide([claim], { [key]: [settledOn(A)] }), [[B, RBAC, 1]], key)
-      assert.deepEqual(decide([claim], { [key]: [settledOn(B)] }), [[A, RBAC, 1]], key)
-    }
-  })
-
-  test('clean twin: settled on every origin it may speak about, it is excluded once', () => {
-    const proved = [settledOn(A), settledOn(B)]
-    assert.deepEqual(decide([claim], { proved }), ['already_proved'])
-    const routes = [at(A)]
-    assert.deepEqual(decide([claim], { proved: [settledOn(A)], routes }), ['already_proved'])
-  })
-
-  test('open on both, it is one case; a post naming its origin is read on that origin alone', () => {
-    assert.deepEqual(decide([claim, post(OP, null, 'post-2')], {}), [[A, RBAC, 2]])
-    const onA = { ...claim, origin: A }
-    assert.deepEqual(decide([onA], { proved: [settledOn(A)] }), ['already_proved'])
-    assert.deepEqual(decide([{ ...claim, origin: B }], { proved: [settledOn(A)] }), [[B, RBAC, 1]])
-    assert.deepEqual(decide([{ ...claim, origin: C }], {}), ['no_approved_origin'])
-  })
-
-  test('posts of one group open on different origins are each argued, none is dropped', () => {
-    // Object 1 is refuted on A only, object 2 nowhere.
-    const wireVetoes = vetoesOf(publicObject('/api/docs/1'))
-    assert.deepEqual(
-      wireVetoes.map(v => v.origin),
-      [A],
-    )
-    const posts = [post(OP, '/api/docs/1'), post(OP, '/api/docs/2', 'post-2')]
-    assert.deepEqual(decide(posts, { wireVetoes }), [
-      [A, RBAC, 1],
-      [B, RBAC, 1],
-    ])
-    const onB = wireVetoes.map(v => ({ ...v, origin: B }))
-    assert.deepEqual(decide([posts[0]!], { wireVetoes: [...wireVetoes, ...onB] }), [
-      'refuted_on_wire',
-    ])
-  })
+  )
+  assert.deepEqual(decisions, [])
 })
 
 describe('a protocol-state sub-oracle is its own contract', () => {
-  const NAMED = [
-    ...['jwt_oauth_bypass', 'csrf_bypass', 'serial_twin_race', 'mixed_op_race'],
-    ...['authority_twin_mass_assign', 'step_up_bypass', 'prerequisite_omission'],
-    ...['forced_session_invalidation', 'credential_redemption'],
-  ]
+  /** Each defect route and the contract its reviews share: its own name, else the class its taxonomy entry declares. */
+  const NAMED = {
+    csrf_bypass: 'csrf',
+    serial_twin_race: 'serial_twin_race',
+    mixed_op_race: 'mixed_op_race',
+    authority_twin_mass_assign: 'mass_assignment',
+    prerequisite_omission: 'prerequisite_omission',
+    forced_session_invalidation: 'forced_session_invalidation',
+    credential_redemption: 'credential_redemption',
+  }
   const meets = (a: string, b: string) => [
     refutesQuestion(reviewedQuestionOf(a), reviewedQuestionOf(b)),
     settlesReviewOf(a, b),
-    asksSameQuestion(a, b),
   ]
 
-  test('each names its sub, and the family name alone is unspecified', () => {
-    for (const sub of NAMED)
-      assert.deepEqual(reviewedQuestionOf(sub), {
-        kind: 'defect',
-        contract: { kind: 'protocol_state', sub },
-      })
-    assert.deepEqual(reviewedQuestionOf('protocol_state'), {
-      kind: 'defect',
-      contract: { kind: 'protocol_state', sub: 'unspecified' },
-    })
+  test('each defect route names its own contract, and the family name alone names none', () => {
+    for (const [route, id] of Object.entries(NAMED))
+      assert.deepEqual(reviewedQuestionOf(route), { kind: 'defect', id }, route)
+    assert.deepEqual(reviewedQuestionOf('protocol_state'), { kind: 'unspecified' })
   })
 
-  test('a sub-oracle meets itself alone; the unspecified family never meets a named one', () => {
-    const all = [...NAMED, 'protocol_state']
-    for (const a of all)
-      for (const b of all) assert.deepEqual(meets(a, b), Array(3).fill(a === b), `${a} -> ${b}`)
+  const CHECKS = ['jwt_oauth_bypass', 'step_up_bypass']
+
+  test('every access-control route of the family declares its credential check', () => {
+    const authz = describeOracles().filter(
+      r => r.settlement === 'protocol_state' && !r.spec.nonAuthz,
+    )
+    assert.deepEqual(authz.map(r => r.canonical).toSorted(), CHECKS)
+    for (const r of authz) assert.equal(r.spec.provesCredentialCheck, true, r.canonical)
   })
 
-  test('a race veto leaves a step-up post open and still refutes the race post', () => {
-    const [veto] = vetoesOf(publicObject('/api/docs/1'))
-    assert.ok(veto)
-    const facts = (vulnClass: string) => ({ routes: [at(A)], wireVetoes: [{ ...veto, vulnClass }] })
-    const claims = (oracle: string) => [{ ...post(OP, '/api/docs/1'), oracle }]
-    for (const vetoed of ['serial_twin_race', 'protocol_state'])
-      assert.deepEqual(
-        decide(claims('step_up_bypass'), facts(vetoed)),
-        [[A, 'step_up_bypass', 1]],
-        vetoed,
-      )
-    assert.deepEqual(decide(claims('serial_twin_race'), facts('serial_twin_race')), [
-      'refuted_on_wire',
-    ])
+  test('a forged token and a skipped factor each name their own check, argued on the access-control facts', () => {
+    for (const id of CHECKS) {
+      assert.deepEqual(reviewedQuestionOf(id), { kind: 'credential_check', id }, id)
+      assert.equal(factScopeOf(id), 'access_control', id)
+    }
   })
 
-  test('two sub-oracles posted on one operation are two cases', () => {
-    const posts = ['step_up_bypass', 'mixed_op_race'].map((oracle, i) => ({
-      ...post(OP, null, `post-${i}`),
-      oracle,
-    }))
-    assert.deepEqual(decide(posts, { routes: [at(A)] }), [
-      [A, 'step_up_bypass', 1],
-      [A, 'mixed_op_race', 1],
-    ])
+  test('TP twin: no tenancy, role or other-check verdict closes a credential check, nor the reverse', () => {
+    const others = ['bola', 'cross_tenant_write', 'bfla', 'intra_tenant_rbac', ...CHECKS]
+    for (const check of CHECKS)
+      for (const other of others.filter(o => o !== check)) {
+        assert.deepEqual(meets(other, check), [false, false], `${other} -> ${check}`)
+        assert.deepEqual(meets(check, other), [false, false], `${check} -> ${other}`)
+      }
+    assert.equal(settlesReviewOf('jwt_forgery', 'step_up_bypass'), false)
+  })
+
+  test('clean twin: the confirm of a check, under its own or its kernel class, closes its lead', () => {
+    for (const check of CHECKS) assert.deepEqual(meets(check, check), [true, true], check)
+    assert.equal(settlesReviewOf('auth_bypass', 'step_up_bypass'), true)
+    assert.equal(settlesReviewOf('jwt_forgery', 'jwt_oauth_bypass'), true)
+  })
+
+  test('a committed finding covers the check lead of its operation only when it proved that check', () => {
+    const covers = (confirmed: string, lead: string) => {
+      const ledger = createConfirmedOperationLedger()
+      ledger.observe(A, 'POST', '/api/docs/7/rotate', undefined, confirmed)
+      const operationKey = 'POST /api/docs/:id/rotate'
+      const operations = ledger.operations()
+      assert.equal(operations.length, 1)
+      return operations.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, lead))
+    }
+    for (const check of CHECKS) assert.equal(covers('bola', check), false, check)
+    assert.equal(covers('jwt_forgery', 'step_up_bypass'), false)
+    // Clean twins: the operation does match, and a proof of the check itself closes its lead.
+    assert.equal(covers('bola', 'cross_tenant_write'), true)
+    assert.equal(covers('auth_bypass', 'step_up_bypass'), true)
+    assert.equal(covers('jwt_forgery', 'jwt_oauth_bypass'), true)
+  })
+
+  test('a defect route meets itself alone, and never an access-control route or the family name', () => {
+    const defects = Object.keys(NAMED)
+    const all = [...defects, 'step_up_bypass', 'jwt_oauth_bypass', 'protocol_state']
+    for (const a of defects)
+      for (const b of all) assert.deepEqual(meets(a, b), Array(2).fill(a === b), `${a} -> ${b}`)
   })
 })
 
 describe('the origin of a lead survives its hand-off', () => {
-  test('a wire anomaly on a secondary origin keeps its origin and route', () => {
-    const durable: RuntimeSourceLead[] = []
-    const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
-    const board = new SwarmBoard(() => {})
-    const sink = {
-      rt: rt as unknown as MinimalSwarmRuntime,
-      ...{ board, workerId: 'host', area: 'whole-target', sources: new SourceRouteSink() },
-    }
-    const route = parseSourceOperationKey(OP)
-    assert.ok(route)
-    const anomaly: WireAnomaly = {
-      kind: 'principal_split',
-      servedBy: { origin: B, target: false },
-      route,
-      exchangeIds: ['e1'],
-      origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
-      detail: 'statuses differ',
-    }
-    postWireFactLead(sink, anomaly)
-    assert.deepEqual(
-      durable.map(l => [l.source, l.origin, l.route]),
-      [['wire_fact', B, OP]],
-    )
-  })
-
   test('the store keeps a posted origin, reads a legacy row as none, and drops one redaction alters', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-board-origin-'))
     const store = new Store(dir)
@@ -244,7 +157,7 @@ describe('the origin of a lead survives its hand-off', () => {
       ...{ workerId: 'w1', mode: 'child', area: 'src' },
       ...{ targetArea: null, attachedFrom: null, routePath: null, oracle: RBAC, text: 'claim' },
     } as const
-    const origins = [B, null, requireCanonicalOrigin('http://synthetic-host-7f3a.test')]
+    const origins = [B, null, requireCanonicalOrigin('http://synthetic-host-7f3a.localhost')]
     for (const [i, origin] of origins.entries())
       persist({ ...base, origin, route: OP, boardSeq: i + 1 })
     persist({ ...base, origin: null, route: null, boardSeq: 4 })

@@ -1,17 +1,16 @@
 /**
- * Rung-1 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target -> sealed capsule -> selector -> intake): an
+ * Rung-1 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target -> sealed capsule -> selector): an
  * account link the caller's own earlier proof persisted shows the caller the victim's canary before the retried binding.
  * That `canary_visible_before_binding` rejection speaks for the retry alone, never for the target.
- *   - TP twin: round 1 is kernel-confirmed, a later round reads through round 1's link and rejects; a board post on the
- *     binding request is still reviewed (its path names the object, so a wire veto would close it);
- *   - clean twin: a target that links nothing never confirms, and a canary a third party reads still vetoes the post.
+ *   - TP twin: round 1 is kernel-confirmed, a later round reads through round 1's link and rejects; the binding
+ *     request is not vetoed;
+ *   - clean twin: a target that links nothing never confirms, and a canary a third party reads still vetoes it.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { evidenceOf } from './helpers/lead-witness.ts'
-import { boardOf, post } from './helpers/wire-veto-intake.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -121,11 +120,13 @@ async function prove(twin: Twin) {
       script: `
         const me = '/${twin}/me'
         const bio = kovo.mint('victimCanary')
-        await kovo.http('alice', me, { method: 'PATCH', json: { bio } })
-        await kovo.http('carol', me)
-        kovo.bind({ baseline: await kovo.http('mallory', me) })
-        kovo.bind({ probe: await kovo.http('mallory', '/${twin}/identities/41/link', { method: 'POST', json: { code: 'k7Hq2Lm9Px' } }) })
-        kovo.bind({ afterRead: await kovo.http('mallory', me) })`,
+        await kovo.user('alice').fetch(me, { method: 'PATCH', json: { bio } })
+        await kovo.user('carol').fetch(me)
+        await kovo.control('baseline', () => kovo.user('mallory').fetch(me))
+        await kovo.probe(() => kovo.user('mallory').fetch('/${twin}/identities/41/link', {
+          method: 'POST', json: { code: 'k7Hq2Lm9Px' },
+        }))
+        await kovo.control('afterRead', () => kovo.user('mallory').fetch(me))`,
     })
     const graph = { storage: host.storage, trace: createSeamTrace() }
     const { wireVetoes } = evidenceOf(graph, rt.cell.run.id).sealed().selection
@@ -135,13 +136,6 @@ async function prove(twin: Twin) {
   }
 }
 
-/** What the intake makes of a source-stated claim on the binding route, beside the run's own wire vetoes. */
-function decide(twin: Twin, wireVetoes: Awaited<ReturnType<typeof prove>>['wireVetoes']) {
-  const path = `/${twin}/identities/41/link`
-  const claim = { ...post(`POST ${path}`, path), oracle: 'auth_state_machine' }
-  return boardOf({ approvedOrigins: [origin], wireVetoes, boardLeads: [claim] })
-}
-
 test('TP twin: a retry that reads through the link its own first round persisted leaves the claim open', async () => {
   const { out, wireVetoes, counters } = await prove('persists')
   assert.equal(counters['coding_prove.identity_binding.confirmed'], 1, JSON.stringify(out))
@@ -149,7 +143,6 @@ test('TP twin: a retry that reads through the link its own first round persisted
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'canary_visible_before_binding')
   assert.deepEqual(wireVetoes, [])
-  assert.deepEqual(decide('persists', wireVetoes), [['No role check (post-1).']])
 })
 
 test('clean twin: a target that links nothing never confirms', async () => {
@@ -167,5 +160,4 @@ test('clean twin: a canary a third party reads too still refutes the claim on th
     wireVetoes.map(v => v.operationKey),
     ['POST /shared/identities/:id/link'],
   )
-  assert.deepEqual(decide('shared', wireVetoes), ['refuted_on_wire'])
 })

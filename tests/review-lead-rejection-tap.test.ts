@@ -9,24 +9,15 @@ import {
   loadRunReviewedLeads,
   selectInternalLeads,
 } from '../src/server/app/export/leads-export.ts'
-import {
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { applyCounterfactualEdits } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
 } from '../src/server/core/url/lead-operation-key.ts'
-import {
-  captureIntraTenantRbacSnapshot,
-  hydrateIntraTenantRbacInput,
-  sanitizeKernelInputSnapshot,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 
-import { kx, LIST, MARKER, ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { verificationLeads } from '../src/server/storage/schema.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 test('lead operation identity: concrete ids fold to :id and templates cover their concrete paths', () => {
   assert.equal(canonicalLeadOperationKey('post', '/api/orgs/{id}/x?y=1'), 'POST /api/orgs/:id/x')
@@ -36,7 +27,7 @@ test('lead operation identity: concrete ids fold to :id and templates cover thei
   assert.ok(!leadOperationKeyCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
 })
 
-test('stored lead export: no severity, superseded and dismissed leads are no longer internal leads', () => {
+test('stored lead export: no severity, superseded and dismissed leads are no longer internal leads', t => {
   const lead = (over: Partial<StoredVerificationLead>): StoredVerificationLead => ({
     id: 'l1',
     runId: 'run-1',
@@ -74,75 +65,29 @@ test('stored lead export: no severity, superseded and dismissed leads are no lon
   assert.equal(rec.severity, null)
   assert.equal(rec.findingId, null)
   assert.equal(rec.leadId, 'l1')
-  const reviewed = loadRunReviewedLeads(
-    {
-      listVerificationLeadsForRun: () => stored,
-      listPolicyCorroboratedAssessmentsForRun: () => [],
-      listSourceEvidencedFindingsForRun: () => [],
-    },
-    'run-1',
-    () => true,
+  const { store } = realRunStore(fn => t.after(fn), { runs: ['run-1'] })
+  // A finding replaces every lead on its operation, so the replaced one is stored before the others.
+  const replacedFirst = [...stored].sort(
+    (a, b) => Number(a.supersededByFindingId === null) - Number(b.supersededByFindingId === null),
   )
+  for (const { exchangeIds, evidence, ...lead } of replacedFirst) {
+    const { supersededByFindingId, operatorDisposition, ...row } = lead
+    store.db
+      .insert(verificationLeads)
+      .values({
+        ...{ ...row, oracle: `${row.oracle}:${row.id}` }, // one row per identity
+        exchangeIdsJson: JSON.stringify(exchangeIds),
+        evidenceJson: JSON.stringify(evidence),
+      })
+      .run()
+    if (operatorDisposition !== 'open')
+      store.setVerificationLeadDisposition('run-1', row.id, operatorDisposition)
+    if (supersededByFindingId === null) continue
+    const { id } = row
+    const at = [row.origin, row.operationKey, supersededByFindingId] as const
+    store.supersedeVerificationLeadByOperation('run-1', ...at, () => true)
+    assert.ok(!store.listVerificationLeadsForRun('run-1').some(l => l.id === id))
+  }
+  const reviewed = loadRunReviewedLeads(store, 'run-1', () => true)
   assert.deepEqual(reviewed, { judged: [], sourceEvidenced: [], internalLeadCount: 1 })
-})
-
-test('KIS replay fidelity: redacted credentials never collapse distinct personas into one principal', () => {
-  const masked = (e: IntraTenantRbacExchange): IntraTenantRbacExchange =>
-    e.actorPersona
-      ? { ...e, requestHeaders: { ...e.requestHeaders, authorization: 'Bearer [redacted]' } }
-      : e
-  const input = (premise: IntraTenantRbacInput['premise']): IntraTenantRbacInput => {
-    const priv = masked(kx('owner_rotate', 1, 'POST', ROTATE, 'owner_a', 200))
-    const before = masked(
-      kx('before', 2, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: 'old' }] }),
-    )
-    const denied = kx('denied', 4, 'POST', ROTATE, null, 401)
-    const after = masked(
-      kx('after', 5, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] }),
-    )
-    return {
-      probeExchange: {
-        ...masked(kx('prb', 3, 'POST', ROTATE, 'member_a', 200)),
-        requestBody: { label: MARKER },
-      },
-      premise,
-      privilegedControlExchange: priv,
-      targetTenant: 'tenant-a',
-      beforeReadExchange: before,
-      afterReadExchange: after,
-      readbackMarker: MARKER,
-      readbackField: 'label',
-      anonExchanges: [denied],
-      transcript: [priv, before, denied, after],
-    }
-  }
-  // The premise bound to the kernel's own operation key (the restored-premise twin).
-  const stripped = captureIntraTenantRbacSnapshot(input(null), evaluateIntraTenantRbac(input(null)))
-  const unverified = {
-    kind: 'role_defining_mutation',
-    hostVerified: false,
-    operationKey: '',
-    requiredRole: 'owner',
-    effectKind: 'api_key_rotation',
-    changedField: 'keys',
-  } as const
-  const bound = applyCounterfactualEdits({ ...stripped, policyPremise: unverified }, [
-    'bindHostRolePremise',
-  ])!.policyPremise
-  assert.equal(
-    evaluateIntraTenantRbac(input(bound)).confirmed,
-    true,
-    'live kernel confirms the restored premise',
-  )
-  for (const premise of [null, bound]) {
-    const live = evaluateIntraTenantRbac(input(premise))
-    const saved = sanitizeKernelInputSnapshot(captureIntraTenantRbacSnapshot(input(premise), live))
-    const replayed = evaluateIntraTenantRbac(hydrateIntraTenantRbacInput(saved))
-    assert.equal(
-      replayed.confirmed,
-      live.confirmed,
-      `replay verdict drifted (premise ${premise ? 'bound' : 'null'})`,
-    )
-    assert.equal(replayed.rejectedBy, live.rejectedBy)
-  }
 })

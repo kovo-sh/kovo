@@ -50,8 +50,10 @@ import { sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { storeAsPublicProject } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const RUN_ID = 'run-stage2-cf04'
 const HANDLE = '__KOVO_MINT_cf04__'
@@ -149,6 +151,7 @@ async function tapped(
     pageOrigin: origin,
     persona,
     brokerScope: { runId: RUN_ID },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: opts.requestGuard,
     secrets: [],
@@ -242,7 +245,9 @@ function sweepHost(broker: RequestBroker, exchanges: RecordedProveExchange[]) {
     exchanges,
     personas: ['alice', 'bob', 'carol'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
     port: scopedRenderSweepPort(runtimeOver(broker), new AbortController().signal, emitCounter),
+    log: undefined,
     budget: { remainingMs: () => 5_000 },
     attestationNonce: 'cf04-sweep-nonce-0123456789',
     emitCounter,
@@ -274,7 +279,7 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
     const { host, activations } = sweepHost(broker, exchanges)
     const candidates = await sweepAfterWrite(
       { ...host, exchanges },
-      await capturePrewriteTwins(host, 'alice'),
+      await capturePrewriteTwins(host, 'alice', 'POST /comments'),
     )
     assert.equal(candidates.find(c => c.kind === 'paired')?.probe.url, `${origin}/feed`)
     assert.ok(activations() > 0)
@@ -302,7 +307,6 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
 
 /** A JSON sign-in of a real `PersonaAuthManager` against the loopback app, reached as the lab service `app`. */
 async function jsonSignIn(t: TestContext, labAtSignIn: boolean) {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cf04-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -314,7 +318,6 @@ async function jsonSignIn(t: TestContext, labAtSignIn: boolean) {
     requestId: randomUUID(),
     name: 'cf04',
     seeds: [at],
-    environment: 'local-lab',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -328,9 +331,9 @@ async function jsonSignIn(t: TestContext, labAtSignIn: boolean) {
     canaryMarkers: [],
   })
   const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-  // The server's lab flag at sign-in time decides the plaintext grant.
-  using _signIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: labAtSignIn ? '1' : undefined })
-  return await manager.authenticatePersona(storage, projectId, persona.id)
+  // The project's environment at sign-in time decides the plaintext grant.
+  if (!labAtSignIn) storeAsPublicProject(storage, projectId)
+  return succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
 }
 
 describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a plain-HTTP lab', () => {
@@ -381,7 +384,9 @@ describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a
   it('clean twin: a Secure cookie never rides plain HTTP to a public origin', () => {
     const rides = (name: string, url: string) =>
       secureCookieRidesTo({ name, secure: true }, new URL(url))
-    assert.equal(rides('sid', 'http://10.0.0.5:3000'), true)
+    assert.equal(rides('sid', 'http://app:3000'), true)
+    // A private-LAN address may be a company's own server: never a lab.
+    assert.equal(rides('sid', 'http://10.0.0.5:3000'), false)
     assert.equal(rides('sid', 'http://app.example.com'), false)
     assert.equal(rides('sid', 'http://203.0.113.7'), false)
     assert.equal(rides('__Secure-sid', 'http://app:3000'), false)
@@ -393,7 +398,7 @@ describe('(c) pre-write twins are keyed by (viewer, url)', () => {
   it('captures each distinct viewer its own twin of the same URL', async () => {
     const reads = ['alice', 'bob', 'carol'].map(p => exchange(p, 'GET', '/feed'))
     const { host } = sweepHost(new SealedRunBroker(), reads)
-    const twins = await capturePrewriteTwins(host, 'alice')
+    const twins = await capturePrewriteTwins(host, 'alice', 'POST /comments')
     for (const viewer of ['bob', 'carol'])
       assert.equal(twins?.of(viewer).get(`${origin}/feed`)?.persona, viewer)
     assert.equal(twins?.of('alice').size, 0, 'the writer is never its own twin viewer')
@@ -401,7 +406,7 @@ describe('(c) pre-write twins are keyed by (viewer, url)', () => {
 
   it('clean twin: a viewer that never read the page has no twin, whatever another viewer read', async () => {
     const { host } = sweepHost(new SealedRunBroker(), [exchange('carol', 'GET', '/feed')])
-    const twins = await capturePrewriteTwins(host, 'alice')
+    const twins = await capturePrewriteTwins(host, 'alice', 'POST /comments')
     assert.equal(twins?.of('carol').size, 1)
     assert.equal(twins?.of('bob').size, 0)
     const exchanges = [...host.exchanges]
@@ -467,10 +472,11 @@ describe('(d) explore persona parity on the canonical plane', () => {
     return sendablePersonasOf(core, state, 'canonical_only').map(p => p.id)
   }
 
-  it('a forkable round admits the elevated persona an unforkable round admits; the prove seat stays reserved', () => {
+  it('a forkable round reserves the elevated persona an unforkable round reserves; the prove seat stays reserved', () => {
     const forkable = canonicalLane(true)
     assert.deepEqual(forkable, canonicalLane(false))
-    assert.ok(forkable.includes('admin_1'))
+    assert.deepEqual([...forkable].sort(), ['recon_1', 'recon_2'])
+    assert.ok(!forkable.includes('admin_1'))
     assert.ok(!forkable.includes('prove_1'))
   })
 })

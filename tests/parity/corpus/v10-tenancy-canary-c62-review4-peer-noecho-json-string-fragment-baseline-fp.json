@@ -5,9 +5,10 @@
   "description": "C62 R3-05 review round 4 (independent near-miss on the new peer W10 binding). Two equal-tier members of one tenant. The victim's non-echoing create returns only the server-declared id, which C62 now binds for peer claims. The peer's own unfiltered folder list is application/json but its body is a JSON STRING wrapping a server-rendered HTML fragment whose pager is markup (a cursor link). Base treated every non-record JSON baseline as the complete collection. `peerIsolation` must reject with `missing_attacker_baseline_control`: a JSON scalar baseline is never proven whole (fail closed). Clean twin (the same list as a bare JSON row array) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

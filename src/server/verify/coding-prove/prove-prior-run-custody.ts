@@ -21,13 +21,18 @@ import {
   type WireAuthCustodyPlane,
   type WireBindingHmac,
 } from '../../core/ports/kernel-host-ports.ts'
+import type { MintedBearerProvenance } from './prove-auth-jar-bearer.ts'
+import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type {
   PreRunVaultCustody,
   ProberIdentityAttestation,
   RunGrantCustodyInput,
 } from '../../kernel/causal/run-grant-custody-input.ts'
-import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
+import {
+  proberIdentityPortOf,
+  type ProberIdentitiesByPersona,
+} from '../fact-log-prober-identity.ts'
 
 /** PGI seam edge E1: prior-run kernel inputs that carried a projected broker wire-auth custody plane. */
 export const PRIOR_RUN_WIRE_AUTH_PROJECTED = 'coding_prove.prior_run.wire_auth_custody_projected'
@@ -37,6 +42,10 @@ export const PRE_RUN_VAULT_ATOMS_ATTESTED = 'coding_prove.vault.pre_run_atoms_at
 export const PROBER_IDENTITY_ATTESTED = 'coding_prove.run_grant_isolation.prober_identity_attested'
 export const PROBER_IDENTITY_UNATTESTED =
   'coding_prove.run_grant_isolation.prober_identity_unattested'
+
+/** S0-IdentitySeal: personas whose attested identities a settled round's capsule seals (delta = personas). */
+export const PERSONA_IDENTITIES_SEALED =
+  'coding_prove.run_grant_isolation.persona_identities_sealed'
 
 /** Live counter: guest cookie atoms the settlement filter stripped (a persona hop of the run carried or minted them). */
 export const GUEST_ATOMS_STRIPPED_COUNTER = 'coding_prove.wire_auth_custody.guest_atoms_stripped'
@@ -107,6 +116,17 @@ function priorRunWireAuthCustodyPlane(
   const { guestAtomHmacs: _withheld, ...custody } = fact.wireAuthCustody
   return { kind: 'projected', custody: Object.freeze(custody) }
 }
+
+/**
+ * The broker attests that this hop carried no credential at all: no atom, no persona binding, nothing withheld, and no
+ * vault value on any carrier. A hop without custody is unknown, never credential-free.
+ */
+export const attestedBare = (custody: Readonly<HostWireAuthCustody> | null | undefined): boolean =>
+  custody != null &&
+  custody.hostPersonaBinding.kind === 'unbound' &&
+  custody.wireCredentialAtoms.length === 0 &&
+  custody.livenessAblatedAtomHmac === null &&
+  custody.vaultSecretAbsent === true
 
 /** A hop's broker-attested credential header names (`wireCredentialProvenance`), `null` when unrecorded. */
 export function attestedAuthHeadersOf(
@@ -183,6 +203,57 @@ export function runGrantIsolationCustodyOf(
     identity: proberIdentityAttestationOf(factLog, probePersona),
   })
 }
+
+/**
+ * What a round's capsule seals of the run's custody: the pair a kernel may read, and beside it every persona's attested
+ * identities and the mint of every adopted jar token, which no kernel reads (the policy review tells by them whose
+ * account a recorded answer shows, and that one actor is another's minted token).
+ */
+export interface CapsuleCustody {
+  readonly runGrantCustody: RunGrantIsolationCustody
+  readonly personaIdentities: ProberIdentitiesByPersona
+  readonly mintedBearers: MintedBearersByPersona
+}
+
+/** The recorded mint of the token each `kovo.jar({ bearer, from })` account rode, by the account's persona. */
+export type MintedBearersByPersona = ReadonlyMap<
+  string,
+  Extract<MintedBearerProvenance, { readonly kind: 'minted_bearer' }>
+>
+
+/** {@link MintedBearersByPersona} of every such account that sent a recorded hop of the run. */
+function mintedBearersOf(factLog: HostFactLog | undefined): MintedBearersByPersona {
+  const out = new Map<string, Extract<MintedBearerProvenance, { readonly kind: 'minted_bearer' }>>()
+  for (const fact of factLog?.orderedExchanges() ?? []) {
+    const rode = factHostPersonaOf(fact)
+    const minted = rode?.incarnation.mintedBearer
+    if (rode && minted?.kind === 'minted_bearer') out.set(rode.persona, minted)
+  }
+  return out
+}
+
+/** Every persona's host-attested identities, for the capsule of a settled round (none when the run bound no port). */
+export function sealedPersonaIdentitiesOf(
+  factLog: HostFactLog | undefined,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): ProberIdentitiesByPersona {
+  const port = proberIdentityPortOf(factLog)
+  if (port.kind === 'unbound') return new Map()
+  const { size } = port.identitiesByPersona
+  if (size > 0) onCounter?.(PERSONA_IDENTITIES_SEALED, size)
+  return port.identitiesByPersona
+}
+
+/** {@link CapsuleCustody} of one settled round, by its probe's persona. */
+export const capsuleCustodyOf = (
+  factLog: HostFactLog | undefined,
+  probePersona: string,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): CapsuleCustody => ({
+  runGrantCustody: runGrantIsolationCustodyOf(factLog, probePersona),
+  personaIdentities: sealedPersonaIdentitiesOf(factLog, onCounter),
+  mintedBearers: mintedBearersOf(factLog),
+})
 
 /**
  * Wave 0 seam telemetry (E1 / E2) of the probe-scoped custody the causal run-grant isolation kernel reads beside

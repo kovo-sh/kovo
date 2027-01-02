@@ -7,6 +7,11 @@
  *                           flake_ledger  a recurring FLAKY_PASS file of `<state>/flake-ledger.jsonl` (failed under
  *                                         gate concurrency, passed its isolated retry) on >= 2 distinct base SHAs;
  *                                         one row per SHA (flaky-flake-recurrence.mts). The gate passed: no quarantine.
+ *                         `cause` (flake-ledger-sink.mts `FlakeCause`): `timeout` when every failing run ended at a time
+ *                         limit, `failure` when one failed an assertion or crashed, else `unknown`. Rows from before the
+ *                         field say nothing either way: thousands of them would start a worker for
+ *                         every slow test. While every row with a cause since the latest landed fix is `timeout` the test is
+ *                         `load_only`: a busy host, no fix worker (flaky-test-dispatch.mts).
  *   flaky_spawned         a fix dispatcher was spawned detached (pid, dispatch log, byte offset where this attempt's
  *                         lines start): it owns the test from the spawn on, its start still unverified. Never awaited
  *                         under the merge lock; the next sweep reads the attempt's start marker (flaky-test-dispatch.mts
@@ -30,9 +35,11 @@
  *
  * `merge-queue-daemon.mjs --status` renders collectFlakyStatus() / flakyStatusLines().
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
+import { type FlakeCause, readFlakeCause } from './flake-ledger-sink.mts'
+import { appendJsonlRows, readJsonlRows } from './jsonl-torn-tail.mts'
 import { compactStreamSlug } from './merge-train-stream-key.mts'
 
 export const FLAKY_LEDGER_FILE = 'flaky-tests.jsonl'
@@ -50,6 +57,8 @@ export interface FlakyTestRow {
   readonly baseSha: string
   readonly fails: number
   readonly runs: number
+  /** Why the failing runs failed; null: a row from before the field. */
+  readonly cause: FlakeCause | null
   readonly log: string
   /** Auto-quarantine outcome: `quarantined` (rides the next landing) or why not. */
   readonly quarantine: string
@@ -169,30 +178,28 @@ export function appendFlakyRows(stateDir: string, rows: readonly FlakyRow[]): vo
   if (!rows.length) return
   const file = flakyLedgerPath(stateDir)
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  appendJsonlRows(file, rows)
 }
 
-/** Rows in append order. A malformed line throws (fail closed: dedupe never runs on a corrupt ledger). */
+/**
+ * Rows in append order. A row cut short mid-write is skipped and reported (jsonl-torn-tail.mts); any other malformed
+ * line throws (fail closed: dedupe never runs on a corrupt ledger).
+ */
 export function readFlakyRows(stateDir: string): FlakyRow[] {
-  const file = flakyLedgerPath(stateDir)
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(l => l.trim())
-    .map((l, i) => {
-      const row = JSON.parse(l) as FlakyRow
-      if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
-        throw new Error(`${file}:${i + 1}: not a flaky ledger row`)
-      // Owner identity at the parse boundary: rows written before it (or malformed) carry null (PID probe only).
-      if (row.kind === 'flaky_spawned' || row.kind === 'flaky_dispatched')
-        return { ...row, owner: parseBootIdentity(row.owner) }
-      if (row.kind !== 'flaky_test') return row
-      // Rows written before `origin` existed all came from the gate re-run classifier (its only producer then).
-      const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
-      if (origin !== 'gate_rerun' && origin !== 'flake_ledger')
-        throw new Error(`${file}:${i + 1}: unknown flaky_test origin ${JSON.stringify(origin)}`)
-      return { ...row, origin }
-    })
+  return readJsonlRows(flakyLedgerPath(stateDir), (raw, at) => {
+    const row = raw as FlakyRow
+    if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
+      throw new Error(`${at}: not a flaky ledger row`)
+    // Owner identity at the parse boundary: rows written before it (or malformed) carry null (PID probe only).
+    if (row.kind === 'flaky_spawned' || row.kind === 'flaky_dispatched')
+      return { ...row, owner: parseBootIdentity(row.owner) }
+    if (row.kind !== 'flaky_test') return row
+    // Rows written before `origin` existed all came from the gate re-run classifier (its only producer then).
+    const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
+    if (origin !== 'gate_rerun' && origin !== 'flake_ledger')
+      throw new Error(`${at}: unknown flaky_test origin ${JSON.stringify(origin)}`)
+    return { ...row, origin, cause: row.cause === undefined ? null : readFlakeCause(row.cause) }
+  })
 }
 
 type FlakyOwner = {
@@ -216,6 +223,8 @@ export interface FlakyTestState {
   readonly fixLanded: { readonly stream: string; readonly sha: string; readonly ts: string } | null
   /** flaky_test rows after the latest landed fix. */
   readonly repeatsAfterFix: number
+  /** flaky_test rows with a cause after the latest landed fix (all when none landed), and how many are `timeout`. */
+  readonly sinceFix: { readonly rows: number; readonly timeouts: number }
   readonly structural: { readonly fixedBy: string; readonly ts: string } | null
   /** Latest dead owner the quarantine sweep recorded since the latest landed fix. */
   readonly dispatchFailed: {
@@ -240,6 +249,7 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
       deferred: null,
       fixLanded: null,
       repeatsAfterFix: 0,
+      sinceFix: { rows: 0, timeouts: 0 },
       structural: null,
       dispatchFailed: null,
       escalated: null,
@@ -251,6 +261,10 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
           occurrences: s.occurrences + 1,
           last: r,
           repeatsAfterFix: s.fixLanded ? s.repeatsAfterFix + 1 : 0,
+          sinceFix: {
+            rows: s.sinceFix.rows + (r.cause === null ? 0 : 1),
+            timeouts: s.sinceFix.timeouts + (r.cause === 'timeout' ? 1 : 0),
+          },
         })
         break
       case 'flaky_spawned':
@@ -288,6 +302,7 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
           startPending: null,
           deferred: null,
           repeatsAfterFix: 0,
+          sinceFix: { rows: 0, timeouts: 0 },
           structural: null,
           dispatchFailed: null,
           escalated: null,
@@ -316,6 +331,16 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
     }
   }
   return out
+}
+
+/** Every flaky_test row with a cause since the latest landed fix only timed out (>= 1 row): load, not a test to fix. */
+export const isLoadOnly = ({ sinceFix }: FlakyTestState): boolean =>
+  sinceFix.rows > 0 && sinceFix.timeouts === sinceFix.rows
+
+/** The `--status` owner text: `load_only` for a load-only test without an owner whose fix is still open. */
+function ownerText(s: FlakyTestState): string {
+  const open = s.owner && !(s.fixLanded && s.fixLanded.ts >= s.owner.ts)
+  return isLoadOnly(s) && !open && !s.structural ? 'load_only' : (s.owner?.stream ?? '')
 }
 
 function assertNever(x: never): never {
@@ -391,7 +416,7 @@ export function collectFlakyStatus(stateDir: string): FlakyStatus[] {
       lastBase: (s.last?.baseSha ?? '').slice(0, 8),
       lastTally: `${s.last?.fails}/${s.last?.runs}`,
       quarantine: s.last?.quarantine ?? '',
-      owner: s.owner?.stream ?? '',
+      owner: ownerText(s),
       fixLanded: s.fixLanded?.sha.slice(0, 8) ?? '',
       structural: s.structural !== null,
       lastDispatchError: s.lastDispatchError,

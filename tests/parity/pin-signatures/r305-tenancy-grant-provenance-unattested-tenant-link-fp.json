@@ -1,4 +1,4 @@
 {
   "id": "r305-tenancy-grant-provenance-unattested-tenant-link-fp",
-  "signature": "tenancy_canary/intervening_share_or_grant"
+  "signature": "authz_effect/effect_policy_open"
 }

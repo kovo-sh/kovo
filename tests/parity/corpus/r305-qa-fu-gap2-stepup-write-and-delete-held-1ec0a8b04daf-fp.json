@@ -1,0 +1,2009 @@
+{
+  "id": "r305-qa-fu-gap2-stepup-write-and-delete-held-1ec0a8b04daf-fp",
+  "side": "fp",
+  "archetype": "step-up-deletion-unordered-recreation-or-overlapping-read-fp",
+  "description": "Rejecting FP (step_up_bypass delete-held window, host-order race). A clean app reads the object gone once and still serves it. Its later served read is excused only by a re-creation whose completion the host orders before that read was sent, so a re-creation still in flight across the read explains nothing, and a served read that overlaps the credited readback is not surely earlier than it, so it vetoes. r305Pins carry both races for a nulled and a 404 readback, each beside a confirming noisy twin: a refused re-creation retry, a 204 re-creation that completed first, then a served read with a charset media type. The top-level exchanges are the shared protocol-state replay scaffold.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/delete-held.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Step-up effect shown by one readback and undone on a later read is not persisted",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      }
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "source": "independent_review",
+  "r305Pins": [
+    {
+      "id": "deletion-404-recreation-straddles-later-read-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "token"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ],
+          "sentOrder": 10,
+          "doneOrder": 15
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 20,
+          "doneOrder": 25
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":\"tok-1\"}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 30,
+          "doneOrder": 35
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 40,
+          "doneOrder": 45
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 404,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not_found\"}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 50,
+          "doneOrder": 55
+        },
+        "transcript": [
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ],
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 404,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 60,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 70,
+            "doneOrder": 80
+          }
+        ]
+      }
+    },
+    {
+      "id": "deletion-404-served-read-overlaps-credited-readback-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "token"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ],
+          "sentOrder": 10,
+          "doneOrder": 15
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 20,
+          "doneOrder": 25
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":\"tok-1\"}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 30,
+          "doneOrder": 35
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 40,
+          "doneOrder": 45
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 404,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not_found\"}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 50,
+          "doneOrder": 55
+        },
+        "transcript": [
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ],
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 404,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 52,
+            "doneOrder": 70
+          }
+        ]
+      }
+    },
+    {
+      "id": "deletion-404-recreated-by-204-after-refused-retry-tp",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "token"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ],
+          "sentOrder": 10,
+          "doneOrder": 15
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 20,
+          "doneOrder": 25
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":\"tok-1\"}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 30,
+          "doneOrder": 35
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 40,
+          "doneOrder": 45
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 404,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"not_found\"}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 50,
+          "doneOrder": 55
+        },
+        "transcript": [
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ],
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 404,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 409,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"conflict\"}",
+            "requestBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 60,
+            "doneOrder": 65
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 204,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {},
+            "responseBody": "",
+            "requestBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 70,
+            "doneOrder": 75
+          },
+          {
+            "exchangeId": "x8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 80,
+            "endedAtMs": 85,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ]
+      }
+    },
+    {
+      "id": "deletion-nulled-recreation-straddles-later-read-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "token"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ],
+          "sentOrder": 10,
+          "doneOrder": 15
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 20,
+          "doneOrder": 25
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":\"tok-1\"}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 30,
+          "doneOrder": 35
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 40,
+          "doneOrder": 45
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":null}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 50,
+          "doneOrder": 55
+        },
+        "transcript": [
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ],
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":null}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 60,
+            "doneOrder": 90
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 70,
+            "doneOrder": 80
+          }
+        ]
+      }
+    },
+    {
+      "id": "deletion-nulled-served-read-overlaps-credited-readback-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "token"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ],
+          "sentOrder": 10,
+          "doneOrder": 15
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 20,
+          "doneOrder": 25
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":\"tok-1\"}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 30,
+          "doneOrder": 35
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 40,
+          "doneOrder": 45
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":null}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 50,
+          "doneOrder": 55
+        },
+        "transcript": [
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ],
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":null}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 52,
+            "doneOrder": 70
+          }
+        ]
+      }
+    },
+    {
+      "id": "deletion-nulled-recreated-by-204-after-refused-retry-tp",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "resource_deletion",
+        "statePath": [
+          "token"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ],
+          "sentOrder": 10,
+          "doneOrder": 15
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 20,
+          "doneOrder": 25
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":\"tok-1\"}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 30,
+          "doneOrder": 35
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "DELETE",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted",
+          "sentOrder": 40,
+          "doneOrder": 45
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/vault/7",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"token\":null}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "sentOrder": 50,
+          "doneOrder": 55
+        },
+        "transcript": [
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ],
+            "sentOrder": 10,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted",
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"token\":null}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 409,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"conflict\"}",
+            "requestBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 60,
+            "doneOrder": 65
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 204,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {},
+            "responseBody": "",
+            "requestBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 70,
+            "doneOrder": 75
+          },
+          {
+            "exchangeId": "x8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/vault/7",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"token\":\"tok-1\"}",
+            "startedAtMs": 80,
+            "endedAtMs": 85,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ]
+      }
+    }
+  ]
+}

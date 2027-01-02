@@ -3,7 +3,7 @@
  * can read runs on the live target, never on a fork the sensor is blind to. Real prove host, broker, canary broker, tap
  * statement log and untouched kernel over one loopback server per universe; the lab's fork checkout is the scripted edge.
  *   - callback canary: a lab admits callbacks of its live target containers only, so a fork's genuine one is `host_self`;
- *   - boolean pair: the lab's `kovo-db-tap` never sees a statement a fork's app sends to its own cloned server.
+ *   - boolean pair or operands: the lab's `kovo-db-tap` never sees a statement a fork's app sends to its own cloned server.
  * Minted before the first hop, the round checks no fork out; minted after it, the runner replays the round once live.
  */
 import assert from 'node:assert/strict'
@@ -32,7 +32,13 @@ type Twin = 'vulnerable' | 'clean'
 type Order = 'minted_first' | 'minted_after_a_hop'
 
 const PERSONAS: readonly LoopbackPersona[] = [
-  { handle: 'alice', tenant: 't-a', role: 'member', token: 'sess-alice-51c0d2' },
+  {
+    handle: 'alice',
+    tenant: 't-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-alice-51c0d2',
+  },
 ]
 /** The brokered hops of this run: a concurrent suite's stray dial of a recycled loopback port carries no session of it. */
 const isRunHop = (headers: IncomingHttpHeaders): boolean =>
@@ -132,7 +138,7 @@ async function labHostOf(
   return { host, live, count, forks: () => forks, disposed }
 }
 
-const HOP = `await kovo.http('alice', { method: 'GET', url: '/me' })`
+const HOP = `await kovo.user('alice').fetch('/me')`
 const scriptOf = (order: Order, mints: string, arms: string) =>
   order === 'minted_first' ? `${mints}\n${HOP}\n${arms}` : `${HOP}\n${mints}\n${arms}`
 
@@ -153,13 +159,13 @@ async function proveCallback(t: TestContext, twin: Twin, order: Order) {
   }))
   using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
   const post = (url: string) =>
-    `kovo.http('alice', { method: 'POST', url: '/preview', json: { url: ${url} } })`
+    `kovo.user('alice').fetch('/preview', { method: 'POST', json: { url: ${url} } })`
   const script = scriptOf(
     order,
     `const live = kovo.mint('oobCanary')
      const inert = kovo.mint('oobCanary', { carrier: 'inert' })`,
-    `kovo.bind({ control: await ${post('inert')} })
-     await kovo.diff({ probe: () => ${post('live')} })`,
+    `await kovo.control(() => ${post('inert')})
+     await kovo.probe(() => ${post('live')})`,
   )
   return { ...lab, out: await lab.host.runProofScript({ oracle: 'oob_custody', script }) }
 }
@@ -169,6 +175,7 @@ async function proveStatement(
   twin: Twin,
   order: Order,
   journal: 'tapped' | 'untapped' = 'tapped',
+  mint: 'booleanPair' | 'booleanOperands' = 'booleanPair',
 ) {
   const lab = await labHostOf(t, twin, (_origin, log) => ({
     statementJournal: {
@@ -178,18 +185,28 @@ async function proveStatement(
   }))
   const script = scriptOf(
     order,
-    `const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`,
+    mint === 'booleanPair'
+      ? `const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`
+      : `const o = kovo.mint('booleanOperands')
+         const arm = b => \`7' AND '\${o.a}'='\${b}\`
+         const m = { base: '7', trueArm: arm(o.bEqual), falseArm: arm(o.bUnequal) }`,
     `for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-       kovo.bind({ [role]: await kovo.http('alice', '/notes', { query: { q: v } }) })`,
+       await kovo.control(role, () => kovo.user('alice').fetch('/notes', { query: { q: v } }))`,
   )
   const input = { oracle: 'query_differential', mode: 'sqli_boolean', script } as const
   return { ...lab, out: await lab.host.runProofScript(input) }
 }
 
-const SENSORS = { callback: proveCallback, statement: proveStatement } as const
+const proveOperands = (t: TestContext, twin: Twin, order: Order) =>
+  proveStatement(t, twin, order, 'tapped', 'booleanOperands')
+const SENSORS = {
+  callback: proveCallback,
+  statement: proveStatement,
+  operands: proveOperands,
+} as const
 
 describe('a round only a live-bound sensor can witness runs on the live target', () => {
-  for (const sensor of ['callback', 'statement'] as const) {
+  for (const sensor of ['callback', 'statement', 'operands'] as const) {
     const prove = SENSORS[sensor]
     it(`${sensor}: minted before the first hop, the vulnerable twin confirms with no fork`, async t => {
       const r = await prove(t, 'vulnerable', 'minted_first')

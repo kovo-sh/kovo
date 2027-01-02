@@ -1,11 +1,12 @@
 {
   "id": "r305-handle-veto-get-invite-empty-read-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-handle-veto-get-invite-empty-read",
-  "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY clean twin of `r305-handle-veto-get-invite-redeem-fp`. The principal_b owner creates a document and lists the user roster with a plain GET (the roster names the principal_a member's own user id). The member then reads its own listening sessions on a query-free GET under that id and gets a scalar-free empty collection (`{\"sessions\":[]}`, no cookie, no redirect), then reads the principal_b document by id. The empty read handed the member nothing and the id came from a victim READ, so it is no grant redemption: the cross-tenant read confirms.",
+  "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY clean twin of `r305-handle-veto-get-invite-redeem-fp`. The principal_b owner creates a document and lists the user roster with a plain GET (the roster names the principal_a member's own user id). The member then reads its own listening sessions on a query-free GET under that id and gets a scalar-free empty collection (`{\"sessions\":[]}`, no cookie, no redirect), then reads the principal_b document by id. The empty read handed the member nothing and the id came from a victim READ, so it is no grant redemption: the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -33,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

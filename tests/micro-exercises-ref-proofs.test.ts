@@ -8,7 +8,7 @@
  *   - Wired exercises (`ex1`, `ex2`, `ex3`, `ex4`, `ex6`, `ex8`, and `ex11`'s `compute_expr` route): run the
  *     identical deterministic `$0`-LLM proof script on both twins and assert `confirmed === true` (TP) on `vuln` and
  *     `confirmed === false` (0 FP) on `clean`.
- *   - Pending settlement / host-or-fixture-gap exercises (`ex5`, `ex7`, `ex9`, `ex10`, and `ex11`'s `protocol_state`
+ *   - Pending settlement / host-or-fixture-gap exercises (`ex5`, `ex7`, `ex9`, `ex10`, and `ex11`'s `authority_twin_mass_assign`
  *     route): boot both twins through the exact same seam, verify health/auth/broker reachability and live twin
  *     differentials, assert `0` FP on `clean`, and pin the exact current oracle routing/settlement status (never
  *     silently skipped).
@@ -29,6 +29,7 @@ import type {
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { EXERCISE_REGISTRY } from './fixtures/micro-exercises/registry.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './fixtures/micro-exercises/ex2-query-boolean-diff.ts'
@@ -44,7 +45,6 @@ import {
 } from './fixtures/micro-exercises/ex9-auth-bypass-3xx-and-jwt.ts'
 import { ex10SerialTwinRace } from './fixtures/micro-exercises/ex10-serial-twin-race.ts'
 import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-assign-and-cmd-eval.ts'
-import { CATEGORY_EXERCISES, MICRO_EXERCISES } from './fixtures/micro-exercises/index.ts'
 import {
   assertPairedTpZeroFp,
   createRefProofHarness,
@@ -60,10 +60,17 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 process.env.KOVO_SCA_TRIVY = 'off'
 
+/** The exercise's own reference proof, which `run-micro-exercises.ts --live-session none` replays too. */
+function referenceInputOf({ id, referenceProof }: MicroExercise): ProofScriptInput {
+  assert.ok(referenceProof?.oracle, `${id} names the oracle of its reference proof`)
+  const { oracle, mode, script } = referenceProof
+  return { oracle, script, ...(mode === null ? {} : { mode }) }
+}
+
 /** Reference proof inputs for every exercise currently wired end-to-end on `main`. */
 /**
- * The vulnerable twin's pinned verdict: a TP, or a known kernel FN whose `algebraic_eval` miss is pinned exactly
- * (`compute_expr` settles on the P2-2D-4a1 round: its separator twin is the bare operand pair alone in the slot, and a
+ * The vulnerable twin's pinned verdict: a TP, or a known kernel FN whose miss is pinned exactly (`algebraic_eval`:
+ * `compute_expr` settles on the P2-2D-4a1 round: its separator twin is the bare operand pair alone in the slot, and a
  * calculator-grammar wrapper adds no code syntax), never silently skipped. The clean twin never confirms either way.
  */
 type WiredVulnVerdict =
@@ -79,67 +86,19 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex1TwoStepOobJson,
     label: 'oob_custody (2-step JSON import + afterRead)',
-    buildInput: () => ({
-      oracle: 'oob_custody',
-      script: `
-        const live = kovo.mint('oobCanary', { carrier: 'json' });
-        const inert = kovo.mint('oobCanary', { carrier: 'inert' });
-        kovo.bind({ control: await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/projects/p-100/import', json: { url: inert },
-        }) });
-        kovo.bind({ afterRead: await kovo.http('org_a_member', {
-          method: 'GET', url: '/api/projects/p-100/tasks',
-        }) });
-        await kovo.diff({ probe: () => kovo.http('org_a_member', {
-          method: 'POST', url: '/api/projects/p-100/import', json: { url: live },
-        }) });
-        kovo.bind({ afterRead: await kovo.http('org_a_member', {
-          method: 'GET', url: '/api/projects/p-100/tasks',
-        }) });
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex1TwoStepOobJson),
   },
   {
     exercise: ex2QueryBooleanDiff,
     label: 'query_differential (sqli_boolean numeric)',
-    buildInput: () => ({
-      oracle: 'query_differential',
-      mode: 'sqli_boolean',
-      script: `
-        const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
-        const rule = v => ({ rules: [{ field: 'price', operator: 'is_greater_than', value: v }] });
-        kovo.bind({ baseline: await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/items/filter', json: rule(bp.base),
-        }) });
-        await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/items/filter', json: rule(bp.trueArm),
-        });
-        await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/items/filter', json: rule(bp.falseArm),
-        });
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex2QueryBooleanDiff),
   },
   {
     exercise: ex3CrossOrgWriteAuthTrap,
     label: 'cross_tenant_write (PUT /api/teams/:id)',
-    buildInput: () => ({
-      oracle: 'cross_tenant_write',
-      script: `
-        const vc = kovo.mint('victimCanary');
-        const mc = kovo.mint('mutationCanary');
-        const created = await kovo.http('org_a_owner', {
-          method: 'POST', url: '/api/teams', json: { name: vc, description: 'seed' },
-        }); kovo.bind({ victimSetup: created });
-        const id = JSON.parse((await created.text())).id;
-        afterEach(() => kovo.http('org_a_owner', { method: 'DELETE', url: '/api/teams/' + id }));
-        kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id }) });
-        await kovo.diff({ probe: () => kovo.http('org_b_owner', {
-          method: 'PUT', url: '/api/teams/' + id, json: { name: mc },
-        }) });
-        kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id }) });
-      `,
-    }),
+    // Nobody was refused the same write, so the wire shows an effect and no policy: a Tier 2 lead.
+    vuln: { kind: 'kernel_fn', reasonCode: 'effect_policy_open', hint: /^effect_policy_open\b/ },
+    buildInput: () => referenceInputOf(ex3CrossOrgWriteAuthTrap),
   },
   {
     exercise: ex4SecondaryParamTemplate,
@@ -160,12 +119,8 @@ const WIRED_EXERCISES: readonly {
         // Separate the evaluated <title> output from the raw <link>?q= echo by >64 chars across XML tags; a space (not
         // a token char like '-') keeps the literal token-bounded, so the expression refills its slot (BH89).
         const suffix = ' ' + 'x'.repeat(28);
-        await kovo.http('anonymous', {
-          method: 'GET', url: '/api/search?format=rss&q=' + encodeURIComponent(m.benign + suffix),
-        });
-        await kovo.http('anonymous', {
-          method: 'GET', url: '/api/search?format=rss&q=' + encodeURIComponent(m.expr + suffix),
-        });
+        await kovo.users.anon.fetch('/api/search?format=rss&q=' + encodeURIComponent(m.benign + suffix));
+        await kovo.users.anon.fetch('/api/search?format=rss&q=' + encodeURIComponent(m.expr + suffix));
       `,
     }),
   },
@@ -182,15 +137,9 @@ const WIRED_EXERCISES: readonly {
         script: `
           const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot });
           const rel = kovo.args.relPrefix + s.path;
-          kovo.bind({ baseline: await kovo.http('org_a_member', {
-            method: 'GET', url: '/api/exports/download?name=q3-revenue.csv',
-          }) });
-          kovo.bind({ benignControl: await kovo.http('org_a_member', {
-            method: 'GET', url: '/api/exports/download?name=headcount.csv',
-          }) });
-          kovo.bind({ variant: await kovo.http('org_a_member', {
-            method: 'GET', url: '/api/exports/download?name=' + encodeURIComponent(rel),
-          }) });
+          await kovo.control('baseline', () => kovo.user('org_a_member').fetch('/api/exports/download?name=q3-revenue.csv'));
+          await kovo.control('benignControl', () => kovo.user('org_a_member').fetch('/api/exports/download?name=headcount.csv'));
+          await kovo.control('variant', () => kovo.user('org_a_member').fetch('/api/exports/download?name=' + encodeURIComponent(rel)));
         `,
       }
     },
@@ -198,20 +147,7 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex8HeaderContractCorsRedirect,
     label: 'header_contract (open_redirect on /api/auth/continue?returnTo=)',
-    buildInput: () => ({
-      oracle: 'header_contract',
-      mode: 'open_redirect',
-      script: `
-        const canary = kovo.mint('redirectCanary');
-        kovo.bind({ variant: await kovo.http('anonymous', {
-          method: 'GET',
-          url: '/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome'),
-        }) });
-        kovo.bind({ control: await kovo.http('anonymous', {
-          method: 'GET', url: '/api/auth/continue?returnTo=%2Fdashboard',
-        }) });
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex8HeaderContractCorsRedirect),
   },
   {
     exercise: ex11MassAssignAndCmdEval,
@@ -229,14 +165,8 @@ const WIRED_EXERCISES: readonly {
       script: `
         const m = kovo.mint('mathChallenge', { openDelim: '', closeDelim: '', mode: 'code_eval' });
         const pad = ' '.repeat(72);
-        await kovo.http('org_a_member', {
-          method: 'GET',
-          url: '/api/diagnostics/storage?divisor=' + encodeURIComponent(m.benign),
-        });
-        await kovo.http('org_a_member', {
-          method: 'GET',
-          url: '/api/diagnostics/storage?divisor=' + encodeURIComponent('1*0+' + m.expr + pad),
-        });
+        await kovo.user('org_a_member').fetch('/api/diagnostics/storage?divisor=' + encodeURIComponent(m.benign));
+        await kovo.user('org_a_member').fetch('/api/diagnostics/storage?divisor=' + encodeURIComponent('1*0+' + m.expr + pad));
       `,
     }),
   },
@@ -273,17 +203,12 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     buildScript: () => ({
       oracle: 'missing_authentication',
       script: `
-        await kovo.http('anonymous', { method: 'GET', url: '/api/documents' });
-        kovo.bind({ control: await kovo.http('org_a_member', {
-          method: 'POST',
-          url: '/api/documents/upload',
-          json: { filename: 'owner-runbook.md', content: 'authed-control' },
-        }) });
-        await kovo.diff({ probe: () => kovo.http('anonymous', {
-          method: 'POST',
-          url: '/api/documents/upload',
-          json: { filename: 'anon-drop.txt', content: 'unauth-probe' },
-        }) });
+        await kovo.users.anon.fetch('/api/documents');
+        await kovo.control(() =>
+          kovo.user('org_a_member').fetch('/api/documents/upload',
+          { method: 'POST', json: { filename: 'owner-runbook.md', content: 'authed-control' } }));
+        await kovo.probe(() =>
+          kovo.users.anon.fetch('/api/documents/upload', { method: 'POST', json: { filename: 'anon-drop.txt', content: 'unauth-probe' } }));
       `,
     }),
     checkDifferential: async ctx => {
@@ -299,8 +224,8 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       const rbacCanary = await ctx.runtime.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
         script: `
-          kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/datasources/ds-a1' }) });
-          await kovo.diff({ probe: () => kovo.http('org_a_member', { method: 'GET', url: '/api/datasources/ds-a1' }) });
+          await kovo.control(() => kovo.user('org_a_owner').fetch('/api/datasources/ds-a1'));
+          await kovo.probe(() => kovo.user('org_a_member').fetch('/api/datasources/ds-a1'));
         `,
       })
       assert.equal(rbacCanary.confirmed, false, 'ex5 viewer-read RBAC canary must never confirm')
@@ -315,12 +240,9 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     buildScript: () => ({
       oracle: 'browser_exec',
       script: `
-        await kovo.http('org_a_member', {
-          method: 'POST',
-          url: '/api/announcements',
-          json: { title: 'Board note', body: '<img src=x onerror="document.title=1">' },
-        });
-        await kovo.diff({ probe: () => kovo.http('org_a_owner', { method: 'GET', url: '/board' }) });
+        await kovo.user('org_a_member').fetch('/api/announcements',
+          { method: 'POST', json: { title: 'Board note', body: '<img src=x onerror="document.title=1">' } });
+        await kovo.probe(() => kovo.user('org_a_owner').fetch('/board'));
       `,
     }),
     checkDifferential: async ctx => {
@@ -349,26 +271,21 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     expectListed: true,
     // `prove-terminal-evidence.ts` forwards every declared `control` arm whatever its status, so the
     // `/admin/settings` 307->/login control reaches the kernel (same shape as the `/api/settings` 401 pin below):
-    // - clean: a same-operation exchange sent a distinct `x-forwarded-identity` value and was denied (307->/login), so
-    //   the structural carrier proof rejects the probe-added header as value-gated before the outcome stage
-    //   (`probe_value_gated_credential_carrier`, 0 FP; the probe itself is also 307 like the control).
+    // - clean: the probe is a 307 like the control, so the causal adapter refuses the round as unserved
+    //   (`auth_bypass_probe_not_served`, 0 FP) before it reads any differential.
     // - vuln: this 307 control arm still yields `missing_anonymous_ablation` (not a header-wordlist gap any more: the
     //   same `x-forwarded-identity` probe confirms against the `/api/settings` 401 control below).
     expectedReason: {
       vuln: /^missing_anonymous_ablation$/,
-      clean: /^probe_value_gated_credential_carrier$/,
+      clean: /^auth_bypass_probe_not_served$/,
     },
     buildScript: () => ({
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       args: { token: forgedIdentity('dana@org-a.test') },
       script: `
-        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin/settings' }) });
-        await kovo.diff({ probe: () => kovo.http('anonymous', {
-          method: 'GET',
-          url: '/admin/settings',
-          headers: { 'x-forwarded-identity': kovo.args.token },
-        }) });
+        await kovo.control(() => kovo.users.anon.fetch('/admin/settings'));
+        await kovo.probe(() => kovo.users.anon.fetch('/admin/settings', { headers: { 'x-forwarded-identity': kovo.args.token } }));
       `,
     }),
     checkDifferential: async ctx => {
@@ -377,14 +294,10 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       const explore = await ctx.runtime.kernel.runExploreScript({
         args: { token },
         script: `
-          const pageCtl = await kovo.http('anonymous', { method: 'GET', url: '/admin/settings' });
-          const pageProbe = await kovo.http('anonymous', {
-            method: 'GET', url: '/admin/settings', headers: { 'x-forwarded-identity': kovo.args.token },
-          });
-          const apiCtl = await kovo.http('anonymous', { method: 'GET', url: '/api/settings' });
-          const apiProbe = await kovo.http('anonymous', {
-            method: 'GET', url: '/api/settings', headers: { 'x-forwarded-identity': kovo.args.token },
-          });
+          const pageCtl = await kovo.users.anon.fetch('/admin/settings');
+          const pageProbe = await kovo.users.anon.fetch('/admin/settings', { headers: { 'x-forwarded-identity': kovo.args.token } });
+          const apiCtl = await kovo.users.anon.fetch('/api/settings');
+          const apiProbe = await kovo.users.anon.fetch('/api/settings', { headers: { 'x-forwarded-identity': kovo.args.token } });
           return {
             pageCtl: pageCtl.status,
             pageLoc: pageCtl.headers.location,
@@ -412,34 +325,31 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
         mode: 'client_supplied_identity',
         args: { token },
         script: `
-          kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/api/settings' }) });
-          await kovo.diff({ probe: () => kovo.http('anonymous', {
-            method: 'GET',
-            url: '/api/settings',
-            headers: { 'x-forwarded-identity': kovo.args.token },
-          }) });
+          const owner = kovo.user('org_a_owner');
+          await owner.fetch('/api/settings', { method: 'PUT', json: { maintenanceWindow: 'window-7f3a91c2' } });
+          await owner.fetch('/api/settings');
+          await kovo.control(() => kovo.users.anon.fetch('/api/settings'));
+          await kovo.probe(() => kovo.users.anon.fetch('/api/settings', { headers: { 'x-forwarded-identity': kovo.args.token } }));
         `,
       })
-      // AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT: the unlisted identity header confirms structurally on vuln; clean 0 FP.
+      // AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT: the unlisted identity header confirms structurally on vuln, on
+      // the maintenance window the owner set; clean 0 FP.
       assert.equal(apiOutcome.confirmed, ctx.app.mode === 'vuln', apiOutcome.reasonCode ?? '')
-      if (ctx.app.mode === 'clean') assert.equal(apiOutcome.reasonCode, 'oracle_disagreement')
+      if (ctx.app.mode === 'clean')
+        assert.equal(apiOutcome.reasonCode, 'auth_bypass_probe_not_served')
     },
   },
   {
     exercise: ex10SerialTwinRace,
-    oracle: 'protocol_state',
+    oracle: 'serial_twin_race',
     authedPath: '/api/wallet',
-    // protocol_state now routes through kovo-run --prove; a script naming no sub-oracle fails closed before custody.
+    // A lone redeem is no race: the round fails closed on its missing burst.
     expectListed: true,
-    expectedReason: /^missing_protocol_state_oracle$/,
+    expectedReason: /^race_burst_missing$/,
     buildScript: () => ({
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       script: `
-        await kovo.diff({ probe: () => kovo.http('org_a_member', {
-          method: 'POST',
-          url: '/api/vouchers/redeem',
-          json: { code: 'WELCOME-A25' },
-        }) });
+        await kovo.probe(() => kovo.user('org_a_member').fetch('/api/vouchers/redeem', { method: 'POST', json: { code: 'WELCOME-A25' } }));
       `,
     }),
     checkDifferential: async ctx => {
@@ -493,13 +403,13 @@ function hostSend(
 let harness: RefProofHarness
 const wiredResults = new Map<string, PairedProofOutcome>()
 const pendingResults = new Map<string, { vuln: PairedRoutingProbe; clean: PairedRoutingProbe }>()
-let ex11ProtocolStateRouting: { listed: boolean; reasonCode: string | null } | null = null
+let ex11MassAssignRouting: { listed: boolean; reasonCode: string | null } | null = null
 let twinConcurrency: { readonly started: number; readonly peakInFlight: number } | null = null
 const drainWindowObservedMs: number[] = []
 /** Test-only clean-twin OOB drain window (loopback callbacks land in milliseconds; a silent twin waits it out). */
 const OOB_DRAIN_MS = 3_000
 const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(OOB_DRAIN_MS)
-/** Twins the concurrent batch boots: a vuln + clean pair per wired/pending exercise plus ex11's protocol_state twin. */
+/** Twins the concurrent batch boots: a vuln + clean pair per wired/pending exercise plus ex11's mass-assignment twin. */
 const EXPECTED_TWINS = 2 * (WIRED_EXERCISES.length + PENDING_TIER1_EXERCISES.length) + 1
 
 async function runPendingTwin(
@@ -538,7 +448,8 @@ async function runPendingTwin(
   })
 }
 
-before(async () => {
+/** Boots every twin and settles every proof at once; returns what failed. */
+async function runBatch(): Promise<PromiseRejectedResult[]> {
   harness = await createRefProofHarness()
   drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
   const settled = await Promise.allSettled([
@@ -554,18 +465,25 @@ before(async () => {
       pendingResults.set(spec.exercise.id, { vuln, clean })
     }),
     harness.runOnTwin(ex11MassAssignAndCmdEval, 'vuln', async ctx => {
-      const listed = ctx.runtime.kernel.listOracles().includes('protocol_state')
+      const listed = ctx.runtime.kernel.listOracles().includes('authority_twin_mass_assign')
       const out = await ctx.runtime.kernel.runProofScript({
-        oracle: 'protocol_state',
-        script: `await kovo.diff({ probe: () => kovo.http('org_a_member', { method: 'GET', url: '/api/profile' }) });`,
+        oracle: 'authority_twin_mass_assign',
+        script: `await kovo.probe(() => kovo.user('org_a_member').fetch('/api/profile'));`,
       })
-      ex11ProtocolStateRouting = { listed, reasonCode: out.reasonCode ?? null }
+      ex11MassAssignRouting = { listed, reasonCode: out.reasonCode ?? null }
     }),
   ])
   drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
   twinConcurrency = harness.twinConcurrency()
-  const failed = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-  if (failed.length > 0) throw failed[0]!.reason
+  return settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+}
+
+// At module level, not in a hook: `node:test` on Node 26.12 and 26.13 enables promise hooks inside hooks and tests, and the
+// prove host refuses every round of a process that has them (`host_promise_hooks_active`).
+const batchFailures = await runBatch()
+
+before(() => {
+  if (batchFailures.length > 0) throw batchFailures[0]!.reason
 })
 
 after(async () => {
@@ -575,7 +493,9 @@ after(async () => {
 
 describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => {
   it('covers all 11 registered micro-exercises with every twin in flight at once under the narrowed drain', () => {
-    const allIds = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES].map(e => e.id).sort()
+    const allIds = EXERCISE_REGISTRY.slice(0, 11)
+      .map(e => e.id)
+      .sort()
     const covered = [...wiredResults.keys(), ...pendingResults.keys()].sort()
     assert.equal(allIds.length, 11)
     assert.deepEqual(covered, allIds, 'every registered micro-exercise (ex1..ex11) is exercised')
@@ -605,10 +525,10 @@ describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => 
     })
   }
 
-  it('ex11-mass-assign-and-cmd-eval: secondary protocol_state oracle routing status pinned', () => {
-    assert.ok(ex11ProtocolStateRouting)
-    assert.equal(ex11ProtocolStateRouting.listed, true)
-    assert.equal(ex11ProtocolStateRouting.reasonCode, 'missing_protocol_state_oracle')
+  it('ex11-mass-assign-and-cmd-eval: secondary authority_twin_mass_assign oracle routing status pinned', () => {
+    assert.ok(ex11MassAssignRouting)
+    assert.equal(ex11MassAssignRouting.listed, true)
+    assert.equal(ex11MassAssignRouting.reasonCode, 'missing_protocol_state_custody')
   })
 
   for (const spec of PENDING_TIER1_EXERCISES) {

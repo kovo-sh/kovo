@@ -49,3 +49,17 @@ export const NOT_RECORDED: NotRecorded = {
   kind: 'not_recorded',
   label: 'not recorded for this run',
 }
+
+/** `value` with `clean` applied to every text in it. A `kind` is a schema's own word, never recorded text. */
+export function cleanTexts<T>(value: T, clean: (text: string) => string): T
+export function cleanTexts(value: unknown, clean: (text: string) => string): unknown {
+  if (typeof value === 'string') return clean(value)
+  if (Array.isArray(value)) return value.map(item => cleanTexts<unknown>(item, clean))
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      key === 'kind' ? item : cleanTexts<unknown>(item, clean),
+    ]),
+  )
+}

@@ -11,6 +11,7 @@ import type {
   ModeRow,
   OracleModeSyntax,
   OracleParamSpec,
+  PublicServeDeclaration,
   RouteEffectPlane,
   RouteRow,
 } from './oracle-spec-row-helpers.ts'
@@ -30,6 +31,7 @@ const SETTLEMENT_KINDS = [
   'signed_url_upload_policy',
   'egress_exfil',
   'protocol_state',
+  'cross_account_enrollment',
   'timing_dose',
   'blind_exec_sentinel',
   'browser_exec',
@@ -48,7 +50,7 @@ export interface OracleModeSpec {
   readonly optionalRoles: readonly string[]
   /** Canonical role -> synonyms the settlement also reads (canonical first). */
   readonly roleAliases: Readonly<Record<string, readonly string[]>>
-  /** Roles a `kovo.diff` round leaves to the host (its row's `hostRoles`; `[]`: the script binds every role). */
+  /** Roles a `kovo.probe` round leaves to the host (its row's `hostRoles`; `[]`: the script binds every role). */
   readonly hostRoles: readonly string[]
   readonly requiredMints: readonly ProveMintKind[]
   readonly requiredParams: readonly OracleParamSpec[]
@@ -71,14 +73,24 @@ export interface RouteOracleSpec {
   readonly settlement: ProveSettlementKind
   /** Route persona pairing: `cross_tenant` needs two attested tenants (Run facts flags it on single-tenant runs). */
   readonly personas: PersonaPairing
+  /** The pairing every confirm of the route crossed, when stricter than `personas` ({@link confirmedPairingOf}). */
+  readonly confirmedPairing?: PersonaPairing
   /** The origin isolation the route's verdict needs (its row's declaration; `prove-quiet-window.ts` reads it). */
   readonly isolation: IsolationClaim
   /** Whether the route settles a non-AuthZ class (its row's declaration; `routeSettlesNonAuthz` reads it). */
   readonly nonAuthz: boolean
   /** Where the effect the route claims shows (its row's declaration; `routeEffectPlaneOf` reads it). */
   readonly effectPlane: RouteEffectPlane
+  /** The capsule families an anonymous serve bears on otherwise than `nonAuthz` implies (`publicServeBearingOf` reads it). */
+  readonly publicServe?: PublicServeDeclaration
+  /** Whether the route credits a predicted id or token, which no template clone can decide (`prove-host.ts`). */
+  readonly predictsTargetIds?: true
+  /** Whether the route's reviews argue one skipped credential check, a contract of their own (`reviewedQuestionOf`). */
+  readonly provesCredentialCheck?: true
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
+  /** The oracle name its single-hop rounds are sealed under (absent: `sealedAs`, like every other round). */
+  readonly singleHopSealedAs?: string
   /** Script-mode default when the caller omits `mode`. */
   readonly defaultMode?: string
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
@@ -107,6 +119,11 @@ export interface V8FamilyOracleSpec {
 }
 
 export type OracleSpec = RouteOracleSpec | V8FamilyOracleSpec
+
+/** The persona pairing a confirm of the route crossed (its tenancy receipt and review scope read it). */
+export const confirmedPairingOf = (
+  spec: Pick<RouteOracleSpec, 'personas' | 'confirmedPairing'>,
+): PersonaPairing => spec.confirmedPairing ?? spec.personas
 
 const words = (s: string): string[] => s.split(/\s+/).filter(Boolean)
 /** Whether a mint kind may be a dialect premise (`SDK_MINT_SPECS` `dialectPremise`, owned by the registry). */
@@ -224,7 +241,7 @@ export function compileRoutePolicy(
 /**
  * One discovered route row as its compiled spec. `id` is the row's discovery key (its `oracles/<id>.route.ts` file);
  * the row's canonical name must equal it. `menuRank` only orders discovery, never reaches the compiled spec; neither do the
- * row's control policies ({@link compileRoutePolicy} compiles them onto the routing table).
+ * row's control policies ({@link compileRoutePolicy} compiles them onto the routing table) and its `proofFamily`.
  */
 export function compileRouteRow(
   id: string,
@@ -238,6 +255,7 @@ export function compileRouteRow(
     menuRank: _rank,
     anonControlPolicy: _anon,
     preProbeIntent: _intent,
+    proofFamily: _family,
     personas,
     isolation,
     ...rest

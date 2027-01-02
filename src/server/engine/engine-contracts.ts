@@ -11,9 +11,14 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../core/ports/kovo-scan-runtime.ts'
+import type { PersonaSessionStamp } from '../core/ports/persona-session-stamp.ts'
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
+import type { Result } from '../core/fx/result.ts'
+import type { LlmCallOverBudget } from '../core/ports/llm-spend.ts'
+import type { ProviderFailureError } from '../runtime/llm/provider-core-errors.ts'
 import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
+import type { SwarmStopReason } from './coding-swarm/types.ts'
 import type { SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from '../runtime/llm/provider-circuit.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
@@ -97,6 +102,8 @@ export interface EngineHttpResponse {
   readonly exchangeId: string
   readonly headers?: Readonly<Record<string, string>>
   readonly bodyText?: string
+  /** The URL that answered, when the broker followed a redirect to it; absent = the requested URL answered. */
+  readonly landedUrl?: string
   /** True when the broker cut the body at its response-size cap (live broker transport). */
   readonly bodyTruncated?: boolean
   /** Broker binary custody (`responseBinaryCustodyOf`); absent = none captured. */
@@ -127,6 +134,10 @@ export interface EngineHttpResponse {
   readonly egressIp?: string
   /** The broker's stale-generation tag (`responseEvidenceInvalidOf`); absent = no tag. */
   readonly evidenceInvalid?: 'stale_generation'
+  /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
+  readonly sessionDoubt?: true
+  /** The broker's session stamp (`responsePersonaSessionOf`); absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number
@@ -163,6 +174,11 @@ export interface Option7TurnRequest {
   readonly branchId: string
   /** 0-based turn of the `branchId` conversation. */
   readonly turn: number
+  /**
+   * The conversation this one opens with a byte-identical copy of: its provider cache shard and serving profile are reused,
+   * and the wire of the calls it served is known. Absent: a conversation of its own.
+   */
+  readonly forkedFromBranchId?: string
   readonly messages: readonly ContextMessage[]
   readonly toolNames: readonly string[]
   /** Whether this turn must call a tool (absent = `auto`, the wire default). */
@@ -171,9 +187,19 @@ export interface Option7TurnRequest {
   readonly settlesResults?: boolean
 }
 
-export type Option7TurnDriver = (
-  request: Option7TurnRequest,
-) => Promise<readonly InvestigatorAction[]>
+/** Why a turn has no reply. A failure nothing typed explains, and a bug of ours, are thrown. */
+export type TurnFailure =
+  /** The run ended (`metrics.terminationReason` says why), or the caller stopped this turn. */
+  | { readonly kind: 'stopped' }
+  /** What is left of the budget does not pay for this turn; a smaller one may still go. */
+  | LlmCallOverBudget
+  /** Every model profile it was sent to failed. */
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError }
+
+/** A served turn has at least one action: a reply without tool calls carries the settle brand. */
+export type TurnResult = Result<readonly InvestigatorAction[], TurnFailure>
+
+export type Option7TurnDriver = (request: Option7TurnRequest) => Promise<TurnResult>
 
 export interface Option7ConfirmedFinding {
   readonly findingId: string
@@ -229,6 +255,8 @@ export interface Option7RunResult {
   } | null
   readonly circuitBreakerSnapshot: ProviderCircuitRouterSnapshot
   readonly turnsExecuted: number
+  /** The engine's ONE stop reason; `null`: it reported none. */
+  readonly stopReason: SwarmStopReason | null
   readonly notes: readonly string[]
   readonly swarm: SwarmRunResult
 }

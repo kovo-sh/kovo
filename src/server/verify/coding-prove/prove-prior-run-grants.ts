@@ -55,7 +55,9 @@ import {
   includesUniverse,
   originDispatchLedgerOf,
 } from './prove-origin-dispatch-ledger.ts'
+import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import { windowRaceOf, type WindowRace } from './prove-window-race.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -128,7 +130,7 @@ type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> &
 const UNATTESTED: HostUniverseStamp = { stateUniverse: Object.freeze({ kind: 'unattested' }) }
 
 /** P46: the one universe the dispatch ledger attests `fact` reached (`unattested` when no single dispatch covers it). */
-function universeStampOf(
+export function universeStampOf(
   factLog: HostFactLog,
   fact: Readonly<HostExchangeFact>,
 ): HostUniverseStamp {
@@ -395,8 +397,12 @@ export type ProveQuiesceWindow =
   | { readonly kind: 'run_window'; readonly proof: OriginQuiesceProof }
   | { readonly kind: 'single_worker_transcript'; readonly reason: string }
 
-const unquiesced = (reason: string): ProveQuiesceWindow => ({
+/** A window as the host mints it, with who else wrote inside it. */
+export type MintedQuiesceWindow = ProveQuiesceWindow & { readonly race: WindowRace }
+
+const unquiesced = (reason: string): MintedQuiesceWindow => ({
   kind: 'run_window',
+  race: 'none',
   proof: { kind: 'unquiesced', reason },
 })
 
@@ -485,9 +491,9 @@ export function proveOriginQuiesceWindow(
   round: readonly { readonly exchangeId: string }[],
   span: ProveQuiesceSpan,
   scope: RoundQuiesceScope,
-): ProveQuiesceWindow {
+): MintedQuiesceWindow {
   if (evidence.kind === 'unbound')
-    return { kind: 'single_worker_transcript', reason: evidence.reason }
+    return { kind: 'single_worker_transcript', reason: evidence.reason, race: 'none' }
   const judged = windowFacts(evidence.factLog, span.judged)
   const verdictControls = windowFacts(evidence.factLog, span.verdictControls)
   if (
@@ -573,7 +579,8 @@ const isSeq = (n: number): boolean => Number.isSafeInteger(n) && n >= 0
  * `startSeq + 1`), the one mint {@link proveOriginQuiesceWindow} delegates to. Over the anchor origin's plane domain,
  * a mutating hop landed before `startSeq` advances `epochStart`; a round hop in the span is the round's own; any other
  * mutating hop landed at or after `startSeq` and dispatched before `endSeq` (or unrecorded and overlapping the span)
- * is a foreign mutation in the window. A malformed span (`startSeq > endSeq`, a non-integer) or a cursor hold yielded
+ * is a foreign mutation in the window, except a finished sign-in that `scope` credits to the round
+ * ({@link RoundSignInCredit}). A malformed span (`startSeq > endSeq`, a non-integer) or a cursor hold yielded
  * inside the span is `unquiesced`; an abandoned-span overflow or an uncertain lease epoch mints `uncertainEpoch`.
  */
 export function proveOriginQuiesceBySeqSpan(
@@ -581,9 +588,9 @@ export function proveOriginQuiesceBySeqSpan(
   round: readonly { readonly exchangeId: string }[],
   span: ProveQuiesceSeqSpan,
   scope: RoundQuiesceScope,
-): ProveQuiesceWindow {
+): MintedQuiesceWindow {
   if (evidence.kind === 'unbound')
-    return { kind: 'single_worker_transcript', reason: evidence.reason }
+    return { kind: 'single_worker_transcript', reason: evidence.reason, race: 'none' }
   const { startSeq, endSeq } = span
   if (!isSeq(startSeq) || !isSeq(endSeq) || startSeq > endSeq)
     return unquiesced('quiesce_seq_span_malformed')
@@ -603,17 +610,26 @@ export function proveOriginQuiesceBySeqSpan(
   let epochStart = 0
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
+  let foreignRecorded = 0
   for (const f of evidence.factLog.orderedExchanges()) {
     if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
     if (!own.has(f.exchangeId) && !dispatches.mayReach(f, universes)) continue
     if (f.seq < startSeq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
-    else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1
+    else if (dispatches.dispatchedAfterSeq(f) < endSeq) {
+      foreignMutationsInWindow += 1
+      if (dispatches.dispatchStampOf(f).kind === 'dispatched') foreignRecorded += 1
+    }
   }
-  for (const d of unrecorded.spans)
-    if (!isReplaySafeReadMethod(d.method) && inDomain(d.origin)) foreignMutationsInWindow += 1
+  for (const d of unrecorded.spans) {
+    if (isReplaySafeReadMethod(d.method) || !inDomain(d.origin)) continue
+    if (isCreditedSignIn(d, scope.signInCredit, dispatches)) ownMutatingExchanges += 1
+    else foreignMutationsInWindow += 1
+  }
+  const unfinished = dispatches.unfinishedInWindow({ anchorSeq: startSeq, endSeq }, universes)
   return {
     kind: 'run_window',
+    race: windowRaceOf(foreignMutationsInWindow, foreignRecorded, uncertainEpoch || unfinished),
     proof: {
       kind: 'broker_origin_quiesced',
       epochStart,
@@ -645,10 +661,13 @@ export type RoundLeaseWindowOf = (
   universes: DispatchUniverses,
 ) => RoundLeaseWindow
 
-/** What the window mint reads of the round: the approved (in-scope) origins and its leases over a plane domain. */
+export const NO_SIGN_IN_CREDIT: RoundSignInCredit = Object.freeze({ kind: 'none' })
+
+/** What the window mint reads of the round: the approved (in-scope) origins, its leases over a plane domain, its sign-ins. */
 export interface RoundQuiesceScope {
   readonly inScopeOrigins: ReadonlySet<string>
   readonly leaseWindowOf: RoundLeaseWindowOf
+  readonly signInCredit: RoundSignInCredit
 }
 
 function leaseEpochUncertain(w: RoundLeaseWindow): boolean {
@@ -672,6 +691,7 @@ const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 export function roundQuiesceScopeOf(
   core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
   session: string,
+  credit: 'own' | 'none',
 ): RoundQuiesceScope {
   const leaseWindowOf: RoundLeaseWindowOf = (domainOrigins, universes) => {
     const port = core.originQuiesce
@@ -697,7 +717,8 @@ export function roundQuiesceScopeOf(
       return { kind: 'round_lease', uncertainEpoch: true, heldTokens: tokens }
     }
   }
-  return { inScopeOrigins: core.allowedOrigins, leaseWindowOf }
+  const signInCredit = credit === 'own' ? { kind: credit, session } : NO_SIGN_IN_CREDIT
+  return { inScopeOrigins: core.allowedOrigins, leaseWindowOf, signInCredit }
 }
 
 /** The kernel's own window-soundness verdict on a minted proof (`null` = holds); a single-worker transcript has none. */
@@ -722,7 +743,8 @@ export function originQuiesceInputOf(
 /**
  * PGT-E1 run-wide causal ledger: the settling round's raw fact inputs restamped on the run-wide axis (fact-log `seq` +
  * dispatch-ledger span, the same axis as {@link provePriorRunGrants}), plus every other run fact-log exchange as a raw
- * prior-run input (none dropped: a dropped hop would hide a poisoning grant from the kernel's sealed run).
+ * prior-run input (none dropped: a dropped hop would hide a poisoning grant from the kernel's sealed run; a hop that landed
+ * between two round hops keeps its own stamps, and the kernel's `mergeRunLedger` orders both lists).
  * `single_worker_transcript`: no run log is bound (the round-scoped request stands); `round_unstamped`: a round exchange
  * has no matching fact (a forged id), so a mixed-axis ledger is never handed to the kernel (fail closed).
  */
@@ -750,22 +772,6 @@ function priorRunFactInput(
   return { ...projectKernelExchange(f).raw, seq: f.seq, sentOrder, doneOrder, tenant, role }
 }
 
-/**
- * A run fact on or after the round's first ledger `seq` that is a refused (`4xx`) replay-safe read (RFC 9110: no state
- * change, no served body): not a prior-run exchange, and it carries neither a grant nor a served-read veto, so it is
- * left out of `priorRunExchanges` (an in-window warmup `GET / 404` would otherwise break `[...prior, ...ledger]`
- * monotonicity). Every other in-window fact stays (the kernel fails the unsealable ledger closed, never hiding a write).
- */
-function isInWindowRefusedRead(f: Readonly<HostExchangeFact>, windowStart: number): boolean {
-  return (
-    f.seq >= windowStart &&
-    isReplaySafeReadMethod(f.method) &&
-    f.status !== null &&
-    f.status >= 400 &&
-    f.status < 500
-  )
-}
-
 export function proveCausalRunLedger(
   evidence: ProveEvidenceBinding,
   round: readonly RecordedProveExchange[],
@@ -786,10 +792,9 @@ export function proveCausalRunLedger(
     restamped.push({ ...raw, seq: fact.seq, sentOrder, doneOrder })
   }
   const own = new Set(ledger.map(raw => raw.exchangeId))
-  const windowStart = restamped.reduce((min, raw) => Math.min(min, raw.seq), Infinity)
   const priorRunExchanges = factLog
     .orderedExchanges()
-    .filter(f => !own.has(f.exchangeId) && !isInWindowRefusedRead(f, windowStart))
+    .filter(f => !own.has(f.exchangeId))
     .map(f => priorRunFactInput(factLog, f, dir))
   return { kind: 'run_window', ledger: restamped, priorRunExchanges }
 }

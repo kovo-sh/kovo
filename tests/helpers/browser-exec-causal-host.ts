@@ -33,6 +33,7 @@ import {
   sealedDocumentLoadOf,
   settleSealedBrowserExec,
 } from '../../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import { ANONYMOUS_PERSONA } from '../../src/server/verify/coding-prove/persona-aliases.ts'
 import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type {
@@ -106,6 +107,7 @@ export function browserExecTestHost(
   const kernel = createKernel()
   return {
     credentialOf,
+    emitCounter: () => undefined,
     causal: {
       ledgerOf: (state, navigations) => {
         const keyed: { readonly key: number; readonly row: Row }[] = state.exchanges.map(
@@ -155,7 +157,7 @@ export function sealedLoad(url: string, exchangeId: string, status = 200) {
 type ProveSend = CodingProveHostOptions['send']
 
 /**
- * A real prove host's sealed run fact log (test fill of the broker WireTap): every `kovo.http` hop the wrapped `send`
+ * A real prove host's sealed run fact log (test fill of the broker WireTap): every `user.fetch` hop the wrapped `send`
  * makes and every browser top-level document load `sealDocument` is handed is recorded with its actor's projected
  * wire-auth custody (`credentialOf`) under a strictly increasing host-ms window, and the document's exchange id is bound
  * so `documentLoadOf` seals its hop. Spread `evidence` into `proveHostTestPorts` and pass `send` to the host.
@@ -194,7 +196,8 @@ export function sealedProveRun(
       rawRequestBody: hop.body,
       responseHeaders: { ...hop.responseHeaders },
       rawResponseBody: hop.responseBody,
-      actor: persona,
+      // As live egress records it: a hop that rode no persona names no actor.
+      actor: persona === ANONYMOUS_PERSONA ? null : persona,
       wireAuthCustody: brokerCustodyOf(credential, persona),
       startedAt,
       endedAt,
@@ -232,6 +235,8 @@ export function sealedProveRun(
     evidence: recording.evidence,
     send: recording.send,
     sealLoad,
+    /** Seal one browser hop of any method with the request body the target received; returns its exchange id. */
+    sealHop: record,
     /** Seal one browser top-level document GET the persona's visit made (its served HTML body). */
     sealDocument: (exchange: BrokerExchangeResult, persona: string | null, html: string): void => {
       const url = `${exchange.origin}${exchange.pathAndQuery}`

@@ -5,8 +5,9 @@
   "description": "FIX-C10V8-VISIBILITY-INDEX-LOGIN-ANCHOR R3-05 rejecting FP pin (tenancy_canary read): `prevent` now negates an adjacent visibility stem, so `preventIndexing: true` reads private. Its `false` twin means the record IS indexed: the double negation must stay an affirmative public flag and veto (victim_anchor_public_or_shared).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

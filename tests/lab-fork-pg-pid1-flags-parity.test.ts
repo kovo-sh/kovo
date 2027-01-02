@@ -22,6 +22,7 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { mysqlForkEngine, S0_OWN_ARGS } from './helpers/mysql-fork-server-engine.ts'
 import {
   flagValues,
@@ -29,7 +30,8 @@ import {
   PG_FORK_ENGINE_CONFIG_FILE,
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const NETWORK = 'app-a_default'
 const SERVER = { container: 'app-a-db-1', aliases: ['db'] }
@@ -95,17 +97,23 @@ async function cloneAndInit(
     if (out === undefined && args[0] === 'exec') throw new Error(`exec failed: ${args.join(' ')}`)
     return out ?? ''
   }
-  const exec = { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }
+  const exec = {
+    run: (argv: readonly string[]) => docker([...argv]),
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const live = adapter.liveOf({
     ...{ engine: adapter.engine, container: SERVER.container, user: 'app', database: 'app' },
     auth: { kind: 'password_env', password: 'pw' },
   })
   const signal = AbortSignal.timeout(5_000)
-  const inspected = { live, networkName: NETWORK, fronts: () => [], signal }
+  const inspected = { live, networkNames: [NETWORK], fronts: () => [], signal }
   const spec = await inspectClonedServerSpec(adapter, exec, inspected)
-  const io = { docker, exec, supervisor }
-  await freezeServerS0(adapter, io, { runId: 'run-pid1', spec, identities: [live], signal })
+  const io = hostForkIo({ docker, exec, supervisor })
+  clonedOrThrow(
+    await freezeServerS0(adapter, io, { runId: 'run-pid1', spec, identities: [live], signal }),
+  )
   const [init] = scripted.inits
   assert.ok(init, 'the S_0 init container ran')
   return { command: adapter.serverCommand(spec), initEnv: flagValues(init, '--env').join('\n') }

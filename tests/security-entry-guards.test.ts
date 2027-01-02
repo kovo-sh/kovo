@@ -7,7 +7,7 @@
  * test-only safety switches:
  *   1. `browser-session-refresher` (`refreshBrowserSession` via `PersonaAuthManager.authenticatePersona`)
  *   2. `scope-origin-admission` (`assertOriginsWithinProjectScope` via `createBrowserSessionPersona` / `registerBrowserSessionPersonaFromAction`)
- *   3. `approval-lease-authority` (`authorizeStateChange` via `authorizeStateChange` with lease spy)
+ *   3. `state-change-approval-authority` (`authorizeStateChange` with the one-request approval ledger)
  *   4. `provider-stream-sanitizer` (`sanitizeProviderStream` + `scrubOutboundProviderRequest`)
  *   5. `persona-secret-needles` (`buildPersonaSecretNeedles` via `VerifyRpcServer` live RPC)
  *   6. `host-minted-oracle-stamps` (`verifyReceipt` + `HostMintedOracle`)
@@ -15,7 +15,7 @@
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserRoute,
@@ -28,10 +28,10 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { newRun } from '../src/domain.ts'
+import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import {
   authorizeStateChange,
-  buildApprovalRequestFacts,
-  type ApprovalLeaseAuthorizer,
+  StateChangeApprovalLedger,
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   admitRefreshTarget,
@@ -54,13 +54,15 @@ import {
   sanitizeProviderStream,
   scrubOutboundProviderRequest,
 } from '../src/server/runtime/llm/provider-stream.ts'
-import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import {
   scanSecurityOptional,
   writeRemovalOnlyBaseline,
 } from '../scripts/check-security-optional.ts'
 import { buildTestBrowserRefreshScopePolicy } from './helpers/browser-session-test-factory.ts'
+import { insertWorker } from './helpers/place-worker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -75,6 +77,7 @@ function makeStubBrowser(capture: {
     capture.launches += 1
     return asAuthBrowserDriver({
       newContext: async () => ({
+        browser: idleBrowserCdp,
         addInitScript: async () => undefined,
         route: async (_pattern, handler) => { capture.routeHandlers.push(handler) },
         routeWebSocket: async () => undefined,
@@ -157,6 +160,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
         () => refreshBrowserSession({
           target,
           timers: liveHostRuntime,
+          beginWrites: () => () => undefined,
           storageState: { cookies: [], origins: [] },
           launchBrowser: makeStubBrowser(capture),
         } as unknown as RefreshBrowserSessionOptions),
@@ -183,7 +187,6 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       requestId: randomUUID(),
       name: 'R3-08 Entry Guard App',
       seeds: [origin],
-      environment: 'public',
     })
     const persona = registerBrowserSessionPersonaFromAction(store, {
       requestId: randomUUID(),
@@ -206,18 +209,14 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
         origins: [],
       },
     })
-    const run = store.setRouteDenylist(
-      store.setEnvironmentMode(
-        store.run(store.createRun(newRun.parse({
+    const run = store.run(
+      store.createRun(newRun.parse({
           requestId: randomUUID(),
           projectId: project.id,
           goal: 'Verify production refresher entry guard',
           capabilityTier: 2,
           approvedPersonaIds: [persona.id],
-        })).id),
-        'staging_isolated',
-      ),
-      ['/admin/danger'],
+        })).id,
     )
 
     const capture = { launches: 0, routeHandlers: [] as Array<(route: AuthBrowserRoute) => Promise<void> | void>, visited: [] as string[] }
@@ -227,22 +226,22 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
     })
     t.after(() => authManager.stopAll())
 
-    const res = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const res = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(res.adapterUsed, 'browser_session')
     assert.equal(capture.launches, 1)
     assert.equal(capture.routeHandlers.length, 1, 'Expected production route guard to be installed')
 
     let aborted = false
     await capture.routeHandlers[0]!({
-      request: () => ({ url: () => `${origin}/admin/danger`, method: () => 'GET', headers: () => ({}) }),
+      request: () => ({ url: () => 'https://elsewhere.example/', method: () => 'GET', headers: () => ({}) }),
       abort: async () => { aborted = true },
       continue: async () => undefined,
     })
-    assert.equal(aborted, true, 'Host-derived ScopePolicy routeDenylist MUST abort denylisted route at production entry')
+    assert.equal(aborted, true, 'Host-derived ScopePolicy MUST abort an origin outside the run at production entry')
 
     // Record a run mutation against /settings -> next refresh via PersonaAuthManager MUST block before launching browser.
     const assignmentId = randomUUID()
-    store.db.insert(assignments).values({
+    insertWorker(store, {
       id: assignmentId,
       runId: run.id,
       phase: 'investigation',
@@ -259,7 +258,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       title: 'Mutated settings',
       objective: 'Test',
       createdAt: Date.now(),
-    }).run()
+    })
     store.db.insert(brokerExchanges).values({
       id: randomUUID(),
       runId: run.id,
@@ -277,13 +276,14 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       respHeaders: {},
       bodyPreview: '{}',
       bodySha256: '0'.repeat(64),
+      extent: 'whole',
       secretMatches: [],
       durationMs: 10,
       createdAt: Date.now(),
     }).run()
 
     await assert.rejects(
-      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id),
+      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id).then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
     assert.equal(capture.launches, 1, 'Browser must not relaunch once verifyPath is mutated by the active run')
@@ -304,7 +304,6 @@ describe('R3-08 entry guard: scope-origin-admission', () => {
       requestId: randomUUID(),
       name: 'Tenant A Project',
       seeds: ['https://tenant-a.vercel.app'],
-      environment: 'public',
     })
     const state: PlaywrightStorageState = {
       cookies: [{
@@ -339,74 +338,26 @@ describe('R3-08 entry guard: scope-origin-admission', () => {
 })
 
 // ============================================================================
-// 3. approval-lease-authority (authorizeStateChange with leaseAuthorizes spy)
+// 3. approval authority (authorizeStateChange)
 // ============================================================================
-describe('R3-08 entry guard: approval-lease-authority', () => {
-  test('production authorizeStateChange invokes leaseAuthorizes and refuses unbounded approvedPatterns without a valid lease', () => {
-    const origin = 'https://app.northstar.example'
-    const facts = buildApprovalRequestFacts({
-      origin: requireCanonicalOrigin(origin),
-      method: 'POST',
-      pathAndQuery: '/api/v1/orders',
-      personaHandle: 'alice',
-      bodyPreview: '{"qty":1}',
-      headers: { 'content-type': 'application/json' },
-      mutationKind: 'http_mutation',
-    })
+describe('R3-08 entry guard: approval authority', () => {
+  test('production authorizeStateChange approves only an exact single-use grant', () => {
+    const origin = requireCanonicalOrigin('https://app.northstar.example')
+    const at = { runId: 'run-r3-08', origin, method: 'POST', pathAndQuery: '/api/v1/orders', scopeRevision: 1 }
+    const headers = { 'content-type': 'application/json' }
+    const context = { personaHandle: 'alice', body: '{"qty":1}', headers, assignmentId: 'worker-1' }
+    const ledger = new StateChangeApprovalLedger()
+    const ask = (over: Partial<Parameters<typeof authorizeStateChange>[0]> = {}) =>
+      authorizeStateChange({ ...at, context, ledger, ...over })
 
-    let leaseSpyCalls = 0
-    const denyingLeaseSpy: ApprovalLeaseAuthorizer = () => {
-      leaseSpyCalls += 1
-      return false
-    }
-
-    const denied = authorizeStateChange({
-      origin: requireCanonicalOrigin(origin),
-      method: 'POST',
-      pathAndQuery: '/api/v1/orders',
-      runId: 'run-r3-08',
-      scopeRevision: 1,
-      context: {
-        personaHandle: 'alice',
-        body: '{"qty":1}',
-        headers: { 'content-type': 'application/json' },
-      },
-      facts,
-      leaseAuthorizes: denyingLeaseSpy,
-      approvedPatterns: [{
-        origin,
-        method: 'POST',
-        pathPattern: '/api/v1/orders',
-        scopeRevision: 1,
-        createdAt: Date.now(),
-      }],
-    })
-
-    assert.equal(leaseSpyCalls, 1, 'authorizeStateChange MUST invoke leaseAuthorizes spy')
-    assert.equal(denied.approved, false, 'Expired/denied lease MUST refuse even when legacy approvedPatterns matches')
-
-    // Missing leaseAuthorizes with only legacy approvedPatterns also fails closed!
-    const missingLease = authorizeStateChange({
-      origin: requireCanonicalOrigin(origin),
-      method: 'POST',
-      pathAndQuery: '/api/v1/orders',
-      runId: 'run-r3-08',
-      scopeRevision: 1,
-      context: {
-        personaHandle: 'alice',
-        body: '{"qty":1}',
-        headers: { 'content-type': 'application/json' },
-      },
-      facts,
-      approvedPatterns: [{
-        origin,
-        method: 'POST',
-        pathPattern: '/api/v1/orders',
-        scopeRevision: 1,
-        createdAt: Date.now(),
-      }],
-    })
-    assert.equal(missingLease.approved, false, 'Legacy approvedPatterns without live leaseAuthorizes MUST fail closed')
+    assert.deepEqual(ask(), { approved: false, via: 'none' }, 'nothing was granted')
+    const headersDigest = computeApprovalHeadersDigest(headers)
+    ledger.grant({ ...at, ...context, headersDigest }, { expiresAt: Date.now() + 60_000 })
+    assert.equal(ask({ context: null }).approved, false, 'a call without its request facts')
+    assert.equal(ask({ context: { ...context, body: '{"qty":2}' } }).approved, false, 'another body')
+    assert.equal(ask({ context: { ...context, assignmentId: 'worker-2' } }).approved, false, 'another worker')
+    assert.deepEqual(ask(), { approved: true, via: 'one_shot' })
+    assert.equal(ask().approved, false, 'the grant is spent')
   })
 })
 

@@ -3,17 +3,19 @@
  * re-exports the public symbols. Local /proc + ps probe, the one-call ssh probe, the fixed probe source for tests and
  * the probe journal event. The probe contract (fields, fixture env) is documented in pool-scheduler.mjs's header.
  */
-import { execFile, spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { accessSync, constants as fsConstants, readFileSync } from 'node:fs'
 import { cpus, freemem, loadavg, totalmem } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import type { Readable } from 'node:stream'
 import { underTestRunner } from './pool-leases.mjs'
-import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
-import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, poolConfigPath } from './pool-registry.mts'
+import {
+  PoolConfigError,
+  loadPoolConfig,
+  poolConfigPath,
+  withCurrentLifecycle,
+} from './pool-registry.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 import { DEFAULT_POOL } from './pool-profiles.mjs'
 import {
@@ -53,9 +55,14 @@ import {
   countHeavyProcesses,
   parseHeavyField,
 } from './pool-heavy-procs.mjs'
-import { SSH_KILL_GRACE_MS, execFilePromise } from './pool-remote-run.mts'
+import { execFilePromise } from './pool-remote-run.mts'
+import { DEFAULT_SSH_TIMEOUT_MS, sshExec } from './pool-ssh-exec.mts'
+import type { SshExec, SshExecResult } from './pool-ssh-exec.mts'
+import { MAC_PROBE_PS_SH, MAC_PROBE_READ_SH } from './host-counters.mts'
+import { CI_BUSY_SH, nodeTrust, sshSession, visibleText } from './tests-only-trust.mts'
 
-export const DEFAULT_SSH_TIMEOUT_MS = 3000
+export { DEFAULT_SSH_TIMEOUT_MS, sshExec }
+export type { SshExec }
 
 type Say = (line: string) => void
 type EnvCheck = (env: NodeJS.ProcessEnv) => boolean
@@ -74,18 +81,6 @@ interface LocalProbeDeps {
   readonly containers?: () => Partial<ContainerActivity>
   readonly cpuSampleMs?: number
 }
-interface SshExecOpts {
-  readonly sshTimeoutMs?: number
-  readonly sshBin?: string
-  readonly sshOpts?: readonly string[]
-}
-interface SshExecResult {
-  readonly code: number | null
-  readonly stdout: string
-  readonly error?: string
-}
-/** The short-lived ssh port (`sshExec`; tests inject a fake). */
-export type SshExec = (host: string, script: string, opts?: SshExecOpts) => Promise<SshExecResult>
 interface OrphanReap {
   readonly say: Say
   readonly claim: (nodes: readonly PoolNodeConfig[]) => Set<string>
@@ -102,6 +97,10 @@ interface RemoteProbeOpts {
 interface PoolProbeOpts {
   readonly nodes?: readonly PoolNodeConfig[]
   readonly sshTimeoutMs?: number
+  /** Called with each node's state as it answers, ahead of the slowest node. */
+  readonly onNode?: (state: PoolNodeState) => void
+  /** Where the fixed probe source is looked up. */
+  readonly env?: NodeJS.ProcessEnv
   readonly deps?: {
     readonly local?: LocalProbeDeps
     readonly exec?: SshExec
@@ -118,6 +117,9 @@ type ProbeFields = Partial<DiskAndContainers & ContainerActivity> & {
   readonly hasClaude: boolean
   readonly hasDocker: boolean
   readonly hasKvm: boolean
+  readonly hasPodman: boolean
+  /** Live scans that need a quiet node (REMOTE_SCAN_LOCKS_SH). */
+  readonly scanLocks: number
   readonly heavyProcs: HeavyCensus | null
   readonly benchmarkProcs?: number | null
   readonly pressure?: FastNodePressure
@@ -220,6 +222,8 @@ export async function probeLocal(
     hasCodex: (deps.codexAvailable ?? localCodexAvailable)(env),
     hasDocker: onPath('docker', env) && (deps.dockerWritable ?? dockerSocketWritable)(env),
     hasKvm: (deps.kvmAvailable ?? localKvmAvailable)(env),
+    hasPodman: onPath('podman', env),
+    scanLocks: 0, // read on remote workers only: a scan never runs on the coordinator host
     heavyProcs: psText == null ? null : countHeavyProcesses(psText),
     benchmarkProcs: benchPsText == null ? null : countBenchmarkProcesses(benchPsText),
     ...(deps.disk ?? probeLocalDiskAndContainers)({ env }),
@@ -230,29 +234,88 @@ export async function probeLocal(
 }
 
 /**
- * Remote probe script (POSIX sh, read-only). The KOVO_POOL_PROBE marker keeps the probe's own command line out of
- * the heavy-process count (REMOTE_HEAVY_PROC_AWK: parity with countHeavyProcesses, scripts/lib/pool-heavy-procs.mjs).
+ * `sl` = scans that asked for a quiet node because their timings are signed off: `~/.cache/kovo/node-locks/<app>.quiet.lock/pid`
+ * names a live process. A plain `<app>.lock` only keeps a second scan of that app away; checks run beside it. The scan's
+ * shell removes its lock on exit; a lock whose process died counts for nothing. ssh hands the probe to the user's login
+ * shell, and zsh (the macOS default) ends a script at a glob without a match: `sh` expands this one.
  */
-export const REMOTE_PROBE_SCRIPT = [
-  'KOVO_POOL_PROBE=1',
-  `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+const REMOTE_SCAN_LOCKS_SH =
+  "sl=$(sh -c '" +
+  'sl=0; for q in "$HOME"/.cache/kovo/node-locks/*.quiet.lock/pid; do [ -r "$q" ] || continue; read -r qp < "$q" || :; ' +
+  'case "$qp" in ""|*[!0-9]*) ;; *) kill -0 "$qp" 2>/dev/null && sl=$((sl + 1));; esac; done; echo "$sl"' +
+  "')"
+
+/** Stdout line of a probe that could not read a value: the node is offline with this reason. */
+const PROBE_FAULT_MARKER = 'KOVO_PROBE_FAULT '
+/** Stdout line of a probe that runs on macOS, printed before anything is read. */
+const PROBE_DARWIN_LINE = 'KOVO_PROBE_SYSTEM darwin'
+/**
+ * What a complete probe exits with on macOS. Released Tailscale versions report exit 0 for every ssh command on a Mac, so
+ * failed tests would look green: each probe of a Mac must bring this code back, or the node is offline
+ * (`ssh_exit_code_lost`).
+ */
+const DARWIN_PROBE_EXIT = 97
+
+const LINUX_PROBE_READ_SH = [
   'read l1 l5 _r < /proc/loadavg',
   'n=$(nproc)',
   "t=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)",
   "a=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)",
-  'c=0; { command -v claude || [ -x "$HOME/.local/bin/claude" ]; } >/dev/null 2>&1 && c=1',
-  'dsock=/var/run/docker.sock; case "$DOCKER_HOST" in unix://*) dsock="${DOCKER_HOST#unix://}";; esac',
-  'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
-  REMOTE_KVM_PROBE_SH,
-  `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
-  `b=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
-  ...REMOTE_DISK_PROBE_SH,
-  REMOTE_FAST_PSI_PROBE_SH,
-  // Fields 13-14: retired avg60 PSI (`-1`); 15: reserved `0` (CODEX-LOCAL-ONLY); fast pressure follows bench.
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} -1 -1 0 $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
+  `ps_tree=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null) || fault ps_failed`,
+  `ps_groups=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null) || fault ps_failed`,
 ].join('; ')
 
-/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [-1 -1 [0 [bench [fast-psi..]]]]]]`. */
+/**
+ * Remote probe script (POSIX sh, read-only). The KOVO_POOL_PROBE marker keeps the probe's own command line out of
+ * the heavy-process count (REMOTE_HEAVY_PROC_AWK: parity with countHeavyProcesses, scripts/lib/pool-heavy-procs.mjs).
+ * Linux reads /proc, macOS its own commands (host-counters.mts); any other system is a fault.
+ */
+const probeScript = (extra: readonly string[]): string =>
+  [
+    'KOVO_POOL_PROBE=1',
+    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    `fault() { echo "${PROBE_FAULT_MARKER}$1"; exit 1; }`,
+    `os=$(uname -s); probe_exit=0; case "$os" in Linux) ${LINUX_PROBE_READ_SH};; ` +
+      `Darwin) echo "${PROBE_DARWIN_LINE}"; probe_exit=${DARWIN_PROBE_EXIT}; ${MAC_PROBE_READ_SH}; ${MAC_PROBE_PS_SH};; ` +
+      '*) fault "unsupported_system_$os";; esac',
+    ...extra,
+    'c=0; { command -v claude || [ -x "$HOME/.local/bin/claude" ]; } >/dev/null 2>&1 && c=1',
+    'dsock=/var/run/docker.sock; case "$DOCKER_HOST" in unix://*) dsock="${DOCKER_HOST#unix://}";; esac',
+    'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
+    REMOTE_KVM_PROBE_SH,
+    'pm=0; command -v podman >/dev/null 2>&1 && pm=1',
+    REMOTE_SCAN_LOCKS_SH,
+    `h=$(printf '%s\\n' "$ps_tree" | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
+    `b=$(printf '%s\\n' "$ps_groups" | awk '${REMOTE_BENCH_PROC_AWK}')`,
+    ...REMOTE_DISK_PROBE_SH,
+    '[ "$os" != Darwin ] || [ "$dk" -ge 0 ] || fault mac_df',
+    REMOTE_FAST_PSI_PROBE_SH,
+    // Field 13: live scan locks; 14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
+    `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} $sl -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
+    'exit "$probe_exit"',
+  ].join('; ')
+export const REMOTE_PROBE_SCRIPT = probeScript([])
+
+/**
+ * The probe of a tests-only Mac also asks its own CI. A running job is `ci_busy`: no new shard until a later probe finds
+ * the machine free. An answer that says neither, a missing command included, is a fault with its exit code.
+ */
+const CI_ASKING_PROBE_SCRIPT = probeScript([
+  CI_BUSY_SH,
+  'case "$ci" in 1) ;; 0) fault ci_busy;; 127) fault ci_busy_missing;; *) fault "ci_busy_exit_$ci";; esac',
+])
+
+/** Why a finished probe call names no usable node, or null. */
+function remoteProbeFault(res: SshExecResult): string | null {
+  const lines = res.stdout.split('\n').map(l => l.trim())
+  const darwin = lines.includes(PROBE_DARWIN_LINE)
+  if (darwin && res.code === 0) return 'ssh_exit_code_lost'
+  const fault = lines.find(l => l.startsWith(PROBE_FAULT_MARKER))
+  if (fault !== undefined) return fault.slice(PROBE_FAULT_MARKER.length)
+  return res.code === (darwin ? DARWIN_PROBE_EXIT : 0) ? null : (res.error ?? 'ssh_failed')
+}
+
+/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [scanLocks -1 [hasPodman [bench [fast-psi..]]]]]]`. */
 export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
   const line = String(stdout).trim().split('\n').at(-1) ?? ''
   const f = line.trim().split(/\s+/)
@@ -273,66 +336,14 @@ export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
     hasClaude: nums[5] === 1,
     hasDocker: nums[6] === 1,
     hasKvm: f.length > 7 ? nums[7] === 1 : false,
+    hasPodman: nums[15] === 1,
+    scanLocks: Math.max(0, nums[13] || 0), // `-1` / absent: a line without the field
     heavyProcs: f.length > 8 ? parseHeavyField(f[8]) : null,
     ...(f.length > 9 ? parseRemoteDiskFields(nums.slice(9, 13)) : {}),
-    // No `hasCodex`: CODEX-LOCAL-ONLY, a remote node never advertises codex (field 15 is a reserved `0`).
+    // No `hasCodex`: CODEX-LOCAL-ONLY, a remote node never advertises codex.
     ...(f.length > 16 ? { benchmarkProcs: parseBenchmarkField(nums[16]) } : {}), // arena-race / experiment-smoke groups
     ...(f.length > 17 ? parseRemotePressureFields(f.slice(17)) : {}), // pool-psi-probe REMOTE_FAST_PSI_FIELDS
   }
-}
-
-/** Run ssh with a hard timeout over the shared per-host mux (gate-ssh-mux.mts). Resolves { code, stdout, error }. */
-export function sshExec(
-  host: string,
-  script: string,
-  opts: SshExecOpts = {},
-): Promise<SshExecResult> {
-  const { sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS, sshBin = process.env.KOVO_SSH_BIN || 'ssh' } = opts
-  const sshOpts = opts.sshOpts ?? sshMuxOpts(sharedSshMux())
-  return new Promise(r => {
-    if (!NODE_NAME_RE.test(host)) {
-      r({ code: null, stdout: '', error: 'invalid_host' })
-      return
-    }
-    const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
-    let child: ChildProcessByStdio<null, Readable, null>
-    try {
-      const argv = [
-        ...sshOpts,
-        '-o',
-        `ConnectTimeout=${connectSec}`,
-        '-o',
-        'BatchMode=yes',
-        '--',
-        host,
-        script,
-      ]
-      child = spawn(sshBin, argv, { stdio: ['ignore', 'pipe', 'ignore'] })
-    } catch (err) {
-      r({ code: null, stdout: '', error: errCode(err) ?? 'spawn_failed' })
-      return
-    }
-    let stdout = ''
-    let settled = false
-    const done = (res: SshExecResult) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      r(res)
-    }
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      done({ code: null, stdout, error: 'timeout' })
-    }, sshTimeoutMs + SSH_KILL_GRACE_MS)
-    timer.unref?.()
-    child.stdout.on('data', c => {
-      if (stdout.length < 4096) stdout += c
-    })
-    child.on('error', err => done({ code: null, stdout, error: errCode(err) ?? 'spawn_failed' }))
-    child.on('close', code =>
-      done({ code, stdout, error: code === 0 ? undefined : `exit_${code}` }),
-    )
-  })
 }
 
 /** Probe one SSH node. A failure marks it offline (`offlineReason`) and never throws. */
@@ -342,30 +353,42 @@ export async function probeRemote(
 ): Promise<PoolNodeState> {
   const started = Date.now()
   const reaper = reap ? await loadOrphanReaper() : null
-  const script = reaper ? reaper.withOrphanReap(REMOTE_PROBE_SCRIPT) : REMOTE_PROBE_SCRIPT // e: reaper rides the probe ssh call
-  const res = await exec(node.host ?? node.name, script, { sshTimeoutMs })
+  const trust = nodeTrust(node)
+  const closed = trust.kind === 'tests-only'
+  const probe = closed && trust.asksCi ? CI_ASKING_PROBE_SCRIPT : REMOTE_PROBE_SCRIPT
+  const script = reaper ? reaper.withOrphanReap(probe) : probe // e: reaper rides the probe ssh call
+  const raw = await exec(node.host ?? node.name, script, {
+    sshTimeoutMs,
+    ...(closed ? { session: sshSession(trust, process.env) } : {}),
+  })
+  const res = closed ? { ...raw, stdout: visibleText(raw.stdout) } : raw
   if (reaper && reap) reaper.reportOrphanReap(node.name, res.stdout, res.error ?? null, reap.say)
-  const parsed = res.code === 0 ? parseRemoteProbe(res.stdout) : null
+  const fault = remoteProbeFault(res)
+  const parsed = fault === null ? parseRemoteProbe(res.stdout) : null
   if (!parsed)
     return {
       ...node,
       online: false,
-      offlineReason: res.error ?? (res.code === 0 ? 'unparseable_probe' : 'ssh_failed'),
+      offlineReason: fault ?? 'unparseable_probe',
       probeMs: Date.now() - started,
     }
   return { ...node, online: true, ...parsed, probeMs: Date.now() - started }
 }
 
 /**
- * Probe every node in parallel. Resolves { probedAt, nodes: [state...] } in pool order.
+ * Probe every node in parallel. Resolves { probedAt, nodes: [state...] } in pool order, each with its lifecycle as of
+ * this probe (`withCurrentLifecycle`): the caller may have loaded `nodes` long ago.
  * deps: { local: probeLocal deps, exec: ssh executor (tests), reap: { claim, runLocal, say } orphan reaper (tests) }.
  */
 export async function probePool({
-  nodes = loadPoolConfig(),
+  nodes: listed = loadPoolConfig(),
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
+  onNode,
+  env = process.env,
   deps = {},
 }: PoolProbeOpts = {}): Promise<{ probedAt: number; nodes: PoolNodeState[] }> {
-  const source = probeSource(process.env)
+  const nodes = withCurrentLifecycle(listed)
+  const source = probeSource(env)
   if (source.kind === 'fixed')
     return { probedAt: Date.now(), nodes: nodes.map(n => fixedProbe(n, source.lines)) }
   const reap = deps.reap ?? (underTestRunner() ? null : await defaultOrphanReap()) // e: rate-limited per node
@@ -380,7 +403,13 @@ export async function probePool({
         : null
     return Promise.all([probeLocal(n, deps.local), local]).then(([state]) => state)
   }
-  const states = await Promise.all(nodes.map(probeOne))
+  const states = await Promise.all(
+    nodes.map(async n => {
+      const state = await probeOne(n)
+      onNode?.(state)
+      return state
+    }),
+  )
   const probedAt = Date.now()
   for (const n of states) if (n.online) appendPoolEvent(probeEvent(n, probedAt))
   return { probedAt, nodes: states }

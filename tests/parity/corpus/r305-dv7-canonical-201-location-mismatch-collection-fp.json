@@ -5,10 +5,11 @@
   "description": "R3-05 rejecting pin (DISTILLED-V7-CANONICAL-201-LOCATION): a nested victim create (`POST /api/v1/workspaces/ws_boreal/records`, `201`, empty body) answers `Location: /api/v1/other_collection/rec_991`. The id is fresh and never reflected, but the segment before it is NOT the `POST`'s trailing collection segment (`records`), so the Location names an object of another collection (or a sibling route), never the created record. The canonical-route extension must not bind it: the probe `GET /api/v1/other_collection/rec_991` returning a record carrying the canary must reject with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

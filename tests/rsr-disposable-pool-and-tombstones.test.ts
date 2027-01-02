@@ -148,6 +148,7 @@ describe('RSR-W0 round-end tombstones', () => {
       fingerprint: 'fp-old',
       creationSeq: 0,
       previous: null,
+      mintedBearer: { kind: 'none' as const },
     }
     core.hostPersonaSessions.set('alice#g1', { kind: 'tombstone', incarnation: ended })
     const r = openRound()
@@ -400,26 +401,24 @@ function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
   return { host, logins }
 }
 
-describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the firstSight binding', () => {
+describe('RSR-W0 real-wire loopback twin: a fresh sign-in keeps the firstSight binding', () => {
   const script = `
-    const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
-    await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+    const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
+    await kovo.user('org_a').fetch('/api/notes/' + created.id);
     const b = await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'org_b'));
-    await kovo.http(b.id, { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-    kovo.bind({ attackerBaseline: await kovo.http(b.id, { method: 'GET', url: '/api/notes' }) });
-    await kovo.diff({ probe: () => kovo.http(b.id, { method: 'GET', url: '/api/notes/' + created.id }) });
+    await b.fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
+    await kovo.control('attackerBaseline', () => b.fetch('/api/notes'));
+    await kovo.probe(() => b.fetch('/api/notes/' + created.id));
   `
   const read = { oracle: 'tenancy_canary', mode: 'read', script } as const
 
-  it('vulnerable: org_b#g0 and org_b#g1 bind the same slot and the kernel confirms', async t => {
+  it('vulnerable: the fresh sign-in reads the owner note, an open policy on one round', async t => {
     const app = await startNotesApp(t)
     const { host, logins } = notesProveHost(app)
     const out = await host.runProofScript(read)
-    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
-    assert.equal(out.confirmed, true)
-    assert.equal(logins.length, 2, 'one fresh upstream sign-in per round')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(logins.length, 1, 'one fresh upstream sign-in per round')
     assert.match(logins[0]!, /#g0$/)
-    assert.match(logins[1]!, /#g1$/)
   })
 
   it('clean twin: the fresh sign-in is denied the owner note, the round rejects (0 FP)', async t => {

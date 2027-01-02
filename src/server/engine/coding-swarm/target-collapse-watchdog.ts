@@ -1,20 +1,38 @@
 /**
  * Target surface collapse watchdog (Harness Law #3: an append-only raw host fact, never a gate or cage). It folds every
- * floor send and explore-round exchange: when >= 3 distinct GET paths a persona saw answer 2xx flip, for that persona,
- * to 3xx / 403 / 404 / 5xx after an accepted (2xx / 3xx) non-GET exchange, it attributes the mutation the most flips
- * straddle: a structural wire transition, never a route, framework or wordlist read. In-memory, run-scoped state.
+ * floor send, and every explore-round exchange the live target answered: when >= 3 distinct GET paths a persona saw
+ * answer 2xx flip, for that persona, to 3xx / 403 / 404 / 5xx after an accepted (2xx / 3xx) non-GET exchange, it
+ * attributes the mutation the most flips straddle: a structural wire transition, never a route, framework or wordlist
+ * read. In-memory, run-scoped state.
  */
 import { isStrictSafeMethod } from '../../core/http/crud-methods.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { RecordedExchange } from './fact-evidence-basis.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 
-export type CollapseExchange = Pick<ExploreScriptExchange, 'persona' | 'method' | 'path' | 'status'>
+/** One observed exchange (`exchangeId`: `null` when the host stamped none). */
+export type CollapseExchange = Pick<
+  ExploreScriptExchange,
+  'persona' | 'method' | 'path' | 'status'
+> & { readonly exchangeId: string | null }
 /** An accepted non-GET exchange (query-free path), numbered in observation order. */
-export type CollapseMutation = Omit<CollapseExchange, 'status'> & { readonly seq: number }
+export type CollapseMutation = Omit<CollapseExchange, 'status' | 'exchangeId'> & {
+  readonly seq: number
+}
 export interface TargetSurfaceCollapse {
   readonly mutation: CollapseMutation
   /** Distinct query-free paths that answered 2xx before `mutation` and fail after it, in flip order. */
   readonly paths: readonly string[]
+  /** The stamped exchanges that show it: the mutation, then each flip. */
+  readonly exchanges: readonly CitedExchange[]
+}
+type CitedExchange = RecordedExchange & { readonly exchangeId: string }
+/** An accepted mutation and its exchange (`null`: unstamped). */
+interface Trigger {
+  readonly mutation: CollapseMutation
+  readonly at: CitedExchange | null
 }
 type Count = (name: string) => void
 
@@ -32,8 +50,11 @@ export function createTargetCollapseWatchdog(
 ) {
   const origin = new URL(target).origin
   /** Persona+path keys whose latest GET answered 2xx -> the first accepted mutation observed since. */
-  const healthy = new Map<string, CollapseMutation | null>()
-  const flipped = new Map<string, { path: string; trigger: CollapseMutation; seq: number }>()
+  const healthy = new Map<string, Trigger | null>()
+  const flipped = new Map<
+    string,
+    { path: string; trigger: Trigger; seq: number; at: CitedExchange | null }
+  >()
   let seq = 0
   let emittedSeq = -1
   let current: TargetSurfaceCollapse | null = null
@@ -41,9 +62,13 @@ export function createTargetCollapseWatchdog(
     let best: TargetSurfaceCollapse | null = null
     const flips = [...flipped.values()]
     for (const m of new Set(flips.map(f => f.trigger))) {
-      const straddle = flips.filter(f => f.trigger.seq <= m.seq && f.seq > m.seq)
+      const { mutation } = m
+      const straddle = flips.filter(
+        f => f.trigger.mutation.seq <= mutation.seq && f.seq > mutation.seq,
+      )
       const paths = [...new Set(straddle.map(f => f.path))]
-      if (paths.length > (best?.paths.length ?? 0)) best = { mutation: m, paths }
+      const exchanges = [m.at, ...straddle.map(f => f.at)].filter(at => at !== null)
+      if (paths.length > (best?.paths.length ?? 0)) best = { mutation, paths, exchanges }
     }
     current = best !== null && best.paths.length >= COLLAPSE_DISTINCT_PATHS ? best : null
     if (current === null || current.mutation.seq === emittedSeq) return
@@ -56,8 +81,13 @@ export function createTargetCollapseWatchdog(
     if (!URL.canParse(ex.path, target)) return
     const url = new URL(ex.path, target)
     const path = `${url.origin === origin ? '' : url.origin}${url.pathname}`
+    const canonical = toCanonicalOrigin(url.origin)
+    const at =
+      ex.exchangeId === null || canonical === null
+        ? null
+        : { exchangeId: ex.exchangeId, origin: canonical, op: `${method} ${url.pathname}` }
     if (!isStrictSafeMethod(method) && ex.status >= 200 && ex.status < 400) {
-      const m = { method, path, persona: ex.persona, seq }
+      const m = { mutation: { method, path, persona: ex.persona, seq }, at }
       // A path the mutation itself wrote is no collapse baseline: only collateral paths count.
       for (const [key, trigger] of healthy)
         if (key.endsWith(`\0${path}`)) healthy.delete(key)
@@ -75,7 +105,7 @@ export function createTargetCollapseWatchdog(
     const trigger = healthy.get(key)
     healthy.delete(key)
     if (trigger === undefined || trigger === null) return // never 2xx, or no mutation since
-    flipped.set(key, { path, trigger, seq })
+    flipped.set(key, { path, trigger, seq, at })
     settle()
   }
   const dispose = (): void => {
@@ -117,11 +147,16 @@ export function bindTargetCollapseWatchdog(
   const w = createTargetCollapseWatchdog(target, c => {
     counter('target_collapse.detected')
     const fact = renderTargetSurfaceCollapse(c, counter)
-    board.postFact(
+    // A round's exchanges reach the run ledger only after this observer, so the watchdog reads those it saw itself.
+    const seen = new Map(c.exchanges.map(x => [x.exchangeId, x]))
+    const post = board.postFact(
       hostId,
       `[host] ${fact}: the target state changed under the run.`,
       UNANCHORED_LEAD,
+      { kind: 'wire', exchangeIds: [...seen.keys()] },
+      id => seen.get(id) ?? null,
     )
+    if (post.kind === 'refused') counter('target_collapse.fact_refused')
   })
   watchdogs.set(board, w)
   /** The runtime with direct sends + explore rounds folded into the watchdog (results untouched). */
@@ -129,12 +164,14 @@ export function bindTargetCollapseWatchdog(
     const { broker: b, kernel: k } = rt
     const send: KovoScanRuntime['broker']['send'] = async (persona, req) => {
       const res = await b.send(persona, req)
-      w.observe({ persona, method: req.method, path: req.url, status: res.status })
+      const exchangeId = res.headers[EXCHANGE_ID_HEADER] ?? null
+      w.observe({ persona, method: req.method, path: req.url, status: res.status, exchangeId })
       return res
     }
     const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async input => {
       const outcome = await k.runExploreScript(input)
-      for (const ex of outcome.exchanges) w.observe(ex)
+      // A fork is a copy of its own: what changes in it says nothing about the shared target.
+      for (const ex of outcome.exchanges) if (ex.universe.kind === 'canonical') w.observe(ex)
       return outcome
     }
     const broker = { send, factLogCount: () => b.factLogCount() }

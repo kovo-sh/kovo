@@ -31,6 +31,9 @@
     "RedactedWireBody": {
       "ownerFile": "src/server/core/redact/redact-heuristic.ts"
     },
+    "ShownText": {
+      "ownerFile": "src/server/app/export/reproduction/shown-text.ts"
+    },
     "KernelConfirmedVerdict": {
       "ownerFile": "src/server/kernel/spi.ts",
       "minter": "mintKernelConfirmedVerdict",
@@ -90,9 +93,6 @@
     "ConfirmedPremise": {
       "ownerFile": "src/server/kernel/causal/premise-chain.ts"
     },
-    "RoleOrderProof": {
-      "ownerFile": "src/server/kernel/causal/role-order-witness.ts"
-    },
     "NonEmptyString": {
       "ownerFile": "src/server/kernel/causal/wire-effect-witness.ts"
     },
@@ -104,11 +104,6 @@
     "PolicyCorroboratedVerdict": {
       "ownerFile": "src/server/verify/policy-corroboration/verdict.ts",
       "tier": "judged",
-      "ciExitPolicy": 0
-    },
-    "SourceEvidencedVerdict": {
-      "ownerFile": "src/server/verify/policy-corroboration/tier3-verdict-mint.ts",
-      "tier": "source_evidenced",
       "ciExitPolicy": 0
     },
     "HostVerifiedPremise": {
@@ -125,6 +120,9 @@
     },
     "S0EpochId": {
       "ownerFile": "src/server/core/ids/state-plane.ts"
+    },
+    "AdmittedJob": {
+      "ownerFile": "src/server/orchestration/active-jobs.ts"
     }
   }
 }

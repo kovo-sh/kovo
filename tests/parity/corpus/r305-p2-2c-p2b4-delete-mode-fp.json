@@ -5,7 +5,7 @@
   "description": "P2-2C P-2b-4 delete-mode counterexample (synthetic). Tenant-B's delete of a tenant-A note is served and the owner's identical post-delete read is a wire `404`, but between the owner's live pre-delete read and that readback the owner itself submitted a form delete of the same note (`POST /api/notes/note_p4/delete`, a same-origin `303` Post-Redirect-Get). Any unrefused write in the [anchor, readback] window may have removed the object, so the `404` is not attributed to tenant-B's request. The causal `tenancy_canary` delete mode rejects with `grant_window_intruded` (quiet window).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

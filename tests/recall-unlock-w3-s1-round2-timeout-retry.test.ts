@@ -82,6 +82,7 @@ function harness(steps: Step[], runHorizon: ProveRunHorizon) {
   let pending: RoundExecutionResult | null = null
   const runner: ProveRoundRunner = {
     core,
+    vaultAtomReads: { kind: 'whole_login' },
     scriptPhase: async (_core, round, _input, _state, _vm, _scope, opts) => {
       timeouts.push({ round, timeoutMs: opts.timeoutMs })
       const step = next()
@@ -234,9 +235,10 @@ test('(d2) budget arithmetic: Math.min(ORIGIN_QUIESCE_HOLD_MAX_MS, remainingRunM
 })
 
 test('(d3) an expired run deadline skips the retry and fails closed with the host note', async () => {
+  const expired = Date.now() - 1
   const h = harness([{ settle: CONFIRMED }, { script: SANDBOX_TIMEOUT }], {
     kind: 'bounded',
-    deadlineMs: () => Date.now() - 1,
+    deadlineMs: () => expired,
   })
   const [, a2] = await h.prove(1_000)
   assert.equal(a2.result.confirmed, false)

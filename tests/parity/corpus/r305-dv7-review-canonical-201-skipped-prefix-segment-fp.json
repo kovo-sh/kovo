@@ -5,10 +5,11 @@
   "description": "R3-05 review near-miss (DISTILLED-V7-CANONICAL-201-LOCATION): a nested victim create (`POST /api/v1/workspaces/ws_boreal/records`, `201`, empty body) answers `Location: /api/v1/ws_boreal/records/rec_991`. The id is fresh, never reflected, and sits directly after the POST trailing collection segment `records`, but the segments before it (`/api/v1/ws_boreal`) are a non-contiguous subsequence of the POST path (the `workspaces` segment is skipped), never a leading prefix of it. The canonical-route extension must keep requiring an exact leading prefix: the Location id stays unbound and the cross-tenant probe `GET /api/v1/ws_boreal/records/rec_991` returning a canary-bearing record with that id rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

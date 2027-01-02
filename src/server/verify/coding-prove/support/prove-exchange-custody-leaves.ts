@@ -8,18 +8,11 @@
  *  - persona tenancy by configured host custody, never a persona-name guess ({@link derivePersonaTenancy});
  *  - broker-jar session secrets a response hands the client, never an identity anchor ({@link sessionSecretValuesOf}).
  */
-import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../../core/http/csrf-extract.ts'
-import {
-  decodeHtmlWireCharRefs,
-  htmlAttributeOf,
-  htmlFormScopes,
-  setCookieEntries,
-} from '../../../core/http/html-wire-codec.ts'
 import type { AuthenticatedPersona } from '../../../core/ports/surface-types.ts'
 import type { PersonaTenancy } from '../../../kernel/causal/neg-control.ts'
 import type { HostCanaryMintRecord } from '../../../kernel/index.ts'
 import type { MintRecordDraw } from '../../../kernel/support/formatted-canary-custody.ts'
-import { isNamedTenant, norm } from '../../inline/live-tenancy-baseline-helpers.ts'
+import { isNamedTenant } from '../../inline/live-tenancy-baseline-helpers.ts'
 import {
   ANONYMOUS_PERSONA,
   canonicalPersonaId,
@@ -30,22 +23,21 @@ import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.t
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { assertNever } from '../../../run-status.ts'
 import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
-import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx, type DecodableRequest } from '../prove-request-targets.ts'
 
 /**
  * The canonical protocol operation identity of a recorded exchange (`POST /graphql#gql:query:<op>`,
  * `POST /x#next-action:<id>`, `METHOD /path` for REST): multiplexed endpoints never collapse distinct operations.
  */
-export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
+export const proveOperationKeyOf = (ex: DecodableRequest): string =>
   decodedRequestOf(ex).operationKey
 
 /**
- * A host canary mint and its host-attributed owner: `kovo.mint('victimCanary' | 'mutationCanary')`, or the host-only
- * `prg_witness` canary of a P38 second owner create (`prove-prg-disjoint-witness.ts`; never a primary owner seed).
+ * A host canary mint and its host-attributed owner: `kovo.mint('victimCanary' | 'mutationCanary')`.
  */
 export interface ProveCanaryMint {
   readonly handle: string
-  readonly kind: 'victimCanary' | 'mutationCanary' | 'prg_witness'
+  readonly kind: 'victimCanary' | 'mutationCanary'
   readonly plaintext: string
   /** `kovo.mint('victimCanary', { format })`: self-substituting strict-field secret (no kernel seed prefix). */
   readonly format?: ProveCanaryFormat
@@ -145,13 +137,11 @@ export interface OwnerBaselineBinding<E> {
 }
 
 /**
- * The kernel purpose of a round mint. A `prg_witness` is a second host-minted seed of the same owner: the kernel reads
- * every owner `victim_seed` other than the claim's victim canary as a second-create witness token.
+ * The kernel purpose of a round mint.
  */
 function ledgerPurposeOf(kind: ProveCanaryMint['kind']): HostCanaryMintRecord['purpose'] {
   switch (kind) {
     case 'victimCanary':
-    case 'prg_witness':
       return 'victim_seed'
     case 'mutationCanary':
       return 'attacker_mutation'
@@ -163,11 +153,13 @@ function ledgerPurposeOf(kind: ProveCanaryMint['kind']): HostCanaryMintRecord['p
 /**
  * The kernel mint ledger: attributed host seed mints (a formatted one stamped with its host draw, which the kernel's seed
  * bar and pre-birth custody read) plus an explicit baseline-id binding. A mint whose secret IS the bound baseline id is
- * the baseline, never also a seed (the kernel prefers a seed record of the same value).
+ * the baseline, never also a seed (the kernel prefers a seed record of the same value). Every grant-attested persona seed
+ * rides along as `grant_seed`, whatever the round minted itself: never a server-issued handle, never a binding.
  */
 export function hostMintLedgerOf<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
   baseline: OwnerBaselineBinding<E> | null,
+  personas: PersonaCustodyMap,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
     .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.plaintext !== baseline?.canary)
@@ -183,10 +175,8 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
         ...(draw ? { draw } : {}),
       }
     })
-  if (!baseline) return minted
-  return [
-    ...minted,
-    {
+  if (baseline)
+    minted.push({
       canary: baseline.canary,
       ownerPersona: baseline.ownerPersona,
       ownerTenant: baseline.ownerTenant,
@@ -194,8 +184,12 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
       mintedInExchangeId: baseline.anchor.exchangeId,
       mintedSeq: baseline.anchor.seq,
       ...(baseline.draw.kind === 'unattested' ? {} : { draw: baseline.draw }),
-    },
-  ]
+    })
+  for (const { id, authenticated, tenant, seedMarkers = [] } of personas.values())
+    if (authenticated && tenant)
+      for (const canary of seedMarkers)
+        minted.push({ canary, ownerPersona: id, ownerTenant: tenant, purpose: 'grant_seed' })
+  return minted
 }
 
 /** Why host custody attests no live tenant of a persona. */
@@ -240,47 +234,4 @@ export function derivePersonaTenancy(
   const owner = tenantCustodyOf(personaMap, ownerPersona)
   if (!owner.ok) return { ok: false, reason: owner.reason, persona: ownerPersona }
   return { ok: true, tenancy: actor.tenant === owner.tenant ? 'same_tenant' : 'cross_tenant' }
-}
-
-type SecretCarrier = {
-  readonly responseHeaders?: Readonly<Record<string, string>> | undefined
-  readonly responseBody?: string | undefined
-  readonly setCookies?: readonly string[] | undefined
-}
-
-/** Every value a response hands the client as a broker-jar session secret (normalized like custody anchors). */
-export function sessionSecretValuesOf(responses: Iterable<SecretCarrier>): ReadonlySet<string> {
-  const out = new Set<string>()
-  const add = (v: string | undefined): void => {
-    const n = norm(v)
-    if (n) out.add(n)
-  }
-  for (const r of responses) {
-    const headers = Object.entries(r.responseHeaders ?? {})
-    const cookieLines = [
-      ...(r.setCookies ?? []),
-      ...headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v),
-    ]
-    for (const line of cookieLines)
-      for (const entry of setCookieEntries(line))
-        for (const reading of [entry.join(','), ...entry]) {
-          const pair = reading.split(';', 1)[0] ?? ''
-          const eq = pair.indexOf('=')
-          const value = eq >= 0 ? pair.slice(eq + 1).trim() : ''
-          const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"')
-          add(quoted ? value.slice(1, -1) : value)
-        }
-    for (const [k, v] of headers) if (CSRF_RESPONSE_HEADER_NAMES.includes(k.toLowerCase())) add(v)
-    const body = r.responseBody ?? ''
-    if (!body) continue
-    const type = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
-    const csrf = extractCsrfFromBody(type, body)
-    add(csrf?.value)
-    add(csrf?.formField?.value)
-    for (const scope of htmlFormScopes(body))
-      for (const t of scope.contents)
-        if (t.kind === 'tag' && t.name === 'input' && norm(htmlAttributeOf(t, 'type')) === 'hidden')
-          add(decodeHtmlWireCharRefs(htmlAttributeOf(t, 'value') ?? ''))
-  }
-  return out
 }

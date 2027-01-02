@@ -23,14 +23,12 @@ import {
   codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
-  readGraphSourceFiles,
   renderHeaderHeads,
   runCodeGraphQuery,
 } from '../../discovery/code-graph/index.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
-import type { CodeGraphIndexRead } from './code-graph-frontier.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CODE_GRAPH_DB_FILE,
@@ -143,13 +141,13 @@ export async function stageCodeGraph(
   }
 }
 
-/** The plane's published graph summary text, or `null` while no graph is ready (black-box run, build pending / failed). */
+/** The plane's published graph summary text, or `null` while no graph is ready (build pending / failed). */
 function readCodeGraphSummary(planeHostDir: string): string | null {
   const path = join(planeHostDir, CODE_GRAPH_SUMMARY_FILE)
   return existsSync(path) ? readFileSync(path, 'utf8') : null
 }
 
-function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
+export function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
   const summary = readCodeGraphSummary(planeHostDir)
   if (summary !== null) return { kind: 'ready', summary }
   const path = join(planeHostDir, CODE_GRAPH_STATUS_FILE)
@@ -185,36 +183,6 @@ function readyOpeningLine(plane: RunSharedPlane, summary: string): string {
     `decorated <Name> | sql "<SELECT>" (host builtin, read-only; --help); summary: ` +
     `${plane.mountedAt}/${CODE_GRAPH_SUMMARY_FILE}`
   return `${pointer}\n${summary.trimEnd()}`
-}
-
-/**
- * The source files the plane's graph holds or has no grammar for (`CodeGraphFrontier`); an unreadable graph is
- * counted and reads as `none`.
- */
-export function readCodeGraphIndex(
-  planeHostDir: string,
-  bump: (name: string) => void,
-): CodeGraphIndexRead {
-  try {
-    const status = codeGraphStatus(planeHostDir)
-    switch (status.kind) {
-      case 'pending':
-        return { kind: 'pending' }
-      case 'absent':
-      case 'failed':
-        return { kind: 'none' }
-      case 'ready':
-        return {
-          kind: 'ready',
-          files: readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)),
-        }
-      default:
-        return assertNever(status, 'code graph status')
-    }
-  } catch {
-    bump('surface.code_graph.index_unreadable')
-    return { kind: 'none' }
-  }
 }
 
 /** Render one query result like a shell call: stdout, then the frontier / diagnostics under `[stderr]`. */

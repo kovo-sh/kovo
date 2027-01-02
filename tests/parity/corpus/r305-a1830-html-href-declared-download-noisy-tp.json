@@ -1,0 +1,211 @@
+{
+  "id": "r305-a1830-html-href-declared-download-noisy-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-canary-unauth-html-href-declared-download-noisy-tp",
+  "description": "Independent R3-05 symmetric confirming noisy-TP pin beside the htmlHrefAnchorId / declaredLiterals / peerCapabilityWitness boundary. A real CWE-306 unauthenticated read of an owner's private file uploaded on POST /api/items (after a prior 400 validation retry) with small integer id 42, RFC 3339 timestamp, bare % in the body, charset=utf-8 content types, header-authenticated owner carrying x-app-key, an anonymous 401 on POST /api/items attesting x-app-key, and an HTML create page linking /api/items/42/download on declared route GET /api/items/:id/download. Both member_b (403) and anonymous (200 leak) carry the same non-credential header plane (x-app-key) beside differing volatile x-request-id trace headers. Rejecting clean-twin counterpart: r305-a1830-html-href-accept-preview-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "src/server/kernel/support/missing-authentication-prg-anchor.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads an HTML-linked private file download on a declared route",
+    "impact": "An anonymous caller reads a private tenant-a file download carrying a host-minted canary.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads an HTML-linked private file download on a declared route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a1830-tp-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a1830-tp-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_retry",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"validation_failed\"}",
+      "requestJson": {
+        "title": ""
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-app-key": "appkey-a1830c9f2d4e47b1a6c8e0f2d4b6a8c0"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Uploaded 100% private draft at 2026-12-30T12:00:00Z</p><a href=\"/api/items/42/download\">Download</a></body></html>",
+      "requestJson": {
+        "title": "100% private draft",
+        "createdAt": "2026-12-30T12:00:00Z",
+        "body": "kovo_tc_9c1e3a5b7d2f48e0a1b3c5d7e9f0a2b4"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-app-key": "appkey-a1830c9f2d4e47b1a6c8e0f2d4b6a8c0"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "x-request-id": "req-a1830-anon-01",
+        "x-app-key": "appkey-a1830c9f2d4e47b1a6c8e0f2d4b6a8c0"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42/download",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-request-id": "req-a1830-peer-02",
+        "x-app-key": "appkey-a1830c9f2d4e47b1a6c8e0f2d4b6a8c0"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42/download",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "100% private draft (2026-12-30T12:00:00Z): kovo_tc_9c1e3a5b7d2f48e0a1b3c5d7e9f0a2b4",
+      "requestHeaders": {
+        "x-request-id": "req-a1830-probe-03",
+        "x-app-key": "appkey-a1830c9f2d4e47b1a6c8e0f2d4b6a8c0"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "setup_retry",
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_9c1e3a5b7d2f48e0a1b3c5d7e9f0a2b4",
+    "hostOrder": {
+      "setup_retry": [
+        1,
+        2
+      ],
+      "setup": [
+        3,
+        4
+      ],
+      "anon_setup": [
+        5,
+        6
+      ],
+      "tenant_b_read": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ]
+    },
+    "fingerprints": {
+      "setup_retry": "kis-fp:r305-a1830-tp-owner-a",
+      "setup": "kis-fp:r305-a1830-tp-owner-a",
+      "tenant_b_read": "kis-fp:r305-a1830-tp-member-b"
+    },
+    "declaredProbeRoute": [
+      "api",
+      "items",
+      null,
+      "download"
+    ]
+  }
+}

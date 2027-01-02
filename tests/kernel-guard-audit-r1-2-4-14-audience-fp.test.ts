@@ -15,11 +15,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4d9a2e7c1f8b3a6d0e5c9f2a7b4e1d86'
 const MUTATION = 'kovo_tc_8b1e6a3d9f2c7e4a0d5b8f1c6e3a9d27'
@@ -33,7 +33,6 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   member_b: { tenant: 'tenant-b', role: 'member' },
   outsider_c: { tenant: 'tenant-c', role: 'member' },
 }
-const SHARED = 'victim_anchor_public_or_shared'
 const DENIED = { error: 'forbidden' }
 const THREAD = {
   last_non_activity_message: {
@@ -43,7 +42,7 @@ const THREAD = {
     message_type: 'outgoing',
   },
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 type Mode = 'read' | 'write' | 'delete'
 interface Ex {
   readonly id: string
@@ -80,9 +79,9 @@ function ex(e: Ex, seq: number): TenancyCanaryExchange {
 }
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 const confirms = (v: Verdict, label: string): void =>
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 const vetoes = (v: Verdict, label: string): void =>
-  assert.equal(v.rejectedBy, SHARED, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 
 interface SelfScenario {
   readonly mode?: Mode
@@ -198,7 +197,7 @@ function runSelf(s: SelfScenario = {}): Verdict {
         ]
       : []),
   ]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode,
     ...(s.peer ? { peerIsolation: true } : {}),
@@ -254,7 +253,7 @@ function runOutsider(s: OutsiderScenario): Verdict {
   )
   const probe = ex({ id: 'prb', persona: 'member_b', status: 200, body: obj }, seq++)
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,

@@ -5,7 +5,7 @@
   "description": "R3-05 review of R305-C10-CLIFF2 rejecting bypass pin. The public landing page links an opaque public code before any issuer acted (`publicBeforeIssue`), and the owner's link listing issues the same code. The prober reads its own profile id. A sibling worker's anonymous, credential-less, fulfilled (2xx, no cookie / redirect, no mailbox) read then fetches the public link with the prober's own id appended as a query value, binding the prober to the code without any credential plane, before the second tenant reads the object. Exempting a fulfilled credless read for its public token alone (not the exact URL a public page linked) would confirm this cross-tenant read. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts"
     ],
     "classes": [
       "bola",

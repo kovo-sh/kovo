@@ -11,6 +11,7 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -194,6 +195,50 @@ describe('POOL-HEADROOM-PESSIMISM: settled I/O-bound groups leave steady state t
   })
 })
 
+describe('docker clients that only wait for a container', () => {
+  // `pid ppid pgid stat age args`, as both probes list them: 24 attached sandboxes and 4 `docker start` wrappers.
+  const attached = Array.from(
+    { length: 24 },
+    (_, i) =>
+      `${600 + i} 1 ${600 + i} Ssl 1362 docker container start --attach --interactive kovo-${i}`,
+  )
+  const wrapped = Array.from(
+    { length: 4 },
+    (_, i) =>
+      `${700 + i} 1 ${700 + i} S 58821 /bin/sh /tmp/x${i}/.kovo/runtime/docker/bin/docker start b`,
+  )
+  const censusOf = (lines: readonly string[]) => {
+    const text = lines.join('\n')
+    const inJs = pool.countHeavyProcesses(text)
+    const awk = spawnSync('awk', ['-v', 'by=1', pool.REMOTE_HEAVY_PROC_AWK], {
+      input: text,
+      encoding: 'utf8',
+    })
+    assert.deepEqual(pool.parseHeavyField(awk.stdout.trim()), inJs, awk.stderr)
+    return inJs
+  }
+
+  it('28 idle ones leave an idle worker open', () => {
+    const heavyProcs = censusOf([...attached, ...wrapped])
+    assert.equal(heavyProcs.dockerClient, 28)
+    const idle = node('kovo-worker-1', { nproc: 32, load1: 2, heavyProcs })
+    assert.equal(pool.computeHeadroom(idle).heavyBurstCores, 0)
+    assert.equal(pool.selectNode([idle], 'pre-enqueue-check').node, 'kovo-worker-1')
+  })
+
+  it('a build keeps its lasting reserve, and a client just started its launch burst', () => {
+    const builds = [
+      'docker build .',
+      'docker buildx bake',
+      'docker compose -f a.yml up --build',
+      'docker-compose up',
+    ]
+    const census = censusOf(builds.map((args, i) => `${800 + i} 1 ${800 + i} Sl 600 ${args}`))
+    assert.deepEqual([census.docker, census.kindCores.docker], [4, 4])
+    assert.equal(censusOf(['900 1 900 Sl 0 docker run --rm x']).kindCores.dockerClient, 2)
+  })
+})
+
 describe('(b) 45s decay-only launch reservation', () => {
   it('CPU weight decays linearly from 100% at t=0 to 0% at 45s; RAM keeps its ramp residual', () => {
     assert.equal(pool.LAUNCH_CPU_DECAY_MS, 45_000)
@@ -213,6 +258,7 @@ describe('(b) 45s decay-only launch reservation', () => {
       gateCoresLeased: 8,
       gateCoresLaunch: 8,
       cpuFloorJobs: 0,
+      mergeGates: 1,
     })
     assert.equal(at(22_500).cores, 4)
     const settled = at(45_000)
@@ -445,6 +491,19 @@ describe('(e) pickWithLeases shares the pool-leases transaction', () => {
     assert.equal(pick({ excludeNode: 'w1.internal' }).decision.node, 'kovo-worker-2')
     assert.equal(pick({ nodeName: 'local' }).decision.node, 'local')
     assert.equal(pick({ nodeName: 'kovo-worker-9' }).decision.action, 'wait')
+    // Several pins: the first in the order given that admits the job, however idle a later one is; never another node.
+    const among = (...names: string[]) =>
+      pick(
+        pool.parseCliArgs([
+          'pick',
+          '--job',
+          'merge-gate',
+          ...names.flatMap(n => ['--node-name', n]),
+        ]),
+      )
+    assert.equal(among('kovo-worker-2', 'kovo-worker-1').decision.node, 'kovo-worker-2')
+    assert.equal(among('kovo-worker-9', 'kovo-worker-1').decision.node, 'kovo-worker-1')
+    assert.equal(among('kovo-worker-8', 'kovo-worker-9').decision.action, 'wait')
     assert.throws(
       () => pool.parseCliArgs(['pick', '--job', 'merge-gate', '--exclude-node', 'a b']),
       /invalid node name/,
@@ -541,6 +600,12 @@ describe('merge-gate placement: bounded wait + lease heartbeat', async () => {
       deps,
     )
     assert.deepEqual([hard.reason, clock], ['no_eligible_node', 0])
+    // A remote-only gate has no local fallback: it waits the bound out, so its uncharged re-queues never spin.
+    const remoteOnly = await mgp.pickWithBoundedWait(
+      async () => ({ action: 'wait', reason: 'no_eligible_node' }),
+      { ...deps, fallback: 'none' },
+    )
+    assert.deepEqual([remoteOnly.reason, clock], ['no_eligible_node', 60_000])
   })
 
   it('the heartbeat renews until the lease is gone, then stops', async () => {
@@ -647,6 +712,6 @@ describe('node-role slice caps + low-priority background sync', async () => {
 
   it('merge-queue-daemon gates with --remote-gate auto by default', () => {
     const opts = daemon.parseArgs(['--once'])
-    assert.equal(opts.remoteGate, process.env.KOVO_MERGE_REMOTE_GATE || 'auto')
+    assert.equal(opts.remoteGate, 'auto')
   })
 })

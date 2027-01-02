@@ -5,9 +5,10 @@
   "description": "R3-05 independent-review rejecting FP pin (DRV002-TENANCY-VISIBILITY-WIRE-REFUTE). Cross-tenant read: the tenant-A owner creates a folder and the server reports a share-stem boolean the owner never sent (`is_shared: true`: the folder is shared with a recipient set the record does not list). Before the probe, an anonymous read of the folder gets 401, and a THIRD-tenant member replays the probe's exact read and gets 403, then reads its own folders with 2xx (live session). The tenant-B member then reads the folder and gets it. The DRV002 outsider witness refuted every unsent anchor boolean, so the share flag was stripped and the lexical shared-anchor veto dropped. A third-party denial only shows the folder is not open to every signed-in user; it cannot rule out that tenant B is one of the unlisted share recipients (I3, pmr-6a621b81fdb4). Share, guest, invite, grant, collab and link-stem flags, and peer (same-tenant) rounds, therefore stay under the lexical veto, and this rejects with `victim_anchor_public_or_shared`. Clean twin: a server-defaulted recipient-free `is_restricted: false` under the same controls confirms (tests/kernel-tenancy-visibility-outsider-refute.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

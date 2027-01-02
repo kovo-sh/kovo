@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
-import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 import {
   crossSiteSeedCookies,
   openCrossSiteLiveOrigin,
@@ -24,7 +24,8 @@ import {
   launchPlaywrightChromium,
 } from '../../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../../src/server/boundary/custody/vault-bundle.ts'
-import type { Grant } from '../../src/server/boundary/transport/broker.ts'
+import { custodyCookieOfRecord } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
+import { type Grant, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
@@ -132,7 +133,8 @@ function hostFor(app: App, cookies: PersonaCookieRecord[]) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
+      open: req =>
+        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, new RequestBroker()),
     },
   }
   return createCodingProveHost({
@@ -166,11 +168,9 @@ const script = (page: string, extra = ''): string => `
     await page.goto(xs.origin)
     ${extra}
   }
-  await kovo.diff({
-    observe: () => owner.fetch('/api/me'),
-    control: () => visit(anon),
-    probe: () => visit(owner),
-  })
+  const observe = () => owner.fetch('/api/me')
+  await kovo.control(() => visit(anon), { observe })
+  await kovo.probe(() => visit(owner), { observe })
 `
 const FORM_POST = script(
   '`<form method="POST" action="${kovo.origin}/settings/email"><input name="email" value="${email}"></form>' +
@@ -222,7 +222,10 @@ describe('browser_csrf on a CHIPS Partitioned session (real Chromium)', () => {
       const native = await browser.newContext()
       await (await native.newPage()).goto(`${app.origin}/login`)
       const seeded = await browser.newContext()
-      const { seeds } = crossSiteSeedCookies(issuedCookies(app.origin), new URL(app.origin))
+      const { seeds } = crossSiteSeedCookies(
+        issuedCookies(app.origin).map(custodyCookieOfRecord),
+        new URL(app.origin),
+      )
       await seeded.addCookies([...seeds])
       const stored = await native.cookies()
       assert.equal(stored[0]?.partitionKey, 'http://127.0.0.1')
@@ -254,7 +257,10 @@ describe('browser_csrf on a CHIPS Partitioned session (real Chromium)', () => {
         capture.cookies.map(c => [c.name, c.value]),
         [['sid', SESSION]],
       )
-      await assert.rejects(refresh('https://embedder.example'), SessionLivenessError)
+      await assert.rejects(
+        refresh('https://embedder.example'),
+        (err: unknown) => err instanceof SignInFailed && err.failure.kind === 'session_ended',
+      )
     } finally {
       await app.close()
     }

@@ -28,15 +28,20 @@ import {
   attestedPersonas,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO, SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TERMINAL_SCRIPT = `
-  kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
+  await kovo.control(() => kovo.user('anonymous').fetch('/api/me'))
+  await kovo.probe(() => kovo.user('alice').fetch('/api/me'))
 `
 
 /** The real kernel with `evaluateTerminalOracle` spied (every call recorded, always rejecting). */
@@ -191,7 +196,8 @@ describe('only recorded exchange ids become terminal evidence', () => {
       sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
       redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
-      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: TEST_SOURCE_REPO,
+      declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
       forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },
@@ -209,10 +215,10 @@ describe('only recorded exchange ids become terminal evidence', () => {
     await host.runProofScript({
       oracle: 'auth_state_machine',
       script: `
-        kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
-        await kovo.http('alice', { url: '/api/me' })
-        await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
-        await kovo.http('alice', { url: '/api/me' })
+        await kovo.control(() => kovo.user('anonymous').fetch('/api/me'))
+        await kovo.user('alice').fetch('/api/me')
+        await kovo.probe(() => kovo.user('alice').fetch('/api/me'))
+        await kovo.user('alice').fetch('/api/me')
       `,
     })
     assert.ok(recording.evidence.kind === 'recorded')
@@ -222,41 +228,26 @@ describe('only recorded exchange ids become terminal evidence', () => {
 })
 
 describe('Gate-6 retest wiring binds a recording fact log', () => {
-  it('every brokered retest hop is recorded and becomes recorded evidence', async () => {
+  it('every brokered retest hop is recorded and becomes recorded evidence', async t => {
+    const { origin } = await listenDisposable(t, (_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' }).end('{}')
+    })
     const artifact = buildPersistedProveArtifact({
       proof: { oracle: 'auth_state_machine', script: TERMINAL_SCRIPT },
-      targetOrigin: ORIGIN,
+      targetOrigin: origin,
       personas: PERSONAS,
       createdAt: 0,
     })
-    const broker = {
-      executeHttp: async (req: { origin: string; method: string; pathAndQuery: string }) => ({
-        ...req,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        personaHandle: null,
-        status: 403,
-        mediaType: 'application/json',
-        reqHeaders: {},
-        respHeaders: {},
-        setCookies: [],
-        bodyPreview: '{}',
-        body: '{}',
-        bodySha256: '',
-        bodyBytes: 2,
-        bodyTruncated: false,
-        durationMs: 1,
-      }),
-    }
-    const grant = {
-      personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),
-    }
+    const { broker, grant, run } = realGrant(t, {
+      origins: [origin],
+      personas: [
+        { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'gate6AliceToken42' },
+      ],
+    })
     const deps = gate6ProveRetestDeps({
-      runId: 'g6',
-      broker: broker as never,
-      grant: grant as never,
+      ...{ runId: run.id, broker, grant },
       artifact,
-      sanitizedRepoDir: null,
+      sanitizedRepoDir: SOURCE_REPO_DIR,
     })
     assert.equal(deps.evidence.kind, 'recorded')
     assert.ok(deps.evidence.kind === 'recorded')
@@ -264,7 +255,7 @@ describe('Gate-6 retest wiring binds a recording fact log', () => {
       'alice',
       {
         method: 'GET',
-        url: `${ORIGIN}/api/me`,
+        url: `${origin}/api/me`,
         hopCustody: 'isolated_prove',
         round: { kind: 'no_round', reason: 'test' },
       },

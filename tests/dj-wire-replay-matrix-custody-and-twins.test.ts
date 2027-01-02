@@ -9,7 +9,6 @@ import { describe, it } from 'node:test'
 import { isDenialWitness } from '../src/server/core/auth/persona-rank.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import type { DbRowObservation } from '../src/server/host-db-snapshot-log.ts'
-import { isRoleDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises-helpers.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { thirdTenantPeerOf } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import {
@@ -17,6 +16,7 @@ import {
   DB_ROW_DIFF_PROBE_WINDOW_UNWITNESSED,
 } from '../src/server/verify/coding-prove/wire-replay-custody.ts'
 import { DB_ROW_DIFF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/db-row-diff.ts'
+import { isRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 const row = (presence: 'present' | 'absent', title: string): DbRowObservation => ({
   table: 'notes',
@@ -125,9 +125,8 @@ describe('CE-10 declared spec ingress: an untrusted paths key never mimics a hos
 })
 
 describe('CE-11 witness allowlists: an unlisted witness never orders personas', () => {
-  const witness = (status: number | undefined, soft?: readonly unknown[]) => ({
+  const witness = (status: number | undefined) => ({
     memberExchange: { persona: 'bob', ...(status === undefined ? {} : { status }) },
-    ...(soft === undefined ? {} : { softCorroboration: soft }),
   })
 
   it('CE-11 true positive: a 403 member side is a real denial; operation / page denials are role witnesses', () => {
@@ -137,10 +136,9 @@ describe('CE-11 witness allowlists: an unlisted witness never orders personas', 
     assert.equal(isRoleDenialWitness({ kind: 'page_denial' }), true)
   })
 
-  it('CE-11 clean twin: a served (2xx) or errored (5xx) member side, a soft pair, a visibility 404 never order', () => {
+  it('CE-11 clean twin: a served (2xx) or errored (5xx) member side, a visibility 404 never order', () => {
     assert.equal(isDenialWitness(witness(200)), false)
     assert.equal(isDenialWitness(witness(503)), false)
-    assert.equal(isDenialWitness(witness(403, [])), false)
     assert.equal(isRoleDenialWitness({ kind: 'visibility_not_found' }), false)
     const unlisted = { kind: 'future_kind' } as unknown as Parameters<typeof isRoleDenialWitness>[0]
     assert.equal(isRoleDenialWitness(unlisted), false)

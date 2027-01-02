@@ -5,9 +5,7 @@
   "description": "R3-05 independent review rejecting FP bypass pin for OB-W2A prep 7 (standalone container selector: read-addressed, same-response-mint and earlier-parent-mint arms; all-header foreign custody; attested share flags). Variant of the minted-FK parent-listing class the array-only listing guard does not flag: the owner create server-mints the record id and its own entity FK (never sent), and the tenant-B probe reads the FK's parent object, whose response holds the canary record inside an OBJECT-KEYED map beside another tenant's record (no JSON array above the canary). The graph selector may now promote the container through the same-response-mint arm, but the graph is consumed in refutation polarity only and the anon-401 control never scopes a container audience: the claim must stay unconfirmed through the proof-receipt and replay entry points.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-containment.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

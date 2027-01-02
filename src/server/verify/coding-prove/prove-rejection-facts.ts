@@ -16,6 +16,7 @@
  * goes through the round's exact-value mint scrub, then `redact()`, then the console line ceiling.
  */
 import type { ProveRejectionFactsWire } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ActorLinkCell } from '../../kernel/causal/db-row-diff-types.ts'
 import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type {
   KernelCitations,
@@ -26,7 +27,7 @@ import { redact } from '../../redact.ts'
 import { type WorkerCausalMove, workerMoveOf } from './causal/producer-kit.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { type RoleSlotEvidence, roleSlotMissing } from './prove-rejection-browser-checklist.ts'
-import { rejectFactsWithLeaves } from './prove-reject-facts-types.ts'
+import { rejectFactsWithLeaves, type GrantWindowIntruderFacts } from './prove-reject-facts-types.ts'
 import type { RejectedRoundResult } from './prove-rejection-diagnostics.ts'
 import type { CanaryMatch, ProveStateDelta, VisibilityLeaf } from './prove-wire-diff.ts'
 
@@ -80,10 +81,16 @@ export type RejectionWitness =
       readonly kind: 'primitive'
       readonly primitive: CausalPrimitiveMiss['primitive']
       readonly reason: string
-      /** `null`: the kernel's stage move is one only the host could make. */
-      readonly nextMove: WorkerCausalMove | null
+      /** `null`: the kernel's stage move is one only the host could make, and no typed fact names the script's own. */
+      readonly nextMove: WorkerCausalMove | GrantWindowIntruderFacts['nextMove'] | null
       readonly citation: RejectionCitation | null
       readonly fact: RoundRejectFacts | null
+      /** `db_row_diff_actor_linked` only: the columns that link the judged row to the actor, never their values. */
+      readonly actorLink?: {
+        readonly kind: string
+        readonly target: string
+        readonly actor: string
+      }
     }
   | {
       readonly kind: 'typed_fact'
@@ -261,13 +268,19 @@ function witnessOf(
   }
   const citation = citations ? citationOf(citations, exchanges) : null
   if (primitiveMiss !== undefined) {
+    const link = primitiveMiss.actorLink
+    const at = (c: ActorLinkCell): string => leaf(`${c.table}.${c.column}`)
     return {
       kind: 'primitive',
       primitive: primitiveMiss.primitive,
       reason: leaf(primitiveMiss.reason),
-      nextMove: workerMoveOf(primitiveMiss),
+      nextMove:
+        fact?.kind === 'grant_window_intruder' ? fact.nextMove : workerMoveOf(primitiveMiss),
       citation,
       fact,
+      ...(link === undefined
+        ? {}
+        : { actorLink: { kind: link.kind, target: at(link.target), actor: at(link.actor) } }),
     }
   }
   if (fact !== null) return { kind: 'typed_fact', fact, citation }
@@ -278,7 +291,10 @@ function witnessOf(
 /** The structured facts of a settled round's rejection (`onCounter`: `coding_prove.reject.witness_kind.<kind|none>`). */
 export function rejectionFactsOf(input: RejectionFactsInput): ProveRejectionFacts {
   const { leaf, truncation } = leafSanitizer(input.rejecting.scrub)
-  const contractGaps = contractGapsOf(input.contract, input.result.errorLine)
+  // An open circuit cut the round: its script left no slot open, and the slots it never reached say nothing.
+  const { facts } = input.result
+  const isCut = facts?.kind === 'control_or_budget_gap' && facts.gap.gap === 'broker_circuit_open'
+  const contractGaps = isCut ? [] : contractGapsOf(input.contract, input.result.errorLine)
   const witness = witnessOf(input, contractGaps, leaf)
   const state = input.stateDelta
   const veto = input.visibility

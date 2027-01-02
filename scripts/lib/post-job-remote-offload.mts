@@ -5,7 +5,7 @@
  *
  *  - `isLocalNodeDisabled`: the compute-pool registry (`KOVO_COMPUTE_POOL`, else
  *    `${KOVO_STATE_DIR:-~/.config/kovo}/compute-pool.json`, read through pool-registry `loadPoolConfig`) parks
- *    `local` (`disabled: true` or no `local` entry at all; the registry alone decides). `KOVO_POOL_OFF=1` / CI: never
+ *    `local` (`disabled: true` or no `local` entry at all; the registry alone decides). `KOVO_POOL_OFF=1`: never
  *    disabled (the pool is off, so this host is the only executor).
  *  - `runOffloadedPostJobCommand`: ONE routing decision, logged as
  *    `POST_JOB_OFFLOAD host=<node> cmd=<cmd> reason=<why>` on stderr. Local runs (`pool_off`, `local_enabled`, or
@@ -25,18 +25,34 @@
  */
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withFileLock, withFileLockSync } from './file-lock.mts'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { withFileLockSync } from './file-lock.mts'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
+import type { NodeCapability } from './pool-capabilities.mts'
+import { costArgs, type JobCost } from './pool-job-cost.mts'
+import {
+  dropUnheldCriticalWait,
+  type JobWait,
+  noteWaitAnswer,
+  waitArgs,
+} from './pool-critical-waiter.mts'
 import { envLayoutPath, loadPoolConfig } from './pool-registry.mts'
 import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
+import { git, OFFLOAD_IDENTITY, snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
+/** A wait that shares one line with the waits of other processes (post-job-capacity-wait.mts): the offload reports to it. */
+export interface OffloadWait extends JobWait {
+  /** A pick starts now; `what`: the part of its arguments that decides which nodes may answer it. */
+  asking(what: readonly string[]): void
+  /** It needs no node any more: one is leased for it, or it runs on this host. Its command has not started yet. */
+  served(): void
+}
 const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
   poolOffByEnv: (env: Env) => boolean
 }
@@ -49,12 +65,6 @@ const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.met
 const LOCK_RETRY_MS = 50
 const MAX_BUFFER_BYTES = 64 << 20
 const LOCK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const OFFLOAD_IDENTITY = Object.freeze({
-  GIT_AUTHOR_NAME: 'kovo-post-job-offload',
-  GIT_AUTHOR_EMAIL: 'post-job-offload@kovo.invalid',
-  GIT_COMMITTER_NAME: 'kovo-post-job-offload',
-  GIT_COMMITTER_EMAIL: 'post-job-offload@kovo.invalid',
-})
 
 /** One finished command: exit status (null = signal / spawn error, named in `stderr`) and its output. */
 export interface RunResult {
@@ -86,7 +96,13 @@ export type OffloadOutcome =
       readonly host: string
       readonly result: RunResult
     }
-  | { readonly where: 'unplaced'; readonly cause: UnplacedCause; readonly reason: string }
+  | {
+      readonly where: 'unplaced'
+      readonly cause: UnplacedCause
+      readonly reason: string
+      /** The node that took the command and became unreachable; null: no node ever took it. */
+      readonly lostNode: string | null
+    }
 
 export interface OffloadedPostJobCommand {
   /** Lock name + telemetry label (`[A-Za-z0-9._-]`). */
@@ -99,6 +115,16 @@ export interface OffloadedPostJobCommand {
   readonly writes: readonly string[]
   /** pool-profiles job kind the remote pick is billed as. */
   readonly jobKind: string
+  /** What the picked node must have beyond that job kind's own needs (`pick --require-cap`); null: nothing. */
+  readonly requiredCap: NodeCapability | null
+  /** The wait this pick belongs to (`offloadWithCapacityWait`); null: one pick, nobody asks again. */
+  readonly wait: OffloadWait | null
+  /** Shared by all picks of the job this command is part of (`newPoolJobId`); absent: the caller knows no such job. */
+  readonly jobId?: string
+  /** A pool node the pick leaves out; absent: none. */
+  readonly avoidNode?: string
+  /** What one run costs, for the pick and its lease; absent: the profile of `jobKind`. */
+  readonly cost?: JobCost
   readonly timeoutMs: number
   readonly env: Env
   readonly runLocal: LocalRunner
@@ -109,13 +135,20 @@ export interface OffloadedPostJobCommand {
 /** A command placed on one pool node (never `local`) at `baseRef`, an existing commit of the `cwd` repo. */
 export interface PoolCommandAtRef extends Omit<OffloadedPostJobCommand, 'runLocal'> {
   readonly baseRef: string
+  /** More commits of the `cwd` repo the command reads (`remote-exec --extra-ref`). */
+  readonly extraRefs?: readonly string[]
 }
 /** Where a pool-only command ended: ran on a remote node, or never placed (the caller fails closed). */
 export type PoolOutcome = Exclude<OffloadOutcome, { readonly where: 'local' }>
 
 const fold = (r: ReturnType<typeof spawnSync>, what: string): RunResult =>
   r.error
-    ? { status: null, stdout: String(r.stdout ?? ''), stderr: `${what}: ${r.error.message}` }
+    ? {
+        status: null,
+        stdout: String(r.stdout ?? ''),
+        // What it had printed until then (a wait that ran out), then why it ended.
+        stderr: [r.stderr, `${what}: ${r.error.message}`].filter(Boolean).join('\n'),
+      }
     : {
         status: r.status,
         stdout: String(r.stdout ?? ''),
@@ -150,35 +183,17 @@ export function isLocalNodeDisabled(poolConfigFile?: string, env: Env = process.
   return !loadPoolConfig(io).some(n => n.local)
 }
 
-const postJobLock = (lockName: string, env: Env) => {
-  if (!LOCK_NAME_RE.test(lockName))
-    throw new Error(`invalid post-job lock name ${JSON.stringify(lockName)}`)
-  return {
-    path: join(envLayoutPath('state', env), 'locks', `post-job-${lockName}`),
-    opts: {
-      staleMs: Number.POSITIVE_INFINITY, // a live holder is never reclaimed; a dead one is (boot id + PID start time)
-      timeoutMs: Number.POSITIVE_INFINITY,
-      retryMs: LOCK_RETRY_MS,
-      label: 'post-job-lock',
-      busyCode: 'POST_JOB_LOCK_BUSY',
-    },
-  }
-}
-
 /** Run `fn` while holding the host-wide local post-job lock `lockName` (concurrency 1 across processes). */
 export function withLocalPostJobLock<T>(lockName: string, fn: () => T, env: Env = process.env): T {
-  const { path, opts } = postJobLock(lockName, env)
-  return withFileLockSync(path, fn, opts)
-}
-
-/** `withLocalPostJobLock` for an async local run: the lock is held until `fn()`'s promise settles. */
-function withLocalPostJobLockAsync<T>(
-  lockName: string,
-  fn: () => Promise<T>,
-  env: Env = process.env,
-): Promise<T> {
-  const { path, opts } = postJobLock(lockName, env)
-  return withFileLock(path, fn, opts)
+  if (!LOCK_NAME_RE.test(lockName))
+    throw new Error(`invalid post-job lock name ${JSON.stringify(lockName)}`)
+  return withFileLockSync(join(envLayoutPath('state', env), 'locks', `post-job-${lockName}`), fn, {
+    staleMs: Number.POSITIVE_INFINITY, // a live holder is never reclaimed; a dead one is (boot id + PID start time)
+    timeoutMs: Number.POSITIVE_INFINITY,
+    retryMs: LOCK_RETRY_MS,
+    label: 'post-job-lock',
+    busyCode: 'POST_JOB_LOCK_BUSY',
+  })
 }
 
 const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
@@ -197,35 +212,6 @@ function remoteCommand(argv: readonly string[], writes: readonly string[], label
   return `${run} && git add -- ${files} && ${id} git commit -q --allow-empty --no-verify -m ${msg}`
 }
 
-function git(cwd: string, args: readonly string[], env: Env): string {
-  const r = spawnSync('git', args, { cwd, env, encoding: 'utf8', maxBuffer: MAX_BUFFER_BYTES })
-  if (r.status !== 0) {
-    throw new Error(
-      `git ${args.join(' ')} failed: ${String(r.stderr ?? r.error?.message ?? '').trim()}`,
-    )
-  }
-  return String(r.stdout)
-}
-
-/** An unreferenced commit (parent HEAD) holding `cwd`'s working tree as-is: what the command would read locally. */
-function snapshotWorktree(cwd: string, env: Env): string {
-  const dir = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-offload-index-'))
-  try {
-    const idx = { ...env, GIT_INDEX_FILE: join(dir, 'index') }
-    git(cwd, ['read-tree', 'HEAD'], idx)
-    git(cwd, ['add', '-A', '--', '.'], idx)
-    const tree = git(cwd, ['write-tree'], idx).trim()
-    const head = git(cwd, ['rev-parse', 'HEAD'], env).trim()
-    const msg = 'post-job offload snapshot'
-    return git(cwd, ['commit-tree', tree, '-p', head, '-m', msg], {
-      ...env,
-      ...OFFLOAD_IDENTITY,
-    }).trim()
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
-
 function lastJson(stdout: string): Record<string, unknown> | null {
   const last = stdout.trim().split('\n').pop() ?? ''
   if (!last.startsWith('{')) return null
@@ -239,19 +225,38 @@ type Placed = { readonly node: string; readonly host: string; readonly leaseId: 
 type Unpicked = { readonly unplaced: string; readonly cause: UnplacedCause }
 /** One placement of a pool command: a leased node (its lease is held for the run, then released), or why none. */
 export type PoolPlacement = Placed | Unpicked
+/** One pick. Outside a capacity wait nobody picks again, so a refused critical pick leaves no board waiter. */
 function pickRemote(o: PoolCommandAtRef): PoolPlacement {
-  const args = [
-    'pick',
+  try {
+    return pickOnce(o)
+  } finally {
+    dropUnheldCriticalWait(o.jobKind, process.pid, { env: o.env })
+  }
+}
+
+function pickOnce(o: PoolCommandAtRef): PoolPlacement {
+  const what = [
     '--job',
     o.jobKind,
+    // `pick` keeps one `--exclude-node`. A registry that sends work here has no `local` to leave out (`isLocalNodeDisabled`).
     '--exclude-node',
-    'local',
+    o.avoidNode ?? 'local',
+    ...(o.requiredCap === null ? [] : ['--require-cap', o.requiredCap]),
+    ...(o.cost === undefined ? [] : costArgs(o.cost)),
+  ]
+  const args = [
+    'pick',
+    ...what,
     '--lease-pid',
     String(process.pid),
+    ...(o.wait ? waitArgs(o.wait) : []),
+    ...(o.jobId === undefined ? [] : ['--job-id', o.jobId]),
     '--json',
   ]
+  o.wait?.asking(what)
   const r = o.scheduler(args, { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs })
   const d = lastJson(r.stdout)
+  if (o.wait) noteWaitAnswer(o.wait, d)
   if (d?.action !== 'place' || typeof d.node !== 'string' || d.node === 'local') {
     const why =
       typeof d?.reason === 'string' ? d.reason : `no decision exit=${r.status ?? 'signal'}`
@@ -259,6 +264,7 @@ function pickRemote(o: PoolCommandAtRef): PoolPlacement {
       d?.action === 'wait' && (CAPACITY_WAIT_REASONS.includes(why) || why === PRIORITY_YIELD_REASON)
     return { unplaced: `pick: ${why}`, cause: capacity ? 'capacity' : 'routing' }
   }
+  o.wait?.served()
   return {
     node: d.node,
     host: typeof d.host === 'string' ? d.host : d.node,
@@ -279,6 +285,7 @@ function runRemote(o: PoolCommandAtRef, p: Placed): PoolOutcome {
     '--base-ref',
     o.baseRef,
   ]
+  for (const ref of o.extraRefs ?? []) args.push('--extra-ref', ref)
   args.push('--branch', outBranch, '--job-name', `post-job-${o.label}`, '--job-kind', o.jobKind)
   args.push('--cmd', remoteCommand(o.argv, o.writes, o.label), '--json')
   const hold: PoolLeaseHold = {
@@ -314,6 +321,7 @@ function remoteExec(
         where: 'unplaced',
         cause: 'routing',
         reason: `remote ${p.host} unreachable: ${String(res.reason ?? 'unknown')}`,
+        lostNode: p.node,
       }
     }
     const remote = (result: RunResult): PoolOutcome => ({
@@ -375,6 +383,7 @@ export function runOffloadedPostJobCommand(o: OffloadedPostJobCommand): OffloadO
   const route = localRoute(o)
   if (route !== null) {
     log('local', route)
+    o.wait?.served()
     return {
       where: 'local',
       route,
@@ -382,36 +391,6 @@ export function runOffloadedPostJobCommand(o: OffloadedPostJobCommand): OffloadO
     }
   }
   return runOnPoolNodeAtRef({ ...o, baseRef: snapshotWorktree(o.cwd, o.env) })
-}
-
-/** A post-job command whose local route runs through the caller's own async runner (`runHere`). */
-export interface AsyncOffloadedPostJobCommand<T> extends Omit<OffloadedPostJobCommand, 'runLocal'> {
-  /** Runs `argv` here; called only on a local route, while the host-wide `label` lock is held until it settles. */
-  readonly runHere: () => Promise<T>
-}
-export type AsyncOffloadOutcome<T> =
-  | { readonly where: 'local'; readonly route: LocalRoute; readonly result: T }
-  | PoolOutcome
-
-/**
- * `runOffloadedPostJobCommand` for an async local runner: the same ONE routing decision and POST_JOB_OFFLOAD line,
- * but a local route holds `withLocalPostJobLock(label)` until `runHere()` settles, so concurrent local runs of the
- * same label serialize. The remote half is the same blocking `runOnPoolNodeAtRef`.
- */
-export async function runOffloadedPostJobCommandAsync<T>(
-  o: AsyncOffloadedPostJobCommand<T>,
-): Promise<AsyncOffloadOutcome<T>> {
-  const route = localRoute(o)
-  if (route !== null) {
-    offloadLog(o)('local', route)
-    return {
-      where: 'local',
-      route,
-      result: await withLocalPostJobLockAsync(o.label, o.runHere, o.env),
-    }
-  }
-  const { runHere: _runHere, ...rest } = o
-  return runOnPoolNodeAtRef({ ...rest, baseRef: snapshotWorktree(o.cwd, o.env) })
 }
 
 /**
@@ -432,6 +411,7 @@ function underTest(o: PoolCommandAtRef, log: ReturnType<typeof offloadLog>): Poo
     where: 'unplaced',
     cause: 'routing',
     reason: 'test_context: the real pool scheduler never runs under node --test',
+    lostNode: null,
   }
 }
 
@@ -442,7 +422,7 @@ function runPlaced(
 ): PoolOutcome {
   if ('unplaced' in p) {
     log('none', `local_disabled_unplaced (${p.unplaced})`)
-    return { where: 'unplaced', cause: p.cause, reason: p.unplaced }
+    return { where: 'unplaced', cause: p.cause, reason: p.unplaced, lostNode: null }
   }
   log(p.node, 'local_disabled')
   return runRemote(o, p)

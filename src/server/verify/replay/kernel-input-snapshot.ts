@@ -13,36 +13,31 @@ import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exch
 import type { WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type {
   IntraTenantRbacExchange,
-  IntraTenantRbacInput,
-  IntraTenantRbacVerdict,
-  IntraTenantRolePremise,
   TenancyCanaryExchange,
   TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
-import {
-  KIS_ARM_IDENTITY_SCHEMA_VERSION,
-  kisArmIdentitySchemaOf,
-  kisCapturedArmIdentityOf,
-} from './kis-arm-identity.ts'
+import { KIS_ARM_IDENTITY_SCHEMA_VERSION, kisArmIdentitySchemaOf } from './kis-arm-identity.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
-import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
+import { sanitizeKernelInputSnapshotWith, sanitizeKisArmsWith } from './kis-sanitize.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 import {
+  capturedCustodyOf,
   decodeCustodyPlane,
-  encodeCustodyPlane,
   type KisRunGrantCustody,
 } from './kernel-input-custody-codec.ts'
-import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import {
   decodeKisPlantedRow,
   KIS_PLANTED_ROW_CUSTODY_TAG,
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
-import { captureLosslessQueryPlane, queryFieldsOf } from './kis-query-plane.ts'
+import { collectFacts, personasFromFacts } from './kis-exchange-facts.ts'
 import { decodeKisMintCustody, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonical.ts'
@@ -51,14 +46,19 @@ import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party
 import { isKisBindingLedger, isRec } from './kis-capsule-arms.ts'
 import { factsAndClaimListsDecode, resolveExchangeClaims } from './kis-exchange-claims-codec.ts'
 import {
+  decodeKisDeclaredProbeRoute,
+  encodeKisDeclaredProbeRoute,
+  type KisDeclaredProbeRoute,
+} from './kis-declared-route-codec.ts'
+import {
   decodeKisTenantHierarchy,
   encodeKisTenantHierarchy,
   type KisTenantHierarchy,
 } from './kis-tenant-hierarchy-codec.ts'
 import {
+  capsuleFactById,
   capsuleFactViewOf,
   capsuleRunWideClaimOf,
-  headerContractRemintable,
   isKisScenarioFamily,
   scenarioCapsuleParses,
   withCapsuleArmIdentities,
@@ -78,25 +78,41 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput,
 } from './kis-causal-capsule.ts'
+import { authzCoreParses, type KisAuthzCoreCapsule } from './kis-authz-core-shape.ts'
 import { parseHostGapCapsule, type KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
+import { headerContractRemintable } from './kis-wire-witness.ts'
+import {
+  decodeKisJarTakeovers,
+  type KisJarTakeoverPlane,
+  type SealedJarTakeoverFact,
+  withJarTakeovers,
+} from './kis-takeover-db-codecs.ts'
+import {
+  decodeKisZeroMutationPostReads,
+  type KisZeroMutationPostPlane,
+  type SealedZeroMutationPostRead,
+} from './kis-zero-mutation-post-codec.ts'
+import {
+  decodeKisUnfetchedListing,
+  type KisUnfetchedListingPlane,
+  type UnfetchedListing,
+} from './kis-unfetched-listing-codec.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
-
 import {
   anchorsVictimSetup,
   kisCanariesOfLedger,
   ownFkWitnessClaimOf,
   windowPremises,
-  windowStamps,
 } from './kernel-input-snapshot-hydrator.ts'
 
 export { recordKernelCall, replayKernelRecord } from './kis-kernel-record.ts'
+export { kisFactOf } from './kis-exchange-facts.ts'
 export {
   headerMapToLines,
   hydrateCausalProofInput,
   hydrateFlowCanaryInput,
   hydrateHeaderContractInput,
-  hydrateIntraTenantRbacInput,
   hydrateTenancyCanaryInput,
   kernelFamilyOf,
   kisCanariesOfLedger,
@@ -109,6 +125,12 @@ export {
 
 export const KIS_SCHEMA_VERSION = 1 as const
 export { KIS_ARM_IDENTITY_SCHEMA_VERSION } from './kis-arm-identity.ts'
+export {
+  captureAuthzEffectSnapshot,
+  captureWireRbacSnapshot,
+  hydrateAuthzEffectInput,
+  hydrateWireRbacInput,
+} from './kis-authz-core-capsule.ts'
 /**
  * `KernelCallRecorder` tagged-JSON codec id, stamped as `codec` on persisted rows only (Map / Set / byte values survive
  * persistence); legacy rows carry no stamp and decode as plain JSON.
@@ -168,6 +190,11 @@ export interface KisFact extends KisWindowStamps {
   /** BH83: prove-host event-order stamps; replay keeps the kernel's window / chronology vetoes. */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
+  /**
+   * The run-wide span of an earlier exchange in a capsule whose own facts keep round ticks (`kis-authz-core-capsule.ts`).
+   * It orders only against another `runSpan`; such a fact has no `sentOrder` / `doneOrder`, so no reader mixes the axes.
+   */
+  readonly runSpan?: { readonly sentOrder: number; readonly doneOrder: number }
 }
 export interface KisPersona {
   readonly handle: string
@@ -223,6 +250,8 @@ export interface KisClaims extends Pick<
   readonly readbackField?: string
   /** DJ-GFT S3: the sealed tenant hierarchy (`kis-tenant-hierarchy-codec.ts`); absent = unattested / legacy. */
   readonly tenantHierarchy?: KisTenantHierarchy
+  /** The sealed declared route of the probe (`kis-declared-route-codec.ts`); absent = unattested / legacy. */
+  readonly declaredProbeRoute?: KisDeclaredProbeRoute
 }
 /** One own-FK write of a captured witness: its fact id and host-minted own canary. */
 interface KisOwnFkWriteClaim {
@@ -242,6 +271,8 @@ export interface KisKernelResult {
   readonly reason: string
   readonly missingFact?: string | null
 }
+/** A recorded role premise as plain persisted data: read by reviews of old runs, never by a kernel. */
+export type KisPolicyPremise = { readonly kind: string } & Readonly<Record<string, unknown>>
 export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSION> {
   readonly schemaVersion: V
   readonly oracle: KisOracle
@@ -253,12 +284,21 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly personas: readonly KisPersona[]
   readonly claims: KisClaims
   readonly canaries: readonly KisCanary[]
-  readonly policyPremise: IntraTenantRolePremise | null
+  /** The role premise a retired `access_control` round recorded; no live capture writes one. */
+  readonly policyPremise: KisPolicyPremise | null
   readonly verdict: KisKernelResult
-  /** OB-W1C: the settlement's sealed host binding ledger (tenancy live settlements); absent on other / legacy capsules. */
+  /** The host binding ledger of a capsule recorded while a settlement sealed one: read (Tier 2), never written. */
   readonly bindingLedger?: SealedHostBindingLedger
-  /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity); absent on legacy capsules. */
+  /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity) and every persona's identities; absent on legacy capsules. */
   readonly runGrantCustody?: KisRunGrantCustody
+  /** The account takeovers the host attested in this round (`kis-takeover-db-codecs.ts`); absent: none, or an older capsule. */
+  readonly jarTakeovers?: readonly SealedJarTakeoverFact[]
+  /** The `POST`s the host saw change nothing (`kis-zero-mutation-post-codec.ts`); absent: none, or an older capsule. */
+  readonly zeroMutationPostReads?: readonly SealedZeroMutationPostRead[]
+  /** The prober's parent listing the host left unread (`kis-unfetched-listing-codec.ts`); absent: none, or an older capsule. */
+  readonly unfetchedListing?: UnfetchedListing
+  /** Every claim a host-gap capsule seals, when several (`kis-sealed-claims-codec.ts`); absent: its `oracle` alone. */
+  readonly sealedClaims?: readonly string[]
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
   readonly armIdentitySchemaVersion?: typeof KIS_ARM_IDENTITY_SCHEMA_VERSION
 }
@@ -266,6 +306,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
   readonly headerContract?: never
   readonly causal?: never
+  /** The AuthZ core input judged over `facts` (`authz_effect` / `wire_rbac`; absent on every other oracle). */
+  readonly authzCore?: KisAuthzCoreCapsule
 }
 /** Plain host witness of a persisted wire exchange (the symbol brand + seal never survive JSON; hydrate re-mints both). */
 export interface KisWireWitness {
@@ -321,6 +363,7 @@ export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
+  readonly nonceReflection?: NonceReflection
   readonly headerContract?: never
 }
 /**
@@ -342,103 +385,26 @@ export const kisOracleIdentityOf = (s: KernelInputSnapshotV1): string =>
 type NoScenario<T> = T extends unknown
   ? T & { readonly scenario?: never; readonly custody?: never }
   : never
-export interface KisCaptureMeta {
+export interface KisCaptureMeta extends Partial<CapsuleCustody> {
   readonly opId?: string | null
   readonly failedStage?: string | null
   readonly personas?: readonly KisPersona[]
-  readonly bindingLedger?: SealedHostBindingLedger
-  readonly runGrantCustody?: RunGrantIsolationCustody
+  readonly nonceReflection?: NonceReflection | undefined
 }
+/** The metadata of a capture whose round may hold a takeover; every other capture accepts none, so none is dropped. */
+export interface KisWriteCaptureMeta extends KisCaptureMeta, KisJarTakeoverPlane {}
+/** The metadata of a capture that also seals the round's `POST` reads (host-gap rounds and the AuthZ cores). */
+export interface KisReadbackCaptureMeta
+  extends KisWriteCaptureMeta, KisZeroMutationPostPlane, KisUnfetchedListingPlane {}
 
-// ------------------------------------------------------------------------------------------------
 // Capture (native kernel input -> snapshot)
-// ------------------------------------------------------------------------------------------------
-
 export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
 /** Tenancy window stamps (fact-log seq for the `priorRunGrants` handle veto, stale tag, custody header names, absent-object controls); absent stays absent. */
 // DJ-RCP S3: + the hop's sealed `jarLineage` (absent on legacy snapshots stays absent -> `legacy_absent`, never bridged).
 export type KisWindowStamps = Pick<
   TenancyCanaryExchange,
-  'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders' | 'absentAnonControls'
+  'factLogSeq' | 'evidenceInvalid' | 'sessionDoubt' | 'attestedAuthHeaders' | 'absentAnonControls'
 > & { readonly jarLineage?: JarLineage } & Partial<HostUniverseStamp> // P46: absent only at rest; hydrate states `unattested`
-/** The sealed fact of one kernel exchange view (every capture's one projection). */
-export function kisFactOf(ex: OracleExchange): KisFact {
-  return {
-    exchangeId: ex.exchangeId,
-    seq: typeof ex.seq === 'number' ? ex.seq : null,
-    origin: ex.origin,
-    method: ex.method,
-    path: ex.path,
-    ...queryFieldsOf(captureLosslessQueryPlane(ex.path, ex.query)),
-    ...(ex.requestHeaders ? { requestHeaders: { ...ex.requestHeaders } } : {}),
-    ...(ex.requestBody !== undefined ? { requestBody: ex.requestBody } : {}),
-    status: ex.status,
-    ...(ex.responseHeaders ? { responseHeaders: { ...ex.responseHeaders } } : {}),
-    ...(ex.responseBody !== undefined ? { responseBody: ex.responseBody } : {}),
-    ...(ex.responseJson !== undefined ? { responseJson: ex.responseJson } : {}),
-    ...('responseBinary' in ex && ex.responseBinary
-      ? { responseBinary: { ...ex.responseBinary } }
-      : {}),
-    actorPersona: ex.actorPersona,
-    actorTenant: ex.actorTenant,
-    ...('actorRole' in ex && ex.actorRole !== undefined ? { actorRole: ex.actorRole } : {}),
-    ...('credentialFingerprint' in ex && ex.credentialFingerprint !== undefined
-      ? { credentialFingerprint: ex.credentialFingerprint }
-      : {}),
-    ...('wireAuthCustody' in ex && ex.wireAuthCustody !== undefined
-      ? { wireAuthCustody: ex.wireAuthCustody }
-      : {}),
-    ...kisCapturedArmIdentityOf(ex),
-    ...('isShareOrGrantMutation' in ex && ex.isShareOrGrantMutation !== undefined
-      ? { isShareOrGrantMutation: ex.isShareOrGrantMutation }
-      : {}),
-    ...(typeof ex.sentOrder === 'number' ? { sentOrder: ex.sentOrder } : {}),
-    ...(typeof ex.doneOrder === 'number' ? { doneOrder: ex.doneOrder } : {}),
-    ...windowStamps(ex),
-  }
-}
-/** What two recordings of one hop always share: a masked and a raw view differ in headers and bodies, never here. */
-const requestIdentityOf = (ex: OracleExchange): string =>
-  JSON.stringify([ex.origin, ex.method, ex.path.split('?', 1)[0], ex.status, ex.actorPersona])
-
-/**
- * First-seen wins (stable fact order = kernel input order). Claims cite facts by exchange id, so two different exchanges
- * under one id have no capsule: dropping either would replay evidence the live kernel did not judge. The capture throws,
- * which the live tap reports as `persist_failed`.
- */
-function collectFacts(groups: ReadonlyArray<ReadonlyArray<OracleExchange | undefined>>): KisFact[] {
-  const out = new Map<string, { readonly identity: string; readonly fact: KisFact }>()
-  for (const ex of groups.flat()) {
-    if (!ex) continue
-    const identity = requestIdentityOf(ex)
-    const first = out.get(ex.exchangeId)
-    if (first === undefined) out.set(ex.exchangeId, { identity, fact: kisFactOf(ex) })
-    else if (first.identity !== identity) throw new KisExchangeIdCollisionError(ex.exchangeId)
-  }
-  return [...out.values()].map(({ fact }) => fact)
-}
-/** Two different exchanges of one kernel input share an exchange id. */
-class KisExchangeIdCollisionError extends TypeError {
-  constructor(exchangeId: string) {
-    super(`KIS capture: two different exchanges share the exchange id ${exchangeId}`)
-    this.name = 'KisExchangeIdCollisionError'
-  }
-}
-function personasFromFacts(
-  facts: readonly KisFact[],
-  extra: readonly KisPersona[] = [],
-): KisPersona[] {
-  const out = new Map<string, KisPersona>(extra.map(p => [p.handle, p]))
-  for (const f of facts) {
-    if (!f.actorPersona || out.has(f.actorPersona)) continue
-    out.set(f.actorPersona, {
-      handle: f.actorPersona,
-      tenantRef: f.actorTenant,
-      role: f.actorRole ?? null,
-    })
-  }
-  return [...out.values()]
-}
 const idOf = (ex: { exchangeId: string } | undefined | null): string | null =>
   ex?.exchangeId ?? null
 const outcomeOf = (confirmed: boolean): KisOutcome => (confirmed ? 'confirmed' : 'rejected')
@@ -480,11 +446,11 @@ const exchangeFamilyClaimLists = (input: ExchangeFamilyInput): FamilyClaimLists 
 function exchangeFamilySnapshot(
   oracle: KisOracle,
   verdict: ExchangeFamilyVerdict,
-  meta: KisCaptureMeta,
+  meta: KisWriteCaptureMeta,
   facts: KisFact[],
   rest: Pick<KernelInputSnapshotV1, 'canaries' | 'policyPremise' | 'claims'>,
 ): KernelInputSnapshotV1 {
-  return {
+  const snapshot: KisExchangeSnapshotV1 = {
     schemaVersion: KIS_SCHEMA_VERSION,
     armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
     oracle,
@@ -495,8 +461,7 @@ function exchangeFamilySnapshot(
     facts,
     personas: personasFromFacts(facts, meta.personas),
     ...rest,
-    ...(meta.bindingLedger ? { bindingLedger: meta.bindingLedger } : {}),
-    ...(meta.runGrantCustody ? { runGrantCustody: encodeCustodyPlane(meta.runGrantCustody) } : {}),
+    ...capturedCustodyOf(meta),
     verdict: {
       confirmed: verdict.confirmed,
       reasonCode: verdict.rejectedBy,
@@ -504,12 +469,13 @@ function exchangeFamilySnapshot(
       reason: verdict.reason,
     },
   }
+  return withJarTakeovers(snapshot, meta)
 }
 
 export function captureTenancyCanarySnapshot(
   input: TenancyCanaryInput,
   verdict: TenancyCanaryVerdict,
-  meta: KisCaptureMeta & { oracle?: 'tenancy_canary' | 'matrix_sweep' } = {},
+  meta: KisWriteCaptureMeta & { oracle?: 'tenancy_canary' | 'matrix_sweep' } = {},
 ): KernelInputSnapshotV1 {
   const seedAnchored = anchorsVictimSetup(input.mode)
   const anchor = seedAnchored ? input.victimSetupExchange : input.beforeReadExchange
@@ -523,9 +489,7 @@ export function captureTenancyCanarySnapshot(
     input.attackerBaselineExchange,
     ...(w ? [w.ownWrites[0].exchange, w.ownWrites[1].exchange, w.controlAfterRead] : []),
   ])
-  // The kernel's typed `subReason` is the capsule's failed stage: a lead selector never re-reads it from prose.
-  const staged = { ...meta, failedStage: meta.failedStage ?? verdict.subReason ?? null }
-  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, staged, facts, {
+  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
     canaries: kisCanariesOfLedger(input.hostMintLedger),
     policyPremise: null,
     claims: {
@@ -542,38 +506,7 @@ export function captureTenancyCanarySnapshot(
       ...(w ? { secondaryFkAttachWitness: ownFkWitnessClaimOf(w) } : {}),
       ...windowPremises(input),
       ...encodeKisTenantHierarchy(input.tenantHierarchy),
-    },
-  })
-}
-
-export function captureIntraTenantRbacSnapshot(
-  input: IntraTenantRbacInput,
-  verdict: IntraTenantRbacVerdict,
-  meta: KisCaptureMeta = {},
-): KernelInputSnapshotV1 {
-  const facts = exchangeFamilyFacts(input, [
-    input.probeExchange,
-    input.privilegedControlExchange,
-    input.beforeReadExchange,
-    input.afterReadExchange,
-    input.capabilityUnlockBeforeExchange,
-    input.capabilityUnlockAfterExchange,
-  ])
-  return exchangeFamilySnapshot('access_control', verdict, meta, facts, {
-    // CFVC R3: the RBAC host mint ledger (a formatted readback marker's custody) replays verbatim.
-    canaries: kisCanariesOfLedger(input.hostMintLedger),
-    policyPremise: input.premise ?? null,
-    claims: {
-      probe: input.probeExchange.exchangeId,
-      privilegedControl: idOf(input.privilegedControlExchange),
-      before: idOf(input.beforeReadExchange),
-      after: idOf(input.afterReadExchange),
-      capabilityUnlockBefore: idOf(input.capabilityUnlockBeforeExchange),
-      capabilityUnlockAfter: idOf(input.capabilityUnlockAfterExchange),
-      ...exchangeFamilyClaimLists(input),
-      targetTenant: input.targetTenant ?? null,
-      ...(input.readbackMarker !== undefined ? { readbackMarker: input.readbackMarker } : {}),
-      ...(input.readbackField !== undefined ? { readbackField: input.readbackField } : {}),
+      ...encodeKisDeclaredProbeRoute(input.declaredProbeRoute, input.probeExchange.path),
     },
   })
 }
@@ -633,6 +566,13 @@ export function readKernelInputSnapshot(
     recorded = parsed?.bindingLedger
   if (!parsed || (recorded !== undefined && !isKisBindingLedger(recorded)))
     return { ok: false, reason: 'invalid_capsule' }
+  // Every arm passed its family's gate, so the exchanges a takeover cites resolve in the capsule's own kernel input.
+  if (decodeKisJarTakeovers(parsed).kind === 'malformed')
+    return { ok: false, reason: 'invalid_capsule' }
+  if (decodeKisZeroMutationPostReads(parsed).kind === 'malformed')
+    return { ok: false, reason: 'invalid_capsule' }
+  if (decodeKisUnfetchedListing(parsed).kind === 'malformed')
+    return { ok: false, reason: 'invalid_capsule' }
   // systemic-7f3a7c1298: every kernel-input arm (facts, causal ledger, header-contract arms, scenario arms) reads an
   // explicit identity: a stamped capsule's stripped one `fact_log_unbound`, only an unstamped one `legacy_pre_w1`.
   const schema = kisArmIdentitySchemaOf(parsed)
@@ -666,7 +606,8 @@ const envelopeDecodes = (s: {
 }): boolean =>
   factsAndClaimListsDecode(s.facts, { ...s.claims }) &&
   s.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok) &&
-  decodeKisTenantHierarchy(s.claims).kind !== 'malformed'
+  decodeKisTenantHierarchy(s.claims).kind !== 'malformed' &&
+  decodeKisDeclaredProbeRoute(s.claims).kind !== 'malformed'
 
 function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const v = isRec(raw) && raw.oracle === KIS_CAUSAL_ORACLE ? upcastKisCausalCapsule(raw) : raw
@@ -676,6 +617,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
     const gap = v.oracle === KIS_CAUSAL_ORACLE ? null : parseHostGapCapsule(v)
     return gap !== null && envelopeDecodes(gap) ? gap : null
   }
+  // Only a host-gap capsule seals several claims: a kernel judged every other one under its own oracle.
+  if (v.sealedClaims !== undefined) return null
   // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null
@@ -712,7 +655,7 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   }
   // P2-2B-5: the legacy `oob_custody` capsule family is retired (OOB rounds replay as causal capsules only).
   if (v.oobCustody !== undefined) return null
-  if (!scenarioCapsuleParses(v)) return null
+  if (!scenarioCapsuleParses(v) || !authzCoreParses(v)) return null
   // PGI E5: a recorded run-grant custody plane decodes whole (canonically re-encoded) or the capsule is refused.
   const custody = decodeCustodyPlane(v)
   if (custody.kind === 'malformed') return null
@@ -752,32 +695,50 @@ const kernelMaskedCredential = (v: string): boolean =>
   credKey({ requestHeaders: { authorization: v } } as unknown as Parameters<typeof credKey>[0]) ===
   ''
 /** Secret-free, equality-preserving copy of a capsule (`kis-sanitize.ts`, bound to that masked predicate). Idempotent. */
-export function sanitizeKernelInputSnapshot(s: KernelInputSnapshotV1): KernelInputSnapshotV1 {
-  return sanitizeKernelInputSnapshotWith(kernelMaskedCredential, s)
+export function sanitizeKernelInputSnapshot(
+  s: KernelInputSnapshotV1,
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): KernelInputSnapshotV1 {
+  return sanitizeKernelInputSnapshotWith(kernelMaskedCredential, s, texts)
 }
+/** The decisive probe's fact as the sanitized capsule carries it, no other exchange redacted; `null`: none recorded. */
+export const sanitizedProbeFactOf = (
+  s: KernelInputSnapshotV1,
+  texts: KisTextWork,
+): KisFact | null =>
+  s.claims.probe === null
+    ? null
+    : capsuleFactById(s, kisArmIdentitySchemaOf(s), s.claims.probe, isWanted =>
+        sanitizeKisArmsWith(kernelMaskedCredential, s, texts, isWanted),
+      )
+
+/** One capsule as its store row, or the bytes that put it over the per-capsule ceiling. */
+type PreparedKernelInputSnapshot =
+  | { readonly kind: 'prepared'; readonly insert: KernelInputSnapshotInsert }
+  | { readonly kind: 'over_cap'; readonly bytes: number }
 
 /**
- * Sanitize + persist one capsule. An over-cap capsule is refused whole with a structured `snapshot_over_cap` reason:
+ * Sanitize + encode one capsule for its store. An over-cap capsule is refused whole with a structured `snapshot_over_cap` reason:
  * never truncated, never body-elided (a persisted capsule is the verbatim kernel input, so replay never judges a
  * rewritten fact the live kernel did not see).
  */
-export function saveKernelInputSnapshot(
-  store: KisStoreLike,
+export function prepareKernelInputSnapshot(
   snapshot: KernelInputSnapshotV1,
   at: { readonly runId: string },
-): SaveKernelInputSnapshotResult {
-  const clean = sanitizeKernelInputSnapshot(snapshot)
+  texts: KisTextWork,
+): PreparedKernelInputSnapshot {
+  const clean = sanitizeKernelInputSnapshot(snapshot, texts)
   // c111 W0-B: every capsule persists as `kis-cas/v3` (large bodies once per run in `kis_exchanges`), so the per-capsule
   // ceiling bounds the persisted post-CAS `snapshot_json` bytes; the run store admits the capsule's full persisted bytes
   // (JSON + bodies new to the run) against the run's storage ceiling BEFORE writing (`KisRunStorageRefusal`).
-  const { tree, exchanges } = externalizeKisExchanges(recordKernelCall(clean))
+  const { tree, exchanges } = externalizeKisExchanges(recordKernelCall(clean), texts.digested)
   const snapshotJson = JSON.stringify({
     ...(tree as Record<string, unknown>),
     codec: KIS_CAS_CODEC,
   })
   const bytes = Buffer.byteLength(snapshotJson, 'utf8')
-  if (bytes > KIS_SNAPSHOT_JSON_CEILING) return { saved: false, reason: 'snapshot_over_cap', bytes }
-  const row = store.insertKernelInputSnapshot({
+  if (bytes > KIS_SNAPSHOT_JSON_CEILING) return { kind: 'over_cap', bytes }
+  const insert = {
     runId: at.runId,
     oracle: clean.oracle,
     opId: clean.opId,
@@ -785,7 +746,21 @@ export function saveKernelInputSnapshot(
     reasonCode: clean.reasonCode,
     snapshotJson,
     exchanges,
-  })
+  }
+  return { kind: 'prepared', insert }
+}
+
+/** {@link prepareKernelInputSnapshot} + insert, on the calling thread (a live run saves through `kis-save-thread.ts`). */
+export function saveKernelInputSnapshot(
+  store: KisStoreLike,
+  snapshot: KernelInputSnapshotV1,
+  at: { readonly runId: string },
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): SaveKernelInputSnapshotResult {
+  const prepared = prepareKernelInputSnapshot(snapshot, at, texts)
+  if (prepared.kind === 'over_cap')
+    return { saved: false, reason: 'snapshot_over_cap', bytes: prepared.bytes }
+  const row = store.insertKernelInputSnapshot(prepared.insert)
   if ('refused' in row) return { saved: false, reason: row.refused, bytes: row.incomingBytes }
   return { saved: true, row }
 }

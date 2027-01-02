@@ -1,18 +1,18 @@
 // Scorecard accounting, Tier 1 cell planning and cell runners for the smoke battery.
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { normalizeRole } from '../../src/server/oracle-invariants.ts'
 import { start as startZeroVulnTrap } from '../../tests/fixtures/fp-traps/zero-vuln.ts'
+import { cellSlug, realisticArtifactPaths } from './realistic-cell-artifacts.ts'
 import {
   computeCellAccounting,
   countCrashes,
-  metaPath,
   readJson,
   readLog,
   resolveLiftBaseline,
-  scorecardPath,
+  SMOKE_CELL_MODE,
   type MetaLike,
   type ResolvedLiftBaseline,
   type ScorecardLike,
@@ -80,7 +80,7 @@ function realisticArgs(plan: CellPlan, opts: SmokeArgs): string[] {
     '--seed',
     String(opts.seed),
     '--mode',
-    'grey-box',
+    SMOKE_CELL_MODE,
     '--max-duration-ms',
     String(durationMs),
     '--budget-usd',
@@ -93,8 +93,12 @@ function realisticArgs(plan: CellPlan, opts: SmokeArgs): string[] {
     '6',
     '--out-dir',
     plan.outDir,
+    // The benchmark isolates the cell itself, so its own preflight refuses a cell without a usable model. The cell's
+    // DB is kept because the battery reads cost and timing from it.
     '--data-dir',
-    join(plan.outDir, 'data'),
+    resolve(opts.dataDir),
+    '--isolate-data-dir',
+    '--keep-data-dirs',
   ]
 }
 
@@ -125,19 +129,15 @@ async function prepareIsolated(
 
 export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise<CellMetrics> {
   mkdirSync(plan.outDir, { recursive: true, mode: 0o700 })
-  const dataDir = join(plan.outDir, 'data')
-  const prepared = await prepareIsolated(opts.dataDir, dataDir)
-  if (!prepared.ok) {
-    return emptyCell(plan, { error: `data dir preflight failed: ${prepared.reason}` })
-  }
   const logPath = join(plan.outDir, 'run.log')
-  // The out dir is fixed per cell: a previous run's card must never be scored for a run that crashed or hard-stopped.
-  for (const stale of [
-    scorecardPath(plan.outDir, plan.app, opts.seed),
-    metaPath(plan.outDir, plan.app, opts.seed),
-  ]) {
-    rmSync(stale, { force: true })
-  }
+  const slug = cellSlug(plan.app, opts.seed, SMOKE_CELL_MODE)
+  const dataDir = join(plan.outDir, 'data', slug)
+  // The out dir is fixed per cell: a previous run's card or DB must never be scored for a run that crashed or
+  // hard-stopped.
+  const { jsonPath, metaPath } = realisticArtifactPaths(plan.outDir, slug)
+  for (const stale of [jsonPath, metaPath]) rmSync(stale, { force: true })
+  const { unlockAndRemove } = await import('../benchmark-realistic-data-dir.ts')
+  unlockAndRemove(dataDir)
   const result = await spawnLogged({
     command: 'node',
     args: ['scripts/benchmark-realistic.ts', ...realisticArgs(plan, opts)],
@@ -147,8 +147,8 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
     docker: true,
     killAfterMs: opts.durationSec * 1000 + 180_000,
   })
-  const card = readJson<ScorecardLike>(scorecardPath(plan.outDir, plan.app, opts.seed))
-  const meta = readJson<MetaLike>(metaPath(plan.outDir, plan.app, opts.seed))
+  const card = readJson<ScorecardLike>(jsonPath)
+  const meta = readJson<MetaLike>(metaPath)
   const resolvedBaseline =
     plan.kind === 'lift'
       ? resolveLiftBaseline({
@@ -325,7 +325,8 @@ export async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<Cell
         'scan',
         '--origin',
         trap.origins.app!,
-        '--local-lab',
+        '--repo',
+        trap.sourceDir,
         '--tier',
         '3',
         ...personaArgs,

@@ -93,7 +93,11 @@ async function killedMidStream(t: TestContext, flavor: Flavor): Promise<void> {
   const lifetime = new AbortController()
   const live = createLabDbExecutor(process.env, lifetime.signal)
   const session = sqlRunner(conn, live)
-  const oneShot = sqlRunner(conn, { run: live.run, readSession: HERMETIC_READS })
+  const oneShot = sqlRunner(conn, {
+    run: live.run,
+    listSqliteFiles: live.listSqliteFiles,
+    readSession: HERMETIC_READS,
+  })
   const statement = (seconds: number): string =>
     DRIVERS[flavor.engine].sql.streamRows(
       ['r.n', `CONCAT('${MARK}', REPEAT('x', 2000))`, flavor.stall(seconds)],

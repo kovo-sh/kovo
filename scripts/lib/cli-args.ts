@@ -1,8 +1,7 @@
 /** `kovo scan` argv parsing + help text (used by `scripts/lib/cli-scan.ts`). */
 import { resolve } from 'node:path'
-import { assetOriginForEnvironment, maxWorkerConcurrency } from '../../src/domain.ts'
+import { labAssetOrigin, maxWorkerConcurrency, publicAssetOrigin } from '../../src/domain.ts'
 import type { CapabilityTier } from '../../src/domain.ts'
-import { assertLocalLabAllowed } from '../../src/server/lab-runner.ts'
 import { normalizeFocusEndpoints } from '../../src/server/discovery/focus-endpoints-intake.ts'
 import type { CodeAuditorBackendConfig } from '../../src/server/engine/code-auditor-backend.ts'
 import {
@@ -13,10 +12,9 @@ import {
 } from './cli-auditor-backend-args.ts'
 
 /** `--budget-requests` defaults and the one CLI ceiling (the parser bound; the run row is never clamped below it). */
-export const CLI_DEFAULT_BUDGET_REQUESTS = 4_000
-export const CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS = 10_000
+export const CLI_DEFAULT_BUDGET_REQUESTS = 10_000
 export const CLI_MAX_BUDGET_REQUESTS = 25_000
-/** `--lab-port` / `--lab-health` defaults for a CLI-booted `--local-lab` stack. */
+/** `--lab-port` / `--lab-health` defaults for a CLI-booted lab stack. */
 export const CLI_DEFAULT_LAB_PORT = 8080
 export const CLI_DEFAULT_LAB_HEALTH_PATH = '/health'
 
@@ -49,7 +47,6 @@ export interface CliOptions {
   budgetRequests?: number
   sarifPath?: string
   failOn: FailOnSeverity
-  localLab: boolean
   composeFile?: string
   labPort?: number
   labHealthPath?: string
@@ -70,8 +67,10 @@ export interface CliOptions {
   workerConcurrencyOverride: number | null
   /** `--resume-run <runId>`: start from the surface checkpoint that prior run (same `--output-dir`) saved. */
   resumeRunId?: string
-  /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
+  /** `--advisory-out <dir>`: one local human-review advisory bundle per root cause of the CVSS >= 7.0 findings. */
   advisoryOut?: string
+  /** `--fix` (needs --advisory-out): also write and verify a patch for each bundle. Off unless asked for. */
+  fix: boolean
   /** `--known-advisories <file>`: offline OSV/GHSA records for the advisory duplicate check (needs --advisory-out). */
   knownAdvisoriesPath?: string
   /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
@@ -99,32 +98,31 @@ export function formatCliHelp(): string {
     '  kovo agent-help [--json]                          Print the coding-agent guide (docs/agent/SKILL.md)',
     '',
     'Options:',
-    '  --repo <path>              Local repository path to mount read-only into /repos (repeatable)',
+    '  --repo <path>              Local source repository, mounted read-only into /repos (required; repeatable)',
     '  --diff-base <ref>          PR-diff CI mode: scope audit to `git diff --name-only <ref>...HEAD`',
-    '  --origin <url>             Approved target origin URL (repeatable)',
+    '  --origin <url>             Target on this computer or in one of its labs: localhost, 127.0.0.1, a .localhost',
+    '                             name or a lab container name, with an optional port (repeatable)',
     '  --tier <0-3>               Capability tier (0=offline/static, 1=read-only, 2=auth, 3=active/HITL)',
     '  --persona <handle:file>    Persona credential file (repeatable; file MUST be mode 0600)',
     '                             JSON form: {"secret","authKind":"cookie|bearer|header","headerName",',
     '                             "headers":{"x-api-key":"..."}} sends extra headers with the credential',
     '  --max-rps <n>              Max requests per second per origin (default: 5)',
     '  --budget-usd <n>           Max LLM spend budget in USD (default: 15)',
-    `  --budget-requests <n>      Max brokered requests, 0..${CLI_MAX_BUDGET_REQUESTS} (default: ${CLI_DEFAULT_BUDGET_REQUESTS} public / ` +
-      `${CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS} local-lab)`,
+    `  --budget-requests <n>      Max brokered requests, 0..${CLI_MAX_BUDGET_REQUESTS} ` +
+      `(default: ${CLI_DEFAULT_BUDGET_REQUESTS})`,
     '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path (Tier 2 Live Verified and Tier 3',
     '                             Source-Evidenced rows are kind "review": never confirmed, never an exit code)',
     '  --fail-on <severity>       Exit code 2 threshold: critical|high|medium|low (default: high)',
-    '  --local-lab                Enable local-lab HTTP/port target mode (requires KOVO_ALLOW_LOCAL_LAB=1); every',
-    '                             --repo is admitted by the frozen-blind-targets preflight before Docker / LLM work',
-    '  --compose <file>           Docker Compose file relative to --repo for --local-lab stack',
-    `  --lab-port <n>             Internal port for --local-lab container (default: ${CLI_DEFAULT_LAB_PORT})`,
-    `  --lab-health <path>        Health check path for --local-lab container (default: ${CLI_DEFAULT_LAB_HEALTH_PATH})`,
+    '  --compose <file>           Docker Compose file relative to --repo for the lab stack',
+    `  --lab-port <n>             Internal port for the lab container (default: ${CLI_DEFAULT_LAB_PORT})`,
+    `  --lab-health <path>        Health check path for the lab container (default: ${CLI_DEFAULT_LAB_HEALTH_PATH})`,
     '  --seed-manifest <dir>      Admit every verified persona of a published "kovo seed apply" generation',
     '                             (personas.json + seed-manifest.json) into the vault and the run scope; the',
     '                             generation is snapshotted under ~/.cache/kovo/fixture-snapshots (digest-verified,',
     '                             restored at the run boundary) and its ext-host OIDC IdP is rehydrated',
     '  --seed-recipe <path>       Recipe the --seed-manifest generation must have been seeded from (sha256 pin)',
     '  --persona-bundle <file>    Multi-persona 0600 bundle (same loader as --persona @<file>; repeatable)',
-    '  --iast                     Enable opt-in local-lab IAST & coverage telemetry side-channel',
+    '  --iast                     Enable opt-in lab IAST & coverage telemetry side-channel',
     '  --output-dir <dir>         Output directory for SQLite state, Markdown & JSON reports',
     '  --goal <text>              Custom assessment goal prompt',
     '  --timeout-sec <n>          Maximum run duration in seconds (default: 900)',
@@ -132,8 +130,9 @@ export function formatCliHelp(): string {
     '                             re-sized live by the realized USD burn up to the host-memory agent ceiling)',
     '  Model: a scan requires an enabled model profile (an empty --output-dir',
     "                             store mirrors the operator store's) and fails fast with V9_MODEL_REQUIRED",
-    '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
-    '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
+    '  --advisory-out <dir>       Write local GitHub PVR advisory bundles for the CVSS >= 7.0 findings, one per root',
+    '                             cause (human review only; never submitted). See "kovo advisory --help"',
+    '  --fix                      With --advisory-out: also write a patch for each bundle and retest it (Gate-6)',
     '  --known-advisories <file>  Offline OSV/GHSA JSON records for the advisory duplicate check',
     '  --report <path>            External report (SARIF / JSON / text) copied verbatim to /kovo-shared/external-report.*',
     '                             as unverified hypotheses: every entry still needs live proof + the confirmation kernel.',
@@ -153,11 +152,9 @@ export function formatCliHelp(): string {
   ].join('\n')
 }
 
+/** The normalized origin, or a throw. `scan`, `auth-capture` and `retest` always ask for a lab origin. */
 export function validateOriginForCli(raw: string, localLab: boolean): string {
-  if (localLab) {
-    assertLocalLabAllowed('local-lab')
-  }
-  return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
+  return (localLab ? labAssetOrigin : publicAssetOrigin).parse(raw)
 }
 
 export function parseCliArgs(argv: readonly string[]): CliOptions {
@@ -174,8 +171,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       maxRps: 5,
       budgetUsd: 15,
       failOn: 'high',
-      localLab: false,
       iast: false,
+      fix: false,
       outputDir: resolve('.kovo', 'cli-run'),
       timeoutSec: 900,
       workerConcurrencyOverride: null,
@@ -194,8 +191,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     maxRps: 5,
     budgetUsd: 15,
     failOn: 'high',
-    localLab: false,
     iast: false,
+    fix: false,
     outputDir: resolve('.kovo', `cli-run-${Date.now()}`),
     timeoutSec: 900,
     workerConcurrencyOverride: null,
@@ -292,9 +289,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         i++
         break
       }
-      case '--local-lab':
-        opts.localLab = true
-        break
       case '--compose':
         opts.composeFile = nextValue(arg, i).trim()
         i++
@@ -340,6 +334,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       case '--advisory-out':
         opts.advisoryOut = resolve(nextValue(arg, i))
         i++
+        break
+      case '--fix':
+        opts.fix = true
         break
       case '--known-advisories':
         opts.knownAdvisoriesPath = resolve(nextValue(arg, i))
@@ -389,6 +386,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)
     throw new Error('--known-advisories requires --advisory-out <dir>.')
+  if (opts.fix && !opts.advisoryOut) throw new Error('--fix requires --advisory-out <dir>.')
   if (opts.focusReport && !opts.reportPath)
     throw new Error('--focus-report requires --report <path> (the leads the micro-run focuses on).')
   if (opts.seedRecipePath && !opts.seedManifestDir)

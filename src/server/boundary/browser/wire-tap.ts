@@ -26,15 +26,13 @@ import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { HopCustody, RuntimeForkDial, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
-import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES, BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
+import { isGrantedLabOrigin, loadLabPagesOverHttp } from '../auth/lab-secure-cookie.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
-import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import { responseBodyCeilingCut, type CapturedResponseBody } from '../transport/broker-response-custody.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AssetOriginScope, BrowserSeedCookie, classifyBrowserHttpRequest, resolvePersonaForBrowserRequest,
 } from './scoped-browser.ts'
@@ -43,24 +41,31 @@ import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
 import { redirectedWriteRefused, wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { answerLabVendorRequest } from './wire-tap-lab-vendor.ts'
 import {
-  brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
-  variesOnCredentials, type TappedBody, type TappedBodySource,
+  answeredSurfaceOf, brokerBodyFieldsOf, browserForwardedHeaders, carriesOperation, isImmutableCacheControl, requestSurfaceOf,
+  tappedBodyOf, tappedBodyText, variesOnCredentials, type BrowserResourceSurface, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
 import {
-  admitCutResponse, admitVisitSecrets, pageResponseOf, type PageResponse, type RawUpstreamResponse,
+  admitCutResponse, admitVisitSecrets, pageResponseOf, safeFulfillHeaders, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
 import { hopFailureOf } from './wire-tap-hop-failure.ts'
-import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
+import { hopScopeOf } from './wire-tap-hop-scope.ts'
+import { undeliveredOf, type WireTapDelivery } from './wire-tap-delivery.ts'
+import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
+import { attachedCookiesOf, brokerCookieFieldsOf, shownHeadersOf, withoutMarkers } from './browser-credentials-mode.ts'
+import { sendPageHop } from './wire-tap-hop-recovery.ts'
+import { pageHopLifetime } from './open-page-writes.ts'
+import { brokerLeaseOf, openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
   bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, tappedNavigationOf,
   type NavigationRequestFacts, type TappedNavigation,
 } from './browser-session-hydration.ts'
 import { spendsPersonaRefresh } from './persona-refresh-custody.ts'
 import {
-  affordanceFingerprint, documentRedirectTarget, refusedSubresourceRedirect, requestPageUrl, requestStateParts,
+  affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts, subresourceRedirectOf,
 } from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
+import { wireFrameOperationOf, type WireFrameOperation } from './wire-frame-operation.ts'
 
 export { affordanceFingerprint } from './wire-tap-navigation.ts'
 
@@ -117,7 +122,7 @@ export interface WireTapRecord {
 }
 
 /** Operation-bearing wire frame with request body + non-credential headers + bounded response body (redacted). */
-export interface WireTapCapturedFrame {
+export interface WireTapCapturedFrame extends WireFrameOperation {
   readonly method: string
   readonly url: string
   readonly origin: string
@@ -150,17 +155,11 @@ export interface WireTapJsChunk {
 }
 
 export interface WireTapEvent {
-  /** Present when the site installed a capture sink and the request was operation-bearing. */
-  readonly frame?: WireTapCapturedFrame
   readonly url: URL
-  /** Broker exchange; `null` when the broker failed / denied the request. */
-  readonly exchange: BrokerExchangeResult | null
+  readonly delivery: WireTapDelivery
   readonly assetHydration: boolean
-  readonly error?: unknown
   /** What the hop handed the broker: method, forwarded headers, exact body and its admission. */
   readonly hop: WireTapHopFacts
-  /** The raw 3xx target Chromium is handed with this response (`null`: it follows none). */
-  readonly redirect: URL | null
 }
 
 /** The request one hop forwarded (unredacted host custody) and the origin admission it entered the broker on. */
@@ -169,8 +168,10 @@ export interface WireTapHopFacts {
   readonly resourceType: string
   readonly headers: RawCallerHeaders
   readonly body: TappedBody
-  /** The very admission object `site.quiesceOf` resolved for this hop (`null`: refused before admission). */
+  /** The very object `site.quiesceOf` resolved (`null`: refused before it, or an answer that came after the page ended). */
   readonly admission: BrowserHopQuiesce | null
+  /** Host clock just before the hop's CORS preflight showed the app its URL (`null`: none was sent). */
+  readonly preflightSentAtMs: number | null
 }
 
 /** Call sites forward step fields verbatim; `undefined` means "absent" and is stripped before the broker call. */
@@ -220,20 +221,8 @@ export const HOP_LEASE_ONLY: BrowserQuiesceOf = () =>
     round: { kind: 'no_round', reason: 'visit_outside_round' },
   })
 
-/** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
-function brokerLeaseOf(quiesce: BrowserHopQuiesce): { readonly assignmentId?: string; readonly leaseToken?: string } {
-  switch (quiesce.kind) {
-    case 'hop_lease':
-      return {}
-    case 'round_lease':
-      return { assignmentId: quiesce.hold.workerId, leaseToken: quiesce.hold.leaseToken }
-    default:
-      return assertNever(quiesce, 'BrowserHopQuiesce')
-  }
-}
-
 /** {@link WireTapBrokerScope} after its `undefined` entries are stripped (the broker request shape). */
-type DefinedBrokerScope = { readonly [K in keyof WireTapBrokerScope]?: Exclude<WireTapBrokerScope[K], undefined> }
+export type DefinedBrokerScope = { readonly [K in keyof WireTapBrokerScope]?: Exclude<WireTapBrokerScope[K], undefined> }
 
 /** Everything one intercepted request needs from its call site, resolved at interception time. */
 export interface WireTapSite {
@@ -248,6 +237,8 @@ export interface WireTapSite {
   readonly brokerScope: WireTapBrokerScope
   /** Every subrequest's origin quiesce admission: a proof round's held lease ({@link HOP_LEASE_ONLY} outside a round). */
   readonly quiesceOf: BrowserQuiesceOf
+  /** Awaited once per hop, after its CORS preflight was permitted and right before it is sent; a throw withholds it. */
+  readonly beforeWireSend: (admitted: BrowserHopQuiesce) => Promise<void>
   /** Pre-send per-request guard: a render sweep's fence, a proof round's live-write admission, or `unguarded`. */
   readonly requestGuard: BrowserRequestGuard
   /**
@@ -270,8 +261,10 @@ export interface WireTapSite {
   readonly frameBudget?: { chars: number }
   /** Every request the host refused or answered itself (scope, guard, broker failure, synthetic fulfill), in full. */
   readonly onDenied: (denied: DeniedRequest) => void
+  /** Passive sink: a round hop to `url` waits out an origin outage (`wire-tap-hop-recovery.ts`). */
+  readonly onHopWait?: (url: string, err: unknown) => void
   /**
-   * `raw`: the broker's pre-redaction capture of `event.exchange`, for host custody only (`null`: none was delivered, or
+   * `raw`: the broker's pre-redaction capture of the answered exchange, for host custody only (`null`: none was delivered, or
    * the hop is asset hydration). It never rides the event or the record, which LLM-facing surfaces read.
    */
   readonly onRecord: (record: WireTapRecord, event: WireTapEvent, raw: RawUpstreamResponse | null) => void
@@ -300,30 +293,14 @@ function captureXhrJsonBody(
   return { mediaType: exchange.mediaType, bodyPreview, ...(bodyPreview.length < redacted.length ? { bodyPreviewTruncated: true } : {}) }
 }
 
-/**
- * Fulfill headers: hop-by-hop / jar headers dropped. For a document 3xx passthrough (`redirect` given) `location` is
- * replaced by the scope-validated absolute target, or dropped (`null`); other responses keep theirs (e.g. 201).
- */
-function safeFulfillHeaders(respHeaders: Record<string, string>, redirect?: URL | null): Record<string, string> {
-  const out = new Map<string, string>()
-  for (const [k, v] of Object.entries(respHeaders)) {
-    const lower = k.toLowerCase()
-    if (CONNECTION_SPECIFIC.has(lower) || lower === 'content-length' || lower === 'content-encoding') continue
-    if (lower === 'set-cookie' || (redirect !== undefined && lower === 'location')) continue
-    out.set(k, v)
-  }
-  if (redirect) out.set('location', redirect.href)
-  return Object.fromEntries(out)
-}
-
 function rotatesJar(exchange: BrokerExchangeResult): boolean {
   return Boolean(headerCI(exchange.respHeaders, 'set-cookie')) || (exchange.setCookies?.length ?? 0) > 0
-    || (exchange.redirectPaths?.length ?? 0) > 0
 }
 
 /** Asset-scoped grant: broker transport still enforces DNS/SSRF/rate limits and audit. Never widens the primary grant. */
 function assetScopedGrant(grant: Grant, assetOrigin: string): Grant {
-  return { ...grant, canRead: origin => origin === assetOrigin || grant.canRead(origin) }
+  const widened = grant.canRead(assetOrigin) ? {} : { pageAssetOrigin: assetOrigin }
+  return { ...grant, ...widened, canRead: origin => origin === assetOrigin || grant.canRead(origin) }
 }
 
 /**
@@ -349,11 +326,8 @@ async function mirrorJarCookies(
   }
 }
 
-function boundedRedacted(
-  raw: string, secrets: readonly NamedSecret[], limit: number, budget: { chars: number },
-): { text: string; truncated: boolean } {
+function clippedText(redacted: string, limit: number, budget: { chars: number }): { text: string; truncated: boolean } {
   const room = Math.max(0, Math.min(limit, frameCharsPerVisit - budget.chars))
-  const redacted = redact(raw, secrets)
   const text = redacted.substring(0, room)
   budget.chars += text.length
   return { text, truncated: text.length < redacted.length }
@@ -367,18 +341,21 @@ function buildCapturedFrame(
   const budget = site.frameBudget ?? { chars: 0 }
   const requestHeaders = new Map<string, string>()
   for (const [k, v] of Object.entries(forwardedHeaders)) requestHeaders.set(k.toLowerCase(), redact(v, site.secrets))
-  const reqBody = req.body ? boundedRedacted(req.body, site.secrets, frameRequestBodyChars, budget) : null
+  const url = redact(req.url.href, site.secrets)
+  const wholeBody = req.body ? redact(req.body, site.secrets) : null
+  const reqBody = wholeBody === null ? null : clippedText(wholeBody, frameRequestBodyChars, budget)
   const capturable = Boolean(exchange.body)
     && (capturableResponseMediaRe.test(exchange.mediaType) || /^\s*[{[]/.test(exchange.body.substring(0, 64)))
-  const respBody = capturable ? boundedRedacted(exchange.body, site.secrets, frameResponseBodyChars, budget) : null
+  const respBody = capturable ? clippedText(redact(exchange.body, site.secrets), frameResponseBodyChars, budget) : null
   const responseHeaders = new Map<string, string>()
   for (const [k, v] of Object.entries(exchange.respHeaders)) {
     const name = k.toLowerCase()
     responseHeaders.set(name, SENSITIVE_HTTP_HEADER_RE.test(name) ? '[redacted]' : redact(v, site.secrets))
   }
   return {
+    ...wireFrameOperationOf({ origin: req.url.origin, method: req.method, url, headers: requestHeaders, body: wholeBody }),
     method: req.method,
-    url: redact(req.url.href, site.secrets),
+    url,
     origin: req.url.origin,
     resourceType: req.resourceType,
     persona: persona ?? null,
@@ -487,7 +464,8 @@ async function serveCachedStaticChunk(
   if (!hit) return false
   emitJsChunk(site, req, hit)
   admitVisitSecrets(site.secrets, hit.pageSecrets)
-  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.contentType, body: hit.pageBody }).catch(onFulfillFailed)
+  const headers = corsFulfillHeaders(route.request(), req.url, hit.headers)
+  await route.fulfill({ status: hit.status, headers, contentType: hit.contentType, body: hit.pageBody }).catch(onFulfillFailed)
   return true
 }
 
@@ -506,10 +484,10 @@ interface TappedRequest {
 
 type LedgerTap = (outcome: OperationBoundaryOutcome, persona: string | undefined) => void
 
-/** Decode the intent BEFORE policy evaluation; returns the row recorder (null when unscoped to a run / passive). */
-function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null {
+/** Decode the intent (BEFORE policy evaluation, or once answered for dynamic media); null when unscoped to a run / passive. */
+function openLedgerTap(site: WireTapSite, req: TappedRequest, surface: BrowserResourceSurface): LedgerTap | null {
   const runId = site.brokerScope.runId
-  if (!runId || isStaticResourceType(req.resourceType)) return null
+  if (!runId || !carriesOperation(surface)) return null
   const intent = decodeOperationIntent({ url: req.url, method: req.method, headers: req.headers, body: req.body, secrets: site.secrets })
   const ledger = operationLedgerForRun(runId)
   return (outcome, persona) => {
@@ -522,49 +500,6 @@ function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null 
   }
 }
 
-/**
- * The broker scope of one hop. A `guarded` visit (the render sweep's fence) binds NO broker session jar, so a response's
- * `Set-Cookie` never rotates the persona's run-scoped jar and the sweep renders on. `jarIsolation: 'isolated'` with no session label
- * and no CSRF bind resolves to the broker's `unbound` jar policy (`resolveJarPolicy`): the hop carries the persona's
- * vault custody only. Fields are picked explicitly so a
- * future jar-binding scope field never silently rides a guarded hop.
- */
-function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
-  const defined = Object.fromEntries(Object.entries(site.brokerScope).filter(([, v]) => v !== undefined)) as DefinedBrokerScope
-  const guard = site.requestGuard
-  switch (guard.kind) {
-    case 'unguarded':
-    case 'admitted':
-      return defined
-    case 'guarded': {
-      const { runId, assignmentId, traceId, sessionGroupRole, forkDial } = defined
-      return {
-        ...(runId !== undefined ? { runId } : {}),
-        ...(assignmentId !== undefined ? { assignmentId } : {}),
-        ...(traceId !== undefined ? { traceId } : {}),
-        ...(sessionGroupRole !== undefined ? { sessionGroupRole } : {}),
-        ...(forkDial !== undefined ? { forkDial } : {}),
-        jarIsolation: 'isolated',
-      }
-    }
-    default:
-      return assertNever(guard, 'BrowserRequestGuard')
-  }
-}
-
-/**
- * The broker scope of one hop. A fork's page loads a public passive asset (a CDN script or font) from the host that
- * serves it: no fork has a copy, and the hop carries no jar. A loopback or private host may be the live lab under
- * another name, so its hop keeps the fork dial and the broker refuses it.
- */
-function hopScopeOf(site: WireTapSite, url: URL, assetHydration: boolean): DefinedBrokerScope {
-  const scope = brokerScopeOf(site)
-  const { forkDial, ...live } = scope
-  const elsewhere = forkDial !== undefined && url.origin !== forkDial.canonicalOrigin
-  const publicHost = url.protocol === 'https:' && (classifyHostLiteral(url.hostname) ?? 'public') === 'public'
-  return assetHydration && elsewhere && publicHost ? live : scope
-}
-
 async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined, tap: LedgerTap | null): Promise<void> {
   const { url, method, resourceType } = req
   // B5: an anonymous page's or a host control hop forwards no page-set credential value (a `kovo.diff` control page's
@@ -575,49 +510,96 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
   const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
   let admission: BrowserHopQuiesce | null = null
+  const wire: { preflightSentAtMs: number | null; dispatched: boolean } = { preflightSentAtMs: null, dispatched: false }
+  let speaker = persona // whom the hop speaks for, once its preflight is answered
   const scope = hopScopeOf(site, url, assetHydration)
   const base = { method, url: '', origin: url.origin, resourceType }
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   const capture: { raw: RawUpstreamResponse | null } = { raw: null }
   const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
+  const lifetime = pageHopLifetime({
+    method, runId: scope.runId, pageEnd: site.signal, settle: () => hop.settle(),
+    scrub: text => redact(text, site.secrets),
+    recordLate: exchange => { // for the run's recorder alone: of no resource type or admission, so of no page and no round
+      hop.bind(exchange)
+      site.onRecord({ ...base, resourceType: 'other', url: redact(url.href, site.secrets), status: exchange.status }, {
+        url, delivery: { kind: 'answered', exchange, redirect: null }, assetHydration,
+        hop: { ...facts, admission: null, preflightSentAtMs: wire.preflightSentAtMs },
+      }, capture.raw)
+    },
+  })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
-    admission = await site.quiesceOf(url.origin)
-    const lease = brokerLeaseOf(admission)
-    const exchange = await site.broker.executeHttp({
-      origin: url.origin,
-      method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-      pathAndQuery: url.pathname + url.search,
-      headers: forwardedHeaders,
-      ...brokerBodyFieldsOf(req.wireBody),
-      ...(persona ? { persona } : {}),
-      // Host-attested app-JS origin: only page fetch/XHR teaches the jar the app's echoed CSRF cookie (C99 M5).
-      ...(!assetHydration && (resourceType === 'fetch' || resourceType === 'xhr')
-        ? { browserInitiator: { kind: 'app_js', resourceType } }
-        : {}),
-      ...scope,
-      ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
-      // Documents keep their 3xx: Chromium follows, and the next hop is tapped again (`wire-tap-native-hops.ts`).
-      followRedirects: resourceType !== 'document',
-      egress: {
-        plane: 'page_http',
-        // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
-        roundId: brokerRoundIdOf(admission.round),
-        admitRepeatedWrite: async repeated => {
-          if (await wireGuardRefuses(site.requestGuard, repeated))
-            throw new Error('request_guard_refused: the visit guard refused a repeated write')
-        },
+    const admitted = (admission = await site.quiesceOf(url.origin))
+    const lease = brokerLeaseOf(admitted)
+    const hopGrant = assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant
+    const egress = { plane: 'page_http', load: resourceType === 'document' ? 'document' : 'subresource',
+      // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
+      roundId: brokerRoundIdOf(admitted.round),
+      admitRepeatedWrite: async (repeated: { readonly method: string; readonly url: string }) => {
+        if (await wireGuardRefuses(site.requestGuard, repeated))
+          throw new Error('request_guard_refused: the visit guard refused a repeated write')
       },
-      // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
-      maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
-      wholeBodyMaxBytes: BROWSER_FULFILL_BODY_MAX_BYTES,
-      secrets: site.secrets,
-      timeoutMs: site.timeoutMs,
-      // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
-      onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
-    }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
-    // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
+    } as const
+    // The app's own CORS preflight answer, asked for as Chromium does: no persona, no jar, no redirect.
+    const sendPreflight = (headers: Record<string, string>) => {
+      wire.preflightSentAtMs ??= Date.now()
+      return site.broker.executeHttp({
+        origin: url.origin, method: 'OPTIONS', pathAndQuery: url.pathname + url.search, headers,
+        ...jarlessScope(scope), ...lease, hopCustody: admitted.hopCustody, followRedirects: false, egress,
+        discardResponseCookies: true, disableAutoReauth: true, secrets: site.secrets, timeoutMs: site.timeoutMs,
+      }, hopGrant, site.signal)
+    }
+    const attached = attachedCookiesOf(route.request(), url, site.pageOrigin)
+    const tokenAlone = attached === 'none'
+    const send = async (): Promise<BrokerExchangeResult> => {
+      const asked = tokenAlone ? tokenPersonaOf(route.request(), persona, hopGrant.personas) : persona
+      speaker = attached === 'every' ? persona : undefined // the broker says whether any of the login is sent
+      wire.dispatched = true
+      return site.broker.executeHttp({
+        origin: url.origin,
+        method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+        pathAndQuery: url.pathname + url.search,
+        headers: forwardedHeaders,
+        ...brokerBodyFieldsOf(req.wireBody),
+        ...(asked ? { persona: asked } : {}),
+        // Host-attested app-JS origin: only page fetch/XHR teaches the jar the app's echoed CSRF cookie (C99 M5).
+        ...(!assetHydration && (resourceType === 'fetch' || resourceType === 'xhr')
+          ? { browserInitiator: { kind: 'app_js', resourceType } }
+          : {}),
+        ...scope,
+        ...brokerCookieFieldsOf(attached),
+        ...lease, hopCustody: admitted.hopCustody,
+        onQuiesceAdmitted: sender => {
+          if (attached !== 'every') speaker = sender ?? undefined
+          hop.onQuiesceAdmitted()
+        },
+        // Chromium follows each 3xx by its own CORS rules, and the next hop is tapped again (`wire-tap-native-hops.ts`).
+        followRedirects: false,
+        egress,
+        // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
+        maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
+        wholeBodyMaxBytes: BROWSER_FULFILL_BODY_MAX_BYTES,
+        secrets: site.secrets,
+        timeoutMs: site.timeoutMs,
+        // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
+        onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
+        ...lifetime.asked,
+      }, hopGrant, lifetime.signal)
+    }
+    const recovery = {
+      runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method, forkDial: scope.forkDial ?? null,
+      pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: (o: string) => site.broker.hasOriginAnswered(o),
+      admission: admitted, signal: site.signal, onWait: (err: unknown) => site.onHopWait?.(url.href, err),
+    }
+    const exchange = await lifetime.answer((async () => {
+      await sendPageHop(recovery, () => admitCrossOriginSend(route.request(), url, !tokenAlone, sendPreflight))
+      await site.beforeWireSend(admitted)
+      site.signal.throwIfAborted() // told as never sent once the page ended, so it never is
+      return sendPageHop(recovery, send)
+    })())
+    // Only responses that rotate the jar (`Set-Cookie`) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
       await mirrorJarCookies(context, site, persona, url.origin, lease)
@@ -625,19 +607,23 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     if (responseBodyCeilingCut(exchange)) {
       admitCutResponse(req.resourceType, requireCanonicalOrigin(req.url.origin), exchange, capture.raw)
     }
-    const refused = refusedSubresourceRedirect(resourceType, exchange)
-    if (refused === null) tap?.({ disposition: 'sent', delivery: 'fulfilled' }, persona)
-    else tap?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, persona)
-    const page = pageResponseOf(exchange, capture.raw)
+    const upstream = pageResponseOf(exchange, capture.raw)
+    // The page's copy only: the record, the frame and the raw capture keep the header the app sent.
+    const page = { ...upstream, headers: loadLabPagesOverHttp(isGrantedLabOrigin(site))(url, upstream.headers) }
     admitVisitSecrets(site.secrets, page.secrets)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
     const redirectTarget = documentRedirectTarget(site, req, exchange.status, page.headers)
+    const redirect = subresourceRedirectOf(site, req, exchange.status, page.headers)
+    const surface = answeredSurfaceOf(resourceType, url, exchange.respHeaders)
+    const row = surface.kind === 'dynamic_media' && !assetHydration ? openLedgerTap(site, req, surface) : tap
+    if (redirect.kind !== 'refused') row?.({ disposition: 'sent', delivery: 'fulfilled' }, speaker)
+    else row?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, speaker)
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))
     let frame: WireTapCapturedFrame | undefined
     if (!assetHydration && previewEligible) {
-      if (isStaticResourceType(resourceType)) emitJsChunk(site, req, exchange)
+      if (!carriesOperation(surface)) emitJsChunk(site, req, exchange)
       else if (site.onCapturedFrame) {
-        frame = buildCapturedFrame(site, req, forwardedHeaders, exchange, persona)
+        frame = buildCapturedFrame(site, req, forwardedHeaders, exchange, speaker)
         try { site.onCapturedFrame(frame) } catch (err) { reportCustodyFailure('capture_sink')(err) } // never breaks the page
       }
     }
@@ -649,35 +635,38 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
     }, {
-      url, exchange, assetHydration, redirect: redirectTarget ?? null,
-      hop: { ...facts, admission }, ...(frame ? { frame } : {}),
+      url, assetHydration, hop: { ...facts, admission, preflightSentAtMs: wire.preflightSentAtMs },
+      delivery: { kind: 'answered', exchange, redirect: redirectTarget ?? null, ...(frame ? { frame } : {}) },
     }, assetHydration ? null : capture.raw)
-    if (refused !== null) {
-      // Chromium would follow the raw 3xx itself, on a hop the broker never saw: the page gets a failed request.
-      site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: refused.reasonCode }))
+    if (redirect.kind === 'refused') {
+      site.onDenied(deniedRequestOf(url.href, req.navigation, {
+        kind: 'broker_failed', code: redirect.code, detail: `redirect refused (${redirect.code})`,
+      }))
       await route.abort('blockedbyclient').catch(onAbortFailed)
       return
     }
-    if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
-      site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
+    const next = redirect.kind === 'followed' ? redirect.target : redirectTarget
+    if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, next)) {
+      site.onDenied(deniedRequestOf(next!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
       await route.abort('blockedbyclient').catch(onAbortFailed)
       return
     }
     await route.fulfill({
       status: exchange.status,
-      headers: safeFulfillHeaders(page.headers, redirectTarget),
+      headers: corsFulfillHeaders(route.request(), url, safeFulfillHeaders(page.headers, redirectTarget)),
       contentType: page.contentType,
       body: page.body,
     }).catch(onFulfillFailed)
   } catch (err) {
     const failure = hopFailureOf(err)
-    tap?.(failure.outcome, persona)
-    site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code }))
+    tap?.(failure.outcome, speaker)
+    site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code, detail: failure.detail }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
-      url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },
+      url, delivery: undeliveredOf(err, wire.dispatched), assetHydration,
+      hop: { ...facts, admission, preflightSentAtMs: wire.preflightSentAtMs },
     }, null)
     await route.abort('blockedbyclient').catch(onAbortFailed)
-  } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
+  } finally { lifetime.end() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
 }
 
 /** The single interception pipeline shared by every scoped-browser context (see module doc). */
@@ -697,8 +686,8 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   }
   const url = URL.parse(rawUrl)
   if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(onAbortFailed); return }
-  const headers = request.headers()
-  const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
+  const headers = withoutMarkers(request.headers())
+  const wireBody = tappedBodyOf(method, headers, request)
   if (wireBody.kind === 'unavailable') {
     // B5: a declared body Chromium neither exposes nor attests empty is never sent body-less (fail closed).
     deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })
@@ -710,7 +699,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   }
   // A faked vendor page of the lab: answered through the lab gate, outside the broker (`wire-tap-lab-vendor.ts`).
   if (await answerLabVendorRequest(route, context, site, req)) return
-  const tap = openLedgerTap(site, req)
+  const tap = openLedgerTap(site, req, requestSurfaceOf(req.resourceType))
   const { grant } = site
 
   const apq = classifyApqTier1Negotiation({
@@ -732,7 +721,8 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const assetHydration = allowed && decision.assetHydration
   const persona = allowed ? deps.resolvePersona({
     persona: site.persona, pageOrigin: site.pageOrigin, targetOrigin: url.origin, grant, assetHydration,
-    resourceType: req.resourceType, requestHeaders: req.headers, validatedFetch: site.validatedFetch ?? null,
+    // With the markers: a request Chromium attaches cookies to speaks for the persona, whatever loads it.
+    resourceType: req.resourceType, requestHeaders: shownHeadersOf(request), validatedFetch: site.validatedFetch ?? null,
   }) : undefined
   let denyReason = allowed ? null : (decision.reason ?? 'denied')
   if (!denyReason && persona && site.readOnlyPrivileged && url.href !== site.readOnlyPrivileged.primaryHref) {

@@ -26,10 +26,12 @@ import { basename, join, resolve } from 'node:path'
 import {
   createPersona,
   newProject,
+  projectEnvironment,
   newRun,
   runCommand,
   type PersonaPlantedRow,
 } from '../../domain.ts'
+import type { PersonaPrivilege } from '../../domain/persona.ts'
 import { maxRpsPerOriginCeiling } from '../../domain/primitives.ts'
 import {
   basicAuthorizationValue,
@@ -48,13 +50,14 @@ import { leaseLocalLabCanaryListener } from './local-lab-canary-listener.ts'
 import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
-import { buildV9LiveSeam } from '../engine/live-adapters.ts'
+import { buildV9LiveSeam, type LiveSeamLlmBinding } from '../engine/live-adapters.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from '../engine/proxy-grid.ts'
 import { wireTemplateIdentity } from '../protocol/operation-key.ts'
 import { sealRunEgress } from '../orchestration/run-egress-seal.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import {
   createLlmTurnSource,
+  createNullTurnSource,
   sessionSeamRunFields,
 } from '../orchestration/run-session-turn-sources.ts'
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
@@ -65,8 +68,9 @@ import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
 import { lookupRunTokenTelemetry, runLlmTelemetryCounters } from '../runtime/llm/token-telemetry.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
 import { composeRun, type RunComposeDeps } from './compose/compose-run.ts'
+import { bindPoolRelogins, unrecoverableOf } from './in-process-relogin.ts'
 
 /** One declared persona: credentials plus the operator-attested principal metadata (never inferred from `id`). */
 export interface InProcessPersonaConfig {
@@ -75,14 +79,23 @@ export interface InProcessPersonaConfig {
   readonly role: string
   readonly privilegeTier: Exclude<GridPrincipal['privilegeTier'], 'anon'>
   readonly multiTenant?: boolean
+  /**
+   * The operator's typed privilege, vaulted exactly as a hosted persona's: the host attests it on every hop this persona
+   * sends. Absent resolves explicitly to unattested (the `role` label alone never attests one).
+   */
+  readonly privilege?: PersonaPrivilege | null
   /** `basic` is stored as the `Authorization` header persona (`user:pass` is encoded; a pre-encoded value passes). */
   readonly authKind: 'bearer' | 'cookie' | 'header' | 'basic'
   readonly headerName?: string
   readonly secret: string
+  /** The operator-attested identity a static credential represents. */
+  readonly principalIdentifier?: string
+  /** The page this persona's sign-in is checked on (`--verify-path`); absent = none. */
+  readonly verifyPath?: string
   /** Static headers sent beside the primary credential (validated by `normalizePersonaExtraHeaders`). */
   readonly extraHeaders?: Readonly<Record<string, string>>
   /**
-   * How a confirmed-dead session of this persona recovers (`remint` = mint a fresh credential for its header). Absent
+   * How a dead session of this persona recovers (`remint` = sign in again through the session pool). Absent
    * resolves explicitly to `static_unrecoverable` ({@link personaReauth}): a declared static secret cannot re-mint.
    */
   readonly reauth?: PersonaReauth
@@ -319,12 +332,13 @@ function createApprovedRun(
   repoMount: string | null
 } {
   const { storage } = opts
+  if (projectEnvironment({ seeds: [opts.target] }) !== opts.environment)
+    throw new Error(`in-process cell target ${opts.target} is not a ${opts.environment} address`)
   const project = storage.createProject(
     newProject.parse({
       requestId: randomUUID(),
       name: `in-process-cell-${randomUUID().slice(0, 8)}`,
       seeds: [opts.target],
-      environment: opts.environment,
     }),
   )
   let repoMount: string | null = null
@@ -334,7 +348,8 @@ function createApprovedRun(
   } catch (err) {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
     try {
-      storage.deleteProject(project.id)
+      const { leftOnDisk } = storage.deleteProject(project.id)
+      if (leftOnDisk.length > 0) throw new Error(`Still on disk: ${leftOnDisk.join(', ')}`)
     } catch (cleanupErr) {
       throw new AggregateError([err, cleanupErr], 'in-process cell setup failed', { cause: err })
     }
@@ -377,10 +392,15 @@ function approveRun(
         handle: p.id,
         roleLabel: p.role,
         tenantRef: p.tenantId,
+        privilege: p.privilege ?? null,
         originAllowlist: seeds,
         authKind: cred.authKind,
         ...(cred.headerName ? { headerName: cred.headerName } : {}),
         secret: cred.secret,
+        ...(p.principalIdentifier !== undefined
+          ? { principalIdentifier: p.principalIdentifier }
+          : {}),
+        ...(p.verifyPath !== undefined ? { verifyPath: p.verifyPath } : {}),
         canaryMarkers: seed.canaryMarkers,
       }),
       Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined,
@@ -538,7 +558,7 @@ export interface RunHostStateRelease {
  * are returned, never swallowed.
  */
 export async function releaseRunHostState(
-  storage: Pick<Store, 'directory'>,
+  storage: StorePart<'directory'>,
   services: InProcessServices,
   runId: string,
 ): Promise<RunHostStateRelease> {
@@ -564,9 +584,13 @@ export async function releaseRunHostState(
   return { released, errors }
 }
 
-/** Build one engine cell's real execution seam over a freshly approved in-process run. */
+/**
+ * Build one engine cell's real execution seam over a freshly approved in-process run. `llm` is the seam's own port:
+ * `disabled_no_llm` binds none and asks for no model profile (the caller serves every turn itself).
+ */
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
+  llm: LiveSeamLlmBinding = { kind: 'live' },
 ): Promise<InProcessExecutionSeam> {
   const profiles = cellProfilePool(opts.storage, opts.profileFilter)
   const rate = cellMaxRpsPerOrigin(opts.maxRpsPerOrigin)
@@ -580,16 +604,18 @@ export async function createInProcessExecutionSeam(
   const bump = (name: string, by = 1): void =>
     void counters.set(name, (counters.get(name) ?? 0) + by)
   const { storage, services } = opts
-  // Run-scoped persona custody: each persona's recovery ADT + the clone pool an adopted credential heals.
+  // Run-scoped persona custody, as a hosted run binds it: a persona that can sign in again does so through the pool.
   const reauth = new Map(opts.personas.map(p => [p.id, personaReauth(p)] as const))
   for (const r of reauth.values()) bump(`seam.in_process.reauth_${r.kind}`)
   const unbindCustody = services.broker.bindRunPersonaCustody(run.id, {
-    reauth,
+    reauth: unrecoverableOf(reauth),
     pool: services.personaAuth.sessions,
   })
+  let releaseRelogins = (): void => {}
   let releaseCanaryListener = async (): Promise<void> => {}
   const releaseCell = async (): Promise<void> => {
     unbindCustody()
+    releaseRelogins()
     try {
       const host = await releaseRunHostState(storage, services, run.id)
       bump('seam.in_process.host_state_released', host.released)
@@ -632,10 +658,14 @@ export async function createInProcessExecutionSeam(
       new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)).size,
     mountedRepos: () => listMountedRepos(projectReposDir(storage.directory, run.projectId)).length,
   }
-  const source = createLlmTurnSource(concurrency)
+  const source = llm.kind === 'live' ? createLlmTurnSource(concurrency) : createNullTurnSource()
   let session: RunSession | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
+    releaseRelogins = bindPoolRelogins(
+      ...([services.personaAuth.sessions, run.id, session.assignment.id] as const),
+      ...([session.personas, reauth] as const),
+    )
     const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
     // The cell attests its own target (a declared lab off loopback included), so its seal reads that, not the session's.
     const forkUniverse = cellForkUniverse(opts, fsSentinel)
@@ -649,7 +679,7 @@ export async function createInProcessExecutionSeam(
       principals: { value: declared },
     }) as RunSession
     const live: V9Option7ExecutionSeam = {
-      ...buildV9LiveSeam(bound),
+      ...buildV9LiveSeam(bound, llm),
       ...sessionSeamRunFields(bound, concurrency),
     }
     const seam: V9Option7ExecutionSeam = {

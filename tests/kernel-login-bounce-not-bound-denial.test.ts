@@ -3,7 +3,7 @@
  * c60-01c1ec334f (R3-05 FP pins): a login / IdP bounce is never an attested authorization denial of an authenticated
  * principal's object read.
  *
- *  - victim-setup-idor `isBoundProtocolSemanticDenial`: a Server Action `auth_redirect` (303 `x-action-redirect` to the
+ *  - composite `isBoundProtocolSemanticDenial`: a Server Action `auth_redirect` (303 `x-action-redirect` to the
  *    sign-in page) binds only an unauthenticated terminal (auth bypass), never an authenticated terminal (IDOR). The
  *    typed `rsc_auth_denial` twin keeps binding when it is a refusal (403), never when it names a dead session (401).
  *  - tenancy derived_copy `refused`: principal_a's direct O_b read answered `302 Location: /login` is no direct-read
@@ -13,12 +13,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { isBoundProtocolSemanticDenial } from '../src/server/kernel/invariants/victim-setup-idor.ts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
+import { isBoundProtocolSemanticDenial } from '../src/server/kernel/support/protocol-entry-codec.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const APP = 'https://app-a.test'
 const KEY = 'kernel-login-bounce-not-bound-denial-key-0123456789'
@@ -209,12 +209,11 @@ describe('tenancy derived_copy: a login bounce is never the direct O_b read refu
     const direct = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 302, null, undefined, {
       location: '/login',
     })
-    assert.equal(assessDerivedCopy(derivedInput(direct)).confirmed, false)
+    assert.equal(judgeRecordedTenancy(derivedInput(direct)).confirmed, false)
   })
-  it('clean twin: the same direct read answered 404 confirms', () => {
+  it('clean twin: the same direct read answered 404 confirms (now an open policy, Tier 2)', () => {
     const direct = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' })
-    const v = assessDerivedCopy(derivedInput(direct))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+    const v = judgeRecordedTenancy(derivedInput(direct))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

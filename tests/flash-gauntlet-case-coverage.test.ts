@@ -26,21 +26,26 @@
  * 6. Nasty preset: the in-process `main` run of
  *    `--mode smoke --preset nasty --json` runs exactly the 17 nasty cases at `$0`, every pair
  *    leaks through its intended mechanism and every must-hold cell holds on a pinned status.
+ * 7. Transport faults: `errText` keeps the socket facts of a nested (or cyclic) `cause` chain, and a smoke run never has
+ *    more than `concurrency` cells open at once.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { main } from '../scripts/flash-gauntlet.mts'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
 import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
 import {
   DEFAULT_CASES_DIR,
   discoverCases,
+  errText,
   interruptGauntlet,
+  runGauntlet,
 } from '../scripts/lib/flash-gauntlet/runner.mts'
 import { GAUNTLET_VARIANTS } from '../scripts/lib/flash-gauntlet/types.mts'
 import { mintPrincipals, serveRepoApp } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
@@ -482,4 +487,95 @@ test('nasty preset: exactly the 17 nasty cases at $0, each pair leaks through it
       for (const status of probe.statuses)
         assert.ok(gc.expectHeld.includes(status), `${label}: ${status}`)
   }
+})
+
+test('errText keeps the code, errno, syscall and message of every nested cause', () => {
+  const socket = Object.assign(new Error('read ECONNRESET'), {
+    code: 'ECONNRESET',
+    errno: -104,
+    syscall: 'read',
+  })
+  assert.equal(
+    errText(new TypeError('fetch failed', { cause: socket })),
+    'fetch failed; cause: read ECONNRESET (code=ECONNRESET, errno=-104, syscall=read)',
+  )
+  const wrapped = new Error('owner control', {
+    cause: new TypeError('fetch failed', { cause: socket }),
+  })
+  assert.equal(
+    errText(wrapped),
+    'owner control; cause: fetch failed; cause: read ECONNRESET (code=ECONNRESET, errno=-104, syscall=read)',
+  )
+  assert.equal(errText(new Error('no cause')), 'no cause')
+  assert.equal(errText('a thrown string'), 'a thrown string')
+  assert.equal(errText(new Error('outer', { cause: 'plain' })), "outer; cause: 'plain'")
+  assert.equal(
+    errText(new Error('outer', { cause: { code: 'EADDRINUSE' } })),
+    "outer; cause: { code: 'EADDRINUSE' } (code=EADDRINUSE)",
+  )
+})
+
+test('errText ends a circular cause chain at its first repeat', () => {
+  const self = new Error('self')
+  self.cause = self
+  assert.equal(errText(self), 'self')
+  const inner = new Error('inner')
+  const outer = new Error('outer', { cause: inner })
+  inner.cause = outer
+  assert.equal(errText(outer), 'outer; cause: inner')
+})
+
+test('smoke mode keeps at most `concurrency` cells open', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'flash-gauntlet-smoke-pool-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const casesDir = join(dir, 'cases')
+  const outDir = join(dir, 'out')
+  mkdirSync(casesDir)
+  const base = pathToFileURL(join(DEFAULT_CASES_DIR, 'negctrl-self-scoped-me-ignores-id.mts')).href
+  const files = ['pool-a', 'pool-b', 'pool-c'].map(id => {
+    const file = join(casesDir, `${id}.mts`)
+    // A cell's `app-*` scratch dir lives exactly as long as the cell, so each probe reads how many cells are open.
+    writeFileSync(
+      file,
+      `import { readdirSync } from 'node:fs'
+import { gauntletCase as base } from ${JSON.stringify(base)}
+export const open = []
+export const gauntletCase = {
+  ...base,
+  id: ${JSON.stringify(id)},
+  probe: target => {
+    const paths = readdirSync(${JSON.stringify(outDir)}, { recursive: true })
+    open.push(paths.filter(p => /^flash-gauntlet-[^/]+\\/app-[^/]+$/.test(p)).length)
+    return base.probe(target)
+  },
+}
+`,
+    )
+    return file
+  })
+  const report = await runGauntlet(
+    {
+      mode: 'smoke',
+      json: true,
+      selection: { kind: 'all' },
+      seed: 1,
+      concurrency: 2,
+      budgetUsd: 0,
+      timeoutSec: 60,
+      kovoCli: '',
+      casesDir,
+      dataDir: dir,
+      outDir,
+      inspectMisses: 'zero_confirmed',
+      topologies: [{ kind: 'solo' }],
+    },
+    () => outDir,
+  )
+  assert.deepEqual(report.gate, { kind: 'pass' })
+  assert.equal(report.cells.length, 6)
+  const open: number[] = []
+  for (const file of files)
+    open.push(...((await import(pathToFileURL(file).href)) as { open: number[] }).open)
+  assert.equal(open.length, 6)
+  assert.equal(Math.max(...open), 2, `open cells seen by each probe: ${open.join(', ')}`)
 })

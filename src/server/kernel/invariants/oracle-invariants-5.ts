@@ -1,3 +1,4 @@
+import { foldedReadback } from './impact-step-custody.ts'
 import { flattenJson } from '../support/origin-and-body-primitives.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 import {
@@ -31,7 +32,6 @@ import {
   hasForeignTenantOrOwnerDisclosure,
   isObjectScopedRequest,
   deRedactIdentity,
-  foldedReadback,
   OWNER_SCOPED_RE,
   PRIVATE_DATA_RE,
   isBogusIdSelectivity404,

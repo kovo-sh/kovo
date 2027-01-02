@@ -18,14 +18,14 @@
  */
 import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { PublicAddress } from './broker-types.ts'
 import {
   FrameLog,
   type WsAssembledMessage,
-  WebSocketBudgetError,
-  WebSocketFrameError,
   type WsCaptureAccounting,
   WebSocketSession,
+  type WsSessionFailure,
   wsNegotiatedSubprotocolOf,
   type WsSessionOptions,
   type WsWireFrame,
@@ -89,22 +89,23 @@ interface WsOutboundFrame {
 
 type FrameBudgetExhausted = NonNullable<ReturnType<FrameLog['record']>>
 
+/** Every outcome but `sent`: the frame never left. */
 type WsSendOutcome =
   | { readonly kind: 'sent' }
   | { readonly kind: 'budget_exhausted'; readonly exhausted: FrameBudgetExhausted }
+  /** The client had given the session up before the frame could leave. */
+  | { readonly kind: 'session_failed'; readonly failure: WsSessionFailure }
+  /** The target, a socket error or our own close had ended the session before the frame could leave. */
+  | { readonly kind: 'closed' }
 
 type WsRecvOutcome =
   | { readonly kind: 'message'; readonly message: WsAssembledMessage }
   | { readonly kind: 'budget_exhausted'; readonly exhausted: FrameBudgetExhausted }
   /**
-   * What the target sent failed the session: more unread bytes than its byte budget (released and counted in
-   * {@link BrokerWsSession.accounting}), or a frame that breaks RFC 6455. Every message already received stays logged.
+   * What the target sent failed the session (bytes over its budget are counted in {@link BrokerWsSession.accounting}).
+   * Every message already received stays logged.
    */
-  | {
-      readonly kind: 'session_failed'
-      readonly by: 'byte_budget' | 'frame_protocol'
-      readonly message: string
-    }
+  | { readonly kind: 'session_failed'; readonly failure: WsSessionFailure }
   /** Timeout, close, or socket error (see {@link BrokerWsSession.socketError}). */
   | { readonly kind: 'idle' }
 
@@ -163,6 +164,10 @@ export class BrokerWsSession {
     return this.#session.closeInfo
   }
 
+  get closeFrameReceived(): boolean {
+    return this.#session.closeFrameReceived
+  }
+
   get socketError(): Error | undefined {
     return this.#session.socketError
   }
@@ -183,19 +188,20 @@ export class BrokerWsSession {
 
   /**
    * Send one client frame: enter the origin mutation gate first, then log, record on the timeline, and write. A frame
-   * the log refuses is never sent (its hold is released). A `nonce_echo` frame must carry its nonce bytes.
+   * the log refuses, or whose session ended first, is never sent (its hold is released). A `nonce_echo` frame must
+   * carry its nonce bytes.
    */
   async send(frame: WsOutboundFrame, correlation: WsFrameCorrelation): Promise<WsSendOutcome> {
     const nonce = correlationBytes(correlation)
     if (nonce !== null && !frame.data.includes(nonce)) {
       throw new Error('WebSocket correlation nonce is not carried by the frame it correlates.')
     }
-    if (!this.isOpen) throw new Error('WebSocket session is closed')
+    if (!this.isOpen) return this.#ended()
     const negotiated = wsNegotiatedSubprotocolOf(this.handshake.verdict)
     const hold = await this.#live.gate.enterFrame(this.#signal, frame, negotiated)
     if (!this.isOpen) {
       hold.release()
-      throw new Error('WebSocket session is closed')
+      return this.#ended()
     }
     const exhausted = this.log.record('sent', frame, Date.now())
     if (exhausted) {
@@ -214,18 +220,17 @@ export class BrokerWsSession {
     return { kind: 'sent' }
   }
 
+  /** Why a session that is no longer open takes no frame. */
+  #ended(): WsSendOutcome {
+    const { failure } = this.#session
+    return failure === null ? { kind: 'closed' } : { kind: 'session_failed', failure }
+  }
+
   /** Receive one complete application message, log it, record it, and settle every window whose nonce it echoes. */
   async recv(timeoutMs: number): Promise<WsRecvOutcome> {
-    let message: WsAssembledMessage | null
-    try {
-      message = await this.#session.nextMessage(timeoutMs)
-    } catch (err) {
-      if (err instanceof WebSocketBudgetError)
-        return { kind: 'session_failed', by: 'byte_budget', message: err.message }
-      if (err instanceof WebSocketFrameError)
-        return { kind: 'session_failed', by: 'frame_protocol', message: err.message }
-      throw err
-    }
+    const read = await this.#session.nextMessage(timeoutMs)
+    if (isErr(read)) return { kind: 'session_failed', failure: read.error }
+    const message = read.value
     if (!message) return { kind: 'idle' }
     const exhausted = this.log.record('received', message, message.timestamp)
     if (exhausted) return { kind: 'budget_exhausted', exhausted }
@@ -244,11 +249,12 @@ export class BrokerWsSession {
    * uncaptured frame (`truncatedFrames` / `truncatedBytes`), so the capture is a cut and the log never exceeds the
    * caller's `maxFrames`. Returns true when a message arrived.
    */
-  async recvUncaptured(timeoutMs: number): Promise<boolean> {
-    const message = await this.#session.nextMessage(timeoutMs)
-    if (!message) return false
-    this.log.uncaptured(message.data.length)
-    return true
+  async recvUncaptured(timeoutMs: number): Promise<Result<boolean, WsSessionFailure>> {
+    const read = await this.#session.nextMessage(timeoutMs)
+    if (isErr(read)) return read
+    if (!read.value) return ok(false)
+    this.log.uncaptured(read.value.data.length)
+    return ok(true)
   }
 
   /** Close the socket (idempotent) and release every still-open mutation window at close. */
@@ -269,5 +275,27 @@ function correlationBytes(correlation: WsFrameCorrelation): Buffer | null {
       return null
     default:
       return assertNever(correlation)
+  }
+}
+
+/** Fail-closed budget report: the dropped frames/bytes are surfaced, never silently truncated. */
+export function wsBudgetErrorOf(log: FrameLog, exhausted: FrameBudgetExhausted): string {
+  const budget = exhausted === 'byte_budget_exhausted' ? 'byte' : 'frame'
+  return `WebSocket ${budget} budget exhausted (${log.truncatedFrames} frame(s) / ${log.truncatedBytes} byte(s) not recorded).`
+}
+
+/** The conversation `error` of a client frame that did not leave; `null` for one that did. */
+export function wsSendErrorOf(log: FrameLog, outcome: WsSendOutcome): string | null {
+  switch (outcome.kind) {
+    case 'sent':
+      return null
+    case 'budget_exhausted':
+      return wsBudgetErrorOf(log, outcome.exhausted)
+    case 'session_failed':
+      return outcome.failure.message
+    case 'closed':
+      return 'WebSocket session is closed'
+    default:
+      return assertNever(outcome, 'WsSendOutcome')
   }
 }

@@ -2,8 +2,10 @@
  * `Execution` run-lifecycle helpers: run actors and supervised tasks, liveness emission, run
  * disposal/deletion, scheduler start/stop and canary listener configuration.
  */
+import { isFixTrial } from '../../domain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
+import { unwrapOr } from '../core/fx/result.ts'
 import { redact } from '../redact.ts'
 import { emitRunLivenessViolations } from './execution-liveness.ts'
 import {
@@ -12,7 +14,6 @@ import {
   drainTimedOutRunActor,
   installRunActorRejectionGuard,
   resolveRunTenantId,
-  teardownRunStaging,
   type RunActorDisposeOptions,
   type TerminalRunActorState,
 } from '../run-actor.ts'
@@ -79,11 +80,11 @@ export function safeExecutionEvent(
   }
 }
 
-export function runTenantId(
-  ctx: ExecutionContext,
-  run: Pick<Run, 'id' | 'projectId'>,
-): string | null {
-  return resolveRunTenantId(ctx.storage, run)
+/** Throws when the tenant cannot be read: no work may start for a run that a tenant kill switch could not reach. */
+export function runTenantId(ctx: ExecutionContext, run: Pick<Run, 'id'>): string | null {
+  const tenant = resolveRunTenantId(ctx.storage, run)
+  if (!tenant.ok) throw new Error(`Cannot read the tenant of run ${run.id}: ${tenant.reason}`)
+  return tenant.tenantId
 }
 
 export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>): void {
@@ -95,9 +96,9 @@ export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>):
   ctx.maintenanceTasks.add(tracked)
 }
 
-export function hasActiveRetest(ctx: ExecutionContext, runId: string): boolean {
+export function hasActiveFixTrial(ctx: ExecutionContext, runId: string): boolean {
   for (const job of ctx.active.values()) {
-    if (job.assignment.runId === runId && job.assignment.phase === 'retest') return true
+    if (job.assignment.runId === runId && isFixTrial(job.assignment.phase)) return true
   }
   return false
 }
@@ -184,14 +185,8 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
     }
   }
 
-  let run: Run | undefined = typeof runOrId === 'string' ? undefined : runOrId
-  if (!run) {
-    try {
-      run = ctx.storage.run(runId)
-    } catch {
-      run = undefined
-    }
-  }
+  // A failed read is thrown: an actor without its tenant would outlive that tenant's kill switch.
+  const run = typeof runOrId === 'string' ? unwrapOr(ctx.storage.findRun(runId), null) : runOrId
   const tenantId = run ? runTenantId(ctx, run) : null
   const initialState = run ? deriveRunActorState(run) : 'queued'
   const existingCtx = ctx.runtime.getRunContext(runId)
@@ -217,9 +212,6 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
     () => releaseScopedBrowserForRun(ctx.browser, runId),
     { parentSignal: actor.signal },
   ) // fx-2/fx-4: actor abort aborts the run scope's signal; ScopedBrowser contexts sit at the base of its LIFO stack
-  actor.registerResource('staging:teardown', () =>
-    teardownRunStaging(stagingTeardownInput(ctx, runId)),
-  )
   actor.registerResource('capability-vault:evict', () => {
     evictCapabilityVault(ctx, runId)
   })
@@ -271,23 +263,8 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
   })
 
   ctx.actors.set(runId, actor)
+  ctx.lastActorRunId = runId
   return actor
-}
-
-function stagingTeardownInput(
-  ctx: ExecutionContext,
-  runId: string,
-): Parameters<typeof teardownRunStaging>[0] {
-  return {
-    runId,
-    storage: ctx.storage,
-    broker: ctx.broker,
-    stagingGrants: ctx.stagingGrants,
-    stagingTaggedMutations: ctx.stagingTaggedMutations,
-    stagingUntaggedSkipped: ctx.stagingUntaggedSkipped,
-    stagingCleaned: ctx.stagingCleaned,
-    stagingCreatedEntities: ctx.stagingCreatedEntities,
-  }
 }
 
 export function evictCapabilityVault(ctx: ExecutionContext, runId: string): void {
@@ -363,7 +340,7 @@ export function disposeRun(
  */
 export function startExecution(ctx: ExecutionContext): Promise<void> {
   if (ctx.startup) return ctx.startup
-  ctx.stopped = false
+  if (ctx.stopped) return Promise.resolve() // a stop is for good: nobody would close what starts after it
   ctx.releaseRejectionGuard ??= installRunActorRejectionGuard()
   try {
     ctx.storage.session.ensureHighConcurrencyPragmas()
@@ -411,6 +388,7 @@ async function bindCanaryListeners(
   const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
   if (probe.kind === 'live')
     throw new Error(`OOB relay socket ${relaySocketPath} is held by another live listener`)
+  if (ctx.stopped) return // stopped while the socket was probed: a stop closes only what was opened before it
   const { internalSentinel } = await ctx.canaryBroker.startListener({
     enableDns,
     relaySocketPath,
@@ -473,6 +451,9 @@ export function stopExecution(ctx: ExecutionContext): Promise<void> {
 }
 
 async function performStop(ctx: ExecutionContext) {
+  // The engine's own teardown steps are told to the runs still open, and to the last one: a CLI scan's is over by now.
+  const tracedRuns = new Set([...ctx.actors.keys(), ...ctx.disposingRuns.keys()])
+  if (ctx.lastActorRunId !== null) tracedRuns.add(ctx.lastActorRunId)
   ctx.stopped = true
   ctx.startup = null
   unregisterExecutionInstance(ctx.storage.directory, ctx)
@@ -509,17 +490,15 @@ async function performStop(ctx: ExecutionContext) {
   for (const task of ctx.threatModeling.values()) task.controller.abort()
   await settleUnwindingRunTasks(ctx, new Set([...activeActors, ...ctx.timedOutActors.values()]))
 
-  // Tear down any remaining staging grants not covered by an actor.
-  for (const runId of [...ctx.stagingGrants.keys()]) {
-    await teardownRunStaging(stagingTeardownInput(ctx, runId))
-  }
-
   try {
     await ctx.backend.closeWarmPool()
   } catch {
     /* teardown is best-effort */
   }
-  await closeOwnedScopedBrowser(ctx.browser, ctx.ownsBrowser) // terminate pooled Chromium + EgressLoopbackProxy so the process can exit
+  // Terminate pooled Chromium + EgressLoopbackProxy so the process can exit.
+  await closeOwnedScopedBrowser(ctx.browser, ctx.ownsBrowser, (kind, message, detail) => {
+    for (const runId of tracedRuns) ctx.safeEvent(runId, kind, message, detail)
+  })
   for (const assignmentId of [...ctx.workerSessionClones.keys()])
     disposeWorkerSessionClones(ctx, assignmentId)
   for (const runId of [...ctx.capabilityVaults.keys()]) {
@@ -578,7 +557,10 @@ async function settleUnwindingRunTasks(
  * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
  */
 async function stopRunLabTarget(ctx: ExecutionContext, runId: string): Promise<void> {
-  if (ctx.labRunner.supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId)) return
+  const { supervisor } = ctx.labRunner
+  // A lab that failed is stopped too: its run is over, so nobody asks for the reason any more.
+  const ended = supervisor.labs.read(runId).kind === 'Failed'
+  if (!ended && (supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId))) return
   await settleOrReportAsync(
     runId,
     'lab.stop',

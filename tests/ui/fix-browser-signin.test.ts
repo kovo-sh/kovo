@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -25,7 +25,8 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import { listProjectPersonas, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
 import { projects } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
-import { allocatePort, spawnKovoServer } from '../helpers/kovo-server.ts'
+import { spawnKovoServer } from '../helpers/kovo-server.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -257,7 +258,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
 
     // 2. Cross-origin IdP server (simulates Clerk / Google / SSO hop + background token rotation)
     const idpServer = createServer((req, res) => {
-      const reqUrl = new URL(req.url ?? '/', 'http://idp.sso-test.example')
+      const reqUrl = new URL(req.url ?? '/', 'http://idp.sso-test.localhost')
       const reqOrigin = req.headers.origin ?? '*'
 
       if (req.method === 'OPTIONS') {
@@ -310,34 +311,34 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     await once(idpServer, 'listening')
     t.after(() => new Promise<void>(done => idpServer.close(() => done())))
     const idpPort = (idpServer.address() as AddressInfo).port
-    const idpOrigin = `http://idp.sso-test.example:${idpPort}`
+    const idpOrigin = `http://idp.sso-test.localhost:${idpPort}`
 
-    // 3. First-party app server handling Host: dyad.example (308 -> www.), www.dyad.example, and academy.dyad.example
+    // 3. First-party app server handling Host: dyad.localhost (308 -> www.), www.dyad.localhost, and academy.dyad.localhost
     let appPort = 0
     const appServer = createServer((req, res) => {
       const rawHost = (req.headers.host ?? '').toLowerCase()
       const hostname = rawHost.split(':')[0] ?? ''
-      const reqUrl = new URL(req.url ?? '/', `http://${rawHost || 'dyad.example'}`)
+      const reqUrl = new URL(req.url ?? '/', `http://${rawHost || 'dyad.localhost'}`)
 
       // Apex 308 permanent redirect to www.
-      if (hostname === 'dyad.example') {
-        res.writeHead(308, { location: `http://www.dyad.example:${appPort}${reqUrl.pathname}${reqUrl.search}` })
+      if (hostname === 'dyad.localhost' || hostname === 'dyad.example') {
+        res.writeHead(308, { location: `http://www.${hostname}:${appPort}${reqUrl.pathname}${reqUrl.search}` })
         res.end()
         return
       }
 
-      if (hostname === 'www.dyad.example') {
+      if (hostname === 'www.dyad.localhost' || hostname === 'www.dyad.example') {
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'set-cookie': 'www_landing=visited_www_1234; Path=/; SameSite=Lax',
         })
-        res.end(`<!doctype html><html><body><h1>Dyad Marketing (www)</h1><a href="http://academy.dyad.example:${appPort}/login">Sign in to Academy</a></body></html>`)
+        res.end(`<!doctype html><html><body><h1>Dyad Marketing (www)</h1><a href="http://academy.dyad.localhost:${appPort}/login">Sign in to Academy</a></body></html>`)
         return
       }
 
-      if (hostname === 'academy.dyad.example') {
+      if (hostname === 'academy.dyad.localhost') {
         if (reqUrl.pathname === '/login') {
-          const callbackUrl = encodeURIComponent(`http://academy.dyad.example:${appPort}/callback`)
+          const callbackUrl = encodeURIComponent(`http://academy.dyad.localhost:${appPort}/callback`)
           res.writeHead(302, { location: `${idpOrigin}/authorize?return_to=${callbackUrl}` })
           res.end()
           return
@@ -346,7 +347,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
         if (reqUrl.pathname === '/callback' && reqUrl.searchParams.get('code') === 'sso_code_ok') {
           res.writeHead(302, {
             'set-cookie': 'academy_sid=academy_cookie_secret_777888; Path=/; HttpOnly; SameSite=Lax',
-            location: `http://academy.dyad.example:${appPort}/dashboard`,
+            location: `http://academy.dyad.localhost:${appPort}/dashboard`,
           })
           res.end()
           return
@@ -390,9 +391,9 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     t.after(() => new Promise<void>(done => appServer.close(() => done())))
     appPort = (appServer.address() as AddressInfo).port
 
-    const apexOrigin = `http://dyad.example:${appPort}`
-    const wwwOrigin = `http://www.dyad.example:${appPort}`
-    const academyOrigin = `http://academy.dyad.example:${appPort}`
+    const apexOrigin = `http://dyad.localhost:${appPort}`
+    const wwwOrigin = `http://www.dyad.localhost:${appPort}`
+    const academyOrigin = `http://academy.dyad.localhost:${appPort}`
     const resolveHost = async () => ['127.0.0.1']
 
     // Step A: Interactive capture starts at apexOrigin -> automatically follows 308 -> wwwOrigin -> navigates to academy /login -> IdP hop -> lands on academy /dashboard
@@ -408,13 +409,13 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       requestId: randomUUID(),
       name: 'Dyad Redirect + IdP Lab',
       seeds: [apexOrigin],
-      environment: 'local-lab',
     })
 
     const capture = await manager.startCapture({
       projectId: project.id,
       targetOrigin: apexOrigin,
-      allowedOrigins: [apexOrigin, academyOrigin],
+      // A `.localhost` name has no implicit `www.` sibling (Step D covers a name that has one), so a lab names both.
+      allowedOrigins: [apexOrigin, wwwOrigin, academyOrigin],
       // B5: a local-lab IdP resolving to loopback is reachable only as an explicitly approved IdP origin.
       idpOrigins: [idpOrigin],
       allowLocalLab: true,
@@ -466,7 +467,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     const authManager = new PersonaAuthManager({ resolveHost })
     t.after(() => authManager.stopAll())
 
-    const authRes = await authManager.authenticatePersona(store, project.id, created.id)
+    const authRes = succeeded(await authManager.authenticatePersona(store, project.id, created.id))
     assert.equal(authRes.adapterUsed, 'browser_session')
     assert.equal(authRes.headerType, 'bearer')
     assert.ok(tokenCounter >= 2, `Expected IdP token rotation during unattended refresh, count=${tokenCounter}`)
@@ -475,8 +476,10 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
     const resolved = resolveRunPersonas(store, project.id, [created.id]).get('dyad-user')!
     assert.equal(resolved.loginConfig?.verifyOrigin, academyOrigin)
 
-    // Step D: Direct refreshBrowserSession against apexOrigin (308 -> wwwOrigin) succeeds WITHOUT ERR_TUNNEL_CONNECTION_FAILED
-    // even when ONLY apexOrigin is in originAllowlist (automatic apex <-> www. sibling)!
+    // Step D: Direct refreshBrowserSession against an apex (308 -> www.) succeeds WITHOUT ERR_TUNNEL_CONNECTION_FAILED
+    // even when ONLY the apex is in originAllowlist (automatic apex <-> www. sibling)!
+    // A public-style name: only those have an implicit `www.` sibling.
+    const publicApex = `http://dyad.example:${appPort}`
     const apexRefresh = await refreshBrowserSessionForTest({
       storageState: {
         cookies: [{
@@ -491,8 +494,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
         }],
         origins: [],
       },
-      targetOrigin: apexOrigin,
-      originAllowlist: [apexOrigin],
+      targetOrigin: publicApex,
+      originAllowlist: [publicApex],
       verifyPath: '/',
       allowLocalLab: true,
       settleMs: 300,
@@ -502,8 +505,18 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
   })
 
   test('Interactive capture surfaces navigation errors cleanly instead of swallowing into a blank page', async t => {
-    const closedPort = await allocatePort()
-    const closedOrigin = `http://127.0.0.1:${closedPort}`
+    // The local end of an open connection: nothing listens there, and no other test's server or proxy can take the port.
+    const holder = createServer()
+    holder.listen(0, '127.0.0.1')
+    await once(holder, 'listening')
+    const held = connect((holder.address() as AddressInfo).port, '127.0.0.1')
+    t.after(() => {
+      held.destroy()
+      holder.closeAllConnections()
+      holder.close()
+    })
+    await once(held, 'connect')
+    const closedOrigin = `http://127.0.0.1:${held.localPort}`
 
     const capture = await startInteractiveLoginCapture({
       projectId: randomUUID(),
@@ -547,6 +560,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
 
     const nowSec = Math.floor(Date.now() / 1000)
     let uiTokenHits = 0
+    // The app checks its credentials: only a token this IdP issued signs anybody in.
+    const issuedTokens = new Set<string>()
 
     // Local IdP server on 127.0.0.1 (different port => cross-origin IdP!)
     const idpServer = createServer((req, res) => {
@@ -577,6 +592,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       if (reqUrl.pathname === '/token' && req.method === 'POST') {
         uiTokenHits += 1
         const jwt = makeFakeJwt({ sub: 'ui_user_a', iat: nowSec, exp: nowSec + 180 }, 'ui_jwt')
+        issuedTokens.add(jwt)
         res.writeHead(200, {
           'content-type': 'application/json',
           'access-control-allow-origin': reqOrigin,
@@ -626,7 +642,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       }
       if (reqUrl.pathname === '/dashboard') {
         const cookie = req.headers.cookie ?? ''
-        const authed = cookie.includes('academy_ui_sid=academy_ui_cookie_secret_98765') || Boolean(req.headers.authorization)
+        const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '')
+        const authed = cookie.includes('academy_ui_sid=academy_ui_cookie_secret_98765') || issuedTokens.has(bearer)
         res.writeHead(authed ? 200 : 401, { 'content-type': 'text/html; charset=utf-8' })
         res.end(`<!doctype html><html><body style="font-family:system-ui;padding:32px;background:#f8fafc;color:#0f172a">
 <h1>Academy Dashboard</h1>
@@ -658,7 +675,6 @@ fetch(${JSON.stringify(`${idpOrigin}/token`)}, { method: 'POST', credentials: 'i
       requestId: randomUUID(),
       name: 'Academy E2E Project',
       seeds: [landingOrigin],
-      environment: 'local-lab',
     })
     seedStore.addProjectAsset({
       requestId: randomUUID(),

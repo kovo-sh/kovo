@@ -4,7 +4,7 @@
  *
  *  - Liveness: the autonomous-lease non-parking check (room-manager SKILL §6) counts registry workers,
  *    `active-jobs/` markers, live pool placement leases, and local job processes matching
- *    LIVENESS_PROC_RE. Remote-only work (`kovo-dispatch` → `pool-scheduler remote-exec`, `recall-feeder`)
+ *    LIVENESS_PROC_RE. Remote-only work (`kovo-dispatch` → `pool-scheduler remote-exec`)
  *    has no local worker process, so it is matched explicitly and never trips a false LEASE_IDLE_VIOLATION.
  *  - Cluster: jobsByNode / headlessSkew / queueWaitMs / containersByNode / containersByApp / PSI from `pool-leases.json` +
  *    `pool-events.jsonl` (scripts/lib/pool-events.mjs), checked against the warm-farm topology resolved by
@@ -40,8 +40,8 @@ import { pidAlive } from './worker-registry.mjs'
 /** Local processes that prove the room is working (incl. remote-only jobs driven from this host). */
 export const LIVENESS_PROC_RE = new RegExp(
   [
-    'dispatch-worker\\.mjs|run-batch\\.mjs|kovo-dispatch|recall-feeder|remote-exec',
-    'kernel-review-loop|kovo-bench|benchmark-realistic|oss-dogfood-vm',
+    'dispatch-worker\\.mjs|run-batch\\.mjs|kovo-dispatch|remote-exec',
+    'kovo-bench|benchmark-realistic|oss-dogfood-vm',
   ].join('|'),
 )
 
@@ -55,7 +55,8 @@ const IDLE_ACTION = 'dispatch next bottleneck from nextQueue immediately'
 /** CLUSTER_UNDERUTILIZED: every online headless node >= 60% free and fewer than 6 headless jobs. */
 export const UNDERUTILIZED = Object.freeze({ minHeadroomPct: 60, maxHeadlessJobs: 6, minNodes: 2 })
 const UNDERUTILIZED_ACTION =
-  'run $0 --no-llm/clean-twin shadow sweep on idle Docker nodes and run next-council-gate.mjs --json to fill deliberation runway'
+  'run $0 Proof-GT replay (node scripts/proof-gt-replay.mts --fail-on-fp) once per new main SHA on any idle node ' +
+  'and run next-council-gate.mjs --json to fill deliberation runway'
 const POOL_STATUS_TIMEOUT_MS = 8000
 
 /** Count `ps -eo pid=,args=` lines that match LIVENESS_PROC_RE (excluding grep and this process). */

@@ -29,7 +29,8 @@
  * therefore admitted ONLY when every condition below holds (host-recorded values only, never vocabulary):
  *   1. both arms are a PRG naming a created-object `Location` (the shared kernel
  *      {@link exchangeNamesCreatedLocation}: exactly one non-login-sink `Location` resolved onto the exchange's own
- *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query);
+ *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query), or both
+ *      name one new object each of the collection they posted to (CL-16k, {@link PrgRedirectPair} `per_object`);
  *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar: a `kovo_tc_` / `kovo_canary_`
  *      seed, an `email` / `url` formatted mint on the reserved `kovo-mint.invalid` domain, see
  *      {@link formattedMints}, or a `slug` / `uuid` mint the host canary ledger attests, see {@link ledgerMints}) that no other recorded exchange ever sends in any decoded spelling or any random-body
@@ -45,7 +46,16 @@
  *      reader is a credentialed session distinct from the credential-free probe, so one-shot session flash of the
  *      anonymous submission can never reach it (mirrors `prove-redirect-create.ts`, whose flash rule guards
  *      same-session reads).
+ *   4. the canary holds (c60-0a7e94ea7d): no later readable answer to `afterRead`'s own read, by the same reader, lacks
+ *      it, unless an accepted write in between names the row (`confirmReadbackEffect`). An app may list a submission
+ *      as pending once and then drop it. The write must name the row beside EVERY read of the target before the probe
+ *      (c60-830600bebf). Only a JSON record that holds the canary names its row (`soleRowShowing`): a server-rendered page
+ *      names none, so a delete of a record it links explains nothing.
  * Any failed condition fails closed (`mutation_not_persisted`).
+ * CL-16k: a per-object pair (`302 /items/42` beside `302 /items/43`) keeps every condition on another page: rule 3's
+ * baseline is the shared collection page, and the canary must show on that page or on the probe's own new object
+ * ({@link prgObjectPersistenceWitness}). It names its objects, so it also loses the credit when an anonymous caller is
+ * served any of its pages ({@link prgPublicRead}).
  */
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -76,8 +86,29 @@ import {
 } from '../support/typed-outcome.ts'
 import { formattedMintTokenOf, reservedDomainMintsIn } from '../support/formatted-canary-custody.ts'
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
+import {
+  answeredWhole,
+  type ConfirmedReadbackEffect,
+  confirmReadbackEffect,
+  recordedFact,
+  soleRowShowing,
+  writesCreditedTarget,
+} from '../support/write-held.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import {
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+  htmlTokens,
+} from '../../core/http/html-wire-codec.ts'
+import {
+  perObjectPair,
+  type PrgObjectPair,
+  type PrgRedirectPair,
+  type PrgTarget,
+} from './prg-object-pair.ts'
+
+export type { PrgTarget } from './prg-object-pair.ts'
 
 /** The transcript entry fields this judge reads (structurally a `ReceiptTranscriptEntry`). */
 export interface AnonReadEntry {
@@ -152,15 +183,10 @@ type PrgPersistence<E extends AnonReadbackEntry = AnonReadbackEntry> =
       readonly kind: 'persisted'
       readonly beforeRead: E
       readonly afterRead: E
+      /** The host canary `afterRead` shows. */
+      readonly canary: string
     }
   | { readonly kind: 'not_persisted'; readonly reason: string }
-
-/** Resolved PRG `Location` target: origin, path and query (never a fragment, never a route template). */
-export interface PrgTarget {
-  readonly origin: string
-  readonly pathname: string
-  readonly search: string
-}
 
 const originOf = (e: AnonReadbackEntry): string | undefined => e.origin ?? e.step.origin
 
@@ -199,18 +225,118 @@ function prgLocationOf(e: AnonReadbackEntry): CreatedLocation | null {
   })
 }
 
-/** Both arms are a PRG to the same created-object target (origin, path and query); its path + query, else null. */
+/** Both arms are a PRG on one origin, to one created-object target or to one object each of one collection, else null. */
 export function prgRedirectPair(
   control: AnonReadbackEntry,
   probe: AnonReadbackEntry,
-): { readonly location: string; readonly target: PrgTarget } | null {
+): PrgRedirectPair | null {
   const c = prgLocationOf(control),
     p = prgLocationOf(probe)
   if (!c || !p || c.target.origin !== p.target.origin) return null
-  const target = (l: CreatedLocation): string => `${l.target.pathname}${l.target.search}`
-  if (target(c) !== target(p)) return null
-  const { origin, pathname, search } = p.target
-  return { location: target(p), target: { origin, pathname, search } }
+  const targetOf = ({ target: { origin, pathname, search } }: CreatedLocation): PrgTarget => ({
+    origin,
+    pathname,
+    search,
+  })
+  const [ct, pt] = [targetOf(c), targetOf(p)]
+  const location = `${pt.pathname}${pt.search}`
+  if (`${ct.pathname}${ct.search}` === location)
+    return { kind: 'same_target', location, target: pt }
+  return c.target.hash || p.target.hash ? null : perObjectPair(routeOf(probe.step), ct, pt)
+}
+
+/** Strict host order over the round (`strictlyBeforeByHostOrder`; transcript order for a wholly unstamped pair). */
+export function roundOrder<E extends HostClockedEntry>(
+  entries: readonly E[],
+): (a: E, b: E) => boolean {
+  const rank = new Map(entries.map((e, i) => [e, { i, span: clockSpanOf(e) }]))
+  return (a, b) => strictlyBeforeByHostOrder(rank.get(a)!, rank.get(b)!, (x, y) => x.i < y.i)
+}
+
+/**
+ * The server, not the caller, chose each arm's object: the arm's own target and body never name the id, none of its
+ * headers links the object, and no answer not provably after the arm linked it (an object that already existed).
+ */
+export function prgObjectsAreNew<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  control: E,
+  probe: E,
+  pair: PrgObjectPair,
+): boolean {
+  const precedes = roundOrder(entries)
+  return (
+    [
+      [control, pair.control],
+      [probe, pair.probe],
+    ] as const
+  ).every(([arm, object]) => {
+    const sent = requestPlane(arm.step)
+    if (sent === null) return false
+    const chosen = `${arm.step.pathAndQuery ?? arm.step.route ?? ''}\n${sent.body}`
+    if (containsToken(decodedPlaneSpellings(chosen, sent.body), object.id)) return false
+    if (containsToken(decodedPlaneSpellings(sent.text, sent.body), object.address)) return false
+    return !entries.some(
+      x =>
+        x !== arm &&
+        !precedes(arm, x) &&
+        containsToken(responsePlane(x.step).toLowerCase(), object.address),
+    )
+  })
+}
+
+/** `e` serves a form (or a submit button) whose target is the probe's own route: the create's public form. */
+function servesFormFor<E extends AnonReadEntry>(
+  e: E,
+  probe: E,
+  sameTarget: AnonReadPorts<E>['sameTarget'],
+): boolean {
+  const page = URL.parse(e.step.pathAndQuery ?? '', e.origin ?? e.step.origin)
+  return htmlTokens(responsePlane(e.step)).some(t => {
+    const isFormFor = (raw: string | undefined): boolean => {
+      const to =
+        raw === undefined ? null : URL.parse(decodeHtmlWireCharRefs(raw), page ?? undefined)
+      if (!to) return false
+      const posted = { ...e, origin: to.origin, step: { ...e.step, pathAndQuery: to.pathname } }
+      return sameTarget(posted, probe)
+    }
+    return isFormFor(htmlAttributeOf(t, 'action')) || isFormFor(htmlAttributeOf(t, 'formaction'))
+  })
+}
+
+/**
+ * CL-16k publicness veto: the first credential-free served read that shows a per-object pair is open intake. It reads
+ * the probe's own path (the form), the collection page or either object's page, or any page below one of them
+ * (`/items/new` beside `POST /items`), whatever that page shows; or it is any page that serves a form posting to the
+ * probe's route, links either object or shows the probe's persisted canary in any spelling (HTML-escaped included).
+ */
+export function prgPublicRead<E extends AnonReadEntry>(
+  entries: readonly E[],
+  probe: E,
+  pair: PrgObjectPair,
+  canary: string,
+  ports: AnonReadPorts<E>,
+): E | undefined {
+  const pages = [pair.collection, pair.control.target, pair.probe.target].map(t => ({
+    ...probe,
+    step: { ...probe.step, pathAndQuery: t.pathname },
+  }))
+  return entries.find(e => {
+    if (e === probe || !isSafeRead(e.step) || !ports.credentialFree(e) || !ports.served(e))
+      return false
+    const isAtOrBelow = (page: E): boolean => {
+      const at = routeOf(page.step)
+      if (!routeOf(e.step).startsWith(`${at}/`)) return ports.sameTarget(e, page)
+      return ports.sameTarget({ ...e, step: { ...e.step, pathAndQuery: at } }, page)
+    }
+    if ([probe, ...pages].some(isAtOrBelow) || servesFormFor(e, probe, ports.sameTarget))
+      return true
+    const plane = responsePlane(e.step)
+    const unescaped = decodeHtmlWireCharRefs(plane).toLowerCase()
+    const shown = `${decodedPlaneSpellings(plane, plane)}\n${unescaped}`
+    return [canary.toLowerCase(), pair.control.address, pair.probe.address].some(v =>
+      containsToken(shown, v),
+    )
+  })
 }
 
 /**
@@ -380,8 +506,55 @@ const responsePlane = (s: ImpactStep): string =>
     ...Object.values(s.responseHeaders ?? {}),
   ].join('\n')
 
+/** The canary `after` serves, as an effect that held on every later read of the same page by the same reader. */
+function heldCanary<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  /** The authenticated reads of the target recorded after the probe. */
+  reads: readonly E[],
+  /** `befores`: every authenticated read of the target recorded before the probe. */
+  arms: {
+    readonly befores: readonly E[]
+    readonly probe: E
+    readonly after: E
+  },
+  canary: string,
+): ConfirmedReadbackEffect<E> | null {
+  const { befores, probe, after } = arms
+  const factOf = (e: E) =>
+    recordedFact({ ...e.step, ...(e.origin === undefined ? {} : { origin: e.origin }) })
+  const [sent, now] = [probe, after].map(factOf)
+  const baselines = befores.map(factOf)
+  // Only a JSON record that holds the canary itself names a row, so its delete explains the loss.
+  const leakedRowId = now ? soleRowShowing(now, canary) : null
+  return confirmReadbackEffect({
+    read: after,
+    shows: e => containsToken(responsePlane(e.step), canary),
+    window: {
+      round: entries,
+      precedes: roundOrder(entries),
+      mayReread: e =>
+        reads.includes(e) && (e.step.actor.handle ?? null) === (after.step.actor.handle ?? null),
+      readable: e => answeredWhole(e.step) && readStepJson(e.step).kind !== 'unread',
+      explains: w => {
+        const fact = factOf(w)
+        if (!sent || !now || !fact || baselines.length === 0) return false
+        const cited = { probe: sent, readback: now, targetId: null, leakedRowId }
+        return baselines.every(
+          before => before !== null && writesCreditedTarget(fact, { ...cited, before }),
+        )
+      },
+    },
+  })
+}
+
+const persisted = <E extends AnonReadbackEntry>(
+  beforeRead: E,
+  held: ConfirmedReadbackEffect<E>,
+  canary: string,
+): PrgPersistence<E> => ({ kind: 'persisted', beforeRead, afterRead: held.read, canary })
+
 /**
- * Rules 2-3 of the module header. `location` is the PRG pair's resolved `Location` target ({@link prgRedirectPair});
+ * Rules 2-4 of the module header. `location` is the PRG pair's resolved `Location` target ({@link prgRedirectPair});
  * `isAuthenticatedRead` is the oracle's authenticated, non-soft-denied 2xx predicate. This module adds the `GET` of
  * exactly that target and the before/after pairing.
  */
@@ -389,6 +562,52 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
   entries: readonly E[],
   probe: E,
   location: PrgTarget,
+  isAuthenticatedRead: (e: E) => boolean,
+  hostMints: readonly string[],
+): PrgPersistence<E> {
+  const pages = { kind: 'one_page', page: location } as const
+  return canaryPersistence(entries, probe, pages, isAuthenticatedRead, hostMints)
+}
+
+/**
+ * CL-16k: rules 2-4 for a per-object pair. The shared collection page (either trailing-slash spelling) is judged as any
+ * PRG target is; else the probe's own object page shows the canary after a pre-probe read of the collection page did
+ * not. The object did not exist before the probe ({@link prgObjectsAreNew}), so it has no baseline read of its own.
+ */
+export function prgObjectPersistenceWitness<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  probe: E,
+  pair: PrgObjectPair,
+  isAuthenticatedRead: (e: E) => boolean,
+  hostMints: readonly string[],
+): PrgPersistence<E> {
+  const { collection } = pair
+  const baselines = [collection, { ...collection, pathname: `${collection.pathname}/` }]
+  const pages: readonly WitnessPages[] = [
+    ...baselines.map(page => ({ kind: 'one_page', page }) as const),
+    ...(pair.isObjectPageWitness
+      ? [{ kind: 'new_object', baselines, page: pair.probe.target } as const]
+      : []),
+  ]
+  const judged = pages.map(x =>
+    canaryPersistence(entries, probe, x, isAuthenticatedRead, hostMints),
+  )
+  return judged.find(w => w.kind === 'persisted') ?? judged.at(-1)!
+}
+
+/** Where a canary is read back: one page before and after the probe, or a new object's page after a baseline page. */
+type WitnessPages =
+  | { readonly kind: 'one_page'; readonly page: PrgTarget }
+  | {
+      readonly kind: 'new_object'
+      readonly baselines: readonly PrgTarget[]
+      readonly page: PrgTarget
+    }
+
+function canaryPersistence<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  probe: E,
+  pages: WitnessPages,
   isAuthenticatedRead: (e: E) => boolean,
   hostMints: readonly string[],
 ): PrgPersistence<E> {
@@ -426,24 +645,46 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
         'the anonymous PRG request carries no high-entropy host canary (a kovo.mint seed, an email / url ' +
         'formatted mint, or a host-ledger slug / uuid mint) to read back.',
     }
-  const reads = entries.flatMap((e, i) =>
-    e !== probe &&
-    e.step.method.toUpperCase() === 'GET' &&
-    readsPrgTarget(e, location) &&
-    isAuthenticatedRead(e)
-      ? [{ e, i }]
-      : [],
-  )
+  const readsOf = (targets: readonly PrgTarget[]) =>
+    entries.flatMap((e, i) =>
+      e !== probe &&
+      e.step.method.toUpperCase() === 'GET' &&
+      targets.some(t => readsPrgTarget(e, t)) &&
+      isAuthenticatedRead(e)
+        ? [{ e, i }]
+        : [],
+    )
+  const reads = readsOf([pages.page])
+  const baseline = pages.kind === 'one_page' ? reads : readsOf(pages.baselines)
+  const [before] = baseline.flatMap(r => (r.i < at ? [r.e] : []))
+  // A new object's page has no read of its own before the probe, so no write explains a canary it later drops.
+  const befores = reads.flatMap(r => (r.i < at ? [r.e] : []))
+  let isDropped = false
   for (const canary of canaries) {
     const planted = entries.some(e => e !== probe && plantsCanary(e, canary))
     const stale = entries.some((e, i) => i < at && responsePlane(e.step).includes(canary.value))
     if (planted || stale) continue
     for (const after of reads) {
       if (after.i < at || !containsToken(responsePlane(after.e.step), canary.value)) continue
-      const before = reads.find(r => r.i < at)
-      if (before) return { kind: 'persisted', beforeRead: before.e, afterRead: after.e }
+      if (!before) continue
+      const arms = { befores, probe, after: after.e }
+      const held = heldCanary(
+        entries,
+        reads.flatMap(r => (r.i > at ? [r.e] : [])),
+        arms,
+        canary.value,
+      )
+      if (held) return persisted(before, held, canary.value)
+      isDropped = true
     }
   }
+  if (isDropped)
+    return {
+      kind: 'not_persisted',
+      reason:
+        'a later read of the PRG Location target by the same reader no longer shows the anonymous host canary, and no ' +
+        'accepted write in between names its row: the submission was shown once and dropped.',
+    }
   return {
     kind: 'not_persisted',
     reason:

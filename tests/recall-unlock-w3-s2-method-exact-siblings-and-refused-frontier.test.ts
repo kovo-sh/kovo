@@ -32,7 +32,7 @@ const hop = (method: string, wireRoute: string | null): ProofScriptTimelineExcha
 
 describe('(b) refused writes stay open', () => {
   test('a refused DELETE stays open until an isolated round sends it', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     const frontier = new RefusedWriteFrontier()
     const counters: string[] = []
     const caller = {

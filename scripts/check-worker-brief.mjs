@@ -37,13 +37,14 @@ import {
   DESIGN_JAM_GATE_CODES,
   designJamGateFindings,
   leaseBaselineFindings,
-  vacuousDeliverableFinding,
 } from './lib/design-jam-brief-gates.mts'
+import { vacuousDeliverableFinding } from './lib/vacuous-deliverable.mts'
 import { selfFileCallerFindings } from './lib/brief-self-file-caller.mts'
 import { followupAndRoundtripFindings } from './lib/brief-followup-and-roundtrip-gates.mts'
 import { RAW_FACTS_CODE, rawFactsFindings } from './lib/raw-facts-brief-gate.mts'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { COMMAND_ARGV_PREFIX, formatWorkerBriefArgv } from './lib/worker-brief-argv.mts'
 
 export const SAFETY_STOP_LEDGER_FILENAME = 'safety-stop-ledger.jsonl'
 export const ALLOW_RAW_SECURITY_TERMS_FLAG = '--allow-raw-security-terms'
@@ -59,7 +60,6 @@ const HOME_REPO_PATH_RULE = {
   rationale: 'Worker nodes have different home directories.',
 }
 
-const COMMAND_ARGV_PREFIX = '- Command argv: `'
 const FIXTURE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)+$/i
 // A colon after the extension can introduce a source line. A further file suffix is part of the filename.
 const REPO_FILE_REFERENCE =
@@ -82,10 +82,6 @@ function isTrackedRepoFile(path, tracked) {
   const repoPath = path.replace(/^\.\//, '')
   const { files, basenames } = (tracked.value ??= trackedRepoFiles())
   return path.includes('/') ? files.has(repoPath) : basenames.has(repoPath)
-}
-
-export function formatWorkerBriefArgv(argv) {
-  return `${COMMAND_ARGV_PREFIX}${JSON.stringify(argv)}\``
 }
 
 /** Ignore class abbreviations in fixture identifiers carried by structured command metadata. */
@@ -630,26 +626,14 @@ function parseCliArgs(argv) {
 
 /** `LEASE_CALLER_GAP_WARNING` advisories: unleased direct callers of the brief's `must_not_exist` symbols. */
 async function leaseCallerGapWarnings(text, repoRoot, stderr) {
-  // The scan loads `typescript-v6`, most of this CLI's start-up: a brief that deletes nothing never pays for it.
+  // The scan parses the repository: a brief that deletes nothing never pays for it.
   const check = parseDeliverableCheck(text)
   if (check.kind !== 'present' || check.manifest.must_not_exist.length === 0) return 0
-  const lease = parseBriefLease(text)
-  const [
-    { scanLeaseCallerGaps, formatLeaseCallerGap },
-    { fileInLease },
-    { defaultSymbolMapCacheDir },
-  ] = await Promise.all([
-    import('./lib/brief-lease-caller-gap.mts'),
-    import('./lib/kovo-dispatch-greening.mjs'),
-    import('./lib/repo-symbol-neighborhood.mts'),
+  const [{ askLeaseCallerGaps }, { formatLeaseCallerGap }] = await Promise.all([
+    import('./lib/brief-lease-caller-gap-ask.mts'),
+    import('./lib/brief-lease-caller-gap-text.mts'),
   ])
-  const scan = await scanLeaseCallerGaps({
-    briefText: text,
-    lease,
-    inLease: file => fileInLease(file, lease),
-    repoRoot,
-    cacheDir: defaultSymbolMapCacheDir(),
-  })
+  const scan = askLeaseCallerGaps(repoRoot, { briefText: text, lease: parseBriefLease(text) })
   if (scan.kind === 'unavailable')
     stderr.write(
       `[check-worker-brief] LEASE_CALLER_GAP_UNAVAILABLE ${JSON.stringify(scan.message)}\n`,

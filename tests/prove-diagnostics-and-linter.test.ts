@@ -33,7 +33,7 @@ const stubOracles = {
   peerPairTenantCount: 0,
 }
 const lint = (script: string, extra: Partial<ProofScriptInput> = {}) =>
-  lintProofScriptBeforeRun({ oracle: 'tenancy_canary', script, ...extra }, stubOracles)
+  lintProofScriptBeforeRun({ oracle: 'tenancy_canary', script, ...extra }, stubOracles, undefined)
 
 function countingHost(runId: string) {
   const sent: string[] = []
@@ -51,19 +51,21 @@ function countingHost(runId: string) {
 }
 
 describe('pre-flight call-shape and compile catches', () => {
-  it('syntax errors report line:column and the offending source', () => {
-    const out = lint(`const a = 1\nconst b = kovo.http('alice', '/x'\n`)
+  it('syntax errors report line:column and the offending source', async () => {
+    const out = await lint(`const a = 1\nconst b = kovo.user('alice').fetch('/x'\n`)
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
     assert.match(
       out?.diagnostic.observed ?? '',
       /SyntaxError at line 2:\d+: missing \) after argument list/,
     )
-    assert.equal(out?.diagnostic.fix[0], `line 2: const b = kovo.http('alice', '/x'`)
+    assert.equal(out?.diagnostic.fix[0], `line 2: const b = kovo.user('alice').fetch('/x'`)
   })
 
-  it('non-object args fail as invalid_args', () => {
-    const out = lint(`return kovo.args.id`, { args: ['x'] as unknown as Record<string, unknown> })
+  it('non-object args fail as invalid_args', async () => {
+    const out = await lint(`return kovo.args.id`, {
+      args: ['x'] as unknown as Record<string, unknown>,
+    })
     assert.equal(out?.diagnostic.code, 'invalid_args')
     assert.equal(out?.kind, 'call_shape')
   })
@@ -72,7 +74,7 @@ describe('pre-flight call-shape and compile catches', () => {
     const { host, sent } = countingHost('lint-host')
     const oracle = await host.runProofScript({
       oracle: 'tenancy_canray',
-      script: `await kovo.http('alice', '/api/a')`,
+      script: `await kovo.user('alice').fetch('/api/a')`,
     })
     assert.equal(oracle.reasonCode, 'oracle_not_routable')
     assert.equal(oracle.failedStage, 'oracle_not_routable')
@@ -87,18 +89,18 @@ describe('pre-flight call-shape and compile catches', () => {
 })
 
 describe('valid dynamic scripts pass the lint', () => {
-  it('real verbs, computed members, optional chains, shadowed kovo and non-literal kinds', () => {
+  it('real verbs, computed members, optional chains, shadowed kovo and non-literal kinds', async () => {
     const valid = [
-      `const r = await kovo.http('alice', '/api/notes', { method: 'POST', json: { a: 1 } })\nconsole.log('s', r.status)`,
+      `const r = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { a: 1 } })\nconsole.log('s', r.status)`,
       `const m = 'get'\nawait kovo[m]('alice', '/x')`,
       `if (kovo.future?.()) return\nconst v = kovo.experimental?.value`,
       `const kind = kovo.args.kind\nkovo.mint(kind)\nkovo.mint(\`\${kind}\`)`,
       `const kovo = { fetch: async () => 1 }\nawait kovo.fetch()`,
       `async function run(kovo) { return kovo.request() }`,
       `const ok = typeof kovo.unknownMember === 'function'`,
-      `afterEach(async () => kovo.http('alice', '/x', { method: 'DELETE' }))\nreturn kovo.personas.map(p => p.id)`,
+      `afterEach(async () => kovo.user('alice').fetch('/x', { method: 'DELETE' }))\nreturn kovo.personas.map(p => p.id)`,
     ]
-    for (const script of valid) assert.equal(lint(script), null, script)
+    for (const script of valid) assert.equal(await lint(script), null, script)
   })
 
   it('drift guard: every member of a live round kovo object lints clean', async () => {
@@ -109,10 +111,13 @@ describe('valid dynamic scripts pass the lint', () => {
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const members = out.returnValue as Array<[string, string]>
     const names = members.map(([m]) => m)
-    assert.ok(names.includes('http') && names.includes('mint'), JSON.stringify(names))
+    assert.ok(names.includes('probe') && names.includes('mint'), JSON.stringify(names))
     // The SDK-surface preflight refuses an unguarded member kovo.d.ts lacks: every live member must be declared.
-    for (const [m] of members) assert.equal(lint(`const v = kovo.${m}\nvoid v`), null, m)
-    assert.equal(lint(`const v = kovo.noSuchMember\nvoid v`)?.diagnostic.code, 'sandbox_api_misuse')
+    for (const [m] of members) assert.equal(await lint(`const v = kovo.${m}\nvoid v`), null, m)
+    assert.equal(
+      (await lint(`const v = kovo.noSuchMember\nvoid v`))?.diagnostic.code,
+      'sandbox_api_misuse',
+    )
   })
 
   it('drift guard: every mint kind the host accepts lints clean', async () => {
@@ -124,7 +129,7 @@ describe('valid dynamic scripts pass the lint', () => {
     const listed = /kind one of: \[([^\]]+)\]/.exec(JSON.stringify(out.error))?.[1]
     assert.ok(listed, JSON.stringify(out.error))
     for (const kind of listed.split(', '))
-      assert.equal(lint(`kovo.mint('${kind}', kovo.args.opts)`), null, kind)
+      assert.equal(await lint(`kovo.mint('${kind}', kovo.args.opts)`), null, kind)
   })
 })
 
@@ -133,7 +138,7 @@ describe('structured rejection facts on settled rejections', () => {
     const { host } = countingHost('diag-roles')
     const out = await host.runProofScript({
       oracle: 'intra_tenant_rbac',
-      script: `await kovo.http('bob', { url: '/api/admin/users' })\nawait kovo.http('bob', '/api/admin/users')`,
+      script: `await kovo.user('bob').fetch('/api/admin/users')\nawait kovo.user('bob').fetch('/api/admin/users')`,
     })
     assert.equal(out.confirmed, false)
     assert.deepEqual(out.expectedRoles?.required, ['privilegedControl', 'probe'])
@@ -151,7 +156,7 @@ describe('structured rejection facts on settled rejections', () => {
       oracle: 'tenancy_canary',
       script:
         `const c = kovo.mint('victimCanary')\n` +
-        `kovo.bind({ victimSetup: await kovo.http('alice', '/api/notes', { method: 'POST', json: { note: c } }) })`,
+        `await kovo.setup(() => kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c } }))`,
     })
     assert.equal(out.confirmed, false)
     const gaps = (out.rejectionFacts?.contractGaps ?? []) as readonly {

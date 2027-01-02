@@ -11,6 +11,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
 import {
   isOobLabel,
   labelToOracle,
@@ -25,7 +26,12 @@ import {
   type RouteOracleSpec,
   type RoutePolicy,
 } from './oracle-spec-compile.ts'
-import type { RouteEffectPlane } from './oracle-spec-row-helpers.ts'
+import type {
+  ProofFamily,
+  PublicServeBearing,
+  RouteEffectPlane,
+  RouteRow,
+} from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
 import {
@@ -38,6 +44,8 @@ import {
 export interface ProveOracleRoute extends RoutePolicy {
   readonly canonical: string
   readonly settlement: ProveSettlementKind
+  /** The question a proof of the route answers, as its row declares it. */
+  readonly proofFamily: ProofFamily
   readonly aliases: readonly string[]
   /** Script-mode default when the caller omits `mode` (e.g. `cross_tenant_write` -> tenancy `write`). */
   readonly defaultMode?: string
@@ -54,9 +62,10 @@ export interface ProveOracleRoute extends RoutePolicy {
  * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
  * `sink_boundary` effect plane: its claim rests on served data, changed state or a cross-site page, never on a sink. So does a non-AuthZ
- * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them.
+ * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them. So does a `proofFamily` its effect plane
+ * cannot show, and an `authz` one on a non-AuthZ row.
  */
-function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
+function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy & Pick<RouteRow, 'proofFamily'> {
   const row = GENERATED_ROUTE_SPECS[spec.canonicalName]
   if (row === undefined)
     throw new TypeError(`oracle routing: route "${spec.canonicalName}" has no discovered row`)
@@ -76,7 +85,16 @@ function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
     throw new TypeError(
       `oracle routing: route "${spec.canonicalName}" brokers ${policy.preProbeIntent} pre-probe arms and must declare nonAuthz false`,
     )
-  return policy
+  const { proofFamily } = row
+  if (
+    (proofFamily === 'authz' && (spec.nonAuthz || spec.effectPlane !== 'state')) ||
+    (proofFamily === 'input_execution' && spec.effectPlane !== 'sink_boundary') ||
+    (proofFamily === 'cross_site') !== (spec.effectPlane === 'cross_site_boundary')
+  )
+    throw new TypeError(
+      `oracle routing: route "${spec.canonicalName}" cannot answer proofFamily ${proofFamily}`,
+    )
+  return { ...policy, proofFamily }
 }
 
 const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze(
@@ -133,6 +151,21 @@ export function describeOracles(): readonly ProveOracleDescriptor[] {
 export const CANONICAL_PROVE_ORACLES: readonly string[] = Object.freeze(
   describeOracles().map(r => r.canonical),
 )
+
+/**
+ * The `--oracle` names that answer another question than access control, as every prompt and reject hint prints them: each
+ * registry route whose row declares such a `proofFamily`, in menu order. Guidance only: it classifies nothing, and is not
+ * the `nonAuthz` route flag.
+ */
+export const NON_AUTHZ_PROVING_PATHS: string = describeOracles()
+  .filter(r => r.proofFamily !== 'authz')
+  .map(r => r.canonical)
+  .join(', ')
+
+/** The one line an AuthZ rejection adds when its cause may be a claim of the wrong family. */
+export const NON_AUTHZ_PIVOT =
+  'Check the source sink before you retry tenancy_canary or leave the route: if it belongs to a non-AuthZ family, prove ' +
+  `it there, under one of these names for --oracle: ${NON_AUTHZ_PROVING_PATHS}.`
 
 /** The kernel single-hop spec a terminal receipt for `name` is checked under; `null` = no single-hop rule. */
 function terminalSpecOf(name: string): OracleSpec | null {
@@ -200,7 +233,7 @@ const isKernelFamily = (name: string): boolean => REGISTERED_V8_FAMILIES.some(f 
 
 /**
  * The route-table names standing for a taxonomy class. A kernel family's own name also heads classes its route never settles
- * (`business_logic` workflow skips are `protocol_state` `prerequisite_omission`), so it stands for none.
+ * (`business_logic` workflow skips are `prerequisite_omission`), so it stands for none.
  */
 const routeNamesOfClass = (taxonomyId: string): readonly string[] =>
   (ROUTE_NAMES_BY_TAXONOMY.get(taxonomyId) ?? []).filter(n => !isKernelFamily(n))
@@ -372,6 +405,15 @@ export function resolveKernelVulnClass(
   return fallback !== undefined && settles(fallback) ? fallback : null
 }
 
+/** {@link resolveKernelVulnClass} over the specs `core`'s own kernel resolves. */
+export function kernelVulnClassOf(
+  core: { readonly kernel: Pick<BoundKernel, 'terminalOracles'> },
+  oracle: string,
+): string | null {
+  const specs = core.kernel.terminalOracles
+  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
+}
+
 /**
  * The kernel class a route settlement evaluates: the first of the script `mode`, the oracle name, then the route's
  * registry modes (declaration order) that the settlement's kernel class `domain` admits; `null` (fail closed) when
@@ -453,6 +495,17 @@ export function routesOfLabel(label: string): readonly ProveOracleDescriptor[] {
   return ORACLE_MANIFEST.filter(r => normalizeOracleName(r.spec.sealedAs) === sealed)
 }
 
+/** The distinct questions a verdict of an oracle or sealed label answers (`[]`: no route speaks for it, so it answers none). */
+export function proofFamiliesOf(label: string): readonly ProofFamily[] {
+  return [...new Set(routesOfLabel(label).map(r => r.proofFamily))]
+}
+
+/** Whether every route the sealed claim speaks for proves an access-control defect (a claim no route names does not). */
+export function isAuthzClaim(claim: string): boolean {
+  const families = proofFamiliesOf(claim)
+  return families.length > 0 && families.every(f => f === 'authz')
+}
+
 /**
  * Where the effect an oracle or sealed label claims shows (its routes' `effectPlane`). A label no route speaks for, or
  * whose routes disagree, claims `state`.
@@ -461,6 +514,32 @@ export function routeEffectPlaneOf(oracle: string): RouteEffectPlane {
   const planes = new Set(routesOfLabel(oracle).map(r => r.spec.effectPlane))
   const [only] = planes
   return planes.size === 1 && only !== undefined ? only : 'state'
+}
+
+/** Every route's `publicServe` exceptions, by sealed name; a family two routes declare throws at load. */
+const DECLARED_PUBLIC_SERVE: ReadonlyMap<string, PublicServeBearing> = (() => {
+  const out = new Map<string, PublicServeBearing>()
+  for (const { canonical, spec } of ORACLE_MANIFEST)
+    for (const [family, bearing] of Object.entries(spec.publicServe ?? {})) {
+      if (out.has(family))
+        throw new TypeError(
+          `oracle routing: route "${canonical}" re-declares publicServe of "${family}"`,
+        )
+      out.set(family, bearing)
+    }
+  return out
+})()
+
+/**
+ * What an anonymous 2xx on the probed object says of a claim sealed as `label`: what a route declares of that very name,
+ * else what the `nonAuthz` of its routes implies. A name no route speaks
+ * for, or whose routes disagree, stays refutable (fail closed).
+ */
+export function publicServeBearingOf(label: string): PublicServeBearing {
+  const declared = DECLARED_PUBLIC_SERVE.get(label)
+  if (declared !== undefined) return declared
+  const routes = routesOfLabel(label)
+  return routes.length > 0 && routes.every(routeSettlesNonAuthz) ? 'immaterial' : 'refutes'
 }
 
 /**

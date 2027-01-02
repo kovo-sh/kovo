@@ -7,14 +7,15 @@ import { createSubresourcePinStore } from '../src/server/boundary/browser/passiv
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
 import type { LivePageRequest } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const APP = 'https://app.example'
 
@@ -85,21 +86,17 @@ const REQ: LivePageRequest = {
   universe: CANONICAL_LOGIN,
   quiesceOf: HOP_LEASE_ONLY,
   requestGuard: UNGUARDED_REQUESTS,
-  dialogNonces: [],
+  dialogNonces: () => [],
   onExchange: null,
   scrub: text => text,
   entry: { kind: 'navigate' },
   jar: { jar: 'lease' },
+  ...PLAIN_LIVE_PAGE,
 }
 
-const GRANT = {
-  canRead: (o: string) => o === APP,
-  audit: () => undefined,
-  scopePolicy: { mode: 'staging_isolated', targetOrigins: [APP], runId: 'run-abort' },
-  secrets: [],
-} as unknown as Grant
+const GRANT = (t: TestContext) => realGrant(t, { environment: 'public', origins: [APP] }).grant
 
-async function openAbortedAt(abortAt: Stage): Promise<Ledger> {
+async function openAbortedAt(t: TestContext, abortAt: Stage): Promise<Ledger> {
   const ledger: Ledger = {
     proxyClosed: 0,
     jarsReleased: 0,
@@ -109,7 +106,12 @@ async function openAbortedAt(abortAt: Stage): Promise<Ledger> {
   }
   const controller = new AbortController()
   await assert.rejects(
-    openIsolatedLivePage(abortingHost(abortAt, controller, ledger), REQ, GRANT, controller.signal),
+    openIsolatedLivePage(
+      abortingHost(abortAt, controller, ledger),
+      REQ,
+      GRANT(t),
+      controller.signal,
+    ),
     /lease aborted/,
     'the lease rejects with the caller abort reason',
   )
@@ -125,7 +127,7 @@ async function openAbortedAt(abortAt: Stage): Promise<Ledger> {
 }
 
 describe('openIsolatedLivePage: abort during setup (systemic-50857feb46)', () => {
-  test('an already-aborted signal fails fast before any setup', async () => {
+  test('an already-aborted signal fails fast before any setup', async t => {
     const ledger: Ledger = {
       proxyClosed: 0,
       jarsReleased: 0,
@@ -139,7 +141,7 @@ describe('openIsolatedLivePage: abort during setup (systemic-50857feb46)', () =>
       openIsolatedLivePage(
         abortingHost('proxy', controller, ledger),
         REQ,
-        GRANT,
+        GRANT(t),
         controller.signal,
       ),
       /lease aborted/,
@@ -153,23 +155,23 @@ describe('openIsolatedLivePage: abort during setup (systemic-50857feb46)', () =>
     })
   })
 
-  test('an abort during the proxy setup `await` closes the proxy and never opens a context', async () => {
-    const ledger = await openAbortedAt('proxy')
+  test('an abort during the proxy setup `await` closes the proxy and never opens a context', async t => {
+    const ledger = await openAbortedAt(t, 'proxy')
     assert.equal(ledger.contextsOpened, 0)
   })
 
-  test('an abort during `newContext` closes the context once', async () => {
-    const ledger = await openAbortedAt('context')
+  test('an abort during `newContext` closes the context once', async t => {
+    const ledger = await openAbortedAt(t, 'context')
     assert.equal(ledger.contextsOpened, 1)
   })
 
-  test('a context that resolves after the teardown finished is closed by its opener', async () => {
-    const ledger = await openAbortedAt('context-late')
+  test('a context that resolves after the teardown finished is closed by its opener', async t => {
+    const ledger = await openAbortedAt(t, 'context-late')
     assert.equal(ledger.contextsOpened, 1)
   })
 
-  test('an abort during the context guards never reaches `newPage`', async () => {
-    const ledger = await openAbortedAt('guards')
+  test('an abort during the context guards never reaches `newPage`', async t => {
+    const ledger = await openAbortedAt(t, 'guards')
     assert.equal(ledger.contextsOpened, 1)
   })
 })

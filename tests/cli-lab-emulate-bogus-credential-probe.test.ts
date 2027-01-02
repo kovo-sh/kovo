@@ -93,6 +93,8 @@ function fakeEngine(
   answers: (port: number, attempt: number) => Answer,
 ) {
   const probes: Probe[] = []
+  /** The starts and stops of the lab. */
+  const verbs: string[] = []
   const attempts = new Map<number, number>()
   const engine = {
     kovoProject: 'kovo',
@@ -100,7 +102,10 @@ function fakeEngine(
       let rest = args.slice(args.lastIndexOf('-f') + 2)
       while (rest[0] === '--env-file') rest = rest.slice(2)
       if (rest[0] === 'config') return ok(JSON.stringify(f.model))
-      if (rest[0] === 'build' || rest[0] === 'up') return ok()
+      if (rest[0] === 'up' || rest[0] === 'down') verbs.push(rest[0])
+      if (rest[0] === 'build' || rest[0] === 'up' || rest[0] === 'down') return ok()
+      // A lab that is down has no containers, and so no logs.
+      if (verbs.at(-1) === 'down') return ok()
       if (rest[0] === 'ps')
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       if (rest[0] === 'logs') return ok('emulate listening\n')
@@ -138,10 +143,26 @@ function fakeEngine(
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (['network', 'cp', 'exec', 'volume'].includes(args[0])) return ok()
+      if (cmd.startsWith('ps -aq --filter label=com.docker.compose.project=')) return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
-  return { engine: withEgressFakes(engine), probes }
+  return { engine: withEgressFakes(engine), probes, verbs }
+}
+
+/** The boot stopped the lab because a stand-in accepts made-up credentials, and says so. */
+function isStopped(result: any, verbs: string[]) {
+  assert.deepEqual(verbs, ['up', 'down'])
+  assert.match(
+    result.hint,
+    /Kovo stopped the lab; the data in its volumes stays\. Nothing of the lab runs now\./,
+  )
+}
+/** The boot failed, and what runs of the lab goes on. */
+function goesOn(result: any, verbs: string[]) {
+  assert.deepEqual(verbs, ['up'])
+  assert.doesNotMatch(result.hint, /Kovo stopped the lab/)
+  assert.match(result.hint, /What runs of the lab goes on running \(web\)/)
 }
 
 function boot(
@@ -159,7 +180,7 @@ function boot(
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,
@@ -185,8 +206,9 @@ function boot(
 test('an Emulate service answering 2xx to a never-seeded credential fails the boot, naming the service', async t => {
   const f = fixture(t, 'github,clerk')
   // Emulate 0.15.0: github honours strict_scopes (401); clerk has no strict mode and answers 200 to any key.
-  const { engine, probes } = fakeEngine(f, port => ({ status: port === 4011 ? 200 : 401 }))
+  const { engine, probes, verbs } = fakeEngine(f, port => ({ status: port === 4011 ? 200 : 401 }))
   const result = await boot(f, engine)
+  isStopped(result, verbs)
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'health')
   assert.equal(result.fixBy, 'compose_file')
@@ -303,8 +325,10 @@ test('Resend is asked to send with a made-up key, then with no key, and both mus
 
 test('any other answer, or none by the deadline, fails closed; a late listener is retried', async t => {
   const f = fixture(t, 'github')
-  const notFound = await boot(f, fakeEngine(f, () => ({ status: 404 })).engine)
+  const missing = fakeEngine(f, () => ({ status: 404 }))
+  const notFound = await boot(f, missing.engine)
   assert.equal(notFound.kind, 'failed')
+  goesOn(notFound, missing.verbs)
   assert.match(notFound.hint, /could not prove .* answered 404, not 401 or 403/)
 
   const late = fakeEngine(f, (_port, attempt) => (attempt < 3 ? 'unreachable' : { status: 401 }))
@@ -312,8 +336,10 @@ test('any other answer, or none by the deadline, fails closed; a late listener i
   assert.equal(late.probes.length, 3)
 
   let clock = 0
-  const silent = await boot(f, fakeEngine(f, () => 'unreachable').engine, () => (clock += 10_000))
+  const mute = fakeEngine(f, () => 'unreachable')
+  const silent = await boot(f, mute.engine, () => (clock += 10_000))
   assert.equal(silent.kind, 'failed')
+  goesOn(silent, mute.verbs)
   assert.match(silent.hint, /got no HTTP answer/)
 })
 
@@ -470,7 +496,14 @@ const scriptEngine = (t: test.TestContext, seen: string[][]) => ({
 })
 
 test('every routed sign-in endpoint refuses forged tokens, codes, clients and redirect URIs', async t => {
-  const lab = await startIdpLab(t, SIGN_IN, ['http://web:3000'])
+  // The server comes first and signs nobody in, so the sign-in checks have to take the other one.
+  const clients = [
+    { name: 'server', management: ['read:users'] },
+    { name: 'web', redirectUris: ['/auth/callback'] },
+  ]
+  const apis = [{ audience: 'https://api.app-a.test', permissions: ['read:users'] }]
+  const auth0 = { domain: 'app-a.eu.auth0.com', clients, apis }
+  const lab = await startIdpLab(t, { ...SIGN_IN, auth0 }, ['http://web:3000'])
   const seen: string[][] = []
   const where = { kovoId: KOVO_ID, config: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
   const { host: gateAddress, port } = lab.edge.proxy
@@ -493,8 +526,21 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     proof.checks.find((c: any) => c.tried === forged),
     { service: 'Microsoft sign-in', tried: forged, result: 'refused' },
   )
-  for (const { client } of lab.config.providers)
-    assert.ok(!seen.flat().join(' ').includes(client.clientSecret), 'no secret on a command line')
+  // The good server token is no credential to refuse, so it is not in the list; the three others are.
+  const management = proof.checks.filter((c: any) => c.tried.endsWith('/api/v2/users'))
+  assert.deepEqual(
+    management.map((c: any) => c.tried.split(':')[0]),
+    [
+      'an altered server token',
+      'a server token for another API',
+      'a server token without the right',
+    ],
+  )
+  // Two of Auth0's are no error status: the page nobody but Kovo passes, and an error at the app.
+  const led = ['a sign-in without an account', 'an API that is not listed']
+  assert.equal(proof.checks.filter((c: any) => led.includes(c.tried.split(':')[0])).length, 2)
+  for (const client of [...lab.config.providers.map(p => p.client), ...lab.auth0!.clients])
+    assert.ok(!seen.flat().join(' ').includes(client.clientSecret!), 'no secret on a command line')
 
   // Every routed host that takes a credential is asked, and each kind of forgery on each provider.
   const asked = lab.plan.providers.flatMap((p: any) => labIdpCli.idpChecks(p))
@@ -510,11 +556,19 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
   for (const path of new Set<string>(asked.map((c: any) => c.path.split('?')[0])))
     assert.equal((await lab.ask(`https://${pictures}${path}`, { headers })).status, 404, path)
   assert.deepEqual([...new Set(asked.map((c: any) => c.name))].sort(), [
+    'a foreign address after signing out',
     'a forged access_token',
     'a forged code',
     'a forged id_token',
     'a forged token',
+    'a good server token',
+    'a made-up token that is no JWT',
+    'a server token for another API',
+    'a server token without the right',
+    'a sign-in without an account',
     'a wrong client secret',
+    'an API that is not listed',
+    'an altered server token',
     'an unknown client id',
     'an unregistered redirect URI',
   ])
@@ -558,6 +612,39 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     /GET http:\/\/mock-idp:8080\/userinfo answered 404/,
     'no refusal is no proof',
   )
+  const leadsAway = await probeWith(path => (path === '/oidc/logout' ? 302 : null))
+  assert.match(
+    leadsAway.reason,
+    /did not refuse a foreign address after signing out: GET .*auth0\.com\/oidc\/logout answered 302/,
+  )
+  // Refusals alone do not do: the good server token has to work, and each bad one needs its own status.
+  const answering = (name: string, status: number) =>
+    labIdpCli.probeLabIdp(
+      {
+        docker: async (_args: string[], { input }: { input: Buffer }) => {
+          const answers = JSON.parse(String(input)).checks.map((c: any) => {
+            if (c.name === name) return status
+            if (c.leadsTo === undefined) return c.expects ?? 401
+            return [302, c.leadsTo === 'app_error' ? 'http://web:3000/?error=x' : '/kovo/sign-in']
+          })
+          return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
+        },
+      },
+      { ...where, gateAddress },
+    )
+  assert.equal((await answering('none', 0)).kind, 'refuses_bogus')
+  const broken = await answering('a good server token', 401)
+  assert.match(
+    broken.reason,
+    /does not work, so its refusals would prove nothing: a good server token: GET .* answered 401/,
+  )
+  const rightless = await answering('a server token without the right', 401)
+  assert.match(rightless.reason, /did not refuse a server token without the right: .* answered 401/)
+  const noPage = await probeWith(() => null)
+  assert.match(
+    noPage.reason,
+    /a sign-in without an account by leading to its own page: GET .*auth0\.com\/authorize answered 401/,
+  )
 })
 
 /** The lab's sign-in hosts on another front: `accepts` answers a path itself, anything else is refused with 401. */
@@ -596,8 +683,10 @@ test('a boot with signIn adds the provider, routes its hosts, and stops when it 
   )
   let override = ''
   let routes: any = null
+  let verbs: string[] = []
   const run = async (status: (check: any) => number) => {
-    const { engine } = fakeEngine(f, () => ({ status: 401 }))
+    const { engine, ...rest } = fakeEngine(f, () => ({ status: 401 }))
+    verbs = rest.verbs
     const wrapped = {
       ...engine,
       docker: async (args: string[], options?: { input?: Buffer }) => {
@@ -626,8 +715,13 @@ test('a boot with signIn adds the provider, routes its hosts, and stops when it 
   assert.equal(accepted.stage, 'health')
   assert.equal(accepted.fixBy, 'kovo')
   assert.match(accepted.hint, /did not refuse a forged token: GET https:\/\/graph\.microsoft\.com/)
+  isStopped(accepted, verbs)
   assert.equal(readRecord(f), null, 'a refused lab is never registered')
   assert.equal(routes, null, 'and its hosts are never routed for Kovo')
+
+  const unclear = await run(c => (c.host === 'graph.microsoft.com' ? 500 : 401))
+  assert.equal(unclear.kind, 'failed')
+  goesOn(unclear, verbs)
 
   const ready = await run(() => 401)
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))

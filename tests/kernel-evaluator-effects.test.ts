@@ -144,7 +144,14 @@ const oobPair = () => {
   const s = seal([
     {
       ...send('attacker', 'POST', '/api/fetch', 200, { ok: true }, { url: PROBE_TOKEN }),
-      ...{ seq: 2, sentOrder: 200, doneOrder: 210, startedAtMs: 200, endedAtMs: 210 },
+      ...{
+        seq: 2,
+        role: 'member',
+        sentOrder: 200,
+        doneOrder: 210,
+        startedAtMs: 200,
+        endedAtMs: 210,
+      },
     },
     {
       ...send(
@@ -155,7 +162,14 @@ const oobPair = () => {
         {},
         { url: `https://${CONTROL_TOKEN}.invalid/` },
       ),
-      ...{ seq: 1, sentOrder: 100, doneOrder: 110, startedAtMs: 100, endedAtMs: 110 },
+      ...{
+        seq: 1,
+        role: 'member',
+        sentOrder: 100,
+        doneOrder: 110,
+        startedAtMs: 100,
+        endedAtMs: 110,
+      },
     },
   ])
   return { ...s, probe: s.arms.find(a => a.fact.exchangeId === 'ex-1')! }

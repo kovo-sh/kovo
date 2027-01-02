@@ -33,6 +33,8 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -158,8 +160,8 @@ describe('codingSwarmCallScheduling', () => {
       [bash('1', 'kovo-run --prove bola --from r1'), 'ordered'],
       [bash('2', "kovo-run <<'EOF' | rg 200\nreturn 1\nEOF"), 'ordered'],
       [bash('2b', 'kovo-board list | rg lead'), 'ordered'],
-      [bash('3', 'kovo-run', "await kovo.http('alice', '/x')"), 'concurrent'],
-      [bash('4', 'kovo-board fact the list route is paginated'), 'concurrent'],
+      [bash('3', 'kovo-run', "await kovo.user('alice').fetch('/x')"), 'concurrent'],
+      [bash('4', 'kovo-board fact --basis source_only the list route is paginated'), 'concurrent'],
       [bash('5', "rg -n 'tenant' src && sed -n '1,40p' src/a.ts"), 'concurrent'],
       [malformed, 'concurrent'],
     ]
@@ -183,7 +185,7 @@ function workerRuntime(
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         await sleep(delays[command] ?? 0)
@@ -196,6 +198,7 @@ function workerRuntime(
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 0,
     },
   }
@@ -211,7 +214,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
     ),
     reply('done'),
   ]
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     calls: () => seen.length,
     spendUsd: () => 0,
@@ -219,16 +222,16 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
       seen.push(req.messages.map(m => ({ ...m })))
       return script[seen.length - 1] ?? reply('done')
     },
-  }
+  })
   const root = mkdtempSync(join(tmpdir(), 'parallel-tool-batch-'))
   dirs.push(root)
   const finished: string[] = []
   const started = Date.now()
   const r = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt: workerRuntime(delays, finished),
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',
@@ -248,7 +251,7 @@ describe('minimal worker parallel tool batch', () => {
     const delays = { 'ls a': 160, 'ls b': 40, 'ls c': 120, 'ls d': 80 }
     const { r, seen, finished, elapsed } = await runWorker(delays)
     assert.equal(r.stopReason, 'finished')
-    assert.equal(r.toolCalls, 4)
+    assert.equal(r.toolCalls, 5, 'the four bash calls and end_task')
     assert.deepEqual(finished, ['ls b', 'ls d', 'ls c', 'ls a'], 'calls really overlapped')
     checkPerfBudget({
       file: import.meta.filename,

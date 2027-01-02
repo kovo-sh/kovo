@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "scripts/run-batch.mjs",
+      "to": "scripts/lib/run-batch-args.mts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

@@ -27,12 +27,13 @@ import {
   LAYOUT_KEYS,
   NODE_NAME_RE,
   PoolConfigError,
-  assertNotBrokerTarget,
+  assertDispatchTarget,
   envLayoutPath,
   expandHome,
   loadPoolConfig,
   validateRemoteRepoDir,
 } from './pool-registry.mts'
+import { jobRunsWithoutBus, sessionBusSh } from './session-bus-env.mts'
 import type { LayoutKey, PoolLayout, PoolNodeConfig } from './pool-registry.mts'
 
 export {
@@ -45,7 +46,13 @@ export {
 export type { LayoutKey, PoolLayout } from './pool-registry.mts'
 
 type Env = Record<string, string | undefined>
-type LoadPool = (o: { env: Env; includeBrokerNodes: true }) => readonly PoolNodeConfig[]
+type LoadPool = (o: {
+  env: Env
+  includeBrokerNodes: true
+  includeTestsOnlyNodes: true
+  includeDisabled?: true
+  warn?: () => void
+}) => readonly PoolNodeConfig[]
 
 /** Names existing readers already consume, exported beside LAYOUT_ENV by the remote prelude. */
 const READER_ENV_ALIASES: Readonly<Partial<Record<LayoutKey, string>>> = Object.freeze({
@@ -146,8 +153,8 @@ const JOB_KIND_RE = /^[a-z][a-z0-9-]{0,62}$/
 /**
  * Remote script prelude (POSIX sh lines; safe under `set -eu`): PATH (+ a fail-closed node check), the pool
  * identity line `export KOVO_POOL_NODE=<name> KOVO_POOL_REMOTE=1 [KOVO_POOL_JOB_KIND=<kind>]`, the pinned layout
- * dirs, and the scratch dir. `nodeName` null = an unplaced script: it fails closed at run time unless the
- * environment already carries KOVO_POOL_NODE. `layout` = the keys this run pins (the registry layout plus the
+ * dirs, the scratch dir, and no session bus for a job without containers (session-bus-env.mts). `nodeName` null =
+ * an unplaced script: it fails closed at run time unless the environment already carries KOVO_POOL_NODE. `layout` = the keys this run pins (the registry layout plus the
  * repo the script actually cd's into), each exported literally with its reader alias; unpinned keys stay with the
  * node's own env and its readers' defaults, except tmp (`${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}` + TMPDIR).
  */
@@ -189,6 +196,7 @@ export function remotePrelude({
     )
   }
   lines.push('mkdir -p "$KOVO_TMPDIR"')
+  if (jobRunsWithoutBus(jobKind)) lines.push(sessionBusSh(), 'session_bus_off')
   const cassettes = `\${${PROOF_GT_CASSETTES_ENV}:-$HOME/${PROOF_GT_CASSETTES_REL}}`
   lines.push(`${PROOF_GT_CASSETTES_ENV}="${cassettes}"; export ${PROOF_GT_CASSETTES_ENV}`)
   return lines
@@ -207,12 +215,16 @@ export interface RemoteRunTarget {
   readonly repoDir: string
   readonly nodeName: string
   readonly layout: PoolLayout
+  /** The `testsOnly` entry this target names, by whatever name (tests-only-trust.mts `nodeTrust` reads it). */
+  readonly testsOnlyEntry: PoolNodeConfig | null
 }
 
 /**
  * Resolve a remote run on ssh target `host` with ONE registry read (after placement: `nodeName` is the placed
  * registry node when known). Unregistered ad-hoc hosts get the canonical layout and their host as identity. A target
- * naming a `brokerNode: true` entry throws BROKER_NODE_FORBIDDEN (pool-registry `assertNotBrokerTarget`).
+ * naming a `brokerNode: true` entry throws BROKER_NODE_FORBIDDEN, and one naming a `testsOnly: true` entry throws
+ * TESTS_ONLY_NODE_FORBIDDEN unless the caller runs a test-only shard (`allowTestsOnly`; pool-registry
+ * `assertDispatchTarget`). A parked (`disabled`) `testsOnly: true` entry counts as well.
  */
 export function resolveRemoteTarget({
   host,
@@ -220,15 +232,27 @@ export function resolveRemoteTarget({
   remoteRepoDir,
   env,
   loadPool,
+  allowTestsOnly = false,
 }: {
   host: string
   nodeName: string | null
   remoteRepoDir: string | null | undefined
   env: Env
   loadPool: LoadPool
+  allowTestsOnly?: boolean
 }): RemoteRunTarget {
-  const nodes = loadPool({ env, includeBrokerNodes: true })
-  assertNotBrokerTarget(nodes, { host, nodeName })
+  const all = { env, includeBrokerNodes: true, includeTestsOnlyNodes: true } as const
+  const parked = () => loadPool({ ...all, includeDisabled: true, warn: () => {} }) // the live read printed them
+  const live = loadPool(all)
+  const named = (n: PoolNodeConfig) =>
+    [n.name, n.host, n.poolNodeName].some(
+      id => id !== undefined && (id === host || id === nodeName),
+    )
+  // A machine parked after its shard was placed is still that machine.
+  const nodes = live.some(named)
+    ? live
+    : [...live, ...parked().filter(n => n.testsOnly === true && named(n))]
+  assertDispatchTarget(nodes, { host, nodeName, allowTestsOnly })
   const node =
     (nodeName === null ? null : findRemoteNode(nodes, nodeName)) ?? findRemoteNode(nodes, host)
   const repoDir = validateRemoteRepoDir(
@@ -241,6 +265,7 @@ export function resolveRemoteTarget({
     repoDir,
     nodeName: node ? poolNodeIdentity(node) : (nodeName ?? host),
     layout: { ...node?.layout, repo: repoDir },
+    testsOnlyEntry: nodes.find(n => n.testsOnly === true && named(n)) ?? null,
   }
 }
 
@@ -295,7 +320,12 @@ export function runKovoPathsCli(
     const nodes =
       o.node === null || (o.poolConfig !== null && !text.trim())
         ? []
-        : loadPoolConfig({ env: registryEnv, includeDisabled: true, includeBrokerNodes: true })
+        : loadPoolConfig({
+            env: registryEnv,
+            includeDisabled: true,
+            includeBrokerNodes: true,
+            includeTestsOnlyNodes: true,
+          })
     const node = o.node === null ? null : (nodes.find(n => n.name === o.node) ?? null)
     if (o.cmd === 'prelude') {
       if (o.node === null) throw new PoolConfigError('prelude needs --node')

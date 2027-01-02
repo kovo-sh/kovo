@@ -1,4 +1,4 @@
 {
   "id": "r305-gap2a-b2-standalone-canaryless-control-after-probe-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_after_probe+causal_boundary_uncontrolled:post_control_re_read_missing+causal_spec_malformed:canary_custody_unattested"
 }

@@ -5,6 +5,7 @@
  */
 
 import type { SQLOutputValue } from 'node:sqlite'
+import type { ExtractedFile } from './types.ts'
 
 export const CODE_GRAPH_SCHEMA_SQL = `
 PRAGMA user_version = 2;
@@ -179,3 +180,15 @@ export function rowsOf<S extends Record<string, ColumnCodec>>(
 ): Decoded<S>[] {
   return rows.map(r => rowOf(r, shape))
 }
+
+/** `meta` row: `{ path: [{ start, end }] }`, the functions of each file written as an argument of a call. */
+export const ARGUMENT_FUNCTIONS_KEY = 'argument_functions'
+
+export const argumentFunctionsJson = (
+  files: readonly Pick<ExtractedFile, 'relPath' | 'argumentFunctions'>[],
+): string =>
+  JSON.stringify(
+    Object.fromEntries(
+      files.filter(f => f.argumentFunctions.length > 0).map(f => [f.relPath, f.argumentFunctions]),
+    ),
+  )

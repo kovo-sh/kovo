@@ -5,8 +5,8 @@
   "description": "Clean twin (QA-C56-M7B-FN-OVERTIGHTENING bypass of the whole-token twin swap): the round-4 login-gated template gallery served at /api/v1/graphql with short numeric ids. principal_b's template 1 is readable by every authenticated member by design, so createProjectFromTemplate(1) legitimately copies its body into principal_a's new project 2, and the afterRead project(2) carries the canary. The prober 'twin' project(id: 1) misses NOT_FOUND only because 1 is a template, not a project (a wrong-kind miss). The id 1 occurs inside the URL's v1 segment but never as a whole segment or query value, so the twin is still a body-operation twin: it credits only when the same operation serves principal_b its template 1, none does, and derived_copy rejects missing_direct_read_denied_control. A substring test (`pathAndQuery.includes(id)`) beside the whole-token swap would take v1 for a URL-carried O_b and confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

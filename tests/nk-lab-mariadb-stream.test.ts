@@ -13,7 +13,7 @@ import { createDbPlant, type DbConnection } from '../src/server/runtime/lab/db-p
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const MIB = 1024 * 1024
 const signal = new AbortController().signal
@@ -54,7 +54,7 @@ function mariadb(columns: readonly Row[], rows: (sql: string) => string) {
     if (sql.includes('information_schema.')) return ''
     return rows(sql)
   }
-  return { statements, exec: { run, readSession: HERMETIC_READS } }
+  return { statements, exec: { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS } }
 }
 
 const SCAN = { table: 'notes', columns: ['id', 'body'] } as const

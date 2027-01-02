@@ -89,6 +89,7 @@ describe('dynamic surfacing', () => {
       bytes: 2,
       preview: '{}',
       bodyDigest: `sha256:${seq}`,
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
     })
     const plane = tmp()
@@ -110,16 +111,15 @@ describe('dynamic surfacing', () => {
     assert.deepEqual(Object.keys(ledger.coverage()), [
       'operations',
       'mounts',
-      'unproved_source_routes',
-      'unproved_cross_persona_2xx',
-      'unproved_delete_beside_collection_403',
+      'open_operations',
+      'unsent_mutating_ops',
+      'unsent_source_reads',
       'get_only_paths',
       'unsent_allowed_methods',
       'declared_spec_ops',
       'unplaced_graphql_operations',
       'unanchored_sibling_files',
-      'unvisited_graph_dirs',
-      'unvisited_graph_files',
+      'route_files',
     ])
   })
 })

@@ -5,8 +5,7 @@
   "description": "P-2b-4 delete-mode near-miss for the created-ID custody conjunct (synthetic; independent R3-05 review of the delete created-ID custody fix-forward). No prober sighting precedes the owner create, and the owner's recorded served write planted the seed with a JSON root echoing the team id `team_9` under the seed node's exact key (`teamId`), so the root key-set match and the order checks alone would bind. But that write is a client-addressed upsert whose own request target names `team_9` (`PUT /api/teams/team_9/note`): the id pre-existed the write and the owner only referenced it, so no recorded owner create minted it. Tenant-B's served delete addresses `/api/teams/team_9` and the owner's readback is a wire `404` (a referenced team's cascade). The delete binding must reject (`victim_object_binding_missing`, deleteCreate: the create named the id it would mint).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -27,6 +27,7 @@ import { canonicalOrigin, type CustodyCookie } from '../custody/persona-session-
 import {
   custodyCookieOfRecord,
   playwrightCookieOf,
+  recordedDomainOf,
   sessionStorageInitScript,
 } from '../custody/session-snapshot-codec.ts'
 import {
@@ -43,6 +44,7 @@ import type { ClearedCookieSlot, JarRotationDelta } from '../transport/broker-ja
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
+import type { LivePageEmulation } from './scoped-browser-live-page-types.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { WireTapBrokerScope } from './wire-tap.ts'
@@ -166,13 +168,19 @@ export function bindRecordedExchangeId(exchange: BrokerExchangeResult, exchangeI
   if (exchangeId !== '') recordedExchangeIds.set(exchange, exchangeId)
 }
 
-/** One document hop: the scrubbed URL, the status, and the sealed exchange id when one was recorded. */
+/** One document hop: the scrubbed URL, the status, the sealed exchange id when recorded, and any withheld header names. */
 export function documentHopOf(
   url: string,
   status: number,
   exchangeId: string | null | undefined,
+  withheldPersonaHeaders: readonly string[] | undefined,
 ): RuntimeBrowserDocumentHop {
-  return exchangeId ? { url, status, exchangeId } : { url, status }
+  return {
+    url,
+    status,
+    ...(exchangeId ? { exchangeId } : {}),
+    ...(withheldPersonaHeaders ? { withheldPersonaHeaders: [...withheldPersonaHeaders] } : {}),
+  }
 }
 
 /** The method Chromium sends on the hop following a `status` redirect of a `method` hop. */
@@ -215,7 +223,8 @@ export function documentLoadOf(
     if (!hop || !bound) break
     used.add(hop)
     const url = scrub(`${hop.origin}${hop.pathAndQuery}`)
-    hops.push(documentHopOf(url, hop.status, recordedExchangeIds.get(hop)))
+    const exchangeId = recordedExchangeIds.get(hop)
+    hops.push(documentHopOf(url, hop.status, exchangeId, hop.withheldPersonaHeaders))
     // The next hop is the RAW target Chromium was handed (never the redacted `respHeaders.location`).
     target = hop.status >= 300 && hop.status < 400 ? bound.redirect : null
     method = redirectedMethod(expected, hop.status)
@@ -235,7 +244,9 @@ export function scrubDocumentLoad(
     url: scrub(load.url),
     finalUrl: scrub(load.finalUrl),
     status: load.status,
-    hops: load.hops.map(h => documentHopOf(scrub(h.url), h.status, h.exchangeId)),
+    hops: load.hops.map(h =>
+      documentHopOf(scrub(h.url), h.status, h.exchangeId, h.withheldPersonaHeaders),
+    ),
   }
 }
 
@@ -257,6 +268,8 @@ export interface RootDocumentResponse {
   readonly exchangeRef: string | null
   /** The RAW 3xx target Chromium was handed to follow; `null` = the chain ends here. */
   readonly redirect: URL | null
+  /** `BrokerExchangeResult.withheldPersonaHeaders` of the exchange; absent = none were left out. */
+  readonly withheldPersonaHeaders?: readonly string[] | undefined
   readonly respondedAtMs: number
 }
 
@@ -296,13 +309,15 @@ export class DocumentNavigationLog {
 
   /** Append one root-document response; one at the target of the redirect just handed out extends that chain. */
   noteResponse(response: RootDocumentResponse): void {
-    const { url, status, exchangeRef, redirect, respondedAtMs } = response
+    const { url, status, exchangeRef, redirect, withheldPersonaHeaders, respondedAtMs } = response
     const href = wireHref(url)
     const extended = this.redirectsTo(href)
     const prior = extended ? (this.#documents.at(-1)?.fact.wire.hops ?? []) : []
     if (extended) this.#documents.pop()
     if (redirect === null && !commitsDocument(status)) return
-    const hop = Object.freeze(documentHopOf(this.#scrub(url), status, exchangeRef))
+    const hop = Object.freeze(
+      documentHopOf(this.#scrub(url), status, exchangeRef, withheldPersonaHeaders),
+    )
     const hops = Object.freeze([...prior, hop])
     const wire = Object.freeze({ url: (hops[0] ?? hop).url, finalUrl: hop.url, status, hops })
     this.#documents.push({
@@ -387,9 +402,9 @@ export class PopupDocumentPool {
  * - `Secure` cookies are never hydrated onto untrustworthy origins (plain `http:` off loopback).
  */
 export function filterCookiesForOrigin(
-  cookies: readonly BrowserSeedCookie[],
+  cookies: readonly CustodyCookie[],
   targetOrigin: string,
-): BrowserSeedCookie[] {
+): CustodyCookie[] {
   let parsed: URL
   try {
     parsed = new URL(targetOrigin)
@@ -401,7 +416,7 @@ export function filterCookiesForOrigin(
     cookie =>
       cookie.name !== '' &&
       !(cookie.secure && !trustworthy) &&
-      recordedCookieAdmitsHost(cookie.domain.trim(), parsed.hostname),
+      recordedCookieAdmitsHost(recordedDomainOf(cookie), parsed.hostname),
   )
 }
 
@@ -532,6 +547,16 @@ export function scopedContextOptions(
     userAgent,
   }
 }
+
+/** Context options with the script's viewport and locale; one it did not set keeps Chromium's default. */
+export const emulatedContextOptions = (
+  options: HardenedBrowserContextOptions,
+  { viewport, locale }: LivePageEmulation,
+): HardenedBrowserContextOptions => ({
+  ...options,
+  ...(viewport === null ? {} : { viewport }),
+  ...(locale === null ? {} : { locale }),
+})
 
 /** Context options that open the context on `seed`. */
 export const seededContextOptions = (

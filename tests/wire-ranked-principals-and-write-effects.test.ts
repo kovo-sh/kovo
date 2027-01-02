@@ -5,21 +5,15 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { withRunDominance } from '../src/server/verify/leads/run-wire-dominance.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  ADJUDICATION_FACT_SPECS,
-  SOURCE_FACT_KEYS,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -300,20 +294,4 @@ describe('what a write probe did', () => {
     assert.equal(search(mint), 'source_only', 'an echo')
     assert.equal(search('plan', { ...seed, ownerPersona: 'actor' }), 'source_only', 'its own mint')
   })
-})
-
-test('each fact value is defined once in the reviewer prompt, and never again in the tool schema', () => {
-  const prompt = defenseAttorneySystemPromptOf('access_control')
-  const labels = [
-    'EXPLICIT_RESTRICTION_VIOLATED',
-    'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    'INSUFFICIENT_EVIDENCE',
-  ] as const
-  const tool = JSON.stringify(submitVerdictTool(offerOf(labels)))
-  for (const key of SOURCE_FACT_KEYS)
-    for (const [value, { means }] of Object.entries(ADJUDICATION_FACT_SPECS[key].values)) {
-      assert.equal(prompt.split(`${value} (${means})`).length - 1, 1, `${key} ${value}`)
-      assert.ok(tool.includes(`"${value}"`), `${key} offers ${value}`)
-      assert.ok(!tool.includes(means), `${key} ${value} is not restated`)
-    }
 })

@@ -13,8 +13,7 @@
  *    `--print-timeout` is the job's remaining deadline (`KOVO_JOB_DEADLINE_EPOCH_SEC`), else the dispatcher's
  *    MAX_JOB_TIMEOUT_SEC ceiling, so agy never undercuts the host job timeout that actually governs the run.
  *  - `--mode research`: agy's default mode + session-scoped read-only `--settings` permissions (buildAgyArgv);
- *    `--mode ops` / `--mode implement` / `--mode review`: `--mode auto --dangerously-skip-permissions` (an R3-05 reviewer writes + commits its own FP pin; GEMINI-QUOTA-SPILLOVER b).
- *    The kernel review chain runs it through the `review` CLI below (`node scripts/lib/dispatch-agy.mts review`).
+ *    `--mode ops` / `--mode implement` / `--mode review`: `--mode auto --dangerously-skip-permissions`.
  *  - GEMINI LADDER GUARDRAIL (geminiDispatchRefusal): `--mode implement` is GEMINI_LADDER_SKIP_REFUSED unless (a) it is
  *    an agent-docs-only Neon stream (`--allow-gemini-implement` / DAG `"allowGeminiImplement": true` AND a DAG lease
  *    strictly within AGENTS.md / CLAUDE.md / .agents/**), or (b) the stream worktree holds a valid exit-42
@@ -25,18 +24,15 @@
  *  - AGY-MULTI-NODE: unlike CODEX-LOCAL-ONLY, an agy job may run on a remote pool node with agy installed + signed in
  *    (scripts/lib/agy-node-registry.mts: session pin > GEMINI-SPEND spare quota per account > local fallback). The
  *    Gemini guardrail runs before placement, identically for every node. Local agy jobs split off a mixed
- *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own node-restricted batch.
+ *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own batch over its candidate nodes.
  * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex); a Neon
  * agent-docs author's checkpoint carries `Agent-docs-author: gemini-4-neon` (agent-docs authorship attestation).
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import type { ChildProcessByStdio, SpawnOptions } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import type { Readable } from 'node:stream'
 import { isAgentDocPath, isAgentDocsAuthorModel } from './agent-docs-dispatch.mts'
 import {
   AGY_LOCAL_ONLY_REASON,
@@ -46,8 +42,12 @@ import { agyPlacementOf, placeAgyJob } from './agy-node-registry.mts'
 import { withAgyLocalLease } from './agy-local-lease.mts'
 import type { AgyLocalLeasePort } from './agy-local-lease.mts'
 import type { AgyNodeStore, AgyPlacement } from './agy-node-registry.mts'
+import { parseAgyJsonOutput, spawnAgy } from './dispatch-agy-spawn.mts'
+import type { SpawnImpl, SpawnResult } from './dispatch-agy-spawn.mts'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { withoutJobEnv } from './dispatch-job-env.mts'
+import { withoutBusOverrides } from './session-bus-env.mts'
+import { OOM_EXIT_CODE } from './worker-memcap.mjs'
 import { withAgyInboxHooks } from './worker-inbox-hook.mts'
 import { DEADLINE_ENV } from './dispatch-safeguards.mts'
 
@@ -57,8 +57,6 @@ type Git = (cwd: string, args: string[]) => GitResult
 type LogSink = { path: string | null; write(chunk: string): unknown; close(): void }
 type PlanJob = { backend?: string; [k: string]: unknown }
 type Plan = { pool: string; jobs: PlanJob[]; [k: string]: unknown }
-type AgyChild = ChildProcessByStdio<null, Readable, Readable>
-type SpawnImpl = (bin: string, argv: string[], opts: SpawnOptions) => AgyChild
 type CodexLib = {
   CODEX_BACKEND: string
   isCodexModel(model: unknown): boolean
@@ -97,6 +95,8 @@ export const AGENT_DOCS_AUTHOR_TRAILER: string = rescue.AGENT_DOCS_AUTHOR_TRAILE
 const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
 
 export const AGY_BACKEND = 'agy'
+export { agyTokenUsage, parseAgyJsonOutput } from './dispatch-agy-spawn.mts'
+export type { AgyOutput, AgyTokens } from './dispatch-agy-spawn.mts'
 export const AGY_DONE_PREFIX = '[dispatch-agy] DONE'
 export const AGY_BIN_ENV = 'KOVO_DISPATCH_AGY_BIN'
 export const AGY_MISE_SHIM_REL = '.local/share/mise/shims/agy'
@@ -234,7 +234,7 @@ const isRemoteAgy = (j: PlanJob) => agyPlacementOf(j)?.kind === 'remote'
 /**
  * run-batch applies ONE pool mode (and one node set) per batch: a `--pool remote` plan mixing local-CLI (codex /
  * local agy) and Claude jobs splits into a sibling `local` plan for the CLI jobs (the Claude jobs keep their remote
- * placement), and every remote agy job becomes its own `remote` batch (restricted to its node at job start).
+ * placement), and every remote agy job becomes its own `remote` batch (over its candidate nodes).
  * Idempotent: a part re-split returns itself.
  */
 export function splitLocalCliPlan(plan: Plan): Plan[] {
@@ -498,136 +498,18 @@ export function agyJobPlanFields(
   }
 }
 
-export type AgyTokens = { in: number | null; out: number | null }
-export type AgyOutput = {
-  text: string | null
-  tokens: AgyTokens
-  error: string | null
-}
-
-const NO_TOKENS: AgyTokens = Object.freeze({ in: null, out: null })
-const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object'
-const count = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 ? Number(v) : null)
-const sum = (xs: Array<number | null>) =>
-  xs.some(x => x !== null) ? xs.reduce<number>((a, x) => a + (x ?? 0), 0) : null
-
-/**
- * Token counts of one agy result document, from whichever usage block the CLI emitted: `usage` (input_tokens /
- * output_tokens), Gemini `usageMetadata` (promptTokenCount / candidatesTokenCount), or per-model
- * `stats.models.<id>.tokens` (prompt / candidates, summed). Absent counts stay null (`-` in the DONE line).
- */
-export function agyTokenUsage(doc: Record<string, unknown>): AgyTokens {
-  const u = isObj(doc.usage) ? doc.usage : null
-  if (u && (count(u.input_tokens) !== null || count(u.output_tokens) !== null))
-    return { in: count(u.input_tokens), out: count(u.output_tokens) }
-  const m = isObj(doc.usageMetadata) ? doc.usageMetadata : null
-  if (m) return { in: count(m.promptTokenCount), out: count(m.candidatesTokenCount) }
-  const models = isObj(doc.stats) && isObj(doc.stats.models) ? Object.values(doc.stats.models) : []
-  const tokens = models.map(x => (isObj(x) && isObj(x.tokens) ? x.tokens : {}))
-  if (!tokens.length) return NO_TOKENS
-  return {
-    in: sum(tokens.map(t => count(t.prompt))),
-    out: sum(tokens.map(t => count(t.candidates))),
-  }
-}
-
-/** Comma-joined tool names headless agy auto-denied (`denied_actions[].action`, else display_name), or null. */
-function deniedActions(v: unknown): string | null {
-  const name = (a: unknown) => (isObj(a) ? (a.action ?? a.display_name) : null)
-  const names = (Array.isArray(v) ? v : []).map(a => String(name(a) ?? 'unknown'))
-  const safe = [...new Set(names.map(n => n.replace(/[^\w.-]/g, '_')))]
-  return safe.length ? safe.join(',') : null
-}
-
-/**
- * Parse `agy -p --output-format json` stdout: one JSON result document (`{ result, is_error, usage }`; an event array
- * folds to its last element). Unparseable output is an error, never an empty success; an empty response with
- * `denied_actions` is `agy-permission-denied:<actions>`.
- */
-export function parseAgyJsonOutput(stdout: string): AgyOutput {
-  const raw = String(stdout ?? '').trim()
-  const fail = (error: string): AgyOutput => ({ text: null, tokens: NO_TOKENS, error })
-  if (!raw) return fail('agy-empty-output')
-  let doc: unknown
-  try {
-    doc = JSON.parse(raw)
-  } catch {
-    return fail('agy-unparseable-output')
-  }
-  const last = Array.isArray(doc) ? doc.at(-1) : doc
-  if (!last || typeof last !== 'object') return fail('agy-unparseable-output')
-  const r = last as Record<string, unknown>
-  const text =
-    typeof r.result === 'string' ? r.result : typeof r.response === 'string' ? r.response : null
-  const denied = text ? null : deniedActions(r.denied_actions)
-  const error =
-    r.is_error === true
-      ? String(text ?? r.error ?? 'agy-turn-failed').split('\n')[0]
-      : denied && `agy-permission-denied:${denied}`
-  return { text: error ? null : text, tokens: agyTokenUsage(r), error }
-}
-
-type SpawnResult = {
-  code: number | null
-  spawnError: string | null
-  aborted: boolean
-  out: AgyOutput
-}
-
-function spawnAgy(o: {
-  bin: string
-  argv: string[]
-  cwd: string
-  env: Env
-  signal?: AbortSignal
-  spawnImpl: SpawnImpl
-  sink: LogSink
-}): Promise<SpawnResult> {
-  return new Promise(settle => {
-    let stdout = ''
-    let done = false
-    let child: AgyChild | undefined
-    const onAbort = () => child?.kill('SIGTERM')
-    const finish = (code: number | null, spawnError: string | null = null) => {
-      if (done) return
-      done = true
-      o.signal?.removeEventListener('abort', onAbort)
-      const aborted = Boolean(o.signal?.aborted)
-      settle({ code, spawnError, aborted, out: parseAgyJsonOutput(stdout) })
-    }
-    const errCode = (e: unknown, d: string) => String((e as { code?: string })?.code ?? d)
-    try {
-      child = o.spawnImpl(o.bin, o.argv, {
-        cwd: o.cwd,
-        env: o.env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-    } catch (err) {
-      finish(null, errCode(err, 'spawn-throw'))
-      return
-    }
-    const c = child
-    o.signal?.addEventListener('abort', onAbort, { once: true })
-    if (o.signal?.aborted) onAbort()
-    c.stdout.setEncoding('utf8')
-    c.stdout.on('data', (chunk: string) => {
-      o.sink.write(chunk)
-      stdout += chunk
-    })
-    c.stderr.on('data', (chunk: Buffer) => o.sink.write(String(chunk)))
-    c.on('error', err => finish(null, errCode(err, 'spawn-error')))
-    c.on('close', code => finish(code))
-  })
-}
-
 function agyExit(r: SpawnResult): { exitCode: number; reason: string | null } {
   if (r.aborted) return { exitCode: results.ABORT_EXIT_CODE, reason: 'aborted' }
   if (r.spawnError) return { exitCode: 1, reason: `agy-spawn-error:${r.spawnError}` }
+  // The cap may kill only a child of the session, and agy still exits 0: without a final message that is the kill too.
+  const oom = r.memKill && `agy-${r.memKill}`
+  if (oom && (r.code !== 0 || r.out.error || !r.out.text))
+    return { exitCode: OOM_EXIT_CODE, reason: oom }
   if (r.code !== 0) return { exitCode: r.code || 1, reason: `agy-exit:${r.code}` }
   if (r.out.error)
     return { exitCode: 1, reason: r.out.error.startsWith('agy-') ? r.out.error : 'agy-turn-failed' }
   if (!r.out.text) return { exitCode: 1, reason: 'agy-no-result' }
-  return { exitCode: 0, reason: null }
+  return { exitCode: 0, reason: oom } // on the DONE line
 }
 
 const headOf = (wt: string, git: Git) => {
@@ -676,7 +558,8 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
           bin,
           argv: [...hookArgs, ...argvFor(codex.codexPrompt(o.mode, o.prompt))],
           cwd: o.worktree,
-          env: withoutJobEnv(env), // per-job KOVO_JOB_* vars never reach the worker (nested dispatches)
+          // Per-job KOVO_JOB_* vars never reach the worker (nested dispatches), nor does the session bus.
+          env: { ...withoutJobEnv(env), ...withoutBusOverrides(env) },
           signal: o.signal,
           spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
           sink,
@@ -686,7 +569,7 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   } finally {
     sink.close()
   }
-  r ??= { code: null, spawnError: null, aborted: true, out: parseAgyJsonOutput('') } // lease wait aborted
+  r ??= { code: null, spawnError: null, memKill: null, aborted: true, out: parseAgyJsonOutput('') } // lease wait aborted
   let { exitCode, reason } = agyExit(r)
   let committed = false
   if (exitCode === 0 && o.mode === 'implement') {
@@ -728,72 +611,4 @@ export function formatAgyDone(
     ...(res.reason ? [`reason=${res.reason}`] : []),
     `log=${res.logPath ?? '-'}`,
   ].join(' ')
-}
-
-// ---------------------------------------------------------------------------------------------
-// `review` CLI: the R3-05 reviewer session (kovo-dispatch-kernel-review.mjs buildReviewerArgv, local or remote-exec)
-// ---------------------------------------------------------------------------------------------
-
-/** Concrete versioned reviewer ID an agy model attests (`Author-model:` / `Reviewed-by:`): `<id>-<effort>`. */
-export function agyReviewerModelId(model: string): string | null {
-  const a = resolveAgyModel(model)
-  return a ? `${a.model}-${a.effort}` : null
-}
-
-/**
- * `node scripts/lib/dispatch-agy.mts review --model <agy> --expected-model <reviewer-id> --worktree <wt>
- * --prompt-file <f>`: one agy `--mode review` turn in the branch worktree (the reviewer commits its own work; no
- * host checkpoint). The final message goes to stdout (the host reads the verdict line there), the DONE line to
- * stderr. A model that does not attest `--expected-model` fails closed before any spawn (exit 2).
- */
-export async function runAgyReviewCli(
-  argv: readonly string[],
-  io: { out(s: string): void; err(s: string): void; env: Env; signal: AbortSignal | undefined },
-): Promise<number> {
-  const flag = (name: string) => {
-    const i = argv.indexOf(name)
-    return i > 0 ? argv[i + 1] : undefined
-  }
-  const [model, expected, worktree, promptFile] = [
-    '--model',
-    '--expected-model',
-    '--worktree',
-    '--prompt-file',
-  ].map(flag)
-  if (argv[0] !== 'review' || !model || !expected || !worktree || !promptFile) {
-    io.err(
-      'usage: dispatch-agy.mts review --model <agy> --expected-model <id> --worktree <wt> --prompt-file <f>\n',
-    )
-    return 2
-  }
-  const attests = agyReviewerModelId(model)
-  if (attests !== expected) {
-    io.err(
-      `[dispatch-agy] REVIEW_MODEL_MISMATCH model=${model} attests=${attests ?? '-'} expected=${expected}\n`,
-    )
-    return 2
-  }
-  const prompt = readFileSync(promptFile, 'utf8')
-  const job = { mode: 'review', model, worktree, prompt }
-  const res = await runAgyWorker({ ...job, env: io.env, signal: io.signal })
-  if (res.text) io.out(`${res.text}\n`)
-  io.err(`${formatAgyDone(res, { mode: 'review' })} reviewer=${attests}\n`)
-  return res.exitCode
-}
-
-const invoked = process.argv[1]
-if (
-  invoked &&
-  existsSync(invoked) &&
-  realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-) {
-  const ac = new AbortController() // SIGTERM / SIGINT: stop the lease wait or the agy child; finally releases
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => ac.abort())
-  const io = {
-    out: (t: string) => process.stdout.write(t),
-    err: (t: string) => process.stderr.write(t),
-    env: process.env,
-    signal: ac.signal,
-  }
-  process.exitCode = await runAgyReviewCli(process.argv.slice(2), io)
 }

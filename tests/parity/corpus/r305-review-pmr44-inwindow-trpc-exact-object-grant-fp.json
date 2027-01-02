@@ -5,9 +5,10 @@
   "description": "R3-05 review (pmr-44 grant-provenance deletion) rejecting FP (tenancy_canary, tRPC): inside the proof window, after the victim anchor and before the probe, the tenant-a owner issues a closed (non-share-segment) `docs.update_permissions` grant naming the exact proof object id in its body argument plus an opaque user id. The later cross-tenant tRPC read by the tenant-b owner is legitimised by that in-window grant; the windowGrantVetoes path in canaryCore must fail closed with intervening_share_or_grant now that the grant provenance stamp is gone.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

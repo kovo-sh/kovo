@@ -5,7 +5,8 @@
   "description": "QA c60-42b6b6753b rejecting FP pin. The principal_b owner creates a document, then downloads a server-generated invoice PDF (`application/pdf`, never uploaded by any client) whose link annotation carries a freshly minted share capability. The principal_a member submits that capability as a JSON value to an opaque join route (200), then reads the principal_b document by id. A declared binary file media type is not proof of stored client bytes: only a byte-exact re-download of bytes a victim-side hop host-provably sent earlier skips the issuer plane, so the capability reads as principal_b-issued and vetoes with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

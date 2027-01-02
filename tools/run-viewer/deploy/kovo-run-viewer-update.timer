@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a new version of the Kovo run viewer every 10 minutes
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

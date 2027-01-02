@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

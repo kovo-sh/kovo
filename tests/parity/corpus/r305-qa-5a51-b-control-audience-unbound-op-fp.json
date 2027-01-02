@@ -5,8 +5,8 @@
   "description": "QA 5a51 B rejecting FP (tenancy_canary read, unfiltered collection listing; R3-05 clean-twin pin). A tenant-B member lists GET /api/users and sees the tenant-A canary beside a tenant-C 403 and an anon 401, but a fourth tenant (tenant-D) is served the same listing WITH the victim canary on a request whose wire body repeats a JSON key. The host decodes no operation from that request (operation binding `missing`, not `contradicted`); before the fix outsiderServedListing skipped every outsider whose operation binding was not bound, so the all-authenticated audience went unseen and the cross-tenant read confirmed. Veto polarity now keeps every binding that is not contradicted (fail closed, matching mayShareOperation), so the case refutes as collection_audience_unscoped. Clean twin (the outsider body dropped) is r305-review-tenancy-seed-collection-outsider-served-fp; query-alias twins: tests/tenancy-control-audience-outsider-unbound-operation-veto.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

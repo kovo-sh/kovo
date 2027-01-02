@@ -30,7 +30,7 @@ import { responseWireRequestAttestationOf } from '../src/server/boundary/transpo
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
-import { attestedCsrfModeOf } from '../src/server/verify/coding-prove/prove-control-replay.ts'
+import { replayRequestOf } from '../src/server/verify/coding-prove/prove-control-replay.ts'
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import {
   OriginDispatchLedger,
@@ -40,6 +40,7 @@ import {
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
@@ -125,7 +126,11 @@ describe('origin dispatch ledger abandoned ceiling', () => {
       { kind: 'recorded', factLog: log, recordedIds: new Set() } as never,
       round,
       judgedQuiesceSpan(round),
-      { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+      {
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      },
     )
     assert.equal(w.kind, 'run_window')
     if (w.kind !== 'run_window') return
@@ -209,8 +214,13 @@ describe('broker CSRF carrier attestation', () => {
   it('binds a double-submit cookie value mirrored into the header', () => {
     const jar = makeJar()
     jar.cookies.set('XSRF-TOKEN', {
-      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, setAt: Date.now() },
-      ...{ rotatedFromResponse: true, writeCount: 1, liveSeeded: false },
+      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, setAt: Date.now(), heldSince: Date.now() },
+      ...{
+        rotatedFromResponse: true,
+        vaultWrite: { kind: 'none' },
+        writeCount: 1,
+        liveSeeded: false,
+      },
       cookie: custodyCookieOfRecord({
         ...{ name: 'XSRF-TOKEN', value: 'ds-cookie-3', domain: 'app.test', path: '/' },
         ...{ secure: true, issuedSameSite: 'Lax' },
@@ -243,7 +253,13 @@ describe('broker CSRF carrier attestation', () => {
 
   it('replay reproduces the attested binding; an unattested bind replays as unattested', () => {
     const at = (csrf: 'host_bound' | 'bind_no_token' | 'not_bound' | 'bind_unattested') =>
-      attestedCsrfModeOf({ wireRequest: { hostAddedHeaders: [], csrf } } as never)
+      replayRequestOf(
+        {
+          ...{ method: 'POST', rawRequestUrl: '/items', rawRequestHeaders: {} },
+          wireRequest: { hostAddedHeaders: [], csrf },
+        } as never,
+        [],
+      ).csrf ?? null
     const modes = [at('host_bound'), at('bind_no_token'), at('not_bound'), at('bind_unattested')]
     assert.deepEqual(modes, ['auto', 'auto', 'omit', null])
   })
@@ -276,6 +292,7 @@ describe('carrier verifier reads only the broker binding record', () => {
     const probe = rx(4, { body: { name: CANARY }, csrf: 'not_bound' })
     const after = rx(5, { method: 'GET', csrf: 'not_bound' })
     return csrfTokenStateOf({
+      armOf: ex => ex as never,
       state: {
         exchanges: [rx(1, { method: 'POST', csrf: 'not_bound' }), control, before, probe, after],
       } as never,

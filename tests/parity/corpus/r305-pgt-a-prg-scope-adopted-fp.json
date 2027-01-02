@@ -5,11 +5,12 @@
   "description": "PGT-A-PRG-SCOPE-ADOPTED-BINDING rejecting clean-twin pin for the PRG fresh-segment diff. A server-rendered form create posts the victim canary to `POST /en/123/items` (an id-bearing collection prefix) and answers `302 Location: /en/123/items/9876/`; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary, and a cross-tenant `GET /en/123/items/9876/` returns the same HTML while the anonymous control is redirected to login. The inherited `123` scope segment is shared with the `POST` path, so `9876` is the one fresh candidate segment, but the owner's own `GET /en/123/items/` page already linked `/en/123/items/9876/` before the create: a redirect to an existing (shared) object is not a server-minted victim create, so first-appearance custody (`extractPrgRedirectId` / `idSeenBefore`) vetoes the binding and the oracle rejects with `victim_object_binding_missing`. Without the earlier listing the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

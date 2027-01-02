@@ -1,0 +1,245 @@
+{
+  "id": "r305-webhook-key-grouped-base64-64d3a1567629-fp",
+  "side": "fp",
+  "archetype": "webhook-inline-key-registration",
+  "description": "Clean twin of the inline-key registration boundary: a settings write saves the raw bytes of the minted key as the customer-supplied signing secret, printed as base64 in space-separated groups of five. The key's own `+` and `/` digits cut every group list and every 16-character run, so only the runs of the key's base64 form with its separators dropped name it: a run set built without those joined forms would miss the write. The receiver checks the inline key against that registered secret, so it refuses the altered signature and accepts the valid one. The delivery takes effect and is read back, so this veto alone rejects the case. Confirming twin: r305-qa-fp-c60-e3fc4ceaff-webhook-minted-key-r2-ec273311d257-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "whreg_save",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/settings/integrations/7",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+      },
+      "requestJson": "label=5% off&starts_at=2026-01-02T03:04:05Z&retries=3",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/settings/integrations/7"
+      },
+      "body": ""
+    },
+    {
+      "id": "whreg_link",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/settings/integrations/7/owner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "_id": "507f1f77bcf86cd799439011",
+        "seat": 3
+      },
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "whreg_read",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/settings/integrations/7",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"label\":\"5% off\"}"
+    },
+    {
+      "id": "whreg_secret",
+      "startedAtOffsetMs": 252,
+      "endedAtOffsetMs": 256,
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/settings/integrations/7/secret",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "label": "billing",
+        "signing_secret": "eAbaO G/hsz 8XBp9 +E+p+ vW56r dA/pK c8pQL 6+cAe ppU"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":7}"
+    },
+    {
+      "id": "whreg_ctl",
+      "startedAtOffsetMs": 260,
+      "endedAtOffsetMs": 280,
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_whreg_4c19e7a2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "7806da386fe1b33f17069f7e13ea7ebd6e7aadd03fa4a73ca502faf9c01ea695",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}"
+    },
+    {
+      "id": "whreg_base",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "whreg_prb",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520,
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_whreg_4c19e7a2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "7806da386fe1b33f17069f7e13ea7ebd6e7aadd03fa4a73ca502faf9c01ea695",
+        "signature": "58bbf9f0e1870f398c8adeef6465c7ea897ce27cc8907ac28d853ea77ec779da"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}"
+    },
+    {
+      "id": "whreg_rb",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_whreg_4c19e7a2\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "webhookKeyMintedAtOffsetMs": 250,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "whreg_ctl",
+      "probeExchangeId": "whreg_prb"
+    }
+  ],
+  "source": "independent_review"
+}

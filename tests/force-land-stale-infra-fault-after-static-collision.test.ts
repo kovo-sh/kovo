@@ -17,8 +17,14 @@ import { forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // `withQueue` / `applyBatchResults` are queue internals outside the typed `.d.mts` surface.
-const { applyBatchResults, enqueueBranch, markFailed, readQueue, withQueue } = await import(
-  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+const { applyBatchResults, markFailed } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href
+)
+const { enqueueBranch } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+)
+const { readQueue, withQueue } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
 )
 
 const BRANCH = 'agents/tool'

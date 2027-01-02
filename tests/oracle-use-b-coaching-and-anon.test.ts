@@ -87,13 +87,12 @@ describe('ORACLE-USE b: single-tenant Run facts flag cross-tenant-only routes', 
   }
   const factLines = (personas: readonly SwarmFloorPersona[]): string[] => {
     const rt: WorkerPromptRuntime = {
-      repo: null,
       allowedOrigins: ['http://app.test'],
       personas,
       kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.map(s => s.canonicalName) },
       telemetry: { recordCounter: () => {} },
     }
-    const prompt = buildWorkerSystemPrompt(rt, 'http://app.test/', 'child_verify')
+    const prompt = buildWorkerSystemPrompt(rt, 'http://app.test/', 'child_prover')
     return prompt.slice(prompt.indexOf('\nRun facts:\n')).split('\n')
   }
   const crossTenantLine = (lines: readonly string[]) =>

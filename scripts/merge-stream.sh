@@ -40,11 +40,12 @@
 #   --skip-kernel-review     Skip independent kernel review lane check (unit tests only)
 #   --no-warm-slot           Use a throw-away mktemp worktree instead of a warm merge slot
 #   --merge-lock <dir|off>   Shared merge lock (default: <git-common-dir>/kovo-dispatch-merge.lock)
-#   --remote-gate <mode>     auto | local | <host> (default: auto for default gate outside CI, else local).
+#   --remote-gate <mode>     auto | local | <host> (default: auto for the default gate, else local).
 #                            auto prefers a healthy local node, then asks the pool scheduler for a gate host.
 #                            Remote gates use git bundle + scp and renew their placement lease while running.
-#                            Auto falls back to local on unavailable placement or unreachable remote hosts.
-#                            Explicit auto stays local under KOVO_POOL_OFF=1 or CI without KOVO_COMPUTE_POOL.
+#                            Auto falls back to local on unavailable placement or unreachable remote hosts, never where
+#                            `local` is disabled or node_modules is missing: there that is GATE_UNAVAILABLE (exit 75).
+#                            KOVO_POOL_OFF=1: auto and the default stay local.
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
@@ -415,22 +416,18 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
   exit 2
 }
 
-_in_ci=0
-[[ "${CI:-}" =~ ^(1|true|TRUE)$ || "${GITHUB_ACTIONS:-}" == "true" ]] && _in_ci=1
 if [[ -z "$REMOTE_GATE_MODE" ]]; then
-  if (( _in_ci )) || [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" || ! -e "${REPO_ROOT}/node_modules" ]]; then
+  if [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" ]]; then
     REMOTE_GATE_MODE="local"
   else
     REMOTE_GATE_MODE="auto"
   fi
-elif [[ "$REMOTE_GATE_MODE" == "auto" ]] \
-  && { [[ "${KOVO_POOL_OFF:-}" == "1" ]] || { (( _in_ci )) && [[ -z "${KOVO_COMPUTE_POOL:-}" ]]; }; }; then
+elif [[ "$REMOTE_GATE_MODE" == "auto" && "${KOVO_POOL_OFF:-}" == "1" ]]; then
   # Explicit `auto` (merge-queue-daemon / merge-batch callers) resolves to local at once — zero pool picks,
-  # SSH probes, or bounded placement wait — under KOVO_POOL_OFF=1, or in CI without an injected pool.
-  echo "merge-stream: --remote-gate auto -> local ($( (( _in_ci )) && echo CI || echo KOVO_POOL_OFF=1 ))" >&2
+  # SSH probes, or bounded placement wait — under KOVO_POOL_OFF=1.
+  echo "merge-stream: --remote-gate auto -> local (KOVO_POOL_OFF=1)" >&2
   REMOTE_GATE_MODE="local"
 fi
-unset _in_ci
 
 # Merge-train state (main-red.lock, merge-logs): the `gate` location of the one resolver
 # (scripts/lib/kovo-state-dir.mts) every merge-train writer and reader uses.
@@ -678,6 +675,8 @@ if [[ -n "$CLEAR_RED_LOCK_IF" ]]; then
     echo "merge-stream: notice — main-red.lock ${pinned_ident%% *} is not the pinned lock ${CLEAR_RED_LOCK_IF}; not waived" >&2
   fi
 elif (( CLEAR_RED_LOCK == 1 )); then WAIVED_RED_LOCK="$(red_lock_identity)"; fi
+# The PASS that clears a red lock must prove the base green: the diff's own selection may never reach the red tests.
+[[ -z "$WAIVED_RED_LOCK" ]] || FORCE_FULL_GATE=1
 red_lock_waived() { [[ -n "$WAIVED_RED_LOCK" && "$(red_lock_identity)" == "$WAIVED_RED_LOCK" ]]; }
 # red_lock_clear_waived: compare-and-clear of exactly the waived lock (atomic, via the ownership primitive).
 red_lock_clear_waived() {
@@ -1073,23 +1072,30 @@ stamp_gate_build() {
 # here: an unplaced / unreachable remote gate is GATE_UNAVAILABLE (retried). Read once per process, before any pick.
 # It reads only the registry placement reads: with no $POOL_SCHEDULER (or no node) resolve_remote_gate_host /
 # run_remote_gate consult no pool at all, so no registry is in play and `local` stays enabled (today's behaviour).
+# A checkout without node_modules cannot run the default gate either (its failure would blame the branch): same rule.
 LOCAL_GATE_DISABLED=""
+LOCAL_GATE_WHY="local node disabled"
 LOCAL_GATE_FALLBACK="falling back to local gate"
 resolve_local_gate_state() {
   [[ -z "$LOCAL_GATE_DISABLED" ]] || return 0
-  local state=""
+  local state="enabled"
   LOCAL_GATE_DISABLED=0
-  [[ -f "$POOL_SCHEDULER" ]] && command -v node >/dev/null 2>&1 || return 0
-  state="$(node --input-type=module -e '
-    const { pathToFileURL } = await import("node:url")
-    const { isLocalNodeDisabled } = await import(pathToFileURL(process.argv[1]).href)
-    process.stdout.write(isLocalNodeDisabled() ? "disabled" : "enabled")' \
-    "${SCRIPT_DIR}/lib/post-job-remote-offload.mts")" || true
+  if [[ -f "$POOL_SCHEDULER" ]] && command -v node >/dev/null 2>&1; then
+    state="$(node --input-type=module -e '
+      const { pathToFileURL } = await import("node:url")
+      const { isLocalNodeDisabled } = await import(pathToFileURL(process.argv[1]).href)
+      process.stdout.write(isLocalNodeDisabled() ? "disabled" : "enabled")' \
+      "${SCRIPT_DIR}/lib/post-job-remote-offload.mts")" || true
+  fi
   if [[ "$state" != "enabled" ]]; then
     LOCAL_GATE_DISABLED=1
-    LOCAL_GATE_FALLBACK="local node disabled (no local fallback)"
     echo "merge-stream: local node ${state:-registry unreadable (fail closed)}; no local gate" >&2
+  elif [[ "$GATE_CMD" == "$DEFAULT_GATE_CMD" && ! -e "${REPO_ROOT}/node_modules" ]]; then
+    LOCAL_GATE_DISABLED=1
+    LOCAL_GATE_WHY="node_modules missing"
+    echo "merge-stream: no ${REPO_ROOT}/node_modules; no local gate" >&2
   fi
+  (( LOCAL_GATE_DISABLED == 0 )) || LOCAL_GATE_FALLBACK="${LOCAL_GATE_WHY} (no local fallback)"
 }
 
 # resolve_remote_gate_host [exclude]: returns "local" or a remote SSH host alias for the merged-tree gate
@@ -1109,6 +1115,8 @@ resolve_remote_gate_host() {
     return 0
   fi
   local pick_json="" fields="" action="" host="" lease_id="" reason="" best="" elapsed=0 t0="$SECONDS"
+  # One wait across this placement's picks: the id, and the first refusal once a pick answered one.
+  local wait_id="ms-$$-${RANDOM}${RANDOM}" wait_since=""
   local picker
   local -a pin=()
   [[ -n "$exclude" || "${KOVO_GATE_LOCAL_FIRST:-1}" != "1" || "$LOCAL_GATE_DISABLED" == "1" ]] ||
@@ -1127,11 +1135,14 @@ resolve_remote_gate_host() {
     if (( ${#pin[@]} )) && [[ "$picker" == "${SCRIPT_DIR}/pool-scheduler.mjs" ]]; then
       picker="${SCRIPT_DIR}/lib/pool-headroom.mjs"
     fi
+    local -a waiting=()
+    (( ${#pin[@]} )) || waiting=(--wait-id "$wait_id" --wait-asks first ${wait_since:+--wait-since "$wait_since"})
     pick_json="$(node "$picker" pick --job merge-gate --lease-pid "$$" --json \
-      "${pin[@]}" ${exclude:+--exclude-node "$exclude"} 2>/dev/null)" || true
-    # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields).
+      "${pin[@]}" "${waiting[@]}" ${exclude:+--exclude-node "$exclude"} 2>/dev/null)" || true
+    # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields),
+    # then the first refusal of a refused pick.
     fields="$(node "${SCRIPT_DIR}/lib/merge-gate-placement.mjs" pick-fields <<<"$pick_json")" || return 1
-    IFS=$'\x1f' read -r action lease_id host reason best <<<"$fields" || true
+    IFS=$'\x1f' read -r action lease_id host reason best wait_since <<<"$fields" || true
     if [[ -n "$lease_id" ]] && ! printf '%s\n' "$lease_id" >"$MERGE_GATE_LEASE_FILE"; then
       node "$POOL_SCHEDULER" release --lease-id "$lease_id" >/dev/null
       return 1
@@ -1157,6 +1168,7 @@ resolve_remote_gate_host() {
         "(${elapsed}s/${max_wait}s); $([[ "$LOCAL_GATE_DISABLED" == "1" ]] && echo 'no remote gate' || echo 'gate runs locally')" >&2
     break
   done
+  [[ -z "$wait_since" ]] || node "${SCRIPT_DIR}/lib/merge-gate-placement.mjs" end-wait "$wait_id" "$$" || true
   echo "${host:-local}"
 }
 
@@ -1273,43 +1285,350 @@ run_kernel_review() {
 
 # Docker boundary fidelity lane (<8s, $0 LLM): a merged diff touching the host <-> worker-container boundary runs
 # tests/docker-boundary-fidelity.test.ts from the merged tree against the real kovo-worker:v4 image (umask-0077
-# multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, Chromium seccomp). Fail-closed
-# (KOVO_REQUIRE_DOCKER_TESTS=1) whenever this host has a Docker daemon + an image built from the merged worker/ tree;
-# a host without either (or with a stale image) only logs a notice (CI docker-smoke runs the suite fail-closed).
+# multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, reviewer container reuse, Chromium
+# seccomp). A host without Docker (the merge train's) runs it on a pool node, on an image of the merged worker/ tree:
+# never a skip. A Docker host with no such image only logs a notice (CI docker-smoke runs the suite fail-closed).
 DOCKER_FIDELITY_TEST="tests/docker-boundary-fidelity.test.ts"
 DOCKER_FIDELITY_IMAGE="kovo-worker:v4"
 DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|src/server/runtime/.+|(.+/)?chromium-seccomp\.json'
 DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/discovery/repo-topology\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
+DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|shell)\.ts|src/server/engine/worker-shell-pool\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
+# The real-engine fork suites are the ones whose header carries this tag with every image they start. A suite
+# never pulls: a host without one of its images gives no verdict instead of a failure. One that boots real guests also
+# carries the KVM tag: its guest cases skip, and so pass, on a host that is not told to require KVM. One that drives the
+# host's own rootless Podman carries the Podman tag: a host without it gives no verdict.
+WARM_FORK_SUITE_TAG=' * @landing-docker-images '
+WARM_FORK_KVM_TAG_RE='^ \* @landing-requires-kvm$'
+WARM_FORK_PODMAN_TAG_RE='^ \* @landing-requires-podman$'
+WARM_FORK_DOCKER_PATHS_RE='^(src/server/lab-runner\.ts|src/server/runtime/lab/(vm/.+|sandbox-rule-(vm|image-stage)|lab-fork-(shared-mounts'
+WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server[^/]*|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts'
+WARM_FORK_DOCKER_PATHS_RE+='|packages/cli/src/runtime/(qmp|vm-(artifacts|manifests|download|archive))\.mjs'
+WARM_FORK_DOCKER_PATHS_RE+='|tests/helpers/(fork-real-db-lab|vm-host-artifacts)\.ts)$'
+# Container reuse: a wipe that refuses every container only shows up in a real one.
+CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
+CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'
+CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${CONTAINER_POOL_TEST//./\\.})$"
 
-# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, 75 (declared
-# infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
-# diff with Docker present but no suite in the merged tree fails closed).
+# run_docker_fidelity <dir> <base_sha> <tip_sha> <landing|pre-queue>: 0 on PASS / no boundary diff, 75 (declared infra fault,
+# no verdict) on a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
+# in the merged tree fails closed).
+# A lab fork or VM snapshot diff (WARM_FORK_DOCKER_PATHS_RE, or a tagged suite itself) first runs the tagged suites,
+# whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
+# image, KVM or Podman (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
+# suite.
+# A suite that failed on a pool node ran on a second one before its exit gets here, so a 1 stands. One that ran out of its
+# own time on both fails the diff that adds or changes it, and is no verdict (75) on any other diff.
+# A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
+# this host's kovo-worker image is missing or stale.
+# The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
+# included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
+# without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
+# On a host without a Docker daemon the plain ones (lib/mac-docker-suites.mts) run side by side on one free Mac that the compute
+# pool names for it, and its pass counts; whatever it does not pass goes to a pool node (lib/mac-docker-group.mts).
+# The last argument is who asks, stated by the caller: on the pool a landing's suite is placed before a pre-queue one
+# (lib/merge-docker-suite.mts `--lane`, which gives no verdict (75) without it).
+# A pre-queue check gives way to a landing for the whole check: while a landing's suite runs or waits on the pool
+# (lib/docker-landing-stand.mts) it starts none and stops those that run, and is no verdict (75), since the landing check
+# of its own branch runs them all. A suite that failed before that keeps its failure. Landing suites never stop each other.
+# A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
+# a suite that was stopped is not among them.
+# merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched
+  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 files touched wf_touched pool_touched
+  # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
+  local lane_job="j-$$-${RANDOM}${RANDOM}"
+  DOCKER_FAILED_SUITES=()
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
   fi
+  # run_pinned_docker_suite <node --test args...>: the suite's exit code from the merged tree, 75 on a host fault.
+  run_pinned_docker_suite() {
+    local rc=0
+    set +e
+    # `env -u NODE_TEST_CONTEXT`: an inherited node:test context makes `node --test` skip the file and exit 0 (silent pass).
+    # The pinned node, not the distro one: an off-pin node:test can hang on pending promises until its timeout.
+    (
+      # SCRIPT_DIR is this script's dir: set at the top of merge-stream.sh, and by merge-batch-landing.mts's LANDING_SH
+      # (which evals this function text in `bash -c`, where BASH_SOURCE is `main`). Fail closed, never the distro node.
+      pin_helper="${SCRIPT_DIR:-}/lib/prefer-mise-node.sh"
+      if [[ -z "${SCRIPT_DIR:-}" || ! -f "$pin_helper" ]]; then
+        echo "merge-stream: cannot load ${pin_helper} (SCRIPT_DIR unset or wrong); no verdict (infra fault)" >&2
+        exit 75
+      fi
+      cd "$dir" || exit 75
+      # shellcheck source=lib/prefer-mise-node.sh
+      . "${SCRIPT_DIR}/lib/prefer-mise-node.sh"
+      declare -F prefer_mise_node >/dev/null || { echo "merge-stream: ${pin_helper} defines no prefer_mise_node" >&2; exit 75; }
+      prefer_mise_node
+      env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$@"
+    ) >&2
+    rc=$?
+    set -e
+    return "$rc"
+  }
+  # worker_image_gap: why this host's worker image cannot attest the merged tree, empty when it can. A stale image speaks
+  # an older worker wire envelope. Same identity as scripts/worker-source-hash.sh (git tree hash of worker/) vs the
+  # image's build-time label.
+  worker_image_gap() {
+    local want have
+    if ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
+      echo "no ${DOCKER_FIDELITY_IMAGE} on this host"
+      return 0
+    fi
+    want="$(git -C "$dir" rev-parse --verify "${tip_sha}:worker" 2>/dev/null || true)"
+    have="$(docker image inspect -f '{{ index .Config.Labels "kovo.worker.source_hash" }}' "$DOCKER_FIDELITY_IMAGE" \
+      2>/dev/null || true)"
+    [[ -n "$want" && "$have" == "$want" ]] ||
+      echo "${DOCKER_FIDELITY_IMAGE} is stale (source_hash ${have:-<none>} != merged worker/ ${want:-<none>})"
+  }
+  local has_docker=0
+  # docker_suite_gap <images> <kvm 0|1> <podman 0|1>: what a suite needs and this host lacks, empty when it can run here.
+  # `kovo-worker:tree` is an image of this very worker/ tree.
+  docker_suite_gap() {
+    local image
+    (( has_docker == 1 )) || { echo "no Docker daemon"; return 0; }
+    (( $2 == 0 )) || [[ -r /dev/kvm && -w /dev/kvm ]] || { echo "no usable /dev/kvm"; return 0; }
+    (( $3 == 0 )) || [[ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" == true ]] ||
+      { echo "no usable rootless Podman"; return 0; }
+    for image in $1; do
+      if [[ "$image" == kovo-worker:tree ]]; then
+        worker_image_gap
+      elif ! docker image inspect "$image" >/dev/null 2>&1; then
+        echo "no image ${image}"
+      elif (( $3 == 1 )) && ! podman image exists "$image"; then
+        echo "no image ${image} in Podman"
+      fi
+    done
+  }
+  # run_docker_suite <suite> <images>: its exit code, here or on a pool node when this host lacks what it needs (a node
+  # without an image of this worker/ tree builds one).
+  run_docker_suite() {
+    if [[ ! -f "${dir}/$1" ]]; then
+      echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
+      return 1
+    fi
+    local rev gap tag_re needs kvm podman hit_rc suite_rc=0
+    # The base's tag too: a diff that untags a suite still answers for its guests.
+    needs=""
+    for tag_re in "$WARM_FORK_KVM_TAG_RE" "$WARM_FORK_PODMAN_TAG_RE"; do
+      local need_it=0
+      for rev in "$base_sha" "$tip_sha"; do
+        hit_rc=0
+        git -C "$dir" grep -q -G -e "$tag_re" "$rev" -- "$1" || hit_rc=$?
+        if (( hit_rc > 1 )); then
+          echo "merge-stream: cannot read the tags of $1 at ${rev:0:8}; no verdict (infra fault)" >&2
+          return 75
+        fi
+        (( hit_rc != 0 )) || need_it=1
+      done
+      needs+="$need_it"
+    done
+    kvm="${needs:0:1}" podman="${needs:1:1}"
+    gap="$(docker_suite_gap "$2" "$kvm" "$podman")"
+    if [[ -z "$gap" ]]; then
+      if (( kvm == 1 )); then
+        KOVO_REQUIRE_KVM_TESTS=1 run_pinned_docker_suite "$1"
+      else
+        run_pinned_docker_suite "$1"
+      fi
+    elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
+      local need=()
+      (( kvm == 0 )) || need+=(--require-kvm)
+      (( podman == 0 )) || need+=(--require-podman)
+      (( kvm + podman > 0 )) || need+=(${mac_args[@]+"${mac_args[@]}"})
+      KOVO_DOCKER_LANE_JOB_ID="$lane_job" node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
+        ${need[@]+"${need[@]}"} --test "$1" >&2 ||
+        suite_rc=$?
+      (( suite_rc == 79 )) || return "$suite_rc" # 79: SUITE_TIMED_OUT_EXIT (lib/merge-infra-verdict.mts)
+      if grep -qxF -e "$1" <<<"$files"; then
+        echo "merge-stream: $1 ran out of time on two nodes and this diff changes it; failing closed" >&2
+        return 1
+      fi
+      echo "merge-stream: $1 ran out of time on two nodes and this diff does not change it; no verdict" >&2
+      return 75
+    else
+      echo "merge-stream: ${gap//$'\n'/, } for $1 here and no merge-docker-suite.mts beside this script;" \
+        "no verdict (infra fault)" >&2
+      return 75
+    fi
+  }
+  # suite_processes <pid...>: these jobs and their descendants in this process group. A pool run keeps its ssh stream in a
+  # group of its own, so that it can still end the job on its node.
+  suite_processes() {
+    ps -e -o pid= -o ppid= -o pgid= | awk -v jobs="$*" '
+      { parent[$1] = $2; group[$1] = $3 }
+      END {
+        n = split(jobs, job, " ")
+        for (i = 1; i <= n; i++) if (job[i] in parent) { own[job[i]] = 1; mine = group[job[i]] }
+        do {
+          more = 0
+          for (p in parent) if (!(p in own) && (parent[p] in own) && group[p] == mine) { own[p] = 1; more = 1 }
+        } while (more)
+        for (p in own) print p
+      }' | sort -n | paste -sd ' ' -
+  }
+  # stop_suites <pid...>: end the suites of these jobs as the end of the whole landing check does
+  # (lib/merge-train-kernel-review-child.mts): SIGTERM, which a pool run passes on to its node, then SIGKILL after 30 s
+  # (TRAIN_CHILD_KILL_AFTER_MS). They are frozen first: a suite runner that starts its pool run meanwhile would leave it
+  # behind. Returns once every process is gone, a pool run its dead suite runner left included.
+  stop_suites() {
+    local left="" found deadline=$(( SECONDS + 30 ))
+    while found="$(suite_processes "$@")"; [[ "$found" != "$left" ]]; do
+      left="$found"
+      # shellcheck disable=SC2086 # a list of pids
+      kill -s STOP $left 2>/dev/null || true
+    done
+    # shellcheck disable=SC2086
+    kill -s TERM $left 2>/dev/null || true
+    # shellcheck disable=SC2086
+    kill -s CONT $left 2>/dev/null || true
+    wait "$@" 2>/dev/null || true
+    while left="$(ps -o pid= -o stat= -p "${left// /,}" | awk '$2 !~ /^Z/ { print $1 }' | paste -sd ' ' -)"; [[ -n "$left" ]]; do
+      if (( SECONDS >= deadline )); then
+        # shellcheck disable=SC2086
+        kill -s KILL $left 2>/dev/null || true
+        return 0
+      fi
+      sleep 0.1
+    done
+  }
+  # landing_stands: whether this is a pre-queue check and a landing's suite runs or waits. The first call asks for the
+  # board's directory; a later one starts a process only when something is on the board, to see that its owner lives.
+  local landings="" landings_asked=0
+  local gives_way="a landing's Docker suites go first; no verdict: the landing check of this branch runs its suites"
+  landing_stands() {
+    local rc=0
+    [[ "$lane" == pre-queue ]] || return 1
+    (( landings_asked == 0 )) || { [[ -n "$landings" ]] && compgen -G "${landings}/*.json" >/dev/null; } || return 1
+    landings_asked=1
+    landings="$(node "${SCRIPT_DIR:-}/lib/docker-landing-stand.mts")" || rc=$?
+    (( rc != 3 )) || return 0 # LANDING_STANDS_EXIT
+    (( rc == 0 )) || { landings=""; echo "merge-stream: cannot tell whether a landing's suites run; this check goes on" >&2; }
+    return 1
+  }
+  # run_docker_suites <what they check> <suite...>: run these (images: suite_images) side by side. 0, or the exit code that
+  # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed.
+  # One process beside them runs the plain ones on a free Mac (lib/mac-docker-group.mts); each suite's runner waits for its
+  # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
+  local -A suite_images=()
+  run_docker_suites() {
+    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=()
+    local -A running=()
+    shift
+    ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+    if (( has_docker == 0 )) && [[ -f "${SCRIPT_DIR:-}/lib/mac-docker-group.mts" ]] && mac_dir="$(mktemp -d)"; then
+      node "${SCRIPT_DIR}/lib/mac-docker-group.mts" --lane "$lane" --repo "$dir" --base "$base_sha" --tip "$tip_sha" \
+        --answers "$mac_dir" "$@" >&2 &
+      mac_group=$!
+      mac_args=(--mac-answers "$mac_dir" --mac-group "$mac_group")
+    fi
+    for suite in "$@"; do
+      run_docker_suite "$suite" "${suite_images[$suite]}" &
+      running["$!"]="$suite"
+    done
+    while (( ${#running[@]} > 0 )); do
+      # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
+      alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
+      for i in "${!running[@]}"; do
+        [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
+      done
+      if [[ -z "$ended" ]]; then
+        landing_stands || { sleep 0.1; continue; }
+        names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
+        stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
+        echo "merge-stream: stopped ${names}: ${gives_way}" >&2
+        (( rc != 0 )) || rc=75
+        break
+      fi
+      suite_rc=0
+      wait "$ended" || suite_rc=$?
+      suite="${running[$ended]}"
+      unset "running[$ended]"
+      (( suite_rc != 0 )) || continue
+      echo "merge-stream: ${what} (${suite}) exited ${suite_rc}" >&2
+      if (( suite_rc == 1 )); then
+        rc=1
+        DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
+        (( ${#running[@]} > 0 )) || break
+        echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
+        stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
+        break
+      fi
+      (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
+      # A suite's own failure outranks another's missing verdict (75).
+      (( rc != 0 && rc != 75 )) || rc="$suite_rc"
+    done
+    [[ -z "$mac_group" ]] || wait "$mac_group" || true
+    [[ -z "$mac_dir" ]] || rm -rf "$mac_dir"
+    return "$rc"
+  }
+  # A diff to a tagged suite runs it as well, whatever else it touches.
+  local test_files=() tagged="" tag_rc=0
+  mapfile -t test_files < <(printf '%s\n' "$files" | grep -E '^tests/[^/]+\.test\.ts$' || true)
+  if (( ${#test_files[@]} > 0 )); then
+    tagged="$(git -C "$dir" grep -l -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$base_sha" "$tip_sha" -- "${test_files[@]}")" || tag_rc=$?
+    if (( tag_rc > 1 )); then
+      echo "merge-stream: cannot read the tags of the changed tests; no verdict (infra fault)" >&2
+      return 75
+    fi
+  fi
+  wf_touched="$({ printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE"; printf '%s\n' "$tagged"; } |
+    awk '{ sub(/^[0-9a-f]+:/, "") } $0 != "" && !seen[$0]++' | paste -sd, - || true)"
   # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
-  [[ -n "$touched" ]] || return 0
-  if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1 \
-    || ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
-    echo "merge-stream: notice — boundary diff (${touched}) but no Docker daemon / ${DOCKER_FIDELITY_IMAGE}" \
-      "on this host; docker boundary fidelity skipped" >&2
-    return 0
+  pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
+  [[ -n "$wf_touched$pool_touched$touched" ]] || return 0
+  ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+  # A caller with no worktree of the tip defines this hook to make one and point `dir` at it, now that a suite needs it.
+  ! declare -F docker_lane_checkout >/dev/null || docker_lane_checkout || return 75
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
+  if [[ -n "$wf_touched" ]]; then
+    echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
+    local rev hits hit suite images i suites=()
+    # The base's suites too: a diff that deletes or untags one still answers for it.
+    for rev in "$base_sha" "$tip_sha"; do
+      i=0
+      hits="$(git -C "$dir" grep -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$rev" -- 'tests/*.test.ts')" || i=$?
+      if (( i > 1 )); then
+        echo "merge-stream: cannot list the warm-fork docker suites at ${rev:0:8}; no verdict (infra fault)" >&2
+        return 75
+      fi
+      while IFS= read -r hit; do
+        [[ -n "$hit" ]] || continue
+        hit="${hit#"$rev":}"
+        suite="${hit%%:*}"
+        images="${hit#*"$WARM_FORK_SUITE_TAG"}"
+        [[ -n "${suite_images[$suite]:-}" ]] || suites+=("$suite")
+        suite_images["$suite"]="$images"
+      done <<<"$hits"
+    done
+    if (( ${#suites[@]} == 0 )); then
+      echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
+      return 1
+    fi
+    run_docker_suites "warm-fork docker resets" "${suites[@]}" || rc=$?
+    (( rc == 0 )) || return "$rc"
   fi
-  # A stale image speaks an older worker wire envelope; its results attest nothing about the merged tree. Same
-  # identity as scripts/worker-source-hash.sh (git tree hash of worker/) vs the image's build-time label.
-  local want have
-  want="$(git -C "$dir" rev-parse --verify "${tip_sha}:worker" 2>/dev/null || true)"
-  have="$(docker image inspect -f '{{ index .Config.Labels "kovo.worker.source_hash" }}' "$DOCKER_FIDELITY_IMAGE" \
-    2>/dev/null || true)"
-  if [[ -z "$want" || "$have" != "$want" ]]; then
-    echo "merge-stream: notice — boundary diff (${touched}) but ${DOCKER_FIDELITY_IMAGE} is stale" \
-      "(source_hash ${have:-<none>} != merged worker/ ${want:-<none>}); docker boundary fidelity skipped" >&2
+  if [[ -n "$pool_touched" ]]; then
+    echo "== merge-stream: container pool reuse (${pool_touched})" >&2
+    suite_images["$CONTAINER_POOL_TEST"]=kovo-worker:tree
+    run_docker_suites "container pool reuse" "$CONTAINER_POOL_TEST" || return
+  fi
+  [[ -n "$touched" ]] || return 0
+  if (( has_docker == 0 )); then
+    echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
+    suite_images["$DOCKER_FIDELITY_TEST"]=kovo-worker:tree
+    run_docker_suites "docker boundary fidelity" "$DOCKER_FIDELITY_TEST"
+    return
+  fi
+  DOCKER_FAILED_SUITES=("$DOCKER_FIDELITY_TEST") # read only when what follows fails
+  local gap
+  gap="$(worker_image_gap)"
+  if [[ -n "$gap" ]]; then
+    echo "merge-stream: notice — boundary diff (${touched}) but ${gap}; docker boundary fidelity skipped" >&2
     return 0
   fi
   if [[ ! -f "${dir}/${DOCKER_FIDELITY_TEST}" ]]; then
@@ -1317,27 +1636,7 @@ run_docker_fidelity() {
     return 1
   fi
   echo "== merge-stream: docker boundary fidelity (${touched})" >&2
-  set +e
-  # `env -u NODE_TEST_CONTEXT`: an inherited node:test context makes `node --test` skip the file and exit 0 (silent pass).
-  # The pinned node, not the distro one: an off-pin node:test can hang on pending promises until its timeout.
-  (
-    # SCRIPT_DIR is this script's dir: set at the top of merge-stream.sh, and by merge-batch-landing.mts's LANDING_SH
-    # (which evals this function text in `bash -c`, where BASH_SOURCE is `main`). Fail closed, never the distro node.
-    pin_helper="${SCRIPT_DIR:-}/lib/prefer-mise-node.sh"
-    if [[ -z "${SCRIPT_DIR:-}" || ! -f "$pin_helper" ]]; then
-      echo "merge-stream: cannot load ${pin_helper} (SCRIPT_DIR unset or wrong); no verdict (infra fault)" >&2
-      exit 75
-    fi
-    cd "$dir" || exit 75
-    # shellcheck source=lib/prefer-mise-node.sh
-    . "${SCRIPT_DIR}/lib/prefer-mise-node.sh"
-    declare -F prefer_mise_node >/dev/null || { echo "merge-stream: ${pin_helper} defines no prefer_mise_node" >&2; exit 75; }
-    prefer_mise_node
-    env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test --test-timeout=60000 "$DOCKER_FIDELITY_TEST"
-  ) >&2
-  rc=$?
-  set -e
-  return "$rc"
+  run_pinned_docker_suite --test-timeout=60000 "$DOCKER_FIDELITY_TEST"
 }
 
 # stamp_merge_gate_note <base_sha> <merged_sha>: `merge-gate: PASS <digest> <tree-sha>` on the
@@ -1927,7 +2226,7 @@ if (( TRAIN == 1 )); then
     fi
     if (( ran_remote == 0 && LOCAL_GATE_DISABLED == 1 )); then
       TRAIN_ABORT_STATUS="GATE_UNAVAILABLE"
-      TRAIN_ABORT_REASON="GATE_UNAVAILABLE: local node disabled and no remote gate ran for [${label}] (last target '${gate_target}')"
+      TRAIN_ABORT_REASON="GATE_UNAVAILABLE: ${LOCAL_GATE_WHY} and no remote gate ran for [${label}] (last target '${gate_target}')"
       echo "TRAIN_GATE UNAVAILABLE [${label}] (${TRAIN_ABORT_REASON})" >&2
       release_merge_gate_lease
       return 1
@@ -1953,7 +2252,7 @@ if (( TRAIN == 1 )); then
       stamp_gate_build "$BUILT_TIP"
     fi
     release_merge_gate_lease
-    run_docker_fidelity "$WORKTREE_DIR" "$CUR_BASE" "$BUILT_TIP" || check_rc=$?
+    run_docker_fidelity "$WORKTREE_DIR" "$CUR_BASE" "$BUILT_TIP" landing || check_rc=$?
     if (( check_rc != 0 )); then
       train_check_failed "$check_rc" "$NODE_TEST_EXITS_REF" "$label" "docker boundary fidelity on merged range" \
         " (docker boundary fidelity on merged range)"
@@ -2171,7 +2470,7 @@ fi
 
 # 3b-4. Run the fast gate on the MERGED TREE (remote host via pool-scheduler when selected,
 #       with auto-fallback to local if SSH is unreachable; fail-closed on non-zero gate exit). `local` parked in the
-#       registry: no local fallback; GATE_UNAVAILABLE (exit 75, retried) when no remote gate ran.
+#       registry, or no node_modules here: no local fallback; GATE_UNAVAILABLE (exit 75, retried) when no remote gate ran.
 resolve_local_gate_state
 gate_log_begin
 gate_target="$(resolve_remote_gate_host)"
@@ -2198,7 +2497,7 @@ fi
 if (( gate_ran_remote == 0 && LOCAL_GATE_DISABLED == 1 )); then
   release_merge_gate_lease
   emit_result "GATE_UNAVAILABLE" "false" \
-    "local node disabled and no remote gate ran (last target '${gate_target}'); '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" \
+    "${LOCAL_GATE_WHY} and no remote gate ran (last target '${gate_target}'); '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" \
     "$BASE_SHA" "$MERGED_SHA" "$(( $(date +%s) - t0 ))" "false"
   exit 75
 fi
@@ -2250,9 +2549,10 @@ fi
 
 # 4.4 Docker boundary fidelity lane (boundary diffs only; fail-closed on a Docker host, notice-only without Docker).
 df_rc=0
-run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
+run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" landing || df_rc=$?
 if (( df_rc != 0 )); then
-  fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" "docker boundary fidelity (${DOCKER_FIDELITY_TEST})"
+  fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" \
+    "docker landing suites (${DOCKER_FAILED_SUITES[*]:-none ran})"
 fi
 
 # 4.5 Independent kernel review lane check (R3-05).

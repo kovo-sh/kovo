@@ -6,7 +6,7 @@
   "description": "R3-05 review counterexample: both arms send one identical bearer, but the server only signs it in at the login between them. The control row (403 status, bare 401 reason phrase, sign-in message) is a sign-in wall, and the terminal is an ordinary member edit on a shared board. Without broker custody nothing proves the control session was signed in; must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/core/http/flight-row-classify.ts",
       "src/server/core/http/next-flight.ts",
       "src/server/protocol/operation-types.ts",

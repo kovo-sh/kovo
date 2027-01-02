@@ -2,7 +2,7 @@ import { stepHostOrder, type HostOrderVerdict } from '../support/host-order.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { orderDomains, stepBodyFields } from './impact-step-custody.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
-import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange } from '../evidence-view/types.ts'
@@ -37,6 +37,7 @@ import {
   sameRoute,
   isUnknownDerivedPrincipal,
   actorsShareTenant,
+  actorsAreCrossTenant,
   isDenied,
   isPriceField,
 } from './oracle-invariants-1.ts'
@@ -46,10 +47,12 @@ import {
   surfaceAddressesObject,
   type BusinessLogicAssessment,
   firstOriginGap,
+  flattensWhole,
   isDeleteStep,
   freshDelta,
   hasOracle,
   isBogusIdSelectivity404,
+  rawRecordById,
   rootOwnId,
 } from './oracle-invariants-2.ts'
 import {
@@ -73,45 +76,6 @@ import {
   findVerifiedRepeatedTransition,
   type RepeatedTransitionReadings,
 } from './repeated-transition.ts'
-
-/**
- * QA-4C9322568 flush 2: `flattenJson` stops silently at its entry / depth / array ceilings (and collapses colliding paths).
- * A readback view it could not flatten whole never feeds the state delta: its unseen remainder would read as added,
- * removed or changed fields. Only a complete registered-budget walk whose every leaf the flat map carries verbatim passes.
- */
-const flattensWhole = (view: unknown): boolean => {
-  const leaves = collectJsonLeavesBounded(view)
-  if (leaves.kind === 'exhausted') return false
-  const flat = flattenJson(view)
-  return (
-    flat.size === leaves.value.length &&
-    leaves.value.every(leaf => flat.get(leaf.path) === String(leaf.value))
-  )
-}
-
-/**
- * Unflattened row of a single-array collection response whose own id equals `id`, or `null` when no unique row exists.
- * Checking `flattensWhole` against this raw row (never `recordById`'s already-flattened projection) prevents
- * pre-truncation from hiding overflow, depth, array-length, or colliding-path loss.
- */
-const rawRecordById = (json: unknown, id: string): object | null => {
-  const arrays: object[][] = []
-  const stack: Array<readonly [unknown, number]> = [[json, 0]]
-  while (stack.length > 0) {
-    const [v, depth] = stack.pop()!
-    if (Array.isArray(v)) {
-      const rows = v.filter(
-        (el): el is object => !!el && typeof el === 'object' && !Array.isArray(el),
-      )
-      if (rows.length > 0) arrays.push(rows)
-    } else if (v && typeof v === 'object' && depth < 2 && rootOwnId(v) === null) {
-      for (const child of Object.values(v)) stack.push([child, depth + 1])
-    }
-  }
-  if (arrays.length !== 1) return null
-  const rows = arrays[0]!.filter(row => rootOwnId(row) === id)
-  return rows.length === 1 ? rows[0]! : null
-}
 
 const rawProbeView = (
   steps: readonly ImpactStep[],
@@ -194,6 +158,7 @@ const REPEAT_READINGS: RepeatedTransitionReadings = {
   probeView: rawProbeView,
   normalizedReadTarget,
   sameReadTarget,
+  samePrincipal: sameImpactPrincipal,
   stepBodyFields,
   flattenJson,
 }
@@ -204,13 +169,15 @@ const REPEAT_READINGS: RepeatedTransitionReadings = {
  * minted it before the probe (its response's own record id, which its request provably did not address); no write of the
  * probe principal not after the probe served that id (the `resourceBound` creator evidence); and no other possibly-committed
  * write addressing it (an ownership transfer) lies between the mint and the probe. An owner editing its own record while peers are refused is owner scoping, not a boundary;
- * unattested ownership fails closed.
+ * unattested ownership fails closed. `mintedBy` narrows which principal's mint counts (c60-63b26b0a8b: the cross-tenant
+ * control read credits only the resource tenant's own mint).
  */
 function probeObjectOwnedByOtherPrincipal(
   probe: ImpactStep,
   objectId: string | null,
   window: readonly ImpactStep[],
   hostOrder: (a: ImpactStep, b: ImpactStep) => HostOrderVerdict,
+  mintedBy: (mint: ImpactStep) => boolean,
 ): boolean {
   if (!objectId) return false
   // c60-dcb4c49ebf: a mint is a provable write (credit); a later serve / transfer is any step that may write (veto).
@@ -226,6 +193,7 @@ function probeObjectOwnedByOtherPrincipal(
       !!mint.actor.handle &&
       !isUnknownDerivedPrincipal(mint.actor) &&
       !sameImpactPrincipal(mint, probe) &&
+      mintedBy(mint) &&
       isSuccess(mint.status) &&
       hostOrder(mint, probe) === 'before' &&
       !writes.some(
@@ -345,6 +313,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         ? rootOwnId(beforeRead.json)
         : null
       : null
+  const probeObjectId = pairRec ? (pairRec.fresh ? null : pairRec.id) : boundReadOwnId
   // Truncated before/after views (including raw collection rows before `recordById` flattens them) fail closed to "no delta".
   const viewsWhole =
     flattensWhole(
@@ -359,12 +328,28 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         ? (rawRecordById(afterRead.json, pairRec.id) ?? {})
         : afterView,
     )
+  // c60-8f5b9c8bdc: the pair is picked in citation order, so host custody must also rank it strictly around the probe (as
+  // `findPersistence` does). A read ranked before, beside or across the probe never witnesses its write by itself: the same
+  // reader's read of the same target that IS ranked on that side must serve the same probe view. The pick never moves (a
+  // moved pick could drop a contradicting baseline), so an extra poll overlapping the probe hides no bracketed pair.
+  const servedOnSide = (read: ImpactStep, onSide: (r: ImpactStep) => boolean): boolean =>
+    steps.some(w => {
+      if (!onSide(w)) return false
+      if (w === read) return true
+      if (!stepReadsState(w) || w.status !== read.status || !sameImpactTarget(w, read)) return false
+      if (!matchReaderBoundReadbackPair(steps, mutatingProbe, read, w, read)) return false
+      const [x, y] = [w, read].map(r => rawProbeView(steps, mutatingProbe, r))
+      if (x === undefined || y === undefined || !flattensWhole(x) || !flattensWhole(y)) return false
+      const drift = stateDelta(x, y, read.status, { excludeVolatile: true })
+      return drift.changed.length + drift.added.length + drift.removed.length === 0
+    })
+  const bracketed =
+    !!beforeRead &&
+    !!afterRead &&
+    servedOnSide(beforeRead, r => hostOrder(r, mutatingProbe) === 'before') &&
+    servedOnSide(afterRead, r => hostOrder(mutatingProbe, r) === 'before')
   const rawDelta =
-    beforeRead &&
-    afterRead &&
-    pairBound &&
-    viewsWhole &&
-    !unseenRemovalReadback(input, mutatingProbe, afterRead)
+    bracketed && pairBound && viewsWhole && !unseenRemovalReadback(input, mutatingProbe, afterRead)
       ? stateDelta(rawBefore, afterView, afterRead.status, { excludeVolatile: true })
       : null
   const delta = rawDelta && pairBound?.fresh ? freshDelta(rawDelta) : rawDelta
@@ -422,14 +407,56 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     }
   }
   const [beforeFields, afterFields] = [flattenJson(beforeView), flattenJson(afterView)] // BH80 r5/r6: probe row; text = values
-  const afterTexts =
-    afterView === afterRead?.json ? [String(afterRead?.body ?? '')] : [...afterFields.values()]
+  // c60-de50716b93: a long token credits the probe only when the DELTA gained it. FP: `ref` already serves the token and
+  // stays put while a concurrent job moves `status`; the token is in the after-read, but the probe did not put it there.
+  // Counting the changed fields that carry it before and after also nets out a kept token whose text drifts around it, or
+  // that an array insert shifts to another index. TP: the token is new in (equal to or embedded in) a changed field.
+  const carriers = (fields: ReadonlyMap<string, string>, token: string): number =>
+    labels.changedFields.filter(path => fields.get(path)?.includes(token)).length
+  // A whole read may also gain the token as a new object key (`{"flags":{"<token>":true}}`), absent from every key and
+  // value of the before-read (a key that served `null` or `{}` is not new). A gained key is a real object key: a joined
+  // field path the request names (`{"sort":"shipping.stage"}`) is none, so that field drifting is never the probe's. Both
+  // sides compare raw strings, never JSON text: JSON escapes a quote, and a name cut inside a surrogate pair.
+  const servedBefore: string[] = []
+  const afterKeys: string[] = []
+  const keysWhole =
+    delta !== null &&
+    afterView === afterRead?.json &&
+    walkJsonBounded(
+      beforeRead?.json,
+      leafVisitor(value => void servedBefore.push(String(value)), {
+        onEntry: key => (servedBefore.push(key), 'descend'),
+      }),
+    ).kind === 'complete' &&
+    walkJsonBounded(
+      afterView,
+      leafVisitor(() => undefined, { onEntry: key => (afterKeys.push(key), 'descend') }),
+    ).kind === 'complete'
+  const gainedAsKey = (token: string): boolean =>
+    keysWhole &&
+    !servedBefore.some(text => text.includes(token)) &&
+    afterKeys.some(
+      key =>
+        key.includes(token) &&
+        labels.changedFields.some(path => afterFields.has(path) && path.includes(key)),
+    )
+  // An action (`POST /orders/<id>/refund {"orderId":"<id>"}`) that sends only the probe object's own id has no value to
+  // land: naming the object is its whole request. Any other sent value, or a write to the record itself, must land.
+  const idOnlyAction =
+    probeObjectId !== null &&
+    sentLongTokens.has(probeObjectId) &&
+    [...requestFields.values()].every(value => value === probeObjectId) &&
+    !!afterRead &&
+    !sameReadTarget(mutatingProbe, afterRead)
   const attributable =
     labels.changedFields.some(path => {
       const afterVal = afterFields.get(path)
       return afterVal !== undefined && sent.has(afterVal)
     }) ||
-    [...sentLongTokens].some(token => afterTexts.some(text => text.includes(token))) || // none w/o afterRead
+    [...sentLongTokens].some(
+      token => carriers(afterFields, token) > carriers(beforeFields, token) || gainedAsKey(token),
+    ) ||
+    idOnlyAction ||
     resourceBound
 
   const probeTenants = actorTenants(mutatingProbe.actor)
@@ -473,9 +500,10 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   const boundaryControlDenied =
     probeObjectOwnedByOtherPrincipal(
       mutatingProbe,
-      pairRec ? (pairRec.fresh ? null : pairRec.id) : boundReadOwnId,
+      probeObjectId,
       tx?.length ? tx : steps,
       hostOrder,
+      () => true,
     ) &&
     steps.some(
       control =>
@@ -488,26 +516,46 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     )
   // Cross-tenant control read: the resource tenant's same-route read returned the one record its request addresses, the
   // probe addresses that record as its sole target (C84-W2 credit polarity), and the victim reads it back.
+  // c60-63b26b0a8b: a foreign tenant reading a shared / public record proves no ownership, so its owner's own edit or
+  // delete is in policy. The resource tenant must have minted the record, every reader must be strictly cross-tenant from
+  // the probe, and the entitled read must precede the probe in host order (the after-read never stands in for it).
   const probeSurface = stepAddressSurface(mutatingProbe)
-  const crossTenantControlRead =
+  const isResourceTenantVictim = (step: ImpactStep): boolean =>
     resourceTenant !== null &&
-    probeTenants.size > 0 &&
-    !probeTenants.has(resourceTenant) &&
+    actorTenants(step.actor).has(resourceTenant) &&
+    actorsAreCrossTenant(step.actor, mutatingProbe.actor) &&
+    !isUnknownDerivedPrincipal(step.actor)
+  // A deleted record's 404 / 410 readback serves no own id: the bound before-read names the object.
+  const victimObjectId =
+    probeObjectId ??
+    (isDeleteStep(mutatingProbe) &&
+    beforeRead &&
+    outcomeIsNotFound(foldStatus(afterRead?.status ?? null)) &&
+    readAddressesOwnRecord(beforeRead)
+      ? rootOwnId(beforeRead.json)
+      : null)
+  const crossTenantControlRead =
+    !isUnknownDerivedPrincipal(mutatingProbe.actor) &&
+    probeObjectOwnedByOtherPrincipal(
+      mutatingProbe,
+      victimObjectId,
+      tx?.length ? tx : steps,
+      hostOrder,
+      isResourceTenantVictim,
+    ) &&
     steps.some(
       control =>
         control.arm === 'control' &&
-        actorTenants(control.actor).has(resourceTenant) &&
+        isResourceTenantVictim(control) &&
+        hostOrder(control, mutatingProbe) === 'before' &&
         stepReadsState(control) &&
         isSuccess(control.status) &&
         sameRoute(control, mutatingProbe) &&
         readAddressesOwnRecord(control) &&
-        surfaceAddressesObject(probeSurface, rootOwnId(control.json) ?? '', 'credit'),
+        rootOwnId(control.json) === victimObjectId &&
+        surfaceAddressesObject(probeSurface, victimObjectId ?? '', 'credit'),
     ) &&
-    Boolean(
-      afterRead &&
-      actorTenants(afterRead.actor).has(resourceTenant) &&
-      sameRoute(afterRead, mutatingProbe),
-    )
+    Boolean(afterRead && isResourceTenantVictim(afterRead) && sameRoute(afterRead, mutatingProbe))
   labels.boundary = boundaryControlDenied || crossTenantControlRead
   // BH73 / BH80: a cited non-probe write inside [before..after] confounds every delta-backed exit, boundary included.
   const single = { probes: [mutatingProbe], twinOf: sameRoute }
@@ -627,8 +675,10 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   return no(
     labels.persisted
       ? `The mutation persisted only non-protected field(s) (${labels.changedFields.slice(0, 6).join(', ') || 'none'}) by an entitled actor in its own tenant: a self-service state change is not a business-invariant violation (no persisted peer boundary, no refusal/bound-backed repeated terminal transition, no protected field, no declared invariant event).`
-      : viewsWhole
-        ? 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.'
-        : 'The before/after readback exceeded the bounded JSON flatten; an unseen remainder never proves a state delta.',
+      : beforeRead && afterRead && !bracketed
+        ? 'The readback pair does not bracket the probe in host order, so it never proves the asserted invariant moved.'
+        : viewsWhole
+          ? 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.'
+          : 'The before/after readback exceeded the bounded JSON flatten; an unseen remainder never proves a state delta.',
   )
 }

@@ -20,7 +20,6 @@ import {
   type OriginQuiesceBarrier,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { CANONICAL_PROVE_ORACLES } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
@@ -38,6 +37,7 @@ import {
   attestedPersonas,
   barrierQuiescePort,
   proveHostTestPorts,
+  testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
@@ -103,7 +103,7 @@ describe('isolation claim: a total host function of the declared oracle', () => 
     )
     const plant = [
       'auth_state_machine',
-      'protocol_state',
+      'serial_twin_race',
       'signed_url_upload_policy',
       'missing_authentication',
       'auth_bypass',
@@ -124,8 +124,8 @@ describe('isolation claim: a total host function of the declared oracle', () => 
     const of = (oracle: string, plant: HopPlantProvenance) =>
       hostIsolationOf(isolationClaimOf(oracle), plant).kind
     assert.equal(of('compute_expr', UNPLANTED_HOP), 'token_unique')
-    assert.equal(of('protocol_state', PLANTED_TWIN), 'twin_key_isolated')
-    assert.equal(of('protocol_state', UNPLANTED_HOP), 'origin_subspan')
+    assert.equal(of('serial_twin_race', PLANTED_TWIN), 'twin_key_isolated')
+    assert.equal(of('serial_twin_race', UNPLANTED_HOP), 'origin_subspan')
     assert.equal(of('auth_state_machine', FRESH_JAR_GENERATION_HOP), 'fresh_jar_generation')
     assert.equal(of('query_differential', FRESH_JAR_GENERATION_HOP), 'fresh_jar_generation')
     // A boolean differential compares shared state: a twin key never frees its hops.
@@ -153,7 +153,7 @@ describe('isolation claim: a total host function of the declared oracle', () => 
 })
 
 /**
- * One worker's round seam (only the fields admission reads). `lockWait.ms` sums the time its round spent queued on
+ * One worker's round seam. `lockWait.ms` sums the time its round spent queued on
  * exclusive origin lock acquisitions (`acquired` lists them): exactly 0 when the round never asks for a lock.
  */
 function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Map<string, number>) {
@@ -161,7 +161,7 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
   if (port.kind !== 'bound') throw new Error('bound port expected')
   const acquired: string[] = []
   const lockWait = { ms: 0 }
-  const core = {
+  const core = testProveHostCore({
     originQuiesce: {
       ...port,
       acquire: (...a: Parameters<typeof port.acquire>) => {
@@ -171,14 +171,8 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
       },
     },
     targetOrigin: ORIGIN,
-    allowedOrigins: new Set([ORIGIN]),
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
-    roundLeases: new Map(),
-    roundQuietWindows: new Map(),
-    roundIsolation: new Map(),
-    fsSentinelHolds: new Map(),
-    onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-  } as unknown as ProveHostCore
+    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+  })
   const state = {
     explore: false,
     session: `round-${worker}`,
@@ -208,7 +202,7 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
       ['egress_exfil', UNPLANTED_HOP],
       ['header_contract', UNPLANTED_HOP],
       ['oob_custody', UNPLANTED_HOP],
-      ['protocol_state', PLANTED_TWIN],
+      ['serial_twin_race', PLANTED_TWIN],
       ['missing_authentication', PLANTED_TWIN],
       ['auth_state_machine', FRESH_JAR_GENERATION_HOP],
       ['query_differential', FRESH_JAR_GENERATION_HOP],
@@ -265,7 +259,7 @@ describe('F0-B: 8 lock-free workers on one origin run in parallel', () => {
     const counters = new Map<string, number>()
     const first = workerRound(barrier, 'a', counters)
     const second = workerRound(barrier, 'b', counters)
-    armQuietWindowAtRoundOpen(first.core, first.state, 'protocol_state')
+    armQuietWindowAtRoundOpen(first.core, first.state, 'serial_twin_race')
     armQuietWindowAtRoundOpen(second.core, second.state, 'query_differential')
     const a = await roundHopQuiesceOf(
       first.core,
@@ -349,7 +343,7 @@ const foreignExclusive = (barrier: OriginQuiesceBarrier): Promise<number> =>
     .then(token => (barrier.releaseLease(token), performance.now()))
 
 describe('origin_subspan releases its hold across non-burst waits', () => {
-  const SCRIPT = `await kovo.http('alice', { method: 'POST', url: '/api/items', json: {} })`
+  const SCRIPT = `await kovo.user('alice').fetch('/api/items', { method: 'POST', json: {} })`
 
   it('a throttle sleep: the hold is yielded, a foreign exclusive is granted inside the sleep, then re-acquired', async () => {
     const barrier = newBarrier()
@@ -393,8 +387,8 @@ describe('origin_subspan releases its hold across non-burst waits', () => {
 
   it('afterEach cleanups: an origin_subspan round releases before them, a quiet-window round holds', async () => {
     const script = `
-      afterEach(async () => { await kovo.http('alice', { method: 'DELETE', url: '/api/items/1' }) })
-      await kovo.http('alice', { method: 'POST', url: '/api/items', json: {} })
+      afterEach(async () => { await kovo.user('alice').fetch('/api/items/1', { method: 'DELETE' }) })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: {} })
     `
     for (const [oracle, yielded] of [
       ['query_differential', true],

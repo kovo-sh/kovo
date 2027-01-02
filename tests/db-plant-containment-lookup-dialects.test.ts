@@ -9,7 +9,7 @@ import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const MARKER = 'kovo_tc_7c1e9a4b2d6f8e0a3c5b7d9f1e2a4c6b'
@@ -57,6 +57,7 @@ describe('containment lookup dialects', () => {
           if (scripted !== null) return scripted
           return rowLines([{ q: 0, c0: '8101' }])
         },
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
     )

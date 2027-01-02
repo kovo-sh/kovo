@@ -148,7 +148,7 @@ test('@kernel a constant member of every body names nobody only when the refused
 test('@kernel TP twin: benign envelope noise on every served body keeps the confirming rounds', () => {
   for (const seed of kisSeedsOf([corpus, spelled]).filter(s => s.side === 'tp'))
     for (const m of CLEAN_TWIN_MUTATORS_NOISE) {
-      const r = m.mutate(seed.capture())
+      const r = m.mutate(seed.capture().subject)
       assert.ok(r.applied, `${m.name} applies to ${seed.id}`)
       assert.equal(evaluateFuzzSubject(r.mutated).confirmed, true, `${m.name} ${seed.id}`)
     }
@@ -182,7 +182,7 @@ test('@kernel every Family BM variant applies to the confirming rounds and rejec
   assert.ok(seeds.length > 0)
   for (const seed of seeds)
     for (const m of family) {
-      const subject = seed.capture()
+      const { subject } = seed.capture()
       assert.equal(evaluateFuzzSubject(subject).confirmed, true, seed.id)
       const r = m.mutate(subject)
       assert.ok(r.applied, `${m.variant} applies to ${seed.id}`)
@@ -236,20 +236,24 @@ async function proveRead(t: TestContext, guarded: boolean, to: number) {
   })
   const live = exportedArtifactLiveHost(listener.origin, TENANTS, secretOf)
   t.after(live.close)
-  const script = `await kovo.http('viewer', 'GET /api/me')
+  const script = `await kovo.user('viewer').fetch('/api/me')
 const memo = kovo.mint('mutationCanary', { format: 'slug' })
-const made = await kovo.http('owner', 'POST /api/notes', { json: { memo, to: ${to} } })
-kovo.bind({ probe: await kovo.http('viewer', 'GET /api/notes/' + (await made.json()).id) })
+const made = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { memo, to: ${to} } })
+const { id } = await made.json()
+await kovo.probe(() => kovo.user('viewer').fetch('/api/notes/' + id))
 `
   return live.host.runProofScript({ oracle: 'cross_tenant_read', script })
 }
 
+// AKS-M4-READ-IDOR: nobody refused the viewer either message, so neither live round reaches this leaf (pinned above): both
+// stay open for the policy review, which reads whom the planting write names.
 test('@kernel live FP: a direct message its recipient reads never confirms', async t => {
   const out = await proveRead(t, true, ACCOUNTS.viewer)
   assert.equal(out.confirmed, false)
-  assert.match(out.hint ?? '', /plant_names_viewer/)
+  assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
 })
-test('@kernel live TP twin: a message to somebody else the viewer reads confirms', async t => {
+test('@kernel live TP twin: a message to somebody else the viewer reads stays an open policy', async t => {
   const out = await proveRead(t, false, 12)
-  assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+  assert.equal(out.confirmed, false)
+  assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
 })

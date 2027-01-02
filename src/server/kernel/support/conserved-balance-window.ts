@@ -5,7 +5,11 @@
  * (host `seq` is completion-ordered, so a concurrent write can straddle the window). The veto is the shared
  * readback-custody primitive `windowMutation` (timed, fail closed).
  */
-import { type ProtocolExchange, windowMutation } from '../oracles/protocol-state-helpers.ts'
+import {
+  type ProtocolExchange,
+  spanPrecedes,
+  windowMutation,
+} from '../oracles/protocol-state-helpers.ts'
 
 interface TimedEntry {
   readonly exchangeId: string
@@ -43,10 +47,30 @@ export function entryWindow(entry: TimedEntry): { start: number; end: number } |
 }
 
 /**
+ * recall-64a60a3a8b: cited writers whose effect an earlier measured window already read back before `open` was sent (a
+ * `202` serial control that runs before the burst). Only the sole writer of its window qualifies: the receipt rejects
+ * unless that window's delta covers the serial debit, and every window is vetoed for uncited writers, so the delta is
+ * this writer's own effect. A window with several writers reads back an aggregate, where one may still be queued (two
+ * `202` burst debits, one applied), so its unsettled writers stay pending.
+ */
+function readBackBefore(
+  measured: ReadonlyArray<readonly ProtocolExchange[]>,
+  open: ProtocolExchange,
+): readonly ProtocolExchange[] {
+  return measured.flatMap(arms => {
+    const [before, writer, after] = arms
+    if (arms.length !== 3 || !before || !writer || !after) return []
+    const readBack = spanPrecedes(before, writer) && spanPrecedes(writer, after)
+    return readBack && spanPrecedes(after, open) ? [writer] : []
+  })
+}
+
+/**
  * First exchange id that writes inside a measurement window, else `null`. Each window lists its cited arms; the first
  * and last arms are the boundary readbacks. `writes` classifies every transcript entry (anything not a recognized read
  * writes); its recorded wire status tells a settled earlier write from an unsettled one (`202` / unanswered) that may
- * still land in the window. Returns `'missing_transcript'` when host timing cannot exclude a straddling writer.
+ * still land in the window. An unsettled cited writer that is the sole writer of an earlier window is no pending writer
+ * of a later one once that window closed ({@link readBackBefore}). Returns `'missing_transcript'` when host timing cannot exclude a straddling writer.
  */
 export function conservedWindowWriter<E extends TimedEntry>(
   entries: Iterable<E>,
@@ -72,9 +96,11 @@ export function conservedWindowWriter<E extends TimedEntry>(
     }),
   )
   const transcript = [...projected.values()]
-  for (const arms of windows) {
-    const cited = arms.map(entry => projected.get(entry.exchangeId)!)
-    const hit = windowMutation(transcript, cited, cited[0]!, cited[cited.length - 1]!, true)
+  const measured = windows.map(arms => arms.map(entry => projected.get(entry.exchangeId)!))
+  for (const arms of measured) {
+    const [open, close] = [arms[0]!, arms[arms.length - 1]!]
+    const cited = [...arms, ...readBackBefore(measured, open)]
+    const hit = windowMutation(transcript, cited, open, close, true)
     if (hit) return hit === 'missing_transcript' ? hit : hit.exchangeId
   }
   return null

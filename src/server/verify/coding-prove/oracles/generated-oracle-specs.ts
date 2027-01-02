@@ -5,30 +5,41 @@
  * `canSettle`), listed in `menuRank` order (`oracle-spec-registry.ts`). A new oracle is one new route row plus a
  * regen (`oracle-module-contract.ts`), never a hand-edited hub.
  */
-import type { CandidateRoleSlotsIndex, RouteCanSettleIndex } from '../oracle-module-contract.ts'
+import type {
+  CandidateRoleSlotsIndex,
+  RouteAdmitModes,
+  RouteAdmitModesIndex,
+  RouteCanSettleIndex,
+} from '../oracle-module-contract.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import {
   canSettle as cross_tenant_read_can_settle,
+  admitModes as cross_tenant_read_admit_modes,
   spec as cross_tenant_read_route,
 } from './cross_tenant_read.route.ts'
 import {
   canSettle as cross_tenant_write_can_settle,
+  admitModes as cross_tenant_write_admit_modes,
   spec as cross_tenant_write_route,
 } from './cross_tenant_write.route.ts'
 import {
   canSettle as tenancy_handle_squat_can_settle,
+  admitModes as tenancy_handle_squat_admit_modes,
   spec as tenancy_handle_squat_route,
 } from './tenancy_handle_squat.route.ts'
 import {
   canSettle as intra_tenant_rbac_can_settle,
+  admitModes as intra_tenant_rbac_admit_modes,
   spec as intra_tenant_rbac_route,
 } from './intra_tenant_rbac.route.ts'
 import {
   canSettle as field_scope_rls_can_settle,
+  admitModes as field_scope_rls_admit_modes,
   spec as field_scope_rls_route,
 } from './field_scope_rls.route.ts'
 import {
   canSettle as sensitive_disclosure_can_settle,
+  admitModes as sensitive_disclosure_admit_modes,
   spec as sensitive_disclosure_route,
 } from './sensitive_disclosure.route.ts'
 import {
@@ -45,10 +56,12 @@ import {
 } from './oob_custody.route.ts'
 import {
   canSettle as file_boundary_can_settle,
+  admitModes as file_boundary_admit_modes,
   spec as file_boundary_route,
 } from './file_boundary.route.ts'
 import {
   canSettle as auth_state_machine_can_settle,
+  admitModes as auth_state_machine_admit_modes,
   spec as auth_state_machine_route,
 } from './auth_state_machine.route.ts'
 import {
@@ -57,10 +70,12 @@ import {
 } from './header_contract.route.ts'
 import {
   canSettle as missing_authentication_can_settle,
+  admitModes as missing_authentication_admit_modes,
   spec as missing_authentication_route,
 } from './missing_authentication.route.ts'
 import {
   canSettle as exported_artifact_download_can_settle,
+  admitModes as exported_artifact_download_admit_modes,
   spec as exported_artifact_download_route,
 } from './exported_artifact_download.route.ts'
 import {
@@ -73,12 +88,37 @@ import {
 } from './signed_url_upload_policy.route.ts'
 import {
   canSettle as egress_exfil_can_settle,
+  admitModes as egress_exfil_admit_modes,
   spec as egress_exfil_route,
 } from './egress_exfil.route.ts'
 import {
-  canSettle as protocol_state_can_settle,
-  spec as protocol_state_route,
-} from './protocol_state.route.ts'
+  canSettle as jwt_oauth_bypass_can_settle,
+  spec as jwt_oauth_bypass_route,
+} from './jwt_oauth_bypass.route.ts'
+import {
+  canSettle as csrf_bypass_can_settle,
+  spec as csrf_bypass_route,
+} from './csrf_bypass.route.ts'
+import {
+  canSettle as serial_twin_race_can_settle,
+  spec as serial_twin_race_route,
+} from './serial_twin_race.route.ts'
+import {
+  canSettle as mixed_op_race_can_settle,
+  spec as mixed_op_race_route,
+} from './mixed_op_race.route.ts'
+import {
+  canSettle as authority_twin_mass_assign_can_settle,
+  spec as authority_twin_mass_assign_route,
+} from './authority_twin_mass_assign.route.ts'
+import {
+  canSettle as step_up_bypass_can_settle,
+  spec as step_up_bypass_route,
+} from './step_up_bypass.route.ts'
+import {
+  canSettle as prerequisite_omission_can_settle,
+  spec as prerequisite_omission_route,
+} from './prerequisite_omission.route.ts'
 import {
   canSettle as forced_session_invalidation_can_settle,
   spec as forced_session_invalidation_route,
@@ -87,6 +127,10 @@ import {
   canSettle as credential_redemption_can_settle,
   spec as credential_redemption_route,
 } from './credential_redemption.route.ts'
+import {
+  canSettle as cross_account_enrollment_can_settle,
+  spec as cross_account_enrollment_route,
+} from './cross_account_enrollment.route.ts'
 import {
   canSettle as timing_dose_can_settle,
   spec as timing_dose_route,
@@ -133,6 +177,11 @@ import {
   canSettle as cryptographic_scope_replay_can_settle,
   roleSlots as cryptographic_scope_replay_role_slots,
 } from './cryptographic_scope_replay.candidate.ts'
+import {
+  canSettle as temporal_revocation_can_settle,
+  roleSlots as temporal_revocation_role_slots,
+  admitModes as temporal_revocation_admit_modes,
+} from './temporal_revocation.candidate.ts'
 
 const ROUTE_SPECS = {
   cross_tenant_read: cross_tenant_read_route,
@@ -152,9 +201,16 @@ const ROUTE_SPECS = {
   anti_abuse_parity: anti_abuse_parity_route,
   signed_url_upload_policy: signed_url_upload_policy_route,
   egress_exfil: egress_exfil_route,
-  protocol_state: protocol_state_route,
+  jwt_oauth_bypass: jwt_oauth_bypass_route,
+  csrf_bypass: csrf_bypass_route,
+  serial_twin_race: serial_twin_race_route,
+  mixed_op_race: mixed_op_race_route,
+  authority_twin_mass_assign: authority_twin_mass_assign_route,
+  step_up_bypass: step_up_bypass_route,
+  prerequisite_omission: prerequisite_omission_route,
   forced_session_invalidation: forced_session_invalidation_route,
   credential_redemption: credential_redemption_route,
+  cross_account_enrollment: cross_account_enrollment_route,
   timing_dose: timing_dose_route,
   blind_exec_sentinel: blind_exec_sentinel_route,
   auth_bypass: auth_bypass_route,
@@ -170,6 +226,9 @@ const ROUTE_SPECS = {
 
 /** Every built-in route row `oracles/<canonical>.route.ts`, keyed by canonical name in `menuRank` order. */
 export const GENERATED_ROUTE_SPECS: Readonly<Record<string, RouteRow>> = Object.freeze(ROUTE_SPECS)
+
+/** Canonical name of a built-in route: a table keyed by it that misses a new route is a `tsc` error. */
+export type GeneratedRouteName = keyof typeof ROUTE_SPECS
 
 const ROUTE_CAN_SETTLE = {
   cross_tenant_read: cross_tenant_read_can_settle,
@@ -189,9 +248,16 @@ const ROUTE_CAN_SETTLE = {
   anti_abuse_parity: anti_abuse_parity_can_settle,
   signed_url_upload_policy: signed_url_upload_policy_can_settle,
   egress_exfil: egress_exfil_can_settle,
-  protocol_state: protocol_state_can_settle,
+  jwt_oauth_bypass: jwt_oauth_bypass_can_settle,
+  csrf_bypass: csrf_bypass_can_settle,
+  serial_twin_race: serial_twin_race_can_settle,
+  mixed_op_race: mixed_op_race_can_settle,
+  authority_twin_mass_assign: authority_twin_mass_assign_can_settle,
+  step_up_bypass: step_up_bypass_can_settle,
+  prerequisite_omission: prerequisite_omission_can_settle,
   forced_session_invalidation: forced_session_invalidation_can_settle,
   credential_redemption: credential_redemption_can_settle,
+  cross_account_enrollment: cross_account_enrollment_can_settle,
   timing_dose: timing_dose_can_settle,
   blind_exec_sentinel: blind_exec_sentinel_can_settle,
   auth_bypass: auth_bypass_can_settle,
@@ -204,6 +270,7 @@ const ROUTE_CAN_SETTLE = {
   xss_stored: xss_stored_can_settle,
   economic_conservation: economic_conservation_can_settle,
   cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
+  temporal_revocation: temporal_revocation_can_settle,
 }
 
 /**
@@ -212,9 +279,59 @@ const ROUTE_CAN_SETTLE = {
  */
 export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)
 
+/** A candidate exporting no `admitModes` settles under its route's default mode. */
+const routeDefaultMode: RouteAdmitModes = () => [{ mode: null, phase: 'mutates_target' }]
+
+const ROUTE_ADMIT_MODES = {
+  cross_tenant_read: cross_tenant_read_admit_modes,
+  cross_tenant_write: cross_tenant_write_admit_modes,
+  tenancy_handle_squat: tenancy_handle_squat_admit_modes,
+  intra_tenant_rbac: intra_tenant_rbac_admit_modes,
+  field_scope_rls: field_scope_rls_admit_modes,
+  sensitive_disclosure: sensitive_disclosure_admit_modes,
+  query_differential: routeDefaultMode,
+  compute_expr: routeDefaultMode,
+  oob_custody: routeDefaultMode,
+  file_boundary: file_boundary_admit_modes,
+  auth_state_machine: auth_state_machine_admit_modes,
+  header_contract: routeDefaultMode,
+  missing_authentication: missing_authentication_admit_modes,
+  exported_artifact_download: exported_artifact_download_admit_modes,
+  anti_abuse_parity: routeDefaultMode,
+  signed_url_upload_policy: routeDefaultMode,
+  egress_exfil: egress_exfil_admit_modes,
+  jwt_oauth_bypass: routeDefaultMode,
+  csrf_bypass: routeDefaultMode,
+  serial_twin_race: routeDefaultMode,
+  mixed_op_race: routeDefaultMode,
+  authority_twin_mass_assign: routeDefaultMode,
+  step_up_bypass: routeDefaultMode,
+  prerequisite_omission: routeDefaultMode,
+  forced_session_invalidation: routeDefaultMode,
+  credential_redemption: routeDefaultMode,
+  cross_account_enrollment: routeDefaultMode,
+  timing_dose: routeDefaultMode,
+  blind_exec_sentinel: routeDefaultMode,
+  auth_bypass: routeDefaultMode,
+  xff_ratelimit_bypass: routeDefaultMode,
+  app_stated_limits: routeDefaultMode,
+  browser_csrf: routeDefaultMode,
+  browser_clickjacking: routeDefaultMode,
+  browser_sso: routeDefaultMode,
+  browser_cswsh: routeDefaultMode,
+  xss_stored: routeDefaultMode,
+  economic_conservation: routeDefaultMode,
+  cryptographic_scope_replay: routeDefaultMode,
+  temporal_revocation: temporal_revocation_admit_modes,
+}
+
+/** The modes each universal candidate reads off the sealed round facts, for every candidate above. */
+export const GENERATED_ROUTE_ADMIT_MODES: RouteAdmitModesIndex = Object.freeze(ROUTE_ADMIT_MODES)
+
 const CANDIDATE_ROLE_SLOTS = {
   economic_conservation: economic_conservation_role_slots,
   cryptographic_scope_replay: cryptographic_scope_replay_role_slots,
+  temporal_revocation: temporal_revocation_role_slots,
 }
 
 /** Every kernel v8 family's marked-arm -> kernel role-field map (route rows, then candidates), by family name. */

@@ -5,10 +5,7 @@
   "description": "Rejecting near-miss of r305-dj-sdr-s2-soft200-low-input-served-c869100ff67b-fp (independent review of the served-input fix). The curator receives the HTTP-200 HTML shell on both the full-audit view and the export, each replayed and served to the steward, but AFTER the probe the curator retries the exact full-audit input (the soft-denial candidate itself) and is served the substantive audit the steward gets. A served retry of the candidate's own input, even a non-credit post-probe hop, proves the shell transient (condition (e)), so no soft_200 separating pair orders the curator below the steward.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

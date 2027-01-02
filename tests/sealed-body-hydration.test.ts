@@ -36,13 +36,11 @@ function storeWithRun(t: TestContext) {
     requestId: randomUUID(),
     name: 'sealed',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Sealed body.',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 50,
@@ -68,6 +66,7 @@ function storeWithRun(t: TestContext) {
       reqHeaders: { accept: 'application/json' },
       respHeaders: { 'content-type': 'application/json' },
       body,
+      extent: 'whole',
       durationMs: 1,
     })
   return { store, runId, record }
@@ -75,7 +74,10 @@ function storeWithRun(t: TestContext) {
 
 test('resolver: complete only on blob read + sha256 match; every other outcome is typed truncation', () => {
   const text = '{"id":"a"}'
-  const row = { bodyPreview: text.slice(0, 4), bodyArtifactId: 'blob-x', bodySha256: sha(text) }
+  const row = {
+    ...{ bodyPreview: text.slice(0, 4), bodyArtifactId: 'blob-x', bodySha256: sha(text) },
+    extent: 'whole' as const,
+  }
   assert.deepEqual(
     resolveSealedStoredBody(row, () => text),
     { kind: 'complete', text },
@@ -92,7 +94,7 @@ test('resolver: complete only on blob read + sha256 match; every other outcome i
   assert.equal(missing.kind === 'truncated' && missing.reason, 'blob_missing')
   assert.deepEqual(
     resolveSealedStoredBody(
-      { bodyPreview: '', bodyArtifactId: null, bodySha256: sha('') },
+      { bodyPreview: '', bodyArtifactId: null, bodySha256: sha(''), extent: 'whole' },
       () => 'x',
     ),
     { kind: 'complete', text: '' },

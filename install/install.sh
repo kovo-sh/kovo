@@ -3,15 +3,16 @@
 #
 #   curl -fsSL https://kovo.sh/install.sh | sh
 #   curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup
+#   (no curl? `wget -qO- https://kovo.sh/install.sh | sh` does the same)
 #
 # What it does, all inside ~/.kovo:
-#   1. reuses the `node` on PATH when it is >= NODE_MIN_VERSION; otherwise downloads the pinned Node LTS from
-#      nodejs.org, checks its SHA-256 against the hash pinned below AND the official SHASUMS256.txt, and installs it
-#      to ~/.kovo/runtime/node;
+#   1. reuses the `node` on PATH when it is >= NODE_MIN_VERSION (and has a working npm); otherwise
+#      downloads the pinned Node LTS from nodejs.org, checks its SHA-256 against the hash pinned below AND the
+#      official SHASUMS256.txt, and installs it to ~/.kovo/runtime/node;
 #   2. installs the Kovo CLI to ~/.kovo/cli. Default: `@kovo-sh/cli` from https://registry.npmjs.org at the exact
-#      version of its `latest` dist-tag, with that Node's own npm (--ignore-scripts, npm's sha512 integrity check, then
+#      version of its `latest` dist-tag, with npm (--ignore-scripts, npm's sha512 integrity check, then
 #      `npm audit signatures`). With KOVO_INSTALL_REF=<tag or branch> (testers): packages/cli from a GitHub source
-#      tarball instead, at the commit whose server images (ghcr.io sha-<7 hex>) are published, so CLI and server come
+#      tarball instead, at the commit whose server images (ghcr.io sha-<commit>) are published, so CLI and server come
 #      from one commit (main and tags: the newest published first-parent commit; any other branch: its tip, with
 #      the nearest published ancestor's server when the tip has none). Each case has one path: a failed install
 #      stops, it never falls back to the other;
@@ -24,15 +25,24 @@ set -eu
 # The CLI's own minimum (packages/cli/package.json `engines.node`; tests/cli-installer.test.ts pins them equal).
 NODE_MIN_VERSION='20.11.0'
 NODE_VERSION='24.24.0'
-# Pinned SHA-256 per platform for node-v24.24.0 (from https://nodejs.org/dist/v24.24.0/SHASUMS256.txt).
+# Pinned SHA-256 per platform for node-v24.24.0 (from https://nodejs.org/dist/v24.24.0/SHASUMS256.txt), and the size of each
+# download in MB (its Content-Length), to tell the user.
 NODE_SHA256_DARWIN_ARM64='a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14'
+NODE_MB_DARWIN_ARM64='53'
 NODE_SHA256_DARWIN_X64='584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272'
+NODE_MB_DARWIN_X64='55'
 NODE_SHA256_LINUX_ARM64='b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8'
+NODE_MB_LINUX_ARM64='58'
 NODE_SHA256_LINUX_X64='dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937'
+NODE_MB_LINUX_X64='59'
+NODE_SHA256_LINUX_X64_MUSL='d1925d6e631a2182b4982b0fd694e4e8a5aedee3dae26c82d5f47b13acc616b6'
+NODE_MB_LINUX_X64_MUSL='61'
 
 GITHUB_REPO='kovo-sh/kovo'
 NODE_BASE_URL='https://nodejs.org/dist'
 CLI_BASE_URL='https://codeload.github.com'
+# GitHub builds the source download on request and does not say how large it is.
+CLI_SOURCE_MB='40'
 GITHUB_API_URL='https://api.github.com'
 GHCR_URL='https://ghcr.io'
 # How many first-parent commits of KOVO_INSTALL_REF to check for published server images before giving up.
@@ -231,26 +241,42 @@ if [ "$NODE_OS" = 'darwin' ] && [ "$NODE_ARCH" = 'x64' ] && [ "$(sysctl -n sysct
   NODE_ARCH='arm64'
 fi
 
-case "$NODE_OS-$NODE_ARCH" in
-  darwin-arm64) NODE_SHA256="$NODE_SHA256_DARWIN_ARM64" ;;
-  darwin-x64) NODE_SHA256="$NODE_SHA256_DARWIN_X64" ;;
-  linux-arm64) NODE_SHA256="$NODE_SHA256_LINUX_ARM64" ;;
-  linux-x64) NODE_SHA256="$NODE_SHA256_LINUX_X64" ;;
-esac
-if [ -n "${KOVO_INSTALL_TEST_NODE_SHA256:-}" ]; then NODE_SHA256="$KOVO_INSTALL_TEST_NODE_SHA256"; fi
+# Linux systems whose own programs run on musl need the musl build. Ask the system's loader tool, and the loader that
+# `cat` itself runs on: a glibc system with musl installed beside it still counts as glibc, and the other way round.
+NODE_LIBC=''
+if [ "$NODE_OS" = 'linux' ] && { ldd --version 2>&1; cat /proc/self/maps 2>/dev/null; } | grep -Eq 'musl libc|/ld-musl-'; then
+  NODE_LIBC='-musl'
+fi
+NODE_PLATFORM="${NODE_OS}-${NODE_ARCH}${NODE_LIBC}"
 
-NODE_DIST="node-v${NODE_VERSION}-${NODE_OS}-${NODE_ARCH}"
+case "$NODE_PLATFORM" in
+  darwin-arm64) NODE_SHA256="$NODE_SHA256_DARWIN_ARM64" NODE_MB="$NODE_MB_DARWIN_ARM64" ;;
+  darwin-x64) NODE_SHA256="$NODE_SHA256_DARWIN_X64" NODE_MB="$NODE_MB_DARWIN_X64" ;;
+  linux-arm64) NODE_SHA256="$NODE_SHA256_LINUX_ARM64" NODE_MB="$NODE_MB_LINUX_ARM64" ;;
+  linux-x64) NODE_SHA256="$NODE_SHA256_LINUX_X64" NODE_MB="$NODE_MB_LINUX_X64" ;;
+  linux-x64-musl) NODE_SHA256="$NODE_SHA256_LINUX_X64_MUSL" NODE_MB="$NODE_MB_LINUX_X64_MUSL" ;;
+  *) NODE_SHA256='' NODE_MB='' ;; # nodejs.org publishes no build; only an installed Node.js works here
+esac
+if [ -n "$NODE_SHA256" ] && [ -n "${KOVO_INSTALL_TEST_NODE_SHA256:-}" ]; then NODE_SHA256="$KOVO_INSTALL_TEST_NODE_SHA256"; fi
+
+NODE_DIST="node-v${NODE_VERSION}-${NODE_PLATFORM}"
 NODE_TARBALL="${NODE_DIST}.tar.gz"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Staging (inside ~/.kovo so the final moves stay on one filesystem; removed on any exit)
 # ---------------------------------------------------------------------------------------------------------------
+KOVO_DIR_EXISTED=0
+[ ! -d "$KOVO_DIR" ] || KOVO_DIR_EXISTED=1
 mkdir -p "$KOVO_DIR"
 chmod 700 "$KOVO_DIR"
 STAGE="$KOVO_DIR/.install-tmp.$$"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-cleanup() { rm -rf "$STAGE"; }
+cleanup() {
+  rm -rf "$STAGE"
+  # A failed first install also removes the ~/.kovo it created (rmdir: only while it is empty).
+  [ "$KOVO_DIR_EXISTED" = '1' ] || rmdir "$KOVO_DIR" 2>/dev/null || true
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -267,8 +293,26 @@ version_at_least() { # <version> <minimum>: dotted numeric compare; anything unp
   }'
 }
 
+# An npm that runs with <node dir>'s Node first on PATH: the one beside that Node, else the one on PATH (many systems
+# package npm separately, or keep it in another folder than the Node binary).
+npm_version() { PATH="$1:$PATH" "$2" --version 2>/dev/null; } # <node dir> <npm>
+find_npm() { # <node dir>: prints the npm's path; fails when none works
+  for _npm in "$1/npm" "$(command -v npm 2>/dev/null || true)"; do
+    if [ -x "$_npm" ] && npm_version "$1" "$_npm" >/dev/null; then printf '%s\n' "$_npm"; return 0; fi
+  done
+  return 1
+}
+
+die_node_cannot_run() { # <the system's own error>
+  # A loader can print one line per missing symbol (thousands); the cause is in the first ones.
+  printf '%s\n' "$1" | awk 'NR <= 5 { print } END { if (NR > 5) print "(" NR - 5 " more lines)" }' >&2
+  die "This computer cannot run the Node.js that Kovo downloads. Install Node.js ${NODE_MIN_VERSION} or newer and npm \
+with your system's package manager, then run this again."
+}
+
 SYSTEM_NODE=''
 SYSTEM_NODE_VERSION=''
+NPM_BIN=''
 if command -v node >/dev/null 2>&1; then
   found_version="$(node -p process.versions.node 2>/dev/null || true)"
   if version_at_least "$found_version" "$NODE_MIN_VERSION"; then
@@ -278,9 +322,17 @@ if command -v node >/dev/null 2>&1; then
       /*) [ -x "$SYSTEM_NODE" ] && SYSTEM_NODE_VERSION="$found_version" || SYSTEM_NODE='' ;;
       *) SYSTEM_NODE='' ;;
     esac
-    # The npm path installs with the npm that ships beside that Node; without one, use the pinned runtime (it has npm).
-    if [ -n "$SYSTEM_NODE" ] && [ -z "${KOVO_INSTALL_REF:-}" ] && [ ! -x "$(dirname "$SYSTEM_NODE")/npm" ]; then
-      say "your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} has no npm beside it; using Kovo's own Node.js"
+    # The npm path needs a working npm; without one, use the pinned runtime (it has npm).
+    if [ -n "$SYSTEM_NODE" ] && [ -z "${KOVO_INSTALL_REF:-}" ] && ! NPM_BIN="$(find_npm "$(dirname "$SYSTEM_NODE")")"; then
+      say "your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} has no working npm; using Kovo's own Node.js"
+      SYSTEM_NODE=''
+      SYSTEM_NODE_VERSION=''
+    fi
+    # `kovo` sends its requests through a proxy with this function of Node.js (packages/cli/src/outside-request.mjs).
+    if [ -n "$SYSTEM_NODE" ] && [ -n "$NODE_SHA256" ] \
+      && [ -n "${https_proxy:-}${HTTPS_PROXY:-}${http_proxy:-}${HTTP_PROXY:-}" ] \
+      && ! "$SYSTEM_NODE" -e 'process.exit(require("http").setGlobalProxyFromEnv ? 0 : 1)' >/dev/null 2>&1; then
+      say "your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} is too old to use your proxy; using Kovo's own Node.js"
       SYSTEM_NODE=''
       SYSTEM_NODE_VERSION=''
     fi
@@ -292,7 +344,8 @@ fi
 if [ -n "$SYSTEM_NODE" ]; then
   say "using your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} (no download needed)"
 else
-say "downloading Node.js v${NODE_VERSION} (${NODE_OS}-${NODE_ARCH})"
+[ -n "$NODE_SHA256" ] || die_node_cannot_run "kovo-install: nodejs.org has no Node.js v${NODE_VERSION} build for ${NODE_PLATFORM}"
+say "downloading Node.js v${NODE_VERSION} (${NODE_PLATFORM}, ${NODE_MB} MB; this can take several minutes on a slow connection)"
 fetch "${NODE_BASE_URL}/v${NODE_VERSION}/${NODE_TARBALL}" "$STAGE/$NODE_TARBALL" \
   || die "could not download ${NODE_BASE_URL}/v${NODE_VERSION}/${NODE_TARBALL}"
 fetch "${NODE_BASE_URL}/v${NODE_VERSION}/SHASUMS256.txt" "$STAGE/SHASUMS256.txt" \
@@ -310,9 +363,16 @@ say "verified SHA-256 ${NODE_SHA256}"
 mkdir -p "$STAGE/node-extract"
 extract_tgz "$STAGE/$NODE_TARBALL" "$STAGE/node-extract" || die "could not extract ${NODE_TARBALL}."
 [ -x "$STAGE/node-extract/$NODE_DIST/bin/node" ] || die "${NODE_TARBALL} has no ${NODE_DIST}/bin/node."
-STAGED_NODE_VERSION="$("$STAGE/node-extract/$NODE_DIST/bin/node" --version 2>/dev/null || true)"
+# The inner shell's stderr goes to the file too: it reports a missing loader or a crash when Node itself cannot.
+NODE_RUN_STATUS=0
+STAGED_NODE_VERSION="$(exec 2>"$STAGE/node-error"; "$STAGE/node-extract/$NODE_DIST/bin/node" --version)" || NODE_RUN_STATUS=$?
+if [ "$NODE_RUN_STATUS" != '0' ]; then
+  NODE_ERROR="$(cat "$STAGE/node-error")"
+  die_node_cannot_run "${NODE_ERROR:-kovo-install: the downloaded Node.js stopped with exit code ${NODE_RUN_STATUS}}"
+fi
 [ "$STAGED_NODE_VERSION" = "v${NODE_VERSION}" ] \
   || die "downloaded Node reports '${STAGED_NODE_VERSION}', expected v${NODE_VERSION}."
+NPM_BIN="$STAGE/node-extract/$NODE_DIST/bin/npm"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -332,9 +392,9 @@ if [ -z "$REF" ]; then
   INSTALL_LABEL="${CLI_PACKAGE}@${CLI_VERSION}"
   REINSTALL_REF="v${CLI_VERSION}"
 
-  # The npm that ships with the chosen Node, run with that Node first on PATH (npm's `#!/usr/bin/env node`).
-  npm_run() { PATH="$NODE_BIN_DIR:$PATH" "$NODE_BIN_DIR/npm" "$@"; }
-  NPM_VERSION="$(npm_run --version 2>/dev/null)" || die "could not run npm (${NODE_BIN_DIR}/npm --version)."
+  # Run with the chosen Node first on PATH (npm's `#!/usr/bin/env node`).
+  npm_run() { PATH="$NODE_BIN_DIR:$PATH" "$NPM_BIN" "$@"; }
+  NPM_VERSION="$(npm_version "$NODE_BIN_DIR" "$NPM_BIN")" || die "could not run npm (${NPM_BIN} --version)."
   # A private project dir and cache inside the staging dir: nothing is written outside ~/.kovo. The user's own npm
   # config (proxy, min-release-age, before, …) still applies; only registry, scripts and the install target are set.
   NPM_PROJECT="$STAGE/npm"
@@ -377,12 +437,16 @@ else
 // Embedded verbatim in install/install.sh and install/install.ps1 (tests/cli-installer.test.ts pins the copies equal).
 // Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
 // main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
-// nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
-// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
+// nearest ancestor with images when its tip has none. argv, one of:
+//   pick <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
+//   download <url> <file>   (the source archive of the picked commit, so every GitHub call has the same retry rule)
+// `pick` stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
 // commits were skipped = install.json `behind` (JSON). Notes go to stderr.
-const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
-const owner = repo.split('/')[0]
-const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+
+const [command, ...args] = process.argv.slice(2)
 const manifestTypes = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',
@@ -397,33 +461,103 @@ const fail = msg => {
 const short = sha => sha.slice(0, 7)
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-async function request(url, init) {
+// Seconds to wait before each new try of a call that got HTTP 500-599 or lost its connection.
+const RETRY_PAUSES = [2, 4, 8]
+const AGAIN = 'Wait a minute, then run the same line again.'
+const toldRetry = new Set()
+
+// `HTTP 404: <GitHub's message>`; the status alone when the body is not JSON (an outage page is HTML).
+function statusOf(answer) {
+  let message
   try {
-    return await fetch(url, { redirect: 'error', ...init })
-  } catch (error) {
-    return fail(`could not reach ${url}: ${error?.cause?.message ?? error?.message ?? error}`)
+    message = JSON.parse(answer.body)?.message
+  } catch {
+    message = undefined
+  }
+  return typeof message === 'string' && message !== '' ? `HTTP ${answer.status}: ${message}` : `HTTP ${answer.status}`
+}
+// When a rate limit ends: `retry-after` (seconds or a date), else the reset time of a used-up quota.
+function limitEnd(headers) {
+  const after = headers.get('retry-after')
+  const reset = headers.get('x-ratelimit-reset')
+  let at = NaN
+  if (after) at = /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after)
+  else if (reset && (headers.get('x-ratelimit-remaining') ?? '0') === '0') at = Number(reset) * 1000
+  const end = new Date(Math.ceil(at / 60_000) * 60_000)
+  if (Number.isNaN(end.getTime())) return AGAIN
+  const minutes = Math.max(1, Math.ceil((at - Date.now()) / 60_000))
+  const clock = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
+  return `Run the same line again after ${clock} (in ${plural(minutes, 'minute')}).`
+}
+
+// Every call to GitHub and ghcr.io. Resolves { status, body } for an answer the caller must judge; an outage that
+// outlasts the retries and a rate limit stop the install here. `what` starts the error message.
+async function ask(service, what, url, init = {}, read = res => res.text()) {
+  // Only a loopback fixture can shorten the pauses.
+  const secondMs = url.startsWith('http://127.0.0.1:') ? Number(process.env.KOVO_INSTALL_TEST_SECOND_MS ?? 1000) : 1000
+  const headers = { 'user-agent': 'kovo-install', ...init.headers }
+  for (let attempt = 0; ; attempt += 1) {
+    let problem
+    let advice = AGAIN
+    try {
+      const res = await fetch(url, { redirect: 'manual', ...init, headers })
+      const answer = { status: res.status, body: await read(res) }
+      // ghcr.io also answers 403 for an image that is not public.
+      if (res.status === 429 || (res.status === 403 && service === 'GitHub')) {
+        fail(`${what}: ${service} limits how many requests it takes from this network (${statusOf(answer)}). ${limitEnd(res.headers)}`)
+      }
+      if (res.status < 500) return answer
+      problem = statusOf(answer)
+    } catch (error) {
+      // fetch wraps every network error; a bare system error is this computer's (a full disk).
+      if (error?.syscall) fail(`${what}: ${error.message}`)
+      problem = `no answer from ${new URL(url).origin}: ${error?.cause?.message || error?.cause?.code || error?.message || error}`
+      advice = `Check your internet connection. ${AGAIN}`
+    }
+    if (attempt === RETRY_PAUSES.length) fail(`${what} (${problem}). ${advice}`)
+    if (!toldRetry.has(service)) say(`${service} has a problem (${problem}); trying again`)
+    toldRetry.add(service)
+    await new Promise(resolve => setTimeout(resolve, RETRY_PAUSES[attempt] * secondMs))
   }
 }
-async function errorText(res) {
-  const body = await res.text().catch(() => '')
+const isOk = answer => answer.status >= 200 && answer.status < 300
+function parsed(answer) {
   try {
-    return JSON.parse(body).message ?? body
+    return JSON.parse(answer.body)
   } catch {
-    return body
+    return null
   }
 }
 
-// One page of `git log <sha>` (newest first; GitHub's page maximum is 100), indexed by commit id.
-const commits = new Map()
-async function loadHistory(start) {
-  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=100`
-  const res = await request(url, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
-  })
-  if (!res.ok) {
-    fail(`GitHub could not list the commits of ${start} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+if (command === 'download') {
+  const [url, file] = args
+  const what = `could not download ${url}`
+  const save = async res => {
+    if (!res.ok || res.body === null) return res.text()
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(file))
+    return ''
   }
-  const page = await res.json().catch(() => null)
+  const answer = await ask('GitHub', what, url, { headers: { 'accept-encoding': 'identity' } }, save)
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
+  process.exit(0)
+}
+
+const [ref, repo, apiBase, ghcrBase, walkLimit] = args
+const owner = repo.split('/')[0]
+const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+const githubJson = { headers: { accept: 'application/vnd.github+json' } }
+
+// One page of `git log <sha>` (newest first), indexed by commit id. A long list takes GitHub seconds, and one of the
+// newest commits nearly always has images: ask for few, and for more each time none of them fits (GitHub's maximum is 100).
+const commits = new Map()
+let pageSize = 10
+async function loadHistory(start) {
+  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=${pageSize}`
+  pageSize = Math.min(pageSize * 3, 100)
+  const what = `GitHub could not list the commits of ${start} in ${repo}`
+  const answer = await ask('GitHub', what, url, githubJson)
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
+  const page = parsed(answer)
   if (!Array.isArray(page) || page.length === 0) fail(`GitHub listed no commits for ${start} in ${repo}.`)
   for (const commit of page) {
     if (typeof commit?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(commit.sha)) {
@@ -439,34 +573,63 @@ const tokens = new Map()
 async function pullToken(image) {
   if (!tokens.has(image)) {
     const url = `${ghcrBase}/token?scope=repository:${image}:pull&service=ghcr.io`
-    const res = await request(url, { headers: { 'user-agent': 'kovo-install' } })
-    if (!res.ok) fail(`ghcr.io refused an anonymous pull token for ${image} (HTTP ${res.status}).`)
-    const body = await res.json().catch(() => null)
+    const what = `ghcr.io gave no anonymous pull token for ${image}`
+    const answer = await ask('ghcr.io', what, url)
+    if (!isOk(answer)) fail(`${what} (HTTP ${answer.status}).`)
+    const body = parsed(answer)
     if (typeof body?.token !== 'string' || body.token === '') fail(`ghcr.io sent no pull token for ${image}.`)
     tokens.set(image, body.token)
   }
   return tokens.get(image)
 }
+const registryHeaders = async image => ({ accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}` })
 async function hasImage(image, tag) {
   const url = `${ghcrBase}/v2/${image}/manifests/${tag}`
-  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}`, 'user-agent': 'kovo-install' }
-  const res = await request(url, { method: 'HEAD', headers })
-  if (res.status === 200) return true
-  if (res.status === 404) return false
-  return fail(`ghcr.io answered HTTP ${res.status} for ghcr.io/${image}:${tag}; cannot tell whether it is published.`)
+  const headers = await registryHeaders(image)
+  const what = `cannot tell whether ghcr.io/${image}:${tag} is published`
+  const { status } = await ask('ghcr.io', what, url, { method: 'HEAD', headers })
+  if (status === 200) return true
+  if (status === 404) return false
+  return fail(`${what} (HTTP ${status}).`)
 }
-const published = async sha => {
-  const found = await Promise.all(images.map(image => hasImage(image, `sha-${short(sha)}`)))
-  return found.every(Boolean)
+// A manifest or an image's config, as JSON; null when ghcr.io has none of that name.
+async function registryJson(image, path) {
+  const what = `cannot read ${path} of ghcr.io/${image}`
+  // ghcr.io redirects a config to its storage; fetch does not send the token there.
+  const init = { redirect: 'follow', headers: await registryHeaders(image) }
+  const answer = await ask('ghcr.io', what, `${ghcrBase}/v2/${image}/${path}`, init)
+  if (answer.status === 404) return null
+  if (!isOk(answer)) fail(`${what} (HTTP ${answer.status}).`)
+  return parsed(answer) ?? fail(`${what} (it is not JSON).`)
+}
+// Whether the image under this tag says, on every platform, that it was built from exactly this commit.
+async function isBuiltFrom(image, tag, sha) {
+  const top = await registryJson(image, `manifests/${tag}`)
+  if (top === null) return false
+  // An index also lists what the build says about itself, under no real platform.
+  const builds = Array.isArray(top.manifests)
+    ? await Promise.all(
+        top.manifests.filter(m => m?.platform?.os === 'linux').map(m => registryJson(image, `manifests/${m.digest}`)),
+      )
+    : [top]
+  const configs = await Promise.all(builds.map(build => build && registryJson(image, `blobs/${build.config?.digest}`)))
+  return configs.length > 0 && configs.every(c => c?.config?.Labels?.['org.opencontainers.image.revision'] === sha)
+}
+// The tag under which both images of a commit are published, or null. The full commit names it. Commits published before that
+// name existed have only the first 7 characters, which another commit can share: there the images themselves must name the commit.
+async function publishedTag(sha) {
+  const all = async test => (await Promise.all(images.map(test))).every(Boolean)
+  const full = `sha-${sha}`
+  if (await all(image => hasImage(image, full))) return full
+  const old = `sha-${short(sha)}`
+  return (await all(image => isBuiltFrom(image, old, sha))) ? old : null
 }
 
 async function isTag(name) {
-  const url = `${apiBase}/repos/${repo}/git/ref/tags/${name}`
-  const res = await request(url, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
-  })
-  if (res.status === 404) return false
-  if (!res.ok) fail(`GitHub could not look up tag ${name} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  const what = `GitHub could not look up tag ${name} in ${repo}`
+  const answer = await ask('GitHub', what, `${apiBase}/repos/${repo}/git/ref/tags/${name}`, githubJson)
+  if (answer.status === 404) return false
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
   return true
 }
 
@@ -475,11 +638,13 @@ const cliFollowsImage = ref === 'main' || (await isTag(ref))
 const tip = await loadHistory(ref)
 let sha = tip
 let picked = null
+let imageTag = null
 let walked = 0
 while (walked < Number(walkLimit)) {
   if (!commits.has(sha)) await loadHistory(sha)
   walked += 1
-  if (await published(sha)) {
+  imageTag = await publishedTag(sha)
+  if (imageTag !== null) {
     picked = sha
     break
   }
@@ -495,7 +660,6 @@ if (picked === null) {
   )
 }
 
-const imageTag = `sha-${short(picked)}`
 const skipped = walked - 1
 if (picked === tip) {
   process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
@@ -514,17 +678,18 @@ if (picked === tip) {
   process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'nearest_image', imageTag, imageCommit: picked })}\n`)
 }
 PICK_JS
+  # From here on every download is from GitHub: it gets the script's retry rule, and the script prints why one failed.
+  fetch() { NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" download "$1" "$2"; }
   say "looking up the newest commit of ${REF} with published server images"
-  PICK="$(NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" "$REF" "$GITHUB_REPO" "$GITHUB_API_URL" \
+  PICK="$(NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" pick "$REF" "$GITHUB_REPO" "$GITHUB_API_URL" \
     "$GHCR_URL" "$IMAGE_WALK_MAX_COMMITS")" || exit 1
   COMMIT="$(printf '%s\n' "$PICK" | sed -n 1p)"
   SERVER_JSON="$(printf '%s\n' "$PICK" | sed -n 2p)"
   BEHIND_JSON="$(printf '%s\n' "$PICK" | sed -n 3p)"
   printf '%s\n' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || die "could not pick a commit of ${REF} (got '${COMMIT}')."
   INSTALL_LABEL="${REF} @ $(printf '%s' "$COMMIT" | cut -c 1-12)"
-  say "downloading Kovo CLI at ${INSTALL_LABEL}"
-  fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" \
-    || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}"
+  say "downloading Kovo CLI at ${INSTALL_LABEL} (about ${CLI_SOURCE_MB} MB; this can take several minutes on a slow connection)"
+  fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" || exit 1
   mkdir -p "$STAGE/src-extract"
   extract_tgz "$STAGE/kovo-src.tar.gz" "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
   SRC_ROOT=''
@@ -537,6 +702,13 @@ PICK_JS
   CLI_SRC="$SRC_ROOT/packages/cli"
   [ -f "$CLI_SRC/bin/kovo.mjs" ] && [ -f "$CLI_SRC/src/cli.mjs" ] \
     || die "ref ${REF} has no packages/cli (is it a Kovo ref?)."
+  # What `kovo guide` prints, as the npm package brings it. A ref from before that command has no guide.md.
+  if [ -f "$SRC_ROOT/docs/llms-install/guide.md" ]; then
+    mkdir "$CLI_SRC/guide"
+    for page in "$SRC_ROOT"/docs/llms-install/*.md; do
+      cp "$page" "$CLI_SRC/guide/" || die "could not copy the guide page ${page##*/}."
+    done
+  fi
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -567,14 +739,15 @@ NODE_MIN_MINOR="${NODE_MIN_REST%%.*}"
 NODE_MIN_PATCH="${NODE_MIN_REST#*.}"
 {
   printf '%s\n' '#!/bin/sh' \
-    '# Kovo CLI shim (written by install.sh): runs the CLI in ~/.kovo with the private Node runtime when present,'
-  printf '%s\n' '# otherwise with the system Node the installer found (empty when it downloaded the private runtime).'
+    '# Kovo CLI shim (written by the Kovo installer): runs the CLI in ~/.kovo with the private Node runtime when present,' \
+    '# otherwise with the system Node the installer found (empty when it downloaded the private runtime), otherwise with' \
+    '# the `node` on PATH: a system update can remove the folder the found Node was in.'
   printf 'SYSTEM_NODE=%s\n' "$(sh_quote "$SYSTEM_NODE")"
   if [ -n "$REF" ]; then
-    printf "REINSTALL='curl -fsSL https://raw.githubusercontent.com/%s/%s/install/install.sh | KOVO_INSTALL_REF=%s sh'\n" \
+    printf "REINSTALL='https://raw.githubusercontent.com/%s/%s/install/install.sh | KOVO_INSTALL_REF=%s sh'\n" \
       "$GITHUB_REPO" "$REF" "$REF"
   else
-    printf "REINSTALL='curl -fsSL https://raw.githubusercontent.com/%s/%s/install/install.sh | sh'\n" \
+    printf "REINSTALL='https://raw.githubusercontent.com/%s/%s/install/install.sh | sh'\n" \
       "$GITHUB_REPO" "$REINSTALL_REF"
   fi
   printf "NODE_MIN='%s'\n" "$NODE_MIN_VERSION"
@@ -586,11 +759,26 @@ KOVO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 if [ -x "$KOVO_ROOT/runtime/node/bin/node" ]; then
   exec "$KOVO_ROOT/runtime/node/bin/node" "$KOVO_ROOT/cli/bin/kovo.mjs" "$@"
 fi
-if [ -n "$SYSTEM_NODE" ] && [ -x "$SYSTEM_NODE" ] && "$SYSTEM_NODE" -e "$NODE_OK" >/dev/null 2>&1; then
-  exec "$SYSTEM_NODE" "$KOVO_ROOT/cli/bin/kovo.mjs" "$@"
-fi
-printf 'kovo: Node.js %s is missing or older than %s; re-run the Kovo installer: %s\n' \
-  "${SYSTEM_NODE:-$KOVO_ROOT/runtime/node/bin/node}" "$NODE_MIN" "$REINSTALL" >&2
+for node in "$SYSTEM_NODE" "$(command -v node 2>/dev/null)"; do
+  if [ -n "$node" ] && [ -x "$node" ] && "$node" -e "$NODE_OK" >/dev/null 2>&1; then
+    exec "$node" "$KOVO_ROOT/cli/bin/kovo.mjs" "$@"
+  fi
+done
+FETCH='curl -fsSL'
+if ! command -v curl >/dev/null 2>&1 && command -v wget >/dev/null 2>&1; then FETCH='wget -qO-'; fi
+# Without Node.js nothing else can answer an agent: the one envelope it reads on stdout. No path is in it, so no value in
+# it needs escaping (REINSTALL holds a checked repo and ref).
+for arg in "$@"; do
+  [ "$arg" = '--json' ] || continue
+  message="The Node.js that runs Kovo is missing or older than $NODE_MIN. Re-run the Kovo installer: it keeps your setup and data."
+  printf '{"schemaVersion":"kovo.agent/v1","command":"kovo","status":"env_missing","exitCode":4,"data":{"message":"%s"},' "$message"
+  printf '"warnings":[],"remediation":[{"code":"next_step","message":"%s","command":"%s"}],' \
+    'Re-run the Kovo installer, then run the same kovo command again' "$FETCH $REINSTALL -s -- --no-setup"
+  printf '"telemetry":{"durationMs":0,"runId":null}}\n'
+  exit 4
+done
+printf 'kovo: Node.js %s is missing or older than %s; re-run the Kovo installer: %s %s\n' \
+  "${SYSTEM_NODE:-$KOVO_ROOT/runtime/node/bin/node}" "$NODE_MIN" "$FETCH" "$REINSTALL" >&2
 exit 1
 SHIM
 } > "$BIN_DIR/kovo.tmp"
@@ -599,43 +787,78 @@ mv "$BIN_DIR/kovo.tmp" "$BIN_DIR/kovo"
 
 MARK_BEGIN='# >>> kovo >>>'
 MARK_END='# <<< kovo <<<'
-add_path_block() { # <rc file> <path line>: append a block (profiles and fish have no interactive guard)
-  rc="$1"
-  if [ -f "$rc" ] && grep -qF "$MARK_BEGIN" "$rc"; then
-    say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
-    return 0
-  fi
-  mkdir -p "$(dirname "$rc")"
-  {
-    [ -s "$rc" ] && printf '\n'
-    printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END"
-  } >> "$rc"
-  say "added ~/.kovo/bin to PATH in ${rc}"
+# Remember an rc file this installer makes, so `kovo uninstall` can delete it when nothing else is in it.
+record_created() { # <rc file>
+  [ -e "$1" ] || [ -L "$1" ] || printf '%s\n' "$1" >> "$KOVO_DIR/created-rc-files"
 }
+# The rules for the user's shell files are those of packages/cli/src/install-layout.mjs: a file is changed only when Kovo's marks in
+# it are in order, in one step, and a file that has to stay as it is stops nothing (tests/shell-file-marks.test.mjs runs both).
 
-# ~/.bashrc usually starts with `case $- in *i*) ;; *) return;; esac`: anything appended after it is invisible to
-# non-interactive shells. Put the block on the first line instead, moving an older appended Kovo block if present.
-prepend_path_block() { # <rc file> <path line>
+# The sed lines that delete every Kovo block of a file, each with the empty line an install put before it. Fails when a mark is
+# without its other one: then nobody can tell which lines are Kovo's.
+kovo_lines() { # <rc file>
+  LC_ALL=C awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+    { line = $0; sub(/^[ \t\r]+/, "", line); sub(/[ \t\r]+$/, "", line) }
+    line == b { if (start) bad = 1; start = (NR > 1 && last == "") ? NR - 1 : NR }
+    line == e { if (start) print start "," NR "d"; else bad = 1; start = 0 }
+    { last = $0 }
+    END { if (bad || start) exit 1 }' "$1"
+}
+owner_of() { ls -ldn "$1" | awk '{ print $3, $4 }'; }
+replace_rc() { # <rc file> <file with its new text>: keeps its rights and its owner, and a link to it stays a link
+  target="$1"
+  while [ -L "$target" ]; do
+    link="$(readlink "$target")" || return 1
+    case "$link" in /*) target="$link" ;; *) target="$(dirname "$target")/$link" ;; esac
+  done
+  next="$(dirname "$target")/.kovo-rc.$$"
+  if cp -p "$target" "$next" && cat "$2" > "$next" && [ "$(owner_of "$next")" = "$(owner_of "$target")" ] \
+    && mv -f "$next" "$target"; then return 0; fi
+  rm -f "$next"
+  return 1
+}
+LEFT_RC_FILES=''
+leave_rc() { # <rc file> <path line> <why>
+  say "warning: ${1} was left as it is: ${3}. To have kovo on PATH in new terminals, put this line at its top yourself:"
+  say "    ${2}"
+  LEFT_RC_FILES="${LEFT_RC_FILES}|${1}|"
+}
+add_path_block() { # <rc file> <path line> [top]
   rc="$1"
-  if [ -f "$rc" ] && [ "$(head -n 1 "$rc")" = "$MARK_BEGIN" ]; then
-    say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
-    return 0
-  fi
-  if [ -f "$rc" ] && grep -qxF "$MARK_BEGIN" "$rc" && ! grep -qxF "$MARK_END" "$rc"; then
-    say "warning: ${rc} has an unterminated Kovo PATH block; leaving it untouched"
-    return 0
-  fi
-  tmp="$STAGE/rc.$$"
-  {
-    printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END"
-    if [ -f "$rc" ]; then
-      awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0 == b { skip = 1; next } skip && $0 == e { skip = 0; next } !skip' "$rc"
+  block="$STAGE/rc-block"
+  text="$STAGE/rc-text"
+  printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END" > "$block"
+  if [ ! -e "$rc" ]; then
+    if mkdir -p "$(dirname "$rc")" && record_created "$rc" && cat "$block" >> "$rc"; then
+      say "added ~/.kovo/bin to PATH in ${rc}"
+    else
+      leave_rc "$rc" "$2" 'it cannot be written'
     fi
-  } > "$tmp"
-  # Rewrite in place (keeps the file's mode, owner and any symlink).
-  cat "$tmp" > "$rc"
-  rm -f "$tmp"
-  say "added ~/.kovo/bin to PATH at the top of ${rc}"
+    return 0
+  fi
+  if [ ! -f "$rc" ] || [ ! -r "$rc" ] || [ ! -w "$rc" ]; then
+    leave_rc "$rc" "$2" 'it is not a file that can be read and written'
+    return 0
+  fi
+  if ! ours="$(kovo_lines "$rc")"; then
+    leave_rc "$rc" "$2" "the Kovo marks in it (${MARK_BEGIN} and ${MARK_END}) are not in order"
+    return 0
+  fi
+  case "${3:-end}:$ours" in
+    end:?* | top:1,*)
+      say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
+      return 0
+      ;;
+    end:) { cat "$rc" && { [ ! -s "$rc" ] || printf '\n'; } && cat "$block"; } > "$text" || die "could not write ${text}." ;;
+    top:) cat "$block" "$rc" > "$text" || die "could not write ${text}." ;;
+    # An older install put its block at the end: it moves.
+    *) { cat "$block" && LC_ALL=C sed "$ours" "$rc"; } > "$text" || die "could not write ${text}." ;;
+  esac
+  if replace_rc "$rc" "$text"; then
+    say "added ~/.kovo/bin to PATH in ${rc}"
+  else
+    leave_rc "$rc" "$2" 'it could not be replaced'
+  fi
 }
 
 POSIX_LINE='export PATH="$HOME/.kovo/bin:$PATH"'
@@ -647,7 +870,8 @@ if [ -f "$HOME/.bash_profile" ] || { [ "$LOGIN_SHELL" = 'bash' ] && [ "$NODE_OS"
   add_path_block "$HOME/.bash_profile" "$POSIX_LINE"
 fi
 if [ "$LOGIN_SHELL" = 'bash' ] || [ -f "$HOME/.bashrc" ]; then
-  prepend_path_block "$HOME/.bashrc" "$POSIX_LINE"
+  # ~/.bashrc usually starts with `case $- in *i*) ;; *) return;; esac`: anything after it is invisible to non-interactive shells.
+  add_path_block "$HOME/.bashrc" "$POSIX_LINE" top
   [ "$LOGIN_SHELL" = 'bash' ] && RC_FILE="$HOME/.bashrc"
 fi
 ZDIR="${ZDOTDIR:-$HOME}"
@@ -666,9 +890,21 @@ if [ -n "$SYSTEM_NODE" ]; then
 else
   say "installed Kovo CLI (${INSTALL_LABEL}) with Node.js v${NODE_VERSION} into ${KOVO_DIR}"
 fi
+if [ -f "$CLI_DIR/guide/guide.md" ]; then
+  say 'coding agents: go on with the guide of this Kovo, unless you have read it already (then do not open it again):'
+  say '    ~/.kovo/bin/kovo guide'
+else
+  # An older Kovo has no `kovo guide`: its guide is on the web.
+  if [ -n "$REF" ]; then GUIDE_REF="$COMMIT"; else GUIDE_REF="$REINSTALL_REF"; fi
+  say 'coding agents: go on with the guide for this version:'
+  say "    https://raw.githubusercontent.com/${GITHUB_REPO}/${GUIDE_REF}/docs/llms-install.md"
+fi
 say 'to use kovo in this terminal right now, run:'
 say "    export PATH=\"\$HOME/.kovo/bin:\$PATH\""
-say "(new terminals pick it up from ${RC_FILE})"
+case "$LEFT_RC_FILES" in
+  *"|${RC_FILE}|"*) say "(new terminals need that line in ${RC_FILE}, which this installer left as it is)" ;;
+  *) say "(new terminals pick it up from ${RC_FILE})" ;;
+esac
 say "kovo is installed at ${BIN_DIR}/kovo: agents and scripts can call that absolute path right away"
 
 if [ "$RUN_SETUP" = '0' ]; then

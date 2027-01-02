@@ -16,6 +16,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'p48-raw-'))
@@ -42,15 +43,20 @@ function harness(t: TestContext) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -58,17 +64,22 @@ function harness(t: TestContext) {
     ...emptySurfaceHost(),
     anchoredDirs: () => sink.anchoredDirs(),
     surfaceTally: () => adapter.tally(),
-    routeCoverage: () => ({ ...adapter.coverage(), anchoredDirs: sink.anchoredDirs() }),
+    routeCoverage: () => ({
+      ...adapter.coverage(),
+      anchoredDirs: sink.anchoredDirs(),
+      unvisitedDirs: [],
+    }),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(2, 0),
     elapsedSec: () => 1,
     counter: () => {},
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 2, concurrencyTopology: { explicitOverride: 1 }, deadlineMs: undefined },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => 0,
   })
@@ -79,57 +90,59 @@ function harness(t: TestContext) {
     routeLedger: adapter,
     spillRouteCoverage: () => root.spillRouteCoverage(),
   })
-  root.spillRouteCoverage()
   return {
     adapter,
     footer: () => root.hostFacts(),
-    spilled: (): RouteCoverageFacts =>
-      JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')),
-    respill: () => root.spillRouteCoverage(),
+    spilled: async (): Promise<RouteCoverageFacts> => {
+      await root.flushRouteCoverage()
+      return JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8'))
+    },
     register: (batch: string) => sink.registerRoutes('w1', batch),
   }
 }
 
 describe('declared_spec_ops', () => {
-  it('is an explicit 0 without a spec, source routes included', t => {
+  it('is an explicit 0 without a spec, source routes included', async t => {
     const h = harness(t)
-    assert.equal(h.spilled().declared_spec_ops, 0)
+    assert.equal((await h.spilled()).declared_spec_ops, 0)
     assert.match(h.footer(), / declared_spec_ops=0 /)
     assert.equal(h.register('GET /orders src/orders/a.x:1').kind, 'registered')
-    assert.equal(h.spilled().declared_spec_ops, 0)
+    assert.equal((await h.spilled()).declared_spec_ops, 0)
     assert.match(h.footer(), / declared_spec_ops=0 /)
   })
 
-  it('is the exact number of distinct spec operations', t => {
+  it('is the exact number of distinct spec operations', async t => {
     const h = harness(t)
     h.adapter.seedDeclaredRoutes([
       { method: 'GET', pathTemplate: '/orders/{id}' },
       { method: 'GET', pathTemplate: '/orders/{orderId}' },
       { method: 'POST', pathTemplate: '/orders' },
     ])
-    h.respill()
-    assert.equal(h.spilled().declared_spec_ops, 2)
+    assert.equal((await h.spilled()).declared_spec_ops, 2)
     assert.match(h.footer(), / declared_spec_ops=2 /)
   })
 })
 
 describe('unanchored sibling files', () => {
-  it('lists the direct siblings of a route file and drops one once a route names it', t => {
+  it('lists the direct siblings of a route file and drops one once a route names it', async t => {
     const h = harness(t)
-    assert.deepEqual(h.spilled().unanchored_sibling_files, [])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, [])
     assert.doesNotMatch(h.footer(), /unanchored_sibling_files/)
 
     h.register('GET /orders src/orders/a.x:1')
     // Not the nested or unanchored directories, the symlink or the secret file.
-    assert.deepEqual(h.spilled().unanchored_sibling_files, ['src/orders/b.y', 'src/orders/c'])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, [
+      'src/orders/b.y',
+      'src/orders/c',
+    ])
     assert.match(h.footer(), / unanchored_sibling_files=2 /)
 
     h.register('POST /orders src/orders/b.y:1')
-    assert.deepEqual(h.spilled().unanchored_sibling_files, ['src/orders/c'])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, ['src/orders/c'])
     assert.match(h.footer(), / unanchored_sibling_files=1 /)
 
     h.register('DELETE /orders src/orders/c:1')
-    assert.deepEqual(h.spilled().unanchored_sibling_files, [])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, [])
     assert.doesNotMatch(h.footer(), /unanchored_sibling_files/)
   })
 

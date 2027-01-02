@@ -18,6 +18,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
@@ -41,12 +42,6 @@ function pgStartup(): Buffer {
   head.writeInt32BE(8 + body.length)
   head.writeInt32BE(196_608, 4)
   return Buffer.concat([head, body])
-}
-
-async function freePort(t: TestContext): Promise<number> {
-  const probe = await listenDisposableStream(fromTest(t), s => s.destroy(), { port: 0 })
-  await probe.close()
-  return probe.kind === 'tcp' ? probe.port : assert.fail('expected a TCP listener')
 }
 
 async function waitForPort(port: number): Promise<void> {
@@ -89,7 +84,7 @@ async function tappedPostgres(
   )
   const upstreamPort = upstream.kind === 'tcp' ? upstream.port : assert.fail('expected TCP')
   const sensorDir = mkdtempSync(join(scratch, 's-'))
-  const listenPort = await freePort(t)
+  const listenPort = await claimPort(t)
   const docker: DockerRunner = async (args, _signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
     if (args[0] === 'run') {

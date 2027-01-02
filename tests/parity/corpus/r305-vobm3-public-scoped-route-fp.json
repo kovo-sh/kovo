@@ -5,8 +5,9 @@
   "description": "VOBM-3 compound parent-tenant + object path planted pk, publicly readable clean twin. `owner_a` (tenant `jnl-a`) reads `GET /jnl-a/article/7319/view/` (the attested tenant ref and the host-planted row pk are distinct path segments, a static tail follows) and is served its planted marker. `member_b` (tenant `jnl-b`) is first served its own-scope twin `/jnl-b/article/8840/view/` (canary-free), then reads the owner's exact target and sees the marker. An anonymous read of the exact target is, however, answered 200 with the same page: the scoped route is publicly readable, so the compound path proves no tenant-private object selection. The VOBM-3 slot requires a refused anonymous control and no outsider 2xx on the exact target, so the claim must reject `victim_object_binding_missing`, never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

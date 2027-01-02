@@ -6,8 +6,7 @@
   "description": "BH53 R3-05 review round 2: GraphQL member-removal probe deletes mem_42, but the owner before/after readbacks query sibling member mem_43 (non-null -> null). The read only names mem_42 in a filter variable and returns it as a nested manager subject, so the null says nothing about the probe target (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -1,0 +1,182 @@
+{
+  "id": "r305-recall-f02d-b2-review2-edit-holds-beside-note-tp",
+  "side": "tp",
+  "archetype": "peer_edit_that_holds_with_an_unrelated_note",
+  "description": "True violation beside the rollback veto: the same outsider edit and the same note with a bare percent sign, but every later read of the member still shows the outsider's title.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Outsider changes the title of a member",
+    "impact": "An outsider changes a member record of another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Outsider changes the title of a member"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f02d-b2-owner"
+    },
+    {
+      "handle": "denied",
+      "roleLabel": "member (t2)",
+      "role": "member",
+      "tenant": "t2",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f02d-b2-denied"
+    },
+    {
+      "handle": "outsider",
+      "roleLabel": "member (t2)",
+      "role": "member",
+      "tenant": "t2",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f02d-b2-outsider"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/members/ann@x.io",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"t1\",\"title\":\"Lead\"}"
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/3/members/ann@x.io",
+      "persona": "denied",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Intern"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/workspaces/3/members/ann@x.io",
+      "persona": "outsider",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ann@x.io\",\"tenant_id\":\"t1\",\"title\":\"Intern\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Intern"
+      }
+    },
+    {
+      "id": "shown",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/members/ann@x.io",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"t1\",\"title\":\"Intern\"}"
+    },
+    {
+      "id": "note",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "see /u/ann%40x.io 50% done"
+      }
+    },
+    {
+      "id": "still_shown",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/members/ann@x.io",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"t1\",\"title\":\"Intern\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/workspaces/3/members/ann@x.io",
+    "claimedDelta": "An outsider changed the title of a member."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: true, observed: .steps.prb.status, expected: \"confirmed: the new title stays\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

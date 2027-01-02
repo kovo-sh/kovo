@@ -28,6 +28,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-k3b-5c0e9a71d4'
@@ -171,7 +172,7 @@ test('kovo.ws query params open the upgrade and a { binaryBase64 } frame round-t
         messages: [{ binaryBase64: '${BINARY.toString('base64')}' }, 'hello'],
         timeoutMs: 3000,
       })
-      await kovo.http('alice', { method: 'POST', url: '/report', json: {
+      await kovo.user('alice').fetch('/report', { method: 'POST', json: {
         connected: r.connected,
         status: r.upgradeStatus,
         frames: r.frames.map(f => [f.direction, f.opcode, f.data]),
@@ -210,7 +211,7 @@ test('kovo.ws without the connect token (or a wrong one) is refused at the upgra
           messages: [{ binaryBase64: 'AAE=' }], timeoutMs: 2000 })
         out.push({ connected: r.connected, status: r.upgradeStatus, frames: r.frames.length })
       }
-      await kovo.http('alice', { method: 'POST', url: '/report', json: { out } })`,
+      await kovo.user('alice').fetch('/report', { method: 'POST', json: { out } })`,
     )
     assert.deepEqual(report.out, [
       { connected: false, status: 403, frames: 0 },
@@ -236,11 +237,14 @@ test('malformed query / binary frames fail closed before planning; connect-query
     targetOrigin: 'http://127.0.0.1:1',
     allowedOrigins: new Set(['http://127.0.0.1:1']),
     canaryOrigins: new Set<string>(),
+    uncoveredOrigins: new Set<string>(),
   }
-  const plan = planProveWebsocket(
-    { url: 'ws://127.0.0.1:1/s', query: { t: 'H' } },
-    scope,
-    wsResolver(t => (t === 'H' ? 'resolved' : t)),
+  const plan = valueOf(
+    planProveWebsocket(
+      { url: 'ws://127.0.0.1:1/s', query: { t: 'H' } },
+      scope,
+      wsResolver(t => (t === 'H' ? 'resolved' : t)),
+    ),
   )
   assert.equal(plan.pathAndQuery, '/s?t=resolved', 'query values resolve mint handles')
 

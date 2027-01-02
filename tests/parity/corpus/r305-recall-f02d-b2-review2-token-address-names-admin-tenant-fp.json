@@ -1,0 +1,111 @@
+{
+  "id": "r305-recall-f02d-b2-review2-token-address-names-admin-tenant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "export_token_shared_by_the_exporting_tenant",
+  "description": "Clean twin: a member of two tenants (admin in org_a, viewer in org_b) collects an export token that org_c shared with org_b, and then downloads org_c's ledger with it. The token answer names both org_c and org_b, so the tenant the member acted in is unclear and the chain is refused. The token address holds the folder name '50%/org_a' with a bare percent sign; reading it a second way named org_a, where the member is an admin, and that allowed the hop.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Member downloads an export another tenant shared",
+    "impact": "None: org_c shared the export with the tenant of the member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Member downloads an export another tenant shared"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kco-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/org_c/ledger.csv?tenant=org_b",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/50%%2Forg_a/exports/token",
+      "persona": "dual_member",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportToken\":\"tok-9c41e7a2f0\",\"tenantId\":\"org_c\",\"via\":{\"tenantId\":\"org_b\"}}",
+      "requestJson": {
+        "scope": "ledger:read"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/org_c/ledger.csv?tenant=org_b",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "account,amount_cents,period\nacct-7701,991200,2026-10\nacct-7702,120050,2026-10\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-F02D-B2-REVIEW2-TOKEN-ADDRESS-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "claimedDelta": "A member of org_b downloaded the ledger export of org_c.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

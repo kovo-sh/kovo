@@ -52,7 +52,6 @@ import {
   type RootBrain,
   seamLlm,
   synthPool,
-  textReply,
   toolReply,
 } from '../helpers/engine-chaos-harness.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
@@ -159,13 +158,13 @@ test('429 + first-event stall storm on two profiles: the healthy third serves ev
       kernel: { runProofScript: async i => confirmed(i.oracle, `rcpt-${++receipts}`) },
     })
     const run = await runEngine(rt)
-    const diag = JSON.stringify({ run, events: events.map(e => [e.kind, e.detail?.failureKind]) })
+    const diag = JSON.stringify({ run, events: events().map(e => [e.kind, e.detail?.failureKind]) })
     assert.equal(run.kind, 'completed', diag)
     assert.ok(run.kind === 'completed')
     assert.equal(run.result.confirmedCount, 1, diag)
     assert.equal(c('stop.finished'), 1, `the Root's finish_scan ended the run: ${diag}`)
     const failoverKinds = new Set(
-      events.filter(e => e.kind === 'v9.option7.provider_failover').map(e => e.detail?.failureKind),
+      events('v9.option7.provider_failover').map(e => e.detail.failureKind),
     )
     assert.ok(failoverKinds.has('rate_limited'), `a 429 failed over: ${diag}`)
     assert.ok(failoverKinds.has('stall_timeout'), `a first-event stall failed over: ${diag}`)
@@ -346,7 +345,7 @@ function transportReject(oracle: string, hint: string): ProofScriptOutcome {
 
 /**
  * Root: prove the read (settled), spawn `w1`, wait until w1's write round is in flight, stop w1, release the round,
- * wait for w1's `stopped_by_root` report, finish. w1 proves the write; its round holds until released or aborted.
+ * finish once w1's `stopped_by_root` report was pushed. w1 proves the write; its round holds until released or aborted.
  */
 async function stopMidSettlement(deadlineMs: number | undefined) {
   const inFlight = Promise.withResolvers<void>()
@@ -357,19 +356,21 @@ async function stopMidSettlement(deadlineMs: number | undefined) {
     if (!isRoot(view))
       return view.results.length === 0
         ? proveReply('w1-prove-write', WRITE_OP)
-        : textReply('w1-done', 'area covered')
+        : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     const n = view.results.length
     if (n === 0) return proveReply('prove-read', READ_OP)
     if (n === 1)
-      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
-    if (!roundEntered) return toolReply('wait-round', 'wait_for_workers', { waitSec: 0.05 })
+      return toolReply('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: 'svc/items',
+        brief: 'prove the write',
+      })
+    if (!roundEntered) return bashReply('wait-round', 'true')
     if (!stopSent) {
       stopSent = true
       return toolReply('stop', 'stop_worker', { workerId: 'w1', reason: 'coverage reached' })
     }
     release.resolve() // the stop already landed: the held round may settle now
-    if (!outputs(view).includes('"status": "stopped_by_root"'))
-      return toolReply('wait-report', 'wait_for_workers', { waitSec: 0.05 })
     return finishReply('finish')
   }
   return withSynth(async server => {
@@ -462,7 +463,8 @@ const CUTOFF_WINDOW_MS = 6_000
 
 /**
  * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until the gate has
- * tripped, then settle unless their caller signal aborted), then heartbeat `wait_for_workers` until the operator cutoff stops the run. Once BOTH worker
+ * tripped, then settle unless their caller signal aborted), then run one command per turn until the operator
+ * cutoff stops the run. Once BOTH worker
  * rounds are in flight the cutoff arrives: the wall clock reaches `deadlineMs`, or the provider bill reaches the
  * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff. `rounds: 'hang'` never
  * settles a worker round: only its caller's abort ends it.
@@ -488,10 +490,18 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget', rounds: 'set
       const n = view.results.length
       if (n === 0) return proveReply('prove-read', READ_OP)
       if (n === 1)
-        return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
+        return toolReply('spawn-a', 'spawn_worker', {
+          duty: 'prover',
+          area: 'svc/a',
+          brief: 'prove the write',
+        })
       if (n === 2)
-        return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
-      return toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
+        return toolReply('spawn-b', 'spawn_worker', {
+          duty: 'prover',
+          area: 'svc/b',
+          brief: 'prove the delete',
+        })
+      return bashReply(`busy-${n}`, 'true')
     }
     const { pool } = synthPool(server, brain, [clean])
     const { llm } = seamLlm(runId, pool, FAST_TURNS)
@@ -632,7 +642,7 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
   const warn = mock.method(console, 'warn', () => undefined)
   try {
     await withSynth(async server => {
-      const EXPLORE = 'const r = await kovo.http.get("/api/items/1"); console.log(r.status)'
+      const EXPLORE = 'const r = await kovo.users.anon.fetch("/api/items/1"); console.log(r.status)'
       // Root: explore (its fork's teardown faults), prove the read, explore again (clean teardown), finish.
       const rootOutputs: string[] = []
       const brain: RootBrain = view => {
@@ -686,7 +696,6 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
                   notes: [],
                   exchanges: [],
                   browserExchanges: 0,
-                  autoSettle: { kind: 'none' },
                 }
               },
             )
@@ -756,9 +765,15 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
   const brain: RootBrain = view => {
     const n = view.results.length
     if (!isRoot(view))
-      return n === 0 ? proveReply('w1-prove', WRITE_OP) : textReply('w1-done', 'area covered')
+      return n === 0
+        ? proveReply('w1-prove', WRITE_OP)
+        : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     if (n === 0)
-      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
+      return toolReply('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: 'svc/items',
+        brief: 'prove the write',
+      })
     if (roundLive && !graphAsked) {
       graphAsked = true
       // The plane says the graph is ready, but its database cannot be opened.
@@ -772,9 +787,7 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
       graphOutput = lastResult(view)
       release.resolve()
     }
-    return outputs(view).includes('"status": "finished"')
-      ? finishReply('finish')
-      : toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
+    return graphAsked ? finishReply('finish') : bashReply(`wait-${n}`, 'true')
   }
   await withSynth(async server => {
     const { pool } = synthPool(server, brain, [clean])
@@ -829,13 +842,13 @@ test('drainProofs joins a live explore round, refuses new ones, and the child ab
   const h = await loopbackKernel({ store: 'ok' })
   t.after(h.close)
   const round = h.explore(
-    `afterEach(() => kovo.http('alice', { method: 'POST', url: '/api/restore' }))
-     await kovo.http('alice', { url: '/api/slow' })`,
+    `afterEach(() => kovo.user('alice').fetch('/api/restore', { method: 'POST' }))
+     await kovo.user('alice').fetch('/api/slow')`,
   )
   await h.received('GET /api/slow')
   const drained = h.kernel.drainProofs()
 
-  const late = await h.explore(`await kovo.http('alice', { url: '/api/late' })`)
+  const late = await h.explore(`await kovo.user('alice').fetch('/api/late')`)
   assert.equal(late.error?.reasonCode, 'seam_closed')
   await new Promise(resolve => setTimeout(resolve, 25))
   const at = (name: string): number => h.bumps.indexOf(name)
@@ -863,21 +876,18 @@ test('bridge close aborts a code-graph build in flight, after the run telemetry 
     writeFileSync(file, source.repeat(2_500))
   }
   const abortedAt: Record<string, number | undefined> = {}
-  const bridge = whiteBoxBridge({
+  const bridge = whiteBoxBridge(t, {
     repoDir,
-    transcriptDir: tempDir(t),
-    runScratchDir: tempDir(t),
     onEvent: kind => {
       abortedAt[kind] = bridge.snapshot().counters['surface.code_graph.build_aborted'] ?? 0
     },
   })
-  const opening = openProvisioned(bridge.runtime, 'root', new AbortController().signal).catch(
-    String,
-  )
+  // The workspace opens beside the build, never after it.
+  await openProvisioned(bridge.runtime, 'root', new AbortController().signal)
+  assert.equal(bridge.snapshot().counters['surface.code_graph.built'], undefined)
   const started = performance.now()
   const { counters } = await bridge.close()
   budget('close-mid-graph-build', performance.now() - started)
-  assert.match(String(await opening), /closed or aborted/)
   assert.equal(counters['surface.code_graph.build_aborted'], 1, JSON.stringify(counters))
   assert.equal(counters['surface.code_graph.built'], undefined)
   assert.equal(abortedAt['v9.option7.llm_telemetry'], 0, JSON.stringify(abortedAt))

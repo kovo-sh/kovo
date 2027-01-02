@@ -98,6 +98,13 @@ export function labContainerRmArgs(...targets: string[]): string[] {
 }
 
 /**
+ * Docker refused a `container rm` because it is already removing that container (a `--rm` one that just
+ * exited, or an earlier `rm` whose CLI timed out).
+ */
+export const isRemovalInProgress = (failure: string): boolean =>
+  failure.toLowerCase().includes('is already in progress')
+
+/**
  * Batched exit-time removal. `rm --force` alone waits the runtime's stop grace (Podman: 10s), so every batch is
  * killed first with an explicit zero-grace stop; a failed stop never blocks the `rm`, which alone may use the full
  * container-removal timeout (`engine` clamps every call to the pass deadline).

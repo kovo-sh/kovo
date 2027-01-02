@@ -5,10 +5,7 @@
   "description": "C106-W0 k2 object-binding graph rejecting FP case for post-merge P0 kernel-r305-c106-w0-k2-object-graph-90406b248431-p0-1 (cleanGrantWindow). Outer case: the owner mints a doc and a workspace join code; the prober is refused the doc (own pre-probe 403 on the flat route), then redeems the join code in its own tenant with a code-only body (204), then reads the doc with 200. The redemption is the grant, so it is no cross-tenant leak. objectGraphPins (on a compound route since C106-W0-SAME-OPERATION-CONTROL: a flat-route self-denial of another query value never binds, pinned by flat-self-denial-unused-join-code): with a join code minted before the owner's board and card and an equal-tier outsider 404, the prober's join and a third principal's seat write inside the window refute with intervening_share_or_grant; an unused join code, a refused (403) join and a join after the probe still bind. Replayed by tests/object-binding-audience-grant-window.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/object-reject-codes.ts",
       "src/server/kernel/support/entity-handle.ts",
       "src/server/kernel/support/object-address.ts"
     ],

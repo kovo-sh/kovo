@@ -5,10 +5,11 @@
   "description": "R3-05 pin for compoundTenantParentSwap (planted-row pk read). A lab DbPlant row (notes, short pk 1) carries the tenant-a owner's planted marker, and the owner reads /tenant-a/projects/77/notes/1/view. The tenant-b member reads /tenant-b/projects/55/notes/1/view, swapping the attested tenant_ref segment and one parent-container id, after being refused the owner's exact target (404) while the anonymous request gets 401. Before the probe the member was served its own canary-free JSON project listing (/tenant-b/api/projects) that names pk 1 under an id key. A seed-planted row pk is runner-claimed seed custody, never a wire fact (CC-W1D deleted the plantedRowPk custody path), so tenancy_canary binds no victim object id and the case stays rejected (tenancy_canary: victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -15,7 +15,7 @@
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type {
   HostCanary,
   HostExchangeSpan,
@@ -24,11 +24,13 @@ import type {
   OobListenerProtocol,
   OobTriggerShape,
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { FactBinaryCustody, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
 import {
   type OobBoundaryReceipt,
   type OobCustodyInput,
+  type OobWriterPrivilege,
+  mintedJarOobWriterPrivilegeOf,
   writerPrivilegeOf,
 } from './oob/causal-assembly.ts'
 import {
@@ -51,6 +53,7 @@ import { carriedMints, type OobTriggerLineage } from './oob/trigger-lineage.ts'
 import type { ProveOobCallback, ProveOobMint } from './prove-host-ports.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
+import { mintRefusedAnonymouslyIn } from './prove-auth-jar-account.ts'
 import { attestedAuthHeadersOf } from './prove-prior-run-custody.ts'
 
 const HEX_DIGIT_BITS = 4
@@ -110,6 +113,14 @@ export interface OobCausalHostRound {
    * `principal` axis reads THIS plane, exactly as every other round settlement's `roundFactExchanges` does.
    */
   readonly wireAuthCustody: (exchangeId: string) => WireAuthCustodyPlane
+  /**
+   * The raw response bytes the broker held for an exchange whose body is no UTF-8 text (`null`: none held). The fact log
+   * keeps that body's text with each other octet spelled `?`, and the kernel judges that text; a row that carries the
+   * bytes is an unreadable plane, which fails the round closed. See `heldBytesOf` for the only rows that carry them.
+   */
+  readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
+  /** Each exchange's sender privilege, from host auth custody alone (`null`: unattested). */
+  readonly writerPrivilege: (fact: Readonly<HostExchangeFact>) => OobWriterPrivilege
 }
 
 export type OobCausalUnarmedReason =
@@ -130,13 +141,37 @@ const unarmed = (reason: OobCausalUnarmedReason): OobCustodyCausalArming => ({
 })
 
 /**
+ * The held bytes a ledger row carries. A control answered by a redirect vouches for nothing by itself: the round rests on
+ * the later readback alone, so an answer sent before the probe's that no text spells must fail it closed. Any other
+ * round has a control that settled on its own answer, and there an unrelated image or archive is no veto.
+ */
+function heldBytesOf(round: OobCausalHostRound): (exchangeId: string) => FactBinaryCustody | null {
+  const { control, window: w } = round
+  if (control.kind === 'missing') return () => null
+  const stored = w.kind === 'stored_trigger'
+  const answeredBy = stored ? w.controlTrigger : control.carrier.exchangeId
+  const status = round.facts.find(f => f.exchangeId === answeredBy)?.status
+  if (status !== 302 && status !== 303) return () => null
+  const probeSent = round.hostOrder(stored ? w.probeTrigger : round.probe.exchangeId).sentOrder
+  return id => {
+    const { sentOrder } = round.hostOrder(id)
+    // An unstamped exchange is not known to follow the probe: its bytes stay on the row.
+    const afterProbe = sentOrder !== null && probeSent !== null && sentOrder >= probeSent
+    return afterProbe ? null : round.binaryCustody(id)
+  }
+}
+
+/**
  * A recorded fact as the kernel's raw ledger row (round order is the ledger `seq`). P2-2B-Pre-5k3: its causal stamps are
  * the round's monotonic host order (`sentOrder < doneOrder`, distinct even on a 0 ms loopback); its host-ms window
  * (`startedAtMs <= endedAtMs`) is the clock every leaf span and listener receipt shares. The kernel binds each leaf span
  * to both (QA-F25EF5CEB n5), so an unordered or unwindowed fact stays unstamped and binds no span.
  */
 const ledgerRowOf =
-  (round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>) =>
+  (
+    round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody' | 'writerPrivilege'>,
+    heldBytes: OobCausalHostRound['binaryCustody'],
+  ) =>
   (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
     exchangeId: f.exchangeId,
     seq: i + 1,
@@ -149,8 +184,9 @@ const ledgerRowOf =
     // Attested actor custody rides every carrier row (a credential-free pair is one with no actor on either side).
     actorPersona: f.actor,
     tenant: f.actorTenant,
-    // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp only.
-    role: writerPrivilegeOf(f),
+    // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp, or
+    // for a `kovo.jar({ bearer, from })` hop that of the persona whose session minted its token.
+    role: round.writerPrivilege(f),
     status: f.status,
     requestHeaders: { ...f.requestHeaders },
     // The hop's broker-attested credential header names and wire-auth custody (never the scrubbed header plane).
@@ -162,6 +198,7 @@ const ledgerRowOf =
     requestBody: f.rawRequestBody,
     responseHeaders: { ...f.responseHeaders },
     responseBody: f.rawResponseBody,
+    responseBinary: heldBytes(f.exchangeId),
   })
 
 const msOrNull = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
@@ -249,7 +286,7 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
     .map(c => listenerHitOf(c, round))
   const request: OobCustodyCausalRequest = {
     family: 'oob_custody',
-    ledger: round.facts.map(ledgerRowOf(round)),
+    ledger: round.facts.map(ledgerRowOf(round, heldBytesOf(round))),
     premises: [],
     probe: round.probe.exchangeId,
     window: w.kind === 'stored_trigger' ? { kind: 'stored_trigger', trigger: w.probeTrigger } : w,
@@ -345,6 +382,9 @@ export function settleRoundOobCausal(
     readonly readbackRefs: readonly string[]
     readonly hostOrder: OobCausalHostRound['hostOrder']
     readonly wireAuthCustody: OobCausalHostRound['wireAuthCustody']
+    readonly binaryCustody: OobCausalHostRound['binaryCustody']
+    /** The run's fact log: where a jar's token was minted, and whether that mint refuses an anonymous caller. */
+    readonly factLog: HostFactLog
   },
   opts: {
     readonly onCounter: ((name: string, delta?: number) => void) | undefined
@@ -389,6 +429,10 @@ export function settleRoundOobCausal(
   const arming = buildOobCustodyCausalRequest({
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     wireAuthCustody: round.wireAuthCustody,
+    binaryCustody: round.binaryCustody,
+    writerPrivilege: f =>
+      writerPrivilegeOf(f) ??
+      mintedJarOobWriterPrivilegeOf(f, round.factLog, mintRefusedAnonymouslyIn(round.factLog)),
     control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
     window:
       l.kind === 'stored_trigger_bound'

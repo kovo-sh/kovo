@@ -43,10 +43,11 @@ const confirming = load<{
 const isArm = (v: unknown): v is ProtocolReadArm =>
   typeof v === 'object' && v !== null && 'exchangeId' in v
 
-/** The confirming input with `arm` answering `status` / `body` (cited and transcript copies alike). */
-function withServed(arm: ServedArm | null, status: number, body: string) {
+/** The confirming input with `arms` answering `status` / `body` (cited and transcript copies alike). */
+function withServed(arms: readonly ServedArm[], status: number, body: string) {
   const input: Record<string, unknown> = structuredClone(confirming)
-  if (arm) input[arm] = { ...(input[arm] as ProtocolReadArm), status, responseBody: body }
+  for (const arm of arms)
+    input[arm] = { ...(input[arm] as ProtocolReadArm), status, responseBody: body }
   input.transcript = Object.values(input)
     .filter(isArm)
     .sort((a, b) => a.seq - b.seq)
@@ -58,6 +59,9 @@ const ARMS: readonly (readonly [ServedArm, string])[] = [
   ['victimAliveBefore', 'forced_session_invalidation_victim_not_alive_before'],
   ['controlAfter', 'forced_session_invalidation_control_session_ended'],
 ]
+/** A live bystander is served the same body on both of its reads (`wireResponseContinued`). */
+const servedWith = (arm: ServedArm): readonly ServedArm[] =>
+  arm === 'victimAliveBefore' ? [arm] : ['controlAliveBefore', 'controlAfter']
 const NOT_SERVED: readonly (readonly [number, string])[] = [
   [207, '{"results":[{"status":200,"name":"carol"}]}'],
   [200, '{"ok":false,"results":[{"status":200,"name":"carol"}]}'],
@@ -77,21 +81,21 @@ const SERVED: readonly string[] = [
 
 describe('forced_session_invalidation: servedOnWire never credits a 207 / mixed 200 batch (@kernel)', () => {
   it('positive control: the confirming c104a input confirms', () => {
-    const v = withServed(null, 200, '')
+    const v = withServed([], 200, '')
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
 
   for (const [arm] of ARMS)
     for (const body of SERVED)
       it(`positive control: ${arm} answering a whole 200 ${body} still serves`, () => {
-        const v = withServed(arm, 200, body)
+        const v = withServed(servedWith(arm), 200, body)
         assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
       })
 
   for (const [arm, code] of ARMS)
     for (const [status, body] of NOT_SERVED)
       it(`${arm} answering ${status} ${body} rejects ${code}`, () => {
-        const v = withServed(arm, status, body)
+        const v = withServed([arm], status, body)
         assert.equal(v.confirmed, false, `${status} ${body} credited as served`)
         assert.equal(v.rejectedBy, code, v.reason)
       })

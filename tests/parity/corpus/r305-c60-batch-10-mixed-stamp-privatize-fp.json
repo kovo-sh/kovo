@@ -5,8 +5,8 @@
   "description": "C60 R3-05 rejecting FP (tenancy_canary, C60-BATCH-10-TINY-RESIDUALS): read mode, the victim owner privatizes the probed object with a write that carries host event-order stamps while the anchor, probe and post-probe anonymous control are unstamped; completion seq lists the write after the 401 control. The BH90 probe-state bound reads order only through the sealed EvidenceView, where a mixed-stamp comparison is unplaced, so the write may have committed before the control was sent and the denial no longer witnesses the probed state: it must reject with missing_same_object_anon_control. The wholly unstamped twin keeps the seq fallback and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

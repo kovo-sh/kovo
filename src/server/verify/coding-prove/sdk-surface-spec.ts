@@ -27,8 +27,8 @@ import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
-import { FORK_MEMBER } from './sdk-fork-spec.ts'
-import { PROVE_MEMBER } from './sdk-prove-spec.ts'
+import { COLD_RESTART_MEMBER, FORK_MEMBER } from './sdk-fork-spec.ts'
+import { PHASE_BLOCK_MEMBERS } from './sdk-prove-spec.ts'
 import { renderSupportDeclarations } from './sdk-support-declarations.ts'
 import {
   unionOf,
@@ -69,7 +69,7 @@ const OOB_CARRIER_DOCS: Record<ProveOobCarrier, string> = {
   json: 'the live callback served as JSON',
   inert: 'non-routable twin that never calls back (the control)',
   imds: 'internal metadata sentinel URL (blind internal boundary)',
-  internal: 'any-method internal sentinel URL (blind internal boundary)',
+  internal: 'any-method internal sentinel URL (confirms only with its body read back, never blind)',
   https: 'live over TLS',
   internal_https: 'internal over TLS',
   internal_tcp: 'private raw-TCP sentinel port',
@@ -94,15 +94,18 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Attacker-written value; a later readback carrying it proves the mutation landed (`format`: as victimCanary).',
   },
   mathChallenge: {
-    opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
+    opts:
+      "{ openDelim?: string; closeDelim?: string; template?: string; operator?: '*' | '+'; " +
+      'mode?: KovoProveMode }',
     optsRequired: false,
     returns:
       '{ readonly id: string; readonly challengeId: string; readonly expr: KovoMintHandle; ' +
       'readonly benign: KovoMintHandle }',
     doc:
-      'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.\n' +
+      'Arithmetic expression whose evaluated result appearing in the response proves server-side evaluation.\n' +
       '`template` (replaces the delimiters): the whole expression in the target syntax with exactly one `{a}` and ' +
-      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).',
+      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).\n' +
+      "`operator` (default `'*'`): the arithmetic the expression runs; pass `'+'` when the target syntax only adds.",
   },
   booleanPair: {
     opts:
@@ -163,12 +166,15 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns:
       '{ readonly control: KovoMintHandle; readonly exprA: KovoMintHandle; readonly exprB: KovoMintHandle }',
     doc:
-      'Two host-drawn 96-bit operand pairs rendered into `template` (`{a}` / `{b}` once each: code that writes the ' +
-      'value into a NEW file under the fsSentinel `dir`) plus a host-minted inert `control` literal; send `control`, ' +
-      '`exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. Mountless ' +
-      '(no fsSentinel, lab exec observer): `{a1}`..`{b3}` slots, three 31-bit pairs whose concatenated products the ' +
-      'code runs as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
-      '`; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`.',
+      'Two expressions rendered from `template` with host-drawn operands, plus a host-minted inert `control` literal; ' +
+      'send `control`, `exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. ' +
+      'The code writes its value into a NEW file under the fsSentinel `dir`: the three products of the 64-bit-safe ' +
+      'slots joined, e.g. `echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
+      '`{a}*{b}` where the math is arbitrary-precision (python3, bc, node BigInt; never `$((...))`). Mountless ' +
+      '(no fsSentinel, lab exec observer): the `{a1}`..`{b3}` slots only, their joined products run ' +
+      'as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
+      '`./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`. (A field that is the whole command takes no leading ' +
+      'separator; prepend one, e.g. `; `, only when the field is appended to an existing command.)',
   },
   corsCanaryOrigin: {
     opts: NO_OPTS,
@@ -205,9 +211,10 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       "{ readonly kind: 'armed'; readonly persona: string; readonly value: KovoMintHandle } | " +
       `{ readonly kind: 'unarmed'; readonly persona: string; readonly reason: ${PASSWORD_CANARY_UNARMED} }`,
     doc:
-      'Host-drawn >= 128-bit password for a credential rotation of `persona`; send `value` as the new password. Armed ' +
-      'ONLY on a persona this round signed in itself via `external_flow`; a configured scan persona or `persona_login` ' +
-      'generation (shared vault account) stays unarmed, never rotated.',
+      'Host-drawn >= 128-bit password for `persona`; send `value` wherever its account takes a password. Armed ONLY on a ' +
+      'persona this round signed in itself via `external_flow`, or on a configured user while the round runs on a ' +
+      'disposable fork; on the live target a configured user, and everywhere a `persona_login` generation (shared vault ' +
+      'account), stays unarmed.',
   },
   membershipDecoy: {
     opts: '{ permutes: KovoMintHandle }',
@@ -225,7 +232,37 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       "One-time code of `persona`'s enrolled TOTP factor, computed by the host when the request is sent; `decoy: true` = " +
       'a wrong code of the same format. Send the handle as the whole code field (header, JSON or form body, `page.fill`; ' +
       "never the URL) on the persona's own origins. Throws `no_host_factor_atom` when the host holds no factor for it. " +
-      'Valid and wrong answers are plain exchanges: the host records no contrast between them.',
+      'A `session_elevation` round sends the decoy as `wrongFactor` and, after `afterRead`, the valid code on a new ' +
+      '`kovo.jar()`: the two answers show that the field is a factor.',
+  },
+  webhookKey: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns: 'string',
+    doc:
+      'Fresh random key for `webhook_forgery` against a receiver that verifies a delivery with a key the delivery itself ' +
+      'carries: send it as the inline key and compute the signature with it (`crypto.subtle` HMAC). First send the ' +
+      'delivery with an altered signature (the control), then correctly signed (the probe), changing nothing else: ' +
+      '`await kovo.control(() => deliver(altered))`, then `await kovo.probe(() => deliver(signed), { observe: () => ' +
+      'user.fetch(list) })`, so the list is read without the event id after the refused control and with it after the ' +
+      'probe. Never register the key with the target.',
+  },
+  webauthnKeypair: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns:
+      '{ readonly id: string; ' +
+      'create(options: { challenge: string | Uint8Array; rp?: { id?: string }; user?: { id?: string | Uint8Array } }): ' +
+      'KovoPasskeyRegistration; ' +
+      'get(options: { challenge: string | Uint8Array; rpId?: string }): KovoPasskeyAssertion; ' +
+      'tamperedGet(options: { challenge: string | Uint8Array; rpId?: string }): KovoPasskeyAssertion }',
+    doc:
+      'Fresh ES256 passkey. `create(options)` answers a registration ceremony and `get(options)` a sign-in, as ' +
+      '`navigator.credentials` does: pass the options JSON the target served, send the returned credential JSON back. ' +
+      'The host signs for the target origin and keeps the private key; a script only gets public data and signatures. ' +
+      'E.g. `await alice.fetch(finishUrl, { method: "POST", json: passkey.create(await started.json()) })`. ' +
+      '`tamperedGet(options)` is a host test extension, not a WebAuthn method: the same sign-in signed with a wrong ' +
+      'key (well-formed, never valid), the negative control of `get`.',
   },
   browserExecNonce: {
     opts: NO_OPTS,
@@ -235,12 +272,12 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'Host-tracked `browser_exec` sink nonce: the writer plants a payload executing the handle (`user.fetch`); a ' +
       'page a DIFFERENT persona opens with `newPage()` after the mint is auto-armed with it (popups included), and ' +
       'its clean `goto` of the rendering page is the probe; the host renders the pre-write clean twin itself. A ' +
-      '`route`, or the nonce in its URL or typed values, voids the witness. An attested `kovo.browser.visit` ' +
-      "(`{ attestationNonce: handle, role: 'probe' | 'control' }`) also works.",
+      '`route` or a typed nonce voids the witness; a nonce in the URL proves only `xss_reflected` / `xss_dom`, beside a ' +
+      'second page of the same user on the same route with a plain value.',
   },
 }
 
-/** Slot tags the host settlements read off `kovo.diff` arms and `kovo.bind` slots (plus host-sent tags). */
+/** Slot tags the host settlements read off the phase blocks (plus host-sent tags). */
 const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   probe: 'The attack request the oracle judges.',
   control: 'Paired twin of the probe the target must deny or answer benignly.',
@@ -292,8 +329,9 @@ const KOVO_WS_RECIPE: readonly string[] = [
   `Signature: ${KOVO_WS_USAGE}.`,
   "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
     "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
-    'untilFirstNext: true }); kovo.bind({ probe: out })`',
+    'untilFirstNext: true })`',
   'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
+  'Return the call from a `kovo.probe` / `kovo.control` thunk to mark the conversation as that arm.',
   'Connect params ride `query: { k: v }` (appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
     "one binary frame, and binary `out.frames` (`opcode: 'binary'`) carry base64 `data`.",
 ]
@@ -319,17 +357,31 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "`kovo.users` entry by `kovo.personas` id (`'anonymous'` included) or slot name (`'owner'`, `'anon'`, ...); an unknown",
     'id or an unfilled slot throws.',
     'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: wrap the send in',
-    '`kovo.prove(...)` (kovo-run then runs the script as a proof round).',
+    '`kovo.probe(...)` (kovo-run then runs the script as a proof round).',
+    'Replaying a session after its logout (`temporal_revocation`) needs such a configured user, never a `kovo.jar()`:',
+    '/kovo-sdk/examples/a07-revoked-session-replay.ts.',
   ),
-  http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   jar: member(
-    '() => KovoAuthJar',
-    'Open an isolated, host-custodied anonymous cookie jar for login or step-up session transitions (refuses manual',
-    "cookies, auth headers and `redirect: 'follow'`: every jar credential comes from a wire Set-Cookie transition).",
+    '(opts?: { readonly bearer?: string }) => KovoAuthJar',
+    'Open an isolated, host-custodied anonymous session for login or step-up transitions (refuses manual cookies, auth',
+    "headers and `redirect: 'follow'`: every jar credential comes from the wire). Cookies are automatic. When the login",
+    "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
+    'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
+    "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
+    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
+    'A jar session replayed after its logout never confirms `temporal_revocation`: the host must have signed the session in',
+    'itself, so send login, logout and replay as `kovo.user(id)` or `kovo.users.disposableUser`.',
+  ),
+  forgeSession: member(
+    "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",
+    'Open a host-custodied forged session signed inside the host from a secret recovered by a proven `file_boundary`',
+    '`out_of_root_read` hop (`secret.from`, never a raw string secret). Never returns the signed token; automatically',
+    'replays the safe readback to attest `emittedCapabilities`, runs all 3 required negative controls (anon, wrong-key',
+    'JWS, actor session) before the forged probe, and injects the token on a fresh empty jar.',
   ),
   sync: member(
     'KovoSync',
-    'Explicit release barrier: each thunk issues exactly one request (`user.fetch` / `kovo.http`), captured unsent;',
+    'Explicit release barrier: each thunk issues exactly one request (`user.fetch`), captured unsent;',
     'all arms are released together on one host order tick under the round lease (`burst_not_quiesced` otherwise).',
     'Partial (`burst_partial_arms`), over-ceiling (`burst_over_ceiling`) or 5xx/429 (`burst_arm_unstable`) barriers fail',
     'closed; replaying a released write serially afterwards fails `burst_serial_twin_after_release` (twin BEFORE sync).',
@@ -337,24 +389,26 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   users: member(
     'KovoUsers',
     '`const { owner, outsider, peer, admin, anon, all } = kovo.users`: `kovo.personas` views + `fetch(url, init?)`',
-    '(brokered `kovo.http` as that persona, no `role`: see `kovo.diff`) + `newPage()` (a Playwright page on its session,',
+    '(brokered as that persona) + `newPage()` (a Playwright page on its session,',
     'on the same copy of the target, closed at round end) + `secret(slot)`. Slots come from tenant +',
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
-    '(`kovo.users.admin ?? owner`). A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` /',
-    "`kovo.users.<personaId>` throw): by id `kovo.user('<personaId>')`; iterate / search `kovo.users.all.find(...)`.",
+    '(`kovo.users.admin ?? owner`). By id: `kovo.users.<personaId>`, or `kovo.user(id)` when a slot or built-in name',
+    'takes that id. A fixed slot map, NOT an array (`kovo.users.find` and an unknown id throw): iterate / search',
+    '`kovo.users.all.find(...)`.',
     'Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
-    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`user.fetch`',
     'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`) keeps',
     'ONE account for both rounds and never rotates it on a `429`.',
     "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
     "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
+    'Use it as the subject of a revocation that ends the whole account (`password_reset`, `account_disable`).',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
       'contextChars?: number }) => Promise<KovoFetchPageBundlesResult>',
-    'Live page + same-origin script assets fetched via a brokered `kovo.http` GET, searched for `match`.',
+    'Live page + same-origin script assets fetched via a brokered GET, searched for `match`.',
   ),
   mint: member(
     'KovoMint',
@@ -362,10 +416,6 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Kinds are the `KovoMintCatalog` keys; an unknown kind or option key fails closed as `sandbox_api_misuse`.',
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
-  bind: member(
-    '(slots: KovoBindSlots) => void',
-    'Bind recorded exchanges (exchangeId or response) to kernel slots (an owner read binds `beforeRead`, no canary).',
-  ),
   chain: member(
     '() => void',
     'Declare the round proof chain (once, before its first `kovo.hop`): hops whose later requests carry values',
@@ -385,29 +435,14 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
     "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
-  browser: member(
-    'KovoBrowser',
-    'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
-  ),
   fork: FORK_MEMBER,
+  coldRestart: COLD_RESTART_MEMBER,
   crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
-  diff: member(
-    '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
-      '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
-    'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
-    'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws);',
-    '`fn({ mutatedUsers })` lists every user that wrote in the round (a host-synthesized self-grant twin included).',
-    "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
-    'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
-    '(no preparation: it goes in `setup`), after host controls.',
-    "Owner `observe` reads bracket a write probe. Setup with `kovo.mint('victimCanary')` binds `victimSetup`.",
-    'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
-  ),
-  prove: PROVE_MEMBER,
+  ...PHASE_BLOCK_MEMBERS,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
-    'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
+    'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `user.fetch`) every registered',
     `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
       'normalized body) or, with `until`, `until(value)` returns true (a queued job reads `queued` twice; ' +
       '`res.json()` / `res.text()` / `res.clone()` stay repeatable there), the window (default ' +
@@ -422,7 +457,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
 }
 
 const EXCHANGE_ROLE_CATALOG = exchangeRoleCatalog(EXCHANGE_ROLES)
-/** `KovoExchangeRole` tags that are no single `kovo.bind` slot (control / array / host tags): `KovoBindSlot` drops them. */
+/** `KovoExchangeRole` tags that are no single settlement slot (control / array / host tags): `KovoBindSlot` drops them. */
 const NON_SLOT_ROLES = Object.keys(EXCHANGE_ROLE_CATALOG).filter(r => !SINGLE_SLOTS.has(r))
 
 /** The authoritative `kovo.*` proof-script surface (rendered by `renderKovoSdkDts`). */

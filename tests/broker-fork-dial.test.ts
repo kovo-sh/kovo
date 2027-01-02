@@ -101,6 +101,7 @@ const dialOf = () => ({
   loopbackOrigin: lab.origin,
   canonicalOrigin: logical,
   s0Epoch: null,
+  templateId: null,
 })
 
 const HOP = {

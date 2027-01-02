@@ -3,23 +3,22 @@
  * `providerPool`, `RequestBroker` (`live-egress.ts`), the pure `shell_exec` `WorkerShellPool` (no `/kovo-rpc`),
  * the coding prove host's custody ports, and native `Store` persistence + `FindingSink` + terminal run closure.
  */
+import { randomBytes, randomUUID } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { tryRecordEvent } from '../core/fx/try-store.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
+import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
-import {
-  resolveSandboxReplPoolSize,
-  SANDBOX_REPL_POOL_BOUNDS,
-} from '../core/budgets/run-safety-budgets-llm.ts'
-import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
-import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
+import { resolveLiveSandboxReplCapacity } from '../core/budgets/run-safety-budgets-workload.ts'
 import {
   resolvePoolMinContextWindow,
   resolveProviderRuntimePolicy,
 } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { SLOW_WORKER_START } from '../runtime/sandbox/worker-create-wait.ts'
 import { runHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
@@ -30,7 +29,11 @@ import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
+import {
+  MAIN_PART_ENDED_EARLY_EVENT,
+  MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+} from '../core/ports/llm-spend.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   createHostFactLog,
@@ -41,6 +44,15 @@ import {
   deriveVaultProberIdentities,
   mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
+import {
+  brokerFailureDetailOf,
+  classifyBrokerFailure,
+} from '../boundary/transport/broker-denial.ts'
+import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
+import { sessionScopeKey } from '../core/auth/principal-binding.ts'
+import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
+import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
+import { projectLabDataStores, projectLabNotes } from '../boundary/custody/lab-vendor-routes.ts'
 import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
@@ -52,8 +64,11 @@ import { LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED } from './live-role-denia
 import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts'
+import { shareScanDispatches } from '../verify/scan-dispatch-feed.ts'
+import { listSignIns } from '../verify/scan-sign-in-marks.ts'
+import { deferRunCleanup } from '../run-disposers.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
-import type { V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
+import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
   bootstrapV9Routes,
   computeV9DeadlineMs,
@@ -85,11 +100,13 @@ import {
 import { createV9TurnDriver } from './live-turn-driver.ts'
 import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
-import { resolveV9RepoDir } from './multirepo-layout.ts'
+import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
+import { projectReposDir } from '../remediation/github-connector.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
+import { runEndOf } from './coding-swarm/run-end.ts'
 import { sessionTargetLogs } from './coding-swarm/seam-logs-port.ts'
 import {
   assertNever,
@@ -102,6 +119,9 @@ import {
   type SwarmRunFailureSettlement,
 } from './coding-swarm/run-failure-settlement.ts'
 import type { RunHardStop } from './provider-stall-credit.ts'
+import { openingMoneyOf } from './llm-spend-ledger.ts'
+import { leastBudgetOf } from './scan-least-budget.ts'
+import { budgetTooSmall } from '../../shared/scan-budget.ts'
 
 export {
   bootstrapV9Routes,
@@ -110,7 +130,6 @@ export {
   effectiveV9DurationMs,
   executeV9BrokerWebSocket,
   projectV9Principals,
-  resolveV9RepoDir,
   toBrokerRequest,
 }
 export type {
@@ -146,7 +165,7 @@ interface SeamRunFailure {
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
 export function assertV9ModelConfigured(
-  storage: Pick<Store, 'event'>,
+  storage: StorePart<'event'>,
   run: Pick<Run, 'id'>,
   profiles: readonly ResolvedModelProfile[],
 ): void {
@@ -176,6 +195,29 @@ export type LiveSeamLlmBinding = Extract<
 
 /** The live binding: the strict default every agentic seam root builds with (it asserts a tactical profile). */
 const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
+
+/** Says that the budget of a run which found nothing to judge was too small from the start. `null`: it was not. */
+function tooSmallForRun(
+  runId: string,
+  budgetUsd: number,
+  profiles: readonly ResolvedModelProfile[],
+): string | null {
+  const [profile] = resolveProfilePoolForRole('tactical', profiles)
+  if (profile === undefined) return null
+  const { hasCases, ...money } = openingMoneyOf(runId, profile.model)
+  return hasCases ? null : budgetTooSmall(budgetUsd, leastBudgetOf({ profile, ...money }))
+}
+
+function mainPartStoppedMessage(
+  { spentUsd, budgetUsd }: Pick<Run, 'spentUsd' | 'budgetUsd'>,
+  tooSmall: string | null,
+): string {
+  const spent = `($${spentUsd.toFixed(2)} of $${budgetUsd.toFixed(2)} spent)`
+  const stopped = `The main part of the scan stopped at the budget ${spent}`
+  return tooSmall === null
+    ? `${stopped}. The rest is kept to judge what it found.`
+    : `${stopped} before anything was judged or reported. ${tooSmall}`
+}
 
 type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
@@ -217,11 +259,7 @@ export function buildV9LiveSeam(
   const { wireCatalog, findingSink, approvedOrigins, routes, repoDir: v9RepoDir } = session
   const onEvent: SeamEventSink = (kind, message, detail) => {
     if (isSeamCounter(kind)) host.trace.count(kind)
-    try {
-      host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail })
-    } catch {
-      /* ignore */
-    }
+    tryRecordEvent(host.storage, run.id, kind, message, { assignmentId: assignment.id, ...detail })
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
   // Capped only inside a hard stop the run's driver armed (CLI `--timeout-sec`); an arena cell clamps in `armedCellConfig`.
@@ -266,6 +304,8 @@ export function buildV9LiveSeam(
   })
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
+  deferRunCleanup(run.id, `sign_in_marks:${randomUUID()}`, listSignIns(run.id, grant, factLog))
+  deferRunCleanup(run.id, `scan_dispatches:${randomUUID()}`, shareScanDispatches(run.id, factLog))
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
     principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),
@@ -298,13 +338,14 @@ export function buildV9LiveSeam(
         backend: host.backend,
         assignmentId: assignment.id,
         runId: run.id,
-        reposDir: v9RepoDir ?? null,
+        reposDir: v9RepoDir,
         // One lazily-opened warm slot per agent the Root topology can run (operator env override still wins).
         capacity: resolveLiveSandboxReplCapacity(),
         onCloseFailed: err =>
           onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
             error: err instanceof Error ? err.message : String(err),
           }),
+        onSlowStart: () => onEvent('v9.worker_shell_pool.slow_start', SLOW_WORKER_START, {}),
       })
     : null
 
@@ -322,12 +363,14 @@ export function buildV9LiveSeam(
         secrets,
         attribution: { workerId: assignment.id, ...(forkId !== undefined ? { forkId } : {}) },
       }).id,
+    chargeUnrecorded: () => host.storage.chargeRequest(run.id, assignment.id),
   })
 
   const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
+    const end = result === null ? null : runEndOf(result.stopReason)
     const failedError = failure?.error,
       turns = result?.turnsExecuted ?? 0,
-      reason = metrics.terminationReason
+      reason = end?.reason ?? metrics.terminationReason // a failed engine has no result: the host's own reading
     const hasProgress = metrics.probesSent > 0 || metrics.tokens > 0 || turns > 0
     // A provider outage before any verdict, or a dead worker sandbox (never started, died mid-run, zero / near-zero
     // shell success), settles `failed` whatever ran before it: never a GREEN partial-progress completion.
@@ -335,6 +378,22 @@ export function buildV9LiveSeam(
     const markComplete =
       !failClosed &&
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
+    // The store pauses a run at its request budget. The USD budget ends only the main part: what it found is judged now.
+    const { status, budgetUsd, spentUsd, reservedUsd, judgingUsd } = host.storage.run(run.id)
+    const isPaused = status === 'budget_paused'
+    if (markComplete && reason === 'budget_exhausted' && !isPaused)
+      onEvent(
+        MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+        mainPartStoppedMessage(
+          { spentUsd, budgetUsd },
+          metrics.confirmedPersisted > 0 || judgingUsd > 0
+            ? null
+            : tooSmallForRun(run.id, budgetUsd, host.profiles),
+        ),
+        { spentUsd, reservedUsd, budgetUsd },
+      )
+    if (end !== null && end.message !== null)
+      onEvent(MAIN_PART_ENDED_EARLY_EVENT, end.message, { reason })
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
     session.labSensors.admit(factLog) // W0-C: the run's signed lab sensor envelope (telemetry only)
@@ -346,7 +405,7 @@ export function buildV9LiveSeam(
         { dropped },
       )
     const outcome = !failedError
-      ? `Kovo Swarm completed (${confirmed} confirmed finding(s), ${probes} probe(s), ${reason}).`
+      ? `Kovo Swarm ${end?.message ? 'ended early' : 'completed'} (${confirmed} confirmed finding(s), ${probes} probe(s), ${reason}).`
       : markComplete
         ? `Kovo Swarm finished with partial progress (${confirmed} confirmed, ${probes} probe(s)): ${failedError.slice(0, 180)}`
         : failedError
@@ -355,11 +414,7 @@ export function buildV9LiveSeam(
       workerOutcome: outcome,
       turnsUsed: turns,
       partialReport: Boolean(failedError) || reason !== 'completed',
-      runStatus: !markComplete
-        ? 'failed'
-        : reason === 'budget_exhausted'
-          ? 'budget_paused'
-          : 'complete',
+      runStatus: !markComplete ? 'failed' : isPaused ? 'budget_paused' : 'complete',
       threatModel: result
         ? {
             confirmedOrigins: new Set(
@@ -375,6 +430,48 @@ export function buildV9LiveSeam(
     })
   }
 
+  const hostPassiveIntrospect: HostPassiveIntrospectBinding = {
+    kind: 'bound',
+    sendIntrospection: async ({ origin, concretePath, auth, query }) => {
+      const limit = checkRunLimit(host, run.id, metrics, egress.deadlineMs)
+      if (limit !== null) return { kind: 'denied', reason: limit }
+      const session = sessionScopeKey({
+        kind: 'frozen_jar',
+        jarId: randomBytes(12).toString('hex'),
+      })
+      const as = auth.kind === 'anonymous' ? {} : { persona: auth.persona, session }
+      try {
+        const res = await host.broker.executeHttp(
+          {
+            ...{ origin, method: 'POST', pathAndQuery: concretePath },
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ query }),
+            ...as,
+            hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
+            ...{ followRedirects: false, disableAutoReauth: true },
+            ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
+            secrets,
+          },
+          // For this send alone: the path answered as GraphQL, so its read-only document is admitted as a read.
+          { ...grant, confirmedGraphqlEndpoints: [`${origin}${concretePath}`] },
+          host.signal,
+        )
+        const { status } = res
+        const body = readCompleteBrokerBody(res)
+        return body.kind === 'truncated' || carriesBrokerCutMark(res.respHeaders)
+          ? { kind: 'truncated', status }
+          : { kind: 'complete', status, text: body.text }
+      } catch (err) {
+        const { kind } = classifyBrokerFailure(err)
+        const reason = redact(brokerFailureDetailOf(err), secrets)
+        return { kind: kind === 'denied' ? 'denied' : 'transport_error', reason }
+      } finally {
+        if (auth.kind === 'frozen_persona') host.broker.releaseRoundSessionJar(run.id, session)
+      }
+    },
+  }
+
   const phase0Specs = phase0ServedSpecsOf(host.storage, run.id, [...approvedOrigins])
   return {
     storage: host.storage,
@@ -387,7 +484,8 @@ export function buildV9LiveSeam(
     v9PlaneCaptures: session.planeCaptures, // P8B-1: the run's lab ext SMTP / HTTP-sink capture planes
     v9StatementJournal: session.statementJournal, // Council 2 M2: the run's DB statement journals (SQL containment)
     v9FsSentinel: session.fsSentinel, // where `kovo.mint('fsSentinel')` plants: the run's lab mount
-    v9ForkUniverse: session.forkUniverse, // P5C: the run's lab fork universe (`kovo.fork` / `kovo.prove({ twins })`)
+    v9ForkUniverse: session.forkUniverse, // P5C: the run's lab fork universe (`kovo.fork` / a `kovo.sync` probe's twins)
+    v9LabCopy: session.labCopy, // the Root's `lab_copy` footer fact
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.
@@ -400,6 +498,7 @@ export function buildV9LiveSeam(
       [...approvedOrigins],
       session.labExtResolverMap.virtualUpstreams(),
     ),
+    hostPassiveIntrospect,
     v9RepoDir,
     routes,
     allowedOrigins: [...approvedOrigins],
@@ -419,6 +518,10 @@ export function buildV9LiveSeam(
         ...phase0Specs.rows,
       ],
       phase0SpecDocuments: phase0Specs.primaryDocuments,
+      labDataStores: projectLabDataStores(host.storage, run.projectId), // `kovo lab boot`: one line of the run facts
+      labGateway: projectLabGateway(host.storage, run.projectId), // one more, when the app's pages call it elsewhere
+      labNotes: projectLabNotes(host.storage, run), // the same: one line each
+      uncoveredOrigins: uncoveredOriginsOf(run), // what a refusal calls "not covered"
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
@@ -444,6 +547,10 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
+      mountedRepos: phase0MountedRepos(
+        projectReposDir(host.storage.directory, run.projectId),
+        undefined,
+      ),
     },
     principals,
     signal: host.signal,
@@ -542,7 +649,7 @@ function bindLiveTurnDriver(
  * write failed is inserted instead.
  */
 export function bindSwarmLeadPersistence(
-  storage: Pick<Store, 'postBoardMessage' | 'routeBoardLead'>,
+  storage: StorePart<'postBoardMessage' | 'routeBoardLead'>,
   run: Run,
   secrets: readonly NamedSecret[],
 ): (lead: RuntimeSourceLead) => void {
@@ -606,18 +713,4 @@ function createLlmGovernorRunReporter(
       limits: Object.fromEntries(Object.entries(gov.profiles).map(([id, p]) => [id, p.limit])),
     })
   }
-}
-
-/**
- * Live sandbox REPL pool width: `KOVO_SANDBOX_REPL_CONCURRENCY` when the operator pins it, else one lazily-opened warm
- * slot per agent the Root topology can ever run (`resolveMaxSubWorkers` hard ceiling: `maxWorkerConcurrency + 1`),
- * capped at the REPL hard max. Slots open only on concurrent demand, so the budget-scaled topology governs real width.
- */
-export function resolveLiveSandboxReplCapacity(
-  env?: Readonly<Record<string, string | undefined>>,
-): number {
-  const { envKey, hardMax } = SANDBOX_REPL_POOL_BOUNDS
-  if (parseBoundedBudgetEnv(envKey, env) !== undefined)
-    return resolveSandboxReplPoolSize(hardMax, env)
-  return Math.min(hardMax, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1)
 }

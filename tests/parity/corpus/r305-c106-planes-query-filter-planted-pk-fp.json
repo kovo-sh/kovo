@@ -5,10 +5,11 @@
   "description": "C106 W0 rejecting pin for the syntactic `key:scalar` query-filter slot (`query-filter-codec.ts`, wired into `object-address-planes.ts`). The host-planted row pk `7319` rides only INSIDE one filter term (`GET /items/search?filter=record:7319`): the owner `owner_a` is served its planted marker there, a third tenant `member_c` is refused that exact target (403) while served the route with only the term changed, and `member_b` then reads the target and sees the marker; an anonymous read is refused (401). The W0 filter slot is exposed beside the whole-value query slot but never credits: the PGT-VOBM-1 query pk binds only a pair whose WHOLE decoded value is the pk, and the path terminal is not the pk, so the claim must reject `victim_object_binding_missing`, never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/support/planted-row-target.ts",
       "src/server/kernel/support/object-address-planes.ts",
-      "src/server/protocol/query-filter-term.ts"
+      "src/server/protocol/query-filter-term.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

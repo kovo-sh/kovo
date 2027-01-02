@@ -22,7 +22,9 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { FlakeCause } from '../../scripts/lib/flake-ledger-sink.mts'
 import { readFlakyRows } from '../../scripts/lib/flaky-test-ledger.mts'
+import { signalGroupOrThrow } from '../../scripts/lib/process-group-reaper.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const KB_PER_GB = 1024 * 1024
@@ -43,11 +45,7 @@ export function flakyMergeBatchSandbox(
       for (const entry of existsSync(stubPids) ? readdirSync(stubPids) : []) {
         const pid = Number(entry)
         if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) continue
-        try {
-          process.kill(-pid, 'SIGKILL') // the detached stub dispatcher's process group
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-        }
+        signalGroupOrThrow(pid, 'SIGKILL') // the detached stub dispatcher's process group
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -132,8 +130,12 @@ announce()
     readFlakyRows(stateDir).flatMap(r => (r.kind === 'flaky_spawned' ? [r] : []))
   /** Back-pressure releases the parked stub: it prints its start marker on its next poll. */
   const releaseStart = () => writeFileSync(startGate, '')
-  /** FLAKY_PASS rows for `file`, one per sha, at consecutive hours from `hour0`. */
-  const seed = (file: string, shas: string[], hour0 = 1) =>
+  /** FLAKY_PASS rows for `file`, one per sha, at consecutive hours from `hour0`, whose failing runs share `cause`. */
+  const seed = (
+    file: string,
+    shas: string[],
+    { cause, hour0 = 1 }: { readonly cause: FlakeCause; readonly hour0?: number },
+  ) =>
     writeFileSync(
       join(stateDir, 'flake-ledger.jsonl'),
       shas
@@ -143,6 +145,7 @@ announce()
             sha: s,
             file,
             reason: 'contention_fail_isolated_pass: race > settles — timed out',
+            cause,
           }),
         )
         .join('\n') + '\n',

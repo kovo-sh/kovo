@@ -5,7 +5,7 @@
   "description": "BH42 independent R3-05 reviewer near-miss (intra_tenant_rbac_bfla): role_change premise with changedField role; the member probe writes the host marker into a member-editable sibling whose key merely contains the changedField name (roleNote, read back case-variant as ROLENOTE). Field binding is exact-key (case-insensitive), never substring, so the oracle must reject with readback_field_not_premise_effect. A second pin pre-seeds the marker inside role in the before-read (stale changedField, fresh unrelated-field write) and must also reject; the clean twin (fresh marker in role) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

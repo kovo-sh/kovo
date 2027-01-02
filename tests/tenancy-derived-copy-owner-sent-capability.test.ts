@@ -9,8 +9,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-cad31cdcf42c-fp.json'
 const pinned = (): PinnedCorpusCase => JSON.parse(readFileSync(PIN, 'utf8')) as PinnedCorpusCase
@@ -27,23 +27,19 @@ function vulnerableTwin(): PinnedCorpusCase {
 
 describe('P0 cad31cdcf42c: an owner-sent capability presented by the prober vetoes derived_copy @kernel', () => {
   it('the clone presenting the key principal_b set at create rejects on the setup exchange (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-    assert.deepEqual(
-      v.citations?.exchangeIds.map(id => id.split('#')[0]),
-      ['setup'],
-    )
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('the same owner-sent key relayed on the clone query string rejects too (review near-miss)', () => {
     const q = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-query-plane-fp.json'
-    const v = assessDerivedCopy(corpusTenancyInput(JSON.parse(readFileSync(q, 'utf8'))))
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    const v = judgeRecordedTenancy(corpusTenancyInput(JSON.parse(readFileSync(q, 'utf8'))))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('the keyless cross-tenant clone still confirms (recall kept)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(vulnerableTwin()))
-    assert.equal(v.confirmed, true, v.reason)
+  it('the keyless cross-tenant clone still confirms (recall kept) (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

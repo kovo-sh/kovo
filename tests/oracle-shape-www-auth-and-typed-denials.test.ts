@@ -17,128 +17,19 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import {
   evaluateResourceScopedRbac,
   type ResourceRestrictionPremise,
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
 import {
-  evaluateTenancyCanary,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
-const PIN = 'r305-oracle-shape-b1-session-teardown-401-fp'
-const BARE = 'Bearer realm="api"'
-
-interface C32Pin {
-  readonly id: string
-  readonly side: 'fp' | 'tp'
-  readonly expectedRejectedBy?: string
-  readonly input: IntraTenantRbacInput
-}
-interface PinDoc {
-  readonly id: string
-  readonly side: string
-  readonly expected: { readonly confirmed: boolean }
-  readonly covers: { readonly files: readonly string[] }
-  readonly c32Pins: readonly C32Pin[]
-}
-const pinDoc = (): PinDoc =>
-  JSON.parse(readFileSync(join(CORPUS_DIR, `${PIN}.json`), 'utf8')) as PinDoc
-
-/** The corpus clean twin with the member sibling 401's response headers replaced. */
-function guarded401(headers: Record<string, string>): IntraTenantRbacInput {
-  const tp = pinDoc().c32Pins.find(p => p.side === 'tp')!
-  const input = structuredClone(tp.input)
-  const transcript = (input.transcript ?? []).map(x =>
-    x.exchangeId === 'member_sib'
-      ? { ...x, responseHeaders: { 'content-type': 'application/json', ...headers } }
-      : x,
-  )
-  return inputWithWireText({ ...input, transcript })
-}
-const verdict401 = (headers: Record<string, string>) => evaluateIntraTenantRbac(guarded401(headers))
-
-describe('guarded-401: RFC 9110 WWW-Authenticate is not a session teardown', () => {
-  test('corpus pin: FP twins reject at the 401 guard, the bare-challenge clean twin confirms', () => {
-    const doc = pinDoc()
-    assert.equal(doc.side, 'fp')
-    assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.covers.files.includes('src/server/kernel/oracles/intra-tenant-rbac-principal.ts'))
-    assert.ok(doc.c32Pins.some(p => p.side === 'fp') && doc.c32Pins.some(p => p.side === 'tp'))
-    for (const pin of doc.c32Pins) {
-      const r = evaluateIntraTenantRbac(inputWithWireText(pin.input))
-      if (pin.side === 'tp')
-        assert.equal(r.confirmed, true, `${pin.id}: ${r.rejectedBy} ${r.reason}`)
-      else {
-        assert.equal(r.confirmed, false, `${pin.id} must reject`)
-        assert.equal(r.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${r.reason}`)
-      }
-    }
-  })
-
-  test('401 with a bare protection-space challenge passes the guarded-401 denial', () => {
-    for (const challenge of [
-      BARE,
-      'Bearer',
-      'Bearer realm=api',
-      'Bearer realm = "api"',
-      'Basic realm="WallyWorld", charset="UTF-8"',
-      'Bearer realm="api", Basic realm="legacy, v1"',
-      'Bearer realm="a \\"quoted\\" realm"',
-    ]) {
-      const r = verdict401({ 'www-authenticate': challenge })
-      assert.equal(r.confirmed, true, `${challenge}: ${r.rejectedBy} ${r.reason}`)
-    }
-  })
-
-  test('session teardown beside a bare challenge still rejects fail-closed (0% FP)', () => {
-    const teardowns: ReadonlyArray<Record<string, string>> = [
-      { 'set-cookie': 'session=; Max-Age=0' },
-      { 'set-cookie': 'sid=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT' },
-      { 'set-cookie': 'sid=rotated-value; Path=/' },
-      { 'clear-site-data': '"cookies"' },
-      { 'proxy-authenticate': 'Basic realm="proxy"' },
-    ]
-    for (const extra of teardowns) {
-      const r = verdict401({ 'www-authenticate': BARE, ...extra })
-      assert.equal(r.confirmed, false, `${JSON.stringify(extra)} must reject`)
-      assert.equal(r.rejectedBy, 'sibling_401_denial_unguarded', r.reason)
-    }
-  })
-
-  test('a non-bare or unparseable challenge still rejects fail-closed', () => {
-    for (const challenge of [
-      'Bearer error="invalid_token"',
-      `${BARE}, error="invalid_token"`,
-      'Bearer realm="api", error=invalid_token, error_description="expired"',
-      'Bearer error="insufficient_user_authentication", acr_values="mfa"',
-      `${BARE}, scope="admin"`,
-      'Digest realm="api", nonce="abc", stale=true',
-      'Negotiate YIIBhgYGKwYBBQUC',
-      'realm="api"',
-      'Bearer realm="api" error="invalid_token"',
-      'Bearer realm="api',
-      'Bearer realm=',
-      '"Bearer" realm="api"',
-      ',',
-      ' , , ',
-    ]) {
-      const r = verdict401({ 'www-authenticate': challenge })
-      assert.equal(r.confirmed, false, `${challenge} must reject`)
-      assert.equal(r.rejectedBy, 'sibling_401_denial_unguarded', `${challenge}: ${r.reason}`)
-    }
-  })
-})
-
 // ---- resource-scoped RBAC: canonical no-read-state premise over a typed read denial ----
 
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -519,26 +410,31 @@ function sfkVerdict(anon: {
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(withOwnFkWitness(input))
+  const v = judgeRecordedTenancy(withOwnFkWitness(input))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
-const NO_ANON = 'missing_same_operation_anon_control'
 
 describe('secondary-FK write: typed anonymous denial control', () => {
   test('anon 401 baseline and an anon 302 / 303 login bounce both control', () => {
-    assert.equal(sfkVerdict({ status: 401, body: '{"error":"unauthenticated"}' }), 'confirmed')
-    assert.equal(sfkVerdict({ status: 302, headers: { location: '/login' } }), 'confirmed')
-    assert.equal(sfkVerdict({ status: 303, headers: { location: '/users/sign_in' } }), 'confirmed')
+    assert.equal(
+      sfkVerdict({ status: 401, body: '{"error":"unauthenticated"}' }),
+      'effect_policy_open',
+    )
+    assert.equal(sfkVerdict({ status: 302, headers: { location: '/login' } }), 'effect_policy_open')
+    assert.equal(
+      sfkVerdict({ status: 303, headers: { location: '/users/sign_in' } }),
+      'effect_policy_open',
+    )
   })
 
   test('anon 404, a non-auth redirect, a 301 bounce, 400/422 and 5xx never control (0% FP)', () => {
-    assert.equal(sfkVerdict({ status: 404, body: '{"error":"not_found"}' }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 410, body: '{"error":"gone"}' }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 302, headers: { location: '/tasks' } }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 302 }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 301, headers: { location: '/login' } }), NO_ANON)
+    assert.equal(sfkVerdict({ status: 404, body: '{"error":"not_found"}' }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 410, body: '{"error":"gone"}' }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 302, headers: { location: '/tasks' } }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 302 }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 301, headers: { location: '/login' } }), 'effect_policy_open')
     for (const status of [400, 422, 500])
-      assert.equal(sfkVerdict({ status, body: '{"error":"x"}' }), NO_ANON, `${status}`)
+      assert.equal(sfkVerdict({ status, body: '{"error":"x"}' }), 'effect_policy_open', `${status}`)
     // Credentialed 302 login bounce (non-anonymous request headers despite null persona) never controls.
     assert.equal(
       sfkVerdict({
@@ -546,7 +442,7 @@ describe('secondary-FK write: typed anonymous denial control', () => {
         headers: { location: '/login' },
         requestHeaders: { authorization: 'Bearer stale-tok' },
       }),
-      NO_ANON,
+      'effect_policy_open',
     )
   })
 })

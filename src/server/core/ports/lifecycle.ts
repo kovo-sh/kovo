@@ -1,7 +1,7 @@
 /**
  * Authoritative persisted lifecycle transition contract (`R3-20`), hosted in `core` so the storage
  * layer enforces it without importing `app`:
- *  1. Total transition tables for persisted entities (`run`, `worker`, `chainStep`,
+ *  1. Total transition tables for persisted entities (`run`, `chainStep`,
  *     `approval`, `lease`, `boardMember`) in warn mode by default (structured telemetry)
  *     or enforced mode (`KOVO_LIFECYCLE_ENFORCE=1` -> `TransitionEnforcement` `{ mode: 'enforce' }`).
  *  2. The per-store startup-recovery marker and reclaimed `lab_containers` stash.
@@ -9,8 +9,7 @@
  * SQL co-transitions and startup crash recovery live in `storage/repos/lifecycle-persistence.ts`;
  * `src/server/lifecycle.ts` re-exports both and adds the emit-only liveness checker.
  */
-import type { RunStatus, WorkerStatus } from '../../../domain.ts'
-import { STEP_STATUS, type ChainStepStatus } from '../../../step-status.ts'
+import type { RunStatus } from '../../../domain.ts'
 import { assertNever } from '../../run-status.ts'
 
 export type ApprovalRequestStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'canceled'
@@ -19,8 +18,6 @@ export type BoardMemberLifecycleState = 'waiting' | 'working' | 'retired'
 
 export type LifecycleEntityKind =
   | 'run'
-  | 'worker'
-  | 'chainStep'
   | 'approval'
   | 'lease'
   | 'boardMember'
@@ -34,7 +31,7 @@ const pendingStoreStartupReclaimedContainers = new WeakMap<object, ReclaimedLabC
 const recoveredStartupStores = new WeakSet<object>()
 
 /** Record that `storeKey` has completed startup recovery at open (preventing duplicate recovery after live runs start). */
-export function markStoreStartupRecovered(storeKey: object): void {
+function markStoreStartupRecovered(storeKey: object): void {
   recoveredStartupStores.add(storeKey)
 }
 
@@ -79,12 +76,9 @@ function transitionTable<S extends string>(edges: TransitionEdges<S>): Transitio
   return new Map((Object.keys(edges) as S[]).map(from => [from, new Set(edges[from])]))
 }
 
-const CHAIN_STEP_STATUSES = Object.keys(STEP_STATUS) as ChainStepStatus[]
-/** Terminal step statuses can only be tainted on retroactive scope revocation or re-opened to ready by retry/requeue. */
-const TERMINAL_STEP_EXITS: readonly ChainStepStatus[] = ['tainted', 'ready']
-
 /**
- * Total persisted transition tables for all 6 lifecycle entities.
+ * Total persisted transition tables for the 4 lifecycle entities checked here. The rules of a worker and of a step are in
+ * `storage/assignment-machine.ts` and `storage/step-machine.ts`.
  * Terminal run statuses (`stopped`, `failed`, `complete`) have ZERO outgoing edges.
  */
 export const LIFECYCLE_TRANSITION_TABLES = Object.freeze({
@@ -96,30 +90,6 @@ export const LIFECYCLE_TRANSITION_TABLES = Object.freeze({
     stopped: [],
     failed: [],
     complete: [],
-  }),
-  worker: transitionTable<WorkerStatus>({
-    queued: ['running', 'paused', 'waiting_approval', 'complete', 'canceled', 'failed'],
-    running: ['queued', 'paused', 'waiting_approval', 'complete', 'canceled', 'failed'],
-    paused: ['queued', 'running', 'canceled', 'failed'],
-    waiting_approval: ['queued', 'running', 'paused', 'canceled', 'failed'],
-    complete: [],
-    canceled: [],
-    failed: [],
-  }),
-  chainStep: transitionTable<ChainStepStatus>({
-    pending: ['ready', 'blocked', 'tainted', 'canceled', 'running'],
-    ready: ['running', 'blocked', 'tainted', 'canceled', 'pending'],
-    // A running step may settle into any other status.
-    running: CHAIN_STEP_STATUSES.filter(s => s !== 'running'),
-    blocked: ['pending', 'ready', 'tainted', 'canceled'],
-    complete: TERMINAL_STEP_EXITS,
-    canceled: TERMINAL_STEP_EXITS,
-    infra_failed: TERMINAL_STEP_EXITS,
-    turn_capped: TERMINAL_STEP_EXITS,
-    nudged_out: TERMINAL_STEP_EXITS,
-    rotated_partial: TERMINAL_STEP_EXITS,
-    model_failure: TERMINAL_STEP_EXITS,
-    tainted: [],
   }),
   approval: transitionTable<ApprovalRequestStatus>({
     pending: ['approved', 'denied', 'expired', 'canceled'],

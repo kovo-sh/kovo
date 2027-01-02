@@ -1,11 +1,14 @@
 /** RPC handlers for the model-profile failover pool (`src/actions.ts` model server functions). */
-import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
+import { isOpenRouterEndpoint, knownProviders } from '../../../domain.ts'
 import type {
+  HostChoices,
   modelSaveInput,
+  OpenRouterSignInTarget,
   providerRemoveInput,
   providerRotateKeyInput,
   providerSaveInput,
+  SignedInKey,
 } from '../../../domain.ts'
 import { failoverPriorities } from '../../../model-pool-presets.ts'
 import {
@@ -16,11 +19,12 @@ import {
   setModelProfileEnabled,
 } from '../../runtime/llm/model-settings.ts'
 import { listModelProviders, removeModelProvider } from '../../runtime/llm/model-providers.ts'
+import { readOpenRouterHostChoices } from '../../runtime/llm/openrouter-host-choices.ts'
+import { createOpenRouterSignIn } from '../../runtime/llm/openrouter-sign-in.ts'
 import {
   rotateProviderKeyCheckingKey,
   saveProviderCheckingKey,
 } from '../../runtime/llm/provider-key-check.ts'
-import * as tables from '../../storage/schema.ts'
 import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
@@ -74,6 +78,42 @@ function removeProvider({ store }: Pick<ActionContext, 'store'>, data: z.output<
   return removeModelProvider(data, store())
 }
 
+// --- OpenRouter: sign-in that makes a key, and the hosts left for a model ---
+
+const openRouterSignIn = createOpenRouterSignIn()
+
+/** Saves the key of a sign-in. It only ever goes to a provider at OpenRouter's own address. */
+export async function saveSignedInKey(
+  ctx: ActionContext,
+  target: OpenRouterSignInTarget,
+  key: string,
+): Promise<SignedInKey> {
+  if (target.kind === 'add') {
+    const { name, endpoint } = knownProviders.find(known => isOpenRouterEndpoint(known.endpoint))!
+    const saved = await saveProvider(ctx, { name, endpoint, protocol: target.protocol, key })
+    if (saved.kind !== 'created') throw new Error('The key was not saved as a new provider.')
+    return { providerId: saved.providerId, models: 0, keyCheck: saved.keyCheck }
+  }
+  const { providerId } = target
+  const provider = listProviders(ctx).find(candidate => candidate.id === providerId)
+  if (!provider || !isOpenRouterEndpoint(provider.endpoint))
+    throw new Error('The provider this key was for is no longer an OpenRouter provider.')
+  const { models, keyCheck } = await rotateProviderKey(ctx, { providerId, key })
+  return { providerId, models, keyCheck }
+}
+
+function finishOpenRouterSignIn(ctx: ActionContext, signInId: string, answer: URLSearchParams) {
+  return openRouterSignIn.finish(signInId, answer, (target, key) => saveSignedInKey(ctx, target, key))
+}
+
+function openRouterHostChoices(
+  { store }: Pick<ActionContext, 'store'>,
+  { model, profileId }: { model: string; profileId?: string | undefined },
+): Promise<HostChoices> {
+  const profile = listModelProfiles(store()).find(candidate => candidate.id === profileId)
+  return readOpenRouterHostChoices(model, profile?.providerRouting ?? null)
+}
+
 function toggleModelProfile({ execution }: ActionContext, data: { profileId: string; enabled: boolean }) {
   const result = setModelProfileEnabled(data.profileId, data.enabled)
   execution().wake()
@@ -90,17 +130,8 @@ function removeModelProfile(data: { profileId: string }) {
  * gets N×10, the last fallback gets 10. The order must name every profile in the
  * workspace exactly once, so a stale tab can never silently drop a profile.
  */
-/** Query deps are injected so callers (and tests) supply the drizzle table + operators explicitly. */
-export interface ModelProfileOrderDeps {
-  modelProfiles: typeof tables.modelProfiles
-  and: typeof and
-  eq: typeof eq
-}
-
-export function setModelProfilePrioritiesInStore(order: readonly string[], storage: Store, deps: ModelProfileOrderDeps) {
-  const { modelProfiles } = deps
-  const rows = storage.db.select({ id: modelProfiles.id }).from(modelProfiles)
-    .where(deps.eq(modelProfiles.workspaceId, storage.workspace.id)).all()
+export function setModelProfilePrioritiesInStore(order: readonly string[], storage: Store) {
+  const rows = storage.modelProfileRows.listNames()
   const known = new Set(rows.map(row => row.id))
   // A duplicate id would pass a length + membership check while leaving another profile unranked.
   const named = new Set(order)
@@ -111,17 +142,14 @@ export function setModelProfilePrioritiesInStore(order: readonly string[], stora
   const now = Date.now()
   storage.transaction(() => {
     order.forEach((profileId, index) => {
-      storage.db.update(modelProfiles)
-        .set({ priority: priorities[index]!, updatedAt: now })
-        .where(deps.and(deps.eq(modelProfiles.id, profileId), deps.eq(modelProfiles.workspaceId, storage.workspace.id)))
-        .run()
+      storage.modelProfileRows.update(profileId, { priority: priorities[index]!, updatedAt: now })
     })
   })
   return { ok: true as const, priorities: order.map((profileId, index) => ({ id: profileId, priority: priorities[index]! })) }
 }
 
 function setModelProfilePriorities({ store, execution }: ActionContext, data: { order: string[] }) {
-  const result = setModelProfilePrioritiesInStore(data.order, store(), { modelProfiles: tables.modelProfiles, and, eq })
+  const result = setModelProfilePrioritiesInStore(data.order, store())
   execution().wake()
   return result
 }
@@ -138,4 +166,8 @@ export const modelsRpc = Object.freeze({
   saveProvider,
   rotateProviderKey,
   removeProvider,
+  startOpenRouterSignIn: openRouterSignIn.start,
+  openRouterSignInProgress: ({ signInId }: { signInId: string }) => openRouterSignIn.progress(signInId),
+  finishOpenRouterSignIn,
+  openRouterHostChoices,
 })

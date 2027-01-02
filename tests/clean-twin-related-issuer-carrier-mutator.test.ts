@@ -3,7 +3,7 @@
  * R3-05 closed loop (rule 8) for P0 `kernel-r305-p41-s5-hands-ove-d3f2ee2bd43c-p0-ae2326fd5e`: clean-twin Family AO
  * (`relatedIssuerCarriesDisplayedValue`, `scripts/lib/clean-twin-mutators-r305-ao-related-issuer-carrier.mts`) adds an
  * inert third-tenant role read displaying a share code, the same issuer's tie to the probed object, and its later hop
- * carrying the code ahead of a confirming cross-tenant read. Every mutant must reject through the real kernel
+ * carrying the code ahead of a confirming cross-tenant read. Every mutant must hit the grant veto
  * (`intervening_share_or_grant`), so a later carrier-pool subtraction that drops a related issuer fails the pre-check.
  */
 import assert from 'node:assert/strict'
@@ -15,11 +15,11 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_AO_TOKEN } from '../scripts/lib/clean-twin-mutators-r305-ao-related-issuer-carrier.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4472'
 const CANARY = 'kovo_tc_8a3e1c6b9d2f5a7e0c4b8d1f6a3e9c27'
@@ -99,6 +99,12 @@ function seed(ordered: boolean): FuzzSubject {
   }
 }
 
+/** The grant vetoes the live settlement still runs, over the recorded round. */
+const verdict = (s: FuzzSubject) => {
+  assert.ok(s.kind === 'oracle_input')
+  return judgeRecordedGrants(s.input as TenancyCanaryInput)
+}
+
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => v.name === 'relatedIssuerCarriesDisplayedValue',
 )
@@ -116,9 +122,9 @@ describe('Family AO: a run-related third-tenant issuer carrying the value its in
     )
   })
 
-  test('real kernel: each seed confirms and every variant of its related-issuer twin rejects', () => {
+  test('each seed is grant-free and every variant of its related-issuer twin rejects', () => {
     for (const ordered of [false, true]) {
-      assert.equal(evaluateFuzzSubject(seed(ordered)).confirmed, true, `seed ordered=${ordered}`)
+      assert.equal(verdict(seed(ordered)).confirmed, true, `seed ordered=${ordered}`)
       for (const v of points) {
         const label = `${v.variant} ordered=${ordered}`
         const r = v.mutate(seed(ordered))
@@ -133,7 +139,7 @@ describe('Family AO: a run-related third-tenant issuer carrying the value its in
             JSON.stringify(grants[2]!.requestBody ?? {}).includes(R305_AO_TOKEN),
           label,
         )
-        const out = evaluateFuzzSubject(r.mutated)
+        const out = verdict(r.mutated)
         assert.equal(out.confirmed, false, label)
         assert.equal(out.rejectedBy, 'intervening_share_or_grant', label)
       }
@@ -156,14 +162,14 @@ describe('Family AO: a run-related third-tenant issuer carrying the value its in
 })
 
 describe('Family AO: a code the prober side already held, displayed by a role read and then redeemed (@kernel)', () => {
-  test('each seed confirms and every variant rejects', () => {
+  test('each seed is grant-free and every variant rejects', () => {
     const held = PARAMETERIZED_MUTATOR_VARIANTS.filter(v => v.name === 'preHeldCodeRedeemed')
     assert.equal(held.length, 4)
     for (const v of held) {
       const r = v.mutate(seed(true))
       assert.ok(r.applied, v.variant)
       if (!r.applied) continue
-      const out = evaluateFuzzSubject(r.mutated)
+      const out = verdict(r.mutated)
       assert.equal(out.confirmed, false, v.variant)
       assert.equal(out.rejectedBy, 'intervening_share_or_grant', v.variant)
     }

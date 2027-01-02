@@ -26,7 +26,8 @@ import {
   handleReadings,
   type HostAddressCarrier,
 } from './prove-addressed-handles.ts'
-import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

@@ -5,7 +5,7 @@
   "description": "OB R7-2 same-response enclosure clean twin (duplicate-key smuggling). principal_b PATCHes the media record med_k4m8 of item itm_q3w8 with the victim seed and the sealed ledger records the PATCH only as principal_b's owner_create (one exchange, no containment_edge). The anchor response repeats its top-level id: the first copy names itm_r2d6, the last (JSON.parse last-wins) names itm_q3w8, the item the PATCH path addresses. principal_a then clones itm_q3w8 and reads the seed back off its media copy med_z7r1 with every direct, parent and anonymous control refused. A last-wins reader would credit itm_q3w8 as the parent enclosing O_b; a first-wins reader sees O_b inside another record, so the response witnesses no single enclosure. enclosingParents decodes the anchor through the lossless wire parser, which refuses the duplicate key, so no parent binds and derived_copy rejects derivation_source_unbound. Synthetic fill: generic item/media routes; the TP twin is the same round with a unique-key anchor response (tests/ob-r7-derived-enclosure.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

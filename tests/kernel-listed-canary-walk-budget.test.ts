@@ -6,15 +6,15 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { listedCanaryTarget } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { listedCanaryTarget } from '../src/server/kernel/support/canary-object-custody.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { KERNEL_JSON_WALK_MAX_NODES } from '../src/server/kernel/support/bounded-json-walk.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_3b7e1d9a5c2f8e4b6a0d1c7f9e3b5a28'
@@ -74,7 +74,7 @@ function listedRead(body: unknown): string {
     anonExchanges: [anon],
     transcript: [anon],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 /** Canary-free, id-free filler elements that push later elements past the registered node budget. */
@@ -117,7 +117,7 @@ describe('n3: listedCanaryTarget reads a past-budget target-id search as unknown
 
 describe('n3 noisy TP: the canary on the target element binds however long the listing is', () => {
   it('the one-record listing of the target confirms end to end', () => {
-    assert.equal(listedRead([mine]), 'confirmed')
-    assert.equal(listedRead([mine, { id: 'zz90a1b2', title: 'other' }]), 'confirmed')
+    assert.equal(listedRead([mine]), 'effect_policy_open')
+    assert.equal(listedRead([mine, { id: 'zz90a1b2', title: 'other' }]), 'effect_policy_open')
   })
 })

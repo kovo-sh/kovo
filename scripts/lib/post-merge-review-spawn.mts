@@ -2,7 +2,7 @@
  * The one post-merge review child starter (QA 9978a2f6e): the first run (post-merge-review.mts
  * `startPostMergeReview`), the auto-replay (post-merge-review-auto-replay.mts) and the operator `--replay-errors`
  * pass (check-post-merge-review.mts) all spawn `node post-merge-review.mts run ...` through
- * `spawnScopedReviewChild`; so do the kernel post-review child (kernel-post-merge-review.mts) and the P0
+ * `spawnScopedReviewChild`; so does the P0
  * fix-forward supervisor (post-merge-p0-dispatch.mts). The child runs in its own transient systemd scope
  * `kovo-pmr-<reviewId>-<attempt>` (a fresh attempt suffix per spawn: a rerun or replay of the same range never
  * collides with a unit systemd still holds, QA 6f19eae57; the `kovo-pmr-` prefix stays for the failover stop) in the
@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertNever } from './merge-infra-verdict.mts'
 import { describeSpawnFailure } from './reviewer-spawn.mts'
+import { withSessionBus } from './session-bus-env.mts'
 
 export type SystemRun = (
   cmd: string,
@@ -207,7 +208,7 @@ export function spawnScopedChild(
       ? [process.execPath, '--import', START_MARKER_MODULE, ...nodeArgs]
       : [process.execPath, ...nodeArgs]
     const argv = scope.kind === 'scoped' ? [...scope.argv, ...nodeArgv] : nodeArgv
-    const env = marker ? { ...deps.env, [START_MARKER_ENV]: marker } : deps.env
+    const env = withSessionBus(marker ? { ...deps.env, [START_MARKER_ENV]: marker } : deps.env)
     cmd = argv[0]!
     const { stdio, close } = openOutput(deps.output)
     let child: ChildProcess

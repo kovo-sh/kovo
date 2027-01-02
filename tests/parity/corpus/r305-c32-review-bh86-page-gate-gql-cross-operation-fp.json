@@ -5,9 +5,7 @@
   "description": "BH86 rejecting FP (intra_tenant_rbac_bfla server_page_gate): single-endpoint GraphQL app. ownerPage is a substantive 200 for query AdminAuditLog, memberDeniedPage is a typed FORBIDDEN for a different query OrgBilling, memberAlive is REST GET /api/me, probe is the member's 2xx mutation UpdateUserNote on another user. The page-gate witnesses bind to the probe only by origin+path+query (/graphql), not by operation, so an unrelated denial is accepted as the role premise. Must fail closed; clean twin is the REST 307 server-redirect page gate (t1a).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

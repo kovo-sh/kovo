@@ -4,7 +4,7 @@ On-demand reference for [`shift-left-factory/SKILL.md`](SKILL.md).
 
 ## 1. Lens set
 
-Use the gate's `recommendedLenses` (12 canonical lenses with `scopeGlobs` + `focus`, `scripts/shift-left-gate.mts:96`).
+Use the gate's `recommendedLenses` (`scopeGlobs` + `focus` per lens, `SHIFT_LEFT_LENSES` in `scripts/shift-left-gate.mts`). A lens that meets a kernel file files a row only for a real case ([New kernel rules need a real miss](../../../AGENTS.md#engineering-defaults)).
 
 ## 2. Shift-Left Debt Targets & Lens Brief Contract
 
@@ -32,7 +32,7 @@ Batch manifest shape (`node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left
 
 Every lens brief MUST use defensive QA framing, list `knownOpenFingerprints` + `knownFixedFingerprints` ("do not
 re-report"), enforce slice-only reads (`.agents/rules/context-and-slice-hygiene.md`; zero raw logs, bodies, or probe
-strings), and return structured rows only:
+strings), and return structured rows only (P0/P1 only for [serious bugs](../bug-hunt-factory/SKILL.md#step-3b--prosecutor-pass)):
 `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, rung1Guard, confidence }`.
 
 ## 3. Ledger Recording & Sweep Closing Commands
@@ -48,5 +48,5 @@ Close once every lens has succeeded (pass Step 1's `headSha`, never a newer `HEA
 
 ```bash
 node scripts/shift-left-gate.mts --mark-audited <headSha> \
-  --summary '{"round":1,"lenses":12,"newP0":0,"newP1":0,"dispatched":0}'
+  --summary '{"round":1,"lenses":<n>,"newP0":0,"newP1":0,"dispatched":0}'
 ```

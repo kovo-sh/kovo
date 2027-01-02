@@ -104,11 +104,22 @@ const countRows = (db, table) =>
   tableColumns(db, table) ? db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n : null
 
 /**
+ * Intake stamps of operator-assisted runs (`--report` / `--focus-report` / `--focus-endpoint`). The producers
+ * (`discovery/external-report-intake.ts`, `discovery/focus-endpoints-intake.ts`) write one only with
+ * `scoredBenchmarkEligible: false`, so the row's presence alone marks the run: a malformed detail never restores credit.
+ */
+const ASSISTED_INTAKE_KINDS = Object.freeze([
+  'run.external_report_intake',
+  'run.focus_endpoints_intake',
+])
+
+/**
  * Structured lifecycle / verify event kinds (only `kind` + `detail` are read; `message` is never selected).
  * Producers: `engine/coding-swarm/index.ts` (completed / failed), `seam-kernel-port.ts` (verify_result),
  * `boundary/transport/persona-auth-custody.ts` (persona_auth.*), `verify/replay/live-kis-sink.ts` (kis.persist_failed).
  */
 export const FUNNEL_EVENT_KINDS = Object.freeze([
+  ...ASSISTED_INTAKE_KINDS,
   'session.static_surface.built',
   'phase0.completed',
   'v9.option7.verify_result',
@@ -280,7 +291,9 @@ function readEvents(db, acc) {
     const kind = row.kind
     if (COUNTER_SNAPSHOT_KINDS.has(kind))
       foldCounterSnapshot(acc.engineCounters, row.run_id ?? '', d.engineCounters)
-    if (kind === 'session.static_surface.built') {
+    if (ASSISTED_INTAKE_KINDS.includes(kind)) {
+      acc.scoredBenchmarkEligible = false
+    } else if (kind === 'session.static_surface.built') {
       const th = num(d.tenantHeaders) ?? num(d.tenantHeadersObserved) ?? num(d.tenantHeaderHints)
       acc.tenantHeaders = maxOf(acc.tenantHeaders, th)
     } else if (kind === 'phase0.completed') {
@@ -476,6 +489,8 @@ export async function readFunnel(path) {
   const db = await openReadOnly(path)
   try {
     const acc = {
+      // DB-wide, like the confirmed count (never split by run): one assisted run makes the whole count ineligible.
+      scoredBenchmarkEligible: true,
       tenantHeaders: null,
       harvestEvent: null,
       rejections: new Map(),

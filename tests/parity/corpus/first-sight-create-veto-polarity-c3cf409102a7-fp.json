@@ -5,10 +5,8 @@
   "description": "R3-05 rejecting clean-twin FP pin (P0 cd1eefc7b2). Steward and curator each create their own document through a Post-Redirect-Get on `/sso/docs`, whose first path segment is also an auth route name, so the strict create reading credits neither mint. Each is served its own document's history and refused the founder's board: they are equal-tier peers, and a per-document attribute rule (never a tier) separates them on the founder's plan. A create the strict reading does not credit must still feed the peer veto, so the curator's read of the plan's history is no BFLA.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

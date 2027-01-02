@@ -14,10 +14,9 @@
  */
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +24,9 @@ import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runt
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { endTask, proveCall, startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -42,7 +43,7 @@ const ORACLES = {
   peerPairTenantCount: 0,
 }
 const lint = (script: string, oracle: string = UNIVERSAL_PROVE_ORACLE) =>
-  lintProofScriptBeforeRun({ oracle, script }, ORACLES)
+  lintProofScriptBeforeRun({ oracle, script }, ORACLES, undefined)
 const codesOf = (fs: readonly { readonly code: number }[]): number[] => fs.map(f => f.code)
 
 describe('paired clean twin: member 200 vs anon 401 on /api/v1/config MUST reject (0.0% FP)', () => {
@@ -94,10 +95,8 @@ if (!member) throw new Error('needs an authenticated persona')
   it('the universal `kovo-run --prove` proof rejects on the denied anonymous probe', async () => {
     const out = await rt.kernel.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
-      script: `${MEMBER}await kovo.prove({
-  control: () => kovo.user(member.id).fetch('${CONFIG}'),
-  probe: () => kovo.users.anon.fetch('${CONFIG}'),
-})`,
+      script: `${MEMBER}await kovo.control(() => kovo.user(member.id).fetch('${CONFIG}'))
+await kovo.probe(() => kovo.users.anon.fetch('${CONFIG}'))`,
     })
     assertWireRejected(out, 'universal')
     assert.equal(out.reasonCode, 'probe_denied', out.hint ?? '')
@@ -108,9 +107,8 @@ if (!member) throw new Error('needs an authenticated persona')
     const out = await rt.kernel.runProofScript({
       oracle: 'missing_authentication',
       mode: 'read',
-      script: `${MEMBER}const control = await kovo.user(member.id).fetch('${CONFIG}')
-kovo.bind({ control })
-const probe = (await kovo.diff({ probe: () => kovo.users.anon.fetch('${CONFIG}') })).probe
+      script: `${MEMBER}const control = await kovo.control(() => kovo.user(member.id).fetch('${CONFIG}'))
+const { probe } = await kovo.probe(() => kovo.users.anon.fetch('${CONFIG}'))
 console.log('statuses', control.status, probe.status)`,
     })
     assertWireRejected(out, 'missing_authentication read')
@@ -118,23 +116,27 @@ console.log('statuses', control.status, probe.status)`,
 })
 
 describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
-  it('refuses an unknown member of the SDK global kovo and of any SDK result', () => {
-    const top = preflightProofTypeScript(
-      `const r = await kovo.htttp('alice', '/x')\nvoid r`,
+  it('refuses an unknown member of the SDK global kovo and of any SDK result', async () => {
+    const top = checkProofTypeScript(
+      `const r = await kovo.contrl(() => kovo.user('alice').fetch('/x'))\nvoid r`,
       'body',
       UNBOUND_PERSONAS,
+      proveTypeSurface(),
     )
     assert.equal(top.ok, false)
     assert.deepEqual(codesOf(top.hardErrors), [2551])
     assert.deepEqual(top.hardErrors[0]?.at, { line: 1, column: 22 })
-    const nested = preflightProofTypeScript(
+    const nested = checkProofTypeScript(
       `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`,
       'body',
       UNBOUND_PERSONAS,
+      proveTypeSurface(),
     )
     assert.equal(nested.ok, false)
     assert.deepEqual(codesOf(nested.hardErrors), [2339])
-    const out = lint(`const a = 1\nawait kovo.patch('alice', '/api/projects/7', { title: 'x' })`)
+    const out = await lint(
+      `const a = 1\nawait kovo.patch('alice', '/api/projects/7', { title: 'x' })`,
+    )
     assert.equal(out?.diagnostic.code, 'sandbox_api_misuse')
     assert.equal(out?.kind, 'sandbox_api_misuse')
     assert.equal(out?.diagnostic.errorLine, 2)
@@ -145,46 +147,58 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
     )
   })
 
-  it('refuses an SDK call missing a required argument; excess arguments stay advisory', () => {
+  it('refuses an SDK call missing a required argument; excess arguments stay advisory', async () => {
     assert.deepEqual(
-      codesOf(preflightProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS).hardErrors),
+      codesOf(
+        checkProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS, proveTypeSurface())
+          .hardErrors,
+      ),
       [2555],
     )
-    assert.equal(lint(`kovo.mint()`)?.diagnostic.code, 'sandbox_api_misuse')
-    // A checking callee refuses excess arguments at run time with its own usage line (`kovo.bind`, `kovo.ws`).
-    const excess = preflightProofTypeScript(`kovo.user('alice', 'bob')`, 'body', UNBOUND_PERSONAS)
+    assert.equal((await lint(`kovo.mint()`))?.diagnostic.code, 'sandbox_api_misuse')
+    // A checking callee refuses excess arguments at run time with its own usage line (`kovo.probe`, `kovo.ws`).
+    const excess = checkProofTypeScript(
+      `kovo.user('alice', 'bob')`,
+      'body',
+      UNBOUND_PERSONAS,
+      proveTypeSurface(),
+    )
     assert.equal(excess.ok, true)
     assert.deepEqual(codesOf(excess.warnings), [2554])
   })
 
-  it('allows strictNull / implicit-any / lib-typed noise with advisory warnings only', () => {
+  it('allows strictNull / implicit-any / lib-typed noise with advisory warnings only', async () => {
     const noisy = `function memoOf(body) { return body.memo }
 const res = await kovo.user('alice').fetch('/billing/invoices/512')
 const etag = res.headers.get('etag')
 console.log(memoOf(await res.json()), etag.length)
 try { await res.text() } catch (e) { console.log(e.message) }
 new URL('http://x').toString(1)`
-    const checked = preflightProofTypeScript(noisy, 'body', UNBOUND_PERSONAS)
+    const checked = checkProofTypeScript(noisy, 'body', UNBOUND_PERSONAS, proveTypeSurface())
     assert.equal(checked.ok, true)
     assert.deepEqual(codesOf(checked.hardErrors), [])
     for (const code of [7006, 18047, 18046, 2554])
       assert.ok(codesOf(checked.warnings).includes(code), `advisory ${code}`)
-    assert.equal(lint(noisy), null)
+    assert.equal(await lint(noisy), null)
   })
 
-  it('never refuses a guarded feature probe or a shadowed kovo', () => {
+  it('never refuses a guarded feature probe or a shadowed kovo', async () => {
     for (const script of [
       `const ok = typeof kovo.unknownMember === 'function'`,
       `if (kovo.future?.()) return\nconst v = kovo.experimental?.value`,
       `const kovo = { fetch: async () => 1 }\nawait kovo.fetch(1)\nkovo.nope`,
     ]) {
-      assert.equal(preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
-      assert.equal(lint(script), null, script)
+      assert.equal(
+        checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface()).ok,
+        true,
+        script,
+      )
+      assert.equal(await lint(script), null, script)
     }
   })
 
-  it('a refusal lists the advisory warnings and the exact kovo-run --prove re-run command', () => {
-    const out = lint(`function f(a) { return a }\nkovo.mint()`)
+  it('a refusal lists the advisory warnings and the exact kovo-run --prove re-run command', async () => {
+    const out = await lint(`function f(a) { return a }\nkovo.mint()`)
     const fix = out?.diagnostic.fix ?? []
     assert.ok(
       fix.some(l => /^advisory \(not refused\): script:1:12 TS7006 /.test(l)),
@@ -194,9 +208,9 @@ new URL('http://x').toString(1)`
       fix.at(-1),
       'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run --prove',
     )
-    const named = lint(`kovo.mint()`, 'cross_tenant_read')?.diagnostic.fix ?? []
+    const named = (await lint(`kovo.mint()`, 'cross_tenant_read'))?.diagnostic.fix ?? []
     assert.match(named.at(-1) ?? '', /re-run kovo-run --prove cross_tenant_read$/)
-    const syntax = lint(`const = 1`)?.diagnostic.fix ?? []
+    const syntax = (await lint(`const = 1`))?.diagnostic.fix ?? []
     assert.equal(syntax.at(-1), 'fix the syntax, then re-run kovo-run --prove')
     assert.ok(![...fix, ...syntax].some(l => l.includes('--prove universal')))
   })
@@ -234,96 +248,66 @@ describe('chain: prove-host -> script preflight -> ts preflight -> type_error fr
   })
 })
 
-const GOOD_CONFIG = `const member = kovo.personas.find(p => p.authenticated)
+const GOOD_WEBHOOK = `const member = kovo.personas.find(p => p.authenticated)
 if (!member) throw new Error('needs an authenticated persona')
-await kovo.prove({ control: () => kovo.user(member.id).fetch('/api/v1/config'), probe: () => kovo.users.anon.fetch('/api/v1/config') })`
-const GOOD_NOTES = `const created = await kovo.user('alice').fetch('/api/v2/notes', { method: 'POST', json: { body: String(kovo.mint('victimCanary')) } })
-const { note } = (await created.json()) as { note: { id: string } }
-await kovo.prove({ setup: created, probe: () => kovo.user('bob').fetch('/api/v2/notes/' + note.id) })`
+const alert = { method: 'POST', json: { email: 'a@a.test' } }
+await kovo.users.anon.fetch('/api/settings/alerts', alert)
+await kovo.user(member.id).fetch('/api/settings/alerts', alert)
+const hook = { method: 'POST', json: { url: 'https://a.test/3' } }
+await kovo.control(() => kovo.user(member.id).fetch('/api/settings/webhooks', hook))
+await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhooks', hook))`
+const GOOD_EXPEDIENTE = `await kovo.setup(async () => {
+  const created = await kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })
+  const { expediente } = (await created.json()) as { expediente: { id: string } }
+  return expediente.id
+})
+await kovo.probe(id => kovo.user('bob').fetch('/api/expedientes/' + id))`
 /** Strict-noisy (implicit any, possibly-null) yet runnable: never attrition. */
 const NOISY_INVOICE = `function memoOf(body) { return body.memo }
 const res = await kovo.user('alice').fetch('/billing/invoices/512')
 console.log(memoOf(await res.json()), res.headers.get('etag').length)
-await kovo.prove({
-  observe: () => kovo.user('alice').fetch('/billing/invoices/512'),
-  probe: () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: String(kovo.mint('mutationCanary')) } }),
-})`
+await kovo.probe(
+  () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: String(kovo.mint('mutationCanary')) } }),
+  { observe: () => kovo.user('alice').fetch('/billing/invoices/512') },
+)`
 /** An axios idiom on the kovo global: SDK misuse the host refuses (pre-kernel attrition). */
-const MISUSE_RBAC = `await kovo.prove({
+const MISUSE_RBAC = `await kovo.probe(() => kovo.patch('alice', '/api/projects/7', { title: 'renamed' }), {
   before: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
-  probe: () => kovo.patch('alice', '/api/projects/7', { title: 'renamed' }),
   after: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
 })`
-/** A sentence only one prover decision's story holds -> the reply it gets; every other prompt gets `HOLDS`. */
+/** A sentence only one prover decision's story holds -> the reply it gets; every other prompt ends the session. */
 const REPLIES: readonly (readonly [string, string])[] = [
-  ['Hypothesis: the write needs no session.', GOOD_CONFIG],
-  ['Hypothesis: a user of another org reads an expediente', GOOD_NOTES],
+  ['Hypothesis: creating a webhook needs no session', GOOD_WEBHOOK],
+  ['Hypothesis: a user of another org reads an expediente', GOOD_EXPEDIENTE],
   ['Hypothesis: the lower-ranked org-1 member renames project 7', MISUSE_RBAC],
 ]
-const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
 
 describe('pre-kernel attrition of proof scripts', () => {
-  it('the host preflight refuses SDK misuse only, never strict-type noise', () => {
-    for (const script of [GOOD_CONFIG, GOOD_NOTES, NOISY_INVOICE])
-      assert.equal(lint(script), null, script)
-    assert.equal(lint(MISUSE_RBAC)?.diagnostic.code, 'sandbox_api_misuse')
+  it('the host preflight refuses SDK misuse only, never strict-type noise', async () => {
+    for (const script of [GOOD_WEBHOOK, GOOD_EXPEDIENTE, NOISY_INVOICE])
+      assert.equal(await lint(script), null, script)
+    assert.equal((await lint(MISUSE_RBAC))?.diagnostic.code, 'sandbox_api_misuse')
   })
 
   it('the real flash-dx-eval CLI names the refusal; --min-pass-rate 0.9 fails the run', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'djblh-gate1-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
-    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-      let raw = ''
-      req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
-      req.on('end', () => {
-        const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-        const user = body.messages.find(m => m.role === 'user')?.content ?? ''
+    const { dir, env, nodeArgs } = await startLiveEvalStandIn(t, {
+      answer: ({ user }) => {
         const script = REPLIES.find(([story]) => user.includes(story))?.[1]
-        const content = script === undefined ? HOLDS : `\`\`\`ts\n${script}\n\`\`\`\nDone.`
-        res.setHeader('content-type', 'application/json')
-        res.end(
-          JSON.stringify({
-            choices: [{ message: { content }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
-          }),
-        )
-      })
+        return {
+          toolCalls: [script === undefined ? endTask('The rule holds.') : proveCall(script)],
+        }
+      },
     })
-    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-    t.after(
-      () =>
-        new Promise<void>(r => {
-          server.closeAllConnections()
-          server.close(() => r())
-        }),
-    )
-    const creds = join(root, 'data', 'credentials')
-    mkdirSync(creds, { recursive: true, mode: 0o700 })
-    writeFileSync(join(creds, 'loopback-cred'), 'sk-loopback-test\n')
-    chmodSync(join(creds, 'loopback-cred'), 0o600)
-    const dump = join(root, 'dump')
+    const dump = join(dir, 'dump')
     const res = await spawnAsync(
       t,
       process.execPath,
       [
-        join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
+        ...[...nodeArgs, join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts')],
         ...['--spec', join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')],
-        ...[
-          '--model',
-          'deepseek/deepseek-v4.1-flash-1017',
-          '--trials',
-          '1',
-          '--min-pass-rate',
-          '0.9',
-        ],
-        ...['--base-url', `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`],
-        ...['--credential-id', 'loopback-cred', '--dump-dir', dump],
+        ...['--trials', '1', '--min-pass-rate', '0.9', '--dump-dir', dump],
       ],
-      {
-        cwd: REPO_ROOT,
-        env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-        signal: t.signal,
-      },
+      { cwd: REPO_ROOT, env, signal: t.signal },
     )
     assert.equal(res.status, 1, res.stderr)
     assert.match(res.stderr, /is below --min-pass-rate 0\.9/)

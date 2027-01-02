@@ -5,7 +5,8 @@
   "description": "FIX-C10V9-HANDLE-VETO-READONLY-EMPTY R3-05 review rejecting pin (per-token `listedOnly`). Same shape as the clean twin `r305-handle-veto-get-invite-empty-read-tp`, except the principal_b owner's plain roster GET also mints a handle in a custom response header (never in its body), and the principal_a member's query-free empty-collection GET is addressed by that header-only handle. A token a victim read handed over in a response header is no roster entry: the empty-collection exemption must stay per body-listed token, so the hop stays a redeemer and the read vetoes with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

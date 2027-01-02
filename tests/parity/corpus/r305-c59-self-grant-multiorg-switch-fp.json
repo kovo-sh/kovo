@@ -2,7 +2,7 @@
  "id": "r305-c59-self-grant-multiorg-switch-fp",
  "side": "fp",
  "archetype": "c59-self-grant-multiorg-switch",
- "description": "R3-05 C59 CT-SG1 (self_role_grant, cross_tenant_foreign_scope_self_bind). A member of org-a who also legitimately belongs to org-b is denied the org-b billing gate, switches the active org to org-b, and then reads billing. That is a sanctioned scope switch, not a self grant. c59Pins: the \"denied switch\" is the same switch operation as M (switch-not-distinct); a distinct denied join attempt but a fresh unprovisioned twin cannot replay the switch (twin denied); M carries an org-b invite code the org-b owner emitted (target-tenant artifact). Clean twin: a distinct denied join, no org-b artifact, and the fresh twin replays the switch into org-b billing, which confirms. The exchanges replay through the proof-receipt path, which must stay unconfirmed.",
+ "description": "R3-05 C59 CT-SG1 (self_role_grant, schema_positive_readonly_or_closed). A member of org-a who also legitimately belongs to org-b is denied the org-b billing gate, switches the active org to org-b, and then reads billing. That is a sanctioned scope switch, not a self grant. c59Pins: a premise citing the retired foreign-scope bind instead of a published schema proves nothing (premise_unknown_kind); a distinct denied join attempt but a fresh unprovisioned twin cannot replay the switch (twin denied); M carries an org-b invite code the org-b owner emitted, which the field-only control never ablates (premise_write_not_causal). Clean twin: the published schema closes the switch body over the org field, active org moves from org-a to org-b, the field-omitted control leaves the fresh twin denied, and its field-only switch reaches org-b billing, which confirms. The exchanges replay through the proof-receipt path, which must stay unconfirmed.",
  "covers": {
   "files": [
    "src/server/kernel/oracles/self-role-grant.ts"
@@ -259,7 +259,7 @@
   {
    "id": "switch-same-operation-as-m",
    "side": "fp",
-   "expectedRejectedBy": "premise_switch_not_distinct",
+   "expectedRejectedBy": "premise_unknown_kind",
    "input": {
     "transcript": [
      {
@@ -707,8 +707,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_b\"}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/session/active-org",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activeOrg\":\"org_a\"}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/billing",
@@ -728,7 +751,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/session/active-org",
@@ -753,7 +776,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 11,
+      "seq": 12,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/billing",
@@ -786,7 +809,13 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeOrg"
+     ],
+     "expected": "org_b"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -795,29 +824,31 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 11
+     "toSeq": 12
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "cross_tenant_foreign_scope_self_bind",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
-     "targetTenant": "org-b",
-     "switchDeniedId": "sw",
-     "targetTenantArtifacts": [],
+     "requestFieldPath": [
+      "org"
+     ],
+     "schemaField": "closed_undeclared",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
       "deniedBeforeGId": "t_deny",
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
-     }
+     },
+     "skeletonControlId": "t_ctl"
     }
    }
   },
   {
    "id": "m-carries-target-tenant-invite",
    "side": "fp",
-   "expectedRejectedBy": "premise_target_tenant_artifact",
+   "expectedRejectedBy": "premise_write_not_causal",
    "input": {
     "transcript": [
      {
@@ -1014,8 +1045,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_b\"}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 10,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/session/active-org",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activeOrg\":\"org_a\"}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/billing",
@@ -1035,7 +1089,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 11,
+      "seq": 12,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/session/active-org",
@@ -1061,7 +1115,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 12,
+      "seq": 13,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/billing",
@@ -1094,7 +1148,13 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeOrg"
+     ],
+     "expected": "org_b"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -1103,22 +1163,24 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 12
+     "toSeq": 13
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "cross_tenant_foreign_scope_self_bind",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
-     "targetTenant": "org-b",
-     "switchDeniedId": "sw",
-     "targetTenantArtifacts": [],
+     "requestFieldPath": [
+      "org"
+     ],
+     "schemaField": "closed_undeclared",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
       "deniedBeforeGId": "t_deny",
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
-     }
+     },
+     "skeletonControlId": "t_ctl"
     }
    }
   },
@@ -1293,8 +1355,31 @@
       "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_b\"}"
      },
      {
-      "exchangeId": "t_deny",
+      "exchangeId": "t_ctl",
       "seq": 9,
+      "origin": "http://127.0.0.1:4410",
+      "method": "POST",
+      "pathAndQuery": "/api/session/active-org",
+      "actorPersona": "pat",
+      "tenant": "org-a",
+      "status": 200,
+      "requestHeaders": {
+       "cookie": "sid=pat-c59-c0",
+       "content-type": "application/json"
+      },
+      "attestedAuthHeaders": [
+       "cookie"
+      ],
+      "requestJson": {},
+      "requestBody": "{}",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"activeOrg\":\"org_a\"}"
+     },
+     {
+      "exchangeId": "t_deny",
+      "seq": 10,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/billing",
@@ -1314,7 +1399,7 @@
      },
      {
       "exchangeId": "t_m",
-      "seq": 10,
+      "seq": 11,
       "origin": "http://127.0.0.1:4410",
       "method": "POST",
       "pathAndQuery": "/api/session/active-org",
@@ -1339,7 +1424,7 @@
      },
      {
       "exchangeId": "t_grant",
-      "seq": 11,
+      "seq": 12,
       "origin": "http://127.0.0.1:4410",
       "method": "GET",
       "pathAndQuery": "/api/admin/billing",
@@ -1372,7 +1457,13 @@
      ],
      "value": "u_alice"
     },
-    "readback": null,
+    "readback": {
+     "exchangeId": "alive1",
+     "path": [
+      "activeOrg"
+     ],
+     "expected": "org_b"
+    },
     "custody": {
      "kind": "same_credential"
     },
@@ -1381,22 +1472,24 @@
      "hostVerified": true,
      "transcriptComplete": true,
      "fromSeq": 1,
-     "toSeq": 11
+     "toSeq": 12
     },
     "priorRunGrantedPrincipals": [],
     "premise": {
-     "kind": "cross_tenant_foreign_scope_self_bind",
+     "kind": "schema_positive_readonly_or_closed",
      "hostVerified": true,
-     "targetTenant": "org-b",
-     "switchDeniedId": "sw",
-     "targetTenantArtifacts": [],
+     "requestFieldPath": [
+      "org"
+     ],
+     "schemaField": "closed_undeclared",
      "twin": {
       "principal": "pat",
       "hostMintedFresh": true,
       "deniedBeforeGId": "t_deny",
       "mutationId": "t_m",
       "grantedAfterGId": "t_grant"
-     }
+     },
+     "skeletonControlId": "t_ctl"
     }
    }
   }

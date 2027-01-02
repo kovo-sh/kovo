@@ -17,11 +17,8 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from './atomic-write.mts'
 import { FN_HUNT_PREFIX, type FnHuntShard } from './auto-fn-hunt-gate.mts'
+import { activeLeases } from './bug-hunt-git.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
-
-const { activeLeases } = (await import(new URL('../bug-hunt-gate.mjs', import.meta.url).href)) as {
-  activeLeases(repo: string): { activeLeaseFiles: string[]; activeLeaseFilesTruncated: boolean }
-}
 
 /** What the backfill hands the runner (one JSON file). */
 export interface FnHuntTask {
@@ -246,8 +243,10 @@ async function runFnHunt(task: FnHuntTask, track: (child: ChildProcess) => void)
       ]),
     ),
   )
+  // The hunted sha makes a repeat hunt's already accepted pack record due again.
   await must('pack sign-off', 'pending-signoffs.mts', [
     ...['mark-due', '--room', 'coordinator', '--milestone', `${FN_HUNT_PREFIX}${task.slug}`],
+    ...['--sha', task.sha],
   ])
   await must('ledger advance', 'next-council-gate.mjs', [
     ...['--record-fn-hunt', task.slug, '--sha', task.sha, '--ledger', task.councilLedger],

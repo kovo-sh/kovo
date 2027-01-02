@@ -5,9 +5,9 @@
   "description": "An owner shares the object with the prober before the probe and no anonymous control was recorded: the early missing-anon-control exit must stay a reject, and recording that control later never clears the grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
-      "src/server/kernel/primitives/missing-control-unsat.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/primitives/missing-control-unsat.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,23 +1,35 @@
 /**
  * The wire anomalies the run's surface shows (`RunSurfaceAdapter` finds them): what one is, which differentials an
- * operation's answers hold, which posted anomalies the run's settled proves answer, and the lead text of one. A verdict
+ * operation's answers hold, and which handed-off anomalies the run's settled proves answer. A verdict
  * (`confirmed` / operation-scoped `not_applicable`, fed solely by `proveDispositionOf`) retires the anomalies in its
  * scope; a prove that settled nothing (a gap, a refused actor, a transient failure) retires nothing.
  */
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
-import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
-import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
+import { answersByBaseline, answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
+import {
+  carrierNamesOf,
+  isServedAnswer,
+  type SurfaceAnswer,
+  type SurfaceOperationRecord,
+} from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { operationPartsOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
-  resolveOracleRoute,
-  routeSettlesNonAuthz,
-} from '../../verify/coding-prove/prove-oracle-routing.ts'
+  operationPartsOf,
+  parseCanonicalOperationKey,
+  type CanonicalOperationKey,
+} from '../../core/url/lead-operation-key.ts'
+import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
+import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
+import { wasSent } from './method-sibling-frontier.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
+import type { SignInMountReader } from '../../core/http/prg-write-redirect.ts'
+import { actedBasisOf } from './acted-basis.ts'
+import { anonymousCarrierSplitsOf } from './anonymous-carrier-split.ts'
 
 export type WireAnomalyKind =
   | StatusSplitKind
@@ -57,13 +69,22 @@ export interface WireAnomaly {
  */
 export type StatusSplitKind = 'authentication_split' | 'principal_split'
 
-export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write'
+/** The anonymous write facts are shown in the round notes only. `anon_prg_write`: carried out, and answered by Post/Redirect/Get. */
+export type RouteLedgerFactKind =
+  | StatusSplitKind
+  | 'multi_persona_write'
+  | 'anon_2xx_write'
+  | 'anon_prg_write'
 
-/** The first sighting per status bucket (`2xx`, `4xx`, ...); a split when two or more. */
+/** A GraphQL `2xx` that served no field asked for is an answer of its own kind, never the bucket of a served one. */
+const answerBucketOf = (a: SurfaceAnswer): string =>
+  a.graphqlErrors?.kind === 'refused' ? 'graphql_refused' : statusBucketOf(a.status)
+
+/** The first sighting per answer bucket (`2xx`, `4xx`, ...); a split when two or more. */
 function firstPerBucket(sightings: readonly SurfaceAnswer[]): SurfaceAnswer[] {
   const byBucket = new Map<string, SurfaceAnswer>()
   for (const s of sightings) {
-    const bucket = statusBucketOf(s.status)
+    const bucket = answerBucketOf(s)
     if (!byBucket.has(bucket)) byBucket.set(bucket, s)
   }
   return [...byBucket.values()]
@@ -90,22 +111,13 @@ function statusSplitsOf(
   ].filter(({ split }) => split.length >= 2)
 }
 
-/** What a confirmation answers: who may reach the operation, or another defect of it (injection, header, redirect). */
-type SettledFamily = 'access_control' | 'non_authz'
-
-/** An oracle no route names proves nothing about access, so it is not read as an access-control one. */
-function settledFamilyOf(oracle: string): SettledFamily {
-  const route = resolveOracleRoute(oracle)
-  return route !== null && !routeSettlesNonAuthz(route) ? 'access_control' : 'non_authz'
-}
-
 /**
  * Which confirmations retire an anomaly (and keep it from posting). One oracle's `not_applicable` says nothing about the
  * others, so it retires none.
  */
 type AnomalyRetirement =
   | { readonly kind: 'any_confirmation' }
-  | { readonly kind: 'confirmation_of'; readonly family: 'access_control' }
+  | { readonly kind: 'confirmation_of'; readonly family: ProofFamily }
   | { readonly kind: 'never' }
 
 /**
@@ -113,9 +125,9 @@ type AnomalyRetirement =
  * confirmation shows an unexplored template was explored; a host canary that crossed principals is never answered.
  */
 const ANOMALY_RETIREMENT = {
-  authentication_split: { kind: 'confirmation_of', family: 'access_control' },
-  principal_split: { kind: 'confirmation_of', family: 'access_control' },
-  multi_persona_write: { kind: 'confirmation_of', family: 'access_control' },
+  authentication_split: { kind: 'confirmation_of', family: 'authz' },
+  principal_split: { kind: 'confirmation_of', family: 'authz' },
+  multi_persona_write: { kind: 'confirmation_of', family: 'authz' },
   unexplored_template: { kind: 'any_confirmation' },
   foreign_canary: { kind: 'never' },
   redirect_canary: { kind: 'never' },
@@ -125,16 +137,16 @@ const ANOMALY_RETIREMENT = {
 /** The verdict one oracle settled an operation with (`settlesOperation`), and what that oracle's verdicts answer. */
 interface SettledVerdict {
   readonly verdict: 'confirmed' | 'not_applicable'
-  readonly family: SettledFamily
+  readonly families: readonly ProofFamily[]
 }
 
-function retiredBy(kind: WireAnomalyKind, { verdict, family }: SettledVerdict): boolean {
+function retiredBy(kind: WireAnomalyKind, { verdict, families }: SettledVerdict): boolean {
   const r: AnomalyRetirement = ANOMALY_RETIREMENT[kind]
   switch (r.kind) {
     case 'any_confirmation':
       return verdict === 'confirmed'
     case 'confirmation_of':
-      return verdict === 'confirmed' && family === r.family
+      return verdict === 'confirmed' && families.includes(r.family)
     case 'never':
       return false
     default:
@@ -151,12 +163,15 @@ interface PlacedOperation {
 const anomalyKeyOf = (kind: WireAnomalyKind, at: PlacedOperation): string =>
   `${kind} ${at.origin} ${at.route}`
 
-/** Whether two placed operations are one: origin, method, dispatch and protocol op exact, templates matching. */
+/** Whether two placed operations are one: origin, method, template, dispatch and protocol op exact. */
 function sameOperation(a: PlacedOperation, b: PlacedOperation): boolean {
-  const [x, y] = [operationPartsOf(a.route), operationPartsOf(b.route)]
+  // A verdict's operation names no REST action (`?command=`), so it answers every action on its path, as a lead's does.
+  const [x, y] = [a.route, b.route].map(parseCanonicalOperationKey)
+  if (!x || !y) return false
+  const [p, q] = [operationPartsOf(x), operationPartsOf(y)]
   return (
-    x.opId === y.opId &&
-    x.dispatch === y.dispatch &&
+    p.opId === q.opId &&
+    p.dispatch === q.dispatch &&
     operationMatchesLeadRoute(a, { origin: b.origin, operationKey: b.route })
   )
 }
@@ -165,7 +180,43 @@ function sameOperation(a: PlacedOperation, b: PlacedOperation): boolean {
 interface AnomalyState {
   readonly kind: WireAnomalyKind
   readonly at: PlacedOperation
+  /** `WireAnomaly.exchangeIds` as it was handed off. */
+  readonly exchangeIds: readonly string[]
   retired: boolean
+}
+
+/** A handed-off anomaly no settled verdict retired, as `kovo-board open` lists it. */
+export type OpenWireAnomaly = PlacedOperation & Pick<WireAnomaly, 'kind' | 'exchangeIds'>
+
+/**
+ * Whether a read was served to somebody signed out for what they asked, not for what they presented: no signed-out request
+ * that left a carrier of the served one out was refused in the same universe. An unknown footprint shows nothing left out.
+ */
+function isPublicRead({ identity, answers }: SurfaceOperationRecord): boolean {
+  if (isStateChangingMethod(identity.operation.method)) return false
+  const anonymous = answers.filter(a => !a.authenticated)
+  const refusedWithLess = new Set(anonymousCarrierSplitsOf(anonymous).map(s => s.servedBy))
+  return anonymous.some(a => isServedAnswer(a) && !refusedWithLess.has(a))
+}
+
+/** Whether an unretired anomaly still says something of its operation that the open work should show. */
+function isOpenOn(kind: WireAnomalyKind, o: SurfaceOperationRecord): boolean {
+  switch (kind) {
+    case 'authentication_split':
+    case 'principal_split':
+      return !isPublicRead(o)
+    // A write two personas carried out is no read, and a canary that crossed principals stays one whoever else is served.
+    case 'multi_persona_write':
+    case 'foreign_canary':
+    case 'redirect_canary':
+    case 'vertical_canary':
+      return true
+    case 'unexplored_template':
+      // Answered by the first request sent there. A browser frame alone does not say whether a read is public.
+      return isStateChangingMethod(o.identity.operation.method) && !wasSent(o)
+    default:
+      return assertNever(kind, 'WireAnomalyKind')
+  }
 }
 
 /** Run-scoped settlement state of one `RunSurfaceAdapter` (disposed with it). */
@@ -180,7 +231,7 @@ export class RouteLedgerSettlement {
   private readonly counter: (name: string) => void
   private readonly target: CanonicalOrigin
 
-  /** `target`: the origin of a verdict whose probe attests none (a bare `--op "METHOD /path"` names the target). */
+  /** `target`: the origin of a verdict whose probe attests none. */
   constructor(target: CanonicalOrigin, counter: (name: string) => void) {
     this.target = target
     this.counter = counter
@@ -193,7 +244,7 @@ export class RouteLedgerSettlement {
     const at = { origin: d.origin ?? this.target, route }
     const key = `${at.origin} ${route}`
     const verdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
-    const settled: SettledVerdict = { verdict, family: settledFamilyOf(oracle) }
+    const settled: SettledVerdict = { verdict, families: proofFamiliesOf(oracle) }
     const { oracles } = this.settledOps.get(key) ?? { oracles: new Map<string, SettledVerdict>() }
     this.settledOps.set(key, { at, oracles })
     // A later confirmation still upgrades the same oracle's `not_applicable`; it is never downgraded.
@@ -212,8 +263,19 @@ export class RouteLedgerSettlement {
     return this.anomalies.has(anomalyKeyOf(kind, at))
   }
 
+  /** The unretired anomalies on `operations`, hand-off order, without the status splits of a public read ({@link isOpenOn}). */
+  openOn(operations: readonly SurfaceOperationRecord[]): readonly OpenWireAnomaly[] {
+    const byPlace = new Map(
+      operations.map(o => [`${o.identity.origin} ${o.identity.operation.key}`, o]),
+    )
+    return [...this.anomalies.values()].flatMap(({ kind, at, exchangeIds, retired }) => {
+      const o = byPlace.get(`${at.origin} ${at.route}`)
+      return retired || o === undefined || !isOpenOn(kind, o) ? [] : [{ ...at, kind, exchangeIds }]
+    })
+  }
+
   /** Whether an anomaly is new and no settled verdict in its scope already answered it (then it is recorded). */
-  admit(kind: WireAnomalyKind, at: PlacedOperation): boolean {
+  admit(kind: WireAnomalyKind, at: PlacedOperation, exchangeIds: readonly string[]): boolean {
     const key = anomalyKeyOf(kind, at)
     if (this.anomalies.has(key)) return false
     const settled = [...this.settledOps.values()].some(
@@ -223,67 +285,101 @@ export class RouteLedgerSettlement {
       this.counter('wire_lead.settled_before_post')
       return false
     }
-    this.anomalies.set(key, { kind, at, retired: false })
+    this.anomalies.set(key, { kind, at, exchangeIds, retired: false })
     return true
   }
 }
 
-/** The `2xx` answers of a state-changing operation when two or more personas drew one (`null` otherwise). */
+/**
+ * The answers of a state-changing operation that carried it out (`2xx`, or Post/Redirect/Get) when two or more personas drew
+ * one (`null` otherwise).
+ */
 function multiPersonaWritesOf(
   { operation }: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
+  observedMounts: readonly string[],
 ): SurfaceAnswer[] | null {
   if (personaCount < 2 || !isStateChangingMethod(operation.method)) return null
-  const writes = answers.filter(s => statusBucketOf(s.status) === '2xx')
+  const writes = answers.filter(a => {
+    const { kind } = actedBasisOf(a, operation, observedMounts)
+    return kind === 'served_2xx' || kind === 'prg_write_3xx'
+  })
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
 }
 
-/** One differential, the answers it rests on, and the universe that drew every one of them. */
+/** One differential, the answers it rests on, and the universe (or shared start, `answersByBaseline`) that drew them all. */
 export interface OperationDifferential {
   readonly kind: RouteLedgerFactKind
   readonly universe: string
   readonly sightings: readonly SurfaceAnswer[]
 }
 
-/** Every differential an operation's answers hold within one attested universe (`answersByUniverse`), never across two. */
+/**
+ * Every differential an operation's answers hold. A status split needs answers that met the same records, so it stays within
+ * one attested universe (`answersByUniverse`): a record one fork created is a plain `404` in the next. A write two personas
+ * carried out needs no shared record, so it also joins the forks of one `S_0` (`answersByBaseline`). `mountsOn`: the
+ * mounts seen on an origin.
+ */
 export function differentialsOf(
   identity: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
+  mountsOn: SignInMountReader,
 ): OperationDifferential[] {
-  return [...answersByUniverse(answers)].flatMap(([universe, drawn]) => {
-    const writes = multiPersonaWritesOf(identity, drawn, personaCount)
-    return [
-      ...statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
-      ...(writes === null
-        ? []
-        : [{ kind: 'multi_persona_write' as const, universe, sightings: writes }]),
-    ]
+  const byUniverse = [...answersByUniverse(answers)]
+  const splits = byUniverse.flatMap(([universe, drawn]) =>
+    statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
+  )
+  const writes = [...answersByBaseline(answers)].flatMap(([universe, drawn]) => {
+    const sightings = multiPersonaWritesOf(identity, drawn, personaCount, mountsOn(identity.origin))
+    return sightings === null ? [] : [{ kind: 'multi_persona_write' as const, universe, sightings }]
   })
-}
-
-/** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */
-export function renderSighting(s: SurfaceAnswer): string {
-  const auth = s.authenticated ? 'auth' : 'unauth'
-  const to = s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`
-  return `${s.persona}:${auth} ${s.status}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`
+  if (!isStateChangingMethod(identity.operation.method)) return [...splits, ...writes]
+  const anonymousWrites = byUniverse.flatMap(([universe, drawn]) => {
+    const anonymous = drawn.filter(
+      a => !a.authenticated && canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA,
+    )
+    const isPrg = (a: SurfaceAnswer): boolean =>
+      actedBasisOf(a, identity.operation, mountsOn(identity.origin)).kind === 'prg_write_3xx'
+    const served = anonymous.filter(a => statusBucketOf(a.status) === '2xx')
+    return [
+      { kind: 'anon_2xx_write' as const, universe, sightings: served },
+      { kind: 'anon_prg_write' as const, universe, sightings: anonymous.filter(isPrg) },
+    ].filter(({ sightings }) => sightings.length > 0)
+  })
+  return [...splits, ...writes, ...anonymousWrites]
 }
 
 /**
- * The host-authored board lead text of one anomaly: kind, route, serving origin, raw detail, the exchange ids it rests on
- * and the replay handle (`--from w<N>:r<M>`, the worker round that showed it, or the browser capture line).
+ * `persona:auth|unauth[(carriers)] status worker:round ex=<id>`: one sighting with its attested auth tag, and the names of
+ * what a signed-out one presented: without them a refused bare request and a served keyed one read alike.
  */
-export function renderWireAnomaly(a: WireAnomaly): string {
-  const head =
-    `[wire_fact ${a.kind}] ${a.route} · origin=${a.servedBy.origin} · ${a.detail} · ` +
-    `exchanges=${a.exchangeIds.join(',')}`
-  switch (a.origin.kind) {
-    case 'round':
-      return `${head} · round ${a.origin.workerId}:${a.origin.roundId} · a proof replays it with --from ${a.origin.workerId}:${a.origin.roundId}`
-    case 'browser':
-      return `${head} · capture ${a.origin.visit}#L${a.origin.line} (never sent by an explore round)`
+export function renderSighting(s: SurfaceAnswer): string {
+  const sent = s.anonymousCarriers === undefined ? [] : carrierNamesOf(s.anonymousCarriers)
+  const presented = sent.length === 0 ? '' : `(${sent.join('+')})`
+  const auth = s.authenticated ? 'auth' : `unauth${presented}`
+  const to = s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`
+  const errors = s.graphqlErrors?.kind === 'refused' ? '(graphql_errors)' : ''
+  return `${s.persona}:${auth} ${s.status}${errors}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`
+}
+
+/**
+ * Whether an anomaly shows the wire serving what a lead may claim. A status split is the denial an acquittal cites, and a
+ * browser `unexplored_template` is a coverage fact: neither contests a refutation.
+ */
+export function servedAnomalously(kind: WireAnomalyKind): boolean {
+  switch (kind) {
+    case 'multi_persona_write':
+    case 'foreign_canary':
+    case 'redirect_canary':
+    case 'vertical_canary':
+      return true
+    case 'authentication_split':
+    case 'principal_split':
+    case 'unexplored_template':
+      return false
     default:
-      return assertNever(a.origin, 'WireAnomalyOrigin')
+      return assertNever(kind, 'WireAnomalyKind')
   }
 }

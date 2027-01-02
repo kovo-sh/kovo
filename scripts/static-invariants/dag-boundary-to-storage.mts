@@ -1,7 +1,7 @@
 /**
  * Boundary -> storage DAG (Council 15 Phase 2B), static half of `tests/dag-boundary-to-storage.test.ts` (the
  * compile-time port contract and the vault-scoped persona reads stay there): boundary modules (persona custody/auth,
- * the canary broker, broker session isolation, tier-3 approval grants) name the storage facade only through the
+ * the canary broker, broker session isolation) name the storage facade only through the
  * structural `core/ports/boundary-storage.ts` views, never a `storage` module (value or type-only; the residual
  * value-edge pin is empty), and that port is a `core` module importing only shared/core.
  */
@@ -9,11 +9,14 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const PORT = 'src/server/core/ports/boundary-storage.ts'
 const FAMILIES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['src/server/boundary/auth', /^(?:browser-session-auth|persona-auth)[\w-]*\.ts$/],
+  [
+    'src/server/boundary/auth',
+    /^(?:browser-session-auth|broker-session-keys|persona-auth)[\w-]*\.ts$/,
+  ],
   ['src/server/boundary/custody', /^vault[\w-]*\.ts$/],
   ['src/server/boundary/transport', /^canary-broker[\w-]*\.ts$/],
 ]
-const SINGLES = ['src/server/broker-session-isolation.ts', 'src/server/tier3-approval.ts'] as const
+const SESSION_ISOLATION = 'src/server/broker-session-isolation.ts'
 /** The split families are discovered, not listed: a collapse back to a few files is drift. */
 const MIN_FILES = 20
 const LEAF_FAMILIES = {
@@ -35,7 +38,7 @@ export const invariant: RepoInvariant = {
           .filter(n => re.test(n))
           .map(n => `${dir}/${n}`),
       ),
-      ...SINGLES,
+      SESSION_ISOLATION,
     ]
     if (files.length < MIN_FILES)
       out.push(`expected >= ${MIN_FILES} boundary files, got ${files.length}`)
@@ -57,13 +60,12 @@ export const invariant: RepoInvariant = {
     clean: {
       ...LEAF_FAMILIES,
       ...Object.fromEntries(
-        Array.from({ length: 16 }, (_, i) => [
+        Array.from({ length: 17 }, (_, i) => [
           `src/server/boundary/custody/vault-part${i}.ts`,
           "import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'\nexport type S = BoundaryStore\n",
         ]),
       ),
-      [SINGLES[0]]: 'export const iso = 1\n',
-      [SINGLES[1]]: 'export const grant = 1\n',
+      [SESSION_ISOLATION]: 'export const iso = 1\n',
       [PORT]: 'export type BoundaryStore = { id: string }\n',
     },
     violating: {
@@ -71,8 +73,7 @@ export const invariant: RepoInvariant = {
       'src/server/boundary/custody/vault.ts':
         "import type { Run } from '../../storage/runs.ts'\nexport type R = Run\n",
       'src/server/storage/runs.ts': 'export type Run = 1\n',
-      [SINGLES[0]]: 'export const iso = 1\n',
-      [SINGLES[1]]: "import { runs } from './storage/repos.ts'\nexport const g = runs\n",
+      [SESSION_ISOLATION]: "import { runs } from './storage/repos.ts'\nexport const g = runs\n",
       'src/server/storage/repos.ts': 'export const runs = 1\n',
       [PORT]: "import { Store } from '../../store.ts'\nexport const S = Store\n",
       'src/server/store.ts': 'export const Store = 1\n',

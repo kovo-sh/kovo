@@ -102,7 +102,7 @@ function roundEx(
 }
 
 async function settle(twin: Twin) {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => CUSTODY[k] ?? [] })
+  const ledger = new LiveRoleDenialLedger({})
   const factSeq = new Map<string, number>()
   const live = (id: string, who: string, o: Partial<LiveRoleDenialExchange>) => {
     factSeq.set(id, factSeq.size + 1)
@@ -167,17 +167,11 @@ async function settle(twin: Twin) {
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: infoOf,
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses,
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: (k: string) => void counters.set(k, (counters.get(k) ?? 0) + 1),
       hostOrder: sequentialRoundHostOrder(() => round),
-      factLogSeqOf: id => {
-        const hop = round.find(e => e.exchangeId === id)
-        return hop ? 1_000 + hop.seq : (factSeq.get(id) ?? null)
-      },
-      memberAlive: { kind: 'unavailable', reason: 'test_ledger_alive' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,

@@ -29,7 +29,8 @@ import {
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -73,6 +74,7 @@ describe('per-database database_unverified scoping', () => {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const conn = (file: string, container: string): DbConnection => ({
@@ -139,6 +141,7 @@ function engine(dbFile: string): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: sqliteFiles(['/srv/app/lab.db']),
     readSession: HERMETIC_READS,
   }
 }

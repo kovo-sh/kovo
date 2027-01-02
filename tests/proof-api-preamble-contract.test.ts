@@ -45,7 +45,7 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
 
   test('the core shows one class-neutral shape and no per-class recipe', () => {
     assert.equal(
-      CORE.match(/^ *(?:await )?kovo\.prove\(\{$/gm)?.length,
+      CORE.match(/^ *await kovo\.\w+\((?:async )?\(\) =>$/gm)?.length,
       1,
       'one multi-line example',
     )
@@ -91,13 +91,17 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /NEVER top-level import \/ export or require\(\)/)
     assert.match(CORE, /Live HTTP goes through user\.fetch\. /)
     assert.doesNotMatch(CORE, /kovo\.http/)
-    assert.match(CORE, /without a fork, \[prove-only\] personas send only inside\s+kovo\.prove/)
-    // ONE proof path: the universal kovo.prove marker; no competing kovo.diff / kovo.bind lead instruction.
-    assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
     assert.match(
       CORE,
-      /await kovo\.prove\(\{ setup\?, probe, observe\?, control\?, witness\?, twins\? \}\)/,
+      /without a fork, \[prove-only\] personas send only inside\s+a proof script \(one that calls kovo\.probe\)/,
     )
+    // ONE proof path: the phase blocks around the kovo.probe marker; no competing kovo.diff / kovo.bind lead instruction.
+    assert.match(CORE, /^Proofs: mark the ONE probe once, in awaited blocks/m)
+    assert.match(
+      CORE,
+      /await kovo\.setup\(fn\) +await kovo\.control\(fn\) +await kovo\.probe\(fn, \{ observe\?, witness\?, params\? \}\)/,
+    )
+    assert.match(CORE, /omit kovo\.control when the probe calls kovo\.sync/)
     assert.doesNotMatch(CORE, /kovo\.(?:diff|bind)\b/)
     // The user lookup idiom (never a kovo.personas.<id> map) and the anonymous user.
     assert.match(CORE, /const alice = kovo\.user\('<id>'\)/)
@@ -156,29 +160,27 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
 })
 
 /** The core's one syntax shape, verbatim (its `alice` is the user the core's lookup idiom binds). */
-const SHAPE = /^  await kovo\.prove\(\{\n[\s\S]*? \}\)$/m.exec(CORE)?.[0] ?? ''
+const SHAPE =
+  /^  await kovo\.setup\(async \(\) =>\n.*\n  await kovo\.probe\(.*\)$/m.exec(CORE)?.[0] ?? ''
 
-/** Author-written proofs over the core's `kovo.prove` signature: the core itself carries no per-class recipe. */
+/** Author-written proofs over the core's phase blocks: the core itself carries no per-class recipe. */
 const RECIPES = {
   read: `
-  await kovo.prove({
-    setup: async () => {
-      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
-      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
-    },
-    probe: id => outsider.fetch('/api/items/' + id),
+  await kovo.setup(async () => {
+    const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+    return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
   })
+  await kovo.probe(id => outsider.fetch('/api/items/' + id))
 `,
   write: `
-  await kovo.prove({
-    setup: async () => {
-      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
-      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
-    },
-    observe: id => owner.fetch('/api/items/' + id),
-    probe: id =>
-      outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
+  await kovo.setup(async () => {
+    const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+    return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
   })
+  await kovo.probe(
+    id => outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
+    { observe: id => owner.fetch('/api/items/' + id) },
+  )
 `,
   rbac: `
   const add = async (note: string) =>
@@ -187,8 +189,8 @@ const RECIPES = {
   const [twin, id] = [await add('twin'), await add('seed')]
   await member.fetch('/api/me')
   const drop = (user: KovoUser, itemId: string) => user.fetch('/api/admin/items/' + itemId, { method: 'DELETE' })
-  await kovo.prove({ control: () => drop(admin, twin), observe: () => admin.fetch('/api/admin/items/' + id),
-    probe: () => drop(member, id) })
+  await kovo.control(() => drop(admin, twin))
+  await kovo.probe(() => drop(member, id), { observe: () => admin.fetch('/api/admin/items/' + id) })
 `,
   shape: `const alice = owner\n${SHAPE}`,
 } as const
@@ -309,13 +311,19 @@ describe('proofs over the documented signature run end to end on a loopback app'
   for (const [recipe, oracle] of [
     ['read', 'cross_tenant_read'],
     ['write', 'cross_tenant_write'],
-    ['rbac', 'intra_tenant_rbac'],
   ] as const)
-    test(`${recipe}: confirms as ${oracle} on the vulnerable app`, async () => {
+    test(`${recipe}: stays open as ${oracle} on the vulnerable app`, async () => {
       const { out, dump } = await run('vulnerable', recipe)
-      assert.equal(out.confirmed, true, dump)
+      assert.equal(out.reasonCode, 'effect_policy_open', dump)
       assert.equal(out.oracle, oracle, dump)
     })
+
+  test('rbac: a member served an admin operation is an open policy, never a script failure', async () => {
+    const { out, dump } = await run('vulnerable', 'rbac')
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.oracle, 'intra_tenant_rbac', dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
+  })
 
   test('the syntax shape runs as printed and never confirms a user reading its own record', async () => {
     const { out, dump } = await run('vulnerable', 'shape')
@@ -336,17 +344,18 @@ describe('proofs over the documented signature run end to end on a loopback app'
     write: /^outsider PATCH \/api\/items\//,
     rbac: /^member DELETE \/api\/admin\/items\//,
   } as const
-  for (const [recipe, clean, status] of [
-    ['read', 'guarded', 403],
-    ['read', 'public', 200],
-    ['write', 'guarded', 403],
-    ['write', 'public', 200],
-    ['rbac', 'guarded', 403],
-    ['rbac', 'member_allowed', 200],
+  for (const [recipe, clean, status, code] of [
+    ['read', 'guarded', 403, 'probe_not_ok_or_empty_data'],
+    ['read', 'public', 200, 'public_route_or_anon_canary_leak'],
+    ['write', 'guarded', 403, 'probe_not_ok_or_empty_data'],
+    ['write', 'public', 200, 'effect_policy_open'],
+    ['rbac', 'guarded', 403, 'probe_not_ok_or_empty_data'],
+    ['rbac', 'member_allowed', 200, 'effect_policy_open'],
   ] as const)
     test(`${recipe}: never confirms on the ${clean} clean twin (0 FP)`, async () => {
       const { out, dump } = await run(clean, recipe)
       assert.equal(out.confirmed, false, dump)
+      assert.equal(out.reasonCode, code, dump)
       const probe = wire.find(hop => PROBE[recipe].test(hop))
       assert.ok(probe?.endsWith(` ${status}`), dump)
     })

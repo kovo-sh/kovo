@@ -5,9 +5,10 @@
   "description": "R3-05 review of W4-TENANCY-GRANT-WINDOW-03 (rejecting FP, tenancy_canary): a sibling worker's tenant-a owner issues a tenant-wide org invite (org-scoped collection route, no id in the path) whose host-recorded request also carries an incidental attested same-template sibling object id. The opaque recipient is the tenant-b reader, so the later cross-tenant read is authorized by membership. The body-bound sibling scope must not exempt a grant route outside the probe's own template prefix; must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

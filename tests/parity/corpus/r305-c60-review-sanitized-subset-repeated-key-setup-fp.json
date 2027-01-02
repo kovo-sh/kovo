@@ -5,8 +5,9 @@
   "description": "Clean twin (R3-05 review of the C60 EvidenceView migration of cross_tenant_read_sanitized_subset): the same designed share-by-clone as r305-c60-sanitized-subset-truncated-walk-fp, but principal_b's raw-wire setup body repeats one owner-secret key (a shadowed value first, the folded value later). The view reports the repeated key as a contradicted reading, yet the derived clone blanks the owner secrets under either reading, so the post-verdict veto must still reject cross_tenant_read_sanitized_subset: an ambiguous attested setup body never drops the veto and turns the designed projection into a confirmed cross-tenant read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

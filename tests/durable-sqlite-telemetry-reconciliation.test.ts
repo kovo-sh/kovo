@@ -10,20 +10,15 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { newProject, newRun } from '../src/domain.ts'
 import {
   LLM_COUNTERS,
   LLM_FINISH_COUNTERS,
   LLM_STALL_COUNTERS,
 } from '../src/server/core/ports/llm-telemetry.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import {
   disposeRunTokenTelemetry,
   lookupRunTokenTelemetry,
@@ -31,69 +26,17 @@ import {
   recordTurnContext,
   runLlmTelemetryCounters,
 } from '../src/server/runtime/llm/token-telemetry.ts'
-import { Store } from '../src/server/store.ts'
 import { measuredRunTelemetry } from './helpers/run-telemetry.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
 
 const TARGET = 'http://app.test'
 const FLUSH_EVENT = 'v9.option7.llm_telemetry'
 
-function tempDir(t: TestContext, prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
-
-function openStoreRun(t: TestContext): { store: Store; dir: string; runId: string } {
-  const dir = tempDir(t, 'kovo-durable-telemetry-')
-  const store = new Store(dir)
-  t.after(() => store.close())
-  const project = store.createProject(
-    newProject.parse({
-      requestId: randomUUID(),
-      name: 'Telemetry',
-      environment: 'public',
-      seeds: ['https://app.example.test'],
-    }),
-  )
-  const run = store.createRun(
-    newRun.parse({
-      requestId: randomUUID(),
-      projectId: project.id,
-      goal: 'Reconcile telemetry',
-      capabilityTier: 1,
-    }),
-  )
+/** The live seam of a stored run, and the folder of its `kovo.sqlite`. */
+function openScan(t: TestContext) {
+  const { seam, run, stored } = realScanSeam(t, { origins: [TARGET] })
   t.after(() => disposeRunTokenTelemetry(run.id))
-  return { store, dir, runId: run.id }
-}
-
-/** The minimal live seam the bridge binds, its run events routed to `event` (a real Store or a failing writer). */
-function bridgeSeam(
-  t: TestContext,
-  event: V9Option7ExecutionSeam['storage']['event'],
-): V9Option7ExecutionSeam {
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    storage: {
-      event,
-      listEndpoints: () => [],
-      run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
-    },
-    frontierStore: NO_FRONTIER_STORE,
-    getMetrics: ZERO_SEAM_METRICS,
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
-    v9Llm: null,
-    browser: null,
-    allowedOrigins: [TARGET],
-    swarmRuntime: {
-      persistSwarmLead: () => {},
-      factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
-    },
-    transcript: { directory: tempDir(t, 'kovo-durable-telemetry-tx-'), sessionId: 'session-1' },
-  }
-  return seam as unknown as V9Option7ExecutionSeam
+  return { seam, stored, dir: stored.store.directory, runId: run.id }
 }
 
 function flushEvents(dir: string, runId: string): Record<string, unknown>[] {
@@ -205,12 +148,9 @@ describe('RunTelemetryLookup + single cache-rate denominator', () => {
 
 describe('seam bridge close(): durable 20-counter flush into kovo.sqlite', () => {
   it('flushes all 20 canonical counters, reconciled exactly with the measured summary', async t => {
-    const { store, dir, runId } = openStoreRun(t)
+    const { seam, dir, runId } = openScan(t)
     recordMixedUsage(runId)
-    const bridge = buildCodingSwarmRuntimeFromSeam(
-      bridgeSeam(t, (...args) => store.event(...args)),
-      { id: runId },
-    )
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: runId })
     const { counters: bridgeCounters } = await bridge.close()
     await bridge.close() // idempotent: one flush
     assert.equal(bridgeCounters['telemetry.llm_flush_measured'], 1)
@@ -269,29 +209,21 @@ describe('seam bridge close(): durable 20-counter flush into kovo.sqlite', () =>
   })
 
   it('a run with no provider telemetry flushes an explicit unavailable record, never zero counters', async t => {
-    const { store, dir, runId } = openStoreRun(t)
-    const bridge = buildCodingSwarmRuntimeFromSeam(
-      bridgeSeam(t, (...args) => store.event(...args)),
-      { id: runId },
-    )
+    const { seam, dir, runId } = openScan(t)
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: runId })
     const { counters } = await bridge.close()
     assert.equal(counters['telemetry.llm_flush_unavailable'], 1)
     assert.deepEqual(flushEvents(dir, runId), [{ kind: 'unavailable', reason: 'not_tracked' }])
   })
 
   it('a failed flush write is counted on the bridge counters, never swallowed', async t => {
-    const runId = `flush-fail-${randomUUID()}`
-    t.after(() => disposeRunTokenTelemetry(runId))
+    const { seam, stored, runId } = openScan(t)
     recordProviderUsageTelemetry({ runId, inputTokens: 10, outputTokens: 1 })
-    const bridge = buildCodingSwarmRuntimeFromSeam(
-      bridgeSeam(t, (_runId, kind) => {
-        if (kind === FLUSH_EVENT) throw new Error('disk full')
-        return undefined
-      }),
-      { id: runId },
-    )
+    const refused = stored.refuseEvents(FLUSH_EVENT)
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: runId })
     const { counters } = await bridge.close()
     assert.equal(counters['telemetry.llm_flush_failed'], 1)
     assert.equal(counters['telemetry.llm_flush_measured'], undefined)
+    assert.equal(refused(), 1)
   })
 })

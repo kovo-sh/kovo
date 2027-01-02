@@ -81,6 +81,7 @@ const CALLER_TONE: Record<string, PatchTagTone> = {
 const RETEST_PATCH_TONE: Record<string, PatchTagTone> = {
   reproduced: 'danger',
   fixed: 'ok',
+  inconclusive: 'neutral',
   skipped: 'neutral',
 }
 

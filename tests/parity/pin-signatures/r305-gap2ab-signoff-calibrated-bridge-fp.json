@@ -1,4 +1,4 @@
 {
   "id": "r305-gap2ab-signoff-calibrated-bridge-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:calibration_after_probe+causal_effect_unwitnessed:calibration_entity_unbound+causal_effect_unwitnessed:calibration_no_transition+causal_effect_unwitnessed:calibration_not_owner+causal_effect_unwitnessed:calibration_value_mismatch+causal_effect_unwitnessed:effect_entity_regranted+causal_effect_unwitnessed:no_transition+causal_effect_unwitnessed:probe_form_unbound+causal_effect_unwitnessed:readback_unstable+causal_effect_unwitnessed:submitter_body_unbound"
 }

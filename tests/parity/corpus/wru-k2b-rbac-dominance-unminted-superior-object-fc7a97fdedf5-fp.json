@@ -5,9 +5,7 @@
   "description": "WRU-K2b rejecting clean-twin FP pin (R3-05 post-merge review fc7a97fdedf5). The steward's document was created before the transcript began, so no exchange mints it: every request on it reads an unbound subject (`no_minted_subject`). Its full audit is owner-only: the curator is forbidden it as a non-owner, never as a lower role. An unbound reading never proves a request object-free (an object minted off-transcript reads the same), so the separating pair never orders the opaque roles; the curator's permitted history read is no BFLA. Positive-polarity dominance must fail closed on the unreadable owner.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

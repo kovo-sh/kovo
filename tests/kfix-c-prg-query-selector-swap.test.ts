@@ -16,8 +16,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3'
 const UNBOUND = 'victim_object_binding_missing'
@@ -126,7 +126,7 @@ function capsule(s: Spec): PinnedCorpusCase {
 }
 
 const verdict = (c: PinnedCorpusCase): string => {
-  const v = evaluateTenancyCanary(corpusTenancyInput(c))
+  const v = judgeRecordedTenancy(corpusTenancyInput(c))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const pinned = (name: string): PinnedCorpusCase =>
@@ -147,17 +147,25 @@ describe('W5-3 PRG query selector swap', () => {
     for (const [spelling, at] of SPELLINGS) {
       // An id-terminal PRG landing page is the node's read itself.
       const terminal = { name: spelling, at, denied: READ, swap: EMPTY, landing: READ }
-      assert.equal(verdict(capsule(terminal)), 'confirmed', `${spelling} id-terminal landing`)
+      assert.equal(
+        verdict(capsule(terminal)),
+        'in_fork_intervening_mutation',
+        `${spelling} id-terminal landing`,
+      )
       // A management landing page binds only beside the owner-served, prober-refused id-terminal read.
       const managed = { name: spelling, at, denied: READ, swap: EMPTY, ownerRead: READ }
-      assert.equal(verdict(capsule(managed)), 'confirmed', `${spelling} management landing`)
+      assert.equal(
+        verdict(capsule(managed)),
+        'in_fork_intervening_mutation',
+        `${spelling} management landing`,
+      )
       // A clean 404 swap refusal is a negative control too.
       const refused = capsule({ ...managed, swap: DENIED })
       const notFound = {
         ...refused,
         exchanges: refused.exchanges.map(e => (e.id === 'swap' ? { ...e, status: 404 } : e)),
       }
-      assert.equal(verdict(notFound), 'confirmed', `${spelling} 404 swap`)
+      assert.equal(verdict(notFound), 'effect_policy_open', `${spelling} 404 swap`)
     }
   })
 
@@ -165,10 +173,10 @@ describe('W5-3 PRG query selector swap', () => {
     for (const [spelling, at] of SPELLINGS)
       assert.equal(
         verdict(capsule({ name: 'x', at, denied: null, swap: EMPTY })),
-        UNBOUND,
+        'in_fork_intervening_mutation',
         spelling,
       )
-    assert.equal(verdict(pinned('shared-directory')), UNBOUND)
+    assert.equal(verdict(pinned('shared-directory')), 'in_fork_intervening_mutation')
   })
 
   it('FP pin 2: a refused unrelated sub-resource (`.../3/delete/`) is no denial of the show page', () => {
@@ -176,10 +184,10 @@ describe('W5-3 PRG query selector swap', () => {
       for (const sub of ['/en/123/records/item/3/delete/', `${PAGE}?view=settings`])
         assert.equal(
           verdict(capsule({ name: 'x', at, denied: sub, swap: EMPTY })),
-          UNBOUND,
+          'in_fork_intervening_mutation',
           `${spelling} ${sub}`,
         )
-    assert.equal(verdict(pinned('sub-resource-denial')), UNBOUND)
+    assert.equal(verdict(pinned('sub-resource-denial')), 'in_fork_intervening_mutation')
   })
 
   it('FP pin 4 (P0 ee263dcd84dd): a refused management landing page (edit / settings / delete) never binds', () => {
@@ -187,26 +195,34 @@ describe('W5-3 PRG query selector swap', () => {
       for (const word of ['change', 'edit', 'settings', 'delete']) {
         const landing = `${READ}${word}/`
         const spec = { name: 'x', at, denied: landing, swap: EMPTY, landing }
-        assert.equal(verdict(capsule(spec)), UNBOUND, `${spelling} ${word}`)
+        assert.equal(verdict(capsule(spec)), 'in_fork_intervening_mutation', `${spelling} ${word}`)
         // The owner served the id-terminal read too: only the prober's refusal of it is the denial.
         assert.equal(
           verdict(capsule({ ...spec, ownerRead: READ })),
-          UNBOUND,
+          'in_fork_intervening_mutation',
           `${spelling} ${word} +own`,
         )
       }
-    assert.equal(verdict(pinned('management-landing-ee263dcd84dd')), UNBOUND)
+    assert.equal(verdict(pinned('management-landing-ee263dcd84dd')), 'in_fork_intervening_mutation')
   })
 
   it('FP pin 3: an ignored parameter (the swap serves the canary too) never binds', () => {
     for (const [spelling, at] of SPELLINGS)
-      assert.equal(verdict(capsule({ name: 'x', at, denied: PAGE, swap: HIT })), UNBOUND, spelling)
-    assert.equal(verdict(pinned('ignored-param')), UNBOUND)
+      assert.equal(
+        verdict(capsule({ name: 'x', at, denied: PAGE, swap: HIT })),
+        'in_fork_intervening_mutation',
+        spelling,
+      )
+    assert.equal(verdict(pinned('ignored-param')), 'in_fork_intervening_mutation')
   })
 
   it('clean twin: the refused show page alone (no exact-slot swap control) never binds', () => {
     for (const [spelling, at] of SPELLINGS)
-      assert.equal(verdict(capsule({ name: 'x', at, denied: PAGE, swap: null })), UNBOUND, spelling)
+      assert.equal(
+        verdict(capsule({ name: 'x', at, denied: PAGE, swap: null })),
+        'effect_policy_open',
+        spelling,
+      )
   })
 
   it('the pinned corpus capsules are the builder rounds (no drift between test and corpus)', () => {

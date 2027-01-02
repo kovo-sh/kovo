@@ -10,15 +10,29 @@
  *                                                         `#jsonrpc:` / `#msg:`) is part of the identity, so distinct
  *                                                         operations on one transport never collide or supersede
  *                                                         each other.
+ *   dispatched   `POST /index.php?action=edit`            the front-controller query (`dispatchQueryOf`) names the
+ *                                                         handler, so two handlers of one script never share a key; any
+ *                                                         other query (`?sort=`, a REST path's own) is left out.
+ *   object-bound `GET /doc?doc_id=:id`                    the parameter a sealed attempt bound its object through
+ *                                                         (`objectBoundOperationKey`), never one read off a path.
  *
  * The operation a prover or explorer surface names (`--op`, `kovo-board lead --route`, source routes, confirmations) is
- * the branded {@link CanonicalOperationKey}: {@link parseCanonicalOperationKey} is its one parser. It keeps the
- * `?dispatch` query the persisted lead key above drops.
+ * the branded {@link CanonicalOperationKey}: {@link parseCanonicalOperationKey} is its one parser. Both
+ * read the `?dispatch` query through the same `dispatchQueryOf`.
  *
  * Pure (core layer): route normalizers, the dispatch-query reader and the canonical operation-key primitives only.
  */
 import { canonicalMethod } from '../http/method-semantics.ts'
-import { dispatchQueryOf } from '../http/request-dispatch-identity.ts'
+import { requestMethodOf } from '../http/request-method.ts'
+import {
+  declaredBranchNamesOf,
+  declarableQueryOf,
+  queryPairsWhere,
+  dispatchQueryOf,
+  isBranchName,
+  sentParamNamesOf,
+  surfaceQueryOf,
+} from '../http/request-dispatch-identity.ts'
 import {
   mintOperationKey,
   protocolOpIdOf,
@@ -29,18 +43,19 @@ import {
   serializeOperationKey,
   type CanonicalOperationKey,
 } from '../../protocol/operation-key-serializer.ts'
+import { WS_HANDSHAKE_OP_ID } from '../../protocol/operation-calls.ts'
 import { canonicalParamsOf } from './exact-operation.ts'
 import { foldHostMarkers } from './host-marker-path.ts'
 import { normalizePathTemplate } from './path-shape.ts'
-import { resolveUniqueRouteTemplate, type RouteTemplateResolution } from './route-shape.ts'
+import { uniqueRouteTemplateResolverOf, type RouteTemplateResolution } from './route-shape.ts'
 import { normalizeRouteTemplate, type CanonicalRouteTemplate } from './route-template.ts'
 
 export type { CanonicalOperationKey }
 
 declare const LEAD_OPERATION_KEY: unique symbol
 /**
- * The persisted lead identity `METHOD /template[#opId]`. Never a {@link CanonicalOperationKey}: that one keeps the
- * `?dispatch` query and folds digit-bearing words, so one operation may read differently under the two.
+ * The persisted lead identity `METHOD /template[?dispatch][#opId]`. Never a {@link CanonicalOperationKey}: that one folds
+ * digit-bearing words, so one operation may read differently under the two.
  */
 export type LeadOperationKey = string & { readonly [LEAD_OPERATION_KEY]: true }
 
@@ -64,7 +79,22 @@ const isUndecodedKey = (operationKey: string): boolean =>
   operationKey.trim().endsWith(`#${UNDECODED_OP}`)
 
 /**
- * THE lead route key: `METHOD /template[#opId]`. `disc` alone decides the suffix; a `#<opId>` carried by `rawPath` is
+ * A recorded path as a lead key spells it (concrete ids as `:id`, any `#<opId>` left out). A folded `:id` is a coverage
+ * wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
+ */
+export const leadPathTemplateOf = (rawPath: string): CanonicalRouteTemplate =>
+  normalizeRouteTemplate(splitOperationSuffix(rawPath).path, { literalDigitBearingWords: true })
+
+/** The dispatch query a recorded path names its handler by (`''`: none, or no rooted path). */
+export function leadDispatchOf(method: string, rawPath: string): string {
+  const { path } = splitOperationSuffix(rawPath)
+  if (!path.startsWith('/')) return ''
+  const template = normalizePathTemplate(foldHostMarkers(path))
+  return hostFreeQueryOf(path, template, url => dispatchQueryOf(method, url))
+}
+
+/**
+ * THE lead route key: `METHOD /template[?dispatch][#opId]`. `disc` alone decides the suffix; a `#<opId>` carried by `rawPath` is
  * ignored. A `multiplexed` opId of no known protocol shape is `undecoded`, never a silent REST key.
  */
 export function canonicalRouteKeyOf(
@@ -72,10 +102,7 @@ export function canonicalRouteKeyOf(
   rawPath: string,
   disc: OperationDiscriminator,
 ): LeadOperationKey {
-  // A folded `:id` is a coverage wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
-  const shaped = normalizeRouteTemplate(splitOperationSuffix(rawPath).path, {
-    literalDigitBearingWords: true,
-  })
+  const shaped = `${leadPathTemplateOf(rawPath)}${leadDispatchOf(method, rawPath)}`
   switch (disc.kind) {
     case 'rest':
       return leadKeyOf(mintOperationKey({ method, endpoint: shaped }))
@@ -108,6 +135,43 @@ export function canonicalLeadOperationKey(
   )
 }
 
+/** What an object selector's value reads as; no dispatch pair ends so (`dispatchPairOf` keeps URL-literal text alone). */
+const BOUND_VALUE = '=:id'
+
+/** A lead key without its object selector, and the selector (`null`: it names none). */
+function objectSelectorOf(operationKey: string): {
+  readonly unbound: string
+  readonly selector: string | null
+} {
+  const cut = Math.max(operationKey.lastIndexOf('?'), operationKey.lastIndexOf('&'))
+  return cut < 0 || !operationKey.endsWith(BOUND_VALUE)
+    ? { unbound: operationKey, selector: null }
+    : {
+        unbound: operationKey.slice(0, cut),
+        selector: operationKey.slice(cut + 1, -BOUND_VALUE.length),
+      }
+}
+
+/** The plain operation behind a lead key: what its attempts share whichever parameter bound their object. */
+export const withoutObjectSelector = (operationKey: string): string =>
+  objectSelectorOf(operationKey).unbound
+
+/**
+ * `key` naming the query parameter its sealed attempt binds the object through: `GET /doc?doc_id=:id`. Two such actions on
+ * one path are two operations. `selector` comes from the sealed binding alone (`sealed-object-selector.ts`). The key stays
+ * as it is without one, for a protocol operation, and for a name that is no plain URL text or already dispatches.
+ */
+export function objectBoundOperationKey(
+  key: LeadOperationKey,
+  selector: string | null,
+): LeadOperationKey {
+  if (selector === null || !isBranchName(selector) || key.includes('#')) return key
+  const at = key.indexOf('?')
+  const dispatch = at < 0 ? [] : key.slice(at + 1).split('&')
+  if (dispatch.some(pair => pair.startsWith(`${selector}=`))) return key
+  return `${key}${at < 0 ? '?' : '&'}${selector}${BOUND_VALUE}` as LeadOperationKey
+}
+
 /** One persona's concrete request, as the run's authority timeline compares its answers. */
 export interface ConcreteRequest {
   readonly personaHandle: string
@@ -134,24 +198,28 @@ export const concreteRequestKeyOf = (r: ConcreteRequest): string =>
     r.objectKey,
   ])
 
+/** The declared route one recorded request names: its concrete path and its decoded protocol opId (`''`: none). */
+export type RouteReader = (concretePath: string, decodedOpId: string) => RouteTemplateResolution
+
 /**
- * The declared route one recorded request names. A decoded protocol call reads the routes declared for that call first,
- * then the bare endpoint, never another call's route, so the operations of one `/graphql` never tie. With no decoded
- * call (`decodedOpId` `''`) the path alone decides, and such operations stay `ambiguous`.
+ * The reader of one declared set, whose templates are decoded once for every request asked. A decoded protocol call reads
+ * the routes declared for that call first, then the bare endpoint, never another call's route, so the operations of one
+ * `/graphql` never tie. With no decoded call the path alone decides, and such operations stay `ambiguous`.
  */
-export function routeOf(
-  templates: readonly string[],
-  concretePath: string,
-  decodedOpId: string,
-): RouteTemplateResolution {
-  if (decodedOpId === '') return resolveUniqueRouteTemplate(templates, concretePath)
-  const declaredFor = (opId: string): RouteTemplateResolution =>
-    resolveUniqueRouteTemplate(
-      templates.filter(t => splitOperationSuffix(t).opId === opId),
-      concretePath,
-    )
-  const own = declaredFor(decodedOpId)
-  return own.kind === 'unmatched' ? declaredFor('') : own
+export function routeReaderOf(templates: readonly string[]): RouteReader {
+  const byPath = uniqueRouteTemplateResolverOf(templates)
+  const byCall = new Map(
+    [...Map.groupBy(templates, t => splitOperationSuffix(t).opId)].map(([opId, declared]) => [
+      opId,
+      uniqueRouteTemplateResolverOf(declared),
+    ]),
+  )
+  return (concretePath, decodedOpId) => {
+    if (decodedOpId === '') return byPath(concretePath)
+    const own = byCall.get(decodedOpId)?.(concretePath)
+    if (own !== undefined && own.kind !== 'unmatched') return own
+    return byCall.get('')?.(concretePath) ?? { kind: 'unmatched' }
+  }
 }
 
 /** Split a `METHOD path[#opId]` key into its method and path (method `''` when the key has no method token). */
@@ -165,31 +233,115 @@ export function splitLeadOperationKey(operationKey: string): { method: string; p
 
 /** Re-canonicalize any stored / minted `METHOD path[#opId]` key (e.g. `GET /orgs/{orgId}/x` -> `GET /orgs/:id/x`). */
 export function canonicalizeLeadOperationKey(operationKey: string): string {
-  const { method, path } = splitLeadOperationKey(operationKey)
+  const { unbound, selector } = objectSelectorOf(operationKey.trim())
+  const { method, path } = splitLeadOperationKey(unbound)
   if (!method) return operationKey.trim()
   return isUndecodedKey(path)
     ? canonicalRouteKeyOf(method, path, { kind: 'undecoded' })
-    : canonicalLeadOperationKey(method, path)
+    : objectBoundOperationKey(canonicalLeadOperationKey(method, path), selector)
 }
 
 /**
  * Template coverage between two canonical lead keys: same method, same protocol opId (a multiplexed operation never
- * covers a different one, nor an opId-less key on the same transport), same segment count, and every segment of
- * `templateOp` either `:id` or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
- * unread bodies on one endpoint may be two operations.
+ * covers a different one, nor an opId-less key on the same transport), same dispatch query (likewise), same segment count, and every segment of
+ * `templateOp` either `:id`, a catch-all `*` (here one segment) or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
+ * unread bodies on one endpoint may be two operations. Two object selectors never cover each other; a key that names none
+ * (a finding's receipt seals none) is about every one of its operation, either way round.
  */
 export function leadOperationKeyCovers(templateOp: string | null, concreteOp: string): boolean {
   if (!templateOp || isUndecodedKey(templateOp) || isUndecodedKey(concreteOp)) return false
   if (templateOp === concreteOp) return true
-  const t = splitLeadOperationKey(templateOp)
-  const c = splitLeadOperationKey(concreteOp)
+  const [bound, asked] = [objectSelectorOf(templateOp), objectSelectorOf(concreteOp)]
+  if (bound.selector !== null && asked.selector !== null && bound.selector !== asked.selector)
+    return false
+  const t = splitLeadOperationKey(bound.unbound)
+  const c = splitLeadOperationKey(asked.unbound)
   if (t.method !== c.method) return false
   const tp = splitOperationSuffix(t.path)
   const cp = splitOperationSuffix(c.path)
   if (tp.opId !== cp.opId) return false
-  const ts = tp.path.split('/'),
-    cs = cp.path.split('/')
-  return ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === cs[i])
+  const [tr = '', tq = ''] = tp.path.split('?', 2)
+  const [cr = '', cq = ''] = cp.path.split('?', 2)
+  if (tq !== cq) return false
+  const ts = tr.split('/'),
+    cs = cr.split('/')
+  return (
+    ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === '*' || seg === cs[i])
+  )
+}
+
+const SOCKETIO_PREFIX = 'socketio:'
+
+/**
+ * The key of the HTTP request that opens the operation: `GET` for a recorded `WS` conversation, else the key itself. A
+ * conversation that sent no message (`#msg:handshake`) is that request alone, so its key carries no message opId.
+ */
+function requestKeyOf(operationKey: string): string {
+  const { method, path } = splitLeadOperationKey(operationKey)
+  const isSocketIo = method.startsWith(SOCKETIO_PREFIX)
+  const verb = isSocketIo ? method.slice(SOCKETIO_PREFIX.length) : method
+  const split = splitOperationSuffix(path)
+  const route = split.opId === WS_HANDSHAKE_OP_ID ? split.path : path
+  return serializeOperationKey(requestMethodOf(verb), route, '', isSocketIo)
+}
+
+/**
+ * Whether a finding committed on `confirmedKey` (its receipt's own verb) is about `operationKey`: either key covers the
+ * other. A confirmed `WS` conversation is also named by its `GET` handshake, the only spelling a board lead can give it;
+ * a confirmed `GET` never names a conversation.
+ */
+export const confirmedOperationKeyCovers = (confirmedKey: string, operationKey: string): boolean =>
+  [confirmedKey, requestKeyOf(confirmedKey)].some(
+    key => leadOperationKeyCovers(key, operationKey) || leadOperationKeyCovers(operationKey, key),
+  )
+
+/** What `read` finds in the query of `transport`, sent to `template`; one carrying a host marker is dropped (`''`). */
+function hostFreeQueryOf(transport: string, template: string, read: (url: URL) => string): string {
+  const at = transport.indexOf('?')
+  const query = at < 0 ? '' : read(new URL(transport.slice(at), `http://host${template}`))
+  return foldHostMarkers(query) === query ? query : ''
+}
+
+/** The declarable query a path is spelled with (`declarableQueryOf`; `''`: none, or a protocol op). */
+export function spelledDeclarableQueryOf(method: string, path: string): string {
+  const { path: transport, opId } = splitOperationSuffix(path)
+  if (opId !== '') return ''
+  const template = normalizePathTemplate(foldHostMarkers(transport))
+  // Pair by pair: a host marker in one option never hides the action spelled beside it.
+  return hostFreeQueryOf(transport, template, url =>
+    queryPairsWhere(
+      declarableQueryOf(method, url),
+      pair => foldHostMarkers(`?${pair}`) === `?${pair}`,
+    ),
+  )
+}
+
+/**
+ * The parameter names a REST path is spelled with: the branch selectors its source declares (`declaredBranchNamesOf`), or
+ * every one a request sent (`sentParamNamesOf`). `[]`: none, a protocol op, or a name carrying a host marker.
+ */
+export function spelledParamNamesOf(path: string, by: 'source' | 'request'): string[] {
+  const { path: transport, opId } = splitOperationSuffix(path)
+  if (opId !== '') return []
+  const template = normalizePathTemplate(foldHostMarkers(transport))
+  const read = by === 'source' ? declaredBranchNamesOf : sentParamNamesOf
+  return hostFreeQueryOf(transport, template, url => read(url).join('&'))
+    .split('&')
+    .filter(Boolean)
+}
+
+/** `operation` as the surface ledger reads it off the request that was sent: with its declarable pairs and parameter names. */
+export function sentSpellingOf(
+  operation: CanonicalOperationKey,
+  pathAndQuery: string,
+): { method: string; path: string } {
+  const { method, path } = splitLeadOperationKey(operation)
+  if (splitOperationSuffix(path).opId !== '') return { method, path }
+  const names = spelledParamNamesOf(pathAndQuery, 'request')
+  return {
+    method,
+    path: `${path}${surfaceQueryOf(spelledDeclarableQueryOf(method, pathAndQuery), names)}`,
+  }
 }
 
 /**
@@ -199,14 +351,8 @@ export function leadOperationKeyCovers(templateOp: string | null, concreteOp: st
 export function operationTemplateOf(method: string, path: string): string {
   const { path: transport, opId } = splitOperationSuffix(path)
   const template = normalizePathTemplate(foldHostMarkers(transport))
-  const query = transport.includes('?')
-    ? dispatchQueryOf(
-        method,
-        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
-      )
-    : ''
-  const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
-  return withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')
+  const query = hostFreeQueryOf(transport, template, url => dispatchQueryOf(method, url))
+  return withOperationSuffix(`${template}${query}`, foldHostMarkers(opId) === opId ? opId : '')
 }
 
 /**
@@ -223,6 +369,24 @@ export function parseCanonicalOperationKey(raw: string): CanonicalOperationKey |
   if (!named.startsWith('/') || named.includes(' ')) return null
   const { path, opId } = splitOperationSuffix(operationTemplateOf(method, named))
   return serializeOperationKey(method, path, opId, false)
+}
+
+/**
+ * `key`, parsed off `raw`, with the declarable query `raw` spells (`declarableQueryOf`): `GET /page.php?view=a/b` names one
+ * handler of the script, never each of them. A key read off a sent request also holds the filters sent beside it.
+ */
+export function withSpelledVariant(key: CanonicalOperationKey, raw: string): CanonicalOperationKey {
+  const { method, path } = splitLeadOperationKey(raw)
+  const query = spelledDeclarableQueryOf(method, path)
+  if (query === '') return key
+  const { method: verb, template } = operationPartsOf(key)
+  return serializeOperationKey(verb, `${template}${query}`, '', false)
+}
+
+/** {@link parseCanonicalOperationKey} that keeps the declarable query `raw` spells ({@link withSpelledVariant}). */
+export function parseVariantOperationKey(raw: string): CanonicalOperationKey | null {
+  const key = parseCanonicalOperationKey(raw)
+  return key === null ? null : withSpelledVariant(key, raw)
 }
 
 /** {@link parseCanonicalOperationKey} of a route spelled from source: its parameters (`{id}`, `<int:id>`) read `:id`. */
@@ -252,9 +416,10 @@ export function operationPartsOf(key: CanonicalOperationKey): OperationParts {
 
 /**
  * What a path is: a `template` some source or spec wrote (its literals are route words, whatever they look like), or the
- * `concrete` path of a request, whose id-shaped segments are values.
+ * `concrete` path of a request, whose id-shaped segments are values. A `source` template may also declare the one bare
+ * query parameter its handler branches on (`/items/new?source_id`); in a spec's template that query is dropped.
  */
-export type PathReading = 'template' | 'concrete'
+export type PathReading = 'template' | 'source' | 'concrete'
 
 /** One operation keyed for joining its source, spec and wire spellings: every parameter reads `:id`. */
 export interface SurfaceOperation extends OperationParts {
@@ -265,7 +430,10 @@ export interface SurfaceOperation extends OperationParts {
 /**
  * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
  * operation; dispatch query and protocol op stay part of it. Only a `concrete` path also folds opaque-token ids, so the
- * template `/rpc/getUserByIdV2` stays literal. `null`: `method path` names no operation (fail closed).
+ * template `/rpc/getUserByIdV2` stays literal. Unlike the keys above, `dispatch` also holds the literal pairs of a REST
+ * path (`POST /orders/:id?command=approve`) or page script (`GET /page.php?view=a/b`), or the branch selector of a
+ * `source` one (`GET /items/new?source_id`). `OperationTemplateIndex` keeps such a query only where it was declared.
+ * `null`: `method path` names no operation (fail closed).
  */
 export function surfaceOperationOf(
   method: string,
@@ -274,7 +442,10 @@ export function surfaceOperationOf(
 ): SurfaceOperation | null {
   const parsed = parseCanonicalOperationKey(`${method} ${path}`)
   if (parsed === null) return null
-  const parts = operationPartsOf(parsed)
+  const named = operationPartsOf(parsed)
+  const [branch = '', ...others] = reading === 'source' ? spelledParamNamesOf(path, 'source') : []
+  const action = named.dispatch || spelledDeclarableQueryOf(method, path).slice(1)
+  const parts = { ...named, dispatch: action || (others.length === 0 ? branch : '') }
   const template = normalizeRouteTemplate(parts.template, {
     collapseConcreteIds: reading === 'concrete',
     literalDigitBearingWords: true,

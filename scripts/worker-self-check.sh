@@ -6,31 +6,36 @@
 #
 # Steps over the worker's diff (merge-base(<base>, HEAD)...HEAD + working tree + untracked):
 #   1. oxfmt on changed canonical-tier files (`--fix` writes first, then the check always runs);
+#   1b. `--fix` only, and only when the diff adds a `side: "tp"` case under tests/parity/corpus/: refresh
+#      scripts/tp-invariance-baseline.json (scripts/kernel-tp-invariance-fuzzer.mts --update-baseline, ~40s); a refused
+#      update fails the step and leaves the baseline untouched;
 #   2. warm incremental `tsc --noEmit` (`.kovo/tsc.tsbuildinfo`);
 #   3. the directly changed / nearest impacted fast tests. scripts/lib/worker-self-check-select.mts, the pre-enqueue
 #      check's own selector, is the only source of tests and gives each its class; worker-self-check-run.mts runs them,
 #      $KOVO_FAST_TEST_JOBS at a time when set. Must-run tests (changed tests, pinned invariants, this branch's own
 #      recorded gate failures, failures on 2+ other branches from the history the dispatcher sends) always run.
 #      Budgeted ones stop being started once KOVO_SELF_CHECK_TEST_BUDGET_MS (default 15000) has really been spent;
-#      those not started are listed as DEFERRED to the pre-enqueue check: no pass, no failure. A selector error, or no
-#      affected test for a change that fast tests reach, fails the step;
+#      those not run are listed as DEFERRED to the pre-enqueue check: no pass, no failure. A free tests-only machine may
+#      prove budgeted ones meanwhile (they count as run). A selector error, or no affected test for a change that fast
+#      tests reach, fails the step;
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
 #      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
 #      alone decides which commits need a trailer), then the gate's TP-twin rule over the same range
 #      (scripts/check-kernel-review.ts --tp-twins-only, under 1s: a new rejecting FP case needs a confirming TP twin;
 #      a missing review stamp never fails it);
-#   5b. merge-enqueue hygiene guards (always run, ~1s): the pre-enqueue STALE_REVERT guard over the commits
-#      (scripts/lib/stale-revert-guard.mts --target <base>, exit 75 = INCONCLUSIVE) and the gate's zero-contention
-#      registries + generated-index ratchet (scripts/check-zero-contention-registries.ts --base <fork point>), run
-#      directly so a memoized or inconclusive step 7 never hides the 0.1s bounce they cause at enqueue;
+#   5b. merge-enqueue hygiene guards (always run, launched beside step 2, reported in their own section): the
+#      pre-enqueue STALE_REVERT guard over the commits (scripts/lib/stale-revert-guard.mts --target <base>, exit 75 =
+#      INCONCLUSIVE) and the gate's zero-contention registries + generated-index ratchet
+#      (scripts/check-zero-contention-registries.ts --base <fork point>), run directly so a memoized or inconclusive
+#      step 7 never hides the 0.1s bounce they cause at enqueue;
 #   6. the brief's `## Deliverable Check` manifest incl. argv-only exit_commands (scripts/check-cutover-manifest.mts
 #      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
 #      the dispatched brief (kovo-dispatch worker-exec exports it; a cutover-shaped $KOVO_WORKER_STREAM requires one);
 #   7. the pre-enqueue static ratchets (scripts/lib/pre-enqueue-static-ratchets.mts: worker-gate.sh's own registry,
 #      diff-scoped by --base, minus its pre-enqueue skips) plus the gate's strict-scope phase over the worktree
 #      (scripts/lib/gate-strict-scope.sh: check-strict-scope.ts + check-no-new-mjs.mts, untracked files included),
-#      launched after oxfmt beside steps 2-5, reported last;
+#      launched after oxfmt beside steps 2-5b, reported last;
 #   8. worktree-root hygiene: fails naming every untracked, non-ignored file the run itself created at the worktree
 #      root (a test shim treating argv words as file names in its cwd), compared against a snapshot taken at start.
 #
@@ -46,9 +51,9 @@
 # fields are only ever appended):
 #   worker-self-check: COST wall_s=<int> cpu_s=<n.n> tests_run=<n> tests_deferred=<n> tests_chosen=<n> status=<status>
 # status = OK, FAILED or INCONCLUSIVE.
-# chosen = selected tests, run = those started, deferred = affected tests left to the pre-enqueue check, by the clock
-# (chosen - run) or by the selector's estimate. The three read `unknown` when the selection failed. Wall and CPU cover the
-# whole self-check with its child processes.
+# chosen = selected tests, run = those run here or proven on a tests-only machine, deferred = affected tests left to the
+# pre-enqueue check, by the clock (chosen - run) or by the selector's estimate. The three read `unknown` when the
+# selection failed. Wall and CPU cover the whole self-check with its child processes.
 #
 # Failure summary: every step's output streams live and is also captured; on failure the last lines are
 # `worker-self-check: FAILED_STEPS=<step>; ...`, then `worker-self-check: FAILED_TEST_FILES=<n>` with one `   - <file>`
@@ -66,7 +71,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,63p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -87,6 +92,13 @@ git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || {
 }
 # The fork point is taken now, not at dispatch: a main merged during the session is not the branch's own diff.
 MB="$(git merge-base "$BASE" HEAD 2>/dev/null)" || { echo "worker-self-check: FAILED: no merge-base with $BASE" >&2; exit 1; }
+LANDS_ON="$BASE" # the stale-revert guard compares with the real target
+# A main merged into a branch that lands elsewhere is not that branch's diff either: the newer main, or one that diverged
+# from the landing base, wins (the preflight gate's own rule: gateRangeBase in kovo-dispatch-target-ref.mts).
+for up in origin/main main; do
+  up_mb="$(git merge-base "$up" HEAD 2>/dev/null)" || continue
+  git merge-base --is-ancestor "$up_mb" "$MB" || { MB="$up_mb"; BASE="$up_mb"; }
+done
 
 mapfile -t CHANGED < <({
   git diff --name-only --diff-filter=d "$MB" HEAD
@@ -111,7 +123,8 @@ t0="$(date +%s)"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kovo-self-check.XXXXXX")" \
   || { echo "worker-self-check: FAILED: mktemp for step logs" >&2; exit 1; }
 RATCHET_PID=""
-trap '[[ -z "$RATCHET_PID" ]] || kill "$RATCHET_PID" 2>/dev/null; rm -rf "$LOG_DIR"' EXIT
+declare -A BG_PID=()
+trap 'for p in $RATCHET_PID "${BG_PID[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$LOG_DIR"' EXIT
 STEP=""
 RUN_N=0
 FAILED_STEPS=()
@@ -130,12 +143,19 @@ run() {
   rc="${PIPESTATUS[0]}"
   ((rc == 0)) || { echo "worker-self-check: FAILED: $* (exit $rc)"; failed_step "$log"; }
 }
-# run_verdict <cmd...>: `run`, except exit 75 (INFRA_FAULT_EXIT: no verdict) is INCONCLUSIVE, never a pass or failure.
-run_verdict() {
-  RUN_N=$((RUN_N + 1))
-  local log="$LOG_DIR/run-$RUN_N.log" rc
-  "$@" 2>&1 | tee "$log"
-  rc="${PIPESTATUS[0]}"
+# launch <name> <cmd...>: start the command in the background; `settle <name> <cmd...>` prints and judges it later.
+launch() {
+  local name="$1"; shift
+  "$@" >"$LOG_DIR/bg-$name.log" 2>&1 &
+  BG_PID["$name"]=$!
+}
+# settle <name> <cmd...>: wait for a launched command and print its output in the current section. Exit 75
+# (INFRA_FAULT_EXIT: no verdict) is INCONCLUSIVE, never a pass or failure; any other nonzero exit fails the step.
+settle() {
+  local name="$1" log="$LOG_DIR/bg-$1.log" rc; shift
+  wait "${BG_PID["$name"]}"; rc=$?
+  unset "BG_PID[$name]"
+  cat "$log"
   if ((rc == 75)); then
     echo "worker-self-check: INCONCLUSIVE: $* (deferred to merge gate)"; INCONCLUSIVE_STEPS+=("$STEP")
   elif ((rc != 0)); then
@@ -168,11 +188,44 @@ step "oxfmt (changed files)"
 if ((FIX)); then run node scripts/check-oxfmt-changed.mjs --base "$BASE" --working --write; fi
 run node scripts/check-oxfmt-changed.mjs --base "$BASE" --working
 
+TP_BASELINE=scripts/tp-invariance-baseline.json
+if ((FIX)); then
+  # --no-renames: a renamed case has a new id, so its baseline cells are new too.
+  mapfile -t ADDED_CORPUS < <({
+    git diff --name-only --no-renames --diff-filter=A "$MB" -- 'tests/parity/corpus/*.json'
+    git ls-files --others --exclude-standard -- 'tests/parity/corpus/*.json'
+  } | sort -u)
+  if ((${#ADDED_CORPUS[@]})); then
+    step "TP-invariance baseline (new TP corpus cases)"
+    if ! NEW_TP="$(node -e '
+      const fs = require("node:fs");
+      const isTp = f => JSON.parse(fs.readFileSync(f, "utf8")).side === "tp";
+      process.stdout.write(process.argv.slice(1).filter(isTp).join(" "));
+    ' "${ADDED_CORPUS[@]}")"; then
+      echo "worker-self-check: FAILED: cannot read the added parity corpus cases"; failed_step
+    elif [[ -n "$NEW_TP" ]]; then
+      echo "new TP corpus case(s): $NEW_TP"
+      run node scripts/kernel-tp-invariance-fuzzer.mts --update-baseline
+      if ! git diff --quiet HEAD -- "$TP_BASELINE"; then
+        echo "note: $TP_BASELINE is refreshed: commit it with the new case(s)"
+        [[ " ${SELECT_CHANGED[*]} " == *" $TP_BASELINE "* ]] || SELECT_CHANGED+=("$TP_BASELINE")
+      fi
+    else
+      echo "no new TP corpus case"
+    fi
+  fi
+fi
+
 # Step 7 runs in the background over the formatted tree; its output is printed in its own section at the end.
 # The ratchets compare two trees, so they get the fork point: against a newer main its own changes would read as ours.
 RATCHET_LOG="$LOG_DIR/static-ratchets.log"
 node scripts/lib/pre-enqueue-static-ratchets.mts --root "$ROOT" --base "$MB" >"$RATCHET_LOG" 2>&1 &
 RATCHET_PID=$!
+# Step 5b too: both guards only read the commits and the formatted tree.
+STALE_REVERT=(node scripts/lib/stale-revert-guard.mts --repo "$ROOT" --target "$LANDS_ON")
+REGISTRIES=(node scripts/check-zero-contention-registries.ts --root "$ROOT" --base "$MB")
+launch stale-revert "${STALE_REVERT[@]}"
+launch registries "${REGISTRIES[@]}"
 
 step "incremental tsc"
 mkdir -p .kovo
@@ -221,8 +274,8 @@ step "per-commit Parity-case / Contract-change trailers + TP twins"
 run bash scripts/self-check-kernel-parity.sh --base "$BASE"
 
 step "merge-enqueue hygiene (stale-revert, zero-contention registries)"
-run_verdict node scripts/lib/stale-revert-guard.mts --repo "$ROOT" --target "$BASE"
-run node scripts/check-zero-contention-registries.ts --root "$ROOT" --base "$MB"
+settle stale-revert "${STALE_REVERT[@]}"
+settle registries "${REGISTRIES[@]}"
 
 step "deliverable check (dispatched brief manifest)"
 if [[ -n "${KOVO_WORKER_BRIEF:-}" ]]; then

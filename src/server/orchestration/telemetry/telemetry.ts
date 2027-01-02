@@ -17,6 +17,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { decodeEnvBoolean } from '../../../domain/env-switch.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { egressFetch } from '../../boundary/egress/gateway.ts'
 import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
@@ -152,7 +153,7 @@ const EVENT_SCHEMAS: Readonly<Record<string, Readonly<Record<string, Guard>>>> =
   },
   kovo_run_completed: {
     outcome: oneOf(['completed', 'failed', 'cancelled', 'budget_stopped']),
-    run_mode: oneOf(['whitebox', 'blackbox']),
+    run_mode: oneOf(['whitebox']),
     duration_sec_bucket: oneOf(['<1m', '1-5m', '5-15m', '15-30m', '30m+']),
     total_runs_count: oneOf(RUN_COUNT_BUCKETS),
     findings_critical: count(0),
@@ -229,15 +230,6 @@ export function classifyModelProvider(endpoint: string): ModelProviderClass {
 }
 
 // --- gating -----------------------------------------------------------------------------------
-/** Env-boolean wire codec: the conventional switch tokens decode to a boolean; empty/unknown → `null` (inert). */
-const ENV_BOOLEAN_CODEC: Readonly<Record<string, boolean>> = {
-  '1': true, true: true, yes: true, on: true,
-  '0': false, false: false, no: false, off: false,
-}
-function decodeEnvBoolean(raw: string | undefined): boolean | null {
-  const token = (raw ?? '').trim().toLowerCase()
-  return Object.hasOwn(ENV_BOOLEAN_CODEC, token) ? ENV_BOOLEAN_CODEC[token]! : null
-}
 /** Hard kill-switches. Empty / unset values (e.g. compose `${KOVO_TELEMETRY:-}` pass-through) are inert. */
 export function telemetryEnvDisabled(env: TelemetryEnv = process.env): boolean {
   return decodeEnvBoolean(env.KOVO_TELEMETRY) === false || decodeEnvBoolean(env.DO_NOT_TRACK) === true
@@ -400,7 +392,7 @@ export function getTelemetryState(store: TelemetryStore, opts: TelemetryOptions 
     ['kovo_telemetry_opted_in', { os_platform: osPlatform(), deployment_mode: deploymentMode(env) }],
     ['kovo_onboarding_milestone', { milestone: 'model_configured', model_provider_class: 'openrouter', model_id: 'anthropic/claude-sonnet-5-5' }],
     ['kovo_run_completed', {
-      outcome: 'completed', run_mode: 'blackbox', duration_sec_bucket: '5-15m', total_runs_count: '1',
+      outcome: 'completed', run_mode: 'whitebox', duration_sec_bucket: '5-15m', total_runs_count: '1',
       findings_critical: 0, findings_high: 1, findings_medium: 2, findings_low: 0, findings_confirmed_total: 3,
     }],
   ]

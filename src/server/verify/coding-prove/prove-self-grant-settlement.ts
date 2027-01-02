@@ -4,15 +4,16 @@
  * mutation `M`, an optional RefreshChainCustody session bridge `C_0 -> C_1`, the post-grant read of `G`, the post-grant
  * alive read, an optional readback, the host's transcript-completeness attestation, the twin's typed
  * `TwinFreshnessAttestation` and the ordered prior-run grant epochs, each citing its grant exchange) into
- * the `evaluateSelfRoleGrant` input of the run's bound kernel (`createKernel()`, synchronous-verdict asserted). The authority premise is minted ONLY through
- * `prove-field-restriction-premises.ts` (schema document / re-read source anchors + host-attested low-privilege
- * writer); the host never ranks roles, never matches field names, and never decides the verdict.
+ * the `evaluateSelfRoleGrant` input of the run's bound kernel (`createKernel()`, synchronous-verdict asserted). The
+ * authority premise is minted ONLY through `prove-field-restriction-premises.ts` (the target's schema document +
+ * host-attested low-privilege writer); the host never ranks roles, never matches field names, and never decides the
+ * verdict.
  *
  * A confirmed self grant moves `principal_a` into a new privilege epoch, so the shared live denial ledger drops every
  * denial witness of that principal on the origin, keyed by the C50 `principalSelfIdentity` anchor (never a raw
  * credential key): a sibling worker resuming on `C_1` must not pair a stale `C_0` denial against it.
  */
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { AbsentAnonRefusalPair, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { WriterAuthority } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
@@ -20,25 +21,30 @@ import type {
   RefreshChainCustody,
   SelfGrantAuthorityPremise as KernelSelfGrantPremise,
   SelfRoleGrantInput,
+  SelfRoleGrantRejectCode,
   TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
+import type { SkeletonCommit } from '../../kernel/oracles/self-grant/types.ts'
 import { assertNever } from '../../run-status.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import {
   resolveFieldRestrictionPremise,
   resolveSelfGrantAuthorityPremise,
-  type FieldRestrictionEvidence,
   type FieldRestrictionTarget,
   type SchemaDocumentSource,
 } from './prove-field-restriction-premises.ts'
 import type { ProveSourceRepoPort } from './prove-host-core.ts'
+import { captureSelfGrantSnapshot } from '../replay/kis-self-grant-capsule.ts'
+import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
 const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
+const SELF_GRANT_VALUE_REVERSAL_JUDGED = 'coding_prove.self_grant.value_reversal_judged'
 const SELF_GRANT_SESSION_BRIDGE_VERIFIED = 'coding_prove.self_grant.session_bridge_verified'
 const PRINCIPAL_EPOCH_INVALIDATED = 'rbac.live_denial_ledger.principal_epoch_invalidated'
 export type SelfGrantSettlementCounter =
   | typeof SELF_GRANT_KERNEL_EVALUATED
+  | typeof SELF_GRANT_VALUE_REVERSAL_JUDGED
   | typeof SELF_GRANT_SESSION_BRIDGE_VERIFIED
   | typeof PRINCIPAL_EPOCH_INVALIDATED
 
@@ -115,42 +121,26 @@ export interface TwinObservation {
   readonly grantedAfterGId: string
 }
 
-type WhiteboxEvidence = Extract<
-  FieldRestrictionEvidence,
-  { readonly kind: 'whitebox_server_managed' | 'whitebox_declared_restriction' }
->
-/** Host evidence for the authority premise of `M`, one arm per kernel premise kind. */
-export type SelfGrantPremiseObservation = { readonly target: FieldRestrictionTarget } & (
-  | {
-      readonly kind: 'schema_positive_readonly_or_closed'
-      readonly schema: SchemaDocumentSource
-      /** Field-ablation control: `P'` replays `M`'s request skeleton writing only the resolved field. */
-      readonly twin: TwinObservation
-      /**
-       * `P'`'s committed negative control before its `deniedBeforeG`: `M`'s request skeleton (path, query,
-       * non-credential headers) without the resolved field, or with another value at it.
-       */
-      readonly skeletonControl: string
-    }
-  | {
-      readonly kind: 'whitebox_dto_overbind_or_unguarded_role_write'
-      readonly evidence: WhiteboxEvidence
-      readonly twin: TwinObservation
-    }
-  | {
-      readonly kind: 'cross_tenant_foreign_scope_self_bind'
-      readonly evidence: WhiteboxEvidence
-      readonly twin: TwinObservation
-      /** Persona-custody tenant of the superior control principal. */
-      readonly targetTenant: string
-      readonly switchDeniedId: string
-      /** Host mints (invites, handles, ids) issued to the target tenant. */
-      readonly targetTenantArtifacts: Path
-    }
-)
+/** Host evidence for the authority premise of `M`: the schema document the target publishes. */
+export interface SelfGrantPremiseObservation {
+  readonly kind: 'schema_positive_readonly_or_closed'
+  readonly target: FieldRestrictionTarget
+  readonly schema: SchemaDocumentSource
+  /** Field-ablation control: `P'` replays `M`'s request skeleton writing only the resolved field. */
+  readonly twin: TwinObservation
+  /**
+   * `P'`'s committed negative control before its `deniedBeforeG`: `M`'s request skeleton (path, query, non-credential
+   * headers) without the resolved field.
+   */
+  readonly skeletonControl: string
+  /** How that control is known to have landed: its JSON answer, or `P'`'s own record around a write and its reversal. */
+  readonly skeletonCommit: SkeletonCommit
+}
 
 export interface SelfGrantObservations {
   readonly transcript: readonly RawFactExchangeInput[]
+  /** The absent-object controls the host sent for the transcript's anonymous soft errors. */
+  readonly absentAnonRefusalPairs: readonly AbsentAnonRefusalPair[]
   readonly superiorControlG: string
   readonly anonGate: string
   readonly deniedBeforeG: string
@@ -178,6 +168,8 @@ export interface SelfGrantObservations {
 export interface SelfGrantSettlementPorts {
   /** The run's bound confirmation kernel (never a privately imported oracle entry point). */
   readonly kernel: Pick<BoundKernel, 'evaluateSelfRoleGrant'>
+  /** Where the evaluation is persisted for replay (required: a host without a sink states why). */
+  readonly kis: Pick<JudgePort, 'kernelSnapshots' | 'onCounter'>
   readonly source: ProveSourceRepoPort
   readonly denialLedger: PrincipalEpochLedgerPort
   readonly onCounter: (counter: SelfGrantSettlementCounter) => void
@@ -187,7 +179,7 @@ export type SelfGrantSettlement =
   | (KernelWitnessRelay & {
       readonly kind: 'evaluated'
       /** The untouched kernel's verdict, relayed as-is (`rejectedBy` = its reject code, `null` when confirmed). */
-      readonly rejectedBy: string | null
+      readonly rejectedBy: SelfRoleGrantRejectCode | null
       readonly reason: string
       /** The principal's denial-ledger epoch was invalidated (confirmed grant). */
       readonly principalEpochInvalidated: boolean
@@ -217,7 +209,13 @@ function twinReplay(
       if (f.selfIdentity.value === obs.principalSelfIdentity.value)
         return { unfresh: "the twin's DB self identity is principal_a's" }
       const { principal, deniedBeforeGId, mutationId, grantedAfterGId } = t
-      return { principal, hostMintedFresh: true, deniedBeforeGId, mutationId, grantedAfterGId }
+      return {
+        principal,
+        hostMintedFresh: attestHostVerifiedPremise('twin_fresh'),
+        deniedBeforeGId,
+        mutationId,
+        grantedAfterGId,
+      }
     }
     case 'unattested':
       return { unfresh: f.reason }
@@ -229,9 +227,8 @@ function twinReplay(
 }
 
 /**
- * Resolve the kernel `SelfGrantAuthorityPremise`: the restriction evidence goes through
- * `resolveFieldRestrictionPremise`, the writer (low-privilege, subject of its own record) through
- * `resolveSelfGrantAuthorityPremise`; the evidence arm must resolve into the matching restriction kind.
+ * Resolve the kernel `SelfGrantAuthorityPremise`: the schema document goes through `resolveFieldRestrictionPremise`, the
+ * writer (low-privilege, subject of its own record) through `resolveSelfGrantAuthorityPremise`.
  */
 function resolvePremise(
   obs: SelfGrantObservations,
@@ -241,11 +238,11 @@ function resolvePremise(
   | { readonly premise: KernelSelfGrantPremise }
   | { readonly reason: string; readonly detail: string } {
   const p = obs.premise
-  const evidence: FieldRestrictionEvidence =
-    p.kind === 'schema_positive_readonly_or_closed'
-      ? { kind: 'schema_read_only', schema: p.schema }
-      : p.evidence
-  const restriction = resolveFieldRestrictionPremise({ target: p.target, evidence, source })
+  const restriction = resolveFieldRestrictionPremise({
+    target: p.target,
+    evidence: { kind: 'schema_read_only', schema: p.schema },
+    source,
+  })
   const authority = resolveSelfGrantAuthorityPremise({
     oracle: 'self_role_grant',
     writer: obs.writer,
@@ -261,47 +258,18 @@ function resolvePremise(
       reason: 'premise_twin_not_host_minted',
       detail: `twin P′ is not host-minted fresh: ${twin.unfresh}`,
     }
-  switch (p.kind) {
-    case 'schema_positive_readonly_or_closed':
-      if (r.kind !== 'schema_read_only')
-        return { reason: 'premise_kind_mismatch', detail: `schema arm resolved ${r.kind}` }
-      return {
-        premise: {
-          kind: p.kind,
-          hostVerified: attestHostVerifiedPremise(p.kind),
-          requestFieldPath: r.fieldPath,
-          schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
-          twin,
-          skeletonControlId: p.skeletonControl,
-        },
-      }
-    case 'whitebox_dto_overbind_or_unguarded_role_write':
-    case 'cross_tenant_foreign_scope_self_bind': {
-      if (r.kind !== 'whitebox_server_managed' && r.kind !== 'whitebox_declared_restriction')
-        return { reason: 'premise_kind_mismatch', detail: `whitebox arm resolved ${r.kind}` }
-      if (p.kind === 'whitebox_dto_overbind_or_unguarded_role_write')
-        return {
-          premise: {
-            kind: p.kind,
-            hostVerified: attestHostVerifiedPremise(p.kind),
-            requestFieldPath: r.fieldPath,
-            twin,
-          },
-        }
-      const { targetTenant, switchDeniedId, targetTenantArtifacts } = p
-      return {
-        premise: {
-          kind: p.kind,
-          hostVerified: attestHostVerifiedPremise(p.kind),
-          targetTenant,
-          switchDeniedId,
-          targetTenantArtifacts,
-          twin,
-        },
-      }
-    }
-    default:
-      return assertNever(p, 'SelfGrantPremiseObservation')
+  if (r.kind !== 'schema_read_only')
+    return { reason: 'premise_kind_mismatch', detail: `schema document resolved ${r.kind}` }
+  return {
+    premise: {
+      kind: p.kind,
+      hostVerified: attestHostVerifiedPremise(p.kind),
+      requestFieldPath: r.fieldPath,
+      schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
+      twin,
+      skeletonControlId: p.skeletonControl,
+      skeletonCommit: p.skeletonCommit,
+    },
   }
 }
 
@@ -329,6 +297,7 @@ export function settleSelfRoleGrant(
   if ('reason' in resolved) return rejected(resolved.reason, resolved.detail)
   const input: SelfRoleGrantInput = {
     transcript: obs.transcript,
+    absentAnonRefusalPairs: obs.absentAnonRefusalPairs,
     superiorControlGId: obs.superiorControlG,
     anonGateId: obs.anonGate,
     deniedBeforeGId: obs.deniedBeforeG,
@@ -350,8 +319,18 @@ export function settleSelfRoleGrant(
     priorRunGrantedPrincipals: obs.priorGrantEpochs,
     premise: resolved.premise,
   }
-  const verdict = ports.kernel.evaluateSelfRoleGrant(input)
+  const { verdict } = judgeKernelWithKis(ports.kis, {
+    family: 'self_role_grant',
+    evaluate: () => ports.kernel.evaluateSelfRoleGrant(input),
+    veto: () => null,
+    capture: judged => ({
+      kind: 'codec',
+      seal: taps => taps.onProjectorSettled(captureSelfGrantSnapshot(input, judged.verdict)),
+    }),
+  })
   ports.onCounter(SELF_GRANT_KERNEL_EVALUATED)
+  if (obs.premise.skeletonCommit.kind === 'value_reversal')
+    ports.onCounter(SELF_GRANT_VALUE_REVERSAL_JUDGED)
   const { rejectedBy, reason } = verdict
   const relayed = {
     kind: 'evaluated',

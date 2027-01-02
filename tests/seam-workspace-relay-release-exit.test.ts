@@ -8,70 +8,45 @@
 import { openProvisioned } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
 
-const TARGET = 'http://app.test'
-const transcriptDir = mkdtempSync(join(tmpdir(), 'relay-release-exit-'))
-after(() => rmSync(transcriptDir, { recursive: true, force: true }))
-
-function hangingShutdownSeam(isClosing: () => boolean): V9Option7ExecutionSeam {
-  const hang = () => (isClosing() ? new Promise<never>(() => {}) : Promise.resolve())
-  const shellExec = async () => ({
-    exitCode: 0,
-    signal: null,
-    timedOut: false,
-    durationMs: 1,
-    stdout: 'ok',
-    stderr: '',
-    totalBytes: 2,
-    truncated: false,
+const TARGET = 'http://app.localhost'
+/** The live seam of a run whose containers run every command, and stop only until `isClosing`. */
+function hangingShutdownSeam(t: TestContext, isClosing: () => boolean) {
+  const close = () => (isClosing() ? new Promise<never>(() => {}) : Promise.resolve())
+  return realScanSeam(t, {
+    ...{ origins: [TARGET] },
+    personas: [{ handle: 'alice', authKind: 'bearer', secret: 'tokenOfAlice42' }],
+    containers: {
+      openSession: async () => ({
+        close,
+        shellExec: async () => ({
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          durationMs: 1,
+          stdout: 'ok',
+          stderr: '',
+          totalBytes: 2,
+          truncated: false,
+        }),
+      }),
+    },
   })
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    storage: {
-      event: () => undefined,
-      listEndpoints: () => [],
-      run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
-    },
-    frontierStore: NO_FRONTIER_STORE,
-    getMetrics: ZERO_SEAM_METRICS,
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '{}' }),
-    allowedOrigins: [TARGET],
-    principals: [],
-    deadlineMs: 1_700_000_000_000,
-    swarmRuntime: {
-      persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: { size: 0 },
-      personas: new Map([['alice', {}]]),
-      hostBreaker: { check: () => ({ quarantined: false }) },
-      workerShellPool: {
-        acquire: async () => ({ session: { close: hang, shellExec }, release: hang }),
-      },
-    },
-    transcript: { directory: transcriptDir, sessionId: 'relay-exit-1' },
-    onTurn: () => {},
-  }
-  return seam as unknown as V9Option7ExecutionSeam
 }
 
-test('a hanging container stop never keeps the workspace relay socket open', async () => {
+test('a hanging container stop never keeps the workspace relay socket open', async t => {
   let closing = false
-  const bridge = buildCodingSwarmRuntimeFromSeam(
-    hangingShutdownSeam(() => closing),
-    { id: 'run-relay-exit' },
-  )
+  const { seam, run } = hangingShutdownSeam(t, () => closing)
+  const bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
   const ws = await openProvisioned(bridge.runtime, 'w1', new AbortController().signal)
-  await ws.sandbox.execBash({ command: 'true' }) // opens the sticky lease + its relay listener
+  await ws.sandbox.execBash({ command: 'echo note > /kovo-scratch/note' }) // private state opens the sticky lease + its relay listener
   const socket = join(ws.scratchDir, '.kovo-relay.sock')
   assert.ok(existsSync(socket), 'the relay listens while the workspace is leased')
   closing = true

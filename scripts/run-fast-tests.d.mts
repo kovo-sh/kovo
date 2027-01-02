@@ -1,3 +1,5 @@
+import type { GateRankStats } from './lib/dynamic-test-slots.mts'
+
 /** Type surface for `run-fast-tests.mjs` consumed by `.mts` / `.ts` modules (extend when a typed caller needs more). */
 export interface TestSlotStats {
   readonly waited: number
@@ -14,5 +16,7 @@ export interface TestSlotStats {
   readonly minCapacity: number
   /** Host slot claims behind the unit acquisitions (lib/test-slot-custody.mts): O(lanes), not O(files). */
   readonly hostClaims: number
+  /** How a merge gate's capacity counted lower-priority load (`createHostTestSlotPool`); null for every other run. */
+  readonly rank?: GateRankStats | null
 }
 export declare function formatTestSlotStats(stats: TestSlotStats | null | undefined): string | null

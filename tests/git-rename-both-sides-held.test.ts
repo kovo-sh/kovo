@@ -27,7 +27,9 @@ const { activeRegistryHolds } = (await import(
     targetRef: string
   }): Map<string, string[]> | null
 }
-const q = (await import('../scripts/lib/merge-train-queue.mjs' as string)) as {
+const q = {
+  ...(await import('../scripts/lib/merge-train-queue-store.mts' as string)),
+} as {
   queuePath(env: object): string
   enqueueBranch(t: object, o: object): unknown
 }

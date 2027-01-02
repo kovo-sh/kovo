@@ -14,6 +14,8 @@ export const SEAM_BROKER_REFUSAL_CODES = [
 ] as const
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
+import type { BrokerCircuitOutcome } from '../../core/coverage/broker-circuit-outcome.ts'
+import { brokerCircuitOutcomeIn } from '../../boundary/transport/origin-outage-recovery.ts'
 import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import type { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { isCustodyDenialCode } from '../../boundary/transport/persona-principal-vetoes.ts'
@@ -65,6 +67,8 @@ export class SeamBrokerRefusal extends Error {
   readonly error: SeamBrokerRefusalCode
   readonly reasonCode: string | null
   readonly origin: string
+  /** What the open circuit behind the refusal covers and whether the request was sent; `null`: no circuit refused it. */
+  readonly circuit: BrokerCircuitOutcome | null
   constructor(
     error: SeamBrokerRefusalCode,
     origin: string,
@@ -81,6 +85,7 @@ export class SeamBrokerRefusal extends Error {
     this.error = error
     this.reasonCode = reasonCode
     this.origin = origin
+    this.circuit = brokerCircuitOutcomeIn(cause)
   }
 }
 

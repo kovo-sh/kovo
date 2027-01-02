@@ -13,35 +13,47 @@ import {
   type MintIsolatedSessionHandler,
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
+import type { ForkBounce } from '../auth/fork-session-contracts.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
+import { ASKED_BY_HOST } from '../auth/sign-in-marks.ts'
+import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
 import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
+export type RecoveredCredential = 'rotated' | 'current' | ForkBounce
+
 /**
  * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential); `credential`: this
- * recovery `rotated` the login, or the `current` one already postdates the rejected request. `unconfigured`: the
- * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal fired first, or the
- * re-auth deadline did and the renewal runs on. `failed`: declined (`errorClass` null) or threw (`errorClass` = its
- * secret-free class).
+ * recovery `rotated` the login, the `current` one already postdates the rejected request, or it is the first on its fork ({@link ForkBounce}): the
+ * fork had refused its clone's copy of the shared session. `unconfigured`: the broker-wide re-auth has no replayable
+ * refresh for the persona. `aborted`: the caller signal fired first, or the
+ * re-auth deadline did and the renewal runs on. `unisolatable`: the persona has no login of its own to replay (`why`).
+ * `session_lives`: the account's check page still serves the session, so nothing was renewed. `throttled`: the app let
+ * nobody sign in just now, which judged nothing. `failed`: declined (`errorClass` null) or threw (its secret-free class).
  */
 export type PersonaRecoveryOutcome =
   | {
       readonly kind: 'recovered'
       readonly rebuilt: Record<string, string> | null
-      readonly credential: 'rotated' | 'current'
+      readonly credential: RecoveredCredential
     }
   | { readonly kind: 'unconfigured' }
   | { readonly kind: 'aborted' }
+  | { readonly kind: 'session_lives' }
+  | { readonly kind: 'throttled' }
+  | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
   | { readonly kind: 'failed'; readonly errorClass: string | null }
 
 /** A recovery path declined without an error (no liveness template, paced, not dead, no credential to adopt). */
 export const NOT_RECOVERED: PersonaRecoveryOutcome = { kind: 'failed', errorClass: null }
 
+export const SESSION_LIVES: PersonaRecoveryOutcome = { kind: 'session_lives' }
+
 /** A recovery retrying with `rebuilt` persona headers (`null` = the persona's current credential). */
 export const recoveredWith = (
   rebuilt: Record<string, string> | null,
-  credential: 'rotated' | 'current' = 'current',
+  credential: RecoveredCredential = 'current',
 ): PersonaRecoveryOutcome => ({ kind: 'recovered', rebuilt, credential })
 
 /** The handler's typed {@link ReauthOutcome} as a recovery (a refreshed credential is rebuilt by the caller). */
@@ -55,6 +67,7 @@ function reauthRecovery(outcome: ReauthOutcome): PersonaRecoveryOutcome {
       return NOT_RECOVERED
     case 'skipped':
       if (outcome.reason === 'no_handler') return { kind: 'unconfigured' }
+      if (outcome.reason === 'throttled') return { kind: 'throttled' }
       return outcome.reason === 'aborted' ? { kind: 'aborted' } : NOT_RECOVERED
     case 'failed':
       return { kind: 'failed', errorClass: outcome.errorClass ?? outcome.reason }
@@ -146,15 +159,22 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   if (isolatedKey) {
     // The broker-wide re-auth replaces the LIVE shared session: never a stand-in for an isolated or fork login.
     if (!mintIsolatedSession) return { kind: 'unconfigured' }
-    const reminted = await isolatedSessions.remint(
-      { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
-      // An exchange with no known login of its own never vouches for a cached one.
-      params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
-      loginIn(mintIsolatedSession, params.universe),
+    if (callerSignal?.aborted) return { kind: 'aborted' }
+    // The login hears of the caller's signal only: one slower than the deadline runs on, and the next exchange rides it.
+    const reminted = await settleBeforeAbort(
+      isolatedSessions.remint(
+        { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
+        // An exchange with no known login of its own never vouches for a cached one.
+        params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
+        loginIn(mintIsolatedSession, params.universe, ASKED_BY_HOST),
+        callerSignal,
+      ),
+      brokerReauthSignal(callerSignal),
     )
-    // A thrown or faulted re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
+    if (reminted.kind === 'aborted') return reminted
+    // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
-    if (reminted.kind !== 'session') return NOT_RECOVERED
+    if (reminted.kind === 'unisolatable') return { kind: 'unisolatable', why: reminted.why }
     const { headers, fresh, mintedAt } = reminted.lookup
     params.clearJarCookies(headers, fresh ? null : mintedAt)
     return recoveredWith(headers, 'rotated')
@@ -188,11 +208,11 @@ function brokerReauthSignal(callerSignal?: AbortSignal): AbortSignal {
 }
 
 /** Settle with `pending` (a rejection propagates), or `aborted` once `signal` fires first (listener always removed). */
-function settleBeforeAbort(
-  pending: Promise<PersonaRecoveryOutcome>,
+function settleBeforeAbort<T>(
+  pending: Promise<T>,
   signal: AbortSignal,
-): Promise<PersonaRecoveryOutcome> {
-  return new Promise<PersonaRecoveryOutcome>((resolve, reject) => {
+): Promise<T | { readonly kind: 'aborted' }> {
+  return new Promise((resolve, reject) => {
     const onAbort = (): void => resolve({ kind: 'aborted' })
     signal.addEventListener('abort', onAbort, { once: true })
     void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))

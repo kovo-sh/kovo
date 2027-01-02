@@ -12,6 +12,7 @@
  *     count, synonyms included, under the settlement's minimum).
  */
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
+import { CONTROL_SLOT, PROBE_SLOT } from './prove-explicit-binding-keys.ts'
 import { roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import type { RoundRejectFacts, SlotOrigin } from './prove-reject-facts-types.ts'
 
@@ -99,12 +100,18 @@ export function contractRoleSlotGap(
   return arityRoleSlotGap(personaIds, exchanges, modes, Object.fromEntries(arity))
 }
 
+/** The block call that fills `role`: the probe and the plain control have their own, every other slot is a named control. */
+export function slotCallOf(role: string): string {
+  if (role === PROBE_SLOT) return 'kovo.probe(fn)'
+  return role === CONTROL_SLOT ? 'kovo.control(fn)' : `kovo.control('${role}', fn)`
+}
+
 /** The reject code and hint of a role-slot gap: every open and over-filled slot at once, `missing` deciding the code. */
 export function roleSlotGapReject({ missing, ambiguous }: RoleSlotGapFacts): {
   readonly code: 'missing_witness_role' | 'ambiguous_witness_role'
   readonly hint: string
 } {
-  const open = missing.map(role => `kovo.bind({ ${role}: res })`).join(', ')
+  const open = missing.map(slotCallOf).join(', ')
   const clauses = [
     ...(missing.length === 0 ? [] : [`Bind every open arm: ${open}.`]),
     ...(ambiguous.length === 0 ? [] : [`Too many arms are bound to: ${ambiguous.join(', ')}.`]),

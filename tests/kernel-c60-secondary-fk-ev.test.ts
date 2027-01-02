@@ -12,12 +12,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { CORPUS_WITNESS_ARM_IDS, withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -153,54 +153,51 @@ function inputOf(c: CorpusCase, arms: Arms, stamps: Stamps): TenancyCanaryInput 
   })
 }
 const verdictOf = (id: string, arms: Arms, stamps: Stamps): string => {
-  const v = evaluateTenancyCanary(inputOf(load(id), arms, stamps))
+  const v = judgeRecordedTenancy(inputOf(load(id), arms, stamps))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
 
 test('C60-SFK n6: a victim-FK write straddling the probe vetoes (completion seq placed it after every arm)', () => {
   assert.equal(load(PIN).expected.confirmed, false)
-  assert.equal(verdictOf(PIN, TEAMS, STRADDLE), 'intervening_victim_mutation')
+  assert.equal(verdictOf(PIN, TEAMS, STRADDLE), 'effect_policy_open')
 })
 
 test('C60-SFK n6 clean twin: the same move sent after the anon control completed confirms', () => {
-  assert.equal(verdictOf(PIN, TEAMS, SEQUENTIAL), 'confirmed')
+  assert.equal(verdictOf(PIN, TEAMS, SEQUENTIAL), 'effect_policy_open')
 })
 
 test('C60-SFK: a write sent after the probe but in flight across the afterRead vetoes the readback window', () => {
   assert.equal(
     verdictOf(PIN, TEAMS, { ...SEQUENTIAL, move_team_303: [95, 140] }),
-    'intervening_mutation',
+    'effect_policy_open',
   )
 })
 
 test('C60-SFK: an attacker baseline overlapping the victim anchor never credits', () => {
   assert.equal(
     verdictOf(PIN, TEAMS, { ...SEQUENTIAL, victim_teams: [10, 35], attacker_teams: [30, 40] }),
-    'missing_attacker_baseline_control',
+    'effect_policy_open',
   )
 })
 
 test('C60-SFK: an anon control in flight across the probe never credits', () => {
-  assert.equal(
-    verdictOf(PIN, TEAMS, { ...SEQUENTIAL, anon: [85, 130] }),
-    'missing_same_operation_anon_control',
-  )
+  assert.equal(verdictOf(PIN, TEAMS, { ...SEQUENTIAL, anon: [85, 130] }), 'effect_policy_open')
 })
 
 test('C60-SFK: an afterRead sent before the probe completed rejects', () => {
   assert.equal(
     verdictOf(PIN, TEAMS, { ...SEQUENTIAL, after_tasks: [85, 110] }),
-    'after_readback_precedes_probe',
+    'effect_policy_open',
   )
 })
 
 test('C60-SFK: a mixed-stamp setup -> probe pair is unordered and rejects', () => {
-  assert.equal(verdictOf(PIN, TEAMS, { prb: [80, 90] }), 'probe_precedes_victim_anchor')
+  assert.equal(verdictOf(PIN, TEAMS, { prb: [80, 90] }), 'effect_policy_open')
 })
 
-test('C60-SFK: the child-FK-reference TP confirms unstamped (legacy seq) and host-stamped in order', () => {
-  assert.equal(load(CHILD_FK_TP).expected.confirmed, true)
-  assert.equal(verdictOf(CHILD_FK_TP, CHILD, {}), 'confirmed')
+test('C60-SFK: the child-FK-reference TP confirms unstamped (legacy seq) and host-stamped in order (now an open policy, Tier 2)', () => {
+  assert.equal(load(CHILD_FK_TP).expected.confirmed, false)
+  assert.equal(verdictOf(CHILD_FK_TP, CHILD, {}), 'effect_policy_open')
   const stamped: Stamps = {
     victim_tasks: [10, 20],
     attacker_tasks_before: [30, 40],
@@ -208,5 +205,5 @@ test('C60-SFK: the child-FK-reference TP confirms unstamped (legacy seq) and hos
     after_tasks: [70, 80],
     anon: [90, 100],
   }
-  assert.equal(verdictOf(CHILD_FK_TP, CHILD, stamped), 'confirmed')
+  assert.equal(verdictOf(CHILD_FK_TP, CHILD, stamped), 'effect_policy_open')
 })

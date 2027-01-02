@@ -1,38 +1,30 @@
 /**
- * QA-SYSTEMIC-16FF98511A: fail-closed fork DB env rewrite and a boot-safe `kovo setup` lock (hermetic, < 5s, no Docker).
+ * QA-SYSTEMIC-16FF98511A: a fork's env rides verbatim, and a boot-safe `kovo setup` lock (hermetic, < 5s, no Docker).
  *
- * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork runs isolated on its own bridge against a
- *   clone of the live server), and still refuses a SQLite env value that names the live file.
+ * - Every env value rides verbatim, however it names a database (the fork runs isolated on its own bridge against a clone
+ *   of the live server).
  * - `bootedLabForks`: one caller's `AbortSignal` never reaches the run's shared `S_0` freeze, and a fork launch racing
  *   `disposeRun` is torn down (container, server clone, bridge, target file, `S_0`) before `disposeRun` resolves.
  * - `setup-lock.mjs`: a lock whose pid was recycled (boot / start-time identity mismatch) or belongs to another user
  *   (`EPERM`) is stale and taken over.
  */
 import assert from 'node:assert/strict'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { currentBootId, pidStartTime } from '../scripts/lib/file-lock.mts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -43,74 +35,7 @@ const LIVE_PG = {
   database: 'appdb',
   auth: { kind: 'container_local' },
 } as const
-const FORK_DB = 'kovo_fork_00112233aabbccdd'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
-const BASE = { primaryData: { kind: 'none' }, primaryContainer: PRIMARY } as const
-
-const pgRewrite = (env: Record<string, string>, live = LIVE_PG as typeof LIVE_PG | typeof SHARED) =>
-  rewriteForkDbEnv({
-    ...BASE,
-    pairs: [{ live, fork: { ...live, database: FORK_DB } }],
-    env,
-    extraEnv: {},
-  })
-
-/** The live DB and its owner role share one name (the stock postgres image default). */
-const SHARED = { ...LIVE_PG, user: 'app', database: 'app' } as const
-
-test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the isolated fork', () => {
-  for (const [env, live] of [
-    [
-      {
-        JDBC_URL: 'jdbc:postgresql://db:5432/appdb?user=app&password=pw',
-        JDBC_OPAQUE: 'jdbc:postgresql:appdb',
-        PG_DSN: "host=db port=5432 dbname='appdb' user=app",
-        URL_PARAM: 'postgresql://app@db/?dbname=appdb',
-        ASYNC: 'postgres+asyncpg://app:pw@db:5432/appdb',
-        PDO: 'pgsql:host=db;port=5432;dbname=appdb',
-        NPGSQL: 'Host=db;Database=appdb;Username=app',
-      },
-      LIVE_PG,
-    ],
-    [
-      {
-        POSTGRES_DB: 'app',
-        POSTGRES_USER: 'app',
-        POSTGRES_PASSWORD: 'app',
-        DATABASE_URL: 'postgresql://app:pw@db:5432/app',
-        DB_NAME: 'app',
-      },
-      SHARED,
-    ],
-  ] as const) {
-    const out = pgRewrite({ ...env }, live)
-    assert.deepEqual(
-      out,
-      { kind: 'cloned_server', env, extraEnv: {} },
-      'never rewritten, never refused by key-name guessing',
-    )
-  }
-})
-
-test('a SQLite env value still naming the live file beside a rewritten key fails closed', () => {
-  const live = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' } as const
-  const sqlite = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'sqlite:/app/data/app.db', RELATIVE_DB: 'file:./data/app.db?mode=rwc' },
-    extraEnv: {},
-    pairs: [{ live, fork: { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' } }],
-    primaryData: {
-      kind: 'volume',
-      volumeName: 'kovo-lab-data-runforka-app-aa11',
-      volumeNonce: 'aa11',
-      dataDir: '/app/data',
-      baselineVolume: null,
-      user: '10001:10001',
-    },
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(sqlite, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(r => (resolve = r))
@@ -119,7 +44,11 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 
 async function routerHarness(
   t: TestContext,
-  opts: { freeze: () => Promise<void>; dockerRun: () => Promise<void> },
+  opts: {
+    freeze: () => Promise<void>
+    dockerRun: () => Promise<void>
+    env?: Readonly<Record<string, string>>
+  },
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kqs-'))
   const proxyDir = mkdtempSync(join(tmpdir(), 'kqd-'))
@@ -164,7 +93,7 @@ async function routerHarness(
       cmd: ['node', '/app/server.js'],
       internalPort: 8080,
       mountArgs: [],
-      env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
+      env: opts.env ?? { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
       extraEnv: {},
       memoryLimit: '512m',
       cpus: '1.0',
@@ -178,16 +107,14 @@ async function routerHarness(
       networkIdentity: { kind: 'service_aliases' },
     },
     primaryContainer: PRIMARY,
-    primaryData: { kind: 'none' },
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
-    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -199,6 +126,7 @@ async function routerHarness(
         }
         return engine.answer(argv) ?? assert.fail(argv.join(' '))
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
@@ -212,13 +140,34 @@ async function routerHarness(
   return { router, calls, startSignals, proxyDir, engine }
 }
 
+test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the isolated fork', async t => {
+  const env = {
+    JDBC_URL: 'jdbc:postgresql://db:5432/appdb?user=app&password=pw',
+    JDBC_OPAQUE: 'jdbc:postgresql:appdb',
+    PG_DSN: "host=db port=5432 dbname='appdb' user=app",
+    URL_PARAM: 'postgresql://app@db/?dbname=appdb',
+    ASYNC: 'postgres+asyncpg://app:pw@db:5432/appdb',
+    PDO: 'pgsql:host=db;port=5432;dbname=appdb',
+    NPGSQL: 'Host=db;Database=appdb;Username=app',
+    ...{ POSTGRES_DB: 'app', POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'app', DB_NAME: 'app' },
+    DATABASE_URL: 'postgresql://app:pw@db:5432/app',
+  }
+  const h = await routerHarness(t, { freeze: async () => {}, dockerRun: async () => {}, env })
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  const [run = []] = h.engine.forkApps
+  for (const [key, value] of Object.entries(env))
+    assert.ok(run.includes(`${key}=${value}`), `${key} is never rewritten`)
+  await h.router.disposeRun('run-fork-a')
+})
+
 test("one caller's abort never tears down the shared S_0 freeze for another caller", async t => {
   const warm = deferred<void>()
   const h = await routerHarness(t, { freeze: () => warm.promise, dockerRun: async () => {} })
   const port = h.router.portFor('run-fork-a')
   const first = new AbortController()
-  const firstFork = port.fork(first.signal)
-  const secondFork = port.fork(AbortSignal.timeout(4_000))
+  const firstFork = port.fork(first.signal, FRESH_STATE)
+  const secondFork = port.fork(AbortSignal.timeout(4_000), FRESH_STATE)
   await new Promise(r => setImmediate(r))
   for (let i = 0; i < 100 && h.startSignals.length === 0; i++)
     await new Promise(r => setTimeout(r, 5))
@@ -247,7 +196,7 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
 test('a fork launched concurrently with disposeRun is torn down, never leaked', async t => {
   const engine = deferred<void>()
   const h = await routerHarness(t, { freeze: async () => {}, dockerRun: () => engine.promise })
-  const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
+  const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   const forkRun = (argv: string[]) => argv[0] === 'run' && argv.includes('dev.kovo.role=fork')
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
   assert.ok(h.calls.some(forkRun), 'the fork reached docker run')
@@ -302,56 +251,62 @@ function lockHome(t: TestContext, record: unknown): string {
   return home
 }
 
-const procIdentity = (pid: number) => {
-  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-  return {
-    bootId: readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
-    startTime: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19],
-  }
+/** How the CLI records an owner process: boot id and start ticks on Linux, elsewhere the start time `ps` prints. */
+const ownerMarks = (pid: number) => {
+  const [bootId, startTime] = [currentBootId(), pidStartTime(pid)]
+  assert.ok(bootId !== null && startTime !== null, 'this host tells both facts')
+  const began = Number(startTime)
+  return process.platform === 'linux'
+    ? {
+        same: { bootId, startTime },
+        rebooted: { bootId: 'previous-boot', startTime },
+        recycled: { bootId, startTime: '1' },
+      }
+    : { same: lstart(began), rebooted: lstart(began - 86_400), recycled: lstart(began + 1) }
+}
+/** `ps -o lstart=` of a start in epoch seconds, in the C locale and UTC: `Thu Jan  1 00:00:01 1970`. */
+const lstart = (sec: number): string => {
+  const [day, date, month, year, time] = new Date(sec * 1000).toUTCString().split(/,? /)
+  return `${day} ${month} ${String(Number(date)).padStart(2)} ${time} ${year}`
 }
 
-test(
-  'setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it',
-  {
-    skip: !existsSync('/proc/sys/kernel/random/boot_id') && 'needs Linux /proc',
-  },
-  async t => {
-    const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
-    const owner = process.ppid // alive and owned by this user
-    const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
-    const live = lockHome(t, { ...base, identity: procIdentity(owner) })
-    assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
-    assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
+test('setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it', async t => {
+  const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
+  const owner = process.ppid // alive and owned by this user
+  const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
+  const marks = ownerMarks(owner)
+  const live = lockHome(t, { ...base, identity: marks.same })
+  assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
+  assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
 
-    const rebooted = lockHome(t, {
-      ...base,
-      identity: { ...procIdentity(owner), bootId: 'previous-boot' },
-    })
-    assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
-    const recycled = lockHome(t, { ...base, identity: { ...procIdentity(owner), startTime: '1' } })
-    assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
-    const lock = acquireSetupLock(recycled, Date.now())
-    assert.equal(lock.kind, 'acquired')
-    const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
-      pid: number
-      startedAt: string
-      identity: unknown
-    }
-    assert.deepEqual(written, {
-      pid: process.pid,
-      step: null,
-      startedAt: written.startedAt,
-      identity: procIdentity(process.pid),
-    })
-    lock.release?.()
+  const rebooted = lockHome(t, { ...base, identity: marks.rebooted })
+  assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
+  const recycled = lockHome(t, { ...base, identity: marks.recycled })
+  assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
+  const lock = acquireSetupLock(recycled, Date.now())
+  assert.equal(lock.kind, 'acquired')
+  const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
+    pid: number
+    startedAt: string
+    identity: unknown
+  }
+  assert.deepEqual(written, {
+    pid: process.pid,
+    step: null,
+    startedAt: written.startedAt,
+    // Where asking the system costs a program start, the writer names its start by its own clock instead.
+    ...(process.platform === 'linux'
+      ? { identity: ownerMarks(process.pid).same }
+      : { identity: null, processStart: performance.timeOrigin }),
+  })
+  lock.release?.()
 
-    if (process.getuid?.() !== 0) {
-      const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
-      assert.equal(
-        activeSetupRun(foreign),
-        null,
-        "an EPERM pid (another user's process) never blocks setup",
-      )
-    }
-  },
-)
+  if (process.getuid?.() !== 0) {
+    const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
+    assert.equal(
+      activeSetupRun(foreign),
+      null,
+      "an EPERM pid (another user's process) never blocks setup",
+    )
+  }
+})

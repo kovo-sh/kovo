@@ -1,9 +1,10 @@
 /**
  * Gate G2 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target): a round a codec-less kernel oracle judged is
  * never sealed as a `custody: 'host_gap'` capsule.
- *   - clean twins of `protocol_state`, `field_scope_rls`, `file_boundary` and `auth_state_machine` reject with the
- *     kernel's own code and are sealed once under `custody: 'kernel_direct'`; their verdict links that capsule;
- *   - the vulnerable twins of the first three still confirm;
+ *   - clean twins of `protocol_state`, `file_boundary` and `auth_state_machine` reject with the kernel's own code and are
+ *     sealed once under `custody: 'kernel_direct'`; their verdict links that capsule;
+ *   - a clean `field_scope_rls` twin rejects the same way and links the replayable capsule of its own codec;
+ *   - the vulnerable twins of the first two and of `field_scope_rls` still confirm;
  *   - a rejected `timing_dose` and `terminal` round is a kernel verdict the same way;
  *   - a round the host rejected before any kernel ran is still sealed once.
  */
@@ -14,6 +15,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { judgeKernelWithKis } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { boundKernelSnapshotTestPort } from '../helpers/prove-host-test-ports.ts'
 import {
@@ -171,36 +173,15 @@ async function prove(twin: Twin, claim: Claim) {
 type CleanClaim = Claim & { readonly cleanReason: string }
 const CASES: readonly CleanClaim[] = [
   {
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     cleanReason: 'step_up_bypass_probe_rejected',
     script: `
-      kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
-      afterEach(() => kovo.http('alice', at('/2fa/enroll'), { method: 'POST', json: {} }))
-      const remove = json => kovo.http('alice', at('/2fa/remove'), { method: 'POST', json })
-      await kovo.diff({
-        control: () => remove({ totp: '000000' }),
-        observe: () => kovo.http('alice', at('/me')),
-        probe: () => remove({}),
-      })`,
-  },
-  {
-    oracle: 'field_scope_rls',
-    mode: 'membership',
-    cleanReason: 'membership_reflection_only',
-    script: `
-      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
-      const ids = []
-      for (const notes of c)
-        ids.push(String((await (await kovo.http('alice', at('/docs'), { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
-      for (const u of ['alice', 'bob']) await kovo.http(u, at('/docs'))
-      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await kovo.http('bob', at('/docs?notes=' + encodeURIComponent(notes))))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })`,
+      afterEach(() => kovo.user('alice').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
+      const remove = json => kovo.user('alice').fetch(at('/2fa/remove'), { method: 'POST', json })
+      await kovo.control(() => remove({ totp: '000000' }))
+      await kovo.probe(() => remove({}), { observe: () => kovo.user('alice').fetch(at('/me')),
+    params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
     oracle: 'file_boundary',
@@ -208,12 +189,30 @@ const CASES: readonly CleanClaim[] = [
     cleanReason: 'variant_not_2xx',
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      const read = f => kovo.http('anonymous', at('/read?file=') + encodeURIComponent(f))
-      kovo.bind({ baseline: await read('index.txt') })
-      kovo.bind({ benignControl: await read('notes.txt') })
-      kovo.bind({ variant: await read(kovo.args.up + s.path) })`,
+      const read = f => kovo.users.anon.fetch(at('/read?file=') + encodeURIComponent(f))
+      await kovo.control('baseline', () => read('index.txt'))
+      await kovo.control('benignControl', () => read('notes.txt'))
+      await kovo.control('variant', () => read(kovo.args.up + s.path))`,
   },
 ]
+
+/** Judged through its own KIS codec: its round leaves a replayable capsule, never a `kernel_direct` row. */
+const FIELD_SCOPE: CleanClaim = {
+  oracle: 'field_scope_rls',
+  mode: 'membership',
+  cleanReason: 'membership_reflection_only',
+  script: `
+    const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
+    const ids = []
+    for (const notes of c)
+      ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
+    for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
+    const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
+    const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
+    const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+    for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
+    await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
+}
 
 /**
  * Clean twin only: the kernel refuses a vault-attached persona header as `credential_weak`, so the vulnerable twin is
@@ -224,12 +223,11 @@ const AUTH_STATE_MACHINE: CleanClaim = {
   mode: 'state_transition',
   cleanReason: 'readback_not_ok',
   script: `
-    kovo.bind({ params: { flawedParameter: 'grantAdmin' } })
-    const upgrade = json => kovo.http('alice', at('/upgrade'), { method: 'POST', json })
-    kovo.bind({ baseline: await kovo.http('alice', at('/vault')) })
-    kovo.bind({ control: await upgrade({ plan: 'starter' }) })
-    kovo.bind({ probe: await upgrade({ plan: 'starter', grantAdmin: true }) })
-    kovo.bind({ afterRead: await kovo.http('alice', at('/vault')) })`,
+    const upgrade = json => kovo.user('alice').fetch(at('/upgrade'), { method: 'POST', json })
+    await kovo.control('baseline', () => kovo.user('alice').fetch(at('/vault')))
+    await kovo.control(() => upgrade({ plan: 'starter' }))
+    await kovo.probe(() => upgrade({ plan: 'starter', grantAdmin: true }), { params: { flawedParameter: 'grantAdmin' } })
+    await kovo.control('afterRead', () => kovo.user('alice').fetch(at('/vault')))`,
 }
 
 /** Families whose clean round alone is pinned here (their confirming twins live in their own settlement suites). */
@@ -239,19 +237,17 @@ const REJECTED: readonly (Claim & { readonly family: string })[] = [
     oracle: 'timing_dose',
     mode: 'pg_sleep',
     script: `
-      const read = notes => kovo.http('alice', at('/docs?notes=') + encodeURIComponent(notes))
-      kovo.bind({ control: await read('abc') })
-      kovo.bind({ probe: await read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })) })`,
+      const read = notes => kovo.user('alice').fetch(at('/docs?notes=') + encodeURIComponent(notes))
+      await kovo.control(() => read('abc'))
+      await kovo.probe(() => read('abc ' + kovo.mint('timingDose', { unitSeconds: 0.05 })))`,
   },
   {
-    family: 'terminal',
+    family: 'auth_bypass',
     oracle: 'auth_bypass',
     mode: 'client_supplied_identity',
     script: `
-      await kovo.diff({
-        control: () => kovo.http('anonymous', at('/me')),
-        probe: () => kovo.http('anonymous', at('/me'), { headers: { 'x-user-id': 'alice' } }),
-      })`,
+      await kovo.control(() => kovo.users.anon.fetch(at('/me')))
+      await kovo.probe(() => kovo.users.anon.fetch(at('/me'), { headers: { 'x-user-id': 'alice' } }))`,
   },
 ]
 
@@ -262,7 +258,10 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
       assert.equal(clean.out.receiptId, undefined)
       assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
-      assert.ok((clean.counters[`kis.direct.${c.oracle}_evaluated`] ?? 0) > 0)
+      // The seal counts the kernel family that judged it: every sub-oracle of a settlement shares its family.
+      const family =
+        resolveOracleRoute(c.oracle)?.settlement === 'protocol_state' ? 'protocol_state' : c.oracle
+      assert.ok((clean.counters[`kis.direct.${family}_evaluated`] ?? 0) > 0)
       assert.equal(clean.counters['kis.kernel_direct.captured'], 1)
       assert.equal(clean.directs.length, 1)
       assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
@@ -271,7 +270,21 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
     })
 
-  for (const c of CASES)
+  it('field_scope_rls: the clean twin is a replayable capsule, never a codec-less row or a host gap', async () => {
+    const clean = await prove('clean', FIELD_SCOPE)
+    assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
+    assert.equal(clean.out.receiptId, undefined)
+    assert.equal(clean.out.reasonCode, FIELD_SCOPE.cleanReason, JSON.stringify(clean.out))
+    assert.ok((clean.counters['kis.projector.field_scope_rls_captured'] ?? 0) > 0)
+    assert.equal(clean.counters['kis.direct.field_scope_rls_evaluated'] ?? 0, 0)
+    assert.equal(clean.counters['kis.kernel_direct.captured'] ?? 0, 0)
+    assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
+    assert.equal(clean.directs.length, 0)
+    assert.equal(clean.gaps.length, 0)
+    assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
+  })
+
+  for (const c of [...CASES, FIELD_SCOPE])
     it(`${c.oracle}: the vulnerable twin still confirms`, async () => {
       const vuln = await prove('vuln', c)
       assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
@@ -293,9 +306,9 @@ describe('codec-less kernel evaluations over the production seam', () => {
 
   it('a round the host rejected before any kernel ran is still sealed as a host gap', async () => {
     const run = await prove('clean', {
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
-      script: `kovo.bind({ probe: await kovo.http('alice', at('/me')) })`,
+      script: `await kovo.probe(() => kovo.user('alice').fetch(at('/me')))`,
     })
     assert.equal(run.out.confirmed, false)
     assert.equal(run.counters['kis.direct.protocol_state_evaluated'] ?? 0, 0)
@@ -306,11 +319,11 @@ describe('codec-less kernel evaluations over the production seam', () => {
 
   it('an anonymous probe the host rejected is sealed as the probe, never as its own control', async () => {
     const run = await prove('clean', {
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       script: `
-        await kovo.http('anonymous', at('/vault'))
-        kovo.bind({ probe: await kovo.http('anonymous', at('/me')) })`,
+        await kovo.users.anon.fetch(at('/vault'))
+        await kovo.probe(() => kovo.users.anon.fetch(at('/me')))`,
     })
     assert.equal(run.out.confirmed, false)
     assert.equal(run.gaps.length, 1)

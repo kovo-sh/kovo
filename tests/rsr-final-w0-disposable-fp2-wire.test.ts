@@ -5,7 +5,7 @@
  *  - FP-2 (`anti_abuse_parity`, `app_stated_limits`): a proof round of a rate-limit route NEVER rotates to a fresh
  *    account. A `429` keeps the lease live (the same account reaches the wire again), and Round 2 of the same proof call
  *    signs in as Round 1's account (fresh placeholders, same wire identity). Round 1's stale placeholder still refuses
- *    its carrier in Round 2 (`secret_retired`, zero hops); the lease retires at Round 2's end.
+ *    its carrier in Round 2 (`secret_retired`, zero hops); the lease retires when the proof call ends.
  *  - Rotating control (a non-rate-limit round): the same `429` excludes the lease and Round 2 signs up a NEW account.
  *  - `kovo.http` never sends an unsubstituted placeholder: a raw hop carrying one fails closed with zero hops, through
  *    the real `CodingProveHost` explore round.
@@ -217,7 +217,7 @@ describe('RSR-W0 FP-2: a rate-limit proof never rotates its disposable account',
       assert.equal(hits.length, before5)
       r2.teardown()
 
-      // Retired at Round 2's end: a later proof call (rotating) never sees that account again.
+      // Pinned to its own proof call: a later one (rotating) never sees that account again.
       const r3 = h.openRound(1, new Set())
       const before6 = hits.length
       await r3.api.loginAs(flow(`${oracle}-6`, r3.api.disposable()), r3.state.signal)
@@ -248,8 +248,8 @@ describe('RSR-W0 FP-2: a rate-limit proof never rotates its disposable account',
   })
 })
 
-describe('RSR-W0 kovo.http refuses unsubstituted secret placeholders (zero hops)', () => {
-  it('a raw kovo.http hop carrying a disposable placeholder fails closed; a clean hop still sends', async () => {
+describe('RSR-W0 user.fetch refuses unsubstituted secret placeholders (zero hops)', () => {
+  it('a raw user.fetch hop carrying a disposable placeholder fails closed; a clean hop still sends', async () => {
     const counters: string[] = []
     const host = createCodingProveHost(wireOptions(counters))
     const from = hits.length
@@ -258,13 +258,13 @@ describe('RSR-W0 kovo.http refuses unsubstituted secret placeholders (zero hops)
         const acct = kovo.users.disposable()
         let refused = 'sent'
         try {
-          await kovo.http('alice', { method: 'POST', url: '/signup', json: { email: acct.email, password: acct.password } })
+          await kovo.user('alice').fetch('/signup', { method: 'POST', json: { email: acct.email, password: acct.password } })
         } catch (e) { refused = String(e && e.message) }
         console.log('REFUSED ' + refused)
         try {
-          await kovo.http('alice', { method: 'GET', url: '/profile', headers: { 'x-email': acct.email } })
+          await kovo.user('alice').fetch('/profile', { headers: { 'x-email': acct.email } })
         } catch (e) { console.log('HEADER ' + String(e && e.message)) }
-        const ok = await kovo.http('alice', { method: 'GET', url: '/public' })
+        const ok = await kovo.user('alice').fetch('/public')
         console.log('PUBLIC ' + ok.status)
       `,
       timeoutMs: 10_000,
@@ -272,9 +272,9 @@ describe('RSR-W0 kovo.http refuses unsubstituted secret placeholders (zero hops)
     const lines = out.consoleLines.join('\n')
     assert.match(
       lines,
-      /REFUSED kovo\.http: the request carries a user\.secret\(\) \/ kovo\.users\.disposable\(\)/,
+      /REFUSED user\.fetch: the request carries a user\.secret\(\) \/ kovo\.users\.disposable\(\)/,
     )
-    assert.match(lines, /HEADER kovo\.http: the request carries/)
+    assert.match(lines, /HEADER user\.fetch: the request carries/)
     assert.match(lines, /PUBLIC 200/, lines)
     const sent = hits.slice(from)
     assert.deepEqual(

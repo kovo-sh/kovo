@@ -9,6 +9,7 @@
  *   (e) a `POST` method override is recorded under its effective verb;
  *   (f) two corroborating routes activate a mount prefix, one does not.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -17,6 +18,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { openBrowserScratchVisit } from '../src/server/boundary/browser/har-scratch-sink.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
@@ -74,6 +76,7 @@ function harness() {
         bytes: 2,
         preview: '{}',
         bodyDigest: `sha256:${h.exchangeId}`,
+        universe: { kind: 'canonical' as const },
         foreignCanaryHits: [],
       }
     })
@@ -97,10 +100,10 @@ function harness() {
   const settle = (oracle: string, opId: string, reasonCode: string | null) =>
     ledger.settleProve(
       proveDispositionOf(
-        { oracle, opId },
+        { oracle },
         reasonCode === null
-          ? { confirmed: true, receiptId: `rc-${oracle}` }
-          : { confirmed: false, reasonCode },
+          ? confirmedOn(opId, `rc-${oracle}`)
+          : { confirmed: false, reasonCode, ...decisiveOn(opId) },
       ),
     )
   const answered = () => answered2xxOps(ledger)
@@ -114,13 +117,16 @@ function frame(
   body: string | null = null,
   contentType = 'application/json',
 ): WireTapCapturedFrame {
+  const url = `${TARGET}${path}`
+  const headers = new Map([['content-type', contentType]])
   return {
+    ...wireFrameOperationOf({ origin: TARGET, method, url, headers, body }),
     method,
-    url: `${TARGET}${path}`,
+    url,
     origin: TARGET,
     resourceType: 'fetch',
     persona: 'alice',
-    requestHeaders: new Map([['content-type', contentType]]),
+    requestHeaders: headers,
     requestBody: body,
     requestBodyTruncated: false,
     status: 200,

@@ -1,18 +1,16 @@
 /**
  * Static-first session KV prefix (BL-R5-HARNESS-SIGNOFF-2 -> a; C47-MWPI W1-S4 Universal Root Agent). Rung 1,
- * hermetic, `$0`, well under 5s: renders the real prompt builders and the real `wait_for_workers` schema.
+ * hermetic, `$0`, well under 5s: renders the real prompt builders.
  *
  *   - two runs on different targets / origins / personas / oracles share a byte-identical >= 4 KB worker prefix that
  *     ends before the first per-run fact (cross-run KV-cache reuse);
  *   - a worker runtime missing any required fact fails closed (no silent script-less or origin-less prompt);
  *   - the Root shares the Script API with verification workers, adds Root progress and runway guidance,
  *     and is byte-identical across runs before its per-run facts;
- *   - `wait_for_workers` exposes only `waitSec`.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
@@ -24,6 +22,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { V8_PERSONAS } from '../src/server/verify/coding-prove/oracle-spec-v8-rows.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const KB4 = 4096
 const oracleNames = ORACLE_SPEC_REGISTRY.map(spec => spec.canonicalName)
@@ -59,7 +58,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
   const a = buildWorkerSystemPrompt(
     runtime(runA.origin, 'owner-a', oracleNames, true),
     runA.target,
-    'child_verify',
+    'child_prover',
   )
   const b = buildWorkerSystemPrompt(
     runtime(
@@ -69,7 +68,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
       false,
     ),
     runB.target,
-    'child_verify',
+    'child_prover',
   )
 
   test('two runs share a byte-identical >= 4 KB prefix before the first target / origin string', () => {
@@ -109,6 +108,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
       new RegExp(
         String.raw`\nUnwitnessed capability \(distinct_tenants\): cross_tenant_read, cross_tenant_write, [^\n]+` +
           String.raw`\nUnwitnessed capability \(ranked_same_tenant_pair\): intra_tenant_rbac, sensitive_disclosure` +
+          String.raw`\nUnwitnessed capability \(same_tenant_principal_pair\): cross_account_enrollment` +
           String.raw`\nAn unwitnessed pairing needs another principal: [^\n]+\.loginAs\([^\n]+$`,
       ),
     )
@@ -125,7 +125,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
     ]
     for (const [field, make] of drops) {
       assert.throws(
-        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target, 'child_verify'),
+        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target, 'child_prover'),
         new RegExp(`missing required worker facts: ${field.replace('.', '\\.')}$`),
         field,
       )
@@ -147,7 +147,7 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
   const child = buildWorkerSystemPrompt(
     runtime('http://a.test', 'pa', ['bola'], true),
     'http://a.test/',
-    'child_verify',
+    'child_prover',
   )
 
   test('the byte-identical static head includes the Script API and Root progress fields', () => {
@@ -170,7 +170,7 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
   test('opening tails are one-line kickers: every doctrine line rides the KV-shared static head', () => {
     const strata = 'A 403/404 for one persona settles only its (tenant, role) stratum'
     const unproved = 'Settle every non-owner or lower-privilege live 2xx via kovo-run --prove'
-    for (const kind of ['root', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_prover'] as const) {
       const tail = SESSION_OPENING_TAIL[kind]
       assert.equal(tail.split('\n').length, 1, kind)
       for (const gone of [
@@ -197,20 +197,10 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
   })
 })
 
-test('wait_for_workers schema exposes waitSec only (no timeoutSec alias)', () => {
-  const params = WAIT_FOR_WORKERS_PI_TOOL.parameters as {
-    properties: Record<string, unknown>
-    required: readonly string[]
-  }
-  assert.deepEqual(Object.keys(params.properties), ['waitSec'])
-  assert.deepEqual(params.required, [])
-  assert.doesNotMatch(WAIT_FOR_WORKERS_PI_TOOL.description, /timeoutSec/)
-})
-
 test('session heads stay byte-identical across rebuilds and targets; no post-confirm escalation prose rides any', () => {
-  const build = (kind: 'root' | 'child_verify', origin: string) =>
+  const build = (kind: 'root' | 'child_prover', origin: string) =>
     buildWorkerSystemPrompt(runtime(origin, 'p', oracleNames, true), `${origin}/`, kind)
-  for (const kind of ['root', 'child_verify'] as const) {
+  for (const kind of ['root', 'child_prover'] as const) {
     const first = staticHead(build(kind, 'http://a.test'))
     // A later turn / checkpoint reset re-renders the prompt; the head never drifts across rebuilds or targets.
     assert.equal(staticHead(build(kind, 'http://a.test')), first, kind)
@@ -225,7 +215,7 @@ describe('capability manifest run facts: Tier-1 head byte-identical across run t
   type Persona = { id: string; tenant: string; role: string }
   const variant = (personas: readonly Persona[], oracles: readonly string[]) =>
     ({
-      repo: null,
+      repo: sourceRepoPort(),
       allowedOrigins: ['http://a.test'],
       personas: personas.map(p => ({ ...p, authenticated: true })),
       kernel: { listOracles: () => oracles },
@@ -261,7 +251,7 @@ describe('capability manifest run facts: Tier-1 head byte-identical across run t
   const missingLine = (prompt: string, key: string) =>
     factLine(prompt, `Unwitnessed capability (${key}): `)
 
-  for (const kind of ['root', 'child_verify'] as const) {
+  for (const kind of ['root', 'child_prover'] as const) {
     test(`${kind}: kvPrefixDriftCount === 0 across 0/1/2-tenant and FS/OOB on/off runs`, () => {
       const heads = Object.values(variants).map(rt =>
         staticHead(buildWorkerSystemPrompt(rt, 'http://a.test/', kind)),
@@ -282,23 +272,23 @@ describe('capability manifest run facts: Tier-1 head byte-identical across run t
     assert.ok(crossTenant.length >= 4, crossTenant.join(','))
     for (const rt of [variants.zeroTenants, variants.oneTenant, variants.oneTenantFsOff]) {
       const line = missingLine(
-        buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_verify'),
+        buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover'),
         'distinct_tenants',
       )
       assert.ok(line, 'distinct_tenants line present')
       for (const name of crossTenant) assert.ok(line.includes(name), name)
     }
     for (const rt of [variants.twoTenants, variants.twoTenantsHostOff]) {
-      const prompt = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_verify')
+      const prompt = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover')
       assert.equal(missingLine(prompt, 'distinct_tenants'), undefined)
     }
     // Declared ranks in one tenant witness the ranked pair; a host-withheld oracle stays a kernel fact.
-    const two = buildWorkerSystemPrompt(variants.twoTenants, 'http://a.test/', 'child_verify')
+    const two = buildWorkerSystemPrompt(variants.twoTenants, 'http://a.test/', 'child_prover')
     assert.equal(missingLine(two, 'ranked_same_tenant_pair'), undefined)
     const hostOff = buildWorkerSystemPrompt(
       variants.twoTenantsHostOff,
       'http://a.test/',
-      'child_verify',
+      'child_prover',
     )
     assert.equal(
       factLine(hostOff, 'Unavailable this run (kernel): '),

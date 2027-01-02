@@ -35,13 +35,13 @@ import {
   sandboxDeadShellOf,
   type ShellHealthTally,
 } from './shell-health.ts'
+import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import {
   aggregateLeaves,
   describeFailure,
   type FailureCause,
   failureCausesOf,
-  isolatableOutageStatus,
-} from './swarm-worker-loop.ts'
+} from './worker-failure.ts'
 
 export type SwarmRunFailureSettlement =
   | {
@@ -62,7 +62,7 @@ export type SwarmRunFailureSettlement =
 
 /** What the agentic phase achieved toward a verdict before it failed. */
 export interface SwarmRunVerdictProgress {
-  /** Non-dry-run kernel prove attempts of the Root and its sub-workers. */
+  /** Non-dry-run prove verdicts the Root and its sub-workers got, a preflight refusal included. */
   readonly provesRun: number
   /** Confirmations on the run's board so far. */
   readonly confirmed: number

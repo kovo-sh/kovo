@@ -5,10 +5,7 @@
   "description": "C106-W0 k2 object-binding graph (C106-W0-K2-OBJECT-GRAPH) rejecting FP pin. Outer case: a cross-tenant member reads the owner's freshly created card on a flat route (no parent id in the address) and only an equal-tier outsider of the prober's tenant got 404 (the anonymous replay 401). `objectGraphPins` replay resolveObjectBindingGraph: on a flat route an outsider's denial never proves the prober is not entitled to an implicit shared container (`shared_container_entitled`); on the compound twin route the owner's fresh board is a verified victim-owned ancestor and the same outsider 404 binds; a public flag on the board (an ancestor of the canary node) vetoes while a public flag on an unrelated sibling card does not. Run by tests/kernel-c106-object-graph.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/object-reject-codes.ts",
       "src/server/kernel/support/entity-handle.ts",
       "src/server/kernel/support/object-address.ts"
     ],

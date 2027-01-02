@@ -5,9 +5,10 @@
   "description": "C69-SIGNOFF-H1 rejecting FP pin (tenancy_canary read, I2 + I3): the tenant-a owner creates a note with a lexical 'community' audience. Before the probe, an anonymous GET is denied (401) and a tenant-c outsider's GET is denied (403), and tenant-b's own GET without an access-key header is denied (403). Tenant-b's probe differs from that self-control only by an `x-access-key` header whose value the server issued to tenant-b in its own session read. The differing plane redeems a wire-issued capability (a share / session-bound token), not a tenant guard bypass, and the outsider's denial is never a self-denied differential. The pre-H1 kernel credited the self-control and confirmed. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

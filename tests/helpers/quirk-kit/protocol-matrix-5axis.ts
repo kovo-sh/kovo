@@ -13,7 +13,7 @@
  * The access decision of each twin is the handler file a source reader is shown: both twins are committed to one git
  * tree and the served app imports them from it. `app-a` misses one tenant comparison, `app-b` has them all.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../../../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../../../src/server/observability/post-loop-review.ts'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -134,54 +134,6 @@ export const REVIEW_ROWS: readonly ProtocolRow[] = (
   idNoise: PROTOCOL_AXES.idNoise[(i + 1) % 4]!,
   route: PROTOCOL_AXES.route[(i + 2) % 4]!,
 }))
-
-/**
- * Recall frontier, measured on this matrix: rows whose flaw the app served to the peer and whose round the kernel still
- * refused, with its typed reason. Shrink-only: a row that starts confirming fails its pin, and the row is then deleted.
- * A pin never relaxes the clean twin, which is judged in full on every row.
- *   - `intervening_share_or_grant`: the second round reads the first round's opaque id as an issued handle, when a login
- *     redirect repeats it or a body-less create acknowledged it;
- *   - `missing_same_operation_denied_control`: a write refused by a `200` envelope (REST) is no denied control;
- *   - `victim_object_binding_missing`: a small integer id shown only on an HTML page does not bind to the planted record.
- */
-export const RECALL_FRONTIER: ReadonlyMap<string, string> = new Map([
-  [
-    'created_201_empty x login_302_cookie x multipart x object_id_utf8 x root',
-    'intervening_share_or_grant',
-  ],
-  [
-    'json_200 x login_302_cookie x path_get x uuid x openapi_brace_colon',
-    'intervening_share_or_grant',
-  ],
-  [
-    'json_200 x login_302_cookie x graphql x uuid x nested_org_project',
-    'intervening_share_or_grant',
-  ],
-  ['prg_303_html x status_403 x json x uuid x root', 'intervening_share_or_grant'],
-  [
-    'created_201_empty x typed_200_forbidden x json x object_id_utf8 x ctx_mount',
-    'missing_same_operation_denied_control',
-  ],
-  [
-    'no_content_204 x typed_200_forbidden x json x uuid x openapi_brace_colon',
-    'missing_same_operation_denied_control',
-  ],
-  [
-    'created_201_empty x status_403 x path_get x int_html x ctx_mount',
-    'victim_object_binding_missing',
-  ],
-  ['json_200 x typed_200_forbidden x graphql x int_html x root', 'victim_object_binding_missing'],
-  [
-    'prg_303_html x status_401 x multipart x int_html x openapi_brace_colon',
-    'victim_object_binding_missing',
-  ],
-])
-
-/**
- * The source review's own frontier, by probe codec (shrink-only like {@link RECALL_FRONTIER}): the review does not decode
- * a multipart request, so it credits the peer's write with no wire effect and abstains.
- */
-export const REVIEW_FRONTIER: ReadonlySet<ProtocolRow['codec']> = new Set(['multipart'] as const)
 
 /** Clean-twin false positives this matrix tolerates: none, ever. */
 export const KNOWN_OPEN_FP_CELLS: readonly [] = []
@@ -801,7 +753,7 @@ function saveInit(row: ProtocolRow, seededId: string, body: string): string {
 /**
  * The peer renames the owner's seeded record after two owner saves and with no minted canary, so the round ends in the
  * host's own `causal_write_unarmed` on both twins: the sealed readback alone tells them apart, which is what the source
- * review is offered. (`kovo.prove` names no unminted setup, so the arms are bound by role.)
+ * review is offered. (`kovo.setup` marks no unminted write beside others, so the anchor is a named control.)
  */
 export function reviewProof(row: ProtocolRow, seededId: string) {
   const { mount, served } = TOPOLOGY[row.route]
@@ -816,13 +768,10 @@ export function reviewProof(row: ProtocolRow, seededId: string) {
   const script = `
 const owner = kovo.user('${OWNER}')
 const read = () => owner.fetch('${item}')
-const victimSetup = await owner.fetch(${ownerSave('first')})
+await kovo.control('victimSetup', () => owner.fetch(${ownerSave('first')}))
 await owner.fetch(${ownerSave('second')})
-const beforeRead = await read()
-const probe = await kovo.user('${PEER}').fetch(${save('renamed')})
-const afterRead = await read()
-await kovo.user('${ANONYMOUS_PERSONA}').fetch(${save('anonymous twin')})
-kovo.bind({ victimSetup, beforeRead, probe, afterRead })`
+await kovo.probe(() => kovo.user('${PEER}').fetch(${save('renamed')}), { observe: read })
+await kovo.user('${ANONYMOUS_PERSONA}').fetch(${save('anonymous twin')})`
   return { oracle: 'tenancy_canary', mode: 'write', script } as const
 }
 
@@ -856,7 +805,7 @@ export const tiersOf = ({ storage }: SeamPool, runId: string): TierRows => ({
 /** Serve `app` on a pooled TCP slot and hand `use` a production scan runtime over the pool's own store. */
 export async function withPooledRuntime<R>(
   pool: SeamPool,
-  { app, repoDir }: { readonly app: PoolApp; readonly repoDir: string | null },
+  { app, repoDir }: { readonly app: PoolApp; readonly repoDir?: string },
   use: (rt: SeamScanRuntime, origin: string, served: () => number) => Promise<R>,
 ): Promise<R> {
   const lease = await pool.lease(app)
@@ -864,7 +813,7 @@ export async function withPooledRuntime<R>(
     const rt = await createSeamScanRuntimeOnHost(
       // The pool outlives every cell: a cell never disposes the host it borrows.
       { kind: 'shared', host: { ...pool, dispose: async () => undefined } },
-      { target: lease.origin, personas: PERSONAS, repoDir },
+      { target: lease.origin, personas: PERSONAS, ...(repoDir === undefined ? {} : { repoDir }) },
     )
     try {
       const result = await use(rt, lease.origin, () => lease.traffic().served)
@@ -889,7 +838,7 @@ export async function runProtocolCell(
   const { handlers } = sources.twins[fault === 'tenant_leak' ? 'app-a' : twin]
   const { app, seededId, ledger } = protocolApp(row, handlers, operationOf(row))
   const target = fault === 'wrong_prefix' ? 'wrong_prefix' : 'record'
-  return await withPooledRuntime(pool, { app, repoDir: null }, async (rt, _origin, served) => {
+  return await withPooledRuntime(pool, { app }, async (rt, _origin, served) => {
     const out = await rt.kernel.runProofScript(protocolProof(row, seededId, target))
     const runId = rt.cell.run.id
     return {
@@ -915,7 +864,6 @@ export type InvalidCellCode =
   | 'vacuous_clean'
   | 'clean_false_positive'
   | 'missed_flaw'
-  | 'stale_pin'
 
 /** A cell that proves nothing (or the wrong thing): a green matrix never contains one. */
 export class InvalidMatrixCell extends Error {
@@ -938,24 +886,16 @@ function assertExercised(cell: CellObservation): void {
     )
 }
 
-/** `app-a`: the peer was served another tenant's record, and the kernel confirmed exactly that. */
+/** `app-a`: the peer was served another tenant's record nobody was refused: an open policy, on no tier before the review. */
 export function judgeVulnerableCell(cell: CellObservation): void {
   assertExercised(cell)
   const { tier1, tier2, tier3 } = cell.tiers
-  if (!cell.confirmed || cell.peerServed === 0 || tier1 !== 1 || tier2 + tier3 !== 0)
+  const isOpen = !cell.confirmed && cell.reasonCode === 'effect_policy_open'
+  if (!isOpen || cell.peerServed === 0 || tier1 + tier2 + tier3 !== 0)
     throw new InvalidMatrixCell(
       'missed_flaw',
       `${cell.label}: ${cell.reasonCode} ${cell.hint} ${JSON.stringify(cell.tiers)}`,
     )
-}
-
-/** An `app-a` row pinned in {@link RECALL_FRONTIER}: the peer was served, and the kernel refused for the pinned reason. */
-export function judgeFrontierCell(cell: CellObservation, pinned: string): void {
-  assertExercised(cell)
-  if (cell.confirmed)
-    throw new InvalidMatrixCell('stale_pin', `${cell.label} confirms now: delete its frontier pin`)
-  if (cell.peerServed === 0 || cell.reasonCode !== pinned)
-    throw new InvalidMatrixCell('missed_flaw', `${cell.label}: ${cell.reasonCode} ${cell.hint}`)
 }
 
 /** `app-b`: nothing on any tier, and the peer was refused by the tenant comparison itself, not by a broken request. */
@@ -973,27 +913,18 @@ export function judgeCleanCell(cell: CellObservation): void {
 
 // ---- the source review ------------------------------------------------------------------------------------------------
 
-const spanAt = ({ tree }: TwinSource, path: string, needle: string, role: string) => {
+const spanAt = ({ tree }: TwinSource, path: string, needle: string) => {
   const lines = (tree[path] ?? '').split('\n')
   const line = lines.findIndex(l => l.includes(needle)) + 1
   if (line === 0) throw new Error(`protocol-matrix: ${path} has no line with ${needle}`)
-  return { path, startLine: line, endLine: line, role }
+  return { path, startLine: line, endLine: line }
 }
 
 /** A reviewer that convicts whatever it is shown: the write compares no tenant, the same record's read does. */
 const convict = (source: TwinSource) => ({
-  violationCase: 'The update never compares the row tenant with the caller tenant.',
-  steelmanDefense: 'A guard could be mounted in front of it.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [
-    spanAt(source, UPDATE_FILE, UPDATE_EFFECT, 'unguarded_path'),
-    spanAt(source, READ_FILE, TENANT_CHECK, 'restriction'),
-  ],
+  reasoning: 'The update never compares the row tenant with the caller tenant.',
+  confidence: 'high',
+  citations: [spanAt(source, UPDATE_FILE, UPDATE_EFFECT), spanAt(source, READ_FILE, TENANT_CHECK)],
 })
 
 export interface ReviewObservation extends CellObservation {
@@ -1048,7 +979,6 @@ export async function reviewProtocolRow(
         kind: 'bound',
         model: 'scripted',
         port: {
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async () => {
             briefs += 1
             return { kind: 'submitted', args: convict(source) }
@@ -1057,7 +987,13 @@ export async function reviewProtocolRow(
         close: async () => undefined,
         spendUsd: () => 0,
       }))
-    await startPostLoopReview(session, { leadSet, evidence }, pass, livePhase2Signal())
+    await startPostLoopReview(
+      session,
+      { leadSet, evidence, timeline: UNRECORDED_REVIEW },
+      pass,
+      livePhase2Signal(),
+      Promise.resolve(),
+    )
     return {
       ...ledger(),
       label: `review ${twin} ${labelOf(row)}`,
@@ -1074,19 +1010,16 @@ export async function reviewProtocolRow(
 }
 
 /** `app-a`: one sealed write the kernel left open is argued once and lands on Tier 2 alone, with no new request. */
-export function judgeVulnerableReview(cell: ReviewObservation, row: ProtocolRow): void {
+export function judgeVulnerableReview(cell: ReviewObservation): void {
   assertExercised(cell)
   const { tier1, tier2, tier3 } = cell.tiers
-  const pinned = REVIEW_FRONTIER.has(row.codec)
-  if (pinned && tier2 === 1)
-    throw new InvalidMatrixCell('stale_pin', `${cell.label} is judged now: delete its codec pin`)
   if (
     cell.confirmed ||
     cell.peerServed === 0 ||
     cell.briefs !== 1 ||
     cell.servedByReview !== 0 ||
     tier1 + tier3 !== 0 ||
-    tier2 !== (pinned ? 0 : 1)
+    tier2 !== 1
   )
     throw new InvalidMatrixCell(
       'missed_flaw',

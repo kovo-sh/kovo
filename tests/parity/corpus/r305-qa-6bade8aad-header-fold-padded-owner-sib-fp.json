@@ -5,8 +5,7 @@
   "description": "R3-05 review pin (QA 6bade8aad siblings, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). The OWNER sibling read of GET /api/projects/p_owner_99 repeats the Accept header name through whitespace padding only: a first copy ' Accept: text/html', then 'accept: application/json', while the member sibling denial sent one 'accept: application/json'. A trim + lowercase fold keeps the later copy, so the siblings look ONF-identical, but a first-wins server served the owner another request plane, so the pair never shows a role gate. The full oracle rejects at the builder fence (transcript_integrity_failed); past the fence (a clean same-id owner sibling in controlExchanges, the padded copy in the transcript) indexTx voids the witness: sibling_witness_not_found. Clean twin (padded copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

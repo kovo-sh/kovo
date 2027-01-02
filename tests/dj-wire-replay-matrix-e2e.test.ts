@@ -43,7 +43,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -130,6 +130,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -254,6 +255,7 @@ const BOUND_SESSION_CUSTODY: ProveSessionEndingRoundPort = {
   kind: 'bound',
   open: () => () => undefined,
   addressesSharedPrincipal: () => false,
+  verifySessions: async () => [],
 }
 
 async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
@@ -307,18 +309,14 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
           locate: (canaries, ownership, signal, cells) =>
             lab.locate(canaries, ownership, signal, cells),
           captureScope: signal => lab.captureScope(signal),
+          streamScope: signal => lab.streamScope(signal),
           digestScope: signal => lab.digestScope(signal),
           drainSessions: scope => lab.drainSessions(scope),
           locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
           scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
           locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-          discover: signal => lab.discover(signal),
           capturePlant: (at, targets, ownership, signal) =>
             lab.capturePlant(at, targets, ownership, signal),
-          captureCreatePre: (canary, ownership, signal) =>
-            lab.captureCreatePre(canary, ownership, signal),
-          captureCreatePost: (canary, ownership, signal) =>
-            lab.captureCreatePost(canary, ownership, signal),
         }
   let seq = 0
   const host = createCodingProveHost({
@@ -385,7 +383,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
 it('1. an explore round over an owner write sends only the hop its script sent (no host write replay)', async t => {
   const r = await rig(t, 'vulnerable')
   await r.explore(
-    `await kovo.http('alice', { method: 'PATCH', url: '/api/records/${ROWS.alice}', json: { status: 200 } })`,
+    `await kovo.user('alice').fetch('/api/records/${ROWS.alice}', { method: 'PATCH', json: { status: 200 } })`,
   )
   assert.deepEqual(
     r.app.hits.map(h => `${h.persona} ${h.method} ${h.path}`),
@@ -406,8 +404,7 @@ describe('command-style write (`POST /api/records/:id?command=approve`)', () => 
     const out = await r.host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'write',
-      script: `await kovo.diff({
-        probe: () => kovo.http('alice', { method: 'POST', url: '${VICTIM}${COMMAND}', json: {} }) })`,
+      script: `await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}${COMMAND}', { method: 'POST', json: {} }))`,
     })
     const probes = commandsOn(r.app.hits, VICTIM, 'alice')
     const dump = JSON.stringify({ out, hits: r.app.hits, counters: [...r.counters] })
@@ -437,7 +434,7 @@ describe('command-style write (`POST /api/records/:id?command=approve`)', () => 
     )
     assert.deepEqual({ ...rowOf(r.file, ROWS.victim) }, SEEDED, dump)
     await r.explore(
-      `await kovo.http('bob', { method: 'POST', url: '${VICTIM}${COMMAND}', json: {} })`,
+      `await kovo.user('bob').fetch('${VICTIM}${COMMAND}', { method: 'POST', json: {} })`,
     )
     assert.equal(commandsOn(r.app.hits, VICTIM, 'bob').at(-1)?.status, 200)
     assert.equal(rowOf(r.file, ROWS.victim)?.status, 200)
@@ -446,14 +443,14 @@ describe('command-style write (`POST /api/records/:id?command=approve`)', () => 
 
 describe('a sibling planted-row write replay (run-wide run-quiet veto)', () => {
   const SIBLING = `/api/records/${ROWS.sibling}`
-  const OWNER_WRITE = `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`
+  const OWNER_WRITE = `await kovo.user('bob').fetch('${VICTIM}', { method: 'PATCH', json: { status: 200 } })`
   /** alice replays bob's served write, byte for byte, on bob's sibling planted row (a fresh row of the same table). */
   const siblingProbe = (path: string, json: string) =>
     ({
       oracle: 'tenancy_canary',
       mode: 'write',
-      script: `await kovo.http('alice', '/api/records/${ROWS.alice}')
-      await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${path}', json: ${json} }) })`,
+      script: `await kovo.user('alice').fetch('/api/records/${ROWS.alice}')
+      await kovo.probe(() => kovo.user('alice').fetch('${path}', { method: 'PATCH', json: ${json} }))`,
     }) as const
   const judge = async (t: TestContext, twin: Twin, ownerWrite: string, path = SIBLING) => {
     const r = await rig(t, twin)
@@ -486,7 +483,7 @@ describe('a sibling planted-row write replay (run-wide run-quiet veto)', () => {
   for (const [name, ownerWrite, path] of [
     [
       'another body',
-      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200, amount: 7 } })`,
+      `await kovo.user('bob').fetch('${VICTIM}', { method: 'PATCH', json: { status: 200, amount: 7 } })`,
       SIBLING,
     ],
     ['the judged row itself', OWNER_WRITE, VICTIM],

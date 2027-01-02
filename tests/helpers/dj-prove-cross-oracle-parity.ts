@@ -4,38 +4,44 @@
  *
  * Every `side: fp` fixture of `tests/parity/corpus` replays its RECORDED transcript (every exchange, its persona,
  * method, path, request body; the recorded status, headers and body answer it) through the REAL `CodingProveHost`:
- * one script sends the transcript in order and marks the fixture's probe / control / setup ONCE via
- * `kovo.prove({ probe, control?, setup? })`. The host seals the round, `GENERATED_ROUTE_CAN_SETTLE` admits every
+ * one script sends the transcript in order and marks the fixture's probe / control / setup ONCE, each
+ * sent by its own `kovo.probe` / `kovo.control` / `kovo.setup` block. The host seals the round, `GENERATED_ROUTE_CAN_SETTLE` admits every
  * applicable candidate, and each candidate settles through its own route module and the untouched kernel
  * (`settleUniversalSet`). Nothing is fabricated: no host mint, custody or witness the recorded round never had.
  *
- * Variants: the unwitnessed round (the auto-inferable families) and one adversarial round per `kovo.prove` witness
+ * Variants: the unwitnessed round (the auto-inferable families) and one adversarial round per `kovo.probe` witness
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
- * Sharding: a round is ~5 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement) and the corpus x
- * variants product is ~31k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
- * fixtures whose corpus file name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY
- * variant. A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
+ * Sharding: the corpus x variants product is ~60k rounds, so no single file fits the fast gate. The FP fixtures split into
+ * `CELL_COUNT` cells (sha256 of the corpus file name, first 32 bits, modulo `CELL_COUNT`), each one suite with its own
+ * pins; shard file `k` of `N` (`SHARD_COUNT`) runs the cells congruent to `k` modulo `N`, every fixture under EVERY
+ * variant. `N` divides `CELL_COUNT`, so shard `k` owns exactly the fixtures whose name hashes to `k` modulo `N`: the
+ * formula the test selector uses (`parityShardOf`). A file holds several cells because each process pays seconds before
+ * its first cheap round (module load, a cold type checker, cold JIT code, one script check per persona set); a cell is
+ * the unit of non-vacuity, so fuller files never loosen "every admitted candidate settles" to a larger fixture set.
+ * A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
  * files in parallel, so a per-shard fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts`
- * pins the partition (the shard files present are exactly 0..N-1, every FP fixture in exactly one non-empty shard).
+ * pins the partition (the shard files present are exactly 0..N-1, every FP fixture in exactly one non-empty cell of
+ * exactly one shard).
  *
  * Why `N` is a literal, not a listing of `tests/`: the gate's test selector ties a suite to every path below a
  * directory it lists, so a shard listing `tests/` re-ran all shards on ANY test-file change. Only the cheap partition
  * pin lists `tests/` (adding / deleting a shard file selects it, and it fails until `SHARD_COUNT` matches); the shards
  * observe exactly their static import closure and `tests/parity/corpus`.
  *
- * Pinned per shard and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
- * `ambiguous_multi_oracle` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
+ * Pinned per cell and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
+ * `premise_conflict` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
  * rejection is never what saves it), plus non-vacuity: every candidate a variant admits is settled on at least one
- * fixture of the shard. Hermetic (in-process replay transport, no socket), `$0`.
+ * fixture of the cell. Hermetic (in-process replay transport, no socket), `$0`.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { type Context, type RunningCodeOptions, Script } from 'node:vm'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
@@ -44,11 +50,15 @@ import {
 } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import {
+  NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
+  NO_CROSS_SITE_SURFACE,
   PROVE_WITNESS_KINDS,
   type ProveWitnessKind,
   type SealedProbe,
   type SealedRoundFacts,
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { mayJudgeRound } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 
 const TESTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -109,8 +119,12 @@ export function admittedCandidates(v: Variant): readonly string[] {
   const out = new Set<string>()
   for (const probe of PROBE_SHAPES) {
     const facts: SealedRoundFacts = {
+      ...NO_CLAIM_FACTS,
+      sensors: SILENT_HOST_SENSORS,
+      exchanges: [],
       mintKinds: new Set(),
       exclusiveNonAuthzMint: false,
+      mints: new Map(),
       proveCalls: 1,
       witnesses: new Set(v.kind === 'none' ? [] : [v.of]),
       boundSlots: new Set(['probe', 'control', 'setup']),
@@ -122,13 +136,16 @@ export function admittedCandidates(v: Variant): readonly string[] {
       tenancy: 'unknown',
       settleSeries: [],
       queuedExport: false,
-      // No `kovo.prove({ twins })` call and no burst: the twin-routed candidates stay out of a replayed fixture.
+      // No twin run and no burst: the twin-routed candidates stay out of a replayed fixture.
       twinKind: 'none',
       serialFirstRace: false,
+      readbackSerialRace: false,
       burstReleases: 0,
+      // A replayed fixture carries no CDP recording: the cross-site browser routes stay out of it.
+      crossSite: NO_CROSS_SITE_SURFACE,
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
-      if (canSettle(facts)) out.add(oracle)
+      if (mayJudgeRound(facts, oracle) && canSettle(facts)) out.add(oracle)
   }
   return [...out].sort()
 }
@@ -150,7 +167,7 @@ export interface RoundRow {
   readonly universal: readonly string[]
   /** Each settled candidate's oracle id, from the set settlement's per-candidate rejection line. */
   readonly settledCandidates: readonly string[]
-  /** Each settled candidate's own rejection reason, keyed by its oracle id. */
+  /** Each settled candidate's own rejection reason, keyed by its oracle id (`<oracle> (<mode>)` when judged in several). */
   readonly candidateReasons: Readonly<Record<string, string>>
 }
 
@@ -167,7 +184,7 @@ interface MarkedArms {
 /**
  * The arms of a kernel v8 family fixture whose family has a universal candidate: each kernel role field of its
  * `v8OracleInput.rawInput` names one transcript exchange id, and the generated candidate role-slot map
- * (`GENERATED_CANDIDATE_ROLE_SLOTS`, marked arm -> role field) places it on its `kovo.prove` arm. `null`: no such
+ * (`GENERATED_CANDIDATE_ROLE_SLOTS`, marked arm -> role field) places it on its phase block. `null`: no such
  * family input, or a role field naming no transcript exchange (the fixture then marks its `arm` tags).
  */
 export function v8CandidateArms(fx: CorpusFixture): MarkedArms | null {
@@ -196,19 +213,35 @@ function taggedArms(fx: CorpusFixture): MarkedArms {
 }
 
 /**
- * The proof script: the recorded transcript in order, the fixture's probe / control / setup marked ONCE. A v8 family
- * fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
- * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
- * method, path and body. The text is the fixture's alone: the variant's witness is a call argument (`variantArgs`), so
- * the variants of one fixture are re-proofs of one script, as a live author retries one.
+ * The ONE proof script of every fixture and variant: it sends the recorded transcript of `kovo.args.replay` in order and
+ * marks the fixture's probe / control / setup ONCE. The transcript is data (`replayArgs`), never script text, so the
+ * host's static preflight type-checks this script once per persona set instead of once per fixture.
  */
-function replayScript(fx: CorpusFixture): string {
+const REPLAY_SCRIPT = [
+  'const { calls, marks, order } = kovo.args.replay;',
+  'for (const i of order) {',
+  '  const { persona, url, init } = calls[i];',
+  '  const send = () => kovo.user(persona).fetch(url, init);',
+  '  if (i === marks.setup) await kovo.setup(send);',
+  '  else if (i === marks.control) await kovo.control(send);',
+  '  else if (i === marks.probe) await kovo.probe(send, kovo.args.probe);',
+  '  else await send();',
+  '}',
+].join('\n')
+
+/**
+ * The proof call's `args`: the fixture's transcript, and the `kovo.probe` options declaring the variant's witness. A v8
+ * family fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
+ * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
+ * method, path and body.
+ */
+function replayArgs(fx: CorpusFixture, v: Variant): Record<string, unknown> {
   const v8 = v8CandidateArms(fx)
   const calls = fx.exchanges.map(e => ({
     persona: e.persona ?? ANON,
+    url: `${e.originOverride ?? ''}${e.pathAndQuery}`,
     init: {
       method: e.method,
-      url: `${e.originOverride ?? ''}${e.pathAndQuery}`,
       ...(v8 !== null && e.requestHeaders !== undefined ? { headers: e.requestHeaders } : {}),
       ...(e.requestJson !== undefined
         ? { json: e.requestJson }
@@ -217,24 +250,16 @@ function replayScript(fx: CorpusFixture): string {
           : {}),
     },
   }))
-  const { setup, control, probe } = v8 ?? taggedArms(fx)
-  const slots = [
-    `probe: rs[${probe}]`,
-    ...(control >= 0 ? [`control: rs[${control}]`] : []),
-    ...(setup >= 0 ? [`setup: rs[${setup}]`] : []),
-    '...kovo.args',
-  ]
-  return [
-    `const calls = ${JSON.stringify(calls)};`,
-    'const rs = [];',
-    'for (const c of calls) rs.push(await kovo.http(c.persona, c.init));',
-    `await kovo.prove({ ${slots.join(', ')} });`,
-  ].join('\n')
+  const marks = v8 ?? taggedArms(fx)
+  const { setup, control } = marks
+  // The blocks run `setup < control`: a transcript that sent its control read first has the setup read hoisted ahead of it.
+  const order = calls.map((_, i) => i).filter(i => i !== setup)
+  if (setup >= 0) order.splice(control >= 0 ? Math.min(setup, control) : setup, 0, setup)
+  return {
+    replay: { calls, marks, order },
+    probe: v.kind === 'declared' ? { witness: { kind: v.of } } : {},
+  }
 }
-
-/** The variant as the proof call's `args`: the `kovo.prove` witness it declares, or nothing. */
-const variantArgs = (v: Variant): Record<string, unknown> =>
-  v.kind === 'declared' ? { witness: { kind: v.of } } : {}
 
 export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
   const factLog = new HostFactLog()
@@ -309,10 +334,11 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
   })
   const out = await host.runProofScript({
     oracle: UNIVERSAL_PROVE_ORACLE,
-    script: replayScript(fx),
-    args: variantArgs(v),
+    script: REPLAY_SCRIPT,
+    args: replayArgs(fx, v),
   })
-  const rejected = /^universal candidates rejected \(([^)]*)\)/m.exec(out.hint ?? '')?.[1]
+  // The whole line: a candidate judged in several modes is labelled `<oracle> (<mode>)`, so the list nests parentheses.
+  const rejected = /^universal candidates rejected \((.*)\)$/m.exec(out.hint ?? '')?.[1]
   const lines =
     rejected?.split('; ').map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]) ?? []
   return {
@@ -320,7 +346,7 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
     confirmed: out.confirmed,
     reasonCode: out.reasonCode ?? '',
     universal: [...counters].sort(),
-    settledCandidates: lines.map(([oracle]) => oracle!),
+    settledCandidates: [...new Set(lines.map(([label]) => label!.split(' (')[0]!))],
     candidateReasons: Object.fromEntries(lines),
   }
 }
@@ -328,8 +354,18 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
 /** Shard test files: `dj-prove-cross-oracle-parity-shard-<k>.test.ts`, `k` a decimal index. */
 const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
 
-/** Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). */
+/**
+ * Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). The
+ * largest file takes ~18 CPU s on a free core (~22 s with 18 files, ~13 s with 36). When corpus growth or a new variant
+ * takes a file past 22 s, use the next divisor of `CELL_COUNT`; each further file costs ~3 CPU s of process start.
+ */
 export const SHARD_COUNT = 24
+
+/**
+ * Suites the FP corpus splits into, each non-vacuous on its own; a multiple of `SHARD_COUNT` (partition pin). The suite
+ * titles count cells (`shard <cell> / 72`), so a case keeps its name however many files run them.
+ */
+export const CELL_COUNT = 72
 
 /** The shard indices present in `tests/`, ascending (the partition pin requires them to be exactly 0..N-1). */
 export function discoverShardIndices(): readonly number[] {
@@ -341,44 +377,113 @@ export function discoverShardIndices(): readonly number[] {
     .sort((a, b) => a - b)
 }
 
-/** The shard owning corpus file `fileName` among `shards` shards. */
-export const shardOf = (fileName: string, shards: number): number =>
-  createHash('sha256').update(fileName).digest().readUInt32BE(0) % shards
+const nameHash = (fileName: string): number =>
+  createHash('sha256').update(fileName).digest().readUInt32BE(0)
 
-/** Corpus FP fixtures (non-empty transcript) among the corpus files `keep` selects, by sorted file name. */
-export function loadFpFixtures(keep: (fileName: string) => boolean): readonly CorpusFixture[] {
-  return readdirSync(CORPUS_DIR)
-    .filter(f => f.endsWith('.json') && keep(f))
-    .sort()
-    .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusFixture)
-    .filter(f => f.side === 'fp' && f.exchanges.length > 0)
+/** The shard owning corpus file `fileName` among `shards` shards. */
+export const shardOf = (fileName: string, shards: number): number => nameHash(fileName) % shards
+
+/** One FP corpus fixture and the hash of its file name, which places it in its shard and cell. */
+export interface FpFixtureFile {
+  readonly hash: number
+  readonly fixture: CorpusFixture
 }
 
-/** A round where ANY candidate confirmed (alone: `settled`; several: `ambiguous_multi_oracle`). */
+/** Corpus FP fixtures (non-empty transcript) of the corpus files whose name hash `keep` selects, by sorted file name. */
+export function loadFpFixtures(keep: (hash: number) => boolean): readonly FpFixtureFile[] {
+  return readdirSync(CORPUS_DIR)
+    .filter(f => f.endsWith('.json'))
+    .sort()
+    .map(f => ({ f, hash: nameHash(f) }))
+    .filter(({ hash }) => keep(hash))
+    .map(({ f, hash }) => ({
+      hash,
+      fixture: JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusFixture,
+    }))
+    .filter(({ fixture }) => fixture.side === 'fp' && fixture.exchanges.length > 0)
+}
+
+/** One cell of a shard and the FP fixtures it replays. */
+export interface ShardCell {
+  readonly cell: number
+  readonly own: readonly CorpusFixture[]
+}
+
+/**
+ * The cells shard `shard` runs over the loaded `files`: the one assignment both the shard files and the partition pin
+ * read. A cell owning no fixture is still listed, so its suite fails instead of vanishing.
+ */
+export const shardCells = (shard: number, files: readonly FpFixtureFile[]): readonly ShardCell[] =>
+  Array.from({ length: CELL_COUNT }, (_, cell) => cell)
+    .filter(cell => cell % SHARD_COUNT === shard)
+    .map(cell => ({
+      cell,
+      own: files
+        .filter(f => f.hash % SHARD_COUNT === shard && f.hash % CELL_COUNT === cell)
+        .map(f => f.fixture),
+    }))
+
+/** A round where ANY candidate confirmed (alone: `settled`; contradicting: `premise_conflict`). */
 const candidateConfirmed = (r: RoundRow): boolean =>
   r.universal.some(
     c =>
       c.startsWith('coding_prove.universal.settled.') ||
-      c === 'coding_prove.universal.ambiguous_multi_oracle',
+      c === 'coding_prove.universal.premise_conflict',
   )
 
 /**
- * Register shard `shardFileUrl`'s pins: one replay test per FP fixture, then one test per variant over the replayed
- * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
- * against its round clock). A replay test runs every variant of its fixture in a row: they share its script, so the
- * host's static preflight checks each script once instead of once per variant. The replay is never one hook or test: the
- * runner's per-test timeout then bounds one fixture (and names it), not the whole shard. A fixture whose replay fails or
- * times out fails its own test and adds no partial rows.
+ * Evaluate without the V8 watchdog while the enclosing suite runs. `node:vm` starts and joins one OS thread per
+ * evaluation with a `timeout` (~14 a round), each a wait on the host's run queue: about a fifth of a
+ * shard's wall time on a quiet host and up to a third on a loaded one, against the runner's file deadline. The replay
+ * scripts are finite loops this harness generates ({@link replayScript}); the round clock stays armed, and a hang still
+ * fails at the runner's deadline. `tests/esa-sandbox-microtask-and-quiesce.test.ts` pins the watchdog itself.
  */
+function withoutVmWatchdogThreads(): void {
+  const original = Script.prototype.runInContext
+  before(() => {
+    Script.prototype.runInContext = function (
+      this: Script,
+      realm: Context,
+      options: RunningCodeOptions = {},
+    ): unknown {
+      const { timeout: _watchdog, ...rest } = options
+      return original.call(this, realm, rest)
+    }
+  })
+  after(() => {
+    Script.prototype.runInContext = original
+  })
+}
+
+/** Register every cell of shard `shardFileUrl`, in-process and in sequence. */
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
   const shard = Number(SHARD_FILE.exec(file)?.[1] ?? Number.NaN)
-  const shards = SHARD_COUNT
-  const own = loadFpFixtures(f => shardOf(f, shards) === shard)
-  describe(`DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
+  const cells = shardCells(
+    shard,
+    loadFpFixtures(hash => hash % SHARD_COUNT === shard),
+  )
+  // A misnamed or out-of-range file owns no cell: it must fail, never pass with nothing to run.
+  assert.ok(cells.length > 0, `${file}: shard ${shard} of ${SHARD_COUNT} owns no cell`)
+  for (const cell of cells) defineCell(file, shard, cell)
+}
+
+/**
+ * Register one cell's pins: one replay test per FP fixture, then one test per variant over the replayed
+ * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
+ * against its round clock). The replay is never one hook or test: the runner's per-test timeout then bounds one
+ * fixture (and names it), not the whole cell. A fixture whose replay fails or times out fails its own test and adds no
+ * partial rows.
+ */
+function defineCell(file: string, shard: number, { cell, own }: ShardCell): void {
+  describe(`DJ-PROVE S4 shard ${cell} / ${CELL_COUNT}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
+    withoutVmWatchdogThreads()
     test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {
-      assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
-      assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
+      assert.ok(
+        Number.isInteger(shard) && shard < SHARD_COUNT && cell % SHARD_COUNT === shard,
+        `${file}: cell ${cell} of shard ${shard} of ${SHARD_COUNT}`,
+      )
+      assert.ok(own.length > 0, `${file}: cell ${cell} owns no FP corpus fixture`)
     })
     const rowsOf = new Map<Variant, RoundRow[]>(VARIANTS.map(v => [v, []]))
     for (const fx of own)

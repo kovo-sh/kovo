@@ -7,8 +7,6 @@ import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   CausalProofFacadeResult,
   CausalProofRequest,
-  IntraTenantRbacInput,
-  IntraTenantRbacVerdict,
   TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
@@ -22,23 +20,32 @@ import type {
   CrossSiteLiveOriginOutcome,
   CrossSiteLiveOriginRequest,
 } from '../../boundary/browser/cross-site-browser-session.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
+import type { HeldRoute } from '../policy-corroboration/declared-route-words.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
+import type { EvaluationId } from './prove-evaluation-identity.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
-import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
+import type { ProberIdentitiesByPersona } from '../fact-log-prober-identity.ts'
+
+/** The run's source checkout, which host AST witnesses (e.g. the signed-URL mint handler) read under `repoRoot`. */
+export interface ProveSourceRepoPort {
+  readonly kind: 'mounted'
+  readonly repoRoot: string
+}
 
 /**
- * The run's white-box source checkout for host AST witnesses (e.g. the signed-URL mint handler): `mounted` reads under
- * `repoRoot`; `unavailable` (black-box run, no lab workspace) fails every source-attested settlement closed.
+ * The routes the run holds, read per settlement. Only those of a spec the host parsed clear a path segment, never a route a
+ * worker read in the source; `unavailable` clears none, so every segment may be a token.
  */
-export type ProveSourceRepoPort =
-  | { readonly kind: 'mounted'; readonly repoRoot: string }
+export type ProveDeclaredRoutesPort =
+  | { readonly kind: 'bound'; readonly held: () => readonly HeldRoute[] }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
@@ -77,8 +84,13 @@ export type RoundCrossSiteOrigin = CrossSiteLiveOrigin & { readonly dial: HopDia
 export type RoundCrossSitePort =
   | {
       readonly kind: 'bound'
+      /** The dial an origin opened now would reach the target on. */
+      readonly dial: () => Promise<HopDial>
       readonly open: (
-        req: Omit<CrossSiteLiveOriginRequest, 'upstreams' | 'custody' | 'universe'>,
+        req: Omit<
+          CrossSiteLiveOriginRequest,
+          'upstreams' | 'custody' | 'universe' | 'cookieSource'
+        >,
       ) => Promise<RoundCrossSiteOrigin | { readonly kind: 'unavailable'; readonly reason: string }>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
@@ -88,35 +100,61 @@ export type ProveWebsocketPort =
   | { readonly kind: 'bound'; readonly send: CodingProveWsSend }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** The codec taps as one evaluation's judge sees them: its `EvaluationId` is already filed (`tapsOfEvaluation`). */
+export interface EvaluationTaps {
+  /** PGI E5: the probe's run-grant custody and every persona's identities ride into the capsule. */
+  readonly onTenancyCanaryEvaluated: (
+    input: TenancyCanaryInput,
+    verdict: TenancyCanaryVerdict,
+    runGrantCustody: RunGrantIsolationCustody,
+    personaIdentities: ProberIdentitiesByPersona,
+  ) => void
+  /** Every projector-settled round whose family has a KIS codec (`query_differential`, `field_scope_rls`, ...). */
+  readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
+  /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
+  readonly onCausalProofEvaluated: (
+    request: CausalProofRequest,
+    result: CausalProofFacadeResult,
+    /** A browser round's own fact; every other family leaves it out (read as `unattested`, which refutes nothing). */
+    nonceReflection?: NonceReflection,
+  ) => void
+  /** C103-W0-D: every scenario oracle evaluation (`same_tenant_refused_then_done`, `economic_conservation`). */
+  readonly onScenarioOracleEvaluated: (evaluation: KisScenarioEvaluation) => void
+}
+
+/** {@link EvaluationTaps} of a whole run: every call names the evaluation it accounts for. */
+export interface IdentifiedEvaluationTaps {
+  readonly onTenancyCanaryEvaluated: (
+    ...args: [...Parameters<EvaluationTaps['onTenancyCanaryEvaluated']>, evaluationId: EvaluationId]
+  ) => void
+  readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1, evaluationId: EvaluationId) => void
+  readonly onCausalProofEvaluated: (
+    request: CausalProofRequest,
+    result: CausalProofFacadeResult,
+    nonceReflection: NonceReflection | undefined,
+    evaluationId: EvaluationId,
+  ) => void
+  readonly onScenarioOracleEvaluated: (
+    evaluation: KisScenarioEvaluation,
+    evaluationId: EvaluationId,
+  ) => void
+}
+
 /**
- * Kernel-Input Snapshot tap on every host RBAC / tenancy / non-authz / projector kernel evaluation, confirmed
+ * Kernel-Input Snapshot tap on every host tenancy / non-authz / projector kernel evaluation, confirmed
  * AND rejected (`bound`: the run's
  * KIS store, so the lead tap's `premise_gap` admission replays a rejected round's exact kernel input and
  * `scripts/check-kis-flips.mts` replays every capsule offline); `unavailable` => no snapshot is kept.
  */
 export type ProveKernelSnapshotPort =
-  | {
+  | (IdentifiedEvaluationTaps & {
       readonly kind: 'bound'
-      readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
-      /** OB-W1C / PGI E5: the sealed host binding ledger and the probe's run-grant custody ride into the capsule. */
-      readonly onTenancyCanaryEvaluated: (
-        input: TenancyCanaryInput,
-        verdict: TenancyCanaryVerdict,
-        bindingLedger: SealedHostBindingLedger,
-        runGrantCustody: RunGrantIsolationCustody,
-      ) => void
-      /** Every projector-settled round whose family has a KIS codec (`header_contract`, `query_differential`). */
-      readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
-      /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
-      readonly onCausalProofEvaluated: (
-        request: CausalProofRequest,
-        result: CausalProofFacadeResult,
-      ) => void
-      /** C103-W0-D: every scenario oracle evaluation (`same_tenant_refused_then_done`, `economic_conservation`). */
-      readonly onScenarioOracleEvaluated: (evaluation: KisScenarioEvaluation) => void
       /** A kernel evaluation whose family has no KIS codec: its probe exchanges, so a round it refuted is no host gap. */
-      readonly onDirectKernelEvaluated: (probeIds: readonly string[]) => void
-    }
+      readonly onDirectKernelEvaluated: (
+        probeIds: readonly string[],
+        evaluationId: EvaluationId,
+      ) => void
+    })
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
@@ -153,6 +191,8 @@ export type ProveOriginQuiescePort =
       readonly snapshot: (leaseToken: string) => OriginQuiesceLeaseSnapshot
       /** C93 M1: read-only revocation deadline of the lease's live exclusive hold (bounds the settlement clock). */
       readonly holdDeadline: (leaseToken: string) => OriginQuiesceHoldDeadline
+      /** Restart that deadline for a lease on the round's private fork lane (nobody else queues there). */
+      readonly renewHold: (leaseToken: string) => OriginQuiesceHoldDeadline
       /**
        * The broker assignment a round's caller sends as: its leases' barrier worker and the assignment its session jar
        * is keyed under (`kovo.http`, `user.loginAs`), so a round's live page rides that same jar on any admission.

@@ -31,8 +31,10 @@ export const vendor = {
   testKey: { env: 'CLERK_SECRET_KEY', prefixes: ['sk_test_'] },
   // `use: 'test'` needs no key: Kovo creates an accountless Clerk development app for the lab (`lab-clerk.mjs`).
   accountless: true,
-  webhookSecret: null,
+  // Signs the events that Kovo sends itself in test mode (`lab-clerk-events.mjs`); Svix keys its signature with the base64 after it.
+  webhookSecret: { prefix: 'whsec_', encoding: 'base64', signedIn: 'test' },
   fakeKeys: [],
+  dataPages: 'the ones that show users or organizations, and those of users who signed in since the lab was booted',
   features: [
     { id: 'users', fake: 'works' },
     { id: 'organizations', fake: 'works' },
@@ -44,8 +46,17 @@ export const vendor = {
   ],
   // Used features the vendor's test mode cannot exercise in the lab (`kovo lab boot` reports them untested).
   testGaps: [
-    // Clerk's servers cannot reach the lab's webhook endpoint, so test mode never delivers a webhook into the lab.
-    { id: 'webhooks', gap: 'Clerk cannot deliver webhooks into the lab' },
+    // Clerk's servers cannot reach the lab's webhook endpoint. With `webhookUrl` in the lab file, Kovo sends what it can say itself.
+    {
+      id: 'webhooks',
+      gap: 'Clerk cannot deliver webhooks into the lab',
+      withAddress: {
+        id: "webhooks on deletions, sessions, invitations and changes made in Clerk's own dashboard",
+        gap: 'Clerk cannot deliver webhooks into the lab, and Kovo sends the app only what it does itself for the accounts it adds: '
+          + '`user.created` and `user.updated`, and when `uses` lists `organizations` also `organization.created`, '
+          + '`organizationMembership.created` and `organizationMembership.updated`',
+      },
+    },
   ],
 }
 

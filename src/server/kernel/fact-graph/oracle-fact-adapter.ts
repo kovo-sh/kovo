@@ -12,17 +12,19 @@ import { boundedCanonicalJson } from '../support/bounded-json-walk.ts'
 import type { TenantActor } from '../support/tenant-identity.ts'
 import { decodeWireText, wireTextIdentity } from '../support/wire-text-identity.ts'
 import { buildEvidenceFactGraph } from './builder.ts'
-import type {
-  AbsentAnonRefusalPair,
-  EvidenceFactGraph,
-  MintedCanaryInput,
-  RawFactExchangeInput,
+import {
+  sessionEvidenceTagsOf,
+  type AbsentAnonRefusalPair,
+  type EvidenceFactGraph,
+  type MintedCanaryInput,
+  type RawFactExchangeInput,
+  type SessionEvidenceTags,
 } from './types.ts'
 
 /** The host's two absent-object controls of one anonymous exchange, by recorded exchange id. */
 export type AbsentAnonControls = Omit<AbsentAnonRefusalPair, 'targetAnonExchangeId'>
 
-export interface OracleExchangeLike {
+export interface OracleExchangeLike extends SessionEvidenceTags {
   readonly exchangeId: string
   readonly seq?: number
   readonly origin: string
@@ -228,6 +230,7 @@ export function buildOracleFactGraphWith(
       ex.sentOrder ?? null,
       ex.doneOrder ?? null,
       ex.absentAnonControls ?? null,
+      sessionEvidenceTagsOf(ex),
     ])
     const prev = seen.get(id)
     if (prev !== undefined && prev === fp) continue
@@ -270,6 +273,7 @@ export function buildOracleFactGraphWith(
       ...(ex.responseJson !== undefined ? { responseJson: ex.responseJson } : {}),
       // R3-05 (W0-A): binary custody reaches the seal, which frames a lossy decode of non-UTF-8 bytes as lossy.
       ...(ex.responseBinary !== undefined ? { responseBinary: ex.responseBinary } : {}),
+      ...sessionEvidenceTagsOf(ex),
     }
   })
   return buildEvidenceFactGraph({

@@ -24,6 +24,13 @@ AFTER:               blind job exec  -> {"kind":"host_exec_observer","peer":{"ki
   `ip4_datagram_connect`), `tp_btf/sched_process_free` (inflight GC), and an on-demand `uprobe` on a host-resolved
   `sqlite3_prepare_v2`/`_v3` entry. None of these hooks can deny or change a call. Events leave the kernel only for
   cgroup-v2 ids that a client watches.
+- **SQLite statements:** Kovo finds the entry by symbol table in any mapped ELF file (`libsqlite3.so`, a `.node` / `.so`
+  addon, a runtime with SQLite linked in; `src/server/runtime/lab/lab-sqlite-uprobe-resolver.ts`). Up to 16 KiB of each
+  statement is captured, bounded by the caller's `nByte`; a longer one is sent with `truncated: true` and never proves
+  anything. **Host access:** Kovo (reading `/proc/<pid>/maps`) and the
+  daemon (opening `/proc/<pid>/root/...`) both need ptrace-read access to the target. The unit runs as uid 0 without
+  `CAP_SYS_PTRACE` and lab containers run as a non-root uid, so with this unit as shipped the attach is refused and
+  reported as `sqlite_uprobe_attach_failed`; no SQLite statement is witnessed until the operator grants that access.
 - **File opens are inode identities:** `security_file_open` reports the kernel-resolved `(st_dev, st_ino)` of the
   regular file an open reached (symlinks, `openat2` and dirfd-relative paths already resolved; `O_PATH` excluded). The
   collector credits only inodes of the lab's host fs-sentinel files; no userspace path string is read.

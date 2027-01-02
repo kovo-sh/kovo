@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-// @ts-expect-error untyped script module
 import { SEAM_CONTRACT_PREAMBLE } from '../scripts/lib/kovo-dispatch-velocity.mjs'
 import { RAW_FACTS_SCOPE_DIRS } from '../scripts/lib/raw-facts-justification.mts'
 import {

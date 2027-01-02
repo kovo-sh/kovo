@@ -7,7 +7,7 @@
  * body carriers resolves (through `substituteVaultPlaceholders`) at the hop's resolved origin into the WIRE form only,
  * while the round records the LABELED form (`[redacted:kovo.secret:<persona>:<slot>]`), so no plaintext reaches the
  * round ledger, the script, snapshots or HARs. A placeholder in the URL (it would ride the recorded path / query) or in
- * a structured wire body (multipart / binary), a foreign origin, a missing slot or an ephemeral mint refuses the hop
+ * a structured wire body (multipart / binary), a foreign origin, a missing slot or a retired lease refuses the hop
  * fail closed before any arm or hop is sent. A target that echoes a substituted value back (a login body reflecting the
  * submitted email, a header mirroring the API key) never hands it to the script either: `maskHopVaultEcho` masks every
  * substituted value out of the hop's recorded response, exactly as `user.loginAs` masks its flow responses.
@@ -18,11 +18,13 @@ import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-cust
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
+  PLAIN_CARRIER,
   factorPersonasIn,
   holdsSecretPlaceholder,
   requestFactors,
   substituteVaultPlaceholders,
   type RequestFactors,
+  type SecretCarrier,
   type SecretPlaceholderCustody,
   type SecretPlaneKind,
 } from './prove-secret-placeholders.ts'
@@ -84,7 +86,7 @@ export class FactorStepSpentError extends ProveSandboxApiMisuseError {
 }
 
 const surfaceOf = (plane: SecretPlaneKind): string =>
-  plane === 'factors_only' ? 'kovo.http' : 'kovo.jar'
+  plane === 'factors_only' ? 'user.fetch' : 'kovo.jar'
 
 const hopSecretMisuse = (plane: SecretPlaneKind, problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(
@@ -103,6 +105,9 @@ export interface HopSecretCarriers {
   readonly wireBodyCarrier: string | undefined
 }
 
+/** The carriers one send of a prepared hop substitutes into. */
+type HopSecretText = Pick<HopSecretCarriers, 'resolvedHref' | 'resolvedHeaders' | 'resolvedBody'>
+
 /** One send's wire headers / body and the labeled record form of what the host substituted in them. */
 export interface HopWireForm {
   readonly headers: NonNullable<HeaderBag>
@@ -115,8 +120,11 @@ export type HopSecretDraw =
   | { readonly kind: 'none' }
   | {
       readonly kind: 'carried'
-      /** The hop's wire form right now (a factor code drawn anew once its time step is over); throws as `prepare` does. */
-      readonly draw: () => HopWireForm
+      /**
+       * The wire form right now of `sent`: the prepared hop, or its chain ablation decoy (the same placeholders beside
+       * another chain value). A factor code is drawn anew once its time step is over; throws as `prepare` does.
+       */
+      readonly draw: (sent: HopSecretText) => HopWireForm
       /** Personas whose valid factor code the hop carries. */
       readonly factorPersonas: readonly string[]
       /** Whether the hop carries any `stepUpFactor` handle. */
@@ -141,7 +149,12 @@ export function prepareHopSecrets(plane: HopSecretPlane, hop: HopSecretCarriers)
   const personas = factorPersonasIn(plane.custody, texts)
   return Object.freeze({
     kind: 'carried',
-    draw: () => substituteHopVaultSecrets(plane, hop, factors),
+    draw: ({ resolvedHref, resolvedHeaders, resolvedBody }) =>
+      substituteHopVaultSecrets(
+        plane,
+        { ...hop, resolvedHref, resolvedHeaders, resolvedBody },
+        factors,
+      ),
     factorPersonas: personas.derived,
     carriesFactor: personas.derived.length + personas.decoy.length > 0,
   })
@@ -171,18 +184,19 @@ export function substituteHopVaultSecrets(
   }
   let slots = 0
   const masks: NamedSecret[] = []
-  const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
-    const out = substituteVaultPlaceholders(kind, custody, text, hop.origin, factors)
+  const substitute = (
+    carrier: SecretCarrier,
+    text: string,
+  ): { readonly wire: string; readonly labeled: string } => {
+    const out = substituteVaultPlaceholders(kind, custody, carrier, text, hop.origin, factors)
     if (out.kind === 'refused') {
       if (out.reason === 'factor_step_spent')
         throw new FactorStepSpentError(surfaceOf(kind), out.retryAfterMs)
       throw hopSecretMisuse(
         kind,
-        out.reason === 'secret_not_vault'
-          ? 'fetch refuses kovo.users.disposable() placeholders; they resolve in loginAs steps only'
-          : out.reason === 'secret_not_factor'
-            ? 'fetch never substitutes a user.secret() / kovo.users.disposable() placeholder'
-            : `fetch refused a user.secret() / stepUpFactor value (${out.reason}) at ${hop.origin}`,
+        out.reason === 'secret_not_factor'
+          ? 'fetch never substitutes a user.secret() / kovo.users.disposable() placeholder'
+          : `fetch refused a secret placeholder value (${out.reason}) at ${hop.origin}`,
       )
     }
     slots += out.slots
@@ -190,12 +204,15 @@ export function substituteHopVaultSecrets(
     return out
   }
   const headers = Object.entries(hop.resolvedHeaders).map(([name, value]) => {
-    const out = substitute(String(value))
+    const out = substitute(PLAIN_CARRIER, String(value))
     return { name, wire: out.wire, labeled: out.labeled }
   })
   const wireHeaders = Object.fromEntries(headers.map(h => [h.name, h.wire]))
   const labeledHeaders = Object.fromEntries(headers.map(h => [h.name, h.labeled]))
-  const body = hop.resolvedBody === undefined ? undefined : substitute(hop.resolvedBody)
+  const body =
+    hop.resolvedBody === undefined
+      ? undefined
+      : substitute({ kind: 'body', headers: hop.resolvedHeaders }, hop.resolvedBody)
   if (slots === 0) {
     return { headers: hop.resolvedHeaders, body: hop.resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
   }
@@ -222,12 +239,16 @@ export type HopResponseCarriers = Pick<
  * Mask every host-substituted vault value (and its encodings) out of an answered hop's response carriers. A hop that
  * substituted nothing returns its carriers untouched; raw non-UTF-8 custody is masked byte-for-byte in Latin-1 space.
  */
-export function maskHopVaultEcho(
+export const maskHopVaultEcho = (
   secrets: HopVaultSecrets,
   res: HopResponseCarriers,
+): HopResponseCarriers => (secrets.kind === 'none' ? res : maskHopResponse(secrets.masks, res))
+
+/** `res` with every value of `masks` (and its encodings) replaced by its label on every response carrier. */
+export function maskHopResponse(
+  masks: readonly NamedSecret[],
+  res: HopResponseCarriers,
 ): HopResponseCarriers {
-  if (secrets.kind === 'none') return res
-  const { masks } = secrets
   const mask = (text: string): string => redactExactValues(text, masks)
   const maskFields = (fields: HopResponseCarriers['headers']): Record<string, string> =>
     Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, mask(value)]))

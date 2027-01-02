@@ -25,15 +25,26 @@
  * It never passes a ticket that waited longer: while an older one, lifted by its age boost, ranks above that lane, the
  * highest lane leads as usual (on 2026-12-26 tickets of 5 to 15 minutes gated twice ahead of `high` ones of 40).
  * `low` never takes that turn from a higher lane (a burst of background fixes would lead every other batch while
- * `high` waits): it fills spare slots, leads when nothing higher is ready, and its age boost lifts it to `normal`.
+ * `high` waits): it fills spare slots and leads when nothing higher is ready. Waiting never lifts a `low` ticket: who sets
+ * it asks to land after everyone else.
+ *
+ * Overdue P0 lead (P0-FIX-ORDER a): with no ticket enqueued `critical` waiting, a ready ticket that claims an OPEN,
+ * non-deferred post-merge P0 past its 60 min resolve target leads the next batch, head or stacked, oldest P0 first, ahead of the
+ * lane, drum, starvation-turn, rest-before-kernel and gate-lane choices (`leadWithOverdueP0`, merge-train-overdue-p0.mts).
+ * The oldest P0's ticket sets the kernel class and the gate lane; the other overdue tickets of both lead beside it, the
+ * rest of the batch fills in the usual order, and overdue tickets of the other class lead a next batch. Queue
+ * order only: nothing running is preempted, the ticket stays `high`, every gate is unchanged. A head that already
+ * failed (`failedHeads`, merge-train-batch-size.mts) leads no more until its sha changes; an unreadable P0 ledger
+ * leaves the usual order. Tickets joining a red batch's retest keep the usual order.
  *
  * Fleet lanes (FLEET-PRIORITY-LANES): `p0|p1|p2|p3` (any case) alias `critical|high|normal|low` everywhere a priority
  * is accepted (kovo-dispatch `--priority` / `--merge-priority`, DAG `priority` / `mergePriority`, the queue CLI,
  * run-batch job `priority`). Age boost: a ticket/job that has waited `KOVO_PRIORITY_AGE_BOOST_SEC` (default 20m;
- * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood.
+ * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood. A `low`
+ * ticket of this queue does not climb (see above); a P3 job in the pool does.
  *
- * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue.mjs `enqueueBranch`): a branch whose
- * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` / `Closes-post-review:` trailers) is floored to `high`,
+ * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue-store.mts `enqueueBranch`): a branch whose
+ * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` trailers) is floored to `high`,
  * whatever lower lane the caller passed (stall re-own, orphan repair, manual re-dispatch): a post-merge review finding
  * is not an emergency (STRICT-CRITICAL). A requested `critical` is admitted only while `main-red.lock` is present,
  * with an operator `--critical-reason`, or for a merge-train tooling fix (`isTrainToolingDiff`, LINE-SKIP: a); any
@@ -44,17 +55,11 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
-import {
-  foldLedger,
-  isOpenP0,
-  ledgerPath,
-  readLedger,
-  resolveStateDir,
-} from './post-merge-review-ledger.mts'
 import { entryDrum } from './merge-train-drum.mts'
-import { gateLaneOrder, sameGateLane, ticketGateLane } from './merge-train-lane-hint.mts'
+import { claimMates, gateLaneOrder, sameGateLane } from './merge-train-lane-hint.mts'
 import { queueAgeStart, type QueueAged } from './merge-train-first-enqueue.mts'
 import type { PassRateLane } from './merge-train-batch-size.mts'
+import { openP0s, type OverdueP0Ticket } from './merge-train-overdue-p0.mts'
 
 export const TICKET_PRIORITIES = Object.freeze(['critical', 'high', 'normal', 'low'] as const)
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number]
@@ -149,7 +154,7 @@ function laneRank(l: ClaimLane): number {
   return CLAIM_LANES.indexOf(l)
 }
 
-/** The next batch: a priority lane, or the drum lane (its leads feed `drumId`). */
+/** The next batch: a priority lane, the drum lane (its leads feed `drumId`), or overdue P0 fixes. */
 export type LaneSelection<T> =
   | {
       readonly kind: 'priority'
@@ -173,6 +178,17 @@ export type LaneSelection<T> =
       /** The `high` / `normal` / `low` tickets filling the drum batch's spare slots (a suffix of `picked`). */
       readonly piggybacked: readonly T[]
     }
+  | {
+      readonly kind: 'overdue_p0'
+      /** The first lead's own claim lane (the lane rotation counts this batch as that lane's). */
+      readonly lane: ClaimLane
+      /** The oldest overdue P0: the first lead fixes it. */
+      readonly p0: string
+      readonly p0AgeMs: number
+      /** Claim order: the overdue tickets (oldest P0 first, both kernel classes), then every other one as usual. */
+      readonly picked: readonly T[]
+      readonly piggybacked: readonly T[]
+    }
 
 /** Age-boost inputs for a queue claim: `boostMs` (0 = off) and the queue's logical clock `nowMs`. */
 export interface LaneAging {
@@ -180,7 +196,7 @@ export interface LaneAging {
   readonly nowMs: number
 }
 
-type QueuedTicket = QueueAged & { readonly priority?: unknown }
+export type QueuedTicket = QueueAged & { readonly priority?: unknown }
 
 /**
  * Queue logical clock: the newest `enqueuedAt` of any entry (ms; NaN when none parses). A ticket can only starve
@@ -194,11 +210,12 @@ export function queueClockMs(entries: readonly QueuedTicket[]): number {
   }, Number.NaN)
 }
 
-/** Effective (age-boosted) lane of a queued ticket under `aging`, waiting since its `queueAgeStart`. */
+/** Effective (age-boosted) lane of a queued ticket under `aging`, waiting since its `queueAgeStart`. `low` stays `low`. */
 export function ticketLane(e: QueuedTicket, aging: LaneAging): TicketPriority {
   const at = Date.parse(queueAgeStart(e))
   const waited = Number.isFinite(at) && Number.isFinite(aging.nowMs) ? aging.nowMs - at : 0
-  return agedPriority(entryPriority(e), waited, aging.boostMs)
+  const own = entryPriority(e)
+  return own === 'low' ? own : agedPriority(own, waited, aging.boostMs)
 }
 
 type DrumTagged = QueuedTicket & { readonly drum?: unknown; readonly laneAdmission?: unknown }
@@ -302,14 +319,42 @@ export function selectPriorityBatch<T extends LaneClassified>(
   return { kind: 'priority', lane, picked: [...lead, ...piggybacked], piggybacked, rider: null }
 }
 
-type LaneClassified = DrumTagged & { readonly nonKernel?: unknown; readonly gateLane?: unknown }
+/**
+ * `sel` (an uncut selection over every ready ticket) led by the `overdue` P0 fixes among them (merge-train-overdue-p0.mts,
+ * oldest P0 first; see the header), the others behind them in `sel`'s order. `sel` itself when none is overdue or a
+ * ticket enqueued `critical` waits. `composeClaim` cuts it to the first lead's kernel class and gate lane.
+ */
+export function leadWithOverdueP0<T extends LaneClassified>(
+  sel: LaneSelection<T>,
+  overdue: readonly OverdueP0Ticket<T>[],
+  aging: LaneAging,
+  activeDrum: string | null,
+): LaneSelection<T> {
+  const oldest = overdue[0]
+  if (oldest === undefined || sel.picked.some(e => entryPriority(e) === 'critical')) return sel
+  const leads = overdue.map(o => o.ticket)
+  const piggybacked = sel.picked.filter(e => !leads.includes(e))
+  return {
+    kind: 'overdue_p0',
+    lane: claimLaneOf(oldest.ticket, aging, activeDrum),
+    p0: oldest.p0,
+    p0AgeMs: oldest.ageMs,
+    picked: [...leads, ...piggybacked],
+    piggybacked,
+  }
+}
+
+type LaneClassified = DrumTagged & {
+  readonly nonKernel?: unknown
+  readonly gateLane?: unknown
+}
 
 /**
  * NORMAL-STARVE (E2L-NORMAL-STARVE a): the P0 batch's remaining spare slots go to the ready tickets enqueued
  * `normal`, then `low` (oldest first; never the rider), so a steady critical stream never parks the normal lane for
  * hours. A filler shares the critical lead's kernel class (a kernel batch never carries non-kernel tickets and vice
- * versa) and never splits the batch's gate lane (FULL vs scoped; unhinted tickets ride either). An unverified filler
- * is left queued by the claim's `isolateUnverified` (merge-train-batch-size.mts).
+ * versa) and never splits the batch's gate lane (FULL vs scoped; unhinted tickets ride either). An
+ * unverified filler is left queued by the claim's `isolateUnverified` (merge-train-batch-size.mts).
  */
 function spareFill<T extends LaneClassified>(
   ready: readonly T[],
@@ -319,15 +364,13 @@ function spareFill<T extends LaneClassified>(
   const first = own[0]
   if (first === undefined) return []
   const kernelLed = isKernelTicket(first)
-  let gate = [...own, ...riders].map(ticketGateLane).find(h => h !== null) ?? null
+  const mates = claimMates()
+  for (const e of [...own, ...riders]) mates(e) // they ride whatever their lane; the first ones set the batch's
   const fill: T[] = []
   for (const p of ['normal', 'low'] as const) {
     for (const e of ready) {
       if (entryPriority(e) !== p || riders.includes(e) || isKernelTicket(e) !== kernelLed) continue
-      const hint = ticketGateLane(e)
-      if (hint !== null && gate !== null && hint !== gate) continue
-      gate ??= hint
-      fill.push(e)
+      if (mates(e)) fill.push(e)
     }
   }
   return fill
@@ -335,12 +378,13 @@ function spareFill<T extends LaneClassified>(
 
 /**
  * Does `e` lead `sel`'s batch ahead of piggybacked riders that merge-batch ejects first on a red gate
- * (merge-batch-piggyback.mts `drumLeads`)? A drum batch's drum tickets, and the chosen-lane tickets of a non-P0
- * priority batch that carries spare-slot riders. A true P0 batch's leads are its `critical` tickets (never flagged).
+ * (merge-batch-piggyback.mts `drumLeads`)? A drum batch's drum tickets, an overdue-P0 batch's overdue tickets, and the
+ * chosen-lane tickets of a non-P0 priority batch that carries spare-slot riders. A true P0 batch's leads are its
+ * `critical` tickets (never flagged).
  */
 export function isPiggybackLead<T extends QueuedTicket>(sel: LaneSelection<T>, e: T): boolean {
   if (sel.piggybacked.includes(e)) return false
-  if (sel.kind === 'drum') return true
+  if (sel.kind !== 'priority') return true
   return sel.piggybacked.length > 0 && !sel.picked.some(t => entryPriority(t) === 'critical')
 }
 
@@ -414,7 +458,7 @@ export function lastClaimStatusLine(q: { readonly lastClaim?: unknown }): string
 
 /**
  * Non-kernel fast lane: inside the chosen lane, ready non-kernel tickets (`nonKernel: true`, classified at enqueue by
- * merge-train-queue.mjs `isNonKernelBranch`; unclassified tickets count as kernel) form the batch without the lane's
+ * merge-train-git-facts.mts `isNonKernelBranch`; unclassified tickets count as kernel) form the batch without the lane's
  * kernel tickets, so they never wait on an R3-05 kernel review. Starvation guard: after NON_KERNEL_SWEEP_LIMIT
  * consecutive claims that passed over a ready kernel ticket the lane's kernel tickets form the batch alone (a kernel
  * batch never carries non-kernel tickets: GATE-KERNEL-LANE a); a ticket enqueued `critical` turns the fast lane off
@@ -493,22 +537,23 @@ export interface ComposedClaim<T> {
  * is unchanged: its tickets, then the piggybacked riders, sized by the `critical` lane. Any other claim is
  * homogeneous: `fastLaneOrder` picks the lead class, `gateLaneOrder` its gate lane (FULL vs scoped, same starvation
  * bound), only riders of that class and gate lane ride, and it is sized by the `kernel` or `rest` lane of that class.
+ * An overdue-P0 batch skips both choices: its first lead (the oldest P0's fix) sets the class and gate lane.
  */
-export function composeClaim<T extends KernelClassified & { readonly gateLane?: unknown }>(
+export function composeClaim<T extends LaneClassified>(
   sel: LaneSelection<T>,
   sweeps: { readonly nonKernel: number; readonly full: number },
   role: ClaimRole,
 ): ComposedClaim<T> {
   if (sel.picked.some(e => entryPriority(e) === 'critical'))
     return { tickets: sel.picked, lane: 'critical' }
-  const lead = gateLaneOrder(
-    fastLaneOrder(
-      sel.picked.filter(e => !sel.piggybacked.includes(e)),
-      sweeps.nonKernel,
-      role,
-    ),
-    sweeps.full >= NON_KERNEL_SWEEP_LIMIT,
-  )
+  const leads = sel.picked.filter(e => !sel.piggybacked.includes(e))
+  const lead =
+    sel.kind === 'overdue_p0'
+      ? leads.filter(e => isKernelTicket(e) === isKernelTicket(leads[0] ?? e))
+      : gateLaneOrder(
+          fastLaneOrder(leads, sweeps.nonKernel, role),
+          sweeps.full >= NON_KERNEL_SWEEP_LIMIT,
+        )
   const first = lead[0]
   const kernelLed = first === undefined || isKernelTicket(first)
   const riders = sel.piggybacked.filter(e => isKernelTicket(e) === kernelLed)
@@ -551,7 +596,9 @@ export function priorityTag(entry: { readonly priority?: unknown }): string {
  * `[ n=<claimed> (+<k> high +<j> normal)[ rider=<branch>][ normal_fill=<f>]]][ non_kernel_sweeps=<n>]` (`f` = the
  * normal tickets a P0 batch carries beyond its rider; the lane tag shows when the
  * lead is age-boosted or riders ride); a drum batch reports
- * `lane=drum drum=<id> n=<claimed>[ (+<k> high[ +<j> normal])]`. Riders = the selection's piggybacked tickets.
+ * `lane=drum drum=<id> n=<claimed>[ (+<k> high[ +<j> normal])]`, a batch led by an overdue P0's fix
+ * `lead=overdue_p0 p0=<id> p0_age_min=<m> lane=<lane> n=<claimed>[ (+...)]`. Riders = the selection's piggybacked
+ * tickets.
  */
 export function formatClaimLine<
   T extends KernelClassified & { readonly branch: string; readonly sha: string },
@@ -574,12 +621,14 @@ export function formatClaimLine<
   const lane =
     sel.kind === 'drum'
       ? ` lane=drum drum=${sel.drumId} n=${claimed.length}${ride}`
-      : riders.length > 0
-        ? `${laneTag} n=${claimed.length}${ride}${rider ? ` rider=${rider.branch}` : ''}` +
-          (fill ? ` normal_fill=${fill}` : '')
-        : boosted
-          ? laneTag
-          : ''
+      : sel.kind === 'overdue_p0'
+        ? ` lead=overdue_p0 p0=${sel.p0} p0_age_min=${Math.floor(sel.p0AgeMs / 60_000)}${laneTag} n=${claimed.length}${ride}`
+        : riders.length > 0
+          ? `${laneTag} n=${claimed.length}${ride}${rider ? ` rider=${rider.branch}` : ''}` +
+            (fill ? ` normal_fill=${fill}` : '')
+          : boosted
+            ? laneTag
+            : ''
   return `claimed ${tickets}${lane}${nonKernelSweeps > 0 ? ` non_kernel_sweeps=${nonKernelSweeps}` : ''}`
 }
 
@@ -658,6 +707,11 @@ export function isTrainToolingDiff(changed: readonly string[]): boolean {
   )
 }
 
+/** May these paths change nothing but tests? No path at all names no scope: false. */
+export function isTestsOnlyDiff(changed: readonly string[]): boolean {
+  return changed.length > 0 && changed.every(p => p.startsWith(TESTS_PREFIX))
+}
+
 /** Lane a ticket is enqueued at, with the typed reason (stored on the ticket as `laneAdmission`). */
 export type LaneAdmission =
   | { readonly kind: 'as_requested'; readonly priority: Exclude<TicketPriority, 'critical'> }
@@ -714,18 +768,13 @@ function assertNever(x: never): never {
 }
 
 /**
- * The first P0 id the ticket's commits claim (`claimedP0s`: `Fixes-post-merge:` / `Closes-post-review:` trailers,
+ * The first P0 id the ticket's commits claim (`claimedP0s`: `Fixes-post-merge:` trailers,
  * computed by the enqueuer from the real commits) that is an OPEN, non-deferred post-merge P0, else null.
  */
 export function openP0Of(claimedP0s: readonly string[], env: NodeJS.ProcessEnv): string | null {
   if (claimedP0s.length === 0) return null
-  const { findings, deferrals } = foldLedger(readLedger(ledgerPath(resolveStateDir(env))).records)
-  return (
-    claimedP0s.find(id => {
-      const f = findings.find(x => x.id === id)
-      return !!f && isOpenP0(f) && !deferrals.has(id)
-    }) ?? null
-  )
+  const open = openP0s(env)
+  return claimedP0s.find(id => open.has(id)) ?? null
 }
 
 /** The operator reason a re-enqueue or an orphan repair keeps from the ticket's stored `laneAdmission` (else null). */
@@ -738,15 +787,16 @@ export function keptOperatorReason(
 }
 
 /**
- * The single critical-lane admission point (applied by merge-train-queue.mjs `enqueueBranch` to every enqueue path).
+ * The single critical-lane admission point (applied by merge-train-queue-store.mts `enqueueBranch` to every enqueue path).
  * `requested` is the already-resolved lane (explicit, kept, or `normal`). Critical = fix-forwards that repair main:
  *   (a) `critical` requested while `main-red.lock` is present in the gate state dir (a main-red fix-forward);
  *   (b) `critical` requested with an explicit operator `criticalReason` (queue CLI `--critical-reason`); a
- *       lane-less re-enqueue (`kept` = the current ticket) keeps a stored operator reason;
+ *       lane-less re-enqueue (`kept` = the current ticket) keeps a stored operator reason. A stated reason wins over
+ *       (a): a `merge-infra` fix queued while main is red never lands as the red's fix;
  *   (c) `critical` requested by a non-kernel branch whose whole diff is merge-train tooling (`ticket.trainTooling`,
  *       computed by the enqueuer from the real diff via `isTrainToolingDiff`, never from the branch name).
  * Otherwise a head whose commits claim an OPEN, non-deferred post-merge P0 (`ticket.claimedP0s`: `Fixes-post-merge:`
- * / `Closes-post-review:` trailers, computed by the enqueuer from the real commits, never from the branch or stream
+ * trailers, computed by the enqueuer from the real commits, never from the branch or stream
  * name) floors to `high` (`p0_floor`; a requested `critical` with only that basis is capped to `high`): a post-merge
  * review finding is not an emergency (STRICT-CRITICAL). Any other requested `critical` is capped to `high`
  * (`PRIORITY_CAPPED ... reason=not_fix_forward`).
@@ -766,10 +816,10 @@ export function admitTicketLane(
   const via: CriticalAdmission | null =
     requested !== 'critical'
       ? null
-      : existsSync(join(resolveKovoStatePath('gate', env), 'main-red.lock'))
-        ? { kind: 'main_red' }
-        : criticalReason
-          ? { kind: 'operator', reason: criticalReason }
+      : criticalReason
+        ? { kind: 'operator', reason: criticalReason }
+        : existsSync(join(resolveKovoStatePath('gate', env), 'main-red.lock'))
+          ? { kind: 'main_red' }
           : ticket.trainTooling === true
             ? { kind: 'train_tooling' }
             : null

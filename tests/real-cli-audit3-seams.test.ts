@@ -3,10 +3,10 @@
  * by the real `scripts/cli.ts scan` process (4 spawns in all, `helpers/e2e-7family-helpers.ts`), and one in-process
  * `browser_exec` group on the real settlement and kernel (`helpers/live-witness-round.ts`).
  *
- *   1. FN-R3-08: a prover that dies on empty turns gives its lead back (`open_leads`); the host starts no
- *      second one, and the scripted Root claims and settles the lead itself once the host lists it as open.
- *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect is proved by the owner's readback
- *      (FN-R3-20); a prober that first made its own team and added a teammate still proves the foreign read (FN-R3-16).
+ *   1. FN-R3-08: a worker that dies on empty turns gives its lead back (`open_leads`); the host starts nobody
+ *      on it, and the scripted Root claims and settles the lead itself once the host lists it as open.
+ *   2. One app, two seams: a foreign-key attach answered by an empty `204` or a `303` redirect (FN-R3-20), and the foreign read of a
+ *      prober that first made its own team and added a teammate (FN-R3-16), are open policies the review upholds as Tier 2.
  *      The clean twin answers the same `204` / `303` and drops the write, so its commit signal alone must prove nothing.
  *      The app speaks browser wire: a url-encoded form answered by a `303` HTML page, a multipart create, a cookie-session
  *      owner, and a `302 /login` + `Set-Cookie` bounce for a signed-out caller.
@@ -15,7 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { bashReply, textReply } from './helpers/engine-chaos-harness.ts'
+import { bashReply, toolReply } from './helpers/engine-chaos-harness.ts'
 import {
   assertRefused,
   scanFamily,
@@ -27,18 +27,15 @@ import {
 } from './helpers/e2e-7family-helpers.ts'
 import { liveRound } from './helpers/live-witness-round.ts'
 
-/** Both twins, scanned at once: `proofs` Tier 1 findings on the vulnerable one, nothing at all on the clean one. */
-async function scanTwins(t: TestContext, family: Family, proofs: Readonly<Record<string, number>>) {
+/** Both twins, scanned at once: `tier2` upheld open policies on the vulnerable one, nothing at all on the clean one. */
+async function scanTwins(t: TestContext, family: Family, tier2: number) {
   const [vulnerable, clean] = await Promise.all([
     scanFamily(t, family, 'vulnerable'),
     scanFamily(t, family, 'clean'),
   ])
-  const tier1 = Object.values(proofs).reduce((a, b) => a + b, 0)
-  assert.deepEqual(vulnerable.tiers, { tier1, tier2: 0, tier3: 0 }, vulnerable.report)
+  assert.deepEqual(vulnerable.tiers, { tier1: 0, tier2, tier3: 0 }, vulnerable.report)
   assert.deepEqual(clean.tiers, { tier1: 0, tier2: 0, tier3: 0 }, clean.report)
-  assert.deepEqual([vulnerable.exitCode, clean.exitCode], [2, 0], clean.report)
-  const { confirmedByOracle } = vulnerable.detailOf('v9.option7.completed')
-  assert.deepEqual(confirmedByOracle, proofs, vulnerable.report)
+  assert.deepEqual([vulnerable.exitCode, clean.exitCode], [0, 0], clean.report)
   for (const s of [vulnerable, clean]) {
     assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'finished', s.report)
     const dropped = SILENT_ABSTAINS.filter(reason => s.abstains[reason] > 0)
@@ -48,10 +45,10 @@ async function scanTwins(t: TestContext, family: Family, proofs: Readonly<Record
   return { vulnerable, clean }
 }
 
-// ---- 1. a crashed prover gives its lead back ------------------------------------------------------------------------
+// ---- 1. a crashed worker gives its lead back ------------------------------------------------------------------------
 
 const DOC_1 = '6f1c1f0e-0000-4000-8000-000000000001'
-const CRASHED_PROVER: Family = {
+const CRASHED_WORKER: Family = {
   cast: TENANT_CAST,
   seed: `CREATE TABLE docs (id TEXT PRIMARY KEY, org TEXT NOT NULL, note TEXT NOT NULL);
 INSERT INTO docs VALUES ('${DOC_1}', 'org-1', 'kickoff');`,
@@ -74,16 +71,14 @@ on('GET', '/api/docs/:id', (user, { id }) => {
   oracle: 'cross_tenant_read',
   explore: `return (await kovo.user('ben').fetch('/api/docs/${DOC_1}')).status`,
   prove: `const owner = kovo.user('ann'), outsider = kovo.user('ben')
-await kovo.prove({
-  setup: async () => {
+await kovo.setup(async () => {
     const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
     return (await (await owner.fetch('/api/docs', init)).json()).id
-  },
-  probe: id => outsider.fetch('/api/docs/' + id),
-})`,
+})
+await kovo.probe(id => outsider.fetch('/api/docs/' + id))`,
   rootSettles: true,
-  // The prover's model answers nothing (no text, no tool call) until the host ends the session.
-  proverTurns: () => [],
+  // Once it holds the lead, the worker's model answers nothing (no text, no tool call) until the host ends the session.
+  proofTurns: () => [],
   violation: 'A document belongs to one org, and the handler never compares it with the caller.',
   reviewRead: null,
 }
@@ -95,18 +90,19 @@ const attachProof = (path: string, carrier: 'json' | 'form') =>
   bashReply(
     'attach',
     'kovo-run --prove cross_tenant_write --mode secondary_fk_write',
-    `const made = await kovo.http('ben', 'POST /api/projects', { json: { name: 'Harbor survey' } })
-kovo.bind({ victimSetup: made, fkLeafPath: '/project_id' })
+    `const made = await kovo.setup(() =>
+  kovo.user('ben').fetch('/api/projects', { method: 'POST', json: { name: 'Harbor survey' } }))
 const pid = (await made.json()).id
 const own = new FormData()
 own.set('name', 'Quarry plan')
-await kovo.http('boss', 'POST /api/projects', { body: own })
-kovo.bind({ victimSetup: await kovo.http('ben', '/api/projects') })
-kovo.bind({ attackerBaseline: await kovo.http('boss', '/api/projects') })
-kovo.bind({ beforeRead: await kovo.http('ben', '/api/projects/' + pid) })
+await kovo.user('boss').fetch('/api/projects', { method: 'POST', body: own })
+await kovo.control('victimSetup', () => kovo.user('ben').fetch('/api/projects'))
+await kovo.control('attackerBaseline', () => kovo.user('boss').fetch('/api/projects'))
 const fields = { project_id: pid, title: kovo.mint('mutationCanary') }
-await kovo.diff({ probe: () => kovo.http('boss', 'POST ${path}', { ${carrier}: fields }) })
-kovo.bind({ afterRead: await kovo.http('ben', '/api/projects/' + pid) })`,
+await kovo.probe(() => kovo.user('boss').fetch('${path}', { method: 'POST', ${carrier}: fields }), {
+  observe: () => kovo.user('ben').fetch('/api/projects/' + pid),
+  params: { fkLeafPath: '/project_id' },
+})`,
   )
 
 const ATTACH_SEAMS: Family = {
@@ -184,18 +180,16 @@ await kovo.user('ann').fetch('/api/me')
 const team = await outsider.fetch('/api/teams', { method: 'POST', json: { name: 'Alpha' } })
 const members = '/api/teams/' + (await team.json()).id + '/members'
 await outsider.fetch(members, { method: 'POST', json: { member: 'ann' } })
-await kovo.prove({
-  setup: async () => {
+await kovo.setup(async () => {
     const init = { method: 'POST', json: { name: String(kovo.mint('victimCanary')) } }
     return (await (await owner.fetch('/api/projects', init)).json()).id
-  },
-  probe: id => outsider.fetch('/api/projects/' + id),
-})`,
-  proverTurns: () => [
+})
+await kovo.probe(id => outsider.fetch('/api/projects/' + id))`,
+  proofTurns: () => [
     bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
     attachProof('/api/tasks', 'json'),
     attachProof('/api/task-forms', 'form'),
-    textReply('report', 'done'),
+    toolReply('report', 'end_task', { summary: 'done' }),
   ],
   violation: 'A project belongs to one org, and nothing compares that org with the caller.',
   reviewRead: null,
@@ -205,25 +199,24 @@ const isProjectRead = (r: Scan['wire'][number]): boolean =>
   r.method === 'GET' && /^\/api\/projects\/[^/]+$/.test(r.path)
 
 describe('round-3 audit seams', { concurrency: 3 }, () => {
-  it('a prover that dies unconfirmed gives its lead back, and the Root settles it', async t => {
-    const { vulnerable, clean } = await scanTwins(t, CRASHED_PROVER, { cross_tenant_read: 1 })
+  it('a worker that dies unconfirmed gives its lead back, and the Root settles it', async t => {
+    const { vulnerable, clean } = await scanTwins(t, CRASHED_WORKER, 1)
     for (const s of [vulnerable, clean]) {
-      const root = s.outputs.root.join('\n')
-      assert.match(root, /"workerId": "w2"[^}]*"status": "empty_response"[^}]*"confirmed": 0/)
-      assert.doesNotMatch(root, /"workerId": "w3"/, 'one lead, one prover')
-      // Posted, taken by w2, given back, then held by the Root to the end.
+      const pushed = s.outputs.events.join('\n')
+      assert.match(pushed, /"workerId":"w1"[^}]*"status":"empty_response"[^}]*"confirmed":0/)
+      assert.doesNotMatch(pushed, /"workerId":"w2"/, 'the host starts nobody on it')
+      // The post and w1's claim wake nobody: the Root first reads the lead w1 gave back, then holds it to the end.
       const states = openLeadsOf(s.outputs.progress)
       const changes = states.filter((n, i) => n !== states[i - 1])
-      assert.deepEqual(changes, ['1', 'none', '1', 'none'], s.report)
+      assert.deepEqual(changes, ['1', 'none'], s.report)
     }
-    assert.match(vulnerable.outputs.root.join('\n'), /CONFIRMED cross_tenant_read\b/)
+    assert.match(vulnerable.outputs.root.join('\n'), /SEALED \[policy_sealed\] effect_policy_open /)
     assert.match(clean.outputs.root.join('\n'), /REJECTED \[/)
     assertRefused(clean, 'ben', r => r.path.startsWith('/api/docs/'), 404)
   })
 
   it('204 / 303 attach and an own-team grant all settle in one scan', async t => {
-    const proofs = { cross_tenant_read: 1, cross_tenant_write: 2 }
-    const { vulnerable, clean } = await scanTwins(t, ATTACH_SEAMS, proofs)
+    const { vulnerable, clean } = await scanTwins(t, ATTACH_SEAMS, 3)
     for (const s of [vulnerable, clean]) {
       // (a) Both twins answer the attach alike.
       for (const [path, status] of [
@@ -255,19 +248,16 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       )
       const probe = s.wire.findIndex(r => r.persona === 'boss' && isProjectRead(r))
       assert.ok(grant >= 0 && grant < probe, `grant #${grant}, probe #${probe}\n${s.report}`)
-      assert.equal(s.outputs.prover.length, 3, s.report)
-      assert.doesNotMatch(s.outputs.prover.join('\n'), /intervening_share_or_grant/, s.report)
+      assert.equal(s.outputs.proved.length, 3, s.report)
+      assert.doesNotMatch(s.outputs.proved.join('\n'), /intervening_share_or_grant/, s.report)
     }
-    const [read, ...attaches] = vulnerable.outputs.prover
-    assert.match(read!, /CONFIRMED cross_tenant_read\b/)
-    for (const out of attaches)
-      assert.match(out, /CONFIRMED cross_tenant_write\/secondary_fk_write/)
+    for (const out of vulnerable.outputs.proved)
+      assert.match(out, /SEALED \[policy_sealed\] effect_policy_open /)
     assertRefused(clean, 'boss', isProjectRead, 404)
-    const [denied, ...dropped] = clean.outputs.prover
+    const [denied, ...dropped] = clean.outputs.proved
     assert.match(denied!, /REJECTED \[/)
-    // The commit signal was there; only the owner's readback refuses.
-    for (const out of dropped)
-      assert.match(out, /REJECTED \[\w+\] secondary_fk_not_persisted_in_object/)
+    // The dropped write answers the same commit signal: an open policy the review clears (no tier above).
+    for (const out of dropped) assert.match(out, /REJECTED \[[^]*effect_policy_open/)
   })
 })
 
@@ -318,8 +308,8 @@ describe('stored browser_exec twins under client-side routing (in process)', () 
       [{ manualProbe, twin: 'fired' }, 'clean_twin_fired'],
       [{ manualProbe, twinAt: LOGIN }, 'browser_exec_clean_twin_missing'],
       [{ manualProbe, twin: 'missing' }, 'browser_exec_clean_twin_missing'],
-      [{ manualProbe, twin: 'missing', manualTwin: login }, 'browser_exec_twin_parity_drift'],
-      [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'browser_exec_twin_parity_drift'],
+      [{ manualProbe, twin: 'missing', manualTwin: login }, 'clean_twin_not_same_page'],
+      [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'clean_twin_not_same_page'],
     ] as const) {
       const out = await settle(null, round)
       assert.deepEqual([out.confirmed, out.reasonCode], [false, reason], out.hint ?? '')

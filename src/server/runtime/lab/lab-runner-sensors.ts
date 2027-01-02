@@ -29,6 +29,7 @@ import type {
   LabEbpfUnavailableReason,
 } from './lab-ebpf-sensor-collector.ts'
 import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
+import type { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
@@ -81,8 +82,10 @@ export type LabExecObserverFence =
       readonly detail: string
     }
 
-/** The prove host's view of the run's exec observer: only the drain fence (records are read from the journal). */
+/** The prove host's view of the run's exec observer: its live status and drain fence (records are read from the journal). */
 export interface LabExecObserverPort {
+  /** Whether execs are witnessed right now (`streaming`), or the exact reason they are not. */
+  status(): LabEbpfSensorStatus
   fence(signal: AbortSignal): Promise<LabExecObserverFence>
 }
 
@@ -113,6 +116,11 @@ export class LabRunSensors {
   /** The collector's live status (`unavailable` when the attach found no daemon / cgroup). */
   status(): LabEbpfSensorStatus {
     return this.#ebpf.kind === 'attached' ? this.#ebpf.collector.status() : this.#ebpf
+  }
+
+  /** The live target's SQLite statement log (`null`: no collector, or the target prepared no witnessed statement yet). */
+  sqliteStatementLog(): LabSqliteStatementLog | null {
+    return this.#ebpf.kind === 'attached' ? this.#ebpf.collector.sqliteStatementLog() : null
   }
 
   /** Drain the kernel ring buffer into the journal (`unavailable`: the attach found no daemon / cgroup). */

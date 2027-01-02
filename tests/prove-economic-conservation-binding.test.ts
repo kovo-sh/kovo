@@ -3,7 +3,7 @@
  * with zero kernel edits.
  *   1. The v8 registry row's role fields + short id synonyms ARE `ECON_ROLES`, its worked example carries them, and
  *      `--dry-run` resolves the family to a ready contract (previously: "registers no mode row").
- *   2. The `kovo.bind` readback slots are the `ECON_ROLES` fields plus their `control<Role>` calibration twins;
+ *   2. The readback slots are the `ECON_ROLES` fields plus their `control<Role>` calibration twins;
  *      settlement forwards each tag verbatim as the kernel role field, and the twins on the kernel's `control` arm
  *      (the arm a literal `role:'control'` tag already grants), never as a denied negative control.
  *   3. Every kernel `checkRecord` code over the `ECON_ROLES` labels is registered: missing / empty ->
@@ -40,10 +40,9 @@ import {
   ECON_READBACK_ROLES,
 } from '../src/server/verify/coding-prove/prove-econ-slot-roles.ts'
 import {
-  applyProveBindCall,
-  newProveRoundBindings,
+  isNamedControlSlot,
   SINGLE_SLOTS,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+} from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   collectTerminalEvidence,
@@ -144,25 +143,22 @@ const terminal = (
   roleTag,
 })
 
-describe('kovo.bind econ readback slots -> kernel role fields and arms', () => {
+describe('econ readback slots -> kernel role fields and arms', () => {
   it('exposes every ECON_ROLES field and its control twin as a single slot', () => {
     for (const role of [...ECON_READBACK_ROLES, ...ECON_CONTROL_READBACK_ROLES])
-      assert.ok(SINGLE_SLOTS.has(role), role)
+      assert.ok(SINGLE_SLOTS.has(role) && isNamedControlSlot(role), role)
     assert.ok(!SINGLE_SLOTS.has('tolerance'), 'no tolerance relaxation slot')
   })
 
-  it('binds the four slots, forwards each as its role field; twins ride the control arm, never a negative control', () => {
-    const exchanges = ['c-base', 'c-fin', 'v-base', 'v-fin'].map((id, i) => recorded(id, i + 1))
-    const bindings = newProveRoundBindings()
-    applyProveBindCall(bindings, exchanges, {
-      [CTL_BASE]: 'c-base',
-      [CTL_FIN]: { exchangeId: 'c-fin' },
-      [BASE]: 'v-base',
-      [FIN]: 'v-fin',
-    })
-    assert.equal(bindings.explicit, true)
+  it('forwards each of the four slots as its role field; twins ride the control arm, never a negative control', () => {
+    const slots = [
+      ['c-base', CTL_BASE],
+      ['c-fin', CTL_FIN],
+      ['v-base', BASE],
+      ['v-fin', FIN],
+    ] as const
     const ev = collectTerminalEvidence(
-      exchanges.map(e => terminal(e.exchangeId, e.status, e.roleTag)),
+      slots.map(([id, slot]) => terminal(id, 200, slot)),
       () => true,
       () => null,
     )

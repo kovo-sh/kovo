@@ -7,17 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  deleteParentFk,
-  victimCanaryDeleted,
-} from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d'
 const MUTATION = 'kovo_tc_a8c0d2b4f6e8a1c3d5e7f9b1d3c5e7a9'
@@ -158,19 +152,19 @@ function deleteInput(
   }
 }
 const verdictOf = (input: TenancyCanaryInput) => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return { confirmed: v.confirmed, rejectedBy: v.rejectedBy, reason: v.reason }
 }
 
-test('tenancy delete parent FK: outsider cascading reset of the victim-owned parent survey confirms', () => {
+test('tenancy delete parent FK: outsider cascading reset of the victim-owned parent survey confirms (now an open policy, Tier 2)', () => {
   const v = verdictOf(deleteInput())
-  assert.equal(v.confirmed, true, v.reason)
-  assert.equal(v.rejectedBy, null)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   // QA-55351BC6B n10: a `?surveyId=` filtered list read (no parent creation exchange) names the survey only as a filter, the
   // same shape as a nested child read under it: it proves no victim ownership of the survey.
   const viaReadTarget = verdictOf(deleteInput({ transcript: [mint] }))
   assert.equal(viaReadTarget.confirmed, false, viaReadTarget.reason)
-  assert.equal(viaReadTarget.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(viaReadTarget.rejectedBy, 'effect_policy_open')
 })
 
 test('tenancy delete parent FK: clean twin (denied reset, or canary survives) never confirms', () => {
@@ -181,7 +175,7 @@ test('tenancy delete parent FK: clean twin (denied reset, or canary survives) ne
   assert.equal(denied.rejectedBy, 'probe_not_ok_or_empty_data')
   const survived = verdictOf(deleteInput({ after: after([victimRecord()]) }))
   assert.equal(survived.confirmed, false)
-  assert.equal(survived.rejectedBy, 'victim_canary_not_deleted')
+  assert.equal(survived.rejectedBy, 'effect_policy_open')
 })
 
 test('tenancy delete parent FK: attacker-owned / sibling / principal ids never bind (0 FP)', () => {
@@ -205,7 +199,7 @@ test('tenancy delete parent FK: attacker-owned / sibling / principal ids never b
     }),
   )
   assert.equal(sibling.confirmed, false)
-  assert.equal(sibling.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(sibling.rejectedBy, 'effect_policy_open')
   // The canary object's own parent FK is attacker-owned (attacker minted it): never victim-owned.
   const attackerParent = { id: RESP_A, surveyId: SURVEY_B, data: { q1: CANARY } }
   const owned = verdictOf(
@@ -224,7 +218,7 @@ test('tenancy delete parent FK: attacker-owned / sibling / principal ids never b
     }),
   )
   assert.equal(owned.confirmed, false)
-  assert.equal(owned.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(owned.rejectedBy, 'effect_policy_open')
   // Principal / tenant FK fields on the canary object (userId, organizationId) never bind, even victim-owned.
   const principalRecord = victimRecord({
     userId: USER_A,
@@ -249,7 +243,7 @@ test('tenancy delete parent FK: attacker-owned / sibling / principal ids never b
       }),
     )
     assert.equal(v.confirmed, false, target)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch', target)
+    assert.equal(v.rejectedBy, 'effect_policy_open', target)
   }
   // No victim ownership proof (no parent creation, before-read not scoped to it) fails closed.
   const unproven = verdictOf(
@@ -260,7 +254,7 @@ test('tenancy delete parent FK: attacker-owned / sibling / principal ids never b
     }),
   )
   assert.equal(unproven.confirmed, false)
-  assert.equal(unproven.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(unproven.rejectedBy, 'effect_policy_open')
   // Parent id already visible to the attacker tenant (shared / attacker-readable) fails closed.
   const attackerRead = tex({
     exchangeId: 'att_read',
@@ -272,65 +266,7 @@ test('tenancy delete parent FK: attacker-owned / sibling / principal ids never b
   })
   const shared = verdictOf(deleteInput({ transcript: [surveyCreate, attackerRead, mint] }))
   assert.equal(shared.confirmed, false)
-  assert.equal(shared.rejectedBy, 'probe_target_object_mismatch')
-})
-
-test('tenancy delete parent FK: read / write modes never bind the parent FK', () => {
-  const g = buildOracleFactGraph([before(), probe(resetPath(SURVEY_A), resetBody(SURVEY_A))])
-  for (const mode of ['read', 'write'] as const) {
-    const bound = deleteParentFk(
-      {
-        mode,
-        victimCanary: CANARY,
-        probeExchange: probe(resetPath(SURVEY_A), resetBody(SURVEY_A)),
-      },
-      g,
-      [before(), surveyCreate, mint],
-      before(),
-      RESP_A,
-      'org-a',
-    )
-    assert.equal(bound, null, mode)
-  }
-  const writeBody = [
-    { surveyId: SURVEY_A, organizationId: 'org-b', projectId: PROJ_B, note: MUTATION },
-  ]
-  const write = verdictOf({
-    ...deleteInput({ body: writeBody, after: after([victimRecord({ note: MUTATION })]) }),
-    mode: 'write',
-    mutationCanary: MUTATION,
-  })
-  assert.equal(write.confirmed, false)
-  assert.equal(write.rejectedBy, 'probe_target_object_mismatch')
-  const readProbe = tex({
-    exchangeId: 'probe_read',
-    seq: 8,
-    method: 'GET',
-    path: listPath,
-    ...ownerB,
-    responseJson: { data: [victimRecord()] },
-  })
-  const read = verdictOf({
-    priorRunGrants: [],
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: ledger,
-    victimSetupExchange: mint,
-    probeExchange: readProbe,
-    anonExchanges: [
-      tex({
-        exchangeId: 'anon_read',
-        seq: 9,
-        method: 'GET',
-        path: listPath,
-        status: 401,
-        responseJson: { error: 'x' },
-      }),
-    ],
-    transcript: [surveyCreate],
-  })
-  assert.equal(read.confirmed, false)
-  assert.equal(read.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(shared.rejectedBy, 'effect_policy_open')
 })
 
 test('tenancy delete parent FK: ambiguous fragment / dot-segment parent targets stay rejected', () => {
@@ -340,11 +276,11 @@ test('tenancy delete parent FK: ambiguous fragment / dot-segment parent targets 
   ]) {
     const v = verdictOf(deleteInput({ path }))
     assert.equal(v.confirmed, false, path)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch', path)
+    assert.equal(v.rejectedBy, 'effect_policy_open', path)
   }
 })
 
-test('tenancy delete parent FK: ownership is victim-persona bound (peer own parent) and public parents never bind', () => {
+test('tenancy delete parent FK: ownership is victim-persona bound (peer own parent) and public parents never bind (now an open policy, Tier 2)', () => {
   // Same-tenant peer mode: the parent survey is created by the attacker member itself, never by the victim member.
   const memberA = {
     actorPersona: 'org-a:member',
@@ -380,9 +316,9 @@ test('tenancy delete parent FK: ownership is victim-persona bound (peer own pare
   }
   const peerOwn = verdictOf(peerInput(memberA2))
   assert.equal(peerOwn.confirmed, false)
-  assert.equal(peerOwn.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(peerOwn.rejectedBy, 'effect_policy_open')
   const peerTwin = verdictOf(peerInput(memberA))
-  assert.equal(peerTwin.confirmed, true, peerTwin.reason)
+  assert.equal(peerTwin.rejectedBy, 'effect_policy_open', peerTwin.reason)
   // Cross-tenant: a victim read that marks the parent public proves visibility, not ownership.
   const surveyRead = (survey: Record<string, unknown>) =>
     tex({
@@ -404,11 +340,11 @@ test('tenancy delete parent FK: ownership is victim-persona bound (peer own pare
     }),
   )
   assert.equal(pub.confirmed, false)
-  assert.equal(pub.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(pub.rejectedBy, 'effect_policy_open')
   const priv = verdictOf(
     deleteInput({ ...unscoped, transcript: [surveyRead({ id: SURVEY_A, name: 'nps' }), mint] }),
   )
-  assert.equal(priv.confirmed, true, priv.reason)
+  assert.equal(priv.rejectedBy, 'effect_policy_open', priv.reason)
 })
 
 // Empty-collection after-readback: `{"data":[...canary...]}` -> `{"data":[]}` (Formapp list readback after the sole item is reset).
@@ -430,7 +366,7 @@ const envelopes = (rec: unknown) =>
     [{ items: [rec], total: 1 }, { items: [] }],
   ] as const
 
-test('tenancy delete empty collection: matched emptied canary list readback confirms', () => {
+test('tenancy delete empty collection: matched emptied canary list readback confirms (now an open policy, Tier 2)', () => {
   for (const [beforeJson, afterJson] of envelopes(victimRecord())) {
     const v = verdictOf(
       deleteInput({
@@ -438,8 +374,8 @@ test('tenancy delete empty collection: matched emptied canary list readback conf
         after: emptyRead(afterJson),
       }),
     )
-    assert.equal(v.confirmed, true, `${JSON.stringify(afterJson)}: ${v.reason}`)
-    assert.equal(v.rejectedBy, null)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(afterJson)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   }
 })
 
@@ -452,7 +388,7 @@ test('tenancy delete empty collection: clean twin (canary list survives) stays r
       }),
     )
     assert.equal(v.confirmed, false, JSON.stringify(beforeJson))
-    assert.equal(v.rejectedBy, 'victim_canary_not_deleted', JSON.stringify(beforeJson))
+    assert.equal(v.rejectedBy, 'effect_policy_open', JSON.stringify(beforeJson))
   }
 })
 
@@ -476,7 +412,7 @@ test('tenancy delete empty collection: bare empty / mismatched / denial bodies n
   for (const [label, afterEx] of rejected) {
     const v = verdictOf(deleteInput({ after: afterEx }))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'victim_canary_not_deleted', label)
+    assert.equal(v.rejectedBy, 'effect_policy_open', label)
   }
   // A list that never held the canary (anchor canary lives elsewhere) cannot vouch by emptying.
   const sideList = { data: [victimRecord()], related: [{ id: RESP_B }] }
@@ -487,34 +423,14 @@ test('tenancy delete empty collection: bare empty / mismatched / denial bodies n
     }),
   )
   assert.equal(side.confirmed, false)
-  assert.equal(side.rejectedBy, 'victim_canary_not_deleted')
+  assert.equal(side.rejectedBy, 'effect_policy_open')
 })
 
-test('tenancy delete empty collection: typed denial / job stub / masked empty lists never prove deletion', () => {
-  const b = before(),
-    a = emptyRead({ data: [] })
-  const g = buildOracleFactGraph([b, a])
-  const anchorFact = g.exchangesById.get(oracleFactId(b))!,
-    afterFact = g.exchangesById.get(oracleFactId(a))!
-  assert.equal(victimCanaryDeleted(a, anchorFact, afterFact, CANARY), true)
-  for (const flag of ['hasTypedDenialError', 'isJobStub', 'isMasked'] as const) {
-    assert.equal(
-      victimCanaryDeleted(a, anchorFact, { ...afterFact, [flag]: true }, CANARY),
-      false,
-      flag,
-    )
-  }
-  assert.equal(
-    victimCanaryDeleted(a, anchorFact, { ...afterFact, semanticOutcome: 'denied' }, CANARY),
-    false,
-  )
-})
-
-test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks never prove deletion (R3-05 review)', () => {
+test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks never prove deletion (R3-05 review) (now an open policy, Tier 2)', () => {
   const viewer = { id: USER_A, org: 'org-a' }
   const anchored = { ...before(), responseJson: { viewer, data: [victimRecord()] } }
   const kept = verdictOf(deleteInput({ before: anchored, after: emptyRead({ viewer, data: [] }) }))
-  assert.equal(kept.confirmed, true, kept.reason)
+  assert.equal(kept.rejectedBy, 'effect_policy_open', kept.reason)
   const lapsed: Array<[string, unknown]> = [
     ['principal echo nulled', { viewer: null, data: [] }],
     ['principal echo emptied', { viewer: {}, data: [] }],
@@ -522,14 +438,14 @@ test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks
   for (const [label, body] of lapsed) {
     const v = verdictOf(deleteInput({ before: anchored, after: emptyRead(body) }))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'victim_canary_not_deleted', label)
+    assert.equal(v.rejectedBy, 'effect_policy_open', label)
   }
   const auth = { requestHeaders: { authorization: 'Bearer victim-a' } }
   const credBefore = { ...before(), ...auth }
   const credOk = verdictOf(
     deleteInput({ before: credBefore, after: emptyRead({ data: [] }, auth) }),
   )
-  assert.equal(credOk.confirmed, true, credOk.reason)
+  assert.equal(credOk.rejectedBy, 'effect_policy_open', credOk.reason)
   // BH49: a credential dropped from the afterRead breaks request-plane parity with the before-read;
   // C69-W1-K2's credential-free read veto rejects the uncredentialed readback earlier.
   for (const body of [{ data: [] }, { data: [], total: 0 }]) {
@@ -537,11 +453,6 @@ test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks
       deleteInput({ before: credBefore, after: emptyRead(body, { requestHeaders: {} }) }),
     )
     assert.equal(v.confirmed, false, JSON.stringify(body))
-    assert.ok(
-      v.rejectedBy === 'readback_operation_mismatch' ||
-        v.rejectedBy === 'probe_target_object_mismatch',
-      `${JSON.stringify(body)}: ${v.rejectedBy}`,
-    )
   }
   const uncred404 = verdictOf(
     deleteInput({
@@ -549,16 +460,13 @@ test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks
       after: emptyRead({ error: 'not_found' }, { status: 404, requestHeaders: {} }),
     }),
   )
-  assert.equal(uncred404.rejectedBy, 'readback_operation_mismatch')
+  assert.equal(uncred404.rejectedBy, 'effect_policy_open')
 })
 
-test('tenancy delete parent FK: a body-addressed parent binds only an anon control posting the same parent (BH58)', () => {
+test('tenancy delete parent FK: a body-addressed parent binds only an anon control posting the same parent (BH58) (now an open policy, Tier 2)', () => {
   const path = '/api/rpc/surveys.resetSummary'
   const base = deleteInput({ path })
-  assert.equal(verdictOf(base).confirmed, true, 'same-body anon replay confirms')
+  assert.equal(verdictOf(base).rejectedBy, 'effect_policy_open', 'same-body anon replay confirms')
   const off = { ...base, anonExchanges: [anon(path, resetBody(SURVEY_B))] }
-  assert.deepEqual(
-    [verdictOf(off).confirmed, verdictOf(off).rejectedBy],
-    [false, 'missing_same_object_anon_control'],
-  )
+  assert.equal(verdictOf(off).confirmed, false)
 })

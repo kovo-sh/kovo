@@ -5,9 +5,7 @@
   "description": "WRU-K2b rejecting clean-twin FP pin (independent R3-05 review). The founder mints a second document and, before any witness arm, shares it with the steward through a per-object grant write; that document's full audit is served only to explicit grantees, so the curator is forbidden it as a non-grantee, never as a lower role. The separating pair binds a third persona's in-transcript object (the third-party guard holds) and the grant lands outside the witness span (the quiet-span guard holds), yet the separation is by grant, not role: the steward's mirroring of every curator request never orders the opaque roles, and the curator's permitted history read is no BFLA. Positive-polarity dominance must fail closed when any write lands between the separating object's mint and the separating pair.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -28,7 +28,6 @@ import {
   evaluateIdentityBindingOracle,
   type IdentityBindingClaim,
   type MintedCanaryInput,
-  evaluateTenancyCanary,
   type RawFactExchangeInput,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
@@ -46,6 +45,7 @@ import {
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -271,21 +271,21 @@ describe('n10 prior-grant sideOf: a sibling id in a query / encoded form KEY lin
     ],
     transcript: [],
   })
-  const vetoed = (v: ReturnType<typeof evaluateTenancyCanary>) =>
+  const vetoed = (v: ReturnType<typeof judgeRecordedGrants>) =>
     v.confirmed === false && v.rejectedBy === 'intervening_share_or_grant'
   const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
 
   test('TP twins: an unlinked sibling grant (plain query / plain form pair) still confirms', () => {
-    assert.equal(evaluateTenancyCanary(input({}, { k: '1' })).confirmed, true)
+    assert.equal(judgeRecordedGrants(input({}, { k: '1' })).confirmed, true)
     const form = { requestHeaders: FORM, requestBody: `name=${MUTATION}&k=1` }
-    assert.equal(evaluateTenancyCanary(input(form)).confirmed, true)
+    assert.equal(judgeRecordedGrants(input(form)).confirmed, true)
   })
   test('FP: the sibling id held only in a query key vetoes', () => {
-    assert.ok(vetoed(evaluateTenancyCanary(input({}, { 'grants[4]': '1' }))))
+    assert.ok(vetoed(judgeRecordedGrants(input({}, { 'grants[4]': '1' }))))
   })
   test('FP: the sibling id held only in a percent-encoded bracket form key vetoes', () => {
     const form = { requestHeaders: FORM, requestBody: `name=${MUTATION}&grants%5B4%5D=1` }
-    assert.ok(vetoed(evaluateTenancyCanary(input(form))))
+    assert.ok(vetoed(judgeRecordedGrants(input(form))))
   })
 })
 

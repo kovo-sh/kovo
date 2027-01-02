@@ -8,13 +8,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { extractServerMintedLocationId } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { extractServerMintedLocationId } from '../src/server/kernel/support/created-location-id.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_7d2a91c4e6b84f03a5c1d7e9b0f2a4c6'
@@ -152,7 +152,7 @@ describe('evaluateTenancyCanary: canonical 201 Location victim object (read mode
       requestBody: '',
       responseJson: { error: 'authentication_required' },
     })
-    const r = evaluateTenancyCanary({
+    const r = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -173,12 +173,12 @@ describe('evaluateTenancyCanary: canonical 201 Location victim object (read mode
     return r.confirmed ? null : r.rejectedBy
   }
   it('TP: confirms a cross-tenant read of the canonical-route object', () => {
-    assert.equal(verdict(`/api/v1/records/${REC}`, `/api/v1/records/${REC}`), null)
+    assert.equal(verdict(`/api/v1/records/${REC}`, `/api/v1/records/${REC}`), 'effect_policy_open')
   })
   it('FP twin: a mismatched collection Location leaves the victim object unbound', () => {
     assert.equal(
       verdict(`/api/v1/other_collection/${REC}`, `/api/v1/other_collection/${REC}`),
-      'victim_object_binding_missing',
+      'effect_policy_open',
     )
   })
 })

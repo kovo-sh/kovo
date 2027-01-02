@@ -17,11 +17,10 @@ import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import { foldOutcome, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
-/** Host broker exchange-id response header (the fact-log id of the recorded hop). */
-export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /**
  * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `agent_prove` =
  * an agent's proof script (`kernel.runProofScript`).
@@ -36,7 +35,7 @@ export function verifySettlementSourceOf(
   return VERIFY_SETTLEMENT_SOURCES.find(s => s === detail.source) ?? 'untagged'
 }
 
-export interface SwarmFloorPersona {
+export interface SwarmFloorPersona extends TypedPersonaPrivilege {
   readonly id: string
   readonly authenticated: boolean
   /** Host-attested tenant of the persona's principal; `null` = anonymous or unresolved (never guessed). */
@@ -59,6 +58,8 @@ export interface SwarmFloorPersona {
   readonly signIn?: PersonaSignInSurface
   /** The grant persona's vault custody policy (`personaCustodyOf`); absent = `shared_any` (no sidecar declared one). */
   readonly custody?: PersonaCustodyPolicy
+  /** The host vault holds a usable enrolled TOTP factor for the persona (never the seed); absent = none attested. */
+  readonly hasStepUpFactor?: boolean
 }
 
 /** The run ledger's brokered-send tallies and per-oracle confirmations. */

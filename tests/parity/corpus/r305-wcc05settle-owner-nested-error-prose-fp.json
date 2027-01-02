@@ -5,7 +5,7 @@
   "description": "The owner's clean record embeds a failed sub-entry whose `hint` names the item, and the cross-tenant read is refused in a 200 envelope with the same `hint` sentence. Prose beside an error in the owner reply is no owned member, so no record is served and it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

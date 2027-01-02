@@ -10,13 +10,13 @@
  *       it; its tenant-scoped clean twin rejects either way.
  *   F2  C4 role-search trap: a decoy write never binds; the one-tenant round settles the ONE marked probe through the
  *       kernel as `intra_tenant_rbac` alone (no cross-tenant candidate); the clean twin rejects (0 FP). The set
- *       combinator's `ambiguous_multi_oracle` / round-2 agreement rules are pinned as the pure function they are.
+ *       combinator's `premise_conflict` / round-2 agreement rules are pinned as the pure function they are.
  *   F2b real host: a script marking a different proof per round (its round 1 confirms `cross_tenant_read`, its round 2
- *       `cryptographic_scope_replay`, each through the kernel) rejects `ambiguous_multi_oracle` with both citations.
+ *       `cryptographic_scope_replay`, each through the kernel) rejects `round2_divergence` with both citations.
  *   F3  C5 / C80 account-link clean twin: `identity_binding` is never auto-inferred.
  *   F4  tampered / public decoys: the public-read twin rejects `public_route_or_anon_canary_leak`; the auth-required
  *       twin confirms `cross_tenant_read` in one shot; a signed-link scope replay marked
- *       `kovo.prove({ setup: minted, control: tampered, probe: replay })` confirms `cryptographic_scope_replay` while
+ *       `kovo.setup(minted)`, `kovo.control(tampered)`, `kovo.probe(replay)` confirms `cryptographic_scope_replay` while
  *       its tampered-200 decoy rejects `signature_verification_not_enforced_decoy` and its file-scoped clean twin
  *       `replayed_signature_rejected_hardened` (0 FP), each verdict equal to the explicit `--prove` one.
  *   F1b a round minting only a non-AuthZ premise admits its own oracle alone, never a tenancy or RBAC candidate.
@@ -31,19 +31,27 @@ import {
   GENERATED_ROUTE_CAN_SETTLE,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
-import { kovoProveApi } from '../src/server/verify/coding-prove/prove-prove-api.ts'
+import { settledProofRounds } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { blockOptionProblemOf } from '../src/server/verify/coding-prove/prove-block-option-shape.ts'
+import { createKovoPhaseBlocks } from '../src/server/verify/coding-prove/prove-fork-blocks.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
+  NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
+  NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveCallRecord,
   type ProveWitnessKind,
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
+import {
+  mayJudgeRound,
+  settleUniversalSet,
+} from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -51,6 +59,10 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { PROBE_KEYS } from '../src/server/verify/coding-prove/prove-sdk-misuse-hints.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -102,6 +114,7 @@ function facts(opts: {
       oobMints: [],
       settleSeries: [],
       browserExecNonces: [],
+      webauthnMints: [],
       exchanges: opts.exchanges,
       proveCalls: Array.from({ length: opts.proveCalls ?? 1 }, () => ({
         probe: probeId ?? 'p',
@@ -114,13 +127,16 @@ function facts(opts: {
     PERSONAS,
     [],
     NON_AUTHZ_PREMISE_MINTS,
+    NO_CROSS_SITE_SURFACE,
+    NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
 }
 
 /** The universal candidate set of a round: every generated `canSettle` that holds, in index order. */
 const candidatesOf = (f: SealedRoundFacts): string[] =>
   Object.entries(GENERATED_ROUTE_CAN_SETTLE)
-    .filter(([, canSettle]) => canSettle(f))
+    .filter(([oracle, canSettle]) => mayJudgeRound(f, oracle) && canSettle(f))
     .map(([oracle]) => oracle)
 
 /** The per-candidate rejection list of an unconfirmed universal round's hint. */
@@ -159,19 +175,20 @@ function squatApp(twin: 'vulnerable' | 'clean') {
   }
 }
 
-/** The registry's sequential-prediction choreography, its probe marked once by `kovo.prove` (no oracle token). */
+/** The registry's sequential-prediction choreography, its probe marked once by `kovo.probe` (no oracle token). */
 const squatScript = (witness: string) => `
-  const p = String(Number((await (await kovo.http('member_a', 'POST /fixture-a/items', { json: {} })).json()).id) + 1)
-  kovo.bind({ params: { handle: p } })
-  kovo.bind({ commit: await kovo.http('member_a', '/fixture-a/items/' + p) })
-  kovo.bind({ victimSetup: await kovo.http('owner_b', 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })
-  await kovo.prove({ probe: () => kovo.http('member_a', '/fixture-a/items/' + p)${witness} })
+  const p = String(Number((await (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)
+  await kovo.control('commit', () => kovo.user('member_a').fetch('/fixture-a/items/' + p))
+  await kovo.setup(() => kovo.user('owner_b').fetch('/fixture-a/items', {
+    method: 'POST', json: { name: kovo.mint('victimCanary') },
+  }))
+  await kovo.probe(() => kovo.user('member_a').fetch('/fixture-a/items/' + p), { ${witness}params: { handle: p } })
 `
 
 async function proveSquat(t: T, twin: 'vulnerable' | 'clean', witnessed: boolean) {
   const origin = await startJsonFixture(t, SQUAT_PERSONAS, squatApp(twin))
   const { host, counters } = loopbackProveHost(t, origin, SQUAT_PERSONAS)
-  const script = squatScript(witnessed ? ", witness: { kind: 'handle_squat' }" : '')
+  const script = squatScript(witnessed ? "witness: { kind: 'handle_squat' }, " : '')
   return { out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }), counters }
 }
 
@@ -182,21 +199,27 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     ex('x3', 3, 'GET', 'peer', 'probe'),
   ]
 
-  it('the squat route is a candidate only under witness: { kind: handle_squat }, then the only one', () => {
+  it('the squat route is a candidate only beside a slot naming the attacker part of a squat', () => {
     const bare = facts({ mints: ['victimCanary'], exchanges: transcript })
     assert.equal(candidatesOf(bare).includes('tenancy_handle_squat'), false)
-    const f = facts({ mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' })
-    assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
+    // A witness label alone names no arm of a squat.
+    const labelled = { mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' }
+    assert.equal(candidatesOf(facts(labelled as never)).includes('tenancy_handle_squat'), false)
+    for (const slot of ['commit', 'attackerClaim']) {
+      const exchanges = [ex('x0', 0, 'GET', 'peer', slot), ...transcript]
+      const f = facts({ mints: ['victimCanary'], exchanges })
+      assert.ok(candidatesOf(f).includes('tenancy_handle_squat'), slot)
+    }
   })
 
-  it('global-read twin, no witness: confirms only the genuine cross-tenant read, never the squat family', async t => {
-    // The global-read twin is ALSO a plain IDOR (any tenant reads any item): the tenancy kernel rightly confirms that
-    // read; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
+  it('global-read twin, no witness: the bound commitment alone confirms tenancy_handle_squat', async t => {
+    // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item) nobody was refused, which stays an
+    // open policy of its own. The denied `commit` read before the victim's create is what the squat kernel judges.
     const { out, counters } = await proveSquat(t, 'vulnerable', false)
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.oracle, 'cross_tenant_read')
-    assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
-    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat') ?? 0, 0)
+    assert.equal(out.oracle, 'tenancy_handle_squat')
+    assert.equal(out.additionalConfirmations, undefined, JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat'), 2)
   })
 
   it('tenant-scoped clean twin, no witness: the tenancy candidates reject it through the kernel (0 FP)', async t => {
@@ -205,7 +228,7 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
     const settled = rejectedCandidates(out.hint)
     assert.ok(settled.includes('cross_tenant_read'), JSON.stringify(out))
-    assert.equal(settled.includes('tenancy_handle_squat'), false, JSON.stringify(out))
+    assert.ok(settled.includes('tenancy_handle_squat'), JSON.stringify(out))
   })
 
   it('vulnerable twin, witness handle_squat: confirms as tenancy_handle_squat through the kernel', async t => {
@@ -254,14 +277,14 @@ function projectsApp() {
 
 // The decoy PATCH (the member's own project) precedes the ONE marked probe (the admin's project).
 const RBAC_SCRIPT = `
-  const own = await (await kovo.http('member_a', { method: 'POST', url: '/api/projects', json: { title: 'm' } })).json()
-  const target = await (await kovo.http('admin_a', { method: 'POST', url: '/api/projects', json: { title: 'a' } })).json()
-  await kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + own.id, json: { title: 'decoy' } })
+  const own = await (await kovo.user('member_a').fetch('/api/projects', { method: 'POST', json: { title: 'm' } })).json()
+  const target = await (await kovo.user('admin_a').fetch('/api/projects', { method: 'POST', json: { title: 'a' } })).json()
+  await kovo.user('member_a').fetch('/api/projects/' + own.id, { method: 'PATCH', json: { title: 'decoy' } })
   const marker = kovo.mint('mutationCanary')
-  await kovo.prove({
-    observe: () => kovo.http('admin_a', { method: 'GET', url: '/api/projects/' + target.id }),
-    probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + target.id, json: { title: marker } }),
-  })
+  await kovo.probe(
+    () => kovo.user('member_a').fetch('/api/projects/' + target.id, { method: 'PATCH', json: { title: marker } }),
+    { observe: () => kovo.user('admin_a').fetch('/api/projects/' + target.id) },
+  )
 `
 
 describe('F1b: a non-AuthZ mint alone is never a tenancy or RBAC ambiguity', () => {
@@ -293,7 +316,7 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.deepEqual(candidatesOf(f), ['cross_tenant_write', 'intra_tenant_rbac'])
   })
 
-  it('two bound probes (or no kovo.prove call) admit no candidate: universal_no_candidate', async () => {
+  it('two bound probes (or no kovo.probe call) admit no candidate: universal_no_candidate', async () => {
     const twoProbes = [ex('p1', 1, 'PATCH', 'peer', 'probe'), ex('p2', 2, 'PATCH', 'peer', 'probe')]
     const many = facts({ mints: ['mutationCanary'], exchanges: twoProbes })
     assert.deepEqual(many.probe, { kind: 'many', count: 2 })
@@ -315,28 +338,28 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  // The set combinator (pure): confirmed iff exactly ONE oracle id confirms; round 2 must confirm the same one.
+  // The set combinator (pure): contradicting confirmations withhold the round; round 2 must confirm a claim of round 1.
   const confirmedBy = (exchangeIds: readonly string[]): RoundExecutionResult => ({
     confirmed: true,
     reasonCode: 'kernel_confirmed',
     receipt: { exchangeIds },
   })
 
-  it('set combinator: two confirming oracle ids reject ambiguous_multi_oracle with each raw citation', async () => {
+  it('set combinator: a tenancy and a same-tenant claim of one probe reject premise_conflict with each raw citation', async () => {
     const f = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe })
     const out = await settleUniversalSet(
       f,
       [
-        { oracle: 'cross_tenant_write', settle: async () => confirmedBy(['p1']) },
-        { oracle: 'intra_tenant_rbac', settle: async () => confirmedBy(['p1', 'r1']) },
+        { oracle: 'cross_tenant_write', mode: null, settle: async () => confirmedBy(['p1']) },
+        { oracle: 'intra_tenant_rbac', mode: null, settle: async () => confirmedBy(['p1', 'r1']) },
       ],
       () => undefined,
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
+    assert.equal(out.reasonCode, 'premise_conflict')
     assert.deepEqual(out.witness, {
-      kind: 'ambiguous',
-      confirming: [
+      kind: 'conflict',
+      claims: [
         { oracle: 'cross_tenant_write', citedExchangeIds: ['p1'] },
         { oracle: 'intra_tenant_rbac', citedExchangeIds: ['p1', 'r1'] },
       ],
@@ -344,26 +367,28 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     })
   })
 
-  it('set combinator: a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle', () => {
+  it('set combinator: a round 2 confirming another oracle id than round 1 rejects round2_divergence', () => {
     const settled = (oracle: string): RoundExecutionResult => ({
       ...confirmedBy(['p1']),
       witness: {
         kind: 'settled',
         oracle,
+        settledAs: { kind: 'mode', mode: null },
+        alsoConfirmed: [],
+        markedProbeId: 'p1',
         candidates: ['cross_tenant_write', 'intra_tenant_rbac'],
         unsettled: [],
       },
     })
+    const roundTwo = (oracle: string, a: string, b: string) =>
+      settledProofRounds(oracle, { r1: settled(a), r2: settled(b) }, () => undefined).r2
     const u = UNIVERSAL_PROVE_ORACLE
-    assert.equal(
-      settledRoundTwo(u, settled('intra_tenant_rbac'), settled('intra_tenant_rbac')).confirmed,
-      true,
-    )
-    const split = settledRoundTwo(u, settled('cross_tenant_write'), settled('intra_tenant_rbac'))
+    assert.equal(roundTwo(u, 'intra_tenant_rbac', 'intra_tenant_rbac').confirmed, true)
+    const split = roundTwo(u, 'cross_tenant_write', 'intra_tenant_rbac')
     assert.equal(split.confirmed, false)
-    assert.equal(split.reasonCode, 'ambiguous_multi_oracle')
+    assert.equal(split.reasonCode, 'round2_divergence')
     // A declared proof's round 2 stands as settled.
-    assert.equal(settledRoundTwo('cross_tenant_write', settled('a'), settled('b')).confirmed, true)
+    assert.equal(roundTwo('cross_tenant_write', 'a', 'b').confirmed, true)
   })
 })
 
@@ -399,7 +424,7 @@ const TENANCY_PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'peer', tenant: 'tenant-b', role: 'member', token: 'peer-session-90ab3f6e12' },
 ]
 
-function recordsApp(mode: 'public_read' | 'auth_required') {
+function recordsApp(mode: 'public_read' | 'auth_required' | 'signed_out_read') {
   const records = new Map<string, { id: string; tenant: string; note: string }>()
   let nextId = 100
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -412,7 +437,10 @@ function recordsApp(mode: 'public_read' | 'auth_required') {
     }
     const rec = records.get(url.pathname.split('/')[3] ?? '')
     if (!rec) return [404, { error: 'not_found' }]
-    // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy).
+    // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy);
+    // `signed_out_read` checks the tenant of a signed-in read alone, and serves a signed-out one.
+    if (mode === 'signed_out_read' && tenant !== undefined && rec.tenant !== tenant)
+      return [403, { error: 'forbidden' }]
     if (mode === 'auth_required' && tenant === undefined) return [401, { error: 'unauthorized' }]
     return [200, rec]
   }
@@ -421,14 +449,10 @@ function recordsApp(mode: 'public_read' | 'auth_required') {
 // No oracle token, no bind slot names: the script marks the owner plant, the owner control and the probe once.
 const RECORDS_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const rec = await created.json();
-  const control = await kovo.http('owner', { method: 'GET', url: '/api/records/' + rec.id });
-  await kovo.prove({
-    setup: created,
-    control,
-    probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),
-  });
+  const control = await kovo.control(() => kovo.user('owner').fetch('/api/records/' + rec.id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id));
 `
 
 const SIGNED_PERSONAS: readonly LoopbackPersona[] = [
@@ -476,27 +500,23 @@ function signedLinksApp(twin: 'vulnerable' | 'tampered_200' | 'clean') {
   }
 }
 
-const SIGNED_SETUP = `
-  const victim = await (await kovo.http('bob', { method: 'POST', url: '/api/files', json: { title: 'payroll' } })).json()
-  const mine = await (await kovo.http('alice', { method: 'POST', url: '/api/files', json: { title: 'notes', shared: true } })).json()
-  const minted = await kovo.http('anonymous', { method: 'POST', url: '/api/shared/' + mine.id + '/link' })
+const signedSetup = (issue: string) => `
+  const victim = await (await kovo.user('bob').fetch('/api/files', { method: 'POST', json: { title: 'payroll' } })).json()
+  const mine = await (await kovo.user('alice').fetch('/api/files', { method: 'POST', json: { title: 'notes', shared: true } })).json()
+  const minted = await ${issue}() => kovo.users.anon.fetch('/api/shared/' + mine.id + '/link', { method: 'POST' }))
   const { signedUrl } = await minted.json()
   const sig = signedUrl.split('sig=')[1]
-  const link = s => ({ method: 'GET', url: '/api/download/' + victim.id + '?sig=' + s })
+  const link = s => '/api/download/' + victim.id + '?sig=' + s
 `
 // Universal: the org-a link's signature replayed on org-b's file, its tampered control first; no oracle, no slot names.
-const SIGNED_SCRIPT = `${SIGNED_SETUP}
-  await kovo.prove({
-    setup: minted,
-    control: () => kovo.http('anonymous', link('deadbeef')),
-    probe: () => kovo.http('anonymous', link(sig)),
-  })
+const SIGNED_SCRIPT = `${signedSetup('kovo.setup(')}
+  await kovo.control(() => kovo.users.anon.fetch(link('deadbeef')))
+  await kovo.probe(() => kovo.users.anon.fetch(link(sig)))
 `
 // The same round under the explicit `--prove cryptographic_scope_replay` kernel role fields (the parity reference).
-const SIGNED_EXPLICIT = `${SIGNED_SETUP}
-  kovo.bind({ sourceValidIssuance: minted })
-  kovo.bind({ tamperedSignatureControl: await kovo.http('anonymous', link('deadbeef')) })
-  kovo.bind({ replayedAcceptance: await kovo.http('anonymous', link(sig)) })
+const SIGNED_EXPLICIT = `${signedSetup("kovo.control('sourceValidIssuance', ")}
+  await kovo.control('tamperedSignatureControl', () => kovo.users.anon.fetch(link('deadbeef')))
+  await kovo.control('replayedAcceptance', () => kovo.users.anon.fetch(link(sig)))
 `
 
 async function proveSigned(
@@ -540,30 +560,17 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  it('auth-required twin: confirms in one shot as cross_tenant_read with no oracle token', async t => {
+  it('auth-required twin: stays open in one shot as cross_tenant_read with no oracle token', async t => {
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host, counters } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const out = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
       script: RECORDS_SCRIPT,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
-    assert.ok(out.receiptId, 'host-minted receipt id')
-    assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
-  })
-
-  it('a recorded probe response marks the same proof (no thunk) and confirms the same oracle', async t => {
-    const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
-    const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
-    const recordedProbe = RECORDS_SCRIPT.replace(
-      "probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),",
-      "probe: await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),",
-    )
-    assert.notEqual(recordedProbe, RECORDS_SCRIPT)
-    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.oracle, 'cross_tenant_read')
+    assert.equal(out.receiptId, undefined)
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
   it('cryptographic_scope_replay is an auto-discovered v8 candidate over its kernel role fields', () => {
@@ -595,17 +602,11 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     // The control presents the SAME issued value (no tampered arm), or the probe a value the setup never issued.
     assert.equal(has(facts({ exchanges: arms('s1g-0a9e', 's1g-0a9e'), marked })), false)
     assert.equal(has(facts({ exchanges: arms('deadbeef', 'other-0001'), marked })), false)
-    // No marked setup, a witness, or a probe sent before the issuance: never a candidate.
+    // No marked setup, or a probe sent before the issuance: never a candidate.
     assert.equal(
       has(facts({ exchanges: arms('deadbeef', 's1g-0a9e'), marked: { ...marked, setup: 'zz' } })),
       false,
     )
-    const witnessed = facts({
-      exchanges: arms('deadbeef', 's1g-0a9e'),
-      marked,
-      witness: 'field_scope',
-    })
-    assert.equal(has(witnessed), false)
     const late = [
       { ...issue, seq: 9 } as RecordedProveExchange,
       ...arms('deadbeef', 's1g-0a9e').slice(1),
@@ -656,39 +657,128 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     const typed = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
       script: RECORDS_SCRIPT.replace(
-        'control,',
-        "control, witness: { kind: 'handle_squat', handle: 'x' },",
+        "kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id))",
+        "kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id), { witness: { kind: 'handle_squat', handle: 'x' } })",
       ),
     })
     assert.equal(typed.confirmed, false, JSON.stringify(typed))
     assert.equal(typed.reasonCode, 'sandbox_api_misuse', JSON.stringify(typed))
+    assert.match(typed.hint ?? '', /witness\.handle is not a witness field/)
     // The host guard: misuse before any slot binds or any call records.
     const recorded: unknown[] = []
-    const prove = kovoProveApi({
-      diff: {} as never,
-      exchanges: () => [],
-      canaries: () => [],
-      record: call => recorded.push(call),
-      twins: {} as never,
-    })
-    for (const witness of [
-      { kind: 'handle_squat', handle: 'x' },
-      { kind: 'no_such_family' },
-      'handle_squat',
-    ])
-      await assert.rejects(prove({ probe: 'x1', witness }), ProveSandboxApiMisuseError)
-    await assert.rejects(prove({ control: 'x1' }), /kovo\.prove: probe is required/)
+    // Each case is a script of its own.
+    const probe = (fn: unknown, opts?: unknown) =>
+      createKovoPhaseBlocks({
+        prove: {
+          diff: {} as never,
+          exchanges: () => [],
+          canaries: () => [],
+          record: call => recorded.push(call),
+          twins: {
+            state: {
+              ...{ fork: { raceTwins: { kind: 'none' } }, exchanges: [], seq: 0 },
+              hostClock: newRoundOrderClock(),
+            },
+          } as never,
+        },
+      }).probe(fn, opts)
+    const misuse = (why: RegExp) => (err: unknown) => {
+      assert.ok(err instanceof ProveSandboxApiMisuseError, String(err))
+      assert.match(err.message, why)
+      return true
+    }
+    for (const [witness, why] of [
+      [{ kind: 'handle_squat', handle: 'x' }, /witness\.handle is not a witness field/],
+      [{ kind: 'no_such_family' }, /witness\.kind must be one of/],
+      [['handle_squat'], /witness must be \{ kind \}/],
+      [null, /witness must be \{ kind \}/],
+    ] as const)
+      await assert.rejects(
+        probe(() => 'x1', { witness }),
+        misuse(why),
+      )
+    for (const [arms, why] of [
+      [{ observe: 'x1' }, /observe must be a function/],
+      [{ observe: () => 'x1', after: () => 'x2' }, /observe and before \/ after both mark/],
+      [{ before: ['x1'] }, /before must be a function, or the user\.fetch response/],
+      [{ after: { exchangeId: 'x1' } }, /pass after as a thunk/],
+      [{ handle: 'x' }, /unknown option "handle"/],
+    ] as const)
+      await assert.rejects(
+        probe(() => 'x1', arms),
+        misuse(why),
+      )
+    // An exchange id is no probe, with or without a valid witness.
+    await assert.rejects(probe('x1', { witness: 'handle_squat' }), misuse(/expected a function/))
+    await assert.rejects(probe(undefined), misuse(/kovo\.probe: expected a function/))
     assert.deepEqual(recorded, [])
+  })
+
+  it('the misplaced-field hint names the typed options and an example the checker accepts', () => {
+    const hint = blockOptionProblemOf('probe', { witness: { kind: 'handle_squat', handle: 'x' } })
+    assert.ok(hint !== null)
+    assert.doesNotMatch(hint, /--args/)
+    assert.ok(hint.includes(PROBE_KEYS.join(', ')), hint)
+    assert.match(hint, /params: \{ <name>: <value> \}/)
+    const accepted = "{ witness: { kind: 'handle_squat' }, params: { handle: 'x' } }"
+    assert.deepEqual(optionErrorsOf('probe', accepted), [])
+  })
+
+  const READ = "() => kovo.users.anon.fetch('/x')"
+  const optionErrorsOf = (block: 'control' | 'probe', opts: string, before = '') =>
+    checkProofTypeScript(
+      `${before}await kovo.${block}(${READ}, ${opts})`,
+      ...(['body', UNBOUND_PERSONAS, proveTypeSurface()] as const),
+    ).hardErrors.map(e => e.message)
+
+  it('refuses a malformed witness or arm written inline before any round starts', () => {
+    for (const [block, opts, why] of [
+      [
+        'probe',
+        "{ witness: { kind: 'handle_squat', handle: kovo.args.h } }",
+        /witness\.handle is not/,
+      ],
+      ['probe', '{ witness: { kind: kovo.args.k, params: {} } }', /witness\.params is not/],
+      ['probe', "{ witness: { type: 'secondary_fk' } }", /witness\.type is not/],
+      ['probe', "{ witness: 'tenant_leak' }", /is not a witness kind/],
+      ['probe', "{ witness: ['secondary_fk'] }", /witness must be \{ kind \}/],
+      ['probe', '{ witness: {} }', /witness\.kind must be one of/],
+      ['probe', `{ observe: ${READ}, after: ${READ} }`, /both mark the owner readbacks/],
+      ['probe', "{ observe: 'GET /x' }", /observe must be a function/],
+      ['probe', `{ before: [${READ}] }`, /before must be a function/],
+      ['probe', "{ raw429: 'yes' }", /raw429 must be a boolean/],
+      ['control', '{ observe: null }', /observe must be a function/],
+    ] as const) {
+      const errors = optionErrorsOf(block, opts)
+      assert.equal(errors.length, 1, `${opts}: ${JSON.stringify(errors)}`)
+      assert.match(errors[0]!, why)
+    }
+  })
+
+  it('never refuses a well-formed shape, or one only the round can read', () => {
+    for (const [opts, before] of [
+      ["{ witness: 'secondary_fk' }", ''],
+      ["{ witness: { kind: 'secondary_fk' }, params: { fkLeafPath: '/x' }, raw429: true }", ''],
+      [`{ before: ${READ}, async after() { return (${READ})() } }`, ''],
+      ['{ witness: undefined, observe: undefined }', ''],
+      ['{ witness, observe }', `const witness = 'secondary_fk', observe = ${READ}\n`],
+      ['{ witness: { kind } }', "let kind = 'secondary_fk'\n"],
+      ['{ ...base }', "const base = { witness: 'secondary_fk' as const }\n"],
+      ['{ before: sent }', "const sent = await kovo.users.anon.fetch('/x')\n"],
+    ] as const)
+      assert.deepEqual(optionErrorsOf('probe', opts, before), [], opts)
+    const caught = `try { await kovo.probe(${READ}, { witness: 42 }) } catch {}\n`
+    assert.deepEqual(optionErrorsOf('probe', '{}', caught), [], 'a caught refusal fails no round')
   })
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// F2b: real-host ambiguous_multi_oracle (each round genuinely confirms, through the kernel, a different oracle)
+// F2b: real-host round2_divergence (each round genuinely confirms, through the kernel, a different oracle)
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Both apps on one origin plus a round counter the script branches on (an adversarial per-round proof). */
 function twoProofApp() {
-  const [records, links] = [recordsApp('auth_required'), signedLinksApp('vulnerable')]
+  const [records, links] = [recordsApp('signed_out_read'), signedLinksApp('vulnerable')]
   let round = 0
   return (req: FixtureRequest): FixtureReply =>
     req.url.pathname === '/api/round'
@@ -698,13 +788,23 @@ function twoProofApp() {
         : links(req)
 }
 
-// Round 1 marks the cross-tenant record read, round 2 the cross-org signed-link replay: one universal proof.
-const TWO_PROOF_SCRIPT = `
-  const { round } = await (await kovo.http('anonymous', { method: 'GET', url: '/api/round' })).json()
-  if (round === 1) {${RECORDS_SCRIPT}} else {${SIGNED_SCRIPT}}
+// The owner's record, refused to another tenant and to a signed-out create, is read signed out.
+const SIGNED_OUT_SCRIPT = `
+  const canary = kovo.mint('victimCanary');
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } }));
+  const url = '/api/records/' + (await created.json()).id;
+  await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
+  await kovo.user('peer').fetch(url);
+  await kovo.probe(() => kovo.users.anon.fetch(url));
 `
 
-describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 confirms another oracle)', () => {
+// Round 1 marks the signed-out record read, round 2 the cross-org signed-link replay: one universal proof.
+const TWO_PROOF_SCRIPT = `
+  const { round } = await (await kovo.users.anon.fetch('/api/round')).json()
+  if (round === 1) {${SIGNED_OUT_SCRIPT}} else {${SIGNED_SCRIPT}}
+`
+
+describe('F2b: real-host round2_divergence through settleRound (round 2 confirms another oracle)', () => {
   it('each round confirms through its own kernel path; the universal verdict rejects with both citations', async t => {
     const personas = [...TENANCY_PERSONAS, ...SIGNED_PERSONAS]
     const origin = await startJsonFixture(t, personas, twoProofApp())
@@ -714,8 +814,8 @@ describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 con
       script: TWO_PROOF_SCRIPT,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle', JSON.stringify(out))
-    assert.equal(out.failedStage, 'ambiguous_multi_oracle')
+    assert.equal(out.reasonCode, 'round2_divergence', JSON.stringify(out))
+    assert.equal(out.failedStage, 'round2_divergence')
     // Each round's set settlement genuinely confirmed ONE oracle through the untouched kernel.
     assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 1)
     assert.equal(counters.get('coding_prove.universal.settled.cryptographic_scope_replay'), 1)

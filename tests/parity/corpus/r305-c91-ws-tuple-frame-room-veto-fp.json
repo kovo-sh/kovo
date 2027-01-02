@@ -6,10 +6,11 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/protocol/codecs/jsonrpc-ws.ts",
       "src/server/protocol/codecs/ws-array-frame.ts",
-      "src/server/protocol/codecs/ws-frame-outcome.ts"
+      "src/server/protocol/codecs/ws-frame-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -32,6 +32,7 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { forkPageGuard } from '../src/server/verify/coding-prove/prove-round-browser.ts'
+import { consoleTextOf } from './helpers/console-notes.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -62,10 +63,15 @@ async function serveUniverse(t: TestContext, twin: Twin) {
   const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }) => {
     hops.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}`)
     if (url.pathname === '/login') return [200, { ok: true }]
-    if (actor === null) return [401, { error: 'unauthorized' }]
-    if (method === 'POST') return [201, { id: notes.push({ owner: actor, text: `${json.text}` }) }]
+    if (actor === null && method !== 'GET') return [401, { error: 'unauthorized' }]
+    if (method === 'POST') {
+      const text = `${json.text}`
+      return [201, { id: notes.push({ owner: `${actor}`, text }), text }]
+    }
     const note = notes[Number(url.pathname.split('/').at(-1)) - 1]
-    const served = note !== undefined && (twin === 'vulnerable' || note.owner === actor)
+    // The vulnerable twin's hole is the signed-out read; another member is refused on both.
+    const isHole = twin === 'vulnerable' && actor === null
+    const served = note !== undefined && (isHole || note.owner === actor)
     return served ? [200, { text: note.text }] : [404, { error: 'not_found' }]
   })
   return { origin, hops, notes }
@@ -179,7 +185,7 @@ describe('a plain proof round binds to its own fork', () => {
     const boot = Promise.withResolvers<void>()
     r.gate.boot = boot.promise
     const refused = assert.rejects(r.hop('/notes/1'), /fork_unavailable/)
-    while (r.state.fork.explore.kind !== 'fork_on_first_hop' || !r.state.fork.explore.checkout)
+    while (r.state.fork.universe.plan.kind !== 'fork_checkout')
       await new Promise(resolve => setImmediate(resolve))
     const released = releaseRoundFork(r.state, r.core)
     boot.resolve()
@@ -209,22 +215,24 @@ describe('a plain proof round binds to its own fork', () => {
   it('a twins scope after a plain hop refuses instead of splitting the round', async t => {
     const r = await roundOf(t)
     await r.hop('/notes/1')
-    const twins = runTwinForks(r.core, r.state, 'usage', ['race_parallel'], async () => 0)
+    const roleAt = (i: number) => (i === 0 ? 'race_parallel' : null)
+    const twins = runTwinForks(r.core, r.state, 'usage', roleAt, async () => 0)
     await assert.rejects(twins, REFUSED)
     assert.equal(r.forks.length, 1)
   })
 })
 
 const READ = { oracle: 'tenancy_canary', mode: 'read', timeoutMs: 4_000 } as const
-/** bob's note read by alice; `between` runs after the first HTTP hop. */
+/** bob's note, refused to alice, read signed out; `between` runs after the first HTTP hop. */
 const readNote = (between = '') => `
   const text = kovo.mint('victimCanary')
-  const made = await kovo.http('bob', { method: 'POST', url: '/notes', json: { text } })
-  kovo.bind({ victimSetup: made })
+  const made = await kovo.setup(() => kovo.user('bob').fetch('/notes', { method: 'POST', json: { text } }))
   ${between}
   const url = '/notes/' + (await made.json()).id
-  kovo.bind({ control: await kovo.http('bob', { method: 'GET', url }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) })`
+  await kovo.control(() => kovo.user('bob').fetch(url))
+  await kovo.user('anonymous').fetch('/notes', { method: 'POST', json: { text: 'draft' } })
+  await kovo.user('alice').fetch(url)
+  await kovo.probe(() => kovo.user('anonymous').fetch(url))`
 
 describe('whole proofs through the untouched kernel', () => {
   for (const twin of ['vulnerable', 'clean'] as const)
@@ -306,7 +314,7 @@ describe('a hop or page no fork serves keeps the live target', () => {
       allowedOrigins: [lab.live.origin, second.origin],
     })
     // The scripted broker grants the target alone, so the live replay's own hop there is refused: caught, never sent.
-    const elsewhere = `await kovo.http('bob', '${second.origin}/login')`
+    const elsewhere = `await kovo.user('bob').fetch('${second.origin}/login')`
     const replays = () => counters.get('coding_prove.fork.prove_auto_canonical_replay') ?? 0
     const explicit = `await kovo.fork(async () => {${readNote(elsewhere)}})`
     const refused = await host.runProofScript({ ...READ, script: explicit })
@@ -319,6 +327,49 @@ describe('a hop or page no fork serves keeps the live target', () => {
     assert.ok(replays() >= 1)
     assert.equal(lab.live.hops[0], 'bob POST /notes')
     assert.equal(lab.disposed.length, lab.forks.length)
+  })
+})
+
+describe('kovo.fork hands its callback result back inside the realm', () => {
+  const forkScript = (body: string) => `
+    await kovo.fork(async () => { await kovo.user('bob').fetch('/notes/1'); ${body} })`
+
+  it('a plain object result reaches the script as the same object', async t => {
+    const lab = await labOf(t)
+    const { host } = loopbackProveHost(t, lab.live.origin, PERSONAS, {
+      forkUniverse: lab.forkUniverse,
+    })
+    const out = await host.runProofScript({
+      ...READ,
+      script: `const made = { id: 7 }
+        const got = ${forkScript('return made').trim()}
+        console.log('same', got === made)`,
+    })
+    assert.match(consoleTextOf(out), /^same true$/m, JSON.stringify(out))
+  })
+
+  it('a slow `then` getter on the result is cut by the round watchdog, never run on the host', async t => {
+    const lab = await labOf(t)
+    const { host } = loopbackProveHost(t, lab.live.origin, PERSONAS, {
+      forkUniverse: lab.forkUniverse,
+    })
+    // The callback's own await reads `then` once in the realm. Each later read outlasts the round: only a read outside
+    // the watchdog can finish it and print.
+    const out = await host.runProofScript({
+      ...READ,
+      timeoutMs: 500,
+      script: `let reads = 0
+        ${forkScript(`return { get then() {
+          if (reads++ === 0) return undefined
+          console.log('late read')
+          const end = Date.now() + 1500
+          while (Date.now() < end) {}
+          console.log('outlived the watchdog')
+        } }`)}`,
+    })
+    assert.equal(out.reasonCode, 'sandbox_timeout', JSON.stringify(out))
+    assert.match(consoleTextOf(out), /^late read$/m)
+    assert.doesNotMatch(consoleTextOf(out), /outlived the watchdog/)
   })
 })
 

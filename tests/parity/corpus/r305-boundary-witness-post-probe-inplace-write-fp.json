@@ -5,7 +5,8 @@
   "description": "Write-mode E2 post-probe pin (independent R3-05 review). The tenant-B attacker's own note list, recorded only AFTER an in-place PATCH of the tenant-A note, returns that note (its own id, tenant-a, private canary). An in-place write never newly exposes the victim object to the attacker, and host seq is completion-ordered (a list racing the probe straddles it), so the sighting is prior entitlement (e.g. an out-of-band share) and must reject `attacker_already_entitled` on `attacker_readback`. Removing it confirms (tests/boundary-witness-pre-probe-seq.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

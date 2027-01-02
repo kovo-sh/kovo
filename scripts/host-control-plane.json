@@ -67,9 +67,9 @@
       "Description=Kovo Guardian ops slice: one CPU/memory ceiling for every guardianUnits service (scripts/host-control-plane.json)",
       "",
       "[Slice]",
-      "CPUQuota=200%",
-      "MemoryHigh=8G",
-      "MemoryMax=12G",
+      "CPUQuota=800%",
+      "MemoryHigh=24G",
+      "MemoryMax=32G",
       "MemorySwapMax=0"
     ]
   },
@@ -220,6 +220,62 @@
         "OnUnitActiveSec=3h",
         "Persistent=true",
         "RandomizedDelaySec=300",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-lab-neon-pin-drift",
+      "script": "scripts/regular-look.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian weekly look at the versions a lab's Neon pins (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/regular-look.mts --owner ryan-ux @REPO_DIR@/scripts/lab-neon-pin-drift.mts"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian weekly timer for the versions a lab's Neon pins",
+        "",
+        "[Timer]",
+        "OnCalendar=weekly",
+        "Persistent=true",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
+    },
+    {
+      "name": "kovo-idp-shape-drift",
+      "script": "scripts/regular-look.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian weekly look at the vendors behind the lab's sign-in fake (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/regular-look.mts --owner ryan-ux --on-pool @REPO_DIR@/scripts/idp-shape-drift.mts"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian weekly timer for the vendors behind the lab's sign-in fake",
+        "",
+        "[Timer]",
+        "OnCalendar=Mon *-*-* 06:17:00",
+        "Persistent=true",
         "",
         "[Install]",
         "WantedBy=timers.target"

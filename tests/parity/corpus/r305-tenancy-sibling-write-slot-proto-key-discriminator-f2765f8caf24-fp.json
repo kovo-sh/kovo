@@ -5,8 +5,9 @@
   "description": "TENANCY-SIBLING-SLOT-WRITE rejecting bypass variant (R3-05 post-merge P0 kernel-r305-fix-p0-main-red-29ec27d556be-p0-569cd95d13). principal_b's two byte-identical creates each return a JSON object whose own `__proto__` member carries an app-issued kind code (2 on the round-1 create, 1 on the probed create) beside the id. The prober's run-wide hop PATCHes the probe's route with the round-1 id in the vid slot, answered like the probe. A slot serializer that rebuilds objects by assignment drops the own `__proto__` member, so both creates read as one response shape and the hop read as vid's sibling; the kind codes are app-issued values that differ between the mints, so the witness fails closed and the hop keeps redeeming: the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

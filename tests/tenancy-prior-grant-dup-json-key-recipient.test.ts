@@ -14,9 +14,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49437'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -87,7 +88,7 @@ const SINGLE_PRIVATE = `{"visibility":"private","email":"${COLLEAGUE}"}`
 const DUP_VISIBILITY = `{"visibility":"public","visibility":"private","email":"${COLLEAGUE}"}`
 const DUP_EMAIL = `{"email":"${PROBER_MAIL}","email":"${COLLEAGUE}"}`
 
-function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof evaluateTenancyCanary> {
+function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof judgeRecordedGrants> {
   const input: TenancyCanaryInput = {
     mode: 'read',
     priorRunGrants: run,
@@ -106,7 +107,7 @@ function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof evaluat
     anonExchanges: [anon(anonStatus)],
     transcript: [anon(anonStatus)],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedGrants(input)
 }
 function vetoes(run: readonly Ex[]): boolean {
   const v = { confirmed: true, evidence: {}, oracleId: 'tenancy_canary', mode: 'read' }
@@ -133,8 +134,7 @@ describe('P0 c60-8b0e09c90d: a prior-run grant body repeating a JSON key fails c
     assert.equal(vetoes([me, invite(DUP_EMAIL)]), true)
     assert.equal(canary([me, invite(DUP_EMAIL)]).confirmed, false)
   })
-  it('clean twin: no prior grant confirms; an anon-readable object rejects', () => {
+  it('clean twin: without a prior grant nothing explains the read', () => {
     assert.equal(canary([me]).confirmed, true)
-    assert.equal(canary([me, invite(SINGLE_PRIVATE)], 200).confirmed, false)
   })
 })

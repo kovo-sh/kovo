@@ -21,23 +21,35 @@
  * refused unless every chain hop / control exchange is cited and recorded and the persisted class IS the kernel-verified
  * terminal class.
  */
-import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../../../domain.ts'
+import {
+  httpMethods,
+  type CodeLocation,
+  type HttpMethod,
+  type SecondaryEndpointAnchor,
+} from '../../../domain.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
+import { requestMethodOf } from '../../core/http/request-method.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { mintOperationKey, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
   buildConfirmedProbeReplaySpec,
   calibratedConfirmedSeverity,
   confirmedCvssOf,
+  findingPlacesOf,
   kernelCustodyReceiptRow,
   kernelCustodyTenancyOf,
   type ConfirmedSeverityInput,
   type KernelCustodyActor,
 } from '../../verify/confirmed-finding-copy.ts'
+import { provesCredentialFree } from '../../verify/fact-credential-custody.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { confirmedPairingOf } from '../../verify/coding-prove/oracle-spec-compile.ts'
+import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
+import { spec as BROWSER_SSO_ROUTE } from '../../verify/coding-prove/oracles/browser_sso.route.ts'
 import { carrierSlot } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { routeSettlesNonAuthz } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
@@ -46,11 +58,17 @@ import {
   type ConfirmedChainComposite,
 } from '../../verify/coding-prove/prove-chain-settlement.ts'
 import { wsEndpointOf } from '../../verify/coding-prove/prove-cross-site-cswsh.ts'
-import { WS_EXCHANGE_METHOD } from '../../verify/coding-prove/prove-ws-fact.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
+import {
+  confirmedDispatchOf,
+  UNDECLARED_OPERATIONS,
+  type OperationReader,
+} from '../../verify/confirmed-dispatch.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
+import { NO_FINDING_PLACES, type FindingPlaceReader } from './finding-place.ts'
 import { assertNever } from './seam-contracts.ts'
+import { navigatedTargetIn } from './seam-verdict-target-route.ts'
 import type {
   CalibratedHostReceiptRef,
   HostReceiptCalibration,
@@ -101,19 +119,41 @@ export interface HostReceiptWebSocketEndpoint {
 /**
  * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
  * executing page (never an HTTP hop that merely came last); `browser_cswsh` confirms on a WebSocket, so its finding
- * names the socket's endpoint (never an `observe` readback hop); every other route names its decisive probe exchange, else
+ * names the socket's endpoint (never an `observe` readback hop); `browser_csrf` confirms on a cross-site page's request, so
+ * its finding names that request (never a readback hop either), as does `browser_sso` on a page-minted callback; every
+ * other route names its decisive probe exchange, else
  * the last cited exchange. `unattributed`: the round named a page or socket the host cannot read (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
+ * `sentinel_probe`: a decisive probe exchange whose round crossed to a file or directory the host planted.
  */
 export type HostReceiptTarget =
   | { readonly kind: 'probe_exchange'; readonly exchangeId: string }
+  | {
+      readonly kind: 'sentinel_probe'
+      readonly exchangeId: string
+      readonly sentinel: PlantedSentinel
+    }
   | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
   | { readonly kind: 'websocket_endpoint'; readonly endpoint: HostReceiptWebSocketEndpoint }
+  | { readonly kind: 'navigated_request'; readonly target: ProofNavigatedTarget }
   | { readonly kind: 'last_cited_exchange' }
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'chain_composite'; readonly chain: ConfirmedChainComposite }
 
+/** How a request names a host-planted path: its random parent directory alone, and that directory with its entry. */
+interface PlantedSentinel {
+  readonly directory: string
+  readonly location: string
+}
+
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+
+/** The sentinel a round's `sentinelPath` names; a path with no parent directory names none. */
+function plantedSentinelOf(raw: unknown): PlantedSentinel | null {
+  if (!isNonEmptyString(raw)) return null
+  const [directory, entry] = raw.split('/').slice(-2)
+  return directory && entry ? { directory, location: `${directory}/${entry}` } : null
+}
 
 function executingPageOf(raw: unknown): HostReceiptExecutingPage | null {
   if (raw === null || typeof raw !== 'object') return null
@@ -149,7 +189,7 @@ function recordedIdsOf(
 
 /**
  * The attribution target of a 2-round proof: the confirming round's host-minted confirmed composite chain, else its
- * host-recorded executing page or WebSocket endpoint when its settlement named one, else the host's decisive probe
+ * host-recorded executing page, WebSocket endpoint or navigated cross-site request when its settlement named one, else the host's decisive probe
  * exchange, else the last cited exchange. A page whose navigation (or an endpoint whose socket) the round never recorded
  * is `unattributed` (fails closed), never a page the host did not navigate or a socket it did not seal.
  */
@@ -171,9 +211,15 @@ export function hostReceiptTargetOf(
       ? { kind: 'websocket_endpoint', endpoint }
       : { kind: 'unattributed' }
   }
-  return probeExchangeId
-    ? { kind: 'probe_exchange', exchangeId: probeExchangeId }
-    : { kind: 'last_cited_exchange' }
+  if (confirmingRound && Object.hasOwn(confirmingRound, 'navigatedTarget')) {
+    const target = navigatedTargetIn(confirmingRound['navigatedTarget'])
+    return target ? { kind: 'navigated_request', target } : { kind: 'unattributed' }
+  }
+  if (!probeExchangeId) return { kind: 'last_cited_exchange' }
+  const sentinel = plantedSentinelOf(confirmingRound?.['sentinelPath'])
+  return sentinel
+    ? { kind: 'sentinel_probe', exchangeId: probeExchangeId, sentinel }
+    : { kind: 'probe_exchange', exchangeId: probeExchangeId }
 }
 
 /** Receipt prose of a composite chain or a 2-round confirmation (reason / severity rationale / recheck). */
@@ -187,13 +233,13 @@ function settlementCopy(r: HostConfirmedProofReceipt): {
     return {
       confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) as composite chain ${chainId}`,
       rationale: `Kernel-confirmed composite chain (${r.oracle}), graded from host persona / tenant facts.`,
-      recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) so the kernel re-judges the composite chain.`,
+      recheck: `Re-run the stored proof script (${r.oracle}) so the kernel re-judges the composite chain.`,
     }
   }
   return {
     confirmedBy: `Confirmed by the coding prove host kernel (${r.oracle}) in 2 isolated rounds`,
     rationale: `Confirmed 2x by the coding prove host confirmation kernel (${r.oracle}).`,
-    recheck: `Re-run the stored proof script (kovo.prove ${r.oracle}) for two isolated host rounds.`,
+    recheck: `Re-run the stored proof script (${r.oracle}) for two isolated host rounds.`,
   }
 }
 
@@ -222,6 +268,10 @@ export function calibrationFieldOf(ref: HostReceiptRef): {
 /** `bindHostReceiptPersistence` always returns the calibrated arm of {@link HostReceiptRef}. */
 export type PersistHostConfirmedReceipt = (
   receipt: HostConfirmedProofReceipt,
+  /** Names the function in the source that answered a request; the run's own reader, never the receipt's word. */
+  placeOf: FindingPlaceReader,
+  /** The run's surface ledger reading a request: which pairs of its query or form name a handler. */
+  operationOf: OperationReader,
 ) => HostReceiptRef | null
 
 /** Bind the run's `FindingSink`, fact log and secrets into the seam's direct host-receipt persistence port. */
@@ -229,9 +279,14 @@ export function bindHostReceiptPersistence(deps: {
   readonly sink: FindingSink
   readonly factLog: HostFactLog
   readonly secrets: readonly NamedSecret[]
-}): PersistHostConfirmedReceipt {
+}): (
+  receipt: HostConfirmedProofReceipt,
+  placeOf?: FindingPlaceReader,
+  operationOf?: OperationReader,
+) => HostReceiptRef | null {
   const kernel = createProveHostKernel()
-  return receipt => persistHostConfirmedReceipt({ ...deps, kernel }, receipt)
+  return (receipt, placeOf = NO_FINDING_PLACES, operationOf = UNDECLARED_OPERATIONS) =>
+    persistHostConfirmedReceipt({ ...deps, kernel, placeOf, operationOf }, receipt)
 }
 
 /**
@@ -249,44 +304,6 @@ export function isHostSettledIdentity(
   return (
     oracles.listRegisteredV8Families().some(f => f === r.oracle) ||
     oracles.resolveOracleSpec({ vulnClass: r.oracle }) !== null
-  )
-}
-
-/**
- * The fact log proves the exchange carried zero credential: no actor / tenant / ambient auth, broker-signed wire
- * provenance present and credential-free, no credential placement, and no credential-bearing request header.
- * Missing wire provenance or a scrubbed request plane is ambiguity, never anonymity.
- */
-function provesCredentialFree(fact: Readonly<HostExchangeFact>): boolean {
-  const wire = fact.wireCredentialProvenance
-  const placement = fact.credentialPlacement
-  const wireFree =
-    wire !== undefined &&
-    !wire.authenticated &&
-    !wire.authMutated &&
-    wire.source === 'none' &&
-    wire.personaHandle === null &&
-    [wire.sources, wire.headerNames, wire.cookieNames, wire.callerAuthHeaderNames].every(
-      names => names.length === 0,
-    )
-  const placementFree =
-    placement === undefined ||
-    ((placement.personaAuthKind ?? 'none') === 'none' &&
-      !placement.capabilityAuthInjected &&
-      !placement.authenticatingCookieName &&
-      [placement.capabilityTargets, placement.wireAuthHeaders, placement.authSources].every(
-        names => (names?.length ?? 0) === 0,
-      ))
-  return (
-    wireFree &&
-    placementFree &&
-    fact.actor === null &&
-    fact.actorTenant === null &&
-    fact.ambientAuth === 'unknown' &&
-    fact.requestPlaneVaultScrubbed !== true &&
-    // systemic-7f3a7c1298: an unrecorded request header plane never proves a credential-free hop.
-    fact.requestHeaders !== null &&
-    !Object.keys(fact.requestHeaders).some(name => CREDENTIAL_HEADERS.has(name.toLowerCase()))
   )
 }
 
@@ -338,6 +355,7 @@ function resolveReceiptTarget(
   const t = r.target
   switch (t.kind) {
     case 'probe_exchange':
+    case 'sentinel_probe':
       return ofExchange(factLog.getExchange(t.exchangeId), true)
     case 'last_cited_exchange':
       return ofExchange(recorded.at(-1), false)
@@ -363,6 +381,22 @@ function resolveReceiptTarget(
             actor: { kind: 'unattested' },
             probeTenant: null,
             operationKey: undefined,
+          }
+        : null
+    case 'navigated_request':
+      // Chromium chose which cookies rode, so no readback lends the request an actor.
+      return settlesOnNavigatedRequest(r)
+        ? {
+            origin: t.target.origin,
+            pathAndQuery: t.target.path,
+            method: t.target.method,
+            actor: { kind: 'unattested' },
+            probeTenant: null,
+            operationKey: mintOperationKey({
+              method: t.target.method,
+              endpoint: t.target.path,
+              opId: t.target.protocolOp,
+            }),
           }
         : null
     case 'unattributed':
@@ -392,6 +426,12 @@ function resolveReceiptTarget(
   }
 }
 
+/** Only these settle on a request Chromium sent: `browser_csrf`, and `browser_sso` on a page-minted callback. */
+const settlesOnNavigatedRequest = (r: HostConfirmedProofReceipt): boolean => {
+  const canonical = resolveOracleRoute(r.oracle)?.canonical
+  return canonical === BROWSER_CSRF_ROUTE.route[0] || canonical === BROWSER_SSO_ROUTE.route[0]
+}
+
 /** Only `browser_cswsh` settles on a host-sealed WebSocket: its endpoint never attributes another oracle's receipt. */
 const settlesOnWebSocket = (r: HostConfirmedProofReceipt): boolean => r.oracle === 'browser_cswsh'
 
@@ -408,6 +448,8 @@ function citesNoExchangeByConstruction(r: HostConfirmedProofReceipt): boolean {
     case 'websocket_endpoint':
       return settlesOnWebSocket(r)
     case 'probe_exchange':
+    case 'sentinel_probe':
+    case 'navigated_request':
     case 'last_cited_exchange':
     case 'unattributed':
     case 'chain_composite':
@@ -445,13 +487,16 @@ function compositeIsBound(r: HostConfirmedProofReceipt, cited: ReadonlySet<strin
  * the rounds' host-recorded planting writes (a reflected / DOM round cites none), so the latest recorded one (whose
  * actor the page attribution already carries) is the planting write. Read from the fact log, never a model-claimed URL.
  */
-function plantingWriteAnchorOf(
+const plantingWriteOf = (
   r: HostConfirmedProofReceipt,
   recorded: readonly Readonly<HostExchangeFact>[],
+): Readonly<HostExchangeFact> | null =>
+  r.target.kind === 'executing_page' ? (recorded.at(-1) ?? null) : null
+
+function plantingWriteAnchorOf(
+  write: Readonly<HostExchangeFact>,
   secrets: readonly NamedSecret[],
-): SecondaryEndpointAnchor | null {
-  const write = r.target.kind === 'executing_page' ? recorded.at(-1) : undefined
-  if (!write) return null
+): SecondaryEndpointAnchor {
   return {
     origin: write.origin,
     method: write.method.toUpperCase(),
@@ -461,8 +506,49 @@ function plantingWriteAnchorOf(
   }
 }
 
-/** The test for the host-minted value a stamped arm mutated its request with; `null`: a baseline or an unstamped hop. */
-function mintedValueTestOf(fact: Readonly<HostExchangeFact>): ((value: string) => boolean) | null {
+/** The places of the functions that answered the finding's request and the write that stored its content, if certain. */
+function codeLocationsOf(
+  placeOf: FindingPlaceReader,
+  target: ResolvedReceiptTarget,
+  storing: Readonly<HostExchangeFact> | null,
+): CodeLocation[] {
+  const placed = (
+    r: Pick<ResolvedReceiptTarget, 'origin' | 'method' | 'pathAndQuery' | 'operationKey'>,
+  ): CodeLocation | null => {
+    const opId = resolveConfirmedOpId({ endpoint: r.operationKey })
+    const path = withOperationSuffix(r.pathAndQuery, opId)
+    return placeOf({ origin: r.origin, method: r.method, path })
+  }
+  return findingPlacesOf({
+    answering: placed(target),
+    storing: storing && placed({ ...storing, operationKey: storing.operation.operationKey }),
+  })
+}
+
+/**
+ * The test for a planted path in the decisive probe's inputs. The probe must name its random directory exactly once across
+ * the whole recorded request: a second copy anywhere (header, path segment, file name) leaves the input ambiguous.
+ */
+function sentinelTestOf(
+  { directory, location }: PlantedSentinel,
+  { pathAndQuery, requestHeaders, rawRequestBody }: Readonly<HostExchangeFact>,
+): (value: string) => boolean {
+  const sent = [pathAndQuery, ...Object.values(requestHeaders ?? {}), rawRequestBody ?? '']
+  const copies = sent.reduce((n, text) => n + text.split(directory).length - 1, 0)
+  const single = requestHeaders !== null && copies === 1
+  return value => single && value.includes(location)
+}
+
+/**
+ * The test for the host-made value an arm mutated its request with: a stamped arm's minted value, or the planted path of
+ * a sentinel round's decisive probe. `null`: a baseline, a control or an unstamped hop.
+ */
+function mintedValueTestOf(
+  target: HostReceiptTarget,
+  fact: Readonly<HostExchangeFact>,
+): ((value: string) => boolean) | null {
+  if (target.kind === 'sentinel_probe' && fact.exchangeId === target.exchangeId)
+    return sentinelTestOf(target.sentinel, fact)
   const { hostBooleanPair: pair, hostExpressionChallenge: expression } = fact
   if (pair && pair.arm !== 'baseline') return value => value === pair.mintedValue
   if (expression) return value => value.includes(expression.expressionSyntax)
@@ -471,9 +557,10 @@ function mintedValueTestOf(fact: Readonly<HostExchangeFact>): ((value: string) =
 
 /**
  * What the confirming rounds mutated, read from host facts only: the one request slot of the recorded wire that carries
- * the host-minted value of every stamped arm on the attributed operation (never the `param` a script declared at mint
- * time). An authorization route or a composite chain is a claim about the operation. No stamped arm there (a second-order
- * proof plants on another route), a slot the wire does not single out, or arms on several slots is `unrecorded`.
+ * the host-minted value of every stamped arm, or the planted path of a sentinel round's decisive probe, on the attributed
+ * operation (never the `param` a script declared at mint time). An authorization route or a composite chain is a claim
+ * about the operation. No such arm there (a second-order proof plants on another route), a slot the wire does not single
+ * out, or arms on several slots is `unrecorded`.
  */
 function mutationIdentityOf(
   r: HostConfirmedProofReceipt,
@@ -486,7 +573,7 @@ function mutationIdentityOf(
   const pathOf = (pathAndQuery: string) => pathAndQuery.split('?', 1)[0]
   const slots = new Set<string | null>()
   for (const f of recorded) {
-    const carries = mintedValueTestOf(f)
+    const carries = mintedValueTestOf(r.target, f)
     if (
       carries === null ||
       f.origin !== target.origin ||
@@ -509,13 +596,31 @@ function mutationIdentityOf(
   return { kind: 'input', input }
 }
 
-/**
- * The HTTP request method of a recorded wire verb: itself, or `GET` for a `kovo.ws` conversation (RFC 6455 section 4.1: the
- * handshake that opens the socket is a `GET`). Any other verb has no HTTP request to name and fails closed (`null`).
- */
-function requestMethodOf(wireVerb: string): HttpMethod | null {
-  if (wireVerb === WS_EXCHANGE_METHOD) return 'GET'
-  return httpMethods.find(m => m === wireVerb) ?? null
+/** {@link mutationIdentityOf} of a persisted receipt: what its finding row is keyed by. */
+export function hostReceiptMutationOf(
+  r: HostConfirmedProofReceipt,
+  factLog: HostFactLog,
+): MutationIdentity {
+  const recorded = factLog.orderedExchanges([...new Set(r.exchangeIds)])
+  const target = resolveReceiptTarget(r, factLog, recorded)
+  return target === null ? { kind: 'unrecorded' } : mutationIdentityOf(r, target, recorded)
+}
+
+/** The HTTP method a finding on this wire verb names. A verb with no HTTP request behind it fails closed (`null`). */
+const findingMethodOf = (wireVerb: string): HttpMethod | null =>
+  httpMethods.find(m => m === requestMethodOf(wireVerb)) ?? null
+
+/** The finding's title: a worker's own words, or `label` and the route, naming the handler the request chose either way. */
+function titleOf(
+  { hypothesis }: HostConfirmedProofReceipt,
+  label: string,
+  pathAndQuery: string,
+  dispatch: string,
+): string {
+  const route = `${pathAndQuery.split('?', 1)[0]}${dispatch && `?${dispatch}`}`
+  const own = hypothesis?.trim()
+  if (!own) return `${label} ${route}`
+  return own.includes(dispatch) ? own : `${own} (${route})`
 }
 
 function persistHostConfirmedReceipt(
@@ -524,33 +629,41 @@ function persistHostConfirmedReceipt(
     readonly factLog: HostFactLog
     readonly secrets: readonly NamedSecret[]
     readonly kernel: BoundKernel
+    readonly placeOf: FindingPlaceReader
+    readonly operationOf: OperationReader
   },
   r: HostConfirmedProofReceipt,
 ): CalibratedHostReceiptRef | null {
   if (!r.confirmed || !isHostSettledIdentity(deps.kernel, r)) return null
   const secrets = [...deps.secrets]
   // Every cited Round-1 / Round-2 exchange must be host-recorded: a forged or dropped id is never silently skipped.
-  const cited = [...new Set(r.exchangeIds)]
-  if (cited.some(id => !deps.factLog.getExchange(id))) return null
-  if (cited.length === 0 && !citesNoExchangeByConstruction(r)) return null
-  if (!compositeIsBound(r, new Set(cited))) return null
+  const citedIds = [...new Set(r.exchangeIds)]
+  if (citedIds.some(id => !deps.factLog.getExchange(id))) return null
+  if (citedIds.length === 0 && !citesNoExchangeByConstruction(r)) return null
+  if (!compositeIsBound(r, new Set(citedIds))) return null
   const oobEventIds = [...new Set(r.oobEventIds)]
   if (oobEventIds.some(id => !deps.factLog.getOobEvent(id))) return null
-  const recorded = deps.factLog.orderedExchanges(cited)
+  const recorded = deps.factLog.orderedExchanges(citedIds)
   const exchangeIds = recorded.map(f => f.exchangeId)
   const target = resolveReceiptTarget(r, deps.factLog, recorded)
   if (!target) return null
   const { origin, pathAndQuery } = target
   // The custody receipt (and the severity and tenancy read off it) keeps the recorded verb: a conversation is no safe read.
   const wireVerb = target.method.toUpperCase()
-  const method = requestMethodOf(wireVerb)
+  const method = findingMethodOf(wireVerb)
   if (method === null) return null
   const route = resolveOracleRoute(r.oracle)
   const attribution = agentProofAttribution(r.vulnClass)
   const copy = settlementCopy(r)
   const reason = redact(`${copy.confirmedBy}: ${r.reasonCode}`, secrets)
+  const mutation = mutationIdentityOf(r, target, recorded)
+  const cited = recorded.map(f => ({
+    ...{ origin: f.origin, method: f.method, pathAndQuery: f.pathAndQuery },
+    ...{ headers: f.requestHeaders, body: f.rawRequestBody ?? null },
+  }))
+  const dispatch = confirmedDispatchOf(target, cited, mutation, deps.operationOf)
   const title = redact(
-    r.hypothesis?.trim() || `${attribution.label} on ${method} ${pathAndQuery.split('?')[0]}`,
+    titleOf(r, `${attribution.label} on ${method}`, pathAndQuery, dispatch),
     secrets,
   )
   const receipt = kernelCustodyReceiptRow({
@@ -560,7 +673,7 @@ function persistHostConfirmedReceipt(
     oobEventIds,
     actor: target.actor,
     tenancy: kernelCustodyTenancyOf({
-      pairing: route?.spec.personas ?? null,
+      pairing: route === null ? null : confirmedPairingOf(route.spec),
       authzRoute: route !== null && !routeSettlesNonAuthz(route),
       actor: target.actor,
       method: wireVerb,
@@ -591,7 +704,9 @@ function persistHostConfirmedReceipt(
   // Host-stamped operation identity (shared decoder): distinct operations on one multiplexed URL never collapse.
   const opId = resolveConfirmedOpId({ endpoint: target.operationKey })
   const chain = r.target.kind === 'chain_composite' ? r.target.chain : null
-  const plantingWrite = plantingWriteAnchorOf(r, recorded, secrets)
+  const storing = plantingWriteOf(r, recorded)
+  const plantingWrite = storing && plantingWriteAnchorOf(storing, secrets)
+  const codeLocations = codeLocationsOf(deps.placeOf, target, storing)
   const ref = deps.sink.confirm({
     kind: 'kernel',
     ...(chain ? { composite: chain.grade } : {}),
@@ -599,7 +714,8 @@ function persistHostConfirmedReceipt(
     method,
     path: pathAndQuery,
     ...(opId ? { opId } : {}),
-    mutation: mutationIdentityOf(r, target, recorded),
+    mutation,
+    dispatch,
     vulnClass: r.vulnClass,
     sourceOrigins: [...new Set([origin, ...recorded.map(f => f.origin)])],
     receipt,
@@ -635,6 +751,7 @@ function persistHostConfirmedReceipt(
       verification: reason,
       exchangeIds,
       ...(plantingWrite ? { secondaryEndpoints: [plantingWrite] } : {}),
+      ...(codeLocations.length > 0 ? { codeLocations } : {}),
     },
   })
   const calibration: HostReceiptCalibration = {

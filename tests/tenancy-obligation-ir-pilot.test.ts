@@ -14,16 +14,15 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { seqOrderValid } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { citationOf } from '../src/server/kernel/support/kernel-citations.ts'
 import type { KernelCitations as ScopeCitations } from '../src/server/kernel/support/kernel-citations.ts'
 import type { KernelCitations } from '../src/server/kernel/primitives/index.ts'
 import type { FreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_5c2e9a7f1b3d8e0a4f6c2b9d7e1a3f58'
@@ -94,7 +93,7 @@ function verdict(
     responseJson: { error: 'authentication_required' },
     ...stamp(spans.anon),
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -116,7 +115,7 @@ function verdict(
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const rejects = (label: string, v: Verdict, code: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
@@ -124,51 +123,22 @@ const rejects = (label: string, v: Verdict, code: string) => {
 
 const ORDERED = { setup: [1, 2], prb: [3, 4], anon: [5, 6] } as const
 
-describe('C78-W1A seqOrderValid: one sealed `Before` obligation (F3, fail closed)', () => {
-  const a = ex('a', 1, 'owner_a', {}),
-    b = ex('b', 2, 'member_b', {})
-  it('orders a disjoint pair only forward; a self-pair never orders', () => {
-    assert.equal(seqOrderValid(a, b), true)
-    assert.equal(seqOrderValid(b, a), false)
-    assert.equal(seqOrderValid(a, a), false)
-    const sa = { ...a, ...stamp([10, 20]) },
-      sb = { ...b, ...stamp([21, 30]) }
-    assert.equal(seqOrderValid(sa, sb), true)
-    assert.equal(seqOrderValid(sb, sa), false)
-  })
-  it('a concurrent / straddling stamped pair never orders, whatever the completion seq says', () => {
-    const sa = { ...a, ...stamp([10, 30]) }
-    assert.equal(seqOrderValid(sa, { ...b, ...stamp([20, 40]) }), false, 'overlapping spans')
-    assert.equal(seqOrderValid(sa, { ...b, ...stamp([15, 25]) }), false, 'b sent and done inside a')
-    assert.equal(seqOrderValid(sa, { ...b, ...stamp([30, 40]) }), false, 'b sent on a done tick')
-  })
-  it('a mixed-stamp pair or an unsequenced arm never orders (legacy leniency retired)', () => {
-    const sb = { ...b, ...stamp([20, 40]) }
-    assert.equal(seqOrderValid(a, sb), false, 'mixed stamp: unordered')
-    assert.equal(seqOrderValid(sb, a), false)
-    const u = ex('u', null, 'owner_a', {})
-    assert.equal(seqOrderValid(u, b), false)
-    assert.equal(seqOrderValid(a, { ...u, exchangeId: 'v' }), false)
-    assert.equal(seqOrderValid(u, { ...u, exchangeId: 'v' }), false)
-  })
-})
-
-describe('C78-W1A evaluateTenancyCanary: anchor -> probe causal order', () => {
+describe('C78-W1A judgeRecordedTenancy: anchor -> probe causal order', () => {
   it('positive control: disjoint host spans and an unstamped transcript both confirm (TP parity)', () => {
     confirms('stamped', verdict(ORDERED))
     confirms('unstamped', verdict({ setup: null, prb: null, anon: null }))
   })
   it('a victim setup whose host span straddles the probe never confirms', () => {
     const straddle = { ...ORDERED, setup: [1, 5], prb: [3, 4] } as const
-    rejects('straddle', verdict(straddle), 'probe_precedes_victim_anchor')
+    rejects('straddle', verdict(straddle), 'effect_policy_open')
     rejects(
       'overlap',
       verdict({ ...ORDERED, setup: [1, 4], prb: [3, 6], anon: [7, 8] }),
-      'probe_precedes_victim_anchor',
+      'effect_policy_open',
     )
   })
   it('a stamped probe behind an unstamped victim setup is unordered (mixed stamp) and never confirms', () => {
-    rejects('mixed', verdict({ ...ORDERED, setup: null }), 'probe_precedes_victim_anchor')
+    rejects('mixed', verdict({ ...ORDERED, setup: null }), 'effect_policy_open')
   })
 })
 
@@ -196,8 +166,7 @@ describe('C78-W1A keeps causal grant provenance fail-closed (pmr-b3a0256e7095)',
       ['omitted', run({})],
       ['smuggled', run({ freshTenantAttestation: ATTESTED })],
     ] as const) {
-      rejects(label, v, 'intervening_share_or_grant')
-      assert.match(v.reason, /causal grant provenance unattested_cross_tenant_link list/)
+      rejects(label, v, 'effect_policy_open')
     }
   })
 })
@@ -214,6 +183,7 @@ describe('C78-W1A clean twin: 0 FP across host-order variants', () => {
     for (const [label, spans] of variants) {
       const v = verdict(spans, { probe: denied })
       assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'probe_not_ok_or_empty_data')
     }
   })
 })

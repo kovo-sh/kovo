@@ -5,10 +5,7 @@
  "description": "C106-W0 k2 object-binding graph (C106-W0-K2-OBJECT-GRAPH) rejecting FP pin for fix-forward C106-W0-CONTROL-IDENTITY (post-merge findings kernel-r305-c106-w0-k2-objec-7f2e41f03d0c-p0-331241beda / -b86765e338 / -f21c8536a1 and kernel-r305-fix-p0-kernel-r3-4413828e90d4-p0-513db19cf9). Outer case: the owner's card mint returns a share value; the prober's own read with a wrong share value is refused and its read with the owner's share value is served. `objectGraphPins` replay resolveObjectBindingGraph: a self-control that decodes to the probe's own request (an empty query suffix, a percent-encoded id segment) never counts; a probe query value the wire handed the prober (shown in the owner's mint response) binds no control that sent a different target, flat self-denial or compound outsider alike, and since C106-W0-SAME-OPERATION-CONTROL a prober-typed query value no longer binds either (the denial is explained by the value it varied); a delete bracket is refuted by any post-probe 2xx read whose request carries the node key in any plane (two slots, a header), while an unrelated read keeps it bound. Run by tests/kernel-c106-object-graph.test.ts.",
  "covers": {
   "files": [
-   "src/server/kernel/support/object-binding-graph.ts",
-   "src/server/kernel/support/object-binding-audience.ts",
-   "src/server/kernel/support/object-binding-scope.ts",
-   "src/server/kernel/support/object-binding-types.ts",
+   "src/server/kernel/support/object-reject-codes.ts",
    "src/server/kernel/support/entity-handle.ts",
    "src/server/kernel/support/object-address.ts"
   ],

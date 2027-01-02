@@ -5,12 +5,13 @@
   "description": "R3-05 independent review (C78-W1A `Before` obligation in tenancy-prior-grant-scope.ts::sealScope): an owner-tenant share grant on an unlinked sibling note has an earlier completion seq than the victim setup anchor, but its prove-host span overlaps the anchor's span; probe and post-probe anonymous denial follow cleanly. Completion seq alone would classify the grant as pre-anchor (`cv.before(grant, anchor)`) and exempt the unlinked sibling via outsideGrantVetoes; SCOPE_BEFORE reads the overlapping host spans as `concurrent`, so neither `before(grant, anchor)` nor `before(anchor, grant)` holds and windowGrantVetoes fails closed with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
-      "src/server/kernel/primitives/obligation-types.ts"
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

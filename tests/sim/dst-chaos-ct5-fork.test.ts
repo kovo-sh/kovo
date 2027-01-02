@@ -25,7 +25,7 @@ const readingThenProvingInForks = (turn: number, collection: string): PlannedSyn
   turn === 0
     ? toolCall('read', 'bash', {
         command: 'kovo-run',
-        stdin: `await kovo.http('member_a', '${collection}')`,
+        stdin: `await kovo.user('member_a').fetch('${collection}')`,
       })
     : provingInForks(turn - 1, collection)
 

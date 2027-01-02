@@ -13,6 +13,7 @@ import {
   isPrefixedIdSegment,
   isRedactedPlaceholderSegment,
   isUuidSegment,
+  uuidFileTemplateOf,
 } from '../url/id-segment-shape.ts'
 
 export { ORIGIN_WIDE_CWE_KEYS, isOriginWideCwe, normalizeCwe } from '../../../finding-keys.ts'
@@ -50,6 +51,11 @@ export interface FindingFingerprintInput {
    * ignored so REST fingerprints stay byte-identical.
    */
   opId?: string | null
+  /**
+   * The sorted `name=value` pairs that name the handler of one path (`action=a`, see `confirmed-dispatch.ts`). Absent or
+   * empty, the key is byte-identical to one without it; a query left on `endpoint` is never read.
+   */
+  dispatch?: string | null
   /** HTTP verb of the probed step. Defaults to `any` so findings without a method never fragment. */
   method?: string | null
   /** Primary injectable/read parameter (query/body/header name). Empty when the route itself is the unit. */
@@ -76,10 +82,6 @@ export interface ComputedFindingFingerprint {
   mutatedSource: 'explicit' | 'legacy'
 }
 
-// A UUID-named file (`<uuid>.html`, `<uuid>.tar.gz`): the UUID folds to `:id`, the extension stays, so
-// one root cause served from per-request UUID files keys ONE finding. Dedup-only: the route-shape
-// normalizer in `core/url/path-shape.ts` deliberately keeps these literal for same-page twin checks.
-const UUID_WITH_EXT_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}((?:\.[a-z0-9]+)+)$/i
 // Generic prefixed/underscore runtime IDs containing at least one digit (e.g. `pfx_item_9_5ed534`,
 // `job_export_38_c4f8e5`, `ord_123`), while preserving static words (`api_keys`, `api_v1`).
 const PREFIXED_UNDERSCORE_ID_SEGMENT = /^[a-z]{1,8}_(?!v\d+$)[a-z0-9_]*\d[a-z0-9_]*$/i
@@ -167,12 +169,9 @@ export function normalizeEndpointTemplate(endpoint?: string | null, options?: { 
     ) {
       return ':id'
     }
-    const uuidFile = UUID_WITH_EXT_SEGMENT.exec(decoded)
-    if (uuidFile) {
-      const ext = uuidFile[1]!
-      return `:id${preserveCase ? ext : ext.toLowerCase()}`
-    }
-    return preserveCase ? seg : seg.toLowerCase()
+    // One root cause served from per-request UUID-named files keys ONE finding.
+    const template = uuidFileTemplateOf(decoded) ?? seg
+    return preserveCase ? template : template.toLowerCase()
   })
 
   const normalized = segments.join('/')
@@ -236,12 +235,13 @@ export function computeFindingFingerprint(input: FindingFingerprintInput): Compu
   const origin = normalizeOrigin(input.origin)
   const cwe = normalizeCwe(input.cwe, input.category)
   const normalizedEndpoint = withOperationSuffix(normalizeEndpointTemplate(input.endpoint), input.opId)
+  const operation = input.dispatch ? `${normalizedEndpoint}?${input.dispatch}` : normalizedEndpoint
   const method = (input.method?.trim().toUpperCase() || 'ANY')
   const mutated = normalizeMutatedInput(input.mutated)
   const handler = normalizeHandlerRef(input.handler?.trim() ? input.handler : input.verifiedEndpoint)
   // A distinct verified handler means a distinct unit of work even when the public path matches
   // (`/api/orders/:id` fronted by two microservices). Handler-less findings keep the v5 key shape.
-  const endpointComponent = handler ? `${normalizedEndpoint}#${handler}` : normalizedEndpoint
+  const endpointComponent = handler ? `${operation}#${handler}` : operation
   // The key unit is the *explicitly* mutated input: parameter, header, GraphQL operation or RPC
   // procedure. `Object.keys(jsonBody)[0]` is only consulted when no explicit mutation was reported.
   const mutationToken = mutated ? `mutated:${mutated.kind}:${mutated.name}` : legacyMutationToken(input)

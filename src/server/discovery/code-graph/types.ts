@@ -107,6 +107,12 @@ export interface ImportRecord {
   readonly specifier: string
 }
 
+/** A function written as an argument of a call (`router.get('/x', (req, res) => ...)`), as offsets into the file's text. */
+export interface ArgumentFunctionRecord {
+  readonly start: number
+  readonly end: number
+}
+
 export interface ExtractedFile {
   readonly relPath: string
   readonly grammar: Grammar
@@ -115,6 +121,7 @@ export interface ExtractedFile {
   readonly parseErrors: number
   readonly defs: readonly DefRecord[]
   readonly calls: readonly CallRecord[]
+  readonly argumentFunctions: readonly ArgumentFunctionRecord[]
   readonly headerRefs: readonly HeaderRefRecord[]
   readonly typedBindings: readonly TypedBindingRecord[]
   readonly imports: readonly ImportRecord[]

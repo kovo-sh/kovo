@@ -5,8 +5,8 @@
   "description": "DJ6-S2 rejecting pin (d) for pathSwap's compound boundary-denial control (swap_prober_membership). Mutant of r305-vobm-a-inplace-seed-read-compound-swap-tp: the tenant-b member, refused 403 on the owner page /t/tenant-a/p/7/records/45, reads /t/tenant-b/p/9/records/45 through an attested tenant_ref + ONE parent container swap, but before that it was served 200 on /t/tenant-a/p, a page spelling the owner's tenant ref: it holds membership in the owner's tenant (a joined scope), so the read may be entitled. The swap must fail closed on prober membership; the read stays rejected (tenancy_canary: victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-path-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

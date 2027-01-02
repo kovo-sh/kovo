@@ -33,13 +33,12 @@ import {
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { LIVE_EFFECT } from './helpers/review-offer.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
@@ -63,43 +62,46 @@ export function typeLocks(advisory: AdvisorySpec, custody: InternalLeadCustody):
 
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
+    preWriteOwner: 'none',
+    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+    premise: {
+      operation: { kind: 'decoded', effect: 'read' },
+      gatedCredential: 'none',
+    },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
-        violationCase: 'The member reads another tenant record.',
-        steelmanDefense: 'The route might be public.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: CITATION_ROLES.map(role => ({
-          path: 'src/notes.ts',
-          startLine: 3,
-          endLine: 9,
-          role,
-        })),
+        reasoning: 'The member reads another tenant record.',
+        effectDataClass: 'metadata',
+        confidence: 'high',
+        citations: [
+          {
+            path: 'src/notes.ts',
+            startLine: 3,
+            endLine: 9,
+          },
+        ],
       },
-      checks: CITATION_ROLES.map(() => ({
-        kind: 'verified' as const,
-        span: {
-          spanId: 'span-1',
-          path: repoPath('src/notes.ts'),
-          startLine: 3,
-          endLine: 9,
-          commitSha: 'c'.repeat(40),
-          fileSha256: 'f'.repeat(64),
-          spanSha256: 'e'.repeat(64),
-          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+      checks: [
+        {
+          kind: 'verified' as const,
+          span: {
+            spanId: 'span-1',
+            path: repoPath('src/notes.ts'),
+            startLine: 3,
+            endLine: 9,
+            commitSha: 'c'.repeat(40),
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+          },
+          executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      })),
-      spanClaim: { kind: 'consistent' },
+      ],
     },
   })
   assert.equal(verdict.tier, 'judged')
@@ -141,20 +143,14 @@ async function harness(t: TestContext) {
   const explore = lead('/api/tags/{id}', false)
   const reviewed = lead('/api/notes/{id}', true)
   const verdict = judgedVerdict(reviewed.operationKey)
-  const assessment = storage.recordPolicyCorroboratedAssessment(run.id, reviewed, verdict)
-  storage.recordSourceEvidencedFinding(
-    run.id,
-    {
-      sourceLeadRef: 'board-1',
-      origin: ORIGIN,
-      method: 'POST',
-      pathTemplate: '/api/hooks',
-      operationKey: 'POST /api/hooks',
-    },
-    mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, 'No signature check.'),
-    'test-model',
-    () => false,
-  )
+  const assessment = storage.recordPolicyCorroboratedAssessment(run.id, reviewed, verdict, GRADE)
+  insertSourceEvidencedRow(storage, run.id, {
+    sourceLeadRef: 'board-1',
+    origin: ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/hooks',
+    vulnerabilityCase: 'No signature check.',
+  })
   /** Run raw SQL on the closed store file. */
   const alter = (sql: string) => {
     for (const store of opened.splice(0)) store.close()
@@ -168,6 +164,20 @@ async function harness(t: TestContext) {
   return { storage, open, alter, runId: run.id, sealed, explore, reviewed, verdict, assessment }
 }
 
+const GRADE = {
+  score: 4.3,
+  severity: 'medium',
+  effectDataClass: 'metadata',
+  vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N',
+} as const
+/** `GRADE` as every surface shows it. */
+const SHOWN = {
+  cvssScore: 4.3,
+  cvssVector: GRADE.vector,
+  calibratedSeverity: 'medium',
+  effectDataClass: 'metadata',
+}
+const GRADE_COLUMNS = ['effect_data_class', 'cvss_score', 'cvss_vector', 'calibrated_severity']
 const COUNTS = { tier2LiveVerified: 1, tier3SourceEvidenced: 1, internalInvestigationLeads: 2 }
 const exportOf = (store: Store, runId: string) =>
   buildReviewedLeadsDocument(
@@ -276,7 +286,7 @@ test('pre-upgrade store: a read-only snapshot and an upgraded store both export 
       .all()
       .map(r => r.token)
   assert.deepEqual(tokenOf(), [null], 'the reopened store regains the column, unfilled')
-  const replayed = upgraded.recordPolicyCorroboratedAssessment(h.runId, h.reviewed, h.verdict)
+  const replayed = upgraded.recordPolicyCorroboratedAssessment(h.runId, h.reviewed, h.verdict, null)
   assert.deepEqual(replayed, h.assessment, 'a replayed close returns the first row')
   assert.deepEqual(tokenOf(), [null], 'and does not restamp it')
 })
@@ -295,4 +305,70 @@ test('a recorded token that is not Tier 2 fails closed; the retired judged token
     stamp(token)
     assert.throws(read, /records exported tier/)
   }
+})
+
+test('the CVSS grade reads back as recorded on every surface, and Tier 3 carries none', async t => {
+  const h = await harness(t)
+  assert.deepEqual(h.assessment.grade, SHOWN)
+  assert.equal(h.assessment.ciExitPolicy, 0)
+  const doc = exportOf(h.storage, h.runId)
+  const rpc = leadsRpc.listVerificationLeads(createActionContext({ store: () => h.storage }), {
+    runId: h.runId,
+  })
+  const { log } = exportReportSarif(h.storage, h.runId)
+  const rowOf = (tier: string) =>
+    log.runs[0]!.results.find(r => r.properties.kovo.exportedTier === tier)!
+  const judged = rowOf('tier_2_live_verified')
+  for (const row of [doc.judgedAssessments[0]!, rpc.judgedAssessments[0]!, judged.properties.kovo])
+    assert.partialDeepStrictEqual(row, {
+      ...SHOWN,
+      ...{ runtimeConfirmed: false, countsTowardConfirmed: false, ciExitPolicy: 0 },
+    })
+  assert.deepEqual([judged.kind, judged.level], ['review', 'none'])
+  assert.equal(JSON.stringify(log).includes('security-severity'), false, 'no scanner gate reads it')
+  for (const unrated of [
+    doc.sourceEvidencedFindings,
+    rpc.sourceEvidencedFindings,
+    rowOf('tier_3_source_evidenced'),
+  ])
+    assert.doesNotMatch(JSON.stringify(unrated), /cvss|severity|effectDataClass/i)
+})
+
+test('a store without the grade columns reads the row ungraded; reopened, it is not regraded', async t => {
+  const h = await harness(t)
+  h.alter(
+    GRADE_COLUMNS.map(c => `ALTER TABLE policy_corroborated_assessments DROP COLUMN ${c};`).join(
+      '',
+    ),
+  )
+  const read = (store: Store) => store.listPolicyCorroboratedAssessmentsForRun(h.runId)
+  const ungraded = [{ ...h.assessment, grade: null }]
+  const snapshot = h.open({ readOnly: true })
+  assert.deepEqual(read(snapshot), ungraded)
+  const [exported] = exportOf(snapshot, h.runId).judgedAssessments
+  assert.deepEqual([exported!.cvssScore, exported!.calibratedSeverity], [null, null])
+  h.alter('SELECT 1') // closes the snapshot
+  const upgraded = h.open()
+  upgraded.recordPolicyCorroboratedAssessment(h.runId, h.reviewed, h.verdict, GRADE)
+  assert.deepEqual(read(upgraded), ungraded, 'a replayed close keeps the first row')
+})
+
+test('a partial grade, or a band its score does not have, fails closed', async t => {
+  const h = await harness(t)
+  for (const [column, value] of [
+    ['cvss_vector', null],
+    ['calibrated_severity', 'critical'],
+    ['effect_data_class', 'public'],
+  ] as const) {
+    const set = h.storage.client.prepare(`UPDATE policy_corroborated_assessments SET ${column} = ?`)
+    const [was] = h.storage.client
+      .prepare(`SELECT ${column} AS v FROM policy_corroborated_assessments`)
+      .all()
+    set.run(value)
+    assert.throws(() => h.storage.listPolicyCorroboratedAssessmentsForRun(h.runId), {
+      code: 'invariant.policy_corroborated_grade',
+    })
+    set.run(was!.v as string)
+  }
+  assert.deepEqual(h.storage.listPolicyCorroboratedAssessmentsForRun(h.runId), [h.assessment])
 })

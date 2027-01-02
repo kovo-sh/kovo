@@ -7,10 +7,14 @@
 import type { LabMail } from '../../core/ports/lab-mail.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { SignInEmailCode } from '../custody/lab-sign-in-providers.ts'
+import { comparableAddress } from './account-address.ts'
+import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
+import { fragmentValues } from './sign-in-write-surface.ts'
 
 /** How the account's mail is read: the lab's catcher, what the mail holds, and the lab file's hint. */
 export type SignInMail = Extract<SignInEmailCode, { kind: 'lab_mail' }>
@@ -21,13 +25,37 @@ export type MailedSecret =
 
 type MailReading = MailedSecret | { readonly kind: 'refused'; readonly reason: string }
 
+/** Each part of a mailed link that is a token. */
+export function linkTokens(link: string): string[] {
+  const { pathname, searchParams, hash } = new URL(link)
+  const parts = [...pathname.split('/'), ...searchParams.values(), ...fragmentValues(hash)]
+  return parts.filter(part => {
+    const value = bearerCredentialValue(part)
+    return value !== null && isTokenLike(value)
+  })
+}
+
+/** What of a mailed secret no text may show: the code, or the link and its tokens. */
+export const mailedSecrets = (mailed: MailedSecret): string[] =>
+  mailed.kind === 'code' ? [mailed.code] : [mailed.url, ...linkTokens(mailed.url)]
+
+/** The one-time secrets of a sign-in: the codes Kovo `typed`, all for the same receiver, and what the app mailed, as no vendor host gets them. */
+export const oneTimeSecrets = (
+  typed: { readonly codes: readonly string[]; readonly areFor: 'app' | 'provider' },
+  mailed: MailedSecret | null,
+): VendorSecret[] => [
+  ...(mailed?.kind === 'link' ? mailedSecrets(mailed) : []),
+  ...(mailed?.kind === 'code' ? [{ wholeValue: mailed.code, isFor: 'app' } as const] : []),
+  ...typed.codes.map(wholeValue => ({ wholeValue, isFor: typed.areFor })),
+]
+
 export const NO_LAB_MAIL =
   'This account signs in by a mailed link or code, which Kovo reads from the mail catcher of a lab it booted: it cannot ' +
   'sign in anywhere else.'
 
 /** The app took the link or code of the newest message and still asks who is there. */
-export const refusedMailMessage = (email: string, secret: MailedSecret['kind']): string =>
-  `Kovo ${secret === 'link' ? 'opened the link' : 'typed the code'} of the newest message the app sent to ${email}, but the ` +
+export const refusedMailMessage = (account: string, secret: MailedSecret['kind']): string =>
+  `Kovo ${secret === 'link' ? 'opened the link' : 'typed the code'} of the newest message the app sent to ${account}, but the ` +
   'app did not sign the account in: its log says why, or the message holds another one, which the `hint` of this account ' +
   'in `signIn.mail` of .kovo/lab.json names.'
 
@@ -142,8 +170,6 @@ function readMail(
   }
 }
 
-const normalized = (address: string): string => address.trim().toLowerCase()
-
 /**
  * Wait up to `timeoutMs` for a message to `email` that came after message `sinceId` and gives the secret. The newest such
  * message counts first; an older one after `sinceId` is read only when a newer one (a welcome mail) holds none.
@@ -151,18 +177,23 @@ const normalized = (address: string): string => address.trim().toLowerCase()
 export async function awaitMailedSecret(input: {
   readonly mail: SignInMail
   readonly email: string
+  /** What the account is called: its address is hidden wherever Kovo shows a message. */
+  readonly account: string
+  /** Why the app was never asked for a message, or null. */
+  readonly notRequested: () => PersonaAuthError | null
   readonly sinceId: number
   readonly isLabOrigin: (origin: string) => boolean
   readonly timeoutMs: number
   readonly timers: SignInTimers
   readonly assertLive: () => void
 }): Promise<MailedSecret> {
-  const { mail, email, timers, timeoutMs } = input
+  const { mail, email, account, timers, timeoutMs } = input
   const { mailPollMs } = SIGN_IN_STEP_BUDGET
+  const address = comparableAddress(email)
   for (let waitedMs = 0; ; waitedMs += mailPollMs) {
     input.assertLive()
     const came = await mail.mailbox.after(input.sinceId)
-    const own = came.filter(({ to }) => to.some(at => normalized(at) === normalized(email)))
+    const own = came.filter(({ to }) => to.some(at => comparableAddress(at) === address))
     let refusal: string | null = null
     for (const message of own) {
       const read = readMail(message, mail, input.isLabOrigin)
@@ -170,13 +201,15 @@ export async function awaitMailedSecret(input: {
       refusal ??= read.reason
     }
     if (waitedMs >= timeoutMs) {
+      const unasked = came.length === 0 ? input.notRequested() : null
+      if (unasked !== null) throw unasked
       const elsewhere = came.length === 0 ? '' : ` (it did send ${came.length} to another address)`
       throw new PersonaAuthError(
         'AUTH_FAILED',
         refusal === null
-          ? `The app sent no message to ${email} after Kovo asked its sign-in page for one${elsewhere}. A message from ` +
+          ? `The app sent no message to ${account} after Kovo asked its sign-in page for one${elsewhere}. A message from ` +
               'before that never counts.'
-          : `Kovo cannot sign in with the newest message the app sent to ${email}: ${refusal}.`,
+          : `Kovo cannot sign in with the newest message the app sent to ${account}: ${refusal}.`,
       )
     }
     await new Promise<void>(resolve => void timers.schedule(mailPollMs, resolve, 'ref'))

@@ -7,8 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/predicates.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

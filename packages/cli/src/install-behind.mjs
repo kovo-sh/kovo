@@ -1,20 +1,128 @@
-// The installer took an older commit because the newer ones had no server images yet (`behind` in install.json). The first
+// The command that updates this install (`updateCommand`), and the words every message uses to say so (`updateKovo`).
+//
+// Also: the installer took an older commit because the newer ones had no server images yet (`behind` in install.json). The first
 // `kovo setup` or `kovo status` envelope after the install says so, since an agent never reads the installer's stderr.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { INSTALL_DIR, installSource } from './version.mjs'
+import { npmProgram } from './npm-program.mjs'
+import { commandOnPath } from './util.mjs'
+import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun, isPlaced } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
 
+const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
 /**
- * The installer line that updates a git-ref install, for this OS. `ref` passed the install.json ref check (no quoting).
- * @param {{ platform: string }} ctx @param {string} ref
+ * @typedef {{ platform: string, env: Record<string, string | undefined>, installDir?: string,
+ *   installSource?: () => import('./version.mjs').InstallSource }} InstallCtx `installDir`, `installSource`: test seams
+ * @typedef {{ kind: 'command', command: string } | { kind: 'pinned', what: string }} UpdateCommand `pinned`: the install
+ *   names one commit or release (`what`), so running its installer again installs the same Kovo
+ */
+
+/**
+ * @typedef {{ kind: 'installer' | 'npx_setup' | 'npm_global' | 'npx_run', command: string } | { kind: 'pinned', what: string }} UpdateWay
+ *   how this Kovo was installed, and the command that updates it. `installer` and `npx_setup` replace the CLI in ~/.kovo/cli, and
+ *   `npx_setup` runs its setup too; `npm_global` replaces the CLI only; `npx_run` installs no CLI and moves the server
+ */
+
+/**
+ * The installer line that updates an install the installer made, for this OS and with the downloader it has (curl, else
+ * wget). `ref` passed the install.json ref check (no quoting); null: the newest npm release.
+ * @param {{ platform: string, env: Record<string, string | undefined> }} ctx @param {string | null} ref
  */
 export function reinstallCommand(ctx, ref) {
-  const base = `https://raw.githubusercontent.com/kovo-sh/kovo/${ref}/install`
-  return ctx.platform === 'win32'
-    ? `$env:KOVO_INSTALL_NO_SETUP='1'; $env:KOVO_INSTALL_REF='${ref}'; irm ${base}/install.ps1 | iex`
-    : `curl -fsSL ${base}/install.sh | KOVO_INSTALL_REF=${ref} sh -s -- --no-setup`
+  const base = `https://raw.githubusercontent.com/kovo-sh/kovo/${ref ?? 'main'}/install`
+  if (ctx.platform === 'win32') {
+    const from = ref === null ? '' : ` $env:KOVO_INSTALL_REF='${ref}';`
+    return `$env:KOVO_INSTALL_NO_SETUP='1';${from} irm ${base}/install.ps1 | iex`
+  }
+  const fetch = !commandOnPath('curl', ctx.env) && commandOnPath('wget', ctx.env) ? 'wget -qO-' : 'curl -fsSL'
+  return `${fetch} ${base}/install.sh | ${ref === null ? '' : `KOVO_INSTALL_REF=${ref} `}sh -s -- --no-setup`
+}
+
+/** The one commit or release a git-ref install names, or null when its ref moves. @param {import('./version.mjs').InstallSource} source */
+function pinnedTo(source) {
+  if (source.kind === 'package') return null
+  const ref = source.ref.toLowerCase()
+  const names = /^[0-9a-f]{40}$/.test(ref) || (/^[0-9a-f]{7,}$/.test(ref) && source.commit?.startsWith(ref))
+  if (names) return `commit ${ref.slice(0, 12)}`
+  // A release whose images were late got an older commit: installing it again does bring the newer one.
+  return RELEASE_REF_RE.test(source.ref) && source.behind === null ? `release ${source.ref}` : null
+}
+
+/**
+ * The command that updates this install, CLI included. `kovo upgrade` is never it: on a release it only moves the server to
+ * the release of the CLI that runs it, and on a git install it changes nothing and prints this command.
+ * The next `kovo setup` or `kovo lab boot` of the new CLI moves the server along. Asks no network whether there is a newer Kovo.
+ * @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] `release`: a release newer than this Kovo is out, so a
+ *   prerelease moves on to it @returns {UpdateCommand}
+ */
+export function updateCommand(ctx, newer = 'unknown') {
+  const way = updateWay(ctx, newer)
+  return way.kind === 'pinned' ? way : { kind: 'command', command: way.command }
+}
+
+/**
+ * {@link updateCommand}, with how this Kovo was installed.
+ * @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] @returns {UpdateWay}
+ */
+export function updateWay(ctx, newer = 'unknown') {
+  const source = (ctx.installSource ?? installSource)()
+  const what = pinnedTo(source)
+  if (what !== null) return { kind: 'pinned', what }
+  if (source.kind === 'installed') return { kind: 'installer', command: reinstallCommand(ctx, source.ref) }
+  // `latest` is older than a prerelease until its release is out: `next` is the newest prerelease.
+  const stay = newer === 'unknown' && CLI_VERSION.includes('-')
+  const channel = stay ? 'next' : 'latest'
+  // The installer, or `npx @kovo-sh/cli setup`, puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves
+  // the server back.
+  const dir = ctx.installDir ?? INSTALL_DIR
+  if (isPlaced(dir)) {
+    // Both leave the same files, so a release does not tell which it was: the installer line updates either.
+    return stay
+      ? { kind: 'npx_setup', command: `${npmProgram(ctx, 'npx')} @kovo-sh/cli@${channel} setup` }
+      : { kind: 'installer', command: reinstallCommand(ctx, null) }
+  }
+  const global = dir.split(/[\\/]/).includes('node_modules') && !isNpxRun(dir)
+  // For a CLI that npx runs, `upgrade` moves the server to the newest release and installs no CLI.
+  return global
+    ? { kind: 'npm_global', command: `${npmProgram(ctx, 'npm')} install -g @kovo-sh/cli@${channel}` }
+    : { kind: 'npx_run', command: `${npmProgram(ctx, 'npx')} @kovo-sh/cli@${channel} upgrade` }
+}
+
+/**
+ * The line that installs the Kovo of an earlier server pin, the way this one was installed, and that Kovo's name. After it `kovo up`
+ * starts the server (`starts: false`); `npx` runs the older CLI at once, and its line starts the server too.
+ * @param {InstallCtx} ctx @param {import('./version.mjs').ServerPin} pin @returns {{ name: string, command: string, starts: boolean }}
+ */
+export function earlierKovo(ctx, pin) {
+  if (pin.kind !== 'release') {
+    const commit = pin.kind === 'exact' ? pin.commit : (pin.cliCommit ?? pin.imageCommit)
+    return { name: `the Kovo of commit ${commit.slice(0, 12)}`, command: reinstallCommand(ctx, commit), starts: false }
+  }
+  const name = `Kovo ${pin.tag}`
+  const { kind } = updateWay(ctx)
+  const version = `@kovo-sh/cli@${pin.tag.replace(/^v/, '')}`
+  if (kind === 'npm_global') return { name, command: `${npmProgram(ctx, 'npm')} install -g ${version}`, starts: false }
+  if (kind === 'npx_run') return { name, command: `${npmProgram(ctx, 'npx')} ${version} up`, starts: true }
+  return { name, command: reinstallCommand(ctx, pin.tag), starts: false }
+}
+
+/** How an install that names one commit or release gets another Kovo. @param {string} what */
+export const pinnedNote = what =>
+  `this Kovo is pinned to ${what}, so no command updates it: to get another version, run the Kovo installer again with ` +
+  'KOVO_INSTALL_REF set to a branch, or unset for the newest release'
+
+/** The computer and install this process runs on, for code that is handed no CLI context. */
+export const THIS_INSTALL = Object.freeze({ platform: process.platform, env: process.env })
+
+/**
+ * The words that tell the user to update Kovo, to end a sentence with. `then`: what to do once it is updated.
+ * @param {InstallCtx} ctx @param {string} then e.g. "then retry"
+ */
+export function updateKovo(ctx, then) {
+  const update = updateCommand(ctx)
+  return update.kind === 'pinned' ? `${pinnedNote(update.what)}, ${then}` : `update Kovo with \`${update.command}\`, ${then}`
 }
 
 /**
@@ -40,7 +148,7 @@ function claimFirstShowing(ctx, dir) {
  * `install_behind` warning on the first one after the install. Wrap the emit that really prints, so an envelope that is
  * swallowed on the way (the Windows resume window polling a job) does not use up the one showing.
  * @param {(status: string, message: string, data?: object, fixes?: object[], warnings?: object[]) => number} emit
- * @param {{ platform: string, err: (line: string) => void, installDir?: string }} ctx `installDir` is a test seam
+ * @param {{ platform: string, env: Record<string, string | undefined>, err: (line: string) => void, installDir?: string }} ctx `installDir` is a test seam
  */
 export function withInstallBehind(emit, ctx) {
   const dir = ctx.installDir ?? INSTALL_DIR

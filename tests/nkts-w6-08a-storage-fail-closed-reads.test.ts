@@ -1,10 +1,12 @@
 /**
  * Rung-1 (<5s, no network, real `Store`): stored rows a reader cannot use are named, never silently dropped or trusted.
  *   - report: each confirmed finding left out of a saved report leaves a gap line (superseded ones and advisories do not);
+ *   - report: saved access evidence that cannot be read is named as unreadable, not as evidence without a result;
  *   - leads: a corrupt lead row never rolls back a close's healthy leads, and a rewritten one is reported;
  *   - Tier 2: an assessment whose stored spans are empty or incomplete is never read as judged.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, rmSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import type { Finding } from '../src/domain.ts'
 import type { JudgedAssessmentRecord } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
@@ -14,9 +16,11 @@ import {
   selectReportFindings,
   type RetainedAccessVerification,
 } from '../src/server/storage/repos/runs-report.ts'
+import { artifactShardFile } from '../src/server/storage/store-session-files.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const ORIGIN = 'http://127.0.0.1:4319'
 const OTHER = 'http://127.0.0.1:4320'
@@ -177,6 +181,102 @@ test('writeReport saves the gap line of an omitted confirmed finding, and none w
   })
 })
 
+const NOT_SUPPORTED = 'The saved verification does not support a separate access policy result.'
+const UNREADABLE = 'The saved access policy evidence could not be read.'
+
+/** Access evidence is only retained for a public HTTPS origin. */
+const PUBLIC = 'https://app.example.test'
+
+/** A verified access policy gap whose analysis also read `OTHER`, an origin that is not approved. */
+async function accessReview(t: TestContext) {
+  const { storage } = makeStore(t)
+  const { runId } = await setupApprovedRun(storage, { environment: 'public', seeds: [PUBLIC] })
+  const run = storage.run(runId)
+  const asset = run.candidates.find(c => c.origin === PUBLIC)
+  const analysis = storage.makeWorker(run, 'investigation', asset, 'Analysis', 'Analyze', {
+    sourceOrigins: [OTHER],
+  })
+  const worker = storage.makeWorker(run, 'verification', asset, 'Verification', 'Verify', {
+    input: analysis,
+  })
+  const snapshot = {
+    ...{ origin: PUBLIC, recordedAt: '2026-01-01T00:00:00.000Z' },
+    expected: [{ caseId: 'case-1', role: 'viewer', capability: 'export', decision: 'deny' }],
+    observed: [{ caseId: 'case-1', decision: 'allow' }],
+  }
+  const source = storage.addArtifact(
+    ...([run, analysis, 'access-policy', 'Access policy'] as const),
+    JSON.stringify({ origin: PUBLIC, snapshot, intentReviews: [] }),
+  )
+  const check = { id: 'access-policy', caseId: 'case-1', status: 'gap' } as const
+  const saveReceipt = (origin: string) =>
+    storage.addArtifact(
+      ...([run, worker, 'verification', 'Verification'] as const),
+      JSON.stringify({
+        ...{ origin, inputEvidence: [source.id], exitStatus: 0, checks: [check] },
+        comparisons: [
+          { id: 'access-policy:case-1', observed: 'allow', baseline: { allowed: ['deny'] } },
+        ],
+      }),
+    )
+  placeWorker(storage, analysis.id, { status: 'complete' })
+  placeWorker(storage, worker.id, {
+    status: 'complete',
+    checks: [
+      { ...check, title: 'Case 1', observed: 'allow', expected: 'deny', reason: 'synthetic' },
+    ],
+  })
+  const report = () => {
+    storage.writeReport(storage.run(runId), true)
+    const { body } = storage.runDetail(runId).reports[0]!
+    const saved = body.coverage[0]!.checks?.find(c => c.id === 'access-policy')
+    return {
+      status: saved?.status,
+      reason: saved?.reason,
+      unreadableGap: body.gaps.includes(`${PUBLIC} · ${UNREADABLE}`),
+    }
+  }
+  const file = (id: string) => artifactShardFile(storage.directory, runId, id)
+  return { source, saveReceipt, report, file }
+}
+
+test('writeReport keeps a readable access result and says when its receipt supports none', async t => {
+  const kept = await accessReview(t)
+  kept.saveReceipt(PUBLIC)
+  const { status, reason, unreadableGap } = kept.report()
+  assert.deepEqual([status, unreadableGap], ['gap', false])
+  assert.ok(reason !== NOT_SUPPORTED && reason !== UNREADABLE)
+
+  const foreign = await accessReview(t)
+  foreign.saveReceipt(OTHER)
+  assert.deepEqual(foreign.report(), {
+    status: 'inconclusive',
+    reason: NOT_SUPPORTED,
+    unreadableGap: false,
+  })
+})
+
+for (const record of ['receipt', 'source'] as const) {
+  for (const fault of ['missing', 'unreadable'] as const) {
+    test(`writeReport reports a ${fault} access ${record} file as unreadable`, async t => {
+      const review = await accessReview(t)
+      const receipt = review.saveReceipt(PUBLIC)
+      const file = review.file(record === 'receipt' ? receipt.id : review.source.id)
+      rmSync(file)
+      // A directory in the file's place makes the read itself fail (EISDIR), also for root.
+      if (fault === 'unreadable') mkdirSync(file)
+      const warn = t.mock.method(console, 'warn', () => {})
+      assert.deepEqual(review.report(), {
+        status: 'inconclusive',
+        reason: UNREADABLE,
+        unreadableGap: true,
+      })
+      const logged = warn.mock.calls.filter(call => String(call.arguments[0]).includes('EISDIR'))
+      assert.equal(logged.length, fault === 'unreadable' ? 1 : 0)
+    })
+  }
+}
+
 const leadInput = (runId: string, path: string): VerificationLeadInput => ({
   ...{ runId, origin: ORIGIN, method: 'GET', pathTemplate: path, operationKey: `GET ${path}` },
   ...{ vulnClass: 'bola', oracle: 'cross_tenant_read', exchangeIds: [`x-${path}`] },
@@ -225,10 +325,10 @@ test('a stored judged assessment reads only with complete, non-empty cited spans
   }
   const judged = {
     ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    ...{ steelmanDefense: 'none', citedSpans: [span], packetSha256: DIGEST },
+    ...{ reasoning: 'none', citedSpans: [span], packetSha256: DIGEST },
   } as unknown as JudgedAssessmentRecord
   const lead = storage.upsertVerificationLead(leadInput(runId, '/docs'))
-  const row = storage.recordPolicyCorroboratedAssessment(runId, lead, judged)
+  const row = storage.recordPolicyCorroboratedAssessment(runId, lead, judged, null)
   assert.deepEqual(row.citedSpans, [span])
 
   const { spanSha256: _dropped, ...incomplete } = span

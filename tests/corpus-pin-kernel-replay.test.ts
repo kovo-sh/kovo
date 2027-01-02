@@ -17,7 +17,6 @@ import {
   captureCausalProofSnapshot,
   captureHeaderContractSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { withSinkCustody } from './helpers/browser-sink-custody.ts'
 import { brandWitnessed } from './helpers/parity-universal-impact-pin.ts'
 
 interface HeaderPin {
@@ -95,7 +94,7 @@ describe('corpus pins replay on the untouched kernel', () => {
         .filter(p => p.request.family === family)
       assertBothSides(pins)
       for (const pin of pins) {
-        const request = withSinkCustody(pin.request)
+        const { request } = pin
         const result = kernel.evaluateCausalProof(request)
         assert.equal(result.ok, pin.expected.confirmed, pin.id)
         const snapshot = captureCausalProofSnapshot(request, result)

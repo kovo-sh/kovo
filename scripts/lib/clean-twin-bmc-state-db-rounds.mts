@@ -10,7 +10,6 @@ import {
   computeDbSnapshotDigest,
   signHostDbRowSnapshotFact,
   verifyHostDbRowSnapshotFact,
-  type DbRowObservation,
   type HostDbRowSnapshotFact,
   type RowOwnerCustody,
 } from '../../src/server/host-db-snapshot-log.ts'
@@ -37,6 +36,14 @@ import {
   MALFORMED_SPEC,
   type StateRaceWireFacts,
 } from './clean-twin-bmc.mts'
+import {
+  type DbOwnership,
+  type DbSnapTag,
+  dbRow,
+  hasWindow,
+  inWindow,
+  ownershipRowsOf,
+} from './clean-twin-bmc-db-links.mts'
 import {
   denied,
   type Exchange,
@@ -406,6 +413,7 @@ export const DB_EVENTS = [
   'wire_t',
   'wire_nt',
   'actor_reads_row',
+  'actor_linked_row',
   'replay_exact',
   'replay_rotated',
   'replay_mutated',
@@ -418,10 +426,12 @@ export interface DbBracketCell {
   readonly peer: 'present' | 'absent'
   readonly custody: DbBracketWireFacts['grantPremise']
   readonly fault: DbFault | null
+  /** How the row stands to the actor in the lab (`clean-twin-bmc-db-links.mts`). */
+  readonly ownership: DbOwnership
   readonly events: readonly { readonly kind: DbEventKind; readonly at: DbPlace | 'prior_run' }[]
 }
-type SnapTag = 's0' | 's1' | 's2' | 's3'
 const SNAPS = ['s0', 's1', 's2', 's3'] as const
+const WINDOW_SNAPS = ['s4', 's5', 's6'] as const
 const owned = (w: Who): RowOwnerCustody => ({
   kind: 'owned',
   principal: w.persona,
@@ -433,49 +443,37 @@ const OWNERS: Readonly<Record<DbBracketCell['owner'], RowOwnerCustody>> = {
   no_owner_fk: { kind: 'no_owner_fk' },
   actor: owned(ACTOR),
 }
-const row = (
-  table: string,
-  pk: string,
-  owner: RowOwnerCustody,
-  cells: Readonly<Record<string, readonly ['enum' | 'text' | 'uuid', string]>>,
-): DbRowObservation => ({
-  table,
-  pk,
-  presence: 'present',
-  owner,
-  cells: Object.entries(cells).map(([column, [valueClass, spelling]]) => ({
-    column,
-    valueClass,
-    value: { kind: 'text', spelling },
-  })),
-})
 
-function snapshot(c: DbBracketCell, tag: SnapTag, [startOrder, endOrder]: Span) {
+function snapshot(c: DbBracketCell, tag: DbSnapTag, [startOrder, endOrder]: Span) {
   const { fault } = c
   const { pk, peerPk } = KEYS[c.key]
-  const landed = tag === 's2' || tag === 's3'
+  const landed = tag !== 's0' && tag !== 's1'
+  const actor = owned(ACTOR)
+  const standing = ownershipRowsOf(c.ownership, tag, { table: TABLE, pk, actor })
   const moved =
     (landed && fault !== 'no_change' && !(fault === 'readback_unstable' && tag === 's3')) ||
     (fault === 'ctrl_moved_row' && tag === 's1')
   const reowned =
     (fault === 'owner_change_pre' && tag !== 's0') || (fault === 'owner_change_post' && landed)
   const rows = [
-    row(TABLE, pk, reowned ? owned(ACTOR) : OWNERS[c.owner], {
+    dbRow(TABLE, pk, reowned ? actor : OWNERS[c.owner], {
       status: ['enum', moved ? 'archived' : 'active'],
       note: ['text', moved && c.payload === 'canary' ? DRAW : 'first draft'],
       project_id: ['uuid', PARENT_PK],
+      ...standing.target,
     }),
-    row(TABLE, peerPk, owned(PEER), {
-      status: ['enum', 'active'],
+    dbRow(TABLE, peerPk, owned(PEER), {
+      status: ['enum', inWindow(tag) ? 'archived' : 'active'],
       note: ['text', 'peer draft'],
       project_id: ['uuid', '1e5b8c4d-9c3d-4e6b-8a2f-5b8e1d4c2f7a'],
     }),
   ]
   const links = [
-    row('projects', PARENT_PK, owned(OWNER), { name: ['text', 'roadmap'] }),
+    dbRow('projects', PARENT_PK, owned(OWNER), { name: ['text', 'roadmap'] }),
     ...(fault === 'frontier' && tag !== 's0'
-      ? [row('project_members', 'pm-1', owned(ACTOR), { project_id: ['uuid', PARENT_PK] })]
+      ? [dbRow('project_members', 'pm-1', actor, { project_id: ['uuid', PARENT_PK] })]
       : []),
+    ...standing.links,
   ]
   const fact = signHostDbRowSnapshotFact(
     {
@@ -485,6 +483,7 @@ function snapshot(c: DbBracketCell, tag: SnapTag, [startOrder, endOrder]: Span) 
       ownershipDigest: '5e1f0a9c'.repeat(8),
       span: { startOrder, endOrder },
       catalogDigest: 'catalog-1',
+      ...(standing.linkCatalog === undefined ? {} : { linkCatalog: standing.linkCatalog }),
       tables: [TABLE, 'projects', 'project_members'],
       capture: {
         kind: 'complete',
@@ -514,12 +513,12 @@ export function dbTrace(c: DbBracketCell): BoundedTrace<DbBracketWireFacts> {
     }),
   })
   const ok = json(200, '{"ok":true}')
-  type Item = Exchange | SnapTag
+  type Item = Exchange | DbSnapTag
   const ex = (id: string, who: Who | null, wire: Wire, reply: Reply): Slot<Item> => ({
     tag: id,
     item: sent(id, who, wire, reply),
   })
-  const snap = (tag: SnapTag): Slot<Item> => ({ tag, item: tag })
+  const snap = (tag: DbSnapTag): Slot<Item> => ({ tag, item: tag })
   const slots: Slot<Item>[] = [
     snap('s0'),
     ex('ctrl', PEER, at(pk), denied(403)),
@@ -528,6 +527,9 @@ export function dbTrace(c: DbBracketCell): BoundedTrace<DbBracketWireFacts> {
     snap('s2'),
     snap('s3'),
     ...(c.peer === 'present' ? [ex('peerOwn', PEER, at(peerPk), ok)] : []),
+    ...(hasWindow(c.ownership)
+      ? [snap('s4'), snap('s5'), ex('peerRepeat', PEER, at(peerPk), ok), snap('s6')]
+      : []),
   ]
   const event = (kind: DbEventKind, id: string): Exchange => {
     switch (kind) {
@@ -541,6 +543,17 @@ export function dbTrace(c: DbBracketCell): BoundedTrace<DbBracketWireFacts> {
           ACTOR,
           { method: 'GET', path: `/api/records/${pk}`, body: null },
           json(200, JSON.stringify({ id: pk, status: 'active' })),
+        )
+      case 'actor_linked_row':
+        // The key rides one RFC 8288 reference behind an encoded separator, beside a literal `%` in a parameter.
+        return sent(
+          id,
+          ACTOR,
+          { method: 'GET', path: '/api/latest', body: null },
+          {
+            ...ok,
+            headers: { ...ok.headers, link: `</api/records%2F${pk}>; rel="item"; title="50% off"` },
+          },
         )
       case 'replay_exact':
         return sent(id, ACTOR, at(pk), ok)
@@ -576,6 +589,14 @@ export function dbTrace(c: DbBracketCell): BoundedTrace<DbBracketWireFacts> {
   const [s0PreControl, s1PreProbe, s2PostProbe, s3Persist] = SNAPS.map(tag =>
     snapshot(c, tag, spans.get(tag)!),
   ) as [HostDbRowSnapshotFact, HostDbRowSnapshotFact, HostDbRowSnapshotFact, HostDbRowSnapshotFact]
+  const [s4PeerPost, s5PeerPersist, s6PeerRepeat] = WINDOW_SNAPS.map(tag => {
+    const span = spans.get(tag)
+    return span === undefined ? undefined : snapshot(c, tag, span)
+  })
+  const transition =
+    s4PeerPost && s5PeerPersist && s6PeerRepeat
+      ? ({ kind: 'peer_command_transition', s4PeerPost, s5PeerPersist, s6PeerRepeat } as const)
+      : null
   const inRound = round.flatMap(({ item, span }) =>
     typeof item === 'string' ? [] : [{ item, span }],
   )
@@ -618,7 +639,7 @@ export function dbTrace(c: DbBracketCell): BoundedTrace<DbBracketWireFacts> {
         s1PreProbe,
         s2PostProbe,
         s3Persist,
-        transition: null,
+        transition,
       },
     },
   }

@@ -54,6 +54,9 @@ const KERNEL = {
   read_surface_mismatch: 'script_defect',
   twin_workload_mismatch: 'script_defect',
   mutation_is_read_surface: 'script_defect',
+  // Twins on their own fresh objects: setups that sent different requests, or a token the setups' servers never minted.
+  setup_request_mismatch: 'script_defect',
+  twin_state_unbound: 'script_defect',
   // BH6-C23: cross-persona conservation reads / a revocation event not bound to the replayed principal are mis-bound evidence.
   read_binding_mismatch: 'script_defect',
   ...ECON_RECORD_CHECK_CODES,

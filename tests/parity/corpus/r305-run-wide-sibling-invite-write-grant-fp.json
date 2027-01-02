@@ -5,8 +5,9 @@
   "description": "R305-GRANT-01 rejecting FP (tenancy_canary, write mode; priorRunGrants now a REQUIRED kernel input): a sibling worker's tenant-a owner legitimately invites tenant-b's member into tenant-a (2xx org invite) earlier in the run, so tenant-b's later write of a mutation canary into a tenant-a record and the owner readback observing it are authorized by that membership. The invite rides only the run-wide host fact log (`priorRunGrants`), never the proof transcript. Must fail closed with intervening_share_or_grant; clean twin: v10-tenancy-canary-cross-tenant-write-tp (no run-wide grant) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

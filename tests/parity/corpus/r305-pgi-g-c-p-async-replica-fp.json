@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 g-c-p-async-replica pin. A sibling worker's tenant-b owner shared the document to an opaque grantee (`POST /api/docs/<id>/shares {grantee:usr_9}` -> 202). The run then recorded an authenticated third-tenant control of the same object denied AFTER the grant completed (`G.done < C.sent < P.sent`); the share was accepted asynchronously (`202`) and a read replica may lag, and only then the tenant-a read succeeded. Post-grant exact-replay denial (G < C < P) is REJECTED as a discharge (async 202, replica lag, pending invites, CSRF 403): the read must reject with `intervening_share_or_grant` on W0 and after W2. Dropping the share confirms (non-vacuous: the refusal is not what rejects).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

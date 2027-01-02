@@ -306,6 +306,7 @@ function fileBacklog(
           track: RECALL_TRACK,
           priority: 'p0',
           urgency: 'pull',
+          defect: 'missed_finding',
           files: [MUTATORS_FILE],
           summary:
             `C103 recall killer: mutation \`${d.mutation}\` flips ${d.seeds.length} passing TP seed(s) ` +

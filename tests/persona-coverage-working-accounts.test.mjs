@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = name => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', name)).href)
@@ -132,35 +133,47 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
     errorResponses: [],
     blockedRequests: [
       {
+        method: null,
         resourceType: 'script',
         url: `${ORIGIN}/app.js`,
         code: 'scope_denied',
         reason: 'denied',
         needed: true,
         refusedBy: 'kovo',
+        overHttps: false,
+        ledNowhere: false,
       },
     ],
   }
-  const observation = parseSignInObservation(refused)
-  assert.deepEqual(observation, { ...refused, providerControl: null })
+  const sent = withCause(refused)
+  const observation = parseSignInObservation(sent)
+  assert.deepEqual(observation, {
+    ...sent,
+    ...{ pageLoad: null, providerControl: null, notRunning: null, forms: null },
+  })
   assert.match(describeSignInObservation(observation, 'refer'), /stopped opening the sign-in page/)
   const newer = { kind: 'available', what: 'Kovo v9.9.9', command: 'kovo upgrade' }
   const [fix] = signInObservationFix(observation, ['ada'], PROJECT, newer)
   assert.match(fix.text, /^Kovo itself refused .*do not change --login-url or the secret/)
   assert.equal(fix.command, 'kovo upgrade')
-  const answered = parseSignInObservation({
-    ...refused,
-    errorResponses: [
-      { responder: 'app', method: 'POST', url: null, status: 401, codes: [], message: null },
-    ],
-  })
+  const answered = parseSignInObservation(
+    withCause({
+      ...refused,
+      errorResponses: [
+        { responder: 'app', method: 'POST', url: null, status: 401, codes: [], message: null },
+      ],
+    }),
+  )
   assert.match(signInObservationFix(answered, ['ada'], PROJECT)[0].text, /HTTP 401 is the app's/)
   const image = { ...refused.blockedRequests[0], resourceType: 'image', needed: false }
-  const cosmetic = parseSignInObservation({ ...refused, blockedRequests: [image] })
+  const cosmetic = parseSignInObservation(withCause({ ...refused, blockedRequests: [image] }))
   assert.match(signInObservationFix(cosmetic, ['ada'], PROJECT)[0].text, /--login-url/)
   // A server that predates the field sends none.
   const { blockedRequests: _old, ...older } = refused
   assert.deepEqual(parseSignInObservation(older).blockedRequests, [])
+  // Its message says why; this CLI chooses no cause of its own.
+  assert.equal(parseSignInObservation(older).cause, null)
+  assert.equal(signInObservationFix(parseSignInObservation(older), ['ada'], PROJECT, null), null)
 })
 
 /** The two server functions `persona add` needs; every registered persona is kept. */

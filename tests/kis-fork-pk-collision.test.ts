@@ -18,14 +18,12 @@
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -33,7 +31,6 @@ import type {
   LabForkPort,
   LabForkUniverse,
 } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
-import type { Run } from '../src/server/store.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -41,7 +38,13 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { provePriorRunGrants } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
@@ -78,7 +81,7 @@ const s0Clone = (): Universe => ({ nextId: FIRST_NOTE_ID - 1, notes: new Map() }
 
 type Reply = readonly [status: number, body: unknown]
 
-/** Account-scoped notes; `clean` serves a non-member only with a valid share link, `vulnerable` any authenticated read. */
+/** Account-scoped notes; `clean` serves a non-member only with a valid share link, `vulnerable` a signed-out read too. */
 function serve(
   twin: Twin,
   db: Universe,
@@ -90,11 +93,11 @@ function serve(
   // A credentialless write minting a stateless guest pass (signed, no DB row): valid in every universe of `S_0`.
   if (method === 'POST' && url.pathname === '/api/v1/guest-passes')
     return [201, { pass: shareTokenOf('guest', String(++db.nextId)) }]
-  if (!isHandle(persona)) return [401, { error: 'unauthorized' }]
+  if (!isHandle(persona) && method !== 'GET') return [401, { error: 'unauthorized' }]
   const m = /^\/api\/v1\/accounts\/(\d+)\/notes(?:\/(\d+))?(\/share)?$/.exec(url.pathname)
   if (!m) return [404, { error: 'not_found' }]
   const [, account = '', id, share] = m
-  const member = USERS[persona].account === account
+  const member = isHandle(persona) && USERS[persona].account === account
   if (method === 'POST' && id === undefined) {
     if (!member) return [401, { error: 'unauthorized' }]
     const note = { id: ++db.nextId, account, content: String(JSON.parse(body || '{}').content) }
@@ -114,7 +117,8 @@ function serve(
   }
   if (method === 'GET' && !share) {
     const shared = url.searchParams.get('share') === shareTokenOf(account, String(note.id))
-    if (twin === 'clean' && !member && !shared) return [401, { error: 'unauthorized' }]
+    const isSignedOutHole = twin === 'vulnerable' && !isHandle(persona)
+    if (!member && !shared && !isSignedOutHole) return [403, { error: 'forbidden' }]
     return [200, note]
   }
   return [404, { error: 'not_found' }]
@@ -133,7 +137,7 @@ function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUn
       origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
       containerName: connection.container,
       fsSentinel: { kind: 'not_armed' },
-      connections: [connection],
+      sql: testForkSql(connection),
     },
     dispose,
   )
@@ -157,7 +161,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
       universes.set(forkId, s0Clone())
       forks.checkedOut.push(forkId)
@@ -166,7 +170,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
         forks.disposed.push(forkId)
       }
       return { kind: 'forked', fork: forkUniverseOf(forkId, dispose) }
-    },
+    }),
   }
   const sent: SentHop[] = []
   let seq = 0
@@ -226,36 +230,34 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
  */
 const exploreOnForkScript = (opts: { readonly share: boolean; readonly guest: boolean }) => `
   return await kovo.fork(async () => {
-    const created = await kovo.http('org_a_owner', {
-      method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'fork draft' },
-    });
+    const created = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: 'fork draft' } });
     const note = await created.json();
     let token = null;
     if (${opts.share}) {
-      const share = await kovo.http('org_a_owner', { method: 'POST', url: '/api/v1/accounts/1/notes/' + note.id + '/share' });
+      const share = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id + '/share', { method: 'POST' });
       token = (await share.json()).share;
     }
     let pass = null;
-    if (${opts.guest}) pass = (await (await kovo.http('anonymous', { method: 'POST', url: '/api/v1/guest-passes' })).json()).pass;
-    const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/notes/' + note.id });
+    if (${opts.guest}) pass = (await (await kovo.users.anon.fetch('/api/v1/guest-passes', { method: 'POST' })).json()).pass;
+    const del = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id, { method: 'DELETE' });
     return { id: note.id, token, pass, deleteStatus: del.status };
   });
 `
 
-/** Proof round on its own fork of the same `S_0`: owner creates `X` (same PK), outsider reads it (optionally with the link). */
-const proofOf = (shareQuery: string) => ({
+/** Proof round on its own fork of the same `S_0`: owner creates `X` (same PK), the outsider is refused it, and `reader`
+ * reads it (optionally with the link). */
+const proofOf = (shareQuery: string, reader: 'org_b_owner' | 'anonymous' = 'anonymous') => ({
   oracle: 'tenancy_canary',
   mode: 'read',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('org_a_owner', {
-      method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: canary },
-    }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() =>
+      kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }));
     const note = await created.json();
-    kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
-    await kovo.diff({
-      probe: () => kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id + '${shareQuery}' }),
-    });
+    await kovo.control(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
+    await kovo.users.anon.fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: 'draft' } });
+    await kovo.user('org_b_owner').fetch('/api/v1/accounts/1/notes/' + note.id);
+    await kovo.probe(() => kovo.user('${reader}').fetch('/api/v1/accounts/1/notes/' + note.id + '${shareQuery}'));
   `,
 })
 
@@ -310,12 +312,12 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(
       `${out.reasonCode} ${out.hint ?? ''}`,
-      /intervening_share_or_grant/,
+      /unauth_capability_provenance_unproven/,
       JSON.stringify(out),
     )
   })
 
-  it('vulnerable twin: an unshared cross-tenant read confirms although the fork wrote and deleted PK X', async () => {
+  it('vulnerable twin: an unshared signed-out read confirms although the fork wrote and deleted PK X', async () => {
     const r = run('vulnerable')
     await exploreOnFork(r, { share: false })
     const out = await r.prover.runProofScript(proofOf(''))
@@ -369,7 +371,7 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     await exploreOnFork(r, { share: false })
     // DJBLH S1: a plain explore round (no kovo.fork) on a forkable lab auto-forks too.
     const plain = await r.explorer.runExploreScript({
-      script: `return (await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/1' })).status`,
+      script: `return (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/1')).status`,
     })
     assert.equal(plain.ok, true, JSON.stringify(plain.error))
     await r.prover.runProofScript(proofOf(''))
@@ -389,7 +391,7 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
   it('an unforkable explorer stays shared_recon_readonly: its live explore hop rides shared_explore', async () => {
     const r = run('vulnerable', 'unforkable')
     const live = await r.explorer.runExploreScript({
-      script: `return (await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/1' })).status`,
+      script: `return (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/1')).status`,
     })
     assert.equal(live.ok, true, JSON.stringify(live.error))
     assert.deepEqual(
@@ -404,13 +406,11 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     // No kovo.fork(): the explore round itself runs on one disposable S_0 fork (destructive DELETE admitted there).
     const out = await r.explorer.runExploreScript({
       script: `
-        const note = await (await kovo.http('org_a_owner', {
-          method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'explore draft' },
-        })).json();
-        const token = (await (await kovo.http('org_a_owner', {
-          method: 'POST', url: '/api/v1/accounts/1/notes/' + note.id + '/share',
-        })).json()).share;
-        const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/notes/' + note.id });
+        const note = await (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes',
+          { method: 'POST', json: { content: 'explore draft' } })).json();
+        const token = (await (await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id + '/share',
+          { method: 'POST' })).json()).share;
+        const del = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id, { method: 'DELETE' });
         return { id: note.id, token, deleteStatus: del.status };`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
@@ -427,7 +427,7 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     assert.equal(proof.confirmed, false, JSON.stringify(proof))
     assert.match(
       `${proof.reasonCode} ${proof.hint ?? ''}`,
-      /intervening_share_or_grant/,
+      /unauth_capability_provenance_unproven/,
       JSON.stringify(proof),
     )
   })
@@ -441,34 +441,11 @@ describe('DJBLH W0-B: the local-lab approval judge admits a destructive isolated
       if (prior === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
       else process.env.KOVO_ALLOW_LOCAL_LAB = prior
     })
-    const runRow = {
-      id: 'run-lab',
-      projectId: 'proj-lab',
-      candidates: [{ id: 'c1', origin: ORIGIN }],
-      approved: ['c1'],
-      capabilityTier: 3,
-      approvalPolicy: 'auto_review',
-      status: 'running',
-      scopeRevision: 1,
-      maxRpsPerOrigin: 10,
-    } as unknown as Run
-    const host = {
-      runtime: liveHostRuntime,
-      storage: {
-        project: () => ({ environment: 'local-lab', tenantId: 't1' }),
-        scopePolicy: () => ({}),
-        run: () => runRow,
-        worker: () => undefined,
-        event: () => undefined,
-      },
-      canaryBroker: {},
-      signal: new AbortController().signal,
-      permitted: () => true,
-    } as unknown as LiveRunGraph
+    const { graph, run, assignmentId } = realGrant(t, { origins: [ORIGIN] })
     const grant = buildV9Grant(
-      host,
-      runRow,
-      'asg-lab',
+      graph,
+      run,
+      assignmentId,
       new Map(),
       [],
       'prove_or_fork',

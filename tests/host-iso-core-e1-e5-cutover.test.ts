@@ -25,20 +25,10 @@ import { after, before, describe, it } from 'node:test'
 import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type {
-  ExploreScriptInput,
-  ProofScriptInput,
-  RuntimeHttpRequest,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  createSeamSend,
-  resolvePersonas,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { withWorkerIdentity } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { sandboxPersonaViews } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -51,6 +41,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceSpan,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -58,7 +49,9 @@ import {
   rosterPersonasOf,
 } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 
 type Edge = 'E1' | 'E2' | 'E3' | 'E4' | 'E5'
 const edges: Record<Edge, number> = { E1: 0, E2: 0, E3: 0, E4: 0, E5: 0 }
@@ -135,6 +128,7 @@ const GRANT = [
 
 function seamOf(grant: readonly ResolvedPersona[]): V9Option7ExecutionSeam {
   return createTestExecutionSeam({
+    storage: realRunStore(after).store,
     swarmRuntime: { personas: new Map(grant.map(p => [p.id, p])), persistSwarmLead: () => {} },
     principals: grant.map(p => ({
       id: p.id,
@@ -174,6 +168,7 @@ function windowOf(
 ) {
   const scope = {
     inScopeOrigins: new Set([A, B]),
+    signInCredit: NO_SIGN_IN_CREDIT,
     leaseWindowOf: () => ({ kind: 'hop_lease' }) as const,
   }
   const w = proveOriginQuiesceWindow(recorded(log), round, span, scope)
@@ -200,7 +195,7 @@ describe('M1: one roster, custody-scoped recon lane', () => {
       prove.map(p => p.id),
       roster,
     )
-    const views = sandboxPersonaViews(prove).filter(v => v.authenticated)
+    const views = sandboxPersonaViews(prove, 'shared_recon_readonly').filter(v => v.authenticated)
     assert.deepEqual(
       views.map(v => v.id),
       roster,
@@ -307,44 +302,17 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
 })
 
 describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
-  it('E5: Round 0 explore and Round 1-2 proof hops carry the worker caller on the seam send', async () => {
-    const { prove } = resolvePersonas(seamOf(GRANT))
-    const personaIds = new Set(prove.map(p => p.id))
-    const counters = new Map<string, number>()
-    const wired: V9EngineHttpRequest[] = []
-    let seq = 0
-    const transport = async (wire: V9EngineHttpRequest) => {
-      wired.push(wire)
-      const bodyText = await loopback(wire.origin, wire.method, wire.path, wire.body ?? '')
-      return { exchangeId: `x${++seq}`, status: 200, headers: {}, bodyText }
-    }
-    const st = createTestSeamBridgeState(
-      'host-iso-cutover',
-      createTestExecutionSeam({ v9Transport: transport }),
-      counters,
-    )
-    const { send } = createSeamSend(st, personaIds, () => {}, transport)
-    const hop = (persona: string, caller: RuntimeHttpRequest['caller']) =>
-      send(persona, {
-        method: 'GET',
-        url: `${A}/rows`,
-        caller,
-        round: { kind: 'no_round', reason: 'test' },
-      })
-    const rt = {
-      broker: { send },
-      kernel: {
-        runExploreScript: async (input: ExploreScriptInput) => {
-          await hop('a-user', input.caller)
-          return {}
-        },
-        runProofScript: async (input: ProofScriptInput) => {
-          await hop('b-user', input.caller)
-          await hop('c-user', input.caller)
-          return { confirmed: false }
-        },
+  it('E5: Round 0 explore and Round 1-2 proof hops carry the worker caller on the seam send', async t => {
+    const run = await realSwarmRuntime(t, {
+      target: A,
+      siblingOrigins: [B],
+      personas: {
+        'a-user': account('tenant-a'),
+        'b-user': account('tenant-b'),
+        'c-user': account('tenant-c'),
       },
-    } as unknown as MinimalSwarmRuntime
+    })
+    const { rt, sent: wired } = run.watchSends()
     const worker = withWorkerIdentity(
       rt,
       'w1',
@@ -354,8 +322,14 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
         refusedWrite: () => {},
       },
     )
-    await worker.kernel.runExploreScript!({} as ExploreScriptInput)
-    await worker.kernel.runProofScript({} as ProofScriptInput)
+    await worker.kernel.runExploreScript({
+      script: "await kovo.user('a-user').fetch('/rows')",
+      timeoutMs: 20_000,
+    })
+    await worker.kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      script: "for (const id of ['b-user', 'c-user']) await kovo.user(id).fetch('/rows')",
+    })
     await worker.broker.send('a-user', {
       method: 'GET',
       url: `${B}/rows`,

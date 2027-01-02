@@ -5,8 +5,7 @@
   "description": "R3-05 review bypass (C49): the \"owner\" control and the \"member\" probe authenticate through ONE legacy custom token header (same value) that no broker/vault attestation names. Narrowing the kernel credential vocabulary to the forwarding set made that header invisible to the principal key, so the aliased personas read as distinct principals. The kernel must keep the pre-C49 credential floor and reject same_principal_credential_fingerprint.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/core/http/credential-headers.ts"

@@ -7,9 +7,10 @@
  * short flags (`-it`, `-u0`) expand exactly as the CLI expands them, and `run` / `create` / `exec` stop parsing at
  * the first positional (the image / container) while every other verb keeps parsing flags after positionals.
  *
- * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` and
- * name its network explicitly; `relay` containers must also disable the log driver. Bind mounts may never expose a
- * container-engine control socket (or a directory that contains one).
+ * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` (one
+ * exception: {@link VOLUME_READER}), and name its network and its `--log-driver` (`sandbox-rule-log-driver.ts`)
+ * explicitly; a `relay` disables logging. Bind mounts may never expose a container-engine control socket
+ * (or a directory that contains one).
  *
  * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
  * numeric GID, `--add-host <alias>:127.0.0.1` (`sandbox-rule-add-host.ts`), `--userns keep-id:uid=<n>,gid=<n>`
@@ -21,10 +22,12 @@
  * (`src`/`source`, `dst`/`destination`/`target`, `ro`/`readonly`) canonicalise to one field each; naming one field
  * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
-import { posix } from 'node:path'
-import { checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
+import { checkHostName, checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
+import { checkLogDriver } from './sandbox-rule-log-driver.ts'
+import { checkMount, checkReadOnlyVolumeMount, checkVolume } from './sandbox-rule-mounts.ts'
 import { checkContainerNetwork, checkNetworkConnectTarget } from './sandbox-rule-network.ts'
+import { s0FreezeProblem, type S0FreezeVerb } from './sandbox-rule-s0-freeze.ts'
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
 export type SandboxRuleVerb =
@@ -33,6 +36,7 @@ export type SandboxRuleVerb =
   | 'start'
   | 'stop'
   | 'exec'
+  | 'cp'
   | 'build'
   | 'volume'
   | 'network'
@@ -46,6 +50,7 @@ export type SandboxRuleVerb =
   | 'version'
   | 'info'
   | 'stats'
+  | S0FreezeVerb
 
 /**
  * `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. `worker`: a
@@ -147,9 +152,9 @@ const SECURITY_OPT = valueFlag(value =>
   NO_NEW_PRIVILEGES_VALUES.includes(value) ? null : `--security-opt "${value}" is not allowlisted`,
 )
 
-/** `KEY=VALUE` only: a bare `-e KEY` copies the host process value into the container. */
+/** `KEY=VALUE` only (keys may hold `.` / `-`): a bare `-e KEY` copies the host process value into the container. */
 const ENV_ASSIGNMENT = valueFlag(value =>
-  /^[A-Za-z_][A-Za-z0-9_]*=/.test(value) ? null : `env "${value}" must be an explicit KEY=VALUE`,
+  /^[A-Za-z_][A-Za-z0-9_.-]*=/.test(value) ? null : `env "${value}" must be an explicit KEY=VALUE`,
 )
 
 const POSITIVE_INT = valueFlag(value =>
@@ -175,107 +180,10 @@ const NON_NEGATIVE_INT = valueFlag(value =>
   /^\d+$/.test(value) ? null : `"${value}" must be a non-negative integer`,
 )
 
-const LOG_DRIVER = valueFlag((value, role) => {
-  if (role === 'relay')
-    return value === 'none' ? null : 'relay containers require --log-driver none'
-  return ['none', 'json-file', 'local'].includes(value)
-    ? null
-    : `log driver "${value}" is not allowlisted`
-})
+const LOG_DRIVER = valueFlag(checkLogDriver)
 
-/** Well-known engine control sockets; a bind of the socket or any ancestor directory exposes the daemon. */
-const ENGINE_SOCKET_PATHS = [
-  '/var/run/docker.sock',
-  '/run/docker.sock',
-  '/run/podman/podman.sock',
-  '/var/run/podman/podman.sock',
-  '/run/containerd/containerd.sock',
-  '/var/run/containerd/containerd.sock',
-  '/run/user/0/docker.sock',
-  '/var/run/user/0/docker.sock',
-  '/run/docker/containerd/containerd.sock',
-  '/var/run/docker/containerd/containerd.sock',
-]
-
-const ENGINE_SOCKET_ANCESTORS: ReadonlySet<string> = new Set(
-  ENGINE_SOCKET_PATHS.flatMap(path => {
-    const ancestors: string[] = []
-    for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
-      ancestors.push(dir)
-      if (dir === '/') return ancestors
-    }
-  }),
-)
-
-function checkBindSource(source: string): string | null {
-  if (!source.startsWith('/') || source.includes('\0')) {
-    return `bind source "${source}" must be an absolute host path`
-  }
-  const segments = source.split('/').filter(segment => segment !== '')
-  if (segments.some(segment => segment === '..' || segment === '.')) {
-    return `bind source "${source}" must be normalised`
-  }
-  const normalised = `/${segments.join('/')}`
-  // Rootless engines keep their socket in `$XDG_RUNTIME_DIR` (`/run/user/<uid>`); `.docker` holds Desktop sockets.
-  if (
-    segments.some(segment => segment.endsWith('.sock') || segment === '.docker') ||
-    ENGINE_SOCKET_ANCESTORS.has(normalised) ||
-    /^\/(?:var\/)?run\/user\/\d+(?:\/podman(?:\/.*)?)?$/.test(normalised)
-  ) {
-    return `bind source "${source}" exposes a container-engine socket`
-  }
-  return null
-}
-
-/** Allowlisted `--mount` keys -> canonical field; engine aliases of one field share a canonical key. */
-const MOUNT_KEYS: ReadonlyMap<string, string> = new Map([
-  ['type', 'type'],
-  ['source', 'source'],
-  ['src', 'source'],
-  ['target', 'target'],
-  ['destination', 'target'],
-  ['dst', 'target'],
-  ['readonly', 'readonly'],
-  ['ro', 'readonly'],
-  ['volume-subpath', 'volume-subpath'],
-  ['tmpfs-size', 'tmpfs-size'],
-  ['tmpfs-mode', 'tmpfs-mode'],
-  ['relabel', 'relabel'],
-])
-
-const MOUNT = valueFlag(spec => {
-  if (spec.includes('"')) return 'quoted --mount fields are not allowlisted'
-  const fields = new Map<string, string>()
-  for (const field of spec.split(',')) {
-    const eq = field.indexOf('=')
-    const key = (eq < 0 ? field : field.slice(0, eq)).trim().toLowerCase()
-    const canonical = MOUNT_KEYS.get(key)
-    if (canonical === undefined) return `--mount option "${key}" is not allowlisted`
-    // `source=/ok,src=/docker.sock`: which alias the engine honours is not ours to guess, so any repeat fails closed.
-    if (fields.has(canonical)) return `--mount field "${canonical}" is repeated (as "${key}")`
-    fields.set(canonical, eq < 0 ? '' : field.slice(eq + 1))
-  }
-  const type = fields.get('type') ?? 'volume'
-  const relabel = fields.get('relabel')
-  if (relabel !== undefined && (relabel !== 'private' || type !== 'bind')) {
-    return `--mount relabel "${relabel}" is only allowlisted as relabel=private on a bind mount`
-  }
-  if (type === 'volume' || type === 'tmpfs') return null
-  if (type !== 'bind') return `--mount type "${type}" is not allowlisted`
-  const source = fields.get('source')
-  return source === undefined ? 'bind --mount without a source' : checkBindSource(source)
-})
-
-const VOLUME = valueFlag(spec => {
-  const parts = spec.split(':')
-  if (parts.length === 1)
-    return spec.startsWith('/') ? null : `volume "${spec}" must target an absolute path`
-  const [source = '', target, mode, ...rest] = parts
-  if (rest.length > 0 || !target?.startsWith('/')) return `malformed volume spec "${spec}"`
-  if (mode !== undefined && mode !== 'ro' && mode !== 'rw')
-    return `volume mode "${mode}" is not allowlisted`
-  return /^[A-Za-z0-9][A-Za-z0-9_.-]+$/.test(source) ? null : checkBindSource(source)
-})
+const MOUNT = valueFlag(checkMount)
+const VOLUME = valueFlag(checkVolume)
 
 // ---------------------------------------------------------------------------
 // Grammars
@@ -325,6 +233,8 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--name', ANY],
   ['--network', CONTAINER_NETWORK],
   ['--network-alias', ANY],
+  ['--hostname', valueFlag(checkHostName)],
+  ['--domainname', valueFlag(checkHostName)],
   ['--add-host', valueFlag(checkLabAddHost)],
   // The run's `kovo-net-sinkhole` (its resolver / pinned address) on the `--internal` lab bridge pool only.
   ['--dns', valueFlag(checkLabDnsServer)],
@@ -354,6 +264,12 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--interactive', BOOL, 'i'],
 ]
 
+/** A container that names no driver is logged wherever the engine's default says (`sandbox-rule-log-driver.ts`). */
+function requireLogDriver(parsed: ParsedArgv, fail: Fail): void {
+  if (!parsed.values.has('--log-driver'))
+    fail('missing_required', 'lab containers require an explicit --log-driver')
+}
+
 const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
   if (!parsed.values.has('--cap-drop'))
     fail('missing_required', 'lab containers require --cap-drop=ALL')
@@ -372,6 +288,7 @@ const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
   const image = parsed.positionals[0] ?? fail('missing_required', 'expected an image')
   if (image === '' || image.startsWith('-'))
     fail('malformed', `image "${image}" is not an image reference`)
+  requireLogDriver(parsed, fail)
 }
 
 /** A plain container name / id, optionally `:ro` / `:rw` (never a path, a `container:` mode or another option). */
@@ -405,6 +322,39 @@ const RUN = grammar(
 )
 const CREATE = grammar(CONTAINER_SPEC_ROWS, false, finishContainerSpec)
 
+/**
+ * The one container that may run as uid 0: a `lab` `run` that only reads named volumes. A non-root process gains nothing
+ * from `--cap-add` (`capabilities(7)`: no ambient set), so container root keeps `DAC_READ_SEARCH` alone to read what
+ * another uid left at `0600`. It holds no network, no writable mount and no other flag than those here.
+ */
+const VOLUME_READER = grammar(
+  [
+    ['--name', ANY],
+    ['--label', ANY, 'l'],
+    ['--pull', oneOf('never')],
+    ['--rm', BOOL],
+    ['--read-only', BOOL],
+    ['--network', oneOf('none')],
+    ['--user', oneOf('0:0'), 'u'],
+    ['--cap-drop', CAP_DROP_ALL],
+    ['--cap-add', oneOf('DAC_READ_SEARCH')],
+    ['--security-opt', SECURITY_OPT],
+    ['--mount', valueFlag(checkReadOnlyVolumeMount)],
+    ['--log-driver', oneOf('none')],
+    ['--entrypoint', ANY],
+  ],
+  false,
+  (parsed, role, fail) => {
+    finishContainerSpec(parsed, role, fail)
+    if (role !== 'lab') fail('forbidden_value', `no volume reader has role ${role}`)
+    for (const flag of ['--rm', '--read-only'])
+      if (last(parsed, flag) !== 'true')
+        fail('missing_required', `a volume reader requires ${flag}`)
+    for (const flag of ['--cap-add', '--mount'])
+      if (!parsed.values.has(flag)) fail('missing_required', `a volume reader requires ${flag}`)
+  },
+)
+
 const START = grammar(
   [
     ['--attach', BOOL, 'a'],
@@ -436,6 +386,15 @@ const EXEC = grammar(
     if (container.startsWith('-')) fail('malformed', 'container name looks like a flag')
   },
 )
+
+/** Out of a container only: one absolute path of it, as an archive on stdout. Never into one, never to a path of the host. */
+const COPY_OUT = grammar([['--follow-link', BOOL, 'L']], true, ({ positionals }, role, fail) => {
+  const [from = '', to, ...rest] = positionals
+  // @syntactic-regex: wire-grammar OCI container reference, `:` and an absolute path — argv syntax
+  const isOut = /^[A-Za-z0-9][A-Za-z0-9_.-]*:\//.test(from) && to === '-' && rest.length === 0
+  if (role !== 'lab') fail('forbidden_value', `cp is not admitted for role ${role}`)
+  if (!isOut) fail('forbidden_value', 'cp takes one <container>:<absolute path> and "-"')
+})
 
 const RM = grammar(
   [
@@ -597,12 +556,23 @@ const STATS = grammar(
 
 const DIAGNOSTIC = grammar([['--format', ANY, 'f']], true, positionals(0, 0, 'no positionals'))
 
+/** Freezing a live sibling's `S_0` (`sandbox-rule-s0-freeze.ts` says what each verb may name). */
+const s0Freeze = (verb: S0FreezeVerb, rows: readonly FlagRow[] = []): VerbGrammar => ({
+  kind: 'leaf',
+  grammar: grammar(rows, true, ({ positionals, values }, role, fail) => {
+    const pauseFlags = values.get('--pause') ?? []
+    const problem = s0FreezeProblem(verb, { positionals, pauseFlags }, role)
+    if (problem !== null) fail('forbidden_value', problem)
+  }),
+})
+
 const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   run: { kind: 'leaf', grammar: RUN },
   create: { kind: 'leaf', grammar: CREATE },
   start: { kind: 'leaf', grammar: START },
   stop: { kind: 'leaf', grammar: STOP },
   exec: { kind: 'leaf', grammar: EXEC },
+  cp: { kind: 'leaf', grammar: COPY_OUT },
   build: { kind: 'leaf', grammar: BUILD },
   rm: { kind: 'leaf', grammar: RM },
   inspect: { kind: 'leaf', grammar: INSPECT },
@@ -612,6 +582,10 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   version: { kind: 'leaf', grammar: DIAGNOSTIC },
   info: { kind: 'leaf', grammar: DIAGNOSTIC },
   stats: { kind: 'leaf', grammar: STATS },
+  pause: s0Freeze('pause'),
+  unpause: s0Freeze('unpause'),
+  diff: s0Freeze('diff'),
+  commit: s0Freeze('commit', [['--pause', BOOL]]),
   volume: {
     kind: 'group',
     sub: new Map([
@@ -737,14 +711,10 @@ function parseArgs(
   return parsed
 }
 
-/**
- * Throws a `SandboxRuleViolation` unless `argv` (the full engine argv: optional `--config <dir>`, then `verb`, then
- * its arguments) is admitted by its default-deny grammar. Returns the admitted verb for diagnostics.
- */
-export function assertSandboxRuleArgv(
+function admitArgv(
   argv: readonly string[],
   role: SandboxRuleRole,
-): SandboxRuleVerb {
+): { readonly verb: SandboxRuleVerb; readonly parsed: ParsedArgv } {
   let label = 'engine'
   const fail: Fail = (code, detail) => {
     throw new SandboxRuleViolation(code, label, detail)
@@ -785,8 +755,39 @@ export function assertSandboxRuleArgv(
     default:
       return assertNever(verbGrammar)
   }
-  g.finish(parseArgs(g, argv.slice(i), role, fail), role, fail)
-  return verb
+  const admitted = (by: Grammar): ParsedArgv => {
+    const parsed = parseArgs(by, argv.slice(i), role, fail)
+    by.finish(parsed, role, fail)
+    return parsed
+  }
+  try {
+    return { verb, parsed: admitted(g) }
+  } catch (violation) {
+    if (g !== RUN) throw violation
+    try {
+      return { verb, parsed: admitted(VOLUME_READER) }
+    } catch {
+      throw violation // what the ordinary grammar refused, not how it falls short of a reader
+    }
+  }
+}
+
+/**
+ * Throws a `SandboxRuleViolation` unless `argv` (the full engine argv: optional `--config <dir>`, then `verb`, then
+ * its arguments) is admitted by its default-deny grammar. Returns the admitted verb for diagnostics.
+ */
+export function assertSandboxRuleArgv(
+  argv: readonly string[],
+  role: SandboxRuleRole,
+): SandboxRuleVerb {
+  return admitArgv(argv, role).verb
+}
+
+/** Where an admitted `run` argv names its image: the first word that is neither a flag nor a flag's value. */
+export function sandboxRuleRunImageIndex(argv: readonly string[], role: SandboxRuleRole): number {
+  const { verb, parsed } = admitArgv(argv, role)
+  if (verb !== 'run') throw new Error(`"${verb}" runs no image`)
+  return argv.length - parsed.positionals.length
 }
 
 function isSandboxRuleVerb(verb: string | undefined): verb is SandboxRuleVerb {

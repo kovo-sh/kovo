@@ -5,7 +5,7 @@
  * exchange tagged with the role".
  *
  *   1. the 9 edges of the role receipt view (pure): lone binding, preparation-then-write, role tag over synonym,
- *      synonym fallback, unbound role, and the 4 refusals (two jars, two writes, a request after the write, two reads);
+ *      synonym fallback, unbound role, a re-read after the write, and the 3 refusals (two jars, two writes, two reads);
  *   2. tag-free-within-role loopback: on a REAL `CodingProveHost` over a 127.0.0.1 cookie app, the vulnerable csrf twin
  *      still confirms when a preparation token fetch shares the `control` binding;
  *   3. the 13 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a "first tagged wins" attribution
@@ -118,11 +118,8 @@ describe('ASJ-C3 causalRoleReceipts: the 9 edges', () => {
       'probe:ambiguous_writes',
     )
   })
-  it('edge 8: a request after the write refuses (trailing_after_write)', () => {
-    assert.equal(
-      refusalOf([post('alice', 'probe'), get('alice', 'probe')], 'probe'),
-      'probe:trailing_after_write',
-    )
+  it('edge 8: a read after the write resolves to the write, never the read', () => {
+    assert.equal(receiptId([post('alice', 'probe'), get('alice', 'probe')], 'probe'), 'c3-ex-1')
   })
   it('edge 9: two reads on one role refuse (ambiguous_reads)', () => {
     assert.equal(
@@ -209,28 +206,54 @@ function csrfScript(
   return `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const token = (await (await kovo.http('victim', kovo.args.base + '/csrf').then(x => (kovo.bind({ control: x }), x))).json()).token
-  ${extra.control ?? ''}
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
+  await kovo.control(async () => {
+    const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
+    ${extra.control ?? ''}
+    return kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } })
+  })
+  await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }))
   ${extra.unauth ?? ''}
-  kovo.bind({ beforeRead: await kovo.http('victim', url) })
+  await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))
   ${extra.before ?? ''}
   const headers = { origin: 'https://fixture-d.invalid' }
-  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }) })
+  await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }))
   ${extra.probe ?? ''}
-  kovo.bind({ afterRead: await kovo.http('victim', url) })`
+  await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`
 }
 
-const refusedAsCustodyGap = (out: ProofScriptOutcome, role: string, kind: RegExp) => {
+/** The live script never reaches settlement: its phase block refuses the call. */
+const refusedByBlock = (out: ProofScriptOutcome, why: RegExp) => {
   assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
-  assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
-  assert.ok(String(out.hint).includes(role), `hint names ${role}: ${brief(out)}`)
-  assert.match(String(out.hint), kind, brief(out))
+  assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
+  assert.match(String(out.hint), why, brief(out))
 }
+
+/** A repeated named control records every request in its slot; settlement refuses to pick one. */
+const refusedAtSettlement = (out: ProofScriptOutcome, why: RegExp) => {
+  assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
+  assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
+  assert.match(String(out.hint), why, brief(out))
+}
+
+/** The csrf arms of one hand-recorded round, with `extra` hops before the probe and `trailing` ones right after it. */
+const profile = (jar: string, role: string, method = 'POST'): Hop => ({
+  method,
+  path: '/profile',
+  jar,
+  role,
+})
+const csrfHops = (extra: readonly Hop[], trailing: readonly Hop[] = []): Hop[] => [
+  profile('victim', 'control'),
+  { ...profile('anonymous', 'unauthControl'), status: 401 },
+  profile('victim', 'beforeRead', 'GET'),
+  ...extra,
+  profile('victim', 'probe'),
+  ...trailing,
+  profile('victim', 'afterRead', 'GET'),
+]
 
 describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
-  it('vulnerable twin: a preparation token fetch sharing role:control still confirms (receipt = the write)', async t => {
+  it('vulnerable twin: a preparation token fetch inside the control still confirms (receipt = the write)', async t => {
     const prove = await csrfRuntime(t)
     const out = await prove(csrfScript(), 'vuln')
     assert.equal(out.confirmed, true, `vuln: ${brief(out)}`)
@@ -244,29 +267,62 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
 
   it('pin csrf_double_control_write: two same-operation control writes never cite the first', async t => {
     const prove = await csrfRuntime(t)
-    const second = `kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }) })`
-    refusedAsCustodyGap(
+    const second = `await kovo.user('victim').fetch(url, {
+      method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } })`
+    refusedByBlock(
       await prove(csrfScript({ control: second }), 'clean'),
+      /control returned a response but sent 2 state-changing request\(s\)/,
+    )
+    const out = settledRefusal(
+      'csrf_bypass',
+      csrfHops([profile('victim', 'control')]),
       "the probe operation's control slot",
       /2 state-changing/,
     )
+    assert.match(JSON.stringify(out), /ambiguous_csrf_control/)
   })
 
   it('pin csrf_probe_trailing_reread: a re-read bound as probe after the write never cites the write', async t => {
     const prove = await csrfRuntime(t)
-    const reread = `await kovo.diff({ probe: () => kovo.http('victim', url) })`
-    refusedAsCustodyGap(
+    const reread = "await kovo.probe(() => kovo.user('victim').fetch(url))"
+    refusedByBlock(
       await prove(csrfScript({ probe: reread }), 'clean'),
-      'slot probe',
-      /after its state-changing/,
+      /a script proves one probe: call kovo\.probe once/,
     )
+    // Hand-recorded, the role's receipt is the write; the re-read is never the probe.
+    const hops = csrfHops([], [profile('victim', 'probe', 'GET')])
+    assert.equal(receiptId(hops, 'probe'), 'c3-ex-4')
+    // One probe that re-reads after its write reaches the kernel, which reads the same verdict as without the re-read.
+    const once = "{ method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }"
+    const probe = `kovo.probe(() => kovo.user('victim').fetch(url, ${once}))`
+    const script = csrfScript()
+    assert.ok(script.includes(probe))
+    const rereading = script.replace(
+      probe,
+      () => `kovo.probe(async () => {
+        await kovo.user('victim').fetch(url, ${once})
+        await kovo.user('victim').fetch(url)
+      })`,
+    )
+    const clean = await prove(rereading, 'clean')
+    assert.equal(clean.confirmed, false, `clean: ${brief(clean)}`)
+    assert.equal(clean.reasonCode, (await prove(script, 'clean')).reasonCode, brief(clean))
+    assert.notEqual(clean.reasonCode, 'sandbox_api_misuse', brief(clean))
+    assert.notEqual(clean.reasonCode, 'missing_protocol_state_custody', brief(clean))
+    const vuln = await prove(rereading, 'vuln')
+    assert.equal(vuln.confirmed, true, `vuln: ${brief(vuln)}`)
   })
 
   it('pin csrf_double_before_read: two beforeRead reads never pick one', async t => {
     const prove = await csrfRuntime(t)
-    const again = `kovo.bind({ beforeRead: await kovo.http('victim', url) })`
-    refusedAsCustodyGap(
+    const again = `await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))`
+    refusedAtSettlement(
       await prove(csrfScript({ before: again }), 'clean'),
+      /slot beforeRead sent 2 requests \(0 state-changing\)/,
+    )
+    settledRefusal(
+      'csrf_bypass',
+      csrfHops([profile('victim', 'beforeRead', 'GET')]),
       'slot beforeRead',
       /0 state-changing/,
     )
@@ -274,9 +330,15 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
 
   it('pin csrf_mixed_jar_unauth: an unauthControl bound to anonymous AND the victim never picks a jar', async t => {
     const prove = await csrfRuntime(t)
-    const victimWrite = `kovo.bind({ unauthControl: await kovo.http('victim', url, { method: 'POST', json: { displayName: 'v-1' } }) })`
-    refusedAsCustodyGap(
+    const victimWrite = `await kovo.control('unauthControl', () => kovo.user('victim').fetch(url, {
+      method: 'POST', json: { displayName: 'v-1' } }))`
+    refusedAtSettlement(
       await prove(csrfScript({ unauth: victimWrite }), 'clean'),
+      /slot unauthControl sent requests as anonymous and victim/,
+    )
+    settledRefusal(
+      'csrf_bypass',
+      csrfHops([profile('victim', 'unauthControl')]),
       'slot unauthControl',
       /anonymous and victim/,
     )
@@ -312,6 +374,7 @@ const settledRefusal = (oracle: string, hops: readonly Hop[], role: string, kind
   assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
   assert.ok(String(out.hint).includes(role), `hint names ${role}: ${brief(out)}`)
   assert.match(String(out.hint), kind, brief(out))
+  return out
 }
 
 const me = (jar: string, role: string, status = 200): Hop => ({

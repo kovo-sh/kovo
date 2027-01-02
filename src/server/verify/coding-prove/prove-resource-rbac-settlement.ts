@@ -10,6 +10,9 @@
  * read, anonymous denial, durable readback, restriction premise, quiesce proof, prior-run grant veto); every soundness
  * leg is re-judged by the run's bound kernel (`evaluateResourceScopedRbac`). A slot the round does not carry fails closed with a classified code.
  */
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
 import {
   PREMISE_GAP_KEPT_OPEN_COUNTER,
   rolePremiseGapKeptOpen,
@@ -27,22 +30,25 @@ import type {
 } from '../../kernel/oracles/resource-scoped-rbac.ts'
 import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
 import type { CustodyIdClaim } from '../../kernel/support/scoped-capability-lattice.ts'
-import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type { LiveRoleDenialWitness } from '../inline/role-denial-witness.ts'
 import {
   extractResourceScopedWitnesses,
   scopedPersonaRankFromFactLog,
 } from '../inline/live-resource-scoped-witnesses.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { isFollowedLoginBounceRefusal } from '../../kernel/support/anon-replay-refusal.ts'
-import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.ts'
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
 import { findMarkerLeaf, readJsonLeafAt } from '../inline/live-tenancy-baseline-helpers.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
-import { authzRoundFacts, type ProofRoundEnvelope } from './prove-round-envelope.ts'
-import { isJudgeableDenial, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
+import {
+  absentAnonRefusalPairsOf,
+  authzRoundFacts,
+  type ProofRoundEnvelope,
+} from './prove-round-envelope.ts'
+import { isJudgeableDenial, rbacDeletionOf, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import {
   carriedMarkerOf,
@@ -50,6 +56,10 @@ import {
   type ProbeMarkerRead,
 } from './support/prove-probe-marker.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
+
+/** Non-empty path segments of a request target (query / fragment dropped). */
+const pathSegments = (raw: string): string[] =>
+  (raw.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean)
 
 /** Scoped dominance of the control persona over the probe persona was bound on the probe's resource. */
 export const RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND =
@@ -70,7 +80,7 @@ export interface ResourceRbacSettlementInput {
   /** The `mutationCanary` the probe itself carried (a control's own canary is never the probe's marker). */
   readonly mutationMarker: ProbeMarkerRead
   /** The run's same-origin, same-tenant denial ledger (`[]` when no live ledger backs the host: no asymmetry seen). */
-  readonly tenantGlobalWitnesses: readonly LiveDynamicDenialWitness[]
+  readonly tenantGlobalWitnesses: readonly LiveRoleDenialWitness[]
   /** Host-custody identity tokens of a persona (never the response it is anchored against). */
   readonly selfTokensOf: (persona: string) => readonly string[]
   /** Origin quiescence over the whole round transcript (the kernel's quiesce window covers every fact). */
@@ -110,6 +120,30 @@ const HTTP_FORBIDDEN = 403
 const ANON = 'anonymous'
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 
+/**
+ * The credential headers the broker attested on one hop, by name. The recorded plane carries a vault header under one
+ * collapsed label no credential vocabulary knows, so without these names the hop would read as credential-free.
+ */
+function attestedProvenanceOf(ex: RecordedProveExchange) {
+  const names = [...canonicalAttestedAuthHeaders(ex.wireRequest?.hostAddedHeaders)]
+  if (names.length === 0) return {}
+  const wireCredentialProvenance: WireCredentialProvenance = {
+    authenticated: true,
+    source: 'persona_vault',
+    sources: ['persona_vault'],
+    personaHandle: ex.actorPersona,
+    session: null,
+    headerNames: names,
+    cookieNames: [],
+    vaultCookieNames: [],
+    jarCookieNames: [],
+    vaultHeaderNames: names,
+    callerAuthHeaderNames: [],
+    authMutated: false,
+  }
+  return { wireCredentialProvenance }
+}
+
 /** One round-local fact log over the round's exchanges (custody stamps as recorded); dropped with the settlement. */
 function roundFactLog(exchanges: readonly RecordedProveExchange[]): HostFactLog {
   const log = new HostFactLog()
@@ -127,6 +161,7 @@ function roundFactLog(exchanges: readonly RecordedProveExchange[]): HostFactLog 
       rawResponseBody: ex.responseBody,
       actor: anon ? null : ex.actorPersona,
       actorTenant: anon ? null : ex.actorTenant,
+      ...(anon ? {} : attestedProvenanceOf(ex)),
     })
   }
   return log
@@ -163,7 +198,7 @@ function asymmetricScopes(
 
 /** Tenant_global ledger witnesses between the pair off `r2` order them in exactly one direction. */
 function tenantGlobalAsymmetric(
-  ledger: readonly LiveDynamicDenialWitness[],
+  ledger: readonly LiveRoleDenialWitness[],
   a: string,
   b: string,
   r2: string,
@@ -181,7 +216,7 @@ function tenantGlobalAsymmetric(
  * to tenant-global dominance), so no tenant-wide order ranks the pair and only a resource-scoped order can.
  */
 export function globalDominanceCounterCell(
-  ledger: readonly LiveDynamicDenialWitness[],
+  ledger: readonly LiveRoleDenialWitness[],
   a: string,
   b: string,
 ): boolean {
@@ -495,6 +530,15 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   if (tenantGlobalAsymmetric(i.tenantGlobalWitnesses, probe.actorPersona, sup.actorPersona, r2))
     return { kind: 'not_applicable', reason: 'tenant_global_asymmetric' }
   i.onCounter(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND)
+  if (rbacDeletionOf(i.envelope, probe, 'resource_scoped_rbac') !== null) {
+    const quiesceReject = quiesceWindowReject(
+      i.quiesce(i.exchanges),
+      isWrite(probe) ? 'write' : 'read',
+    )
+    if (quiesceReject !== null) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
+    i.onCounter('coding_prove.resource_rbac.attested_deletion')
+    return reject(EFFECT_POLICY_OPEN, EFFECT_POLICY_OPEN)
+  }
   const slots = selectSlots(i, sup, r2)
   if (typeof slots === 'string')
     return slots === 'resource_custody_unbound' || slots === 'readback_unbound'
@@ -516,6 +560,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   if (!quiesce) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
   const input: ResourceScopedRbacInput = {
     transcript: authzRoundFacts(i.envelope, i.exchanges),
+    absentAnonRefusalPairs: absentAnonRefusalPairsOf(i.envelope),
     tenant,
     inferior: probe.actorPersona,
     superior: sup.actorPersona,

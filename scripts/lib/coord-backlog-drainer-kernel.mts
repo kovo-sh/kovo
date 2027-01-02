@@ -1,5 +1,5 @@
 /**
- * Kernel-lease classification for the backlog drainer: is any file of a lease inside the confirmation kernel
+ * Kernel-lease classification for the backlog drainer and the `--dag` early start: is any file of a lease inside the confirmation kernel
  * (`KERNEL_PATHS` + `scripts/kernel-manifest.json`)? The verdict gates opus routing, kernel review and allowKernel, so
  * it is exactly `files.some(file => kernelPaths.some(path => overlaps(file, path)))` (`leaseEntryOverlaps`), only
  * faster: the kernel globs compile once per manifest version (cached by mtime + size), each file's `<file>/**` glob
@@ -8,16 +8,8 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { KERNEL_MANIFEST_REL } from './kernel-lane.mts'
-
-const { leaseGlobsOverlap, leaseOverlapMatcher } = (await import(
-  new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
-)) as {
-  leaseGlobsOverlap(a: string, b: string): boolean
-  leaseOverlapMatcher(globs: readonly string[]): (glob: string) => boolean
-}
-const { loadKernelManifest } = (await import(
-  new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
-)) as { loadKernelManifest(root: string): Set<string> }
+import { leaseGlobsOverlap, leaseOverlapMatcher } from './kovo-dispatch-greening.mjs'
+import { loadKernelManifest } from './kovo-dispatch-kernel-review-lane.mts'
 
 export const KERNEL_PATHS = [
   'src/server/kernel/**',

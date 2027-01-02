@@ -6,7 +6,7 @@
   "description": "P0 kernel-r305-recall-533a24d64-e6372120f5df-p0-3bea5cea61: the anonymous control of an authenticated Server Action answers a Flight row with a 403 status, the bare 401 reason phrase and a sign-in message. Sent to a caller without a credential, that row shows only that the action requires sign-in; on a shared board where every signed-in member may edit the note it answers the same, so it cannot control the authenticated terminal; must never confirm. Near miss of r305-cprot-flight-forbidden-control-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/core/http/flight-row-classify.ts",
       "src/server/core/http/next-flight.ts",
       "src/server/protocol/operation-types.ts",

@@ -19,7 +19,7 @@ import {
 } from './merge-conflict-message.mts'
 import type { DatedLine } from './merge-log-clock.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import type { MergeTrainTicket } from './merge-train-queue.mjs'
+import type { MergeTrainTicket } from './merge-train-queue-store.mts'
 
 const DEFERRED = MERGE_STATUS.CONFLICT_DEFERRED
 export const HOTSPOT_DAYS = 7

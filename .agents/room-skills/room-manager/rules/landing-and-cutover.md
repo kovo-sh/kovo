@@ -7,20 +7,19 @@ Planning spec: [`council-plan/SKILL.md`](../../council-plan/SKILL.md) · Full-sp
 - **Default: per-family vertical slices direct to `main`**, backed by a **shrinking legacy-caller ratchet** (PR 1 migrates one family and adds a pending legacy-caller allowlist that only shrinks; each later PR migrates one more family and shrinks it; the final PR deletes the allowlist and the legacy path). **Strangler port extraction** stays an option.
 - Never plan horizontal multi-wave layer cutovers or shard one cutover into 3-wave micro-streams.
 - **Coupled subsystems: one coarse Opus vertical PR.** When files share a contract and cannot land alone, run one Opus `implement` job in one worktree over 10–15 files (optimistic git concurrency; commit WIP every ~15m). Prefer it over an integration branch.
-- **Direct to `main` by default:** disjoint vertical slices and independent unlocks land straight on `main`; the coalescing merge train already batches 2–4 disjoint PRs without a shared failure blast radius. Use `--target-branch agents/<int> --promote-main` only for a coupled cutover too large for one 10–15 file PR. Such an integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
+- **Direct to `main` by default:** disjoint vertical slices and independent unlocks land straight on `main`; the merge train batches them itself. Use `--target-branch agents/<int> --promote-main` only for a coupled cutover too large for one 10–15 file PR. Such an integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
 
 ## Fast migration playbook
 
 - **Phase 0:** land missing shared adapters and plumbing first, so slices do not bounce with `no-commits`.
-- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`; the reviewer model stays pinned).
+- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`).
 - **Phase 2:** batch 3–4 small sibling files (≤ 200 LOC each, ≤ 600 LOC total) per PR to cut fixed review and gate overhead.
 - **Split kernel diffs:** land pure mechanical moves and adapters separately from tiny behavioral kernel diffs, so R3-05 reviews only the behavior.
-- **Pipeline waves:** when 2+ remote workers go idle, dispatch the next wave without waiting for the current one to finish.
 - **Generated ratchets:** baseline/ratchet JSONs in `scripts/` change only with scoped guard or parity tests, landed as companion artifacts (auto-admitted outside the lease; `scripts/lib/dispatch-lease-overrun.mts`).
 
 ## Aggressive all-at-once DAG & trunk-first landing
 
-Partition strictly by hard DAG dependencies (never slow calendar phases), launch ALL disjoint streams simultaneously, auto-chain blockers, and declare `Landing: main | cutover` on every stream:
+Launch streams per [`parallelism-and-merging.md`](parallelism-and-merging.md) item 2 and declare `Landing: main | cutover` on every stream:
 
 1. **`Landing: main` (default, ~80–90% of streams):** prep/refactors and wired vertical slices (producer + real caller on `main`) auto-merge straight to `main` by default via `kovo-dispatch.mjs` (`pipelineFlags == []`, zero unwired files; never add default-OFF pipeline feature flags).
 2. **`Landing: cutover` (thin `agents/c<N>-cutover` ONLY):** reserve strictly for final default-path swap + deleting replaced legacy dual paths in the same merge (never accumulate mega-branches). Immediately after the **first** compiling commit on `agents/c<N>-cutover`, run Layer 1+2 `scripts/verify-flip-gates.sh` AND the ~3m 4-lens seam audit in parallel so all fixes land in one batch.
@@ -40,14 +39,14 @@ Before merging `agents/c<N>-cutover` unconditionally ON to `main` (with every le
 
 ## Post-Wave 4-Lens Seam Audit Exit Gate
 
-A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) (local only; where `local` is parked, use `--pool remote` and `--attach` the branch diff) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
+A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
 
-| Lens                                     | Model   | Checks                                                                                                  |
-| :--------------------------------------- | :------ | :------------------------------------------------------------------------------------------------------ |
-| 1. Tool / Schema / Prompt parity         | `opus`  | runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` coverage                |
-| 2. Coordinator / State / Frontier wiring | `fable` | new state reaches coordinator & frontier; zero orphaned producers/consumers                             |
-| 3. Discovery / Broker / Ledger wiring    | `opus`  | discovery output reaches broker & ledger; zero `{}` or silent-`catch` erasure                           |
-| 4. Persistence / Parity / Dead-Paths     | `fable` | persisted to `kovo.sqlite`; `agentic` ⊇ `--no-llm` parity; unreachable primitives / legacy / flags gone |
+All four lenses run on `opus`:
+
+1. **Tool / Schema / Prompt parity:** runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` coverage
+2. **Coordinator / State / Frontier wiring:** new state reaches coordinator & frontier; zero orphaned producers/consumers
+3. **Discovery / Broker / Ledger wiring:** discovery output reaches broker & ledger; zero `{}` or silent-`catch` erasure
+4. **Persistence / Parity / Dead-Paths:** persisted to `kovo.sqlite`; unreachable primitives / legacy / flags gone
 
 ## Origin-room sign-off (milestone close-out)
 

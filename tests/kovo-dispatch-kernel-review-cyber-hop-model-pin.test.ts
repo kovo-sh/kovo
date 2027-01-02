@@ -5,7 +5,7 @@
  * the review anyway while the chain attested `Reviewed-by: claude-opus-5-6`. The hop now carries
  * `--expected-model claude-opus-5-6`, and the real dispatch-worker refuses `proxy-model-mismatch` (a typed outage,
  * never a verdict) before any claude session starts. Clean twin: a custody pin matching the reviewer model still runs
- * the review session on that model. Sibling of the pool-node pin (tests/kernel-review-cyber-node-custody-model.test.ts).
+ * the review session on that model.
  *
  * Real chain: the shipped buildReviewerArgv -> the real scripts/dispatch-worker.mjs -> a `claude` shim boundary
  * (KOVO_DISPATCH_CLAUDE_BIN) that logs its argv.

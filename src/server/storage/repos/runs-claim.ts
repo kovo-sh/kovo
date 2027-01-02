@@ -2,44 +2,41 @@
  * Authoritative Assignment Claim Owner and `ClaimHandle` (`R3-07`).
  *
  * Consolidates assignment claims, lease duration budgeting (`run-safety-budgets.ts`),
- * idempotent settlement with paired chain-step co-transitions, and `Symbol.dispose` cleanup into
+ * idempotent settlement, and `Symbol.dispose` cleanup into
  * one acyclic storage-layer module shared by `RunsRepository` (`repos/runs.ts`) and `Execution`
  * (via the `assignment-claim.ts` facade, which also owns the phase-agnostic orphan reaper).
  */
 import { randomUUID } from 'node:crypto'
 import { settleOrReport, type SettlementErrorReporter } from '../../run-disposers.ts'
 import { resolveAssignmentLeaseBudget, type AssignmentLeaseKind } from '../../run-safety-budgets.ts'
-import type { Assignment, ChainStep, Run } from '../store-session.ts'
+import { err, type Result } from '../../core/fx/result.ts'
+import { NoWorker, OnWorker } from '../assignment-machine.ts'
+import type { Assignment } from '../store-session.ts'
+import type { WorkerNotes } from './runs-state.ts'
 
-export type ClaimTerminalOrParkedStatus =
-  | 'complete'
-  | 'failed'
-  | 'canceled'
-  | 'queued'
-  | 'paused'
-  | 'waiting_approval'
+/** How a holder lets go of its work. */
+const LET_GO = {
+  complete: OnWorker.Finish(),
+  failed: OnWorker.Fail(),
+  canceled: OnWorker.Cancel(),
+  queued: OnWorker.PutBack(),
+} as const
 
 export interface AssignmentClaimStore {
   worker(assignmentId: string): Assignment
   workerList(runId: string): Assignment[]
-  updateWorker(assignmentId: string, state: Partial<Assignment>): Assignment | undefined
+  sendWorker(
+    assignmentId: string,
+    event: OnWorker,
+    notes?: WorkerNotes,
+  ): Result<Assignment, NoWorker>
   event(runId: string, kind: string, message: string, detail?: Record<string, unknown>): unknown
   transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T
-  run(runId: string): Run
-  listChainSteps(runId: string, goalRevision: number): ChainStep[]
-  updateChainStep(stepId: string, state: Partial<ChainStep>): unknown
-  refreshReadyChainSteps(runId: string, goalRevision: number): unknown
 }
 
 export interface ClaimSettleInput {
-  status: ClaimTerminalOrParkedStatus
+  status: keyof typeof LET_GO
   outcome?: string | null
-  attempt?: number
-  checks?: Assignment['checks']
-  approvalParkedAt?: number | null
-  stepId?: string | null
-  stepStatus?: ChainStep['status']
-  clearStepWorker?: boolean
   eventKind?: string
   eventMessage?: string
   eventDetail?: Record<string, unknown>
@@ -56,29 +53,21 @@ export interface ClaimAssignmentInput {
   assignmentId: string
   leaseKind?: AssignmentLeaseKind
   leaseMs?: number
-  sessionId?: string
   outcome?: string | null
   approvalParkedAt?: number | null
   afterClaimInTx?: (claimed: Assignment) => void
   registry?: AssignmentClaimRegistry
   reportError?: SettlementErrorReporter
-  releaseStatus?: 'failed' | 'canceled' | 'queued'
-  releaseOutcome?: string
+  releaseStatus?: 'failed' | 'queued'
 }
 
 export interface ClaimHandle {
   readonly assignment: Assignment
   readonly assignmentId: string
   readonly runId: string
-  readonly phase: Assignment['phase']
   readonly lease: string
-  readonly leaseExpiresAt: number
-  readonly leaseClamped: boolean
-  readonly isSettled: boolean
-  readonly isReleased: boolean
-  heartbeat(extendMs?: number): Assignment | undefined
   settle(input: ClaimSettleInput): ClaimSettleResult
-  release(fallbackOutcome?: string): void
+  release(): void
   [Symbol.dispose](): void
 }
 
@@ -105,18 +94,6 @@ export class AssignmentClaimRegistry {
     return this.handles.has(assignmentId)
   }
 
-  get(assignmentId: string): ClaimHandle | undefined {
-    return this.handles.get(assignmentId)
-  }
-
-  listForRun(runId: string): ClaimHandle[] {
-    const out: ClaimHandle[] = []
-    for (const handle of this.handles.values()) {
-      if (handle.runId === runId) out.push(handle)
-    }
-    return out
-  }
-
   activeLeases(): Set<string> {
     const out = new Set<string>()
     for (const handle of this.handles.values()) {
@@ -134,108 +111,45 @@ export class AssignmentClaimRegistry {
     }
     return removed
   }
-
-  clear(): void {
-    this.handles.clear()
-  }
 }
 
-const CLAIMABLE_ASSIGNMENT_STATUSES: Readonly<Partial<Record<Assignment['status'], true>>> = {
-  queued: true,
-  paused: true,
-  waiting_approval: true,
-}
-
-/** Claimable = parked/queued status AND no live lease held by another owner. */
-function isClaimableAssignment(
-  row: Pick<Assignment, 'status' | 'lease' | 'leaseExpiresAt'>,
-  now: number,
-): boolean {
-  if (!Object.hasOwn(CLAIMABLE_ASSIGNMENT_STATUSES, row.status)) return false
-  return row.lease === null || (row.leaseExpiresAt !== null && row.leaseExpiresAt <= now)
-}
-
-function buildWorkerClaimPatch(
-  lease: string,
-  leaseExpiresAt: number,
-  input: ClaimAssignmentInput,
-): Partial<Assignment> {
-  return {
-    status: 'running',
-    lease,
-    leaseExpiresAt,
-    ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-    ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
-    ...(input.approvalParkedAt !== undefined ? { approvalParkedAt: input.approvalParkedAt } : {}),
-  }
-}
-
-/** Paired chain-step co-transition shared by claim settlement and the orphan reaper. */
-export function applyPairedStepCoTransition(
-  store: AssignmentClaimStore,
-  runId: string,
-  assignmentId: string,
-  stepId: string,
-  stepStatus: ChainStep['status'],
-  clearStepWorker: boolean,
-): void {
-  const latestRun = store.run(runId)
-  const step = store.listChainSteps(latestRun.id, latestRun.goalRevision).find(s => s.id === stepId)
-  if (!step) return
-  const ownsStep =
-    step.status === 'running'
-      ? step.assignedWorkerId === assignmentId
-      : !step.assignedWorkerId || step.assignedWorkerId === assignmentId
-  if (!ownsStep) return
-  store.updateChainStep(step.id, {
-    status: stepStatus,
-    ...(clearStepWorker ? { assignedWorkerId: null } : {}),
-  })
-  store.refreshReadyChainSteps(latestRun.id, latestRun.goalRevision)
+/** Sends what happened for the one who holds the work. Once another holds it, or nobody, nothing changes. */
+export function sendAsHolder(
+  store: Pick<AssignmentClaimStore, 'transaction' | 'worker' | 'sendWorker'>,
+  held: Pick<Assignment, 'id' | 'lease'>,
+  event: OnWorker,
+  notes: WorkerNotes,
+): Result<Assignment, NoWorker> {
+  return store.transaction(
+    () =>
+      store.worker(held.id).lease === held.lease
+        ? store.sendWorker(held.id, event, notes)
+        : err(NoWorker.NotHeld),
+    { behavior: 'immediate' },
+  )
 }
 
 function commitClaimSettlementInTx(
   store: AssignmentClaimStore,
   claimed: Assignment,
-  lease: string,
   settleInput: ClaimSettleInput,
 ): ClaimSettleResult {
-  const cur = store.worker(claimed.id)
-  if (cur.status !== 'running') {
-    return { settled: false, assignment: cur, reason: `already_${cur.status}` }
-  }
-  if (cur.lease !== null && cur.lease !== lease) {
-    return { settled: false, assignment: cur, reason: 'lease_mismatch' }
-  }
-  const updated = store.updateWorker(claimed.id, {
-    status: settleInput.status,
-    lease: null,
-    leaseExpiresAt: null,
-    ...(settleInput.outcome !== undefined ? { outcome: settleInput.outcome } : {}),
-    ...(settleInput.attempt !== undefined ? { attempt: settleInput.attempt } : {}),
-    ...(settleInput.checks !== undefined ? { checks: settleInput.checks } : {}),
-    ...(settleInput.approvalParkedAt !== undefined
-      ? { approvalParkedAt: settleInput.approvalParkedAt }
-      : {}),
-  })
-  const stepId = settleInput.stepId !== undefined ? settleInput.stepId : cur.stepId
-  if (stepId && settleInput.stepStatus) {
-    applyPairedStepCoTransition(
-      store,
-      claimed.runId,
-      claimed.id,
-      stepId,
-      settleInput.stepStatus,
-      settleInput.clearStepWorker ?? settleInput.stepStatus === 'ready',
-    )
-  }
+  const { status, outcome } = settleInput
+  const answer = sendAsHolder(
+    store,
+    claimed,
+    LET_GO[status],
+    outcome !== undefined ? { outcome } : {},
+  )
+  if (!answer.ok) return { settled: false, reason: answer.error }
+  const assignment = answer.value
   if (settleInput.eventKind && settleInput.eventMessage) {
     store.event(claimed.runId, settleInput.eventKind, settleInput.eventMessage, {
       assignmentId: claimed.id,
       ...(settleInput.eventDetail ?? {}),
     })
   }
-  return { settled: true, assignment: updated ?? cur }
+  return { settled: true, assignment }
 }
 
 /**
@@ -244,7 +158,7 @@ function commitClaimSettlementInTx(
  * Atomically transitions `assignmentId` to `status: 'running'` with a fresh lease token
  * and budgeted `leaseExpiresAt` from `run-safety-budgets.ts`, emits truncation telemetry
  * if the requested lease was clamped, registers the live `ClaimHandle` in `registry`,
- * and provides idempotent `settle()`, `heartbeat()`, `release()`, and `[Symbol.dispose]()`.
+ * and provides idempotent `settle()`, `release()`, and `[Symbol.dispose]()`.
  */
 export function claimAssignment(
   store: AssignmentClaimStore,
@@ -255,18 +169,16 @@ export function claimAssignment(
     ...(input.leaseMs !== undefined ? { requestedMs: input.leaseMs } : {}),
   })
   const lease = randomUUID()
-  let currentLeaseExpiresAt = Date.now() + leaseBudget.leaseMs
+  const until = Date.now() + leaseBudget.leaseMs
   const claimed = store.transaction(
     () => {
-      // Compare-and-set: only a claimable row (queued/paused/waiting_approval) whose lease is
-      // null or expired may be claimed; never resurrect a terminal row or steal a live lease.
-      const cur = store.worker(input.assignmentId)
-      if (!isClaimableAssignment(cur, Date.now())) return undefined
-      const updated = store.updateWorker(
-        input.assignmentId,
-        buildWorkerClaimPatch(lease, currentLeaseExpiresAt, input),
-      )
-      if (!updated) return undefined
+      const { assignmentId, outcome, approvalParkedAt } = input
+      const answer = store.sendWorker(assignmentId, OnWorker.Start({ lease, until }), {
+        ...(outcome !== undefined ? { outcome } : {}),
+        ...(approvalParkedAt !== undefined ? { approvalParkedAt } : {}),
+      })
+      if (!answer.ok) return null
+      const updated = answer.value
       if (leaseBudget.clamped) {
         store.event(
           input.runId,
@@ -303,47 +215,7 @@ export function claimAssignment(
     },
     assignmentId: claimed.id,
     runId: claimed.runId,
-    phase: claimed.phase,
     lease,
-    get leaseExpiresAt() {
-      return currentLeaseExpiresAt
-    },
-    leaseClamped: leaseBudget.clamped,
-    get isSettled() {
-      return settled
-    },
-    get isReleased() {
-      return released
-    },
-
-    heartbeat(extendMs?: number): Assignment | undefined {
-      if (settled || released) return undefined
-      const budget = resolveAssignmentLeaseBudget(leaseKind, {
-        ...(extendMs !== undefined ? { requestedMs: extendMs } : {}),
-      })
-      const nextExpiry = Date.now() + budget.leaseMs
-      const res = settleOrReport(
-        claimed.runId,
-        'assignment.heartbeat',
-        () =>
-          store.transaction(
-            () => {
-              const cur = store.worker(claimed.id)
-              if (cur.status !== 'running' || cur.lease !== lease) return undefined
-              const next = store.updateWorker(claimed.id, { leaseExpiresAt: nextExpiry })
-              if (next) {
-                currentAssignment = next
-                currentLeaseExpiresAt = nextExpiry
-              }
-              return next
-            },
-            { behavior: 'immediate' },
-          ),
-        reportError,
-        { assignmentId: claimed.id },
-      )
-      return res.ok ? res.value : undefined
-    },
 
     settle(settleInput: ClaimSettleInput): ClaimSettleResult {
       if (settled) {
@@ -355,7 +227,7 @@ export function claimAssignment(
         () =>
           store.transaction(
             () => {
-              const out = commitClaimSettlementInTx(store, claimed, lease, settleInput)
+              const out = commitClaimSettlementInTx(store, claimed, settleInput)
               if (out.settled && out.assignment) currentAssignment = out.assignment
               return out
             },
@@ -365,7 +237,7 @@ export function claimAssignment(
         { assignmentId: claimed.id, targetStatus: settleInput.status },
       )
       // Finalize the handle only once the outcome is durable: a committed settlement, a clean
-      // in-tx race (`already_*` / `lease_mismatch`), or a classified store race. Unclassified
+      // in-tx refusal (ended already, or held by somebody else), or a classified store race. Unclassified
       // (transient) errors leave the handle live + registered so the owner can retry `settle()`.
       if (res.ok || res.race) {
         settled = true
@@ -377,20 +249,16 @@ export function claimAssignment(
         : { settled: false, reason: res.race ?? res.error ?? 'settlement_failed' }
     },
 
-    release(fallbackOutcome?: string): void {
+    release(): void {
       if (released) return
       if (!settled) {
         const status = input.releaseStatus ?? 'failed'
-        const outcome =
-          fallbackOutcome ??
-          input.releaseOutcome ??
-          'Assignment claim released without explicit settlement.'
         handle.settle({
           status,
-          outcome,
-          ...(claimed.phase === 'investigation' && claimed.stepId
-            ? { stepId: claimed.stepId, stepStatus: 'ready', clearStepWorker: true }
-            : {}),
+          // Work that is put back has no end to tell.
+          ...(status === 'queued'
+            ? {}
+            : { outcome: 'Assignment claim released without explicit settlement.' }),
         })
       }
       // Release is final for the owner even if settlement failed: unregister so the orphan

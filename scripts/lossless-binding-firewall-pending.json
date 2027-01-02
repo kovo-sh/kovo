@@ -16,7 +16,6 @@
     "src/server/kernel/oracles/protocol-state-reauth.ts": 1,
     "src/server/kernel/oracles/protocol-state.ts": 1,
     "src/server/kernel/oracles/resource-scoped-rbac.ts": 1,
-    "src/server/kernel/oracles/tenancy-sanitized-subset.ts": 1,
     "src/server/kernel/oracles/timing-dose.ts": 1,
     "src/server/kernel/receipts/composite-receipt-2.ts": 1,
     "src/server/kernel/receipts/proof-receipt-4.ts": 1,
@@ -28,13 +27,12 @@
     "src/server/kernel/support/v8-family-evidence.ts": 2,
     "src/server/nonce-ledger.ts": 1,
     "src/server/proof-kernel/boolean-differential.ts": 1,
-    "src/server/proof-kernel/control-legitimacy.ts": 5,
+    "src/server/proof-kernel/control-legitimacy.ts": 4,
     "src/server/proof-kernel/control-route-template.ts": 1,
     "src/server/proof-kernel/json-leaf-path.ts": 1,
     "src/server/proof-kernel/reflection.ts": 1,
     "src/server/verify/coding-prove/boolean-carrier-guard.ts": 1,
     "src/server/verify/coding-prove/prove-byte-parity.ts": 1,
-    "src/server/verify/coding-prove/prove-explicit-bindings.ts": 1,
     "src/server/verify/coding-prove/prove-explore-state.ts": 3,
     "src/server/verify/coding-prove/prove-explore.ts": 1,
     "src/server/verify/coding-prove/prove-handle-subst.ts": 1,
@@ -47,10 +45,6 @@
     "pending": {
       "src/server/kernel/oracles/identity-binding.ts": 2,
       "src/server/kernel/oracles/protocol-state-mixed-race.ts": 1,
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
-      "src/server/kernel/support/rbac-wire-read-premise.ts": 1,
-      "src/server/kernel/support/rbac-wire-readback.ts": 1,
-      "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
       "src/server/kernel/support/unauth-denial-parity.ts": 2
     }
   },
@@ -58,26 +52,16 @@
     "description": "Shrink-only per-file ratchet of sorted raw URL search-param pairs (rule 10 sorted-query-pairs, QA d3b9c4fcf): sorting raw pairs folds a repeated key into one identity. Build identity keys from parseDecodedQueryPlane (src/server/core/http/decoded-param-plane.ts) and prune with --write-pending.",
     "pending": {
       "src/server/kernel/invariants/crypto-forgery.ts": 1,
-      "src/server/kernel/invariants/victim-setup-idor.ts": 2,
       "src/server/kernel/oracles/family-1.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
-      "src/server/kernel/support/impact-target.ts": 1,
-      "src/server/kernel/support/rbac-wire-soft-denial.ts": 1
+      "src/server/kernel/support/impact-target.ts": 1
     }
   },
   "jsonFirstBody": {
     "description": "Shrink-only per-file ratchet of kernel json-first body identities (rule 12 json-first-body, QA lossy-duplicate-key): `x.json ?? x.text`, boundedCanonicalJson over a parsed field, or a JSON.parse -> serialize identity folds a repeated key last-wins and numbers past 2^53. Key bodies through wireBodyIdentity (src/server/kernel/support/wire-body-identity.ts) and prune with --write-pending.",
     "pending": {
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts": 1,
       "src/server/kernel/invariants/impact-step-binding.ts": 1,
       "src/server/kernel/invariants/state-witness.ts": 1,
-      "src/server/kernel/oracles/boundary-witness.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
-      "src/server/kernel/oracles/self-role-grant.ts": 1,
-      "src/server/kernel/oracles/tenancy-canary-primitives.ts": 2,
-      "src/server/kernel/oracles/tenancy-probe-window.ts": 2,
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
-      "src/server/kernel/support/tenancy-visibility-defaults.ts": 1,
+      "src/server/kernel/oracles/self-grant/planes.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1
     }
   }

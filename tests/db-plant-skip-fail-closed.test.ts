@@ -12,9 +12,9 @@
  *     `kovo-db-plant` stderr line; a healthy plant line stays GREEN / exit 0.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { scanInfraErrors } from '../scripts/lib/infra-error-counters.mts'
@@ -146,6 +146,17 @@ function spawnNode(
   })
 }
 
+/** A container engine that runs nothing: it lists no container and answers no other question. */
+const engineBin = join(dir, 'bin')
+mkdirSync(engineBin)
+const ENGINE = '#!/bin/sh\n[ "$1" = ps ] && exit 0\necho "stand-in engine: $*" >&2\nexit 1\n'
+writeFileSync(join(engineBin, 'docker'), ENGINE, { mode: 0o755 })
+const engineEnv = {
+  PATH: `${engineBin}${delimiter}${process.env.PATH ?? ''}`,
+  DOCKER_HOST: 'unix:///nonexistent/engine.sock',
+  ...{ KOVO_ORG_DOCKER_BIN: '', KOVO_DOCKER_BIN: '' },
+}
+
 const dbPlantAuto = (t: TestContext, expect: boolean, out: string) =>
   spawnNode(
     t,
@@ -159,7 +170,7 @@ const dbPlantAuto = (t: TestContext, expect: boolean, out: string) =>
       out,
       ...(expect ? ['--expect-plant'] : []),
     ],
-    {},
+    engineEnv,
   )
 
 /** The real babysitter around a child printing `lines` and exiting 0 (no LLM: no anomaly ever fires). */

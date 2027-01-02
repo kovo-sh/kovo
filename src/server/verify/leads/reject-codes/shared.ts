@@ -1,6 +1,6 @@
 import type { UniverseIsolationRejectCode } from '../../../kernel/authz/types.ts'
 import type { AbsentRefusalUndecidableReason } from '../../../kernel/fact-graph/types.ts'
-import type { SharedOracleRejectCode } from '../../../kernel/oracles/boundary-witness.ts'
+import type { SharedOracleRejectCode } from '../../../kernel/support/boundary-witness.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 /**
@@ -118,11 +118,16 @@ const KERNEL = {
   // Emitted but unregistered until the kernel emitter was typed: pinned at the runtime default (unknown -> inconclusive).
   canary_ambiguous_mint: 'inconclusive',
   victim_consent_present: 'inconclusive',
+  // Owner-planted read (composite authz): the probe's answer does not provably serve the prose or host canary the owner
+  // planted (withheld, seen earlier, or only an ordinary word). Registered as `inconclusive` (a hard-drop reject class
+  // in `lead-admission.ts`) pending a 0% FP Tier-2 replay of locked-stub clean twins vs one-word TP twins.
+  owner_planted_content_not_served: 'inconclusive',
   // AuthZ kernel universe isolation: a round that is not closed or not a pure address swap proves nothing either way, so
   // no code refutes. Only a ledger the host itself failed to seal is an integrity fault.
   round_ledger_unsealed: 'script_defect',
   round_arms_unbound: 'flash_suppliable',
   in_fork_intervening_mutation: 'flash_suppliable',
+  in_fork_intervening_safe_read: 'flash_suppliable',
   canonical_unlisted_hop: 'flash_suppliable',
   canonical_window_unquiesced: 'flash_suppliable',
   canonical_sibling_control_unproven: 'flash_suppliable',
@@ -135,6 +140,9 @@ const KERNEL = {
   absent_control_custody_invalid: 'flash_suppliable',
   anon_refusal_varying_member_unscoped: 'inconclusive',
   anon_refusal_differs_from_absent: 'inconclusive',
+  // The probe's exact anonymous replay was refused, but not at a time that speaks for the probe (a `403` after a
+  // state-changing probe may be the spent operation's own): a replay sent first may decide it, so nothing is refuted.
+  anon_operation_undetermined: 'flash_suppliable',
 } as const satisfies Record<
   Exclude<
     SharedOracleRejectCode | UniverseIsolationRejectCode | AbsentRefusalUndecidableReason,

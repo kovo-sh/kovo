@@ -21,7 +21,9 @@
  * (`writerOutranked`): the boundary is the second principal. Each seal only vetoes: twin before write before view, the
  * twin the viewer's own visit (same principal), the view's sealed request never carrying the nonce, and writer !=
  * viewer (a credentialed write contradicts the viewer's principal AND both hops are broker-attested personas that
- * contradict; a credential-free write's viewer is a broker-attested persona).
+ * contradict; a credential-free write's viewer is a broker-attested persona). W1-K2: an attested persona writer's viewer
+ * may instead be a broker-attested credential-free visitor (`StoredViewerCustody`), on both the twin and the view.
+ * S2-B: a session cookie the server renewed is its persona's (`sealedPersonaSession`), read as the vault value it descends from.
  * DJ-CBR-1a: a cross-origin message delivery (`delivery: cross_origin_message`, execution `cross_origin_message`): the
  * gate's `messageGate` holds the sealed receipts, and the leaf adds the wire half of sole delivery: the probe load's
  * sealed request (target, `Referer`, body) never carries the nonce, and no other sealed exchange planted it (the
@@ -31,7 +33,9 @@
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { pageOfHttpUrl } from '../../support/browser-page-route.ts'
+import { isPathInputTwin } from '../../support/browser-path-input-twin.ts'
 import { bindEvidence } from '../../support/evidence-binding.ts'
+import { sealedPersonaSession, sharesSealedLineage } from '../../support/evidence-binding-types.ts'
 import {
   exchangeIsPostRedirectGet,
   type CustodyArm,
@@ -39,6 +43,7 @@ import {
 } from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
 import { namedCharRefAt } from '../../../core/http/html-char-refs.ts'
+import { credentialHeaderEntries, hasNoCredential } from '../../support/request-credentials.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import {
   canonicalizeReflectionText,
@@ -114,8 +119,14 @@ const pageOf = (arm: CustodyArm) =>
  * The clean twin renders the probe's page: one origin (bound, `bindEvidence`), one HTTP method and one `pageRoute`
  * (the `:id` fold extended to an id segment with a literal extension: `/f/<uuidA>.svg` and `/f/<uuidB>.svg` are one
  * page; `.svg` vs `.png`, or another directory, are not). An unparseable or non-origin-form target fails closed.
+ * An input in the path itself is one page too when the server sent one document for both values (`isPathInputTwin`).
  */
-function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
+function samePageRoute(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  nonce: string,
+): boolean {
   const a = pageOf(probe)
   const b = pageOf(twin)
   if (a === null || b === null) return false
@@ -128,7 +139,7 @@ function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
     bindEvidence([origin]).bound &&
     probe.fact.method === twin.fact.method &&
     a.origin === b.origin &&
-    a.pathTemplate === b.pathTemplate
+    (a.pathTemplate === b.pathTemplate || isPathInputTwin(p.view, probe, twin, nonce))
   )
 }
 
@@ -355,15 +366,28 @@ function decodedLayers(raw: string): readonly string[] | null {
 }
 
 /**
+ * Custody holds no single reading of the request's header plane: it was never recorded (an empty stand-in, not a request
+ * that sent no header), or a name repeats, so the server may have read another copy.
+ */
+function headerPlaneUnread(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const names = Object.keys(arm.fact.requestHeaders)
+  // An unrecorded plane is unobserved under any name, so an empty one is asked for a name every request sends.
+  return (names.length === 0 ? ['host'] : names).some(name => {
+    const lines = p.view.wireHeaders(arm.ref, 'request', name)
+    return 'kind' in lines || lines.length > 1
+  })
+}
+
+/**
  * The sealed request may carry `nonce` (a5a9, S1-RK7): `requestCarries` sees it (verbatim, percent-decoded or in the
  * decoded JSON tree), or a request plane carries it under a codec the browser or the app may decode on render: any layer
  * of its decode closure (`decodedLayers`: percent, JS / JSON string escapes, HTML references, alone or combined, at any
  * nesting), canonical reflection text included, spells it verbatim, as CSS escapes, or as a Base64 / Base64URL core at
- * any byte alignment (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body or an opaque plane fails
- * closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
+ * any byte alignment (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body, an unread
+ * header plane (`headerPlaneUnread`) or an opaque plane fails closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
  */
 function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: string): boolean {
-  if (requestCarries(p, arm, nonce) === true) return true
+  if (headerPlaneUnread(p, arm) || requestCarries(p, arm, nonce) === true) return true
   const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
   const body = p.view.rawBodyText(arm.ref, 'request')
   if ('kind' in body && body.suffix !== 'envelope_absent') return true
@@ -387,6 +411,8 @@ function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: stri
  * stored write the `reflected` / `dom` label would launder past the privileged-writer veto), unless the host seals it
  * strictly after the probe load as a decoded read (the probe page's own subresource echoing its URL never plants).
  * A request that may carry it under any decoded layer (`requestMayCarry`: an escape, a nested encoding) is such a path.
+ * K1d: the cited writer's own request sealed before the view (`writerPriorRequest`: a retry after a `422`, a draft before
+ * its publish) is that writer's delivery too, so it is no alternate path.
  */
 function nonceDeliveredOffProbe(
   p: FactEvidenceProjection,
@@ -400,16 +426,27 @@ function nonceDeliveredOffProbe(
     const arm = p.arm(fact)
     if (arm === null) return true
     if (!requestMayCarry(p, arm, nonce)) return false
+    if (write !== null && writerPriorRequest(p, probe, write, arm, nonce)) return false
     const op = p.view.decodedOperation(arm.ref)
     const laterRead = op.ok && op.value.isReadOperation
     return !(laterRead && p.view.order(probe.ref, arm.ref) === 'before')
   })
 }
 
+const TWIN_BEFORE_WRITE = need(
+  { kind: 'before', a: 'twin', b: 'write' },
+  'clean_twin_after_sink_write',
+)
+const WRITE_BEFORE_VIEW = need(
+  { kind: 'before', a: 'write', b: 'probe' },
+  'frame_precedes_sink_write',
+)
+/** The sealed order alone: `same` binds neither two credential-free visits nor a renewed cookie (`sameRenewedSession`). */
+const STORED_ORDER = all(TWIN_BEFORE_WRITE, WRITE_BEFORE_VIEW)
 /** 3k3: the clean twin is the viewer's own visit before the write, and the write precedes the executing view. */
 const STORED_VIEW = all(
-  need({ kind: 'before', a: 'twin', b: 'write' }, 'clean_twin_after_sink_write'),
-  need({ kind: 'before', a: 'write', b: 'probe' }, 'frame_precedes_sink_write'),
+  TWIN_BEFORE_WRITE,
+  WRITE_BEFORE_VIEW,
   need({ kind: 'same', a: 'twin', b: 'probe', axis: ['principal'] }, 'clean_twin_not_viewer'),
 )
 /** 3k3: a credentialed writer's principal contradicts the viewer's (a same-principal render is self-XSS). */
@@ -421,7 +458,7 @@ const WRITER_NOT_VIEWER = all(
 )
 const tree = (
   p: FactEvidenceProjection,
-  node: typeof STORED_VIEW | typeof WRITER_NOT_VIEWER,
+  node: typeof STORED_ORDER | typeof STORED_VIEW | typeof WRITER_NOT_VIEWER,
   arms: Readonly<Record<string, string>>,
 ): Discharge | null => {
   const r = evaluateObligationTree(node, p.view, { arms, groups: {} })
@@ -429,14 +466,130 @@ const tree = (
     ? null
     : Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: r })
 }
-/** A broker-attested credentialed persona (never an unbound, jar-only or liveness-ablated hop). */
-const attestedPersona = (f: CustodyArm['fact']): boolean => {
-  const c = f.wireAuthCustody
+/** The broker-attested persona whose session, vault or renewed, the hop rode (`null`: unbound, jar-only or liveness-ablated). */
+const attestedHandle = ({ wireAuthCustody: c }: CustodyArm['fact']): string | null =>
+  c === null || c.hostPersonaBinding.kind === 'unbound' || sealedPersonaSession(c) === null
+    ? null
+    : c.hostPersonaBinding.personaHandle
+/** Every credential atom on the wire is one the persona binding claims: no jar-mixed cookie may be the real principal. */
+const personaAtomsOnly = ({ wireAuthCustody: c }: CustodyArm['fact']): boolean =>
+  c !== null && sealedPersonaSession(c)?.bound.length === c.wireCredentialAtoms.length
+/**
+ * Every credential slot the recorded request shows is one the broker projected: each attested or credential header, each
+ * `Cookie` pair once. A whole `=`-less cookie plane beside a cookie atom is a redaction stand-in (the broker mints no
+ * atom from a nameless cookie); a nameless pair beside others is a credential no atom names.
+ */
+function recordedSlotsProjected(f: CustodyArm['fact'], atoms: ReadonlySet<string>): boolean {
+  const has = (carrier: string, name: string) => atoms.has(JSON.stringify([carrier, name]))
+  const cookieAtom = f.wireAuthCustody?.wireCredentialAtoms.some(a => a.carrier === 'cookie')
+  const entries = credentialHeaderEntries(f).map(([n, v]) => [n.trim().toLowerCase(), v] as const)
+  const names = [...entries.map(([n]) => n), ...f.attestedAuthHeaders]
+  if (!names.every(n => (n === 'cookie' ? cookieAtom === true : has('header', n)))) return false
+  return entries.every(([name, value]) => {
+    if (name !== 'cookie' || !(value.includes('=') || value.includes(';'))) return true
+    const pairs = value.split(';').filter(x => x.trim() !== '')
+    const cookies = pairs.map(x => x.slice(0, Math.max(0, x.indexOf('='))).trim())
+    return new Set(cookies).size === cookies.length && cookies.every(n => has('cookie', n))
+  })
+}
+/**
+ * The persona a writer's hop rode and nothing else (`null`: unproven, so the write may be another principal's): an
+ * attested handle, one value per (carrier, name) slot, only the persona's atoms, and no recorded credential outside them.
+ */
+function soleHandle(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const handle = attestedHandle(arm.fact)
+  const c = arm.fact.wireAuthCustody
+  if (handle === null || c === null) return null
+  const slots = new Set(c.wireCredentialAtoms.map(a => JSON.stringify([a.carrier, a.name])))
+  return slots.size === c.wireCredentialAtoms.length &&
+    personaAtomsOnly(arm.fact) &&
+    !headerPlaneUnread(p, arm) &&
+    recordedSlotsProjected(arm.fact, slots)
+    ? handle
+    : null
+}
+/**
+ * The twin and the view rode one persona session, at least one of them on a cookie the server renewed: the same persona,
+ * vault values, slots, jar and cookie scopes (when both are renewed), and no other credential on either. The wire values
+ * moved, so `same` principal cannot bind them.
+ */
+function sameRenewedSession(p: FactEvidenceProjection, twin: CustodyArm, probe: CustodyArm) {
+  const [a, b] = [twin, probe].map(x =>
+    soleHandle(p, x) === null ? null : sealedPersonaSession(x.fact.wireAuthCustody),
+  )
   return (
-    c !== null &&
-    c.hostPersonaBinding.kind === 'persona' &&
-    c.wireCredentialAtoms.length > 0 &&
-    c.livenessAblatedAtomHmac === null
+    !!a &&
+    !!b &&
+    a.session === b.session &&
+    (a.renewedIn ?? b.renewedIn) !== null &&
+    (a.renewedIn === null || b.renewedIn === null || a.renewedIn === b.renewedIn)
+  )
+}
+/**
+ * No plane names a principal: the broker attests zero credential atoms, no persona, no auth header and none withheld,
+ * and neither the recorded headers nor the host's actor label shows one (an unattested hop is never credential-free).
+ * Callers refuse an unread header plane, which may hide a session cookie: `requestMayCarry` on a view or twin,
+ * `headerPlaneUnread` on a write.
+ */
+const attestedCredentialFree = (f: CustodyArm['fact']): boolean =>
+  f.wireAuthCustody !== null &&
+  f.wireAuthCustody.hostPersonaBinding.kind === 'unbound' &&
+  f.wireAuthCustody.livenessAblatedAtomHmac === null &&
+  f.isAnonymous &&
+  f.attestedAuthHeaders.length === 0 &&
+  hasNoCredential(f)
+
+/** Who the broker attests executed the stored copy: a persona, or a visitor whose requests carried no credential. */
+export type StoredViewerCustody =
+  | { readonly kind: 'attested_persona'; readonly handle: string }
+  | { readonly kind: 'attested_credential_free' }
+
+/**
+ * The view's attested viewer (`null`: none). A credential-free visitor counts only opposite a sole persona writer
+ * (`soleHandle`) and only when the clean twin is credential-free too: beside an anonymous writer it is no second principal.
+ */
+function storedViewerOf(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  write: CustodyArm,
+): StoredViewerCustody | null {
+  const handle = attestedHandle(probe.fact)
+  if (handle !== null) return { kind: 'attested_persona', handle }
+  return soleHandle(p, write) !== null &&
+    attestedCredentialFree(twin.fact) &&
+    attestedCredentialFree(probe.fact)
+    ? { kind: 'attested_credential_free' }
+    : null
+}
+
+/**
+ * K1d: `arm` is the cited writer's own request, sealed strictly before the view. Both hops are broker-attested personas
+ * and one persona (one handle, only that persona's atoms on the wire, sharing no wire atom or vault lineage with the
+ * viewer). An anonymous, unbound or jar-mixed hop, any other persona (a privileged author, the viewer) and an unordered
+ * or later request never qualify. Nor does a request that only may carry the nonce (`requestMayCarry`: an HTML
+ * reference, a CSS escape, an unreadable body): it must be proven.
+ */
+const sharesWireAtom = (a: CustodyArm['fact'], b: CustodyArm['fact']): boolean => {
+  const hb = new Set(b.wireAuthCustody?.wireCredentialAtoms.map(t => t.valueHmac) ?? [])
+  return a.wireAuthCustody?.wireCredentialAtoms.some(t => hb.has(t.valueHmac)) === true
+}
+
+function writerPriorRequest(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  write: CustodyArm,
+  arm: CustodyArm,
+  nonce: string,
+): boolean {
+  const handle = soleHandle(p, arm)
+  return (
+    requestCarries(p, arm, nonce) === true &&
+    p.view.order(arm.ref, probe.ref) === 'before' &&
+    handle !== null &&
+    handle === soleHandle(p, write) &&
+    !sharesWireAtom(arm.fact, probe.fact) &&
+    !sharesSealedLineage(arm.fact.wireAuthCustody, probe.fact.wireAuthCustody)
   )
 }
 
@@ -451,32 +604,41 @@ function storedViewGate(
   if (c.mint.mintedByHost !== true)
     return miss('causal_effect_unwitnessed', 'stored_nonce_not_host_minted')
   if (!writeCommitted(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
-  // a5a9: a render request that may carry the nonce (a reflection, never the stored copy).
-  if (requestMayCarry(p, probe, c.mint.nonce))
-    return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
   const arms = { ...ids, write: write.fact.exchangeId }
-  const order = tree(p, STORED_VIEW, arms)
+  const viewer = storedViewerOf(p, probe, twin, write)
+  const visitor = viewer?.kind === 'attested_credential_free'
+  const orderOnly = visitor || sameRenewedSession(p, twin, probe)
+  const order = tree(p, orderOnly ? STORED_ORDER : STORED_VIEW, arms)
   if (order !== null) return order
-  // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be.
-  const w = write.fact.wireAuthCustody
-  if (w !== null && w.wireCredentialAtoms.length === 0 && w.hostPersonaBinding.kind === 'unbound')
-    return attestedPersona(probe.fact)
-      ? null
-      : miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
+  // a5a9: a render request that may carry the nonce (a reflection, never the stored copy). Judged after `STORED_VIEW`, which names an unrecorded
+  // header plane as the principal it leaves unproven.
+  if (requestMayCarry(p, probe, c.mint.nonce))
+    return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
+  // The writer rode its own persona's credential and the viewer none at all, so the page served the copy to the public.
+  if (visitor) return null
+  const viewerHandle = soleHandle(p, probe)
+  const twinIsViewer = orderOnly || soleHandle(p, twin) === viewerHandle
+  // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be
+  // one persona and nothing else, and the clean twin that persona's own visit (`same` principal compares wire atoms only).
+  if (attestedCredentialFree(write.fact) && !headerPlaneUnread(p, write)) {
+    if (viewerHandle === null)
+      return miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
+    return twinIsViewer ? null : miss('causal_boundary_uncontrolled', 'clean_twin_not_viewer')
+  }
   const distinct = tree(p, WRITER_NOT_VIEWER, { write: arms.write, probe: arms.probe })
   if (distinct !== null) return distinct
-  // Two sessions of one account contradict on atoms yet are one principal: only a wire-attested persona CONTRADICTION
-  // (both hops broker-attested personas, different handles) proves writer != viewer. A bound persona is a self-render;
-  // an unbound / unattested persona on either hop is indistinguishable from one and fails closed.
-  if (!attestedPersona(write.fact) || !attestedPersona(probe.fact))
+  // Two sessions of one account contradict on atoms yet are one principal: only two broker-attested personas with
+  // different handles, and no vault value behind both (a renewed cookie hides its root), prove writer != viewer. An
+  // unbound, unattested or jar-mixed persona on either hop is indistinguishable from a self-render and fails closed.
+  const writerHandle = soleHandle(p, write)
+  if (writerHandle === null || viewerHandle === null)
     return miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
-  const persona = p.view.bind(write.ref, probe.ref, ['persona'], { baseline: null })
-  if (!('kind' in persona))
-    return miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
-  return persona.fact.kind === 'contradicted' && persona.dimension === 'persona'
-    ? null
-    : miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
+  if (!twinIsViewer) return miss('causal_boundary_uncontrolled', 'clean_twin_not_viewer')
+  return writerHandle === viewerHandle ||
+    sharesSealedLineage(write.fact.wireAuthCustody, probe.fact.wireAuthCustody)
+    ? miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
+    : null
 }
 
 /** The sealed load's wire status is a `2xx` (an integer status only: a malformed one never credits). */
@@ -510,8 +672,6 @@ function evaluateBrowserSinkEffect(
   // only be a wire `2xx`. Every other twin is a served page.
   if (!(messageDelivery ? wire2xx(twin) : served(p, twin)))
     return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
-  if (!samePageRoute(probe, twin))
-    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   const sealedWrite =
     write === null
       ? null
@@ -524,7 +684,11 @@ function evaluateBrowserSinkEffect(
   if (requestMayCarry(p, twin, nonce))
     return miss('causal_boundary_uncontrolled', 'clean_twin_load_carries_payload')
   const delivery = deliveryGate(p, probe, twin, write, c)
-  return delivery ?? Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
+  if (delivery !== null) return delivery
+  // Judged last, so this reason names a round whose every other seal held: only the twin's page is unproven.
+  if (!samePageRoute(p, probe, twin, nonce))
+    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
+  return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
 }
 
 /** The sealed write a delivery cites (`unsealed`: a stored delivery naming no fresh sealed arm, or an unknown tag). */

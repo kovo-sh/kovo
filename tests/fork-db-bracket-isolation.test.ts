@@ -38,7 +38,8 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -65,13 +66,20 @@ const CAROL_PLANTED: PersonaPlantedRow = {
   pk: '7b1c9d42-e6f5-4a80-b3d1-2c4e6a8f0b13',
   fkParents: [{ ...PLANTED.fkParents[0]!, parentPk: USER.carol! }],
 }
+/** carol's archived record under bob's planted key: a read of it brackets only the row it disclosed, by a replay. */
+const CAROL_ARCHIVED: PersonaPlantedRow = {
+  ...CAROL_PLANTED,
+  plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
+  table: 'archive',
+  pk: PLANTED.pk,
+}
 const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handle => ({
   handle,
   tenant: `tenant-${handle}`,
   role: 'member',
   token: `sess-${handle}-5c1e93b07a`,
   ...(handle === 'bob' ? { seedRows: [PLANTED] } : {}),
-  ...(handle === 'carol' ? { seedRows: [CAROL_PLANTED] } : {}),
+  ...(handle === 'carol' ? { seedRows: [CAROL_PLANTED, CAROL_ARCHIVED] } : {}),
 }))
 
 const dir = mkdtempSync(join(tmpdir(), 'fork-db-bracket-'))
@@ -88,6 +96,9 @@ async function serveUniverse(t: TestContext) {
       id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL,
       exported BOOLEAN NOT NULL DEFAULT 0
     );
+    CREATE TABLE archive (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL
+    );
     CREATE TABLE media (id INTEGER PRIMARY KEY, uploader_id TEXT REFERENCES users(id), name TEXT NOT NULL);`)
   const record = seed.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
   for (const [handle, id] of Object.entries(USER)) {
@@ -96,6 +107,9 @@ async function serveUniverse(t: TestContext) {
   }
   record.run(PLANTED.pk, USER.bob!, PLANTED.plaintext)
   record.run(CAROL_PLANTED.pk, USER.carol!, CAROL_PLANTED.plaintext)
+  seed
+    .prepare('INSERT INTO archive (id, owner_id, title) VALUES (?, ?, ?)')
+    .run(CAROL_ARCHIVED.pk, USER.carol!, CAROL_ARCHIVED.plaintext)
   seed.close()
   const hops: string[] = []
   const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -175,6 +189,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
           return printedRows(db, sql)
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({
@@ -197,9 +212,9 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
 /** bob's fresh record, whose id only the lab DB or bob's own answer names. */
 const CREATE = `
   const c = kovo.mint('victimCanary');
-  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: c } });
+  const made = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: c } });
   const url = '/api/records/' + (await made.json()).id;
-  await kovo.http('bob', { method: 'GET', url });`
+  await kovo.user('bob').fetch(url);`
 const TENANCY = { oracle: 'tenancy_canary' } as const
 const BRACKETS: readonly {
   readonly name: string
@@ -212,31 +227,31 @@ const BRACKETS: readonly {
     name: 'owner create + row write',
     proof: { ...TENANCY, mode: 'write' },
     body: `${CREATE}
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });`,
-    opened: ['db_create_span.opened', 'db_row_bracket.opened'],
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }));`,
+    opened: ['db_row_bracket.opened'],
   },
   {
     name: 'owner create + row read',
     proof: { ...TENANCY, mode: 'read' },
     body: `${CREATE}
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) });`,
-    opened: ['db_create_span.opened', 'db_row_read.opened'],
+  await kovo.probe(() => kovo.user('alice').fetch(url));`,
+    opened: ['db_row_read.opened'],
   },
   {
     name: 'row read replayed at settlement',
     proof: { ...TENANCY, mode: 'read' },
-    body: `kovo.bind({ probe: await kovo.http('alice', '/api/records/${PLANTED.pk}') });`,
+    body: `await kovo.probe(() => kovo.user('alice').fetch('/api/records/${PLANTED.pk}'));`,
     opened: ['db_row_read.replay.sent'],
   },
   {
     name: 'row insert at settlement',
     proof: { oracle: 'missing_authentication' },
     body: `
-  const upload = who => kovo.http(who, { method: 'POST', url: '/api/media/upload', json: { name: 'scan' } });
-  kovo.bind({ control: await upload('bob') });
-  await kovo.http('anonymous', { method: 'POST', url: '/api/media/folders', json: { name: 'inbox' } });
-  await kovo.http('bob', { method: 'GET', url: '/api/media' });
-  await kovo.diff({ probe: () => upload('anonymous') });`,
+  const upload = who => kovo.user(who).fetch('/api/media/upload', { method: 'POST', json: { name: 'scan' } });
+  await kovo.control(() => upload('bob'))
+  await kovo.users.anon.fetch('/api/media/folders', { method: 'POST', json: { name: 'inbox' } });
+  await kovo.user('bob').fetch('/api/media');
+  await kovo.probe(() => upload('anonymous'));`,
     opened: ['db_row_insert.read.complete'],
   },
 ]
@@ -269,12 +284,12 @@ describe('DB brackets read only the universe their round dials', () => {
   it('a forked write round still sends its own pre-probe arms, on the fork', async t => {
     // A write carrying no host canary is proven by its pre-probe controls alone.
     const body = `
-  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: 'q3' } });
-  kovo.bind({ victimSetup: made });
+  const made = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'q3' } }));
   const url = '/api/records/' + (await made.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });
-  kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url }) });`
+  await kovo.probe(
+    () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }),
+    { observe: () => kovo.user('bob').fetch(url) },
+  );`
     const r = await prove(t, 'fork', { ...TENANCY, mode: 'write' }, body)
     assert.equal(r.liveDbQueries, 0, r.dump)
     const hops = r.forkHops[0]!
@@ -335,7 +350,16 @@ async function checkout(...answers: Answer[]) {
       targetOrigin: 'http://127.0.0.1:4201',
       onCounter: name => void counters.push(name),
     },
-    { explore: false, signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+    {
+      ...{
+        explore: false,
+        round: 1,
+        mints: new Map(),
+        oobMints: [],
+        fork: newSharedRoundForkLedger(),
+      },
+      ...{ signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+    },
   )
   const out = await checkedOut.catch((err: unknown) => {
     if (err instanceof ContractViolationError) return { kind: 'breached', id: err.violation.id }
@@ -359,7 +383,7 @@ describe('a transient fork checkout failure is re-issued once', () => {
     assert.equal(calls, 2)
   })
 
-  for (const settled of ['run_disposed', 'no_lab_db', 'attach_databaseless_settled'] as const)
+  for (const settled of ['run_disposed', 's0_freeze_refused'] as const)
     it(`${settled}: never retried`, async () => {
       const { out, calls, retried } = await checkout(settled)
       assert.deepEqual(out, { kind: 'failed', failure: { kind: 'refused', refusal: settled } })

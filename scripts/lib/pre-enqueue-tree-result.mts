@@ -1,15 +1,26 @@
+import type { SpawnSyncReturns } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { parseShardTestList } from './gate-batch-dispatch.mts'
 import type { preEnqueueTscSkip } from './incremental-tsc.mts'
+import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
+  conclusive,
   gateVerdict,
   inconclusive,
   type InfraVerdict,
   verdictExits,
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
-import type { PreEnqueueFailReason, PreEnqueueResult } from './pre-enqueue-check.mts'
+import type {
+  PreEnqueueFailReason,
+  PreEnqueueResult,
+  PreEnqueueStats,
+} from './pre-enqueue-check.mts'
 import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
+import { slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { suiteCasesField } from './tests-only-failures.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
+import { quoteUntrusted, RESULT_MARKER } from './tests-only-trust.mts'
 
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
@@ -18,7 +29,7 @@ const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-ga
   ): { ok: boolean; missing: string[]; duplicated: string[]; extraneous: string[] }
 }
 
-export const RESULT_MARKER = 'PRE_ENQUEUE_RESULT '
+export { RESULT_MARKER }
 /** `pre-enqueue-check.mts tree`'s exit contract (runPreEnqueueTreeCli): 0 pass, 1 fail; 2 (usage) / 75 name none. */
 export const TREE_CLI_EXITS = verdictExits({ 0: 0, 1: 1 })
 
@@ -90,6 +101,18 @@ export function shardVerdict(
   return result
 }
 
+/** A tests-only machine's result: its text is quoted, and its timings steer nothing. */
+export function fromTestsOnly(r: InfraVerdict<PreEnqueueResult>): InfraVerdict<PreEnqueueResult> {
+  if (r.kind === 'inconclusive') return inconclusive(r.fault, quoteUntrusted(r.detail))
+  const { slowTests: _slow, suites, ...rest } = r.value
+  const rows = suites?.map(s => ({ ...s, reason: quoteUntrusted(s.reason) }))
+  return conclusive({ ...rest, ...(rows ? { suites: rows } : {}) })
+}
+
+/** The files a passing receipt proves; null: it is no pass. */
+export const attestedRan = (r: InfraVerdict<PreEnqueueResult>): string[] | null =>
+  r.kind === 'conclusive' && r.value.ok ? (r.value.ran ?? []) : null
+
 const FAIL_REASONS: readonly string[] = [
   'tsc',
   'fast-test',
@@ -129,6 +152,8 @@ export function parseTreeResult(text: string): PreEnqueueResult | null {
     selection,
     ...(typeof o.sharded === 'number' ? { sharded: o.sharded } : {}),
     ...(phasesMs ? { phasesMs } : {}),
+    ...slowTestsField(o.slowTests),
+    ...suiteCasesField(o.suites),
   }
   if (o.ok === true && typeof o.tsc === 'string') {
     const skipped = typeof o.skipped === 'string' ? { skipped: o.skipped } : {}
@@ -142,4 +167,53 @@ export function parseTreeResult(text: string): PreEnqueueResult | null {
   if (!Array.isArray(failedFiles) || !failedFiles.every(f => typeof f === 'string')) return null
   if (typeof firstError !== 'string') return null
   return { ok: false, reason, detail, failedFiles, firstError, ...stats }
+}
+
+type FanoutStats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
+
+/** The fanout CLI's reply `r` as the check's result; null: no fanout started. An incomplete reply is no verdict. */
+export function fanoutReply(
+  r: SpawnSyncReturns<string>,
+  stats: FanoutStats,
+): InfraVerdict<PreEnqueueResult> | null {
+  // The fanout CLI's only reply exit is 0 (its verdict is the stdout JSON); 1 (a rejected run) names none.
+  const exit = syncGateVerdict(r, 'pre-enqueue fanout', verdictExits({ 0: 'replied' }))
+  if (exit.kind === 'inconclusive') return inconclusive(exit.fault, `${exit.detail}: ${r.stderr}`)
+  let outcome: InfraVerdict<{
+    plan?: unknown
+    result?: Partial<PreEnqueueStats>
+  } | null>
+  try {
+    outcome = JSON.parse(r.stdout) as typeof outcome
+  } catch (err) {
+    return inconclusive('no_verdict', `pre-enqueue fanout returned invalid JSON: ${String(err)}`)
+  }
+  if (outcome?.kind === 'inconclusive' && typeof outcome.detail === 'string') return outcome
+  if (outcome?.kind !== 'conclusive')
+    return inconclusive('no_verdict', 'pre-enqueue fanout returned no outcome')
+  if (outcome.value === null) return null
+  const plan = outcome.value.plan as { tests?: unknown; selection?: unknown } | null | undefined
+  const result = parseTreeResult(JSON.stringify(outcome.value.result))
+  // A red checks step may settle the check before there is a plan.
+  const tests = plan ? parseShardTestList(JSON.stringify(plan.tests), result?.ok === false) : null
+  const { testsBeforePrimaryMs, checksNodeOs, macWaitMs, linuxLeaseMs, extraFiles } =
+    outcome.value.result ?? {}
+  if (
+    !tests ||
+    typeof plan?.selection !== 'string' ||
+    !result ||
+    !result.sharded ||
+    (result.ok && (!result.ran || !verifyExactCover(tests, [result.ran]).ok))
+  )
+    return inconclusive('no_verdict', 'pre-enqueue fanout returned an incomplete result')
+  return conclusive({
+    ...result,
+    ...stats(tests.length, 0, plan.selection),
+    sharded: result.sharded,
+    ...(testsBeforePrimaryMs === undefined ? {} : { testsBeforePrimaryMs }),
+    ...(checksNodeOs === undefined ? {} : { checksNodeOs }),
+    ...(macWaitMs === undefined ? {} : { macWaitMs }),
+    ...(linuxLeaseMs === undefined ? {} : { linuxLeaseMs }),
+    ...(extraFiles === undefined ? {} : { extraFiles }),
+  })
 }

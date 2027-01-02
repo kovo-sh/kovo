@@ -7,6 +7,7 @@
  *   a declared body, TLS bytes) is refused with no byte forwarded.
  * - `Sec-WebSocket-Extensions` is dropped from the upgrade, so no compressed frame can be negotiated; a `101` that names
  *   one anyway, or a subprotocol nobody offered, is no upgrade.
+ * - The host's own marker cookies are taken out of its `Cookie`, which is otherwise forwarded as it came.
  * - Client bytes sent early are held until the target answers `101` with the `Sec-WebSocket-Accept` of this key; a target
  *   that never upgraded gets no further client byte.
  * - A data message is judged whole, after its fragments are joined, and only then are its frames forwarded unchanged. A
@@ -25,6 +26,7 @@ import {
   type WsSocketProtocol,
 } from '../../protocol/ws-client-message-proof.ts'
 import type { LoopbackForwardHop } from './gateway-types.ts'
+import { withoutHostMarkers } from './host-marker-cookies.ts'
 import {
   BLOCK_END,
   isWebSocketKey,
@@ -70,7 +72,7 @@ interface Upgrade {
   readonly key: string
   /** The subprotocols the client offers. */
   readonly offered: readonly string[]
-  /** The upgrade as the target receives it: the client's own block without its extension offer. */
+  /** The upgrade as the target receives it: the client's own block without its extension offer and the host's cookies. */
   readonly forwarded: Buffer
 }
 
@@ -104,9 +106,14 @@ function upgradeOf(text: string, authority: string): Upgrade {
   )
     return refuse('the upgrade names another host than the tunnel')
   const [requestLine, ...lines] = text.split('\r\n')
-  const kept = lines.filter(
-    line => line.slice(0, line.indexOf(':')).toLowerCase() !== 'sec-websocket-extensions',
-  )
+  const kept = lines.flatMap(line => {
+    const colon = line.indexOf(':')
+    const name = line.slice(0, colon).toLowerCase()
+    if (name === 'sec-websocket-extensions') return []
+    if (name !== 'cookie') return [line]
+    const cookie = withoutHostMarkers(line.slice(colon + 1).trim())
+    return cookie === null ? [] : [`${line.slice(0, colon)}: ${cookie}`]
+  })
   const forwarded = Buffer.from([requestLine, ...kept].join('\r\n') + BLOCK_END, 'latin1')
   const offered = valuesOf(block, 'sec-websocket-protocol').flatMap(v => v.split(','))
   return { url: new URL(raw), key, offered: offered.map(token => token.trim()), forwarded }
@@ -205,99 +212,154 @@ function clientFrameOf(bytes: Buffer): ClientFrame | null {
   return { fin, opcode, payload, raw: bytes.subarray(0, end) }
 }
 
+/** What the client may send next; `pending` is what it sent that completes no block or frame yet. */
+type ReadingClient =
+  | { readonly kind: 'opening'; readonly pending: Buffer }
+  /** Its upgrade was sent on; the next byte waits for the answer. */
+  | { readonly kind: 'asked'; readonly pending: Buffer; readonly upgradeUrl: URL }
+  | {
+      readonly kind: 'between_messages'
+      readonly pending: Buffer
+      readonly socket: WsSocketProtocol
+    }
+  | {
+      readonly kind: 'in_message'
+      readonly pending: Buffer
+      readonly socket: WsSocketProtocol
+      readonly fragments: readonly ClientFrame[]
+    }
+  /** It sent its close frame; no frame may follow. */
+  | { readonly kind: 'closed'; readonly pending: Buffer }
+type ClientPhase = ReadingClient | { readonly kind: 'refused' }
+
+/** What the target's bytes mean: before the upgrade they answer nothing, and only the first answer counts. */
+type TargetPhase =
+  | { readonly kind: 'unasked' }
+  | { readonly kind: 'asked'; readonly upgrade: Upgrade; readonly answer: Buffer }
+  | { readonly kind: 'settled' }
+
 /** Relay one connected plaintext tunnel through its gate; returns at once, the socket events drive it. */
 export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
   const { client, target, authority, tap, admit } = tunnel
-  let pending = Buffer.alloc(0)
-  let upgrade: Upgrade | null = null
-  let answer = Buffer.alloc(0)
-  let fragments: ClientFrame[] = []
-  let ended = false
+  let clientPhase: ClientPhase = { kind: 'opening', pending: Buffer.alloc(0) }
+  let targetPhase: TargetPhase = { kind: 'unasked' }
+  // What the client's direction waits for; a target that closes after this point settles it too.
   const { promise: upgraded, resolve: settleUpgrade } = Promise.withResolvers<UpgradeAnswer>()
-  let answered = false
 
   const forward = (bytes: Buffer): Promise<void> =>
     new Promise(resolve => void target.write(bytes, () => resolve()))
 
-  const onFrame = async (frame: ClientFrame, socket: WsSocketProtocol): Promise<void> => {
-    if (ended) refuse('a frame follows the close frame')
+  const afterFrame = async (
+    phase: Extract<ReadingClient, { kind: 'between_messages' | 'in_message' | 'closed' }>,
+    frame: ClientFrame,
+  ): Promise<ReadingClient> => {
+    const pending = phase.pending.subarray(frame.raw.byteLength)
+    if (phase.kind === 'closed') return refuse('a frame follows the close frame')
     if (frame.opcode >= OP.close) {
-      ended = frame.opcode === OP.close
-      return forward(frame.raw)
+      await forward(frame.raw)
+      return frame.opcode === OP.close ? { kind: 'closed', pending } : { ...phase, pending }
     }
-    if ((frame.opcode === OP.continuation) !== fragments.length > 0)
+    if ((frame.opcode === OP.continuation) !== (phase.kind === 'in_message'))
       refuse('a fragment is out of order')
-    fragments.push(frame)
+    const { socket } = phase
+    const fragments = phase.kind === 'in_message' ? [...phase.fragments, frame] : [frame]
     const size = fragments.reduce((total, { payload }) => total + payload.byteLength, 0)
     if (size > MESSAGE_MAX_BYTES) refuse('a client message is too large to read whole')
-    if (!frame.fin) return
-    const message = fragments
-    fragments = []
+    if (!frame.fin) return { kind: 'in_message', pending, socket, fragments }
     await admit({
       kind: 'ws_c2s_frame',
       ...socket,
-      opcode: message[0]!.opcode === OP.text ? 'text' : 'binary',
-      payload: Buffer.concat(message.map(({ payload }) => payload)),
+      opcode: fragments[0]!.opcode === OP.text ? 'text' : 'binary',
+      payload: Buffer.concat(fragments.map(({ payload }) => payload)),
     })
-    await forward(Buffer.concat(message.map(({ raw }) => raw)))
+    await forward(Buffer.concat(fragments.map(({ raw }) => raw)))
+    return { kind: 'between_messages', pending, socket }
+  }
+
+  /** The phase after the next block or frame of `phase.pending`, or `more` while it completes none. */
+  const advance = async (phase: ReadingClient): Promise<ReadingClient | 'more'> => {
+    const { pending } = phase
+    switch (phase.kind) {
+      case 'opening': {
+        const end = pending.indexOf(BLOCK_END)
+        if ((end < 0 ? pending.byteLength : end) > WS_HANDSHAKE_HEADER_MAX_BYTES)
+          refuse('its first block is too large')
+        if (end < 0) return 'more'
+        const upgrade = upgradeOf(pending.toString('latin1', 0, end), authority)
+        await admit({ kind: 'ws_upgrade', url: upgrade.url })
+        const rest = end + BLOCK_END.length
+        tap?.fromClient(pending.subarray(0, rest))
+        // A target that spoke or closed before this moment has already answered: not an upgrade.
+        if (targetPhase.kind === 'unasked')
+          targetPhase = { kind: 'asked', upgrade, answer: Buffer.alloc(0) }
+        await forward(upgrade.forwarded)
+        return { kind: 'asked', pending: pending.subarray(rest), upgradeUrl: upgrade.url }
+      }
+      case 'asked': {
+        if (pending.byteLength === 0) return 'more'
+        const handshake = await upgraded
+        if (handshake.kind === 'refused') return refuse(handshake.reason)
+        const { negotiatedSubprotocol } = handshake
+        const socket = { upgradeUrl: phase.upgradeUrl, negotiatedSubprotocol }
+        return { kind: 'between_messages', pending, socket }
+      }
+      case 'between_messages':
+      case 'in_message':
+      case 'closed': {
+        const frame = clientFrameOf(pending)
+        return frame === null ? 'more' : afterFrame(phase, frame)
+      }
+      default:
+        return assertNever(phase, 'ReadingClient')
+    }
   }
 
   const consume = async (chunk: Buffer): Promise<void> => {
-    pending = Buffer.concat([pending, chunk])
-    if (upgrade === null) {
-      const end = pending.indexOf(BLOCK_END)
-      if (
-        end > WS_HANDSHAKE_HEADER_MAX_BYTES ||
-        (end < 0 && pending.byteLength > WS_HANDSHAKE_HEADER_MAX_BYTES)
-      )
-        refuse('its first block is too large')
-      if (end < 0) return
-      const parsed = upgradeOf(pending.toString('latin1', 0, end), authority)
-      await admit({ kind: 'ws_upgrade', url: parsed.url })
-      tap?.fromClient(pending.subarray(0, end + BLOCK_END.length))
-      pending = pending.subarray(end + BLOCK_END.length)
-      upgrade = parsed
-      await forward(parsed.forwarded)
-    }
-    if (pending.byteLength === 0) return
-    const handshake = await upgraded
-    if (handshake.kind === 'refused') return refuse(handshake.reason)
-    const { negotiatedSubprotocol } = handshake
-    const socket = { upgradeUrl: upgrade.url, negotiatedSubprotocol }
-    for (let frame = clientFrameOf(pending); frame !== null; frame = clientFrameOf(pending)) {
-      pending = pending.subarray(frame.raw.byteLength)
-      await onFrame(frame, socket)
+    if (clientPhase.kind === 'refused') return
+    const pending = Buffer.concat([clientPhase.pending, chunk])
+    let next: ReadingClient | 'more' = { ...clientPhase, pending }
+    while (next !== 'more') {
+      clientPhase = next
+      next = await advance(next)
     }
   }
 
-  let live = true
+  // The queue of judgements: one chunk at a time, so only its running entry moves `clientPhase`.
   let work = Promise.resolve()
   const feed = (chunk: Buffer): void => {
     client.pause()
     work = work
-      .then(() => (live ? consume(chunk) : undefined))
+      .then(() => consume(chunk))
       .then(
         () => void client.resume(),
         (err: unknown) => {
-          if (live) tunnel.onRefused(err instanceof Error ? err.message : String(err))
-          live = false
+          tunnel.onRefused(err instanceof Error ? err.message : String(err))
+          clientPhase = { kind: 'refused' }
         },
       )
   }
 
   const settle = (given: UpgradeAnswer): void => {
-    answered = true
-    answer = Buffer.alloc(0)
+    targetPhase = { kind: 'settled' }
     settleUpgrade(given)
   }
   target.on('data', (chunk: Buffer) => {
     tap?.fromTarget(chunk)
-    if (answered) return
-    // Bytes before this tunnel's own upgrade answer nothing.
-    if (upgrade === null) return settle(REFUSED)
-    answer = Buffer.concat([answer, chunk])
-    const given = upgradedBy(answer, upgrade)
-    if (given !== 'more') settle(given)
+    switch (targetPhase.kind) {
+      case 'unasked':
+        return settle(REFUSED)
+      case 'asked': {
+        const answer = Buffer.concat([targetPhase.answer, chunk])
+        const given = upgradedBy(answer, targetPhase.upgrade)
+        if (given !== 'more') return settle(given)
+        targetPhase = { ...targetPhase, answer }
+        return
+      }
+      case 'settled':
+        return
+      default:
+        return assertNever(targetPhase, 'TargetPhase')
+    }
   })
   target.once('close', () => settle(REFUSED))
   target.pipe(client)

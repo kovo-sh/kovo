@@ -5,8 +5,9 @@
   "description": "P48 rejecting pin. A principal_b read was refused with a complete 403 whose body names the digit-free mixed-case handle kXpmqrlwzt, which its request never sent. The principal_a probe carries it. A refusal issues every token of its response, so the read must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-foreign-fork.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-foreign-fork.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

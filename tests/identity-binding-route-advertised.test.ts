@@ -1,11 +1,13 @@
 /**
  * Identity-binding route contract (Council c80 S-B; <1s, $0): `identity_binding` is an advertised
- * `auth_state_machine` mode with the `identity_binding` / `password_recovery` route aliases, and the registry's
+ * `auth_state_machine` mode with the `identity_binding` route alias, and the registry's
  * explicit mode is the ONE path into the identity-binding kernel: a plain `auth_state_machine` round carrying a
  * foreign victim canary no longer side-doors into it. `c80-authenticated-self-reset-s1-fp` pins that an owner's own
  * password recovery (the self-read returns the owner's own canary) never confirms, through the kernel and through
- * both advertised routes.
+ * both advertised routes. S3-G retired the `password_recovery` alias: a recovery hands over an account
+ * (`prove-auth-jar-takeover.ts`), so that name selects no identity-binding claim.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -118,6 +120,7 @@ function roundOf(c: IdentityBindingCase): { core: ProveHostCore; state: RoundSta
   } as unknown as ProveHostCore
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: c.claim.canary }]
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
@@ -136,6 +139,7 @@ function settle(
   const { core, state } = roundOf(c)
   const counters: string[] = []
   const r = settleAuthStateMachine({
+    prepared: { kind: 'transcript' },
     envelope: sealRoundEnvelope(core, state),
     core: { ...core, onCounter: (n: string) => counters.push(n) },
     state,
@@ -152,8 +156,10 @@ const receiptOracle = (r: { readonly receipt?: Readonly<Record<string, unknown>>
   r.receipt?.['oracle']
 
 describe('c80 S-B: identity_binding is an advertised auth_state_machine mode', () => {
-  test('identity_binding and password_recovery resolve to the auth_state_machine route', () => {
-    for (const name of ['identity_binding', 'password_recovery', ' Password_Recovery ']) {
+  test('identity_binding resolves to the auth_state_machine route, password_recovery to none', () => {
+    for (const name of ['password_recovery', ' Password_Recovery ', 'password_reset'])
+      assert.equal(resolveOracleRoute(name), null, name)
+    for (const name of ['identity_binding', ' Identity_Binding ']) {
       const route = resolveOracleRoute(name)
       assert.notEqual(route, null, name)
       assert.equal(route?.canonical, 'auth_state_machine', name)
@@ -194,8 +200,6 @@ describe(`c80 S-B: ${CASE_ID}`, () => {
   test('settlement: every advertised route rejects the owner self-reset cleanly (never refuted)', () => {
     for (const input of [
       { oracle: 'identity_binding' },
-      { oracle: 'password_recovery' },
-      { oracle: 'password_reset' },
       { oracle: 'auth_state_machine', mode: 'identity_binding' },
     ]) {
       const { r, counters } = settle(SELF_RESET, input)
@@ -207,7 +211,10 @@ describe(`c80 S-B: ${CASE_ID}`, () => {
   })
 
   test('settlement: the foreign-binding twin confirms through the identity_binding kernel', () => {
-    for (const input of [{ oracle: 'identity_binding' }, { oracle: 'password_recovery' }]) {
+    for (const input of [
+      { oracle: 'identity_binding' },
+      { oracle: 'auth_state_machine', mode: 'identity_binding' },
+    ]) {
       const { r, counters } = settle(FOREIGN_TWIN, input)
       assert.equal(r.confirmed, true, JSON.stringify(r))
       assert.equal(receiptOracle(r), 'identity_binding')
@@ -221,7 +228,7 @@ describe(`c80 S-B: ${CASE_ID}`, () => {
   test('the hidden side door is gone: a state_transition round never reaches the identity-binding kernel', () => {
     for (const input of [
       { oracle: 'auth_state_machine', mode: 'state_transition' },
-      { oracle: 'password_recovery', mode: 'state_transition' },
+      { oracle: 'identity_binding', mode: 'state_transition' },
       { oracle: 'auth_state_machine' },
     ]) {
       const { r, counters } = settle(FOREIGN_TWIN, input)

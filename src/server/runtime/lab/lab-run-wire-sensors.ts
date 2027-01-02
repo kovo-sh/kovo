@@ -243,6 +243,11 @@ export class LabRunWireSensors {
     return { kind: 'fork_sinkhole', spec: { sensorDir, image, user, portability, emit } }
   }
 
+  /** The bridge address the run's sinkhole answers every foreign name with (`undefined`: none armed). */
+  sinkholeIpFor(runId: string): LabBridgeIpv4 | undefined {
+    return this.#runs.get(runId)?.sinkholeIp
+  }
+
   /**
    * The tap containers fronting a DB container known by any of `dbNames` (its engine-attested names): each answers
    * the DB service's aliases and forwards to it, so a fork must pin them away from the live DB too.

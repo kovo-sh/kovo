@@ -26,6 +26,8 @@ import type {
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest, CausalProofFacadeResult } from '../../kernel/index.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   type CausalArming,
@@ -34,10 +36,18 @@ import {
   unarmed,
 } from './causal/producer-kit.ts'
 import { hostMsLedger } from './prove-causal-blind-exec-producer.ts'
-import { roundFactExchanges } from './prove-fact-exchange-views.ts'
+import { type BrowserArmReceiptOf, NO_BROWSER_RECEIPT } from './prove-diff.ts'
+import { hostVisitFactExchange, roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { projectKernelExchange } from './prove-prior-run-grants.ts'
+import {
+  type CleanTwinFiredGapFacts,
+  type ProbeSilenceFacts,
+  type StoredTwinParityDrift,
+  withRejectFacts,
+} from './prove-reject-facts-types.ts'
+import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
   RoundExecutionResult,
@@ -62,6 +72,8 @@ export interface CausalAttestedNavigation {
   readonly bindingInstalled: boolean
   /** Host-computed: the navigation request itself (URL incl. fragment, body, headers) carried the sink nonce. */
   readonly carriesNonce: boolean
+  /** Every URL the navigation committed, fragments included ({@link BrowserAttestationRecord.committedUrls}). */
+  readonly committedUrls: BrowserAttestationRecord['committedUrls']
   /**
    * `HostExecutionAttestor.snapshot()` taken when the navigation settled, re-derived from its record: refused armed-nonce
    * calls are not split out there, so every rejected call counts as an invocation ({@link invokingCalls}).
@@ -173,6 +185,7 @@ function sinkNavigationOf(
     bindingInstalled: nav.bindingInstalled,
     bindingInvoked: invokingCalls(nav) > 0,
     carriesNonce: nav.carriesNonce,
+    committedUrls: nav.committedUrls,
     witnesses: witnessed
       ? callbacks.map(c => ({
           context: witnessChannelOf(c.channel, nonce),
@@ -236,6 +249,58 @@ export function buildBrowserExecCausalRequest(
   }
 }
 
+/**
+ * The receipt of a round's browser-execution arms (`none`: the round minted no sink nonce, or the arm sent anything
+ * else). The nonce's ONE planting write, beside page hops that render it, is the arm's request; page visits alone are
+ * their first page read, the document. A page's own write that carries no nonce (an app POSTing while it hydrates) is
+ * background and names nothing. A second nonce-carrying write, or any script request beside the plant or the visit,
+ * stays with the causal slot resolver.
+ */
+export function browserExecArmReceiptOf(
+  state: Pick<RoundState, 'browserExecNonces'>,
+): BrowserArmReceiptOf {
+  return (recorded, pageHopIds) => {
+    const nonces = new Set(state.browserExecNonces.map(m => m.handle))
+    if (nonces.size === 0) return NO_BROWSER_RECEIPT
+    const isPlant = (e: RecordedProveExchange): boolean =>
+      !isReplaySafeReadMethod(e.method) && e.usedHandles.some(h => nonces.has(h))
+    const rest = recorded.filter(e => !pageHopIds.has(e.exchangeId) || isPlant(e))
+    const [write, ...others] = rest
+    if (write === undefined) {
+      const exchange = recorded.find(e => isReplaySafeReadMethod(e.method))
+      return exchange === undefined ? NO_BROWSER_RECEIPT : { kind: 'visit', exchange }
+    }
+    return others.length === 0 && isPlant(write)
+      ? { kind: 'plant', exchange: write }
+      : NO_BROWSER_RECEIPT
+  }
+}
+
+/**
+ * Host facts of a clean twin whose binding fired: the control's sealed document load, whether it followed the planting
+ * write, and whether it loaded the probe's own document. `null`: the twin stayed silent (or its load was never sealed).
+ */
+export function cleanTwinFiredGapOf(
+  round: Pick<BrowserExecCausalHostRound, 'probe' | 'twin' | 'write' | 'ledger'>,
+): CleanTwinFiredGapFacts | null {
+  const { probe, twin, write, ledger } = round
+  if (twin === null || twin.attestation.callbackCount === 0) return null
+  const rowOf = (id: string | null) => ledger.find(r => r.exchangeId === id)
+  const urlOf = (r: RawFactExchangeInput | undefined) =>
+    r === undefined ? null : `${r.origin ?? ''}${r.pathAndQuery ?? r.route ?? ''}`
+  const [control, probed] = [rowOf(twin.frameLoad), rowOf(probe.frameLoad)]
+  const controlUrl = urlOf(control)
+  if (control === undefined || controlUrl === null) return null
+  const planted = rowOf(write?.exchangeId ?? null)
+  return {
+    kind: 'clean_twin_fired_gap',
+    controlUrl,
+    controlSeq: control.seq,
+    afterWrite: planted !== undefined && planted.seq < control.seq,
+    sameRecord: controlUrl === urlOf(probed),
+  }
+}
+
 /** The sealed exchange id of a recorded navigation's WireTap top-level document load (`null`: none recorded). */
 export const sealedDocumentLoadOf = (rec: BrowserAttestationRecord): string | null =>
   rec.documentLoad?.hops.at(-1)?.exchangeId ?? null
@@ -268,7 +333,7 @@ export function hostBrowserExecCausalPort(core: ProveHostCore): BrowserExecCausa
         ...round,
         ...loads.flatMap(id => {
           const f = factLog.getExchange(id)
-          return f === undefined ? [] : [projectKernelExchange(f).raw]
+          return f === undefined ? [] : [hostVisitFactExchange(f)]
         }),
       ].flatMap(r => {
         const seq = factLog.getExchange(r.exchangeId)?.seq
@@ -296,23 +361,41 @@ export type SealedBrowserExecRound =
       readonly receipt: Readonly<Record<string, unknown>>
       /** Raw host facts for a kernel reason (`null`: none). */
       readonly reasonFacts: (reason: string) => string | null
+      /** What is wrong with the clean twin: it fired ({@link cleanTwinFiredGapOf}), or shows another route than the probe. */
+      readonly twinGap: CleanTwinFiredGapFacts | StoredTwinParityDrift | null
+      /** Whether the settled probe page rendered the nonce as live markup: what an uninvoked binding says of the sink. */
+      readonly nonceReflection: NonceReflection
     }
+
+/** The typed fact beside a `binding_not_invoked` reject (`null`: another verdict, or the host never read the markup). */
+function probeSilenceOf(
+  result: RoundExecutionResult,
+  reflection: NonceReflection,
+): ProbeSilenceFacts | null {
+  return result.confirmed ||
+    result.reasonCode !== BINDING_NOT_INVOKED ||
+    reflection === 'unattested'
+    ? null
+    : { kind: 'probe_silence', renderedMarkupCarriesNonce: reflection === 'live_markup' }
+}
 
 /** Settle a sealed round (pure): its pre-kernel result, or the kernel's evaluation of its request relayed verbatim. */
 export function settleSealedBrowserExec(
   sealed: SealedBrowserExecRound,
-  evaluate: (request: BrowserExecCausalRequest) => CausalProofFacadeResult,
+  evaluate: (
+    request: BrowserExecCausalRequest,
+    nonceReflection: NonceReflection,
+  ) => CausalProofFacadeResult,
 ): RoundExecutionResult {
   switch (sealed.kind) {
     case 'settled':
       return sealed.result
-    case 'armed':
-      return relayBrowserExecCausal(
-        evaluate(sealed.request),
-        sealed.path,
-        sealed.receipt,
-        sealed.reasonFacts,
-      )
+    case 'armed': {
+      const { path, receipt, reasonFacts, nonceReflection } = sealed
+      const verdict = evaluate(sealed.request, nonceReflection)
+      const result = relayBrowserExecCausal(verdict, path, receipt, reasonFacts)
+      return withRejectFacts(result, sealed.twinGap ?? probeSilenceOf(result, nonceReflection))
+    }
     default:
       return assertNever(sealed)
   }

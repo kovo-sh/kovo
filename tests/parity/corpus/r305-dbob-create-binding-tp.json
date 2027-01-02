@@ -1,13 +1,12 @@
 {
   "id": "r305-dbob-create-binding-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-dbob-create-binding",
-  "description": "DB-BINDING S1 clean-twin fuzzer TP seed. The tenant-a owner submits a server-rendered form (`POST /notes`, canary in the form body) answered `303 Location: /notes`, a silent create naming no id on the wire. The host seals a `db_create_span`: signed DB reads before and after the create and before the probe, on one epoch, catalog and ownership digest, broker-quiesced. The canary locates ONE fresh `notes` row (4821, absent before the create, owned by the create sender), so the span binds 4821 to the owner create, and tenant-b's `GET /notes/4821` serving the canary confirms. `scripts/lib/clean-twin-corpus-seeds.mts` feeds this capsule to the clean-twin fuzzer as its DB-plane seed (every Family M `clean-twin-mutators-dbrow.mts` arm rewrites it into a rejecting clean twin). Its rejecting twins: `r305-dj-db-create-binding-concurrent-row-fp` and `r305-dbob-{a..e}-*-fp`.",
+  "description": "DB-BINDING S1 clean-twin fuzzer TP seed. The tenant-a owner submits a server-rendered form (`POST /notes`, canary in the form body) answered `303 Location: /notes`, a silent create naming no id on the wire. The host seals a `db_create_span`: signed DB reads before and after the create and before the probe, on one epoch, catalog and ownership digest, broker-quiesced. The canary locates ONE fresh `notes` row (4821, absent before the create, owned by the create sender), so the span binds 4821 to the owner create, and tenant-b's `GET /notes/4821` serving the canary confirms. `scripts/lib/clean-twin-corpus-seeds.mts` feeds this capsule to the clean-twin fuzzer as its DB-plane seed (every Family M `clean-twin-mutators-dbrow.mts` arm rewrites it into a rejecting clean twin). Its rejecting twins: `r305-dj-db-create-binding-concurrent-row-fp` and `r305-dbob-{a..e}-*-fp`. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
-      "src/server/kernel/support/tenancy-db-create-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

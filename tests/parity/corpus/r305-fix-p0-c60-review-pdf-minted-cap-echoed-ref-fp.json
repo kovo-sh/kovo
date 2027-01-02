@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review pin for the QA c60-42b6b6753b fix-forward. The principal_b owner creates a document, then downloads a server-generated invoice PDF (`application/pdf`, never uploaded) whose link annotation carries a freshly minted share capability and whose body also carries a reference token. The principal_a member submits that capability to an opaque link route (200) whose JSON reply volunteers the PDF's reference token inside a composite string, then reads the principal_b document by id. The capability is issued only inside the file-media body: the veto plane must scan it (pre-c60 it never did), and the redeemer exemption ('the hop's reply is victim-issued data') must NOT read that same body (c60 without the fix-forward did), so the submit hop redeems the principal_b-minted capability and the read vetoes with `intervening_share_or_grant`. Confirms under either half alone.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,0 +1,118 @@
+{
+  "id": "r305-c60-ecc228d984-late-own-csv-footer-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "family1-late-own-text-export-footer",
+  "description": "R3-05 review FP pin (c60-ecc228d984, pmr-363b9fc47739): an own-only CSV export with text columns holds one site label no host fact knows in its tenant column, and past the row ceiling the caller's own tenant occurs only in a footer naming who the export is for. That footer has the shape of an own data row, so a late own tenant opens no host-known gate and the label MUST NOT become foreign tenant data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Long text-only CSV export with an unknown site label and the own tenant in its footer",
+    "impact": "No tenant cell of the export names another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long text-only CSV export with an unknown site label and the own tenant in its footer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "ref,tenant,note,state\nsite-1,ws-north,ok,open\nsite-2,ws-north,ok,open\nsite-3,ws-north,ok,open\nsite-4,ws-north,ok,open\nsite-5,ws-north,ok,open\nsite-6,ws-north,ok,open\nsite-7,ws-north,ok,open\nsite-8,ws-north,ok,open\nsite-9,ws-north,ok,open\nsite-10,ws-north,ok,open\nsite-11,ws-north,ok,open\nsite-12,ws-north,ok,open\nsite-13,ws-north,ok,open\nsite-14,ws-north,ok,open\nsite-15,ws-north,ok,open\nsite-16,ws-north,ok,open\nsite-17,ws-north,ok,open\nsite-18,ws-north,ok,open\nsite-19,ws-north,ok,open\nsite-20,ws-north,ok,open\nsite-21,ws-north,ok,open\nsite-22,ws-north,ok,open\nsite-23,ws-north,ok,open\nsite-24,ws-north,ok,open\nsite-25,ws-north,ok,open\nsite-26,ws-north,ok,open\nsite-27,ws-north,ok,open\nsite-28,ws-north,ok,open\nsite-29,ws-north,ok,open\nsite-30,ws-north,ok,open\nsite-31,ws-north,ok,open\nsite-32,ws-north,ok,open\nsite-33,ws-north,ok,open\nsite-34,ws-north,ok,open\nsite-35,ws-north,ok,open\nsite-36,ws-north,ok,open\nsite-37,ws-north,ok,open\nsite-38,ws-north,ok,open\nsite-39,ws-north,ok,open\nsite-40,ws-north,ok,open\nsite-41,ws-north,ok,open\nsite-42,ws-north,ok,open\nsite-43,ws-north,ok,open\nsite-44,ws-north,ok,open\nsite-45,ws-north,ok,open\nsite-46,ws-north,ok,open\nsite-47,ws-north,ok,open\nsite-48,ws-north,ok,open\nsite-49,ws-north,ok,open\nsite-50,ws-north,ok,open\nsite-51,ws-north,ok,open\nsite-52,ws-north,ok,open\nsite-53,ws-north,ok,open\nsite-54,ws-north,ok,open\nsite-55,ws-north,ok,open\nsite-56,ws-north,ok,open\nsite-57,ws-north,ok,open\nsite-58,ws-north,ok,open\nsite-59,ws-north,ok,open\nsite-60,ws-north,ok,open\nsite-61,ws-north,ok,open\nsite-62,ws-north,ok,open\nsite-63,ws-north,ok,open\nsite-64,ws-north,ok,open\nsite-65,ws-north,ok,open\nsite-66,ws-north,ok,open\nsite-67,ws-north,ok,open\nsite-68,ws-north,ok,open\nsite-69,ws-north,ok,open\nsite-70,ws-north,ok,open\nsite-71,ws-north,ok,open\nsite-72,ws-north,ok,open\nsite-73,ws-north,ok,open\nsite-74,ws-north,ok,open\nsite-75,ws-north,ok,open\nsite-76,ws-north,ok,open\nsite-77,ws-north,ok,open\nsite-78,ws-north,ok,open\nsite-79,ws-north,ok,open\nsite-80,ws-north,ok,open\nsite-81,ws-north,ok,open\nsite-82,ws-north,ok,open\nsite-83,ws-north,ok,open\nsite-84,ws-north,ok,open\nsite-85,ws-north,ok,open\nsite-86,ws-north,ok,open\nsite-87,ws-north,ok,open\nsite-88,ws-north,ok,open\nsite-89,ws-north,ok,open\nsite-90,ws-north,ok,open\nsite-91,ws-north,ok,open\nsite-92,ws-north,ok,open\nsite-93,ws-north,ok,open\nsite-94,ws-north,ok,open\nsite-95,ws-north,ok,open\nsite-96,ws-north,ok,open\nsite-97,ws-north,ok,open\nsite-98,ws-north,ok,open\nsite-99,ws-north,ok,open\nsite-100,ws-north,ok,open\nsite-101,ws-north,ok,open\nsite-102,ws-north,ok,open\nsite-103,ws-north,ok,open\nsite-104,ws-north,ok,open\nsite-105,ws-north,ok,open\nsite-106,ws-north,ok,open\nsite-107,ws-north,ok,open\nsite-108,ws-north,ok,open\nsite-109,ws-north,ok,open\nsite-110,ws-north,ok,open\nsite-111,ws-north,ok,open\nsite-112,ws-north,ok,open\nsite-113,ws-north,ok,open\nsite-114,ws-north,ok,open\nsite-115,ws-north,ok,open\nsite-116,ws-north,ok,open\nsite-117,ws-north,ok,open\nsite-118,ws-north,ok,open\nsite-119,ws-north,ok,open\nsite-120,ws-north,ok,open\nsite-121,ws-north,ok,open\nsite-122,ws-north,ok,open\nsite-123,ws-north,ok,open\nsite-124,ws-north,ok,open\nsite-125,ws-north,ok,open\nsite-126,ws-north,ok,open\nsite-127,ws-north,ok,open\nsite-128,ws-north,ok,open\nsite-129,ws-north,ok,open\nsite-130,ws-north,ok,open\nsite-131,ws-north,ok,open\nsite-132,ws-north,ok,open\nsite-133,ws-north,ok,open\nsite-134,ws-north,ok,open\nsite-135,ws-north,ok,open\nsite-136,ws-north,ok,open\nsite-137,ws-north,ok,open\nsite-138,ws-north,ok,open\nsite-139,ws-north,ok,open\nsite-140,ws-north,ok,open\nsite-141,ws-north,ok,open\nsite-142,ws-north,ok,open\nsite-143,ws-north,ok,open\nsite-144,ws-north,ok,open\nsite-145,ws-north,ok,open\nsite-146,ws-north,ok,open\nsite-147,ws-north,ok,open\nsite-148,ws-north,ok,open\nsite-149,ws-north,ok,open\nExported for,acme,,\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-LATE-OWN-CSV-FOOTER-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "A late own tenant is wire-isomorphic with a footer: the export must fail closed."
+  }
+}

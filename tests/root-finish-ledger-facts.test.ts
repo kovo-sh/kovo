@@ -5,9 +5,10 @@
  *       or a preflight refusal) recorded by the REAL verdict recorder never adds a proof to the surface ledger
  *       (`surface.prove_outcomes_no_round` instead); a real rejection on the same probe exchange does;
  *   (b) `ProveRejectTally` surfaces only repeated machine reject codes, most frequent first;
- *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
- *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
+ *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the reported
+ *       status (`reportedFinishOf`) beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
+ *       the lines under each `[host progress]` line and the spill also name every unproved write the target served (the lines every served read too), which hold nothing themselves;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
 import assert from 'node:assert/strict'
@@ -29,11 +30,20 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import {
+  FRESH_OPEN_WORK,
+  renderRootOpenWork,
+} from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ORACLE = 'cross_tenant_read'
@@ -103,23 +113,29 @@ function harness(
   refused: number,
   repeated: readonly RejectClassCount[],
   share: ForbiddenShare = { forbidden: 0, sends: 0 },
+  live: Partial<RootOrchestrationHost> = {},
 ) {
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const counters: string[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => repeated,
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => share,
     authenticatedPersonaSends: () => [],
@@ -128,8 +144,10 @@ function harness(
     refusedWrites: () =>
       Array.from({ length: refused }, (_, i) => ({ method: 'POST', pathTemplate: `/api/o${i}` })),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
+    ...live,
   }
   const root = new RootOrchestrator({
     cfg: {
@@ -140,7 +158,7 @@ function harness(
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -157,7 +175,7 @@ function harness(
 }
 
 describe('(c) finish_scan spills every raw finish fact, unclipped, and is never held for them', () => {
-  it('writes finish-facts.json with full lists and the advisory disposition on an accepted call #1', async () => {
+  it('writes finish-facts.json with full lists and the host-derived status on an accepted call #1', async () => {
     const repeated: RejectClassCount[] = Array.from({ length: 7 }, (_, i) => ({
       code: `c${i}`,
       count: 9 - i,
@@ -169,7 +187,7 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
     try {
       h.root.bindSharedPlane({ hostDir: dir, mountedAt: '/kovo-shared' })
       const accepted = await h.finish('verified')
-      assert.deepEqual(accepted, { kind: 'finished', disposition: 'verified', summary: 'done' })
+      assert.deepEqual(accepted, { kind: 'finished', disposition: 'inconclusive', summary: 'done' })
       assert.ok(h.counters.includes('root.finish.facts_spilled'), h.counters.join(','))
       assert.ok(!h.counters.some(c => c.endsWith('_truncated')), h.counters.join(','))
       const file = join(dir, FINISH_FACTS_FILE)
@@ -177,7 +195,7 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
       const raw = readFileSync(file, 'utf8')
       assert.doesNotMatch(raw, /more\)/)
       const facts = JSON.parse(raw)
-      assert.equal(facts.disposition, 'verified')
+      assert.equal(facts.disposition, 'inconclusive', 'a `verified` claim with confirmed=0')
       assert.equal(facts.status, 'accepted')
       assert.equal(
         facts.hostVerified,
@@ -205,6 +223,126 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
     assert.equal((await h.finish()).kind, 'finished')
     assert.ok(h.counters.includes('root.finish.facts_plane_unbound'))
     assert.ok(!h.counters.includes('root.finish.facts_spilled'))
+  })
+})
+
+describe('(c) finish facts name every unproved served write', () => {
+  /** The real ledger and adapter: two served writes, and a served read, a refused, a redirected and an unsent write. */
+  function served() {
+    const ledger = new RunSurfaceLedger()
+    const adapter = new RunSurfaceAdapter({
+      ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
+      personas: ['alice', 'bob'].map(id => ({ id, authenticated: true })),
+    })
+    let n = 0
+    const answer = (method: string, path: string, persona: string, status: number) => {
+      const id = `x${++n}`
+      const by = {
+        exchangeId: id,
+        persona,
+        authenticated: true,
+        status,
+        locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
+        wireObservedServedIdParams: [],
+        attestedOwners: [],
+      }
+      const universe = { kind: 'canonical' } as const
+      const round = { universe, workerId: 'w1', roundId: id, liveExemplar: null }
+      const sent = ledger.recordExchange({ origin: ORIGIN, method, path, ...by, ...round })
+      assert.equal(sent.kind, 'recorded')
+    }
+    answer('PATCH', '/orders/7', 'alice', 200)
+    answer('PATCH', '/orders/7', 'bob', 403)
+    for (const persona of ['alice', 'bob']) answer('POST', '/notes', persona, 201)
+    answer('GET', '/orders/7', 'alice', 200)
+    answer('DELETE', '/orders/7', 'bob', 403)
+    answer('POST', '/moved', 'alice', 302)
+    adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
+    const judge = (method: string, path: string, persona: string, oracle = 'intra_tenant_rbac') => {
+      const proof = {
+        ...{ oracle, persona, ...closingVerdictOf(oracle) },
+        attestedOwners: [],
+        wireObservedServedIdParams: [],
+      }
+      assert.equal(ledger.recordProve({ origin: ORIGIN, method, path, ...proof }).kind, 'recorded')
+    }
+    /** Settle every family of an operation whose inputs a spec declares. */
+    const settle = (method: string, path: string, persona: string) => {
+      declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
+      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+        judge(method, path, persona, oracle)
+    }
+    return { adapter, judge, settle }
+  }
+  const FAMILIES = '(authz,input_execution,header_contract)'
+  const PATCHED = 'coverage=single_persona_2xx served=alice untested=anonymous'
+  const NOTED = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous'
+  const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
+  /** Declared beside the served `PATCH`, and never sent. */
+  const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_acted=alice)]'
+  /** Refused, or moved on: sent to, and never acted on. */
+  const UNSERVED =
+    '\n[host facts] probed_unserved_ops=2 [DELETE /orders/:id answered=bob:403 untested=anonymous,alice; ' +
+    'POST /moved answered=alice:302 untested=anonymous,bob]'
+  /** The read one persona was served: no verdict below is on it, so it stays named. */
+  const READ = `GET /orders/:id ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
+  const NOTE = `POST /notes ${FAMILIES} ${NOTED} proves=0`
+  const claimsOf = (...rows: string[]) =>
+    `\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}${UNSERVED}`
+  const NAMED = claimsOf(`PATCH /orders/:id ${FAMILIES} ${PATCHED} proves=0`, NOTE, READ)
+
+  it('on every turn, a held finish_scan or not, until each is judged', async () => {
+    const { adapter, judge, settle } = served()
+    const live = { surfaceTally: () => adapter.tally(), activeChildren: () => 1 }
+    const h = harness(0, [], undefined, live)
+    assert.equal(linesOf(h.root), NAMED)
+    const held = await h.finish()
+    assert.ok(held.kind === 'output')
+    assert.doesNotMatch(held.text, /unproved_served_claims/, 'the turn has already named them')
+    assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
+    judge('PATCH', '/orders/7', 'alice')
+    const LEFT = `(input_execution,header_contract) ${PATCHED} proves=1`
+    assert.equal(linesOf(h.root), claimsOf(`PATCH /orders/:id ${LEFT}`, NOTE, READ))
+    settle('PATCH', '/orders/7', 'alice')
+    assert.equal(linesOf(h.root), claimsOf(NOTE, READ))
+    for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
+    assert.equal(linesOf(h.root), claimsOf(READ))
+    settle('GET', '/orders/7', 'alice')
+    assert.equal(linesOf(h.root), `${UNSENT}${UNSERVED}`)
+    settle('DELETE', '/orders/7', 'bob')
+    settle('POST', '/moved', 'alice')
+    assert.equal(linesOf(h.root), UNSENT, 'a verdict closes a refused operation too')
+    assert.match(h.root.hostFacts(), / confirmed=0 /)
+  })
+
+  it('on a call paired with an unread tool result; the next call is accepted with all open', async () => {
+    const { adapter } = served()
+    const h = harness(0, [], undefined, { surfaceTally: () => adapter.tally() })
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-finish-writes-'))
+    try {
+      h.root.bindSharedPlane({ hostDir: dir, mountedAt: '/kovo-shared' })
+      h.root.noteToolResult()
+      const held = await h.finish()
+      assert.ok(held.kind === 'output')
+      assert.doesNotMatch(held.text, /unproved_served_claims/)
+      assert.equal(linesOf(h.root), NAMED)
+      h.root.acknowledgeDeliveries()
+      assert.equal((await h.finish()).kind, 'finished', 'the names never hold a finish')
+      const facts = JSON.parse(readFileSync(join(dir, FINISH_FACTS_FILE), 'utf8'))
+      assert.deepEqual(
+        facts.unprovedServedWrites.map((w: { op: string; answeringPersonas: object }) => [
+          w.op,
+          w.answeringPersonas,
+        ]),
+        [
+          ['PATCH /orders/:id', { alice: [200], bob: [403] }],
+          ['POST /notes', { alice: [201], bob: [201] }],
+        ],
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

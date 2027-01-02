@@ -11,8 +11,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { exchangeShowsMention } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { exchangeShowsMention } from '../src/server/kernel/support/created-location-id.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 
 const ORIGIN = 'http://127.0.0.1:4421'
 

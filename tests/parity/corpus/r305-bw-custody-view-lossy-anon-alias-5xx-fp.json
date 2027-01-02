@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review pin for FIX-BOUNDARY-WITNESS-LOSSY-BODY-CUSTODY-VIEW (boundary-witness conservation audience leak sweep reads answers through FactCustodyView). An anonymous first-wins repeated-key query alias of the probe receives a non-refusal (5xx) answer kept only pre-parsed (responseJson record, no raw wire text). Its record names no canary, but a lossy record cannot show a repeated key's shadowed value, so the answer is unobservable and must refute conservation (fail closed); before the fix it folded to an empty body and the candidate confirmed. The clean twin with the same answer as complete wire text confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts"
     ],
     "classes": [
       "bola",

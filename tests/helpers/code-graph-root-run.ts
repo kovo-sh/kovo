@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   UNRECORDED_TURN0,
   type Turn0Timeline,
@@ -12,6 +13,7 @@ import {
 import type { LoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import type { KovoConcurrencyTopology } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RouteCoverageFacts } from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { createSeamSurface } from '../../src/server/engine/coding-swarm/seam-surface.ts'
@@ -22,8 +24,10 @@ import type {
   SwarmLlmPort,
   SwarmLlmRequest,
 } from '../../src/server/engine/coding-swarm/worker-loop.ts'
+import { codeGraphSettled } from './code-graph-settled.ts'
 import { inertScanRuntimePorts, UNRECORDED_LOOP } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
+import { moneyLeft } from './main-part-money.ts'
 
 export const ORIGIN = 'http://127.0.0.1:9'
 
@@ -32,7 +36,7 @@ export const bash = (command: string): RootCall => ['bash', { command }]
 
 /**
  * Run the production engine over the checkout at `rootDir`; the Root plays `turns`, one call each. No other session is
- * scripted, so a Root that posts a lead runs solo (`explicitOverride: 1`): the host starts a prover on any open lead.
+ * scripted, so the Root must spawn none; an open lead starts nobody. `surfaceLedger` holds what the wire answered already.
  */
 export async function runRootOverCorpus(
   rootDir: string,
@@ -40,6 +44,7 @@ export async function runRootOverCorpus(
   timeline: Turn0Timeline = UNRECORDED_TURN0,
   concurrencyTopology: KovoConcurrencyTopology = {},
   loopTimeline: LoopTimeline = UNRECORDED_LOOP,
+  surfaceLedger: RunSurfaceLedger = new RunSurfaceLedger(),
 ) {
   const surface = createSeamSurface({
     timeline,
@@ -60,10 +65,16 @@ export async function runRootOverCorpus(
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: () => {},
-    seedSharedPlane: (sharedDir, signal) => surface.seedSharedPlane(sharedDir, signal),
+    // Production opens without waiting for the graph; these runs are about a Root that has it from its first turn.
+    seedSharedPlane: async (sharedDir, signal) => {
+      await surface.seedSharedPlane(sharedDir, signal)
+      await codeGraphSettled(sharedDir)
+    },
   })
   let planeDir = ''
   let summary = ''
+  /** `route-coverage.json` as the engine left it, read when it releases the Root's workspace. */
+  const closed: RouteCoverageFacts[] = []
   const seen: SwarmLlmRequest['messages'][] = []
   const coverage: RouteCoverageFacts[] = []
   const llm: SwarmLlmPort = {
@@ -74,6 +85,7 @@ export async function runRootOverCorpus(
     complete: async req => {
       const call = turns[seen.length] ?? assert.fail(`unscripted turn ${seen.length}`)
       seen.push(structuredClone(req.messages))
+      await sleep(100) // the coverage file is written behind the turn that changed it
       coverage.push(JSON.parse(readFileSync(join(planeDir, 'route-coverage.json'), 'utf8')))
       const [name, args] = call
       const fn = { name, arguments: JSON.stringify(args) }
@@ -88,6 +100,7 @@ export async function runRootOverCorpus(
   }
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
+    surfaceLedger,
     timeline,
     loopTimeline,
     hostRuntime: liveHostRuntime,
@@ -103,13 +116,17 @@ export async function runRootOverCorpus(
     sandbox: { execBash: async () => assert.fail('no sandbox shell expected') },
     workspaces: {
       kind: 'provisioned',
-      opensIn: sandbox.opensIn,
       leaseModeOf: sandbox.leaseModeOf,
+      containerOpen: sandbox.containerOpen,
       open: async (id, signal) => {
         const ws = await sandbox.openWorkspace(id, signal)
         planeDir = ws.shared.hostDir
         summary = readFileSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE), 'utf8').trimEnd()
-        return ws
+        const release = async () => {
+          closed.push(JSON.parse(readFileSync(join(planeDir, 'route-coverage.json'), 'utf8')))
+          await ws.release()
+        }
+        return { ...ws, release }
       },
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
@@ -117,6 +134,7 @@ export async function runRootOverCorpus(
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0.1,
+      mainPartMoney: () => moneyLeft(1, 0.1),
       elapsedSec: () => 10,
     },
     runScratchDir: null,
@@ -129,7 +147,7 @@ export async function runRootOverCorpus(
       deadlineMs: undefined,
       signal: undefined,
     })
-    return { seen, coverage, summary, result }
+    return { seen, coverage, closed, summary, result }
   } finally {
     await surface.drainCodeGraph()
     await sandbox.dispose()

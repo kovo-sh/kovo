@@ -5,8 +5,9 @@
   "description": "Independent R3-05 review (third pass) of DA2-L06-P1-7 / R305-1 / R305-3. Two equal-tier members of one tenant. The peer's own unfiltered folder list is a JSON:API-style envelope: a root data array with one listed row and meta.page.total = 12 two object levels down (no sibling row array, no has-more flag, no Link header). The page is truncated, so the victim's fresh folder may sit on a later page and the baseline cannot prove the peer lacks visibility. main read totals only at depth <= 1 (confirmed); `peerIsolation` must reject with `missing_attacker_baseline_control`: a nested total with no sibling arrays is still compared against the depth <= 1 row arrays. Clean twin (meta.page.total 1) stays confirmable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

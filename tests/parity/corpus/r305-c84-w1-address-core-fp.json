@@ -5,8 +5,7 @@
   "description": "C84-W1 (M4) R3-05 rejecting FP pin for the unified duplicate-aware header fold: repeatsHeaderName in src/server/kernel/support/request-credentials.ts now reads object-address-planes.ts foldRequestHeaders, the same fold the unified object-address surface uses for its header plane. tenancy_canary read of a collection listing whose only third-tenant stranger denial (tenant-c member, 403 on GET /api/users) repeats the Accept header name through an UPPER-case name with trailing tab+space padding ('ACCEPT<TAB><SP>: text/html') ahead of 'accept: application/json', while the probe sent 'accept: application/json'. A fold that lower-cases without trimming, or trims only spaces, misses the repeat, and a trim+lowercase last-wins fold collapses the control onto the probe's request plane although a first-wins server answered a representation denial, not an audience scope. The duplicate-aware fold reports duplicate_key, so the control never scopes the audience and the claim must stay rejected. object-address.ts (extractRequestAddressSurface) and first-sight.ts read the same folded header plane, and first-sight.ts compares through the entity-handle.ts identity fold; until the c84 W2 callers wire them, their behavior is pinned by tests/kernel-object-address-and-first-sight.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/object-address-planes.ts",
       "src/server/kernel/support/request-credentials.ts",
       "src/server/kernel/support/object-address.ts",

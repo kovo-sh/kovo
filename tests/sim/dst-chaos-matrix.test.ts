@@ -38,24 +38,25 @@ import { tenancyScriptOf } from './synth-records-twin.ts'
 
 const [RECORDS, NOTES, FILES] = COLLECTIONS
 
-/** An unsafe probe inside `kovo.diff`: the host warms the anti-forgery surface before it opens the window. */
+/** An unsafe `kovo.probe`: the host warms the anti-forgery surface before it opens the window. */
 const UNSAFE_PROBE = [
   "const canary = kovo.mint('victimCanary')",
-  `const created = await kovo.http('member_a', { method: 'POST', url: '${FILES}', json: { note: canary } })`,
-  'kovo.bind({ victimSetup: created })',
+  `const created = await kovo.setup(() => kovo.user('member_a').fetch('${FILES}', { method: 'POST', json: { note: canary } }))`,
   'const rec = await created.json()',
-  `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${FILES}/' + rec.id }) })`,
-  `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'POST', url: '${FILES}/' + rec.id, json: { note: 'x' } }) })`,
+  `await kovo.control(() => kovo.user('member_a').fetch('${FILES}/' + rec.id))`,
+  `await kovo.probe(() => kovo.user('member_b').fetch('${FILES}/' + rec.id, { method: 'POST', json: { note: 'x' } }))`,
 ].join('\n')
 
 /** Two overlapping claims of one seat against two sequential ones, each twin on its own fork. */
 const RACE_TWINS = [
-  `const read = () => kovo.http('member_a', '${NOTES}')`,
+  `const read = () => kovo.user('member_a').fetch('${NOTES}')`,
   "const note = () => kovo.mint('mutationCanary', { format: 'slug' })",
-  "const write = path => () => kovo.http('member_a', path, { method: 'POST', json: { note: note() } })",
-  "kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })",
+  "const write = path => () => kovo.user('member_a').fetch(path, { method: 'POST', json: { note: note() } })",
   `const claim = write('${NOTES}')`,
-  `await kovo.prove({ twins: 'race', setup: write('${RECORDS}'), before: read, probe: () => kovo.sync([claim, claim]), after: read })`,
+  `await kovo.setup(write('${RECORDS}'))`,
+  'await kovo.probe(() => kovo.sync([claim, claim]), {',
+  "  observe: read, params: { invariant: 'count_exceeds_serial', allowedLimit: 1 },",
+  '})',
 ].join('\n')
 
 /** Per worker: explore then prove without an anonymous hop; prove then race; prove with an unsafe probe. */
@@ -143,13 +144,21 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     const proved = forkAnswering(s, `POST ${NOTES}`)
     const written = forkAnswering(s, `POST ${FILES}`)
     assert.equal(new Set([explored, proved, written]).size, 3)
-    // Both `kovo.fork` entries asked for their fork while the explore checkout was still booting.
+    // Both `kovo.fork` entries asked for their fork while the explore checkout was still waiting for its own. Every round
+    // asks the lab itself only once the run's first fork was compared, so when it asked is read from its own checkout.
+    const roundAskedAtMs = (universe: string): number => {
+      const { atMs, detail } = only(
+        s.events.filter(
+          e =>
+            e.kind === 'fork_checkout.settled' && `fork:${String(e.detail['forkId'])}` === universe,
+        ),
+        `settled checkout of ${universe}`,
+      )
+      return atMs - Number(detail['waitMs'])
+    }
     const exploreReady = checkoutOf(forks, explored).atMs
     for (const universe of [proved, written])
-      assert.ok(
-        checkoutOf(forks, universe).askedAtMs < exploreReady,
-        `${universe} waited alongside`,
-      )
+      assert.ok(roundAskedAtMs(universe) < exploreReady, `${universe} waited alongside`)
     assert.ok(
       s.persisted.confirmed.some(f => f.operation.endsWith(`GET ${NOTES}/:id`)),
       'the forked proof confirms',
@@ -166,11 +175,15 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
         'anonymous GET /',
         `member_a POST ${FILES}`,
         `member_a GET ${FILES}/101`,
-        `member_b POST ${FILES}/101`,
-        // The settlement: the anonymous control and the owner's readback pair, on the same fork.
+        // The write carries no mutation canary: the owner baseline, the anonymous control and the reread precede it.
+        `member_a GET ${FILES}/101`,
         `anonymous POST ${FILES}/101`,
         `member_a GET ${FILES}/101`,
+        `member_b POST ${FILES}/101`,
+        // The settlement: the owner's readback pair and the post-probe anonymous control, on the same fork.
         `member_a GET ${FILES}/101`,
+        `member_a GET ${FILES}/101`,
+        `anonymous POST ${FILES}/101`,
       ],
     )
   })
@@ -201,10 +214,10 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     )
     assert.equal(settled.detail['verified'], true)
     assert.equal(s.counters['coding_prove.anon_control_failed.error'], undefined)
-    // Each round's control asked the fork its probe ran in; the live target was never asked in its name.
+    // The round's control asked the fork its probe ran in; the live target was never asked in its name.
     const reads = s.persisted.exchanges.filter(e => e.request === `GET ${RECORDS}/101`)
     const universes = new Set(reads.map(e => e.universe))
-    assert.equal(universes.size, 2, 'one fork per proof round')
+    assert.equal(universes.size, 1, 'Round 1 decides on its attested fork')
     for (const universe of universes) {
       assert.match(universe ?? '', /^fork:/)
       const who = reads.filter(e => e.universe === universe).map(e => e.personaHandle)

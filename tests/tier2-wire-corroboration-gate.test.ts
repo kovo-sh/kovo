@@ -7,16 +7,16 @@
  *   3. a CSRF `403` is no peer denial (FC-9);
  *   4. a rejection the wire cannot carry further keeps its ordinary `REJECTED` verdict, hint and recipe.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
+import { settledBesideGrants, withProvenFlip } from './helpers/earlier-grants.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { bothRoles, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { SERVED_RECORD, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   parseProveHeader,
@@ -24,11 +24,6 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { Store } from '../src/server/store.ts'
-import { runAxisHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -39,7 +34,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   settleTier2Assessment,
-  type DefenseAttorneyReply,
+  type ReviewerReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   thinWireEffectOf,
@@ -47,8 +42,6 @@ import {
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
-  captureTenancyCanarySnapshot,
-  saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisCanary,
   type KisFact,
@@ -59,13 +52,8 @@ import {
   stageAppRepo,
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { bodylessExchange } from './helpers/run-wire-summaries.ts'
-import {
-  NO_RUN_AUTHORITY,
-  sealedAuthorityTaintOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { reviewedWitness } from './helpers/lead-witness.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -148,6 +136,16 @@ const pollutedRead = (code: string, reason = 'kernel rejected'): KernelInputSnap
   return { ...base, reasonCode: code, verdict } as KernelInputSnapshotV1
 }
 
+/**
+ * The closed-round codes that only say some hop the round did not name ran in its window: the scan of the sealed hops
+ * themselves decides whether one was a grant.
+ */
+const NON_POLLUTING_INTERVENING: ReadonlySet<string> = new Set([
+  'in_fork_intervening_safe_read',
+  'in_fork_intervening_mutation',
+  'wire_rbac_intervening_hop',
+])
+
 test('(1) every registered mid-run pollution code abstains intervening_state_pollution', () => {
   assert.equal(kindOf(pollutedRead('r')), 'live_effect')
   // Every registered code that names an intervening exchange: a new one fails here until the gate knows it.
@@ -158,8 +156,13 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
   ]).filter(code => code.split('_').includes('intervening'))
   assert.ok(registered.includes('intervening_share_or_grant'))
   assert.ok(registered.includes('intervening_role_mutation'))
+  for (const code of NON_POLLUTING_INTERVENING) {
+    assert.ok(registered.includes(code), code)
+    assert.equal(kindOf(pollutedRead(code)), 'live_effect', code)
+  }
+  assert.equal(kindOf(pollutedRead('canonical_unlisted_hop')), 'live_effect')
   const codes = [
-    ...registered,
+    ...registered.filter(code => !NON_POLLUTING_INTERVENING.has(code)),
     'intervening_jar_exchange',
     'denied_commit_intervening_mutation',
     'causal_intervening_grant',
@@ -167,7 +170,6 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
     'prior_run_grant_veto',
     'grant_window_write',
     'mixed_op_race_intervening_mutation',
-    'canonical_unlisted_hop',
   ]
   for (const code of codes) assert.equal(kindOf(pollutedRead(code)), POLLUTED, code)
   // A causal capsule names its grant veto only inside the kernel's verdict text.
@@ -176,25 +178,17 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
   assert.equal(kindOf(pollutedRead('causal_premise_unmet', reason)), POLLUTED)
 })
 
-test('(1) TP twin: an AuthZ round refused on its shape stays live; an unnamed hop taints its own round only', () => {
+test('(1) TP twin: an AuthZ round refused on its shape stays live', () => {
   for (const code of ['probe_not_g_template_address_swap', 'address_atom_not_born_in_round'])
     assert.equal(kindOf(pollutedRead(code)), 'live_effect', code)
-  for (const code of ['in_fork_intervening_mutation', 'canonical_unlisted_hop'])
-    assert.equal(sealedAuthorityTaintOf(pollutedRead(code)), null, code)
-  assert.equal(sealedAuthorityTaintOf(pollutedRead('intervening_grant'))?.kind, 'run_wide')
 })
 
 test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid reply', () => {
   const reply = {
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none' as const,
-    executedBranchData: 'tenant_private_or_state_change' as const,
-    executedBranchPolicy: 'restricted_or_bypassed' as const,
-    restrictionBasis: 'same_entity_read_restricted' as const,
-    requirementBasis: 'executable_production_code' as const,
-    label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
-    citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
+    reasoning: 'v',
+    effectDataClass: 'metadata' as const,
+    confidence: 'high' as const,
+    citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
   }
   const span = {
     spanId: 'x',
@@ -209,14 +203,21 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   const outcome = {
     kind: 'replied' as const,
     reply,
-    checks: reply.citations.map(() => ({ kind: 'verified' as const, span })),
-    spanClaim: { kind: 'consistent' as const },
+    checks: reply.citations.map(() => ({
+      kind: 'verified' as const,
+      span,
+      executableText: span.text,
+    })),
   }
   const premise = {
-    scope: 'access_control',
     operation: { kind: 'decoded', effect: 'read' },
+    gatedCredential: 'none',
   } as const
-  const base = { operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' }
+  const base = {
+    ...{ operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' },
+    preWriteOwner: 'none' as const,
+    probeResponse: SERVED_RECORD,
+  }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
       { kind: 'refused', reason: 'anonymous_public_object', detail: 'd' },
@@ -240,7 +241,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
 
   // The mint re-checks the whole conviction itself, over a live effect: the same conjuncts Tier 3 requires.
   const reasonOf = (over: {
-    readonly reply?: Partial<DefenseAttorneyReply>
+    readonly reply?: Partial<ReviewerReply>
     readonly spanClaim?: SpanClaimFinding
     readonly intakeCommitSha?: string
     readonly effect?: 'read' | 'write'
@@ -250,7 +251,6 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       outcome: {
         ...outcome,
         reply: { ...reply, ...over.reply },
-        spanClaim: over.spanClaim ?? outcome.spanClaim,
       },
       premise: { ...premise, operation: { kind: 'decoded', effect: over.effect ?? 'read' } },
       intakeCommitSha: over.intakeCommitSha ?? 'c',
@@ -258,29 +258,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     })
     return settled.tier === 'abstain' ? settled.reason : settled.tier
   }
-  const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' } as const
-  const unguardedOnly = reply.citations.map(c => ({ ...c, role: 'unguarded_path' as const }))
-  assert.equal(
-    reasonOf({ reply: { platformGlobalAuthority: 'checked_and_held' } }),
-    'fact_rejected',
-  )
-  assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
-  assert.equal(reasonOf({ reply: writeBasis, effect: 'write' }), 'judged')
-  assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')
-  assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
+  assert.equal(reasonOf({ reply: { reasoning: ' ' } }), 'blank_argument')
   assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'contradicted', detail: 'd' } }),
-    'span_claim_mismatch',
-  )
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'unverifiable', detail: 'd' } }),
-    'span_claim_check_failed',
-  )
-  assert.equal(
-    reasonOf({ reply: { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' } }),
-    'label_intentionally_open',
-  )
+  // A conviction owes no second-model check, so what such a check says decides nothing about it.
+  assert.equal(reasonOf({}), 'judged')
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -305,11 +286,13 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   let calls = 0
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo: await stageAppRepo(item.app, SCRATCH),
     leads: leads.map(l => ({
       ...storedLeadOf(`w51-${item.app}`, l),
@@ -318,10 +301,10 @@ async function passOf(
     })),
     snapshotOf: (_, w) =>
       w.kind === 'sealed' && w.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot),
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: () => undefined,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         calls += 1
         return { kind: 'submitted', args: args(brief) }
@@ -336,18 +319,12 @@ async function passOf(
 }
 
 const conviction = (item: G4Case) => ({
-  violationCase: 'A same-entity read restricts this actor class; the handler serves it anyway.',
-  steelmanDefense: 'The read may be intended, but no grant matches this exchange.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: item.truthCitations.flatMap(bothRoles),
+  reasoning: 'A same-entity read restricts this actor class; the handler serves it anyway.',
+  confidence: 'high',
+  citations: item.truthCitations,
 })
 
-test('runner: a public object costs no attorney call, and a served-only write never settles judged', async () => {
+test('runner: neither a public object nor a served-only write costs an attorney call', async () => {
   const base = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   const write = CASES.find(c => c.id === 'studio-draft-delete-cross-tenant')
   assert.ok(base && write)
@@ -361,12 +338,11 @@ test('runner: a public object costs no attorney call, and a served-only write ne
   const [abstained] = refusedPass.summary.abstentions
   assert.equal(abstained?.assessment.reason, 'anonymous_public_object')
   assert.equal(abstained?.reply, null)
-  // A bodyless 204 with no readback looks exactly like a silent no-op: source-reviewed, even for a true violation, and
-  // without the span-claim check nothing backs that review.
+  // A bodyless 204 with no readback looks exactly like a silent no-op: never argued, even for a true violation.
   const served = await passOf(write, () => conviction(write))
   assert.deepEqual(
     [served.calls, served.summary.outcomes],
-    [1, { 'source_abstain.span_claim_check_failed': 1 }],
+    [0, { 'source_excluded.unwitnessed_source_only': 1 }],
   )
 })
 
@@ -382,7 +358,7 @@ test('runner: the thin wire refuses no G4 violation, and the truth conviction st
   assert.equal(summary.judged, 1, JSON.stringify(summary.outcomes))
 })
 
-test('runner: one polluted alternate witness keeps the whole lead out of Tier 2: source review only', async () => {
+test('runner: one polluted alternate witness keeps the whole lead out of review', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const alternate = {
@@ -392,7 +368,7 @@ test('runner: one polluted alternate witness keeps the whole lead out of Tier 2:
   const { summary, calls } = await passOf(control, () => conviction(control), alternate)
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
-    [1, 0, { 'source_abstain.span_claim_check_failed': 1 }],
+    [0, 0, { 'source_excluded.state_pollution': 1 }],
   )
 })
 
@@ -421,34 +397,37 @@ const earlyExit = (extra: readonly KisFact[], seqs: Readonly<Record<string, numb
 const share = (path: string): KisFact =>
   fact('g', 'POST', path, 'victim', 201, { id: 's-1' }, { requestBody: { role: 'editor' } })
 
-test('(6a) G4: a share grant sealed before the probe abstains though the kernel exited before its scan', () => {
+test('(6a) G4: a share grant sealed before the probe is shown though the kernel exited before its scan', () => {
   assert.equal(kindOf(earlyExit([])), 'source_only')
-  const polluted = (s: KernelInputSnapshotV1): void => assert.equal(kindOf(s), POLLUTED)
-  polluted(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }))
-  polluted(earlyExit([share(`${DOC}/shares`)]))
+  const shown = (s: KernelInputSnapshotV1): void =>
+    assert.equal(settledBesideGrants(s), 'source_only+shown')
+  const onRecord = earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 })
+  shown(onRecord)
+  shown(earlyExit([share(`${DOC}/shares`)]))
+  assert.equal(kindOf(withProvenFlip(onRecord, 'g')), POLLUTED, 'it lifted a refusal')
   // In the window it may reach the probe whatever it names; before the window only when it names the object or actor.
-  polluted(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
+  shown(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
   for (const [path, seqs] of [
     ['/api/v1/teams/3/shares', { g: 1, a: 2, p: 3 }],
     [`${DOC}/shares`, { a: 1, p: 2, g: 3 }],
   ] as const)
-    assert.equal(kindOf(earlyExit([share(path)], seqs)), 'source_only')
+    assert.equal(settledBesideGrants(earlyExit([share(path)], seqs)), 'source_only')
   // A refused share granted nothing.
   const denied = { ...share(`${DOC}/shares`), status: 403 }
-  assert.equal(kindOf(earlyExit([denied])), 'source_only')
+  assert.equal(settledBesideGrants(earlyExit([denied])), 'source_only')
 })
 
-test('(6a) G4: early-exit share pollution reaches only a source review through the production pass', async () => {
+test('(6a) G4: an early-exit share that lifted a refusal is never argued by the production pass', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const { summary, calls } = await passOf(
     control,
     () => conviction(control),
-    earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }),
+    withProvenFlip(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }), 'g'),
   )
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],
-    [1, 0, { 'source_abstain.span_claim_check_failed': 1 }],
+    [0, 0, { 'source_excluded.state_pollution': 1 }],
   )
 })
 
@@ -456,23 +435,10 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
   const sealed = earlyExit([])
   type Row = readonly [who: string, method: string, path: string, status: number]
   const judge = (hits: readonly Row[]): string => {
-    const rows = hits.map(([personaHandle, method, pathAndQuery, status], i) => ({
-      id: `x${i}`,
-      origin: ORIGIN,
-      method,
-      pathAndQuery,
-      personaHandle,
-      status,
+    const rows = hits.map(([who, method, path, status], i) => ({
+      ...{ id: `x${i}`, origin: ORIGIN, method, path, who, status },
     }))
-    const storage = {
-      findingsRepo: { listRunBrokerOriginRows: () => rows },
-      getExchange: bodylessExchange,
-      listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
-      createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-    }
-    return settledKindOf(
-      reviewedWitness(storage, 'run-1', { kisSnapshotId: 'kis-1', admitClass: 'premise_gap' }).wire,
-    )
+    return settledKindOf(reviewedAmong(rows, sealed).wire)
   }
   const WRITE: Row = ['victim', 'POST', '/api/v1/anything', 200]
   const flip = (from: number, path = DOC, who = 'attacker'): readonly Row[] => [
@@ -548,6 +514,7 @@ test('a readback-less RBAC write rejection keeps its ordinary verdict, hint and 
     exchanges: [],
     savedSeq: 1,
     recipe: 'recipe text',
+    example: null,
     repeatCount: null,
   })
   const lines = text.split('\n')
@@ -555,134 +522,4 @@ test('a readback-less RBAC write rejection keeps its ordinary verdict, hint and 
   assert.ok(lines.includes('hint: read the object back as its owner'), text)
   assert.ok(lines.includes('recipe: recipe text'), text)
   assert.equal(parseProveHeader(`CEILING [tier15_queued] ${code} intra_tenant_rbac r1`), null)
-})
-
-test('(7) a real store and kernel: only a grant or handle that can reach an explore read abstains it', async t => {
-  const storage = new Store(mkdtempSync(join(SCRATCH, 'store-')))
-  t.after(() => storage.close())
-  const CANARY = 'kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d3e7a5c92'
-  const CODE = 'inv7Qx2LpK4m'
-  type Hop = readonly [
-    who: string | null,
-    method: string,
-    path: string,
-    status: number,
-    json: object,
-    body?: object,
-  ]
-  const READS: readonly Hop[] = [
-    ['member_a', 'GET', '/api/projects/7', 200, { id: 7, name: 'x' }],
-    ['member_a2', 'GET', '/api/projects/7', 403, { error: 'no' }],
-  ]
-  /** The run's own reads that rank `member_a2` above `member_a`; no prove round saw them. */
-  const RANKING: readonly Hop[] = [
-    ['member_a2', 'GET', '/api/audit', 200, { entries: 3 }],
-    ['member_a', 'GET', '/api/audit', 403, { error: 'no' }],
-  ]
-  const DOC = { id: 'doc_5Rk2mW9q', title: CANARY }
-  const SEED: Hop = ['owner_b', 'POST', '/api/docs', 201, DOC, { title: CANARY }]
-  const SHARE: Hop = [
-    'owner_b',
-    'POST',
-    '/api/docs/doc_5Rk2mW9q/shares',
-    201,
-    { ok: true },
-    { to: 'member_a' },
-  ]
-  const ISSUE: Hop = ['owner_b', 'GET', '/api/workspace/summary', 200, { ref: CODE }]
-  const JOIN: Hop = ['member_a', 'POST', '/api/session/links', 200, { ok: true }, { code: CODE }]
-  const PROBE: Hop = ['member_a', 'GET', '/api/docs/doc_5Rk2mW9q', 200, DOC]
-  const ANON: Hop = [null, 'GET', '/api/docs/doc_5Rk2mW9q', 401, { error: 'login' }]
-  const handles = ['member_a', 'member_a2', 'owner_b']
-  const tenantOf = (who: string | null) => (who === null ? null : who === 'owner_b' ? 't-b' : 't-a')
-
-  /** Records the run in order, settles one real tenancy round over it, and gates the explore lead on the two reads. */
-  const judge = async (round: readonly Hop[]): Promise<[kernelReason: string, gate: string]> => {
-    const hops = [...RANKING, ...round]
-    const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
-    const worker = randomUUID()
-    storage.client
-      .prepare(
-        `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
-         source_origins, title, objective, created_at)
-         VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`,
-      )
-      .run(worker, run.id, randomUUID(), Date.now())
-    const sent = hops.map((hop, i): TenancyCanaryExchange => {
-      const [who, method, path, status, json, body] = hop
-      const row = storage.recordExchange({
-        ...{ runId: run.id, assignmentId: worker, scopeRevision: run.scopeRevision },
-        ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], method, pathAndQuery: path },
-        ...{ personaHandle: who, status, mediaType: 'application/json', reqHeaders: {} },
-        respHeaders: { 'content-type': 'application/json' },
-        body: JSON.stringify(json),
-        durationMs: 1,
-      })
-      return {
-        ...{ exchangeId: row.id, origin: ORIGIN, method, path, status, responseJson: json },
-        ...{ seq: i + 1, factLogSeq: i + 1, ...runAxisHostOrder({ seq: i + 1, sentAfter: i }) },
-        ...{
-          actorPersona: who,
-          actorTenant: tenantOf(who),
-          actorRole: who === null ? null : 'member',
-        },
-        requestHeaders: who === null ? {} : { authorization: `Bearer ${who}-token` },
-        responseHeaders: { 'content-type': 'application/json' },
-        ...(body === undefined ? {} : { requestBody: body }),
-      }
-    })
-    const at = (hop: Hop): TenancyCanaryExchange => sent[hops.indexOf(hop)]!
-    const own: readonly Hop[] = [SEED, PROBE, ANON, ...READS, ...RANKING]
-    const input: TenancyCanaryInput = {
-      mode: 'read',
-      victimCanary: CANARY,
-      hostMintLedger: [
-        {
-          ...{ canary: CANARY, ownerPersona: 'owner_b', ownerTenant: 't-b' },
-          ...{ purpose: 'victim_seed', mintedInExchangeId: at(SEED).exchangeId },
-        },
-      ],
-      victimSetupExchange: at(SEED),
-      probeExchange: at(PROBE),
-      anonExchanges: [at(ANON)],
-      transcript: hops.filter(h => !own.includes(h)).map(at),
-      priorRunGrants: READS.map(at),
-    }
-    const verdict = evaluateTenancyCanary(input)
-    assert.ok(
-      saveKernelInputSnapshot(storage, captureTenancyCanarySnapshot(input, verdict), {
-        runId: run.id,
-      }).saved,
-    )
-    const lead = {
-      ...{ admitClass: 'explore_unproved', kisSnapshotId: null, evidence: {} },
-      exchangeIds: READS.map(h => at(h).exchangeId),
-    } as unknown as StoredVerificationLead
-    const personas = new Map(handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]))
-    return [verdict.reason, settledKindOf(reviewedWitness(storage, run.id, lead, personas).wire)]
-  }
-
-  let activated = 0
-  for (const [name, hops, kernelText, expected] of [
-    ['post-probe grant', [...READS, SEED, SHARE, PROBE, ANON], /share\/grant/, 'live_effect'],
-    ['pre-probe grant', [SEED, SHARE, ...READS, PROBE, ANON], /share\/grant/, POLLUTED],
-    [
-      'grant before the peer denial',
-      [READS[0]!, SEED, SHARE, READS[1]!, PROBE, ANON],
-      /share\/grant/,
-      POLLUTED,
-    ],
-    [
-      'unrelated handle',
-      [ISSUE, ...READS, SEED, JOIN, PROBE, ANON],
-      /victim-issued handle/,
-      'live_effect',
-    ],
-  ] as const) {
-    const [reason, gate] = await judge(hops)
-    assert.match(reason, kernelText, name)
-    assert.equal(gate, expected, name)
-    if (gate === 'live_effect') activated += 1
-  }
-  assert.equal(activated, 2, 'both false-pollution classes reach the attorney')
 })

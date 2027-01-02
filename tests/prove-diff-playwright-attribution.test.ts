@@ -1,6 +1,6 @@
 /**
- * BFP-B2: two-tier `kovo.diff` browser attribution and the WireTap pre-send Hook 1, hermetic ($0, no Chromium, no
- * network, well under 5s). Real `kovoDiffApi` + real `openPlaywrightRoundRecorder` / `commitRoundExchange` over a
+ * BFP-B2: two-tier phase browser attribution and the WireTap pre-send Hook 1, hermetic ($0, no Chromium, no
+ * network, well under 5s). Real `runDiffArms` + real `openPlaywrightRoundRecorder` / `commitRoundExchange` over a
  * structural round; a page lease is emulated with the live lease's own protocol: it snapshots the async context that
  * opened it (`AsyncLocalStorage.snapshot()`) and runs every `commit` / `beforeSend` inside it, while the hops
  * themselves arrive from an unrelated async context (Chromium's route callbacks).
@@ -10,9 +10,9 @@
  *  SPA   a noisy page (polling reads) fails closed without an explicit return; `return res` (the realm copy of the page
  *        response) attributes the phase to the response's request, collapsed to its redirect-chain head.
  *  ORD   Hook 1: a state-changing hop of a probe phase runs the round's pre-probe arms before its send tick
- *        (`beforeRead < anon < probe`); reads, other phases, raw-bytes bodies and pages outside a diff never do.
+ *        (`beforeRead < anon < probe`), a raw-bytes one included; reads, other phases and pages outside a diff never do.
  *  MW    multi-write ambiguity fails closed: two writes, a 307 write continuation, an explicit return beside another
- *        write, an unrecorded page hop (raw-bytes body, no broker answer), a returned response of another phase or
+ *        write, an unrecorded page write (no broker answer), a returned response of another phase or
  *        with no ledger row.
  *  FP    clean twin: a page opened OUTSIDE the diff that writes during the probe phase is never the probe's exchange.
  */
@@ -20,7 +20,6 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, test } from 'node:test'
 
-import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import type {
   LiveRoundPendingHop,
   LiveRoundTap,
@@ -29,16 +28,13 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
 import {
   bindDiffPageResponse,
-  kovoDiffApi,
   type DiffCallRecord,
+  type KovoDiffDeps,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  newRoundOrderClock,
-  roundHostOrder,
-} from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
@@ -46,9 +42,20 @@ import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-ex
 import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-round-exchange-ledger.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
+import { sendWarmUp } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
+import {
+  releaseRoundQuiesce,
+  roundQuiesceLeaseOf,
+} from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const APP = 'https://app.example'
 type Fn = (...a: unknown[]) => unknown
@@ -58,49 +65,19 @@ type Fn = (...a: unknown[]) => unknown
  * `victimCanary` custody premise (the pre-probe planner's inputs); the structural core carries no transport, so a
  * planned arm's send fails and the sandwich counts it (a missing control is judged fail closed by the kernel).
  */
-function roundOf(deleteIntent = false) {
+function roundOf(deleteIntent = false, explore = false) {
   const counters: string[] = []
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-diff-attribution',
     targetOrigin: APP,
-    allowedOrigins: new Set([APP]),
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
-    personaMap: new Map([
-      [
-        'owner',
-        {
-          id: 'owner',
-          tenant: 'tenant-a',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
-      [
-        'outsider',
-        {
-          id: 'outsider',
-          tenant: 'tenant-b',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
-    ]),
-    attestedCredentials: new Map(),
-    originQuiesce: { kind: 'unavailable', reason: 'test_no_round_broker' },
-    wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_round_broker' } },
-    dbSnapshots: { kind: 'unavailable', reason: 'test_no_lab_db' },
-    hostPersonaSessions: new Map(),
-    onCounter: (name: string) => void counters.push(name),
-  } as unknown as ProveHostCore
+    personas: [testProvePersona('owner', 'tenant-a'), testProvePersona('outsider', 'tenant-b')],
+    onCounter: name => void counters.push(name),
+  })
   const state = {
-    hostClock: newRoundOrderClock(),
     round: 1,
-    explore: false,
+    explore,
     session: 'r1:7',
     exchanges: [] as RecordedProveExchange[],
-    choreography: newRoundChoreographyState(),
     canaries: deleteIntent
       ? [{ kind: 'victimCanary', handle: 'h-victim', plaintext: 'victim-9' }]
       : [],
@@ -109,6 +86,7 @@ function roundOf(deleteIntent = false) {
     seq: 0,
     settlementIntent: deleteIntent ? { kind: 'tenancy', mode: 'delete' } : { kind: 'none' },
     bindings: { adopted: [] },
+    ...newRoundExecLedgers(),
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
@@ -179,19 +157,21 @@ function diffOf(state: RoundState) {
   const bound: ProveSlotMap[] = []
   const calls: DiffCallRecord[] = []
   const byId = (id: string) => state.exchanges.find(e => e.exchangeId === id)!
-  const diff = kovoDiffApi({
+  const deps: KovoDiffDeps = {
     gate: op => op(),
     callScript: async (fn, args) => (fn as Fn)(...args),
     onCounter: undefined,
     bind: slots => void bound.push(slots),
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
     record: c => void calls.push(c),
     crossSite: { kind: 'none' },
-  })
+  }
+  const diff = (arms: TestArms) => runTestArms(deps, arms)
   return { diff, bound, calls, byId }
 }
 
@@ -205,7 +185,27 @@ function pageResponse(id: string | null): object {
 const isMisuse = (pattern: RegExp) => (err: unknown) =>
   err instanceof ProveSandboxApiMisuseError && pattern.test(err.message)
 
-describe('kovo.diff Tier-2 inference over page hops', () => {
+describe('a differential: Tier-2 inference over page hops', () => {
+  test('IMG: a recorded image beside the document is background; returned, or alone, it is the request', async () => {
+    const { state, tap } = roundOf(false, true)
+    const { diff } = diffOf(state)
+    const load = async (persona: string) => {
+      const page = openLease(tap, persona)
+      await page.hop({ path: '/invoices/7' })
+      return page.hop({ path: '/invoices/7/scan', resourceType: 'image' })
+    }
+    const control = async () => void (await load('owner'))
+    assert.equal((await diff({ control, probe: control })).probe, 'GET /invoices/7 200')
+    const returned = await diff({
+      control,
+      probe: async () => pageResponse(await load('outsider')),
+    })
+    assert.equal(returned.probe, 'GET /invoices/7/scan 200')
+    const alone = async () =>
+      void (await openLease(tap, 'outsider').hop({ path: '/scan/7', resourceType: 'image' }))
+    assert.equal((await diff({ control, probe: alone })).probe, 'GET /scan/7 200')
+  })
+
   test('PRG: a form submit (POST 303 -> GET) is one write; a read redirect chain collapses to its head', async () => {
     const { state, tap } = roundOf()
     const { diff, bound } = diffOf(state)
@@ -231,7 +231,7 @@ describe('kovo.diff Tier-2 inference over page hops', () => {
   })
 })
 
-describe('kovo.diff Tier-1 explicit page response return', () => {
+describe('a differential: Tier-1 explicit page response return', () => {
   test('SPA: polling reads fail closed without a return; `return res` (its realm copy) names the exchange', async () => {
     const { state, tap } = roundOf()
     const noisy = async (explicit: boolean) => {
@@ -275,7 +275,7 @@ describe('kovo.diff Tier-1 explicit page response return', () => {
   })
 })
 
-describe('kovo.diff multi-write ambiguity fails closed', () => {
+describe('a differential: multi-write ambiguity fails closed', () => {
   const control = (tap: LiveRoundTap) => async () =>
     openLease(tap, 'owner').hop({ method: 'POST', path: '/notes/9/archive' })
 
@@ -337,27 +337,27 @@ describe('kovo.diff multi-write ambiguity fails closed', () => {
     )
   })
 
-  test('an unrecorded raw-bytes page hop, a foreign or ledger-less returned response fail closed', async () => {
+  test('an unanswered page write, a foreign or ledger-less returned response fail closed', async () => {
     const { state, tap, counters } = roundOf()
-    await assert.rejects(
-      diffOf(state).diff({
-        control: control(tap),
-        probe: async () => {
-          const page = openLease(tap, 'outsider')
-          await page.hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' })
-          await page.hop({ path: '/notes/9' })
-        },
-      }),
-      isMisuse(/no lossless ledger row/),
-    )
-    assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
-    // A destructive hop the broker never answered (a timeout after send) is just as unrecorded.
+    // A destructive hop the broker never answered (a timeout after send) may have changed state.
     await assert.rejects(
       diffOf(state).diff({
         control: control(tap),
         probe: async () => {
           const inOpener = AsyncLocalStorage.snapshot()
-          await chromium(async () => inOpener(() => tap.onUnrecorded()))
+          await chromium(async () =>
+            inOpener(() =>
+              tap.onUnrecorded({
+                url: new URL('/notes/9', 'http://127.0.0.1:9'),
+                persona: 'outsider',
+                method: 'DELETE',
+                resourceType: 'fetch',
+                headers: H({}),
+                body: { kind: 'none' },
+                sentAtMs: Date.now(),
+              }),
+            ),
+          )
           await openLease(tap, 'outsider').hop({ path: '/notes/9' })
         },
       }),
@@ -405,10 +405,6 @@ describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () 
           const page = openLease(tap, 'outsider')
           await page.hop({ path: '/notes/9' })
           assert.equal(hooks(), 0, 'a probe-phase read never runs the hook')
-          await page
-            .hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' })
-            .catch(() => null)
-          assert.equal(hooks(), 0, 'a raw-bytes hop is never a probe')
         },
       })
       .catch(() => undefined)
@@ -418,6 +414,17 @@ describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () 
       0,
       'a control-phase DELETE of the same claim plans no anonymous control',
     )
+    // A raw-bytes write is recorded like any other, so it is the phase's probe and gets the same hook.
+    const upload = roundOf(true)
+    const uploaded = await diffOf(upload.state).diff({
+      control: async () => openLease(upload.tap, 'owner').hop({ path: '/notes/9' }),
+      probe: async () =>
+        openLease(upload.tap, 'outsider').hop({
+          ...{ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' },
+        }),
+    })
+    assert.equal(uploaded.probe, 'POST /upload 200')
+    assert.ok(upload.counters.includes('coding_prove.live_round.pre_probe_hook'))
     // The destructive click: the hook runs (in the probe phase's context) before the hop's send tick.
     let probeId = ''
     let ticksAtHook = -1
@@ -517,7 +524,7 @@ describe('probe hop claim: one claim shared by script and page hops', () => {
 })
 
 /**
- * The production `user.fetch` (`kovoUsersApi`) over a structural round `kovo.http` that frames like the round sandbox's
+ * The production `user.fetch` (`kovoUsersApi`) over a structural round send that frames like the round sandbox's
  * `frame`: it commits the exchange into the round ledger, records it on the calling phase's scope, and resolves with the
  * host response view (`frameProveHttpResponse`) registered for Tier-1 attribution under its own exchange id.
  */
@@ -572,6 +579,7 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
     secret: () => undefined,
     pages: {} as never,
     loginAs: () => Promise.reject(new Error('unused')),
+    freshSession: () => Promise.reject(new Error('unused')),
     disposable: () => {
       throw new Error('unused')
     },
@@ -588,7 +596,7 @@ function realmCopyOf(host: unknown): object {
   return copy
 }
 
-describe('kovo.diff Tier-1 explicit user.fetch response return', () => {
+describe('a differential: Tier-1 explicit user.fetch response return', () => {
   test('a mixed page-and-fetch read phase resolves on its returned user.fetch response, never Tier-2', async () => {
     const { core, state, tap } = roundOf()
     const { owner, outsider } = usersOf(core, state, tap)
@@ -700,9 +708,18 @@ function ownerSetup(state: RoundState): void {
 
 describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page probe', () => {
   /** A probe-phase PATCH by the outsider; the anon CONTROL_FIRST send attempts counted before the probe's send tick. */
-  async function pageWriteProbe(victimCanary: boolean, setup = false) {
+  async function pageWriteProbe(victimCanary: boolean, { setup = false, carries = false } = {}) {
     const { state, tap, counters } = roundOf(victimCanary)
     Object.assign(state, { settlementIntent: { kind: 'tenancy', mode: 'write' } })
+    if (carries) {
+      const mint = {
+        kind: 'mutationCanary',
+        handle: 'mutation-9',
+        plaintext: 'mutation-9',
+      } as const
+      state.canaries.push(mint)
+      state.mints.set(mint.handle, mint)
+    }
     if (setup) ownerSetup(state)
     ownerBaselineRead(state)
     const anonAttempts = () =>
@@ -719,7 +736,7 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
       probe: async () =>
         openLease(watched, 'outsider').hop({
           method: 'PATCH',
-          path: '/api/notes/9',
+          path: `/api/notes/9${carries ? '?note=mutation-9' : ''}`,
           resourceType: 'fetch',
         }),
     })
@@ -734,8 +751,15 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
     assert.ok(atHook >= 1, 'the CONTROL_FIRST anonymous control was sent before the probe')
   })
 
-  test('clean twin: an owner-canary round with an in-round owner setup keeps its post-probe controls', async () => {
-    const { counters, atHook } = await pageWriteProbe(true, true)
+  test('an in-round owner setup arms it too when the write carries no mutation canary', async () => {
+    const { counters, atHook } = await pageWriteProbe(true, { setup: true })
+    assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
+    assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
+    assert.ok(atHook >= 1)
+  })
+
+  test('a write that carries its mutation canary keeps its post-probe controls', async () => {
+    const { counters, atHook } = await pageWriteProbe(true, { setup: true, carries: true })
     assert.ok(counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
     assert.ok(!counters.includes('coding_prove.control_first.armed'))
     assert.equal(atHook, 0)
@@ -746,5 +770,28 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
     assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
     assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
     assert.ok(atHook >= 1)
+  })
+})
+
+describe('anti-forgery warm-up on an origin the round holds', () => {
+  test('it carries the lease of that hold', async () => {
+    const leases: (string | undefined)[] = []
+    const core = testProveHostCore({
+      targetOrigin: APP,
+      send: async (_persona, req) => {
+        leases.push(req.leaseToken)
+        throw new Error('the target is down')
+      },
+    })
+    const { state } = roundOf()
+    const clock = new ProveRoundClock(core.runtime)
+    const round = { session: state.session, clock, caller: state.caller }
+    const signal = new AbortController().signal
+    const lease = await roundQuiesceLeaseOf(core, round, APP, signal, CANONICAL_DIAL)
+    assert.equal(typeof lease, 'string')
+    const hop = { url: `${APP}/form`, dial: CANONICAL_DIAL, session: 'warm-up' }
+    await assert.rejects(sendWarmUp(core, state, { ...hop, headers: H({}) }), /the target is down/)
+    releaseRoundQuiesce(core, state.session)
+    assert.deepEqual(leases, [lease])
   })
 })

@@ -5,9 +5,7 @@
   "description": "C32-W0-K1 R3-05 rejecting FP (FP-T2-D, intra_tenant_rbac_bfla): Tier 2 dynamic_sibling_denial where memberSib returned 422 Unprocessable Entity (validation refusal) instead of strict authz denial (403 or 200 typed FORBIDDEN). Must fail closed with sibling_witness_not_authz_denied; c32Pins also includes a confirming 403 clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -68,7 +68,7 @@ describe('placement headroom reads fast pressure', () => {
     assert.equal(spike.pressureBottleneck, 'cpu')
   })
 
-  it('IO stalls and blocked (D) queues cap the effective ratio; run queue caps CPU', () => {
+  it('IO stalls and blocked (D) queues cap the effective ratio; the run queue caps nothing', () => {
     const io = pool.computeHeadroom(headless(fast({ io: some(60, 10) })))
     assert.deepEqual([io.ioCeiling, io.effectiveFreeRatio, io.pressureBottleneck], [0.4, 0.4, 'io'])
     const blocked = pool.computeHeadroom(headless(fast({ procsBlocked: 32 })))
@@ -78,7 +78,7 @@ describe('placement headroom reads fast pressure', () => {
       'kw-1',
     )
     const runnable = pool.computeHeadroom(headless(fast({ procsRunning: 17 })))
-    assert.equal(runnable.freeCpuRatio, 0.5)
+    assert.equal(runnable.freeCpuRatio, 1, 'it counts the tasks on a core too')
   })
 
   it('fails open without /proc/pressure: unreadable sources are reported, never capping', async () => {
@@ -135,16 +135,21 @@ describe('remote probe line carries the fast pressure fields', () => {
     assert.equal('pressure' in legacy, false)
   })
 
-  it('the real probe script emits a parseable line; an empty awk falls back to unknown fields', t => {
-    const live = spawnSync('/bin/sh', ['-c', pool.REMOTE_PROBE_SCRIPT], {
-      encoding: 'utf8',
-      env: { HOME: scratch(t), PATH: '/usr/bin:/bin' },
-    })
-    assert.equal(live.status, 0, live.stderr)
-    const parsed = pool.parseRemoteProbe(live.stdout)
-    assert.ok(parsed && 'pressure' in parsed, live.stdout)
+  it('the real probe script emits a parseable line; an empty awk falls back to unknown fields', async t => {
+    // `probeRemote` knows which exit code a complete probe has on this system.
+    const live = await pool.probeRemote(
+      { name: 'n1', host: 'n1' },
+      {
+        exec: async (_host: string, script: string) => {
+          const env = { HOME: scratch(t), PATH: '/usr/bin:/bin' }
+          const r = spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8', env })
+          return { code: r.status, stdout: r.stdout, error: `exit ${r.status}: ${r.stderr}` }
+        },
+      },
+    )
+    assert.ok(live.online && 'pressure' in live, JSON.stringify(live))
     if (existsSync('/proc/stat'))
-      assert.ok(Number.isInteger(parsed.pressure.procsRunning), live.stdout)
+      assert.ok(Number.isInteger(live.pressure.procsRunning), JSON.stringify(live))
 
     const shim = join(scratch(t), 'bin')
     mkdirSync(shim)

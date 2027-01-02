@@ -101,8 +101,8 @@ describe('canonical ascending persona rank (host nomination order)', () => {
       memberExchange: { persona: m },
     })
     const port = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf: p => roles[p] ?? null,
       witnesses: [
         witness('boss', 'reader'),
@@ -120,10 +120,10 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     assert.equal(port.outranks('aud', 'superadmin_bob', 'other'), false, 'witness is tenant-scoped')
     assert.equal(port.outranks('boss', 'boss', 't'), false)
     const declaredOnly = createPersonaRankPort({
+      vetoWitnesses: [],
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [],
-      verifiedSoftWitnesses: [],
     })
     assert.equal(
       declaredOnly.outranks('boss', 'reader', 't'),
@@ -171,13 +171,12 @@ describe('intra_tenant_rbac never binds a premise without a wire witness (loopba
 
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
-    afterEach(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
-    await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
-    await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
-    kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }) });
-    kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
-    await kovo.diff({ probe: () => kovo.http('member_a', { method: '${method}', url: '${path}', json: { title: m } }) });
-    kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
+    afterEach(async () => { await kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }); });
+    await kovo.user('admin_a').fetch('/api/admin/audit');
+    await kovo.user('member_a').fetch('/api/admin/audit');
+    await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }));
+    await kovo.probe(() => kovo.user('member_a').fetch('${path}', { method: '${method}', json: { title: m } }),
+      { observe: () => kovo.user('admin_a').fetch('${path}') });
   `
 
   it('a named anchor falls through to the missing wire premise on the vulnerable twin (0 FP)', async () => {
@@ -218,16 +217,12 @@ describe('intra_tenant_rbac never binds a premise without a wire witness (loopba
 
     const witnessless = await prove({ script: script('/api/members/m1/role') })
     assert.equal(witnessless.confirmed, false, 'no premise without a witness')
-    assert.equal(
-      witnessless.reasonCode,
-      'missing_role_restriction_premise',
-      JSON.stringify(witnessless),
-    )
+    assert.equal(witnessless.reasonCode, 'effect_policy_open', JSON.stringify(witnessless))
     const hosted = await rt.kernel.runProofScript!({
       oracle: 'intra_tenant_rbac',
       script: script('/api/members/m1/role'),
     })
     assert.equal(hosted.confirmed, false, JSON.stringify(hosted))
-    assert.equal(hosted.reasonCode, 'missing_role_restriction_premise', JSON.stringify(hosted))
+    assert.equal(hosted.reasonCode, 'effect_policy_open', JSON.stringify(hosted))
   })
 })

@@ -11,7 +11,8 @@ import {
   workspacePathCustodyOf,
   type WithheldTally,
 } from '../core/fs/secret-workspace-path.ts'
-import { isSourceCodeExtension } from '../core/fs/source-code-extensions.ts'
+import { isTestFile, isTestTreeDir } from '../core/fs/non-production-path.ts'
+import { sourceFileKindOf } from '../core/fs/source-code-extensions.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
   isIgnored,
@@ -29,8 +30,8 @@ export interface RepoSourceFile {
 }
 /**
  * Why source the walk was asked for is missing from the index. `max_depth`, `unreadable` (on a directory) and
- * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source the caller asked for no
- * reading of (never opened). Policy exclusions (ignored, vendored, test, secret and symlinked paths) are out of scope by
+ * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source or a template the caller
+ * asked for no reading of (never opened). Policy exclusions (ignored, vendored, test, secret and symlinked paths) are out of scope by
  * contract and are not gaps.
  */
 export type RepoWalkSkipReason =
@@ -41,12 +42,17 @@ export type RepoWalkSkipReason =
   | 'walk_budget'
   | 'no_grammar'
 
+/** How much of a source path the graph holds: its extracted text, or only its name and why nothing more. */
+export type SourceFileCoverage =
+  | { readonly kind: 'indexed' }
+  | { readonly kind: 'listed_only'; readonly reason: RepoWalkSkipReason }
+
 /** What the walk does with a file, by its extension alone (no body is read to decide). */
 export type SourceFileEligibility =
   | { readonly kind: 'grammar_backed' }
-  /** Program source the caller has no grammar for: a recorded gap, never a silent drop. */
+  /** Program source or a template the caller has no grammar for: a recorded gap, never a silent drop. */
   | { readonly kind: 'unmapped_source'; readonly ext: string }
-  /** Data, configuration, markup, style or an extensionless file. */
+  /** Data, configuration, style or an extensionless file. */
   | { readonly kind: 'non_source_asset' }
 
 export function sourceFileEligibilityOf(
@@ -54,9 +60,16 @@ export function sourceFileEligibilityOf(
   grammarExts: ReadonlySet<string>,
 ): SourceFileEligibility {
   if (grammarExts.has(ext)) return { kind: 'grammar_backed' }
-  return isSourceCodeExtension(ext)
-    ? { kind: 'unmapped_source', ext }
-    : { kind: 'non_source_asset' }
+  const kind = sourceFileKindOf(ext)
+  switch (kind) {
+    case 'code':
+    case 'template':
+      return { kind: 'unmapped_source', ext }
+    case 'non_source_asset':
+      return { kind }
+    default:
+      return assertNever(kind, 'SourceFileKind')
+  }
 }
 export interface RepoWalkSkip {
   /** Repo-relative path (`.` = the repo root); for `walk_budget`, the first path that was not visited. */
@@ -77,37 +90,6 @@ const errnoOf = (err: unknown): string =>
 
 /** Directory pruned before descent: the shared vendored / build-output / fixture registry, or the repo's own `.gitignore`. */
 const isPrunedDir = (name: string): boolean => PRUNED_DIRS.has(name) || NOISE_DIRS.has(name)
-/**
- * Test-runner tree (`test/`, `tests/`, `spec/`, `specs/`, `__tests__/`): the directory form of the same `test` / `spec`
- * discovery markers {@link isTestFile} applies to file names (underscores and a plural `s` folded away).
- */
-const isTestTreeDir = (name: string): boolean => {
-  const n = name.toLowerCase().split('_').join(''),
-    stem = n.endsWith('s') ? n.slice(0, -1) : n
-  return stem === 'test' || stem === 'spec'
-}
-/**
- * Test-runner file names. The JUnit / PHPUnit `*Test` suffix is a PascalCase word, so it is matched case-sensitively:
- * `OrderTest.java` is a test, `Latest.java` and `Contest.php` are production source.
- */
-const isTestFile = (name: string): boolean => {
-  const n = name.toLowerCase()
-  return (
-    n.includes('.test.') ||
-    n.includes('.spec.') ||
-    n.endsWith('_test.go') ||
-    n.startsWith('test_') ||
-    n.endsWith('_test.py') ||
-    n.endsWith('_spec.rb') ||
-    name.endsWith('Test.java') ||
-    name.endsWith('Test.php') ||
-    n.endsWith('.d.ts') ||
-    n.includes('.stories.') ||
-    n.includes('.story.') ||
-    n.includes('.cy.') ||
-    n.endsWith('.min.js')
-  )
-}
 const extOf = (name: string): string => {
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(dot).toLowerCase() : ''

@@ -1,0 +1,160 @@
+{
+  "id": "r305-qa-c60-21e2ee645c-collection-row-cut-9dbecf4b0b96-fp",
+  "side": "fp",
+  "archetype": "collection-row-depth-cut-phantom-protected-delta",
+  "description": "R3-05 independent review bypass pin: a member rearranges an item's layout through a path-addressed action a same-tenant peer is denied. The enveloped collection readback serves the item's own-id row with the same role before and after; only the unprotected layout grows past the registered JSON walk depth, ahead of role. The base read wholeness off the already flattened row, so the unchanged role looked removed and the receipt confirmed. A raw row the walk cut credits no delta.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-2.ts",
+      "src/server/kernel/invariants/oracle-invariants-6.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Item layout update",
+    "impact": "A member changed a protected item field that a same-tenant peer was denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Item layout update"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A member changed a protected item field that a same-tenant peer was denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rowcut-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-rowcut-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items/it_V7k2/layout",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "widget": "chart"
+      }
+    },
+    {
+      "id": "v_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"items\":[{\"id\":\"it_V7k2\",\"layout\":\"flat\",\"role\":\"viewer\"},{\"id\":\"it_S3h8\",\"layout\":\"flat\",\"role\":\"viewer\"}]}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/it_V7k2/layout",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"it_V7k2\",\"title\":\"plan\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "widget": "chart"
+      }
+    },
+    {
+      "id": "v_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"items\":[{\"id\":\"it_V7k2\",\"layout\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":\"x\"}}}}}}}}}}}}}}}}},\"role\":\"viewer\"},{\"id\":\"it_S3h8\",\"layout\":\"flat\",\"role\":\"viewer\"}]}}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "tenant-a",
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "v_before",
+      "afterExchangeId": "v_after",
+      "controlExchangeIds": [
+        "peer",
+        "v_before",
+        "v_after"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}

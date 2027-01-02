@@ -1,0 +1,167 @@
+{
+  "id": "r305-auth-bypass-uploaded-dotted-code-efa5cc5d5dc7-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-uploaded-dotted-code",
+  "description": "Rejecting clean twin: in an earlier round of the run the owner imported a file of access codes whose digits are grouped by dots, so a code reads like an IPv4 address. The host only hashed the file part, so nothing shows which codes it holds. The app serves whoever presents one, so the probe crossed no gate.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts",
+      "src/server/kernel/receipts/auth-bypass-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Export served without authentication",
+    "impact": "An unauthenticated caller reads the export.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Export endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "clean_twin_cn_upload",
+      "arm": "setup",
+      "role": "setup",
+      "outsideRound": true,
+      "method": "POST",
+      "pathAndQuery": "/api/access-codes/import",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=form-a"
+      },
+      "requestJson": "--part name=\"codes\"; filename=\"codes.csv\"; type=\"text/csv\"\r\n[binary sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d bytes:2048]",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "ledger-7f3a91c2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":17}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/17",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":17,\"title\":\"ledger-7f3a91c2\",\"build\":\"web-4c81f0aa29d7\"}"
+    },
+    {
+      "id": "noise",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/health",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"build\":\"web-4c81f0aa29d7\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/17",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/17?access=48.21.97.10",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":17,\"title\":\"ledger-7f3a91c2\",\"build\":\"web-4c81f0aa29d7\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/17",
+    "claimedDelta": "A forwarded identity header is served what the denied control withholds."
+  },
+  "source": "worker_authored",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

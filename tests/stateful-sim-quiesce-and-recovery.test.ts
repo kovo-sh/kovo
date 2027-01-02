@@ -37,7 +37,7 @@ import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-
 import {
   isTransientOriginOpen,
   sendThroughOriginRecovery,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
 import type { OriginRecoveryOutcome } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import {
   OriginQuiesceBarrierRegistry,
@@ -54,6 +54,7 @@ import {
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -311,7 +312,11 @@ async function holderEvaluate(w: QuiesceWorld): Promise<void> {
     { kind: 'recorded', factLog: w.log, recordedIds: new Set() },
     round.members,
     judgedQuiesceSpan(round.members),
-    { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+    {
+      inScopeOrigins: new Set(),
+      signInCredit: NO_SIGN_IN_CREDIT,
+      leaseWindowOf: () => ({ kind: 'hop_lease' }),
+    },
   )
   if (window.kind !== 'run_window' || window.proof.kind !== 'broker_origin_quiesced')
     throw new Error(`expected a broker_origin_quiesced window, got ${JSON.stringify(window)}`)

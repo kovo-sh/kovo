@@ -1,43 +1,37 @@
 /**
- * The `submit_verdict` handling of ONE live Defense-Attorney conversation: the structural decoder
- * (`checkSubmitVerdictCall`, resubmission after every malformed call), the same resubmission for a conviction citing
- * nothing, a sticky self-contradiction, and exactly ONE span-verification resubmission.
+ * The `submit_verdict` handling of ONE live review conversation: the structural decoder (`decodeSubmitVerdict`,
+ * resubmission after every malformed call or uncited finding), and ONE resubmission each for a finding and for an `open`
+ * verdict whose citations the host could not verify.
  *
  * A call is read as a verdict only when it is the ONLY tool call of its assistant turn. Beside any other call it was
  * written before that call's result existed (a source read or a second verdict), so it cannot rest on it: it is answered
- * with a tool result asking for a verdict on its own, and settles nothing, though what it admits still stands.
+ * with a tool result asking for a verdict on its own, and is never read.
  *
- * A conviction that contradicts its own structured fact (`selfContradictionOf`, e.g. `checked_and_held`) admits the
- * access is open. The admission stands: the call is rejected once, and any later conviction, or a second contradiction,
- * ends the conversation without a verdict (it abstains). Only an acquittal or `INSUFFICIENT_EVIDENCE` may follow, so the
- * fact can never be flipped until the same conviction passes.
+ * The same arguments sent again in the next verdict turn, with nothing read in between, and rejected word for word as
+ * before are zero progress: the model neither read more nor changed anything, so the conversation ends `unfinished`.
+ * Changed arguments that earn the same text are progress: a rejection names only the first fault, so a verdict with
+ * several is often corrected in steps.
  *
- * A structurally valid verdict that the host gate would settle `abstain.span_unverified` (every other condition met,
- * one or more cited spans fail to resolve at the pinned intake commit) is answered once with a tool result naming each
+ * A finding the host gate would settle `span_unverified` or `shipped_credential_unverified` is answered once with each
  * rejected `path:start-end`, the attestor's reason and, for an out-of-range span, the committed file's line count. The
- * conversation stays append-only (the prefix the model already saw is never rewritten). The next valid verdict ends
- * the conversation unconditionally: `judge` re-verifies it with the same attestor and `settleTier2Assessment` stays the
- * sole, unchanged fail-closed gate (a resubmission that still cites an unverifiable span abstains).
+ * conversation stays append-only, and the next valid verdict ends it unconditionally: `settleTier2Assessment` verifies it
+ * again with the same attestor and stays the sole, unchanged fail-closed gate.
  */
+import { isDeepStrictEqual } from 'node:util'
 import {
   checkSubmitVerdictCall,
   type AttorneyBrief,
   type AttorneyInvocation,
   type SubmitVerdictCall,
 } from './attorney-runner.ts'
+import { presentedValueGapOf, surfacedConfidenceOf, type ReviewerReply } from './reviewer-reply.ts'
 import {
   rejectedSpanText,
   verifyCitedSpans,
   type PinnedRepo,
   type SourceLiveness,
 } from './span-attestor.ts'
-import {
-  decodeSubmitVerdict,
-  missingRoleRejectionOf,
-  selfContradictionOf,
-  SUBMIT_VERDICT_TOOL_NAME,
-  submitVerdictRejectionText,
-} from './submit-verdict.ts'
+import { decodeSubmitVerdict, SUBMIT_VERDICT_TOOL_NAME } from './submit-verdict.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -45,42 +39,72 @@ export interface CitationSource {
   readonly liveness: SourceLiveness
 }
 
+/** One submission's answer; `unfinished`: it ends the conversation without a verdict (a rejected call repeated). */
+type VerdictSubmission =
+  | SubmitVerdictCall
+  | { readonly kind: 'unfinished'; readonly invocation: AttorneyInvocation }
+
 export interface VerdictSubmissions {
   /**
-   * Check one raw `submit_verdict` call of a turn that made `turnToolCalls` tool calls in total: `accepted` ends the
-   * conversation, `rejected` is its tool result.
+   * Check one raw `submit_verdict` call of a turn that made `turnToolCalls` tool calls in total: `accepted` and
+   * `unfinished` end the conversation, `rejected` is its tool result.
    */
-  readonly submit: (turnToolCalls: number, rawArguments: string) => SubmitVerdictCall
+  readonly submit: (turnToolCalls: number, rawArguments: string) => VerdictSubmission
+  /** One turn's tool calls are all answered; `explored`: a `bash` call, or a read of the omitted exchanges, was among them. */
+  readonly turnEnded: (explored: boolean) => void
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => AttorneyInvocation
 }
 
-/** The first self-contradiction of the conversation (`none` until one is submitted; never cleared). */
-type Admission = { readonly kind: 'none' } | { readonly kind: 'admitted'; readonly detail: string }
+/** One rejected call: what was sent, and the text it got back. */
+interface Rejection {
+  readonly args: unknown
+  readonly toolResult: string
+}
 
-type SpanRetry = 'available' | 'spent'
+/** The arguments as compared between calls: key order and spacing never matter; undecodable JSON is its own text. */
+function comparedArgumentsOf(rawArguments: string): unknown {
+  try {
+    return JSON.parse(rawArguments)
+  } catch {
+    return rawArguments // `checkSubmitVerdictCall` reports the syntax error to the model
+  }
+}
 
-/** The one-shot retry text when the host gate would abstain ONLY for unverified spans; else `null`. */
-function spanRetryTextOf(
-  brief: AttorneyBrief,
-  source: CitationSource,
-  args: unknown,
+/** What the citations of a decoded verdict still owe, in words (`null`: nothing). It favors no level. */
+function citationFaultOf(
+  { gatedCredential }: AttorneyBrief,
+  { repo, liveness }: CitationSource,
+  reply: ReviewerReply,
 ): string | null {
-  const parse = decodeSubmitVerdict(args, brief)
-  if (parse.kind !== 'parsed') return null
-  const { label, steelmanDefense, citations } = parse.reply
-  // Another label, or a blank steelman, abstains whatever its spans resolve to: nothing a corrected span could change.
-  if (label !== 'EXPLICIT_RESTRICTION_VIOLATED' || steelmanDefense.trim() === '') return null
-  const checks = verifyCitedSpans(source.liveness, source.repo, citations)
-  const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [c] : []))
-  if (rejected.length === 0) return null
-  return [
-    `${SUBMIT_VERDICT_TOOL_NAME} rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans ` +
-      'did not resolve at the intake commit:',
-    ...rejected.map(c => `  ${rejectedSpanText(c)}`),
-    `Re-read the cited files, then call ${SUBMIT_VERDICT_TOOL_NAME} again with every citation corrected or removed. ` +
-      'This is the only span resubmission: if any citation still fails to resolve, the verdict abstains.',
-  ].join('\n')
+  const { confidence, citations } = reply
+  const surfaces = surfacedConfidenceOf(confidence) !== null
+  if (!surfaces && confidence !== 'open') return null
+  const checks = verifyCitedSpans(liveness, repo, citations)
+  const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [`  ${rejectedSpanText(c)}`] : []))
+  if (!surfaces)
+    return rejected.length < checks.length
+      ? null
+      : [
+          'rejected (acquittal_uncited): no citation of yours resolves onto executable source at the intake commit:',
+          ...rejected,
+          'Cite the production lines (the rule, or the handler itself) that show why.',
+        ].join('\n')
+  if (rejected.length > 0)
+    return [
+      `rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans did not resolve at the intake commit:`,
+      ...rejected,
+      'Re-read the cited files and correct or remove every such citation.',
+    ].join('\n')
+  const shipped = presentedValueGapOf(reply, checks, gatedCredential)
+  return shipped === null
+    ? null
+    : [
+        `rejected (shipped_credential_unverified): ${shipped}.`,
+        'If production source commits the value as a literal, cite the line that holds it. If each deployment or operator sets ' +
+          'the value, or only a test, a seed, a document or an example holds it, the guard accepted a credential by design. If the code compares it with no secret and takes it as who the ' +
+          'caller is, state presentedValue claimed_identity and cite the lines that trust it.',
+      ].join('\n')
 }
 
 const notSoleCall = (turnToolCalls: number): SubmitVerdictCall => ({
@@ -92,71 +116,64 @@ const notSoleCall = (turnToolCalls: number): SubmitVerdictCall => ({
   invocation: { kind: 'no_verdict', detail: 'verdict_not_sole_tool_call' },
 })
 
-/** The conversation ends with no verdict: its conviction contradicts a fact it admitted earlier. */
-const stickyContradiction = (detail: string): SubmitVerdictCall => ({
-  kind: 'accepted',
-  invocation: { kind: 'no_verdict', detail: `sticky_contradiction: ${detail}` },
-})
+const UNCITED_FINDING =
+  `${SUBMIT_VERDICT_TOOL_NAME} rejected (no_citation): high and medium cite the executable production lines they rest on, the ` +
+  `handler first. Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
 
-/**
- * One conversation's submissions: resubmission after every malformed call or uncited conviction, one rejection for a
- * self-contradiction (then sticky), at most one span-verification resubmission.
- */
 export function createVerdictSubmissions(
   brief: AttorneyBrief,
   source: CitationSource,
 ): VerdictSubmissions {
   let lastRejected: AttorneyInvocation | null = null
-  let spanRetry: SpanRetry = 'available'
-  let admission: Admission = { kind: 'none' }
-  const read = (rawArguments: string) => {
+  /** The kinds of verdict already asked once for citations that hold. */
+  const asked = new Set<'finding' | 'open'>()
+  /** The rejection this turn got, and the one an earlier turn got with no exploration since (`null`: none). */
+  let turnRejection: Rejection | null = null
+  let standingRejection: Rejection | null = null
+  const unfinished = (): AttorneyInvocation =>
+    lastRejected ?? { kind: 'no_verdict', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
+  const check = (turnToolCalls: number, rawArguments: string): SubmitVerdictCall => {
+    if (turnToolCalls !== 1) return notSoleCall(turnToolCalls)
     const checked = checkSubmitVerdictCall(brief, rawArguments)
+    const { invocation } = checked
+    const rejected = (toolResult: string): SubmitVerdictCall => {
+      lastRejected = invocation
+      return { kind: 'rejected', toolResult, invocation }
+    }
+    if (checked.kind === 'rejected') return rejected(checked.toolResult)
     const decoded =
-      checked.invocation.kind === 'submitted'
-        ? decodeSubmitVerdict(checked.invocation.args, brief)
-        : null
-    return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
+      invocation.kind === 'submitted' ? decodeSubmitVerdict(invocation.args, brief) : null
+    if (decoded?.kind !== 'parsed') return checked
+    const { reply } = decoded
+    const kind = reply.confidence === 'open' ? 'open' : 'finding'
+    if (surfacedConfidenceOf(reply.confidence) !== null && reply.citations.length === 0)
+      return rejected(UNCITED_FINDING)
+    const fault = asked.has(kind) ? null : citationFaultOf(brief, source, reply)
+    if (fault === null) return checked
+    asked.add(kind)
+    return rejected(
+      `${SUBMIT_VERDICT_TOOL_NAME} ${fault}\nCall ${SUBMIT_VERDICT_TOOL_NAME} again with the confidence the source ` +
+        'supports. This is asked once: your next valid verdict is final.',
+    )
   }
   return {
     submit: (turnToolCalls, rawArguments) => {
-      const { checked, decoded, admitted } = read(rawArguments)
-      if (turnToolCalls !== 1) {
-        if (admitted !== null && admission.kind === 'none')
-          admission = { kind: 'admitted', detail: admitted }
-        return notSoleCall(turnToolCalls)
+      const call = check(turnToolCalls, rawArguments)
+      if (call.kind === 'accepted') return call
+      const rejection: Rejection = {
+        args: comparedArgumentsOf(rawArguments),
+        toolResult: call.toolResult,
       }
-      // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
-      const convicts =
-        (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||
-        (decoded?.kind === 'fact_rejected' && decoded.fault === 'missing_role')
-      if (admission.kind === 'admitted' && (admitted !== null || convicts))
-        return stickyContradiction(admission.detail)
-      if (admitted !== null) admission = { kind: 'admitted', detail: admitted }
-      if (checked.kind === 'rejected') {
-        lastRejected = checked.invocation
-        return checked
-      }
-      // The decoder leaves a conviction citing nothing to the host gate (`no_citation`); while the model can still
-      // answer, it is told which roles are missing, exactly like a conviction citing one side.
-      const uncited =
-        decoded?.kind === 'parsed' ? missingRoleRejectionOf(decoded.reply, brief.scope) : null
-      if (uncited !== null) {
-        const { invocation } = checked
-        lastRejected = invocation
-        return {
-          kind: 'rejected',
-          toolResult: submitVerdictRejectionText(uncited, brief),
-          invocation,
-        }
-      }
-      if (spanRetry === 'spent' || checked.invocation.kind !== 'submitted') return checked
-      const retry = spanRetryTextOf(brief, source, checked.invocation.args)
-      if (retry === null) return checked
-      spanRetry = 'spent'
-      lastRejected = checked.invocation
-      return { kind: 'rejected', toolResult: retry, invocation: checked.invocation }
+      if (isDeepStrictEqual(rejection, standingRejection))
+        return { kind: 'unfinished', invocation: unfinished() }
+      turnRejection = rejection
+      return call
     },
-    unfinished: () =>
-      lastRejected ?? { kind: 'no_verdict', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` },
+    turnEnded: explored => {
+      if (explored) standingRejection = null
+      else standingRejection = turnRejection ?? standingRejection
+      turnRejection = null
+    },
+    unfinished,
   }
 }

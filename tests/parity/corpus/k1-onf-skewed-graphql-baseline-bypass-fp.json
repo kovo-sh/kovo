@@ -8,7 +8,7 @@
     "files": [
       "src/server/protocol/codecs/graphql.ts",
       "src/server/protocol/operation-ir.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "idor",

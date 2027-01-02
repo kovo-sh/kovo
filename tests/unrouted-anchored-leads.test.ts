@@ -1,7 +1,7 @@
 /**
  * `kovo-board lead --at file:line` without `--route`: an open lead that names code only. `attach` names its request (the
- * routed lead then stands in its place, and the stored row takes the route) and `acquit --basis source` closes it, so none is left open for good; the Tier 3
- * intake never reviews one. Real emitter, board, source sink, route ledger and SQLite store.
+ * routed lead then stands in its place, and the stored row takes the route), after which a wire basis closes it; reading
+ * source never does, and the Tier 3 intake never reviews one. Real emitter, board, source sink, route ledger and SQLite store.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,7 +11,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { heldLeadLine } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   ROUTE_LEDGER_FILE,
@@ -30,12 +29,12 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
-const ORIGIN = 'https://app-a.example'
+const ORIGIN = 'https://app-a.localhost'
 const FILE = 'src/notes.ts'
 const ROUTE = 'POST /api/notes/:id'
-const LEAD = ['lead', '--at', `${FILE}:3`, '--oracle', 'stored_xss', 'body is stored raw']
+const LEAD = ['lead', '--at', `${FILE}:3`, '--oracle', 'cross_tenant_write', 'body is stored raw']
 const ATTACH = ['--route', 'POST /api/notes/{id}']
-const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'escape() covers the body']
+const GUARD = ['--basis', 'source', 'escape() covers the body']
 
 async function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-t23-'))
@@ -72,7 +71,7 @@ async function harness(t: TestContext) {
   sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
-    const role = { kind: 'subworker', brief: 'verify leads' } as const
+    const role = { kind: 'subworker', duty: 'prover', brief: 'verify leads' } as const
     const emitter =
       emitters.get(workerId) ??
       new SourceLeadEmitter({
@@ -109,44 +108,41 @@ async function harness(t: TestContext) {
     states: () => board.leads.rows().map(r => r.state.kind),
     openSeqs: () => board.leads.openRows().map(r => r.lead.seq),
     stored: () => store.listBoardLeads(runId),
-    /** What the Tier 3 intake decides on every stored post. */
+    /** What the review intake decides on every stored post. */
     intake: () =>
       selectUnifiedReviewCandidates(
         {
           leads: [],
           witnessesOf: () => leadWitnessesOf([]),
+          settledChoices: new Map(),
           observedDenialsOf: () => [],
           authority: NO_RUN_AUTHORITY,
           effects: WIRE_ONLY,
           secrets: [],
           source: {
             ...NO_SOURCE_FACTS,
-            approvedOrigins: [ORIGIN],
             boardLeads: store.listBoardLeads(runId),
           },
         },
         hostDrawOf({ kind: 'seeded', seed: 1 }),
-      ).map(d => {
-        if (d.kind === 'excluded') return d.reason
-        assert.ok(d.kind === 'source_review')
-        return `${d.case.subject.operationKey} ${d.case.vulnClass}`
-      }),
+      ).map(d => (d.kind === 'excluded' ? d.reason : d.kind)),
   }
 }
 
 describe('an unrouted anchored lead', () => {
-  it('posts open, reaches Root and the provers, and the intake excludes it', async t => {
+  it('posts open, reaches Root and the workers, and the intake decides nothing on it', async t => {
     const h = await harness(t)
     assert.equal(
       h.ok('w1', ...LEAD),
-      `posted lead #1 for area ${FILE} (${FILE}:3 verified); reviewed_as=not_access_control; no route yet: ` +
+      `posted lead #1 for area ${FILE} (${FILE}:3 verified); no route yet: ` +
         "name its request with kovo-board attach 1 --route 'METHOD /path'",
     )
     const { openLeadCount, opened } = h.board.leads.openSnapshot({ delivered: 0, read: 0 })
-    assert.deepEqual([openLeadCount, opened.map(l => l.route)], [1, [null]])
+    assert.deepEqual([openLeadCount, opened.map(r => r.lead.route)], [1, [null]])
     assert.match(h.ok('w2', 'leads', '--open'), /^\[open\] #1 lead \(w1\) .*at src\/notes\.ts:3: /)
     assert.match(h.ok('w2', 'claim', '1'), /save\(body\)[^]*\n#1 names no route yet: .*attach 1 /)
-    assert.deepEqual(h.intake(), ['unrouted_board_lead'])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 
   it('still needs a real line, and one of --route and --at', async t => {
@@ -156,18 +152,18 @@ describe('an unrouted anchored lead', () => {
     assert.equal(h.board.head, 0)
   })
 
-  it('a spawned prover holding one is told how to move it on', async t => {
+  it('the worker that posted one and claims it is told how to move it on', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     assert.match(
-      heldLeadLine(h.board.leads.rows()[0]!.lead),
-      /^\[board\] You hold the claim on lead #1\. #1 names no route yet: .*attach 1 .*your one lead/,
+      h.ok('w1', 'claim', '1'),
+      /^claimed #1 [^]*\n#1 names no route yet: .*kovo-board attach 1 --route 'METHOD \/path'\.$/,
     )
   })
 })
 
 describe('kovo-board attach', () => {
-  it('replaces the lead with its routed post, which the intake reviews', async t => {
+  it('replaces the lead with its routed post, in one durable row', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     assert.equal(h.ok('w2', 'attach', '#1', ...ATTACH), `#1 is now lead #2 on [${ROUTE}] (open)`)
@@ -184,9 +180,10 @@ describe('kovo-board attach', () => {
     assert.deepEqual(others, [])
     assert.deepEqual(
       [stored?.route, stored?.routePath, stored?.oracle],
-      [ROUTE, '/api/notes/{id}', 'stored_xss'],
+      [ROUTE, '/api/notes/{id}', 'cross_tenant_write'],
     )
-    assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 
   it("carries the holder's claim and its wire cursor, so the round it sent rules the lead out", async t => {
@@ -207,9 +204,10 @@ describe('kovo-board attach', () => {
     h.refused('w2', /recorded no exchange of your explore round r1/, 'acquit', '2', ...wire('r1'))
     h.ok('w2', 'acquit', '2', ...wire('r2'))
     assert.deepEqual(h.states(), ['routed', 'acquitted'])
-    // The acquittal is board-local: the routed post is still the review's to check.
+    // The acquittal is board-local: the post stays stored.
     assert.equal(h.events[0]?.['scope'], 'board_local')
-    assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 
   it("another worker's attach leaves the claim with its holder, who is told the new number", async t => {
@@ -229,13 +227,13 @@ describe('kovo-board attach', () => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     h.board.markConfirmed({
-      ...{ kind: 'floor', workerId: 'w3', oracle: 'stored_xss', receiptId: 'rcpt-1' },
+      ...{ kind: 'floor', workerId: 'w3', oracle: 'cross_tenant_write', receiptId: 'rcpt-1' },
       ...{ operationKey: parseSourceOperationKey(ROUTE)!, origin: toCanonicalOrigin(ORIGIN) },
     })
     assert.deepEqual(h.openSeqs(), [1])
     assert.match(
       h.ok('w2', 'attach', '1', ...ATTACH),
-      /\(confirmed stored_xss \(receipt rcpt-1\)\)$/,
+      /\(confirmed cross_tenant_write \(receipt rcpt-1\)\)$/,
     )
     assert.deepEqual(h.openSeqs(), [])
   })
@@ -272,17 +270,19 @@ describe('kovo-board attach', () => {
 })
 
 describe('kovo-board acquit of an unrouted lead', () => {
-  it('closes on a live source line; its post stays out of review', async t => {
+  it('is refused on source, and on wire until its route is attached; its post stays out of review', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     h.ok('w2', 'claim', '1')
-    h.refused('w2', /not executable source/, 'acquit', '1', ...GUARD.slice(0, 3), `${FILE}:1`, 'x')
-    assert.match(
-      h.ok('w2', 'acquit', '1', ...GUARD),
-      /^acquitted #1 for \[no route stored_xss\] on source evidence/,
-    )
-    assert.deepEqual([h.states(), h.openSeqs()], [['acquitted'], []])
-    assert.equal(h.events[0]?.['route'], null)
-    assert.deepEqual(h.intake(), ['unrouted_board_lead'])
+    h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
+    h.sent('w2', 'r1')
+    const wire = ['--basis', 'wire', '--round', 'r1', 'the other org is refused']
+    h.refused('w2', /attach its route first/, 'acquit', '1', ...wire)
+    assert.deepEqual([h.states(), h.events], [['claimed'], []])
+    h.ok('w2', 'attach', '1', ...ATTACH)
+    h.ok('w2', 'acquit', '2', ...wire)
+    assert.deepEqual([h.states(), h.openSeqs()], [['routed', 'acquitted'], []])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 })

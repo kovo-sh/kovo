@@ -27,6 +27,8 @@ const HOST = {
   // An armed visit was never observed settled (budget closed / settle cycle unreadable): its silent binding proves nothing.
   browser_exec_probe_hydration_unsettled: 'inconclusive',
   browser_exec_twin_hydration_unsettled: 'inconclusive',
+  // The probe's own document answered no 2xx: the page under test never rendered, so nothing was judged.
+  browser_exec_probe_document_unserved: 'inconclusive',
   // A live page's own script surface (route handler, nonce-carrying URL or typed value) could have delivered the nonce.
   browser_exec_live_witness_self_tainted: 'script_defect',
   browser_exec_unsupported_class: 'taxonomy_unclassified',
@@ -72,11 +74,15 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     // round is unproven: a Tier 1 ceiling, never a refutation of the sink.
     stored_write_unserved: 'structural_block',
     clean_twin_unserved: 'structural_block',
+    // Like `xss_stored_privileged_writer` below: a Tier 1 ceiling beside a sealed cross-principal execution.
     xss_stored_writer_undeclared: 'flash_suppliable',
     viewer_not_attested_persona: 'flash_suppliable',
     // A callback from another origin than the frame load's (e.g. a Mode-2 canary page invoking the binding itself):
     // the executing origin was never observed, so the lead stays open (never refuted).
     witness_origin_mismatch: 'inconclusive',
+    // The page's document load carried a bearer token or API key, which no browser attaches to a navigation: the lead
+    // stays open for a visit whose document loads on cookies alone.
+    browser_doc_non_cookie_auth_header: 'inconclusive',
     // DJ-CBR-1a `messageGate` / `browser_sink` message custody gaps (host-sealed receipts malformed or unbound).
     message_delivery_malformed: 'script_defect',
     message_sender_not_canary: 'script_defect',
@@ -85,10 +91,15 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     execution_delivery_mismatch: 'script_defect',
     // The twin channel never delivered its inert token: the control is vacuous, never a refutation.
     message_twin_vacuous: 'inconclusive',
+    // The clean twin rendered another page (route / method) than the one the payload executed in. The kernel judges this
+    // last, so the execution and its delivery held: the control is missing, and the sink is never refuted.
+    clean_twin_not_same_page: 'inconclusive',
   },
   host: HOST,
   refuted: {
-    binding_not_invoked: 'target_safe',
+    // The code alone never says whether the page rendered the input: `refutedReadingOf` reads it `target_safe` on that
+    // host fact only (a nonce in live markup that did not run leaves the sink open to another input).
+    binding_not_invoked: 'attempt_defect',
     witness_not_isolated_binding: 'attempt_defect',
     witness_out_of_navigation: 'attempt_defect',
     sink_nonce_weak: 'attempt_defect',
@@ -97,8 +108,6 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     clean_twin_fired: 'attempt_defect',
     clean_twin_injected: 'attempt_defect',
     clean_twin_load_carries_payload: 'attempt_defect',
-    // The clean twin rendered another page (origin / operation) than the one the variant input executed in.
-    clean_twin_not_same_page: 'attempt_defect',
     // C55-K5: opaque (`CSP: sandbox` / sandboxed iframe) or foreign executing context; frame of another page.
     executing_context_origin_mismatch: 'target_safe',
     executing_frame_off_page: 'attempt_defect',
@@ -108,6 +117,8 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     stored_write_lacks_sink_nonce: 'attempt_defect',
     anon_writer_credentialed: 'attempt_defect',
     // C55-K5: privileged-role authoring of rendered HTML / SVG / template content is the feature, not XSS.
+    // Beside a sealed execution in the browser of another principal the writer does not outrank, it is a Tier 1 ceiling
+    // (`reject-lattice.ts`).
     xss_stored_privileged_writer: 'attempt_defect',
     // 3k3 stored view: twin before write before view, the twin the viewer's own visit, writer != viewer.
     clean_twin_after_sink_write: 'attempt_defect',

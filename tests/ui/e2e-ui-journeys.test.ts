@@ -16,6 +16,7 @@ import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { removeModelProfileRow, seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -551,7 +552,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     ])
   })
 
-  it('Journey 1: Bootstrap auth + Project creation + Inventory pre-approved seeds & Settings nav', async t => {
+  it('Journey 1: Bootstrap auth + Project creation & Settings nav', async t => {
     if (skipReason || !page || !kovo || !targetServer) {
       t.skip(skipReason ?? 'Browser setup unavailable')
       return
@@ -578,8 +579,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     // Create a Local Lab project targeting the local mock SaaS app.
     await page.getByLabel('Project name').fill('E2E Golden SaaS')
     await page.getByLabel('Sites').fill(targetServer.origin)
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.getByLabel('Target environment').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
 
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
@@ -587,26 +586,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     assert.ok(match?.[1], `Expected project URL, got ${page.url()}`)
     projectId = match[1]
 
-    // Open Inventory tab and verify seed host starts pre-approved in scope.
-    await page.getByRole('tab', { name: /^Inventory/ }).click()
-    const inventorySection = page.getByRole('region', { name: 'Project inventory' })
-    await inventorySection.waitFor({ state: 'visible', timeout: 10_000 })
-    await inventorySection.getByRole('heading', { name: /Approved in scope\s*\(1\)/ }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    assert.equal(
-      await inventorySection.getByRole('heading', { name: /Needs approval/ }).count(),
-      0,
-      'Seed host must start pre-approved, not under Needs approval',
-    )
-    const targetHost = new URL(targetServer.origin).host
-    const approveSwitch = inventorySection.getByRole('switch', {
-      name: `Remove host ${targetHost} from project scope`,
-    })
-    await approveSwitch.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.equal(await approveSwitch.getAttribute('aria-checked'), 'true')
-    await assertLayoutGates(page, { label: 'Project inventory' })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -998,6 +977,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     }
     assert.ok(projectId, 'Journey 1 must have created a project')
 
+    mountOpenProjectSource(kovo.dataDir, page)
     await page.getByRole('button', { name: 'New run', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1040,8 +1020,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     // Journey 5 starts from an empty model pool.
     removeModelProfileRow(kovo.dataDir, fixtureModelProfileId)
 
-    // Confirm run landed in review phase and Proposed scope sheet is visible.
-    await page.getByText('Proposed scope').waitFor({ state: 'visible', timeout: 10_000 })
+    // Confirm run landed in review phase and the start sheet is visible.
+    await page.getByText('Hosts to scan').waitFor({ state: 'visible', timeout: 10_000 })
     const runRow = withSqlite(kovo.dataDir, db =>
       db.prepare('SELECT phase, status FROM runs WHERE id = ?').get(runId) as { phase: string; status: string } | undefined,
     )
@@ -1091,8 +1071,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
         INSERT INTO broker_exchanges (
           id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins,
           method, path_and_query, persona_handle, status, media_type, req_headers, resp_headers,
-          body_preview, body_sha256, secret_matches, duration_ms, created_at
-        ) VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', '/api/me', 'user-a', 200, 'application/json', '{}', '{}', ?, ?, '[]', 14, ?)
+          body_preview, body_sha256, secret_matches, duration_ms, created_at, extent
+        ) VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', '/api/me', 'user-a', 200, 'application/json', '{}', '{}', ?, ?, '[]', 14, ?, 'whole')
       `).run(
         exchangeId,
         runId,
@@ -1307,5 +1287,76 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await devicesDialog.waitFor({ state: 'hidden', timeout: 5_000 })
 
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
+  })
+
+  it('Journey 6: the model sheet shows, prefills and submits OpenRouter prompt storage and region', async t => {
+    if (skipReason || !page || !kovo) {
+      t.skip(skipReason ?? 'Browser setup unavailable')
+      return
+    }
+    // A stored OpenRouter profile that already allows prompt storage in the EU.
+    const profileId = withSqlite(kovo.dataDir, db => {
+      const row = db.prepare('SELECT id, provider_id AS providerId FROM model_profiles LIMIT 1').get() as {
+        id: string
+        providerId: string
+      }
+      db.prepare('UPDATE model_providers SET endpoint = ? WHERE id = ?').run('https://openrouter.ai/api/v1', row.providerId)
+      db.prepare("UPDATE model_profiles SET name = 'Router Model', retention = 'allowed', region = 'eu' WHERE id = ?").run(row.id)
+      return row.id
+    })
+    await page.goto(`${kovo.origin}/settings`, { waitUntil: 'domcontentloaded' })
+
+    // New custom provider: the settings follow the base URL being typed.
+    await page.getByRole('button', { name: /Add model profile/ }).click()
+    const sheet = page.getByRole('dialog')
+    await sheet.getByRole('radio', { name: /Custom provider/ }).click()
+    const retention = sheet.getByRole('checkbox', { name: 'Hosts that store prompts' })
+    const region = sheet.getByLabel('Where the model runs')
+    const chosen = async () => [await retention.getAttribute('aria-checked'), await region.inputValue()]
+    await retention.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.deepEqual(await chosen(), ['false', 'any'])
+    await sheet.locator('input[name="endpoint"]').fill('https://api.provider-a.example/v1')
+    await retention.waitFor({ state: 'detached', timeout: 5_000 })
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await sheet.waitFor({ state: 'hidden', timeout: 5_000 })
+
+    await page.getByRole('row', { name: /Router Model/ }).getByRole('button', { name: /Edit/ }).click()
+    await retention.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.deepEqual(await chosen(), ['true', 'eu'])
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(viewport)
+      const geometry = await sheet.evaluate(dialog => {
+        const save = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Update profile')
+        // A checkbox reaches past its own box on purpose: `::after` in app.css enlarges the area to click.
+        const fits = Array.from(dialog.querySelectorAll('[data-testid="openrouter-hosts"], [data-testid="openrouter-hosts"] *:not([data-slot="checkbox"])'))
+          .every(el => el.scrollWidth <= el.clientWidth || el.clientWidth === 0)
+        return { fits, overflow: dialog.scrollWidth - dialog.clientWidth, saveBottom: save?.getBoundingClientRect().bottom ?? Infinity }
+      })
+      assert.ok(geometry.fits, `host limit fields overflow at ${viewport.width}px`)
+      assert.ok(geometry.overflow <= 0, `sheet overflows by ${geometry.overflow}px at ${viewport.width}px`)
+      assert.ok(geometry.saveBottom <= viewport.height, `save button below the fold at ${viewport.width}px`)
+    }
+
+    // The save would dial openrouter.ai, so the request is read in the browser and never reaches the server.
+    await region.selectOption('us')
+    const bodies: string[] = []
+    const isPost = (url: URL) => url.origin === kovo!.origin
+    await page.route(isPost, async route => {
+      const body = route.request().method() === 'POST' ? route.request().postData() ?? '' : ''
+      if (!body.includes(profileId)) return route.continue()
+      bodies.push(body)
+      return route.abort()
+    })
+    try {
+      await sheet.getByRole('button', { name: 'Update profile' }).click()
+      await sheet.getByRole('alert').waitFor({ state: 'visible', timeout: 5_000 })
+    } finally {
+      await page.unroute(isPost)
+    }
+    assert.equal(bodies.length, 1)
+    for (const sent of ['"retention"', '"allowed"', '"region"', '"us"']) {
+      assert.ok(bodies[0]!.includes(sent), `the save must send ${sent}: ${bodies[0]}`)
+    }
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
   })
 })

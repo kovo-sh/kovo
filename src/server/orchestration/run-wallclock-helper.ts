@@ -5,8 +5,10 @@
  * persisted `run.wall_clock_budget` event, and the
  * bounded `seedInvariants` retry ledger each live behind one authoritative primitive.
  */
+import { isErr, unwrapOr, type Result } from '../core/fx/result.ts'
 import { resolveRunWallClockBudget } from '../run-safety-budgets.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, StorePart } from '../store.ts'
+import type { ReposUnreadable } from './execution-grants.ts'
 
 type EmitEvent = (runId: string, kind: string, message: string, detail?: Record<string, unknown>) => void
 
@@ -25,9 +27,9 @@ export interface ExecutionWallClockOptions {
 }
 
 export interface RunWallClockHost {
-  storage: Pick<Store, 'client' | 'run'>
+  storage: StorePart<'client' | 'run'>
   approvedHostCount(run: Run): number
-  mountedRepoCount(projectId: string): number
+  mountedRepoCount(projectId: string): Result<number, ReposUnreadable>
   event: EmitEvent
 }
 
@@ -65,9 +67,11 @@ export class RunWallClockBudgets {
     let full: Run
     try { full = 'candidates' in run && 'projectId' in run ? run as Run : this.host.storage.run(run.id) } catch { return this.defaultMs }
     const approvedHosts = this.host.approvedHostCount(full)
-    const mountedRepos = this.host.mountedRepoCount(full.projectId)
+    const counted = this.host.mountedRepoCount(full.projectId)
+    const mountedRepos = unwrapOr(counted, 0)
     const resolved = resolveRunWallClockBudget({ budgetUsd: full.budgetUsd, approvedHosts, mountedRepos, explicitMs: this.explicitMs, requestedMaxDurationMs: this.requestedMs })
-    if (approvedHosts === 0) return resolved.ms
+    // Not settled while the source folder cannot be read: the next call counts its repos again.
+    if (approvedHosts === 0 || isErr(counted)) return resolved.ms
     this.memo.set(run.id, resolved.ms)
     this.host.event(
       run.id,

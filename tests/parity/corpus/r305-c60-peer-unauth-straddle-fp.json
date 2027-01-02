@@ -6,8 +6,9 @@
   "description": "C60-1FILE-PEER-UNAUTH (tenancy-peer-unauth.ts onto EvidenceView). Two equal-tier members of tenant A. The victim creates task 88213 with a fresh canary in project 4410. The peer lists project 4410 tasks (the probe's own concrete parent, a whole JSON row array omitting 88213), but host stamps show that list was handed to the transport (sent 2) before the victim create completed (done 4): it lands after the create, so completion seq alone placed it between the anchor and the probe. A read sent before the write committed omits the object whatever the tenancy policy, so it proves nothing about peer isolation. assessPeerIsolation compared raw completion seq (isBetweenSeq). The sealed EvidenceView places the baseline `overlapping` the anchor, so this rejects with missing_attacker_baseline_control. Clean twin (tests/kernel-c60-peer-unauth-ev.test.ts): the same list sent after the create completed confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -28,7 +28,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, sqliteOfPostgres } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-key-shape-'))
@@ -59,6 +59,7 @@ const sqliteExecutor: DbPlantExecutor = {
     assertSandboxRuleArgv(argv, 'lab')
     return runSqlite(argv.at(-2)!, argv.at(-1)!)
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 
@@ -255,6 +256,7 @@ describe('Postgres: pg_index unique keys feed the 1:1 guard and the key shape', 
         if (scripted !== null) return scripted
         return runSqlite(file, sqliteOfPostgres(sql))
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const conn: DbConnection = {

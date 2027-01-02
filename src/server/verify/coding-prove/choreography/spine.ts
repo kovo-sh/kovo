@@ -1,8 +1,7 @@
 /**
- * The prove choreography spine (`layer: verify`; host steering only, never a verdict input): the one dispatch of a
- * declared call's resolved plan (`arm-plan.ts`) over the arm table, and the `HostGoal` tactic loop that re-settles a
- * round while a host broker can still send what its kernel verdict lacks. What goes on the wire lives beside it:
- * `dischargers.ts` (the lazy brokers), `refuters.ts` (the eager veto reads), `neg-controls.ts` and `anon-control.ts`
+ * The prove choreography spine (`layer: verify`; host steering only, never a verdict input): the `HostGoal` tactic loop that
+ * re-settles a round while a host broker can still send what its kernel verdict lacks. What goes on the wire lives
+ * beside it: `dischargers.ts` (the lazy brokers), `refuters.ts` (the eager veto reads), `neg-controls.ts` and `anon-control.ts`
  * (the controls), `stored-sink.ts` (the stored re-arm), `universal-set.ts` (the undeclared round) and one
  * `families/<name>.choreography.ts` per family that orders its own sends.
  */
@@ -10,55 +9,22 @@ import { assertNever } from '../../../run-status.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safety-budgets-workload.ts'
 import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove-round-state.ts'
-import type { ArmSettlementTable } from '../oracle-module-contract.ts'
 import type { MissingControlArm } from '../../../kernel/primitives/missing-control-unsat.ts'
+import { confirmedPairingOf } from '../oracle-spec-compile.ts'
 import type { PersonaPairing } from '../oracle-spec-persona-preamble.ts'
-import { roleWitnessCloses } from '../prove-rbac-premise-query.ts'
 import type { GuardWitnessRefusal } from '../prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from '../support/anon-control-custody.ts'
 import type { OwnerReadAnchor } from '../support/prove-armer-helpers.ts'
-import type {
-  ArmerCounterSink,
-  AutoArmerPlan,
-  ResolvedAutoArmerPlan,
-  SettlementArm,
-  UnroutedAutoArmerPlan,
-} from './arm-plan.ts'
+import type { ArmerCounterSink, AutoArmerPlan } from './arm-plan.ts'
 import type { ForeignPeerControlOutcome } from './neg-controls.ts'
 
 /*
- * Auto-armer engine (`layer: verify`): the one settlement dispatch of a resolved {@link AutoArmerPlan} over an
- * exhaustive arm table (a missing arm is a compile error; no inner canonical-name branch), the host-control
- * origin-down resend under its registered budget, and the post-verdict sub-round host automation runs on (Harness
- * Design Law #2 phase order: the settled transcript is never appended to after its verdict). A dispatched plan's
+ * Auto-armer engine (`layer: verify`): the host-control origin-down resend under its registered budget, and the
+ * post-verdict sub-round host automation runs on (Harness Design Law #2 phase order: the settled transcript is never
+ * appended to after its verdict). A dispatched plan's
  * `anonControl` gate is honored at the one send site: every settlement's host anonymous replay asks the
  * negative-control planner (`armPlannedAnonReplay`), which plans the arm only off the same armed gate.
  */
-
-/** One handler per settlement arm plus the unrouted fallback (exhaustive by construction). */
-export type ArmedSettlementTable<R> = {
-  readonly [K in SettlementArm]: (plan: ResolvedAutoArmerPlan) => R
-} & { readonly unrouted: (plan: UnroutedAutoArmerPlan) => R }
-
-/** Dispatch a resolved plan to its arm's handler; counted once per dispatch, tagged by arm. */
-export function dispatchArmedSettlement<R>(
-  plan: AutoArmerPlan,
-  table: ArmedSettlementTable<R>,
-  onCounter: ArmerCounterSink,
-): R {
-  switch (plan.kind) {
-    case 'resolved':
-      onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter(`coding_prove.auto_armer.settlement_dispatched.${plan.route.settlement}`)
-      return table[plan.route.settlement](plan)
-    case 'unrouted':
-      onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter('coding_prove.auto_armer.settlement_dispatched.unrouted')
-      return table.unrouted(plan)
-    default:
-      return assertNever(plan, 'AutoArmerPlan')
-  }
-}
 
 /**
  * One host-synthesized control send under the registered origin-down resend budget: a gateway flap is no control
@@ -89,27 +55,6 @@ export function postVerdictSubRound(state: RoundState, onCounter: ArmerCounterSi
   return subRoundOf(state, { ...own, bindings, browserAttestations }, onCounter)
 }
 
-/**
- * The exhaustive auto-armer table over the arm settlements: every arm settles through its generated module (counted
- * per arm); an unrouted plan through `unrouted`.
- */
-export function armRouteSettlements<R>(
-  index: ArmSettlementTable,
-  unrouted: (plan: UnroutedAutoArmerPlan) => R,
-  settleRoute: (plan: ResolvedAutoArmerPlan) => R,
-  onCounter: (name: string) => void,
-): ArmedSettlementTable<R> {
-  const routed = (Object.keys(index) as SettlementArm[]).map(arm => {
-    const handler = (plan: ResolvedAutoArmerPlan): R => {
-      onCounter(`coding_prove.route_settlement.dispatched.${arm}`)
-      return settleRoute(plan)
-    }
-    return [arm, handler] as const
-  })
-  // Sound: `ArmSettlementTable` holds a settlement for every `SettlementArm` (a missing module is a tsc error).
-  return Object.freeze({ ...Object.fromEntries(routed), unrouted }) as ArmedSettlementTable<R>
-}
-
 /*
  * `HostGoal` LCF tactic engine (`layer: verify`; host steering only, never a verdict input). A settled candidate's kernel
  * verdict reads as a closed goal state: `qed` (the kernel confirmed), `refuted` (the kernel's reject stands: a control
@@ -121,8 +66,12 @@ export function armRouteSettlements<R>(
  * {@link runOpenGoalTactics} is the round's ONE loop, for a declared oracle (one candidate) and a universal round (every
  * admitted one) alike. While a pass confirms nothing, its open goals are tried in menu order until a broker sends, then
  * the WHOLE pass settles again over the grown transcript: every candidate through the untouched kernel, a universal
- * round's ambiguity check included. Termination is structural: the round's attempt ledger discharges each of the
- * finitely many {@link DischargerTactic}s at most once (no step cap, no retry count).
+ * round's premise check included. Termination is structural: the round's attempt ledger discharges each of the
+ * finitely many {@link DischargerTactic}s at most once per candidate (no step cap, no retry count). One candidate's
+ * discharge is no evidence of a sibling's (`transcript-overlay.ts`), so it never spends the sibling's own attempt.
+ *
+ * Open goals are tried in {@link SettlementPhase} order, menu order within a phase: every read a candidate still lacks
+ * is sent before any candidate's write, and a send that disposes the round's fork is the round's last.
  *
  * A discharger only ever adds the evidence a confirmation still lacks. An arm whose answer would veto the claim is an
  * eager `RefuterArm` (`choreography/refuters.ts`), sent before the first verdict and never a tactic here.
@@ -132,7 +81,6 @@ export function armRouteSettlements<R>(
 export type DischargerTactic =
   | 'NeedAnonControl'
   | 'NeedThirdTenantControl'
-  | 'NeedRoleDominanceWitness'
   | 'NeedFreshRebracket'
   | 'NeedSecondMetamorphicPair'
   | 'NeedFreshPersistenceRead'
@@ -165,9 +113,35 @@ export type GoalState =
   | { readonly kind: 'refuted'; readonly refutation: Refutation }
   | { readonly kind: 'open_goals'; readonly goals: readonly [HostGoal, ...HostGoal[]] }
 
+/**
+ * What a host send does to the state a sibling candidate is still judged on (closed): nothing, a write on the target, or
+ * the disposal of the round's fork.
+ */
+export type SettlementPhase = 'read_only_prep' | 'mutates_target' | 'terminal_fork_dispose'
+
+/** The order the phases of one round run in. */
+const PHASE_ORDER = {
+  read_only_prep: 0,
+  mutates_target: 1,
+  terminal_fork_dispose: 2,
+} as const satisfies Record<SettlementPhase, number>
+
+/** Where `phase` runs among a round's phases: a lower rank first. */
+export const phaseRankOf = (phase: SettlementPhase): number => PHASE_ORDER[phase]
+
 /** A call's binding of one host tactic: a host broker that sends its arm, or why the host sends none (closed). */
 export type DischargerBinding =
-  | { readonly kind: 'broker'; readonly discharge: (goal: HostGoal) => Promise<TacticDischarge> }
+  | {
+      readonly kind: 'broker'
+      readonly phase: Exclude<SettlementPhase, 'terminal_fork_dispose'>
+      readonly discharge: (goal: HostGoal) => Promise<TacticDischarge>
+    }
+  | {
+      /** A broker that moves the round off its fork. `validate` names a missing premise while that fork still stands. */
+      readonly kind: 'terminal_broker'
+      readonly validate: (goal: HostGoal) => TacticRefusalCode | null
+      readonly discharge: (goal: HostGoal) => Promise<TacticDischarge>
+    }
   | { readonly kind: 'declined'; readonly reason: TacticDeclineReason }
 export type TacticDeclineReason =
   /** The call's registry gate declines the control (e.g. its kernel consumes no anonymous control). */
@@ -183,8 +157,6 @@ export type TacticRefusalCode =
   | 'write_probe_never_resent'
   | 'write_pair_never_resent'
   | 'victim_canary_round'
-  | 'role_witness_ledger_unbound'
-  | 'no_new_role_witness'
   | 'owner_tenant_unattested'
   | 'owner_reread_not_served'
   | 'peer_control_already_recorded'
@@ -200,6 +172,8 @@ export type TacticRefusalCode =
   | 'mint_not_in_raw_request'
   | `structured_body_mint_unswappable: ${string}`
   | GuardWitnessRefusal
+  /** An earlier terminal send of the round disposed the fork its evidence was recorded on. */
+  | 'round_fork_disposed'
   /** A thrown send, with its message. */
   | `host_send_failed: ${string}`
 /** What one broker discharge did: sent its arm (re-judge), or found nothing to send. */
@@ -217,8 +191,6 @@ export interface SettlementBrokers {
   readonly anonControl: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The strict host-ordered fresh bracket around a fresh-minted re-send of the round's served write probe. */
   readonly freshRebracket: () => (goal: HostGoal) => Promise<TacticDischarge>
-  /** A safe-read probe re-sent once a role-denial witness the settlement minted after it landed. */
-  readonly roleDominanceWitness: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The round's safe-read probe replayed as a third-tenant principal on its own credentials. */
   readonly thirdTenantControl: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** The round's safe-read control and probe re-sent as one fresh pair that must reproduce the first. */
@@ -234,11 +206,11 @@ export interface SettlementBrokers {
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
 type PrimitiveMiss = NonNullable<RoundExecutionResult['primitiveMiss']>
 
-/** The persona pairing the plan's route row declares (`null`: unrouted, the script binds every control). */
-const pairingOf = (plan: AutoArmerPlan): PersonaPairing | null =>
-  plan.kind === 'resolved'
-    ? (resolveOracleRoute(plan.route.canonical)?.spec.personas ?? null)
-    : null
+/** The persona pairing a confirm of the plan's route crosses (`null`: unrouted, the script binds every control). */
+function pairingOf(plan: AutoArmerPlan): PersonaPairing | null {
+  const route = plan.kind === 'resolved' ? resolveOracleRoute(plan.route.canonical) : null
+  return route === null ? null : confirmedPairingOf(route.spec)
+}
 
 /** A route row pairing same-tenant principals: its principal boundary is a role boundary. */
 const roleBoundary = (plan: AutoArmerPlan): boolean => {
@@ -254,10 +226,13 @@ const anonymousProbeMode = (plan: AutoArmerPlan): boolean => {
   return route?.spec.modes.some(m => m.mode === mode && m.probePrincipal === 'anonymous') ?? false
 }
 
-/** The principal-dimension control tactic of a route row's pairing (tenant boundary, role boundary, else anonymous). */
-function principalTacticOf(plan: AutoArmerPlan): DischargerTactic {
+/**
+ * The principal-dimension control tactic of a route row's pairing (tenant boundary, else anonymous). `null` on a role
+ * boundary: which same-tenant principal is entitled is the script's to bind, never a host send.
+ */
+function principalTacticOf(plan: AutoArmerPlan): DischargerTactic | null {
   if (pairingOf(plan) === 'cross_tenant') return 'NeedThirdTenantControl'
-  return roleBoundary(plan) ? 'NeedRoleDominanceWitness' : 'NeedAnonControl'
+  return roleBoundary(plan) ? null : 'NeedAnonControl'
 }
 
 /** The kernel specs' names of the arms a host tactic sends; any other arm is the script's to cite. */
@@ -266,31 +241,13 @@ const CONTROL_ARM = 'ctrl'
 const READBACK_ARM = 'readback'
 /** W0C: the kernel missing-control arms (`missingControlUnsat`) a host broker records; any other stays the script's. */
 const THIRD_TENANT_ARM = 'third_tenant' satisfies MissingControlArm
-const ROLE_WITNESS_ARM = 'role_denial_witness' satisfies MissingControlArm
-const MEMBER_ALIVE_ARM = 'member_alive' satisfies MissingControlArm
 const SIBLING_GUARD_ARM = 'sibling_guard' satisfies MissingControlArm
-
-/**
- * A role premise gap the role-dominance broker can serve: the resolver lacks a dominance pair or a same-handler denial
- * (never a liveness or shape miss) and the probe is a served, decoded read operation (a `POST`-carried GraphQL `query` included).
- * A write probe is never re-sent, so its gap opens no goal. The broker re-sends only once the settlement minted a new
- * witness, else the loop ends `no_new_role_witness`.
- */
-const dominanceWitnessOpen = (facts: RoundExecutionResult['facts']): boolean =>
-  facts?.kind === 'role_premise_gap' &&
-  facts.probeServed &&
-  facts.probeIsReadOperation &&
-  roleWitnessCloses(facts.unresolved)
 
 /**
  * The goal state one obligation UNSAT names, read off the route family's pairing, the cause's own fields and the arms
  * the kernel asks to re-witness (`edit.rewitness`, in the unmet leaf's own order).
  */
-function goalOfUnsat(
-  unsat: Unsat,
-  facts: RoundExecutionResult['facts'],
-  plan: AutoArmerPlan,
-): GoalState {
+function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
   const open = (tactic: DischargerTactic): GoalState => ({
     kind: 'open_goals',
     goals: [{ tactic, code: unsat.code, rewitness: unsat.edit.rewitness, source: 'unsat' }],
@@ -299,6 +256,10 @@ function goalOfUnsat(
     kind: 'refuted',
     refutation: { kind: 'llm_owned_move', code: unsat.code, nextMove: unsat.nextMove },
   })
+  const principal = (): GoalState => {
+    const tactic = principalTacticOf(plan)
+    return tactic === null ? llm() : open(tactic)
+  }
   const cause = unsat.cause
   switch (cause.kind) {
     case 'control_not_contrasted':
@@ -309,7 +270,7 @@ function goalOfUnsat(
         }
       switch (cause.dimension) {
         case 'principal':
-          return open(principalTacticOf(plan))
+          return principal()
         case 'operation':
           return llm()
         case 'requestPlane':
@@ -336,17 +297,13 @@ function goalOfUnsat(
         case ANON_ARM:
           return open(anonymousProbeMode(plan) ? 'NeedUnauthPrivateWitness' : 'NeedAnonControl')
         case CONTROL_ARM:
-          return open(principalTacticOf(plan))
+          return principal()
         case READBACK_ARM:
           return open('NeedFreshPersistenceRead')
         case THIRD_TENANT_ARM:
           return open('NeedThirdTenantControl')
-        case ROLE_WITNESS_ARM:
-          return dominanceWitnessOpen(facts) ? open('NeedRoleDominanceWitness') : llm()
         case SIBLING_GUARD_ARM:
           return open('NeedSiblingGuardWitness')
-        // Every settlement pass already sends the one alive read the host can; a miss after it is the script's.
-        case MEMBER_ALIVE_ARM:
         default:
           return llm()
       }
@@ -375,8 +332,10 @@ function goalOfPrimitiveMiss(miss: PrimitiveMiss, plan: AutoArmerPlan): GoalStat
     refutation: { kind: 'llm_owned_move', code, nextMove: miss.nextMove },
   }
   switch (miss.nextMove) {
-    case 'witness_dimension_control':
-      return miss.primitive === 'neg_control' ? open(principalTacticOf(plan)) : llm
+    case 'witness_dimension_control': {
+      const tactic = miss.primitive === 'neg_control' ? principalTacticOf(plan) : null
+      return tactic === null ? llm : open(tactic)
+    }
     case 'redraw_host_entropy':
       return miss.primitive === 'typed_state_delta' ? open('NeedFreshRebracket') : llm
     case 'cite_projected_arms':
@@ -389,13 +348,10 @@ function goalOfPrimitiveMiss(miss: PrimitiveMiss, plan: AutoArmerPlan): GoalStat
 
 /** The host producer miss a fresh host-ordered bracket re-witnesses (no pre-probe anonymous control was recorded). */
 const CONTROL_FIRST_ANON_MISSING = 'control_first_anon_missing'
-/** The RBAC settlement's premise-gap reject code (its typed `role_premise_gap` facts name the resolver's miss). */
-const ROLE_PREMISE_GAP_CODE = 'missing_role_restriction_premise'
 
 /**
  * The open goal a reject with no obligation UNSAT names through its typed host facts, else `null`: a canary-less
- * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket, and an RBAC premise gap whose
- * resolver miss a pre-probe role-denial witness closes ({@link dominanceWitnessOpen}) re-witnesses the role denial.
+ * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket.
  */
 function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
   const facts = result.facts
@@ -409,15 +365,6 @@ function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
             source: 'facts',
           }
         : null
-    case 'role_premise_gap':
-      return result.reasonCode === ROLE_PREMISE_GAP_CODE && dominanceWitnessOpen(facts)
-        ? {
-            tactic: 'NeedRoleDominanceWitness',
-            code: ROLE_PREMISE_GAP_CODE,
-            rewitness: ['role_denial_witness'],
-            source: 'facts',
-          }
-        : null
     default:
       return null
   }
@@ -426,8 +373,7 @@ function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
 /** The goal state of a settled candidate (pure): the kernel's own typed miss first, then the reject's host facts. */
 export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): GoalState {
   if (result.confirmed) return { kind: 'qed' }
-  if (result.obligationUnsat !== undefined)
-    return goalOfUnsat(result.obligationUnsat, result.facts, plan)
+  if (result.obligationUnsat !== undefined) return goalOfUnsat(result.obligationUnsat, plan)
   const missed =
     result.primitiveMiss === undefined ? null : goalOfPrimitiveMiss(result.primitiveMiss, plan)
   if (missed?.kind === 'open_goals') return missed
@@ -443,11 +389,14 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 
 /**
  * The production tactic bindings of a plan: `NeedAnonControl` and `NeedFreshRebracket` on an armed anonymous gate, a
- * same-tenant row's `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
+ * cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
  * mode's `NeedUnauthPrivateWitness`, and `NeedSiblingGuardWitness` /
  * `NeedSecondMetamorphicPair` / `NeedFreshPersistenceRead` on every plan (each broker fails closed on the round's own
  * recorded facts). A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
  * does not name has no host broker on this arm.
+ *
+ * Each broker's phase is what it sends: the anonymous control replays the round's probe, so it only reads when the plan's
+ * mode is `read`; a guard witness replays a recorded create.
  */
 export function settlementTacticTableOf(
   brokers: SettlementBrokers,
@@ -458,27 +407,63 @@ export function settlementTacticTableOf(
   const ungated: DischargerBinding =
     gate === 'declined' ? { kind: 'declined', reason: 'gate_declined' } : none
   const armed = gate === 'armed'
+  const replayPhase = plan.mode === 'read' ? 'read_only_prep' : 'mutates_target'
   return {
-    NeedAnonControl: armed ? { kind: 'broker', discharge: brokers.anonControl() } : ungated,
+    NeedAnonControl: armed
+      ? { kind: 'broker', phase: replayPhase, discharge: brokers.anonControl() }
+      : ungated,
     NeedThirdTenantControl:
       pairingOf(plan) === 'cross_tenant'
-        ? { kind: 'broker', discharge: brokers.thirdTenantControl() }
+        ? { kind: 'broker', phase: 'read_only_prep', discharge: brokers.thirdTenantControl() }
         : none,
-    NeedRoleDominanceWitness: roleBoundary(plan)
-      ? { kind: 'broker', discharge: brokers.roleDominanceWitness() }
-      : none,
-    NeedFreshRebracket: armed ? { kind: 'broker', discharge: brokers.freshRebracket() } : ungated,
-    NeedSecondMetamorphicPair: { kind: 'broker', discharge: brokers.secondMetamorphicPair() },
-    NeedFreshPersistenceRead: { kind: 'broker', discharge: brokers.freshPersistenceRead() },
+    NeedFreshRebracket: armed
+      ? { kind: 'broker', phase: 'mutates_target', discharge: brokers.freshRebracket() }
+      : ungated,
+    NeedSecondMetamorphicPair: {
+      kind: 'broker',
+      phase: 'read_only_prep',
+      discharge: brokers.secondMetamorphicPair(),
+    },
+    NeedFreshPersistenceRead: {
+      kind: 'broker',
+      phase: 'read_only_prep',
+      discharge: brokers.freshPersistenceRead(),
+    },
     NeedUnauthPrivateWitness: anonymousProbeMode(plan)
-      ? { kind: 'broker', discharge: brokers.unauthPrivateWitness() }
+      ? { kind: 'broker', phase: 'mutates_target', discharge: brokers.unauthPrivateWitness() }
       : none,
-    NeedSiblingGuardWitness: { kind: 'broker', discharge: brokers.siblingGuard() },
+    NeedSiblingGuardWitness: {
+      kind: 'broker',
+      phase: 'mutates_target',
+      discharge: brokers.siblingGuard(),
+    },
+  }
+}
+
+/** `table` with every broker sending inside `inView`: a candidate's discharge is recorded as that candidate's own. */
+export function tacticsInView(
+  table: DischargerTable,
+  inView: (send: () => Promise<TacticDischarge>) => Promise<TacticDischarge>,
+): DischargerTable {
+  const scoped = (binding: DischargerBinding): DischargerBinding =>
+    binding.kind === 'declined'
+      ? binding
+      : { ...binding, discharge: goal => inView(() => binding.discharge(goal)) }
+  return {
+    NeedAnonControl: scoped(table.NeedAnonControl),
+    NeedThirdTenantControl: scoped(table.NeedThirdTenantControl),
+    NeedFreshRebracket: scoped(table.NeedFreshRebracket),
+    NeedSecondMetamorphicPair: scoped(table.NeedSecondMetamorphicPair),
+    NeedFreshPersistenceRead: scoped(table.NeedFreshPersistenceRead),
+    NeedUnauthPrivateWitness: scoped(table.NeedUnauthPrivateWitness),
+    NeedSiblingGuardWitness: scoped(table.NeedSiblingGuardWitness),
   }
 }
 
 /** One candidate a pass settled: its kernel result, and the plan and live brokers its open goal discharges through. */
 export interface SettledCandidate {
+  /** Names the candidate across the round's passes (its oracle and mode): the attempt ledger is kept per key. */
+  readonly candidateKey: string
   readonly result: RoundExecutionResult
   readonly plan: AutoArmerPlan
   readonly tactics: DischargerTable
@@ -486,7 +471,7 @@ export interface SettledCandidate {
 
 /**
  * One settlement pass over the round's current transcript: the result that stands if the loop halts here, and the
- * candidates still open to a tactic in menu order (none: the result stands as is, e.g. an `ambiguous_multi_oracle`).
+ * candidates still open to a tactic in menu order (none: the result stands as is, e.g. a `premise_conflict`).
  */
 export interface SettlementPass {
   readonly out: RoundExecutionResult
@@ -494,8 +479,8 @@ export interface SettlementPass {
 }
 
 /**
- * A universal set's pass: its candidates stay open only while NOTHING confirmed (`unconfirmed`); a settled, ambiguous
- * (`ambiguous_multi_oracle`) or candidate-less set stands verbatim, whatever goal a candidate left open.
+ * A universal set's pass: its candidates stay open only while NOTHING confirmed (`unconfirmed`); a settled, conflicting
+ * (`premise_conflict`) or candidate-less set stands verbatim, whatever goal a candidate left open.
  */
 export const universalPassOf = (
   out: RoundExecutionResult,
@@ -519,10 +504,10 @@ export type TacticLoopEnd =
       readonly tactic: DischargerTactic
       readonly reason: TacticRefusalCode
     }
-  /** The re-settled round re-opened a tactic this round already discharged: no host progress is left. */
+  /** The re-settled candidate re-opened a tactic it already discharged: no host progress is left. */
   | { readonly kind: 'no_progress'; readonly tactic: DischargerTactic }
 
-/** The pass whose result stands, how the loop ended and the tactics the round discharged (in order). */
+/** The pass whose result stands, how the loop ended and the tactics the round discharged (in order, one per candidate). */
 export interface TacticLoopOutcome<P extends SettlementPass> {
   readonly settled: P
   readonly end: TacticLoopEnd
@@ -546,13 +531,30 @@ const endTag = (end: TacticLoopEnd): string => {
   }
 }
 
+/** The phase `c`'s next send belongs to; a candidate that sends nothing holds no phase back. */
+function phaseOf(c: SettledCandidate): SettlementPhase {
+  const state = goalStateOf(c.result, c.plan)
+  if (state.kind !== 'open_goals') return 'read_only_prep'
+  const binding = c.tactics[state.goals[0].tactic]
+  switch (binding.kind) {
+    case 'broker':
+      return binding.phase
+    case 'terminal_broker':
+      return 'terminal_fork_dispose'
+    case 'declined':
+      return 'read_only_prep'
+    default:
+      return assertNever(binding, 'DischargerBinding')
+  }
+}
+
 /** Counter prefix of a round's loop: a declared oracle's, or a universal round's. */
 export type TacticLoopScope = 'coding_prove.opengoal' | 'coding_prove.universal.opengoal'
 
 /**
  * Settle a round (module doc): `pass`, then a full re-settlement after each live discharge of a tactic the round has not
- * discharged yet. A pass that leaves nothing to send stands; its end is the first open goal's, else the first
- * candidate's refutation.
+ * discharged yet for that candidate. A pass that leaves nothing to send stands; its end is the first open goal's in menu
+ * order, else the first candidate's refutation.
  */
 export async function runOpenGoalTactics<P extends SettlementPass>(input: {
   readonly scope: TacticLoopScope
@@ -560,33 +562,45 @@ export async function runOpenGoalTactics<P extends SettlementPass>(input: {
   readonly onCounter: (name: string, delta?: number) => void
 }): Promise<TacticLoopOutcome<P>> {
   const { scope, pass, onCounter } = input
-  /** The round attempt ledger: each tactic is discharged at most once, whichever candidate opened it. */
   const discharged: DischargerTactic[] = []
+  /** The round attempt ledger: each candidate discharges each tactic at most once. */
+  const attempted = new Map<string, Set<DischargerTactic>>()
+  /** Set once a terminal broker started: the fork the round's evidence was recorded on is gone, sent or not. */
+  let isForkDisposed = false
   /** Why `c` sends nothing now, or `sent` once its open goal's broker did. */
   const attempt = async (c: SettledCandidate): Promise<TacticLoopEnd | 'sent'> => {
     const state = goalStateOf(c.result, c.plan)
     if (state.kind !== 'open_goals') return state
     const [goal] = state.goals
     const { tactic } = goal
-    if (discharged.includes(tactic)) return { kind: 'no_progress', tactic }
+    const own = attempted.get(c.candidateKey) ?? new Set()
+    if (own.has(tactic)) return { kind: 'no_progress', tactic }
     onCounter(`${scope}.goal_from_${goal.source}`)
     const binding = c.tactics[tactic]
     if (binding.kind === 'declined') return { kind: 'declined', tactic, reason: binding.reason }
+    if (isForkDisposed) return { kind: 'unavailable', tactic, reason: 'round_fork_disposed' }
+    if (binding.kind === 'terminal_broker') {
+      const miss = binding.validate(goal)
+      if (miss !== null) return { kind: 'unavailable', tactic, reason: miss }
+      isForkDisposed = true
+    }
     const sent = await binding.discharge(goal)
     onCounter(`${scope}.${tactic}.${sent.kind}`)
     if (sent.kind === 'unavailable') return { kind: 'unavailable', tactic, reason: sent.reason }
+    attempted.set(c.candidateKey, own.add(tactic))
     discharged.push(tactic)
     onCounter(`${scope}.discharged.${tactic}`)
     return 'sent'
   }
-  /** Try the pass's candidates in menu order until one sends (`null`), else the end the round halts on. */
+  /** Try the pass's candidates in phase order until one sends (`null`), else the end the round halts on. */
   const advance = async ({ out, candidates }: P): Promise<TacticLoopEnd | null> => {
     if (out.confirmed) return { kind: 'qed' }
+    const queue = candidates.map((c, menu) => ({ c, menu, rank: PHASE_ORDER[phaseOf(c)] }))
     const ends: TacticLoopEnd[] = []
-    for (const c of candidates) {
+    for (const { c, menu } of queue.toSorted((a, b) => a.rank - b.rank)) {
       const end = await attempt(c)
       if (end === 'sent') return null
-      ends.push(end)
+      ends[menu] = end
     }
     const { reasonCode } = out
     return (

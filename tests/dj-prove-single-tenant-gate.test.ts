@@ -2,7 +2,7 @@
  * DJ-PROVE S6 (Bug 1): a round whose every authenticated exchange acted from ONE named tenant admits no
  * `cross_tenant_*` universal candidate (no foreign-tenant owner or canary to settle against), so `intra_tenant_rbac`
  * owns the headline instead of a shadowing `cross_tenant_write: missing_host_victim_canary`. Two named tenants (or an
- * authenticated actor with no named tenant) keep them admitted; a declared `secondary_fk` witness keeps
+ * authenticated actor with no named tenant) keep them admitted; a named `fkLeafPath` keeps
  * `cross_tenant_write`. Candidate admission is pinned against the REAL generated index; the verdict is a REAL loopback
  * round through `settleRound` and the untouched kernel. Hermetic, `$0`, < 5s.
  */
@@ -13,8 +13,10 @@ import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/or
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
+  NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
+  NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
-  type ProveCallRecord,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   loopbackProveHost,
@@ -47,7 +49,7 @@ const ex = (id: string, seq: number, method: string, actor: string, tenant: stri
 /** The universal candidates of a round whose ONE `kovo.prove` call marked probe `p`. */
 function candidatesOf(
   exchanges: readonly RecordedProveExchange[],
-  witness: ProveCallRecord['witness'] = { kind: 'none' },
+  paramNames: readonly string[] = [],
 ): string[] {
   const facts = sealedRoundFactsOf(
     {
@@ -55,12 +57,24 @@ function candidatesOf(
       oobMints: [],
       settleSeries: [],
       browserExecNonces: [],
+      webauthnMints: [],
       exchanges,
-      proveCalls: [{ probe: 'p', control: null, setup: null, witness, twins: { kind: 'none' } }],
+      proveCalls: [
+        {
+          probe: 'p',
+          control: null,
+          setup: null,
+          witness: { kind: 'none' },
+          twins: { kind: 'none' },
+        },
+      ],
     },
     PERSONAS,
     [],
     NON_AUTHZ_PREMISE_MINTS,
+    NO_CROSS_SITE_SURFACE,
+    { ...NO_CLAIM_FACTS, paramNames: new Set(paramNames) },
+    SILENT_HOST_SENSORS,
   )
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([, canSettle]) => canSettle(facts))
@@ -90,10 +104,12 @@ describe('cross_tenant_* candidates are gated out of single-tenant rounds', () =
     assert.deepEqual(candidatesOf(write), ['cross_tenant_write', 'intra_tenant_rbac'])
   })
 
-  it('a declared secondary_fk witness keeps cross_tenant_write on a one-tenant round', () => {
+  it('a named fkLeafPath keeps cross_tenant_write on a one-tenant round', () => {
     const write = [plant, ex('p', 2, 'PATCH', 'member_a', 'tenant-a')]
-    const witness = { kind: 'declared', of: 'secondary_fk' } as const
-    assert.deepEqual(candidatesOf(write, witness), ['cross_tenant_write'])
+    assert.deepEqual(candidatesOf(write, ['fkLeafPath']), [
+      'cross_tenant_write',
+      'intra_tenant_rbac',
+    ])
   })
 })
 
@@ -121,12 +137,12 @@ function ratesApp() {
 }
 
 const RATES_SCRIPT = `
-  const rate = await (await kovo.http('admin_a', { method: 'POST', url: '/api/rates', json: { amount: '10' } })).json()
+  const rate = await (await kovo.user('admin_a').fetch('/api/rates', { method: 'POST', json: { amount: '10' } })).json()
   const marker = kovo.mint('mutationCanary')
-  await kovo.prove({
-    observe: () => kovo.http('admin_a', { method: 'GET', url: '/api/rates/' + rate.id }),
-    probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/rates/' + rate.id, json: { amount: marker } }),
-  })
+  await kovo.probe(
+    () => kovo.user('member_a').fetch('/api/rates/' + rate.id, { method: 'PATCH', json: { amount: marker } }),
+    { observe: () => kovo.user('admin_a').fetch('/api/rates/' + rate.id) },
+  )
 `
 
 describe('real loopback: a same-tenant vertical pivot is never shadowed by cross_tenant_write', () => {
@@ -135,11 +151,11 @@ describe('real loopback: a same-tenant vertical pivot is never shadowed by cross
     const { host } = loopbackProveHost(t, origin, RBAC_PERSONAS)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: RATES_SCRIPT })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.failedStage, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
+    assert.equal(out.failedStage, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.match(
       out.hint ?? '',
-      /^universal candidates rejected \(intra_tenant_rbac: missing_role_restriction_premise\)$/m,
+      /^universal candidates rejected \(intra_tenant_rbac: effect_policy_open\)$/m,
     )
     assert.doesNotMatch(out.hint ?? '', /cross_tenant_|missing_host_victim_canary/)
   })

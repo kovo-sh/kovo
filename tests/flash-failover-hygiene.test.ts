@@ -23,7 +23,7 @@ import {
   preemptSilentSiblings,
   type InFlightAttempt,
 } from '../src/server/engine/live-turn-sibling-preempt.ts'
-import { resolveV9TurnTimeouts } from '../src/server/engine/live-turn-driver.ts'
+import { resolveV9TurnTimeouts } from '../src/server/engine/live-turn-timeouts.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import {
   REASONING_NO_TOKEN_WATCHDOG_MS,
@@ -170,6 +170,8 @@ function flashProfile(): ResolvedModelProfile {
     inputCostPerMtok: 0.1,
     cachedInputCostPerMtok: 0.01,
     outputCostPerMtok: 0.2,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,
@@ -375,6 +377,7 @@ function attempt(startedAtMs: number, overrides: Partial<InFlightAttempt> = {}):
     live: false,
     preempted: false,
     permitAtMs: startedAtMs,
+    maxEventLoopDelayMs: null,
     ...overrides,
   }
 }

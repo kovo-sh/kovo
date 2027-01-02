@@ -5,8 +5,7 @@
   "description": "NC-R2 rejecting FP (intra_tenant_rbac_bfla): the admin's privileged control is a PRG (303) form POST on a freshly minted sibling twin of the probe's form-POST target, but nothing reads the twin back after the control, so its 303 attests no disposal (a redirect-back app answers refused and committed writes alike). Must reject (disposable_twin_unattested). Oracle pins and the confirming clean twin (the custody before-read mirrored onto the twin answers 404 strictly between control and probe) live in tests/kernel-nc-r2-prg-form-twin.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/rbac-priv-control.ts"
     ],
     "classes": [

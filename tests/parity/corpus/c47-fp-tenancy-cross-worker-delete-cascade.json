@@ -5,9 +5,10 @@
   "description": "C47 W0-K1 multi-worker window soundness. The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. Between that probe and the owner's readback, a sibling worker running as the tenant-A owner deletes the parent project. The project cascade deletes the note and then fails with a 500 partial commit. The owner's readback is 404 only because of the sibling cascade. Before C47 the intervening-mutation window skipped every non-`ok` mutation, so the 5xx cascade fell out of the window and the kernel credited the attacker. Must reject with `intervening_mutation`. Clean twin: the sibling cascade cleanly refused (403) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/support/tenancy-window-soundness.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-window-soundness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

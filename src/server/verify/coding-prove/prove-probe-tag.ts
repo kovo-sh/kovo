@@ -56,9 +56,9 @@ export function ambiguousProbeTagRejection(
     failedStage: AMBIGUOUS_PROBE_TAG_CODE,
     reasonCode: AMBIGUOUS_PROBE_TAG_CODE,
     hint:
-      `${AMBIGUOUS_PROBE_TAG_CODE}: steps ${steps} all fill the probe slot. Bind exactly ONE decisive exchange ` +
-      'as the probe (one kovo.prove call, one kovo.diff probe arm or kovo.bind({ probe: res })); prove another ' +
+      `${AMBIGUOUS_PROBE_TAG_CODE}: steps ${steps} all fill the probe slot. Send exactly ONE decisive exchange ` +
+      'as the probe (one kovo.probe(fn) call, one request in it); prove another ' +
       'candidate in its own script, and leave setup / session-liveness steps ' +
-      'unbound (or bind them to their own slot).',
+      "unmarked (or in their own slot: kovo.control('<slot>', fn)).",
   }
 }

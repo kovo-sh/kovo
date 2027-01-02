@@ -50,7 +50,7 @@ const ownerKey = (e: RecordedProveExchange): string =>
   `${e.actorPersona.trim().toLowerCase()}\u0000${(e.actorTenant ?? '').trim().toLowerCase()}`
 
 /**
- * Host mirror of the kernel's owner credential lineage after the create (`tenancy-created-id.ts` `lineageAfter`): the
+ * The owner credential lineage after the create: the
  * owner's (same persona + tenant) exchanges after `anchor` in `seq` order, each carrying a credential fingerprint equal to
  * the previous one or changed right after a `Set-Cookie` on it; the walk stops at a missing fingerprint or an unattested
  * change. `[0]` is the slot the kernel skips (flash replay).

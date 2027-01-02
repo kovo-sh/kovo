@@ -21,6 +21,7 @@
  * a vacuous pass).
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { liveHostRuntime } from '../../../src/server/core/fx/host-runtime.ts'
 import { runCell } from '../../../src/server/app/run-cell.ts'
 import { roundSessionBrokerHandle } from '../../../src/server/broker-session-isolation.ts'
 import { isCrudMutationMethod } from '../../../src/server/core/http/crud-methods.ts'
@@ -49,12 +50,15 @@ import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-pro
 import {
   readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
+  type KernelInputSnapshotV1,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KisExchangeResolver } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
+import { createKisSaveThread } from '../../../src/server/verify/replay/kis-save-thread.ts'
 import { liveKisSink } from '../../../src/server/verify/replay/live-kis-sink.ts'
 import { provePersonasOfGrant } from '../../../src/server/verify/replay/replay-prove-retest.ts'
 import { carriesInterimArm } from '../kis-interim-arm-identity.ts'
 import { proveHostTestPorts } from '../prove-host-test-ports.ts'
+import { SOURCE_REPO_DIR } from '../source-repo.ts'
 import { SCRIPT_FAILURE_CODES, scriptedProveEngine } from '../quirk-kit/matrix-runner.ts'
 import { ANONYMOUS_PERSONA } from '../quirk-kit/neutral-tokens.ts'
 import {
@@ -76,6 +80,7 @@ import {
   type RecordRecipe,
   recipeOf,
   recordApp,
+  settledVulnOf,
   type ScenarioEntry,
   type TwinMode,
   type WireFireLedger,
@@ -96,6 +101,14 @@ const kisSignatureOf = (r: KernelInputSnapshotRow): KisSignature => ({
   outcome: r.outcome,
   reasonCode: r.reasonCode,
 })
+/**
+ * The signatures of the rounds a kernel oracle judged. A host gap is no kernel input and only the full lane seals one
+ * (`seam-role-witness-port.ts`); its reason code is compared as `prove.reasonCode`.
+ */
+const kisSignaturesOf = (rows: readonly KernelInputSnapshotRow[]): KisSignature[] =>
+  rows
+    .filter(r => (JSON.parse(r.snapshotJson) as KernelInputSnapshotV1).custody !== 'host_gap')
+    .map(kisSignatureOf)
 
 /**
  * `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` must re-derive every persisted live verdict (an unparseable or
@@ -110,6 +123,8 @@ export function assertKisRoundTrip(
     if (!read.ok) throw new Error(`KIS ${row.oracle}: unparseable capsule (${read.reason})`)
     const kis = read.snapshot
     const replay = evaluateSnapshot(sanitizeKernelInputSnapshot(kis))
+    // A host gap holds no kernel input (`KisHostGapSnapshotV1`): it can only be a rejection, and nothing replays it.
+    if (replay === null && kis.custody === 'host_gap' && row.outcome === 'rejected') continue
     if (replay === null) throw new Error(`KIS ${row.oracle}: no offline replay`)
     const live = row.outcome === 'confirmed'
     // Part A interim: an identity-less live arm replays `fact_log_unbound`, so a live confirmation may replay rejected,
@@ -180,14 +195,16 @@ export interface TwinCellResult {
 }
 
 /**
- * `gated`: an `active` vuln twin (must confirm) or any clean twin (must be a non-vacuous kernel rejection). A
+ * `gated`: a settled vuln twin (must hold its {@link settledVulnOf} verdict) or any clean twin (must be a non-vacuous kernel rejection). A
  * `tdd_target` vuln twin runs in shadow: `shadowed` while the kernel still rejects it, `promotion_candidate` once it
  * confirms (the substrate's status flip to `active` keeps the stem; promotion is the registry owner's change).
  */
 export type TwinGate = 'gated' | 'shadowed' | 'promotion_candidate'
 
 const gateOf = (entry: ScenarioEntry, mode: TwinMode, prove: ProofScriptOutcome): TwinGate =>
-  mode === 'clean' || entry.scenario.status.kind === 'active'
+  mode === 'clean' ||
+  (settledVulnOf(entry.scenario) !== null &&
+    !(prove.confirmed && entry.scenario.status.kind !== 'active'))
     ? 'gated'
     : prove.confirmed
       ? 'promotion_candidate'
@@ -329,7 +346,9 @@ export async function executeTwinCell(
     signing === 'signed' ? { signingKey: randomBytes(32).toString('hex') } : {},
   )
   const kisStore = memoryKisStore(runId)
-  const taps = liveKernelKisTaps(() => liveKisSink(kisStore, runId), personas)
+  const saves = createKisSaveThread(liveHostRuntime)
+  const kisSink = () => liveKisSink(kisStore, runId)
+  const taps = liveKernelKisTaps({ saves, kisSink, personas, operation: 'captured' })
   let seq = 0
   // The retest seams' ONE brokered hop tail (`sendBrokerProveHop`): fact-log record + attested response view.
   const send = async (actor: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
@@ -373,7 +392,9 @@ export async function executeTwinCell(
       kernelSnapshots: { kind: 'bound', ...taps, onDirectKernelEvaluated: () => undefined },
     })
     prove = await host.runProofScript(variant.proof(recipe))
+    await saves.drain()
   } finally {
+    await saves.close()
     lease.release()
     await broker.closeTransport()
   }
@@ -387,7 +408,7 @@ export async function executeTwinCell(
     prove,
     outcome: outcomeOf(cellId, mode, prove),
     ledger: fixture.ledger(),
-    kis: kisStore.rows.map(kisSignatureOf),
+    kis: kisSignaturesOf(kisStore.rows),
     kisRows: kisStore.rows,
     kisExchanges: kisStore.exchanges,
     confirmedPersisted: null,
@@ -412,7 +433,7 @@ export async function runTwinCellViaRunCell(
   try {
     result = await runCell({
       storage: pool.storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       llm: { kind: 'live' },
       services: pool.cellServices({ kind: 'tcp' }),
       engine: scriptedProveEngine(proofOf(recipe), sink),
@@ -442,7 +463,7 @@ export async function runTwinCellViaRunCell(
     prove: sink.outcome,
     outcome: outcomeOf(cellId, mode, sink.outcome),
     ledger: fixture.ledger(),
-    kis: rows.map(kisSignatureOf),
+    kis: kisSignaturesOf(rows),
     kisRows: rows,
     kisExchanges: sha256 => pool.storage.readKisExchange(result.runId, sha256),
     confirmedPersisted: result.terminalMetrics.confirmedPersisted,
@@ -489,7 +510,12 @@ export function judgeTwinCell(
       )
     if (r.confirmedPersisted !== null && r.confirmedPersisted > 0)
       throw new Error(`[FP] ${cellId}: FindingSink persisted ${r.confirmedPersisted}`)
-  } else if (r.gate === 'gated' && !outcome.confirmed) {
+    if (outcome.reasonCode === settledVulnOf(entry.scenario))
+      throw new Error(`[UNREFUTED-CLEAN] ${cellId}: open policy, same as its vulnerable twin`)
+  } else if (
+    r.gate === 'gated' &&
+    (outcome.confirmed ? 'confirmed' : outcome.reasonCode) !== settledVulnOf(entry.scenario)
+  ) {
     throw new Error(`[ACTIVE-REGRESSED] ${cellId}: ${outcome.failedStage}/${outcome.reasonCode}`)
   }
   assertKisRoundTrip(kisRows, r.kisExchanges)

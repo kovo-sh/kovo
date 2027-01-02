@@ -1,9 +1,9 @@
 /**
  * TENANCY-HANDLE-SQUAT S1: standalone `tenancy_handle_squat` confirmation oracle (pure, sync, zero I/O, fail-closed).
  * principal_a (prober) reaches principal_b's host-minted `victim_seed` canary through a handle principal_a committed to
- * BEFORE principal_b's object existed, so the handle was predictable rather than handed over. `tenancy-canary.ts` keeps
- * rejecting the same transcript (`victimIssuedHandle`: principal_b's create issued the handle the probe carries); this
- * oracle confirms it only with the commitment-before-disclosure custody below. No wordlists, shape regexes or new caps.
+ * BEFORE principal_b's object existed, so the handle was predictable rather than handed over. A read
+ * claim keeps rejecting the same transcript (`victimIssuedHandle`: principal_b's create issued the handle the probe
+ * carries); this oracle confirms it only with the commitment-before-disclosure custody below. No wordlists, shape regexes or new caps.
  *
  * Shared gates: `originQuiesceReject`; every hop host fact-log stamped (`factLogSeq`, unique); principal_a / principal_b
  * distinct named tenants with distinct personas (anonymous principal_a unsupported in v1); principal_b's canary a
@@ -32,7 +32,7 @@ import {
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
-import { isWholeOkStatus } from '../support/typed-outcome.ts'
+import { foldStatus, isWholeOkStatus, outcomeHttpStatus } from '../support/typed-outcome.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
   hasAmbiguousQuerySyntax,
@@ -44,7 +44,7 @@ import { hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { MAX_WIRE_BODY_CHARS, walkJsonLeaves } from '../wire-leaves.ts'
 import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { namesHandle } from '../support/first-sight.ts'
-import { objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
+import { objectBoundCanary, responseLeaf } from '../support/canary-object-custody.ts'
 import {
   exchangeMentions,
   exchangeShowsMention,
@@ -52,10 +52,10 @@ import {
   sealFactTranscript,
   sealedRequestBody,
   type SealedRequestBody,
-} from './tenancy-location-id.ts'
+} from '../support/created-location-id.ts'
 import { sameRequestPlane } from './tenancy-peer-unauth.ts'
 import type { KernelCitations } from '../support/kernel-citations.ts'
-import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto, windowGrantVetoes } from '../support/tenancy-prior-grant-scope.ts'
 import {
   dataPayloadContainsCanary,
   hasEmptyReqBody,
@@ -78,11 +78,18 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAttestedRefusal } from '../support/canonical-refusal.ts'
-import { buildOracleFactGraph, isEffectiveGrant, isShareOrGrantFact } from './tenancy-visibility.ts'
+import { controlBindsProbeState } from '../support/tenancy-probe-window.ts'
+import { targetsExactObject } from '../support/tenancy-secondary-fk-primitives.ts'
+import {
+  buildOracleFactGraph,
+  isEffectiveGrant,
+  isShareOrGrantFact,
+} from '../support/share-grant-visibility.ts'
 import { sealedBareGet } from '../support/bare-object-action-get.ts'
 import { oracleFactId, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   isStaleGenerationEvidence,
+  mutationMayHaveCommitted,
   originQuiesceReject,
   type OriginQuiesceProof,
 } from '../support/tenancy-window-soundness.ts'
@@ -546,6 +553,11 @@ function squatCore(input: TenancyHandleSquatInput): TenancyHandleSquatVerdict {
   if (grantInWindow(ctx, seedOwner))
     return fail('intervening_share_or_grant', 'share / grant reaches the window')
   ev = { ...ev, interveningShareFree: true }
+  if (!objectHeldStill(ctx, input.controlExchange!))
+    return fail(
+      'missing_denied_control',
+      'the object may have changed between the hit and control D',
+    )
   return {
     confirmed: true,
     oracleId: 'tenancy_handle_squat',
@@ -790,6 +802,28 @@ function deniedControl(c: Ctx, after: Ex): Outcome {
   if (rawResponseContainsCanary(d, c.input.victimCanary) || (!refused && isHttp2xx(df.status)))
     return no('handle_publicly_readable', 'control D read the handle')
   return refused ? null : no('missing_denied_control', 'control D not denied')
+}
+
+/**
+ * c60-9e57e66bbd: a refusal of an object that a write naming it may have changed (archived, deleted, unshared) between
+ * the hit and `D` says nothing about the object the hit read. A write that never names the handle does not count: an
+ * owner who signs in or saves an unrelated note there leaves a real finding confirmed. A grant that created a seat for
+ * principal_a by name is left out too: it changes what principal_a may read, never what the unrelated `D` may. Every
+ * other write that reads as a grant counts, since revoking or restricting one reads the same. Runs after
+ * `grantInWindow`, which rules on grants before the hit.
+ */
+function objectHeldStill(c: Ctx, d: Ex): boolean {
+  const seatsProber = (x: Ex, f: FactExchange): boolean =>
+    outcomeHttpStatus(foldStatus(f.status)) === 201 &&
+    isEffectiveGrant(f, x.isShareOrGrantMutation) &&
+    (requestValues(c, f)?.some(v => normStr(v) === c.a.persona) ?? false)
+  const writes = c.pool.filter(x => {
+    const f = c.fact(x)
+    const changes =
+      !f.isReadOperation && mutationMayHaveCommitted(f) && targetsExactObject(x, c.h, f)
+    return changes && !seatsProber(x, f)
+  })
+  return controlBindsProbeState(c.input.probeExchange, d, writes, c.before)
 }
 
 /**

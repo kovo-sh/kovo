@@ -1,0 +1,116 @@
+{
+  "id": "r305-p0-c60-7831a93c7f-3097eb89e719-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "one-char-numeric-body-leaf-reflected-as-string-tenant-marker",
+  "description": "Independent review counterexample: a POST search names the tenant filter as a one-digit JSON number in its request body, and the response echoes it as a string marker beside an own-tenant row, after a same-session 403 control (access granted in between). The decoded numeric body leaf is request-supplied whatever its length or JSON type, so its echo is never foreign evidence. Confirmed before the token length floor was removed; rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed numeric tenant filter from a search body is not cross-tenant disclosure",
+    "impact": "A tenant-a member searches invoices with a numeric tenant filter in the request body; the server echoes the filter as a string and serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed numeric tenant filter from a search body is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-p0-c60-7831a93c7f-3097eb89e719-fp-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_1\",\"label\":\"qa canary\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "tenant_id": 7,
+        "page": 1
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"7\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"tenant-a\",\"amount_cents\":1200,\"memo\":\"qa canary\"}]}",
+      "requestJson": {
+        "tenant_id": 7,
+        "page": 1
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-C60-7831A93C7F-3097EB89E719-FP",
+    "capabilityToken": "Kp7Wd3Xn9Vb5Jt2R",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices with a numeric tenant filter after a same-session 403 control; the response echoes that filter."
+  }
+}

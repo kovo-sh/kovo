@@ -5,9 +5,10 @@
   "description": "C10V4-HTML-MULTI-ID-BINDING rejecting pin for short-id foreign sightings. Write mode over a server-rendered PRG create. The owner (tenant-b) submits a form create carrying the victim canary to `/savingsaccounts`, which answers `302 Location: /savingsaccounts/8`. The owner reads that page back twice, and then once more as the before-read; every read echoes the victim canary. Before the probe, the prober (tenant-a) reads its own `/savingsaccounts` listing, and that listing LINKS `/savingsaccounts/8`. That is real prior exposure of the short id on its URL plane, and a per-tenant id counter can give the prober its own object 8. The prober then posts its mutation canary to `/savingsaccounts/8`, and the owner's later read echoes it. Short-id plane scoping only drops sightings in free text and non-id fields, so the URL-plane sighting still vetoes (`victim_object_binding_missing`). The twin listing only counts \"8 open accounts\" and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

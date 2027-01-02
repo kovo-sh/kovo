@@ -4,9 +4,7 @@
  *    explicit owner, and two workers' exclusive leases on one origin serialize instead of overlapping;
  *  - round open: a tenancy round takes its exclusive target-origin lease BEFORE its first setup exchange reaches the
  *    wire (even when that setup goes to another approved origin first); a non-window oracle still leases lazily;
- *  - quiet-window replay: a round whose window settles `foreign_mutations_in_window` because a sibling worker's
- *    mutation raced it is replayed ONCE in a fresh quiet window — the vulnerable twin then confirms, the clean twin
- *    stays unconfirmed (0 FP), and a persistent sibling race still surfaces the reject after the single replay;
+ *  - raced window: a round whose window a sibling worker's mutation raced runs once and never confirms;
  *  - contested round open: a tenancy round whose target origin is held by a sibling worker queues until the release
  *    (never runs unleased in parallel); a lease still contested past the wait ceiling rejects the round before any hop.
  *
@@ -113,8 +111,8 @@ describe('lazy hop-1 lease: a tenancy round leases its target origin before its 
       },
     })
     const script = `
-      await kovo.http('anonymous', { method: 'POST', url: '${OTHER}/api/setup', json: {} })
-      await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
+      await kovo.user('anonymous').fetch('${OTHER}/api/setup', { method: 'POST', json: {} })
+      await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })
     `
     return { log, run: () => prove.runProofScript({ oracle, timeoutMs: 2_000, script }) }
   }
@@ -183,8 +181,8 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
       },
     })
     const script = `
-      await kovo.http('anonymous', { method: 'POST', url: '${OTHER}/api/setup', json: {} })
-      await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
+      await kovo.user('anonymous').fetch('${OTHER}/api/setup', { method: 'POST', json: {} })
+      await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })
     `
     const run = () => prove.runProofScript({ oracle: 'tenancy_canary', timeoutMs: 2_000, script })
     return { barrier, log, windows, counters, run }
@@ -256,14 +254,15 @@ after(async () => {
 
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', {
+    method: 'POST',
+    json: { workspaceId: 'ws-a1', name: canary },
+  }));
   const item = (await created.json());
-  kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
-  await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id });
-  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id }) });
-  kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
+  await kovo.control('beforeRead', () => kovo.user('org_a_owner').fetch('/api/items/' + item.id));
+  await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });
+  await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/items/' + item.id, { method: 'DELETE' }));
+  await kovo.control('afterRead', () => kovo.user('org_a_owner').fetch('/api/items/' + item.id));
 `
 
 /** Settle the ex23 delete proof; the sibling worker resets the victim workspace on the first `races` probe DELETEs. */
@@ -340,31 +339,17 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
   return { out, counters }
 }
 
-describe('quiet-window replay: a sibling race is replayed once inside a fresh exclusive window', () => {
-  it('vuln twin: the raced round replays once in a quiet window and confirms', async () => {
-    const { out, counters } = await settleWithSiblingRaces('vuln', 1)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(counters.get('coding_prove.quiesce.rejected.foreign_mutations_in_window'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.dry_check.eligible'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay.confirmed'), 1)
-    assert.ok((counters.get('coding_prove.quiesce.lease_at_round_open') ?? 0) >= 3)
-  })
-
-  it('clean twin: the dry check proves a quiet wire still rejects, so no replay is paid (0 FP)', async () => {
-    const { out, counters } = await settleWithSiblingRaces('clean', 1)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(String(out.reasonCode), /foreign_mutations_in_window/)
-    assert.equal(counters.get('coding_prove.quiesce.dry_check.ineligible'), 1)
-    assert.equal(counters.get('coding_prove.round1.short_circuit.dry_quiesce_ineligible'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), undefined)
-  })
-
-  it('a persistent sibling race surfaces the reject after exactly one replay', async () => {
-    const { out, counters } = await settleWithSiblingRaces('vuln', 2)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(String(out.reasonCode), /foreign_mutations_in_window/)
-    assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), 1)
-    assert.equal(counters.get('coding_prove.quiesce.rejected.foreign_mutations_in_window'), 2)
-  })
+/** An open policy proves nothing, raced or not. */
+describe('a sibling race inside a credentialed delete round: never confirmed, run once', () => {
+  for (const [mode, races] of [
+    ['vuln', 1],
+    ['clean', 1],
+    ['vuln', 2],
+  ] as const)
+    it(`${mode} twin, ${races} racing reset(s): one round, open at most (0 FP)`, async () => {
+      const { out, counters } = await settleWithSiblingRaces(mode, races)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+      assert.equal(counters.get('coding_prove.quiesce.lease_at_round_open'), 1)
+    })
 })

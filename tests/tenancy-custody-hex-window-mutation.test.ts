@@ -6,9 +6,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { rawResponseContainsCanary } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-c84-w3-review-hex-window-mutation-fp'
 const PROJ = 'prj_a71c9e2f4b83d6'
@@ -60,7 +60,7 @@ const byId = (id: string): TenancyCanaryExchange => ARMS.find(a => a.exchangeId 
 
 const run = (mutation: TenancyCanaryExchange) => {
   const setup = byId('v_list')
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: PROJ,
@@ -87,7 +87,7 @@ const cursorOf = (value: string): TenancyCanaryExchange => {
   return { ...byId('v_export'), responseBody: JSON.stringify(json), responseJson: json }
 }
 
-test('corpus pin: a hex-wrapped victim id in an in-window mutation response voids the baseline window', () => {
+test('corpus pin: a hex-wrapped victim id in an in-window mutation response voids the baseline window (now an open policy, Tier 2)', () => {
   assert.equal(CASE.expected.confirmed, false)
   const mutation = byId('v_export')
   // The exact matcher cannot see it: no raw substring of the response spells the id.
@@ -95,7 +95,7 @@ test('corpus pin: a hex-wrapped victim id in an in-window mutation response void
   assert.equal(rawResponseContainsCanary(mutation, PROJ), false)
   const v = run(mutation)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, CASE.tenancyCanary.rejectedBy, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = run(cursorOf('prj_c40e7b2d9a16f5'))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })

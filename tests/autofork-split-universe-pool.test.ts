@@ -31,8 +31,10 @@ import {
   NO_FORK_DB,
   FRESH_FORK_POD,
   pooledLaunch,
+  FRESH_STATE,
+  testForkSql,
 } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -52,10 +54,10 @@ function exploreLab(forkable: boolean) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
-      forkability: forkable ? forkableAtS0 : refusedAtS0('no_lab_db'),
+      forkability: forkable ? forkableAtS0 : refusedAtS0('engine_unforkable'),
       fork: async () => {
         await Promise.resolve()
-        if (!forkable) return { kind: 'unavailable', reason: 'no_lab_db' }
+        if (!forkable) return { kind: 'unavailable', reason: 'engine_unforkable' }
         return {
           kind: 'forked',
           fork: {
@@ -117,17 +119,15 @@ const planes = (first: string) => `
   const reach = async fn => { try { await fn() } catch {} }
   ${first}
   await reach(() => kovo.ws('alice', '/socket'))
-  await reach(() => kovo.browser.visit('alice', '/a'))
   await reach(() => kovo.user('alice').newPage())
   await reach(() => kovo.crossSite())
   await reach(() =>
     kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] }))
-  return (await kovo.http('alice', '/b')).status`
+  return (await kovo.user('alice').fetch('/b')).status`
 
-const HTTP_FIRST = `await kovo.http('alice', '/a')`
+const HTTP_FIRST = `await kovo.user('alice').fetch('/a')`
 const planesOn = (universe: string, custody: string) => [
   `ws@${universe}`,
-  `visit@${universe}:${custody}`,
   `page@${universe}:${custody}`,
   `crossSite@${universe}`,
 ]
@@ -159,17 +159,16 @@ describe('a persona reserved for proof rounds opens pages on a fork alone', () =
   const RESERVED = `
     const code = async fn => { try { await fn(); return 'opened' } catch (e) { return e.reasonCode ?? e.message } }
     return [
-      await code(() => kovo.browser.visit('carol', '/a')),
       await code(() => kovo.user('carol').newPage()),
     ]`
   for (const [forkable, answer, universe] of [
-    [true, 'page opened', ['visit', 'page'].map(p => `${p}@fork-1:isolated_fork_explore`)],
+    [true, 'page opened', ['page@fork-1:isolated_fork_explore']],
     [false, 'persona_reserved_for_prove', []],
   ] as const)
-    it(`${forkable ? 'a forkable lab opens both' : 'the shared live target refuses both'}`, async () => {
+    it(`${forkable ? 'a forkable lab opens it' : 'the shared live target refuses it'}`, async () => {
       const lab = exploreLab(forkable)
       const out = await lab.host.runExploreScript({ script: RESERVED, timeoutMs: 4_000 })
-      assert.deepEqual(out.returnValue, [answer, answer], JSON.stringify(out.error))
+      assert.deepEqual(out.returnValue, [answer], JSON.stringify(out.error))
       assert.deepEqual(lab.admissions, universe)
     })
 })
@@ -186,17 +185,21 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       s0: new S0Ledger(),
       originOf: () => 'http://127.0.0.1:3000',
-      primaryIdOf: () => undefined,
       label: 'lab fork',
       now: () => performance.now(),
       start: async () => ({ kind: 'ready' }),
-      exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
-      survey: async () => ({ kind: 'forkable' }),
+      exec: {
+        listSqliteFiles: noSqliteSearch,
+        run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+      },
+      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
       keyOf: () => ({ id: 'template' }),
+      gradeOf: () => 'independent_boot',
       sizing: testForkSizing(),
       launch: async () => {
         const at = ++count.launches
-        if (at === 1) await gate.promise
+        // The warming standby and the boot the claim adds, settled in launch order.
+        if (at <= 2) await gate.promise
         if (at <= failures) throw new Error(`launch ${at}: container start failed`)
         return pooledLaunch(
           {
@@ -206,7 +209,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
               origin: ORIGIN,
               containerName: `c-${at}`,
             },
-            connections: [{ engine: 'sqlite', container: `c-${at}`, file: '/data/app.db' }],
+            sql: testForkSql({ engine: 'sqlite', container: `c-${at}`, file: '/data/app.db' }),
             fsSentinel: { kind: 'not_armed' },
           },
           async () => {},
@@ -221,9 +224,9 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
   const claimWarming = async (h: ReturnType<typeof runState>) => {
     const prewarmed = h.state.prewarm(RUN, new AbortController().signal).catch(() => 'failed')
     while (h.count.launches === 0) await settle()
-    const claimed = h.state.fork(RUN, SIGNAL())
+    const claimed = h.state.fork(RUN, SIGNAL(), FRESH_STATE)
     await settle()
-    assert.equal(h.count.launches, 1, 'the caller claimed the warming standby')
+    assert.equal(h.count.launches, 2, 'the warming standby, and one boot since the caller asked')
     h.gate.resolve()
     return { prewarmed, claimed }
   }
@@ -233,7 +236,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
     const { claimed, prewarmed } = await claimWarming(h)
     assert.equal((await claimed).kind, 'forked')
     await prewarmed
-    assert.equal(h.count.launches, 3, 'failed standby, cold retry, re-enabled refill')
+    assert.equal(h.count.launches, 3, 'failed standby, the boot since, re-enabled refill')
     assert.deepEqual(await h.state.prewarm(RUN, new AbortController().signal), { kind: 'ready' })
   })
 
@@ -276,7 +279,7 @@ describe('fork checkout failure: the whole cause chain is persisted, redacted', 
       personas: attestedPersonas([testProvePersona('alice', 'tenant-a')]),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
-    await host.runExploreScript({ script: `await kovo.http('alice', '/a')` })
+    await host.runExploreScript({ script: `await kovo.user('alice').fetch('/a')` })
     // The checkout is re-issued once: each attempt persists its own cause.
     assert.equal(persisted.length, 2)
     assert.equal(persisted[1], persisted[0])
@@ -305,6 +308,7 @@ describe('otherContainerMounts: this run’s own cloned fork servers never refus
                   Mounts: [{ Type: 'volume', Name: '', Destination: '/data', RW: true }],
                 },
               ]),
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       {

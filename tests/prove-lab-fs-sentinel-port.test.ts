@@ -32,6 +32,10 @@ import {
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
+
+// A clean twin's silent drop dir is listed for the host's whole late-write window: keep it short here.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const WEB_ROOT = '/app/public'
 const disposers: Array<() => unknown> = []
@@ -82,15 +86,15 @@ const WRITE_SCRIPT = (prefix: string, tag = '') => `
   console.log('path', s.path)
   kovo.mint('fsSnapshot')
   const h = { 'x-tag': '${tag}' + kovo.round }
-  kovo.bind({ benignControl: await kovo.http('anonymous', '${prefix}/upload', {
+  await kovo.control('benignControl', () => kovo.user('anonymous').fetch('${prefix}/upload', {
     method: 'POST',
     json: { dest: 'safe.txt', content: 'benign-payload' }, headers: h,
-  }) })
+  }))
   kovo.mint('fsSnapshot')
-  kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/upload', {
+  await kovo.control('variant', () => kovo.user('anonymous').fetch('${prefix}/upload', {
     method: 'POST',
     json: { dest: s.dir + '/out.txt', content: s.nonce }, headers: h,
-  }) })
+  }))
   kovo.mint('fsSnapshot')
 `
 
@@ -237,7 +241,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     // A read proof lists nothing: it is refused on fork entry, naming why, before a hop dials a fork without the file.
     const read = await bare.prove(`
       const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
-      await kovo.http('anonymous', '/vuln/upload', {
+      await kovo.user('anonymous').fetch('/vuln/upload', {
         method: 'POST',
         json: { dest: s.path, content: 'benign-payload' },
       })
@@ -351,9 +355,9 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       mode: 'out_of_root_read',
       script: `
         try { kovo.mint('fsSentinel', { webRoot: '/app/public' }) } catch {}
-        kovo.bind({ baseline: await kovo.http('anonymous', '/read?f=a') })
-        kovo.bind({ benignControl: await kovo.http('anonymous', '/read?f=b') })
-        kovo.bind({ variant: await kovo.http('anonymous', '/read?f=../../etc/x') })
+        await kovo.control('baseline', () => kovo.user('anonymous').fetch('/read?f=a'))
+        await kovo.control('benignControl', () => kovo.user('anonymous').fetch('/read?f=b'))
+        await kovo.control('variant', () => kovo.user('anonymous').fetch('/read?f=../../etc/x'))
       `,
     })
     assert.equal(swallowed.confirmed, false)

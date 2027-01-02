@@ -9,15 +9,17 @@ import type {
   QueryDiffExchange,
   QueryDiffRound,
 } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import type {
+  SqlCanaryDraw,
+  SqlCanaryRound,
+} from '../../kernel/causal/adapters/sql-canary-adapter.ts'
 import type { StoredStep } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { EnrollmentArm } from '../../kernel/oracles/cross-account-enrollment.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
-import type {
-  KisConservationTwin,
-  KisScenarioCapsule,
-  KisScenarioSnapshotV1,
-} from './kis-extended-capsules.ts'
+import type { KisConservationTwin } from './kis-conservation-capsule.ts'
+import type { KisScenarioCapsule, KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import { type ArmSender, recordedSenderOf } from './kis-arm-sender.ts'
 import type { KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import type {
@@ -62,6 +64,7 @@ export type KisRawPlane = 'round' | 'run_wide'
 export type KisArm =
   | { readonly kind: 'fact'; readonly arm: KisFact }
   | { readonly kind: 'raw'; readonly plane: KisRawPlane; readonly arm: RawFactExchangeInput }
+  | { readonly kind: 'enrollment'; readonly arm: EnrollmentArm }
   | { readonly kind: 'wire'; readonly arm: KisWireExchange }
   | { readonly kind: 'query_diff'; readonly sender: ArmSender; readonly arm: QueryDiffExchange }
 
@@ -69,6 +72,7 @@ export type KisArm =
 export interface KisArmMap {
   readonly fact: (f: KisFact) => KisFact
   readonly raw: <E extends RawFactExchangeInput>(e: E, plane: KisRawPlane) => E
+  readonly enrollment: (e: EnrollmentArm) => EnrollmentArm
   readonly wire: (e: KisWireExchange) => KisWireExchange
   readonly queryDiff: (e: QueryDiffExchange, sender: ArmSender) => QueryDiffExchange
 }
@@ -107,7 +111,19 @@ function mapHeaderContractArms(h: KisHeaderContractInput, m: KisArmMap): KisHead
 }
 
 function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsule {
+  if (c.family === 'cross_account_enrollment')
+    return {
+      ...c,
+      input: {
+        ...c.input,
+        transcript: c.input.transcript.map(m.enrollment),
+      },
+    }
   if (c.family === 'same_tenant_refused_then_done') {
+    const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
+    return { ...c, input: { ...c.input, transcript } }
+  }
+  if (c.family === 'self_role_grant') {
     const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
     return { ...c, input: { ...c.input, transcript } }
   }
@@ -118,6 +134,10 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
         m.queryDiff(e, recordedSenderOf(c.senders, e.exchangeId)),
       ),
     }
+  if (c.family === 'field_scope_rls') {
+    const exchanges = c.input.exchanges.map(e => m.raw(e, 'round'))
+    return { ...c, input: { ...c.input, exchanges } }
+  }
   if (c.family !== 'economic_conservation') return assertNever(c, 'KisScenarioCapsule')
   const twin = <T extends KisConservationTwin>(t: T): T => ({
     ...t,
@@ -125,6 +145,9 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
     mutations: t.mutations.map(m.wire),
     after: m.wire(t.after),
     ...(t.afterConfirm === undefined ? {} : { afterConfirm: m.wire(t.afterConfirm) }),
+    ...(t.binding?.kind === 'own_object'
+      ? { binding: { ...t.binding, setup: m.wire(t.binding.setup) } }
+      : {}),
   })
   const { serialTwin, concurrentBurst, transcript } = c.input
   return {
@@ -135,6 +158,44 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
       concurrentBurst: twin(concurrentBurst),
       ...(transcript === undefined ? {} : { transcript: transcript.map(m.wire) }),
     },
+  }
+}
+
+/** A canary round's control, then what it sent to break out (one read, or four writes), then a lower tier's own send. */
+function mapSqlCanaryExchanges(
+  round: SqlCanaryRound<QueryDiffExchange>,
+  f: (e: QueryDiffExchange) => QueryDiffExchange,
+): SqlCanaryRound<QueryDiffExchange> {
+  const control = f(round.control)
+  const draw = (d: SqlCanaryDraw<QueryDiffExchange>) => ({ ...d, exchange: f(d.exchange) })
+  const lowerOf = ({ actor }: typeof round): typeof actor =>
+    actor.actor === 'privileged' && actor.lower.kind === 'observed'
+      ? { ...actor, lower: { ...actor.lower, exchange: f(actor.lower.exchange) } }
+      : actor
+  switch (round.mode) {
+    case 'sql_canary_read':
+      return { ...round, control, probe: f(round.probe), actor: lowerOf(round) }
+    case 'sql_canary_write': {
+      const [d1, d2, d3, d4] = round.draws
+      const draws = [draw(d1), draw(d2), draw(d3), draw(d4)] as const
+      return { ...round, control, draws, actor: lowerOf(round) }
+    }
+    default:
+      return assertNever(round, 'SqlCanaryRound')
+  }
+}
+
+/** The exchanges a canary round sent to break out: its one read, or its four writes. */
+export function sqlCanaryAttacksOf(
+  round: SqlCanaryRound<QueryDiffExchange>,
+): readonly QueryDiffExchange[] {
+  switch (round.mode) {
+    case 'sql_canary_read':
+      return [round.probe]
+    case 'sql_canary_write':
+      return round.draws.map(d => d.exchange)
+    default:
+      return assertNever(round, 'SqlCanaryRound')
   }
 }
 
@@ -157,7 +218,10 @@ export function mapQueryDiffExchanges(
       },
     }
   }
-  if ('kind' in round) return { ...round, probe: f(round.probe), others: round.others.map(f) }
+  if ('kind' in round)
+    return round.kind === 'sql_canary'
+      ? mapSqlCanaryExchanges(round, f)
+      : { ...round, probe: f(round.probe), others: round.others.map(f) }
   if (round.order === 'randomized_pairs') {
     const [b1, b2] = round.baselines
     const injected = round.injected.map(s => ({ ...s, arm: f(s.arm) }))
@@ -191,11 +255,16 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
   mapKisArms(s, {
     fact: arm => (out.push({ kind: 'fact', arm }), arm),
     raw: (arm, plane) => (out.push({ kind: 'raw', plane, arm }), arm),
+    enrollment: arm => (out.push({ kind: 'enrollment', arm }), arm),
     wire: arm => (out.push({ kind: 'wire', arm }), arm),
     queryDiff: (arm, sender) => (out.push({ kind: 'query_diff', sender, arm }), arm),
   })
   return out
 }
+
+/** The exchange id an arm is recorded under: a wire arm's is the one its host witness signed. */
+export const kisArmIdOf = (a: KisArm): string =>
+  a.kind === 'wire' ? a.arm.hostWitness.signedExchangeId : a.arm.exchangeId
 
 /** A derived fact whose capsule records no sender (an older query-differential arm): neither authenticated nor anonymous. */
 export const isActorlessKisFact = (f: Pick<KisFact, 'anonServeEligibility'>): boolean =>

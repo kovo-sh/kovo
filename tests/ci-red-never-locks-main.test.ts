@@ -6,15 +6,16 @@
  * `merge-queue-daemon.mjs --status`) plus the heal at normal priority and the escalation; a legacy CI-sourced lock
  * (`source=ci_check|ci_auto_heal`) still on disk is retired on the next --heal tick (`ci_lock_retired_policy`).
  * The same poll settles the owed post-merge full sweeps a completed run covers (ci-heal-sweep-settle.mts).
- * Real processes: scripts/ci-auto-heal.mjs --heal against a sandbox git repo, a `gh` shim and a stub
- * kovo-dispatch.mjs (records its argv, exits 1); scripts/merge-queue-daemon.mjs --status; no network.
+ * scripts/ci-auto-heal.mjs --heal runs against a sandbox git repo, a `gh` shim and a stub kovo-dispatch.mjs (records
+ * its argv, exits 1), then scripts/merge-queue-daemon.mjs --status; no network. The first case starts both as real
+ * processes; the others call the same `main` in-process, because ~50 CLI boots outgrew the file budget on a busy host.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   clearOwnedRedLock,
@@ -33,6 +34,16 @@ import { readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
 import { fastTestsReachedVerdict } from '../scripts/lib/ci-heal-sweep-settle.mts'
 import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
 import { formatTimingsSeed, TIMINGS_SEED_REL } from '../scripts/lib/fast-test-timings-refresh.mts'
+import { fakeGh } from './helpers/fake-gh.ts'
+import { COPYABLE, copyPrepared, gitScript } from './helpers/git-script.ts'
+
+type Write = (text: string) => void
+const { main: healMain } = (await import('../scripts/ci-auto-heal.mjs' as string)) as {
+  main: (argv: readonly string[], deps: { stdout: Write; stderr: Write }) => number
+}
+const { main: daemonMain } = (await import('../scripts/merge-queue-daemon.mjs' as string)) as {
+  main: (argv: readonly string[], stdout: Write) => Promise<number>
+}
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
@@ -63,6 +74,48 @@ const TYPECHECK_RED: GhFixture = {
   logExit: 0,
 }
 
+const GIT_ID = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+}
+/** Prepared sandbox repositories by stub dispatcher body, each built once per test process. */
+const prepared = new Map<string, { readonly root: string; readonly head: string }>()
+after(() => {
+  for (const { root } of prepared.values()) rmSync(dirname(root), { recursive: true, force: true })
+})
+
+/** The repository of `sandbox`: its stubs log and lock beside the repo, so every copy finds its own files. */
+function prepare(dispatchBody: string) {
+  const root = join(mkdtempSync(join(tmpdir(), 'ci-red-never-locks-base-')), 'repo')
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  writeFileSync(
+    join(root, 'scripts', 'kovo-dispatch.mjs'),
+    [
+      "import { appendFileSync, writeFileSync } from 'node:fs'",
+      "const LOCK = new URL('../../state/main-red.lock', import.meta.url)",
+      "appendFileSync(new URL('../../dispatch.log', import.meta.url), process.argv.slice(2).join(' ') + '\\n')",
+      dispatchBody,
+    ].join('\n'),
+  )
+  writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
+  writeFileSync(
+    join(root, 'scripts', 'merge-stream.sh'),
+    [
+      'echo "$*" >> "$(dirname "$0")/../../merge.log"',
+      `echo '{"status":"BLOCKED_RED_MAIN","reason":"main became locked red while the gate ran"}'`,
+      'exit 1',
+    ].join('\n'),
+  )
+  const init = `git init -q -b main\n${COPYABLE}\ngit add -A; git commit -q -m base
+git branch "$1"; git rev-parse HEAD`
+  const at = { cwd: root, env: { ...process.env, ...GIT_ID } }
+  const repo = { root, head: gitScript(at, init, `agents/ci-heal-${RUN_ID}`) }
+  prepared.set(dispatchBody, repo)
+  return repo
+}
+
 /**
  * `dispatchBody`: the stub kovo-dispatch.mjs body after it logs its argv (`LOCK` = the sandbox main-red.lock path,
  * `writeFileSync` in scope). The stub merge-stream.sh answers BLOCKED_RED_MAIN (exit 1) and logs its argv.
@@ -71,43 +124,27 @@ function sandbox(
   t: TestContext,
   fixture: GhFixture = TYPECHECK_RED,
   dispatchBody = 'process.exit(1)',
+  cli: 'in_process' | 'real_process' = 'in_process',
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-red-never-locks-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const callerEnv = { ...process.env }
+  t.after(() => {
+    process.env = callerEnv
+    rmSync(dir, { recursive: true, force: true })
+  })
   const root = join(dir, 'repo')
   const state = join(dir, 'state')
-  mkdirSync(join(root, 'scripts'), { recursive: true })
   mkdirSync(state)
+  const base = prepared.get(dispatchBody) ?? prepare(dispatchBody)
+  copyPrepared(base.root, root)
+  const { head } = base
   const dispatchLog = join(dir, 'dispatch.log')
   const mergeLog = join(dir, 'merge.log')
   const lockFile = join(state, 'main-red.lock')
-  writeFileSync(
-    join(root, 'scripts', 'kovo-dispatch.mjs'),
-    [
-      "import { appendFileSync, writeFileSync } from 'node:fs'",
-      `const LOCK = ${JSON.stringify(lockFile)}`,
-      `appendFileSync(${JSON.stringify(dispatchLog)}, process.argv.slice(2).join(' ') + '\\n')`,
-      dispatchBody,
-    ].join('\n'),
-  )
-  writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
-  writeFileSync(
-    join(root, 'scripts', 'merge-stream.sh'),
-    [
-      `echo "$*" >> ${JSON.stringify(mergeLog)}`,
-      `echo '{"status":"BLOCKED_RED_MAIN","reason":"main became locked red while the gate ran"}'`,
-      'exit 1',
-    ].join('\n'),
-  )
+  // Whatever the case put in process.env (`useConfigOnly`): the fixture's own commits bring their identity.
+  const fixtureEnv = { ...process.env, ...GIT_ID }
   const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-C', root, ...args], {
-      encoding: 'utf8',
-    }).trim()
-  git('init', '-q', '-b', 'main')
-  git('add', '-A')
-  git('commit', '-q', '-m', 'base')
-  const head = git('rev-parse', 'HEAD')
-  git('branch', `agents/ci-heal-${RUN_ID}`)
+    gitScript({ cwd: root, env: fixtureEnv }, 'exec git "$@"', ...args)
   const run = {
     databaseId: RUN_ID,
     headSha: head,
@@ -122,41 +159,21 @@ function sandbox(
     jobs: JSON.stringify(fixture.jobs),
     '--log-failed': fixture.log,
   }
-  const exits: Record<string, number> = { '--log-failed': fixture.logExit }
-  const repliesFile = join(dir, 'gh-replies.json')
+  const gh = fakeGh(dir, { '--log-failed': fixture.logExit })
   /** Replace what `gh run list` / `gh run view --json jobs` answer from the next call on. */
   const github = (runs: readonly object[], jobs: object | string, log = '') =>
-    writeFileSync(
-      repliesFile,
-      JSON.stringify({
-        ...replies,
-        list: JSON.stringify(runs),
-        jobs: typeof jobs === 'string' ? jobs : JSON.stringify(jobs),
-        '--log': log,
-      }),
-    )
+    gh.reply({
+      ...replies,
+      list: JSON.stringify(runs),
+      jobs: typeof jobs === 'string' ? jobs : JSON.stringify(jobs),
+      '--log': log,
+    })
   github([run], fixture.jobs)
-  const gh = join(dir, 'fake-gh')
-  const ghLog = join(dir, 'gh.log')
-  writeFileSync(
-    gh,
-    [
-      `#!${process.execPath}`,
-      `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n')`,
-      `const replies = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(repliesFile)}, 'utf8'))`,
-      `const exits = ${JSON.stringify(exits)}`,
-      "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
-      'if (!(key in replies)) process.exit(1)',
-      'process.stdout.write(replies[key])',
-      'process.exitCode = exits[key] ?? 0',
-    ].join('\n'),
-    { mode: 0o755 },
-  )
   const gitConfig = join(dir, 'gitconfig')
   writeFileSync(gitConfig, '[user]\n\tuseConfigOnly = true\n')
   const env = {
     ...baseEnv(),
-    KOVO_GH_BIN: gh,
+    KOVO_GH_BIN: gh.bin,
     KOVO_CI_HEAL_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_DATA_DIR: join(dir, 'data'),
@@ -165,17 +182,21 @@ function sandbox(
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: gitConfig,
   }
+  // The in-process CLIs and the children they start read the sandbox's environment.
+  process.env = { ...env }
+  const runHeal = (argv: string[]) => {
+    if (cli === 'real_process')
+      return spawnSync(process.execPath, [CI_HEAL, ...argv], { env, encoding: 'utf8' })
+    let stdout = ''
+    let stderr = ''
+    const status = healMain(argv, {
+      stdout: (s: string) => (stdout += s),
+      stderr: (s: string) => (stderr += s),
+    })
+    return { status, stdout, stderr }
+  }
   const heal = (maxAttempts = 1) => {
-    const r = spawnSync(
-      process.execPath,
-      [CI_HEAL, '--root', root, '--heal', '--max-attempts', String(maxAttempts), '--json'],
-      {
-        env,
-        encoding: 'utf8',
-        timeout: 15_000,
-      },
-    )
-    assert.equal(r.error, undefined)
+    const r = runHeal(['--root', root, '--heal', '--max-attempts', String(maxAttempts), '--json'])
     return {
       code: r.status,
       stderr: r.stderr,
@@ -195,13 +216,20 @@ function sandbox(
     existsSync(dispatchLog) ? readFileSync(dispatchLog, 'utf8').trim().split('\n') : []
   const merges = () =>
     existsSync(mergeLog) ? readFileSync(mergeLog, 'utf8').trim().split('\n') : []
-  const status = (json: boolean) => {
-    const r = spawnSync(process.execPath, [DAEMON, '--status', ...(json ? ['--json'] : [])], {
-      cwd: root,
-      env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-      encoding: 'utf8',
-      timeout: 20_000,
-    })
+  const status = async (json: boolean) => {
+    const argv = ['--status', ...(json ? ['--json'] : [])]
+    if (cli === 'in_process') {
+      let stdout = ''
+      const cwd = process.cwd()
+      process.chdir(root)
+      try {
+        assert.equal(await daemonMain(argv, (s: string) => (stdout += s)), 0)
+      } finally {
+        process.chdir(cwd)
+      }
+      return stdout
+    }
+    const r = spawnSync(process.execPath, [DAEMON, ...argv], { cwd: root, env, encoding: 'utf8' })
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     return r.stdout
   }
@@ -213,7 +241,8 @@ function sandbox(
         (source === null ? '' : `source=${source}\n`),
       'create',
     )
-  const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n') : [])
+  const ghCalls = () =>
+    existsSync(gh.callsLog) ? readFileSync(gh.callsLog, 'utf8').trim().split('\n') : []
   const healState = () =>
     JSON.parse(readFileSync(join(state, 'ci-heal-state.json'), 'utf8')) as {
       consecutive: number
@@ -221,8 +250,8 @@ function sandbox(
     }
   const ledgerFile = join(state, 'post-merge-full-sweep.jsonl')
   const land = (name: string, ageMs: number) => {
-    git('commit', '-q', '--allow-empty', '-m', name)
-    const sha = git('rev-parse', 'HEAD')
+    const commit = 'git commit -q --allow-empty -m "$1"; git rev-parse HEAD'
+    const sha = gitScript({ cwd: root, env: fixtureEnv }, commit, name)
     const at = new Date(Date.now() - ageMs).toISOString()
     const row = { at, sha, event: 'scheduled', base: 'main' }
     writeFileSync(ledgerFile, `${JSON.stringify(row)}\n`, { flag: 'a' })
@@ -264,8 +293,8 @@ function sandbox(
 const priorityOf = (argv: string) => /--merge-priority (\S+)/.exec(argv)?.[1]
 
 describe('GitHub CI red never locks main', () => {
-  it('a red GitHub run writes no lock, ledgers one ci_red_no_lock row, dispatches at normal priority, then escalates', t => {
-    const sb = sandbox(t)
+  it('a red GitHub run writes no lock, ledgers one ci_red_no_lock row, dispatches at normal priority, then escalates', async t => {
+    const sb = sandbox(t, TYPECHECK_RED, undefined, 'real_process')
     const r = sb.heal()
     assert.equal(r.code, 2, r.stderr)
     assert.equal(r.json.status, 'COORDINATOR_ESCALATE', JSON.stringify(r.json))
@@ -289,7 +318,7 @@ describe('GitHub CI red never locks main', () => {
     assert.equal(existsSync(sb.lockFile), false)
 
     // merge-queue-daemon --status reports the row (JSON and human forms).
-    const json = JSON.parse(sb.status(true)) as {
+    const json = JSON.parse(await sb.status(true)) as {
       redLock: boolean
       ciRed: { lastRedNoLock: { runId: string; headSha: string } | null }
     }
@@ -298,11 +327,11 @@ describe('GitHub CI red never locks main', () => {
       [json.ciRed.lastRedNoLock?.runId, json.ciRed.lastRedNoLock?.headSha],
       [String(RUN_ID), sb.head],
     )
-    assert.match(sb.status(false), new RegExp(`^  ci_red_no_lock: +run=${RUN_ID} sha=`, 'm'))
+    assert.match(await sb.status(false), new RegExp(`^  ci_red_no_lock: +run=${RUN_ID} sha=`, 'm'))
   })
 
   for (const source of ['ci_auto_heal', 'ci_check'])
-    it(`an existing ${source} lock is retired (ci_lock_retired_policy) and never re-written`, t => {
+    it(`an existing ${source} lock is retired (ci_lock_retired_policy) and never re-written`, async t => {
       const sb = sandbox(t)
       const stamped = sb.lock(source)
       assert.equal(stamped.outcome, 'created')
@@ -318,7 +347,7 @@ describe('GitHub CI red never locks main', () => {
         [[stamped.lockId, source]],
       )
       assert.equal(sb.dispatches().length, 2, 'the heal still runs')
-      const status = JSON.parse(sb.status(true)) as {
+      const status = JSON.parse(await sb.status(true)) as {
         ciRed: { lastLockRetired: { lockToken: string } | null }
       }
       assert.equal(status.ciRed.lastLockRetired?.lockToken, stamped.lockId)
@@ -372,12 +401,12 @@ const latchReason = (l: ReturnType<typeof readConsultLatch>) =>
   l.kind === 'latched' ? l.reason : 'open'
 
 describe('a completed GitHub Verify run settles the owed full sweep', () => {
-  it('green settles the landings it contains, not a later one, and closes the overdue latch', t => {
+  it('green settles the landings it contains, not a later one, and closes the overdue latch', async t => {
     const sb = sandbox(t)
     sb.land('one', 3 * HOUR_MS)
     const swept = sb.land('two', 2 * HOUR_MS)
     const later = sb.land('later', 60_000)
-    assert.match(sb.status(false), /FULL_SWEEP_OVERDUE /)
+    assert.match(await sb.status(false), /FULL_SWEEP_OVERDUE /)
     assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
 
     sb.github([sb.runOf(swept, 'success')], fastJobs())
@@ -392,7 +421,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
       ],
     )
     assert.deepEqual([rows[1]?.runId, rows[1]?.verdict], [String(RUN_ID), 'green'])
-    assert.doesNotMatch(sb.status(false), /FULL_SWEEP_/)
+    assert.doesNotMatch(await sb.status(false), /FULL_SWEEP_/)
     assert.equal(latchReason(sb.latch()), 'open')
 
     // The same run is recorded, and its jobs read, once.
@@ -402,10 +431,10 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     assert.equal(sb.ghCalls().length, calls + 1, 'only the run list')
   })
 
-  it('red settles them, writes no lock and keeps the consult latched until a green run', t => {
+  it('red settles them, writes no lock and keeps the consult latched until a green run', async t => {
     const sb = sandbox(t)
     const tip = sb.land('one', 2 * HOUR_MS)
-    sb.status(false)
+    await sb.status(false)
     assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
     sb.github([sb.runOf(tip, 'failure')], RED_SHARD)
     sb.heal()
@@ -415,7 +444,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     )
     assert.equal(existsSync(sb.lockFile), false, 'GitHub red never locks main')
     assert.equal(sb.events('ci_red_no_lock').length, 1, 'the CI heal path still owns the red')
-    assert.doesNotMatch(sb.status(false), /FULL_SWEEP_/, 'settled: nothing overdue')
+    assert.doesNotMatch(await sb.status(false), /FULL_SWEEP_/, 'settled: nothing overdue')
     assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
 
     // The failed jobs re-run green: the same run's new verdict replaces the red one.
@@ -425,16 +454,16 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
       sb.ledger().map(x => [x.event, x.verdict]),
       [['github_verify', 'green']],
     )
-    sb.status(false)
+    await sb.status(false)
     assert.equal(latchReason(sb.latch()), 'open')
   })
 
-  it('a red run latches an open consult off', t => {
+  it('a red run latches an open consult off', async t => {
     const sb = sandbox(t)
     const tip = sb.land('one', 60_000)
     sb.github([sb.runOf(tip, 'failure')], RED_SHARD)
     sb.heal()
-    sb.status(false)
+    await sb.status(false)
     assert.equal(latchReason(sb.latch()), 'full_sweep_github_red')
   })
 
@@ -461,7 +490,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     { name: 'an unreadable jobs answer', conclusion: 'success', jobs: 'not json', fault: true },
   ]
   for (const c of unsettled)
-    it(`${c.name} settles nothing; the landing goes overdue naming GitHub Verify`, t => {
+    it(`${c.name} settles nothing; the landing goes overdue naming GitHub Verify`, async t => {
       const sb = sandbox(t)
       const tip = sb.land('one', 2 * HOUR_MS)
       sb.github([sb.runOf(tip, c.conclusion)], c.jobs)
@@ -472,7 +501,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
       )
       const faults = r.stderr.split('\n').filter(l => l.startsWith('GITHUB_SWEEP_SETTLE_FAULT '))
       assert.equal(faults.length, c.fault ? 1 : 0, r.stderr)
-      assert.match(sb.status(false), /FULL_SWEEP_OVERDUE .*no completed GitHub Verify run/)
+      assert.match(await sb.status(false), /FULL_SWEEP_OVERDUE .*no completed GitHub Verify run/)
       assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
     })
 
@@ -524,11 +553,13 @@ describe('a green GitHub Verify run refreshes a stale timing seed through the me
     write('tests/a.test.ts', '')
     write('tests/b.test.ts', '')
     const queue = join(sb.root, '.git', 'queue.json')
+    const refusal = join(sb.root, '.git', 'enqueue-refused')
     writeFileSync(queue, '[]')
     write(
       'scripts/lib/merge-train-queue.mjs',
-      `import { readFileSync, writeFileSync } from 'node:fs'
+      `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 const [cmd, , branch, , sha, , priority] = process.argv.slice(2)
+if (cmd === 'enqueue' && existsSync(${JSON.stringify(refusal)})) process.exit(1)
 const entries = JSON.parse(readFileSync(${JSON.stringify(queue)}, 'utf8'))
 if (cmd === 'enqueue') {
   entries.push({ branch, sha, priority, lane: process.env.KOVO_JOB_PRIORITY, state: 'queued' })
@@ -550,10 +581,13 @@ console.log(JSON.stringify({ entries }))
         'branch' | 'sha' | 'priority' | 'lane' | 'state',
         string
       >[]
-    const settle = (state: string) =>
-      writeFileSync(queue, JSON.stringify(tickets().map(e => ({ ...e, state }))))
+    const settle = (state: string, status?: string) =>
+      writeFileSync(queue, JSON.stringify(tickets().map(e => ({ ...e, state, status }))))
+    /** The pre-enqueue check refuses every enqueue (exit 1, the queue untouched) while `on`. */
+    const refuseEnqueue = (on: boolean) =>
+      on ? writeFileSync(refusal, '') : rmSync(refusal, { force: true })
     const logReads = () => sb.ghCalls().filter(c => c.endsWith('--log')).length
-    return { ...sb, tip, green, tickets, settle, logReads }
+    return { ...sb, tip, green, tickets, settle, logReads, write, refuseEnqueue }
   }
 
   it('a stale seed becomes one commit on main, enqueued once until a newer green run', t => {
@@ -581,6 +615,44 @@ console.log(JSON.stringify({ entries }))
     sb.green({ databaseId: RUN_ID + 1 })
     sb.heal()
     assert.deepEqual([sb.tickets().length, sb.logReads()], [2, 2])
+  })
+
+  it('a refused refresh after one that landed is rebuilt on the next newer green run', t => {
+    const sb = seeded(t, { 'tests/b.test.ts': 5000, 'tests/gone.test.ts': 900 })
+    sb.heal()
+    const landed = sb.tickets()[0]!.sha
+    sb.settle('landed', 'MERGED')
+    // The seed goes stale again on top of the landed refresh.
+    sb.git('merge', '-q', '--ff-only', landed)
+    sb.write('tests/c.test.ts', '')
+    sb.git('add', '-A')
+    sb.git('commit', '-q', '-m', 'a new test')
+    const tip = sb.git('rev-parse', 'HEAD')
+    sb.git('update-ref', 'refs/remotes/origin/main', tip)
+    const log = shardLog(1, { ...FRESH, 'tests/c.test.ts': 700 })
+    const green = (databaseId: number) =>
+      sb.github([sb.runOf(tip, 'success', { databaseId })], fastJobs(), log)
+
+    green(RUN_ID + 1)
+    sb.refuseEnqueue(true)
+    assert.match(sb.heal().stderr, /^TIMINGS_SEED_REFRESH_FAULT .*enqueue exit 1/m)
+    const refused = sb.git('rev-parse', 'agents/timings-seed-refresh')
+    assert.notEqual(refused, landed)
+    assert.deepEqual(
+      sb.tickets().map(e => [e.sha, e.state]),
+      [[landed, 'landed']],
+      'premise: the landed ticket is the only one the train holds',
+    )
+
+    sb.refuseEnqueue(false)
+    assert.doesNotMatch(sb.heal().stderr, /TIMINGS_SEED_REFRESH/, 'the same run is not tried twice')
+    green(RUN_ID + 2)
+    const r = sb.heal()
+    assert.match(r.stderr, /^TIMINGS_SEED_REFRESH_ENQUEUED /m)
+    assert.deepEqual(
+      sb.tickets().map(e => e.state),
+      ['landed', 'queued'],
+    )
   })
 
   it('a fresh seed is left byte-identical: no log read, no branch, no ticket', t => {
@@ -629,7 +701,7 @@ describe('an unreadable --log-failed read is an alert, never a flake verdict', (
     },
   ]
   for (const c of cases)
-    it(`${c.name}: one ci_log_unreadable row, the real-failure path, no lock`, t => {
+    it(`${c.name}: one ci_log_unreadable row, the real-failure path, no lock`, async t => {
       const sb = sandbox(t, c.fixture)
       const r = sb.heal()
       assert.equal(r.code, 2, r.stderr)
@@ -664,7 +736,7 @@ describe('an unreadable --log-failed read is an alert, never a flake verdict', (
       sb.heal()
       assert.equal(sb.events('ci_log_unreadable').length, 1)
       assert.equal(existsSync(sb.lockFile), false)
-      const status = JSON.parse(sb.status(true)) as {
+      const status = JSON.parse(await sb.status(true)) as {
         ciRed: { lastLogUnreadable: { runId: string; reason: string } | null }
       }
       assert.deepEqual(
@@ -672,7 +744,7 @@ describe('an unreadable --log-failed read is an alert, never a flake verdict', (
         [String(RUN_ID), c.reason],
       )
       assert.match(
-        sb.status(false),
+        await sb.status(false),
         new RegExp(`^  ci_log_unreadable: +run=${RUN_ID} attempt=1 `, 'm'),
       )
     })
@@ -730,7 +802,7 @@ const attemptsOf = (st: { runs: Record<string, Record<string, unknown>> }) =>
  * refused as BLOCKED_RED_MAIN and counted merge_rejected), then end in COORDINATOR_ESCALATE.
  */
 describe('ci-auto-heal re-reads the red lock on every attempt', () => {
-  it('a red lock written during attempt 1 stops the loop before attempt 2 and before the owned fix', t => {
+  it('a red lock written during attempt 1 stops the loop before attempt 2 and before the owned fix', async t => {
     // Attempt 1's worker fails (dispatch_failed) after an operator froze main meanwhile.
     const sb = sandbox(t, TYPECHECK_RED, `${WRITE_MANUAL_LOCK}\nprocess.exit(1)`)
     const r = sb.heal(3)
@@ -755,13 +827,13 @@ describe('ci-auto-heal re-reads the red lock on every attempt', () => {
       r.stderr,
       new RegExp(`^HEAL_BLOCKED_OPERATOR_LOCK run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'),
     )
-    const status = JSON.parse(sb.status(true)) as {
+    const status = JSON.parse(await sb.status(true)) as {
       ciRed: { lastHealStoppedRedLock: { runId: string; attempt: number; stage: string } | null }
     }
     const stop = status.ciRed.lastHealStoppedRedLock
     assert.deepEqual([stop?.runId, stop?.attempt, stop?.stage], [String(RUN_ID), 2, 'lock_gate'])
     assert.match(
-      sb.status(false),
+      await sb.status(false),
       new RegExp(`^  heal_stopped_red_lock: run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'),
     )
   })

@@ -29,7 +29,7 @@ import { withScratchWorktree } from './with-scratch-worktree.mts'
 export const LOCAL_CASE_TIMEOUT_MS = 25_000
 export const LOCAL_FILE_TIMEOUT_MS = 55_000
 
-interface ExecResult {
+export interface ExecResult {
   code: number
   stdout: string
   stderr?: string
@@ -37,7 +37,7 @@ interface ExecResult {
   timedOut?: boolean
 }
 
-type Exec = (
+export type Exec = (
   cmd: string,
   args: string[],
   opts?: { cwd: string; timeout: number; maxBuffer: number },
@@ -227,11 +227,17 @@ function runHeadReady(
 // ---------------------------------------------------------------------------------------------
 
 /** Consecutive merge-gate re-runs that must ALL pass before a CI failure counts as CI-only. */
-const CI_ONLY_RERUNS = 3
+export const CI_ONLY_RERUNS = 3
 /** Wall budget of one merge-gate re-run of <= MAX_LOCAL_VERIFY_FILES files (run-fast-tests caps each file itself). */
-const CI_ONLY_RERUN_TIMEOUT_MS = 15 * 60_000
-/** The merge gate's own fast-test runner invocation (worker-gate.sh FAST_CMD), scoped to the failing files. */
-const GATE_RUNNER = [
+export const CI_ONLY_RERUN_TIMEOUT_MS = 15 * 60_000
+/**
+ * The merge gate's own fast-test runner invocation (worker-gate.sh FAST_CMD), scoped to the failing files. As in CI, a case
+ * that skips for want of a browser fails: its skip on a worker without one must not count as a pass of what CI ran.
+ */
+export const GATE_RUNNER = [
+  'env',
+  'KOVO_REQUIRE_BROWSER_TESTS=1',
+  'bash',
   'scripts/run-fast-tests.sh',
   '--suites-only',
   '--quarantine',
@@ -243,11 +249,11 @@ const GATE_RUNNER = [
  * CI_ONLY re-run so its attested Node matches CI's. Local: this verifying checkout's copy; remote: the node's checkout
  * at the run head. A missing selector fails the re-run (inconclusive: red), never a run on whatever node PATH had.
  */
-const PREFER_MISE_NODE = {
+export const PREFER_MISE_NODE = {
   local: fileURLToPath(new URL('./prefer-mise-node.sh', import.meta.url)),
   remote: 'scripts/lib/prefer-mise-node.sh',
 } as const
-const onPinnedNode = (argv: readonly string[], selector: string) => [
+export const onPinnedNode = (argv: readonly string[], selector: string) => [
   'bash',
   '-c',
   '. "$1" && prefer_mise_node && shift && exec "$@"',
@@ -259,6 +265,14 @@ const onPinnedNode = (argv: readonly string[], selector: string) => [
 /** A verify.yml step that runs test suites; the `verify` aggregator step only echoes other jobs' results. */
 export const TEST_STEP_RE = /\b(?:test|tests|suites?|shard)\b/i
 export const AGGREGATOR_STEP_RE = /^require every verification job and matrix shard to succeed$/i
+/** A failed job that only reports other jobs' failures: no test of its own, every failed step the aggregator's. */
+export const isAggregatorJob = (j: {
+  readonly failingTests: readonly string[]
+  readonly failedSteps: readonly string[]
+}): boolean =>
+  j.failingTests.length === 0 &&
+  j.failedSteps.length > 0 &&
+  j.failedSteps.every(s => AGGREGATOR_STEP_RE.test(s))
 
 /** Split one `--log-failed` line (`<job>\t<step>\t<ts> <msg>`) into parts. */
 export function splitLogLine(line: string) {
@@ -362,7 +376,7 @@ interface GateRunReport {
   failedFiles?: { file: string }[]
 }
 
-function parseGateReport(stdout: string): GateRunReport | null {
+export function parseGateReport(stdout: string): GateRunReport | null {
   try {
     const report: unknown = JSON.parse(stdout)
     return typeof report === 'object' && report !== null ? (report as GateRunReport) : null
@@ -545,7 +559,7 @@ function rerunAtRunHead<R>(
   nodeSelector: string,
 ): R {
   const argv = onPinnedNode(
-    ['bash', ...GATE_RUNNER, '--json', ...files.flatMap(f => ['--file', f])],
+    [...GATE_RUNNER, '--json', ...files.flatMap(f => ['--file', f])],
     nodeSelector,
   )
   const reruns = []
@@ -582,7 +596,7 @@ const HEAL_VERIFY_RESULT_MARKER = 'KOVO_HEAL_VERIFY_RESULT'
 const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 
 /**
- * Where heal verification runs its test commands. `local`: this host (pool off / CI, or the registry enables
+ * Where heal verification runs its test commands. `local`: this host (pool off, or the registry enables
  * `local`). `remote`: a pool node picked off `local` (`pick --exclude-node local`), each command run there at the run
  * head through `pool-scheduler.mjs remote-exec`; `transportTimeoutMs` bounds the bundle-ship / ssh round trip on top
  * of the command's own budget, and `env` is the scheduler env whose lease ledger holds the pick's lease.
@@ -599,7 +613,7 @@ export type HealPlacement =
 type Placed = Exclude<HealPlacement, { kind: 'unplaced' }>
 
 /**
- * The pool registry alone decides (post-job-remote-offload `isLocalNodeDisabled`; `KOVO_POOL_OFF=1` / CI keep this
+ * The pool registry alone decides (post-job-remote-offload `isLocalNodeDisabled`; `KOVO_POOL_OFF=1` keeps this
  * host). Under the `node --test` runner only an explicit KOVO_COMPUTE_POOL decides, so a test never reads the
  * operator's registry. A malformed registry is `unplaced`: fail closed, never a guessed local run.
  */
@@ -640,7 +654,7 @@ interface RunCtx {
  * each command's budget + transport before it runs, so up to three 15-min re-runs never outlive the 5-min
  * `merge-gate` TTL), released when `fn` returns, and the result records where it ran (`ranOn`).
  */
-function withHealRunner<R extends object>(ctx: RunCtx, fn: (run: TestRun) => R): R {
+export function withHealRunner<R extends object>(ctx: RunCtx, fn: (run: TestRun) => R): R {
   const { exec, root, placement } = ctx
   if (placement.kind === 'local') {
     const opts = (cwd: string, timeout: number) => ({ cwd, timeout, maxBuffer: 32 * 1024 * 1024 })

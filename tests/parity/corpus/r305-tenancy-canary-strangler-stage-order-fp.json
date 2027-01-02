@@ -5,12 +5,8 @@
   "description": "C95-S4 tenancy-canary strangler split R3-05 rejecting FP (stage order). The clean twin is b1-tenancy-anon-exact-replay-400-denial-read-tp (it confirms): the same tenant-A seed-minted record, the same tenant-B read serving its canary, the same refused anonymous exact replay. The only change: between the anchor and the probe the tenant-A owner shares the record with tenant B (a served 201 share grant naming tenant-b). Stage 1 (admitTenancyClaim) admits the cross-tenant seed claim, Stage 2 (verifyProbeAndBaseline) binds the probe to the victim object with no reflection or provenance taint, so only Stage 3 (settleTenancyControls) sees the intervening grant in the host window. The orchestrator must pipe every admitted and probed claim through Stage 3: a pipeline that settled after Stage 2, reordered the window veto behind the denied-control credit, or dropped the grant from the shim re-export path would confirm a legitimately shared read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-      "src/server/kernel/oracles/tenancy-canary-orchestrator.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

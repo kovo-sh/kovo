@@ -9,9 +9,9 @@ import { fmtAgo, fmtDate, fmtFullDateTime, fmtN, fmtRel, host, plural, sharedApe
 import type { Round0PipelineState, Round0PipelineStep } from '../format.ts'
 import { LiveGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { PHASE_LABEL, prettyCat, stepLabel, stLabel } from '../meta.ts'
+import { STEP_STATUS } from '../../../step-status.ts'
+import { PHASE_LABEL, prettyCat, stLabel } from '../meta.ts'
 import type { Assignment, ChainStep, Fact } from '../model.ts'
-import { Meter } from '../motion.tsx'
 import { useNav, useViewState } from '../nav.tsx'
 import { PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorProps } from '../pane.tsx'
@@ -77,7 +77,7 @@ function Round0PipelineSummary({
   return <>
     <Section
       title="Recon pipeline"
-      right={<span className="tabular-nums">{state.doneSteps}/5 complete</span>}
+      right={<span className="tabular-nums">{state.doneSteps}/{state.steps.length} complete</span>}
     >
       <ol
         className="m-0 mb-2 flex list-none flex-col gap-1 p-0"
@@ -279,8 +279,6 @@ export function WorkerInspector({ sel }: InspectorProps) {
       <PaneBody><EmptyState icon="workers" title="Worker not found">It is not part of this run’s current data.</EmptyState></PaneBody></>
   }
   const { detail, model, a, session, round0, step, msgs, exs, facts, fs, nTurns, nArts, reqCount } = w
-  const turns = fmtTurns(a.turnsUsed, a.maxTurns)
-  const pct = turns.pct / 100
   const rid = L.byId.has(a.id) ? a.id : L.stacks.of.get(a.id) ?? a.id
   const ups = (L.inc.get(rid) ?? []).filter(x => x !== 'report')
   const downs = (L.out.get(rid) ?? []).filter(x => x !== 'report')
@@ -315,7 +313,7 @@ export function WorkerInspector({ sel }: InspectorProps) {
               <Tag tone={isLive(a) ? 'accent' : 'solid'} className="tabular-nums">{round0.stageBadge}</Tag>
               {round0.counts.totalHosts > 0 && <span className="text-[11.5px] text-fg-subtle tabular-nums">{round0.counts.mappedHosts}/{round0.counts.totalHosts} hosts</span>}
             </span>]
-          : ['Turns', <><Meter id={'wf.turns.' + a.id} value={pct} warn={turns.over || (isLive(a) && pct > 0.8)} title={turns.text} /><span className={cn('tabular-nums', turns.over && 'font-medium text-warn')} data-wf-turns="" data-over={turns.over ? '' : undefined}>{turns.text}</span></>],
+          : ['Turns', <span className="tabular-nums" data-wf-turns="">{fmtTurns(a.turnsUsed)}</span>],
         ['Requests', <>{fmtN(reqCount)}{exs.length > 0 && <span className="text-fg-subtle">· {exs.length} in the loaded window</span>}</>],
         ...(a.sourceOrigins.length ? [[
           'Origins',
@@ -401,7 +399,7 @@ export function WorkerInspector({ sel }: InspectorProps) {
         {!facts.length && !exs.length && !nArts && <p className={WF_NONE}>{session.loading ? 'Loading…' : 'No facts, artifacts or exchanges recorded by this worker.'}</p>}
       </>}
     </div></PaneBody>
-    {step && <CancelFooter step={step} label={<>Step #{step.seq} · {isLive(a) ? stLabel(a.status) : stepLabel(step.status, 'step')}</>} />}
+    {step && <CancelFooter step={step} label={<>Step #{step.seq} · {isLive(a) ? stLabel(a.status) : STEP_STATUS[step.status]}</>} />}
   </>
 }
 
@@ -452,31 +450,29 @@ export function StackInspector({ sel }: InspectorProps) {
   </>
 }
 
-// ---------------------------------------------------------------- queued steps + single step
+// ---------------------------------------------------------------- open follow-ups + single step
 
 export function StepsInspector() {
   const model = useRunModel()
   const nav = useNav()
   const steps = useMemo(() => queuedSteps(model), [model])
   const canceled = model.detail.chainSteps.filter(s => s.status === 'canceled').length
-  const byStatus = new Map<string, number>()
-  steps.forEach(s => byStatus.set(s.status, (byStatus.get(s.status) ?? 0) + 1))
   return <>
     <PaneHeader
-      title="Queued steps"
+      title="Open follow-ups"
       sub={steps.length}
       extra={<button type="button" className={runIconBtn()} title="Center in graph" aria-label="Center in graph" onClick={() => requestCamera({ type: 'center', id: QUEUE_ID })}><Icon name="fit" /></button>}
     />
     <PaneBody><div className={RW.detail}>
-      <div className={WF_META}>{[...byStatus.entries()].map(([k, n]) => <Tag key={k} className="tabular-nums">
-        <StatusGlyph status={k} />{n} {stepLabel(k, 'step').toLowerCase()}</Tag>)}
-        {canceled > 0 && <Tag className="tabular-nums"><StatusGlyph status="canceled" />{canceled} canceled</Tag>}</div>
-      <h2 className={WF_H2}>Planned chain steps, not yet dispatched</h2>
-      <p className="-mt-1 mb-3.5 text-[12.5px] leading-[19px] text-fg-muted">The coordinator queued these steps; each becomes a worker when its dependencies are met and the run is running. Open one to review its hypothesis or cancel it.</p>
-      {steps.length ? <Section title="Steps" right={steps.length}>
+      <div className={WF_META}>{canceled > 0 && (
+        <Tag className="tabular-nums"><StatusGlyph status="canceled" />{canceled} canceled</Tag>
+      )}</div>
+      <h2 className={WF_H2}>Follow-ups that wait for the model</h2>
+      <p className="-mt-1 mb-3.5 text-[12.5px] leading-[19px] text-fg-muted">You sent these to the coordinator. It answers them one by one in its chat while the run is running. Open one to read or cancel it.</p>
+      {steps.length ? <Section title="Follow-ups" right={steps.length}>
         {steps.map(s => <LinkRow key={s.id} glyph={<StatusGlyph status={s.status} />} sub={prettyCat(s.category)} trailing="chevR"
           right={<span className="tabular-nums">#{s.seq} · P{s.priority}</span>} onClick={() => nav.select({ kind: 'step', id: s.id }, { push: true })}>{s.title}</LinkRow>)}
-      </Section> : <p className={WF_NONE}>Every planned step has been dispatched.</p>}
+      </Section> : <p className={WF_NONE}>No follow-up is waiting.</p>}
     </div></PaneBody>
   </>
 }
@@ -486,14 +482,13 @@ export function StepInspector({ sel }: InspectorProps) {
   const nav = useNav()
   const s = model.stepById.get(sel.id)
   if (!s) return <><PaneHeader title="Step" /><PaneBody><EmptyState icon="node" title="Step not found" /></PaneBody></>
-  const worker = s.assignedWorkerId ? model.workerById.get(s.assignedWorkerId) : undefined
   const deps = s.dependsOnStepIds.map(id => model.stepById.get(id)).filter((x): x is ChainStep => !!x)
   const factDeps = s.dependsOnFactIds.map(id => model.factById.get(id)).filter((x): x is Fact => !!x)
   return <>
     <PaneHeader title="Step" sub={'#' + s.seq} />
     <PaneBody><div className={RW.detail}>
       <div className={WF_META}>
-        <Tag><StatusGlyph status={s.status} />{stepLabel(s.status, 'step')}</Tag>
+        <Tag><StatusGlyph status={s.status} />{STEP_STATUS[s.status]}</Tag>
         <Tag className="tabular-nums">Step #{s.seq} · P{s.priority}</Tag>
         <Tag>{prettyCat(s.category)}</Tag>
         {s.specialistProfile && <Tag>{s.specialistProfile}</Tag>}
@@ -505,10 +500,9 @@ export function StepInspector({ sel }: InspectorProps) {
         ['Scope', 'Revision ' + s.scopeRevision],
       ]} />
       <Section title="Hypothesis"><p>{s.hypothesis}</p>{s.skills.length > 0 && <div className="mb-2.5 flex flex-wrap gap-[5px]">{s.skills.map(k => <Tag key={k} mono>{k}</Tag>)}</div>}</Section>
-      {worker && <Section title="Worker"><LinkRow glyph={<LiveGlyph status={worker.status} />} trailing={null} onClick={() => nav.select({ kind: 'worker', id: worker.id }, { push: true })}>{worker.title}</LinkRow></Section>}
       {deps.length > 0 && <Section title="Depends on steps" right={deps.length}>
         {deps.map(d => <LinkRow key={d.id} glyph={<StatusGlyph status={d.status} />} right={<span className="tabular-nums">#{d.seq}</span>} trailing={null}
-          onClick={() => nav.select(d.assignedWorkerId ? { kind: 'worker', id: d.assignedWorkerId } : { kind: 'step', id: d.id }, { push: true })}>{d.title}</LinkRow>)}
+          onClick={() => nav.select({ kind: 'step', id: d.id }, { push: true })}>{d.title}</LinkRow>)}
       </Section>}
       {factDeps.length > 0 && <Section title="Depends on facts" right={factDeps.length}><div className={WF_CTX}>{factDeps.map(f => <FactItem key={f.id} f={f} />)}</div></Section>}
     </div></PaneBody>

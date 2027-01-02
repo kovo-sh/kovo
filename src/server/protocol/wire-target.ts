@@ -12,12 +12,15 @@
  *   - `#next-action:<id>` -> strip the suffix and inject `Next-Action: <id>` unless the caller set it explicitly;
  *   - `#gql:<opId>` (codec-minted `<kind>:<fields>`, `persisted:<hash>`, `batch:[...]`) -> strip the suffix, optionally re-route to the operation's observed transport mount
  *     (`graphqlMountIndex`, keyed by opId), and fail closed with `SYNTHETIC_OPKEY_NEEDS_GQL_BODY` when a POST carries no
- *     GraphQL document (the suffix never stands in for one);
+ *     GraphQL document in its URL query or body (the suffix never stands in for one);
  *   - every other canonical opId -> strip the suffix (the transport path / body already selects the operation);
  *   - any other `#fragment` is left untouched so `RequestBroker` admission rejects it fail-closed.
  */
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
+import { encodeWireMultipart } from '../core/http/multipart-rfc2046.ts'
 import { NEXT_ACTION_ID_RE } from '../core/http/next-flight.ts'
+import type { RuntimeMultipartPart } from '../core/ports/kovo-scan-runtime-http.ts'
+import { inspectGraphqlRequestSlots } from './operation-ir.ts'
 import { splitOperationSuffix } from './operation-key.ts'
 import { isPlainObj, parseJsonSafe } from './json-path-helpers.ts'
 
@@ -57,6 +60,8 @@ export interface SyntheticWireTargetInput {
   readonly path: string
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string | null
+  /** The structured parts of a multipart body the broker has yet to frame (`undefined`: the request has none). */
+  readonly multipartParts: readonly RuntimeMultipartPart[] | undefined
   /** GraphQL opId (`<kind>:<field>` or bare `<field>`) -> observed transport mount (`/metadata`, `/graphql`). */
   readonly graphqlMountIndex?: ReadonlyMap<string, string>
 }
@@ -121,8 +126,43 @@ export function stripSyntheticOperationFragment(path: string): SyntheticFragment
 const hasHeaderCI = (headers: Readonly<Record<string, string>>, lower: string): boolean =>
   Object.keys(headers).some(k => k.toLowerCase() === lower)
 
-/** True when a POST body carries a GraphQL document (`query` string or persisted-query extension, single or batched). */
-function hasGraphqlDocument(body: string | null | undefined): boolean {
+/**
+ * True when a POST carries a GraphQL document in any carrier the GraphQL codec reads (URL query, form, multipart, JSON or
+ * raw body). The URL is also read on its own: a body that holds no document (`{ "variables": {} }`) never hides it.
+ */
+function hasGraphqlDocument(
+  path: string,
+  headers: Readonly<Record<string, string>>,
+  { body, multipartParts }: SyntheticWireTargetInput,
+): boolean {
+  return (
+    isGraphqlBodyText(body) ||
+    inspectGraphqlRequestSlots({ method: 'POST', path, headers, body }) !== null ||
+    inspectGraphqlRequestSlots({ method: 'POST', path }) !== null ||
+    (multipartParts ?? []).some(partCarriesDocument)
+  )
+}
+
+const PART_BOUNDARY = '----KovoOperationKeyPart'
+
+/** The codec's reading of one part framed on its own, so a large file part beside the document never hides it. */
+function partCarriesDocument(part: RuntimeMultipartPart): boolean {
+  const content = part.value ?? Buffer.from(part.contentBase64 ?? '', 'base64').toString('utf8')
+  const framed = encodeWireMultipart(
+    [{ name: part.name, contentType: part.contentType ?? null, content }],
+    PART_BOUNDARY,
+  )
+  if (framed.kind === 'refused') return false
+  const headers = { 'content-type': `multipart/form-data; boundary=${PART_BOUNDARY}` }
+  const body = framed.body.toString()
+  return inspectGraphqlRequestSlots({ method: 'POST', path: '/', headers, body }) !== null
+}
+
+/**
+ * Body text that is a GraphQL request whatever its content type says. Looser than the codec on purpose: a JSON `query`
+ * string that does not parse as GraphQL is still sendable (a caller may probe the server's own syntax error).
+ */
+function isGraphqlBodyText(body: string | null | undefined): boolean {
   if (typeof body !== 'string' || body.trim().length === 0) return false
   const parsed = parseJsonSafe(body)
   // Non-JSON bodies count only when they parse as a GraphQL executable document (`application/graphql`).
@@ -160,11 +200,11 @@ export function translateSyntheticWireTarget(input: SyntheticWireTargetInput): S
     if (!hasHeaderCI(headers, 'next-action')) headers['Next-Action'] = suffix.opId
   } else if (suffix.protocol === 'gql') {
     path = routeGraphqlMount(path, suffix.opId, input.graphqlMountIndex)
-    if (input.method.trim().toUpperCase() === 'POST' && !hasGraphqlDocument(input.body)) {
+    if (input.method.trim().toUpperCase() === 'POST' && !hasGraphqlDocument(path, headers, input)) {
       return {
         ok: false,
         errorCode: 'SYNTHETIC_OPKEY_NEEDS_GQL_BODY',
-        message: `POST to the #gql:${suffix.opId} operation key has no GraphQL document in the body.`,
+        message: `POST to the #gql:${suffix.opId} operation key has no GraphQL document in its URL query or body.`,
         hint: `Send POST ${path} with a JSON body { "query": <document selecting ${suffix.opId}>, "variables": {...} }.`,
       }
     }

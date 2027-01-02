@@ -5,7 +5,7 @@
   "description": "ORACLE-SHAPE-C independent R3-05 r2 review: an authenticated author creates a private post via a tRPC procedure (anonymous create denied 401). An anonymous POST tRPC lookup reads the post using a SuperJSON wrapper carrying an out-of-band capability field inside the `meta` channel alongside the victim id in `json`, while a named non-victim tenant is denied on the same request. Because the tRPC codec unwraps SuperJSON and omits `meta` from decoded `args`, `nonRestEnvelopeCarriesExtra` must reject SuperJSON `meta` envelopes (failing closed with `invalid_tenant_attribution`), alongside JSON-RPC `id` / truncated `params`, GraphQL comment / default / `operationName` channels, body-bearing `addressedParent` bypasses (`GET <path>?` with body, `POST` with body), and undeclared-key residue / served short-key gaps. Clean twin (tRPC SuperJSON lookup without `meta` plus named non-victim tenant denial) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts"
     ],
     "classes": [

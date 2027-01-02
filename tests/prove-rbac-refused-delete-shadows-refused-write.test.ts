@@ -6,7 +6,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type { ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import {
@@ -15,6 +14,7 @@ import {
   NO_WIRE_AUTH_CUSTODY,
 } from './helpers/prove-host-test-ports.ts'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
+import type { ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 
 const ORIGIN = 'http://127.0.0.1:4522'
 const CANARY = 'kovo-mut-6d0b93e7c15fa248'
@@ -89,14 +89,11 @@ async function settle(exchanges: RecordedProveExchange[]) {
       kernel: createKernel(),
       personas: PERSONAS,
       personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -128,7 +125,7 @@ describe('intra_tenant_rbac premise gap: an enforced refused DELETE before a ref
   test('clean twin: both refusals held, the premise gap stands and cites the earliest (0 FP)', async () => {
     const { out, reroutes } = await settle(round('draft'))
     assert.equal(out.confirmed, false, String(out.hint))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.match(String(out.hint), / refused_then_done_arms=del,del2,t3/)
     assert.equal(reroutes, 1)
   })

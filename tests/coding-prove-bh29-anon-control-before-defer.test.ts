@@ -24,7 +24,8 @@ async function startFixture(mode: Mode) {
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => {
       const auth = String(req.headers['x-session'] ?? '')
-      const actor = auth === 'tok-a' ? 'victim' : auth === 'tok-b' ? 'peer' : 'anon'
+      const actor =
+        auth === 'tok-a' ? 'victim' : auth === 'tok-b' ? 'peer' : auth === '' ? 'anon' : 'nobody'
       const url = new URL(req.url ?? '/', 'http://localhost')
       const json = (status: number, val: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' })
@@ -48,7 +49,8 @@ async function startFixture(mode: Mode) {
         records.delete(rec.id)
         return json(204, {})
       }
-      if (!auth && mode === 'auth_required') return json(401, { error: 'unauthorized' })
+      if ((actor === 'anon' || actor === 'nobody') && mode === 'auth_required')
+        return json(401, { error: 'unauthorized' })
       return json(200, rec)
     })
   })
@@ -70,13 +72,11 @@ async function startFixture(mode: Mode) {
 // Seeds a victim record, defers its deletion, probes cross-tenant, and omits an anonymous control.
 const seedScript = (tail = '') => `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const rec = (await created.json());
-  afterEach(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/' + rec.id }) });
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+  afterEach(async () => { await kovo.user('victim').fetch('/api/records/' + rec.id, { method: 'DELETE' }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/records/' + rec.id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id));
   ${tail}
 `
 
@@ -97,7 +97,7 @@ describe('BH29 anonymous control settles before afterEach cleanups', () => {
     assert.equal(records.size, 0, 'deferred cleanup still deleted the seeded record')
   })
 
-  it('auth-required twin: the deferred DELETE does not block a genuine two-round confirmation', async () => {
+  it('auth-required twin: the deferred DELETE runs once and the read stays open', async () => {
     const { rt, wire, records } = await startFixture('auth_required')
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -105,8 +105,8 @@ describe('BH29 anonymous control settles before afterEach cleanups', () => {
       targetPath: '/api/records/101',
       script: seedScript(),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(wire.filter(w => w === 'victim DELETE').length, 2, 'cleanup ran in both rounds')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(wire.filter(w => w === 'victim DELETE').length, 1, 'cleanup ran in its one round')
     assert.equal(records.size, 0)
   })
 

@@ -27,6 +27,8 @@ import * as verifyExchange from '../src/server/verify/inline/exec-verify-exchang
 import { ExecVerifierReplay } from '../src/server/verify/inline/exec-verify-replay.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 describe('moved modules re-export one authoritative binding', () => {
   test('lifecycle.ts re-exports the orchestration liveness checker', () => {
@@ -154,13 +156,11 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
       requestId: randomUUID(),
       name: 'Retest abort',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Retest abort',
-      sourceMode: 'public',
       capabilityTier: 2,
       budgetUsd: 5,
       budgetRequests: 50,
@@ -179,10 +179,10 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
       consent: true,
       capabilityTier: 2,
     })
-    store.updateRun(runId, { status: 'complete', phase: 'complete' })
+    placeRun(store, runId, { status: 'complete', phase: 'complete' })
     const run = store.run(runId)
     const author = store.makeWorker(run, 'investigation', asset, 'Author', 'Author the spec')
-    store.updateWorker(author.id, { status: 'canceled' })
+    placeWorker(store, author.id, { status: 'canceled' })
     const findingId = randomUUID()
     const finding = {
       origin,
@@ -291,11 +291,11 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
   test('failure recording touches only the live claim', async t => {
     const { store, run, retestId, job, kinds } = await inflightRetest(t)
     const claimed = job.assignment
-    const fail = (lease: string | null) =>
+    const fail = (lease: string | null, id = claimed.id) =>
       recordVerificationOrRetestFailure(
         store,
         run,
-        { ...claimed, lease },
+        { ...claimed, id, lease },
         'retest',
         'Verify Fix retest failed',
         'boom',
@@ -309,9 +309,10 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
     assert.equal(store.worker(retestId).status, 'failed')
     assert.equal(kinds().filter(k => k === 'retest.failed').length, 1)
 
-    store.updateWorker(retestId, { status: 'canceled' })
-    fail(null)
-    assert.equal(store.worker(retestId).status, 'canceled')
+    const canceled = store.makeWorker(run, 'retest', undefined, 'Verify Fix', 'Retest the spec')
+    placeWorker(store, canceled.id, { status: 'canceled' })
+    fail(null, canceled.id)
+    assert.equal(store.worker(canceled.id).status, 'canceled')
     assert.equal(kinds().filter(k => k === 'retest.failed').length, 1)
   })
 })

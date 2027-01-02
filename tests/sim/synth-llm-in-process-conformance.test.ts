@@ -33,6 +33,7 @@ import {
   type VirtualClock,
 } from './stateful-sim.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
+import { withEnv } from '../helpers/with-env.ts'
 
 const STALL_MS = 15
 const HTTP_FAULTS: { readonly [K in HttpFault['kind']]: Extract<HttpFault, { kind: K }> } = {
@@ -332,6 +333,7 @@ describe('virtual timers', () => {
 
 describe('sim-transport', () => {
   const peerRead = async (mode: 'vulnerable' | 'hardened') => {
+    using _lab = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     const target = createSimTarget(mode, 1)
     const broker = new SealedRunBroker({ resolve: target.resolve, transport: target.transport })
     const runId = `run-sim-transport-${mode}`
@@ -356,12 +358,13 @@ describe('sim-transport', () => {
       origin: target.origin,
       tier: 3,
       maxRpsPerOrigin: 50,
+      allowLocalLab: true,
       canRead: origin => origin === target.origin,
       isStateChangeApproved: () => STATE_CHANGE_APPROVED,
       personas,
       audit: () => {},
     }
-    const send = (persona: string, method: 'GET' | 'POST', path: string, body?: string) =>
+    const send = (persona: string | null, method: 'GET' | 'POST', path: string, body?: string) =>
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
@@ -369,7 +372,7 @@ describe('sim-transport', () => {
           origin: target.origin,
           method,
           pathAndQuery: path,
-          persona,
+          ...(persona === null ? {} : { persona }),
           runId,
           ...(body === undefined ? {} : { body }),
         },
@@ -381,7 +384,11 @@ describe('sim-transport', () => {
       const { id } = JSON.parse(created.body) as { id: string }
       const own = await send('member_a', 'GET', `/api/records/${id}`)
       const peer = await send('member_b', 'GET', `/api/records/${id}`)
-      const exchanges = [created, own, peer].map(r => ({ status: r.status, body: r.body }))
+      const signedOut = await send(null, 'GET', `/api/records/${id}`)
+      const exchanges = [created, own, peer, signedOut].map(r => ({
+        status: r.status,
+        body: r.body,
+      }))
       return { exchanges, requests: target.requests }
     } finally {
       broker.disposeRun(runId)
@@ -393,16 +400,17 @@ describe('sim-transport', () => {
     const hardened = await peerRead('hardened')
     assert.deepEqual(
       vulnerable.exchanges.map(e => e.status),
-      [201, 200, 200],
+      [201, 200, 403, 200],
     )
-    assert.match(vulnerable.exchanges[2]!.body, /canary-1/)
+    assert.match(vulnerable.exchanges[3]!.body, /canary-1/)
     assert.deepEqual(
       hardened.exchanges.map(e => e.status),
-      [201, 200, 403],
+      [201, 200, 403, 401],
     )
-    assert.doesNotMatch(hardened.exchanges[2]!.body, /canary-1/)
+    assert.doesNotMatch(hardened.exchanges[3]!.body, /canary-1/)
     assert.deepEqual(vulnerable.requests, [
       'POST /api/records',
+      'GET /api/records/101',
       'GET /api/records/101',
       'GET /api/records/101',
     ])

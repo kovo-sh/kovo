@@ -1,17 +1,17 @@
 /**
- * Proof (P1 candidate 3, `budget-exhausted-as-refutation`): an armed `kovo.browser` probe visit whose isolated-visit
+ * Proof (P1 candidate 3, `budget-exhausted-as-refutation`): an armed probe visit whose isolated-visit
  * hydration ran out of budget (`quiescence.kind = 'budget_exhausted'`, requests still in flight) never observed the
  * page settle, so a missing binding call is NOT a refutation of the sink. The host must carry that outcome into the
  * recorded navigation so the `browser_exec` settlement can fail closed (inconclusive) instead of relaying the kernel's
- * `binding_not_invoked`, which `BROWSER_REJECT_CODES` lists as `refuted` (lead poisoned, retest reads "fixed").
+ * `binding_not_invoked`, which refutes the sink on a page rendered without the nonce (lead poisoned, retest reads "fixed").
  *
- * Drives the REAL scoped-browser grant projection (`bindScopedBrowserGrant`) into the REAL `createProveBrowserApi`
- * navigation recorder. Clean-twin positive: a quiesced probe visit records the same way and carries no budget flag.
+ * Drives the REAL scoped-browser grant projection (`bindScopedBrowserGrant`) into the REAL render-sweep port
+ * and the record the settlement judges. Clean-twin positive: a quiesced probe visit records the same way and carries no budget flag.
  *
  * Hermetic: in-memory browser port; no Chromium, no network, well under 5s.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -20,21 +20,23 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { BROWSER_REJECT_CODES } from '../src/server/verify/leads/reject-codes/browser.ts'
+import { silentUnsettled } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
+import {
+  classifyKernelRejectCode,
+  refutedReadingOf,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { sweptNavigation } from './helpers/armed-navigation-record.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const APP = 'http://127.0.0.1:9'
+const PAGE = `${APP}/comments/c1`
 const NONCE = 'kovo-probe-nonce-0123456789abcdef0123456789abcdef'
 
-const grant = {
-  canRead: (origin: string) => origin === APP,
-  audit: () => undefined,
-  scopePolicy: undefined,
-  secrets: [],
-} as unknown as Grant
+const grant = (t: TestContext) => realGrant(t, { origins: [APP] }).grant
 
 const EXHAUSTED: BrowserHydrationQuiescence = {
   kind: 'budget_exhausted',
@@ -54,9 +56,13 @@ const QUIESCED: BrowserHydrationQuiescence = {
 function armedVisit(req: BrowserVisitRequest, quiescence: BrowserHydrationQuiescence) {
   return {
     status: 200,
-    finalUrl: `${APP}/comments/c1`,
+    finalUrl: PAGE,
     title: 'Comment',
     domSnippet: '<html><body><p>loading…</p></body></html>',
+    documentLoad: {
+      ...{ url: PAGE, finalUrl: PAGE, status: 200 },
+      hops: [{ url: PAGE, status: 200 }],
+    },
     xhrRequests: [],
     consoleMessages: [],
     attestation: {
@@ -79,7 +85,7 @@ function armedVisit(req: BrowserVisitRequest, quiescence: BrowserHydrationQuiesc
   } as unknown as BrowserVisitResult
 }
 
-async function recordProbe(quiescence: BrowserHydrationQuiescence) {
+async function recordProbe(t: TestContext, quiescence: BrowserHydrationQuiescence) {
   const port = createBrowserPort({
     openBrowser: async () => ({
       browser: {
@@ -89,41 +95,44 @@ async function recordProbe(quiescence: BrowserHydrationQuiescence) {
       close: async () => undefined,
     }),
   })
-  const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
-  // Near the round deadline: `roundBoundedTimeout` clips the visit budget to the remaining round time.
-  const custody = testBrowserCustody(1_000)
-  const api = createProveBrowserApi({
-    browserPort: runtime,
-    emitCounter: () => {},
-    onCapturedExchange: () => {},
+  const runtime = bindScopedBrowserGrant({
+    port,
+    grant: grant(t),
     allowedOrigins: [APP],
-    personas: ['alice'],
-    custody,
+    maxConcurrent: 1,
   })
-  await api.visit('alice', '/comments/c1', { attestationNonce: NONCE, role: 'probe' })
-  assert.equal(custody.navigations.length, 1, 'the armed probe navigation is recorded')
-  const nav = custody.navigations[0]!
+  // Near the round deadline: the visit runs under the remaining round time only.
+  const target = { persona: 'alice', url: PAGE, nonce: NONCE, role: 'probe' } as const
+  const nav = await sweptNavigation(runtime, target, 1_000)
   assert.equal(nav.roleTag, 'probe')
   assert.equal(nav.callback, null, 'no binding call reached the host (kernel: binding_not_invoked)')
   return nav
 }
 
-describe('armed kovo.browser probe: hydration budget custody', () => {
-  test('premise: the kernel code an un-invoked binding relays is a refutation', () => {
-    assert.equal(BROWSER_REJECT_CODES.refuted.binding_not_invoked, 'target_safe')
+describe('armed probe visit: hydration budget custody', () => {
+  test('premise: an un-invoked binding shows the target safe only on a page rendered without the nonce', () => {
+    const read = (reflection?: NonceReflection) =>
+      refutedReadingOf('binding_not_invoked', 'unattested', reflection)
+    assert.equal(classifyKernelRejectCode('binding_not_invoked'), 'refuted')
+    // `renderedMarkupCarriesNonce: false`, then `true`, then no host fact at all.
+    assert.equal(read('absent'), 'target_safe')
+    assert.equal(read('live_markup'), 'attempt_defect')
+    assert.equal(read(), 'attempt_defect')
   })
 
-  test('a budget-exhausted probe visit carries its hydration outcome into round custody', async () => {
-    const nav = await recordProbe(EXHAUSTED)
+  test('a budget-exhausted probe visit carries its hydration outcome into round custody', async t => {
+    const nav = await recordProbe(t, EXHAUSTED)
     assert.ok(
       JSON.stringify(nav).includes('budget_exhausted'),
       'recorded navigation drops hydration.quiescence = budget_exhausted: an unobserved page reads as ' +
         `binding_not_invoked (refuted). Recorded keys: ${Object.keys(nav).sort().join(', ')}`,
     )
+    assert.equal(silentUnsettled(nav), true, 'the settlement reads its silence as unobserved')
   })
 
-  test('clean twin: a quiesced probe visit records with no budget-exhausted flag', async () => {
-    const nav = await recordProbe(QUIESCED)
+  test('clean twin: a quiesced probe visit records with no budget-exhausted flag', async t => {
+    const nav = await recordProbe(t, QUIESCED)
     assert.ok(!JSON.stringify(nav).includes('budget_exhausted'))
+    assert.equal(silentUnsettled(nav), false)
   })
 })

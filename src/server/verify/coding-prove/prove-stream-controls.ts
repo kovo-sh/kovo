@@ -6,7 +6,8 @@
  *   the SAME conversation: same URL and the same ordered sequence of decoded client-to-server operations
  *   (`connection_init` + `subscribe`, join + push, ...), decided by the kernel's own observed-operation identity
  *   (`sameEntryOperation`), so an earlier anonymous `ping` on `/graphql` never suppresses the replay of
- *   `connection_init` + `subscribe` on `/graphql`, and an opaque (codec sentinel) conversation never binds.
+ *   `connection_init` + `subscribe` on `/graphql`, and an opaque (codec sentinel) conversation never binds. Neither does
+ *   one whose upgrade nobody answered.
  * - **Ticket handoff readbacks.** A same-persona replay-safe read issued after the probe whose exact `pathAndQuery` the
  *   probe's server-to-client frames carried (and its client-to-server frames did not) is the conversation's async
  *   handoff readback: it gets its own anonymous negative control, so a ticket URL any caller can redeem reads as public.
@@ -21,11 +22,14 @@ import { anonControlPlacedFor, type AnonControlPlan } from './choreography/contr
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { WS_EXCHANGE_METHOD } from './prove-ws-fact.ts'
+import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
 import { sendWsAnonReplay } from './prove-ws-dispatch.ts'
 
 /** The host's anonymous control of one recorded `kovo.http` hop (`ensureAnonControl` under the probe's plan). */
 export type ReadbackAnonControl = (readback: RecordedProveExchange) => Promise<void>
+
+/** The target answered `e`. An upgrade nobody answered is recorded with status 0: it shows nothing, so it is no control. */
+export const isAnsweredExchange = (e: RecordedProveExchange): boolean => e.status !== 0
 
 /**
  * The anonymous controls of a `kovo.ws` probe: its own conversation replayed anonymously unless an anonymous
@@ -53,15 +57,23 @@ async function ensureConversationAnonControl(
   probe: RecordedProveExchange,
   plan: AnonControlPlan,
 ): Promise<void> {
-  const hasSameConversation = state.exchanges.some(
+  const anonConversations = state.exchanges.filter(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&
       e.method === WS_EXCHANGE_METHOD &&
+      isAnsweredExchange(e) &&
       anonControlPlacedFor(plan.placement, e.seq, probe.seq) &&
-      e.pathAndQuery === probe.pathAndQuery &&
-      sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
+      e.pathAndQuery === probe.pathAndQuery,
   )
-  if (hasSameConversation) return
+  const { transcript } = state.choreography
+  const sameConversation = anonConversations.filter(e =>
+    sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
+  )
+  if (sameConversation.length > 0) {
+    // A sibling candidate's control answers for this one under its own tag.
+    transcript.adoptSent(state, sameConversation)
+    return
+  }
   if (plan.placement === 'before_probe') {
     core.onCounter?.('coding_prove.anon_control.pre_probe_missing')
     return
@@ -70,7 +82,10 @@ async function ensureConversationAnonControl(
   // never bind by decode): one recorded replay per probe per round, never a second upgrade on a repeated settlement
   // call. Marked before the send so an overlapping call never doubles it; a failed send is unmarked and retried.
   const replayed = hostReplayedProbesOf(state)
-  if (replayed.has(probe.exchangeId)) return
+  if (replayed.has(probe.exchangeId)) {
+    transcript.adoptSent(state, anonConversations)
+    return
+  }
   replayed.add(probe.exchangeId)
   core.onCounter?.('coding_prove.anon_control.ws_same_op_replay')
   const outcome = await sendWsAnonReplay(core, state, probe, plan)

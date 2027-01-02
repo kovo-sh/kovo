@@ -1,8 +1,8 @@
 /**
- * Rung-1 (<5s, $0, no network): the one decoded reading of a run's broker rows (`run-wire-rows.ts`) behind the explore
- * intake, the review capsule, the sibling denials and the authority flips.
- *   TP     a GraphQL explore read keeps its body to the review gate; a multi-op denial binds; an in-band refusal flips.
- *   CLEAN  a prior grant demotes the read; other calls, objects and `errors[]` answers fabricate no denial or flip.
+ * Rung-1 (<5s, $0, no network): the one decoded reading of a run's broker rows (`run-wire-rows.ts`) behind the run's
+ * recorded reads, the sibling denials and the authority flips.
+ *   TP     a sealed GraphQL read keeps its body to the review gate; a multi-op denial binds; an in-band refusal flips.
+ *   CLEAN  a prior grant pollutes a recorded read; other calls, objects and `errors[]` answers fabricate no denial or flip.
  */
 import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import type { PublicPersona } from '../src/domain/persona.ts'
@@ -11,35 +11,37 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import {
   canonicalLeadOperationKey,
   concreteRequestKeyOf,
   parseCanonicalOperationKey,
-  routeOf,
+  routeReaderOf,
   type CanonicalOperationKey,
   type LeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
+import { pairedDenials } from './helpers/paired-denials.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import {
-  sealedAuthorityTaintsOf,
+  hydrateWireFact,
+  recordedReadsCapsuleOf,
   streamRunWireSummaries,
 } from '../src/server/verify/leads/run-wire-rows.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { authorityFlipsOf } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
-  authorityFlipsOf,
+  NO_RUN_AUTHORITY,
   RUN_CAPSULE_UNREADABLE,
   SEALED_GRANT_BEFORE_PROBE,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { reviewedWitness, evidenceOf } from './helpers/lead-witness.ts'
+import { reviewedWitness, sealRecordedRound } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -82,7 +84,8 @@ const WITNESSED: readonly Hit[] = [
 ]
 
 const wireRowsOf = (hits: readonly Hit[]) =>
-  hits.map(h => ({
+  hits.map((h, i) => ({
+    id: `x${i}`,
     origin: ORIGIN,
     method: h.method,
     pathAndQuery: h.path,
@@ -123,6 +126,7 @@ async function recordedRun(t: TestContext, hits: readonly Hit[]) {
         respHeaders: brokerHeaderFields(JSON_TYPE),
         mediaType: 'application/json',
         body: h.response,
+        bodyTruncated: false,
         reqBody:
           h.request === undefined
             ? null
@@ -142,21 +146,38 @@ const PERSONAS = new Map<string, Pick<PublicPersona, 'privilege' | 'tenantRef'>>
   ['admin', { privilege: 'admin' as const, tenantRef: 'tenant-a' }],
 ])
 
-/** Production close, then the capsule the review pass argues for the one admitted explore lead. */
-async function reviewed(
+/** The sealed round of the last invoice read `member_a` was served beside `admin`'s refusal, as the review pass reads it back. */
+async function reviewed(t: TestContext, hits: readonly Hit[]) {
+  const { storage, run, ids } = await recordedRun(t, hits)
+  const at = (who: string, status: number) =>
+    ids[
+      hits.findLastIndex(
+        h => h.who === who && h.status === status && (h.request ?? '').includes('invoice(id: 7)'),
+      )
+    ]!
+  const kisSnapshotId = sealRecordedRound(
+    storage,
+    run.id,
+    [at('member_a', 200), at('admin', 403)],
+    PERSONAS,
+  )
+  return reviewedWitness(storage, run.id, { kisSnapshotId, admitClass: 'premise_gap' })
+}
+
+/** The invoice read of `hits` on its own, as the run dominance asks whether the run polluted it. */
+async function recordedRead(
   t: TestContext,
   hits: readonly Hit[],
   damage: (storage: Store, ids: readonly string[]) => void = () => undefined,
 ) {
   const { storage, run, ids } = await recordedRun(t, hits)
+  const at = hits.findIndex(h => h.response === INVOICE_DATA)
+  const read = hydrateWireFact(storage, run.id, ids[at]!)
+  assert.ok(read)
   damage(storage, ids)
-  const trace = createSeamTrace()
-  settleRunSessionLeads({ storage, trace }, run, evidenceOf({ storage, trace }, run.id))
-  const leads = storage.listVerificationLeadsForRun(run.id)
-  const lead = leads.find(l => l.operationKey === 'POST /graphql#gql:query:invoice')
-  assert.ok(lead, 'the invoice read was admitted')
-  const { snapshot, wire: settled, pollution } = reviewedWitness(storage, run.id, lead, PERSONAS)
-  return { snapshot, settled, pollution, trace, ids }
+  const rows = [...streamRunWireSummaries(storage, run.id, () => undefined)]
+  const snapshot = recordedReadsCapsuleOf(id => hydrateWireFact(storage, run.id, id), rows, [read])
+  return { snapshot, ids, pollution: grantFactOf(snapshot, NO_RUN_AUTHORITY) }
 }
 
 describe('operation identity', () => {
@@ -164,17 +185,17 @@ describe('operation identity', () => {
     const lead = canonicalLeadOperationKey('post', '/index.php?action=approve')
     const prover = parseCanonicalOperationKey('POST /index.php?action=approve')
     assert.ok(prover)
-    // @ts-expect-error a lead key dropped the dispatch query: it never stands for the prover's identity
+    // @ts-expect-error a lead key folds digit-bearing words its own way: it never stands for the prover's identity
     const asProver: CanonicalOperationKey = lead
-    // @ts-expect-error a prover key keeps the dispatch query: it never stands for a persisted lead key
+    // @ts-expect-error a prover key folds them the kernel's way: it never stands for a persisted lead key
     const asLead: LeadOperationKey = prover
-    assert.deepEqual([asProver, asLead], ['POST /index.php', 'POST /index.php?action=approve'])
+    assert.deepEqual([asProver, asLead], Array(2).fill('POST /index.php?action=approve'))
   })
 
-  test('routeOf: a decoded call never ties with another call of its endpoint', () => {
+  test('routeReaderOf: a decoded call never ties with another call of its endpoint', () => {
     const calls = ['/graphql#gql:query:a', '/graphql#gql:query:b']
     const templateOf = (templates: readonly string[], opId: string) => {
-      const route = routeOf(templates, '/graphql', opId)
+      const route = routeReaderOf(templates)('/graphql', opId)
       return route.kind === 'unique' ? route.template : route.kind
     }
     assert.equal(templateOf(calls, 'gql:query:b'), calls[1])
@@ -221,61 +242,24 @@ describe('the stream', () => {
     }
     assert.equal(seen, WITNESSED.length)
   })
-
-  test('the taint reader is disposed when a store read throws; an unreadable attempt taints the run', () => {
-    let disposed = 0
-    const storeOf = (read: () => string | null, snapshotJson: string) => ({
-      listKernelInputSnapshots: () => [{ snapshotJson }],
-      createKisExchangeReader: () => ({ read, dispose: () => void (disposed += 1) }),
-    })
-    assert.deepEqual(
-      sealedAuthorityTaintsOf(
-        storeOf(() => null, '{not json'),
-        'r',
-        () => null,
-      ),
-      [{ kind: 'run_wide', code: RUN_CAPSULE_UNREADABLE }],
-    )
-    assert.equal(disposed, 1)
-    const broken = {
-      ...storeOf(() => null, ''),
-      listKernelInputSnapshots: () => [
-        {
-          get snapshotJson(): string {
-            throw new Error('store fault')
-          },
-        },
-      ],
-    }
-    assert.throws(() => sealedAuthorityTaintsOf(broken, 'r', () => null), /store fault/)
-    assert.equal(disposed, 2)
-  })
 })
 
-describe('an explore lead at review', () => {
+describe('a recorded read beside the writes before it', () => {
   const SHARE = rest('admin', 'POST', '/api/invoices/7/share', 200, '{"user":"member_a"}')
   const OTHER = rest('admin', 'POST', '/api/projects/9/share', 200, '{"user":"someone"}')
-  /** The run-wide exchanges beside the round, but for the two audit reads that rank `admin` above `member_a`. */
-  const priorOf = (r: Awaited<ReturnType<typeof reviewed>>) =>
-    r.snapshot.facts
-      .filter(
-        f => r.snapshot.claims.priorRunGrants?.includes(f.exchangeId) && f.path !== '/graphql',
-      )
-      .map(f => f.exchangeId)
 
-  test('TP: the GraphQL read keeps its request body and reaches the judge', async t => {
-    const { settled, trace } = await reviewed(t, WITNESSED)
-    assert.equal(settled.kind, 'live_effect')
-    assert.equal(trace.get('seam.lead.wire_rows_decoded'), WITNESSED.length)
+  test('TP: a sealed GraphQL read keeps its request body and is a live effect', async t => {
+    const { wire, snapshot } = await reviewed(t, WITNESSED)
+    assert.equal(wire.kind, 'live_effect')
+    assert.match(JSON.stringify(snapshot.facts[0]?.requestBody), /invoice/)
   })
 
-  test('CLEAN: a share recorded before the read is a prior grant and demotes it', async t => {
+  test('CLEAN: a share recorded before the read is a prior grant and pollutes it', async t => {
     for (const forkId of [CANONICAL_UNIVERSE, 'f1']) {
       const onFork = WITNESSED.map(h => ({ ...h, forkId: 'f1' }))
-      const r = await reviewed(t, [{ ...SHARE, forkId }, ...onFork])
-      assert.deepEqual(priorOf(r), [r.ids[0]], forkId)
+      const r = await recordedRead(t, [{ ...SHARE, forkId }, ...onFork])
+      assert.deepEqual(r.snapshot.claims.priorRunGrants, [r.ids[0]], forkId)
       assert.equal(r.pollution?.code, SEALED_GRANT_BEFORE_PROBE)
-      assert.notEqual(r.settled.kind, 'live_effect')
       assert.equal(r.snapshot.facts[0]?.exchangeId, r.snapshot.claims.probe, 'the probe leads')
       const { timeline } = defenseCaseDocOf({
         lead: { method: 'POST', pathTemplate: '/graphql#gql:query:invoice' },
@@ -286,13 +270,13 @@ describe('an explore lead at review', () => {
       })
       assert.deepEqual(
         timeline.map(row => row.path),
-        [SHARE.path, '/graphql', '/graphql'],
-        'the reviewer reads the grant before the reads it may explain',
+        [SHARE.path, '/graphql'],
+        'a reader sees the grant before the read it may explain',
       )
     }
   })
 
-  test('TP: a later, unrelated, refused or sibling-fork share leaves the live effect', async t => {
+  test('TP: a later, unrelated, refused or sibling-fork share pollutes nothing', async t => {
     const others: Record<string, readonly Hit[]> = {
       later: [...WITNESSED, SHARE],
       unrelated: [OTHER, ...WITNESSED],
@@ -300,20 +284,20 @@ describe('an explore lead at review', () => {
       'sibling fork': [{ ...SHARE, forkId: 'f2' }, ...WITNESSED.map(h => ({ ...h, forkId: 'f1' }))],
     }
     for (const [name, hits] of Object.entries(others)) {
-      const r = await reviewed(t, hits)
-      assert.deepEqual(priorOf(r), [], name)
-      assert.equal(r.settled.kind, 'live_effect', name)
+      const r = await recordedRead(t, hits)
+      assert.equal(r.snapshot.claims.priorRunGrants, undefined, name)
+      assert.equal(r.pollution, null, name)
     }
   })
 
   test('CLEAN: an earlier write that cannot be read may hide a grant', async t => {
-    const { snapshot, settled } = await reviewed(t, [OTHER, ...WITNESSED], (storage, ids) =>
+    const { snapshot, pollution } = await recordedRead(t, [OTHER, ...WITNESSED], (storage, ids) =>
       storage.client
         .prepare("UPDATE broker_exchanges SET req_body_artifact_id = 'gone' WHERE id = ?")
         .run(ids[0]!),
     )
     assert.equal(snapshot.reasonCode, RUN_CAPSULE_UNREADABLE)
-    assert.notEqual(settled.kind, 'live_effect')
+    assert.equal(pollution?.code, RUN_CAPSULE_UNREADABLE)
   })
 })
 
@@ -322,9 +306,16 @@ describe('sibling denials of one multiplexed endpoint', () => {
     pathTemplate => ({ origin: ORIGIN, method: 'POST', pathTemplate }),
   )
   const denialsFor = (pathTemplate: string, hits: readonly Hit[]) =>
-    observedDenialIndexOf({ rows: wireRowsOf(hits), routes, personas: PERSONAS })({
-      ...{ origin: ORIGIN, method: 'POST', pathTemplate },
-    }).map(d => `${d.routeTemplate} ${d.refused.persona.handle}>${d.served.persona.handle}`)
+    pairedDenials(
+      observedDenialIndexOf({
+        flips: NO_RUN_AUTHORITY.flips,
+        rows: wireRowsOf(hits),
+        routes,
+        personas: PERSONAS,
+      })({
+        ...{ origin: ORIGIN, method: 'POST', pathTemplate },
+      }),
+    ).map(d => `${d.routeTemplate} ${d.refused.persona.handle}>${d.served.persona.handle}`)
 
   test('TP: each call binds its own route, and only the lead own call is left out', () => {
     assert.deepEqual(denialsFor('/graphql#gql:query:invoice', WITNESSED), [
@@ -373,6 +364,25 @@ describe('authority flips', () => {
     ])
   })
 
+  test('a stored write body tells two requests apart; one whose blob is gone may be either', async t => {
+    const note = (status: number, author: string) =>
+      rest('member_a', 'POST', '/api/notes', status, JSON.stringify({ author }))
+    const storedFlips = async (after: Hit, lost: number | null): Promise<number> => {
+      const { storage, run, ids } = await recordedRun(t, [note(403, 'guest'), WRITE, after])
+      if (lost !== null)
+        storage.client
+          .prepare("UPDATE broker_exchanges SET req_body_artifact_id = 'gone' WHERE id = ?")
+          .run(ids[lost]!)
+      const events: string[] = []
+      const rows = [...streamRunWireSummaries(storage, run.id, e => events.push(e))]
+      assert.equal(events.includes('request_unreadable'), lost !== null)
+      return authorityFlipsOf(rows).length
+    }
+    assert.equal(await storedFlips(note(201, 'guest'), null), 1)
+    assert.equal(await storedFlips(note(201, 'alice'), null), 0)
+    for (const lost of [0, 2]) assert.equal(await storedFlips(note(201, 'alice'), lost), 1)
+  })
+
   const wide = (status: number, response: string) =>
     gql('member_a', status, '{ invoice(id: 7) { total auditNote } }', response)
   const narrow = (status: number, response: string) => gql('member_a', status, invoice(7), response)
@@ -406,9 +416,9 @@ describe('authority flips', () => {
   test('TP: a narrower read after an in-band refusal of a wider one keeps the live effect', async t => {
     const refused = wide(200, IN_BAND_REFUSAL)
     for (const before of [[refused], [refused, WRITE]]) {
-      const { pollution, settled } = await reviewed(t, [...before, ...WITNESSED])
+      const { pollution, wire } = await reviewed(t, [...before, ...WITNESSED])
       assert.equal(pollution, null)
-      assert.equal(settled.kind, 'live_effect')
+      assert.equal(wire.kind, 'live_effect')
     }
   })
 

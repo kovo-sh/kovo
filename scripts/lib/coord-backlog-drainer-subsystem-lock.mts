@@ -54,8 +54,9 @@ export type WaveSubsystemLock =
 /**
  * Take every wave stream's subsystem lock (PID liveness only: the drainer holds each until its DAG node finishes, at
  * the latest until the wave's dispatch child closes), all or none. A foreign holder that won a key since planning
- * refuses the whole wave for this tick. Each item holds its own ticket on every key, so the lock dir itself counts the
- * holders of a shared key; a released item is forgotten here, so a later release never touches a re-acquired lock.
+ * refuses the whole wave for this tick; a throw also frees the items locked before it. Each item holds its own ticket
+ * on every key, so the lock dir itself counts the holders of a shared key; a released item is forgotten here, so a
+ * later release never touches a re-acquired lock.
  */
 export function lockWaveItems(
   items: readonly BacklogItem[],
@@ -71,21 +72,26 @@ export function lockWaveItems(
     return lock.keys.filter(key => !shared.has(key)).length
   }
   const release = () => [...held.keys()].forEach(releaseItem)
-  for (const item of items) {
-    const lock = acquireSubsystemLock({
-      owner: locks.owner,
-      botKind: locks.owner,
-      files: item.files,
-      ticketId: item.id,
-      pid: locks.pid,
-      ttlMs: null,
-      lockDir: locks.lockDir,
-    })
-    if (!lock.ok) {
-      release()
-      return lock
+  try {
+    for (const item of items) {
+      const lock = acquireSubsystemLock({
+        owner: locks.owner,
+        botKind: locks.owner,
+        files: item.files,
+        ticketId: item.id,
+        pid: locks.pid,
+        ttlMs: null,
+        lockDir: locks.lockDir,
+      })
+      if (!lock.ok) {
+        release()
+        return lock
+      }
+      held.set(item.id, lock)
     }
-    held.set(item.id, lock)
+  } catch (err) {
+    release()
+    throw err
   }
   const keys = [...new Set([...held.values()].flatMap(lock => lock.keys))].sort()
   return { ok: true, keys, release, releaseItem }

@@ -13,12 +13,16 @@
 
 services:
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:0.3
+    image: tecnativa/docker-socket-proxy:0.3@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
     restart: unless-stopped
     # Host-side engine socket (read-only, proxy only). Defaults to the rootful socket; `kovo up` sets
     # KOVO_DOCKER_SOCK to the active engine socket (rootless: $XDG_RUNTIME_DIR/docker.sock / DOCKER_HOST).
     volumes:
       - ${KOVO_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    # SELinux refuses the socket to a labelled container. Whoever may use this socket has more power than the label takes away,
+    # and this proxy is what makes that power small. An engine without SELinux ignores the option.
+    security_opt:
+      - label=disable
     environment:
       # Quiet HAProxy connection chatter so Kovo's bootstrap banner stays visible in `docker compose up`.
       LOG_LEVEL: warning
@@ -91,6 +95,11 @@ services:
       # or `DO_NOT_TRACK=1|true|yes|on`. Empty values (the default) are inert.
       KOVO_TELEMETRY: "${KOVO_TELEMETRY:-}"
       DO_NOT_TRACK: "${DO_NOT_TRACK:-}"
+      # Privacy switches, off by default; `1|true|yes|on` turns one on (so does any value but `0|false|no|off`).
+      # KOVO_OFFLINE: only a loopback model is called, no target host is looked up, and no release check is made.
+      # KOVO_ZDR_MODE: reports, exports and alerts are redacted for zero data retention.
+      KOVO_OFFLINE: "${KOVO_OFFLINE:-}"
+      KOVO_ZDR_MODE: "${KOVO_ZDR_MODE:-}"
       DOCKER_HOST: tcp://docker-proxy:2375
       KOVO_DATA_DIR: /data
       # Same tag as build.args above, so a pulled kovo image never spawns a worker from a different release.

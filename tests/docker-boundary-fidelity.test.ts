@@ -7,6 +7,8 @@
  *   - host vs container spill-namespace collisions in `/kovo-scratch/outputs/` (`turn-<n>.txt` vs `call-<n>.txt`);
  *   - missing worker toolchain binaries (exit 127) and prompt/runtime drift on absent ones (`curl`, `wget`);
  *   - orphan worker containers after an aborted session;
+ *   - a setup that says "ready" on an engine where no scan worker starts;
+ *   - a reviewer container whose wipe fails, so every command pays for a fresh one;
  *   - Chromium seccomp profile drift (the host headless Chromium boot leg lives in the UI tier:
  *     `tests/ui/host-chromium-loopback-boot.test.ts`).
  *
@@ -42,8 +44,12 @@ import {
   writeRepoTopologyDocs,
 } from '../src/server/discovery/repo-topology.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { createAttorneySandbox } from '../src/server/orchestration/judged-attorney-sandbox.ts'
+import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { spillOversizedOutput } from '../src/server/engine/coding-swarm/spill-output.ts'
+import { startOneScanWorker } from '../src/server/app/rpc/scan-worker.ts'
 import {
+  dockerCliRunner,
   LinuxWorkerBackend,
   type WorkerSession,
   workerContainerCreateArgs,
@@ -58,9 +64,11 @@ import { runNamespace } from '../src/server/runtime/sandbox/worker-backend-types
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import type { ShellExecResult } from '../worker/protocol.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const IMAGE = 'kovo-worker:v4'
+/** The landing check names the image it built from the tree under test (merge-docker-suite.mts `kovo-worker:tree`). */
+const IMAGE = process.env.KOVO_WORKER_IMAGE?.trim() || 'kovo-worker:v4'
 const WORKER_UID = '10001'
 const SUITE_BUDGET_MS = 10_000
 const SOURCE_HASH_LABEL_FORMAT = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
@@ -150,6 +158,7 @@ describe('docker boundary fidelity: static parity (no Docker needed)', () => {
       '--network none',
       '--cap-drop ALL',
       '--security-opt no-new-privileges',
+      '--log-driver none',
     ]) {
       assert.ok(pairs.has(want), `worker create args carry ${want}`)
     }
@@ -360,6 +369,13 @@ describe(
       )
     })
 
+    test('check 1: a reply too long for one line reaches the host, and the session goes on', async () => {
+      // JSON writes each zero byte as six characters, so the reply goes through a `/kovo-ipc` file.
+      const long = await sh('head -c 30000 /dev/zero', 32_768)
+      assert.equal(stdoutOf(long), '\0'.repeat(30_000))
+      assert.equal(stdoutOf(await sh('echo alive')).trim(), 'alive')
+    })
+
     test('check 2: worker toolchain parity as uid 10001 (no exit 127) and prompt-documented absences hold', async () => {
       const tools = [
         'node --version',
@@ -402,6 +418,58 @@ describe(
         await s.close()
       }
       assert.equal(listed(), '', 'aborted session container still present after 2s')
+    })
+
+    test("check 4: a reviewer's container is wiped clean and serves the next command", async () => {
+      const closeFailures: unknown[] = []
+      const pool = createWorkerShellPool({
+        ...{
+          backend,
+          assignmentId: randomUUID(),
+          runId: fidelityRun,
+          reposDir: SOURCE_REPO_DIR,
+          capacity: 1,
+        },
+        onCloseFailed: error => void closeFailures.push(error),
+        onSlowStart: () => undefined,
+      })
+      const counts: string[] = []
+      const box = createAttorneySandbox(
+        pool,
+        name => void counts.push(name),
+        failure => void counts.push(JSON.stringify(failure)),
+      )
+      const exec = (command: string) =>
+        box.run(sharedDir, ac.signal, leased => leased.exec(command, 5_000))
+      try {
+        const wrote = await exec('mkdir -p /tmp/lead/a && echo left > /tmp/lead/a/b && ls -A /tmp')
+        assert.equal(wrote.exitCode, 0, JSON.stringify(wrote))
+        const next = await exec('ls -A /tmp /dev/shm')
+        assert.equal(next.exitCode, 0, JSON.stringify(next))
+        assert.doesNotMatch(next.stdout, /lead/)
+        assert.deepEqual(counts, [], 'the wipe proved the container clean')
+        assert.equal(pool.stats().created, 1, 'the second command reused the wiped container')
+      } finally {
+        await box.close()
+      }
+      assert.deepEqual(closeFailures, [])
+    })
+
+    test("check 5: the scan worker check of setup starts one real worker, with a scan's limits, and removes it", async () => {
+      const run = `fidelity-ready-${randomUUID()}`
+      const created: string[][] = []
+      const dockerRunner: typeof dockerCliRunner = (args, signal, input) => {
+        if (args[1] === 'create') created.push(args)
+        return dockerCliRunner(args, signal, input)
+      }
+      const ready = new LinuxWorkerBackend({ image: IMAGE, runId: run, dockerRunner })
+      const result = await startOneScanWorker(ready, dockerCliRunner, ac.signal)
+      assert.deepEqual(result, { kind: 'started' })
+      assert.equal(created.length, 1)
+      for (const flag of ['--cpus', '--memory', '--pids-limit'])
+        assert.ok(created[0]?.includes(flag), flag)
+      const left = docker(['ps', '-aq', '--filter', `label=${runNamespace}=${run}`])
+      assert.equal(left.stdout.trim(), '')
     })
   },
 )
@@ -496,7 +564,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
         {
           cwd: repo,
           encoding: 'utf8',
-          timeout: 30_000,
+          // No timer of its own: the runner stops a stuck file and calls it a timeout, not a failed assertion.
           env: {
             ...GIT_ENV,
             PATH: `${bin}:${GIT_ENV.PATH ?? ''}`,
@@ -520,7 +588,10 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
     const s = setup(t)
     const red = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '1', FAKE_IMAGE_HASH: s.freshHash })
     assert.notEqual(red.status, 0, red.stdout + red.stderr)
-    assert.match(red.stdout + red.stderr, /merge-stream: GATE_FAILED .*docker boundary fidelity/)
+    assert.match(
+      red.stdout + red.stderr,
+      /merge-stream: GATE_FAILED .*docker landing suites \(tests\/docker-boundary-fidelity\.test\.ts\)/,
+    )
     assert.match(red.stderr, /== merge-stream: docker boundary fidelity \(worker\/Dockerfile\)/)
     assert.equal(s.stubRuns(), 'require=1\n')
     const green = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0', FAKE_IMAGE_HASH: s.freshHash })
@@ -538,14 +609,14 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
     )
   })
 
-  test('no Docker daemon / stale image on the merge host: notice only; a non-boundary diff never runs the suite', t => {
+  test('no Docker daemon is no verdict, a stale image a notice; a non-boundary diff never runs the suite', t => {
     const s = setup(t)
-    const noDocker = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '1', FAKE_DOCKER_RC: '1' })
-    assert.equal(noDocker.status, 0, noDocker.stdout + noDocker.stderr)
-    assert.match(
-      noDocker.stderr,
-      /notice — boundary diff \(worker\/Dockerfile\) but no Docker daemon/,
-    )
+    // The pool is off here, so the suite has no node either: the landing waits, it never lands unchecked.
+    const noDocker = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0', FAKE_DOCKER_RC: '1' })
+    assert.equal(noDocker.status, 75, noDocker.stdout + noDocker.stderr)
+    assert.match(noDocker.stdout + noDocker.stderr, /merge-stream: GATE_UNAVAILABLE/)
+    assert.match(noDocker.stderr, /docker boundary fidelity \(worker\/Dockerfile\) on a pool node/)
+    assert.match(noDocker.stderr, /no Docker daemon on /)
     // A stale image (built from an older worker/ tree) attests nothing about the merged tree: notice, never a bounce.
     const stale = s.run(['feat/boundary'], {
       FIDELITY_STUB_RC: '1',

@@ -1,0 +1,4 @@
+{
+  "id": "v10-intra-tenant-rbac-probe-marker-bind-tp",
+  "signature": "wire_rbac/effect_policy_open"
+}

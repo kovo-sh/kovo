@@ -19,13 +19,12 @@ import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import {
-  ProviderFailureError,
-  QuotaExhaustedError,
-} from '../src/server/runtime/llm/provider-core-errors.ts'
+import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 
@@ -61,10 +60,11 @@ function swarmRuntime(llm: SwarmLlmPort) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
   }
   return { rt, c: (k: string) => counters.get(`coding_swarm.${k}`) }
 }
@@ -85,7 +85,10 @@ async function runFailure(
 
 describe('a provider outage before any verdict settles the run failed', () => {
   test('a quota failure on the Root first turn -> provider_outage_no_progress (quota)', async () => {
-    const quota = new QuotaExhaustedError('The provider quota or credit balance was exhausted.')
+    const quota = new ProviderFailureError('The provider quota was exhausted.', {
+      kind: 'quota',
+      status: 402,
+    })
     const { error, c } = await runFailure(quota)
     assert.ok(error instanceof SwarmRunFailedError, `typed run failure, got ${String(error)}`)
     assert.ok(error instanceof AggregateError, 'still the AggregateError of every failure')
@@ -96,7 +99,7 @@ describe('a provider outage before any verdict settles the run failed', () => {
       status: 402,
       failedSessions: 1,
     })
-    assert.match(error.message, /provider_outage:quota before any verdict/)
+    assert.match(error.message, /provider_outage:quota before any verdict.*QuotaExhaustedError/)
     assert.deepEqual(swarmRunFailureSettlement(error), error.settlement)
     assert.equal(c('stop.root_failed'), 1)
     assert.equal(c('run_failure.provider_outage_no_progress'), 1)
@@ -118,7 +121,7 @@ describe('a provider outage before any verdict settles the run failed', () => {
 })
 
 describe('classifySwarmRunFailure is the one settlement classifier', () => {
-  const quota = new QuotaExhaustedError('quota')
+  const quota = new ProviderFailureError('quota', { kind: 'quota', status: 402 })
   const transport = new ProviderFailureError('dropped', { kind: 'stream_drop' })
   const none = { provesRun: 0, confirmed: 0 }
 

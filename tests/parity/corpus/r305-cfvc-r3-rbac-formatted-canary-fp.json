@@ -6,8 +6,7 @@
   "description": "CFVC R3 (RBAC Gap 3) clean twin of v10-intra-tenant-rbac-probe-marker-bind-tp: the same owner-only client update, but the probe submits a value laid out exactly in the reserved-domain `email` mint grammar and the host binds it as the readback marker in `name` with NO host mint ledger record. Grammar alone never attests a formatted host draw (`admitsHostReadbackMarker` admits a formatted marker only through a probe-owned `attacker_mutation` ledger record with its host `formatted_mint` draw and clean pre-birth custody), so the landed value is no host marker (confirmed: false, readback_marker_missing_or_weak).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/formatted-canary-custody.ts"
     ],
     "classes": [

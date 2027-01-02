@@ -8,23 +8,26 @@ import {
   finiteNonNegative,
   parseBoundedBudgetEnv,
 } from './run-safety-budgets-bounds.ts'
+import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from './run-safety-budgets-llm.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { TARGET_LOAD_ENV_KEYS } from '../config/schema.ts'
 import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
 import type { KovoConcurrencyTopology } from '../ports/kovo-scan-runtime.ts'
 
-// ---- C2-B: Workload-scaled run wall-clock budget (replaces the unscaled 600s fallback) ----
+// ---- C2-B: Workload-scaled run wall-clock budget ----
 
 /**
- * Scaling coefficients for the run wall-clock budget. A 1-host / 0-repo / `$1` scan keeps the
- * historical 10-minute window; each extra approved host, mounted repo, and USD of run budget
- * adds bounded time so a 21-host / 15-repo / `$25` autonomous scan gets ~36 minutes instead of
- * being aborted at 10 minutes with most of its budget unspent.
+ * Scaling coefficients for the run wall-clock budget. One app with its source gets 25 minutes at any budget up to `$25`,
+ * the time the benchmark scans run with; each further dollar, approved host and mounted repo adds bounded time.
  */
 export const RUN_WALL_CLOCK_BUDGET_DEFAULTS = {
-  baseMs: 600_000,
+  baseMs: 1_500_000,
+  hostsInBase: 1,
+  reposInBase: 1,
+  usdInBase: 25,
   perExtraHostMs: 45_000,
-  perRepoMs: 30_000,
-  perUsdAboveOneMs: 10_000,
+  perExtraRepoMs: 30_000,
+  perExtraUsdMs: 10_000,
 } as const
 
 /** Hard finite ceiling that neither scaling nor env/caller overrides may exceed (4h). */
@@ -61,43 +64,98 @@ export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
 /**
  * Host-memory physical ceiling on concurrently containerized swarm agents: the Root and every sub-worker that holds (or
  * will open) a container of its own takes one slot of `bytesPerAgent` (the worker sandbox's cgroup memory floor), never
- * an invented count. An agent on the shared session pool owns no container and takes none.
+ * an invented count.
  */
 // kovo-cap: physical:SWARM_AGENT_HOST_MEMORY (host RAM per live agent's own container; bounds containerized agents)
 export const SWARM_AGENT_HOST_MEMORY_BOUNDS = Object.freeze({
   bytesPerAgent: 512 * 1024 * 1024,
 } as const)
 
+/** Cores one fork boot keeps busy at most: app startup is mostly serial, so a higher quota never slows the pacing. */
+const LAB_FORK_BOOT_BUSY_CPUS = 2 // kovo-cap: physical:LAB_FORK_BOOT_BUSY_CPUS (host CPU pacing of fork boots)
+
+/** Fork boots `hostCpus` carry at once: never zero, and an unreadable or unlimited quota counts as a busy boot. */
+export function resolveLabForkConcurrentBoots(hostCpus: number, forkCpus: number): number {
+  const busy = forkCpus > 0 ? Math.min(forkCpus, LAB_FORK_BOOT_BUSY_CPUS) : LAB_FORK_BOOT_BUSY_CPUS
+  const boots = Math.floor(hostCpus / busy)
+  return Number.isFinite(boots) ? Math.max(1, boots) : 1
+}
+
+/**
+ * What a prover's rounds run on. `lab_forks`: each round checks out a lab fork of its own, so the host's CPUs boot it and
+ * its memory holds it. `shared_target`: rounds send to one target, and each prover needs a slot of the sandbox REPL pool.
+ */
+export type ProverHostCapacity =
+  | {
+      readonly kind: 'lab_forks'
+      /** CPUs this process may use (`availableParallelism()`: a container's CPU quota counts). */
+      readonly hostCpus: number
+      readonly forkMemoryBytes: number
+    }
+  | { readonly kind: 'shared_target'; readonly sandboxReplCapacity: number }
+
 /** Memory the swarm may still take: the kernel's `MemAvailable` minus what the warm lab standbys are about to use. */
 export interface HostMemoryHeadroom {
   readonly memAvailableBytes: number
   readonly standbyReserveBytes: number
+  /** Left out: only the agents' own containers bound the swarm. */
+  readonly proverCapacity?: ProverHostCapacity
 }
 
-/** Who holds container memory right now, and whether the agent being sized for would take a slot of its own. */
+/** The agents running right now, the Root included, by whether each owns a container. */
 export interface SwarmContainerCensus {
-  /** Running agents charged one container each, the Root included. */
+  /** Running agents with a container of their own, the Root included. */
   readonly containerized: number
-  /** Running agents on the shared session pool: no container of their own, no charge. */
+  /** Running agents on the shared session pool. */
   readonly containerless: number
-  readonly nextAgent: 'containerized' | 'containerless'
+  /** Of `containerized`: agents whose container is not open yet, so its memory is still part of `MemAvailable`. */
+  readonly unopened: number
 }
 
 /**
- * Agents (Root included, >= 1) the host can run at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): the container slots of the
- * `MemAvailable - standbyReserve` headroom (never total RAM, which ignores what is in use), plus every containerless
- * agent. Memory never refuses a containerless next agent, also not once the slots are full. Pure.
+ * Agents (Root included, >= 1) the host can run at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): every running agent plus the
+ * container slots still free in the live `MemAvailable - standbyReserve` headroom. What an open container holds already left
+ * `MemAvailable`, so it is never subtracted again; a container still to open keeps one slot reserved, or a burst of
+ * spawns would hand the same free slot to every one of them. With no slot free no agent is admitted, a containerless one included:
+ * it takes a container as soon as it needs private state. What the provers run on bounds them too (`proverBoundOf`). Pure.
  */
 export function resolveSwarmAgentHostCeiling(
   hostMemory: HostMemoryHeadroom,
   census: SwarmContainerCensus,
 ): number {
-  const bytes =
+  const freeBytes = Math.max(
+    0,
     finiteNonNegative(hostMemory.memAvailableBytes) -
-    finiteNonNegative(hostMemory.standbyReserveBytes)
-  const slots = Math.max(1, Math.floor(bytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent))
-  const room = census.nextAgent === 'containerless' ? 1 : 0
-  return Math.max(slots, census.containerized + room) + census.containerless
+      finiteNonNegative(hostMemory.standbyReserveBytes),
+  )
+  const freeSlots = Math.floor(freeBytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent)
+  const unreserved = Math.max(0, freeSlots - census.unopened)
+  const containerAgents = census.containerized + census.containerless + unreserved
+  return Math.max(1, Math.min(containerAgents, 1 + proverBoundOf(hostMemory, freeBytes)))
+}
+
+/**
+ * Provers the host can carry beside the Root. A lab fork lives for one round, so an agent that runs without one now may
+ * hold one next turn: forks are priced against the whole free memory, never added to the agents already running (that sum
+ * would grow with every spawn).
+ */
+function proverBoundOf({ proverCapacity }: HostMemoryHeadroom, freeBytes: number): number {
+  if (proverCapacity === undefined) return Number.POSITIVE_INFINITY
+  switch (proverCapacity.kind) {
+    case 'lab_forks': {
+      const { hostCpus, forkMemoryBytes } = proverCapacity
+      const bytesPerProver =
+        SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent + finiteNonNegative(forkMemoryBytes)
+      return Math.min(
+        resolveLabForkConcurrentBoots(hostCpus, 0),
+        Math.max(1, Math.floor(freeBytes / bytesPerProver)),
+      )
+    }
+    case 'shared_target':
+      return proverCapacity.sandboxReplCapacity
+    default:
+      return assertNever(proverCapacity, 'ProverHostCapacity')
+  }
 }
 
 /** Hard ceiling shared with `maxWorkerConcurrency` in `src/domain.ts`. */
@@ -105,10 +163,56 @@ export const RUN_WORKER_CONCURRENCY_HARD_CEILINGS = {
   maxWorkerConcurrency: 32,
 } as const
 
+/**
+ * Live sandbox REPL pool width: `KOVO_SANDBOX_REPL_CONCURRENCY` when the operator pins it, else one lazily-opened warm
+ * slot per agent the Root topology can ever run (`resolveMaxSubWorkers` hard ceiling: `maxWorkerConcurrency + 1`),
+ * capped at the REPL hard max. Slots open only on concurrent demand, so the budget-scaled topology governs real width.
+ */
+export function resolveLiveSandboxReplCapacity(
+  env?: Readonly<Record<string, string | undefined>>,
+): number {
+  const { envKey, hardMax } = SANDBOX_REPL_POOL_BOUNDS
+  if (parseBoundedBudgetEnv(envKey, env) !== undefined)
+    return resolveSandboxReplPoolSize(hardMax, env)
+  return Math.min(hardMax, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1)
+}
+
 export const RUN_WORKER_CONCURRENCY_ENV_KEYS = {
   /** Single env-name source shared with the target-load knob parser (`core/config/schema.ts`). */
   workerConcurrency: TARGET_LOAD_ENV_KEYS.workerConcurrency,
 } as const
+
+// ---- Source Auditors: admitted apart from the memory-bound provers ----
+
+/**
+ * Source Auditors only read `/repos` and post leads: they send nothing and hold no lab copy, so their count is a
+ * provider-concurrency bound of its own and never takes a prover's container slot.
+ */
+// kovo-cap: physical:SWARM_MAX_CONCURRENT_AUDITORS (parallel provider streams of read-only sessions; operator-set)
+const SWARM_MAX_CONCURRENT_AUDITORS = 16
+
+const MAX_CONCURRENT_AUDITORS_ENV_KEY = 'KOVO_MAX_CONCURRENT_AUDITORS'
+
+export interface MaxConcurrentAuditorsInput {
+  readonly explicit?: number
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+/**
+ * Source Auditors that may run at once: explicit option > positive integer `KOVO_MAX_CONCURRENT_AUDITORS` >
+ * `SWARM_MAX_CONCURRENT_AUDITORS`, clamped to the run's worker hard ceiling.
+ */
+export function resolveMaxConcurrentAuditors(input: MaxConcurrentAuditorsInput = {}): number {
+  const { explicit } = input
+  const requested =
+    explicit !== undefined && Number.isFinite(explicit) && explicit > 0
+      ? explicit
+      : parseBoundedBudgetEnv(MAX_CONCURRENT_AUDITORS_ENV_KEY, input.env ?? defaultRuntimeEnv().env)
+  return clampBoundedInt(
+    requested ?? SWARM_MAX_CONCURRENT_AUDITORS,
+    RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency,
+  )
+}
 
 // ---- Pre-investigator request share (Phase-0 live recon + the $0-LLM matrix sweep / baseline seeder) ----
 
@@ -147,7 +251,7 @@ export interface RunWallClockBudgetInput {
    * Operator-requested run duration (e.g. CLI `--timeout-sec` for a deep single-origin audit). Acts as a floor over
    * the env/workload-scaled value — `max(computed, requested)` clamped to
    * `RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS.requestedMaxDurationMs` — so a 40-minute request is never collapsed to the
-   * ~11-minute scaled default. Ignored when `explicitMs` is set (an explicit host override stays authoritative).
+   * 25-minute scaled default. Ignored when `explicitMs` is set (an explicit host override stays authoritative).
    */
   requestedMaxDurationMs?: number
   /** Environment map to read `KOVO_MAX_DURATION_MS` from (defaults to `process.env`). */
@@ -180,9 +284,9 @@ export function resolveRunWallClockBudget(
   const usd = finiteNonNegative(input.budgetUsd)
   const scaledMs = Math.floor(
     d.baseMs +
-      Math.max(0, hosts - 1) * d.perExtraHostMs +
-      repos * d.perRepoMs +
-      Math.max(0, usd - 1) * d.perUsdAboveOneMs,
+      Math.max(0, hosts - d.hostsInBase) * d.perExtraHostMs +
+      Math.max(0, repos - d.reposInBase) * d.perExtraRepoMs +
+      Math.max(0, usd - d.usdInBase) * d.perExtraUsdMs,
   )
   const explicit =
     input.explicitMs !== undefined && Number.isFinite(input.explicitMs) && input.explicitMs > 0
@@ -305,13 +409,14 @@ function topologyCount(field: string, value: number | undefined): number | undef
 
 /**
  * Root Agent sub-worker topology: `explicitOverride` (total agents, clamped to `maxWorkerConcurrency + 1`, never
- * re-sized) > the scaled opening wave, the lanes the USD budget affords (`usdPerInitialLane`; zero when it cannot
- * afford one lane, unbounded budgets open at the host ceiling) bounded by the operator `maxAgents` cap and the
- * host-memory agent ceiling (`resolveSwarmAgentHostCeiling`). `max_children = max_agents - 1`. Pure.
+ * re-sized) > the scaled wave, the lanes `leftUsd` affords (`usdPerInitialLane`; zero when it cannot
+ * afford one lane, `undefined` = unbounded: the host ceiling) bounded by the operator `maxAgents` cap and the
+ * host-memory agent ceiling (`resolveSwarmAgentHostCeiling`). `max_children = max_agents - 1`;
+ * with nothing left to spend it is 0, also under an override. Pure.
  */
 export function resolveMaxSubWorkers(
   concurrencyTopology: KovoConcurrencyTopology | undefined,
-  budgetUsd: number | undefined,
+  leftUsd: number | undefined,
   hostAgentCeiling: number,
   tables: SubWorkerTopologyTables,
 ): ResolvedMaxSubWorkers {
@@ -320,7 +425,7 @@ export function resolveMaxSubWorkers(
   const cap = topologyCount('maxAgents', concurrencyTopology?.maxAgents)
   if (explicit !== undefined) {
     const maxAgents = Math.min(
-      explicit,
+      leftUsd === 0 ? 1 : explicit,
       tables.RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1,
     )
     const maxChildren = maxAgents - 1
@@ -332,9 +437,10 @@ export function resolveMaxSubWorkers(
       clamped: maxAgents < explicit,
     }
   }
-  const usd = finiteNonNegative(budgetUsd)
   const budgetLanes =
-    usd > 0 ? Math.floor(usd / d.usdPerInitialLane + 1e-9) : Number.POSITIVE_INFINITY
+    leftUsd === undefined
+      ? Number.POSITIVE_INFINITY
+      : Math.floor(finiteNonNegative(leftUsd) / d.usdPerInitialLane + 1e-9)
   const ceilingAgents = Math.min(
     Math.max(1, Math.floor(finiteNonNegative(hostAgentCeiling))),
     cap ?? Number.POSITIVE_INFINITY,

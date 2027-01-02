@@ -11,6 +11,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { pairedDenials } from './helpers/paired-denials.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'https://app-a.test'
 const PERSONAS = new Map([
@@ -20,7 +22,7 @@ const PERSONAS = new Map([
 const LEAD = { origin: ORIGIN, method: 'PUT', pathTemplate: '/api/other' }
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 type Hit = readonly [personaHandle: string, status: number, pathAndQuery: string]
 
@@ -31,7 +33,9 @@ const denialsOf = (
   lead = LEAD,
 ) =>
   observedDenialIndexOf({
-    rows: hits.map(([personaHandle, status, pathAndQuery]): BrokerRow => ({
+    flips: NO_RUN_AUTHORITY.flips,
+    rows: hits.map(([personaHandle, status, pathAndQuery], i): BrokerRow => ({
+      id: `x${i}`,
       origin: ORIGIN,
       method,
       pathAndQuery,
@@ -52,7 +56,7 @@ const SPELLINGS = ['/api/projects/:id', '/api/projects/{projectId}']
 
 test('TP twin: `{param}` and `:id` spellings of one route keep its denial, in either order', () => {
   for (const templates of [SPELLINGS, SPELLINGS.toReversed()]) {
-    const facts = denialsOf('GET', templates, pair('/api/projects/7'))
+    const facts = pairedDenials(denialsOf('GET', templates, pair('/api/projects/7')))
     assert.equal(facts.length, 1)
     assert.equal(facts[0]!.routeTemplate, templates[0])
     assert.equal(facts[0]!.refused.persona.handle, 'member_a')
@@ -121,4 +125,30 @@ test('clean twin: served to everyone, a different object, or the lead own route 
     const own = { origin: ORIGIN, method: 'GET', pathTemplate }
     assert.deepEqual(denialsOf('GET', SPELLINGS, pair('/api/projects/7'), own), [])
   }
+})
+
+test('a typed GraphQL refusal inside a 200 is one denial per object; an untyped error is none', () => {
+  const errorsOf = (error: object) => JSON.stringify({ data: null, errors: [error] })
+  const typed = errorsOf({ message: 'no', extensions: { code: 'FORBIDDEN' } })
+  const rowOf = (personaHandle: string, id: number, responseBody: string) => ({
+    ...{ id: `${personaHandle} ${id}`, origin: ORIGIN, method: 'POST', pathAndQuery: '/graphql' },
+    ...{ personaHandle, status: 200, forkId: null, responseBody },
+    requestHeaders: { 'content-type': 'application/json' },
+    requestBody: JSON.stringify({ query: `{ record(id: ${id}) { id } }` }),
+  })
+  const refusedIn = (answer: string) =>
+    observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
+      rows: [7, 7, 8].flatMap(id => [
+        rowOf('member_a', id, answer),
+        rowOf('owner_a', id, JSON.stringify({ data: { record: { id } } })),
+      ]),
+      routes: [{ origin: ORIGIN, method: 'POST', pathTemplate: '/graphql#gql:query:record' }],
+      personas: PERSONAS,
+    })(LEAD)
+  assert.deepEqual(
+    pairedDenials(refusedIn(typed)).map(d => d.refused.persona.handle),
+    ['member_a', 'member_a'],
+  )
+  assert.deepEqual(refusedIn(errorsOf({ message: 'forbidden' })), [])
 })

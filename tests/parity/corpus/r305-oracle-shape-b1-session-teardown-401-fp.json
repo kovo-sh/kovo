@@ -5,10 +5,7 @@
   "description": "ORACLE-SHAPE-B1 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): RFC 9110 section 11.6.1 requires WWW-Authenticate on every 401, so a bare protection-space challenge (Bearer realm only) no longer marks the guarded member 401 as a session teardown. The same member 401 that ALSO clears the session cookie (Set-Cookie Max-Age=0) is a logout / session-expiry response, not a role denial, and must stay fail-closed even though a post-denial alive read and a header-matched probe follow on the same credential value. A challenge that carries an RFC 6750 error auth-param beside the realm stays fail-closed too. Clean twin: the identical transcript whose member 401 carries only the bare challenge confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

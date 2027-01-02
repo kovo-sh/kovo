@@ -54,7 +54,10 @@ function cookiesOf(req: IncomingMessage): Map<string, string> {
  * A doc store: personas authenticate by header (CSRF-exempt), anonymous writes are Django-style double-submit checked
  * (`csrftoken` cookie echoed in `x-csrftoken`), and with `consentWall` an anonymous doc read first bounces to `/consent`.
  */
-async function startFixture(access: Access, opts: { consentWall?: boolean } = {}) {
+async function startFixture(
+  access: Access,
+  opts: { consentWall?: boolean; wallStatus?: 302 | 304 } = {},
+) {
   const docs = new Map<string, { id: string; tenant: string; title: string }>()
   const wire: WireLine[] = []
   let nextId = 100
@@ -100,7 +103,7 @@ async function startFixture(access: Access, opts: { consentWall?: boolean } = {}
       if (!doc) return send(404, { error: 'not_found' })
       if (actor === 'anon') {
         if (req.method === 'GET' && opts.consentWall && cookies.get('consent') !== '1')
-          return send(302, {}, { location: '/consent' })
+          return send(opts.wallStatus ?? 302, {}, { location: '/consent' })
         if (req.method !== 'GET') {
           const token = cookies.get('csrftoken')
           if (!token || req.headers['x-csrftoken'] !== token) return send(403, { error: 'csrf' })
@@ -139,20 +142,19 @@ async function startFixture(access: Access, opts: { consentWall?: boolean } = {}
 const writeScript = (scriptAnonTail = '') => `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), {
+    observe: () => kovo.user('victim').fetch('/api/docs/' + id) });
   ${scriptAnonTail}
 `
 
 const readScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id));
 `
 
 const anonWrites = (wire: readonly WireLine[]) =>
@@ -165,11 +167,15 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     assert.notEqual(control, roundEphemeralJarSessionKey('r1:8', 'control'))
     const readback = roundReadbackJarSessionKey('r1:7')
     const unarmed = roundEphemeralJarSessionKey('r1:7', 'unarmed')
+    const absent = roundEphemeralJarSessionKey('r1:7', 'absent')
+    const guest = roundEphemeralJarSessionKey('r1:7', 'guest')
     assert.notEqual(control, unarmed)
     assert.deepEqual(roundEphemeralJarSessionKeys('r1:7'), [
       control,
       unarmed,
       roundEphemeralJarSessionKey('r1:7', 'closure'),
+      absent,
+      guest,
       readback,
     ])
     // The frozen readback jar key is its own broker handle (disposal and sends resolve the same jar).
@@ -179,7 +185,8 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     assert.throws(() => roundEphemeralJarSessionKey(' ', 'control'), TypeError)
     // DJ-7 S2: the host-minted control / unarmed / closure jars are classified by key AND by the broker handle a send rides
     // (`roundSessionBrokerHandle`); the round's own jar, its frozen readback jar and caller handles never are.
-    for (const key of [control, unarmed, roundEphemeralJarSessionKey('r1:7', 'closure')]) {
+    const closure = roundEphemeralJarSessionKey('r1:7', 'closure')
+    for (const key of [control, unarmed, absent, guest, closure]) {
       assert.equal(isRoundEphemeralJarSessionKey(key), true)
       assert.equal(isRoundEphemeralJarSessionKey(roundSessionBrokerHandle(key)), true)
       assert.equal(sessionScopeOf(roundSessionBrokerHandle(key))?.kind, 'round_jar')
@@ -210,6 +217,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
       script: writeScript(),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
     const anon = anonWrites(wire)
     assert.ok(anon.length > 0, `host sent the anonymous write control: ${JSON.stringify(wire)}`)
     assert.ok(
@@ -228,7 +236,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     )
   })
 
-  it('auth-required twin: the CSRF-armed anonymous control is a 401 denial and the finding still confirms', async () => {
+  it('auth-required twin: the CSRF-armed anonymous control is a 401 denial and the finding still stays open', async () => {
     const { rt, wire } = await startFixture('auth_required')
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -236,7 +244,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
       targetPath: '/api/docs/101',
       script: writeScript(),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(
       anonWrites(wire).every(w => w.status === 401),
       JSON.stringify(anonWrites(wire)),
@@ -245,7 +253,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
 
   it('body parity: a script anonymous write of the same op with another body never stands in', async () => {
     const { rt, wire } = await startFixture('public')
-    const tail = `await kovo.http('anonymous', { method: 'PUT', url: '/api/docs/' + id, json: { title: 'other' } });`
+    const tail = `await kovo.users.anon.fetch('/api/docs/' + id, { method: 'PUT', json: { title: 'other' } });`
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'write',
@@ -270,6 +278,7 @@ describe('C104b Change 2 credential-free redirect closure', () => {
       script: readScript,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak')
     const counters = rt.counters()
     assert.ok(
       (counters['coding_prove.anon_control.redirect_closure_reprobed'] ?? 0) > 0,
@@ -288,7 +297,21 @@ describe('C104b Change 2 credential-free redirect closure', () => {
       targetPath: '/api/docs/101',
       script: readScript,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok((rt.counters()['coding_prove.anon_control.redirect_closure_denied'] ?? 0) > 0)
+  })
+
+  it('a 304 is no redirect (RFC 9110 §15.4.5): its Location is never followed, and the round never confirms', async () => {
+    const { rt, wire } = await startFixture('public', { consentWall: true, wallStatus: 304 })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: readScript,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.ok(wire.some(w => w.actor === 'anon' && w.status === 304))
+    assert.ok(!wire.some(w => w.path === '/consent'))
+    const closures = Object.keys(rt.counters()).filter(name => name.includes('redirect_closure'))
+    assert.deepEqual(closures, [])
   })
 })

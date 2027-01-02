@@ -33,9 +33,9 @@ import {
   type OobProbeReadback,
   type OobReadbackBodies,
   requestText,
-  scrubRelayedHex,
 } from './causal-assembly.ts'
 import { factEndMs, factStartMs, OOB_CONFIRMING_PROTOCOLS } from './custody-snapshot.ts'
+import { scrubRelayedHex } from './relayed-hex-scrub.ts'
 
 /**
  * Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. An unrecorded header plane
@@ -121,7 +121,7 @@ export function afterReadBodies(
 
 /** Where an independent inert control goes (single-hop and multi-step create -> trigger rounds alike). */
 const INERT_ARM_HINT =
-  "Send it bare in its OWN control exchange (the kovo.diff control arm) on the probe's route + slot; for a create -> trigger flow run " +
+  "Send it bare in its OWN control exchange (kovo.control(fn)) on the probe's route + slot; for a create -> trigger flow run " +
   "the control arm's create (inert token) and its trigger before the probe arm's create (live URL) and trigger."
 
 /**
@@ -316,7 +316,7 @@ export function oobTriggerLineageFact(lineage: OobTriggerLineage): string {
     case 'unbound':
       return (
         `storedTriggerLineage=${lineage.reason}: the probe's callback landed past its create window and could not ` +
-        'be bound to a recorded afterRead trigger hop (kovo.bind({ afterRead: res })) that started before it, followed ' +
+        "be bound to a recorded afterRead trigger hop (kovo.control('afterRead', fn)) that started before it, followed " +
         'by a silent inert ' +
         'control that ran its own create -> trigger first. '
       )
@@ -367,6 +367,7 @@ export function lineageCounter(lineage: OobTriggerLineage): string {
  *     base was handed to a probe whose own target origin is NOT loopback (a containerized / remote target cannot route
  *     to it; a target on host loopback alongside the broker is the legitimate local case and gets no such fact).
  *   - `internalSentinelAvailable`: whether this broker can mint the internal carriers.
+ *   - The blocks a configure-then-trigger flow puts its second request in, and the oracle of a target that opens files.
  */
 export function noHitCallbackBaseDiagnostic(
   live: readonly ProveOobMint[],
@@ -385,11 +386,42 @@ export function noHitCallbackBaseDiagnostic(
     `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
     (loopback.length > 0 ? ` (host-loopback: ${loopback.join(', ')}).` : '.') +
     (fallback ? ` loopbackFallback=true, probeTargetOrigin=${probe?.origin}.` : '')
-  return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)}`
+  return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)} ${FOLLOW_UP_TRIGGER_HINT} ${FILE_BOUNDARY_PIVOT}`
 }
 
-export const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
+/** Where the delivery request of a two-step flow goes, for an endpoint that only stores the callback URL. */
+const FOLLOW_UP_TRIGGER_HINT =
+  'If this endpoint only saves the URL and a second request triggers delivery, put that trigger in ' +
+  "kovo.control('afterRead', () => trigger()) after the control and in " +
+  'kovo.probe(() => configure(live), { after: () => trigger() }).'
+
+/** Where a URL the target opens without calling back is proved: a `file:` URL never reaches a listener. */
+const FILE_BOUNDARY_PIVOT =
+  "If the target opens the URL itself and returns what it read, prove file_boundary instead: save 'file://' + s.path of " +
+  "s = kovo.mint('fsSentinel', { webRoot }) and read the result back in kovo.probe."
+
+const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
   `internalSentinelAvailable=${sentinel.kind === 'bound'}.`
+
+/** The proofs that can still settle a blind callback; a blind internal-service hit never does, in any block layout. */
+const CONFIRMABLE_OOB_PATHS =
+  'For a blind fetch use the metadata carrier, one state-changing request per block: ' +
+  "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' }))), then " +
+  "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'imds' }))). " +
+  'Send both as a viewer, member or anonymous user: a readback or a metadata, internal or redirect hit never ' +
+  'confirms when an admin or owner wrote the URL. ' +
+  "If a response returns the fetched body, probe with a plain kovo.mint('oobCanary') and read that body back " +
+  '(this readback settles only on a private callback base). ' +
+  'If the target reads or writes a file, prove file_boundary instead.'
+
+/** Fix of a control watch that also holds an internal-service receipt (`oob_internal_control_overlap`). */
+export const INTERNAL_CONTROL_OVERLAP_HINT =
+  "An internal-service hit landed inside the control's watch, which stays open past the probe: a blind internal or " +
+  `redirect hit cannot confirm, and splitting or reordering the blocks does not change that. ${CONFIRMABLE_OOB_PATHS}`
+
+/** Fix of a callback only an external listener saw; the metadata carrier is named only where this run can mint it. */
+export const externalOnlyHint = (sentinel: InternalSentinelPort): string =>
+  internalSentinelFact(sentinel) + (sentinel.kind === 'bound' ? ` ${CONFIRMABLE_OOB_PATHS}` : '')
 
 /** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), as raw facts. */
 export const addressClassFact = (c: OobAddressClass | null | undefined): string =>

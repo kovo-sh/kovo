@@ -6,10 +6,11 @@
  * The host claims only WHERE the id sits (`source` in the store answer, `slot` in the trigger), never its value: each
  * step's id is re-derived here from that step's own sealed store answer and must equal the trigger's slot leaf, and every
  * other trigger leaf is identical across the round. The trigger therefore carries nothing the target did not itself
- * answer to that step's store. An id that repeats operand or canary words would carry the pair's polarity into the
- * trigger request, so it fails closed (`created_id_overlaps_operand`). An id the target derives from the stored value in
- * any other way (a content hash) still tells it nothing its own store did not, so the schedule's orientation bound
- * (`STORED_SCHEDULE_PAIR_FLOOR`) is unchanged.
+ * answer to that step's store. An id that repeats the operand or canary words of its step's OWN pair would carry that
+ * pair's polarity into the trigger request, so it fails closed (`created_id_overlaps_operand`). A word of another pair
+ * says nothing about this pair's independently drawn orientation, and an ordinary numeric id can equal one by chance. An
+ * id the target derives from the stored value in any other way (a content hash) still tells it nothing its own store did
+ * not, so the schedule's orientation bound (`STORED_SCHEDULE_PAIR_FLOOR`) is unchanged.
  */
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
@@ -117,8 +118,21 @@ export function triggersAgree(
 }
 
 /**
+ * The operands step `k`'s id must not repeat: the base, plus (an injected step) both arms and the canary of its own pair.
+ * Steps are the two baselines, then pair `j` at `2 + 2j, 3 + 2j`; `operands` is the base, every pair's true and false
+ * value, then every pair's canary. Any other layout fails closed: the id is read against every operand.
+ */
+function ownOperands(k: number, stepCount: number, operands: readonly string[]): readonly string[] {
+  const pairs = (stepCount - 2) / 2
+  if (!Number.isInteger(pairs) || operands.length !== 1 + 3 * pairs) return operands
+  if (k < 2) return operands.slice(0, 1)
+  const j = Math.floor((k - 2) / 2)
+  return [0, 1 + 2 * j, 2 + 2 * j, 1 + 2 * pairs + j].map(at => operands[at]!)
+}
+
+/**
  * Re-derives every step's created id and checks the trigger that followed it; `null` = the binding holds. `operands` are
- * the round's slot values and host canaries.
+ * the round's slot values and host canaries, in `ownOperands` order.
  */
 export function createdIdMiss(
   binding: StoredTriggerBinding,
@@ -129,13 +143,14 @@ export function createdIdMiss(
     case 'fixed':
       return null
     case 'created_object': {
-      const words = new Set(operands.flatMap(unicodeTokens))
-      for (const { store, trigger } of steps) {
+      for (const [k, { store, trigger }] of steps.entries()) {
         const id = createdIdOf(binding.source, store)
         if (id === null) return 'created_id_unresolved'
         if (trigger.leaves.find(l => l.path === binding.slot)?.value !== id)
           return 'trigger_variance'
-        if (operands.includes(id) || unicodeTokens(id).some(w => words.has(w)))
+        const own = ownOperands(k, steps.length, operands)
+        const words = new Set(own.flatMap(unicodeTokens))
+        if (own.includes(id) || unicodeTokens(id).some(w => words.has(w)))
           return 'created_id_overlaps_operand'
       }
       return null

@@ -1,7 +1,7 @@
 /**
  * A persona test nobody named a check page for, on an app whose default page is the same signed in or out (loopback, no
  * Chromium). The signed-in page's own `GET`s decide: one the app answers `2xx` with the session and differently without it
- * is the check page, and is saved; a public API, or an app that throttles the comparison, leaves the test inconclusive.
+ * is the check page, and is saved, also at a second address of the app; a public API, or an app that throttles the comparison, leaves the test inconclusive.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
@@ -11,15 +11,18 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { LabGateway } from '../src/domain.ts'
+import { accountAnswers, accountReadOf } from '../src/server/boundary/auth/account-answers.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
   signedInPageGets,
-  witnessPathsOn,
+  witnessPagesOn,
 } from '../src/server/boundary/auth/signed-in-page-gets.ts'
 import { createProjectPersona, listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { projectAssets } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
@@ -44,6 +47,12 @@ async function spa(
     readonly api: (path: string, headers: IncomingHttpHeaders) => Answer
     readonly page: PageScript
     readonly verifyPath?: string
+    /** The sign-in page, when it is not the app's first one. */
+    readonly loginPath?: string
+    /** Answers the page's own `POST`s under `/api/`. */
+    readonly post?: Answer
+    /** The app's other addresses. */
+    readonly elsewhere?: readonly string[]
   },
 ) {
   const asked: string[] = []
@@ -51,6 +60,11 @@ async function spa(
   const { origin } = await listenDisposable(t, async (req, res) => {
     for await (const _chunk of req);
     const path = req.url!
+    if (req.method === 'POST' && path.startsWith('/api/')) {
+      const { status, body } = app.post!
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      return
+    }
     if (req.method === 'POST') {
       signIns += 1
       const issued = { 'x-session-token': tokenOf(signIns) }
@@ -75,16 +89,17 @@ async function spa(
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
   t.after(() => storage.close())
+  const origins = [origin, ...(app.elsewhere ?? [])]
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Signed-in witness', seeds: [origin] },
-    environment: 'local-lab',
+    ...{ requestId: randomUUID(), name: 'Signed-in witness', seeds: origins },
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
-    ...{ originAllowlist: [origin], authKind: 'login', secret: PASSWORD, canaryMarkers: [] },
+    ...{ originAllowlist: origins, authKind: 'login', secret: PASSWORD, canaryMarkers: [] },
     loginConfig: {
       ...{ adapter: 'browser_session', email: EMAIL },
       ...(app.verifyPath === undefined ? {} : { verifyPath: app.verifyPath }),
+      ...(app.loginPath === undefined ? {} : { loginUrl: origin + app.loginPath }),
     },
   })
   const manager = new PersonaAuthManager({
@@ -95,16 +110,33 @@ async function spa(
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const persona = () => listProjectPersonas(storage, projectId).find(p => p.id === personaId)
   return {
-    check: (path?: string) =>
+    check: (path?: string, at?: string) =>
       testPersonaAuth(
         storage,
         broker,
-        { projectId, personaId, ...(path === undefined ? {} : { path }) },
+        {
+          ...{ projectId, personaId },
+          ...(path === undefined ? {} : { path }),
+          ...(at === undefined ? {} : { origin: at }),
+        },
         manager,
       ),
     saved: () => persona()?.loginConfig?.verifyPath,
     recorded: () => persona()?.signInCheck,
     signIns: () => signIns,
+    persona,
+    loseAddress: (lost: string) => {
+      const { id: assetId } = storage.db
+        .select()
+        .from(projectAssets)
+        .all()
+        .find(({ origin: listed }) => listed === lost)!
+      storage.projectsRepo.deleteProjectAsset({ requestId: randomUUID(), projectId, assetId })
+    },
+    addAddress: (origin: string) =>
+      storage.projectsRepo.addProjectAsset({
+        ...{ requestId: randomUUID(), projectId, origin, source: 'API', thirdParty: false },
+      }),
     asked,
   }
 }
@@ -210,6 +242,57 @@ test('a GET the app refuses the replayed session too proves nothing', async t =>
   assert.deepEqual([outcome, path, app.saved()], ['inconclusive', '/', undefined])
 })
 
+test('an undecided check names the request of the page that named the account', async t => {
+  const api = (path: string, headers: IncomingHttpHeaders): Answer =>
+    headers.cookie === COOKIE
+      ? { status: 200, body: path === '/api/me' ? { user: { email: EMAIL } } : { id: 4 } }
+      : { status: 401 }
+  const posts = (body: string): PageScript => ({
+    signedIn: async send => {
+      const headers = { cookie: COOKIE, 'content-type': 'application/json' }
+      await send('POST', '/api/session', headers, body)
+      for (const path of ['/api/config', '/api/me']) await send('GET', path, headers)
+    },
+    cookies,
+  })
+  // A page that somebody named is the only one checked, so the page's own read is still to be named.
+  const named = await spa(t, { api, page: posts('{}'), post: { status: 200, body: { ok: true } } })
+  const byGet = await named.check('/account')
+  assert.deepEqual(
+    [byGet.outcome, byGet.accountRead],
+    ['inconclusive', { kind: 'page', path: '/api/me' }],
+  )
+  assert.equal((await named.check('/api/me')).outcome, 'ok')
+
+  // Every read is public, and the app answered the page's `POST` with the user id of the token in it.
+  const claims = Buffer.from(JSON.stringify({ sub: 'Uq81fZ' })).toString('base64url')
+  const idToken = `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${claims}.c2lnbmF0dXJl`
+  const open = () => ({ status: 200, body: { id: 4 } })
+  for (const [uid, expected] of [
+    ['Uq81fZ', '/api/session'],
+    ['somebody-else', null],
+  ] as const) {
+    const post = { status: 200, body: { uid } }
+    const app = await spa(t, { api: open, page: posts(JSON.stringify({ idToken })), post })
+    const { outcome, origin, accountRead } = await app.check()
+    assert.equal(outcome, 'inconclusive')
+    const address = { kind: 'address', method: 'POST', url: `${origin}${expected}` }
+    assert.deepEqual(accountRead, expected === null ? null : address)
+  }
+})
+
+test('an app that never took the new sign-in for one is not said to have let a session expire', async t => {
+  const app = await spa(t, {
+    api: () => ({ status: 302, location: '/login' }),
+    loginPath: '/login',
+    page: page({}, [], cookies),
+  })
+  const { outcome, session, authHint } = await app.check('/api/profile')
+  assert.deepEqual([outcome, session], ['expired', 'signed_in'])
+  assert.match(authHint, /does not take the browser that just signed in for signed in \(/)
+  assert.doesNotMatch(authHint, /expired/i)
+})
+
 test('a check page somebody named is never replaced, and only paths the page asked for are requested', async t => {
   const api = (_path: string, headers: IncomingHttpHeaders): Answer => ({
     status: headers.cookie === COOKIE ? 200 : 401,
@@ -262,15 +345,206 @@ test('only documents and data the page asked for after the sign-in can be a chec
   assert.deepEqual(urls, [`${APP}/app`, `${APP}/api/me`, `${APP}/api/visitor`])
   assert.deepEqual(signedInPageGets([get('/api/me')], [PASSWORD]), [], 'no sign-in was seen')
 
-  const paths = witnessPathsOn(
+  const pages = witnessPagesOn(
     [
       ...[`${APP}/`, `${APP}/api/me#top`, `${APP}//elsewhere.test/x`, `${APP}/api/x?q=\\`],
       ...[`http://api.app-a.test:3000/me`, `${APP}/api/feed?ticket=${TOKEN}`],
       ...[`${APP}/${'a'.repeat(600)}`, `${APP}/api/teams?page=1`],
     ],
-    APP,
-    '/',
+    [APP],
+    { origin: APP, path: '/' },
     path => !path.includes(TOKEN),
   )
-  assert.deepEqual(paths, ['/api/me', '/api/teams?page=1'])
+  assert.deepEqual(
+    pages,
+    ['/api/me', '/api/teams?page=1'].map(path => ({ origin: APP, path })),
+  )
+})
+
+// --- An app at two addresses ---
+
+/** The pages of the app are at one address, all alike; its API is at `api`. `outside` belongs to somebody else. */
+async function twoAddresses(t: TestContext) {
+  const now = { signedOut: 401, session: 200, open: ['/config'] }
+  /** What Kovo itself asked: the page marks its own requests. */
+  const asked = { api: [] as string[], outside: [] as string[] }
+  const serve = (log: string[]) =>
+    listenDisposable(t, async (req, res) => {
+      for await (const _chunk of req);
+      if (req.headers['x-by'] !== 'page') log.push(req.url!)
+      const known = req.headers.cookie === COOKIE
+      const status = now.open.includes(req.url!) ? 200 : known ? now.session : now.signedOut
+      const body = status === 200 && req.url === '/auth/me' ? { id: 7, email: EMAIL } : {}
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    })
+  const api = (await serve(asked.api)).origin
+  const outside = (await serve(asked.outside)).origin
+  const app = await spa(t, {
+    api: () => ({ status: 200 }),
+    page: page(
+      { cookie: COOKIE, 'x-by': 'page' },
+      [`${outside}/auth/me`, `${api}/config`, `${api}/auth/me`],
+      cookies,
+    ),
+    elsewhere: [api],
+  })
+  return { ...app, api, outside, now, askedOf: asked }
+}
+
+test('a page that reads its user at the second address of the app is checked there, now and next time', async t => {
+  const app = await twoAddresses(t)
+  const first = await app.check()
+  assert.deepEqual(
+    [first.outcome, first.origin, first.path],
+    ['ok', app.api, '/auth/me'],
+    first.authHint,
+  )
+  assert.ok(first.authHint.includes(`checked GET ${app.api}/auth/me, which`), first.authHint)
+  assert.deepEqual(app.persona()?.verifyRequest, {
+    ...{ method: 'GET', path: '/auth/me', origin: app.api },
+  })
+  assert.deepEqual([app.recorded()?.outcome, app.recorded()?.origin], ['ok', app.api])
+  assert.equal(app.saved(), undefined, 'the path is none of the first address')
+  assert.equal(app.askedOf.api[0], '/config', 'in the order the page asked')
+
+  app.asked.length = 0
+  const signIns = app.signIns()
+  const second = await app.check()
+  assert.deepEqual([second.outcome, second.origin, second.path], ['ok', app.api, '/auth/me'])
+  assert.deepEqual([app.asked, app.signIns()], [[], signIns], 'only the saved request, no sign-in')
+  assert.deepEqual(app.askedOf.outside, [], 'an address outside the project is never asked')
+})
+
+test('a saved request at an address the project lost counts for nothing', async t => {
+  const app = await twoAddresses(t)
+  assert.equal((await app.check()).outcome, 'ok')
+  app.loseAddress(app.api)
+  app.askedOf.api.length = 0
+  const { outcome, origin, path, lastGoodAt } = await app.check()
+  assert.deepEqual([outcome, path, lastGoodAt], ['inconclusive', '/', null])
+  assert.notEqual(origin, app.api)
+  assert.deepEqual(app.askedOf.api, [])
+  assert.equal(app.recorded()?.outcome, 'inconclusive')
+
+  // With another address to look at, it is no longer the same undecided check.
+  app.addAddress(app.api)
+  assert.deepEqual([(await app.check()).outcome, app.recorded()?.origin], ['ok', app.api])
+})
+
+test('an address the project does not list counts for a check asked there, and for no other', async t => {
+  const app = await twoAddresses(t)
+  const first = app.persona()!.originAllowlist[0]
+  app.loseAddress(app.api)
+  app.now.open.push('/')
+
+  // While the account read tells nothing, the check is undecided, and remembers each address it looked at.
+  app.now.signedOut = 200
+  assert.equal((await app.check(undefined, app.api)).outcome, 'inconclusive')
+  const key = JSON.parse(app.recorded()!.undecided!)
+  assert.deepEqual(key, [app.api, 'default', 'GET', '/', first, app.api])
+  const named = await app.check('/config', app.api)
+  assert.deepEqual(named.accountRead, { kind: 'page', path: '/auth/me', origin: app.api })
+
+  app.now.signedOut = 401
+  const there = await app.check(undefined, app.api)
+  assert.deepEqual([there.outcome, there.origin, there.path], ['ok', app.api, '/auth/me'])
+
+  // Neither a plain check nor one asked at an address the account may not use goes there.
+  app.askedOf.api.length = 0
+  for (const at of [undefined, app.outside]) {
+    const { outcome, origin, path } = await app.check(undefined, at)
+    assert.deepEqual([outcome, origin, path], ['inconclusive', first, '/'])
+  }
+  assert.deepEqual(app.askedOf, { api: [], outside: [] })
+})
+
+test('an undecided check leaves the good one, and a refusal does not', async t => {
+  const app = await twoAddresses(t)
+  assert.equal((await app.check()).outcome, 'ok')
+  const good = app.recorded()
+  app.now.signedOut = 200
+  const there = await app.check()
+  assert.deepEqual([there.outcome, there.lastGoodAt], ['inconclusive', '/auth/me'], there.authHint)
+  // A page named at the first address: the answer says where the good check was, and which read would tell.
+  const named = await app.check('/account')
+  assert.deepEqual([named.outcome, named.lastGoodAt], ['inconclusive', `${app.api}/auth/me`])
+  assert.deepEqual(named.accountRead, { kind: 'page', path: '/auth/me', origin: app.api })
+  const { undecided, ...kept } = app.recorded()!
+  assert.deepEqual(kept, good)
+  assert.ok(undecided?.includes('/account'), 'the same check would not sign in again')
+
+  app.now.signedOut = 401
+  app.now.session = 401
+  const refused = await app.check()
+  assert.deepEqual([refused.outcome, refused.lastGoodAt], ['expired', null], refused.authHint)
+  assert.deepEqual([app.recorded()?.outcome, app.recorded()?.origin], ['expired', app.api])
+})
+
+test('a request saved before addresses were kept is asked at the first one', async t => {
+  const app = await spa(t, {
+    api: (_path, headers) => ({ status: headers.cookie === COOKIE ? 200 : 401 }),
+    page: page({ cookie: COOKIE }, [], cookies),
+    verifyPath: '/api/me',
+    elsewhere: ['http://127.0.0.1:4391'],
+  })
+  const { outcome, origin, path } = await app.check()
+  assert.deepEqual([outcome, path], ['ok', '/api/me'])
+  assert.equal(origin, app.persona()?.originAllowlist[0])
+  assert.equal(app.saved(), '/api/me')
+})
+
+test("an app without a server: the check proposes the account's own document at the lab's gateway", async t => {
+  const APP = requireCanonicalOrigin('http://app-a.test:3000')
+  const outside = 'https://data.example.test'
+  const dataPath = '/v1/projects/app-a/databases/(default)/documents'
+  const claims = Buffer.from(JSON.stringify({ sub: 'Uq81fZ' })).toString('base64url')
+  const token = `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${claims}.c2lnbmF0dXJl`
+  const gateway: LabGateway = {
+    kind: 'gateway',
+    ...{ origin: 'http://app-a-data:8080', publicHeaders: [], tokens: { kind: 'as_sent' } },
+    calledAs: { kind: 'other', origin: outside, dataPath },
+  }
+  const channel = `${outside}/google.firestore.v1.Firestore/Listen/channel`
+  const asked = (method: string, url: string, sent: string | null = null): CapturedExchange =>
+    ({
+      ...{ method, url, resourceType: 'fetch', responseHeaders: {} },
+      requestHeaders: {
+        authorization: `Bearer ${token}`,
+        'content-type': url === channel ? 'application/x-www-form-urlencoded' : 'application/json',
+      },
+      requestBody: sent === null ? { kind: 'empty' } : { kind: 'text', text: sent },
+    }) as unknown as CapturedExchange
+  const signIn = asked('POST', `${APP}/login`, JSON.stringify({ email: EMAIL, password: PASSWORD }))
+  const listen = (...documents: string[]) =>
+    new URLSearchParams({
+      count: '1',
+      req0___data__: JSON.stringify({ addTarget: { documents: { documents } } }),
+    })
+  const named = 'projects/app-a/databases/(default)/documents'
+  const proposed = (exchange: CapturedExchange, of: LabGateway = gateway) => {
+    const answers = accountAnswers([signIn, exchange], {
+      ...{ typed: [EMAIL, PASSWORD], signInName: EMAIL, gateway: of },
+      isApp: origin => origin === APP,
+    })
+    const origins = [APP, gateway.origin].map(requireCanonicalOrigin)
+    const checked = { checked: { origin: APP, path: '/' }, triedGets: true }
+    return accountReadOf(answers, origins, checked, () => true)
+  }
+  const own = { kind: 'record', path: `${dataPath}/users/Uq81fZ`, origin: gateway.origin }
+  for (const exchange of [
+    asked('GET', `${outside}${dataPath}/users/Uq81fZ`),
+    asked('POST', channel, String(listen(`${named}/users/Uq81fZ`))),
+  ]) {
+    assert.deepEqual(proposed(exchange), own)
+    assert.equal(proposed(exchange, { kind: 'none' }), null)
+    assert.equal(proposed(exchange, { ...gateway, calledAs: { kind: 'itself' } }), null)
+  }
+  // Somebody else's document, a list, and the same path at another address.
+  for (const exchange of [
+    asked('GET', `${outside}${dataPath}/users/Bx27kQ`),
+    asked('GET', `${outside}${dataPath}/users`),
+    asked('GET', `https://other.example.test${dataPath}/users/Uq81fZ`),
+    asked('POST', channel, String(listen(`${named}/teams/north`))),
+  ])
+    assert.equal(proposed(exchange), null)
 })

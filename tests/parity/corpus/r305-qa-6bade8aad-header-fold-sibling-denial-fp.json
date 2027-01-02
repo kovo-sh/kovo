@@ -5,8 +5,7 @@
   "description": "QA 6bade8aad rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). The member's sibling denial of GET /api/projects/p_owner_99 repeats the Accept header name in another case: a first copy Accept: text/html, then accept: application/json, while the owner sibling sent accept: application/json. validateDynamicSiblingDenial folded request header names last-wins, so before the fix the two siblings looked ONF-identical and the PUT probe confirmed. A first-wins server denied a different request, so it never shows a role gate on that read: sibling_witness_target_mismatch. Clean twin (the first, shadowed copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

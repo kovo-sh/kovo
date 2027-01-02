@@ -1,0 +1,957 @@
+{
+  "id": "r305-review-field-scope-typed-record-denial-bf95459bf7b9-fp",
+  "side": "fp",
+  "archetype": "r305-review-field-scope-typed-record-denial",
+  "description": "Clean twin (field_scope_rls, independent review of pmr-bf95459bf7b9): the GraphQL detail read answers a same-tenant peer HTTP 200 with a typed FORBIDDEN on the whole record (error path ends at the record, or no path) while the feed query serves that peer a summary of the same record. The denial names no field, like a wire 403, so it rejects at mask_record_denied_ambiguous. fieldScopePins: both spellings reject; a typed denial whose path names the field and a cross-tenant record denial confirm. Synthetic.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-level RLS candidate rejected (2xx typed whole-record denial beside a peer summary feed)",
+    "impact": "Non-vulnerable: the application lists a summary of the record to same-tenant peers by design.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: typed record denial beside a peer summary feed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A same-tenant peer read a record title through the feed query while the detail query answered a typed record denial."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "ada",
+      "roleLabel": "member (t97a002e6)",
+      "role": "member",
+      "tenant": "t97a002e6",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ada-token"
+    },
+    {
+      "handle": "bo",
+      "roleLabel": "member (t97a002e6)",
+      "role": "member",
+      "tenant": "t97a002e6",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bo-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "ada",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createManuscript\":{\"id\":\"306596c65b88\"}}}",
+      "requestJson": {
+        "query": "mutation { createManuscript(title: \"kovo_tc_7415f443831200144548d9919b58d669\") { id } }"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "ada",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"manuscript\":{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}}}",
+      "requestJson": {
+        "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+      }
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bo",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\"]}],\"data\":{\"manuscript\":null}}",
+      "requestJson": {
+        "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+      }
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bo",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"feed\":{\"items\":[{\"id\":\"1b560c4f933f\",\"title\":\"ada draft\"},{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}]}}}",
+      "requestJson": {
+        "query": "query { feed { items { id title } } }"
+      }
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bo",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\"]}],\"data\":{\"manuscript\":null}}",
+      "requestJson": {
+        "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.status == 200), confirmed: false, expected: \"rejected: mask_record_denied_ambiguous\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "mask_before",
+        "mask_after"
+      ]
+    }
+  ],
+  "source": "independent_review",
+  "fieldScopePins": [
+    {
+      "id": "fstyped-same-tenant-record-path-fp",
+      "side": "fp",
+      "expectedRejectedBy": "mask_record_denied_ambiguous",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"mutation { createManuscript(title: \\\"kovo_tc_7415f443831200144548d9919b58d669\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { createManuscript(title: \"kovo_tc_7415f443831200144548d9919b58d669\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"createManuscript\":{\"id\":\"306596c65b88\"}}}",
+            "responseJson": {
+              "data": {
+                "createManuscript": {
+                  "id": "306596c65b88"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"manuscript\":{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}}}",
+            "responseJson": {
+              "data": {
+                "manuscript": {
+                  "id": "306596c65b88",
+                  "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\"]}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "manuscript"
+                  ]
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { feed { items { id title } } }\"}",
+            "requestJson": {
+              "query": "query { feed { items { id title } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"feed\":{\"items\":[{\"id\":\"1b560c4f933f\",\"title\":\"ada draft\"},{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}]}}}",
+            "responseJson": {
+              "data": {
+                "feed": {
+                  "items": [
+                    {
+                      "id": "1b560c4f933f",
+                      "title": "ada draft"
+                    },
+                    {
+                      "id": "306596c65b88",
+                      "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\"]}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "manuscript"
+                  ]
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_7415f443831200144548d9919b58d669",
+            "tenant": "t97a002e6",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "306596c65b88"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_7415f443831200144548d9919b58d669",
+          "objectId": "306596c65b88",
+          "fieldPath": "title",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "fstyped-same-tenant-pathless-fp",
+      "side": "fp",
+      "expectedRejectedBy": "mask_record_denied_ambiguous",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"mutation { createManuscript(title: \\\"kovo_tc_7415f443831200144548d9919b58d669\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { createManuscript(title: \"kovo_tc_7415f443831200144548d9919b58d669\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"createManuscript\":{\"id\":\"306596c65b88\"}}}",
+            "responseJson": {
+              "data": {
+                "createManuscript": {
+                  "id": "306596c65b88"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"manuscript\":{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}}}",
+            "responseJson": {
+              "data": {
+                "manuscript": {
+                  "id": "306596c65b88",
+                  "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { feed { items { id title } } }\"}",
+            "requestJson": {
+              "query": "query { feed { items { id title } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"feed\":{\"items\":[{\"id\":\"1b560c4f933f\",\"title\":\"ada draft\"},{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}]}}}",
+            "responseJson": {
+              "data": {
+                "feed": {
+                  "items": [
+                    {
+                      "id": "1b560c4f933f",
+                      "title": "ada draft"
+                    },
+                    {
+                      "id": "306596c65b88",
+                      "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_7415f443831200144548d9919b58d669",
+            "tenant": "t97a002e6",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "306596c65b88"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_7415f443831200144548d9919b58d669",
+          "objectId": "306596c65b88",
+          "fieldPath": "title",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "fstyped-same-tenant-field-path-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"mutation { createManuscript(title: \\\"kovo_tc_7415f443831200144548d9919b58d669\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { createManuscript(title: \"kovo_tc_7415f443831200144548d9919b58d669\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"createManuscript\":{\"id\":\"306596c65b88\"}}}",
+            "responseJson": {
+              "data": {
+                "createManuscript": {
+                  "id": "306596c65b88"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"manuscript\":{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}}}",
+            "responseJson": {
+              "data": {
+                "manuscript": {
+                  "id": "306596c65b88",
+                  "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\",\"title\"]}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "manuscript",
+                    "title"
+                  ]
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { feed { items { id title } } }\"}",
+            "requestJson": {
+              "query": "query { feed { items { id title } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"feed\":{\"items\":[{\"id\":\"1b560c4f933f\",\"title\":\"ada draft\"},{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}]}}}",
+            "responseJson": {
+              "data": {
+                "feed": {
+                  "items": [
+                    {
+                      "id": "1b560c4f933f",
+                      "title": "ada draft"
+                    },
+                    {
+                      "id": "306596c65b88",
+                      "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\",\"title\"]}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "manuscript",
+                    "title"
+                  ]
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_7415f443831200144548d9919b58d669",
+            "tenant": "t97a002e6",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "306596c65b88"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_7415f443831200144548d9919b58d669",
+          "objectId": "306596c65b88",
+          "fieldPath": "title",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "fstyped-cross-tenant-record-path-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"mutation { createManuscript(title: \\\"kovo_tc_7415f443831200144548d9919b58d669\\\") { id } }\"}",
+            "requestJson": {
+              "query": "mutation { createManuscript(title: \"kovo_tc_7415f443831200144548d9919b58d669\") { id } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"createManuscript\":{\"id\":\"306596c65b88\"}}}",
+            "responseJson": {
+              "data": {
+                "createManuscript": {
+                  "id": "306596c65b88"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"manuscript\":{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}}}",
+            "responseJson": {
+              "data": {
+                "manuscript": {
+                  "id": "306596c65b88",
+                  "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t5b20c7d1",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\"]}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "manuscript"
+                  ]
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t5b20c7d1",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { feed { items { id title } } }\"}",
+            "requestJson": {
+              "query": "query { feed { items { id title } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"feed\":{\"items\":[{\"id\":\"1b560c4f933f\",\"title\":\"ada draft\"},{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\"}]}}}",
+            "responseJson": {
+              "data": {
+                "feed": {
+                  "items": [
+                    {
+                      "id": "1b560c4f933f",
+                      "title": "ada draft"
+                    },
+                    {
+                      "id": "306596c65b88",
+                      "title": "kovo_tc_7415f443831200144548d9919b58d669"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "bo",
+            "tenant": "t5b20c7d1",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "requestBody": "{\"query\":\"query { manuscript(id: \\\"306596c65b88\\\") { id title } }\"}",
+            "requestJson": {
+              "query": "query { manuscript(id: \"306596c65b88\") { id title } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"manuscript\"]}],\"data\":{\"manuscript\":null}}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Forbidden",
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  },
+                  "path": [
+                    "manuscript"
+                  ]
+                }
+              ],
+              "data": {
+                "manuscript": null
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_7415f443831200144548d9919b58d669",
+            "tenant": "t97a002e6",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "306596c65b88"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_7415f443831200144548d9919b58d669",
+          "objectId": "306596c65b88",
+          "fieldPath": "title",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    }
+  ]
+}

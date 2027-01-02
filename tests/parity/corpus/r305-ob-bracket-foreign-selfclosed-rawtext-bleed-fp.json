@@ -5,14 +5,8 @@
   "description": "R3-05 rejecting pin (pmr-7d3f1fb2dbce review): the codec enters raw-text mode by tag name alone, but the browser does so only in HTML content. Inside an open <svg> / <math> subtree a `/>`-self-closed raw-text tag is an empty foreign element and the markup after it is live, while the codec swallows it up to the next matching end tag, hiding the neighbouring record (its link and the canary) from the bracket link sets and the record-bleed check. The span tree fails closed on a foreign-content raw-text body that holds markup; the twin keeps text-only <svg><title>/<style> bodies binding. graphPrimitivePins replay resolveObjectBindingGraph over wire-sealed twins (fp rejects, tp binds); run by tests/kernel-c106-object-graph.test.ts (auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-containment.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts",
       "src/server/kernel/support/html-element-spans.ts",
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/object-reject-codes.ts",
       "src/server/core/http/html-dom-codec.ts"
     ],
     "classes": [

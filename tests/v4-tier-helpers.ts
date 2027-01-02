@@ -25,6 +25,7 @@ import { workerProcessSessionId } from '../src/server/runtime/sandbox/worker-bac
 import '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { promptAwarePolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 
 export const execFileAsync = promisify(execFile)
 export const repoRoot = resolve(new URL('..', import.meta.url).pathname)
@@ -63,7 +64,7 @@ export function requireMethod<T extends (...args: never[]) => unknown>(
 }
 
 // ============================================================================
-// Structural v4 Interface Contracts (mirrors PROJECT.md & SPEC-v4.md)
+// Structural v4 Interface Contracts
 // ============================================================================
 
 export type RoleAffinity = 'reasoning' | 'tactical' | 'fast' | 'any'
@@ -319,6 +320,8 @@ export async function setupApprovedRun(
     sandboxWriteAllowlist?: ApprovedEndpointPattern[]
     labConfig?: V4LabConfig
     goal?: string
+    /** `<owner>/<repo>` the source checkout mounts at (default `acme/app`); a test adds its own files there. */
+    sourceRepo?: string
   } = {},
 ) {
   const environment = opts.environment ?? 'local-lab'
@@ -334,6 +337,8 @@ export async function setupApprovedRun(
 
   const runSetup = () => {
     const project = storage.createProject(projectPayload as unknown as Parameters<Store['createProject']>[0])
+    // Before the run exists: a run is only ever created over readable source.
+    const repoDir = mountSourceRepo(storage.directory, project.id, opts.sourceRepo)
     const personaIds: string[] = []
     const personaMap = new Map<string, ResolvedPersona>()
     for (const p of opts.personas ?? []) {
@@ -374,7 +379,6 @@ export async function setupApprovedRun(
       requestId: randomUUID(),
       projectId: project.id,
       goal: opts.goal ?? 'Verify v4 security surface and zero-trust invariants',
-      sourceMode: 'public',
       capabilityTier: opts.tier ?? 2,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: personaIds,
@@ -405,6 +409,7 @@ export async function setupApprovedRun(
       assetIds,
       personaIds,
       personaMap,
+      repoDir,
     }
   }
 

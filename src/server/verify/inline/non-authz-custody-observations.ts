@@ -3,12 +3,15 @@
  *
  *   serial_twin_race  per-twin fresh-state custody + numeric conserved-state readbacks read from HOST-recorded
  *                     readback exchanges that strictly bracket their batch (never worker-supplied numbers) and all
- *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted).
+ *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted) as one
+ *                     reader (`readbackReaderKey`).
  *
  * Nothing here decides a verdict: missing or malformed host evidence stays absent so the kernel rejects fail-closed.
  */
+import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
 import type { HostSpanStamp } from '../../kernel/support/host-order.ts'
 import {
@@ -66,6 +69,23 @@ function numberAtPath(json: unknown, path: readonly string[]): number | null {
   return typeof cur === 'number' && Number.isFinite(cur) ? cur : null
 }
 
+/** RFC 6901 pointer of a member path, as `parseWireJsonText` keys its inexact numerals. */
+const pointerOf = (path: readonly string[]): string =>
+  path.map(seg => `/${String(seg).replaceAll('~', '~0').replaceAll('/', '~1')}`).join('')
+
+/**
+ * The number a recorded response body serves at `path`, read off the wire text. `null` when the text has no single reading
+ * (a repeated key: the last copy could hide the settled one) or a double cannot carry that numeral (two balances one unit
+ * apart would read as equal, or as two apart). Inexact numerals elsewhere in the body do not matter.
+ */
+function wireNumberAt(body: string, path: readonly string[]): number | null {
+  const wire = parseWireJsonText(body)
+  const reading = creditReading(wire)
+  if (reading === null) return null
+  if (wire.kind === 'unique' && wire.exactNumerals.has(pointerOf(path))) return null
+  return numberAtPath(reading.value, path)
+}
+
 /** One recorded exchange as a host-order arm: its host clock span (`startedAt` .. `startedAt + durationMs`). */
 interface ReadbackArm {
   readonly span: HostSpanStamp
@@ -83,7 +103,7 @@ const completedBefore = (a: ReadbackArm, b: ReadbackArm): boolean => a.seq < b.s
  * batch origin that lies strictly before (`before`) / after (`after`) every batch exchange in causal host order: a
  * `before` readback completed before any batch exchange was sent, an `after` readback was sent only after every batch
  * exchange completed. A readback whose host span straddles any batch arm (completion order alone would miss it), or a
- * malformed / missing span, never brackets.
+ * malformed / missing span, never brackets. A body the broker cut never serves a number: the cut may fall inside it.
  */
 function readbackValue(
   transcript: RaceTranscript,
@@ -97,6 +117,7 @@ function readbackValue(
   if (!rec?.request || !rec.response || batch.length === 0 || batchIds.includes(readId)) return null
   if (rec.request.method.toUpperCase() !== 'GET') return null
   if (rec.response.status < 200 || rec.response.status >= 300) return null
+  if (carriesBrokerCutMark(rec.response.headers)) return null
   if (batch.some(b => b?.request?.origin !== rec.request?.origin)) return null
   const read = readbackArmOf(rec)
   const bracketed = batch.every(b => {
@@ -106,9 +127,7 @@ function readbackValue(
       ? strictlyBeforeByHostOrder(read, arm, completedBefore)
       : strictlyBeforeByHostOrder(arm, read, completedBefore)
   })
-  return bracketed
-    ? numberAtPath(safeJsonParse<unknown>(transcript.body(readId) ?? '', undefined), path)
-    : null
+  return bracketed ? wireNumberAt(transcript.body(readId) ?? '', path) : null
 }
 
 /**
@@ -137,20 +156,43 @@ function readbackWindowQuiescent(
 }
 
 /**
- * Every bracketing readback of both fresh twins targets one resource: a twin's before and after readbacks name the
+ * Who one recorded readback was sent as: host-attributed persona and tenant plus every request header (lowercased
+ * names, exact values, sorted). Only the shared volatile-transport names (trace ids, framing) are left out, because the
+ * client stack rewrites them on every send. `null` when the exchange has no recorded request.
+ */
+function readbackReaderKey(transcript: RaceTranscript, readId: string): string | null {
+  const req = transcript.get(readId)?.request
+  if (!req) return null
+  const headers = Object.entries(req.headers)
+    .map(([name, value]) => [name.trim().toLowerCase(), value] as const)
+    .filter(([name]) => !isVolatileTransportHeader(name))
+    .toSorted(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
+  return JSON.stringify({
+    personaHandle: req.personaHandle ?? null,
+    actorTenant: req.actorTenant ?? null,
+    headers,
+  })
+}
+
+/**
+ * Every bracketing readback of both fresh twins targets one resource as one reader (`/wallet` read by another persona,
+ * or under another tenant header, is another object's state): a twin's before and after readbacks name the
  * same object, and both twins read the same resource modulo their own fresh-state token. An unbound readback (another
- * object, the other twin's object, incomplete custody) forwards no state, so the kernel rejects fail-closed.
+ * object, the other twin's object, another reader, incomplete custody) forwards no state, so the kernel rejects fail-closed.
  */
 function readbacksBound(
   transcript: RaceTranscript,
   custody: Extract<RaceStateCustody, { kind: 'fresh_twins' }>,
 ): boolean {
-  const ids = [custody.parallel, custody.serial].flatMap(twin =>
-    [twin.beforeReadId, twin.afterReadId].map(id =>
-      raceReadbackTargetIdentity(transcript, id, twin.freshStateToken),
-    ),
+  const reads = [custody.parallel, custody.serial].flatMap(twin =>
+    [twin.beforeReadId, twin.afterReadId].map(id => ({
+      target: raceReadbackTargetIdentity(transcript, id, twin.freshStateToken),
+      reader: readbackReaderKey(transcript, id),
+    })),
   )
-  return ids[0] !== null && ids.every(id => id === ids[0])
+  const [first] = reads
+  if (!first || first.target === null || first.reader === null) return false
+  return reads.every(r => r.target === first.target && r.reader === first.reader)
 }
 
 /** Kernel state fields of one twin batch from its host custody (`sharedStateId` for `shared_state`). */

@@ -5,9 +5,9 @@
   "description": "Classic missing-guard cross-tenant delete: disjoint credential fingerprints, the attacker's own note list excludes the victim note, the same-object anonymous DELETE (before the probe) is denied, and the tenant-A owner's readback is 404 after the attacker DELETE.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

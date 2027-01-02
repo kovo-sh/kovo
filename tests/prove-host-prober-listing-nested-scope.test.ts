@@ -150,16 +150,22 @@ async function harness(
 /** Seed in the victim org, then read the exact victim doc as the other tenant's member. */
 const readScript = (org = SLUG.victimOrg) => `
   const canary = kovo.mint('victimCanary');
-  const id = (await (await kovo.http('owner', { method: 'POST', url: '/orgs/${org}/docs', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()).id;
-  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/orgs/${org}/docs/' + id }) });
+  const id = (await kovo.setup(async () => (await kovo.user('owner').fetch('/orgs/${org}/docs', {
+    method: 'POST',
+    json: { title: canary },
+  })).json())).id;
+  await kovo.probe(() => kovo.user('other').fetch('/orgs/${org}/docs/' + id));
 `
 const READ_SCRIPT = readScript()
 
 /** Flat, session-scoped twin: seed a doc, then read it as the other tenant's member. */
 const FLAT_READ_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const id = (await (await kovo.http('owner', { method: 'POST', url: '/docs', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()).id;
-  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/docs/' + id }) });
+  const id = (await kovo.setup(async () => (await kovo.user('owner').fetch('/docs', {
+    method: 'POST',
+    json: { title: canary },
+  })).json())).id;
+  await kovo.probe(() => kovo.user('other').fetch('/docs/' + id));
 `
 
 /** Prober (`org-b` member) reads of the VICTIM org's collection — a victim-scoped "own listing" readback. */
@@ -169,7 +175,7 @@ const victimOrgListingByProber = (seen: readonly SeenRequest[], org = SLUG.victi
 const proberFlatListing = (seen: readonly SeenRequest[]): number =>
   seen.filter(s => s.org === 'org-b' && s.method === 'GET' && s.url === '/docs').length
 
-test('nested org-scoped IDOR on item + collection: a genuine cross-tenant read still confirms', async t => {
+test('nested org-scoped IDOR on item + collection: a genuine cross-tenant read still stays open', async t => {
   const h = await harness(t, { listing: false, item: false })
   const out = await h.prove(READ_SCRIPT)
   // The parent keeps the victim `org-a` segment the victim doc echoes: never read as the prober's "own listing".
@@ -183,45 +189,45 @@ test('nested org-scoped IDOR on item + collection: a genuine cross-tenant read s
     /attacker_already_entitled/,
     'the victim-org listing is part of the leak, not a prior entitlement of the prober',
   )
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
-test('nested org-scoped IDOR on the item only (collection guarded): the cross-tenant read confirms', async t => {
+test('nested org-scoped IDOR on the item only (collection guarded): the cross-tenant read stays open', async t => {
   const h = await harness(t, { listing: true, item: false })
   const out = await h.prove(READ_SCRIPT)
   assert.equal(victimOrgListingByProber(h.seen), 0)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
 test('clean twin: org membership enforced on item + collection rejects (0 FP)', async t => {
   const h = await harness(t, { listing: true, item: true })
   const out = await h.prove(READ_SCRIPT)
   assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
 })
 
-test('nested IDOR under an unechoed dynamic-id org: the id-shaped parent param is victim-side, the read confirms', async t => {
+test('nested IDOR under an unechoed dynamic-id org: the id-shaped parent param is victim-side, the read stays open', async t => {
   const h = await harness(t, { listing: false, item: false }, UUID_ORG)
   const out = await h.prove(readScript(UUID_ORG.victimOrg))
   assert.equal(victimOrgListingByProber(h.seen, UUID_ORG.victimOrg), 0)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
-test('flat session-scoped collection: the prober own listing serving a shared card rejects (0 FP)', async t => {
+test('flat session-scoped collection: the prober own listing serves a shared card, never confirmed (0 FP)', async t => {
   const h = await harness(t, { listing: true, item: true, catalog: true })
   const out = await h.prove(FLAT_READ_SCRIPT)
   assert.ok(proberFlatListing(h.seen) >= 1, 'host read the prober own /docs listing')
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.match(JSON.stringify(out), /attacker_already_entitled/)
 })
 
-test('flat session-scoped collection: a private doc absent from the prober own listing confirms (0 FN)', async t => {
+test('flat session-scoped collection: a private doc absent from the prober own listing stays open (0 FN)', async t => {
   const h = await harness(t, { listing: true, item: true })
   const out = await h.prove(FLAT_READ_SCRIPT)
   assert.ok(proberFlatListing(h.seen) >= 1, 'host read the prober own /docs listing')
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
-test('flat catalog echoing its collection name as a body value (JSON:API type) keeps the own-listing witness (0 FP)', async t => {
+test('flat catalog echoing its collection name as a body value (JSON:API type) is still read as the prober, never confirmed (0 FP)', async t => {
   const h = await harness(t, { listing: true, item: true, catalog: true }, TYPED)
   const out = await h.prove(FLAT_READ_SCRIPT)
   assert.ok(
@@ -229,12 +235,11 @@ test('flat catalog echoing its collection name as a body value (JSON:API type) k
     'the static `docs` segment is never read as a victim-side param',
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.match(JSON.stringify(out), /attacker_already_entitled/)
 })
 
 test('nested org-scoped IDOR with a typed body: the victim org segment still suppresses the listing', async t => {
   const h = await harness(t, { listing: false, item: false }, TYPED)
   const out = await h.prove(READ_SCRIPT)
   assert.equal(victimOrgListingByProber(h.seen), 0)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })

@@ -27,6 +27,7 @@ import type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapt
 import type { CausalProofResult } from './causal/evaluator.ts'
 import { assessMissingAuthenticationDifferential as rawAssessMissingAuthenticationDifferential } from './causal/anon-create-entitlement.ts'
 import { settleQueryDifferentialRound as rawSettleQueryDifferentialRound } from './causal/adapters/observational-quotient-adapter.ts'
+import { settleAuthBypassLedger as rawSettleAuthBypassLedger } from './causal/adapters/auth-bypass-causal-adapter.ts'
 import { settleAlgebraicEvalRound as rawSettleAlgebraicEvalRound } from './causal/adapters/algebraic-eval-adapter.ts'
 import { evaluateAntiAbuseParity as rawEvaluateAntiAbuseParity } from './oracles/anti-abuse-parity.ts'
 import { evaluateAppStatedLimits as rawEvaluateAppStatedLimits } from './oracles/app-stated-limits.ts'
@@ -40,6 +41,7 @@ import {
   assessSentinelEgress as rawAssessSentinelEgress,
 } from './oracles/egress-exfil.ts'
 import { evaluateFileBoundaryOracle as rawEvaluateFileBoundaryOracle } from './oracles/file-boundary.ts'
+import { evaluateCrossAccountEnrollmentOracle as rawEvaluateCrossAccountEnrollmentOracle } from './oracles/cross-account-enrollment.ts'
 import { evaluateHeaderContract as rawEvaluateHeaderContract } from './oracles/header-contract.ts'
 import { evaluateProtocolStateOracle as rawEvaluateProtocolStateOracle } from './oracles/protocol-state.ts'
 import { evaluateTenancyHandleSquat as rawEvaluateTenancyHandleSquat } from './oracles/tenancy-handle-squat.ts'
@@ -48,12 +50,10 @@ import { classifyTerminalEffect } from './oracles/effect-typing.ts'
 import { evaluateFieldScopeRls } from './oracles/field-scope-rls.ts'
 import { evaluateFlowCanary as rawEvaluateFlowCanary } from './oracles/flow-canary.ts'
 import { evaluateIdentityBindingOracle as rawEvaluateIdentityBindingOracle } from './oracles/identity-binding.ts'
-import { evaluateIntraTenantRbac } from './oracles/intra-tenant-rbac.ts'
 import { evaluateResourceScopedRbac } from './oracles/resource-scoped-rbac.ts'
 import { evaluateSameTenantRefusedThenDone } from './oracles/same-tenant-refused-then-done.ts'
 import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
 import { evaluateSignedUrlUploadPolicy as rawEvaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
-import { evaluateTenancyCanary } from './oracles/tenancy-canary.ts'
 import { evaluateUniversalImpact as rawEvaluateUniversalImpact } from './oracles/universal-impact.ts'
 import { evaluateXffRateLimitBypass as rawEvaluateXffRateLimitBypass } from './oracles/xff-ratelimit-bypass.ts'
 import {
@@ -70,8 +70,15 @@ import {
   type AuthzVerdictCore,
   witnessAuthzVerdict,
   type AuthzFacadeVerdict,
-  type CounterfactualPremiseTelemetry,
 } from './spi.ts'
+import {
+  settleAuthzEffect as rawSettleAuthzEffect,
+  settleWireRbac as rawSettleWireRbac,
+  type AuthzCoreOutcome,
+} from './authz/composite-authz-adapter.ts'
+import type { AuthzEffectInput } from './authz/authz-effect-witness.ts'
+import type { WireRbacInput } from './authz/wire-rbac-core.ts'
+import { evaluateAnonymousPrivateRead } from './oracles/missing-authentication-unauth-read.ts'
 
 export * from './spi.ts'
 export * from './fact-graph/index.ts'
@@ -79,7 +86,6 @@ export * from './oracles/effect-typing.ts'
 export * from './oracles/field-scope-rls.ts'
 export * from './oracles/flow-canary.ts'
 export * from './oracles/identity-binding.ts'
-export * from './oracles/intra-tenant-rbac.ts'
 // Production settles step-up through the witnessed `evaluateProtocolStateOracle` below; this stays the raw oracle.
 export {
   evaluateStepUpFactorBypass,
@@ -121,7 +127,18 @@ export {
   type RefusedThenDoneQuiesce,
 } from './oracles/same-tenant-refused-then-done.ts'
 export * from './oracles/signed-url-upload-policy.ts'
-export * from './oracles/tenancy-canary.ts'
+export {
+  isCanonicalUnfilteredReadSingle,
+  type TenancyCanaryVerdict,
+} from './support/tenancy-verdict.ts'
+export type {
+  HostCanaryMintRecord,
+  IntraTenantRbacExchange,
+  TenancyCanaryEvidence,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+  TenancyCanaryMode,
+} from './support/tenancy-types.ts'
 export * from './oracles/universal-impact.ts'
 export {
   type BrowserCrossOriginReadWitness,
@@ -131,9 +148,15 @@ export {
 export type { BrowserNavCarrier } from './support/redirect-browser-nav.ts'
 export {
   isRevocationKind,
+  mapCredentialAblation,
   REVOCATION_KINDS,
   type RevocationKind,
+  type TemporalCredentialAblation,
 } from './causal/adapters/temporal-revocation-adapter.ts'
+export type {
+  ColdRestartAttestation,
+  TemporalRestartBoundary,
+} from './causal/adapters/temporal-revocation-restart.ts'
 // Production settles conservation through the witnessed `kernel.evaluateUniversalImpact`; this stays the raw oracle.
 export {
   evaluateEconomicConservation,
@@ -174,6 +197,7 @@ export type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapt
 export type { CausalProofResult, CausalRejectCode } from './causal/evaluator.ts'
 export type { VisibilityDenial } from './causal/visibility-denial.ts'
 export { visibilityDenialArms } from './causal/visibility-entitlement.ts'
+export type { CrossAccountEnrollmentInput } from './oracles/cross-account-enrollment.ts'
 export type {
   AntiAbuseExchange,
   AntiAbuseParityInput,
@@ -252,6 +276,13 @@ export const evaluateIdentityBindingOracle = (
     rawEvaluateIdentityBindingOracle(input),
     'kernel.evaluateIdentityBindingOracle',
   )
+export const evaluateCrossAccountEnrollmentOracle = (
+  input: Parameters<typeof rawEvaluateCrossAccountEnrollmentOracle>[0],
+) =>
+  witnessKernelVerdict(
+    rawEvaluateCrossAccountEnrollmentOracle(input),
+    'kernel.evaluateCrossAccountEnrollmentOracle',
+  )
 export const assessMissingAuthenticationDifferential = (
   input: Parameters<typeof rawAssessMissingAuthenticationDifferential>[0],
 ) =>
@@ -259,6 +290,8 @@ export const assessMissingAuthenticationDifferential = (
     rawAssessMissingAuthenticationDifferential(input),
     'kernel.assessMissingAuthenticationDifferential',
   )
+export const settleAuthBypassLedger = (round: Parameters<typeof rawSettleAuthBypassLedger>[0]) =>
+  witnessKernelVerdict(rawSettleAuthBypassLedger(round), 'kernel.settleAuthBypassLedger')
 export const evaluateFlowCanary = (input: Parameters<typeof rawEvaluateFlowCanary>[0]) =>
   witnessKernelVerdict(rawEvaluateFlowCanary(input), 'kernel.evaluateFlowCanary')
 export const evaluateXffRateLimitBypass = (
@@ -324,25 +357,35 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly classifyTerminalEffect: typeof classifyTerminalEffect
   readonly evaluateSignedUrlUploadPolicy: typeof evaluateSignedUrlUploadPolicy
   readonly evaluateXffRateLimitBypass: typeof evaluateXffRateLimitBypass
-  // C111 W1-E: the 6 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
-  readonly evaluateTenancyCanary: AuthzFacade<typeof evaluateTenancyCanary>
-  readonly evaluateIntraTenantRbac: AuthzFacade<typeof evaluateIntraTenantRbac>
+  // C111 W1-E: the 5 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
+  readonly evaluateAnonymousPrivateRead: AuthzFacade<typeof evaluateAnonymousPrivateRead>
   readonly evaluateSelfRoleGrant: AuthzFacade<typeof evaluateSelfRoleGrant>
   readonly evaluateResourceScopedRbac: AuthzFacade<typeof evaluateResourceScopedRbac>
   readonly evaluateSameTenantRefusedThenDone: AuthzFacade<typeof evaluateSameTenantRefusedThenDone>
   readonly evaluateAppStatedLimits: typeof evaluateAppStatedLimits
   readonly evaluateFieldScopeRls: AuthzFacade<typeof evaluateFieldScopeRls>
-  /** Non-minting counterfactual replay of an RBAC input under a substituted premise (telemetry, never a verdict). */
-  readonly replayCounterfactualPremise: (
-    input: Parameters<typeof evaluateIntraTenantRbac>[0],
-  ) => CounterfactualPremiseTelemetry
   readonly evaluateFlowCanary: typeof evaluateFlowCanary
   readonly evaluateIdentityBindingOracle: typeof evaluateIdentityBindingOracle
+  readonly evaluateCrossAccountEnrollmentOracle: typeof evaluateCrossAccountEnrollmentOracle
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
   readonly evaluateCausalProof: CausalProofFacade
+  // The primary AuthZ judges of an attested round; the legacy tenancy bindings above judge every other round.
+  readonly settleAuthzEffect: typeof settleAuthzEffect
+  readonly settleWireRbac: typeof settleWireRbac
 }
 // PPIR W0-B1b: every non-authz confirmation binding above is its witnessed free export (`witnessKernelVerdict`), so a facade
 // confirmation leaves the kernel only as its minted `KernelConfirmedVerdict` witness.
+
+/** An AuthZ core's outcome over one attested round, its confirmation witnessed. */
+export type WitnessedAuthzOutcome = AuthzCoreOutcome<AuthzFacadeVerdict<AuthzVerdictCore>>
+const witnessOutcome = (o: AuthzCoreOutcome, label: string): WitnessedAuthzOutcome =>
+  o.kind === 'judged' ? { kind: o.kind, verdict: witnessAuthzVerdict(o.verdict, label) } : o
+/** The effect and scope cores over one attested round. */
+export const settleAuthzEffect = (input: AuthzEffectInput): WitnessedAuthzOutcome =>
+  witnessOutcome(rawSettleAuthzEffect(input), 'kernel.settleAuthzEffect')
+/** The wire RBAC core over one attested round. */
+export const settleWireRbac = (input: WireRbacInput): WitnessedAuthzOutcome =>
+  witnessOutcome(rawSettleWireRbac(input), 'kernel.settleWireRbac')
 
 /** An authz / RLS oracle function re-typed as its witnessing facade (`witnessAuthzVerdict`). */
 type AuthzFacade<F extends (input: never) => AuthzVerdictCore> = (
@@ -496,10 +539,11 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       assertSynchronousVerdict(classifyTerminalEffect(...args), 'kernel.classifyTerminalEffect'),
     evaluateSignedUrlUploadPolicy,
     evaluateXffRateLimitBypass,
-    evaluateTenancyCanary: (...args: Parameters<typeof evaluateTenancyCanary>) =>
-      witnessAuthzVerdict(evaluateTenancyCanary(...args), 'kernel.evaluateTenancyCanary'),
-    evaluateIntraTenantRbac: (...args: Parameters<typeof evaluateIntraTenantRbac>) =>
-      witnessAuthzVerdict(evaluateIntraTenantRbac(...args), 'kernel.evaluateIntraTenantRbac'),
+    evaluateAnonymousPrivateRead: (...args: Parameters<typeof evaluateAnonymousPrivateRead>) =>
+      witnessAuthzVerdict(
+        evaluateAnonymousPrivateRead(...args),
+        'kernel.evaluateAnonymousPrivateRead',
+      ),
     evaluateSelfRoleGrant: (...args: Parameters<typeof evaluateSelfRoleGrant>) =>
       witnessAuthzVerdict(evaluateSelfRoleGrant(...args), 'kernel.evaluateSelfRoleGrant'),
     evaluateResourceScopedRbac: (...args: Parameters<typeof evaluateResourceScopedRbac>) =>
@@ -514,24 +558,13 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     evaluateAppStatedLimits,
     evaluateFieldScopeRls: (...args: Parameters<typeof evaluateFieldScopeRls>) =>
       witnessAuthzVerdict(evaluateFieldScopeRls(...args), 'kernel.evaluateFieldScopeRls'),
-    // C111 W1-E: the same pure RBAC evaluation, reported as unbranded telemetry (never minted, never confirmed).
-    replayCounterfactualPremise: (
-      input: Parameters<typeof evaluateIntraTenantRbac>[0],
-    ): CounterfactualPremiseTelemetry => {
-      const v = assertSynchronousVerdict(
-        evaluateIntraTenantRbac(input),
-        'kernel.replayCounterfactualPremise',
-      )
-      return Object.freeze({
-        kind: 'counterfactual_premise_replay' as const,
-        wouldConfirm: v.confirmed === true,
-        rejectedBy: v.confirmed ? null : v.rejectedBy,
-      })
-    },
     evaluateFlowCanary,
     evaluateIdentityBindingOracle,
+    evaluateCrossAccountEnrollmentOracle,
     evaluateUniversalImpact,
     evaluateCausalProof,
+    settleAuthzEffect,
+    settleWireRbac,
     resolveTerminalOracle: (id: string): TerminalOracleDescriptor | null =>
       catalog.descriptors.get(id) ?? null,
     listTerminalOracleClasses: (): readonly string[] => catalog.classes,

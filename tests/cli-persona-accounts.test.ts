@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -23,6 +24,8 @@ const load = (rel: string): Promise<any> =>
 const { runCli } = await load('src/cli.mjs')
 const wire = await load('src/wire.mjs')
 const { cmdPersonaAdd } = await load('src/persona.mjs')
+const { storedAdd } = await load('src/persona-add-again.mjs')
+const { checkAddFlags } = await load('src/persona-add-input.mjs')
 const { labProjectName } = await load('src/lab-boot.mjs')
 const { createContext } = await load('src/util.mjs')
 
@@ -84,8 +87,10 @@ async function fakeKovo(t: T) {
   }
   const handlers: Record<string, (data: any) => unknown> = {
     workspaceData: () => ({ recentRuns: [] }),
+    // Kovo has scanned it before: only a first scan asks for its budget.
     projectData: () => ({
       assets: [{ origin: LAB_ORIGIN, thirdParty: false }],
+      runs: [{ id: RUN_ID }],
       personas,
     }),
     createRun: () => ({ id: RUN_ID }),
@@ -211,9 +216,9 @@ function onceEach(out: { stdout: string }) {
   assert.deepEqual(repeatedFacts(JSON.parse(out.stdout)), [], out.stdout)
 }
 
-async function cli(cwd: string, argv: string[]) {
+async function cli(cwd: string, argv: string[], more: Record<string, unknown> = {}) {
   const sink = io(cwd)
-  const code = await runCli(argv, sink.overrides)
+  const code = await runCli(argv, { ...sink.overrides, ...more })
   if (argv.includes('--json')) onceEach(sink.out())
   return { code, ...sink.out() }
 }
@@ -383,7 +388,7 @@ test('persona add without a secret source stops with needs_human and the user co
       },
       noPrompt,
     )
-    assert.equal(r.code, 3, r.stdout)
+    assert.equal(r.code, 0, r.stdout)
     const env = JSON.parse(r.stdout)
     assert.equal(env.status, 'needs_human')
     const command = env.remediation[0].command
@@ -416,6 +421,101 @@ test('persona add without a secret source stops with needs_human and the user co
     )
   }
   assert.equal(fake.calls.filter(c => c.name === 'registerPersona').length, 0)
+})
+
+test('persona add keeps the names of the sign-in fields, and repeats them in the command it prints', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const fields = ['--email-field', 'user[login]', '--password-field', 'secret']
+  const carol = ['--handle', 'carol', '--kind', 'login', '--email', 'carol@app-a.test']
+  const asked = await cli(repo, ['persona', 'add', ...carol, ...fields, ...conn(home, fake.url)])
+  const [byUser, ...byMail] = JSON.parse(asked.stdout).remediation
+  assert.match(byUser.command, / --email-field 'user\[login\]' --password-field secret /)
+  assert.equal(byMail.length, 2)
+  for (const { command } of byMail) {
+    assert.match(command, / --email-field 'user\[login\]' .*--sign-in-via mail-/)
+    assert.doesNotMatch(command, /--password-field/, 'an account that signs in by mail types none')
+  }
+
+  const account = { handle: 'carol', kind: 'login', email: 'carol@app-a.test' }
+  const names = { 'email-field': 'user[login]', 'password-field': 'secret' }
+  const server = { dir: home, url: fake.url, token: TOKEN }
+  const piped = { ...noPrompt, readStdin: async () => ({ kind: 'text', text: SECRET }) }
+  await add(repo, { ...server, ...account, ...names, 'secret-stdin': true }, piped)
+  assert.deepEqual(fake.calls.find(c => c.name === 'registerPersona')?.data.loginConfig, {
+    ...{ adapter: 'browser_session', email: 'carol@app-a.test' },
+    ...{ emailField: 'user[login]', passwordField: 'secret' },
+  })
+
+  const persona = { handle: 'carol', privilege: null, roleLabel: '', verifyPath: null }
+  const login = { email: 'Carol', emailField: 'login', passwordField: 'secret' }
+  assert.equal(
+    storedAdd({ persona: { ...persona, signInWith: 'username' }, login }, 'p-1').join(' '),
+    'persona add --project p-1 --handle carol --kind login --username Carol --email-field login --password-field secret',
+  )
+
+  for (const [flags, why] of [
+    [{ ...account, 'email-field': ' ' }, /--email-field is the `name` attribute/],
+    [{ ...account, 'password-field': 'a\nb' }, /--password-field holds a line break/],
+    [{ ...account, kind: 'cookie', email: undefined, ...names }, /--email-field only applies to/],
+    [{ ...account, 'sign-in-via': 'mail-link', ...names }, /drop --password-field/],
+    [{ handle: 'carol', 'storage-state': 'f.json', ...names }, /--email-field does not apply/],
+  ] as const)
+    assert.throws(() => checkAddFlags(flags), why)
+  assert.equal(checkAddFlags({ 'all-lab-accounts': true, ...names }), 'lab_accounts')
+})
+
+test('persona test: a refused password beside a second form names the command that picks that form', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const JOIN = { emailField: 'email', passwordField: 'password', button: 'Join' }
+  const START = { emailField: 'login', passwordField: null, button: 'Go on' }
+  const refused = (typedInto: object, ...others: object[]) => {
+    fake.handlers.testPersonaAuthAction = () => ({
+      ...{ ok: false, outcome: 'rejected', origin: LAB_ORIGIN, path: null, status: null },
+      authHint: 'Browser login did not complete.',
+      signIn: {
+        ...withCause({ step: 'completion', url: `${LAB_ORIGIN}/login` }),
+        ...{ cause: { kind: 'credentials_refused' }, forms: { typedInto, others } },
+      },
+    })
+  }
+  const tested = async (...handles: string[]) =>
+    JSON.parse((await cli(repo, ['persona', 'test', ...handles, ...conn(home, fake.url)])).stdout)
+  const again = (options: string) =>
+    `kovo persona add --project ${PROJECT_ID} --handle alice --kind login --email alice@app-a.test ${options} ` +
+    '--tenant org-a --privilege member --secret-stdin --json'
+
+  refused(JOIN, START)
+  const env = await tested('alice')
+  assert.deepEqual(env.data.check.signIn.forms, { typedInto: JOIN, others: [START] })
+  const [remove, add, ...more] = env.remediation
+  assert.deepEqual(more, [], 'the account is removed once')
+  assert.match(remove.command, /^kovo persona remove alice /)
+  assert.match(
+    add.message,
+    /^If the secret is right and alice signs in at the form with "login" and the button "Go on"/,
+  )
+  assert.equal(add.command, again('--email-field login'))
+
+  refused(JOIN, { emailField: 'login', passwordField: 'secret', button: null })
+  const both = (await tested('alice')).remediation[1]
+  assert.equal(both.command, again('--email-field login --password-field secret'))
+
+  refused(JOIN, { ...START, emailField: 'email' })
+  const sameName = (await tested('alice')).remediation[1]
+  assert.equal(
+    sameName.command,
+    again("--email-field email --password-field '<name of its password field>'"),
+  )
+  assert.match(sameName.message, /it helps only when that is not "password"/)
+
+  refused(JOIN, { ...JOIN, button: 'Sign in' })
+  const alike = (await tested('alice')).remediation[1]
+  assert.equal(alike.command ?? null, null)
+  assert.match(alike.message, /--login-url <absolute URL of a page that shows only that form>/)
+  refused(JOIN, { emailField: '', passwordField: '', button: 'Sign in' })
+  assert.match((await tested('alice')).remediation[1].message, /signs in at the form without names/)
 })
 
 test('a secret on argv is refused by the parser', async t => {
@@ -579,7 +679,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
       status: typeof signIn.httpStatus === 'number' ? signIn.httpStatus : 0,
       durationMs: 0,
       authHint: `Could not locate an email/username or password input on ${LAB_ORIGIN}/sign-in.`,
-      signIn,
+      signIn: withCause(signIn),
     })
   const none = { identifier: false, password: false, oneTimeCode: false, ssoLink: false }
   fake.handlers.testPersonaAuthAction = failedAt({
@@ -595,10 +695,13 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     step: 'open_sign_in',
     url: `${LAB_ORIGIN}/sign-in`,
     httpStatus: 200,
+    pageLoad: null,
     inputs: none,
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
+    cause: 'no_form',
   })
   assert.equal(env.data.check.httpStatus, 200)
   assert.match(
@@ -648,6 +751,66 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
   )
 })
 
+test('persona test: an accepted password is never said to be refused, and the lab says what its app asked in vain', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const answer = {
+    ...{ responder: 'app', method: 'POST', url: `${LAB_ORIGIN}/api/session`, status: 401 },
+    ...{ codes: [], message: 'This token has no email' },
+  }
+  fake.handlers.testPersonaAuthAction = () => ({
+    ...{ ok: false, outcome: 'failed', origin: LAB_ORIGIN, path: '/', status: 0, durationMs: 0 },
+    authHint: 'Firebase accepted the password, and the app did not finish its sign-in.',
+    signIn: {
+      ...{
+        step: 'completion',
+        url: `${LAB_ORIGIN}/sign-in`,
+        httpStatus: 200,
+        pageLoad: 'finished',
+      },
+      ...{ inputs: null, errorResponses: [answer], blockedRequests: [], providerControl: null },
+      ...{ notRunning: null },
+      cause: {
+        ...{ kind: 'app_did_not_finish', service: 'Firebase', took: 'password', answer },
+        missingHosts: [],
+      },
+    },
+  })
+  const asked: string[] = []
+  const gate = `${JSON.stringify({ kovoEgress: 'blocked', phase: 'runtime', host: 'firestore.googleapis.com', via: 'dns' })}\n`
+  const runner = async (_command: string, args: string[]) => {
+    asked.push(args.join(' '))
+    const stdout = args.includes('logs') ? gate : args.includes('ps') ? 'gate-1\n' : ''
+    return { code: 0, stdout, stderr: '' }
+  }
+  const test = ['persona', 'test', 'alice', ...conn(home, fake.url)]
+  const r = await cli(repo, test, { runner })
+  assert.equal(r.code, 1)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.data.check.signIn.cause, 'app_did_not_finish')
+  assert.match(env.data.message, /Firebase accepted the password/)
+  assert.match(
+    env.data.message,
+    /the app's server asked for firestore\.googleapis\.com, which this/,
+  )
+  assert.doesNotMatch(r.stdout, /refused these credentials|persona remove/)
+  assert.match(env.remediation[0].message, /^Firebase accepted the password, so do not change/)
+  assert.match(
+    env.remediation[1].message,
+    /firestore\.googleapis\.com is the app's database: turn it on in the lab, as "Firestore" in `kovo guide firebase` says/,
+  )
+  assert.ok(asked.some(args => args.includes('logs --since 2026-12-01T00:00:00.000Z gate-1')))
+
+  // Without the gate's log the verdict stands, and says what is missing.
+  const broken = async () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the engine' })
+  const without = JSON.parse((await cli(repo, test, { runner: broken })).stdout)
+  assert.match(
+    without.data.message,
+    /Kovo could not read which outside hosts the app's server asked/,
+  )
+  assert.equal(without.remediation[0].message, env.remediation[0].message)
+})
+
 test("persona test: an identity provider's error answer to the sign-in names its owner's fix, never the secret", async t => {
   const { home, repo } = labRepo(t)
   const fake = await fakeKovo(t)
@@ -660,13 +823,13 @@ test("persona test: an identity provider's error answer to the sign-in names its
     status: 0,
     durationMs: 0,
     authHint: 'Browser login did not complete.',
-    signIn: {
+    signIn: withCause({
       step: 'completion',
       url: `${LAB_ORIGIN}/sign-in`,
       httpStatus: 200,
       inputs: { ...none, identifier: true },
       errorResponses: [errorResponse],
-    },
+    }),
   })
   // Synthetic body words in the shape of an identity provider refusing an outdated client SDK.
   const outdated = {
@@ -756,6 +919,9 @@ test('scan --persona approves the personas at create and scope time and raises t
   assert.equal(env.data.personas.coverage.kind, 'covered')
   assert.deepEqual(env.data.personas.coverage.pairs, ['cross_tenant'])
   assert.match(env.data.message, /signed in as alice, bob/)
+  // An agent shows the user at once that the scan has started.
+  assert.match(env.data.overview, /^Kovo scan [0-9a-f]{8} {2}at work/)
+  assert.equal(env.data.overviewChanged, true)
 })
 
 test('scan with a thin persona set still runs and names the missing pair', async t => {
@@ -813,4 +979,86 @@ test('scan in a lab repo defaults to the lab project and lists its personas for 
   )
   assert.match(env.data.message, /--persona <handle>/)
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, undefined)
+})
+
+test('persona test names the calls of the Auth0 tenant that the lab does not have', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  mkdirSync(join(repo, '.kovo'))
+  const auth0 = {
+    domain: 'app-a.eu.auth0.com',
+    clients: [{ name: 'web', redirectUris: ['/auth/callback'] }],
+  }
+  const accounts = [{ email: 'alice@app-a.test', password: 'lab-alice' }]
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify({ signIn: { auth0, accounts } }))
+  const at = 'kovo-ext: Auth0 stand-in: '
+  const log = [
+    `${at}GET /api/v2/users/auth0%7Calice/organizations is not in the lab (404)`,
+    `${at}GET /api/v2/users/auth0%7Cbob/organizations is not in the lab (404)`,
+    `${at}GET /authorize refused (302 login_required)`,
+  ]
+  let answer = { code: 0, stdout: `${log.join('\n')}\n`, stderr: '' }
+  const asked: string[] = []
+  const runner = async (_cmd: string, args: string[]) => {
+    if (args.includes('logs')) {
+      asked.push(args.join(' '))
+      return answer
+    }
+    return { code: 0, stdout: args.includes('ps') ? 'c-ext\n' : '', stderr: '' }
+  }
+  const test = async () =>
+    JSON.parse(
+      (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)], { runner })).stdout,
+    )
+  const named = await test()
+  assert.equal(named.status, 'ok')
+  assert.deepEqual(named.data.missingTenantCalls, ['GET /api/v2/users/<id>/organizations'])
+  assert.match(named.data.message, /does not have: GET \/api\/v2\/users\/<id>\/organizations\. /)
+  assert.match(asked[0] ?? '', /logs --since 2026-12-01T00:00:00\.000Z c-ext$/)
+
+  answer = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }
+  const unread = await test()
+  assert.match(unread.data.message, /could not read which calls .* \(Cannot connect to the Docker/)
+})
+
+test('persona test says which name a server of the app has to use for another one', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const slug = labProjectName(repo).replace('kovo-lab-', '')
+  const host = `orders.${slug}.localhost`
+  const record = (origin: string) =>
+    writeFileSync(
+      join(home, 'labs', `${labProjectName(repo)}.json`),
+      JSON.stringify({ projectId: PROJECT_ID, origin, hostPorts: [] }),
+    )
+  const failed = `Failed to connect to ${host} port 3000 after 0 ms: Couldn't connect to server\n`
+  let log = { code: 0, stdout: '', stderr: failed }
+  const asked: string[] = []
+  const runner = async (_cmd: string, args: string[]) => {
+    if (args.includes('logs')) {
+      asked.push(args.slice(args.indexOf('logs')).join(' '))
+      return args.at(-1) === 'c-web' ? log : { code: 0, stdout: '', stderr: '' }
+    }
+    const rows = 'c-web web Up 1 minute\nc-orders orders Up 1 minute\nc-ext kovo-ext Up 1 minute\n'
+    return { code: 0, stdout: args.includes('ps') ? rows : '', stderr: '' }
+  }
+  const said = async (): Promise<string> => {
+    const args = ['persona', 'test', 'alice', ...conn(home, fake.url)]
+    const env = JSON.parse((await cli(repo, args, { runner })).stdout)
+    assert.equal(env.status, 'ok')
+    return env.data.message
+  }
+  record(`http://web.${slug}.localhost:3000`)
+  assert.ok((await said()).includes(`write \`http://orders:3000\` instead of \`${host}\``))
+  const since = 'logs --since 2026-12-01T00:00:00.000Z'
+  assert.deepEqual(asked.splice(0).sort(), [`${since} c-orders`, `${since} c-web`])
+  log = { code: 0, stdout: `GET http://${host}:3000/ 200\n`, stderr: '' }
+  assert.doesNotMatch(await said(), /Between containers|could not read/)
+  log = { code: 1, stdout: '', stderr: 'no such container' }
+  assert.match(await said(), /could not read what the app logged meanwhile \(no such container\)/)
+  // A lab without such names is not asked.
+  asked.length = 0
+  record(LAB_ORIGIN)
+  await said()
+  assert.deepEqual(asked, [])
 })

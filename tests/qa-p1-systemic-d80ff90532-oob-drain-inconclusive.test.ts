@@ -6,10 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  drainOobRound,
-  oobRejectCodeOf,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import { oobRejectCodeOf } from '../src/server/verify/coding-prove/oob/round-attestation.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type {
   ProveOobCallback,
@@ -17,9 +14,10 @@ import type {
   ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
+  drainOobRound,
   openOobDrainWindow,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/round-drain.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,

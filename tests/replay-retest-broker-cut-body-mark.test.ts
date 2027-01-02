@@ -35,14 +35,15 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 const CUT_BYTES = defaultMaxBodyBytes + 1
 const WHOLE_BYTES = 4 * 1024
 
 /** The script reports what its response view says about the cut through a follow-up hop the target observes. */
 const SCRIPT = `
-const r = (await kovo.diff({ probe: () => kovo.http('alice', '/report') })).probe
-kovo.bind({ benignControl: await kovo.http('alice', r.bodyTruncated ? '/signal/cut' : '/signal/whole') })
+const r = (await kovo.probe(() => kovo.user('alice').fetch('/report'))).probe
+await kovo.control('benignControl', () => kovo.user('alice').fetch(r.bodyTruncated ? '/signal/cut' : '/signal/whole'))
 `
 
 async function reportTarget(t: test.TestContext, size: number) {
@@ -113,7 +114,7 @@ async function retestOver(t: test.TestContext, size: number) {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, projectId } = await setupApprovedRun(storage, {
     seeds: [target.origin],
     environment: 'local-lab',
   })
@@ -138,6 +139,7 @@ async function retestOver(t: test.TestContext, size: number) {
     storage,
     runId,
     findingId,
+    reposDir: projectReposDir(storage.directory, projectId),
   }
   const out = await retestPersistedProveArtifact(params)
   assert.ok(out, 'artifact loaded')

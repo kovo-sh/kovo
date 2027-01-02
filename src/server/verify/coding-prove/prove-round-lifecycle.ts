@@ -11,7 +11,12 @@
  * post-`await` script loop is terminated at the deadline, never freezing the host) and is paused while the
  * round queues behind a foreign origin quiesce hold.
  */
-import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
+import type { HostHopCarrier } from './prove-host-hop.ts'
+import {
+  roundProbeAnchorOf,
+  sentInScriptPhase,
+  type RoundProbeSource,
+} from './prove-round-probe.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from 'node:vm'
@@ -33,6 +38,9 @@ import {
 } from './prove-settle-poll.ts'
 import type { SettlementClock } from './prove-settlement-clock.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf, variantIdentityOf } from './prove-request-targets.ts'
+import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import type { RealmCallOutcome, VmRejectionScope } from './vm-rejection-scope.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
@@ -305,18 +313,43 @@ export async function runAfterEachCleanup(
   if (!outcome.ok) warn({ kind: 'threw', name: outcome.name, message: outcome.message })
 }
 
+/** How far a script cleanup got when the cleanup phase ended without it. */
+export type CleanupProgress = Extract<ProofCleanupWarning, { kind: 'abandoned' }>['progress']
+
+/**
+ * A script's `afterEach` cleanup in `RoundState.deferred`; every untagged entry there is the host's own teardown.
+ * `abandoned` records that the phase ended before it finished.
+ */
+type ScriptCleanup = (() => unknown) & { readonly abandoned: (progress: CleanupProgress) => void }
+
+/** Tag `run` as a script cleanup, so a race twin's re-run and the phase end can tell it from host teardown. */
+export const scriptCleanupOf = (
+  run: () => unknown,
+  abandoned: (progress: CleanupProgress) => void,
+): ScriptCleanup => Object.assign(run, { abandoned })
+
+export const isScriptCleanup = (fn: () => unknown): fn is ScriptCleanup => 'abandoned' in fn
+
 /** The host-recorded exchange fields {@link postProbeMutationOf} reads. */
-interface ProbeOrderedExchange {
-  readonly exchangeId: string
-  readonly seq: number
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly actorPersona: string
-  readonly roleTag?: string
-  /** The recorded response status (`0` / non-HTTP: no refusal attested, judged fail-closed). */
-  readonly status: number
-}
+type ProbeOrderedExchange = Pick<
+  RecordedProveExchange,
+  | 'exchangeId'
+  | 'seq'
+  | 'origin'
+  | 'method'
+  | 'path'
+  | 'pathAndQuery'
+  | 'query'
+  | 'rawRequestUrl'
+  | 'requestHeaders'
+  | 'requestBody'
+  | 'requestJson'
+  | 'actorPersona'
+  | 'roleTag'
+  // The recorded response status (`0` / non-HTTP: no refusal attested, judged fail-closed).
+  | 'status'
+> &
+  HostHopCarrier
 
 /**
  * Explicit server refusals of a write (unauthenticated / forbidden / not found): the request was rejected, so it never
@@ -347,6 +380,40 @@ function lenientPathOf(path: string): string | null {
   return segments.join('/')
 }
 
+/** The one server-owned call a multiplexed request names (`null`: REST, a batch, a body read in part, a GraphQL name). */
+function multiplexedCallOf(e: ProbeOrderedExchange): string | null {
+  const { transport, fidelity, isBatch } = decodedRequestOf(e)
+  const serverNamed = transport === 'next-action' || transport === 'trpc' || transport === 'jsonrpc'
+  return serverNamed && fidelity.kind === 'exact' && isBatch !== true
+    ? proveOperationKeyOf(e)
+    : null
+}
+
+/**
+ * The two parameters whose differing values this guard takes as two handlers. It has no declaration to ask, and any other
+ * pair may be an option of one handler (`?format=json`): widening this lets a restoring write through, a false positive.
+ */
+const namesHandler = (name: string): boolean => name === 'action' || name === 'command'
+
+/**
+ * Whether two requests to one route provably reach different handlers: they name different server-owned calls of a
+ * multiplexed endpoint ({@link multiplexedCallOf}), or every action parameter both queries send names another action
+ * (`POST /index.php?action=save` / `?action=notify`, `variantIdentityOf`: an id-shaped value is never an action). Any
+ * other parameter may be an option of one handler (`?format=json`), so it proves nothing; neither does an action only one
+ * of them sends, nor an operation name the client made up (fail closed).
+ */
+function dispatchesApart(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): boolean {
+  const [call, probed] = [multiplexedCallOf(e), multiplexedCallOf(probe)]
+  if (call !== null && probed !== null && call !== probed) return true
+  const actions = new URLSearchParams(variantIdentityOf(probe).dispatch)
+  const shared = [...new URLSearchParams(variantIdentityOf(e).dispatch)].filter(
+    ([name]) => namesHandler(name) && actions.has(name),
+  )
+  return (
+    shared.length > 0 && shared.every(([name, action]) => !actions.getAll(name).includes(action))
+  )
+}
+
 /** A refused (401 / 403 / 404) write to a concrete path provably distinct from the probed one: it restored nothing. */
 function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): boolean {
   if (!REFUSED_WRITE_STATUSES.has(e.status)) return false
@@ -363,12 +430,14 @@ function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExcha
  * script's recorded readback and host settlement, so settlement would read the restored state instead of the probe's
  * effect; the round fails closed (`post_probe_mutation_before_settlement`) and the restore belongs in `afterEach(fn)`,
  * which runs after settlement. Never judged (left to the paths that already own them): tagged exchanges (declared
- * evidence roles); an untagged write still inside the tagged readback window (the kernel's window-mutation veto,
- * `intervening_mutation`); and an unauthenticated-persona request (no custody to restore with: the host's anonymous
- * control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
+ * evidence roles); a request the host's own settlement sent, its decoy read included (`sentInScriptPhase`); an untagged
+ * write still inside the tagged readback window (the kernel's window-mutation veto, `intervening_mutation`); and an
+ * unauthenticated-persona request (no custody to restore with: the host's anonymous control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
  * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`). An explicitly
  * refused (401 / 403 / 404) write to a sibling's different concrete path is exempt (an exploratory write the server
- * rejected restores nothing); a same-path write, or any other status, stays fail-closed. A round that tagged several
+ * rejected restores nothing), and so is a write that provably reaches another handler of a front controller or a
+ * multiplexed endpoint ({@link dispatchesApart}: as a write to another REST route is); a same-path write, or any other
+ * status, stays fail-closed. A round that tagged several
  * probes is judged against every one of them.
  */
 export function postProbeMutationOf<E extends ProbeOrderedExchange>(
@@ -382,14 +451,17 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   // An adjudicated slot is declared evidence exactly like a tagged one (the settlement bound it).
   const evidence = (e: E): boolean =>
     e.roleTag !== undefined || (anchor.kind === 'adjudicated' && anchor.slots.has(e.exchangeId))
+  const sentByHost = (e: E): boolean =>
+    anchor.kind === 'adjudicated' && !sentInScriptPhase(anchor.scriptPhase, e)
   const lastTaggedSeq = Math.max(...[...probes, ...exchanges.filter(evidence)].map(e => e.seq))
   const restores = (e: E) => (probe: E) =>
     e.origin === probe.origin &&
     normalizePathTemplate(e.path) === normalizePathTemplate(probe.path) &&
-    !isRefusedSiblingWrite(e, probe)
+    !isRefusedSiblingWrite(e, probe) &&
+    !dispatchesApart(e, probe)
   for (const e of exchanges) {
     if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
-    if (isUnauthenticatedPersonaId(e.actorPersona)) continue
+    if (sentByHost(e) || isUnauthenticatedPersonaId(e.actorPersona)) continue
     if (probes.some(restores(e))) return e
   }
   return null
@@ -446,8 +518,9 @@ async function runOneCleanup(
  * so its code runs only inside a realm drain bounded by that clock.
  *
  * A cleanup still pending at phase end (awaiting a parked halted `kovo.*` call, or a promise nothing can settle) is
- * abandoned, never awaited: every remaining entry — the round's host teardown (sockets, jars, mint registries) was
- * registered first, so it runs last — still runs, under the aborted signal, so its `kovo.*` calls park off the wire.
+ * abandoned, never awaited. Before this returns, each script cleanup that did not finish has recorded an `abandoned`
+ * warning, so the round's warnings are complete when its caller reads them. A script cleanup not yet started never
+ * runs (its `kovo.*` calls could only park); every remaining host teardown (sockets, jars, mint registries) still does.
  */
 export async function runDeferredCleanups(
   deferred: readonly (() => unknown)[],
@@ -473,7 +546,10 @@ export async function runDeferredCleanups(
   try {
     for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
       const settled = runOneCleanup(next, cleanupAbort.signal, onCounter)
-      if ((await Promise.race([settled, phaseEnded])) === 'phase_ended') break
+      if ((await Promise.race([settled, phaseEnded])) === 'phase_ended') {
+        if (isScriptCleanup(next)) next.abandoned('in_flight')
+        break
+      }
     }
   } finally {
     driven.clock.end()
@@ -481,7 +557,10 @@ export async function runDeferredCleanups(
   }
   if (pending.length === 0) return
   onCounter?.('coding_prove.deferred_cleanup_after_phase', pending.length)
-  for (const cleanup of pending) void runOneCleanup(cleanup, cleanupAbort.signal, onCounter)
+  for (const cleanup of pending) {
+    if (isScriptCleanup(cleanup)) cleanup.abandoned('not_started')
+    else void runOneCleanup(cleanup, cleanupAbort.signal, onCounter)
+  }
 }
 
 /** Stop accepting host calls and wait (bounded by `graceMs`) for in-flight ones before lease release. */

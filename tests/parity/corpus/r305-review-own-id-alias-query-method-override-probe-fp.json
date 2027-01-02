@@ -5,9 +5,9 @@
   "description": "R3-05 independent review near-miss pin for GEN10-W2-OWN-ID-ALIAS-REPLAY-SAFE-PROBE (query-carried verb override). The owner's create answers a complete record {id, slug: <s>, title: <canary>} with <s> first-sighted as the owner's server mint; the tenant-B probe is a GET on the alias address whose query carries a framework verb-override parameter naming a state-changing verb, and returns that record, followed by an anonymous 401 and a tenant-C post-probe 404 on the identical overridden address. The wire method reads as a replay-safe read, but the effective verb is unknowable, so the probe may itself have consumed the alias and the post-probe third-tenant 404 is no B10a audience witness: withOwnIdAlias refuses the alias (isMethodOverridden covers the query plane, not only the header plane), the slug stays a victim-issued handle and the probe never binds.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -3,6 +3,7 @@
  * proof-round or direct-send hop already saw is one lead and one fact of the next round there, each once. The hops alone
  * post nothing (a proof's own controls are no new work). Hermetic, `$0`, < 5s.
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,10 +14,7 @@ import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-h
 import { renderRouteLedgerDiff } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  renderWireAnomaly,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 
 const TARGET = 'http://app-a.test'
@@ -61,7 +59,10 @@ function harness(t: TestContext) {
   const explore = (roundId: string, sends: readonly Send[]) => {
     const exchanges = sends.map(s => {
       const { exchangeId, persona, status, method } = hop(s, { round: 0 })
-      const body = { bytes: 2, preview: '{}', bodyDigest: `sha256:${exchangeId}` }
+      const body = {
+        ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${exchangeId}` },
+        universe: { kind: 'canonical' as const },
+      }
       return { exchangeId, persona, status, method, path: PATH, ...body, foreignCanaryHits: [] }
     })
     return adapter.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane })
@@ -88,7 +89,7 @@ describe('an enforcing split a non-explore hop saw first', () => {
         posted.map(a => [a.kind, a.route, a.exchangeIds]),
         [['principal_split', OP, ['x1', 'x2']]],
       )
-      assert.match(renderWireAnomaly(posted[0]!), /replays it with --from w1:r1$/)
+      assert.deepEqual(posted[0]!.origin, { kind: 'round', workerId: 'w1', roundId: 'r1' })
       assert.deepEqual(explore('r2', sends).facts, [])
       assert.equal(posted.length, 1)
     })
@@ -136,8 +137,8 @@ describe('an enforcing split a non-explore hop saw first', () => {
     const { adapter, posted, hop, explore } = harness(t)
     adapter.settleProve(
       proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: OP },
-        { confirmed: true, receiptId: 'rc-1', probeOrigin: TARGET },
+        { oracle: 'cross_tenant_read' },
+        { ...confirmedOn(OP), probeOrigin: TARGET },
       ),
     )
     hop(['admin', 200], PROOF)

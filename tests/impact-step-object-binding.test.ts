@@ -589,9 +589,8 @@ describe('post-mutation readback must be bound to the terminal object', () => {
     })
     const rb = (id: string, json: unknown = { id, state: 'done' }) =>
       entry('rb', 200, {
-        method: 'POST',
-        pathAndQuery: '/api/v1/records',
-        requestJson: { op: 'get', id },
+        method: 'GET',
+        pathAndQuery: `/api/v1/records?op=get&id=${id}`,
         body: JSON.stringify(json),
         json,
       })

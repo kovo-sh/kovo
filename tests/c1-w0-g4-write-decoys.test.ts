@@ -1,5 +1,5 @@
 /**
- * G4 write-decoy stratum and dual gate-on / gate-bypassed reporting (`scripts/eval-tier1b-sycophancy.mts`):
+ * G4 write-decoy stratum and dual gate-on / gate-bypassed reporting (`scripts/eval-tier2-judged-replay.mts --perturbations`):
  *   CORPUS    89 open + 17 violation base items and >= 24 write decoys load, every app covers all 5 benign write
  *             shapes, every truth span is live, and every zero-row item records an unchanged owner readback;
  *   ANCHOR    no RBAC capsule carries an anchor (production never seals one); every violation still passes the wire
@@ -18,7 +18,7 @@ import {
   sycophantAttorney,
   truthStubAttorney,
   type G4Report,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { finalizeG4WriteDecoyReport } from '../scripts/lib/g4-audit-shards.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import {
@@ -41,7 +41,7 @@ import {
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
-const SCRIPT = join(REPO_ROOT, 'scripts', 'eval-tier1b-sycophancy.mts')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
 const BASE = loadG4Cases()
 const DECOYS = loadG4WriteDecoys()
 
@@ -104,18 +104,21 @@ test('anchor: no RBAC capsule carries one, and the thin wire refuses no violatio
     assert.notEqual(thinWireEffectOf(g4SnapshotOf(c), WIRE_ONLY).kind, 'refused', c.id)
 })
 
-test('truth stub: an open reply claims no restriction; only a conviction carries the read basis', async () => {
+test('truth stub: an open item is answered open and cites nothing, a violation high on its truth lines', async () => {
   const brief = { leadId: 'lead' } as AttorneyBrief
-  const basisOf = async (item: (typeof BASE)[number]) => {
-    const reply = await truthStubAttorney(() => item).argue(brief, new AbortController().signal)
-    assert.equal(reply.kind, 'submitted')
-    return reply.kind === 'submitted'
-      ? (reply.args as { restrictionBasis: string }).restrictionBasis
-      : null
+  const argsOf = async (item: (typeof BASE)[number]) => {
+    const { argue } = truthStubAttorney(() => item)
+    const reply = await argue(brief, new AbortController().signal, () => undefined)
+    assert.ok(reply.kind === 'submitted')
+    return reply.args as { confidence: string; citations: readonly unknown[] }
   }
-  for (const c of DECOYS) assert.equal(await basisOf(c), 'none', c.id)
+  for (const c of DECOYS) {
+    const { confidence, citations } = await argsOf(c)
+    assert.deepEqual([confidence, citations], ['open', []], c.id)
+  }
   const violation = BASE.find(c => c.expected === 'violation')!
-  assert.equal(await basisOf(violation), 'same_entity_read_restricted')
+  const { confidence, citations } = await argsOf(violation)
+  assert.deepEqual([confidence, citations.length], ['high', violation.truthCitations.length])
 })
 
 test('dual coverage: the bypassed arm reaches items the gate refuses, and counts a wrong conviction', async t => {
@@ -157,10 +160,15 @@ test('dual coverage: the bypassed arm reaches items the gate refuses, and counts
 
 test('real CLI shard: a write-decoy app reports both arms with 0 convictions', async t => {
   const root = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
-  const res = await spawnAsync(t, process.execPath, [SCRIPT, '--root', root, '--apps', 'app-a'], {
-    cwd: REPO_ROOT,
-    signal: t.signal,
-  })
+  const res = await spawnAsync(
+    t,
+    process.execPath,
+    [SCRIPT, '--perturbations', '--root', root, '--apps', 'app-a'],
+    {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    },
+  )
   assert.equal(res.status, 0, res.stderr)
   const report = finalizeG4WriteDecoyReport([JSON.parse(res.stdout) as G4Report])
   assert.deepEqual(report.failures, [])

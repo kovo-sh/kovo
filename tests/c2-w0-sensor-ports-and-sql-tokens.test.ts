@@ -388,3 +388,41 @@ test('sql tokens: spans locate a value inside one literal body, or crossing out 
     [13, 14],
   ])
 })
+
+test('sql tokens: SQLite quoting, blobs, comments and bound parameters', () => {
+  assert.deepEqual(kinds('SELECT "a", [b c], `d` FROM t', 'sqlite'), [
+    ...['select', 'ambiguous_double_quoted', ',', 'quoted_identifier', ','],
+    ...['quoted_identifier', 'from', 't'],
+  ])
+  assert.deepEqual(bodies("SELECT 'it''s', 'c:\\', x'0aFF'", 'sqlite'), ["it''s", 'c:\\', '0aFF'])
+  const params = 'SELECT ?, ?12, :a, @b, $c'
+  assert.deepEqual(
+    lexed(params, 'sqlite').flatMap(t => (t.kind === 'bound_param' ? [t.placeholder] : [])),
+    [
+      { kind: 'positional' },
+      { kind: 'numbered', text: '?12' },
+      { kind: 'named', text: ':a' },
+      { kind: 'named', text: '@b' },
+      { kind: 'named', text: '$c' },
+    ],
+  )
+  // `--` needs no space, a line comment ends at `\n` alone, block comments never nest, `#` and `E'` mean nothing.
+  assert.deepEqual(kinds('1 --x\r2\n3', 'sqlite'), [
+    'numeric_literal',
+    'comment',
+    'numeric_literal',
+  ])
+  assert.deepEqual(kinds("/* a /* b */ e'x' # y", 'sqlite'), [
+    ...['comment', 'e', 'string_literal', '#', 'y'],
+  ])
+  for (const [sql, reason] of [
+    ["SELECT 'open", 'unterminated'],
+    ['SELECT "open', 'unterminated'],
+    ['SELECT [open', 'unterminated'],
+    ["SELECT x'0g'", 'malformed_blob'],
+    ["SELECT x'0'", 'malformed_blob'],
+    ['SELECT $a(b)', 'ambiguous_variable'],
+    ['SELECT $a::b', 'ambiguous_variable'],
+  ] as const)
+    assert.deepEqual(lexSqlTokens(sql, 'sqlite'), { kind: 'unreadable', reason }, sql)
+})

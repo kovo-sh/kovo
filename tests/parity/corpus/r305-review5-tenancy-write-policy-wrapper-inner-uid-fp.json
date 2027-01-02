@@ -5,9 +5,10 @@
   "description": "R3-05 fifth review of the JUDGE-C-PUBLIC write-mode wiring. Same shape as the review-4 pin, except the nested item record names its id with a key outside the recognised id keys (`uid`). The `edit_policy` wrapper owns the item id (`item_id`), states that everyone may edit the item (`public: true`), and holds the record under `item`. The id-key resolver therefore picks the wrapper id, and the wrapper is the only recognised owner on the canary path, but the wrapper does not itself hold the canary: it is a write-permission object, not the victim record. Any signed-in user may legitimately write this item, so the overwrite is open collaboration, not a cross-tenant write. The write-mode read-audience strip must only touch the object that both holds the canary and owns the victim id. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

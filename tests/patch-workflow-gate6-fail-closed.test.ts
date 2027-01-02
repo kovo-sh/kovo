@@ -8,14 +8,14 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant } from '../src/server/boundary/transport/broker.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-patch-author.ts'
 import '../src/server/remediation/patch-workflow.ts'
 import {
@@ -29,6 +29,7 @@ import type {
 } from '../src/server/remediation/patch-workflow-types.ts'
 import { replaySpecs } from '../src/server/storage/schema.ts'
 import type { Store } from '../src/server/store.ts'
+import { failFs } from './helpers/fs-fault.ts'
 import {
   BOOT_CONTAINER,
   startScriptedPatchLab,
@@ -101,13 +102,11 @@ function storeRun(t: Cleanup, origin: string) {
     requestId: randomUUID(),
     name: 'Gate-6 fail-closed',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const run = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Gate-6 fail-closed rollback',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,
@@ -172,6 +171,7 @@ async function labTrial(
       }
     }),
     grant: grant(lab.origin),
+    signal: new AbortController().signal,
     storage,
   } as PatchLabRetestContext
   const events = () => storage.eventsAfter(run.id, 0, 10_000).map(e => e.kind)
@@ -313,4 +313,36 @@ test('rollback desync withholds and quarantines the patched lab target', async t
     st.dynamicRetestSummary ?? 'no Gate-6 summary',
   )
   assert.equal(liveGuard(lab), VULN)
+})
+
+/** The inverse swap leaves the live guard changed; reads of the guard then fail `failures` times with `EMFILE`. */
+async function driftedRollback(t: Cleanup, failures: number) {
+  const { lab, lr } = await labTrial(t)
+  let left = 0
+  lab.onContainerRemoved(container => {
+    if (lab.launched.length !== 2 || container !== lab.launched[0]) return
+    writeFileSync(join(lab.liveDir, 'src/guard.ts'), `${VULN}// drifted\n`)
+    left = failures
+  })
+  using _ = failFs('openSync', 'EMFILE', path => path.endsWith('src/guard.ts') && left-- > 0)
+  return { lab, lr, st: await trial(lr) }
+}
+
+test('a rollback whose files cannot be read is not clean: the snapshot is restored', async t => {
+  // 0: both sides read and differ. 2: the live file and its backup both fail to read once.
+  for (const failures of [0, 2]) {
+    const { lab, lr, st } = await driftedRollback(t, failures)
+    assert.equal(liveGuard(lab), VULN, `${failures} failed reads: the drift is rolled back`)
+    assert.equal(lab.launched.length, 3, 'forward swap, inverse swap, identity rebuild')
+    assert.notEqual(st.reasonCode, 'rollback_desync')
+    assert.ok(lab.runner.getTarget(lr.runId), 'the restored lab stays active')
+  }
+})
+
+test('a rollback whose files stay unreadable quarantines the lab', async t => {
+  const { lab, lr, st } = await driftedRollback(t, Number.POSITIVE_INFINITY)
+  assert.equal(st.finalStatus, 'withheld')
+  assert.equal(st.reasonCode, 'rollback_desync')
+  assert.equal(lab.runner.getTarget(lr.runId), undefined)
+  assert.equal(lab.isServing(), false)
 })

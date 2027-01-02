@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting FP pin for QA c60-2ad13e4832 (part 1): the renamed last-wins parsers jsonText / parseJsonBody (victim-setup-idor-response) and parseJsonPayload (v8-family-evidence, hydrate-2 / hydrate-4) are deleted or re-sealed onto readBodyJson, so a response body that repeats a key ({\"id\":...,\"plan\":\"team\",\"plan\":\"enterprise\"}) is unread: never the last-wins plan, never substantive read data, a denial to every crediting victim-setup check, an unseen remainder to every provenance walk, no payload to hydration and no read transfer leg. The probe here is that repeated-key body. Per-site pins and readable noisy-TP twins: tests/qa-c60-rdk-r4a-cutmark-xssi-recall.test.ts. The fact-graph builder parseJsonSafe stays a follow-up (its re-pin moves three hard-fenced pin signatures). The top-level proof receipt stays the rejected unauthenticated-baseline shape of its c63-w1d template.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor-response.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/v8-family-evidence.ts",
       "src/server/kernel/support/hydrate-2.ts",
       "src/server/kernel/support/hydrate-4.ts"

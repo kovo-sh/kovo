@@ -10,6 +10,7 @@ import { connect as tlsConnect } from 'node:tls'
 import type { ConnectionOptions as TlsConnectionOptions, TLSSocket } from 'node:tls'
 import { parseStatusLine } from '../../core/http/field-syntax.ts'
 import { ipRangeOf, stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { isMetadataOrLinkLocalAddress } from './gateway-address.ts'
 import { bindEgressKillSwitchSignal, killSwitchAwareEgressError } from './gateway-headers.ts'
@@ -157,40 +158,45 @@ export async function withEgressFloor<T>(
 // Sockets, tunnels and TLS
 // ---------------------------------------------------------------------------
 
+/** What the next read of a `SocketReader` can expect of its socket. A failure stays: a cut stream is no clean end. */
+type ReaderPhase =
+  | { readonly kind: 'open' }
+  | {
+      readonly kind: 'waiting'
+      readonly resolve: () => void
+      readonly signal: AbortSignal
+      readonly onAbort: () => void
+    }
+  | { readonly kind: 'ended' }
+  | { readonly kind: 'failed'; readonly error: Error }
+// Shared, so that a chunk or an end allocates no phase.
+const OPEN: ReaderPhase = { kind: 'open' }
+const ENDED: ReaderPhase = { kind: 'ended' }
+
 /** Buffered reads of a proxy or upgrade handshake, then a clean hand-off of the socket to its next consumer. */
 export class SocketReader {
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
-  private pending: (() => void) | undefined
-  private ended = false
-  private error: Error | undefined
+  private phase: ReaderPhase = OPEN
   private readonly socket: NetSocket
   private readonly onData = (chunk: Buffer): void => {
     this.buffer = Buffer.concat([this.buffer, chunk])
-    this.pending?.()
+    if (this.phase.kind === 'waiting') this.enter(OPEN)
+  }
+  private readonly onEnd = (): void => {
+    if (this.phase.kind !== 'failed') this.enter(ENDED)
   }
 
   constructor(socket: NetSocket) {
     this.socket = socket
     socket.on('data', this.onData)
-    socket.once('end', () => {
-      this.ended = true
-      this.pending?.()
-    })
-    socket.once('close', () => {
-      this.ended = true
-      this.pending?.()
-    })
-    socket.once('error', err => {
-      this.error = err
-      this.pending?.()
-    })
+    socket.once('end', this.onEnd)
+    socket.once('close', this.onEnd)
+    socket.once('error', error => this.enter({ kind: 'failed', error }))
   }
 
   async readExactly(count: number, signal: AbortSignal): Promise<Buffer> {
     while (this.buffer.length < count) {
-      this.throwIfFailed(signal)
-      if (this.ended) throw new Error('proxy closed the connection during handshake')
-      await this.wait(signal)
+      await this.waitForMore(signal)
     }
     const out = this.buffer.subarray(0, count)
     this.buffer = this.buffer.subarray(count)
@@ -206,9 +212,7 @@ export class SocketReader {
         return out
       }
       if (this.buffer.length > maxBytes) throw new Error('proxy handshake response too large')
-      this.throwIfFailed(signal)
-      if (this.ended) throw new Error('proxy closed the connection during handshake')
-      await this.wait(signal)
+      await this.waitForMore(signal)
     }
   }
 
@@ -226,28 +230,38 @@ export class SocketReader {
     return out
   }
 
-  private throwIfFailed(signal: AbortSignal): void {
-    if (signal.aborted) throw wireAbortReason(signal, 'connect')
-    if (this.error) throw this.error
+  /** Take the next phase, and wake the read that waited in the last one. */
+  private enter(next: ReaderPhase): void {
+    const last = this.phase
+    this.phase = next
+    if (last.kind !== 'waiting') return
+    last.signal.removeEventListener('abort', last.onAbort)
+    last.resolve()
   }
 
-  private wait(signal: AbortSignal): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const cleanup = () => {
-        signal.removeEventListener('abort', onAbort)
-        if (this.pending === wake) this.pending = undefined
-      }
-      const wake = () => {
-        cleanup()
-        resolve()
-      }
-      const onAbort = () => {
-        cleanup()
-        reject(wireAbortReason(signal, 'connect'))
-      }
-      this.pending = wake
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
+  /** Resolves on the next socket event; throws when the stream or the caller is already done. */
+  private waitForMore(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) throw wireAbortReason(signal, 'connect')
+    const phase = this.phase
+    switch (phase.kind) {
+      case 'failed':
+        throw phase.error
+      case 'ended':
+        throw new Error('proxy closed the connection during handshake')
+      case 'open':
+      case 'waiting':
+        return new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            if (this.phase === waiting) this.phase = OPEN
+            reject(wireAbortReason(signal, 'connect'))
+          }
+          const waiting: ReaderPhase = { kind: 'waiting', resolve, signal, onAbort }
+          this.phase = waiting
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
+      default:
+        return assertNever(phase)
+    }
   }
 }
 

@@ -5,7 +5,8 @@
   "description": "VOBM-A clean twin (FP pin d): a same-tenant peer writes a mutation canary to the owner note through a query-carried id (`/notes/update?id=4217`) and the owner after-read shows it, but no `403` / `404` owner-exclusive denial of the note page was recorded (a team-shared note is legitimately writable), so it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

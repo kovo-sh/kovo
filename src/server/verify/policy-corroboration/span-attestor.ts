@@ -5,8 +5,8 @@
  * mid-call) can therefore never verify a citation: only source that existed at intake does.
  *
  * - `path` is a repo-relative POSIX path, jailed lexically (no absolute path, `..` segment, backslash, NUL, or secret
- *   workspace file) and then required to be a regular-file blob in the intake tree (`git ls-tree`: symlinks, gitlinks
- *   and trees fail closed).
+ *   workspace file) and then required to be a regular-file blob in the intake tree (`git ls-tree`: symlinks and
+ *   trees fail closed, and a path in a submodule with no files at intake is rejected as `unmaterialized_gitlink`).
  * - At least one non-blank cited line must be executable under the injected `SourceLiveness` grammar (the app layer
  *   wires the universal lexical grammar, `lexical-liveness.ts`); inline or leading comments inside a
  *   live block are allowed, while a pure comment, blank, docstring-interior or prose-document span fails closed as
@@ -15,13 +15,15 @@
  *   `startLine..endLine` (1-based, inclusive) joined with `\n`.
  * - `maskedSpanText` is a verified span with every comment and docstring masked: the only form a second model
  *   conversation reads (`span-claim-check.ts`), so prose in the cited source never argues to that check.
+ * - `verifyPolicyDisclaimerSpans` resolves the opposite kind of span the same way: lines of a committed document that holds
+ *   no executable source at all. The host judges bytes only, never a file name.
  * - A committed blob is read from git once per pin (`blobsOfPin`); every citation is still checked in full.
  * - The pin itself (a clean checkout's `HEAD`, or a sealed snapshot of any other tree) is `intake-pin.ts`.
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
-import { gitRun, type PinnedRepo } from './intake-pin.ts'
+import { gitRun, pinnedEntryAt, type PinnedEntry, type PinnedRepo } from './intake-pin.ts'
 
 export {
   pinRepoIntake,
@@ -45,8 +47,8 @@ export interface SourceLiveness {
   readonly liveLines: (path: string, text: string) => readonly boolean[]
   /**
    * Each line's executable text; a line that lost comment or docstring text ends with `MASKED_SOURCE_MARK`, and a shown
-   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK`. A line of a multi-line string literal inside an expression is
-   * shown whole and carries `STRING_LITERAL_MARK`.
+   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK` (in Rust it is plain code, untagged). A line of a multi-line
+   * string literal inside an expression is shown whole and carries `STRING_LITERAL_MARK`.
    */
   readonly maskedLines: (path: string, text: string) => readonly string[]
 }
@@ -73,16 +75,29 @@ export interface CitedSpan {
 export type SpanRejectReason =
   | 'path_escape'
   | 'not_a_committed_file'
+  | 'unmaterialized_gitlink'
   | 'blob_over_ceiling'
   | 'line_range'
   | 'prose_only'
 
 export type SpanVerification =
-  | { readonly kind: 'verified'; readonly span: CitedSpan }
+  | {
+      readonly kind: 'verified'
+      readonly span: CitedSpan
+      /** The span's lines without comments, docstrings or any host mark: what the cited code itself says. */
+      readonly executableText: string
+    }
   | {
       readonly kind: 'rejected'
       readonly citation: SpanCitation
-      readonly reason: Exclude<SpanRejectReason, 'line_range'>
+      readonly reason: Exclude<SpanRejectReason, 'line_range' | 'unmaterialized_gitlink'>
+    }
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: 'unmaterialized_gitlink'
+      /** The submodule that covers the cited path. */
+      readonly gitlinkPath: string
     }
   | {
       readonly kind: 'rejected'
@@ -92,7 +107,48 @@ export type SpanVerification =
       readonly fileLineCount: number
     }
 
-type RejectedSpan = Extract<SpanVerification, { kind: 'rejected' }>
+/** Why cited lines are no committed policy text. */
+export type PolicySpanRejectReason =
+  | Exclude<SpanRejectReason, 'prose_only'>
+  | 'binary_blob'
+  | 'blank_only'
+  | 'contains_executable_code'
+
+/** Verbatim committed document lines, pinned to the intake commit. Untrusted text: it never proves what it says. */
+export interface VerifiedPolicyDisclaimerSpan {
+  readonly spanId: string
+  readonly path: RepoRelativePath
+  readonly startLine: number
+  readonly endLine: number
+  readonly commitSha: string
+  readonly fileSha256: string
+  readonly spanSha256: string
+  readonly text: string
+}
+
+export type PolicySpanVerification =
+  | { readonly kind: 'verified'; readonly span: VerifiedPolicyDisclaimerSpan }
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: Exclude<PolicySpanRejectReason, 'line_range' | 'unmaterialized_gitlink'>
+    }
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: 'unmaterialized_gitlink'
+      /** The submodule that covers the cited path. */
+      readonly gitlinkPath: string
+    }
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: 'line_range'
+      /** The committed file's line count (`wc -l` semantics). */
+      readonly fileLineCount: number
+    }
+
+type RejectedSpan = Extract<SpanVerification | PolicySpanVerification, { kind: 'rejected' }>
 
 /** One rejected citation as a reviewer's tool result names it: `path:start-end`, the reason and how to fix it. */
 export function rejectedSpanText(check: RejectedSpan): string {
@@ -103,12 +159,20 @@ export function rejectedSpanText(check: RejectedSpan): string {
       return `${at}: line_range (${path} has ${check.fileLineCount} lines at the intake commit)`
     case 'not_a_committed_file':
       return `${at}: not_a_committed_file (no regular file at this path in the intake commit)`
+    case 'unmaterialized_gitlink':
+      return `${at}: unmaterialized_gitlink (${check.gitlinkPath} is a submodule whose files were not checked out at intake)`
     case 'path_escape':
       return `${at}: path_escape (path must be repo-relative, normalized, without "..")`
     case 'blob_over_ceiling':
       return `${at}: blob_over_ceiling (the file is too large to cite)`
     case 'prose_only':
       return `${at}: prose_only (the span holds no executable source line: comments, blanks or prose only)`
+    case 'binary_blob':
+      return `${at}: binary_blob (the file is no text document)`
+    case 'blank_only':
+      return `${at}: blank_only (the cited lines hold no text)`
+    case 'contains_executable_code':
+      return `${at}: contains_executable_code (the file is source code, and a comment in source code is no repository policy)`
     default:
       return assertNever(check, 'RejectedSpan')
   }
@@ -127,19 +191,30 @@ type BlobRead =
       readonly reason: 'not_a_committed_file' | 'blob_over_ceiling'
       readonly source: 'commit' | 'git_fault'
     }
+  | {
+      readonly kind: 'rejected'
+      readonly reason: 'unmaterialized_gitlink'
+      readonly gitlinkPath: string
+      readonly source: 'commit'
+    }
 
 /** The committed regular-file blob at `<intakeHeadSha>:<path>`, read from git (never the working tree). */
 function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
-  let entry: string
+  let entry: PinnedEntry | null
   try {
-    entry = git(repo, ['ls-tree', '-z', repo.intakeHeadSha, '--', path]).toString('utf8')
+    entry = pinnedEntryAt(repo, path)
   } catch {
     return { kind: 'rejected', reason: 'not_a_committed_file', source: 'git_fault' }
   }
-  const [meta, name] = (entry.endsWith('\0') ? entry.slice(0, -1) : entry).split('\t')
-  const [mode, type] = (meta ?? '').split(' ')
-  if (name !== path || type !== 'blob' || (mode !== '100644' && mode !== '100755'))
-    return { kind: 'rejected', reason: 'not_a_committed_file', source: 'commit' }
+  if (entry === null) return { kind: 'rejected', reason: 'not_a_committed_file', source: 'commit' }
+  switch (entry.kind) {
+    case 'unmaterialized_gitlink':
+      return { kind: 'rejected', reason: entry.kind, gitlinkPath: entry.path, source: 'commit' }
+    case 'blob':
+      break
+    default:
+      return assertNever(entry, 'PinnedEntry')
+  }
   try {
     return {
       kind: 'read',
@@ -173,23 +248,71 @@ function readCommittedBlob(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   return blob
 }
 
-function verifyOne(
+const HOST_MARKS = [MASKED_SOURCE_MARK, ATTRIBUTE_OR_COMMENT_MARK, STRING_LITERAL_MARK]
+
+/** `maskedLines` of a range without the marks the host appends: a mark is no word of the cited source. */
+const executableTextOf = (
   liveness: SourceLiveness,
-  repo: PinnedRepo,
-  cite: SpanCitation,
-  index: number,
-): SpanVerification {
-  const reject = (reason: Exclude<SpanRejectReason, 'line_range'>): SpanVerification => ({
-    kind: 'rejected',
-    citation: cite,
-    reason,
-  })
+  path: RepoRelativePath,
+  text: string,
+  { startLine, endLine }: SpanCitation,
+): string =>
+  HOST_MARKS.reduce(
+    (shown, mark) => shown.replaceAll(mark, ''),
+    liveness
+      .maskedLines(path, text)
+      .slice(startLine - 1, endLine)
+      .join('\n'),
+  )
+
+/** A rejection both kinds of citation share: the path, the blob or the line range, never what the lines hold. */
+type UnresolvedCitation =
+  | Extract<
+      SpanVerification,
+      { kind: 'rejected' } & ({ reason: 'line_range' } | { reason: 'unmaterialized_gitlink' })
+    >
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: 'path_escape' | 'not_a_committed_file' | 'blob_over_ceiling'
+    }
+
+interface CommittedFile {
+  readonly kind: 'read'
+  readonly path: RepoRelativePath
+  readonly bytes: Buffer
+}
+
+/** The committed file a citation names, through the one path jail and the one pinned read. */
+function citedFileOf(repo: PinnedRepo, cite: SpanCitation): CommittedFile | UnresolvedCitation {
   const parsed = parseRepoRelativePath(cite.path)
-  if (parsed.kind !== 'ok') return reject('path_escape')
+  if (parsed.kind !== 'ok') return { kind: 'rejected', citation: cite, reason: 'path_escape' }
   const { path } = parsed
   const blob = readCommittedBlob(repo, path)
-  if (blob.kind === 'rejected') return reject(blob.reason)
-  const text = blob.bytes.toString('utf8')
+  if (blob.kind === 'read') return { kind: 'read', path, bytes: blob.bytes }
+  if (blob.reason !== 'unmaterialized_gitlink')
+    return { kind: 'rejected', citation: cite, reason: blob.reason }
+  const { reason, gitlinkPath } = blob
+  return { kind: 'rejected', citation: cite, reason, gitlinkPath }
+}
+
+interface CitedLines {
+  readonly kind: 'in_range'
+  /** The whole file, and its lines. */
+  readonly text: string
+  readonly lines: readonly string[]
+  /** The pinned span; `text` is the cited lines alone. */
+  readonly span: CitedSpan
+}
+
+/** The lines a citation names in its committed file, hashed and pinned. */
+function citedLinesOf(
+  repo: PinnedRepo,
+  { path, bytes }: CommittedFile,
+  cite: SpanCitation,
+  index: number,
+): CitedLines | UnresolvedCitation {
+  const text = bytes.toString('utf8')
   const lines = text.split('\n')
   const { startLine, endLine } = cite
   const inRange =
@@ -205,26 +328,43 @@ function verifyOne(
       reason: 'line_range',
       fileLineCount: text.endsWith('\n') ? lines.length - 1 : lines.length,
     }
-  const live = liveness.liveLines(path, text)
-  let executable = 0
-  for (let i = startLine - 1; i < endLine; i++) {
-    if ((lines[i] ?? '').trim() !== '' && live[i] === true) executable += 1
-  }
-  if (executable === 0) return reject('prose_only')
   const spanText = lines.slice(startLine - 1, endLine).join('\n')
   return {
-    kind: 'verified',
+    kind: 'in_range',
+    text,
+    lines,
     span: {
       spanId: `c${index + 1}`,
       path,
       startLine,
       endLine,
       commitSha: repo.intakeHeadSha,
-      fileSha256: sha256Hex(blob.bytes),
+      fileSha256: sha256Hex(bytes),
       spanSha256: sha256Hex(spanText),
       text: spanText,
     },
   }
+}
+
+function verifyOne(
+  liveness: SourceLiveness,
+  repo: PinnedRepo,
+  cite: SpanCitation,
+  index: number,
+): SpanVerification {
+  const file = citedFileOf(repo, cite)
+  if (file.kind === 'rejected') return file
+  const cited = citedLinesOf(repo, file, cite, index)
+  if (cited.kind === 'rejected') return cited
+  const { text, lines, span } = cited
+  const { path, startLine, endLine } = span
+  const live = liveness.liveLines(path, text)
+  let executable = 0
+  for (let i = startLine - 1; i < endLine; i++) {
+    if ((lines[i] ?? '').trim() !== '' && live[i] === true) executable += 1
+  }
+  if (executable === 0) return { kind: 'rejected', citation: cite, reason: 'prose_only' }
+  return { kind: 'verified', span, executableText: executableTextOf(liveness, path, text, cite) }
 }
 
 /** Resolve every citation against the pinned intake commit (one verification per citation, in order). */
@@ -234,6 +374,38 @@ export function verifyCitedSpans(
   citations: readonly SpanCitation[],
 ): readonly SpanVerification[] {
   return citations.map((cite, i) => verifyOne(liveness, repo, cite, i))
+}
+
+function verifyPolicySpan(
+  liveness: SourceLiveness,
+  repo: PinnedRepo,
+  cite: SpanCitation,
+  index: number,
+): PolicySpanVerification {
+  const file = citedFileOf(repo, cite)
+  if (file.kind === 'rejected') return file
+  if (file.bytes.includes(0)) return { kind: 'rejected', citation: cite, reason: 'binary_blob' }
+  const cited = citedLinesOf(repo, file, cite, index)
+  if (cited.kind === 'rejected') return cited
+  const { text, span } = cited
+  if (span.text.trim() === '') return { kind: 'rejected', citation: cite, reason: 'blank_only' }
+  // The whole file, not only the cited lines: a comment in a source file is a developer's note, never repository policy.
+  if (liveness.liveLines(span.path, text).includes(true))
+    return { kind: 'rejected', citation: cite, reason: 'contains_executable_code' }
+  return { kind: 'verified', span }
+}
+
+/**
+ * Resolve citations of committed policy text against the pinned intake commit (one verification per citation, in order).
+ * Any committed text file with no executable line qualifies, whatever its name. Whether the text covers a finding is for
+ * a reader to judge: this attests only that the repository said it.
+ */
+export function verifyPolicyDisclaimerSpans(
+  liveness: SourceLiveness,
+  repo: PinnedRepo,
+  citations: readonly SpanCitation[],
+): readonly PolicySpanVerification[] {
+  return citations.map((cite, i) => verifyPolicySpan(liveness, repo, cite, i))
 }
 
 /** A verified span's lines with every non-executable part masked (read again at the pinned commit; throws if gone). */

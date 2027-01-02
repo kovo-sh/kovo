@@ -31,6 +31,7 @@ export const vendor = {
   accountless: false,
   webhookSecret: null,
   fakeKeys: [],
+  dataPages: 'the ones that show repositories, issues or pull requests, and those of users who signed in with GitHub',
   features: [
     { id: 'users', fake: 'works' },
     { id: 'repos', fake: 'works' },

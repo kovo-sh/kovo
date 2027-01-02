@@ -13,12 +13,13 @@
  *                            non-CLI `agy-usage-non-cli` readings never count (`claudeQuotaWeeklyUsedPct`)
  *   low_cluster_headroom     best online headless node (else best online node) effectiveFreeRatio < 40%
  *   lease_set_truncated      the shared lease scan truncated, so exclusion would be incomplete (fail closed)
+ *   file_kinds_unavailable   this host has no parser and no pool node answered (an infrastructure fault)
  *
  * Candidates: tracked `src|scripts|worker|packages/**.{ts,tsx,mjs,js}` minus `tests/` and `*.test.*`, over either
  * boundary, minus every dirty file in a non-main worktree (`bug-hunt-gate.mjs` `activeLeases`). Ranked by 30-day
  * git edit count, ties by descending `max(lines/800, bytes/46080)`. `isKernel` comes from
  * `scripts/kernel-manifest.json` (+ `src/server/kernel/**`) and routes dispatch through `--kernel-review`.
- * `kind` is AST-structural: `data-table` when pure-literal data nodes cover >= half the file, else `code-module`.
+ * `kind` is AST-structural: `data-table` when pure-literal data nodes cover >= half the file, else `code-module` (lib/file-kinds-op.mts).
  *
  * Usage: node scripts/single-read-diet-gate.mjs [--json] [--dry-run] [--ignore-active-workers]
  *          [--pool-json <path>] [--state-dir <dir>] [--repo-dir <dir>]
@@ -32,9 +33,8 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import ts from 'typescript-v6'
-import { isTransparentExpressionWrapper, unwrapExpression } from './lib/ts-unwrap-expression.mts'
 import { activeLeases } from './bug-hunt-gate.mjs'
+import { askFileKinds } from './lib/file-kinds-ask.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { claudeQuotaWeeklyUsedPct } from './next-council-gate.mjs'
 import { readJson, reconcileRegistry } from './sync-priorities.mjs'
@@ -44,7 +44,6 @@ export const READ_LINE_BOUNDARY = 800
 export const READ_BYTE_BOUNDARY = 46_080
 export const QUOTA_CONSUMED_YIELD_PCT = 90
 export const HEADROOM_YIELD_RATIO = 0.4
-export const DATA_TABLE_COVERAGE = 0.5
 const CHURN_WINDOW = '30.days'
 const SCAN_ROOTS = Object.freeze(['src', 'scripts', 'worker', 'packages'])
 const SOURCE_RE = /\.(ts|tsx|mjs|js)$/
@@ -138,49 +137,6 @@ export function loadKernelFiles(repo) {
   return new Set(manifest.files.map(String))
 }
 
-const isDataLeaf = n =>
-  ts.isStringLiteral(n) ||
-  ts.isNoSubstitutionTemplateLiteral(n) ||
-  ts.isNumericLiteral(n) ||
-  n.kind === ts.SyntaxKind.TrueKeyword ||
-  n.kind === ts.SyntaxKind.FalseKeyword ||
-  n.kind === ts.SyntaxKind.NullKeyword ||
-  (ts.isPrefixUnaryExpression(n) && ts.isNumericLiteral(n.operand))
-
-/** True when `n` is pure literal data (leaves, arrays/objects of literals, `as const` / parenthesized wrappers). */
-export function isPureData(n) {
-  if (isDataLeaf(n)) return true
-  if (isTransparentExpressionWrapper(n)) return isPureData(unwrapExpression(n))
-  if (ts.isArrayLiteralExpression(n)) return n.elements.every(isPureData)
-  if (ts.isObjectLiteralExpression(n)) {
-    return n.properties.every(
-      p =>
-        ts.isPropertyAssignment(p) &&
-        !ts.isComputedPropertyName(p.name) &&
-        isPureData(p.initializer),
-    )
-  }
-  return false
-}
-
-/** `data-table` when maximal pure-literal data nodes cover >= DATA_TABLE_COVERAGE of the file's characters. */
-export function classifyKind(file, text) {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false)
-  let covered = 0
-  const visit = n => {
-    if (
-      (ts.isArrayLiteralExpression(n) || ts.isObjectLiteralExpression(n) || isDataLeaf(n)) &&
-      isPureData(n)
-    ) {
-      covered += n.getEnd() - n.getStart(sf)
-      return
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  return text.length && covered / text.length >= DATA_TABLE_COVERAGE ? 'data-table' : 'code-module'
-}
-
 function countLines(buf) {
   let n = 0
   for (const b of buf) if (b === 10) n++
@@ -200,8 +156,7 @@ export function scanOverLimit(repo) {
     const buf = readFileSync(abs)
     const lines = countLines(buf)
     const bytes = buf.length
-    if (lines > READ_LINE_BOUNDARY || bytes > READ_BYTE_BOUNDARY)
-      over.push({ file, lines, bytes, buf })
+    if (lines > READ_LINE_BOUNDARY || bytes > READ_BYTE_BOUNDARY) over.push({ file, lines, bytes })
   }
   return over
 }
@@ -224,11 +179,15 @@ export function churnCounts(repo) {
 
 const overRatio = c => Math.max(c.lines / READ_LINE_BOUNDARY, c.bytes / READ_BYTE_BOUNDARY)
 
+/** The ranked candidates, or `{ noVerdict: <reason> }` when nobody could tell the files' kinds. */
 export function rankCandidates(repo, { leaseFiles = new Set() } = {}) {
   const over = scanOverLimit(repo)
   const kernelFiles = loadKernelFiles(repo)
   const churn = churnCounts(repo)
-  const all = over.map(({ file, lines, bytes, buf }) => {
+  const files = over.map(o => o.file)
+  const kinds = askFileKinds(repo, files)
+  if (kinds.kind === 'no_verdict') return { noVerdict: kinds.reason }
+  const all = over.map(({ file, lines, bytes }, i) => {
     const isKernel = kernelFiles.has(file) || file.startsWith(KERNEL_DIR)
     return {
       file,
@@ -237,7 +196,7 @@ export function rankCandidates(repo, { leaseFiles = new Set() } = {}) {
       edits30d: churn.get(file) ?? 0,
       overLimitRatio: Math.round(overRatio({ lines, bytes }) * 1000) / 1000,
       isKernel,
-      kind: classifyKind(file, buf.toString('utf8')),
+      kind: kinds.value[i],
       recommendedDispatchFlags: isKernel ? '--kernel-review --auto-merge' : '--auto-merge',
     }
   })
@@ -317,6 +276,15 @@ export function evaluateDietGate({
   const leases = activeLeases(repo)
   if (!yieldOut && leases.activeLeaseFilesTruncated) yieldWith('lease_set_truncated')
   const ranked = rankCandidates(repo, { leaseFiles: new Set(leases.activeLeaseFiles) })
+  if ('noVerdict' in ranked) {
+    yieldWith('file_kinds_unavailable', { detail: ranked.noVerdict })
+    return {
+      ...yieldOut,
+      ...base,
+      activeLeaseFilesCount: leases.activeLeaseFiles.length,
+      ...signals,
+    }
+  }
   const action = yieldOut ? yieldOut : { action: ranked.candidates.length ? 'DISPATCH' : 'YIELD' }
   if (!yieldOut && !ranked.candidates.length) action.reason = 'no_candidates'
   return { ...action, ...ranked, activeLeaseFilesCount: leases.activeLeaseFiles.length, ...signals }

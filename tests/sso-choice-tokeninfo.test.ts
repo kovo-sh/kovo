@@ -10,6 +10,7 @@ import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { labIdpCli, postForm, signInAt, startIdpLab } from './helpers/lab-idp-lab.ts'
 import { personaAddLab } from './helpers/persona-add-lab.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const APP = 'http://app-a-web:3000'
 const CALLBACK = '/auth/callback'
@@ -179,8 +180,8 @@ test('a refused password form beside a provider control points at the provider, 
     ],
     blockedRequests: [],
   }
-  const fix = (observation: unknown): string =>
-    signInObservationFix(parseSignInObservation(observation), ['ada'], PROJECT)[0].text
+  const fix = (observation: object): string =>
+    signInObservationFix(parseSignInObservation(withCause(observation)), ['ada'], PROJECT)[0].text
   assert.match(fix(refusal), /The HTTP 401 is the app's answer/)
   const beside = { ...refusal, providerControl: 'http://mock-idp:8080' }
   assert.match(fix(beside), /its secret is not the problem: make sure `signIn\.accounts`/)

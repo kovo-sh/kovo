@@ -3,11 +3,11 @@
  *   - `kovo.fetchPageBundles` rejects unknown `opts` keys fail-closed before any wire call;
  *   - the browser grant binder echoes the canonical camelCase step `kind` and surfaces `domHtml`,
  *     `domHtmlTruncated` and `exchangesOmitted` beside the legacy `domText`;
- *   - `kovo.bind` key tables are the single source of the rendered `.d.ts` `KovoBindSlots` and the
- *     settlement-param errors no longer point at the nonexistent `kovo.configure`.
+ *   - the settlement-slot and param key tables are the single source of the rendered `.d.ts` slot names and
+ *     `KovoBindParamKeys`, and the param errors never point at the nonexistent `kovo.configure`.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -15,18 +15,18 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { CONFIGURE_PARAM_KINDS } from '../src/server/verify/coding-prove/prove-bind-param-kinds.ts'
 import {
   ARRAY_SLOTS,
-  normalizeConfigureInput,
   SINGLE_SLOTS,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+} from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
+import { normalizeConfigureInput } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
@@ -73,7 +73,7 @@ describe('browser grant result shape', () => {
     resourceType: 'xhr',
   })
 
-  function runtimeFor(result: Partial<BrowserVisitResult>) {
+  function runtimeFor(t: TestContext, result: Partial<BrowserVisitResult>) {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
@@ -94,17 +94,12 @@ describe('browser grant result shape', () => {
         close: async () => undefined,
       }),
     })
-    const grant = {
-      canRead: (origin: string) => origin === APP,
-      audit: () => undefined,
-      scopePolicy: undefined,
-      secrets: [],
-    } as unknown as Grant
+    const { grant } = realGrant(t, { environment: 'public', origins: [APP] })
     return bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
   }
 
-  test('step kinds echo the canonical camelCase input kinds', async () => {
-    const r = await runtimeFor({}).runSession(
+  test('step kinds echo the canonical camelCase input kinds', async t => {
+    const r = await runtimeFor(t, {}).runSession(
       'owner',
       `${APP}/`,
       [
@@ -123,8 +118,8 @@ describe('browser grant result shape', () => {
     )
   })
 
-  test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async () => {
-    const full = await runtimeFor({}).visitPage('owner', `${APP}/`, {
+  test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async t => {
+    const full = await runtimeFor(t, {}).visitPage('owner', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -133,7 +128,7 @@ describe('browser grant result shape', () => {
     assert.equal(full.domHtmlTruncated, false)
     assert.equal(full.exchangesOmitted, 0)
 
-    const clipped = await runtimeFor({
+    const clipped = await runtimeFor(t, {
       domSnippetTruncated: true,
       xhrRequests: [xhr(APP), xhr('https://other.example')] as never,
       listTruncation: { xhrRequests: { shown: 2, total: 5, totalIsLowerBound: false } },
@@ -145,16 +140,12 @@ describe('browser grant result shape', () => {
   })
 })
 
-describe('kovo.bind key tables', () => {
-  test('the rendered .d.ts KovoBindSlots lists every binder slot and param', () => {
+describe('settlement slot and param key tables', () => {
+  test('the rendered .d.ts names every settlement slot and param', () => {
     const dts = renderKovoSdkDts()
-    // Slots in `KovoBindSlots`; the top-level param keys in the `KovoBindParamKeys` it extends.
-    const slots =
-      /interface KovoBindSlots extends KovoBindParamKeys, [^{]+\{([\s\S]*?)\n\}/.exec(dts)?.[1] ??
-      ''
     const params = /interface KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
-    const lines = new Set(`${slots}\n${params}`.split('\n').map(l => l.trim()))
-    // Single slots: `Partial<Record<KovoBindSlot, ..>>` = every `KovoExchangeRole` minus the excluded non-slot tags.
+    const lines = params.split('\n').map(l => l.trim())
+    // Single slots: `KovoBindSlot` = every `KovoExchangeRole` minus the excluded non-slot tags.
     const union = (src: string | undefined) =>
       (src ?? '').split(' | ').map(t => JSON.parse(t) as string)
     const roles = union(/^type KovoExchangeRole = (.+)$/m.exec(dts)?.[1])
@@ -164,22 +155,25 @@ describe('kovo.bind key tables', () => {
     assert.deepEqual(new Set(roles.filter(r => !nonSlot.has(r))), SINGLE_SLOTS)
     for (const k of ['superiorControl', 'twinProbe', 'switchDenied', 'probe'])
       assert.ok(SINGLE_SLOTS.has(k), k)
-    for (const k of ARRAY_SLOTS.keys()) assert.ok(lines.has(`${k}?: readonly KovoExchangeRef[]`), k)
+    for (const role of ARRAY_SLOTS.values())
+      assert.ok(roles.includes(role) && nonSlot.has(role), `${role} is a role, never a single slot`)
     for (const k of CONFIGURE_PARAM_KINDS.keys()) {
       assert.ok(
-        [...lines].some(l => l.startsWith(`${k}?: `)),
+        lines.some(l => l.startsWith(`${k}?: `)),
         k,
       )
     }
-    assert.match(slots, /params\?: KovoBindParams/)
+    assert.match(dts, /^type KovoControlRole = Exclude<KovoBindSlot, 'probe'>$/m)
+    assert.match(dts, /^interface KovoBindParams extends KovoBindParamKeys \{/m)
+    assert.match(dts, /^  readonly params\?: KovoBindParams \| /m)
   })
 
-  test('param errors name kovo.bind, never the nonexistent kovo.configure', () => {
+  test('param errors name kovo.probe, never the nonexistent kovo.configure', () => {
     assert.throws(
       () => normalizeConfigureInput(null),
       (err: Error) =>
         err instanceof ProveSandboxApiMisuseError &&
-        err.message.startsWith('kovo.bind params:') &&
+        err.message.startsWith('kovo.probe params:') &&
         !JSON.stringify(err).includes('kovo.configure') &&
         !err.message.includes('kovo.configure'),
     )

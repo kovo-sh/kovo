@@ -13,35 +13,17 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
 } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import {
-  type SequentialDenialExchange,
-  recordSequential,
-} from './helpers/live-denial-sequential.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realSeamSend } from './helpers/real-seam-send.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -106,58 +88,16 @@ async function proveOnFork(
   ) as Record<Who, string>
   const live = await serveUniverse(t, twin, secretOf)
   const { origin } = live
-  const runId = `fork-login-identity-${randomUUID()}`
-  const personas = WHO.map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: ROLES[who],
-    tenantRef: TENANT,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf[who],
-    canaryMarkers: [],
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
-  const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  let n = 0
-  const transport = createV9BrokerTransport({
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-    liveRoleDenial: { ledger },
-  } as unknown as V9EgressCtx)
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: WHO.map(who => ({
+      ...{ handle: who, roleLabel: ROLES[who], tenantRef: TENANT },
+      ...{ authKind: 'bearer', secret: secretOf[who] },
+    })),
+  })
+  const { egress, transport, recording } = realSeamSend(run)
+  const { ledger } = egress.liveRoleDenial
   for (const [who, path] of liveReads)
     await transport({
       origin,
@@ -168,27 +108,16 @@ async function proveOnFork(
       hopCustody: 'isolated_prove',
       round: { kind: 'no_round', reason: 'test' },
     })
-  const { proveSend } = createSeamSend(
-    createTestSeamBridgeState(
-      runId,
-      createTestExecutionSeam({ v9Transport: transport }),
-      new Map<string, number>(),
-    ),
-    new Set<string>(WHO),
-    () => {},
-    transport,
-  )
-  const recording = bindRecordedEvidence(factLog, proveSend)
   let forks = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    runId,
+    runId: run.run.id,
     targetOrigin: origin,
     send: recording.send,
-    personas: personas.map(p => ({
-      id: p.handle,
+    personas: WHO.map(who => ({
+      id: who,
       tenant: TENANT,
-      role: p.roleLabel,
+      role: ROLES[who],
       authenticated: true,
       routingHeaders: {},
     })),
@@ -222,17 +151,14 @@ async function proveOnFork(
 /** The member's self read is the round's only `/api/me`: the peer read that teaches its username happened live. */
 const SCRIPT = `
   const mint = async () =>
-    (await (await kovo.http('ada', { method: 'POST', url: '/api/items', json: { comment: 'fresh' } })).json()).id
+    (await (await kovo.user('ada').fetch('/api/items', { method: 'POST', json: { comment: 'fresh' } })).json()).id
   const twin = await mint()
   const url = '/api/items/' + (await mint())
-  await kovo.http('ada', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('ada', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('ada', { method: 'GET', url }),
-    probe: () => kovo.http('mia', { method: 'DELETE', url }),
-  })`
+  await kovo.user('ada').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/me')
+  await kovo.control('privilegedControl', () => kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }))
+  await kovo.probe(() => kovo.user('mia').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('ada').fetch(url) })`
 
 const BOTH_SELF_READS = [
   ['ada', '/api/me'],
@@ -240,110 +166,16 @@ const BOTH_SELF_READS = [
 ] as const
 
 describe('an RBAC proof round on a fork, personas with no vault identity', () => {
-  it('vulnerable twin: the username learned live anchors the fork self read -> CONFIRMED', async t => {
+  it('re-pinned (AKS-M5-PLAIN-RBAC: a): a served member delete nobody refused settles open', async t => {
     const { out, why } = await proveOnFork(t, 'vulnerable', BOTH_SELF_READS)
-    assert.equal(out.confirmed, true, why)
+    assert.equal(out.confirmed, false, why)
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
   })
 
   it('clean twin: the same round never confirms', async t => {
     const { out, why } = await proveOnFork(t, 'clean', BOTH_SELF_READS)
     assert.equal(out.confirmed, false, why)
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', why)
     assert.match(why, /probe_denied/)
-  })
-
-  it('nothing learned live: the lone fork self read attests nobody', async t => {
-    const { out, why } = await proveOnFork(t, 'vulnerable', [['mia', '/api/me']])
-    assert.equal(out.confirmed, false, why)
-    assert.match(why, /unresolved=missing_actor_subject/)
-  })
-
-  it('ids the member itself sent live are no identity on the fork either', async t => {
-    const { id, username } = USERS.mia
-    const { out, why } = await proveOnFork(t, 'vulnerable', [
-      ...BOTH_SELF_READS,
-      ['mia', `/api/lookup/${username}/${id}`],
-    ])
-    assert.equal(out.confirmed, false, why)
-    assert.match(why, /unresolved=missing_actor_subject/)
-  })
-})
-
-describe('login identities a fork ledger starts from', () => {
-  const ORIGIN = 'http://app.local'
-  let n = 0
-  const hop = (
-    credKey: string,
-    pathAndQuery: string,
-    json: unknown,
-    over: Partial<SequentialDenialExchange> = {},
-  ): SequentialDenialExchange => ({
-    exchangeId: `ex_${++n}`,
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery,
-    status: 200,
-    credKey,
-    tenant: TENANT,
-    requestHeaders: { cookie: `session=${credKey}-opaque` },
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(json),
-    ...over,
-  })
-  const me = (l: LiveRoleDenialLedger, who: string, username = `u_${who}`) =>
-    recordSequential(l, hop(who, '/api/me', { username }))
-  const deny = (l: LiveRoleDenialLedger): void => {
-    recordSequential(l, hop('ada', '/api/audit', { entries: 3 }))
-    recordSequential(l, hop('mia', '/api/audit', { error: 'forbidden' }, { status: 403 }))
-  }
-  const learnedLive = () => {
-    const live = new LiveRoleDenialLedger({ custodyOf: () => [] })
-    me(live, 'ada')
-    me(live, 'mia')
-    return live
-  }
-  const custodyOn = (l: LiveRoleDenialLedger) => l.witnesses()[0]?.memberCustody
-
-  it('a live self read is never the fork alive read; the fork one is', () => {
-    const live = learnedLive()
-    const fork = live.forks.open('f1')
-    deny(fork)
-    me(live, 'mia')
-    assert.deepEqual(custodyOn(fork), ['u_mia'])
-    assert.equal(fork.witnesses()[0]?.memberAliveExchange, null)
-    assert.equal(fork.aliveProbeTarget('mia', ORIGIN), null)
-    me(fork, 'mia')
-    assert.ok(fork.witnesses()[0]?.memberAliveExchange)
-  })
-
-  it('a value the member sends, on the fork or later live, is withdrawn on the fork', () => {
-    const live = learnedLive()
-    const [a, b] = [live.forks.open('f1'), live.forks.open('f2')]
-    for (const fork of [a, b]) deny(fork)
-    recordSequential(a, hop('mia', '/api/find?q=u_mia', { hits: 0 }))
-    assert.deepEqual(custodyOn(a), [])
-    assert.deepEqual(custodyOn(b), ['u_mia'], 'a sibling fork is untouched')
-    recordSequential(live, hop('mia', '/api/find?q=u_mia', { hits: 0 }))
-    assert.deepEqual(custodyOn(b), [])
-  })
-
-  it('an id both principals show, one live and one on the fork, belongs to neither', () => {
-    const live = learnedLive()
-    const fork = live.forks.open('f1')
-    deny(fork)
-    recordSequential(fork, hop('ada', '/api/team', { lead: 'u_mia' }))
-    recordSequential(fork, hop('mia', '/api/team', { lead: 'someone' }))
-    assert.ok(!custodyOn(fork)?.includes('u_mia'))
-  })
-
-  it('what a fork learns stays on that fork', () => {
-    const live = new LiveRoleDenialLedger({ custodyOf: () => [] })
-    const fork = live.forks.open('f1')
-    me(fork, 'ada')
-    me(fork, 'mia')
-    const sibling = live.forks.open('f2')
-    for (const l of [live, fork, sibling]) deny(l)
-    assert.deepEqual(custodyOn(fork), ['u_mia'])
-    assert.deepEqual(custodyOn(live), [])
-    assert.deepEqual(custodyOn(sibling), [])
   })
 })

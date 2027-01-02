@@ -25,6 +25,14 @@ export interface CapturedMail {
   receivedAtMs: number
 }
 
+/** A plain-text mail that Kovo's own service writes, for a provider it stands for. */
+export interface OutgoingMail {
+  readonly from: string
+  readonly to: string
+  readonly subject: string
+  readonly text: string
+}
+
 /** What a reader of the mail would see, in the media type the app sent it in. */
 export interface MailBody {
   type: 'text/plain' | 'text/html'
@@ -205,6 +213,30 @@ export class MockSmtpInbox {
 
   recordError(code: SmtpProtocolErrorCode): void {
     this.#errors[code] += 1
+  }
+
+  /** Host-only: {@link capture}s a mail of Kovo's own service. No client delivers it, so there is no peer. */
+  deliver({ from, to, subject, text }: OutgoingMail): number | null {
+    // Encoded, no text of an app can start a header or a part of its own.
+    const encoded = (value: string): string => Buffer.from(value, 'utf8').toString('base64')
+    // @syntactic-regex: rfc RFC 2045 §6.8 — base64 in lines of 76 characters
+    const lines = encoded(text).match(/.{1,76}/g) ?? []
+    const data = [
+      `From: <${from}>`,
+      `To: <${to}>`,
+      `Subject: =?utf-8?B?${encoded(subject)}?=`,
+      `Date: ${new Date(this.#nowMs()).toUTCString()}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      ...lines,
+      '',
+    ]
+    const bytes = Buffer.from(data.join(CRLF), 'utf8')
+    const envelopeBytes = Buffer.byteLength(from) + Buffer.byteLength(to)
+    const envelope = { mailFrom: from, rcptTo: [to] }
+    return this.capture(envelope, bytes, envelopeBytes, { kind: 'host_observer' })
   }
 
   /**
@@ -514,6 +546,13 @@ function decodeEncodedWords(value: string): string {
         ),
     )
 }
+
+/** The text of a captured message (`raw`: its DATA bytes as `latin1`), every part's transfer encoding undone. */
+export const mailTextOf = (raw: string): string =>
+  [
+    decodeEncodedWords(parseHeaders(headerBlock(raw)).get('subject') ?? ''),
+    ...mimeParts(Buffer.from(raw, 'latin1')).map(p => p.text),
+  ].join('\n')
 
 /** Media type and decoded text of every leaf part, walked iteratively (untrusted nesting depth never grows the call stack). */
 function mimeParts(raw: Buffer): { type: string; text: string }[] {

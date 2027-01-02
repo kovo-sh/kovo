@@ -6,7 +6,8 @@
   "description": "Opus R3-05 B8 FP bypass pin: victim baseline object and probe response omit victim tenant markers and share only low-entropy enum/plan/locale values (plan:'enterprise', locale:'en-US', state:'active'). Without a non-reflected victim tenant marker or high-entropy private value absent across all attacker/anon responses, tenancy_canary must fail closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

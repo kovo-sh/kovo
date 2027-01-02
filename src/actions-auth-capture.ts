@@ -9,6 +9,7 @@ import { z } from 'zod'
 import {
   httpHeaderNameSchema,
   id,
+  isPrintablePath,
   personaCanaryMarkers,
   personaHandle,
   personaLoginUrl,
@@ -25,6 +26,10 @@ const optionalVerifyPath = z.string().trim().max(512).transform((raw, ctx) => {
   if (!raw) return undefined
   if (!raw.startsWith('/') || raw.startsWith('//')) {
     ctx.addIssue({ code: 'custom', message: 'Verify path must start with "/" (e.g. /dashboard or /api/me).' })
+    return z.NEVER
+  }
+  if (!isPrintablePath(raw)) {
+    ctx.addIssue({ code: 'custom', message: 'Verify path must not hold a line break or another control character.' })
     return z.NEVER
   }
   return raw

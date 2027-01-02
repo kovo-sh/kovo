@@ -4,8 +4,8 @@
  *
  * - `uid > 0`, `gid === 0` (a non-root image in the root group) keeps its owner uid as `<uid>:65532`, whether the ids
  *   come from a numeric `Config.User` or from `id -u` / `id -g`.
- * - `uid > 0`, `gid > 0` rides unchanged; `uid === 0` is root whatever its gid (the default lab user, and
- *   `sqlite_root_owned` over a SQLite file).
+ * - `uid > 0`, `gid > 0` rides unchanged; `uid === 0` is root whatever its gid (`65532:65532`, and
+ *   `sqlite_root_owned` over a SQLite file in its rootfs).
  * - The sandbox rule admits `<uid>:65532` and still refuses a zero uid or a zero gid.
  */
 import assert from 'node:assert/strict'
@@ -14,17 +14,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -102,6 +101,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     docker,
     exec: {
       run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
@@ -112,8 +112,10 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     fsSentinelFor: () => undefined,
     env: {},
   }
-  const router = new AttachLabForks(deps)
-  const outcome = await router.portFor('run-user', ORIGIN).fork(AbortSignal.timeout(4_000))
+  const router = hostAttachForks(deps)
+  const outcome = await router
+    .portFor('run-user', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   await router.disposeRun('run-user')
   const run = calls.find(
     a => a[0] === 'run' && flagValues(a, '--name').some(n => n.startsWith('kovo-lab-fork-')),
@@ -121,14 +123,17 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   return { outcome, run }
 }
 
+/** The one unprivileged user every root container's clone runs as, whatever it mounts. */
+const ROOT_FORKS_AS = '65532:65532'
+
 const CASES: readonly (PrimaryIds & { readonly user: string })[] = [
   { configured: '1001:0', uid: 1001, gid: 0, user: '1001:65532' },
   { configured: 'app', uid: 1001, gid: 0, user: '1001:65532' },
   { configured: '1001', uid: 1001, gid: 0, user: '1001:65532' },
   { configured: '1000:1000', uid: 1000, gid: 1000, user: '1000:1000' },
   { configured: 'app', uid: 1000, gid: 2000, user: '1000:2000' },
-  { configured: '', uid: 0, gid: 0, user: DEFAULT_UNPRIVILEGED_LAB_USER },
-  { configured: '0:1000', uid: 0, gid: 1000, user: DEFAULT_UNPRIVILEGED_LAB_USER },
+  { configured: '', uid: 0, gid: 0, user: ROOT_FORKS_AS },
+  { configured: '0:1000', uid: 0, gid: 1000, user: ROOT_FORKS_AS },
 ]
 
 for (const { user, ...ids } of CASES)

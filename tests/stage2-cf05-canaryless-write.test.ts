@@ -33,7 +33,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -104,6 +104,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -272,18 +273,14 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     },
     locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
     captureScope: signal => lab.captureScope(signal),
+    streamScope: signal => lab.streamScope(signal),
     digestScope: signal => lab.digestScope(signal),
     drainSessions: scope => lab.drainSessions(scope),
     locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
     scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
     locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-    discover: signal => lab.discover(signal),
     capturePlant: (at, targets, ownership, signal) =>
       lab.capturePlant(at, targets, ownership, signal),
-    captureCreatePre: (canary, ownership, signal) =>
-      lab.captureCreatePre(canary, ownership, signal),
-    captureCreatePost: (canary, ownership, signal) =>
-      lab.captureCreatePost(canary, ownership, signal),
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -353,24 +350,24 @@ const DB = 'coding_prove.causal_write.db_row_diff.confirmed'
 const AMBIGUOUS = 'coding_prove.causal_write.unarmed.victim_setup_ambiguous'
 
 /** carol's own served write first: the host-recorded session capability her third-tenant control needs. */
-const PEER_OWN = `await kovo.http('carol', { method: 'PATCH', url: '/api/records/${ROWS.carol}', json: { archived: true } });`
+const PEER_OWN = `await kovo.user('carol').fetch('/api/records/${ROWS.carol}', { method: 'PATCH', json: { archived: true } });`
 
 /** bob creates a record; alice archives it with a mint she may never send. No scripted owner `beforeRead`. */
 const createdRound = (json: string): string => `${PEER_OWN}
   const canary = kovo.mint('mutationCanary');
-  const created = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: 'quarterly' } });
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.control('victimSetup', () =>
+    kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'quarterly' } }));
   const url = '/api/records/' + (await created.json()).id;
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: ${json} }) });
-  kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url }) });`
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: ${json} }));
+  await kovo.control('afterRead', () => kovo.user('bob').fetch(url));`
 const UNSENT_MINT = createdRound('{ archived: true }')
 const SENT_MINT = createdRound('{ archived: true, title: canary }')
 
 /** Two owner setups (a named setup miss), then alice's blind write of bob's planted row with an unsent mint. */
 const ambiguousSetup = (bodies: string): string => `kovo.mint('mutationCanary');
   for (const json of ${bodies})
-    kovo.bind({ victimSetup: await kovo.http('bob', { method: 'POST', url: '/api/records', json }) });
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { archived: true } }) });`
+    await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/records', { method: 'POST', json }));
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { archived: true } }));`
 /** The app refuses both creates (422), so neither can have granted alice the planted row. */
 const REFUSED_SETUPS = ambiguousSetup("[{ name: 'one' }, { name: 'two' }]")
 const SERVED_SETUPS = ambiguousSetup("[{ title: 'one' }, { title: 'two' }]")

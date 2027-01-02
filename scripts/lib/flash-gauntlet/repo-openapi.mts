@@ -6,7 +6,7 @@
 import type { OpenApiOperation } from './types.mts'
 
 /** Router `:name` segments become OpenAPI `{name}` templates. */
-const templateOf = (path: string): string => path.replaceAll(/:(\w+)/g, '{$1}')
+export const templateOf = (path: string): string => path.replaceAll(/:(\w+)/g, '{$1}')
 const operationId = (op: OpenApiOperation): string =>
   `${op.method.toLowerCase()}${op.path.replaceAll(/\W+(\w)/g, (_m, c: string) => c.toUpperCase())}`
 

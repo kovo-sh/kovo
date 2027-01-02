@@ -3,26 +3,30 @@
  * (persona vault header injection) -> production hop recorder (`sendBrokerProveHop`) -> real `CodingProveHost` -> untouched
  * kernel (`proveHostTestPorts`). Hermetic, `$0`; every listener and broker is disposed by the test that opened it.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import { brokerBodyFields } from '../../src/server/boundary/transport/broker-wire-body.ts'
+import { roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
 import type { HttpMethod } from '../../src/domain.ts'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
+import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { KernelInputSnapshotInsert } from '../../src/server/store.ts'
 import {
-  liveKernelKisTaps,
-  type V11KisSink,
-} from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import {
+  type CodingProveHost,
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveWebsocketPort } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
-import type { ExploreExchangeRow } from '../../src/server/verify/leads/explore-lead-admission.ts'
+import type { WireRow } from '../../src/server/verify/leads/run-wire-rows.ts'
 import { sendBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   readKernelInputSnapshot,
@@ -32,28 +36,39 @@ import { listenDisposable } from './disposable.ts'
 import { recordingWsSend } from './recording-ws-send.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
-import type { KisReadBackStore } from '../../src/server/verify/replay/kis-live-parity.ts'
+import { withKisReadBack } from './kis-read-back.ts'
+import { createTestExecutionSeam } from './seam-test-factory.ts'
 
 type T = Pick<TestContext, 'after'>
 
 /** The run id of every loopback prove host and its KIS sink (a target's lab egress preamble binds callbacks to it). */
 export const LOOPBACK_RUN_ID = 'run-universal-prove-loopback'
 
-/** One configured persona of a loopback run (its session token rides `X-Fixture-Session`). */
+/** The cookie a `signIn: 'cookie'` persona's session token rides. */
+export const FIXTURE_SESSION_COOKIE = 'fixture_session'
+
+/** One configured persona of a loopback run (its session token rides `X-Fixture-Session` unless it signs in by cookie). */
 export interface LoopbackPersona {
   readonly handle: string
   readonly tenant: string
   readonly role: string
   readonly token: string
+  /** The operator's typed privilege the grant attests on every hop (absent: a role label only, unattested). */
+  readonly privilege?: ResolvedPersona['privilege']
+  /** `cookie`: a page viewer, since a browser attaches only cookies to a document it loads. */
+  readonly signIn?: 'cookie'
   /** The rows a lab DB plant seeded for the persona (absent: none). */
   readonly seedRows?: readonly PersonaPlantedRow[]
+  /** The planted markers the grant attests for the persona (absent: none). */
+  readonly seedMarkers?: readonly string[]
 }
 
-/** One parsed fixture request: the session's persona handle (`null`: anonymous), method, URL and JSON body. */
+/** One parsed fixture request: the session's persona handle (`null`: anonymous), method, URL, headers and JSON body. */
 export interface FixtureRequest {
   readonly actor: string | null
   readonly method: string
   readonly url: URL
+  readonly headers: IncomingHttpHeaders
   readonly json: Record<string, unknown>
 }
 
@@ -78,7 +93,7 @@ export async function startJsonFixture(
     const actor = personas.find(p => p.token === session)?.handle ?? null
     const json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const reply = route({ actor, method: req.method ?? 'GET', url, json })
+    const reply = route({ actor, method: req.method ?? 'GET', url, headers: req.headers, json })
     if (reply === 'drop_connection') return void req.socket.destroy()
     const [status, body, headers = {}] = reply
     res.writeHead(status, { 'content-type': 'application/json', ...headers })
@@ -92,17 +107,31 @@ export async function startJsonFixture(
   return listener.origin
 }
 
-function resolvedPersona(p: LoopbackPersona, origin: string): ResolvedPersona {
+function resolvedPersona(
+  p: LoopbackPersona,
+  origin: string,
+  also: readonly string[] = [],
+): ResolvedPersona {
   return {
     id: `persona-${p.handle}`,
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
-    originAllowlist: [origin],
-    authKind: 'header',
-    headerName: 'X-Fixture-Session',
-    secret: p.token,
+    tenantRef: p.tenant,
+    privilege: p.privilege ?? null,
+    originAllowlist: [origin, ...also],
     canaryMarkers: [],
-    session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+    ...(p.signIn === 'cookie'
+      ? {
+          authKind: 'cookie',
+          headerName: 'Cookie',
+          secret: `${FIXTURE_SESSION_COOKIE}=${p.token}`,
+        }
+      : {
+          authKind: 'header',
+          headerName: 'X-Fixture-Session',
+          secret: p.token,
+          session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+        }),
   } as ResolvedPersona
 }
 
@@ -116,6 +145,7 @@ export const loopbackPersonaInfos = (personas: readonly LoopbackPersona[]) =>
       authenticated: true,
       routingHeaders: {},
       ...(p.seedRows === undefined ? {} : { seedRows: p.seedRows }),
+      ...(p.seedMarkers === undefined ? {} : { seedMarkers: p.seedMarkers }),
     })),
   )
 
@@ -126,16 +156,24 @@ function loopbackBroker(t: T): RequestBroker {
   return broker
 }
 
-/** The loopback run's local-lab grant: the persona vault (header injection) and its redacted session secrets. */
-function loopbackGrant(origin: string, personas: readonly LoopbackPersona[]): Grant {
+/**
+ * The loopback run's local-lab grant: the persona vault (header injection) and its redacted session secrets; `also`
+ * names the approved origins beside the target.
+ */
+function loopbackGrant(
+  origin: string,
+  personas: readonly LoopbackPersona[],
+  also: readonly string[] = [],
+): Grant {
+  const approved = new Set([origin, ...also])
   return {
     origin,
     tier: 3,
     allowLocalLab: true,
     maxRpsPerOrigin: 200,
-    canRead: o => new URL(o).origin === origin,
+    canRead: o => approved.has(new URL(o).origin),
     audit: () => undefined,
-    personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin)])),
+    personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin, also)])),
     secrets: sessionSecrets(personas),
   }
 }
@@ -170,6 +208,28 @@ function loopbackWsSend(
   return { kind: 'bound', send }
 }
 
+type HostStamps = ReturnType<
+  NonNullable<Parameters<NonNullable<CodingProveHostOptions['send']>>[3]>
+>
+
+/** A run fact log that keeps each hop's path as it was sent and the prove host's own stamps on it, as the live seam does. */
+class StampedFactLog extends HostFactLog {
+  private readonly sent = new Map<string, readonly [pathAndQuery: string, HostStamps | undefined]>()
+
+  stamp(exchangeId: string, pathAndQuery: string, stamps: HostStamps | undefined): void {
+    this.sent.set(exchangeId, [pathAndQuery, stamps])
+  }
+
+  override recordExchange(
+    input: Parameters<HostFactLog['recordExchange']>[0],
+  ): ReturnType<HostFactLog['recordExchange']> {
+    const sent = this.sent.get(input.exchangeId ?? '')
+    if (sent === undefined) return super.recordExchange(input)
+    const [pathAndQuery, stamps] = sent
+    return super.recordExchange({ ...stamps, ...input, pathAndQuery })
+  }
+}
+
 /**
  * The brokered loopback transport: a real `RequestBroker` (persona header injection) whose every hop the production
  * hop recorder (`sendBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
@@ -180,14 +240,17 @@ export function loopbackBrokerSend(
   personas: readonly LoopbackPersona[],
   factLog: HostFactLog,
   redirects: 'followed' | 'recorded' = 'followed',
+  also: readonly string[] = [],
+  sessions: 'live' | 'frozen_at_first_hop' = 'live',
 ): CodingProveHostOptions['send'] {
   const broker = loopbackBroker(t)
-  const grant = loopbackGrant(origin, personas)
+  const grant = loopbackGrant(origin, personas, also)
   let seq = 0
-  return async (actor, req, signal) => {
+  return async (actor, req, signal, custody) => {
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      ...(sessions === 'frozen_at_first_hop' ? { runId: LOOPBACK_RUN_ID } : {}),
       egress: { plane: 'script_http', roundId: null },
       origin: url.origin,
       method: req.method.toUpperCase() as HttpMethod,
@@ -195,16 +258,27 @@ export function loopbackBrokerSend(
       headers: { ...(req.headers ?? {}) },
       ...brokerBodyFields(req),
       ...(actor === 'anonymous' ? {} : { persona: actor }),
+      ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
       ...(redirects === 'recorded' ? { followRedirects: false } : {}),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
+      ...(req.rawRateLimitProbe ? { rawRateLimitProbe: true } : {}),
+      ...(req.disableAutoReauth ? { disableAutoReauth: true } : {}),
     }
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
     return await sendBrokerProveHop({
       factLog,
-      exchangeIdOf: () => `universal-loopback:x${++seq}`,
+      exchangeIdOf: () => {
+        const exchangeId = `universal-loopback:x${++seq}`
+        if (factLog instanceof StampedFactLog) {
+          const { origin, method, pathAndQuery } = brokerReq
+          const hop = { exchangeId, origin, method, pathAndQuery }
+          factLog.stamp(exchangeId, pathAndQuery, custody?.(hop))
+        }
+        return exchangeId
+      },
       scriptRequest: req,
       brokerRequest: brokerReq,
-      execute: () => broker.executeHttp(brokerReq, grant, signal),
+      execute: armed => broker.executeHttp(armed, grant, signal),
       grant,
       actorTenant: personas.find(p => p.handle === actor)?.tenant ?? null,
       onRecordedUnadmitted: () => undefined,
@@ -232,6 +306,8 @@ export interface LoopbackProveHostPorts {
   readonly allowedOrigins?: CodingProveHostOptions['allowedOrigins']
   /** `unavailable` unless bound: the lab fork universe `kovo.fork` checks out (its hops ride the real broker fork dial). */
   readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
+  /** `unavailable` unless bound: the sentinel write dir the live lab mounts (`kovo.mint('fsSentinel')`). */
+  readonly fsSentinels?: CodingProveHostOptions['fsSentinels']
   /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */
   readonly dbSnapshots?: CodingProveHostOptions['dbSnapshots']
   /** `unavailable` unless bound (`createRoleWitnessPort` over a real `LiveRoleDenialLedger`): the RBAC witness broker's. */
@@ -244,6 +320,12 @@ export interface LoopbackProveHostPorts {
   readonly runtime?: CodingProveHostOptions['runtime']
   /** `recorded`: a proof hop keeps its own `3xx`, as `seam-runtime-bridge.ts` sends it; else the broker follows it. */
   readonly redirects?: 'followed' | 'recorded'
+  /** `frozen_at_first_hop`: the broker keeps the run's own `S_0` vault, so a fork round's sessions attest it whole. */
+  readonly sessions?: 'live' | 'frozen_at_first_hop'
+  /** `distinct_ms`: no hop starts in the host millisecond another ended in (a race window orders hops by those stamps). */
+  readonly hopSpacing?: 'distinct_ms'
+  /** `recorded`: each hop's fact keeps the path as sent and the host's own stamps, which a `kovo.chain()` composite settles by. */
+  readonly hostStamps?: 'recorded'
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -253,9 +335,19 @@ export function loopbackProveHost(
   personas: readonly LoopbackPersona[],
   ports: LoopbackProveHostPorts = {},
 ) {
-  const factLog = new HostFactLog()
-  const { browserPort, sendWebsocket, redirects, ...bound } = ports
-  const brokerSend = loopbackBrokerSend(t, origin, personas, factLog, redirects)
+  const { browserPort, sendWebsocket, redirects, hopSpacing, hostStamps, sessions, ...bound } =
+    ports
+  const factLog = hostStamps === 'recorded' ? new StampedFactLog() : new HostFactLog()
+  const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
+  const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
+  const brokerSend: typeof wireSend =
+    hopSpacing === 'distinct_ms'
+      ? async (...hop) => {
+          const from = Date.now()
+          while (Date.now() <= from) await new Promise(done => setTimeout(done, 1))
+          return wireSend(...hop)
+        }
+      : wireSend
   const recording = bindRecordedEvidence(factLog, brokerSend)
   const counters = new Map<string, number>()
   const host = createCodingProveHost({
@@ -278,6 +370,9 @@ export function loopbackProveHost(
 // Live KIS capture + the run's broker origin rows (the Tier 2 Judged pass inputs of a loopback run)
 // =====================================================================================================================
 
+/** The sink's count of what it captured: every other event of the store is a capsule it lost. */
+const KIS_TELEMETRY = 'v11.kis.telemetry_counter'
+
 /** One persisted `kernel_input_snapshots` row of the loopback run, with its content-addressed `kis_exchanges` bodies. */
 export interface LoopbackKisRow {
   readonly id: string
@@ -287,61 +382,87 @@ export interface LoopbackKisRow {
 }
 
 /**
- * The production live KIS wiring (`liveKernelKisTaps` -> `persistV11Kis` -> `saveKernelInputSnapshot`) over an
- * in-memory run store, bound as the prove host's `kernelSnapshots` port. `read` decodes a persisted row through the
- * same `readKernelInputSnapshot` + digest-verified exchange resolver the Tier 2 lead snapshot source uses.
+ * The production live KIS wiring (`seamKernelSnapshotPort`) over an in-memory run store, bound as the prove host's
+ * `kernelSnapshots` port. `prove` runs one proof as the run's kernel port does: a rejection no kernel capsule holds is
+ * sealed as the round closes. `read` decodes a persisted row through the same `readKernelInputSnapshot` +
+ * digest-verified exchange resolver the Tier 2 lead snapshot source uses. The run closes with the test `t`.
  */
-export function loopbackKisCapture(origin: string, personas: readonly LoopbackPersona[]) {
+export function loopbackKisCapture(t: T, origin: string, personas: readonly LoopbackPersona[]) {
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
-  const store: KisReadBackStore = {
-    readKisExchange: (_runId, sha256) => bodies.get(sha256) ?? null,
-    insertKernelInputSnapshot: row => {
+  const counters = new Map<string, number>()
+  const storage = withKisReadBack({
+    insertKernelInputSnapshot: (row: KernelInputSnapshotInsert) => {
       for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
       const id = `kis-${rows.length + 1}`
       rows.push({ id, oracle: row.oracle, outcome: row.outcome, snapshotJson: row.snapshotJson })
       const { exchanges: _exchanges, ...stored } = row
       return { ...stored, id, attemptIndex: rows.length, createdAt: new Date(0).toISOString() }
     },
-  }
-  const sink: V11KisSink = {
-    store,
-    runId: LOOPBACK_RUN_ID,
-    onResult: r => void (r.saved ? undefined : failures.push(`${r.oracle}: ${r.reason}`)),
-  }
+    event: (_runId: string | null, kind: string) => {
+      if (kind !== KIS_TELEMETRY) failures.push(kind)
+    },
+    recordProofAttempt: () => {},
+    run: (id: string) => ({ id, approvedPersonaIds: [] }),
+  })
   const vault = new Map(
     personas.map(p => [p.handle, { ...resolvedPersona(p, origin), tenantRef: p.tenant }]),
   )
-  const port: CodingProveHostOptions['kernelSnapshots'] = {
-    kind: 'bound',
-    ...liveKernelKisTaps(() => sink, vault),
-    onDirectKernelEvaluated: () => undefined,
+  const swarmRuntime = {
+    personas: vault,
+    persistSwarmLead: () => {
+      throw new Error('the KIS tap never persists a swarm lead')
+    },
+  }
+  const { port, captureHostGap, saved, close } = seamKernelSnapshotPort(
+    createTestExecutionSeam({ storage, swarmRuntime }),
+    LOOPBACK_RUN_ID,
+    name => void counters.set(name, (counters.get(name) ?? 0) + 1),
+    Number.MAX_SAFE_INTEGER,
+  )
+  // Each open capture holds a save thread of its own, which costs over a CPU second to start.
+  t.after(close)
+  const prove = async (
+    host: Pick<CodingProveHost, 'runProofScriptDecisive'>,
+    input: ProofScriptInput,
+  ): Promise<ProofScriptOutcome> => {
+    const { outcome, hostGap } = await host.runProofScriptDecisive(input)
+    await saved()
+    if (hostGap !== null) await captureHostGap(hostGap)
+    return outcome
   }
   const read = (row: LoopbackKisRow): KernelInputSnapshotV1 | null => {
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
     return out.ok ? out.snapshot : null
   }
+  const readResult = (row: LoopbackKisRow) =>
+    readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
   return {
     port,
+    prove,
+    /** Every kernel evaluation of a host driven without `prove` is in `rows` once this resolves. */
+    saved,
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
+    /** The seam's own counters (`kis.*`). */
+    counters: counters as ReadonlyMap<string, number>,
     read,
+    readResult,
   }
 }
 
 /**
  * The run's `broker_exchanges` origin rows (`listRunBrokerOriginRows` shape, record order) projected from the sealed
  * host fact log: exchange id, request origin, full `pathAndQuery`, host-injected persona (`null`: no host credential)
- * and status. The same rows feed the explore lead intake and the Tier 2 observed-denial index.
+ * and status. The same rows feed the Tier 2 observed-denial index.
  */
 export const loopbackBrokerOriginRows = (
   factLog: HostFactLog,
-): (ExploreExchangeRow & { readonly forkId: string | null })[] =>
+): (WireRow & { readonly id: string; readonly forkId: string | null })[] =>
   factLog.orderedExchanges().map(x => ({
     id: x.exchangeId,
     origin: x.origin,
-    finalOrigin: x.origin,
     method: x.method,
     pathAndQuery: x.pathAndQuery,
     personaHandle: x.actor === null || x.actor === 'anonymous' ? null : x.actor,

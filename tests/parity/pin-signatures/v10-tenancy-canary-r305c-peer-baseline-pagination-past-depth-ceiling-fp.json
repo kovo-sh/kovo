@@ -1,4 +1,4 @@
 {
   "id": "v10-tenancy-canary-r305c-peer-baseline-pagination-past-depth-ceiling-fp",
-  "signature": "tenancy_canary/missing_attacker_baseline_control"
+  "signature": "authz_effect/effect_policy_open"
 }

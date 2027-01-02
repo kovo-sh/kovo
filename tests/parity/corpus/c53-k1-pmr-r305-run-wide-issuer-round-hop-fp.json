@@ -5,7 +5,8 @@
   "description": "C53-K1-PMR-85F73E46 bypass pin (pmr-85f73e46df78, carried over from the third R3-05 review of the superseded stamp-removal branch). A sibling worker's principal_b owner read (run-wide `priorRunGrants`, high run-log seq) lists an invite code as a JSON leaf value. In the probe round the principal_a member issues a neutral-path GET carrying that code and gets an opaque 200 (low round seq; no share/grant path shape, so only the issued-handle redeemer plane sees it), and the probe then reads the document by id with a plain request carrying no handle. Round seq and run-log seq are separate timelines: comparing them calls the hop 'earlier than the issuer' and confirms the shared read. The parity pin stamps the host fact-log position (`factLogSeq`, produced by `prove-prior-run-grants.ts` since e6e8200c0) with the issuer recorded before the hop, so only host fact-log order (never raw seq) may order a cross-timeline pair; unstamped cross-timeline pairs always count. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -11,7 +11,6 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
-import { fillFormFields } from '../../protocol/request-body-encoder.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
@@ -20,11 +19,11 @@ import {
   KIS_SECRET_SCAN_WINDOW_BYTES,
 } from '../../run-safety-budgets.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-subst.ts'
+import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
-import { digestStandInRuns } from './kis-digest-stand-ins.ts'
-import { sealedSpansOf } from './kis-fingerprint.ts'
+import { isBareLabel } from './kis-scrubbed-tokens.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 
 const PLACEHOLDER = '[redacted]'
 
@@ -40,17 +39,24 @@ function shieldSpans(text: string, live: number): (readonly [number, number])[] 
     .map(m => [m.index, m.index + m[0].length] as const)
 }
 
-/** A redacted hunk that swallowed shields: each shield kept, each non-shield run of the hunk one placeholder. */
-function rebuildHunk(deleted: string, live: number): string {
+/**
+ * What becomes of the bare label (`token=`) of a shielded value. `kept`: free text, where it holds no secret. `cut`: a plane
+ * of `name=value` pairs, whose own seal alone decides which name stays (one that did not decode live must not on replay).
+ */
+export type ShieldedLabels = 'kept' | 'cut'
+
+/** A redacted hunk that swallowed shields: each shield kept, each other run one placeholder, but for a `kept` label. */
+function rebuildHunk(deleted: string, live: number, labels: ShieldedLabels): string {
   if (shieldSpans(deleted, live).length === 0) return PLACEHOLDER
+  const kept = (run: string): string => (labels === 'kept' && isBareLabel(run) ? run : PLACEHOLDER)
   let out = ''
   let cursor = 0
   for (const [s, e] of shieldSpans(deleted, live)) {
-    if (s > cursor) out += PLACEHOLDER
+    if (s > cursor) out += kept(deleted.slice(cursor, s))
     out += deleted.slice(s, e)
     cursor = e
   }
-  return cursor < deleted.length ? `${out}${PLACEHOLDER}` : out
+  return cursor < deleted.length ? `${out}${kept(deleted.slice(cursor))}` : out
 }
 
 /** The placeholder `text` spells at `at` (the longest one, so no placeholder is read as a shorter prefix of it). */
@@ -78,6 +84,7 @@ function restoreOverwrittenShields(
   output: string,
   live: number,
   named: readonly string[],
+  labels: ShieldedLabels,
 ): string | null {
   const spans = shieldSpans(input, live)
   if (shieldSpans(output, live).length === spans.length) return output
@@ -106,7 +113,7 @@ function restoreOverwrittenShields(
             : -1
           : input.indexOf(seg, i + 1)
       if (end <= i) return null
-      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live)
+      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live, labels)
       else if (spans.some(([s, e]) => s < end && e > i)) return null
       else out += placeholder
       hunks.push([i, end])
@@ -155,24 +162,26 @@ export function redactKeepingCanaries(
   text: string,
   canaries: readonly string[],
   secrets: readonly NamedSecret[] = [],
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+  labels: ShieldedLabels = 'cut',
 ): string {
   if (!text) return text
   // A shield inside a named secret would hide that secret from its exact match: only a value the named secrets leave
   // whole is shielded (an overlapping one is redacted with the secret: fail closed).
   const exact = redactExactValues(text, secrets)
   const occurrences = (t: string, c: string): number => t.split(c).length
-  const sealed = sealedSpansOf(text).map(([start, end]) => text.slice(start, end))
-  const live = [...new Set([...canaries, ...digestStandInRuns(text), ...sealed])].filter(
+  const scrub = (t: string): string => (secrets.length === 0 ? texts.redact(t) : redact(t, secrets))
+  const live = [...new Set([...canaries, ...texts.keptRuns(text)])].filter(
     c => isShieldableMint(c) && text.includes(c) && occurrences(exact, c) === occurrences(text, c),
   )
-  if (live.length === 0) return redact(text, secrets)
+  if (live.length === 0) return scrub(text)
   let shielded = text
   live.forEach((c, i) => {
     shielded = shielded.split(c).join(shieldToken(i))
   })
-  const redacted = redact(shielded, secrets)
+  const redacted = scrub(shielded)
   const named = secrets.map(s => s.placeholder).filter(p => p !== '')
-  let out = restoreOverwrittenShields(shielded, redacted, live.length, named) ?? redacted
+  let out = restoreOverwrittenShields(shielded, redacted, live.length, named, labels) ?? redacted
   live.forEach((c, i) => {
     out = out.split(shieldToken(i)).join(c)
   })
@@ -216,12 +225,16 @@ const withoutMaskedFields = (text: string): string => {
   return text.replace(MASKED_FIELD_RE, blank).replace(MASKED_LINE_RE, blank)
 }
 
-function scanWindow(text: string, keep: readonly string[]): BinarySecretScanResult {
-  const redacted = redactKeepingCanaries(text, keep)
+function scanWindow(
+  text: string,
+  keep: readonly string[],
+  texts: KisTextWork,
+): BinarySecretScanResult {
+  const redacted = redactKeepingCanaries(text, keep, [], texts)
   if (redacted === text) return CLEAN
   if (redacted.includes(CLIP_MARK)) return { kind: 'unscannable', reason: 'scan_window_clipped' }
   const unmasked = text.includes('*') ? withoutMaskedFields(text) : text
-  return unmasked !== text && redactKeepingCanaries(unmasked, keep) === unmasked
+  return unmasked !== text && redactKeepingCanaries(unmasked, keep, [], texts) === unmasked
     ? CLEAN
     : { kind: 'secret' }
 }
@@ -231,15 +244,21 @@ function scanWindow(text: string, keep: readonly string[]): BinarySecretScanResu
  * half an overlap earlier was made by the cut (half a canary, half a literal) or lies whole in the next window, which
  * then reports it.
  */
-function scanView(view: Uint8Array, keep: readonly string[]): BinarySecretScanResult {
+function scanView(
+  view: Uint8Array,
+  keep: readonly string[],
+  texts: KisTextWork,
+): BinarySecretScanResult {
   const text = Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('latin1')
   const overlap = KIS_SECRET_SCAN_OVERLAP_BYTES
   for (let at = 0; ; at += KIS_SECRET_SCAN_WINDOW_BYTES - overlap) {
     const end = at + KIS_SECRET_SCAN_WINDOW_BYTES
     const isLast = end >= text.length
-    const found = scanWindow(text.slice(at, end), keep)
+    const found = scanWindow(text.slice(at, end), keep, texts)
     const settled =
-      found.kind === 'clean' || isLast ? found : scanWindow(text.slice(at, end - overlap / 2), keep)
+      found.kind === 'clean' || isLast
+        ? found
+        : scanWindow(text.slice(at, end - overlap / 2), keep, texts)
     if (settled.kind !== 'clean' || isLast) return settled
   }
 }
@@ -248,13 +267,17 @@ function scanView(view: Uint8Array, keep: readonly string[]): BinarySecretScanRe
  * Whether `bytes` may persist verbatim: `clean` when neither the raw bytes nor any (nested) archive member carries a
  * secret and every archive they open as was read whole. Anything else is withheld, never rewritten.
  */
-export function scanKisBytes(bytes: Uint8Array, keep: readonly string[]): BinarySecretScanResult {
-  const raw = scanView(bytes, keep)
+export function scanKisBytes(
+  bytes: Uint8Array,
+  keep: readonly string[],
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): BinarySecretScanResult {
+  const raw = scanView(bytes, keep, texts)
   if (raw.kind !== 'clean') return raw
   const members = archiveMemberBytes(bytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
   if (members.kind === 'unscannable') return { kind: 'unscannable', reason: 'archive_unreadable' }
   for (const view of members.views) {
-    const member = scanView(view, keep)
+    const member = scanView(view, keep, texts)
     if (member.kind !== 'clean') return member
   }
   return CLEAN
@@ -268,17 +291,18 @@ export function sanitizeKisBinaryCustody(
   base64: string,
   truncated: unknown,
   keep: readonly string[],
+  scan: (bytes: Uint8Array) => BinarySecretScanResult = bytes => scanKisBytes(bytes, keep),
 ): KisBinaryCustody {
   if (typeof truncated !== 'boolean') return WITHHELD
-  const scan = scanKisBytes(Buffer.from(base64, 'base64'), keep)
-  switch (scan.kind) {
+  const found = scan(Buffer.from(base64, 'base64'))
+  switch (found.kind) {
     case 'clean':
       return { responseBodyBase64: base64, responseBodyTruncated: truncated }
     case 'secret':
     case 'unscannable':
       return WITHHELD
     default:
-      return assertNever(scan, 'BinarySecretScanResult')
+      return assertNever(found, 'BinarySecretScanResult')
   }
 }
 
@@ -295,44 +319,35 @@ export interface BodyTextSeal {
   readonly leaf: (value: string) => string
 }
 
-/** The body codec whose fields {@link sealBodyTextFields} rewrites when the text is no JSON document. */
-export type BodyFieldShape = 'form_urlencoded' | 'opaque'
-
 /** Whether the whole text is one JSON document. */
-export const isJsonText = (text: string): boolean => tryParseJson(text) !== undefined
+export const isJsonText = DIRECT_TEXT_WORK.isJson
 
 /**
- * A recorded text body with each field `seal` rewrites replaced in place, every other byte verbatim: a whole JSON
- * document's strings and named numbers (never a member name), or a urlencoded form's pairs.
+ * A recorded JSON document ({@link isJsonText}) with each field `seal` rewrites replaced in place, every other byte
+ * verbatim: its strings and named numbers, never a member name.
  */
-export function sealBodyTextFields(
-  text: string,
-  shape: BodyFieldShape,
-  seal: BodyTextSeal,
-): string {
-  if (isJsonText(text)) {
-    const decoded = (raw: string): string => JSON.parse(`"${raw}"`) as string
-    const leaf = (raw: string): string => {
-      const value = decoded(raw)
-      const sealed = seal.leaf(value)
-      return sealed === value ? `"${raw}"` : JSON.stringify(sealed)
-    }
-    return text.replace(
-      // @syntactic-regex: wire-grammar JSON
-      JSON_STRING_TOKEN_RE,
-      (token: string, name: string, colon?: string, value?: string, number?: string) => {
-        if (colon === undefined) return leaf(name)
-        const recorded =
-          value !== undefined ? decoded(value) : number !== undefined ? Number(number) : null
-        if (recorded === null) return token
-        const sealed = seal.field(decoded(name), recorded)
-        if (sealed !== null && sealed !== recorded)
-          return `"${name}"${colon}${JSON.stringify(sealed)}`
-        return value === undefined ? token : `"${name}"${colon}${leaf(value)}`
-      },
-    )
+export function sealJsonTextFields(text: string, seal: BodyTextSeal): string {
+  const decoded = (raw: string): string =>
+    raw.includes('\\') ? (JSON.parse(`"${raw}"`) as string) : raw
+  const leaf = (raw: string): string => {
+    const value = decoded(raw)
+    const sealed = seal.leaf(value)
+    return sealed === value ? `"${raw}"` : JSON.stringify(sealed)
   }
-  return shape === 'form_urlencoded' ? fillFormFields(text, seal.field) : text
+  return text.replace(
+    // @syntactic-regex: wire-grammar JSON
+    JSON_STRING_TOKEN_RE,
+    (token: string, name: string, colon?: string, value?: string, number?: string) => {
+      if (colon === undefined) return leaf(name)
+      const recorded =
+        value !== undefined ? decoded(value) : number !== undefined ? Number(number) : null
+      if (recorded === null) return token
+      const sealed = seal.field(decoded(name), recorded)
+      if (sealed !== null && sealed !== recorded)
+        return `"${name}"${colon}${JSON.stringify(sealed)}`
+      return value === undefined ? token : `"${name}"${colon}${leaf(value)}`
+    },
+  )
 }
 
 /** The raw `"name":"value"` members of a JSON text whose name `named` accepts, each exactly as spelled. */
@@ -345,7 +360,7 @@ export const jsonStringMembers = (json: string, named: (name: string) => boolean
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 
 /** UTF-8 bytes of a recorded text body, else of a base64 body (`null`: no body recorded). */
-export function recordedBodyBytes(text: unknown, base64?: unknown): number | null {
+function recordedBodyBytes({ text, base64 }: RecordedBodyPlanes): number | null {
   if (typeof text === 'string') return utf8Bytes(text)
   return typeof base64 === 'string' ? Buffer.from(base64, 'base64').length : null
 }
@@ -398,13 +413,23 @@ function declaredLengthPatch(
   return { contentLength: String(shifted >= 0 ? shifted : after + (before - declared)), markCut }
 }
 
+/** One recorded body: its text, else its base64 bytes. */
+export interface RecordedBodyPlanes {
+  readonly text: unknown
+  readonly base64?: unknown
+}
+
 /** {@link declaredLengthPatch} applied to recorded headers (multi-valued entries keep their arity). */
 export function syncDeclaredLength(
   headers: WireHeadersLike,
-  before: number | null,
-  after: number | null,
+  recorded: RecordedBodyPlanes,
+  sealed: RecordedBodyPlanes,
   response: boolean,
 ): WireHeadersLike {
+  // The same bytes have the same length: nothing to measure.
+  if (recorded.text === sealed.text && recorded.base64 === sealed.base64) return headers
+  const before = recordedBodyBytes(recorded)
+  const after = recordedBodyBytes(sealed)
   if (before === null || after === null) return headers
   const { contentLength, markCut } = declaredLengthPatch(headers, before, after, response)
   if (contentLength === null && !markCut) return headers
@@ -414,8 +439,10 @@ export function syncDeclaredLength(
       contentLength === null || !named(k, 'content-length')
         ? v
         : Array.isArray(v)
-          ? v.map(() => contentLength)
-          : contentLength,
+          ? v.map(x => (typeof x === 'string' ? contentLength : x))
+          : typeof v === 'string'
+            ? contentLength
+            : v,
     ]),
   )
   return markCut ? { ...out, [BROKER_CUT_MARK_HEADER]: 'kis-sanitized' } : out

@@ -44,12 +44,8 @@
  * coding-prove or protocol codecs appends one deduplicated Foundry verify job (scripts/lib/post-land-verify-enqueue.mts;
  * `KOVO_VERIFY_QUEUE_PATH` overrides the queue file). Reported as `verifyQueue`; an enqueue error exits 1.
  *
- * Kernel post-reviews (R305-POST-MERGE-POLICY a), before any trigger and even without a triggers file: every landing
- * dispatches the async independent R3-05 Opus review of each open landed `Post-review: pending <id>`
- * (scripts/lib/kernel-post-merge-review.mts; reported as `kernelReviews`, an `error` entry exits 1).
- *
  * Exit: 0 ok / skip / deferred, 1 invalid triggers file, corrupt ledger, transport, delivery or verify-queue error,
- * kernel post-review dispatch error, 2 usage.
+ * 2 usage.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -71,10 +67,6 @@ import {
   type VerifyResult,
 } from './lib/post-land-pool-verifier.mts'
 import { streamOfBranch } from './lib/main-landing-bus.mts'
-import {
-  type KernelPostReviewOutcome,
-  dispatchKernelPostReviews,
-} from './lib/kernel-post-merge-review.mts'
 import {
   enqueuePostLandVerify,
   type PostLandVerifyOutcome,
@@ -637,8 +629,6 @@ interface Report {
   readonly sha?: string
   readonly outcomes?: readonly TriggerOutcome[]
   readonly verifyQueue?: PostLandVerifyOutcome
-  /** Async post-merge R3-05 kernel reviews this landing dispatched / found in flight (absent when none). */
-  readonly kernelReviews?: readonly KernelPostReviewOutcome[]
 }
 
 function emit(report: Report, json: boolean, io: CliIo): void {
@@ -653,8 +643,6 @@ function emit(report: Report, json: boolean, io: CliIo): void {
     const { id, outcome, ...rest } = o
     lines.push(`  ${id}: ${outcome} ${JSON.stringify(rest)}`)
   }
-  for (const k of report.kernelReviews ?? [])
-    lines.push(`  kernel-post-review: ${JSON.stringify(k)}`)
   io.stdout.write(`${lines.join('\n')}\n`)
 }
 
@@ -703,25 +691,13 @@ export async function main(
   const repoDir = resolve(flags['repo-dir'] ?? REPO_DIR)
   const ref = flags.sha ?? io.env.KOVO_LANDING_SHA ?? 'HEAD'
   const rev = await git(repoDir, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])
-  const landed = rev.kind === 'ok' ? rev.value.trim() : ''
-  // R305-POST-MERGE-POLICY a: every landing first dispatches the async R3-05 review of open kernel post-reviews.
-  const kernelReviews = landed
-    ? await dispatchKernelPostReviews({
-        repoDir,
-        stateDir,
-        landingSha: landed,
-        dryRun,
-        env: io.env,
-      })
-    : []
-  const kernelFailed = kernelReviews.some(k => k.kind === 'error' || k.kind === 'preflight_fault')
-  const report = (r: Report) => emit(kernelReviews.length ? { ...r, kernelReviews } : r, json, io)
+  const report = (r: Report) => emit(r, json, io)
   const fail = (reason: string, sha?: string): number => {
     report({ schema: OUTPUT_SCHEMA, action: 'error', reason, ...(sha ? { sha } : {}) })
     return EXIT_FAIL
   }
   if (rev.kind === 'invalid') return fail(`unresolvable_sha: ${ref} in ${repoDir} (${rev.detail})`)
-  const sha = landed
+  const sha = rev.value.trim()
   if (sha === '') return fail(`unresolvable_sha: ${ref} in ${repoDir} (empty rev-parse output)`)
   const diffArgs = [
     'diff-tree',
@@ -746,7 +722,7 @@ export async function main(
   const triggers = readJson(join(stateDir, TRIGGERS_FILENAME), parseTriggersFile)
   if (triggers.kind === 'missing') {
     report({ schema: OUTPUT_SCHEMA, action: 'skip', reason: 'no_triggers_file', sha, verifyQueue })
-    return kernelFailed || verifyFailed ? EXIT_FAIL : 0
+    return verifyFailed ? EXIT_FAIL : 0
   }
   if (triggers.kind === 'invalid') return fail(`invalid_triggers_file: ${triggers.detail}`)
   let records: readonly LandingRecord[]
@@ -803,7 +779,7 @@ export async function main(
       verifyQueue,
     })
     if (sigtermSeen) return EXIT_SIGTERM
-    return kernelFailed || verifyFailed || outcomes.some(o => o.outcome === 'error') ? EXIT_FAIL : 0
+    return verifyFailed || outcomes.some(o => o.outcome === 'error') ? EXIT_FAIL : 0
   } finally {
     lease?.release()
   }

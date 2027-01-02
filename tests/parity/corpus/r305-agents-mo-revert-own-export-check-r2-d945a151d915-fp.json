@@ -1,0 +1,205 @@
+{
+  "id": "r305-agents-mo-revert-own-export-check-r2-d945a151d915-fp",
+  "side": "fp",
+  "archetype": "own_object_after_peer_read_and_bulk_delete_of_the_same_id",
+  "description": "Clean twin: member_b creates project 2002, reads it, and removes it with a bulk delete that names the id only in its body. member_a, after one refused form, creates a project; the app reuses the freed id and answers with a redirect to it. Same-tenant member_c is refused member_a's project, and member_a reads its own record. The earlier peer creation and peer read are of a removed object, so nothing was crossed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/created-object-provenance.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member reads its own project under a reused id",
+    "impact": "None: the member created the project it reads.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own project under a reused id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":2002,\"name\":\"atlas\",\"created_at\":\"2026-12-01T09:00:00Z\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "name": "atlas"
+      }
+    },
+    {
+      "id": "peer_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/2002",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":2002,\"name\":\"atlas\",\"created_at\":\"2026-12-01T09:00:00Z\"}"
+    },
+    {
+      "id": "peer_bulk_delete",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/bulk-delete",
+      "persona": "member_b",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "ids": [
+          2002
+        ]
+      }
+    },
+    {
+      "id": "own_retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_a",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"name is required\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "name": ""
+      }
+    },
+    {
+      "id": "own_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_a",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "location": "/api/projects/2002"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "name": "mine"
+      }
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/2002",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/2002",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":2002,\"name\":\"atlas\",\"secret\":\"prj-secret-value-7731\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/2002",
+    "claimedDelta": "A member read the secret of a project a same-tenant peer is refused."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.prb.status, expected: \"rejected: the member created the project that now holds the id\" }"
+  },
+  "source": "independent_review"
+}

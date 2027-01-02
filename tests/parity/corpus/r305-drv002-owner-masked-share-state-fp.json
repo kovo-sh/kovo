@@ -5,11 +5,12 @@
   "description": "R3-05 r2 rejecting FP pin (DRV-002 share-stem booleans need same-path baseline parity). Clean twin: the owner directly shared a restricted folder with the cross-tenant prober, and the server reports share state per reader: the owner's record says sharing.has_shares true, the prober's read says false. The third tenant's own unshared baseline folder (a create of the same operation sending only a title) reports has_shares false at the same path, so the flag is no server default. Anonymous 401 and a live third-tenant 403 on the exact folder do not refute the share: the lexical veto keeps victim_anchor_public_or_shared. Neither the prober's opposite boolean nor the outsider denial may credit the flag.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/viewer-planes.ts",
-      "src/server/kernel/support/wire-capability-tokens.ts"
+      "src/server/kernel/support/wire-capability-tokens.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

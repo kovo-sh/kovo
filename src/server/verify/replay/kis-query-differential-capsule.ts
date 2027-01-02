@@ -1,6 +1,6 @@
 /**
  * `query_differential` Kernel-Input Snapshot codec: the exact host-sealed round (`QueryDiffRound`: six-arm
- * screen, `randomized_pairs`, `store_then_trigger` or SQL containment) `settleQueryDifferentialRound` judged, carried verbatim as the `scenario` capsule of its own
+ * screen, `randomized_pairs`, `store_then_trigger`, SQL containment or SQL canary) `settleQueryDifferentialRound` judged, carried verbatim as the `scenario` capsule of its own
  * family, so an offline replay re-derives the live verdict and reject code.
  *
  * The kernel's round names no actor, so the capsule records who sent each arm beside it ({@link ArmSender}), never inside
@@ -14,12 +14,13 @@ import type {
   QueryDiffVerdict,
   QueryDiffVulnClass,
 } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import type { SqlCanaryRound } from '../../kernel/causal/adapters/sql-canary-adapter.ts'
 import type {
   QuotientArmName,
   QuotientCanary,
 } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import { settleQueryDifferentialRound } from '../../kernel/index.ts'
-import { isRec, mapQueryDiffExchanges } from './kis-capsule-arms.ts'
+import { isRec, isStrList, mapQueryDiffExchanges, sqlCanaryAttacksOf } from './kis-capsule-arms.ts'
 import type { KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import type {
   KisCanary,
@@ -101,15 +102,28 @@ export function queryDiffFactOf(
 
 /** The round's host-minted operand words: each rides the wire on its own, so each is its own shielded canary. */
 function canariesOf(round: QueryDiffRound): KisCanary[] {
-  // A SQL containment round's breakout canary rides the wire whole (its host-placed quote included): one canary.
+  // A SQL containment round's breakout canary rides the wire whole (its host-placed quote or operator included): one canary.
+  if ('kind' in round && round.kind === 'sql_canary') return sqlCanaryValuesOf(round)
   if ('kind' in round)
-    return round.canary.kind === 'host_minted' ? [operandCanary(round.canary.value)] : []
+    return round.canary.kind === 'model_supplied' ? [] : [operandCanary(round.canary.value)]
   const minted: readonly QuotientCanary[] =
     'arms' in round
       ? [round.roundCanaries.round_1, round.roundCanaries.round_2]
       : round.pairCanaries
   const words = minted.flatMap(c => (c.kind === 'host_minted' ? c.value.split(' ') : []))
   return [...new Set(words)].map(operandCanary)
+}
+/** A canary round's planted secret, or its planted cell value and the operands each draw sent. */
+function sqlCanaryValuesOf(round: SqlCanaryRound<QueryDiffExchange>): KisCanary[] {
+  const planted = round.mode === 'sql_canary_read' ? round.secret : round.initialValue
+  const operands =
+    round.mode === 'sql_canary_read'
+      ? []
+      : round.draws.flatMap(({ operands: o }) =>
+          o.kind === 'host_minted' ? [o.left, o.right] : [],
+        )
+  const values = [...(planted.kind === 'host_minted' ? [planted.value] : []), ...operands]
+  return [...new Set(values)].map(operandCanary)
 }
 const operandCanary = (value: string): KisCanary => ({
   value,
@@ -130,6 +144,11 @@ function claimIdsOf(round: QueryDiffRound): { probe: string; controls: string[] 
     const { base_1, base_2, false_2 } = round.arms
     return { probe: false_2.exchangeId, controls: [base_1.exchangeId, base_2.exchangeId] }
   }
+  if ('kind' in round && round.kind === 'sql_canary')
+    return {
+      probe: sqlCanaryAttacksOf(round).at(-1)!.exchangeId,
+      controls: [round.control.exchangeId],
+    }
   // A 1-request containment round has no baseline arm: its control is the statement journal itself.
   if ('kind' in round) return { probe: round.probe.exchangeId, controls: [] }
   if (round.order === 'randomized_pairs') {
@@ -231,6 +250,7 @@ export const armSendersParse = (v: unknown): boolean =>
 /** Whether a persisted `scenario.input` is one whole round of any shape; a malformed one is refused, never coerced. */
 export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): boolean {
   if (!isVulnClass(v.vulnClass)) return false
+  if (v.kind === 'sql_canary') return sqlCanaryRoundParses(v)
   if (v.kind !== undefined) return sqlContainmentRoundParses(v)
   if (v.order === undefined) {
     const { arms, roundCanaries: rc } = v
@@ -278,13 +298,76 @@ function sqlContainmentRoundParses(v: Readonly<Record<string, unknown>>): boolea
     v.others.every(isExchange) &&
     isRec(c) &&
     (c.kind === 'model_supplied' ||
-      (c.kind === 'host_minted' &&
+      (((c.kind === 'host_minted' && typeof c.quoteOffset === 'number') ||
+        (c.kind === 'host_minted_unquoted' && typeof c.operatorOffset === 'number')) &&
         typeof c.value === 'string' &&
-        typeof c.quoteOffset === 'number' &&
         typeof c.entropyBits === 'number' &&
         typeof c.mintedOrder === 'number')) &&
     isRec(j) &&
     (j.kind === 'truncated' ||
       (j.kind === 'complete' && typeof j.orderEpochId === 'string' && Array.isArray(j.entries)))
+  )
+}
+
+const isCell = (c: unknown): boolean =>
+  isRec(c) &&
+  (c.kind === 'sql_null' ||
+    c.kind === 'unread' ||
+    (c.kind === 'text' && typeof c.text === 'string'))
+const isSnapshot = (s: unknown): boolean =>
+  isRec(s) &&
+  [s.snapshotId, s.hostSignature, s.epochId, s.catalogDigest].every(x => typeof x === 'string') &&
+  isRec(s.span)
+const isDraw = (d: unknown): boolean =>
+  isRec(d) &&
+  isExchange(d.exchange) &&
+  isRec(d.operands) &&
+  (d.operands.kind === 'model_supplied' ||
+    (d.operands.kind === 'host_minted' &&
+      typeof d.operands.left === 'string' &&
+      typeof d.operands.right === 'string')) &&
+  isCell(d.postCanaryCell) &&
+  typeof d.snapshotOrder === 'number'
+const isCanaryActor = (a: unknown): boolean =>
+  isRec(a) &&
+  (a.actor === 'anon' ||
+    a.actor === 'low' ||
+    a.actor === 'undeclared' ||
+    (a.actor === 'privileged' &&
+      isRec(a.lower) &&
+      (a.lower.kind === 'not_observed' ||
+        (a.lower.kind === 'observed' && isExchange(a.lower.exchange)))))
+
+/** A persisted `sql_canary` round of either mode, with every exchange, cell and snapshot its mode names. */
+function sqlCanaryRoundParses(v: Readonly<Record<string, unknown>>): boolean {
+  const { framing: f } = v
+  const scoped =
+    v.vulnClass === 'sqli_boolean' &&
+    v.arms === undefined &&
+    v.order === undefined &&
+    typeof v.table === 'string' &&
+    isStrList(v.s0Tables) &&
+    isRec(f) &&
+    f.kind === 'single_host_quote' &&
+    (f.quote === "'" || f.quote === '"') &&
+    typeof f.offset === 'number' &&
+    isExchange(v.control) &&
+    isCanaryActor(v.actor)
+  if (v.mode === 'sql_canary_read')
+    return (
+      scoped &&
+      isCanary(v.secret) &&
+      isExchange(v.probe) &&
+      [v.preControlSnapshot, v.postControlSnapshot, v.postProbeSnapshot].every(isSnapshot)
+    )
+  return (
+    scoped &&
+    v.mode === 'sql_canary_write' &&
+    isCanary(v.initialValue) &&
+    isCell(v.preControlCanaryCell) &&
+    isCell(v.postControlCanaryCell) &&
+    Array.isArray(v.draws) &&
+    v.draws.length === 4 &&
+    v.draws.every(isDraw)
   )
 }

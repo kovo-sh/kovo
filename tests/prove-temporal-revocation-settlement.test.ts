@@ -3,12 +3,13 @@
  * fact-log wire records and judged by the untouched kernel `evaluateUniversalImpact` (in-memory fact log, real kernel,
  * zero network). Clean twins (revocation enforced, re-minted session, no-op logout) must reject (0 FP).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
@@ -18,6 +19,10 @@ import {
   settleTemporalSameSurface,
 } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
+import { GUEST_ATOMS_STRIPPED_COUNTER } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { recordedFacts, withPromotedGuestCookies } from './helpers/real-prove-host-b.ts'
+import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PRIVATE_BODY =
@@ -38,8 +43,11 @@ interface Arm {
 }
 
 const custodyOf = brokerWireCustody('run-temporal-revocation')
-function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boolean } = {}) {
-  const facts = new Map<string, unknown>()
+function round(
+  arms: readonly Arm[],
+  opts: { factLog?: boolean; scrubbed?: boolean; guestFirst?: boolean } = {},
+) {
+  const facts: HostExchangeFactInput[] = []
   const exchanges = arms.map((a, i) => {
     const seq = i + 1
     const exchangeId = `tr-ex-${seq}`
@@ -50,7 +58,7 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
     }
     const responseHeaders = { 'content-type': 'application/json' }
-    facts.set(exchangeId, {
+    facts.push({
       // The broker's wire custody of the hop as live `recordV9Exchange` persists it (a scrubbed plane carries none).
       ...(opts.scrubbed
         ? {}
@@ -68,11 +76,12 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       origin: ORIGIN,
       pathAndQuery: a.path,
       status: a.status,
-      requestHeaders: wireHeaders,
+      actor: anon ? null : 'alice',
+      requestHeaders:
+        opts.scrubbed && !anon ? { ...wireHeaders, cookie: 'sid=[redacted:vault]' } : wireHeaders,
       rawRequestBody: requestBody,
       responseHeaders,
       rawResponseBody: a.body,
-      ...(opts.scrubbed ? { requestPlaneVaultScrubbed: true } : {}),
     })
     const scriptHeaders = anon ? {} : { cookie: a.scriptCookie ?? a.cookie! }
     return {
@@ -101,40 +110,27 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const counters: string[] = []
+  const core = testProveHostCore({
     runId: 'run-temporal-revocation',
     targetOrigin: ORIGIN,
     kernel,
     evidence:
       opts.factLog === false
         ? { kind: 'unbound', reason: 'fact_log_unbound' }
-        : {
-            kind: 'recorded',
-            factLog: { getExchange: (id: string) => facts.get(id) },
-            recordedIds: new Set(facts.keys()),
-          },
-    personaMap: new Map([
-      [
-        'alice',
-        {
-          id: 'alice',
-          authenticated: true,
-          tenant: 't1',
-          role: 'member',
-          credentialFingerprint: 'fp-alice',
-        },
-      ],
-    ]),
-    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+        : recordedFacts(opts.guestFirst ? facts.map(withPromotedGuestCookies) : facts),
+    onCounter: name => void counters.push(name),
+    personas: [{ ...testProvePersona('alice', 't1'), credentialFingerprint: 'fp-alice' }],
+  })
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
-  return { core, state }
+  return { core, state, counters }
 }
 
 const S1 = 'sid=S1-original-session'
@@ -212,6 +208,18 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const r = await settleRound(core, state, INPUT, new Set())
     assert.equal(r.confirmed, true, r.hint ?? '')
     assert.equal(r.receipt?.['oracle'], 'temporal_revocation')
+  })
+
+  test('a session cookie a guest held first is no guest credential at settlement', () => {
+    const { core, state, counters } = round(v1Arms(), { guestFirst: true })
+    assert.equal(settleTemporalSameSurface(core, state, INPUT).confirmed, true)
+    assert.ok(counters.includes(GUEST_ATOMS_STRIPPED_COUNTER), counters.join('\n'))
+  })
+
+  test('a round served on no broker login asks for no session check before it settles', async () => {
+    const { core, state, counters } = round(v1Arms())
+    await settleRound(core, state, INPUT, new Set())
+    assert.ok(!counters.includes('coding_prove.session_gap.round_check_unbound'))
   })
 
   test('C1: replay refused 401 (revocation enforced) -> rejected', () => {
@@ -295,6 +303,7 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     state.bindings.params.set('flawedParameter', 'keep')
     const r = settleAuthStateMachine({
+      prepared: { kind: 'transcript' },
       envelope: sealRoundEnvelope(core, state),
       core,
       state,

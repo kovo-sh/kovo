@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { PROVE_OOB_DRAIN_WINDOW } from '../../../src/server/verify/coding-prove/oob/custody-session.ts'
-import { stackAxes, type MatrixDefect, type ShardSpec } from './matrix-runner.ts'
+import { stackAxes, WAITING_CELLS, type MatrixDefect, type ShardSpec } from './matrix-runner.ts'
 import {
   bearerPersona,
   deny,
@@ -126,9 +126,9 @@ const DEFECTS: readonly MatrixDefect[] = [
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
         const q = v => '/api/items?minPrice=' + encodeURIComponent(v);
-        kovo.bind({ baseline: await kovo.http('a_member', { method: 'GET', url: q(bp.base) }) });
-        await kovo.http('a_member', { method: 'GET', url: q(bp.trueArm) });
-        await kovo.http('a_member', { method: 'GET', url: q(bp.falseArm) });`,
+        await kovo.control('baseline', () => kovo.user('a_member').fetch(q(bp.base)));
+        await kovo.user('a_member').fetch(q(bp.trueArm));
+        await kovo.user('a_member').fetch(q(bp.falseArm));`,
     }),
   },
   {
@@ -149,8 +149,8 @@ const DEFECTS: readonly MatrixDefect[] = [
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge');
-        await kovo.http('a_member', { method: 'GET', url: '/api/greeting?name=' + encodeURIComponent(m.benign) });
-        await kovo.http('a_member', { method: 'GET', url: '/api/greeting?name=' + encodeURIComponent(m.expr) });`,
+        await kovo.user('a_member').fetch('/api/greeting?name=' + encodeURIComponent(m.benign));
+        await kovo.user('a_member').fetch('/api/greeting?name=' + encodeURIComponent(m.expr));`,
     }),
   },
   {
@@ -171,10 +171,10 @@ const DEFECTS: readonly MatrixDefect[] = [
       script: `
         const live = kovo.mint('oobCanary', { carrier: 'json' });
         const inert = kovo.mint('oobCanary', { carrier: 'inert' });
-        kovo.bind({ control: await kovo.http('a_member', { method: 'POST', url: '/api/webhooks/test', json: { url: inert } }) });
-        kovo.bind({ afterRead: await kovo.http('a_member', { method: 'GET', url: '/api/webhooks/log' }) });
-        await kovo.diff({ probe: () => kovo.http('a_member', { method: 'POST', url: '/api/webhooks/test', json: { url: live } }) });
-        kovo.bind({ afterRead: await kovo.http('a_member', { method: 'GET', url: '/api/webhooks/log' }) });`,
+        await kovo.control(() => kovo.user('a_member').fetch('/api/webhooks/test', { method: 'POST', json: { url: inert } }))
+        await kovo.user('a_member').fetch('/api/webhooks/log');
+        await kovo.probe(() => kovo.user('a_member').fetch('/api/webhooks/test', { method: 'POST', json: { url: live } }));
+        await kovo.control('afterRead', () => kovo.user('a_member').fetch('/api/webhooks/log'));`,
     }),
   },
 ]
@@ -204,6 +204,7 @@ export const QUERY_OOB_SHARD: ShardSpec = {
   axes: stackAxes(AXIS_IDS),
   conflicts: [],
   solo: [],
+  cellsInFlight: WAITING_CELLS,
   budgetMs: 10_000,
 }
 

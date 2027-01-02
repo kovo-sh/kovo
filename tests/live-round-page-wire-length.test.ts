@@ -2,26 +2,29 @@
  * Rung-1 (<5s, $0, no Chromium) wire-length fidelity of live page hops in the round ledger. The broker's redacted
  * projection swaps a CSRF token for a longer `[redacted:...]` marker but keeps the wire `Content-Length`, so a page hop
  * committed from it read as a cut capture (`declared_length_mismatch`). A page hop now commits the exact wire view a
- * `kovo.http` hop commits (`pageHopWireView`: only Kovo's own persona secrets scrubbed).
+ * `user.fetch` hop commits (`pageHopWireView`: only Kovo's own persona secrets scrubbed).
  *
- * Real `openIsolatedLivePage` -> WireTap -> `RequestBroker` -> `127.0.0.1` target -> `openPlaywrightRoundRecorder` ->
+ * Real `ScopedBrowser.openLivePage` -> WireTap -> `RequestBroker` -> `127.0.0.1` target -> `openPlaywrightRoundRecorder` ->
  * kernel views; only the Chromium process edge is a double (its `goto` issues one document request into the installed
  * context route).
  */
-import { createSubresourcePinStore } from '../src/server/boundary/browser/passive-subresource-gate.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type OutgoingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
-import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type {
   LiveRoundHop,
   LiveRoundTap,
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
-import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
-import { HOP_LEASE_ONLY, type WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
+import type {
+  PlaywrightBrowserLike,
+  PlaywrightContext,
+  PlaywrightPage,
+} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
@@ -55,6 +58,7 @@ import {
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -96,8 +100,8 @@ after(() => {
 })
 
 /** The Chromium edge: `goto` sends one main-frame document request through the context's installed route. */
-function chromiumContext() {
-  let handler: ((route: WireTapRoute) => unknown) | null = null
+function chromiumContext(): PlaywrightContext {
+  let handler: Parameters<PlaywrightContext['route']>[1] | null = null
   const frame = { parentFrame: () => null }
   const goto = async (url: string) => {
     const request = {
@@ -114,32 +118,44 @@ function chromiumContext() {
     assert.ok(handler, 'the WireTap installed its route')
     await handler({
       request: () => request,
-      abort: async (code?: string) => assert.fail(`page hop aborted: ${code}`),
+      abort: async code => assert.fail(`page hop aborted: ${code}`),
       fulfill: async () => undefined,
-    } as unknown as WireTapRoute)
+    })
     return null
   }
-  const page = {
-    goto,
-    on: () => undefined,
-    locator: () => undefined,
-    route: async () => undefined,
-    waitForEvent: async () => undefined,
-    keyboard: { press: async () => undefined },
-    mainFrame: () => frame,
-    close: async () => undefined,
-  }
-  return {
+  const unused = (): never => assert.fail('no such call of the page in this test')
+  const page: PlaywrightPage & Record<'locator' | 'route' | 'waitForEvent' | 'keyboard', unknown> =
+    {
+      goto,
+      ...{ waitForTimeout: unused, setInputFiles: unused, url: unused, title: unused },
+      evaluate: unused,
+      on: () => undefined,
+      locator: () => undefined,
+      route: async () => undefined,
+      waitForEvent: async () => undefined,
+      keyboard: { press: async () => undefined },
+      ...{ mainFrame: () => frame },
+      close: async () => undefined,
+    }
+  const context: PlaywrightContext & Record<'on' | 'clearCookies' | 'exposeBinding', unknown> = {
     on: () => undefined,
     clearCookies: async () => undefined,
     addCookies: async () => undefined,
     addInitScript: async () => undefined,
     exposeBinding: async () => undefined,
     routeWebSocket: async () => undefined,
-    route: async (_url: string, h: (route: WireTapRoute) => unknown) => void (handler = h),
+    route: async (_url, h) => void (handler = h),
     newPage: async () => page,
     close: async () => undefined,
   }
+  return context
+}
+
+/** The Chromium process: each page is opened in a context of its own. */
+const chromium: PlaywrightBrowserLike = {
+  newContext: async () => chromiumContext(),
+  isConnected: () => true,
+  close: async () => undefined,
 }
 
 /** One real proof round whose live pages are opened by the production lease. */
@@ -194,34 +210,23 @@ function roundLab() {
     personas: new Map([['owner', owner]]),
     scopePolicy: { runId: RUN, mode: 'staging_isolated', targetOrigins: [origin] },
   }) as unknown as Grant
-  const host = {
-    broker,
-    options: {},
-    helpers: { hasDestructiveInput: () => false },
-    assetScopeFor: () => undefined,
-    subresourcePins: createSubresourcePinStore(),
-    createVisitLoopbackProxy: async () => ({
-      proxyConfig: { server: 'http://127.0.0.1:9', username: 'u', password: 'p' },
-      close: async () => undefined,
-    }),
-    newContext: async () => chromiumContext(),
-  } as unknown as IsolatedBrowserHost
+  const browser = new ScopedBrowser(broker, { launchBrowser: async () => chromium })
   /** `page.goto(path)` on a fresh lease, entered as the round's script pages are. */
   const visit = async (path: string, persona: string | null = null) => {
     const signal = AbortSignal.timeout(5_000)
-    const session = await openIsolatedLivePage(
-      host,
+    const session = await browser.openLivePage(
       {
         persona,
         runId: RUN,
         universe: CANONICAL_LOGIN,
         quiesceOf: HOP_LEASE_ONLY,
         requestGuard: UNGUARDED_REQUESTS,
-        dialogNonces: [],
+        dialogNonces: () => [],
         onExchange: () => `run-ex-${++recordedRuns}`,
         scrub: text => text,
         entry: { kind: 'navigate' },
         jar: { jar: 'round', tap },
+        ...PLAIN_LIVE_PAGE,
       },
       grant,
       signal,
@@ -234,7 +239,11 @@ function roundLab() {
     assert.equal(state.exchanges.length, committed + 1, `${path}: one hop committed`)
     return { recorded: state.exchanges.at(-1)!, hop: hops.at(-1)! }
   }
-  return { state, recorder, visit, close: () => broker.closeTransport() }
+  const close = async () => {
+    await browser.close()
+    await broker.closeTransport()
+  }
+  return { state, recorder, visit, close }
 }
 
 type Lab = ReturnType<typeof roundLab>

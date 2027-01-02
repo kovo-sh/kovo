@@ -3,6 +3,7 @@
  * (operator-recorded storageState) authentication with auto-refresh.
  */
 
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
@@ -38,29 +39,44 @@ import {
 } from '../browser/launch.ts'
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
-import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
-import { asRawCallerHeaders, toLosslessHeaderList } from '../../core/http/header-planes.ts'
-import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
+import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-service.ts'
+import { waitsForNews } from '../egress/lab-firestore-service.ts'
+import { answerLabVendorHop } from '../egress/lab-vendor-hop.ts'
+import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
+import {
+  asRawCallerHeaders,
+  singleHeaderValue,
+  toLosslessHeaderList,
+} from '../../core/http/header-planes.ts'
+import type { LabVendorSession, VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import { SessionLivenessError } from './session-liveness.ts'
+import { httpsAskedOfLab, metaTagHttpsRule } from './sign-in-lab-reachability.ts'
+import type { FailedSessionRefresh } from './session-liveness-refusal.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
 import { attachSignInCdpGate } from './sign-in-cdp-gate.ts'
+import { ListedHostGate } from './sign-in-listed-hosts.ts'
 import { navigatedPage } from './sign-in-page-activity.ts'
 import {
   deliveredValues,
   readSignInRequest,
   redirectTargetOf,
   type DeclaredSignInHeaders,
+  type SignInDelivery,
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
 import type { AuthContextGuard } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
-import type { RefusedHop, SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import type {
+  RefusedHop,
+  SignInBlockRecorder,
+  SignInGateRefusal,
+} from './sign-in-blocked-requests.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import {
   joinRunRefreshFlight,
@@ -80,9 +96,15 @@ export async function launchDefaultChromium(
   const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), {
     pinnedHosts,
     env: deps?.env,
+    // A provider's window may open while its helper frame loads.
+    processes: 'per_site',
   })
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }
+
+/** How long an answer of the lab may take. One that waits for news comes when there are any: the server ends it, or the session does. */
+const timeLimitOf = (method: string, { href }: URL, timeoutMs: number): readonly AbortSignal[] =>
+  waitsForNews(method, href) ? [] : [AbortSignal.timeout(timeoutMs)]
 
 /** Form/OIDC login context egress guard: exact allowed origins, loopback-only `ws:` judged per message, host SSRF safety. */
 export async function installFormContextEgressGuards(
@@ -93,9 +115,13 @@ export async function installFormContextEgressGuards(
   await installBrowserContextEgressGuards(context, {
     blockedReason: 'Blocked by Kovo scope.',
     allowPlaintextWebSocket: url => isLoopbackLiteral(url.hostname),
-    allowWebSocket: async url =>
-      policy.isExactAllowlisted(url.origin) &&
-      (await deps.browserHostSafety(url.origin, policy)).safe,
+    allowWebSocket: async url => {
+      if (!policy.isExactAllowlisted(url.origin)) return false
+      const safety = await deps.browserHostSafety(url.origin, policy)
+      // The guard closes the socket on an error, as on a refusal.
+      if (isErr(safety)) throw new PersonaAuthError('AUTH_FAILED', safety.error.reason)
+      return safety.value.safe
+    },
     wsRelay: authWsRelayOf({ current: policy }),
   })
 }
@@ -111,11 +137,16 @@ export interface FormLoginRouteGuard {
   readonly vendor: {
     readonly routes: LabVendorRoutes
     readonly session: LabVendorSession
-    readonly secrets: readonly string[]
+    /** What no vendor host may be sent, as of now. */
+    readonly secrets: () => readonly VendorSecret[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
-  /** Every refused write, and a redirect that would have repeated one. */
-  readonly onRefusedWrite: SignInBlockRecorder['onRefusedWrite']
+  /** What no log may show of an address, as of now. */
+  readonly hidden: () => readonly string[]
+  /** Outside hosts the lab lists (`sign-in-listed-hosts.ts`), which the policy admits as asset origins. */
+  readonly listedOrigins: ReadonlySet<string>
+  /** Whatever the CDP gate refused, and each refused write of this router. */
+  readonly onRefusedWrite: (refusal: SignInGateRefusal) => void
   /** A request the policy or the DNS pins stopped here, before the proxy could report it. */
   readonly onRefusedHop: SignInBlockRecorder['onRefusedHop']
 }
@@ -134,11 +165,26 @@ export async function installFormLoginRouteGuard(
 ): Promise<AuthContextGuard> {
   const writes = guard.policy.signInWrites
   if (writes === null) throw new Error('Only a form_login policy has a sign-in route guard.')
-  const isVendor = (url: URL): boolean =>
-    matchLabVendorHost(guard.vendor.routes, url).kind === 'vendor'
+  /** What a routed vendor host is to the sign-in; null for any other host. */
+  const vendorDestinationOf = (url: URL): 'idp' | 'account_service' | null => {
+    const vendor = matchLabVendorHost(guard.vendor.routes, url)
+    if (vendor.kind !== 'vendor') return null
+    return asksLabFirebase(vendor, url) ? 'account_service' : 'idp'
+  }
   const destinationOf = (url: URL): SignInDestination => {
     if (guard.policy.isExactAllowlisted(url.origin)) return 'exact'
-    return guard.policy.idpOrigins.has(url.origin) || isVendor(url) ? 'idp' : 'other'
+    return vendorDestinationOf(url) ?? (guard.policy.idpOrigins.has(url.origin) ? 'idp' : 'other')
+  }
+  let signInPage: AuthBrowserPage | null = null
+  /** Whether a `<meta>` tag of the sign-in's page makes its browser ask for https. */
+  let metaTagAsks: () => Promise<boolean> = async () => false
+  /** Not a popup's request, nor one whose frame nobody tells. */
+  const isOfSignInPage = (request: PlaywrightRequest): boolean => {
+    try {
+      return signInPage !== null && request.frame?.().page?.() === signInPage
+    } catch {
+      return false
+    }
   }
   /** Why the policy or the DNS pins refuse a hop, or null. */
   const refusesHop = async (hop: {
@@ -146,39 +192,75 @@ export async function installFormLoginRouteGuard(
     readonly method: string
     readonly document: boolean
     readonly redirected: boolean
-  }): Promise<Pick<RefusedHop, 'reason' | 'refusedBy'> | null> => {
-    const { url, method, document, redirected } = hop
-    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string) => ({ refusedBy, reason })
+    /** The sign-in's page asked for this very address: a redirect may be the app's own choice. */
+    readonly askedByPage: boolean
+  }): Promise<
+    (Pick<RefusedHop, 'reason' | 'refusedBy' | 'overHttps'> & { unresolved: boolean }) | null
+  > => {
+    const { url, method, document, redirected, askedByPage } = hop
+    const refused = async (
+      refusedBy: RefusedHop['refusedBy'],
+      reason: string,
+      unresolved = false,
+    ) => {
+      // Whichever check stops it, https at the lab's own address is the cause.
+      const https = await httpsAskedOfLab(
+        url,
+        guard.policy,
+        async () => askedByPage && (await metaTagAsks()),
+      )
+      return https === null
+        ? { refusedBy, reason, unresolved, overHttps: false }
+        : { refusedBy: 'kovo' as const, reason: https, unresolved: false, overHttps: true }
+    }
     const { origin } = url
     // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a routed
     // in-scope (non-exact) request must additionally be a subresource, never a document navigation. The app itself may
     // redirect to an identity provider.
     const verdict = guard.policy.evaluateEgress({ origin, method, url })
-    if (!verdict.allowed) return refused('origin_limit', verdict.reason)
+    if (!verdict.allowed) return await refused('origin_limit', verdict.reason)
+    if (gate.kind === 'unavailable' && guard.listedOrigins.has(origin))
+      return await refused(
+        'kovo',
+        'this browser lets nobody judge what it loads from a host the lab lists',
+      )
     const redirectedToIdp = redirected && guard.policy.idpOrigins.has(origin)
     if (document && !guard.policy.isExactAllowlisted(origin) && !redirectedToIdp)
-      return refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
+      return await refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
     // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
     // host pinned at launch must still resolve to the pinned address set.
-    const safety = await deps.browserHostSafety(origin, guard.policy)
+    const looked = await deps.browserHostSafety(origin, guard.policy)
+    if (isErr(looked)) return await refused('kovo', looked.error.reason)
+    const safety = looked.value
     if (!safety.safe)
-      return refused('kovo', `"${origin}" does not resolve to an address the sign-in may reach`)
+      return await refused(
+        'kovo',
+        safety.addresses.length === 0
+          ? `"${origin}" does not resolve to an address the sign-in may reach`
+          : `"${origin}" is at an address the sign-in may not reach`,
+        safety.addresses.length === 0,
+      )
     const pinned = guard.pinnedHosts.get(normalizeHostname(url.hostname))
     return pinned && !safety.addresses.some(address => pinned.includes(address))
-      ? refused('kovo', `"${origin}" no longer resolves to its pinned address`)
+      ? await refused('kovo', `"${origin}" no longer resolves to its pinned address`)
       : null
   }
   const gate = await attachSignInCdpGate(context, {
     ...{ writes, destinationOf, timeoutMs: deps.timeoutMs },
-    // The lab vendor relay answers a vendor host's hops, not that host.
-    refusesHop: async hop =>
-      isVendor(hop.url) ? null : ((await refusesHop({ ...hop, redirected: true }))?.reason ?? null),
-    declaredHeaders: guard.declaredHeaders,
+    refusesHop: async hop => {
+      const vendor = vendorDestinationOf(hop.url)
+      if (vendor === null) return await refusesHop({ ...hop, redirected: true, askedByPage: false })
+      // The lab vendor relay answers a vendor host's hops, not that host.
+      if (vendor === 'idp') return null
+      const reason = "nothing is redirected to the lab's own sign-in service"
+      return { refusedBy: 'kovo', reason, overHttps: false }
+    },
+    ...{ declaredHeaders: guard.declaredHeaders, hidden: guard.hidden },
     observeRefusedWrite: guard.observer.observeRefusedWrite,
     onRefusedWrite: guard.onRefusedWrite,
+    listedHosts: new ListedHostGate(guard.listedOrigins, deps.timeoutMs),
   })
   let routedHops = 0
-  let signInPage: AuthBrowserPage | null = null
   /** A request Playwright routed here, as the CDP gate reads the ones that get past this router. */
   const readRouted = async (
     request: PlaywrightRequest,
@@ -187,15 +269,23 @@ export async function installFormLoginRouteGuard(
     destination: SignInDestination,
   ): Promise<SignInRequest> => {
     const body = request.postDataBuffer?.() ?? null
+    const headers = asRawCallerHeaders(request.headers?.() ?? {})
+    // Chromium writes the `Origin` of what a page asks of another site; the page's script cannot.
+    const origin = singleHeaderValue(toLosslessHeaderList(headers), 'origin')
+    const asker = origin.kind === 'unique' ? URL.parse(origin.value) : null
+    const ofApp = asker !== null && guard.policy.isExactAllowlisted(asker.origin)
     return await readSignInRequest({
       ...{ id: `routed-${++routedHops}`, method, url, destination },
       target:
         request.isNavigationRequest?.() !== true
-          ? 'subresource'
+          ? destination !== 'account_service' || ofApp
+            ? 'subresource'
+            : 'foreign_script'
           : signInPage !== null && navigatedPage(request)?.page === signInPage
             ? 'page_navigation'
             : 'foreign_navigation',
-      headers: asRawCallerHeaders(request.headers?.() ?? {}),
+      sentBy: ofApp ? 'app_page' : 'unknown',
+      headers,
       body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
       declaredHeaders: guard.declaredHeaders,
     })
@@ -232,8 +322,8 @@ export async function installFormLoginRouteGuard(
       return
     }
     const method = rawMethod.toUpperCase()
-    // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless, lab-CA
-    // TLS), never through the browser's own network and never a credential origin.
+    // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless but for what the
+    // lab's Firebase sign-in service and its Firestore get, lab-CA TLS), never through the browser's own network.
     const vendor = matchLabVendorHost(guard.vendor.routes, parsed)
     if (vendor.kind === 'vendor') {
       const fulfill = route.fulfill?.bind(route)
@@ -246,18 +336,25 @@ export async function installFormLoginRouteGuard(
       const body = request.postDataBuffer?.() ?? null
       const navigates = request.isNavigationRequest?.() === true
       const abort = (code: string) => route.abort(code)
+      const destination = vendorDestinationOf(parsed) ?? 'idp'
+      const refusedWrite = (reason: string, lostSignIn: boolean): void =>
+        guard.onRefusedWrite({
+          ...{ kind: 'at_service', method, url: parsed.href, origin: parsed.origin },
+          code: 'scope_denied',
+          ...{ reason: `${reason}, so the ${method} was not sent`, lostSignIn, gotPast },
+          makesNothing: false,
+        })
+      let gotPast = (): boolean => false
       let asked: SignInRequest
       // Answered here, this hop never comes to the CDP gate: the write gate rules on it, and is told what the provider
       // gives the page, from here.
       try {
-        asked = await readRouted(request, method, parsed, 'idp')
+        asked = await readRouted(request, method, parsed, destination)
         const asking = await writes.onBeforeRequest(asked)
+        // From here on: a request that itself carries what was typed is not past its own refusal.
+        gotPast = writes.typedLeavesLater()
         if (asking.kind === 'refuse') {
-          guard.onRefusedWrite({
-            ...{ url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
-            reason: `${asking.reason}, so the ${method} was not sent`,
-            lostSignIn: asking.lostSignIn !== null,
-          })
+          refusedWrite(asking.reason, asking.lostSignIn !== null)
           await abort('aborted')
           return
         }
@@ -273,17 +370,24 @@ export async function installFormLoginRouteGuard(
             const lines = toLosslessHeaderList(answer.headers)
             const to = redirectTargetOf(status, lines, parsed)
             const text = navigates ? '' : new TextDecoder().decode(answer.body)
-            const values = deliveredValues({ url: parsed, status, headers: lines, body: text })
+            const delivery: SignInDelivery =
+              destination === 'account_service'
+                ? { kind: 'tokens', ...firebaseTokensOf(text) }
+                : {
+                    ...{ kind: 'read', setsCookie: false },
+                    values: deliveredValues({ url: parsed, status, headers: lines, body: text }),
+                  }
             const ruling = writes.onBeforeResponse(asked, {
               ...{ kind: 'answered', status },
               redirect: to === null ? null : { url: to, destination: destinationOf(to) },
-              delivery: { kind: 'read', setsCookie: false, values },
+              delivery,
             })
             if (ruling.kind === 'continue') return await fulfill(answer)
             const { href, origin } = parsed
             guard.onRefusedWrite({
-              ...{ url: href, origin, code: 'redirect_blocked', reason: ruling.reason },
-              lostSignIn: true,
+              ...{ kind: 'write', method, url: href, origin, code: 'redirect_blocked' },
+              reason: ruling.reason,
+              ...{ lostSignIn: true, makesNothing: false },
             })
             await abort('aborted')
           },
@@ -291,10 +395,15 @@ export async function installFormLoginRouteGuard(
         guard.vendor.session,
         vendor,
         { method, url: parsed, headers, body },
-        guard.vendor.secrets,
-        AbortSignal.timeout(deps.timeoutMs),
+        guard.vendor.secrets(),
+        AbortSignal.any([
+          ...timeLimitOf(method, parsed, deps.timeoutMs),
+          ...writes.endsWith(asked),
+        ]),
       )
-      if (outcome.kind !== 'answered') writes.onBeforeResponse(asked, { kind: 'lost' })
+      if (outcome.kind === 'answered') return
+      writes.onBeforeResponse(asked, { kind: 'lost' })
+      if (outcome.code === 'sign_in_service_refused') refusedWrite(outcome.reason, true)
       return
     }
     try {
@@ -304,17 +413,25 @@ export async function installFormLoginRouteGuard(
         gate.kind === 'unavailable' &&
         guard.policy.isExactAllowlisted(parsed.origin) &&
         !isReplaySafeReadMethod(method)
-      const why = await refusesHop({ url: parsed, method, document, redirected: false })
+      const why = await refusesHop({
+        ...{ url: parsed, method, document, redirected: false },
+        askedByPage: isOfSignInPage(route.request()),
+      })
       if (unjudged)
         guard.onRefusedWrite({
-          ...{ url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
+          ...{ kind: 'write', method, url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
           reason: `this browser lets nobody judge its writes, so the ${method} was not sent`,
-          lostSignIn: true,
+          ...{ lostSignIn: true, makesNothing: false },
         })
       if (why !== null) {
         const asked = await readRouted(route.request(), method, parsed, destinationOf(parsed))
         const carriesSecret = writes.carriesSecret(asked)
-        guard.onRefusedHop({ ...why, url: parsed, resourceType, carriesSecret })
+        const { reason, refusedBy, unresolved, overHttps } = why
+        const unresolvedNavigation = unresolved && asked.target === 'page_navigation'
+        guard.onRefusedHop({
+          ...{ reason, refusedBy, url: parsed, resourceType, carriesSecret },
+          ...{ unresolvedNavigation, overHttps },
+        })
       }
       if (unjudged || why !== null) {
         await route.abort('blockedbyclient')
@@ -328,11 +445,26 @@ export async function installFormLoginRouteGuard(
   return {
     async attachPage(page) {
       signInPage = page
+      metaTagAsks = metaTagHttpsRule(context, page)
       if (gate.kind === 'attached') await gate.attachPage(page)
     },
     async dispose() {
       if (gate.kind === 'attached') await gate.dispose()
     },
+  }
+}
+
+/** Whether `failure` proves the session over; a check that could not tell, or that nobody answered, does not. */
+function provesEnd(failure: FailedSessionRefresh): boolean {
+  switch (failure.kind) {
+    case 'session_ended':
+      return true
+    case 'session_undecided':
+    case 'session_unchecked':
+    case 'origin_refused':
+      return false
+    default:
+      return assertNever(failure)
   }
 }
 
@@ -354,10 +486,10 @@ export async function browserSessionLoginStrategy(
   tenantId?: string | null,
   runId?: string,
   persist = true,
-): Promise<AuthenticateResult> {
+): Promise<Result<AuthenticateResult, FailedSessionRefresh>> {
   const project = storage.project(projectId)
   const effectiveTenantId = tenantId !== undefined ? tenantId : (project.tenantId ?? null)
-  const allowLocalLab = project.environment === 'local-lab' && isLocalLabEnvEnabled()
+  const allowLocalLab = isLabProject(project)
   // Resolved per refresh by the refresher from this or the bundle's same-origin calibration URL — never `loginUrl`.
   const explicitVerifyPath = typeof config.verifyPath === 'string' ? config.verifyPath : undefined
 
@@ -412,6 +544,7 @@ export async function browserSessionLoginStrategy(
             }),
             containment: { killSwitch: deps.killSwitch, tenantId: effectiveTenantId },
             timers: deps.signInTimers,
+            beginWrites: deps.beginWrites,
             storageState: playwrightStorageStateOf(capture),
             originAllowlist: persona.originAllowlist,
             ...(approvedIdpOrigins && approvedIdpOrigins.length > 0
@@ -429,15 +562,13 @@ export async function browserSessionLoginStrategy(
             ...(deps.launchBrowserSession ? { launchBrowser: deps.launchBrowserSession } : {}),
             resolveHost: deps.resolveHost,
           })
+          // Proven-dead session: bump the vault epoch so concurrent holders fail closed.
+          if (isErr(refreshed) && provesEnd(refreshed.error))
+            revokePersona(revocationRunKey, persona.id)
           return refreshed
         } catch (err) {
           if (err instanceof KillSwitchTrippedError) throw err
           if (err instanceof BrowserSessionRefreshBlockedError) throw err
-          // Proven-dead session: bump the vault epoch so concurrent holders fail closed; typed verdict is never relabelled.
-          if (err instanceof SessionLivenessError) {
-            if (err.verdict.status === 'dead') revokePersona(revocationRunKey, persona.id)
-            throw err
-          }
           if (deps.killSwitch.isActive(effectiveTenantId))
             deps.killSwitch.assertAllowed(effectiveTenantId)
           if (isBrowserRefreshAbortedError(err) || err instanceof PersonaAuthError) throw err // never re-labelled AUTH_FAILED
@@ -453,7 +584,9 @@ export async function browserSessionLoginStrategy(
     )
   }
 
-  const initial = await runRefreshOnce(signal)
+  const first = await runRefreshOnce(signal)
+  if (isErr(first)) return first
+  const initial = first.value
 
   // Refresh cadence: explicit config, else the refreshed JWT credential's own `iat`/`exp` refresh point (over the same
   // wire headers + jar cookies the refresh read), clamped into the browser band.
@@ -469,7 +602,7 @@ export async function browserSessionLoginStrategy(
     }),
   )
 
-  return {
+  return ok({
     personaId: persona.id,
     handle: persona.handle,
     adapterUsed: 'browser_session',
@@ -478,12 +611,11 @@ export async function browserSessionLoginStrategy(
     refreshIntervalSec,
     // The refresh IS this strategy's login (same stored storageState re-mint): no distinct re-login to fall back to.
     refresh: Object.assign(
-      async (refreshSignal?: AbortSignal) => {
-        await runRefreshOnce(refreshSignal)
-      },
+      async (refreshSignal?: AbortSignal) =>
+        mapResult(await runRefreshOnce(refreshSignal), () => 'renewed' as const),
       { recovery: 'none' as const },
     ),
-    pageGets: [],
+    ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session: initial.session,
-  }
+  })
 }

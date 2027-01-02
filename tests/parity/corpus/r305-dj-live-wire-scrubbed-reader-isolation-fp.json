@@ -6,8 +6,7 @@
   "description": "DJ live-wire scrubbed-header reader isolation (intra_tenant_rbac, `support/rbac-markup-readback.ts` readerIsolatedFromProber). On the live wire the host scrubs credential headers, so header-plane parity is `none` for every pair; only the broker's host credential fingerprint (or sealed custody atoms) identifies a principal. The old rule credited any reader whose credential was not provably the prober's (`credParity !== 'same'`), so a readback by a differently labelled persona with no recorded fingerprint, or by one sharing the prober credential under another label, counted as isolated and a session-scoped echo of the probe's own submission confirmed. rbacSnapshotPins replay the recorded KIS snapshot (single-location `title` slot): the isolated admin with a distinct broker fingerprint confirms (tp); the same reader unfingerprinted, sharing the prober fingerprint, or with both sides unfingerprinted MUST reject as readback_prober_session_unbound.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-markup-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

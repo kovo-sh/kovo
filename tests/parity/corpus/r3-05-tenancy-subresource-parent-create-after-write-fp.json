@@ -5,8 +5,9 @@
   "description": "Write mode on an id-less singleton sub-resource `/teams/{id}/preferences` (R3-05 C46 S6). The only ownership evidence for the parent id is a non-echoing victim create, but that create is recorded AFTER the before-read, the cross-tenant write and the after-read, so the parent was not victim-created when the write landed. The created-parent binding must require the create to precede the before-read (and both readbacks to be reads); the oracle rejects with `victim_anchor_unverified`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

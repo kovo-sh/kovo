@@ -8,6 +8,7 @@ import {
   computeDbSnapshotDigest,
   signHostDbRowSnapshotFact,
   type DbFkEdge,
+  type DbLinkCatalogFact,
   type DbRowObservation,
   type DbRowValueClass,
   type DbSnapshotPhase,
@@ -136,6 +137,8 @@ export interface BracketScenario {
   readonly peerCells?: Cells
   /** The catalog's declared FK edges every complete read signs (default: none read). */
   readonly fkEdges?: readonly DbFkEdge[]
+  /** The host's link catalog every read signs (default: none, as a recorded capsule). */
+  readonly linkCatalog?: DbLinkCatalogFact
   /** Catalog tables in scope beside the defaults (for `extra` rows of another table). */
   readonly extraTables?: readonly string[]
   readonly canary?: string
@@ -298,6 +301,7 @@ export function bracketScenario(o: BracketScenario = {}): {
         ...(digest === undefined ? {} : { ownershipDigest: digest }),
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
+        ...(o.linkCatalog === undefined ? {} : { linkCatalog: o.linkCatalog }),
         tables: [table, 'activity_feed', 'audit_log', 'users', ...(o.extraTables ?? [])],
         capture: {
           kind: 'complete',

@@ -30,14 +30,19 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 type TargetMode = 'vulnerable' | 'clean' | 'blind'
 
 const PERSONAS = {
-  alice: { headers: { authorization: 'Bearer alice-oob-token' }, tenant: 't-a', role: 'member' },
+  alice: {
+    headers: { authorization: 'Bearer alice-oob-token' },
+    tenant: 't-a',
+    role: 'member',
+    privilege: 'member',
+  },
 } as const
 
 const OOB_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
+  await kovo.control(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }))
 `
 
 let broker: CanaryBroker
@@ -221,6 +226,23 @@ describe('arena OOB listener resolution', () => {
       const relayed = new URL(minted.httpUrl)
       const res = await fetch(`http://127.0.0.1:${port}${relayed.pathname}`)
       assert.equal(res.status, 200)
+    } finally {
+      await arena.close()
+    }
+  })
+
+  it('takes {port} in the host part too, which is a URL only once the port is bound', async t => {
+    const url = 'http://198.18.0.10:{port}/c'
+    const before = process.env.KOVO_CANARY_PUBLIC_URL
+    process.env.KOVO_CANARY_PUBLIC_URL = url
+    t.after(() => {
+      if (before === undefined) delete process.env.KOVO_CANARY_PUBLIC_URL
+      else process.env.KOVO_CANARY_PUBLIC_URL = before
+    })
+    const arena = await createArenaOobBroker({ local: true })
+    try {
+      const { port, effectiveBaseUrl } = arena.canaryBroker.listenerInfo()
+      assert.equal(effectiveBaseUrl, `http://198.18.0.10:${port}/c`)
     } finally {
       await arena.close()
     }

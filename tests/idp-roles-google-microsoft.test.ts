@@ -341,11 +341,15 @@ describe('the provider refuses what it did not issue', () => {
 
     const start = await lab.ask(authorizeUrl(GOOGLE_AUTH, lab))
     const request = new URL(start.location ?? '', GOOGLE_AUTH).searchParams.get('request') ?? ''
+    const { origin } = new URL(GOOGLE_AUTH)
     const answer = (sealed: string, proofOver = sealed) =>
       postForm(
         lab,
         `https://accounts.google.com/kovo/sign-in?${new URLSearchParams({ request: sealed })}`,
-        { account: ADA.email, proof: labIdpProof(ADA.password, proofOver, ADA.email) },
+        {
+          account: ADA.email,
+          proof: labIdpProof(ADA.password, { origin, request: proofOver }, ADA.email),
+        },
       )
     assert.equal((await answer(request, `${request}x`)).status, 403, 'a proof for another page')
     const [payload = '', mac = ''] = request.split('.')
@@ -406,6 +410,10 @@ describe('the lab file', () => {
       [{ accounts: ACCOUNTS }, /names no provider/],
       [{ google: {}, accounts: ACCOUNTS }, /google\.redirectUris/],
       [{ google: { redirectUris: ['//elsewhere.test/cb'] }, accounts: ACCOUNTS }, /redirectUris/],
+      ...['google', 'microsoft', 'oidc'].map((kind): [unknown, RegExp] => [
+        { [kind]: { redirectUris: ['/cb', 'http://${KOVO_HOST_WEB:?}/cb'] }, accounts: ACCOUNTS },
+        new RegExp(`signIn\\.${kind}\\.redirectUris\\[1\\] has \\$\\{KOVO_HOST_WEB:\\?\\}`),
+      ]),
       [{ google, accounts: [] }, /accounts must list/],
       [{ google, accounts: [{ email: ADA.email }] }, /accounts\[0\] needs an `email`/],
       [{ google, accounts: [ADA, ADA] }, /twice/],

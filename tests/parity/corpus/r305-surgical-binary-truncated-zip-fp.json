@@ -5,9 +5,9 @@
   "description": "SURGICAL-BINARY-AND-SFK S2 R3-05 pin for the tenancy read credit from host binary export custody (`dataPayloadContainsCanary` -> `binaryExportCredits` -> `binaryExportCarries`) and the probe canary-absence diagnostic (`probeCanaryAbsenceCode`). The tenant-a owner creates an item whose title is the host-minted victim canary; the cross-tenant member GETs an XLSX export answering 200 with a deflated, namespaced workbook (`[Content_Types].xml`, `docProps/app.xml`, `Sheet1`) in host binary custody. The custody bytes stop before the ZIP end-of-central-directory record (`eocd_missing`) although the custody flag claims an untruncated body. A cut archive never credits and is never read as clean absence: it keeps the unobserved envelope code (0 FP). Probes by class only.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
-      "src/server/kernel/support/response-leaves.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-primitives.ts",
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

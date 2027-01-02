@@ -7,6 +7,7 @@ import {
   isNumericSegment,
   isRedactedPlaceholderSegment,
   isUuidSegment,
+  uuidFileTemplateOf,
 } from './id-segment-shape.ts'
 
 export interface RouteTemplateOptions {
@@ -27,15 +28,15 @@ export interface RouteTemplateOptions {
   preserveColonParams?: boolean
   /**
    * Collapse concrete runtime ID segments (UUIDs, ULIDs, numeric IDs, hex/base64url opaque
-   * tokens, prefixed IDs) to `:id`. Default `true`.
+   * tokens, prefixed IDs) to `:id`, and a UUID-named file to `:id.<ext>`. Default `true`.
    */
   collapseConcreteIds?: boolean
   /**
-   * Fold a `<word>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `usr_123`), so digit-bearing
-   * static route words (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes likewise skip a
-   * {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`), never one with a separate number part
-   * (`sales-order-1042`; a static `export-report-2024` has the same shape and folds too). Lead operation identity mode,
-   * where a folded `:id` is a coverage wildcard. Default `false`.
+   * Fold a `<words>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `sales-order-7`), so static
+   * route words with a digit inside a word (`search-v2`, `upload-s3`, `login-2fa`) stay literal; the opaque-token shapes
+   * likewise skip a {@link isNumberedWords} segment (`oauth2callback`, `search-results-v10`). A static route that ends in
+   * a separate number (`export-report-2024`) has the shape of an id and folds. Lead operation identity mode, where a
+   * folded `:id` is a coverage wildcard. Default `false`.
    */
   literalDigitBearingWords?: boolean
 }
@@ -67,9 +68,9 @@ const isParamName = (v: string): boolean =>
   (isLetter(v[0]!) || v[0] === '_') &&
   every(v, ch => isAlnum(ch) || isIdSep(ch))
 
-/** Express `:name`. */
+/** Express `:name`, and the path-to-regexp catch-alls `:name+` / `:name*`. */
 function expressParamName(segment: string): string | undefined {
-  const name = segment.slice(1)
+  const name = segment.slice(1, segment.endsWith('+') || segment.endsWith('*') ? -1 : undefined)
   return segment.startsWith(':') && isParamName(name) ? name : undefined
 }
 
@@ -191,13 +192,17 @@ function isPrefixedOrBareHex(v: string): boolean {
 
 /**
  * `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`);
- * with `digitsOnly`, one word of any length then an all-digit token (`job-7`, never `search-v2` / `login-2fa`).
+ * with `digitsOnly`, letter words then an all-digit token (`job-7`, `sales-order-7`, never `search-v2` / `login-2fa`).
  */
 function isPrefixedDigitId(v: string, digitsOnly: boolean): boolean {
+  if (digitsOnly) {
+    const words = wordsOf(v)
+    const token = words.pop()!
+    return words.length > 0 && words.every(w => w.length > 0 && every(w, isLetter)) && isDigits(token)
+  }
   const prefix = leadRun(v, isLetter)
   if (prefix < 1 || !isIdSep(v[prefix] ?? '')) return false
   const rest = v.slice(prefix + 1)
-  if (digitsOnly) return isDigits(rest)
   return prefix <= 12 && every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
 }
 
@@ -276,7 +281,7 @@ function frameworkParamName(segment: string): string | undefined {
 
 /**
  * THE named route-placeholder grammar: the parameter name of an Express / Next.js / OpenAPI / Django template
- * segment (`:orgId`, `[...slug]`, `{orgId}`, `{orgId:uuid}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
+ * segment (`:orgId`, `:slug+`, `[...slug]`, `{orgId}`, `{orgId:uuid}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
  */
 export function placeholderName(segment: string): string | undefined {
   return expressParamName(segment) ?? frameworkParamName(segment)
@@ -304,6 +309,30 @@ export function isPlaceholderSegment(segment: string): boolean {
     isDelimitedParam(decoded, '[', ']') ||
     isDelimitedParam(decoded, '[[', ']]')
   )
+}
+
+/** What one template segment stands for: its own text, one path segment, or every segment left (`min`: how many at least). */
+export type RouteSegment =
+  | { readonly kind: 'literal' }
+  | { readonly kind: 'param' }
+  | { readonly kind: 'catch_all'; readonly min: 0 | 1 }
+
+export type SegmentKind = RouteSegment['kind']
+
+const CATCH_ALL = { kind: 'catch_all', min: 1 } as const
+const OPTIONAL_CATCH_ALL = { kind: 'catch_all', min: 0 } as const
+
+/**
+ * Reads one template segment, percent-encoded or not. Catch-alls: Next.js `[...slug]` (one segment or more) and
+ * `[[...slug]]` (none or more), path-to-regexp `:slug+` / `:slug*` for the same two, and the wildcards `*` / `*rest`.
+ */
+export function routeSegmentOf(segment: string): RouteSegment {
+  if (!isPlaceholderSegment(segment)) return { kind: 'literal' }
+  const decoded = decodeSegmentSafe(segment)
+  if (enclosed(decoded, '[[', ']]')?.startsWith('...')) return OPTIONAL_CATCH_ALL
+  if (enclosed(decoded, '[', ']')?.startsWith('...') || decoded.startsWith('*')) return CATCH_ALL
+  if (expressParamName(decoded) === undefined) return { kind: 'param' }
+  return decoded.endsWith('*') ? OPTIONAL_CATCH_ALL : decoded.endsWith('+') ? CATCH_ALL : { kind: 'param' }
 }
 
 /** Length of a leading RFC 3986 `scheme://` (`scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`), else `0`. */
@@ -359,7 +388,8 @@ export type CanonicalRouteTemplate = string & { readonly [canonicalRouteTemplate
  *
  * Handles Express (`:id`), OpenAPI (`{id}`), Next.js (`[id]` / `[...slug]`), and Django/Flask
  * (`<int:id>` / `<id>`) param templates as well as concrete runtime IDs (UUIDs, ULIDs, numeric IDs,
- * hex/base64url opaque tokens, and generic prefixed IDs).
+ * hex/base64url opaque tokens, and generic prefixed IDs). A catch-all in any spelling (`[...slug]`, `:slug+`, `*rest`) reads
+ * `*`, so {@link routeSegmentOf} still tells it from a one-segment `:id`; its name and whether it may be empty are dropped.
  */
 export function normalizeRouteTemplate(path?: string | null, options?: RouteTemplateOptions): CanonicalRouteTemplate {
   return toCanonicalRouteTemplate(path ?? '', options)
@@ -405,6 +435,8 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
 
     const decoded = decodeSegmentSafe(seg)
 
+    if (routeSegmentOf(seg).kind === 'catch_all') return '*'
+
     const expressName = expressParamName(decoded)
     if (expressName !== undefined) {
       return preserveParamNames || preserveColonParams ? `:${expressName}` : ':id'
@@ -422,7 +454,8 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
       return ':id'
     }
 
-    return preserveCase ? seg : seg.toLowerCase()
+    const template = (collapseConcreteIds ? uuidFileTemplateOf(decoded) : null) ?? seg
+    return preserveCase ? template : template.toLowerCase()
   })
 
   return segments.join('/') || '/'

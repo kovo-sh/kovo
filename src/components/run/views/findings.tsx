@@ -44,13 +44,13 @@ type Tab = 'leads' | ListBucket
 type Density = 'comfortable' | 'compact'
 const GROUPS: [Group, string][] = [['severity', 'Severity'], ['fix', 'Fix status'], ['category', 'Category'], ['origin', 'Origin'], ['status', 'Status'], ['none', 'None']]
 const SORTS: [Sort, string][] = [['severity', 'Severity'], ['status', 'Status'], ['title', 'Title']]
-const TABS: [Tab, string][] = [['confirmed', 'Confirmed'], ['static_verified', 'Static advisory'], ['leads', 'Reviewed leads'], ['dismissed', 'Dismissed'], ['excluded', 'Out of scope'], ['suppressed', 'Suppressed']]
+const TABS: [Tab, string][] = [['confirmed', 'Confirmed'], ['static_verified', 'Static advisory (older runs)'], ['leads', 'Reviewed leads'], ['dismissed', 'Dismissed'], ['excluded', 'Out of scope'], ['suppressed', 'Suppressed']]
 const LEAD_BUCKETS: ReadonlySet<FindingTriageBucket> = new Set<FindingTriageBucket>(['needs_review', 'pending', 'inconclusive'])
 const isTab = (t: unknown): t is Tab => TABS.some(x => x[0] === t)
 /** Tabs that live in the quiet low-priority fold unless they are the current tab. */
 const LOW_PRIORITY: ReadonlySet<Tab> = new Set<Tab>(['excluded', 'suppressed'])
 const BUCKET_LABEL: Record<FindingTriageBucket, string> = {
-  confirmed: 'Confirmed', static_verified: 'Static advisory', needs_review: 'Needs review', pending: 'Awaiting',
+  confirmed: 'Confirmed', static_verified: 'Static advisory (older runs)', needs_review: 'Needs review', pending: 'Awaiting',
   inconclusive: 'Inconclusive', dismissed: 'Dismissed', excluded: 'Out of scope', suppressed: 'Suppressed',
 }
 const BUCKET_ORDER = Object.fromEntries([...ACTIVE_TRIAGE_BUCKETS, 'suppressed'].map((b, i) => [b, i])) as Record<FindingTriageBucket, number>
@@ -130,7 +130,7 @@ function VerdictStrip() {
     <Icon name="chev" className={cn('text-fg-subtle transition-transform duration-[var(--d2)] ease-kovo', !open && '-rotate-90')} />
     {open ? <>
       <span className="min-w-0 flex-1 truncate font-medium text-fg">{v.hed}</span>
-      <span className="inline-flex flex-none items-center gap-1.5 text-fg-subtle">{v.conf.word === 'Not yet assessed' ? v.conf.word : v.conf.word + ' confidence'}</span>
+      <span className="inline-flex flex-none items-center gap-1.5 text-fg-subtle">{v.conf.word}</span>
     </> : <span className="flex-1 text-[12px] text-fg-subtle">Run summary</span>}
     <button
       type="button"

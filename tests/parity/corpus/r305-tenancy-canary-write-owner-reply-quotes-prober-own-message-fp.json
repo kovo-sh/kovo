@@ -5,8 +5,8 @@
   "description": "R3-05 review clean twin of the cross-tenant canary write (before: null), mirror of 65761aad4a87. The tenant-a owner's served anchor write creates its own reply message (POST /api/messages, body = victim seed); the server mints m_a9 and returns, under a reply key, the id of the peer message it threads onto (m_b1, never sent by the anchor). The tenant-b member edits the message it OWNS (PATCH /api/messages/m_b1) with a fresh host-minted mutation canary. owner_a's thread read of m_b1 shows m_b1 itself (its identity key, its edited body) plus owner_a's OWN reply m_a9, which denormalizes the quoted parent body: that reply node carries the seed, the mutation canary and m_b1 under the exact reply key the anchor used. The mutation landed on the prober's own message, and the owner's object merely quotes it, so it MUST reject (tenancy_canary effect leaf: mutation_not_on_owner_object; legacy oracle: probe_target_object_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

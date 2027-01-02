@@ -5,7 +5,7 @@
  * Three seed sources, each yielding plain {@link ScenarioEntry} records the real-seam twin-cell spine runs unchanged
  * (`createSeamPool` -> real `RequestBroker` -> `HostFactLog` -> `createCodingProveHost` -> the untouched kernel):
  *
- *   registry       every `active`, runnable `tests/parity/tp-scenarios/*.json` record plus every `active`, runnable
+ *   registry       every settled (`settledVulnOf`), runnable `tests/parity/tp-scenarios/*.json` record plus every settled, runnable
  *                  auto-discovered C103 web archetype (`web-archetypes/*.ts`).
  *   quirkDerived   the covering-array neighbours of every registry seed: the same substrate (same route, principals,
  *                  clean deltas and status) re-projected onto each other PK shape and each other wire level the
@@ -16,7 +16,7 @@
  *                  (`realizeScenario`); only kernel-confirmed (`active`) projections become seeds.
  *
  * Fail-closed invariant: every returned seed re-enters through the sole codec authority (`decodeTpScenarioBytes` on its
- * canonical bytes under its own body hash), is `active`, and has a runnable record recipe; anything else is dropped into
+ * canonical bytes under its own body hash), is settled, and has a runnable record recipe; anything else is dropped into
  * `skipped` with a closed reason. No verdict is synthesized here: the fuzzer still baselines every seed through the
  * strict twin-cell judge (vuln confirms, clean is a non-vacuous kernel rejection) and skips baseline misses.
  */
@@ -33,7 +33,7 @@ import {
 } from '../../../scripts/lib/tp-scenario.ts'
 import { scenariosOf, type Substrate } from '../quirk-kit/substrates/contract.ts'
 import { passingCandidates } from './recall-killer-mutators.ts'
-import { loadScenarioCatalog, recipeOf, type ScenarioEntry } from './record-cell.ts'
+import { loadScenarioCatalog, recipeOf, type ScenarioEntry, settledVulnOf } from './record-cell.ts'
 import { loadWebArchetypes } from './web-archetype.ts'
 
 export interface ExpandedSeedPoolOptions {
@@ -84,7 +84,7 @@ export function seedRejection(entry: ScenarioEntry): string | null {
     new TextEncoder().encode(serializeCanonical(entry.scenario)),
   )
   if (!decoded.ok) return `codec_refused:${decoded.error.code}`
-  if (decoded.scenario.status.kind !== 'active') return `status_${decoded.scenario.status.kind}`
+  if (settledVulnOf(decoded.scenario) === null) return `status_${decoded.scenario.status.kind}`
   const recipe = recipeOf(entry)
   return recipe.kind === 'runnable' ? null : `unsupported:${recipe.reason}`
 }

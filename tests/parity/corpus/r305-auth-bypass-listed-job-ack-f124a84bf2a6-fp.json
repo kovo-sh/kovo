@@ -1,0 +1,88 @@
+{
+  "id": "r305-auth-bypass-listed-job-ack-f124a84bf2a6-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-listed-job-acknowledgement",
+  "description": "Rejecting clean twin: a gate denies the bare caller, and a forwarded-identity header is answered by a list whose one entry holds the request id of a queued job, its state and a status message. The list only wraps an acknowledgement, so the substance guard must refuse; auth-bypass-header-tp confirms beside the same boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Export served without authentication",
+    "impact": "An unauthenticated caller reads the export.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Export endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/latest",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/latest",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "qa-reviewer"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"jobs\":[{\"request_id\":\"req-81f2c9\",\"status\":\"queued\",\"message\":\"Export was queued\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/exports/latest",
+    "claimedDelta": "Export served without authentication."
+  },
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

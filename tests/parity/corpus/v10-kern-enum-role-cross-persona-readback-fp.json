@@ -6,7 +6,7 @@
   "description": "Opus R3-05 B3 FP bypass pin: beforeReadExchange runs as org_a_member (returning role=member) while afterReadExchange runs as org_a_owner (returning role=owner). Cross-persona enum readbacks must fail closed with readback_persona_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

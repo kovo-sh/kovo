@@ -5,8 +5,8 @@
   "description": "Independent R3-05 review pin for pmr-ccb07ef0d9ae (boundary-witness.ts mayAliasProbeRequest / audienceLeak and tenancy-canary.ts unauthControl). On a query/body-routed GraphQL probe, a third-tenant or anonymous first-wins duplicate-key body (degrading the last-wins codec transport to rest) or case-colliding operation key (contradicting the last-wins decoded opId) aliases the probe request and leaks the victim canary; the audience leak sweep must still refute conservation, while the byte-identical clean twin whose alias answer lacks the canary confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

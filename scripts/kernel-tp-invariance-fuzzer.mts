@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @coord-callable: run the TP-invariance + mirror-decoy kernel fuzzer and print the FN death-map
 /**
- * TP-invariance + mirror-decoy fuzzer (`<5s`, `$0`, deterministic): the opposite direction of
+ * TP-invariance + mirror-decoy fuzzer (`$0`, deterministic): the opposite direction of
  * `scripts/kernel-clean-twin-fuzzer.mts`.
  *
  * Every replayable confirmed TP of `tests/parity/corpus/*.json` and every rejecting clean twin sharing its archetype
@@ -18,8 +18,10 @@
  *   - FN death-map: every TP drop ranked by transform, oracle family and reject reason.
  *   - Shrink-only baseline (`scripts/tp-invariance-baseline.json`): a TP cell the baseline records as surviving that now
  *     drops, or whose fixture no longer confirms untransformed (a rejection or no verdict at all), fails closed; recorded
- *     FNs never block; `--update-baseline` refuses to record a regression. It records the noise lane exhaustively (~30s
- *     more), so the clean-twin fuzzer's `--soak` and redrawn seeds tell a recorded drop from a new one.
+ *     FNs never block. `--update-baseline` records the noise lane exhaustively (~30s more), so the clean-twin fuzzer's
+ *     `--soak` and redrawn seeds tell a recorded drop from a new one. It leaves the file untouched when the gate draw or
+ *     the exhaustive run regresses or loses a TP cell, confirms a clean twin (whatever `--fail-on-fp` says; exit 1), or
+ *     has an `INCOMPLETE` mutant or an idle noise mutator (exit 2).
  *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy (transformed or not) to a report.
  *   - `--exhaustive`: every single transform on every applicable fixture (off the merge train; never writes a baseline).
  *   - `--cassettes <path>`: fuzz real recorded Proof-GT cassettes (confirmed TPs + clean-twin decoys) instead of the
@@ -29,6 +31,9 @@
  *
  *   node scripts/kernel-tp-invariance-fuzzer.mts [--json <path>] [--death-map <md>] [--no-combos]
  *       [--baseline <path>] [--update-baseline] [--fail-on-fp[=true|false]] [--exhaustive] [--cassettes <path>] [--seed <n>]
+ * The corpus replays on the kernel fuzzers' worker pool (`scripts/lib/clean-twin-worker-pool.mts`), one job per side and per
+ * noise family. A job that throws or a worker that dies is an uncaught throw: exit 1 with no counterexample line, no
+ * baseline written.
  * Exit 0 ok, 1 mirror-decoy FP, FP identity miss or baseline regression, 2 usage / unreadable baseline or cassettes / vacuous run.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -38,12 +43,10 @@ import { fileURLToPath } from 'node:url'
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import { NOISE_PRESERVE_MUTATORS } from './lib/clean-twin-mutator.mts'
 import { observeCapsule } from './lib/clean-twin-obligation.mts'
-import {
-  kisSeedsOf,
-  type NoiseLane,
-  type NoiseSeed,
-  runNoiseLane,
-} from './lib/clean-twin-noise-lane.mts'
+import type { CorpusPin } from './lib/clean-twin-corpus-seeds.mts'
+import { runNoiseShards } from './lib/clean-twin-fuzz-shards.mts'
+import { type NoiseLane, runNoiseLane } from './lib/clean-twin-noise-lane.mts'
+import { type CleanTwinPool, createCleanTwinPool } from './lib/clean-twin-worker-pool.mts'
 import { cassetteAlias, cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
 import {
   type BaselineDiff,
@@ -57,10 +60,9 @@ import {
 } from './lib/tp-invariance-baseline.mts'
 import {
   discoverFixtures,
-  kernelEvaluate,
   runFuzz,
-  type Evaluate,
-  type Fixture,
+  runFuzzOnPool,
+  type FuzzOptions,
   type FuzzRun,
 } from './lib/tp-invariance-engine.mts'
 import {
@@ -177,45 +179,81 @@ function summaryLine(
   )
 }
 
+type NoiseOptions = Pick<FuzzOptions, 'exhaustive' | 'seed'>
+
 interface FixtureSource {
-  readonly fixtures: readonly Fixture[]
-  readonly evaluate: Evaluate
+  /** The wire fixtures under every transform, pair and stack. */
+  readonly fuzz: (opts: FuzzOptions) => Promise<FuzzRun>
+  /** The benign-noise lane over the source's causal capsules. */
+  readonly noise: (opts: NoiseOptions) => Promise<NoiseLane>
   readonly skipped: readonly IdentityMiss[]
-  readonly noiseSeeds: readonly NoiseSeed[]
   /** Causal capsules fuzzed from `--cassettes` (0 on the corpus). */
   readonly causalCassettes: number
   /** A fixture's name on stderr. */
   readonly nameOf: (fixtureId: string) => string
 }
 
-/** Corpus fixtures (the gate) or, with `--cassettes`, recorded Proof-GT cassettes; throws on unreadable cassettes. */
-function fixtureSource(args: Args): FixtureSource {
+/**
+ * Corpus fixtures (the gate), replayed on `pool`, or, with `--cassettes`, recorded Proof-GT cassettes, replayed here (their
+ * evaluator closes over the loaded snapshots, which no worker holds); throws on unreadable cassettes.
+ */
+function fixtureSource(args: Args, pool: CleanTwinPool): FixtureSource {
   if (args.cassettes !== null) {
-    const { causal, ...source } = cassetteFixtures(readProofGtCassettes(args.cassettes))
-    return { ...source, causalCassettes: causal, nameOf: cassetteAlias }
+    const { causal, skipped, fixtures, evaluate, noiseSeeds } = cassetteFixtures(
+      readProofGtCassettes(args.cassettes),
+    )
+    return {
+      fuzz: async opts => runFuzz(fixtures, evaluate, opts),
+      noise: async opts => runNoiseLane(noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, opts),
+      skipped,
+      causalCassettes: causal,
+      nameOf: cassetteAlias,
+    }
   }
   const cases = loadCorpus(ROOT)
+  const fixtures = discoverFixtures(cases)
+  const pins = cases.flatMap(c =>
+    (c.causalSealerPins ?? []).map((pin): CorpusPin => ({
+      fixture: `${c.id}#${pin.id}`,
+      caseId: c.id,
+      pin,
+    })),
+  )
   return {
-    fixtures: discoverFixtures(cases),
-    evaluate: kernelEvaluate,
+    fuzz: opts => runFuzzOnPool(pool, fixtures, opts),
+    noise: ({ exhaustive, seed }) =>
+      runNoiseShards(pool, pins, { exhaustive, seed, observer: 'in_memory' }),
     skipped: [],
-    noiseSeeds: kisSeedsOf(cases),
     causalCassettes: 0,
     nameOf: id => id,
   }
 }
 
-/** The run a baseline records: the gate's transforms, and every noise mutator on every capsule instead of its draw. */
-function recordedRun(fuzzed: FuzzRun, source: FixtureSource): FuzzRun {
-  const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, {
-    exhaustive: true,
-    seed: GATE_SEED,
-  })
-  if (noise.unjudged.length > 0)
-    throw new Error(
-      `${noise.unjudged.length} noise mutant(s) without a verdict: ${JSON.stringify(noise.unjudged)}`,
-    )
-  return withNoise(fuzzed, source, noise)
+/** The noise lane a baseline records: every noise mutator on every capsule instead of the gate's draw. */
+const recordedNoise = (source: FixtureSource): Promise<NoiseLane> =>
+  source.noise({ exhaustive: true, seed: GATE_SEED })
+
+/** Why a run may not become the baseline: `broken` (exit 1) or `incomplete` (no full verdict, exit 2). */
+interface Refusal {
+  readonly kind: 'broken' | 'incomplete'
+  readonly why: string
+}
+
+/** The refusal of one run (gate draw or exhaustive), or `null` when it may be recorded. */
+function refusalOf(r: TpInvarianceReport, d: BaselineDiff, noise: NoiseLane): Refusal | null {
+  const reasons = (rows: readonly (readonly [number, string])[]): string =>
+    rows.flatMap(([n, what]) => (n > 0 ? [`${n} ${what}`] : [])).join(', ')
+  const broken = reasons([
+    [d.regressions.length + d.lost.length, 'TP regression(s) into the shrink-only baseline'],
+    [r.fpIdentityMisses, 'confirming untransformed clean twin(s)'],
+    [r.mirrorDecoyFp, 'mirror-decoy FP(s)'],
+  ])
+  if (broken !== '') return { kind: 'broken', why: `refusing to record ${broken}` }
+  const incomplete = reasons([
+    [noise.unjudged.length, 'noise mutant(s) without a verdict'],
+    [noise.idle.length, 'noise mutator(s) that realized no capsule'],
+  ])
+  return incomplete === '' ? null : { kind: 'incomplete', why: `incomplete run: ${incomplete}` }
 }
 
 const withNoise = (fuzzed: FuzzRun, source: FixtureSource, noise: NoiseLane): FuzzRun => ({
@@ -225,36 +263,32 @@ const withNoise = (fuzzed: FuzzRun, source: FixtureSource, noise: NoiseLane): Fu
   unreadable: noise.unreadable,
 })
 
-function main(): number {
+/** The CLI on `argv`, its corpus replays on `pool` (the caller closes it); returns the exit code. */
+export async function main(argv: readonly string[], pool: CleanTwinPool): Promise<number> {
   const started = performance.now()
   let args: Args
   let baseline: TpInvarianceBaseline | null
   let source: FixtureSource
   try {
-    args = parseArgs(process.argv.slice(2))
+    args = parseArgs(argv)
     baseline = args.cassettes === null ? readBaseline(args.baseline) : null
     if (baseline === null && !args.updateBaseline && args.cassettes === null)
       throw new UsageError(
         `baseline ${args.baseline} is missing (generate it with --update-baseline)`,
       )
-    source = fixtureSource(args)
+    source = fixtureSource(args, pool)
   } catch (err) {
     process.stderr.write(`${TAG}: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const fuzzed = runFuzz(source.fixtures, source.evaluate, {
-    combos: args.combos,
-    exhaustive: args.exhaustive,
-    seed: args.seed,
-  })
-  const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, args)
+  const opts: FuzzOptions = { combos: args.combos, exhaustive: args.exhaustive, seed: args.seed }
+  const [fuzzed, noise] = await Promise.all([source.fuzz(opts), source.noise(opts)])
   const run = withNoise(fuzzed, source, noise)
   const diff = diffBaseline(run, baseline)
   const report = buildReport(run, diff)
   const ms = Math.round(performance.now() - started)
-  // Main-thread CPU since start (module load + replay; GC / JIT helper threads excluded): the contention-independent
-  // `<5s` compute budget the gate test pins.
-  const cpu = process.threadCpuUsage()
+  // Whole-process CPU since start: the replay runs on the pool's threads, which this thread's own clock never sees.
+  const cpu = process.cpuUsage()
   const cpuMs = Math.round((cpu.user + cpu.system) / 1000)
   if (args.json)
     writeOut(args.json, `${JSON.stringify({ ...report, elapsedMs: ms, cpuMs }, null, 2)}\n`)
@@ -284,13 +318,36 @@ function main(): number {
         `TP_INVARIANCE_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
       )
   }
-  let failed = false
-  if (report.fpIdentityMisses > 0) {
-    for (const m of report.identityMisses)
+  const reportFps = (r: TpInvarianceReport): void => {
+    for (const m of r.identityMisses)
       if (m.side === 'fp' && m.confirmed)
         process.stderr.write(
           `FP_IDENTITY_MISS ${JSON.stringify({ ...m, id: source.nameOf(m.id) })}\n`,
         )
+    for (const c of r.mirrorDecoyCounterexamples)
+      process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(named(c))}\n`)
+  }
+  // A corpus mutator nothing realized is a dead lane; recorded cassettes need not reach every one.
+  const idleOf = (lane: NoiseLane): readonly string[] => (args.cassettes === null ? lane.idle : [])
+  const reportIncomplete = (lane: NoiseLane): void => {
+    for (const u of lane.unjudged) {
+      const [key, id] = [
+        u.cell.slice(0, u.cell.indexOf('::')),
+        u.cell.slice(u.cell.indexOf('::') + 2),
+      ]
+      process.stderr.write(
+        `INCOMPLETE ${JSON.stringify({ cell: `${key}::${source.nameOf(id)}`, why: u.why })}\n`,
+      )
+    }
+    const idle = idleOf(lane)
+    if (idle.length > 0)
+      process.stderr.write(
+        `${TAG}: VACUOUS noise mutator(s) [${idle.join(',')}] realized no capsule\n`,
+      )
+  }
+  let failed = false
+  reportFps(report)
+  if (report.fpIdentityMisses > 0) {
     process.stderr.write(
       `${TAG}: FAIL ${report.fpIdentityMisses} untransformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
@@ -303,8 +360,6 @@ function main(): number {
     return failed ? 1 : 2
   }
   if (report.mirrorDecoyFp > 0) {
-    for (const c of report.mirrorDecoyCounterexamples)
-      process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(named(c))}\n`)
     process.stderr.write(
       `${TAG}: FAIL ${report.mirrorDecoyFp} transformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
@@ -324,43 +379,47 @@ function main(): number {
     )
     failed = true
   }
+  reportIncomplete(noise)
+  let incomplete = noise.unjudged.length > 0 || idleOf(noise).length > 0
+  // `--update-baseline` never runs with `--cassettes`, so every idle mutator counts in a refusal.
   if (args.updateBaseline) {
-    try {
-      // A gate draw that already lost a cell is refused as it stands, before the exhaustive lane runs.
-      const refused = diff.regressions.length + diff.lost.length > 0
-      const recorded = refused ? run : recordedRun(fuzzed, source)
-      const change = refused ? diff : diffBaseline(recorded, baseline)
-      if (!refused) {
+    // A gate draw that may not be recorded is refused as it stands, before the exhaustive lane runs.
+    let refusal = refusalOf(report, diff, noise)
+    if (refusal === null) {
+      const lane = await recordedNoise(source)
+      const recorded = withNoise(fuzzed, source, lane)
+      const change = diffBaseline(recorded, baseline)
+      const recordedReport = buildReport(recorded, change)
+      refusal = refusalOf(recordedReport, change, lane)
+      if (refusal === null) {
+        writeOut(args.baseline, `${JSON.stringify(nextBaseline(recorded, change), null, 2)}\n`)
+        process.stderr.write(`${TAG}: wrote ${args.baseline}\n`)
+      } else {
         reportRegressions(change)
         reportLost(change)
+        reportFps(recordedReport)
+        reportIncomplete(lane)
       }
-      writeOut(args.baseline, `${JSON.stringify(nextBaseline(recorded, change), null, 2)}\n`)
-      process.stderr.write(`${TAG}: wrote ${args.baseline}\n`)
-    } catch (err) {
-      process.stderr.write(
-        `${TAG}: baseline not written: ${err instanceof Error ? err.message : String(err)}\n`,
-      )
-      failed = true
+    }
+    if (refusal !== null) {
+      process.stderr.write(`${TAG}: baseline not written: ${refusal.why}\n`)
+      if (refusal.kind === 'broken') failed = true
+      else incomplete = true
     }
   }
-  // A corpus mutator nothing realized is a dead lane; recorded cassettes need not reach every one.
-  const idle = args.cassettes === null ? noise.idle : []
-  for (const u of noise.unjudged) {
-    const [key, id] = [
-      u.cell.slice(0, u.cell.indexOf('::')),
-      u.cell.slice(u.cell.indexOf('::') + 2),
-    ]
-    process.stderr.write(
-      `INCOMPLETE ${JSON.stringify({ cell: `${key}::${source.nameOf(id)}`, why: u.why })}\n`,
-    )
-  }
-  if (idle.length > 0)
-    process.stderr.write(
-      `${TAG}: VACUOUS noise mutator(s) [${idle.join(',')}] realized no capsule\n`,
-    )
   process.stderr.write(`${summaryLine(report, noise, source, args.seed, ms)}\n`)
   if (failed) return 1
-  return noise.unjudged.length > 0 || idle.length > 0 ? 2 : 0
+  return incomplete ? 2 : 0
 }
 
-process.exitCode = main()
+/** One worker per side of the wire fixtures and two for the noise families: more would wait on the longer side anyway. */
+const POOL_WORKERS = 4
+
+if (import.meta.main) {
+  const pool = createCleanTwinPool(POOL_WORKERS)
+  try {
+    process.exitCode = await main(process.argv.slice(2), pool)
+  } finally {
+    await pool.close()
+  }
+}

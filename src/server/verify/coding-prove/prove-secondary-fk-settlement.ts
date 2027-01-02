@@ -1,8 +1,9 @@
 /**
- * Explicit-binding `secondary_fk_write` settlement input for `CodingProveHost` (`layer: verify`, selection only).
+ * Explicit-binding `secondary_fk_write` settlement plan for `CodingProveHost` (`layer: verify`, selection only).
  *
  * The script names every hop (`kovo.bind` / `role:` tags) and the probe body leaf carrying the other tenant's foreign
- * key (the `fkLeafPath` param); the host only RESOLVES those bindings against the round's recorded exchanges:
+ * key (the `fkLeafPath` param; omitted: the sole body leaf whose strong id the owner anchor returned,
+ * {@link anchoredFkLeavesOf}); the host only RESOLVES those bindings against the round's recorded exchanges:
  *   - owner FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
  *     unnamed array hops match every element) in the bound probe's body: the JSON body verbatim, else the
  *     url-encoded / multipart text fields the shared protocol decoder (the kernel's own) yields, keyed verbatim
@@ -12,12 +13,9 @@
  *   - owner anchor: the bound `victimSetup` (an owner GET / HEAD readback after a tagged create wins over that create;
  *     a PRG create whose `Location` the value was adopted from anchors on the owner readback of that `Location`),
  *     else the exchange the matching value was adopted from;
- *   - `beforeRead`: a 2xx owner-tenant GET / HEAD readback wins over a prober denial-leg read sharing the tag;
- *   - `secondaryFkField`: `fkLeafPath` joined with `.` verbatim (never a host name canonicalization).
- * Scans stay inside `SECONDARY_FK_SCAN_BUDGETS`; a clipped scan fails closed (counted). The untouched kernel judges
- * tenancy, anchors, baselines, readbacks and ordering.
+ * Scans stay inside `SECONDARY_FK_SCAN_BUDGETS`; a clipped scan fails closed (counted). The plan judges nothing: the
+ * AuthZ effect core settles the round, else it stands on its own wire facts (`prove-tenancy-standing.ts`).
  */
-import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
 import {
   decodeMultipartEnvelope,
   decodeProtocolRequest,
@@ -28,8 +26,6 @@ import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-
 import {
   assessTenantBoundaryRelation,
   UNATTESTED_TENANT_HIERARCHY,
-  boundarySideOf,
-  onOwnerSide,
   type TenantBoundaryRelation,
 } from '../../kernel/support/tenant-boundary-relation.ts'
 import {
@@ -38,33 +34,17 @@ import {
   KERNEL_BASELINE_ID_SHAPE,
   norm,
 } from '../inline/live-tenancy-baseline-helpers.ts'
+import { deriveSingleLeafClaim, jsonDocumentLeaves } from './prove-claim-derivation.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
-import { toTenancyExchange as tenancyViewOf } from './prove-exchange-views.ts'
 import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
   AMBIGUOUS_PROBE_TAG_CODE,
   ambiguousProbeTagRejection,
   probeSlotOf,
 } from './prove-probe-tag.ts'
-import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import { createdLocationReadbackOf } from './prove-redirect-create.ts'
-import { originQuiesceInputOf, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import {
-  isFkScalar,
-  isSmallIntFkId,
-  mapFkLeaves,
-  smallIntFkControlPremiseOf,
-  type SmallIntFkControlPremise,
-} from './prove-secondary-fk-int-control.ts'
-import {
-  isOwnFkWitnessArm,
-  ownFkControlPremiseOf,
-  ownFkWitnessOf,
-  type OwnFkControlPremise,
-} from './prove-secondary-fk-own-control.ts'
-import { bindMutationCanary } from './support/owner-canary-binding.ts'
-import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
+import { isFkScalar, isSmallIntFkId, mapFkLeaves } from './prove-secondary-fk-leaves.ts'
 
 /** Structured settlement rejection before the kernel runs (codes name the unbound hop). */
 export interface SecondaryFkBindingRejection {
@@ -81,22 +61,14 @@ export interface SecondaryFkBindingRejection {
   readonly hint: string
 }
 
+/** The hops a `secondary_fk_write` / `derived_copy` claim is bound to. */
 export interface SecondaryFkSettlementPlan {
   readonly probe: RecordedProveExchange
-  readonly fkControl: SmallIntFkControlPremise
-  /** pmr-ffcab819c9df: the `own_fk_differential` attach witness premise the host brokers after `afterRead`. */
-  readonly ownFkControl: OwnFkControlPremise
-  /** The proof window the kernel judges (owner anchor, bound baselines / readbacks, probe): its origin must be quiesced. */
-  readonly window: readonly RecordedProveExchange[]
-  /**
-   * Built AFTER the host anon control ran, so the transcript and anon arms include it. The run-wide
-   * `priorRunGrants` and the window's origin quiescence are required arguments so neither the kernel's sibling-grant
-   * veto nor its quiesce-proof gate can ever be silently dropped.
-   */
-  readonly kernelInput: (
-    priorRunGrants: TenancyCanaryInput['priorRunGrants'],
-    quiesce: ProveQuiesceWindow,
-  ) => TenancyCanaryInput
+  /** The owner anchor: the exchange that returned the foreign object's id. */
+  readonly owner: RecordedProveExchange
+  readonly afterRead: RecordedProveExchange | undefined
+  /** The planted owner value a derived copy's readback must show (`null`: an FK write copies none). */
+  readonly victimCanary: string | null
 }
 
 /**
@@ -116,11 +88,11 @@ function fkLeafValuesOf(
 }
 
 /**
- * The probe body {@link fkLeafValuesOf} scans: the JSON body verbatim, else the body fields of the shared wire decoder
+ * The request body {@link fkLeafValuesOf} scans: the JSON body verbatim, else the body fields of the shared wire decoder
  * the kernel fact graph runs (`decodeProtocolRequest`: url-encoded / multipart form fields under their verbatim keys),
  * minus every multipart file part. `truncated` when the decoder's multipart parse window clipped the body.
  */
-function probeBodyRootOf(probe: RecordedProveExchange): {
+export function probeBodyRootOf(probe: RecordedProveExchange): {
   readonly root: unknown
   readonly truncated: boolean
 } {
@@ -253,41 +225,6 @@ function prgAnchorOf(
 }
 
 /**
- * The `beforeRead` slot: a 2xx owner-tenant `GET` / `HEAD` readback (the read the kernel's before-readback gate
- * admits) wins over a prober denial-leg read sharing the tag. When only a prober denial leg carries the tag, the
- * owner anchor persona's own recorded 2xx read of that same request line (origin, method, path and query) sent
- * before the probe binds instead: the served half of the kernel's denied / served exact read pair, a host-recorded
- * principal_b read (never synthesized). Otherwise the first tag is used, and the kernel judges it.
- */
-function beforeReadOf(
-  exchanges: readonly RecordedProveExchange[],
-  anchor: RecordedProveExchange,
-  probe: RecordedProveExchange,
-): RecordedProveExchange | undefined {
-  const tagged = exchanges.filter(e => e.roleTag === 'beforeRead')
-  // DJ6-S3: the owner side of the kernel's boundary relation (tenant-wide cross-tenant, the owner persona for a peer).
-  const rel = ownerRelationOf(anchor, probe)
-  const victimRead = (e: RecordedProveExchange): boolean =>
-    isReadMethod(e) &&
-    e.credentialFingerprint !== null &&
-    e.status >= 200 &&
-    e.status < 300 &&
-    rel.kind !== 'rejected' &&
-    onOwnerSide(rel, boundarySideOf(rel, e))
-  const servedTwin = exchanges.find(
-    e =>
-      e.exchangeId !== anchor.exchangeId &&
-      e.seq < probe.seq &&
-      victimRead(e) &&
-      e.actorPersona === anchor.actorPersona &&
-      tagged.some(
-        t => t.origin === e.origin && t.method === e.method && t.pathAndQuery === e.pathAndQuery,
-      ),
-  )
-  return tagged.find(victimRead) ?? servedTwin ?? tagged[0]
-}
-
-/**
  * The owner FK id the bindings resolved is one the kernel's secondary-FK id gate (`isValidBaselineObjectId`, or a
  * canonical small-int id `isSmallIntFkId` it settles through its own fail-closed in-run proof) can never accept: settle that certain rejection before the kernel runs, naming the refusing rule
  * (`baselineIdIneligibility`), the id's masked shape and the anchor step, so the next round changes the id source
@@ -315,25 +252,59 @@ function ineligibleFkIdRejection(
   }
 }
 
-/** Resolve the explicit `secondary_fk_write` bindings into the kernel input, or a fail-closed rejection. */
+/**
+ * The probe body leaves an omitted `fkLeafPath` may mean: each one carrying a strong object id that the owner anchor (a
+ * tagged `victimSetup`, else an exchange a value was adopted from) returned. A small integer never counts, since it can
+ * equal an unrelated number; it needs the explicit path. A clipped anchor scan counts, and the plan then rejects it.
+ */
+function anchoredFkLeavesOf(
+  exchanges: readonly RecordedProveExchange[],
+  adopted: readonly ProveAdoptedValue[],
+): readonly (readonly string[])[] {
+  const slotted = probeSlotOf(exchanges)
+  if (slotted.kind !== 'one') return []
+  const { probe } = slotted
+  const body = probeBodyRootOf(probe)
+  if (body.truncated) return []
+  const tagged = exchanges.filter(e => e.roleTag === 'victimSetup')
+  const sources =
+    tagged.length > 0
+      ? tagged
+      : exchanges.filter(e => adopted.some(a => a.exchangeId === e.exchangeId))
+  const anchors = sources.filter(e => isOwnerExchange(e, probe))
+  const returned = (id: string): boolean =>
+    anchors.some(
+      e =>
+        adopted.some(a => a.exchangeId === e.exchangeId && a.value === id) ||
+        responseCarriesScalar(e.responseJson, id) !== false,
+    )
+  return [...jsonDocumentLeaves(body.root)]
+    .filter(
+      ({ value }) =>
+        isFkScalar(value) && isValidBaselineObjectId(String(value)) && returned(String(value)),
+    )
+    .map(leaf => leaf.path().map(String))
+    .filter(path => path.length > 0)
+}
+
+/** Resolve the `secondary_fk_write` bindings to the claim's hops, or a fail-closed rejection. */
 export function planSecondaryFkSettlement(args: {
   readonly exchanges: readonly RecordedProveExchange[]
-  readonly canaries: readonly ProveCanaryMint[]
   readonly adopted: readonly ProveAdoptedValue[]
   readonly fkLeafPath: readonly string[] | undefined
   readonly onCounter?: ((name: string) => void) | undefined
-  /** EP-PROBE-ISO P0-2: each hop's host-attested credential custody (its run fact's; `roundHopCredentialCustody`). */
-  readonly credentialCustodyOf: (ex: RecordedProveExchange) => RoundCredentialCustody
 }): SecondaryFkSettlementPlan | SecondaryFkBindingRejection {
-  const { exchanges, canaries, adopted, fkLeafPath } = args
-  const toTenancyExchange = (ex: RecordedProveExchange) =>
-    tenancyViewOf(ex, args.credentialCustodyOf(ex))
-  if (!fkLeafPath) {
+  const { exchanges, adopted } = args
+  const leaf = deriveSingleLeafClaim(args.fkLeafPath, anchoredFkLeavesOf(exchanges, adopted))
+  if (leaf.kind === 'missing' || leaf.kind === 'ambiguous') {
+    const several =
+      leaf.kind === 'ambiguous' ? ` ${leaf.count} body leaves carry an id the owner returned.` : ''
     return {
       reasonCode: 'missing_fk_leaf_path',
-      hint: `Name the probe body leaf carrying the other tenant's id: --args '{"fkLeafPath":"/<field>"}'.`,
+      hint: `Name the probe body leaf carrying the other tenant's id: --args '{"fkLeafPath":"/<field>"}'.${several}`,
     }
   }
+  const fkLeafPath = leaf.value
   const slotted = probeSlotOf(exchanges)
   if (slotted.kind === 'ambiguous') {
     args.onCounter?.(AMBIGUOUS_PROBE_SLOT_COUNTER)
@@ -344,7 +315,7 @@ export function planSecondaryFkSettlement(args: {
   if (!probe || probe.credentialFingerprint === null || !isNamedTenant(probe.actorTenant)) {
     return {
       reasonCode: 'missing_cross_tenant_probe',
-      hint: 'Mark the authenticated attacker-tenant write as the probe: await kovo.prove({ probe: () => user.fetch(url, init) }).',
+      hint: 'Mark the authenticated attacker-tenant write as the probe: await kovo.probe(() => user.fetch(url, init)).',
     }
   }
   const body = probeBodyRootOf(probe)
@@ -397,7 +368,7 @@ export function planSecondaryFkSettlement(args: {
       reasonCode: 'missing_victim_setup_exchange',
       hint:
         "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
-        "kovo.mint('victimCanary'): await kovo.prove({ setup: created, probe: () => user.fetch(url, init) }).",
+        "kovo.mint('victimCanary'): await kovo.setup(() => owner.fetch(url, init)); await kovo.probe(() => user.fetch(url, init)).",
     }
   }
   const matches = adoptedHit
@@ -419,66 +390,6 @@ export function planSecondaryFkSettlement(args: {
   // The kernel admits a canonical small-int FK id under its own fail-closed in-run proof: never pre-reject it here.
   if (!isValidBaselineObjectId(victimFkId) && !isSmallIntFkId(victimFkId))
     return ineligibleFkIdRejection(victimFkId, fkLeafPath, exchanges, anchor)
-  const mutationMint = bindMutationCanary(canaries, probe, {
-    kind: 'owner_exchange',
-    exchange: anchor,
-  })
-  const ownerMint: HostCanaryMintRecord = {
-    canary: victimFkId,
-    ownerPersona: anchor.actorPersona,
-    ownerTenant: anchor.actorTenant!,
-    purpose: 'victim_baseline_id',
-    mintedInExchangeId: anchor.exchangeId,
-    mintedSeq: anchor.seq,
-  }
-  const slot = (tag: string) => exchanges.find(e => e.roleTag === tag)
-  const [attackerBaseline, afterRead] = [slot('attackerBaseline'), slot('afterRead')]
-  const beforeRead = beforeReadOf(exchanges, anchor, probe)
-  const window = [bound.create, anchor, attackerBaseline, beforeRead, probe, afterRead]
-  const ownFkControl = ownFkControlPremiseOf({
-    probe,
-    anchor,
-    attackerBaseline,
-    afterRead,
-    victimFkId,
-    fkLeafPath,
-    mutation: mutationMint,
-  })
-  const kernelInput = (
-    priorRunGrants: TenancyCanaryInput['priorRunGrants'],
-    quiesce: ProveQuiesceWindow,
-  ): TenancyCanaryInput => {
-    // The witness arms ride their typed slot only (never the proof transcript): read after the host sent them.
-    const witness = ownFkWitnessOf(ownFkControl, exchanges, canaries, toTenancyExchange)
-    const proof = exchanges.filter(e => !isOwnFkWitnessArm(e))
-    return {
-      mode: 'secondary_fk_write',
-      victimCanary: victimFkId,
-      ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
-      secondaryFkField: fkLeafPath.join('.'),
-      hostMintLedger: [...hostMintLedgerOf(canaries, null), ownerMint],
-      victimSetupExchange: toTenancyExchange(anchor),
-      ...(attackerBaseline
-        ? { attackerBaselineExchange: toTenancyExchange(attackerBaseline) }
-        : {}),
-      ...(beforeRead ? { beforeReadExchange: toTenancyExchange(beforeRead) } : {}),
-      probeExchange: toTenancyExchange(probe),
-      ...(afterRead ? { afterReadExchange: toTenancyExchange(afterRead) } : {}),
-      ...(witness ? { secondaryFkAttachWitness: witness } : {}),
-      controlExchanges: proof.filter(e => e.roleTag === 'control').map(toTenancyExchange),
-      anonExchanges: proof.filter(e => e.actorPersona === 'anonymous').map(toTenancyExchange),
-      transcript: proof.map(toTenancyExchange),
-      priorRunGrants,
-      ...originQuiesceInputOf(quiesce),
-      // DJ6-S3: an equal-rank same-tenant owner is a peer claim the kernel settles owner-side only.
-      ...(relation?.kind === 'same_tenant_peer' ? { peerIsolation: true } : {}),
-    }
-  }
-  return {
-    probe,
-    fkControl: smallIntFkControlPremiseOf(victimFkId, fkLeafPath),
-    ownFkControl,
-    window: window.filter((e): e is RecordedProveExchange => e !== undefined),
-    kernelInput,
-  }
+  const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
+  return { probe, owner: anchor, afterRead, victimCanary: null }
 }

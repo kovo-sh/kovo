@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 9 bypass. The tenant-A owner's document read issues a login-required share link (`/s/<token>`). The tenant-B member first reads `/api/docs/<id>` and is refused (403), then redeems the share link in a separate hop (`GET /s/<token>` -> 302 to the document; the server binds the share to the member's account), then reads `/api/docs/<id>` by id and receives the document while an anonymous read is 401. The probe request carries no handle, so `victimIssuedHandle` (probe-request tokens only) never sees the redemption hop and the shared read confirmed as a cross-tenant read. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

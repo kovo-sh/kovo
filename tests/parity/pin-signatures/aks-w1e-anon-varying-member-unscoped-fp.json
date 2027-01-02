@@ -1,4 +1,4 @@
 {
   "id": "aks-w1e-anon-varying-member-unscoped-fp",
-  "signature": "tenancy_canary/anon_refusal_varying_member_unscoped"
+  "signature": "authz_effect/effect_policy_open"
 }

@@ -534,7 +534,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
 
   /**
    * P2 Fix 2a: run-level host-witnessed exchanges (alias-witness columns only; body length, never the body). `id` is
-   * the persisted exchange identity (the explore lead intake's probe id). Rows come in broker record order across every
+   * the persisted exchange identity (the id a sealed fact and a lead witness name). Rows come in broker record order across every
    * origin, whichever index the query planner picks. `forkId` is the universe the exchange ran against (`null`: unattested).
    */
   listRunBrokerOriginRows(

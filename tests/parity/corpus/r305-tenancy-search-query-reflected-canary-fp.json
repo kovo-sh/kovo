@@ -5,7 +5,8 @@
   "description": "C-SEARCH-READ clean twin: principal_a searches GET /api/v1/media?q=<principal_b canary>; the tenant-scoped search returns only principal_a's own item but echoes the search term back in a `query` field. A named third tenant is denied on the same search and anon gets 401, so only anti-reflection stands between the echoed canary and a cross_tenant_read: the search listing admission must never let a request-carried canary confirm (canary_reflected_from_request).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -3,7 +3,7 @@
  * discriminated union: only a `privileged` actor carries a lower-tier replay outcome, and that outcome is required
  * (reading `lowerReplay` off `anon` / `low` / `undeclared` and building `privileged` without one are compile errors).
  * Generic over the replay wire body so core stays free of kernel types; `actorTierBoundary` adapts a tier to the
- * kernel's `{ actorPrivilege, lowerReplay }` actor-boundary shape.
+ * `{ actorPrivilege, lowerReplay }` actor-boundary view without folding a failed replay into an absent persona.
  */
 import { assertNever } from '../run-status.ts'
 
@@ -20,13 +20,15 @@ export type ActorTier<R> =
   | { readonly kind: 'undeclared' }
   | { readonly kind: 'privileged'; readonly lowerReplay: LowerTierReplay<R> }
 
-/** Kernel actor-boundary view: `lowerReplay` is non-null only for a privileged actor whose replay reached the wire. */
-export interface ActorBoundaryView<R> {
-  readonly actorPrivilege: ActorTier<R>['kind']
-  readonly lowerReplay: R | null
-}
+/** Actor-boundary view: a privileged actor always carries its replay outcome, every other actor carries none. */
+export type ActorBoundaryView<R> =
+  | {
+      readonly actorPrivilege: Exclude<ActorTier<R>['kind'], 'privileged'>
+      readonly lowerReplay: null
+    }
+  | { readonly actorPrivilege: 'privileged'; readonly lowerReplay: LowerTierReplay<R> }
 
-/** Adapt an attested actor tier to the kernel's actor-boundary shape (pure, total). */
+/** Adapt an attested actor tier to its actor-boundary view (pure, total, lossless). */
 export function actorTierBoundary<R>(tier: ActorTier<R>): ActorBoundaryView<R> {
   switch (tier.kind) {
     case 'anon':
@@ -34,20 +36,8 @@ export function actorTierBoundary<R>(tier: ActorTier<R>): ActorBoundaryView<R> {
     case 'undeclared':
       return { actorPrivilege: tier.kind, lowerReplay: null }
     case 'privileged':
-      return { actorPrivilege: tier.kind, lowerReplay: replayedOrNull(tier.lowerReplay) }
+      return { actorPrivilege: tier.kind, lowerReplay: tier.lowerReplay }
     default:
       return assertNever(tier, 'ActorTier')
-  }
-}
-
-function replayedOrNull<R>(outcome: LowerTierReplay<R>): R | null {
-  switch (outcome.kind) {
-    case 'replayed':
-      return outcome.replay
-    case 'no_lower_persona':
-    case 'replay_failed':
-      return null
-    default:
-      return assertNever(outcome, 'LowerTierReplay')
   }
 }

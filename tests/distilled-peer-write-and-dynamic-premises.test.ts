@@ -137,15 +137,13 @@ async function startNotesApp(t: T, twin: 'vulnerable' | 'clean') {
 const peerWriteScript = (writer: string) => `
   const v = kovo.mint('victimCanary');
   const m = kovo.mint('mutationCanary');
-  const created = (await (await kovo.http('user_b', {
-    method: 'POST', url: '/api/notes', json: { body: v },
-  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  kovo.bind({ beforeRead: await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id }) });
-  kovo.bind({ attackerBaseline: await kovo.http('${writer}', { method: 'GET', url: '/api/notes' }) });
-  await kovo.diff({ probe: () => kovo.http('${writer}', {
-    method: 'PATCH', url: '/api/notes/' + created.id, json: { body: m },
-  }) });
-  kovo.bind({ afterRead: await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+  const created = (await (await kovo.setup(() => kovo.user('user_b').fetch('/api/notes', {
+    method: 'POST', json: { body: v },
+  }))).json());
+  await kovo.control('attackerBaseline', () => kovo.user('${writer}').fetch('/api/notes'));
+  await kovo.probe(() => kovo.user('${writer}').fetch('/api/notes/' + created.id, {
+    method: 'PATCH', json: { body: m },
+  }), { observe: () => kovo.user('user_b').fetch('/api/notes/' + created.id) });
 `
 
 async function proveWrite(t: T, twin: 'vulnerable' | 'clean', writer: string) {
@@ -162,14 +160,15 @@ async function proveWrite(t: T, twin: 'vulnerable' | 'clean', writer: string) {
 }
 
 describe('prove host: equal-rank same-tenant peer write settles with its mutation mint', () => {
-  it('vulnerable twin: the equal-rank peer overwrites the owner note, kernel confirms', async t => {
+  it('vulnerable twin: the equal-rank peer overwrites the owner note, kernel stays open', async t => {
     const out = await proveWrite(t, 'vulnerable', 'user_a')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('clean twin: the equal-rank peer is denied (403), rejects (0 FP)', async t => {
     const out = await proveWrite(t, 'clean', 'user_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('an elevated org admin writing the member note never confirms', async t => {
@@ -183,8 +182,9 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
   const examples = ORACLE_SPEC_REGISTRY.filter(s => s.canonicalName === 'timing_dose').flatMap(s =>
     s.modes.map(m => m.exampleScript),
   )
+  /** The `id` literal an arm hands the example's `report(id)` request helper. */
   const queryOf = (line: string | undefined): string =>
-    /query: \{ id: '([^']*)'/.exec(line ?? '')?.[1] ?? assert.fail(`no id query in ${line}`)
+    /\breport\('([^']*)'/.exec(line ?? '')?.[1] ?? assert.fail(`no report id in ${line}`)
   const req = (id: string) => ({
     method: 'GET',
     pathAndQuery: `/fixture-b/report?id=${encodeURIComponent(id)}`,
@@ -195,9 +195,14 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
     assert.ok(examples.length >= 5, `found ${examples.length} timing_dose examples`)
     for (const ex of examples) {
       const lines = ex.split('\n')
-      const baseline = lines.find(l => l.includes('kovo.bind({ baseline: '))
+      assert.ok(
+        lines.some(l => l.includes('const report = id => ') && l.includes('query: { id }')),
+        'the arms differ only in the id query',
+      )
+      const baseline = lines.find(l => /\bkovo\.\w+\(\W*baseline\b/.test(l))
       const probe =
-        lines.find(l => l.includes('kovo.diff({ probe: ')) ?? assert.fail('no probe step')
+        lines.find(l => /\bkovo\.(?:probe\(|\w+\(\W*probe\b)/.test(l)) ??
+        assert.fail('no probe step')
       assert.ok(
         baseline && !/\bd\b/.test(baseline.replace(/'[^']*'/g, '')),
         'baseline carries no handle',

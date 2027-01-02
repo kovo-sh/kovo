@@ -1,5 +1,5 @@
 /**
- * `kovo retest --local-lab` over a proof that also opens a WebSocket (real process, 127.0.0.1 loopback, zero LLM calls,
+ * `kovo retest` over a proof that also opens a WebSocket (real process, 127.0.0.1 loopback, zero LLM calls,
  * zero internal mocks): the retest process binds no lab, so its run seal must attest the standing `run_has_no_lab` fact
  * instead of a fork universe that can never settle for a loopback origin. Otherwise the live egress judge refuses every
  * client WebSocket message it cannot prove read-only (`forkability did not settle (not_started)`), the round is voided
@@ -22,6 +22,7 @@ import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/p
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI_NODE_FLAGS = [
@@ -30,12 +31,15 @@ const CLI_NODE_FLAGS = [
   '--regexp-backtracks-before-fallback=10000',
 ]
 
-/** alice plants a note and watches her own feed over a WebSocket; bob (another tenant) reads the note by id. */
+/** alice plants a note and watches her own feed over a WebSocket; bob (another tenant) is refused the note a signed-out read serves. */
 const TENANCY_WS_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  const created = await kovo.setup(async () =>
+    (await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
   await kovo.ws('alice', { url: '/api/feed', messages: [{ type: 'watch' }] });
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('bob').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
 const PERSONAS = [
@@ -51,7 +55,7 @@ interface Target {
   readonly wsMessages: string[]
 }
 
-/** Notes API + `/api/feed` WebSocket: `vulnerable` serves any reader, `clean` enforces ownership. */
+/** Notes API + `/api/feed` WebSocket: only the owner reads a note; `vulnerable` also serves a signed-out read. */
 async function notesTarget(t: TestContext, twin: Twin): Promise<Target> {
   const sessions = new Map<string, string>(PERSONAS.map(p => [p.secret, p.tenantRef]))
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
@@ -59,16 +63,20 @@ async function notesTarget(t: TestContext, twin: Twin): Promise<Target> {
     void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
     const tenant = sessions.get(String(req.headers['x-session'] ?? ''))
-    if (!tenant) return json(res, 401, { error: 'unauthorized' })
     const path = new URL(req.url ?? '/', 'http://loopback').pathname
-    if (path === '/api/notes' && req.method === 'POST') {
+    const skipsAuth = twin === 'vulnerable' && req.method === 'GET'
+    // The patched twin decides the signed-out read itself (`403`); any other signed-out request needs a session.
+    const isDecided = twin === 'clean' && req.method === 'GET'
+    if (!tenant && isDecided) return json(res, 403, { error: 'forbidden' })
+    if (!tenant && !skipsAuth) return json(res, 401, { error: 'unauthorized' })
+    if (tenant && path === '/api/notes' && req.method === 'POST') {
       const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
       notes.set(note.id, note)
       return json(res, 201, note)
     }
     const note = notes.get(path.slice('/api/notes/'.length))
     if (!path.startsWith('/api/notes/') || !note) return json(res, 404, { error: 'not_found' })
-    if (twin === 'clean' && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
+    if (tenant && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
     return json(res, 200, note)
   }
   const srv = createServer((req, res) => {
@@ -114,7 +122,7 @@ function confirmationPersonas(origin: string) {
   return provePersonasOfGrant({ personas: new Map(resolved.map(p => [p.handle, p])) })
 }
 
-/** Spawn the real `kovo retest --local-lab` CLI over an artifact confirmed on a since-recycled lab origin. */
+/** Spawn the real `kovo retest` CLI over an artifact confirmed on a since-recycled lab origin. */
 async function runRetest(t: TestContext, origin: string) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-retest-ws-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -153,7 +161,8 @@ async function runRetest(t: TestContext, origin: string) {
     origin,
     '--personas',
     personasPath,
-    '--local-lab',
+    '--repo',
+    SOURCE_REPO_DIR,
     '--json',
   ]
   const res = await spawnAsync(t, process.execPath, args, {

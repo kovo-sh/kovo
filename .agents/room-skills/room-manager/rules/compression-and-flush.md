@@ -7,7 +7,7 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
 **Invariant (wall-clock velocity, not rationing):** never debug on a `20m` live run what you can flush in `<20s` at `$0`. Climb the canonical 4-rung verification ladder in [`test-ladder.md`](../../../rules/test-ladder.md#canonical-4-rung-verification-ladder-never-skip-a-rung) strictly in order, pinning a `<5s` Rung 1 guard for every new bug:
 
 - **If** verifying a fix on Rung 3 paired micro-apps, **then** pass `--frontier-only` and apply **Graduate-on-Green** (never keep re-running already-green micro-apps in the inner loop; re-run only ungraduated frontier pairs or pairs directly coupled to the touched seam).
-- **If** Rungs 1–3 are green and real-world confirmation is required, **then** run Rung 4 with `--skip-smoke` (never re-run smoke on a lower-rung-verified build).
+- **If** Rungs 1–3 are green and real-world confirmation is required, **then** run Rung 4 with its smoke preflight on (`--skip-smoke` is debug-only).
 
 ## 2. "1 Structural Bug = Flush the Whole Class"
 
@@ -39,5 +39,5 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
 
 ## 6. Spin Off Deep Design Debates Early
 
-- **If** a subtle architecture or ops question requires multi-turn human/agent iteration while the main room is executing active waves, **then** propose a `<pino-room>` spin-off immediately (auto-starts in 60s per [`room-spinoffs.md`](room-spinoffs.md)) instead of blocking the main room's execution cadence.
+- **If** a subtle architecture or ops question requires multi-turn human/agent iteration while the main room is executing active waves, **then** propose a `<pino-room>` spin-off immediately instead of blocking the main room's execution cadence.
 - **If** emitting the `<pino-room>` brief, **then** follow [`room-spinoffs.md`](room-spinoffs.md) and make its `Done when` deliverable one actionable `@coordinator` handoff.

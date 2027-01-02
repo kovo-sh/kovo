@@ -1,98 +1,54 @@
 /**
- * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-app-mounts.ts`): a container DOES connect to a
+ * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-stack-mounts.ts`, `lab-fork-opaque-clone.ts`): a container DOES connect to a
  * live unix socket through a `readonly` bind (why no live bind is ever shared), while in the fork's own clone of
  * that bind, or of a volume, the copied socket refuses, files are the fork's to write (a read-only mount's stay read-only)
  * and the live source never changes; a socket created on the live bind after the clone never appears in it.
  * A root-seeded volume clones for an unprivileged fork user, who owns and writes the copy; a read-only volume that user
  * may not even list (root's `0700`), with no writer, is mounted as is instead of failing its copy.
+ * What only the root reader may copy: `lab-fork-root-volume-copy-docker.test.ts` and its `-refusal-` sibling.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
+ * Gate: it runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image fails the case. Every
  * container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on `--network none` (SANDBOX-RULE); every volume
  * carries the run label and `t.after` reaps whatever is left.
+ *
+ * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { homedir } from 'node:os'
+import { chmodSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { promisify } from 'node:util'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
-import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type {
   AttachForkVolumeClone,
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import {
-  cloneForkAppMounts,
-  reapForkClones,
-} from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { reapForkClones } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { freezeAndCloneMounts } from './helpers/fork-app-mounts.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-
-const execFileAsync = promisify(execFile)
-const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
-
-/** Why `image` cannot run here (no daemon, or the image is not cached), or `null` when it can. */
-async function gapOf(image: string): Promise<string | null> {
-  try {
-    await execFileAsync('docker', ['info', '--format', '{{json .ServerVersion}}'], {
-      timeout: 10_000,
-    })
-  } catch (err) {
-    return `no docker daemon (${(err as Error).message.split('\n')[0]})`
-  }
-  try {
-    await execFileAsync('docker', ['image', 'inspect', image], { timeout: 10_000 })
-    return null
-  } catch {
-    return `${image} not cached locally (never pulled here)`
-  }
-}
-
-function scratchDir(t: TestContext, prefix: string): string {
-  const root = join(homedir(), '.cache', 'kovo', 'tmp')
-  mkdirSync(root, { recursive: true })
-  const dir = mkdtempSync(join(root, prefix))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
-
-const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
-  (await execFileAsync('docker', [...args], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
-
-const docker: DockerRunner = async (args, signal, role) => {
-  assertSandboxRuleArgv(args, role ?? 'lab')
-  return raw(args, signal)
-}
+import {
+  ENGINE_SKIP,
+  docker,
+  mountArg,
+  raw,
+  requireEngine,
+  scratchDir,
+  together,
+} from './helpers/lab-fork-real-docker.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 /** Connects to the unix socket `argv[1]` and prints `connected` or the error code. */
 const CONNECT_JS =
   "const s=require('net').connect(process.argv[1],()=>{console.log('connected');s.end()});" +
   "s.on('error',e=>console.log(e.code))"
 
-/** Runs independent probes at once; a failure surfaces only after every container exited, so the volume reap never races one. */
-async function together(...probes: readonly (() => Promise<void>)[]): Promise<void> {
-  const settled = await Promise.allSettled(probes.map(probe => probe()))
-  const failed = settled.find(result => result.status === 'rejected')
-  if (failed) throw failed.reason
-}
-
 async function forkMountRoundTrip(t: TestContext): Promise<void> {
-  const signal = AbortSignal.timeout(110_000)
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+  const { signal } = t
   const runId = `kfmm-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`
   t.after(async () => {
@@ -115,7 +71,20 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
         [
           ...['run', '--rm', '--pull=never', '--network', 'none', '--user', '1000:1000'],
           ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
-          ...['--label', label, '--mount', mount, '--', image, 'node', '-e', script, arg],
+          ...[
+            '--log-driver',
+            'none',
+            '--label',
+            label,
+            '--mount',
+            mount,
+            '--',
+            image,
+            'node',
+            '-e',
+            script,
+            arg,
+          ],
         ],
         signal,
       )
@@ -132,7 +101,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const file: AttachMount = { kind: 'bind', source: conf, target: '/etc/app.conf', readOnly: false }
   const liveVolume = `kovo-lab-livevol-${runId}`
   const seedLive = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, liveVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, liveVolume], signal)
     await node(
       `type=volume,source=${liveVolume},target=/home/node`,
       "const s=require('net').createServer().listen('/home/node/v.sock',()=>process.exit(0))",
@@ -148,7 +117,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const rootMount = `type=volume,source=${rootVolume},target=/etc/apt`
   const ownerOf = "console.log(require('fs').statSync(process.argv[1]).uid)"
   const seedRoot = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, rootVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, rootVolume], signal)
     assert.equal(
       await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'),
       '0',
@@ -162,7 +131,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   // Root's own `0700` home, seeded into a volume: an unprivileged `cp -a` of it is EACCES.
   const secretVolume = `kovo-lab-secretvol-${runId}`
   const seedSecret = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, secretVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, secretVolume], signal)
     await node(`type=volume,source=${secretVolume},target=/root`, '0', '')
   }
   const secret: AttachMount = {
@@ -170,30 +139,49 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   }
 
   await together(premise, seedLive, seedRoot, seedSecret)
+  // The live app holding every one of them.
+  const mounts = [bind, file, volume, rooted, roBind, secret]
+  const primaryName = `kovo-lab-primary-${runId}`
+  await using primary = new AsyncDisposableStack()
+  primary.defer(async () => void (await raw(['container', 'rm', '--force', primaryName])))
+  const primaryId = await docker(
+    [
+      ...['run', '--detach', ...strangerOwned, '--name', primaryName, '--pull=never'],
+      ...['--network', 'none'],
+      ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+      ...['--log-driver', 'none', ...mounts.flatMap(m => ['--mount', mountArg(m)])],
+      ...['--entrypoint', 'sleep', '--', image, '600'],
+    ],
+    signal,
+  )
 
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
     docker,
     exec: {
       run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
+  const held: AttachForkVolumeClone[] = []
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneForkAppMounts(
+  const own = await freezeAndCloneMounts(
     io,
     {
-      ...{ runId, mounts: [bind, file, volume, rooted, roBind, secret], forkUser: '1000:1000' },
-      primary: { name: 'app-a-web-1', id: 'a'.repeat(64) },
-      bindImage: image,
+      ...{ runId, mounts },
+      primaryUser: { kind: 'non_root', user: '1000:1000' },
+      primary: { name: primaryName, id: primaryId.trim() },
+      imageName: image,
       mountCache: new LabForkMountCache(),
     },
-    clones,
+    { held, clones },
     signal,
   )
   assert.equal(own.at(-1)?.value, `type=volume,source=${secretVolume},target=/root,readonly`)
-  assert.equal(clones.length, own.length - 1, 'the writer-free read-only volume has no clone')
+  // The directory it holds writable and read-only is one copy, and the writer-free read-only volume has none.
+  assert.equal(clones.length, own.length - 2)
   const [dirClone = '', fileClone = '', volumeClone = '', rootClone = '', roClone = ''] = own.map(
     o => o.value,
   )
@@ -225,7 +213,9 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   assert.equal(await node(rootClone, ownerOf, '/etc/apt/apt.conf.d'), '1000', 'the fork owns it')
   assert.equal(await node(rootClone, edit, '/etc/apt/apt.conf.d/new'), '+fork')
 
-  await reapForkClones(io, runId, clones, run => run(), signal)
+  assert.equal(held.length, clones.length, 'each clone was made of its own S_0 copy')
+  assert.equal(dirClone.split(',')[1], roClone.split(',')[1])
+  for (const made of [clones, held]) await reapForkClones(io, runId, made, run => run(), signal)
   const left = await raw(['volume', 'ls', '--format', '{{.Name}}', '--filter', `label=${label}`])
   assert.deepEqual(
     left.split('\n').filter(Boolean).sort(),
@@ -234,12 +224,11 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   )
 }
 
-const gap = await gapOf(LAB_PROXY_IMAGE_DEFAULT)
 test(
   'live daemon: a socket connects through a readonly bind, never through a fork clone of it',
-  { skip: gap !== null && !REQUIRE_DOCKER ? gap : false, timeout: 120_000 },
+  { skip: ENGINE_SKIP },
   async t => {
-    assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
+    requireEngine()
     await forkMountRoundTrip(t)
   },
 )

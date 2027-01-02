@@ -16,7 +16,8 @@
  * clean twin replayed and explicitly rejected, 0 confirming decoys); any other confirmation is `twin_gated_skipped`.
  *
  * `--export-repros <off-git dir>` instead bundles every kernel-rejected case with its clean-twin decoys for
- * `scripts/proof-gt-replay.mts` (`lib/proof-gt-repro-export.mts`); it exits 1 on any confirming decoy.
+ * `scripts/proof-gt-replay.mts` (`lib/proof-gt-repro-export.mts`); it exits 1 on any confirming decoy
+ * and when no decoy was replayed (0 FP unproven).
  *
  * Public stdout is aggregate-only: `scripts/lib/public-summary.mts` over the replay records plus one `distill` line
  * keyed by closed axis / outcome names. Per-case diagnostics (case ids, app slugs, hosts, routes) only ever reach an
@@ -427,7 +428,7 @@ async function main(argv: readonly string[]): Promise<number> {
       process.stdout.write(
         args.format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderReproExport(report),
       )
-      return report.cleanTwinFp === 0 ? 0 : 1
+      return report.cleanTwinGate === 'ok' ? 0 : 1
     }
     const cassettes = readProofGtCassettes(args.cassettes)
     const result = await distill({ cassettes, registry: args.registry, write: args.write })

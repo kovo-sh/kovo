@@ -12,6 +12,7 @@
  * coordinator's job log (local and remote alike), and the coordinator publishes one per-stream pointer record
  * (`<state>/worker-inbox/<stream>.active.json`, zero-contention: one file per stream) naming the job-log dir and its
  * own pid. `kovo-steer` joins the two: pointer record -> newest `batch-*-<pid>-<stream>.log` -> last marker.
+ * A session's test requests (session-tests-run.mts) take the same way: a git-excluded folder, one stderr marker each.
  * The durable audit trail is `<state>/worker-inbox/<stream>.jsonl` (every steer, delivered or not).
  */
 import { randomUUID } from 'node:crypto'
@@ -35,8 +36,13 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 type Env = Readonly<Record<string, string | undefined>>
 
 export const INBOX_FILENAME = '.kovo-inbox.jsonl'
-/** Anchored `info/exclude` lines: the inbox, its cursor, the cursor's atomic-write temp files and lock. */
-export const WORKER_INBOX_EXCLUDES: readonly string[] = Object.freeze([`/${INBOX_FILENAME}*`])
+/** Folder of a coding session's test requests and their answers (session-tests-run.mts). */
+export const SESSION_TESTS_DIR = '.kovo-session-tests'
+/** Anchored `info/exclude` lines: the inbox, its cursor, the cursor's temp files and lock; the test requests. */
+export const WORKER_INBOX_EXCLUDES: readonly string[] = Object.freeze([
+  `/${INBOX_FILENAME}*`,
+  `/${SESSION_TESTS_DIR}/`,
+])
 export const STEER_MODES = ['steer', 'urgent', 'terminate'] as const
 export type SteerMode = (typeof STEER_MODES)[number]
 export const WORKER_BACKENDS = ['claude', 'codex', 'agy'] as const

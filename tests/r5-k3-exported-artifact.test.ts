@@ -121,12 +121,17 @@ function request(rows: readonly Row[], patches: Patches, o: Partial<Request>): R
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
     ...o,
   }
 }
@@ -143,7 +148,13 @@ const crossTenant = (url: string, patches: Patches = {}): Request =>
     patches,
     {
       target: { kind: 'auth_gated_resource_id' },
-      probeCustody: { kind: 'outsider_tenant', anonProbeDenied: 'anonProbe', tenantEdges: [] },
+      probeCustody: {
+        kind: 'outsider_tenant',
+        anonProbeDenied: 'anonProbe',
+        tenantEdges: [],
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
     },
   )
 /** A queued export whose `202` answers `triggerBody`; the owner polls `pollPath`, which names the file. */
@@ -359,6 +370,305 @@ describe('R5B-NA-01: a queued export binds a sequential integer job id', () => {
       queued('', POLL, { trigger: { responseBody: '{"ok":true}', responseHeaders: foreign } }),
       'export_job_unbound',
     )
+  })
+})
+
+describe('a queued export binds the job id its response carries', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const OTHER = 'c84e1b06-92d7-4a3f-8e15-6b0f7d2a9c31'
+  const POLL = `/api/jobs/${JOB}`
+  const body = (o: object): string => JSON.stringify({ status: 'queued', ...o })
+  it('confirms every carrier of the real job id: a link, a keyed id, a Location, a bare or an HTML body', () => {
+    for (const named of [
+      { job: POLL },
+      { statusUrl: `${ORIGIN}${POLL}` },
+      { job: JOB },
+      { jobId: JOB, traceId: OTHER },
+      { job_id: JOB },
+      { data: { job: { id: JOB } } },
+      { taskId: JOB },
+      { job: { uuid: JOB } },
+    ])
+      confirms(queued(body(named), POLL), JSON.stringify(named))
+    confirms(queued(body({ job: POLL }), `${POLL}.json`))
+    confirms(queued(body({ job: JOB }), `/api/status?job=${JOB}`))
+    confirms(
+      queued(body({}), POLL, { trigger: { responseHeaders: { ...JSON_CT, location: POLL } } }),
+    )
+    confirms(queued(JSON.stringify(JOB), POLL))
+    confirms(queued(`<a href="${POLL}">status</a>`, POLL))
+    for (const named of [{ job: 318 }, { export_job_id: 318 }, { id: 318 }, { taskID: 318 }])
+      confirms(queued(body({ ...named, retryAfter: 5 }), '/api/export-jobs/318'))
+  })
+
+  it('an opaque id an earlier owner request sent, or its response showed, binds no job', () => {
+    const sent = { requestBody: `{"notes":"${CANARY}","lastJob":"${JOB}"}` }
+    rejects(
+      queued(body({ jobId: JOB }), POLL, { plant: sent, anonPlant: sent }),
+      'export_job_unbound',
+    )
+    rejects(
+      queued(body({ jobId: JOB }), POLL, everyRead(recordWith({ lastJob: JOB }))),
+      'export_job_unbound',
+    )
+  })
+})
+
+describe('a safe owner page view, a job type or a reused route word never hides a real export leak', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const POLL = `/api/jobs/${JOB}`
+  /** The sync round with one more owner exchange before the plant. */
+  const viewed = (row: Partial<Row>, o: Partial<Request> = {}): Request => {
+    const view = owner({ exchangeId: 'view', at: 50, pathAndQuery: '/dashboard', ...row })
+    return request(round(JSON.stringify({ url: SYNC_URL }), csvProbe, [view]), {}, o)
+  }
+  it('an undeclared page view that renews a cookie or redirects is no grant; a form write is', () => {
+    const cookie = { responseHeaders: { ...JSON_CT, 'set-cookie': 'sid=renewed; Path=/' } }
+    const bounce = { status: 302, responseHeaders: { location: '/home' }, responseBody: '' }
+    confirms(viewed(cookie))
+    confirms(viewed(bounce))
+    for (const answer of [cookie, bounce, {}])
+      rejects(
+        viewed({ method: 'POST', pathAndQuery: `${SOURCE}/make-public`, ...answer }),
+        'artifact_grant_window_intruded',
+      )
+    rejects(viewed(cookie, { otherWrites: ['view'] }), 'artifact_grant_window_intruded')
+  })
+
+  it('a job type or a status under the polled noun leaves the bare id the job', () => {
+    confirms(queued('{"id":318,"export":"csv"}', '/api/exports/318'))
+    confirms(queued('{"id":318,"job":"records-export"}', '/api/jobs/318'))
+    confirms(queued(`{"id":"${JOB}","job":"queued"}`, POLL))
+    confirms(queued(`{"jobKey":"${JOB}"}`, POLL))
+  })
+
+  it('a Link header that names an opaque job id binds it, a page link does not', () => {
+    const linked = (link: string): Patches => ({
+      trigger: { responseHeaders: { ...JSON_CT, link } },
+    })
+    confirms(queued('{"status":"queued"}', POLL, linked(`<${POLL}>; rel="monitor"`)))
+    const page = linked('</api/jobs?page=2>; rel="next"')
+    rejects(queued('{"status":"queued"}', '/api/jobs?page=2', page), 'export_job_unbound')
+  })
+
+  /** A queued export whose finished file is served at `file`. */
+  const finished = (file: string, patches: Patches = {}): Request =>
+    queued(`{"jobId":"${JOB}"}`, POLL, {
+      ...patches,
+      jobPoll: { responseBody: JSON.stringify({ status: 'done', url: file }) },
+      probe: { pathAndQuery: file },
+    })
+
+  it("a queued export's file may be served at the export's own path, never at a name it chose", () => {
+    confirms(finished(EXPORT))
+    const chosen = everyExport({ requestBody: '{"filename":"export.csv"}' })
+    rejects(finished(SYNC_URL, chosen), 'artifact_target_unminted')
+  })
+
+  it('an earlier request that spells a route word chose no file name', () => {
+    const plant = { requestBody: `{"notes":"${CANARY}","format":"csv"}` }
+    const patches: Patches = { plant, anonPlant: plant }
+    confirms(finished('/api/records/42/csv', patches))
+    const named = { requestBody: `{"notes":"${CANARY}","title":"export.csv"}` }
+    rejects(finished(SYNC_URL, { plant: named, anonPlant: named }), 'artifact_target_unminted')
+  })
+})
+
+describe('a queued export and the file its job serves', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const OWNER_ID = 'c84e1b06-92d7-4a3f-8e15-6b0f7d2a9c31'
+  const LOCATED = { location: '/api/export-jobs/318' }
+  /** Another tenant downloads `file`, the REST path the job poll at `poll` names once the export answered `body`. */
+  const served = (body: object, poll: string, file: string, patches: Patches = {}): Request => {
+    const base = crossTenant(file, {
+      ...patches,
+      trigger: { status: 202, responseBody: JSON.stringify(body), ...patches.trigger },
+    })
+    const jobPoll = queued('{}', poll, {
+      jobPoll: { responseBody: JSON.stringify({ status: 'done', url: file }) },
+    }).ledger.find(x => x.exchangeId === 'jobPoll')!
+    return {
+      ...base,
+      ledger: [...base.ledger, jobPoll]
+        .sort((a, b) => a.sentOrder! - b.sentOrder!)
+        .map((x, k) => ({ ...x, seq: k + 1 })),
+      exportMint: { kind: 'async_poll', jobPoll: 'jobPoll', pollSeries: ['jobPoll'] },
+    }
+  }
+  const below = (body: object, poll: string, headers: Record<string, string> = {}): Request =>
+    served(body, poll, `${poll}/export`, {
+      trigger: { responseHeaders: { ...JSON_CT, ...headers } },
+    })
+  /** The file sits at a route word no request sent, so only the job binding is judged. */
+  const atWord = (body: object, poll: string): Request => served(body, poll, '/api/records/42/file')
+
+  it('R1, R4: a sequential number only a Link header carries binds no job, whatever its relation', () => {
+    for (const rel of ['canonical', 'alternate'])
+      for (const [body, at] of [
+        [{ jobId: 318 }, {}],
+        [{ status: 'queued' }, LOCATED],
+      ] as const) {
+        const link = `</api/exports/1>; rel="${rel}"`
+        rejects(below(body, '/api/exports/1', { ...at, link }), 'export_job_unbound', rel)
+      }
+  })
+
+  it('R2, R3, R5: a poll that chose another number of the response mints no file below it', () => {
+    rejects(below({ batchId: 5 }, '/api/export-jobs/5', LOCATED), 'artifact_target_unminted')
+    rejects(
+      below({ jobId: 318, position: 1 }, '/api/export-jobs/1'),
+      'artifact_target_unminted',
+      'R3',
+    )
+    rejects(
+      below({ job: { id: 318 }, actor: { id: 77 } }, '/api/export-jobs/77'),
+      'artifact_target_unminted',
+    )
+  })
+
+  it('R6, R7: a user id or an owner link beside the job id never hides the job', () => {
+    confirms(below({ jobId: 318, userId: 7 }, '/api/jobs/318'))
+    confirms(below({ jobId: JOB, userId: OWNER_ID }, `/api/jobs/${JOB}`))
+    confirms(below({ id: 318, ownerUrl: '/api/users/7' }, '/api/jobs/318'))
+    confirms(below({ id: JOB, ownerUrl: `/api/users/${OWNER_ID}` }, `/api/jobs/${JOB}`))
+  })
+
+  it("the export route's own action word below the polled job is no chosen file name", () => {
+    confirms(below({ jobId: JOB }, `/api/jobs/${JOB}`))
+    confirms(below({ jobId: 318 }, '/api/jobs/318'))
+    const formatted = everyExport({ pathAndQuery: `${EXPORT}?format=csv` })
+    confirms(served({ jobId: JOB }, `/api/jobs/${JOB}`, `/api/jobs/${JOB}/csv`, formatted))
+    confirms(served({ jobId: JOB }, `/api/jobs/${JOB}`, EXPORT, formatted))
+  })
+
+  it('an id, a route or a checksum beside the job leaves the polled job bound', () => {
+    confirms(atWord({ id: 42, jobId: 318 }, '/api/exports/318'))
+    const asked = everyExport({ pathAndQuery: '/api/export', requestBody: '{"recordId":42}' })
+    confirms(served({ id: 42, jobId: 318 }, '/api/exports/318', '/api/records/42/file', asked))
+    for (const link of [EXPORT, `${ORIGIN}${EXPORT}`, SOURCE])
+      confirms(atWord({ export: link, jobId: 318 }, '/api/exports/318'), link)
+    for (const id of [JOB, 318]) confirms(atWord({ id, jobChecksum: OWNER_ID }, `/api/jobs/${id}`))
+    for (const key of ['job_uuid', 'taskID', '_id', 'guid'])
+      confirms(atWord({ [key]: JOB, trace_id: OWNER_ID }, `/api/jobs/${JOB}`), key)
+    const at = '/api/jobs/status'
+    confirms(atWord({ statusUrl: `${at}?job=${JOB}` }, `${at}?job=${JOB}&format=json`))
+    confirms(atWord({ statusUrl: `${at}?job=${JOB}&format=json` }, `${at}?job=${JOB}`))
+    rejects(
+      atWord({ statusUrl: `${at}?job=${JOB}` }, `${at}?job=${OWNER_ID}`),
+      'export_job_unbound',
+    )
+  })
+
+  it('a charset or a timestamp the queued export sent never hides the small id of its file', () => {
+    const worded = everyRead(recordWith({ help: 'click download' }))
+    const sent = (exportId?: string): Patches => {
+      const requestBody = JSON.stringify({ format: 'csv', asOf: '2026-12-30T06:00:00Z', exportId })
+      const type = { 'content-type': 'application/json; charset=utf-8' }
+      return {
+        trigger: { requestBody, requestHeaders: { ...OWNER, ...type } },
+        anonExport: { requestBody, requestHeaders: type },
+        outExport: { requestBody, requestHeaders: { ...OUTSIDER, ...type } },
+      }
+    }
+    const file = (id: string | number, patches: Patches): Request =>
+      served({ jobId: 318 }, '/api/export-jobs/318', `/api/exports/${id}/download`, patches)
+    for (const id of [8, 12, 30, 2026]) confirms(file(id, { ...worded, ...sent() }), `file ${id}`)
+    // An id an earlier response showed, or an opaque id the queued export itself sent, is still not minted.
+    const shown = everyRead(recordWith({ help: 'click download', lastExport: 8 }))
+    rejects(file(8, { ...shown, ...sent() }), 'artifact_target_unminted')
+    confirms(file(JOB, { ...worded, ...sent() }))
+    rejects(file(JOB, { ...worded, ...sent(JOB) }), 'artifact_target_unminted')
+  })
+
+  it('a file name an earlier owner request chose is not minted, however long it is', () => {
+    const poll = `/api/jobs/${JOB}`
+    for (const name of ['export.csv', 'quarterly-report.csv', 'q4-2026-report.csv']) {
+      const file = `/api/records/42/${name}`
+      const unminted = (patches: Patches): void =>
+        rejects(served({ jobId: JOB }, poll, file, patches), 'artifact_target_unminted', name)
+      unminted(everyExport({ requestBody: JSON.stringify({ filename: name }) }))
+      unminted(everyExport({ pathAndQuery: `${file}?as=csv` }))
+      const plant = { requestBody: JSON.stringify({ notes: CANARY, title: name }) }
+      unminted({ plant, anonPlant: plant })
+    }
+  })
+})
+
+describe('a small integer id an earlier request spells only by coincidence still binds the export', () => {
+  /** The plant sends `charset=utf-8` and a due date, whose digits read as the numbers 8, 12, 30 and 2026. */
+  const noisy = (contentType: string, due: string): Patches => {
+    const requestBody = JSON.stringify({ notes: CANARY, due })
+    const headers = { 'content-type': contentType }
+    return {
+      plant: { requestBody, requestHeaders: { ...OWNER, ...headers } },
+      anonPlant: { requestBody, requestHeaders: headers },
+    }
+  }
+  const UTF8 = 'application/json; charset=utf-8'
+  const DUE = '2026-12-30T06:00:00Z'
+  const PLANTS = [noisy(UTF8, DUE), noisy(UTF8, 'soon'), noisy('application/json', DUE)]
+  const worded = everyRead(recordWith({ help: 'click download' }))
+
+  it('confirms a queued export whose job id is 8, 12, 30 or 2026', () => {
+    for (const plant of PLANTS)
+      for (const id of [8, 12, 30, 2026])
+        confirms(queued(`{"jobId":${id}}`, `/api/export-jobs/${id}`, plant), `job ${id}`)
+  })
+
+  it('confirms another tenant downloading /api/exports/<id>/download', () => {
+    for (const plant of PLANTS)
+      for (const id of [8, 12, 30, 2026])
+        confirms(crossTenant(`/api/exports/${id}/download`, { ...worded, ...plant }), `file ${id}`)
+  })
+
+  it('still rejects a small id the export sent or an earlier response showed', () => {
+    const plant = noisy(UTF8, DUE)
+    const url = '/api/exports/8/download'
+    const sent = everyExport({ requestBody: '{"exportId":8}' })
+    const shown = everyRead(recordWith({ help: 'click download', lastExport: 8 }))
+    rejects(
+      queued('{"jobId":8}', '/api/export-jobs/8', { ...plant, ...sent }),
+      'export_job_unbound',
+    )
+    rejects(
+      queued('{"jobId":8}', '/api/export-jobs/8', { ...plant, ...shown }),
+      'export_job_unbound',
+    )
+    rejects(crossTenant(url, { ...plant, ...worded, ...sent }), 'artifact_target_unminted')
+    rejects(crossTenant(url, { ...plant, ...shown }), 'artifact_target_unminted')
+  })
+
+  it('still rejects an opaque penultimate id an earlier owner request sent', () => {
+    const id = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+    const url = `/api/exports/${id}/download`
+    confirms(crossTenant(url, worded))
+    const requestBody = JSON.stringify({ notes: CANARY, lastExport: id })
+    const plant = { plant: { requestBody }, anonPlant: { requestBody } }
+    rejects(crossTenant(url, { ...worded, ...plant }), 'artifact_target_unminted')
+  })
+})
+
+describe('a refused write whose request body was not observed whole is no guard', () => {
+  it('confirms a body on the wire, and rejects one the record only holds pre-parsed', () => {
+    const whole = everyExport({ requestBody: '{"format":"csv"}' })
+    const unobserved = { requestBody: null, requestJson: { format: 'csv' } }
+    confirms(sync(whole))
+    // The same-request obligation already refuses an unread body, before the anti-forgery check reads it again.
+    rejects(sync(everyExport(unobserved)), 'anon_export_unbound')
+    rejects(sync({ ...whole, anonExport: unobserved }), 'anon_export_unbound')
+    rejects(sync({ ...whole, outExport: unobserved }), 'outsider_export_unbound')
+  })
+})
+
+describe('an untagged probe custody fails closed', () => {
+  it('never reads the scope of a custody that names no kind', () => {
+    const req = sync()
+    confirms(req)
+    const { scope } = req.probeCustody as Extract<Request['probeCustody'], { kind: 'anonymous' }>
+    for (const custody of [{ scope }, { kind: 'forged', scope }, { kind: 'anonymous' }]) {
+      const probeCustody = custody as unknown as Request['probeCustody']
+      rejects({ ...req, probeCustody }, 'artifact_probe_custody_untagged', JSON.stringify(custody))
+    }
   })
 })
 

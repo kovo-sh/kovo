@@ -12,7 +12,6 @@ import {
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
-import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.com')
@@ -27,7 +26,6 @@ function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
     authOrigins: [IDP_ORIGIN],
     assetOrigins: [CDN_ORIGIN],
     routeDenylist: ['/billing/charge'],
-    tenantTag: tenantTagForRun('run-adm-1'),
     ...overrides,
   }
 }
@@ -107,17 +105,16 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
   const cdnBrowser = engine.admit({ kind: 'browser', origin: CDN_ORIGIN, method: 'GET', pathAndQuery: '/bundle.js', surface: 'browser' }, grant)
   assert.equal(cdnBrowser.outcome, 'allow')
 
-  // Staging routeDenylist rejects tagged mutation
-  const tag = tenantTagForRun('run-adm-1')
-  const stagingDeny = engine.admit({
+  // A non-lab run refuses every mutation
+  const nonLabWrite = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/billing/charge',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tenant: `${tag}1` }),
+    body: '{"tenant":"1"}',
   }, grant)
-  assert.equal(stagingDeny.outcome, 'deny')
-  assert.equal(stagingDeny.reasonCode, 'staging_denylist')
+  assert.equal(nonLabWrite.outcome, 'deny')
+  assert.equal(nonLabWrite.reasonCode, 'readonly_environment')
 
   // Forbidden caller header rejected; self-minted unsigned alg:none JWT permitted
   const badAuth = engine.admit({
@@ -303,48 +300,35 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   assert.equal(t3Unapproved.effectiveTier, 'autonomous')
   assert.ok(t3Unapproved.approvalContext?.bodyHash)
 
-  // R4-H-1: Durable leases NEVER override prod_readonly (readonly_environment), compressed bodies, or race bursts.
-  const prodLeasedGrant = makeGrant({
+  // R4-H-1: prod_readonly (readonly_environment) refuses a plain write, a compressed body and a race burst.
+  const prodGrant = makeGrant({
     tier: 3,
     scopePolicy: makeScope({ mode: 'prod_readonly' }),
     isStateChangeApproved: tier3ApprovalRequired,
-    approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
   })
-  const prodLeasedDenied = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, prodLeasedGrant)
-  assert.equal(prodLeasedDenied.outcome, 'deny')
-  assert.equal(prodLeasedDenied.reasonCode, 'readonly_environment')
+  const prodDenied = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, prodGrant)
+  assert.equal(prodDenied.outcome, 'deny')
+  assert.equal(prodDenied.reasonCode, 'readonly_environment')
 
-  const leasedCompressed = engine.admit({
+  const prodCompressed = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items/42',
     headers: { 'Content-Encoding': 'gzip' },
     body: 'compressed',
-  }, prodLeasedGrant)
-  assert.equal(leasedCompressed.outcome, 'deny')
-  assert.equal(leasedCompressed.reasonCode, 'readonly_environment')
+  }, prodGrant)
+  assert.equal(prodCompressed.outcome, 'deny')
+  assert.equal(prodCompressed.reasonCode, 'readonly_environment')
 
-  const leasedRace = engine.admit({
+  const prodRace = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items/42',
     body: '{"x":1}',
     isRaceBurst: true,
-  }, prodLeasedGrant)
-  assert.equal(leasedRace.outcome, 'deny')
-  assert.equal(leasedRace.reasonCode, 'readonly_environment')
-
-  // In staging_isolated, an eligible durable route lease still authorizes the leased non-high-risk route.
-  const stagingLeasedGrant = makeGrant({
-    tier: 3,
-    scopePolicy: makeScope({ mode: 'staging_isolated' }),
-    approvalPolicy: 'auto_review',
-    isStateChangeApproved: tier3ApprovalRequired,
-    approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
-  })
-  const leasedOk = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, stagingLeasedGrant)
-  assert.equal(leasedOk.outcome, 'allow')
-  assert.equal(leasedOk.reasonCode, 'allowed_approval_lease')
+  }, prodGrant)
+  assert.equal(prodRace.outcome, 'deny')
+  assert.equal(prodRace.reasonCode, 'readonly_environment')
 
   // Budget & rate-limit hooks run BEFORE consuming single-use approval grants
   let approvalCalls = 0

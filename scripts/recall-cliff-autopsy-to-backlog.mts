@@ -429,6 +429,7 @@ function runCycle(
           track: RECALL_TRACK,
           priority: 'p0',
           urgency: 'pull',
+          defect: 'missed_finding',
           files: b.item.files,
           summary: `Recall cliff autopsy \`${b.cliff.mode}\`: strengthen the owning universal primitive.`,
           ref: `${REF_PREFIX}${b.cliff.mode}`,

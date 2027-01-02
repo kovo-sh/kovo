@@ -86,7 +86,6 @@ async function signedInRun(
     requestId: randomUUID(),
     name: 'Imported Session Isolation Project',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -102,7 +101,6 @@ async function signedInRun(
     requestId: randomUUID(),
     projectId,
     goal: 'Verify imported session isolation',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [personaId],
     budgetUsd: 10,
@@ -119,7 +117,7 @@ async function signedInRun(
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     mintIsolatedSession: input =>
       manager.mintIsolatedPersonaSession(input.personaHandle, input.runId, {
-        ...{ storage, origin: input.origin, universe: input.universe },
+        ...{ storage, origin: input.origin, universe: input.universe, waiting: input.waiting },
       }),
   })
   t.after(() => broker.disposeRun(runId))
@@ -148,6 +146,7 @@ async function signedInRun(
       storage,
       origin,
       universe: CANONICAL_LOGIN,
+      waiting: new AbortController().signal,
     })
   return { app, send, mint, sharedHeader: () => buildPersonaHeader(personas.get(HANDLE)!, origin) }
 }
@@ -181,6 +180,7 @@ for (const { form, adapter, secret } of [
     const forkDial = {
       ...{ forkId: 'f1', loopbackOrigin: fork.origin, canonicalOrigin: run.app.origin },
       s0Epoch: null,
+      templateId: null,
     }
     const ended = await run.send('POST', '/logout', { session: ROUND_SESSION, forkDial })
     assert.equal(ended.status, 200)

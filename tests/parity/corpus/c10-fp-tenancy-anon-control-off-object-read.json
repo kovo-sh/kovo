@@ -5,9 +5,9 @@
   "description": "The only anonymous control targets a different note id, so nothing shows the probed note denies anonymous callers. BoundaryWitness E1 rejects with `missing_same_object_anon_control`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/tenancy-response-leaf-primitives.ts"
     ],
     "classes": [

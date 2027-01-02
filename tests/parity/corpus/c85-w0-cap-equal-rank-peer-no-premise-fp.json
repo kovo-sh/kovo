@@ -7,7 +7,7 @@
     "files": [
       "src/server/verify/coding-prove/run-capability-manifest.ts",
       "src/server/kernel/support/oracle-availability.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

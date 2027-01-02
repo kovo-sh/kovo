@@ -1,8 +1,9 @@
 /**
  * DJ-DBDIFF S2: lab DB discovery for both lab shapes (`layer: runtime`), closing the `LabDbScope` gap for targets the
  * `LabRunner` booted itself. Both scopes reuse the ONE container-to-connection path (`candidateConnections`:
- * `inspectContainerMeta` env / `serverConnection` for PostgreSQL / MySQL / MariaDB, `discoverSqliteFiles` for SQLite):
- *  - `kovo_lab`: every container stamped `dev.kovo.run=<runId>` (`LAB_LABELS.run`), the run's own booted lab;
+ * `inspectContainerMeta` env / `serverConnection` for PostgreSQL / MySQL / MariaDB, `findSqlite` for SQLite):
+ *  - `kovo_lab`: every container stamped `dev.kovo.run=<runId>` (`LAB_LABELS.run`), the run's own booted lab, but Kovo's
+ *    own SQLite helpers: they hold no database, they mount the app's;
  *  - `compose_project`: a warm-farm compose project (`labDbConnections`, its DSN-alias anchoring included);
  *  - `attach_origin`: a running target attached by its loopback origin, resolved to its compose project through the
  *    container publishing its port (`resolveAttachContainersByOrigin`, podman label parity as the target log reader).
@@ -19,19 +20,25 @@ import {
   labDbConnections,
   type LabContainerRuntime,
 } from './lab-db-plant-startup.ts'
-import { LAB_LABELS, SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
+import { LAB_LABELS, LAB_SQLITE_HELPER_ROLE } from './lab-labels.ts'
+import { LAB_BOOT_TMPFS_TARGET } from './lab-proxy-container-args.ts'
+import { SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
-/** Where the run's lab DBs live: its own `LabRunner`-booted containers, or an attached compose project. */
+/**
+ * Where the run's lab DBs live: its own `LabRunner`-booted containers, or an attached compose project. `runId` is what
+ * the run's containers are labelled with: its SQLite helpers carry it, so its forks know them for their own.
+ */
 export type KovoLabDbScope =
   | { readonly kind: 'kovo_lab'; readonly runId: string }
   | {
       readonly kind: 'compose_project'
+      readonly runId: string
       readonly project: string
       readonly runtime: LabContainerRuntime
     }
-  | { readonly kind: 'attach_origin'; readonly origin: string }
+  | { readonly kind: 'attach_origin'; readonly runId: string; readonly origin: string }
 
 /** Every candidate DB connection of `scope`, and every typed gap that leaves a candidate DB undiscovered. */
 export interface KovoLabDbDiscovery {
@@ -51,9 +58,11 @@ export async function discoverKovoLabDbConnections(
   signal: AbortSignal,
   excludeContainerIds: ReadonlySet<string>,
 ): Promise<KovoLabDbDiscovery> {
+  const { runId } = scope
+  if (!SAFE_LABEL_VALUE.test(runId)) throw new Error('lab db discovery: unsafe run id')
   switch (scope.kind) {
     case 'compose_project': {
-      const found = await labDbConnections(exec, scope, signal, excludeContainerIds)
+      const found = await labDbConnections(exec, scope, signal, excludeContainerIds, runId)
       if (found.kind === 'skipped') throw new Error(`lab db discovery skipped: ${found.reason}`)
       return { conns: found.conns, gaps: found.gaps }
     }
@@ -65,25 +74,28 @@ export async function discoverKovoLabDbConnections(
         throw new Error('lab db attach: the target is no compose project')
       const project = {
         kind: 'compose_project',
+        runId,
         project: attached.project,
         runtime: 'podman',
       } as const
       return discoverKovoLabDbConnections(exec, project, signal, excludeContainerIds)
     }
     case 'kovo_lab': {
-      if (!SAFE_LABEL_VALUE.test(scope.runId)) throw new Error('lab db discovery: unsafe run id')
-      const argv = ['ps', '-q', '--no-trunc', '--filter', `label=${LAB_LABELS.run}=${scope.runId}`]
+      // The listing names the role: a helper may be gone before an `inspect` could tell it.
+      const row = `{{.ID}} {{.Label "${LAB_LABELS.role}"}}`
+      const ofRun = `label=${LAB_LABELS.run}=${runId}`
+      const argv = ['ps', '--no-trunc', '--filter', ofRun, '--format', row]
       assertSandboxRuleArgv(argv, 'lab')
       const ids = (await exec.run(argv, signal))
         .split('\n')
-        .map(id => id.trim())
-        .filter(id => id.length > 0)
+        .map(line => line.trim().split(' '))
+        .flatMap(([id, role]) => (id && role !== LAB_SQLITE_HELPER_ROLE ? [id] : []))
       // Every container is inspected and searched concurrently; connections keep the container order.
       const perContainer = await Promise.all(
         [...new Set(ids)].map(async (id): Promise<KovoLabDbDiscovery> => {
           const read = await inspectContainerMeta(exec, id, signal)
           return read.kind === 'inspected'
-            ? candidateConnections(read.meta, exec, signal)
+            ? candidateConnections(read.meta, exec, signal, runId, [LAB_BOOT_TMPFS_TARGET])
             : { conns: [], gaps: [dbUnreachable(read.detail)] }
         }),
       )

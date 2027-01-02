@@ -1,14 +1,21 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
-import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
-import type { ExploreAutoSettle } from './explore-auto-settle.ts'
+import type { EgressUniverse } from '../ids/exchange-universe.ts'
+import type { ExploreSensorFacts } from './host-sensor-digest.ts'
+import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
+import type {
+  PolicySealedEscalation,
+  ProofConfirmCalibration,
+  ProofConfirmEscalation,
+} from './prove-confirm-escalation.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 
 export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_error'
 
 /**
  * One global `afterEach(fn)` cleanup failure, recorded by the host and never swallowed (never a verdict input: the
- * verdict settled before any cleanup ran): a cleanup request answered non-2xx, or the cleanup threw. `round` 0 is an
- * explore round.
+ * verdict settled before any cleanup ran): a cleanup request answered non-2xx, the cleanup threw, or the cleanup time
+ * limit ran out before it finished (`abandoned`: `in_flight` had started, so its writes may or may not have landed;
+ * `not_started` never ran). `round` 0 is an explore round.
  */
 export type ProofCleanupWarning =
   | {
@@ -23,6 +30,11 @@ export type ProofCleanupWarning =
       readonly round: 0 | 1 | 2
       readonly name: string
       readonly message: string
+    }
+  | {
+      readonly kind: 'abandoned'
+      readonly round: 0 | 1 | 2
+      readonly progress: 'in_flight' | 'not_started'
     }
 
 /**
@@ -47,8 +59,8 @@ export type RbacPremiseStep<Resolved> =
   | { readonly status: 'unavailable'; readonly reason: string }
 
 /**
- * The query's answer, computed over the run's current settlement inputs with zero HTTP egress: `denialWitnessCount` /
- * `unresolved` carry the exact semantics of a `missing_role_restriction_premise` rejection's `role_premise_gap` facts.
+ * The query's answer, computed over the run's current settlement inputs with zero HTTP egress: `denialWitnessCount` is
+ * a rejection's `role_premise_gap` fact and `unresolved` the reject code a served probe settles with.
  */
 export type RbacPremiseQueryResult =
   | {
@@ -77,6 +89,17 @@ export type RbacPremiseQueryResult =
       readonly hint: string
     }
 
+/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or a `kovo.chain` composite. */
+export type ClaimSettlement =
+  | { readonly kind: 'mode'; readonly mode: string | null }
+  | { readonly kind: 'chain_composite' }
+
+/** Which claim of a universal proof a confirmation is: the candidate oracle and how it settled. */
+export interface SettledProofClaim {
+  readonly oracle: string
+  readonly settledAs: ClaimSettlement
+}
+
 export interface ProofScriptInput {
   readonly oracle: string
   readonly script: string
@@ -88,6 +111,8 @@ export interface ProofScriptInput {
   readonly rolePremise?: Readonly<Record<string, unknown>> | null
   /** Per-round wall-clock timeout in ms (defaults to >= 30_000 ms). */
   readonly timeoutMs?: number
+  /** Host-supplied retest scope of a universal proof: it judges these claims alone (absent: every claim its facts admit). */
+  readonly onlyClaims?: readonly SettledProofClaim[]
   /** Optional read-only arguments injected into `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
   /** `--dry-run`: static preflight + registry contract listing only (no round, request, verdict or tap). */
@@ -96,6 +121,8 @@ export interface ProofScriptInput {
   readonly stateSnapshot?: Readonly<Record<string, unknown>>
   /** `--parent-receipt`: confirmed receipt ids of THIS run the proof chains from (FindingSink lineage only). */
   readonly parentReceiptIds?: readonly string[]
+  /** The id the run board knows this proof by (`<worker>:p<N>`). Absent: a caller without a board. */
+  readonly roundId?: string
   /** C93 M1: host-stamped caller of both rounds (worker-scoped leases + jars). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
 }
@@ -146,11 +173,30 @@ export interface ProofDecisiveProbe {
   readonly protocolOp: string | null
   /**
    * Whether the probe's answer shows the target deciding this actor's access (`accessDecisionOf`). `unobserved`: a
-   * `5xx`, a throttle, a validation refusal, a dead-session `401` or a login bounce, which never settles as an
-   * enforced control.
+   * `5xx`, a throttle, a validation refusal, a dead-session `401`, a login bounce, a refusal on a session the broker
+   * does not vouch for, or a `404` / `410` on an operation the round never saw served, which never
+   * settles as an enforced control.
    */
   readonly accessDecision: 'observed' | 'unobserved'
 }
+
+/**
+ * The one target request a cross-site page made in a `browser_csrf` round's probe arm, read off the sealed CDP log. It is
+ * Chromium's own hop, never a broker exchange, so the run fact log holds no exchange id for it.
+ */
+export interface ProofNavigatedTarget {
+  readonly origin: string
+  readonly method: string
+  /** The request's pathname (no query). */
+  readonly path: string
+  /** The multiplexed operation it ran (`gql:mutation:x`; `null`: plain REST, or a request plane the log cut). */
+  readonly protocolOp: string | null
+  /** The victim persona whose browser sent it (`null`: the page carried none). */
+  readonly persona: string | null
+}
+
+/** One confirmed claim of a proof: a verdict of its own, holding no further one. */
+export type ConfirmedProofClaim = Omit<ProofScriptOutcome, 'additionalConfirmations'>
 
 export interface ProofScriptOutcome {
   readonly confirmed: boolean
@@ -162,14 +208,21 @@ export interface ProofScriptOutcome {
    * method-exact board subject.
    */
   readonly probeMethod?: string | null
-  /** Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`; `''`: none, `null`: none cited). */
+  /**
+   * Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`), else the declarable pairs it sent
+   * (`declarableQueryOf`); `''`: neither, `null`: none cited.
+   */
   readonly probeDispatch?: string | null
   /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
   readonly probeProtocolOp?: string | null
   /** Origin the decisive probe exchange was recorded on (attached by the seam; absent: the host attests none). */
   readonly probeOrigin?: string
+  /** The personas the deciding round's host record shows owning its object (`attestedOwnersOf`; absent: no round ran). */
+  readonly attestedOwners?: readonly string[]
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
+  /** `browser_csrf` rejection only: the request it judged (absent: none observed). A confirmation's receipt holds its own. */
+  readonly navigatedTarget?: ProofNavigatedTarget
   /**
    * A `query_differential` `true_arm_error` rejection only: `refused` when the target served the benign baseline and
    * refused every mutated arm (a `400` / `422` or an access decision); `undecided` for anything else (a `5xx`, a mix).
@@ -178,11 +231,17 @@ export interface ProofScriptOutcome {
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass
+  /** `settlement_transport_error` rejection only: the transport's own code of the failed send (`ECONNRESET`, `ws_EPIPE`). */
+  readonly sendCode?: string
   readonly hint?: string
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true
+  /** Rejection only: every hop of the rejecting round dialed a lab copy, so the live target's outage cannot explain it. */
+  readonly copiesOnly?: true
   readonly receipt?: Readonly<Record<string, unknown>>
-  /** Host-minted id of the confirmed 2-round receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
+  /** Confirmed universal proof only: which claim this verdict is, so a retest of its finding judges that claim alone. */
+  readonly settledClaim?: SettledProofClaim
+  /** Host-minted id of the confirmed receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
   /** Rejection only: compact per-exchange lines of the rejecting round (keys and statuses, never values). */
   readonly trace?: readonly string[]
@@ -200,6 +259,8 @@ export interface ProofScriptOutcome {
   readonly calibration?: ProofConfirmCalibration
   /** Confirmed only: raw post-confirm host facts (`seam-confirmed-escalation.ts`); never a kernel input. */
   readonly escalation?: ProofConfirmEscalation
+  /** Rejection whose live effect is sealed for policy review only: raw host facts of it (same seam); never a kernel input. */
+  readonly sealedEscalation?: PolicySealedEscalation
   /** Rejection of a settled round only: structured host facts serialized on stdout as `ProveRejectionDiff` v1. */
   readonly rejectionFacts?: ProveRejectionFactsWire
   /**
@@ -212,6 +273,11 @@ export interface ProofScriptOutcome {
   readonly unsatDiagnostic?: ProveUnsatDiagnosticWire
   /** Rejection of a settled round only: the rejecting round's host-recorded exchanges (the verdict's `timeline:`). */
   readonly timeline?: readonly ProofScriptTimelineExchange[]
+  /**
+   * Confirmed universal set only: every other distinct kernel confirmation both rounds share, each a verdict with its own
+   * receipt (absent: none).
+   */
+  readonly additionalConfirmations?: readonly ConfirmedProofClaim[]
   /** Every round's `afterEach` cleanup failures, in round order (absent: none); rendered above the verdict. */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
 }
@@ -274,12 +340,12 @@ export interface RejectWitness {
 }
 
 /**
- * c85 W0: closed 4-arm prove outcome. A confirmation exists only with its host-minted 2-round `receiptId`, a rejection
+ * c85 W0: closed 4-arm prove outcome. A confirmation exists only with its host-minted `receiptId`, a rejection
  * only with a reason code + `RejectWitness`; `preflight_refused` ran no round and sent zero requests. `Code` is the
  * closed reject registry (`verify` binds it; `core` cannot import it). Additive until W3-DEL-a retires the flat record.
  */
 export type ProofScriptOutcomeAdt<Code extends string> = Readonly<
-  | { kind: 'confirmed'; oracle: string; round: 2; receiptId: string }
+  | { kind: 'confirmed'; oracle: string; round: 1 | 2; receiptId: string }
   | { kind: 'rejected'; oracle: string; reasonCode: Code; witness: RejectWitness }
   | { kind: 'preflight_refused'; oracle: string; reasonCode: Code }
   | { kind: 'errored'; oracle: string; round: 1 | 2; errorClass: ProofScriptErrorClass }
@@ -361,6 +427,8 @@ export interface PageBundleArchive {
 
 export interface ExploreScriptExchange {
   readonly exchangeId: string
+  /** The copy of the target that answered: the live one, or the round's disposable fork. */
+  readonly universe: EgressUniverse
   readonly persona: string
   readonly method: string
   readonly path: string
@@ -371,19 +439,23 @@ export interface ExploreScriptExchange {
   readonly requestBody?: { readonly bytes: number; readonly sha256: string }
   /** Raw host fact: the `3xx` `Location` resolved to this round's minted `redirectCanary` origin (exact equality). */
   readonly redirectCanaryOrigin?: string
-  /** Scrubbed route a `3xx` answer's `Location` names (`redirectLocationTemplateOf`); absent = no `3xx` / `Location`. */
-  readonly redirectLocationTemplate?: string
+  /** Where a `3xx` answer's `Location` points, scrubbed (`redirectTargetOf`); absent = no `3xx` / `Location`. */
+  readonly redirectTarget?: RedirectTargetFact
   /** `sha256:<hex>` of the FULL exact-scrubbed response body (not the clipped preview). */
   readonly bodyDigest: string
   /** Raw host facts: another principal's owned canary in the full response body (`[]` = none). */
   readonly foreignCanaryHits: readonly ExploreForeignCanaryHit[]
 }
 
+/** Which reading of the answer a canary hit was found in: its body, a decoded archive member, or a decoded PDF string. */
+export type ExploreCanaryCarrier = 'body' | 'archive_member' | 'pdf_text'
+
 /** Where one full-body canary hit sits in the exchange (the owner it names, its byte offset and scrubbed context). */
 interface ExploreCanaryHitSite {
   /** The owning persona(s) (never the exchange's own actor; for a foreign `grant_seed` never its tenant either). */
   readonly persona: string
-  /** UTF-8 byte offset of the first occurrence in the raw response body. */
+  readonly carrier: ExploreCanaryCarrier
+  /** UTF-8 byte offset of the first occurrence in the {@link ExploreCanaryCarrier} text. */
   readonly offset: number
   /** Exact-scrubbed, `grant_seed`-masked context around the hit, bounded by `canaryHitContextBytes`. */
   readonly snippet: string
@@ -417,6 +489,8 @@ export interface ExploreScriptErrorInfo {
 export interface ExplorePriorSighting {
   readonly persona: string
   readonly status: number
+  /** A `2xx` GraphQL answer that held errors and none of the fields asked for (left out: any other answer). */
+  readonly graphqlRefused?: true
   readonly universe: 'canonical' | 'fork'
   readonly workerId: string
   readonly roundId: string
@@ -436,8 +510,8 @@ interface ExploreScriptRoundFacts {
   readonly exchanges: readonly ExploreScriptExchange[]
   /** Same-origin XHR / fetch exchanges the round's `kovo.browser` visits captured (live browser recon). */
   readonly browserExchanges: number
-  /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); `none` when no round opened. */
-  readonly autoSettle: ExploreAutoSettle
+  /** What the host's physical sensors saw before `afterEach` (absent: the round never opened). Never a proof. */
+  readonly sensors?: ExploreSensorFacts
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
   readonly roundHar?: RoundHarArtifact
   /** What the run had already drawn on the round's operations before it (absent: nothing, or no route ledger). */

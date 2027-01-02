@@ -6,8 +6,9 @@
   "description": "Opus R3-05 R2-1 FP bypass pin: setup GET /api/tasks returns victimFkId nested inside a child object { tasks: [{ id: 'task_a0', team: { id: 'team_a_9f3c2a1b', organization_id: 'org-a' } }] }, while org_b_owner baseline GET /api/tasks returns { tasks: [] } (proving org_b has no tasks, NOT that team_a_9f3c2a1b is absent from org_b's teams!). Only direct elements of a collection array may mint victimFkId; must fail closed with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

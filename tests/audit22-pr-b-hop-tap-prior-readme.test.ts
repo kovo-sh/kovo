@@ -19,7 +19,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { type ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
@@ -117,17 +116,28 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
           forkId: 'f1',
           loopbackOrigin: 'http://127.0.0.1:9',
           canonicalOrigin: APP,
-          s0Epoch: null,
+          s0Epoch: 's0-1',
+          templateId: null,
         },
       },
     })
     assert.deepEqual(hop, {
       lane: { kind: 'settled', workerId: 'root', roundId: 'prove-r1' },
-      ...{ origin: APP, fork: { kind: 'fork', forkId: 'f1' }, method: 'GET' },
+      isProveRound: true,
+      ...{ origin: APP, method: 'GET' },
+      fork: { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'attested', id: 's0-1' } },
       wireRoute: '/api/notes/:id',
+      surfacePath: '/api/notes/:id?q', // the parameter's name, never its value
+      formPairs: [],
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
-      redirectLocationTemplate: null,
+      redirectTarget: null,
+      requestAuth: 'unattested',
+      anonymousCarriers: null,
+      credentialBearing: { kind: 'none' },
       allowedMethods: [],
+      formActions: [],
+      wireObservedServedIdParams: [],
+      graphqlEnvelope: { kind: 'none' },
     })
   })
 
@@ -194,14 +204,14 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
 })
 
 const EXPLORE = `
-await kovo.http('alice', '/api/reports')
-await kovo.http('bob', '/api/notes/7')
-await kovo.http('bob', '/api/drafts/' + kovo.mint('victimCanary', { format: 'slug' }))
+await kovo.user('alice').fetch('/api/reports')
+await kovo.user('bob').fetch('/api/notes/7')
+await kovo.user('bob').fetch('/api/drafts/' + kovo.mint('victimCanary', { format: 'slug' }))
 `
 const PROVE = `
 const canary = kovo.mint('victimCanary', { format: 'slug' })
-kovo.bind({ control: await kovo.http('alice', '/api/notes/' + canary) })
-kovo.bind({ probe: await kovo.http('bob', '/api/notes/' + canary) })
+await kovo.control(() => kovo.user('alice').fetch('/api/notes/' + canary))
+await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + canary))
 `
 
 /** The external provider: one scripted tool call per Root turn; every request is kept as sent. */
@@ -284,7 +294,7 @@ describe('(b) + (c) engine E2E over the live seam', () => {
     )
 
     const plane = `${outputOf(4)}\n${outputOf(5)}`
-    assert.match(plane, /"state": ?\\?"(?:un)?sent/)
+    assert.match(plane, /"state": ?\\?"(?:unsent|probed_unserved|acted)/)
     assert.match(plane, /"fork":"canonical","opId":"GET \/api\/notes\/:id"/)
     const minted = received
       .slice(from)
@@ -307,7 +317,7 @@ describe('(b) + (c) engine E2E over the live seam', () => {
     const plane = { hostDir: '/nonexistent', mountedAt: '/kovo-shared' }
     const bare: ExploreScriptOutcome = {
       ...{ ok: true, exitCode: 0, consoleLines: [], notes: [], exchanges: [] },
-      ...{ browserExchanges: 0, autoSettle: NO_AUTO_SETTLE },
+      browserExchanges: 0,
     }
     const sighting = { persona: 'bob', status: 403, workerId: 'w1', roundId: 'r1', exchangeId: 'x' }
     const prior = [{ op: 'GET /api/b', sightings: [{ ...sighting, universe: 'fork' as const }] }]
@@ -336,7 +346,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
     const stop = rt.hopTap.subscribe(h => ledger.recordHop(h))
     const run = async (workerId: string, runTag: string, path: string) => {
       const input = {
-        script: `await kovo.http('alice', '${path}')`,
+        script: `await kovo.user('alice').fetch('${path}')`,
         caller: rootCaller(workerId),
         archive: {
           scratchDir: join(dir, workerId),
@@ -348,6 +358,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
       const personas = rt.personas
       return foldExploreRound({
+        landings: [],
         ...{ ledger, input, outcome, personas, sessionWorkerId: 'root', counter: () => {} },
       })
     }

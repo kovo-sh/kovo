@@ -1,5 +1,5 @@
 /**
- * pmr-971f05dc5887 / pmr-a69747892221: the tenancy kernel's platform-scope seal reads only actor members the host's
+ * pmr-971f05dc5887 / pmr-a69747892221: the tenant boundary's platform-scope seal reads only actor members the host's
  * exchange producers actually set (`actorPersona` / `actorTenant` / `actorRole` / `credentialFingerprint`, stamped by
  * the prove-host exchange commit). An optional kernel-only member no producer writes (the removed
  * `actorPlatformScope?: boolean`) is a hollow seam whose absence silently falls back, so it must never be read.
@@ -10,7 +10,6 @@ import test from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   assessTenantBoundaryRelation,
-  proberScopeReject,
   UNATTESTED_TENANT_HIERARCHY,
   type BoundaryActor,
 } from '../src/server/kernel/support/tenant-boundary-relation.ts'
@@ -47,7 +46,6 @@ test('platform-scope seal reads only host-produced actor members (no hollow opti
   const reads = new Set<string>()
   const owner = spy(actor('a', 't1', 'owner'), reads)
   const prober = spy(actor('b', 't2', 'member'), reads)
-  const hop = spy(actor('b', 't2', 'member'), reads)
   const rel = assessTenantBoundaryRelation(
     owner,
     prober,
@@ -55,17 +53,18 @@ test('platform-scope seal reads only host-produced actor members (no hollow opti
     UNATTESTED_TENANT_HIERARCHY,
   )
   assert.equal(rel.kind, 'cross_tenant')
-  assert.equal(proberScopeReject(prober, [hop]), null)
   const unproduced = [...reads].filter(k => !PRODUCED.has(k))
   assert.deepEqual(
     unproduced,
     [],
     `seal read members no exchange producer sets: ${unproduced.join(', ')}`,
   )
-  // The one seal path still rejects a produced platform-scope role on the prober or a same-principal hop.
-  assert.equal(proberScopeReject(actor('b', 't2', 'Super Admin'), []), 'prober_platform_scope')
-  assert.equal(
-    proberScopeReject(actor('b', 't2', 'member'), [actor('b', 't2', 'super-admin@t2')]),
-    'prober_platform_scope',
+  // The one seal path still rejects a produced platform-scope role on the prober.
+  const raised = assessTenantBoundaryRelation(
+    actor('a', 't1', 'owner'),
+    actor('b', 't2', 'Super Admin'),
+    { sameTenantPeer: 'not_claimed' },
+    UNATTESTED_TENANT_HIERARCHY,
   )
+  assert.equal(raised.kind === 'rejected' && raised.code, 'prober_platform_scope')
 })

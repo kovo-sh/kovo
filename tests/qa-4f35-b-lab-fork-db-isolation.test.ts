@@ -3,13 +3,11 @@
  *
  * libpq connects to the database named like the user whenever no non-empty `PGDATABASE` is set, so a `PGUSER` /
  * `POSTGRES_USER` equal to a discovered DB's name reaches that DB with no database component anywhere. The env is never
- * read to redirect a Postgres fork: every discovered Postgres DB is forked as one tuple, the env rides verbatim, and
- * the fork runs on its own bridge against a whole-server clone of each live server, which holds every live database
- * under its live name, so the user-named default lands on the clone's own copy too.
- * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
- * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
- * - Server engines (Postgres, MySQL, MariaDB, mixed) select and fork as cloned servers; a pair whose two sides are
- *   not one server engine (a SQLite fork, a MySQL live forked as MariaDB) cannot be isolated: the rewrite refuses.
+ * read to redirect a fork: every discovered DB is forked as one tuple, the env rides verbatim, and the fork runs on its
+ * own bridge against a whole-server clone of each live server, which holds every live database under its live name, so
+ * the user-named default lands on the clone's own copy too.
+ * - Several discovered DBs (any servers): each server's members map onto that server's clone (which databases of a stack a
+ *   fork has, SQLite files beside a server included: `lab-fork-db-rebind.test.ts`).
  * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
  *   no inspect can read) is `db_discovery_incomplete`, before any sibling listing (the fork never starts).
  * - Crash recovery detaches every endpoint still on a run-owned fork bridge (an attached stack's compose sibling the
@@ -23,176 +21,64 @@ import { test } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import type { ClonedServerLive } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { rebindForkSql } from '../src/server/runtime/lab/lab-fork-db-rebind.ts'
+import type { LiveContainerId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
-import {
-  rewriteForkDbEnv,
-  selectForkDbConnections,
-} from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
-const LIVE: DbConnection = {
+const LIVE: ClonedServerLive = {
   engine: 'postgres',
   container: 'b'.repeat(64),
   user: 'app',
   database: 'appdb',
   auth: { kind: 'container_local' },
 }
-const CANONICAL: DbConnection = { ...LIVE, container: 'e'.repeat(64), database: 'shared' }
-const URL_ENV = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
-const REFUSED = { kind: 'refused', reason: 'db_env_unrewritable' } as const
-const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
-
-/** Selection, then the env rewrite over synthetic forks (`live_i -> kovo_fork_i` on the live server). */
-function forkOutcome(
-  conns: readonly DbConnection[],
-  env: Record<string, string>,
-  extraEnv: Record<string, string>,
-) {
-  const selected = selectForkDbConnections(conns)
-  if (selected.kind === 'unavailable') return selected
-  const forkOf = (live: DbConnection, at: number): DbConnection =>
-    live.engine === 'sqlite' ? live : { ...live, database: `kovo_fork_${at}` }
-  const [head, ...rest] = selected.live
-  return rewriteForkDbEnv({
-    env,
-    extraEnv,
-    pairs: [
-      { live: head, fork: forkOf(head, 0) },
-      ...rest.map((live, at) => ({ live, fork: forkOf(live, at + 1) })),
-    ],
-    primaryData: { kind: 'none' },
-    primaryContainer: PRIMARY,
-  })
-}
+const CANONICAL: ClonedServerLive = { ...LIVE, container: 'e'.repeat(64), database: 'shared' }
 
 /** Both live servers' clones on one fork bridge. */
-const ISOLATION = {
-  network: 'kovo-lab-forknet-0011aabbccdd',
-  subnet: '10.220.0.16/28',
-  clones: [
-    { live: { ...LIVE, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000001' },
-    { live: { ...CANONICAL, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000002' },
-  ],
-  resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
-} as const
+const CLONES = new Map([
+  [LIVE.container as LiveContainerId, 'kovo-lab-forkpg-000000000001'],
+  [CANONICAL.container as LiveContainerId, 'kovo-lab-forkpg-000000000002'],
+])
+const forkSqlOf = (...live: readonly ClonedServerLive[]) =>
+  rebindForkSql(
+    live.map(conn => ({
+      ...{ kind: 'server', live: conn, serverId: conn.container as LiveContainerId },
+    })),
+    CLONES,
+  )
 
 test('a second DB reached through the libpq user-named default is forked onto its own server clone', () => {
-  for (const slot of ['PGUSER', 'POSTGRES_USER']) {
-    for (const [env, extraEnv] of [
-      [{ ...URL_ENV, [slot]: 'shared' }, {}],
-      [URL_ENV, { [slot]: 'shared' }],
-    ] as const) {
-      const out = forkOutcome([LIVE, CANONICAL], { ...env }, { ...extraEnv })
-      assert.deepEqual(out, { kind: 'cloned_server', env, extraEnv }, `${slot}: env rides verbatim`)
-    }
-  }
   // The libpq default (`user=shared`, no database) names `shared`: the canonical server's clone holds its copy.
-  assert.deepEqual(pgForkConnections([LIVE, CANONICAL], ISOLATION), [
-    { ...LIVE, container: 'kovo-lab-forkpg-000000000001' },
-    { ...CANONICAL, container: 'kovo-lab-forkpg-000000000002' },
-  ])
-})
-
-test('every discovered server DB is selected, whatever the env names; a lone DB is itself', () => {
-  assert.deepEqual(selectForkDbConnections([CANONICAL, LIVE]), {
-    kind: 'selected',
-    live: [CANONICAL, LIVE],
-  })
-  assert.deepEqual(selectForkDbConnections([LIVE]), { kind: 'selected', live: [LIVE] })
-  assert.deepEqual(selectForkDbConnections([]), { kind: 'unavailable', reason: 'no_lab_db' })
-  const sqlite: DbConnection = { engine: 'sqlite', container: 'a'.repeat(64), file: '/data/app.db' }
-  assert.deepEqual(selectForkDbConnections([LIVE, sqlite]), {
-    kind: 'unavailable',
-    reason: 'db_connections_ambiguous',
-  })
-  assert.deepEqual(selectForkDbConnections([LIVE, { ...LIVE }]), {
-    kind: 'unavailable',
-    reason: 'db_connections_ambiguous',
-  })
-  // MySQL / MariaDB servers select like Postgres ones (mixed engines too); SQLite among them stays ambiguous.
-  const mysql: DbConnection = { ...LIVE, container: 'c'.repeat(64), engine: 'mysql' }
-  const mysqlSibling: DbConnection = { ...mysql, database: 'app2' }
-  const mariadb: DbConnection = { ...LIVE, container: 'd'.repeat(64), engine: 'mariadb' }
-  for (const conns of [
-    [mysql, mysqlSibling],
-    [LIVE, mysql, mariadb],
-  ])
-    assert.deepEqual(selectForkDbConnections(conns), { kind: 'selected', live: conns })
-  assert.deepEqual(selectForkDbConnections([mysql, sqlite]), {
-    kind: 'unavailable',
-    reason: 'db_connections_ambiguous',
-  })
-})
-
-test('the live DB reached only through the user-named default is isolated with the env verbatim', () => {
-  const shared: DbConnection = { ...LIVE, user: 'app', database: 'app' }
-  for (const [env, extraEnv] of [
-    [{ DATABASE_URL: 'postgres://app:pw@db/app', PGUSER: 'app' }, {}],
-    [{ DATABASE_URL: 'postgres://app:pw@db/app' }, { POSTGRES_USER: 'app' }],
-    [{ PGDATABASE: '', PGUSER: 'app', POSTGRES_DB: 'app' }, {}],
-  ] as const) {
-    const out = rewriteForkDbEnv({
-      env: { ...env },
-      extraEnv: { ...extraEnv },
-      pairs: [{ live: shared, fork: { ...shared, database: 'kovo_fork_00112233aabbccdd' } }],
-      primaryData: { kind: 'none' },
-      primaryContainer: PRIMARY,
-    })
-    assert.deepEqual(out, { kind: 'cloned_server', env, extraEnv }, JSON.stringify(env))
-  }
-  // The fork's connection keeps the live database name: on the clone, `app` is the fork's own copy.
-  assert.deepEqual(pgForkConnections([shared], ISOLATION), [
-    { ...shared, container: 'kovo-lab-forkpg-000000000001' },
-  ])
-})
-
-test('pairs a server clone cannot isolate fail closed; fork DB names are never read', () => {
-  const rewrite = (
-    pairs: readonly [
-      { live: DbConnection; fork: DbConnection },
-      ...{ live: DbConnection; fork: DbConnection }[],
+  assert.deepEqual(forkSqlOf(LIVE, CANONICAL), {
+    kind: 'sql',
+    connections: [
+      { ...LIVE, container: 'kovo-lab-forkpg-000000000001' },
+      { ...CANONICAL, container: 'kovo-lab-forkpg-000000000002' },
     ],
-  ) =>
-    rewriteForkDbEnv({
-      env: URL_ENV,
-      extraEnv: {},
-      pairs,
-      primaryData: { kind: 'none' },
-      primaryContainer: PRIMARY,
-    })
-  const sqlite: DbConnection = { engine: 'sqlite', container: PRIMARY.id, file: '/data/app.db' }
-  // A Postgres member whose fork is SQLite, or a member whose fork answers as another engine: no server clone
-  // isolates it.
-  const mysql: DbConnection = { ...LIVE, engine: 'mysql' }
-  const mariadb: DbConnection = { ...LIVE, container: 'c'.repeat(64), engine: 'mariadb' }
-  assert.deepEqual(rewrite([{ live: LIVE, fork: sqlite }]), REFUSED)
-  assert.deepEqual(rewrite([{ live: mysql, fork: { ...mysql, engine: 'mariadb' } }]), REFUSED)
-  assert.deepEqual(
-    rewrite([
-      { live: LIVE, fork: { ...LIVE, database: 'kovo_fork_0' } },
-      { live: mysql, fork: { ...mysql, engine: 'postgres' } },
-    ]),
-    REFUSED,
-  )
-  // MySQL, MariaDB and a mixed Postgres + MySQL universe: each server is cloned whole, the env rides verbatim.
-  for (const pairs of [
-    [{ live: mysql, fork: mysql }],
-    [{ live: mariadb, fork: mariadb }],
-    [
-      { live: LIVE, fork: LIVE },
-      { live: mysql, fork: mysql },
-    ],
-  ] as const)
-    assert.deepEqual(rewrite(pairs), { kind: 'cloned_server', env: URL_ENV, extraEnv: {} })
-  // The pool's fork database names (shared, live-named, off-server) are never what an isolated fork reaches.
-  const other: DbConnection = { ...LIVE, database: 'other' }
-  const isolated = rewrite([
-    { live: LIVE, fork: { ...CANONICAL, database: 'other' } },
-    { live: other, fork: { ...other, database: 'other' } },
+    gaps: [],
+  })
+  // A database named like its user keeps that name: on the clone, `app` is the fork's own copy.
+  const shared = { ...LIVE, user: 'app', database: 'app' }
+  assert.deepEqual(forkSqlOf(shared), {
+    ...{ kind: 'sql', gaps: [] },
+    connections: [{ ...shared, container: 'kovo-lab-forkpg-000000000001' }],
+  })
+})
+
+test('MySQL, MariaDB and mixed servers are one tuple too, each database on the clone of its own server', () => {
+  const mysql: ClonedServerLive = { ...LIVE, engine: 'mysql' }
+  const mariadb: ClonedServerLive = { ...CANONICAL, engine: 'mariadb' }
+  const members = [mysql, { ...mysql, database: 'app2' }, mariadb]
+  const sql = forkSqlOf(...members)
+  assert.deepEqual(sql.kind === 'sql' && sql.connections, [
+    { ...members[0], container: 'kovo-lab-forkpg-000000000001' },
+    { ...members[1], container: 'kovo-lab-forkpg-000000000001' },
+    { ...mariadb, container: 'kovo-lab-forkpg-000000000002' },
   ])
-  assert.equal(isolated.kind, 'cloned_server')
+  assert.throws(() => forkSqlOf({ ...LIVE, container: 'f'.repeat(64) }), /no clone runs/)
 })
 
 test('crash recovery detaches a foreign sibling still on a run fork bridge before removing the bridge', async t => {
@@ -248,6 +134,7 @@ function bootedLab(docs: Readonly<Record<string, readonly unknown[] | null>>) {
       if (argv[0] === 'inspect') return JSON.stringify(docs[argv.at(-1)!] ?? null)
       return assert.fail(`unexpected engine argv ${argv.join(' ')}`)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, calls }
@@ -287,7 +174,7 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
     gaps: [`db_unreachable: inspect@${'d'.repeat(12)}: no container document`],
   })
 
-  // Zero gaps and zero DBs: discovery completes (the router then refuses `no_lab_db`, never a fork on a guess).
+  // Zero gaps and zero DBs: discovery completes (the router then refuses `engine_unforkable`, never a fork on a guess).
   const clean = bootedLab({ [app]: ['/kovo-lab-app-1', ['NODE_ENV=production'], '/', [], {}] })
   assert.deepEqual(
     await discoverLabForkLiveDbs(

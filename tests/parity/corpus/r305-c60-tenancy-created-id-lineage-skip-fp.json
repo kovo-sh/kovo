@@ -6,8 +6,9 @@
   "description": "C60-1FILE-TENANCY-CREATED-ID R3-05 review (independent). Read-mode HTML anchor (CANARY10) over the owner credential lineage (`lineageAfter`). `owner_b` submits a server-rendered form create (`POST /submissions/start/`, `302 Location: /dashboard/`), follows to the dashboard, then reads `/submissions/42/`, whose HTML echoes the canary. Three more owner_b page reads are recorded: an inbox page and an activity page on the same broker credential, and an account-settings page on a different credential fingerprint with no host-observed Set-Cookie before it (an unattested credential change). Host stamps put the settings read strictly after the follow and strictly before the readback is sent, while the inbox and activity reads overlap it. Sorting the chain with a host-order comparator over a partial (interval) order is not a linear extension: it placed the readback right after the inbox read and the settings read after the readback, so the walk credited the readback on the lineage and never reached the credential change. Completion-seq order (pre-C60) walks into the changed fingerprint first and stops. Fixed: the walk stops at the first exchange that some exchange left out of the walk is not provably after, so the readback never anchors: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

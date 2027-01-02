@@ -5,7 +5,8 @@
   "description": "R3-05 review of QA-5F6F-N4: the owner reads its own record (the anchor), then the prober follows a safe-method (GET) redemption link whose route segment joins a share path noun to a qualifier with a token delimiter (`/team-invitations/<id>`, a signed accept link), then reads the record while anonymous and third-tenant reads of it are refused. The redemption may have granted the prober, so the read is not a proven cross-tenant read. A whole-segment hop test missed the compound segment and the safe-read gate dropped the hop; the hop gate reads route tokens (`isGrantRouteWord`), so the hop stays a candidate grant (`intervening_share_or_grant`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

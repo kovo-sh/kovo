@@ -5,7 +5,8 @@
   "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET pin. The principal_b owner lists ledgers with a replay-safe GET whose body carries an opaque code. A credential-less anonymous hop presents the code on `/api/lookup?q=<code>` and is refused (400), but the refusal body returns a fresh opaque handle the hop never sent, and the principal_a probe presents that handle in a request header. A refused hop that hands a fresh token on may have relayed a grant, so the credential-less-refusal exemption does not apply and the read must veto with `intervening_share_or_grant` (dropping the relay guard confirms it).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

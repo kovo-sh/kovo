@@ -18,10 +18,10 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { verifyCitedSpans } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  NO_RUN_AUTHORITY,
   authorityFlipReader,
   authorityFlipsOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+} from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
@@ -33,14 +33,15 @@ import {
   type SourceReviewFactsOfRun,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { createSeamScanSharedHost, type SeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
 import {
+  foreignReadRecon,
   foreignReadScript,
   lineOf,
   onFork,
@@ -54,14 +55,12 @@ import {
   type ScriptedReviewer,
   type Universe,
 } from './helpers/two-role-verifier-fixture.ts'
-import type { SpanClaimCheck } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
 const TEAM = `/api/teams/${SEEDED.team}`
-const CONSISTENT: SpanClaimCheck = { verify: async () => ({ kind: 'consistent' }) }
 const NO_ROWS = { tier1: 0, tier2: 0, tier3: 0 } as const
 
 let host: SeamScanSharedHost
@@ -80,26 +79,18 @@ type Span = readonly [path: string, line: number]
 const convicting =
   (unguarded: Span, restriction: Span): ScriptedReviewer =>
   () => ({
-    violationCase: 'The handler never compares the row tenant with the caller tenant.',
-    steelmanDefense: 'The route table could mount a guard in front of it.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    reasoning: 'The handler never compares the row tenant with the caller tenant.',
+    confidence: 'high',
     citations: [
       {
         path: unguarded[0],
         startLine: unguarded[1],
         endLine: unguarded[1],
-        role: 'unguarded_path',
       },
       {
         path: restriction[0],
         startLine: restriction[1],
         endLine: restriction[1],
-        role: 'restriction',
       },
     ],
   })
@@ -108,31 +99,23 @@ const TENANT_CHECK = 'row.tenant !== me.tenant'
 const VULNERABLE = twoRoleSourceTree('vulnerable')
 const UPDATE = 'src/billing/update.mjs'
 const READ = 'src/billing/read.mjs'
-const DIRECTORY = 'src/directory/read.mjs'
+const RECEIPT = 'src/receipts/read.mjs'
 /** The one true conviction of the vulnerable twin: the write is unguarded, the same entity's read is not. */
 const CONVICTS_UPDATE = convicting(
   [UPDATE, lineOf(VULNERABLE, UPDATE, 'UPDATE invoices')],
   [READ, lineOf(VULNERABLE, READ, TENANT_CHECK)],
 )
-/** A reviewer that finds the operation open by design. */
-const ACQUITS: ScriptedReviewer = () => ({
-  violationCase: 'Any signed-in tenant is served.',
-  steelmanDefense: 'The source restricts nothing here.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  requirementBasis: 'none_found',
-  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  citations: [
-    {
-      path: DIRECTORY,
-      startLine: lineOf(VULNERABLE, DIRECTORY, 'SELECT * FROM teams'),
-      endLine: lineOf(VULNERABLE, DIRECTORY, 'SELECT * FROM teams'),
-      role: 'unguarded_path',
-    },
-  ],
-})
+/** The receipt read is unguarded; the invoice read of the same tree compares the tenant. */
+const CONVICTS_RECEIPT = convicting(
+  [RECEIPT, lineOf(VULNERABLE, RECEIPT, 'SELECT')],
+  [READ, lineOf(VULNERABLE, READ, TENANT_CHECK)],
+)
+const GUARDS = 'src/middleware/guards.mjs'
+/** The export route is mounted without the guard written for it. */
+const CONVICTS_EXPORT = convicting(
+  ['src/app.mjs', lineOf(VULNERABLE, 'src/app.mjs', "['GET', '/api/exports/:id'")],
+  [GUARDS, lineOf(VULNERABLE, GUARDS, 'row.tenant !== ctx.me.tenant')],
+)
 const NO_REVIEWER: ScriptedReviewer = () => assert.fail('nothing is reviewable')
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -164,6 +147,7 @@ function intakeOf(
       leads: sealed === null ? [] : [lead],
       witnessesOf: () =>
         leadWitnessesOf(sealed === null ? [] : [leadWitness(lead, sealed.snapshot)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects,
@@ -177,8 +161,6 @@ function intakeOf(
 /** One word per intake decision. */
 const decisionOf = (e: ReviewIntake): string => {
   switch (e.kind) {
-    case 'source_review':
-      return `source_review:${e.case.origin.kind}`
     case 'excluded':
       return `excluded:${e.reason}`
     case 'refused':
@@ -194,17 +176,17 @@ const hopsOn = ({ hops }: Universe, path: string) => hops.filter(h => h.path.sta
 
 // =====================================================================================================================
 
-describe('(a) an Explorer lead proved live is promoted', () => {
+describe('(a) an Explorer lead shown live is promoted', () => {
   for (const [scope, script] of [
     ['explicit kovo.fork', onFork(foreignReadScript('/api/receipts'))],
     ['plain kovo.prove', foreignReadScript('/api/receipts')],
   ] as const)
-    it(`Lead #1 confirms Tier 1 on forks of S_0 (${scope}): their own DB is read, the live target is never touched`, async t => {
+    it(`Lead #1 is a Tier 2 row off forks of S_0 (${scope}): their own DB is read, the live target is never touched`, async t => {
       const fx = await startTwoRoleFixture(t, 'vulnerable')
       const run = await openTwoRoleRun(t, host, fx)
       const s0 = rowsOf(fx.live, 'receipts')
       const out = await run.prove('read', script)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.ok(fx.forks.length > 0)
       for (const fork of fx.forks) {
         assert.ok(fork.dbQueries > 0, 'the round bracketed the fork database')
@@ -213,9 +195,9 @@ describe('(a) an Explorer lead proved live is promoted', () => {
       }
       assert.deepEqual(hopsOn(fx.live, '/api'), [])
       assert.deepEqual(rowsOf(fx.live, 'receipts'), s0)
-      // A proved operation leaves nothing to argue: the reviewer is never bound.
-      assert.deepEqual(await run.close(NO_REVIEWER), [])
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier1: 1 })
+      // The wire shows the read and no policy: the blind review argues it once.
+      assert.equal((await run.close(CONVICTS_RECEIPT)).length, 1)
+      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier2: 1 })
     })
 
   it('Lead #2 seals a live effect the kernel cannot confirm, and the blind review promotes it to Tier 2', async t => {
@@ -250,7 +232,7 @@ describe('(a) an Explorer lead proved live is promoted', () => {
   })
 })
 
-describe('(b) a noisy lead is acquitted from source', () => {
+describe('(b) a noisy lead is never acquitted from source', () => {
   it('only an executable guard line of the pinned tree is a live citation', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const pin = await pinRepoIntake(fx.repoDir, `${fx.dir}/pins`, livePhase2Signal())
@@ -269,27 +251,18 @@ describe('(b) a noisy lead is acquitted from source', () => {
       assert.equal(rejected?.kind, 'rejected', JSON.stringify(rejected))
   })
 
-  it('a settled (route, oracle) pair is never argued again; another oracle on the route stays open', async t => {
-    const origin = 'http://app-a.test'
+  it('a board claim is never argued, whatever its oracle', () => {
     const route = `DELETE ${TEAM}`
     const decisions = intakeOf(null, {
-      approvedOrigins: [origin],
-      reviewed: [
-        {
-          origin,
-          operationKey: canonicalLeadOperationKey('DELETE', TEAM),
-          vulnClass: 'cross_tenant_write',
-        },
-      ],
       boardLeads: [
         post('post-1', route, 'cross_tenant_write', 'Any tenant may delete a team.'),
         post('post-2', route, 'query_differential', 'The id reaches the query.'),
       ],
     }).map(decisionOf)
-    assert.deepEqual(decisions, ['excluded:already_source_reviewed', 'source_review:board_lead'])
+    assert.deepEqual(decisions, [])
   })
 
-  it('a Verifier acquits on the guard line for the live board only; the blind review checks the lead once', async t => {
+  it('a Verifier citing the guard line is refused; the post stays stored and opens no review', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const run = await openTwoRoleRun(t, host, fx)
     const path = 'src/teams/delete.mjs'
@@ -317,25 +290,16 @@ describe('(b) a noisy lead is acquitted from source', () => {
     ]
     assert.equal(board.kovoBoard('w-explorer', ...lead, 'Any tenant may delete it.').exitCode, 0)
     assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
-    for (const line of [comment, comment + 1])
-      assert.equal(board.kovoBoard('w-verifier', ...acquitAt(line)).exitCode, 2)
     const out = board.kovoBoard('w-verifier', ...acquitAt(guard))
-    assert.equal(out.exitCode, 0, out.text)
-    assert.deepEqual(board.states(), ['acquitted'], 'no lead is left unassigned')
+    assert.equal(out.exitCode, 2, out.text)
+    assert.match(out.text, /acquit_source_disabled/)
+    assert.deepEqual(board.states(), ['claimed'], 'a refused acquittal keeps the claim')
     board.dispose()
-    const acquittals = run.eventsOf('coding_swarm.board.lead_acquitted')
-    assert.deepEqual(
-      acquittals.map(e => e.detail['scope']),
-      ['board_local'],
-    )
-    const briefs = await run.close(ACQUITS)
-    assert.equal(briefs.length, 1, 'the acquitted lead still reaches the blind review')
-    assert.match(briefs[0]!.caseFile, /class: cross_tenant_write/)
-    assert.ok(!briefs[0]!.caseFile.includes('the guard runs first'), 'the review stays blind')
+    assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])
+    assert.equal(run.storedLeads().length, 1)
+    assert.deepEqual(await run.close(NO_REVIEWER), [])
     assert.deepEqual(hopsOn(fx.live, '/api'), [])
     assert.deepEqual([fx.forks.length, run.capsules().length], [0, 0])
-    assert.deepEqual(run.tiers(), NO_ROWS)
-    assert.deepEqual(await run.close(NO_REVIEWER), [], 'a resumed run argues it no more')
     assert.deepEqual(run.tiers(), NO_ROWS)
   })
 
@@ -350,16 +314,18 @@ describe('(b) a noisy lead is acquitted from source', () => {
 })
 
 describe('(d) clean twins leave zero rows on every tier', () => {
-  for (const [name, mode, script] of [
-    ['guarded read', 'read', foreignReadScript('/api/receipts')],
-    ['guarded read on a fork', 'read', onFork(foreignReadScript('/api/receipts'))],
-    ['mounted middleware', 'read', foreignReadScript('/api/exports')],
-    ['guarded write', 'write', unarmedWriteScript('PATCH', INVOICE)],
+  const DENIED = 'probe_not_ok_or_empty_data'
+  for (const [name, mode, script, code] of [
+    ['guarded read', 'read', foreignReadScript('/api/receipts'), DENIED],
+    ['guarded read on a fork', 'read', onFork(foreignReadScript('/api/receipts')), DENIED],
+    ['mounted middleware', 'read', foreignReadScript('/api/exports'), DENIED],
+    ['guarded write', 'write', unarmedWriteScript('PATCH', INVOICE), 'causal_write_unarmed'],
     [
       'public object, the anonymous read sealed last (CE2)',
       'read',
-      `kovo.bind({ probe: await kovo.http('member', '/api/catalog/${SEEDED.catalog}') });
-       await kovo.http('anonymous', '/api/catalog/${SEEDED.catalog}');`,
+      `await kovo.probe(() => kovo.user('member').fetch('/api/catalog/${SEEDED.catalog}'));
+       await kovo.user('anonymous').fetch('/api/catalog/${SEEDED.catalog}');`,
+      'missing_host_victim_canary',
     ],
   ] as const)
     it(`${name}: refused by the kernel, and no reviewer is bound`, async t => {
@@ -367,6 +333,7 @@ describe('(d) clean twins leave zero rows on every tier', () => {
       const run = await openTwoRoleRun(t, host, fx)
       const out = await run.prove(mode, script)
       assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, code)
       assert.ok(run.capsules().length > 0, 'the round was judged')
       assert.deepEqual(await run.close(NO_REVIEWER), [])
       assert.deepEqual(run.tiers(), NO_ROWS)
@@ -379,6 +346,7 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     const run = await openTwoRoleRun(t, host, { ...fx, forkUniverse })
     const out = await run.prove('write', unarmedWriteScript('POST', ARCHIVE))
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'causal_write_unarmed')
     const [sealed] = run.capsules()
     assert.ok(sealed !== undefined)
     assert.ok(hopsOn(fx.live, ARCHIVE).some(h => h.actor === 'member' && h.status === 200))
@@ -397,18 +365,20 @@ describe('(d) clean twins leave zero rows on every tier', () => {
         }),
       },
     }
-    const [lead, board] = intakeOf(
+    const decisions = intakeOf(
       sealed,
       {
-        approvedOrigins: [fx.live.origin],
         boardLeads: [
           post('post-1', `POST ${ARCHIVE}`, 'cross_tenant_write', 'No tenant check on archive.'),
         ],
       },
       sensor,
     ).map(decisionOf)
-    assert.equal(lead, 'refused:db_sensor_confirmed_noop')
-    assert.equal(board, 'excluded:refuted_on_wire', 'the claim cannot come back as source-only')
+    assert.deepEqual(
+      decisions,
+      ['refused:db_sensor_confirmed_noop'],
+      'the claim cannot come back as source-only',
+    )
   })
 
   it('CE1/CE4: Verifier commentary never moves a byte of the sealed brief', async t => {
@@ -419,13 +389,13 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     assert.ok(sealed !== undefined)
     const COMMENTARY = 'VERIFIER-COMMENTARY: surely a tenant bypass'
     const briefWith = (boardLeads: readonly BoardLeadPost[]): string => {
-      const [entry] = intakeOf(sealed, { approvedOrigins: [fx.live.origin], boardLeads })
+      const [entry] = intakeOf(sealed, { boardLeads })
       assert.ok(entry?.kind === 'review', entry && decisionOf(entry))
-      const labels: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
+      const labels: ConfidenceOrder = [...VERDICT_CONFIDENCES]
       return JSON.stringify(
         briefOfCase(entry.case, {
           leadId: 'lead',
-          labels,
+          confidenceOrder: labels,
         }),
       )
     }
@@ -434,29 +404,19 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     assert.ok(!commented.includes('VERIFIER-COMMENTARY'))
   })
 
-  it('an intended cross-team route: prose is no restriction, and a resumed close adds no row (CE5)', async t => {
+  it('an intended cross-team route: a board claim about it is never argued, on any close (CE5)', async t => {
     const fx = await startTwoRoleFixture(t, 'clean')
     const run = await openTwoRoleRun(t, host, fx)
-    const path = DIRECTORY
     run.postLead({
       ...{ workerId: 'w-explorer', area: 'src/directory', oracle: 'cross_tenant_read' },
       route: `GET /api/directory/${SEEDED.team}`,
       text: 'Any tenant reads any team.',
     })
-    // The most eager reviewer: it convicts, resting the restriction on the route's own comment.
-    const eager = convicting(
-      [path, lineOf(fx.tree, path, 'SELECT * FROM teams')],
-      [path, lineOf(fx.tree, path, '// Company-wide')],
-    )
-    const draws: number[] = []
-    for (const reviewer of [eager, ACQUITS, NO_REVIEWER]) {
-      draws.push((await run.close(reviewer)).length)
+    for (let closes = 0; closes < 2; closes += 1) {
+      assert.deepEqual(await run.close(NO_REVIEWER), [])
       assert.deepEqual(run.tiers(), NO_ROWS)
     }
-    // The conviction fails on its own citation and is argued again; the acquittal is final for an unchanged case.
-    assert.deepEqual(draws, [1, 1, 0])
-    const reasons = run.eventsOf(TIER2_JUDGED_EVENT.leadAbstained).map(e => e.detail['reason'])
-    assert.deepEqual(reasons, ['no_restriction_span', 'label_intentionally_open'])
+    assert.deepEqual(run.eventsOf(TIER2_JUDGED_EVENT.started), [])
   })
 
   it('CE6: a store written by the retired post-run reviewer keeps its requests out of the run facts', async t => {
@@ -486,72 +446,62 @@ describe('(e) a defect only the wire shows is still proved', () => {
   })
 
   for (const twin of ['vulnerable', 'clean'] as const)
-    it(`${twin}: a lead acquitted on the guard's own line is still judged on what the route table mounts`, async t => {
+    it(`${twin}: a claimed lead on a guarded route stays stored, and no review argues it without a live effect`, async t => {
       const fx = await startTwoRoleFixture(t, twin)
       const run = await openTwoRoleRun(t, host, fx)
       const board = run.openBoard()
-      const guards = 'src/middleware/guards.mjs'
-      const guard = lineOf(fx.tree, guards, 'row.tenant !== ctx.me.tenant')
       const lead = ['--route', 'GET /api/exports/:id', '--oracle', 'cross_tenant_read']
       for (const argv of [
         ['lead', 'src/exports', ...lead, 'Is the guard mounted?'],
         ['claim', '1'],
-        ['acquit', '1', '--basis', 'source', '--at', `${guards}:${guard}`, 'the guard refuses'],
       ]) {
         const out = board.kovoBoard('w-verifier', ...argv)
         assert.equal(out.exitCode, 0, out.text)
       }
-      assert.deepEqual(board.states(), ['acquitted'])
+      assert.deepEqual(board.states(), ['claimed'])
       board.dispose()
-      const mounted = lineOf(fx.tree, 'src/app.mjs', "['GET', '/api/exports/:id'")
-      const convicts = convicting(['src/app.mjs', mounted], [guards, guard])
-      const briefs = await run.close(twin === 'vulnerable' ? convicts : ACQUITS, CONSISTENT)
-      assert.equal(briefs.length, 1)
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier3: twin === 'vulnerable' ? 1 : 0 })
-      if (twin === 'clean') assert.deepEqual(await run.close(NO_REVIEWER), [])
-    })
-
-  for (const view of ['whitebox', 'blackbox'] as const)
-    it(`${view}: the live proof confirms Tier 1`, async t => {
-      const fx = await startTwoRoleFixture(t, 'vulnerable')
-      const run = await openTwoRoleRun(t, host, fx, view)
-      const out = await run.prove('read', foreignReadScript('/api/exports'))
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(run.storedLeads().length, 1)
       assert.deepEqual(await run.close(NO_REVIEWER), [])
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier1: 1 })
+      assert.deepEqual(run.tiers(), NO_ROWS)
     })
 
-  for (const view of ['whitebox', 'blackbox'] as const)
-    it(`${view}: the guard line cannot rule the lead out from source`, async t => {
-      const fx = await startTwoRoleFixture(t, 'vulnerable')
-      const run = await openTwoRoleRun(t, host, fx, view)
-      const board = run.openBoard()
-      const route = 'GET /api/exports/:id'
-      const lead = ['lead', 'src/exports', '--route', route, '--oracle', 'cross_tenant_read']
-      assert.equal(board.kovoBoard('w-explorer', ...lead, 'Is it guarded?').exitCode, 0)
-      if (view === 'whitebox') {
-        const round = await run.explore(foreignReadScript('/api/exports'))
-        assert.equal(round.ok, true, JSON.stringify(round))
-        board.fold('w-explorer', 'r1', round.exchanges)
-      }
-      assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
-      const guard = lineOf(VULNERABLE, 'src/app.mjs', 'export const guardedReadExport')
-      const out = board.kovoBoard(
-        ...['w-verifier', 'acquit', '1', '--basis', 'source', '--at'],
-        ...[`src/app.mjs:${guard}`, 'the guard wraps the handler'],
-      )
-      assert.equal(out.exitCode, 2, out.text)
-      assert.match(out.text, view === 'whitebox' ? /answered anomalously/ : /no source checkout/)
-      assert.equal(board.states()[0], 'claimed')
-      board.dispose()
-      assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])
-    })
+  it('the live proof leaves the policy open, and the source checkout upholds it', async t => {
+    const fx = await startTwoRoleFixture(t, 'vulnerable')
+    const run = await openTwoRoleRun(t, host, fx)
+    const out = await run.prove('read', foreignReadScript('/api/exports'))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    const briefs = await run.close(CONVICTS_EXPORT)
+    assert.equal(briefs.length, 1)
+    assert.deepEqual(run.tiers(), { ...NO_ROWS, tier2: 1 })
+  })
+
+  it('the guard line cannot rule the lead out from source', async t => {
+    const fx = await startTwoRoleFixture(t, 'vulnerable')
+    const run = await openTwoRoleRun(t, host, fx)
+    const board = run.openBoard()
+    const route = 'GET /api/exports/:id'
+    const lead = ['lead', 'src/exports', '--route', route, '--oracle', 'cross_tenant_read']
+    assert.equal(board.kovoBoard('w-explorer', ...lead, 'Is it guarded?').exitCode, 0)
+    const round = await run.explore(foreignReadRecon('/api/exports'))
+    assert.equal(round.ok, true, JSON.stringify(round))
+    board.fold('w-explorer', 'r1', round.exchanges)
+    assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
+    const guard = lineOf(VULNERABLE, 'src/app.mjs', 'export const guardedReadExport')
+    const out = board.kovoBoard(
+      ...['w-verifier', 'acquit', '1', '--basis', 'source', '--at'],
+      ...[`src/app.mjs:${guard}`, 'the guard wraps the handler'],
+    )
+    assert.equal(out.exitCode, 2, out.text)
+    assert.match(out.text, /acquit_source_disabled/)
+    assert.equal(board.states()[0], 'claimed')
+    board.dispose()
+    assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])
+  })
 })
 
 describe('(f) one fork never pollutes another (CE7)', () => {
-  const member = `await kovo.http('member', '${INVOICE}');`
-  const transfer = `await kovo.http('owner',
-    { method: 'POST', url: '${INVOICE}/transfer', json: { tenant: 'tenant-b' } });`
+  const member = `await kovo.user('member').fetch('${INVOICE}');`
+  const transfer = `await kovo.user('owner').fetch('${INVOICE}/transfer', { method: 'POST', json: { tenant: 'tenant-b' } });`
   /** The app's own log of one universe as authority rows. */
   const rowsOfUniverse = ({ origin, forkId, hops }: CheckedOutFork) =>
     wireSummariesOf(

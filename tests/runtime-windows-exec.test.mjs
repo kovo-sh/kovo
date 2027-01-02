@@ -10,7 +10,7 @@ import test from 'node:test'
 
 import { publishJob, JOB_SCHEMA } from '../packages/cli/src/background-job.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { runStackDocker } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
@@ -23,6 +23,8 @@ const HOSTILE = [
   '`touch /tmp/pwned`',
   '$HOME && echo; rm -rf /',
 ]
+
+const MERGE = { image: 'kovo:test', mode: 'merge' }
 
 /** A Windows host whose kovo distro exists (dockerd starts) and Docker Desktop is absent. */
 function distroHost(t, { fail } = {}) {
@@ -93,7 +95,7 @@ test('docker arguments with $(...), quotes, newlines and backticks reach docker 
 test('no wsl call into the kovo distro hands its command to the distro login shell', async t => {
   const host = distroHost(t)
   await windows.detect(host.ctx)
-  const imported = await windows.importRepo(host.ctx, "C:\\Users\\a\\it's $(id) `x`")
+  const imported = await windows.importRepo(host.ctx, "C:\\Users\\a\\it's $(id) `x`", MERGE)
   assert.equal(imported.kind, 'imported')
   const intoDistro = host.wslCalls().filter(args => args[0] === '-d')
   assert.ok(intoDistro.length >= 4)
@@ -102,15 +104,18 @@ test('no wsl call into the kovo distro hands its command to the distro login she
     assert.ok(args.includes('--exec'), `wsl ${args.join(' ')} must run its program with --exec`)
   }
   const prep = intoDistro.filter(args => ['rm', 'mkdir'].includes(args[args.indexOf('--exec') + 1]))
+  // Only the folder the archive is unpacked in is ever deleted, never the copy a running lab may use.
+  const next = imported.distroPath.replace(/([^/]+)$/, '.$1.next')
   assert.deepEqual(prep, [
-    ['-d', 'kovo', '-u', 'root', '--exec', 'rm', '-rf', imported.distroPath],
-    ['-d', 'kovo', '-u', 'root', '--exec', 'mkdir', '-p', imported.distroPath],
+    ['-d', 'kovo', '-u', 'root', '--exec', 'rm', '-rf', next],
+    ['-d', 'kovo', '-u', 'root', '--exec', 'mkdir', '-p', next],
+    ['-d', 'kovo', '-u', 'root', '--exec', 'rm', '-rf', next],
   ])
 })
 
 test('a failed distro preparation always names a reason, even when wsl prints nothing', async t => {
   const host = distroHost(t, { fail: args => args.includes('mkdir') })
-  const imported = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo')
+  const imported = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo', MERGE)
   assert.equal(imported.kind, 'blocked')
   assert.match(
     imported.reason,
@@ -125,8 +130,7 @@ test('polling a running Windows lab boot keeps its distro copy: the repo is impo
   const task = {
     kind: 'lab_boot',
     repo: h.repo,
-    labRoot: '/var/lib/kovo/apps/repo-0123abcd',
-    source: 'distro',
+    source: { kind: 'distro', path: '/var/lib/kovo/apps/repo-0123abcd' },
     composeFile: '.kovo/lab.compose.yml',
     service: null,
     port: null,
@@ -148,6 +152,6 @@ test('polling a running Windows lab boot keeps its distro copy: the repo is impo
   })
   assert.equal(out.envelope?.status, 'ok', out.stdout)
   assert.deepEqual(out.data.job.progress, progress)
-  assert.deepEqual(out.data.source, { kind: 'distro', path: task.labRoot })
+  assert.deepEqual(out.data.source, { kind: 'distro', path: '/var/lib/kovo/apps/repo-0123abcd' })
   assert.deepEqual(h.win, [], 'a poll must not delete and re-copy the repo under the running build')
 })

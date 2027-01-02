@@ -14,7 +14,7 @@ import type { AuthorityTwinMassAssignInput } from '../../../../kernel/oracles/pr
 import { decodeOp } from '../../../../kernel/oracles/protocol-state-mass-premise.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import type { ProtocolCustodyRequest } from '../../../inline/non-authz-dispatch.ts'
-import { requestJsonOf } from '../../prove-csrf-token-carrier.ts'
+import { requestBodyViewOf } from '../../prove-csrf-request-view.ts'
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import { resolveBenignReadPath } from '../../prove-mass-assign-read-path.ts'
@@ -120,8 +120,32 @@ function settledValueOf(
   })
   if (path.length === 0)
     return unsettled('param_missing', `is not set: name the field the ${role} request writes`)
-  const leaf = settledLeafAt(requestJsonOf(ex), path)
   const at = `${JSON.stringify(path)} of the recorded ${role} request body`
+  const reading = requestBodyViewOf(ex)
+  switch (reading.kind) {
+    case 'empty':
+      return unsettled(
+        'param_malformed',
+        `names nothing at ${at}: the request sent no body, so send the field in a JSON or form body`,
+      )
+    case 'opaque_binary':
+      return unsettled(
+        'param_malformed',
+        `cannot be read at ${at}: the body is not decodable JSON / form data (a file part or raw bytes make it ` +
+          'unreadable), so send the field as { json } or { form }',
+      )
+    case 'unobserved':
+      return unsettled(
+        'param_malformed',
+        `cannot be read at ${at}: a body was sent, but its content was not recorded, so send the same request with ` +
+          'user.fetch and { json } or { form }',
+      )
+    case 'decoded':
+      break
+    default:
+      return assertNever(reading, 'RequestBodyReading')
+  }
+  const leaf = settledLeafAt(reading.body.folded, path)
   switch (leaf.kind) {
     case 'scalar':
       return { kind: 'settled', value: leaf.value }
@@ -136,10 +160,7 @@ function settledValueOf(
     case 'null_value':
       return unsettled('param_malformed', `names no scalar at ${at}: write a non-null scalar there`)
     case 'absent':
-      return unsettled(
-        'param_malformed',
-        `names nothing at ${at}: the field is absent or the body is not decodable JSON / form data`,
-      )
+      return unsettled('param_malformed', `names nothing at ${at}: the body has no such field`)
     default:
       return assertNever(leaf, 'settled request leaf')
   }
@@ -234,7 +255,7 @@ export const variant: ProtocolVariant = {
       },
     }
     const evidence = sourced?.kind === 'resolved' ? sourced.evidence : undefined
-    const premiseGap = sourced?.kind === 'unresolved' ? sourced.gap : undefined
+    const premiseGap = sourced?.kind === 'unresolved' ? sourced : undefined
     const cited = [evidence, before, benign, twinRead, probe, after]
     const gaps = {
       ...(premiseGap ? { premiseGap } : {}),

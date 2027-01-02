@@ -6,9 +6,7 @@
   "description": "Scrubbed live credential headers (authorization [redacted] on every persona exchange) and no host-recorded broker fingerprint: the owner_a before/after delete-effect readback session is never provably distinct from the member_a org_delete prober. A scrubbed / masked plane (credParity none or unknown) proves neither sameness nor distinctness, so intra-tenant-rbac must reject the delete-effect readback (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts"
     ],
     "classes": [

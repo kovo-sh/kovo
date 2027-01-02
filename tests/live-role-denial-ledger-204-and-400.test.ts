@@ -37,7 +37,7 @@ const member = (over: Partial<SequentialDenialExchange> = {}): SequentialDenialE
     responseBody: JSON.stringify({ error: 'forbidden' }),
     ...over,
   })
-const ledger = () => new LiveRoleDenialLedger({ count: () => {}, custodyOf: () => [] })
+const ledger = () => new LiveRoleDenialLedger({ count: () => {} })
 
 test('owner PUT /api/project/3 -> 204 No Content is a real owner write success (pairs a member 403)', () => {
   const l = ledger()

@@ -3,7 +3,7 @@
 // envelope is checked for a sentence (> 80 characters) repeated in a second field, and the "go back to your coding
 // agent" wording appears only when an agent drives setup. Hermetic: the shared setup harness (fakes, temp home).
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -11,13 +11,14 @@ import test from 'node:test'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { notifyStopped } from '../packages/cli/src/setup-windows.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { noteKeyLine } from '../packages/cli/src/key-line.mjs'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
 
 const KEY_LINE = '~/.kovo/bin/kovo setup --key-prompt'
-// The remote key route's sentence, as long as the one a real SSH run printed four times.
+// The remote key route's sentence, as an SSH run without a sign-in gives it.
 const REMOTE_STEPS =
-  'Create a key at https://openrouter.ai/settings/keys, then run this in your own terminal (not through the agent): ' +
-  `${KEY_LINE} It asks for the key without showing it and saves it to Kovo. Tell the agent when it is done. ` +
+  'Create a key at https://openrouter.ai/settings/keys, then run this in your own terminal (not through the agent):\n' +
+  `  ${KEY_LINE}\nIt asks for the key without showing it and saves it to Kovo. Your agent notices when it is done. ` +
   'Fallback: add export OPENROUTER_API_KEY=<key> to your shell profile, restart the agent from a new shell, and run ' +
   'setup again.'
 const SSH = { SSH_CONNECTION: '192.168.1.9 51000 10.0.0.5 22' }
@@ -25,12 +26,11 @@ const SSH = { SSH_CONNECTION: '192.168.1.9 51000 10.0.0.5 22' }
 /** The SSH run that stops at `model_key` waiting for the user's key. */
 function remoteKeyHarness(t) {
   const h = harness(t)
-  h.setup.browserSignIn = async () => ({
-    kind: 'remote',
-    reason: REMOTE_STEPS,
-    action: REMOTE_STEPS,
-    command: KEY_LINE,
-  })
+  h.setup.browserSignIn = async (ctx, home) => {
+    noteKeyLine(home, ctx.now())
+    const steps = { reason: REMOTE_STEPS, action: REMOTE_STEPS }
+    return { kind: 'key_line', remote: true, ...steps, command: KEY_LINE }
+  }
   return h
 }
 
@@ -49,17 +49,52 @@ test('the repeat check flags a sentence said twice and passes each fact said onc
   assert.deepEqual(repeatedFacts({ a: short, b: short }), [])
 })
 
+test('a long temporary folder is no fact, but a repeated sentence that holds a path in it is', t => {
+  const base = mkdtempSync(join(tmpdir(), 'kovo-long-temp-'))
+  const before = process.env.TMPDIR
+  t.after(() => {
+    if (before === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = before
+    rmSync(base, { force: true, recursive: true })
+  })
+  const target = join(base, 'r'.repeat(150))
+  const given = join(base, 'g'.repeat(150))
+  mkdirSync(target)
+  symlinkSync(target, given)
+  process.env.TMPDIR = given
+  for (const folder of [given, realpathSync(given)]) {
+    const repo = join(folder, 'kovo-setup-flow-abc123', 'repo')
+    assert.deepEqual(repeatedFacts({ repo, next: `cd ${repo}` }), [])
+    const sentence = `Kovo could not start the app in ${repo}, because its compose file names no service with a port.`
+    assert.deepEqual(repeatedFacts({ message: sentence, next: { reason: `Why: ${sentence}` } }), [
+      'message repeated in next.reason',
+    ])
+  }
+  // Only the temporary folder is shortened: another long path still counts.
+  const other = `/srv/${'o'.repeat(150)}/repo`
+  assert.deepEqual(repeatedFacts({ a: other, b: `cd ${other}` }), ['a repeated in b'])
+})
+
 test('an SSH setup stopped at the key says each fact once; --full keeps every step record', async t => {
   const h = remoteKeyHarness(t)
   const slim = await h.cli(['setup', '--json'], { env: SSH })
   assert.equal(slim.envelope?.status, 'needs_human')
-  assert.equal(slim.code, 3)
-  assert.equal(slim.data.message, REMOTE_STEPS)
-  assert.equal(slim.stdout.split(REMOTE_STEPS).length - 1, 1, 'the sentence appears once')
+  assert.equal(slim.code, 0)
+  const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
+  assert.equal(said, REMOTE_STEPS)
+  assert.match(
+    forAgent,
+    /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./,
+  )
+  assert.equal(
+    slim.stdout.split(JSON.stringify(REMOTE_STEPS).slice(1, -1)).length - 1,
+    1,
+    'the sentence appears once',
+  )
   assert.deepEqual(slim.data.next, {
     kind: 'needs_human',
     step: 'model_key',
-    command: 'kovo setup --json',
+    command: 'kovo wait --json',
   })
   assert.deepEqual(slim.data.done, ['preflight', 'runtime', 'start'])
   assert.deepEqual(slim.data.pending, ['model_key', 'app', 'lab_boot', 'ready'])
@@ -88,9 +123,14 @@ test('kovo status --json is slim, and kovo status --json --full returns the step
   assert.deepEqual(slim.data.next, {
     kind: 'needs_human',
     step: 'model_key',
-    command: 'kovo setup --json',
+    command: 'kovo wait --json',
   })
-  assert.equal(slim.data.message, REMOTE_STEPS)
+  const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
+  assert.equal(said, REMOTE_STEPS)
+  assert.match(
+    forAgent,
+    /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./,
+  )
   assert.equal(slim.data.steps, undefined)
   assert.equal(slim.data.complete, false)
   assert.equal(typeof slim.data.server, 'object', 'status keeps the server pin')

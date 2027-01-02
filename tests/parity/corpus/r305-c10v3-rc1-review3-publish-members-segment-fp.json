@@ -5,7 +5,8 @@
   "description": "C10V3-RC1-HTML-NAV-AND-STATIC-ASSETS R3-05 review 3 rejecting bypass variant. The safe-GET HTML publish navigation-page exemption must not admit a share / membership segment beside `publish`. Between the tenant-A owner's document creation and the probe, the owner sends a bodyless `GET /jnla/publish/members/` whose 200 answer is a `text/html` page with no query, no Set-Cookie, no Location and no Refresh: the exact exempt shape except for the `members` segment, which must keep the hop a candidate grant. The tenant-B member, refused on the document (403), then reads it by id while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

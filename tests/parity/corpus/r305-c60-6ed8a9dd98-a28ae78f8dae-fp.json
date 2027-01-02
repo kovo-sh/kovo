@@ -5,7 +5,8 @@
   "description": "R3-05 review rejecting pin (c60-6ed8a9dd98, c39a82bc8 proof 4). The principal_b owner's plain roster GET lists principal_a's own user id; principal_a then reads a query-free collection addressed by that roster-listed id, and the server answers a JSON object that repeats the collection key: the first copy carries a populated entry, the last copy an empty list. A last-wins decode folds the hop into an empty collection and would grant the empty-collection replay-safety exemption, so the cross-tenant document read would confirm. The wire did hand data back, so a repeated-key body is blind, never an empty collection: the hop stays a redemption of the roster-listed handle and the read must reject with `intervening_share_or_grant`. Clean twin: the same hop with a single empty collection key confirms (r305-handle-veto-get-invite-empty-read-tp shape).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

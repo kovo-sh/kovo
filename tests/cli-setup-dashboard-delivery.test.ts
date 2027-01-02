@@ -11,10 +11,18 @@ test('setup ends in the chat: no browser opens, and the dashboard waits for kovo
   const result = await cli(['setup', '--json', '--app-current'])
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.delivered, undefined)
-  assert.equal(result.data.dashboardUrl, 'http://127.0.0.1:8000')
-  assert.match(
+  assert.doesNotMatch(
+    result.stdout,
+    /127\.0\.0\.1:8000/,
+    'an address that opens nothing without a sign-in',
+  )
+  assert.ok(
+    result.data.message.startsWith(
+      'Kovo is ready. Next, set up the test accounts and run the first scan in this chat (start with `kovo persona list --json`). ' +
+        'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums. Show the user that ' +
+        'question, also when they have named a budget before. ',
+    ),
     result.data.message,
-    /^Kovo is ready\. Next, set up the test accounts and run the first scan/,
   )
   assert.match(result.data.message, /Only if the user asks for it, run `kovo login --json`/)
   assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
@@ -28,7 +36,7 @@ test('a person setting up alone in a terminal reads what to run next there, and 
     result.stdout,
     /^Kovo is ready\. Next, from the app's folder, add the test accounts \(`kovo persona add --help`\) and run the first scan \(`kovo scan`\)\./,
   )
-  assert.doesNotMatch(result.stdout, /coding agent/)
+  assert.doesNotMatch(result.stdout, /coding agent|Do not ask about a scan/)
   assert.match(result.stdout, /To open the dashboard, run `kovo login`/)
   assert.doesNotMatch(result.stdout, /kovo persona list --json|kovo login --json/)
   assert.match(result.stderr, /\[kovo\] Finishing setup/)
@@ -62,22 +70,24 @@ test('a rejected piped key offers the still-waiting browser sign-in link in data
   writeFileSync(join(home, 'run', 'openrouter-signin.json'), JSON.stringify(listener), {
     mode: 0o600,
   })
-  setup.connectOpenRouter = async () => ({
+  setup.prepareOpenRouter = async () => ({
     kind: 'needs_human',
+    stage: 'key_check',
     reason: 'OpenRouter rejected that key; sign in again or paste a different key.',
     action: 'Sign in again with `kovo setup --json`.',
     url: null,
   })
   const result = await cli(['setup', '--json', '--key-stdin'])
-  assert.equal(result.code, 3)
+  assert.deepEqual([result.envelope?.status, result.code], ['needs_human', 0])
   assert.equal(result.data.signInUrl, url)
   assert.ok(result.data.message.includes(`Or sign in to OpenRouter at ${url}`))
 })
 
 test('a rejected piped key without a waiting listener reports no sign-in link', async t => {
   const { cli, setup } = harness(t)
-  setup.connectOpenRouter = async () => ({
+  setup.prepareOpenRouter = async () => ({
     kind: 'needs_human',
+    stage: 'key_check',
     reason: 'OpenRouter rejected that key.',
     action: 'Retry.',
     url: null,
@@ -87,7 +97,10 @@ test('a rejected piped key without a waiting listener reports no sign-in link', 
 })
 
 test('install guide step 5 offers the dashboard through kovo login --json and never relies on data.delivered', () => {
-  const guide = readFileSync(join(import.meta.dirname, '..', 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(
+    join(import.meta.dirname, '..', 'docs', 'llms-install', 'guide.md'),
+    'utf8',
+  )
   const step5 = guide.slice(guide.indexOf('## Step 5: done'))
   assert.doesNotMatch(guide, /data\.delivered/)
   assert.match(step5, /Setup never opens the dashboard/)

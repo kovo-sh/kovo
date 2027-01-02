@@ -20,9 +20,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
+import { ok } from '../src/server/core/fx/result.ts'
 import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import type {
+  SqliteFileQuery,
+  SqliteListing,
+} from '../src/server/runtime/lab/lab-sqlite-archive.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
 import {
   type LabPlantPersona,
@@ -33,6 +38,7 @@ import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adopti
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { searchExited, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -75,10 +81,13 @@ function lab(dbFile: string, sidecar: Sidecar = 'none'): DbPlantExecutor {
           ? JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`], '/srv'])
           : JSON.stringify(['/lab-side-1', ['WORKER=1'], '/opt/side'])
       if (argv[1] === 'ctr-side') return sidecarExec(argv.slice(2), sidecar)
-      if (argv[2] === 'find') return `${CONTAINER_DB_FILE}\n`
       assert.equal(argv[2], 'sqlite3')
       return runSql(dbFile, argv.at(-1)!)
     },
+    listSqliteFiles: (query, on) =>
+      query.argv[1] === 'ctr-side'
+        ? sidecarFiles(sidecar)(query)
+        : sqliteFiles([CONTAINER_DB_FILE])(query, on),
     readSession: HERMETIC_READS,
   }
 }
@@ -88,17 +97,21 @@ function sidecarExec(cmd: readonly string[], sidecar: Sidecar): string {
   const [bin, ...args] = cmd
   if (bin === 'id')
     return args[0] === '-u' ? (sidecar === 'eacces_root_user' ? '0\n' : '999\n') : '999 0\n'
-  if (bin === 'ls') {
-    if (args.at(-1) === '/.') return '/.\n'
-    if (args.at(-1) === '/opt/side/private/.' && sidecar === 'eacces_searchable')
-      return `${args.at(-1)}\n`
-    throw new Error(`ls: cannot access '${args.at(-1)}': Permission denied`)
-  }
   assert.equal(bin, 'find')
-  if (!args.includes('-perm')) throw new Error("find: '/opt/side/private': Permission denied")
-  // The permission-pruned listing: no database file, one pruned directory.
-  return args.includes('*.db') ? '' : '/opt/side/private\n'
+  if (args[0] === '/dev/null') return '==> /dev/null <==\n'
+  assert.ok(args.includes('-perm'))
+  // Past what it may not search there is no unreadable database file, and one pruned directory.
+  return args.includes('test') ? '' : '/opt/side/private\n'
 }
+
+/** Its SQLite files: none, once the search goes past the directory its user may not enter. */
+const sidecarFiles =
+  (sidecar: Sidecar) =>
+  async ({ argv }: SqliteFileQuery): Promise<SqliteListing> => {
+    if (argv.includes('-perm') || argv[3] === '/.') return ok([])
+    if (argv[3] === '/opt/side/private/.' && sidecar === 'eacces_searchable') return ok([])
+    return searchExited(1, "find: '/opt/side/private': Permission denied")
+  }
 
 function db(schema: string): string {
   const file = join(mkdtempSync(join(root, 'db-')), 'lab.sqlite')
@@ -256,18 +269,19 @@ describe('4. an unsearchable sidecar directory', () => {
 
   test('discovery prunes the OS-attested directory and reports it as typed provenance', async () => {
     const ram = { tmpfs: [], shm: 'absent' } as const
-    const meta = { id: 'ctr-side', workdir: '/opt/side', mounts: [], ram }
+    const env = new Map<string, string>()
+    const meta = { id: 'ctr-side', env, workdir: '/opt/side', mounts: [], ram }
     const exec: DbPlantExecutor = {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
         return sidecarExec(argv.slice(2), 'eacces_attested')
       },
+      listSqliteFiles: sidecarFiles('eacces_attested'),
       readSession: HERMETIC_READS,
     }
-    assert.deepEqual(await discoverSqliteFiles(meta, exec, signal), {
-      kind: 'files',
-      files: [],
-      unsearchable: ['/opt/side/private'],
+    assert.deepEqual(await findSqlite(meta, exec, signal), {
+      ...{ files: [], unread: [], awaited: [] },
+      notes: ['unsearchable /opt/side/private'],
     })
   })
 

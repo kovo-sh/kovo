@@ -25,7 +25,8 @@ import {
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
-import { boundedContains, unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
+import { unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import {
   addLeaves,
   allDigits,
@@ -67,7 +68,11 @@ import {
   shortItemId,
 } from './tenancy-handover-planes.ts'
 import { handsNoCredential, onForeignFork } from './tenancy-foreign-fork.ts'
-import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
+import {
+  capabilityTokens,
+  capabilityTokensLenient,
+  isWireCapabilityToken,
+} from './wire-capability-tokens.ts'
 import { isWireIdentityValue } from './wire-identity-floor.ts'
 
 export type { HostUniverseStamp } from './tenancy-foreign-fork.ts'
@@ -82,8 +87,29 @@ const ROUTE_TOKEN_SPLIT_RE = /[/_.:?#-]+/ // @syntactic-regex: route token delim
  * an open grant token, or a member / role / permission / access token of the fact-graph share path vocabulary
  * (`path_share_grant`, per route token; Residual Heuristic (Debt): `SHARE_PATH_SEGS`), never a second kernel wordlist.
  */
-export const isGrantRouteWord = (f: FactExchange, raw: string): boolean =>
-  OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, raw.split(ROUTE_TOKEN_SPLIT_RE).join('/'))
+export const isGrantRouteWord = (f: FactExchange, raw: string): boolean => {
+  // P56-3B: in a safe read a whole segment naming the hop's own attested actor or tenant is one name (`member_a`), never
+  // split into route words. A write proves no segment a name: the handle may spell the app's membership resource
+  // (`PATCH /project_member/7`), or the write may seat its own sender (`PUT /orders/1/member_a/status`), so it always splits.
+  // So does a safe read whose route or query carries an action verb (`GET /project_member/add/9`), and a handle whose last
+  // token is itself a grant route word: a collection noun, whose read may redeem a link (`GET /project_member/<token>`).
+  const read =
+      isReplaySafeReadMethod(f.method) &&
+      f.isReadOperation &&
+      !isMethodOverridden(f) &&
+      !safeReadGrantVerb(f, f.pathAndQuery.split('?', 1)[0] ?? ''),
+    own = read ? [normStr(f.canonicalActor), normStr(f.tenant)] : []
+  // @syntactic-regex: lexer `ROUTE_TOKEN_SPLIT_RE` — route token delimiters
+  const tokens = (s: string): string => s.split(ROUTE_TOKEN_SPLIT_RE).join('/')
+  const isName = (s: string): boolean =>
+    own.includes(normStr(s)) &&
+    !sharePathSegment(f, tokens(s).split('/').filter(Boolean).at(-1) ?? '')
+  const words = raw
+    .split('/')
+    .filter(Boolean)
+    .map(s => (isName(s) ? s : tokens(s)))
+  return OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, words.join('/'))
+}
 
 /** Any `/`-separated segment of `segments` is a whole share-path vocabulary segment (`path_share_grant`). */
 export function sharePathSegment(f: FactExchange, segments: string): boolean {
@@ -147,11 +173,11 @@ function grantObjectReadShape(f: FactExchange, path: string, probePath: string):
   return true
 }
 
-/** Identity-shaped capability runs of `texts` (zero regexes; normalized). */
+/** Identity-shaped capability runs of `texts` (zero regexes; normalized). Lenient: one more run only ever ties or links. */
 function identityRuns(texts: readonly string[]): Set<string> {
   const out = new Set<string>()
   for (const t of texts)
-    for (const v of capabilityTokens(t)) if (identityToken(normStr(v))) out.add(normStr(v))
+    for (const v of capabilityTokensLenient(t)) if (identityToken(normStr(v))) out.add(normStr(v))
   return out
 }
 
@@ -793,13 +819,17 @@ const attestedAnon = (y: OracleExchangeLike, f: FactExchange): boolean =>
   f.isAnonymous &&
   !normStr(y.credentialFingerprint)
 
+/** `capabilityTokens` (no guess) or `capabilityTokensLenient` (every reading past a broken escape). */
+type TokenReader = typeof capabilityTokens
+
 /**
  * P46: the exact-case wire runs the prober's own principal or an anonymous actor already held before read `g` was sent, so
  * `g` cannot have handed them over. Only non-grant REST safe reads that surely completed before `g` on the run-wide host
  * axis (both stamped) count: every run their complete response served, and every run their target sent unless it is
  * capability-shaped (a sent code may be a redemption, so it must have been received). Request headers never count.
+ * `read`: a guess past a broken escape shows a value was held only in the scan that guesses what `g` displayed too.
  */
-function heldBefore(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
+function heldBefore(g: OracleExchangeLike, ctx: ScopeCtx, read: TokenReader): ReadonlySet<string> {
   const held = new Set<string>()
   if (ctx.cv.fact(g).hostOrder === null) return held
   const own = proberOwnOf(ctx.probe)
@@ -808,8 +838,11 @@ function heldBefore(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
     if (y === g || fy.hostOrder === null || !(own(y) || attestedAnon(y, fy))) continue
     if (!nonGrantRead(y, ctx) || detectShareOrGrantSignals(fy).length > 0) continue
     if (!ctx.cv.before(y, g)) continue
-    // `t.includes(v)`: `capabilityTokens` also yields case-folded percent-decodings, never an exact wire spelling.
-    const runs = (t: string): string[] => capabilityTokens(t).filter(v => t.includes(v))
+    // `includes(v)`: both readers also yield case-folded percent-decodings, never an exact wire spelling.
+    const runs = (t: string): string[] => {
+      const spelled = read === capabilityTokens ? [t] : [t, percentDecode(t)]
+      return read(t).filter(v => spelled.some(s => s.includes(v)))
+    }
     for (const v of [y.path, fy.pathAndQuery].flatMap(runs))
       if (!isWireCapabilityToken(v, CAPABILITY_FLOOR_CHARS)) held.add(v)
     for (const v of runs(ctx.cv.response(y) ?? '')) held.add(v)
@@ -849,6 +882,7 @@ function shownValues(
   f: FactExchange,
   cv: ScopeCustody,
   forkSent: readonly string[] | null,
+  read: TokenReader,
 ): ReadonlySet<string> | null {
   const body = cv.response(g),
     shown = identityHeaders(f.responseHeaders, 'response')
@@ -875,7 +909,7 @@ function shownValues(
   if (json.unread || json.inexact.some(n => !json.wireNumbers.has(n))) return null
   // Exact wire spellings (matched case-folded below, compared exact-case with `heldBefore`).
   const handed = new Set(
-    json.keys.flatMap(capabilityTokens).filter(v => {
+    json.keys.flatMap(read).filter(v => {
       const n = normStr(v)
       return identityToken(n) && !shortItemId(n)
     }),
@@ -884,11 +918,11 @@ function shownValues(
   // invite code `xkqvbnmwzr`): EVERY value / header run at the shared issued-capability floor counts. A word and a code
   // are indistinguishable on the wire, so the ambiguity fails closed (FIX-INERT-READ-LOWERCASE-CODE).
   for (const t of [...json.vals, ...shown, wj.kind === 'invalid_or_truncated' ? body : ''])
-    for (const v of capabilityTokens(t)) {
+    for (const v of read(t)) {
       const n = normStr(v)
       if (!shortItemId(n) && (identityToken(n) || n.length >= CAPABILITY_FLOOR_CHARS)) handed.add(v)
     }
-  for (const v of (forkSent ?? []).flatMap(capabilityTokens))
+  for (const v of (forkSent ?? []).flatMap(read))
     if (identityToken(normStr(v)) && !shortItemId(normStr(v))) handed.add(v)
   return handed
 }
@@ -913,6 +947,10 @@ function shownValues(
  * `Transactions`) changed nothing the proof reads, so it hands `g`'s value on only through what it was itself shown. The
  * scan follows those displayed values, fork read by fork read, and vetoes once one rides any other carrier or reaches the
  * owner side of the round (`relayedToOwner`: the owner may have addressed the record to what the read displayed).
+ *
+ * Two scans, each with one reader for what was displayed and what was held: the strict one, where no guess lifts a veto,
+ * then one that reads past a broken escape on both sides, so a link the prober was shown first (`/news/50%off/a%3Ab` in a
+ * page footer) hands it nothing new when `g` shows that link again.
  */
 function handsOverValue(
   g: OracleExchangeLike,
@@ -920,23 +958,34 @@ function handsOverValue(
   ctx: ScopeCtx,
   forkSent: readonly string[] | null = null,
 ): boolean {
-  const first = shownValues(g, f, ctx.cv, forkSent)
+  return [capabilityTokens, capabilityTokensLenient].some(read =>
+    handsOverRead(g, f, ctx, forkSent, read),
+  )
+}
+function handsOverRead(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+  forkSent: readonly string[] | null,
+  read: TokenReader,
+): boolean {
+  const first = shownValues(g, f, ctx.cv, forkSent, read)
   if (first === null) return true
   const seen = new Set([g]),
     pending = [{ from: g, values: first }]
   // An array iterates members added while it is walked; `seen` admits each hop once.
   for (const { from, values } of pending) {
     // The oracle judges what `g` itself displayed against the owner side (`shownValueReachesOwner`); a relay's is judged here.
-    if (from !== g && relayedToOwner(values, from, ctx)) return true
+    if (from !== g && relayedToOwner(values, from, ctx, read)) return true
     if (values.size === 0) continue
     const carriers = handoverCarriers(from, ctx),
       reads = carriers.filter(y => foreignForkRead(y, ctx))
     const others = carriers.filter(y => !reads.includes(y))
-    if (rides(values, from, others, ctx, forkSent !== null)) return true
+    if (rides(values, from, others, ctx, forkSent !== null, read)) return true
     for (const y of reads) {
-      if (seen.has(y) || !rides(values, from, [y], ctx, false)) continue
+      if (seen.has(y) || !rides(values, from, [y], ctx, false, read)) continue
       seen.add(y)
-      const shown = shownValues(y, ctx.cv.fact(y), ctx.cv, null)
+      const shown = shownValues(y, ctx.cv.fact(y), ctx.cv, null, read)
       // A read the host cannot read back, or whose request it cannot enumerate, may have handed anything on.
       if (shown === null || sentPlanes(y, ctx.cv.fact(y), ctx.cv, false) === null) return true
       pending.push({ from: y, values: shown })
@@ -972,6 +1021,7 @@ function relayedToOwner(
   values: ReadonlySet<string>,
   from: OracleExchangeLike,
   ctx: ScopeCtx,
+  read: TokenReader,
 ): boolean {
   const { cv } = ctx,
     round = [ctx.probe, ...ctx.proof],
@@ -992,7 +1042,7 @@ function relayedToOwner(
   if (shown === null) return true
   const slugs = [...shown.names].filter(n => n.length >= CAPABILITY_FLOOR_CHARS)
   if (naming.length === 0 && slugs.length === 0) return false
-  if (rides(new Set(naming), from, hops.filter(writes), ctx, false)) return true
+  if (rides(new Set(naming), from, hops.filter(writes), ctx, false, read)) return true
   const issued = naming.filter(isWireIdentityValue).map(normStr),
     ids = issued.filter(identityToken)
   for (const y of hops.filter(writes)) {
@@ -1012,7 +1062,8 @@ function relayedToOwner(
   return hops.some(y => {
     const fy = cv.fact(y),
       kept = Object.entries(fy.responseHeaders).filter(e => !common.has(pair(e)))
-    const served = shownValues(y, { ...fy, responseHeaders: Object.fromEntries(kept) }, cv, null),
+    const shownFact = { ...fy, responseHeaders: Object.fromEntries(kept) },
+      served = shownValues(y, shownFact, cv, null, read),
       members = shownMembers(y, cv)
     if (served === null || members === null) return true
     return (
@@ -1065,6 +1116,7 @@ function rides(
   carriers: readonly OracleExchangeLike[],
   ctx: ScopeCtx,
   forkScan: boolean,
+  read: TokenReader,
 ): boolean {
   // `live`: planes a redemption may ride on; `inert`: planes a value held before `from` may repeat on.
   const live: string[] = [],
@@ -1086,7 +1138,7 @@ function rides(
   if ([...values].some(v => carriedOn(live, v))) return true
   const sent = [...values].filter(v => carriedOn(inert, v))
   if (sent.length === 0) return false
-  const held = heldBefore(from, ctx)
+  const held = heldBefore(from, ctx, read)
   return sent.some(v => !held.has(v))
 }
 

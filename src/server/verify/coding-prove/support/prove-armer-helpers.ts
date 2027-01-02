@@ -20,15 +20,16 @@ import {
   isBodilessReadMethod,
   isReplaySafeReadMethod,
 } from '../../../core/http/method-semantics.ts'
+import { err, isErr, ok, type Result } from '../../../core/fx/result.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import type { ForeignPeerReplayPort } from '../choreography/neg-controls.ts'
+import type { ForeignPeerReplayPort, PeerReplayFailure } from '../choreography/neg-controls.ts'
 import {
   credentialFingerprintOf,
   type CodingProvePersonaInfo,
   type ProveHostCore,
 } from '../prove-host-core.ts'
-import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { dispatchExchange, sendExchange } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
 import { hostReasonCodeOf, type RoundState } from '../prove-round-state.ts'
@@ -44,17 +45,6 @@ import {
   type ForgeryPlanePort,
   type PeerForgeryPlaneArming,
 } from './prove-forgery-plane-custody.ts'
-
-/**
- * Whether a tenancy settlement may arm its rejection (`usedPlaintexts`: the round's mint ledger an armer draws from);
- * `resettled`: a host re-settlement, which never arms again.
- */
-export type RejectionArmPolicy =
-  | { readonly kind: 'enabled'; readonly usedPlaintexts: Set<string> }
-  | { readonly kind: 'resettled' }
-
-/** The policy every armer re-settles under (no second brokered control, no recursion). */
-export const RESETTLED_POLICY: RejectionArmPolicy = Object.freeze({ kind: 'resettled' })
 
 /** The counter sink every auto-armer reports through (the round's `core.onCounter`, or a test recorder). */
 export type ArmerCounterSink = (name: string, delta?: number) => void
@@ -91,14 +81,66 @@ const custodiedPersonaOf = (
 ): CodingProvePersonaInfo | undefined =>
   personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona))
 
+/** The claim a third-tenant peer is picked against: its two tenants and the prober whose declared rank bounds the peer. */
+export interface ThirdTenantPeerClaim {
+  readonly ownerTenant: string
+  readonly proberTenant: string
+  readonly prober: string
+}
+
 /**
- * The third-tenant peer: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`, never a
- * `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide authority,
- * never an outsider), and never one whose declared rank sits strictly BELOW the prober's declared rank (its denial may
- * be a role gate, never a tenancy boundary; an undeclared side never orders the pair). Among those, one whose
- * host-custodied role EQUALS the prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the
- * control varies), then lexicographically first. Role values are compared for equality / declared rank only, never
- * classified by name.
+ * Whether `id` is an outsider of the claim: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`,
+ * never a `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide
+ * authority, never an outsider).
+ */
+function isThirdTenantOutsider(
+  personaMap: PeerCustodyMap,
+  { ownerTenant, proberTenant }: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  const tenant = liveTenantOf(personaMap, id)
+  const info = custodiedPersonaOf(personaMap, id)
+  if (tenant === null || info === undefined) return false
+  if (tenant === ownerTenant || tenant === proberTenant) return false
+  return personaCustodyOf(info) !== 'recon_only' && !holdsPlatformScope(info)
+}
+
+/**
+ * Whether the host may pick `id` as the claim's peer: an outsider (`isThirdTenantOutsider`) whose declared rank is not
+ * strictly BELOW the prober's (its denial may be a role gate; an undeclared side never orders the pair).
+ */
+function isThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  claim: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  if (!isThirdTenantOutsider(personaMap, claim, id)) return false
+  const [info, proberInfo] = [id, claim.prober].map(p => custodiedPersonaOf(personaMap, p))
+  const rank = info === undefined ? null : declaredPersonaRank(info)
+  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
+  return proberRank === null || rank === null || rank >= proberRank
+}
+
+/**
+ * Whether a denial the script recorded as `id` may be cited: `id` is a peer the host could pick itself. A platform-scope
+ * prober outranks every outsider, so no rank can qualify one: its recorded outsider denial still reaches the kernel,
+ * which names the real veto (the prober's own instance-wide grant). The host never sends a replay for such a prober.
+ */
+export function isCitableThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  claim: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  const prober = custodiedPersonaOf(personaMap, claim.prober)
+  return prober !== undefined && holdsPlatformScope(prober)
+    ? isThirdTenantOutsider(personaMap, claim, id)
+    : isThirdTenantPeer(personaMap, claim, id)
+}
+
+/**
+ * The third-tenant peer: among the eligible personas (`isThirdTenantPeer`), one whose host-custodied role EQUALS the
+ * prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the control varies), then
+ * lexicographically first. Role values are compared for equality / declared rank only, never classified by name.
  */
 export function thirdTenantPeerOf(
   personaMap: PeerCustodyMap,
@@ -106,21 +148,11 @@ export function thirdTenantPeerOf(
   proberTenant: string,
   prober: string,
 ): string | null {
-  const proberInfo = custodiedPersonaOf(personaMap, prober)
-  const proberRole = proberInfo?.role ?? null
-  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
-  const admits = (id: string): boolean => {
-    const tenant = liveTenantOf(personaMap, id)
-    const info = custodiedPersonaOf(personaMap, id)
-    if (tenant === null || info === undefined) return false
-    if (tenant === ownerTenant || tenant === proberTenant) return false
-    if (personaCustodyOf(info) === 'recon_only' || holdsPlatformScope(info)) return false
-    const rank = declaredPersonaRank(info)
-    return proberRank === null || rank === null || rank >= proberRank
-  }
+  const proberRole = custodiedPersonaOf(personaMap, prober)?.role ?? null
+  const claim: ThirdTenantPeerClaim = { ownerTenant, proberTenant, prober }
   const equalRank = (id: string): number =>
     proberRole !== null && custodiedPersonaOf(personaMap, id)?.role === proberRole ? 0 : 1
-  const peers = [...personaMap.keys()].filter(admits).sort()
+  const peers = [...personaMap.keys()].filter(id => isThirdTenantPeer(personaMap, claim, id)).sort()
   return peers.sort((a, b) => equalRank(a) - equalRank(b))[0] ?? null
 }
 
@@ -181,21 +213,21 @@ function roundForgeryPlanePort(
 
 /**
  * The peer arming's wire carriers, only on positive forgery-plane custody. Fail closed (H1): an `unattested` verbatim
- * replay's refusal may be the PROBER's token, never a peer denial, so it is never sent (thrown: `replay_failed`).
+ * replay's refusal may be the PROBER's token, never a peer denial, so it is never sent.
  */
 function attestedPeerArming(
   armed: PeerForgeryPlaneArming,
   onCounter: ArmerCounterSink,
-): Pick<PeerForgeryPlaneArming, 'headers' | 'body'> {
+): Result<Pick<PeerForgeryPlaneArming, 'headers' | 'body'>, PeerReplayFailure> {
   const { custody } = armed
   switch (custody.kind) {
     case 'form_submission':
     case 'session_capability':
       onCounter('coding_prove.forgery_plane.peer_armed')
-      return { headers: armed.headers, body: armed.body }
+      return ok({ headers: armed.headers, body: armed.body })
     case 'unattested':
       onCounter(`coding_prove.peer_replay.forgery_plane_unattested.${custody.reason}`)
-      throw new Error(`forgery_plane_unattested:${custody.reason}`)
+      return err({ kind: 'forgery_plane_unattested', reason: custody.reason })
     default:
       return assertNever(custody, 'ForgeryPlaneCustody')
   }
@@ -204,7 +236,7 @@ function attestedPeerArming(
 /**
  * Replays the probe's exact request as a third-tenant persona (credentials stripped; the broker injects the peer's),
  * its anti-forgery carriers re-armed on the peer's own custody (the broker cites a CONTROL_FIRST control first).
- * An unsafe replay whose custody is `unattested` is never sent: it throws, so the broker settles `replay_failed`.
+ * An unsafe replay whose custody is `unattested` is never sent: the broker settles `replay_failed`.
  */
 export function foreignPeerReplayPort(
   core: ProveHostCore,
@@ -232,8 +264,10 @@ export function foreignPeerReplayPort(
             { method, origin: probe.origin, operationKey, headers, body },
             { persona, credential: credentialFingerprintOf(core, persona) },
           )
-      const armed = plan === null ? { headers, body } : attestedPeerArming(plan, onCounter)
-      const sent = await dispatchExchange(core, state, persona, {
+      const arming = plan === null ? ok({ headers, body }) : attestedPeerArming(plan, onCounter)
+      if (isErr(arming)) return arming
+      const armed = arming.value
+      const sent = await sendExchange(core, state, persona, {
         method,
         url: `${probe.origin}${probe.pathAndQuery}`,
         headers: armed.headers,
@@ -241,11 +275,12 @@ export function foreignPeerReplayPort(
         ...(armed.body === undefined ? {} : { body: armed.body }),
         role: 'control',
       })
+      if (isErr(sent)) return sent
       // DJ-BL3: a peer hop whose wire kept an attested placeholder literal never was on the peer's own custody.
-      const settled = plan === null ? null : settlePeerHopCustody(plan.custody, sent)
+      const settled = plan === null ? null : settlePeerHopCustody(plan.custody, sent.value)
       if (settled?.kind === 'unattested') {
         onCounter(`coding_prove.peer_replay.forgery_plane_unattested.${settled.reason}`)
-        throw new Error(`forgery_plane_unattested:${settled.reason}`)
+        return err({ kind: 'forgery_plane_unattested', reason: settled.reason })
       }
       return sent
     },
@@ -261,9 +296,9 @@ export type HostSendOutcome<T> =
 export async function withHostSendFailure<T>(send: () => Promise<T>): Promise<HostSendOutcome<T>> {
   try {
     return { kind: 'done', value: await send() }
-  } catch (err) {
-    const code = hostReasonCodeOf(err)
-    if (code === undefined) throw err
+  } catch (cause) {
+    const code = hostReasonCodeOf(cause)
+    if (code === undefined) throw cause
     return { kind: 'failed', code }
   }
 }

@@ -12,8 +12,7 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
@@ -22,11 +21,13 @@ import type {
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PIN = 'r305-foreign-fork-prober-address-76ec363e13b5-fp'
 /** The same case with the address shown only in the share write's `Location` header. */
@@ -52,15 +53,16 @@ describe('a foreign-fork prober grant stays in the causal scan', () => {
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
   })
   it('FP: an address shown on fork A that the fork B anchor names vetoes', () => {
-    const v = evaluateTenancyCanary(forked(pinnedCase(PIN)))
+    const v = judgeRecordedGrants(forked(pinnedCase(PIN)))
     assert.equal(v.confirmed, false)
     assert.match(v.reason, /run-wide grant prober_share/)
   })
   it('TP: the same fork A write whose address reaches no fork B hop still confirms', () => {
-    const v = evaluateTenancyCanary(forked(unaddressed()))
+    const v = judgeRecordedGrants(forked(unaddressed()))
     assert.equal(v.confirmed, true, v.reason)
   })
 })
@@ -69,7 +71,7 @@ describe('a foreign-fork grant whose value an owner write carries is not state-o
   type Patch = Partial<PinnedCorpusCase['exchanges'][number]>
   /** The forked header pin with the share write and the addressed recipient replaced. */
   const verdictOf = (share: Patch, recipient: unknown = ADDRESS) =>
-    evaluateTenancyCanary(
+    judgeRecordedGrants(
       forked(
         variantOf(pinnedCase(HEADER_PIN), [], e => {
           if (e.id === SHARE) return { ...e, ...share }
@@ -83,7 +85,8 @@ describe('a foreign-fork grant whose value an owner write carries is not state-o
   const BOX = 'alice@tenant-a.example'
   it('the header pin rejects with its signed signature, unstamped and across forks', () => {
     const v = pinnedVerdict(pinnedCase(HEADER_PIN))
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(HEADER_PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(HEADER_PIN)), pinSignature(HEADER_PIN).signature)
     assert.match(verdictOf({}).reason, /run-wide grant prober_share/)
   })
   const vetoed: readonly (readonly [string, Patch, unknown])[] = [
@@ -152,7 +155,7 @@ describe('a hashed fork A upload that names the user id it is shown', () => {
     const c = variantOf(pinnedCase(NAMED_PIN), drop, e =>
       e.id === 'setup' || e.id === 'prb' ? { ...e, body: e.body!.replace(USER, assignee) } : e,
     )
-    return evaluateTenancyCanary(
+    return judgeRecordedGrants(
       mapTenancyExchanges(
         corpusTenancyInput(c),
         (x): TenancyCanaryExchange & HostUniverseStamp => ({
@@ -165,7 +168,8 @@ describe('a hashed fork A upload that names the user id it is shown', () => {
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(NAMED_PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(NAMED_PIN).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(NAMED_PIN)), pinSignature(NAMED_PIN).signature)
   })
   it('FP: a create response that assigns the record to that user id vetoes', () => {
     const v = verdictOf(USER)
@@ -190,7 +194,7 @@ describe('a hashed fork A upload whose value only an owner RESPONSE names', () =
       if (e.id !== 'setup' && e.id !== 'prb') return e
       return { ...e, body: JSON.stringify({ ...JSON.parse(e.body!), assignee, ...extra }) }
     })
-    return evaluateTenancyCanary(
+    return judgeRecordedGrants(
       mapTenancyExchanges(
         corpusTenancyInput(c),
         (x): TenancyCanaryExchange & HostUniverseStamp => ({
@@ -204,7 +208,8 @@ describe('a hashed fork A upload whose value only an owner RESPONSE names', () =
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN_ID))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN_ID).signature)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(PIN_ID)), pinSignature(PIN_ID).signature)
   })
   const shown: readonly (readonly [string, Patch])[] = [
     ['a response header', {}],
@@ -239,7 +244,7 @@ describe('clean-twin Family BC', () => {
   }
   const verdict = (s: FuzzSubject) => {
     assert.ok(s.kind === 'oracle_input')
-    return evaluateTenancyCanary(s.input as TenancyCanaryInput)
+    return judgeRecordedGrants(s.input as TenancyCanaryInput)
   }
   it('the seed confirms and every variant rejects', () => {
     assert.equal(verdict(subject()).confirmed, true)

@@ -31,11 +31,7 @@ import { kernelCheckResult, runKernelCheck } from './kernel-check-offload.mts'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import type { WaitClock } from './post-job-placement.mts'
 import type { SchedulerSpawn } from './post-job-remote-offload.mts'
-import {
-  boundRejection,
-  KERNEL_REVIEW_REJECT,
-  KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
-} from './kovo-dispatch-repair-brief.mts'
+import { KERNEL_REVIEW_REJECT } from './kovo-dispatch-repair-brief.mts'
 
 export const CLEAN_TWIN_FUZZER_REL = join('scripts', 'kernel-clean-twin-fuzzer.mts')
 export const TP_INVARIANCE_FUZZER_REL = join('scripts', 'kernel-tp-invariance-fuzzer.mts')
@@ -149,6 +145,7 @@ function fuzzLane(
     remote: [lane.rel, ...lane.args],
     checker: 'worktree',
     pinLocal: null,
+    stateFile: null,
     timeoutMs: deps.timeoutMs,
     clock: deps.clock,
     env: deps.env,
@@ -216,11 +213,5 @@ function fuzzLane(
     deps.say,
     reviewRejectsDir(deps.env),
   )
-  // The artifact keeps every counterexample; the author revision brief gets the bounded excerpt.
-  const excerpt = boundRejection(rejection, bytes =>
-    deps.say(
-      `${tag}_EXCERPT_TRUNCATED job=${job.stream} bytes=${bytes} kept=${KERNEL_REVIEW_REJECT_EXCERPT_BYTES}`,
-    ),
-  )
-  return { detail, rejection: excerpt }
+  return { detail, rejection }
 }

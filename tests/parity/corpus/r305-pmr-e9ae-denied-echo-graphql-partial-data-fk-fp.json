@@ -5,8 +5,9 @@
   "description": "PMR-E9AED9593BE3 (R2) custody gate, round 4: the `deniedEcho` exemption keys on the lax `isDeniedOrNotFoundFact`, which folds a GraphQL 200 carrying partial `data` plus a field-level typed `FORBIDDEN` error to `semanticOutcome: denied`. After the victim create server-stamps `workspace_id`, the prober's own query names that workspace and is SERVED its record (`id`, `name`; only the `billing` field is denied). A response that returned the container's data is entitlement evidence, not an echo of a denial, so the FK never binds and the innermost record id `41` stays bound. Must reject with `probe_target_object_mismatch`; main rejected it (wordlist) and the round-3 tree confirmed it (request sent the id + denied fold => exempt).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

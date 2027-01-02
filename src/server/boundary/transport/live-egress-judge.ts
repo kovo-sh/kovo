@@ -72,7 +72,7 @@ export type EgressRefusal = Extract<EgressVerdict, { readonly kind: 'refuse' }>
 
 /** The broker's `reasonCode` of a refusal: the target is forkable, or its forkability did not settle. */
 export const egressRefusalReasonCode = (
-  refusal: EgressRefusal,
+  refusal: Pick<EgressRefusal, 'code'>,
 ): 'fork_scope_unsupported' | 'fork_unavailable' =>
   refusal.code === 'forkability_unsettled' ? 'fork_unavailable' : 'fork_scope_unsupported'
 
@@ -85,7 +85,7 @@ const portOf = (url: URL): string =>
 /** A URL's host as DNS compares it: `app.test.` is `app.test`. */
 const hostOf = (url: URL): string => normalizeHostname(url.hostname)
 
-/** `localhost`, any `*.localhost` (RFC 6761) and every loopback address literal. */
+/** `localhost`, any `*.localhost` (RFC 6761) but a lab's secure name, and every loopback address literal. */
 const isLoopbackHost = (host: string): boolean => classifyHostLiteral(host) === 'loopback'
 
 /** Whether the hop lands on this machine's loopback, by name or by address; the host's own cross-site page is no target. */

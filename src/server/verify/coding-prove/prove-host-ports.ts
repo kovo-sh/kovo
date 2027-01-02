@@ -4,32 +4,36 @@
  * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { randomBytes } from 'node:crypto'
-import type { RoleWitnessAttempts } from './choreography/role-witness-attempts.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
-import type {
-  CleanS0Heap,
-  ForkWriteSurface,
-  PodHeapIsolation,
-  WarmPodResetPort,
-} from '../../runtime/lab/lab-fork-warm-pod.ts'
+import type { AttestedCleanS0Heap } from '../../runtime/lab/vm/vm-clone-gates.ts'
 import type { LabExtPlaneCapturePort } from '../../runtime/lab/lab-run-ext-services.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type {
   InternalSentinelPort,
   ReadbackReplyBody,
 } from '../../boundary/transport/canary-broker-types.ts'
-import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type { LiveRoleDenialWitness } from '../inline/role-denial-witness.ts'
+import type {
+  CheckedOutForkEntropy,
+  ForkCheckoutOutcome,
+  ForkColdRestartPort,
+  ForkNeed,
+} from '../../core/ports/fork-entropy.ts'
+import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
 import type {
   ForkabilityResolver,
   ForkServedFrom,
   StandingUnforkableReason,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
+import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
@@ -98,6 +102,7 @@ export type ProveSessionEnd = (session: string) => void
  * ids before the wire. `addressesSharedPrincipal` is the same attested lookup, read by settlement (a revocation naming
  * a shared persona's own principal is never a round-provisioned subject). `unavailable` = no run broker (the round is
  * counted; settlement still refuses a shared subject).
+ * `verifySessions` is the other way a session ends: by itself, without a word to the round.
  */
 export type ProveSessionEndingRoundPort =
   | {
@@ -108,6 +113,15 @@ export type ProveSessionEndingRoundPort =
         pathname: string,
         sharedPersonas: ReadonlySet<string>,
       ) => boolean
+      /**
+       * Ask the app whether every login round `session` was served on still lives, where nothing showed it since, and name
+       * the stretches in which its hops count for nobody. `leaseOn`: the round's present hold on an origin.
+       */
+      readonly verifySessions: (
+        session: string,
+        leaseOn: (origin: string) => string | null,
+        signal: AbortSignal,
+      ) => Promise<readonly Pick<PersonaSessionStamp, 'login' | 'gaps'>[]>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -116,13 +130,13 @@ export type ProveRoleWitnesses = (filter?: {
   readonly origin?: string
   readonly tenant?: string
   readonly memberCredKey?: string
-}) => readonly LiveDynamicDenialWitness[]
+}) => readonly LiveRoleDenialWitness[]
 
 /**
  * DJ-SDR S2: every exchange the ledger recorded on one origin (anonymous and tenantless hops included, host order), the
- * veto transcript a soft-200 differential reads whole. `truncated`: some body on that origin was cut or the transcript
- * ceiling dropped a hop (no soft verdict may rest on it: fail closed). `backfilled` names the Phase-0 hops the round's
- * fact log never sequenced: they still veto, never corroborate.
+ * transcript a whole-origin reading needs. `truncated`: some body on that origin was cut or the transcript ceiling
+ * dropped a hop (no verdict may rest on it: fail closed). `backfilled` names the Phase-0 hops the round's fact log never
+ * sequenced.
  */
 export type SameOriginTranscript =
   | {
@@ -133,21 +147,18 @@ export type SameOriginTranscript =
   | { readonly kind: 'truncated' }
 
 /**
- * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses, the ledger's attested
- * custody-anchored alive probe target for `(credKey, origin)` (`null` when none was observed) and the complete
- * same-origin transcript; `unavailable` means an RBAC round settles only on its declared role premise (no silent
- * empty-ledger fallback).
+ * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses and the complete
+ * same-origin transcript; `unavailable` means no ledger backs the round (no silent empty-ledger fallback).
  */
 export type ProveRoleWitnessPort =
   | {
       readonly kind: 'bound'
       readonly witnesses: ProveRoleWitnesses
-      readonly aliveProbeTarget: (credKey: string, origin: string) => string | null
+      /** The live target's denials, for a round on its own fork: they only veto a role order (none on the live target). */
+      readonly vetoWitnesses: ProveRoleWitnesses
       readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
       /** n14 ledger order of a witness exchange the ledger minted (`null` for any other object: unstamped). */
       readonly dispatchOrderOf: (exchange: RecordedRequestExchange) => WitnessDispatchOrder | null
-      /** What the run's witness reads over this ledger already spent (one record per opened port). */
-      readonly attempts: RoleWitnessAttempts
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -159,23 +170,19 @@ export interface ProveForkRoleWitnesses {
 
 /**
  * The role-denial ledger of a proof round's own fork, opened before the round's first hop there. Denials of the live
- * target or of another fork are never credited to such a round; `unavailable`: it settles on its declared premise only.
+ * target or of another fork are never credited to such a round; the live target's still veto (`vetoWitnesses`).
  */
 export type ProveForkRoleWitnessPort =
   | { readonly kind: 'bound'; readonly open: (forkId: string) => ProveForkRoleWitnesses }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
- * No live role-denial ledger backs this host: an RBAC round settles only on its declared (persisted) role premise, and
- * without one the kernel's premise gap stays inconclusive (`premise_gap`), never a refutation.
+ * No live role-denial ledger backs this host: only declared roles order its personas.
  */
 export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnessPort = {
   kind: 'unavailable',
   reason: 'no_live_role_denial_ledger',
 }
-
-/** Response header carrying the fact-log exchange id a recording transport assigned to the hop. */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 type ProveSend = CodingProveHostOptions['send']
 
@@ -416,11 +423,6 @@ export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** Whether a fork's containers run now (the lab's `ForkVitality`, structurally). */
-export type ProveForkVitality =
-  | { readonly kind: 'alive' }
-  | { readonly kind: 'dead'; readonly container: string; readonly detail: string }
-
 /**
  * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the
  * strict-scope prove host never imports the lab runtime (`lab-fork-coordinator.ts` and its container launch graph).
@@ -429,11 +431,23 @@ export interface ProveForkUniverse {
   readonly forkId: string
   /** What the checkout that delivered THIS fork was served from (telemetry only). */
   readonly servedFrom: ForkServedFrom
+  /** How long the two checks of the hand-over that delivered THIS fork took; they overlap (telemetry only). */
+  readonly vitalityMs: number
+  readonly readmitMs: number
+  /** Where THIS fork's userspace randomness comes from: its own boot, or a template its sibling clones share. */
+  readonly entropy: CheckedOutForkEntropy
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
-  /** Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. */
+  /**
+   * Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. A VM clone keeps its
+   * sentinels in its guest (`guest_witness`), where no host dir leads.
+   */
   readonly fsSentinel:
     | { readonly kind: 'private_write_dir'; readonly hostDir: string }
+    | {
+        readonly kind: 'guest_witness'
+        readonly witness: Extract<ForkWitnessPort, { readonly kind: 'bound' }>
+      }
     | { readonly kind: 'not_armed' }
     | {
         readonly kind: 'not_carried'
@@ -444,25 +458,15 @@ export interface ProveForkUniverse {
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
-  /** Puts THIS fork's own databases back under its running app; `unbound` when nothing can (it then goes cold). */
-  readonly warmReset: WarmPodResetPort
-  /** Where THIS fork's app container can persist a write: a writable mount a reset may leave dirty ends its reuse. */
-  readonly writeSurface: ForkWriteSurface
-  /** Whether a round already dialed THIS fork: a proof round installs a {@link FreshForkUniverse} alone. */
-  readonly heap: PodHeapIsolation
-  /** Whether every container THIS fork runs on still runs; rejects when the engine gives no answer. */
-  isAlive(signal: AbortSignal): Promise<ProveForkVitality>
-  /**
-   * Offer THIS fork while it idles between two rounds: when a waiting checkout needs its memory, the lab calls `evict`
-   * and reaps the fork on `true` (its holder let go in that very call). The answered function takes the offer back.
-   */
-  markReclaimable(evict: () => boolean): () => void
+  /** Whose out-of-band callbacks are THIS fork's own (an explore round's sensors read it). */
+  readonly oobPeers: ForkOobPeers
+  /** Proof that no round dialed THIS fork: no fork ever serves a second one. */
+  readonly heap: AttestedCleanS0Heap
+  /** Stops and starts THIS fork's app in place, its databases kept (`kovo.coldRestart()`). */
+  readonly coldRestart: ForkColdRestartPort
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }
-
-/** A fork no round has dialed: the only one a checkout answers with, and the only one a proof round may run on. */
-export type FreshForkUniverse = ProveForkUniverse & { readonly heap: CleanS0Heap }
 
 /**
  * Every reason a lab refuses a fork (`LabForkUnavailableReason`, structurally). A reason only explains the refusal: that
@@ -477,18 +481,19 @@ export type ForkCheckoutPurpose = 'prove' | 'explore'
 interface ProveForkPort {
   /** The target's frozen `S_0` forkability; an `unsettled` reading proves nothing. */
   readonly forkability: ForkabilityResolver
-  fork(
+  /** `need` grades the fork that comes back, so a port or wrapper that ignores it must still serve that grade. */
+  fork<N extends ForkNeed>(
     signal: AbortSignal,
     purpose: ForkCheckoutPurpose,
-  ): Promise<
-    | { readonly kind: 'forked'; readonly fork: FreshForkUniverse }
-    /** `detail`: what the lab saw, verbatim and unredacted (`checkoutRefusalOf` masks it). */
-    | {
-        readonly kind: 'unavailable'
-        readonly reason: ProveForkRefusal
-        readonly detail?: string
-      }
-  >
+    need: N,
+  ): Promise<ForkCheckoutOutcome<N, ProveForkUniverse, ProveForkUnavailable>>
+}
+
+interface ProveForkUnavailable {
+  readonly kind: 'unavailable'
+  readonly reason: ProveForkRefusal
+  /** What the lab saw, verbatim and unredacted (`checkoutRefusalOf` masks it). */
+  readonly detail?: string
 }
 
 /**
@@ -500,7 +505,10 @@ interface ProveForkPort {
  * `fork_unavailable`; only an attested target ever takes twins or a guarded principal write live.
  */
 export type ProveForkUniversePort =
+  /** Forks of a target on a loopback address. */
   | { readonly kind: 'bound'; readonly port: ProveForkPort }
+  /** Copies of an installed lab, which answers under its own name on the lab's network. */
+  | { readonly kind: 'bound'; readonly copies: 'installed_lab'; readonly port: ProveForkPort }
   | {
       readonly kind: 'no_lab'
       readonly reason: string

@@ -179,9 +179,8 @@ describe('@kernel C60 request bodies decode from wire text (lossless)', () => {
     })
   const json = { id: 'rec_41', state: 'done' }
   const rb = entry('rb', 200, {
-    method: 'POST',
-    pathAndQuery: '/api/v1/records',
-    requestJson: { op: 'get', id: 'rec_41' },
+    method: 'GET',
+    pathAndQuery: '/api/v1/records?op=get&id=rec_41',
     body: JSON.stringify(json),
     json,
   })

@@ -2,7 +2,9 @@
  * Prove-host `protocol_state` `prerequisite_omission` arm shaping (`layer: verify`). A round records three sibling
  * runs (the kernel requires host order refusal < omission < control), each opened by its own `role:'freshState'` setup
  * and bracketed by `beforeRead` / `afterRead` readbacks: the control run carries the tagged `prerequisite` and
- * `terminal`, the omission run carries the tagged `omission` terminal, and the third run is the refusal run. The
+ * `terminal`, the omission run carries the tagged `omission` terminal, and the third run is the refusal run. A round that
+ * marked its arms with the primitives' own slots reads the same way: the marked `probe` is the omission terminal, and the
+ * `control` of the prerequisite's run is its terminal ({@link armOf}; an explicit tag always wins). The
  * refusal run's terminal is derived deterministically by `foldRequestKey` matching against the control run's recorded
  * request, never from a script's thunk return values. The ONE boundary this producer can build is the kernel's only
  * confirming one (`restricted_transition_premise`: a host-verified restricted-field premise binds the omission's sole
@@ -21,7 +23,10 @@ import { decodeOp } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { foldRequestKey } from '../../kernel/support/protocol-state-fresh-state.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { sourceAuthorityTwinPremise } from './prove-mass-assign-premise.ts'
+import {
+  sourceAuthorityTwinPremise,
+  type UnresolvedRestrictedPremise,
+} from './prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { freshStateOf, mutationCanariesOf } from './prove-protocol-race-settlement.ts'
 import {
@@ -39,10 +44,10 @@ type Token = { readonly id: string; readonly token: string }
 
 const RUN_FIX =
   'three sibling runs in order refusal < omission < control, each opened by its own freshState setup ' +
-  '(kovo.bind({ freshState: res })) and bracketed by beforeRead / afterRead GET readbacks: refusal = the control ' +
-  'terminal request with no prerequisite, omission = a DIFFERENT terminal request writing only ' +
-  'params.restrictedWritePath (kovo.bind({ omission })), control = the prerequisite then the terminal ' +
-  '(kovo.bind({ prerequisite }), kovo.bind({ terminal }))'
+  "(kovo.control('freshState', fn)) and bracketed by beforeRead / afterRead GET readbacks: refusal = the control " +
+  "terminal request with no prerequisite (kovo.control('terminal', fn)), omission = a DIFFERENT terminal request " +
+  'writing only params.restrictedWritePath (kovo.probe(fn, { observe })), control = the prerequisite then the terminal ' +
+  "(kovo.control('prerequisite', fn), kovo.control('terminal', fn))"
 
 const gap = (detail: string, reasonCode = 'missing_protocol_state_custody'): ShapeOutcome => ({
   gap: `prerequisite_omission ${detail}: ${RUN_FIX}`,
@@ -61,6 +66,12 @@ function runsOf(exchanges: readonly Ex[]): Run[] {
 }
 
 const tagged = (run: Run, role: string): Ex | undefined => run.xs.find(x => x.roleTag === role)
+/**
+ * A run's arm by its own `role`, else by the primitive slot that marks it when no run of the round holds `role`: a round
+ * never mixes the two spellings of one arm, so a second candidate is never picked over the named one.
+ */
+const armOf = (runs: readonly Run[], run: Run, role: string, slot: string): Ex | undefined =>
+  runs.some(r => tagged(r, role)) ? tagged(run, role) : tagged(run, slot)
 const after = (run: Run, ex: Ex | undefined, role: string): Ex | undefined =>
   ex ? run.xs.find(x => x.seq > ex.seq && x.roleTag === role) : undefined
 
@@ -92,8 +103,10 @@ export function shapePrerequisiteOmission(
   if (leafPath.length === 0)
     return malformed('leafPath', 'missing: name the readback leaf the restricted write moves')
   const runs = runsOf(state.exchanges)
-  const control = runs.find(r => tagged(r, 'prerequisite') && tagged(r, 'terminal'))
-  const omission = runs.find(r => r !== control && tagged(r, 'omission'))
+  const terminalOf = (r: Run) => armOf(runs, r, 'terminal', 'control')
+  const omissionOf = (r: Run) => armOf(runs, r, 'omission', 'probe')
+  const control = runs.find(r => tagged(r, 'prerequisite') && terminalOf(r))
+  const omission = runs.find(r => r !== control && omissionOf(r))
   const rest = runs.filter(r => r !== control && r !== omission)
   if (runs.length !== 3 || !control || !omission || rest.length !== 1)
     return gap(`needs exactly 3 runs (recorded ${runs.length})`)
@@ -113,9 +126,9 @@ export function shapePrerequisiteOmission(
       'race_fresh_state_unbound',
     )
   const key = (ex: Ex, run: Run) => foldRequestKey(timed(ex), null, tokens.get(run)!.token, H)
-  const cTerminal = tagged(control, 'terminal')!
+  const cTerminal = terminalOf(control)!
   const prereq = tagged(control, 'prerequisite')!
-  const oTerminal = tagged(omission, 'omission')!
+  const oTerminal = omissionOf(omission)!
   const want = key(cTerminal, control)
   const [rBefore] = reads(refusal)
   const rTerminal = refusal.xs.find(
@@ -171,7 +184,11 @@ function restrictedPremiseOf(
   core: ProveHostCore,
   state: RoundState,
   omission: Ex,
-): { boundary: RestrictedBoundary; evidence?: RecordedRoundExchange; premiseGap?: string } {
+): {
+  boundary: RestrictedBoundary
+  evidence?: RecordedRoundExchange
+  premiseGap?: UnresolvedRestrictedPremise
+} {
   const restrictedWritePath = pathArg(state, 'restrictedWritePath')
   const writer = personaInfoOf(core, omission.actorPersona)
   const sourced = sourceAuthorityTwinPremise({
@@ -199,6 +216,6 @@ function restrictedPremiseOf(
       restrictedFieldPremise: sourced.kind === 'unresolved' ? null : sourced.premise,
     },
     ...(sourced.kind === 'resolved' ? { evidence: sourced.evidence } : {}),
-    ...(sourced.kind === 'unresolved' ? { premiseGap: sourced.gap } : {}),
+    ...(sourced.kind === 'unresolved' ? { premiseGap: sourced } : {}),
   }
 }

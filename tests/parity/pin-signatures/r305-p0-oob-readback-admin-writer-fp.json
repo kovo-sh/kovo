@@ -1,0 +1,4 @@
+{
+  "id": "r305-p0-oob-readback-admin-writer-fp",
+  "signature": "oob_custody/causal_effect_unwitnessed:oob_internal_writer_privileged+causal_effect_unwitnessed:oob_internal_writer_unattested"
+}

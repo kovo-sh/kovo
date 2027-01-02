@@ -8,17 +8,21 @@ import { isDeepStrictEqual } from 'node:util'
 import ts from 'typescript-v6'
 import { isObjectScopedRequest } from '../src/server/kernel/invariants/oracle-invariants-2.ts'
 import {
-  isAccepted,
+  accepted,
   isSemanticRefusal,
   readPath,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { loadCorpusFiles, type CorpusFile } from './helpers/lateral-same-cwe-sweep.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SERVER = fileURLToPath(new URL('../src/server/', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -95,7 +99,7 @@ test('semantic refusal preserves the recorded outcome polarity used by serial ra
   }
   const structuredFailure = { ...exchange, responseJson: { ok: false } }
   assert.equal(isSemanticRefusal(structuredFailure), true)
-  assert.equal(isAccepted(structuredFailure), false)
+  assert.equal(accepted(structuredFailure, 'credit'), false)
 })
 
 type Exchange = CorpusFile['exchanges'][number]
@@ -148,19 +152,23 @@ function preExistingObjectScopes(fixture: CorpusFile): string[] {
   return scopes
 }
 
-test('object scope retains pre-existing object witnesses in the true-positive corpus', () => {
+/** The recorded vulnerable twin of a tenancy case, whichever tier now argues it. */
+const RECORDED_TWIN = /(^|-)tp(-(?!.*fp$)|$)/
+
+test('object scope retains pre-existing object witnesses in the vulnerable-twin corpus', () => {
   const scopes = [...corpus.values()]
-    .filter(fixture => fixture.side === 'tp' && fixture.expected.confirmed)
+    .filter(f => f.expected.confirmed || ('tenancyPin' in f && RECORDED_TWIN.test(f.id)))
     .flatMap(preExistingObjectScopes)
     .sort()
-  assert.deepEqual(scopes, [
+  // Retention, not equality: a new R3-05 corpus TP pin is discovered from the corpus without editing
+  // this list, while every witness pinned here must stay object scoped.
+  const PINNED_PREEXISTING_OBJECT_WITNESSES = [
     'aks-w1e-anon-refusal-shares-record-words-tp/entitled/prb',
     'bh80-authz-delete-unseen-reader-404-then-owner-404-tp/before/prb',
     'c10-tp-tenancy-classic-missing-guard-delete/before/prb',
     'c10-tp-tenancy-classic-missing-guard-write/before/prb',
     'cbind2c-disclosure-required-role-control-object-tp/ctl_admin/prb',
     'cross-tenant-bola-tp/entitled/prb',
-    'first-sight-create-veto-polarity-c3cf409102a7-tp/priv/prb',
     'objbind-csv-export-write-tp/before/prb',
     'objbind-html-table-query-pk-write-tp/before/prb',
     'objbind-prg-mount-scope-collection-show-read-tp/read1/prb',
@@ -178,7 +186,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-dj-bhw-s1-body-key-control-tp/entitled/prb',
     'r305-dj-bhw-s2-dbdiff-body-key-tp/entitled/prb',
     'r305-dj-rg-s1-guest-jar-deferred-login-tp/entitled/prb',
-    'r305-dj-sdr-s2-soft200-global-dominance-tp/priv/prb',
     'r305-ep-p03-owner-get-subcollection-listing-tp/entitled/prb',
     'r305-ep-probe-iso-m5-third-party-clean-twin-tp/entitled/prb',
     'r305-gen10-p1-anon-soft200-delete-state-refused-tp/before/prb',
@@ -189,6 +196,9 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-p0-own-tenant-grant-tp-versioned-route-path-recipient/entitled/prb',
     'r305-p0fv-bare-get-v1-sibling-empty-listing-tp/entitled/prb',
     'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp/ctl_b_before/prb',
+    'r305-qa-c60-63b26b0a8b-bl-cross-tenant-control-fp-091078f3a899-tp/before/prb',
+    'r305-qa-delete-public-read-exemption-72e14f63e8c8-tp/entitled/prb',
+    'r305-qa-write-held-tenancy-canary-tp/before/prb',
     'r305-r3k2-tp-own-team-teammate-add/entitled/prb',
     'r305-r4k1-db-row-write-tp/entitled/prb',
     'r305-r5k2-unauth-html-tp/readback/prb',
@@ -200,6 +210,8 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-sa-k1-prg-query-id-minted-token-read-tp/read2/prb',
     'r305-sanitized-subset-error-member-7108807f3bc1-tp/entitled/prb',
     'r305-tenancy-access-connection-mode-not-grant-tp/entitled/prb',
+    'r305-uniform-body-write-noisy-b5a5fb9fe092-tp/owner_read_0/hop2_prb',
+    'r305-uniform-body-write-noisy-b5a5fb9fe092-tp/owner_read_1/hop2_prb',
     'r305-vobm-a-inplace-seed-read-exact-tp/read1/prb',
     'r305-vobm-a-inplace-seed-read-exact-tp/read2/prb',
     'r305-vobm-a-mount-prefix-anchor-read-tp/read1/prb',
@@ -208,7 +220,6 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-wcc05settle-anchor-member-beside-error-tp/entitled/prb',
     'r305-wcc05settle-nested-shared-error-member-tp/entitled/prb',
     'r305-wcc06-partial-data-read-tp/entitled/prb',
-    'rbac-peer-veto-unrecorded-plane-b466473b3766-tp/priv/prb',
     'tenancy-anon-return-to-redirect-read-tp/read1/prb',
     'tenancy-anon-return-to-redirect-read-tp/read2/prb',
     'tenancy-prior-round-sibling-child-read-tp/setup/prb',
@@ -230,11 +241,20 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'wave2c-location-sibling-create-tp/read1/prb',
     'wave2c-location-sibling-create-tp/read2/prb',
     'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
-    'wru-k2b-rbac-global-dominance-opaque-roles-tp/priv/prb',
-    'wru-k2b-rbac-scoped-dominance-opaque-roles-tp/priv/prb',
-  ])
+  ]
+  const actual = new Set(scopes)
+  assert.deepEqual(
+    PINNED_PREEXISTING_OBJECT_WITNESSES.filter(scope => !actual.has(scope)),
+    [],
+    'pinned object witnesses missing from the corpus',
+  )
+  assert.deepEqual(
+    scopes.filter((scope, index) => scopes.indexOf(scope) !== index),
+    [],
+    'duplicate object witnesses',
+  )
 
-  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   assert.equal(
     isObjectScopedRequest(requestStep(exchangeOf(collection, 'prb'))),
     false,
@@ -319,7 +339,7 @@ interface TenancyReadPin {
 }
 
 /** Use the host order pinned by kernel-parity-pin for the recorded exchanges. */
-function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
+function recordedRead(fixture: CorpusFile, pin: TenancyReadPin): TenancyCanaryInput {
   assert.deepEqual(
     [...pin.hostOrder].sort(),
     fixture.exchanges.map(exchange => exchange.id).sort(),
@@ -374,7 +394,7 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     assert.equal(control.path, probe.path, `${fixture.id} denial path matches the probe`)
     assert.equal(control.method, probe.method, `${fixture.id} denial method matches the probe`)
   }
-  return evaluateTenancyCanary({
+  return {
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -394,11 +414,13 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     transcript: [...exchanges.values()].filter(
       exchange => exchange !== anchor && exchange !== probe && !priorRunGrants.includes(exchange),
     ),
-  })
+  }
 }
+const replayTenancyRead = (fixture: CorpusFile, pin: TenancyReadPin) =>
+  judgeRecordedTenancy(recordedRead(fixture, pin))
 
-test('collection tenancy confirmation cites the recorded third-tenant denial', () => {
-  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+test('collection tenancy confirmation cites the recorded third-tenant denial (now an open policy, Tier 2)', () => {
+  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   const result = replayTenancyRead(fixture, {
     anchor: 'entitled',
     canaryPath: ['name'],
@@ -406,19 +428,22 @@ test('collection tenancy confirmation cites the recorded third-tenant denial', (
     anonymous: 'denied',
     thirdTenant: 'third',
   })
-  assert.equal(result.confirmed, true, fixture.id)
-  assert.equal(result.evidence.controlExchangeId, 'third', `${fixture.id} denial citation`)
+  assert.equal(result.rejectedBy, 'effect_policy_open', fixture.id)
 })
 
-test('tenancy share and visibility clean twins veto every confirmation', () => {
+test('tenancy share and visibility clean twins veto every confirmation (now an open policy, Tier 2)', () => {
   const connection: TenancyReadPin = {
     anchor: 'entitled',
     canaryPath: ['secret'],
     hostOrder: ['entitled', 'ds', 'prb', 'denied'],
     anonymous: 'denied',
   }
-  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', true)
-  assert.equal(replayTenancyRead(privateRead, connection).confirmed, true, privateRead.id)
+  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', false)
+  assert.equal(
+    replayTenancyRead(privateRead, connection).rejectedBy,
+    'effect_policy_open',
+    privateRead.id,
+  )
 
   const cleanTwins = [
     ['r305-tenancy-bare-access-grant-value-fp', connection, 'intervening_share_or_grant'],
@@ -442,7 +467,7 @@ test('tenancy share and visibility clean twins veto every confirmation', () => {
         hostOrder: ['entitled', 'prb', 'denied'],
         anonymous: 'denied',
       },
-      'victim_anchor_public_or_shared',
+      null,
     ],
     [
       'r305-tenancy-visibility-public-enum-and-bool-read-fp',
@@ -452,12 +477,15 @@ test('tenancy share and visibility clean twins veto every confirmation', () => {
         hostOrder: ['setup', 'prb', 'anon_same_object'],
         anonymous: 'anon_same_object',
       },
-      'victim_anchor_public_or_shared',
+      null,
     ],
-  ] as const satisfies readonly (readonly [string, TenancyReadPin, string])[]
+  ] as const satisfies readonly (readonly [string, TenancyReadPin, string | null])[]
 
   for (const [id, pin, rejectedBy] of cleanTwins) {
-    const verdict = replayTenancyRead(parityCase(id, false), pin)
+    const input = recordedRead(parityCase(id, false), pin)
+    assert.equal(judgeRecordedTenancy(input).confirmed, false, id)
+    if (rejectedBy === null) continue
+    const verdict = judgeRecordedGrants(input)
     assert.deepEqual(
       { confirmed: verdict.confirmed, rejectedBy: verdict.rejectedBy },
       { confirmed: false, rejectedBy },

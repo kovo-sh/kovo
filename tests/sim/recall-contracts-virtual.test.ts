@@ -1,25 +1,26 @@
 /**
  * The recall contracts on the virtual clock. Their 64 seeds run in the `recall-contracts-virtual-shard-<k>.test.ts`
- * files, pinned complete here. Then each of six guards is taken out in memory, and exactly its contract trips.
+ * files, pinned complete here. Then each of five guards is taken out in memory, and exactly its contract trips. One
+ * process holds all five edits, each behind a switch: a guard's cell runs with every edit off, then with its own on.
  *
  * @recall-contracts-lane virtual
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { MessageChannel, Worker } from 'node:worker_threads'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
-import { runCell, SWARM } from './recall-contracts.ts'
-import { runCells } from './recall-contracts-cli.ts'
+import { SWARM } from './recall-contracts.ts'
+import { startCells, whilePlanted } from './recall-contracts-cli.ts'
 import { assertLaneCovered } from './recall-contracts-shards.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
 import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime } from './sim-runtime.ts'
-import { faultTripsOf, labEnv } from './sim-scan.ts'
+import { labEnv } from './sim-scan.ts'
 
 test('the shard files own every virtual seed', () => assertLaneCovered('virtual'))
 
@@ -28,7 +29,10 @@ interface Mutant {
   readonly contract: string
   readonly scenario: string
   readonly twin: TwinMode
-  readonly fault: Omit<LedgerFaultSpec, 'id'>
+  /** `replace` maps the source text of "this edit is on" to the edited source. */
+  readonly fault: Pick<LedgerFaultSpec, 'file' | 'find'> & {
+    readonly replace: (on: string) => string
+  }
 }
 
 const MUTANTS: Readonly<Record<string, Mutant>> = {
@@ -38,7 +42,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/verify/replay/kis-param-pair-seal.ts',
       find: 'const pair = sealedPair(segment, shield)',
-      replace: 'const pair: string | null = null',
+      replace: on => `const pair = ${on} ? null : sealedPair(segment, shield)`,
     },
   },
   'a stopped worker keeps its lead': {
@@ -46,8 +50,8 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     ...{ scenario: SWARM, twin: 'hardened' },
     fault: {
       file: 'src/server/engine/coding-swarm/board-lead-lifecycle.ts',
-      find: 'this.releaseWorkerClaims(e.workerId, e.seq, e.cause)',
-      replace: "this.releaseWorkerClaims('nobody', e.seq, e.cause)",
+      find: 'this.releaseWorkerClaims(e.workerId, e.seq)',
+      replace: on => `this.releaseWorkerClaims(${on} ? 'nobody' : e.workerId, e.seq)`,
     },
   },
   'a rewritten prompt head is sent as it is': {
@@ -56,7 +60,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/engine/live-turn-kv-prefix.ts',
       find: 'if (headHash !== state.hash) {',
-      replace: 'if (false) {',
+      replace: on => `if (!${on} && headHash !== state.hash) {`,
     },
   },
   'a fork is served at the live origin': {
@@ -65,16 +69,8 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'tests/sim/sim-engine-exec.ts',
       find: 'const origin = target.openFork(forkId, s0)',
-      replace: 'target.openFork(forkId, s0); const { origin } = target',
-    },
-  },
-  'a settled database-less stack is surveyed again': {
-    contract: 'runtime.lab_fork.standing_refusal_non_retry',
-    ...{ scenario: 'attach-no-lab-db', twin: 'hardened' },
-    fault: {
-      file: 'src/server/runtime/lab/lab-fork-adapter-attach.ts',
-      find: 'if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase(stack)',
-      replace: '',
+      replace: on =>
+        `const forked = target.openFork(forkId, s0); const origin = ${on} ? target.origin : forked`,
     },
   },
   'finish_scan is accepted over running workers': {
@@ -83,7 +79,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/engine/coding-swarm/root-orchestration.ts',
       find: 'const inFlight = spent ? null : this.childrenInFlight()',
-      replace: 'const inFlight = null as ChildrenInFlight | null',
+      replace: on => `const inFlight = spent || ${on} ? null : this.childrenInFlight()`,
     },
   },
 }
@@ -127,8 +123,27 @@ describe('sim:foreign_async names stray real timers only', () => {
     assert.throws(() => runtime.assertClean(), /sim:foreign_async.*Timeout=4 attributed=3/)
   })
 
+  test('a settle leaves the core to the worker thread it waits for', async () => {
+    const runtime = createSimRuntime(1)
+    const late = `const { workerData } = require('node:worker_threads')
+setTimeout(() => workerData.postMessage('done'), 200)`
+    const { port1, port2 } = new MessageChannel()
+    const worker = new Worker(late, { eval: true, workerData: port2, transferList: [port2] })
+    try {
+      await runtime.run(async () => void (await once(port1, 'message')))
+    } finally {
+      port1.close()
+      await worker.terminate()
+    }
+    runtime.assertClean()
+    const { busyTurns, settleRealMs } = runtime.stats()
+    assert.ok(busyTurns > 0, 'the settle saw the worker')
+    // Every turn but the first blocks for about 1 ms; a spinning settle takes hundreds a millisecond.
+    assert.ok(busyTurns <= 2 * settleRealMs, `${busyTurns} busy turns in ${settleRealMs} ms`)
+  })
+
   test('the lab `docker` takes a late statement before it fails, so no reaper polls it', async t => {
-    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-docker-'))
+    const dir = storeScratchDir('kovo-sim-docker-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const env = { ...process.env, ...labEnv(dir) }
     const host = { defer: (kill: () => Promise<void>) => t.after(kill) }
@@ -143,13 +158,30 @@ describe('sim:foreign_async names stray real timers only', () => {
 })
 
 describe('each guard taken out trips its own contract', () => {
-  for (const [name, { contract, scenario, twin, fault }] of Object.entries(MUTANTS))
-    test(`${name}: ${contract}`, async t => {
-      const intact = await runCell('virtual', { scenario, twin, seed: 1 })
+  const mutants = Object.entries(MUTANTS)
+  const runOf = ({ scenario, twin }: Mutant, fault: string | null) =>
+    ({ lane: 'virtual', scenario, twins: [twin], seeds: [1], fault }) as const
+  // Three guards are met by the same cell: intact, it runs once for all of them.
+  const intact = new Set<string>()
+  const intactRunOf = (m: Mutant) => {
+    const cell = `${m.scenario} ${m.twin}`
+    if (intact.has(cell)) return []
+    intact.add(cell)
+    return [runOf(m, null)]
+  }
+  const cells = startCells(
+    mutants.flatMap(([, m]) => [...intactRunOf(m), runOf(m, m.contract)]),
+    mutants.map(([, { contract: id, fault }]) => ({
+      ...{ ...fault, id, replace: fault.replace(whilePlanted(id)) },
+    })),
+  )
+  for (const [name, { contract, scenario, twin }] of mutants)
+    test(`${name}: ${contract}`, async () => {
+      const intact = await cells.cell({ scenario, twin, seed: 1 })
       assert.equal(intact.failure, null)
-      const planted = { id: contract, ...fault }
-      const [broken] = await runCells(t, { scenario, twins: [twin], seeds: [1], fault: planted })
-      assert.deepEqual(faultTripsOf(broken!.trips), [contract], broken!.failure ?? 'held')
-      assert.notEqual(broken!.failure, null)
+      const broken = await cells.cell({ scenario, twin, seed: 1 }, contract)
+      assert.deepEqual(broken.trips, [contract], broken.failure ?? 'held')
+      assert.notEqual(broken.failure, null)
+      if (name === mutants.at(-1)![0]) await cells.ended()
     })
 })

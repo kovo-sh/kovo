@@ -19,7 +19,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnExitSettled } from './exit-settled-spawn.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
-import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
+import { type CodeFreshness, CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 import { liveSafeKillDeps, safeKill } from './merge-infra-safe-kill.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
 import { childVerdict, exitStatus, type ChildExit } from './merge-infra-verdict.mts'
@@ -34,17 +34,17 @@ import {
   coalesceSingleTicket,
   coalesceWindowMs,
   drainRollingTrain,
-  queuePath,
-  readQueue,
-  trainPush,
   type CoalesceYield,
   type ConsumeCycleResult,
 } from './merge-train-queue.mjs'
+import { queuePath, readQueue } from './merge-train-queue-store.mts'
+import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
+import { trainPush } from './merge-train-git-facts.mts'
 
 export interface ConsumerOpts {
   repo: string
   base: string
-  remoteGate: string
+  remoteGate: TrainRemoteGate
   push: boolean | null
   json: boolean
   interval: number
@@ -60,11 +60,16 @@ export interface DaemonDeps {
   /** Standing-consumer liveness record (merge-train-standing-consumer.mts) held for the daemon's lifetime. */
   standingFile: string
   log: (msg: string) => void
-  /** Red-lock wake: one red-revert attempt (merge-train-red-revert.mts); true = the lock cleared, resume now.
+  /** Has merge-train code changed since this process loaded it? Read on every wake, a red lock included. */
+  codeFreshness: CodeFreshness
+  /** Every wake: re-open the ticket a landed red-revert still owes (merge-train-red-revert-ticket.mts `settleOwedReopen`). */
+  settleOwedReopen: () => boolean
+  /** Red-lock wake: one red-revert attempt, then the lock's owed proof (merge-train-red-revert.mts); true = resume now.
    *  `abortSignal` is the daemon's second-signal abort: it kills the attempt's merge-batch gate group. */
   onRedLock: (abortSignal: AbortSignal) => Promise<boolean>
   /** Red-lock wake, first: land the oldest emergency (main-red) ticket alone, waiving only the observed lock id
-   *  (merge-train-red-fix-forward.mts); `none` = no emergency ticket to land (the train idles on the lock). */
+   *  (merge-train-red-fix-forward.mts); a proof the lock owes runs before it (`reproved`);
+   *  `none` = no emergency ticket to land (the train idles on the lock). */
   onRedFixForward: (abortSignal: AbortSignal) => Promise<RedFixForwardAttempt>
   /** One merge-batch consume cycle (`runConsumeCycle` in production); its `abortSignal` is the second-signal abort. */
   runCycle: (opts: CycleOpts) => Promise<ConsumeCycleResult>
@@ -179,11 +184,7 @@ function watchQueueFile(file: string, onChange: () => void, log: (m: string) => 
  *  its own process group, so a second daemon signal kills it. */
 export async function runConsumeCycle(opts: CycleOpts): Promise<ConsumeCycleResult> {
   const args = [join(SELF_DIR, 'merge-train-queue.mjs'), 'consume', '--base', opts.base]
-  args.push(
-    '--remote-gate',
-    opts.remoteGate === 'local' ? 'off' : 'auto',
-    ...(opts.push ? ['--push'] : []),
-  )
+  args.push(...batchLandingArgs(opts))
   const r = await spawnGroup(process.execPath, args, { cwd: opts.repo, abort: opts.abortSignal })
   const ended = childVerdict(r.exit, 'merge-batch cycle', () => true) // killed / unspawnable: no summary
   if (ended.kind === 'inconclusive') return { code: r.code, error: ended.detail }
@@ -255,6 +256,11 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     log(`${why} — finishing the current cycle, then exiting (send again to abort it)`)
     wakeNow()
   }
+  const restartOnFreshCode = () => {
+    log('merge-train code changed since start — exiting for a restart on fresh code')
+    exitCode = CONSUMER_CODE_STALE_EXIT
+    stopping = true
+  }
   const onSignal = (sig: NodeJS.Signals) => {
     if (stopping) {
       log(`${sig} again — terminating in-flight merge-batch cycle`)
@@ -292,6 +298,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     file,
     lockPath: deps.lockPath,
     redLock: deps.redLock,
+    codeFreshness: deps.codeFreshness,
     stopped,
     coalesce: (y: CoalesceYield) => coalesceSingleTicket({ file, windowMs, stopped, ...y }),
     runCycle: async (o: typeof trainOpts) => {
@@ -332,10 +339,16 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     sweepTimer = setInterval(sweepIfReady, intervalMs)
     while (!stopping) {
       try {
+        // The daemon itself runs the red-lock landings and timers: replaced code never waits for a drain to notice.
+        if (deps.codeFreshness.check().stale) {
+          restartOnFreshCode()
+          break
+        }
         noteQueue()
+        deps.settleOwedReopen()
         if (existsSync(deps.redLock)) {
           const fixForward = await deps.onRedFixForward(abort.signal)
-          if (fixForward.kind === 'attempted' && !existsSync(deps.redLock)) continue // landed: resume
+          if (fixForward.kind !== 'none' && !existsSync(deps.redLock)) continue // landed / proven: resume
           if (fixForward.kind === 'none') log(`idle — ${deps.redLock} present; no merges attempted`)
           if (await deps.onRedLock(abort.signal)) continue
         } else if (claimableCount(file) > 0) {
@@ -345,11 +358,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
             : `merge-train: ${r.status} cycles=${r.cycles.length}`
           process.stdout.write(`${line}\n`)
           if (r.error) log(`cycle error: ${r.error}`)
-          if (r.status === 'CODE_STALE') {
-            log('merge-train code changed since start — exiting for a restart on fresh code')
-            exitCode = CONSUMER_CODE_STALE_EXIT
-            stopping = true
-          }
+          if (r.status === 'CODE_STALE') restartOnFreshCode()
         }
       } catch (err) {
         log(`cycle error: ${(err as Error).stack || (err as Error).message}`)

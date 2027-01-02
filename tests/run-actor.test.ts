@@ -1,53 +1,51 @@
 /**
- * Typed-code contracts for run-actor step reconciliation and settlement race classification:
- *  - a canceled worker that still owns a `running` investigation step is requeued from the step row's
- *    typed status, never from its free-form `outcome` prose;
+ * Typed-code contracts for run-actor worker reconciliation and settlement race classification:
+ *  - workers are reconciled from their typed status, never from their free-form `outcome` prose;
  *  - `classifyKnownSettlementRace` maps deleted-run races from structured SQLite result codes
  *    (`errcode` 787) and `RunNotFoundError`, never from English constraint text.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { classifyKnownSettlementRace } from '../src/server/run-disposers.ts'
 import * as facade from '../src/server/run-actor.ts'
 import type { Tier3ApprovalCoordinatorHost } from '../src/server/run-actor.ts'
+import { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
-function reconcileCanceledOwner(
-  outcome: string,
-): Array<{ id: string; patch: Record<string, unknown> }> {
-  const stepUpdates: Array<{ id: string; patch: Record<string, unknown> }> = []
-  const worker = { id: 'w-1', status: 'canceled', outcome }
-  const storage = {
-    workerList: () => [worker],
-    listChainSteps: () => [{ id: 's-1', status: 'running', assignedWorkerId: 'w-1' }],
-    updateChainStep: (id: string, patch: Record<string, unknown>) => {
-      stepUpdates.push({ id, patch })
-    },
-    refreshReadyChainSteps: () => {},
-  }
+/** A run with a canceled worker beside one that waits on no request. */
+function reconcileCanceledOwner(outcome: string) {
+  const { store } = realRunStore(after, { runs: ['run-1'] })
+  const row = { runId: 'run-1', goalRevision: 0, scopeRevision: 0, createdAt: 1 }
+  const worker = {
+    ...{ ...row, title: 't', objective: 'o' },
+    phase: 'investigation',
+    ...{ parentFactIds: [], sourceOrigins: [] },
+  } as const
+  insertWorker(store, { ...worker, id: 'w-1', sessionId: 's-w-1', status: 'canceled', outcome })
+  insertWorker(store, { ...worker, id: 'w-2', sessionId: 's-w-2', status: 'waiting_approval' })
   const host = {
-    storage,
-    active: new Map(),
+    storage: store,
+    active: new ActiveJobs(),
     scheduleWake: () => {},
   } as unknown as Tier3ApprovalCoordinatorHost
   const coordinator = new facade.RunTier3ApprovalCoordinator(host)
-  const run = { id: 'run-1', phase: 'investigation', goalRevision: 0 } as unknown as Parameters<
-    typeof coordinator.reconcileSettledApprovalWorkers
-  >[0]
-  coordinator.reconcileSettledApprovalWorkers(run)
-  return stepUpdates
+  coordinator.reconcileSettledApprovalWorkers(store.run('run-1'))
+  return { owner: store.worker('w-1').status, waiter: store.worker('w-2').status }
 }
 
-test('canceled worker owning a running step requeues regardless of outcome prose', () => {
+test('a canceled worker stays canceled and a stranded waiter is canceled, regardless of outcome prose', () => {
   for (const outcome of [
     'Canceled by operator.',
     'Tier 3 approval denied.',
     'Scope revoked.',
     '',
   ]) {
-    assert.deepEqual(reconcileCanceledOwner(outcome), [
-      { id: 's-1', patch: { status: 'ready', assignedWorkerId: null } },
-    ])
+    assert.deepEqual(reconcileCanceledOwner(outcome), {
+      owner: 'canceled',
+      waiter: 'canceled',
+    })
   }
 })
 

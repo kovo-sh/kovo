@@ -59,6 +59,7 @@ function harness(
     readonly barrier: OriginQuiesceBarrier
     readonly throttle: (req: RuntimeHttpRequest) => boolean
   } | null = null,
+  isCut: (req: RuntimeHttpRequest) => boolean = () => false,
 ) {
   const calls: SendCall[] = []
   const counters = new Map<string, number>()
@@ -71,6 +72,7 @@ function harness(
     send: async (persona, req, _signal, custody) => {
       if (wire && req.leaseToken !== undefined) wire.barrier.snapshotLease(req.leaseToken)
       if (wire?.throttle(req)) throw new BrokerThrottled(ORIGIN, 1, 'test cooldown')
+      if (isCut(req)) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
       const call: SendCall = { persona, req, custody, startedAt: ++clock, finishedAt: 0 }
       calls.push(call)
       // A slow answer: the next send must still wait for it.
@@ -196,6 +198,19 @@ describe('decoy-first chain value ablation', () => {
     )
     assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), 1)
     assert.deepEqual(appendChainHop(h.state, real), { step: 1, edges: 1 })
+  })
+
+  test('a decoy that gets no answer is counted, never recorded, and the real request still goes out', async () => {
+    const h = harness(null, req => req.url.includes('/redeem') && !req.url.includes(ISSUED))
+    const chain = await boundChain(h)
+    const real = await dispatchExchange(h.core, h.state, 'alice', { url: `/redeem?t=${chain}` })
+    assert.equal(real.status, 200)
+    assert.equal(h.counters.get('coding_prove.chain_ablation_not_sent.egress_refused'), 1)
+    assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), undefined)
+    assert.deepEqual(
+      h.state.exchanges.map(e => e.path),
+      ['/issue', '/redeem'],
+    )
   })
 
   test('an unauthenticated hop gets its decoy, recorded under the isolated chain_ablation ledger actor', async () => {

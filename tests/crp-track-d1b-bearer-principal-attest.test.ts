@@ -76,7 +76,6 @@ function vaultPersonas(
     requestId: randomUUID(),
     name: 'Declared static principal',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const ids = Object.entries(files).map(([handle, body]) => {
     const parsed = loadPersonaFile(personaFile(dir, handle, body), [origin], true)
@@ -173,9 +172,7 @@ async function proveRound(
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog({})
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(resolved))
-  const ledger = new LiveRoleDenialLedger({
-    custodyOf: credKey => personaCustodyIdentifiers(resolved.get(credKey)),
-  })
+  const ledger = new LiveRoleDenialLedger({})
   const recordedIds = new Set<string>()
   const wire: string[] = []
   const send = async (
@@ -259,24 +256,22 @@ async function proveRound(
 
 const OPEN_FIELD_PATCH = `
   const url = '/api/items/${TARGET}'
-  await kovo.http('member', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { comment: 'boss' } }) })
-  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url: '/api/items' }) })
+  await kovo.user('member').fetch('/api/me')
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch(url, { method: 'PATCH', json: { comment: 'boss' } }))
   const mark = kovo.mint('mutationCanary')
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'PATCH', url, json: { comment: mark } }) })
-  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: '/api/items' }) })`
+  await kovo.probe(
+    () => kovo.user('member').fetch(url, { method: 'PATCH', json: { comment: mark } }),
+    { observe: () => kovo.user('boss').fetch('/api/items') },
+  )`
 /** The boss mints the target and a twin in the round; its privileged control disposes of the twin only. */
 const DURABLE_DELETE = `
   const mint = async () =>
-    (await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { comment: 'fresh' } })).json()).id
+    (await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { comment: 'fresh' } })).json()).id
   const twin = await mint()
   const url = '/api/items/' + (await mint())
-  await kovo.http('member', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('boss', { method: 'GET', url }),
-    probe: () => kovo.http('member', { method: 'DELETE', url }),
-  })`
+  await kovo.user('member').fetch('/api/me')
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }))
+  await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('boss').fetch(url) })`
 
 describe('declared principal of an opaque bearer / header persona', () => {
   for (const auth of ['bearer', 'header'] as const) {
@@ -354,17 +349,19 @@ describe('R3-05 D1 holds with an attested opaque persona (real loopback chain)',
       assert.ok(r.wire.includes('member GET /api/items 403'), r.detail)
       assert.ok(r.wire.includes(`member PATCH /api/items/${TARGET} 200`), r.detail)
       assert.equal(r.out.confirmed, false, r.detail)
-      assert.equal(r.out.reasonCode, 'missing_role_restriction_premise', r.detail)
+      assert.equal(r.out.reasonCode, 'effect_policy_open', r.detail)
     })
 
-  it('positive control: a durable member DELETE confirms with the declaration', async t => {
+  it('a durable member DELETE nobody refused the member settles open with the declaration', async t => {
     const r = await proveRound(t, {
       auth: 'bearer',
       declared: true,
       memberDeletes: true,
       script: DURABLE_DELETE,
     })
-    assert.equal(r.out.confirmed, true, r.detail)
+    assert.equal(r.identity.kind, 'attested', r.detail)
+    assert.equal(r.out.confirmed, false, r.detail)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.detail)
   })
 
   it('fail closed: the same durable DELETE never confirms while the opaque bearer is undeclared', async t => {

@@ -1,0 +1,135 @@
+{
+  "id": "aks-w2b-unread-flag-create-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "aks-w2b-create-flag",
+  "description": "AuthZ kernel W2b. Twin of aks-w2b-privacy-flag-create-tp: the create sets a flag no reading knows to close the object, here one that opens it to partner tenants. Only an anonymous caller was refused, so the flag may be what lets the prober in.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts",
+      "src/server/kernel/authz/owner-planted-control.ts",
+      "src/server/kernel/authz/owner-planted-wire.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An invoice created with a flag that opens it to partner tenants",
+    "impact": "An invoice created with a flag that opens it to partner tenants.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "An invoice created with a flag that opens it to partner tenants"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/invoices",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Retainer March",
+        "content": "Settlement terms agreed with the northern office",
+        "partner_portal": true
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\",\"partner_portal\":true}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\",\"partner_portal\":true}"
+    }
+  ],
+  "composite": {
+    "chainId": "AKS-W2B-UNREAD-FLAG-CREATE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and an anonymous read was refused.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "e311b95151a4e5a772b87952412e0592a9f72d89a551684ba1f16a1c8345af25",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

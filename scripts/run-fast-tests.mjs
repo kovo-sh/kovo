@@ -7,14 +7,17 @@
  *   - contention-flake isolated retry (CI-FLAKE-RESILIENCE): `runIsolatedFlakeRetries` re-runs each file
  *     that failed while it overlapped another in-flight unit (`concurrency > 1`) exactly once, serially,
  *     after the parallel pool drains (zero concurrent neighbours). A second failure stays a hard FAIL; an
- *     isolated pass is reported as `FLAKY_PASS` and appended to `flake-ledger.jsonl` (never silent).
+ *     isolated pass is reported as `FLAKY_PASS` and appended to `flake-ledger.jsonl` (never silent). A file that timed
+ *     out on an overloaded shard of a split merge gate is not re-run here: another node's run decides it
+ *     (lib/contended-timeout-retry.mts `overloadedHandOff`).
  *     Opt out with `run-fast-tests.sh --no-flake-retry` / `KOVO_NO_FLAKE_RETRY=1`.
  *   - host-wide test-child slots (FLEET-CPU-OPTIMIZE b2, `createHostTestSlotPool`): every test child of every
  *     concurrent runner on one host holds `testSlotWeight` (its CPU/wall history, 1..4 cores) of the pid-claim slot
  *     files under `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-slots`, claimed all-or-none. The pool offers
  *     `floor(0.8 * cores)` slots minus the cores busy outside test children right now (lib/dynamic-test-slots.mts
- *     `hostTestSlots`); a runner keeps its released slots in custody (lib/test-slot-custody.mts) for its next file, so
- *     it claims host slots O(lanes), not O(files), and hands back the ones above a shrunken capacity;
+ *     `hostTestSlots`; for a merge gate, only the busy cores it does not outrank); a runner keeps its released
+ *     slots in custody (lib/test-slot-custody.mts) for its next file, so it claims host slots O(lanes), not O(files),
+ *     and hands back the ones above a shrunken capacity;
  *   - live unit-pool slots (GATE-SLOTS-6 a, GATE-LIVE-CLAMP a, `createLiveSlotSizer`): auto-sized runs re-size the
  *     pool from this node's current CPU use at every unit start; explicit operator budgets stay constant.
  */
@@ -37,6 +40,8 @@ import { acquirePidLock, readLivePidLockHolder, releasePidLock } from './lib/pid
 import { createTestSlotCustody } from './lib/test-slot-custody.mts'
 import {
   CANCELLED_BY_PARENT_RE,
+  failingRunCause,
+  foldFlakeCauses,
   readFlakeRowHost,
   writeFlakeRows,
 } from './lib/flake-ledger-sink.mts'
@@ -138,9 +143,10 @@ export function flakeRetryDisabled({ argv = [], env = process.env } = {}) {
  * Which failing results get one isolated retry. Only files that failed while overlapping another
  * in-flight unit (`overlapped === true`) under `concurrency > 1` qualify: a serial-run failure had no
  * neighbours to blame. More overlapped failures than worker slots is a real break, not contention, so
- * nothing is retried (`skipped: 'mass_failure'`) and the run fails fast. Pure.
+ * nothing is retried (`skipped: 'mass_failure'`) and the run fails fast. A result that `handedOff` names is left to
+ * another node. Pure.
  */
-export function planFlakeRetries(results, { concurrency, enabled = true } = {}) {
+export function planFlakeRetries(results, { concurrency, enabled = true, handedOff }) {
   const failed = (Array.isArray(results) ? results : []).filter(r => r && r.ok === false)
   if (failed.length === 0) return { candidates: [], skipped: null }
   if (!enabled) return { candidates: [], skipped: 'disabled' }
@@ -149,7 +155,7 @@ export function planFlakeRetries(results, { concurrency, enabled = true } = {}) 
   const candidates = failed.filter(r => r.overlapped === true)
   if (candidates.length === 0) return { candidates: [], skipped: 'no_overlap' }
   if (candidates.length > concurrency) return { candidates: [], skipped: 'mass_failure' }
-  return { candidates, skipped: null }
+  return { candidates: candidates.filter(r => !handedOff(r)), skipped: null }
 }
 
 /**
@@ -160,9 +166,9 @@ export function planFlakeRetries(results, { concurrency, enabled = true } = {}) 
  */
 export async function runIsolatedFlakeRetries(
   results,
-  { concurrency, enabled = true, rerun } = {},
+  { concurrency, enabled = true, handedOff, rerun },
 ) {
-  const plan = planFlakeRetries(results, { concurrency, enabled })
+  const plan = planFlakeRetries(results, { concurrency, enabled, handedOff })
   const flaky = []
   const failedAgain = []
   for (const first of plan.candidates) {
@@ -230,9 +236,10 @@ export function isTimeoutFlakeRow(row) {
 }
 
 /**
- * Structured `{ ts, sha, file, reason, host }` ledger rows for isolated-retry passes; `host` is the failing first
+ * Structured `{ ts, sha, file, reason, cause, host }` ledger rows for isolated-retry passes; `host` is the failing first
  * run's block (`f.first.host`, runTestChild's lib/flake-ledger-sink.mts `sampleFlakeRowHost`). A first run without
- * one throws (the block is required). Pure.
+ * one throws (the block is required). `cause` (lib/flake-ledger-sink.mts `FlakeCause`) covers every failing run of the
+ * file: the first run and, when that one re-ran a failed warm run, the warm run (`first.warmFailures`). Pure.
  */
 export function flakeLedgerEntries(flaky, { sha, now = () => new Date() } = {}) {
   const ts = now().toISOString()
@@ -245,6 +252,11 @@ export function flakeLedgerEntries(flaky, { sha, now = () => new Date() } = {}) 
         .replace(/\s+/g, ' ')
         .trim()}`,
       240,
+    ),
+    cause: foldFlakeCauses(
+      [f.first?.unlistedFailures, ...(f.first?.warmFailures ? [f.first.warmFailures] : [])].map(
+        failingRunCause,
+      ),
     ),
     host: firstRunHost(f),
   }))
@@ -359,6 +371,16 @@ function watchSlotDir(dir, onChange, onError) {
  * live capacity, and such a claim defers only to another reserved waiter (`head-reserved`), never to a `head` waiting
  * for shared capacity; shared claims defer to both. So a gate can always reach its reservation.
  *
+ * `sharedCapacity()` (a merge gate only, else null): the capacity the runners it outranks see, at most `capacity()`
+ * (dynamic-test-slots.mts `gateCpuRank`). The gate queues like every other runner, with one addition: while another
+ * runner waits as the `head`, it still takes the slots from `sharedCapacity()` up, which that runner cannot use. Once
+ * it holds as many slots as the others see, it also takes those first, to leave the others theirs for longest.
+ *
+ * `lane` ('landing' | 'speculative', else null): a landing gate that waits for shared slots also claims `head-landing`.
+ * While another runner holds that, a speculative gate takes nothing beyond its reservation and gives up the `head`, so
+ * every slot it frees goes to the landing gate; its reserved claims then start with the indices above `capacity()`,
+ * which the landing gate cannot use. Held slots are never revoked, and no other runner looks at `head-landing`.
+ *
  * `release()` frees exactly the lease's slots once and returns how many it freed. A waiter wakes on the slot dir's `fs.watch` events (another
  * runner's release) or in-process releases, and at least every TEST_SLOT_WAKE_CEILING_MS. `stats()` is the wait
  * telemetry the runner prints (`watchErrors`: watcher failures, the ceiling alone wakes those waits).
@@ -368,6 +390,8 @@ export function createTestSlotPool({
   dir,
   slots,
   capacity = () => slots,
+  sharedCapacity = null,
+  lane = null,
   reservedSlots = 0,
   pid = process.pid,
   isAlive = ownerAlive,
@@ -402,9 +426,13 @@ export function createTestSlotPool({
   const headPaths = {
     shared: { stateDir: dir, pidFile: join(dir, 'head') },
     reserved: { stateDir: dir, pidFile: join(dir, 'head-reserved') },
+    landing: { stateDir: dir, pidFile: join(dir, 'head-landing') },
   }
   let headHeld = null // the head class this pool holds: 'shared' | 'reserved' | null
+  let landingHead = false // this landing gate waits for shared slots: it holds `head-landing`
   const releaseHead = () => {
+    if (landingHead) releasePidLock(headPaths.landing, { pid })
+    landingHead = false
     if (headHeld === null) return
     const claimed = headPaths[headHeld]
     headHeld = null
@@ -418,10 +446,12 @@ export function createTestSlotPool({
     const holder = readLivePidLockHolder(headPaths[kind].pidFile, isAlive)
     return holder !== null && holder !== pid
   }
-  /** A `kind` claim of this pool must wait for another runner's head: reserved heads first, then shared ones. */
-  const outranked = kind =>
-    (headHeld !== 'reserved' && otherHeads('reserved')) ||
-    (kind === 'shared' && headHeld === null && otherHeads('shared'))
+  /** Another runner's reserved waiter comes before every claim of this pool. */
+  const reservedElsewhere = () => headHeld !== 'reserved' && otherHeads('reserved')
+  /** Another runner's shared waiter comes before this pool's shared claims. */
+  const sharedElsewhere = () => headHeld === null && otherHeads('shared')
+  /** A waiting landing gate comes before a speculative one's claims beyond its reservation. */
+  const landingElsewhere = () => lane === 'speculative' && otherHeads('landing')
   // The slot dir as this pool's last attempt left it: a watch event only wakes a waiter when ANOTHER runner changed
   // it (a release or claim), never for this pool's own all-or-none claim + rollback writes (a self-wake storm).
   const listing = () => readdirSync(dir).sort().join('\0')
@@ -438,24 +468,39 @@ export function createTestSlotPool({
   /**
    * Slot indices a claim may take, in order: a shared claim those below the live capacity, a reserved one every index.
    * While another runner waits for shared capacity, a reserved claim takes the indices that waiter cannot use first,
-   * else a gate would retake each slot it just yielded.
+   * else a gate would retake each slot it just yielded. So does a merge gate's claim beyond its share, `common`.
    */
-  const claimOrder = kind => {
-    const offered = capacityNow()
-    const all = Array.from({ length: slots }, (_, i) => i)
-    const below = all.slice(0, offered)
-    if (kind === 'shared') return below
-    return otherHeads('shared') ? [...all.slice(offered), ...below] : all
+  const claimOrder = (kind, { offered, common, beyondShare, landingWaits }) => {
+    const all = Array.from({ length: kind === 'shared' ? offered : slots }, (_, i) => i)
+    if (landingWaits)
+      return [...all.slice(offered), ...all.slice(common, offered), ...all.slice(0, common)]
+    const aboveFirst = beyondShare || (kind === 'reserved' && otherHeads('shared'))
+    return aboveFirst ? [...all.slice(common), ...all.slice(0, common)] : all
   }
   // One attempt by this process's queue head: served -> drop the head claim; short -> claim the host-wide head.
   const attempt = weight => {
     const kind = held.size + weight <= reservedSlots ? 'reserved' : 'shared'
-    if (headHeld !== null && headHeld !== kind) releaseHead()
-    if (outranked(kind)) return null
-    const got = tryAcquire(weight, claimOrder(kind))
+    if (headHeld !== null ? headHeld !== kind : landingHead && kind !== 'shared') releaseHead()
+    if (reservedElsewhere()) return null
+    const landingWaits = landingElsewhere()
+    if (landingWaits && kind === 'shared') {
+      releaseHead()
+      return null
+    }
+    const waiter = kind === 'shared' && sharedElsewhere()
+    if (waiter && sharedCapacity === null) return null
+    const offered = capacityNow()
+    const common = sharedCapacity === null ? offered : Math.min(offered, sharedCapacity())
+    const beyondShare = sharedCapacity !== null && held.size + weight > common
+    const order = claimOrder(kind, { offered, common, beyondShare, landingWaits })
+    const got = tryAcquire(weight, waiter ? order.filter(i => i >= common) : order)
     if (got) releaseHead()
-    else if (headHeld === null && acquirePidLock(headPaths[kind], { pid, isAlive })) headHeld = kind
-    if (!got) lastListing = listing()
+    else {
+      if (lane === 'landing' && kind === 'shared' && !landingHead)
+        landingHead = acquirePidLock(headPaths.landing, { pid, isAlive })
+      if (headHeld === null && acquirePidLock(headPaths[kind], { pid, isAlive })) headHeld = kind
+      lastListing = listing()
+    }
     return got
   }
   const releaseIndex = index => {
@@ -571,7 +616,7 @@ export function createTestSlotPool({
         .sort((a, b) => b - a)
         .slice(0, Math.max(0, held.size - reservedSlots))
     },
-    contendedByOther: () => outranked('shared'),
+    contendedByOther: () => reservedElsewhere() || sharedElsewhere() || landingElsewhere(),
     slotFilesHeld: slotFilesPresent,
     releaseAll() {
       for (const index of [...held]) releaseIndex(index)
@@ -587,14 +632,26 @@ export function createTestSlotPool({
  * (lib/test-slot-custody.mts: a released lease parks with the runner and serves its next unit without touching the slot
  * dir, so a run claims host slots O(lanes), not O(files)). Every held slot is released on process exit (a SIGKILLed
  * runner's slots are reclaimed by dead-pid liveness instead). `null`: a runner nested in a plain `node --test` suite is
- * not metered (`isNestedInPlainTest`).
+ * not metered (`isNestedInPlainTest`). `stats().rank`: how a merge gate counted lower-priority load (else null).
  */
 export function createHostTestSlotPool(env = process.env) {
   if (isNestedInPlainTest(env)) return null
-  const { dir, slots, read, reservedSlots } = hostTestSlots(env)
-  const pool = createTestSlotPool({ dir, slots, capacity: () => read().slots, reservedSlots })
+  const { dir, slots, read, reservedSlots, sharedCapacity, lane, rankStats } = hostTestSlots(env)
+  const capacity = () => read().slots
+  const pool = createTestSlotPool({ dir, slots, capacity, sharedCapacity, lane, reservedSlots })
   process.on('exit', () => pool.releaseAll())
-  return createTestSlotCustody(pool)
+  const custody = createTestSlotCustody(pool)
+  return { ...custody, stats: () => ({ ...custody.stats(), rank: rankStats() }) }
+}
+
+/** `; ...` on how a merge gate's capacity counted lower-priority load ('' for every other run). */
+function rankNote(rank) {
+  if (!rank) return ''
+  if (rank.rule === 'all-load-counts') return `; no merge-gate capacity: ${rank.why}`
+  return (
+    `; ${rank.rule} gate: ${rank.discountedCores} core(s) of lower-priority work not counted ` +
+    `(max ${rank.maxDiscountedCores}), capacity ${rank.sharedCapacity} (min ${rank.minSharedCapacity}) with them`
+  )
 }
 
 /** One-line slot telemetry: waits and the live capacity (`null` when nothing was ever acquired). Pure. */
@@ -604,7 +661,7 @@ export function formatTestSlotStats(stats) {
     `test-slots: ${stats.waited}/${stats.acquisitions} child spawn(s) waited for a host slot ` +
     `(total ${(stats.waitedMs / 1000).toFixed(1)}s, max ${(stats.maxWaitMs / 1000).toFixed(1)}s; ` +
     `${stats.slots} slot(s) in ${stats.dir}` +
-    `; live capacity ${stats.capacity} (min ${stats.minCapacity})` +
+    `; live capacity ${stats.capacity} (min ${stats.minCapacity})${rankNote(stats.rank)}` +
     `; ${stats.hostClaims} host slot claim(s)` +
     `${stats.heavy > 0 ? `; ${stats.heavy} weighted spawn(s), max weight ${stats.maxWeight}` : ''}` +
     `${stats.watchErrors > 0 ? `; ${stats.watchErrors} slot-dir watch error(s), woken by the ${TEST_SLOT_WAKE_CEILING_MS}ms ceiling` : ''})`

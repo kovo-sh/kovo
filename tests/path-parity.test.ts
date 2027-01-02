@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { newRun, type HttpMethod } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { RequestBroker, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { assertScaCaseUnconfirmable } from './helpers/unregistered-sca-pointer.ts'
@@ -74,6 +74,8 @@ import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-al
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
+import { crossAccountEnrollmentPinVerdict, hasCrossAccountEnrollmentPins, type CrossAccountEnrollmentPin } from './helpers/parity-surviving-evaluator-pin.ts'
+import { withRecordedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -183,9 +185,12 @@ interface ParityCase {
     causalEvalExec?: boolean
     /** Inline `fileBoundaryPins` judged by `evaluateFileBoundaryOracle`. */
     fileBoundary?: boolean
+    /** Inline `crossAccountEnrollmentPins` judged by `evaluateCrossAccountEnrollmentOracle`. */
+    crossAccountEnrollment?: boolean
   }
   causalEvalExecPins?: CausalEvalExecPin[]
   fileBoundaryPins?: FileBoundaryPin[]
+  crossAccountEnrollmentPins?: CrossAccountEnrollmentPin[]
   expected: { confirmed: boolean; rejectedByOneOf?: string[] }
   modernSaas?: {
     /** `sca_corroborated_cve` cases outlive their deleted evaluator as unregistered-pointer pins. */
@@ -248,6 +253,9 @@ interface ParityCase {
       delayMs: number
     }
     mintRedirectCanary?: boolean
+    /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted). */
+    hostMintedWebhookKey?: true
+    webhookKeyMintedAtOffsetMs?: number
     mintBooleanPair?: {
       baseValue: string
       param: string
@@ -884,6 +892,7 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
       Boolean(c.paths.agentScriptReceipt),
       hasCausalEvalExecPins(c),
       hasFileBoundaryPins(c),
+      hasCrossAccountEnrollmentPins(c),
     ].filter(Boolean).length
     assert.ok(
       activeCount >= 1,
@@ -1440,7 +1449,7 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
 
     const transcript: ReceiptTranscript = {
       runId,
-      entries,
+      entries: pr.hostMintedWebhookKey ? withRecordedWebhookKeys(entries, c, oracle, runId).entries : entries,
       oobEvents,
       browserTraces,
       ...(hostTimingChallenge ? { hostTimingChallenge } : {}),
@@ -1456,15 +1465,16 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
   }
 })
 
-test('path parity [self-describing pins]: causal eval/exec and file-boundary cases settle on their kernel oracles', () => {
+test('path parity [self-describing pins]: causal eval/exec, file-boundary and enrollment cases settle on their kernel oracles', () => {
   const cases = [
-    ...loadCorpus().filter(c => hasCausalEvalExecPins(c) || hasFileBoundaryPins(c)),
+    ...loadCorpus().filter(c => hasCausalEvalExecPins(c) || hasFileBoundaryPins(c) || hasCrossAccountEnrollmentPins(c)),
     ...causalEvalExecSampleCases(),
     ...fileBoundarySampleCases(),
   ]
   for (const c of cases) {
     if (hasCausalEvalExecPins(c)) assert.equal(causalEvalExecPinVerdict(c).confirmed, c.expected.confirmed, c.id)
     if (hasFileBoundaryPins(c)) assert.equal(fileBoundaryPinVerdict(c).confirmed, c.expected.confirmed, c.id)
+    if (hasCrossAccountEnrollmentPins(c)) assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.expected.confirmed, c.id)
   }
 })
 
@@ -1592,8 +1602,8 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
     store.close()
     rmSync(workDir, { recursive: true, force: true })
   })
-  const origin = 'http://parity-modern-saas.test:8080'
-  const project = store.createProject({ requestId: randomUUID(), name: 'parity-modern-saas', seeds: [origin], environment: 'local-lab' })
+  const origin = 'http://parity-modern-saas:8080'
+  const project = store.createProject({ requestId: randomUUID(), name: 'parity-modern-saas', seeds: [origin] })
   const created = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'modernSaas parity corpus', capabilityTier: 2 }),
   )
@@ -1668,7 +1678,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
         origin: res.origin, finalOrigin: res.finalOrigin, redirectOrigins: res.redirectOrigins,
         method: res.method, pathAndQuery: res.pathAndQuery, personaHandle: res.personaHandle ?? ex.persona ?? null,
         status: res.status, mediaType: res.mediaType, reqHeaders: res.reqHeaders, respHeaders: res.respHeaders,
-        body: res.body, durationMs: res.durationMs, secrets: [],
+        body: res.body, extent: res.bodyTruncated ? 'cut' : 'whole', durationMs: res.durationMs, secrets: [],
       })
       let respJson: unknown
       if (rawBody.trim().startsWith('{')) { try { respJson = JSON.parse(rawBody) } catch { /* ignore */ } }
@@ -1724,7 +1734,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
     // For cc-wire-xff-persona-swap-fp, prove BOTH H1 (null egressIp -> xff_invalid_egress_ip) AND C1 (valid egressIp -> xff_actor_mismatch) independently!
     if (c.id === 'cc-wire-xff-persona-swap-fp') {
       assert.equal(verdict.rejectedBy, 'xff_invalid_egress_ip')
-      const withValidEgress = await runModernSaasCase(c, '203.0.113.10')
+      const withValidEgress = await runModernSaasCase(c, '93.184.216.10')
       assert.equal(withValidEgress.verified, false)
       assert.equal(withValidEgress.rejectedBy, 'xff_actor_mismatch')
     }

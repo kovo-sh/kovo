@@ -10,9 +10,11 @@
  * fail-closed rejection. Never fabricated: the leaked-leaf digest is computed from the bytes the page script read.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { roundSessionBrokerHandle, type LoginUniverse } from '../../broker-session-isolation.ts'
 import type {
   CorsCrossOriginReadOutcome,
+  CrossSiteCookieSource,
   PersonaCorsReadTarget,
 } from '../../boundary/browser/cross-site-browser-session.ts'
 import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../kernel/index.ts'
@@ -52,6 +54,8 @@ export interface CorsBrowserWitnessInput {
   readonly anonControl: WitnessedWireExchange
   /** The copy of the target the arms ran on. */
   readonly universe: LoginUniverse
+  /** The session jar the arms rode. */
+  readonly cookieSource: CrossSiteCookieSource
   readonly signal: AbortSignal
 }
 
@@ -126,6 +130,7 @@ export async function produceCorsBrowserWitness(
     targetUrl: new URL(v.path, v.origin).href,
     method,
     universe: input.universe,
+    cookieSource: input.cookieSource,
     signal: input.signal,
   })
   switch (outcome.kind) {
@@ -162,6 +167,27 @@ export async function produceCorsBrowserWitness(
   }
 }
 
+/**
+ * The session jar a round's cross-site pages read their persona cookies through: the round's own, keyed as its
+ * `kovo.http` hops key it, or the persona's baseline jar when the round has no broker custody to name that key.
+ */
+export function roundCookieSourceOf(
+  core: Pick<ProveHostCore, 'originQuiesce'>,
+  state: Pick<RoundState, 'session' | 'caller'>,
+): CrossSiteCookieSource {
+  const port = core.originQuiesce
+  switch (port.kind) {
+    case 'bound': {
+      const session = roundSessionBrokerHandle(state.session)
+      return { kind: 'round_jar', session, assignmentId: port.assignmentOf(state.caller) }
+    }
+    case 'unavailable':
+      return { kind: 'persona_baseline' }
+    default:
+      return assertNever(port, 'ProveOriginQuiescePort')
+  }
+}
+
 /** The round's live browser binding (`unavailable` => no cross-origin read port). */
 function corsReadPortOf(core: Pick<ProveHostCore, 'browser'>): ProveCorsReadPort {
   return core.browser.kind === 'bound'
@@ -180,9 +206,9 @@ export type CorsReadWitness =
  * read. Any gap mints no witness, so the kernel keeps its fail-closed rejection when the settlement judges the round.
  */
 export async function corsReadWitnessOf(
-  core: Pick<ProveHostCore, 'browser' | 'onCounter'>,
-  state: Pick<RoundState, 'signal'>,
-  arms: Omit<CorsBrowserWitnessInput, 'signal' | 'universe'>,
+  core: Pick<ProveHostCore, 'browser' | 'onCounter' | 'originQuiesce'>,
+  state: Pick<RoundState, 'signal' | 'session' | 'caller'>,
+  arms: Omit<CorsBrowserWitnessInput, 'signal' | 'universe' | 'cookieSource'>,
   /** The arms' own copy of the target: the live one never holds what a forked round created. */
   universeOf: () => Promise<LoginUniverse>,
 ): Promise<CorsReadWitness> {
@@ -196,6 +222,7 @@ export async function corsReadWitnessOf(
   const produced = await produceCorsBrowserWitness(corsReadPortOf(core), {
     ...arms,
     universe: await universeOf(),
+    cookieSource: roundCookieSourceOf(core, state),
     signal: effectiveRoundSignal(state.signal),
   })
   if (produced.kind === 'none') {

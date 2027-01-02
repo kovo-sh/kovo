@@ -33,12 +33,16 @@
  *               it as a non-gating `drift` warning.
  *   G git     — `git --version` must be >= GIT_MIN_VERSION (2.48.0: relative worktree paths; an older git rejects
  *               `extensions.relativeWorktrees` and bounces worktree repair / the merge gate). Failure: GIT_BELOW_FLOOR.
+ *   I snapshot host (advisory) — `checkSnapshotHost` (`packages/cli/src/runtime/vm-artifacts.mjs`): /dev/kvm access and
+ *               the SHA-256 of the pinned QEMU, musl socat launcher and guest image. Reports `mode: kvm_snapshot` or a
+ *               `drift` with `mode: cold_docker_only` + typed reason; never gates (such a node still runs cold Docker).
+ *               A check that cannot read the artifacts: SNAPSHOT_HOST_UNVERIFIED.
+ *               `--require-kvm` gates it, for a node that must clone: anything but `pass` is SNAPSHOT_HOST_REQUIRED.
  *
- * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser]
+ * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] [--require-kvm]
  *          [--playwright-exec <path>] [--shared-check-dir <dir>]
- *        node scripts/preflight-node-capabilities.ts --print-headless-shell-dir | --print-git-min
+ *        node scripts/preflight-node-capabilities.ts --print-headless-shell-dir
  *   --print-headless-shell-dir  Print the pinned `chromium_headless_shell-<rev>` dir name (sync-warm-farm parity).
- *   --print-git-min             Print GIT_MIN_VERSION (pool-join.sh parity: one floor for both preflights).
  * Env:   KOVO_WORKER_IMAGE (default kovo-worker:v4), KOVO_TMPDIR (probe scratch root, default ~/.cache/kovo/tmp),
  *        PLAYWRIGHT_BROWSERS_PATH (browser cache, default ~/.cache/ms-playwright).
  * Exit:  0 every enabled check passed, 1 any check failed, 2 usage error.
@@ -66,6 +70,8 @@ import { homedir } from 'node:os'
 import type { AddressInfo } from 'node:net'
 import type { Browser } from 'playwright-core'
 import { dirname, join, relative, resolve } from 'node:path'
+import * as fsPromises from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -76,6 +82,7 @@ import {
   spillOversizedOutput,
   type SpillScratch,
 } from '../src/server/engine/coding-swarm/spill-output.ts'
+import type { VmArch } from '../src/server/runtime/lab/sandbox-rule-vm.ts'
 import { resolveWorkerSharedGid } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 import {
   ensureWorkerReadablePath,
@@ -85,6 +92,9 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { GIT_MIN_VERSION } from './lib/git-floor.mts'
+import { guestImageGaps } from './lib/guest-image-gaps.mts'
+import type { SnapshotGap } from './lib/guest-image-gaps.mts'
 import { checkNodePin, hostPinVerdict, processRuntime } from './lib/node-runtime-pin.mts'
 
 const SCHEMA = 'kovo.preflight-node-capabilities/v1'
@@ -96,19 +106,17 @@ const WORKER_UID = 10001
 const BROWSER_OK_TEXT = 'kovo-preflight-ok'
 const BROWSER_DEADLINE_MS = 8_000
 const DOCKER_DEADLINE_MS = 30_000
-/** Relative worktree paths (`extensions.relativeWorktrees`) landed in git 2.48; older git refuses such repos. */
-const GIT_MIN_VERSION = '2.48.0'
 const GIT_DEADLINE_MS = 10_000
 const USAGE =
-  'usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] ' +
-  '[--playwright-exec <path>] [--shared-check-dir <dir>] | --print-headless-shell-dir | --print-git-min'
+  'usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] [--require-kvm] ' +
+  '[--playwright-exec <path>] [--shared-check-dir <dir>] | --print-headless-shell-dir'
 
 interface Options {
   json: boolean
   docker: boolean
   browser: boolean
+  requireKvm: boolean
   printHeadlessShellDir: boolean
-  printGitMin: boolean
   playwrightExec: string | null
   sharedCheckDir: string | null
 }
@@ -123,6 +131,8 @@ type FailCode =
   | 'GIT_BELOW_FLOOR'
   | 'NODE_RUNTIME_MISMATCH'
   | 'NODE_RUNTIME_PIN_MISSING'
+  | 'SNAPSHOT_HOST_UNVERIFIED'
+  | 'SNAPSHOT_HOST_REQUIRED'
 type Check =
   | ({ readonly status: 'pass' } & Readonly<Record<string, unknown>>)
   | ({ readonly status: 'fail'; readonly code: FailCode; readonly detail: string } & Readonly<
@@ -141,6 +151,7 @@ type CheckName =
   | 'git'
   | 'workerDeps'
   | 'rootDeps'
+  | 'snapshotHost'
 interface Ctx extends Options {
   readonly tmpRoot: string
   readonly image: string
@@ -163,8 +174,8 @@ function parseArgs(argv: readonly string[]): Options {
     json: false,
     docker: true,
     browser: true,
+    requireKvm: false,
     printHeadlessShellDir: false,
-    printGitMin: false,
     playwrightExec: null,
     sharedCheckDir: null,
   }
@@ -178,8 +189,8 @@ function parseArgs(argv: readonly string[]): Options {
     if (a === '--json') opts.json = true
     else if (a === '--no-docker') opts.docker = false
     else if (a === '--no-browser') opts.browser = false
+    else if (a === '--require-kvm') opts.requireKvm = true
     else if (a === '--print-headless-shell-dir') opts.printHeadlessShellDir = true
-    else if (a === '--print-git-min') opts.printGitMin = true
     else if (a === '--playwright-exec') opts.playwrightExec = value(i++, a)
     else if (a === '--shared-check-dir') opts.sharedCheckDir = resolve(value(i++, a))
     else throw new Error(`unknown argument: ${a}`)
@@ -555,6 +566,66 @@ async function checkRootDeps(): Promise<Check> {
   }
 }
 
+/** The `packages/cli` surface used here (plain JS outside this project's `tsc` scope). */
+type SnapshotHostReadiness =
+  | { readonly kind: 'kvm_snapshot'; readonly host: { readonly arch: VmArch } }
+  | {
+      readonly kind: 'cold_docker_only'
+      readonly reason: string
+      readonly gaps: readonly SnapshotGap[]
+    }
+interface VmArtifactsModule {
+  checkSnapshotHost(
+    ctx: { readonly fs: typeof fsPromises },
+    opts: { readonly kovoHome: string },
+  ): Promise<SnapshotHostReadiness>
+}
+
+/** Advisory: can this node fork KVM snapshots from the pinned artifacts, or only start cold Docker containers? */
+async function checkSnapshotHostReadiness(): Promise<Check> {
+  const rel = join('packages', 'cli', 'src', 'runtime', 'vm-artifacts.mjs')
+  const path = join(CHECKOUT_ROOT, rel)
+  if (!existsSync(path)) return skipped(`${rel} absent in this checkout`)
+  const vm = (await import(pathToFileURL(path).href)) as VmArtifactsModule
+  const kovoHome = join(homedir(), '.kovo')
+  const r = await vm.checkSnapshotHost({ fs: fsPromises }, { kovoHome })
+  switch (r.kind) {
+    case 'kvm_snapshot': {
+      const gaps = await guestImageGaps(kovoHome, r.host.arch)
+      const [gap] = gaps
+      if (gap === undefined) return pass({ mode: r.kind })
+      return { status: 'drift', mode: 'cold_docker_only', ...gap, gaps }
+    }
+    case 'cold_docker_only':
+      return {
+        status: 'drift',
+        mode: r.kind,
+        reason: r.reason,
+        detail:
+          `${r.kind}: ${r.gaps.map(g => `${g.reason} (${g.detail})`).join(', ')}; ` +
+          'remediation: bash scripts/pool-join.sh --unpack-snapshot-host (bundle), kvm group membership (/dev/kvm)',
+        gaps: r.gaps,
+      }
+    default:
+      return r satisfies never
+  }
+}
+
+/** `check` on a node that must clone: no advisory drift or skip stands in for a cloning host. */
+function requiredSnapshotHost(check: Check): Check {
+  switch (check.status) {
+    case 'pass':
+    case 'fail':
+      return check
+    case 'drift':
+      return fail('SNAPSHOT_HOST_REQUIRED', check.detail, { reason: check.reason })
+    case 'skipped':
+      return fail('SNAPSHOT_HOST_REQUIRED', check.reason)
+    default:
+      return check satisfies never
+  }
+}
+
 /** A check that throws fails closed under its own code (never an uncaught crash, never a silent pass). */
 const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   shared: 'SHARED_MOUNT_UNREADABLE',
@@ -565,6 +636,7 @@ const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   git: 'GIT_BELOW_FLOOR',
   workerDeps: 'WORKER_DEPS_MISSING',
   rootDeps: 'ROOT_DEPS_UNVERIFIED',
+  snapshotHost: 'SNAPSHOT_HOST_UNVERIFIED',
 }
 async function guarded(name: CheckName, fn: () => Check | Promise<Check>): Promise<Check> {
   try {
@@ -584,10 +656,6 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (opts.printHeadlessShellDir) {
     process.stdout.write(`${headlessShellDirName()}\n`)
-    return 0
-  }
-  if (opts.printGitMin) {
-    process.stdout.write(`${GIT_MIN_VERSION}\n`)
     return 0
   }
   const started = Date.now()
@@ -632,6 +700,8 @@ async function main(argv: readonly string[]): Promise<number> {
   checks.git = await guarded('git', checkGit)
   checks.workerDeps = await guarded('workerDeps', checkWorkerDeps)
   checks.rootDeps = await guarded('rootDeps', checkRootDeps)
+  const snapshotHost = await guarded('snapshotHost', checkSnapshotHostReadiness)
+  checks.snapshotHost = opts.requireKvm ? requiredSnapshotHost(snapshotHost) : snapshotHost
   const codes = Object.values(checks).flatMap(c => (c.status === 'fail' ? [c.code] : []))
   const ok = codes.length === 0
   const report = {

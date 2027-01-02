@@ -45,13 +45,14 @@ Tag conventions:
 | -------------------------------------------------- | ------------------------------------------------------------------------- |
 | Approved release (`release.yml`, `vX.Y.Z`)         | `vX.Y.Z`, `X.Y`, `latest` (non-prerelease, unless `publish_latest=false`) |
 | Approved prerelease (`release.yml`, `vX.Y.Z-rc.1`) | `vX.Y.Z-rc.1`                                                             |
-| Push to `main`                                     | `edge`, `sha-<7-char>`                                                    |
+| Push to `main`                                     | `edge`, `sha-<commit>`, `sha-<7-char>`                                    |
 
 ## `docker-socket-proxy` security model
 
 `kovo` never mounts `/var/run/docker.sock` directly. Instead:
 
 - `docker-proxy` mounts `/var/run/docker.sock:ro` on an `internal: true` Docker network (`docker_socket_net`) with `EXEC=0`, `BUILD=0`, `VOLUMES=0`, `NETWORKS=0`, `SECRETS=0`, `SWARM=0`, and `SYSTEM=0`.
+- `docker-proxy` alone runs with `label=disable`: where Docker has its SELinux support on, SELinux refuses the socket to a labelled container. Engines without SELinux ignore the option.
 - `kovo` connects via `DOCKER_HOST=tcp://docker-proxy:2375` to inspect/pull `kovo-worker` and create/start/stop/remove ephemeral worker containers.
 - Each sibling worker runs with `--network none`, `--read-only`, `--user 10001:10001`, `--cap-drop ALL`, and `--security-opt no-new-privileges`.
 
@@ -134,7 +135,7 @@ newgrp docker -c 'bash scripts/docker-prod-smoke.sh --kovo-image kovo:local --wo
 
 ## Releasing a versioned tag (human-approved)
 
-Versioned releases are triggered via [`.github/workflows/release.yml`](../.github/workflows/release.yml) and gated by the GitHub **`release`** Protected Environment (`RELEASE_APP_ID` + `RELEASE_APP_PRIVATE_KEY` environment secrets) plus a `v*` Tag Ruleset (`Restrict creations`, `Restrict updates`, `Restrict deletions`, bypassed only by the release GitHub App). Direct `git push origin v*` tag pushes are blocked and cannot publish versioned container images.
+Versioned releases are triggered via [`.github/workflows/release.yml`](../.github/workflows/release.yml) and gated by a protected GitHub Environment (**`release-candidate`** or **`release`**, see [Set up the approval environments](#set-up-the-approval-environments)) plus a `v*` Tag Ruleset (`Restrict creations`, `Restrict updates`, `Restrict deletions`, bypassed only by the release GitHub App). Direct `git push origin v*` tag pushes are blocked and cannot publish versioned container images.
 
 1. Kick off the release workflow from the GitHub Actions UI (**Release Kovo → Run workflow**) or via CLI:
 
@@ -144,6 +145,30 @@ Versioned releases are triggered via [`.github/workflows/release.yml`](../.githu
    gh workflow run release.yml -f version=v0.8.0-rc.1 -f ref=main -f publish_latest=false
    ```
 
-2. The **`prepare`** job validates the semver string, confirms the commit is on `main`, checks that `Verify Kovo` passed on that exact SHA, ensures the tag does not already exist, and posts a release preview in the workflow summary.
-3. The **`approve-and-tag`** job pauses on the `release` environment until a required reviewer clicks **Review deployments → Approve and deploy**, then mints a short-lived `contents: write` token from the release GitHub App and pushes the annotated `vX.Y.Z` tag.
+2. The **`prepare`** job validates the semver string, confirms the commit is on `main` or on a `release/v*` branch, checks that `Verify Kovo` passed on that exact SHA, ensures the tag does not already exist, and posts a release preview in the workflow summary.
+3. The **`approve-and-tag`** job pauses until a required reviewer of its environment (`release-candidate` for a prerelease such as `v0.8.0-rc.1`, `release` for everything else) clicks **Review deployments → Approve and deploy**, then mints a short-lived `contents: write` token from the release GitHub App and pushes the annotated `vX.Y.Z` tag.
 4. Once tagged, **`publish-containers`** builds and publishes multi-arch `kovo` and `kovo-worker` images with SBOMs and provenance attestations, and **`publish-release`** creates the GitHub Release with the published manifest digests.
+
+### Set up the approval environments
+
+| Release                                                   | Waits in            |
+| --------------------------------------------------------- | ------------------- |
+| Prerelease, for example `v0.8.0-rc.1`                     | `release-candidate` |
+| Final version, for example `v0.8.0`                       | `release`           |
+| Final version promoted from a prerelease (`promote_from`) | `release`           |
+| Prerelease status empty or unknown                        | `release`           |
+
+Do this once for each of the two environments, before the first release that uses it, under **Settings → Environments**:
+
+1. Create the environment with the exact name `release-candidate` or `release`. If a run names an environment that does not exist, GitHub creates it without any protection.
+2. Turn on **Required reviewers** and add that environment's own reviewers. The two lists are independent.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags** and allow only `main`, the branch the release workflow is started from.
+4. Only then add the environment secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` of the release GitHub App. Both environments need the same two secrets with the same values. Do not store them as repository secrets, where any workflow could read them without approval.
+
+Neither environment inherits reviewers, rules or secrets from the other. If a secret is missing, **`approve-and-tag`** fails before it creates the tag and names the environment to fix.
+
+### Release from a branch, and rehearse
+
+To ship fixes without everything else on `main`, push a `release/v*` branch (for example `release/v0.8`), wait for `Verify Kovo` to pass on its tip, and run the same workflow from `main` with `-f ref=release/v0.8`. Add `-f publish_latest=false` when a newer version is already out, so `:latest` does not move back. Before asking for approval, check the open review findings that affect that commit: `node scripts/check-post-merge-review.mts --fail-on-open --commit <sha>`.
+
+[`.github/workflows/release-rehearsal.yml`](../.github/workflows/release-rehearsal.yml) runs the same checks every day on the newest `main` commit that is green on `Verify Kovo` and `Candidate Container Smoke`, on amd64 and arm64, and publishes nothing. To rehearse a specific commit: `gh workflow run release-rehearsal.yml -f ref=<sha>`. It cannot tell whether npm accepts the publish, because npm ties that trust to `release.yml`.

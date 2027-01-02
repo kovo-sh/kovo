@@ -1,0 +1,4 @@
+{
+  "id": "r305-a1830-k2-state-machine-prg",
+  "signature": "surviving_evaluator/auth_state_machine:baseline_already_authorized+readback_not_ok+readback_not_read+readback_persistence_unwitnessed"
+}

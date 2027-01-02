@@ -5,7 +5,7 @@
   "description": "EXP-B4 R3-05 independent-review rejecting FP (intra_tenant_rbac_bfla): an operator-declared read rule never turns a public or lower-role-served read into a BFLA. A host-bound declared_policy premise over a route the anonymous control (or an explicit lower-role control) is served must reject, and a rule must bind the probe's own route (no query-smuggled path, no parent-only globstar, no write rule on a read). b4Pins carry the oracle-level FP variants plus the confirming twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

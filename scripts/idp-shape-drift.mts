@@ -9,7 +9,9 @@
  * What the vendor offers beyond the fake is reported and passes. `--mirror` reads `https://<host>/<path>` from
  * `<base url>/<host>/<path>` instead of the vendor.
  *
- * It needs the network, so only `.github/workflows/idp-shape-drift.yml` (weekly, and from release.yml) runs it.
+ * It needs the network, so no merge gate runs it. The weekly timer in `scripts/host-control-plane.json` runs it on a pool
+ * node (it needs npm packages) and `scripts/regular-look.mts` files what it finds as a backlog item;
+ * `.github/workflows/idp-shape-drift.yml` runs it before a release and by hand.
  */
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { z } from 'zod'
@@ -124,7 +126,13 @@ function fakeDocuments(): (url: string) => unknown {
       claimNames: { roles: 'roles', groups: 'groups' },
     },
     null,
-    { primary, grantBudgetBytes: 1, nowMs: Date.now },
+    {
+      primary,
+      grantBudgetBytes: 1,
+      nowMs: Date.now,
+      log: () => undefined,
+      sendMail: () => undefined,
+    },
   )
   return url => {
     const { hostname, pathname } = new URL(url)

@@ -4,7 +4,6 @@ import { describe, test } from 'node:test'
 import { decodeOperationIntent, OperationLedger, operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import type { OperationIntent } from '../src/server/boundary/ledger/operation-ledger.ts'
 import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -93,6 +92,7 @@ function makeSite(opts: {
     pageOrigin: APP,
     persona: opts.persona,
     brokerScope: { runId: opts.runId },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [{ value: SECRET, placeholder: '[redacted:secret]' }],
@@ -297,6 +297,22 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.deepEqual(broker.sessionEndRoutes(runId, site.grant), [])
   })
 
+  test('readOnlyPrivileged WireTap: a malformed % never hides an encoded destructive verb; a harmless one still reads', async () => {
+    const runId = `run-${randomUUID()}`
+    const { broker, calls } = wireBroker()
+    const readOnlyPrivileged = { primaryHref: `${APP}/home` }
+    const { site } = makeSite({ runId, broker, tier: 2, persona: 'admin', readOnlyPrivileged })
+    const hidden = ['/api/%64elete', '/api/%64elete?x=%ZZ', '/api/%64elete/%zz', '/api/%ff%64elete', '/api/items?action=%64estroy&q=100%']
+    for (const path of hidden) {
+      assert.equal((await tap(site, { url: `${APP}${path}` })).aborted, 'blockedbyclient', path)
+    }
+    assert.deepEqual(calls, [])
+    for (const path of ['/api/items?q=100%', '/api/caf%C3%A9?q=%ff']) {
+      assert.equal((await tap(site, { url: `${APP}${path}` })).fulfilled?.status, 200, path)
+    }
+    assert.equal(calls.length, 2)
+  })
+
   test('byte-bounded ledger reports ledger_truncated telemetry and is disposed with its run', () => {
     const intent: OperationIntent = { origin: API, method: 'GET', routeTemplate: '/a', opKey: 'GET /a', transport: 'rest', isReadOperation: true, bodyShape: [], headerNames: [] }
     const sent = { persona: null, stateId: '0', disposition: 'sent', delivery: 'fulfilled', source: 'wire' } as const
@@ -343,7 +359,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
       close: async () => undefined,
     }
     const { broker, calls } = wireBroker()
-    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser as unknown as PlaywrightBrowserLike })
+    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser })
     t.after(() => scoped.close())
     const grant = { canRead: (o: string) => o === APP || o === API, audit: () => undefined, allowLocalLab: false, tier: 1 } as unknown as Grant
     const runId = `run-${randomUUID()}`

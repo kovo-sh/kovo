@@ -5,7 +5,7 @@
   "description": "R3-05 independent review of C60-1FILE-RBAC-TWIN (rejecting FP, intra_tenant_rbac_bfla). A disposable twin is attested only when every exchange that may name its id is sealed and surely after the fresh mint, and no non-denied fixture mutation may lie in the mint..consume window. Here an admin ownership-transfer PATCH of the twin never received a response (no status: the sealed EvidenceView never admits it), so it may have taken effect before the privileged DELETE and the control never proves the admin performs the probed operation on an untouched fixture. Pre-C60 the touched window compared completion seq only and a response-less mutation sequenced after the consuming DELETE left the twin attested (confirmed); the sealed host order never places an unsealed arm after the mint. The corpus rows carry neither host stamps nor response-less rows, so the top-level transcript records the transfer as landed after the DELETE; c60ReviewPins pin the response-less after-consume, in-window and stamped in-window variants plus a landed transfer with a malformed (unstamped) host stamp in a stamped transcript (all disposable_twin_unattested), and a TP whose transfer surely follows the completed DELETE; run by tests/kernel-c60-rbac-twin-ev.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

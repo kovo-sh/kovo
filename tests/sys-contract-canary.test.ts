@@ -17,6 +17,7 @@
  *        symlink refusal.
  *   5. R4-H-3 / R3-08 security-primitive production reachability, pinned to the live coding-prove path.
  */
+import { EFFECT_POLICY_OPEN } from '../src/server/core/ports/reject-reason-codes.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -59,10 +60,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import {
-  RECORD_COVERAGE_CONTRACT,
-  coverageStatusRank,
-} from '../src/server/coverage-category.ts'
+import { RECORD_COVERAGE_CONTRACT, coverageStatusRank } from '../src/server/coverage-category.ts'
 import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
@@ -101,9 +99,7 @@ import {
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import {
-  CODING_SWARM_TOOLS,
-} from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -131,17 +127,17 @@ import {
   parseKovoRunCommand,
   renderKovoRunDiscoveryLine,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import { renderDiffSettle } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   KOVO_SDK_ORACLE_DOCS,
   KOVO_SDK_ORACLE_DOCS_DIR,
 } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
+import { renderKovoSdkDts, renderRunKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
+import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
+import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -185,13 +181,12 @@ const oracleNames = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 const promptRuntime: WorkerPromptRuntime = {
   allowedOrigins: [promptOrigin],
   personas: [{ id: 'first', authenticated: true, tenant: 'tenant-a', role: 'member' }],
-  repo: null,
   kernel: { listOracles: () => oracleNames },
   telemetry: { recordCounter: () => {} },
 }
 const sessionKinds = [
   'root',
-  'child_verify',
+  'child_prover',
 ] as const satisfies readonly SwarmSessionKind[]
 const workerPrompt = (kind: SwarmSessionKind) =>
   buildWorkerSystemPrompt(promptRuntime, promptOrigin, kind)
@@ -208,6 +203,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
         ? ROOT_SESSION_TOOLS
         : sessionTools({
             kind: 'subworker',
+            duty: 'prover',
             brief: '',
           })
     const opening = [
@@ -218,7 +214,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(prompt.includes('--dry-run'), false, kind)
     assert.equal(prompt.includes('--oracle'), false, kind)
     assert.equal(opening.match(/\bfinish_scan\b/g)?.length ?? 0, kind === 'root' ? 1 : 0, kind)
-    // DJ-PROVE S1: one universal `kovo.prove` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
+    // DJ-PROVE S1: one universal `kovo.probe` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
     assert.equal(opening.match(/^Proofs: mark the ONE probe once/gm)?.length ?? 0, 1, kind)
     assert.equal(prompt.includes('Oracles, name (aliases'), false, kind)
     for (const witness of PROVE_WITNESS_KINDS) assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
@@ -229,12 +225,13 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(head.includes('kovo-run calls are refused'), false, kind)
     assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), true, kind)
     // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
-    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
+    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_prover', kind)
     // Capability facts are typed Tier-2 run facts: no premise-gap / peer-tier pivot prose rides any static head.
     for (const pivot of ['typedDenial=false', 'owner_does_not_outrank_probe', 'peer_pivot='])
       assert.equal(head.includes(pivot), false, `${kind}: ${pivot}`)
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /writes that reach the live target persist/)
+    assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist/)
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
     // The SDK docs pointer lives once, in the bash discovery line (the prompt never repeats it).
     assert.equal(prompt.includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`), false, kind)
@@ -246,10 +243,11 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(opening.match(/--mode <mode>/g)?.length, 1, kind)
     // A single-tenant run's facts close on the kernel's typed capability verdicts (missing key, then oracles), then
     // the host primitive that adds the missing principal.
-    assert.deepEqual(factLines.slice(-3), [
+    assert.deepEqual(factLines.slice(-4), [
       'Unwitnessed capability (distinct_tenants): cross_tenant_read, cross_tenant_write, tenancy_handle_squat, ' +
-        'exported_artifact_download, egress_exfil, dual_tenant_abac',
+        'egress_exfil, dual_tenant_abac',
       'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
+      'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment',
       'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
         'kovo.users.anon.loginAs({ label, steps }).',
     ])
@@ -278,26 +276,25 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
 test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
   const overlap =
     /when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn as your first kovo-run/
-  const modes = [
-    { kind: 'blackbox', liveBaseUrl: promptOrigin },
-    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: promptOrigin },
-  ] as const
-  for (const targetMode of modes) {
-    const brief = renderRootBrief({
-      ...{ target: promptOrigin, targetMode, maxChildren: 4 },
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    assert.match(brief, overlap)
-    // Conditional timing only: the model still decides whether to delegate.
-    assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
-  }
+  const brief = renderRootBrief({
+    ...{ target: promptOrigin, maxChildren: 4 },
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+  })
+  assert.match(brief, overlap)
+  assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
+  // Warm workers pull operation rows themselves.
+  assert.match(
+    brief,
+    /Warm workers pull their own next row from it once their area is covered\. To change what one does next, message_worker it/,
+  )
+  // Conditional timing only: the model still decides whether to delegate.
+  assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
   for (const kind of sessionKinds) assert.doesNotMatch(workerPrompt(kind), overlap)
 })
 
 test('rendered prompts, docs and tool schemas only reference mounted paths and valid CLI syntax', () => {
   const rootBrief = renderRootBrief({
     target: promptOrigin,
-    targetMode: { kind: 'blackbox', liveBaseUrl: promptOrigin },
     maxChildren: 1,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -359,75 +356,42 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
   assert.ok(helpCalls > 0 && proveCalls > 0 && exploreCalls > 0)
 })
 
-test('kovo.diff settle commands parse back to the fitted (oracle, mode, op) and replay round (FCJ-AUTO-PROVE)', () => {
-  const op = 'GET /items/:id'
-  const match = { op, control: 'alice', probe: 'bob' }
-  const promote = { kind: 'promote', oracle: 'cross_tenant_read', mode: 'read', op, match } as const
-  const candidates = describeOracles()
-    .slice(0, 3)
-    .map(r => ({ oracle: r.canonical, mode: r.spec.modes[0]!.mode, op }))
-  const lines = [
-    ...renderDiffSettle('r7', promote),
-    ...renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates }),
-  ]
-  const expected = [promote, ...candidates]
-  const commands = lines.flatMap(l => l.split(/(?=kovo-run --prove )/).slice(1))
-  assert.equal(commands.length, expected.length, lines.join('\n'))
-  commands.forEach((cmd, i) => {
-    const argv = kovoRunArgvOf(cmd.replace(/^kovo-run /, ''))
-    assert.ok(argv, cmd)
-    const args = kovoRunCommandOf('prove', argv)
-    const want = expected[i]!
-    assert.deepEqual([args.oracle, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
-  })
-  // No fitting registry mode: fail closed with no proof command at all (never a runnable guess or a placeholder).
-  const fill = renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] })
-  assert.equal(fill.length, 1, fill.join('\n'))
-  assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
-})
-
-test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A1 nc-diff-preprobe)', async () => {
+test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-preprobe)', async () => {
   const dts = renderKovoSdkDts()
-  // SDK: `control?` is optional, `probe` required; a control-less call's result types `control: null`.
-  const diffOptions = dts.slice(dts.indexOf('interface KovoDiffOptions<S>'), dts.indexOf('type KovoDiffArm<S>'))
-  assert.ok(diffOptions.includes('control?: KovoDiffArm<S>'), diffOptions)
-  assert.ok(diffOptions.includes('  probe: KovoDiffArm<S>'), diffOptions)
-  assert.ok(
-    dts.includes('interface KovoDiffHostControlResult<S> {\n  readonly setup: Awaited<S>; readonly control: null;'),
-    'host-control-only result',
-  )
-  // Runtime: the same call shape runs; the control slot is never bound and is recorded `null`.
+  // SDK: `kovo.control` is a block of its own, so `kovo.probe` takes none and its result types `control` nullable.
+  const probeResult = /interface KovoProveResult \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
+  assert.ok(probeResult.includes('readonly probe: KovoResponse; readonly control: KovoResponse | null'), probeResult)
+  const probeOptions = /interface KovoProbeOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
+  assert.match(probeOptions, /readonly observe\?: /)
+  assert.doesNotMatch(probeOptions, /\bcontrol\??: /)
+  // Runtime: a probe without a control runs on the one differential engine; the control slot is never bound and is recorded `null`.
   const calls: DiffCallRecord[] = []
   const bound: ProveSlotMap[] = []
-  const diff = kovoDiffApi({
+  const deps: Parameters<typeof runDiffArms>[0] = {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
     bind: slots => void bound.push(slots),
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
     record: call => void calls.push(call),
     crossSite: { kind: 'none' },
-  })
+  }
   const probeEx = { exchangeId: 'p1', method: 'DELETE', usedHandles: [] }
-  const out = await diff({
+  const out = await runDiffArms(deps, newRoundPhaseLedger(), {
+    setup: null,
+    control: null,
+    readbacks: NO_READBACKS,
     probe: async () => recordScopedExchange(probeEx as unknown as RecordedProveExchange),
+    browserReceipt: () => NO_BROWSER_RECEIPT,
   })
   assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
   assert.deepEqual(bound, [{ single: { probe: 'p1' }, controls: [] }])
   assert.equal(calls[0]?.control, null)
-  assert.throws(() => diff({ control: () => 1 }), /kovo\.diff: probe is required/)
-  // Auto-settle reads a control-less call as no cross-principal match: never a promote (fail closed).
-  const settle = autoSettleOfExploreRound(
-    { personaMap: new Map() },
-    { exchanges: [{ ...probeEx, status: 200, actorPersona: 'bob' } as unknown as RecordedProveExchange], mints: new Map() },
-    { ok: true, cleanupWarnings: 0 },
-    calls,
-  )
-  assert.equal(settle.kind, 'none')
 })
 
 /** The argv the host's own parser hands `kovo-run` for `args`. */
@@ -447,16 +411,15 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   const otherRuntime: WorkerPromptRuntime = {
     ...promptRuntime,
     allowedOrigins: ['https://second.test'],
-    repo: { rootDir: '/repos', readSlice: async () => '' },
     personas: [
       ...promptRuntime.personas!,
-      { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner' },
+      { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner', hasStepUpFactor: true },
     ],
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '4dff3e23538e3c66265c669276fb180d6ce862c1585be38ab0b2cb36d8712316',
-    child_verify: 'bd48f18c1266fd9e851b2bb7e175741b23f5a1cda339683ece6ecfa73e48f6ab',
+    root: '6c2c7f5f6e753ead8d0941a4f2a6f9cf4918d8db40e4ad55ea12fff0880a70d9',
+    child_prover: 'a5194ba453cffd45a52efa7637bda78f9abf271e0387879bc5a903de72c36a2e',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -467,22 +430,30 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     const { head, facts } = split(workerPrompt(kind))
     const other = split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', kind))
     assert.notEqual(other.facts, facts, kind)
-    assert.deepEqual(other.facts.split('\n').slice(-3), [
-        'Unavailable this run (kernel): cross_tenant_read',
-        'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
-        'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
-          'kovo.users.anon.loginAs({ label, steps }).',
-      ])
+    assert.deepEqual(other.facts.split('\n').slice(-4), [
+      'Unavailable this run (kernel): cross_tenant_read',
+      'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
+      'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment',
+      'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
+        'kovo.users.anon.loginAs({ label, steps }).',
+    ])
     assert.equal(other.head, head, kind)
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
   }
-  // Every live session role routes to its own head: every Root-spawned child shares one.
+  const auditor = split(workerPrompt('child_auditor')).head
+  assert.equal(
+    split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
+    auditor,
+  )
+  assert.equal(sha256(auditor), '9b5de905b1e06185094083731ed3b357e4e38c54eb0525c8eab27728d9aacb68')
+  // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
-    sessionKindOf({ kind: 'subworker', brief: '' }),
+    sessionKindOf({ kind: 'subworker', duty: 'auditor', brief: '' }),
+    sessionKindOf({ kind: 'subworker', duty: 'prover', brief: '' }),
   ]
-  assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
+  assert.deepEqual([...routed].sort(), ['child_auditor', 'child_prover', 'root'])
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
@@ -496,15 +467,18 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
 })
 
-test('provers are started by the host alone: no tool offers one and every session is told so', () => {
+test('the host starts no worker on a lead: no tool offers a mode and every session is told so', () => {
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   assert.ok(spawn)
   assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
-  assert.match(spawn.description, /The host itself starts one prover on every open kovo-board lead/)
-  for (const kind of sessionKinds)
+  assert.match(
+    spawn.description,
+    /The host starts no worker on a lead: to have an open one proved, pass it as lead, or message_worker it to a warm prover/,
+  )
+  for (const kind of ['root', 'child_prover'] as const)
     assert.match(
       workerPrompt(kind),
-      /the host starts one prover on every open kovo-board lead by itself and compares no two of them/,
+      /whoever claims a lead settles it; the host starts no worker on a lead and compares no two of them/,
     )
 })
 
@@ -985,17 +959,13 @@ function parseModuleReachability(rootDir: string, relPath: string): ModuleReacha
   return info
 }
 
-/**
- * R3-08 AST Production-Entry Reachability Walker:
- * Traces real runtime module & symbol edges from production entrypoints (`src/server.ts`,
- * `src/actions.ts`, `src/routes/**`, `scripts/serve.ts`, `scripts/benchmark-*.ts`, `worker/**`)
- * without scanning `tests/**`, returning both reachable modules and reachable `file::symbol` keys.
- */
-function collectReachableProductionSymbols(rootDir: string): {
+interface ProductionReachability {
   modules: Map<string, ModuleReachabilityInfo>
   reachableModules: Set<string>
   reachableSymbols: Set<string>
-} {
+}
+
+function productionEntrySeeds(rootDir: string): string[] {
   const entrySeeds: string[] = []
   for (const rel of ['src/server.ts', 'src/actions.ts', 'scripts/serve.ts', 'scripts/benchmark-realistic.ts', 'scripts/benchmark-multihop.ts']) {
     if (existsSync(join(rootDir, rel))) entrySeeds.push(rel)
@@ -1011,14 +981,28 @@ function collectReachableProductionSymbols(rootDir: string): {
     }
   }
 
+  return [...new Set(entrySeeds)]
+}
+
+const isTestModule = (rel: string): boolean => rel.startsWith('tests/') || /\.test\.|\.spec\./i.test(rel)
+
+/**
+ * R3-08 AST Production-Entry Reachability Walker:
+ * Traces real runtime module & symbol edges from production entrypoints (`src/server.ts`,
+ * `src/actions.ts`, `src/routes/**`, `scripts/serve.ts`, `scripts/benchmark-*.ts`, `worker/**`)
+ * without scanning `tests/**`, returning both reachable modules and reachable `file::symbol` keys.
+ * `within` limits the walk to those modules. Edges only ever add reachability, so all a limited walk reaches is reachable.
+ */
+function collectReachableProductionSymbols(rootDir: string, within?: ReadonlySet<string>): ProductionReachability {
   const modules = new Map<string, ModuleReachabilityInfo>()
   const reachableModules = new Set<string>()
-  const modQueue = [...new Set(entrySeeds)]
+  const modQueue = productionEntrySeeds(rootDir)
 
   while (modQueue.length > 0) {
     const rel = modQueue.shift()!
     if (reachableModules.has(rel)) continue
-    if (rel.startsWith('tests/') || /\.test\.|\.spec\./i.test(rel)) continue
+    if (within && !within.has(rel)) continue
+    if (isTestModule(rel)) continue
     if (!existsSync(join(rootDir, rel))) continue
     reachableModules.add(rel)
     const info = parseModuleReachability(rootDir, rel)
@@ -1080,6 +1064,49 @@ function collectReachableProductionSymbols(rootDir: string): {
   }
 
   return { modules, reachableModules, reachableSymbols }
+}
+
+const RELATIVE_IMPORT_TEXT_RE = /\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g
+const TYPE_ONLY_IMPORT_TEXT_RE = /\b(?:import|export)\s+(?:type\b[^'"]*|\{(?:\s*type\s[^,}]*,?)+\s*\}\s*)from\s*['"][^'"]+['"]/g
+
+/**
+ * The modules worth parsing first to prove `required` reachable: each one's own module, the modules that import it, and one
+ * shortest import path from an entry to each of those. Read off the source text, so this only picks what to parse and
+ * proves nothing: an import inside a comment can put a useless module in, never change a verdict.
+ */
+function likelyReachabilityModules(rootDir: string, required: readonly { file: string; symbol: string }[]): Set<string> {
+  const via = new Map<string, string | null>(productionEntrySeeds(rootDir).map(rel => [rel, null]))
+  const targets = new Set<string>()
+  for (const rel of via.keys()) {
+    if (isTestModule(rel) || !existsSync(join(rootDir, rel))) continue
+    const text = readFileSync(join(rootDir, rel), 'utf8').replace(TYPE_ONLY_IMPORT_TEXT_RE, '')
+    const deps = new Set<string>()
+    for (const [, spec] of text.matchAll(RELATIVE_IMPORT_TEXT_RE)) {
+      const dep = resolveProductionImport(rootDir, rel, spec!)
+      if (!dep) continue
+      deps.add(dep)
+      if (!via.has(dep)) via.set(dep, rel)
+    }
+    if (required.some(r => r.file === rel || deps.has(r.file))) targets.add(rel)
+  }
+  const picked = new Set<string>()
+  for (const target of targets) {
+    for (let rel: string | null | undefined = target; rel && !picked.has(rel); rel = via.get(rel)) picked.add(rel)
+  }
+  return picked
+}
+
+/**
+ * Reachability for `required`: the walk over the likely modules when that already proves every one of them, else the
+ * walk over every production module, which alone decides that something is unreachable.
+ */
+function reachabilityOf(rootDir: string, required: readonly { file: string; symbol: string }[]): ProductionReachability {
+  const likely = collectReachableProductionSymbols(rootDir, likelyReachabilityModules(rootDir, required))
+  const proven = required.every(({ file, symbol }) => {
+    const mod = likely.modules.get(file)
+    return mod && (mod.declaredValueExports.has(symbol) || mod.reexports.has(symbol)) && likely.reachableSymbols.has(`${file}::${symbol}`)
+  })
+  return proven ? likely : collectReachableProductionSymbols(rootDir)
 }
 
 function collectAstCallsAndProps(node: ts.Node, sf: ts.SourceFile): {
@@ -1272,10 +1299,14 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
   // 5c) Real AST production-entry reachability check (replaces regex export scan):
   //     every registry security symbol must be AST-exported AND reachable via import/call edges
   //     from a production entrypoint (`src/server.ts`, `src/actions.ts`, `src/routes/**`, `scripts/serve.ts`, etc.).
-  const graph = collectReachableProductionSymbols(REPO_ROOT)
+  const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
+  const moveLedger = loadRepoMoveLedger(REPO_ROOT)
+  const graph = reachabilityOf(REPO_ROOT, [
+    ...REQUIRED_PRODUCTION_REACHABLE.map(({ file, symbol }) => ({ file: resolveCanonicalPath(file, moveLedger), symbol })),
+    { file: codingProveHost, symbol: 'createCodingProveHost' },
+  ])
   const unreachable: string[] = []
   const seenReq = new Set<string>()
-  const moveLedger = loadRepoMoveLedger(REPO_ROOT)
   for (const { file: registeredFile, symbol } of REQUIRED_PRODUCTION_REACHABLE) {
     // W1-A: a ledger-moved module (`scripts/path-moves.json`) is checked at its canonical path, never its D3=A shim.
     const file = resolveCanonicalPath(registeredFile, moveLedger)
@@ -1303,7 +1334,6 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 
   // 5d) AST call lock-in on the live coding-prove verification path (DEL-LEGACY retired verify/rpc + verify/script):
   //     the production seam builds the prove host, and every proof round settles through the shared settlement core.
-  const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
   assert.ok(graph.reachableModules.has(codingProveHost), `${codingProveHost} must be reachable from a production entrypoint`)
   assert.ok(graph.reachableSymbols.has(`${codingProveHost}::createCodingProveHost`), 'createCodingProveHost must be production-reachable')
   const astOf = (rel: string) => {
@@ -1693,7 +1723,7 @@ test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINA
   const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
   assert.deepEqual(declared, contract, 'OPTION7_PI_TOOLS = CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS')
   // `spawn_worker` is the C43 Coordinator schema now (not the retired Option-7 subagent tool).
-  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'read_source', 'emit_blueprint', 'complete']) {
+  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'read_source', 'emit_blueprint', 'complete', 'wait_for_workers']) {
     assert.equal(declared.includes(retired), false, `retired Option-7 tool ${retired} must not exist in OPTION7_PI_TOOLS`)
   }
   assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'], 'a worker turn offers exactly bash')
@@ -1733,10 +1763,10 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
       script: `
         const opts = ${mintOpts}; // non-literal: the host mint parser, not the kovo.d.ts preflight, judges it
         const bp = kovo.mint('booleanPair', opts);
-        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]]) {
-          const res = await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h) });
-          if (role) kovo.bind({ [role]: res });
-        }
+        const read = h => kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(h));
+        await kovo.control('baseline', () => read(bp.base));
+        await read(bp.trueArm);
+        await read(bp.falseArm);
       `,
     })
   const framed = await run(`{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`)
@@ -1778,7 +1808,10 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'jar'), 'kovo.jar is on SDK_SURFACE_SPEC.members')
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes('interface KovoAuthJar'), 'kovo.d.ts declares KovoAuthJar')
-  assert.ok(dts.includes('readonly jar: () => KovoAuthJar'), 'kovo.d.ts declares kovo.jar()')
+  assert.ok(
+    dts.includes('readonly jar: (opts?: { readonly bearer?: string }) => KovoAuthJar'),
+    'kovo.d.ts declares kovo.jar()',
+  )
 
   let seq = 0
   let allowElevation = true
@@ -1815,7 +1848,9 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    personas: { alice: { headers: { authorization: 'Bearer alice-vault' } } },
+    personas: {
+      alice: { headers: { authorization: 'Bearer alice-vault' }, principalIdentifier: '7' },
+    },
   })
   t.after(() => rt.dispose())
 
@@ -1824,30 +1859,32 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
-      kovo.bind({ wrongFactor: await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
-      kovo.bind({ wrongFactorReadback: await kovo.http('anonymous', '/profile') })
-      kovo.bind({ unauthControl: await kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
-      kovo.bind({ beforeRead: await kovo.http('anonymous', '/profile') })
-      await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' } }) })
-      kovo.bind({ afterRead: await kovo.http('alice', '/profile') })
+      await kovo.control('enrollmentWitness', () => kovo.user('alice').fetch('/profile'))
+      await kovo.control('wrongFactor', () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }))
+      await kovo.control('wrongFactorReadback', () => kovo.user('anonymous').fetch('/profile'))
+      await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))
+      await kovo.control('beforeRead', () => kovo.user('anonymous').fetch('/profile'))
+      await kovo.probe(() => kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice' } }))
+      await kovo.control('afterRead', () => kovo.user('alice').fetch('/profile'))
     `,
   })
   assert.equal(withoutJar.confirmed, false)
-  assert.equal(withoutJar.reasonCode, 'missing_protocol_state_custody', JSON.stringify(withoutJar))
+  assert.equal(
+    withoutJar.reasonCode,
+    'step_up_bypass_jar_transition_unattested',
+    JSON.stringify(withoutJar),
+  )
   assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
 
   const jarScript = `
-    kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
+    await kovo.control('enrollmentWitness', () => kovo.user('alice').fetch('/profile'))
     const wrongJar = kovo.jar()
-    kovo.bind({ wrongFactor: await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
-    kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/profile') })
+    await kovo.control('wrongFactor', () => wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }))
+    await kovo.control('wrongFactorReadback', () => wrongJar.fetch('/profile'))
     const unauthJar = kovo.jar()
-    kovo.bind({ unauthControl: await unauthJar.fetch('/login', { method: 'POST', json: {} }) })
+    await kovo.control('unauthControl', () => unauthJar.fetch('/login', { method: 'POST', json: {} }))
     const jar = kovo.jar()
-    kovo.bind({ beforeRead: await jar.fetch('/profile') })
-    await kovo.diff({ probe: () => jar.fetch('/login', { method: 'POST', json: { user: 'alice' } }) })
-    kovo.bind({ afterRead: await jar.fetch('/profile') })
+    await kovo.probe(() => jar.fetch('/login', { method: 'POST', json: { user: 'alice' } }), { observe: () => jar.fetch('/profile') })
   `
   // With a valid kovo.jar() transition, login-stage session_elevation confirms end to end through the kernel.
   const confirmed = await rt.kernel.runProofScript({
@@ -1914,7 +1951,8 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
   for (const [roleTag, q] of [['probe', mint.nonce], ['control', 'plain']] as const) {
     const startedAtMs = Date.now()
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/search?q=${q}`], documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
+      committedUrls: [`${origin}/search?q=${q}`], finalPageUrl: null, documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
+      renderedMarkupTruncated: false,
       entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
       endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
@@ -1946,12 +1984,12 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
 })
 
-test('Check 24: the intra_tenant_rbac help states the sibling-GET ancestor-prefix contract the premise resolver checks', () => {
+test('Check 24: the intra_tenant_rbac help states the refusals the role kernels confirm on, and the open policy beside them', () => {
   const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'intra_tenant_rbac')
   assert.ok(route?.kind === 'route', 'intra_tenant_rbac is a registry route')
-  assert.ok(route.note?.includes('sibling GET at an ancestor prefix of the probe path'), String(route.note))
-  assert.ok(!route.note?.includes('under the probe path'), 'no "under" wording (the check is a path-prefix match)')
-  assert.ok(route.note?.includes('post-denial'), 'the liveness read must follow the denial')
+  assert.ok(route.note?.includes('canonical spelling before and after the probe'), String(route.note))
+  assert.ok(route.note?.includes(EFFECT_POLICY_OPEN), 'a served action nobody was refused is no confirmation')
+  assert.ok(!route.note?.includes('sibling GET'), 'a denial of another operation is no premise')
 })
 
 // ------------------------------------------------------------------------------------------------ unified agent CLI
@@ -1987,6 +2025,8 @@ async function runAgentCli(
       HOME: home,
       KOVO_DATA_DIR: join(home, 'data'),
       DOCKER_HOST: `unix://${join(home, 'engine.sock')}`,
+      // The runner's compile cache is host tooling, never an input of the CLI: without it each child compiles the graph cold.
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...opts.extraEnv,
     },
   })
@@ -2137,16 +2177,18 @@ test('Check 30: the retired kovo.matrix member and --cell replay flag are gone f
   }
 })
 
-test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
+test('Check 31: the phase blocks are ONE contract across the member table, kovo.d.ts and the topic docs', () => {
   const dts = renderKovoSdkDts()
-  assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'diff'), 'kovo.diff is a sandbox member')
-  assert.ok(
-    dts.includes(
-      'readonly diff: { <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): ' +
-        'Promise<KovoDiffResult<S>>; <S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
-    ),
-  )
-  // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
+  for (const member of ['setup', 'control', 'probe'])
+    assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, member), `kovo.${member} is a sandbox member`)
+  for (const signature of [
+    'readonly setup: <T>(fn: () => Promise<T> | T) => Promise<T>',
+    'readonly control: { (fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse | null>; ' +
+      '(name: KovoControlRole, fn: (setup?: any) => unknown, opts?: KovoControlOptions): Promise<KovoResponse> }',
+    'readonly probe: (fn: (setup: any) => unknown, opts?: KovoProbeOptions) => Promise<KovoProveResult>',
+  ])
+    assert.ok(dts.includes(signature), signature)
+  // user.fetch takes no `role`: the phase blocks attribute every slot.
   assert.ok(dts.includes('fetch(url: string | URL | KovoPageRequest, init?: KovoFetchInit)'))
   assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'body' | 'headers'>"))
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
@@ -2159,16 +2201,19 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
   )
   assert.ok(dts.includes('redirectCanary: { opts: Record<string, never>; returns: string }'))
   const docs = renderProveSdkDocs()
-  assert.ok(docs.find(d => d.file === '02-users-and-fetch.md')?.markdown.includes('await kovo.diff({'))
+  const fetchDoc = docs.find(d => d.file === '02-users-and-fetch.md')?.markdown ?? ''
+  for (const block of ['await kovo.control(', 'await kovo.probe(']) assert.ok(fetchDoc.includes(block), block)
   for (const d of docs) assert.doesNotMatch(d.markdown, /\.fetch\([^\n]*\brole\s*:/, d.file)
 })
 
-/** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
+/** The closed-world `kovo.*` surface (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
-  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
-  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
-  ...['personas', 'prove', 'settle', 'state', 'targetLogs', 'ws'],
-  ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.prove({ twins })`
+  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'crossSite', 'jar'],
+  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'forgeSession', 'hop'],
+  ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
+  ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
+  ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)
+  ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.probe(() => kovo.sync([..]))`
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {
@@ -2183,7 +2228,7 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   const keysOf = (expr: string) => [...(runInContext(`Object.getOwnPropertyNames(${expr})`, vmContext) as string[])].sort()
   const [runtime, runtimeUsers, runtimeUser] = [keysOf('kovo'), keysOf('kovo.users'), keysOf('kovo.users.anon')]
   state.clock.end()
-  const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
+  const sf = ts.createSourceFile('kovo.d.ts', renderRunKovoSdkDts(['alice']), ts.ScriptTarget.Latest, true)
   const interfaces = new Map<string, ts.InterfaceDeclaration[]>()
   const visit = (n: ts.Node): void => {
     if (ts.isInterfaceDeclaration(n)) interfaces.set(n.name.text, [...(interfaces.get(n.name.text) ?? []), n])
@@ -2194,7 +2239,9 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   const declaredOf = (name: string): string[] => {
     const decls = interfaces.get(name) ?? []
     assert.ok(decls.length > 0, `kovo.d.ts declares interface ${name}`)
-    const own = decls.flatMap(d => d.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])))
+    const nameOf = ({ name: n }: ts.TypeElement) =>
+      n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? [n.text] : []
+    const own = decls.flatMap(d => d.members.flatMap(nameOf))
     const bases = decls.flatMap(d => (d.heritageClauses ?? []).flatMap(h => h.types.map(t => t.expression.getText(sf))))
     return [...new Set([...own, ...bases.flatMap(declaredOf)])].sort()
   }
@@ -2227,7 +2274,7 @@ test('Check 33: the Web Response surface is ONE contract across the runtime view
   }
 })
 
-test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.ts and the swarm preamble', () => {
+test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.ts and the enrolled-run facts', () => {
   const [host, sdk] = [SDK_MINT_SPECS.stepUpFactor, SDK_SURFACE_SPEC.mints.stepUpFactor]
   assert.equal(host.returns, 'handle')
   assert.deepEqual([sdk.opts, sdk.optsRequired], ['{ persona: string; decoy?: boolean }', true])
@@ -2235,13 +2282,38 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   assert.ok(renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`))
   const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
   assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
-  for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", 'decoy: true'])
-    assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
+  // The call recipe is a run fact: only a run whose vault holds an enrolled factor can use the mint.
+  const factsOf = (kind: (typeof sessionKinds)[number], hasStepUpFactor: boolean) => {
+    const personas = [{ id: 'enrolled', authenticated: true, tenant: 'tenant-a', role: 'member', hasStepUpFactor }]
+    const facts = buildWorkerSystemPrompt({ ...promptRuntime, personas }, promptOrigin, kind).split('\nRun facts:\n')[1]
+    assert.ok(facts, kind)
+    return facts
+  }
+  for (const call of ["kovo.mint('stepUpFactor', { persona: <id> })", 'decoy: true']) {
+    assert.equal(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), false, call)
+    for (const kind of sessionKinds) {
+      assert.ok(factsOf(kind, true).includes(call), `${kind}: ${call}`)
+      assert.equal(factsOf(kind, false).includes(call), false, `${kind}: ${call}`)
+    }
+  }
+  assert.equal(CODING_SWARM_PROOF_API_PREAMBLE.includes("kovo.mint('stepUpFactor'"), false)
 })
 
-test('Check 35: the swarm preamble carries the universal kovo.prove signature and zero AuthZ-only recipes', () => {
+test('Check 34b: webauthnKeypair is ONE contract across the host mint table, kovo.d.ts and the swarm preamble', () => {
+  const [host, sdk] = [SDK_MINT_SPECS.webauthnKeypair, SDK_SURFACE_SPEC.mints.webauthnKeypair]
+  assert.deepEqual([host.returns, host.dialectPremise, [...host.optionKeys]], ['record', false, []])
+  assert.equal(sdk.optsRequired, false)
+  assert.ok(renderKovoSdkDts().includes(`webauthnKeypair: { opts: ${sdk.opts}; returns: ${sdk.returns} }`))
+  assert.doesNotMatch(sdk.returns, /private/i)
+  const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
+  assert.match(mintsLine, /kovo\.mint\([^)]*'webauthnKeypair'/)
+})
+
+test('Check 35: the swarm preamble carries the phase-block signature and zero AuthZ-only recipes', () => {
   const core = CODING_SWARM_PROOF_API_PREAMBLE
-  assert.ok(core.includes('await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })'))
+  assert.ok(
+    core.includes('await kovo.setup(fn)   await kovo.control(fn)   await kovo.probe(fn, { observe?, witness?, params? })'),
+  )
   assert.doesNotMatch(core, /Cross-tenant (?:read|write)|RBAC|\/api\/admin|kovo\.mint\('(?:victim|mutation)Canary'\)/)
   // The families the prompt no longer (or never) spells out stay reachable from the generated SDK declarations.
   const dts = renderKovoSdkDts()

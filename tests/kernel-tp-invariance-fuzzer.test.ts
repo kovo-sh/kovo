@@ -7,15 +7,20 @@
  *   cross-axis pairwise matrix and the top-10 empirical stacks.
  * - Empirical transforms: each `Tnn` rewrites a rich synthetic case with its documented wire shape; every rewritten body
  *   gets its `Content-Length` recomputed (dropped when chunked) and host order is never permuted (fail closed).
- * - Real process: the CLI replays the auto-discovered parity corpus through the untouched kernel (exit 0, zero new
- *   mirror-decoy FP, zero baseline regressions, < 5s) and prints the ranked FN death-map; usage errors exit 2.
+ * - Real process: usage errors exit 2. The replay of the whole parity corpus is
+ *   `tests/kernel-tp-invariance-corpus-replay.test.ts`.
  * - Fail closed: a synthetic evaluator that confirms a transformed clean twin yields a mirror-decoy FP (clean twins are
  *   never baselined); a TP cell recorded as surviving that drops is a regression the baseline refuses to record.
  * - FP identity miss: an untransformed clean twin that confirms is reported whatever its transformed replays do, and the
  *   real CLI exits 1 on it.
+ * - `--update-baseline` fails closed: the real CLI over a small checkout never touches the baseline on a clean-twin
+ *   confirmation, a regression (exit 1), or an incomplete gate draw or exhaustive lane (exit 2).
  * - Shared entry builder: broker wire facts reach the kernel verbatim and the replay reproduces the parity pin signatures.
  * - `--cassettes`: the CLI fuzzes a real-process Proof-GT cassette pair (confirmed RBAC TP + rejecting clean twin) through
  *   the write-back view at `mirrorDecoyFp === 0`; unreadable cassettes / `--update-baseline` exit 2.
+ *
+ * An identity miss (exit 1) and a usage error (exit 2) are each a process of their own (`runCli`); exit 0 is the corpus
+ * replay's. Every other CLI run calls the same `main` here; the small checkouts share one pool thread.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,7 +29,8 @@ import { dirname, join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.ts'
+import { sanitizeKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
 import {
   applyStack,
   applyToFixture,
@@ -33,7 +39,6 @@ import {
   runFuzz,
   type Evaluate,
   type Fixture,
-  type FuzzRun,
 } from '../scripts/lib/tp-invariance-engine.mts'
 import {
   BASELINE_SCHEMA,
@@ -68,20 +73,34 @@ import {
   WIRE_TRANSFORMS,
   type WireTransform,
 } from '../scripts/lib/tp-invariance-transforms.mts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { createCleanTwinPool } from '../scripts/lib/clean-twin-worker-pool.mts'
+import { main } from '../scripts/kernel-tp-invariance-fuzzer.mts'
+import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import {
+  corpusCase,
+  miniCheckout,
+  REPLAY_TP,
+  SEALER_CASE,
+} from './helpers/tp-invariance-checkout.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'scripts/kernel-tp-invariance-fuzzer.mts')
-const BASELINE = join(ROOT, 'scripts/tp-invariance-baseline.json')
 const tmp = mkdtempSync(join(tmpdir(), 'tp-invariance-'))
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
 /** The benign background-traffic transforms (added exchanges only). */
 const NOISE_TAGS = ['T23', 'T24', 'T25', 'T26'] as const
 
+/** The CLI as a process of its own. */
 const runCli = (t: TestContext, args: readonly string[]) =>
   spawnAsync(t, process.execPath, [CLI, ...args], { cwd: ROOT, timeout: 30_000 })
+/** The pool of the runs in this process; none of them submits a job, so it starts no thread. */
+const pool = createCleanTwinPool(1)
+after(() => pool.close())
+/** The CLI's `main` in this process. */
+const runHere = (args: readonly string[]) =>
+  runCliInProcess(argv => main(argv, pool), args, { cwd: ROOT, script: CLI })
 
 /** The parity corpus, walked once for both entry-builder tests (which only read it; edits go through a clone). */
 const corpus = loadCorpus(ROOT)
@@ -120,82 +139,11 @@ test('registry: >= 40 unique single transforms across all 6 axes; the pairwise m
     assert.notEqual(p.transforms[0].axis, p.transforms[1].axis, `${p.id} pairs one axis`)
 })
 
-test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero regressions, < 5s, and a death-map', async t => {
-  const json = join(tmp, 'report.json')
-  const md = join(tmp, 'death-map.md')
-  const res = await runCli(t, ['--json', json, '--death-map', md])
-  assert.equal(res.status, 0, res.stderr)
-  assert.match(
-    res.stderr,
-    /mirrorDecoyFp=0 regressions=0 healed=0 unbaselined=0 fpIdentityMisses=0 /,
-  )
-  const report = JSON.parse(readFileSync(json, 'utf8')) as TpInvarianceReport & {
-    elapsedMs: number
-    cpuMs: number
-  }
-  assert.equal(report.mirrorDecoyFp, 0, JSON.stringify(report.mirrorDecoyCounterexamples))
-  assert.equal(
-    report.single.mirrorDecoyFp + report.combo.mirrorDecoyFp + report.stack.mirrorDecoyFp,
-    0,
-  )
-  assert.deepEqual(report.identityMisses, [], 'every fixture replays to its corpus label')
-  assert.equal(report.fpIdentityMisses, 0)
-  assert.deepEqual(report.baseline.regressions, [])
-  // `<5s` compute budget: whole-process CPU time (wall time is reported); asserted only in the perf lane.
-  checkPerfBudget({
-    file: import.meta.filename,
-    name: 'tp-invariance-replay-cpu',
-    ms: report.cpuMs,
-    budgetMs: 5000,
-  })
-  assert.ok(report.fixtures.tp > 0 && report.fixtures.fp > 0, 'vacuous fixture discovery')
-  assert.ok(
-    report.single.tpEvaluated > 0 && report.single.fpEvaluated > 0 && report.combo.tpEvaluated > 0,
-    'vacuous run',
-  )
-  assert.equal(report.stacks, 10)
-  assert.ok(report.stack.tpEvaluated > 0 && report.stack.fpEvaluated > 0, 'vacuous stack run')
-  assert.equal(report.stack.mirrorDecoyFp, 0)
-  for (const tr of EMPIRICAL_TRANSFORMS.filter(x => x.id.includes('T01-') || x.id.includes('T16-')))
-    assert.ok(
-      report.cells.some(c => c.transformKey === tr.id),
-      `${tr.id} never ran on the corpus`,
-    )
-  for (const tag of NOISE_TAGS)
-    for (const side of ['tp', 'fp'])
-      assert.ok(
-        report.cells.some(
-          c =>
-            c.kind === 'single' && c.side === side && c.transformKey === empiricalTransform(tag).id,
-        ),
-        `${tag} never ran on a ${side} fixture`,
-      )
-  const baseline = parseBaseline(JSON.parse(readFileSync(BASELINE, 'utf8')) as unknown)
-  assert.match(res.stdout, /# TP-Invariance FN Death-Map/)
-  assert.equal(readFileSync(md, 'utf8').trim(), res.stdout.trim())
-  // Ratchet against the real run: re-recording a dropped TP cell as surviving must surface as a refused regression.
-  const drop = report.cells.find(c => c.side === 'tp' && !c.confirmed)
-  if (drop !== undefined) {
-    const run: FuzzRun = { ...report, cells: report.cells }
-    const forged: TpInvarianceBaseline = {
-      ...baseline,
-      fn: baseline.fn.filter(k => k !== drop.cell),
-      ok: [...baseline.ok, drop.cell],
-    }
-    const diff = diffBaseline(run, forged)
-    assert.deepEqual(
-      diff.regressions.map(c => c.cell),
-      [drop.cell],
-    )
-    assert.throws(() => nextBaseline(run, diff), /TP regression/)
-  }
-})
-
 test('real process: usage errors and a missing baseline fail closed with exit 2', async t => {
   const [bogus, exhaustiveUpdate, missing] = await Promise.all([
     runCli(t, ['--bogus']),
-    runCli(t, ['--exhaustive', '--update-baseline']),
-    runCli(t, ['--baseline', join(tmp, 'absent.json')]),
+    runHere(['--exhaustive', '--update-baseline']),
+    runHere(['--baseline', join(tmp, 'absent.json')]),
   ])
   assert.equal(bogus.status, 2)
   assert.equal(exhaustiveUpdate.status, 2)
@@ -305,27 +253,113 @@ test('FP identity miss: a confirming untransformed clean twin is reported even w
   assert.deepEqual([report.fpIdentityMisses, report.mirrorDecoyFp], [1, 0])
 })
 
+/** A recorded cross-tenant read as a cassette: `served` confirms, `refused` is its clean twin (the prober got a `403`). */
+const cassette = (caseId: string, isDecoy: boolean, probe: 'served' | 'refused') => ({
+  ...{ schema: 'proof_gt_cassette_v1', caseId, app: 'app-alpha', findingId: 'finding-1', isDecoy },
+  ...{ vulnClass: 'bola', oracleId: 'tenancy_canary' },
+  snapshot: sanitizeKernelInputSnapshot(
+    tenancySnapshot(probe === 'served' ? {} : { probeStatus: 403 }),
+  ),
+})
+
 test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTITY_MISS', async t => {
   const path = join(tmp, 'identity-miss.jsonl')
   const lonePath = join(tmp, 'identity-miss-lone.jsonl')
   const records = [
-    cassette('rbac-tp', false, OWNER_FP),
-    cassette('rbac-twin', true, MEMBER_FP),
-    cassette('rbac-confirming-twin', true, OWNER_FP),
+    cassette('read-tp', false, 'served'),
+    cassette('read-twin', true, 'refused'),
+    cassette('read-confirming-twin', true, 'served'),
   ]
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
   writeFileSync(lonePath, `${JSON.stringify(records[2])}\n`)
   const [res, lone] = await Promise.all([
-    runCli(t, ['--cassettes', path]),
-    runCli(t, ['--cassettes', lonePath]),
+    runCli(t, ['--cassettes', path, '--no-combos']),
+    runHere(['--cassettes', lonePath, '--no-combos']),
   ])
   assert.equal(res.status, 1, res.stderr)
   // A cassette's case id names its recorded app: stderr carries only the hashed alias.
   assert.match(res.stderr, /^FP_IDENTITY_MISS .*"cassette-[0-9a-f]{12}"/m)
-  assert.doesNotMatch(res.stderr, /rbac-confirming-twin/)
+  assert.doesNotMatch(res.stderr, /read-confirming-twin/)
   assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
   // With no other fixture the run is also vacuous: the false positive still decides the exit code.
   assert.equal(lone.status, 1)
+})
+
+// ---------------------------------------------------------------- --update-baseline fails closed
+const HUM = 'return { applied: true, mutated: subject }'
+const NOT_A_CAPSULE = `{ applied: true, mutated: { kind: 'oracle_input', oracle: 'x', input: {} } }`
+
+test('real process: --update-baseline writes a complete run, then refuses a regression against it', async () => {
+  const mini = miniCheckout(tmp, 'update-ok', HUM)
+  const wrote = await mini.update()
+  assert.equal(wrote.status, 0, wrote.stderr)
+  const { fn, ok } = parseBaseline(JSON.parse(readFileSync(mini.baseline, 'utf8')) as unknown)
+  assert.ok(ok.some(c => c.startsWith(`noise.hum::${SEALER_CASE}#`)))
+  assert.ok(fn.length > 0, 'the fixture has a dropped cell to forge as surviving')
+  const refused = await mini.update([...ok, fn[0]!])
+  assert.equal(refused.status, 1, refused.stderr)
+  assert.match(refused.stderr, /baseline not written: refusing to record 1 TP regression/)
+  assert.ok(refused.unchanged)
+})
+
+test('real process: --update-baseline refuses an INCOMPLETE or idle noise lane with exit 2', async () => {
+  const cases = [
+    ['unjudged', `return ${NOT_A_CAPSULE}`, /^INCOMPLETE \{"cell":"noise\.hum::/m],
+    // The gate draws one capsule per side (two calls): only the exhaustive lane meets the broken mutants.
+    [
+      'unjudged-exhaustive',
+      `return calls > 2 ? ${NOT_A_CAPSULE} : { applied: true, mutated: subject }`,
+      /^INCOMPLETE \{"cell":"noise\.hum::/m,
+    ],
+    [
+      'idle',
+      `return { applied: false, reason: 'never' }`,
+      /VACUOUS noise mutator\(s\) \[hum\] realized no capsule/,
+    ],
+  ] as const
+  await Promise.all(
+    cases.map(async ([name, mutate, shown]) => {
+      const res = await miniCheckout(tmp, name, mutate).update()
+      assert.equal(res.status, 2, `${name}: ${res.stderr}`)
+      assert.match(res.stderr, shown, name)
+      assert.match(res.stderr, /baseline not written: incomplete run: \d+ noise mut/, name)
+      assert.ok(res.unchanged, name)
+      const gateUnjudged = / noise_unjudged=(\d+) /.exec(res.stderr)?.[1]
+      assert.equal(gateUnjudged === '0', name !== 'unjudged', name)
+    }),
+  )
+})
+
+test('real process: --update-baseline refuses a confirming clean twin with exit 1, even under --fail-on-fp=false', async () => {
+  const relabeled: CorpusCase = {
+    ...corpusCase(REPLAY_TP),
+    id: 'confirming-twin',
+    side: 'fp',
+    expected: { confirmed: false },
+  }
+  const identity = miniCheckout(tmp, 'identity-fp', HUM, [relabeled])
+  // Every mutant is the first drawn capsule (the confirming one), so a clean twin's mutant confirms.
+  const decoy = miniCheckout(tmp, 'decoy-fp', 'return { applied: true, mutated: first }')
+  const downgraded = miniCheckout(
+    tmp,
+    'decoy-fp-downgraded',
+    'return { applied: true, mutated: first }',
+  )
+  const [miss, mirror, reported] = await Promise.all([
+    identity.update(),
+    decoy.update(),
+    downgraded.update([], ['--fail-on-fp=false']),
+  ])
+  assert.match(miss.stderr, /^FP_IDENTITY_MISS .*"confirming-twin"/m)
+  assert.match(miss.stderr, /baseline not written: .*confirming untransformed clean twin/)
+  for (const res of [mirror, reported]) {
+    assert.match(res.stderr, /^MIRROR_DECOY_FP .*noise\.hum::/m)
+    assert.match(res.stderr, /baseline not written: .*mirror-decoy FP/)
+  }
+  for (const res of [miss, mirror, reported]) {
+    assert.equal(res.status, 1, res.stderr)
+    assert.ok(res.unchanged)
+  }
 })
 
 // ---------------------------------------------------------------- shared corpus entry builder
@@ -660,23 +694,23 @@ test('top-10 stacks: lenient chains apply when >= 2 layers rewrite; a single-lay
 })
 
 // ---------------------------------------------------------------- --cassettes real process
-test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin through the write-back view', async t => {
+test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin through the write-back view', async () => {
   const path = join(tmp, 'pair.jsonl')
-  const records = [cassette('rbac-tp', false, OWNER_FP), cassette('rbac-twin', true, MEMBER_FP)]
+  const records = [cassette('read-tp', false, 'served'), cassette('read-twin', true, 'refused')]
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
   const json = join(tmp, 'cassette-report.json')
   const [res, update, absent] = await Promise.all([
-    runCli(t, ['--cassettes', path, '--json', json]),
-    runCli(t, ['--cassettes', path, '--update-baseline']),
-    runCli(t, ['--cassettes', join(tmp, 'absent.jsonl')]),
+    runHere(['--cassettes', path, '--json', json]),
+    runHere(['--cassettes', path, '--update-baseline']),
+    runHere(['--cassettes', join(tmp, 'absent.jsonl')]),
   ])
   assert.equal(res.status, 0, res.stderr)
   const report = JSON.parse(readFileSync(json, 'utf8')) as TpInvarianceReport
   assert.deepEqual(report.fixtures, { tp: 1, fp: 1 })
   assert.equal(report.mirrorDecoyFp, 0, JSON.stringify(report.mirrorDecoyCounterexamples))
   assert.ok(report.single.tpEvaluated > 0 && report.single.fpEvaluated > 0, 'vacuous cassette run')
-  assert.ok(report.cells.every(c => c.family === 'intra_tenant_rbac' || c.family.length > 0))
-  // Routing transforms rebind the host premise to the transformed probe route (no `premise_operation_mismatch`).
+  assert.ok(report.cells.every(c => c.family === 'tenancy_canary'))
+  // A routing transform rewrites the whole round alike, so the recorded read still confirms.
   for (const key of [
     'path_routing.locale-prefix',
     'path_routing.api-version-prefix',

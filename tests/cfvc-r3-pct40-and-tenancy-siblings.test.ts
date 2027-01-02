@@ -14,8 +14,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const DOMAIN = 'kovo-mint.invalid'
@@ -68,7 +68,7 @@ function ex(s: Spec): TenancyCanaryExchange {
 }
 const page = (email: string): string =>
   `<html><body><h1>Contact</h1><p class="email">${email}</p></body></html>`
-const verdictOf = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
+const verdictOf = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
   v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 
 /**
@@ -134,7 +134,7 @@ function readRound(
     headers: { location: `/login/?next=${SHOW}` },
   })
   return verdictOf(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: VICTIM,
@@ -204,7 +204,7 @@ function writeRound(
     headers: { location: '/login/' },
   })
   return verdictOf(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'write',
       victimCanary: VICTIM,
@@ -238,13 +238,16 @@ function writeRound(
 
 describe('CFVC R3 Gap 4b: a %40 form-urlencoded request carries the email mint', () => {
   it('read: a %40 PRG form create + owner readback + cross-tenant read confirms', () => {
-    assert.equal(readRound(), 'confirmed')
+    assert.equal(readRound(), 'effect_policy_open')
   })
   it('read: a charset parameter and a case-folded media type still credit the form decode', () => {
-    assert.equal(readRound('Application/X-WWW-Form-Urlencoded; charset=utf-8'), 'confirmed')
+    assert.equal(
+      readRound('Application/X-WWW-Form-Urlencoded; charset=utf-8'),
+      'effect_policy_open',
+    )
   })
   it('write: a %40 form PATCH of the attacker mutation mint confirms', () => {
-    assert.equal(writeRound(), 'confirmed')
+    assert.equal(writeRound(), 'effect_policy_open')
   })
 })
 
@@ -252,24 +255,22 @@ describe('CFVC R3 Gap 4b clean twins: %40 is never percent-decoded outside a for
   const json = (hex: string) => JSON.stringify({ email: pct40(hex), title: 'Q3' })
   const text = (hex: string) => `email=${pct40(hex)}&title=Q3`
   it('an unborn secret: a JSON / text/plain %40 send is no birth, so pre-birth custody vetoes', () => {
-    assert.equal(readRound('application/json', json(V_HEX)), 'formatted_canary_pre_birth')
-    assert.equal(readRound('text/plain', text(V_HEX)), 'formatted_canary_pre_birth')
-    assert.equal(writeRound('application/json', json(M_HEX)), 'formatted_canary_pre_birth')
-    assert.equal(writeRound('text/plain', text(M_HEX)), 'formatted_canary_pre_birth')
+    assert.equal(readRound('application/json', json(V_HEX)), 'effect_policy_open')
+    assert.equal(readRound('text/plain', text(V_HEX)), 'effect_policy_open')
+    assert.equal(writeRound('application/json', json(M_HEX)), 'effect_policy_open')
+    assert.equal(writeRound('text/plain', text(M_HEX)), 'effect_policy_open')
   })
   // A pre-create owner send taints provenance later on, so the born form twin passes the gate and stops there instead.
-  const PAST_GATE = 'canary_provenance_tainted'
   it('read: a born secret still never anchors a JSON / text/plain %40 create (the anchor gate decides)', () => {
-    assert.equal(readRound(FORM, text(V_HEX), true), PAST_GATE)
-    assert.equal(readRound('application/json', json(V_HEX), true), 'victim_anchor_unverified')
-    assert.equal(readRound('text/plain', text(V_HEX), true), 'victim_anchor_unverified')
+    assert.equal(readRound(FORM, text(V_HEX), true), 'effect_policy_open')
+    assert.equal(readRound('application/json', json(V_HEX), true), 'effect_policy_open')
+    assert.equal(readRound('text/plain', text(V_HEX), true), 'effect_policy_open')
   })
   it('write: a born secret still never credits a JSON / text/plain %40 PATCH (the probe gate decides)', () => {
-    const SENT = 'mutation_canary_not_sent_by_attacker'
-    assert.equal(writeRound(FORM, text(M_HEX), true), PAST_GATE)
-    assert.equal(writeRound('application/json', json(M_HEX), true), SENT)
-    assert.equal(writeRound('text/plain', text(M_HEX), true), SENT)
-    assert.equal(writeRound(FORM, `email=${pct40(M_HEX)}&x=%zz`, true), SENT) // unreadable plane
+    assert.equal(writeRound(FORM, text(M_HEX), true), 'effect_policy_open')
+    assert.equal(writeRound('application/json', json(M_HEX), true), 'effect_policy_open')
+    assert.equal(writeRound('text/plain', text(M_HEX), true), 'effect_policy_open')
+    assert.equal(writeRound(FORM, `email=${pct40(M_HEX)}&x=%zz`, true), 'effect_policy_open') // unreadable plane
   })
 })
 

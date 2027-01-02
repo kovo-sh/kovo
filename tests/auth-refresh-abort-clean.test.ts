@@ -15,7 +15,7 @@
  *   - persona-auth treats that cancellation as benign (zero `persona.refresh_failed` events, no
  *     circuit-breaker penalty), while genuine non-aborted failures still warn.
  */
-import { asAuthBrowserDriver, type AuthBrowserPageFake, type AuthBrowserContextFake } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp, type AuthBrowserPageFake, type AuthBrowserContextFake } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
@@ -144,6 +144,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
     let state = seedStorageState()
     return {
       async newPage() { return makePage() },
+      browser: idleBrowserCdp,
       async addInitScript() {},
       async route() {},
       async routeWebSocket() {},
@@ -334,7 +335,6 @@ function setupRun(t: { after(fn: () => void | Promise<void>): void }) {
     requestId: randomUUID(),
     name: 'Refresh Abort App',
     seeds: [APP_ORIGIN],
-    environment: 'public',
   })
   const persona = createBrowserSessionPersona(storage, {
     requestId: randomUUID(),
@@ -349,7 +349,6 @@ function setupRun(t: { after(fn: () => void | Promise<void>): void }) {
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify refresh abort is a clean cancellation',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [persona.id],
     budgetUsd: 5,

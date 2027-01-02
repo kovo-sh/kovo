@@ -29,7 +29,7 @@ import test from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
-import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { blockedLine, buildGateConfig, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CLI = join(ROOT, 'packages', 'cli')
@@ -375,6 +375,7 @@ function bootEngine(f, { build = ok(), egress = {} } = {}) {
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (['network', 'cp', 'exec', 'volume'].includes(args[0])) return ok()
+      if (cmd.startsWith('ps -aq --filter label=com.docker.compose.project=')) return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
@@ -391,7 +392,7 @@ function boot(f, engine) {
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,
@@ -562,7 +563,14 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
     assert.equal(svc.environment.SSL_CERT_DIR, '/etc/kovo/certs', name)
     assert.equal(svc.configs, undefined, `${name} gets no configs`)
     const volume = name === 'emulate' ? 'kovo-trust-emulate' : 'kovo-trust'
+    // The sidecar's other volume keeps its data while the lab is stopped.
+    const data = {
+      type: 'volume',
+      source: 'kovo-stand-in-data-emulate',
+      target: '/var/lib/kovo-compat',
+    }
     assert.deepEqual(svc.volumes, [
+      ...(name === 'emulate' ? [data] : []),
       { type: 'volume', source: volume, target: '/etc/kovo', read_only: true },
     ])
     assert.deepEqual(svc.depends_on, {
@@ -578,6 +586,7 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   assert.equal(trust.image, override.services['kovo-egress'].image)
   assert.deepEqual(Object.keys(override.volumes).sort(), [
     'kovo-ext-data',
+    'kovo-stand-in-data-emulate',
     'kovo-trust',
     'kovo-trust-emulate',
   ])
@@ -585,12 +594,12 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   // sidecar's holds its leaf key), read-only; a second run (a reboot) replaces them.
   const delivered = runTrustCopy(t, override)
   assert.deepEqual(delivered(), {
-    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem'],
-    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem'],
+    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem', 'php'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem', 'php'],
   })
   assert.deepEqual(delivered(), {
-    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem'],
-    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem'],
+    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem', 'php'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem', 'php'],
   })
   assert.equal(
     override.services.web.environment.KOVO_COMPAT_TLS,
@@ -665,14 +674,14 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
 
 test('boot: the build gate blocks the faked vendor host, and a build failing only on it points to the guide on build-time vendor calls', async t => {
   const f = bootFixture(t)
-  const calls = []
+  const buildGates = []
   const { engine } = bootEngine(f, {
     build: {
       code: 1,
       stdout: '',
       stderr: 'Error: fetch failed (getaddrinfo ENOTFOUND api.stripe.com)\n',
     },
-    egress: { calls, buildLog: blockedLine('build', 'api.stripe.com', 'dns') },
+    egress: { buildGates, buildLog: blockedLine('build', 'api.stripe.com', 'dns') },
   })
   const result = await boot(f, engine)
   assert.equal(result.kind, 'failed', JSON.stringify(result))
@@ -684,8 +693,7 @@ test('boot: the build gate blocks the faked vendor host, and a build failing onl
   assert.deepEqual(result.blockedHosts, [
     { host: 'api.stripe.com', count: 1, phases: ['build'], via: ['dns'] },
   ])
-  const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
-  const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  const config = buildGateConfig(buildGates[0])
   assert.ok(!config.allow.includes('api.stripe.com'), 'the build never forwards the faked host')
   assert.ok(config.allow.includes('api.github.com'), 'a test-mode host is allowed while building')
 })

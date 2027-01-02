@@ -15,7 +15,7 @@ import { RequestAdmissionEngine } from '../src/server/boundary/transport/request
 import {
   isTransientOriginOpen,
   sendThroughOriginRecovery,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
 
 const BACKOFF_MS = 40
 

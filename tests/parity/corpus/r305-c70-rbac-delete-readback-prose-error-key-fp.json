@@ -6,7 +6,7 @@
   "description": "C70-W1A review: same target-bound owner before/after readbacks, but the 2xx after readback carries free-text not-found prose under a code-shaped error key (no machine code). Prose under an error key is still text basis and must never credit the static delete-effect readback (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

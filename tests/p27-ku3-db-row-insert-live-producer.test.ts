@@ -25,13 +25,13 @@ import { mediaUploadProveHost, type MediaUploadVariant } from './helpers/media-u
 const TEXT_PART = `{ name: 'file', filename: 'scan.txt', contentType: 'text/plain', value: 'page one of two' }`
 const BINARY_PART = `{ name: 'file', filename: 'scan.bin', base64: 'UEsDBBQACAAIAEtVM1cAAAAA' }`
 const scriptOf = (part: string): string => `
-const upload = who => kovo.http(who, { method: 'POST', url: '/api/w/w1/media/upload', multipart: [
+const upload = who => kovo.user(who).fetch('/api/w/w1/media/upload', { method: 'POST', multipart: [
   ${part},
 ] })
-kovo.bind({ control: await upload('owner') })
-await kovo.http('anonymous', 'POST /api/w/w1/media/folders', { json: { name: 'inbox' } })
-await kovo.http('owner', '/api/w/w1/media')
-await kovo.diff({ probe: () => upload('anonymous') })
+await kovo.control(() => upload('owner'))
+await kovo.users.anon.fetch('/api/w/w1/media/folders', { method: 'POST', json: { name: 'inbox' } })
+await kovo.user('owner').fetch('/api/w/w1/media')
+await kovo.probe(() => upload('anonymous'))
 `
 
 async function run(t: TestContext, variant: MediaUploadVariant, part = TEXT_PART) {

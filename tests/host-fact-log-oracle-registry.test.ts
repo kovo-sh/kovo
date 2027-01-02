@@ -178,19 +178,33 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
 
   // 3b. Single-hop auth_bypass routed through the 1-hop CompositeProofReceipt custody boundary
   const authLog = new HostFactLog()
+  const adminSettings = '{"admin":true,"email":"root@acme.example","apiKeys":["ops-key-7f3a91c2"]}'
+  const ownerAs = { actor: 'alice', actorTenant: 'acme', actorRoleLabel: 'member (acme)' }
+  const owner = {
+    ...ownerAs, requestHeaders: { authorization: 'Bearer alice-token-0001' },
+  }
   authLog.recordExchange({
-    seq: 1, exchangeId: 'auth-ctl', arm: 'control', method: 'GET', origin: ORIGIN, pathAndQuery: '/api/v1/admin/settings',
+    seq: 1, exchangeId: 'auth-seed', arm: 'setup', method: 'POST', origin: ORIGIN, pathAndQuery: '/api/v1/admin/keys', ...owner,
+    status: 201, rawRequestBody: '{"keyLabel":"ops-key-7f3a91c2"}', timestampMs: 900,
+    rawResponseBody: '{"saved":true,"label":"Quarterly settings key"}',
+  })
+  authLog.recordExchange({
+    seq: 2, exchangeId: 'auth-own', arm: 'setup', method: 'GET', origin: ORIGIN, pathAndQuery: '/api/v1/admin/settings', ...owner,
+    status: 200, rawResponseBody: adminSettings, timestampMs: 950,
+  })
+  authLog.recordExchange({
+    seq: 3, exchangeId: 'auth-ctl', arm: 'control', method: 'GET', origin: ORIGIN, pathAndQuery: '/api/v1/admin/settings',
     status: 401, rawResponseBody: '{"error":"unauthorized"}', timestampMs: 1000, cleanSession: true,
   })
   authLog.recordExchange({
-    seq: 2, exchangeId: 'auth-prb', arm: 'probe', method: 'GET', origin: ORIGIN, pathAndQuery: '/api/v1/admin/settings',
+    seq: 4, exchangeId: 'auth-prb', arm: 'probe', method: 'GET', origin: ORIGIN, pathAndQuery: '/api/v1/admin/settings',
     status: 200, requestHeaders: { authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.' },
-    rawResponseBody: '{"admin":true,"email":"root@acme.example","apiKeys":["k_live_01"]}', timestampMs: 1100, cleanSession: true,
+    rawResponseBody: adminSettings, timestampMs: 1100, cleanSession: true,
   })
   const authReceipt = buildProofReceipt({
     vulnClass: 'auth_bypass',
     target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/admin/settings' },
-    exchangeIds: ['auth-ctl', 'auth-prb'],
+    exchangeIds: ['auth-seed', 'auth-own', 'auth-ctl', 'auth-prb'],
     claimedDelta: 'Forged token bypassed protected route returning account records.',
   })
   const authEnvRes = registry.evaluate(authLog, { kind: 'composite', receipt: oneHopComposite(authReceipt) })

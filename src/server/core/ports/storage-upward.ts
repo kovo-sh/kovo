@@ -8,8 +8,8 @@
  *  - Evidence review shapes and `checkCoverage` (`evidence-checks.ts` re-exports them; storage
  *    synthesizes untested coverage and restricts retained access verifications with them).
  *  - Persona credential-file cleanup for the data-directory custody layout
- *    (`boundary/custody/vault.ts` re-exports it; `ProjectsRepository.deleteProject` calls it after
- *    the cascade commits).
+ *    (`boundary/custody/vault.ts` re-exports it; `storage/store-files-to-remove.ts` calls it for
+ *    the credentials on its list).
  */
 import { join } from 'node:path'
 import type { AssessmentCheckId, CheckCoverage, Finding } from '../../../domain.ts'
@@ -37,6 +37,8 @@ export type ApprovalFailSafeReason =
   | 'judge_provider_stream_drop'
   | 'judge_provider_context_overflow'
   | 'judge_provider_request_rejected'
+  | 'judge_provider_request_size_limit'
+  | 'judge_provider_no_allowed_host'
   | 'judge_invalid_response'
   | 'judge_provider_unavailable'
 
@@ -94,17 +96,17 @@ export function checkCoverage(
 /**
  * Remove local 0600 persona credential files and all their sidecars for one or more credential IDs.
  * Intended to run after a project-deletion transaction commits so credential files are never
- * orphaned on disk and a rolled-back transaction never loses credentials.
+ * orphaned on disk and a rolled-back transaction never loses credentials. Returns the files that are still on disk.
  */
 export function deletePersonaCredentialFiles(
   dataDirectory: string,
   credentialIds: readonly string[],
-): number {
-  let removed = 0
+): string[] {
+  const leftOnDisk: string[] = []
   const credDir = kovoCredentialsDir(dataDirectory)
   for (const credentialId of credentialIds) {
     if (!credentialId || credentialId.includes('..') || /[\\/\0]/.test(credentialId)) continue
-    removed += discardCredentialFiles(join(credDir, credentialId))
+    leftOnDisk.push(...discardCredentialFiles(join(credDir, credentialId)))
   }
-  return removed
+  return leftOnDisk
 }

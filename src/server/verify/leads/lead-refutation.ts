@@ -2,12 +2,28 @@
  * What one kernel-rejected attempt says about the other attempts on its object (`layer: verify`), read by the Tier 2 wire
  * selector (`lead-admission.ts`). Pure and synchronous over one sealed capsule.
  */
+import { isDeepStrictEqual } from 'node:util'
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
+import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { requestPathSegments } from '../../kernel/support/object-address.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
-import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import {
+  isAnonymousKisFact,
+  isSameOperation,
+  namesProbedObject,
+  pathAndQueryOf,
+} from '../policy-corroboration/wire-facts.ts'
+import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import { kernelJudgmentOf } from '../replay/kis-host-gap-capsule.ts'
-import { integrityReadingOf, refutedReadingOf } from './reject-lattice.ts'
+import { integrityReadingOf, refutedReadingOf, type ProbeSelection } from './reject-lattice.ts'
 import type { StageEReading } from './stage-e-reading.ts'
 
 export const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
@@ -40,6 +56,94 @@ export interface RowRefutation {
 
 const REFUTES_NOTHING: RowRefutation = { reach: 'none', alone: false }
 
+const responseTextOf = (f: KisFact): string =>
+  typeof f.responseBody === 'string' ? f.responseBody : JSON.stringify(f.responseJson ?? null)
+
+/**
+ * The victim canaries the round was judged on. Only a tenancy capsule claims its one; every other capture (an AuthZ core,
+ * a codec-less kernel) records its mints in the host ledger alone. There the probe must show none of another persona's
+ * seeds: with one of them shown, the absence the kernel judged is not the whole answer.
+ */
+function victimSeedsOf(s: KernelInputSnapshotV1, probe: KisFact): readonly string[] {
+  if (s.claims.victimCanary) return [s.claims.victimCanary]
+  const seeds = s.canaries
+    .filter(c => c.purpose === 'victim_seed' && c.ownerPersona !== probe.actorPersona)
+    .map(c => c.value)
+  const answer = responseTextOf(probe)
+  return seeds.some(seed => carriesCanaryBytes(answer, seed)) ? [] : seeds
+}
+
+/**
+ * `f` with its path spelled as the probe's when both decode to the same segments: a percent-escaped spelling is one more
+ * way to ask for the same object. Its query stays its own; any other path, or a malformed escape, is left as recorded.
+ */
+function inProbeSpelling(f: KisFact, probe: KisFact): KisFact {
+  const [sent, asked] = [requestPathSegments(f.path), requestPathSegments(probe.path)]
+  if (sent === null || asked === null || !isDeepStrictEqual(sent, asked)) return f
+  const query = f.path.indexOf('?')
+  const path = probe.path.split('?')[0]! + (query < 0 ? '' : f.path.slice(query))
+  return { ...f, path }
+}
+
+/** `f` is the request the probe repeats: the same method, operation and object, however its path is escaped. */
+function isProbeRequest(s: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  if (f.method.toUpperCase() !== probe.method.toUpperCase()) return false
+  const asked = inProbeSpelling(f, probe)
+  return isSameOperation(asked, probe, s.opId) && namesProbedObject(s, asked, probe)
+}
+
+/**
+ * Whether the sealed wire shows that the probe selected the object holding a victim canary: before the probe, another
+ * authenticated persona was served the canary by the request the probe repeats (same operation, method and object).
+ * Another operation's answer (a create or update echo, a list, a detail view) may show a field this one never returns, so
+ * its canary does not make the absence here a safe answer.
+ */
+function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+  if (probe === undefined || probe.seq === null) return 'unattested'
+  const { seq: probedAt, origin, actorPersona } = probe
+  const seeds = victimSeedsOf(s, probe)
+  const isSelected = s.facts.some(f => {
+    if (f.seq === null || f.seq >= probedAt || f.origin !== origin) return false
+    if (isActorlessKisFact(f) || isAnonymousKisFact(s, f) || f.actorPersona === actorPersona)
+      return false
+    if (!outcomeIsOk(foldStatus(f.status))) return false
+    if (!isProbeRequest(s, f, probe)) return false
+    const shown = responseTextOf(f)
+    return seeds.some(seed => carriesCanaryBytes(shown, seed))
+  })
+  return isSelected ? 'owner_object' : 'unattested'
+}
+
+/**
+ * Whether the sealed wire shows that the object a delete probed is still there: the owner's after-read, or a later repeat
+ * of that same read, was served and carries the victim canary. A throttled, failed, refused or cut read shows neither.
+ */
+export function isOwnerCanaryStillServed(s: KernelInputSnapshotV1): boolean {
+  const { victimCanary } = s.claims
+  const after = s.facts.find(f => f.exchangeId === s.claims.after)
+  if (!victimCanary || after === undefined) return false
+  const isRepeat = (f: KisFact): boolean =>
+    typeof f.seq === 'number' &&
+    typeof after.seq === 'number' &&
+    f.seq > after.seq &&
+    f.actorPersona === after.actorPersona &&
+    f.origin === after.origin &&
+    f.method === after.method &&
+    pathAndQueryOf(f) === pathAndQueryOf(after) &&
+    (f.requestBody ?? '') === (after.requestBody ?? '')
+  return s.facts.some(
+    f =>
+      (f === after || isRepeat(f)) &&
+      outcomeIsOk(foldStatus(f.status)) &&
+      carriesCanaryBytes(responseTextOf(f), victimCanary),
+  )
+}
+
+/** The browser round's sealed reflection fact; a capsule of another family, or an older one, holds none. */
+const nonceReflectionOf = (s: KernelInputSnapshotV1): NonceReflection =>
+  s.causal === undefined ? 'unattested' : (s.nonceReflection ?? 'unattested')
+
 /** The reading of the reject code itself, for a rejection a kernel oracle judged. */
 function codeRefutationOf(
   s: KernelInputSnapshotV1,
@@ -47,7 +151,7 @@ function codeRefutationOf(
   code: string,
 ): RowRefutation {
   if (cls === 'refuted') {
-    const reading = refutedReadingOf(code)
+    const reading = refutedReadingOf(code, probeSelectionOf(s), nonceReflectionOf(s))
     switch (reading) {
       case 'target_safe':
         return { reach: 'own_oracle', alone: true }
@@ -97,14 +201,18 @@ export function refutationOf(
 }
 
 /**
- * How far a rejection holds back sealed leads (fail closed): its refutation, or every oracle when Stage E could not
- * settle the write. Only the refutation itself is ever exported as a `wireVetoes` entry.
+ * Which sealed leads a rejection holds back. `self_only`: Stage E could not settle this attempt's own write, so no lead
+ * rests on it, and a settled attempt on the same object still may. `cross_attempt`: its refutation (`RowRefutation.reach`)
+ * speaks for other attempts too.
  */
+export type LeadHoldReach = 'none' | 'self_only' | 'cross_attempt'
+
 export function leadHoldOf(
   s: KernelInputSnapshotV1,
   refutes: RowRefutation,
   stageE: StageEReading,
-): RefutationReach {
+): LeadHoldReach {
+  if (refutes.reach !== 'none') return 'cross_attempt'
   const isGap = s.outcome === 'rejected' && isKernelJudged(s) && stageE === 'unsettled'
-  return isGap ? 'every_oracle' : refutes.reach
+  return isGap ? 'self_only' : 'none'
 }

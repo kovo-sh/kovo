@@ -5,8 +5,8 @@
   "description": "QA-0B992CAB0 R3-05 independent review bypass variant (tenancy_canary mid-tier peer witness, repeated NON-credential request-plane header). Two `editor` members of one tenant, every prober request scoped by a workspace-selector header. The only pre-probe read denial (403, exact object) of the prober carries the prober's own single credential but two case-variant workspace-selector lines: first another workspace's selector, then the probe's. The fact plane lower-cases names and keeps the last copy, so a request-plane binding over it equates the denial's scope with the probe's, although a first-wins server scoped the 403 to the shadowed workspace (a denial elsewhere, never this object's peer isolation). The credential binding alone must not carry the witness: a repeated header name of any class voids the plane, so the peer write never confirms (missing_peer_isolation_denial_witness). The same transcript with one selector line confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-midtier.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

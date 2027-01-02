@@ -165,7 +165,7 @@ test('v7 retest receipts: only a sha-bound kernel_oracle corroboration exports a
   const agentScript = (verdict: 'confirmed' | 'dismissed' | 'inconclusive') => ({
     kind: 'agent_script',
     runtime: 'ts',
-    script: 'await kovo.http("/api/items/1")',
+    script: 'await kovo.user("alice").fetch("/api/items/1")',
     scriptSha256: sha,
     verdict,
     confirmedAt: 1,

@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting FP pin for C108-W0-K2 (kernel/causal/role-order-witness.ts global_capability_dominance). Two same-tenant principals hold disjoint opaque roles (ledger_clerk, case_auditor): each is served one capability the other is denied (clerk posts ledger entries the auditor may not; the auditor exports audit trails the clerk may not). The auditor's export with the clerk's 403 is a separating pair, but the auditor was never served the clerk's ledger write, so the auditor does not cover the clerk and no role order exists. A horizontal role split is not vertical privilege: absent full coverage, neither the role-order witness nor intra-tenant-rbac may confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/oracle-availability.ts"
     ],
     "classes": [

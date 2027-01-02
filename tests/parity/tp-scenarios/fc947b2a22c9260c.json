@@ -4,8 +4,7 @@
   "pk": "slug",
   "roles": "owner-outsider",
   "status": {
-    "bucket": "host_order_unproven",
-    "kind": "tdd_target"
+    "kind": "active"
   },
   "substrate": "json-rest",
   "twins": [

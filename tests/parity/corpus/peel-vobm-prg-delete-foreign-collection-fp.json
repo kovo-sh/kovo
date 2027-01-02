@@ -5,9 +5,10 @@
   "description": "PEEL-VOBM-PRG-WIZARD rejecting pin (0% FP). Same bound PRG create as the positive pin, but the cross-tenant delete probe carries the id under a different collection segment than the owner object path. The PRG delete binding only accepts the id at the owner-path index under the same collection segment, so the probe is never bound to the victim object (victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

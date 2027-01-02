@@ -13,6 +13,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
+import { FRONTIER_ITEMS_TABLE } from '../src/server/storage/schema-control-plane.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 
 const TARGET = 'http://app-a.test'
@@ -30,11 +31,14 @@ function recorded(): RunSurfaceLedger {
     method: 'GET',
     path: '/orgs/42/members',
     exchangeId: 'ex-1',
-    universe: { kind: 'fork', forkId: 'fork-1' },
+    universe: { kind: 'fork', forkId: 'fork-1', baselineEpoch: { kind: 'unread' } },
     persona: 'bob',
     authenticated: true,
     status: 403,
     locationTemplate: null,
+    credentialBearing: { kind: 'none' } as const,
+    wireObservedServedIdParams: [],
+    attestedOwners: [],
     workerId: 'w1',
     roundId: 'r1',
     liveExemplar: null,
@@ -47,7 +51,13 @@ function recorded(): RunSurfaceLedger {
     reasonCode: null,
   }
   const settle = (persona: string, outcome: 'open' | 'enforced_control' | 'transient_error') =>
-    ledger.recordProve({ ...prove, persona, verdict: judgedVerdictOf(outcome) })
+    ledger.recordProve({
+      attestedOwners: [],
+      wireObservedServedIdParams: [],
+      ...prove,
+      persona,
+      verdict: judgedVerdictOf(outcome),
+    })
   settle('bob', 'open')
   settle('bob', 'enforced_control')
   settle('eve', 'transient_error')
@@ -119,13 +129,43 @@ describe('surface checkpoint', () => {
     assert.equal(parseSurfaceCheckpoint(tampered(() => {})).kind, 'loaded', 'clean twin')
   })
 
+  test('a row cut off mid-JSON is refused, never thrown, and is never copied', t => {
+    const run = store(t)
+    writeSurfaceCheckpoint(run('run-1'), recorded().snapshot())
+    const { changes } = run('run-1')
+      .db.prepare(
+        `UPDATE ${FRONTIER_ITEMS_TABLE}
+         SET payload_json = substr(payload_json, 1, length(payload_json) / 2) WHERE run_id = ?`,
+      )
+      .run('run-1')
+    assert.equal(changes, 1)
+    const malformed = { kind: 'invalid', reason: 'malformed_json' }
+    assert.deepEqual(readSurfaceCheckpoint(run('run-1')), malformed)
+    assert.deepEqual(copySurfaceCheckpoint(run('run-1'), run('run-2')), malformed)
+    assert.deepEqual(readSurfaceCheckpoint(run('run-2')), { kind: 'absent' })
+  })
+
+  test('a mount whose valid URL is not spelled as its canonical origin is refused', () => {
+    for (const origin of [`${TARGET}/`, `${TARGET}:80`, 'http://APP-A.test', `${TARGET}/api`])
+      assert.deepEqual(
+        parseSurfaceCheckpoint(tampered(b => (b.mounts[0].origin = origin))),
+        { kind: 'invalid', reason: 'mount_origin_not_canonical' },
+        origin,
+      )
+  })
+
   test('a version-3 row loads: its answers are unattested, its three verdict fields one verdict', () => {
     const v3 = (proof: object) =>
       parseSurfaceCheckpoint(
         tampered(b => {
           b.version = 3
           delete b.operations[0].answers[0].universe
-          const { verdict: _v, ...rest } = b.operations[0].proofs[0]
+          const {
+            verdict: _v,
+            attestedOwners: _o,
+            wireObservedServedIdParams: _w,
+            ...rest
+          } = b.operations[0].proofs[0]
           b.operations[0].proofs = [{ ...rest, ...proof }]
         }),
       )
@@ -162,11 +202,21 @@ describe('surface checkpoint', () => {
     const copied = readSurfaceCheckpoint(run('run-2'))
     assert.ok(copied.kind === 'loaded')
     reopened.restore(copied.surface)
-    const { operations } = reopened.snapshot()
+    const surface = reopened.snapshot()
+    const { operations } = surface
     const phases = operations.flatMap(o => [...o.answers, ...o.proofs].map(f => f.phase))
     assert.deepEqual([...new Set(phases)], ['prior_run'])
-    const facts = { routes: [], moduleRoutes: [], observed: [], stopReason: 'completed' }
-    const { outcomes } = buildRunCoverageSummary({ ...facts, operations })
+    const facts = {
+      routes: [],
+      moduleRoutes: [],
+      observed: [],
+      secrets: [],
+      stopReason: 'completed',
+    }
+    const { outcomes } = buildRunCoverageSummary({
+      ...facts,
+      checkpoint: { kind: 'loaded', surface },
+    })
     assert.equal(outcomes.enforced_control + outcomes.transient_error + outcomes.open, 0)
   })
 
@@ -182,12 +232,13 @@ describe('surface checkpoint', () => {
   })
 
   test('the run report counts one outcome per judged (operation, oracle, persona): the strongest', () => {
-    const { operations } = recorded().snapshot()
+    const surface = recorded().snapshot()
     const summary = buildRunCoverageSummary({
       routes: [],
       moduleRoutes: [],
       observed: [],
-      operations,
+      checkpoint: { kind: 'loaded', surface },
+      secrets: [],
       stopReason: 'completed',
     })
     assert.equal(summary.outcomes.enforced_control, 1, 'bob: open, then enforced')

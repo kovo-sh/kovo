@@ -3,11 +3,19 @@ import {
   DEFAULT_PROVIDER,
   defaultContextWindowForModel,
   isFlashFamilyModelId,
+  listedPrice,
   MIN_EXPLICIT_CONTEXT_WINDOW,
 } from '../domain.ts'
-import type { RoleAffinity, ThinkingLevel } from '../domain.ts'
+import type { HostRegion, ModelPrice, RoleAffinity, ThinkingLevel } from '../domain.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
-import { PROVIDER_FAILOVER_WINDOW_BOUNDS, type ProviderFailoverTier } from './core/budgets/run-safety-budgets-llm.ts'
+import type { LlmSpendMeter, ProviderCallPurpose } from './core/ports/llm-spend.ts'
+import {
+  estimatedColdPrefillMs,
+  PROVIDER_FAILOVER_WINDOW_BOUNDS,
+  type ProviderFailoverTier,
+  SPAN_CLAIM_OUTPUT_FLOOR_TOKENS,
+  SPAN_CLAIM_OUTPUT_WINDOW_SHARE,
+} from './core/budgets/run-safety-budgets-llm.ts'
 import type {
   CallRecorder,
   ProviderConfig,
@@ -28,8 +36,6 @@ export { CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW, MIN_EXPLICIT_CONTEXT_WINDOW }
 /** Largest explicit context window accepted for a profile (tokens). */
 // kovo-cap: physical:CONTEXT_WINDOW_TOKENS
 export const MAX_EXPLICIT_CONTEXT_WINDOW = 2_000_000
-/** Assumed worst-case uncached prefill throughput used to extend first-event timeouts (tokens / second). */
-export const PREFILL_TOKENS_PER_SECOND = 2_500
 /** Upper bound on a prefill-extended first-event timeout (ms). */
 export const MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS = 240_000
 
@@ -46,18 +52,20 @@ export const CONSERVATIVE_FALLBACK_PRICING = {
 
 export type ProviderTimeoutTier = ProviderFailoverTier
 
-export type ProviderCallPurpose =
-  | 'worker'
-  | 'dedupe-judge'
-  | 'approval-safety-judge'
-  | 'patch-author'
-  | 'patch-reviewer'
-  | 'connection'
+export type { ProviderCallPurpose } from './core/ports/llm-spend.ts'
 
-export type PricingSource = 'explicit' | 'default_flash' | 'flash_family_zero_rate' | 'conservative_fallback'
+export type PricingSource =
+  | 'explicit'
+  | 'default_flash'
+  | 'known_provider'
+  | 'flash_family_zero_rate'
+  | 'conservative_fallback'
 
 export interface ProfilePricingInput {
   model?: string
+  /** With `region`: where the model runs, for the prices of a provider Kovo knows by name. */
+  endpoint?: string
+  region?: HostRegion
   inputCostPerMtok?: number | null
   cachedInputCostPerMtok?: number | null
   outputCostPerMtok?: number | null
@@ -156,12 +164,14 @@ export interface ProviderOptionsForInput {
   secrets?: SecretSource
   onUsage?: UsageCallback
   onTelemetry?: TelemetryCallback
+  onReasoningAdaptation?: ProviderOptions['onReasoningAdaptation']
   onStreamActivity?: () => void
-  onPermitGranted?: () => void
+  onPermitGranted?: ProviderOptions['onPermitGranted']
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: ProviderOptions['onProfileFailure']
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void
   beforeCall?: () => void
+  spend?: LlmSpendMeter
   record?: CallRecorder
   maxCalls?: number
   maxTransportRetries?: number
@@ -193,6 +203,11 @@ export function isFlashFamilyModel(model: string | undefined | null): boolean {
   return isFlashFamilyModelId(model)
 }
 
+/** The prices the profile's provider lists for its model; `null` when Kovo does not know them. */
+export function knownProviderPrice({ endpoint, model, region }: ProfilePricingInput = {}): ModelPrice | null {
+  return endpoint === undefined || model === undefined ? null : listedPrice({ endpoint, model, region })
+}
+
 /**
  * Resolve effective per-million-token pricing for a profile without EVER returning null or
  * silently falling back to cheap Flash rates on non-Flash models:
@@ -200,6 +215,7 @@ export function isFlashFamilyModel(model: string | undefined | null): boolean {
  *    (if `cachedInputCostPerMtok` is omitted on a non-Flash model, it defaults conservatively
  *    to `inputCostPerMtok`, never Flash's $0.003).
  *  - Omitted rates on the default Flash model use `DEFAULT_PROVIDER` Flash rates.
+ *  - Omitted rates on the default model at a provider with its own prices use those (`listedPrice`).
  *  - Omitted/invalid/null rates on any non-default model fall back to `CONSERVATIVE_FALLBACK_PRICING`.
  */
 export function resolveProfilePricing(profile?: ProfilePricingInput): ProfilePricingResolution {
@@ -207,18 +223,28 @@ export function resolveProfilePricing(profile?: ProfilePricingInput): ProfilePri
   const hasExplicitOutput = isValidNonNegativeRate(profile?.outputCostPerMtok)
   const hasExplicitCached = isValidNonNegativeRate(profile?.cachedInputCostPerMtok)
   const defaultFlash = isDefaultFlashModel(profile?.model)
+  const listed = knownProviderPrice(profile)
 
   if (hasExplicitInput && hasExplicitOutput) {
     const inputRate = profile!.inputCostPerMtok!
     const outputRate = profile!.outputCostPerMtok!
     const cachedRate = hasExplicitCached
       ? profile!.cachedInputCostPerMtok!
-      : (defaultFlash ? DEFAULT_PROVIDER.cachedInputCostPerMtok : inputRate)
+      : (listed?.cachedInputCostPerMtok ?? (defaultFlash ? DEFAULT_PROVIDER.cachedInputCostPerMtok : inputRate))
     return {
       inputCostPerMtok: inputRate,
       cachedInputCostPerMtok: cachedRate,
       outputCostPerMtok: outputRate,
       source: 'explicit',
+    }
+  }
+
+  if (listed) {
+    return {
+      inputCostPerMtok: hasExplicitInput ? profile!.inputCostPerMtok! : listed.inputCostPerMtok,
+      cachedInputCostPerMtok: hasExplicitCached ? profile!.cachedInputCostPerMtok! : listed.cachedInputCostPerMtok,
+      outputCostPerMtok: hasExplicitOutput ? profile!.outputCostPerMtok! : listed.outputCostPerMtok,
+      source: 'known_provider',
     }
   }
 
@@ -248,18 +274,35 @@ export function resolveProfilePricing(profile?: ProfilePricingInput): ProfilePri
 /**
  * USD-accounting pricing (run spend, `SpendController`, token telemetry): `resolveProfilePricing`, except that an
  * all-zero row (`input = output = 0`) on a recognized DeepSeek V4.1 Flash alias (flat-rate or unpriced custom-endpoint
- * profiles) is billed at the published Flash token rates, so billed tokens never record `$0`
- * spend and USD budgets stay enforceable. The stored / displayed profile rates are left untouched.
+ * profiles) is billed at the published Flash token rates (its provider's own, when Kovo knows them), so billed tokens
+ * never record `$0` spend and USD budgets stay enforceable. The stored / displayed profile rates are left untouched.
  */
 export function resolveBillingPricing(profile?: ProfilePricingInput): ProfilePricingResolution {
   const resolved = resolveProfilePricing(profile)
   if (resolved.inputCostPerMtok !== 0 || resolved.outputCostPerMtok !== 0 || !isFlashFamilyModel(profile?.model)) return resolved
+  const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = knownProviderPrice(profile) ?? DEFAULT_PROVIDER
   return {
-    inputCostPerMtok: DEFAULT_PROVIDER.inputCostPerMtok,
-    cachedInputCostPerMtok: DEFAULT_PROVIDER.cachedInputCostPerMtok,
-    outputCostPerMtok: DEFAULT_PROVIDER.outputCostPerMtok,
+    inputCostPerMtok,
+    cachedInputCostPerMtok,
+    outputCostPerMtok,
     source: 'flash_family_zero_rate',
   }
+}
+
+/**
+ * Whether anyone gave this model a price. A profile saved without one is stored at `CONSERVATIVE_FALLBACK_PRICING`: high
+ * enough to hold a budget, but no price to tell a user.
+ */
+export function hasKnownPrice(profile: ProfilePricingInput): boolean {
+  const { source, ...rates } = resolveProfilePricing(profile)
+  if (source === 'conservative_fallback') return false
+  const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } =
+    CONSERVATIVE_FALLBACK_PRICING
+  return !(
+    rates.inputCostPerMtok === inputCostPerMtok &&
+    rates.cachedInputCostPerMtok === cachedInputCostPerMtok &&
+    rates.outputCostPerMtok === outputCostPerMtok
+  )
 }
 
 function isPositiveFinite(value: unknown): value is number {
@@ -390,6 +433,21 @@ function clampMaxTokens(value?: number): number {
   return Math.max(512, Math.min(393_216, Math.floor(raw)))
 }
 
+/**
+ * The output ceiling one call asks for: the profile's own, except that the span-claim check (`dedupe-judge`) never asks
+ * for less than its registered floor. Its reasoning shares the ceiling with its one report, so a cut reply is no report.
+ */
+function resolveMaxTokens(
+  purpose: ProviderCallPurpose,
+  profileMaxTokens: number | undefined,
+  contextWindow: number,
+): number {
+  const own = clampMaxTokens(profileMaxTokens)
+  if (purpose !== 'dedupe-judge') return own
+  const windowShare = Math.floor(contextWindow * SPAN_CLAIM_OUTPUT_WINDOW_SHARE)
+  return Math.max(own, Math.min(SPAN_CLAIM_OUTPUT_FLOOR_TOKENS, windowShare))
+}
+
 function resolveTierTimeouts(
   tier: ProviderTimeoutTier,
   purpose: ProviderCallPurpose,
@@ -416,18 +474,19 @@ function resolveTierTimeouts(
         totalTimeoutMs: Math.max(120_000, tierFloor.total),
         slowTurnThresholdMs: tierFloor.slowTurn,
       }
+    // A thinking tier's judge windows never undercut the tier floor: the model is silent before its one report.
     case 'dedupe-judge':
       return {
-        firstEventTimeoutMs: tier === 'reasoning' ? tierFloor.firstEvent : 30_000,
-        idleTimeoutMs: tier === 'reasoning' ? tierFloor.idle : 30_000,
-        totalTimeoutMs: tier === 'reasoning' ? Math.max(90_000, tierFloor.total) : 45_000,
+        firstEventTimeoutMs: tier !== 'fast' ? tierFloor.firstEvent : 30_000,
+        idleTimeoutMs: tier !== 'fast' ? tierFloor.idle : 30_000,
+        totalTimeoutMs: tier !== 'fast' ? Math.max(90_000, tierFloor.total) : 45_000,
         slowTurnThresholdMs: tierFloor.slowTurn,
       }
     case 'approval-safety-judge':
       return {
-        firstEventTimeoutMs: tier === 'reasoning' ? tierFloor.firstEvent : 20_000,
-        idleTimeoutMs: tier === 'reasoning' ? tierFloor.idle : 20_000,
-        totalTimeoutMs: tier === 'reasoning' ? Math.max(90_000, tierFloor.total) : 30_000,
+        firstEventTimeoutMs: tier !== 'fast' ? tierFloor.firstEvent : 20_000,
+        idleTimeoutMs: tier !== 'fast' ? tierFloor.idle : 20_000,
+        totalTimeoutMs: tier !== 'fast' ? Math.max(90_000, tierFloor.total) : 30_000,
         slowTurnThresholdMs: tierFloor.slowTurn,
       }
     case 'connection':
@@ -454,7 +513,7 @@ export function resolveProviderRuntimePolicy(
   const env = opts.env ?? process.env
   const purpose: ProviderCallPurpose = opts.purpose ?? 'worker'
   const contextWindow = resolveProfileContextWindow(profile)
-  const maxTokens = clampMaxTokens(profile?.maxTokens)
+  const maxTokens = resolveMaxTokens(purpose, profile?.maxTokens, contextWindow)
   const roleAffinity: RoleAffinity = opts.role ?? profile?.roleAffinity ?? DEFAULT_PROVIDER.roleAffinity
   // Unset thinking stays `off` for every role (callers opt into reasoning explicitly).
   const thinkingLevel: ThinkingLevel = purpose === 'connection'
@@ -529,7 +588,7 @@ export interface TurnTimeouts {
 
 /**
  * Prefill-aware per-turn timeouts. The first-event window grows linearly with the ACTUAL uncached prompt tokens
- * (`PREFILL_TOKENS_PER_SECOND`) so a cold prefill never false-stalls, on the last candidate or with a backup queued (a
+ * (`estimatedColdPrefillMs`) so a cold prefill never false-stalls, on the last candidate or with a backup queued (a
  * cold failback re-prefills the whole prompt; the only ceiling is `MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS`). With a backup
  * queued, the policy tier's `PROVIDER_FAILOVER_WINDOW_BOUNDS` switch windows apply to the base: `firstEventSwitchMs` and
  * `idleSwitchMs`, each floored at the profile's rolling served-latency p99 (never above its policy window). The total
@@ -537,7 +596,7 @@ export interface TurnTimeouts {
  */
 export function resolveTurnTimeouts(policy: ProviderRuntimePolicy, input: TurnTimeoutInput = {}): TurnTimeouts {
   const uncached = isPositiveFinite(input.uncachedPromptTokens) ? Math.floor(input.uncachedPromptTokens) : 0
-  const prefillAllowanceMs = Math.ceil((uncached / PREFILL_TOKENS_PER_SECOND) * 1_000)
+  const prefillAllowanceMs = estimatedColdPrefillMs(uncached)
   const failover = PROVIDER_FAILOVER_WINDOW_BOUNDS.tiers[policy.timeoutTier]
   const observedMs = isPositiveFinite(input.rollingLatencyP99Ms) ? Math.ceil(input.rollingLatencyP99Ms) : 0
   const baseFirstEvent = input.hasBackup
@@ -594,8 +653,10 @@ export function providerOptionsFor(
     ...(overrides.maxRequestBytes !== undefined ? { maxRequestBytes: overrides.maxRequestBytes } : {}),
     ...(overrides.responseLimit !== undefined ? { responseLimit: overrides.responseLimit } : {}),
     ...(overrides.beforeCall ? { beforeCall: overrides.beforeCall } : {}),
+    ...(overrides.spend ? { spend: overrides.spend } : {}),
     ...(overrides.onUsage ? { onUsage: overrides.onUsage } : {}),
     ...(overrides.onTelemetry ? { onTelemetry: overrides.onTelemetry } : {}),
+    ...(overrides.onReasoningAdaptation ? { onReasoningAdaptation: overrides.onReasoningAdaptation } : {}),
     ...(overrides.onStreamActivity ? { onStreamActivity: overrides.onStreamActivity } : {}),
     ...(overrides.onPermitGranted ? { onPermitGranted: overrides.onPermitGranted } : {}),
     ...(overrides.onProfileSuccess ? { onProfileSuccess: overrides.onProfileSuccess } : {}),

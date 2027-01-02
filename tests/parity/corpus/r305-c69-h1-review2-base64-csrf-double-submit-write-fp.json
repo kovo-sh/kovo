@@ -5,9 +5,10 @@
   "description": "C69-SIGNOFF-H1 R3-05 independent review round 2 rejecting FP pin (tenancy_canary write, I2): tenant-a's before-read reports a server-set `isPublic: true` on a CSRF-protected writable document. Tenant-b's prior-run session issued a standard Base64 CSRF token carrying `+`, `/` and `=` characters, also carried in the request's credential cookie header. Before the write probe, anonymous PUT gets 401 and tenant-b's PUT omitting the CSRF header gets 403; tenant-b's write probe adds the CSRF header carrying the Base64 token and succeeds (200), confirmed on after-readback. Splitting solely on the baseline-id alphabet broke the Base64 token into short sub-floor pieces and let the wire differential falsely refute `isPublic: true`. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

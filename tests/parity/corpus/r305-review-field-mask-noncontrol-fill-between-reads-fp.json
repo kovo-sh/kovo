@@ -5,7 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (P0 0ee5b434ee9d fix-forward review, intra_tenant_rbac_bfla, write_field_mask): comment is open to the member but still empty when the member reads the ticket; a second owner write that is NOT the host privileged control then first populates comment before the owner read, and the host control swaps comment only after both reads. The two reads observe two record states separated by a non-control write, so the difference is temporal, not a field mask: the premise must reject with intervening_role_mutation. The paired c32Pins tp twin (the same owner write before both reads) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

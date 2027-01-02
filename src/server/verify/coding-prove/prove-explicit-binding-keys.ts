@@ -1,10 +1,11 @@
 /**
- * The closed `kovo.bind` slot vocabulary (`layer: verify`, selection only) of `prove-explicit-bindings.ts`: the
+ * The closed settlement slot vocabulary (`layer: verify`, selection only) of `prove-explicit-bindings.ts`: the
  * single-exchange slots, the multi-exchange array slots and the control slot spellings. The single slots are DERIVED:
- * every role tag an `ORACLE_SPEC_REGISTRY` mode reads (`modeRoles`: required, optional, alias, chronology and v8
- * control / probe roles), the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
+ * every role an `ORACLE_SPEC_REGISTRY` mode names (`modeRoles`: required, optional, chronology and v8 control / probe
+ * roles, and every role synonym but a kernel request field),
+ * the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
  * `ECON_ROLES`), and the few host-read slots no registry row names. So
- * `kovo.bind({ superiorControl })` binds exactly what `role: 'superiorControl'` tags, and the slot names, the registry
+ * `kovo.control('superiorControl', fn)` binds exactly the `superiorControl` role, and the slot names, the registry
  * and the kernel role fields never drift apart. The kernel itself still judges every bound exchange (ordering, arms,
  * readback binding).
  */
@@ -15,20 +16,40 @@ import {
 } from './oracle-spec-registry.ts'
 import { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 
-/** Every role tag one registry mode reads (v8 rows add their control / probe role fields). */
-export function modeRoles(m: OracleModeSpec | V8FamilyModeSpec): string[] {
-  const v8 = 'probeRole' in m ? [m.probeRole, ...m.controlRoles] : []
-  return [
-    ...m.requiredRoles,
-    ...m.optionalRoles,
-    ...Object.entries(m.roleAliases).flat(2),
-    ...m.chronologyGroups.flat(),
-    ...v8,
-  ]
-}
+type ModeSpec = OracleModeSpec | V8FamilyModeSpec
+
+/** The roles one registry mode names itself (v8 rows add their control / probe role fields). */
+const ownRolesOf = (m: ModeSpec): string[] => [
+  ...m.requiredRoles,
+  ...m.optionalRoles,
+  ...Object.keys(m.roleAliases),
+  ...m.chronologyGroups.flat(),
+  ...('probeRole' in m ? [m.probeRole, ...m.controlRoles] : []),
+]
+
+/** A kernel request's own `<role>ExchangeId` field: v8 input inference reads it, but it names no role. */
+const isKernelRequestField = (name: string): boolean => name.endsWith('ExchangeId')
+
+/**
+ * The synonyms of each role a script may bind instead of it (`transition` for `probe`). A kernel request field is no slot:
+ * the role itself already is.
+ */
+export const bindableSynonymsOf = (
+  m: ModeSpec,
+): readonly (readonly [string, readonly string[]])[] =>
+  Object.entries(m.roleAliases).flatMap(([role, names]) => {
+    const bindable = names.filter(n => !isKernelRequestField(n))
+    return bindable.length === 0 ? [] : [[role, bindable] as const]
+  })
+
+/** Every role tag a script may give an exchange for one registry mode. */
+export const modeRoles = (m: ModeSpec): string[] => [
+  ...ownRolesOf(m),
+  ...bindableSynonymsOf(m).flatMap(([, names]) => names),
+]
 
 export const CONTROL_SLOT = 'control'
-/** Multi-exchange slots: `kovo.bind` array key -> the role tag every listed exchange receives. */
+/** Multi-exchange slots: array key -> the role tag every listed exchange receives. */
 export const ARRAY_SLOTS: ReadonlyMap<string, string> = new Map([
   ['controls', CONTROL_SLOT],
   ['parallel', 'parallel'],
@@ -54,7 +75,7 @@ export const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([
 /**
  * Host provenance tag of a `kovo.crossSite` page exchange Chromium put on the wire (CDP-observed, enrolled into the
  * round ledger by `prove-cross-site-enrol.ts`): it carries no broker-attested principal or jar lineage, so no
- * `kovo.bind` slot ever takes it (a script cannot promote a CDP observation into a settlement role).
+ * settlement slot ever takes it (a script cannot promote a CDP observation into a settlement role).
  */
 export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
 
@@ -62,8 +83,9 @@ export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
  * Host-read single slots no registry mode names: the tenancy caller baseline, the generic readback, the step-up
  * capability pair, `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
  * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`), the
- * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`) and the
- * cross-op factorless guard that settlement refuses up front (`CROSS_OP_GUARD_ROLE`).
+ * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`), the
+ * cross-op factorless guard that settlement refuses up front (`CROSS_OP_GUARD_ROLE`) and the other tenant's refused
+ * send of an export (`prove-causal-exported-artifact-producer.ts`, which reads it off the ledger as that request).
  */
 const HOST_SINGLE_SLOTS = [
   'attackerBaseline',
@@ -74,6 +96,7 @@ const HOST_SINGLE_SLOTS = [
   'enrollmentWitness',
   'wrongFactorReadback',
   'guardedFactorless',
+  'outsiderExportDenied',
 ] as const
 
 /**
@@ -96,6 +119,11 @@ export const SINGLE_SLOTS: ReadonlySet<string> = new Set(Object.keys(SINGLE_SLOT
 /** Membership in a closed `Record<Union, true>` vocabulary (own keys only), narrowing to the union. */
 export const isOwnKey = <K extends string>(rec: Readonly<Record<K, true>>, k: unknown): k is K =>
   typeof k === 'string' && Object.hasOwn(rec, k)
+/** The slot `kovo.probe` fills itself. */
+export const PROBE_SLOT = 'probe'
+/** The slots a named `kovo.control(name, fn)` may fill: every single slot but the probe's own. */
+export const isNamedControlSlot = (name: string): boolean =>
+  name !== PROBE_SLOT && isOwnKey(SINGLE_SLOT_KEYS, name)
 /** Script slot tags an exchange cannot silently trade for another slot (the `control` list stays rebindable). */
 export const isExclusiveTag = (t: string): boolean =>
   isOwnKey(SINGLE_SLOT_KEYS, t) || (t !== CONTROL_SLOT && [...ARRAY_SLOTS.values()].includes(t))

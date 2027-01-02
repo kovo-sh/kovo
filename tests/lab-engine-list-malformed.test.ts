@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { readAttachTopology } from '../src/server/runtime/lab/lab-attach-topology.ts'
 import { attachUnresolvedFinding } from '../src/server/runtime/lab/lab-attach-unresolved.ts'
 import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
@@ -14,11 +13,11 @@ import {
   readEngineStrings,
 } from '../src/server/runtime/lab/lab-engine-list.ts'
 import { inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { primaryMountDrift } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { surveyStack } from './helpers/stack-survey.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
 
 const ID = 'a'.repeat(64)
 const NET = 'app-a_default'
@@ -36,6 +35,7 @@ const engineOf = (inspected: unknown): DbPlantExecutor => ({
     if (argv[0] === 'network') return JSON.stringify({ [ID]: { Name: 'app-a-web-1' } })
     return JSON.stringify(inspected)
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 })
 const docOf = (over: object, endpoint: object = {}) => ({
@@ -57,43 +57,39 @@ test('null and absent declare none, a list is read whole, any other shape is mal
   assert.equal(readEngineStrings(['a', 1], 'x').kind, 'malformed')
 })
 
-test('a primary whose .Mounts is no list is unattested, never a primary without mounts', async () => {
-  const drift = (Mounts: unknown) =>
-    primaryMountDrift(engineOf(docOf({ Mounts })), {
-      primary: { name: 'app-a-web-1', id: ID },
-      mounts: [],
-      signal,
-    })
-  assert.deepEqual(await drift(null), { kind: 'held' })
-  const moved = await drift({ '/data': {} })
-  assert.ok(moved.kind === 'moved')
-  assert.equal(moved.fault, 'fork_mounts_unattested')
-})
+/** The survey of the stack around `ID`, beside which `peer` runs on its network. */
+const surveyOf = (web: object, peer: object) => {
+  const docs = [web, { ...peer, Id: 'b'.repeat(64), Name: '/kovo-lab-proxy-1' }].map(doc =>
+    wholeInspect(doc),
+  )
+  const run = async (argv: readonly string[]): Promise<string> => {
+    if (argv[0] === 'ps') return docs.map(({ Id }) => Id).join('\n')
+    if (argv[0] === 'info') return JSON.stringify({ Name: 'another-host', DockerRootDir: '/x' })
+    return JSON.stringify(docs)
+  }
+  const input = { runId: 'r', primary: { name: 'app-a-web-1', id: ID }, signal }
+  return surveyStack({ run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }, input)
+}
 
-test('a stack whose endpoint names are no list has no topology to keep an answer for', async () => {
-  const read = (Aliases: unknown) =>
-    readAttachTopology(engineOf(docOf({}, { Aliases })), { primaryId: ID, project: null, signal })
-  assert.equal((await read(null)).kind, 'observed')
-  assert.deepEqual(await read('web'), { kind: 'unattested' })
+test('a primary whose .Mounts is no list is unattested, never a primary without mounts', async () => {
+  const survey = (Mounts: unknown) => surveyOf(docOf({ Mounts }), docOf({}))
+  assert.ok(!('kind' in (await survey(null))))
+  const lost = await survey({ '/data': {} })
+  assert.ok('kind' in lost)
+  assert.equal(lost.fault, 'fork_mounts_unattested')
+  assert.match(lost.detail, /\.Mounts is not an array/)
 })
 
 test('a live peer whose names are no list is unattested, never an alias-free one', async () => {
-  const attest = (Aliases: unknown) =>
-    attestPgForkPeers(
-      engineOf(
-        docOf({ Config: { Labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'r' } } }, { Aliases }),
-      ),
-      {
-        runId: 'r',
-        networkName: NET,
-        primary: { name: 'other', id: 'b'.repeat(64) },
-        servers: [],
-        externalBridgePeerIds: new Set(),
-        signal,
-      },
-    )
-  assert.deepEqual((await attest(null)).unattested, [])
-  assert.equal((await attest({ web: true })).unattested.length, 1)
+  const relay = { Config: { Labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'r' } } }
+  const survey = (Aliases: unknown) => surveyOf(docOf({}), docOf(relay, { Aliases }))
+  const free = await survey(null)
+  assert.ok(!('kind' in free))
+  assert.deepEqual([free.peers, free.refused], [[], []])
+  const lost = await survey({ web: true })
+  assert.ok('kind' in lost)
+  assert.equal(lost.fault, 'fork_peers_unattested')
+  assert.match(lost.detail, /Aliases is not an array/)
 })
 
 test('a published port whose bindings are no list rejects instead of naming no holder', async () => {
@@ -134,6 +130,7 @@ test('a live server whose .Mounts or names are no list is never cloned', async (
           edit(doc)
           return JSON.stringify(doc)
         },
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       {
@@ -144,12 +141,12 @@ test('a live server whose .Mounts or names are no list is never cloned', async (
           database: 'app',
           auth: { kind: 'password_env', password: 'pw' },
         },
-        networkName: NET,
+        networkNames: [NET],
         fronts: () => [],
         signal,
       },
     )
-  assert.ok((await spec(() => undefined)).aliases.includes('db'))
+  assert.ok((await spec(() => undefined)).networks[0]?.aliases.includes('db'))
   await assert.rejects(
     spec(doc => (doc.Mounts = {})),
     /\.Mounts is not an array/,

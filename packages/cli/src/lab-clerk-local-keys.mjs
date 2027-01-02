@@ -35,10 +35,13 @@ const SECRET_KEY = /^sk_test_[A-Za-z0-9]+$/
 /** Every Clerk development instance's Frontend API (the only one the Kovo server registers as a sign-in provider). */
 const DEV_FRONTEND_SUFFIX = '.clerk.accounts.dev'
 
+/** Whether a value is a development instance's secret key, never a live one. @param {unknown} value @returns {value is string} */
+export const isTestSecretKey = value => typeof value === 'string' && SECRET_KEY.test(value)
+
 /** A publishable key and the secret key, as Clerk issues development keys. @returns {ClerkKeys | null} */
 export function checkedKeys(publishableKey, secretKey) {
   if (typeof publishableKey !== 'string' || !publishableKey.startsWith('pk_test_')) return null
-  if (clerkFrontendHost(publishableKey) === null || typeof secretKey !== 'string' || !SECRET_KEY.test(secretKey)) return null
+  if (clerkFrontendHost(publishableKey) === null || !isTestSecretKey(secretKey)) return null
   return { publishableKey, secretKey }
 }
 
@@ -80,7 +83,7 @@ export function clerkKeysInFolder(repo, dir) {
       }
     return null
   }
-  const secret = first(SECRET_NAMES, v => SECRET_KEY.test(v))
+  const secret = first(SECRET_NAMES, isTestSecretKey)
   const publishable = first(
     PUBLISHABLE_NAMES,
     v => v.startsWith('pk_test_') && clerkFrontendHost(v)?.toLowerCase().endsWith(DEV_FRONTEND_SUFFIX) === true,

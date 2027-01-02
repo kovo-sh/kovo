@@ -77,13 +77,14 @@ const EP_PROBE_ISO_SEAM_COUNTERS = [
 /**
  * PGI Wave 0 host seam edges (telemetry only, never verdict inputs): E1 prior-run inputs carrying a projected broker
  * wire-auth custody plane / persona `pre_run_vault` atoms attested, and E2 the settling probe persona's identity
- * attestation (attested or fail-closed unattested).
+ * attestation (attested or fail-closed unattested), and the personas whose identities a round's capsule seals.
  */
 const PGI_W0_SEAM_COUNTERS = [
   'coding_prove.prior_run.wire_auth_custody_projected',
   'coding_prove.vault.pre_run_atoms_attested',
   'coding_prove.run_grant_isolation.prober_identity_attested',
   'coding_prove.run_grant_isolation.prober_identity_unattested',
+  'coding_prove.run_grant_isolation.persona_identities_sealed',
 ] as const
 
 /**
@@ -144,29 +145,49 @@ const SEAM_COUNTERS = [
   'seam.lead.persisted',
   'seam.lead.retracted',
   'seam.lead.refuted',
-  'seam.lead.explore_admitted',
   'seam.lead.host_gap_evaluated',
   'seam.lead.confirmed_observed',
   'seam.lead.settled',
   'seam.lead.event_dropped',
   // The run's recorded exchanges decoded once for its close (`run-evidence.ts`).
   'seam.evidence.index_built',
+  'seam.evidence.close_reading_faulted',
+  'seam.evidence.capsules_decoded',
   // Post-loop review: leads argued per host-sealed effect, and the sandboxes open at once.
   'policy.review.effect.state_delta',
   'policy.review.effect.disclosure',
+  'policy.review.effect.authority_gain',
+  'policy.review.effect.credential_takeover',
+  'policy.review.effect.minted_credential_reach',
+  'policy.review.effect.stored_sink_execution',
   'policy.review.effect.admin_equals_member_identical_body',
   'policy.review.effect.db_row',
+  'policy.review.mint_carrier.opaque_bytes',
+  'policy.review.mint_carrier.sealed_delivery',
   'policy.review.source_only',
-  'policy.review.span_claim.consistent',
-  'policy.review.span_claim.contradicted',
-  'policy.review.span_claim.unverifiable',
+  'policy.review.surfaced.high',
+  // Settled replies by the confidence the reviewer stated; only `high` can surface.
+  'policy.review.stated.high',
+  'policy.review.stated.medium',
+  'policy.review.stated.low',
+  'policy.review.stated.open',
+  'policy.review.sibling_spans.reopened',
+  // Reviews the scan started, those the close used, and those a Tier 1 confirmation voided.
+  'policy.review.streamed.opened',
+  'policy.review.streamed.claimed',
+  'policy.review.streamed.superseded',
   'policy.tier2_live_verified.persisted',
-  'policy.tier3_source_evidenced.persisted',
   'policy.review.candidates_argued',
   'policy.review.witnesses_settled',
   'policy.review.observed_denials',
+  'policy.review.duplicate_probe_exchange',
+  'policy.review.actor_identity_reads',
+  'policy.review.owner_identity_reads',
+  'policy.review.suspected_grants_shown',
   'policy.review.excluded.already_acquitted',
-  'policy.review.excluded.refuted_on_wire',
+  'policy.review.excluded.already_judged',
+  'policy.review.excluded.highest_ranked_actor_only',
+  'policy.review.excluded.unwitnessed_source_only',
   'policy.review.pollution_fork_scoped',
   'policy.blind_judge.offline_only',
   'policy.review.peak_sandboxes',

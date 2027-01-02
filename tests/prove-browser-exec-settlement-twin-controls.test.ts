@@ -3,6 +3,7 @@
  *   - B3 stored clean-twin parity: 1 pre-plant `control` + 1 post-plant `probe` on the same persona, origin, route
  *     template and query key shape confirms; a persona, route template or query shape drift fails closed as
  *     `browser_exec_twin_parity_drift` and an ambiguous role count as `browser_exec_ambiguous_role`, BEFORE the kernel.
+ *     A settled silent twin whose route alone differs is sealed, and the kernel rejects it (`clean_twin_not_same_page`).
  *   - B4 reflected inert-mint control: the host replays the reflected probe URL with the minted nonce swapped for a
  *     same-length inert mint (same persona, same nonce armed); a silent control confirms without ever occupying a
  *     role slot, a control that still attests (the page fires regardless of the input) fails closed (0 FP) as
@@ -17,6 +18,7 @@ import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
+  sealBrowserExecRound,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import {
@@ -40,6 +42,10 @@ import {
   settleBrowserExecRound,
 } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
+import { settleSealedBrowserExec } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 
 const RUN_ID = 'run-browser-exec-twin-controls'
@@ -75,10 +81,14 @@ function newState(): RoundState {
   }
 }
 
-/** Page model: `stored` renders the stored item text raw; `/search` reflects `q` raw or renders the FIRST `q` seen. */
+/**
+ * Page model: `stored` renders the stored item text raw; `/search` reflects `q` raw (`reflects`), renders the FIRST `q` seen
+ * (`sticky`), reflects `q` beside its own fixed binding call (`self_calling`), or runs only an input guarded on the exact
+ * minted value, held in `sticky` (`guarded`: the inert copy calls nothing).
+ */
 interface PageModel {
   readonly stored: Map<string, string>
-  readonly search: 'reflects' | 'sticky'
+  readonly search: 'reflects' | 'sticky' | 'self_calling' | 'guarded'
   sticky: string | null
 }
 
@@ -88,6 +98,8 @@ function markupOf(model: PageModel, href: string): string {
   const q = url.searchParams.get('q')
   if (q === null) return ''
   if (model.search === 'reflects') return q
+  if (model.search === 'self_calling') return `${q}${payload('page-own-value')}`
+  if (model.search === 'guarded') return model.sticky !== null && q.includes(model.sticky) ? q : ''
   model.sticky ??= q
   return model.sticky
 }
@@ -102,6 +114,7 @@ function factsOf(href: string, html: string, armed: string, atMs: number): Armed
   return {
     hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: callbackCount > 0,
+    renderedMarkupTruncated: false,
     callback:
       callbackCount > 0 ? { frameOrigin: ORIGIN, attestedAtMs: atMs, frameUrl: href } : null,
     callbackCount,
@@ -133,7 +146,8 @@ function visit(
   const endedAtMs = startedAtMs + 5
   recordBrowserAttestation(state, {
     ...factsOf(href, markupOf(model, href), armed, startedAtMs + 1),
-    navigatedUrls: [href],
+    committedUrls: [href],
+    finalPageUrl: null,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,
@@ -207,6 +221,8 @@ function browserOf(model: PageModel, hydration: RuntimeBrowserHydration = QUIESC
     port,
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,
     emitCounter: name => void counters.push(name),
@@ -257,13 +273,13 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
     assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
   })
 
-  it('fails closed when the pre-plant control hits another route template (/profile/a vs /settings/b)', () => {
+  it('seals a route-only drift for the kernel, which rejects it: the pre-plant control hits another route template (/profile/a vs /settings/b)', () => {
     const out = settleSync(
       storedRound({ twinPath: '/settings/b', probePath: '/profile/a' }).state,
       'xss_stored',
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
+    assert.equal(out.reasonCode, 'clean_twin_not_same_page')
     assert.match(out.hint ?? '', /differ in route_template/)
   })
 
@@ -291,7 +307,7 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
         'xss_stored',
       )
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
+      assert.equal(out.reasonCode, 'clean_twin_not_same_page')
       assert.match(out.hint ?? '', /differ in route_template/)
     })
   }
@@ -342,7 +358,7 @@ describe('B4 reflected inert-mint auto-control', () => {
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     assert.equal(visits.length, 1, 'one host inert-mint control visit')
     const [control] = visits
-    const probeUrl = state.browserAttestations[0]!.navigatedUrls[0]
+    const probeUrl = state.browserAttestations[0]!.committedUrls[0]
     assert.equal(control!.url.length, probeUrl.length)
     assert.ok(
       !control!.url.includes(mint.nonce),
@@ -432,5 +448,157 @@ describe('B4 reflected inert-mint auto-control', () => {
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'browser_exec_inert_control_unrun')
     assert.match(out.hint ?? '', /browser_unavailable/)
+  })
+})
+
+/** `bob` visits `/search?q=<payload>` alone: the script tags no `control` page. */
+function untwinnedRound(search: PageModel['search'], entry: 'visit' | 'session' = 'visit') {
+  const state = newState()
+  const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+  const sticky = search === 'guarded' ? mint.nonce : null
+  const model: PageModel = { stored: new Map(), search, sticky }
+  const probePath = `/search?${new URLSearchParams({ q: payload(mint.nonce) })}`
+  visit(state, model, probePath, 'probe', mint.nonce)
+  const [probe] = state.browserAttestations
+  assert.ok(probe)
+  state.browserAttestations[0] = { ...probe, entry }
+  return { state, model }
+}
+
+describe('B4 inert control as the clean twin of a round that tagged none', () => {
+  const TWIN = 'coding_prove.browser_exec.inert_twin.'
+
+  it('TP twin: a control page nothing called the binding on is the clean twin, and the kernel confirms', async () => {
+    const { state, model } = untwinnedRound('guarded')
+    // Without the host control the round has no clean render at all.
+    assert.equal(settleSync(state, 'xss_reflected').reasonCode, 'browser_exec_clean_twin_missing')
+    const { sweep, visits, counters } = browserOf(model)
+    const out = await settleAsync(state, 'xss_reflected', sweep)
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(visits.length, 1, 'the one control visit the gate already ran')
+    assert.ok(counters.includes(`${TWIN}sealed`))
+    assert.equal(state.browserAttestations.length, 1, 'the control occupies no recorded role slot')
+  })
+
+  it('not_replayable: a nonce that rode no single visit URL supplies no twin', async () => {
+    const { state, model } = untwinnedRound('guarded', 'session')
+    const { sweep, visits, counters } = browserOf(model)
+    const out = await settleAsync(state, 'xss_reflected', sweep)
+    assert.deepEqual([out.confirmed, out.reasonCode], [false, 'browser_exec_clean_twin_missing'])
+    assert.equal(visits.length, 0)
+    assert.ok(counters.includes('coding_prove.browser_exec.inert_control.not_replayable'))
+    assert.ok(!counters.some(c => c.startsWith(TWIN)))
+  })
+
+  it('fired: a page that attests whatever its input rejects, never twinned', async () => {
+    const { state, model } = untwinnedRound('sticky')
+    const { sweep, counters } = browserOf(model)
+    const out = await settleAsync(state, 'xss_reflected', sweep)
+    assert.deepEqual([out.confirmed, out.reasonCode], [false, 'browser_exec_inert_control_fired'])
+    assert.ok(!counters.some(c => c.startsWith(TWIN)))
+  })
+
+  // `self_calling`: the page calls the binding whatever its input. `reflects`: it ran the inert copy of the input. The host
+  // sees the same refused call on both, so neither control is a clean page.
+  for (const search of ['self_calling', 'reflects'] as const)
+    it(`a refused binding call on the control (${search}) is never dropped to make a twin`, async () => {
+      const { state, model } = untwinnedRound(search)
+      const { sweep, counters } = browserOf(model)
+      const out = await settleAsync(state, 'xss_reflected', sweep)
+      assert.deepEqual([out.confirmed, out.reasonCode], [false, 'browser_exec_clean_twin_missing'])
+      assert.ok(counters.includes(`${TWIN}withheld_binding_called`))
+      assert.ok(!counters.includes(`${TWIN}sealed`))
+    })
+
+  it('a tagged control keeps the slot, fired or silent', async () => {
+    const { state, model } = untwinnedRound('guarded')
+    const nonce = state.browserExecNonces[0]!.nonce
+    const firing: PageModel = {
+      stored: new Map([['/search', payload(nonce)]]),
+      search: 'reflects',
+      sticky: null,
+    }
+    const href = `${ORIGIN}/search`
+    const at = Date.now()
+    recordBrowserAttestation(state, {
+      ...factsOf(href, firing.stored.get('/search')!, nonce, at + 1),
+      ...{
+        committedUrls: [href],
+        finalPageUrl: null,
+        entry: 'visit',
+        stepsCarryNonce: false,
+        persona: 'bob',
+      },
+      ...{ roleTag: 'control', attestationNonce: nonce, startedAtMs: at, endedAtMs: at + 5 },
+      priorExchangeCount: 0,
+    })
+    const out = await settleAsync(state, 'xss_reflected', browserOf(model).sweep)
+    assert.deepEqual([out.confirmed, out.reasonCode], [false, 'clean_twin_fired'])
+  })
+})
+
+describe('the reflection fact of a silent probe', () => {
+  it('rides the round facts and the stored capsule, and alone decides whether the code vetoes', async () => {
+    const excerpt = 'attribute value of <input>: `<nonce>`'
+    const found = { nonceDom: { kind: 'found', excerpt }, stated: excerpt } as const
+    const cases = [
+      { carries: true, truncated: false, reflection: 'live_markup', vetoes: 0, ...found },
+      { carries: true, truncated: true, reflection: 'live_markup', vetoes: 0, ...found },
+      {
+        ...{ carries: false, truncated: false, reflection: 'absent', vetoes: 1 },
+        ...{ nonceDom: { kind: 'not_found' } as const, stated: 'not_in_rendered_page' },
+      },
+      // The host read only part of the page: a nonce it did not find is never sealed as absent.
+      {
+        ...{ carries: false, truncated: true, reflection: 'unattested', vetoes: 0 },
+        ...{ nonceDom: undefined, stated: 'unread' },
+      },
+    ] as const
+    for (const { carries, truncated, reflection, vetoes, nonceDom, stated } of cases) {
+      const { state } = untwinnedRound('guarded')
+      const [executed] = state.browserAttestations
+      const nonce = state.browserExecNonces[0]!.nonce
+      assert.ok(executed)
+      const quiet = factsOf(executed.committedUrls[0], '', nonce, executed.startedAtMs)
+      state.browserAttestations[0] = {
+        ...{ ...executed, ...quiet },
+        ...{ renderedMarkupCarriesNonce: carries, renderedMarkupTruncated: truncated },
+        ...(nonceDom === undefined ? {} : { nonceDom }),
+      }
+      const empty: PageModel = { stored: new Map(), search: 'reflects', sticky: null }
+      visit(state, empty, '/search', 'control', nonce)
+
+      const rows: string[] = []
+      const { taps, settled } = liveKisTapsOver({
+        insertKernelInputSnapshot: row => {
+          rows.push(row.snapshotJson)
+          return { ...row, id: 'kis-1', attemptIndex: 1, createdAt: new Date(0).toISOString() }
+        },
+      })
+      const sealed = sealBrowserExecRound(state, { oracle: 'xss_reflected', script: '' }, HOST)
+      const out = settleSealedBrowserExec(sealed, (request, sealedReflection) => {
+        const verdict = HOST.evaluate(request)
+        taps.onCausalProofEvaluated(request, verdict, sealedReflection)
+        return verdict
+      })
+      await settled()
+
+      assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
+      assert.ok(String(out.hint).includes(`; dom=${stated}`), String(out.hint))
+      assert.deepEqual(
+        out.facts,
+        reflection === 'unattested'
+          ? undefined
+          : { kind: 'probe_silence', renderedMarkupCarriesNonce: carries },
+      )
+      const snapshot = parseKernelInputSnapshot(rows[0]!)
+      assert.ok(snapshot?.causal)
+      assert.equal(snapshot.nonceReflection, reflection)
+      const { leads, wireVetoes } = selectWireLeads({
+        rows: [{ id: 'kis-1', snapshot }],
+        confirmed: [],
+      })
+      assert.deepEqual([leads.length, wireVetoes.length], [0, vetoes])
+    }
   })
 })

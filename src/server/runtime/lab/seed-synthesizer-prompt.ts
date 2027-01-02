@@ -5,7 +5,7 @@
  * never advice or a phase label, and the only limits they report are the operator budget and timeout.
  */
 import type { SeedRecipe } from '../../../domain/seed-recipe.ts'
-import type { SeedDriftSite } from './seed-symbolic-recorder.ts'
+import type { SeedDrift } from './seed-apply-drift.ts'
 
 export const SEED_SYNTH_TOOL_NAMES = [
   'set_draft',
@@ -87,7 +87,7 @@ export interface SeedSynthHostFacts {
   readonly recordedStepIds: readonly string[]
   readonly verifiedPersonas: number
   readonly verifiedPrivateObjects: number
-  readonly lastDriftSite: SeedDriftSite | null
+  readonly lastDriftSite: SeedDrift | null
 }
 
 export function renderSeedSynthHostFacts(facts: SeedSynthHostFacts): string {

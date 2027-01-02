@@ -3,7 +3,7 @@
  *
  *   1. A round whose mints name a non-AuthZ claim alone (`NON_AUTHZ_PREMISE_MINTS`, derived from the oracle registry)
  *      admits no tenancy / RBAC candidate and demands no AuthZ arm; its reject is attributed to its own oracle.
- *   2. `compute_expr` settles `kovo.prove({ control, observe, probe })`: inline when the challenge's own response serves
+ *   2. `compute_expr` settles `kovo.control` and `kovo.probe` with `observe`: inline when the challenge's own response serves
  *      the answer, stored when only the readback does, with the bound `beforeRead` as the stored baseline.
  *   3. A live-page `browser_exec` probe without a host pre-write twin is judged on the script's recorded `control` visit,
  *      through every clean-twin gate.
@@ -18,6 +18,9 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   hasExclusiveNonAuthzMint,
+  NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
+  NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
@@ -69,6 +72,7 @@ function roundOf(kinds: readonly string[], method: string) {
     mints: new Map(kinds.map((kind, i) => [`h${i}`, { handle: `h${i}`, kind, plaintext: kind }])),
     oobMints: [],
     browserExecNonces: [],
+    webauthnMints: [],
     settleSeries: [],
     exchanges: [hop(1, 'POST', 'alice', 'tenant-a'), probe],
     proveCalls: [
@@ -89,6 +93,9 @@ function roundOf(kinds: readonly string[], method: string) {
     ]),
     [],
     NON_AUTHZ_PREMISE_MINTS,
+    NO_CROSS_SITE_SURFACE,
+    NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
   const intent = recordedProbeIntentOf(
     state as unknown as Parameters<typeof recordedProbeIntentOf>[0],
@@ -144,8 +151,12 @@ describe('1. an exclusive non-AuthZ mint never routes a universal round to AuthZ
     settleUniversalSet(
       facts,
       [
-        { oracle: 'missing_authentication', settle: async () => reject(authzCode) },
-        { oracle: 'compute_expr', settle: async () => reject('causal_effect_unwitnessed') },
+        { oracle: 'missing_authentication', mode: null, settle: async () => reject(authzCode) },
+        {
+          oracle: 'compute_expr',
+          mode: null,
+          settle: async () => reject('causal_effect_unwitnessed'),
+        },
       ],
       () => undefined,
     )
@@ -190,12 +201,9 @@ function notesApp(renders: 'inline' | 'stored', twin: 'vulnerable' | 'clean') {
 
 const NOTE_SCRIPT = `
   const m = kovo.mint('mathChallenge')
-  const save = text => kovo.http('mallory', 'POST /fixture-a/note', { json: { text } })
-  await kovo.prove({
-    control: () => save(m.benign),
-    observe: () => kovo.http('alice', '/fixture-a/note'),
-    probe: () => save(m.expr),
-  })
+  const save = text => kovo.user('mallory').fetch('/fixture-a/note', { method: 'POST', json: { text } })
+  await kovo.control(() => save(m.benign))
+  await kovo.probe(() => save(m.expr), { observe: () => kovo.user('alice').fetch('/fixture-a/note') })
 `
 
 async function proveNote(t: T, renders: 'inline' | 'stored', twin: 'vulnerable' | 'clean') {
@@ -211,14 +219,14 @@ async function proveNote(t: T, renders: 'inline' | 'stored', twin: 'vulnerable' 
   return { out, counters, anonymous }
 }
 
-describe('2. compute_expr settles kovo.prove({ control, observe, probe })', () => {
+describe('2. compute_expr settles kovo.control and kovo.probe({ observe })', () => {
   for (const renders of ['inline', 'stored'] as const) {
     it(`${renders}: the vulnerable twin confirms compute_expr, with no AuthZ arm sent`, async t => {
       const { out, counters, anonymous } = await proveNote(t, renders, 'vulnerable')
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assert.equal(out.oracle, 'compute_expr')
       assert.equal(counters.get('coding_prove.universal.settled.compute_expr'), 2)
-      assert.equal(counters.get('coding_prove.universal.ambiguous_multi_oracle') ?? 0, 0)
+      assert.equal(counters.get('coding_prove.universal.premise_conflict') ?? 0, 0)
       assert.deepEqual(anonymous, [], 'no anonymous tenancy control reached the target')
     })
 

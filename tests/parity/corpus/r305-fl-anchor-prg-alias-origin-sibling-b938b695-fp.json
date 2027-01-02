@@ -6,8 +6,8 @@
   "description": "FL-ANCHOR-ID R3-05 independent-review counterexample (PRG listsSibling, any-origin reference read). `owner_b` submits a server-rendered form create to an existing record's path (`POST /console/entries/<entry>`, body carrying the victim canary) answered `303` with an empty body and `Location: /console/entries/<board>`, a shared notice-board page. The owner readbacks and the cross-tenant read render the canary only inside a list item linking the sibling record by an ABSOLUTE URL spelled with a host alias of the app (`http://localhost:<port>/console/entries/<entry>` while the host scanned `127.0.0.1:<port>`; a configured public host / absolute-URL helper). A different URL origin never proves a different application: the alias addresses the same records, so the reference at the page's own id slot stays a sibling listing and the board id never binds: `victim_object_binding_missing`. Before the fix, the same-origin-only sibling read skipped the alias link and the benign board read confirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

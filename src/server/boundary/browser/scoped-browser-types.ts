@@ -1,9 +1,11 @@
 import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
 import type {
+  BrowserCspTelemetry,
   RuntimeBrowserBindingAttachment,
   RuntimeBrowserBindingChannel,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserInputFile,
+  RuntimeBrowserNonceDom,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserShortAlias,
   RuntimeBrowserSubresources,
@@ -344,6 +346,8 @@ export interface BrowserVisitFacts {
   domSnippet: string
   /** True when the registered DOM snapshot ceiling clipped `domSnippet`; absent on producers without a ceiling. */
   domSnippetTruncated?: boolean
+  /** Where the WHOLE rendered DOM (never the clipped snippet) holds the armed nonce; absent = no armed nonce to look for. */
+  nonceDom?: RuntimeBrowserNonceDom
   links: string[]
   forms: BrowserFormSummary[]
   xhrRequests: BrowserXhrRecord[]
@@ -435,21 +439,6 @@ export type BrowserHydrationQuiescence =
     }
   | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
 
-/**
- * Node-bound CDP CSP telemetry (`Audits.issueAdded`): `nonceNodeBlocked` counts ONLY enforced violations whose
- * violating DOM node itself (attributes / own text) carries the visit's minted attestation nonce; `unresolved` counts
- * node reads that failed or were still pending when the visit budget closed. Telemetry only: never proof.
- */
-export type BrowserCspTelemetry =
-  | { readonly kind: 'unarmed' }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-  | {
-      readonly kind: 'observed'
-      readonly issues: number
-      readonly nonceNodeBlocked: number
-      readonly unresolved: number
-    }
-
 export interface BrowserHydrationReport {
   readonly quiescence: BrowserHydrationQuiescence
   readonly csp: BrowserCspTelemetry
@@ -511,7 +500,7 @@ export interface PlaywrightPage {
 }
 
 export interface PlaywrightContext {
-  addInitScript(script: string | (() => void)): Promise<void>
+  addInitScript(script: string | (() => void)): Promise<unknown>
   addCookies?(
     cookies: Array<{
       name: string
@@ -524,7 +513,7 @@ export interface PlaywrightContext {
       expires?: number
     }>,
   ): Promise<void>
-  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<void>
+  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<unknown>
   routeWebSocket?(
     url: string,
     handler: (ws: PlaywrightWebSocketRoute) => Promise<void> | void,
@@ -554,7 +543,7 @@ export interface ScopedBrowserOptions {
 export interface PlaywrightWebSocketRoute {
   url(): string
   close(options?: { code?: number; reason?: string }): Promise<void> | void
-  connectToServer?(): Promise<void> | void
+  connectToServer?(): unknown
 }
 
 export interface HostExecutionAttestor {
@@ -564,7 +553,7 @@ export interface HostExecutionAttestor {
    * Install the host CDP binding (+ main-world shim) on a page via its own CDP session. The receipt is `failed` when
    * the page exposes no CDP channel or the install is rejected: no caller may drop it.
    */
-  attachToPage(page: PlaywrightPage): Promise<RuntimeBrowserBindingAttachment>
+  attachToPage(page: object): Promise<RuntimeBrowserBindingAttachment>
   /**
    * Install the same binding over an already-open host CDP session (a popup's, or an auto-attached OOPIF's child
    * session BEFORE it resumes); callbacks carry `target`. `attachToPage` is this over the page's own session.

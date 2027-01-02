@@ -47,6 +47,7 @@ const lint = (script: string) =>
       personas: UNBOUND_PERSONAS,
       peerPairTenantCount: 0,
     },
+    undefined,
   )
 
 describe('kovo-run --dry-run without a script and the --oracle alias', () => {
@@ -97,8 +98,8 @@ describe('kovo-run --dry-run without a script and the --oracle alias', () => {
 })
 
 describe('script preflight: only facts the runtime is certain to throw on', () => {
-  it('refuses a script V8 cannot compile with its script line, before any send', () => {
-    const out = lint(`const r = await kovo.http('alice', '/a')\nconst = r\nreturn r`)
+  it('refuses a script V8 cannot compile with its script line, before any send', async () => {
+    const out = await lint(`const r = await kovo.user('alice').fetch('/a')\nconst = r\nreturn r`)
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
@@ -106,11 +107,11 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
   })
 
   it('refuses an unguarded call of a name the realm does not define, before any send', async () => {
-    const script = `const r = await kovo.http('alice', '/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
-    const out = lint(script)
+    const script = `const r = await kovo.user('alice').fetch('/a')\nprocess.nextTick(() => r)\nawait ko.http('alice', 'GET /b')`
+    const out = await lint(script)
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
-    assert.match(out!.diagnostic.observed, /'setTimeout' is not defined in the proof-script realm/)
+    assert.match(out!.diagnostic.observed, /'process' is not defined in the proof-script realm/)
     assert.match(out!.diagnostic.fix.join('\n'), /kovo\.settle/)
     assert.match(out!.diagnostic.fix.join('\n'), /script:3:\d+ TS\d+ 'ko' is not defined/)
     const { host, sent } = countingHost()
@@ -120,17 +121,22 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
     assert.deepEqual(sent, [])
   })
 
-  it('refuses an option typo, never an implicit global or a computed init (no static guess)', () => {
+  it('admits the standard timers', async () => {
+    const script = `const t = setTimeout(() => {}, 10)\nclearTimeout(t)\nawait new Promise(r => setTimeout(r, 1))`
+    assert.equal(await lint(script), null)
+  })
+
+  it('refuses an option typo, never an implicit global or a computed init (no static guess)', async () => {
     for (const key of ['data', 'followRedirects'])
       assert.equal(
-        lint(`await kovo.http('alice', '/x', { ${key}: true })`)?.kind,
+        (await lint(`await kovo.user('alice').fetch('/x', { ${key}: true })`))?.kind,
         'sandbox_api_misuse',
         key,
       )
     for (const script of [
-      `const init = { data: { a: 1 } }; await kovo.http('alice', '/x', { ...init })`,
+      `const init = { data: { a: 1 } }; await kovo.user('alice').fetch('/x', { ...init })`,
       `tmp = 1; return tmp`,
     ])
-      assert.equal(lint(script), null, script)
+      assert.equal(await lint(script), null, script)
   })
 })

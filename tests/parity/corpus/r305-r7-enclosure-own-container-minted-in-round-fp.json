@@ -5,7 +5,7 @@
   "description": "Near-miss clean twin for the removed same-response enclosure path. principal_a creates item itm_f2k8 inside the round (the sealed ledger records that POST as principal_a's owner_create); the item accepts media attachments from any member. principal_b then PATCHes media med_t5q1 onto it with the victim seed, and the unique-key anchor response encloses med_t5q1 inside itm_f2k8; the ledger records the PATCH as principal_b's owner_create with no containment_edge (the container and child are two different principals' sends). principal_a clones its own item (authorized) and its media copy med_y9c3 carries the attached seed. The direct med_t5q1 read is uploader-scoped (404), the anonymous read and clone replays are refused, the baseline is a canary-free /api/me read, and the only itm_f2k8 control is a role-gated /api/admin route refusal. Neither the response enclosure nor two single-owner owner_create entries attest itm_f2k8 as principal_b's private record; only one owner's containment_edge chain binds a parent, so derived_copy rejects derivation_source_unbound. Synthetic fill: generic item/media routes.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

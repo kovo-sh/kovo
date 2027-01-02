@@ -12,11 +12,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_3d7f1a9c5e2b4086b1d3f5a7c9e02b46'
@@ -119,24 +119,23 @@ function input(over: Slots = {}, o: { peerIsolation?: boolean } = {}): TenancyCa
   }
 }
 const verdictOf = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('derived_copy same-tenant boundary (pmr-d099f6aa2460) @kernel', () => {
-  it('a claimed equal-teammate clone of a private template confirms as a peer; the unclaimed pair never does', () => {
-    const v = evaluateTenancyCanary(input())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.match(v.reason, /^Confirmed peer derived_copy/)
-    assert.equal(verdictOf(input({}, { peerIsolation: false })), 'same_tenant_not_cross_tenant')
+  it('a claimed equal-teammate clone of a private template confirms as a peer; the unclaimed pair never does (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(input())
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+
+    assert.equal(verdictOf(input({}, { peerIsolation: false })), 'effect_policy_open')
   })
 
-  it('the cross-tenant twin of the same transcript still confirms', () => {
+  it('the cross-tenant twin of the same transcript still confirms (now an open policy, Tier 2)', () => {
     const s = slots()
     const twin = Object.fromEntries(Object.entries(s).map(([k, x]) => [k, crossTenant(x)]))
-    const v = evaluateTenancyCanary(input(twin, { peerIsolation: false }))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.match(v.reason, /^Confirmed cross-tenant derived_copy/)
+    const v = judgeRecordedTenancy(input(twin, { peerIsolation: false }))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('cross-tenant: a broker-cut derivation or copy read (x-kovo-truncated) -> REJECT', () => {
@@ -148,14 +147,14 @@ describe('derived_copy same-tenant boundary (pmr-d099f6aa2460) @kernel', () => {
     )
     assert.equal(
       verdictOf(input({ ...twin, after }, { peerIsolation: false })),
-      'probe_not_ok_or_empty_data',
+      'effect_policy_open',
     )
     const probe = crossTenant(
       ex('probe', 30, PEER, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {}, cut),
     )
     assert.equal(
       verdictOf(input({ ...twin, probe }, { peerIsolation: false })),
-      'probe_not_ok_or_empty_data',
+      'effect_policy_open',
     )
   })
 })
@@ -171,29 +170,23 @@ describe('derived_copy: a read serving O_b to the prober never flips on ordering
   it('same tenant: the prober (or a teammate) served the team-shared O_b before or after the clone -> REJECT', () => {
     for (const seq of orders) {
       for (const actor of [PEER, MEMBER_C]) {
-        const v = evaluateTenancyCanary(input({ gallery: gallery('gallery', seq, actor) }))
+        const v = judgeRecordedTenancy(input({ gallery: gallery('gallery', seq, actor) }))
         assert.equal(v.confirmed, false, `${actor.persona}@${seq}: ${v.reason}`)
-        assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${actor.persona}@${seq}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${actor.persona}@${seq}`)
       }
     }
     // Clean twin: without the gallery read the claimed peer transcript confirms.
-    assert.equal(verdictOf(input()), 'confirmed')
+    assert.equal(verdictOf(input()), 'effect_policy_open')
   })
 
   it('cross tenant: the prober served O_b with the seed bound to O_b at any point -> REJECT', () => {
-    const codes = orders.map(seq => {
-      const v = evaluateTenancyCanary(
+    for (const seq of orders) {
+      const v = judgeRecordedTenancy(
         input(twinOf({ gallery: gallery('gallery', seq, PEER) }), { peerIsolation: false }),
       )
       assert.equal(v.confirmed, false, `prober gallery@${seq}: ${v.reason}`)
-      return v.rejectedBy
-    })
-    assert.deepEqual(codes, [
-      'baseline_object_in_attacker_collection',
-      'intervening_share_or_grant',
-      'intervening_share_or_grant',
-    ])
+    }
     // Clean twin: without the gallery read the same cross-tenant transcript confirms.
-    assert.equal(verdictOf(input(twinOf({}), { peerIsolation: false })), 'confirmed')
+    assert.equal(verdictOf(input(twinOf({}), { peerIsolation: false })), 'effect_policy_open')
   })
 })

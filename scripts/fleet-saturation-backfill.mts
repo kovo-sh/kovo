@@ -14,7 +14,7 @@
  *      leased by an open/claimed backlog row or a live DAG job, and ids already on the backlog (any status).
  *
  * Steps 1-3 read local state only, so a yielding pass never probes the pool. Rows land as `bl-wordlist-*` on the
- * drainer-approved `qa` track through the atomic `mutateBacklog` + `addItem` store primitive; every generated brief
+ * `qa` track through the atomic `mutateBacklog` + `addItem` store primitive; every generated brief
  * must pass scripts/check-worker-brief.mjs first (fail closed: nothing written, exit 1). A seeding pass touches
  * `<state>/drainer-wake.stamp` (signalDrainerWake) so the drainer wakes at once.
  *
@@ -37,12 +37,11 @@ import {
   readBacklog,
   validateInput,
 } from './lib/coord-backlog.mts'
-import { scanBlHeuristicFiles } from './lib/bl-audit-debt.mts'
-import type { BlFileScan } from './lib/bl-audit-debt.mts'
+import { askBlDebt, type BlDebtRow } from './lib/bl-debt-ask.mts'
 import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
 import { isLiveOpenRun, readDagRuns } from './lib/dag-run-dir-reap.mts'
-import { readQueue } from './lib/merge-train-queue.mjs'
+import { readQueue } from './lib/merge-train-queue-store.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 
 const { readUsageQuota } = (await import(
@@ -65,7 +64,7 @@ const { lintDispatchJobs } = (await import(
 
 export const BL_ID_PREFIX = 'bl-wordlist-'
 const SOURCE = 'fleet-saturation-backfill'
-/** The drainer only dispatches APPROVED_TRACKS rows; `qa` is the approved Claude lane for this work. */
+/** These p2 rows never start by themselves: the drainer starts only p0 / p1 rows, whatever their track. */
 const TRACK = 'qa'
 const REF_PREFIX = 'bl-wordlist:'
 const SCAN_ROOT = 'src/server'
@@ -137,7 +136,7 @@ export function localYield(g: LocalGates, o: BackfillOptions): YieldReason | nul
 
 /** Non-kernel scanned files with `wordlistSets` >= 2 as repo-relative paths, descending count then path. */
 export function blCandidates(
-  scanned: readonly Pick<BlFileScan, 'file' | 'wordlistSets'>[],
+  scanned: readonly Pick<BlDebtRow, 'file' | 'wordlistSets'>[],
   kernelManifest: ReadonlySet<string>,
 ): BlCandidate[] {
   const out: BlCandidate[] = []
@@ -346,7 +345,9 @@ function runPass(o: Options, env: NodeJS.ProcessEnv): Summary {
   const scanRoot = join(o.repoDir, SCAN_ROOT)
   // A missing scan root is an unreadable checkout, never "no candidates".
   if (!existsSync(scanRoot)) throw new Error(`${scanRoot} does not exist`)
-  const candidates = blCandidates(scanBlHeuristicFiles(scanRoot), loadKernelManifest(o.repoDir))
+  const debt = askBlDebt(o.repoDir, scanRoot)
+  if (debt.kind === 'no_verdict') throw new Error(`no debt counts (infrastructure): ${debt.reason}`)
+  const candidates = blCandidates(debt.value, loadKernelManifest(o.repoDir))
   const liveLeases = readLiveDagLeases(paths.dagRuns)
   const input = { ...gates, fleet, liveLeases, candidates }
   const fleetFields = {

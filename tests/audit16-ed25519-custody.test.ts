@@ -13,17 +13,8 @@ import {
   type OrderEpochId,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { constructHostEvidence, isHostEvidence } from '../src/server/evidence-provenance.ts'
-import {
-  computeDbSnapshotDigest,
-  signHostDbRowSnapshotFact,
-  type DbRowObservation,
-  type DbOmittedTable,
-  type DbSnapshotPhase,
-  type HostDbRowSnapshotFact,
-} from '../src/server/host-db-snapshot-log.ts'
 import { mintWireEventSigningKey } from '../src/server/host-fact-hmac.ts'
 import { HostWireEventLog, type WireEvent } from '../src/server/host-wire-event-log.ts'
-import type { DbOwnerCreateSpan } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
@@ -33,10 +24,6 @@ import {
   decodeSessionReplyLine,
   decodeSpilledReply,
 } from '../src/server/runtime/sandbox/sandbox-reply-codecs.ts'
-import {
-  createSpanCoversTables,
-  createSpanSignedUnder,
-} from '../src/server/verify/coding-prove/prove-db-create-bracket.ts'
 
 const ROUND_KEY = randomBytes(32).toString('hex')
 
@@ -79,74 +66,6 @@ describe('F4 / F5: private-field custody brands', () => {
     })
     assert.equal(isHostEvidence(clone), false)
     assert.equal(isHostEvidence({ ...genuine }), false)
-  })
-})
-
-const row = (spelling: string): DbRowObservation => ({
-  table: 'notes',
-  pk: '1',
-  presence: 'present',
-  owner: { kind: 'owned', principal: 'alice', tenant: 't-a' },
-  cells: [{ column: 'body', valueClass: 'text', value: { kind: 'text', spelling } }],
-})
-
-const signedRead = (
-  phase: DbSnapshotPhase,
-  rows: readonly DbRowObservation[],
-  omitted: { readonly omittedTables?: readonly DbOmittedTable[] } = {},
-) =>
-  signHostDbRowSnapshotFact(
-    {
-      snapshotId: `epoch-1:${phase}`,
-      epochId: 'epoch-1',
-      phase,
-      ownershipDigest: 'a'.repeat(64),
-      span: { startOrder: 1, endOrder: 2 },
-      catalogDigest: 'b'.repeat(64),
-      tables: ['notes'],
-      capture: {
-        kind: 'complete',
-        rows,
-        ...omitted,
-        rowCount: rows.length,
-        digest: computeDbSnapshotDigest(rows),
-      },
-    },
-    ROUND_KEY,
-  )
-
-const createSpan = (sPreProbe: HostDbRowSnapshotFact): DbOwnerCreateSpan => ({
-  kind: 'db_owner_create',
-  canary: 'c'.repeat(32),
-  createExchangeId: 'ex-create',
-  probeExchangeId: 'ex-probe',
-  sCreatePre: signedRead('sCreatePre', []),
-  sCreatePost: signedRead('sCreatePost', [row('owner note')]),
-  sPreProbe,
-  sPostProbe: { kind: 'read', fact: signedRead('sPostProbe', [row('owner note')]) },
-  originQuiesce: { kind: 'unquiesced' },
-})
-
-describe('F2: owner-create span is HMAC-verified before it is cited', () => {
-  test('the sealed span verifies under the round key; a foreign key fails', () => {
-    const span = createSpan(signedRead('sPreProbe', [row('owner note')]))
-    assert.equal(createSpanSignedUnder(span, ROUND_KEY), true)
-    assert.equal(createSpanSignedUnder(span, randomBytes(32).toString('hex')), false)
-  })
-
-  test('a cell edited after sealing (row digest recomputed) fails at cite time', () => {
-    const sealed = signedRead('sPreProbe', [row('owner note')])
-    const edited = [row('outsider note')]
-    const tampered: HostDbRowSnapshotFact = {
-      ...sealed,
-      capture: {
-        kind: 'complete',
-        rows: edited,
-        rowCount: 1,
-        digest: computeDbSnapshotDigest(edited),
-      },
-    }
-    assert.equal(createSpanSignedUnder(createSpan(tampered), ROUND_KEY), false)
   })
 })
 
@@ -265,29 +184,5 @@ describe('F11: compute-pool replies are decoded before they settle', () => {
       kind: 'malformed',
       reason: 'not_an_object',
     })
-  })
-})
-
-describe('AUDIT20 PR3: an owner-create span naming an uncovered table is never cited', () => {
-  const uncovered = { omittedTables: [{ table: 'note_links', reason: 'no_primary_key' as const }] }
-
-  test('a span whose every read covers its tables is citable (an empty list omits nothing)', () => {
-    const span = createSpan(signedRead('sPreProbe', [row('owner note')], { omittedTables: [] }))
-    assert.equal(createSpanSignedUnder(span, ROUND_KEY), true)
-    assert.equal(createSpanCoversTables(span), true)
-  })
-
-  test('any one signed read omitting a table (pre, post, pre-probe or post-probe) fails closed', () => {
-    const base = createSpan(signedRead('sPreProbe', [row('owner note')]))
-    const spans: DbOwnerCreateSpan[] = [
-      { ...base, sCreatePre: signedRead('sCreatePre', [], uncovered) },
-      { ...base, sCreatePost: signedRead('sCreatePost', [row('owner note')], uncovered) },
-      { ...base, sPreProbe: signedRead('sPreProbe', [row('owner note')], uncovered) },
-      { ...base, sPostProbe: { kind: 'read', fact: signedRead('sPostProbe', [], uncovered) } },
-    ]
-    for (const span of spans) {
-      assert.equal(createSpanSignedUnder(span, ROUND_KEY), true)
-      assert.equal(createSpanCoversTables(span), false)
-    }
   })
 })

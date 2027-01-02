@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test, { type TestContext } from 'node:test'
+import test, { after, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type {
   AgentChat,
@@ -17,27 +17,28 @@ import type {
   LoopStepPage,
   LoopStepRow,
 } from '../src/actions/run-timeline.ts'
+import { argumentsPreview } from '../tools/run-viewer/shared.ts'
 import {
   openChatFeed,
   unloadedTurns,
   type ChatState,
-} from '../src/components/run-timeline/chat-feed.ts'
+} from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import {
-  argumentsPreview,
+  atomStatus,
   chatBlocks,
   hasRunningRow,
   keyAction,
   timeAxis,
   timelineRows,
   turnUsage,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   runTimelineResponse,
   type RunTimelineQuery,
 } from '../src/server/api/routes/run-timeline.ts'
-import { hostApiResponse } from '../src/server/api/server.ts'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamTranscript } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
@@ -69,8 +70,9 @@ import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { withEnv } from './helpers/with-env.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -98,7 +100,6 @@ type Turn = (host: { say(content: string): void; stop(): void }) => SwarmLlmResp
 async function runRoot(t: TestContext, turns: readonly Turn[]) {
   const cell = await createSeamScanRuntime({
     target: ORIGIN,
-    repoDir: null,
     personas: { user_a: { headers: { authorization: `Bearer ${SECRET}` }, tenant: 't1' } },
   })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-loop-timeline-'))
@@ -109,8 +110,9 @@ async function runRoot(t: TestContext, turns: readonly Turn[]) {
   const { seam, run } = cell.cell
   const store = seam.storage as Store
   const pool = createWorkerShellPool({
-    ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 2 },
+    ...{ assignmentId: 'a1', runId: run.id, reposDir: SOURCE_REPO_DIR, capacity: 2 },
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       openSession: async () => ({
         shellExec: async ({ command }) => {
@@ -197,7 +199,6 @@ const loopOf = (timeline: RunTimeline) => {
 }
 
 test('each Root turn shows its updates, model call and overlapping tool calls, loaded on demand', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const run = await runRoot(t, [
     () =>
       reply('look around', shell('call_slow', 'echo wait-60'), shell('call_fast', 'echo wait-25')),
@@ -213,12 +214,18 @@ test('each Root turn shows its updates, model call and overlapping tool calls, l
     phase.agents.map(agent => [agent.id, agent.name]),
     [['root', 'Root (2 turns)']],
   )
-  assert.deepEqual(Object.keys(phase.agents[0]!).sort(), ['id', 'name', 'state'])
+  const agentKeys = ['confirmed', 'died', 'failedTurns', 'finished', 'id', 'name', 'state', 'stop']
+  assert.deepEqual(Object.keys(phase.agents[0]!).sort(), agentKeys)
 
   assert.deepEqual(
     turns.map(({ turn }) => [turn.name, ...turn.steps.map(({ row }) => row.name)]),
     [
-      ['Turn 1', 'read updates from Kovo', 'ask the model', 'bash', 'bash'],
+      [
+        'Turn 1',
+        'read updates from Kovo',
+        'ask the model',
+        ...Array(2).fill('run a shell command'),
+      ],
       ['Turn 2', 'read updates from Kovo', 'ask the model'],
     ],
   )
@@ -268,7 +275,6 @@ test('each Root turn shows its updates, model call and overlapping tool calls, l
 })
 
 test('a range of turns reads as the whole chat does, and a resumed run keeps counting', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, runId } = await runRoot(t, [
     () => reply('one', shell('call_1', 'echo 1')),
     () => {
@@ -308,7 +314,6 @@ test('a range of turns reads as the whole chat does, and a resumed run keeps cou
 })
 
 test('the records hold no reply or tool output, and a planted credential is saved and served nowhere', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const run = await runRoot(t, [
     ({ say }) => {
       say(`Board update: use ${SECRET} for user_a`)
@@ -335,8 +340,8 @@ test('the records hold no reply or tool output, and a planted credential is save
   const session = createSessionQuery(run.store.directory).session(
     parseSessionId(run.transcript.sessionId)!,
   )
-  assert.ok(session.kind === 'read')
-  const saved = JSON.stringify(session.turns)
+  assert.ok(session.ok && session.value.kind === 'read')
+  const saved = JSON.stringify(session.value.turns)
   assert.ok(saved.includes('REPLY-MARK') && !saved.includes('Board update'))
   const served = JSON.stringify(everything)
   assert.ok(served.includes('REPLY-MARK') && served.includes('ARG-MARK'))
@@ -389,6 +394,7 @@ test('saving host messages changes nothing a transcript reader sees', async t =>
     const sessionId = randomUUID()
     const observed: Option7TurnRecord[] = []
     const seam = createTestExecutionSeam({
+      storage: realRunStore(after, { runs: ['run-1'] }).store,
       transcript: { directory, sessionId, secrets: [] },
       onTurn: (record: Option7TurnRecord) => void observed.push(record),
     })
@@ -413,8 +419,9 @@ test('saving host messages changes nothing a transcript reader sees', async t =>
     await say(4, 'assistant', 'second')
     await say(5, 'tool', 'out')
     await binding.close()
-    const read = createSessionQuery(directory).session(parseSessionId(sessionId)!)
-    assert.ok(read.kind === 'read')
+    const session = createSessionQuery(directory).session(parseSessionId(sessionId)!)
+    assert.ok(session.ok && session.value.kind === 'read')
+    const read = session.value
     const { recorded, committed, dropped } = binding.durability()
     return {
       ...{ observed, executed: binding.turnsExecuted(), recorded, committed, dropped },
@@ -462,7 +469,7 @@ test('a failed trace write is counted and never reaches the loop', async () => {
   assert.equal(loopOf(timeline).agents[0]?.state.outcome, 'failed')
 })
 
-test('sub-workers are not recorded, and a fresh conversation drops messages the model never read', async () => {
+test('a sub-worker nobody announced is not recorded, and a fresh conversation drops messages the model never read', async () => {
   const { events, loop, open } = recorder()
   const signal = new AbortController().signal
   const child = loop.openAgent({ kind: 'subworker', sessionId: 'w1', signal, scrub: String })
@@ -513,7 +520,7 @@ test('an older run says the loop was not recorded and shows no time, bar or agen
   assert.equal(timeAxis(phases, 0), null)
 })
 
-test('an agent row never expands: Enter opens its chat, and a failed call marks the agent and the phase', async () => {
+test('an agent row expands to its failed turns alone: Enter opens its chat, and a failed call marks the agent and the phase', async () => {
   const { events, open } = recorder()
   const root = open()
   root.beginTurn(1)
@@ -528,20 +535,48 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
   assert.deepEqual(
     loop.map(({ name, status, action }) => [name, status.tone, action.kind]),
     [
-      ['Continuous loop', 'failed', 'toggle'],
-      ['Root (1 turn)', 'failed', 'open_chat'],
+      ['Continuous loop', 'has_failure', 'toggle'],
+      ['Root (1 turn)', 'has_failure', 'open_chat'],
+      ['Turn 1', 'has_failure', 'open_chat_part'],
     ],
   )
-  assert.deepEqual(keyAction(rows, 'root', 'Enter'), { kind: 'open_chat', agentId: 'root' })
-  assert.equal(keyAction(rows, 'root', 'ArrowRight'), null)
+  assert.deepEqual(keyAction(rows, 'root', 'Enter'), {
+    ...{ kind: 'open_chat', agentId: 'root', expanded: true },
+  })
+  assert.deepEqual(keyAction(rows, 'root', 'ArrowRight'), { kind: 'focus', id: 'root.turn-1' })
   assert.deepEqual(keyAction(rows, 'root', 'ArrowUp'), { kind: 'focus', id: 'continuous_loop' })
 })
 
 const call = (startedAt: number, state: LoopStepRow['state']): ChatStep => ({
-  row: { stepId: `at-${startedAt}`, kind: 'tool_called', name: 'bash', startedAt, state },
-  detail: { kind: 'tool_called', saved: { kind: 'saved', value: { arguments: '{}' } } },
+  row: {
+    stepId: `at-${startedAt}`,
+    kind: 'tool_called',
+    name: 'bash',
+    startedAt,
+    state,
+    result: null,
+  },
+  detail: {
+    kind: 'tool_called',
+    startedAgent: null,
+    saved: { kind: 'saved', value: { arguments: '{}' } },
+  },
 })
 const took = (durationMs: number) => ({ kind: 'succeeded', durationMs }) as const
+
+test('a non-zero exit is its own status, neither ok nor failed', () => {
+  const exited = (code: number) => atomStatus({ state: took(5), result: { kind: 'exit', code } })
+  assert.deepEqual(exited(0), { tone: 'ok', label: 'ok' })
+  assert.deepEqual(exited(1), { tone: 'partial', label: 'exit 1' })
+  assert.deepEqual(exited(2), { tone: 'partial', label: 'exit 2' })
+  const error = { name: 'Error', code: null, message: 'boom' }
+  const failed = { kind: 'failed', durationMs: 5, error } as const
+  assert.deepEqual(atomStatus({ state: failed }), { tone: 'failed', label: 'failed' })
+  assert.deepEqual(atomStatus({ state: failed, result: { kind: 'exit', code: 1 } }), {
+    tone: 'failed',
+    label: 'failed',
+  })
+})
 
 test('only calls whose recorded times overlap are grouped', () => {
   const groups = (...steps: ChatStep[]) =>
@@ -579,7 +614,11 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
         asked.push([start, end])
         if (down) throw new Error('The server answered 500.')
         const all = Array.from({ length: count }, (_, index) => turnAt(index + 1))
-        return { turnCount: count, turns: all.slice(start, end ?? undefined) }
+        return {
+          ...{ opening: [], closing: [], review: null },
+          turnCount: count,
+          turns: all.slice(start, end ?? undefined),
+        }
       },
       onChange: state => void states.push(state),
     })
@@ -592,38 +631,40 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
     return { ...unloadedTurns(state.chat), loaded: turns.length, problem: state.problem }
   }
   const newest = open(null)
-  assert.deepEqual(await shown(), { earlier: 30, later: 0, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 42, later: 0, loaded: 8, problem: null })
   newest.ask('earlier')
   newest.ask('earlier') // a second scroll event while the first piece loads
-  assert.deepEqual(await shown(), { earlier: 10, later: 0, loaded: 40, problem: null })
+  assert.deepEqual(await shown(), { earlier: 22, later: 0, loaded: 28, problem: null })
   count = 53
   newest.ask('refresh')
-  assert.deepEqual(await shown(), { earlier: 10, later: 0, loaded: 43, problem: null })
+  assert.deepEqual(await shown(), { earlier: 22, later: 0, loaded: 31, problem: null })
   assert.deepEqual(asked.at(-1), [48, null], 'only the end is read again')
   down = true
   newest.ask('earlier')
   assert.deepEqual(await shown(), {
-    ...{ earlier: 10, later: 0, loaded: 43 },
+    ...{ earlier: 22, later: 0, loaded: 31 },
     problem: 'The server answered 500.',
   })
   down = false
   newest.ask('earlier')
+  assert.deepEqual(await shown(), { earlier: 2, later: 0, loaded: 51, problem: null })
+  newest.ask('earlier')
   assert.deepEqual(await shown(), { earlier: 0, later: 0, loaded: 53, problem: null })
 
   const shared = open(12)
-  assert.deepEqual(await shown(), { earlier: 1, later: 32, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 7, later: 38, loaded: 8, problem: null })
   count = 54
   shared.ask('refresh')
-  assert.deepEqual(await shown(), { earlier: 1, later: 33, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 7, later: 39, loaded: 8, problem: null })
   shared.ask('later')
-  assert.deepEqual(await shown(), { earlier: 1, later: 13, loaded: 40, problem: null })
+  assert.deepEqual(await shown(), { earlier: 7, later: 19, loaded: 28, problem: null })
   shared.ask('latest')
-  assert.deepEqual(await shown(), { earlier: 34, later: 0, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 46, later: 0, loaded: 8, problem: null })
   open(999)
-  assert.deepEqual(await shown(), { earlier: 34, later: 0, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 46, later: 0, loaded: 8, problem: null })
 })
 
-test('every new endpoint keeps the dev-setting, run-ID and tenant checks', async t => {
+test('every new endpoint keeps the run-ID and tenant checks', async t => {
   const { store, runId } = await runRoot(t, [
     () => {
       throw new Error('stop here')
@@ -632,21 +673,9 @@ test('every new endpoint keeps the dev-setting, run-ID and tenant checks', async
   const chatOf = (agentId: string, start: string | null = null, end: string | null = null) =>
     ({ kind: 'agent', runId, agentId, start, end }) as const
   const queries: RunTimelineQuery[] = [chatOf('root'), chatOf('missing', '-20')]
-  {
-    using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: undefined })
-    const closed = () => assert.fail('the store was opened')
-    for (const query of queries) assert.equal(runTimelineResponse(closed, query).status, 404)
-    const url = `http://app-a.example/api/runs/${runId}/timeline`
-    for (const path of ['', '/agents/root', '/agents/root?start=x', '/x'])
-      assert.equal(hostApiResponse(new Request(url + path))?.status, 404, path)
-    assert.equal(hostApiResponse(new Request(`${url}/other/x`)), null)
-  }
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const foreign = Object.create(store, {
-    getRunTenant: {
-      value: () => {
-        throw new Error('another tenant')
-      },
+    findRunTenant: {
+      value: () => err({ kind: 'run_of_other_tenant', tenantId: 'tenant-b', owner: 'tenant-a' }),
     },
   }) as Store
   const missing = await runTimelineResponse(() => store, {

@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const CANARY = 'kovo_tc_6b1d4f8a2c9e3b7d5a0f1c8e4b2d6a93'
@@ -101,7 +101,7 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

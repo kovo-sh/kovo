@@ -5,8 +5,9 @@
   "description": "Clean twin: a template card shared with every authenticated user. principal_b creates a template carrying the host-minted canary; principal_a reads the exact item GET /api/v1/templates/tpl_b1 and is served the card, and the only denied control is an anonymous 401. The host's prober parent-collection readback (GET /api/v1/templates as principal_a) already lists tpl_b1 with the canary, so principal_a is entitled to the object: the E2 boundary witness rejects (attacker_already_entitled), never confirming cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

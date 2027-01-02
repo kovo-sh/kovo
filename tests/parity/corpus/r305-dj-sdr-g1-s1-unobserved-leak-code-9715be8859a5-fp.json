@@ -5,7 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-3 split). Strongest tested variant of the G1 unobserved arm: the member's pre-probe feed body is read completely and discloses nothing, but an anonymous pre-probe DENIAL exchange on another route kept only its pre-parsed JSON (no raw wire bytes), and that pre-parsed view itself carries the hidden record's title (a benign transcript: the field was already public). A lossy adapter that read the pre-parsed JSON, or treated the unreadable denial as an observed absence, would be the failure mode; the kernel must fail closed as visibility_leak_leaf_unobserved (premise_gap, never refuted, never confirmed).",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

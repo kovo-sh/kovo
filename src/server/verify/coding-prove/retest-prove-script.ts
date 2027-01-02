@@ -7,13 +7,16 @@
  * refutation is not absence over an open stream: every hop's capture reached its end (`complete_eof`: a `kovo.ws`
  * conversation the server closed or completed, an untruncated `kovo.http` body) OR the unpatched baseline's differential
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
- * The refutation also needs same-persona liveness: every credentialed persona the target answered `401` also got a
- * `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
+ * The refutation also needs same-persona liveness: every credentialed persona the target answered `401`, or redirected
+ * to its login page, also got a `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
+ * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
+ * reproduces it, and a finding that holds several is `fixed` only when the round refuted every one of them.
  * An SQL round the retest could not re-probe for statement containment (no DB statement journal in a trial lab) was
  * judged by its response windows alone: its refutation is `retest_statement_journal_unavailable` unless those same windows
  * confirmed the finding (`queryEvidence`) or the unpatched baseline reproduced under them (a blind sink confirmed by its
- * journal refutes them while unpatched).
+ * journal refutes them while unpatched). Likewise a finding confirmed on the lab DB's row snapshots
+ * (`confirmingLabPlanes`): its refutation is `retest_db_evidence_unavailable` unless that baseline reproduced.
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
@@ -25,6 +28,7 @@ import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isProbeRefusalCode } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   classifyKernelRejectCode,
@@ -32,10 +36,9 @@ import {
   isKernelRefutation,
 } from '../leads/reject-lattice.ts'
 import {
-  ProveArtifactValidationError,
-  validatePersistedProveArtifact,
+  checkPersistedProveArtifactVersion,
   type PersistedProveArtifact,
-  type ProveArtifactQueryEvidence,
+  type ProveArtifactLabPlane,
 } from './prove-artifact.ts'
 import {
   createCodingProveHost,
@@ -50,6 +53,8 @@ import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { ProveSessionEnd } from './prove-host-ports.ts'
@@ -81,13 +86,13 @@ export interface RetestProveScriptDeps {
   readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
   readonly kernel: CodingProveHostOptions['kernel']
   readonly endSession: CodingProveHostOptions['endSession']
-  /** The trial lab's source workspace for host AST witnesses (signed-URL handler); `unavailable` fails them closed. */
+  /** The trial lab's source workspace for host AST witnesses (signed-URL handler). */
   readonly sourceRepo: CodingProveHostOptions['sourceRepo']
   /** The lab's brokered `kovo.ws` port ({@link brokerRetestWebsocketPort}); `unavailable` fails `kovo.ws` closed. */
   readonly sendWebsocket: ProveWebsocketPort
   /**
-   * The unpatched baseline's differential positive control: the only way a refutation over an open stream, or of an SQL
-   * round judged without its statement journal, is `fixed`.
+   * The unpatched baseline's differential positive control: the only way a refutation over an open stream, or made
+   * without a lab DB plane the finding rests on, is `fixed`.
    */
   readonly positiveControl: RetestPositiveControl
   readonly onCounter?: (name: string, delta?: number) => void
@@ -153,9 +158,9 @@ const UNAUTHENTICATED_STATUS = 401
 
 /**
  * Same-persona liveness of one retest (`live` = a refutation may be `fixed`): every credentialed persona the target
- * answered `401` also got at least one `2xx` answer (a WebSocket: an accepted upgrade) of its own, and no hop was
- * throttled. A credentialed `401` with no same-persona `2xx` may be a dead session on the patched lab, and a `429` is
- * the target's rate limiter: absence observed through either is not a fix. A `403` / `404` is an authenticated
+ * answered `401`, or redirected to a login page, also got at least one `2xx` answer (a WebSocket: an accepted upgrade)
+ * of its own, and no hop was throttled. Either answer with no same-persona `2xx` may be a dead session on the patched
+ * lab, and a `429` is the target's rate limiter: absence observed through either is not a fix. A `403` / `404` is an authenticated
  * refusal (the patched target recognized the session and denied it), the very answer a fix gives.
  */
 type RetestPersonaLiveness =
@@ -163,13 +168,23 @@ type RetestPersonaLiveness =
   | { readonly kind: 'rate_limited'; readonly persona: string }
   | { readonly kind: 'persona_unanswered'; readonly persona: string }
 
-/** One retest hop's liveness facts: who rode it, and its `2xx` / `401` / `429` answer class. */
+/** One retest hop's liveness facts: who rode it, and its `2xx` / signed-out (`401`, login redirect) / `429` class. */
 interface RetestHopAnswer {
   readonly persona: string
   readonly credentialed: boolean
   readonly ok: boolean
   readonly unauthenticated: boolean
   readonly rateLimited: boolean
+}
+
+type WireRequest = Parameters<typeof decodeProtocolResponse>[0]
+type WireAnswer = Parameters<typeof decodeProtocolResponse>[1]
+
+/** The target did not recognize the hop's session: a `401`, or a redirect (any `3xx`) to its login page. */
+function isSignedOutAnswer(req: WireRequest, res: WireAnswer): boolean {
+  if (res.status === UNAUTHENTICATED_STATUS) return true
+  const decoded = decodeProtocolResponse(req, res)
+  return decoded.outcome === 'denied' && decoded.denial.basis === 'auth_redirect'
 }
 
 const isCredentialedPersona = (persona: string | null): persona is string =>
@@ -191,21 +206,34 @@ function personaLivenessOf(hops: readonly RetestHopAnswer[]): RetestPersonaLiven
 function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
   const open: CutExtent[] = []
   const hops: RetestHopAnswer[] = []
-  const answered = (persona: string | null, status: number | null, ok: boolean): void => {
+  const answered = (
+    persona: string | null,
+    req: WireRequest,
+    res: WireAnswer | null,
+    ok: boolean,
+  ): void => {
     const credentialed = isCredentialedPersona(persona)
     const who = credentialed ? canonicalPersonaId(persona) : ANONYMOUS_PERSONA
     hops.push({
       persona: who,
       credentialed,
       ok,
-      unauthenticated: status === UNAUTHENTICATED_STATUS,
-      rateLimited: status === RATE_LIMITED_STATUS,
+      unauthenticated: res !== null && isSignedOutAnswer(req, res),
+      rateLimited: res?.status === RATE_LIMITED_STATUS,
     })
   }
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
     if (carriesBrokerCutMark(res.headers)) open.push(cutBy('broker_cut_mark'))
-    answered(persona, res.status, res.status >= 200 && res.status <= 299)
+    const { origin, pathname, search } = new URL(req.url)
+    const { method, headers = {} } = req
+    const { status } = res
+    answered(
+      persona,
+      { origin, method, path: `${pathname}${search}`, headers },
+      { status, headers: res.headers },
+      status >= 200 && status <= 299,
+    )
     return res
   }
   const websocket = ((): ProveWebsocketPort => {
@@ -224,7 +252,13 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
           const res = await inner(persona, req, quiesce, eventId, round, forkDial, caller)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
-          answered(persona, res.upgradeStatus, res.connected)
+          const { origin, pathAndQuery: path, requestHeaders, upgradeStatus: status } = res
+          answered(
+            persona,
+            { origin, method: 'GET', path, headers: requestHeaders },
+            status === null ? null : { status, headers: res.upgradeHeaders },
+            res.connected,
+          )
           return res
         }
         return { kind: 'bound', send: tap }
@@ -289,24 +323,53 @@ function admitRefutation(
 }
 
 /**
- * A refutation of a round whose statement probe had no journal to read is `fixed` only when those journal-less windows
- * are known to show the unpatched flaw: they confirmed the finding (`wire_windows`), or the unpatched baseline
- * reproduced under them. Else the retest cannot tell a patched sink from an unpatched one only a journal ever showed.
+ * The lab DB planes this retest needed and could not read. `statement_journal`: a statement probe found no journal, and
+ * the finding is not known to show on its response windows. `db_snapshots`: the finding was confirmed on the lab's signed
+ * row snapshots, which no retest host holds.
  */
-function admitUnjournaledRefutation(
-  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+function missingLabPlanes(
+  { confirmingLabPlanes, queryEvidence }: PersistedProveArtifact,
   unjournaled: boolean,
-  evidence: ProveArtifactQueryEvidence,
+): readonly ProveArtifactLabPlane[] {
+  const onJournal =
+    confirmingLabPlanes.includes('statement_journal') || queryEvidence !== 'wire_windows'
+  return [
+    ...(unjournaled && onJournal ? (['statement_journal'] as const) : []),
+    ...confirmingLabPlanes.filter(plane => plane === 'db_snapshots'),
+  ]
+}
+
+function unavailableCodeOf(plane: ProveArtifactLabPlane) {
+  switch (plane) {
+    case 'statement_journal':
+      return 'statement_journal_unavailable'
+    case 'db_snapshots':
+      return 'db_evidence_unavailable'
+    default:
+      return assertNever(plane, 'ProveArtifactLabPlane')
+  }
+}
+
+/**
+ * A refutation made without a lab DB plane the finding rests on is `fixed` only when the unpatched baseline reproduced
+ * under the same wire. Else the retest cannot tell a patched target from an unpatched one only that plane ever showed.
+ */
+function admitRequiredLabPlanes(
+  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+  missing: readonly ProveArtifactLabPlane[],
   control: RetestPositiveControl,
   onCounter: ((name: string, delta?: number) => void) | undefined,
 ): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
-  if (refuted.verdict !== 'fixed' || !unjournaled || evidence === 'wire_windows') return refuted
+  const [plane] = missing
+  if (refuted.verdict !== 'fixed' || plane === undefined) return refuted
   switch (control.kind) {
     case 'unpatched_reproduced':
       return refuted
-    case 'none':
-      onCounter?.('retest.prove_script.statement_journal_unavailable')
-      return { verdict: 'inconclusive', reasonCode: 'retest_statement_journal_unavailable' }
+    case 'none': {
+      const code = unavailableCodeOf(plane)
+      onCounter?.(`retest.prove_script.${code}`)
+      return { verdict: 'inconclusive', reasonCode: `retest_${code}` }
+    }
     default:
       return assertNever(control, 'RetestPositiveControl')
   }
@@ -415,21 +478,41 @@ function roleBindingDrift(
   return null
 }
 
-function classifySettled(outcome: ProofScriptOutcome): {
-  verdict: ProveScriptRetestVerdict
-  reasonCode: string
-} {
-  if (outcome.confirmed) return { verdict: 'reproduced', reasonCode: 'prove_script_reproduced' }
-  if (outcome.errorClass) {
-    return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
-  }
-  // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
-  if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
-  if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
+const isSameClaim = (a: SettledProofClaim, b: SettledProofClaim): boolean => {
+  if (a.oracle !== b.oracle) return false
+  if (a.settledAs.kind === 'mode' && b.settledAs.kind === 'mode')
+    return a.settledAs.mode === b.settledAs.mode
+  return a.settledAs.kind === b.settledAs.kind
+}
+
+/** A confirmed retest reproduces the finding only through a claim the finding holds (a named oracle claims one alone). */
+function classifyConfirmed(
+  outcome: ProofScriptOutcome,
+  { oracle, settledClaims }: PersistedProveArtifact,
+): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
+  const reproduced = { verdict: 'reproduced', reasonCode: 'prove_script_reproduced' } as const
+  if (!isUniversalProveOracle(oracle)) return reproduced
+  if (settledClaims.length === 0)
+    return { verdict: 'inconclusive', reasonCode: 'retest_claim_unrecorded' }
+  const confirmed = [outcome, ...(outcome.additionalConfirmations ?? [])]
+  return confirmed.some(
+    ({ settledClaim: c }) => c !== undefined && settledClaims.some(held => isSameClaim(held, c)),
+  )
+    ? reproduced
+    : { verdict: 'inconclusive', reasonCode: 'retest_confirmed_another_claim' }
+}
+
+type RetestClassification = { verdict: ProveScriptRetestVerdict; reasonCode: string }
+
+/** One rejected claim of the retest round, read on the round's own decisive probe. */
+function classifyRejection(
+  code: string,
+  mutatedInput: ProofScriptOutcome['mutatedInput'],
+  { decisive }: ProofScriptOutcome,
+): RetestClassification {
   // `fixed` needs a positive, explicitly classified kernel refutation, or the kernel's refusal code for this proof's own
   // probe (no refutation of a sibling attempt, but the patched target denying the reproduced access); a host setup / plumbing code (e.g. a 503 on the
   // owner setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
-  const code = outcome.reasonCode
   if (!isKernelRefutation(code) && !isProbeRefusalCode(code)) {
     const rejectClass = isClassifiedRejectCode(code)
       ? classifyKernelRejectCode(code)
@@ -439,14 +522,69 @@ function classifySettled(outcome: ProofScriptOutcome): {
   // A query differential's failed true arms are a fix only when the target served the benign baseline and refused every
   // mutated arm: an input-validation patch answers `400` / `422`, which is no access decision but is the fixed control.
   if (code === TRUE_ARM_ERROR)
-    return outcome.mutatedInput === 'refused'
+    return mutatedInput === 'refused'
       ? { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
       : { verdict: 'inconclusive', reasonCode: 'retest_mutated_input_undecided' }
   // Any other must rest on a decisive probe the target answered with an access decision: a missing / ambiguous probe
   // or an undecided answer (a 5xx, a 429, a dead session) observed no fixed control (NEON-01c).
-  if (outcome.decisive?.probe?.accessDecision !== 'observed')
+  if (decisive?.probe?.accessDecision !== 'observed')
     return { verdict: 'inconclusive', reasonCode: 'retest_probe_access_unobserved' }
-  return { verdict: 'fixed', reasonCode: `kernel_refuted:${outcome.reasonCode}` }
+  return { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
+}
+
+/**
+ * Whether the round judged every one of the `held` claims. A sibling reject names its oracle; the headline names none, so
+ * it stands for at most one claim. A chain composite settles over its oracle's single hops and has no reject of its own.
+ */
+function judgedEveryClaim(
+  held: readonly SettledProofClaim[],
+  siblings: NonNullable<ProofScriptOutcome['candidateRejects']>,
+): boolean {
+  const unmatched = siblings.map(r => r.oracle)
+  const owed = held.filter(
+    c =>
+      c.settledAs.kind === 'mode' ||
+      !held.some(o => o.settledAs.kind === 'mode' && o.oracle === c.oracle),
+  )
+  const unjudged = owed.filter(({ oracle }) => {
+    const at = unmatched.indexOf(oracle)
+    if (at >= 0) unmatched.splice(at, 1)
+    return at < 0
+  })
+  return unjudged.length <= 1
+}
+
+/** A finding that holds several claims is `fixed` only when the round refuted each of them, whichever one is the headline. */
+function classifyHeldSiblings(
+  headline: RetestClassification,
+  outcome: ProofScriptOutcome,
+  { settledClaims }: PersistedProveArtifact,
+): RetestClassification {
+  const held = settledClaims.filter((c, i) => settledClaims.findIndex(o => isSameClaim(o, c)) === i)
+  if (headline.verdict !== 'fixed' || held.length <= 1) return headline
+  const siblings = outcome.candidateRejects ?? []
+  if (!judgedEveryClaim(held, siblings))
+    return { verdict: 'inconclusive', reasonCode: 'retest_held_claim_unjudged' }
+  // `mutatedInput` is the headline's own fact: a sibling's failed true arms stay undecided.
+  const open = siblings
+    .map(r => classifyRejection(r.reasonCode, undefined, outcome))
+    .find(c => c.verdict !== 'fixed')
+  return open ?? headline
+}
+
+function classifySettled(
+  outcome: ProofScriptOutcome,
+  artifact: PersistedProveArtifact,
+): RetestClassification {
+  if (outcome.confirmed) return classifyConfirmed(outcome, artifact)
+  if (outcome.errorClass) {
+    return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
+  }
+  // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
+  if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
+  if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
+  const headline = classifyRejection(outcome.reasonCode, outcome.mutatedInput, outcome)
+  return classifyHeldSiblings(headline, outcome, artifact)
 }
 
 /** Re-execute a persisted proof script with fresh host-minted values and map the kernel verdict to a retest one. */
@@ -459,13 +597,19 @@ export async function retestProveScript(
     deps.onCounter?.(`retest.prove_script.${result.verdict}`)
     return result
   }
-  let artifact: PersistedProveArtifact
-  try {
-    artifact = validatePersistedProveArtifact(rawArtifact)
-  } catch (err) {
-    if (!(err instanceof ProveArtifactValidationError)) throw err
-    return settle({ verdict: 'inconclusive', reasonCode: err.reasonCode, settled: null })
+  const checked = checkPersistedProveArtifactVersion(rawArtifact)
+  switch (checked.kind) {
+    case 'current':
+      break
+    case 'retired_v1':
+      deps.onCounter?.('retest.prove_script.v1_retired_inconclusive')
+      return settle({ verdict: 'inconclusive', reasonCode: checked.reason, settled: null })
+    case 'invalid':
+      return settle({ verdict: 'inconclusive', reasonCode: checked.reasonCode, settled: null })
+    default:
+      return assertNever(checked, 'ArtifactVersionCheck')
   }
+  const { artifact } = checked
   switch (artifact.replay) {
     case 'sealed':
       break
@@ -521,6 +665,8 @@ export async function retestProveScript(
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
     // Source-attested witnesses (signed-URL handler) re-attest over the lab's current workspace, as at confirmation.
     sourceRepo: deps.sourceRepo,
+    // A retest has no surface ledger, so no segment is cleared: a read that needed one is `inconclusive`, never `fixed`.
+    declaredRoutes: { kind: 'unavailable', reason: 'retest_no_surface_ledger' },
     kernelSnapshots: { kind: 'unavailable', reason: 'gate6_retest_no_kis_store' },
     // A Gate-6 retest has no rendered browser: `kovo.browser` fails closed. `kovo.ws` rides the lab's brokered port.
     browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },
@@ -534,13 +680,14 @@ export async function retestProveScript(
     credentialVault: { kind: 'unavailable', reason: 'gate6_retest_no_credential_vault' },
     // A retest replays a `--prove` script (no explore round): `kovo.targetLogs` answers `proof_round` regardless.
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
-    // A Gate-6 retest runs outside the scan's lab: it holds no lab DB custody to bracket a write with.
+    // A Gate-6 retest runs outside the scan's lab: it holds no lab DB custody to bracket a write with, so a finding
+    // confirmed on row snapshots is never `fixed` here without a control (`admitRequiredLabPlanes`).
     dbSnapshots: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     // Nor any lab ext host: a retest's cross-plane chain binds fail closed (`plane_capture_unavailable`).
     planeCaptures: { kind: 'unavailable', reason: 'retest_no_lab_ext' },
     // Nor any lab fork universe: a retest's `kovo.fork` / `kovo.prove({ twins })` fail closed (`fork_unavailable`).
     forkUniverse: { kind: 'unavailable', reason: 'retest_no_lab_fork' },
-    // Nor any DB statement journal: an SQL refutation without one needs wire evidence or a control (`admitUnjournaledRefutation`).
+    // Nor any DB statement journal: an SQL refutation without one needs wire evidence or a control (`admitRequiredLabPlanes`).
     statementJournal: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     onCounter,
   })
@@ -557,6 +704,7 @@ export async function retestProveScript(
       ? { rolePremise: artifact.roleBindings.rolePremise }
       : {}),
     ...(artifact.args ? { args: artifact.args } : {}),
+    ...(artifact.settledClaims.length > 0 ? { onlyClaims: artifact.settledClaims } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
   })
   if (vaultPoolExhausted) {
@@ -566,11 +714,14 @@ export async function retestProveScript(
       settled: outcome,
     })
   }
-  const live = admitLiveRefutation(classifySettled(outcome), horizon.liveness(), deps.onCounter)
-  const verdict = admitUnjournaledRefutation(
+  const live = admitLiveRefutation(
+    classifySettled(outcome, artifact),
+    horizon.liveness(),
+    deps.onCounter,
+  )
+  const verdict = admitRequiredLabPlanes(
     admitRefutation(live, horizon.openHorizons(), deps.positiveControl, deps.onCounter),
-    statementProbeUnjournaled,
-    artifact.queryEvidence,
+    missingLabPlanes(artifact, statementProbeUnjournaled),
     deps.positiveControl,
     deps.onCounter,
   )

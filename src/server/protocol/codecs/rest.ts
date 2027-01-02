@@ -63,6 +63,7 @@ import {
   type EnvelopeOutcomeSource,
   envelopeFailureOf,
   envelopeServesRecord,
+  servesRecordBesideFailure,
 } from './rest-envelope.ts'
 
 const { maxArgSlots } = PROTOCOL_DECODE_BUDGETS
@@ -145,13 +146,27 @@ export function parseMultipartFields(
   req: Pick<ProtocolRequestView, 'headers' | 'body'>,
   files?: Set<string>,
 ): Array<[string, string]> | null {
+  return (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS
+    ? null
+    : multipartFieldsOf(req, files)
+}
+
+/**
+ * c60-2046d38526: the fields of a multipart body past the parse bound (`null` within it). They name the operation the
+ * upload carries, and nothing else reads them: its args stay unread and its decode stays unsuccessful.
+ */
+export function oversizedMultipartFields(
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
+): Array<[string, string]> | null {
+  return (bodyTextOf(req.body)?.length ?? 0) > MAX_JSON_PARSE_CHARS ? multipartFieldsOf(req) : null
+}
+
+function multipartFieldsOf(
+  req: Pick<ProtocolRequestView, 'headers' | 'body'>,
+  files?: Set<string>,
+): Array<[string, string]> | null {
   const body = bodyTextOf(req.body)
-  if (
-    !hasMediaType(req.headers, 'multipart/form-data') ||
-    typeof body !== 'string' ||
-    body.length > MAX_JSON_PARSE_CHARS
-  )
-    return null
+  if (!hasMediaType(req.headers, 'multipart/form-data') || body === undefined) return null
   const env = decodeMultipartEnvelope(headerCI(req.headers, 'content-type'), body)
   if (env?.boundarySource !== 'header') return null
   const out: Array<[string, string]> = []
@@ -320,6 +335,19 @@ export function decodeErrorEnvelope<S extends EnvelopeOutcomeSource>(
  */
 export function restEnvelopeServesRecord(json: unknown): boolean {
   return envelopeServesRecord(decodeErrorEnvelope(json, 'envelope'))
+}
+
+/**
+ * What the JSON body of a 2xx REST reply served beside the failure it decoded to (`null`: nothing it shows, which is also
+ * the reading of a failed Flight stream: its rows are no JSON body).
+ */
+export function restDataBesideFailure(
+  json: unknown,
+  outcome: CodecResponseDecode['outcome'],
+): 'served_beside_refusal' | 'partial_beside_error' | null {
+  if (restEnvelopeServesRecord(json)) return 'served_beside_refusal'
+  if (outcome !== 'error' && outcome !== 'invalid' && outcome !== 'not_found') return null
+  return servesRecordBesideFailure(json, REST_ENVELOPE_CLASSIFIERS) ? 'partial_beside_error' : null
 }
 
 /** Classify a 2xx JSON error envelope (`null` when `json` is not one), each outcome tagged with its `basis`. */

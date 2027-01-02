@@ -5,11 +5,7 @@
   "description": "CT-C62-2 rejecting FP (intra_tenant_rbac_bfla): memberAlive is an id-free SSR dashboard GET /dashboard whose markup shows the member's attested custody email beside a /tickets/55 link, with an owner dashboard peer showing owner@ beside /tickets/56. DOM proximity never binds a record id: no same-credential read is ADDRESSED by the member's own record id, so markup self-identity stays unanchored (markup_record_unaddressed) and member PATCH /api/users/u_member3 (self-mutation) must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/response-leaves.ts"
     ],
     "classes": [

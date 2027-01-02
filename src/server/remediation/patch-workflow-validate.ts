@@ -17,11 +17,12 @@ import { assertNever } from '../run-status.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
 import { execInPatchedRepo, type RegistryPolicy, type RepoExecResult } from './repo-exec.ts'
 import { REPO_EXEC_PREINSTALLED_DEP_DIRS } from './repo-exec-policy.ts'
-import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isPatchWithheldPath } from './patch-path-custody.ts'
 import {
   copyRepoTreeWithoutSymlinks,
   isFixAfterInChangedHunks,
   safeReadRepoFile,
+  type RepoReadFailure,
 } from './patch-workflow-git.ts'
 import { patchSyntaxPlan, type PatchSyntaxPlan } from './patch-syntax-plan.ts'
 import { patchText } from './patch-text.ts'
@@ -226,6 +227,19 @@ const failApplicability = (error: string, output?: string): PatchApplicabilityRe
   error,
 })
 
+function citedReadError(failure: RepoReadFailure): string {
+  switch (failure) {
+    case 'absent':
+      return 'does not exist'
+    case 'not_regular':
+      return 'is not a regular file'
+    case 'unreadable':
+      return 'could not be read'
+    default:
+      return assertNever(failure, 'Unhandled RepoReadFailure for the cited file')
+  }
+}
+
 export async function verifyPatchApplicability(params: {
   repoRoot: string
   repo: string
@@ -247,31 +261,28 @@ export async function verifyPatchApplicability(params: {
   if (primaryAdmission?.kind === 'refused')
     return failApplicability(primaryAdmission.reason, `Path refused: ${primaryAdmission.raw}`)
   const primaryRelFile: RepoRelPath | null = primaryAdmission?.path ?? null
-  if (primaryRelFile && isSensitiveRepoRelativePath(primaryRelFile)) {
+  if (primaryRelFile && isPatchWithheldPath(primaryRelFile)) {
     return failApplicability(
       `Refusing access to sensitive repository path: ${primaryRelFile}.`,
       `Sensitive path denied: ${primaryRelFile}`,
     )
   }
-  const originalCitedContent = primaryRelFile ? safeReadRepoFile(repoRoot, primaryRelFile) : null
-  if (fixBefore.trim() && codeLocations.length > 0) {
-    const primary = codeLocations[0]!
-    if (originalCitedContent === null)
-      return failApplicability(
-        `Referenced file ${primary.file} does not exist in ${repo}.`,
-        `File not found: ${primary.file}`,
-      )
-    if (!originalCitedContent.includes(fixBefore))
-      return failApplicability(
-        `fixBefore does not match ${primary.file} verbatim.`,
-        'fixBefore mismatch',
-      )
-  }
+  const citedRead = primaryRelFile ? safeReadRepoFile(repoRoot, primaryRelFile) : null
+  // A patch may create the cited file, so without `fixBefore` only an unreadable one is refused.
+  if (citedRead && !citedRead.ok && (fixBefore.trim() || citedRead.error === 'unreadable'))
+    return failApplicability(
+      `Referenced file ${primaryRelFile} ${citedReadError(citedRead.error)} in ${repo}.`,
+    )
+  if (citedRead?.ok && fixBefore.trim() && !citedRead.value.includes(fixBefore))
+    return failApplicability(
+      `fixBefore does not match ${primaryRelFile} verbatim.`,
+      'fixBefore mismatch',
+    )
 
   const workDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-patch-check-'))
   try {
     const parsedPatches = parseUnifiedDiff(diff)
-    const sensitiveTarget = parsedPatches.find(fp => isSensitiveRepoRelativePath(fp.normalizedPath))
+    const sensitiveTarget = parsedPatches.find(fp => isPatchWithheldPath(fp.normalizedPath))
     if (sensitiveTarget) {
       return failApplicability(
         `Refusing patch targeting sensitive repository path: ${sensitiveTarget.normalizedPath}.`,
@@ -304,10 +315,12 @@ export async function verifyPatchApplicability(params: {
       if (deletedPaths.has(primaryRelFile)) {
         fixAppliedToCitedFile = fixAfter !== undefined && fixAfter.trim() === ''
       } else {
-        const patchedRaw = safeReadRepoFile(workDir, primaryRelFile)
-        const patched = patchedRaw === null ? null : patchText(patchedRaw)
-        // `originalCitedContent` is admitted verbatim above; only the post-apply comparison reads the LF view.
-        const original = originalCitedContent === null ? null : patchText(originalCitedContent)
+        const patchedRead = safeReadRepoFile(workDir, primaryRelFile)
+        if (!patchedRead.ok && patchedRead.error === 'unreadable')
+          throw new Error(`Patched file ${primaryRelFile} could not be read.`)
+        const patched = patchedRead.ok ? patchText(patchedRead.value) : null
+        // `citedRead` is admitted verbatim above; only the post-apply comparison reads the LF view.
+        const original = citedRead?.ok ? patchText(citedRead.value) : null
         if (patched !== null && original !== null && patched.lf !== original.lf) {
           fixAppliedToCitedFile =
             fixAfter !== undefined

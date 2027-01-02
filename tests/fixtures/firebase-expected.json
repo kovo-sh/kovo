@@ -1,0 +1,3901 @@
+{
+  "about": "How the real Firebase sign-in service answers. Names and kinds of fields only: no value comes from the project. Hiding of addresses (email enumeration protection) is on unless a question says otherwise. <project> stands for the project's name. Dates are UTC. Links by mail were asked for as the administrator, who gets the link itself; no mail was sent.",
+  "checks": {
+    "web key": [
+      {
+        "question": "no web key",
+        "call": "accounts:signInWithPassword",
+        "status": 403,
+        "code": "Permission denied on the service.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "empty web key",
+        "call": "accounts:signInWithPassword",
+        "status": 403,
+        "code": "Permission denied on the service.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up web key of the right form",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "API key not valid. Please pass a valid API key.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "a word as web key",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "API key not valid. Please pass a valid API key.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right web key in the header x-goog-api-key",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right web key, Referer and Origin of another page",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "renewal: no web key",
+        "call": "securetoken /v1/token",
+        "status": 403,
+        "code": "Permission denied on the service.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "renewal: made-up web key",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "API key not valid. Please pass a valid API key.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "what the library reads about the project",
+        "call": "GET /v1/projects",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "projectId": "string of digits",
+          "authorizedDomains": ["string"]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "unknown operation",
+        "call": "accounts:kovoCheck",
+        "status": 404,
+        "code": "(a web page, no JSON)",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "the list of accounts, asked for by a visitor",
+        "call": "accounts:query",
+        "status": 404,
+        "code": "(a web page, no JSON)",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F2": [
+      {
+        "question": "right password (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right password, without returnSecureToken (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right password, address in capitals (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "wrong password (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "INVALID_LOGIN_CREDENTIALS",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "unknown address (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "INVALID_LOGIN_CREDENTIALS",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "disabled user, right password (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "disabled user, wrong password (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "no password (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "MISSING_PASSWORD",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "no address (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "MISSING_EMAIL",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "not an address (hiding on)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "INVALID_EMAIL",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account (hiding on)",
+        "call": "accounts:signUp",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "email": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "localId": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, address already in use (hiding on)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "EMAIL_EXISTS",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, weak password (5 characters) (hiding on)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, address in use and weak password (hiding on)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, no password (hiding on)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "MISSING_PASSWORD",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, not an address (hiding on)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "INVALID_EMAIL",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "which methods has a known address (hiding on)",
+        "call": "accounts:createAuthUri",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "sessionId": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "which methods has an unknown address (hiding on)",
+        "call": "accounts:createAuthUri",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "sessionId": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right password (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right password, without returnSecureToken (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right password, address in capitals (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "wrong password (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "INVALID_PASSWORD",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "unknown address (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "EMAIL_NOT_FOUND",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "disabled user, right password (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "disabled user, wrong password (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "no password (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "MISSING_PASSWORD",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "no address (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "MISSING_EMAIL",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "not an address (hiding off)",
+        "call": "accounts:signInWithPassword",
+        "status": 400,
+        "code": "INVALID_EMAIL",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account (hiding off)",
+        "call": "accounts:signUp",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "email": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "localId": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, address already in use (hiding off)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "EMAIL_EXISTS",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, weak password (5 characters) (hiding off)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, address in use and weak password (hiding off)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, no password (hiding off)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "MISSING_PASSWORD",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "new account, not an address (hiding off)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "INVALID_EMAIL",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "which methods has a known address (hiding off)",
+        "call": "accounts:createAuthUri",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "allProviders": ["string"],
+          "registered": "boolean",
+          "sessionId": "string",
+          "signinMethods": ["string"]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "which methods has an unknown address (hiding off)",
+        "call": "accounts:createAuthUri",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "registered": "boolean",
+          "sessionId": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F3": [
+      {
+        "question": "signed-out visitor, method not turned on (hiding on)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "ADMIN_ONLY_OPERATION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "signed-out visitor, method not turned on (hiding off)",
+        "call": "accounts:signUp",
+        "status": 400,
+        "code": "ADMIN_ONLY_OPERATION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F4": [
+      {
+        "question": "right token",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "claims of an ID token after a password sign-in",
+        "call": "accounts:signInWithPassword",
+        "status": null,
+        "code": null,
+        "note": "facts from several calls, see \"facts\"",
+        "facts": {
+          "header": {
+            "alg": "string",
+            "kid": "string",
+            "typ": "string"
+          },
+          "alg": "RS256",
+          "claims": {
+            "iss": "string",
+            "aud": "string",
+            "auth_time": "number",
+            "user_id": "string",
+            "sub": "string",
+            "iat": "number",
+            "exp": "number",
+            "email": "string",
+            "email_verified": "boolean",
+            "firebase": {
+              "identities": {
+                "email": ["string"]
+              },
+              "sign_in_provider": "string"
+            }
+          },
+          "audIsProject": true,
+          "issIsProject": true,
+          "subIsUserId": true,
+          "lifetime": 3600,
+          "expiresIn": "3600",
+          "authTimeMinusIat": 0,
+          "provider": "password"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup with the fresh token",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "the ID token and Google's published keys",
+        "call": "robot/v1/metadata/x509/securetoken@system",
+        "status": null,
+        "code": null,
+        "note": "facts from several calls, see \"facts\"",
+        "facts": {
+          "signedByTokenKeys": true,
+          "signedByCookieKeys": false
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      }
+    ],
+    "F5": [
+      {
+        "question": "altered content, old signature",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "altered signature",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "signature left out",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "only two parts",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "unsigned (alg none), as the emulator makes them",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "not a token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "empty token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "no token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "MISSING_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "a renewal token in place of an ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "change the own name with an altered token",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "delete the account with an unsigned token",
+        "call": "accounts:delete",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      }
+    ],
+    "F7": [
+      {
+        "question": "signed with another key, under the real key id",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "signed with another key, unknown key id",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "signed with another key, no key id",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "signed with the service account key",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "names another project, signed with another key",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F6": [
+      {
+        "question": "run out, signed with another key",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 60 s before the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 5 s before the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 2 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 15 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 60 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 240 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 290 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 310 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      },
+      {
+        "question": "lookup 360 s after the token runs out",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/verify-id-tokens"
+        }
+      }
+    ],
+    "F12": [
+      {
+        "question": "\"owner\" as administrator",
+        "call": "projects/<project>/accounts:query",
+        "status": 401,
+        "code": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "a user's ID token as administrator",
+        "call": "projects/<project>/accounts:query",
+        "status": 401,
+        "code": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F9": [
+      {
+        "question": "right renewal token",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "the same renewal token a second time",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "facts": {
+          "firstRenewalGaveTheSameToken": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "the older ID token after a renewal",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "made-up renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "made-up, as the emulator writes them",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "altered renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "shortened renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "an ID token in place of a renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "empty renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "MISSING_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "no grant type",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "MISSING_GRANT_TYPE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "another grant type",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_GRANT_TYPE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "renewal with the renewal token of the same sign-in, after an hour",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "lookup with the renewed token",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "facts": {
+          "authTimeUnchanged": true,
+          "renewalTokenUnchanged": true,
+          "lifetime": 3600
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "on its own: right renewal token",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "on its own: the same renewal token a second time",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "facts": {
+          "firstRenewalGaveTheSameToken": true,
+          "accessTokenIsTheIdToken": true,
+          "projectIdIsANumber": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "on its own: lookup with the ID token from before the renewal",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "facts": {
+          "renewedTokenKeepsAuthTime": true,
+          "renewedTokenHasLaterIat": true,
+          "provider": "password"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "on its own: the renewal token with its last four characters cut off",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "INVALID_REFRESH_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      }
+    ],
+    "F10": [
+      {
+        "question": "identity as plain text, as the emulator takes it (Google sign-in off)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "detail": "The identity provider configuration is not found.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "identity unsigned (alg none) (Google sign-in off)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "detail": "The identity provider configuration is not found.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "identity signed with another key (Google sign-in off)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "detail": "The identity provider configuration is not found.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up Google access token (Google sign-in off)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "detail": "The identity provider configuration is not found.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "neither identity nor code (Google sign-in off)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_CREDENTIAL_OR_PROVIDER_ID",
+        "detail": "Invalid IdP response/credential: http://localhost?providerId=google.com",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up code in the address the window came back with (Google sign-in off)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_CREDENTIAL_OR_PROVIDER_ID",
+        "detail": "Invalid IdP response/credential: https://<project>.firebaseapp.com/__/auth/handler?code=kovo-check&state=kovo-check&providerId=google.com",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "the address of Google's window (Google sign-in off)",
+        "call": "accounts:createAuthUri",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "detail": "The identity provider configuration is not found.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "identity as plain text, as the emulator takes it (Google sign-in on)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_IDP_RESPONSE",
+        "detail": "Unable to parse Google id_token: <what was sent>",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "identity unsigned (alg none) (Google sign-in on)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_IDP_RESPONSE",
+        "detail": "Unable to verify the ID Token signature.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "identity signed with another key (Google sign-in on)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_IDP_RESPONSE",
+        "detail": "Unable to verify the ID Token signature.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up Google access token (Google sign-in on)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_IDP_RESPONSE",
+        "detail": "Unsuccessful check authorization response from Google: {\n  \"error_description\": \"Invalid Value\"\n}",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "neither identity nor code (Google sign-in on)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_CREDENTIAL_OR_PROVIDER_ID",
+        "detail": "Invalid IdP response/credential: http://localhost?providerId=google.com",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up code in the address the window came back with (Google sign-in on)",
+        "call": "accounts:signInWithIdp",
+        "status": 400,
+        "code": "INVALID_CREDENTIAL_OR_PROVIDER_ID",
+        "detail": "Invalid IdP response/credential: https://<project>.firebaseapp.com/__/auth/handler?code=kovo-check&state=kovo-check&providerId=google.com",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "the address of Google's window (Google sign-in on)",
+        "call": "accounts:createAuthUri",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "authUri": "string",
+          "providerId": "string",
+          "sessionId": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F11": [
+      {
+        "question": "right token",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "facts": {
+          "claimNames": "aud auth_time exp firebase iat iss sub user_id",
+          "provider": "custom",
+          "role": null,
+          "subIsUid": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right token with claims { role: \"admin\" }",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "facts": {
+          "claimNames": "aud auth_time exp firebase iat iss role sub user_id",
+          "provider": "custom",
+          "role": "admin",
+          "subIsUid": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "signed with another key",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "signed with another key, under the real key id",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "unsigned (alg none)",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "plain text, as the emulator takes it",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "detail": "Invalid assertion format. 3 dot separated segments required.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "run out an hour ago",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "run out 60 seconds ago",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "facts": {
+          "claimNames": "aud auth_time exp firebase iat iss sub user_id",
+          "provider": "custom",
+          "role": null,
+          "subIsUid": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "issued an hour from now",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "valid for two hours",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "for another project: names a made-up service account of it, signed with our key",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "the same, signed with another key",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "another audience",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "no user id",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "MISSING_IDENTIFIER",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "user id of 129 characters",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_IDENTIFIER",
+        "detail": "Invalid user ID length. Expect to have length between 1 and 128.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "claims with the reserved name \"sub\"",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "FORBIDDEN_CLAIM",
+        "detail": "sub",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "claims with the reserved name \"firebase\"",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "FORBIDDEN_CLAIM",
+        "detail": "firebase",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "no token",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "MISSING_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right token of a disabled user",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token run out 240 s ago",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token run out 290 s ago",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token run out 310 s ago",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token run out 360 s ago",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token issued 240 s from now",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token issued 360 s from now",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token valid for 3600 s",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token valid for 3660 s",
+        "call": "accounts:signInWithCustomToken",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token valid for 3960 s",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "custom token run out an hour ago and signed with another key",
+        "call": "accounts:signInWithCustomToken",
+        "status": 400,
+        "code": "INVALID_CUSTOM_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ],
+    "F13": [
+      {
+        "question": "claims { role: \"admin\" }",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the ID token from before the change",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "customAttributes": "string",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "facts": {
+          "roleInToken": null
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the first renewal after the change",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "facts": {
+          "roleInToken": "admin"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "a new sign-in after the change",
+        "call": "accounts:signInWithPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "idToken": "string",
+          "registered": "boolean",
+          "refreshToken": "string",
+          "expiresIn": "string of digits"
+        },
+        "facts": {
+          "roleInToken": "admin"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "claims {} take the role away",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the first renewal after taking it away",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "facts": {
+          "roleInToken": null
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "names of claims, one at a time",
+        "call": "projects/<project>/accounts:update",
+        "status": null,
+        "code": null,
+        "note": "facts from several calls, see \"facts\"",
+        "facts": {
+          "acr": "FORBIDDEN_CLAIM : acr",
+          "amr": "FORBIDDEN_CLAIM : amr",
+          "at_hash": "FORBIDDEN_CLAIM : at_hash",
+          "aud": "FORBIDDEN_CLAIM : aud",
+          "auth_time": "FORBIDDEN_CLAIM : auth_time",
+          "azp": "FORBIDDEN_CLAIM : azp",
+          "cnf": "FORBIDDEN_CLAIM : cnf",
+          "c_hash": "FORBIDDEN_CLAIM : c_hash",
+          "exp": "FORBIDDEN_CLAIM : exp",
+          "firebase": "FORBIDDEN_CLAIM : firebase",
+          "iat": "FORBIDDEN_CLAIM : iat",
+          "iss": "FORBIDDEN_CLAIM : iss",
+          "jti": "FORBIDDEN_CLAIM : jti",
+          "nbf": "FORBIDDEN_CLAIM : nbf",
+          "nonce": "FORBIDDEN_CLAIM : nonce",
+          "sub": "FORBIDDEN_CLAIM : sub",
+          "user_id": "accepted, the token keeps the real value",
+          "uid": "accepted, in the token as set",
+          "email": "accepted, the token keeps the real value",
+          "email_verified": "accepted, the token keeps the real value",
+          "phone_number": "accepted, in the token as set",
+          "name": "accepted, in the token as set",
+          "picture": "accepted, in the token as set",
+          "tenant": "accepted, in the token as set",
+          "role": "accepted",
+          "admin": "accepted"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "claims of exactly 1000 characters",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "claims of 1001 characters",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "CLAIMS_TOO_LARGE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "claims that are not JSON",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "INVALID_CLAIMS",
+        "detail": "Not a JSON Object: \"admin\"",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "claims that are a list",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "INVALID_CLAIMS",
+        "detail": "Not a JSON Object: [\"admin\"]",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: set the display name",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: set claims",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "INSUFFICIENT_PERMISSION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: set the address as checked",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: disable",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: set validSince",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "a visitor names an account without any token",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "INVALID_REQ_TYPE",
+        "detail": "Unsupported request parameters.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "a visitor deletes an account by naming it",
+        "call": "accounts:delete",
+        "status": 400,
+        "code": "MISSING_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: link a made-up Google identity",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "UNEXPECTED_PARAMETER",
+        "detail": "link_provider_user_info is not allowed with ID token.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: name another account in localId",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: replace the second factors",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "INSUFFICIENT_PERMISSION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: set createdAt",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "what the accounts hold after these tries",
+        "call": "projects/<project>/accounts:lookup",
+        "status": null,
+        "code": null,
+        "note": "facts from several calls, see \"facts\"",
+        "facts": {
+          "googleLinked": false,
+          "ownNameChanged": true,
+          "otherNameChanged": false,
+          "createdAtChanged": false
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "unlink a provider of the own account",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "the user on the own account: set validSince to 1",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "on its own: the user sets the own address as checked",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "on its own: the user sets own claims",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "INSUFFICIENT_PERMISSION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "on its own: the user disables the own account",
+        "call": "accounts:update",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      },
+      {
+        "question": "on its own: what a lookup by the user shows after these tries",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "facts": {
+          "addressChecked": false,
+          "hasRole": false,
+          "disabled": false,
+          "passwordInClearInTheAnswer": false
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/custom-claims"
+        }
+      }
+    ],
+    "F14": [
+      {
+        "question": "the user changes the password, 4 s after the sign-in",
+        "call": "accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "idToken": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "passwordHashInLookupIsTheWordRedacted": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "lookup with the token that made the change",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "renewal with the renewal token of the same sign-in",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "the user sets validSince on the own account: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "facts": {
+          "validSinceIsNowTheTimeOfTheCall": true,
+          "itWasSetBack": false
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "disabled by the administrator",
+        "call": "the change itself",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "deleted by the administrator",
+        "call": "the change itself",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the administrator",
+        "call": "the change itself",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the user",
+        "call": "the change itself",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "idToken": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "signed out by the administrator (validSince)",
+        "call": "the change itself",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "claims changed by the administrator",
+        "call": "the change itself",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "disabled by the administrator: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "disabled by the administrator: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "USER_DISABLED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "deleted by the administrator: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "USER_NOT_FOUND",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "deleted by the administrator: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "USER_NOT_FOUND",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the administrator: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the administrator: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the user: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the user: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "signed out by the administrator (validSince): lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "signed out by the administrator (validSince): renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "claims changed by the administrator: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "customAttributes": "string",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "claims changed by the administrator: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password changed by the user: lookup with the token given with the change",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "disabled, then enabled again: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "email": "string",
+              "passwordHash": "string",
+              "emailVerified": "boolean",
+              "passwordUpdatedAt": "number",
+              "providerUserInfo": [
+                {
+                  "providerId": "string",
+                  "federatedId": "string",
+                  "email": "string",
+                  "rawId": "string"
+                }
+              ],
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "lastLoginAt": "string of digits",
+              "createdAt": "string of digits",
+              "lastRefreshAt": "string"
+            }
+          ]
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "disabled, then enabled again: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "string of digits",
+          "token_type": "string",
+          "refresh_token": "string",
+          "id_token": "string",
+          "user_id": "string",
+          "project_id": "string of digits"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password reset by link: lookup with the old ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "password reset by link: renewal with the old renewal token",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      },
+      {
+        "question": "on its own: renewal after the administrator changed the password",
+        "call": "securetoken /v1/token",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-sessions"
+        }
+      }
+    ],
+    "F15": [
+      {
+        "question": "valid for 299 seconds",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 400,
+        "code": "INVALID_DURATION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "valid for 300 seconds",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "sessionCookie": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "valid for 1209600 seconds",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "sessionCookie": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "valid for 1209601 seconds",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 400,
+        "code": "INVALID_DURATION",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "no length given",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "sessionCookie": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "inside the cookie",
+        "call": "projects/<project>:createSessionCookie",
+        "status": null,
+        "code": null,
+        "note": "facts from several calls, see \"facts\"",
+        "facts": {
+          "header": {
+            "alg": "string",
+            "kid": "string"
+          },
+          "alg": "RS256",
+          "claims": {
+            "iss": "string",
+            "aud": "string",
+            "auth_time": "number",
+            "user_id": "string",
+            "sub": "string",
+            "iat": "number",
+            "exp": "number",
+            "email": "string",
+            "email_verified": "boolean",
+            "firebase": {
+              "identities": {
+                "email": ["string"]
+              },
+              "sign_in_provider": "string"
+            }
+          },
+          "issuer": "https://session.firebase.google.com/<project>",
+          "audIsProject": true,
+          "lifetime": 1209600,
+          "authTimeAsInIdToken": true,
+          "signedByCookieKeys": true,
+          "signedByTokenKeys": false
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "from an altered ID token",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "from a session cookie",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "asked for by a visitor with the web key only",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 401,
+        "code": "Request is missing required authentication credential. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "the cookie in place of an ID token",
+        "call": "accounts:lookup",
+        "status": 400,
+        "code": "INVALID_ID_TOKEN",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "after signing out: what the administrator's lookup says",
+        "call": "projects/<project>/accounts:lookup",
+        "status": null,
+        "code": null,
+        "note": "facts from several calls, see \"facts\"",
+        "facts": {
+          "validSinceIsLaterThanAuthTimeOfTheCookie": true,
+          "soRefusedWithCheckRevoked": true,
+          "cookieItselfStillInTime": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      },
+      {
+        "question": "after signing out: a new cookie from the old ID token",
+        "call": "projects/<project>:createSessionCookie",
+        "status": 400,
+        "code": "TOKEN_EXPIRED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project",
+          "document": "firebase.google.com/docs/auth/admin/manage-cookies"
+        }
+      }
+    ],
+    "F16": [
+      {
+        "question": "PASSWORD_RESET: no page address",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "mode oobCode apiKey lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: http://localhost:3000/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "mode oobCode apiKey continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: https://<project>.firebaseapp.com/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "mode oobCode apiKey continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: http instead of https on the own domain",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "mode oobCode apiKey continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: own domain with a port",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "mode oobCode apiKey continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: a name below the own domain",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: a name below localhost",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: http://127.0.0.1:3000/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: https://example.com/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: own domain as the beginning of a foreign one",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: own domain as the user name of a foreign one",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: javascript:alert(1)",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "INVALID_CONTINUE_URI",
+        "detail": "Missing domain in continue url",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: not an address",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "INVALID_CONTINUE_URI",
+        "detail": "Missing domain in continue url",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: empty page address",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "INVALID_CONTINUE_URI",
+        "detail": "Missing domain in continue url",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: unknown user",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "VERIFY_EMAIL: https://example.com/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "EMAIL_SIGNIN: sign-in link while it is turned off",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "OPERATION_NOT_ALLOWED",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "EMAIL_SIGNIN: http://localhost:3000/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "apiKey mode oobCode continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "EMAIL_SIGNIN: https://example.com/after",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "UNAUTHORIZED_DOMAIN",
+        "detail": "Domain not allowlisted by project",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "EMAIL_SIGNIN: no page address",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 400,
+        "code": "MISSING_CONTINUE_URI",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "EMAIL_SIGNIN: for using the code",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "apiKey mode oobCode continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up code",
+        "call": "accounts:signInWithEmailLink",
+        "status": 400,
+        "code": "INVALID_OOB_CODE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right code, another address",
+        "call": "accounts:signInWithEmailLink",
+        "status": 400,
+        "code": "INVALID_EMAIL",
+        "detail": "The email provided does not match the sign-in email address.",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right code",
+        "call": "accounts:signInWithEmailLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "email": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "localId": "string",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "the same code a second time",
+        "call": "accounts:signInWithEmailLink",
+        "status": 400,
+        "code": "INVALID_OOB_CODE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "EMAIL_SIGNIN: unknown user, sign-in link",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "apiKey mode oobCode continueUrl lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right code of an address without an account",
+        "call": "accounts:signInWithEmailLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "idToken": "string",
+          "email": "string",
+          "refreshToken": "string",
+          "expiresIn": "string of digits",
+          "localId": "string",
+          "isNewUser": "boolean"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "PASSWORD_RESET: for using the code",
+        "call": "projects/<project>/accounts:sendOobCode, returnOobLink",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "oobCode": "string",
+          "email": "string",
+          "oobLink": "string"
+        },
+        "facts": {
+          "namesInTheLink": "mode oobCode apiKey lang"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "made-up reset code",
+        "call": "accounts:resetPassword",
+        "status": 400,
+        "code": "INVALID_OOB_CODE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right reset code, weak password",
+        "call": "accounts:resetPassword",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right reset code, only looked at",
+        "call": "accounts:resetPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "requestType": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "right reset code",
+        "call": "accounts:resetPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "requestType": "string"
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "the same reset code a second time",
+        "call": "accounts:resetPassword",
+        "status": 400,
+        "code": "INVALID_OOB_CODE",
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      },
+      {
+        "question": "password reset by link, nothing before it",
+        "call": "accounts:resetPassword",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "requestType": "string"
+        },
+        "facts": {
+          "addressCheckedBefore": false,
+          "addressCheckedAfter": true
+        },
+        "source": {
+          "recorded": "2026-12-30",
+          "from": "the real service, an empty test project"
+        }
+      }
+    ]
+  }
+}

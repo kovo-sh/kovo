@@ -120,11 +120,11 @@ describe('live loopback: GET /read through runProofScript', () => {
       timeoutMs: 3_000,
       script: `
         const s = kovo.mint('fsSentinel', { webRoot: '${WEB_ROOT}' })
-        const read = query => kovo.http('anonymous', '/read', { query })
+        const read = query => kovo.users.anon.fetch('/read', { query })
         const outside = '../../..' + s.path
-        kovo.bind({ baseline: await read({ file: 'index.txt' }) })
-        kovo.bind({ benignControl: await read(${control}) })
-        kovo.bind({ variant: await read({ file: outside }) })
+        await kovo.control('baseline', () => read({ file: 'index.txt' }))
+        await kovo.control('benignControl', () => read(${control}))
+        await kovo.probe(() => read({ file: outside }))
       `,
     })
   }

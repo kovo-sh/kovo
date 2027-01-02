@@ -5,6 +5,8 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { seedCompleteRun } from './qa-ui-crawler-seed-complete-run.ts'
+import { placeRun } from '../tests/helpers/place-run.ts'
+import { placeWorker } from '../tests/helpers/place-worker.ts'
 
 // ============================================================================
 // Stress-Seeded Realistic SQLite Fixture (using Store)
@@ -12,9 +14,9 @@ import { seedCompleteRun } from './qa-ui-crawler-seed-complete-run.ts'
 
 export interface SeededFixtureIds {
   projectId: string
-  subdomainsTotal: number
-  subdomainsApproved: number
-  subdomainsUnapproved: number
+  hostsTotal: number
+  hostsApproved: number
+  hostsUnapproved: number
   reposCount: number
   personasCount: number
   runs: {
@@ -33,13 +35,11 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     const { id: projectId } = storage.createProject({
       requestId: randomUUID(),
       name: 'Acme Enterprise SaaS',
-      environment: 'public',
       seeds: [seedOrigin],
-      includeSubdomains: true,
     })
 
-    // 1. Seed 30 subdomains total: 24 approved (including seed) + 6 unapproved (4 third-party CNAMEs + 2 unapproved first-party)
-    const approvedSubdomains = [
+    // 1. Seed 30 hosts total: 24 approved (including seed) + 6 unapproved (4 third-party + 2 first-party)
+    const approvedHostLabels = [
       'api',
       'auth',
       'admin',
@@ -69,15 +69,14 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     const projectInitial = storage.projectDetail(projectId)
     for (const a of projectInitial.assets) approvedAssetIds.push(a.id)
 
-    for (const sub of approvedSubdomains) {
+    for (const sub of approvedHostLabels) {
       const origin = `https://${sub}.acme-saas.example`
       const { id: assetId } = storage.addProjectAsset({
         requestId: randomUUID(),
         projectId,
         origin,
-        source: 'DNS zone export',
+        source: 'Added host',
         thirdParty: false,
-        includeSubdomains: false,
       })
       storage.updateProjectAssetScope({
         requestId: randomUUID(),
@@ -92,40 +91,35 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       origin: string
       source: string
       thirdParty: boolean
-      cnameTarget?: string
     }> = [
       {
         origin: 'https://help.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
-        cnameTarget: 'acme.zendesk.com',
       },
       {
         origin: 'https://mail.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
-        cnameTarget: 'u12345.wl.sendgrid.net',
       },
       {
         origin: 'https://marketing.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
-        cnameTarget: 'acme.sites.hubspot.net',
       },
       {
         origin: 'https://blog.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
-        cnameTarget: 'acme-blog.ghost.io',
       },
       {
         origin: 'https://preview-42.acme-saas.example',
-        source: 'Certificate transparency',
+        source: 'Added host',
         thirdParty: false,
       },
       {
         origin: 'https://sandbox-legacy.acme-saas.example',
-        source: 'Certificate transparency',
+        source: 'Added host',
         thirdParty: false,
       },
     ]
@@ -136,16 +130,6 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
         origin: item.origin,
         source: item.source,
         thirdParty: item.thirdParty,
-        includeSubdomains: false,
-        ...(item.cnameTarget
-          ? {
-              dnsSource: {
-                zone: 'acme-saas.example',
-                recordTypes: ['CNAME'] as ('A' | 'AAAA' | 'CNAME')[],
-                externalAliases: [item.cnameTarget],
-              },
-            }
-          : {}),
       })
     }
 
@@ -218,7 +202,6 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       requestId: randomUUID(),
       projectId,
       goal: 'Scope review across 27 discovered first-party and third-party Acme hosts before active testing.',
-      sourceMode: 'public',
       capabilityTier: 3,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: [persona1.id, persona2.id],
@@ -233,28 +216,19 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       origin: string
       source: string
       thirdParty: boolean
-      cnameTarget?: string
     }> = [
       { origin: seedOrigin, source: 'Project seed', thirdParty: false },
-      ...approvedSubdomains.slice(0, 20).map(sub => ({
+      ...approvedHostLabels.slice(0, 20).map(sub => ({
         origin: `https://${sub}.acme-saas.example`,
-        source: 'subdomain_discovery',
+        source: 'Project scope',
         thirdParty: false,
       })),
       ...unapprovedAssets,
     ] // 1 + 20 + 6 = 27 candidate hosts
     for (const c of scopeCandidates) {
-      storage.suggestCandidateHost(
-        scopeRun,
-        c.origin,
-        c.source,
-        c.thirdParty,
-        c.cnameTarget
-          ? { zone: 'acme-saas.example', recordTypes: ['CNAME'], externalAliases: [c.cnameTarget] }
-          : undefined,
-      )
+      storage.suggestCandidateHost(scopeRun, c.origin, c.source, c.thirdParty)
     }
-    storage.updateRun(scopeReviewRunId, {
+    placeRun(storage, scopeReviewRunId, {
       phase: 'review',
       status: 'waiting',
     })
@@ -264,7 +238,6 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       requestId: randomUUID(),
       projectId,
       goal: 'Map attack surface and prioritize high-risk endpoints in Round-0 threat modeling.',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: [persona1.id, persona2.id],
@@ -287,7 +260,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       storage.suggestCandidateHost(tmRun, o, 'Project scope', false)
     }
     tmRun = storage.run(threatModelRunId)
-    storage.updateRun(threatModelRunId, {
+    placeRun(storage, threatModelRunId, {
       phase: 'threat_model',
       status: 'running',
       roundNo: 0,
@@ -349,7 +322,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       'Round-0 Surface Prioritization',
       'Synthesize endpoint inventory and rank high-value verification targets.',
     )
-    storage.updateWorker(tmWorker.id, { status: 'running', turnsUsed: 3, requestsUsed: 18 })
+    placeWorker(storage, tmWorker.id, { status: 'running', turnsUsed: 3, requestsUsed: 18 })
     storage.event(
       threatModelRunId,
       'threat_model.started',
@@ -359,12 +332,11 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       },
     )
 
-    // 4c. Running Investigation run with 10 pending approvals (including duplicate route cards) + active leases
+    // 4c. Running Investigation run under strict approval
     const { id: investigationRunId } = storage.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'Investigate access-control boundaries and state-changing mutation routes under strict approval.',
-      sourceMode: 'public',
       capabilityTier: 3,
       approvalPolicy: 'strict',
       approvedPersonaIds: [persona1.id, persona2.id],
@@ -384,7 +356,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       storage.suggestCandidateHost(invRun, o, 'Project scope', false)
     }
     invRun = storage.run(investigationRunId)
-    storage.updateRun(investigationRunId, {
+    placeRun(storage, investigationRunId, {
       phase: 'investigation',
       status: 'running',
       roundNo: 2,
@@ -427,148 +399,10 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
         'Verify role-update and SSO configuration boundaries.',
       ),
     ]
-    storage.updateWorker(invWorkers[0]!.id, { status: 'complete', turnsUsed: 8, requestsUsed: 64 })
-    storage.updateWorker(invWorkers[1]!.id, { status: 'running', turnsUsed: 6, requestsUsed: 52 })
-    storage.updateWorker(invWorkers[2]!.id, { status: 'running', turnsUsed: 3, requestsUsed: 41 })
-    storage.updateWorker(invWorkers[3]!.id, { status: 'running', turnsUsed: 2, requestsUsed: 33 })
-
-    // 10 pending approval requests including duplicate route cards
-    const pendingApprovalSpecs: Array<{
-      workerIdx: number
-      origin: string
-      method: string
-      pathAndQuery: string
-      personaHandle: string
-      rationale: string
-      riskLevel: 'low' | 'medium' | 'high'
-    }> = [
-      {
-        workerIdx: 1,
-        origin: 'https://api.acme-saas.example',
-        method: 'POST',
-        pathAndQuery: '/api/v2/orders/refund',
-        personaHandle: 'user-a',
-        rationale:
-          'Verify whether non-owner user-a can initiate a control refund mutation on order #1041.',
-        riskLevel: 'high',
-      },
-      {
-        workerIdx: 1,
-        origin: 'https://api.acme-saas.example',
-        method: 'POST',
-        pathAndQuery: '/api/v2/orders/refund',
-        personaHandle: 'user-a',
-        rationale:
-          'Repeat differential check on /api/v2/orders/refund with alternate order ID #1042.',
-        riskLevel: 'high',
-      },
-      {
-        workerIdx: 1,
-        origin: 'https://api.acme-saas.example',
-        method: 'POST',
-        pathAndQuery: '/api/v2/orders/refund',
-        personaHandle: 'admin-b',
-        rationale: 'Baseline control check on /api/v2/orders/refund as authorized owner admin-b.',
-        riskLevel: 'medium',
-      },
-      {
-        workerIdx: 3,
-        origin: 'https://admin.acme-saas.example',
-        method: 'PATCH',
-        pathAndQuery: '/api/v2/users/42/role',
-        personaHandle: 'user-a',
-        rationale:
-          'Check privilege boundary when standard member attempts role modification on user 42.',
-        riskLevel: 'high',
-      },
-      {
-        workerIdx: 3,
-        origin: 'https://admin.acme-saas.example',
-        method: 'PATCH',
-        pathAndQuery: '/api/v2/users/42/role',
-        personaHandle: 'user-a',
-        rationale: 'Check mass-assignment protection on secondary role field for user 42.',
-        riskLevel: 'high',
-      },
-      {
-        workerIdx: 2,
-        origin: 'https://billing.acme-saas.example',
-        method: 'POST',
-        pathAndQuery: '/api/v2/billing/credits/apply',
-        personaHandle: 'user-a',
-        rationale: 'Verify idempotency key enforcement on credit voucher redemption endpoint.',
-        riskLevel: 'medium',
-      },
-      {
-        workerIdx: 1,
-        origin: 'https://api.acme-saas.example',
-        method: 'PUT',
-        pathAndQuery: '/api/v2/webhooks/config',
-        personaHandle: 'user-a',
-        rationale: 'Check destination URL validation on webhook update route.',
-        riskLevel: 'medium',
-      },
-      {
-        workerIdx: 3,
-        origin: 'https://admin.acme-saas.example',
-        method: 'DELETE',
-        pathAndQuery: '/api/v2/tokens/revoke',
-        personaHandle: 'user-a',
-        rationale: 'Verify whether member token can revoke another org member API key.',
-        riskLevel: 'high',
-      },
-      {
-        workerIdx: 2,
-        origin: 'https://billing.acme-saas.example',
-        method: 'POST',
-        pathAndQuery: '/api/v2/exports/invoices',
-        personaHandle: 'user-a',
-        rationale: 'Verify tenant filter enforcement when triggering invoice export job.',
-        riskLevel: 'low',
-      },
-      {
-        workerIdx: 3,
-        origin: 'https://admin.acme-saas.example',
-        method: 'PATCH',
-        pathAndQuery: '/api/v2/org/sso-settings',
-        personaHandle: 'user-a',
-        rationale: 'Verify admin-only guard on organization SSO domain update endpoint.',
-        riskLevel: 'high',
-      },
-    ]
-
-    for (const spec of pendingApprovalSpecs) {
-      storage.createApprovalRequest(invRun, invWorkers[spec.workerIdx]!, {
-        origin: spec.origin,
-        method: spec.method,
-        pathAndQuery: spec.pathAndQuery,
-        personaHandle: spec.personaHandle,
-        rationale: spec.rationale,
-        requestPreview: `${spec.method} ${spec.origin}${spec.pathAndQuery}\nContent-Type: application/json\n\n{"dryRun":true}`,
-        riskLevel: spec.riskLevel,
-        policyNote:
-          'Strict approval policy requires explicit operator review before state-changing requests.',
-      })
-    }
-
-    // Grant 2 active approval leases so Approval leases popover renders rich lease rows
-    storage.grantApprovalLease(invRun, {
-      origin: 'https://api.acme-saas.example',
-      method: 'POST',
-      pathAndQuery: '/api/v2/comments/preview',
-      leaseScope: 'route',
-      personaHandle: 'user-a',
-      createdBy: 'operator',
-    })
-    storage.grantApprovalLease(invRun, {
-      origin: 'https://billing.acme-saas.example',
-      method: 'POST',
-      pathAndQuery: '/api/v2/drafts/**',
-      source: 'operator_explicit',
-      leaseScope: 'prefix',
-      personaHandle: 'user-a',
-      createdBy: 'operator',
-    })
+    placeWorker(storage, invWorkers[0]!.id, { status: 'complete', turnsUsed: 8, requestsUsed: 64 })
+    placeWorker(storage, invWorkers[1]!.id, { status: 'running', turnsUsed: 6, requestsUsed: 52 })
+    placeWorker(storage, invWorkers[2]!.id, { status: 'running', turnsUsed: 3, requestsUsed: 41 })
+    placeWorker(storage, invWorkers[3]!.id, { status: 'running', turnsUsed: 2, requestsUsed: 33 })
 
     // 4d. Complete run with confirmed + static_verified findings + report
     const completeRunId = seedCompleteRun(storage, projectId, seedOrigin, persona1, persona2)
@@ -578,7 +412,6 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       requestId: randomUUID(),
       projectId,
       goal: 'Continuous passive baseline verification across primary web origin.',
-      sourceMode: 'public',
       capabilityTier: 1,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: [],
@@ -591,7 +424,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     let freshRun = storage.run(freshRunningRunId)
     storage.suggestCandidateHost(freshRun, seedOrigin, 'Project seed', false)
     freshRun = storage.run(freshRunningRunId)
-    storage.updateRun(freshRunningRunId, {
+    placeRun(storage, freshRunningRunId, {
       phase: 'discovery',
       status: 'running',
       roundNo: 0,
@@ -610,15 +443,15 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       'Initial Surface Discovery',
       'Collect baseline routes and response headers.',
     )
-    storage.updateWorker(freshWorker.id, { status: 'running', turnsUsed: 1, requestsUsed: 9 })
+    placeWorker(storage, freshWorker.id, { status: 'running', turnsUsed: 1, requestsUsed: 9 })
 
     storage.flushNow()
 
     return {
       projectId,
-      subdomainsTotal: 1 + approvedSubdomains.length + unapprovedAssets.length,
-      subdomainsApproved: 1 + approvedSubdomains.length,
-      subdomainsUnapproved: unapprovedAssets.length,
+      hostsTotal: 1 + approvedHostLabels.length + unapprovedAssets.length,
+      hostsApproved: 1 + approvedHostLabels.length,
+      hostsUnapproved: unapprovedAssets.length,
       reposCount: repoNames.length,
       personasCount: 2,
       runs: {

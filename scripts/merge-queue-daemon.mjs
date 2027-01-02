@@ -13,7 +13,8 @@
  *             `--interval` polling as fallback), takes the shared consumer flock non-blocking, drains one
  *             rolling train, repeats. `main-red.lock` -> land the oldest emergency fix-forward ticket alone (one per
  *             wake, RED_FIX_FORWARD lines), then one red-revert attempt per lock (revert the culprit landing
- *             through the gate: lib/merge-train-red-revert.mts, RED_REVERT_* lines), else idle. SIGINT/SIGTERM
+ *             through the gate: lib/merge-train-red-revert.mts, RED_REVERT_* lines) and the proof the lock owes on
+ *             main's current head (RED_LOCK_* lines), else idle. SIGINT/SIGTERM
  *             finish the current cycle and exit 0; a second signal kills the in-flight merge-batch process group.
  *   --once    one rolling train of the queued tickets, like `--drain`, except that it lands nothing while
  *             `main-red.lock` is present, exits 1 when a ticket failed and exits 0 when the consumer lock is busy.
@@ -35,7 +36,7 @@
  *                         (default KOVO_MERGE_COALESCE_MS, else 60000; 0 under `node --test` unless set); exported
  *                         as KOVO_MERGE_COALESCE_MS to the consume cycles (speculative-batch coalescing)
  *   --interval <s>        `--daemon` fallback poll interval when no queue-file change arrives (default 60)
- *   --remote-gate <mode>  auto (default) | local | <host>. Env default: KOVO_MERGE_REMOTE_GATE.
+ *   --remote-gate <mode>  auto (default) | local. KOVO_MERGE_REMOTE_GATE is merge-stream.sh's own (it may name a host): never read here.
  *
  * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY / YIELD_FAST_LANE (`--once`); 1 a cycle failed, `--drain` found the
  * consumer lock busy, or (`--once` only) a ticket failed; `--drain` settles failed tickets and still exits 0;
@@ -51,28 +52,35 @@ import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { runConsumeCycle, runQueuedDaemon } from './lib/merge-queue-consumer.mts'
 import { formatMergeLogClockLine } from './lib/merge-log-clock.mts'
 import { liveStandingConsumer } from './lib/merge-train-standing-consumer.mts'
-import { queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, trainPush } from './lib/merge-train-queue.mjs'
+import { queueStandingConsumerPath } from './lib/merge-train-dag-train.mts'
+import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
+import { resolveBatchPush } from './lib/merge-batch-ticket-landing.mts'
+import { trainPush } from './lib/merge-train-git-facts.mts'
+import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
+import { runRollingTrain } from './lib/merge-train-queue.mjs'
 import { acquireConsumerFlock, consumerFlockPath, yieldFastLaneLine } from './lib/merge-train-consumer-flock.mts'
-import { attemptRedRevert, defaultRedRevertDeps } from './lib/merge-train-red-revert.mts'
+import { attemptRedRevert, defaultRedRevertDeps, settleOwedReopen } from './lib/merge-train-red-revert.mts'
 import { readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert-record.mts'
 import { attemptRedFixForward, defaultRedFixForwardDeps, drainRedFixForward, readRedFixForwardRecord,
   redFixForwardStatusLine } from './lib/merge-train-red-fix-forward.mts'
 import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
-import { kernelReviewRouteStatusLines } from './lib/kernel-review-route.mts'
-import { resolveStateDir as gateStateDir } from './lib/post-merge-review-ledger.mts'
+import { readReleaseReadiness, releaseReadinessLine, startReleaseReadinessWatch } from './lib/release-readiness.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { flockHeld } from './lib/kovo-dispatch-repair-claim.mts'
 import { foldInfraVerdict } from './lib/merge-infra-verdict.mts'
 import { readFileTextOrNull } from './lib/file-lock.mts'
-import { startAutoReplay } from './lib/post-merge-review.mts'
+import { startAutoReplay, startPostMergeReview } from './lib/post-merge-review.mts'
+import { reviewGapsAtConsumerStart } from './lib/post-merge-review-gaps.mts'
+import { landedReviewSettings, startLandedReview } from './lib/merge-batch-finish.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
 import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/merge-batch-push-incident.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { hostHoldFacts, staleHoldLines } from './lib/merge-train-hold-sweep.mts'
-import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
+import { collectTrainStall, defaultFastLaneDeps, mergeLockDir, parseFastLaneBranches, readMergeLockOwner, runFastLane,
+  trainStallLine } from './lib/merge-train-stall.mts'
 import { fastLaneWaitStatusLine, readFastLaneWait } from './lib/merge-train-fast-lane-wait.mts'
 import { criticalLaneStatusLines, readCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
 import { lastClaimStatusLine } from './lib/merge-train-priority.mts'
@@ -95,7 +103,7 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --status [--json]
   merge-queue-daemon.mjs --fast-lane b1,b2 [--push]   (land in order under the consumer flock)
 options: --base <ref> --repo <dir> --coalesce-ms <ms>
-         --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
+         --remote-gate auto|local (default: auto)`
 
 export function parseArgs(argv) {
   const opts = {
@@ -106,7 +114,7 @@ export function parseArgs(argv) {
     interval: 60,
     base: 'main',
     repo: process.cwd(),
-    remoteGate: process.env.KOVO_MERGE_REMOTE_GATE || 'auto',
+    remoteGate: 'auto',
     coalesceMs: null,
     help: false,
   }
@@ -141,8 +149,8 @@ export function parseArgs(argv) {
     }
   }
   if (!opts.mode && !opts.help) throw new UsageError('one of --once, --daemon, --status, --drain is required')
-  if (!/^(auto|local|[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/.test(opts.remoteGate)) {
-    throw new UsageError(`invalid --remote-gate '${opts.remoteGate}' (expected auto|local|<host>)`)
+  if (!['auto', 'local'].includes(opts.remoteGate)) { // the train never pins a gate host: refused, not run as `auto`
+    throw new UsageError(`invalid --remote-gate '${opts.remoteGate}' (expected auto|local)`)
   }
   return opts
 }
@@ -256,8 +264,8 @@ export function collectStatus(opts) {
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
     p0Retry: p0RetryRows(p.dir, { now: Date.now(), isAlive: ownerAlive, env: process.env }), // unowned P0 backoff
+    releaseReadiness: readReleaseReadiness(p.dir), // newest releasable main commit + what blocks the tip (release-readiness.mts)
     flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, fix owner
-    kernelReviewRoute: kernelReviewRouteStatusLines(gateStateDir(process.env)), // R305-GEMINI-SPILLOVER route
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
     superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
@@ -280,14 +288,14 @@ export function collectStatus(opts) {
   }
 }
 
-function printStatus(s) {
+function printStatus(s, repo, stdout) {
   const lines = [
     `merge-queue status (base=${s.base}${s.redLock ? ', MAIN RED LOCK PRESENT' : ''}${s.queueLockHeld ? `, pass running: ${s.queueLockOwner}` : ''})`,
     `  standing_consumer:   ${s.standingConsumer ? `pid=${s.standingConsumer.pid} since ${s.standingConsumer.at}` : '-'}`,
     `  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`,
   ]
+  lines.push(releaseReadinessLine(s.releaseReadiness, repo, Date.now()))
   lines.push(...p0StatusLines(s.postMergeP0), ...p0RetryStatusLines(s.p0Retry), ...flakyStatusLines(s.flakyTests))
-  lines.push(...s.kernelReviewRoute)
   lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s), firstE2lStatusLine(s.firstE2l))
   lines.push(groupPrecheckStatusLine(s.groupPrecheck))
   const stallLine = trainStallLine(s.stall)
@@ -310,7 +318,7 @@ function printStatus(s) {
   const docsLane = docsLaneStatusLine(s.docsLane)
   if (docsLane) lines.push(docsLane)
   lines.push(...s.staleHolds.map((l) => `  ${l}`))
-  process.stdout.write(`${lines.join('\n')}\n`)
+  stdout(`${lines.join('\n')}\n`)
 }
 
 // --------------------------------------------------------------------------------------------
@@ -319,7 +327,7 @@ function printStatus(s) {
 // main
 // --------------------------------------------------------------------------------------------
 
-export async function main(argv) {
+export async function main(argv, stdout = (text) => process.stdout.write(text)) {
   let opts
   try {
     opts = parseArgs(argv)
@@ -331,7 +339,7 @@ export async function main(argv) {
     throw err
   }
   if (opts.help) {
-    process.stdout.write(`${USAGE}\n`)
+    stdout(`${USAGE}\n`)
     return 0
   }
   opts.repo = git(opts.repo, ['rev-parse', '--show-toplevel'])
@@ -343,8 +351,8 @@ export async function main(argv) {
     const fullSweep = sweep.readFullSweepOverdue(opts.repo, paths().dir, Date.now()) // owed sweep no GitHub Verify run covered
     sweep.syncConsultLatch(fullSweep, process.env, (l) => process.stderr.write(`${l}\n`)) // latch follows sweep state
     const s = { ...collectStatus(opts), fullSweep, fullSweepLine: sweep.fullSweepOverdueLine(fullSweep) }
-    if (opts.json) process.stdout.write(`${JSON.stringify(s)}\n`)
-    else printStatus(s)
+    if (opts.json) stdout(`${JSON.stringify(s)}\n`)
+    else printStatus(s, opts.repo, stdout)
     return 0
   }
   const p = paths()
@@ -360,12 +368,14 @@ export async function main(argv) {
       if (acquired.kind === 'yield_fast_lane') log(yieldFastLaneLine(acquired.fastLane))
       return acquired.kind === 'acquired' ? acquired.lock : null
     } }
-  const onRedLock = async (abortSignal) => (await attemptRedRevert(
-    await defaultRedRevertDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal })))?.outcome === 'REVERTED'
+  const onRedLock = async (abortSignal) => (await attemptRedRevert(await defaultRedRevertDeps(
+    { ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal })))?.outcome === 'REVERTED' || !existsSync(p.redLock)
   const onRedFixForward = (abortSignal) => attemptRedFixForward(
     defaultRedFixForwardDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal }))
   const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, onRedFixForward,
-    runCycle: runConsumeCycle }
+    codeFreshness: processCodeFreshness, runCycle: runConsumeCycle,
+    settleOwedReopen: () => settleOwedReopen({ repo: opts.repo, base: opts.base, push: resolveBatchPush(trainPush(opts), process.env),
+      stateDir: p.dir, queueFile: queuePath(), log, now: () => new Date().toISOString() }) }
   if (opts.mode === 'daemon') {
     // Every tick re-syncs the gate unit cache consult latch to the current full-sweep state (closes it once a green run covers main).
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')
@@ -374,7 +384,17 @@ export async function main(argv) {
     const p0Retry = startP0UnownedRetryTimer({ repo: opts.repo, stateDir: p.dir, log, env: process.env })
     // Infra-errored post-merge reviews are re-dispatched once the reviewer preflight passes (landings do the same).
     startAutoReplay({ repo: opts.repo, stateDir: p.dir }, 'consumer_start', spawn, log)
-    try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop() }
+    // Landings without any review row (a batch killed after its push, a path that starts none) get theirs now.
+    const { opusReview, queueFile } = landedReviewSettings(process.env, p.dir)
+    const landingPid = () => {
+      const owner = readMergeLockOwner(mergeLockDir(opts.repo))
+      return owner?.pid && ownerAlive(owner.pid, owner.identity) ? owner.pid : null
+    }
+    if (opusReview) reviewGapsAtConsumerStart({ repo: opts.repo, base: opts.base, stateDir: p.dir, queueFile }, landingPid,
+      (range) => startLandedReview(range, null, startPostMergeReview), log)
+    // Every landing, verdict and P0 close writes the review ledger: re-evaluate the newest releasable commit after each.
+    const readiness = startReleaseReadinessWatch({ repo: opts.repo, stateDir: p.dir, log, spawnChild: spawn })
+    try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop(); readiness.stop() }
   }
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }

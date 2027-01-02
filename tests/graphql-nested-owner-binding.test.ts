@@ -210,17 +210,16 @@ async function prove(
   const documents = wire === 'document' ? DOCUMENTS : {}
   const script = `
     const documents = ${JSON.stringify(documents)};
-    const gql = (who, operationName, variables) => kovo.http(who, { method: 'POST', url: '/graphql',
+    const gql = (who, operationName, variables) => kovo.user(who).fetch('/graphql', { method: 'POST',
       json: { operationName, ...(documents[operationName] ? { query: documents[operationName] } : {}), variables } });
     const canary = kovo.mint('victimCanary');
     const own = (await (await gql('alice', 'CreateWorkspace', { name: 'mine' })).json()).data.createWorkspace.id;
     const w = (await (await gql('bob', 'CreateWorkspace', { name: 'main' })).json()).data.createWorkspace.id;
-    const created = await gql('bob', 'CreateRecord', { w, body: canary });
-    ${setup === 'create' ? 'kovo.bind({ victimSetup: created });' : ''}
+    const created = await kovo.setup(() => gql('bob', 'CreateRecord', { w, body: canary }));
     const r = (await created.json()).data.createRecord.id;
-    const read = await gql('bob', 'WorkspaceRecord', { w, r });
-    ${setup === 'read' ? 'kovo.bind({ victimSetup: read });' : ''}
-    await kovo.diff({ probe: () => gql('alice', 'WorkspaceRecord', { w: own, r }) });
+    const read = () => gql('bob', 'WorkspaceRecord', { w, r });
+    await ${setup === 'read' ? "kovo.control('victimSetup', read)" : 'read()'};
+    await kovo.probe(() => gql('alice', 'WorkspaceRecord', { w: own, r }));
   `
   const out = await host.runProofScript({ oracle, mode: 'read', script })
   return { out, counters }
@@ -228,9 +227,9 @@ async function prove(
 
 describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP', () => {
   for (const setup of ['create', 'read'] as const) {
-    it(`vulnerable (${setup} anchor): the nested create id binds and the read round confirms`, async t => {
+    it(`vulnerable (${setup} anchor): the nested create id binds and the read round stays open`, async t => {
       const { out } = await prove(t, 'vulnerable', 'document', setup)
-      assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+      assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${out.hint}`)
     })
     it(`clean twin (${setup} anchor): strict 0 FP`, async t => {
       const { out, counters } = await prove(t, 'clean', 'document', setup)
@@ -245,7 +244,7 @@ describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP
   it('persisted operation-name wire (no document): created id binds, non-read POST fails closed, clean twin 0 FP', async t => {
     const vulnerable = (await prove(t, 'vulnerable', 'operation_name', 'create')).out
     assert.equal(vulnerable.confirmed, false)
-    assert.equal(vulnerable.reasonCode, 'intervening_victim_mutation')
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open')
     const clean = (await prove(t, 'clean', 'operation_name', 'create')).out
     assert.equal(clean.confirmed, false)
     assert.equal(clean.reasonCode, 'canary_absent_from_probe_data')

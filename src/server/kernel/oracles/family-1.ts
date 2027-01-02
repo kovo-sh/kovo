@@ -43,6 +43,7 @@ export {
   PROTO_KEY_RE,
   splitPq,
   stepPq,
+  targetReadings,
   tryDecodeSeg,
 } from '../support/hydrated-entry-primitives.ts'
 
@@ -454,6 +455,10 @@ export function scanTenantMarkers(
     if ([...cand].some(v => kn.has(v))) for (const v of cand) out.add(v)
     // Past a text ceiling, a host-known tenant on a tenant-keyed line (or under a tenant column) that was not read as a
     // marker is unseen: report the scan clipped, never complete. It credits no marker (rejection direction only).
+    // Stated fail-closed limit (c60-ecc228d984): past the text ceilings (128 CSV lines, 256 key=value lines, 64 KiB) a late
+    // host-known own tenant never promotes the unknown values read before it to foreign markers. A clean export's footer,
+    // summary row, adjacent table or metadata line is wire-isomorphic with a late own row. Prove such an export with a
+    // host-known second tenant (two-persona exchange), as JSON, or with the own row inside the early window.
     const all = linesOf(body)
     if (body.length > 65536 || all.length > 128) {
       const unseen = all.some(l => {
@@ -529,7 +534,9 @@ export function extractIssuedSignedUrl(rec: StepJsonSource): string {
 }
 export interface HostAuthzDimension {
   tenant: string
+  /** Empty when `tenantsClipped`: markers past a walk ceiling are unseen, so the set is unread, never partial. */
   responseTenants: Set<string>
+  tenantsClipped: boolean
   personaTenant: string
   responseScope: string
   issuedSignedResource: string
@@ -549,12 +556,15 @@ export function deriveRecordAuthzDimension(
     return {
       tenant: '',
       responseTenants: new Set(),
+      tenantsClipped: false,
       personaTenant: '',
       responseScope: '',
       issuedSignedResource: '',
       requestSignedResource: '',
     }
-  let responseTenants = extractTenantMarkers(rec.json, rec.body, true)
+  const scan = scanTenantMarkers(rec.json, rec.body, true),
+    tenantsClipped = scan.walk.kind === 'budget_exhausted'
+  let responseTenants = tenantsClipped ? new Set<string>() : scan.markers
   const rawPq = rec.pathAndQuery ?? rec.route ?? ''
   if (opts?.stripUrlTokens && responseTenants.size > 0 && rawPq) {
     const [p, q] = splitPq(rawPq),
@@ -575,6 +585,7 @@ export function deriveRecordAuthzDimension(
   return {
     tenant,
     responseTenants,
+    tenantsClipped,
     personaTenant,
     responseScope: extractResponseScope(rec),
     issuedSignedResource: canonicalSignedResource(extractIssuedSignedUrl(rec)),

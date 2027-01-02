@@ -52,6 +52,7 @@ test('a rate limit is read from the status and standard headers, with the wait e
   assert.deepEqual(read(429, { 'Retry-After': '3600' }), { status: 429, retryAfterSec: 3600 })
   const date = new Date(now + 90_000).toUTCString()
   assert.deepEqual(read(503, { 'retry-after': date }), { status: 503, retryAfterSec: 90 })
+  assert.deepEqual(read(429, { 'X-Retry-After': '10' }), { status: 429, retryAfterSec: 10 })
   assert.deepEqual(read(429, {}), { status: 429, retryAfterSec: null })
   assert.equal(read(401, { 'x-ratelimit-reset': '60' }), null)
   assert.equal(read(200, { 'retry-after': '5' }), null)
@@ -64,13 +65,14 @@ test('the longest wait counts, other origins never do, and a later accepted sign
     status,
     requestHeaders: { 'content-type': 'application/json' },
     responseHeaders: headers,
-    requestBody: JSON.stringify({ email: value }),
+    requestBody: { kind: 'text', text: JSON.stringify({ email: value }) },
   })
   const read = exchanges =>
     signInRateLimit({
       exchanges,
       typed: ['ada@app-a.test'],
       responderOf: origin => (origin === ORIGIN ? 'app' : null),
+      secrets: [],
     })
   const throttled = exchange(
     `${ORIGIN}/email-check?x=1`,
@@ -185,6 +187,6 @@ test('an account still throttled after the wait it was given is reported, and th
   assert.equal(r.code, 11)
   assert.match(
     r.stderr,
-    /1 of 2 personas sign in; not ada\.\nPersona ada was not checked \(rate_limited\)/,
+    /1 of 2 personas sign in; Kovo did not check 1 \(ada\)\.\nPersona ada was not checked \(rate_limited\)/,
   )
 })

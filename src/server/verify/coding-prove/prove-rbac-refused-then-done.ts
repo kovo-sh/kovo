@@ -37,13 +37,11 @@ export interface RbacRefusedThenDoneDeps {
     mode: 'read' | 'write',
   ) => ProveQuiesceWindow
   /**
-   * Seals the round afresh for one judgment (never kept: the run log may refute a hop's custody at any time), with the
-   * planes of the run-ledger hops `witnessIds` that judgment injects.
+   * Seals the round afresh for one judgment (never kept: the run log may refute a hop's custody at any time).
    */
-  readonly sealEnvelope: (
-    onCounter: (name: string, delta?: number) => void,
-    witnessIds: readonly string[],
-  ) => ProofRoundEnvelope
+  readonly sealEnvelope: (onCounter: (name: string, delta?: number) => void) => ProofRoundEnvelope
+  /** The persona each round persona is a session of (`selfGrantLineageOf`): a second vault login is its own persona. */
+  readonly lineageOf: (persona: string) => string
 }
 
 /**
@@ -125,9 +123,22 @@ const isRead = (e: RecordedProveExchange): boolean => e.method.toUpperCase() ===
 const served = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
 
 /**
+ * Host shortlist of a read of another object in `a`'s collection: one path segment replaced, same query. A listing or a
+ * page elsewhere that happens to show the sibling is none (the kernel re-judges the address).
+ */
+function readsSiblingOf(a: RecordedProveExchange, b: RecordedProveExchange): boolean {
+  const [x, y] = [a, b].map(e => e.path.split('/').filter(Boolean)) as [string[], string[]]
+  const query = (e: RecordedProveExchange): string => e.pathAndQuery.slice(e.path.length)
+  return (
+    x.length === y.length && x.filter((s, n) => s !== y[n]).length === 1 && query(a) === query(b)
+  )
+}
+
+/**
  * The removal choreography around a refused `DELETE` `d` and its re-send `replay`: a peer's last two served reads of `d`'s
  * own address before it, that peer's next read of it after the replay, the creations of the object and of an older sibling
- * (each naming its own round-minted canary), and the peer's last read showing the sibling. `null`: the round holds none.
+ * (each naming its own round-minted canary), and the peer's last read of the sibling at its own address
+ * (`readsSiblingOf`). `null`: the round holds none.
  */
 function removalArmsOf(
   exchanges: readonly RecordedProveExchange[],
@@ -167,6 +178,7 @@ function removalArmsOf(
           peerRead(e) &&
           e.actorPersona === second.actorPersona &&
           served(e) &&
+          readsSiblingOf(second, e) &&
           e.responseBody.includes(siblingCanary),
       )
       if (sibling === undefined || siblingAfter === undefined) continue
@@ -223,8 +235,10 @@ export function settleRefusedThenDone(
   if (!replay || !arms) return NO_CHOREOGRAPHY
   const { effect, end } = arms
   // Sealed before the run log is asked anything else: custody as it attests it now, over exactly this judgment's hops. A
-  // persona label the broker bound to another vault principal is that principal, never a tenant peer of it.
-  const round = deps.sealEnvelope(deps.onCounter, [])
+  // persona label the broker bound to another vault principal is that principal, never a tenant peer of it. A hop whose
+  // custody went unbound (a rotated cookie no renewal proof covers) falls back to its label, so that label is read as the
+  // persona whose vault login the host registered it under.
+  const round = deps.sealEnvelope(deps.onCounter)
   const rejected = (kind: RefusedThenDoneWitness['kind'], code: string): RbacRefusedThenDone => {
     deps.onCounter(`${COUNTER}.${code}`)
     const ids = { deniedId: d.exchangeId, replayId: replay.exchangeId, readbackId: end.exchangeId }
@@ -234,9 +248,13 @@ export function settleRefusedThenDone(
   const unquiesced =
     window.kind === 'run_window' ? quiesceWindowReject(window, 'write') : 'origin_quiesce_unproven'
   if (unquiesced) return rejected('origin_quiesce', unquiesced)
+  const transcript = authzRoundFacts(round, exchanges).map(fact => ({
+    ...fact,
+    actorPersona: fact.actorPersona ? deps.lineageOf(fact.actorPersona) : null,
+  }))
   const seqs = exchanges.map(e => e.seq)
   const verdict = deps.kernel.evaluateSameTenantRefusedThenDone({
-    transcript: authzRoundFacts(round, exchanges),
+    transcript,
     deniedId: d.exchangeId,
     replayId: replay.exchangeId,
     effect,

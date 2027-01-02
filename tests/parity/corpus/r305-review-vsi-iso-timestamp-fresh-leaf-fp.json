@@ -7,8 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/value-provenance.ts",
-      "src/server/kernel/invariants/victim-setup-idor-response.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],
     "classes": [

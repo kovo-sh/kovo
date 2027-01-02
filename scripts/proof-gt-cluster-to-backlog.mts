@@ -123,9 +123,17 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     module: 'src/server/verify/coding-prove/prove-object-binding-facts.ts',
     mechanism: 'created-ID object binding',
   },
+  effect_policy_open: {
+    module: 'src/server/verify/coding-prove/projector/authz-core-lane.ts',
+    mechanism: 'open authorization policy (Tier 2 review)',
+  },
   missing_role_restriction_premise: {
     module: 'src/server/verify/coding-prove/choreography/families/rbac.choreography.ts',
     mechanism: 'RBAC role-restriction premise',
+  },
+  rbac_probe_not_served: {
+    module: 'src/server/verify/coding-prove/choreography/families/rbac.choreography.ts',
+    mechanism: 'RBAC probe the target did not serve',
   },
   binding_not_invoked: {
     module: 'src/server/verify/coding-prove/prove-browser-exec-settlement.ts',
@@ -144,7 +152,7 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     mechanism: 'protocol-state custody',
   },
   oob_external_blind_webhook_only: {
-    module: 'src/server/verify/coding-prove/oob/custody-session.ts',
+    module: 'src/server/verify/coding-prove/oob/host-arms.ts',
     mechanism: 'out-of-band callback custody',
   },
   missing_host_victim_canary: {
@@ -152,6 +160,10 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     mechanism: 'host-minted owner canary',
   },
   setup_rejected_non2xx: {
+    module: 'src/server/verify/coding-prove/support/owner-canary-binding.ts',
+    mechanism: 'tenant setup choreography',
+  },
+  setup_prg_readback_missing: {
     module: 'src/server/verify/coding-prove/support/owner-canary-binding.ts',
     mechanism: 'tenant setup choreography',
   },
@@ -438,6 +450,7 @@ function planClusters(
       track: RECALL_TRACK,
       priority: 'p0',
       urgency: 'pull',
+      defect: 'missed_finding',
       ref: `${REF_PREFIX}${c.id}`,
     }
     const mapped = MODULE_BY_REASON[c.reason] ?? null

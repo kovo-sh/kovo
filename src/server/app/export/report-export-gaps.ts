@@ -1,12 +1,14 @@
 import { eq } from 'drizzle-orm'
 import type { ReportBody } from '../../../domain.ts'
-import { coverageGapKinds } from './coverage-gaps/coverage-gaps.ts'
-import type {
-  CoverageGapEntry,
-  CoverageGapKind,
-  CoverageGapReport,
+import {
+  countGapsByKind,
+  coverageGapKinds,
+  withUnstoredEvents,
 } from './coverage-gaps/coverage-gaps.ts'
+import type { CoverageGapEntry, CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import { brokerExchanges, coverageEntries, endpoints, events } from '../../storage/schema.ts'
+import { projectRedactedPath } from '../../core/redact/redact-path-projection.ts'
+import type { NamedSecret } from '../../redact.ts'
 import type { Store } from '../../store.ts'
 
 /**
@@ -19,6 +21,8 @@ export function filterCoverageGapsAsOfReport(
   reportCreatedAt: number,
   body: ReportBody,
   liveReport: CoverageGapReport,
+  /** The secrets `liveReport` was built with: its routes are spelled under them. */
+  secrets: readonly NamedSecret[],
 ): CoverageGapReport {
   // Filter live telemetry strictly to records present at or before `report.createdAt` / `body.scopeRevision`.
   const validEventIds = new Set(
@@ -56,7 +60,10 @@ export function filterCoverageGapsAsOfReport(
       .where(eq(endpoints.runId, runId))
       .all()
       .filter(ep => ep.createdAt <= reportCreatedAt && ep.scopeRevision <= body.scopeRevision)
-      .map(ep => `${ep.origin}\0${ep.method.toUpperCase()} ${ep.pathTemplate}`),
+      .map(
+        ep =>
+          `${ep.origin}\0${ep.method.toUpperCase()} ${projectRedactedPath(ep.pathTemplate, secrets)}`,
+      ),
   )
   const validCoverageOrigins = new Set(
     storage.db
@@ -99,16 +106,7 @@ export function filterCoverageGapsAsOfReport(
     filteredGaps.push(entry)
   }
 
-  const countsByKind: Record<CoverageGapKind, number> = {
-    auth_failed: 0,
-    waf_blocked: 0,
-    prod_readonly_skipped: 0,
-    oob_unreachable: 0,
-    uncovered_routes: 0,
-    precondition_unmet: 0,
-    host_skipped: 0,
-  }
-  for (const g of filteredGaps) countsByKind[g.kind] += 1
+  const countsByKind = countGapsByKind(filteredGaps)
   const activeParts = coverageGapKinds
     .filter(k => countsByKind[k] > 0)
     .map(k => `${countsByKind[k]} ${k}`)
@@ -123,5 +121,5 @@ export function filterCoverageGapsAsOfReport(
         ? 'No operational coverage gaps detected in recorded telemetry.'
         : `Detected ${filteredGaps.length} operational coverage gap(s): ${activeParts.join(', ')}.`,
   }
-  return snapshot
+  return withUnstoredEvents(storage, snapshot)
 }

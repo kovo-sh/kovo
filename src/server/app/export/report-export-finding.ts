@@ -1,14 +1,37 @@
-import type { Finding } from '../../../domain.ts'
+import type { Finding, SecurityPolicyDisclaimer } from '../../../domain.ts'
 import {
   findingVerificationTier,
+  owaspCategoryTitles,
   retestVerdictLabels,
   verificationTierLabels,
 } from '../../../report-summary.ts'
 import type { ReportExportContext } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
-import { inline } from './report-export-markdown.ts'
+import type { RedactionPolicy } from '../../redact.ts'
+import { codeSpan, inline } from './report-export-markdown.ts'
 
 type ReplaySpecRow = NonNullable<ReturnType<ReportExportContext['runSpecs']['get']>>
+
+/** What the finding is called: its class, else the name of its category. */
+const classNameOf = ({ id, category = '' }: Finding, ctx: ReportExportContext): string =>
+  ctx.reproductions.get(id)?.className ??
+  owaspCategoryTitles[category as keyof typeof owaspCategoryTitles] ??
+  category
+
+/** What the repository's committed policy says about the boundary, stated beside the finding without changing it. */
+function policyDisclaimerLines(
+  stated: SecurityPolicyDisclaimer | null | undefined,
+  policy: RedactionPolicy,
+): string[] {
+  if (!stated) return []
+  const at = codeSpan(`${stated.path}:${stated.startLine}-${stated.endLine}`, policy)
+  return [
+    `- **Repository policy statement** ${at} at commit ${codeSpan(stated.commitSha, policy)}: "${inline(stated.disclaimedBoundaryQuote, policy)}"`,
+    `  - **Cited lines** ${inline(stated.verbatimExcerpt, policy)}`,
+    `  - **Why it may apply** ${inline(stated.rationale, policy)}`,
+    '  - This statement is for your review only. It does not change the result above.',
+  ]
+}
 
 /** Append one finding's Markdown block (summary bullets, then the fact + replay chain timeline). */
 export function appendFindingMarkdown(
@@ -30,7 +53,7 @@ export function appendFindingMarkdown(
     `- **Severity** ${inline(finding.severity, policy)} · **Status** ${inline(finding.status, policy)}${tier ? ` · **Verification tier** ${inline(verificationTierLabels[tier], policy)}` : ''}${finding.findingKind === 'multi_step_chain' ? ' · **Type** Multi-step chain' : ''}`,
     ...(finding.category
       ? [
-          `- **Class** ${inline(finding.category, policy)}${finding.cwe ? ` · ${inline(finding.cwe, policy)}` : ''}`,
+          `- **Class** ${inline(classNameOf(finding, ctx), policy)}${finding.cwe ? ` · ${inline(finding.cwe, policy)}` : ''}`,
         ]
       : []),
     ...(finding.confidence
@@ -60,6 +83,7 @@ export function appendFindingMarkdown(
           `- **Code locations** ${finding.codeLocations.map(loc => `\`${loc.repo}/${loc.file}:${loc.startLine}${loc.endLine > loc.startLine ? `-${loc.endLine}` : ''}\``).join(', ')}`,
         ]
       : []),
+    ...policyDisclaimerLines(finding.securityPolicyDisclaimer, policy),
     ...(finding.verification ? [`- **Verification** ${inline(finding.verification, policy)}`] : []),
     ...(specRow
       ? [`- **Replay spec** \`${specRow.spec.kind}\` · SHA-256 \`${specRow.specSha256}\``]
@@ -97,7 +121,12 @@ function appendChainTimeline(
     )
   }
   if (specRow) {
-    if (specRow.spec.kind === 'http_chain') {
+    // A proof's spec names one request twice; the steps read from the evidence are the whole way.
+    const found = ctx.reproductions.get(finding.id)?.reproduction
+    if (specRow.spec.kind === 'http_chain' && found?.kind === 'steps') {
+      for (const { text, look } of found.steps)
+        lines.push(`${stepNum++}. ${inline(`${text} ${look}`, policy)}`)
+    } else if (specRow.spec.kind === 'http_chain') {
       for (const step of specRow.spec.steps) {
         lines.push(
           `${stepNum++}. **[Replay · ${inline(step.role, policy)}]** \`${step.request.method}\` ${inline(step.request.origin + step.request.pathAndQuery, policy)} — ${inline(step.description, policy)}`,

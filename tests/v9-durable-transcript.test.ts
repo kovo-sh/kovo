@@ -19,17 +19,14 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { buildArenaCellTelemetry, createArenaTranscriptSink } from '../scripts/lib/arena-cell-runtime.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { Store } from '../src/server/store.ts'
-import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { SwarmLlmPort, SwarmLlmRequest, SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { EngineHttpRequest, EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { createV9DurableTranscriptWriter, type Option7TurnRecord } from '../src/server/engine/live-transcript-writer.ts'
 import { extractActionsFromContent } from '../src/server/engine/live-turn-driver.ts'
 import { attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
@@ -48,9 +45,11 @@ import { computeSubjectImpactRank } from '../src/server/core/dedup/root-violatio
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { attestedPersonas, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
 
 const ORIGIN = 'http://127.0.0.1:49997'
 const BEARER = 'Bearer secret-123'
@@ -66,8 +65,8 @@ function readAllSessionBytes(dir: string): string {
 
 /** A single-persona tenancy round: no peer-tenant probe exists, so the kernel must refuse it (never a finding). */
 const PROVE_SCRIPT = [
-  "kovo.bind({ control: await kovo.http('alice', { url: '/api/orders' }) })",
-  "await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/orders' }) })",
+  "await kovo.control(() => kovo.user('alice').fetch('/api/orders'))",
+  "await kovo.probe(() => kovo.user('alice').fetch('/api/orders'))",
 ].join('\n')
 
 /** Scripted per-conversation model: each worker's step = assistant turns already in its own message history. */
@@ -96,7 +95,7 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
         return reply(
           `Sending the control request for /api/orders as alice (header was ${BEARER}).`,
           'kovo-run',
-          `await kovo.http('alice', { url: '/api/orders', headers: { 'X-Trace': '${NAMED_SECRET}' } })\n`,
+          `await kovo.user('alice').fetch('/api/orders', { headers: { 'X-Trace': '${NAMED_SECRET}' } })\n`,
           `Baseline the order listing as the control before any variant (trace ${NAMED_SECRET}).`,
         )
       }
@@ -119,104 +118,96 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
   }
 }
 
-test('1+2: coding swarm turns persist to the worker session sqlite and round-trip through readWorkerSession', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-transcript-'))
+test('1+2: coding swarm turns persist to the worker session sqlite and round-trip through readWorkerSession', async t => {
   // One slot: the Universal Root Agent alone (`max_children === 0`); it ends only via finish_scan.
-  const env = { KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined, KOVO_WORKER_CONCURRENCY: '1' }
+  const env = { KOVO_MAX_DURATION_MS: undefined, KOVO_WORKER_CONCURRENCY: '1' }
+  // The app answers every read with the session it was asked with.
+  const { origin } = await listenDisposable(t, (req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ orders: [], path: req.url, session: NAMED_SECRET }))
+  })
   await withEnv(env, async () => {
-    const storage = new Store(dataDir)
-    try {
-      const setup = await setupApprovedRun(storage, { environment: 'local-lab', seeds: [ORIGIN], tier: 2, budgetUsd: 2, budgetRequests: 50 })
-      const run = storage.run(setup.runId)
-      const assignment = storage.makeWorker(run, 'investigation', run.candidates[0], 'Option 7 v9 Engine', 'coding swarm durable transcript round-trip')
-
-      const llm = scriptedSwarmLlm()
-      // The production engine over the production bridge; only the model port is injected (the hosted LLM binding).
-      const engine: KovoEngine = {
-        id: codingSwarmEngine.id,
-        run: (rt, cfg) => codingSwarmEngine.run({ ...rt, llm } as KovoScanRuntime, cfg),
-      }
-      const observed: Option7TurnRecord[] = []
-      let completed: { swarm: { turnsUsed: number; durableTranscriptTurns: number; transcriptInvariantOk: boolean } } | undefined
-      let seq = 0
-      const seam = createTestExecutionSeam({
-        hostRuntime: liveHostRuntime,
-        storage,
-        v9Transport: async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({
-          status: 200, exchangeId: `ex_${++seq}`, headers: { 'content-type': 'application/json' },
-          bodyText: `{"orders":[],"path":"${req.path}","session":"${NAMED_SECRET}"}`,
-          // A persona hop carries the broker's credential attestation (live egress forwards it).
-          ...(req.principalId ? { credentialFingerprint: testCredentialFingerprint(req.principalId) } : {}),
-        }),
-        routes: [{
-          routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [],
-          isMutation: false, isAuthInfra: false, authoritative: true, provenance: 'captured',
-        }],
-        principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
-        swarmRuntime: {
-          persistSwarmLead: () => {}, // no durable run board in this harness
-          factLog: new HostFactLog(),
-        },
-        transcript: { directory: storage.directory, sessionId: assignment.sessionId, secrets: [{ value: NAMED_SECRET, placeholder: '[redacted]' }] },
-        onTurn: (record: Option7TurnRecord) => { observed.push(record) },
-        onComplete: result => { completed = result },
-      })
-      const ok = await runCodingSwarmOnSeam(seam, { id: setup.runId }, engine)
-      const failed = runEvents(storage, setup.runId).find(e => e.kind === 'v9.option7.failed')
-      assert.equal(ok, true, `engine run should complete (${failed?.message ?? 'no failure event'})`)
-      assert.ok(llm.calls() >= 3, `the scripted model must drive >= 3 turns, got ${llm.calls()}`)
-
-      // onTurn fired live on every committed assistant turn with exact, strictly increasing turnsExecuted (1, 2, ...).
-      assert.ok(observed.length >= 3, `expected >= 3 onTurn records, got ${observed.length}`)
-      assert.deepEqual(observed.map(r => r.turnsExecuted), observed.map((_, i) => i + 1))
-      assert.equal(observed[0]!.entries[0]?.tool, 'bash')
-
-      // turnsUsed > 0 => durableTranscriptTurns > 0, reported on the completion contract.
-      assert.ok(completed, 'seam.onComplete must receive the projected run result')
-      assert.ok(completed.swarm.turnsUsed > 0)
-      assert.ok(completed.swarm.durableTranscriptTurns > 0, 'durable transcript turns must be recorded')
-      assert.equal(completed.swarm.transcriptInvariantOk, true)
-      assert.ok(!runEvents(storage, setup.runId).some(e => e.message.includes('no durable transcript was recorded')))
-
-      // Credentials never reach disk (raw bytes of db + WAL).
-      const sessionsDir = join(dataDir, 'agent-sessions')
-      assert.ok(existsSync(join(sessionsDir, `${assignment.sessionId}.sqlite`)))
-      const onDisk = readAllSessionBytes(sessionsDir)
-      assert.ok(!onDisk.includes('secret-123'), 'bearer token must be redacted before hitting disk')
-      assert.ok(!onDisk.includes(NAMED_SECRET), 'named run secret must be redacted before hitting disk')
-
-      const session = readWorkerSession(storage, setup.runId, assignment.id)
-      assert.equal(session.sessionId, assignment.sessionId)
-      assert.ok(session.turns.length >= 3, `expected durable turns, got ${session.turns.length}`)
-      const send = session.turns.find(t => /Sending the control request for \/api\/orders/.test(t.text ?? ''))
-      assert.ok(send, 'assistant prose of the control turn persisted')
-      // Provider reasoning rides the durable turn record (host-private; redacted like prose).
-      assert.match(send.thinking ?? '', /Baseline the order listing as the control/, 'thinking persisted')
-      assert.ok(!(send.thinking ?? '').includes(NAMED_SECRET), 'named secrets are redacted from persisted thinking')
-      assert.ok(!llm.requests.some(r => JSON.stringify(r.messages).includes('Baseline the order listing')),
-        'reasoning never re-enters the model-visible history (frozen KV prefix)')
-      assert.equal(send.tools.length, 1)
-      assert.equal(send.tools[0]!.name, 'bash')
-      assert.ok(send.tools[0]!.argsPreview.startsWith('$ kovo-run (1-line script)'),
-        `tool-result rows carry their originating call's arguments (got ${send.tools[0]!.argsPreview.slice(0, 60)})`)
-      assert.notEqual(send.tools[0]!.status, 'pending', 'tool result must attach to its assistant turn')
-      assert.equal(send.tools[0]!.status, 'ok', 'an explore kovo-run never renders as a finding')
-      assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-run explore result round-trips')
-      assert.ok(!(send.tools[0]!.resultPreview ?? '').includes(NAMED_SECRET))
-      const prove = session.turns.find(t => /asking the kernel to verify/.test(t.text ?? ''))
-      assert.ok(prove, 'assistant prose of the prove turn persisted')
-      assert.equal(prove.tools[0]?.name, 'bash')
-      const proveHead = "$ kovo-run --prove tenancy_canary --hypothesis \"cross-tenant order read\" <<'EOF' (2-line script)"
-      assert.ok(prove.tools[0]!.argsPreview.startsWith(proveHead),
-        `heredoc prove rows summarize the script (got ${prove.tools[0]!.argsPreview.slice(0, 100)})`)
-      assert.match(prove.tools[0]!.resultPreview ?? '', /^exit=1\b/, 'a kernel-refused kovo-run --prove exits 1')
-      assert.equal(prove.tools[0]!.status, 'error', 'a kernel-rejected prove never renders as a finding')
-      const finishing = session.turns.find(t => t.text === 'Nothing further on this area.')
-      assert.equal(finishing?.tools[0]?.name, 'finish_scan', 'finishing turn persisted')
-    } finally {
-      try { storage.close() } catch { /* ignore */ }
-      rmSync(dataDir, { recursive: true, force: true })
+    const scan = realScanSeam(t, {
+      ...{ origins: [origin], capabilityTier: 2, budgetUsd: 2 },
+      personas: [{ handle: 'alice', tenantRef: 't1', authKind: 'bearer', secret: NAMED_SECRET }],
+    })
+    const { store: storage } = scan.stored
+    const [runId, { assignment }] = [scan.run.id, scan.session]
+    const llm = scriptedSwarmLlm()
+    // The production engine over the production bridge; only the model port is injected (the hosted LLM binding).
+    const engine: KovoEngine = {
+      id: codingSwarmEngine.id,
+      run: (rt, cfg) => {
+        const withModel = { ...rt, llm }
+        return codingSwarmEngine.run(withModel, cfg)
+      },
     }
+    const observed: Option7TurnRecord[] = []
+    const completions: Parameters<NonNullable<typeof scan.seam.onComplete>>[0][] = []
+    const seam: typeof scan.seam = {
+      ...scan.seam,
+      onTurn: record => {
+        observed.push(record)
+        scan.seam.onTurn?.(record)
+      },
+      onComplete: result => {
+        completions.push(result)
+        scan.seam.onComplete?.(result)
+      },
+    }
+    const ok = await runCodingSwarmOnSeam(seam, scan.run, engine)
+    const failed = runEvents(storage, runId).find(e => e.kind === 'v9.option7.failed')
+    assert.equal(ok, true, `engine run should complete (${failed?.message ?? 'no failure event'})`)
+    assert.ok(llm.calls() >= 3, `the scripted model must drive >= 3 turns, got ${llm.calls()}`)
+
+    // onTurn fired live on every committed assistant turn with exact, strictly increasing turnsExecuted (1, 2, ...).
+    assert.ok(observed.length >= 3, `expected >= 3 onTurn records, got ${observed.length}`)
+    assert.deepEqual(observed.map(r => r.turnsExecuted), observed.map((_, i) => i + 1))
+    assert.equal(observed[0]!.entries[0]?.tool, 'bash')
+
+    // turnsUsed > 0 => durableTranscriptTurns > 0, reported on the completion contract.
+    const [completed] = completions
+    assert.ok(completed, 'seam.onComplete must receive the projected run result')
+    assert.ok(completed.swarm.turnsUsed > 0)
+    assert.ok(completed.swarm.durableTranscriptTurns > 0, 'durable transcript turns must be recorded')
+    assert.equal(completed.swarm.transcriptInvariantOk, true)
+    assert.ok(!runEvents(storage, runId).some(e => e.message.includes('no durable transcript was recorded')))
+
+    // Credentials never reach disk (raw bytes of db + WAL).
+    const sessionsDir = join(storage.directory, 'agent-sessions')
+    assert.ok(existsSync(join(sessionsDir, `${assignment.sessionId}.sqlite`)))
+    const onDisk = readAllSessionBytes(sessionsDir)
+    assert.ok(!onDisk.includes('secret-123'), 'bearer token must be redacted before hitting disk')
+    assert.ok(!onDisk.includes(NAMED_SECRET), 'named run secret must be redacted before hitting disk')
+
+    const session = readWorkerSession(storage, runId, assignment.id)
+    assert.equal(session.sessionId, assignment.sessionId)
+    assert.ok(session.turns.length >= 3, `expected durable turns, got ${session.turns.length}`)
+    const send = session.turns.find(t => /Sending the control request for \/api\/orders/.test(t.text ?? ''))
+    assert.ok(send, 'assistant prose of the control turn persisted')
+    // Provider reasoning rides the durable turn record (host-private; redacted like prose).
+    assert.match(send.thinking ?? '', /Baseline the order listing as the control/, 'thinking persisted')
+    assert.ok(!(send.thinking ?? '').includes(NAMED_SECRET), 'named secrets are redacted from persisted thinking')
+    assert.ok(!llm.requests.some(r => JSON.stringify(r.messages).includes('Baseline the order listing')),
+      'reasoning never re-enters the model-visible history (frozen KV prefix)')
+    assert.equal(send.tools.length, 1)
+    assert.equal(send.tools[0]!.name, 'bash')
+    assert.ok(send.tools[0]!.argsPreview.startsWith('$ kovo-run (1-line script)'),
+      `tool-result rows carry their originating call's arguments (got ${send.tools[0]!.argsPreview.slice(0, 60)})`)
+    assert.notEqual(send.tools[0]!.status, 'pending', 'tool result must attach to its assistant turn')
+    assert.equal(send.tools[0]!.status, 'ok', 'an explore kovo-run never renders as a finding')
+    assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-run explore result round-trips')
+    assert.ok(!(send.tools[0]!.resultPreview ?? '').includes(NAMED_SECRET))
+    const prove = session.turns.find(t => /asking the kernel to verify/.test(t.text ?? ''))
+    assert.ok(prove, 'assistant prose of the prove turn persisted')
+    assert.equal(prove.tools[0]?.name, 'bash')
+    const proveHead = "$ kovo-run --prove tenancy_canary --hypothesis \"cross-tenant order read\" <<'EOF' (2-line script)"
+    assert.ok(prove.tools[0]!.argsPreview.startsWith(proveHead),
+      `heredoc prove rows summarize the script (got ${prove.tools[0]!.argsPreview.slice(0, 100)})`)
+    assert.match(prove.tools[0]!.resultPreview ?? '', /^exit=1\b/, 'a kernel-refused kovo-run --prove exits 1')
+    assert.equal(prove.tools[0]!.status, 'error', 'a kernel-rejected prove never renders as a finding')
+    const finishing = session.turns.find(t => t.text === 'Nothing further on this area.')
+    assert.equal(finishing?.tools[0]?.name, 'finish_scan', 'finishing turn persisted')
   })
 })
 
@@ -519,7 +510,7 @@ test('redaction: explore archives scrub every cookie pair, not only the first Co
       'set-cookie': `lang=en; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/, s2=${second}; HttpOnly\nauth=${third}; Path=/`,
     },
     responseBody: `${second} ${third} ${PCT_DECODED}`,
-  }, text => text)
+  }, { kind: 'canonical' }, text => text)
   for (const leaked of [second, third, PCT_DECODED]) assert.ok(!summary.preview.includes(leaked), `${leaked} scrubbed: ${summary.preview}`)
 })
 
@@ -537,7 +528,8 @@ test('redaction: onTurn receives the same sanitized turn record the durable writ
     durability,
     close: async () => {},
   }
-  const st = createTestSeamBridgeState('run-t', createTestExecutionSeam(seam))
+  const { store } = realRunStore(after, { runs: ['run-t'] })
+  const st = createTestSeamBridgeState('run-t', createTestExecutionSeam({ storage: store, ...seam }))
   const binding = createSeamTranscript(st, writer, UNRECORDED_LOOP)
   binding.port.recordTurn({ sessionId: 'w1', turnIndex: 1, role: 'assistant', content: `using ${NAMED_SECRET}`, metadata: {
     thinking: `trace ${NAMED_SECRET}`,

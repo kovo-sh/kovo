@@ -15,8 +15,6 @@ import {
   responseLeaves,
   type ResponseLeaves,
 } from '../src/server/kernel/support/response-leaves.ts'
-import { markerReadbackFieldOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const CANARY = 'kovo_tc_7f3a9c21d4e8b06f5a1c2e3d4b5a6978'
 
@@ -161,41 +159,6 @@ test('@kernel pgt2-k3 (a) /ToUnicode glyph-ID TJ run projects the exact cross-te
   assert.equal(r.get('!pdf/~stream[0]/~glyph[0]'), 'kovo_tc_')
   assert.equal(r.get('!pdf/~stream[0]/~glyph[1]'), CANARY.slice(8))
   assert.equal(r.get('!pdf/~stream[0]/~glyph[2]'), undefined, 'Q restores the font-less state')
-})
-
-const read = (id: string, bytes: Buffer, truncated = false): RecordedProveExchange =>
-  ({
-    exchangeId: id,
-    seq: 1,
-    origin: 'http://127.0.0.1:4312',
-    method: 'GET',
-    path: '/api/tenants/t-b/invoices/7.pdf',
-    pathAndQuery: '/api/tenants/t-b/invoices/7.pdf',
-    query: {},
-    rawRequestUrl: '/api/tenants/t-b/invoices/7.pdf',
-    rawRequestHeaders: {},
-    rawRequestBody: undefined,
-    requestHeaders: {},
-    requestBody: undefined,
-    requestJson: undefined,
-    status: 200,
-    responseHeaders: { 'content-type': 'application/pdf' },
-    responseBody: bytes.toString('latin1'),
-    responseJson: undefined,
-    binaryCustody: { bodyBase64: bytes.toString('base64'), truncated },
-    actorPersona: 'alice',
-    actorTenant: 'tenant-a',
-    actorRole: 'member',
-    credentialFingerprint: 'fp-alice',
-    usedHandles: [],
-  }) as RecordedProveExchange
-
-test('@kernel pgt2-k3 (a) host binary custody: the marker readback selects the glyph leaf; a cut prefix selects none', () => {
-  const before = read('b', doc({ content: `BT /F1.0 12 Tf <${glyphHex('cafe')}> Tj ET` })),
-    after = read('a', doc())
-  assert.equal(markerReadbackFieldOf(after, before, CANARY), '!pdf/~stream[0]/~glyph[0]')
-  assert.equal(markerReadbackFieldOf(after, after, CANARY), null)
-  assert.equal(markerReadbackFieldOf(read('c', doc(), true), before, CANARY), null)
 })
 
 test('@kernel pgt2-k3 (b) truncated / tampered glyph PDFs fail closed with no canary leaf', () => {

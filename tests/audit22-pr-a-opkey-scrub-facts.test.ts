@@ -32,6 +32,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { liveRoutes } from './helpers/route-coverage.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TC = 'kovo_tc_0123456789abcdef0123456789abcdef'
 const RB = 'kovo_rb_fedcba9876543210fedcba9876543210'
@@ -80,8 +81,8 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const out = await host.runProofScript({
       oracle: ORACLE,
       script: [
-        `kovo.bind({ probe: await kovo.http('bob', 'GET /api/notes/${TC}/items/7') })`,
-        `await kovo.http('alice', 'GET /api/other')`,
+        `await kovo.probe(() => kovo.user('bob').fetch('/api/notes/${TC}/items/7'))`,
+        `await kovo.user('alice').fetch('/api/other')`,
       ].join('\n'),
     })
     assert.equal(out.confirmed, false)
@@ -102,8 +103,9 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
     // An explicit `--op` never re-keys the operation the host attests.
+    const named = { oracle: ORACLE, opId: 'PATCH /api/x' }
     assert.equal(
-      dispositionKeyOf(proveDispositionOf({ oracle: ORACLE, opId: 'PATCH /api/x' }, out)),
+      dispositionKeyOf(proveDispositionOf(named, out)),
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
   })
@@ -112,9 +114,9 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const { host } = await loopbackHost(t, 403)
     const out = await host.runProofScript({
       oracle: ORACLE,
-      script: `kovo.bind({ probe: await kovo.http('bob', 'POST /graphql', {
-        json: { operationName: 'Me', query: 'query Me { me { id } }' },
-      }) })`,
+      script: `await kovo.probe(() =>
+        kovo.user('bob').fetch('/graphql', { method: 'POST', json: { operationName: 'Me', query: 'query Me { me { id } }' },
+      }))`,
     })
     assert.equal(out.decisive?.probe?.protocolOp, 'gql:query:me', JSON.stringify(out))
     assert.equal(
@@ -127,7 +129,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const { host } = await loopbackHost(t, 403)
     const out = await host.runProofScript({
       oracle: ORACLE,
-      script: `await kovo.http('bob', 'GET /api/other')`,
+      script: `await kovo.user('bob').fetch('/api/other')`,
     })
     assert.equal(out.decisive?.probe?.probeAnchor, 'none')
     assert.equal(dispositionKeyOf(proveDispositionOf({ oracle: ORACLE }, out)), null)
@@ -169,7 +171,7 @@ describe('(b) explore paths carry no canary and no handle', () => {
       const out = await host.runExploreScript({
         script: [
           `const c = kovo.mint('victimCanary')`,
-          `await kovo.http('${actor}', 'GET /api/rows/' + c + '/tags/${RB}?q=${TC}')`,
+          `await kovo.user('${actor}').fetch('/api/rows/' + c + '/tags/${RB}?q=${TC}')`,
         ].join('\n'),
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -200,28 +202,37 @@ describe('(b) explore paths carry no canary and no handle', () => {
 
 describe('(c) uncollected_reports footer fact', () => {
   const facts = (uncollectedReports: number): RootFooterFacts => ({
-    budgetUsd: 10,
+    money: moneyLeft(10, 0),
     spendUsd: 0,
     secondsLeft: null,
     activeChildren: 0,
-    activeModes: { finder: 0, prover: 0 },
-    queuedFinders: 0,
-    queuedProvers: 0,
+    activeAuditors: 0,
     openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+    servedLeads: [],
     maxChildren: 2,
+    labCopy: { kind: 'idle' },
     idleSlots: 2,
     uncollectedReports,
     provesRun: { authz: 0, nonAuthz: 0 },
     confirmed: { authz: 0, nonAuthz: 0 },
+    confirmedFootholds: null,
+    policySealedFootholds: null,
     transportErrorUnresolved: 0,
-    rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+    rejectSplit: {
+      policySealed: 0,
+      notApplicable: 0,
+      noRound: 0,
+      hostUnarmed: 0,
+      kernelOpen: 0,
+      transient: 0,
+    },
     forbidden: { forbidden: 0, sends: 0 },
     personaExchanges: [],
     authenticatedSends: [],
     surfaceCollapse: '',
     boardLeads: 0,
     refusedWrites: 0,
-    anchoredDirs: { anchored: 0, total: 0 },
+    anchoredDirs: { anchored: 0, total: 0, unvisited: [] },
     surface: EMPTY_TALLY,
     routeCoverageFile: null,
   })

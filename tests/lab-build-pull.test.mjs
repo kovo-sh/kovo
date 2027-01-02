@@ -11,10 +11,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { blockedLine, savedDigest, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import {
+  blockedLine,
+  buildGateConfig,
+  savedDigest,
+  withEgressFakes,
+} from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const load = file => import(pathToFileURL(join(CLI, 'src', file)).href)
+const { FILES_HERE } = await load('lab-client-files.mjs')
 const linux = await load('runtime/linux.mjs')
 const egress = await load('lab-egress.mjs')
 const lab = await load('lab-boot.mjs')
@@ -48,6 +54,9 @@ test("linux runtime: Kovo's own docker CLI runs every command (plain docker, bui
           throw Object.assign(new Error('absent'), { code: 'ENOENT' })
       },
       readFile: async () => {
+        throw Object.assign(new Error('absent'), { code: 'ENOENT' })
+      },
+      readdir: async () => {
         throw Object.assign(new Error('absent'), { code: 'ENOENT' })
       },
     },
@@ -125,6 +134,7 @@ const startBuild = engine =>
     fakedHosts: [],
     net: { subnet: '10.9.9.0/24', ipRange: '10.9.9.0/25', gateway: '10.9.9.1', gate: '10.9.9.254' },
     deadline: 0,
+    files: FILES_HERE,
   })
 
 test('lab build: a client without buildx is told so with the Docker lines that say it, never only "Run docker --help"', async () => {
@@ -240,7 +250,7 @@ const boot = (f, engine) =>
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,
@@ -282,6 +292,7 @@ const MULTI_STAGE = [
   'COPY --from=0 /src /src',
   'FROM scratch AS empty',
   'FROM library/ubuntu:latest',
+  'COPY --from=2 /app /app',
   '',
 ].join('\n')
 
@@ -446,13 +457,9 @@ test('boot: a base image the engine cannot pull fails the build with the pull ou
 
 test('build gate: registry hosts that only served base images are gone; package registries and Docker Hub (syntax frontends) stay', async t => {
   const f = fixture(t, { dockerfile: 'FROM node:22\n' })
-  const gateCalls = []
-  assert.equal(
-    (await boot(f, withEgressFakes(engineFor(f).engine, { calls: gateCalls }))).kind,
-    'ready',
-  )
-  const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
-  const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  const buildGates = []
+  assert.equal((await boot(f, withEgressFakes(engineFor(f).engine, { buildGates }))).kind, 'ready')
+  const config = buildGateConfig(buildGates[0])
   for (const gone of ['ghcr.io', 'pkg-containers.githubusercontent.com'])
     assert.ok(!config.allow.includes(gone), `build no longer allows ${gone}`)
   for (const kept of [
@@ -475,11 +482,10 @@ test('boot: .kovo/lab.json buildHosts are allowed while images build and never a
     manifest: { buildHosts: ['Downloads.Example.com'] },
   })
   const { engine, calls } = engineFor(f)
-  const gateCalls = []
-  const result = await boot(f, withEgressFakes(engine, { calls: gateCalls }))
+  const buildGates = []
+  const result = await boot(f, withEgressFakes(engine, { buildGates }))
   assert.equal(result.kind, 'ready', JSON.stringify(result))
-  const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
-  const buildConfig = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  const buildConfig = buildGateConfig(buildGates[0])
   assert.ok(buildConfig.allow.includes('downloads.example.com'))
   assert.ok(buildConfig.resolve.includes('downloads.example.com'))
   const up = calls.find(c => c.args.includes('up'))

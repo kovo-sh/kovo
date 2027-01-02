@@ -1,6 +1,6 @@
 /**
  * Carry the original brief's `## Deliverable Check` section into a machine-generated follow-up brief for the SAME
- * stream (an auto-repair re-dispatch, kovo-dispatch-dag.mjs `repairMergeFailedRow`).
+ * stream (an auto-repair re-dispatch, kovo-dispatch-dag-repair.mts `repairMergeFailedRow`).
  *
  * The worker self-check and the host's pre-enqueue check evaluate the Deliverable Check of the brief the worker ran
  * with. A repair brief built from scratch dropped it, so a cutover-shaped stream (`*-cutover*`, `*-delete-*`,

@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { formatCliHelp, parseCliArgs } from '../scripts/lib/cli-args.ts'
 import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   FOCUS_ENDPOINTS_INTAKE_EVENT,
   readFocusEndpointsIntake,
@@ -39,6 +38,8 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:9'
@@ -122,7 +123,6 @@ test('intake: a focused run is stamped scoredBenchmarkEligible=false; unfocused 
 
 const FACTS: RootBriefFacts = {
   target: `${ORIGIN}/`,
-  targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
   maxChildren: 2,
   wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
 }
@@ -196,7 +196,6 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: {
@@ -212,12 +211,13 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
       roleDenialCount: () => 0,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

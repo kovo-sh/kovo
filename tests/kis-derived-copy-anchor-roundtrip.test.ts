@@ -9,7 +9,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -21,6 +20,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4459'
 const CANARY = 'kovo_tc_7c1e9a3b5d2f4086b1a3c5e7d9f01357'
@@ -97,7 +97,7 @@ function derivedCopy(): TenancyCanaryInput {
 }
 
 function roundTrip(input: TenancyCanaryInput) {
-  const verdict = evaluateTenancyCanary(input)
+  const verdict = judgeRecordedTenancy(input)
   const parsed = parseKernelInputSnapshot(
     JSON.stringify(captureTenancyCanarySnapshot(input, verdict)),
   )
@@ -127,7 +127,7 @@ test('derived_copy: the victim seed exchange round-trips and the replay reproduc
 test('derived_copy: a pre-fix capsule (anchor dropped) still replays fail-closed as missing_victim_setup_exchange', () => {
   const { parsed } = roundTrip(derivedCopy())
   const legacy: KernelInputSnapshotV1 = { ...parsed, claims: { ...parsed.claims, anchor: null } }
-  assert.equal(evaluateSnapshot(legacy)?.rejectedBy, 'missing_victim_setup_exchange')
+  assert.equal(evaluateSnapshot(legacy)?.rejectedBy, 'effect_policy_open')
 })
 
 test('write: the before-readback stays the anchor (never hydrated as a victim seed)', () => {

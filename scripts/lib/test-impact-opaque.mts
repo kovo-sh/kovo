@@ -138,7 +138,7 @@ export function directObserverTests(scope: ReachScope, file: string): string[] {
  * How a reviewed non-literal `import(expr)` site loads modules:
  * `bare` loads npm packages by name only; `callers` loads a repo path its callers pass as a literal (already an edge
  * at each call site); `scope` loads code files under `dirs` whose repo path matches `files`; `modules` loads a bundle
- * compiled from `entries`, so the entries' own import closure is the dependency set; `registry` loads the scripts the
+ * compiled from the `entries` of `dir`, so the entries' own import closure is the dependency set; `registry` loads the scripts the
  * `static_check` sites of the shell files directly in `dirs` matching `files` name (`registryScripts`).
  */
 export type DynamicImportResolution =
@@ -149,7 +149,13 @@ export type DynamicImportResolution =
       readonly files: RegExp
       readonly reason: string
     }
-  | { readonly kind: 'modules'; readonly entries: readonly string[]; readonly reason: string }
+  | {
+      readonly kind: 'modules'
+      readonly dir: string
+      /** Modules of `dir`, without extension: a setting of the graph, never a repo path this module depends on. */
+      readonly entries: readonly string[]
+      readonly reason: string
+    }
   | {
       readonly kind: 'registry'
       readonly dirs: readonly string[]
@@ -158,15 +164,19 @@ export type DynamicImportResolution =
     }
 
 const ANY_FILE = /(?:)/
+/** A service file of the lab's fake vendors: directly in the folder, never below it. */
+const VENDOR_SERVICE = /^packages\/cli\/assets\/emulate-compat\/services\/[^/]+\.mjs$/
 
 /**
  * Reviewed non-literal `import(expr)` sites. Anything not listed stays OPAQUE (fail-closed): a non-test
- * opaque file makes every test that reaches it (by import OR path edge) always-run. Stale entries (file
- * gone or no longer dynamic) and `callers` loaders invoked with a non-literal are caught by
- * `tests/test-impact-graph-real-repo-shared-graph.test.ts`; a missing `scope` dir or `modules` entry fails the graph
- * closed at runtime.
+ * opaque file makes every test that reaches it (by import OR path edge) always-run. A key names a loader, it is no
+ * dependency of this module: the table stays private and is only looked up by key, which `nameOnlyLiterals` proves, so a
+ * listed loader never reaches the suites importing the selector. Stale entries (file gone or no longer dynamic) are
+ * caught by `tests/test-impact-opaque.test.ts` (always on: it lists `tests/`); a missing `scope` dir or `modules` entry
+ * fails the graph closed at runtime.
+ * Opaque on purpose: `flash-dx-eval-spec.mts` imports the file `--spec` names and the grader that file names, so any file.
  */
-export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolution>> = {
+const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolution>> = {
   'src/server/boundary/browser/launch.ts': {
     kind: 'bare',
     reason: 'loadPlaywrightChromium imports playwright-core / @playwright/test by name',
@@ -212,11 +222,52 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     reason:
       'discoverDecisionPoints imports every decision-point module of the dir the one committed spec names',
   },
+  'tests/fixtures/micro-exercises/registry.ts': {
+    kind: 'scope',
+    dirs: ['tests/fixtures/micro-exercises'],
+    files: /\/ex\d+-[^/]+\.ts$/,
+    reason: 'discoverExercises imports every ex<N>-*.ts exercise of the one fixture dir',
+  },
   'scripts/serve.ts': {
     kind: 'modules',
-    entries: ['src/server.ts', 'src/router.tsx'],
+    dir: 'src',
+    entries: ['server', 'router'],
     reason:
       'imports the build/server bundle vite ssr compiles from the start server entry + router (route tree)',
+  },
+  // `dirs` is a bare top-level name and `files` narrows it: a folder path here would make this module an observer of the
+  // folder, so that a change in it picks every suite of the selector.
+  'packages/cli/src/lab-vendor-catalog.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: VENDOR_SERVICE,
+    reason: 'loadVendorServices imports every .mjs file directly in the services folder',
+  },
+  'packages/cli/assets/emulate-compat/https-front.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: VENDOR_SERVICE,
+    reason: 'serviceHosts imports ./services/<name>.mjs of each running service',
+  },
+  'packages/cli/assets/emulate-compat/layer.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: VENDOR_SERVICE,
+    reason: 'serviceModule imports ./services/<name>.mjs; SERVICE_NAME refuses a name with a slash',
+  },
+  'packages/cli/assets/emulate-compat/keep/emulate-state.mjs': {
+    kind: 'scope',
+    dirs: ['tests'],
+    files: /^tests\/fixtures\/(?:.*\/)?chunk-[^/]*\.js$/,
+    reason:
+      'imports chunk-*.js beside the entry of the Emulate it runs in: the npm package, or a stand-in among the fixtures',
+  },
+  'packages/cli/src/self-install.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: /^packages\/cli\/src\/install-layout\.mjs$/,
+    reason:
+      'keptLauncher imports src/install-layout.mjs of the Kovo in ~/.kovo/cli: a release, or a copy of packages/cli',
   },
   // Directory keys (trailing `/`) cover every file below them: self-contained benchmark trees whose apps,
   // sites, solvers, module registries, and materialized copies only load modules inside the same tree.
@@ -245,11 +296,11 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
 /** Exact-file entry, else the longest directory-prefix (`dir/`) entry covering `file`. */
 export function dynamicImportResolution(file: string): DynamicImportResolution | undefined {
   if (Object.hasOwn(DYNAMIC_IMPORT_RESOLUTIONS, file)) return DYNAMIC_IMPORT_RESOLUTIONS[file]
-  let best: string | undefined
-  for (const key of Object.keys(DYNAMIC_IMPORT_RESOLUTIONS)) {
-    if (key.endsWith('/') && file.startsWith(key) && (!best || key.length > best.length)) best = key
+  for (let i = file.lastIndexOf('/'); i > 0; i = file.lastIndexOf('/', i - 1)) {
+    const dir = file.slice(0, i + 1)
+    if (Object.hasOwn(DYNAMIC_IMPORT_RESOLUTIONS, dir)) return DYNAMIC_IMPORT_RESOLUTIONS[dir]
   }
-  return best ? DYNAMIC_IMPORT_RESOLUTIONS[best] : undefined
+  return undefined
 }
 
 /**

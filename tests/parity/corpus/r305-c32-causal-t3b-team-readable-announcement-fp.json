@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 rejecting FP (FP-T3-B, intra_tenant_rbac_bfla): Tier 3B owner_exclusive_canary_read where an owner-created announcement is team-readable, so the member primary read S_read(E) is 200 (never 403) and a feed side door also shows the canary. Must fail closed with causal_gate_denial_not_authz. c32Pins also include the confirming owner-only note clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

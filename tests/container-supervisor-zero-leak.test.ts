@@ -20,11 +20,12 @@ import { buildLabImageBuildArgs } from '../src/server/runtime/lab/oss-onboarder.
 import {
   ContainerSupervisor,
   labRunRecordPath,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { Store } from '../src/server/store.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { On } from '../src/server/runtime/lab/lab-machine.ts'
+import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const OWNER_NS = 'pid:[4026531836]'
 const CRASHED_PID = 4_001
@@ -182,7 +183,6 @@ function storeWithRun(t: TestContext): { store: Store; runId: string } {
   const project = store.createProject({
     requestId: randomUUID(),
     name: `zero-leak ${randomUUID().slice(0, 6)}`,
-    environment: 'public',
     seeds: ['https://lab.zero-leak.example'],
   })
   const run = store.createRun(
@@ -216,7 +216,7 @@ function supervisedState(input: {
   volumes: string[]
   builtImages: string[]
   proxyContainerName: string
-}): SupervisedTargetState {
+}): PlainStack {
   // Never-bound forwarder stand-in: teardown only closes it.
   const forwarder = new EventEmitter() as unknown as Server
   Object.assign(forwarder, { close: (cb: () => void) => cb() })
@@ -276,7 +276,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const stateDir = stateDirFor(t)
     const { store, runId } = storeWithRun(t)
 
-    supervisor(daemon, stateDir, CRASHED_PID).markBooting(runId)
+    markBooting(supervisor(daemon, stateDir, CRASHED_PID), runId)
     assert.equal(daemon.calls.length, 0, 'write-ahead happens before any Docker call')
     const record = readLabRunRecord(stateDir, runId)
     assert.equal(record?.pid, CRASHED_PID)
@@ -296,7 +296,7 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const stateDir = stateDirFor(t)
     const { store, runId } = storeWithRun(t)
     const crashed = supervisor(daemon, stateDir, CRASHED_PID)
-    crashed.markBooting(runId)
+    markBooting(crashed, runId)
     await seedRunObjects(t, daemon, runId)
     crashed.recordContainerRow(store, runId, 'kovo-lab-db-1', 'postgres:16', 'running')
     // The built image is in neither the write-ahead record nor the rows: only its build-time label finds it.
@@ -321,9 +321,10 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const crashed = supervisor(daemon, stateDir, CRASHED_PID)
     await seedRunObjects(t, daemon, runId)
     daemon.containers.set('kovo-lab-proxy-1', { runId, anonVolume: null })
-    crashed.markBooting(runId)
+    markBooting(crashed, runId)
     crashed.recordContainerRow(store, runId, 'kovo-lab-db-1', 'postgres:16', 'running')
-    crashed.registerActiveRun(
+    putUp(
+      crashed,
       runId,
       supervisedState({
         runId,
@@ -335,9 +336,9 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
         proxyContainerName: 'kovo-lab-proxy-1',
       }),
     )
-    crashed.clearBooting(runId)
+    await clearBooting(crashed, runId)
     // The crash: the owner dies with the run active (dropped without any Docker call).
-    crashed.deleteActiveRun(runId)
+    crashed.labs.send(runId, On.Reaped())
     const record = readLabRunRecord(stateDir, runId)
     assert.deepEqual(record?.images, ['kovo-lab-img-app-1:local'])
     assert.equal(record?.proxyContainerName, 'kovo-lab-proxy-1')
@@ -360,7 +361,8 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const owner = supervisor(daemon, stateDir, CRASHED_PID)
     await seedRunObjects(t, daemon, runId)
     await buildRunImage(t, daemon, runId, 'kovo-lab-img-sidecar-2:local')
-    owner.registerActiveRun(
+    putUp(
+      owner,
       runId,
       supervisedState({
         runId,
@@ -448,14 +450,14 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     const stateDir = stateDirFor(t)
     const owner = supervisor(daemon, stateDir, CRASHED_PID)
     const runId = 'run-relaunch-1'
-    owner.markBooting(runId)
+    markBooting(owner, runId)
     await owner.stopRun(runId)
     assert.equal(
       readLabRunRecord(stateDir, runId)?.pid,
       CRASHED_PID,
       'stray stop never drops a boot record',
     )
-    owner.clearBooting(runId)
+    await clearBooting(owner, runId)
     assert.equal(readLabRunRecord(stateDir, runId), null)
   })
 
@@ -480,17 +482,17 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
         proxyContainerName: '',
       })
     }
-    owner.markBooting(runId)
-    owner.registerActiveRun(runId, stack('old', oldImage))
+    markBooting(owner, runId)
+    putUp(owner, runId, stack('old', oldImage))
 
     // Relaunch: the new boot stops the previous stack, whose (unlabelled) image removal fails.
-    owner.markBooting(runId)
+    markBooting(owner, runId)
     daemon.imageRmFailure =
       'Error response from daemon: conflict: unable to delete image (engine busy)'
     await owner.stopRun(runId)
     assert.deepEqual(readLabRunRecord(stateDir, runId)?.images, [oldImage])
     daemon.imageRmFailure = null
-    owner.registerActiveRun(runId, stack('new', newImage))
+    putUp(owner, runId, stack('new', newImage))
     assert.deepEqual(
       [...(readLabRunRecord(stateDir, runId)?.images ?? [])].sort(),
       [newImage, oldImage],
@@ -506,15 +508,15 @@ describe('ContainerSupervisor zero-leak crash recovery (SQLite Store attached)',
     assert.equal(readLabRunRecord(stateDir, runId), null)
   })
 
-  test('an unreadable existing record refuses the boot instead of being overwritten', t => {
+  test('an unreadable existing record refuses the boot instead of being overwritten', async t => {
     const stateDir = stateDirFor(t)
     const owner = supervisor(fakeDaemon(), stateDir, CRASHED_PID)
     const runId = 'run-corrupt-1'
-    owner.markBooting('run-seed-dir-1')
-    owner.clearBooting('run-seed-dir-1')
+    markBooting(owner, 'run-seed-dir-1')
+    await clearBooting(owner, 'run-seed-dir-1')
     const path = labRunRecordPath(stateDir, runId)
     writeFileSync(path, '{not json', { mode: 0o600 })
-    assert.throws(() => owner.markBooting(runId), /unreadable or untrusted recovery record/)
+    assert.throws(() => markBooting(owner, runId), /unreadable or untrusted recovery record/)
     assert.equal(owner.isBooting(runId), false)
     assert.ok(existsSync(path))
     assert.equal(readFileSync(path, 'utf8'), '{not json')

@@ -7,6 +7,7 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
+import type { Said } from './lead-review-machine.ts'
 import type {
   AssessmentCheckId,
   CallerCompatibility,
@@ -25,6 +26,7 @@ import type {
   VerificationTier,
 } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
+import type { ResponseExtent } from '../core/http/sealed-stored-body.ts'
 import type { SecretMatch } from '../redact.ts'
 import { brokerExchangeAttributionColumns } from './broker-exchange-attribution.ts'
 import { assignments, projects, runs } from './schema-control-plane.ts'
@@ -32,6 +34,7 @@ import { defineSourceEvidencedFindingsTable } from './schema-source-evidence.ts'
 
 /** Operator configuration and run orchestration tables; this module declares the run-data tables. */
 export * from './schema-control-plane.ts'
+export * from './schema-team-auth.ts'
 
 export const threatModels = sqliteTable('threat_models', {
   id: text('id').primaryKey().notNull(),
@@ -42,23 +45,6 @@ export const threatModels = sqliteTable('threat_models', {
   summary: text('summary').notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('threat_models_run').on(table.runId)])
-
-export {
-  STEP_STATUS,
-  chainStepActiveStatuses,
-  chainStepContinuableStatuses,
-  chainStepLostWorkStatuses,
-  chainStepRetryableStatuses,
-  chainStepStatuses,
-  chainStepTerminalStatuses,
-  type ChainStepActiveStatus,
-  type ChainStepContinuableStatus,
-  type ChainStepLostWorkStatus,
-  type ChainStepRetryableStatus,
-  type ChainStepStatus,
-  type ChainStepTerminalStatus,
-  type StepStatusMeta,
-} from '../../step-status.ts'
 
 export const facts = sqliteTable('facts', {
   id: text('id').primaryKey().notNull(),
@@ -116,6 +102,8 @@ export const brokerExchanges = sqliteTable('broker_exchanges', {
   credentialFingerprint: text('credential_fingerprint'),
   ...brokerExchangeAttributionColumns(), // C47 wireSeq + worker / auth-generation attribution
   bodySha256: text('body_sha256').notNull(),
+  /** Whether the host kept the whole response; no default, so every insert says it. Rows from before v17: `unrecorded`. */
+  extent: text('extent').$type<ResponseExtent>().notNull(),
   /** Redacted structural evidence from the pre-scrub response (fingerprints only). */
   secretMatches: text('secret_matches', { mode: 'json' }).$type<SecretMatch[]>().default([]).notNull(),
   durationMs: integer('duration_ms').notNull(),
@@ -303,6 +291,8 @@ export const patchProposals = sqliteTable('patch_proposals', {
   findingId: text('finding_id').notNull(),
   repo: text('repo').notNull(),
   status: text('status').$type<PatchProposalStatus>().default('draft').notNull(),
+  /** What it goes back to when the operator takes a decision back. */
+  undecidedStatus: text('undecided_status').$type<'draft' | 'withheld'>().default('draft').notNull(),
   callerCompatibility: text('caller_compatibility').$type<CallerCompatibility>().default('attacker_only').notNull(),
   diff: text('diff').notNull(),
   codeLocations: text('code_locations', { mode: 'json' }).$type<CodeLocation[]>().notNull(),
@@ -476,7 +466,7 @@ export const verificationLeads = sqliteTable('verification_leads', {
   evidenceJson: text('evidence_json').default('{}').notNull(),
   attemptCount: integer('attempt_count').default(1).notNull(),
   supersededByFindingId: text('superseded_by_finding_id'),
-  operatorDisposition: text('operator_disposition').default('open').notNull(),
+  operatorDisposition: text('operator_disposition').$type<Said>().default('open').notNull(),
   operatorNote: text('operator_note'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
@@ -501,7 +491,8 @@ export const policyCorroboratedAssessments = sqliteTable('policy_corroborated_as
   pathTemplate: text('path_template').notNull(),
   operationKey: text('operation_key').notNull(),
   label: text('label').notNull(),
-  steelmanDefense: text('steelman_defense').notNull(),
+  /** The column is older than its content: rows from before confidence levels hold the defense the reviewer weighed. */
+  reasoning: text('steelman_defense').notNull(),
   citedSpansJson: text('cited_spans_json').notNull(),
   packetSha256: text('packet_sha256').notNull(),
   ciExitPolicy: integer('ci_exit_policy').default(0).notNull(),

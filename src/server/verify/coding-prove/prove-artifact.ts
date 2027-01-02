@@ -13,12 +13,13 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from './prove-oracle-routing.ts'
 
-export const PROVE_ARTIFACT_VERSION = 1
+export const PROVE_ARTIFACT_VERSION = 2
 
 /** Replay custody of a stored artifact: replay the sealed script verbatim, or never (redacted display copy). */
 export type ProveArtifactReplay = 'sealed' | 'redacted_display_only'
@@ -29,6 +30,9 @@ export type ProveArtifactReplay = 'sealed' | 'redacted_display_only'
  * `unrecorded` (another oracle, a row persisted before this field, or a caller that named no receipt).
  */
 export type ProveArtifactQueryEvidence = 'wire_windows' | 'statement_journal' | 'unrecorded'
+
+/** A lab DB plane a confirming round settled on. A trial lab reads neither, so a retest's wire alone cannot refute it. */
+export type ProveArtifactLabPlane = 'statement_journal' | 'db_snapshots'
 
 /** One host dialect the confirming settlement routes through, with the mint kinds it consumes. */
 export interface ProveArtifactMintSpec {
@@ -53,7 +57,7 @@ export interface ProveArtifactRoleBindings {
 }
 
 export interface PersistedProveArtifact {
-  readonly version: typeof PROVE_ARTIFACT_VERSION
+  readonly version: number
   readonly oracle: string
   readonly mode: string | null
   /** The replay source when `replay` is `sealed`; display-only redacted text when `redacted_display_only`. */
@@ -68,9 +72,29 @@ export interface PersistedProveArtifact {
   readonly targetPath: string | null
   readonly roleBindings: ProveArtifactRoleBindings
   readonly queryEvidence: ProveArtifactQueryEvidence
+  /** The lab DB planes the confirming rounds settled on (empty: the wire alone confirmed). */
+  readonly confirmingLabPlanes: readonly ProveArtifactLabPlane[]
+  /**
+   * The claims of a universal proof its finding holds; a retest judges these alone. Empty: a named oracle, or a universal
+   * row persisted before this field (a retest cannot tell whose confirmation it then sees, so none reads `reproduced`).
+   */
+  readonly settledClaims: readonly SettledProofClaim[]
   /** Epoch ms. */
   readonly createdAt: number
 }
+
+/**
+ * A stored artifact read against the current script version: `current` validated in full; `retired_v1` was written for
+ * a retired script API, so it can only be re-proved, never replayed; `invalid` is malformed or from an unknown version.
+ */
+export type ArtifactVersionCheck =
+  | { readonly kind: 'current'; readonly artifact: PersistedProveArtifact }
+  | {
+      readonly kind: 'retired_v1'
+      readonly version: number
+      readonly reason: 'inconclusive: v1 script, re-prove'
+    }
+  | { readonly kind: 'invalid'; readonly reasonCode: string; readonly message: string }
 
 export class ProveArtifactValidationError extends Error {
   readonly reasonCode: string
@@ -96,13 +120,33 @@ function proveArtifactMintSpecs(oracle: string, mode: string | null): ProveArtif
     .map(d => ({ dialectId: d.id, mintKinds: [...d.mintKinds] }))
 }
 
-/** The confirming rounds' `queryEvidence` receipt fields: one journal round makes the proof journal-dependent. */
-function queryEvidenceOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactQueryEvidence {
-  const rounds = [receipt?.['round1'], receipt?.['round2']].map(r =>
-    isPlainObject(r) ? r['queryEvidence'] : undefined,
+/** Whether a receipt's `plane` names a settlement on the lab DB's signed row snapshots. */
+const isSnapshotPlane = (plane: unknown): boolean =>
+  plane === 'db_row_diff' || plane === 'db_row_read' || plane === 'db_row_insert'
+
+/** The lab planes the confirming rounds' receipts name: one round on a plane makes the proof depend on it. */
+function confirmingLabPlanesOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactLabPlane[] {
+  const onSnapshots = [receipt?.['round1'], receipt?.['round2']].some(
+    r => isPlainObject(r) && isSnapshotPlane(r['plane']),
   )
+  return [
+    ...(queryEvidenceOf(receipt) === 'statement_journal' ? (['statement_journal'] as const) : []),
+    ...(onSnapshots ? (['db_snapshots'] as const) : []),
+  ]
+}
+
+/**
+ * The confirming rounds' `queryEvidence` receipt fields: one journal round makes the proof journal-dependent. A proof
+ * that Round 1 decided alone has no second round to read.
+ */
+function queryEvidenceOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactQueryEvidence {
+  const rounds = [receipt?.['round1'], receipt?.['round2']]
+    .filter(isPlainObject)
+    .map(r => r['queryEvidence'])
   if (rounds.includes('statement_journal')) return 'statement_journal'
-  return rounds.every(r => r === 'wire_windows') ? 'wire_windows' : 'unrecorded'
+  return rounds.length > 0 && rounds.every(r => r === 'wire_windows')
+    ? 'wire_windows'
+    : 'unrecorded'
 }
 
 /** Build the artifact of a host-confirmed proof script (pure; `createdAt` is injected by the caller). */
@@ -110,8 +154,10 @@ export function buildPersistedProveArtifact(input: {
   readonly proof: ProofScriptInput
   readonly targetOrigin: string
   readonly personas: readonly CodingProvePersonaInfo[]
-  /** The confirming outcome's 2-round receipt; absent reads `unrecorded` (an SQL retest then fails closed). */
+  /** The confirming outcome's receipt; absent reads `unrecorded` (an SQL retest then fails closed). */
   readonly receipt?: ProofScriptOutcome['receipt']
+  /** The confirming outcome's claim; absent on a universal proof, no retest confirmation reads `reproduced`. */
+  readonly settledClaim?: ProofScriptOutcome['settledClaim']
   readonly createdAt: number
 }): PersistedProveArtifact {
   const { proof } = input
@@ -138,9 +184,25 @@ export function buildPersistedProveArtifact(input: {
       })),
     },
     queryEvidence: queryEvidenceOf(input.receipt),
+    confirmingLabPlanes: confirmingLabPlanesOf(input.receipt),
+    settledClaims: input.settledClaim === undefined ? [] : [input.settledClaim],
     createdAt: input.createdAt,
   })
 }
+
+/**
+ * The artifact of a finding that holds two claims of one proof: a retest judges both, and trusts a refutation only over the
+ * evidence each of them rests on.
+ */
+export const foldedProveArtifact = (
+  held: PersistedProveArtifact,
+  next: PersistedProveArtifact,
+): PersistedProveArtifact => ({
+  ...held,
+  settledClaims: [...held.settledClaims, ...next.settledClaims],
+  queryEvidence: held.queryEvidence === next.queryEvidence ? held.queryEvidence : 'unrecorded',
+  confirmingLabPlanes: [...new Set([...held.confirmingLabPlanes, ...next.confirmingLabPlanes])],
+})
 
 /** The retired one-cell narrowing key rows persisted before it was deleted (read-only: never written again). */
 const LEGACY_MATRIX_CELL_KEY = 'matrixCell'
@@ -158,6 +220,8 @@ const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'targetPath',
   'roleBindings',
   'queryEvidence',
+  'confirmingLabPlanes',
+  'settledClaims',
   LEGACY_MATRIX_CELL_KEY,
   'createdAt',
 ])
@@ -252,10 +316,90 @@ function parseQueryEvidence(v: unknown): ProveArtifactQueryEvidence {
   return fail('prove_artifact_field_invalid', 'queryEvidence names no known evidence kind')
 }
 
+/**
+ * Whether a row persisted before `confirmingLabPlanes` may have been confirmed on the lab's row snapshots, which only
+ * AuthZ settlements read. The row stores the CALLED oracle, not the one that settled: a universal call (no route) settles
+ * through any candidate, and an RBAC call may be re-proved as a tenancy proof. So only a route declared non-AuthZ, or
+ * two rounds that recorded response windows (a query differential's), rule the snapshots out.
+ */
+function mayRestOnSnapshots(oracle: string, evidence: ProveArtifactQueryEvidence): boolean {
+  const route = resolveOracleRoute(oracle)
+  return evidence !== 'wire_windows' && (route === null || !routeSettlesNonAuthz(route))
+}
+
+/** A row persisted before the field existed names no plane: it reads as every plane it may rest on (fail closed). */
+function parseConfirmingLabPlanes(
+  v: unknown,
+  oracle: string,
+  evidence: ProveArtifactQueryEvidence,
+): readonly ProveArtifactLabPlane[] {
+  if (v === undefined) {
+    return [
+      ...(evidence === 'statement_journal' ? (['statement_journal'] as const) : []),
+      ...(mayRestOnSnapshots(oracle, evidence) ? (['db_snapshots'] as const) : []),
+    ]
+  }
+  const isPlane = (p: unknown): p is ProveArtifactLabPlane =>
+    p === 'statement_journal' || p === 'db_snapshots'
+  if (Array.isArray(v) && v.every(isPlane) && new Set(v).size === v.length) return v
+  return fail(
+    'prove_artifact_field_invalid',
+    'confirmingLabPlanes must list distinct known lab planes',
+  )
+}
+
+/** A row persisted before the field existed carries none: no claim is known. */
+function parseSettledClaims(v: unknown): readonly SettledProofClaim[] {
+  if (v === undefined) return []
+  if (!Array.isArray(v))
+    return fail('prove_artifact_field_invalid', 'settledClaims must be an array')
+  return v.map((c: unknown, i) => {
+    const as = isPlainObject(c) ? c['settledAs'] : null
+    if (isPlainObject(c) && typeof c['oracle'] === 'string' && isPlainObject(as)) {
+      const { oracle } = c
+      if (as['kind'] === 'chain_composite')
+        return { oracle, settledAs: { kind: 'chain_composite' as const } }
+      const mode = as['mode']
+      if (as['kind'] === 'mode' && (mode === null || typeof mode === 'string'))
+        return { oracle, settledAs: { kind: 'mode' as const, mode } }
+    }
+    return fail('prove_artifact_field_invalid', `settledClaims[${i}] is malformed`)
+  })
+}
+
 /** Fail-closed structural validation (unknown version / key / field shape, or a tampered script seal). */
 export function validatePersistedProveArtifact(raw: unknown): PersistedProveArtifact {
+  return validateArtifactAtVersion(raw, PROVE_ARTIFACT_VERSION)
+}
+
+/**
+ * Classify a stored artifact before anything is allocated or sent for it. Only a whole version in
+ * `[1, currentVersion)` is retired; a missing, fractional, non-numeric or newer version is `invalid`.
+ */
+export function checkPersistedProveArtifactVersion(
+  raw: unknown,
+  currentVersion: number = PROVE_ARTIFACT_VERSION,
+): ArtifactVersionCheck {
+  const version = isPlainObject(raw) ? raw['version'] : undefined
+  if (
+    typeof version === 'number' &&
+    Number.isInteger(version) &&
+    version >= 1 &&
+    version < currentVersion
+  ) {
+    return { kind: 'retired_v1', version, reason: 'inconclusive: v1 script, re-prove' }
+  }
+  try {
+    return { kind: 'current', artifact: validateArtifactAtVersion(raw, currentVersion) }
+  } catch (err) {
+    if (!(err instanceof ProveArtifactValidationError)) throw err
+    return { kind: 'invalid', reasonCode: err.reasonCode, message: err.message }
+  }
+}
+
+function validateArtifactAtVersion(raw: unknown, currentVersion: number): PersistedProveArtifact {
   if (!isPlainObject(raw)) fail('prove_artifact_not_object', 'artifact must be a JSON object')
-  if (raw['version'] !== PROVE_ARTIFACT_VERSION) {
+  if (raw['version'] !== currentVersion) {
     fail('prove_artifact_version_unsupported', `unsupported version ${String(raw['version'])}`)
   }
   const unknown = Object.keys(raw).filter(k => !ARTIFACT_KEYS.has(k))
@@ -282,8 +426,9 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
   if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) {
     fail('prove_artifact_field_invalid', 'createdAt must be a finite epoch-ms number')
   }
+  const queryEvidence = parseQueryEvidence(raw['queryEvidence'])
   return {
-    version: PROVE_ARTIFACT_VERSION,
+    version: currentVersion,
     oracle,
     mode: nullableString(raw['mode'], 'mode'),
     scriptSource,
@@ -294,7 +439,13 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
     targetOrigin,
     targetPath: nullableString(raw['targetPath'], 'targetPath'),
     roleBindings: parseRoleBindings(raw['roleBindings']),
-    queryEvidence: parseQueryEvidence(raw['queryEvidence']),
+    queryEvidence,
+    confirmingLabPlanes: parseConfirmingLabPlanes(
+      raw['confirmingLabPlanes'],
+      oracle,
+      queryEvidence,
+    ),
+    settledClaims: parseSettledClaims(raw['settledClaims']),
     createdAt,
   }
 }

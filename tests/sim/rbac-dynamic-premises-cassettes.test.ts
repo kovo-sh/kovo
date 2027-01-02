@@ -31,6 +31,7 @@ import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { Store } from '../../src/server/store.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { placeRun } from '../helpers/place-run.ts'
 
 /** Run-graph event kind the live dynamic-premise evaluation emits (`src/server/core/ports/run-graph.ts`). */
 const DYNAMIC_PREMISE_EVALUATED_COUNTER_KIND = 'kernel.intra_tenant_rbac.dynamic_premise_evaluated'
@@ -102,8 +103,8 @@ const DIFFERENTIAL_ENGINE: KovoEngine = {
           targetPath: path,
           args: { path },
           script: `
-            kovo.bind({ control: await kovo.http('org_a_owner', kovo.args.path) })
-            await kovo.diff({ probe: () => kovo.http('org_a_member', kovo.args.path) })
+            await kovo.control(() => kovo.user('org_a_owner').fetch(kovo.args.path))
+            await kovo.probe(() => kovo.user('org_a_member').fetch(kovo.args.path))
           `,
           hypothesis: `two personas read GET ${path}`,
         })
@@ -160,7 +161,7 @@ async function runLoopbackSession(
   for (const [method, pathTemplate] of routes) {
     storage.upsertEndpoint({ runId, origin, method, pathTemplate, source: 'openapi' })
   }
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
     storage.close()

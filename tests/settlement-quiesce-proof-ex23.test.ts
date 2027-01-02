@@ -3,16 +3,14 @@
  * run-wide fact log over the proof window (anchor .. readback, by fact-log `seq`), never from the round transcript alone.
  *  - unit: `proveOriginQuiesceWindow` counts own vs foreign (sibling-worker) mutating hops on the anchor's origin, and
  *    fails closed (`unquiesced: intervening_mutations_not_excluded`) when a window member is unrecorded or forged;
- *  - SE-08: a quiesced live settlement reports `kernel.tenancy.quiesce_proof_verified`;
  *  - ex23 (cross-worker cascade-delete twin): a sibling worker's legitimate workspace reset inside the delete probe's
- *    window rejects both twins (`foreign_mutations_in_window`); quiesced, the vuln twin confirms and the clean twin
- *    stays unconfirmed (0 FP);
+ *    window confirms neither twin; quiesced, the vuln twin is an open policy and the clean twin is refuted (0 FP);
  *  - RBAC: the host gate rejects a minted proof with foreign mutations before the RBAC kernel runs.
  */
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { BoundKernel } from '../src/server/kernel/index.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {
   createCodingProveHost,
@@ -23,6 +21,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -99,12 +98,13 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       judgedQuiesceSpan(round),
       {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({
           kind: 'hop_lease',
         }),
       },
     )
-    assert.deepEqual(w, { kind: 'single_worker_transcript', reason: 'test' })
+    assert.deepEqual(w, { kind: 'single_worker_transcript', reason: 'test', race: 'none' })
   })
 
   it('own hops only => quiesced, epoch span = own mutations, kernel accepts', () => {
@@ -120,6 +120,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -144,6 +145,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -160,6 +162,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       const proof = proofOf(
         proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(members), {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({ kind: 'hop_lease' }),
         }),
       )
@@ -180,14 +183,14 @@ after(async () => {
 /** Victim item carries the host canary; an anon same-object delete is denied; the outsider deletes it; owner reads back. */
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/items', {
+    method: 'POST', json: { workspaceId: 'ws-a1', name: canary },
+  }));
   const item = (await created.json());
-  kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
-  await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id });
-  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id }) });
-  kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
+  await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });
+  await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/items/' + item.id, { method: 'DELETE' }), {
+    observe: () => kovo.user('org_a_owner').fetch('/api/items/' + item.id),
+  });
 `
 
 async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {
@@ -263,38 +266,30 @@ async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {
   return { out, counters }
 }
 
-describe('ex23 cross-worker cascade-delete twin: settlement origin quiescence (SE-08, 0 FP)', () => {
-  it('quiesced: vuln twin confirms and reports kernel.tenancy.quiesce_proof_verified (SE-08)', async () => {
-    const { out, counters } = await settleEx23('vuln', false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok(
-      (counters.get('kernel.tenancy.quiesce_proof_verified') ?? 0) > 0,
-      JSON.stringify([...counters]),
-    )
+describe('ex23 cross-worker cascade-delete twin: a sibling reset never confirms (0 FP)', () => {
+  it('quiesced: vuln twin stays open', async () => {
+    const { out } = await settleEx23('vuln', false)
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('quiesced: clean twin stays unconfirmed (0 FP)', async () => {
-    const { out, counters } = await settleEx23('clean', false)
+    const { out } = await settleEx23('clean', false)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.doesNotMatch(String(out.reasonCode), /quiesce|foreign_mutations/)
-    assert.ok((counters.get('kernel.tenancy.quiesce_proof_verified') ?? 0) > 0)
+    assert.notEqual(out.reasonCode, 'effect_policy_open')
   })
 
   for (const mode of ['clean', 'vuln'] as const) {
-    it(`unquiesced: a sibling reset inside the window rejects the ${mode} twin (intervening mutations not excluded)`, async () => {
-      const { out, counters } = await settleEx23(mode, true)
+    it(`unquiesced: a sibling reset inside the window never confirms the ${mode} twin`, async () => {
+      const { out } = await settleEx23(mode, true)
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.match(String(out.reasonCode), /foreign_mutations_in_window/, JSON.stringify(out))
-      assert.equal(counters.get('kernel.tenancy.quiesce_proof_verified'), undefined)
-      assert.ok(
-        (counters.get('coding_prove.quiesce.rejected.foreign_mutations_in_window') ?? 0) > 0,
-      )
+      assert.equal(out.receiptId, undefined, JSON.stringify(out))
     })
   }
 })
 
-describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', () => {
-  it('a minted proof with a foreign mutation in the window rejects before the RBAC kernel', async () => {
+describe('RBAC settlement: host quiesce gate', () => {
+  it('a minted proof with a foreign mutation in the window rejects before the role policy is read', async () => {
     const as = (id: string, persona: string) => ({
       ...exchange(id, 'PATCH', '/api/settings'),
       ...{ actorPersona: persona, actorRole: null, credentialFingerprint: `fp-${persona}` },
@@ -305,32 +300,17 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
       { id: 'lead', tenant: 'org_a', role: 'editor' },
       { id: 'reader', tenant: 'org_a', role: 'viewer' },
     ]
-    let kernelRan = false
     let seen: { window: string[]; mode: string } | null = null
-    const kernel = {
-      evaluateIntraTenantRbac: () => {
-        kernelRan = true
-        return {
-          confirmed: false,
-          rejectedBy: 'stub',
-          reason: 'stub',
-          oracleId: 'intra_tenant_rbac',
-        }
-      },
-    } as unknown as BoundKernel
     const out = await settleProveIntraTenantRbac(
       {
-        kernel,
+        kernel: createKernel(),
         personas,
         personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-        credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-        factLogSeqOf: () => null,
-        memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         armIdentityOf: NO_ARM_IDENTITY,
@@ -353,6 +333,5 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
     assert.deepEqual(seen, { window: ['r1', 'r2'], mode: 'write' })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'foreign_mutations_in_window')
-    assert.equal(kernelRan, false)
   })
 })

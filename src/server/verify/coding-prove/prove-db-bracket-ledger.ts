@@ -1,11 +1,11 @@
 /**
  * A round's DB bracket ledger (`layer: verify`): every keyed lab DB read a prove round takes, by the bracket that took it
- * (the write bracket `prove-db-row-bracket.ts`, the read bracket `prove-db-read-bracket.ts`, the owner-create spans
- * `prove-db-create-bracket.ts`). One ledger per `RoundState`: a sub-round (`subRoundOf`) opens its own, under its own
+ * (the write bracket `prove-db-row-bracket.ts`, the read bracket `prove-db-read-bracket.ts`). One ledger per `RoundState`: a sub-round (`subRoundOf`) opens its own, under its own
  * epoch and signing key, so no read, scope or settlement of one is ever adopted by the other. It dies with its round.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type { HostDbMutationWitness, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
 import type {
   DbPlantChoice,
   DbRowTarget,
@@ -13,9 +13,8 @@ import type {
 } from '../../runtime/lab/db-row-snapshot.ts'
 import type { BracketAddress } from './prove-db-bracket-peer.ts'
 import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
-import type { DbCreateBracket } from './prove-db-create-bracket.ts'
+import type { DbRowDiffBracketArgs } from './prove-db-row-bracket.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
-import type { PageProbeRead } from './prove-page-create-span.ts'
 
 /**
  * DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`), then KU-1's
@@ -38,6 +37,8 @@ export type DbBracketPhase =
 export interface DbBracketScope extends BracketAddress {
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
+  /** The persona whose hop the bracket was opened around: the probe's actor. */
+  readonly actor: string
   /** The lab database every read of the bracket rides: a located or pre-seeded target pins the one it sits in. */
   readonly plant: DbPlantChoice
   /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */
@@ -52,18 +53,15 @@ export interface DbBracketScope extends BracketAddress {
   readonly generation: number
 }
 
-/** DB-BINDING S2: the round's owner-create DB spans, one per `victimCanary` whose create opened one. */
-export interface CreateSpanLedger {
-  /** Each span's stage, by its canary's mint handle (a handle with no entry opened none). */
-  readonly spans: Map<string, DbCreateBracket>
-  /** The `sPreProbe` reads of page hops not committed yet (`prove-page-create-span.ts`). */
-  readonly pageProbes: Set<PageProbeRead>
+/** An armed write bracket's members and its owner's tenancy against the probe's actor. */
+export interface ArmedDbWrite {
+  readonly bracket: DbRowDiffBracketArgs
+  readonly victimTenancy: PersonaTenancy
 }
 
 /**
  * The ledger: per-round HMAC key and epoch, the write bracket's scope (`null`: none opened), its signed reads (each
- * beside the live plane it was read under) and its peer replay, the read bracket with a pending G5b replay's own locate,
- * and the owner-create spans.
+ * beside the live plane it was read under) and its peer replay, and the read bracket with a pending G5b replay's own locate.
  */
 export interface DbBracketLedger {
   readonly epochId: string
@@ -74,13 +72,16 @@ export interface DbBracketLedger {
     readonly fact: HostDbRowSnapshotFact
     readonly plane: ReadPlane
   }[]
+  /** What the write bracket was armed with, for the AuthZ cores' reading of the same round (`null`: not armed). */
+  armed: ArmedDbWrite | null
   /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
   peerReplay: DbPeerReplay | null
+  /** The probe's sealed row delta (`null`: none sealed). */
+  mutationWitness: HostDbMutationWitness | null
   /** The round's read bracket (`null`: none opened). */
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
   replayLocated: ReplayLocated | null
-  readonly creates: CreateSpanLedger
 }
 
 /** A fresh, empty ledger under its own epoch and signing key (every round, and every sub-round). */
@@ -89,8 +90,9 @@ export const newDbBracketLedger = (): DbBracketLedger => ({
   signingKey: randomBytes(32).toString('hex'),
   scope: null,
   snapshots: [],
+  armed: null,
   peerReplay: null,
+  mutationWitness: null,
   read: null,
   replayLocated: null,
-  creates: { spans: new Map(), pageProbes: new Set() },
 })

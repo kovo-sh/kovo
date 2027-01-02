@@ -8,7 +8,7 @@
  *   - the directory is its own git checkout root (`rev-parse --show-toplevel`), read with every `GIT_*` env stripped;
  *   - `git status --untracked-files=no` is empty and every index entry is a plain tracked file (`ls-files -v` tag
  *     `H`: no assume-unchanged / skip-worktree entry can hide an edit), so the tracked bytes are exactly `HEAD^{tree}`;
- *   - no untracked, non-ignored file sits under a graph-traced code root (`UNTRACKED_GRAPH_ROOTS`): only those are
+ *   - no untracked, non-ignored file sits under a graph-traced code root (`GRAPH_CODE_ROOTS`): only those are
  *     scanned (imports, dynamic-import scopes) and can add an edge from or to a tracked file. Untracked content
  *     elsewhere (gate-slot scratch, telemetry, build output) is never scanned and is never a changed file of a commit
  *     diff, so at most it gains an incoming path edge no selection can reach: tolerated (gate-memo.mts keys the same
@@ -33,7 +33,9 @@
  * by same-directory rename (`atomicWriteJsonSync`), so concurrent gates never read a torn entry and sibling worktrees
  * of one tree share it. A hit refreshes mtime; after a write only the newest `GRAPH_CACHE_RETAINED` entries stay (the
  * `git-bundle-cache.mts` retention rule). Every lookup emits one `test-impact: graph_cache` stderr line; the
- * selection itself stays byte-identical cold vs warm.
+ * selection itself stays byte-identical cold vs warm. A lookup its own store cannot answer falls back to the read-only
+ * directory `KOVO_TEST_IMPACT_READ_CACHE_DIR` (`readOnlyCacheDir`; a hit says `source=read-only`), which is never written,
+ * touched or pruned.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -53,12 +55,14 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { atomicWriteJsonSync } from './atomic-json.mts'
+import { GRAPH_CODE_ROOTS } from './test-impact-routes.mts'
 import { IGNORED_TOP_DIRS, type ImportGraph } from './test-impact-graph.ts'
 import { guardAnalyzerId as analyzerIdAt } from './test-impact-repo-guards-analyzer.mts'
+import { readOnlyCacheDir } from './test-impact-repo-guards-cache.mts'
 import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
 
 /** Bumped whenever an encoding below changes shape. */
-const SCHEMA = 3
+const SCHEMA = 4
 const CACHE_DIR = 'test-impact-graph-cache'
 /** Retained entries: a few trees' graph + guard + machinery slots (one graph entry is ~1-2 MB). */
 const GRAPH_CACHE_RETAINED = 24
@@ -86,8 +90,6 @@ const GUARD_ANALYZER_ROOT = fileURLToPath(new URL('../..', import.meta.url))
  * lets a fresh merge tree that only changed `src/`, `tests/` or docs reuse it.
  */
 const MACHINERY_SUBTREE = 'scripts'
-/** The code roots the import graph scans (test-impact.ts `TRACED_TOPS`): an untracked file there forces a `bypass`. */
-const UNTRACKED_GRAPH_ROOTS = ['src', 'worker', 'tests', 'scripts'] as const
 /** How many offending paths a dirty-tree `bypass` reason names (telemetry only; the count is always given). */
 const DIRTY_PATHS_SHOWN = 5
 
@@ -145,7 +147,7 @@ function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
     '--others',
     '--exclude-standard',
     '--',
-    ...UNTRACKED_GRAPH_ROOTS,
+    ...GRAPH_CODE_ROOTS,
   )
   if (!untracked.ok) return bypass('git ls-files --others failed')
   const strays = untracked.out.split('\0').filter(Boolean)
@@ -215,6 +217,9 @@ type Encoded = {
   readonly lazyImports: Array<[number, number[]]>
   readonly urlResolvedEdges: number
   readonly nameOnly: Array<[number, number[]]>
+  readonly named: Array<[number, number[]]>
+  readonly namedDirRefs: Array<[number, number[]]>
+  readonly ruleDirRefs: Array<[number, number[]]>
 }
 
 /** Interned, insertion-order-preserving encoding: the decoded graph iterates exactly like `buildImportGraph`'s. */
@@ -244,6 +249,9 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
       lazyImports: sets(g.lazyImports),
       urlResolvedEdges: g.urlResolvedEdges,
       nameOnly: sets(g.nameOnly),
+      named: sets(g.named),
+      namedDirRefs: sets(g.namedDirRefs),
+      ruleDirRefs: sets(g.ruleDirRefs),
     }
     return { files, ...out } satisfies Encoded
   },
@@ -271,6 +279,9 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
       lazyImports: sets(e.lazyImports),
       urlResolvedEdges: e.urlResolvedEdges,
       nameOnly: sets(e.nameOnly),
+      named: sets(e.named),
+      namedDirRefs: sets(e.namedDirRefs),
+      ruleDirRefs: sets(e.ruleDirRefs),
     }
   },
   cacheable: () => true,
@@ -371,30 +382,32 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
     let missWhy = `inputs=${components.map(([label, id]) => `${label}:${id.slice(0, 12)}`).join(',')}`
     const store = (value: T, outcome: 'miss' | 'extended'): T =>
       publish(slot, key, path, t0, missWhy, codec, value, outcome)
-    if (existsSync(path)) {
+    // Read per lookup: a suite turns the read-only directory on for its real-repo cases alone.
+    const shared = readOnlyCacheDir(CACHE_DIR, dir, env)
+    for (const from of shared ? [path, join(shared, `${key}.json`)] : [path]) {
+      if (!existsSync(from)) continue
       let value: T | undefined
       try {
-        const entry = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null
+        const entry = JSON.parse(readFileSync(from, 'utf8')) as Record<string, unknown> | null
         if (entry?.schema === SCHEMA && entry.key === key) value = codec.decode(entry.value)
       } catch (err) {
         say(
           `slot=${slot} outcome=corrupt key=${key.slice(0, 12)} error=${JSON.stringify(String(err))}`,
         )
       }
-      const stale = value === undefined ? [] : codec.changed(value)
-      if (value !== undefined && stale.length === 0) {
-        touch(path)
+      if (value === undefined) continue
+      const stale = codec.changed(value)
+      if (stale.length === 0) {
+        if (from === path) touch(path)
+        const source = from === path ? '' : ' source=read-only'
         say(
-          `slot=${slot} outcome=hit key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)}`,
+          `slot=${slot} outcome=hit key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)}${source}`,
         )
         return value
       }
-      if (stale.length > 0)
-        missWhy += ` changed=${JSON.stringify(dirtyReason('prior entry inputs', stale))}`
-      if (value !== undefined) {
-        const extension = codec.extend(value, stale)
-        if (extension.kind === 'extended') return store(extension.value, 'extended')
-      }
+      missWhy += ` changed=${JSON.stringify(dirtyReason('prior entry inputs', stale))}`
+      const extension = codec.extend(value, stale)
+      if (extension.kind === 'extended') return store(extension.value, 'extended')
     }
     return store(compute(), 'miss')
   }

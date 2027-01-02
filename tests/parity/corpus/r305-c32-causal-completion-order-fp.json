@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 rejecting FP (intra_tenant_rbac_bfla): transcript seq is completion-ordered and arms may run concurrently, so a foreign effect recorded after the unlock (3A: owner role mutation on the member recorded after uA; 3B: owner share of E recorded after the side door pf) may still explain it. Causal attribution has no seq upper bound and must fail closed with intervening_role_mutation. c32Pins also include confirming clean twins for 3A and 3B.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

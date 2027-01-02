@@ -5,9 +5,7 @@
   "description": "R3-05 rejecting FP pin (intra_tenant_rbac_bfla, read-BFLA exact-byte readback for non-HTML / binary bodies). An owner and a member both receive the same application/pdf bytes on GET /api/documents/doc_77/file, the probed route is anonymous-denied (401), but an anonymous caller is served the very same bytes on /public/brochure.pdf: the document is public, so byte equality is not a role-boundary exposure (read_only_response_mismatch). binaryReadbackPins (replayed by tests/kernel-rbac-binary-readback.test.ts) add the < 64-byte stub, truncated-envelope and differing-bytes FP variants and the anon-disjoint clean twin that confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla"

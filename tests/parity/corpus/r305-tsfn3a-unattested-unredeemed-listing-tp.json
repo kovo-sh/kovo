@@ -1,8 +1,8 @@
 {
   "id": "r305-tsfn3a-unattested-unredeemed-listing-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-tsfn3a-unattested-unredeemed-listing",
-  "description": "TSFN-3A confirming twin of r305-tsfn3a-unattested-member-seat-fp. The unattested prior-run hop is only principal_b's own invite listing, whose code no principal_a hop carries: an unattested universe alone never vetoes, so the cross-tenant read still confirms.",
+  "description": "TSFN-3A confirming twin of r305-tsfn3a-unattested-member-seat-fp. The unattested prior-run hop is only principal_b's own invite listing, whose code no principal_a hop carries: an unattested universe alone never vetoes, so the cross-tenant read still confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-foreign-fork.ts"
@@ -33,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

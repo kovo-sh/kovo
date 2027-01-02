@@ -7,12 +7,13 @@
  *   blind to exactly one mutator's signal is caught by exactly that mutator (so no mutator is a vacuous pass). The
  *   red-team mutators get the same contract over synthetic shape fixtures (DB row bracket capsule, relational oracle
  *   input with a field-scope claim, credential-free write, query-differential pairs, revocation witness).
- * - Full-run CLI `main(argv, io)` (`scripts/kernel-clean-twin-scenario-fuzzer.mts`) in-process: seeds from the active
- *   C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
- *   through the real-seam fast lane) plus the corpus seeds, the BMC families and the Tier-B axiom check, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
- *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
+ * - Full-run CLI `main(argv, io)` (`scripts/kernel-clean-twin-scenario-fuzzer.mts`): in a child process, every confirmed
+ *   vuln twin cell of the active C103 TP scenarios (`tests/parity/tp-scenarios/`, the real-seam fast lane) under every
+ *   mutator, beside a small corpus (0 FP, applied > 0 on both, < 5s); in-process, it replays a `--input` KIS snapshot
+ *   captured from a twin cell through the untouched kernel, and vacuous / malformed runs exit 2.
  * - Persisted replay and `--polarity both`: a clean twin only the stored bytes confirm, a lost true positive and a noise
- *   regression each fail the run; no drift is allowlisted; the gate command runs as a real process (< 15s).
+ *   regression each fail the run; no drift is allowlisted.
+ * The whole corpus through the real `--fast --polarity both` CLI is `tests/pre-enqueue-clean-twin-fuzz.test.ts`.
  * The real-process entry and dispatcher pre-check cases are in `tests/kernel-clean-twin-fuzzer-precheck.test.ts` and
  * `tests/kernel-clean-twin-fuzzer-tp-precheck.test.ts`.
  */
@@ -20,7 +21,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import {
   CLEAN_TWIN_MUTATORS,
@@ -41,7 +43,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { settleFuzzerRun, type FuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
 import { classifySoak } from '../scripts/post-merge-kernel-fp-fuzz.mts'
-import { type CorpusPin, loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import type { CorpusPin } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { capsuleVerdict } from '../scripts/lib/clean-twin-obligation.mts'
 import { noiseSeedOf } from '../scripts/lib/clean-twin-noise-lane.mts'
 import {
@@ -50,12 +52,15 @@ import {
   persistedPins,
   recordPersisted,
 } from '../scripts/lib/clean-twin-persisted-lane.mts'
+import { recordedPin, recordedSeed, SMALL_CORPUS } from './helpers/clean-twin-small-corpus.ts'
+import { corpusDirOf, smallRunEnv } from './helpers/small-fuzz-run.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { createSeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadScenarioCatalog, recipeOf } from './helpers/tp-scenarios/record-cell.ts'
 import { runTwinCell } from './helpers/tp-scenarios/twin-cell.ts'
 
+const REPO = join(import.meta.dirname, '..')
 const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-fuzz-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
@@ -645,9 +650,33 @@ async function cli(...args: string[]): Promise<{ status: number; stdout: string;
   return { status, stdout, stderr }
 }
 
-describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () => {
-  test('active TP scenarios: every applied mutant rejects (0 FP) in < 5s', async () => {
-    const r = await cli('--json')
+/** The full entry's `main` over every active twin cell and a small corpus, in a child process. */
+function scenarioRun(t: TestContext, ...args: string[]) {
+  const corpusDir = corpusDirOf(join(scratch, 'corpus'), SMALL_CORPUS)
+  // Not the entry itself: run directly it exits 75 on a host that parks heavy work, and this run is a light one.
+  const entry = join(scratch, 'run.mts')
+  const real = pathToFileURL(join(REPO, 'scripts/kernel-clean-twin-scenario-fuzzer.mts')).href
+  writeFileSync(
+    entry,
+    `import { main } from ${JSON.stringify(real)}
+process.exitCode = await main(process.argv.slice(2), {
+  stdout: chunk => process.stdout.write(chunk),
+  stderr: chunk => process.stderr.write(chunk),
+})
+`,
+  )
+  const { NODE_TEST_CONTEXT: _parent, ...env } = process.env
+  return spawnAsync(t, process.execPath, [entry, ...args], {
+    cwd: REPO,
+    env: smallRunEnv(env, corpusDir),
+    signal: t.signal,
+  })
+}
+
+describe('kernel-clean-twin-fuzzer CLI main (untouched kernel)', () => {
+  test('active TP scenarios: every applied mutant rejects (0 FP) in < 5s', async t => {
+    // The twin cells are what only this entry fuzzes: every one of them, under every mutator, over a small corpus.
+    const r = await scenarioRun(t, '--json')
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as {
       fixtures: number
@@ -744,7 +773,6 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
 })
 
 describe('persisted replay and the two polarities', () => {
-  const corpus = loadAllCorpusSeeds()
   const FULL = { kind: 'full' } as const
 
   test('no persisted drift is allowlisted', () => assert.equal(KNOWN_PERSISTED_DRIFT.size, 0))
@@ -758,8 +786,7 @@ describe('persisted replay and the two polarities', () => {
     key: string,
     at: (request: CorpusPin['pin']['request']) => readonly object[],
   ): CorpusPin => {
-    const recorded = corpus.sealerPins.find(p => p.fixture === fixture)
-    assert.ok(recorded, fixture)
+    const recorded = recordedPin(fixture)
     const request = structuredClone(recorded.pin.request)
     const holders = at(request)
     assert.ok(holders.length > 0 && holders.every(o => key in o), `${fixture}: no ${key} to drop`)
@@ -782,8 +809,7 @@ describe('persisted replay and the two polarities', () => {
 
   test('an injected store fault is reported as a drift of its own polarity', () => {
     const injected = [storedOnly, liveOnly]
-    const recorded = corpus.sealerPins.filter(p => injected.some(i => i.fixture === p.fixture))
-    assert.equal(recorded.length, 2)
+    const recorded = injected.map(i => recordedPin(i.fixture))
     assert.deepEqual(persistedPins(recorded).drift, [], 'without the fault neither pin drifts')
     const { capsules, drift, uncapturable } = persistedPins(injected)
     assert.deepEqual([capsules, uncapturable], [2, []])
@@ -796,7 +822,9 @@ describe('persisted replay and the two polarities', () => {
     )
   })
 
-  const seed = corpus.causal[0]!
+  const seed = recordedSeed(
+    'tests/parity/corpus/fn6-k5-causal-effects-spine-fp.json#c26-created-record-tp',
+  )
   const mutator = CLEAN_TWIN_MUTATORS[0]!
   const fuzzOne = (mutated: FuzzSubject) => {
     const recorder = recordPersisted(FULL, capsuleVerdict)
@@ -806,7 +834,9 @@ describe('persisted replay and the two polarities', () => {
   }
 
   test('a mutant only its stored copy confirms is a counterexample the in-memory lane misses', () => {
-    const { report, persisted } = fuzzOne(noiseSeedOf(storedOnly.caseId, storedOnly.pin).capture())
+    const { report, persisted } = fuzzOne(
+      noiseSeedOf(storedOnly.caseId, storedOnly.pin).capture().subject,
+    )
     assert.deepEqual(report.counterexamples, [])
     assert.deepEqual([persisted.capsules, persisted.mutants], [1, 1])
     assert.deepEqual(persisted.counterexamples, [
@@ -928,31 +958,5 @@ describe('persisted replay and the two polarities', () => {
     )
     const split = [{ id: 's', side: 'tp' as const, cause: 'split' as const, why: 'split:a,b' }]
     assert.equal(settle({ noise: { lane: { ...lane, unreadable: split }, diff } }).status, 2)
-  })
-
-  test('real process: the gate command is clean in both polarities', async t => {
-    const started = performance.now()
-    const { NODE_TEST_CONTEXT: _parent, ...env } = process.env
-    const args = ['--fast', '--polarity', 'both', '--seed', '0x2f0a1505']
-    const r = await spawnAsync(
-      t,
-      process.execPath,
-      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), ...args],
-      { cwd: join(import.meta.dirname, '..'), env, signal: t.signal },
-    )
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'clean-twin-fuzz-both-polarities',
-      ms: performance.now() - started,
-      budgetMs: 15_000,
-    })
-    assert.equal(r.status, 0, r.stderr)
-    const count = (key: string) => Number(new RegExp(` ${key}=(\\d+)`).exec(r.stdout)?.[1])
-    for (const key of ['persisted_capsules', 'persisted_mutants', 'noise_decoys'])
-      assert.ok(count(key) > 0, key)
-    assert.deepEqual(
-      ['fp', 'persisted_known_drift', 'noise_regressions', 'noise_unbaselined'].map(count),
-      [0, 0, 0, 0],
-    )
   })
 })

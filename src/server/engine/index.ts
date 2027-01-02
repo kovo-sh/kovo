@@ -5,9 +5,12 @@
  */
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
+import type { LabGateway } from '../../domain.ts'
+import type { AttemptEnd } from '../../shared/unfinished-checks.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -51,9 +54,11 @@ export interface V9Option7StorageSeam {
     goalRevision?: number
     budgetUsd?: number
     spentUsd?: number
+    reservedUsd?: number
     budgetRequests?: number
     spentRequests?: number
   }
+  recordProofAttempt(runId: string, end: AttemptEnd): void
 }
 
 /** The run's live turn driver (failover, provider circuit, KV-prefix guard, metering) + the pool it serves. */
@@ -82,12 +87,15 @@ export interface V9ProveRoundBroker {
     | 'yieldQuiesceLease'
     | 'snapshotQuiesceLease'
     | 'quiesceHoldDeadline'
+    | 'renewQuiesceHold'
     | 'releaseRoundSessionJar'
     | 'quiesceTelemetry'
     | 'mintRoundPersonaLogin'
     | 'registerRedeemedTokenDigests'
+    | 'bindRedeemedBearer'
     | 'openSessionEndingRound'
     | 'addressesSharedPrincipal'
+    | 'verifyRoundSessions'
   >
 }
 
@@ -98,6 +106,34 @@ export type V9BrokerHttpTransport = (req: V9EngineHttpRequest) => Promise<Engine
 export type FrontierStoreBinding =
   | { readonly kind: 'bound'; readonly options: AssetFrontierStoreOptions }
   | { readonly kind: 'unbound'; readonly reason: string }
+
+/** What the target answered one host introspection query with. A cut body is never handed on as a whole one. */
+export type HostIntrospectHttpResult =
+  | { readonly kind: 'complete'; readonly status: number; readonly text: string }
+  | { readonly kind: 'truncated'; readonly status: number }
+  | { readonly kind: 'denied'; readonly reason: string }
+  | { readonly kind: 'transport_error'; readonly reason: string }
+
+/** Who a host introspection query is sent as. `frozen_persona`: on a copy of the persona's cookies no answer changes. */
+export type HostPassiveIntrospectAuth =
+  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'frozen_persona'; readonly persona: string }
+
+/**
+ * The host's own read-only GraphQL introspection send. It is discovery, never evidence: no exchange row, no fact and no
+ * route hop is recorded for it.
+ */
+export type HostPassiveIntrospectBinding =
+  | { readonly kind: 'unavailable' }
+  | {
+      readonly kind: 'bound'
+      readonly sendIntrospection: (req: {
+        readonly origin: CanonicalOrigin
+        readonly concretePath: string
+        readonly auth: HostPassiveIntrospectAuth
+        readonly query: string
+      }) => Promise<HostIntrospectHttpResult>
+    }
 
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
@@ -117,6 +153,8 @@ export interface V9Option7ExecutionSeam {
   readonly v9CrossOriginRead: PersonaCrossOriginReader | null
   /** The same run browser's Mode 2 virtual cross-site origin opener (`bindLiveSeamCrossSiteOrigin`). */
   readonly v9CrossSiteOrigin: CrossSiteOriginOpener | null
+  /** The host's introspection send to a path that answered as GraphQL. */
+  readonly hostPassiveIntrospect: HostPassiveIntrospectBinding
   readonly wireCatalog?: WireTemplateCatalog | null
   /** The run's durable `frontier_items` store, or why this seam has none (its ledger then lives in memory only). */
   readonly frontierStore: FrontierStoreBinding
@@ -124,7 +162,8 @@ export interface V9Option7ExecutionSeam {
   readonly onEvent:
     | ((kind: string, message: string, detail: Record<string, unknown>) => void)
     | null
-  readonly v9RepoDir?: string | null
+  /** The run's readable source checkout: no run starts without one. */
+  readonly v9RepoDir: string
   readonly routes?: readonly GridRoute[]
   readonly allowedOrigins?: readonly string[]
   readonly principals?: readonly GridPrincipal[]
@@ -142,6 +181,14 @@ export interface V9Option7ExecutionSeam {
     readonly runtimeSpecRows?: readonly OpenapiRouteRow[]
     /** The target's Phase-0 served specs among those rows (body digest, mount); absent => none. */
     readonly phase0SpecDocuments?: readonly Phase0ServedDocument[]
+    /** Where the project's lab keeps its data (`projectLabDataStores`), read once per run; absent => none known. */
+    readonly labDataStores?: readonly string[]
+    /** The gateway of the project's lab (`projectLabGateway`), read once per run; absent => none. */
+    readonly labGateway?: LabGateway
+    /** What the services Kovo runs in the lab mean for the run (`projectLabNotes`), read once per run; absent => none. */
+    readonly labNotes?: readonly string[]
+    /** The project's own addresses that this run does not cover (`uncoveredOriginsOf`); absent => none known. */
+    readonly uncoveredOrigins?: readonly string[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>
@@ -157,6 +204,8 @@ export interface V9Option7ExecutionSeam {
       | null
     /** Persist a prove-host 2-round receipt no `verify_finding` oracle re-settles (`file_boundary`, `auth_state_machine`). */
     readonly persistHostConfirmedReceipt?: PersistHostConfirmedReceipt | null
+    /** The repositories (`owner/repo`) under `v9RepoDir`; absent/empty => a finding names no place in the source. */
+    readonly mountedRepos?: readonly string[]
     /** The run's canary broker as the coding prove host's OOB custody (`bindBrokerOobCustody`). */
     readonly oobCustody?: ProveOobCustodyPort | null
   }

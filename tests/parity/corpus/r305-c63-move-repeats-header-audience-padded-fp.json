@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/request-credentials.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

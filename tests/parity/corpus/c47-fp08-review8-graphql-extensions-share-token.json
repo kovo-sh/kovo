@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 8 bypass. The tenant-A owner's document read issues a share link (`/api/docs/<id>?share=<token>`). The tenant-B member POSTs `/graphql` with `query { doc(id: \"<id>\") { id title } }` and carries the handle in the GraphQL envelope `extensions` object; it receives the document while an anonymous identical request is 401. The GraphQL body decodes (`selectorValues` = selection args only), so `argText` never falls back to the raw body and `extensions` values never enter the probe token set: the share redemption confirmed. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

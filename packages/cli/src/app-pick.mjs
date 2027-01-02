@@ -7,7 +7,10 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
+import { folderPlace, placeRefusal } from './folder-place.mjs'
+import { isLabOrigin } from './lab-origin.mjs'
 import { REPO_BYTES } from './line-endings.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { resolveHome } from './rpc.mjs'
 
 /** Setup state file (owned by the `kovo setup` step machine); this module only reads `recentApps` from it. */
@@ -50,6 +53,18 @@ export async function gitTopLevel(ctx) {
 }
 
 /**
+ * The app that the current folder stands for, for `--app-current` and for every `kovo lab` command alike: the folder itself when it has a
+ * lab, which may be one folder of a big repository, else the git work tree around it.
+ * @param {{ cwd: string }} ctx @param {(ctx: { cwd: string }) => Promise<string | null>} [topOf]
+ * @returns {Promise<string | null>}
+ */
+export async function appFolderHere(ctx, topOf = gitTopLevel) {
+  const cwd = resolve(ctx.cwd)
+  const hasLab = ['lab.compose.yml', 'lab.json'].some(file => existsSync(join(cwd, '.kovo', file)))
+  return hasLab ? cwd : topOf(ctx)
+}
+
+/**
  * Recent picks recorded in `<home>/setup-state.json` (`recentApps`), newest first. A missing file means no picks;
  * an unreadable or malformed file is an error, never silently treated as empty.
  * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string }} ctx
@@ -86,17 +101,19 @@ function pickKey(pick) {
 }
 
 /**
- * App candidates in offer order: the cwd's git repo, then recent picks (deduped), then the three "other" choices.
- * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, runner: Function }} ctx
+ * App candidates in offer order: the app of the current folder, {@link appFolderHere} (unless {@link resolveChoice} would refuse it), then recent picks
+ * (deduped), then the three "other" choices.
+ * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @returns {Promise<AppCandidate[]>}
  */
 export async function listCandidates(ctx) {
   /** @type {AppCandidate[]} */
   const out = []
   const seen = new Set()
-  const top = await gitTopLevel(ctx)
-  if (top) {
-    const pick = /** @type {AppPick} */ ({ kind: 'repo', path: top, name: basename(top) })
+  const here = placeRefusal(folderPlace(ctx, ctx.cwd)) === null ? await appFolderHere(ctx) : null
+  if (here) {
+    const kind = here === (await gitTopLevel(ctx)) ? 'repo' : 'folder'
+    const pick = /** @type {AppPick} */ ({ kind, path: here, name: basename(here) })
     out.push({ kind: 'cwd_repo', pick })
     seen.add(pickKey(pick))
   }
@@ -164,7 +181,7 @@ async function downloadArchive(ctx, archiveUrl, dest) {
   const archive = `${staging}.tar.gz`
   mkdirSync(staging, { recursive: true })
   try {
-    const res = await globalThis.fetch(archiveUrl, { redirect: 'follow' })
+    const res = await outsideFetch(archiveUrl, { redirect: 'follow' })
     if (!res.ok || !res.body) return { kind: 'failed', reason: `Downloading ${archiveUrl} failed (HTTP ${res.status}).` }
     await pipeline(Readable.fromWeb(res.body), createWriteStream(archive, { mode: 0o600 }))
     const host = { env: ctx.env, exec: (cmd, args, opts) => ctx.runner(cmd, args, { ...opts, cwd: ctx.cwd }) }
@@ -187,14 +204,16 @@ async function hasGit(ctx) {
 
 /**
  * Resolve a confirmed choice into an {@link AppPick}: verify a folder, fetch a GitHub URL into `<home>/apps/<name>`
- * (shallow git clone, or the source archive when git is missing), or accept a running URL as a black-box target.
- * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, runner: Function }} ctx
+ * (shallow git clone, or the source archive when git is missing), or accept the URL of an app that runs on this computer.
+ * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @param {AppChoice} choice
  * @returns {Promise<ResolveResult>}
  */
 export async function resolveChoice(ctx, choice) {
   switch (choice.kind) {
     case 'folder': {
+      const refusal = placeRefusal(folderPlace(ctx, choice.path))
+      if (refusal !== null) return { kind: 'invalid', reason: refusal.reason, hint: refusal.hint }
       const path = resolve(ctx.cwd, choice.path)
       if (!existsSync(path) || !statSync(path).isDirectory()) {
         return { kind: 'invalid', reason: `${path} is not a folder.`, hint: 'Pass the path of the app folder.' }
@@ -228,6 +247,10 @@ export async function resolveChoice(ctx, choice) {
       const url = new URL(choice.url)
       if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
         return { kind: 'invalid', reason: 'The URL must be http(s) without credentials.', hint: 'Use e.g. http://localhost:3000.' }
+      }
+      if (!isLabOrigin(url.origin)) {
+        const hint = 'Name its folder or its GitHub repository, and Kovo runs it in a lab.'
+        return { kind: 'invalid', reason: `${url.origin} is not on this computer, and Kovo tests no live app.`, hint }
       }
       return { kind: 'resolved', app: { kind: 'url', origin: url.origin } }
     }

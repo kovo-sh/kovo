@@ -1,0 +1,142 @@
+/**
+ * TA3 W3 (<5s, `$0`): the span-claim check reads the case with the names the reviewer cited it by, and the wire reading
+ * guide states one data-scope rule.
+ *   1. `spanClaimProbeOf` keeps the case file's `actor`, `counterparty` and each step's `exchangeId`: neutral tokens
+ *      only, never a persona handle, tenant ref, role, host exchange id or secret;
+ *   2. a reported contradiction stands whatever verdict is filed beside it;
+ *   3. a data scope inside one schema needs no role, and `config_tenant` never shows which one a persona belongs to.
+ * Synthetic records API only.
+ */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import {
+  decodeSpanClaimReport,
+  spanClaimProbeOf,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+
+const SECRET = 'operator-held-value-77'
+const ACTOR = { handle: 'mallory_handle', role: 'clerk_role', tenantRef: 'tenant-ref-b' }
+const OWNER = { handle: 'olive_handle', role: 'chief_role', tenantRef: 'tenant-ref-a' }
+const RECORD = '/api/records/5'
+
+const flat = (text: string): string => text.replace(/\s+/g, ' ')
+
+const read = (exchangeId: string, seq: number, who: typeof ACTOR): KisFact => ({
+  ...{ exchangeId, seq, origin: 'http://app-a.test', method: 'GET', path: RECORD, status: 200 },
+  ...{
+    requestHeaders: {},
+    actorPersona: who.handle,
+    actorTenant: who.tenantRef,
+    actorRole: who.role,
+  },
+  responseBody: JSON.stringify({ id: 5, memo: SECRET }),
+})
+
+/** The owner's read of a record (the anchor), then the actor's read of it (the probe). */
+const capsuleOf = (anchor: string | null): KernelInputSnapshotV1 => ({
+  ...{ schemaVersion: 1, oracle: 'access_control', opId: null, outcome: 'rejected' },
+  ...{ reasonCode: null, failedStage: null },
+  facts: [read('host-xid-owner', 0, OWNER), read('host-xid-actor', 1, ACTOR)],
+  personas: [OWNER, ACTOR],
+  claims: {
+    probe: 'host-xid-actor',
+    ...(anchor === null ? {} : { anchor }),
+    ...{ anonControls: [], controls: [], transcript: null },
+  },
+  ...{ canaries: [], policyPremise: null },
+  verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'r' },
+})
+
+function shownOf(anchor: string | null) {
+  const doc = defenseCaseDocOf({
+    lead: { method: 'GET', pathTemplate: '/api/records/:id' },
+    snapshot: capsuleOf(anchor),
+    secrets: [{ value: SECRET, placeholder: '[REDACTED:operator]' }],
+    draw: hostDrawOf({ kind: 'seeded', seed: 5 }),
+    observedDenials: [],
+  })
+  const probe = spanClaimProbeOf(doc)
+  assert.ok(probe !== null)
+  return { doc, probe, caseFile: projectDefenseCaseFile(doc) }
+}
+
+describe('1. the check reads the case by the names the reviewer cited', () => {
+  test('actor, counterparty and every exchangeId are the case document own', () => {
+    const { doc, probe, caseFile } = shownOf('host-xid-owner')
+    assert.deepEqual(probe.actor, doc.actor)
+    assert.deepEqual(probe.actor, probe.party)
+    assert.deepEqual(probe.counterparty, doc.counterparty)
+    assert.notDeepEqual(probe.counterparty, probe.actor)
+    assert.deepEqual(
+      probe.timeline.map(s => [s.step, s.exchangeId, s.slot]),
+      [
+        [1, 'x1', 'setup'],
+        [2, 'x2', 'probe'],
+      ],
+    )
+    assert.deepEqual(probe.timeline[0]!.party, probe.counterparty)
+    for (const { exchangeId } of probe.timeline)
+      assert.ok(caseFile.includes(exchangeId), `the reviewer was shown ${exchangeId}`)
+  })
+
+  test('a case with no other party says so', () => {
+    assert.equal(shownOf(null).probe.counterparty, 'none')
+  })
+
+  test('only neutral tokens reach the check', () => {
+    const { probe } = shownOf('host-xid-owner')
+    for (const shown of [probe.actor, probe.counterparty]) {
+      assert.ok(shown !== 'none')
+      assert.deepEqual(Object.keys(shown).sort(), ['persona', 'tenant'])
+      assert.match(shown.persona, /^P\d+$/)
+      assert.match(shown.tenant, /^T\d+$/)
+    }
+    const message = policyDisclaimerPromptOf(
+      disclaimerInputOf({
+        review: { kind: 'sealed_effect', probe },
+        violationCase: 'x2 serves the record of the counterparty.',
+        steelmanDefense: 'The record may be shared.',
+      }),
+      'standard',
+    ).user
+    assert.ok(message.includes('"exchangeId": "x2"'))
+    for (const raw of [...Object.values(ACTOR), ...Object.values(OWNER), 'host-xid', SECRET])
+      assert.ok(!message.includes(raw), raw)
+  })
+
+  test('the prompt says how to read the three fields', () => {
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
+    assert.ok(prompt.includes("each step's exchangeId, slot, party"))
+    assert.ok(
+      prompt.includes('actor is the party that sent the probe, counterparty the other party'),
+    )
+    assert.ok(prompt.includes('means the timeline step with that exchangeId'))
+  })
+})
+
+describe('2. the decode', () => {
+  test('a reported contradiction overturns, whatever verdict stands beside it', () => {
+    const contradictions = [
+      { claim: 'restricted', opposingQuote: 'open: true', line: 'src/a.js:1' },
+    ]
+    const decoded = (verdict: string) =>
+      decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => ['{ open: true }'])
+        .kind
+    assert.equal(decoded('contradicted'), 'contradicted')
+    assert.equal(decoded('consistent'), 'contradicted')
+  })
+})

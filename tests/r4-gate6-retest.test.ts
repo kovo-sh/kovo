@@ -13,7 +13,6 @@ import test from 'node:test'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
 import {
   generateAndReviewPatch,
@@ -25,8 +24,9 @@ import {
 } from '../src/server/receipt-export.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable, replaySpecs, reports, retestRuns } from '../src/server/storage/schema.ts'
-import { Store } from '../src/server/store.ts'
+import type { Store } from '../src/server/store.ts'
 import type { WorkerBackend, WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { startScriptedPatchLab } from './helpers/scripted-patch-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
@@ -43,57 +43,22 @@ function enableLocalLabEnv(t: { after: (fn: () => void) => void }): void {
   t.after(() => env[Symbol.dispose]())
 }
 
-function makeGrant(origin: string): Grant {
-  return {
-    origin,
-    tier: 2,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    audit: () => {},
-    personas: new Map([
-      ['alice', { id: 'p-alice', handle: 'alice', roleLabel: 'member (org-a)', originAllowlist: [origin], authKind: 'bearer', headerName: 'Authorization', secret: 'Bearer tok-alice', canaryMarkers: [] }],
-      ['bob', { id: 'p-bob', handle: 'bob', roleLabel: 'member (org-b)', originAllowlist: [origin], authKind: 'bearer', headerName: 'Authorization', secret: 'Bearer tok-bob', canaryMarkers: [] }],
-    ]),
-  }
-}
-
+/** A run on the lab with two accounts of different tenants: its grant, its store and its first worker. */
 function makeStoreWithRun(t: { after: (fn: () => void) => void }, origin: string) {
   enableLocalLabEnv(t)
-  const dataDir = makeTempDir('store', t)
-  const storage = new Store(dataDir)
-  t.after(() => storage.close())
-  const project = storage.createProject({
-    requestId: randomUUID(),
-    name: 'R4 Gate6 Retest Guard Project',
-    seeds: [origin],
-    environment: 'local-lab',
-  })
-  const run = storage.createRun({
-    requestId: randomUUID(),
-    projectId: project.id,
-    goal: 'Verify R4-H-8/9/10 Gate-6 composite retest & export guards',
-    sourceMode: 'public',
+  const { grant, stored, run, assignmentId } = realGrant(t, {
+    origins: [origin],
     capabilityTier: 2,
-    budgetUsd: 5,
-    budgetRequests: 50,
-    maxRpsPerOrigin: 10,
-    workerConcurrency: 1,
-    workerMaxTurns: 5,
+    personas: [
+      { handle: 'alice', roleLabel: 'member (org-a)', authKind: 'bearer', secret: 'tokenOfAlice42' },
+      { handle: 'bob', roleLabel: 'member (org-b)', authKind: 'bearer', secret: 'tokenOfBob42' },
+    ],
   })
-  storage.command({ requestId: randomUUID(), runId: run.id, action: 'discover', consent: true })
-  const asset = storage.run(run.id).candidates[0]!
-  storage.command({
-    requestId: randomUUID(),
-    runId: run.id,
-    action: 'scope',
-    expectedScopeRevision: 0,
-    assetIds: [asset.id],
-    consent: true,
-    capabilityTier: 2,
-  })
-  const hydratedRun = storage.run(run.id)
-  const worker = storage.makeWorker(hydratedRun, 'investigation', asset, 'Probe', 'R4 Gate6 worker')
-  return { storage, project, run: hydratedRun, asset, worker }
+  const { store: storage } = stored
+  const [asset] = run.candidates
+  const worker = storage.worker(assignmentId)
+  assert.ok(asset && worker)
+  return { grant, storage, run, asset, worker }
 }
 
 function makeStubBackend(onRun?: (options?: WorkerSessionOptions) => void): WorkerBackend {
@@ -172,6 +137,7 @@ function seedCompositeFinding(params: {
     reqHeaders: {},
     status: 403,
     body: JSON.stringify({ error: 'forbidden' }),
+    extent: 'whole',
   })
   const ex1 = storage.recordExchange({
     ...exBase,
@@ -181,6 +147,7 @@ function seedCompositeFinding(params: {
     reqHeaders: {},
     status: 200,
     body: JSON.stringify({ tenant: 'org-b', directoryToken: origDirTok }),
+    extent: 'whole',
   })
   const ex2 = storage.recordExchange({
     ...exBase,
@@ -190,6 +157,7 @@ function seedCompositeFinding(params: {
     reqHeaders: { 'content-type': 'application/json', 'content-length': String(ex2RawBody.length) },
     status: 200,
     body: JSON.stringify({ exportToken: origExpTok }),
+    extent: 'whole',
   })
   const ex3 = storage.recordExchange({
     ...exBase,
@@ -199,6 +167,7 @@ function seedCompositeFinding(params: {
     reqHeaders: ex3Headers,
     status: 200,
     body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }),
+    extent: 'whole',
   })
 
   const cap1 = 'cap:hop-1:directory_token'
@@ -344,7 +313,7 @@ function seedCompositeFinding(params: {
 
 test('R4-H-10 Guard 3: a legacy composite row is refused by Gate 6 and never writes retest_runs or replay_specs.proof_receipt; newer reproduced retest wins in receipt-export and report-export', async (t) => {
   const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
-  const { storage, run, asset, worker } = makeStoreWithRun(t, origin)
+  const { grant, storage, run, asset, worker } = makeStoreWithRun(t, origin)
   const labRunner = lab.attach(run.id)
   const seeded = seedCompositeFinding({ storage, run, assetId: asset.id, worker, origin })
 
@@ -373,7 +342,8 @@ test('R4-H-10 Guard 3: a legacy composite row is refused by Gate 6 and never wri
       replaySpec: seeded.spec,
       replaySpecId: seeded.specRow.id,
       broker,
-      grant: makeGrant(origin),
+      grant,
+      signal: new AbortController().signal,
       storage,
       assignmentId: worker.id,
       baselineCaller: { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
@@ -541,7 +511,7 @@ test('R4-H-8 Guard 4: author and full workflow decide Gate 1 host-locally and ne
   assert.deepEqual(observedRunIds, [], 'no repo-mounting backend.run (with or without runId) may be issued for syntax checks')
 })
 
-test('R4-H-9 Guard 6: explicit Gate-4 baseline caller never replays a probe arm or authMutation step', () => {
+test('R4-H-9 Guard 6: explicit Gate-4 baseline caller never replays a probe arm or authMutation step', t => {
   const origin = 'http://127.0.0.1:4011'
   const step = (id: string, role: string, pathAndQuery: string, extra: Record<string, unknown> = {}) => ({
     id, role, description: id, request: { origin, method: 'GET', pathAndQuery, persona: 'alice', ...extra },
@@ -554,7 +524,7 @@ test('R4-H-9 Guard 6: explicit Gate-4 baseline caller never replays a probe arm 
       step('probe', 'probe', '/api/items/2'),
     ],
   } as unknown as DeclarativeReplaySpec
-  const grant = { canRead: () => true } as unknown as Grant
+  const { grant } = makeStoreWithRun(t, origin)
   const pick = (pathAndQuery: string) =>
     synthesizeGate6BaselineCaller({
       explicitBaselineCaller: { origin, method: 'GET', pathAndQuery, persona: 'alice' },

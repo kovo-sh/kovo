@@ -1,8 +1,7 @@
 /**
- * Registry contracts of the `protocol_state` settlement, keyed by kernel sub-oracle (`layer: verify`). The
- * `protocol_state` route's own modes are its sub-oracles (sub-oracle = mode = alias); every sibling route the
- * settlement owns (C104a `forced_session_invalidation`, `credential_redemption`) is one sub-oracle named by its
- * canonical, contracted by its default mode row. Derived from `ORACLE_SPEC_REGISTRY` only (no hand-kept table).
+ * Registry contracts of the `protocol_state` settlement, keyed by kernel sub-oracle (`layer: verify`). Every route the
+ * settlement owns is one sub-oracle named by its canonical, contracted by its default mode row. Derived from
+ * `ORACLE_SPEC_REGISTRY` only (no hand-kept table).
  *
  * Also the shared variant kit of `projector/builders/protocol-state.ts`: the `ProtocolVariant` contract every
  * `oracles/protocol-state/<sub-oracle>.variant.ts` implements, plus the host-custody arm shaping and settlement-param
@@ -20,19 +19,15 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import type { ProtocolCustodyRequest } from '../inline/non-authz-dispatch.ts'
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
-import { requestJsonOf } from './prove-csrf-token-carrier.ts'
-import { protocolArmWireOf } from './prove-exchange-views.ts'
+import { requestJsonOf } from './prove-csrf-request-view.ts'
+import { protocolArmWireOf, targetResponseHeadersOf } from './prove-exchange-views.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import {
-  describeOracles,
-  firstRoleArm,
-  resolveOracleRoute,
-  type ProveOracleDescriptor,
-} from './prove-oracle-routing.ts'
+import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
+import type { UnresolvedRestrictedPremise } from './prove-mass-assign-premise.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import {
   protocolWireCredentialsOf,
@@ -45,35 +40,22 @@ import type {
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 
-const HUB = 'protocol_state'
-/** The route settles through this settlement: the hub, or a sibling route that is one sub-oracle. */
-export const settlesProtocolState = (route: Pick<ProveOracleDescriptor, 'settlement'>): boolean =>
-  route.settlement === HUB
-const ROUTES = describeOracles().filter(settlesProtocolState)
-const SIBLINGS = ROUTES.filter(r => r.canonical !== HUB)
+const ROUTES = describeOracles().filter(r => r.settlement === 'protocol_state')
 
-/** Sub-oracle -> its registry mode contract. */
+/** Sub-oracle -> the registry contract of its route's default mode. */
 export const PROTOCOL_STATE_CONTRACTS: ReadonlyMap<string, OracleModeSpec> = new Map(
   ROUTES.flatMap(r =>
-    r.canonical === HUB
-      ? r.spec.modes.map(m => [m.mode, m] as const)
-      : r.spec.modes.filter(m => m.mode === r.defaultMode).map(m => [r.canonical, m] as const),
+    r.spec.modes.filter(m => m.mode === r.defaultMode).map(m => [r.canonical, m] as const),
   ),
 )
 
-/** Every sub-oracle name the settlement shapes. */
-export const PROTOCOL_STATE_SUB_ORACLES: ReadonlySet<string> = new Set([
-  ...(resolveOracleRoute(HUB)?.aliases ?? []),
-  ...SIBLINGS.map(r => r.canonical),
-])
-
-/** The sub-oracle a (normalized) name selects: a hub alias, a sibling route or alias, or a sibling route's mode. */
+/** The sub-oracle a (normalized) name selects: a route of the settlement by any of its names, or one of its modes. */
 export function protocolStateSubOracleNamed(name: string): string | null {
-  if (PROTOCOL_STATE_SUB_ORACLES.has(name)) return name
-  const route = resolveOracleRoute(name)
-  if (route && settlesProtocolState(route) && PROTOCOL_STATE_SUB_ORACLES.has(route.canonical))
-    return route.canonical
-  return SIBLINGS.find(r => r.spec.modes.some(m => m.mode === name))?.canonical ?? null
+  const canonical = resolveOracleRoute(name)?.canonical
+  const route =
+    ROUTES.find(r => r.canonical === canonical) ??
+    ROUTES.find(r => r.spec.modes.some(m => m.mode === name))
+  return route?.canonical ?? null
 }
 
 /**
@@ -86,26 +68,34 @@ export function protocolStateSubOracleNamed(name: string): string | null {
  */
 export const CROSS_OP_GUARD_ROLE = 'guardedFactorless'
 
-/**
- * Every legal `step_up_bypass` `effect` param, in the settlement's switch order (`prove-protocol-step-up-settlement.ts`
- * checks it `satisfies` the kernel effect union, so a kernel effect rename is a compile error here).
- */
-export const STEP_UP_EFFECT_VALUES = [
+/** The `effect` values that settle on the 5 in-session arms. */
+const STEP_UP_IN_SESSION_EFFECTS = [
   'factor_removal',
   'resource_deletion',
   'secret_rotation',
   'identity_rebind',
+] as const
+
+/**
+ * Every `step_up_bypass` `effect` param the settlement recognises (`credential_rotation` only to refuse it by name), in the settlement's switch order (`prove-protocol-step-up-settlement.ts`
+ * checks it `satisfies` the kernel effect union, so a kernel effect rename is a compile error here).
+ */
+export const STEP_UP_EFFECT_VALUES = [
+  ...STEP_UP_IN_SESSION_EFFECTS,
   'session_elevation',
   'credential_rotation',
 ] as const
 
-/** The legal `effect` values as the usage hint names them. */
-const STEP_UP_EFFECT_USAGE = `params.effect is one of: ${STEP_UP_EFFECT_VALUES.join(' | ')}`
+/** The settleable `effect` values as the usage hint names them, and what each readback may send. */
+const STEP_UP_EFFECT_USAGE =
+  `params.effect in_session: ${STEP_UP_IN_SESSION_EFFECTS.join(' | ')}; login stage: session_elevation ` +
+  '(credential_rotation is not settleable). beforeRead and afterRead send 1 read request each: fetch form / CSRF ' +
+  'tokens in kovo.setup'
 
 export const CROSS_OP_FACTOR_GUARD_GAP =
   'the guardedFactorless slot (a refused factorless call on another operation) does not attest the factor gate on its ' +
-  "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Bind " +
-  "kovo.bind({ wrongFactor: res }) to the probe's own request plus one wrong factor field (refused) for the " +
+  "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Send " +
+  "kovo.control('wrongFactor', fn) with the probe's own request plus one wrong factor field (refused) for the " +
   `in-session step_up_bypass contract. ${STEP_UP_EFFECT_USAGE}`
 
 // ===== Shared variant kit of `projector/builders/protocol-state.ts` =====
@@ -191,6 +181,28 @@ export function armCustodyOf(core: ProveHostCore, ex: RecordedRoundExchange) {
 }
 
 /**
+ * pmr-fad132589de5: the wire reader's record of a cut `Set-Cookie` line, a cut header value and the raw `Location` lines
+ * (absent = unattested, never "clean"), so the kernel never compares a cut or folded header as a whole one.
+ */
+const headerCutCustodyOf = (
+  ex: RecordedRoundExchange,
+  fact: ReturnType<typeof armCustodyOf>['fact'],
+): Pick<
+  ProtocolReadArm,
+  'responseSetCookieHeaderTruncated' | 'responseHeaderTruncated' | 'responseLocationCount'
+> => ({
+  ...(fact?.responseSetCookieHeaderTruncated === true
+    ? { responseSetCookieHeaderTruncated: true }
+    : {}),
+  ...(ex.headerCustody
+    ? {
+        responseHeaderTruncated: ex.headerCustody.headerTruncated,
+        responseLocationCount: ex.headerCustody.locationCount,
+      }
+    : {}),
+})
+
+/**
  * Kernel protocol arm of one recorded exchange. Principal = `protocolPrincipalOf`; the credential fingerprint is the
  * principal's host credential identity, extended with every credential the script presented and, for a principal-less
  * arm, every credential the broker attached (`protocolWireCredentialsOf`), so an anonymous arm riding a session-jar
@@ -233,8 +245,9 @@ export function protocolArmOf(
     credentialCarrier: carrier,
     // c60-96d53360f6 G1: broker-attached jar cookies ride the paired plane by attested value, never off it unseen.
     requestHeaders: wireJarCookiePlaneOf(ex.requestHeaders, fact),
-    responseHeaders: ex.responseHeaders,
+    responseHeaders: targetResponseHeadersOf(ex),
     responseBody: ex.responseBody,
+    ...headerCutCustodyOf(ex, fact),
     ...protocolArmWireOf(state, ex),
     // Arm-identity W1 R3 Part B: the broker's sealed egress identity (no fact-log record = `null`, never binds; a live
     // fact the broker projected none onto reads `fact_log_unbound`, as its KIS capture does; never legacy).
@@ -288,10 +301,12 @@ export interface ShapedRequest {
   readonly request: ProtocolCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
   readonly vulnClass: string
-  /** Host premise-sourcing gap rendered in a rejection hint (the kernel still decides the verdict). */
-  readonly premiseGap?: string
+  /** The unfilled restricted-field premise, rendered on a kernel `restricted_premise_missing` (the kernel still decides). */
+  readonly premiseGap?: UnresolvedRestrictedPremise
   /** Host target-selection gap rendered on a kernel `target_mismatch` (the kernel still decides). */
   readonly targetGap?: string
+  /** Kept-value gap rendered on a kernel `probe_token_not_bypassed` (the kernel still decides). */
+  readonly tokenGap?: string
   /** Absent / opaque declared writer role: its `elevated` tier is a fail-closed default, not host evidence. */
   readonly writerRoleGap?: string
 }
@@ -346,6 +361,9 @@ export function raceOutcome(r: RaceShape): ShapeOutcome {
       return { gap: r.gap, reasonCode: 'race_burst_missing', subGap: null }
     case 'fresh_state_unbound':
       return { gap: r.gap, reasonCode: 'race_fresh_state_unbound', subGap: null }
+    case 'after_read_unsettled':
+      // The live conservation kernel's code for the same twins' settled tail (`reject-codes/conservation.ts`).
+      return { gap: r.gap, reasonCode: 'after_read_unsettled', subGap: null }
     case 'witness_unbound':
       return { gap: r.gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     case 'param_malformed': {

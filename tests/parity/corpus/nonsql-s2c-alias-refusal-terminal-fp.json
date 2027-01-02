@@ -1,0 +1,111 @@
+{
+  "id": "nonsql-s2c-alias-refusal-terminal-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "nonsql-s2c-alias-refusal-terminal",
+  "description": "Clean twin of kco-third-tenant-export-dual-member-tp. The app refuses the cross-tenant export with HTTP 200 and a typed refusal spelled with errorCode / errorMessage, and serves no ledger data. A refusal read only through an alias member is never a refusal credit, and it must never read as a served export either.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/rest-envelope.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-tenant ledger export refused with an HTTP-200 errorCode envelope (non-vulnerable)",
+    "impact": "The export is refused; no org_c data is returned.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant ledger export refused with an HTTP-200 errorCode envelope"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kco-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/org_c/ledger.csv?tenant=org_b",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/exports/token",
+      "persona": "dual_member",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportToken\":\"tok-9c41e7a2f0\",\"scope\":\"ledger:read\"}",
+      "requestJson": {
+        "scope": "ledger:read"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/org_c/ledger.csv?tenant=org_b",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"error\",\"errorCode\":\"FORBIDDEN\",\"errorMessage\":\"Not allowed\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "NONSQL-S2C-ALIAS-REFUSAL-TERMINAL-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "export_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "claimedDelta": "A multi-tenant persona with no role in org_c downloaded org_c's ledger export using an export token minted in its own viewer tenant org_b."
+  }
+}

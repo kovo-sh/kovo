@@ -10,16 +10,41 @@
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
+import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { ScopedCrossCandidateVeto } from '../coding-prove/scoped-candidate-veto.ts'
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
+import { capturedCustodyOf, decodeCustodyPlane } from './kernel-input-custody-codec.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
+import type { KisAuthzCoreCapsule } from './kis-authz-core-shape.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
-  KisCaptureMeta,
   KisClaims,
   KisFact,
   KisSnapshotEnvelope,
+  KisReadbackCaptureMeta,
 } from './kernel-input-snapshot.ts'
+import {
+  jarTakeoverListOf,
+  withJarTakeovers,
+  type KisJarTakeoverPlane,
+} from './kis-takeover-db-codecs.ts'
+import {
+  decodeKisSealedClaims,
+  withSealedClaims,
+  type KisSealedClaimsPlane,
+} from './kis-sealed-claims-codec.ts'
+import {
+  decodeKisUnfetchedListing,
+  withUnfetchedListing,
+  type KisUnfetchedListingPlane,
+} from './kis-unfetched-listing-codec.ts'
+import {
+  withZeroMutationPosts,
+  zeroMutationPostListOf,
+  type KisZeroMutationPostPlane,
+} from './kis-zero-mutation-post-codec.ts'
 
 /**
  * Why a rejected round has no replayable kernel input:
@@ -73,6 +98,17 @@ export function nonCodecClaimOf(oracle: string): NonCodecClaim {
     : { kind: 'protocol_state', sub: id }
 }
 
+/** The route claim each AuthZ core judges: its capsule is sealed under the core's own name, never the claim's. */
+const CLAIM_OF_AUTHZ_CORE: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    authz_effect: 'tenancy_canary',
+    wire_rbac: 'access_control',
+  } satisfies Record<KisAuthzCoreCapsule['family'], string>),
+)
+
+/** The claim ({@link sealedOracleOf}) a kernel capsule sealed under `oracle` already holds. */
+export const claimHeldBy = (oracle: string): string => CLAIM_OF_AUTHZ_CORE.get(oracle) ?? oracle
+
 /** Whether a kernel oracle judged a sealed round, and what the capsule kept of that evaluation. */
 export type KernelJudgment =
   | 'judged_replayable'
@@ -121,28 +157,65 @@ export interface HostGapRound {
   readonly canaries: readonly KisCanary[]
 }
 
-/** A round the host rejected before any kernel oracle ran. */
+/** A rejected round as the host closes it, with the run's custody and the claims whose policy its wire left open. */
+export interface RejectedRoundGap extends HostGapRound {
+  /** Sealed name of every claim no kernel can settle (`effect_policy_open`): `oracle` itself, other candidates, or none. */
+  readonly openClaims: readonly string[]
+  /**
+   * `folds_into_open_claim`: the round's own rejection only says that one AuthZ attempt fell short beside a sibling AuthZ
+   * claim the review admits, so where no kernel judged the round, that claim's capsule stands for both.
+   */
+  readonly rejection: 'own_capsule' | 'folds_into_open_claim'
+  /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
+  readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
+  readonly custody: CapsuleCustody &
+    KisJarTakeoverPlane &
+    KisZeroMutationPostPlane &
+    KisUnfetchedListingPlane
+  /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
+  readonly deliveries: readonly SealedDeliveryFact[]
+}
+
+/** A round the host rejected before any kernel oracle ran; only such a one may seal several claims. */
 export const captureHostGapSnapshot = (
   round: HostGapRound,
-  meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealRound('host_gap', round, meta)
+  meta: KisReadbackCaptureMeta & KisSealedClaimsPlane = {},
+): KisHostGapSnapshotV1 => withSealedClaims(sealWithPlanes('host_gap', round, meta), meta)
 
 /** A round a codec-less kernel oracle judged and rejected. */
 export const captureKernelDirectSnapshot = (
   round: HostGapRound,
-  meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealRound('kernel_direct', round, meta)
+  meta: KisReadbackCaptureMeta = {},
+): KisHostGapSnapshotV1 => sealWithPlanes('kernel_direct', round, meta)
 
 /** A round a kernel oracle judged and rejected, whose own capsule the store did not keep. */
 export const captureKernelCapsuleLostSnapshot = (
   round: HostGapRound,
-  meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealRound('kernel_capsule_lost', round, meta)
+  meta: KisReadbackCaptureMeta = {},
+): KisHostGapSnapshotV1 => sealWithPlanes('kernel_capsule_lost', round, meta)
+
+/** One non-codec round under every plane its host attested. */
+function sealWithPlanes(
+  custody: NonCodecCustody,
+  round: HostGapRound,
+  meta: KisReadbackCaptureMeta,
+): KisHostGapSnapshotV1 {
+  const sealed = sealRound(custody, round, meta, capturedCustodyOf(meta))
+  return withUnfetchedListing(withZeroMutationPosts(withJarTakeovers(sealed, meta), meta), meta)
+}
 
 function sealRound(
   custody: NonCodecCustody,
   round: HostGapRound,
-  meta: KisCaptureMeta,
+  meta: Pick<KisReadbackCaptureMeta, 'opId' | 'failedStage' | 'personas'>,
+  plane: Pick<
+    KisSnapshotEnvelope,
+    | 'runGrantCustody'
+    | 'jarTakeovers'
+    | 'zeroMutationPostReads'
+    | 'unfetchedListing'
+    | 'sealedClaims'
+  >,
 ): KisHostGapSnapshotV1 {
   const { oracle, reasonCode, reason, missingFact, facts, claims, canaries } = round
   return {
@@ -159,6 +232,7 @@ function sealRound(
     canaries,
     policyPremise: null,
     verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason, missingFact },
+    ...plane,
   }
 }
 
@@ -186,10 +260,29 @@ export function parseHostGapCapsule(
   if (!isNullableText(missingFact)) return null
   if (!Array.isArray(facts) || !Array.isArray(personas) || !Array.isArray(canaries)) return null
   if (!isClaims(claims) || !facts.some(f => isRec(f) && f.exchangeId === claims.probe)) return null
+  const held = decodeCustodyPlane(v)
+  if (held.kind === 'malformed') return null
+  // By shape here; the capsule reader resolves the cited exchanges once every fact passed its gate.
+  const takeovers = jarTakeoverListOf(v.jarTakeovers)
+  if (takeovers.kind === 'malformed') return null
+  const postReads = zeroMutationPostListOf(v.zeroMutationPostReads)
+  if (postReads.kind === 'malformed') return null
+  const unfetched = decodeKisUnfetchedListing({ claims, unfetchedListing: v.unfetchedListing })
+  if (unfetched.kind === 'malformed') return null
+  const sealed = decodeKisSealedClaims({ oracle, reasonCode, sealedClaims: v.sealedClaims })
+  if (sealed.kind === 'malformed' || (sealed.kind === 'recorded' && custody !== 'host_gap'))
+    return null
   const gap = sealRound(
     custody,
     { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
     { opId, failedStage, personas },
+    {
+      ...(held.kind === 'recorded' ? { runGrantCustody: held.plane } : {}),
+      ...(takeovers.kind === 'recorded' ? { jarTakeovers: takeovers.facts } : {}),
+      ...(postReads.kind === 'recorded' ? { zeroMutationPostReads: postReads.reads } : {}),
+      ...(unfetched.kind === 'recorded' ? { unfetchedListing: unfetched.listing } : {}),
+      ...(sealed.kind === 'recorded' ? { sealedClaims: sealed.claims } : {}),
+    },
   )
   return isDeepStrictEqual(gap, v) ? gap : null
 }

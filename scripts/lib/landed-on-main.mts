@@ -333,6 +333,23 @@ function gitPorcelain(git: GitRun) {
 }
 type Porcelain = ReturnType<typeof gitPorcelain>
 
+/** Resolve an existing commit and return its SHA if it is reachable from any of the given history roots. */
+export function commitInHistory(
+  revision: string,
+  roots: readonly string[],
+  git: GitRun,
+): string | null {
+  const g = gitPorcelain(git)
+  const sha = g.resolve(revision)
+  if (sha === null) return null
+  return roots.some(ref => {
+    const root = g.resolve(ref)
+    return root !== null && g.isAncestor(sha, root)
+  })
+    ? sha
+    : null
+}
+
 export function landedOnMain(q: LandedOnMainQuery, git: GitRun): LandedOnMain {
   const g = gitPorcelain(git)
   const mains = q.mainRefs.flatMap(ref => {
@@ -740,7 +757,7 @@ export const readTrainLandingRecords: (queueFile: string) => readonly LandingRec
 /** The merge-train queue path for `env` (lazy: merge-train-queue.mjs is a heavy module graph). */
 export async function trainQueueFile(env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const { queuePath } = (await import(
-    new URL('./merge-train-queue.mjs', import.meta.url).href
+    new URL('./merge-train-queue-store.mts', import.meta.url).href
   )) as {
     queuePath(env: NodeJS.ProcessEnv): string
   }

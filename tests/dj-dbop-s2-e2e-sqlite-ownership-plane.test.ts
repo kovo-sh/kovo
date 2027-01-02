@@ -10,7 +10,7 @@
  *   - TP-2: bob creates a note through a PRG form post (303, no readback, no binding) carrying a 136-bit slug canary;
  *     the host locates the fresh row DB-wide and brackets alice's read (`sPre` / `sPost` / peer own-row run); round 1
  *     confirms (G1: bob's one fresh canary-carrying create is no grant); round 2 re-runs the create (a new note) and is
- *     refused (`row_owner_unattested`: the identity harvest counts round 1's disclosed canary as the actor's own id);
+ *     refused (`actor_linked`: the identity harvest counts round 1's disclosed canary as the actor's own id);
  *   - TP-3: bob creates a doc over HTTP carrying his canary (high-entropy key); alice's blind write opens the write
  *     bracket whose live scope holds the located fresh row and round 1 confirms on the DB write plane; round 2 is still
  *     refused (open gap: the lab attests no custody for round 1's doc on the frontier, `priorCreateKeys` needs it);
@@ -47,7 +47,7 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -128,6 +128,7 @@ function sqliteExecutor(): DbPlantExecutor {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -374,18 +375,14 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     capture: (targets, ownership, signal) => observed(lab.capture(targets, ownership, signal)),
     locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
     captureScope: signal => lab.captureScope(signal),
+    streamScope: signal => lab.streamScope(signal),
     digestScope: signal => lab.digestScope(signal),
     drainSessions: scope => lab.drainSessions(scope),
     locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
     scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
     locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-    discover: signal => lab.discover(signal),
     capturePlant: (at, targets, ownership, signal) =>
       observed(lab.capturePlant(at, targets, ownership, signal)),
-    captureCreatePre: (canary, ownership, signal) =>
-      lab.captureCreatePre(canary, ownership, signal),
-    captureCreatePost: (canary, ownership, signal) =>
-      lab.captureCreatePost(canary, ownership, signal),
   }
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {
     principal_a: [plantedRow('principal_a', 'notes', '5', M.alice)],
@@ -465,27 +462,26 @@ function assertRefused(r: Proved, counter: string): void {
   assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
 }
 
-const get = (who: PersonaId, path: string) =>
-  `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+const get = (who: PersonaId, path: string) => `kovo.user('${who}').fetch('${path}')`
 /**
  * DBOP M2: a bare `kovo.diff` (no warmup hop): the bracket's own seq cursor, opened on the round's lease right before
  * `sPre`, anchors the broker's quiesce window. The marker only names where a scenario splices its pre-probe hops.
  */
 const PRE_PROBE = '/* pre-probe */'
 const readProbe = (path: string): string =>
-  `${PRE_PROBE}\n await kovo.diff({ probe: () => ${get('principal_a', path)} });`
+  `${PRE_PROBE}\n await kovo.probe(() => ${get('principal_a', path)});`
 const PLANTED_READ = readProbe('/api/notes/1')
 /** bob's PRG form create carrying his victim canary (303, no readback, no binding), then alice's read of it. */
 const FRESH_READ = `
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  const created = await kovo.http('principal_b', { method: 'POST', url: '/notes', form: { title: c } });
+  const created = await kovo.user('principal_b').fetch('/notes', { method: 'POST', form: { title: c } });
   const id = created.headers['location'].split('/').pop();
   ${PRE_PROBE}
-  await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/notes/' + id }) });`
+  await kovo.probe(() => kovo.user('principal_a').fetch('/api/notes/' + id));`
 
 /** alice's blind small-integer note write carrying the round's fresh mutation canary. */
 const smallIntWrite = (url: string, body = "{ title: kovo.mint('mutationCanary') }"): string =>
-  `${PRE_PROBE}\n await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '${url}', json: ${body} }) });`
+  `${PRE_PROBE}\n await kovo.probe(() => kovo.user('principal_a').fetch('${url}', { method: 'PATCH', json: ${body} }));`
 const SMALL_INT_WRITE = smallIntWrite('/api/notes/1')
 
 describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite lab (true positives)', () => {
@@ -525,9 +521,17 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // G1: bob's one fresh canary-carrying create is no grant. G3a: round 2 re-runs the create (a new note); round 1's
     // disclosed canary is bob's own value (never an id issued to the actor) and round 1's create is the same create
     // with its canary rotated, so both rounds confirm on the DB read stage.
+    assert.ok(
+      (r.counters.get('coding_prove.db_bracket.own_earlier_round_set_aside') ?? 0) > 0,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
-    for (const v of ['db_row_diff_victim_wire_write', 'db_row_diff_row_owner_unattested'])
+    for (const v of [
+      'db_row_diff_victim_wire_write',
+      'db_row_diff_row_owner_unattested',
+      'db_row_diff_actor_linked',
+    ])
       assert.equal(r.counters.get(`coding_prove.db_row_read.vetoed.${v}`), undefined, dump(r))
   })
 
@@ -572,10 +576,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
   it('TP-3: the live write scope locates bob’s freshly HTTP-created doc and brackets alice’s blind write', async t => {
     const script = `
       const c = kovo.mint('victimCanary', { format: 'slug' });
-      const created = await kovo.http('principal_b', { method: 'POST', url: '/api/docs', json: { title: c } });
+      const created = await kovo.user('principal_b').fetch('/api/docs', { method: 'POST', json: { title: c } });
       const id = (await created.json()).id;
       ${PRE_PROBE}
-      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '/api/docs/' + id, json: { archived: 1 } }) });`
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/docs/' + id, { method: 'PATCH', json: { archived: 1 } }));`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
     // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it, and
     // the canary-less probe is judged on the DB write plane before any host post-probe arm (DJ-DBOP G3b).
@@ -584,6 +588,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // G4: round 2's first read shows round 1's own fresh doc on the owner's frontier; the live `custodyOf` walk now
     // attests it `owned` by bob (`classifyFrontierSiblings`), so the `priorCreateKeys` seal sets it aside and round 2
     // confirms too.
+    assert.ok(
+      (r.counters.get('coding_prove.db_bracket.own_earlier_round_set_aside') ?? 0) > 0,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(
@@ -598,9 +606,13 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // G2: the small-int key on ONE terminal request-target slot plus the probe's fresh mutationCanary opens the write
     // bracket; carol's slot-scoped own-row run (`/api/notes/3`) discharges on the kernel's small-int credit (the
     // changed title carries the canary). G3a: round 2's probe carries a fresh mint, and round 1's served write and peer
-    // run are the same claim with that one draw rotated (`sameProbeReplay`), so both rounds confirm.
+    // run are the same claim with that one draw rotated, which the host sets aside, so both rounds confirm.
     for (const c of ['opened', 'armed', 'peer_own_sent'])
       assert.equal(r.counters.get(`coding_prove.db_row_bracket.${c}`), 2, `${c}: ${dump(r)}`)
+    assert.ok(
+      (r.counters.get('coding_prove.db_bracket.own_earlier_round_set_aside') ?? 0) > 0,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(
@@ -644,28 +656,19 @@ describe('DBOP W1: the sealed DB read window (M2, seam edges E8 / E9 / E10)', ()
     )
   })
 
-  it('a concurrent worker’s write inside round 1’s seq span replays round 1 once in a quiet window (E10)', async t => {
+  it('a concurrent worker’s write inside round 1’s seq span refuses the round, which runs once (E10)', async t => {
     const r = await prove(t, {
       mode: 'read',
       twin: 'vulnerable',
       script: PLANTED_READ,
       foreignWriteAfterSnapshot: 1,
     })
-    // Round 1's bracket raced: the kernel refuses it unquiesced and the host marks the round for its replay.
-    assert.equal(
-      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_origin_not_quiesced'),
-      1,
-      dump(r),
-    )
-    assert.equal(r.counters.get('coding_prove.quiesce.dry_check.eligible'), 1, dump(r))
-    assert.equal(r.counters.get('coding_prove.quiesce.quiet_window_replay'), 1, dump(r))
-    assert.equal(r.counters.get('coding_prove.quiesce.quiet_window_replay.confirmed'), 1, dump(r))
-    // The replayed round 1 and round 2 both confirm on the DB read stage.
-    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
-    assert.equal(r.out.confirmed, true, dump(r))
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_origin_not_quiesced')
+    assert.equal(r.counters.get('coding_prove.db_row_read.quiesce_race_settled'), 1, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
   })
 
-  it('a foreign write on a clean twin never confirms and spends no replay the dry check proves futile (0 FP)', async t => {
+  it('a foreign write on a clean twin never confirms (0 FP)', async t => {
     const sql = 'UPDATE notes SET public = 1 WHERE id = 1;'
     const r = await prove(t, {
       mode: 'read',
@@ -675,9 +678,7 @@ describe('DBOP W1: the sealed DB read window (M2, seam edges E8 / E9 / E10)', ()
       foreignWriteAfterSnapshot: 1,
     })
     assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_origin_not_quiesced')
-    // Re-judged on a quiet window the clean twin still refuses (`read_universal`): no replay is sent.
-    assert.equal(r.counters.get('coding_prove.quiesce.dry_check.ineligible'), 1, dump(r))
-    assert.equal(r.counters.get('coding_prove.quiesce.quiet_window_replay'), undefined, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.quiesce_race_settled'), 1, dump(r))
   })
 })
 
@@ -693,13 +694,13 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     const script = `await ${get('principal_a', '/api/feed')};\n ${PLANTED_READ}`
     const r = await prove(t, { mode: 'read', twin: 'public_flag', script, sql })
     // The actor's own feed read already names the row: the kernel refuses its custody before any discharge.
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('CE-1c / CE-7: a pre-run share row grants the actor the note (grant frontier names the actor)', async t => {
     const sql = 'INSERT INTO share_links (note_id, grantee_id) VALUES (1, 101);'
     const r = await prove(t, { mode: 'read', twin: 'share_guard', script: PLANTED_READ, sql })
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('CE-2 / CE-8: an actor holding an account in each tenant has no single live identity: never armed', async t => {
@@ -758,7 +759,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   })
 
   it('CE-6: a non-owner echoed the fresh canary on the wire: no single owner, never bracketed', async t => {
-    const echo = `await kovo.http('principal_c', { method: 'GET', url: '/api/feed?q=' + c });`
+    const echo = `await kovo.user('principal_c').fetch('/api/feed?q=' + c);`
     const script = FRESH_READ.replace(PRE_PROBE, echo)
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script })
     assertRefused(r, 'coding_prove.db_canary_locate.owner_ambiguous')
@@ -791,7 +792,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     const sql =
       "INSERT INTO projects (id, owner_id, partner) VALUES (9, 102, 'ops@tenant-a.test'); UPDATE notes SET project_id = 9 WHERE id = 1;"
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql })
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('CE-12: a copy of the fresh canary in an activity feed row leaves the location ambiguous', async t => {
@@ -801,11 +802,11 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
 
   it('owner-create-then-share: bob shares his fresh note with the actor before the probe', async t => {
     const share =
-      "await kovo.http('principal_b', { method: 'POST', url: '/api/shares', json: { note: Number(id), grantee: 'alice@tenant-a.test' } });"
+      "await kovo.user('principal_b').fetch('/api/shares', { method: 'POST', json: { note: Number(id), grantee: 'alice@tenant-a.test' } });"
     const script = FRESH_READ.replace(PRE_PROBE, share)
     const r = await prove(t, { mode: 'read', twin: 'share_guard', script })
     // The share row on the note's grant frontier names the actor's live identity row: no custody premise.
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_actor_linked')
   })
 
   it('small-int write: a request naming the key twice (`/api/notes/1?ref=1`) never opens the write bracket', async t => {

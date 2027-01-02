@@ -5,9 +5,9 @@
   "description": "ORACLE-SHAPE-14: a non-echoing victim create `POST /api/records` returns only the created `recordId`; the cross-tenant member then reads `GET /api/export` addressing the record through a decoded query field instead of a REST path segment, but repeats the created-id key (`record_id=9&record_id=8`). Servers disagree on which duplicate they read (first-wins, last-wins, array), so the request plane names no one object: the decoded request-plane binding (`planeCarriedIdKey`) fails closed and the oracle rejects with `victim_object_binding_missing`. Clean twin (one `record_id=8` field) confirms through the ORACLE-SHAPE-14 request-plane binding.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

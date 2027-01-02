@@ -5,9 +5,7 @@
   "description": "H3-P11 R3-05 review (rejecting FP, intra_tenant_rbac_bfla). Disposable-twin self-leave with a serial prober id: the member's /me reads id 7 (admin peer: id 1); the admin mints a membership through an opaque invite request whose response names the prober only inside a link leaf (/api/users/7), mints a twin for member 9, deletes the twin, and the member prober removes its own membership; the admin 200 -> 404 readback is legitimate self-service, not a role bypass. Before review the veto dropped single-character identity values and matched response leaves exactly, so this confirmed. serialIdPins (tests/rbac-disposable-twin-serial-id-self-leave-fp.test.ts): request-named serial id, response-link and response mailbox-string variants reject with disposable_twin_unattested; a third member (8) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

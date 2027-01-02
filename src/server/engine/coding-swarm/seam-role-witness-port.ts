@@ -2,8 +2,7 @@
  * The seam's RBAC premise + KIS ports (extracted from `seam-kernel-port.ts`, C62-CORE a):
  *
  *   - `createRoleWitnessPort`  -> the run's live role-denial ledger bound as the prove host's `getRoleDenialWitnesses`.
- *                                 `bound` exposes BOTH host-recorded same-tenant denial witnesses and the ledger's
- *                                 attested custody-anchored alive probe target per `(credKey, origin)`; a seam without
+ *                                 `bound` exposes the host-recorded same-tenant denial witnesses; a seam without
  *                                 a ledger is explicitly `unavailable` (no silent empty-ledger fallback). C105 W0: the
  *                                 ledger may also hold Phase-0 captures (`backfillRoleDenialLedgerFromPhase0`, bound to
  *                                 attested fingerprint + auth generation) whose ids the round's fact log never holds, so
@@ -14,12 +13,21 @@
  *   - `seamKernelSnapshotPort` -> the run's KIS store as the prove host's kernel-snapshot tap (every family the port
  *                                 exposes), bounded by the caller's registered `KIS_RUN_STORAGE_CEILING_BYTES`
  *                                 (`run-safety-budgets.ts`), plus the run's emit-time `VerifyResultLinkage` ledger
- *                                 (decisive probe exchange -> `KisSnapshotId`; once the ceiling clips, an unlinked
- *                                 probe links as `storage_ceiling_clipped`).
+ *                                 (verdict on a probe exchange -> the `SnapshotId` of an evaluation of its own outcome;
+ *                                 once the ceiling clips, an unlinked probe links as `storage_ceiling_clipped`).
+ *   - `reportPreflightRefusal` -> one 0-send static refusal -> `coding_prove.preflight_refused` (never a verdict row).
  *   - `reportSeamVerdict`      -> one final verdict -> `v9.option7.verify_result` + its linkage record.
  */
 import { defineContract, invariant, tokenFact } from '../../core/contracts/index.ts'
+import {
+  createEvaluationLedger,
+  mintEvaluationId,
+  type EvaluationCustody,
+  type EvaluationId,
+  type SnapshotId,
+} from '../../verify/coding-prove/prove-evaluation-identity.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
+import { isAuthzClaim } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type {
   ProveForkRoleWitnessPort,
   ProveRoleWitnessPort,
@@ -29,7 +37,6 @@ import {
   liveKernelKisTaps,
   persistV11Kis,
   type KernelVerdictLinkage,
-  type KisSnapshotId,
   type PreKernelStage,
   type V11KisSink,
   type VerifyResultLinkage,
@@ -38,12 +45,16 @@ import {
   captureHostGapSnapshot,
   captureKernelCapsuleLostSnapshot,
   captureKernelDirectSnapshot,
+  claimHeldBy,
   type HostGapRound,
+  type RejectedRoundGap,
 } from '../../verify/replay/kis-host-gap-capsule.ts'
+import { createKisSaveThread, type KisOperation } from '../../verify/replay/kis-save-thread.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
-import { newRoleWitnessAttempts } from '../../verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { recordSealedDeliveries } from '../../storage/repos/sealed-delivery-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { targetRouteFieldsOf, type VerdictTargetRoute } from './seam-verdict-target-route.ts'
@@ -52,7 +63,7 @@ import type { VerifySettlementSource } from './swarm-floor.ts'
 /** The ledger surface the role-witness port reads (the run's `LiveRoleDenialLedger`). */
 type RoleWitnessLedger = Pick<
   LiveRoleDenialLedger,
-  'witnesses' | 'aliveProbeTarget' | 'dispatchOrderOf' | 'sameOriginExchanges'
+  'witnesses' | 'dispatchOrderOf' | 'sameOriginExchanges'
 >
 
 export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRoleWitnessPort {
@@ -60,10 +71,9 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
   return {
     kind: 'bound',
     witnesses: filter => ledger.witnesses(filter),
-    aliveProbeTarget: (credKey, origin) => ledger.aliveProbeTarget(credKey, origin),
+    vetoWitnesses: () => [],
     dispatchOrderOf: ex => ledger.dispatchOrderOf(ex),
     sameOriginExchanges: origin => ledger.sameOriginExchanges(origin),
-    attempts: newRoleWitnessAttempts(),
   }
 }
 
@@ -82,8 +92,8 @@ function withCanonicalVetoes(
 
 /**
  * The role witnesses of one proof round's own fork: every credited denial was refused on that fork
- * (`LiveRoleDenialLedger.forks`). The live target still vetoes ({@link withCanonicalVetoes}) and names a self read to
- * send when the fork has seen none; the answer that counts is the fork's.
+ * (`LiveRoleDenialLedger.forks`). The live target still vetoes, by its denials (`vetoWitnesses`) and its transcript
+ * ({@link withCanonicalVetoes}).
  */
 export function createForkRoleWitnessPort(
   ledger: LiveRoleDenialLedger | null,
@@ -94,17 +104,17 @@ export function createForkRoleWitnessPort(
     open: forkId => {
       const fork = ledger.forks.open(forkId)
       return {
-        witnesses: createRoleWitnessPort({
+        witnesses: {
+          kind: 'bound',
           witnesses: filter => fork.witnesses(filter),
-          aliveProbeTarget: (credKey, origin) =>
-            fork.aliveProbeTarget(credKey, origin) ?? ledger.aliveProbeTarget(credKey, origin),
+          vetoWitnesses: filter => ledger.witnesses(filter),
           dispatchOrderOf: ex => fork.dispatchOrderOf(ex),
           sameOriginExchanges: origin =>
             withCanonicalVetoes(
               fork.sameOriginExchanges(origin),
               ledger.sameOriginExchanges(origin),
             ),
-        }),
+        },
         close: () => ledger.forks.close(forkId),
       }
     },
@@ -113,7 +123,7 @@ export function createForkRoleWitnessPort(
 
 /** The run's emit-time verdict -> KIS linkage (read once per final verdict). */
 export interface SeamKisLinkage {
-  linkOf(probeExchangeId: string | null): KernelVerdictLinkage
+  linkOf(probeExchangeId: string | null, confirmed: boolean): KernelVerdictLinkage
 }
 
 /** The prove host's KIS tap, the verdict linkage it feeds, and the round-close capture of a host-rejected round. */
@@ -123,19 +133,23 @@ export interface SeamKernelSnapshots {
   /**
    * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
    * it; `kernel_capsule_lost`: a kernel judged it, but its capsule was not saved; `host_gap`: none did), unless a kernel
-   * capsule already holds the round. Called once per final verdict, never from inside a settlement arm.
+   * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it, its AuthZ
+   * ones in one capsule (`sealedClaims`) that also stands for a sibling's mere attempt defect. Called once per final
+   * verdict, never from inside a settlement arm. Resolves once its capsules are saved.
    */
-  readonly captureHostGap: (round: HostGapRound) => void
+  readonly captureHostGap: (round: RejectedRoundGap) => Promise<void>
+  /**
+   * Every kernel evaluation tapped so far is saved, read back and in {@link linkage}. Awaited before a verdict settles:
+   * throws the run's `soundness` breach (`KisSaveThread.drain`).
+   */
+  readonly saved: () => Promise<void>
+  /** The run's last save has landed and its save thread is ended. */
+  readonly close: () => Promise<void>
 }
 
 /** What the run holds of the kernel evaluations on one exchange, or on one round's exchanges. */
 type RoundKernelCustody =
-  /** The store kept a capsule of it. */
-  | { readonly kind: 'capsule'; readonly kisId: KisSnapshotId }
-  /** A kernel oracle with no capsule codec judged it. */
-  | { readonly kind: 'kernel_direct' }
-  /** A kernel oracle judged it, and its capsule was not saved. */
-  | { readonly kind: 'kernel_capsule_lost' }
+  | EvaluationCustody
   /** No kernel oracle judged it. */
   | { readonly kind: 'host_gap' }
 
@@ -170,8 +184,8 @@ const strongerCustody = (a: RoundKernelCustody, b: RoundKernelCustody): RoundKer
  * AND rejected) persists the same secret-free capsule (`liveKisSink`), so the lead tap's `premise_gap` admission
  * replays a rejection and `scripts/check-kis-flips.mts` replays every capsule offline. Write-only: the tap never
  * reads or alters a verdict. Every persisted capsule is read back and compared with its live verdict
- * (`kis-live-parity.ts`, counted as `kis.parity.*`), and its store-minted `KisSnapshotId` is indexed by its decisive
- * probe exchange (latest evaluation wins), bounded by `ceilingBytes` of persisted capsule JSON per run.
+ * (`kis-live-parity.ts`, counted as `kis.parity.*`), and its store-minted `SnapshotId` is bound to the `EvaluationId`
+ * it was judged under (`prove-evaluation-identity.ts`), bounded by `ceilingBytes` of persisted capsule JSON per run.
  */
 export function seamKernelSnapshotPort(
   seam: V9Option7ExecutionSeam,
@@ -179,22 +193,28 @@ export function seamKernelSnapshotPort(
   bump: (name: string) => void,
   ceilingBytes: number,
 ): SeamKernelSnapshots {
-  // Every probe a kernel evaluation judged. Run-scoped: owned by the run's kernel port and released with it, one entry
-  // per evaluated probe. An absent probe was never judged.
-  const custodyByProbe = new Map<string, RoundKernelCustody>()
+  const evaluations = createEvaluationLedger()
+  /** The strongest custody of any evaluation of `probe`; `host_gap`: it was never judged. */
   const custodyOf = (probe: string): RoundKernelCustody =>
-    custodyByProbe.get(probe) ?? { kind: 'host_gap' }
-  const recordCustody = (probe: string, custody: RoundKernelCustody): void =>
-    void custodyByProbe.set(probe, strongerCustody(custodyOf(probe), custody))
+    evaluations
+      .evaluationsOn(probe)
+      .reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
+  // Capsules whose own verdict is an open policy, by the claim they hold: the source review already has that claim of the
+  // round.
+  const openPolicyCapsules = new Map<SnapshotId, string>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
+  // Every proof saves the run's whole history again: the run's own thread does it.
+  const saves = createKisSaveThread(seam.hostRuntime)
   let persistedBytes = 0
   let clipped = 0
   const linkage: SeamKisLinkage = {
-    linkOf: probe => {
+    linkOf: (probe, confirmed) => {
       if (probe === null) return { kind: 'uncaptured', reason: 'no_decisive_probe' }
-      const custody = custodyOf(probe)
-      if (custody.kind === 'capsule') return { kind: 'linked', kisId: custody.kisId }
+      const snapshot = evaluations.snapshotOf(probe, confirmed)
+      if (snapshot.kind === 'bound') return { kind: 'linked', kisId: snapshot.snapshotId }
+      if (snapshot.kind === 'verdict_mismatch')
+        return { kind: 'uncaptured', reason: 'snapshot_verdict_mismatch' }
       // Once the ceiling clipped a capsule, an unlinked probe is never claimed as a plain capture gap.
       return {
         kind: 'uncaptured',
@@ -207,7 +227,9 @@ export function seamKernelSnapshotPort(
     return {
       port: { kind: 'unavailable', reason: 'seam_personas_absent' },
       linkage,
-      captureHostGap: () => bump('kis.host_gap.personas_absent'),
+      captureHostGap: async () => bump('kis.host_gap.personas_absent'),
+      saved: saves.drain,
+      close: saves.close,
     }
   const clip = (incomingBytes: number): void => {
     bump('kis.run_storage_ceiling_clipped')
@@ -221,21 +243,38 @@ export function seamKernelSnapshotPort(
       )
     }
   }
-  const getSink = (): V11KisSink | undefined => {
-    const sink = liveKisSink(seam.storage, runId)
-    if (!sink) return undefined
+  /** `evaluationId`: the evaluation the capsule is bound to; `null`: a side capsule no verdict links to. */
+  const getSink = (evaluationId: EvaluationId | null): V11KisSink | undefined => {
     if (persistedBytes >= ceilingBytes) {
       clip(0)
       return undefined
     }
+    const sink = liveKisSink(seam.storage, runId)
+    if (!sink) return undefined
     const store = sink.store
+    let saved: {
+      readonly oracle: string
+      readonly reasonCode: string | null
+      readonly confirmed: boolean
+    } | null = null
     return {
       ...sink,
       onResult: result => {
         if (result.saved) {
           const { probe, parity } = result.readBack
+          const { snapshotId } = result
+          if (saved?.reasonCode === EFFECT_POLICY_OPEN)
+            openPolicyCapsules.set(snapshotId, claimHeldBy(saved.oracle))
           if (probe === null) bump('kis.snapshot_probe_unreadable')
-          else recordCustody(probe, { kind: 'capsule', kisId: result.snapshotId })
+          else if (evaluationId !== null) {
+            const confirmed = saved?.confirmed === true
+            evaluations.bindEvaluation(evaluationId, [probe], {
+              kind: 'capsule',
+              snapshotId,
+              confirmed,
+            })
+            bump('kis.evaluation_linked')
+          }
           bump('kis.parity.evaluated')
           bump(`kis.parity.${parity.kind}`)
         }
@@ -257,6 +296,8 @@ export function seamKernelSnapshotPort(
           }
           const row = store.insertKernelInputSnapshot(insert)
           if ('refused' in row) return row
+          const { oracle, reasonCode, outcome } = insert
+          saved = { oracle, reasonCode, confirmed: outcome === 'confirmed' }
           persistedBytes += incomingBytes
           for (const e of fresh) storedDigests.add(e.sha256)
           return row
@@ -265,46 +306,94 @@ export function seamKernelSnapshotPort(
     }
   }
   /** The sink of a kernel evaluation: a capsule it fails to save still leaves the probe judged. */
-  const getKernelSink = (): V11KisSink | undefined => {
-    const sink = getSink()
+  const getKernelSink = (evaluationId: EvaluationId): V11KisSink | undefined => {
+    const sink = getSink(evaluationId)
     if (!sink) return undefined
     return {
       ...sink,
       onResult: result => {
         if (!result.saved) {
           if (result.probe === null) bump('kis.kernel_capsule_lost.probe_unknown')
-          else recordCustody(result.probe, { kind: 'kernel_capsule_lost' })
+          else
+            evaluations.bindEvaluation(evaluationId, [result.probe], {
+              kind: 'kernel_capsule_lost',
+            })
         }
         sink.onResult(result)
       },
     }
   }
-  const taps = liveKernelKisTaps(getKernelSink, personas)
+  const tapsUnder = (operation: KisOperation) =>
+    liveKernelKisTaps({ saves, kisSink: getKernelSink, personas, operation })
   const port: ProveKernelSnapshotPort = {
     kind: 'bound',
-    onRbacKernel: taps.onRbacKernel,
-    onTenancyCanaryEvaluated: taps.onTenancyCanaryEvaluated,
-    onProjectorSettled: taps.onProjectorSettled,
-    onCausalProofEvaluated: taps.onCausalProofEvaluated,
-    onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,
-    onDirectKernelEvaluated: probeIds => {
-      for (const id of probeIds) recordCustody(id, { kind: 'kernel_direct' })
-    },
+    ...tapsUnder('probe'),
+    // The tenancy kernel names its own operation (`operationKey`), which the capture stores.
+    onTenancyCanaryEvaluated: tapsUnder('captured').onTenancyCanaryEvaluated,
+    onDirectKernelEvaluated: (probeIds, evaluationId) =>
+      evaluations.bindEvaluation(evaluationId, probeIds, { kind: 'kernel_direct' }),
   }
-  const captureHostGap = (round: HostGapRound): void => {
+  const captureHostGap = async (round: RejectedRoundGap): Promise<void> => {
+    // The round's own evaluations are still being saved: what holds it is known once they landed.
+    await saves.drain()
     // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
-    const { kind } = (round.claims.transcript ?? [])
-      .map(custodyOf)
-      .reduce(strongerCustody, { kind: 'host_gap' })
+    const custodies = (round.claims.transcript ?? []).map(custodyOf)
+    const { kind } = custodies.reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
-    if (kind === 'capsule') return
-    const result = persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>
-      NON_CODEC_CAPTURES[kind](round, { personas: ps }),
+    const { openClaims, scopedVetoes, custody: sealed, deliveries, rejection, ...rejected } = round
+    for (const { kind: veto } of scopedVetoes) {
+      bump('kis.host_gap.scoped_veto_applied')
+      bump(`kis.host_gap.scoped_veto_applied.${veto}`)
+    }
+    // Before the capsule, so whoever reviews its lead finds them.
+    recordSealedDeliveries(seam.storage, runId, deliveries)
+    /** `isLinked`: the round's verdict rests on this capsule, never on one of another candidate's claim. */
+    const seal = async (
+      custody: keyof typeof NON_CODEC_CAPTURES,
+      gap: HostGapRound,
+      isLinked: boolean,
+      sealedClaims: readonly string[] = [],
+    ): Promise<void> => {
+      const captureGap = NON_CODEC_CAPTURES[custody]
+      const kisSink = (id: EvaluationId) => getSink(isLinked ? id : null)
+      const ctx = { saves, kisSink, personas, operation: 'probe' } as const
+      const result = await persistV11Kis(ctx, mintEvaluationId(), gap.oracle, ps =>
+        captureGap(gap, { ...sealed, personas: ps, sealedClaims }),
+      )
+      bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
+    }
+    const isOwnOpen =
+      rejected.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(rejected.oracle)
+    // A round some kernel judged keeps that judgment apart from its open claims.
+    const isDefectFolded = kind === 'host_gap' && rejection === 'folds_into_open_claim'
+    const isOwnSealed = kind !== 'capsule' && !isDefectFolded && !(kind === 'host_gap' && isOwnOpen)
+    if (isOwnSealed) await seal(kind, rejected, true)
+    // A capsule of another claim never stands in for an open one: no kernel judged that policy, and its review needs it.
+    // Every evaluation counts, not the strongest alone: two cores may each leave a claim of one probe open.
+    const heldOpen = new Set(
+      (round.claims.transcript ?? []).flatMap(evaluations.evaluationsOn).flatMap(c => {
+        const claim = c.kind === 'capsule' ? openPolicyCapsules.get(c.snapshotId) : undefined
+        return claim === undefined ? [] : [claim]
+      }),
     )
-    bump(`kis.${kind}.${result?.saved ? 'captured' : 'not_persisted'}`)
+    if (isOwnSealed && isOwnOpen) heldOpen.add(rejected.oracle)
+    const unheld = openClaims.filter(oracle => !heldOpen.has(oracle))
+    // One probe is one effect: its AuthZ claims share one capsule that names them all. Every other family keeps its own.
+    const authz = unheld.filter(isAuthzClaim)
+    const own = authz.includes(rejected.oracle) ? rejected.oracle : authz[0]
+    const capsules = unheld.filter(oracle => oracle === own || !authz.includes(oracle))
+    for (const oracle of capsules) {
+      const claims = oracle === own ? authz : []
+      const isLinked = oracle === rejected.oracle || (isDefectFolded && oracle === own)
+      const gap = { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN }
+      await seal('host_gap', gap, isLinked, claims)
+    }
+    const siblings = authz.filter(oracle => oracle !== own)
+    const folded = isDefectFolded ? [...siblings, rejected.oracle] : siblings
+    folded.forEach(() => bump('coding_prove.universal.authz_kis_cross_oracle_deduped'))
   }
-  return { port, linkage, captureHostGap }
+  return { port, linkage, captureHostGap, saved: saves.drain, close: saves.close }
 }
 
 /** How a final verdict reached settlement: through a kernel evaluation, or refused before any oracle ran. */
@@ -329,7 +418,7 @@ export function verifyResultLinkageOf(
 ): VerifyResultLinkage {
   switch (path.kind) {
     case 'kernel':
-      return kis.linkOf(path.probeExchangeId)
+      return kis.linkOf(path.probeExchangeId, confirmed)
     case 'pre_kernel':
       invariant(PRE_KERNEL_NEVER_CONFIRMED, !confirmed, {
         stage: tokenFact(PRE_KERNEL_STAGES, path.stage),
@@ -340,11 +429,34 @@ export function verifyResultLinkageOf(
   }
 }
 
+/** Counter and event kind of a proof script the host refused before any request. */
+const PREFLIGHT_REFUSED = 'coding_prove.preflight_refused'
+
 /** The seam surface one verdict report writes to (`seam.onEvent` + the bridge counter sink). */
 export interface SeamVerdictSink {
   readonly seam: Pick<V9Option7ExecutionSeam, 'onEvent'>
   readonly kis: SeamKisLinkage
   bump(name: string): void
+}
+
+/**
+ * One static preflight refusal (`ProofScriptOutcome.preflightRefused`: no round ran, zero requests sent) -> its own
+ * `coding_prove.preflight_refused` event + counter, never a `v9.option7.verify_result` row: live-round readers count
+ * only proofs that reached the wire. Codes only.
+ */
+export function reportPreflightRefusal(
+  sink: Pick<SeamVerdictSink, 'seam' | 'bump'>,
+  source: VerifySettlementSource,
+  v: { readonly oracle: string; readonly reasonCode: string; readonly failedStage: string },
+): void {
+  const { oracle: oracleId, reasonCode, failedStage } = v
+  sink.bump(PREFLIGHT_REFUSED)
+  sink.seam.onEvent?.(PREFLIGHT_REFUSED, `${oracleId} ${reasonCode}`, {
+    source,
+    oracleId,
+    failedStage,
+    reasonCode,
+  })
 }
 
 /**

@@ -2,7 +2,7 @@
  * Explore universe pinning and per-form CSRF custody over real 127.0.0.1 targets (<5s, $0).
  *
  * - F-11: an explore round on a forkable lab that signs in first (`loginAs` runs only on the shared target) keeps its
- *   later `kovo.http` hops there, under shared recon custody: destructive writes and reserved personas stay refused. An
+ *   later `user.fetch` hops there, under shared recon custody: destructive writes and reserved personas stay refused. An
  *   HTTP hop to another allowed origin pins nothing: the next canonical hop still checks the fork out.
  * - F-16: the broker submits each form's own token (multi-form pages, cross-path `<form action>`), a page of many forms
  *   never evicts the header token, and one persona's jar never yields another persona's token.
@@ -15,12 +15,9 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { extractFormActionCsrf } from '../src/server/core/http/csrf-extract.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
-import type { Run } from '../src/server/store.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -31,6 +28,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 let env: Disposable | undefined
 before(() => {
@@ -47,25 +45,10 @@ const listen = (t: TestContext, handler: Handler) =>
   })
 
 /** The production local-lab judge: whether a state-changing hop under `custody` may reach the wire. */
-function judgeOf(origin: string) {
-  const run = {
-    ...{ id: 'run-r2w4', projectId: 'proj-lab', candidates: [{ id: 'c1', origin }] },
-    ...{ approved: ['c1'], capabilityTier: 3, approvalPolicy: 'auto_review', status: 'running' },
-    ...{ scopeRevision: 1, maxRpsPerOrigin: 10 },
-  } as unknown as Run
-  const graph = {
-    runtime: liveHostRuntime,
-    storage: {
-      project: () => ({ environment: 'local-lab', tenantId: 't1' }),
-      ...{ scopePolicy: () => ({}), run: () => run, worker: () => undefined },
-      event: () => undefined,
-    },
-    canaryBroker: {},
-    signal: new AbortController().signal,
-    permitted: () => true,
-  } as unknown as LiveRunGraph
+function judgeOf(t: TestContext, origin: string) {
+  const { graph, run, assignmentId } = realGrant(t, { origins: [origin] })
   const ports = [new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS] as const
-  const grant = buildV9Grant(graph, run, 'asg-lab', ports[0], [...ports[1]], ports[2], ports[3])
+  const grant = buildV9Grant(graph, run, assignmentId, ports[0], [...ports[1]], ports[2], ports[3])
   return (method: string, path: string, hopCustody: HopCustody) =>
     grant.isStateChangeApproved!(requireCanonicalOrigin(origin), method, path, {
       hopCustody,
@@ -98,7 +81,7 @@ async function exploreLab(t: TestContext) {
   let checkouts = 0
   const custody: (HopCustody | undefined)[] = []
   const jars = new Map<string, string>()
-  const judge = judgeOf(live.origin)
+  const judge = judgeOf(t, live.origin)
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
     const url = new URL(req.url)
     const method = req.method ?? 'GET'
@@ -162,7 +145,7 @@ async function exploreLab(t: TestContext) {
   return { live, fork, assets, custody, explore, checkouts: () => checkouts }
 }
 
-const CODE = `const code = async (id, req) => { try { return (await kovo.http(id, req)).status } catch (e) {
+const CODE = `const code = async (id, req) => { try { return (await kovo.user(id).fetch(req)).status } catch (e) {
   return /shared_recon_destructive_refused/.test(e.message) ? 'destructive_refused' : e.reasonCode ?? e.message } };`
 const SIGN_IN = `await kovo.users.anon.loginAs({ label: 'sso', steps: [
   { request: { method: 'POST', url: '/login' }, capture: { kind: 'set_cookie' } }] })`

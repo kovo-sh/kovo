@@ -21,10 +21,6 @@
  *   - The `S_0` init container initialises a fresh data dir offline (`--network none`, `--skip-networking`, a `/tmp`
  *     socket), writable whatever the live server is (`S0_WRITABLE_ARGS`), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
  *     exit 0 required; no SQL `SHUTDOWN` privilege involved).
- *   - A warm reset replays that same dump under the live app: the init container leaves a copy in the data directory
- *     (`RESET_SQL`), so every clone holds it and nothing is dumped from a running fork. It drops and recreates every table,
- *     view, routine, trigger and event it holds, rows and `AUTO_INCREMENT` included, and never a database (an attested app
- *     login may not create one). A table a round created stays, and the caller's re-read digest then discards the fork.
  *   - Each clone is as read-only as the live server runs (its init file, `RUNNING_SQL`), but a member of no
  *     replication group (`STANDALONE_ARGS`). It serves `<server> --no-defaults <live flags> --init-file
  *     --datadir --port --bind-address=* --socket`, ready once the image's own admin tool answers `ping` over TCP.
@@ -64,7 +60,6 @@ import type {
   MysqlLiveConnection,
   Run,
 } from './lab-fork-mysql-auth.ts'
-import type { WarmPodJournalPolicy } from './lab-fork-warm-pod.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type { MysqlLiveConnection } from './lab-fork-mysql-auth.ts'
@@ -74,6 +69,8 @@ interface MysqlEngineFacts {
   readonly flavor: MysqlFlavor
   /** The admin login every read and the dump run through. */
   readonly login: MysqlLiveConnection
+  /** Whether `login` is the server's admin: only that one may read `mysql.general_log`. */
+  readonly loginRights: 'admin' | 'app_only'
   readonly serverBin: string
   readonly clientBin: string
   readonly dumpBin: string
@@ -96,9 +93,6 @@ const DUMP_TARGET = '/kovo-my-dump.sql'
 const POST_GRANTS_TARGET = '/kovo-my-post-grants.sql'
 /** The clone's `--init-file`, in the `S_0` data dir: run after its plugins load and before it admits any client. */
 const RUNNING_SQL = 'kovo-running.sql'
-/** The `S_0` dump a warm reset replays, in the `S_0` data dir (a plain file there is no database to the server). */
-const RESET_SQL = 'kovo-s0-reset.sql'
-
 /**
  * The init container's script (binaries, paths, flags ride `--env`, never spliced into the script; the live flags as
  * `KOVO_MYARG_<i>`): initialise the data dir offline, serve it on a `/tmp` socket only, restore the three files in
@@ -152,7 +146,6 @@ const S0_RESTORE_SCRIPT = [
   'kill -TERM "$PID"',
   'wait "$PID"',
   `printf '%s\\n' "$KOVO_MYRUNNING" > "$KOVO_MYDATA/${RUNNING_SQL}"`,
-  `cp ${DUMP_TARGET} "$KOVO_MYDATA/${RESET_SQL}"`,
 ].join('\n')
 
 /** PID 1 argv0 basenames that are the server itself (`lab-fork-live-primary.ts` refuses any other PID 1). */
@@ -385,12 +378,13 @@ async function engineLogin(
   exec: DbPlantExecutor,
   live: MysqlLiveConnection,
   signal: AbortSignal,
-): Promise<MysqlLiveConnection> {
+): Promise<Pick<MysqlEngineFacts, 'login' | 'loginRights'>> {
   const admin = await resolveAdminDbConnection(live, exec, signal)
   switch (admin.kind) {
     case 'admin':
+      return { login: { ...admin.conn, engine: live.engine }, loginRights: 'admin' }
     case 'app_login_only':
-      return { ...admin.conn, engine: live.engine }
+      return { login: { ...admin.conn, engine: live.engine }, loginRights: 'app_only' }
     case 'refused':
       throw new Error(`lab fork mysql: admin login of ${live.container} refused: ${admin.detail}`)
     default:
@@ -406,7 +400,7 @@ async function inspectMysqlEngine(input: {
   readonly signal: AbortSignal
 }): Promise<ClonedServerEngineFacts<MysqlEngineFacts>> {
   const { exec, live, run, signal } = input
-  const login = await engineLogin(exec, live, signal)
+  const { login, loginRights } = await engineLogin(exec, live, signal)
   const bin = (kind: 'client' | 'dump' | 'admin'): Promise<string> =>
     resolveMysqlFamilyBin(exec, live.container, live.engine, kind, signal)
   const [clientBin, dumpBin, adminBin] = [
@@ -447,6 +441,7 @@ async function inspectMysqlEngine(input: {
   const facts: MysqlEngineFacts = {
     flavor,
     login,
+    loginRights,
     serverBin,
     clientBin,
     dumpBin,
@@ -499,47 +494,6 @@ const mysqlDumpArgs = (
 ]
 
 /**
- * The replay session: kept out of the statement journal (it is the host's, not the app's), and refused after the
- * shortest wait every flavor accepts when an app transaction still holds a table, instead of queueing behind it.
- */
-const REPLAY_SESSION = 'SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'
-
-/**
- * Feeds the staged dump (`$0`) to the client (`$@`): nothing is spliced into the script. A server frozen with no user
- * database staged an empty one, whose replay would restore nothing and still succeed: refused.
- */
-const REPLAY_SCRIPT =
-  '[ -s "$0" ] || { echo "S_0 staged no database to replay" >&2; exit 65; }; exec "$@" < "$0"'
-
-/** Replay the staged `S_0` dump into the running clone `container` through the admin login. */
-async function replayMysqlS0(input: {
-  readonly exec: DbPlantExecutor
-  readonly spec: MysqlServerSpec
-  readonly container: string
-  readonly signal: AbortSignal
-}): Promise<void> {
-  const { exec, spec, container, signal } = input
-  const argv = [
-    ...['exec', ...passwordEnv(spec.login.auth, 'MYSQL_PWD'), container],
-    ...['sh', '-c', REPLAY_SCRIPT, `${spec.dataDirectory}/${RESET_SQL}`],
-    ...[spec.clientBin, `--user=${spec.login.user}`, '--batch'],
-    `--init-command=${REPLAY_SESSION}`,
-  ]
-  await exec.run(argv, signal)
-}
-
-/** The clone's `general_log` table, read through its admin login. */
-function mysqlJournalOf(
-  { login, clientBin }: Pick<MysqlEngineFacts, 'login' | 'clientBin'>,
-  container: string,
-): WarmPodJournalPolicy {
-  // `ForkStatementSource.client` runs after the container name, so the password rides the in-container environment.
-  const env = passwordEnv(login.auth, 'MYSQL_PWD').filter(arg => arg !== '--env')
-  const client = [...(env.length > 0 ? ['env', ...env] : []), clientBin, `--user=${login.user}`]
-  return { kind: 'journal_attested', journal: { engine: login.engine, container, client } }
-}
-
-/**
  * Stage the user databases' dump between the accounts and their grants (module doc); every identity must be on the
  * spec's server. The files are `0644` for the init uid (the `0700` staging dir stays private).
  */
@@ -558,9 +512,9 @@ async function stageMysqlS0(
       throw new Error(`lab fork mysql: identity ${identity.user} is not on ${spec.live.container}`)
   const run: Run = argv => {
     assertSandboxRuleArgv(argv, 'lab')
-    return io.exec.run(argv, signal)
+    return io.live.exec.run(argv, signal)
   }
-  const databases = await userDatabases(io.exec, [spec.live, ...identities], signal)
+  const databases = await userDatabases(io.live.exec, [spec.live, ...identities], signal)
   const { login } = spec
   const dumpArgv = [
     ...['exec', ...passwordEnv(login.auth, 'MYSQL_PWD'), login.container],
@@ -643,7 +597,19 @@ function mysqlFamilyAdapter(
       ...['exec', container, spec.adminBin, 'ping', '--protocol=TCP'],
       ...['-h127.0.0.1', `-P${spec.port}`],
     ],
-    warmReset: { replay: replayMysqlS0, journalOf: mysqlJournalOf },
+    statementJournal: (container, { flavor, clientBin, login, loginRights }) => {
+      switch (loginRights) {
+        case 'admin': {
+          const { user, auth } = login
+          const journal = { kind: 'mysql_admin', engine: flavor, container, clientBin } as const
+          return { ...journal, login: { argv: [`--user=${user}`], auth } }
+        }
+        case 'app_only':
+          return { kind: 'no_admin_login', engine: flavor, container }
+        default:
+          return assertNever(loginRights)
+      }
+    },
   }
 }
 

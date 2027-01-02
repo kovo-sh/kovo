@@ -18,6 +18,7 @@
  *
  * Defensive QA verification only: loopback fixture app and in-memory fact log.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
@@ -34,7 +35,7 @@ import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runt
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   anonArmOf,
@@ -49,7 +50,10 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 /** A round whose host dispatched nothing: every exchange reads unstamped. */
-const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
+const UNSTAMPED_ROUND = {
+  choreography: newRoundChoreographyState(),
+  hostClock: newRoundOrderClock(),
+} as RoundState
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -215,11 +219,12 @@ async function startFixture(twin: GuestTwin) {
 const POST_WRITE = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(
+    () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'POST', json: { title: mc } }),
+    { observe: () => kovo.user('victim').fetch('/api/docs/' + id) },
+  );
 `
 
 const brief = (out: ProofScriptOutcome): string =>
@@ -237,11 +242,11 @@ const warmedGuestPosts = (wire: readonly WireLine[]) =>
   )
 
 describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real broker custody)', () => {
-  it('TP: the warmed guest POST bounces 302 -> /login and the cross-tenant POST write lands -> confirms', async () => {
+  it('TP: the warmed guest POST bounces 302 -> /login and the cross-tenant POST write lands -> confirms (now an open policy, Tier 2)', async () => {
     const { out, wire } = await startFixture('login_bounce')
     const guest = warmedGuestPosts(wire)
     assert.ok(guest.length > 0 && guest.every(w => w.status === 302), JSON.stringify(wire))
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it('clean twin: the warmed guest POST is served 200 (open endpoint) -> never confirms', async () => {
@@ -251,6 +256,7 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
       JSON.stringify(wire),
     )
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
   it('clean twin: a guest-session 403 is no auth-shaped refusal (guest_bound, not credential_free) -> never confirms', async () => {
@@ -258,6 +264,7 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
     const guest = warmedGuestPosts(wire)
     assert.ok(guest.length > 0 && guest.every(w => w.status === 403), JSON.stringify(wire))
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 
   it("clean twin: the guest jar also carries the peer's own session value -> credentialed, never confirms", async () => {
@@ -268,6 +275,7 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
       JSON.stringify(wire),
     )
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })
 
@@ -399,22 +407,23 @@ function assertCookieFreeControl(
 }
 
 describe('DJ-7 S2b unarmed warm-up: the anonymous control rides a cookie-free jar (credential_free)', () => {
-  it('TP: decoy + load-balancer cookies, no anti-forgery pair; the cookie-free control is a 404 mask -> confirms', async () => {
+  it('TP: decoy + load-balancer cookies, no anti-forgery pair; the cookie-free control is a 404 mask -> confirms (now an open policy, Tier 2)', async () => {
     const { out, wire, counters } = await startUnarmedFixture('not_found_mask')
     assertCookieFreeControl(wire, counters, 404)
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
-  it('TP: the cookie-free control bounces 302 -> /login -> confirms', async () => {
+  it('TP: the cookie-free control bounces 302 -> /login -> confirms (now an open policy, Tier 2)', async () => {
     const { out, wire, counters } = await startUnarmedFixture('login_bounce')
     assertCookieFreeControl(wire, counters, 302)
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it('clean twin: the cookie-free anonymous write is served 200 (open endpoint) -> never confirms', async () => {
     const { out, wire, counters } = await startUnarmedFixture('open')
     assertCookieFreeControl(wire, counters, 200)
     assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })
 

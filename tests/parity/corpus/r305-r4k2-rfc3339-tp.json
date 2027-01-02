@@ -1,12 +1,13 @@
 {
   "id": "r305-r4k2-rfc3339-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-r4k2-rfc3339-handle-veto",
-  "description": "4D-01 R3-05 noisy-TP pin beside `r305-r4k2-handle-veto-fp`. The tenant-B owner's dashboard carries `createdAt` / `updatedAt` RFC 3339 timestamps; the tenant-A member reads the tenant-B document by id with a `URLSearchParams`-encoded `since=2026-12-24T15%3A00%3A00.000Z` filter in the same UTC hour (200, victim canary) while an anonymous replay is 401. The probe timestamp is one whole token distinct from every victim timestamp, so it redeemed no victim-issued handle and the cross-tenant read confirms. On base the raw-half `%3A` separator split it into `2026-12-24t15` / `00.000z` fragments that collided with the victim `createdAt` and vetoed `intervening_share_or_grant`.",
+  "description": "4D-01 R3-05 noisy-TP pin beside `r305-r4k2-handle-veto-fp`. The tenant-B owner's dashboard carries `createdAt` / `updatedAt` RFC 3339 timestamps; the tenant-A member reads the tenant-B document by id with a `URLSearchParams`-encoded `since=2026-12-24T15%3A00%3A00.000Z` filter in the same UTC hour (200, victim canary) while an anonymous replay is 401. The probe timestamp is one whole token distinct from every victim timestamp, so it redeemed no victim-issued handle and the cross-tenant read confirms. On base the raw-half `%3A` separator split it into `2026-12-24t15` / `00.000z` fragments that collided with the victim `createdAt` and vetoed `intervening_share_or_grant`. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/rfc3339-token.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/rfc3339-token.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

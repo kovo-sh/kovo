@@ -4,8 +4,9 @@ import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts
 import type { Store } from '../../store.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
+import type { LabLaunchProfile } from './lab-launch-profile.ts'
 import type { FsSentinelSnapshot } from './fs-sentinel-snapshot.ts'
-import type { DbConnection } from './db-plant.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 
 /**
  * One persona a lab seed command provisioned. `tenantRef` / `privilege` are attested by the seed recipe; `null` means
@@ -89,11 +90,18 @@ export interface LabTargetHandle {
   stop: () => Promise<void>
 }
 
-export interface LabRunnerOptions {
+/** The engine a lab runner drives: its supervisor's, or a stand-in, which has to say how its containers' SQLite files are listed. */
+export type LabRunnerEngine =
+  | { readonly docker?: undefined; readonly listSqliteFiles?: undefined }
+  | {
+      /** Injectable Docker CLI runner (tests use a deterministic fake). */
+      readonly docker: DockerRunner
+      readonly listSqliteFiles: DbPlantExecutor['listSqliteFiles']
+    }
+
+export type LabRunnerOptions = LabRunnerEngine & {
   /** Where crash-recovery records live. Defaults to `KovoPaths.labStateDir` (`KOVO_LAB_STATE_DIR`, else `<stateDir>/lab-state`). */
   stateDir?: string
-  /** Injectable Docker CLI runner (tests use a deterministic fake). */
-  docker?: DockerRunner
   env?: NodeJS.ProcessEnv
   /** Shared ContainerSupervisor instance (defaults to process-wide singleton when no overrides are given). */
   supervisor?: ContainerSupervisor
@@ -103,6 +111,8 @@ export interface LabRunnerOptions {
 
 export interface LaunchLabServiceParams {
   runId: string
+  /** The launch this service belongs to. */
+  profile: LabLaunchProfile
   networkName: string
   sanitizedRepoDir: string
   service: LabServiceSpec

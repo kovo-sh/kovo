@@ -49,7 +49,7 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -73,6 +73,7 @@ function sqliteExecutor(log: string[] = []): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -615,13 +616,12 @@ async function proveAccountRead(
       })),
     ),
   })
-  const get = (who: PersonaId, path: string) =>
-    `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+  const get = (who: PersonaId, path: string) => `kovo.user('${who}').fetch('${path}')`
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',
     script: `await ${get('principal_a', '/api/notes/5')};
-      await kovo.diff({ probe: () => ${get('principal_a', '/api/accounts/102')} });`,
+      await kovo.probe(() => ${get('principal_a', '/api/accounts/102')});`,
   })
   return { out, counters }
 }

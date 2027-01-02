@@ -1,10 +1,10 @@
 /** Public types, quota defaults and quota/busy error classes for GitHub repo sync (split from `github-repo-sync.ts`). */
 
+/** An API schema the walk read whole; one over the size limit is an `UnreadableRepoFile` instead. */
 export interface SyncedRepoFile {
   path: string
   category: 'openapi' | 'graphql'
   size: number
-  truncated: boolean
   content: string
 }
 
@@ -116,6 +116,21 @@ export class RepoWorkspaceBusyError extends Error {
     this.activeRunIds = [...activeRunIds]
   }
 }
+
+/** A sync could neither put the new checkout in place nor the old one back: `backupDir` holds the last copy of the repo. */
+export interface RepoRestoreFailed {
+  readonly kind: 'restore_failed'
+  readonly fullName: string
+  readonly backupDir: string
+  readonly cause: Error
+}
+
+/** What a person is told of it. */
+export const repoRestoreError = ({ fullName, backupDir, cause }: RepoRestoreFailed): Error =>
+  new Error(
+    `The old checkout of "${fullName}" could not be put back. It is kept in "${backupDir}". ${cause.message}`,
+    { cause },
+  )
 
 export class RepoDiskQuotaExceededError extends Error {
   readonly code = 'REPO_DISK_QUOTA_EXCEEDED'

@@ -6,18 +6,22 @@ import {
   roundProbeAnchorOf,
   type RoundProbeAdjudication,
   type RoundProbeSource,
+  type RoundScriptPhase,
 } from './prove-round-probe.ts'
 import type {
   ProofScriptErrorClass,
   ProofScriptInput,
   ProofScriptOutcomeAdt,
+  BrowserCspTelemetry,
   RuntimeBrowserAttestedCallback,
   RuntimeBrowserBindingAttachment,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserHydration,
+  RuntimeBrowserNonceDom,
   RuntimeBrowserShortAlias,
   RuntimeRoundCaller,
+  ProofNavigatedTarget,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { newDbBracketLedger, type DbBracketLedger } from './prove-db-bracket-ledger.ts'
@@ -25,8 +29,7 @@ import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
-import type { KernelHandleCollision } from '../../kernel/primitives/index.ts'
-import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
+import type { KernelHandleCollision, ObligationUnsat } from '../../kernel/primitives/index.ts'
 import type { HostMintedBooleanPair } from '../../kernel/support/boolean-pair.ts'
 import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-records.ts'
 import type { HostMintedBooleanPairChallenge } from '../../kernel/support/boolean-parity-core.ts'
@@ -39,14 +42,25 @@ import {
   type RoundForkLedger,
 } from './prove-fork-round-ledger.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
+import type { HostMintedWebhookKey } from '../../core/receipts/receipt-records.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
+import { newRoundPhaseLedger, type RoundPhaseLedger } from './prove-phase-ledger.ts'
+import type { EarlierRound } from './prove-own-earlier-round.ts'
+import type { BracketedPostRead } from './prove-post-read-bracket.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
+import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
+import type { ReadbackReplyBody } from '../../boundary/transport/canary-broker-types.ts'
+import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
+import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
+import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { machineCode } from './settlement-result.ts'
-import { wireSwapMint } from './prove-handle-subst.ts'
+import { type NonceEgressLedger, wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
@@ -60,9 +74,9 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import type { RoundSettlementIntent } from './choreography/control-arm-builders.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
+import { newRoundForgedSessions, type RoundForgedSessions } from './prove-forge-session-ledger.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
-import type { JarReplayOutcome } from './prove-jar-snapshot-replay.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
 import type {
@@ -76,9 +90,10 @@ export type { RolePremiseGapFacts, RolePremisePeerPivot, RoundRejectFacts }
 
 /**
  * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint, the
- * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations) and the
+ * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded browser attestations) and the
  * isolated-persona `passwordCanary`, the `field_scope_rls` owner-canary permutation `membershipDecoy`
- * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`).
+ * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`), and the
+ * inline `webhookKey` a forged delivery is signed with, and the `webauthnKeypair` passkey whose private key stays here.
  */
 export type ProveMintKind =
   | CatalogProveMintKind
@@ -87,9 +102,11 @@ export type ProveMintKind =
   | 'passwordCanary'
   | 'membershipDecoy'
   | 'stepUpFactor'
+  | 'webhookKey'
+  | 'webauthnKeypair'
 
 /**
- * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and the host's `prg_witness` canary. They live in `RoundState.mints` (so handle
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
  * substitution, blanking and scrubbing cover them) but are never a `kovo.mint(kind)` argument.
  */
 export type RoundLedgerMintKind =
@@ -101,7 +118,6 @@ export type RoundLedgerMintKind =
   | 'booleanOperandA'
   | 'booleanOperandEqual'
   | 'booleanOperandUnequal'
-  | 'prg_witness'
 
 /**
  * The `kovo.bindFromHop` mint kind: a target-produced chain value held under an opaque handle (substituted on egress,
@@ -136,6 +152,8 @@ interface MintEntry {
   readonly handle: string
   readonly kind: ProveMintKind | RoundLedgerMintKind | ChainValueMintKind
   readonly plaintext: string
+  /** What an `oobCanary` callback URL serves whoever fetches it; absent: another kind of mint. */
+  readonly reply?: ReadbackReplyBody
 }
 
 /** One host-minted `browser_exec` sink nonce (its plaintext also sits in `mints` under `handle`). */
@@ -161,21 +179,31 @@ export interface BrowserAttestedCallback {
 }
 
 /**
- * Host-attested C-8 execution snapshot of one `kovo.browser.visit` / `session` navigation that armed the isolated
+ * Host-attested C-8 execution snapshot of one browser navigation that armed the isolated
  * attestation binding with `attestationNonce`.
  */
 export interface BrowserAttestationRecord {
   readonly navigationId: string
   /**
-   * Every (handle-resolved) URL the navigation drove, in order: the start URL, each `navigate` step's URL, then the
-   * page's final URL (fragments included; ALWAYS the last entry past the start, page-reported so page script can
-   * rewrite it, hence never delivery evidence for `carriesNonceOf`). The executing page is the one current at attestation time.
+   * Every (handle-resolved) URL the navigation loaded, in order, fragments included: the start URL the host drove, then
+   * each document Chromium committed. All of them are delivery evidence for `carriesNonceOf`.
    */
-  readonly navigatedUrls: readonly [string, ...string[]]
+  readonly committedUrls: readonly [string, ...string[]]
+  /**
+   * The page's own current URL when an isolated visit ended. Page script can rewrite it, so it is never delivery evidence.
+   * `null` for a live page, whose committed URLs already name every document.
+   */
+  readonly finalPageUrl: string | null
   /** `visit` = one navigation with no driven steps (start URL + page-reported final URL); `session` = stepped. */
   readonly entry: 'visit' | 'session'
   /** Host-observed: the armed nonce plaintext sat in live rendered markup (a tag / raw-text element), not escaped text. */
   readonly renderedMarkupCarriesNonce: boolean
+  /** The host read only part of the rendered markup: a nonce it did not find there may sit in the unread rest. */
+  readonly renderedMarkupTruncated: boolean
+  /** Where the visit's whole rendered DOM held the armed nonce; absent = no isolated visit read it. Hint text only. */
+  readonly nonceDom?: RuntimeBrowserNonceDom
+  /** The visit's CSP violations, relayed; absent = never watched. Hint text only. */
+  readonly csp?: BrowserCspTelemetry
   /** Host-resolved: a `fill` / `selectOption` step value of the navigation carried the armed nonce plaintext. */
   readonly stepsCarryNonce: boolean
   readonly persona: string
@@ -213,6 +241,12 @@ export interface BrowserAttestationRecord {
   readonly priorExchangeCount: number
 }
 
+/** The URLs that name the pages a navigation showed: what it committed, then what the page itself reported last. */
+export const navigatedUrlsOf = (
+  rec: Pick<BrowserAttestationRecord, 'committedUrls' | 'finalPageUrl'>,
+): readonly [string, ...string[]] =>
+  rec.finalPageUrl === null ? rec.committedUrls : [...rec.committedUrls, rec.finalPageUrl]
+
 /** A round-owned websocket closed deterministically when the round is disposed. */
 export interface RoundSocketHandle {
   close(): void
@@ -228,8 +262,9 @@ export interface MathMintRecord {
   readonly benignLiteral: string
   readonly openDelim: string
   readonly closeDelim: string
-  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited `a*b`); a host-minted sibling reuses it. */
+  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited infix); a host-minted sibling reuses it. */
   readonly template: string | null
+  /** The host-stamped operands and `operator`; a host-minted sibling reuses the operator. */
   readonly challenge: HostMintedExpressionChallenge
 }
 
@@ -268,6 +303,8 @@ export interface RoundState {
   readonly choreography: RoundChoreographyState
   /** The tag-free probe this round's settlement adjudicated last (`adjudicateRoundProbe`; `null`: none). */
   probeAdjudication: RoundProbeAdjudication | null
+  /** Whether the script may still send; the round runner ends it before the host settles (a sub-round copies it). */
+  scriptPhase: RoundScriptPhase
   readonly deferred: Array<() => unknown>
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
@@ -298,12 +335,18 @@ export interface RoundState {
   readonly personaSessionOf: (persona: string) => string
   /** C93 M1: the round's host-stamped caller; every hop and origin lease of the round is attributed to it. */
   readonly caller: RuntimeRoundCaller
-  /** `kovo.bind` explicit settlement bindings (round-scoped). */
+  /** The round's settlement slot and param bindings (round-scoped). */
   readonly bindings: ProveRoundBindings
   /** Host-attested C-8 browser navigations of the round (`browser_exec` settlement input). */
   readonly browserAttestations: BrowserAttestationRecord[]
   /** Host-minted `browser_exec` sink nonces of the round. */
   readonly browserExecNonces: BrowserExecNonceMintRecord[]
+  /** Every hand-over of those nonces, recorded before the text left the host. */
+  readonly nonceEgress: NonceEgressLedger
+  /** Host-minted inline webhook keys of the round (each key is its own handle: the script signs with it). */
+  readonly webhookKeys: HostMintedWebhookKey[]
+  /** Passkeys of the round (never in `mints`: a host control that blanks mints keeps the credential it replays). */
+  readonly webauthnMints: WebauthnMintRecord[]
   /**
    * Typed-state-delta host mint ledger keyed by mint handle: only mints whose every wire code point was drawn
    * uniformly from the declared alphabet (`canaryDeltaMintOf`), so the kernel never credits fixed punctuation.
@@ -313,43 +356,151 @@ export interface RoundState {
   readonly openWsSockets: Set<RoundSocketHandle>
   /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
   chain: RoundChainState
-  /** Completed `kovo.prove` calls of the round (`prove-prove-api.ts`): the universal set settlement's witnesses. */
+  /** The sessions the host forged this round and the keys it signed them with (`kovo.forgeSession`). */
+  readonly forgedSessions: RoundForgedSessions
+  /** Completed `kovo.probe` calls of the round (`prove-fork-blocks.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
+  /** The phases of the round's proof and what its probe is anchored on (`prove-phase-ledger.ts`; never a sub-round's). */
+  readonly phases: RoundPhaseLedger
   /** Every finished `kovo.settle` series of the round, in host order (`runRoundSettlePoll` seals each). */
   readonly settleSeries: SettleSeriesRecord[]
   /** What the round settles, from its declared oracle + resolved mode (the only input to host pre-probe arms). */
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
-  /** The round's own lab DB brackets and owner-create spans (`prove-db-bracket-ledger.ts`; never a sub-round's). */
+  /** The round's own lab DB brackets (`prove-db-bracket-ledger.ts`; never a sub-round's). */
   readonly dbRowSnapshots: DbBracketLedger
+  /** The round's `POST` readbacks its fork's databases show to be reads (`prove-post-read-bracket.ts`; never a sub-round's). */
+  readonly postReads: BracketedPostRead[]
   /**
-   * P5C: the round's `kovo.fork` / `kovo.prove({ twins })` ledger (`prove-fork-universe.ts`): where new hops dial and which
+   * P5C: the round's `kovo.fork` / race twin ledger (`prove-fork-universe.ts`): where new hops dial and which
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
    */
   readonly fork: RoundForkLedger
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
   preProbeObserve: PreProbeObserve
-  /** The tenancy re-arms the round already sent, shared by every settlement pass and universal candidate. */
-  readonly tenancyRearms: TenancyRearmLedger
+  /** Whether the DB write bracket may leave its third-tenant peer replay out (`prove-db-peer-deferral.ts`). */
+  bracketPeer: BracketPeerCustody
+  /** Ms every `kovo.control` exit lists the drop dir (`0`: none); a settlement whose control watch fell short raises it. */
+  asyncFsControlHoldMs: number
+  /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
+  earlierRounds: readonly EarlierRound[]
+  /** Which vault credentials the round's session reads present (`prove-vault-atom-isolation.ts`). */
+  vaultAtomReads: VaultAtomReads
   /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
   standingSettlement: StandingSettlement | null
 }
 
-/** Every in-pass tenancy re-arm (`choreography/families/tenancy.choreography.ts`). */
-export type TenancyRearmKind =
-  | 'third_tenant_control'
-  | 'prg_witness'
-  | 'after_read_jar'
-  | 'probe_jar'
+/** One persona's session read: every hop of the round that sends it presents the isolated credential alone. */
+export interface VaultAtomRead {
+  readonly persona: string
+  readonly method: string
+  readonly path: string
+}
 
 /**
- * The round's one send per tenancy re-arm, by its (claim, probe, kind) key: the control / witness kinds only mark it
- * (their hops are read off the transcript), a jar replay holds its outcome (it is judged in another hop's slot).
+ * The round's session reads carry the whole login, or (`reads` only) exactly one vault credential of it, or the whole
+ * login beside host copies that carry a part of it (`temporal_subset`).
  */
-export interface TenancyRearmLedger {
-  readonly sent: Set<string>
-  readonly jarReplays: Map<string, JarReplayOutcome>
+export type VaultAtomReads =
+  | { readonly kind: 'whole_login' }
+  | LoneVaultAtomReads
+  | TemporalSubsetReads
+export interface LoneVaultAtomReads {
+  readonly kind: 'lone_atom'
+  readonly atom: HostOnlyVaultAtom
+  readonly reads: readonly VaultAtomRead[]
+}
+
+/**
+ * A temporal revocation re-proof (`prove-temporal-ablation.ts`): the script's own hops present the whole login, and the
+ * host sends copies of the effect read and of the replay with only the credentials the replay was shown to need.
+ */
+export interface TemporalSubsetReads {
+  readonly kind: 'temporal_subset'
+  /** The credentials those copies carry. */
+  readonly atoms: readonly RuntimeHostOmitCredentialAtom[]
+  /** The login's other credentials, which they leave out. */
+  readonly omit: readonly RuntimeHostOmitCredentialAtom[]
+  /** `atoms` when it is one vault credential, which the broker can present alone; else `null`. */
+  readonly lone: HostOnlyVaultAtom | null
+  /**
+   * The script's effect read before the revocation: the `nth` (from 0) request of its persona, method and path. Reads
+   * that differ in their query alone share those three.
+   */
+  readonly effect: VaultAtomRead & { readonly nth: number }
+}
+
+/** How many requests of `sent`'s persona, method and path the round sent before it. */
+export const readOrdinalOf = (
+  exchanges: readonly RecordedRoundExchange[],
+  sent: RecordedRoundExchange,
+): number =>
+  exchanges.filter(
+    e =>
+      e.seq < sent.seq &&
+      e.actorPersona === sent.actorPersona &&
+      e.method === sent.method &&
+      e.path === sent.path,
+  ).length
+
+/** The settlement tag of the host's copy of the effect read before the revocation. */
+export const SUBSET_BASELINE_ROLE = 'credentialSubsetBefore'
+
+/** The session and custody of a hop as `persona` that carries `reads.atoms` alone, `without` one of them when given. */
+export function temporalSubsetHopOf(
+  state: Pick<RoundState, 'personaSessionOf'>,
+  persona: string,
+  reads: Pick<TemporalSubsetReads, 'lone' | 'omit'>,
+  without: RuntimeHostOmitCredentialAtom | null,
+): Pick<PreparedExchange, 'sessionKey' | 'hostCookieCustody' | 'disableAutoReauth'> {
+  const own = state.personaSessionOf(persona)
+  if (reads.lone !== null && without === null)
+    return {
+      ...{ sessionKey: own, disableAutoReauth: true },
+      hostCookieCustody: { kind: 'vault_atom', atom: reads.lone },
+    }
+  const omit = without === null ? reads.omit : [...reads.omit, without]
+  return {
+    ...{ sessionKey: roundReadbackJarSessionKey(own), disableAutoReauth: true },
+    hostCookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: own },
+  }
+}
+
+/**
+ * The host's copy of the effect read `sent` before the revocation, as a hop to send next (`null`: the round isolates no
+ * subset, `sent` is another request or was not served, or the copy is already recorded).
+ */
+export function temporalSubsetBaselineOf(
+  state: Pick<RoundState, 'exchanges' | 'personaSessionOf' | 'vaultAtomReads'>,
+  sent: PreparedExchange,
+  answer: RecordedRoundExchange,
+): PreparedExchange | null {
+  const reads = state.vaultAtomReads
+  if (reads.kind !== 'temporal_subset') return null
+  const { persona, method, path, nth } = reads.effect
+  if (answer.actorPersona !== persona || answer.method !== method || answer.path !== path)
+    return null
+  if (answer.status < 200 || answer.status > 299) return null
+  if (state.exchanges.some(e => e.roleTag === SUBSET_BASELINE_ROLE)) return null
+  if (readOrdinalOf(state.exchanges, answer) !== nth) return null
+  return {
+    ...sent,
+    ...temporalSubsetHopOf(state, persona, reads, null),
+    rawReq: { ...sent.rawReq, role: SUBSET_BASELINE_ROLE },
+    hopRole: SUBSET_BASELINE_ROLE,
+  }
+}
+
+/** The credential custody of one prepared hop: the lone atom on a named read, `none` on every other hop. */
+export function hopVaultAtomOf(
+  { vaultAtomReads: v }: Pick<RoundState, 'vaultAtomReads'>,
+  hop: VaultAtomRead,
+): PreparedExchange['hostCookieCustody'] {
+  const named =
+    v.kind === 'lone_atom' &&
+    v.reads.some(r => r.persona === hop.persona && r.method === hop.method && r.path === hop.path)
+  return named ? { kind: 'vault_atom', atom: v.atom } : { kind: 'none' }
 }
 
 /**
@@ -366,46 +517,72 @@ export type StandingSettlement = (
  */
 export type PreProbeObserve = 'unsent' | 'sent' | 'ablated'
 
+/**
+ * The DB write bracket's peer replay in this round: `deferrable` (the bracket decides), `deferred` (left out),
+ * `deferred_creditable` (left out, and the bracket lacked nothing else to be judged), or `required` (the proof is being replayed with it).
+ */
+export type BracketPeerCustody = 'deferrable' | 'deferred' | 'deferred_creditable' | 'required'
+
 /** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
   | 'choreography'
   | 'hostClock'
   | 'probeAdjudication'
+  | 'scriptPhase'
   | 'jarRotationListeners'
   | 'secretCustody'
   | 'wsLedger'
   | 'browserAttestations'
   | 'browserExecNonces'
+  | 'nonceEgress'
+  | 'webhookKeys'
+  | 'webauthnMints'
   | 'deltaMints'
   | 'openWsSockets'
   | 'chain'
+  | 'forgedSessions'
   | 'proveCalls'
+  | 'phases'
   | 'settleSeries'
   | 'dbRowSnapshots'
+  | 'postReads'
   | 'fork'
   | 'preProbeObserve'
-  | 'tenancyRearms'
+  | 'bracketPeer'
+  | 'asyncFsControlHoldMs'
+  | 'vaultAtomReads'
   | 'standingSettlement'
+  | 'earlierRounds'
 > => ({
   choreography: newRoundChoreographyState(),
   hostClock: newRoundOrderClock(),
   probeAdjudication: null,
+  scriptPhase: { kind: 'open' },
   jarRotationListeners: new Set(),
   secretCustody: [],
   wsLedger: { ordinal: 0, inputs: new Map() },
   browserAttestations: [],
   browserExecNonces: [],
+  nonceEgress: { releases: [], breaches: [] },
+  webhookKeys: [],
+  webauthnMints: [],
   deltaMints: new Map(),
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
+  forgedSessions: newRoundForgedSessions(),
   proveCalls: [],
+  phases: newRoundPhaseLedger(),
   settleSeries: [],
   dbRowSnapshots: newDbBracketLedger(),
+  postReads: [],
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
-  tenancyRearms: { sent: new Set(), jarReplays: new Map() },
+  bracketPeer: 'deferrable',
+  asyncFsControlHoldMs: 0,
+  vaultAtomReads: { kind: 'whole_login' },
   standingSettlement: null,
+  earlierRounds: [],
 })
 
 /** The ledgers a sub-round never shares silently: each caller names its own copy (or its parent's). */
@@ -418,7 +595,7 @@ type SubRoundLedgers = Pick<
  * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock, jar-rotation listeners, secret
  * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several
  * channels increment in place, so it is bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>`
- * ids). Its transcript is its own, so it opens with no adjudicated probe, no choreography and its own DB brackets (a
+ * ids). Its transcript is its own, so it opens with no adjudicated probe, no phases, no choreography and its own DB brackets (a
  * parent's bracket or settlement never answers for a hop the sub-round sent, nor the reverse).
  */
 export function subRoundOf(
@@ -430,8 +607,14 @@ export function subRoundOf(
     ...parent,
     ...own,
     probeAdjudication: null,
-    choreography: newRoundChoreographyState(),
+    phases: newRoundPhaseLedger(),
+    choreography: {
+      ...newRoundChoreographyState(),
+      // The target's limiter is one for both: what the parent measured, a sub-round replays without waiting.
+      measuredLimits: parent.choreography.measuredLimits,
+    },
     dbRowSnapshots: newDbBracketLedger(),
+    postReads: [],
   }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,
@@ -483,6 +666,8 @@ export interface RoundExecutionResult {
   readonly failedStage?: string | undefined
   readonly reasonCode: string
   readonly errorClass?: ProofScriptErrorClass | undefined
+  /** Set only by `settlementTransportRejection`: the transport's own code of the failed settlement send. */
+  readonly sendCode?: string | undefined
   readonly hint?: string | undefined
   /** The settlement's closed typed witness family (`prove-reject-facts-types.ts`); absent: none attached yet. */
   readonly facts?: RoundRejectFacts | undefined
@@ -497,11 +682,23 @@ export interface RoundExecutionResult {
   /** The kernel's typed causal primitive miss a reject rests on when no obligation leaf reports it. */
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  /** `browser_csrf` rejections only: the cross-site request the round judged (a confirmation's receipt holds its own). */
+  readonly navigatedTarget?: ProofNavigatedTarget | undefined
   /** A `query_differential` `true_arm_error` only: how the target answered the mutated input (`mutatedInputOf`). */
   readonly mutatedInput?: 'refused' | 'undecided' | undefined
   readonly errorLine?: number | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
+  /**
+   * Set only by `withVaultAtomCandidates` on a rejected round 1: the lone-credential reads the driver re-proves as
+   * fresh 2-round proofs, in order.
+   */
+  readonly vaultAtomCandidates?: readonly LoneVaultAtomReads[] | undefined
+  /**
+   * Set only on a rejected temporal revocation round 1: the credentials its replay needed, a proper part of the login.
+   * The driver re-proves the round with host copies that carry them alone.
+   */
+  readonly temporalSubsetCandidate?: TemporalSubsetReads | undefined
   /**
    * The universal (`kovo-run --prove` without `<oracle>`) set settlement's typed witness: the one settled oracle, the
    * confirming `{ oracle, citedExchangeIds }` of an ambiguous round, or the rejected candidates; absent: declared oracle.
@@ -525,7 +722,7 @@ const BOOLEAN_ARM_OF = {
   booleanFalse: 'false',
 } as const
 
-/** The custody-bearing host mints (boolean arms, arithmetic challenges) a dispatched request carries. */
+/** The custody-bearing host mints (boolean arms, arithmetic challenges, webhook keys) a dispatched request carries. */
 export function custodyMintsOf(
   state: RoundState,
   handles: ReadonlySet<string>,
@@ -536,6 +733,9 @@ export function custodyMintsOf(
     if (kind === 'mathChallenge') {
       const mc = state.mathChallenges.find(m => m.exprHandle === handle)
       if (mc) out.push({ kind: 'expression', challenge: mc.challenge })
+    } else if (kind === 'webhookKey') {
+      const minted = state.webhookKeys.find(k => k.key === handle)
+      if (minted) out.push({ kind: 'webhook_key', challenge: minted })
     } else if (kind === 'booleanBase' || kind === 'booleanTrue' || kind === 'booleanFalse') {
       const bp = state.booleanPairs.find(b =>
         [b.baseHandle, b.trueHandle, b.falseHandle].includes(handle),
@@ -639,17 +839,23 @@ export function tenancyVerdictResult(
 
 /**
  * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the round's probe anchor (its `probe`
- * slot, `kovo.diff`'s included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
- * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
+ * slot, a phase block's included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
+ * first `parallel` race arm (the raced operation, never its `afterRead` readback), else a disclosure's first `exposure`
+ * arm when it was served (never the anonymous control the host replays after it), else the last recorded exchange.
  * Several `probe` tags attribute it to none (`undefined`).
  */
-export function roundProbeOf<E extends { readonly exchangeId: string; readonly roleTag?: string }>(
-  round: RoundProbeSource<E>,
-): E | undefined {
+export function roundProbeOf<
+  E extends { readonly exchangeId: string; readonly roleTag?: string; readonly status?: number },
+>(round: RoundProbeSource<E>): E | undefined {
   const anchor = roundProbeAnchorOf(round)
   if (anchor.kind === 'ambiguous') return undefined
   if (anchor.kind !== 'none') return anchor.exchange
-  return round.exchanges.find(e => e.roleTag === 'parallel') ?? round.exchanges.at(-1)
+  const raced = round.exchanges.find(e => e.roleTag === 'parallel')
+  if (raced !== undefined) return raced
+  // The settlement judges the first exposure: a later one never stands in for a refused first.
+  const exposure = round.exchanges.find(e => e.roleTag === 'exposure')
+  if (exposure !== undefined && outcomeIsOk(foldStatus(exposure.status))) return exposure
+  return round.exchanges.at(-1)
 }
 
 export function inferPathTemplate(

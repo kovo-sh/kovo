@@ -5,8 +5,9 @@
   "description": "R3-05 review (blk-p1-sec-fk-window-and-depth): same FK-reference secondary_fk_write shape as v10-w7-secfk-child-fk-ref-tp, but the anchor rows referencing team_a_7c4e9b21d3 carry their tenant attribution (organization_id = org-b, the attacker) only under an own `__proto__` response key, so the 'victim' parent is attacker-attributed. `stripErrorSubtrees` copied keys by assignment, which re-parented the copy instead of keeping `__proto__` as an own data key, so the subtree vanished from every veto view and baseline_object_belongs_to_attacker never fired. Must keep rejecting with baseline_object_belongs_to_attacker.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

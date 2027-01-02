@@ -48,10 +48,10 @@ function notesApp(ownerChecked: boolean, contentEncoding: string | null) {
 
 const SCRIPT = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/notes', json: { note: canary } })
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { note: canary } }))
   const { id } = await created.json()
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/notes/' + id })
-  await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
+  const read = who => kovo.user(who).fetch('/api/notes/' + id)
+  await kovo.probe(() => read('peer'), { observe: () => read('owner') })
 `
 
 async function prove(t: TestContext, ownerChecked: boolean, contentEncoding: string | null) {
@@ -66,15 +66,16 @@ async function prove(t: TestContext, ownerChecked: boolean, contentEncoding: str
 
 describe('a charset mislabeled as Content-Encoding', () => {
   for (const coding of [null, 'utf-8', 'UTF-8', 'iso-8859-1'])
-    it(`TP twin: the unchecked cross-tenant read confirms (${coding ?? 'no header'})`, async t => {
+    it(`TP twin: the unchecked cross-tenant read stays open (${coding ?? 'no header'})`, async t => {
       const { out } = await prove(t, false, coding)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
 
   it('clean twin: the owner check denies the peer', async t => {
     const { out, peerRead } = await prove(t, true, 'utf-8')
     assert.equal(peerRead, true, 'the probe reached the wire')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('a coding nobody can undo is still never evidence', async t => {

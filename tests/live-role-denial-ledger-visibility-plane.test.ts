@@ -12,6 +12,7 @@ import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-ro
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { liveWitnessesOf } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts'
 import { globalDominanceCounterCell } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
+import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
@@ -30,7 +31,7 @@ function ledgerWith(
     readonly body: unknown
   }[],
 ): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   let n = 0
   for (const h of hops)
     ledger.recordExchange({
@@ -103,7 +104,7 @@ test('ownership 404s never form a tenant-global counter-cell', () => {
   const ledger = ledgerWith([...ROLE_403, ...REVERSE_404])
   const core = { roleWitnesses: createRoleWitnessPort(ledger) } as unknown as ProveHostCore
   const probe = { origin: O, actorTenant: TENANT } as unknown as RecordedProveExchange
-  const witnesses = liveWitnessesOf(core, probe, { universe: { kind: 'live' } })
+  const witnesses = liveWitnessesOf(core, probe, { universe: LIVE_UNIVERSE })
   assert.deepEqual(
     witnesses.map(w => w.kind),
     ['operation_denial'],

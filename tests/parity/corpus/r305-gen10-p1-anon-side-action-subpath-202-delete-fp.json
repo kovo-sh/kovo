@@ -5,7 +5,8 @@
   "description": "GEN10 P1 anon-refused veto bound to the probe operation (P0 a5dea92d78). Bypass variant of the delete TP twin: after the soft-200 anonymous DELETE of the tenant-A note and before the owner repeat, a credential-free anonymous POST to another action sub-path of the same note is answered 202 Accepted with an empty body. The owner repeat cannot see a queued side action, so the after-readback deletion may be that side action, not the probe. The state witness must not mark it inert: reject intervening_mutation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

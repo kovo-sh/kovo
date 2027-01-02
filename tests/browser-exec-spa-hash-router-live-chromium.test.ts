@@ -1,7 +1,7 @@
 /**
  * Real-Chromium SPA hash-router `xss_dom` end-to-end loopback: `node:http` hash-router SPA -> the run's ONE
  * `ScopedBrowser` bound by production `bindLiveSeamBrowser` (real Chromium over a real `RequestBroker`) ->
- * `CodingProveHost` `kovo.browser.visit` (the host resolves the round's mint handle inside the URL `#fragment`) ->
+ * `CodingProveHost` `user.newPage()` (the host resolves the round's mint handle inside the URL `#fragment`) ->
  * host C-8 execution attestation -> `settleBrowserExecRound` -> causal `browser_exec` -> the untouched kernel.
  *
  * The SPA's `#/search?q=` route renders the fragment-carried query. The vulnerable twin writes it through
@@ -92,10 +92,10 @@ const viewerPersona = (origin: string) =>
     secret: SESSION,
   }) as unknown as ResolvedPersona
 
-/** One prove host over the real `ScopedBrowser` (no `kovo.http` hop is used by the script). */
+/** One prove host over the real `ScopedBrowser` (no `user.fetch` hop is used by the script). */
 function hostFor(app: SpaApp, scoped: ScopedBrowser) {
   const run = sealedProveRun(async () => {
-    throw new Error('the hash-router xss_dom round makes no kovo.http hop')
+    throw new Error('the hash-router xss_dom round makes no user.fetch hop')
   })
   const grant = makeLabGrant(app.origin, {
     tier: 3,
@@ -129,12 +129,15 @@ const HASH_ROUTER_SCRIPT = `
   const viewer = kovo.user('viewer')
   const n = kovo.mint('browserExecNonce')
   const payload = '<img src=x onerror="__kovoAttestExecution(\\'' + n + '\\')">'
-  const twin = await kovo.browser.visit(viewer.id, '/app/#/search', { attestationNonce: n, role: 'control' })
-  const probe = await kovo.browser.visit(viewer.id, '/app/#/search?q=' + encodeURIComponent(payload), {
-    attestationNonce: n,
-    role: 'probe',
-  })
-  console.log('attested', String(probe.c8Attested), String(twin.c8Attested))
+  const rendered = []
+  const open = async url => {
+    const page = await viewer.newPage()
+    await page.goto(url)
+    rendered.push(await page.locator('img').count())
+  }
+  await kovo.control(() => open('/app/#/search'))
+  await kovo.probe(() => open('/app/#/search?q=' + encodeURIComponent(payload)))
+  console.log('payload_elements', rendered.join(' '))
 `
 
 describe('browser_exec SPA hash-router xss_dom (real Chromium)', () => {
@@ -182,6 +185,10 @@ describe('browser_exec SPA hash-router xss_dom (real Chromium)', () => {
     assert.equal(result.confirmed, false, dump)
     // The kernel's causal primitive: the probe page never invoked the host C-8 binding with the armed nonce.
     assert.equal(result.reasonCode, 'binding_not_invoked', dump)
-    assert.equal(consoleNotesOf(result)['attested'], 'false false')
+    assert.equal(
+      consoleNotesOf(result)['payload_elements'],
+      '0 0',
+      'neither page built the payload element',
+    )
   })
 })

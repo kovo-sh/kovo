@@ -193,6 +193,17 @@ export function account(at) {
   }
 }
 
+/**
+ * What `quantity` of a price costs, in the currency's smallest unit. A price in fractions of that unit is rounded once,
+ * for the whole line.
+ * @param {any} price @param {number} quantity
+ */
+export const lineAmount = (price, quantity) =>
+  Math.round(Number(price.unit_amount_decimal ?? price.unit_amount ?? 0) * quantity)
+/** @param {any} price */
+const unitDecimal = price =>
+  price.unit_amount_decimal ?? (price.unit_amount === null ? null : String(price.unit_amount))
+
 /** The legacy `plan` view of a recurring price, which subscription items still carry. @param {any} price */
 export function planOf(price) {
   return {
@@ -200,7 +211,7 @@ export function planOf(price) {
     object: 'plan',
     active: price.active,
     amount: price.unit_amount,
-    amount_decimal: price.unit_amount === null ? null : String(price.unit_amount),
+    amount_decimal: unitDecimal(price),
     billing_scheme: 'per_unit',
     created: price.created,
     currency: price.currency,
@@ -313,7 +324,7 @@ export function subscription(p) {
  * @param {boolean} trial a trial line costs nothing
  */
 export function invoiceLine(invoice, sub, item, start, end, trial) {
-  const amount = trial ? 0 : item.price.unit_amount * item.quantity
+  const amount = trial ? 0 : lineAmount(item.price, item.quantity)
   const name = item.price.nickname ?? item.price.product
   return {
     id: newId('il'),
@@ -343,9 +354,50 @@ export function invoiceLine(invoice, sub, item, start, end, trial) {
     pricing: {
       price_details: { price: item.price.id, product: item.price.product },
       type: 'price_details',
-      unit_amount_decimal: trial ? '0' : String(item.price.unit_amount),
+      unit_amount_decimal: trial ? '0' : unitDecimal(item.price),
     },
     quantity: item.quantity,
+    subtotal: amount,
+    taxes: [],
+  }
+}
+
+/**
+ * The invoice line of a one-time price billed with a subscription's first invoice.
+ * @param {string} invoice @param {any} sub @param {any} price @param {number} quantity @param {number} at
+ */
+export function oneTimeLine(invoice, sub, price, quantity, at) {
+  const amount = lineAmount(price, quantity)
+  return {
+    id: newId('il'),
+    object: 'line_item',
+    amount,
+    currency: sub.currency,
+    description: price.nickname ?? price.product,
+    discount_amounts: [],
+    discountable: true,
+    discounts: [],
+    invoice,
+    livemode: false,
+    metadata: {},
+    parent: {
+      invoice_item_details: {
+        invoice_item: newId('ii'),
+        proration: false,
+        proration_details: { credited_items: null },
+        subscription: sub.id,
+      },
+      subscription_item_details: null,
+      type: 'invoice_item_details',
+    },
+    period: { end: at, start: at },
+    pretax_credit_amounts: [],
+    pricing: {
+      price_details: { price: price.id, product: price.product },
+      type: 'price_details',
+      unit_amount_decimal: unitDecimal(price),
+    },
+    quantity,
     subtotal: amount,
     taxes: [],
   }

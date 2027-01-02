@@ -14,7 +14,7 @@ import { staleTipHolder, streamLiveWork } from '../scripts/lib/kovo-dispatch-lea
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { repairClaimPath } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 
-const { acquireQueueLock } = (await import('../scripts/lib/merge-train-queue.mjs')) as {
+const { acquireQueueLock } = (await import('../scripts/lib/merge-train-queue-store.mts')) as {
   acquireQueueLock(p: string, w: number): { release(): void } | null
 }
 

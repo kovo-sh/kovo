@@ -24,10 +24,13 @@ import {
   type SandwichArmOutcome,
 } from './control-arm-builders.ts'
 import { type DischargerTactic, sendWithOriginDownResend } from './spine.ts'
+import { err, isErr, isOk, type Result } from '../../../core/fx/result.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../../kernel/index.ts'
+import { isWireIdentityValue } from '../../../kernel/support/wire-identity-floor.ts'
+import type { KisUnfetchedListingPlane } from '../../replay/kis-unfetched-listing-codec.ts'
 import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 import { slugSafeParentCollectionOf } from './path-parent.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
@@ -50,8 +53,8 @@ import {
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'
-import { dispatchExchange } from '../prove-host-dispatch.ts'
-import { ProveHttpTransportError, retryAfterNoteOf } from '../prove-transport-error.ts'
+import { sendExchange } from '../prove-host-dispatch.ts'
+import { type ArmSendFailure, retryAfterNoteOf } from '../prove-transport-error.ts'
 
 /** The demands whose answer only ever vetoes (closed). */
 export type RefuterArmCode = 'owner_probe_readback' | 'prober_listing' | 'prober_source_read'
@@ -103,15 +106,15 @@ async function sendRefuter(
   core: ProveHostCore,
   state: RoundState,
   arm: RefuterArm,
-): Promise<RecordedRoundExchange> {
+): Promise<Result<RecordedRoundExchange, ArmSendFailure>> {
   const answer = await sendWithOriginDownResend(
-    () => dispatchExchange(core, state, arm.persona, armRequestOf(arm)),
-    isUnavailable,
+    () => sendExchange(core, state, arm.persona, armRequestOf(arm)),
+    sent => isOk(sent) && isUnavailable(sent.value),
     () => core.onCounter?.('coding_prove.refuters.origin_down_resend'),
   )
-  const gap = refuterGapOf(arm.code, answer)
-  if (gap === null) return answer
-  throw new ProveHttpTransportError(`${arm.code} was answered HTTP ${answer.status}`, gap)
+  if (isErr(answer)) return answer
+  const gap = refuterGapOf(arm.code, answer.value)
+  return gap === null ? answer : err({ kind: 'unusable_answer', reasonCode: gap })
 }
 
 /** The settlement facts the post-probe arms are planned from (the owner readbacks are the settlement's own picks). */
@@ -257,6 +260,13 @@ function ownerProbeReadbackOf(
   return existing ? presentOrHeld(state, arm) : arm
 }
 
+/** Neither the prober's own exchange nor an anonymous one. */
+const isOwnerSide = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
+  !isProberExchange(e, probe) && e.actorPersona !== ANONYMOUS_PERSONA
+
+const servedScalarsOf = (e: RecordedRoundExchange): readonly string[] =>
+  scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)).map(([, v]) => String(v))
+
 /**
  * Scalar values owner-side custody holds: every value a non-prober principal sent (JSON body) or was served, plus the
  * probe's served owner object. Throws `NonAuthzLeafDepthExceededError` past the registered leaf-depth ceiling.
@@ -267,14 +277,9 @@ function victimSideValues(
 ): Set<string> {
   const out = new Set<string>()
   for (const e of exchanges) {
-    if (
-      e.exchangeId !== probe.exchangeId &&
-      (isProberExchange(e, probe) || e.actorPersona === ANONYMOUS_PERSONA)
-    )
-      continue
+    if (e.exchangeId !== probe.exchangeId && !isOwnerSide(e, probe)) continue
     for (const v of requestStringLeaves(e)) out.add(v)
-    for (const [, v] of scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)))
-      out.add(String(v))
+    for (const v of servedScalarsOf(e)) out.add(v)
     // An id past the double range decodes rounded: its wire spelling is the value a path segment carries.
     const wire = parseWireJsonText(e.responseBody)
     if (wire.kind === 'unique') for (const id of wire.exactNumerals.values()) out.add(id)
@@ -284,7 +289,9 @@ function victimSideValues(
 
 /**
  * The parent keeps an owner-side path param: a dynamic id segment, or a value owner-side custody holds in a segment
- * ABOVE the collection the item id addresses. That last parent segment is the static collection name (bodies echo it,
+ * ABOVE the collection the item id addresses. Such a value is a scope when it reads as an issued identity, or when no
+ * answer to the prober (the probe aside) or to an anonymous caller held it: a prefix every caller is told, as an
+ * `apiVersion`, is none. That last parent segment is the static collection name (bodies echo it,
  * e.g. a JSON:API `type`), never a param, so it is never value-matched and a flat catalog keeps its E2 witness.
  */
 function isVictimScopedCollection(
@@ -301,11 +308,16 @@ function isVictimScopedCollection(
   if (segments.length === 0) return false
   try {
     const victim = victimSideValues(exchanges, probe)
-    return segments.some(s => victim.has(s))
-  } catch (err) {
+    const held = segments.filter(s => victim.has(s))
+    if (held.length === 0) return false
+    const told = new Set(
+      exchanges.filter(e => e !== probe && !isOwnerSide(e, probe)).flatMap(e => servedScalarsOf(e)),
+    )
+    return held.some(s => isWireIdentityValue(s) || !told.has(s))
+  } catch (cause) {
     // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
-    if (err instanceof NonAuthzLeafDepthExceededError) return true
-    throw err
+    if (cause instanceof NonAuthzLeafDepthExceededError) return true
+    throw cause
   }
 }
 
@@ -341,6 +353,15 @@ function proberListingOf(
   return existing ? presentOrHeld(state, arm) : arm
 }
 
+/** The parent listing of `probeId` the host chose not to read, as its capsule seals it (none: no plane). */
+export const unfetchedListingPlaneOf = (
+  { choreography }: RoundState,
+  probeId: string,
+): KisUnfetchedListingPlane =>
+  choreography.unfetchedListings.has(probeId)
+    ? { unfetchedListing: { probe: probeId, reason: 'owner_scoped_path' } }
+    : {}
+
 /** A path segment the host may append verbatim (no separator, query, fragment or dot-segment). */
 export const isPathSafeSegment = (v: string): boolean => /^[^/?#\\\s]+$/.test(v) && !/^\.+$/.test(v)
 
@@ -367,10 +388,10 @@ function sourceItemPathOf(
   let served: readonly (readonly [unknown, string | number | boolean])[]
   try {
     served = scalarLeaves(owner.responseJson ?? tryParseJson(owner.responseBody))
-  } catch (err) {
+  } catch (cause) {
     // An unwalkable owner body names no unique source: fail closed (no witness, unchanged verdict).
-    if (err instanceof NonAuthzLeafDepthExceededError) return 'ambiguous'
-    throw err
+    if (cause instanceof NonAuthzLeafDepthExceededError) return 'ambiguous'
+    throw cause
   }
   const ids = new Set(
     served
@@ -453,6 +474,9 @@ export async function completeTenancyCausalArms(
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const replay = afterReadReplayOf(core, probe, plan)
   const refuters = tenancyRefutersOf(core, state, probe, plan)
+  if (refuters.some(([, d]) => d.kind === 'skipped.victim_scope'))
+    state.choreography.unfetchedListings.add(probe.exchangeId)
+  else state.choreography.unfetchedListings.delete(probe.exchangeId)
   const readbacks: readonly (readonly [PostProbeArmCode, ArmDecision<ReadbackArm>])[] = [
     ['after_read_replay', replay],
     ['after_read_reread', afterReadRereadOf(core, state, plan, replay)],
@@ -465,7 +489,7 @@ export async function completeTenancyCausalArms(
       if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
       return []
     })
-  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
+  const dispatch = (arm: CausalArm) => sendExchange(core, state, arm.persona, armRequestOf(arm))
   const base = { intent: intentOf(plan.mode), onCounter }
   const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
   const vetoes = await runEagerRefuters(state, { ...base, arms: refuterArms }, arm =>
@@ -487,15 +511,32 @@ export async function completeTenancyCausalArms(
   return { kind, hint }
 }
 
+type FailedArm<A extends CausalArm> = Extract<SandwichArmOutcome<A>, { kind: 'failed' }>
+
 /** One unsent refuter, by name, route template (a resolved URL may carry a secret) and failure code. */
-function unsentReadOf(o: Extract<SandwichArmOutcome<RefuterArm>, { kind: 'failed' }>): string {
-  const { code, persona, request } = o.arm
-  const cause =
-    o.error instanceof ProveHttpTransportError
-      ? `${o.error.reasonCode}${retryAfterNoteOf(o.error)}`
-      : o.reason
+function unsentReadOf({ arm, cause }: FailedArm<RefuterArm>): string {
+  const { code, persona, request } = arm
   const route = normalizePathTemplate(new URL(request.url).pathname)
-  return `${code} (${request.method ?? 'GET'} ${route} as ${persona}): ${cause}`
+  return `${code} (${request.method ?? 'GET'} ${route} as ${persona}): ${armFailureOf(cause).text}`
+}
+
+/** What a failed arm is counted as, and what its hint says of it. */
+function armFailureOf(cause: FailedArm<CausalArm>['cause']): {
+  readonly counted: 'transport' | 'error'
+  readonly text: string
+} {
+  switch (cause.kind) {
+    case 'no_answer':
+      return { counted: 'transport', text: `${cause.reasonCode}${retryAfterNoteOf(cause)}` }
+    case 'unusable_answer':
+      return { counted: 'transport', text: cause.reasonCode }
+    case 'send_threw':
+      return { counted: 'error', text: 'send_failed' }
+    case 'foreign_round_exchange':
+      return { counted: 'error', text: cause.kind }
+    default:
+      return assertNever(cause, 'SandwichArmOutcome cause')
+  }
 }
 
 const intentOf = (mode: TenancyCanaryMode) =>
@@ -513,7 +554,7 @@ function outcomeSuffixOf(o: SandwichArmOutcome<CausalArm>): string {
     case 'adopted':
       return 'present'
     case 'failed':
-      return o.error instanceof ProveHttpTransportError ? 'failed.transport' : 'failed.error'
+      return `failed.${armFailureOf(o.cause).counted}`
     default:
       return assertNever(o, 'SandwichArmOutcome')
   }

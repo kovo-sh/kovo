@@ -11,6 +11,7 @@
  *  - a state-changing probe is replayed only with its single mutation-canary leaf swappable, so the control never lands
  *    the probe's own value.
  */
+import { unwrapOrThrow } from '../../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
@@ -26,6 +27,8 @@ import type { ProveHostCore } from '../prove-host-core.ts'
 import { hostPreProbeArmDispatch } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
+import { isAnsweredExchange } from '../prove-stream-controls.ts'
+import { noAnswerError } from '../prove-transport-error.ts'
 import { blankSecretsExcept, type RoundState } from '../prove-round-state.ts'
 
 /** Why no anonymous control was sent (closed). */
@@ -127,7 +130,8 @@ export async function sendWitnessReplay(
     },
     demandKey: `${persona}\0${source.method}\0${url}`,
   })
-  return { kind: 'sent', exchange: sent }
+  // No answer ends the broker's whole step list (`dischargers.ts` `hostSends`).
+  return { kind: 'sent', exchange: unwrapOrThrow(sent, noAnswerError) }
 }
 
 /** Send the anonymous control of the round's `probe` after it for `call`, under the custody above. */
@@ -145,7 +149,7 @@ export async function sendCustodiedAnonControl(
   }
   const before = new Set(state.exchanges)
   await armPlannedAnonReplay(core, state, call, probe, plan)
-  return state.exchanges.some(e => !before.has(e) && e.roleTag === 'anon')
+  return state.exchanges.some(e => !before.has(e) && e.roleTag === 'anon' && isAnsweredExchange(e))
     ? { kind: 'sent' }
     : refused('anon_control_not_sent')
 }

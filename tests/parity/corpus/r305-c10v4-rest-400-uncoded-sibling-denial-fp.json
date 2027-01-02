@@ -5,8 +5,7 @@
   "description": "C10V4-REST-400-STRUCTURED-AUTHZ-DENIAL rejecting FP (intra_tenant_rbac_bfla): Tier 2 dynamic_sibling_denial where memberSib got a REST 400 whose error body names no structured denial code of the one code table (prose message, an app enum code, an errors[] field item, or a status hint). A 400 is a typed authz denial only on an exact table code at the root or error object; these must fail closed with sibling_witness_not_authz_denied. c32Pins also carries the confirming coded-400 clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/support/typed-outcome.ts",
       "src/server/protocol/codecs/rest.ts"

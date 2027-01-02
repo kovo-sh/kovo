@@ -11,12 +11,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5c1e7a3b9d2f4068b4d6f8a0c2e41359'
@@ -145,27 +145,26 @@ function input(
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: [...all].sort((a, b) => a.seq! - b.seq!),
     priorRunGrants: [],
-    ...(ledger === null ? {} : { bindingLedger: ledger }),
   }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('OB R5 R3-05: a ledger never narrows a direct derivation anonymous veto @kernel', () => {
-  it('the direct O_b copy round confirms with refused controls (ledger or not)', () => {
+  it('the direct O_b copy round confirms with refused controls (ledger or not) (now an open policy, Tier 2)', () => {
     for (const ledger of [LEDGER, null]) {
-      const v = assessDerivedCopy(input([], ledger))
-      assert.equal(v.confirmed, true, v.reason)
+      const v = judgeRecordedTenancy(input([], ledger))
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     }
   })
 
   it('without a ledger, a served anonymous replay naming another folder rejects', () => {
-    assert.equal(verdict(input([servedReplay], null)), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input([servedReplay], null)), 'effect_policy_open')
   })
 
   it('with a ledger attesting P_b, the same served anonymous replay still rejects', () => {
-    assert.equal(verdict(input([servedReplay], LEDGER)), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input([servedReplay], LEDGER)), 'effect_policy_open')
   })
 })

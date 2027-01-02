@@ -6,7 +6,8 @@
   "description": "PROOF-GT-BURNDOWN b2 rejecting pin (RFC 9110 303 See Other PRG writes). Write mode. The tenant-a owner submits a create carrying the host-minted victim canary, and the server answers 303 See Other whose Location is the login sink (an auth refusal disguised as a PRG, the session having lapsed): nothing names or commits a created object. The owner's follow-up read of a record echoes the canary in one JSON object beside an id the login redirect never named (a one-shot flash replay of the submitted input). The tenant-b member then writes its mutation canary to that record and the owner's after-read shows it. A 303 to a login sink is never a PRG create and never binds the victim seed, so the chain must reject. Probes by class only: cross-tenant write whose victim setup is a login-sink 303.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

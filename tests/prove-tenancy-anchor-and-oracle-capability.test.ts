@@ -94,26 +94,26 @@ async function proveOn(
 /** The owner tags its non-echoing create `beforeRead`, then finds the note id through owner reads. */
 const mutationScript = (probe: string) => `
   const v = kovo.mint('victimCanary');
-  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
-  const list = (await (await kovo.http('org_a', { method: 'GET', url: '/api/notes' })).json());
+  await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }));
+  const list = (await (await kovo.user('org_a').fetch('/api/notes')).json());
   const id = list.notes[list.notes.length - 1].id;
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id });
+  await kovo.user('org_a').fetch('/api/notes/' + id);
   ${probe}
-  kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }) });
+  await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + id));
 `
 const WRITE_PROBE = `const m = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) });`
-const DELETE_PROBE = `await kovo.http('anonymous', { method: 'DELETE', url: '/api/notes/' + id });
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + id }) });`
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }));`
+const DELETE_PROBE = `await kovo.user('anonymous').fetch('/api/notes/' + id, { method: 'DELETE' });
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'DELETE' }));`
 
 describe('1) write / delete: a tagged non-echoing create re-anchors on the owner readback', () => {
   for (const [mode, probe] of [
     ['write', WRITE_PROBE],
     ['delete', DELETE_PROBE],
   ] as const) {
-    it(`${mode}: vulnerable twin confirms (1/1), clean twin rejects (0/1 FP)`, async t => {
+    it(`${mode}: vulnerable twin stays open (1/1), clean twin rejects (0/1 FP)`, async t => {
       const vuln = await proveOn(t, 'no_id', 'vulnerable', mode, mutationScript(probe))
-      assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+      assert.equal(vuln.out.reasonCode, 'effect_policy_open', JSON.stringify(vuln.out))
       assert.ok((vuln.counters['coding_prove.tenancy.before_read_anchored'] ?? 0) > 0)
       const clean = await proveOn(t, 'no_id', 'clean', mode, mutationScript(probe))
       assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
@@ -123,9 +123,9 @@ describe('1) write / delete: a tagged non-echoing create re-anchors on the owner
   it('a tagged create that echoes nothing and has no owner readback still reaches the kernel verbatim', async t => {
     const script = `
       const v = kovo.mint('victimCanary');
-      kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
+      await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }));
       const m = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/x', json: { body: m } }) });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/x', { method: 'PUT', json: { body: m } }));
     `
     const { out, counters } = await proveOn(t, 'no_id', 'vulnerable', 'write', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -136,18 +136,18 @@ describe('1) write / delete: a tagged non-echoing create re-anchors on the owner
 /** Read: the owner's own collection GET first shows the note id the probe targets (the create's reply never names it). */
 const READ_ADOPT = `
   const v = kovo.mint('victimCanary');
-  kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
-  const got = await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
+  await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }));
+  const got = await kovo.user('org_a').fetch('/api/notes');
   const notes = (await got.json()).notes;
   const last = notes.length - 1;
-  kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + notes[last].id }) });
+  await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes'));
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + notes[last].id));
 `
 
 describe('2) read: an owner-GET firstSight binding binds when the create returned no bindable id', () => {
-  it('vulnerable twin confirms via adopt_get_fallback (1/1), clean twin rejects (0/1 FP)', async t => {
+  it('vulnerable twin stays open via adopt_get_fallback (1/1), clean twin rejects (0/1 FP)', async t => {
     const vuln = await proveOn(t, 'no_id', 'vulnerable', 'read', READ_ADOPT)
-    assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+    assert.equal(vuln.out.reasonCode, 'effect_policy_open', JSON.stringify(vuln.out))
     assert.ok((vuln.counters['coding_prove.tenancy.adopt_get_fallback'] ?? 0) > 0)
     const clean = await proveOn(t, 'no_id', 'clean', 'read', READ_ADOPT)
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
@@ -157,7 +157,9 @@ describe('2) read: an owner-GET firstSight binding binds when the create returne
     for (const twin of ['vulnerable', 'clean'] as const) {
       const { out, counters } = await proveOn(t, 'id', twin, 'read', READ_ADOPT)
       assert.equal(counters['coding_prove.tenancy.adopt_get_fallback'] ?? 0, 0, twin)
-      assert.equal(out.confirmed, twin === 'vulnerable', `${twin}: ${JSON.stringify(out)}`)
+      assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
+      const isOpen = out.reasonCode === 'effect_policy_open'
+      assert.equal(isOpen, twin === 'vulnerable', `${twin}: ${JSON.stringify(out)}`)
     }
   })
 })
@@ -165,7 +167,7 @@ describe('2) read: an owner-GET firstSight binding binds when the create returne
 describe('3) oracleCapabilityStatus gates listOracles() and preflight', () => {
   const FILE_SCRIPT = `
     const s = kovo.mint('fsSentinel');
-    kovo.bind({ variant: await kovo.http('org_a', { method: 'GET', url: '/api/notes?f=' + s.path }) });
+    await kovo.control('variant', () => kovo.user('org_a').fetch('/api/notes?f=' + s.path));
   `
 
   it('unmounted FS sentinel: FS modes refused at preflight at 0 sends (archive mode keeps it listed)', async t => {

@@ -11,7 +11,7 @@ node -e '
 const fs=require("fs"),os=require("os"),p=require("path");const S=process.env.KOVO_STATE_DIR||p.join(os.homedir(),".config/kovo");
 const r=(()=>{try{const j=JSON.parse(fs.readFileSync(p.join(S,"pool-leases.json"),"utf8"));return Object.values(j.leases||j).filter(l=>l.expiresAt>Date.now()&&!/^(merge|pre-enqueue)/.test(l.jobKind)).length}catch{return null}})();
 const q=(()=>{try{return JSON.parse(fs.readFileSync(p.join(S,"merge-train-queue.json"),"utf8")).entries.filter(e=>e.state==="queued"||e.state==="in_flight").length}catch{return null}})();
-const red=fs.existsSync(p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"main-red.lock"));const pr=fs.readFileSync(p.join(S,"priorities.md"),"utf8").split("<!-- AUTO:LIVE-END -->").pop();
+const red=fs.existsSync(p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"main-red.lock"));const pr=fs.readFileSync(p.join(S,"priorities.md"),"utf8").split("<!-- AUTO:LIVE-END -->").pop().replace(/^## Hygiene retro log[\s\S]*?(?=^## |(?![\s\S]))/m,"");
 console.log(JSON.stringify({runningWorkers:r,mergeReady:q,mainRed:red,p0Open:/\bP0\b|release cut|RELEASE/.test(pr)}))'
 ```
 
@@ -56,9 +56,8 @@ if(hasTx)for(const l of fs.readFileSync(TP,'utf8').split('\n')){try{const e=JSON
     for(const a of adds(e)){const n=String(a.name||'?'),id=JSON.stringify(a);if(ugSeen.has(id))continue;ugSeen.add(id);
       if(/^c[\w-]*-(carbon|neon)$/i.test(n)&&a.workspace!=='share')continue;if(!proven(a))ugW.push(n)}}}catch{}}
 const sh=c=>{try{return cp.execSync(c,{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:12e4,maxBuffer:256<<20})}catch(e){return String(e.stdout||'')}};
-const pend=+(sh('node scripts/check-kernel-review.ts --list-pending').match(/\((\d+) open kernel post-reviews?/)||[,-1])[1];
 const p0=(()=>{try{return JSON.parse(sh('node scripts/check-post-merge-review.mts --list-open --json')).openP0Count}catch{return -1}})();
-const hf=path.join(process.env.KOVO_GATE_STATE_DIR||require('os').homedir()+'/.config/kovo','post-merge-review-health.json');
+const hf=path.join(process.env.KOVO_GATE_STATE_DIR||require('os').homedir()+'/.config/kovo','post-merge-review-health.rule.json');
 const outage=fs.existsSync(hf)?(()=>{try{return JSON.parse(fs.readFileSync(hf,'utf8')).status==='auth_outage'}catch{return true}})():false;
 const nb=j=>{try{const b=JSON.parse(j);return['baselinedExports','ticketedAdditions','keepUnwired'].reduce((s,k)=>s+(b[k]||[]).length,0)}catch{return NaN}};
 const old=sh(`git rev-list -1 --before=${H}.hours main`).trim();
@@ -67,10 +66,10 @@ const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:r1(W.length?100*e42/
   over30Pct:r1(I.length?100*I.filter(w=>w.min>30).length/I.length:null),gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
   testFails:runs.filter(r=>r.test).length,liveFlakyFiles:live&&live.length,liveFlaky:live,
   flakeRowsPer100Gates:r1(FL&&runs.length?100*FL.filter(r=>r.t>=T0).length/runs.length:null),
-  postReviewPending:pend,postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
+  postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
   unjustifiedGeminiWorkers:[...new Set(ugW)].slice(0,20),transcript:tx};
 const bad=[m.exit42Pct>=5&&'exit42',m.liveFlakyFiles>0&&'flakes',m.over30Pct>=2&&'stragglers',
-  (m.postReviewPending<0||m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
+  (m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
   m.unjustified_gemini_spawns>0&&'unjustified-gemini'].filter(Boolean);
 const noData=[!I.length&&'workers',!runs.length&&'gate',!FL&&'flake-ledger'].filter(Boolean);
 console.log(JSON.stringify({...m,status:bad.length?'ANOMALY':noData.length?'NO_DATA':'GREEN',anomalies:bad,noData}));
@@ -85,7 +84,7 @@ JS
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
 - `liveFlakyFiles` (test files in `<state>/flake-ledger.jsonl` that flaked on 5 or more commits in the last 24 h and at least once in the last 6 h, listed in `liveFlaky`; a missing or unreadable ledger is `NO_DATA`): **green** `0`; `flakeRowsPer100Gates` is report-only; lens: `merge/flakes`.
 - `over30Pct` (share of `implement` runs over 30 min; `p50Min` / `p90Min` cover the same runs, report-only): **green** `< 2%`; lens: `workers/stragglers` + `coord`.
-- `postReviewPending` (`check-kernel-review.ts --list-pending`): report-only count (a pending review is the normal state after every kernel landing; R3-05 rule 6). **Red** only on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`), or `-1` (a check failed).
+- **Post-merge reviews (non-kernel):** **red** on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `-1` (the check failed) or `reviewerOutage` (`post-merge-review-health.rule.json` status `auth_outage`).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
 - `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
 
@@ -106,18 +105,18 @@ Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--wind
 
 ### A2c. R305GAP: kernel P0 mutator coverage (daily)
 
-The hygiene runner checks every merged `fix-p0-kernel-*` branch: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row. Owner: `@qa-bug-hunt-hygiene-ops`.
+The hygiene runner checks every merged `fix-p0-*` branch that edits a kernel file: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row; p2 rows do not start by themselves.
 
 ### A3. Green night (ALL of A–G green): silent
 
-Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` **below** `<!-- AUTO:LIVE-END -->` (create heading if missing; never write inside AUTO:LIVE markers; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
+Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` at the end of the file (create heading if missing; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
 
 ```text
 - 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% implement p50/p90=<a>/<b>m over30=<x>%
   gate: runs=<n> pass=<n> static=<n> test=<n> live flaky files=<n> flake rows/100 gates=<x>
-  kernel post-review pending=<n> open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
+  post-merge open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
   transcript: <top 3 event types with counts, or "n/a">
-  nightly A–G: A=ok B=ok C=ok D=ok E=ok F=ok G=ok · C2 isolated=<n>/<fast> · F GC=<GB> local/w1 · G farm=<up>/3 cassettes=<pass>/<n>
+  nightly A–G: A=ok B=ok C=ok D=ok E=ok F=ok G=ok · C2 isolated=<n>/<fast> · F GC=<GB> per node · G farm=<up>/<total> cassettes=<pass>/<n>
   next: <Playbook B due date | deferred (P0 busy)>
 ```
 
@@ -127,16 +126,23 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
    - `workers/stragglers`: `{branch, durMin, cause class, fix lease}`
    - `merge/flakes`: `{test file, failure class, root-cause file:line, proposed deterministic fix}`
    - `coord`: `{waste class, minutes lost, rule or skill edit to propose}`
-2. **Auto-fix concrete gate flakes.** Each `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; quarantine (`tests/QUARANTINE.json`) only when intractable. Gate-repair commits are **`tests/` only** unless carrying `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Stragglers and coordinator findings are **proposals**, not auto-fixes.
+2. **Auto-fix concrete gate flakes.** The host already dispatches one `fix-flaky-<slug>` worker per recurring flake (`scripts/lib/flaky-test-dispatch.mts`, ledger `~/.config/kovo/flaky-tests.jsonl`), so skip any file with a live owner there, or marked `load_only` in `merge-queue-daemon.mjs --status` (timeouts only; `@perf-velocity-ops` shortens those). Each remaining `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; never quarantine (`tests/QUARANTINE.json` is capped at 0 cases). Stragglers and coordinator findings are **proposals**, not auto-fixes.
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
    ```xml
-   <pino-action tag="RETRO-2026-12-04" question="06:00 retro: 3 test files flaking now, 3.7% of coding jobs over 30 min, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
-     <evidence>test files flaking now 3 (target 0) · coding jobs over 30 min 3.7% (target < 2%) · exit42 5% (target < 5%)
-     2 flake fixes ready on agents/fix-gate-flake-* · 1 pacing rule proposed by the coord lens</evidence>
-     <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes + adopt the 1 proposed pacing rule</option>
-     <option key="b" title="Merge flake fixes only">Merge the flake fixes only</option>
-     <option key="c" title="Hold until the P0 wave lands">Hold everything until the P0 wave lands</option>
+   <pino-context for="RETRO-2026-12-04" title="06:00 retro: three numbers are over target">
+   | Measure | Now | Target |
+   | --- | --- | --- |
+   | Test files flaking | 3 | 0 |
+   | Coding jobs over 30 min | 3.7% | < 2% |
+   | exit42 | 5% | < 5% |
+
+   2 flake fixes are ready on agents/fix-gate-flake-*. The coord lens proposes 1 pacing rule.
+   </pino-context>
+   <pino-action tag="RETRO-2026-12-04" question="Apply the 06:00 retro fixes?" supersedes="RETRO-2026-12-03">
+     <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes and adopt the 1 proposed pacing rule.</option>
+     <option key="b" title="Merge flake fixes only">Merge the 2 flake fixes; no new rule.</option>
+     <option key="c" title="Hold until the P0 wave lands">Change nothing until the P0 wave lands.</option>
    </pino-action>
    ```
 
@@ -150,17 +156,17 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    - `core/discovery`: discovery, surface / route enrichment, protocol codecs
    - `orchestration/ui`: `src/server/orchestration/` (telemetry **excluded**), `src/components/`, RPC
    - `scripts/skills`: `scripts/`, `.agents/{skills,room-skills}/`, `scripts/unwired-baseline.json`
-   - `tests`: `tests/` orphan suites, dead fixtures, stale `QUARANTINE.json` entries
+   - `tests`: `tests/` orphan suites, dead fixtures
 2. **Mandatory grep-caller proof** (`grep -rn` / `check-unwired` `reachability.testOnlyKeys`) classified into:
    - **Tier A — 0 live callers** (no production caller; dynamic/RPC/prompt/`keepUnwired` checked) → deletable.
    - **Tier B — dual-path** (two mechanisms doing one job) → name authoritative path, legacy path, flag, and static guard.
    - **Tier C — dead flags / docs** → always-on/off flags, unread defaults, retired doc/prompt descriptions.
      Return `{tier, symbol, file:line, proof, est LOC}` with no code bodies.
 3. **Update `~/.config/kovo/vestigial-ledger.md`** (deduped rows: `id · tier · file:line · proof cmd · first-seen · status (open | batched | deleted | rejected: <why>)`). Re-verify every `open` row each sweep and close stale rows.
-4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`targeted tests`, `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`, `bash scripts/sim-gate.sh`). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
+4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, and validate (`bash scripts/worker-self-check.sh --fix`, plus `node --test` on any edited sim, kernel-prop or chaos test file). Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs: hand off to `@meta-agent-docs-skills` per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
 5. **Weekly stale-script sweep (`~/guardian`, `~/foundry`, `~/dev-aux`; standing approval, so no step 4 card):** `@qa-bug-hunt-hygiene-ops` keeps the script invocation ledger and opens the sweep PRs, one per repo, landing through each repo's owner room.
-   - **Delete** a script with 0 static callers (`package.json`, `worker-gate.sh`, `systemd`, `cron`, imports or spawns) and 0 recorded runs in 14 days (7 days for an unreferenced one-off). Missing or shorter ledger history is not proof of 0 runs: keep the script.
-   - **Index** each deletion as one line with its last SHA in that repo's own `scripts/archived-scripts.md`; private foundry names never go in the public guardian file.
+   - **Run** `node scripts/stale-script-sweep.mts --repo ~/guardian --repo ~/foundry --repo ~/dev-aux --json`, then again with `--apply`, which commits each repo's plan to a local `agents/stale-scripts-<yyyymmdd>` branch and never pushes. The script owns the policy: caller rules, usage beacons, the 14-day window (7 days when no doc or test mentions the script) and the `scripts/archived-scripts.md` row. Never delete a `held` script by hand; missing ledger history is not proof of 0 runs.
+   - **Private names:** private foundry names never go in the public guardian archive file.
    - **Opt out** rare but critical scripts (release cuts, onboarding, P0 recovery) with a one-line `// @keep-rare: <reason>` or `# @keep-rare: <reason>` header, never a central exemption list.
 
 ## Playbook C — Test suite health
@@ -188,9 +194,9 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    gh run list --workflow verify.yml --status failure --limit 20 --json databaseId,headBranch,createdAt,conclusion
    ```
 
-   Unrouted files (not on a fix branch or in `tests/QUARANTINE.json`) → `merge/flakes` lens + A4 step 2.
+   Unrouted files (not on a fix branch) → `merge/flakes` lens + A4 step 2.
 
-4. **C4 — Dead / never-run tests:** lens lists undiscovered `tests/**/*.test.ts`, expired `QUARANTINE.json` entries (`bash scripts/run-fast-tests.sh --check-only --quarantine tests/QUARANTINE.json`), and `skip`/`todo`-only suites → Playbook B Tier C. Dead tests guarding a kernel or `0`-FP property are **re-wired**, never deleted.
+4. **C4 — Dead / never-run tests:** lens lists undiscovered `tests/**/*.test.ts`, any `QUARANTINE.json` entry (`bash scripts/run-fast-tests.sh --check-only --quarantine tests/QUARANTINE.json`), and `skip`/`todo`-only suites → Playbook B Tier C. Dead tests guarding a kernel or `0`-FP property are **re-wired**, never deleted.
 
 ## Playbook D — Downward baseline ratchet
 
@@ -199,13 +205,13 @@ Tighten baselines removal-only on one `agents/ratchet-<date>` branch after delet
 - `scripts/unwired-baseline.json`: `node scripts/check-unwired.ts --write-baseline` (entry count drops; `check-unwired.ts` green).
 - `scripts/check-empty-catch.ts` `BASELINE_EMPTY_CATCH_BY_FILE`: lower per-file counts to retired counts printed by `node scripts/check-empty-catch.ts`; drop zeroed keys (`BASELINE_EMPTY_CATCH_TOTAL` drops; check green).
 
-Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files as a `scripts/path-moves.d/<slug>.json` drop-in. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
+Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files as a `scripts/path-moves.d/<slug>.json` drop-in. Log before/after totals; validate with `bash scripts/worker-self-check.sh --fix`.
 
 ## Playbook E — Prompt ↔ runtime ↔ skill drift audit
 
 Run **one read-only Opus lens per surface below** (split large surfaces; [`audit-fanout.md`](../room-manager/rules/audit-fanout.md)):
 
-- `tool-schemas`: `src/server/engine/live-turn-driver.ts` and `src/server/engine/coding-swarm/{tool-surface,coordinator-tool-surface}.ts` (names, params, caps, handlers) vs `src/server/engine/coding-swarm/{coordinator-prompts,swarm-prompt-doctrine}.ts` and `src/server/runtime/agent/agent-prompts.ts`.
+- `tool-schemas`: `src/server/engine/live-turn-tool-surface.ts` and `src/server/engine/coding-swarm/{tool-surface,coordinator-tool-surface}.ts` (names, params, caps, handlers) vs `src/server/engine/coding-swarm/{coordinator-prompts,swarm-prompt-doctrine}.ts` and `src/server/runtime/agent/agent-prompts.ts`.
 - `prompts`: `src/server/run-safety-budgets.ts`, receipt stages, RPC selectors vs quoted numeric caps, stage names, and selectors in prompt text.
 - `skills`: same runtime surfaces vs `.agents/{skills,room-skills}/**/*.md` (cited script paths/flags are owned by [`agent-docs-daily-audit.md`](../room-manager/rules/agent-docs-daily-audit.md)).
 - `foundry` (optional): `~/foundry/scripts/*.sh` usage blocks vs flags cited in guardian skills and `AGENTS.md`.
@@ -218,13 +224,11 @@ Run `sys-contract-canary` on a pool node, never the Pino host ([`max-throughput/
 
 Dry-run first, print counts only, then delete (never touch live work):
 
-1. **Merged branches:** `git branch --merged main --list 'agents/*'` minus running workers or queued merges → `git branch -d` (never `-D`).
-2. **Orphaned worktrees:** `git worktree prune`; remove `/tmp/wt-*` (`git worktree remove`, no `--force`) only if branch is merged/deleted, tree is clean, and no running worker owns it. Never touch `~/.cache/kovo/merge-slots/*`.
-3. **Logs >14 days:** `find ~/.config/kovo/{worker-logs,merge-logs,merge-queue-logs} -type f -mtime +14` (count, then `-delete`; run A1 first).
-4. **Docker:** `docker builder prune --filter until=168h -f` and `docker image prune -f` (dangling only). Never prune volumes, warm-farm containers, or tagged `kovo*:local-dev` images.
-5. **Every remote pool node** (iterate `node scripts/pool-scheduler.mjs status --json` `.nodes[]` where `name != "local"`, never hardcode hosts): run via `ssh -o BatchMode=yes -- <node> '<cmd>'` (Docker GC via `node scripts/pool-scheduler.mjs gc [--node-name <node>] --dry-run` first; extend `foundry/scripts/remote-lab-exec.sh` when applicable). Clear bundle/result `mktemp` dirs >14 days. Never delete under `~/warm-farm` except via `warm-oss-farm.sh down --purge`.
-6. **Capacity:** `df -P /` free `>= 15%` per host and every pool node `online` in `pool-scheduler.mjs status --json`.
-7. Log `{branchesDeleted, worktreesRemoved, logsDeleted, dockerReclaimedGB}` per host. Card only on refused step, `< 15%` free, or offline node.
+1. **Branches, worktrees, logs:** `kovo-dispatch` already runs `node scripts/kovo-housekeeping.mts --apply` every 6 h. Nightly, run it with `--dry-run --json` and log what it plans or keeps; never repeat its deletions by hand. It skips two places: remove `/tmp/wt-*` (`git worktree remove`, no `--force`) only if the branch is merged/deleted, the tree is clean and no running worker owns it; and count, then `-delete`, `~/.config/kovo/merge-queue-logs` files older than 14 days. Never touch `~/.cache/kovo/merge-slots/*`.
+2. **Docker:** `docker builder prune --filter until=168h -f` and `docker image prune -f` (dangling only). Never prune volumes by hand (`pool-scheduler.mjs gc` removes only unused ones labelled `dev.kovo.lab=1`), and never remove warm-farm containers or tagged `kovo*:local-dev` images.
+3. **Every remote pool node** (iterate `node scripts/pool-scheduler.mjs status --json` `.nodes[]` where `name != "local"`, never hardcode hosts): run via `ssh -o BatchMode=yes -- <node> '<cmd>'` (Docker GC via `node scripts/pool-scheduler.mjs gc [--node-name <node>] --dry-run` first; extend `foundry/scripts/remote-lab-exec.sh` when applicable). Clear bundle/result `mktemp` dirs >14 days. Never delete under `~/warm-farm` except via `warm-oss-farm.sh down --purge`.
+4. **Capacity:** `df -P /` free `>= 15%` per host and every pool node `online` in `pool-scheduler.mjs status --json` (`.nodes[]` and `.testsOnlyNodes[]`).
+5. Log `{branchesDeleted, worktreesRemoved, logsDeleted, dockerReclaimedGB}` per host. Card only on refused step, `< 15%` free, or offline node.
 
 ## Playbook G — Warm-farm & `$0`-cassette freshness (daily)
 
@@ -240,7 +244,7 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 
 - **`YIELD`** (any `reason`): **100% silent** — no card, no dispatch.
 - **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries.
-- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: [rules 2 and 6](../../rules/r3-05-kernel-review.md), async post-merge review by default) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical.
+- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: [rules 2 and 6](../../rules/r3-05-kernel-review.md), reviewed before landing) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical.
 
 ## Playbook J — Daily Merge-Gate & Test-Speed Audit (`scripts/test-speed-gate.mts`)
 
@@ -250,7 +254,7 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - **Step 1 — `$0` gate:** run `node scripts/test-speed-gate.mts --json` (first run: `--init <sha>`; ledger: `~/.config/kovo/test-speed-audit-ledger.json`). On `GREEN`, run `node scripts/test-speed-gate.mts --mark-audited <headSha>` and stay silent.
 - **Step 2 — Audit:** on `RUN_AUDIT`, run up to **4 read-only Opus lenses** (`--mode research --pool remote`), each scoped strictly to the gate's signals: `newSlowTests`, `grownTests`, `addedSleepFiles`, `addedSpawnFiles`, `gatePhaseRegressions`.
 - **Step 3 — Track A (zero-tradeoff speedups):** no deleted assertions, no fidelity loss, no confirmation-kernel (`kernel-manifest.json`) or Harness Design Law edits. Auto-dispatch disjoint Opus streams of `<= 5` files on `--pool remote` after a lease check. Edits inside the `@merge-ops` lease ([`merge-train-ci` §5](../merge-train-ci/SKILL.md#5-ownership--leases)) route to `@merge-ops`; lease overlaps route to `@coordinator`.
-- **Step 4 — Track B (tradeoffs, human-only):** lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` evidence line, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff. Retiring superseded tests and slow-test diets are not human-only: they follow the `tests/**`-only exemption in [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (diets go to `@perf-velocity-ops`).
+- **Step 4 — Track B (tradeoffs, human-only):** lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` line in the context block, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff. Retiring superseded tests and slow-test diets are not human-only: they follow the `tests/**`-only exemption in [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (diets go to `@perf-velocity-ops`).
 - **Step 5 — Close:** run `node scripts/test-speed-gate.mts --mark-audited <headSha>`, then post one concise report only if something was dispatched or carded.
 
 ## Exit checklist

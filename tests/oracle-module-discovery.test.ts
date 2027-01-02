@@ -38,11 +38,6 @@ import {
   ZERO_CONTENTION_KINDS,
   zeroContentionKindOk,
 } from '../scripts/lib/zero-contention-kinds.mts'
-import type { ResolvedAutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
-import {
-  type ArmedSettlementTable,
-  armRouteSettlements,
-} from '../src/server/verify/coding-prove/choreography/spine.ts'
 import type {
   ArmSettlementTable,
   ArmPreparationIndex,
@@ -70,11 +65,23 @@ const ROUTE_ROW_DEPS = [
   // The route rows' universal candidate predicates (`canSettle`) and the directories of their pure imports: the shared
   // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
+  'protocol-round-claim.ts',
+  // The witness kinds it re-exports, and the option keys their module words its hints with.
+  'prove-block-option-shape.ts',
+  'prove-sdk-misuse-hints.ts',
   'prove-probe-owners.ts',
+  // The jar-account persona ids the sealed tenancy reads.
+  'persona-aliases.ts',
   'prove-exported-artifact-ledger-arms.ts',
   '../../protocol',
   '../../core',
   '../../kernel/support',
+  // The wire body codec the kernel's JWS reader (the forged-token claim) parses JSON with, and its one leaf beside it.
+  '../../kernel/wire-body-dispatch.ts',
+  '../../kernel/wire-event-leaves.ts',
+  // `assertNever` of the sealed facts' closed unions, and its one runtime import.
+  '../../../shared/run-status.ts',
+  '../../../step-status.ts',
 ].map(f => `src/server/verify/coding-prove/${f}`)
 /**
  * The kernel-generated readback row of the `economic_conservation` route. It reads the kernel's `ECON_ROLES`, so its
@@ -187,7 +194,7 @@ const routeSpecFile = (
     `  route: ['${canonical}', 'terminal', 'fixture_class'],`,
     "  personas: 'any',",
     "  summary: 'Fixture route.',",
-    "  modes: [{ spec: 'fixture_dialect probe | | probe', ex: 'await kovo.http(a.id, \\'/fixture-a\\')' }],",
+    "  modes: [{ spec: 'fixture_dialect probe | | probe', ex: 'await kovo.user(a.id).fetch(\\'/fixture-a\\')' }],",
     '}',
     '',
   ].join('\n')
@@ -333,21 +340,8 @@ describe('oracle route index', () => {
     )) as { GENERATED_PROJECTOR_SETTLEMENTS: ArmSettlementTable }
     assert.deepEqual(Object.keys(index), ['timing_dose'])
 
-    // The builder settles its arm (counted per arm); the table holds exactly the indexed arms + `unrouted`.
-    const counted: string[] = []
-    const table: ArmedSettlementTable<Promise<unknown>> = armRouteSettlements<Promise<unknown>>(
-      index,
-      async () => ({ unrouted: true }),
-      async plan => {
-        const settle: (ctx: never) => unknown = index[plan.route.settlement]
-        return settle({ plan } as never)
-      },
-      name => counted.push(name),
-    )
-    const plan = { route: { settlement: 'timing_dose' } } as unknown as ResolvedAutoArmerPlan
-    assert.deepEqual(Object.keys(table).sort(), ['timing_dose', 'unrouted'])
-    assert.deepEqual(await table.timing_dose(plan), { marker: 'pure' })
-    assert.deepEqual(counted, ['coding_prove.route_settlement.dispatched.timing_dose'])
+    const settle: (ctx: never) => unknown = index.timing_dose
+    assert.deepEqual(settle({} as never), { marker: 'pure' })
 
     builder('no_settle.ts', 'export const x = 1\n')
     builder('notes.md', 'x\n')

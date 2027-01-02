@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -25,6 +24,7 @@ import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { fakeBashTool } from './helpers/fake-tool.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(ROOT, 'scripts/pino-failover.sh')
@@ -35,6 +35,12 @@ const PRIORITIES = 'kovo-priorities.service'
 const MERGE_DAEMON = 'kovo-merge-queue-daemon.service'
 const DRAINER = 'kovo-coord-backlog-drainer.service'
 const TIER1_PREFIX = 'primary/'
+/** For the cases that really promote or fail back; `--dry-run` never reaches the action lock. */
+const LINUX_ONLY = {
+  skip:
+    process.platform !== 'linux' &&
+    'pino-failover.sh takes its action lock with bash 4.1 and flock',
+}
 
 type BlobReq = { readonly method: string; readonly blob: string; readonly leaseAction: string }
 type MockBlob = { versions: Buffer[]; lease: { id: string; expiresAt: number } | null }
@@ -262,9 +268,7 @@ async function fixture(t: TestContext, blobUrl: string): Promise<Fixture> {
   const shimLog = join(home, 'shim.log')
   mkdirSync(bin)
   function shim(name: string, ...body: string[]) {
-    const shim = join(bin, name)
-    writeFileSync(shim, ['#!/usr/bin/env bash', ...body, ''].join('\n'))
-    chmodSync(shim, 0o755)
+    fakeBashTool(join(bin, name), [...body, ''].join('\n'))
   }
   for (const name of ['systemctl', 'tailscale']) {
     shim(
@@ -371,7 +375,7 @@ const GUARDIAN_CASE_TIMEOUT_MS = 60_000
 describe('pino-failover.sh', { concurrency: 4 }, () => {
   test(
     'renewal conflict shuts down writers and leaves the foreign lease alone',
-    { timeout: GUARDIAN_CASE_TIMEOUT_MS },
+    { ...LINUX_ONLY, timeout: GUARDIAN_CASE_TIMEOUT_MS },
     async t => {
       const blob = await startBlobMock(t)
       const primary = await startPrimaries(t)
@@ -389,7 +393,7 @@ describe('pino-failover.sh', { concurrency: 4 }, () => {
 
   test(
     'concurrent failback cannot enter while promotion owns the action lock',
-    { timeout: GUARDIAN_CASE_TIMEOUT_MS },
+    { ...LINUX_ONLY, timeout: GUARDIAN_CASE_TIMEOUT_MS },
     async t => {
       const blob = await startBlobMock(t)
       const fx = await fixture(t, blob.url)
@@ -409,33 +413,41 @@ describe('pino-failover.sh', { concurrency: 4 }, () => {
     },
   )
 
-  test('split-brain: --promote refuses (exit 4, zero Blob calls, zero services) while the primary answers', async t => {
-    const blob = await startBlobMock(t)
-    const primary = await startPrimaries(t)
-    const fx = await fixture(t, blob.url)
-    const run = await runFailover(t, fx, ['--promote', '--primary-url', primary.up])
-    assert.equal(run.exitCode, 4, run.stdout)
-    assert.ok(run.stderr.includes('refusing promotion (split-brain)'), run.stderr)
-    assert.deepEqual(shimCalls(fx), [])
-    assert.deepEqual(blob.log, [])
-    assert.equal(primary.hits(), 1)
-    assert.equal(existsSync(join(fx.stateDir, 'lease.json')), false)
-  })
+  test(
+    'split-brain: --promote refuses (exit 4, zero Blob calls, zero services) while the primary answers',
+    LINUX_ONLY,
+    async t => {
+      const blob = await startBlobMock(t)
+      const primary = await startPrimaries(t)
+      const fx = await fixture(t, blob.url)
+      const run = await runFailover(t, fx, ['--promote', '--primary-url', primary.up])
+      assert.equal(run.exitCode, 4, run.stdout)
+      assert.ok(run.stderr.includes('refusing promotion (split-brain)'), run.stderr)
+      assert.deepEqual(shimCalls(fx), [])
+      assert.deepEqual(blob.log, [])
+      assert.equal(primary.hits(), 1)
+      assert.equal(existsSync(join(fx.stateDir, 'lease.json')), false)
+    },
+  )
 
-  test('split-brain: --promote refuses (exit 3, no bundle pull, zero services) on a lease 409', async t => {
-    const blob = await startBlobMock(t)
-    const primary = await startPrimaries(t)
-    const fx = await fixture(t, blob.url)
-    const foreign = { id: 'primary-held-lease', expiresAt: Date.now() + 60_000 }
-    blob.blobs.set(LEASE_BLOB, { versions: [Buffer.alloc(0)], lease: foreign })
-    const run = await runFailover(t, fx, ['--promote', '--primary-url', primary.down])
-    assert.equal(run.exitCode, 3, run.stderr)
-    assert.ok(run.stderr.includes('LeaseAlreadyPresent'), run.stderr)
-    assert.deepEqual(shimCalls(fx), [])
-    assert.equal(blob.log.filter(r => r.method === 'GET').length, 0)
-    assert.equal(blob.blobs.get(LEASE_BLOB)?.lease?.id, foreign.id)
-    assert.equal(existsSync(join(fx.stateDir, 'lease.json')), false)
-  })
+  test(
+    'split-brain: --promote refuses (exit 3, no bundle pull, zero services) on a lease 409',
+    LINUX_ONLY,
+    async t => {
+      const blob = await startBlobMock(t)
+      const primary = await startPrimaries(t)
+      const fx = await fixture(t, blob.url)
+      const foreign = { id: 'primary-held-lease', expiresAt: Date.now() + 60_000 }
+      blob.blobs.set(LEASE_BLOB, { versions: [Buffer.alloc(0)], lease: foreign })
+      const run = await runFailover(t, fx, ['--promote', '--primary-url', primary.down])
+      assert.equal(run.exitCode, 3, run.stderr)
+      assert.ok(run.stderr.includes('LeaseAlreadyPresent'), run.stderr)
+      assert.deepEqual(shimCalls(fx), [])
+      assert.equal(blob.log.filter(r => r.method === 'GET').length, 0)
+      assert.equal(blob.blobs.get(LEASE_BLOB)?.lease?.id, foreign.id)
+      assert.equal(existsSync(join(fx.stateDir, 'lease.json')), false)
+    },
+  )
 
   test('--dry-run prints the exact actions with zero network calls and zero mutations', async t => {
     const blob = await startBlobMock(t)
@@ -481,69 +493,79 @@ describe('pino-failover.sh', { concurrency: 4 }, () => {
     return prior
   }
 
-  test('--promote restores Tier-1 blobs via --pull-prefix (bundle still pulled), rewrites the train-host record atomically, --failback restores it', async t => {
-    const blob = await startBlobMock(t)
-    const primary = await startPrimaries(t)
-    const fx = await fixture(t, blob.url)
-    const prior = seedColdDr(fx, blob)
-    const priorInode = statSync(trainHostFile(fx)).ino
-    const run = await runFailover(t, fx, [
-      '--promote',
-      '--primary-url',
-      primary.down,
-      '--tier1-prefix',
-      TIER1_PREFIX,
-    ])
-    assert.equal(run.exitCode, 0, run.stderr)
-    assert.deepEqual(shimCalls(fx), PROMOTE_CALLS)
-    assert.equal(
-      readFileSync(join(fx.stateDir, 'bundle/tier1-bundle.tar'), 'utf8'),
-      'tier1-bundle-bytes',
-    )
-    const restored = join(fx.stateDir, 'tier1')
-    assert.equal(readFileSync(join(restored, 'kovo-state/merge-train-queue.json'), 'utf8'), '[1]')
-    assert.equal(readFileSync(join(restored, 'runs/durable-archive/a.md'), 'utf8'), '# a')
-    assert.equal(existsSync(join(restored, 'kovo-state/pino-secrets.json')), false)
-    assert.ok(!blob.log.some(r => r.method === 'GET' && r.blob.includes('pino-secrets')))
-    assert.match(run.stdout, /"pulled":2,"denied":1/)
+  test(
+    '--promote restores Tier-1 blobs via --pull-prefix (bundle still pulled), rewrites the train-host record atomically, --failback restores it',
+    LINUX_ONLY,
+    async t => {
+      const blob = await startBlobMock(t)
+      const primary = await startPrimaries(t)
+      const fx = await fixture(t, blob.url)
+      const prior = seedColdDr(fx, blob)
+      const priorInode = statSync(trainHostFile(fx)).ino
+      const run = await runFailover(t, fx, [
+        '--promote',
+        '--primary-url',
+        primary.down,
+        '--tier1-prefix',
+        TIER1_PREFIX,
+      ])
+      assert.equal(run.exitCode, 0, run.stderr)
+      assert.deepEqual(shimCalls(fx), PROMOTE_CALLS)
+      assert.equal(
+        readFileSync(join(fx.stateDir, 'bundle/tier1-bundle.tar'), 'utf8'),
+        'tier1-bundle-bytes',
+      )
+      const restored = join(fx.stateDir, 'tier1')
+      assert.equal(readFileSync(join(restored, 'kovo-state/merge-train-queue.json'), 'utf8'), '[1]')
+      assert.equal(readFileSync(join(restored, 'runs/durable-archive/a.md'), 'utf8'), '# a')
+      assert.equal(existsSync(join(restored, 'kovo-state/pino-secrets.json')), false)
+      assert.ok(!blob.log.some(r => r.method === 'GET' && r.blob.includes('pino-secrets')))
+      assert.match(run.stdout, /"pulled":2,"denied":1/)
 
-    assert.deepEqual(JSON.parse(readFileSync(trainHostFile(fx), 'utf8')), THIS_HOST_RECORD)
-    assert.notEqual(
-      statSync(trainHostFile(fx)).ino,
-      priorInode,
-      'temp file + mv, never an in-place write',
-    )
-    assert.deepEqual(
-      readdirSync(dirname(trainHostFile(fx))),
-      ['merge-train-host.json'],
-      'no temp file left',
-    )
+      assert.deepEqual(JSON.parse(readFileSync(trainHostFile(fx), 'utf8')), THIS_HOST_RECORD)
+      assert.notEqual(
+        statSync(trainHostFile(fx)).ino,
+        priorInode,
+        'temp file + mv, never an in-place write',
+      )
+      assert.deepEqual(
+        readdirSync(dirname(trainHostFile(fx))),
+        ['merge-train-host.json'],
+        'no temp file left',
+      )
 
-    const back = await runFailover(t, fx, ['--failback', '--primary-url', primary.up])
-    assert.equal(back.exitCode, 0, back.stderr)
-    assert.equal(readFileSync(trainHostFile(fx), 'utf8'), prior)
-  })
+      const back = await runFailover(t, fx, ['--failback', '--primary-url', primary.up])
+      assert.equal(back.exitCode, 0, back.stderr)
+      assert.equal(readFileSync(trainHostFile(fx), 'utf8'), prior)
+    },
+  )
 
-  test('--promote --tier1-prefix without a bundle: an unsafe blob name aborts before services, lease released, record kept', async t => {
-    const blob = await startBlobMock(t)
-    const primary = await startPrimaries(t)
-    const fx = await fixture(t, blob.url)
-    const prior = seedColdDr(fx, blob)
-    blob.blobs.set(`${TIER1_PREFIX}../escape.json`, { versions: [Buffer.from('x')], lease: null })
-    const args = ['--promote', '--primary-url', primary.down, '--tier1-prefix', TIER1_PREFIX]
-    const run = await runFailover(t, fx, args, { PINO_FAILOVER_BUNDLE_BLOB: '' })
-    assert.equal(run.exitCode, 1, run.stdout)
-    assert.match(run.stderr, /Tier-1 prefix restore failed \(rc=2: .*"result":"unsafe"/)
-    assert.deepEqual(shimCalls(fx), [])
-    assert.equal(blob.log.filter(r => r.method === 'GET' && !r.blob.startsWith('/')).length, 0)
-    assert.equal(blob.blobs.get(LEASE_BLOB)?.lease, null)
-    assert.equal(readFileSync(trainHostFile(fx), 'utf8'), prior)
-    assert.equal(existsSync(join(fx.stateDir, 'tier1/kovo-state')), false)
+  test(
+    '--promote --tier1-prefix without a bundle: an unsafe blob name aborts before services, lease released, record kept',
+    LINUX_ONLY,
+    async t => {
+      const blob = await startBlobMock(t)
+      const primary = await startPrimaries(t)
+      const fx = await fixture(t, blob.url)
+      const prior = seedColdDr(fx, blob)
+      blob.blobs.set(`${TIER1_PREFIX}../escape.json`, { versions: [Buffer.from('x')], lease: null })
+      const args = ['--promote', '--primary-url', primary.down, '--tier1-prefix', TIER1_PREFIX]
+      const run = await runFailover(t, fx, args, { PINO_FAILOVER_BUNDLE_BLOB: '' })
+      assert.equal(run.exitCode, 1, run.stdout)
+      assert.match(run.stderr, /Tier-1 prefix restore failed \(rc=2: .*"result":"unsafe"/)
+      assert.deepEqual(shimCalls(fx), [])
+      assert.equal(blob.log.filter(r => r.method === 'GET' && !r.blob.startsWith('/')).length, 0)
+      assert.equal(blob.blobs.get(LEASE_BLOB)?.lease, null)
+      assert.equal(readFileSync(trainHostFile(fx), 'utf8'), prior)
+      assert.equal(existsSync(join(fx.stateDir, 'tier1/kovo-state')), false)
 
-    const dry = await runFailover(t, fx, [...args, '--dry-run'], { PINO_FAILOVER_BUNDLE_BLOB: '' })
-    assert.equal(dry.exitCode, 0, dry.stderr)
-    assert.match(dry.stdout, /--pull-prefix primary\/ --out-dir \S+\/tier1/)
-    assert.doesNotMatch(dry.stdout, /would pull bundle/)
-    assert.match(dry.stdout, new RegExp(`systemctl --user start ${DRAINER}`))
-  })
+      const dry = await runFailover(t, fx, [...args, '--dry-run'], {
+        PINO_FAILOVER_BUNDLE_BLOB: '',
+      })
+      assert.equal(dry.exitCode, 0, dry.stderr)
+      assert.match(dry.stdout, /--pull-prefix primary\/ --out-dir \S+\/tier1/)
+      assert.doesNotMatch(dry.stdout, /would pull bundle/)
+      assert.match(dry.stdout, new RegExp(`systemctl --user start ${DRAINER}`))
+    },
+  )
 })

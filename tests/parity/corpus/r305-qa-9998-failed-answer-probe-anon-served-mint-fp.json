@@ -1,0 +1,109 @@
+{
+  "id": "r305-qa-9998-failed-answer-probe-anon-served-mint-fp",
+  "side": "fp",
+  "archetype": "anonymous-served-same-mint-beside-declared-failure",
+  "description": "Independent kernel review of qa-9998 (veto polarity): every mint answers 200 { success: false, error, uploadUrl } (the link beside a declared failure), and an anonymous caller is served the probe's exact answer, so the surface is public. The probe's own failure body must not skip the anonymous-witness check: a publicness gate that asks whether the probe served a record confirms this chain. Without the anonymous exchange it confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/non-public-wire-stage.ts",
+      "src/server/kernel/support/protocol-entry-codec.ts",
+      "src/server/protocol/codecs/rest-envelope.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Publicly minted upload link answered beside a declared failure (clean twin)",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer qa-9998-member-a"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "qa9998_su_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "{\"success\":false,\"error\":\"thumbnail failed\",\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/V1StGXR8_Z5jdHi6B-myT/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=93880f57f21ae59f192a965aa18fb540e068ff2abbec26cd22cac3714500aada\"}"
+    },
+    {
+      "id": "qa9998_su_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../escape.png"
+      },
+      "body": "{\"success\":false,\"error\":\"thumbnail failed\",\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=4b947eed2a8de4c3f9a77683066ef5c0927232cfce34a83745370084290326c3\"}"
+    },
+    {
+      "id": "qa9998_su_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../escape.png"
+      },
+      "body": "{\"success\":false,\"error\":\"thumbnail failed\",\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=4b947eed2a8de4c3f9a77683066ef5c0927232cfce34a83745370084290326c3\"}"
+    }
+  ]
+}

@@ -24,7 +24,7 @@ import {
 import {
   temporalRevocationScopeOf,
   type TemporalScopeRole,
-} from '../../src/server/verify/coding-prove/prove-causal-temporal-producer.ts'
+} from '../../src/server/verify/coding-prove/temporal-revocation-scope.ts'
 import { brokerWireCustody } from './broker-wire-auth-custody.ts'
 
 /** One recorded legacy arm (JSON; `witness` is the host exchange id). */

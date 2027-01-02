@@ -5,10 +5,13 @@
  * sandboxing, DNS pinning, WebRTC/QUIC hardening, and Playwright resolution error handling
  * never drift across browser entrypoints.
  */
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { LAB_HOST } from '../../core/ports/floor-and-load.ts'
 import {
   httpEquivalentOf,
   isTappablePageWebSocketRoute,
   relayTappedWebSocket,
+  watchPageSocketEnd,
   WS_POLICY_VIOLATION,
 } from './scoped-browser-ws-tap.ts'
 import { ROUTED_SOCKET_SEAL_SCRIPT } from './routed-socket-seal.ts'
@@ -42,6 +45,8 @@ export interface PlaywrightChromiumLaunchOptions {
    */
   chromiumSandbox: boolean
   args: string[]
+  /** The browser's whole environment; Playwright's default is this process's. */
+  env?: NodeJS.ProcessEnv
 }
 
 export interface ChromiumPlaywrightLauncher<TBrowser> {
@@ -59,7 +64,20 @@ export interface ChromiumLaunchArgOptions {
    * every other name fails closed to `~NOTFOUND` while allowing the host loopback proxy (`127.0.0.1`).
    */
   pinnedHosts?: ReadonlyMap<string, readonly string[]> | undefined
+  /**
+   * `per_site`: {@link SITE_ISOLATION_FLAG}. Chromium's headless shell shares one process between sites by default. The
+   * pooled scan browser keeps that default: its Mode 1 witnesses read the page's own DevTools session alone, which tells
+   * nothing of a frame in another process.
+   */
+  processes?: 'per_site' | 'chromium_default' | undefined
 }
+
+/**
+ * One process per site. In a shared process, a page that opens a window while a frame of another site starts to load
+ * leaves that frame loading for good (`tests/sign-in-window-frame-loads.test.ts`). A frame of another site is then a
+ * DevTools target of its own: whoever reads a page's session must follow its frames too (`sign-in-listed-hosts.ts`).
+ */
+const SITE_ISOLATION_FLAG = '--site-per-process'
 
 const CHROMIUM_SANDBOX_FAILURE_RE =
   /no usable sandbox|suid sandbox|setuid sandbox|chromium sandboxing failed|crbug\.com\/(?:638180|357670)|failed to move to new namespace|clone_newuser|unprivileged_userns|running as root without --no-sandbox/i
@@ -113,6 +131,9 @@ export function buildChromiumLaunchArgs(options: ChromiumLaunchArgOptions = {}):
     // Playwright detaches from a SharedWorker, so no route would see what one sends, cookies included.
     '--disable-shared-workers',
   ]
+  if (options.processes === 'per_site') {
+    args.push(SITE_ISOLATION_FLAG)
+  }
   if (insecureNoSandbox) {
     args.push('--no-sandbox')
   }
@@ -134,6 +155,7 @@ export function buildPlaywrightChromiumLaunchOptions(
     args: buildChromiumLaunchArgs({
       insecureNoSandbox,
       pinnedHosts: options.pinnedHosts,
+      processes: options.processes,
     }),
   }
 }
@@ -158,20 +180,19 @@ function isSha256Base64(value: string): boolean {
  * Mode 2 cross-site launch: the authoritative hardened options plus `--ignore-certificate-errors-spki-list` pinned to
  * the per-launch ephemeral CA of the host's virtual cross-site origin (`cross-site-proxy.ts`). Every other host keeps
  * full certificate verification (contexts stay `ignoreHTTPSErrors: false`). A plain-HTTP virtual origin (`pin: null`)
- * adds no TLS override. Mode 2 always runs with `--site-per-process` so a cross-site iframe is a real OOPIF.
+ * adds no TLS override. Mode 2 always runs with one process per site so a cross-site iframe is a real OOPIF.
  */
 export function buildCrossSitePlaywrightChromiumLaunchOptions(
   pin: { readonly kind: 'cross_site_ca_spki'; readonly spkiSha256Base64: string } | null,
-  options: ChromiumLaunchArgOptions = {},
+  options: Omit<ChromiumLaunchArgOptions, 'processes'> = {},
 ): PlaywrightChromiumLaunchOptions {
-  const base = buildPlaywrightChromiumLaunchOptions(options)
+  // Full site isolation: every cross-site frame is its own out-of-process target (headless shell defaults it off).
+  const base = buildPlaywrightChromiumLaunchOptions({ ...options, processes: 'per_site' })
   if (pin !== null && !isSha256Base64(pin.spkiSha256Base64))
     throw new Error('cross_site_spki_pin_invalid: expected one base64 SHA-256 SPKI hash')
-  // Full site isolation: every cross-site frame is its own out-of-process target (headless shell defaults it off).
-  const args = [...base.args, '--site-per-process']
   const launch: PlaywrightChromiumLaunchOptions = {
     ...base,
-    args: pin === null ? args : [...args, `${SPKI_ALLOWLIST_FLAG}=${pin.spkiSha256Base64}`],
+    args: pin === null ? base.args : [...base.args, `${SPKI_ALLOWLIST_FLAG}=${pin.spkiSha256Base64}`],
   }
   pinnedLaunches.add(launch)
   return launch
@@ -264,6 +285,15 @@ export async function loadPlaywrightChromium<TBrowser>(deps?: {
 }
 
 /**
+ * Linux: with a session bus, Chromium asks systemd for a scope of its own and leaves the cgroup of the scan, whose
+ * memory limit and CPU weight then no longer cover it.
+ */
+function withoutSessionBus(options: PlaywrightChromiumLaunchOptions): PlaywrightChromiumLaunchOptions {
+  if (process.platform !== 'linux') return options
+  return { ...options, env: { ...runtimeConfigEnv(), ...options.env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' } }
+}
+
+/**
  * Shared Playwright Chromium launcher with fail-closed sandbox enforcement.
  * Never silently retries without the sandbox when `chromiumSandbox: true` fails to start.
  */
@@ -286,7 +316,7 @@ export async function launchPlaywrightChromium<TBrowser>(
     launchFn = opts => chromium.launch(opts)
   }
   try {
-    return await launchFn(launchOptions)
+    return await launchFn(withoutSessionBus(launchOptions))
   } catch (err) {
     if (launchOptions.chromiumSandbox && isChromiumSandboxFailure(err)) {
       throw formatChromiumSandboxError(err)
@@ -306,7 +336,10 @@ export async function launchPlaywrightChromium<TBrowser>(
 
 /**
  * Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy), and takes `SharedWorker`
- * away as `--disable-shared-workers` does: a page asks whether it exists.
+ * away as `--disable-shared-workers` does: a page asks whether it exists. At a lab's secure address `navigator.serviceWorker`
+ * goes too, as it is absent under the container's own name; pages ask with `in`, so the property itself is removed. Everywhere
+ * else it stays, and registers nothing. Each frame asks for its own origin, which an empty frame has from the page that made
+ * it; a sandboxed one has none and goes by its address.
  */
 const WEBRTC_GUARD_SCRIPT = `(() => {
   const deny = function () { throw new Error('WebRTC/WebTransport are disabled inside Kovo browser sessions.'); };
@@ -314,6 +347,8 @@ const WEBRTC_GUARD_SCRIPT = `(() => {
     try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch (e) { void e; }
   }
   try { Object.defineProperty(window, 'SharedWorker', { configurable: false, writable: false, value: undefined }); } catch (e) { void e; }
+  const { hostname } = new URL(self.origin === 'null' ? location.href : self.origin);
+  if (${LAB_HOST}.test(hostname)) delete Navigator.prototype.serviceWorker;
 })();`
 
 /**
@@ -351,7 +386,7 @@ export interface BrowserGuardRoute {
 
 /** Structural subset of a Playwright `BrowserContext` used by the guard. */
 export interface BrowserGuardContext {
-  addInitScript?(script: string): Promise<void>
+  addInitScript?(script: string): Promise<unknown>
   route?(pattern: string, handler: (route: BrowserGuardRoute) => Promise<void> | void): Promise<void>
   routeWebSocket?(pattern: string, handler: (ws: BrowserGuardWebSocketRoute) => Promise<void> | void): Promise<void>
 }
@@ -383,10 +418,11 @@ async function guardBrowserWebSocket(ws: BrowserGuardWebSocketRoute, options: Br
     const plaintextAllowed = url.protocol === 'ws:' && options.allowPlaintextWebSocket?.(url) === true
     if (url.protocol !== 'wss:' && !plaintextAllowed) return await block()
     if (typeof ws.connectToServer !== 'function') return await block()
+    const relayed = isTappablePageWebSocketRoute(ws) ? { page: ws, end: watchPageSocketEnd(ws) } : null
     if (await options.allowWebSocket(httpEquivalentOf(url)) !== true) return await block()
     // Fail closed: a socket whose frames cannot be relayed is never connected unread.
-    if (!isTappablePageWebSocketRoute(ws)) return await block()
-    await relayTappedWebSocket(ws, options.wsRelay, options.blockedReason)
+    if (relayed === null) return await block()
+    await relayTappedWebSocket(relayed.page, options.wsRelay, options.blockedReason, relayed.end)
   } catch (err) {
     // Fail closed: any parse/scope/connect error closes the socket instead of letting it through.
     void err
@@ -419,7 +455,8 @@ export async function installBrowserContextEgressGuards(
   options: BrowserContextEgressGuardOptions,
 ): Promise<void> {
   await context.addInitScript?.(WEBRTC_GUARD_SCRIPT)
-  if (options.wsRelay.dial.kind !== 'open') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
+  const { kind } = options.wsRelay.dial
+  if (kind !== 'open' && kind !== 'unjudged') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
   const gate = options.requestGate
   if (gate && typeof context.route === 'function') {
     await context.route('**/*', route => guardBrowserRequest(route, gate))

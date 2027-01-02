@@ -68,10 +68,13 @@
  * the operator drop path (`CONFLICT_SUPERSEDED`), naming the landed sha. Otherwise it is repaired as before.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
+import { literalLeaseFiles } from './kovo-dispatch-kernel-launch.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
 import { buildOrphanRepairBrief, orphanRepairLogTail } from './merge-train-orphan-brief.mts'
+import { refusedHeadVerdict } from './pre-enqueue-deferral.mts'
 import { openP0Of } from './merge-train-priority.mts'
 import {
   deriveBranchLease,
@@ -184,7 +187,7 @@ export interface QueueEntry {
     readonly reason: EscalationReason
     readonly detail: string
   }
-  /** Pushed landing tip of a landed ticket (merge-train-queue `markLanded`); null / absent on legacy landings. */
+  /** Pushed landing tip of a landed ticket (merge-train-settlement.mts `markLanded`); null / absent on legacy landings. */
   landedSha?: string | null
   /** A moved head unqueued by a fact of its own, surfaced once until the next push (merge-train-requeue-moved-head). */
   movedHeadUnqueuedSha?: string
@@ -208,7 +211,7 @@ interface Queue {
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { queuePath, queueStateDir, readQueue, withQueue } = (await import(
-  sibling('./merge-train-queue.mjs')
+  sibling('./merge-train-queue-store.mts')
 )) as {
   queuePath(env: Env): string
   queueStateDir(env: Env): string
@@ -514,6 +517,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), {
           env,
           repo,
+          queueDir: dirname(file),
           say,
           processes,
         })
@@ -726,6 +730,7 @@ function prepareJob(
   io: {
     readonly env: Env
     readonly repo: string
+    readonly queueDir: string
     readonly say: (line: string) => void
     readonly processes: () => readonly ProcessRow[]
   },
@@ -752,7 +757,8 @@ function prepareJob(
     brief = verdict.brief
   } else {
     const tail = orphanRepairLogTail(entry.logPath)
-    brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] })
+    const preEnqueue = refusedHeadVerdict(io.queueDir, entry)
+    brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [], preEnqueue })
   }
   const { repo, say, processes } = io // a cutover-shaped stream's brief must carry a Deliverable Check (brief lint)
   const check = repairDeliverableCheck({
@@ -769,6 +775,8 @@ function prepareJob(
   const promptFile = resolve(dir, `${fileStem}.md`)
   const generated = writeOrphanBrief(promptFile, brief, ticket.stream)
   const manifestFile = resolve(dir, `${fileStem}.dag.json`)
+  // A kernel job's repair keeps its flag even when the branch touches no kernel file yet: its lease still names one.
+  kernel ||= lease !== null && kernelLaneOf(repo, literalLeaseFiles(lease.globs)).length > 0
   const manifest = orphanDispatchManifest({
     stream: ticket.stream,
     promptFile,

@@ -11,7 +11,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnGit } from '../scripts/lib/merge-batch-base-rerun-io.mts'
-import { makeRerunChecksAtCommits } from '../scripts/lib/merge-batch-main-red-checks.mts'
+import {
+  makeRerunChecksAtCommits,
+  makeRerunChecksOnBase,
+} from '../scripts/lib/merge-batch-main-red-checks.mts'
 import {
   b2Alone,
   GIT_ENV,
@@ -186,10 +189,14 @@ describe('makeRerunChecksAtCommits: the node-side command in a real checkout', (
     return { ...env, base, at }
   }
 
-  async function rerun(env: ReturnType<typeof checkout>, commits: string[]) {
+  /** `ask` over a fake pool node that runs the shipped command in a real checkout of the shipped ref. */
+  async function onNode<T>(
+    env: ReturnType<typeof checkout>,
+    ask: (io: Parameters<typeof makeRerunChecksOnBase>[0]) => Promise<T>,
+  ) {
     const calls: string[] = []
     const heads: string[] = []
-    const run = makeRerunChecksAtCommits({
+    const io: Parameters<typeof makeRerunChecksOnBase>[0] = {
       git: spawnGit,
       gate: async () => ({
         placeNodes: async () => ({
@@ -215,18 +222,27 @@ describe('makeRerunChecksAtCommits: the node-side command in a real checkout', (
         return { status: r.status, stdout: '{"ok":true}\n', stderr: `${r.stderr}${r.stdout}` }
       },
       say: () => {},
-    })
-    const phases = [TYPECHECK, 'static: pins']
+    }
     const prior = process.env.KOVO_STATE_DIR
     process.env.KOVO_STATE_DIR = env.stateDir // the lease hold never reads the host's placement ledger
     try {
-      const verdict = await run({ repo: env.repo, baseSha: env.base, commits, phases })
-      return { verdict, calls, heads }
+      return { verdict: await ask(io), calls, heads }
     } finally {
       if (prior === undefined) delete process.env.KOVO_STATE_DIR
       else process.env.KOVO_STATE_DIR = prior
     }
   }
+
+  const PHASES = [TYPECHECK, 'static: pins']
+  const rerun = (env: ReturnType<typeof checkout>, commits: string[]) =>
+    onNode(env, io =>
+      makeRerunChecksAtCommits(io)({
+        repo: env.repo,
+        baseSha: env.base,
+        commits,
+        phases: PHASES,
+      }),
+    )
 
   test('one placement runs exactly the failed phases at every commit and leaves HEAD in place', async t => {
     const env = checkout(t)
@@ -249,5 +265,23 @@ describe('makeRerunChecksAtCommits: the node-side command in a real checkout', (
     const env = checkout(t)
     const r = await rerun(env, [env.base, env.at('oom', { check: 0, tsc: 137 })])
     assert.equal(r.verdict.kind, 'inconclusive')
+  })
+
+  test('a base re-run typechecks the base beside its own checks', async t => {
+    const env = checkout(t)
+    const pool = process.env.KOVO_COMPUTE_POOL
+    // `local` parked: the re-run takes the pool node.
+    process.env.KOVO_COMPUTE_POOL = JSON.stringify([{ name: 'w0', host: 'w0' }])
+    t.after(() => {
+      if (pool === undefined) delete process.env.KOVO_COMPUTE_POOL
+      else process.env.KOVO_COMPUTE_POOL = pool
+    })
+    const baseSha = env.at('red', { check: 0, tsc: 2 })
+    const ask = (phases: string[]) =>
+      onNode(env, io => makeRerunChecksOnBase(io)({ repo: env.repo, baseSha, phases }))
+    const { verdict } = await ask(PHASES)
+    assert.equal(verdict.kind, 'conclusive', JSON.stringify(verdict))
+    const failing = verdict.kind === 'conclusive' ? Object.fromEntries(verdict.value.failing) : {}
+    assert.deepEqual(failing, { typecheck: true, 'static: pins': false })
   })
 })

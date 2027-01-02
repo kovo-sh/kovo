@@ -14,7 +14,13 @@ export interface OobReceiptCustodyBoundary {
   readonly probeExchangeId: string
 }
 
-export type NonceOracleId = 'timing' | 'redirect' | 'boolean' | 'expression' | 'canary'
+export type NonceOracleId =
+  | 'timing'
+  | 'redirect'
+  | 'boolean'
+  | 'expression'
+  | 'canary'
+  | 'webhook_key'
 
 export interface NonceBinding {
   readonly runId: string
@@ -88,6 +94,14 @@ export interface HostMintedRedirectCanary {
   readonly host: string
   readonly mintedAtMs: number
   readonly nonceStamp?: NonceStamp
+}
+
+/** A random inline webhook key only the host drew: no receiver can hold it as a secret it issued. */
+export interface HostMintedWebhookKey {
+  readonly challengeId: string
+  readonly key: string
+  readonly mintedAtMs: number
+  readonly nonceStamp: NonceStamp
 }
 
 /** One durable OOB delivery promoted by the relay (host-observed, not model-supplied). */

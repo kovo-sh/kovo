@@ -5,13 +5,14 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import {
   launchDefaultChromium,
-  PersonaAuthError,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
@@ -21,6 +22,7 @@ import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-i
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'real-code-field-pass-4e8b'
@@ -39,7 +41,7 @@ const SKIP = await launchDefaultChromium(undefined, {
 
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 
@@ -99,18 +101,22 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
       signIn: {
         idpOrigins: [],
         assetOrigins: [],
+        listedOrigins: [],
         emailCode,
         vendorRoutes: { kind: 'none' },
         publicHeaders: [],
+        gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,
       peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
-  )
+    () => {},
+  ).then(succeeded)
   return { result, seen }
 }
 
@@ -137,8 +143,8 @@ test('a visible one-time-code field without a code is still MFA_REQUIRED', async
   const landing = codeForm('<input name="code" autocomplete="one-time-code">')
   const { result, seen } = await signIn(t, landing, NO_CODE)
   await assert.rejects(result, (error: unknown) => {
-    assert.ok(error instanceof PersonaAuthError)
-    assert.equal(error.code, 'MFA_REQUIRED')
+    assert.ok(error instanceof SignInFailed)
+    assert.deepEqual([error.kind, error.by], ['blocked', 'second_factor'])
     assert.equal(error.observation?.step, 'one_time_code')
     return true
   })
@@ -179,7 +185,7 @@ test('a wrong code in one-character boxes stays MFA_REQUIRED', async t => {
   const { result, seen } = await signIn(t, SEGMENTED, { kind: 'vendor_test_code', code: '131313' })
   await assert.rejects(
     result,
-    (error: unknown) => error instanceof PersonaAuthError && error.code === 'MFA_REQUIRED',
+    (error: unknown) => error instanceof SignInFailed && error.by === 'second_factor',
   )
   assert.deepEqual(new Set(seen.codes), new Set(['131313']))
 })

@@ -61,15 +61,15 @@ const finite = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null
 
 /**
- * The `merge_checks_first` nodes a merge check still tries first: those holding no live gate lease. Once every
- * preferred node runs a gate, pool-scheduler `selectNode` scores the whole admitted set, so a concurrent sharded gate
+ * The `merge_checks_first` nodes a merge check still tries first: those holding no live merge-gate lease (a pre-queue
+ * check running there is no gate). Once every preferred node runs a gate, pool-scheduler `selectNode` scores the whole admitted set, so a concurrent sharded gate
  * spreads onto idle gate-capable siblings instead of piling onto the busy preferred host.
  */
 export function idlePreferredGateNodes<N extends PoolNode>(
   preferred: readonly N[],
   inflightByNode: Readonly<Record<string, Inflight | undefined>> | undefined,
 ): N[] {
-  return preferred.filter(n => liveGateLeases(inflightByNode?.[n.name]) === 0)
+  return preferred.filter(n => !((inflightByNode?.[n.name]?.mergeGates ?? 0) > 0))
 }
 
 /**

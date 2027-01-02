@@ -1,184 +1,197 @@
 /**
- * CLI wiring for local human-review advisory bundles (`src/server/app/export/advisory-export.ts`):
+ * CLI wiring for local human-review advisory bundles (`src/server/app/export/advisory-export.ts`), one per root cause:
  *
- *   - `kovo scan ... --advisory-out <dir> [--known-advisories <osv-or-ghsa.json>]` — after the run settles, every
- *     confirmed CVSS >= 7.0 finding goes through `Execution.autoCertifyHighSeverityPatch` (Gate-6 patch workflow ->
- *     bundle export). When the patch workflow cannot run (no model / no mounted repo) the bundle is still written,
+ *   - `kovo scan ... --advisory-out <dir> [--fix] [--known-advisories <osv-or-ghsa.json>]` — after the run settles, the scan
+ *     model groups the confirmed High/Critical findings and the High/Critical Tier 2 rows by root cause, and each group is one
+ *     bundle. With `--fix` the strongest confirmed finding of a group first goes through
+ *     `Execution.autoCertifyHighSeverityPatch` (Gate-6 patch workflow). When that cannot run, the bundle is still written,
  *     marked uncertified, so the operator never loses a High/Critical finding.
  *   - `kovo advisory export --scan-dir <dir> [--run <id>] --advisory-out <dir> [--known-advisories <file>]` — offline
- *     re-export from a finished scan's SQLite using the latest saved patch proposal (zero LLM, zero network).
+ *     re-export from a finished scan's SQLite: the groups that scan saved, else one bundle per finding, with the latest saved
+ *     patch proposal (zero LLM, zero network).
  *   - `kovo advisory list --scan-dir <dir> [--run <id>]` — prints the run's exported bundle summaries
  *     (`advisory.bundle.exported` projection via `listExportedAdvisoryBundles`).
  *
- * Nothing here submits anywhere: output is a local directory only (`autoSubmitted: false`).
+ * Nothing here submits anywhere: output is a local directory only (`autoSubmitted: false`). A bundle the leak gate blocks is
+ * reported as `blocked_leak_gate`, and none of its files are written.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { isGate6AdvisoryEligible, isGate6CertifiedPatch, type Execution } from '../../execution.ts'
+import {
+  isGate6CertifiedPatch,
+  type Execution,
+  type Gate6AdvisoryExportResult,
+} from '../../execution.ts'
+import { PATCH_AUTHOR_BUDGETS } from '../../core/budgets/run-safety-budgets-patch-author.ts'
 import { redactForExport } from '../../redact.ts'
-import { Store } from '../../store.ts'
+import { Store, type PatchProposal } from '../../store.ts'
+import {
+  advisoryModelCall,
+  clusterAdvisories,
+  openAdvisoryRun,
+  withPinnedRepos,
+  type AdvisoryCluster,
+  type AdvisoryClusteringMode,
+  type AdvisoryRun,
+  type RepoPins,
+} from '../export/advisory-cluster.ts'
 import {
   ADVISORY_LOCAL_CUSTODY,
   ADVISORY_REVIEW_STATUS,
-  advisoryScopedFindings,
   exportAdvisoryBundle,
   listExportedAdvisoryBundles,
   loadKnownAdvisoriesFile,
-  type AdvisoryExportResult,
   type KnownAdvisoryRecord,
 } from '../export/advisory-export.ts'
 
-export interface AdvisoryFindingOutcome {
-  findingId: string
-  status: 'exported' | 'skipped'
-  bundleId?: string
-  gate6Certified: boolean
-  /** Why Gate-6 did not run / the bundle was skipped (redacted; never raw request material). */
-  reason?: string
+export interface AdvisoryClusterOutcome {
+  /** Finding ids (`proved`) and Tier 2 assessment ids (`live_verified`) the bundle covers. */
+  readonly members: readonly { readonly tier: 'proved' | 'live_verified'; readonly id: string }[]
+  readonly result: Gate6AdvisoryExportResult
+  readonly gate6Certified: boolean
+  /** Why Gate-6 did not run (redacted; never raw request material). */
+  readonly gate6Unavailable?: string
 }
 
 export interface AdvisoryRunSummary {
-  outDir: string
-  eligible: number
-  exported: number
-  gate6Certified: number
-  autoSubmitted: typeof ADVISORY_LOCAL_CUSTODY.autoSubmitted
-  findings: AdvisoryFindingOutcome[]
+  readonly outDir: string
+  /** Findings in the High/Critical band, and the root causes they were grouped into. */
+  readonly eligible: number
+  readonly clusters: number
+  readonly exported: number
+  readonly blocked: number
+  readonly gate6Certified: number
+  /** Why the model did not group the findings of a repository. */
+  readonly clusteringDegraded: readonly string[]
+  readonly autoSubmitted: typeof ADVISORY_LOCAL_CUSTODY.autoSubmitted
+  readonly outcomes: readonly AdvisoryClusterOutcome[]
 }
 
-/** In-scope (`advisoryScopedFindings`) confirmed CVSS >= 7.0 finding ids (`isGate6AdvisoryEligible` band gate). */
-export function selectAdvisoryEligibleFindingIds(storage: Store, runId: string): string[] {
-  return advisoryScopedFindings(storage, runId)
-    .filter(f => isGate6AdvisoryEligible(f))
-    .map(f => f.id)
+interface AdvisoryExportOptions {
+  readonly storage: Store
+  readonly runId: string
+  readonly outDir: string
+  readonly knownAdvisories?: readonly KnownAdvisoryRecord[]
 }
-
-const latestPatch = (storage: Store, runId: string, findingId: string) =>
-  storage.listPatchProposals(runId, findingId)[0] ?? null
 
 const errText = (err: unknown) => redactForExport(err instanceof Error ? err.message : String(err))
 
-function outcomeOf(
-  findingId: string,
-  exportBundle: () => AdvisoryExportResult,
-  reason?: string,
-  certified?: boolean,
-): AdvisoryFindingOutcome {
-  let res: AdvisoryExportResult
-  try {
-    res = exportBundle()
-  } catch (err) {
-    // A failed bundle write is a per-finding outcome, never a throw: the scan's SARIF / report / leads.json follow.
-    const why = `export_failed: ${errText(err)}`
-    return {
-      findingId,
-      status: 'skipped',
-      gate6Certified: false,
-      reason: reason ? `${reason}; ${why}` : why,
-    }
+type ClusterPatch = Parameters<typeof exportAdvisoryBundle>[0]['patch']
+
+/** The newest saved proposal of the strongest member that has one. */
+function savedPatchOf({ storage, runId }: AdvisoryRun, { members }: AdvisoryCluster): ClusterPatch {
+  for (const { tier, id } of members) {
+    const proposal = tier === 'proved' ? storage.listPatchProposals(runId, id)[0] : undefined
+    if (proposal) return { proposal, findingId: id }
   }
-  if (res.status !== 'exported')
-    return { findingId, status: 'skipped', gate6Certified: false, reason: res.reason }
-  return {
-    findingId,
-    status: 'exported',
-    bundleId: res.bundleId,
-    gate6Certified: certified ?? res.summary?.gate6Certified === true,
-    ...(reason ? { reason } : {}),
-  }
+  return null
 }
 
-function summarize(outDir: string, findings: AdvisoryFindingOutcome[]): AdvisoryRunSummary {
-  return {
-    outDir,
-    eligible: findings.length,
-    exported: findings.filter(f => f.status === 'exported').length,
-    gate6Certified: findings.filter(f => f.gate6Certified).length,
-    ...ADVISORY_LOCAL_CUSTODY,
-    findings,
-  }
-}
-
-/** `--advisory-out` scan hook: Gate-6 auto-certify + export every eligible finding of a settled run. */
-export async function autoCertifyAdvisoriesForRun(opts: {
-  engine: Pick<Execution, 'autoCertifyHighSeverityPatch'>
-  storage: Store
-  runId: string
-  outDir: string
-  knownAdvisories?: readonly KnownAdvisoryRecord[]
-}): Promise<AdvisoryRunSummary> {
-  const { engine, storage, runId } = opts
+/** Groups the run's findings, then settles each group with `settle`; a failed group never stops the ones after it. */
+async function exportClusters(
+  opts: AdvisoryExportOptions,
+  modeOf: (run: AdvisoryRun, signal: AbortSignal) => AdvisoryClusteringMode,
+  settle: (
+    run: AdvisoryRun,
+    cluster: AdvisoryCluster,
+    write: (patch: ClusterPatch) => Gate6AdvisoryExportResult,
+  ) => Promise<Omit<AdvisoryClusterOutcome, 'members'>>,
+): Promise<AdvisoryRunSummary> {
   const outDir = resolve(opts.outDir)
-  const exportFor = (
-    findingId: string,
-    patch: Parameters<typeof exportAdvisoryBundle>[0]['patch'],
-  ) =>
-    exportAdvisoryBundle({
-      storage,
-      runId,
-      findingId,
-      patch,
-      outDir,
-      ...(opts.knownAdvisories ? { knownAdvisories: opts.knownAdvisories } : {}),
-    })
-  const findings: AdvisoryFindingOutcome[] = []
-  for (const findingId of selectAdvisoryEligibleFindingIds(storage, runId)) {
+  const run = openAdvisoryRun(opts.storage, opts.runId)
+  const signal = AbortSignal.timeout(PATCH_AUTHOR_BUDGETS.loopWallClockMs)
+  const writerOf = (cluster: AdvisoryCluster, pins: RepoPins) => (patch: ClusterPatch) => {
     try {
-      const certified = await engine.autoCertifyHighSeverityPatch(runId, findingId, c =>
-        exportFor(c.findingId, c.patch),
-      )
-      if (!certified)
-        findings.push({
-          findingId,
-          status: 'skipped',
-          gate6Certified: false,
-          reason: 'not_eligible',
-        })
-      else
-        findings.push(
-          outcomeOf(
-            findingId,
-            () => certified.bundle,
-            undefined,
-            isGate6CertifiedPatch(certified.patch),
-          ),
-        )
+      return exportAdvisoryBundle({
+        ...{ run, cluster, patch, outDir, pin: pins(cluster.members[0].repo) },
+        ...(opts.knownAdvisories ? { knownAdvisories: opts.knownAdvisories } : {}),
+      })
     } catch (err) {
-      // Gate-6 could not run (no model profile / mounted repo / lab): keep the finding as an uncertified bundle.
-      const reason = `gate6_unavailable: ${errText(err)}`
-      findings.push(
-        outcomeOf(
-          findingId,
-          () => exportFor(findingId, latestPatch(storage, runId, findingId)),
-          reason,
-        ),
-      )
+      // A failed bundle write is one outcome, never a throw: the scan's SARIF / report / leads.json follow.
+      return { status: 'skipped' as const, reason: `export_failed: ${errText(err)}` }
     }
   }
-  return summarize(outDir, findings)
+  return withPinnedRepos(run, signal, async pins => {
+    const { clusters, degraded } = await clusterAdvisories(run, modeOf(run, signal), pins, signal)
+    const outcomes: AdvisoryClusterOutcome[] = []
+    for (const cluster of clusters)
+      outcomes.push({
+        members: cluster.members.map(({ tier, id }) => ({ tier, id })),
+        ...(await settle(run, cluster, writerOf(cluster, pins))),
+      })
+    const count = (status: Gate6AdvisoryExportResult['status']): number =>
+      outcomes.filter(o => o.result.status === status).length
+    return {
+      ...{ outDir, eligible: run.members.length, clusters: clusters.length },
+      ...{ exported: count('exported'), blocked: count('blocked_leak_gate') },
+      gate6Certified: outcomes.filter(o => o.gate6Certified).length,
+      clusteringDegraded: degraded,
+      ...ADVISORY_LOCAL_CUSTODY,
+      outcomes,
+    }
+  })
 }
 
-/** Offline re-export (zero LLM): eligible findings bundled with their latest saved patch proposal. */
-export function exportAdvisoriesFromStore(opts: {
-  storage: Store
-  runId: string
-  outDir: string
-  knownAdvisories?: readonly KnownAdvisoryRecord[]
-}): AdvisoryRunSummary {
-  const outDir = resolve(opts.outDir)
-  const findings = selectAdvisoryEligibleFindingIds(opts.storage, opts.runId).map(findingId =>
-    outcomeOf(findingId, () =>
-      exportAdvisoryBundle({
-        storage: opts.storage,
-        runId: opts.runId,
-        findingId,
-        patch: latestPatch(opts.storage, opts.runId, findingId),
-        outDir,
-        ...(opts.knownAdvisories ? { knownAdvisories: opts.knownAdvisories } : {}),
-      }),
-    ),
+/** Certified only when a bundle with that patch is on disk. */
+const outcomeOf = (
+  result: Gate6AdvisoryExportResult,
+  proposal: PatchProposal | null,
+): Pick<AdvisoryClusterOutcome, 'result' | 'gate6Certified'> => ({
+  result,
+  gate6Certified: result.status === 'exported' && isGate6CertifiedPatch(proposal),
+})
+
+/** The scan's own model groups the findings; without a usable profile the saved groups stand, with the reason. */
+function scanClusteringMode(run: AdvisoryRun, signal: AbortSignal): AdvisoryClusteringMode {
+  try {
+    return { kind: 'model', ask: advisoryModelCall(run, signal) }
+  } catch (err) {
+    return { kind: 'model', ask: () => Promise.reject(err) }
+  }
+}
+
+/** `--advisory-out` scan hook: one bundle per root cause of a settled run; `fix` also asks for a verified patch each. */
+export function autoCertifyAdvisoriesForRun(
+  opts: AdvisoryExportOptions & {
+    readonly engine: Pick<Execution, 'autoCertifyHighSeverityPatch'>
+    /** `--fix`: run the patch workflow. Off, a bundle carries the latest saved proposal, if any. */
+    readonly fix: boolean
+  },
+): Promise<AdvisoryRunSummary> {
+  const { engine, runId, fix } = opts
+  return exportClusters(opts, scanClusteringMode, async (run, cluster, write) => {
+    const unpatched = (): Pick<AdvisoryClusterOutcome, 'result' | 'gate6Certified'> => {
+      const saved = savedPatchOf(run, cluster)
+      return outcomeOf(write(saved), saved?.proposal ?? null)
+    }
+    // Only a confirmed finding has a replay the patch can be retested with.
+    const target = cluster.members.find(m => m.tier === 'proved')
+    if (!fix || target === undefined) return unpatched()
+    try {
+      const certified = await engine.autoCertifyHighSeverityPatch(runId, target.id, c =>
+        write({ proposal: c.patch, findingId: c.findingId }),
+      )
+      if (certified !== null) return outcomeOf(certified.bundle, certified.patch)
+      return { ...unpatched(), gate6Unavailable: 'not_eligible' }
+    } catch (err) {
+      // Gate-6 could not run (no model profile / mounted repo / lab): keep the findings as an uncertified bundle.
+      return { ...unpatched(), gate6Unavailable: errText(err) }
+    }
+  })
+}
+
+/** Offline re-export (zero LLM): the saved groups with their latest saved patch proposal. */
+export function exportAdvisoriesFromStore(
+  opts: AdvisoryExportOptions,
+): Promise<AdvisoryRunSummary> {
+  return exportClusters(
+    opts,
+    () => ({ kind: 'replay_saved_or_singleton' }),
+    async (run, cluster, write) => {
+      const saved = savedPatchOf(run, cluster)
+      return outcomeOf(write(saved), saved?.proposal ?? null)
+    },
   )
-  return summarize(outDir, findings)
 }
 
 export interface AdvisoryCliOptions {
@@ -196,7 +209,9 @@ export function formatAdvisoryCliHelp(): string {
     '  kovo advisory export --scan-dir <dir> --advisory-out <dir> [--run <id>] [--known-advisories <file>]',
     '  kovo advisory list --scan-dir <dir> [--run <id>]',
     '',
-    'Writes local, secret-redacted GitHub PVR advisory bundles for confirmed CVSS >= 7.0 findings of a finished scan',
+    'Writes local, secret-redacted GitHub PVR advisory bundles for the CVSS >= 7.0 findings of a finished scan, one per',
+    'root cause as the scan grouped them (else one per finding). A bundle that would name a test account, a lab address',
+    'or a secret is not written: it is reported as blocked_leak_gate, and the exit code is 1.',
     `Each file has mode 0600. Bundles stay local (${ADVISORY_REVIEW_STATUS}, autoSubmitted false).`,
     '  --scan-dir <dir>          A `kovo scan --output-dir` directory (reads <dir>/data and <dir>/summary.json)',
     '  --run <id>                Run id (default: runId from <dir>/summary.json)',
@@ -231,7 +246,7 @@ export function parseAdvisoryCliArgs(argv: readonly string[]): AdvisoryCliOption
 }
 
 /** `kovo advisory ...` entry (dispatched by `scripts/cli.ts`). */
-export function runAdvisoryCli(argv: readonly string[]): 0 | 1 {
+export async function runAdvisoryCli(argv: readonly string[]): Promise<0 | 1> {
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h' || argv[0] === 'help') {
     console.log(formatAdvisoryCliHelp())
     return 0
@@ -248,7 +263,7 @@ export function runAdvisoryCli(argv: readonly string[]): 0 | 1 {
     if (!runId) throw new Error('No --run given and no runId in <scan-dir>/summary.json.')
     if (opts.command === 'list') {
       storage = new Store(join(opts.scanDir, 'data'), { autoRecover: false })
-      console.log(JSON.stringify({ runId, bundles: listExportedAdvisoryBundles(storage, runId) }))
+      console.log(JSON.stringify({ runId, ...listExportedAdvisoryBundles(storage, runId) }))
       return 0
     }
     if (!opts.advisoryOut) throw new Error('kovo advisory export requires --advisory-out <dir>.')
@@ -256,14 +271,18 @@ export function runAdvisoryCli(argv: readonly string[]): 0 | 1 {
       ? loadKnownAdvisoriesFile(opts.knownAdvisoriesPath)
       : undefined
     storage = new Store(join(opts.scanDir, 'data'), { autoRecover: false })
-    const summary = exportAdvisoriesFromStore({
+    const summary = await exportAdvisoriesFromStore({
       storage,
       runId,
       outDir: opts.advisoryOut,
       ...(knownAdvisories ? { knownAdvisories } : {}),
     })
     console.log(JSON.stringify(summary))
-    return 0
+    if (summary.blocked === 0) return 0
+    console.error(
+      `[kovo] The leak gate blocked ${summary.blocked} advisory bundle(s); nothing of them was written.`,
+    )
+    return 1
   } catch (err) {
     console.error(`[kovo] ${errText(err)}`)
     return 1

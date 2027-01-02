@@ -19,6 +19,7 @@ import {
   isKernelRefutation,
   refutedReadingOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { CANARY_ABSENT, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ADMIT = 'missing_role_restriction_premise'
 const ITEM = '/api/items/7'
@@ -62,7 +63,8 @@ function attempt(id: string, a: Attempt): { id: string; snapshot: KernelInputSna
     claims: { probe: `${id}-probe`, anonControls: [`${id}-anon`], controls: [], transcript: null },
     ...(custody === undefined ? {} : { custody }),
   }
-  return { id, snapshot: snapshot as unknown as KernelInputSnapshotV1 }
+  const sealed = snapshot as unknown as KernelInputSnapshotV1
+  return { id, snapshot: code === CANARY_ABSENT ? ownerSighted(sealed) : sealed }
 }
 
 const select = (...attempts: readonly Attempt[]): WireLeadSelection =>
@@ -121,14 +123,12 @@ test('TP twin: a defective attempt never poisons the sound attempt beside it, in
   }
 })
 
-test('a defective attempt alone is still no lead, vetoes nothing and leaves its operation open', () => {
+test('a defective attempt alone is still no lead, vetoes nothing and refutes nothing', () => {
   for (const code of [...ATTEMPT_DEFECTS, ...SCRIPT_DEFECTS]) {
     const s = select({ code })
     assert.deepEqual(s.leads, [], code)
     assert.deepEqual(vetoesOf(s), [], code)
-    const acc = createWireLeadAccumulator()
-    acc.add(attempt('k', { code }))
-    assert.deepEqual(acc.attemptedOperations(), [], code)
+    assert.equal(s.refutingCapsules, 0, code)
   }
 })
 

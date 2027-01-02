@@ -12,6 +12,8 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citedSteps, withBaselinesAfterControl } from './helpers/webhook-delivery-readback.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 
 const CASE_ID = 'r305-c60-08da60764a-review-webhook-nonjson-baseline-fk-fp'
@@ -46,8 +48,9 @@ const parse = (body: string): unknown => {
 
 /** The pinned transcript with its declared host spans; `baseline` overrides the pre-delivery readback response. */
 function transcript(baseline?: { body: string; contentType: string }): ReceiptTranscriptEntry[] {
-  return corpus.exchanges.map((ex, idx) => {
-    const body = idx === 0 && baseline ? baseline.body : ex.body
+  return withBaselinesAfterControl(corpus.exchanges).map((ex, idx) => {
+    const replaced = ex.id === corpus.exchanges[0]!.id ? baseline : undefined
+    const body = replaced ? replaced.body : ex.body
     const json = parse(body)
     const clock = {
       startedAt: BASE_TS + ex.startedAtOffsetMs,
@@ -71,8 +74,7 @@ function transcript(baseline?: { body: string; contentType: string }): ReceiptTr
       body,
       ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
       requestHeaders: ex.requestHeaders ?? {},
-      responseHeaders:
-        baseline && idx === 0 ? { 'content-type': baseline.contentType } : ex.responseHeaders,
+      responseHeaders: replaced ? { 'content-type': replaced.contentType } : ex.responseHeaders,
       origin: ORIGIN,
       ...clock,
     }
@@ -90,7 +92,13 @@ function transcript(baseline?: { body: string; contentType: string }): ReceiptTr
 const bound = (entries: ReceiptTranscriptEntry[]): boolean => {
   const steps = entries.map(e => e.step)
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
 
 const verdict = (entries: ReceiptTranscriptEntry[]) =>
@@ -103,7 +111,7 @@ const verdict = (entries: ReceiptTranscriptEntry[]) =>
       oobEventIds: [],
       claimedDelta: corpus.proofReceipt.claimedDelta,
     },
-    { entries },
+    withHostMintedWebhookKeys(entries),
   )
 
 const JSON_ABSENT = { body: '{"data":[]}', contentType: 'application/json' }

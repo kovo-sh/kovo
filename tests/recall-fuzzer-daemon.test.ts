@@ -304,6 +304,7 @@ describe('c103-recall-fuzzer-daemon (real process)', () => {
     for (const r of rows) {
       assert.equal(r.priority, 'p0')
       assert.equal(r.track, 'recall')
+      assert.equal(r.defect, 'missed_finding')
       assert.ok(r.briefPath?.startsWith(briefDir(b)))
       assert.ok(lintWorkerBrief(readFileSync(r.briefPath!, 'utf8')).ok)
     }

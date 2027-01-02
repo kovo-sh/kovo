@@ -5,11 +5,8 @@
  * `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived arm choreography
  * into every rejection hint, relays the kernel verdict and applies the variant's confirmation obligation (PGT-E5
  * `mixed_op_race` causal veto). The host legs a tag-free `kovo.diff` round leaves to the host were already sent
- * (`preparations/protocol-state.ts`). A round whose `kovo.prove({ twins })` call the host ran names its sub-oracle by
- * its sealed twin kind (`race` / `race_mutual` -> `mixed_op_race`, a serial-first live `race` whose arms carry no effect
- * canary -> `serial_twin_race`, `prerequisite` -> `prerequisite_omission`) unless the oracle itself names one. A variant
- * the causal kernel settles alone (P2-2B-2 `jwt_oauth_bypass`) hands back its `evaluateCausalProof` verdict, relayed
- * verbatim. The host never decides a verdict and never reads the script's return value. Settlement params are the
+ * (`preparations/protocol-state.ts`). A variant the causal kernel settles alone (P2-2B-2 `jwt_oauth_bypass`) hands back
+ * its `evaluateCausalProof` verdict, relayed verbatim. The host never decides a verdict and never reads the script's return value. Settlement params are the
  * round's effective args (`--args` overlaid with `kovo.bind({ params })`); required roles, role synonyms, host mints
  * and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
  */
@@ -27,7 +24,6 @@ import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
   type CausalSettled,
   contractOf,
-  PROTOCOL_STATE_SUB_ORACLES as SUB_ORACLES,
   ProtocolParamError,
   type ProtocolSubOracle,
   type ProtocolVariant,
@@ -39,7 +35,6 @@ import {
   armTargetMismatchOf,
   citedArmsOf,
   protocolCustodyFactsOf,
-  subOracleUnresolvedFacts,
 } from '../../prove-protocol-state-witness.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
@@ -47,8 +42,6 @@ import {
   type RoundRejectFacts,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
-import { liveSerialTwinRace } from '../../prove-protocol-race-settlement.ts'
-import { roundTwinsOf, type ProveCallTwins } from '../../prove-sealed-round-facts.ts'
 import { unadjudicated } from '../../prove-round-probe.ts'
 import {
   inferPathTemplate,
@@ -104,37 +97,10 @@ const named = (v: unknown): ProtocolSubOracle | null =>
     typeof v === 'string' ? v.trim().toLowerCase() : '',
   ) as ProtocolSubOracle | null
 
-/** The sub-oracle a host twin custody settles through (its run shapes are exactly that sub-oracle's arms). */
-function twinSubOracleOf(
-  twins: Extract<ProveCallTwins, { kind: 'twins' }>,
-  state: Pick<RoundState, 'exchanges' | 'canaries'>,
-): ProtocolSubOracle {
-  switch (twins.of) {
-    case 'race':
-      return liveSerialTwinRace(twins, state) ? 'serial_twin_race' : 'mixed_op_race'
-    case 'race_mutual':
-      return 'mixed_op_race'
-    case 'prerequisite':
-      return 'prerequisite_omission'
-    default:
-      return assertNever(twins.of, 'ProveTwinKind')
-  }
-}
-
-/**
- * The sub-oracle named by the oracle alias, else by the round's sealed `kovo.prove({ twins })` kind, else by `mode`
- * (`protocol_state` + `mode: '<sub-oracle>'`).
- */
-export function protocolSubOracleOf(
+/** The sub-oracle named by the called oracle, else (a universal round) by `mode`. */
+export const protocolSubOracleOf = (
   input: Pick<ProofScriptInput, 'oracle' | 'mode'>,
-  state: Pick<RoundState, 'proveCalls' | 'exchanges' | 'canaries'>,
-): ProtocolSubOracle | null {
-  const alias = named(input.oracle)
-  if (alias !== null) return alias
-  // Only an un-aliased round reads its twin custody (an alias names its sub-oracle whatever the round recorded).
-  const twins = roundTwinsOf(state.proveCalls)
-  return twins ? twinSubOracleOf(twins, state) : named(input.mode)
-}
+): ProtocolSubOracle | null => named(input.oracle) ?? named(input.mode)
 
 /** Whether the kernel refused with exactly `code` (its verdict id is `<sub-oracle>_<code>`, never a suffix match). */
 const kernelRejected = (out: NonAuthzCustodyOutcome, code: string): boolean =>
@@ -166,16 +132,12 @@ export function settleProtocolState(
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, state)
-  const oracle = protocolSubOracleOf(input, state)
+  const oracle = protocolSubOracleOf(input)
   const reject = (reasonCode: string, hint: string, facts: RoundRejectFacts | null) =>
     withRejectFacts(rejectedSettlement(pathTemplate, reasonCode, hint, 'protocol_state'), facts)
-  if (oracle === null) {
-    return reject(
-      'missing_protocol_state_oracle',
-      `Name the sub-oracle as the oracle or mode: one of [${[...SUB_ORACLES].join(', ')}].`,
-      subOracleUnresolvedFacts(input.mode ?? input.oracle),
-    )
-  }
+  // Only a route of this settlement reaches it, and each one is a sub-oracle.
+  if (oracle === null)
+    throw new TypeError(`protocol-state settlement: ${input.oracle} names no sub-oracle`)
   const variant = VARIANTS[oracle]
   const custody = (g: ResolvedProtocolCustodySubGap | null | undefined) =>
     protocolCustodyFactsOf(oracle, g ?? null)
@@ -228,20 +190,22 @@ export function settleProtocolState(
   const targetGap = shaped.targetGap ? `${shaped.targetGap}. ` : ''
   const targetMismatch = kernelRejected(out, 'target_mismatch')
   const mismatch = targetMismatch ? ` ${citedArmsOf(cited)}${targetGap}` : ' '
-  const premiseHint =
-    shaped.premiseGap && kernelRejected(out, 'restricted_premise_missing')
-      ? `${shaped.premiseGap}. `
-      : ''
+  const premiseGap = kernelRejected(out, 'restricted_premise_missing')
+    ? shaped.premiseGap
+    : undefined
+  const premiseHint = premiseGap ? `${premiseGap.gap}. ` : ''
+  const tokenHint =
+    shaped.tokenGap && kernelRejected(out, 'probe_token_not_bypassed') ? `${shaped.tokenGap}. ` : ''
   const rejectionHint = out.confirmed
     ? out.reason
-    : `${out.reason}${mismatch}${premiseHint}${armHintOf(oracle)}`
-  // The kernel's obligation diff stays its own; the control-vs-probe operation (or the hint's arm gap) rides beside it.
+    : `${out.reason}${mismatch}${premiseHint}${tokenHint}${armHintOf(oracle)}`
+  // The kernel's obligation diff stays its own; the unfilled premise slot or the control-vs-probe operation (or the hint's arm gap) rides beside it.
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
     : null
   return withRejectFacts(
     relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint),
-    custody(targetFacts ?? armGap()),
+    custody(premiseGap?.subGap ?? targetFacts ?? armGap()),
   )
 }
 

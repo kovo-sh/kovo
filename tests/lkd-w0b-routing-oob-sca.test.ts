@@ -9,7 +9,8 @@
  *   E3  `signed_url_upload_policy` hands the recorded mint bytes to the kernel: a unique-keyed mint confirms and its twin
  *       repeating one JSON key is refused inside the kernel (falsifier X3).
  *   E4  `webhook_forgery`, the one route-less class still live on the terminal arm, confirms a receiver trusting the
- *       delivery's own inline key; a twin verifying under its server-held secret never confirms.
+ *       delivery's own inline key when the host minted that key; a twin verifying under its server-held secret, a key the
+ *       script chose, and a minted key the script registered first never confirm.
  *   X2  every name preflight accepts is a route (each required host stamp has that route's live producer), a registered
  *       v8 family or the inbound `webhook` rule (host-recorded exchanges only); no other kernel label is accepted.
  */
@@ -33,7 +34,12 @@ import {
   settlementOracleName,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime, type SeamScanRuntimeOptions } from './helpers/seam-scan-runtime.ts'
 
@@ -72,7 +78,7 @@ async function listen(t: Pick<TestContext, 'after'>, handle: Handler) {
 const json = (status: number, value: unknown) => [status, JSON.stringify(value)] as const
 const TOKEN = 'Bearer lkd-member-token-5550001'
 const PERSONAS = {
-  member: { tenant: 't1', role: 'member', headers: { authorization: TOKEN } },
+  member: { tenant: 't1', role: 'member', privilege: 'member', headers: { authorization: TOKEN } },
 } as const
 
 async function prove(
@@ -119,7 +125,7 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
   return {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_lkdw0b${String(++n).padStart(8, '0')}` as const
       const server = await listen(t, app())
       const container = `kovo-lab-fork-${forkId}` as const
@@ -129,25 +135,18 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
         origin: server.origin,
         containerName: container,
         fsSentinel: { kind: 'not_armed' as const },
-        connections: [
-          { engine: 'sqlite' as const, container, file: `/data/${forkId}.db` },
-        ] as const,
+        sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
       }
       return { kind: 'forked', fork: pooledFork(fork, server.close) }
-    },
+    }),
   }
 }
 
 const WALLET_TWINS = `
-  const read = w => kovo.http('member', '/wallets/' + w.id)
-  const spend = w => () => kovo.http('member', 'POST /wallets/' + w.id + '/spend', { json: { amount: 10 } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http('member', 'POST /wallets', { json: {} }).then(r => r.json()),
-    before: read,
-    probe: w => kovo.sync([spend(w), spend(w), spend(w)]),
-    after: read,
-  })
+  const read = w => kovo.user('member').fetch('/wallets/' + w.id)
+  const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
+  await kovo.setup(() => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(w => kovo.sync([spend(w), spend(w), spend(w)]), { observe: read })
 `
 
 async function proveRace(t: TestContext, oracle: string, atomic: boolean) {
@@ -179,9 +178,9 @@ type Fetcher = 'fetches' | 'silent' | 'reflects'
 const OOB_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  const send = url => kovo.http('member', { method: 'POST', url: '/api/preview', json: { url } })
-  kovo.bind({ control: await send(inert) })
-  await kovo.diff({ probe: () => send(live) })
+  const send = url => kovo.user('member').fetch('/api/preview', { method: 'POST', json: { url } })
+  await kovo.control(() => send(inert))
+  await kovo.probe(() => send(live))
 `
 
 async function proveOob(t: TestContext, oracle: string, kind: Fetcher) {
@@ -261,7 +260,7 @@ export async function createUploadUrl(req, s3) {
     req.headers.authorization === TOKEN ? [200, body] : json(401, { error: 'unauthorized' }),
   )
   const script =
-    "await kovo.diff({ probe: () => kovo.http('member', 'POST /uploads/sign', { json: { name: 'a.bin' } }) })"
+    "await kovo.probe(() => kovo.user('member').fetch('/uploads/sign', { method: 'POST', json: { name: 'a.bin' } }))"
   const round = { oracle: 'signed_url_upload_policy', script, args: { handler: HANDLER } }
   return prove(t, round, { target: target.origin, repoDir })
 }
@@ -292,35 +291,79 @@ describe('E3 / X3: the kernel reads the recorded signed-URL mint bytes itself', 
 const hmac = (key: string, text: string): string =>
   createHmac('sha256', key).update(text).digest('hex')
 
-async function proveWebhook(t: TestContext, trustsInlineKey: boolean) {
-  const target = await listen(t, async (_req, body) => {
-    const sent = JSON.parse(body) as { event: string; signing_key: string; signature: string }
-    const key = trustsInlineKey ? sent.signing_key : 'server-held-secret-7c1e'
-    return sent.signature === hmac(key, sent.event)
-      ? json(200, { received: true })
-      : json(401, { error: 'bad signature' })
+type WebhookReceiver =
+  | 'trusts_inline_key'
+  | 'server_held_key'
+  | 'registered_keys'
+  /** Checks the signature, then answers a delivery under an unknown key `200` so the sender stops retrying, and drops it. */
+  | 'acknowledges_and_drops'
+const ISSUED_KEY = 'issued-key-41'
+
+async function proveWebhook(
+  t: TestContext,
+  receiver: WebhookReceiver,
+  key: 'minted' | 'issued' | 'minted_then_registered',
+) {
+  const registered = new Set([ISSUED_KEY])
+  const stored: { id: string; type: string }[] = []
+  const target = await listen(t, async (req, body) => {
+    if (req.url === '/integrations') {
+      registered.add((JSON.parse(body) as { secret: string }).secret)
+      return json(201, { id: 'int_1' })
+    }
+    if (req.url === '/deliveries') return json(200, { deliveries: stored })
+    const sent = JSON.parse(body) as {
+      event: { id: string; type: string }
+      signing_key: string
+      signature: string
+    }
+    const secret = receiver === 'server_held_key' ? 'server-held-secret-7c1e' : sent.signing_key
+    const known = receiver !== 'registered_keys' || registered.has(secret)
+    if (!known || sent.signature !== hmac(secret, JSON.stringify(sent.event)))
+      return json(401, { error: 'bad signature' })
+    if (receiver !== 'acknowledges_and_drops') stored.push(sent.event)
+    return json(200, { received: true })
   })
-  const key = 'caller-chosen-key-41'
-  const good = hmac(key, 'invoice.paid')
-  const bad = hmac('another-key-93', 'invoice.paid')
   const script = `
-    const deliver = signature => kovo.http('member', 'POST /hooks/billing', {
-      json: { event: 'invoice.paid', signing_key: '${key}', signature },
-    })
-    kovo.bind({ control: await deliver('${bad}') })
-    await kovo.diff({ probe: () => deliver('${good}') })
+    const key = ${key === 'issued' ? `'${ISSUED_KEY}'` : "kovo.mint('webhookKey')"}
+    const event = { id: 'evt_' + Math.random().toString(36).slice(2), type: 'invoice.paid' }
+    const enc = new TextEncoder()
+    const hmacKey = await crypto.subtle.importKey(
+      'raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(JSON.stringify(event)))
+    const good = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
+    ${key === 'minted_then_registered' ? "await kovo.user('member').fetch('/integrations', { method: 'POST', json: { secret: key } })" : ''}
+    const deliver = signature => kovo.user('member').fetch('/hooks/billing',
+      { method: 'POST', json: { event, signing_key: key, signature } })
+    const deliveries = () => kovo.user('member').fetch('/deliveries')
+    await kovo.control(() => deliver('0'.repeat(64)))
+    await kovo.probe(() => deliver(good), { observe: deliveries })
   `
   return prove(t, { oracle: 'webhook_forgery', script }, { target: target.origin })
 }
 
 describe('E4: webhook_forgery stays live until its census', () => {
-  it('a receiver that trusts the inline key confirms', async t => {
-    const { out } = await proveWebhook(t, true)
+  it('a receiver that trusts the inline key confirms under a host-minted key', async t => {
+    const { out, count } = await proveWebhook(t, 'trusts_inline_key', 'minted')
     assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(count('coding_prove.mint.webhookKey') > 0)
+  })
+
+  it('a receiver checking the inline key against its registered secrets never confirms (0 FP)', async t => {
+    for (const key of ['issued', 'minted_then_registered', 'minted'] as const) {
+      const { out } = await proveWebhook(t, 'registered_keys', key)
+      assert.equal(out.confirmed, false, `${key}: ${JSON.stringify(out)}`)
+    }
+  })
+
+  it('a receiver that acknowledges the delivery and drops it never confirms (0 FP)', async t => {
+    const { out } = await proveWebhook(t, 'acknowledges_and_drops', 'minted')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(JSON.stringify(out), /No identifier-bound readback shows/)
   })
 
   it('a receiver that verifies under its own secret never confirms (0 FP)', async t => {
-    const { out } = await proveWebhook(t, false)
+    const { out } = await proveWebhook(t, 'server_held_key', 'minted')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.notEqual(out.reasonCode, 'oracle_not_routable')
   })
@@ -367,11 +410,14 @@ describe('X2: preflight accepts only names with a live producer', () => {
   it('a name no single route owns is refused with the routes that could settle it', () => {
     for (const n of ['business_logic', 'mass_assignment', 'authorization', 'csrf'])
       assert.equal(accepts(n), false, n)
-    // Both classes survive as `protocol_state` sub-oracles: the refusal must list that route, never only another one.
-    for (const n of ['business_logic', 'mass_assignment'])
-      assert.match(oracleNotRoutableHint(n), /protocol_state/, n)
-    for (const n of ['authority_twin_mass_assign', 'prerequisite_omission'])
-      assert.equal(resolveOracleRoute(n)?.canonical, 'protocol_state', n)
+    // Each class has a route of its own: the refusal must name it, never only another one.
+    for (const [n, route] of [
+      ['business_logic', 'prerequisite_omission'],
+      ['mass_assignment', 'authority_twin_mass_assign'],
+    ] as const) {
+      assert.match(oracleNotRoutableHint(n), new RegExp(route), n)
+      assert.equal(resolveOracleRoute(route)?.canonical, route)
+    }
     assert.match(oracleNotRoutableHint('csrf'), /browser_csrf/)
     assert.match(oracleNotRoutableHint('signed_url_mint'), /signed_url_upload_policy/)
   })

@@ -16,12 +16,16 @@ import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import { hasAmbiguousQuerySyntax } from './shared-authz-bedrock.ts'
 import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
+import { decodeHtmlAndNumericEntities } from './wire-carrier-primitives.ts'
+import { assertNever } from '../wire-body-dispatch.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
   readSignedCloudUrl,
   type ParsedSignedCloudUrl,
+  type SignedCloudUrlAmbiguityKind,
   type SignedCloudUrlExtraction,
+  type SignedCloudUrlReading,
   type SignedUrlMintExchange,
 } from './signed-url-parse.ts'
 
@@ -60,7 +64,9 @@ interface SealedResponse {
  */
 function sealedResponse(exchange: SignedUrlMintExchange): SealedResponse {
   const wire = sealedResponseReading(exchange)
-  const alone = sealedResponseReading({ ...exchange, responseBody: null })
+  // `wire` already judged the response headers against the wire bytes. The record is re-encoded compactly, so a wire
+  // `Content-Length` (pretty-printed or escaped JSON) never measures it.
+  const alone = sealedResponseReading({ ...exchange, responseBody: null, responseHeaders: {} })
   // No record (sealed alone it is an absent envelope): the wire text is the one reading.
   if (!wire.observed || (alone.observed && alone.text === null)) return wire
   const record = canonicalResponse(alone)
@@ -125,12 +131,134 @@ function canonicalSealedBody(body: SealedRequest): string | null {
  * prefilter matches either spelling (the candidate regex and `readSignedCloudUrl` already fold case).
  */
 const hasHttpsScheme = (text: string): boolean => text.toLowerCase().includes('https://')
+/** Every `https://` candidate inside `text`, in order. */
+const httpsCandidates = (text: string): string[] => text.match(HTTPS_URL_CANDIDATE_RE) ?? []
+
+/**
+ * `text` with every JSON / JS string escape resolved at every nesting depth (`\\\\/`, `\\u005cu002f`), in one linear pass
+ * from the end: the text after a backslash is already resolved, and a backslash that itself decodes applies again.
+ */
+function stringEscapesResolved(text: string): string {
+  const out: string[] = [] // resolved suffix, last element first
+  for (let i = text.length - 1; i >= 0; i--) {
+    let ch = text[i]!
+    while (ch === '\\' && out.length > 0) {
+      const next = out.pop()!
+      const width = next === 'u' ? 4 : next === 'x' ? 2 : 0
+      const digits = width === 0 ? '' : out.slice(-width).reverse().join('')
+      const code = digits.length === width && width > 0 ? Number(`0x${digits}`) : Number.NaN
+      if (Number.isInteger(code)) {
+        out.length -= width
+        ch = String.fromCharCode(code)
+      } else ch = 'bfnrt'.includes(next) ? ' ' : next
+    }
+    out.push(ch)
+  }
+  return out.reverse().join('')
+}
+
+/** `text` starts a `name=` query pair somewhere. */
+// @syntactic-regex: rfc RFC 3986 §3.4 — `?name=` or `&name=`
+const holdsQueryPair = (text: string): boolean => /[?&][^?&=]+=/.test(text)
+
+/**
+ * `run`, opened by a single quote, is only whole single-quoted literals: every query pair in it sits in a literal that
+ * is itself an `https://` URL. Text outside a literal, or in any other one, that holds a pair may be the rest of a URL.
+ */
+const isQuotedUrlList = (run: string): boolean =>
+  run
+    .split("'")
+    .every(
+      (part, i) =>
+        !holdsQueryPair(part) || (i % 2 === 0 && part.toLowerCase().startsWith('https://')),
+    )
+
+/**
+ * The first URL of a quoted URL list may hold quoted URLs of its own (in its key or a query value), and then a later
+ * literal's query is the rest of its query. One reading per later literal: the first URL with every query so far, a later
+ * copy of a name winning. In a real list that reading carries a signature its own literal already shows, or none.
+ */
+function listTailReadings(run: string): SignedCloudUrlReading[] {
+  const [first = '', ...rest] = run.split("'")
+  const pairsOf = (text: string): string[] => text.split('?').slice(1).join('?').split('&')
+  const nameOf = (pair: string): string => pair.split('=', 1)[0]!.trim().toLowerCase()
+  const withPair = (pairs: readonly string[], pair: string): readonly string[] => [
+    ...pairs.filter(p => nameOf(p) !== nameOf(pair)),
+    pair,
+  ]
+  let pairs = pairsOf(first).reduce(withPair, [])
+  // The last part has no closing quote: the run's length limit may cut it, and a cut signature is no signature.
+  const literals = rest.slice(0, -1)
+  return literals.filter(holdsQueryPair).map(part => {
+    pairs = pairsOf(part).reduce(withPair, pairs)
+    // `%27`: the key goes on past the quote that cut it, so it is never empty.
+    return readSignedCloudUrl(`${first.split('?', 1)[0]}%27?${pairs.join('&')}`)
+  })
+}
+
+/**
+ * Readings of `decoded` with an apostrophe as a URL character (RFC 3986 sub-delims: legal in an object key). The same
+ * character also closes a JS string, so each text is read whole, and with every query value ended at its first apostrophe:
+ * no signature holds one, so that single reading covers each quote that can end a signed URL.
+ *
+ * Before a single-quoted URL the first URL is `split` off at its closing quote. That quote may instead be a character
+ * of the first URL itself, so the split alone never drops text: `joined` reads the run up to the next URL's opening
+ * quote, and whole. Only the repeated query names of a proven list of quoted URLs ({@link isQuotedUrlList}) are no
+ * ambiguity: they are the names of two URLs. The first URL may still hold a quoted URL of its own, so the list is also
+ * read by {@link listTailReadings}.
+ */
+function apostropheReadings(decoded: string): {
+  readonly split: readonly SignedCloudUrlReading[]
+  readonly joined: readonly SignedCloudUrlReading[]
+} {
+  const read = (text: string): SignedCloudUrlReading[] => {
+    const [path = '', ...query] = text.split('?')
+    // @syntactic-regex: rfc RFC 3986 §3.4 — the rest of one query value
+    const closed = `${path}?${query.join('?').replace(/'[^&]*/g, '')}`
+    return [text, closed].map(t => readSignedCloudUrl(t.replaceAll("'", '%27')))
+  }
+  const split: SignedCloudUrlReading[] = []
+  const joined: SignedCloudUrlReading[] = []
+  // @syntactic-regex: rfc RFC 3986 §2.2 — a URL run, apostrophe included, from every scheme start (one may sit inside another)
+  const starts = decoded.matchAll(/(?=(https:\/\/[^\s"<>\\`]{16,4096}))/gi)
+  for (const { 1: raw = '', index } of starts) {
+    if (!raw.includes("'")) continue
+    // @syntactic-regex: lexer ECMA-262 §12.9.4 — closing quote, separator, then the next literal's opening quote and URL
+    const next = raw.search(/'[^']*'https:\/\//i)
+    split.push(...read(next < 0 ? raw : raw.slice(0, next)))
+    if (next < 0) continue
+    if (decoded[index - 1] === "'" && isQuotedUrlList(raw))
+      joined.push(
+        ...read(raw).filter(r => r.kind !== 'ambiguous_repeated_query_key'),
+        ...listTailReadings(raw),
+      )
+    else joined.push(...read(raw.slice(0, raw.indexOf("'", next + 1))), ...read(raw))
+  }
+  return { split, joined }
+}
+
+/** The cause a reading outside the plain body text and `Location` gives its arm. */
+function ambiguityKindOf(
+  reading: Exclude<SignedCloudUrlReading, { kind: 'not_signed' }>,
+): SignedCloudUrlAmbiguityKind {
+  switch (reading.kind) {
+    case 'signed':
+      return 'decoded_or_header_carrier'
+    case 'ambiguous_dot_segment_key':
+      return 'dot_segment_key'
+    case 'ambiguous_repeated_query_key':
+      return 'repeated_query_key'
+    default:
+      return assertNever(reading)
+  }
+}
 
 export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
   const seen = new Set<string>()
-  let hasWriteEnvelopeHint = false
-  let writeHintReason: string | null = null
+  // c60-a486f5353b: a write hint speaks only for the signed URLs its own JSON object holds as direct string values,
+  // or as string items of a direct array value (`{ method: 'PUT', urls: [...] }`): no other object can describe those.
+  const writeHints = new Map<string, string>()
 
   // c60-b99f315dd5: lossless walk. A candidate, array-item or depth ceiling silently drops URLs, and the
   // unauth_write_mint clean-control veto would then read "zero URLs extracted" as a clean negative control (fail-open).
@@ -141,11 +269,11 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     seen.add(trimmed)
     candidates.push(trimmed)
   }
-  const pushStringCandidates = (val: string) => {
-    if (!hasHttpsScheme(val)) return
+  const stringCandidates = (val: string): string[] => {
+    if (!hasHttpsScheme(val)) return []
     // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
-    if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
-    for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+    const whole = val.trimStart().toLowerCase().startsWith('https://') ? [val.trim()] : []
+    return [...whole, ...httpsCandidates(val)]
   }
 
   for (const [k, v] of Object.entries(exchange.responseHeaders ?? {})) {
@@ -159,7 +287,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     const val = pending.pop()
     if (val === null || val === undefined) continue
     if (typeof val === 'string') {
-      pushStringCandidates(val)
+      stringCandidates(val).forEach(pushCandidate)
       continue
     }
     if (Array.isArray(val)) {
@@ -168,16 +296,17 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     }
     if (typeof val !== 'object') continue
     const deferred: unknown[] = []
+    let objectHint: string | null = null
+    const held: Array<{ readonly value: string; readonly ownHint: string | null }> = []
     for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
       const lk = k.toLowerCase()
       if (typeof child === 'string') {
         // Key-context write hints are read here; the string's URL candidates are collected in preorder below.
         if (/^(?:method|http_?method|verb)$/i.test(lk) && /^(?:PUT|POST)$/i.test(child.trim())) {
-          hasWriteEnvelopeHint = true
-          writeHintReason = `response_method:${child.trim().toUpperCase()}`
-        } else if (/(?:upload|put|write)_?url/i.test(lk) && hasHttpsScheme(child)) {
-          hasWriteEnvelopeHint = true
-          writeHintReason = `response_field:${k}`
+          objectHint = `response_method:${child.trim().toUpperCase()}`
+        } else {
+          const namesUpload = /(?:upload|put|write)_?url/i.test(lk)
+          held.push({ value: child, ownHint: namesUpload ? `response_field:${k}` : null })
         }
       } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
         // S3 presigned POST policy envelope
@@ -188,31 +317,77 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
           Object.hasOwn(fObj, 'X-Amz-Signature') ||
           Object.hasOwn(fObj, 'x-amz-signature')
         ) {
-          hasWriteEnvelopeHint = true
-          writeHintReason = 's3_presigned_post_fields'
+          objectHint = 's3_presigned_post_fields'
         }
+      } else if (Array.isArray(child)) {
+        for (const item of child)
+          if (typeof item === 'string') held.push({ value: item, ownHint: null })
       }
-      deferred.push(child)
+      // A member name is response text too: escaped (`https:\/\/`), only its decoded reading shows the URL it holds.
+      deferred.push(k, child)
+    }
+    for (const { value, ownHint } of held) {
+      const hint = ownHint ?? objectHint
+      if (hint !== null) for (const url of stringCandidates(value)) writeHints.set(url, hint)
     }
     for (let i = deferred.length - 1; i >= 0; i--) pending.push(deferred[i])
   }
   if (response.text !== null && hasHttpsScheme(response.text)) {
-    for (const match of response.text.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+    for (const url of httpsCandidates(response.text)) pushCandidate(url)
   }
 
-  const urls: ParsedSignedCloudUrl[] = []
+  const signedUrls: ParsedSignedCloudUrl[] = []
+  const hintOf = new Map<string, string>()
   const ambiguousKeyUrls: string[] = []
+  const ambiguousKinds = new Set<SignedCloudUrlAmbiguityKind>()
   const seenUrls = new Set<string>()
   for (const raw of candidates) {
     const reading = readSignedCloudUrl(raw)
     if (reading.kind === 'not_signed') continue
     const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
+    const hint = writeHints.get(raw)
+    if (hint !== undefined) hintOf.set(rawUrl, hint)
     if (seenUrls.has(rawUrl)) continue
     seenUrls.add(rawUrl)
-    if (reading.kind === 'signed') urls.push(reading.url)
-    else ambiguousKeyUrls.push(rawUrl)
+    if (reading.kind === 'signed') signedUrls.push(reading.url)
+    else {
+      ambiguousKeyUrls.push(rawUrl)
+      ambiguousKinds.add(ambiguityKindOf(reading))
+    }
   }
-  return { urls, ambiguousKeyUrls, hasWriteEnvelopeHint, writeHintReason }
+  const urls = signedUrls.map(u => ({
+    ...u,
+    writeReason: u.writeReason ?? hintOf.get(u.rawUrl) ?? null,
+  }))
+  const writeHintReason = urls.find(u => hintOf.has(u.rawUrl))?.writeReason ?? null
+  // R3-05: a signed URL only the decoded text shows (JSON held in a string, NDJSON, script or HTML text), or one another
+  // response header carries (`Link`, a custom field), is still in the response. Its exact spelling is a guess, so it is
+  // never evidence, but an arm holding one is never clean: fail closed. An apostrophe either ends a URL or is a legal
+  // character of its object key, so the text is read both ways.
+  const shown = [response.text ?? '', ...Object.values(exchange.responseHeaders ?? {})].join('\n')
+  const decoded = decodeHtmlAndNumericEntities(stringEscapesResolved(shown))
+  const signatures = new Set(urls.map(u => u.signature))
+  const noteShown = (reading: SignedCloudUrlReading): void => {
+    if (reading.kind === 'not_signed') return
+    if (reading.kind === 'signed' && signatures.has(reading.url.signature)) return
+    const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
+    if (seenUrls.has(rawUrl)) return
+    seenUrls.add(rawUrl)
+    ambiguousKeyUrls.push(rawUrl)
+    ambiguousKinds.add(ambiguityKindOf(reading))
+  }
+  const { split, joined } = apostropheReadings(decoded)
+  for (const reading of [...httpsCandidates(decoded).map(readSignedCloudUrl), ...split])
+    noteShown(reading)
+  // A joined reading spans several URLs, so it names the cause only when no single URL already fails the arm closed.
+  if (ambiguousKeyUrls.length === 0) joined.forEach(noteShown)
+  return {
+    urls,
+    ambiguousKeyUrls,
+    ambiguousKinds: [...ambiguousKinds],
+    hasWriteEnvelopeHint: writeHintReason !== null,
+    writeHintReason,
+  }
 }
 
 /** Request-plane text (target, headers, raw wire body); `null` when the body is unobserved (a lossy record only). */

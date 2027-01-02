@@ -7,6 +7,8 @@
 import { SEEDED_MARK } from '../custody/session-snapshot-codec.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
+import { nonceHtmlExcerpt } from '../../core/http/excerpt-redaction.ts'
+import type { RuntimeBrowserNonceDom } from '../../core/ports/kovo-scan-runtime-browser.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from './scoped-browser-launch-guards.ts'
 import { documentLoadOf, followedRedirectOf } from './browser-session-hydration.ts'
@@ -37,6 +39,17 @@ function clippedDomSnippet(html: string): { domSnippet: string; domSnippetTrunca
   }
 }
 
+/** The armed nonce in the whole rendered DOM, read before {@link clippedDomSnippet} cuts it. */
+function nonceDomOf(
+  html: string,
+  nonce: string,
+  scrub: (text: string) => string,
+): { nonceDom?: RuntimeBrowserNonceDom } {
+  if (nonce === '') return {}
+  const excerpt = nonceHtmlExcerpt(html, nonce, scrub)
+  return { nonceDom: excerpt === null ? { kind: 'not_found' } : { kind: 'found', excerpt } }
+}
+
 /** `{ shown, total }` window of one capped visit-report list (`totalIsLowerBound`: the collector itself was full). */
 function listWindow(total: number, cap: number, totalIsLowerBound: boolean): BrowserListWindow {
   return { shown: Math.min(total, cap), total, totalIsLowerBound }
@@ -60,10 +73,11 @@ export type VerifiedTraceSinkBuilder = (input: {
   domSinkTraces?: readonly BrowserDomSinkTrace[]
 }) => string[]
 
-/** Canary occurrences counted in the live DOM and in hooked DOM-sink trace previews. */
+/** Canary occurrences in the live DOM and in hooked DOM-sink trace previews, and the sink values no one could read. */
 export interface PostMessageCanaryCounts {
   dom: number
   sinks: number
+  unreadSinks: number
 }
 
 /** Raw in-page observation around one untrusted-origin canary `message` dispatch (counts before / after). */
@@ -90,6 +104,13 @@ export function evaluatePostMessageCanaryEffect(
   const domDelta = observation.after.dom - observation.before.dom
   const sinkDelta = observation.after.sinks - observation.before.sinks
   if (domDelta <= 0 && sinkDelta <= 0) {
+    const unread = observation.after.unreadSinks - observation.before.unreadSinks
+    if (unread > 0) {
+      return {
+        triggered: false,
+        detail: `postMessage canary from ${observation.origin}: effect unknown, ${unread} new sink value(s) could not be read.`,
+      }
+    }
     return {
       triggered: false,
       detail: `postMessage canary from ${observation.origin} produced no observed effect (DOM/sink canary counts unchanged).`,
@@ -119,7 +140,10 @@ export interface ProbeSnapshotOptions {
 }
 
 /** In-page snapshot for isolated visits and session steps (postMessage canary, same-site fetch, selector probe). */
-export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSnapshotOptions) {
+export function captureProbeSnapshot(
+  page: Pick<PlaywrightPage, 'evaluate'>,
+  probeOptions: ProbeSnapshotOptions,
+) {
   return page.evaluate(async (opts: ProbeSnapshotOptions) => {
     const probe = (
       window as unknown as {
@@ -127,9 +151,9 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
           handlers: BrowserPostMessageHandlerPreview[]
           hasOnMessage: boolean
           observedEvents: number
-          canaryObserved: boolean
           domCanaryTriggered?: boolean
           sinkTraces?: BrowserDomSinkTrace[]
+          unreadSinks: number
         }
       }
     ).__kovoBrowserProbe
@@ -151,6 +175,7 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
       const observeEffects = () => ({
         dom: countToken(document.documentElement?.outerHTML ?? ''),
         sinks: (probe?.sinkTraces ?? []).filter(t => t.preview.includes(pmToken)).length,
+        unreadSinks: probe?.unreadSinks ?? 0,
       })
       const before = observeEffects()
       let dispatched = true
@@ -338,7 +363,7 @@ function redactHandlerPreview(
 
 /** Live per-visit (or per-session-step) collectors and identity feeding {@link assembleProbeVisitResult}. */
 export interface ProbeVisitResultInput {
-  page: PlaywrightPage
+  page: Pick<PlaywrightPage, 'url' | 'title'>
   snapshot: ProbeSnapshot
   runtimeSecrets: NamedSecret[]
   origin: string
@@ -451,6 +476,7 @@ export async function assembleProbeVisitResult(
     title,
     status: input.status(),
     ...clippedDomSnippet(egress.redactText(snapshot.domHtml, 'browser_result')),
+    ...nonceDomOf(snapshot.domHtml, attestation.nonce, t => egress.redactText(t, 'browser_result')),
     links,
     forms: snapshot.forms,
     xhrRequests: input.xhrRequests.slice(0, 100),

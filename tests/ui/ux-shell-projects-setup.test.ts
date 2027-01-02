@@ -101,15 +101,13 @@ async function seedWorkspace(dataDir: string): Promise<Seeded> {
       requestId: randomUUID(),
       name: 'Specs Only Co',
       seeds: ['https://app.specs-only.example', 'https://api.specs-only.example'],
-      environment: 'public',
-      includeSubdomains: false,
     })
     for (const [origin, thirdParty] of [
       ['https://staging.specs-only.example', false],
       ['https://beta.specs-only.example', false],
       ['https://cdn.vendor.example', true],
     ] as const) {
-      store.projectsRepo.saveCandidate(specsOnly.id, { origin, source: 'phase0_subdomain_discovery', thirdParty, includeSubdomains: false })
+      store.projectsRepo.saveCandidate(specsOnly.id, { origin, source: 'phase0_subdomain_discovery', thirdParty })
     }
     for (const name of SPEC_NAMES) {
       store.upsertProjectSpecRaw(specsOnly.id, { name, kind: 'openapi', content: OPENAPI_STUB })
@@ -120,8 +118,6 @@ async function seedWorkspace(dataDir: string): Promise<Seeded> {
       requestId: randomUUID(),
       name: 'Linked Repos Co',
       seeds: ['https://app.linked.example'],
-      environment: 'public',
-      includeSubdomains: false,
     })
     for (const name of SPEC_NAMES.slice(0, 3)) {
       store.upsertProjectSpecRaw(linked.id, { name, kind: 'openapi', content: OPENAPI_STUB })
@@ -352,7 +348,7 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
         assert.deepEqual(await horizontalOverflow(page), [], 'no horizontal overflow on /settings')
 
         // Project pages: full width, ≥32px tabs, deep-linked active tab scrolled into view.
-        await openProject(page, seeded.specsOnlyId, '?tab=guardrails')
+        await openProject(page, seeded.specsOnlyId, '?tab=lab')
         assert.deepEqual(await horizontalOverflow(page), [], 'no horizontal overflow on a project page')
         const tabGeo = await page.evaluate(() => {
           const strip = document.querySelector('[data-slot=project-tab-strip]')!.getBoundingClientRect()
@@ -397,14 +393,6 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
         assert.deepEqual(audit.problems, [])
         assert.equal(audit.rows, 3, 'header row + 2 project rows')
         assert.equal((await page.locator('[data-slot=projects-metrics-header]').innerText()).trim(), 'Runs · Latest confirmed')
-
-        // Inventory rows never carry aria-selected (role=table rows only allow it inside grids).
-        await openProject(page, seeded.specsOnlyId, '?tab=inventory')
-        await page.locator('[data-slot=inventory-table]').waitFor()
-        assert.equal(await page.locator('[role=table] [role=row][aria-selected]').count(), 0)
-        await page.getByTestId(/^select-asset-/).first().click()
-        assert.equal(await page.locator('[role=table] [role=row][aria-selected]').count(), 0, 'selection does not add aria-selected')
-        assert.equal(await page.locator('[role=row][data-selected]').count(), 1)
       })
     })
 
@@ -413,14 +401,13 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
       await withPage(DESKTOP, 'light', async page => {
         await openProject(page, seeded.specsOnlyId)
         const tabs = page.getByRole('tab')
-        assert.equal(await tabs.count(), 6)
+        assert.equal(await tabs.count(), 5)
         const tabStops = await page.locator('[role=tab][tabindex="0"]').count()
         assert.equal(tabStops, 1, 'exactly one tab stop')
 
-        // Accessible names keep the count separate ("Inventory, 5 hosts", never "Inventory5").
-        assert.equal(await page.getByRole('tab', { name: 'Inventory, 5 hosts', exact: true }).count(), 1)
+        // Accessible names keep the count separate ("Source & Specs, 7 specs", never "Specs7").
         assert.equal(await page.getByRole('tab', { name: 'Source & Specs, 7 specs', exact: true }).count(), 1)
-        assert.equal(await page.getByRole('tab', { name: /Inventory5|Specs7/ }).count(), 0)
+        assert.equal(await page.getByRole('tab', { name: /Specs7/ }).count(), 0)
 
         const panel = page.getByRole('tabpanel')
         assert.equal(await panel.getAttribute('aria-labelledby'), 'project-tab-overview')
@@ -437,16 +424,16 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
         assert.equal(await page.getByRole('tabpanel').getAttribute('aria-labelledby'), 'project-tab-runs')
 
         await page.keyboard.press('End')
-        await page.waitForURL(u => u.searchParams.get('tab') === 'guardrails')
-        assert.equal(await focusedTabId(), 'project-tab-guardrails')
+        await page.waitForURL(u => u.searchParams.get('tab') === 'lab')
+        assert.equal(await focusedTabId(), 'project-tab-lab')
 
         await page.keyboard.press('Home')
         await page.waitForURL(u => !u.searchParams.has('tab'))
         assert.equal(await focusedTabId(), 'project-tab-overview')
 
         await page.keyboard.press('ArrowLeft')
-        await page.waitForURL(u => u.searchParams.get('tab') === 'guardrails')
-        assert.equal(await focusedTabId(), 'project-tab-guardrails', '← wraps from the first tab to the last')
+        await page.waitForURL(u => u.searchParams.get('tab') === 'lab')
+        assert.equal(await focusedTabId(), 'project-tab-lab', '← wraps from the first tab to the last')
       })
     })
 
@@ -475,13 +462,13 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
       })
     })
 
-    it('overview counts linked repos and uploaded specs separately and only approved hosts as ready', async t => {
+    it('overview counts linked repos and uploaded specs separately and says ready only with source code', async t => {
       if (skipReason) return t.skip(skipReason)
       await withPage(DESKTOP, 'light', async page => {
-        // Specs only: 7 specs never mark "Connect GitHub repos" done; 2 of 5 hosts are approved.
+        // Specs only: 7 specs never mark "Connect GitHub repos" done, and no scan can start.
         await openProject(page, seeded.specsOnlyId)
-        assert.equal((await page.locator('[data-slot=posture-title]').innerText()).trim(), 'Ready to assess 2 hosts')
         await page.locator('[data-slot=posture-repo-count]').waitFor()
+        assert.equal((await page.locator('[data-slot=posture-title]').innerText()).trim(), 'Link the app’s source code to start a scan')
         assert.equal((await page.locator('[data-slot=posture-repo-count]').innerText()).trim(), '0 repos')
         assert.equal((await page.locator('[data-slot=posture-spec-count]').innerText()).trim(), '7 specs')
         const setup = page.locator('section[aria-label="Setup readiness"]')
@@ -621,10 +608,6 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
         await page.locator('[data-slot=spec-row]').first().waitFor()
         assert.deepEqual(await horizontalOverflow(page), [], `${vp.label}/${theme}: sources`)
         await shot(page, 'sources', vp, theme)
-
-        await openProject(page, seeded.specsOnlyId, '?tab=inventory')
-        assert.deepEqual(await horizontalOverflow(page), [], `${vp.label}/${theme}: inventory`)
-        await shot(page, 'inventory', vp, theme)
 
         // ?newRun=1 opens the modal sheet on hydration, which hides the page behind it from the
         // accessibility tree, so the role-based tab-list wait in openProject() races hydration.

@@ -121,7 +121,7 @@ test('the command that tests an account again names its stored verify path', () 
   assert.equal(command({ loginConfig: elsewhere }), base, 'a path of another origin does not apply')
 })
 
-test('a verify path a test passed on is saved; one that did not pass, or of another origin, is not', async t => {
+test('a verify path a test passed on is saved with its address; one that did not pass is not', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const storage = new Store(tempDir(t, 'verify-path-saved'))
@@ -129,23 +129,27 @@ test('a verify path a test passed on is saved; one that did not pass, or of anot
   const [origin, second] = ['http://127.0.0.1:4391', 'http://127.0.0.1:4392']
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Verify path', seeds: [origin, second] },
-    environment: 'local-lab',
   })
-  const add = (handle, kind) =>
-    createProjectPersona(storage, {
+  const issued = []
+  const add = (handle, kind) => {
+    const secret = `sid=session_${handle}_77`
+    issued.push(secret)
+    return createProjectPersona(storage, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member', canaryMarkers: [] },
       originAllowlist: [origin, second],
-      secret: `sid=session_${handle}_77`,
+      secret,
       ...(kind === 'login'
         ? { authKind: 'login', loginConfig: { adapter: 'imported' } }
         : { authKind: 'cookie' }),
     }).id
+  }
   // Every page is the same shell signed in or out; only the API tells them apart.
   const broker = new RequestBroker({
     transport: async (url, _addr, _sig, opts) => {
       if (!new URL(url).pathname.startsWith('/api/'))
         return { status: 200, headers: { 'content-type': 'text/html' }, body: '<div id="root">' }
-      const signedIn = JSON.stringify(opts?.headers ?? {}).includes('_77')
+      const sent = JSON.stringify(opts?.headers ?? {})
+      const signedIn = issued.some(cookie => sent.includes(`"${cookie}"`))
       return {
         status: signedIn ? 200 : 401,
         headers: { 'content-type': 'application/json' },
@@ -157,11 +161,13 @@ test('a verify path a test passed on is saved; one that did not pass, or of anot
     const personaId = add(`ada-${kind}`, kind)
     const check = async (over = {}) => {
       const res = await testPersonaAuth(storage, broker, { projectId, personaId, ...over })
+      const at = over.origin ?? (res.path === '/api/other' ? second : origin)
+      assert.equal(res.origin, at, `${kind}: ${res.path}`)
       return [res.path, res.outcome]
     }
     assert.deepEqual(await check(), ['/', 'inconclusive'], kind)
     assert.deepEqual(await check({ origin: second, path: '/api/other' }), ['/api/other', 'ok'])
-    assert.deepEqual(await check(), ['/', 'inconclusive'], `${kind}: another origin's path`)
+    assert.deepEqual(await check(), ['/api/other', 'ok'], `${kind}: asked at the other address`)
     assert.deepEqual(await check({ path: '/api/me' }), ['/api/me', 'ok'], kind)
     assert.deepEqual(await check(), ['/api/me', 'ok'], `${kind}: the passing path is kept`)
     assert.deepEqual(await check({ path: '/account' }), ['/account', 'inconclusive'], kind)

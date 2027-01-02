@@ -126,7 +126,7 @@ describe(ID, () => {
     const v = violations({
       [`${K}/support/hydrate-3.ts`]: clean,
       [`${K}/receipts/proof-receipt-7.ts`]: clean,
-      [`${K}/oracles/tenancy-visibility.ts`]: clean,
+      [`${K}/causal/count-dose.ts`]: clean,
     })
     assert.equal(v.length, 3, v.join('\n')) // LEGACY_REC_HELPER_ALLOWLIST is empty: hydrate-3 is step.json-only
     assert.ok(
@@ -146,7 +146,7 @@ describe(ID, () => {
     assert.ok(
       v.some(m =>
         m.startsWith(
-          "stale LEGACY_RESPONSE_JSON_ALLOWLIST entry 'src/server/kernel/oracles/tenancy-visibility.ts'",
+          "stale LEGACY_RESPONSE_JSON_ALLOWLIST entry 'src/server/kernel/causal/count-dose.ts'",
         ),
       ),
     )

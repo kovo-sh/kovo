@@ -54,7 +54,6 @@ function agyHost(t: TestContext) {
   writeFileSync(ssh, '#!/bin/sh\nexit 255\n') // a dead host: every BatchMode ssh fails
   chmodSync(ssh, 0o755)
   const env = hermeticHostEnv(join(root, 'host'), {
-    CI: '',
     KOVO_SSH_BIN: ssh,
     KOVO_POOL_PROBE_FIXTURE: JSON.stringify({ w0: null }), // live probe at job start: w0 offline
   })

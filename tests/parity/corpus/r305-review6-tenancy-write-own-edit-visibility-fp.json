@@ -5,9 +5,10 @@
   "description": "R3-05 sixth review of the JUDGE-C-PUBLIC write-mode wiring. The tenant-A page readback returns the page record itself (owns the page id, holds the victim canary directly, no nested id owner), so it is the single record the write-mode read-audience strip targets. Beside its read audience (`visibility: \"public\"`) the record carries its own flat write audience, `edit_visibility: \"everyone\"`: anyone may edit the page. The tenant-B member updates the page with an attacker-minted mutation canary and the owner readback shows it; the anonymous update is denied (login required). Any signed-in user may legitimately write this page, so the overwrite is open collaboration, not a cross-tenant write. A record-level key that pairs a write verb with a visibility stem is never a read-audience pair, so the strip keeps it. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

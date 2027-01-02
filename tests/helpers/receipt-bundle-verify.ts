@@ -8,7 +8,7 @@
 import { createHmac, timingSafeEqual, verify as cryptoVerify } from 'node:crypto'
 import type { KeyLike, KeyObject } from 'node:crypto'
 import type { CausalEdgeKind, ReplayMode } from '../../src/server/composite-receipt.ts'
-import { canonicalJson } from '../../src/server/core/scope/policy.ts'
+import { canonicalJson } from '../../src/server/core/json/canonical-json.ts'
 import {
   compositeRecordDigest,
   recordDigest,

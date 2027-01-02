@@ -5,8 +5,9 @@
   "description": "Independent R3-05 review (second pass) of DA2-L06-P1-7 / R305-1. Two equal-tier members of one tenant. The peer's own unfiltered folder list nests a connection at depth 2 (data.folders) whose totalCount is 40 beside a single listed node, with no has-more flag or Link header; an unrelated owner facet array (41 handles) sits one level deeper under data.folders.facets, i.e. not a sibling of the total. The page is truncated, so the victim's fresh folder may sit on a later page and the baseline cannot prove the peer lacks visibility. main never read totals below depth 1 (confirmed); counting every nested array as rows would let the facet array out-count the total (confirmed). `peerIsolation` must reject with `missing_attacker_baseline_control`: a nested total is compared only against depth<=1 row arrays plus its own sibling arrays. Clean twin (totalCount 1) stays confirmable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

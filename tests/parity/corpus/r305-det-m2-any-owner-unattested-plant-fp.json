@@ -6,7 +6,7 @@
   "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue). A host plant writes a fresh canary into tenant A's integration signing secret, but the admin's only wire readback of it happens AFTER the member's export probe. A plant is never evidence on its own: without a host-attested owner readback sequenced before the probe there is no held value and no owner read for the field-confinement differential to anchor on, so the member's earlier withheld view proves nothing. Must reject fail-closed. Clean twin (tests/kernel-custody-any-owner.test.ts): the admin readback before the member's reads confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

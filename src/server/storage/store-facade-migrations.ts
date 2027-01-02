@@ -17,8 +17,16 @@ import {
   VERIFICATION_LEADS_DDL,
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
+import { EVENTS_KIND_INDEX_MIGRATION } from './store-facade-migrations-events-kind-index.ts'
+import { RUN_LLM_COSTS_MIGRATION } from './store-facade-migrations-llm-costs.ts'
+import { MVP_CLEANUP_MIGRATION } from './store-facade-migrations-mvp-cleanup.ts'
+import { PATCH_TRIAL_JOB_MIGRATION } from './store-facade-migrations-patch-trial.ts'
+import { STEPS_AND_PATCHES_MIGRATION } from './store-facade-migrations-steps-and-patches.ts'
+import { UNFINISHED_CHECKS_MIGRATION } from './store-facade-migrations-unfinished-checks.ts'
+import { EXCHANGE_RESPONSE_EXTENT_MIGRATION } from './store-facade-migrations-exchange-extent.ts'
 import { FINDING_FINGERPRINT_WORDS_MIGRATION } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
+import { installTeamAuthTables } from './store-facade-migrations-team.ts'
 import { installRunSessionEpoch } from './store-run-session-epoch.ts'
 import { installRunPersonaKeyring } from './store-run-persona-keyring.ts'
 import { installPromotedFindingSyncTriggers } from './store-facade-schema.ts'
@@ -347,12 +355,18 @@ const DROP_DEAD_ARTIFACT_TABLES_MIGRATION: MigrationStep = {
 
 /**
  * Additive, idempotent tables / columns / triggers (`IF NOT EXISTS`) that every store open re-applies after the ordered
- * steps, so data dirs already stamped at the current `user_version` gain them without a version bump.
+ * steps, so data dirs that were stamped at a `user_version` before these existed still gain them.
+ *
+ * Nothing new goes here. A new table or column is a numbered step in `buildStoreMigrations`: only a new number makes Kovo save the
+ * copy that `kovo upgrade --back` puts back, and the Kovo from before refuses a column it does not know.
+ * `tests/store-opens-old-database.test.ts` pins the columns of the newest form.
  */
 export function applyAdditiveStoreTables(
   ctx: Pick<MigrationContext, 'client' | 'tableExists' | 'ensureColumn'>,
 ): void {
   if (ctx.tableExists('runs')) {
+    ctx.ensureColumn('runs', 'reserved_usd', 'REAL NOT NULL DEFAULT 0')
+    ctx.ensureColumn('runs', 'judging_usd', 'REAL NOT NULL DEFAULT 0')
     ctx.client.exec(VERIFICATION_LEADS_DDL)
     ctx.client.exec(POLICY_CORROBORATED_ASSESSMENTS_DDL)
     for (const [column, definition] of POLICY_CORROBORATED_TIER_COLUMNS)
@@ -360,11 +374,17 @@ export function applyAdditiveStoreTables(
     ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
     widenSourceEvidenceIntake(ctx.client)
   }
+  if (ctx.tableExists('model_profiles')) {
+    ctx.ensureColumn('model_profiles', 'provider_routing', 'TEXT')
+    ctx.ensureColumn('model_profiles', 'retention', "TEXT NOT NULL DEFAULT 'none'")
+    ctx.ensureColumn('model_profiles', 'region', "TEXT NOT NULL DEFAULT 'any'")
+  }
   if (ctx.tableExists('board_messages'))
     for (const [column, definition] of BOARD_MESSAGE_SOURCE_LEAD_COLUMNS)
       ctx.ensureColumn('board_messages', column, definition)
   installRunSessionEpoch(ctx)
   installRunPersonaKeyring(ctx)
+  installTeamAuthTables(ctx)
 }
 
 /**
@@ -387,5 +407,12 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     DROP_DEAD_ARTIFACT_TABLES_MIGRATION,
     MODEL_PROVIDERS_MIGRATION,
     FINDING_FINGERPRINT_WORDS_MIGRATION,
+    EXCHANGE_RESPONSE_EXTENT_MIGRATION,
+    EVENTS_KIND_INDEX_MIGRATION,
+    PATCH_TRIAL_JOB_MIGRATION,
+    STEPS_AND_PATCHES_MIGRATION,
+    UNFINISHED_CHECKS_MIGRATION,
+    MVP_CLEANUP_MIGRATION,
+    RUN_LLM_COSTS_MIGRATION,
   ]
 }

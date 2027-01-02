@@ -173,7 +173,7 @@ test('Fix 1b: parser_cache_differential and economic_conservation confirm cleanl
   // --- economic_conservation without oracleFamily and with snake_case + omitted equation ---
   const baseRead = signedEntry('ec-base', makeStep({
     id: 'ec-base', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/v1/orders/ord_101',
-    json: { id: 'ord_101', paidAmount: 100, refundedTotal: 0 },
+    json: { id: 'ord_101', paidAmountCents: 100, refundedTotalCents: 0 },
   }), { seq: 1, timestampMs: 1000 })
   const h1 = signedEntry('ec-h1', makeStep({
     id: 'ec-h1', arm: 'probe', method: 'POST', status: 201, pathAndQuery: '/api/v1/orders/ord_101/token',
@@ -181,19 +181,19 @@ test('Fix 1b: parser_cache_differential and economic_conservation confirm cleanl
   }), { seq: 2, timestampMs: 1050, emittedCapabilities: [cap] })
   const act1 = signedEntry('ec-act1', makeStep({
     id: 'ec-act1', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/orders/ord_101/refund',
-    json: { refundedAmount: 100, refundedTotal: 100 },
+    json: { refundedAmountCents: 100, refundedTotalCents: 100 },
   }), { seq: 3, timestampMs: 1100, consumedCapabilities: [cap] })
   const act2 = signedEntry('ec-act2', makeStep({
     id: 'ec-act2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/orders/ord_101/refund',
-    json: { refundedAmount: 100, refundedTotal: 200 },
+    json: { refundedAmountCents: 100, refundedTotalCents: 200 },
   }), { seq: 4, timestampMs: 1120, consumedCapabilities: [cap] })
   const finOver = signedEntry('ec-fin-over', makeStep({
     id: 'ec-fin-over', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/v1/orders/ord_101',
-    json: { id: 'ord_101', paidAmount: 100, refundedTotal: 200 },
+    json: { id: 'ord_101', paidAmountCents: 100, refundedTotalCents: 200 },
   }), { seq: 5, timestampMs: 1200, evidenceRole: 'post_chain_readback' })
   const finConserved = signedEntry('ec-fin-ok', makeStep({
     id: 'ec-fin-ok', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/v1/orders/ord_101',
-    json: { id: 'ord_101', paidAmount: 100, refundedTotal: 100 },
+    json: { id: 'ord_101', paidAmountCents: 100, refundedTotalCents: 100 },
   }), { seq: 5, timestampMs: 1200, evidenceRole: 'post_chain_readback' })
 
   const econReceipt = (finalId: string, oracleInput: Record<string, unknown>): CompositeProofReceipt => ({

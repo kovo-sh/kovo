@@ -13,6 +13,7 @@
  *   - A realm `Blob` / `File` at `form` / `query` is refused, never the silent empty body a plain copy would send.
  *   - Any other non-plain realm shim at a carrier key (a realm `URL` / `TextEncoder`), or a host non-plain copy (a
  *     `Date`), is refused as `sandbox_api_misuse` by name, never flattened to its (empty) own data.
+ * {@link injectBoundField} adds one host-bound field to an already normalized request, on a copy.
  * The browser's `<input type=file>` carrier (`browserInputFilesOf`: in-memory upload records) lives here too.
  */
 import { isProxy } from 'node:util/types'
@@ -20,8 +21,21 @@ import { isProxy } from 'node:util/types'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { RuntimeBrowserInputFile } from '../../core/ports/kovo-scan-runtime.ts'
-import { REQUEST_BODY_CARRIERS, RequestCarrierError } from '../../protocol/request-body-encoder.ts'
-import { ProveHttpBodyError, type ProveMultipartPart } from './prove-http-body.ts'
+import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
+import {
+  appendFormField,
+  appendJsonMember,
+  formFieldNames,
+  headerKeyOf,
+  REQUEST_BODY_CARRIERS,
+  RequestCarrierError,
+  withQueryParams,
+} from '../../protocol/request-body-encoder.ts'
+import {
+  ProveHttpBodyError,
+  type ProveMultipartPart,
+  type ProveWireBody,
+} from './prove-http-body.ts'
 import { realmHeadersPairsOf } from './prove-realm-fetch-web.ts'
 import {
   realmShimHandles,
@@ -191,7 +205,7 @@ export const HTTP_CARRIER_HANDLES = realmShimHandles((v, path) => {
     case 'copy':
       return false
     default:
-      return assertNever(handle, 'kovo.http carrier handle')
+      return assertNever(handle, 'request carrier handle')
   }
 })
 
@@ -266,7 +280,7 @@ export function realmBodyCarrierOf(raw: Readonly<Record<string, unknown>>): Real
 /**
  * `setInputFiles` files at `at`: in-memory `{ name, mimeType, content, encoding }` records (utf8 name / content resolve
  * handles like `fill` values). Shape only: the browser boundary screens basename, media type, base64 and byte budget.
- * Shared by `kovo.browser.session` steps and the live page's `locator.setInputFiles` (`prove-playwright-page.ts`).
+ * Read by the live page's `locator.setInputFiles` (`prove-playwright-page-args.ts`).
  */
 export function browserInputFilesOf(
   raw: unknown,
@@ -283,18 +297,83 @@ export function browserInputFilesOf(
       fail(`${at}[${j}] needs string name, mimeType and content for setInputFiles`)
     if (encoding !== 'utf8' && encoding !== 'base64')
       fail(`${at}[${j}].encoding must be 'utf8' or 'base64' for setInputFiles`)
-    const text = encoding === 'utf8' ? resolveText(content) : content
-    return { name: resolveText(name), mimeType, content: text, encoding }
+    // Base64 holds no handle to swap; it still passes the resolver, which records a sink nonce its bytes carry.
+    return { name: resolveText(name), mimeType, content: resolveText(content), encoding }
   })
 }
 
-/** Name or decoded content of any uploaded file carries the nonce (the session itself delivered the variant input). */
-export const inputFilesCarry = (
-  files: readonly RuntimeBrowserInputFile[],
-  nonce: string,
-): boolean =>
-  files.some(f => {
-    const text =
-      f.encoding === 'utf8' ? f.content : Buffer.from(f.content, 'base64').toString('utf8')
-    return f.name.includes(nonce) || text.includes(nonce)
-  })
+/** The one place of a request a host-bound value goes. */
+export type BoundFieldTarget =
+  | { readonly kind: 'header'; readonly name: string }
+  | { readonly kind: 'body_field'; readonly name: string }
+  | { readonly kind: 'query'; readonly name: string }
+
+/** The normalized request fields {@link injectBoundField} reads and replaces. */
+interface BindableRequest extends ProveWireBody {
+  readonly url: string
+  readonly headers?: NonNullable<HeaderBag> | undefined
+  readonly body?: string | undefined
+  readonly json?: unknown
+}
+
+const alreadySent = (target: BoundFieldTarget): RequestCarrierError =>
+  new RequestCarrierError(`the request already sets ${target.kind} "${target.name}"; send it once`)
+
+/** `req` with `target` = `value` added on a copy; a field the request already sets is refused, never overwritten. */
+export function injectBoundField<R extends BindableRequest>(
+  req: R,
+  target: BoundFieldTarget,
+  value: string,
+): R {
+  const { name } = target
+  switch (target.kind) {
+    case 'header': {
+      const headers = req.headers ?? {}
+      if (headerKeyOf(headers, name.toLowerCase()) !== undefined) throw alreadySent(target)
+      return { ...req, headers: { ...headers, [name]: value } }
+    }
+    case 'query': {
+      const [beforeHash = ''] = req.url.split('#')
+      const at = beforeHash.indexOf('?')
+      const sent = new URLSearchParams(at === -1 ? '' : beforeHash.slice(at + 1))
+      if (sent.has(name)) throw alreadySent(target)
+      return { ...req, url: withQueryParams(req.url, new URLSearchParams([[name, value]])) }
+    }
+    case 'body_field':
+      return injectBodyField(req, target, value)
+    default:
+      return assertNever(target, 'BoundFieldTarget')
+  }
+}
+
+function injectBodyField<R extends BindableRequest>(
+  req: R,
+  target: BoundFieldTarget,
+  value: string,
+): R {
+  const { name } = target
+  const { json, multipartParts, body } = req
+  if (multipartParts !== undefined) {
+    if (multipartParts.some(p => p.name === name)) throw alreadySent(target)
+    return { ...req, multipartParts: [...multipartParts, { name, value }] }
+  }
+  if (json !== undefined && json !== null && typeof json === 'object' && !Array.isArray(json)) {
+    if (Object.hasOwn(json, name)) throw alreadySent(target)
+    // `fromEntries` defines own keys, so a field named `__proto__` stays data.
+    return { ...req, json: Object.fromEntries([...Object.entries(json), [name, value]]) }
+  }
+  if (body !== undefined && hasMediaType(req.headers, 'application/x-www-form-urlencoded')) {
+    if (formFieldNames(body).has(name)) throw alreadySent(target)
+    return { ...req, body: appendFormField(body, name, value) }
+  }
+  if (body !== undefined && hasMediaType(req.headers, 'application/json')) {
+    const bound = appendJsonMember(body, name, value)
+    if (bound !== null) return { ...req, body: bound }
+    throw new RequestCarrierError(
+      `the JSON body is no object without its own "${name}", so the field cannot be added`,
+    )
+  }
+  throw new RequestCarrierError(
+    'a body_field needs a JSON object, url-encoded or multipart body (an otherwise empty form: form: {})',
+  )
+}

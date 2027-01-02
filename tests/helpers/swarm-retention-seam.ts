@@ -1,10 +1,11 @@
 /**
- * Real seam pieces of the swarm retention tests, faked only at the outer edges (a `127.0.0.1` target, the run store and
- * the container exec boundary): `loopbackKernel` is the production kernel port over a target whose requests park until
- * released, `whiteBoxBridge` the production runtime bridge over a repository.
+ * Real seam pieces of the swarm retention tests over the real run store, faked only at the outer edges (a `127.0.0.1`
+ * target and the container exec boundary): `loopbackKernel` is the production kernel port over a target whose requests
+ * park until released, `whiteBoxBridge` the production runtime bridge over a repository.
  */
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { after, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import {
   createSeamKernelPort,
@@ -16,15 +17,16 @@ import {
 } from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { withWorkerIdentity } from '../../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
-import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { NO_FRONTIER_STORE } from './seam-test-factory.ts'
+import { bindSwarmLeadPersistence } from '../../src/server/engine/live-adapters.ts'
+import { realRunStore } from './real-run-store.ts'
+import { realScanSeam } from './real-scan-seam.ts'
 
-/** A run store every write of which fails (a full or closed disk). */
-const deadStore = (): never => {
-  throw new Error('ENOSPC: run store unavailable')
-}
-
+/** `dead`: the database refuses every write of the run (a full or read-only disk). */
 export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
+  const runId = 'swarm-retention'
+  const { store } = realRunStore(after, { runs: [runId] })
+  const storedRun = store.run(runId)
+  if (o.store === 'dead') store.client.exec('PRAGMA query_only = ON')
   const bumps: string[] = []
   const requests: string[] = []
   // `/api/slow*` never answers: only its round's abort ends it.
@@ -37,18 +39,15 @@ export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
   const run = new AbortController()
   const kernel: SeamKernelPort = createSeamKernelPort(
     {
-      runId: 'swarm-retention',
+      runId,
       seam: {
         hostRuntime: liveHostRuntime,
         browser: null,
         deadlineMs: Date.now() + 60_000,
         signal: run.signal,
-        storage: {
-          event: o.store === 'dead' ? deadStore : () => {},
-          run: (id: string) => ({ id, approvedPersonaIds: [] }),
-        },
+        storage: store,
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        ...(o.store === 'dead' ? { swarmRuntime: { persistSwarmLead: deadStore } } : {}),
+        swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, storedRun, []) },
       },
       counters: new Map(),
       bump: (name: string) => void bumps.push(name),
@@ -92,37 +91,25 @@ export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
 }
 
 /** The production bridge over `repoDir`; `onEvent` observes each durable run event as it is written. */
-export function whiteBoxBridge(o: {
-  readonly repoDir: string
-  readonly transcriptDir: string
-  readonly runScratchDir: string
-  readonly onEvent: (kind: string) => void
-}): SeamRuntimeBridge {
-  const session = {
-    shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false }),
-  }
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    frontierStore: NO_FRONTIER_STORE,
-    storage: {
-      event: (_runId: string, kind: string) => o.onEvent(kind),
-      run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
+export function whiteBoxBridge(
+  t: Pick<TestContext, 'after'>,
+  o: {
+    readonly repoDir: string
+    readonly onEvent: (kind: string) => void
+  },
+): SeamRuntimeBridge {
+  const scan = realScanSeam(t, {
+    ...{ origins: ['http://app.test:8080'], budgetUsd: 5 },
+    containers: {
+      openSession: async () => ({
+        close: async () => {},
+        shellExec: async () => ({
+          ...{ exitCode: 0, signal: null, timedOut: false, durationMs: 1, truncated: false },
+          ...{ stdout: '', stderr: '', totalBytes: 0 },
+        }),
+      }),
     },
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex', headers: {}, bodyText: '{}' }),
-    v9RepoDir: o.repoDir,
-    allowedOrigins: ['http://app.test:8080'],
-    principals: [],
-    swarmRuntime: {
-      factLog: new HostFactLog(),
-      personas: new Map(),
-      runScratchDir: o.runScratchDir,
-      workerShellPool: { acquire: async () => ({ session, release: async () => {} }) },
-    },
-    transcript: { directory: o.transcriptDir, sessionId: 'session-1' },
-  }
-  return buildCodingSwarmRuntimeFromSeam(
-    seam as unknown as Parameters<typeof buildCodingSwarmRuntimeFromSeam>[0],
-    { id: 'run-retention' },
-  )
+  })
+  t.after(scan.stored.store.session.onRunEvent(scan.run.id, ({ kind }) => o.onEvent(kind)))
+  return buildCodingSwarmRuntimeFromSeam({ ...scan.seam, v9RepoDir: o.repoDir }, scan.run)
 }

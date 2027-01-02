@@ -420,15 +420,6 @@ function callOf(v: unknown): { readonly identity: string; readonly id: string } 
   return { identity: sortedKeyJsonText([v.method, params]), id: rpcIdKey(v) }
 }
 
-/**
- * The `params` member of every call of one decoded JSON-RPC body (single or batch), in wire order: the call arguments
- * alone, never the correlation `id` (an absent `params` reads `undefined`; a non-record member contributes nothing).
- */
-export function jsonRpcCallParams(json: unknown): readonly unknown[] {
-  const calls = Array.isArray(json) ? json : [json]
-  return calls.flatMap(c => (isRecord(c) ? [c.params] : []))
-}
-
 /** The calls one raw request body carries. */
 export function readJsonRpcCalls(rawRequest: string): JsonRpcCallReading {
   const doc = exactJson(rawRequest)
@@ -458,62 +449,6 @@ function replyIs(r: unknown, shape: 'served' | 'refused'): string | null {
       ? hasOwn.call(r, 'result') && r.result !== null && r.result !== undefined
       : classifyTypedDenialEnvelope('jsonrpc', r).kind === 'clean_denial'
   return ok ? rpcIdKey(r) : null
-}
-
-/** Every reply item of a batch has `shape`, the reply ids the call ids one to one (no partial, extra or foreign reply). */
-function batchReplyAll(
-  batch: Extract<JsonRpcCallReading, { readonly kind: 'batch' }>,
-  rawResponse: string,
-  shape: 'served' | 'refused',
-): boolean {
-  const doc = exactJson(rawResponse)
-  if (doc === null || !Array.isArray(doc.value) || doc.value.length !== batch.ids.length)
-    return false
-  const want = new Set(batch.ids)
-  const seen = new Set<string>()
-  for (const r of doc.value) {
-    const id = replyIs(r, shape)
-    if (id === null || !want.has(id) || seen.has(id)) return false
-    seen.add(id)
-  }
-  return seen.size === want.size
-}
-
-/**
- * Whether a batch reply serves EVERY call of `batch`: one reply per call, each exactly `{ jsonrpc: "2.0", id, result }`
- * with a non-null `result` and no `error` member. A mixed reply (any error item), a partial or extra reply, a foreign
- * or repeated id, or a null result is never served.
- */
-export function jsonRpcBatchAllServed(
-  batch: Extract<JsonRpcCallReading, { readonly kind: 'batch' }>,
-  rawResponse: string,
-): boolean {
-  return batchReplyAll(batch, rawResponse, 'served')
-}
-
-/**
- * Whether a `2xx` reply refuses EVERY call of `reading` with a clean typed denial (`classifyTypedDenialEnvelope`: every
- * error a structured denial code, never a bare implementation-defined server code): a single call's reply exactly
- * `{ jsonrpc: "2.0", id?, error }`, or one such refusal per batch call (ids one to one).
- */
-export function jsonRpcAllAuthRefused(reading: JsonRpcCallReading, rawResponse: string): boolean {
-  switch (reading.kind) {
-    case 'call': {
-      const doc = exactJson(rawResponse)
-      return (
-        doc !== null &&
-        isRecord(doc.value) &&
-        replyIs({ id: null, ...doc.value }, 'refused') !== null
-      )
-    }
-    case 'batch':
-      return batchReplyAll(reading, rawResponse, 'refused')
-    case 'none':
-    case 'unreadable':
-      return false
-    default:
-      return assertNeverReading(reading)
-  }
 }
 
 /** One call of an exactly correlated JSON-RPC batch: its identity and its one paired reply. */
@@ -592,8 +527,4 @@ export function jsonRpcRequestWithoutErroredCalls(
   if (!batch.calls.some(c => c.reply.kind === 'errored')) return null
   const kept = calls.filter((_, i) => batch.calls[i]!.reply.kind === 'served')
   return { kind: 'body', requestBody: JSON.stringify(kept) }
-}
-
-function assertNeverReading(r: never): never {
-  throw new TypeError(`unknown JSON-RPC call reading ${JSON.stringify(r)}`)
 }

@@ -14,6 +14,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   thinWireEffectOf,
+  type LiveEffectOn,
   type LiveEffectWitness,
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -223,7 +224,7 @@ describe('clean twins keep their vetoes', () => {
   })
 
   test('the same CRUD write under a state-plane defect claim is reviewed from source', () => {
-    assert.equal(crudWrite('protocol_state', WIRE_ONLY).kind, 'source_only')
+    assert.equal(crudWrite('serial_twin_race', WIRE_ONLY).kind, 'source_only')
   })
 
   test('tenancy_canary: own mint and a no-op POST are refused', () => {
@@ -239,7 +240,7 @@ describe('clean twins keep their vetoes', () => {
     assert.equal(settle('tenancy_canary', { method: 'POST' }, WIRE_ONLY), 'source_only')
   })
 
-  for (const oracle of ['temporal_revocation', 'mixed_op_race', 'protocol_state'])
+  for (const oracle of ['temporal_revocation', 'mixed_op_race', 'serial_twin_race'])
     test(`${oracle}: a state-plane non-authz POST is refused on a no-op`, () => {
       assert.equal(settle(oracle, { method: 'POST' }, SENSOR_SAW_NOOP), 'db_sensor_confirmed_noop')
       assert.equal(settle(oracle, { method: 'POST' }, WIRE_ONLY), 'source_only')
@@ -253,13 +254,14 @@ describe('the declared effect plane', () => {
     assert.ok(sinks.every(routeSettlesNonAuthz))
   })
 
-  test('exactly the four cross-site browser routes claim cross_site_boundary', () => {
+  test('exactly the cross-site routes claim cross_site_boundary', () => {
     const crossSite = describeOracles().filter(r => r.spec.effectPlane === 'cross_site_boundary')
     assert.deepEqual(crossSite.map(r => r.canonical).sort(), [
       'browser_clickjacking',
       'browser_csrf',
       'browser_cswsh',
       'browser_sso',
+      'csrf_bypass',
     ])
   })
 
@@ -282,11 +284,21 @@ describe('the declared effect plane', () => {
 })
 
 test('CE-7: a bare answer is no live effect, at compile time', () => {
-  const read = { kind: 'disclosure', probeExchangeId: 'p', leafCount: 1 } as const
+  const carrier = { kind: 'decoded_leaves', leafCount: 1 } as const
+  const read = { kind: 'disclosure', probeExchangeId: 'p', carrier } as const
   const live: LiveEffectWitness = { ...read, bearing: { kind: 'principal', mint: 'none' } }
   // @ts-expect-error a defect claim's answer never carries a Tier 2 review
   const answer: LiveEffectWitness = { ...read, bearing: { kind: 'answer' } }
   // @ts-expect-error nor does a read of the actor's own mint
   const own: LiveEffectWitness = { ...read, bearing: { kind: 'principal', mint: 'own' } }
   assert.equal(new Set([live, answer, own]).size, 3)
+
+  const access: LiveEffectOn<'access_control', 'state'> = live
+  // @ts-expect-error a defect claim has no live effect, whatever its probe obtained
+  const defect: LiveEffectOn<'not_access_control', 'state'> = live
+  // @ts-expect-error nor has a cross-site claim, an access-control one (`browser_sso`) included
+  const crossSite: LiveEffectOn<'access_control', 'cross_site_boundary'> = live
+  // @ts-expect-error nor a claim on a sink
+  const sink: LiveEffectOn<'access_control', 'sink_boundary'> = live
+  assert.deepEqual([access, defect, crossSite, sink], [live, live, live, live])
 })

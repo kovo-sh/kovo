@@ -1,13 +1,22 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { lstatSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { connect as connectTcp, createServer as createTcpServer } from 'node:net'
-import type { AddressInfo, Server as TcpServer, Socket } from 'node:net'
+import type { Server as TcpServer, Socket } from 'node:net'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { bindWithLoopbackRetry } from '../../boundary/transport/loopback-bind-fault.ts'
 import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
+import {
+  forwarderCensus,
+  trackForwarderSocket,
+  trackForwarderSockets,
+} from '../sandbox/container-supervisor-forwarders.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
+import { err, isOk, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { LoopbackBind } from '../../core/ports/universe-dial.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
@@ -130,8 +139,9 @@ export async function waitForLabProxySocket(
  */
 export function createLoopbackSocketForwarder(
   socketPath: string,
-): Promise<{ server: TcpServer; port: number }> {
-  return bindLoopbackForwarder(socketPath, { kind: 'live' }, '127.0.0.1')
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
+  return bindLoopbackForwarder({ kind: 'live', socketPath }, '127.0.0.1', signal)
 }
 
 /**
@@ -155,10 +165,19 @@ export function createForkLoopbackForwarder(
   proxyDir: string,
   forkId: string,
   bind: LoopbackBind,
-): Promise<{ server: TcpServer; port: number }> {
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
   labForkTargetFile(forkId)
-  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), { kind: 'fork', forkId }, bind)
+  const route = { kind: 'fork', socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE), forkId } as const
+  return bindLoopbackForwarder(route, bind, signal)
 }
+
+/** Loopback forwarder to one copy of an installed lab: to the relay its gate named, and nowhere else. */
+export const createLabCopyForwarder = (
+  { host, port }: { readonly host: string; readonly port: number },
+  signal: AbortSignal,
+): Promise<BoundForwarder> =>
+  bindLoopbackForwarder({ kind: 'lab_copy', host, port }, '127.0.0.1', signal)
 
 /** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
 export function writeLabForkTarget(dir: string, forkId: string, host: string, port: number): void {
@@ -191,30 +210,91 @@ function relayHalfOpen(a: Socket, b: Socket): void {
   b.pipe(a)
 }
 
-type LoopbackRoute = { readonly kind: 'live' } | { readonly kind: 'fork'; readonly forkId: string }
+/** Where a forwarder's connections go. */
+type LoopbackRoute =
+  | { readonly kind: 'live'; readonly socketPath: string }
+  | { readonly kind: 'fork'; readonly socketPath: string; readonly forkId: string }
+  | { readonly kind: 'lab_copy'; readonly host: string; readonly port: number }
 
-function bindLoopbackForwarder(
-  socketPath: string,
+/** One connection of `route`, with what the other end must read first already queued. */
+function connectRoute(route: LoopbackRoute): Socket {
+  switch (route.kind) {
+    case 'live':
+      return connectTcp({ path: route.socketPath, allowHalfOpen: true })
+    case 'fork': {
+      const upstream = connectTcp({ path: route.socketPath, allowHalfOpen: true })
+      upstream.write(`FORK ${route.forkId}\n`)
+      return upstream
+    }
+    case 'lab_copy':
+      return connectTcp({ host: route.host, port: route.port, allowHalfOpen: true })
+    default:
+      return assertNever(route)
+  }
+}
+
+/** A listening forwarder; its owner ends it, and every socket it holds, with `closeForwarderBounded`. */
+interface BoundForwarder {
+  readonly server: TcpServer
+  readonly port: number
+}
+
+/**
+ * Bind one forwarder on a free port of `bind`. A bind refused as `EADDRINUSE` is tried again after a jittered backoff;
+ * the last refusal rejects with its raw fields and the host's TCP sockets by state. `signal` ends the bind and its
+ * waits, never a forwarder already handed over. Whatever rejects leaves no listener behind.
+ */
+async function bindLoopbackForwarder(
   route: LoopbackRoute,
   bind: LoopbackBind,
-): Promise<{ server: TcpServer; port: number }> {
-  return new Promise((resolvePromise, reject) => {
-    const server = createTcpServer({ allowHalfOpen: true }, clientSocket => {
-      const upstream = connectTcp({ path: socketPath, allowHalfOpen: true })
-      if (route.kind === 'fork') upstream.write(`FORK ${route.forkId}\n`)
-      relayHalfOpen(clientSocket, upstream)
-    })
-    server.once('error', reject)
-    server.listen(0, bind, () => {
-      const addr = server.address() as AddressInfo | null
-      if (!addr || typeof addr.port !== 'number') {
-        server.close()
-        reject(new Error('Failed to allocate loopback ephemeral port for lab target.'))
-        return
-      }
-      resolvePromise({ server, port: addr.port })
-    })
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
+  return bindWithLoopbackRetry(() => listenForwarder(route, bind, signal), {
+    tag: 'lab',
+    subject: 'lab loopback forwarder',
+    transient: ['EADDRINUSE'],
+    signal,
+    held: () => {
+      const { listeners, sockets } = forwarderCensus()
+      return [`tracked_listeners=${listeners}`, `tracked_sockets=${sockets}`]
+    },
   })
+}
+
+async function listenForwarder(
+  route: LoopbackRoute,
+  bind: LoopbackBind,
+  signal: AbortSignal,
+): Promise<BoundForwarder> {
+  signal.throwIfAborted()
+  const server = createTcpServer({ allowHalfOpen: true }, clientSocket => {
+    const upstream = connectRoute(route)
+    trackForwarderSocket(server, upstream)
+    relayHalfOpen(clientSocket, upstream)
+  })
+  trackForwarderSockets(server)
+  let state: 'binding' | 'bound' | 'abandoned' = 'binding'
+  // A failed bind rejects below; a listener that is up reports its accept errors here and keeps serving.
+  server.on('error', error => {
+    if (state === 'bound') console.warn(`[lab] loopback forwarder: ${error.message}`)
+  })
+  // An abort can land between `listen` and its bind: a listener that comes up after it is closed at once.
+  server.on('listening', () => {
+    if (state === 'abandoned') server.close()
+  })
+  try {
+    server.listen(0, bind)
+    await once(server, 'listening', { signal })
+    const address = server.address()
+    if (address === null || typeof address === 'string')
+      throw new Error('Failed to allocate loopback ephemeral port for lab target.')
+    state = 'bound'
+    return { server, port: address.port }
+  } catch (error) {
+    state = 'abandoned'
+    server.close()
+    throw error
+  }
 }
 
 // ===========================================================================
@@ -255,9 +335,8 @@ export async function waitForContainerPort(
   const probeJs = `const net=require('net');const s=net.connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1000);`
   const probe = readinessProbeOf(options.kind ?? null, port)
   // One executor for the whole wait: a resolved admin binary is cached on it, a failed resolution retried.
-  const exec: DbPlantExecutor = {
+  const exec: Pick<DbPlantExecutor, 'run'> = {
     run: (argv, signal) => docker([...argv], signal),
-    readSession: { kind: 'startup_one_shot' },
   }
   const probeArgv = async (signal: AbortSignal): Promise<readonly string[]> => {
     switch (probe.kind) {
@@ -303,22 +382,56 @@ export function validateLabRunId(runId: string): string {
 
 /**
  * Remove a lab scratch directory only if it is a real directory named with one of our known
- * prefixes. Refuses symlinks and unexpected names so a corrupted/stale record can never delete an
- * arbitrary path.
+ * prefixes. `refused`: a symlink, a non-directory or an unexpected name, so a corrupted/stale record can never delete
+ * an arbitrary path. `failed`: the directory, or part of it, may still be there.
  */
 export function safeRemoveLabTempDir(
   dirPath: string | undefined,
   expectedPrefixes: readonly string[] = [LAB_PATHS.repoPrefix, LAB_PATHS.proxyPrefix],
-): boolean {
-  if (!dirPath || !isAbsolute(dirPath)) return false
+): Result<'removed' | 'absent', 'refused' | 'failed'> {
+  if (!dirPath) return ok('absent')
   const name = basename(dirPath)
-  if (!expectedPrefixes.some(prefix => name.startsWith(prefix))) return false
+  if (!isAbsolute(dirPath) || !expectedPrefixes.some(prefix => name.startsWith(prefix)))
+    return err('refused')
   try {
-    const st = lstatSync(dirPath)
-    if (st.isSymbolicLink() || !st.isDirectory()) return false
+    const st = lstatSync(dirPath, { throwIfNoEntry: false })
+    if (st === undefined) return ok('absent')
+    if (!st.isDirectory()) return err('refused')
     rmSync(dirPath, { recursive: true, force: true })
-    return true
-  } catch {
-    return false
+    return ok('removed')
+  } catch (error) {
+    console.warn(`[lab] scratch folder ${dirPath} not removed: ${String(error)}`)
+    return err('failed')
   }
+}
+
+/**
+ * {@link safeRemoveLabTempDir} over a run's scratch folders. `left` must stay named in the run's record; a refused path
+ * is no folder of ours, so no later pass could remove it either: it is reported and not kept.
+ */
+export function removeLabTempDirs(dirPaths: readonly (string | undefined)[]): {
+  removed: number
+  left: string[]
+} {
+  const left: string[] = []
+  let removed = 0
+  for (const dirPath of new Set(dirPaths)) {
+    if (!dirPath) continue
+    const removal = safeRemoveLabTempDir(dirPath)
+    if (isOk(removal)) {
+      if (removal.value === 'removed') removed += 1
+      continue
+    }
+    switch (removal.error) {
+      case 'failed':
+        left.push(dirPath)
+        break
+      case 'refused':
+        console.warn(`[lab] ${dirPath} is not a lab scratch folder; not removed`)
+        break
+      default:
+        assertNever(removal.error)
+    }
+  }
+  return { removed, left }
 }

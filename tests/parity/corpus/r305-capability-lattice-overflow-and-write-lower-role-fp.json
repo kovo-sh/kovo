@@ -5,7 +5,7 @@
   "description": "C68-W1-K1 R3-05 pin. A host-verified whitebox guard names owner on the item PATCH route and a member performs a marker-readback PATCH. Sixty-five additional tenant-a principals carry observed denials, so the pre-probe K3 capability lattice exceeds its registered principal ceiling: the oracle must hard-reject the typed unobserved lattice (capability_lattice_unobserved) instead of reading an empty lattice that would silence the required-role-holder veto. A second member's PATCH of the same item was also served 2xx (control exchange): with the overflow principals removed the write probe must still reject (public_operation_veto), because the control actor is not proven at or above the required role.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/scoped-capability-lattice.ts"
     ],

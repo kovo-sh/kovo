@@ -5,7 +5,8 @@
   "description": "R3-05 independent review bypass pin (FIX-TENANCY-SIBLING-SLOT-READ). Same earlier-round victim write and prober same-operation read, but the wire JSON response repeats the `id` key (`{\"id\":1,\"id\":9093001,\"parentId\":7}`), hiding the short victim id `1` behind last-key-wins `JSON.parse`. Lossless wire-JSON parsing (`parseWireJsonText`) rejects duplicate keys fail-closed, so the hop stays a redeemer. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

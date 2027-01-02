@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-bh76-after-readback-request-echo",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "protocol_state/authority_twin_mass_assign_after_readback_echo"
 }

@@ -21,8 +21,7 @@ import { semanticHttpStatus } from '../../protocol/investigator-status.ts'
 import type { DecodedRequest, DecodedResponse, ProtocolResponseInput } from '../../protocol/operation-ir.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { SessionLivenessEvidence } from './session-liveness-refusal.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { immediateRefreshTargetOf } from '../../core/http/html-refresh.ts'
 
 /** Response evidence from the same protected route before expiry and without a session. */
 interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
@@ -47,7 +46,7 @@ export type SessionLivenessState =
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
     }
   | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' | 'privilege_drift' }
-type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
+export type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
 
 export interface LivenessProbeResult {
   /** Final HTTP status (`undefined` when the transport exposed none). */
@@ -119,7 +118,7 @@ export type SessionExpiryReason =
   | 'protocol_unauthenticated'
   | 'spa_login_shell'
   | 'rpc_login_redirect'
-  /** The persona's jar generation was killed by a wire-attested session end (`SessionEndTripwire`). */
+  /** The persona's login lost its cookie to a wire-attested session end (`login-machine.ts`). */
   | 'session_end_wire'
 
 type InconclusiveReason = Extract<SessionLivenessState, { status: 'inconclusive' }>['reason']
@@ -154,8 +153,9 @@ type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | Unattribute
 }
 
 /**
- * A `3xx` away from the requested route whose target is no known login page: an ordinary app redirect or the bounce of a
- * dead session, which only the same request sent signed out can tell apart (`PersonaLivenessGate.probe`).
+ * A `3xx`, or a `2xx` with an immediate refresh, away from the requested route whose target is no known login page: an
+ * ordinary app redirect or the bounce of a dead session, which only the same request sent signed out can tell apart
+ * (`PersonaLivenessGate.probe`).
  */
 interface UnattributedRedirect {
   status: 'unattributed_redirect'
@@ -343,8 +343,16 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
     return { status: 'dead', reason: 'login_redirect', redirectTarget: landed.href }
   }
 
+  // A `2xx` that orders an immediate refresh navigates like a `3xx`: its target is judged as a `Location` is.
+  const refresh = status !== undefined && status >= 200 && status < 300 && onRequestedRoute
+    ? httpUrl(immediateRefreshTargetOf(headers, body), requested?.href ?? base) : null
+  const refreshedTo = refresh && refresh.href !== requested?.href ? refresh : null
+
   if (status === undefined || (status >= 200 && status < 300)) {
     if (!requested || !isLogin(requested)) {
+      if (refreshedTo && isLogin(refreshedTo)) {
+        return { status: 'dead', reason: 'login_redirect', redirectTarget: refreshedTo.href }
+      }
       if (onRequestedRoute && matchesAnonymousShell(input, body)) {
         return { status: 'dead', reason: 'spa_login_shell' }
       }
@@ -372,6 +380,7 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   if (status !== undefined && REDIRECT_STATUSES.has(status) && location && moved && landed) {
     return { status: 'unattributed_redirect', redirectTarget: landed.href }
   }
+  if (refreshedTo) return { status: 'unattributed_redirect', redirectTarget: refreshedTo.href }
   if (status !== undefined && status >= 500) return { status: 'inconclusive', reason: 'server_error' }
   if (status === undefined || status < 200 || status >= 300) return { status: 'inconclusive', reason: 'unexpected_status' }
   if ((input.verificationPath !== undefined && !onRequestedRoute) ||
@@ -437,28 +446,6 @@ export async function verifySessionLiveness(
   return classifyLivenessProbe(probe, signature)
 }
 
-export type SessionLivenessFailureCode = 'SESSION_DEAD' | 'SESSION_INCONCLUSIVE'
-
-/** Typed refusal: a refresh whose liveness probe was not `alive` never reports `refreshed`. */
-export class SessionLivenessError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'SessionLivenessError')
-  }
-
-  readonly verdict: FailedLiveness
-  readonly code: SessionLivenessFailureCode
-  /** Secret-free settle evidence (status + landing origin/path); `null` when the refusal had no bound probe. */
-  readonly evidence: SessionLivenessEvidence | null
-  constructor(verdict: FailedLiveness, evidence: SessionLivenessEvidence | null = null) {
-    const dropped = evidence?.droppedSecureCookie ? ` ${evidence.droppedSecureCookie}` : ''
-    super(`Browser session refresh refused: liveness probe ${verdict.status} (${verdict.reason}).${dropped}`)
-    this.name = 'SessionLivenessError'
-    this.verdict = verdict
-    this.evidence = evidence
-    this.code = verdict.status === 'dead' ? 'SESSION_DEAD' : 'SESSION_INCONCLUSIVE'
-  }
-}
-
 /** Validate a refresh verify path (relative, `/`-rooted) and bound its length. */
 export function normalizeVerifyPath(raw?: string): string {
   const trimmed = (raw ?? '/').trim()
@@ -486,15 +473,18 @@ export {
 } from './session-wire-truth.ts'
 export type { StorageTokenCandidate, StorageTokenKind, WireTruthCredential } from './session-wire-truth.ts'
 
+type ReauthSkipReason = 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'throttled' | 'circuit_open' | 'logged_out'
+
 /**
  * Typed result of one re-auth attempt; callers branch on `kind`, never on a swallowed boolean. Only `refreshed` replaced
- * the credential; `already_fresh`: the rejected request rode an older one; `unchanged`: re-read, same dead bytes.
+ * the credential; `already_fresh`: the rejected request rode an older one; `unchanged`: re-read, same dead bytes;
+ * `throttled`: the app lets nobody sign in just now, which says nothing about the account.
  */
 export type ReauthOutcome =
   | { readonly kind: 'refreshed' }
   | { readonly kind: 'already_fresh' }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'skipped'; readonly reason: 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'circuit_open' | 'logged_out' }
+  | { readonly kind: 'skipped'; readonly reason: ReauthSkipReason }
   | { readonly kind: 'failed'; readonly reason: 'refresh_failed' | 'handler_threw' | 'kill_switch_tripped'; readonly errorClass?: string }
 
 /** Map a session-pool refresh outcome onto the typed {@link ReauthOutcome} (`unknown` entry = no refresh handler). */

@@ -16,8 +16,11 @@
  *     landed while it was queued, so the orphan-repair sweep never repairs a superseded branch.
  * Same-SHA dedup reuses the retire rule: enqueueing a commit another branch already queued (`<x>-r2` re-dispatched
  * at the same head) retires that queued / failed ticket (`superseded by <new>`, SAME_SHA_SUPERSEDED) and inherits
- * its attestations, and is refused while that ticket is in flight or landed, so one commit never runs two gates.
+ * its attestations, and is refused while that ticket is in flight or landed, so one commit never runs two gates. A
+ * ticket whose landing was reverted is never retired by its own commit: that commit can only "land" as a no-op, so the
+ * enqueue is refused and the ticket that drives the repair stays open.
  */
+import { revertedHeadAdvice, revertedLandingOf } from './merge-train-head-refusal.mts'
 import { entryPriority, TICKET_PRIORITIES, type TicketPriority } from './merge-train-priority.mts'
 import { DISPATCH_STREAM_RE, streamKeyOf } from './merge-train-stream-key.mts'
 
@@ -231,6 +234,7 @@ export function retireSettledSlices(q: SliceQueue, ticket: SliceTicket, at: stri
 /** The ticket fields same-SHA dedup reads (merge-train-queue entries). */
 export interface ShaTicket extends SliceTicket {
   sha?: string
+  landedSha?: string | null
   preflightVerified?: boolean
   opusReviewSha?: string | null
   lease?: unknown
@@ -255,7 +259,8 @@ export interface ShaSuccessorFields {
 /**
  * Same-SHA dedup verdict for enqueueing `sha` under `branch` (`cur`: that branch's own ticket):
  *   - `refused`: another branch's ticket at `sha` is in flight (its gate is running) or landed (already on main);
- *     `ticket` is the enqueue result's refusal (`enqueued: false`, `refused: same_sha_<state> <branch>`);
+ *     `ticket` is the enqueue result's refusal (`enqueued: false`, `refused: same_sha_<state> <branch>`); or another
+ *     branch's landing of `sha` was reverted (`sameSha: null`: a refusal of the work, no other ticket carries it);
  *   - `admit`: `losers` (other branches' queued / failed tickets at `sha`) retire in favour of `branch`
  *     (`supersedeSameSha`) and `facts` carries their attestations over; none when `cur` is already at `sha`
  *     (the same-head path) or no other ticket carries it.
@@ -273,8 +278,8 @@ export type SameShaVerdict =
       readonly ticket: {
         readonly enqueued: false
         readonly refused: string
-        /** The other branch's ticket that already carries this SHA (merge-train-enqueue-refusal.mts reads it). */
-        readonly sameSha: SameShaHolder
+        /** The other branch's ticket that already carries this SHA (merge-train-enqueue-refusal.mts reads it), if any. */
+        readonly sameSha: SameShaHolder | null
       }
     }
   | {
@@ -322,6 +327,18 @@ export function sameShaVerdict(
           sameSha: { state, holder: hit.branch },
         },
       }
+  }
+  for (const e of others) {
+    const landed = revertedLandingOf(e)
+    if (landed === null) continue
+    const refused = revertedHeadAdvice(e.branch, landed)
+    return {
+      kind: 'refused',
+      line:
+        `SAME_SHA_REFUSED old=${e.branch} new=${branch} sha=${sha.slice(0, 12)} state=${e.state} ` +
+        `reason="${refused}"`,
+      ticket: { enqueued: false, refused, sameSha: null },
+    }
   }
   const losers = others.filter(e => RETIRABLE.has(e.state))
   if (!losers.length) return admit([], NO_FACTS)

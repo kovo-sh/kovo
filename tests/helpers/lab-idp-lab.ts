@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
+import { parseHTML } from 'linkedom'
 import type { LabVendorRoutes } from '../../src/domain.ts'
 import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
 import {
@@ -194,7 +195,10 @@ export async function startIdpLab(t: TestContext, signIn: unknown, origins: stri
   const settings = labExtConfigSchema.parse(
     JSON.parse(environment.KOVO_LAB_EXT.replaceAll('$$', '$')),
   )
-  const config: LabIdpConfig = settings.signIn ?? assert.fail('the lab file turns sign-in on')
+  const all: LabIdpConfig = settings.signIn ?? assert.fail('the lab file turns sign-in on')
+  // Auth0's tenant has several clients, so it stands apart from the providers with one.
+  const config = { ...all, providers: all.providers.filter(p => p.kind !== 'auth0') }
+  const auth0 = all.providers.find(p => p.kind === 'auth0') ?? null
   const faked: HostRow[] = labIdpCli.signInRoutes(file)
   const issuers: HostRow[] = labIdpCli.labIssuerHosts(file)
   const vendorRoutes = [...faked, ...issuers]
@@ -234,6 +238,7 @@ export async function startIdpLab(t: TestContext, signIn: unknown, origins: stri
     ports: service.ports,
     plan,
     config,
+    auth0,
     routes,
     edge,
     ask: (href: string, init?: Parameters<typeof askThroughGate>[2]) =>
@@ -264,8 +269,29 @@ export async function signInAt(
   assert.notEqual(request, '', `expected the sign-in page, got ${page.href}`)
   return postForm(lab, page.href, {
     account: account.email,
-    proof: labIdpProof(account.password, request, account.email),
+    proof: labIdpProof(account.password, { origin: page.origin, request }, account.email),
   })
+}
+
+/** The one form of a page that posts itself: where it goes and what it holds. Nothing else is on the page beside its script. */
+export function selfPostedForm({ status, body }: { status: number; body: string }) {
+  assert.equal(status, 200, body)
+  const { document } = parseHTML(body)
+  const [form, ...others] = document.querySelectorAll('form')
+  assert.ok(form !== undefined && others.length === 0, 'one form')
+  assert.equal(form.getAttribute('method'), 'post')
+  const inputs = [...form.querySelectorAll('input')]
+  const tags = [...document.querySelectorAll('*')].map(({ localName }) => localName)
+  const expected = ['title', 'form', ...inputs.map(() => 'input'), 'script']
+  assert.deepEqual(
+    tags.filter(tag => !['html', 'head', 'body'].includes(tag)),
+    expected,
+  )
+  const fields = inputs.map(input => {
+    assert.deepEqual([...input.getAttributeNames()], ['type', 'name', 'value'])
+    return [input.getAttribute('name') ?? '', input.getAttribute('value') ?? ''] as const
+  })
+  return { action: form.getAttribute('action'), fields: Object.fromEntries(fields) }
 }
 
 const segment = (token: string, i: number): Record<string, unknown> =>

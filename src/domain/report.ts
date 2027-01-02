@@ -3,7 +3,6 @@ import type { AccessPolicySnapshot } from '../access-policy.ts'
 import type { RunCoverageSummary } from '../shared/coverage-summary.ts'
 import type { CvssV31Components } from '../shared/cvss-v31.ts'
 import type { CapabilityTier } from './approval.ts'
-import type { PreparedObservation } from './project-inputs.ts'
 import type {
   CallerCompatibility,
   CodeLocation,
@@ -20,17 +19,8 @@ export interface Candidate {
   origin: string
   source: string
   thirdParty: boolean
-  includeSubdomains?: boolean
   sourceEvidenceId?: string
-  prepared?: PreparedObservation | null
-  dnsSource?: DnsSource | null
   accessPolicy?: AccessPolicySnapshot | null
-}
-
-export interface DnsSource {
-  zone: string
-  recordTypes: ('A' | 'AAAA' | 'CNAME')[]
-  externalAliases: string[]
 }
 
 export interface EvidenceSummary {
@@ -88,6 +78,22 @@ export interface SecondaryEndpointAnchor {
   readonly exchangeId: string
 }
 
+/**
+ * Text the repository committed about a boundary it does not defend, pinned to the scan's intake commit. Advisory for a
+ * human reader: it never changes a finding's status, severity, triage, counts, exit code or SARIF suppressions.
+ */
+export interface SecurityPolicyDisclaimer {
+  readonly path: string
+  readonly startLine: number
+  readonly endLine: number
+  readonly commitSha: string
+  readonly fileSha256: string
+  readonly spanSha256: string
+  readonly verbatimExcerpt: string
+  readonly disclaimedBoundaryQuote: string
+  readonly rationale: string
+}
+
 export interface Finding {
   id: string
   origin: string
@@ -123,6 +129,7 @@ export interface Finding {
   check?: Pick<CheckCoverage, 'id' | 'caseId' | 'expected' | 'observed'>
   /** Host-attested secondary endpoints (stored `browser_exec`: the planting write); primary attribution is unchanged. */
   secondaryEndpoints?: readonly SecondaryEndpointAnchor[]
+  readonly securityPolicyDisclaimer?: SecurityPolicyDisclaimer | null
 }
 
 export const publicResponseCheckIds = [
@@ -234,6 +241,8 @@ export interface ReportBody {
     chainStepsCompleted: number
     chainStepsUntested: number
     spentUsd: number
+    /** The share of `spentUsd` that judging the findings cost; absent on older reports. */
+    judgingUsd?: number
     spentTokens: number
   }
   coverage: {

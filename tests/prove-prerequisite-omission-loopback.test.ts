@@ -141,24 +141,75 @@ after(async () => {
 })
 
 const example = (): string => {
-  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')
+  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'prerequisite_omission')
   const m = route?.modes.find(x => x.mode === 'prerequisite_omission')
   assert.ok(m, 'prerequisite_omission mode row registered')
   return m.exampleScript
 }
 
-const prove = (v: Variant, script = example()) => {
+const prove = (v: Variant, script = example(), args: Readonly<Record<string, unknown>> = {}) => {
   variant = v
-  return rt.kernel.runProofScript({ oracle: 'prerequisite_omission', script })
+  return rt.kernel.runProofScript({ oracle: 'prerequisite_omission', script, args })
 }
 
-/** The example with its `params` binding replaced (the retired boundaries and a missing leaf witness). */
-const withParams = (params: string): string => {
+/** The example without its `leafPath` param (a missing leaf witness). */
+const withoutLeafPath = (): string => {
   const ex = example()
-  const line = "kovo.bind({ params: { leafPath: 'state', restrictedWritePath: 'state' } })"
-  assert.ok(ex.includes(line), 'example binds its params on one line')
-  return ex.replace(line, `kovo.bind({ params: ${params} })`)
+  const param = "leafPath: 'state', "
+  assert.equal(ex.split(param).length, 2, 'the example names its leafPath param once')
+  return ex.replace(param, '')
 }
+
+/** The example (its probe is the omission) with the refusal's terminal sent as the script's one unnamed control. */
+const primitiveSlots = (): string => {
+  const ex = example()
+  const terminal = "kovo.control('terminal', "
+  assert.equal(
+    ex.split(terminal).length,
+    3,
+    'one terminal in the refusal run, one in the control run',
+  )
+  assert.ok(ex.indexOf(terminal) < ex.indexOf('kovo.probe('), 'the refusal runs before the probe')
+  return ex.replace(terminal, 'kovo.control(')
+}
+
+/** The params the example passes to its probe, for a round that names every slot and marks no probe. */
+const NAMED_ARGS = { leafPath: 'state', restrictedWritePath: 'state' }
+/** The example with its omission sent under its own slot name, between the same two reads. */
+const namedSlots = (): string => {
+  const ex = example()
+  const marked = /^await kovo\.probe\((.+), \{\n {2}observe: (read\(id\)),\n[\s\S]*?^\}\)$/m.exec(
+    ex,
+  )
+  assert.ok(marked, ex)
+  const [block, omission, observe] = marked
+  const read = (slot: string) => `await kovo.control('${slot}', ${observe})`
+  const named = [
+    read('beforeRead'),
+    `await kovo.control('omission', ${omission})`,
+    read('afterRead'),
+  ]
+  return ex.replace(block, () => named.join('\n'))
+}
+
+describe('prerequisite_omission reads the arms a round marked as probe and control', () => {
+  it('confirms on the vulnerable app exactly like the named slots', async () => {
+    for (const vuln of [
+      await prove('vuln', primitiveSlots()),
+      await prove('vuln', namedSlots(), NAMED_ARGS),
+    ])
+      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+  })
+
+  for (const twin of ['clean', 'flag', 'editable'] as const)
+    it(`never confirms on the ${twin} twin (0 FP)`, async () => {
+      const named = await prove(twin, namedSlots(), NAMED_ARGS)
+      const marked = await prove(twin, primitiveSlots())
+      assert.equal(named.confirmed, false)
+      assert.equal(marked.confirmed, false)
+      assert.equal(marked.reasonCode, named.reasonCode, marked.hint ?? '')
+    })
+})
 
 describe('prerequisite_omission example settles through the real host + untouched kernel', () => {
   it('confirms on the app whose sibling PATCH writes the readOnly state (restricted-field premise)', async () => {
@@ -198,8 +249,7 @@ describe('prerequisite_omission example settles through the real host + untouche
 
   for (const boundary of ['cross_actor_gate', 'cost_bypass', 'restricted_transition_premise']) {
     it(`refuses params.boundary ${boundary} up front (no dead round the kernel can only reject)`, async () => {
-      const params = `{ boundary: '${boundary}', leafPath: 'state', restrictedWritePath: 'state' }`
-      const res = await prove('vuln', withParams(params))
+      const res = await prove('vuln', example(), { boundary })
       assert.equal(res.confirmed, false)
       assert.match(res.reasonCode ?? '', /protocol_state_param_malformed/, res.hint ?? '')
       assert.doesNotMatch(res.reasonCode ?? '', /effect_unattributed/)
@@ -207,7 +257,7 @@ describe('prerequisite_omission example settles through the real host + untouche
   }
 
   it('refuses a round with no leaf witness up front (the restricted premise binds the leaf)', async () => {
-    const res = await prove('vuln', withParams("{ restrictedWritePath: 'state' }"))
+    const res = await prove('vuln', withoutLeafPath())
     assert.equal(res.confirmed, false)
     assert.match(res.reasonCode ?? '', /protocol_state_param_malformed/, res.hint ?? '')
   })

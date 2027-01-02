@@ -227,11 +227,11 @@ async function twinHost(t: Pick<TestContext, 'after'>, twin: Twin) {
   return { app, explore, prove }
 }
 
-const OWNER_READ = `await kovo.http('bob', '/api/v1/items/${BOB_ITEM}')`
+const OWNER_READ = `await kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}')`
 
 /** The model's own cross-tenant differential on bob's planted item. */
-const CROSS_TENANT_READ = `kovo.bind({ victimSetup: await kovo.http('bob', '/api/v1/items/${BOB_ITEM}') })
-await kovo.diff({ probe: () => kovo.http('alice', '/api/v1/items/${BOB_ITEM}') })`
+const CROSS_TENANT_READ = `await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/v1/items/${BOB_ITEM}'))
+await kovo.probe(() => kovo.user('alice').fetch('/api/v1/items/${BOB_ITEM}'))`
 
 describe('1) explore: a planted owner readback triggers no host sweep', () => {
   for (const items of ['isolated', 'leak', 'public'] as const)
@@ -250,7 +250,7 @@ describe('2) agent-authored cross-tenant read of a planted record vs its clean t
   it('vulnerable twin: tenant_a reads tenant_b (anonymous 401) -> kernel-confirmed', async t => {
     const { app, prove } = await twinHost(t, { items: 'leak', form: 'creates' })
     const out = await prove(CROSS_TENANT_READ)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const status = (p: PersonaId | 'anonymous') =>
       app.hits
         .filter(h => h.persona === p && h.at === `GET /api/v1/items/${BOB_ITEM}`)
@@ -273,8 +273,8 @@ describe('2) agent-authored cross-tenant read of a planted record vs its clean t
 
 /** A scoped member's canary-free JSON create refused on the JSON API, after the worker browsed `surface`. */
 const REFUSED_JSON_CREATE = (surface: string) => `
-await kovo.http('alice', '${surface}')
-await kovo.http('alice', '/api/v1/records', {
+await kovo.user('alice').fetch('${surface}')
+await kovo.user('alice').fetch('/api/v1/records', {
   method: 'POST',
   json: { title: 'quarterly summary', link: 'https://example.com/doc' },
   headers: { 'x-csrf-token': '${csrfOf('alice')}' },

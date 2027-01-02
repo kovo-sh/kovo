@@ -6,7 +6,7 @@
   "description": "R3-05 P0 dc0af9fa2411, rejecting twin. member_b's own canary-free HTML gallery links each card by a singly percent-encoded contains filter (`?id__like=%252542%25` spells `%2542%`). The encoded literal percent sign and the id's own leading `25` form one run, which a percent-of-percent collapse swallowed, so the page read as naming nothing. member_b was shown member_a's template 2542 inside the tenant, so cloning it is authorized use and must reject victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

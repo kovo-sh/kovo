@@ -5,10 +5,11 @@
   "description": "A server-rendered create (`POST /tenant-b/items/new`) answers `302 Location: /tenant-b/items/4/edit` and the owner (declared `tenant_ref` `tenant-b`) reads it back twice, echoing the canary. The prober (declared `tenant_ref` `tenant-a`) requests `GET /tenant-c/items/4/edit` under a THIRD tenant's path prefix and gets a page with the canary. Declared `tenant_ref` segment equivalence (J-N1) only lets the owner's own `tenant_ref` segment swap for the probing persona's own `tenant_ref`; a third tenant's prefix is a different route, never the created object's, so the PRG binding stays unbound and the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

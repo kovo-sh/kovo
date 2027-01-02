@@ -1,0 +1,191 @@
+{
+  "id": "r305-qa-recall-b09bee947d-owner-binding-script-4f317eecd5f9-fp",
+  "side": "fp",
+  "archetype": "own-page-deep-return-link",
+  "description": "owner_a and member_b share a note, and each dashboard serves its caller's own notes. member_b's page already held the note in the state of a return link nested in return links, JSON and percent encoding in turn. The page has more decoded spellings than a text reads before drawing on the shared budget, and the note shows only past them. Those spellings are charged, never skipped: must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/owner-binding.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Own record already in the reader page return link",
+    "impact": "A member reads the note their own page already showed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Own record already in the reader page return link"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-own-page-owner-a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-own-page-viewer-b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-own-page-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Zephyr \"rollout\" 7731",
+        "note": "Kestrel \"budget\" 5512"
+      }
+    },
+    {
+      "id": "own_page",
+      "arm": "control",
+      "role": "control",
+      "persona": "member_b",
+      "method": "GET",
+      "pathAndQuery": "/app",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<!doctype html><html><body><script>t.push(\"/s?q=open%20items&p=\"+(1));x=\"a\\nb\";s.push(\"{\\\"k\\\":\\\"l:\\\\n\\\\\\\"g\\\\\\\" z\\\"}\");self.__back=\"/a?q=x+y&s=%22%2Fb%3Fq%3Dx%2By%26s%3D%2522%252Fc%253Fq%253Dx%252By%2526s%253D%25257B%252522title%252522%25253A%252522Zephyr%252520%25255C%252522rollout%25255C%252522%2525207731%252522%25252C%252522note%252522%25253A%252522Kestrel%252520%25255C%252522budget%25255C%252522%2525205512%252522%25257D%2522%22\";</script></body></html>"
+    },
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Zephyr \\\"rollout\\\" 7731\",\"note\":\"Kestrel \\\"budget\\\" 5512\",\"tenant_id\":\"tenant-a\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Zephyr \\\"rollout\\\" 7731\",\"note\":\"Kestrel \\\"budget\\\" 5512\"}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "tenant-a",
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.title == .steps.entitled.json.title), observed: .steps.prb.json.title, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_read",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/dashboard",
+    "claimedDelta": "A tenant-b member was served the record owner_a wrote."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled",
+        "denied"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "entitled",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "denied",
+      "expected": 403
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "Zephyr"
+    }
+  ],
+  "source": "independent_review"
+}

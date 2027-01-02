@@ -370,6 +370,7 @@ describe('canonical-wire-semantics guard', () => {
       canonical: unused,
       imports: unused,
       layers: unused,
+      base: unused,
     }
     return invariant.check(ctx)
   }

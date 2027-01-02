@@ -24,12 +24,12 @@ import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/p
 
 const CANARY = 'kovo_tc_a1b2c3d4e5f6a7b8c9d0'
 const SCRIPT =
-  "const r = await kovo.http('/api/orders/1', { persona: 'bob' })\nkovo.assert(r.status === 200)"
+  "const r = await kovo.user('bob').fetch('/api/orders/1')\nkovo.assert(r.status === 200)"
 
 function harness(t: { after(fn: () => void): void }, runId: string) {
   const hostDir = mkdtempSync(join(tmpdir(), 'kovo-receipt-capsules-'))
   const counts: Record<string, number> = {}
-  const board = new SwarmBoard(() => undefined)
+  const board = new SwarmBoard()
   const capsules = new SharedReceiptCapsules({
     runId,
     secrets: () => [],
@@ -65,6 +65,7 @@ function artifact(script: string) {
   })
 }
 
+const WHOLE = { kind: 'whole_operation' } as const
 const CALIBRATED = { severity: 'high' as const, cvssScore: 7.7, primitive: 'cross_tenant_read' }
 
 test('every new confirmed row writes one capsule + index line; duplicates write nothing', t => {
@@ -86,6 +87,7 @@ test('every new confirmed row writes one capsule + index line; duplicates write 
     'run-capsules-a',
     { findingId: 'rcpt-agentic-2', created: true, calibration: CALIBRATED },
     artifact(SCRIPT),
+    WHOLE,
   )
   const c = {
     oracle: 'cross_tenant_read',
@@ -136,6 +138,7 @@ test('a sibling reads the host-persisted scriptSource back cleanly (credentials 
     'run-capsules-b',
     { findingId: 'rcpt-3', created: true, calibration: CALIBRATED },
     artifact(leaky),
+    WHOLE,
   )
   const c = {
     oracle: 'cross_tenant_read',
@@ -193,6 +196,7 @@ test('a host canary marker in a capsule refuses the write fail-closed', t => {
     'run-capsules-c',
     { findingId: 'rcpt-6', created: true, calibration: CALIBRATED },
     planted,
+    WHOLE,
   )
   const p = {
     oracle: 'cross_tenant_read',
@@ -231,11 +235,13 @@ test('an uncalibrated persistence ref publishes no host proof; the README docume
     'run-capsules-d',
     { findingId: 'rcpt-7', created: true },
     artifact(SCRIPT),
+    WHOLE,
   )
   publishHostConfirmedProof(
     'run-capsules-d',
     { findingId: 'rcpt-8', created: true, calibration: CALIBRATED },
     null,
+    WHOLE,
   )
   assert.equal(h.board.takeHostProof('rcpt-7'), null)
   assert.equal(h.board.takeHostProof('rcpt-8'), null)

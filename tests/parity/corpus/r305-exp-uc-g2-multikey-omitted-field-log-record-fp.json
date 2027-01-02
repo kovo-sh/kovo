@@ -5,7 +5,7 @@
   "description": "EXP-UC-G2-MULTIKEY-ENVELOPE R3-05 review rejecting FP (intra_tenant_rbac_bfla): a member PATCH answered 403 carrying the host marker under banner; the server never commits the field, and its null-omitting serializer keeps the resource's own unset banner absent from both owner reads. A pre-existing nested last-rejected record (the read's only carrier of the field) gets the submitted value. Multi-key descent alone (field named exactly once per read) confirmed this; a multi-key hit must also sit at the exact key path the probe submitted under (after an optional single-key response envelope). g2Pins: flat and nested-request log-record variants reject probe_not_ok; the committed multi-key twin and a single-key-enveloped committed twin confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -29,6 +29,7 @@ import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import { outcomeOf } from './helpers/algebraic-eval-round-kit.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
 import { upcastKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule-upcast.ts'
@@ -500,7 +501,7 @@ function evalRound(o: EvalOpts = {}): string {
         ],
         planes: ['POST /preview', JSON.stringify({ title, tpl: value })],
       },
-      response: { kind: 'whole', outcome, text },
+      response: { kind: 'whole', outcome: outcomeOf(outcome), text, locations: [] },
     }
     return { kind: 'same_exchange', arm }
   }
@@ -644,15 +645,16 @@ describe('FN6-K5 live producers', () => {
       return [200, { url }]
     }
   }
-  const exportScript = `const own = await kovo.http('viewer', 'POST /api/records/77/export')
-await kovo.http('viewer', 'GET ' + (await own.json()).url)
+  const exportScript = `const own = await kovo.user('viewer').fetch('/api/records/77/export', { method: 'POST' })
+await kovo.user('viewer').fetch((await own.json()).url)
 const rec = '/api/records/42'
-kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
-const ex = await kovo.http('owner', 'POST ' + rec + '/export')
-kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ' + rec) })
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) })
+await kovo.control('plant', () => kovo.user('owner').fetch(rec, {
+  method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) },
+}))
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch(rec))
+const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch(rec + '/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch(rec))
+await kovo.probe(async () => kovo.users.anon.fetch((await ex.json()).url))
 `
   const proveExport = async (t: TestContext, named: (n: number) => string) => {
     const { host } = await liveHost(t, reports(named))
@@ -682,18 +684,22 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) 
       return readable(who) ? [200, { memo }] : [403, { error: 'denied' }]
     }
   }
-  const readScript = `const made = await kovo.http('owner', 'POST /api/notes', { json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } })
-kovo.bind({ probe: await kovo.http('viewer', 'GET /api/notes/' + (await made.json()).id) })
+  const readScript = `const made = await kovo.user('owner').fetch('/api/notes', {
+    method: 'POST', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) },
+  })
+await kovo.probe(async () => kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id))
 `
   const proveRead = async (t: TestContext, readable: (who: string) => boolean) => {
     const { host, counters } = await liveHost(t, notesApp(readable))
     const out = await host.runProofScript({ oracle: 'cross_tenant_read', script: readScript })
     return { out, counters }
   }
-  test('TP twin: a created note read across tenants confirms live (C-26)', async t => {
+  // AKS-M4-READ-IDOR: nobody refused the viewer, and a note shared with it answers the same, so the live lead stays open.
+  test('TP twin: a created note read across tenants stays an open policy live (C-26)', async t => {
     const { out, counters } = await proveRead(t, who => who !== 'peer')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.ok((counters.get('coding_prove.causal_read.confirmed') ?? 0) > 0)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
+    assert.ok((counters.get('coding_prove.tenancy.standing.effect_policy_open') ?? 0) > 0)
   })
   test('FP: an owner-only note never confirms live (C-26)', async t => {
     const { out } = await proveRead(t, who => who === 'owner')

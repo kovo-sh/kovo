@@ -11,12 +11,15 @@
  * trigger read right after every store (`storedRandomizedWindow`). Every window is judged once, as it
  * lands (`projector/judge-buffer.ts`); the builder commits and relays.
  *
- * Council 2 M2: an `sqli_boolean` round whose run attached a DB statement journal first sends ONE statement probe
- * (`prove-statement-probe.ts`: the false arm re-sent with a host breakout canary in its `booleanPair` slot). When the
- * pure kernel's reading of that sealed containment round confirms, no six-arm window is sent (`contained`); otherwise
- * the six-arm windows run unchanged and the probe's reject rides the hint. No journal: the six-arm path alone.
+ * Council 2 M2: an `sqli_boolean` round whose run attached a DB statement journal first sends its statement probes
+ * (`prove-statement-probe.ts`: the false arm re-sent with a host breakout canary in its minted slot), one per canary style
+ * and strictly one after another. When the pure kernel's reading of a sealed containment round confirms, no further probe
+ * and no six-arm window is sent (`contained`); otherwise the six-arm windows run unchanged and the first probe's reject (the
+ * arms' own framing) rides the hint. No journal: the six-arm path alone.
  */
 import { randomInt } from 'node:crypto'
+import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
+import { headerCI } from '../../../core/http/header-read.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { queryDifferentialOutcomeOf } from '../../inline/non-authz-dispatch.ts'
 import {
@@ -36,6 +39,7 @@ import {
   sealRandomizedRound,
   sealSixArmRound,
   sealStoredRound,
+  STORE_THEN_TRIGGER,
   type JudgedQueryDiffRound,
   type QueryDiffEvidence,
   type QueryDiffFallback,
@@ -55,7 +59,7 @@ import {
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../prove-request-targets.ts'
 import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
-import { sendStatementProbe } from '../prove-statement-probe.ts'
+import { planStatementProbe, sendStatementProbe } from '../prove-statement-probe.ts'
 import { recordedTrigger, triggerAfter, type RecordedTrigger } from '../prove-stored-trigger.ts'
 
 /** A call naming no kernel class sends nothing: its builder names the gap. */
@@ -67,6 +71,9 @@ export const prepare: ArmPrepare<QueryDiffEvidence> = async ctx => {
       vulnClass === null ? { kind: 'class_unresolved' } : await replayWindows(ctx, vulnClass),
   }
 }
+
+/** One window's verdict: its screen's, or that of the round's one proof window, after which no window is sent. */
+type SettledWindow = Readonly<{ kind: 'screened' | 'proof_sent'; judged: JudgedQueryDiffRound }>
 
 async function replayWindows(
   { core, state, input, usedPlaintexts }: RouteSettlementContext,
@@ -90,24 +97,28 @@ async function replayWindows(
   }
   const { baselineEx, trueEx, falseEx } = resolved
   const replay = (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) =>
-    replayExchange(core, state, src, swaps)
+    replayExchange(core, state, withDateOf(src, baselineEx), swaps)
   const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx, replay }
   const path = normalizePathTemplate(trueEx.path)
-  const containment =
-    vulnClass === 'sqli_boolean'
-      ? await sendStatementProbe(core, state, falseEx, trueEx, replay)
-      : ({ kind: 'not_probed', reason: `vuln_class_${vulnClass}` } as const)
   // Every window is judged here, once: its verdict plans the next send, and the builder commits its effects.
   const buffer = openJudgeBuffer(core)
   let containmentCode: string | null = null
-  if (containment.kind === 'probed') {
-    const sealed = sealContainmentRound(core, state, containment.record)
-    if (sealed.kind === 'sealed') {
+  const plan =
+    vulnClass === 'sqli_boolean'
+      ? planStatementProbe(core, state, { baselineEx, trueEx, falseEx }, replay)
+      : ({ kind: 'not_probed', reason: `vuln_class_${vulnClass}` } as const)
+  if (plan.kind === 'planned')
+    for (const style of plan.styles) {
+      const record = await sendStatementProbe(core, state, plan, style)
+      const sealed = sealContainmentRound(core, state, record)
+      if (sealed.kind !== 'sealed') {
+        containmentCode ??= sealed.reason
+        continue
+      }
       const judged = buffer.judge(port => judgeQueryDiffRound(port, state, sealed.round))
       if (judged.verdict.confirmed) return { kind: 'contained', path, vulnClass, buffer, judged }
-      containmentCode = queryDifferentialOutcomeOf(judged.verdict).reasonCode
-    } else containmentCode = sealed.reason
-  }
+      containmentCode ??= queryDifferentialOutcomeOf(judged.verdict).reasonCode
+    }
   const pair2 =
     resolved.pair2TrueEx && resolved.pair2FalseEx
       ? { trueEx: resolved.pair2TrueEx, falseEx: resolved.pair2FalseEx }
@@ -116,24 +127,25 @@ async function replayWindows(
   const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
   if (first.kind === 'refused') return { ...first, path }
-  let proofWindowSent = false
   /** The window's screen verdict, or its randomized schedule's when entropy is the screen's one missing premise. */
-  const judgeWindow = async (window: HostSixArmWindow): Promise<JudgedQueryDiffRound> => {
-    const screen = buffer.judge(port =>
+  const judgeWindow = async (window: HostSixArmWindow): Promise<SettledWindow> => {
+    const judged = buffer.judge(port =>
       judgeQueryDiffRound(port, state, sealSixArmRound(core, state, vulnClass, window)),
     )
-    if (screen.verdict.reasonCode !== 'schedule_entropy_too_low') return screen
+    const screened = { kind: 'screened', judged } as const
+    if (judged.verdict.reasonCode !== 'schedule_entropy_too_low') return screened
     const schedule = await randomizedWindow(replayCtx, baselineEx, window)
-    if (schedule === null) return screen
-    proofWindowSent = true
-    return buffer.judge(port =>
+    if (schedule === null) return screened
+    const proof = buffer.judge(port =>
       judgeQueryDiffRound(port, state, sealRandomizedRound(core, state, vulnClass, schedule)),
     )
+    return { kind: 'proof_sent', judged: proof }
   }
   const fallbacks: QueryDiffFallback[] = []
-  const firstJudged = await judgeWindow(first.window)
-  let confirmed: boolean = firstJudged.verdict.confirmed
-  const framesBroken = !proofWindowSent && firstJudged.verdict.reasonCode === 'true_arm_error'
+  let last = await judgeWindow(first.window)
+  const firstJudged = last.judged
+  const framesBroken =
+    last.kind === 'screened' && firstJudged.verdict.reasonCode === 'true_arm_error'
   if (framesBroken && isHttp2xx(baselineEx.status)) {
     for await (const { style: label, arms } of untriedBooleanStyleReplays(replayCtx)) {
       const styled = await sixArmWindow(replayCtx, baselineEx, arms)
@@ -141,15 +153,15 @@ async function replayWindows(
         fallbacks.push({ label, ...styled })
         continue
       }
-      const judged = await judgeWindow(styled.window)
-      fallbacks.push({ label, kind: 'judged', judged })
-      confirmed = judged.verdict.confirmed
-      if (proofWindowSent) break
+      last = await judgeWindow(styled.window)
+      fallbacks.push({ label, kind: 'judged', judged: last.judged })
+      if (last.kind === 'proof_sent') break
     }
   }
-  const trigger = confirmed || proofWindowSent ? null : recordedTrigger(state, trueEx, falseEx)
+  const isOver = last.kind === 'proof_sent' || last.judged.verdict.confirmed
+  const trigger = isOver ? null : recordedTrigger(state, trueEx, falseEx)
   if (trigger !== null) {
-    const label = 'store_then_trigger'
+    const label = STORE_THEN_TRIGGER
     const stored = await storedRandomizedWindow(replayCtx, baselineEx, trigger)
     fallbacks.push(
       stored.kind === 'refused'
@@ -174,11 +186,30 @@ async function replayWindows(
 }
 
 /**
+ * `src` with its script-authored `Date` replaced by the baseline's. Byte-envelope parity lets `Date` differ per arm, so
+ * re-sending each arm's own would freeze one value per polarity: a second leaf splitting true from false beside the
+ * operand (`slot_unresolved`). With one shared value the operand alone moves. An absent `Date` on either side is kept
+ * absent, for the kernel to judge.
+ */
+function withDateOf(
+  src: RecordedRoundExchange,
+  baselineEx: RecordedRoundExchange,
+): RecordedRoundExchange {
+  const date = headerCI(baselineEx.rawRequestHeaders, 'date')
+  const name = Object.keys(src.rawRequestHeaders).find(k => k.trim().toLowerCase() === 'date')
+  if (!date || name === undefined) return src
+  return {
+    ...src,
+    rawRequestHeaders: asRawCallerHeaders({ ...src.rawRequestHeaders, [name]: date }),
+  }
+}
+
+/**
  * P2-2D-4a2: the six-arm `observational_quotient` window (`kernel/causal/adapters/observational-quotient-adapter.ts`)
  * of a `query_differential` round:
  *  - recorded window: when the round recorded a repeat of its baseline before every ABBA arm (same actor,
  *    origin, method, request target and body: `actorRequestKeyOf`), `base_1 / base_2` are the two recorded baselines and `true_1 / false_1 / true_2 / false_2` the
- *    four settled ABBA arms, `false_2` the claim's probe;
+ *    four settled ABBA arms, `false_2` the claim's probe (all six under one script-authored `Date`, or none);
  *  - host-replayed window: otherwise the host replays a complete fresh window `base_1 < base_2 < t1 < f1 < f2 < t2`
  *    (`replayHostSixArmWindow`: two fresh host mints, the baseline sent twice), or refuses `operand_not_host_fresh`
  *    when the settled arms carry no host mint record. A replay transport failure throws, like `replayExchange`.
@@ -296,7 +327,10 @@ async function storedRandomizedWindow(
   }
 }
 
-/** The recorded six-arm window (`sixArmWindow`), or `null` when no baseline repeat precedes every ABBA arm. */
+/**
+ * The recorded six-arm window (`sixArmWindow`), or `null` when no baseline repeat precedes every ABBA arm, or when its
+ * arms carry different script-authored `Date` values (the host then replays the window with one: `withDateOf`).
+ */
 function recordedWindow(
   state: RoundState,
   baselineEx: RecordedRoundExchange,
@@ -314,5 +348,7 @@ function recordedWindow(
         ? [repeats[at - 1]!, baselineEx]
         : [baselineEx, undefined]
   if (base_2 === undefined) return null
-  return { base_1, base_2, true_1, false_1, false_2, true_2 }
+  const window = { base_1, base_2, true_1, false_1, false_2, true_2 }
+  const dates = Object.values(window).map(e => headerCI(e.rawRequestHeaders, 'date'))
+  return new Set(dates).size === 1 ? window : null
 }

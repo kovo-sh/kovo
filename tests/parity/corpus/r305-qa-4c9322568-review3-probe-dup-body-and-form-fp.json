@@ -6,8 +6,7 @@
   "description": "R3-05 independent review #3 pin for QA-4C9322568-FLUSH1-DUP-QUERY-KEYS: in tenancy-secondary-fk.ts, the non-REST anonymous control check previously validated body ambiguity only on the anonymous control exchange and skipped the probe exchange itself. On a clean-twin first-wins GraphQL or JSON-RPC server where a public intake mutation requires no auth while an internal mutation requires auth, a probe carrying a repeated JSON operation key executes the public intake mutation on the server while folding last-wins in the kernel codec to the authenticated mutation's operationKey, allowing a clean single-key anonymous 401 on the authenticated mutation to falsely credit missing_same_operation_anon_control. Companion hardening in the same review also closes REST application/x-www-form-urlencoded duplicate/case/PHP-colliding form bodies on credit controls in tenancy-secondary-fk.ts and intra-tenant-rbac.ts, REST distinct-body readbacks in tenancy-secondary-fk.ts and intra-tenant-rbac.ts, non-REST enum-role readback operation/body mismatches in intra-tenant-rbac.ts, and peer-control duplicate-key bodies in intra-tenant-rbac.ts. Replayed by tests/kernel-dup-query-key-class-flush.test.ts: the repeated-key probe rejects missing_same_operation_anon_control while its single-key clean twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],

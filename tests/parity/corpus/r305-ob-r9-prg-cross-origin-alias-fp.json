@@ -5,9 +5,8 @@
   "description": "OB R9 rejecting twin of the cross-origin reference read (`refSegments`, called by `freshPrgMint`, `object-binding-controls.ts`). Before the create, the owner loads the form page `GET /en/123/records/item/add/`; besides a benign CDN stylesheet (`https://cdn.example/icon?family=Icons`) and docs link (`https://docs.example/info/`), it links a cross-origin alias `https://alias.example/en/123/records/item/%33/change/`, whose decoded path names `item/3`. The create `POST /en/123/records/item/add/` (urlencoded, canary title) then answers `302 Location: /en/123/records/item/3/change/`, the owner reads it back twice and tenant-B is served the canary there. The id 3 was addressed before the create, so the create never provably minted it: the claim rejects with `victim_object_binding_missing`. Its confirming twin (only the benign external links) is `tests/ob-r9-prg-cross-origin-ref-segments.test.ts`; a reference read that skips cross-origin links (instead of decoding their path) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

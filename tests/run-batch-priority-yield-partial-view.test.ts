@@ -68,7 +68,6 @@ function scratch(t: TestContext) {
     KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_POOL_OFF: '',
-    CI: '',
   }
   return { dir, env }
 }

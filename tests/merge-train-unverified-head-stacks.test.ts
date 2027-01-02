@@ -7,7 +7,8 @@
  *   (a) Its re-check starts as soon as the queue holds it, before it leads and with no landing in between: the
  *       standing consumer's `onQueue` runs the REAL `merge-train-queued-recheck.mts --only unverified` child, once per
  *       head (a head that stays unverified never re-triggers it).
- * One waiting branch (merge-train-speculative.mts `one_branch_waiting`) gates once the head's gate passed, not beside it.
+ * Waiting tickets one next batch takes whole (merge-train-speculative.mts `fits_next_batch`) gate once the head's gate
+ * passed, not beside it.
  * Hermetic: temp queue dir, the real queue lib, a real git repo for the child; no pool, no network.
  */
 import assert from 'node:assert/strict'
@@ -20,6 +21,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import type { BatchBand } from '../scripts/lib/merge-train-batch-size.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -32,9 +34,17 @@ import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-
 import { deferredResult } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
+const GREEN_MAIN = async () => ({ kind: 'green', main: 'f'.repeat(40) }) as const
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // The untyped queue module (its .d.mts declares the public surface only).
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
+}
 
 const NOW = Date.parse('2026-12-23T14:00:00Z')
 const sha = (i: number) => i.toString(16).padStart(40, 'c')
@@ -47,13 +57,14 @@ interface Row {
   readonly preEnqueue: object
   readonly priority?: string
   readonly laneAdmission?: object
+  readonly nonKernel?: boolean
   readonly state?: string
   readonly claimedBy?: number
 }
 type Entry = Row & { sha: string; state: string; attempts: number }
 
 /** A temp queue dir holding `rows` (enqueue order = row order), queued unless a row says otherwise. */
-function queueOf(t: TestContext, rows: readonly Row[]) {
+function queueOf(t: TestContext, rows: readonly Row[], sizes: { batchBand?: BatchBand } = {}) {
   const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-unverified-head-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'merge-train-queue.json')
@@ -78,7 +89,7 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
   })
   writeFileSync(
     file,
-    JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
+    JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, ...sizes, entries }),
   )
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   return { dir, file, env }
@@ -104,7 +115,10 @@ const UNTIL_STACKED: HeadPhases = {
   },
   landing: async () => {},
 }
-const WAITING = ['agents/v1', 'agents/v2', 'agents/v3']
+/** The train's current batch size in these rigs. */
+const SIZE = 3
+/** One more than a batch takes: the first three gate beside the running head. */
+const WAITING = ['agents/v1', 'agents/v2', 'agents/v3', 'agents/v4']
 
 /** The real queue + speculative pipeline: an unverified head (it gates alone), then the `waiting` verified tickets. */
 async function pipeline(
@@ -113,10 +127,14 @@ async function pipeline(
   waiting: readonly string[] = WAITING,
   phases: HeadPhases = UNTIL_STACKED,
 ) {
-  const { dir, file, env } = queueOf(t, [
-    { branch: 'agents/u', preEnqueue: UNVERIFIED },
-    ...waiting.map(branch => ({ branch, preEnqueue: VERIFIED })),
-  ])
+  const { dir, file, env } = queueOf(
+    t,
+    [
+      { branch: 'agents/u', preEnqueue: UNVERIFIED },
+      ...waiting.map(branch => ({ branch, preEnqueue: VERIFIED })),
+    ],
+    { batchBand: { min: SIZE, max: SIZE } },
+  )
   const heads: string[][] = []
   const specGates: string[][] = []
   const queueLines: string[] = []
@@ -182,6 +200,7 @@ async function pipeline(
         }
       },
       claimableTickets: () => q.claimableTickets(file),
+      fitsNextBatch: o => q.fitsNextBatch({ ...o, file, env, soloSlots: 4 }),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
@@ -189,6 +208,7 @@ async function pipeline(
         q.applyBatchResults(claims, results, { ...o, file }),
     },
     redLockPath: join(dir, 'main-red.lock'),
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),
@@ -208,9 +228,8 @@ test('(1) an unverified lead claims solo and a verified batch claims stacked on 
   )
   assert.ok(r.queueLines.some(l => /claimed agents\/v1@.* stacked_on=rest/.test(l)))
   assert.ok(!r.queueLines.some(l => l.includes('unverified_in_flight')), 'no whole-train hold')
-  assert.deepEqual(r.heads, [['agents/u'], ['agents/v1', 'agents/v2', 'agents/v3']])
-  for (const b of ['agents/u', 'agents/v1', 'agents/v2', 'agents/v3'])
-    assert.equal(entry(r.file, b).state, 'landed', b)
+  assert.deepEqual(r.heads, [['agents/u'], ['agents/v1', 'agents/v2', 'agents/v3'], ['agents/v4']])
+  for (const b of ['agents/u', ...WAITING]) assert.equal(entry(r.file, b).state, 'landed', b)
 })
 
 test('(2) a red unverified head discards its stacked candidate, whose tickets requeue unpenalized', async t => {
@@ -236,7 +255,7 @@ test('(2) a red unverified head discards its stacked candidate, whose tickets re
   }
 })
 
-const DEFERRED = 'SPECULATIVE_DEFER reason=one_branch_waiting gate=2 on=tip-agents/u'
+const DEFERRED = 'SPECULATIVE_DEFER reason=fits_next_batch gate=2 on=tip-agents/u'
 const until = async (ready: () => boolean) => {
   while (!ready()) await delay(1)
 }
@@ -248,35 +267,48 @@ const arrive = (file: string, row: Row) => {
   q.withQueue(file, (doc: { entries: object[] }) => void doc.entries.push(ticket))
 }
 
-test('one waiting branch gates only once the head gate passed, never beside it', async t => {
-  let beside = -1
-  const r = await pipeline(t, true, ['agents/v1'], {
-    gating: async s => {
-      await until(() => s.logs.includes(DEFERRED))
-      await delay(20)
-      beside = s.specGates.length
-    },
-    landing: s => until(() => s.specGates.length > 0), // the head still lands while the candidate starts on its tip
+for (const waiting of [WAITING.slice(0, 1), WAITING.slice(0, SIZE)])
+  test(`${waiting.length} waiting of a batch of ${SIZE}: they gate once the head gate passed, never beside it`, async t => {
+    let beside = -1
+    const r = await pipeline(t, true, waiting, {
+      gating: async s => {
+        await until(() => s.logs.includes(DEFERRED))
+        await delay(20)
+        beside = s.specGates.length
+      },
+      landing: s => until(() => s.specGates.length > 0), // the head still lands while the candidate starts on its tip
+    })
+    assert.equal(beside, 0)
+    assert.deepEqual(r.specGates, [waiting], 'all of them in one candidate')
+    assert.equal(r.logs.filter(l => l === DEFERRED).length, 1, 'logged once')
+    assert.deepEqual(r.heads, [['agents/u'], waiting])
+    for (const b of ['agents/u', ...waiting]) assert.equal(entry(r.file, b).state, 'landed', b)
   })
-  assert.equal(beside, 0)
-  assert.deepEqual(r.specGates, [['agents/v1']])
-  assert.equal(r.logs.filter(l => l === DEFERRED).length, 1, 'logged once')
-  for (const b of ['agents/u', 'agents/v1']) assert.equal(entry(r.file, b).state, 'landed', b)
-})
 
 const LATE = { branch: 'agents/late', preEnqueue: VERIFIED }
 
-test('a second waiting branch ends the wait of a lone one: both gate beside the running head', async t => {
-  const r = await pipeline(t, true, ['agents/v1'], {
-    gating: async s => {
-      await until(() => s.logs.includes(DEFERRED))
-      arrive(s.file, LATE)
-      await until(() => s.specGates.length > 0)
-    },
-    landing: async () => {},
+for (const [what, late, gated] of [
+  ['one more than the batch takes', LATE, WAITING.slice(0, SIZE)],
+  // The candidate behind a non-kernel head is the kernel class (REST-BEFORE-KERNEL-HEAD).
+  [
+    'a kernel ticket, which no non-kernel batch takes,',
+    { ...LATE, nonKernel: false },
+    [LATE.branch],
+  ],
+] as const)
+  test(`${what} ends the wait: a batch gates beside the running head`, async t => {
+    const waiting = WAITING.slice(0, SIZE)
+    const r = await pipeline(t, true, waiting, {
+      gating: async s => {
+        await until(() => s.logs.includes(DEFERRED))
+        arrive(s.file, late)
+        await until(() => s.specGates.length > 0)
+      },
+      landing: async () => {},
+    })
+    assert.deepEqual(r.specGates[0], gated)
+    for (const b of [...waiting, LATE.branch]) assert.equal(entry(r.file, b).state, 'landed', b)
   })
-  assert.deepEqual(r.specGates, [['agents/v1', 'agents/late']])
-})
 
 test('a lone critical branch never waits: it gates beside the running head', async t => {
   const r = await pipeline(t, true, [], {
@@ -377,7 +409,7 @@ test('(3) an unverified ticket queued behind others re-checks before it leads, w
   assert.match(summaries()[1]!, /only=unverified unverified_rechecked=2$/)
 })
 
-test('(4) an emergency unverified ticket still claims alone at once, never parked behind a re-check', t => {
+test('(4) an emergency unverified ticket still claims alone at once, never parked behind a re-check', async t => {
   const { file } = queueOf(t, [
     { branch: 'agents/gating', preEnqueue: UNVERIFIED, state: 'in_flight', claimedBy: process.pid },
     { branch: 'agents/v1', preEnqueue: VERIFIED },
@@ -389,8 +421,9 @@ test('(4) an emergency unverified ticket still claims alone at once, never parke
     },
   ])
   const checked: string[] = []
-  recheckUnverifiedTickets({
+  await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: 'f'.repeat(40),
     say: () => {},
     check: h => {

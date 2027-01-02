@@ -18,6 +18,15 @@
  */
 import ts from 'typescript-v6'
 
+/** A module of `export … from` statements only: importing it is importing the modules behind it. */
+export function isReExportFacade(file: string, source: string): boolean {
+  const { statements } = ts.createSourceFile(file, source, ts.ScriptTarget.Latest)
+  return (
+    statements.length > 0 &&
+    statements.every(s => ts.isExportDeclaration(s) && s.moduleSpecifier !== undefined)
+  )
+}
+
 export const OPERATORS = [
   'equality-invert',
   'if-negate',

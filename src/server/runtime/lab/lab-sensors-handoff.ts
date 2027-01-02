@@ -7,7 +7,7 @@
  *     "bridgePeers": ["<64-hex container id>", ...] }` (at least one of `extHost` / a non-empty `bridgePeers`)
  *
  * `bridgePeers` names, by full engine id only, the external stack's own sidecars an isolated Postgres fork's
- * `--internal` bridge may dual-home (`attestPgForkPeers`): this owner-only, origin-pinned file is the ONLY attestation;
+ * `--internal` bridge may dual-home (`bridgePeersOf`): this owner-only, origin-pinned file is the ONLY attestation;
  * a container's `kovo.harness.role` / `dev.kovo.*` labels or its name never are (a target compose file can stamp them).
  *
  * The scan process (the host) rehydrates the external stack's `LabExternalServicesHost` from a PRIVATE 0600 copy of

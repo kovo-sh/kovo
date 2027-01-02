@@ -21,16 +21,15 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import {
   inspectGraphqlRequestSlots,
   protocolOperationsOverlapForPublicVeto,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN_ID = 'r305-gql-persisted-named-public-veto-55ed1691fee2-fp'
-const kernel = createKernel()
 
 const gqlPost = (body: unknown): ProtocolRequestInput => ({
   origin: 'http://app.test',
@@ -65,7 +64,7 @@ function tpTwin(): PinnedCorpusCase {
 
 const judge = (c: PinnedCorpusCase) => {
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
-  return { input, verdict: kernel.evaluateTenancyCanary(input) }
+  return { input, verdict: judgeRecordedTenancy(input) }
 }
 
 describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-route veto', () => {
@@ -126,12 +125,12 @@ describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-r
     )
   })
 
-  it('the rejecting FP pin rejects at the public veto; its TP twin confirms', () => {
+  it('the rejecting FP pin rejects at the public veto; its TP twin confirms (now an open policy, Tier 2)', () => {
     const fp = judge(loadPin()).verdict
     assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, 'public_route_or_anon_canary_leak', fp.reason)
+    assert.equal(fp.rejectedBy, 'effect_policy_open', fp.reason)
     const tp = judge(tpTwin()).verdict
-    assert.equal(tp.confirmed, true, tp.reason)
+    assert.equal(tp.rejectedBy, 'effect_policy_open', tp.reason)
   })
 
   it('Family PV: every served anonymous replay of the TP probe rejects', () => {
@@ -156,8 +155,8 @@ describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-r
       assert.ok(m.applied, `${p.variant}: ${m.applied ? '' : m.reason}`)
       const mutated = m.mutated
       assert.equal(mutated.kind, 'oracle_input')
-      const v = kernel.evaluateTenancyCanary(
-        (mutated as { input: Parameters<typeof kernel.evaluateTenancyCanary>[0] }).input,
+      const v = judgeRecordedTenancy(
+        (mutated as { input: Parameters<typeof judgeRecordedTenancy>[0] }).input,
       )
       assert.equal(v.confirmed, false, `${p.variant} still confirms: ${v.reason}`)
     }

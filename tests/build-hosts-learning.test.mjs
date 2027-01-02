@@ -14,10 +14,10 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { publicAddress, startGate } from '../packages/cli/assets/lab-egress/gate.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { labData } from '../packages/cli/src/setup-jobs.mjs'
+import { labData } from '../packages/cli/src/setup-job-report.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { blockedLine, buildGateConfig, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 // ---- The gate ----
 
@@ -166,7 +166,7 @@ function appLab(t, manifest) {
   const networks = { default: { name: `${project}_default` } }
   const model = { name: project, services: { web }, networks }
   const boot = async ({ buildLog = '', build = ok(), learnBuildHosts = false, midBuild } = {}) => {
-    const calls = []
+    const buildGates = []
     let override = ''
     const engine = {
       kovoProject: 'kovo',
@@ -202,8 +202,14 @@ function appLab(t, manifest) {
       runner: async () => assert.fail('a plain folder never runs git'),
     }
     const result = await labBoot(ctx, {
-      ...{ repo, labRoot: repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
-      engine: withEgressFakes(engine, { calls, buildLog }),
+      ...{
+        repo,
+        labSource: async () => ({ kind: 'host', path: repo }),
+        composeFile: LAB_COMPOSE_FILE,
+        service: 'web',
+        port: 3000,
+      },
+      engine: withEgressFakes(engine, { buildLog, buildGates }),
       rpc: async name => answers[name] ?? assert.fail(name),
       home: join(root, 'home'),
       enableLocalLab: async () => assert.fail('consent given'),
@@ -212,8 +218,7 @@ function appLab(t, manifest) {
       learnBuildHosts,
       fetch: async () => assert.fail('no network'),
     })
-    const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
-    const buildGate = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+    const buildGate = buildGateConfig(buildGates[0])
     const runtimeGate = /"KOVO_EGRESS_GATE":("(?:[^"\\]|\\.)*")/.exec(override)
     return {
       result,

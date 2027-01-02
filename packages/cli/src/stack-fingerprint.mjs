@@ -3,11 +3,9 @@
 // only proves the engine runs: it skips loading images and `docker compose up`, which took ~17 s on every
 // `kovo setup --json` once a lab was recorded.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, rmSync } from 'node:fs'
+import { readStarted, startedPath, writeStarted } from './stack-started.mjs'
 import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, resolveStackConfig } from './stack.mjs'
-
-const startedPath = home => join(home, 'run', 'stack-started.json')
 
 /**
  * The stack `kovo up` would start now on `ctx.stackRuntime`: the engine, the config, and the bundled compose and
@@ -26,27 +24,14 @@ export function stackFingerprint(ctx, home) {
  * True when the start job last brought up exactly this stack.
  * @param {string} home @param {string} fingerprint @returns {boolean}
  */
-export function startedStackUnchanged(home, fingerprint) {
-  let recorded
-  try {
-    recorded = JSON.parse(readFileSync(startedPath(home), 'utf8'))
-  } catch (error) {
-    // Never started by setup (or an unreadable record): the start job runs in full and records it again.
-    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return false
-    throw error
-  }
-  return recorded?.fingerprint === fingerprint
-}
+export const startedStackUnchanged = (home, fingerprint) => readStarted(home)?.fingerprint === fingerprint
 
 /**
- * Record (`fingerprint`) or forget (null: the stack is being started and may be half up) the started stack.
- * @param {string} home @param {string | null} fingerprint
+ * Record the started stack (`fingerprint: null`: it is being started and may be half up), or forget it and its Docker (null: they
+ * are gone, or the user starts over), so that setup looks for a Docker again.
+ * @param {string} home @param {import('./stack-started.mjs').Started | null} started
  */
-export function recordStartedStack(home, fingerprint) {
-  if (fingerprint === null) {
-    rmSync(startedPath(home), { force: true })
-    return
-  }
-  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-  writeFileSync(startedPath(home), `${JSON.stringify({ fingerprint })}\n`)
+export function recordStartedStack(home, started) {
+  if (started === null) rmSync(startedPath(home), { force: true })
+  else writeStarted(home, started)
 }

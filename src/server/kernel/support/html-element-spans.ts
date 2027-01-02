@@ -91,17 +91,3 @@ export function htmlElementSpans(html: string): readonly HtmlElementSpan[] | nul
   if (open.length > 0) return null
   return drafts.map((d, k) => ({ ...d, end: ends[k]! }))
 }
-
-/** The span range `[start, end)` of the smallest element enclosing every offset range; the whole document when none. */
-export function enclosingSpan(
-  spans: readonly HtmlElementSpan[],
-  documentLength: number,
-  ranges: readonly (readonly [number, number])[],
-): readonly [number, number] {
-  let best: readonly [number, number] = [0, documentLength]
-  for (const s of spans) {
-    if (s.end - s.start >= best[1] - best[0]) continue
-    if (ranges.every(([a, b]) => s.start <= a && b <= s.end)) best = [s.start, s.end]
-  }
-  return best
-}

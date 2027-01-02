@@ -5,8 +5,7 @@
   "description": "P-2b-4 delete-mode near-miss (synthetic; R3-05 review of pmr-6657af15f5b0). The owner's live pre-delete read of `/api/orgs/org_77/notes/note_42` serves the seed in a node holding both the leaf id (`id: note_42`) and the ANCESTOR id (`orgId: org_77`); tenant-B's served delete then addresses the ancestor collection owner itself (`/api/orgs/org_77`), and the owner's identical readback is a wire `404`. The anchor path naming `org_77` never proves the owner holds that ancestor (the prober may delete its own org and cascade the note away), so the delete binding must bind only the anchor's own address (its deepest path segment the seed node holds, `note_42`): a probe whose deepest shared segment is the ancestor (or a collection segment the node holds as a scalar, a sibling delete) binds nothing (`probe_target_object_mismatch`) and the round never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

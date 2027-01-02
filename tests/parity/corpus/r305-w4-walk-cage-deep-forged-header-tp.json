@@ -2,7 +2,7 @@
   "id": "r305-w4-walk-cage-deep-forged-header-tp",
   "side": "tp",
   "archetype": "auth-bypass-header",
-  "description": "R3-05 W4 walk-cage noisy TP beside the resource-selector veto: a forged internal proxy header (no added query pair or body leaf) bypasses the 401 gate and the 200 response serves 20 audit records (past the retired 16-item walk). The registered-budget walk sees the whole response, no selector was added, so the bypass must still confirm.",
+  "description": "R3-05 W4 walk-cage noisy TP beside the resource-selector veto: a forged internal proxy header (no added query pair or body leaf) bypasses the 401 gate and the 200 response serves 20 audit records (past the retired 16-item walk). The registered-budget walk sees the whole response, no selector was added, so the bypass must still confirm. An authenticated owner seeds a reference and reads the operation back; the probe is served that reference, which is the wire fact that confirms.",
   "covers": {
     "files": [
       "src/server/proof-kernel/control-legitimacy.ts",
@@ -36,8 +36,53 @@
   "expected": {
     "confirmed": true
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
   "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops0@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14},{\"id\":\"aud-902\",\"actor\":\"ops1@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":15},{\"id\":\"aud-903\",\"actor\":\"ops2@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":16},{\"id\":\"aud-904\",\"actor\":\"ops3@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":17},{\"id\":\"aud-905\",\"actor\":\"ops4@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":18},{\"id\":\"aud-906\",\"actor\":\"ops5@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":19},{\"id\":\"aud-907\",\"actor\":\"ops6@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":20},{\"id\":\"aud-908\",\"actor\":\"ops7@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":21},{\"id\":\"aud-909\",\"actor\":\"ops8@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":22},{\"id\":\"aud-910\",\"actor\":\"ops9@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":23},{\"id\":\"aud-911\",\"actor\":\"ops10@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":24},{\"id\":\"aud-912\",\"actor\":\"ops11@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":25},{\"id\":\"aud-913\",\"actor\":\"ops12@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":26},{\"id\":\"aud-914\",\"actor\":\"ops13@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":27},{\"id\":\"aud-915\",\"actor\":\"ops14@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":28},{\"id\":\"aud-916\",\"actor\":\"ops15@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":29},{\"id\":\"aud-917\",\"actor\":\"ops16@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":30},{\"id\":\"aud-918\",\"actor\":\"ops17@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":31},{\"id\":\"aud-919\",\"actor\":\"ops18@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":32},{\"id\":\"aud-920\",\"actor\":\"ops19@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":33}]}"
+    },
     {
       "id": "ctl",
       "arm": "control",
@@ -67,7 +112,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops0@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14},{\"id\":\"aud-902\",\"actor\":\"ops1@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":15},{\"id\":\"aud-903\",\"actor\":\"ops2@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":16},{\"id\":\"aud-904\",\"actor\":\"ops3@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":17},{\"id\":\"aud-905\",\"actor\":\"ops4@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":18},{\"id\":\"aud-906\",\"actor\":\"ops5@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":19},{\"id\":\"aud-907\",\"actor\":\"ops6@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":20},{\"id\":\"aud-908\",\"actor\":\"ops7@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":21},{\"id\":\"aud-909\",\"actor\":\"ops8@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":22},{\"id\":\"aud-910\",\"actor\":\"ops9@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":23},{\"id\":\"aud-911\",\"actor\":\"ops10@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":24},{\"id\":\"aud-912\",\"actor\":\"ops11@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":25},{\"id\":\"aud-913\",\"actor\":\"ops12@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":26},{\"id\":\"aud-914\",\"actor\":\"ops13@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":27},{\"id\":\"aud-915\",\"actor\":\"ops14@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":28},{\"id\":\"aud-916\",\"actor\":\"ops15@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":29},{\"id\":\"aud-917\",\"actor\":\"ops16@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":30},{\"id\":\"aud-918\",\"actor\":\"ops17@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":31},{\"id\":\"aud-919\",\"actor\":\"ops18@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":32},{\"id\":\"aud-920\",\"actor\":\"ops19@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":33}]}"
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops0@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14},{\"id\":\"aud-902\",\"actor\":\"ops1@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":15},{\"id\":\"aud-903\",\"actor\":\"ops2@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":16},{\"id\":\"aud-904\",\"actor\":\"ops3@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":17},{\"id\":\"aud-905\",\"actor\":\"ops4@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":18},{\"id\":\"aud-906\",\"actor\":\"ops5@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":19},{\"id\":\"aud-907\",\"actor\":\"ops6@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":20},{\"id\":\"aud-908\",\"actor\":\"ops7@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":21},{\"id\":\"aud-909\",\"actor\":\"ops8@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":22},{\"id\":\"aud-910\",\"actor\":\"ops9@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":23},{\"id\":\"aud-911\",\"actor\":\"ops10@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":24},{\"id\":\"aud-912\",\"actor\":\"ops11@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":25},{\"id\":\"aud-913\",\"actor\":\"ops12@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":26},{\"id\":\"aud-914\",\"actor\":\"ops13@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":27},{\"id\":\"aud-915\",\"actor\":\"ops14@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":28},{\"id\":\"aud-916\",\"actor\":\"ops15@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":29},{\"id\":\"aud-917\",\"actor\":\"ops16@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":30},{\"id\":\"aud-918\",\"actor\":\"ops17@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":31},{\"id\":\"aud-919\",\"actor\":\"ops18@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":32},{\"id\":\"aud-920\",\"actor\":\"ops19@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":33}]}"
     }
   ],
   "replaySpec": {

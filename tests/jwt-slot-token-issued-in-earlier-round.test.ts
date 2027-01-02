@@ -118,35 +118,39 @@ const earlierRound = async (request: string, variant: 'vuln' | 'clean', forged =
   const out = await prove(`await ${request}`, variant, forged)
   assert.equal(out.confirmed, false, JSON.stringify(out))
 }
-const LINK = (route = 'link') => `kovo.http('member', kovo.args.base + '/${route}')`
-const ECHO = `kovo.http('anonymous', kovo.args.base + '/echo?token=' + kovo.args.forged)`
+const LINK = (route = 'link') => `kovo.user('member').fetch(kovo.args.base + '/${route}')`
+const ECHO = `kovo.users.anon.fetch(kovo.args.base + '/echo?token=' + kovo.args.forged)`
 
 const QUERY_SCRIPT = `
 const me = kovo.args.base + '/me'
-kovo.bind({ baseline: await kovo.http('member', me) })
-kovo.bind({ control: await kovo.http('anonymous', me + '?token=${GARBAGE}') })
-kovo.bind({ unauthControl: await kovo.http('anonymous', me) })
-await kovo.diff({ probe: () => kovo.http('anonymous', me + '?token=' + kovo.args.forged) })`
+await kovo.control('baseline', () => kovo.user('member').fetch(me))
+await kovo.control(() => kovo.users.anon.fetch(me + '?token=${GARBAGE}'))
+await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
+await kovo.probe(() => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged))`
 const BODY_SCRIPT = `
-const send = (who, variables) => kovo.http(who, 'POST ' + kovo.args.base + '/graphql', {
+const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql', {
+  method: 'POST',
   json: { query: 'query Me { me { id plan } }', variables },
 })
-kovo.bind({ baseline: await send('member', {}) })
-kovo.bind({ control: await send('anonymous', { token: '${GARBAGE}' }) })
-kovo.bind({ unauthControl: await send('anonymous', {}) })
-await kovo.diff({ probe: () => send('anonymous', { token: kovo.args.forged }) })`
+await kovo.control('baseline', () => send('member', {}))
+await kovo.control(() => send('anonymous', { token: '${GARBAGE}' }))
+await kovo.control('unauthControl', () => send('anonymous', {}))
+await kovo.probe(() => send('anonymous', { token: kovo.args.forged }))`
 const HEADER_SCRIPT = `
 const me = kovo.args.base + '/me'
 const as = token => ({ headers: { 'x-api-key': token } })
-kovo.bind({ baseline: await kovo.http('member', me) })
-kovo.bind({ control: await kovo.http('anonymous', me, as('${GARBAGE}')) })
-kovo.bind({ unauthControl: await kovo.http('anonymous', me) })
-await kovo.diff({ probe: () => kovo.http('anonymous', me, as(kovo.args.forged)) })`
+await kovo.control('baseline', () => kovo.user('member').fetch(me))
+await kovo.control(() => kovo.users.anon.fetch(me, as('${GARBAGE}')))
+await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
+await kovo.probe(() => kovo.users.anon.fetch(me, as(kovo.args.forged)))`
 
-for (const [slot, script] of [
-  ['query', QUERY_SCRIPT],
-  ['body', BODY_SCRIPT],
-  ['custom header', HEADER_SCRIPT],
+/** What refuses a vault token: the broker attests it in a query and denies it in a header; token custody reads a body. */
+const HEADER_DENIED =
+  /BROKER_DENIED \(forbidden_header\).*"x-api-key" carries a persona's vault credential/
+for (const [slot, script, vaultRefusal] of [
+  ['query', QUERY_SCRIPT, /ambient_credential_present/],
+  ['body', BODY_SCRIPT, /probe_token_target_served/],
+  ['custom header', HEADER_SCRIPT, HEADER_DENIED],
 ] as const)
   describe(`jwt_oauth_bypass ${slot} carrier: run-wide target-issued token custody`, () => {
     for (const route of ['link', 'link-cookie', 'link-escaped'])
@@ -169,9 +173,7 @@ for (const [slot, script] of [
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.receiptId, undefined)
       assert.equal(out.pathTemplate, slot === 'body' ? '/clean/graphql' : '/clean/me')
-      // The broker itself attests a vault value in the query plane; elsewhere the run-wide token custody refuses it.
-      const why = slot === 'query' ? /ambient_credential_present/ : /probe_token_target_served/
-      assert.match(out.hint ?? '', why, JSON.stringify(out))
+      assert.match(out.hint ?? '', vaultRefusal, JSON.stringify(out))
     })
     test('TP twin: a forged token confirms after an earlier round issued a genuine one', async () => {
       await earlierRound(LINK(), 'vuln')

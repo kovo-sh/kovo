@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { duplexPair } from 'node:stream'
 import { describe, test, type TestContext } from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { openPlaintextWsTunnelGate } from '../src/server/boundary/egress/plaintext-ws-tunnel-gate.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
@@ -28,6 +29,7 @@ import type { PersistedProveArtifact } from '../src/server/verify/coding-prove/p
 import { serveWriteLedger } from './helpers/chatty-login-app.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const RUN = 'run-r4b'
 const IDS: Readonly<Record<string, string>> = {
@@ -94,7 +96,7 @@ async function openRun(t: TestContext) {
   const openHost = () => {
     const rounds = new Set<string>()
     const deps = gate6ProveRetestDeps({
-      ...{ runId: RUN, broker, grant, sanitizedRepoDir: null },
+      ...{ runId: RUN, broker, grant, sanitizedRepoDir: SOURCE_REPO_DIR },
       artifact: { targetOrigin: app.origin } as PersistedProveArtifact,
     })
     const host = createCodingProveHost({
@@ -116,7 +118,7 @@ async function openRun(t: TestContext) {
 }
 
 const step = (method: string, path: string) =>
-  `await kovo.http('admin', { method: '${method}', url: '${path}' })\n`
+  `await kovo.user('admin').fetch('${path}', { method: '${method}' })\n`
 
 test('a second host on the same broker and run neither reads nor ends the first host live round', async t => {
   const run = await openRun(t)
@@ -354,6 +356,208 @@ describe('plaintext tunnel gate', () => {
       assert.deepEqual(selectedSubprotocolOf([GRAPHQL], answered), {
         ...{ kind: 'unoffered', raw: answered.join(', ') },
       })
+  })
+})
+
+/** One tunnel whose two ends the test drives by hand; `received` is what reached the target. */
+function drivenTunnel(t: TestContext, judged: () => Promise<void> = async () => undefined) {
+  const [client, clientLeg] = duplexPair()
+  const [target, targetLeg] = duplexPair()
+  t.after(() => [client, clientLeg, target, targetLeg].forEach(leg => leg.destroy()))
+  const admitted: string[] = []
+  const refusals: string[] = []
+  const got = { target: '', client: '', targetEnded: false }
+  client.on('data', (chunk: Buffer) => void (got.client += chunk.toString('latin1')))
+  target.on('data', (chunk: Buffer) => void (got.target += chunk.toString('latin1')))
+  target.once('end', () => void (got.targetEnded = true))
+  openPlaintextWsTunnelGate({
+    ...{ client: clientLeg, target: targetLeg, head: Buffer.alloc(0), authority: 'app-a.test' },
+    tap: null,
+    admit: async hop => {
+      admitted.push(hop.kind === 'ws_c2s_frame' ? hop.payload.toString() : hop.kind)
+      await judged()
+    },
+    onRefused: reason => void refusals.push(reason),
+  })
+  const key = randomBytes(16).toString('base64')
+  const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+  const upgrade = [
+    ...['GET /socket HTTP/1.1', 'Host: app-a.test', 'Connection: Upgrade', 'Upgrade: websocket'],
+    ...['Sec-WebSocket-Version: 13', `Sec-WebSocket-Key: ${key}`, '\r\n'],
+  ].join('\r\n')
+  const answer = [
+    ...['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade'],
+    ...[`Sec-WebSocket-Accept: ${accept.digest('base64')}`, '\r\n'],
+  ].join('\r\n')
+  /** Every leg is in memory, so a few turns of the loop carry whatever can still move. */
+  const quiet = async () => {
+    for (let turn = 0; turn < 10; turn += 1) await nextTurn()
+  }
+  const clientSends = (text: string) => (client.write(text, 'latin1'), quiet())
+  const targetSends = (text: string) => (target.write(text, 'latin1'), quiet())
+  const targetCloses = () => (targetLeg.destroy(), quiet())
+  const clientEnds = () => (client.end(), quiet())
+  /** A refused client stays paused; its bytes reach the gate again only when someone resumes it. */
+  const ownerResumes = () => (clientLeg.resume(), quiet())
+  return {
+    ...{ admitted, refusals, got, upgrade, answer, quiet },
+    ...{ clientSends, targetSends, targetCloses, clientEnds, ownerResumes },
+  }
+}
+
+/** One client frame under the zero mask, as latin1 text. */
+const frameOf = (first: number, payload: string): string =>
+  Buffer.from([first, 0x80 | payload.length, 0, 0, 0, 0]).toString('latin1') + payload
+const FRAME = {
+  message: frameOf(0x81, 'ping'),
+  textStart: frameOf(0x01, 'he'),
+  lastPart: frameOf(0x80, 'llo'),
+  ping: frameOf(0x89, ''),
+  close: frameOf(0x88, ''),
+}
+const NOT_ACCEPTED = ['plaintext tunnel refused: the target did not accept the upgrade']
+
+describe('plaintext tunnel gate, by the order of events', () => {
+  test('a message sent before the answer is held until the whole 101 is in', async t => {
+    const { got, admitted, refusals, ...tunnel } = drivenTunnel(t)
+    await tunnel.clientSends(tunnel.upgrade + FRAME.message)
+    await tunnel.targetSends(`HTTP/1.1 103 Early Hints\r\n\r\n${tunnel.answer.slice(0, 40)}`)
+    assert.equal(got.target, tunnel.upgrade)
+    assert.deepEqual(admitted, ['ws_upgrade'])
+    await tunnel.targetSends(tunnel.answer.slice(40))
+    assert.equal(got.target, tunnel.upgrade + FRAME.message)
+    assert.deepEqual(admitted, ['ws_upgrade', 'ping'])
+    assert.deepEqual(refusals, [])
+  })
+
+  test('a client that ends while its message is held still gets it judged and sent first', async t => {
+    const { got, refusals, ...tunnel } = drivenTunnel(t)
+    await tunnel.clientSends(tunnel.upgrade + FRAME.message)
+    await tunnel.clientEnds()
+    assert.equal(got.targetEnded, false)
+    await tunnel.targetSends(tunnel.answer)
+    assert.equal(got.target, tunnel.upgrade + FRAME.message)
+    assert.equal(got.targetEnded, true)
+    assert.deepEqual(refusals, [])
+  })
+
+  test('a 101 sent before the upgrade answers nothing, and the next message is refused', async t => {
+    const { got, admitted, refusals, ...tunnel } = drivenTunnel(t)
+    await tunnel.targetSends(tunnel.answer)
+    await tunnel.clientSends(tunnel.upgrade)
+    await tunnel.targetSends(tunnel.answer)
+    // The upgrade itself is still judged and sent: only what follows it needs the answer.
+    assert.equal(got.target, tunnel.upgrade)
+    assert.deepEqual(refusals, [])
+    await tunnel.clientSends(FRAME.message)
+    assert.equal(got.target, tunnel.upgrade)
+    assert.deepEqual(admitted, ['ws_upgrade'])
+    assert.deepEqual(refusals, NOT_ACCEPTED)
+  })
+
+  test('a 101 sent while the upgrade is still judged answers nothing either', async t => {
+    const verdict = Promise.withResolvers<void>()
+    const { got, refusals, ...tunnel } = drivenTunnel(t, () => verdict.promise)
+    await tunnel.clientSends(tunnel.upgrade)
+    await tunnel.targetSends(tunnel.answer)
+    assert.equal(got.target, '')
+    verdict.resolve()
+    await tunnel.quiet()
+    await tunnel.targetSends(tunnel.answer)
+    await tunnel.clientSends(FRAME.message)
+    assert.equal(got.target, tunnel.upgrade)
+    assert.deepEqual(refusals, NOT_ACCEPTED)
+  })
+
+  test('a target that closes before its answer refuses the next message, held or not', async t => {
+    const early = drivenTunnel(t)
+    await early.targetCloses()
+    await early.clientSends(early.upgrade)
+    assert.deepEqual(early.refusals, [])
+    await early.clientSends(FRAME.message)
+    assert.deepEqual(early.refusals, NOT_ACCEPTED)
+
+    const unanswered = drivenTunnel(t)
+    await unanswered.clientSends(unanswered.upgrade)
+    await unanswered.targetSends(unanswered.answer.slice(0, 40))
+    await unanswered.targetCloses()
+    assert.deepEqual(unanswered.refusals, [])
+    await unanswered.clientSends(FRAME.message)
+    assert.deepEqual(unanswered.refusals, NOT_ACCEPTED)
+
+    const holding = drivenTunnel(t)
+    await holding.clientSends(holding.upgrade + FRAME.message)
+    assert.deepEqual(holding.refusals, [])
+    await holding.targetCloses()
+    assert.deepEqual(holding.refusals, NOT_ACCEPTED)
+    assert.deepEqual(holding.admitted, ['ws_upgrade'])
+  })
+
+  test('nothing the target does after its 101 changes that answer', async t => {
+    const { got, admitted, refusals, ...tunnel } = drivenTunnel(t)
+    const later = 'HTTP/1.1 403 Forbidden\r\n\r\n'
+    await tunnel.clientSends(tunnel.upgrade)
+    await tunnel.targetSends(tunnel.answer)
+    await tunnel.targetSends(later)
+    assert.equal(got.client, tunnel.answer + later)
+    await tunnel.clientSends(FRAME.message)
+    assert.equal(got.target, tunnel.upgrade + FRAME.message)
+    await tunnel.targetCloses()
+    await tunnel.clientSends(FRAME.message)
+    assert.deepEqual(admitted, ['ws_upgrade', 'ping', 'ping'])
+    assert.deepEqual(refusals, [])
+  })
+
+  test('a ping passes inside a fragmented message, which is judged and sent whole', async t => {
+    const { got, admitted, refusals, ...tunnel } = drivenTunnel(t)
+    await tunnel.clientSends(tunnel.upgrade)
+    await tunnel.targetSends(tunnel.answer)
+    await tunnel.clientSends(FRAME.textStart + FRAME.ping)
+    assert.equal(got.target, tunnel.upgrade + FRAME.ping)
+    await tunnel.clientSends(FRAME.lastPart + FRAME.message)
+    assert.equal(
+      got.target,
+      tunnel.upgrade + FRAME.ping + FRAME.textStart + FRAME.lastPart + FRAME.message,
+    )
+    assert.deepEqual(admitted, ['ws_upgrade', 'hello', 'ping'])
+    assert.deepEqual(refusals, [])
+  })
+
+  test('a frame its phase does not expect is refused, once, and nothing follows it', async t => {
+    for (const [sent, passed, reason] of [
+      [FRAME.close + FRAME.message, FRAME.close, 'a frame follows the close frame'],
+      [FRAME.close + FRAME.ping, FRAME.close, 'a frame follows the close frame'],
+      // A close inside a message drops its parts: they were never judged.
+      [
+        FRAME.textStart + FRAME.close + FRAME.lastPart,
+        FRAME.close,
+        'a frame follows the close frame',
+      ],
+      [FRAME.lastPart, '', 'a fragment is out of order'],
+      [FRAME.textStart + FRAME.message, '', 'a fragment is out of order'],
+    ] as const) {
+      const { got, admitted, refusals, ...tunnel } = drivenTunnel(t)
+      await tunnel.clientSends(tunnel.upgrade)
+      await tunnel.targetSends(tunnel.answer)
+      await tunnel.clientSends(sent)
+      await tunnel.clientSends(FRAME.message)
+      await tunnel.ownerResumes()
+      assert.equal(got.target, tunnel.upgrade + passed)
+      assert.deepEqual(admitted, ['ws_upgrade'])
+      assert.deepEqual(refusals, [`plaintext tunnel refused: ${reason}`])
+    }
+  })
+
+  test('an answer that arrives after a refusal reopens nothing', async t => {
+    const { got, refusals, ...tunnel } = drivenTunnel(t, () =>
+      Promise.reject(new Error('refused by the judge')),
+    )
+    await tunnel.clientSends(tunnel.upgrade)
+    await tunnel.targetSends(tunnel.answer)
+    await tunnel.clientSends(tunnel.upgrade + FRAME.message)
+    await tunnel.ownerResumes()
+    assert.equal(got.target, '')
+    assert.deepEqual(refusals, ['refused by the judge'])
   })
 })
 

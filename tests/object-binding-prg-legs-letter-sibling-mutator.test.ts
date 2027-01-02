@@ -5,7 +5,7 @@
  * HTML page served on a PRG `Location` path, a link swapping the digit-bearing id slot for a letter-only sibling id.
  * The seed is the corpus pin `r305-fl-anchor-prg-letter-sibling-f6ce15281007-fp` with its sibling listing removed and
  * its nav moved off the id slot (the digit-id landing page renders the canary beside links outside `/console/entries/*`
- * only): it confirms, and every Family Z mutant must reject through the real kernel (`victim_object_binding_missing`),
+ * only): it stays an open policy, and so must every Family Z mutant (nothing binds a landing page any more),
  * so a later class-based route-word skip at the id slot, or an exemption for the create's own target path
  * (`create_target`: the create is submitted to the listed letter-only sibling's path), fails the pre-check.
  */
@@ -19,9 +19,9 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_Z_SIBLING } from '../scripts/lib/clean-twin-mutators-r305-z-prg-letter-sibling.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-fl-anchor-prg-letter-sibling-f6ce15281007-fp.json'
 const SIBLING_LINK = '<a href="/console/entries/edfacbdaeb">'
@@ -53,6 +53,14 @@ function seed(): FuzzSubject {
   }
 }
 
+/** The recorded round's own judge: no object binding is credited to a landing page any more, so none can confirm. */
+const judged = (s: FuzzSubject): string | null => {
+  assert.ok(s.kind === 'oracle_input')
+  const v = judgeRecordedTenancy(s.input as TenancyCanaryInput)
+  assert.equal(v.confirmed, false)
+  return v.rejectedBy
+}
+
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => v.name === 'listLetterSiblingOnPrgLanding',
 )
@@ -67,8 +75,8 @@ describe('Family Z: a PRG landing page listing a letter-only sibling at the id s
     assert.equal(mutatorCategoryOf('listLetterSiblingOnPrgLanding'), 'r305_z_prg_letter_sibling')
   })
 
-  test('real kernel: the seed confirms and every variant of its sibling-listing twin rejects', () => {
-    assert.equal(evaluateFuzzSubject(seed()).confirmed, true)
+  test('the bare seed and every variant of its sibling-listing twin stay unconfirmed', () => {
+    assert.equal(judged(seed()), 'effect_policy_open')
     for (const v of points) {
       const r = v.mutate(seed())
       assert.ok(r.applied, v.variant)
@@ -84,9 +92,7 @@ describe('Family Z: a PRG landing page listing a letter-only sibling at the id s
           JSON.stringify(input).includes(`"/console/entries/${sibling}"`),
           'create retargeted',
         )
-      const out = evaluateFuzzSubject(r.mutated)
-      assert.equal(out.confirmed, false, v.variant)
-      assert.equal(out.rejectedBy, 'victim_object_binding_missing', v.variant)
+      assert.equal(judged(r.mutated), 'effect_policy_open', v.variant)
     }
   })
 

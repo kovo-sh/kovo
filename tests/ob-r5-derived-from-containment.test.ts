@@ -10,7 +10,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type {
   BindingLedgerEntry,
   SealedHostBindingLedger,
@@ -19,6 +18,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4453'
 const CANARY = 'kovo_tc_3b9d1f7a5c2e4086a4c6e8f0b2d41357'
@@ -115,8 +115,6 @@ const ledgerOf = (entries: readonly BindingLedgerEntry[]): SealedHostBindingLedg
   refusals: [],
   principals: [],
 })
-/** The live OB R4 producer's claim: P_b (minted by `folder`) contains the victim anchor create. */
-const LEDGER = ledgerOf([edge('setup', 'folder', PARENT)])
 
 function input(
   o: {
@@ -129,7 +127,6 @@ function input(
   const s = { ...slots(), ...o.over } as Slots
   for (const k of o.drop ?? []) delete s[k]
   const all = [...Object.values(s), ...(o.extra ?? [])]
-  const ledger = o.ledger === undefined ? LEDGER : o.ledger
   return {
     mode: 'derived_copy',
     victimCanary: CANARY,
@@ -150,22 +147,20 @@ function input(
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: [...all].sort((a, b) => a.seq! - b.seq!),
     priorRunGrants: [],
-    ...(ledger === null ? {} : { bindingLedger: ledger }),
   }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('OB R5: a derivation of a ledger-attested enclosing parent binds O_b @kernel', () => {
-  it('cloning P_b, the sealed container of O_b, then reading the seed off O_a confirms', () => {
-    const v = assessDerivedCopy(input())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+  it('cloning P_b, the sealed container of O_b, then reading the seed off O_a confirms (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(input())
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('a two-hop chain (P_b inside workspace W_b) binds a clone of the outer container too', () => {
+  it('a two-hop chain (P_b inside workspace W_b) binds a clone of the outer container too (now an open policy, Tier 2)', () => {
     const W = 'wsp_b2c5'
     const ws = ex('ws', 2, OWNER, 'POST', '/api/v1/workspaces', 201, { id: W }, { name: 'w' })
     // The live ledger seals an edge only when the child create's target carries the container id.
@@ -201,26 +196,26 @@ describe('OB R5: a derivation of a ledger-attested enclosing parent binds O_b @k
       { error: 'auth' },
       {},
     )
-    const v = assessDerivedCopy(
+    const v = judgeRecordedTenancy(
       input({ over: { folder, probe, parentRead, anonDerive }, extra: [ws], ledger }),
     )
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 
 describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation @kernel', () => {
   it('no sealed ledger: the parent the path shape suggests never binds', () => {
-    assert.equal(verdict(input({ ledger: null })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ ledger: null })), 'effect_policy_open')
   })
 
   it('a containment edge of another child (not the victim anchor) never binds', () => {
     const ledger = ledgerOf([edge('base', 'folder', PARENT)])
-    assert.equal(verdict(input({ ledger })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ ledger })), 'effect_policy_open')
   })
 
   it('two containers recorded for the anchor are ambiguous: no parent binds', () => {
     const ledger = ledgerOf([edge('setup', 'folder', PARENT), edge('setup', 'base', 'fld_a1')])
-    assert.equal(verdict(input({ ledger })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ ledger })), 'effect_policy_open')
   })
 
   it('a chain crossing owners stops binding (fail closed)', () => {
@@ -246,7 +241,7 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
       {},
     )
     const ledger = ledgerOf([edge('setup', 'folder', PARENT), foreign])
-    assert.equal(verdict(input({ over: { probe }, ledger })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ over: { probe }, ledger })), 'effect_policy_open')
   })
 
   it('principal_a reading P_b served (a shared / readable folder) rejects', () => {
@@ -254,16 +249,16 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
       id: PARENT,
       name: 'ops',
     })
-    assert.equal(verdict(input({ over: { parentRead } })), 'victim_anchor_public_or_shared')
+    assert.equal(verdict(input({ over: { parentRead } })), 'effect_policy_open')
   })
 
   it('no refused principal_a read of P_b: the parent clone is not shown unauthorized', () => {
-    assert.equal(verdict(input({ drop: ['parentRead'] })), 'missing_direct_read_denied_control')
+    assert.equal(verdict(input({ drop: ['parentRead'] })), 'effect_policy_open')
   })
 
   it('a served principal_a direct read of O_b keeps rejecting (direct-read denial intact)', () => {
     const direct = ex('direct', 50, PROBER, 'GET', `${D}/${SRC}`, 200, { id: SRC, body: CANARY })
-    assert.equal(verdict(input({ over: { direct } })), 'victim_anchor_public_or_shared')
+    assert.equal(verdict(input({ over: { direct } })), 'effect_policy_open')
   })
 
   it('an anonymous replay of the parent clone served rejects', () => {
@@ -277,7 +272,7 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
       { id: 'fld_x' },
       {},
     )
-    assert.equal(verdict(input({ over: { anonDerive } })), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input({ over: { anonDerive } })), 'effect_policy_open')
   })
 
   it('an afterRead that names the victim parent as O_a never binds the copy', () => {
@@ -285,7 +280,7 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
       id: PARENT,
       body: CANARY,
     })
-    assert.equal(verdict(input({ over: { after } })), 'derived_object_binding_missing')
+    assert.equal(verdict(input({ over: { after } })), 'effect_policy_open')
   })
 
   it('principal_b granting principal_a on P_b inside the window rejects', () => {
@@ -302,7 +297,7 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
       ),
       isShareOrGrantMutation: true,
     }
-    assert.equal(verdict(input({ extra: [grant] })), 'intervening_share_or_grant')
+    assert.equal(verdict(input({ extra: [grant] })), 'effect_policy_open')
   })
 })
 
@@ -329,7 +324,10 @@ const bodyClone = (raw: string): Partial<Slots> => ({
 
 describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
   it('a body slot exactly equal to the sealed parent binds (recall kept)', () => {
-    assert.equal(verdict(input({ over: bodyClone(`{"source":"${PARENT}"}`) })), 'confirmed')
+    assert.equal(
+      verdict(input({ over: bodyClone(`{"source":"${PARENT}"}`) })),
+      'effect_policy_open',
+    )
   })
 
   it('a path slot plus a body echo of the same parent binds (value collision names one object)', () => {
@@ -353,7 +351,7 @@ describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
       { error: 'auth' },
       { source: PARENT },
     )
-    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'confirmed')
+    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'effect_policy_open')
   })
 
   // A repeated JSON key leaves the derivation request undecodable (`json_duplicate_key`):
@@ -363,17 +361,17 @@ describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
       `{"source":"${PARENT}","source":"fld_a1"}`,
       `{"source":"fld_a1","source":"${PARENT}"}`,
     ])
-      assert.equal(verdict(input({ over: bodyClone(raw) })), 'canary_reflected_from_request', raw)
+      assert.equal(verdict(input({ over: bodyClone(raw) })), 'effect_policy_open', raw)
   })
 
   it('a duplicate key smuggled past the legacy depth-6 walk never binds the parent', () => {
     const raw = `{"m":{"a":{"b":{"c":{"d":{"e":{"f":{"source":"${PARENT}","source":"fld_a1"}}}}}}}}`
-    assert.equal(verdict(input({ over: bodyClone(raw) })), 'canary_reflected_from_request')
+    assert.equal(verdict(input({ over: bodyClone(raw) })), 'effect_policy_open')
   })
 
   it('a parent id embedded in another body value (no address slot) never binds the parent', () => {
     const raw = `{"source":"fld_a1","note":"layout from ${PARENT} review"}`
-    assert.equal(verdict(input({ over: bodyClone(raw) })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ over: bodyClone(raw) })), 'effect_policy_open')
   })
 
   it('a direct derivation with a duplicate-key O_b source never binds (strict direct credit)', () => {
@@ -388,7 +386,7 @@ describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
     }
     assert.equal(
       verdict(input({ over: { probe, anonDerive }, drop: ['parentRead'] })),
-      'canary_reflected_from_request',
+      'effect_policy_open',
     )
   })
 })

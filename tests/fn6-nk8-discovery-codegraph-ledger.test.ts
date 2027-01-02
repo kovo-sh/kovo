@@ -3,7 +3,7 @@
  * its reader) and a clean twin (what must stay withheld, unlisted or proved still is):
  *   1. program source under `credentials/` is admitted; its data, keys and every dot-dir stay withheld and only counted;
  *   2. a prove round no kernel judged leaves its operation unproved;
- *   3. source in a language without a grammar is a `no_grammar` gap and a frontier file; assets are neither;
+ *   3. source in a language without a grammar is a `no_grammar` gap; an asset is none;
  *   4. GraphQL schema fields join the surface ledger on the path the wire shows, never on a guessed one;
  *   5. every in-scope declared server of an OpenAPI route is published.
  */
@@ -23,7 +23,6 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { bumpRepoTopology, buildRepoTopologyDigest } from '../src/server/discovery/repo-topology.ts'
 import { buildRepoSourceIndex, sourceFileEligibilityOf } from '../src/server/discovery/repo-walk.ts'
-import { readCodeGraphIndex } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { planeDeclaredGraphqlOf } from '../src/server/engine/coding-swarm/declared-graphql-surface.ts'
 import {
   RunSurfaceAdapter,
@@ -41,6 +40,8 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { copyTreeCow } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import { assertSanitizedLabBuildContext } from '../src/server/runtime/lab/lab-build-executor.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
+import { sourceOpenOps } from './helpers/open-rows.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const TARGET = 'http://app-a.test'
 const SECOND = 'http://api.app-a.test'
@@ -132,12 +133,13 @@ describe('credentials/ holds first-party source and secret data', () => {
   })
 })
 
-describe('only a round a kernel judged proves an operation', () => {
-  const reject = (reasonCode: string) =>
-    ({ confirmed: false, oracle: 'cross_tenant_read', reasonCode }) as Parameters<
-      typeof recordProveVerdict
-    >[1]
-  const unprovedAfter = (reasonCode: string): number => {
+describe('only a confirmation or a refutation settles an operation', () => {
+  const reject = (reasonCode: string, fact: object | null) =>
+    ({
+      ...{ confirmed: false, oracle: 'cross_tenant_read', reasonCode },
+      ...(fact === null ? {} : { rejectionFacts: { witness: { kind: 'typed_fact', fact } } }),
+    }) as Parameters<typeof recordProveVerdict>[1]
+  const unprovedAfter = (reasonCode: string, fact: object | null = null): number => {
     const r = verdictRecorder({ origin: TARGET, actor: 'bob', n: 1 })
     r.ledger.recordDiscovery({
       source: 'source_attested',
@@ -145,18 +147,19 @@ describe('only a round a kernel judged proves an operation', () => {
       method: 'GET',
       path: '/api/o0/items',
     })
-    r.record(reject(reasonCode), 0)
+    r.record(reject(reasonCode, fact), 0)
     assert.equal(r.proofsOf(0).length, 1, `${reasonCode} is recorded`)
     const checkpoint = JSON.parse(JSON.stringify(surfaceCheckpointOf(r.ledger.snapshot())))
     assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'loaded')
     for (const verdict of [
       { kind: 'kernel_judged', outcome: 'confirmed' },
       { kind: 'host_unarmed', outcome: 'enforced_control' },
+      { kind: 'policy_sealed', outcome: 'enforced_control' },
     ]) {
       checkpoint.operations[0].proofs[0].verdict = verdict
       assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'invalid', verdict.kind)
     }
-    return adapterOver(r.ledger).coverage().unproved_source_routes.length
+    return sourceOpenOps(adapterOver(r.ledger).coverage()).length
   }
 
   test('TP: an unarmed, transient or blocked round leaves the operation unproved', () => {
@@ -170,9 +173,33 @@ describe('only a round a kernel judged proves an operation', () => {
       assert.equal(unprovedAfter(code), 1, code)
   })
 
-  test('clean twin: an enforced, inapplicable or open kernel verdict still closes it', () => {
-    for (const code of ['enforced_control', 'not_applicable', 'terminal_oracle_rejected'])
+  test('TP: a kernel reject that refutes nothing leaves the operation unproved', () => {
+    for (const code of [
+      'enforced_control',
+      'not_applicable',
+      'terminal_oracle_rejected',
+      'baseline_already_authorized',
+      'effect_policy_open',
+    ])
+      assert.equal(unprovedAfter(code), 1, code)
+  })
+
+  test('clean twin: a refutation closes it', () => {
+    for (const code of ['public_operation_veto', 'actor_role_not_below_required'])
       assert.equal(unprovedAfter(code), 0, code)
+  })
+
+  test('an open policy closes it only beside the host fact that its effect is sealed for the review', () => {
+    const sealed = { kind: 'policy_effect_sealed', effect: 'disclosure' }
+    const role = (wireEffectSealed: boolean) => ({ kind: 'role_premise_gap', wireEffectSealed })
+    assert.equal(unprovedAfter('effect_policy_open', sealed), 0)
+    assert.equal(unprovedAfter('effect_policy_open', role(true)), 0)
+    assert.equal(unprovedAfter('effect_policy_open', role(false)), 1)
+    assert.equal(
+      unprovedAfter('enforced_control', sealed),
+      1,
+      'the seal speaks for an open policy alone',
+    )
   })
 
   test('a confirmation is judged only with its receipt', () => {
@@ -213,25 +240,44 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
     bump,
   })
   await surface.seedSharedPlane(plane, new AbortController().signal)
+  await codeGraphSettled(plane)
   await surface.drainCodeGraph()
   const adapter = adapterOver(new RunSurfaceLedger(), bump)
   adapter.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
   adapter.seedDeclaredGraphql(planeDeclaredGraphqlOf(plane))
-  adapter.bindCodeGraph(() => readCodeGraphIndex(plane, bump))
   let n = 0
   const answer = (path: string, status: number): void => {
     n += 1
     adapter.recordHop({
       lane: { kind: 'settled', workerId: 'w1', roundId: `r${n}` },
+      isProveRound: false,
       origin: TARGET,
       method: 'POST',
       opId: `POST ${path}`,
+      surfacePath: path,
+      formPairs: [],
       wireRoute: path.split('#', 1)[0]!,
       persona: 'bob',
       status,
       exchangeId: `ex-${n}`,
-      redirectLocationTemplate: null,
+      redirectTarget: null,
+      requestAuth: 'unattested',
+      anonymousCarriers: null,
+      credentialBearing: { kind: 'none' },
       allowedMethods: [],
+      formActions: [],
+      wireObservedServedIdParams: [],
+      // The answer executed every root field the opId names.
+      graphqlEnvelope: {
+        kind: 'graphql_envelope',
+        servedOperations: path
+          .split(':')
+          .at(-1)!
+          .split(',')
+          .map(field => `gql:query:${field}`),
+        failedOperations: [],
+        errorReading: null,
+      },
       fork: { kind: 'canonical' },
     } as Parameters<RunSurfaceAdapter['recordHop']>[0])
   }
@@ -254,12 +300,9 @@ describe('source without a grammar is a gap', () => {
       assert.deepEqual(sourceFileEligibilityOf(ext, exts), { kind: 'non_source_asset' }, ext)
   })
 
-  test('TP: an unmapped source file is counted and sits on the unvisited frontier', async t => {
+  test('TP: an unmapped source file is counted', async t => {
     const b = await booted(t, { 'src/a.ts': 'export {}\n', 'app/Orders.kt': 'class Orders\n' })
     assert.equal(b.counts['surface.code_graph.skipped.no_grammar'], 1)
-    assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['app/Orders.kt', 'src/a.ts'])
-    b.adapter.recordLeadFile('app/Orders.kt')
-    assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['src/a.ts'])
   })
 
   test('clean twin: config, style, test and ignored files leave the graph complete', async t => {
@@ -273,7 +316,7 @@ describe('source without a grammar is a gap', () => {
       '.gitignore': 'gen/\n',
     })
     assert.equal(b.counts['surface.code_graph.skipped.no_grammar'], undefined)
-    assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['src/a.ts'])
+    assert.equal(b.counts['surface.code_graph.files'], 1)
   })
 })
 
@@ -304,7 +347,7 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     const b = await booted(t, FILES)
     b.answer('/api/graphql#gql:query:posts', 200)
     assert.deepEqual(b.ops(), [
-      'POST /api/graphql#gql:query:posts sent declared_spec',
+      'POST /api/graphql#gql:query:posts acted declared_spec',
       'POST /api/graphql#gql:query:me unsent declared_spec',
       'POST /api/graphql#gql:mutation:addPost unsent declared_spec',
     ])
@@ -315,7 +358,8 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     assert.equal(b.adapter.tally().declaredSpecOps, 5)
     b.answer('/admin/gql#gql:query:audit,me', 200)
     assert.deepEqual(b.unplaced(), [])
-    assert.ok(b.ops().includes('POST /admin/gql#gql:query:audit unsent declared_spec'))
+    assert.ok(b.ops().includes('POST /admin/gql#gql:query:audit acted declared_spec'))
+    assert.ok(b.ops().includes('POST /admin/gql#gql:query:me acted declared_spec'))
   })
 
   test('an emitted schema beside its modules binds once a second field singles it out', async t => {
@@ -337,7 +381,9 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     b.answer('/graphql#gql:query:__schema', 200)
     b.answer('/posts', 200)
     assert.equal(b.unplaced().length, 5)
-    assert.ok(b.ops().every(o => o.endsWith(' sent ')))
+    assert.ok(
+      b.ops().every(o => o.endsWith(o.includes(':posts ') ? ' probed_unserved ' : ' acted ')),
+    )
   })
 
   test('clean twin: a schema whose path is withheld is counted, never named; none writes no doc', async t => {
@@ -385,4 +431,20 @@ describe('every in-scope declared server is published', () => {
       ['/v9/items/:id'],
     )
   })
+})
+
+test('a file 18 directories deep is indexed; one past the walk ceiling is a named gap', t => {
+  const deep = (levels: number) =>
+    `${Array.from({ length: levels }, (_, i) => `d${i}`).join('/')}/handler.ts`
+  const root = repo(t, { [deep(18)]: 'export const a = 1\n', [deep(30)]: 'export const b = 1\n' })
+  const budgets = resolveDataAccessObligationScanBudgets({ env: {} })
+  const index = buildRepoSourceIndex(root, budgets, { exts: new Set(['.ts']) })
+  assert.deepEqual(
+    index.files.map(f => f.rel),
+    [deep(18)],
+  )
+  assert.deepEqual(
+    index.skipped.map(s => [s.rel.split('/').length, s.reason]),
+    [[budgets.maxDepth + 1, 'max_depth']],
+  )
 })

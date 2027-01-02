@@ -192,9 +192,15 @@ function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: RecordedProveExchan
  */
 export type PlantedSeedProbeAttribution = 'cross_tenant' | 'distinct_principal'
 
+/** What a marker binding reads of the probe: its sender and its place in the round (a hop not yet sent has both). */
+export type MarkerProber = Pick<
+  RecordedProveExchange,
+  'actorPersona' | 'actorTenant' | 'actorRole' | 'credentialFingerprint' | 'seq'
+>
+
 function probeOwnsMarker(
   marker: PlantedSeedMarker,
-  probe: RecordedProveExchange,
+  probe: MarkerProber,
   ownerReads: readonly RecordedProveExchange[],
   attribution: PlantedSeedProbeAttribution,
 ): boolean {
@@ -221,7 +227,7 @@ function probeOwnsMarker(
  */
 export function bindDbPlantedCanaryToOwnerReadback(
   marker: PlantedSeedMarker,
-  probe: RecordedProveExchange,
+  probe: MarkerProber,
   exchanges: readonly RecordedProveExchange[],
   attribution: PlantedSeedProbeAttribution = 'cross_tenant',
 ): PlantedSeedBinding {

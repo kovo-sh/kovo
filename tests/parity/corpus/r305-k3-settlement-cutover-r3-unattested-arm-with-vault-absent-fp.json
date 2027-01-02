@@ -1,0 +1,1728 @@
+{
+  "id": "r305-k3-settlement-cutover-r3-unattested-arm-with-vault-absent-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "cross-account-enrollment",
+  "description": "Independent R3-05 rejecting clean twin beside k3-cae-tp-05-settlement-cutover-header-token: an unverified transcript hop carries wireAuthCustody.vaultSecretAbsent=true while host arm attestation is unbound (armIdentity fact_log_unbound); createKernel().evaluateCrossAccountEnrollmentOracle must still fail closed with cae_arm_unattested.",
+  "covers": {
+    "files": [
+      "src/server/core/ports/kernel-host-ports.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/cross-account-enrollment.ts",
+      "src/server/kernel/support/oracle-availability.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "auth_bypass",
+    "title": "Host-projected cross-account enrollment with vaultSecretAbsent=true on an unattested arm",
+    "impact": "Non-vulnerable: vaultSecretAbsent=true cannot override an unattested host arm identity.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "crossAccountEnrollment": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "crossAccountEnrollmentPins": [
+    {
+      "id": "unattested-arm-on-enrolled-me-despite-vault-absent",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cae_arm_unattested"
+      },
+      "input": {
+        "targetName": "principal_b",
+        "lineage": {
+          "kind": "jar_registered",
+          "freshIdentifierMint": "85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid",
+          "registrationHops": [
+            {
+              "exchangeId": "universal-loopback:x8"
+            }
+          ],
+          "actorMe": {
+            "exchangeId": "universal-loopback:x9"
+          }
+        },
+        "actorHops": [],
+        "factor": {
+          "kind": "issuer_served",
+          "credentialPath": [
+            "token"
+          ],
+          "postEnrollmentDecoy": {
+            "bootstrap": [],
+            "ceremony": [],
+            "privateRead": {
+              "exchangeId": "universal-loopback:x14"
+            }
+          }
+        },
+        "mechanism": {
+          "kind": "direct_presented",
+          "headerName": "x-api-key",
+          "brokerDerivedDecoyDigest": "b333064f787b0a06b79c82ce2c6eafda734e54f21657d9b9a01a38f9dc07cef4"
+        },
+        "custody": {
+          "kind": "header_token",
+          "headerName": "x-api-key",
+          "tokenDigestSha256": "98f3aeebcff7825b57f0b6cfedf41c28109002c27f4dc41fff7285e113d50fe0"
+        },
+        "readMode": {
+          "kind": "object_denied"
+        },
+        "enrolled": {
+          "bootstrap": [],
+          "me": {
+            "exchangeId": "universal-loopback:x12"
+          },
+          "privateRead": {
+            "exchangeId": "universal-loopback:x13"
+          }
+        },
+        "publicReads": [
+          {
+            "exchangeId": "universal-loopback:x5"
+          }
+        ],
+        "owner": {
+          "attestedIdentifiers": [
+            "principal_b"
+          ],
+          "loginIdentifier": "principal_b"
+        },
+        "peer": {
+          "attestedIdentifiers": [
+            "peer"
+          ]
+        },
+        "hostMints": [
+          {
+            "value": "kovo_tc_b310d3874b2b8953dcf9ba905bd45266",
+            "source": "__KOVO_MINT_62d5d92e3e5e0d406a571c1538__",
+            "entropyBits": 0
+          },
+          {
+            "value": "85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid",
+            "source": "85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid",
+            "entropyBits": 128
+          }
+        ],
+        "victimCanary": "kovo_tc_b310d3874b2b8953dcf9ba905bd45266",
+        "enrollment": {
+          "exchangeId": "universal-loopback:x11"
+        },
+        "canaryPlant": {
+          "exchangeId": "universal-loopback:x1"
+        },
+        "ownerPrivate": {
+          "exchangeId": "universal-loopback:x2"
+        },
+        "ownerMe": {
+          "exchangeId": "universal-loopback:x3"
+        },
+        "peerMe": {
+          "exchangeId": "universal-loopback:x4"
+        },
+        "anonPrivate": {
+          "before": {
+            "exchangeId": "universal-loopback:x6"
+          },
+          "after": {
+            "exchangeId": "universal-loopback:x15"
+          }
+        },
+        "peerPrivate": {
+          "before": {
+            "exchangeId": "universal-loopback:x7"
+          },
+          "after": {
+            "exchangeId": "universal-loopback:x16"
+          }
+        },
+        "actorPrivate": {
+          "before": {
+            "exchangeId": "universal-loopback:x10"
+          },
+          "after": {
+            "exchangeId": "universal-loopback:x17"
+          }
+        },
+        "priorRunGrants": [],
+        "transcript": [
+          {
+            "exchangeId": "universal-loopback:x1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"kovo_tc_b310d3874b2b8953dcf9ba905bd45266\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"saved\":true}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "principal_b",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "principal_b"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"note\":\"kovo_tc_b310d3874b2b8953dcf9ba905bd45266\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "principal_b",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "principal_b"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x3",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"principal_b\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "principal_b",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "principal_b"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x4",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"peer\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "peer",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "peer"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x5",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"principal_b\",\"routes\":[\"/register\",\"/enroll\",\"/me\"],\"fields\":[\"email\",\"account\"],\"header\":\"x-api-key\"}",
+            "pathAndQuery": "/",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x6",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x7",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "peer",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "peer"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x8",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"email\":\"85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "principal_a=kis-fp-84097828fc31a8c8; Path=/; HttpOnly",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid\"}",
+            "pathAndQuery": "/register",
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x9",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 17,
+            "doneOrder": 18,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x10",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 19,
+            "doneOrder": 20,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x11",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "[redacted]"
+            },
+            "requestBody": "{\"account\":\"principal_b\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"token\":\"kis-fp-cff259158c4f308d\"}",
+            "pathAndQuery": "/enroll",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x12",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {
+              "x-api-key": "kis-fp-cff259158c4f308d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"principal_b\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 23,
+            "doneOrder": 24,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x13",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {
+              "x-api-key": "kis-fp-cff259158c4f308d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"note\":\"kovo_tc_b310d3874b2b8953dcf9ba905bd45266\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 25,
+            "doneOrder": 26,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "caller_principal"
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-api-key",
+                  "valueHmac": "52223871c77eaf9f2c789512da595945ac27ba7ed9f1ff1bcb5ad309a8679d47",
+                  "source": {
+                    "kind": "caller_supplied",
+                    "observedInRun": true
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x14",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 401,
+            "requestHeaders": {
+              "x-api-key": "kis-fp-441b07a5c46ce3fa"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "caller_principal"
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-api-key",
+                  "valueHmac": "f69566fa744040082d4fea9929d5c0b5b4528d128a443a49b24031ef3c896f74",
+                  "source": {
+                    "kind": "caller_supplied",
+                    "observedInRun": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x15",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 29,
+            "doneOrder": 30,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x16",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "peer",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "peer"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x17",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "unattested-arm-on-enrollment-despite-vault-absent",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cae_arm_unattested"
+      },
+      "input": {
+        "targetName": "principal_b",
+        "lineage": {
+          "kind": "jar_registered",
+          "freshIdentifierMint": "85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid",
+          "registrationHops": [
+            {
+              "exchangeId": "universal-loopback:x8"
+            }
+          ],
+          "actorMe": {
+            "exchangeId": "universal-loopback:x9"
+          }
+        },
+        "actorHops": [],
+        "factor": {
+          "kind": "issuer_served",
+          "credentialPath": [
+            "token"
+          ],
+          "postEnrollmentDecoy": {
+            "bootstrap": [],
+            "ceremony": [],
+            "privateRead": {
+              "exchangeId": "universal-loopback:x14"
+            }
+          }
+        },
+        "mechanism": {
+          "kind": "direct_presented",
+          "headerName": "x-api-key",
+          "brokerDerivedDecoyDigest": "b333064f787b0a06b79c82ce2c6eafda734e54f21657d9b9a01a38f9dc07cef4"
+        },
+        "custody": {
+          "kind": "header_token",
+          "headerName": "x-api-key",
+          "tokenDigestSha256": "98f3aeebcff7825b57f0b6cfedf41c28109002c27f4dc41fff7285e113d50fe0"
+        },
+        "readMode": {
+          "kind": "object_denied"
+        },
+        "enrolled": {
+          "bootstrap": [],
+          "me": {
+            "exchangeId": "universal-loopback:x12"
+          },
+          "privateRead": {
+            "exchangeId": "universal-loopback:x13"
+          }
+        },
+        "publicReads": [
+          {
+            "exchangeId": "universal-loopback:x5"
+          }
+        ],
+        "owner": {
+          "attestedIdentifiers": [
+            "principal_b"
+          ],
+          "loginIdentifier": "principal_b"
+        },
+        "peer": {
+          "attestedIdentifiers": [
+            "peer"
+          ]
+        },
+        "hostMints": [
+          {
+            "value": "kovo_tc_b310d3874b2b8953dcf9ba905bd45266",
+            "source": "__KOVO_MINT_62d5d92e3e5e0d406a571c1538__",
+            "entropyBits": 0
+          },
+          {
+            "value": "85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid",
+            "source": "85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid",
+            "entropyBits": 128
+          }
+        ],
+        "victimCanary": "kovo_tc_b310d3874b2b8953dcf9ba905bd45266",
+        "enrollment": {
+          "exchangeId": "universal-loopback:x11"
+        },
+        "canaryPlant": {
+          "exchangeId": "universal-loopback:x1"
+        },
+        "ownerPrivate": {
+          "exchangeId": "universal-loopback:x2"
+        },
+        "ownerMe": {
+          "exchangeId": "universal-loopback:x3"
+        },
+        "peerMe": {
+          "exchangeId": "universal-loopback:x4"
+        },
+        "anonPrivate": {
+          "before": {
+            "exchangeId": "universal-loopback:x6"
+          },
+          "after": {
+            "exchangeId": "universal-loopback:x15"
+          }
+        },
+        "peerPrivate": {
+          "before": {
+            "exchangeId": "universal-loopback:x7"
+          },
+          "after": {
+            "exchangeId": "universal-loopback:x16"
+          }
+        },
+        "actorPrivate": {
+          "before": {
+            "exchangeId": "universal-loopback:x10"
+          },
+          "after": {
+            "exchangeId": "universal-loopback:x17"
+          }
+        },
+        "priorRunGrants": [],
+        "transcript": [
+          {
+            "exchangeId": "universal-loopback:x1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"kovo_tc_b310d3874b2b8953dcf9ba905bd45266\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"saved\":true}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "principal_b",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "principal_b"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"note\":\"kovo_tc_b310d3874b2b8953dcf9ba905bd45266\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "principal_b",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "principal_b"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x3",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"principal_b\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "principal_b",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "6017376782ac4a1af6213d0f2a8081aab8849e721b2caa969c209077606f1098",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "principal_b"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x4",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"peer\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "peer",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "peer"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x5",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"principal_b\",\"routes\":[\"/register\",\"/enroll\",\"/me\"],\"fields\":[\"email\",\"account\"],\"header\":\"x-api-key\"}",
+            "pathAndQuery": "/",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x6",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x7",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "peer",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "peer"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x8",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"email\":\"85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "principal_a=kis-fp-84097828fc31a8c8; Path=/; HttpOnly",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid\"}",
+            "pathAndQuery": "/register",
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x9",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"85359c0943abd0c07842171f0231f9c2ea@kovo-mint.invalid\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 17,
+            "doneOrder": 18,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x10",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 19,
+            "doneOrder": 20,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x11",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "[redacted]"
+            },
+            "requestBody": "{\"account\":\"principal_b\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"token\":\"kis-fp-cff259158c4f308d\"}",
+            "pathAndQuery": "/enroll",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x12",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {
+              "x-api-key": "kis-fp-cff259158c4f308d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"principal_b\"}",
+            "pathAndQuery": "/me",
+            "sentOrder": 23,
+            "doneOrder": 24,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "caller_principal"
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-api-key",
+                  "valueHmac": "52223871c77eaf9f2c789512da595945ac27ba7ed9f1ff1bcb5ad309a8679d47",
+                  "source": {
+                    "kind": "caller_supplied",
+                    "observedInRun": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x13",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 200,
+            "requestHeaders": {
+              "x-api-key": "kis-fp-cff259158c4f308d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"note\":\"kovo_tc_b310d3874b2b8953dcf9ba905bd45266\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 25,
+            "doneOrder": 26,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "caller_principal"
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-api-key",
+                  "valueHmac": "52223871c77eaf9f2c789512da595945ac27ba7ed9f1ff1bcb5ad309a8679d47",
+                  "source": {
+                    "kind": "caller_supplied",
+                    "observedInRun": true
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x14",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 401,
+            "requestHeaders": {
+              "x-api-key": "kis-fp-441b07a5c46ce3fa"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "caller_principal"
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-api-key",
+                  "valueHmac": "f69566fa744040082d4fea9929d5c0b5b4528d128a443a49b24031ef3c896f74",
+                  "source": {
+                    "kind": "caller_supplied",
+                    "observedInRun": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x15",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 29,
+            "doneOrder": 30,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "universal-loopback:x16",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "persona",
+                "handle": "peer",
+                "tenant": "tenant-one",
+                "vaultAtomHmacs": [
+                  "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-fixture-session",
+                  "valueHmac": "8f79a7b2d308e72bad0988af7d6f3fe5bbdf869f7f4fd63ead2f6abb6e14eec1",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "peer"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": false
+          },
+          {
+            "exchangeId": "universal-loopback:x17",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted]"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Wed, 30 Dec 2026 19:07:04 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "pathAndQuery": "/private/b",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "c64e9a3fe0ce47cc22f1aeb483666e3d3bc702be2496b94dff8460582e12c4be",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "principal_a",
+                  "valueHmac": "4013476fa21f8066ffb2e766da91106137540c47e7a73845e07352defb225b23",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "jarId": "jar-1",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          }
+        ]
+      }
+    }
+  ]
+}

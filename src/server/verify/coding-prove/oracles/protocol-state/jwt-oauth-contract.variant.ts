@@ -3,7 +3,7 @@
  * and unauthenticated control arms, plus c55 M2 wire-token custody. The forged arms must be provably credential-free
  * apart from the token the script presented, and a probe replaying an in-run issued credential is genuine auth. Each
  * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess. A
- * tag-free `kovo.diff` round reads its `observe` read as `baseline`; an unbound `unauthControl` is the host's.
+ * tag-free `kovo.probe` round reads its `observe` read as `baseline`; an unbound `unauthControl` is the host's.
  * P2-2B-2: the causal kernel is the round's ONLY verdict source: the producer (`prove-causal-jwt-producer.ts`) arms the
  * `JwtOauthBypassCausalRequest` from the round's own wire facts and `kernel.evaluateCausalProof` settles it; a round
  * the producer cannot arm is a named custody gap, never a confirmation.
@@ -14,7 +14,7 @@ import { attestWireCustody } from '../../../../boundary/transport/broker-wire-cu
 import { jwsIn, requestSlotJws } from '../../../../kernel/support/jwt-wire-carrier.ts'
 import {
   type JwtCausalCustody,
-  type JwtForgeTechnique,
+  type JwtCausalUnarmedReason,
   probeJwsSha256Of,
   settleJwtOauthBypassCausal,
   slotRequestOf,
@@ -27,9 +27,7 @@ import {
   armCustodyOf,
   contractOf,
   NO_CONFIRMED_VETO,
-  ProtocolParamError,
   type ProtocolVariant,
-  stringParam,
 } from '../../prove-protocol-state-contracts.ts'
 import {
   armJarCustodyOf,
@@ -92,18 +90,31 @@ function issuedInRun(
   return replaysRoundIssuedCredential(run, carried, { presented: [`carried:${token}`] })
 }
 
+/** CC0405-D3: the canaries registered to the baseline's persona: this round's mints it owns and its grant-attested seeds. */
+function ownerCanariesOf(
+  core: ProveHostCore,
+  state: RoundState,
+  baseline: RecordedRoundExchange,
+): readonly string[] {
+  const owner = baseline.actorPersona
+  const minted = state.canaries.filter(c => c.ownerPersona === owner).map(c => c.plaintext)
+  return [...minted, ...(core.personaMap.get(owner)?.seedMarkers ?? [])]
+}
+
 /**
  * c55 M2 wire-token custody of a `jwt_oauth_bypass` round: the broker wire-custody primitive (`attestWireCustody`)
- * over each recorded exchange. The probe's JWS is the single distinct one its credential headers (broker-attested names
- * plus every header the canonical predicate classified as script-presented), query and body carried (C-44); the served digests union every
+ * over each recorded exchange. The probe's JWS is the single distinct one its headers (S3-D: of any non-shaping name),
+ * query and body carried (C-44), with the header that carried it (`null`: query or body); the served digests union every
  * response of the round (the seam's exact-scrubbed view keeps target-returned tokens readable), plus the probe's own
  * digest when the target issued that token anywhere else in the run ({@link issuedInRun}).
  */
 function jwtTokenCustodyOf(
   core: ProveHostCore,
-  round: readonly RecordedRoundExchange[],
+  state: RoundState,
+  baseline: RecordedRoundExchange,
   probe: RecordedRoundExchange,
 ): JwtCausalCustody {
+  const round = state.exchanges
   const attest = (ex: RecordedRoundExchange) => {
     const { fact, creds } = armCustodyOf(core, ex)
     const presentedNames = creds.presented.map(c => c.slice(0, c.indexOf(':')))
@@ -117,36 +128,17 @@ function jwtTokenCustodyOf(
       rawBody: ex.responseBody,
     })
   }
-  const probeJwsSha256 = probeJwsSha256Of(probe, attest(probe).wireJwt?.jwsSha256 ?? null)
+  const wireJwt = attest(probe).wireJwt
+  const probeJwsSha256 = probeJwsSha256Of(probe, wireJwt?.jwsSha256 ?? null)
   const served = new Set(round.flatMap(ex => attest(ex).servedJwsDigests))
   if (probeJwsSha256 !== null && !served.has(probeJwsSha256))
     if (issuedInRun(core, probe, probeJwsSha256)) served.add(probeJwsSha256)
-  return { probeJwsSha256, servedJwsDigests: [...served].sort() }
-}
-
-/** Every host-forged technique the causal adapter judges (`tamperKind` param). */
-const TECHNIQUES = [
-  'alg_none',
-  'alg_confusion',
-  'signature_stripped',
-  'unverified_signature',
-  'cross_issuer',
-  'tampered_claim',
-] as const satisfies readonly JwtForgeTechnique[]
-
-/** The `tamperKind` param as a causal forge technique (absent / unknown: a `ProtocolParamError`, fail closed). */
-function techniqueOf(state: RoundState): JwtForgeTechnique {
-  const raw = stringParam(state, 'tamperKind')
-  const hit = TECHNIQUES.find(t => t === raw)
-  if (hit !== undefined) return hit
-  const subGap = {
-    gap: raw === '' ? 'param_missing' : 'param_malformed',
-    name: 'tamperKind',
-  } as const
-  throw new ProtocolParamError(
-    subGap,
-    `tamperKind ${JSON.stringify(raw)}: expected one of [${TECHNIQUES.join(', ')}]`,
-  )
+  return {
+    probeJwsSha256,
+    probeJwsHeader: wireJwt?.headerName ?? null,
+    servedJwsDigests: [...served].sort(),
+    ownerCanaries: ownerCanariesOf(core, state, baseline),
+  }
 }
 
 const ROLES = ['baseline', 'control', 'unauthControl', 'probe'] as const
@@ -158,6 +150,13 @@ const forgedGap = (subGap: ResolvedProtocolCustodySubGap) => ({
   gap: FORGED_ARM_CUSTODY_GAP,
   subGap,
 })
+
+/** What the script changes to settle an unarmed round (`''`: the reason names it already). */
+const remedyOf = (reason: JwtCausalUnarmedReason): string =>
+  reason === 'second_jws_in_request'
+    ? ': the probe carries another JWS beside the forged one, and the server may have authenticated that one. ' +
+      'Send all four arms again without the other JWS, or with the same non-JWS value in its place in every arm'
+    : ''
 
 export const variant: ProtocolVariant = {
   shape: (core, state) => {
@@ -177,8 +176,7 @@ export const variant: ProtocolVariant = {
     })
     if (forgedUnproven)
       return forgedGap({ gap: 'credential_unbound', persona: forgedUnproven.actorPersona })
-    const tamperKind = techniqueOf(state)
-    const custody = jwtTokenCustodyOf(core, state.exchanges, probe)
+    const custody = jwtTokenCustodyOf(core, state, baseline, probe)
     // BH109: a probe replaying an in-run issued credential is genuine auth, whether it rides a header, the query or
     // the body. The causal kernel already refuses a target-served probe JWS (`probe_token_target_served`, named
     // precisely); the host gap covers every other carrier.
@@ -188,11 +186,11 @@ export const variant: ProtocolVariant = {
       !servedJws &&
       replaysRoundIssuedCredential(state.exchanges, probe, armCustodyOf(core, probe).creds)
     )
-      return forgedGap({ gap: 'token_custody', tamperKind })
+      return forgedGap({ gap: 'token_custody' })
     const arms = { baseline, invalidControl: control, unauthControl, probe }
-    const settled = settleJwtOauthBypassCausal(core, state, arms, custody, tamperKind)
+    const settled = settleJwtOauthBypassCausal(core, state, arms, custody)
     if (settled.kind === 'unarmed') {
-      const gap = `the causal jwt_oauth_bypass request is unarmed (${settled.reason})`
+      const gap = `the causal jwt_oauth_bypass request is unarmed (${settled.reason})${remedyOf(settled.reason)}`
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     }
     const cited = [baseline, control, unauthControl, probe]

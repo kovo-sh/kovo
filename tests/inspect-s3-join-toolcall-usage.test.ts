@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   ExploreScriptInput,
@@ -44,6 +43,9 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const SESSION = 's-w1'
@@ -63,7 +65,6 @@ const OUTCOME: ExploreScriptOutcome = {
   consoleLines: ['hi'],
   notes: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
 }
 const USAGE = { inputTokens: 1200, cachedInputTokens: 800, outputTokens: 64, costUsd: 0.0042 }
@@ -79,7 +80,7 @@ function scriptedLlm(): SwarmLlmPort {
       arguments: JSON.stringify({ command: 'kovo-run', stdin: `console.log(${n})` }),
     },
   })
-  return {
+  return endsByTask({
     model: 'flash-test',
     contextWindow: 200_000,
     calls: () => calls,
@@ -90,7 +91,7 @@ function scriptedLlm(): SwarmLlmPort {
       const finishReason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
       return { text: `turn ${calls}`, toolCalls, finishReason, usage: USAGE, model: 'flash-test' }
     },
-  }
+  })
 }
 
 describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage', () => {
@@ -125,21 +126,22 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
         runExploreScript: async i => (explores.push(i), OUTCOME),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: binding.port,
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: () => {},
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },
     }
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',

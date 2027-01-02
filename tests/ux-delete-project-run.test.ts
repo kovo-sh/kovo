@@ -13,6 +13,8 @@ import {
 } from '../src/server/store.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { insertWorker, placeWorker } from './helpers/place-worker.ts'
 
 function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void> | void) {
   return async () => {
@@ -38,7 +40,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
   const sessionId = `sess-${randomUUID()}`
   const assignmentId = randomUUID()
 
-  store.db.insert(tables.assignments).values({
+  insertWorker(store, {
     id: assignmentId,
     runId: run.id,
     phase: 'investigation',
@@ -51,7 +53,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     title: 'Investigate target',
     objective: 'Check endpoints',
     createdAt: now,
-  }).run()
+  })
 
   const factId = randomUUID()
   store.db.insert(tables.facts).values({
@@ -103,7 +105,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     skills: [],
     dependsOnFactIds: [],
     dependsOnStepIds: [],
-    status: 'complete',
+    status: 'ready',
     sourceOrigins: [origin],
     createdAt: now,
     updatedAt: now,
@@ -128,6 +130,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     bodyPreview: '{"ok":true}',
     bodyArtifactId,
     bodySha256: 'deadbeef',
+    extent: 'whole',
     secretMatches: [],
     durationMs: 12,
     createdAt: now,
@@ -136,34 +139,6 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     `INSERT INTO broker_exchanges_fts (exchange_id, run_id, origin, method, path_and_query, req_headers, resp_headers, body_preview)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(exchangeId, run.id, origin, 'GET', '/api/items', '{}', '{}', '{"ok":true}')
-
-  store.db.insert(tables.approvalRequests).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    rationale: 'Verify write path',
-    requestPreview: 'POST /api/items',
-    status: 'denied',
-    expiresAt: now + 60_000,
-    createdAt: now,
-  }).run()
-
-  store.db.insert(tables.approvalLeases).values({
-    id: randomUUID(),
-    runId: run.id,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    routePattern: '/api/items',
-    status: 'revoked',
-    createdBy: 'operator',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
 
   const evidenceId = randomUUID()
   store.db.insert(tables.evidence).values({
@@ -470,8 +445,6 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
     requestId: randomUUID(),
     name: 'Acme Web',
     seeds: ['https://app.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const target = seedFullRunGraph(store, dir, project.id, 'https://app.example.com')
   const sibling = seedFullRunGraph(store, dir, project.id, 'https://app.example.com')
@@ -483,16 +456,15 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
   assert.equal(before.runs.find(r => r.id === target.runId)?.confirmedCount, 1)
 
   const res = store.deleteRun(target.runId)
-  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId })
+  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId, leftOnDisk: [] })
 
   // Idempotent on second delete
-  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId })
+  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId, leftOnDisk: [] })
 
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [
     'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
-    'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
-    'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
+    'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
     'evidence', 'findings', 'patch_proposals', 'reports',
     'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
     'second_order_canaries', 'board_members', 'board_messages',
@@ -528,15 +500,11 @@ test('deleteProject cascades runs, specs, personas, 0600 credentials, and repo c
     requestId: randomUUID(),
     name: 'Project Alpha',
     seeds: ['https://alpha.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Project Beta',
     seeds: ['https://beta.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
 
   // Seed Project A: 2 runs, spec, persona + minted session file, repo cache dir
@@ -577,8 +545,8 @@ test('deleteProject cascades runs, specs, personas, 0600 credentials, and repo c
   writeFileSync(join(repoDirB, 'index.ts'), 'export const beta = true\n')
 
   const res = store.deleteProject(projectA.id)
-  assert.deepEqual(res, { deleted: true, projectId: projectA.id, deletedRuns: 2 })
-  assert.deepEqual(store.deleteProject(projectA.id), { deleted: false, projectId: projectA.id, deletedRuns: 0 })
+  assert.deepEqual(res, { deleted: true, projectId: projectA.id, deletedRuns: 2, leftOnDisk: [] })
+  assert.deepEqual(store.deleteProject(projectA.id), { deleted: false, projectId: projectA.id, deletedRuns: 0, leftOnDisk: [] })
 
   // Project A database rows are gone
   for (const [table, col] of [
@@ -616,8 +584,6 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     requestId: randomUUID(),
     name: 'Active Target',
     seeds: ['https://active.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const run = store.createRun(newRun.parse({
     requestId: randomUUID(),
@@ -626,9 +592,9 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     capabilityTier: 1,
   }))
   // Simulate an active running state + running worker + lab target
-  store.client.prepare(`UPDATE runs SET status = 'running', phase = 'investigation' WHERE id = ?`).run(run.id)
+  placeRun(store, run.id, { status: 'running', phase: 'investigation' })
   const workerId = randomUUID()
-  store.db.insert(tables.assignments).values({
+  insertWorker(store, {
     id: workerId,
     runId: run.id,
     phase: 'investigation',
@@ -641,7 +607,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     title: 'Active worker',
     objective: 'Probe',
     createdAt: Date.now(),
-  }).run()
+  })
 
   let wakeCount = 0
   let labStoppedFor: string[] = []
@@ -652,7 +618,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
       // Emulate Execution.wake() canceling workers on stopped runs
       const current = store.client.prepare(`SELECT status FROM runs WHERE id = ?`).get(run.id) as { status: string } | undefined
       if (current?.status === 'stopped') {
-        store.client.prepare(`UPDATE assignments SET status = 'canceled' WHERE run_id = ? AND status = 'running'`).run(run.id)
+        for (const w of store.workerList(run.id)) if (w.status === 'running') placeWorker(store, w.id, { status: 'canceled' })
         activeLabRuns.delete(run.id)
       }
     },
@@ -685,7 +651,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     stopActive: true,
     waitTimeoutMs: 500,
   })
-  assert.deepEqual(delRunRes, { deleted: true, projectId: project.id, runId: run.id })
+  assert.deepEqual(delRunRes, { deleted: true, projectId: project.id, runId: run.id, leftOnDisk: [] })
   assert.ok(wakeCount >= 1)
   assert.deepEqual(labStoppedFor, [run.id])
 
@@ -696,7 +662,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     goal: 'Second active run',
     capabilityTier: 1,
   }))
-  store.client.prepare(`UPDATE runs SET status = 'running', phase = 'investigation' WHERE id = ?`).run(run2.id)
+  placeRun(store, run2.id, { status: 'running', phase: 'investigation' })
   activeLabRuns = new Set([run2.id])
   labStoppedFor = []
 
@@ -705,6 +671,6 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     stopActive: true,
     waitTimeoutMs: 500,
   })
-  assert.deepEqual(delProjRes, { deleted: true, projectId: project.id, deletedRuns: 1 })
+  assert.deepEqual(delProjRes, { deleted: true, projectId: project.id, deletedRuns: 1, leftOnDisk: [] })
   assert.deepEqual(labStoppedFor, [run2.id])
 }))

@@ -6,8 +6,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (wru-k4c r2). The owner's control write answers the subject mem_a1 as role owner, yet the member's before-read answers role viewer with no write in between; a viewer persona is served the org settings read the member is forbidden, so a lattice edge ranks a viewer holder over the member. The member then sets mem_a1 to member. The before-read role is not the subject's attested pre-read role, so a lattice edge never turns this viewer -> member move into a superior-subject demotion (enum_role_not_escalated).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-enum-subject-state.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/lattice-role-order.ts"
     ],
     "classes": [

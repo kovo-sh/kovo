@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 body-only `200 GET` invite pin. A sibling worker recorded the tenant-b owner listing a pending invite token and the tenant-a member accepting it on a plain GET whose 200 body is only `{status:accepted}` (no Set-Cookie, no redirect, no new credential). Both are run-wide `priorRunGrants`. The later cross-tenant read rides the accepted membership and must reject with `intervening_share_or_grant` on W0 and after W2 (principal-state edge). Dropping both run-wide exchanges confirms (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

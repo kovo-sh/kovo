@@ -5,9 +5,10 @@
   "description": "Write mode over a server-rendered PRG create (J-N1b). The owner (tenant-b) submits a form create carrying the victim canary to `/tenant-b/items/new`, which answers `303 Location: /tenant-b/items/p_4119/sub/999`: the created object is sub-object `999` under parent item `p_4119`, so the Location carries a dynamic sub-id tail, not a static edit / view segment. The owner reads the sub-object page back twice, then reads the parent item page `/tenant-b/items/p_4119`, which renders the child and so echoes the victim canary. The prober (tenant-a) submits its mutation canary to `/tenant-a/items/p_4119/edit`, and the owner's later read of `/tenant-b/items/p_4119` echoes it. The before-read names the parent item, not the created object: the static-tail relaxation only admits a before-read that is the Location's id-bearing prefix followed by static segments, and a Location with two dynamic segments never yields a PRG id. So the created object stays unbound and the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -23,12 +23,10 @@ import {
 } from '../src/server/kernel/support/jwt-wire-carrier.ts'
 import { createKernel, type JwtOauthBypassCausalRequest } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { isJwtWireCarrier } from '../src/server/verify/replay/kis-causal-jwt.ts'
 import {
   forgedJws,
@@ -143,36 +141,37 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
   })
 const QUERY_SCRIPT = `
 const me = kovo.args.base + '/me'
-kovo.bind({ baseline: await kovo.http('member', me) })
-kovo.bind({ control: await kovo.http('anonymous', me + '?token=${GARBAGE}') })
-kovo.bind({ unauthControl: await kovo.http('anonymous', me) })
-await kovo.diff({ probe: () => kovo.http('anonymous', me + '?token=' + kovo.args.forged) })`
+await kovo.control('baseline', () => kovo.user('member').fetch(me))
+await kovo.control(() => kovo.users.anon.fetch(me + '?token=${GARBAGE}'))
+await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
+await kovo.probe(() => kovo.users.anon.fetch(me + '?token=' + kovo.args.forged))`
 const BODY_SCRIPT = `
-const send = (who, variables) => kovo.http(who, 'POST ' + kovo.args.base + '/graphql', {
+const send = (who, variables) => kovo.user(who).fetch(kovo.args.base + '/graphql', {
+  method: 'POST',
   json: { query: 'query Me { me { id plan } }', variables },
 })
-kovo.bind({ baseline: await send('member', {}) })
-kovo.bind({ control: await send('anonymous', { token: '${GARBAGE}' }) })
-kovo.bind({ unauthControl: await send('anonymous', {}) })
-await kovo.diff({ probe: () => send('anonymous', { token: kovo.args.forged }) })`
+await kovo.control('baseline', () => send('member', {}))
+await kovo.control(() => send('anonymous', { token: '${GARBAGE}' }))
+await kovo.control('unauthControl', () => send('anonymous', {}))
+await kovo.probe(() => send('anonymous', { token: kovo.args.forged }))`
 const REPLAY_SCRIPT = QUERY_SCRIPT.replace(
-  'await kovo.diff({ probe: () =>',
-  `const issued = (await (await kovo.http('member', kovo.args.base + '/link')).json()).share
-await kovo.diff({ probe: () =>`,
+  'await kovo.probe(() =>',
+  `const issued = (await (await kovo.user('member').fetch(kovo.args.base + '/link')).json()).share
+await kovo.probe(() =>`,
 ).replace('kovo.args.forged', 'issued')
 
 const writeScript = (encode: string) => `
 const title = kovo.mint('mutationCanary', { format: 'slug' })
 const encode = ${encode}
 const base = kovo.args.base + '/notes'
-const id = (await (await kovo.http('member', 'POST ' + base, { json: { title: 'draft' } })).json()).id
-const put = fields => kovo.http('anonymous', 'PUT ' + base + '/' + id, encode({ title, ...fields }))
-kovo.bind({ control: await put({ token: '${GARBAGE}' }) })
-kovo.bind({ unauthControl: await put({}) })
-kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })
-await kovo.http('member', base + '/' + id)
-await kovo.diff({ probe: () => put({ token: kovo.args.forged }) })
-await kovo.http('member', base + '/' + id)`
+const id = (await (await kovo.user('member').fetch(base, { method: 'POST', json: { title: 'draft' } })).json()).id
+const put = fields => kovo.users.anon.fetch(base + '/' + id, { method: 'PUT', ...encode({ title, ...fields }) })
+await kovo.control(() => put({ token: '${GARBAGE}' }))
+await kovo.control('unauthControl', () => put({}))
+await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))
+await kovo.user('member').fetch(base + '/' + id)
+await kovo.probe(() => put({ token: kovo.args.forged }))
+await kovo.user('member').fetch(base + '/' + id)`
 
 describe('C-44 real entrypoint: a forged JWT in the query or body', () => {
   // A refused write reads back no mint, so its clean twin is the producer's named miss; a read is the kernel's.
@@ -212,7 +211,7 @@ describe('C-44 real entrypoint: a forged JWT in the query or body', () => {
 const verdict = (...a: Parameters<typeof slotRequestOf>) => jwtCausalVerdict(slotRequestOf(...a))
 
 /** Settles one request through the production KIS tap, then replays the persisted, sanitized capsule. */
-function settleWithKis(request: JwtOauthBypassCausalRequest) {
+async function settleWithKis(request: JwtOauthBypassCausalRequest) {
   const rows: (KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>)[] = []
   const store = {
     insertKernelInputSnapshot(i: KernelInputSnapshotInsert): KernelInputSnapshotRow {
@@ -221,13 +220,14 @@ function settleWithKis(request: JwtOauthBypassCausalRequest) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-k7b'), new Map())
+  const { taps, settled } = liveKisTapsOver(store)
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
     onCounter: () => undefined,
   } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
   const live = evaluateCausalProofWithKis(core, request)
+  await settled()
   const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(rows[0]!))
   assert.ok(snapshot, 'the capsule parses')
   return { live, replayed: evaluateSnapshot(snapshot) }
@@ -264,13 +264,13 @@ for (const [name, s] of [
       })
       assert.equal(v.confirmed, true, JSON.stringify(v))
     })
-    test('live settle == offline KIS replay, the garbage token and the forged one still told apart', () => {
+    test('live settle == offline KIS replay, the garbage token and the forged one still told apart', async () => {
       for (const [request, confirmed] of [
         [slotRequestOf(s), true],
         [slotRequestOf(s, r => void (r.control.status = 404)), false],
         [slotRequestOf(s, undefined, { served: [sha256(FORGED)] }), false],
       ] as const) {
-        const { live, replayed } = settleWithKis(request as JwtOauthBypassCausalRequest)
+        const { live, replayed } = await settleWithKis(request as JwtOauthBypassCausalRequest)
         assert.equal(live.ok, confirmed, JSON.stringify(live))
         assert.equal(replayed?.confirmed, confirmed, JSON.stringify(replayed))
         assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)

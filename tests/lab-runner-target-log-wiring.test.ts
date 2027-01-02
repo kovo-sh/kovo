@@ -18,7 +18,7 @@ import {
   createTargetLogReader,
   discoverTargetLogFacts,
 } from '../src/server/runtime/lab/target-log-reader.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -39,7 +39,11 @@ describe('LabRunner.targetLogReaderFor', () => {
   it('an origin that is neither a booted lab nor loopback is unbound (null), never a refusing reader', t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-tlr-wiring-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const runner = new LabRunner({ docker: async () => '', stateDir: join(dir, 'state') })
+    const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
+      docker: async () => '',
+      stateDir: join(dir, 'state'),
+    })
     for (const origin of ['https://app-a.example.test', 'http://10.0.0.5:8080', 'not a url'])
       assert.equal(
         runner.targetLogReaderFor('run-none', { secrets: runSecrets, attachOrigin: origin }),
@@ -78,6 +82,7 @@ describe('LabRunner.targetLogReaderFor', () => {
     )
     chmodSync(shim, 0o755)
     const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
       docker: async () => '',
       stateDir: join(dir, 'state'),
       env: { PATH: `${dir}:/usr/bin:/bin`, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' },
@@ -129,6 +134,7 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
           return 'null'
         throw new Error(`unexpected argv ${argv.join(' ')}`)
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const facts = await discoverTargetLogFacts(
@@ -147,6 +153,7 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
       secrets: runSecrets,
       facts: async () => ({ ...facts, dbConnections: [pgConn] }),
       engine: {
+        listSqliteFiles: noSqliteSearch,
         run: async argv => {
           const out = argv.includes('{{.Id}}')
             ? `${'d'.repeat(64)}\n`

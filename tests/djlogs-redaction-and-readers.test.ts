@@ -40,7 +40,7 @@ import {
 import { PRIOR_PG_LOG_STATEMENT_SQL } from '../src/server/runtime/lab/target-log-prior-state.ts'
 import { createLoopbackLogRing } from './helpers/loopback-log-ring.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -117,6 +117,7 @@ function mockEngine(handler: (argv: readonly string[]) => string | EngineArgvTai
   return {
     calls,
     engine: {
+      listSqliteFiles: noSqliteSearch,
       run: async argv => {
         assertSandboxRuleArgv(argv, 'lab')
         calls.push([...argv])
@@ -647,6 +648,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
   it('resolveAdminDbConnection never labels the app login admin when no root secret exists (negative control)', async () => {
     const exec = {
       run: async () => JSON.stringify(['/db-my', ['MYSQL_DATABASE=app'], '/', [], {}]),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const admin = await resolveAdminDbConnection(mysqlConn, exec, AbortSignal.timeout(1_000))
@@ -711,6 +713,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
         assertSandboxRuleArgv(argv, 'lab')
         return argv[0] === 'ps' ? holders.join('\n') : inspectLines(holders)
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const signal = AbortSignal.timeout(1_000)

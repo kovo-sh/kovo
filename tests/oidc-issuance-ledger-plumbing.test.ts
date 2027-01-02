@@ -26,7 +26,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { settleIdentityBindingCall } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const ISSUER = 'http://mock-idp:8080/realm'
 const REDIRECT = 'http://app.lab/callback'
@@ -94,6 +94,7 @@ async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCa
   await services.bind(
     'run-e1a',
     {
+      host: NO_CLONE_HOST,
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures: port,
@@ -227,8 +228,13 @@ function settleBoth(planeCaptures: ProvePlaneCapturePort): string[] {
     unauthControl: recorded('u', 3, {}),
     probe,
   }
-  const custody = { probeJwsSha256: null, servedJwsDigests: [] }
-  const jwt = settleJwtOauthBypassCausal(core, state, arms, custody, 'alg_none')
+  const custody = {
+    probeJwsSha256: null,
+    probeJwsHeader: null,
+    servedJwsDigests: [],
+    ownerCanaries: [],
+  }
+  const jwt = settleJwtOauthBypassCausal(core, state, arms, custody)
   assert.deepEqual(jwt, { kind: 'unarmed', reason: 'header_name_repeated' })
   return counters.filter(c => c.includes('.idp_issuance.'))
 }

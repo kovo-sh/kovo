@@ -1,4 +1,4 @@
 {
   "id": "c23-fp-revocation-effect-after-replay",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:fresh_login_denied_missing+replay_precedes_effect"
 }

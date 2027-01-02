@@ -19,7 +19,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -93,7 +93,8 @@ function hostFor(app: App) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
+      open: req =>
+        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, new RequestBroker()),
     },
   }
   return createCodingProveHost({

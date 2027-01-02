@@ -7,7 +7,7 @@
  * append-only.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,13 +16,20 @@ import { it } from 'node:test'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { TEARDOWN_STEP_EVENT } from '../src/server/orchestration/teardown-steps.ts'
 import { Store } from '../src/server/store.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { RESULTS_EVENT } from '../src/server/observability/post-loop-results.ts'
 import { readSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
-import { bashReply, finishReply, lastResult, toolReply } from './helpers/engine-chaos-harness.ts'
+import { bashReply, finishReply, lastResult } from './helpers/engine-chaos-harness.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { startProcessContainerEngine } from './helpers/process-container-engine.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+
+interface ExportedFile {
+  readonly filename: string
+  readonly bytes: number
+}
 
 const REPO_ROOT = dirname(import.meta.dirname)
 const SOURCE: Readonly<Record<string, string>> = {
@@ -63,19 +70,7 @@ function soloRoot(view: SynthRequestView): PlannedSynthReply {
   }
 }
 
-/** The post-run reviewer, which still argues the lead the Root acquitted on the board: the org check holds. */
-const REVIEWER_ACQUITS = toolReply('verdict', 'submit_verdict', {
-  violationCase: 'The route could serve a bill of another org.',
-  steelmanDefense: 'The handler compares the bill org with the caller org.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  requirementBasis: 'none_found',
-  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  citations: [{ path: 'src/billing/pay.js', startLine: 1, endLine: 1, role: 'unguarded_path' }],
-})
-
+/** The post-run reviewer, which still argues the lead the Root tried to acquit from source: the org check holds. */
 it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV prefix', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-solo-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -100,7 +95,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
     policy: {
       id: 'scripted',
       plan: view => {
-        if (view.toolNames.includes('submit_verdict')) return REVIEWER_ACQUITS
+        assert.ok(!view.toolNames.includes('submit_verdict'), 'a board post opens no review')
         if (view.toolNames.includes('spawn_worker')) outputs = view.results.map(r => r.output)
         return soloRoot(view)
       },
@@ -121,7 +116,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
     const lines = input
       .filter(item => item.role === 'user')
       .map(item => JSON.stringify(item.content))
-      .filter(text => text.includes('[host progress]'))
+      .filter(text => text.includes('"text":"[host progress]'))
     if (lines.length > progress.length) progress = lines
     const headers = { 'content-type': 'application/json' }
     const reply = await fetch(new URL(req.url!, upstream), { method: 'POST', headers, body })
@@ -186,7 +181,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
         '--enable-experimental-regexp-engine-on-excessive-backtracks',
         '--regexp-backtracks-before-fallback=10000',
         'scripts/cli.ts',
-        ...['scan', '--local-lab', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
+        ...['scan', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
         ...['--output-dir', out, '--timeout-sec', '60', '--worker-concurrency', '1'],
         ...extra,
       ],
@@ -195,38 +190,55 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   const cli = await scan()
   const report = [cli.stderr, ...engine.refusals, ...outputs, ...progress].join('\n')
 
-  assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
-  assert.match(outputs[3] ?? '', /acquitted #\d+ for \[GET \/api\/bills\/:id /, report)
+  assert.match(outputs[1] ?? '', /claimed #\d+ observed_wire=/, report)
+  assert.match(outputs[3] ?? '', /kovo-board acquit: acquit_source_disabled: /, report)
   const facts = progress.flatMap(line => /anchored_dirs=\S+/.exec(line)?.[0] ?? [])
-  assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/unknown'], report)
+  assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/3'], report)
   assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
-  assert.match(progress[0] ?? '', / active_provers=0 /, report)
-  // The shipped scan's Root opens with the code graph inline; its lead anchored one of the three indexed files.
-  assert.match(opening, /# code graph · 3 files/, report)
-  assert.match(progress[0] ?? '', / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /, report)
+  assert.match(progress[0] ?? '', / active_children=0 /, report)
+  // The shipped scan's Root opens beside the graph build.
+  assert.match(opening, /# code graph · 3 files|Code graph: still building; use rg/, report)
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }
   const store = new Store(join(out, 'data'), { autoRecover: false })
   const done = store.eventsAfter(runId, 0).findLast(e => e.kind === 'v9.option7.completed')
-  const reviewed = store
-    .eventsAfter(runId, 0)
-    .filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
+  const skipped = store.eventsAfter(runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.skipped)
+  const exported = store.eventsOfKinds(runId, [RESULTS_EVENT]).flatMap(({ detail }) => {
+    const { body } = detail as { body: Record<string, unknown> }
+    return body['kind'] === 'file_exported' ? [body] : []
+  })
+  const steps = store.eventsOfKinds(runId, [TEARDOWN_STEP_EVENT]).map(({ detail }) => detail)
   store.close() // the next scan needs the data directory
+  assert.deepEqual(
+    steps.map(step => [step['step'], step['state']]),
+    [
+      ['engine_stop', 'started'],
+      ['browser_close', 'started'],
+      ['browser_close', 'done'],
+      ['engine_stop', 'done'],
+    ],
+    report,
+  )
+  assert.deepEqual(
+    exported.map(body => body['artifact']),
+    ['markdown', 'sarif', 'leads', 'summary'],
+    report,
+  )
+  for (const { outcome } of exported as { outcome: { kind: string; file: ExportedFile } }[]) {
+    assert.equal(outcome.kind, 'written')
+    assert.equal(statSync(join(out, outcome.file.filename)).size, outcome.file.bytes)
+  }
   const counters = done?.detail['engineCounters'] as Record<string, number>
   assert.deepEqual(
     [
       counters['coding_swarm.board.lead_claimed'],
-      counters['coding_swarm.board.lead_acquitted_source'],
+      counters['coding_swarm.board.lead_acquitted_wire'],
     ],
-    [1, 1],
+    [1, undefined],
     report,
   )
-  assert.deepEqual(
-    reviewed.map(e => [e.detail['operation'], e.detail['reason']]),
-    [['GET /api/bills/:id', 'label_intentionally_open']],
-    'the board acquittal leaves the lead to the blind review, which settles it once',
-  )
+  assert.equal(skipped?.detail['reason'], 'no_open_leads', report)
   // The surface the first scan checkpointed opens the second one, as the prior run's facts.
   const resumed = await scan('--resume-run', runId)
   const summary = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }

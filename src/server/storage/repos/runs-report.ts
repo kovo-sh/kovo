@@ -5,7 +5,7 @@
  * provenance-filtered finding set, OWASP coverage, and patch proposals. Reaches the repository
  * only through `RunsFacadeHost`.
  */
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import type {
   CheckCoverage,
   Finding,
@@ -14,7 +14,6 @@ import type {
 } from '../../../domain.ts'
 import { isActiveFinding, type FindingProvenanceFields } from '../../../report-summary.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { summarizeReportChainSteps } from '../../run-status.ts'
 import * as tables from '../schema.ts'
 import {
   assessmentAssignments,
@@ -28,13 +27,36 @@ import {
   type Run,
   type RunDetailOptions,
 } from '../store-session.ts'
+import {
+  JUDGING_SHORT_OF_MONEY_EVENT,
+  MAIN_PART_ENDED_EARLY_EVENT,
+  MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+  PRICE_LOOKUP_FAILED_EVENT,
+} from '../../core/ports/llm-spend.ts'
+import { STORED_ANSWERS_LOST_EVENT } from './lost-answers.ts'
 import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
 
-export type RetainedAccessVerification = NonNullable<ReturnType<typeof retainAccessVerification>>
+type AccessVerification = ReturnType<typeof retainAccessVerification>
+
+export type RetainedAccessVerification = Extract<AccessVerification, { kind: 'retained' }>
+
+const accessEvidenceUnreadable = 'The saved access policy evidence could not be read.'
 
 type RunDetailSnapshot = ReturnType<RunsRepository['runDetail']>
+
+/** The saved text of an evidence row; `null` when its file is missing or the file system refuses the read. */
+function savedEvidence(host: RunsFacadeHost, item: Evidence): string | null {
+  try {
+    return host.session.readArtifactFile(item.runId, item.id)
+  } catch (error) {
+    const { code, syscall } = error as NodeJS.ErrnoException
+    if (syscall === undefined) throw error
+    console.warn(`[report] evidence ${item.id} could not be read: ${code ?? syscall}`)
+    return null
+  }
+}
 
 function retainAccessVerification(
   host: RunsFacadeHost,
@@ -51,19 +73,16 @@ function retainAccessVerification(
     receipt.scopeRevision > run.scopeRevision ||
     source.createdAt > receipt.createdAt
   )
-    return
-  const restricted = (() => {
-    try {
-      return restrictAccessVerification(
-        host.findings.artifact(run.id, receipt.id).content,
-        host.findings.artifact(run.id, source.id),
-        origin,
-      )
-    } catch {
-      return undefined
-    }
-  })()
-  if (!restricted) return
+    return { kind: 'not_supported' as const }
+  const receiptContent = savedEvidence(host, receipt)
+  const sourceContent = savedEvidence(host, source)
+  if (receiptContent === null || sourceContent === null) return { kind: 'unreadable' as const }
+  const restricted = restrictAccessVerification(
+    receiptContent,
+    { id: source.id, content: sourceContent },
+    origin,
+  )
+  if (!restricted) return { kind: 'not_supported' as const }
 
   const operation = reportAccessOperation + run.scopeRevision
   const existing = host.findings.assignmentEvidence(worker.id, operation)
@@ -94,6 +113,7 @@ function retainAccessVerification(
       },
     )
   return {
+    kind: 'retained' as const,
     sourceId: source.id,
     receiptId: receipt.id,
     evidenceId: evidence.id,
@@ -152,10 +172,11 @@ export function buildReportCoverage(
       host.findings.brokerOrigins(analyzed).some(origin => !provenanceAllowed(origin))
     ) {
       const reason = 'A source in the recorded redirect chain is no longer approved.'
-      const retained =
+      const accessResult: AccessVerification =
         verified?.inputAssignmentId === analyzed.id && access && artifact
           ? retainAccessVerification(host, run, asset.origin, verified, access, artifact)
-          : undefined
+          : { kind: 'not_supported' }
+      const retained = accessResult.kind === 'retained' ? accessResult : undefined
       if (retained) retainedAccess.set(asset.id, retained)
       const checks: CheckCoverage[] = (verified?.checks ?? [])
         .filter(check => check.id !== 'access-policy' || !retained)
@@ -166,9 +187,11 @@ export function buildReportCoverage(
           reason:
             check.status === 'untested'
               ? untestedReason
-              : check.id === 'access-policy'
-                ? 'The saved verification does not support a separate access policy result.'
-                : reason,
+              : check.id !== 'access-policy'
+                ? reason
+                : accessResult.kind === 'unreadable'
+                  ? accessEvidenceUnreadable
+                  : 'The saved verification does not support a separate access policy result.',
         }))
       if (retained) checks.push(...retained.checks)
       if (selection) {
@@ -179,6 +202,8 @@ export function buildReportCoverage(
       }
       const status = 'Inconclusive. ' + reason
       gaps.push(asset.origin + ' · ' + status)
+      if (accessResult.kind === 'unreadable')
+        gaps.push(asset.origin + ' · ' + accessEvidenceUnreadable)
       for (const r of inconclusiveReasons(retained?.checks ?? []))
         gaps.push(asset.origin + ' · ' + r)
       return {
@@ -197,16 +222,21 @@ export function buildReportCoverage(
     const derived = evList.findLast(
       item => item.assignmentId === analyzed?.id && item.kind === 'analysis',
     )
-    const status =
-      verified?.outcome ??
-      (analyzed ? 'Analysis complete. Verification pending.' : 'Pending review')
+    // Proof happens inside the investigation, so only a run that has a verification worker can still wait for one.
+    const analyzedStatus = verification
+      ? 'Analysis complete. Verification pending.'
+      : 'Analysis complete.'
+    const status = verified?.outcome ?? (analyzed ? analyzedStatus : 'Pending review')
     const checks = verified ? verified.checks : selection && untestedCoverage(asset, selection)
-    if (!verified || !artifact) {
-      gaps.push(asset.origin + ' · ' + status)
-    } else if (verified.checks) {
-      for (const r of inconclusiveReasons(verified.checks)) gaps.push(asset.origin + ' · ' + r)
-    } else if (status.startsWith('Inconclusive')) {
-      gaps.push(asset.origin + ' · ' + status)
+    const isSettled = analyzed !== undefined && verification === undefined
+    if (!isSettled) {
+      if (!verified || !artifact) {
+        gaps.push(asset.origin + ' · ' + status)
+      } else if (verified.checks) {
+        for (const r of inconclusiveReasons(verified.checks)) gaps.push(asset.origin + ' · ' + r)
+      } else if (status.startsWith('Inconclusive')) {
+        gaps.push(asset.origin + ' · ' + status)
+      }
     }
     return {
       origin: asset.origin,
@@ -379,23 +409,63 @@ export function selectReportFindings(
     })
 }
 
-/** Chain-step report metrics of the current goal revision; pushes untested / revoked-step gaps. */
+/**
+ * What the run itself recorded that it could not do, or that a budget or an early end kept it from: the last word of each kind,
+ * in the order of the run.
+ */
+export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
+  const last = new Map<string, string>()
+  const rows = session.db
+    .select({ kind: tables.events.kind, message: tables.events.message })
+    .from(tables.events)
+    .where(
+      and(
+        eq(tables.events.runId, runId),
+        inArray(tables.events.kind, [
+          PRICE_LOOKUP_FAILED_EVENT,
+          MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+          MAIN_PART_ENDED_EARLY_EVENT,
+          JUDGING_SHORT_OF_MONEY_EVENT,
+          STORED_ANSWERS_LOST_EVENT,
+        ]),
+      ),
+    )
+    .orderBy(asc(tables.events.id))
+    .all()
+  for (const { kind, message } of rows) last.set(kind, message)
+  return [...last.values()]
+}
+
+/** How many follow-ups of the current goal revision the model answered; names the others in the gaps. */
 export function reportChainStepMetrics(snapshot: RunDetailSnapshot, run: Run, gaps: string[]) {
-  const currentSteps = snapshot.chainSteps.filter(s => s.goalRevision === run.goalRevision)
-  const stepMetrics = summarizeReportChainSteps(currentSteps)
-  const chainStepsCompleted = stepMetrics.completed
-  const chainStepsUntested = stepMetrics.untested
-  if (chainStepsUntested > 0) {
-    gaps.push(
-      `${chainStepsUntested} planned investigation ${chainStepsUntested === 1 ? 'step remained' : 'steps remained'} untested when this report was saved.`,
-    )
+  const count = { answered: 0, unanswered: 0, revoked: 0 }
+  for (const { status, goalRevision } of snapshot.chainSteps) {
+    if (goalRevision !== run.goalRevision) continue
+    switch (status) {
+      case 'complete':
+        count.answered += 1
+        break
+      case 'tainted':
+        count.revoked += 1
+        break
+      case 'ready':
+      case 'canceled':
+      case 'model_failure':
+        count.unanswered += 1
+        break
+      default:
+        assertNever(status, 'Unhandled ChainStepStatus')
+    }
   }
-  if (stepMetrics.tainted > 0) {
+  if (count.unanswered > 0)
     gaps.push(
-      `${stepMetrics.tainted} chain ${stepMetrics.tainted === 1 ? 'step was' : 'steps were'} omitted due to mid-run scope revocation.`,
+      `${count.unanswered} ${count.unanswered === 1 ? 'follow-up has' : 'follow-ups have'} no answer from the model.`,
     )
-  }
-  return { chainStepsCompleted, chainStepsUntested }
+  if (count.revoked > 0)
+    gaps.push(
+      `${count.revoked} ${count.revoked === 1 ? 'follow-up was' : 'follow-ups were'} omitted because the host left the approved scope.`,
+    )
+  return { chainStepsCompleted: count.answered, chainStepsUntested: count.unanswered }
 }
 
 /** OWASP coverage rows of the current goal revision on approved origins. */

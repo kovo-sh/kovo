@@ -5,9 +5,10 @@
   "description": "R3-05 independent review rejecting pin for C106 W0 (`first-sight.ts` header-aware first sight, `object-address-planes.ts` `responseUriLocal` / `responseUriSlot`). Bypass variant of the prior-Location pin: the earlier sighting is held by the PROBER, not the owner, and rides the strongest new mint shape: the prober's own non-safe `POST /api/records/import` answered `303` with an empty body and a protocol-relative `Location` (`//127.0.0.1:8080/api/records/rec%5F6Wn3Kd8/`) whose terminal path segment only spells the record code after percent-decoding. The authority must be dropped without dropping the path, the escaped terminal must still fold to the code, and the create rule makes that Location an exact slot minted to the prober, so the owner's later `POST /api/records` echo of `{record_code}` is a second principal's sighting (multi_principal), never a fresh victim mint: the cross-tenant read claim must reject `victim_object_binding_missing`. Clean twin (no earlier prober redirect) confirms in tests/kernel-c106-planes-sight.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/support/object-address-planes.ts"
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

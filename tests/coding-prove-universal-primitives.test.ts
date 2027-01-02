@@ -1,6 +1,6 @@
 /**
  * C96 M4 Rung-1 (<5s, `$0`, real loopback wire, untouched kernel) for the universal choreography primitives: a
- * plain-`kovo.http` owner create (custodied PRG `303` Location) and read
+ * plain-`user.fetch` owner create (custodied PRG `303` Location) and read
  * bracket (beforeRead > probe > afterRead around a host `mutationCanary`) and a serial vs `kovo.sync` parallel race twin whose fresh state the
  * host binds from the value its setup response served (`servedFreshStateValue`). Every vulnerable twin
  * confirms; every clean twin never does (`0` FP).
@@ -90,26 +90,22 @@ async function notesRuntime(t: T, twin: Twin) {
 /** Owner create (PRG 303 Location) > a beforeRead / probe / afterRead read bracket around a cross-tenant write. */
 const SEEDED_WRITE = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('org_a', {
-    method: 'POST', url: '/form/notes', form: { title: 't', body: canary },
-  })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('org_a').fetch('/form/notes', { method: 'POST', form: { title: 't', body: canary } }))
   const id = (created.headers.get('location') ?? '').split('/').pop()
   const m = kovo.mint('mutationCanary')
-  kovo.bind({ beforeRead: await kovo.http('org_a', '/api/notes/' + id) })
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) })
-  kovo.bind({ afterRead: await kovo.http('org_a', '/api/notes/' + id) })
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }), {
+    observe: () => kovo.user('org_a').fetch('/api/notes/' + id) })
 `
 
 describe('an owner PRG 303 create, then a read bracket (kernel judges)', () => {
-  it('vulnerable twin confirms; clean twin never confirms (0 FP)', async t => {
+  it('vulnerable twin stays open; clean twin never stays open (0 FP)', async t => {
     const vuln = await notesRuntime(t, 'vulnerable')
     const ok = await vuln.kernel.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'write',
       script: SEEDED_WRITE,
     })
-    assert.equal(ok.confirmed, true, JSON.stringify(ok))
+    assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
     const clean = await notesRuntime(t, 'clean')
     const out = await clean.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -157,18 +153,15 @@ async function startCouponApp(t: T, twin: Twin): Promise<string> {
   return listener.origin
 }
 
-/** Serial twin first, then the parallel twin released by one `kovo.sync` barrier; each twin on its own served coupon. */
+/** One `kovo.sync` probe: the host runs its serial twin and its burst twin, each on the coupon its own setup served. */
 const RACE = `
-  kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
-  const twin = async (role, send) => {
-    const code = (await (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json()).code
-    kovo.bind({ beforeRead: await kovo.http(principal.id, '/coupon?code=' + code) })
-    kovo.bind({ [role]: await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } })) })
-    kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })
-  }
-  await twin('serial', async redeem => { const out = []; for (let i = 0; i < 3; i++) out.push(await redeem()); return out })
-  await twin('parallel', redeem => kovo.sync([redeem, redeem, redeem]))
+  await kovo.setup(async () => (await (await principal.fetch('/coupons', { method: 'POST', json: {} })).json()).code)
+  const redeem = code => () => principal.fetch('/redeem', { method: 'POST', json: { code } })
+  await kovo.probe(code => kovo.sync([redeem(code), redeem(code), redeem(code)]), {
+    observe: code => principal.fetch('/coupon?code=' + code),
+    params: { statePath: '/coupon/balance' },
+  })
 `
 
 describe('serial vs kovo.sync parallel twin cadence on served fresh state (kernel judges)', () => {
@@ -196,13 +189,12 @@ describe('serial vs kovo.sync parallel twin cadence on served fresh state (kerne
       },
     })
     t.after(() => rt.dispose())
-    const shared = RACE.replace(
-      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } }))",
-      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: 'shared' } }))",
-    )
+    const shared = RACE.replace('json: { code }', "json: { code: 'shared' }")
     assert.notEqual(shared, RACE)
     const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: shared })
     assert.equal(out.confirmed, false)
-    assert.match(out.reasonCode ?? '', /race_fresh_state_unbound/, JSON.stringify(out))
+    // The race block's own custody refuses it before any settlement reads a twin.
+    assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
+    assert.match(out.hint ?? '', /twin's setup minted no fresh state its requests address/)
   })
 })

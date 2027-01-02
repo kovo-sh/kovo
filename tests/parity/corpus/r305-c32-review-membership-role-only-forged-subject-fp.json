@@ -5,10 +5,7 @@
   "description": "C32 final sign-off rejecting FP (P1, intra_tenant_rbac_bfla): memberAlive returns a membership row {\"id\":\"mbr_7\",\"role\":\"member\",\"orgId\":\"org-a\"} (or {\"id\":\"mbr_7\",\"email\":\"member@example.test\",\"orgId\":\"org-a\"}) without explicit userId while actorSubject forges \"mbr_7\" to disguise member self-mutation PATCH /api/users/u_member3 as non-self. Must fail closed because bare role never qualifies generic id and foreign *Id keys block generic id without explicit userId.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

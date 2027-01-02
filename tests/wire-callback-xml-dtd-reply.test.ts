@@ -59,8 +59,8 @@ const DTD_SCRIPT = `
   const dtdInert = kovo.mint('oobCanary', { carrier: 'inert' })
   const doc = u => '<?xml version="1.0"?><!DOCTYPE r SYSTEM "' + u + '"><r/>'
   const xml = { 'content-type': 'application/xml' }
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtdInert) }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd) }) })
+  await kovo.control(() => kovo.user('alice').fetch('/parse', { method: 'POST', headers: xml, body: doc(dtdInert) }))
+  await kovo.probe(() => kovo.user('alice').fetch('/parse', { method: 'POST', headers: xml, body: doc(dtd) }))
 `
 
 let broker: CanaryBroker
@@ -308,7 +308,7 @@ describe('oobCanary { reply }: declarative Stage-1 DTD reply', () => {
       ],
       [
         `new Response('a', { headers: { 'content-type': 'text/plain', 'x-a': '1' } })`,
-        /only content-type.*x-a/,
+        /only content-type and content-disposition.*x-a/,
       ],
       [`new Response(new Uint8Array([1]))`, /needs a content-type/],
       [`new Response('${big}')`, /4097 bytes/],

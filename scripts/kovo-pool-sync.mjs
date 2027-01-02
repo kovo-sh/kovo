@@ -3,10 +3,11 @@
  * kovo-pool-sync: one-command, stateless, idempotent lockstep sync of every headless pool node.
  *
  *   node scripts/kovo-pool-sync.mjs [--nodes w1,w2,w3] [--check] [--with-creds] [--with-image] [--json]
- *        [--branch main] [--data-dir <local kovo data dir>] [--remote-data-dir ~/guardian-data]
+ *        [--states-only] [--branch main] [--data-dir <local kovo data dir>] [--remote-data-dir ~/guardian-data]
  *
  * Select headless nodes with `--nodes name[=host],...`, `KOVO_POOL_CONFIG`, or the compute pool registry.
  * A legacy `pool.json` is used only when it is the sole config. SSH and SCP share a ControlMaster per node.
+ * A node that hangs ends as `error: step_timeout` (lib/pool-sync-run.mts); the others finish.
  *
  * Sync fast-forwards guardian and foundry with secret-free bundles via sync-remote-main and repairs root and
  * worker deps on converged checkouts using the lockfile stamps shared with pool-join.sh. `--with-image` also
@@ -17,10 +18,13 @@
  * Missing lab manifests produce a warning because lab admission requires them.
  * GitHub credentials and pin ledgers stay node-local. Each registered node also gets ONLY its own registry entry as
  * its ~/.config/kovo/compute-pool.json (0600; lib/pool-node-registry.mts), so nodeRole() there resolves headless.
+ * It also gets the state of every machine as pool-machine-states.json (lib/pool-machine-states.mts); `--states-only`
+ * ships just that file, with no other step, and refuses --with-creds and --with-image.
+ * A `testsOnly` node gets the guardian checkout (created when missing) and its deps, never credentials, state files, the
+ * worker image or foundry, whatever the flags; a missing Playwright Chromium is drift (lib/pool-sync-tests-only.mts).
  * `--check` reports drift without repairing it. Only structured remote state is reported.
  * Exit: 0 every node converged/synced, 1 drift or node error, 2 usage/config error.
  */
-import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -29,12 +33,12 @@ import { parseArgs as parseCliArgs } from 'node:util'
 import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
 import { CYBER_ENV_FILENAME, cyberEnvFile } from './lib/dispatch-cyber-env.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import * as machines from './lib/pool-machine-states.mts'
 import * as ownRegistry from './lib/pool-node-registry.mts'
 import * as stateFiles from './lib/pool-sync-state-files.mts'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
-  SSH_KEEPALIVE_OPTS,
   loadPoolConfig,
   poolConfigPath,
   remotePathExpr,
@@ -45,6 +49,7 @@ import {
 import {
   DEFAULT_CONNECT_TIMEOUT_SEC,
   REMOTE_LOW_PRIORITY_SH,
+  SYNC_STEP_TIMEOUT_MS,
   stateDir,
   syncHost,
   syncHostCoalesced,
@@ -65,6 +70,13 @@ import {
   parseRootDepsResult,
   rootDepsSpec,
 } from './lib/pool-sync-deps.mts'
+import { spawnRun, syncRunners } from './lib/pool-sync-run.mts'
+import {
+  createCheckout,
+  probeChromium,
+  testsOnlyCtx,
+  testsOnlyEntry,
+} from './lib/pool-sync-tests-only.mts'
 
 export {
   CREDS_RESULT_MARKER,
@@ -80,7 +92,6 @@ export {
 export const SCHEMA = 'kovo-pool-sync/v1'
 export const USAGE_EXIT_CODE = 2
 export const WORKER_IMAGE_LABEL = 'kovo.worker.source_hash'
-const CONTROL_PERSIST_MS = 60_000
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?$/
 const SHA_RE = /^[0-9a-f]{40}$/
@@ -94,10 +105,10 @@ const WORKER_DEPS_SENTINEL = 'worker/node_modules/just-bash'
 const WORKER_DEPS_STAMP = 'worker/node_modules/.kovo-worker-lock.sha256'
 const WORKER_DEPS_LOCK = 'worker/package-lock.json'
 const STRING_ARGS = ['nodes', 'branch', 'data-dir', 'remote-data-dir']
-const BOOLEAN_ARGS = ['check', 'with-creds', 'with-image', 'json']
+const BOOLEAN_ARGS = ['check', 'with-creds', 'with-image', 'json', 'states-only']
 const camel = k => k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
 const USAGE = `usage: node scripts/kovo-pool-sync.mjs [--nodes w1,w2=host] [--check] [--with-creds] [--with-image] [--json]
-       [--branch main] [--data-dir <dir>] [--remote-data-dir ~/guardian-data]
+       [--states-only] [--branch main] [--data-dir <dir>] [--remote-data-dir ~/guardian-data]
 `
 
 /** `node:util` parseArgs; kebab-case options come back camelCase (`--with-creds` -> `withCreds`). */
@@ -125,6 +136,8 @@ export function parseArgs(argv) {
     })
   const opts = Object.fromEntries(Object.entries(values).map(([k, v]) => [camel(k), v]))
   Object.assign(opts, { nodes, branch: validateBranchName(values.branch ?? 'main') })
+  if (opts.statesOnly && (opts.withCreds || opts.withImage))
+    throw new PoolConfigError('--states-only cannot be combined with --with-creds or --with-image')
   if (opts.remoteDataDir !== undefined) validateRemoteRepoDir(opts.remoteDataDir)
   return opts
 }
@@ -153,6 +166,15 @@ export function resolvePoolSource(env, exists = existsSync) {
   return { file: legacy, warnings: [warn] }
 }
 
+/** What the one registry parser reads: a pool file shares the compute-pool schema. */
+function registryIo(
+  { env, readFile = p => readFileSync(p, 'utf8'), exists = existsSync },
+  source = resolvePoolSource(env, exists),
+) {
+  const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
+  return { env: poolEnv, readFile, exists }
+}
+
 /**
  * Headless targets: --nodes, else KOVO_POOL_CONFIG, else the compute pool registry. `--nodes` only narrows the
  * set: each named node still takes its registry entry (layout, and its ssh alias unless `name=host` overrides it).
@@ -164,14 +186,15 @@ export function resolveNodes(
   { env = process.env, readFile = p => readFileSync(p, 'utf8'), exists = existsSync } = {},
 ) {
   const source = resolvePoolSource(env, exists)
-  // A pool file shares the compute-pool schema: parse it through the one registry parser.
-  const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
-  const registry = loadPoolConfig({ env: poolEnv, readFile, exists })
+  const io = registryIo({ env, readFile, exists }, source)
+  const registry = loadPoolConfig({ ...io, includeTestsOnlyNodes: true })
   const nodes = opts.nodes.length
     ? opts.nodes.map(n => {
         const reg = findRemoteNode(registry, n.name)
         const host = n.host !== n.name ? n.host : (reg?.host ?? n.host)
-        return { ...reg, name: n.name, host, local: n.name === 'local', registryEntry: reg }
+        const local = n.name === 'local'
+        const tests = local ? null : testsOnlyEntry(registry, { name: n.name, host }, io)
+        return { ...(tests ?? reg), name: n.name, host, local, registryEntry: reg }
       })
     : registry.map(n => ({ ...n, registryEntry: n }))
   const targets = nodes
@@ -183,52 +206,14 @@ export function resolveNodes(
       foundryDir: remoteLayoutDir(n, 'foundry'),
       dataDir: remoteLayoutDir(n, 'data', opts.remoteDataDir ?? null),
       ...(n.layout?.tmp ? { tmpDir: n.layout.tmp } : {}),
-      ownRegistry: n.registryEntry ? ownRegistry.ownNodeRegistry(n.registryEntry) : null,
+      ...(n.testsOnly ? { testsOnly: true, os: n.os } : {}),
+      ownRegistry:
+        n.registryEntry && !n.testsOnly ? ownRegistry.ownNodeRegistry(n.registryEntry) : null,
     }))
   return { nodes: targets, warnings: opts.nodes.length ? [] : source.warnings }
 }
 
-/** Child-process runner: { code, stdout, stderr }, never rejects; `input` is written to the child's stdin. */
-export function spawnRun(cmd, args, { env = process.env, input } = {}) {
-  return new Promise(done => {
-    let child
-    try {
-      child = spawn(cmd, args, {
-        env,
-        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      })
-    } catch (err) {
-      done({ code: null, stdout: '', stderr: String(err?.code ?? err) })
-      return
-    }
-    let [stdout, stderr, stdinError, exitCode, stdoutEnded] = ['', '', null, undefined, false]
-    // Settle on exit + stdout EOF, not 'close': a freshly daemonized ControlPersist master (older OpenSSH)
-    // keeps the inherited stderr pipe open for its whole persist window.
-    const settle = () =>
-      exitCode !== undefined &&
-      stdoutEnded &&
-      done({ code: exitCode, stdout, stderr, ...(stdinError ? { stdinError } : {}) })
-    child.stdout.on('data', c => (stdout += c))
-    child.stdout.on('end', () => ((stdoutEnded = true), settle()))
-    child.stderr.on('data', c => (stderr = (stderr + c).slice(-4096)))
-    child.on('error', err => done({ code: null, stdout, stderr: String(err?.code ?? err) }))
-    child.on('exit', code => ((exitCode = code), settle()))
-    if (input !== undefined) {
-      child.stdin.on('error', err => (stdinError = String(err?.code ?? err))) // EPIPE: the exit code carries the failure
-      child.stdin.end(input)
-    }
-  })
-}
-
 const sshOptions = list => list.flatMap(o => ['-o', o])
-
-/** Wrap a runner so every ssh/scp invocation reuses one ControlMaster socket per node. */
-export function controlMasterRun(baseRun, { sshBin, scpBin, controlPath }) {
-  const persist = `ControlPersist=${CONTROL_PERSIST_MS / 1000}s`
-  const cm = sshOptions(['ControlMaster=auto', `ControlPath=${controlPath}`, persist])
-  return (cmd, args, o) =>
-    baseRun(cmd, cmd === sshBin || cmd === scpBin ? [...cm, ...args] : args, o)
-}
 
 // --------------------------------------------------------------------------------------------- remote scripts
 
@@ -249,6 +234,7 @@ export function buildStateScript({ repos, branch, image }) {
         `echo "${P}_ATTACHED=$(git symbolic-ref -q HEAD || echo detached)";${r.workerDeps ? depsProbe(P) : ''} )`,
     )
   }
+  if (image === null) return [...lines, 'echo IMAGE=skip'].join('\n')
   const fmt = shellQuote(`{{index .Config.Labels "${WORKER_IMAGE_LABEL}"}}`)
   lines.push(
     `if command -v docker >/dev/null 2>&1; then O="$(docker image inspect --format ${fmt} ${shellQuote(image)} 2>&1)"; R=$?; ` +
@@ -362,8 +348,8 @@ const short = sha => (sha ? sha.slice(0, 8) : '-')
 const blankRepo = state => ({ state, remoteHead: null, detail: null })
 const blankImage = state => ({ state, remoteHash: null, detail: null })
 
-function classifyRepo(st, sha) {
-  if (!st || st.repo !== 'ok') return { ...blankRepo('absent'), detail: 'remote_repo_missing' }
+function classifyRepo(st, sha, absent = 'absent') {
+  if (!st || st.repo !== 'ok') return { ...blankRepo(absent), detail: 'remote_repo_missing' }
   const state = st.head === sha && st.ref === sha ? 'ok' : 'drift'
   const detail = state === 'ok' ? null : st.attached
   return { state, remoteHead: st.head, detail }
@@ -372,7 +358,7 @@ function classifyRepo(st, sha) {
 function classifyImage(value, expected) {
   if (SHA_RE.test(value))
     return { state: value === expected ? 'ok' : 'stale', remoteHash: value, detail: null }
-  const known = value === 'missing' || value === 'nodocker' || value === 'error'
+  const known = ['missing', 'nodocker', 'error', 'skip'].includes(value)
   return known ? blankImage(value) : { ...blankImage('stale'), detail: 'unlabeled' }
 }
 
@@ -430,13 +416,17 @@ const emptyResult = (node, local) => ({
   status: 'error',
   error: null,
   guardian: blankRepo('error'),
-  foundry: blankRepo(local.foundry ? 'error' : 'skip'),
-  image: blankImage('error'),
+  foundry: blankRepo(local.foundry && !node.testsOnly ? 'error' : 'skip'),
+  image: blankImage(node.testsOnly ? 'skip' : 'error'),
   creds: { state: 'skip' },
   nodeRegistry: { state: 'skip' },
+  machineStates: { state: 'skip' },
 })
 
-export async function syncNode(node, ctx) {
+export async function syncNode(node, poolCtx) {
+  const ctx = node.testsOnly ? testsOnlyCtx(node, poolCtx) : poolCtx
+  // Only a testsOnly node's missing checkout is created here; pool-join.sh owns every other node's.
+  const classify = (st, sha) => classifyRepo(st, sha, node.testsOnly ? 'missing' : 'absent')
   const spec = (key, dir, l) => ({ key, dir, sha: l.sha, root: l.root })
   const { guardian, foundry } = ctx.local
   const repos = [
@@ -446,7 +436,7 @@ export async function syncNode(node, ctx) {
   const query = async () => {
     const r = await ctx.ssh(
       node,
-      buildStateScript({ repos, branch: ctx.branch, image: ctx.local.image.name }),
+      buildStateScript({ repos, branch: ctx.branch, image: ctx.local.image?.name ?? null }),
     )
     return r.code === 0
       ? parseState(
@@ -459,7 +449,7 @@ export async function syncNode(node, ctx) {
     if (!ctx.local.rootDeps) return null
     const cmd = { remoteRepoDir: node.repoDir, ...ctx.local.rootDeps, mode }
     const script = buildRootDepsSyncCmd({ ...cmd, lowPrioritySh: REMOTE_LOW_PRIORITY_SH })
-    const r = await ctx.ssh(node, script, { keepalive: mode === 'repair' })
+    const r = await ctx.ssh(node, script, { long: mode === 'repair' })
     return parseRootDepsResult(r.stdout)
   }
   const result = emptyResult(node, ctx.local)
@@ -470,26 +460,29 @@ export async function syncNode(node, ctx) {
   let rebuilt = false
   let depsAttempt = null
   let rootDeps = null
-  if (ctx.check && classifyRepo(before.repos.guardian, guardian.sha).state === 'ok')
+  if (ctx.check && classify(before.repos.guardian, guardian.sha).state === 'ok')
     rootDeps = await rootDepsRun('check')
   if (!ctx.check) {
-    for (const repo of repos)
-      if (classifyRepo(before.repos[repo.key], repo.sha).state === 'drift')
-        details[repo.key] = await syncRepo(node, repo, ctx)
+    for (const repo of repos) {
+      const { state } = classify(before.repos[repo.key], repo.sha)
+      if (!DRIFT_STATES.has(state)) continue
+      const refused = state === 'missing' ? await createCheckout(node, ctx) : null
+      details[repo.key] = refused ?? (await syncRepo(node, repo, ctx))
+    }
     const mid = Object.keys(details).length ? await query() : before
-    const guardianOk = mid && classifyRepo(mid.repos.guardian, guardian.sha).state === 'ok'
+    const guardianOk = mid && classify(mid.repos.guardian, guardian.sha).state === 'ok'
     if (guardianOk) rootDeps = await rootDepsRun('repair')
     if (guardianOk && WORKER_DEPS_DRIFT.has(mid.repos.guardian.workerDeps)) {
       const d = await ctx.ssh(node, buildWorkerDepsScript({ dir: node.repoDir }), {
-        keepalive: true,
+        long: true,
       })
       depsAttempt = { error: d.code === 0 ? null : `worker_deps_exit_${d.code}` }
     }
-    const img = classifyImage(before.image, ctx.local.image.sourceHash)
+    const img = classifyImage(before.image, ctx.local.image?.sourceHash)
     if (ctx.withImage && (img.state === 'stale' || img.state === 'missing')) {
       if (guardianOk) {
         const script = buildImageBuildScript({ dir: node.repoDir, image: ctx.local.image.name })
-        const b = await ctx.ssh(node, script, { keepalive: true })
+        const b = await ctx.ssh(node, script, { long: true })
         rebuilt = b.code === 0
         imageDetail = rebuilt ? null : `build_exit_${b.code}`
       } else imageDetail = 'guardian_not_converged'
@@ -498,15 +491,15 @@ export async function syncNode(node, ctx) {
   const after = ctx.check ? before : await query()
   if (!after) return { ...result, error: 'ssh_unreachable' }
   for (const repo of repos) {
-    const c = classifyRepo(after.repos[repo.key], repo.sha)
-    const wasDrift = classifyRepo(before.repos[repo.key], repo.sha).state === 'drift'
+    const c = classify(after.repos[repo.key], repo.sha)
+    const wasDrift = DRIFT_STATES.has(classify(before.repos[repo.key], repo.sha).state)
     const state = c.state === 'ok' && wasDrift ? 'synced' : c.state
     result[repo.key] = { ...c, state, detail: details[repo.key] ?? c.detail }
   }
   const depsNow = after.repos.guardian?.workerDeps ?? null
   result.guardian = foldWorkerDeps(result.guardian, depsNow, depsAttempt)
   result.guardian = foldRootDeps(result.guardian, rootDeps, { check: ctx.check })
-  const img = classifyImage(after.image, ctx.local.image.sourceHash)
+  const img = classifyImage(after.image, ctx.local.image?.sourceHash)
   const imageState = img.state === 'ok' && rebuilt ? 'rebuilt' : img.state
   const detail = imageDetail ?? img.detail
   result.image = { state: imageState, remoteHash: img.remoteHash, detail }
@@ -530,8 +523,15 @@ export async function syncNode(node, ctx) {
     NODE_REGISTRY_FILE,
     node.ownRegistry,
   )
+  result.machineStates = await machines.syncNodeMachineStates(node, ctx, ctx.registryIo)
+  if (node.testsOnly) {
+    const converged = ['ok', 'synced'].includes(result.guardian.state)
+    result.chromium = await probeChromium(node, { ssh: ctx.ssh, converged })
+  }
   const stateFileCells = [...STATE_FILES.map(([key]) => result.creds[key]), result.nodeRegistry]
-  const cells = [result.guardian, result.foundry, result.image, result.creds, ...stateFileCells]
+  stateFileCells.push(result.machineStates)
+  const nodeCells = [result.guardian, result.foundry, result.image, result.creds, result.chromium]
+  const cells = [...nodeCells, ...stateFileCells]
   const states = cells.filter(Boolean).map(c => c.state)
   const ladder = [
     [ERROR_STATES, 'error'],
@@ -577,9 +577,20 @@ export async function poolSync(opts, deps = {}) {
   mkdirSync(tmpRoot, { recursive: true, mode: 0o700 })
   const baseRun = deps.run ?? ((cmd, args, o) => spawnRun(cmd, args, { env, ...o }))
   const controlPath = join(cacheDir, 'ssh-cm-%r@%h:%p')
-  const run = controlMasterRun(baseRun, { sshBin, scpBin, controlPath })
+  const stepTimeoutMs = deps.stepTimeoutMs ?? SYNC_STEP_TIMEOUT_MS
+  const bins = { sshBin, scpBin }
+  const { run, nodeRun } = syncRunners(baseRun, { ...bins, controlPath, stepTimeoutMs })
   const { nodes, warnings } = resolveNodes(opts, { env })
   if (!nodes.length) throw new PoolConfigError('no headless pool nodes configured')
+  const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
+  const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])
+  const mode = opts.check ? 'check' : 'sync'
+  const readRegistry = () => registryIo({ env })
+  if (opts.statesOnly) {
+    const wire = { check: opts.check === true, run: baseRun, sshBin, sshBase }
+    const res = await machines.syncMachineStatesOnly({ nodes, registryIo: readRegistry, ...wire })
+    return { schema: SCHEMA, mode, warnings, ...res }
+  }
   const image = env.KOVO_WORKER_IMAGE || 'kovo-worker:v4'
   if (!IMAGE_RE.test(image))
     throw new PoolConfigError(`invalid KOVO_WORKER_IMAGE ${JSON.stringify(image)}`)
@@ -615,23 +626,24 @@ export async function poolSync(opts, deps = {}) {
         )
     }
   }
-  const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
-  const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])
   const ctx = {
+    registryIo: readRegistry,
     check: opts.check,
     withImage: opts.withImage,
     branch: opts.branch,
     local,
-    run,
+    run: nodeRun,
     sshBin,
     scpBin,
     tmpRoot,
     connectSec,
     lockDir: stateDir(env),
-    ssh: (node, script, { input, keepalive = false } = {}) =>
-      run(sshBin, [...sshBase, ...(keepalive ? SSH_KEEPALIVE_OPTS : []), '--', node.host, script], {
-        input,
-      }),
+    sshEnv: env,
+    // `session`: the closed ssh session of a tests-only node (lib/tests-only-trust.mts).
+    ssh: (node, script, { input, long = false, session = { opts: [], env } } = {}) => {
+      const args = [...sshBase, ...session.opts, '--', node.host, script]
+      return nodeRun(sshBin, args, { input, long, env: session.env })
+    },
   }
   let results
   try {
@@ -647,7 +659,7 @@ export async function poolSync(opts, deps = {}) {
   const ok = results.every(r => r.status === 'converged' || r.status === 'synced')
   return {
     schema: SCHEMA,
-    mode: opts.check ? 'check' : 'sync',
+    mode,
     ok,
     warnings,
     exitCode: ok ? 0 : 1,
@@ -685,7 +697,13 @@ export function formatTable(res) {
     rows.push([
       n.node,
       ...[n.guardian, n.foundry, n.creds, n.image].map(cell),
-      words(n.status, n.error, `registry=${n.nodeRegistry?.state ?? 'skip'}`),
+      words(
+        n.status,
+        n.error,
+        `registry=${n.nodeRegistry?.state ?? 'skip'}`,
+        `states=${n.machineStates?.state ?? 'skip'}`,
+        n.chromium && `chromium=${cell(n.chromium)}`,
+      ),
     ])
   const widths = rows[0].map((_, i) => Math.max(...rows.map(r => r[i].length)))
   const { local: l } = res
@@ -728,7 +746,8 @@ async function main(argv = process.argv.slice(2)) {
     return
   }
   for (const w of res.warnings) process.stderr.write(`[kovo-pool-sync] warning: ${w}\n`)
-  process.stdout.write(opts.json ? `${JSON.stringify(res)}\n` : formatTable(res))
+  const format = opts.statesOnly ? machines.formatMachineStates : formatTable
+  process.stdout.write(opts.json ? `${JSON.stringify(res)}\n` : format(res))
   process.exitCode = res.exitCode
 }
 

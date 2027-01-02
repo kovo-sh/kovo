@@ -20,7 +20,10 @@
  *   - `infra_dead_shell` (run end): the run attempted shell calls and none succeeded, or at least
  *     `NEAR_ZERO_MIN_ATTEMPTS` calls succeeded under `NEAR_ZERO_SUCCESS_RATIO` with sandbox infra errors among them.
  */
+import { DEAD_SHELL_REASONS } from '../../../shared/infra-error-tokens.ts'
 import { typedErrorLinkOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
+
+export { DEAD_SHELL_REASONS }
 
 /** The run's sandbox shell calls (shared by every session on the run ledger); attempted = succeeded + infra errors. */
 export interface ShellHealthTally {
@@ -40,8 +43,6 @@ export function emptyShellHealthTally(): ShellHealthTally {
   }
 }
 
-/** The two dead-shell settlement reasons (also the `sandboxDeadShell` class of `scripts/lib/infra-error-counters.mts`). */
-export const DEAD_SHELL_REASONS = ['sandbox_dead_shell_mid_run', 'infra_dead_shell'] as const
 export type DeadShellReason = (typeof DEAD_SHELL_REASONS)[number]
 
 /** Who a dead shell ends: the one sub-worker that owns it, or the whole run. */

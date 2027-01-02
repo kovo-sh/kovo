@@ -25,7 +25,9 @@
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './choreography/arm-plan.ts'
 import type { Choreography, ChoreographyKey } from './choreography/contract.ts'
+import type { SettlementPhase } from './choreography/spine.ts'
 import type { GENERATED_PROJECTOR_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
+import type { ArmedAuthContract } from './prove-auth-contract-arms.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -53,11 +55,11 @@ export interface TranscriptRound {
 
 /**
  * What a preparation made of the round: its arm's evidence `E`, the facts its sends, waits or kernel evaluations produced
- * that no recorded exchange carries, or a round the arm's oracle does not judge (the terminal settlement does).
+ * that no recorded exchange carries, or a single-hop auth round the terminal settlement judges, its host arms sent.
  */
 export type Preparation<E> =
   | { readonly kind: 'ready'; readonly evidence: E }
-  | { readonly kind: 'terminal' }
+  | { readonly kind: 'terminal'; readonly armed: ArmedAuthContract }
 
 /** The finished round, the evidence `E` its preparation readied, and its envelope, sealed once that preparation had ended. */
 export interface PreparedSettlementContext<E> extends ProjectorSettlementContext {
@@ -97,12 +99,9 @@ export type ArmEvidence = {
   readonly [A in SettlementArm]: EvidenceOf<(typeof GENERATED_PROJECTOR_SETTLEMENTS)[A]>
 }
 
-/** Every arm the host may still send for; the other one's recorded round is only routed (`prepared-arm-settlement.ts`). */
-export type SendingArm = Exclude<SettlementArm, 'auth_state_machine'>
-
-/** The generated preparation index: a sending arm without one, or one readying other evidence than its builder reads, is a tsc error. */
+/** The generated preparation index: an arm without one, or one readying other evidence than its builder reads, is a tsc error. */
 export type ArmPreparationIndex = {
-  readonly [A in SendingArm]: ArmPrepare<ArmEvidence[A]>
+  readonly [A in SettlementArm]: ArmPrepare<ArmEvidence[A]>
 }
 
 /** Every settlement arm's one settlement. */
@@ -114,10 +113,28 @@ export type ChoreographyIndex = Readonly<Partial<Record<ChoreographyKey, Choreog
 /**
  * A route row's universal candidate predicate (`oracles/<canonical>.route.ts`, `export const canSettle`): whether a
  * universal `kovo-run --prove` round (no `<oracle>` token) settles through this oracle as a candidate, read ONLY from
- * host-sealed facts (mint kinds, `kovo.prove` witnesses, the bound probe). Never a verdict: every candidate still
- * settles through the untouched kernel, and the set settlement fails closed unless exactly one oracle id confirms.
+ * host-sealed facts (mint kinds, param names, the bound slots and arms). Never a verdict: every candidate still
+ * settles through the untouched kernel, and only a kernel confirmation stands.
  */
 export type RouteCanSettle = (facts: SealedRoundFacts) => boolean
+
+/** One mode of an oracle a universal round claims, settled as `--prove <oracle> --mode <mode>` would be. */
+export interface OracleModeClaim {
+  /** The registry mode; `null`: the route's `defaultMode`. */
+  readonly mode: string | null
+  /** What its settlement sends: every read-only one settles before any that writes, and a fork-disposing one last. */
+  readonly phase: SettlementPhase
+}
+
+/**
+ * A route row's or v8 candidate's universal settlement modes (`export const admitModes`, optional): every registry mode
+ * the round's own host-sealed facts name (a mint, a param name, the tagged slots, the probe's decoded operation). Read only
+ * where `canSettle` holds. Like {@link RouteCanSettle} it only picks what the untouched kernel judges.
+ */
+export type RouteAdmitModes = (facts: SealedRoundFacts) => readonly OracleModeClaim[]
+
+/** The generated mode index: every candidate of {@link RouteCanSettleIndex} (one exporting none claims its default). */
+export type RouteAdmitModesIndex = Readonly<Record<string, RouteAdmitModes>>
 
 /** The generated candidate-predicate index: every route row's `canSettle`, keyed by canonical name in menu order. */
 export type RouteCanSettleIndex = Readonly<Record<string, RouteCanSettle>>

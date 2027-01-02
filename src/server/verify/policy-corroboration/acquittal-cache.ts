@@ -1,140 +1,105 @@
 /**
- * Draw-independent acquittal cache: a case a blind reviewer answered `label_intentionally_open` is not argued again on
- * unchanged evidence when the run is resumed (each further draw could only fish for a conviction).
+ * Draw-independent acquittal cache: a sealed effect a blind reviewer answered `label_intentionally_open` is not argued
+ * again on unchanged evidence when the run is resumed (each further draw could only fish for a conviction).
  *
- * The key is a pure function of the pinned intake commit, the operation, the reviewed question and scope and the case's own
- * evidence: the ids of its sealed witnesses and the sibling denials its case file shows, or the claim texts of its board
- * posts. It never covers the packet hash, whose label order and neutral tokens are fresh host draws. A new commit,
- * witness, claim or shown denial, or a live effect sealed for a case that had none, is a new key and earns its own
- * review; a denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other abstain (insufficient evidence, an unverified
- * span, a failed conversation) carries a key, and a lead the operator asked to re-verify is always argued again.
+ * The key is a pure function of the pinned intake commit, the operation, the reviewed question and the case's own
+ * evidence: the ids of its sealed witnesses and the sibling facts its case file shows (`shownDenialKeysOf`: denials, and
+ * actor identity reads with a digest of what each answered). It never covers the packet hash,
+ * whose confidence order and neutral tokens are fresh host draws. A new commit, witness, shown denial or identity answer is a new key and earns
+ * its own review.
+ * A stored script on a declared page route is keyed on its write, the input that carried it and that route instead of its
+ * witnesses: every upload has a URL and a capsule of its own, and asks the same question of the same source (`storedSinkRouteOf`).
+ * A denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other
+ * abstain (insufficient evidence, an unverified span, a failed conversation) carries a key, and a lead the operator asked
+ * to re-verify is always argued again.
+ *
+ * A key is looked up from a review's evidence (`sealedAcquittalKeyOf`) and sealed only from a `SettledTier2Outcome`
+ * (`sealAcquittal`): an acquittal its siblings may still reopen has no key.
  */
 import { createHash } from 'node:crypto'
-import { alternateWitnessRefsOf, denialIdsOf } from '../../../lead.ts'
-import { assertNever } from '../../../shared/run-status.ts'
+import { alternateWitnessRefsOf } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import { shownDenialKeysOf } from './case-file.ts'
-import {
-  coversOperation,
-  type ReviewedOperationRef,
-  type ReviewIntake,
-  type SourceOnlyCase,
-} from './unified-intake.ts'
-import {
-  answersQuestion,
-  reviewTermsOf,
-  settledQuestionOf,
-  type FactScope,
-  type ReviewQuestion,
-} from './verdict-facts-shared.ts'
+import type { SettledTier2Outcome } from './sibling-policy-reopen.ts'
+import type { ReviewIntake, SealedReviewRef } from './unified-intake.ts'
+import { reviewTermsOf } from './verdict-facts-shared.ts'
 
 /** Stands for the alternates of malformed evidence, so such a lead never shares the key of one that has none. */
 const UNREADABLE_ALTERNATES = 'unreadable_alternates'
 
-/** Every recorded witness a lead is argued from (an explore witness seals no capsule: its exchanges are). */
+/** Every recorded witness a lead is argued from (a row that names no capsule: its exchanges). */
 function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
   const own = lead.kisSnapshotId === null ? lead.exchangeIds : [lead.kisSnapshotId]
   const alternates = alternateWitnessRefsOf(lead)
   if (alternates === null) return [...own, UNREADABLE_ALTERNATES]
-  const cited = alternates.flatMap(r =>
-    r.kind === 'sealed' ? [r.kisSnapshotId] : [r.probeExchangeId, ...denialIdsOf(r.denial)],
-  )
-  return [...new Set([...own, ...cited])]
+  return [...new Set([...own, ...alternates.map(r => r.kisSnapshotId)])]
 }
 
-const keyOf = (
+/** The key of a sealed live effect argued for `question`. */
+export function sealedAcquittalKeyOf(
   intakeHeadSha: string,
-  { origin, operationKey }: ReviewedOperationRef,
-  question: ReviewQuestion,
-  kind: 'sealed_effect' | `${SourceOnlyCase['origin']['kind']}:${FactScope}`,
-  evidence: readonly string[],
-): string => {
+  { lead, question, shownDenials, storedSink }: SealedReviewRef,
+): string {
   const { contract, actor } = reviewTermsOf(question)
+  const [operation, witnesses] =
+    storedSink === 'none'
+      ? [lead.operationKey, witnessIdsOf(lead)]
+      : [[storedSink.writeOperation, storedSink.inputFields, storedSink.viewTemplate], []]
   return createHash('sha256')
     .update(
       JSON.stringify([
         intakeHeadSha,
-        normalizeOrigin(origin),
-        operationKey,
+        normalizeOrigin(lead.origin),
+        operation,
         contract,
         actor,
-        kind,
-        evidence.toSorted(),
+        [...witnesses, ...shownDenials].toSorted(),
       ]),
     )
     .digest('hex')
 }
 
-type SealedReviewRef = Pick<
-  Extract<ReviewIntake, { kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials'
->
+declare const sealedKeyBrand: unique symbol
+/** The key a settled acquittal is stored under. */
+export type SealedAcquittalKey = string & { readonly [sealedKeyBrand]: true }
 
-/** The key of a sealed live effect argued for `question`. */
-export const sealedAcquittalKeyOf = (
+/** The one seal; `null`: no acquittal, or one whose second review answered nothing. */
+export function sealAcquittal(
   intakeHeadSha: string,
-  { lead, question, shownDenials }: SealedReviewRef,
-): string =>
-  keyOf(intakeHeadSha, lead, question, 'sealed_effect', [...witnessIdsOf(lead), ...shownDenials])
-
-/** The key of a source-only case. */
-export function sourceAcquittalKeyOf(
-  intakeHeadSha: string,
-  { subject, vulnClass, premise, origin }: SourceOnlyCase,
-): string {
-  const question = settledQuestionOf(vulnClass)
-  const kind = `${origin.kind}:${premise.scope}` as const
-  switch (origin.kind) {
-    case 'board_lead':
-      return keyOf(intakeHeadSha, subject, question, kind, origin.claims)
-    case 'kernel_reject':
-    case 'explore_wire':
-      return keyOf(intakeHeadSha, subject, question, kind, [
-        ...witnessIdsOf(origin.lead),
-        ...shownDenialKeysOf({ ...origin, lead: origin.caseLead }),
-      ])
-    default:
-      return assertNever(origin, 'SourceOnlyOrigin')
-  }
+  ref: SealedReviewRef,
+  { review: { verdict }, siblingSpans }: SettledTier2Outcome,
+): SealedAcquittalKey | null {
+  return verdict.tier === 'abstain' &&
+    verdict.reason === 'label_intentionally_open' &&
+    siblingSpans === 'covered'
+    ? (sealedAcquittalKeyOf(intakeHeadSha, ref) as SealedAcquittalKey)
+    : null
 }
 
 const reverifyRequested = (lead: StoredVerificationLead): boolean =>
   lead.operatorDisposition === 'reverify_requested'
 
-/**
- * The intake with every case an earlier close acquitted excluded. A cached sealed acquittal answers the source-only cases
- * on its operation and question too, exactly as it did in the pass that reached it.
- */
+/** Whether an earlier close acquitted a review on the evidence it would be argued on now. */
+export const acquittedReviewIn =
+  (intakeHeadSha: string, acquitted: ReadonlySet<string>) =>
+  (review: SealedReviewRef): boolean =>
+    !reverifyRequested(review.lead) && acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, review))
+
+/** The intake with every sealed effect an earlier close acquitted excluded. */
 export function withoutAcquitted(
   intake: readonly ReviewIntake[],
   intakeHeadSha: string,
-  acquitted: ReadonlySet<string>,
+  { acquitted }: { readonly acquitted: ReadonlySet<string> },
 ): readonly ReviewIntake[] {
-  const answered: { readonly lead: StoredVerificationLead; readonly question: ReviewQuestion }[] =
-    []
-  const remaining = intake.map((entry): ReviewIntake => {
-    if (
-      entry.kind !== 'review' ||
-      reverifyRequested(entry.lead) ||
-      !acquitted.has(sealedAcquittalKeyOf(intakeHeadSha, entry))
-    )
-      return entry
-    answered.push(entry)
-    return { kind: 'excluded', sourceLeadRef: entry.lead.id, reason: 'already_acquitted' }
-  })
-  return remaining.map((entry): ReviewIntake => {
-    if (entry.kind !== 'source_review') return entry
-    const { subject, vulnClass, origin } = entry.case
-    if (origin.kind !== 'board_lead' && reverifyRequested(origin.lead)) return entry
-    const { sourceLeadRef } = subject
-    if (acquitted.has(sourceAcquittalKeyOf(intakeHeadSha, entry.case)))
-      return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted' }
-    const question = settledQuestionOf(vulnClass)
-    return answered.some(
-      a => answersQuestion(a.question, question) && coversOperation(a.lead, subject),
-    )
-      ? { kind: 'excluded', sourceLeadRef, reason: 'covered_by_live_effect' }
-      : entry
-  })
+  const isAcquitted = acquittedReviewIn(intakeHeadSha, acquitted)
+  return intake.map(entry =>
+    entry.kind !== 'review' || !isAcquitted(entry)
+      ? entry
+      : {
+          kind: 'excluded',
+          sourceLeadRef: entry.lead.id,
+          reason: 'already_acquitted',
+          absorbed: [],
+        },
+  )
 }

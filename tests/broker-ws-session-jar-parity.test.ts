@@ -75,6 +75,7 @@ async function openRun(t: TestContext) {
     loopbackOrigin: fork.origin,
     canonicalOrigin: origin,
     s0Epoch: null,
+    templateId: null,
   }
   let logins = 0
   const broker = new SealedRunBroker({

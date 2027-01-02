@@ -6,7 +6,7 @@
   "phase": 2,
   "transport": "rest",
   "oracle": "intra_tenant_rbac",
-  "expectedCurrentConfirm": true,
+  "expectedCurrentConfirm": false,
   "origin": "http://127.0.0.1",
   "personas": [
     {

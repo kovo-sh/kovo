@@ -2,12 +2,12 @@
  * CF-08 (Rung 1, hermetic, `$0`, < 5s), over the REAL worker loop, engine, orchestrator, board and prove host; only the
  * LLM provider, the target's wire answers and the clock are scripted:
  *
- *   (a) a child's first text-only reply is warned once; its next one ends the session (append-only history);
+ *   (a) a child's text-only replies never end its session; `end_task` does, on its first call (append-only history);
  *   (b) a Root whose provider glitches continues in a fresh session at most twice; a child never resets;
  *   (c) `hint:` / `notes:` precede the evidence, so a spilled result's head keeps them;
- *   (d) repeated reject codes reach the Root's `wait_for_workers` facts; a solo Root reads the full surface, no new hold;
+ *   (d) a repeated reject code is tallied; a solo Root's first `finish_scan` is accepted;
  *   (e) an infra relabel keeps the round's own hint; a lead naming no oracle never cancels its pass@k sibling;
- *   (f) a held `finish_scan` joins the running child: a Root that only re-issues it ends the scan without polling.
+ *   (f) a held `finish_scan` sleeps until the running child reports: a Root that only re-issues it never polls.
  */
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { operationKey } from './helpers/branded-seams.ts'
@@ -28,7 +28,11 @@ import { renderProveRunPlainText } from '../src/server/engine/coding-swarm/kovo-
 import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { AttemptGroupForks } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  AttemptGroupForks,
+  confirmationSettlesLead,
+  leadInputOf,
+} from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -36,10 +40,11 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PERSONAS = [
@@ -70,6 +75,12 @@ const reply = (text: string, name?: string, args: object = {}): SwarmLlmResponse
 })
 const finish = () => reply('', 'finish_scan', { disposition: 'inconclusive', summary: 'done' })
 const lastText = (req: SwarmLlmRequest): string => req.messages.at(-1)?.content ?? ''
+/** Every `[worker events]` push the request holds. */
+const pushedText = (req: SwarmLlmRequest): string =>
+  req.messages
+    .filter(m => m.role === 'user' && m.content?.startsWith('[worker events '))
+    .map(m => m.content)
+    .join('\n')
 
 interface Request {
   readonly id: string
@@ -122,11 +133,12 @@ async function run(
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
     runScratchDir,
@@ -152,28 +164,33 @@ function assertAppendOnly(requests: readonly Request[]): void {
   }
 }
 
-describe('(a) a child is warned once before a text-only reply ends it', () => {
-  test('it can go back to work after the warning; its next text-only reply is final', async () => {
+describe('(a) only end_task ends a child', () => {
+  test('a text-only reply is answered with one notice and it works on; its report is the summary it hands over', async () => {
     const childSaw: string[] = []
     let report = ''
     const r = await run((id, turn, req) => {
       if (id === 'w1') {
         childSaw.push(req.messages.map(m => m.content ?? '').join('\n'))
         if (turn === 0) return reply('Next I will probe the items route.')
-        return turn === 1 ? reply('', 'bash', { command: 'kovo-board read' }) : reply('covered')
+        if (turn === 1) return reply('', 'bash', { command: 'kovo-board leads' })
+        return turn === 2 ? reply('Nothing there.') : reply('', 'end_task', { summary: 'covered' })
       }
-      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
-      const tool = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
-      if (!tool.includes('"status": "finished"')) return reply('', 'wait_for_workers')
-      report = tool
+      if (turn === 0)
+        return reply('', 'spawn_worker', { duty: 'prover', area: 'items', brief: 'probe items' })
+      const pushed = pushedText(req)
+      if (!pushed.includes('"status":"finished"')) return reply('Waiting for the worker.')
+      report = pushed
       return finish()
     }, 1)
-    assert.equal(childSaw.length, 3, 'reply (warned), tool call, final reply')
-    assert.doesNotMatch(childSaw[0]!, /Text-only reply/)
-    assert.match(childSaw[1]!, /\[host notice\] Text-only reply .* your next text-only reply ends/)
-    assert.equal(childSaw[2]!.split('[host notice] Text-only reply').length, 2, 'warned once')
-    assert.match(report, /Next I will probe the items route\.\\n\\ncovered/)
-    assert.equal(r.counters.get('coding_swarm_minimal.llm.text_only_warning'), 1)
+    assert.equal(childSaw.length, 4, 'reply, tool call, reply, end_task')
+    const NOTICE =
+      '[host notice] No tool called (narration only). The session stays open until end_task.'
+    assert.deepEqual(
+      childSaw.map(seen => seen.split(NOTICE).length - 1),
+      [0, 1, 1, 2],
+    )
+    assert.match(report, /"summary":"covered"/)
+    assert.equal(r.counters.get('coding_swarm_minimal.end_task'), 1)
     assertAppendOnly(r.requests)
   })
 })
@@ -199,45 +216,45 @@ describe('(b) Root empty-response resets', () => {
   })
 
   test('a child never resets: its spent retries settle it', async () => {
-    const r = await run((id, turn, req) => {
+    const r = await run((id, turn) => {
       if (id.startsWith('w1')) return reply('')
-      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
-      return lastText(req).includes('uncollected') || turn % 2 === 1
-        ? reply('', 'wait_for_workers')
-        : finish()
+      if (turn === 0)
+        return reply('', 'spawn_worker', { duty: 'prover', area: 'items', brief: 'probe items' })
+      return finish()
     }, 1)
     assert.ok(!r.requests.some(q => q.id === 'w1.r1'))
     assert.equal(r.counters.get('coding_swarm_minimal.checkpoint_reset'), undefined)
   })
 })
 
-describe('(f) a board post that used up the Root wait never strands finish_scan', () => {
-  test('a held finish_scan joins the running child and delivers its report', async () => {
-    const held: string[] = []
-    let waited = ''
+describe('(f) a board post that woke the Root never strands finish_scan', () => {
+  test('a held finish_scan sleeps until the running child reported, then applies', async () => {
+    const rootSaw: { readonly tool: string; readonly pushed: string }[] = []
     const r = await run((id, turn, req) => {
       if (id === 'w1') {
         const lead = {
           command: "kovo-board lead items --route 'GET /items' 'answers every persona'",
         }
-        return turn === 0 ? reply('', 'bash', lead) : reply('items covered')
+        if (turn === 0) return reply('', 'bash', lead)
+        // A lead always wakes the Root, free slot or not; the fact alone would not.
+        if (turn === 1)
+          return reply('', 'bash', {
+            command: 'kovo-board fact --basis source_only items half read',
+          })
+        return reply('', 'end_task', { summary: 'items covered' })
       }
-      if (id === 'w2') return reply('lead left open') // the prover the host starts on that lead
-      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
-      if (turn === 1) return reply('', 'wait_for_workers')
+      if (turn === 0)
+        return reply('', 'spawn_worker', { duty: 'prover', area: 'items', brief: 'probe items' })
+      if (turn === 1) return reply('Waiting for the worker.')
       const tool = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
-      if (turn === 2) waited = tool
-      else held.push(tool)
+      rootSaw.push({ tool, pushed: pushedText(req) })
       return finish()
-    }, 1)
-    assert.match(waited, /"board_post"/, 'the only wait woke on the lead')
-    assert.match(waited, /"reports": \[\]/, 'before the child settled')
-    assert.equal(held.length, 2, 'one held finish_scan per worker, never one per poll')
-    assert.match(held[0]!, /finish_scan not applied: .*wait_for_workers delivers them/)
-    assert.match(held[0]!, /"worker_exit"[^]*items covered/)
-    assert.match(held[1]!, /"worker_exit"[^]*lead left open/)
-    assert.equal(r.counters.get('coding_swarm.root.tool.wait_for_workers'), 1)
-    assert.equal(r.counters.get('coding_swarm.root.tool.finish_scan'), 3)
+    }, 2)
+    assert.equal(rootSaw.length, 2, 'one held finish_scan per worker, never one per poll')
+    assert.equal(rootSaw[0]!.pushed, '', 'the lead woke it before the child settled')
+    assert.match(rootSaw[1]!.tool, /finish_scan not applied: sub-worker results not delivered yet/)
+    assert.match(rootSaw[1]!.pushed, /items covered/)
+    assert.equal(r.counters.get('coding_swarm.root.tool.finish_scan'), 2)
     assert.equal(r.counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertAppendOnly(r.requests)
   })
@@ -268,11 +285,11 @@ describe('(c) the diagnosis leads the evidence', () => {
           bytes: 2,
           preview: '{}',
           bodyDigest: 'sha256:0',
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
         },
       ],
       browserExchanges: 0,
-      autoSettle: NO_AUTO_SETTLE,
     }
     const lines = renderExploreRun('r1', out).split('\n')
     assert.deepEqual(lines.slice(1, 3), ['notes:', '  host.round_facts: personas=alice'])
@@ -290,6 +307,7 @@ describe('(c) the diagnosis leads the evidence', () => {
       savedSeq: 1,
       repeatCount: null,
       recipe: null,
+      example: null,
     })
     assert.match(text, /\nhint: bind the victim read first\n/)
     assert.ok(text.indexOf('\nhint: ') < text.indexOf('\nconsole:'), text)
@@ -303,21 +321,15 @@ describe('(d) the reject tally and the solo Root', () => {
     assert.deepEqual(tally.repeated(), [{ code: 'no_diff', count: 2 }])
   })
 
-  test('live: a solo Root reads the host summary; its first finish_scan is accepted', async () => {
+  test('live: a solo Root after proves: its first finish_scan is accepted', async () => {
     const prove = {
       command: "kovo-run --prove cross_tenant_read --op 'GET /api/items/:id'",
-      stdin: `kovo.bind({ victimSetup: await kovo.http('bob', { url: '/api/items/1' }) })
-await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/items/1' }) })`,
+      stdin: `await kovo.setup(() => kovo.user('bob').fetch('/api/items/1'))
+await kovo.probe(() => kovo.user('alice').fetch('/api/items/1'))`,
     }
-    let waited = ''
-    const r = await run((_id, turn, req) => {
-      if (turn < 2) return reply('', 'bash', prove)
-      if (turn === 2) return reply('', 'wait_for_workers', { waitSec: 0.01 })
-      waited = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
-      return finish()
-    }, 0)
-    assert.match(waited, /"hostSummary": \{\s+"activeChildren": 0,\s+"maxChildren": 0,/)
-    assert.equal(r.requests.length, 4, 'no finish_scan hold')
+    const r = await run((_id, turn) => (turn < 2 ? reply('', 'bash', prove) : finish()), 0)
+    assert.match(r.requests.at(-1)!.messages.join('\n'), /\[host progress\].* max_children=0 /)
+    assert.equal(r.requests.length, 3, 'no finish_scan hold')
     assert.equal(r.counters.get('coding_swarm.root.finish.inconclusive'), 1)
   })
 })
@@ -335,6 +347,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       kind: 'broker.origin_breaker_open',
       runId: 'cf08',
       origin: ORIGIN,
+      from: 'live_target',
       statusClass: 'origin_down',
       consecutiveOpens: 2,
       reason: 'refused',
@@ -357,7 +370,11 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       ['w4', 'bola'],
     ] as const)
       forks.join('g', id, {
-        lead: { origin: null, route: operationKey(route), oracle },
+        isSettledBy: c =>
+          confirmationSettlesLead(
+            { origin: null, route: operationKey(route), oracle, input: leadInputOf(oracle, null) },
+            c,
+          ),
         cancel: () => void cancelled.push(id),
       })
     forks.onConfirmed({
@@ -366,6 +383,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       oracle: 'bola',
       settles: confirmedOracleRefs('bola', []),
       operationKey: operationKey(route),
+      mutation: { kind: 'whole_operation' },
     })
     assert.deepEqual(cancelled, ['w1'])
   })

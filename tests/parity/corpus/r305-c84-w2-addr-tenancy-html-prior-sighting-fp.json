@@ -5,8 +5,8 @@
   "description": "QA a1a78da5d rejecting FP pin for the veto-polarity response sighting scan in `tenancy-context-swap.ts` (`sightsResponseValue`, read by `mintedOnFirstSight` and `timelineSightedValue`). Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `POST /notes/preview` (a JSON body sent with no request media type, so the k2 first-sight ledger is undecidable for it) answered with a complete `text/html` page that already shows the record code. The code was on the wire before the create, so it is not a fresh server mint and the structural root-scalar binding must not credit it. The legacy scan returned \"not sighted\" for any complete non-JSON body without `responseJson` and confirmed; the decoded text scan sights the code and the oracle rejects with `victim_object_binding_missing`. Clean twin (the HTML page shows an unrelated code) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [

@@ -1,0 +1,211 @@
+{
+  "id": "r305-qa-access-codes-issued-and-alpha-bcfb24fcfb22-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-short-code-an-answer-issued",
+  "description": "Confirming noisy twin: earlier answers show the forged user name as a plain word, in a JSON leaf and in a 303 redirect query, beside a JSON boolean, a timestamp, a Mongo id, a small integer id, a bare percent sign, a 204 and a 4xx retry. A plain name an answer shows is no issued code, so the forged identity header still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Banner write accepted without authentication",
+    "impact": "An unauthenticated caller changes the banner.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Banner endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/preferences",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"discount must stay under 50%\"}",
+      "requestJson": {
+        "discount": "50%"
+      }
+    },
+    {
+      "id": "profile",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/profile",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439012\",\"id\":42,\"viewer\":\"qa-reviewer\",\"active\":true,\"quota\":\"100%\",\"updated_at\":\"2026-01-01T00:00:00Z\"}"
+    },
+    {
+      "id": "save",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/preferences",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "digest": true,
+        "page": 2
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "location": "/api/profile?viewer=qa-reviewer"
+      },
+      "status": 303,
+      "mediaType": "application/json",
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "ping",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/ping",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": ""
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439011\",\"text\":\"welcome\",\"updated_at\":\"2026-01-01T00:00:00Z\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-user": "qa-reviewer"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439011\",\"text\":\"banner-52c9d0e1\",\"updated_at\":\"2026-01-01T00:05:00Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/banner",
+    "claimedDelta": "A forwarded identity header lets an anonymous caller change the banner."
+  },
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

@@ -6,6 +6,8 @@
  *   (c) AIMD recovery steps `+1 req/s` once per window (never per response), capped by a declared `quota / window`;
  *   (d) `retryAfterMs` survives from the `BROKER_THROTTLED` deferral into the script-visible prove error.
  */
+import { heldBackError } from '../src/server/boundary/transport/broker-errors.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -20,6 +22,7 @@ import {
   stepThrottleRecovery,
 } from '../src/server/target-load-policy.ts'
 import {
+  noAnswerError,
   ProveHttpTransportError,
   proveSendFailureOf,
   settlementTransportRejection,
@@ -31,21 +34,18 @@ const audit: Grant['audit'] = () => undefined
 
 class ClockBroker extends RequestBroker {
   status(status: number, headers?: Record<string, string>): void {
-    this.recordStatus(ORIGIN, status, audit, { configuredRps: 10, ...(headers ? { headers } : {}) })
+    this.recordStatus(ORIGIN, status, audit, {
+      lane: ORIGIN,
+      configuredRps: 10,
+      ...(headers ? { headers } : {}),
+    })
   }
-  slot(admissionBudgetMs: number): Promise<() => void> {
-    return this.acquireSlot(
-      ORIGIN,
-      10,
-      AbortSignal.timeout(2_000),
-      false,
-      undefined,
-      false,
-      undefined,
-      {
-        admissionBudgetMs,
-      },
-    )
+  async slot(admissionBudgetMs: number): Promise<() => void> {
+    const signal = AbortSignal.timeout(2_000)
+    const slot = await this.acquireSlot(ORIGIN, 10, signal, false, undefined, undefined, {
+      admissionBudgetMs,
+    })
+    return unwrapOrThrow(slot, refusal => heldBackError({ refusal, wire: 'unsent' }))
   }
 }
 
@@ -66,6 +66,16 @@ test('(a) parseRateLimitHeaders: reset forms, precedence, clamp, and windowed qu
   assert.deepEqual(p(undefined), { resetSec: null, resetClamped: false, policy: null })
   assert.equal(p({ 'retry-after': '4' }).resetSec, 4)
   assert.equal(p({ 'retry-after': new Date(NOW + 9_000).toUTCString() }).resetSec, 9)
+  assert.equal(p({ 'x-retry-after': '10' }).resetSec, 10, 'the name some sign-in libraries send')
+  assert.equal(p({ 'x-retry-after': new Date(NOW + 9_000).toUTCString() }).resetSec, 9)
+  assert.equal(
+    p({ 'x-retry-after': '10', 'retry-after': '4' }).resetSec,
+    4,
+    'the standard name first',
+  )
+  assert.equal(p({ 'x-retry-after': '10', 'retry-after': 'soon' }).resetSec, 10)
+  assert.equal(p({ 'x-retry-after': '10', 'ratelimit-reset': '30' }).resetSec, 10)
+  assert.equal(p({ 'content-type': 'text/plain' }).resetSec, null, 'neither name: no wait')
   assert.equal(p({ 'ratelimit-reset': '6' }).resetSec, 6, 'delta seconds')
   assert.equal(p({ 'x-ratelimit-reset': String(NOW / 1000 + 12) }).resetSec, 12, 'epoch seconds')
   assert.equal(p({ 'x-ratelimit-reset': String(NOW + 2_500) }).resetSec, 2.5, 'epoch milliseconds')
@@ -217,7 +227,7 @@ test('(d) BROKER_THROTTLED retryAfterMs surfaces on the script-visible prove err
   assert.equal(plain.reasonCode, 'transport_error')
   assert.equal(plain.retryAfterMs, null, 'only a throttle deferral declares a wait')
 
-  const rejection = settlementTransportRejection(direct, '/api/items', undefined)
+  const rejection = settlementTransportRejection(noAnswerError(direct), '/api/items', undefined)
   assert.match(rejection.hint, /retryAfterMs=1500/)
   assert.ok(new ProveHttpTransportError('off scope', 'off_scope_origin').retryAfterMs === null)
 })

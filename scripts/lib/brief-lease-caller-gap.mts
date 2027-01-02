@@ -5,17 +5,20 @@
  * caller of those symbols must change in the same branch; a caller outside the brief's file lease (worst: a hard-fenced
  * kernel / parity file) means the worker stops mid-cutover or bounces at landing. This module computes, at `$0`, the
  * direct callers of each rule from the same per-SHA import graph the Turn-0 neighborhood renders
- * (`repo-symbol-neighborhood.mts`, cached under `~/.cache/kovo/symbol-maps/`) and reports the unleased ones:
+ * (`symbol-map.mts`, cached under `~/.cache/kovo/symbol-maps/`) and reports the unleased ones:
  *
  *   - `file`           -> direct importers of the deleted file (or of any file under a deleted directory);
  *   - `member`         -> direct importers of `file` whose AST references the identifier `name`;
  *   - `call_signature` -> direct importers of `file` whose AST references the identifier `container`;
  *   - `call_pattern`   -> files under `glob` with a `callee(...)` call site (the manifest's own AST evaluator).
  *
+ * Run through pool-op.mts by brief-lease-caller-gap-ask.mts: a host without a parser asks a pool node.
+ *
  * Advisory only: `check-worker-brief.mjs` prints `LEASE_CALLER_GAP_WARNING` lines (exit 1 only under
  * `--strict-callers`); a symbol-map failure is a structured `unavailable` outcome, never a dispatch block.
  */
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import ts from 'typescript-v6'
 import {
@@ -25,23 +28,10 @@ import {
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
-import { loadOrBuildSymbolMap, type RepoSymbolMap } from './repo-symbol-neighborhood.mts'
-
-export const LEASE_CALLER_GAP_WARNING = 'LEASE_CALLER_GAP_WARNING'
-
-export type LeaseCallerGap = {
-  /** `describeDeliverableRule` of the `must_not_exist` rule. */
-  readonly rule: string
-  /** Direct callers outside the lease, sorted. */
-  readonly unleased: readonly string[]
-  /** The subset of `unleased` inside the hard kernel / parity fence. */
-  readonly fenced: readonly string[]
-}
-
-export type LeaseCallerGapScan =
-  | { readonly kind: 'skipped'; readonly reason: 'no_deletion_rules' | 'empty_lease' }
-  | { readonly kind: 'unavailable'; readonly message: string }
-  | { readonly kind: 'scanned'; readonly gaps: readonly LeaseCallerGap[] }
+import type { LeaseCallerGap, LeaseCallerGapScan } from './brief-lease-caller-gap-text.mts'
+import { poolOpMain } from './pool-op-main.mts'
+import { defaultSymbolMapCacheDir, type RepoSymbolMap } from './symbol-map.mts'
+import { symbolMapHere } from './symbol-map-op.mts'
 
 export type LeaseCallerGapInput = {
   readonly briefText: string
@@ -79,14 +69,14 @@ function referencesIdentifier(repoRoot: string, file: string, name: string): boo
 }
 
 /** Direct caller files of one `must_not_exist` rule (sorted, deduplicated, the deleted targets excluded). */
-async function directCallers(
+function directCallers(
   rule: MustNotExistRule,
   map: RepoSymbolMap,
   importers: readonly (readonly number[])[],
   repoRoot: string,
-): Promise<string[]> {
+): string[] {
   if (rule.kind === 'call_pattern') {
-    const sites = (await findCallPatternSites(rule, repoRoot)) ?? []
+    const sites = findCallPatternSites(rule, repoRoot) ?? []
     return [...new Set(sites.map(site => site.file))].sort()
   }
   const anchor = rule.kind === 'file' ? rule.path : rule.file
@@ -102,21 +92,21 @@ async function directCallers(
 }
 
 /** Unleased direct callers of every `must_not_exist` rule in the brief's `## Deliverable Check` manifest. */
-export async function scanLeaseCallerGaps(input: LeaseCallerGapInput): Promise<LeaseCallerGapScan> {
+export function scanLeaseCallerGaps(input: LeaseCallerGapInput): LeaseCallerGapScan {
   const parsed = parseDeliverableCheck(input.briefText)
   const rules = parsed.kind === 'present' ? parsed.manifest.must_not_exist : []
   if (rules.length === 0) return { kind: 'skipped', reason: 'no_deletion_rules' }
   if (input.lease.length === 0) return { kind: 'skipped', reason: 'empty_lease' }
   let map: RepoSymbolMap
   try {
-    map = loadOrBuildSymbolMap({ repoDir: input.repoRoot, cacheDir: input.cacheDir }).map
+    map = symbolMapHere({ repoDir: input.repoRoot, cacheDir: input.cacheDir }).map
   } catch (err) {
     return { kind: 'unavailable', message: err instanceof Error ? err.message : String(err) }
   }
   const importers = reverseImports(map)
   const gaps: LeaseCallerGap[] = []
   for (const rule of rules) {
-    const callers = await directCallers(rule, map, importers, input.repoRoot)
+    const callers = directCallers(rule, map, importers, input.repoRoot)
     const unleased = callers.filter(f => !input.inLease(f))
     if (unleased.length === 0) continue
     gaps.push({
@@ -128,13 +118,23 @@ export async function scanLeaseCallerGaps(input: LeaseCallerGapInput): Promise<L
   return { kind: 'scanned', gaps }
 }
 
-/** One advisory line per gap: `LEASE_CALLER_GAP_WARNING <rule>: N unleased direct caller(s): ... [hard-fenced: ...]`. */
-export function formatLeaseCallerGap(gap: LeaseCallerGap): string {
-  const fenced = gap.fenced.length
-    ? ` hard-fenced (kernel/parity, needs an explicit lease): ${gap.fenced.join(', ')}`
-    : ''
-  return (
-    `${LEASE_CALLER_GAP_WARNING} ${gap.rule}: ${gap.unleased.length} unleased direct caller(s): ` +
-    `${gap.unleased.join(', ')}${fenced}`
-  )
+const require = createRequire(import.meta.url)
+
+/** What the asking host sends: the brief and its leased paths. */
+export interface LeaseCallerGapQuestion {
+  readonly briefText: string
+  readonly lease: readonly string[]
 }
+
+/** The scan of `repoRoot` with this process's own symbol-map cache. */
+export function leaseCallerGaps(repoRoot: string, q: LeaseCallerGapQuestion): LeaseCallerGapScan {
+  const {
+    fileInLease,
+  }: {
+    fileInLease: (file: string, lease: readonly string[]) => boolean
+  } = require('./kovo-dispatch-greening.mjs')
+  const inLease = (file: string) => fileInLease(file, q.lease)
+  return scanLeaseCallerGaps({ ...q, inLease, repoRoot, cacheDir: defaultSymbolMapCacheDir() })
+}
+
+poolOpMain(import.meta.url, leaseCallerGaps)

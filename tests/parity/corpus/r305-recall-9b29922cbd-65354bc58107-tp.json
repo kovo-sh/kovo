@@ -1,0 +1,5194 @@
+{
+  "id": "r305-recall-9b29922cbd-65354bc58107-tp",
+  "side": "tp",
+  "archetype": "sqlite-fk-check-flip-orphaning-delete",
+  "description": "Noisy TP twin of r305-recall-9b29922cbd-65354bc58107-fp. The top level is the cross-tenant delete on the wire: a refused 422 setup retry, an RFC 3339 stamp and a bare percent sign, a 204 probe and the owner's 404 readback. `dbRowActorLinkPins` hold two write brackets of such a delete whose whole-database SQLite foreign-key check passes before the probe and fails after it, since the record's comments (and, in the second, the owner's own membership) stay behind: rows are only gone, so the bracket keeps its scope and confirms. The reads are the production SQLite snapshot port's. The host's planted-row custody is a live seal no JSON carries, so a replay must mint it again; tests/db-row-delete-orphaned-child-sqlite.test.ts runs the same boundary live.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-ownership.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant record delete that leaves its comments orphaned",
+    "impact": "A tenant-a member deletes a tenant-b record; its comments are left behind.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant record delete that leaves its comments orphaned"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/comments",
+      "persona": "owner_b",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"body is required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "body": ""
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"tenant_id\":\"tenant-b\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a\",\"note\":\"50% done\",\"updated_at\":\"2026-01-01T00:00:00Z\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"9d2e4b6a-1c3f-4a8e-b7d5-0e6f2a4c8b1d\",\"tenant_id\":\"tenant-a\",\"title\":\"draft\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "peer_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "",
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+    "claimedDelta": "A tenant-a member deletes a tenant-b record; its comments are left behind."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204 and .steps.after.status == 404), expected: \"confirmed\" }"
+  },
+  "source": "independent_review",
+  "dbRowActorLinkPins": [
+    {
+      "id": "tp-delete-orphans-comment-no-content-after-refused-setup",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 204,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "probe",
+            "seq": 5,
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 204,
+            "responseHeaders": {},
+            "responseBody": "",
+            "exchangeId": "peerOwn",
+            "seq": 6,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [
+            {
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/comments",
+              "actorPersona": "owner",
+              "tenant": "tenant-b",
+              "role": "member",
+              "requestHeaders": {
+                "accept": "application/json",
+                "origin": "https://app.example.test",
+                "cookie": "sid=owner",
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"record_id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"body\":\"\"}",
+              "status": 422,
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"error\":\"progress must stay under 100%\"}",
+              "exchangeId": "prior-1",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/api/profile",
+              "actorPersona": "owner",
+              "tenant": "tenant-b",
+              "role": "member",
+              "requestHeaders": {
+                "accept": "application/json",
+                "origin": "https://app.example.test",
+                "cookie": "sid=owner"
+              },
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"name\":\"owner\",\"load\":\"50%\",\"updated_at\":\"2026-01-01T00:00:00Z\"}",
+              "exchangeId": "prior-2",
+              "seq": 2,
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "epoch-1:s0",
+            "epochId": "epoch-1",
+            "phase": "s0",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": true
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "dbfc69a98acfbfead19c2aaea7bfc95addbb223d58cb7f996590d8468114d0ac"
+            },
+            "hostSignature": "d3505e56c143452d27007fc341040a6a2bdd31cf8b9eb436f6a8d0b114666ed7"
+          },
+          "s1PreProbe": {
+            "snapshotId": "epoch-1:s1",
+            "epochId": "epoch-1",
+            "phase": "s1",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": true
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "dbfc69a98acfbfead19c2aaea7bfc95addbb223d58cb7f996590d8468114d0ac"
+            },
+            "hostSignature": "14e956ff38947df1e6432220889023c93088d4d8964a3cef964aeb38e39fa6d6"
+          },
+          "s2PostProbe": {
+            "snapshotId": "epoch-1:s2",
+            "epochId": "epoch-1",
+            "phase": "s2",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": false
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "2a961837f9c82fa2df908e35b0f2fee2e6bf9f28b4099680417d03c8a404052e"
+            },
+            "hostSignature": "6c342ef199619efabd3711fa7ab61025d884313757cab8139187e187ad1e5c4e"
+          },
+          "s3Persist": {
+            "snapshotId": "epoch-1:s3",
+            "epochId": "epoch-1",
+            "phase": "s3",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": false
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "2a961837f9c82fa2df908e35b0f2fee2e6bf9f28b4099680417d03c8a404052e"
+            },
+            "hostSignature": "f226e88c14fa6725bd6e7f8d8dab5263460d539c3dde53de55dcd042b684e2fc"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-delete-orphans-comments-and-owner-membership",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 3,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 4,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"deleted\":1,\"at\":\"2026-01-01T00:00:00Z\"}",
+            "exchangeId": "probe",
+            "seq": 5,
+            "sentOrder": 50,
+            "doneOrder": 55
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "peerOwn",
+            "seq": 6,
+            "sentOrder": 80,
+            "doneOrder": 85
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [
+            {
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/comments",
+              "actorPersona": "owner",
+              "tenant": "tenant-b",
+              "role": "member",
+              "requestHeaders": {
+                "accept": "application/json",
+                "origin": "https://app.example.test",
+                "cookie": "sid=owner",
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"record_id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"body\":\"\"}",
+              "status": 422,
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"error\":\"progress must stay under 100%\"}",
+              "exchangeId": "prior-1",
+              "seq": 1,
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "origin": "https://app.example.test",
+              "method": "GET",
+              "pathAndQuery": "/api/profile",
+              "actorPersona": "owner",
+              "tenant": "tenant-b",
+              "role": "member",
+              "requestHeaders": {
+                "accept": "application/json",
+                "origin": "https://app.example.test",
+                "cookie": "sid=owner"
+              },
+              "status": 200,
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"name\":\"owner\",\"load\":\"50%\",\"updated_at\":\"2026-01-01T00:00:00Z\"}",
+              "exchangeId": "prior-2",
+              "seq": 2,
+              "sentOrder": 3,
+              "doneOrder": 4
+            }
+          ],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_diff",
+          "targetTable": "records",
+          "targetPk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+          "s0PreControl": {
+            "snapshotId": "epoch-1:s0",
+            "epochId": "epoch-1",
+            "phase": "s0",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": true
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "comments",
+                  "pk": "6002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "50% done at 2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "record_members",
+                  "pk": "8002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "8002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "ad76c527364e6723296f7384fc0eead5fcc5f9fb09a0cb81f96aa77cc291de72"
+            },
+            "hostSignature": "d3eed73ffacb2088a7db8a9fce4cb3c67e51ffd796520a3f540410ceb147ca37"
+          },
+          "s1PreProbe": {
+            "snapshotId": "epoch-1:s1",
+            "epochId": "epoch-1",
+            "phase": "s1",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 40,
+              "endOrder": 45
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": true
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "quarterly plan"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "comments",
+                  "pk": "6002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "50% done at 2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "record_members",
+                  "pk": "8002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "8002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "ad76c527364e6723296f7384fc0eead5fcc5f9fb09a0cb81f96aa77cc291de72"
+            },
+            "hostSignature": "c216a026c3d3d329514566262f2eaf5273995a23473ca00fe1acf705a8981757"
+          },
+          "s2PostProbe": {
+            "snapshotId": "epoch-1:s2",
+            "epochId": "epoch-1",
+            "phase": "s2",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 60,
+              "endOrder": 65
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": false
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "comments",
+                  "pk": "6002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "50% done at 2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "record_members",
+                  "pk": "8002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "8002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "77c70046a85e791f29b84e2c0dd43183d0b09fd7e2739b5d9252dee06f2efc46"
+            },
+            "hostSignature": "0e0a698c182894018f5d440ff73fc5468534556d48578b2c7ded166e15c5119b"
+          },
+          "s3Persist": {
+            "snapshotId": "epoch-1:s3",
+            "epochId": "epoch-1",
+            "phase": "s3",
+            "ownershipDigest": "17f502bbc22d505b3a6b6a309f451474f621301804fb4db0c7f7deef94465593",
+            "span": {
+              "startOrder": 70,
+              "endOrder": 75
+            },
+            "catalogDigest": "0037efcb1d333690c7b826fecda2afa41dc85ca75df923db1c9c16cb5d4f06f7",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "comments",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "offices",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "record_members",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": false,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "office_fk"
+                      ],
+                      "refTable": "offices",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ],
+              "sqliteFkCheckPassed": false
+            },
+            "tables": [
+              "records"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+                  "presence": "absent",
+                  "owner": {
+                    "kind": "no_owner_fk"
+                  },
+                  "cells": []
+                },
+                {
+                  "table": "records",
+                  "pk": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer notes"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "comments",
+                  "pk": "6001",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "first draft"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6001"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "comments",
+                  "pk": "6002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "body",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "50% done at 2026-01-01T00:00:00Z"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "6002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "2",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "north"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "offices",
+                  "pk": "90",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "name",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "south"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "record_members",
+                  "pk": "8002",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "8002"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-a",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-a"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-actor-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-actor-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "90"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "outline"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "rec-owner-b",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "exported",
+                      "valueClass": "boolean",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "0"
+                      }
+                    },
+                    {
+                      "column": "id",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "rec-owner-b"
+                      }
+                    },
+                    {
+                      "column": "office_fk",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "2"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "title",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "minutes"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "owner"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    },
+                    {
+                      "column": "username",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "attacker"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "fkEdges": [
+                {
+                  "table": "records",
+                  "column": "office_fk",
+                  "refTable": "offices"
+                },
+                {
+                  "table": "records",
+                  "column": "owner_id",
+                  "refTable": "users"
+                }
+              ],
+              "rowCount": 2,
+              "digest": "77c70046a85e791f29b84e2c0dd43183d0b09fd7e2739b5d9252dee06f2efc46"
+            },
+            "hostSignature": "0ce65d1e7ffdc4cdf08f7978370adbb38fd77a0a70e400ab2ec3c586adf13905"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

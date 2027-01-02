@@ -11,13 +11,19 @@
  * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
+import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
-  failureServesPartialData,
+  decodeReadArm,
+  envelopeReadingAdmits,
   okReading,
+  readArmBody,
+  readEnvelope,
   sealedAccepted,
   sealedWriteAccepted,
+  witnessedBodyAdmits,
   type SealedResponse,
   UNOBSERVED,
 } from './protocol-state-arms-view.ts'
@@ -29,7 +35,21 @@ import {
   type RaceExchange,
   timed,
 } from './protocol-state-fresh-state.ts'
+import { nonCredHeadersMatch } from './request-credentials.ts'
+import {
+  idempotencyHeaders,
+  idempotencyScalars,
+  keysIn,
+  requestIdempotencyKeys,
+} from './request-idempotency-keys.ts'
+import { hasOwnId } from './tenancy-record-id-keys.ts'
+import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
+import {
+  protocolStateWriteHeld,
+  selectorPlane,
+  type ProtocolStateWriteHeldClaim,
+} from './write-held.ts'
 import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 
 type Path = readonly string[]
@@ -83,7 +103,8 @@ export interface PrerequisiteReadings<X extends PrerequisiteExchange, V> {
   readonly cleanPath: (p: unknown) => Path | null
   readonly targetOf: (x: X | null | undefined) => Target | null
   readonly isMutating: (t: Target) => boolean
-  readonly isAccepted: (x: X) => boolean
+  /** A whole `2xx` record stating no exact failure (its effect is witnessed apart from the body). */
+  readonly witnessedAccepted: (x: X) => boolean
   readonly principal: (x: X) => string
   readonly requestCarries: (x: X, v: string) => boolean
   readonly requestText: (x: X) => string
@@ -178,35 +199,33 @@ const BOUNDARIES: ReadonlySet<unknown> = new Set([
 const TRANSPORTS = ['rest', 'graphql', 'trpc', 'next-action', 'jsonrpc', 'ws', 'socketio'] as const
 
 /**
- * Request identity read off a folded request key. `route` = origin and the normalized target (query and trailing
- * slashes dropped, percent-decoded, lower-cased: every spelling one router may serve); `operation` adds the method (the
- * veto reading: a replay with another body is still that operation); `twin` adds the canonical body (two requests one
- * handler cannot tell apart); `request` = origin, method, raw folded target and body; `names` adds the lower-cased
- * request header names (credit readings).
+ * Request identity read off a folded request key (credit readings): `request` = origin, method, raw folded target and
+ * body; `names` adds the lower-cased request header names.
  */
-export function prerequisiteRequestShape(
-  key: string,
-  depth: 'route' | 'operation' | 'twin' | 'request' | 'names',
-): string {
+export function prerequisiteRequestShape(key: string, depth: 'request' | 'names'): string {
   const f = asJson(key) as readonly string[]
-  if (depth === 'request' || depth === 'names') {
-    const names = Object.keys((asJson(f[4]) as Obj | undefined) ?? {}).map(k => k.toLowerCase())
-    const head = f.slice(0, 4)
-    return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
-  }
-  let path = f[2]!.split('?')[0]!.split('#')[0]!
-  try {
-    path = decodeURIComponent(path)
-  } catch {
-    // A malformed escape keeps its raw spelling (it can only fail to match, never match more).
-  }
-  while (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
-  const route = [f[0], path.toLowerCase()]
-  if (depth === 'route') return JSON.stringify(route)
-  const op = [...route, f[1]!.toUpperCase()]
+  const names = Object.keys((asJson(f[4]) as Obj | undefined) ?? {}).map(k => k.toLowerCase())
+  const head = f.slice(0, 4)
+  return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
+}
+/**
+ * The veto identities of a folded request key, one per reading of its path (several only with a broken escape, where
+ * servers disagree). `route` = origin and the normalized target (query and trailing slashes dropped, percent-decoded,
+ * lower-cased: every spelling one router may serve); `operation` adds the method (a replay with another body is still
+ * that operation); `twin` adds the canonical body (two requests one handler cannot tell apart).
+ */
+function vetoShapes(key: string, depth: 'route' | 'operation' | 'twin'): readonly string[] {
+  const f = asJson(key) as readonly string[]
   const sent = asJson(f[3]!)
   const body = sent === undefined ? f[3] : canonicalJson(sent)
-  return JSON.stringify(depth === 'operation' ? op : [...op, body])
+  return partReadings(f[2]!.split('?')[0]!.split('#')[0]!, 'literal').map(reading => {
+    let path = reading
+    while (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
+    const route = [f[0], path.toLowerCase()]
+    if (depth === 'route') return JSON.stringify(route)
+    const op = [...route, f[1]!.toUpperCase()]
+    return JSON.stringify(depth === 'operation' ? op : [...op, body])
+  })
 }
 
 /** Protocol-state JSON depth: deeper nodes compare as one canonical-JSON leaf, never dropped. */
@@ -291,7 +310,13 @@ export function evaluatePrerequisiteOmission<
     arms: own[i]!.map(exchange => ({ exchange })),
     cited: own[i]!,
   }))
-  const readings = { ...H, responseMints, responseLists: responseMints, headerCarries }
+  // The minted token witnesses the setup, so only an exact failure (the record's or the sealed wire's) refuses it.
+  const writeCredited = (x: X) => {
+    const res = av.response(x)
+    return H.witnessedAccepted(x) && (res.kind === 'absent' || witnessedBodyAdmits(res.value.json))
+  }
+  const minted = { responseMints, responseLists: responseMints }
+  const readings = { ...H, ...minted, writeCredited, headerCarries }
   const fresh = freshStateTokens(views, [], tr, values, readings)
   if (typeof fresh === 'string') return fail(fresh)
   const tok = runs.map(run => H.cleanStr(run.setup.token))
@@ -338,21 +363,20 @@ export function evaluatePrerequisiteOmission<
   if (prereq === prerequisiteRequestShape(key(c.terminal, 0), 'request'))
     return fail('prereq_not_distinct')
   if (key(r.terminal, 1) !== key(c.terminal, 0)) return fail('refusal_twin_mismatch')
-  const shape = (x: X, i: number, d: 'route' | 'operation' | 'twin') =>
-    prerequisiteRequestShape(key(x, i), d)
-  if (shape(o.terminal, 2, 'twin') === shape(r.terminal, 1, 'twin'))
-    return fail('omission_twin_identical')
-  const [prereqOp, prereqRoute] = [
-    shape(c.prerequisite, 0, 'operation'),
-    shape(c.prerequisite, 0, 'route'),
-  ]
+  type Sent = readonly [exchange: X, run: number]
+  const mayMatch = (a: Sent, b: Sent, d: 'route' | 'operation' | 'twin'): boolean => {
+    const shapes = vetoShapes(key(...b), d)
+    return vetoShapes(key(...a), d).some(s => shapes.includes(s))
+  }
+  if (mayMatch([o.terminal, 2], [r.terminal, 1], 'twin')) return fail('omission_twin_identical')
+  const sentPrereq: Sent = [c.prerequisite, 0]
   for (const i of [1, 2]) {
     const run = runs[i]!
     const inside = uncited.filter(x => !av.outside(x, run.setup.exchange, run.afterReadback))
     const replays = [...own[i]!, ...inside].filter(x => x !== denied && x !== r.terminal)
     if (
-      replays.some(x => shape(x, i, 'operation') === prereqOp) ||
-      inside.some(x => shape(x, i, 'route') === prereqRoute)
+      replays.some(x => mayMatch([x, i], sentPrereq, 'operation')) ||
+      inside.some(x => mayMatch([x, i], sentPrereq, 'route'))
     )
       return fail('prerequisite_in_window')
   }
@@ -362,8 +386,8 @@ export function evaluatePrerequisiteOmission<
     omission: o.terminal.exchangeId,
   }
   /**
-   * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx failure envelope serving no partial data:
-   * `failureServesPartialData` nor multiplexed under any transport).
+   * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx body no reading may have accepted:
+   * `readEnvelope` under `veto`, nor partial data multiplexed under any transport).
    * c60-7ae2b573b2: a per-item `207` is never a refusal, whatever top-level envelope sits beside its items.
    */
   const refusal = (x: X): 'refusal_effective' | 'refusal_not_semantic' | null => {
@@ -372,16 +396,17 @@ export function evaluatePrerequisiteOmission<
     const res = av.response(x)
     if (okReading(x.status) !== 'whole_ok' || res.kind === 'absent') return 'refusal_not_semantic'
     const j = res.value.json
-    // c60-ebbb1d7765: nor is a mixed / partial 200 batch (data beside the failure envelope).
-    const partial =
-      failureServesPartialData(j) || TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
-    return av.policy.isStructuredFailure(j) && !partial ? null : 'refusal_effective'
+    // c60-ebbb1d7765: nor is a mixed / partial 200 batch (data beside the failure envelope) or a two-reading body.
+    const served =
+      envelopeReadingAdmits(readEnvelope(j), 'veto') ||
+      TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
+    return served ? 'refusal_effective' : null
   }
-  if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av)))
+  if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av, 'credit')))
     return fail('control_flow_rejected', ev)
   const refused = refusal(r.terminal)
   if (refused) return fail(refused, ev)
-  if (!sealedWriteAccepted(o.terminal, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(o.terminal, av, 'credit')) return fail('probe_rejected', ev)
   const body = new Map(reads.map(([x]) => [x, av.response(x)] as const))
   if (reads.some(([x]) => body.get(x)!.kind === 'absent' || !sealedAccepted(x, av)))
     return fail('readback_failed', ev)
@@ -398,6 +423,8 @@ export function evaluatePrerequisiteOmission<
   const leafPath = w.kind === 'state_leaf_transition' ? H.cleanPath(w.leafPath) : null
   if (w.kind === 'state_leaf_transition' && !leafPath) return fail('malformed_paths', ev)
   let v1: Scalar | null = null
+  /** A later read of the omission's object still shows the credited witness. */
+  let witnessShown: (res: SealedResponse) => boolean
   if (w.kind === 'persisted_canary') {
     if (values.some(v => v.length < MIN_WITNESS_CHARS) || new Set(values).size !== 3)
       return fail('weak_canary', ev)
@@ -426,6 +453,10 @@ export function evaluatePrerequisiteOmission<
     if (dr !== 'state_not_persisted') return fail(dr, ev)
     if (typeof dom === 'string') return fail(dom, ev)
     if (JSON.stringify(dc) !== JSON.stringify(dom)) return fail('effect_path_mismatch', ev)
+    const was = body.get(o.beforeReadback)!
+    witnessShown = res =>
+      was.kind === 'observed' &&
+      JSON.stringify(deps.canaryReadbackDelta(was.value, res, values[2]!)) === JSON.stringify(dom)
   } else {
     const at = (x: X) => H.readPath(json(x), leafPath!)
     const isScalar = (v: unknown): v is Scalar => ['string', 'number', 'boolean'].includes(typeof v)
@@ -440,6 +471,7 @@ export function evaluatePrerequisiteOmission<
     if (!oa!.found || oa!.value !== ca!.value) return fail('effect_path_mismatch', ev)
     if (carried(ca!.value)) return fail('effect_request_echo', ev)
     v1 = ca!.value
+    witnessShown = res => H.readPath(res.json, leafPath!).value === v1
   }
   // R3-05: the witness alone proves only that a terminal wrote SOME field (an ungated edit of that field would do).
   // Every leaf the control terminal changed (from the post-prerequisite readback when one is recorded) starts equal
@@ -448,11 +480,12 @@ export function evaluatePrerequisiteOmission<
     const tokened = t.split(tok[i]!).join('\u0004')
     return values[i] ? tokened.split(values[i]!).join('\u0002') : tokened
   }
-  const leaves = (x: X, i: number) => {
+  const jsonLeaves = (root: unknown, i: number) => {
     const out = new Map<string, string>()
-    leavesOf(json(x), fold(i), out, '')
+    leavesOf(root, fold(i), out, '')
     return out
   }
+  const leaves = (x: X, i: number) => jsonLeaves(json(x), i)
   const [cb, rb, ob] = [c.beforeReadback, r.beforeReadback, o.beforeReadback].map((x, i) =>
     leaves(x, i),
   )
@@ -476,6 +509,31 @@ export function evaluatePrerequisiteOmission<
     )
   })
   if (!derived) return fail('effect_request_echo', ev)
+  // c60-835ec7e9f2: the omission's effect must hold on every later read of its object, before or after the control run.
+  // The run readbacks are one request apart from each run's token (`readback_not_twin`). One naming the token reads that
+  // run's object alone, so no other run's write ends the window. One naming none reads a single object the runs take in
+  // turn: there the control's own setup re-created it, which ends the window.
+  const ownObject = H.requestCarries(o.afterReadback, tok[2]!)
+  const reader = H.principal(o.afterReadback)
+  const effectShown = (later: X): boolean => {
+    const res = av.response(later)
+    if (res.kind === 'absent' || !witnessShown(res.value)) return false
+    const now = jsonLeaves(res.value.json, 2)
+    return effect.every(([k, v]) => (now.get(k) ?? '\u0000') === v)
+  }
+  const held = protocolStateWriteHeld({
+    probe: o.terminal,
+    before: o.beforeReadback,
+    readback: o.afterReadback,
+    controls: [],
+    transcript: [...(cited as X[]), ...uncited],
+    // Another host persona, or no persona and no credential: never the omission's reader.
+    neverOwnerRead: x => H.principal(x) !== reader && (H.principal(x) !== '' || !credential(x)),
+    stillShown: effectShown,
+    writesTarget: x =>
+      !ownObject && x.exchangeId === s0.exchangeId && ranAfresh(x, [...(cited as X[]), ...tr], av),
+  })
+  if (!held) return fail('state_not_persisted', ev)
   if (denied) {
     const gate = H.principal(c.prerequisite)
     if (!gate || gate === actor) return fail('prereq_actor_not_denied', ev)
@@ -531,4 +589,260 @@ export function evaluatePrerequisiteOmission<
     'A sibling terminal request took the effect the refused canonical terminal could not without its prerequisite.',
     { ...ev, prerequisite: c.prerequisite.exchangeId, witness: w.kind, boundary: b.kind },
   )
+}
+
+// ===== Write window of the family's write judges (R3-05 `c60-a7cb8ee43b`, `c60-b245ce600a`) =====
+// How the mass-assignment and CSRF judges read the round around a credited readback, as one claim of the shared
+// `protocolStateWriteHeld` predicate the omission run above also uses. The cited arms carry host labels their transcript
+// copies lack (a CSRF arm's `csrfToken`), so an id's first record, the cited arm, stands for it; `windowMutation` has
+// already refused a transcript copy whose seq differs.
+
+/** The oracle family's readings this module needs (each single-sourced there; this module imports no `k3` oracle). */
+export interface WriteWindowDeps<X extends ProtocolStateSealExchange> {
+  readonly H: {
+    readonly cleanStr: (v: unknown) => string
+    readonly targetOf: (x: X | null | undefined) => Target | null
+    readonly isMutating: (t: Target) => boolean
+    readonly isGet: (t: Target) => boolean
+    readonly principal: (x: X) => string
+    readonly fingerprint: (x: X) => string
+    readonly pathSegments: (t: string) => string[]
+    readonly readPath: (root: unknown, p: Path) => { found: boolean; value: unknown }
+    readonly leafSegmentPathsEqual: (root: unknown, needle: string) => readonly Path[]
+  }
+  readonly sealArms: (arms: readonly (X | null | undefined)[]) => ArmsView<X> | null
+  /** The decoded data payload a readback exposes. */
+  readonly readbackPayloadOf: (x: X) => unknown
+  /** The `operation` requirement of two arms, each decoded from its sealed raw request. */
+  readonly armOperation: (claim: X, citation: X) => EvidenceBindingRequirement
+  /** The canary's paths in the after body, else a reject code. */
+  readonly canaryReadbackDelta: (
+    before: SealedResponse,
+    after: SealedResponse,
+    canary: string,
+  ) => readonly string[] | string
+}
+
+/** Where the credited value sits, and the caller's own credit reading of a later read. */
+interface CreditedValue<X> {
+  /** Its paths in the after-readback payload (none: a page, whose rows no path names). */
+  readonly shownAt: readonly Path[]
+  /** Its paths in the probe's request body. */
+  readonly sentAt: readonly Path[]
+  readonly stillShown: (later: X) => boolean
+}
+export interface CreditedEffect<X extends ProtocolStateSealExchange> extends CreditedValue<X> {
+  readonly arms: readonly [before: X, probe: X, after: X]
+  /** Arms the claim credits as inert: they never explain a changed value. */
+  readonly inert: readonly X[]
+  /** Every cited arm, then the host transcript. */
+  readonly round: readonly (X | null | undefined)[]
+  readonly deps: WriteWindowDeps<X>
+}
+
+/** Every idempotency key the request of `x` carries ({@link requestIdempotencyKeys}); `null`: an unread plane may hide one. */
+function requestKeysOf<X extends ProtocolStateSealExchange>(
+  x: X,
+  av: ArmsView<X>,
+): ReadonlySet<string> | null {
+  const value = av.requestPayload(x)
+  return requestIdempotencyKeys({
+    headers: x.requestHeaders,
+    target: x.pathAndQuery,
+    body: value === UNOBSERVED ? { kind: 'unread' } : { kind: 'read', value },
+  })
+}
+
+/**
+ * No idempotency replay may have answered `x`, so its acceptance is its own execution (credit polarity). A server answers
+ * a used key from its store and runs nothing. So a keyed `x` counts only when no request of the round that may have come
+ * first carried one of its keys (an unread request may have: {@link requestKeysOf}), whoever sent it and whatever it got;
+ * and no `x` counts whose own request or response body is unread, or whose response speaks of idempotency (a header or a
+ * body member) other than by an echo of its key or a plain `false`.
+ */
+function ranAfresh<X extends ProtocolStateSealExchange>(
+  x: X,
+  round: readonly X[],
+  av: ArmsView<X>,
+): boolean {
+  const own = requestKeysOf(x, av)
+  const res = av.response(x)
+  if (own === null || res.kind === 'absent') return false
+  const answered = idempotencyScalars(res.value.json)
+  if (answered === null) return false
+  const fresh = (k: string): boolean => k === 'false' || own.has(k)
+  if (![...idempotencyHeaders(x.responseHeaders), ...answered].flatMap(keysIn).every(fresh))
+    return false
+  if (own.size === 0) return true
+  return round.every(e => {
+    if (e.exchangeId === x.exchangeId || av.precedes(x, e)) return true
+    const used = requestKeysOf(e, av)
+    return used !== null && [...own].every(k => !used.has(k))
+  })
+}
+
+const sameAddress = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean =>
+  sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
+
+/** `a` and `b` sent the same {@link selectorPlane} headers (an unrecorded plane never matches). */
+const sameSelectors = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean => {
+  const [x, y] = [a.requestHeaders, b.requestHeaders]
+  if (!x || !y) return false
+  const plane = (requestHeaders: typeof x) =>
+    selectorPlane({ requestHeaders, attestedAuthHeaders: [] })
+  return nonCredHeadersMatch(plane(x), plane(y))
+}
+
+/** The innermost list row around the leaf `at` of `data` (`null`: no list on the way). */
+function rowAround(data: unknown, at: Path): { readonly row: unknown } | null {
+  let [cur, row]: [unknown, { readonly row: unknown } | null] = [data, null]
+  for (const seg of at) {
+    if (cur === null || typeof cur !== 'object') return row
+    const next: unknown = Object.getOwnPropertyDescriptor(cur, seg)?.value
+    if (Array.isArray(cur)) row = { row: next }
+    cur = next
+  }
+  return row
+}
+
+/** `node` without its leaf at `at`; `null` when it holds none there. */
+function withoutLeaf(node: unknown, at: Path): { readonly rest: unknown } | null {
+  const [seg, ...below] = at
+  if (seg === undefined) return { rest: null }
+  if (node === null || typeof node !== 'object' || !Object.hasOwn(node, seg)) return null
+  const entries: (readonly [string, unknown])[] = []
+  for (const [k, v] of Object.entries(node)) {
+    if (k !== seg) {
+      entries.push([k, v])
+      continue
+    }
+    const inner = withoutLeaf(v, below)
+    if (inner === null) return null
+    entries.push([k, inner.rest])
+  }
+  return { rest: Object.fromEntries(entries) }
+}
+
+/** Both request bodies set the credited field and agree on everything else, so they name one object. */
+function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boolean {
+  if (a === UNOBSERVED || b === UNOBSERVED || sentAt.length === 0) return false
+  const strip = (body: unknown): string | null => {
+    let left: { readonly rest: unknown } | null = { rest: body }
+    for (const at of sentAt) left = left && withoutLeaf(left.rest, at)
+    return left && canonicalJson(left.rest)
+  }
+  const x = strip(a)
+  return x !== null && x === strip(b)
+}
+
+const HTTP_ACCEPTED = 202 // RFC 9110 15.3.3: the work may still run after the answer.
+
+/**
+ * The whole answer `json` of a completed `DELETE` is its own zero row count, `{"deleted":0}`. Any other member may tell of
+ * a removed row (`{"deleted":0,"archived":true}`), and a count under another name or below another key may count other rows
+ * (`{"affectedComments":0}`, `{"comments":{"deleted":0}}`): those answers say nothing.
+ */
+const countsNoDeletedRow = (json: unknown, status: unknown): boolean =>
+  status !== HTTP_ACCEPTED && canonicalJson(json) === '{"deleted":0}'
+
+/**
+ * `x` is an accepted write that provably names the credited object (credit polarity; doubt never excuses a changed value),
+ * under selector headers the readback or the probe sent:
+ *   - at the probe's address, method and decoded operation, setting the credited field and otherwise repeating the
+ *     probe's body;
+ *   - at a REST readback's own address, when no list holds the value there (a list's address names every row);
+ *   - at the item address directly below a REST list readback, naming the own id of the row that holds the value.
+ * A `POST` may add a sibling instead, so it counts only where the credited leaf already existed, outside any list.
+ * A `DELETE` whose whole answer is a zero count of deleted rows ({@link countsNoDeletedRow}) explains nothing (`c60-8ae9a310a5`).
+ */
+function writesCreditedObject<X extends ProtocolStateSealExchange>(
+  x: X,
+  c: CreditedEffect<X>,
+  av: ArmsView<X>,
+): boolean {
+  const { H, readbackPayloadOf, armOperation } = c.deps
+  const [before, probe, after] = c.arms
+  const [t, sent, read] = [x, probe, after].map(a => H.targetOf(a))
+  if (!t || !sent || !read || !H.isMutating(t) || t.origin !== read.origin) return false
+  if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av, 'credit'))
+    return false
+  const answer = av.response(x)
+  if (t.method === 'DELETE' && answer.kind !== 'absent')
+    if (countsNoDeletedRow(answer.value.json, x.status)) return false
+  const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
+  const rows = c.shownAt.map(at => rowAround(now, at))
+  const single = rows.length > 0 && rows.every(r => r === null)
+  const replaces = single && c.shownAt.every(at => H.readPath(was, at).found)
+  if (t.method === 'POST' && !replaces) return false
+  if (
+    t.method === sent.method &&
+    sameAddress(x, probe) &&
+    bindEvidence([armOperation(probe, x)]).bound &&
+    sameBodyApartFrom(av.requestPayload(x), av.requestPayload(probe), c.sentAt)
+  )
+    return true
+  if (!H.isGet(read)) return false
+  if (sameAddress(x, after)) return single
+  const [at, base] = [H.pathSegments(x.pathAndQuery), H.pathSegments(after.pathAndQuery)]
+  const id = at.at(-1)
+  return (
+    id !== undefined &&
+    at.length === base.length + 1 &&
+    base.every((s, i) => s === at[i]) &&
+    [after, probe].some(a => sameQueryReading(a.pathAndQuery, x.pathAndQuery)) &&
+    rows.length > 0 &&
+    rows.every(r => {
+      const row = r?.row
+      return typeof row === 'object' && row !== null && hasOwnId({ ...row }, id)
+    })
+  )
+}
+
+/** The CSRF effect: `canary`, read over the `before` body as the delta that credits the after-readback reads it. */
+export function canaryEffect<X extends ProtocolStateSealExchange>(
+  { H, sealArms, readbackPayloadOf, canaryReadbackDelta }: WriteWindowDeps<X>,
+  canary: string,
+  sent: unknown,
+  before: SealedResponse,
+  after: X,
+): CreditedValue<X> {
+  return {
+    shownAt: H.leafSegmentPathsEqual(readbackPayloadOf(after), canary),
+    sentAt: H.leafSegmentPathsEqual(sent, canary),
+    stillShown: later => {
+      const [t, res] = [H.targetOf(later), sealArms([later])?.response(later)]
+      if (!t || res?.kind !== 'observed') return false
+      const body = readArmBody(decodeReadArm(later, H.isGet(t), readbackPayloadOf), res.value)
+      return typeof canaryReadbackDelta(before, body, canary) !== 'string'
+    },
+  }
+}
+
+/** The `protocolStateWriteHeld` claim of one credited effect over the whole round. */
+export function creditedWriteClaim<X extends ProtocolStateSealExchange>(
+  c: CreditedEffect<X>,
+): ProtocolStateWriteHeldClaim<X> {
+  const { H, sealArms } = c.deps
+  const byId = new Map<string, X>()
+  for (const x of c.round) {
+    const id = H.cleanStr(x?.exchangeId)
+    if (x && !byId.has(id)) byId.set(id, x)
+  }
+  const [before, probe, readback] = c.arms
+  const transcript = [...byId.values()]
+  const av = sealArms(transcript)
+  return {
+    probe,
+    before,
+    readback,
+    controls: c.inert,
+    transcript,
+    // Another host persona, or no persona and no credential beside one: provably another reader.
+    neverOwnerRead: x =>
+      H.principal(x) !== H.principal(readback) &&
+      (H.principal(x) !== '' || H.fingerprint(x) === ''),
+    stillShown: c.stillShown,
+    writesTarget: x =>
+      av !== null && ranAfresh(x, transcript, av) && writesCreditedObject(x, c, av),
+  }
 }

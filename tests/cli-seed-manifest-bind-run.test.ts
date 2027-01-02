@@ -35,6 +35,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-seed-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -133,7 +134,10 @@ async function openSeed(
 }
 
 function openSeedRaw(runner: LabRunner, gen: string): Promise<CliLabSeed> {
-  const seedDocker = createSeedDockerCli((args, signal) => runner.supervisor.docker(args, signal))
+  const seedDocker = createSeedDockerCli(
+    (args, signal) => runner.supervisor.docker(args, signal),
+    noSqliteSearch,
+  )
   return openCliLabSeed({
     dir: gen,
     observeBoot: async origin =>
@@ -148,7 +152,7 @@ function openSeedRaw(runner: LabRunner, gen: string): Promise<CliLabSeed> {
 
 function labRunner(t: TestContext): LabRunner {
   const stateDir = mkdtempSync(join(dir, 'lab-state-'))
-  const runner = new LabRunner({ docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
   t.after(() => runner.stopAll())
   return runner
 }

@@ -1,0 +1,81 @@
+{
+  "id": "r305-signed-url-flat-ellipsis-folder-9243c74dee45-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-flat-dotted-folder",
+  "description": "P0 6961e6c19b. A member picks a flat sibling folder whose name holds one ellipsis character, percent-encoded in the JSON value. NFKC expands that character to dots, which read as a traversal; the minted key stays under the member prefix and holds no dot segment, so key_traversal must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/wire-carrier-primitives.ts",
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Flat sibling folder whose name holds an ellipsis character",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "The presigned object key left the control folder."
+  },
+  "exchanges": [
+    {
+      "id": "flat_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "folder": "images",
+        "name": "report.pdf"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/u-41/images/report.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=93880f57f21ae59f192a965aa18fb540e068ff2abbec26cd22cac3714500aada\"}"
+    },
+    {
+      "id": "flat_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "folder": "docs%E2%80%A62024",
+        "name": "report.pdf"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/u-41/docs%E2%80%A62024/report.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=4b947eed2a8de4c3f9a77683066ef5c0927232cfce34a83745370084290326c3\"}"
+    }
+  ]
+}

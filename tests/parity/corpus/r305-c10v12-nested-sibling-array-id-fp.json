@@ -5,8 +5,9 @@
   "description": "R3-05 rejecting bypass pin for C10V12-P1-4-NESTED-CANARY-ENTITY-IDS: the victim create returns `{ id, items: [{ media_id, title: other }, { title: <canary> }] }`. The canary-path descent never crosses an array, so the sibling element's server-minted `media_id` is never a candidate; the cross-tenant probe addressing it rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

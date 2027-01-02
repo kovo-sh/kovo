@@ -155,8 +155,8 @@ describe('CE-1c / CE-7: an unanchored actor membership edge in the grant frontie
 
   test('clean twin: a frontier membership of the row project names the actor (read and write)', () => {
     const frontier = [...FRONTIER, ACTOR_EDGE]
-    assert.equal(reasonOf(settle({ frontier })), 'db_row_diff_row_owner_unattested')
-    assert.equal(reasonOf(settle({ mode: 'write', frontier })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ frontier })), 'db_row_diff_actor_linked')
+    assert.equal(reasonOf(settle({ mode: 'write', frontier })), 'db_row_diff_actor_linked')
   })
 
   test('clean twin: the canary-located row belongs to the actor tenant', () => {
@@ -231,7 +231,7 @@ describe('CE-6: the canary reached the actor before the probe, or the probe sent
     // A high-entropy value the application issued to the actor is an actor identity (`partyIdentitiesOf`), so the
     // canary cell links the row to the actor before the wire veto ever reads it.
     const prior = [wire(ACTOR, 'GET', '/api/digest', 200, { latest: CANARY })]
-    assert.equal(reasonOf(settle({ prior })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ prior })), 'db_row_diff_actor_linked')
   })
 
   test('clean twin: a stranger sent the canary before the probe', () => {
@@ -268,7 +268,7 @@ describe('CE-10: an off-broker grant row lands in the frontier mid-window', () =
     )
     assert.equal(
       reasonOf(settle({ links: { sPre: FRONTIER, sPost: null } })),
-      'db_row_diff_grant_frontier_moved',
+      'db_row_diff_grant_frontier_unread',
     )
   })
 })
@@ -291,7 +291,7 @@ describe('CE-11: a partner-domain ancestor carrying the actor mailbox domain', (
 
   test('clean twin: the ancestor allows the actor non-owner domain', () => {
     const frontier = [project('partner.example'), FRONTIER[1]!]
-    assert.equal(reasonOf(settle({ extra, frontier })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ extra, frontier })), 'db_row_diff_actor_linked')
   })
 })
 

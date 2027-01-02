@@ -2,58 +2,37 @@
  * R2-16 Stage 1 class-level guard (<10s, zero-LLM, real loopback HTTP):
  *  1. Single host-owned `TargetLoadPolicy` + ONE unified HTTP target-load status taxonomy
  *     (`origin_down` / `throttled` / `transient` / `client_error` / `healthy`), value-preserving
- *     for local-lab and external defaults, re-exported through `run-safety-budgets.ts`.
- *  2. Injected `targetClassOverride: 'external'` on broker / grant construction exercises REAL
- *     external politeness caps on loopback `local-lab/polite-target` WITHOUT toggling process-wide
- *     `KOVO_ALLOW_LOCAL_LAB` flags.
- *  3. Real HTTP 429 + `Retry-After` honoring, adaptive RPS halving/recovery, 429 breaker trip,
+ *     and re-exported through `run-safety-budgets.ts`.
+ *  2. Real HTTP 429 + `Retry-After` honoring, adaptive RPS halving/recovery, 429 breaker trip,
  *     and structured `broker.target_throttled` / `broker.origin_breaker_open` telemetry.
- *  4. Real HTTP 503 & Cloudflare 52x (`520`-`526`) origin-down bursts open the origin breaker
+ *  3. Real HTTP 503 & Cloudflare 52x (`520`-`526`) origin-down bursts open the origin breaker
  *     even under active injection `probeClass`, while plain 500 stays `transient` / route-scoped.
- *  5. Per-IP aggregate RPS & concurrency buckets enforce shared external limits across:
- *     - IP-literal multi-port targets (`127.0.0.1:p1` + `127.0.0.1:p2`, where `registrableApex` is null)
- *     - Multi-vhost domains on distinct apexes resolving to one IP (`alpha.site-one.test` + `beta.site-two.test`).
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 import { startPoliteTargetServer } from '../local-lab/polite-target/server.ts'
 import {
-  BrokerCircuitOpen,
-  EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
+  BrokerCircuitOpen
 } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import {
-  classifyTargetClass,
   classifyTargetLoadStatus,
-  normalizeIpBucketKey,
+  resolveBrokerPerOriginConcurrencyCap,
+  resolveBrokerPerOriginRpsCap,
   ORIGIN_DOWN_HTTP_STATUSES,
   PROBE_INDUCED_EXEMPT_HTTP_STATUSES,
   resolveRunSafetyBudgets,
   resolveTargetLoadPolicy,
-  RUN_SAFETY_BUDGET_DEFAULTS,
-  TARGET_LOAD_POLICY_DEFAULTS,
-  THROTTLED_HTTP_STATUSES,
+  RUN_SAFETY_BUDGET_DEFAULTS, THROTTLED_HTTP_STATUSES
 } from '../src/server/run-safety-budgets.ts'
-import type { TargetClass } from '../src/server/target-load-policy.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 function makeLocalAdmissionEngine(): RequestAdmissionEngine {
   // Scoped engine allows loopback dialing cleanly WITHOUT mutating process.env.KOVO_ALLOW_LOCAL_LAB.
   return new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
-}
-
-function makeRecordingEventStore() {
-  const events: Array<{ runId: string | null; kind: string; message: string; detail?: Record<string, unknown> }> = []
-  const store: SecondOrderStore = {
-    insertSecondOrderCanary: () => { throw new Error('unused') },
-    event: (runId, kind, message, detail) => {
-      events.push({ runId, kind, message, detail })
-    },
-  }
-  return { store, events }
 }
 
 function makeLoopbackGrant(
@@ -72,7 +51,7 @@ function makeLoopbackGrant(
   }
 }
 
-test('R2-16.1: TargetLoadPolicy snapshot, unified HTTP status taxonomy, and IP normalization are authoritative and value-preserving', () => {
+test('R2-16.1: TargetLoadPolicy snapshot, unified HTTP status taxonomy, and per-origin caps are authoritative and value-preserving', () => {
   // 1. Unified HTTP status taxonomy: origin_down (502-504, 520-526) vs throttled (429) vs transient (500/501/etc.)
   for (const code of [502, 503, 504, 520, 521, 522, 523, 524, 525, 526]) {
     assert.equal(classifyTargetLoadStatus(code), 'origin_down', `HTTP ${code} must classify as origin_down`)
@@ -94,57 +73,17 @@ test('R2-16.1: TargetLoadPolicy snapshot, unified HTTP status taxonomy, and IP n
   // 2. Existing WS-9 RunSafetyBudgets defaults remain completely untouched.
   assert.deepEqual(resolveRunSafetyBudgets({ env: {} }), RUN_SAFETY_BUDGET_DEFAULTS)
 
-  // 3. Value-preserving TargetLoadPolicy defaults & effective origin snapshot
-  const localSnap = resolveTargetLoadPolicy({
-    env: {},
-    origins: ['http://127.0.0.1:8080', 'https://app.example.test'],
-    allowLocalLab: true,
-    requestedMaxRpsPerOrigin: 50,
-  })
-  assert.equal(localSnap.broker.externalOriginMaxInFlight, 4)
-  assert.equal(localSnap.broker.loopbackOriginMaxInFlight, 24)
-  assert.equal(localSnap.broker.externalOriginMaxRps, 20)
-  assert.equal(localSnap.broker.loopbackOriginMaxRps, 200)
-  assert.equal(localSnap.broker.externalApexMaxRps, 45)
-  assert.equal(localSnap.broker.externalIpMaxRps, 45)
-  assert.equal(localSnap.broker.externalIpMaxInFlight, 8)
-  assert.equal(localSnap.lanes.phase0OriginConcurrency, 6)
-  assert.equal(localSnap.lanes.phase0BrowserConcurrency, 3)
-  assert.equal(localSnap.lanes.baselineCaptureConcurrency, 6)
-  assert.equal(localSnap.lanes.phaseBAimdWarmStart, 6)
-
-  const loopbackEntry = localSnap.origins[0]!
-  assert.equal(loopbackEntry.targetClass, 'loopback')
-  assert.equal(loopbackEntry.maxInFlight, 24)
-  assert.equal(loopbackEntry.maxRps, 50)
-  assert.equal(loopbackEntry.apexBucketKey, null)
-  assert.equal(loopbackEntry.ipBucketKey, null)
-  assert.equal(loopbackEntry.aggregateMaxRps, null)
-
-  // 4. Forcing TargetClass='external' on loopback applies external caps and IP-literal bucket key
-  const forcedSnap = resolveTargetLoadPolicy({
-    env: {},
-    origins: ['http://127.0.0.1:8080', 'http://vhost-a.polite.test:8080'],
-    allowLocalLab: true,
-    targetClassOverride: 'external',
-    requestedMaxRpsPerOrigin: 50,
-  })
-  assert.equal(forcedSnap.targetClassOverride, 'external')
-  assert.equal(forcedSnap.origins[0]!.targetClass, 'external')
-  assert.equal(forcedSnap.origins[0]!.maxInFlight, TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight)
-  assert.equal(forcedSnap.origins[0]!.maxRps, TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxRps)
-  assert.equal(forcedSnap.origins[0]!.apexBucketKey, null)
-  assert.equal(forcedSnap.origins[0]!.ipBucketKey, '127.0.0.1')
-  assert.equal(forcedSnap.origins[0]!.aggregateMaxRps, 45)
-  assert.equal(forcedSnap.origins[1]!.apexBucketKey, 'polite.test')
-
-  // 5. TargetClass classifier & IPv4-mapped IPv6 normalization
-  assert.equal(classifyTargetClass('http://127.0.0.1:9000'), 'loopback')
-  assert.equal(classifyTargetClass('http://127.0.0.1:9000', { targetClassOverride: 'external' }), 'external')
-  assert.equal(normalizeIpBucketKey('127.0.0.1'), '127.0.0.1')
-  assert.equal(normalizeIpBucketKey('::ffff:127.0.0.1'), '127.0.0.1')
-  assert.equal(normalizeIpBucketKey('[::1]'), '::1')
-  assert.equal(normalizeIpBucketKey('not-an-ip'), null)
+  // 3. Lane defaults and the per-origin caps every origin shares
+  const { lanes } = resolveTargetLoadPolicy({ env: {} })
+  assert.equal(lanes.phase0OriginConcurrency, 6)
+  assert.equal(lanes.phase0BrowserConcurrency, 3)
+  assert.equal(lanes.baselineCaptureConcurrency, 6)
+  assert.equal(lanes.phaseBAimdWarmStart, 6)
+  assert.equal(resolveBrokerPerOriginConcurrencyCap({}), 24)
+  assert.equal(resolveBrokerPerOriginRpsCap(50), 50)
+  assert.equal(resolveBrokerPerOriginRpsCap(5_000), 200)
+  assert.equal(resolveBrokerPerOriginRpsCap(Number.NaN), 10)
+  assert.equal(resolveBrokerPerOriginRpsCap(0), 1)
 })
 
 test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps, paces origin on 429 exhaustion, and emits structured telemetry without toggling env flags', async t => {
@@ -152,12 +91,14 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const fixture = await startPoliteTargetServer()
   t.after(() => fixture.close())
 
-  const { store, events: storeEvents } = makeRecordingEventStore()
+  const { store, events: storeEvents } = realRunStore(after, {
+    runs: ['run-polite-429', 'run-polite-52x'],
+    expectNoCanary: true,
+  })
   const callbackEvents: BrokerLoadEvent[] = []
   const broker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     storage: store,
-    targetClassOverride: 'external',
     circuit429Threshold: 3,
     circuitBackoffBaseMs: 200,
     onLoadEvent: evt => callbackEvents.push(evt),
@@ -185,14 +126,13 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
 
   const throttleCb = callbackEvents.find(e => e.kind === 'broker.target_throttled')
   assert.ok(throttleCb, 'onLoadEvent must receive broker.target_throttled')
-  assert.equal(throttleCb.targetClass, 'external')
   assert.equal(throttleCb.status, 429)
   assert.equal(throttleCb.statusClass, 'throttled')
   assert.equal(throttleCb.retryAfterSec, 1)
   assert.equal(throttleCb.routeTemplate, '/throttle/once')
   assert.equal(throttleCb.adaptiveRps, undefined)
   assert.ok(
-    storeEvents.some(e => e.kind === 'broker.target_throttled' && e.runId === 'run-polite-429' && e.detail?.retryAfterSec === 1),
+    storeEvents('broker.target_throttled').some(e => e.runId === 'run-polite-429' && e.detail?.retryAfterSec === 1),
     'store.event must persist structured broker.target_throttled telemetry',
   )
 
@@ -237,7 +177,6 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   assert.ok(cooldownEvent, '429 exhaustion must emit broker.target_throttled with the armed backoffMs')
   assert.equal(cooldownEvent.backoffMs, 200)
   assert.equal(cooldownEvent.statusClass, 'throttled')
-  assert.equal(cooldownEvent.targetClass, 'external')
 
   assert.equal(process.env.KOVO_ALLOW_LOCAL_LAB, envBefore, 'process.env.KOVO_ALLOW_LOCAL_LAB must never be mutated')
 })
@@ -247,12 +186,14 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   const fixture = await startPoliteTargetServer()
   t.after(() => fixture.close())
 
-  const { store, events: storeEvents } = makeRecordingEventStore()
+  const { store, events: storeEvents } = realRunStore(after, {
+    runs: ['run-polite-429', 'run-polite-52x'],
+    expectNoCanary: true,
+  })
   const callbackEvents: BrokerLoadEvent[] = []
   const broker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     storage: store,
-    targetClassOverride: 'external',
     circuit5xxThreshold: 2,
     circuitBackoffBaseMs: 250,
     onLoadEvent: evt => callbackEvents.push(evt),
@@ -310,9 +251,8 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   assert.ok(openEvt, '52x origin-down trip must emit broker.origin_breaker_open')
   assert.equal(openEvt.status, 525)
   assert.equal(openEvt.statusClass, 'origin_down')
-  assert.equal(openEvt.targetClass, 'external')
   assert.ok(
-    storeEvents.some(e => e.kind === 'broker.origin_breaker_open' && e.detail?.statusClass === 'origin_down'),
+    storeEvents('broker.origin_breaker_open').some(e => e.detail?.statusClass === 'origin_down'),
     'store.event must persist broker.origin_breaker_open telemetry',
   )
 
@@ -340,138 +280,6 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   )
   assert.equal(broker.isCircuitOpen(fixture.origin), true)
   assert.ok(callbackEvents.some(e => e.kind === 'broker.origin_breaker_open' && e.status === 503 && e.statusClass === 'origin_down'))
-
-  assert.equal(process.env.KOVO_ALLOW_LOCAL_LAB, envBefore, 'process.env.KOVO_ALLOW_LOCAL_LAB must never be mutated')
-})
-
-test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-port and multi-vhost loopback targets under external TargetClass', async t => {
-  const envBefore = process.env.KOVO_ALLOW_LOCAL_LAB
-  const serverA = await startPoliteTargetServer()
-  const serverB = await startPoliteTargetServer()
-  t.after(async () => {
-    await Promise.all([serverA.close(), serverB.close()])
-  })
-
-  // (a) Multi-port IP-literal origins (`127.0.0.1:p1` + `127.0.0.1:p2`, registrableApex === null)
-  //     Use Grant-level targetClassOverride: 'external' to prove grant-level forcing works too!
-  const ipEvents: BrokerLoadEvent[] = []
-  const ipBroker = new SealedRunBroker({
-    admissionEngine: makeLocalAdmissionEngine(),
-    externalIpMaxRps: 6,
-    externalIpMaxInFlight: 3,
-    onLoadEvent: evt => ipEvents.push(evt),
-  })
-  t.after(() => ipBroker.closeTransport())
-
-  const ipOrigins = [serverA.origin, serverB.origin]
-  const forcedTargetClass: TargetClass = 'external'
-  const ipGrant = makeLoopbackGrant(ipOrigins, {
-    maxRpsPerOrigin: 20,
-    targetClassOverride: forcedTargetClass,
-  })
-  const signal = AbortSignal.timeout(10_000)
-
-  const ipStart = Date.now()
-  await Promise.all(
-    Array.from({ length: 12 }, (_, idx) =>
-      ipBroker.executeHttp(
-        {
-          hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null },
-          origin: ipOrigins[idx % ipOrigins.length]!, method: 'GET', pathAndQuery: `/health?i=${idx}`, runId: 'run-ip-multiport' },
-        ipGrant,
-        signal,
-      ),
-    ),
-  )
-  const ipElapsedMs = Date.now() - ipStart
-  // 12 requests at 6 req/s aggregate (burst 6) requires (12 - 6) / 6 = 1.0s
-  assert.ok(
-    ipElapsedMs >= 800,
-    `expected per-IP aggregate RPS cap (6 req/s across 2 ports) to pace 12 reqs >= 800ms, got ${ipElapsedMs}ms`,
-  )
-  assert.equal(ipBroker.getApexBucketCount(), 0, 'IP-literal origins have null registrableApex and must not create apex buckets')
-  assert.equal(ipBroker.getIpBucketCount(), 1, 'both ports on 127.0.0.1 must share ONE per-IP aggregate bucket')
-  assert.equal(ipBroker.getIpInFlight('127.0.0.1'), 0, 'all per-IP in-flight slots must release cleanly')
-  assert.ok(
-    ipEvents.some(e => e.kind === 'broker.aggregate_cap_wait' && e.bucketKind === 'ip' && e.bucketKey === '127.0.0.1'),
-    'per-IP aggregate pacing must emit broker.aggregate_cap_wait telemetry',
-  )
-  ipBroker.disposeRun('run-ip-multiport')
-  assert.equal(ipBroker.getIpBucketCount(), 0, 'disposeRun must release unreferenced per-IP buckets cleanly')
-
-  // (b) Multi-vhost origins on DIFFERENT registrable apexes resolving to ONE loopback IP (127.0.0.1):
-  //     externalIpMaxInFlight=3 bounds aggregate concurrency across BOTH vhosts, and single-origin
-  //     concurrency remains capped at EXTERNAL_ORIGIN_MAX_IN_FLIGHT (4) even on loopback!
-  serverA.resetStats()
-  const vhostOrigins = [
-    `http://alpha.site-one.test:${serverA.port}`,
-    `http://beta.site-two.test:${serverA.port}`,
-  ]
-  const vhostBroker = new SealedRunBroker({
-    admissionEngine: makeLocalAdmissionEngine(),
-    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-    targetClassOverride: 'external',
-    externalIpMaxInFlight: 3,
-    externalIpMaxRps: 40,
-  })
-  t.after(() => vhostBroker.closeTransport())
-
-  const vhostGrant = makeLoopbackGrant(vhostOrigins, { maxRpsPerOrigin: 20 })
-  await Promise.all(
-    Array.from({ length: 10 }, (_, idx) =>
-      vhostBroker.executeHttp(
-        {
-          hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null },
-          origin: vhostOrigins[idx % vhostOrigins.length]!, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-ip-vhost' },
-        vhostGrant,
-        signal,
-      ),
-    ),
-  )
-  const vhostStats = serverA.getStats()
-  assert.equal(vhostStats.totalRequests, 10)
-  assert.equal(vhostStats.requestsByHost['alpha.site-one.test'], 5)
-  assert.equal(vhostStats.requestsByHost['beta.site-two.test'], 5)
-  assert.ok(
-    vhostStats.peakInFlight <= 3,
-    `expected per-IP aggregate concurrency cap (3) across distinct apex vhosts on 127.0.0.1, got peakInFlight=${vhostStats.peakInFlight}`,
-  )
-  assert.equal(vhostBroker.getApexBucketCount(), 2, 'distinct apexes create 2 apex buckets')
-  assert.equal(vhostBroker.getIpBucketCount(), 1, 'both distinct apex vhosts share ONE per-IP bucket (127.0.0.1)')
-  vhostBroker.disposeRun('run-ip-vhost')
-  assert.equal(vhostBroker.getApexBucketCount(), 0)
-  assert.equal(vhostBroker.getIpBucketCount(), 0)
-
-  // (c) Single loopback origin forced to external TargetClass enforces EXTERNAL_ORIGIN_MAX_IN_FLIGHT (4), not 12!
-  serverA.resetStats()
-  const singleOriginBroker = new SealedRunBroker({
-    admissionEngine: makeLocalAdmissionEngine(),
-    targetClassOverride: 'external',
-    externalIpMaxInFlight: 12,
-    externalIpMaxRps: 40,
-  })
-  t.after(() => singleOriginBroker.closeTransport())
-  const singleGrant = makeLoopbackGrant([serverA.origin], { maxRpsPerOrigin: 20 })
-  await Promise.all(
-    Array.from({ length: 8 }, () =>
-      singleOriginBroker.executeHttp(
-        {
-          hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null },
-          origin: serverA.origin, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-single-ext' },
-        singleGrant,
-        signal,
-      ),
-    ),
-  )
-  const singleStats = serverA.getStats()
-  assert.equal(singleStats.totalRequests, 8)
-  assert.ok(
-    singleStats.peakInFlight <= EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
-    `forced external TargetClass on loopback must cap per-origin concurrency at ${EXTERNAL_ORIGIN_MAX_IN_FLIGHT}, got ${singleStats.peakInFlight}`,
-  )
 
   assert.equal(process.env.KOVO_ALLOW_LOCAL_LAB, envBefore, 'process.env.KOVO_ALLOW_LOCAL_LAB must never be mutated')
 })

@@ -5,8 +5,7 @@
   "description": "R3-05 independent review of WRU-W0-SPLIT-SHRINK (retired parent_entity_read_gate premise kind). Hybrid legacy premise: kind parent_entity_read_gate carrying every legacy leg (owner parent read, member parent denial, post-denial alive, post-probe re-denial, owner read of the probe request, ranks 0/0) PLUS the same_handler_read_framing specificity-control field, over a clean twin where the owner-only parent representation is denied to the member while the distinct child collection route is intentionally member-readable. Now that the kind left the dynamic-premise union, the dispatcher's fall-through arm (same-handler read framing) must never be reached by a retired kind: the premise fails closed as unknown_premise_kind before any dynamic validation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

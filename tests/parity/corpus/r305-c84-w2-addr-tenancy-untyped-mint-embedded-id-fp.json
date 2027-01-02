@@ -5,9 +5,9 @@
   "description": "R3-05 independent review (C84-W2-ADDR-TENANCY-LEAVES) rejecting FP bypass pin for `firstSightRefutesMint` in `tenancy-context-swap.ts`. A canary-echoing victim create `POST /api/records` returns `{record_code, title}`, the cross-tenant member reads `GET /api/records/<record_code>`, and the anon replay is denied. The create request carries the record code embedded in a longer client body field (`external_ref: import:<record_code>`), sent with a `text/plain` (or omitted) request media type so `extractRequestAddressSurface` returns `undecidable`/`unmodeled_envelope`. Because `requestSends` still parses JSON regardless of media type and `jsonSpells` checks exact scalar equality only, and pre-fix `firstSightRefutesMint` dropped `own.request.body` on `unmodeled_envelope`, both checks missed the requester-supplied body occurrence and confirmed a false positive. With the review fix, `firstSightRefutesMint` scans all sealed raw request planes (target, body, and non-volatile headers) whenever `firstSight` returns `unplaceable`/`unreadable_plane`, so the oracle rejects with `victim_object_binding_missing`. Clean twin (`external_ref: import:batch_44` on the same untyped / `text/plain` create) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/support/evidence-binding.ts",
       "src/server/kernel/support/first-sight.ts"

@@ -19,6 +19,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 async function heldWriteTarget(t: test.TestContext) {
   let releaseWrite: () => void = () => undefined
@@ -83,14 +84,14 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
       proof: {
         oracle: 'file_boundary',
         mode: 'archive_entry_traversal',
-        script: 'kovo.bind({})',
+        script: "await kovo.probe(() => kovo.user('alice').fetch('/w'))",
         hypothesis: 'h',
       },
       targetOrigin: target.origin,
       personas: provePersonasOfGrant(grant),
       createdAt: Date.now(),
     }),
-    sanitizedRepoDir: null,
+    sanitizedRepoDir: SOURCE_REPO_DIR,
     onCounter: name => counters.push(name),
   })
   const factLog = evidenceFactLog(deps.evidence)

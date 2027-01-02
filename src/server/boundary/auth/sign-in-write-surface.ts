@@ -9,8 +9,12 @@ import {
   type RawCallerHeaders,
 } from '../../core/http/header-planes.ts'
 import type { LabPublicHeader } from '../../../domain.ts'
-import { credentialRemainder } from '../../core/http/auth-credentials.ts'
+import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { NEXT_ACTION_HEADER } from '../../core/http/next-flight.ts'
+import type { FirebaseTokens } from '../egress/lab-firebase-service.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -20,10 +24,27 @@ export type SignInRequestBody =
   | { readonly kind: 'bytes'; readonly bytes: Buffer }
   | { readonly kind: 'opaque_stream' }
 
-/** Where a request goes: an origin of the app's own, an identity provider (a faked one included), or neither. */
-export type SignInDestination = 'exact' | 'idp' | 'other'
-/** What it does to a page: navigates the sign-in's own, navigates a frame or a popup, or neither. */
-export type SignInRequestTarget = 'page_navigation' | 'foreign_navigation' | 'subresource'
+/**
+ * Where a request goes: an origin of the app's own, an identity provider (a faked one included), the app's own sign-in service
+ * that Kovo runs in the lab (`lab-firebase-service.ts`), or none of them.
+ */
+export type SignInDestination = 'exact' | 'idp' | 'account_service' | 'other'
+/**
+ * What it does to a page: navigates the sign-in's own, navigates a frame or a popup, or neither. `foreign_script`: neither,
+ * and asked for in a frame or a popup by a document that is not the app's, as far as the
+ * browser tells.
+ */
+export type SignInRequestTarget =
+  | 'page_navigation'
+  | 'foreign_navigation'
+  | 'foreign_script'
+  | 'subresource'
+
+/**
+ * Whether the browser shows that a script or a form of the app's own pages asked for a request (`sentByOf` in `sign-in-cdp-gate.ts`).
+ * `unknown`: it shows another sender, or none.
+ */
+export type SignInSender = 'app_page' | 'unknown'
 
 export interface SignInRequest {
   /** One per hop: a redirect that is followed is another request. */
@@ -32,12 +53,37 @@ export interface SignInRequest {
   readonly url: URL
   readonly destination: SignInDestination
   readonly target: SignInRequestTarget
+  readonly sentBy: SignInSender
   /** Names in lower case; headers Kovo was told of ({@link DeclaredSignInHeaders}) are left out, they are no page's. */
   readonly headers: LosslessHeaderList
-  /** Values of the query and the body. */
+  /** Those that were left out. */
+  readonly declared: LosslessHeaderList
+  /** Values of the query and the body, and what can be read out of a longer text there (`name=value`). */
   readonly carried: ReadonlySet<string>
-  readonly body: SignInRequestBody['kind']
+  /** Those of them that are one whole value: of the query, a field of a form, a leaf of JSON, or the body as one text. */
+  readonly whole: ReadonlySet<string>
+  readonly body: SignInRequestBody
 }
+
+/** What an answer gave the page; the gate is told only what `SignInCustodyGate.inspects` asked for. */
+export type SignInDelivery =
+  | { readonly kind: 'not_inspected' }
+  | { readonly kind: 'unreadable' }
+  /** `setsCookie`: also when the browser did not tell. */
+  | { readonly kind: 'read'; readonly setsCookie: boolean; readonly values: readonly string[] }
+  /** What the app's own sign-in service gave, by the fields that held it. */
+  | ({ readonly kind: 'tokens' } & FirebaseTokens)
+
+export type SignInAnswer =
+  /** The request ended without an answer; the app may have acted on it all the same. */
+  | { readonly kind: 'lost' }
+  | {
+      readonly kind: 'answered'
+      readonly status: number
+      /** Where a redirect leads; null for any other answer. */
+      readonly redirect: { readonly url: URL; readonly destination: SignInDestination } | null
+      readonly delivery: SignInDelivery
+    }
 
 /** Header lines that are no session the page came by. Only the exact line is: nothing here asks what a value looks like. */
 export interface DeclaredSignInHeaders {
@@ -63,15 +109,18 @@ export const isLabPublicHeader = (
 const lower = (headers: RawCallerHeaders): [string, string][] =>
   Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.trim()])
 
-async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]> {
+async function bodyValues(
+  bytes: Buffer,
+  contentType: string,
+): Promise<Record<'whole' | 'carried', readonly string[]>> {
   const text = bytes.toString('utf8')
   const slots = requestBodySlots({
     requestBody: { kind: 'text', text },
     requestHeaders: { 'content-type': contentType },
   })
+  const whole = [text.trim(), ...slots.map(([, value]) => value), ...jsonLeaves(text)]
   // `name=value` pairs count whatever type the page declared: a string body goes out as `text/plain`.
-  const values = [text, text.trim(), ...slots.map(([, value]) => value), ...fragmentValues(text)]
-  values.push(...jsonLeaves(text))
+  const values = [text, ...whole, ...fragmentValues(text)]
   try {
     const form = await new Response(new Uint8Array(bytes), {
       headers: { 'content-type': contentType },
@@ -81,7 +130,7 @@ async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]>
     // Neither a urlencoded nor a multipart form: its text and its JSON leaves stand.
     if (!(err instanceof TypeError)) throw err
   }
-  return values
+  return { whole, carried: values }
 }
 
 /** Read one request of the page. */
@@ -91,28 +140,78 @@ export async function readSignInRequest(input: {
   readonly url: URL
   readonly destination: SignInDestination
   readonly target: SignInRequestTarget
+  readonly sentBy: SignInSender
   readonly headers: RawCallerHeaders
   readonly body: SignInRequestBody
   readonly declaredHeaders: DeclaredSignInHeaders
 }): Promise<SignInRequest> {
-  const { id, method, url, destination, target, body } = input
+  const { id, method, url, destination, target, sentBy, body } = input
   const all = lower(input.headers)
   const { operator, lab } = input.declaredHeaders
-  const declared = lower(operator)
-  const headers = all.filter(
-    line =>
-      !declared.some(d => d[0] === line[0] && d[1] === line[1]) &&
-      !isLabPublicHeader(lab, url, line),
-  )
+  const ofOperator = lower(operator)
+  const isDeclared = (line: readonly [string, string]): boolean =>
+    ofOperator.some(d => d[0] === line[0] && d[1] === line[1]) || isLabPublicHeader(lab, url, line)
   const contentType = all.find(([name]) => name === 'content-type')?.[1] ?? ''
-  const carried = new Set([...url.searchParams.values()])
-  if (body.kind === 'bytes')
-    for (const value of await bodyValues(body.bytes, contentType)) carried.add(value)
-  carried.delete('')
+  const asked = [...url.searchParams.values()]
+  const sent =
+    body.kind === 'bytes' ? await bodyValues(body.bytes, contentType) : { whole: [], carried: [] }
+  const valuesOf = (values: readonly string[]) => new Set([...asked, ...values].filter(Boolean))
   return {
-    ...{ id, method, url, destination, target, carried },
-    ...{ headers: toLosslessHeaderList(headers), body: body.kind },
+    ...{ id, method, url, destination, target, sentBy, body },
+    ...{ carried: valuesOf(sent.carried), whole: valuesOf(sent.whole) },
+    headers: toLosslessHeaderList(all.filter(line => !isDeclared(line))),
+    declared: toLosslessHeaderList(all.filter(isDeclared)),
   }
+}
+
+/** What Kovo typed for an account: the secret and the account's name. */
+export interface TypedAccount {
+  readonly typed: string
+  readonly account: string
+}
+
+/** RFC 7617: the typed account, exactly. */
+export function isTypedBasic(value: string, { typed, account }: TypedAccount): boolean {
+  if (parseAuthCredentials(value)?.scheme !== 'basic') return false
+  const pair = Buffer.from(credentialRemainder(value) ?? '', 'base64').toString('utf8')
+  return pair === `${account}:${typed}`
+}
+
+/** Whether `request` hands over the typed secret: as a value of its query or body, or as RFC 7617 `Basic`. */
+export function carriesTypedSecret(
+  { carried, headers }: Pick<SignInRequest, 'carried' | 'headers'>,
+  account: TypedAccount,
+): boolean {
+  return (
+    carried.has(account.typed) ||
+    headers.some(([name, value]) => name === 'authorization' && isTypedBasic(value, account))
+  )
+}
+
+/** Whether a header line is an `Authorization` that is one of `tokens`, whole, with or without a scheme before it. */
+export const isTokenLine = (
+  [name, value]: readonly [string, string],
+  tokens: readonly string[],
+): boolean =>
+  name === 'authorization' && tokens.includes(credentialRemainder(value) ?? value.trim())
+
+/** Whether `request` hands over one of `tokens`: as a whole value of its query or body, or as its `Authorization`. */
+export const handsOverToken = (
+  { carried, headers }: Pick<SignInRequest, 'carried' | 'headers'>,
+  tokens: readonly string[],
+): boolean =>
+  tokens.some(token => carried.has(token)) || headers.some(line => isTokenLine(line, tokens))
+
+/**
+ * Whether `request` calls a function of the app's server without any argument: a React server action, which Next.js names in a
+ * header of its own, with an empty argument list as its whole body.
+ */
+export function callsWithoutArgument({ method, url, headers, carried }: SignInRequest): boolean {
+  if (method !== 'POST' || !headers.some(([name]) => name === NEXT_ACTION_HEADER)) return false
+  // The body's own text is always one of `carried`, so a body that holds anything more shows here.
+  const asked = [...url.searchParams.values()]
+  const sent = [...carried].filter(value => !asked.includes(value))
+  return sent.length === 1 && sent[0] === '[]'
 }
 
 /** Every `Cookie` pair the browser attached. */
@@ -128,10 +227,53 @@ export function credentialHeaderLines(request: SignInRequest): (readonly [string
   return request.headers.filter(([name]) => name !== 'cookie' && CREDENTIAL_HEADERS.has(name))
 }
 
+/** Why a request with a credential header of that name stays. */
+export const signedWith = (name: string): string =>
+  `it was signed with a credential header ("${name}")`
+
+/**
+ * Whether two requests are the very same: method, address, every header but `Cookie`, which the browser's jar writes, and the bytes
+ * of the body. False when the browser does not show a body.
+ */
+export function isSameRequest(one: SignInRequest, other: SignInRequest): boolean {
+  if (one.body.kind === 'opaque_stream' || other.body.kind === 'opaque_stream') return false
+  const headOf = ({ method, url, headers, declared }: SignInRequest): string => {
+    const address = new URL(url)
+    address.hash = ''
+    const lines = [...headers, ...declared].filter(([name]) => name !== 'cookie')
+    return JSON.stringify([method, address.href, lines.map(line => line.join(':')).sort()])
+  }
+  const bytesOf = ({ body }: SignInRequest) =>
+    body.kind === 'bytes' ? body.bytes : Buffer.alloc(0)
+  return headOf(one) === headOf(other) && bytesOf(one).equals(bytesOf(other))
+}
+
+/** The values of the headers a page's script chose. */
+export const ownHeaderValues = ({ headers }: SignInRequest): string[] =>
+  headers
+    .filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
+    .map(([, value]) => value)
+
+/**
+ * Whether the query and the body of `request` hold `value` and no other: a body of one JSON document or of a urlencoded form, the
+ * two that can be read whole. An empty field says nothing.
+ */
+export function saysOnly({ url, headers, body }: SignInRequest, value: string): boolean {
+  if (body.kind !== 'bytes') return false
+  const text = body.bytes.toString('utf8')
+  const isForm = headers.some(
+    ([name, type]) =>
+      name === 'content-type' &&
+      hasMediaType({ 'content-type': type }, 'application/x-www-form-urlencoded'),
+  )
+  const sent = isForm ? [...new URLSearchParams(text).values()] : jsonLeaves(text)
+  const said = [...url.searchParams.values(), ...sent].filter(Boolean)
+  return sent.includes(value) && said.every(one => one === value)
+}
+
 /** The values a page's script chose: its own headers, each also without an auth scheme, and its cookies. */
 export function headerCarriedValues(request: SignInRequest): string[] {
-  const own = request.headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
-  const values = [...own.map(([, value]) => value), ...cookieValues(request)]
+  const values = [...ownHeaderValues(request), ...cookieValues(request)]
   return values.flatMap(value => [value, credentialRemainder(value) ?? value]).filter(Boolean)
 }
 
@@ -181,4 +323,10 @@ export function deliveredValues(answer: {
     .map(value => value.trim())
     .flatMap(value => [value, credentialRemainder(value) ?? value])
     .filter(Boolean)
+}
+
+/** Whether a redirect of `method` by `status` repeats the method (Fetch §4.4, step 12). */
+export function repeatsWrite(method: string, status: number): boolean {
+  if (status === 307 || status === 308) return true
+  return (status === 301 || status === 302) && canonicalMethod(method) !== 'POST'
 }

@@ -5,8 +5,9 @@
   "description": "TENANCY-SIBLING-SLOT-WRITE rejecting bypass variant (R3-05 post-merge P0 3386e6aea0). principal_b's two byte-identical creates issue a numeric pin beside the note id. The prober's run-wide hop PATCHes the probe's route with the round-1 create's pin (not its id) in the vid slot, answered like the probe. The pin sits where the id sits in no sibling mint, so it is not the same kind of value as vid: the hop keeps redeeming it and the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

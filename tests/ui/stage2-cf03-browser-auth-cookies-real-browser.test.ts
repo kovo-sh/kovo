@@ -6,7 +6,9 @@
  * The browser-free attestation rules are in `tests/stage2-cf03-browser-auth-cookies.test.ts`.
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -15,14 +17,12 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import {
-  PersonaAuthError,
-  PersonaAuthManager,
-} from '../../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import { attestedCrossSiteCookies } from '../../src/server/boundary/browser/cross-site-origin-server.ts'
+import { custodyCookieOfRecord } from '../../src/server/boundary/custody/session-snapshot-codec.ts'
 import {
   scopeToPersona,
   frameForSessionOrigin,
@@ -32,6 +32,7 @@ import type {
   PersonaCookieRecord,
   ResolvedPersona,
 } from '../../src/server/boundary/custody/vault.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'cookie-custody-pass-7c1d'
@@ -84,7 +85,7 @@ after(async () => {
 
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 
@@ -103,29 +104,35 @@ async function signIn(next: SignInAnswer) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  const result = await runSignInPair(
-    manager.deps(),
-    {
-      persona,
-      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
-      email: EMAIL,
-      password: PASSWORD,
-      targetOrigin: origin,
-      plaintext: 'local_lab',
-      signIn: {
-        idpOrigins: [],
-        assetOrigins: [],
-        emailCode: { kind: 'none' },
-        vendorRoutes: { kind: 'none' },
-        publicHeaders: [],
+  const result = succeeded(
+    await runSignInPair(
+      manager.deps(),
+      {
+        persona,
+        config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
+        email: EMAIL,
+        password: PASSWORD,
+        targetOrigin: origin,
+        plaintext: 'local_lab',
+        signIn: {
+          idpOrigins: [],
+          assetOrigins: [],
+          listedOrigins: [],
+          emailCode: { kind: 'none' },
+          vendorRoutes: { kind: 'none' },
+          publicHeaders: [],
+          gateway: { kind: 'none' },
+        },
+        afterSignIn: CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signal: undefined,
+        tenantId: null,
+        persist: false,
+        peerCredentials: () => new Set(),
       },
-      afterSignIn: CLOSE_AFTER_SIGN_IN,
-      signal: undefined,
-      tenantId: null,
-      persist: false,
-      peerCredentials: () => new Set(),
-    },
-    { kind: 'no_run' },
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
   assert.ok(result.session)
   return result.session
@@ -155,7 +162,7 @@ describe('browser sign-in in real Chromium', () => {
     assert.ok(byName(cookies, 'scripted'))
     assert.equal(byName(cookies, 'scripted')?.issuedSameSite, undefined)
 
-    const attested = attestedCrossSiteCookies(cookies, randomBytes(32))
+    const attested = attestedCrossSiteCookies(cookies.map(custodyCookieOfRecord), randomBytes(32))
     assert.deepEqual(
       attested.map(c => [c.name, c.sameSite]).sort(),
       [
@@ -199,7 +206,7 @@ describe('browser sign-in in real Chromium', () => {
       assert.ok(replayed(app).includes('local') && replayed(app).includes('shared'))
       assert.deepEqual(replayed(api), ['shared'])
 
-      const { seeds } = crossSiteSeedCookies(cookies, new URL(api))
+      const { seeds } = crossSiteSeedCookies(cookies.map(custodyCookieOfRecord), new URL(api))
       const proof = await browser.newContext()
       await proof.addCookies([...seeds])
       const request = (await (await proof.newPage()).goto(`${api}/login`))?.request()
@@ -217,7 +224,7 @@ describe('browser sign-in in real Chromium', () => {
     if (chromiumMissing) return t.skip(chromiumMissing)
     await assert.rejects(
       signIn('rejected'),
-      (error: unknown) => error instanceof PersonaAuthError && error.code === 'INVALID_CREDENTIALS',
+      (error: unknown) => error instanceof SignInFailed && error.kind === 'credentials_refused',
     )
   })
 })

@@ -5,8 +5,9 @@
   "description": "W5-L3-UNAUTH-FILE-BODY-ID TP: an authenticated owner uploads a file whose bytes carry the fresh canary; the upload response names only the created record id (no canary echo). The owner later downloads it, an authenticated tenant-b member is refused 403 on the same download path after the upload, anonymous upload is 401, and an anonymous download of the same path serves the canary bytes. The anchor's own sub-floor record id (a path segment of the probe) binds the object, so CWE-306 confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

@@ -13,7 +13,10 @@ import { type TestContext, test } from 'node:test'
 import { newProject } from '../src/domain.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { githubRpc } from '../src/server/app/rpc/github.ts'
-import { resyncProjectRepoInStore } from '../src/server/app/rpc/sources.ts'
+import {
+  resyncProjectRepoInStore,
+  updateProjectSpecInStore,
+} from '../src/server/app/rpc/sources.ts'
 import {
   type GithubSyncOptions,
   RepoFileLimitExceededError,
@@ -172,6 +175,62 @@ for (const mode of ['bulk', 'single'] as const) {
   })
 }
 
+for (const mode of ['bulk', 'single'] as const) {
+  test(`${mode} sync refreshes spec content but keeps the operator-set Target origin`, async t => {
+    const fx = syncFixture(t)
+    fx.commit('openapi.yaml', spec('Before'))
+    await fx[mode]()
+    const stored = () => {
+      const [summary] = fx.store.listProjectSpecs(fx.project.id)
+      assert.ok(summary)
+      return fx.store.getProjectSpec(fx.project.id, summary.id)
+    }
+    const imported = stored()
+    assert.equal(imported.origin, null)
+    const edit = (origin: string | null) =>
+      updateProjectSpecInStore(fx.store, {
+        requestId: randomUUID(),
+        projectId: fx.project.id,
+        specId: imported.id,
+        name: imported.name,
+        kind: imported.kind,
+        origin,
+        content: stored().content,
+      })
+
+    edit('https://app.example.test')
+    fx.commit('openapi.yaml', spec('After'))
+    await fx[mode]()
+    assert.equal(stored().id, imported.id)
+    assert.match(stored().content, /title: After/)
+    assert.equal(stored().origin, 'https://app.example.test')
+
+    // An origin the operator cleared stays cleared.
+    edit(null)
+    fx.commit('openapi.yaml', spec('Later'))
+    await fx[mode]()
+    assert.match(stored().content, /title: Later/)
+    assert.equal(stored().origin, null)
+  })
+}
+
+test('importing a spec again without an origin clears the stored one', t => {
+  const { store, project } = syncFixture(t)
+  const upload = (origin?: string) =>
+    store.importProjectSpec({
+      requestId: randomUUID(),
+      projectId: project.id,
+      name: 'manual.yaml',
+      kind: 'openapi',
+      content: spec('Manual'),
+      ...(origin ? { origin } : {}),
+    })
+  const { id } = upload('https://app.example.test')
+  assert.equal(store.getProjectSpec(project.id, id).origin, 'https://app.example.test')
+  upload()
+  assert.equal(store.getProjectSpec(project.id, id).origin, null)
+})
+
 test('a sync that stops before the walk completes deletes nothing', async t => {
   const fx = syncFixture(t)
   fx.commit('gone.yaml', spec('Gone'))
@@ -184,3 +243,40 @@ test('a sync that stops before the walk completes deletes nothing', async t => {
   await assert.rejects(fx.single(), RepoFileLimitExceededError)
   assert.deepEqual(fx.names(), ['acme/app-a:gone.yaml'])
 })
+
+for (const mode of ['bulk', 'single'] as const) {
+  test(`${mode} sync keeps the last good spec when openapi.json grows past the default size limit`, async t => {
+    const fx = syncFixture(t)
+    const openapi = (kib: number) =>
+      JSON.stringify({
+        openapi: '3.1.0',
+        info: { title: 'x'.repeat(kib * 1024), version: '1.0.0' },
+        paths: { '/items': { get: { responses: { 200: { description: 'ok' } } } } },
+      })
+    const stored = () => {
+      const specs = fx.store.listProjectSpecs(fx.project.id)
+      assert.deepEqual(
+        specs.map(s => s.name),
+        ['acme/app-a:openapi.json'],
+      )
+      return fx.store.getProjectSpec(fx.project.id, specs[0]!.id).content
+    }
+    fx.commit('openapi.json', openapi(400))
+    await fx[mode]()
+    const before = stored()
+    assert.ok(JSON.parse(before).paths['/items'])
+
+    // Between the 512 KiB default and the 1 MiB read guard.
+    fx.commit('openapi.json', openapi(700))
+    const result = await fx[mode]()
+    const after = stored()
+    assert.doesNotThrow(() => JSON.parse(after), `stored spec (${after.length} chars) still parses`)
+    assert.ok(after === before, 'the last good spec is kept')
+    assert.equal(result.specsImported, 0)
+    assert.ok(
+      result.warnings.includes(
+        'Kept stored spec acme/app-a:openapi.json: the file is still in the repo but is too large to read.',
+      ),
+    )
+  })
+}

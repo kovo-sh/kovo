@@ -1,8 +1,8 @@
 // Report: the real report body as a document (F), with every capability of
 // the previous report UI: versions (partial vs final), Markdown / SARIF /
 // plain-text export, fix-first, findings with expandable detail (evidence,
-// Verify Fix retest, verified patch generation), baseline checks by origin,
-// coverage by category, threat-model ranking, open proof gaps, patch
+// Verify Fix retest, patch proposals), baseline checks by origin,
+// requested routes, open proof gaps, patch
 // proposals, gaps and methodology. Evidence opens in the inspector.
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { downloadReportMarkdown, exportReportTextAction, exportSarifAction, generatePatchAction } from '../../../actions.ts'
@@ -17,19 +17,22 @@ import {
 import { capabilityTierMeta } from '../../run-state.ts'
 import { Dropdown } from '../controls.tsx'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
-import { usePatchInFlight } from '../patch-inflight.ts'
+import { notePatchAnswer, patchButtonLabel, usePatchInFlight } from '../patch-inflight.ts'
 import { Disclosure, EmptyState, Tag } from '../display.tsx'
 import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, syncRunUrlParam } from '../format.ts'
 import { FixStatePill, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import { FSTAT_ORDER, normFStatus, PHASE_LABEL, prettyCat, SEV, SEV_COL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
+import { isSweepCloseGap, isThreatRanking } from '../model.ts'
 import { reducedMotion } from '../motion.tsx'
 import { useLinks, useNav, useViewState } from '../nav.tsx'
 import { usePaletteCommands } from '../palette.tsx'
 import type { InspectorMap } from '../pane.tsx'
+import { recordedRoutes } from '../route-reading.ts'
 import { useToast } from '../toast.tsx'
 import { LocalTime } from '../turn-format.ts'
 import { cn, runBtn, runDdItem, RW } from '../tw.ts'
+import { PatchOverBudgetNotice } from './finding-footer-actions.tsx'
 import {
   canGeneratePatch,
   canVerifyFix,
@@ -41,7 +44,8 @@ import {
 import type { CompositeDagSummary } from './findings-inspector.tsx'
 import { ReportLeadsSection } from './leads.tsx'
 import { safeReportText } from './report-text.ts'
-import { Dl, ReportBaselineChecks, ReportCoverageByCategory, ReportOpenProofGaps, ReportThreatRanking, Tile, TriageCounts } from './report-sections.tsx'
+import { RequestedRoutes } from './requested-routes.tsx'
+import { Dl, ReportBaselineChecks, ReportOpenProofGaps, ReportThreatRanking, Tile, TriageCounts } from './report-sections.tsx'
 import type { Rep } from './report-sections.tsx'
 import { CALLOUT, CMP_L, CMP_R, DD_ITEM, DD_MENU, DL, DOC_P, GHOST_MAX, H2, LEG, LINK_NONE, MONO_12, OBSERVED_PRE, ROW_BTN, ROW_HOVER, ROW_TOP, TD_EXP } from './report-styles.ts'
 
@@ -168,7 +172,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const [open, setOpen] = useViewState<Record<string, boolean>>('report.open', {})
   const [allF, setAllF] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({})
-  const patchInFlight = usePatchInFlight(detail.run.id)
+  const patchInFlight = usePatchInFlight(detail.run)
+  const { overBudgetReason } = patchInFlight
 
   // BH1-05: same triage precedence as the Markdown/SARIF exports (live row wins, snapshot is the fallback).
   const hydratedFindings = useMemo(() => b.findings.map(f => {
@@ -204,7 +209,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const staticCount = view.counts.advisories
   const reportableCount = view.counts.reportable
   const suppressedItems = view.suppressed
-  const { coverage: covLine, confirmed: runtimeConf, staticVerified, chainConfirmed, priority } = reportHighlights(
+  const { coverage: covLine, confirmed: runtimeConf, staticVerified, priority } = reportHighlights(
     { ...b, findings: hydratedFindings },
     taintedFactIds.length ? { taintedFactIds } : undefined,
   )
@@ -213,10 +218,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const threat = Array.isArray(b.threatModel) && b.threatModel.length
     ? b.threatModel.filter(Boolean)
     : (Array.isArray(detail.threatModel?.entries) ? detail.threatModel!.entries.filter(Boolean) : [])
-  const owasp = Array.isArray(b.owaspCoverage) && b.owaspCoverage.length
-    ? b.owaspCoverage.filter(Boolean)
-    : (Array.isArray(detail.coverageEntries) ? detail.coverageEntries.filter(Boolean) : [])
-  const gapsOpen = Array.isArray(b.openProofGaps)
+  const routes = recordedRoutes(b)
+  const savedGaps = Array.isArray(b.openProofGaps)
     ? b.openProofGaps.filter(Boolean)
     : latest && Array.isArray(detail.openProofGaps)
       ? detail.openProofGaps.filter(Boolean).map(g => ({
@@ -226,6 +229,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
           proofGapReason: safeReportText(g.proofGapReason || g.summary),
         }))
       : []
+  const gapsOpen = savedGaps.filter(g => !isSweepCloseGap(g))
   // Merge live patchProposals with snapshot patches (preferring live records) so newly generated patches appear immediately after refresh().
   const patches = useMemo(() => {
     const byId = new Map<string, (typeof detail.patchProposals)[number]>()
@@ -260,27 +264,19 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     const out: Array<{ findingId: string; title: string; summary: CompositeDagSummary }> = []
     for (const f of fs) {
       const summary = compositeByFinding.get(f.id)
-      if (!summary || seen.has(summary.chainId)) continue
+      if (!summary || summary.hops.length < 2 || seen.has(summary.chainId)) continue
       seen.add(summary.chainId)
       out.push({ findingId: f.id, title: f.title, summary })
     }
     return out
   }, [fs, compositeByFinding])
+  // Every new finding is stored as `multi_step_chain`: only a proof with several hops is a chain to the reader.
+  const isChain = (id: string) => (compositeByFinding.get(id)?.hops.length ?? 0) > 1
+  const chainCount = view.confirmed.filter(x => isChain(x.finding.id)).length
   const evidenceTitle = (id: string) => model.evidenceById.get(id)?.title ?? 'Evidence ' + id.slice(0, 8)
   const ev = (id: string) => { if (model.evidenceById.has(id)) links.evidence(id); else toast.show('This evidence isn’t in the run snapshot', { tone: 'error' }) }
   const modeMeta = capabilityTierMeta[b.capabilityTier as CapabilityTier]
   const modeName = modeMeta?.name ?? capabilityTierLabel(b.capabilityTier)
-
-  // owasp coverage → host × category matrix
-  const covHosts = useMemo(() => {
-    const map = new Map<string, Map<string, (typeof owasp)[number]>>()
-    owasp.forEach(x => {
-      if (!x || !x.origin) return
-      if (!map.has(x.origin)) map.set(x.origin, new Map())
-      map.get(x.origin)!.set(x.category, x)
-    })
-    return [...map.entries()].sort((a, c) => host(a[0]).localeCompare(host(c[0])))
-  }, [owasp])
 
   const runExport = async (fn: (opts: { data: { runId: string; reportId: string } }) => Promise<{ content: string; filename: string }>, mime: string, label: string, errMsg: string) => {
     setExporting(true)
@@ -294,11 +290,13 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     'Kovo could not export this report as plain text. Try again.')
   const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
-      await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
+      const answer = await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
+      notePatchAnswer(detail.run.id, answer)
       await refresh()
-      toast.show('Verified patch generated', { icon: 'check', sub: f.title })
+      if (answer.kind === 'over_budget') return
+      toast.show('Patch proposal saved', { icon: 'check', sub: f.title })
     } catch (e) {
-      toast.show(e instanceof Error ? e.message : 'Kovo could not generate a verified patch.', { tone: 'error' })
+      toast.show(e instanceof Error ? e.message : 'Kovo could not generate a patch proposal.', { tone: 'error' })
     }
   })
 
@@ -335,25 +333,28 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     </div>
     <h1 className="m-0 mb-1.5 mt-2 text-[22px] font-semibold leading-[29px] tracking-[-0.02em] text-fg">{hed}</h1>
     <p className="m-0 mb-[22px] line-clamp-3 text-[13px] leading-5 text-fg-muted">{b.goal}</p>
-    <div data-slot="report-tiles" className={cn('grid grid-cols-2 gap-x-4 border-y border-line tabular-nums sm:grid-cols-3', staticCount > 0 ? 'lg:grid-cols-6' : 'lg:grid-cols-5')}>
+    <div data-slot="report-tiles" className={cn('grid grid-cols-2 gap-x-4 border-y border-line tabular-nums sm:grid-cols-3', staticCount > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4')}>
       <Tile l="Findings" v={reportableCount}
         s={latest && verdict.openReviewed ? ` · ${plural(verdict.openReviewed, 'reviewed lead')} not counted` : undefined} />
       <Tile l="Confirmed by replay" v={conf} />
-      {staticCount > 0 && <Tile l="Static advisories" v={staticCount} />}
+      {staticCount > 0 && <Tile l="Static advisories (older runs)" v={staticCount} />}
       <Tile l="Requests" v={fmtN(m?.requestsUsed)} />
-      <Tile l="Verified steps" v={fmtN(m?.chainStepsCompleted)} s={m && m.chainStepsUntested > 0 ? ` · ${m.chainStepsUntested} remaining` : undefined} />
-      <Tile l="Spent" v={fmtUsd(m?.spentUsd)} />
+      <Tile l="Spent" v={fmtUsd(m?.spentUsd)}
+        s={m?.judgingUsd !== undefined ? ` · ${fmtUsd(m.spentUsd - m.judgingUsd)} scan, ${fmtUsd(m.judgingUsd)} judging` : undefined} />
     </div>
     <p className="m-0 mt-2.5 text-[12px] leading-[19px] text-fg-subtle">
       {[
         plural(b.scope.length, 'approved host'),
         runtimeConf ? plural(runtimeConf, 'runtime-confirmed finding') : '',
         staticVerified ? plural(staticVerified, 'static-verified finding') : '',
-        chainConfirmed ? plural(chainConfirmed, 'multi-step chain') : '',
+        chainCount ? plural(chainCount, 'multi-step chain') : '',
         suppressedItems.length ? plural(suppressedItems.length, 'suppressed finding') : '',
         covLine,
       ].filter(Boolean).join(' · ')}
     </p>
+    {detail.unfinishedNote && <p data-report-unfinished="" className="m-0 mt-1.5 text-pretty text-[13px] leading-5 text-fg">
+      {detail.unfinishedNote}
+    </p>}
     <TriageCounts counts={triaged.counts} />
 
     {priority && <div className={cn(CALLOUT, 'mb-3 mt-4 items-start')}>
@@ -390,7 +391,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
         const machineSev = safeReportText(f.severity)
         const canRetest = canVerifyFix(f)
         const canPatch = canGeneratePatch(f)
-        const live = model.findingById.has(f.id)
+        const live = model.findingById.get(f.id)
         const rowBorder = isOpen ? 'border-b border-transparent' : 'border-b border-line'
         const checkObserved = f.check ? safeReportText(f.check.observed) : ''
         const checkExpected = f.check ? safeReportText(f.check.expected) : ''
@@ -416,7 +417,10 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
                 >{f.title}</button>
                 {fix !== 'none' && <FixStatePill state={fix} />}
               </div>
-              <div className={cn(MONO_12, 'text-fg-subtle')}>{hOrU(f.origin)}{f.cwe ? ' · ' + safeReportText(f.cwe) : ''}{f.category ? ' · ' + prettyCat(f.category) : ''}{f.findingKind === 'multi_step_chain' ? ' · chain' : ''}</div>
+              <div className={cn(MONO_12, 'text-fg-subtle')}>
+                {[hOrU(f.origin), safeReportText(f.cwe), f.category && prettyCat(f.category), isChain(f.id) && 'chain']
+                  .filter(Boolean).join(' · ')}
+              </div>
             </td>
             <td className={cn('w-6 pb-[7px] pt-2.5 text-right align-top text-fg-faint', rowBorder)}>
               <Icon name="chev" className={cn('ml-auto transition-transform duration-[var(--d2)] ease-kovo', isOpen ? 'rotate-0 text-fg-muted' : '-rotate-90')} />
@@ -485,11 +489,14 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
                 )}
                 {rtEvidenceIds.map(id => <button key={'rt' + id} type="button" className={GHOST_MAX} onClick={() => ev(id)}><Icon name="replay" />Retest evidence</button>)}
                 {canPatch && <button type="button" className={GHOST_MAX} disabled={patchInFlight.isPatching(f.id)}
-                  onClick={() => void patch(f)}>
-                  <Icon name="edit" />{patchInFlight.isPatching(f.id) ? 'Generating patch…' : 'Generate verified patch'}
+                  title={overBudgetReason ?? undefined} onClick={() => void patch(f)}>
+                  <Icon name="edit" />{patchButtonLabel(patchInFlight.isPatching(f.id), overBudgetReason)}
                 </button>}
                 {live && <button type="button" className={GHOST_MAX} onClick={() => links.finding(f.id)}>Open in Findings<Icon name="arrowR" /></button>}
               </div>
+              {canPatch && live && overBudgetReason && <div className="mt-1.5">
+                <PatchOverBudgetNotice f={live} reason={overBudgetReason} />
+              </div>}
             </td>
           </tr>}
         </Fragment>
@@ -515,14 +522,17 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
 
     {checks.length > 0 && checkRows.length > 0 && <ReportBaselineChecks checks={checks} checkRows={checkRows} ev={ev} />}
 
-    {covHosts.length > 0 && <ReportCoverageByCategory covHosts={covHosts} />}
+    {routes && <>
+      <h2 className={H2}>Requested routes</h2>
+      <RequestedRoutes routes={routes} />
+    </>}
 
-    {threat.length > 0 && <ReportThreatRanking threat={threat} />}
+    {isThreatRanking(threat) && <ReportThreatRanking threat={threat} />}
 
     {gapsOpen.length > 0 && <ReportOpenProofGaps gapsOpen={gapsOpen} />}
 
     {patches.length > 0 && <>
-      <h2 className={H2}>Verified patch diffs</h2>
+      <h2 className={H2}>Patch proposals</h2>
       {patches.map(p => {
         const patchLocations = Array.isArray(p.codeLocations) ? p.codeLocations.filter(Boolean) : []
         // Snapshot rows can carry a missing diff; the shared card shows it for draft AND approved patches.
@@ -549,7 +559,10 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     </>}
 
     <h2 className={H2}>Methodology and limitations</h2>
-    <p className={DOC_P}>{reportEvidenceSource(detail.run.sourceMode, b.selectedChecks, b.capabilityTier)}{reportPlanLabel(b.selectedChecks) ? ' ' + reportPlanLabel(b.selectedChecks) : ''}</p>
+    <p className={DOC_P}>
+      {reportEvidenceSource(b.selectedChecks, b.capabilityTier)}
+      {reportPlanLabel(b.selectedChecks) ? ' ' + reportPlanLabel(b.selectedChecks) : ''}
+    </p>
     <p className={DOC_P}>Kovo evaluated only the approved hosts, testing mode ({modeName}), test accounts, and recorded evidence in this report. AI observations and version matches only create hypotheses; every confirmed finding requires deterministic automated replay verification against a clean control check.</p>
     <p className={cn(DOC_P, 'text-fg-subtle')}>Inconclusive, ruled-out, not-applicable and untested categories remain visible rather than counting as passes. This evidence-led review does not guarantee that no other vulnerability exists.</p>
   </article></div>

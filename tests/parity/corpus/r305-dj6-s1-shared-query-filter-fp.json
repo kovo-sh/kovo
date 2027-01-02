@@ -5,11 +5,8 @@
   "description": "The owner's created memo id 7 coincides with a shared query filter value (`?category=7`) that every tenant is served alike; with no third-tenant differential refusal the integer never proves it selects the owner's object, so the selector stays unbound (`baseline_id_invalid` at the selector, `victim_object_binding_missing` at the oracle).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts",
-      "src/server/kernel/support/tenancy-prg-node-binding.ts",
-      "src/server/kernel/support/tenancy-sealed-run.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

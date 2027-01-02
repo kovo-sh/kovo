@@ -5,10 +5,8 @@
   "description": "Cycle2 L3 PR-1 rejecting clean twin (R3-05): the founder mints `prj_a` and `prj_b`; the steward's echoing reads make both ids multi-principal on the strict first-sight reading, and the echo-immune create-mint reading binds each to its own founder create. The separating pair sits on `/api/v1/projects/prj_a`, the probe on `/api/v1/projects/prj_b`: a denial on one object never transfers to another. End to end no role order is calibrated for the probe (`uncalibrated_opaque_capability`), and the sealed objects of the separating read and the probe differ in id and mint, so `same_object` never discharges either (`tests/cycle2-l3-pr1-ce01-role-dominance-seals.test.ts`).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

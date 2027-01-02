@@ -6,11 +6,9 @@
   "description": "DJ6-S3 / DJ6-G16 rejecting twin of r305-dj6-s3-peer-fk-owner-readback-tp. The round is byte-identical (owner-side readback, refused direct read, anonymous refusal) except member_b holds the declared editor role while the owner member_a is a plain member. The one tenant boundary relation (support/tenant-boundary-relation.ts) admits a same-tenant pair only at an equal non-elevated rank, so the claimed peer pair rejects peer_tier_asymmetric: an unequal rank pair may carry an intended role grant, never a horizontal isolation break.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/support/tenant-boundary-relation.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -2,7 +2,7 @@
  * ASJ-C4 Rung-1 guard (<5s, `$0`, no network): the compact tag-free rejection DX a worker reads verbatim in the
  * `kovo-run --prove` verdict:
  *   1. the `protocol_state` `Cited arms` witness line names each bound slot, never a `role:'<tag>'` ritual;
- *   2. every `/kovo-sdk/examples/*.ts` sends through a `KovoUser` jar (zero `kovo.http(persona, ..)` calls) and only a
+ *   2. every `/kovo-sdk/examples/*.ts` sends through a `KovoUser` jar (zero `kovo.http(..)` calls) and only a
  *      `kovo.browser.visit` navigation names a slot in its options (AST, never text search).
  */
 import assert from 'node:assert/strict'
@@ -81,7 +81,7 @@ describe('ASJ-C4 /kovo-sdk/examples: KovoUser jars only', () => {
 describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
   const emptyRound = { exchanges: [] } as unknown as RoundState
 
-  it('an in-script kovo.bind({ params }) settlement param is not flagged missing', () => {
+  it('an in-script settlement param is not flagged missing', () => {
     const paramGaps = (boundParams: readonly string[]) =>
       rejectedProofOutcome({
         round: 1,

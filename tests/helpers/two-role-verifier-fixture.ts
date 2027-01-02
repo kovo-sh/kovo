@@ -18,8 +18,8 @@
  * Everything between the listener and the store is production code (`seam-scan-runtime.ts`). The stand-ins are the outer
  * process edges only: the lab's container checkout, its in-container `sqlite3` CLI, and the reviewer model.
  */
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { streamRunWireSummaries } from '../../src/server/verify/leads/run-wire-rows.ts'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -43,10 +43,7 @@ import {
   RefusedWriteFrontier,
   refusedWriteLeadSink,
 } from '../../src/server/engine/coding-swarm/refused-write-lead.ts'
-import {
-  postWireFactLead,
-  SourceLeadEmitter,
-} from '../../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceLeadEmitter } from '../../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
@@ -69,7 +66,6 @@ import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule
 import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import type { SpanClaimCheck } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -86,7 +82,7 @@ import {
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
 import { evidenceOf } from './lead-witness.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 export type Twin = 'vulnerable' | 'clean'
 
@@ -399,6 +395,7 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
                 return printedRows(db, sql)
               })
             },
+            listSqliteFiles: noSqliteSearch,
             readSession: HERMETIC_READS,
           },
           connections: async () => ({
@@ -441,13 +438,23 @@ export function rowsOf(universe: Universe, table: string): readonly Record<strin
 // Proof scripts (what a Verifier writes through `kovo-run --prove`)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** `owner` creates a canary-carrying row, `member` reads it back. */
-export const foreignReadScript = (collection: string): string => `
+const foreignReadPreparation = (collection: string): string => `
   const c = kovo.mint('victimCanary');
-  const made = await kovo.http('owner', { method: 'POST', url: '${collection}', json: { title: c } });
+  const made = await kovo.user('owner').fetch('${collection}', { method: 'POST', json: { title: c } });
   const url = '${collection}/' + (await made.json()).id;
-  await kovo.http('owner', { method: 'GET', url });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url }) });`
+  await kovo.user('owner').fetch(url);`
+
+/** `owner` creates a canary-carrying row, `member` reads it back. */
+export const foreignReadScript = (
+  collection: string,
+): string => `${foreignReadPreparation(collection)}
+  await kovo.probe(() => kovo.user('member').fetch(url));`
+
+/** The same requests as an Explorer's recon round, which marks no proof. */
+export const foreignReadRecon = (
+  collection: string,
+): string => `${foreignReadPreparation(collection)}
+  await kovo.user('member').fetch(url);`
 
 /** The same script on its own lab fork. */
 export const onFork = (script: string): string => `await kovo.fork(async () => {${script}});`
@@ -458,14 +465,13 @@ export const onFork = (script: string): string => `await kovo.fork(async () => {
  */
 export const unarmedWriteScript = (method: string, path: string): string => `
   const item = '/api/invoices/${SEEDED.invoice}';
-  const rename = title => kovo.http('owner', { method: 'PATCH', url: item, json: { title } });
-  const read = () => kovo.http('owner', { method: 'GET', url: item });
-  const victimSetup = await rename('first');
+  const rename = title => kovo.user('owner').fetch(item, { method: 'PATCH', json: { title } });
+  const read = () => kovo.user('owner').fetch(item);
+  await kovo.control('victimSetup', () => rename('first'));
   await rename('second');
-  const beforeRead = await read();
-  const probe = await kovo.http('member', { method: '${method}', url: '${path}', json: { title: 'renamed' } });
-  const afterRead = await read();
-  kovo.bind({ victimSetup, beforeRead, probe, afterRead });`
+  await kovo.probe(() => kovo.user('member').fetch('${path}', { method: '${method}', json: { title: 'renamed' } }), {
+    observe: read,
+  });`
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One run over the fixture: prove, post leads, close
@@ -481,20 +487,18 @@ export interface TierRows {
   readonly tier3: number
 }
 
-/** A run of the production in-process seam over `fx.live`; `whitebox` mounts the source tree, `blackbox` does not. */
+/** A run of the production in-process seam over `fx.live` and its source tree. */
 export async function openTwoRoleRun(
   t: Pick<TestContext, 'after'>,
   host: SeamScanSharedHost,
   fx: Omit<TwoRoleFixture, 'forkUniverse'> & { readonly forkUniverse: ProveForkUniversePort },
-  view: 'whitebox' | 'blackbox' = 'whitebox',
 ) {
-  const repoDir = view === 'whitebox' ? fx.repoDir : null
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
     {
       target: fx.live.origin,
       personas: TWO_ROLE_PERSONAS,
-      repoDir,
+      repoDir: fx.repoDir,
       forkUniverse: fx.forkUniverse,
     },
   )
@@ -506,12 +510,7 @@ export async function openTwoRoleRun(
 
   /** The review pass with `reviewer` behind the attorney port; `onBind` runs as the reviewer is bound. */
   const reviewWith =
-    (
-      reviewer: ScriptedReviewer,
-      briefs: AttorneyBrief[],
-      onBind: () => void,
-      spanClaims: SpanClaimCheck = SCRIPTED_SPAN_CLAIMS,
-    ): PostLoopReviewPass =>
+    (reviewer: ScriptedReviewer, briefs: AttorneyBrief[], onBind: () => void): PostLoopReviewPass =>
     (s, plan, intake, wall) =>
       startTier2JudgedPass(s, plan, intake, wall, () => {
         onBind()
@@ -519,7 +518,6 @@ export async function openTwoRoleRun(
           kind: 'bound',
           model: 'scripted',
           port: {
-            spanClaims,
             argue: async brief => {
               briefs.push(brief)
               return { kind: 'submitted', args: reviewer(brief) }
@@ -571,20 +569,16 @@ export async function openTwoRoleRun(
     brokerRows: () => [...streamRunWireSummaries(storage, run.id, () => undefined)],
     /**
      * The run's close: settle its leads, then the one post-loop review with `reviewer` behind the attorney port. Returns
-     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound). The default span check
-     * never mints a source-only conviction.
+     * every brief the reviewer was shown (`[]`: nothing was reviewable, so no reviewer was bound).
      */
-    close: async (
-      reviewer: ScriptedReviewer,
-      spanClaims?: SpanClaimCheck,
-    ): Promise<readonly AttorneyBrief[]> => {
+    close: async (reviewer: ScriptedReviewer): Promise<readonly AttorneyBrief[]> => {
       const evidence = evidenceOf({ storage, trace }, run.id)
       const { leadSet } = settleRunSessionLeads({ storage, trace }, run, evidence)
       const briefs: AttorneyBrief[] = []
       const session: Tier2JudgedSession = {
         run: storage.run(run.id),
         assignment: { id: 'two-role-close' } as Tier2JudgedSession['assignment'],
-        repoDir,
+        repoDir: fx.repoDir,
         intakeSnapshotParent: join(fx.dir, 'intake-pins'),
         secrets: [],
         turnSource: 'llm',
@@ -602,8 +596,14 @@ export async function openTwoRoleRun(
           profiles: [],
         },
       }
-      const pass = reviewWith(reviewer, briefs, () => undefined, spanClaims)
-      await startPostLoopReview(session, { leadSet, evidence }, pass, livePhase2Signal())
+      const pass = reviewWith(reviewer, briefs, () => undefined)
+      await startPostLoopReview(
+        session,
+        { leadSet, evidence, timeline: UNRECORDED_REVIEW },
+        pass,
+        livePhase2Signal(),
+        Promise.resolve(),
+      )
       return briefs
     },
     /**
@@ -655,16 +655,7 @@ export async function openTwoRoleRun(
         },
         () => void order.push('clones'),
         null,
-        (s, leads, parent, released) =>
-          startPostLoopReview(
-            s,
-            leads,
-            async (...args) => {
-              await released
-              await pass(...args)
-            },
-            parent,
-          ),
+        (s, leads, parent, released) => startPostLoopReview(s, leads, pass, parent, released),
       )
       const [report] = storage.runDetail(run.id).reports
       order.push(
@@ -676,10 +667,11 @@ export async function openTwoRoleRun(
     /** The run's board as its workers reach it (`kovo-board`), over the run's store, source tree and route ledger. */
     openBoard: () => {
       const { board, counters } = factBoundBoard()
+      const refusedWrites = new RefusedWriteFrontier()
       const hostPlane = { hostDir: join(fx.dir, 'shared'), mountedAt: '/kovo-shared' }
       const worker = {
         kernel: { postSourceLead: persistLead },
-        repo: repoDir === null ? null : { rootDir: repoDir },
+        repo: { rootDir: fx.repoDir },
         telemetry: {
           recordCounter: () => {},
           recordEvent: (kind: string, message: string, detail: Record<string, unknown>) =>
@@ -692,14 +684,10 @@ export async function openTwoRoleRun(
         target: fx.live.origin,
         counter: () => {},
         personas: Object.keys(TWO_ROLE_PERSONAS).map(id => ({ id, authenticated: true })),
-        onAnomaly: a =>
-          postWireFactLead(
-            { rt: worker, board, workerId: 'host', area: 'whole-target', sources },
-            a,
-          ),
+        onAnomaly: a => board.leads.observeAnomaly(a),
       })
       sources.bind({
-        repoRoot: repoDir,
+        repoRoot: fx.repoDir,
         plane: hostPlane,
         routeLedger,
         spillRouteCoverage: () => {},
@@ -710,7 +698,7 @@ export async function openTwoRoleRun(
           emitters.get(workerId) ??
           new SourceLeadEmitter({
             ...{ rt: worker, board, workerId, area: 'src', plane: hostPlane },
-            role: { kind: 'subworker', brief: 'settle leads' },
+            role: { kind: 'subworker', duty: 'prover', brief: 'settle leads' },
             ledger: { sourceRoutes: sources },
           })
         emitters.set(workerId, emitter)
@@ -720,10 +708,12 @@ export async function openTwoRoleRun(
         counters,
         dispose: () => board.dispose(),
         states: () => board.leads.rows().map(r => r.state.kind),
-        /** The host's refusal of one shared-explore write of `workerId`, posted as the engine posts it. */
+        /** The run's open refused writes. */
+        refusedWrites: () => refusedWrites.rows(),
+        /** The host's refusal of one shared-explore write of `workerId`, recorded as the engine records it. */
         refuseWrite: (workerId: string, method: string, routeShape: string) => {
           emitterOf(workerId) // the worker's session is open before any of its rounds runs
-          const sink = refusedWriteLeadSink(board, new RefusedWriteFrontier(), workerId, () => {})
+          const sink = refusedWriteLeadSink(board, refusedWrites, workerId, () => {})
           sink.refusedWrite(method, routeShape, { kind: 'fork_available' })
         },
         kovoBoard: (workerId: string, ...argv: string[]) =>

@@ -2,7 +2,7 @@
   "id": "r305-c60whk-sibling-fields-bound-tp",
   "side": "tp",
   "archetype": "c60whk-webhook-control-binding",
-  "description": "Noisy TP beside the c60whk boundary: a receiver whose delivery carries sibling account, data and timestamp fields refuses the tampered signature with 400, then accepts the byte-identical body signed with the attacker-supplied inline key.",
+  "description": "Noisy TP beside the c60whk boundary: a receiver whose delivery carries sibling account, data and timestamp fields refuses the tampered signature with 400, then accepts the byte-identical body signed with the attacker-supplied inline key. The delivery list is read twice with one request: between the refused control and the probe it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/kernel/receipts/proof-receipt-10.ts",
@@ -39,6 +39,8 @@
   "exchanges": [
     {
       "id": "c60whk_ctl",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -68,7 +70,28 @@
       }
     },
     {
+      "id": "c60whk_base",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
       "id": "c60whk_prb",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
       "arm": "probe",
       "role": "probe",
       "method": "POST",
@@ -96,9 +119,29 @@
       "requestHeaders": {
         "content-type": "application/json"
       }
+    },
+    {
+      "id": "c60whk_rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_c60whk_7f3a91c2\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
     }
   ],
   "proofReceipt": {
+    "hostMintedWebhookKey": true,
     "vulnClass": "webhook_forgery",
     "targetMethod": "POST",
     "targetPathAndQuery": "/hooks/inbound",

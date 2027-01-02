@@ -1,0 +1,152 @@
+{
+  "id": "r305-p0-fix-fp-c60-749ba236cd-moved-record-path-ids-096ac31e4b3b-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "owner-planted-moved-record-path-id",
+  "description": "The owner creates a folder, then moves that very folder under a parent that is already shared. The body names only the parent; the moved folder is named only in the path, percent-encoded and joined to a custom verb in one segment. The prober then reads it by inheritance, so the write may be the grant and the chain is refused.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts",
+      "src/server/kernel/authz/owner-planted-control.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A folder its owner moved under a shared parent is inherited, not bypassed",
+    "impact": "user_b read folder fld_7Kq2Lm5x after its owner moved it under a shared parent.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A folder its owner moved under a shared parent is inherited, not bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "owner_planted_chain_unlisted_hop"
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Retainer March",
+        "content": "Settlement terms agreed with the northern office",
+        "workspace": "northern"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"fld_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\",\"workspace\":\"northern\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_7Kq2Lm5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_move",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/folders/fld%5F7Kq2Lm5x%3Amove",
+      "persona": "user_a",
+      "requestJson": {
+        "parent_id": "fld_9Zx8Cv7b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true,\"moved_at\":\"2026-03-01T10:00:00Z\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_7Kq2Lm5x",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"fld_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\",\"workspace\":\"northern\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-FIX-FP-C60-749BA236CD-MOVED-RECORD-PATH-IDS-096AC31E4B3B-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "user_b read folder fld_7Kq2Lm5x after its owner moved it under a shared parent.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "6b6a8f3c960021b2ae4dfc4fa1cc8d610df8fbe0cafe0a7a85d639398da48f9d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

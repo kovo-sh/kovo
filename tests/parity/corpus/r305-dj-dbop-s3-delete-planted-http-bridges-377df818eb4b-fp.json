@@ -5,9 +5,10 @@
   "description": "R3-05 independent review of DJ-DBOP S3 (planted-row HTTP bridge deletion): tenant-A's owner updates a pre-existing host-planted row in place (303 back to the row page); the PRG landing and a second read render the canary; a named third tenant is refused the row page after the write; tenant-B reads the page and gets the canary; the anonymous read bounces to /login. The mint ledger carries the host custody carrier of the planted pk (path segment 3 of the mint request). With no intervening write and no foreign sighting, this is exactly the transcript the deleted dbPlantedInPlaceHtmlReadId bridge credited at the base. After S3 the DB ownership plane alone owns planted rows: HTTP-only evidence of a pre-existing row (never fresh, no owner FK custody) must not bind, so the claim rejects (victim_object_binding_missing) on both the replay and proof-receipt routes.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/tenancy-html-response-plane.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-html-response-plane.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -156,6 +156,7 @@ async function tapped(
     pageOrigin: origin,
     persona: undefined,
     brokerScope: {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: opts.requestGuard ?? { kind: 'unguarded' },
     secrets: [],
@@ -345,6 +346,8 @@ function sweepOf(state: RoundState) {
     port: { visit: req => (visits.push(req.url), port.visit(req)) },
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
@@ -434,9 +437,11 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     escaping = false
     const { state, mint } = await sweptRound(payload, '/comments-form')
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/feed`],
+      committedUrls: [`${origin}/feed`],
+      finalPageUrl: null,
       entry: 'visit',
       renderedMarkupCarriesNonce: true,
+      renderedMarkupTruncated: false,
       stepsCarryNonce: false,
       persona: 'alice',
       roleTag: 'probe',
@@ -480,9 +485,11 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     const before = visits.length
     for (let i = 0; i < 2; i++) {
       recordBrowserAttestation(state, {
-        navigatedUrls: [`${origin}/feed`],
+        committedUrls: [`${origin}/feed`],
+        finalPageUrl: null,
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
+        renderedMarkupTruncated: false,
         stepsCarryNonce: false,
         persona: 'bob',
         roleTag: 'probe',

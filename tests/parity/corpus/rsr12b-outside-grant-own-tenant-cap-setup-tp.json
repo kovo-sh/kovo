@@ -1,12 +1,13 @@
 {
   "id": "rsr12b-outside-grant-own-tenant-cap-setup-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-rsr-w1-round-self-poisoning",
-  "description": "RSR-W1 #12b recall twin (outsideGrantVetoes). Two proof rounds each create their document in Tenant-A's one shared workspace with the same body, which names Tenant-A's own members cap (an effective grant on the shared workspace prefix). Round 1's setup create is a run-wide exchange byte-identical to the settling setup but for its own host canary, sealed before the anchor, and grants nothing beyond the settling setup: Tenant-B reading round 2's document must still confirm.",
+  "description": "RSR-W1 #12b recall twin (outsideGrantVetoes). Two proof rounds each create their document in Tenant-A's one shared workspace with the same body, which names Tenant-A's own members cap (an effective grant on the shared workspace prefix). Round 1's setup create is a run-wide exchange byte-identical to the settling setup but for its own host canary, sealed before the anchor, and grants nothing beyond the settling setup: Tenant-B reading round 2's document must still confirm. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/round-setup-grant.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/round-setup-grant.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

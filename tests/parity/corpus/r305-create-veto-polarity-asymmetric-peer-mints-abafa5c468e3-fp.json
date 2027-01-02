@@ -5,10 +5,8 @@
   "description": "R3-05 rejecting clean-twin FP pin (independent review of the create-reading split). Two equal-tier peers whose own documents were minted through two DIFFERENT answers the strict create reading refuses: the curator's create answered a per-item 207 whose Location names the document; the steward's answered a prefix-prepending 303 and the document id first shows as the sole link of the page that redirect names (the owner chain). Each is served its own document's history and refused the founder's board, and a per-document attribute rule separates them on the founder's plan. Both the direct mint and the chained mint must feed the equal-tier veto, so the scoped dominance alone never orders the peers.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

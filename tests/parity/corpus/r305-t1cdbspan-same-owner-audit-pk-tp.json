@@ -1,13 +1,12 @@
 {
   "id": "r305-t1cdbspan-same-owner-audit-pk-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-t1cdbspan-same-key",
-  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here the create also wrote an `audit_log` row under its own key 9001: `absent` in `sCreatePre`, owned by the create's sender, linked nowhere to the actor and carrying no canary. No other table shares key 4821, so the DB span binds the note and the read confirms. Rejecting twin (a same-create row under the shared key): `r305-db-create-audience-607e10c4fc5f-fp`.",
+  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here the create also wrote an `audit_log` row under its own key 9001: `absent` in `sCreatePre`, owned by the create's sender, linked nowhere to the actor and carrying no canary. No other table shares key 4821, so the DB span binds the note and the read confirms. Rejecting twin (a same-create row under the shared key): `r305-db-create-audience-607e10c4fc5f-fp`. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
-      "src/server/kernel/support/tenancy-db-create-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

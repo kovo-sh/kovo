@@ -27,8 +27,6 @@ Blueprint is complete only when: (1) every cross-stream diagram arrow has a Seam
 
 ## Recall-Council Loop
 
-Recall councils are **data-triggered and data-grounded**, never vibe-scheduled.
-
 ### 1. Triggers
 
 Recall councils are seated only by [`next-council`](../next-council/SKILL.md) (its event triggers or its Step 2 gate). Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
@@ -42,7 +40,7 @@ node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
   --ub-json <oracle-upper-bound-scorecard.json>
 ```
 
-(`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting <= 40-line funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.
+(`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.
 
 ### 3. Shared Defensive Framing & Brief Anonymization
 
@@ -67,11 +65,9 @@ Any council touching a kernel file (listed in `scripts/kernel-manifest.json`, [`
 
 ## Bitter-Lesson Falsification Protocol
 
-Grounds every council in real code from `main` and blocks heuristic bloat, benchmark overfitting, schema/key-name guessing, and model cages before a blueprint reaches the user.
-
 ### 1. Scoped Pre-Council Bitter-Lesson Check (Step 1)
 
-Before authoring the brief, run a quick **scoped read-only Bitter-Lesson check** over the target subsystem on `main` (identifying hardcoded wordlists, schema/key-name regexes, framework-specific branches, invented thresholds, or host-side cages). Full 12-lens codebase sweeps remain milestone/on-demand — never stall a council waiting on a repo-wide sweep.
+Before authoring the brief, run a quick **scoped read-only Bitter-Lesson check** over the target subsystem on `main` (identifying hardcoded wordlists, schema/key-name regexes, framework-specific branches, invented thresholds, or host-side cages). Never wait for a repo-wide sweep.
 
 ### 2. Mandatory Verbatim Smoking-Gun Snippets (Brief + Blueprint)
 
@@ -90,7 +86,6 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 | `M1` | `Deletes Heuristic/Cage`                                                 | Deletes `<file:fn>` wordlist via `<host custody / runtime invariant>` |
 | `M2` | `Residual Heuristic (Debt)`                                              | Expands `<list/threshold>` — why no invariant yet + deletion trigger  |
 
-- If a move _deletes_ a wordlist, heuristic, or cage via a real host custody or runtime invariant, name both the deleted code and the invariant.
 - If a move _adds or expands_ a list, key-name pattern, or threshold, it MUST be flagged as `Residual Heuristic (Debt)` and explicitly challenged.
 
 ## Step 1–5 Execution Templates
@@ -99,7 +94,7 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 
 Write `<artifactDir>/scratch/council-brief-<slug>.md`:
 
-1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
+1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils follow the [Recall-Council Loop](#recall-council-loop).
 2. **Scoped Bitter-Lesson Check & Smoking-Gun Snippets:** 1–2 paragraph summary + 3–6 snippets per [Bitter-Lesson Falsification Protocol §1–2](#bitter-lesson-falsification-protocol).
 3. **Hard Invariants & Constraints:** `0.0%` clean-twin FP, R3-05, Bitter-Lesson doctrine (`AGENTS.md`), polyglot / anti-overfitting check, no invented caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)), and explicit human sign-off for any Harness Design Law / compaction / KV-prefix / concurrency / turn-phase gating change ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 4. **Key Codebase Anchors:** repo-relative paths + subsystems to inspect read-only at `HEAD`.
@@ -107,7 +102,7 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md`:
    - **Opening — Bitter-Lesson Sniff Test** (mandatory, before §1; [table](#3-seat-level-bitter-lesson-sniff-test-opening-of-every-6-section-contract)).
    1. Root structural diagnosis (`file:line` evidence tied to the verbatim smoking-gun snippets)
    2. Core paradigm shift & replacement architecture (with diagram)
-   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Data:` (one measured number with its source)
+   3. Every bold move, ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Data:` (one measured number with its source)
    4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = real compile/import dependencies only, per [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md) item 2; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
@@ -160,11 +155,11 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
   - `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", brief=...)` → writes ONLY `scratch/council-<slug>-carbon.md`
   - `swarm(action="add", workspace="inherit", name="c<N>-neon", model="gemini-4-neon-xhigh", brief=...)` (fallback `gemini-4-neon-high` if unavailable) → writes ONLY `scratch/council-<slug>-neon.md`
 - **No active swarm:** `kovo-dispatch.mjs --model carbon|neon-xhigh --mode research --allow-gemini-research` (or `"allowGeminiResearch": true` in DAG JSON, avoiding `GEMINI_RESEARCH_OPT_IN_REQUIRED`), the only non-swarm seat path in [`gemini-workers.md`](../room-manager/rules/gemini-workers.md) exemption 1.
-- **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches (a `c*-carbon`/`c*-neon` writer violates [`gemini-workers.md`](../room-manager/rules/gemini-workers.md)). Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
+- **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches. Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
 
 ### Step 4 — Draft Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
 
-Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays). Step 4 writes the **Draft Blueprint**, which MUST clear **Step 4b** before Step 5 user delivery:
+Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays). Sections, in order:
 
 0. **`## 1. Motivating Examples`** (first `##` heading): ≥100 chars of plain prose, explicit `BEFORE` / `AFTER` labels and one fenced BEFORE/AFTER block; `check-council-signoff-citations.mts --blueprint` fails closed otherwise. Items 1–10 follow it.
 1. **Provenance Header & Bitter-Lesson Re-Audit Verdict:** link all 5 `scratch/` proposals + Step 4b falsification output, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry, explicitly list dropped seats and why (`exit 42`, quota, timeout) so `n of m` counts are honest, AND include a compact **`Bitter-Lesson Re-Audit Verdict`** line populated in Step 4b.
@@ -173,7 +168,7 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 4. **Triangulation Matrix:** rows keyed to numbered moves `M1…Mn`; columns = 5 seats (one cell per seat: `for`, `against: <their alternative>`, `silent`, or `dropped`) + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
 5. **Empirical / Ground-Truth Cross-Check:** map real bugs/traces/benchmark failures against proposed moves to catch blind spots all 5 seats missed.
 6. **Architecture Diagram (`mermaid`):** one clean `flowchart LR`.
-7. **Top 5–6 Ranked Concrete Moves (`M1…Mn`):** number moves `M1…Mn`; for each move include modules to create/edit, exact legacy wordlists/cages/paths to delete, Bitter-Lesson disposition (`Deletes Heuristic/Cage` vs `Residual Heuristic (Debt)`), safety/review gates, plus:
+7. **Ranked Concrete Moves (`M1…Mn`):** for each move include modules to create/edit, exact legacy wordlists/cages/paths to delete, Bitter-Lesson disposition (`Deletes Heuristic/Cage` vs `Residual Heuristic (Debt)`), safety/review gates, plus:
    - [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report);
    - `Data:` measured number citing the Empirical Cross-Check row or the seat file it came from;
    - `Confidence: high|medium|low — <one-line reason>`.
@@ -199,14 +194,13 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md`. Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run the [SKILL.md](SKILL.md) Step 4b citation check. Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```
 
 ### Step 5 — Deliver the council report
 
-- **Pre-delivery gate:** Step 4b is done (the blueprint has the Smoking-Gun section and the final Re-Audit Verdict line) and `check-council-signoff-citations.mts` passes.
 - **One message per topic:** never mix merge/status updates into the council report message.
 - **Reader & fidelity rule:** the reader is the user, reading for 60 seconds. Write three top layers in exact order, then the execution layer, then the links, then the card. Take every fact from the blueprint, the seat proposals, or the falsification output, and never invent anything. If a change has no example, data, or snippet, write `Gap: <what is missing>` — do not fill the space with prose.
 
@@ -230,6 +224,6 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 
 4. `## Execution`: streams, waves, gates, DAG, file tables, and seam edges. Pino folds this section for the agents, so it may stay dense.
 5. **Links:** one line linking the blueprint (`file://`), the 5 raw seat proposals (`scratch/`), and the Step 4b falsification output (`scratch/council-<slug>-bl-audit*.md`).
-6. **`<pino-action>` card(s), last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover — a single-pick go decision, not a bundle of independent parts) when zero cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` gates apply. Mixed councils (non-sign-off moves plus cited `#1`–`#5` items) emit two cards: `<TAG>-CORE` with `recommended`, and `<TAG>-SIGNOFF` citing `human-only-decisions.md#<1-5>` with no `recommended` (enforced by `check-council-signoff-citations.mts`) but with the stance line per [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md). Card attributes, titles and `pick='any'`: [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md). Each card's `<evidence>` carries the `BL check (Neon High <short-id>): cut …; kept …` line ([`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)); a Step 4b Neon pass may supply it.
+6. **`<pino-action>` card(s), last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover — a single-pick go decision, not a bundle of independent parts) when zero cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` gates apply. Mixed councils (non-sign-off moves plus cited `#1`–`#5` items) emit two cards: `<TAG>-CORE` with `recommended`, and `<TAG>-SIGNOFF` citing `human-only-decisions.md#<1-5>` with no `recommended` (enforced by `check-council-signoff-citations.mts`) but with the stance line per [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md). Card attributes, titles and `pick='any'`: [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md). Each card's `<pino-context>` block never repeats the report; it carries the `BL check (Neon High <short-id>): cut …; kept …` line ([`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)); a Step 4b Neon pass may supply it.
 
 - **Drop from the top layers:** redundant `TL;DR:` lines that repeat `## Summary`; backticked Verdict callouts; and findings that are not attached to a change (fold each finding into the change that fixes it; if no change fixes it, it is a caveat or an open question, not a top-level section).

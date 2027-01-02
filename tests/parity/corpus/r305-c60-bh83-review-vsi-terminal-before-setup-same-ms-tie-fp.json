@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting pin for BH83-HOST-WINDOW (victim-setup-idor host-span ordering). The cross-account terminal 2xx read is sequenced before the victim setup create at the same host millisecond and completes while the setup is still in flight, so the setup cannot have minted the identifier the terminal read used; the read served pre-existing state. The branch now excludes the terminal exchange from the prior-response freshness scan, which was the only veto for a sealed reverse tie on untimed arms; the setup->terminal gate (hostPrecedes) must refuse both the overlapping host span pinned here and the untimed reverse tie (unit pin in tests/kernel-c60-victim-setup-idor-ev.test.ts). On spanned arms the causal-edge binding rejects first (edge_binding); the untimed reverse tie reaches the victim-setup gate. Any regression that orders setup before terminal on a millisecond tie against sealed host order would confirm a pre-existing object as victim data.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

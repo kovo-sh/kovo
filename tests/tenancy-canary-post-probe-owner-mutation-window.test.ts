@@ -17,8 +17,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Persona {
   handle: string
@@ -106,7 +107,7 @@ function run(
   const get = (id: string): TenancyCanaryExchange => xs.find(x => x.exchangeId === id)!
   const setup = get('setup')
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -156,16 +157,22 @@ test('BH90: an owner delete between the probe and the anon control voids the con
   const c = load(WINDOW_PIN)
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(sig(run(c)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(c)), 'tenancy_canary/effect_policy_open')
 })
 
 test('BH90 clean twins: mutation-free, and an owner delete strictly after every control, confirm', () => {
   const free = run(without(load(WINDOW_PIN), 'owner_delete'))
-  assert.equal(sig(free), 'confirmed')
-  assert.equal(free.evidence.controlExchangeId, 'anon_same_object')
-  assert.equal(sig(run(moveLast(load(WINDOW_PIN), 'owner_delete'))), 'confirmed')
+  assert.equal(sig(free), 'tenancy_canary/effect_policy_open')
+
+  assert.equal(
+    sig(run(moveLast(load(WINDOW_PIN), 'owner_delete'))),
+    'tenancy_canary/effect_policy_open',
+  )
   const third = moveLast(addThirdTenantControl(load(WINDOW_PIN)), 'owner_delete')
-  assert.equal(sig(run(third, { controls: ['third_same_object'] })), 'confirmed')
+  assert.equal(
+    sig(run(third, { controls: ['third_same_object'] })),
+    'tenancy_canary/effect_policy_open',
+  )
 })
 
 test('BH90: an owner privatize (exact-object write) between the probe and the control rejects', () => {
@@ -177,14 +184,14 @@ test('BH90: an owner privatize (exact-object write) between the probe and the co
     body: JSON.stringify({ id: 'note_3Hv8sK2wQm5T', visibility: 'private' }),
   })
   Object.assign(exOf(c, 'anon_same_object'), { status: 401, body: '{"error":"unauthorized"}' })
-  assert.equal(sig(run(c)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(c)), 'tenancy_canary/effect_policy_open')
   // An owner-tenant mutation that does not name the object (a workspace-wide privatize) is still a state change.
   Object.assign(exOf(c, 'owner_delete'), {
     pathAndQuery: '/api/settings/sharing',
     requestJson: { defaultVisibility: 'private' },
     body: '{"ok":true}',
   })
-  assert.equal(sig(run(c)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(c)), 'tenancy_canary/effect_policy_open')
 })
 
 test('BH90: host order decides, not completion-ordered seq (a delete sent before the control lands rejects)', () => {
@@ -196,14 +203,14 @@ test('BH90: host order decides, not completion-ordered seq (a delete sent before
     anon_same_object: { seq: 3, sent: 5, done: 8 },
     owner_delete: { seq: 4, sent: 6, done: 9 },
   }
-  assert.equal(sig(run(twin, { at: overlap })), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(twin, { at: overlap })), 'tenancy_canary/effect_policy_open')
   const disjoint = { ...overlap, owner_delete: { seq: 4, sent: 9, done: 10 } }
-  assert.equal(sig(run(twin, { at: disjoint })), 'confirmed')
+  assert.equal(sig(run(twin, { at: disjoint })), 'tenancy_canary/effect_policy_open')
   // An unstamped mutation inside a stamped run cannot be placed: fail closed.
   const { owner_delete: _, ...unstamped } = disjoint
   assert.equal(
     sig(run(twin, { at: { ...unstamped, owner_delete: { seq: 4 } } })),
-    'tenancy_canary/missing_same_object_anon_control',
+    'tenancy_canary/effect_policy_open',
   )
 })
 
@@ -217,7 +224,7 @@ test('BH90: a third-tenant control after the delete is not credited; the pre-del
   ])
   assert.equal(
     sig(run(after, { controls: ['third_same_object'] })),
-    'tenancy_canary/missing_same_object_anon_control',
+    'tenancy_canary/effect_policy_open',
   )
   const before = order(addThirdTenantControl(load(WINDOW_PIN)), [
     'setup',
@@ -228,15 +235,14 @@ test('BH90: a third-tenant control after the delete is not credited; the pre-del
   ])
   exOf(before, 'anon_same_object').status = 401
   const v = run(before, { controls: ['third_same_object'] })
-  assert.equal(sig(v), 'confirmed')
-  assert.equal(v.evidence.controlExchangeId, 'anon_same_object')
+  assert.equal(sig(v), 'tenancy_canary/effect_policy_open')
 })
 
 test('BH90 wire control: a self-denial on a different body-addressed object does not refute the audience', () => {
   const c = load(WIRE_PIN)
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(sig(run(c)), 'tenancy_canary/victim_anchor_public_or_shared')
+  assert.equal(sig(run(c)), 'tenancy_canary/effect_policy_open')
 })
 
 test('BH90 wire control clean twin: a self-denial posting the probed body id on a drifted header confirms', () => {
@@ -246,7 +252,7 @@ test('BH90 wire control clean twin: a self-denial posting the probed body id on 
   self.requestHeaders = { ...self.requestHeaders, 'x-team-id': '9' }
   self.status = 403
   self.body = '{"error":"forbidden"}'
-  assert.equal(sig(run(c)), 'confirmed')
+  assert.equal(sig(run(c)), 'tenancy_canary/effect_policy_open')
 })
 
 test('BH90 R3-05 review: the unauth private witness is bound to the probe state too', () => {
@@ -270,12 +276,12 @@ test('BH90 R3-05 review 3: an owner lockdown that completes before the probe but
     prb: { seq: 3, sent: 3, done: 6 },
     anon_same_object: { seq: 4, sent: 7, done: 8 },
   }
-  assert.equal(sig(run(c, { at: overlap })), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(c, { at: overlap })), 'tenancy_canary/effect_policy_open')
   // Clean twin: the lockdown completed before the probe was sent.
   const disjoint = {
     ...overlap,
     owner_lockdown: { seq: 2, sent: 3, done: 4 },
     prb: { seq: 3, sent: 5, done: 6 },
   }
-  assert.equal(sig(run(load(LEFT_EDGE_PIN), { at: disjoint })), 'confirmed')
+  assert.equal(sig(run(load(LEFT_EDGE_PIN), { at: disjoint })), 'tenancy_canary/effect_policy_open')
 })

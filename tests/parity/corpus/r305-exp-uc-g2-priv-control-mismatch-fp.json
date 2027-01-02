@@ -5,7 +5,7 @@
   "description": "EXP-UC-G2-BIND-PRIV-CONTROL R3-05 rejecting FP (intra_tenant_rbac_bfla): a member PATCH answered 403 carrying the host marker under a flat banner key; the owner reads expose the field nested in a multi-key resource (settings.banner), off the probe's submitted key path. The prior nested value binds the hit only when it is the non-empty string the lossless 2xx same-path privileged control submitted at the probe's key path, host-ordered strictly before the beforeRead. Here the control submitted a different value, so the nested prior is not attributable to a committed 2xx write and the 403 stays uncommitted. g2Pins: off-path flat-PATCH hits (any-outcome record and settings.banner alike) reject probe_not_ok even when the 2xx control submitted the prior; only the on-path nested-submit twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

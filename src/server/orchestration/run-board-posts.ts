@@ -4,8 +4,11 @@
  * and the engine's own in-run `SwarmBoard` are owned elsewhere.
  */
 import type { BoardAuthorRole, BoardMessageKind } from '../../domain.ts'
+import { RunNotFoundError } from '../core/ports/oob-drain.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { InlineVerificationVerdictPost } from '../core/ports/remediation-and-verify.ts'
-import type { NamedSecret } from '../redact.ts'
+import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
+import { redact, type NamedSecret } from '../redact.ts'
 import type { BoardMessageRow, Run, Store } from '../store.ts'
 
 interface HostBoardPost {
@@ -16,14 +19,8 @@ interface HostBoardPost {
   readonly mentions: readonly string[]
   readonly refFindingIds?: readonly string[]
   readonly refApprovalId?: string
-  readonly sourceOrigins?: readonly string[]
-}
-
-interface ApprovalPostTarget {
-  readonly approvalId: string
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
+  /** The origins a later scope revocation matches: known here, or those of the worker the post speaks for. */
+  readonly sourceOrigins: readonly string[] | { readonly workerId: string }
 }
 
 const COORDINATOR: readonly string[] = ['coordinator']
@@ -52,7 +49,14 @@ export class RunBoardPoster {
     secrets: readonly NamedSecret[] = [],
   ): BoardMessageRow | null {
     try {
-      return this.storage.postBoardMessage(run, input, secrets)
+      const { sourceOrigins: source, ...message } = input
+      const sourceOrigins = 'workerId' in source ? this.workerOrigins(source.workerId) : source
+      // With no origin known, the field is left out and the store binds the post to every approved origin.
+      return this.storage.postBoardMessage(
+        run,
+        { ...message, ...(sourceOrigins.length > 0 ? { sourceOrigins } : {}) },
+        secrets,
+      )
     } catch (err) {
       console.warn(
         `[run-board] ${input.kind} post refused: ${err instanceof Error ? err.name : 'error'}`,
@@ -63,10 +67,15 @@ export class RunBoardPoster {
 
   /** The verified worker's own origins (scope-revocation provenance of its verdict); none once the worker row is gone. */
   private workerOrigins(assignmentId: string): readonly string[] {
-    try {
-      return this.storage.worker(assignmentId).sourceOrigins
-    } catch {
-      return []
+    const worker = this.storage.findWorker(assignmentId)
+    if (worker.ok) return worker.value.sourceOrigins
+    switch (worker.error.kind) {
+      case 'assignment_not_found':
+        return []
+      case 'run_not_found': // never stored apart: without its run, nothing says whose origins these are
+        throw new RunNotFoundError()
+      default:
+        return assertNever(worker.error)
     }
   }
 
@@ -75,10 +84,8 @@ export class RunBoardPoster {
     const key = `${opts.replaySpecId}:${opts.status}:${opts.findingId ?? ''}:${opts.attempt ?? ''}`
     const posted = this.postedVerdicts.get(run.id) ?? new Set<string>()
     if (posted.has(key)) return null
-    this.postedVerdicts.set(run.id, posted.add(key))
     const confirmed = opts.status === 'confirmed' || opts.status === 'static_verified'
     const feedback = opts.feedback
-    const sourceOrigins = opts.assignmentId ? this.workerOrigins(opts.assignmentId) : []
     const title = opts.title.slice(0, 300) // kovo-cap: render:board-verdict-title-excerpt
     const jqError = feedback?.jqError?.slice(0, 160) // kovo-cap: render:board-verdict-jq-error-excerpt
     const body = confirmed
@@ -95,15 +102,19 @@ export class RunBoardPoster {
           .filter(Boolean)
           .join(' ')
           .slice(0, 900)
-    return this.post(run, {
+    const row = this.post(run, {
       authorHandle: 'verifier',
       authorRole: 'verifier',
       kind: 'verdict',
-      body,
+      // Titles and replay text may quote markup, which the board refuses. Redact first: credential shapes key on raw quotes.
+      body: encodeInertHtmlText(redact(body)),
       mentions: confirmed ? [] : COORDINATOR,
-      ...(sourceOrigins.length > 0 ? { sourceOrigins } : {}),
+      sourceOrigins: opts.assignmentId ? { workerId: opts.assignmentId } : [],
       ...(opts.findingId ? { refFindingIds: [opts.findingId] } : {}),
     })
+    // A refused verdict is not on the board, so the same verdict may be posted again.
+    if (row) this.postedVerdicts.set(run.id, posted.add(key))
+    return row
   }
 
   /** Deterministic @broker blocker for circuit-open / repeated 429 conditions. */
@@ -117,47 +128,6 @@ export class RunBoardPoster {
       mentions: ['all'],
       sourceOrigins: [origin],
     })
-  }
-
-  postApprovalCard(
-    run: Run,
-    input: ApprovalPostTarget & { readonly rationale: string },
-    secrets: readonly NamedSecret[],
-  ): BoardMessageRow | null {
-    const target = `${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`
-    return this.post(
-      run,
-      {
-        authorHandle: 'broker',
-        authorRole: 'system',
-        kind: 'approval',
-        body: `Approval required · Tier ${run.capabilityTier} ${target} — ${input.rationale.slice(0, 400)}`,
-        mentions: COORDINATOR,
-        refApprovalId: input.approvalId,
-        sourceOrigins: [input.origin],
-      },
-      secrets,
-    )
-  }
-
-  postApprovalResolution(
-    run: Run,
-    input: ApprovalPostTarget & { readonly decision: string },
-    secrets: readonly NamedSecret[],
-  ): void {
-    this.post(
-      run,
-      {
-        authorHandle: 'broker',
-        authorRole: 'system',
-        kind: 'status',
-        body: `Tier-3 ${input.decision} · ${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`,
-        mentions: COORDINATOR,
-        refApprovalId: input.approvalId,
-        sourceOrigins: [input.origin],
-      },
-      secrets,
-    )
   }
 
   /** Release the run's verdict dedupe set on run disposal. */

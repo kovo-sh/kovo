@@ -1,20 +1,18 @@
 /**
- * P27-KU1 (<5s, `$0`, Rung 1, unmocked): a canary-less scalar / enum command write the script binds AFTER sending it
- * (`kovo.bind({ probe: r })`: its hop carries no `probe` role at send time) settles on the kernel's KU-1 peer
+ * P27-KU1 (<5s, `$0`, Rung 1, unmocked): a canary-less scalar / enum command write settles on the kernel's KU-1 peer
  * command-transition credit. The real prove host (real `RequestBroker` persona injection, real `HostFactLog`, untouched
  * `createKernel()`) drives a real 127.0.0.1 app over a real SQLite lab file (`bindLabDbSnapshotPort` ->
  * `captureDbRowSnapshot`; a `node:sqlite` executor stands in for `docker exec <db> sqlite3`). The host opens the write
- * bracket at send time on the round's untagged authenticated write addressing ONE foreign planted row (the same live
- * bracket a `kovo.diff` probe gets: `s0` < anon + carol controls < `s1` < the write < `s2` < `s3` < carol's own run <
+ * bracket at send time, on the `kovo.probe` hop or on an untagged authenticated write addressing ONE foreign planted row
+ * (`s0` < anon + carol controls < `s1` < the write < `s2` < `s3` < carol's own run <
  * `s4` < `s5` < its byte re-send < `s6`), so no write is ever replayed onto a row it already moved. A sibling replay
- * AFTER the bound write could never credit soundly: the kernel's run veto refuses any served actor write before `s0`
+ * AFTER the probe could never credit soundly: the kernel's run veto refuses any served actor write before `s0`
  * (it may have granted the row), pinned below.
- *   - TP: the bound approve confirms; the `kovo.diff` form of the same probe still confirms (parity);
+ *   - TP: the probed approve confirms; the same write left unmarked opens the bracket but never confirms;
  *   - clean twins (0 FP, exact `db_row_diff_*` reason): an incrementing counter (`db_row_diff_counter_not_idempotent`),
  *     a refused probe (`db_row_diff_probe_not_served`), a silently served outsider (`db_row_diff_control_not_denied`);
- *   - fail closed: a bound probe the bracket did not wrap (an earlier untagged write opened it) is
- *     `db_bracket_probe_unbracketed`; a later claimed `kovo.diff` probe supersedes the
- *     unclaimed bracket, and the earlier served write still vetoes (`db_row_diff_actor_prior_write`).
+ *   - fail closed: a `kovo.probe` probe supersedes the unclaimed bracket an earlier untagged write opened, and the
+ *     earlier served write still vetoes (`db_row_diff_actor_prior_write`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -40,7 +38,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -107,6 +105,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -279,18 +278,14 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
           locate: (canaries, ownership, signal, cells) =>
             lab.locate(canaries, ownership, signal, cells),
           captureScope: signal => lab.captureScope(signal),
+          streamScope: signal => lab.streamScope(signal),
           digestScope: signal => lab.digestScope(signal),
           drainSessions: scope => lab.drainSessions(scope),
           locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
           scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
           locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-          discover: signal => lab.discover(signal),
           capturePlant: (at, targets, ownership, signal) =>
             lab.capturePlant(at, targets, ownership, signal),
-          captureCreatePre: (canary, ownership, signal) =>
-            lab.captureCreatePre(canary, ownership, signal),
-          captureCreatePost: (canary, ownership, signal) =>
-            lab.captureCreatePost(canary, ownership, signal),
         }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -358,14 +353,13 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
 
 const OWN = `/api/records/${ROWS.alice}`
 const APPROVE = (pk: string) =>
-  `kovo.http('alice', { method: 'POST', url: '/api/records/${pk}/approve' })`
-/** The bound form: alice's own read, then the approve sent bare and bound as the round's probe afterwards. */
-const BOUND = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
-  const r = await ${APPROVE(ROWS.victim)};
-  kovo.bind({ probe: r });`
-/** The `kovo.diff` form of the same probe (its hop is claimed `probe` at send time). */
-const DIFF = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
-  await kovo.diff({ probe: () => ${APPROVE(ROWS.victim)} });`
+  `kovo.user('alice').fetch('/api/records/${pk}/approve', { method: 'POST' })`
+/** alice's own read, then the approve as the round's probe (its hop is claimed `probe` at send time). */
+const PROBE = `await kovo.user('alice').fetch('${OWN}');
+  await kovo.probe(() => ${APPROVE(ROWS.victim)});`
+/** The same two requests with no probe marked: the host still brackets the write at send time. */
+const UNMARKED = `await kovo.user('alice').fetch('${OWN}');
+  await ${APPROVE(ROWS.victim)};`
 
 type Run = Awaited<ReturnType<typeof prove>>
 const dump = (r: Run): string => JSON.stringify([r.out, [...r.counters], r.approvals])
@@ -392,59 +386,49 @@ function assertVictimSentOnce(r: Run): void {
   assert.equal(victim.length, r.out.round, dump(r))
 }
 
-describe('P27-KU1: a kovo.bind({ probe }) canary-less command write is bracketed at send time', () => {
-  it('vulnerable: the bound approve confirms on the peer command transition', async t => {
-    const r = await prove(t, { twin: 'vulnerable', script: BOUND })
+describe('P27-KU1: a canary-less command write is bracketed at send time', () => {
+  it('vulnerable: the probed approve confirms on the peer command transition', async t => {
+    const r = await prove(t, { twin: 'vulnerable', script: PROBE })
     assertConfirmed(r)
-    assert.ok((r.counters.get('coding_prove.db_row_bracket.opened.unclaimed') ?? 0) >= 1, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_bracket.opened.unclaimed'), undefined)
     assertVictimSentOnce(r)
     // No host replay ever lands on another planted row of the owner: the bracket wrapped the script's own send.
     assert.equal(r.statuses.sibling, 100, dump(r))
   })
 
-  it('parity: the kovo.diff form of the same probe still confirms on the live bracket', async t => {
-    const r = await prove(t, { twin: 'vulnerable', script: DIFF })
-    assertConfirmed(r)
-    assert.equal(r.counters.get('coding_prove.db_row_bracket.opened.unclaimed'), undefined)
+  it('an unmarked approve opens the same bracket but is no probe: it never confirms', async t => {
+    const r = await prove(t, { twin: 'vulnerable', script: UNMARKED })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'missing_host_victim_canary', dump(r))
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.opened.unclaimed') ?? 0) >= 1, dump(r))
     assertVictimSentOnce(r)
+    assert.equal(r.statuses.sibling, 100, dump(r))
   })
 })
 
-describe('P27-KU1: clean twins never confirm a bound probe (0 FP)', () => {
+describe('P27-KU1: clean twins never confirm the probe (0 FP)', () => {
   it('clean twin: an incrementing counter is no idempotent state transition', async t => {
-    const r = await prove(t, { twin: 'counter', script: BOUND })
+    const r = await prove(t, { twin: 'counter', script: PROBE })
     assertRejected(r, 'causal_effect_unwitnessed', 'db_row_diff_counter_not_idempotent')
     assertVictimSentOnce(r)
   })
 
   it('clean twin: a refused probe (403, audited) is no served write', async t => {
-    const r = await prove(t, { twin: 'clean_403_audited', script: BOUND })
+    const r = await prove(t, { twin: 'clean_403_audited', script: PROBE })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_probe_not_served')
   })
 
   it('clean twin: a silently served outsider discharges no control', async t => {
-    const r = await prove(t, { twin: 'silent_200_noop', script: BOUND })
+    const r = await prove(t, { twin: 'silent_200_noop', script: PROBE })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_control_not_denied')
   })
 })
 
-describe('P27-KU1: a probe the bracket did not wrap fails closed; a kovo.diff probe supersedes', () => {
-  it('an earlier untagged write opened the bracket: the later bound probe is unbracketed', async t => {
-    const script = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
+describe('P27-KU1: a kovo.probe probe supersedes the bracket of an earlier untagged write', () => {
+  it('a claimed kovo.probe probe supersedes an unclaimed bracket; the earlier served write still vetoes', async t => {
+    const script = `await kovo.user('alice').fetch('${OWN}');
       await ${APPROVE(ROWS.sibling)};
-      const r = await ${APPROVE(ROWS.victim)};
-      kovo.bind({ probe: r });`
-    const r = await prove(t, { twin: 'vulnerable', script })
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'causal_write_unarmed', dump(r))
-    assert.match(r.out.hint ?? '', /db_bracket_probe_unbracketed/, dump(r))
-    assertVictimSentOnce(r)
-  })
-
-  it('a claimed kovo.diff probe supersedes an unclaimed bracket; the earlier served write still vetoes', async t => {
-    const script = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
-      await ${APPROVE(ROWS.sibling)};
-      await kovo.diff({ probe: () => ${APPROVE(ROWS.victim)} });`
+      await kovo.probe(() => ${APPROVE(ROWS.victim)});`
     const r = await prove(t, { twin: 'vulnerable', script })
     assert.ok(
       (r.counters.get('coding_prove.db_row_bracket.unclaimed_superseded') ?? 0) >= 1,

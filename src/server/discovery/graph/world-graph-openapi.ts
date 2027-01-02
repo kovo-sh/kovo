@@ -6,7 +6,10 @@ import type { ParamLocation } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
 import { bodyMayMissKeys, type DeclaredOperationBodyMedia, declaredOperationBodies } from './world-graph-openapi-body.ts'
-import { asRecord, RefResolver, type SpecDocumentSource, wireName } from './world-graph-openapi-refs.ts'
+import {
+  asRecord, type DeclaredParamRead, type Located, RefResolver, type Resolution, type SpecDocumentSource, wireName,
+} from './world-graph-openapi-refs.ts'
+export type { DeclaredParamRead } from './world-graph-openapi-refs.ts'
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
 export { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 
@@ -167,6 +170,16 @@ export function placeServerMounts(
   return { placed, rebound: moved !== undefined }
 }
 
+/**
+ * The path a `paths` key declares under its server: OpenAPI appends the key to the server URL. Only a key that already
+ * carries the whole prefix stands as it is. A partial overlap (`/x/items` + `/items/{id}`) is a real repeated segment, so
+ * this never folds one as `joinMountPath` does for candidates the live target still has to answer.
+ */
+function declaredRoutePath(basePrefix: string, rawPath: string): string {
+  const key = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+  return key === basePrefix || key.startsWith(`${basePrefix}/`) ? key : `${basePrefix}${key}`
+}
+
 declare const placedDeclaredRouteBrand: unique symbol
 
 /** One declared operation on one origin it is deployed on; minted only by {@link placeDeclaredRoute}. */
@@ -183,7 +196,7 @@ export function placeDeclaredRoute(
 ): { readonly routes: readonly PlacedDeclaredRoute[]; readonly rebound: boolean } {
   const { placed, rebound } = placeServerMounts(op.mounts, targets, inScope)
   const routes = new Map(placed.map(({ origin, basePrefix }) => {
-    const routePath = joinOpenApiBasePrefix(basePrefix, op.rawPath)
+    const routePath = declaredRoutePath(basePrefix, op.rawPath)
     return [`${origin} ${routePath}`, { origin, routePath } as PlacedDeclaredRoute]
   }))
   return { routes: [...routes.values()], rebound }
@@ -206,13 +219,6 @@ function redactedServerPrefix(url: string): string | null {
   const suffix = url.slice(close + 1)
   if (!suffix.startsWith('/') || suffix.startsWith('//') || !URL.canParse(suffix, ORIGINLESS_SERVER_BASE)) return null
   return trimBasePrefix(new URL(suffix, ORIGINLESS_SERVER_BASE).pathname)
-}
-
-/** Mount a declared `paths` key under `basePrefix` (single slash; keys already carrying the prefix are kept). */
-export function joinOpenApiBasePrefix(basePrefix: string, rawPath: string): string {
-  const leading = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
-  if (!basePrefix || leading === basePrefix || leading.startsWith(`${basePrefix}/`)) return leading
-  return `${basePrefix}${leading}`
 }
 
 /**
@@ -288,6 +294,8 @@ export interface DeclaredSpecDocumentOperation {
   readonly params: readonly DeclaredSpecParam[]
   /** Declared request bodies: one entry per media type and shape (`[]` when the operation declares none). */
   readonly bodies: readonly DeclaredOperationBodyMedia[]
+  /** Whether `params` and `bodies` name every input it declares. */
+  readonly paramRead: DeclaredParamRead
   /** Declared security (the operation's own `security` when it has one, else the document's). */
   readonly security: DeclaredSecurity
 }
@@ -323,6 +331,69 @@ export interface DeclaredSpecDocumentRead extends DeclaredSpecReadGaps {
   readonly operations: readonly DeclaredSpecDocumentOperation[]
 }
 
+/** What an operation's own parameter replaces on its path item: the same `in` + `name`, or the one Swagger 2 body. */
+function parameterIdentity(entry: Resolution): string | null {
+  if (entry.kind === 'not_an_object') return null
+  const { node } = entry
+  if (node.in === 'body') return 'body'
+  return typeof node.in === 'string' && typeof node.name === 'string' ? `${node.in}:${node.name}` : null
+}
+
+/**
+ * The ONE parameter list of an operation: its path item's, minus those the operation declares itself, then its own. Each
+ * is resolved and keeps the document that declares it, so a schema `$ref` inside it reads against the right file. An entry
+ * that is no parameter object stays in the list: the operation declares something there nobody read.
+ */
+function effectiveParameters(refs: RefResolver, pathItem: Located, operation: Located): readonly Resolution[] {
+  const declaredBy = ({ doc, node }: Located): Resolution[] => {
+    const entries: readonly unknown[] = Array.isArray(node.parameters) ? node.parameters : [node.parameters ?? []].flat()
+    return entries.map(entry => refs.resolve(doc, entry))
+  }
+  const own = declaredBy(operation)
+  const replaced = new Set(own.map(parameterIdentity))
+  const inherited = declaredBy(pathItem).filter(p => {
+    const identity = parameterIdentity(p)
+    return identity === null || !replaced.has(identity)
+  })
+  return [...inherited, ...own]
+}
+
+/** The slot of one non-body parameter; `null` when it has no usable name or location. */
+function specParamOf({ node }: Located): DeclaredSpecParam | null {
+  const name = typeof node.name === 'string' ? wireName(node.name) : ''
+  const location = typeof node.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, node.in)
+    ? DECLARED_PARAM_LOCATIONS[node.in] : undefined
+  return name && location ? { name, location } : null
+}
+
+/**
+ * Every input the operation at `at` declares, its path item `item` included. The names and `paramRead` come from this one
+ * read: each step that meets something it cannot name says `partial` itself, so nothing judges a finished list afterwards.
+ */
+function readOperationInputs(
+  refs: RefResolver,
+  root: Record<string, unknown>,
+  item: Exclude<Resolution, { kind: 'not_an_object' }>,
+  at: Exclude<Resolution, { kind: 'not_an_object' }>,
+): Pick<DeclaredSpecDocumentOperation, 'params' | 'bodies' | 'paramRead'> {
+  const params: DeclaredSpecParam[] = []
+  const bodyParameters: Located[] = []
+  let isWhole = item.kind === 'resolved' && at.kind === 'resolved'
+  for (const entry of effectiveParameters(refs, item, at)) {
+    if (entry.kind !== 'resolved') isWhole = false
+    if (entry.kind === 'not_an_object') continue
+    if (entry.node.in === 'body') {
+      bodyParameters.push(entry)
+      continue
+    }
+    const param = specParamOf(entry)
+    if (param) params.push(param)
+    else isWhole = false
+  }
+  const { bodies, read } = declaredOperationBodies(refs, root, at, bodyParameters)
+  return { params, bodies, paramRead: isWhole ? read : 'partial' }
+}
+
 /** Read one OpenAPI / Swagger document, following the local and relative-file `$ref`s `source` can resolve. */
 export function readDeclaredSpecDocument(
   root: Record<string, unknown>,
@@ -335,11 +406,11 @@ export function readDeclaredSpecDocument(
   let incompleteBodies = 0
   // `paths` itself may be split out (`paths: { $ref: ./paths.yaml }`).
   const paths = refs.resolve({ root, source }, root.paths)
-  for (const [rawPath, rawItem] of Object.entries(paths?.node ?? {})) {
-    if (!paths || !isDeclaredRoutePathKey(rawPath)) continue
+  for (const [rawPath, rawItem] of Object.entries(paths.kind === 'not_an_object' ? {} : paths.node)) {
+    if (paths.kind === 'not_an_object' || !isDeclaredRoutePathKey(rawPath)) continue
     // A Path Item may be a `$ref` (OpenAPI 3.1 `components/pathItems`, or its own file): read what it points at.
     const item = refs.resolve(paths.doc, rawItem)
-    if (!item) continue
+    if (item.kind === 'not_an_object') continue
     const { doc, node: pathItem } = item
     const path = serverMountsOf(pathItem, document.mounts)
     for (const gap of path.gaps) serverMountGaps.add(gap)
@@ -348,26 +419,15 @@ export function readDeclaredSpecDocument(
       if (!isHttpOperationMethodKey(rawMethod.toLowerCase())) continue
       // Splitting tools also reference single operations (`get: { $ref: ./get-user.yaml }`).
       const at = refs.resolve(doc, rawOp)
-      if (!at) continue
+      if (at.kind === 'not_an_object') continue
       const op = at.node
       const { mounts, gaps } = serverMountsOf(op, path.mounts)
       for (const gap of gaps) serverMountGaps.add(gap)
-      const routePath = joinOpenApiBasePrefix(mounts[0]?.basePrefix ?? '', rawPath)
-      const params: DeclaredSpecParam[] = []
-      for (const scope of [item, at]) {
-        const list = scope.node.parameters
-        for (const entry of Array.isArray(list) ? list : []) {
-          const rec = refs.resolve(scope.doc, entry)?.node
-          const name = typeof rec?.name === 'string' ? wireName(rec.name) : ''
-          const location = typeof rec?.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, rec.in)
-            ? DECLARED_PARAM_LOCATIONS[rec.in] : undefined
-          if (name && location) params.push({ name, location })
-        }
-      }
+      const routePath = declaredRoutePath(mounts[0]?.basePrefix ?? '', rawPath)
       const security = declaredSecurityOf(op.security !== undefined ? op.security : root.security)
-      const bodies = declaredOperationBodies(refs, root, at.doc, op)
-      if (bodies.some(body => bodyMayMissKeys(body.shape))) incompleteBodies += 1
-      out.push({ rawPath, routePath, mounts, method, params, bodies, security })
+      const inputs = readOperationInputs(refs, root, item, at)
+      if (inputs.bodies.some(body => bodyMayMissKeys(body.shape))) incompleteBodies += 1
+      out.push({ rawPath, routePath, mounts, method, ...inputs, security })
     }
   }
   return { operations: out, unresolvedPathRefs: refs.unresolved.size, incompleteBodies, serverMountGaps: [...serverMountGaps] }

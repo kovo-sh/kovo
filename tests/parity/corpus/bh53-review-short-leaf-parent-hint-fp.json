@@ -6,8 +6,7 @@
   "description": "BH53 review: owner_invite_or_remove intra-tenant RBAC proof where the member probe removes member 7 under org 1234 (DELETE /api/orgs/1234/members/7). The single-character leaf id is skipped by extractTargetHint, which falls back to the templated parent org id 1234. The owner before/after readbacks target sibling member 8 (200 then 404); they name the parent org, not the probe's target, so they never prove the probe's delete (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

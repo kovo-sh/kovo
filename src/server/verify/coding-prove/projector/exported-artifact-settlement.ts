@@ -4,13 +4,22 @@
  * -> `kernel.evaluateCausalProof`, the only verdict source, relayed verbatim.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import { alsoFailedGatesOf } from '../../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import {
+  canaryEchoesOf,
   exportedArtifactCitedArms,
-  exportedArtifactUnarmedLabel,
+  exportedArtifactUnarmedBranch,
+  grantWindowIntrudersOf,
   type ExportedArtifactArming,
   type ExportedArtifactMode,
 } from '../prove-causal-exported-artifact-producer.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
+import {
+  EXPORT_UNREADABLE,
+  ownExportSteering,
+  unreadableExportSteering,
+} from '../exported-artifact-own-export.ts'
+import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
@@ -39,13 +48,43 @@ export function settlePreparedExportedArtifact(
   const { mode, arming } = prepared
   const probePath = normalizePathTemplate(prepared.probePath)
   if (arming.kind === 'unarmed') {
-    const label = exportedArtifactUnarmedLabel(arming.reason)
+    const branch = exportedArtifactUnarmedBranch(arming.reason)
+    const stage = `causal_exported_artifact_unarmed.${branch}`
+    if (arming.reason.kind === 'outsider_export_denial_missing') {
+      const { outsider, unrefused } = arming.reason
+      return rejectedSettlement(
+        probePath,
+        'missing_witness_role',
+        `The probe repeats the exportTrigger request, so it cannot also be the outsider's refused export, and ` +
+          `${outsider}'s other send of it (${unrefused.exchangeId}) answered ${unrefused.status}. Bind as exportTrigger ` +
+          `the owner request that creates the file (another method or path than the download), one ${outsider} is ` +
+          `refused with 403 or 404: await kovo.control('outsiderExportDenied', () => ` +
+          `kovo.user('${outsider}').fetch(exportUrl, init)).`,
+        stage,
+      )
+    }
+    if (arming.reason.kind === 'anon_denial_missing') {
+      const { arm, unrefused } = arming.reason
+      return rejectedSettlement(
+        probePath,
+        'missing_witness_role',
+        `The anonymous probe repeats the ${arm} request, so it cannot also be that request's anonymous refusal, and ` +
+          `the other anonymous send of it (${unrefused.exchangeId}) answered ${unrefused.status}. Bind as ${arm} an ` +
+          `owner request on the protected route (another method or path than the download) that answers 401 or 403 ` +
+          `without a login, and record that refusal after the probe: await kovo.control('anonControl', () => ` +
+          `kovo.users.anon.fetch(protectedUrl, init)).` +
+          (arm === 'plant'
+            ? " The host sends the plant's anonymous replay itself: no request after the plant may send the canary."
+            : ''),
+        stage,
+      )
+    }
     const detail = arming.reason.kind === 'control_send_failed' ? ` (${arming.reason.error})` : ''
     return rejectedSettlement(
       probePath,
       'causal_exported_artifact_unarmed',
-      `Host custody could not arm the exported-artifact read: ${label}${detail}.`,
-      `causal_exported_artifact_unarmed.${label}`,
+      `Host custody could not arm the exported-artifact read: ${branch}${detail}.`,
+      stage,
     )
   }
   const { request } = arming
@@ -63,7 +102,22 @@ export function settlePreparedExportedArtifact(
       ? 'coding_prove.exported_artifact_read.causal_confirmed'
       : `coding_prove.exported_artifact_read.causal_rejected.${result.rejectCode}`,
   )
-  if (!result.ok) return causalMissRejection(probePath, result)
+  if (!result.ok) {
+    const unreadable = unreadableExportSteering(arming.unreadableExport, result)
+    const rejection =
+      unreadable === null
+        ? causalMissRejection(probePath, result)
+        : causalMissRejection(probePath, result, EXPORT_UNREADABLE)
+    const also = alsoFailedGatesOf(result.unsat)
+    // The first line stays the kernel's own miss; the other checks it failed follow on their own line.
+    const gates = also.length === 0 ? '' : `\nThis round also failed: ${also.join(', ')}.`
+    const steering = unreadable ?? ownExportSteering(request, result)
+    const hint = `${rejection.hint}${steering === null ? '' : ` ${steering}`}${gates}`
+    return withRejectFacts(
+      { ...rejection, hint },
+      grantWindowIntrudersOf(request, result) ?? canaryEchoesOf(request, result),
+    )
+  }
   return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,

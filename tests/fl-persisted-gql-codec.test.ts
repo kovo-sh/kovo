@@ -170,12 +170,11 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
   })
   const script = `
     const gql = (who, operationName, variables) =>
-      kovo.http(who, { method: 'POST', url: '/graphql', json: { operationName, variables } });
+      kovo.user(who).fetch('/graphql', { method: 'POST', json: { operationName, variables } });
     const canary = kovo.mint('victimCanary');
-    const created = await gql('bob', 'CreateRecord', { body: canary });
-    kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => gql('bob', 'CreateRecord', { body: canary }));
     const id = (await created.json()).data.createRecord.id;
-    await kovo.diff({ probe: () => gql('alice', 'GetRecord', { id }) });
+    await kovo.probe(() => gql('alice', 'GetRecord', { id }));
   `
   return host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
 }
@@ -189,14 +188,15 @@ const gqlPost = (body: unknown): ProtocolRequestInput => ({
 })
 
 describe('FL-PERSISTED-GQL-CODEC: persisted named-operation GraphQL envelopes', () => {
-  it('vulnerable twin: the persisted create id binds and the cross-tenant read confirms', async t => {
+  it('vulnerable twin: the persisted create id binds and the cross-tenant read stays open', async t => {
     const out = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint ?? ''}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${out.hint ?? ''}`)
   })
 
   it('clean twin: a 200 {"data":null,"errors":[...]} refusal is strict 0 FP', async t => {
     const out = await prove(t, 'clean')
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
     const refusal = decodeProtocolResponse(
       gqlPost({ operationName: 'GetRecord', variables: { id: 'r1' } }),
       { status: 200, json: { data: null, errors: [{ message: 'Forbidden' }] } },

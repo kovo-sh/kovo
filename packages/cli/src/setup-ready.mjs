@@ -104,6 +104,10 @@ export function readyReader(surface, state) {
   return agentDriven(state) ? 'person_with_agent' : 'person'
 }
 
+/** The user agrees to what a scan costs only once they have read it. */
+const SCAN_ASKS = 'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums. Show the user that ' +
+  'question, also when they have named a budget before.'
+
 /** What a person setting up without an agent does next, in their terminal. */
 export const PERSON_NEXT =
   'Next, from the app\'s folder, add the test accounts (`kovo persona add --help`) and run the first scan (`kovo scan`).'
@@ -131,11 +135,11 @@ export function readyReport(ctx, ready, reader, user) {
       return {
         message: remote
           ? 'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
-            `(start with \`${FIRST_SCAN}\`). This is a remote (SSH) session, so no browser opened: the dashboard stays ` +
+            `(start with \`${FIRST_SCAN}\`). ${SCAN_ASKS} This is a remote (SSH) session, so no browser opened: the dashboard stays ` +
             'on this server. Only if the user asks for the dashboard, give them the port-forward command in ' +
             `data.forwardCommand to run on their own computer, then a fresh \`${LOGIN}\` link.`
           : 'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
-            `(start with \`${FIRST_SCAN}\`). No browser opened: the dashboard (${ready.dashboardUrl}) is optional. ` +
+            `(start with \`${FIRST_SCAN}\`). ${SCAN_ASKS} No browser opened. The dashboard is optional. ` +
             `Only if the user asks for it, run \`${LOGIN}\` and give them its one-time sign-in link.`,
         data,
         fixes: firstScan,

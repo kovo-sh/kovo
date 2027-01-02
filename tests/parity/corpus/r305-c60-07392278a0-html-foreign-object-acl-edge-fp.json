@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/lattice-role-order.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/response-body-names.ts"
     ],
     "classes": [

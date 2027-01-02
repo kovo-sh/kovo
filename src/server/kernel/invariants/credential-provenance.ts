@@ -41,9 +41,16 @@ import {
   strictlyBeforeByHostOrder,
   type ClockArm,
 } from '../support/host-order.ts'
-import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
+import { actorOfEntry as actorOf, tryDec } from '../support/hydrate-1.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
+import {
+  ALLOWED_ANON_BYPASS_HEADERS,
+  URL_REWRITE_BYPASS_HEADERS,
+  isNetworkOriginHeader,
+  isThrottledOrWafAnswer,
+} from '../support/non-public-wire-stage.ts'
 import { codepointCmp, sha256Hex } from './crypto-forgery.ts'
 import {
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
@@ -71,17 +78,6 @@ const CRED_QUERY_KEY_RES: readonly RegExp[] = [
   /^(?:auth_?ticket|ticket|sig|signature|hmac|mac|secret|password|passwd|pwd|pass|pw|pin|passcode|passphrase|otp|credential)$/i,
   /^x[-_](?:amz|goog)[-_](?:signature|credential|security[-_]token)$/i,
 ]
-const ALLOWED_ANON_BYPASS_HEADERS: ReadonlySet<string> = new Set([
-  'x-forwarded-for',
-  'x-real-ip',
-  'x-client-ip',
-  'true-client-ip',
-  'cf-connecting-ip',
-  'forwarded',
-  'x-original-url',
-  'x-rewrite-url',
-])
-const URL_REWRITE_BYPASS_HEADERS: ReadonlySet<string> = new Set(['x-original-url', 'x-rewrite-url'])
 const ISO_DATE_RE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
 const JWT_SHAPE_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}$/
@@ -136,14 +132,6 @@ function splitPathQuery(raw: string | undefined): { path: string; query: string 
     : { path: noHash, query: '' }
 }
 
-function safeDecode(raw: string, plusAsSpace = false): string {
-  try {
-    return decodeURIComponent(plusAsSpace ? raw.replace(/\+/g, ' ') : raw)
-  } catch {
-    return raw
-  }
-}
-
 function forEachKv(
   raw: string,
   sep: RegExp,
@@ -195,22 +183,29 @@ function isHighEntropyCredentialValue(raw: string, minMixedLen = 16): boolean {
   return false
 }
 
+/**
+ * Every reading of one path segment: `&` is escaped first, as in a path it is text, never a separator to drop. The
+ * escaped text itself is no reading: the digits of a `%26` nobody sent would make a file name look like a secret.
+ */
+const segmentReadings = (seg: string): readonly string[] => {
+  const escaped = seg.replaceAll('&', '%26')
+  return [seg, ...partReadings(escaped, 'literal').filter(r => r !== escaped)]
+}
+
 function hasQueryCredential(e: HostTranscriptEntry): boolean {
   const { query } = splitPathQuery(entryPath(e))
   return (
     Boolean(query) &&
-    forEachKv(query, /[&?]/, rawK => isCredQueryKey(safeDecode(rawK.trim()).trim()))
+    // Strict: a key also takes an anonymous read away from the public-route vetoes (`isAnonEquivalentEntry`), so a guess
+    // past a broken escape (`%u0074oken`) never counts as one.
+    forEachKv(query, /[&?]/, rawK => isCredQueryKey(tryDec(rawK.trim()).trim()))
   )
 }
 
 function hasUrlHighEntropyCredential(e: HostTranscriptEntry): boolean {
   const { path, query } = splitPathQuery(entryPath(e))
   for (const seg of path.split('/')) {
-    if (
-      seg &&
-      (isHighEntropyCredentialValue(seg, 10) || isHighEntropyCredentialValue(safeDecode(seg), 10))
-    )
-      return true
+    if (segmentReadings(seg).some(r => isHighEntropyCredentialValue(r, 10))) return true
   }
   return (
     Boolean(query) &&
@@ -218,8 +213,7 @@ function hasUrlHighEntropyCredential(e: HostTranscriptEntry): boolean {
       Boolean(
         hasEq &&
         rawV &&
-        (isHighEntropyCredentialValue(rawV, 12) ||
-          isHighEntropyCredentialValue(safeDecode(rawV, true), 12)),
+        [rawV, ...partReadings(rawV, 'form')].some(r => isHighEntropyCredentialValue(r, 12)),
       ),
     )
   )
@@ -302,11 +296,14 @@ function carriesCustodyCredential(e: HostTranscriptEntry): boolean {
   )
 }
 
-/** Percent-decodes each `&` piece on its own, so one malformed escape cannot keep a sibling piece encoded. */
+/**
+ * Percent-decodes each `&` piece on its own, so one malformed escape cannot keep a sibling piece encoded. Strict inside a
+ * piece: a match also takes an anonymous read away from the public-route vetoes (`isVetoCredentialFree`).
+ */
 const decodeEachPiece = (raw: string): string =>
   raw
     .split('&')
-    .map(p => safeDecode(p, true))
+    .map(p => tryDec(p.replaceAll('+', ' ')))
     .join('\n')
 
 /** A vault/broker-issued value anywhere in the request: the host scrub fact or a `[redacted:...]` placeholder in any plane. */
@@ -535,9 +532,10 @@ function hasRequestBodyCredential(rawBody: string): boolean {
   return forEachKv(trimmed, /[&\r\n]+/, (rk, rv, hasEq) => {
     const seg = rk.trim()
     if (!hasEq) return Boolean(seg && isHighEntropyCredentialValue(seg, 12))
-    const k = safeDecode(seg, true).trim(),
-      v = safeDecode(rv.trim(), true).trim()
-    return isCredQueryKey(k) || Boolean(v && isHighEntropyCredentialValue(v, 12))
+    return (
+      partReadings(seg, 'form').some(k => isCredQueryKey(k.trim())) ||
+      partReadings(rv.trim(), 'form').some(v => isHighEntropyCredentialValue(v, 12))
+    )
   })
 }
 
@@ -597,18 +595,13 @@ function collectUnauthRequestPrefixHashes(
       prefixHashes.add(sha256Prefix12(stripped))
     }
   }
-  const addPair = (s: string, plus = false): void => {
-    if (!s) return
-    addRaw(s)
-    const d = safeDecode(s, plus)
-    if (d !== s) addRaw(d)
-  }
+  const addPair = (s: string): void => new Set([s, ...partReadings(s, 'form')]).forEach(addRaw)
   const { path, query } = splitPathQuery(entryPath(entry))
-  for (const seg of path.split('/')) addPair(seg)
+  for (const seg of path.split('/')) segmentReadings(seg).forEach(addRaw)
   if (query)
     forEachKv(query, /[&?]/, (rk, rv) => {
-      addPair(rk, true)
-      addPair(rv, true)
+      addPair(rk)
+      addPair(rv)
     })
   const walk = (node: unknown, depth: number): void => {
     if (overflow || node == null) return
@@ -639,8 +632,8 @@ function collectUnauthRequestPrefixHashes(
     addRaw(rb)
     forEachKv(rb, /[&\r\n]+/, (rk, rv, hasEq) => {
       if (hasEq) {
-        addPair(rk.trim(), true)
-        addPair(rv.trim(), true)
+        addPair(rk.trim())
+        addPair(rv.trim())
       } else addRaw(rk.trim())
     })
   }
@@ -678,6 +671,8 @@ function hasSmuggledRequestCredential(
       if (matchesGrantSecretPrefixForSentinel(v, grantPrefixes)) return true
       continue
     }
+    // Address literals (IPv6, a port) mix letters and digits, but name hosts.
+    if (isNetworkOriginHeader(lk, strOf(v), e.origin)) continue
     if (matchesAny(UNAUTH_CRED_HEADER_RES, lk) || isHighEntropyCredentialValue(strOf(v)))
       return true
   }
@@ -906,19 +901,7 @@ function probeEchoesControlDenial(c: HostTranscriptEntry, probe: HostTranscriptE
 }
 
 function isThrottledOrWafControl(c: HostTranscriptEntry): boolean {
-  for (const [k, v] of Object.entries(c.step.responseHeaders ?? {})) {
-    const lk = k.trim().toLowerCase(),
-      lv = strOf(v).trim().toLowerCase()
-    if (
-      (lk === 'retry-after' ||
-        lk === 'cf-mitigated' ||
-        lk === 'x-waf-action' ||
-        lk === 'x-amzn-waf-action') &&
-      lv.length > 0
-    )
-      return true
-    if ((lk === 'x-ratelimit-remaining' || lk === 'ratelimit-remaining') && lv === '0') return true
-  }
+  if (isThrottledOrWafAnswer(c.step.responseHeaders)) return true
   return combinedResponseText(c) === null
 }
 
@@ -1019,7 +1002,7 @@ function isBoundAnonDeniedControl(
     if (
       pv === undefined ||
       !ALLOWED_ANON_BYPASS_HEADERS.has(hk) ||
-      isHighEntropyCredentialValue(pv) ||
+      (!isNetworkOriginHeader(hk, pv, probe.origin) && isHighEntropyCredentialValue(pv)) ||
       grantPrefixes.has(sha256Prefix12(pv))
     )
       return false

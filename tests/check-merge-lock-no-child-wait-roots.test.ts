@@ -25,7 +25,7 @@ function fixture(t: TestContext, files: Record<string, string>): string {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const all = {
     'scripts/lib/kovo-dispatch-merge-lock.mjs': LOCK,
-    'scripts/lib/merge-train-queue.mjs': QUEUE,
+    'scripts/lib/merge-train-queue-store.mts': QUEUE,
     ...files,
   }
   for (const [rel, body] of Object.entries(all)) {
@@ -75,7 +75,7 @@ const injected = (underLock: string): Record<string, string> => ({
     '',
   ].join('\n'),
   'scripts/daemon.mjs': [
-    "import { acquireQueueLock } from './lib/merge-train-queue.mjs'",
+    "import { acquireQueueLock } from './lib/merge-train-queue-store.mts'",
     "import { defaultDeps, runFastLane } from './lib/stall.mts'",
     'export function main(child) {',
     '  return runFastLane(defaultDeps({ acquireQueueLock }), child)',
@@ -112,7 +112,7 @@ const mjsWait = (locked: boolean, wait: string): Record<string, string> => ({
   'scripts/lib/wait.mjs': wait,
   'scripts/sweep.mjs': [
     "import { spawn } from 'node:child_process'",
-    "import { acquireQueueLock } from './lib/merge-train-queue.mjs'",
+    "import { acquireQueueLock } from './lib/merge-train-queue-store.mts'",
     "import { waitStarted } from './lib/wait.mjs'",
     'export async function sweep() {',
     "  const child = spawn('true', [], { detached: true })",
@@ -152,7 +152,7 @@ test('clean twin: the same .mjs child wait awaited outside every locked section 
       'scripts/lib/wait.mjs': UNTYPED_WAIT,
       'scripts/sweep.mjs': [
         "import { spawn } from 'node:child_process'",
-        "import { acquireQueueLock } from './lib/merge-train-queue.mjs'",
+        "import { acquireQueueLock } from './lib/merge-train-queue-store.mts'",
         "import { waitStarted } from './lib/wait.mjs'",
         "export function ledger() {\n  const lock = acquireQueueLock('q.lock', 0)\n  lock.release()\n}",
         "export async function sweep() {\n  await waitStarted(spawn('true', []))\n  ledger()\n}",
@@ -179,7 +179,7 @@ test('zero locked sections fails closed with MERGE_LOCK_NO_ROOTS', t => {
 const adtAcquire = (underLock: string): Record<string, string> => ({
   'scripts/lib/child-wait.mts': TS_WAIT,
   'scripts/lib/consumer-flock.mts': [
-    "import { acquireQueueLock } from './merge-train-queue.mjs'",
+    "import { acquireQueueLock } from './merge-train-queue-store.mts'",
     'export function acquireConsumer(path: string) {',
     '  const lock = acquireQueueLock(path, 0)',
     "  if (!lock) return { kind: 'busy' as const }",

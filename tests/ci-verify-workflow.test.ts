@@ -22,6 +22,7 @@ const VERIFY_YML = join(REPO_ROOT, '.github/workflows/verify.yml')
 const RUN_FAST_TESTS_SH = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
 
 type Step = { id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, unknown> }
+const INSTALL_CHROMIUM = './.github/actions/install-chromium'
 type Job = {
   needs?: string[] | string
   if?: string
@@ -30,16 +31,21 @@ type Job = {
   steps?: Step[]
 }
 
-function loadWorkflow(): { raw: string; jobs: Record<string, Job> } {
-  const raw = readFileSync(VERIFY_YML, 'utf8')
+function loadYaml(path: string): { raw: string; doc: unknown } {
+  const raw = readFileSync(path, 'utf8')
   const py = spawnSync('python3', ['-c', 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))'], {
     input: raw,
     encoding: 'utf8',
   })
-  assert.equal(py.status, 0, `verify.yml is not valid YAML: ${py.stderr}`)
-  const doc = JSON.parse(py.stdout) as { jobs?: Record<string, Job> }
-  assert.ok(doc.jobs, 'verify.yml must define jobs')
-  return { raw, jobs: doc.jobs }
+  assert.equal(py.status, 0, `${path} is not valid YAML: ${py.stderr}`)
+  return { raw, doc: JSON.parse(py.stdout) }
+}
+
+function loadWorkflow(): { raw: string; jobs: Record<string, Job> } {
+  const { raw, doc } = loadYaml(VERIFY_YML)
+  const { jobs } = doc as { jobs?: Record<string, Job> }
+  assert.ok(jobs, 'verify.yml must define jobs')
+  return { raw, jobs }
 }
 
 const steps = (job: Job | undefined): Step[] => job?.steps ?? []
@@ -54,9 +60,10 @@ function shardMatrix(job: Job | undefined, name: string, expected: number[]): nu
   return shards
 }
 
-test('fast-tests is 7-way and e2e-ui 4-way sharded with a matching --shard denominator', () => {
+test('fast-tests is 14-way and e2e-ui 4-way sharded with a matching --shard denominator', () => {
   const { jobs } = loadWorkflow()
-  const fastN = shardMatrix(jobs['fast-tests'], 'fast-tests', [1, 2, 3, 4, 5, 6, 7]).length
+  const parts = Array.from({ length: 14 }, (_, i) => i + 1)
+  const fastN = shardMatrix(jobs['fast-tests'], 'fast-tests', parts).length
   assert.ok(
     runText(jobs['fast-tests']).includes(
       `bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard \${{ matrix.shard }}/${fastN}`,
@@ -74,7 +81,7 @@ test('fast-tests is 7-way and e2e-ui 4-way sharded with a matching --shard denom
   // Every shard needs the SSR bundle + Chromium before the UI tier.
   const ui = steps(jobs['e2e-ui'])
   const build = ui.findIndex(s => s.run === 'npm run build')
-  const install = ui.findIndex(s => s.run?.includes('npx playwright install chromium'))
+  const install = ui.findIndex(s => s.uses === INSTALL_CHROMIUM)
   const uiTier = ui.indexOf(uiRuns[0]!)
   assert.ok(build >= 0 && install >= 0 && build < uiTier && install < uiTier, 'e2e-ui must build + install Chromium before the UI tier')
   const shardGated = ui.filter(s => s.if !== undefined && /matrix\.shard/.test(s.if)).map(s => s.name)
@@ -131,7 +138,7 @@ test('test:boundaries runs in its own parallel job; docker-smoke is Docker-only 
   const boundaries = steps(jobs.boundaries)
   const workerBuild = boundaries.findIndex(s => s.uses?.startsWith('docker/build-push-action@') && s.with?.context === './worker')
   const run = boundaries.findIndex(s => s.run === 'npm run test:boundaries')
-  const chromium = boundaries.findIndex(s => s.run?.includes('npx playwright install-deps chromium'))
+  const chromium = boundaries.findIndex(s => s.uses === INSTALL_CHROMIUM)
   assert.ok(workerBuild >= 0 && chromium >= 0 && workerBuild < run && chromium < run, 'boundaries needs kovo-worker:local + Chromium first')
   const bw = boundaries[workerBuild]!.with!
   assert.match(String(bw.tags), /kovo-worker:local/)
@@ -140,7 +147,7 @@ test('test:boundaries runs in its own parallel job; docker-smoke is Docker-only 
   assert.equal(boundaries[run]!.env?.KOVO_ALLOW_LOCAL_MODEL, '1')
 
   const docker = stepText(jobs['docker-smoke'])
-  assert.doesNotMatch(docker, /playwright/i, 'docker-smoke must not install Playwright/Chromium')
+  assert.doesNotMatch(docker, /playwright|install-chromium/i, 'docker-smoke must not install Playwright/Chromium')
   assert.match(docker, /bash scripts\/docker-smoke\.sh/)
   assert.match(docker, /bash scripts\/docker-prod-smoke\.sh/)
   for (const s of steps(jobs['docker-smoke']).filter(x => x.uses?.startsWith('docker/build-push-action@'))) {
@@ -168,6 +175,7 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
     assert.ok(save, `${name} must save the Node compile cache`)
     assert.equal(save.with?.key, `\${{ steps.${restore.id}.outputs.cache-primary-key }}`)
     assert.match(String(save.if), /github\.event_name == 'push'/, `${name} must only save caches from main pushes`)
+    assert.match(String(save.if), /github\.ref == 'refs\/heads\/main'/, `${name} must not save caches from release/v* pushes`)
   }
   for (const name of ['fast-tests', 'e2e-ui']) {
     assert.equal(jobs[name]?.env?.KOVO_FAST_TEST_COMPILE_CACHE, '/tmp/node-compile-cache', `${name} must hand the cache to run-fast-tests.sh`)
@@ -183,6 +191,7 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
   assert.equal(tsc.env?.NODE_OPTIONS, '--max-old-space-size=6144')
   const tsSave = st.find(s => s.uses?.startsWith('actions/cache/save@v4') && s.with?.path === '.kovo/tsc.tsbuildinfo')
   assert.match(String(tsSave?.if), /github\.event_name == 'push'/)
+  assert.match(String(tsSave?.if), /github\.ref == 'refs\/heads\/main'/)
   assert.doesNotMatch(String(tsSave?.if), /always\(\)|failure\(\)|!cancelled\(\)/, 'buildinfo is saved only after a clean typecheck')
   // The budget is enforced unconditionally on the same diagnostics, but only AFTER the buildinfo save: a budget
   // failure that also skipped the save latched main red (every later push re-checked from one stale cache).
@@ -217,6 +226,38 @@ test('fast-tests installs ripgrep before the suites, mirroring the worker image 
   assert.match(dockerfile, /apt-get install[^\n]*\bripgrep\b/, 'worker image is the runtime ripgrep contract CI mirrors')
 })
 
+test('fast-tests and e2e-ui get Chromium from the one shared action, and a skip for want of it fails them', () => {
+  const { raw, jobs } = loadWorkflow()
+  for (const name of ['fast-tests', 'e2e-ui']) {
+    const all = steps(jobs[name])
+    const install = all.findIndex(s => s.uses === INSTALL_CHROMIUM)
+    const suites = all.findIndex(s => (s.run ?? '').includes('bash scripts/run-fast-tests.sh'))
+    assert.ok(install > all.findIndex(s => s.run === 'npm ci') && install < suites, `${name} must install Chromium before the suites`)
+    assert.equal(all[install]!.if, undefined, `${name} must install it in every part`)
+    assert.equal(jobs[name]?.env?.KOVO_REQUIRE_BROWSER_TESTS, '1', `${name} must say that the browser is there`)
+  }
+  assert.doesNotMatch(raw, /playwright install/, 'no job may have its own copy of the steps')
+
+  type Action = { runs: { using: string; steps: (Step & { shell?: string })[] } }
+  const action = loadYaml(join(REPO_ROOT, INSTALL_CHROMIUM, 'action.yml')).doc as Action
+  assert.equal(action.runs.using, 'composite')
+  const own = action.runs.steps
+  for (const s of own) assert.ok(s.uses ? /@[0-9a-f]{40}$/.test(s.uses) : s.shell === 'bash', `step '${s.name}'`)
+  const at = (re: RegExp) => own.findIndex(s => re.test(s.run ?? ''))
+  const cache = own.findIndex(s => s.uses?.startsWith('actions/cache@'))
+  const order = [cache, at(/playwright install-deps chromium/), at(/playwright install chromium/), at(/unprivileged_userns=0/), at(/launchPlaywrightChromium/)]
+  assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1]!)), `steps missing or out of order: ${order.join(', ')}`)
+  assert.equal(own[order[2]!]!.if, `steps.${own[cache]!.id}.outputs.cache-hit != 'true'`)
+})
+
+test('plain-docker-suites lifts the userns restriction before the suites, as the preflight of `kovo up` demands', () => {
+  const plain = steps(loadWorkflow().jobs['plain-docker-suites'])
+  const lift = plain.findIndex(s => /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/.test(s.run ?? ''))
+  const suites = plain.findIndex(s => /mac-docker-suites\.mts/.test(s.run ?? ''))
+  assert.ok(lift >= 0 && suites >= 0 && lift < suites, 'the restriction must be lifted before the suites run')
+  assert.equal(plain[lift]!.if, undefined, 'the restriction must be lifted on every run')
+})
+
 test('verify aggregator needs every job and fails closed on any non-success result', () => {
   const { jobs } = loadWorkflow()
   const verify = jobs.verify
@@ -224,7 +265,7 @@ test('verify aggregator needs every job and fails closed on any non-success resu
   const needs = Array.isArray(verify.needs) ? verify.needs : [verify.needs]
   const others = Object.keys(jobs).filter(n => n !== 'verify').sort()
   assert.deepEqual([...needs].sort(), others, 'verify must need every other job')
-  for (const required of ['static-and-typecheck', 'fast-tests', 'e2e-ui', 'boundaries', 'docker-smoke']) {
+  for (const required of ['static-and-typecheck', 'fast-tests', 'e2e-ui', 'boundaries', 'docker-smoke', 'plain-docker-suites']) {
     assert.ok(needs.includes(required), `verify must need ${required}`)
   }
   assert.equal(verify.if, 'always()', 'verify must run even when a needed job failed or was cancelled')
@@ -265,4 +306,35 @@ test('verify gate script fails closed on failure, cancelled, skipped, and missin
   delete missing[names[0]!]
   assert.notEqual(runGate(missing).status, 0, 'a missing required job must fail the gate')
   assert.notEqual(runGate({ ...all('success'), extra: { result: 'success' } }).status, 0, 'unlisted needs must fail the gate')
+})
+
+test('a re-run of either main workflow queues under its own sha, so a later push never cancels it', () => {
+  for (const file of ['verify.yml', 'candidate-smoke.yml']) {
+    const text = readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8')
+    const group = /^concurrency:\n {2}group: (.+)$/m.exec(text)?.[1] ?? ''
+    assert.match(group, /\(github\.run_attempt > 1 && github\.sha\) \|\| github\.ref \}\}$/, file)
+  }
+})
+
+test('every full-history job creates a local main on release/v* pushes, right after checkout', () => {
+  const { jobs } = loadWorkflow()
+  const fullHistory = Object.entries(jobs).filter(([, job]) =>
+    steps(job).some(s => s.uses?.startsWith('actions/checkout@') && s.with?.['fetch-depth'] === 0),
+  )
+  assert.deepEqual(fullHistory.map(([name]) => name).sort(), ['e2e-ui', 'fast-tests', 'plain-docker-suites', 'static-and-typecheck'])
+  const scripts = new Set<string>()
+  for (const [name, job] of fullHistory) {
+    const all = steps(job)
+    const checkout = all.findIndex(s => s.uses?.startsWith('actions/checkout@'))
+    const local = all.filter(s => s.name === 'Create local main for release-branch checks')
+    assert.equal(local.length, 1, `${name} must create a local main exactly once`)
+    // Next to checkout, so it precedes setup-node, the static-check base and every check or suite.
+    assert.equal(all.indexOf(local[0]!), checkout + 1, `${name} must create it right after checkout`)
+    assert.equal(local[0]!.if, "startsWith(github.ref, 'refs/heads/release/v')", name)
+    scripts.add(local[0]!.run!)
+  }
+  assert.equal(scripts.size, 1, 'the jobs must run the same script')
+  const st = steps(jobs['static-and-typecheck'])
+  const base = st.findIndex(s => s.run?.includes('--resolve-ci-base'))
+  assert.ok(base > st.findIndex(s => s.run === [...scripts][0]), 'the static-check base stays a separate, later step')
 })

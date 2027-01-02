@@ -28,8 +28,9 @@ import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/s
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
-const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
+const newBoard = () => new SwarmBoard()
 const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirmationInput => ({
   kind: 'agentic',
   workerId,
@@ -104,7 +105,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       { kind: 'model_authored' },
       { origin: null, route: null, oracle: 'bola' },
     )
-    const rows = boardLeadRows(board.readDeltaSince(0).events)
+    const rows = boardLeadRows(board.leads.rows())
     assert.deepEqual(
       rows.map(({ seq: _seq, ...row }) => row),
       [
@@ -138,21 +139,27 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       isRunning: () => false,
       stopWorker: () => 'not_running',
       activeChildren: () => 0,
-      activeModes: () => ({ finder: 0, prover: 0 }),
       uncollectedReports: () => 0,
-      waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
       provesRun: () => zero,
       confirmed: () => zero,
       unresolvedTransportErrorProves: () => 0,
       repeatedRejectClasses: () => [],
       proveRejects: () => ({
-        split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+        split: {
+          policySealed: 0,
+          notApplicable: 0,
+          noRound: 0,
+          hostUnarmed: 0,
+          kernelOpen: 0,
+          transient: 0,
+        },
       }),
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],
       personaExchanges: () => [],
       ...emptySurfaceHost(),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(2, 0),
       elapsedSec: () => 1,
       counter: n => void counters.push(n),
     }
@@ -161,7 +168,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       board,
       host,
       rootId: 'root',
-      hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+      hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
       leadPacket: () => null,
       now: () => 0,
     })

@@ -5,7 +5,8 @@
   "description": "FIX-C10V17-P0-4A R3-05 round-2 independent review rejecting bypass pin. Replacing `got.has(vid)` with `pointsAt(got)` in `redeems()` dropped genuine small-integer share-link redemptions (`id: 18`) whenever the JSON claim response did not embed the victim canary and returned any additional victim-issued link metadata (`linkId: \"lnk_9Kx4mP2q\"`) not sent in the claim request itself. Because `echoVid` only exempted tokens echoed from the redeemer's own request, returning the share record's own id alongside `docId: 18` in a prior-run redemption caused `redeems()` to return `false` and flipped a `main` reject into a false confirmation. Keeping JSON, non-safe-read, and non-2xx/3xx responses naming `vid` redeeming restores fail-closed rejection (`intervening_share_or_grant`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

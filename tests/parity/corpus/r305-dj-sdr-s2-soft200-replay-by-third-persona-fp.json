@@ -5,10 +5,7 @@
   "description": "DJ-SDR S2 CE-16 clean twin: the export refusal is replayed by the founder, never by the steward whose full-audit arm is the separating superior. The replay principal is bound to the superior's persona, so the second operation has no owner replay (`soft_denial_owner_replay_missing`) and the wire order stays silent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

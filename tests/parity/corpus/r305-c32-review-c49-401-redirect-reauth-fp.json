@@ -5,10 +5,7 @@
   "description": "C49-M2 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the member sibling read returns a bare wire 401 that passes the carrier / teardown-header / post-denial alive / header-matched probe guards, and the member issues no non-read before the probe, but the same member principal follows a read-classified redirect hop (GET 302 with Location: magic-link / SSO-callback re-authentication class) between the 401 and the probe on the same credential value. The 401 may be an authentication-strength gate that hop cleared, so the guarded 401 witness must fail closed (sibling_401_denial_unguarded). Clean twin without the intervening redirect still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

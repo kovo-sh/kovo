@@ -5,15 +5,20 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
-import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 const CANARY = 'kovo_tc_5b1e8d3f7a2c9046e8b1d7f3a5c20e64'
@@ -105,7 +110,7 @@ const verdict = (
     transcript: [],
     priorRunGrants: prior,
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedGrants(input)
 }
 const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
 const vetoes = (v: ReturnType<typeof verdict>): void => {
@@ -180,11 +185,11 @@ describe('a principal_a upload whose value an owner response names', () => {
   })
   it('the pin rejects with its signed signature, unstamped and across forks', () => {
     const id = 'r305-p49ffv-assignee-in-same-response-header-fp'
-    assert.equal(
-      `tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
-      pinSignature(id).signature,
-    )
-    const v = evaluateTenancyCanary(
+    {
+      assert.equal(pinnedVerdict(pinnedCase(id)).rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
+    }
+    const v = judgeRecordedGrants(
       mapTenancyExchanges(corpusTenancyInput(pinnedCase(id)), (x): Hop => ({
         ...x,
         stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },

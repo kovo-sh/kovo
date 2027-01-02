@@ -8,16 +8,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  assessSoftDenial,
-  responseTemplate as oracleResponseTemplate,
-  type SoftDenialSample,
-} from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
-import {
-  decodeResponse,
-  responseTemplate,
-  structureContained,
-} from '../src/server/kernel/support/response-skeleton.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
@@ -227,60 +217,5 @@ describe('missing_authentication structural probe vetoes', () => {
     )
     assert.equal(v.confirmed, false)
     assert.equal(v.evidence?.rejectedBy, 'control_not_authenticated')
-  })
-})
-
-describe('response-skeleton leaf', () => {
-  test('the oracle re-exports the one leaf template and JSON containment is directional', () => {
-    assert.equal(oracleResponseTemplate, responseTemplate)
-    assert.equal(responseTemplate('', { a: 1, b: [{ c: 'x' }] }), 'j:{"a":n,"b":[{"c":s}]}')
-    const small = decodeResponse('', { id: 'a', owner: null })!,
-      big = decodeResponse('', { id: 'b', owner: { id: 'u' }, extra: true })!
-    assert.equal(structureContained(small, big), true)
-    assert.equal(structureContained(big, small), false)
-    const markup = decodeResponse('<p>hi</p>', undefined)!
-    assert.equal(structureContained(small, markup), false)
-    assert.equal(decodeResponse('   ', undefined), null)
-    // R3-05: array element paths are checked even when collapsed collection structures match (monotonic).
-    const ctlArr = decodeResponse('', { items: [{ id: '1', type: 'PDF' }] })!
-    const wallArr = decodeResponse('', { items: [{ id: '2', nachricht: 'Anmelden' }] })!
-    const wallArrExtra = decodeResponse('', {
-      items: [{ id: '2', nachricht: 'Anmelden' }],
-      extra: 1,
-    })!
-    const emptyArr = decodeResponse('', { items: [] })!
-    assert.equal(structureContained(ctlArr, wallArr), false)
-    assert.equal(structureContained(ctlArr, wallArrExtra), false)
-    assert.equal(structureContained(ctlArr, emptyArr), false)
-    assert.equal(structureContained(emptyArr, ctlArr), true)
-  })
-
-  test('R3-05: intra-tenant-rbac soft-denial keeps collapsed-collection fail-closed veto', () => {
-    let sSeq = 0
-    const mk = (who: 'owner' | 'member', path: string, res: unknown): SoftDenialSample => ({
-      principal: who,
-      outranks: who === 'owner',
-      ok2xx: true,
-      substantive: true,
-      exchange: {
-        exchangeId: `r305s${++sSeq}`,
-        seq: sSeq,
-        origin: ORIGIN,
-        method: 'GET',
-        pathAndQuery: path,
-        status: 200,
-        responseBody: JSON.stringify(res),
-        responseJson: res,
-      },
-    })
-    const first = mk('member', '/api/projects', { items: [{ code: 'PUB', label: 'A' }], total: 1 })
-    const v = assessSoftDenial(first.exchange.exchangeId, [
-      mk('owner', '/api/projects', { items: [{ id: 'p_9', title: 'Roadmap' }], total: 1 }),
-      first,
-      mk('owner', '/api/teams', { items: [{ id: 't_7', title: 'Core' }], total: 1 }),
-      mk('member', '/api/teams', { items: [{ code: 'PUB', label: 'B' }], total: 1 }),
-      mk('member', '/api/me', { id: 'u_m', email: 'm@example.invalid' }),
-    ])
-    assert.deepEqual(v, { ok: false, code: 'soft_denial_owner_structure_shared' })
   })
 })

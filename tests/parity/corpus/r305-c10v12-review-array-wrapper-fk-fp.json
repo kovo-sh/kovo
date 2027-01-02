@@ -5,8 +5,9 @@
   "description": "Independent R3-05 review rejecting bypass pin for C10V12-P1-4-NESTED-CANARY-ENTITY-IDS: the victim create returns `{ id, wrapper: { media_id, items: [{ id: 99, title: \"other\" }, { title: <canary> }] } }`. `wrapper` holds the canary only inside a nested array rather than on itself; `canaryPathRecs` verifies `idlessOwnsCanary` before admitting any nested object, so `wrapper.media_id` never binds and the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

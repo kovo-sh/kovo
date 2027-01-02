@@ -6,9 +6,10 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/support/resource-identity.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/support/resource-identity.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

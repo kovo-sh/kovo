@@ -1,0 +1,243 @@
+{
+  "id": "r305-webhook-key-redacted-caller-header-6ba85d89791d-fp",
+  "side": "fp",
+  "archetype": "webhook-inline-key-registration",
+  "description": "Clean twin of the host-filled header exemption: after the mint, a signed-in settings PUT carries a vault credential, the session cookie and the bound CSRF token, all recorded as placeholders the host itself filled, beside one secret-named header the caller filled, recorded as the same placeholder. The receiver stores that header value as the customer-supplied signing secret, so it correctly refuses the altered signature and accepts the valid one. The exemption is per header name, so the caller header still vetoes. Without that one header the case confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "whreg_save",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/settings/integrations/7",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+      },
+      "requestJson": "label=5% off&starts_at=2026-01-02T03:04:05Z&retries=3",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/settings/integrations/7"
+      },
+      "body": ""
+    },
+    {
+      "id": "whreg_link",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/settings/integrations/7/owner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "_id": "507f1f77bcf86cd799439011",
+        "seat": 3
+      },
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "whreg_read",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/settings/integrations/7",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"label\":\"5% off\"}"
+    },
+    {
+      "id": "whreg_header_save",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/settings/integrations/7/secret",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "authorization": "[redacted]",
+        "cookie": "[redacted]",
+        "x-csrf-token": "[redacted]",
+        "x-webhook-secret": "[redacted]"
+      },
+      "requestJson": {
+        "label": "billing"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_and_jar",
+        "sources": [
+          "persona_vault",
+          "session_jar",
+          "csrf_bind"
+        ],
+        "personaHandle": "principal_a",
+        "session": null,
+        "headerNames": [
+          "authorization",
+          "cookie",
+          "x-csrf-token"
+        ],
+        "cookieNames": [
+          "sid"
+        ],
+        "vaultCookieNames": [],
+        "jarCookieNames": [
+          "sid"
+        ],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "csrfWireBinding": {
+        "headerName": "x-csrf-token",
+        "mirroredCookie": null,
+        "bodyFields": []
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":7}"
+    },
+    {
+      "id": "whreg_ctl",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_whreg_4c19e7a2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}"
+    },
+    {
+      "id": "whreg_prb",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520,
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_whreg_4c19e7a2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "4a23bea03bef914634e36dd6a70c98b77cc9476e0fcb85f0da77b970b2404105"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "webhookKeyMintedAtOffsetMs": 250,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "whreg_ctl",
+      "probeExchangeId": "whreg_prb"
+    }
+  ],
+  "source": "independent_review"
+}

@@ -2,7 +2,8 @@
  * Pre-exit mechanical fixer (VEL-NEXT-MULTIPLIERS a): deterministic, LLM-free repairs of an implement worktree that
  * dispatch-worker / dispatch-codex run right after the worker's commit and before teardown / pull-back.
  *
- *   1. Ticket-prefixed test names: a test file ADDED in `base..HEAD` whose basename carries a sprint-ticket prefix
+ *   1. Ticket-prefixed test names: a test file the branch's own commits ADDED in `base..HEAD` (not one a merge of main
+ *      brought along) whose basename carries a sprint-ticket prefix
  *      (`ticketPrefixOf`: `<1-4 letters><digits>[letter]-`, e.g. `v8-`; `kernel-<ticket>-` too; the in-flight
  *      `ACTIVE_WAVE_TICKET_PREFIXES` waves are kept) is `git mv`-renamed to the prefix-free name and folded into HEAD
  *      when that is safe (target free, no other tracked file references the old name, HEAD amendable); otherwise the
@@ -108,17 +109,22 @@ function gitOk(wt: string, args: string[]): string {
 
 const headSha = (wt: string): string => gitOk(wt, ['rev-parse', '--verify', 'HEAD^{commit}'])
 
+/** Files in HEAD that the branch's own commits since `base` added. One that came in with a merge (of main) is not its own. */
 function addedFiles(wt: string, base: string, pathspec: string): string[] {
-  const out = gitOk(wt, [
-    'diff',
-    '--name-only',
-    '--no-renames',
-    '--diff-filter=A',
-    `${base}..HEAD`,
-    '--',
-    pathspec,
-  ])
-  return out.split('\n').filter(Boolean)
+  const added = (args: readonly string[]) =>
+    gitOk(wt, [
+      ...args,
+      '--name-only',
+      '--no-renames',
+      '--diff-filter=A',
+      `${base}..HEAD`,
+      '--',
+      pathspec,
+    ])
+      .split('\n')
+      .filter(Boolean)
+  const own = new Set(added(['log', '--first-parent', '--no-merges', '--format=']))
+  return added(['diff']).filter(f => own.has(f))
 }
 
 /** Why HEAD may not be amended (dirty tree, HEAD already in base, or published to a remote), or null. */

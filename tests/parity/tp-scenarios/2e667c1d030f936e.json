@@ -4,7 +4,8 @@
   "pk": "int-seq",
   "roles": "two-tenant-peers",
   "status": {
-    "kind": "active"
+    "bucket": "effect_policy_open",
+    "kind": "tdd_target"
   },
   "substrate": "json-rest",
   "twins": [

@@ -34,7 +34,9 @@ import { listenDisposableStream } from '../src/server/runtime/disposable-handles
 import { LAB_EXT_STATE_FILE, leaseLabExtServices } from '../src/server/runtime/lab/lab-ext-lease.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { Store } from '../src/server/store.ts'
-import { fromTest, listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { claimPort } from './helpers/claimed-port.ts'
+import { fromTest, spawnDisposable } from './helpers/disposable.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { KOVO_DATA_VOLUME, KOVO_IMAGE, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import {
   dataVolumeEngine,
@@ -46,7 +48,7 @@ import {
   signInAt,
   startIdpLab,
 } from './helpers/lab-idp-lab.ts'
-import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
+import { databaseAnswer, gatewayStdout, keyPairSigning } from './helpers/lab-supabase-gateway.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
@@ -214,13 +216,11 @@ describe('a scan reads the records of the lab it scans', () => {
       requestId: randomUUID(),
       name: 'Lab',
       seeds: [APP],
-      environment: 'local-lab',
     })
     const run = store.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'lab records',
-      sourceMode: 'public',
       capabilityTier: 1,
       budgetUsd: 1,
       budgetRequests: 0,
@@ -394,8 +394,10 @@ function bootWorld(
   const calls: string[] = []
   const rpcs: [string, any][] = []
   let override = ''
+  const home = join(base, 'home')
   const engine = withEgressFakes({
     kovoProject: 'kovo',
+    sandbox: idleSandbox(home),
     compose: async (args, options) => {
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('up')) override = String(options?.input)
@@ -412,9 +414,11 @@ function bootWorld(
         const minted = (name: string) => secrets()[`KOVO_SUPABASE_${name}`] ?? ''
         const stack = {
           jwtSecret: minted('JWT_SECRET'),
+          signing: keyPairSigning(minted),
+          now: 0,
           s3AccessKeyId: minted('S3_ACCESS_KEY_ID'),
           s3SecretAccessKey: minted('S3_SECRET_ACCESS_KEY'),
-          account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
+          accounts: [{ ...ADA, id: '11111111-1111-4111-8111-111111111111' }],
           emailSignIn: true,
         }
         return ok(gateway(gatewayStdout(stack, options.input)))
@@ -433,7 +437,6 @@ function bootWorld(
       return engine.docker(args, options)
     },
   }
-  const home = join(base, 'home')
   const boot = () =>
     labBootCli.labBoot(
       {
@@ -444,7 +447,7 @@ function bootWorld(
       },
       {
         repo,
-        labRoot: repo,
+        labSource: async () => ({ kind: 'host', path: repo }),
         composeFile: labBootCli.LAB_COMPOSE_FILE,
         service: 'web',
         port: 3000,
@@ -597,7 +600,7 @@ describe("a lab's Supabase stack", () => {
 
     const record = readFileSync(join(world.home, 'labs', `${world.project}.json`), 'utf8')
     const minted = Object.entries(world.secrets()).filter(([name]) => name.startsWith('KOVO_SUPA'))
-    assert.equal(minted.length, 9)
+    assert.equal(minted.length, 14)
     for (const [name, value] of minted)
       for (const [where, text] of Object.entries({
         record,
@@ -618,7 +621,8 @@ describe("a lab's Supabase stack", () => {
     assert.deepEqual([failed.stage, failed.fixBy], ['health', 'kovo'])
     assert.match(failed.hint, /did not refuse .*public secret/)
     assert.ok(failed.credentialChecks.some((c: any) => c.result === 'accepted'))
-    assert.deepEqual(world.rpcs, [], 'a stack that failed the check is never registered')
+    const written = world.rpcs.filter(([name]) => name !== 'workspaceData')
+    assert.deepEqual(written, [], 'a stack that failed the check is never registered')
   })
 
   test('refuses a lab service that would answer under one of its names', async t => {
@@ -741,9 +745,7 @@ describe('benchmark seeding starts the same container', () => {
       { socketPath: join(dir, 'oidc.sock') },
     )
     // A free port: the front takes its ports from its settings and reports none.
-    const probe = await listenDisposable(t, (_req, res) => void res.end())
-    await probe.close()
-    const { port } = probe
+    const port = await claimPort(t)
     const pipes = [{ socket: 'oidc.sock', port }]
     const { child } = spawnDisposable(t, process.execPath, program, {
       env: { KOVO_LAB_EXT_FRONT: JSON.stringify({ ...config, dir, pipes, bind: '127.0.0.1' }) },
@@ -802,7 +804,7 @@ describe('no second start path', () => {
     assert.deepEqual(naming(/'mock-smtp'/), [
       'packages/cli/assets/emulate-compat/services/resend.mjs',
       'packages/cli/src/lab-ext.mjs',
-      'packages/cli/src/lab-supabase.mjs',
+      'packages/cli/src/lab-supabase-settings.mjs',
       'scripts/emulate-compat/run.mts',
       'src/server/runtime/lab/lab-ext-resolver.ts',
     ])

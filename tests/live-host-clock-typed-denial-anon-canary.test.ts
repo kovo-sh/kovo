@@ -6,27 +6,16 @@
  *     repeated keys, a broker-cut body or a non-typed transport;
  * Defensive QA verification only: benign loopback GETs and synthetic recorded exchanges.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { isWireAuthzDenial } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { isWireTypedEnvelopeDenial } from '../src/server/verify/inline/live-wire-typed-denial.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('live-host-clock-typed-denial-anon-canary', after)
+import { watchedRun } from './helpers/watched-run.ts'
+import { isWireAuthzDenial } from '../src/server/verify/inline/role-denial-witness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -45,48 +34,13 @@ describe('live egress fact-log host clock stamp', () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
 
-  test('every recorded exchange carries a positive, monotonic timestampMs equal to its hop start', async () => {
-    const grant: Grant = {
-      origin,
-      tier: 3,
-      maxRpsPerOrigin: 300,
-      allowLocalLab: true,
-      canRead: o => o === origin,
-      isStateChangeApproved: () => ({ kind: 'approved' as const }),
-      audit: () => {},
-      personas: new Map(),
-    }
-    const broker = new SealedRunBroker({
-      rejectUnauthorized: false,
-      storage: brokerStore,
-    })
-    const factLog = new HostFactLog()
-    let n = 0
-    const ctx = {
-      host: {
-        runtime: liveHostRuntime,
-        signal: new AbortController().signal,
-        broker,
-        storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-        exchangeRecorder: { record: () => ({ id: `ts-${++n}` }) },
-        trace: { count: () => {} },
-      },
-      run: { id: 'run-egress-ts', scopeRevision: 1 },
-      assignmentId: 'asg-egress-ts',
-      grant,
-      secrets: [],
-      metrics: { terminationReason: 'completed', probesSent: 0 },
-      recordedExchanges: [],
-      exchangeMeta: new Map(),
-      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-      principalTiers: new Map(),
-      deadlineMs: Date.now() + 60_000,
-      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-      factLog,
-    } as unknown as V9EgressCtx
-    const transport = createV9BrokerTransport(ctx)
-    for (let i = 0; i < 3; i += 1)
-      await transport({
+  test('every recorded exchange carries a positive, monotonic timestampMs equal to its hop start', async t => {
+    const { egress } = watchedRun(t, { origins: [origin] })
+    const { factLog } = egress
+    const transport = createV9BrokerTransport(egress)
+    const ids: string[] = []
+    for (let i = 0; i < 3; i += 1) {
+      const { exchangeId } = await transport({
         round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
@@ -94,7 +48,9 @@ describe('live egress fact-log host clock stamp', () => {
         path: `/r/${i}`,
         headers: {},
       })
-    const stamps = ['ts-1', 'ts-2', 'ts-3'].map(id => {
+      ids.push(exchangeId)
+    }
+    const stamps = ids.map(id => {
       const fact = factLog.getExchange(id)
       assert.ok(fact, `${id} recorded on the fact log`)
       assert.ok(Number.isSafeInteger(fact.timestampMs) && fact.timestampMs! > 0)

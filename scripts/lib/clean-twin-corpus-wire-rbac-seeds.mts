@@ -5,7 +5,6 @@
  */
 import { evaluateWireRbac } from '../../src/server/kernel/authz/wire-rbac-core.ts'
 import {
-  WIRE_RBAC_MEMBER_ID,
   type WireRbacPin,
   wireRbacInputOf,
   wireRbacOutcomeOf,
@@ -30,7 +29,7 @@ export function judgeWireRbacRound(round: WireRbacRound): FuzzVerdict {
 export function wireRbacSeedsOf(file: string, parsed: unknown): FuzzFixture[] {
   if (!isRec(parsed) || !Array.isArray(parsed.wireRbacPins)) return []
   return (parsed.wireRbacPins as readonly WireRbacPin[]).flatMap(({ id, side, claim, hops }) => {
-    const input: WireRbacRound = { claim, memberId: WIRE_RBAC_MEMBER_ID, hops }
+    const input: WireRbacRound = { claim, hops }
     if (side !== 'tp' || !judgeWireRbacRound(input).confirmed) return []
     const subject = { kind: 'oracle_input', oracle: WIRE_RBAC_CORE_ORACLE, input } as const
     return [{ fixture: `tests/parity/corpus/${file}#${id}`, subject }]

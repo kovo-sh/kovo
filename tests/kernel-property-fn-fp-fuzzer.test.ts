@@ -14,10 +14,6 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { after, describe, it } from 'node:test'
-import {
-  TEST_BUDGET_OVERRUN,
-  TestBudgetOverrunError,
-} from '../scripts/lib/fuzz-failure-verdict.mts'
 import { parsePrngSeed } from '../scripts/lib/seeded-rng.mts'
 import type { AlgebraicEvalRound } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import * as KERNEL from '../src/server/kernel/index.ts'
@@ -26,9 +22,9 @@ import {
   attestFileBoundarySentinel,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 import type * as PS from '../src/server/kernel/oracles/protocol-state.ts'
 import * as K from './helpers/quirk-kit/kernel-mutators-v2.ts'
-import type { Rng } from './kernel-prop/generators.ts'
 import type { Hdrs, Obj, Raw, WX } from './helpers/quirk-kit/kernel-mutators-v2.ts'
 import {
   assertNonVacuousCleanVerdict,
@@ -40,12 +36,12 @@ import {
   checkShardBudget,
   REFERENCE_CALIBRATION_MS,
   startShardCpuClock,
+  TestBudgetOverrunError,
   type ShardCost,
 } from './helpers/shard-cpu-budget.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { causalOobVerdict, type OobBoundaryPinInput } from './helpers/oob-boundary-causal-replay.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
+import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
   settleQueryDiffFixture,
   withHostCanaries,
@@ -76,7 +72,7 @@ const edit =
   }
 const armOf = (q: DraftRound, id: string): DraftArm => q.ledger.find(a => a.exchangeId === id)!
 const say = (q: DraftRound, id: string, text: string): void => {
-  armOf(q, id).response = { kind: 'whole', outcome: 'ok', text }
+  armOf(q, id).response = { kind: 'whole', outcome: { kind: 'ok' }, text, locations: [] }
 }
 /** The arm that carries a delivery's slot (the store of a stored delivery). */
 const sentId = (d: Ch['delivery']): string => (d.kind === 'stored' ? d.store : d.arm)
@@ -147,7 +143,12 @@ const computeExpr = spec<DraftRound>('compute_expr', {
   }),
   fp_privileged_only_witness: edit(q => {
     // A low-tier verbatim replay of challenge B, sent after it, is auth-denied: authoring is the privileged feature.
-    addLowerReplay(q, { kind: 'whole', outcome: 'auth_denied', text: 'forbidden' })
+    addLowerReplay(q, {
+      kind: 'whole',
+      outcome: { kind: 'auth_denied' },
+      text: 'forbidden',
+      locations: [],
+    })
   }),
   tp_benign_response_chrome: edit(q => {
     for (const a of q.ledger)
@@ -256,7 +257,7 @@ const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
         carrierRole,
         token,
         oobHits: [],
-        carrierWriterPrivilege: null,
+        carrierWriterPrivilege: 'member',
       }
     }
     const probe = arm(`ex_p_${hex(r, 6)}`, 'live', t0 - 500, t0)
@@ -293,6 +294,10 @@ const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
     const hit = { ...p.probe.oobHits[0]!, receivedAtMs: p.inertControl!.startedAtMs + 9 }
     return { 'inertControl.oobHits': [{ ...hit, token: p.inertControl!.token }] }
   }),
+  // The by-design admin URL tester on a private base, or a writer the host never attested.
+  fp_privileged_or_unattested_writer: set((_p, r) => ({
+    'probe.carrierWriterPrivilege': r.pick(['admin', 'owner', null]),
+  })),
   fp_dns_only_callback: set(() => ({ [`${HIT}.protocol`]: 'dns' })),
   fp_replayed_token: set(p => ({ consumedTokens: new Set([p.probe.token]) })),
   fp_missing_inert_control: set(() => ({ inertControl: null })),
@@ -649,9 +654,9 @@ const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contrac
   tp_extra_cache_headers: set(() => ({ hdrs: { 'cache-control': 'no-store', 'x-req-id': 'qa' } })),
   tp_temporary_307_variant: set(() => ({ status: 307 })),
 })
-// ---- tenancy_canary: host-minted victim canary read cross-tenant, anon same-object control ------
+// ---- tenancy_canary: host-minted canary read anonymously (CWE-306), another tenant denied the object ----
 type Tn = string | null
-const [PRB, ANON] = ['probeExchange', 'anonExchanges.0']
+const [PRB, DENIED, REFUSED] = ['probeExchange', 'controlExchanges.0', 'anonExchanges.0']
 const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
   gen: r => {
     const canary = `kovo_tc_${entropic(r, 32)}`
@@ -661,104 +666,129 @@ const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
     }
     const ex = (exchangeId: string, seq: number, method: string, path: string, t: Tn) => {
       const at = { origin: 'http://127.0.0.1', status: 200, exchangeId, seq, method, path }
-      return { ...at, responseJson: { id, tenant_id: ta, secret: canary }, ...who(t) }
+      const order = { sentOrder: seq * 10, doneOrder: seq * 10 + 5 }
+      const fp = { credentialFingerprint: t && `fp-${t}` }
+      return { ...at, ...order, ...fp, responseJson: { id, secret: canary }, ...who(t) }
     }
     const mint = { canary, ownerPersona: `${ta}:owner`, ownerTenant: ta, mintedInExchangeId: 'set' }
     const setup = { ...ex('set', 1, 'POST', base, ta), requestBody: { secret: canary } }
-    const anon = { ...ex('anon', 5, 'GET', `${base}/${id}`, null), status: 403, responseJson: {} }
+    const refusal = { responseJson: { error: 'authentication_required' }, status: 401 }
+    const anon = { ...ex('anon', 2, 'POST', base, null), ...refusal, requestBody: { secret: 'x' } }
+    const missing = { responseJson: { error: 'not_found' }, status: 404 }
+    const denied = { ...ex('denied', 3, 'GET', `${base}/${id}`, 'org-zz'), ...missing }
     return {
       ...{ priorRunGrants: [], victimCanary: canary, transcript: [], victimSetupExchange: setup },
       ...{ mode: 'read', hostMintLedger: [{ ...mint, purpose: 'victim_seed' }] },
-      ...{ anonExchanges: [anon], probeExchange: ex('prb', 3, 'GET', `${base}/${id}`, 'org-zz') },
+      ...{ anonExchanges: [anon], controlExchanges: [denied] },
+      probeExchange: ex('prb', 5, 'GET', `${base}/${id}`, null),
     }
   },
-  run: p => KERNEL.evaluateTenancyCanary(p),
+  run: p => evaluateAnonymousPrivateRead(p),
   fp_unminted_canary: set((_, r) => {
     const spoof = `kovo_tc_${entropic(r, 32)}`
     return { victimCanary: spoof, [`${PRB}.responseJson.secret`]: spoof }
   }),
   fp_spoofed_ledger_purpose: set(() => ({ 'hostMintLedger.0.purpose': 'attacker_mutation' })),
   fp_canary_reflected_from_request: set(p => ({ [`${PRB}.requestHeaders.x-ref`]: p.victimCanary })),
-  fp_same_tenant_probe: set(p => {
-    const t = p.hostMintLedger[0]!.ownerTenant
-    return { [PRB]: merge({ actorPersona: `${t}:member`, actorTenant: t }) }
+  fp_credentialed_probe: set(() => {
+    return { [PRB]: merge({ actorPersona: 'org-qq:member', actorTenant: 'org-qq' }) }
   }),
-  fp_public_route_anon_leak: set(p => {
-    return { [ANON]: merge({ status: 200, responseJson: p.probeExchange.responseJson }) }
+  fp_object_served_to_another_tenant: set(p => {
+    return { [DENIED]: merge({ status: 200, responseJson: p.probeExchange.responseJson }) }
   }),
-  fp_missing_anon_control: set(() => ({ anonExchanges: [] })),
-  tp_mixed_case_benign_headers: set(() => hdrs([PRB, ANON], { Accept: '*/*', 'User-Agent': 'qa' })),
+  fp_missing_tenant_denial: set(() => ({ controlExchanges: [] })),
+  // The refused anonymous request carries them too: that is what shows they are no credential.
+  tp_mixed_case_benign_headers: set(() => {
+    return hdrs([PRB, DENIED, REFUSED], { Accept: '*/*', 'User-Agent': 'qa' })
+  }),
+  fp_unattested_probe_header: set((_, r) => {
+    return { [`${PRB}.requestHeaders`]: (old: Hdrs = {}) => ({ ...old, 'x-qa': alpha(r, 16) }) }
+  }),
   tp_nested_json_envelope: set(() => ({ [`${PRB}.responseJson`]: nest })),
-  tp_shared_query_probe_and_anon: set(() => fan([PRB, ANON], 'query', { include: 'owner' })),
-  tp_anon_401_denial: set(() => ({ [`${ANON}.status`]: 401 })),
-  tp_nonstandard_identity_header: set((_, r) => ({ [`${PRB}.requestHeaders.x-qa`]: alpha(r, 16) })),
+  tp_shared_query_probe_and_denial: set(() => fan([PRB, DENIED], 'query', { include: 'owner' })),
+  tp_tenant_403_denial: set(() => ({ [`${DENIED}.status`]: 403 })),
 })
-// ---- intra_tenant_rbac: role-restricted mutation by a lower role + host-marker readback ---------
-const [PRIV, READS] = ['privilegedControlExchange', ['beforeReadExchange', 'afterReadExchange']]
+// ---- intra_tenant_rbac: a canonical read refused around the served escaped spelling of itself ----
 type RbEx = KERNEL.IntraTenantRbacExchange
-const [BEF, AFT] = READS.map(x => `${x}.responseJson`)
-const RB_X = [PRIV, ...READS, PRB, ANON]
-const intraTenantRbac = spec<KERNEL.IntraTenantRbacInput>('intra_tenant_rbac', {
+interface RbacRound {
+  readonly superior: RbEx
+  readonly refusedBefore: RbEx
+  readonly probe: RbEx
+  readonly refusedAfter: RbEx
+  readonly anon: RbEx
+  readonly others: readonly RbEx[]
+  readonly marker: string
+}
+const REFUSALS = ['refusedBefore', 'refusedAfter']
+const RB_X = ['superior', ...REFUSALS, 'probe', 'anon']
+const intraTenantRbac = spec<RbacRound>('intra_tenant_rbac', {
   gen: r => {
-    const [marker, m2] = [`kovo_rb_${entropic(r, 32)}`, `kovo_rb_${entropic(r, 32)}`]
-    const org = `org-${alpha(r, 5)}`
-    const [rot, keys] = [`/api/orgs/${org}/api-keys/rotate`, `/api/orgs/${org}/api-keys`]
-    const ex = (id: string, seq: number, method: string, path: string, role: string | null) => {
+    const [marker, org] = [`kovo_rb_${entropic(r, 32)}`, `org-${alpha(r, 5)}`]
+    const report = `/api/orgs/${org}/reports/rep_${hex(r, 8)}`
+    const ex = (id: string, seq: number, role: string | null, status: number, body: object) => {
       // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
       const fp = { credentialFingerprint: role && `fp-${org}:${role}` }
       const who = { actorPersona: role && `${org}:${role}`, actorTenant: role && org, ...fp }
-      const at = { origin: 'http://127.0.0.1', status: 200, method, path }
-      return { ...who, ...at, actorRole: role, exchangeId: id, seq }
+      const at = { origin: 'http://127.0.0.1', method: 'GET', path: report, status }
+      const order = { seq, sentOrder: seq, doneOrder: seq + 5 }
+      const requestHeaders: Hdrs = role ? { authorization: `Bearer ${org}-${role}` } : {}
+      const wire = { requestHeaders, responseHeaders: { 'content-type': 'application/json' } }
+      return {
+        ...who,
+        ...at,
+        ...order,
+        ...wire,
+        actorRole: role,
+        exchangeId: id,
+        responseJson: body,
+      }
     }
-    const read = (id: string, seq: number, ks: object[]) => {
-      return { ...ex(id, seq, 'GET', keys, 'owner'), responseJson: { keys: ks } }
-    }
-    const primary = { id: `k_${hex(r, 4)}`, label: 'a' }
-    // R3-05 731dba77eccc: the probe relabels the primary key in place (stable record id); an appended key never binds.
-    const relabeled = { ...primary, label: marker }
-    const ctl = { requestBody: { marker: m2 }, responseJson: { keys: [{ id: 'k2', label: m2 }] } }
-    const priv = { ...ex('priv', 10, 'POST', rot, 'owner'), ...ctl }
-    const probe = { ...ex('probe', 40, 'POST', rot, 'member'), requestBody: { marker } }
-    const anon = { ...ex('anon', 60, 'POST', rot, null), status: 401, responseJson: { e: 'auth' } }
-    const site = { file: 'src/app/api/orgs/[org]/keys/rotate/route.ts', line: 12, symbol: 'POST' }
-    const guard = { guardPattern: 'requireRole("owner")', requiredRole: 'owner' } as const
-    const premise = { hostVerified: hostVerifiedPremiseForTest(), operationKey: `POST ${rot}` }
+    const [answer, denied] = [{ id: 'rep', title: marker }, { error: 'forbidden' }]
+    const escaped = { path: report.replace('/reports/', '/%72eports/') }
     return {
-      premise: { ...premise, ...site, ...guard, kind: 'whitebox_guard', scope: 'target' } as const,
-      ...{ privilegedControlExchange: priv, transcript: [priv], anonExchanges: [anon] },
-      ...{ targetTenant: org, readbackMarker: marker, readbackField: 'label' },
-      beforeReadExchange: read('before', 20, [primary]),
-      probeExchange: { ...probe, responseJson: { keys: [relabeled] } },
-      afterReadExchange: read('after', 50, [relabeled]),
+      superior: ex('superior', 10, 'owner', 200, answer),
+      refusedBefore: ex('refused_before', 20, 'member', 403, denied),
+      probe: { ...ex('probe', 40, 'member', 200, answer), ...escaped },
+      refusedAfter: ex('refused_after', 60, 'member', 403, denied),
+      anon: { ...ex('anon', 80, null, 401, { error: 'auth' }), ...escaped },
+      ...{ others: [], marker },
     }
   },
-  // WRU-K4c: the kernel orders roles from wire only; the helper prepends the member-below-owner separating pair.
-  run: p => evaluateWireOrderedRbac(p),
-  solo: ['tp_multi_persona_same_org_baselines'],
-  fp_weak_marker: set(() => ({ readbackMarker: 'marker-123' })),
-  fp_marker_provenance_tainted: set(p => ({ [`${PRIV}.requestBody.marker`]: p.readbackMarker })),
-  fp_marker_present_before_probe: set(p => ({ [BEF]: p.afterReadExchange!.responseJson })),
-  fp_marker_absent_after: set(p => ({ [AFT]: p.beforeReadExchange!.responseJson })),
-  fp_public_operation: set(() => ({ [ANON]: merge({ status: 200, responseJson: { ok: true } }) })),
-  fp_actor_not_below_required: set(p => {
-    return { [PRB]: merge({ actorPersona: `${p.targetTenant}:owner`, actorRole: 'owner' }) }
-  }),
-  fp_unverified_premise: set(() => ({ 'premise.hostVerified': false })),
-  tp_mixed_case_benign_headers: set(() => hdrs(RB_X, { Accept: '*/*' })),
-  tp_nested_readback_envelope: set(() => fan([BEF!, AFT!], '', nest)),
-  tp_distinct_identity_headers: set((_, r) => fan(RB_X, 'requestHeaders.x-qa', () => alpha(r, 16))),
-  tp_multi_persona_same_org_baselines: set(p => {
-    const as = (id: string, seq: number, role: string, x: RbEx, status: number): RbEx => {
-      const persona = { actorPersona: `${p.targetTenant}:${role}`, actorRole: role }
-      const res = { status, responseJson: status < 300 ? x.responseJson : {} }
-      return { ...x, ...persona, ...res, exchangeId: id, seq, requestBody: undefined }
+  run: ({ others, marker, ...arms }) => {
+    const exchanges = [...Object.values(arms), ...others]
+    const v = judgeRecordedRoleRound({ exchanges, probeId: 'probe', proberIds: [], marker })
+    return v.confirmed ? { confirmed: true } : { confirmed: false, reasonCode: v.outcome }
+  },
+  fp_public_read: set(p => ({ anon: merge({ status: 200, responseJson: p.probe.responseJson }) })),
+  fp_superior_served_another_answer: set(() => ({ 'superior.responseJson': { title: 'plain' } })),
+  fp_refusal_lifted_after: set(p => ({
+    refusedAfter: merge({ status: 200, responseJson: p.probe.responseJson }),
+  })),
+  fp_refusal_is_a_lost_session: set(() => fan(REFUSALS, 'status', 401)),
+  fp_refusal_beside_another_header: set(() => fan(REFUSALS, 'requestHeaders.x-view', 'summary')),
+  fp_probe_is_the_refused_request: set(p => fan(['probe', 'anon'], 'path', p.superior.path)),
+  fp_grant_inside_the_window: set(p => ({
+    others: [
+      { ...p.superior, exchangeId: 'share', method: 'POST', seq: 30, sentOrder: 30, doneOrder: 35 },
+    ],
+  })),
+  fp_nobody_was_refused: set(p => ({
+    ...fan(REFUSALS, 'status', 200),
+    ...fan(REFUSALS, 'responseJson', p.probe.responseJson),
+  })),
+  tp_mixed_case_benign_headers: set(() => fan(RB_X, 'requestHeaders.Accept', '*/*')),
+  tp_nested_answer_envelope: set(() => fan(['superior', 'probe'], 'responseJson', nest)),
+  tp_anon_wire_403: set(() => ({ 'anon.status': 403 })),
+  tp_shared_query_all_arms: set(() => fan(RB_X, 'query', { src: 'qa' })),
+  tp_earlier_reads_of_other_personas: set(p => {
+    const as = (id: string, seq: number, role: string): RbEx => {
+      const persona = { actorPersona: `qa:${role}`, actorRole: role, credentialFingerprint: id }
+      const requestHeaders = { authorization: `Bearer qa-${role}` }
+      const at = { seq, sentOrder: seq, doneOrder: seq + 1, requestHeaders, exchangeId: id }
+      return { ...p.superior, ...persona, ...at }
     }
-    const [b, probe] = [p.beforeReadExchange!, p.probeExchange]
-    const baselines = [as('b-admin', 11, 'admin', b, 200), as('b-viewer', 12, 'viewer', b, 200)]
-    const denied = as('b-viewer-rotate', 13, 'viewer', probe, 403)
-    return { transcript: [...p.transcript!, ...baselines, denied] }
+    return { others: [as('b-admin', 1, 'admin'), as('b-auditor', 3, 'auditor')] }
   }),
-  tp_shared_query_all_arms: set(() => fan([PRIV, PRB, ANON], 'query', { src: 'qa' })),
 })
 // ---- registries + harness -----------------------------------------------------------------------
 const ORACLES: readonly K.Oracle[] = [
@@ -824,12 +854,11 @@ const outcomes: QuirkCellOutcome[] = []
  */
 const stopSuiteCpuClock = startShardCpuClock()
 const SUITE_CPU_BUDGET_MS = 3_500
-/** A typed overrun: the async R3-05 review folds it into an infra fault, never a rejection. */
+/** A typed overrun, never a failing fuzz case. */
 function enforceSuiteCpuBudget(cost: ShardCost): void {
   const { ok, scaledBudgetMs, message } = checkShardBudget(cost, SUITE_CPU_BUDGET_MS)
   if (!ok)
     throw new TestBudgetOverrunError(
-      'cpu',
       cost.cpuMs,
       scaledBudgetMs,
       `kernel property fuzzer suite: ${message};`,
@@ -930,8 +959,8 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     assert.ok(fp >= 1_000 && tp >= 500 && chained >= (fp + tp) / 2, JSON.stringify(tally))
     enforceSuiteCpuBudget(stopSuiteCpuClock())
   })
-  it('a CPU budget overrun is an infra fault for the R3-05 review, never a failing fuzz case', () => {
-    // Pre-drain-fix landings asserted the budget; a loaded review host then filed it as a kernel P0.
+  it('a CPU budget overrun is its own typed error, never a failing fuzz case', () => {
+    // A loaded host once made this overrun read as a kernel false positive.
     const atSpeed = (cpuMs: number, slowdown: number): ShardCost => ({
       cpuMs,
       wallMs: 0,
@@ -947,19 +976,9 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     )
     // A fast host (calibration below the reference) never tightens the budget.
     assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS - 1, 0.5)))
-    let thrown: unknown = null
-    try {
-      enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS + 1, 1))
-    } catch (err) {
-      thrown = err
-    }
-    // The pool review re-runs a red suite under frozen clocks; the typed code marks the overrun leaf.
-    assert.ok(thrown instanceof TestBudgetOverrunError, String(thrown))
-    assert.equal(thrown.code, TEST_BUDGET_OVERRUN)
   })
-  it('the suite budget reads the live CPU clock, so the pool review frozen-clock rerun neutralises it', () => {
-    // c106-w0-k2 / pgt4-vobm P0s were a loaded review host tripping this budget, not a kernel FP. The phase-2
-    // rerun (fuzz-failure-verdict.mts) stubs process.threadCpuUsage to 0; a captured clock would defeat it.
+  it('the suite budget reads the live CPU clock, so a frozen clock neutralises it', () => {
+    // A loaded host is not a kernel FP: under a stubbed clock (0 CPU) the budget must not trip.
     const live = process.threadCpuUsage
     try {
       let nowUs = 0

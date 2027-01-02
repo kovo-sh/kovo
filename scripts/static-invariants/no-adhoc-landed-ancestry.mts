@@ -94,14 +94,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('bundle shipping: a base HEAD lacks is shipped as an extra ref to the remote'),
   ],
   [
-    'scripts/lib/kernel-post-merge-review.mts#dispatchKernelPostReviews',
-    not('review scope: a commit main HEAD lacks has nothing to review (reverted: still reviewed)'),
-  ],
-  [
-    'scripts/lib/kernel-post-review-scan.ts#isStrictAncestorOrUnknown',
-    not('ordering: a review closer older than the pending commit cannot close it'),
-  ],
-  [
     'scripts/lib/kernel-reviewer-sessions.mts#isAncestor',
     not('review-session chains: a prior pass head must be an ancestor of HEAD'),
   ],
@@ -122,24 +114,16 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review vouching: the reviewed head equals or descends from the passing review head'),
   ],
   [
-    'scripts/lib/kovo-dispatch-kernel-review.mjs#runAuthorRevision',
+    'scripts/lib/kovo-dispatch-kernel-review-session.mts#runAuthorRevision',
     not('history rewrite guard: an author revision must descend from the prior head'),
   ],
   [
-    'scripts/lib/kovo-dispatch-kernel-review.mjs#reviewerHeadMoveProblem',
+    'scripts/lib/kovo-dispatch-kernel-review-guards.mts#reviewerHeadMoveProblem',
     not('history rewrite guard: a head moved during review must descend from its start'),
-  ],
-  [
-    'scripts/lib/kovo-dispatch-recovered-attest.mts#admitKernelLaneHead',
-    not('attestation chain: the tip must descend from the attested head'),
   ],
   [
     'scripts/lib/kovo-dispatch-resume-placement.mts#landedRepairSkip',
     debt('settles a merge-failed row as already-landed once its tip is on main'),
-  ],
-  [
-    'scripts/lib/kovo-dispatch-review-commit.mts#isStrictAncestor',
-    not('ordering: a review closer must come after the pending commit'),
   ],
   [
     'scripts/lib/kovo-dispatch-target-branch.mts#isAncestor',
@@ -178,10 +162,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not(
       'enqueue skip: a sha base already contains makes the merge a no-op whatever later reverts did',
     ),
-  ],
-  [
-    'scripts/lib/merge-train-enqueue-kernel-lane.mts#runEnqueueKernelLane',
-    not('fast-forward CAS guard: the lane-stamped head must descend from --sha'),
   ],
   [
     'scripts/lib/merge-train-force-land.mts#checkForceLand',
@@ -230,8 +210,30 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     debt('accepts an ALREADY_ON_MAIN stop line once the cited commit is in the integration ref'),
   ],
   [
+    'scripts/lib/pool-remote-job.mts#isAncestor',
+    not(
+      'job base choice: recovered commits are continued from only when they build on the planned base',
+    ),
+  ],
+  [
     'scripts/lib/post-merge-full-sweep-ledger.mts#containsCommit',
     not('sweep scope: which of local / origin base contains the other'),
+  ],
+  [
+    'scripts/lib/post-merge-review-backlog-p0.mts#filedFinding',
+    not('range check: the base a filed finding names must lie before its head'),
+  ],
+  [
+    'scripts/lib/post-merge-review-own-reverts.mts#grewFromBase',
+    not('reviewed range: its head must descend from its base before a revert in it is ignored'),
+  ],
+  [
+    'scripts/lib/post-job-remote-session.mts#attachWorktree',
+    not('re-attach safety: a detached HEAD is left only when the job branch already holds it'),
+  ],
+  [
+    'scripts/lib/post-job-remote-session.mts#fastForwardPulled',
+    not('pull-back of a sha the job branch already holds is a no-op'),
   ],
   [
     'scripts/lib/pre-enqueue-merged-commit.mts#mergedCommit',
@@ -248,6 +250,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
   [
     'scripts/lib/remote-bundle-fetch.mts#remoteSharedBuildLinkLines',
     not('build-stamp staleness: link a shared build/ only from an ancestor stamp'),
+  ],
+  [
+    'scripts/lib/session-tests-broker.mts#fetchSnapshot',
+    not("request check: the base a session names must be in its own snapshot's history"),
   ],
   [
     'scripts/lib/stale-revert-guard.mts#isAncestor',
@@ -304,16 +310,20 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review lineage: re-review only the delta since a prior BLOCK head'),
   ],
   [
-    'scripts/pool-exec.mjs#shipBundleIfNeeded',
-    not('bundle shipping: the remote HEAD as an incremental prerequisite'),
-  ],
-  [
     'scripts/lib/pool-remote-script.mts#buildRemoteJobScript',
     not('bundle shipping: a thin out.bundle when the output descends from base'),
   ],
   [
     'scripts/lib/pool-remote-ship.mts#prepareAndShipBundle',
     not('bundle shipping: which prerequisites / extra refs the node already has'),
+  ],
+  [
+    'scripts/lib/pool-remote-ship.mts#remoteHeadPrerequisite',
+    not('bundle shipping: the remote HEAD as an incremental prerequisite'),
+  ],
+  [
+    'scripts/release-resolve-candidate.sh#<top-level>',
+    not('release scope: only a commit in origin/main or origin/release/v* history may be released'),
   ],
   [
     'scripts/sync-remote-main.mjs#planSync',
@@ -326,6 +336,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
   [
     'scripts/sync-warm-farm.sh#<top-level>',
     not('fast-forward guards: incremental bundle vs REMOTE_AHEAD, remote FF-only'),
+  ],
+  [
+    'scripts/worker-self-check.sh#<top-level>',
+    not('diff base: a main merged mid-session is newer than, or diverged from, the landing base'),
   ],
 ])
 

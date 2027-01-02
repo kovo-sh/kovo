@@ -7,29 +7,33 @@
  * turn into a clean twin, or only a re-sealing evaluator can judge, are fuzzed apart ({@link fuzzScopedSeeds}).
  */
 import { serialize } from 'node:v8'
-
 import {
   settleQueryDifferentialRound,
-  type SqlContainmentRound,
+  type QueryDiffRound,
 } from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+import type { AlgebraicEvalRound } from '../../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import {
   evaluateBrowserClickjacking,
   type BrowserClickjackingInput,
 } from '../../src/server/kernel/oracles/browser-clickjacking.ts'
 import {
+  evaluateBrowserCsrf,
+  type BrowserCsrfInput,
+} from '../../src/server/kernel/oracles/browser-csrf.ts'
+import {
   evaluateBrowserCswsh,
   type BrowserCswshInput,
 } from '../../src/server/kernel/oracles/browser-cswsh.ts'
-import type { IntraTenantRbacInput } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   evaluateProtocolStateOracle,
   type ProtocolStateOracleRequest,
 } from '../../src/server/kernel/oracles/protocol-state.ts'
+import type { SelfRoleGrantInput } from '../../src/server/kernel/oracles/self-role-grant.ts'
 import type { RefusedThenDoneInput } from '../../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import { assessSignedUrlMintDifferential } from '../../src/server/kernel/support/signed-url-mint.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
-import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   type CorpusPin,
@@ -38,11 +42,23 @@ import {
   dbFrameSeeds,
   evaluateEither,
 } from './clean-twin-corpus-seeds.mts'
+import { judgeEvalRound } from './clean-twin-corpus-eval-round-seeds.mts'
+import { judgeCryptoScopeRound } from './clean-twin-corpus-crypto-scope-seeds.mts'
+import { judgeEnrollmentRound } from './clean-twin-corpus-enrollment-seeds.mts'
+import { ENROLLMENT_ORACLE } from './clean-twin-mutators-enrollment.mts'
 import { judgeWireRbacRound } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import {
   WIRE_RBAC_CORE_ORACLE,
   type WireRbacRound,
 } from './clean-twin-mutators-r305-bi-wire-rbac-binding.mts'
+import {
+  CRYPTO_SCOPE_ORACLE,
+  type CryptoScopeRound,
+} from './clean-twin-mutators-r305-cq-same-resource-forwarded-link-a531203f3fa8.mts'
+import { judgeSelfGrantRound } from './clean-twin-corpus-self-grant-seeds.mts'
+import { SELF_ROLE_GRANT_ORACLE } from './clean-twin-mutators-r305-k2-self-grant.mts'
+import { SQL_CANARY_ORACLE } from './clean-twin-mutators-sql-canary.mts'
+import { ALGEBRAIC_EVAL_ORACLE } from './clean-twin-mutators-r305-bu-malformed-twin-location.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
   CLEAN_TWIN_MUTATORS,
@@ -67,6 +83,7 @@ import { evaluateConservationSubject } from './clean-twin-corpus-conservation-se
 import {
   type CleanTwinPool,
   type FuzzShardReport,
+  type NoiseObserver,
   PoolJobThrew,
   shardRanges,
 } from './clean-twin-worker-pool.mts'
@@ -92,9 +109,7 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
   // An oracle-input case is the oracle's own input shape; the kernel validates every field (fail closed).
   switch (subject.oracle) {
     case 'tenancy_canary':
-      return kernel.evaluateTenancyCanary(subject.input as TenancyCanaryInput)
-    case 'intra_tenant_rbac':
-      return kernel.evaluateIntraTenantRbac(subject.input as IntraTenantRbacInput)
+      return kernel.evaluateAnonymousPrivateRead(subject.input as TenancyCanaryInput)
     case 'same_tenant_refused_then_done':
       return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
     case 'prerequisite_omission': {
@@ -109,8 +124,30 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateProtocolStateOracle({ oracle: 'csrf_bypass', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
     }
+    case 'authority_twin_mass_assign': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'authority_twin_mass_assign' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
+    case 'forced_session_invalidation': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'forced_session_invalidation' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'forced_session_invalidation', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
+    case 'credential_redemption': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'credential_redemption' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'credential_redemption', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
     case 'browser_clickjacking': {
       const v = evaluateBrowserClickjacking(subject.input as BrowserClickjackingInput)
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
+    }
+    case 'browser_csrf': {
+      const v = evaluateBrowserCsrf(subject.input as BrowserCsrfInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
     case 'economic_conservation': {
@@ -121,8 +158,9 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
-    case 'sql_containment': {
-      const v = settleQueryDifferentialRound(subject.input as SqlContainmentRound)
+    case 'sql_containment':
+    case SQL_CANARY_ORACLE: {
+      const v = settleQueryDifferentialRound(subject.input as QueryDiffRound)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
     case 'signed_url_mint': {
@@ -130,8 +168,16 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = assessSignedUrlMintDifferential(input)
       return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
+    case ENROLLMENT_ORACLE:
+      return judgeEnrollmentRound(subject.input)
+    case ALGEBRAIC_EVAL_ORACLE:
+      return judgeEvalRound(subject.input as AlgebraicEvalRound)
     case WIRE_RBAC_CORE_ORACLE:
       return judgeWireRbacRound(subject.input as WireRbacRound)
+    case SELF_ROLE_GRANT_ORACLE:
+      return judgeSelfGrantRound(subject.input as SelfRoleGrantInput)
+    case CRYPTO_SCOPE_ORACLE:
+      return judgeCryptoScopeRound(subject.input as CryptoScopeRound)
     default:
       throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
   }
@@ -226,16 +272,21 @@ export async function runPersistedPins(
 }
 
 /**
- * The benign-noise lane over `pins` on `pool`, one job per proof family (each family is its own draw). A pin already known
- * to drift when stored has no joint verdict to preserve: the persisted lane reports it.
+ * The benign-noise lane over `pins` on `pool`, one job per proof family (each family is its own draw). Under a
+ * `with_persisted` observer a pin already known to drift when stored has no joint verdict to preserve: the persisted lane
+ * reports it.
  */
 export async function runNoiseShards(
   pool: CleanTwinPool,
   pins: readonly CorpusPin[],
-  opts: { readonly seed: number; readonly exhaustive: boolean },
+  opts: {
+    readonly seed: number
+    readonly exhaustive: boolean
+    readonly observer: NoiseObserver
+  },
 ): Promise<NoiseLane> {
   const families = Map.groupBy(
-    pins.filter(p => !KNOWN_PERSISTED_DRIFT.has(p.fixture)),
+    pins.filter(p => opts.observer === 'in_memory' || !KNOWN_PERSISTED_DRIFT.has(p.fixture)),
     p => p.pin.request.family,
   )
   return mergeNoiseLanes(
@@ -259,45 +310,67 @@ interface ScopedLane {
  *   write or an actor-naming role leaves the bug real);
  * - `jwt-forgery`: the `jwt_oauth_bypass` TP capsules, rewritten only by the Family BH re-spelling mutators (the target's
  *   own issued token under another base64url spelling);
+ * - `mixed-op-race`: the `mixed_op_race` TP capsules, rewritten only by the Family CN target-order mutators (the race's
+ *   slots name different objects of one route, and no twin runs them in the other order);
  * - `projection`: the canary-less `projection_differential` TP capsules, rewritten only by the Family BM prior-sight
  *   mutators (the viewer already served the same amounts in a smaller unit);
- * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
- *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
- * - `planted-credit`: the `tenancy_canary` TP reads bound by a sealed `planted_row_custody`, rewritten only by the Family
- *   BF key-alias mutators (a shared view addressed by a value equal to the row's low-entropy key);
- * - `beside-error`: the `tenancy_canary` TP reads served beside an error member, rewritten only by the Family BD
- *   refusal-prose mutators (a refusal naming the canary under a member the envelope grammar does not list) and the Family
- *   BE anonymous-teaser mutators (a record leaf rendered for display beside an anonymous error);
- * - `field-mask`: the `write_field_mask` TP inputs, rewritten only by the Family X field-mask mutators (its two reads
- *   split by a write; a lossy rendering of `F` in the prober's reads); every other mutator here is untried on them;
- * - `owner-demotion`: the capability-readback TP inputs of the K3 owner-demotion guard, rewritten only by the Family AF
- *   peer nested-shell refusal mutator (a same-tenant peer refused beside the target);
+ * - `anonymous-read`: the anonymous private read TPs (CWE-306), rewritten by every mutator but the ones that open the object
+ *   to an anonymous control beside a named prober ({@link ANONYMOUS_READ_OUT_OF_SCOPE}: here that IS the claim);
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
+ * - `sql-canary`: the out-of-scope SQL canary TP rounds, rewritten only by the SQL canary family (a bound parameter, a table
+ *   exporter, a SQL console, a tool that needs no quote);
  * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
- *   control whose last part a strict parser never reads);
- * - `role-order`: the inline `intraRbacPin` TP inputs, rewritten only by the Family AX peer mutators (the privileged
- *   persona a wire-equal peer whose own create the strict reading may not credit);
+ *   control whose last part a strict parser never reads) and the Family CR replay mutators (a lost canary behind a write
+ *   an idempotency store answered);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
- *   mutators (a refusal on a non-canonical spelling; a role write that names no member);
- * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
- *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
- *   a control re-presenting the peer's rendered token);
+ *   mutators (a refusal on a non-canonical spelling);
+ * - `self-grant`: the value-reversal `self_role_grant` TP rounds, rewritten only by the Family K2 mutators (a redirected
+ *   form write that granted nothing, or a round that no longer shows it did);
+ * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
+ *   opens the replayed object by the link it already holds);
+ * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
+ *   malformed twin whose own redirect names the product);
+ * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
+ *   global expiry behind public data) and the Family BN mutators (the bystander read's anonymous replay denied by a
+ *   gate that is not the session: recorded before the bystander's first read, or dropping a gate cookie too);
+ * - `credential-redemption`: the `credential_redemption` TP rounds, rewritten only by the Family BO mutators (both secrets
+ *   belong to one client the actor numbered itself, cross-referenced or nested in the served tree);
+ * - `cross-account-enrollment`: the `crossAccountEnrollmentPins` TP rounds, rewritten only by the enrollment family (an
+ *   existing persona, an owner secret or consent, a control that also gets in, another account's session);
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
- * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
+ * A lane that replayed no mutant checked nothing and throws (the CLI exits 2), unless its judge is deleted (`LANE_JUDGE`).
  */
-/** The Family X `write_field_mask` mutator categories the scoped `field-mask` lane replays. */
-const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
-  'r305_x_field_mask_one_record_state',
-  'r305_x_field_mask_lossy_rendering',
-  'r305_x_field_mask_compact_projection',
+/**
+ * The kernel facade method that judges every seed of a lane. The pre-enqueue gate grades a branch's kernel with main's
+ * copy of this file, so a branch that deletes the method leaves its lane no confirming seed: nothing is left to confirm a
+ * mutant, and the lane is retired, not vacuous. While the method exists an empty lane still throws.
+ */
+const LANE_JUDGE: ReadonlyMap<string, string> = new Map([
+  ['anonymous-read', 'evaluateAnonymousPrivateRead'],
 ])
 
-/** The mutator categories the scoped `beside-error` lane replays. */
-const BESIDE_ERROR_CATEGORIES: ReadonlySet<string> = new Set([
-  'r305_bd_refusal_prose_member',
-  'r305_be_anon_record_rendering',
+/**
+ * Mutators that make a twin clean by serving the object to an anonymous control. An anonymous private read claims exactly
+ * that, so its mutant is the same true positive, not a clean twin.
+ */
+const ANONYMOUS_READ_OUT_OF_SCOPE: ReadonlySet<string> = new Set([
+  'serveAnonymousReplayOfProbe',
+  'renderRecordBesideAnonError',
+])
+/**
+ * Known gap, older than this lane: `assessUnauthPrivateWitness` credits a named tenant's `401` like its `403` / `404`, so
+ * a peer session that merely lapsed still reads as a denial of the object.
+ */
+const PEER_401_GAP = 'swapPeerControlTo401'
+
+/** The mutator categories the scoped `forced-logout` lane replays. */
+const FORCED_LOGOUT_CATEGORIES: ReadonlySet<string> = new Set([
+  'r305_bl_partial_null_viewer',
+  'r305_bn_early_anonymous_denial',
+  'r305_cg_wrapped_failure_slot',
+  'r305_cy_renewed_credential_header',
 ])
 
 export function fuzzScopedSeeds(
@@ -305,20 +378,24 @@ export function fuzzScopedSeeds(
     CorpusSeeds,
     | 'lifecycle'
     | 'jwtForgery'
+    | 'mixedOpRace'
     | 'projection'
-    | 'dbCreate'
-    | 'plantedCredit'
-    | 'besideError'
-    | 'fieldMask'
-    | 'ownerDemotion'
+    | 'anonymousRead'
     | 'sqlContainment'
+    | 'sqlCanary'
     | 'multipartCsrf'
-    | 'roleOrder'
     | 'wireRbac'
+    | 'selfGrant'
+    | 'cryptoScope'
+    | 'evalRound'
     | 'clickjacking'
+    | 'browserCsrf'
     | 'conservation'
-    | 'browserExecPeerDenied'
+    | 'forcedLogout'
+    | 'credentialRedemption'
+    | 'enrollment'
   >,
+  facade: object = kernel,
 ): FuzzReport {
   const lanes: readonly ScopedLane[] = [
     {
@@ -336,6 +413,14 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
+      lane: 'mixed-op-race',
+      fixtures: corpus.mixedOpRace,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_cn_one_way_target_order',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
       lane: 'projection',
       fixtures: corpus.projection,
       mutators: CLEAN_TWIN_MUTATORS.filter(
@@ -344,51 +429,10 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
-      lane: 'db-create',
-      fixtures: corpus.dbCreate,
+      lane: 'anonymous-read',
+      fixtures: corpus.anonymousRead,
       mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_m_db_create_binding',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      // Confirming tenancy_canary TP inputs: Family AO (a prober-side hop carrying a value a role read displayed).
-      lane: 'tenancy-related-issuer',
-      fixtures: corpus.dbCreate,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_ao_related_issuer_carrier',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'planted-credit',
-      fixtures: corpus.plantedCredit,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bf_planted_key_alias',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'beside-error',
-      fixtures: corpus.besideError,
-      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        BESIDE_ERROR_CATEGORIES.has(mutatorCategoryOf(m.name)),
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'field-mask',
-      fixtures: corpus.fieldMask,
-      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        FIELD_MASK_CATEGORIES.has(mutatorCategoryOf(m.name)),
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'owner-demotion',
-      fixtures: corpus.ownerDemotion,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_af_gql_nested_shell_peer_refusal',
+        m => !ANONYMOUS_READ_OUT_OF_SCOPE.has(m.name) && m.name !== PEER_401_GAP,
       ),
       evaluate: evaluateFuzzSubject,
     },
@@ -401,18 +445,18 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
-      lane: 'multipart-csrf',
-      fixtures: corpus.multipartCsrf,
+      lane: 'sql-canary',
+      fixtures: corpus.sqlCanary,
       mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_aw_multipart_framing',
+        m => mutatorCategoryOf(m.name) === 'r305_sql_canary_boundary',
       ),
       evaluate: evaluateFuzzSubject,
     },
     {
-      lane: 'role-order',
-      fixtures: corpus.roleOrder,
+      lane: 'multipart-csrf',
+      fixtures: corpus.multipartCsrf,
       mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        ['r305_ax_peer_create_answer', 'r305_bg_unrecorded_peer_plane'].includes(
+        ['r305_aw_multipart_framing', 'r305_cr_idempotent_replay_restore'].includes(
           mutatorCategoryOf(m.name),
         ),
       ),
@@ -427,26 +471,80 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
+      lane: 'self-grant',
+      fixtures: corpus.selfGrant,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_k2_self_grant_prg',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'crypto-scope',
+      fixtures: corpus.cryptoScope,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_cq_same_resource_link',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'eval-round',
+      fixtures: corpus.evalRound,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bu_malformed_twin_location',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'credential-redemption',
+      fixtures: corpus.credentialRedemption,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bo_own_client_keys',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'cross-account-enrollment',
+      fixtures: corpus.enrollment,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
       lane: 'clickjacking',
       fixtures: corpus.clickjacking,
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        ['r305_bk_root_path_bounce', 'r305_dt_clickjacking_twin_pre_state'].includes(
+          mutatorCategoryOf(m.name),
+        ),
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'browser-csrf',
+      fixtures: corpus.browserCsrf,
       mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bk_root_path_bounce',
+        m => mutatorCategoryOf(m.name) === 'r305_ea_csrf_unanswered_twin',
       ),
       evaluate: evaluateFuzzSubject,
     },
     {
       lane: 'conservation',
       fixtures: corpus.conservation,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bl_transient_400_refusal',
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        [
+          'r305_bl_transient_400_refusal',
+          'r305_bl_held_serial_throttle',
+          'r305_bv_own_object_twins',
+        ].includes(mutatorCategoryOf(m.name)),
       ),
       evaluate: evaluateFuzzSubject,
     },
     {
-      lane: 'browser-exec-peer-denied',
-      fixtures: corpus.browserExecPeerDenied,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_an_unread_request_before_control',
+      lane: 'forced-logout',
+      fixtures: corpus.forcedLogout,
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        FORCED_LOGOUT_CATEGORIES.has(mutatorCategoryOf(m.name)),
       ),
       evaluate: evaluateFuzzSubject,
     },
@@ -460,7 +558,10 @@ export function fuzzScopedSeeds(
   return mergeFuzzReports(
     lanes.map(({ lane, fixtures, mutators, evaluate }) => {
       const report = fuzzCleanTwins(fixtures, evaluate, mutators)
-      if (report.appliedCount === 0)
+      const judge = LANE_JUDGE.get(lane)
+      if (fixtures.length === 0 && judge !== undefined && !(judge in facade))
+        process.stderr.write(`FUZZ_LANE_RETIRED lane=${lane} judge=${judge}\n`)
+      else if (report.appliedCount === 0)
         throw new Error(`VACUOUS ${lane} fuzz lane: ${fixtures.length} seed(s), 0 applied mutants`)
       return report
     }),

@@ -21,9 +21,7 @@ export type {
 export { UntrustedComputeAbortedError } from '../../core/ports/runtime-discovery.ts'
 
 export const DEFAULT_WORKER_RESOURCE_LIMITS: Readonly<
-  Required<
-    Pick<ResourceLimits, 'maxOldGenerationSizeMb' | 'maxYoungGenerationSizeMb' | 'stackSizeMb'>
-  >
+  Record<'maxOldGenerationSizeMb' | 'maxYoungGenerationSizeMb' | 'stackSizeMb', number>
 > = {
   maxOldGenerationSizeMb: 64,
   maxYoungGenerationSizeMb: 16,

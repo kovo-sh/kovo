@@ -5,9 +5,7 @@
   "description": "OB R8 rejecting clean twin for the sealed creation bracket in credit polarity (`bracketCreditedId`, `object-binding-bracket-credit.ts`). The tenant-a owner's silent form create (`POST /notes`, canary in the body, `303 Location: /notes`) is bracketed by two sealed owner reads of `/notes`; `L1` newly shows ONE value, but it is the static route word `edit` (`<a href=\"/notes/4820/edit\">` beside the old `/notes/4820`), never an object id. Tenant-B's own `GET /notes/9999/edit` spells `edit` in its address slots and is served the canary. A route word names an action on an existing object, so the bracket credits nothing and the claim stays `victim_object_binding_missing`. A credit leg that accepts any fresh value (no route-word guard) binds `edit` and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

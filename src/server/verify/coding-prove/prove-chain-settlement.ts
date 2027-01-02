@@ -65,19 +65,21 @@ import {
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { ScopeEdits } from '../../host-fact-custody-seal.ts'
-import { chainSessionCustodyOf } from './prove-session-custody.ts'
+import { chainSessionCustodyForScope } from './prove-session-custody.ts'
 import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { mintExchangeId } from '../../core/ids/custody-ids.ts'
-import type {
-  AblationOutcome,
-  BuildableChainEdge,
-  ChainActorAdmission,
-  ChainEdge,
-  ChainEdgeIntent,
-  ChainSettlementOutcome,
-  NotSentAblation,
-  ObservedChainEdge,
-  ResolvedBrowserPivot,
+import {
+  hopIdOf,
+  swapHandles,
+  type AblationOutcome,
+  type BuildableChainEdge,
+  type ChainActorAdmission,
+  type ChainEdge,
+  type ChainEdgeIntent,
+  type ChainSettlementOutcome,
+  type NotSentAblation,
+  type ObservedChainEdge,
+  type ResolvedBrowserPivot,
 } from './prove-chain-types.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -92,6 +94,12 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { unsettledCandidatesOf } from './choreography/universal-set.ts'
 import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-ledger.ts'
+import {
+  isAttestedOutOfRootCrossPrincipalForgery,
+  resolveForgedChainHops,
+  validateForgedChainHops,
+  type ForgedChainRefusalCode,
+} from './prove-forge-session-settlement.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
 import type { CompositeGradeInput } from '../composite-grade.ts'
@@ -121,6 +129,7 @@ type ChainReceiptRefusalCode =
   | 'chain_async_pivot_viewer_undeclared'
   | 'chain_universal_class_unresolved'
   | 'chain_fork_scope_split'
+  | ForgedChainRefusalCode
   | PlaneRefusalCode
 
 /** Kernel-judged composite of one round: the receipt, the kernel verdict and the host grade facts of the chain. */
@@ -191,8 +200,7 @@ function decoySwapOf(
   const chainOrder = occurrenceOrder(rawTextOf(consumer), chainHandles)
   if (decoyOrder === null || chainOrder === null) return null
   const swap = new Map(decoyOrder.map((d, i) => [d, chainOrder[i]!] as const))
-  const back = (text: string): string =>
-    [...swap].reduce((acc, [from, to]) => acc.replaceAll(from, to), text)
+  const back = (text: string): string => swapHandles(text, swap)
   const backHeaders = Object.fromEntries(
     Object.entries(decoy.rawRequestHeaders).map(([k, v]) => [k, back(v)]),
   )
@@ -249,8 +257,6 @@ function chainSettlementOf(edges: readonly ObservedChainEdge[]): ChainSettlement
   }
   return { kind: 'buildable', edges: buildable }
 }
-
-const hopIdOf = (step: number): string => `hop${step}`
 
 /** The chain's browser pivot over the run fact log: none, refused, or its recorded traces (declared viewers only). */
 function resolveBrowserPivot(
@@ -309,6 +315,7 @@ function compositeReceiptOf(
   hopExchanges: readonly RecordedProveExchange[],
   edges: readonly BuildableChainEdge[],
   cryptoEdges: readonly CausalEdgeBinding[],
+  forgedControlIds: readonly string[],
   pivot: ResolvedBrowserPivot | null,
   planes: PlaneProjection,
 ): CompositeProofReceipt {
@@ -333,7 +340,9 @@ function compositeReceiptOf(
     ...planes.pivots,
   ]
   const terminal = hopExchanges.at(-1)!
-  const controls = [...new Set(edges.map(e => String(e.ablation.exchange)))]
+  const controls = [
+    ...new Set([...edges.map(e => String(e.ablation.exchange)), ...forgedControlIds]),
+  ]
   if (pivot !== null) {
     const { hop, edge } = pivotHopOf(pivot, exchangeHops.length)
     const browserClass = resolveTerminalContract(callerClass) === 'browser'
@@ -405,7 +414,10 @@ function settleDeclaredChain(
   const hopExchanges = chain.hops.map(id => byId.get(id))
   if (hopExchanges.some(ex => ex === undefined))
     return refused('chain_hop_unrecorded', 'a chain hop is not a recorded exchange of the round')
-  const hops = hopExchanges as RecordedProveExchange[]
+  const hops = resolveForgedChainHops(state, hopExchanges as RecordedProveExchange[], byId)
+  const forgedCheck = validateForgedChainHops(core, state, runLog, hops, byId)
+  if (forgedCheck.kind === 'refused') return refused(forgedCheck.code, forgedCheck.detail)
+  const forgedControlIds = forgedCheck.controlIds
   const cryptoEdges = chainCryptoEdgesOf(runLog, hops)
   if (chain.edges.length === 0 && pivot === null && cryptoEdges.length === 0) {
     const detail = 'no kovo.hop carried a kovo.bindFromHop value or planted a browserExecNonce'
@@ -429,20 +441,21 @@ function settleDeclaredChain(
     return refused('chain_hop_unrecorded', 'a chain edge names no recorded consumer hop')
   const settlement = chainSettlementOf(observed as ObservedChainEdge[])
   if (settlement.kind === 'refused') {
-    const where =
-      settlement.code === 'chain_ablation_unsent'
-        ? `the ablation control of hop ${settlement.edge.intent.consumerStep} was not sent`
-        : 'no chain declared'
-    return refused(settlement.code, where)
+    const { consumerStep } = settlement.edge.intent
+    return refused(settlement.code, `the ablation control of hop ${consumerStep} was not sent`)
   }
   const edges = settlement.edges
   // P5C: every hop and decoy on the live target, or every one of them on ONE probe fork.
-  const decoyOf = edges.map(e => String(e.ablation.exchange))
-  const forkSplit = chainForkScopeRefusalOf(state.fork.scopes, chain.hops.map(String), decoyOf)
+  const decoyOf = [...edges.map(e => String(e.ablation.exchange)), ...forgedControlIds]
+  const forkSplit = chainForkScopeRefusalOf(
+    state.fork.scopes,
+    hops.map(h => h.exchangeId),
+    decoyOf,
+  )
   if (forkSplit !== null) return refused('chain_fork_scope_split', forkSplit)
   const firstStep = hops.length + (pivot === null ? 0 : 1)
   const ports = chainPlaneBindPortsOf(core, state)
-  const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep, hopIdOf })
+  const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep })
   if (projected.kind === 'refused') return refused(projected.code, projected.detail)
   const planes = projected.planes
   const receipt = compositeReceiptOf(
@@ -452,16 +465,22 @@ function settleDeclaredChain(
     hops,
     edges,
     cryptoEdges,
+    forgedControlIds,
     pivot,
     planes,
   )
-  const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
+  const decoyIds = new Set([
+    ...settlement.edges.map(e => String(e.ablation.exchange)),
+    ...forgedControlIds,
+  ])
   const acceptedWrites = new Set(state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId))
   const custodyArms = edges.map(e => ({
     producer: String(e.intent.producer),
     decoy: String(e.ablation.exchange),
     consumer: String(e.consumer),
   }))
+  // `chainForkScopeRefusalOf` proved one universe for every hop and decoy, so the first hop's fork is the chain's.
+  const forkId = state.fork.scopes.find(s => s.exchangeId === hops[0]?.exchangeId)?.forkId ?? null
   const correlations = new Map<string, string[]>()
   const correlate = (id: string, cid: string) =>
     correlations.set(id, [...(correlations.get(id) ?? []), cid])
@@ -483,7 +502,7 @@ function settleDeclaredChain(
       tainted: new Set([...decoyIds, ...acceptedWrites]),
       correlations,
       entities,
-      sessionCustody: chainSessionCustodyOf(runLog, custodyArms, acceptedWrites),
+      sessionCustody: chainSessionCustodyForScope(runLog, custodyArms, acceptedWrites, { forkId }),
     },
     planes,
   )
@@ -569,11 +588,19 @@ function selfGrantedTerminal(state: RoundState, settlement: ChainReceiptSettleme
     if (e.kind === 'async_pivot_binding' || e.toHopId !== terminalHop) return false
     const cited = e.kind === 'value_binding' ? e.sourceExchangeId : hopExchange.get(e.fromHopId)
     const source = cited === undefined ? undefined : (producerOfDelivery.get(cited) ?? cited)
-    return source !== undefined && actorOf.get(source) === actorOf.get(terminal)
+    if (source === undefined || actorOf.get(source) !== actorOf.get(terminal)) return false
+    // G5: exempt ONLY an attested out-of-root secret read whose forged principal differs from the actor.
+    if (
+      e.kind === 'derived_crypto_binding' &&
+      isAttestedOutOfRootCrossPrincipalForgery(state, source, terminal, e)
+    )
+      return false
+    return true
   })
 }
 
-const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
+/** `r` with why its chain settled nothing; a confirmed result stands as it is. */
+export const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
   r.confirmed ? r : { ...r, hint: r.hint ? `${r.hint}\n${line}` : line }
 
 /** One caller class's judgment of the round chain (counted; only `settled` may confirm the round). */
@@ -628,7 +655,8 @@ function judgeChainUnder(
  * confirmed composite; every other composite outcome (refusal, rejection, or a confirmation of another class) only
  * annotates a rejected round's hint and is counted, never confirming or un-confirming the caller's oracle. A universal
  * round (`kovo-run --prove`, no oracle) is judged under its settled / candidate underlying oracles' classes (never the
- * literal `universal`) and settles only when exactly ONE class confirms (reported as that oracle's witness).
+ * literal `universal`) and settles only when exactly ONE class confirms (reported as that oracle's witness, with every
+ * single-hop confirmation of the round kept beside it under its own receipt).
  */
 export function settleChainReceipt(
   core: ProveHostCore,
@@ -651,13 +679,27 @@ export function settleChainReceipt(
       const settled = judged.filter(x => x.j.kind === 'settled')
       const only = settled.length === 1 ? settled[0]! : null
       if (only !== null && only.j.kind === 'settled') {
+        const { oracle } = only.c
+        const single = singleHop.witness?.kind === 'settled' ? singleHop.witness : null
+        // The composite leads; every single-hop confirmation, the first one included, stands beside it.
+        const alsoConfirmed =
+          single === null
+            ? []
+            : [
+                { oracle: single.oracle, settledAs: single.settledAs, result: singleHop },
+                ...single.alsoConfirmed,
+              ]
+        const own = alsoConfirmed.find(c => c.oracle === oracle)?.result ?? singleHop
         const witness = {
           kind: 'settled',
-          oracle: only.c.oracle,
+          oracle,
+          settledAs: { kind: 'chain_composite' },
+          alsoConfirmed,
+          markedProbeId: single?.markedProbeId ?? null,
           candidates: classes.candidates,
           unsettled: unsettledCandidatesOf(singleHop.witness),
         } as const
-        return { ...compositeRoundResult(singleHop, only.j.settlement), witness }
+        return { ...compositeRoundResult(own, only.j.settlement), witness }
       }
       if (settled.length > 1)
         core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.universal_ambiguous`, 1)

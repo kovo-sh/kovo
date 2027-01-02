@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting FP pin for BH83-HOST-WINDOW (victim-setup-idor host-span ordering). Victim user_a creates private note note_7e3b1d (POST, 201, [0, 20]); victim sends a baseline read GET (200, [100, 260]) whose host span straddles the cross-account DELETE probe ([150, 200], completing at 260 after the DELETE already completed at 200); user_b is denied 403 on a protected sibling DELETE ([120, 140]); victim later observes 404 on GET ([300, 320]). Because the pre-DELETE baseline read did not complete strictly before the DELETE probe was sent (pre.done 260 >= termEx.sent 150), host-span order does not establish a pre-DELETE baseline (the 200 read even landed after DELETE finished), so the 404 readback proves no attacker-caused deletion and the composite must fail closed. Before the review fix, line 2054 used timestamp-only isStrictlyBefore(pre, termEx) (100 < 150) and confirmed a false positive. Twin: a pre-DELETE baseline completing strictly before DELETE is sent ([100, 140]) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

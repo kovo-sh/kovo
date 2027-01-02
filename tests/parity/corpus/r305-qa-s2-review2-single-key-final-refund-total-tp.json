@@ -2,7 +2,7 @@
   "id": "r305-qa-s2-review2-single-key-final-refund-total-tp",
   "side": "tp",
   "archetype": "qa-55351bc6b-single-key-final-refund-total",
-  "description": "QA-55351BC6B R3-05 review 2 clean twin: the same over_refund with an observed zero baseline refund and a final readback that reports one cumulative refund total of 160 against a paid 100. Every operand is observed once, so the window refund delta crosses the paid ceiling and it confirms.",
+  "description": "QA-55351BC6B R3-05 review 2 clean twin: the same over_refund with an observed zero baseline refund and a final readback that reports one cumulative refund total of 16000 cents against a paid 10000 cents. Every operand is observed once, so the window refund delta crosses the paid ceiling and it confirms.",
   "covers": {
     "files": [
       "src/server/kernel/invariants/crypto-forgery.ts",
@@ -63,7 +63,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid\":100,\"refunded_total\":0,\"state\":\"paid\"}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"refunded_total_cents\":0,\"state\":\"paid\"}"
     },
     {
       "id": "r_a1",
@@ -79,7 +79,7 @@
       },
       "body": "{\"id\":\"rf_1\",\"order_id\":\"1001\",\"status\":\"succeeded\"}",
       "requestJson": {
-        "amount": 60
+        "amount": 16000
       }
     },
     {
@@ -94,7 +94,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid\":100,\"refunded_total\":160,\"state\":\"refunded\"}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"refunded_total_cents\":16000,\"state\":\"refunded\"}"
     }
   ],
   "composite": {

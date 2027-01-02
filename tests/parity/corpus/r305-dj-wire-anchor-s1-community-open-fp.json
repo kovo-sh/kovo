@@ -5,9 +5,8 @@
   "description": "R3-05 rejecting FP pin (DJ-WIRE-ANCHOR S1, same-route wire-control authority; F1 non-vacuous twin). Tenant-A owner creates an item sending only a title; the server reports unsent, recipient-free boolean audience flags (`is_restricted: false`, `private: false`) on a REST record echoing its own `url` (so the C26 server-default strip refuses it): the DRV002 boolean refutation is live, so a credential-free 401 plus an equal-role, live third-tenant denial on the probed route would refute them and confirm. Here the tenant-C member (equal role to the prober) is refused (403) only on the owner-only management route `/manage` and is SERVED the item on the probed route itself: the record is authenticated-wide (community). The S1 outsider witness binds only to the probe's exact route, so the owner-route denial never refutes the flags and the probed-route 200 voids every outsider credit; the read stays rejected with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/tenancy-visibility-defaults.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

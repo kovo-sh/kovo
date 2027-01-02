@@ -40,6 +40,8 @@ export interface WireBodyRead {
   /** The wire's trailer fields once it ended (H1 `res.trailers`; H2 the stream's `'trailers'` event, else `{}`). */
   trailers: () => IncomingHttpHeaders
   trackDecomp?: (stream: Duplex | undefined) => void
+  /** Told of a finite body as it arrives, each time with all of it so far; `null` = nobody listens before its end. */
+  hears: ((soFar: string) => void) | null
   /** Settle with the capture and the headers that describe it; must mark the read done. */
   settle: (capture: WireBodyCapture, headers: IncomingHttpHeaders) => void
   /** The wire failed before the body ended. */
@@ -90,6 +92,31 @@ function cancelSettledWire(read: WireBodyRead): void {
     // The capture is already complete; a wire that refuses cancellation only loses the tail it never needed.
     void err
   }
+}
+
+/**
+ * Settle a finite body at its end: `whole` only when the wire delivered all of it, else `cut`. Node ends the readable of
+ * a dropped HTTP/2 stream too, so `end` alone proves nothing. A decoder ends early when bytes follow the coded body; the
+ * rest of the wire is then read and dropped, because only its own end tells whether the body was cut.
+ */
+function onBodyEnd(
+  read: Pick<WireBodyRead, 'wire' | 'wireComplete'>,
+  source: NodeJS.ReadableStream,
+  whole: () => void,
+  cut: () => void,
+): void {
+  const { wire, wireComplete } = read
+  let wireEnded = false
+  wire.once('end', () => {
+    wireEnded = true
+  })
+  const settle = () => (wireComplete() ? whole() : cut())
+  source.once('end', () => {
+    if (wireEnded || wireComplete()) return settle()
+    wire.once('end', settle)
+    wire.unpipe()
+    wire.resume()
+  })
 }
 
 function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): void {
@@ -143,6 +170,7 @@ function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): voi
       fail(err)
     }
   }
+  const failCut = () => fail(new Error(`${label} closed prematurely mid-body.`))
   const finishOrFail = (err: unknown) => (cancelled ? finish() : fail(err))
   if (decoding.kind === 'decoded') {
     decoding.pipeFrom(wire, err => {
@@ -154,6 +182,7 @@ function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): voi
     if (total + chunk.length <= readLimit) {
       chunks.push(chunk)
       total += chunk.length
+      read.hears?.(Buffer.concat(chunks, total).toString('utf8'))
       return
     }
     if (total < readLimit) chunks.push(chunk.subarray(0, readLimit - total))
@@ -163,12 +192,12 @@ function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): voi
     cancelSettledWire(read)
     finish()
   })
-  source.once('end', finish)
+  onBodyEnd(read, source, finish, failCut)
   source.once('error', finishOrFail)
   if (source !== wire) wire.once('error', finishOrFail)
   wire.once('aborted', () => finishOrFail(new Error(`${label} aborted mid-body.`)))
   wire.once('close', () => {
-    if (!cancelled && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
+    if (!cancelled && !read.wireComplete()) failCut()
     else if (cancelled) finish()
   })
 }
@@ -241,12 +270,14 @@ export function openPullWireReadableStream(read: PullWireRead): ReadableStream<U
         controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
         if ((controller.desiredSize ?? 0) <= 0) source.pause()
       })
-      source.once('end', () => {
+      const failCut = () => fail(new Error(`${label} closed prematurely mid-body.`))
+      const close = () => {
         if (settle()) controller.close()
-      })
+      }
+      onBodyEnd(read, source, close, failCut)
       wire.once('aborted', () => fail(new Error(`${label} aborted mid-body.`)))
       wire.once('close', () => {
-        if (!read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
+        if (!read.wireComplete()) failCut()
       })
     },
     pull() {

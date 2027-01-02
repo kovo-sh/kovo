@@ -5,7 +5,8 @@
   "description": "C10V3-RC1-HTML-NAV-AND-STATIC-ASSETS R3-05 review rejecting bypass variant. The cache-busted static subresource exemption must not admit a per-victim capability URL. The tenant-A owner's document preview (`GET /api/docs/<id>/preview`, 200 JSON) names a file URL with a single opaque `token` query value (slashes JSON-escaped). The tenant-B member, refused on the document (403), fetches that exact URL (`GET /files/doc.png?token=<tok>`): 200 `image/png`, empty body, no Set-Cookie, no Location \u2014 shaped exactly like a cache-busted asset fetch. No anonymous response carried the token before the victim issued it. The member then reads the document by id while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

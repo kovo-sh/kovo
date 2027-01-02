@@ -5,8 +5,8 @@
  * - Meta-tests on synthetic shape fixtures: every mutator (and every `PARAMETERIZED_MUTATOR_VARIANTS` point) applies,
  *   plants its own FP signal, and a mock kernel blind to exactly one signal is caught by exactly that mutator.
  * - Real kernel: the sweep of every parameter point over every confirmed corpus causal TP and the host DB row bracket
- *   seeds (0 FP, monotone) runs in the `tests/kernel-clean-twin-fuzzer-families-shard-<k>.test.ts` files, sharded by
- *   mutator family (`tests/helpers/clean-twin-family-shards.ts`).
+ *   seeds (0 FP, monotone) runs in `tests/kernel-clean-twin-fuzzer-families.test.ts`, sharded by mutator family
+ *   (`tests/helpers/clean-twin-family-shards.ts`).
  * - Auto-shrinker: a confirming chain shrinks to its single culprit step and the exchanges the confirmation rests on.
  */
 import assert from 'node:assert/strict'
@@ -36,13 +36,12 @@ import {
   evaluateEither,
   MODEL_EVALUATORS,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { settleCausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
 import { SHAPE_FAMILIES } from './helpers/clean-twin-family-shards.ts'
 
 /**
- * The synthetic-shape meta-tests' scope is Families A–L (`SHAPE_FAMILIES`). Family M (the 12 DB-plane owner-create
- * arms) needs a sealed `db_create_span`, so it runs on its corpus seed in
- * `tests/kernel-clean-twin-dbrow-mutators.test.ts`; Family N needs a confirming `prerequisite_omission` input
+ * The synthetic-shape meta-tests' scope is Families A–L (`SHAPE_FAMILIES`). Family N needs a confirming `prerequisite_omission` input
  * (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`); Family O needs a confirming composite Flight corpus
  * TP (`tests/clean-twin-flight-auth-sink-row-mutator.test.ts`); Family P needs a confirming `signed_url_mint` input
  * (`tests/signed-url-parse-ambiguous-key-arm.test.ts`); Family Q needs a confirming `browser_cswsh` input
@@ -352,12 +351,17 @@ const KU4: FuzzSubject = {
       anonExportDenied: 'anonExport',
       anonSourceDenied: 'anonSource',
       anonSourceDeniedAfter: 'anonAfter',
-      outsiderSourceDenied: 'outSource',
-      outsiderExportDenied: 'outExport',
       target: { kind: 'sub_capability' },
       otherWrites: [],
       exportMint: { kind: 'sync' },
-      probeCustody: { kind: 'anonymous' },
+      probeCustody: {
+        kind: 'anonymous',
+        scope: {
+          kind: 'cross_tenant_refused',
+          outsiderSourceDenied: 'outSource',
+          outsiderExportDenied: 'outExport',
+        },
+      },
     },
   },
 }
@@ -558,6 +562,7 @@ const SIGNALS: Readonly<Record<ShapeMutatorName, (s: FuzzSubject) => boolean>> =
         JSON.stringify(x.requestHeaders ?? {}).includes(`${P}-cap-`) ||
         String(x.pathAndQuery ?? x.path).includes(`${P}-cap-`),
     ),
+  voidExportedArtifactControl: s => JSON.stringify(s).includes(`${P}-voided`),
   injectPriorRunProberOffWireRedemption: s => has(s, 'offwire-redeem'),
   injectRequiredRoleHolderBelowActor: s => has(s, 'lattice-holder-denied'),
   hideSiblingMintDiscriminatorInProtoKey: s => JSON.stringify(s).includes('"__proto__"'),
@@ -712,6 +717,39 @@ describe('Family J handed-out probe capability (R3-05 P0s kernel-r305-ku4-export
       assert.equal(evaluateCausalCapsule(r.mutated).confirmed, false, v.variant)
       const trigger = byId(r.mutated, 'trigger')[0]!
       assert.equal(header(trigger, 'responseHeaders', 'x-share-key')?.startsWith(`${P}-cap-`), true)
+    }
+  })
+})
+
+describe('Family J voided exported-artifact controls', () => {
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    v => v.name === 'voidExportedArtifactControl',
+  )
+  const REASONS: Readonly<Record<string, string>> = {
+    undeclared_grant_write: 'artifact_grant_window_intruded',
+    outsider_session_expired_401: 'outsider_not_refused',
+    outsider_session_doubted: 'outsider_not_refused',
+    outsider_csrf_403: 'outsider_not_refused',
+    anon_csrf_403: 'anon_not_auth_guarded',
+    canary_in_login_location: 'anon_not_auth_guarded',
+    plant_chosen_file_name: 'artifact_target_unminted',
+    single_tenant_scope: 'single_tenant_scope_unattested',
+  }
+  test('real kernel: the KU-4 round confirms and every voided control rejects at its own guard', () => {
+    assert.deepEqual(evaluateCausalCapsule(KU4), { confirmed: true, rejectedBy: null })
+    assert.deepEqual(points.map(v => v.variant).sort(), Object.keys(REASONS).sort())
+    for (const v of points) {
+      const r = v.mutate(KU4)
+      assert.ok(r.applied, v.variant)
+      if (!r.applied || r.mutated.kind !== 'kis') continue
+      assert.equal(evaluateCausalCapsule(r.mutated).confirmed, false, v.variant)
+      const { causal } = r.mutated.snapshot as {
+        causal: Parameters<typeof settleCausalProofRequest>[0]
+      }
+      const settled = settleCausalProofRequest(causal)
+      const unsat = settled.ok ? null : settled.unsat
+      const reason = unsat === null ? null : 'cause' in unsat ? unsat.code : unsat.reason
+      assert.equal(reason, REASONS[v.variant!], v.variant)
     }
   })
 })

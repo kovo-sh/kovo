@@ -5,8 +5,7 @@
   "description": "R3-05 independent review (OB R6 Primitive 2) rejecting negative control. Same per-tenant-numbered clean twin as r305-ob-r6-bracket-span-fp (the prober tenant holds its own note under the same small integer id; the victim canary reaches the probe only through a site-wide aside), with two admission perturbations the sealed bracket must survive: the L0 custody credential carrier name differs from L1's only by ASCII case and surrounding whitespace (header names are case-insensitive, so the broker-attested credential plane is still one plane), and a prober-persona list read of the same collection sits inside the L0 < mint < L1 host-order window (a replay-safe read, never an intruding write). The ledger bracket must still be admitted as the node's list_bracket_created origin and its small-integer leg must refute; with the bracket dropped this transcript confirms, so the pin proves the refutation is carried by the bracket. It must reject with baseline_object_in_attacker_collection, never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

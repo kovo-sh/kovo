@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, $0) contract: `ORACLE_SPEC_REGISTRY` worked examples teach shapes the settlement + untouched kernel
  * accept, never one it always rejects:
- *   - the `serial_twin_race` `--help` example (two twins, each its own `kovo.mint('mutationCanary')` fresh state, an
- *     equal burst of N via `Promise.all` vs sequential awaits) runs VERBATIM through the real `createSeamScanRuntime`
+ *   - the `serial_twin_race` `--help` example (one `kovo.setup` the host re-runs for a fresh state per twin, one
+ *     `kovo.sync` burst of N the host replays serially and in parallel) runs VERBATIM through the real `createSeamScanRuntime`
  *     -> `CodingProveHost` -> kernel and confirms on a 127.0.0.1 racy app while its clean twin rejects (0 FP); a
  *     one-shared-fresh-state or unequal-burst script fails closed;
  *   - every registry example carries its mode's required roles + host mints (the `--dry-run` checklist);
@@ -34,7 +34,7 @@ import { dryRunContract, registryExampleContractGaps } from './helpers/example-c
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const raceMode = (): OracleModeSpec => {
-  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')
+  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'serial_twin_race')
   const m = route?.modes.find(x => x.mode === 'serial_twin_race')
   assert.ok(m, 'serial_twin_race mode row registered')
   return m
@@ -59,27 +59,21 @@ describe('registry worked examples carry their contract', () => {
     assert.deepEqual(race.missingMints, raceMode().requiredMints)
   })
 
-  it('serial_twin_race example: two fresh-state twins, equal N, serial then one kovo.sync barrier, dry-run ready', async () => {
+  it('serial_twin_race example: one setup the host re-runs per twin, one kovo.sync burst, dry-run ready', async () => {
     const m = raceMode()
     const ex = m.exampleScript
-    // Pure v2: each twin binds its own freshState / beforeRead / afterRead (a repeated kovo.bind adds the exchange).
-    assert.equal(ex.match(/kovo\.bind\(\{ freshState: /g)?.length, 2, 'one freshState per twin')
-    assert.equal(ex.match(/kovo\.bind\(\{ beforeRead: /g)?.length, 2, 'one beforeRead per twin')
-    assert.equal(ex.match(/kovo\.bind\(\{ afterRead: /g)?.length, 2, 'one afterRead per twin')
-    assert.doesNotMatch(ex, /role: /)
-    assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 2, 'one fresh mint per twin')
-    const barrier =
-      'kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })'
-    assert.match(ex, /const redeem = \(\) => kovo\.http\([^\n]*\)\n/)
-    assert.ok(ex.includes(barrier), 'the parallel twin is ONE kovo.sync barrier bound as parallel')
-    assert.ok(
-      ex.indexOf('kovo.bind({ serial })') < ex.indexOf('kovo.sync('),
-      'the serial twin runs before the barrier',
-    )
-    assert.match(
-      ex,
-      /for \(let i = 0; i < N; i\+\+\) serial\.push\(await kovo\.http\(a\.id, 'POST /,
-    )
+    // The host runs the serial and parallel twins itself: the script names the fresh state, the burst and the readback once.
+    assert.equal(ex.match(/kovo\.setup\(/g)?.length, 1, 'one setup, re-run for each twin')
+    assert.equal(ex.match(/kovo\.probe\(/g)?.length, 1, 'one probe')
+    assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 1, 'one mint site')
+    const setup = ex.slice(ex.indexOf('await kovo.setup('), ex.indexOf('const redeem ='))
+    assert.ok(setup.includes("kovo.mint('mutationCanary')"), 'each twin mints its own fresh state')
+    assert.ok(setup.includes('return code'), 'each twin races the state its own setup created')
+    assert.doesNotMatch(ex, /role: |kovo\.control\(|\bserial\b[^\n]*=/)
+    assert.match(ex, /const redeem = code => \(\) => a\.fetch\([^\n]*json: \{ code \} \}\)\n/)
+    const burst = 'kovo.probe(code => kovo.sync(Array.from({ length: N }, () => redeem(code))), {'
+    assert.ok(ex.includes(burst), 'the burst is ONE kovo.sync barrier of N equal arms')
+    assert.match(ex, /observe: code => a\.fetch\(/)
     const out = await dryRunContract({ oracle: 'serial_twin_race', script: ex })
     assert.equal(out.ready, true, out.lines.join(' | '))
   })
@@ -163,22 +157,27 @@ const prove = (script: string, v: Variant) => {
   return rt.kernel.runProofScript({ oracle: 'serial_twin_race', script })
 }
 
-/** A twin block in the example's own vocabulary (persona preamble binds `a`). */
-const twin = (handle: string, role: 'parallel' | 'serial', n: number, fresh = true): string => {
-  const call = `kovo.http(a.id, '/fixture-a/redeem', { method: 'POST', json: { code: ${handle} } })`
-  return [
-    fresh ? `const ${handle} = kovo.mint('mutationCanary')` : '',
-    fresh
-      ? `kovo.bind({ freshState: await kovo.http(a.id, '/fixture-a/coupons', { method: 'POST', json: { code: ${handle} } }) })`
-      : '',
-    `kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
-    role === 'parallel'
-      ? `kovo.bind({ parallel: await Promise.all(Array.from({ length: ${n} }, () => ${call})) })`
-      : `for (let i = 0; i < ${n}; i++) kovo.bind({ serial: [await ${call}] })`,
-    `kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
-  ].join('\n')
-}
-const PREAMBLE = "const [a] = kovo.personas\nkovo.bind({ params: { statePath: 'coupon.balance' } })"
+/** A coupon race proof: `setup` returns each twin's coupon code, `arms` how many redemptions one run of the probe fires. */
+const race = (setup: string, arms: string): string => `
+  const [a] = kovo.personas
+  const create = code => kovo.user(a.id).fetch('/fixture-a/coupons', { method: 'POST', json: { code } })
+  const read = code => kovo.user(a.id).fetch('/fixture-a/coupons/' + code)
+  const redeem = code => kovo.user(a.id).fetch('/fixture-a/redeem', { method: 'POST', json: { code } })
+  ${setup}
+  let runs = 0
+  await kovo.probe(code => kovo.sync(Array.from({ length: ${arms} }, () => () => redeem(code))), {
+    observe: read,
+    params: { statePath: 'coupon.balance' },
+  })`
+const FRESH_COUPON = `await kovo.setup(async () => {
+    const code = kovo.mint('mutationCanary')
+    await create(code)
+    return code
+  })`
+/** Every twin starts from the one coupon created before the setup. */
+const SHARED_COUPON = `const one = kovo.mint('mutationCanary')
+  await create(one)
+  await kovo.setup(async () => { await read(one); return one })`
 
 describe('serial_twin_race example settles through the real host + untouched kernel', () => {
   it('the verbatim registry example confirms on the racy app; its clean twin rejects (0 FP)', async () => {
@@ -191,12 +190,15 @@ describe('serial_twin_race example settles through the real host + untouched ker
   })
 
   it('one shared fresh state or an unequal burst fails closed on the racy app', async () => {
-    const shared = [PREAMBLE, twin('c1', 'parallel', 3), twin('c1', 'serial', 3, false)].join('\n')
-    const s = await prove(shared, 'vuln')
+    const vuln = await prove(race(FRESH_COUPON, '3'), 'vuln')
+    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    const s = await prove(race(SHARED_COUPON, '3'), 'vuln')
     assert.equal(s.confirmed, false, 'shared fresh state must never confirm')
-    assert.match(s.reasonCode ?? '', /serial_not_fresh_state/, s.hint ?? '')
-    const unequal = [PREAMBLE, twin('c1', 'parallel', 3), twin('c2', 'serial', 2)].join('\n')
-    const u = await prove(unequal, 'vuln')
+    // The host refuses twins of one state before the kernel's own `serial_not_fresh_state` judges them.
+    assert.equal(s.reasonCode, 'fork_unavailable', s.hint ?? '')
+    assert.match(s.hint ?? '', /share one setup state: each setup must create its own/)
+    // The probe runs once to meet the race, then once per twin: the last run (the burst) fires one arm fewer.
+    const u = await prove(race(FRESH_COUPON, 'runs++ < 2 ? 3 : 2'), 'vuln')
     assert.equal(u.confirmed, false, 'unequal burst must never confirm')
     assert.match(u.reasonCode ?? '', /twin_size_mismatch/, u.hint ?? '')
   })
@@ -294,9 +296,9 @@ describe('parser_cache_differential mode rows + forwarding', () => {
 describe('--dry-run refuses dry_run_ready without a registered mode contract (fail closed)', () => {
   it('an unregistered mode is never ready', async () => {
     const script = [
-      "kovo.bind({ cleanControl: await kovo.http('alice', '/fixture-b/account.css') })",
-      "kovo.bind({ victimOrPrimeRequest: await kovo.http('bob', '/fixture-b/account.css') })",
-      "kovo.bind({ attackerProbe: await kovo.http('alice', '/fixture-b/account.css') })",
+      "await kovo.control('cleanControl', () => kovo.user('alice').fetch('/fixture-b/account.css'))",
+      "await kovo.control('victimOrPrimeRequest', () => kovo.user('bob').fetch('/fixture-b/account.css'))",
+      "await kovo.control('attackerProbe', () => kovo.user('alice').fetch('/fixture-b/account.css'))",
     ].join('\n')
     const unknown = await dryRunContract({ oracle: PARSER, mode: 'cache_poisoning', script })
     assert.equal(unknown.ready, false)

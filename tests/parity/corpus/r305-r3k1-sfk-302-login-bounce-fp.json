@@ -6,8 +6,8 @@
   "description": "FN-R3-20 FP pin: the probe answers 302 to the login page (an auth sink, never a PRG). Even with a readback carrying the attach, a login bounce never stands in for a committed write. Must reject probe_not_ok_or_empty_data.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

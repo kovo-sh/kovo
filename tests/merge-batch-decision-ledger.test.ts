@@ -67,7 +67,7 @@ describe('merge-batch decision ledger', () => {
         ? { ok: true, out: 'base0' }
         : { ok: true, out: touched[args.at(-1) ?? ''] ?? '' }
     // aa reaches everything (full); bb's and cc's closures both reach t1: every member claims it -> ambiguous.
-    const reach = (changed: readonly string[]) =>
+    const reachOf = (changed: readonly string[]) =>
       changed.includes('src/kernel.ts')
         ? closureReach({ mode: 'full', reason: 'kernel path', closureTests: [] })
         : closureReach({
@@ -75,6 +75,8 @@ describe('merge-batch decision ledger', () => {
             reason: '',
             closureTests: ['tests/t1.test.ts', 'tests/t2.test.ts'],
           })
+    const reach = (lists: readonly (readonly string[])[]) =>
+      ({ kind: 'reached', reaches: lists.map(reachOf) }) as const
     const failing = ['tests/t1.test.ts', 'tests/base.test.ts']
     const own = attributeFailingTests(
       git,
@@ -120,6 +122,7 @@ describe('merge-batch decision ledger', () => {
       isPass: () => false,
       gated: () => [],
       attribute: async () => assert.fail('ambiguous never attributes another round'),
+      settleRed: async () => assert.fail('ambiguous never re-gates'),
       alone: async () => assert.fail('ambiguous ejects nobody'),
       blame: () => assert.fail('ambiguous never blames'),
       land: async () => assert.fail('ambiguous never lands'),

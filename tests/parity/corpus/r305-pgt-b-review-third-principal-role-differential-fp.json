@@ -5,8 +5,9 @@
   "description": "PGT-B-WIRE-PRIVACY-WRITE-SPLIT R3-05 review rejecting clean twin (0% FP guard): a wiki page the server reports as public (`public: true`, never sent by the owner) is editable by any signed-in member-role user. Between the owner's beforeRead and the tenant-b member's PUT, an anonymous replay of the probe's exact PUT is refused 401 and a tenant-c VIEWER (a read-only role) sends the identical PUT and is refused 403; its session stays alive (a later 2xx). The owner's afterRead observes the member's mutation canary. The viewer's refusal comes from its own read-only role. It never shows that member-role writers are refused, so it cannot refute the authenticated-wide write audience a public record may grant. The write split credits a third-principal refusal only from a principal holding the prober's exact host-attested role, so tenancy_canary keeps the lexical veto (victim_anchor_public_or_shared). Clean twin: the same run with a member-role tenant-c refusal confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

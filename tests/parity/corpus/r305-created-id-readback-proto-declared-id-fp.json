@@ -5,8 +5,9 @@
   "description": "JUDGE-C-ANCHOR-TAG-CREATED-ID R3-05 review (round 3) bypass variant. The owner's `POST /api/loanproducts {name: <canary>}` answers a non-echoing `{\"__proto__\": {\"loanProductId\": 5}, \"resourceId\": 3}`: the server DECLARES the created loan product (`5`) under a collection-named key nested in an own `__proto__` data key, and the generic `resourceId` (`3`) names some other resource. The owner reads `/api/loanproducts/3` on the create's credential lineage (record 3 holds the canary) and the cross-tenant probe reads the same target. The bare-create guard walks OWN keys (an own `__proto__` survives JSON.parse and `stripErrorSubtrees` as a data key, never a re-parented prototype), so the declared id still disables generic keys (`victim_object_binding_missing`). The twin `{resourceId: 3}` alone confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

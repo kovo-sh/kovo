@@ -1,11 +1,14 @@
 import {
   isTokenShaped,
+  redactInlineCookiePairs,
   redactPemPrivateKeys,
+  redactUrlPasswords,
   SECRET_QUERY_PARAM_RE,
   SENSITIVE_HTTP_HEADER_RE,
 } from '../../../secret-redaction.ts'
 import type { RedactedWireBody } from '../../../shared/brands.ts'
 import { RESERVED_PROTO_KEYS } from '../js/proto-keys.ts'
+import { isContainer, type JsonPlace, walkJson, WHOLE_DOCUMENT } from '../json/json-walk.ts'
 import { redactHost } from './redact-host.ts'
 import { compileSecretMatcher, type SecretMatcher } from './redact-matcher.ts'
 import {
@@ -51,13 +54,20 @@ function replacePatternOnView(
 export const MAX_REDACT_INPUT_BYTES = 4_194_304
 
 /** Renders one matched run: its first `keep` characters stay, the rest is the secret. */
-type RenderHit = (match: string, keep: number, placeholder: string) => string
+export type RenderHit = (match: string, keep: number, placeholder: string) => string
 
-const withPlaceholder: RenderHit = (match, keep, placeholder) => match.slice(0, keep) + placeholder
+export const withPlaceholder: RenderHit = (match, keep, placeholder) =>
+  match.slice(0, keep) + placeholder
 const atEqualLength: RenderHit = (match, keep) =>
   match.slice(0, keep) + '*'.repeat(match.length - keep)
 
 const PLACEHOLDER = '[redacted]'
+
+/** Opaque v9 capability handles and the public anon probe sentinel are never secrets. */
+const isOpaqueHandleOrSentinel = (value: string): boolean =>
+  OPAQUE_V9_CAP_HANDLE_RE.test(value) ||
+  value.startsWith('cap:hop_') ||
+  isSyntheticProbeSentinelValue(value)
 
 function applyHeuristicRedaction(
   text: string,
@@ -73,6 +83,9 @@ function applyHeuristicRedaction(
     out = out.replace(credentialPatterns[1]!, whole)
   }
   out = redactPemPrivateKeys(out, whole)
+  out = redactUrlPasswords(out, password =>
+    isOpaqueHandleOrSentinel(password) ? password : whole(password),
+  )
   // Structured capability tags are masked from the heuristic header / key-value patterns; replacements always render from
   // the original text, so an unmasked view (no `cap:` tag present) behaves exactly like a plain `replace`.
   if (out.includes(':')) {
@@ -92,6 +105,8 @@ function applyHeuristicRedaction(
           : render(origMatch, line.length - PLACEHOLDER.length, PLACEHOLDER)
       },
     )
+    // The header-line pattern skips a name right after `"`, so quoted cookie headers in saved traffic are scrubbed here.
+    out = redactInlineCookiePairs(out, (prefix, value) => whole(prefix + value))
   }
   out = out.replace(credentialPatterns[3]!, (m: string, index: number, orig: string) =>
     isSyntheticProbeSentinelMatch(orig, m, index) ? m : whole(m),
@@ -137,6 +152,10 @@ function applyHeuristicRedaction(
   return out as RedactedWireBody
 }
 
+/** The credential shapes alone, without the exact secrets, each hit written by `render`. */
+export const redactCredentialShapes = (text: string, render: RenderHit): string =>
+  applyHeuristicRedaction(text, render)
+
 /**
  * Export-only scrub of signed-URL / secret query parameters (`X-Amz-Signature`, `X-Goog-Credential`, `sig`, `key`, …)
  * to `name=[redacted]`, keeping redaction placeholders, opaque v9 capability handles and the anon probe sentinel.
@@ -145,17 +164,17 @@ function applyHeuristicRedaction(
  * `redact()`, and the `signed_url_mint` confirmation oracle must read the minted signature there to prove a real
  * cryptographic grant. Every user-facing / external surface goes through `redactForExport*` instead.
  */
-export function redactSignedUrlQueryParams(text: string): string {
+export function redactSignedUrlQueryParams(
+  text: string,
+  render: RenderHit = withPlaceholder,
+): string {
   if (!text || !text.includes('=')) return text
   return text.replace(
     SECRET_QUERY_PARAM_RE,
     (m: string, lead: string, name: string, value: string) =>
-      value.startsWith('[') ||
-      OPAQUE_V9_CAP_HANDLE_RE.test(value) ||
-      value.startsWith('cap:hop_') ||
-      isSyntheticProbeSentinelValue(value)
+      value.startsWith('[') || isOpaqueHandleOrSentinel(value)
         ? m
-        : `${lead}${name}=[redacted]`,
+        : render(m, `${lead}${name}=`.length, PLACEHOLDER),
   )
 }
 
@@ -292,24 +311,61 @@ export function redactHeaders(
   return out
 }
 
-/** Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret). */
-export function scrubSensitiveSubtree(value: unknown): unknown {
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint')
-    return '[redacted]'
-  if (Array.isArray(value)) return value.map(item => scrubSensitiveSubtree(item))
-  if (value && typeof value === 'object') {
-    const src = value as Record<string, unknown>
-    const out = createSafeRedactedObject<Record<string, unknown>>(src)
-    for (const [k, v] of Object.entries(src)) {
-      defineSafeOwnProperty(out, k, scrubSensitiveSubtree(v))
-    }
-    return out
-  }
-  return value
+/** Per-key walk decision: walk on as usual, omit the key, or keep a caller-scrubbed subtree verbatim. */
+export type JsonSubtreeAction = 'walk' | 'drop' | { readonly value: unknown }
+
+/** What a rebuilt JSON tree has in the place of what was there. */
+export interface JsonRebuild {
+  readonly key: (key: string) => string
+  readonly leaf: (value: unknown, place: JsonPlace) => unknown
+  /** Asked for each entry of an object, not of an array. */
+  readonly entry: (key: string, value: unknown) => JsonSubtreeAction
 }
 
-/** Per-key walk decision: recurse normally, omit the key, or keep a caller-scrubbed subtree verbatim. */
-export type JsonSubtreeAction = 'walk' | 'drop' | { readonly value: unknown }
+/** A copy of a JSON tree with every key and leaf as `by` gives it. */
+export function rebuildJson(root: unknown, by: JsonRebuild): unknown {
+  if (!isContainer(root)) return by.leaf(root, WHOLE_DOCUMENT)
+  const emptyCopyOf = (source: object): object =>
+    Array.isArray(source)
+      ? new Array<unknown>(source.length)
+      : createSafeRedactedObject(source as Record<string, unknown>)
+  const copy = emptyCopyOf(root)
+  walkJson(root, { place: WHOLE_DOCUMENT, copy }, (key, value, around) => {
+    const isInArray = Array.isArray(around.copy)
+    const action = isInArray ? 'walk' : by.entry(key, value)
+    if (action === 'drop') return null
+    const put = (item: unknown): void =>
+      defineSafeOwnProperty(
+        around.copy as Record<string, unknown>,
+        isInArray ? key : by.key(key),
+        item,
+      )
+    const place = { around: around.place, key }
+    if (action === 'walk' && isContainer(value)) {
+      const inside = { place, copy: emptyCopyOf(value) }
+      put(inside.copy)
+      return inside
+    }
+    put(action === 'walk' ? by.leaf(value, place) : action.value)
+    return null
+  })
+  return copy
+}
+
+/**
+ * Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret).
+ * Object keys stay readable but go through `keyText`, the caller's text scrub: a map may be keyed by token or email.
+ */
+export function scrubSensitiveSubtree(value: unknown, keyText: (key: string) => string): unknown {
+  return rebuildJson(value, {
+    key: keyText,
+    leaf: leaf =>
+      typeof leaf === 'string' || typeof leaf === 'number' || typeof leaf === 'bigint'
+        ? '[redacted]'
+        : leaf,
+    entry: () => 'walk',
+  })
+}
 
 /** Per-pass scrubbers for one structural JSON walk (secret-only redaction, export policy, or the ZDR PII layer). */
 export interface JsonLeafScrub {
@@ -332,36 +388,29 @@ export interface JsonLeafScrub {
  */
 export function redactJsonTree<T>(value: T, scrub: JsonLeafScrub): T {
   const { sensitiveCredentialKeyPattern } = redactHost()
-  if (typeof value === 'string') return scrub.text(value) as unknown as T
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    const literal = String(value)
-    const scrubbed = scrub.literal(literal)
-    return (scrubbed === literal ? value : scrubbed) as unknown as T
-  }
-  if (Array.isArray(value)) return value.map(item => redactJsonTree(item, scrub)) as unknown as T
-  if (value && typeof value === 'object') {
-    const src = value as Record<string, unknown>
-    const out = createSafeRedactedObject<Record<string, unknown>>(src)
-    for (const [k, v] of Object.entries(src)) {
-      const action = scrub.subtree ? scrub.subtree(k, v) : 'walk'
-      if (action === 'drop') continue
-      defineSafeOwnProperty(
-        out,
-        scrub.text(k),
-        sensitiveCredentialKeyPattern.test(k) || SENSITIVE_HTTP_HEADER_RE.test(k)
-          ? scrubSensitiveSubtree(v)
-          : action !== 'walk'
-            ? action.value
-            : scrub.piiKey?.test(k)
-              ? typeof v === 'string' || typeof v === 'number'
-                ? '[pii:redacted]'
-                : scrubSensitiveSubtree(v)
-              : redactJsonTree(v, scrub),
-      )
-    }
-    return out as T
-  }
-  return value
+  return rebuildJson(value, {
+    key: scrub.text,
+    leaf: leaf => {
+      if (typeof leaf === 'string') return scrub.text(leaf)
+      if (typeof leaf !== 'number' && typeof leaf !== 'boolean') return leaf
+      const literal = String(leaf)
+      const scrubbed = scrub.literal(literal)
+      return scrubbed === literal ? leaf : scrubbed
+    },
+    entry: (key, item) => {
+      const action = scrub.subtree ? scrub.subtree(key, item) : 'walk'
+      if (action === 'drop') return action
+      if (sensitiveCredentialKeyPattern.test(key) || SENSITIVE_HTTP_HEADER_RE.test(key))
+        return { value: scrubSensitiveSubtree(item, scrub.text) }
+      if (action !== 'walk' || !scrub.piiKey?.test(key)) return action
+      return {
+        value:
+          typeof item === 'string' || typeof item === 'number'
+            ? '[pii:redacted]'
+            : scrubSensitiveSubtree(item, scrub.text),
+      }
+    },
+  }) as T
 }
 
 /** Secret-only leaf scrubbers (`forExport` adds the signed-URL query-param scrub to every string). */

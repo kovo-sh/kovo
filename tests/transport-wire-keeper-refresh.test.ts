@@ -50,7 +50,14 @@ function exchange(path: string): CustodyExchange {
   return {
     ...{ runKey: RUN, personaKey: `${RUN}\0alice\0shared`, handle: 'alice', persona: alice },
     ...{ origin: LAB_ORIGIN, pathAndQuery: path, template: labTemplate(path), method: 'GET' },
-    ...{ mutating: false, status: 302, startedAt: 10, callerAuthHeaders: [] },
+    ...{
+      mutating: false,
+      status: 302,
+      startedAt: 10,
+      callerAuthHeaders: [],
+      withheldAuthHeaders: [],
+      declared: false,
+    },
     wireCookies: { sent: new Map([['sid', 'a1']]), jarAdopts: false },
     servedGeneration: UNATTRIBUTED_GENERATION,
   }

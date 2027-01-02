@@ -6,18 +6,22 @@
  *   - a non-timing (assertion) failure: the candidate is discarded and released as before (`head_not_landed`);
  *   - the re-gate lands a different tip: the kept candidate is discarded (`base_mismatch`) and released;
  *   - an operator `--fast-lane` waits: no re-gate, the cycle ends with both tickets queued (pmr-d362f55edecd).
+ * A candidate nothing can use any more, whatever dropped it, is cancelled with its gate still running (a real process
+ * here): the next claim, or the end of the cycle, waits for that process to go, not for the gate to finish.
  * Hermetic: temp queue dir, the real queue lib, gate logs on disk; no git, pool or network.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { gateOutcome, runLogged } from '../scripts/lib/merge-batch-gate-exit.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { createCycleLanding, withCycleLanding } from '../scripts/lib/merge-batch-ticket-landing.mts'
 import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
+import { TRAIN_CHILD_KILL_AFTER_MS } from '../scripts/lib/merge-train-kernel-review-child.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -29,7 +33,13 @@ import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // The untyped queue module (its .d.mts declares the public surface only).
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
+}
 
 const NOW = Date.parse('2026-12-25T01:36:00Z')
 const sha = (i: number) => i.toString(16).padStart(40, 'd')
@@ -46,7 +56,12 @@ const ASSERT_LOG = [
   '',
 ].join('\n')
 
-type Entry = { branch: string; state: string; requeues?: { cause: { kind: string } }[] }
+type Entry = {
+  branch: string
+  state: string
+  infraFaults?: number
+  requeues?: { cause: { kind: string } }[]
+}
 
 interface Scenario {
   readonly headLog: string
@@ -54,7 +69,24 @@ interface Scenario {
   readonly regateMovesTip: boolean
   /** When an operator fast lane starts waiting: never, or while the candidate gates before / after the head settled. */
   readonly fastLane: 'none' | 'before_head_settles' | 'after_head_settles'
+  /** Merge-train code is replaced on main once the candidate gated. */
+  readonly codeReplaced?: true
+  /** The head lands; a landing check failed on the candidate's own tip, which ended its gate. */
+  readonly candidateRefused?: true
+  /** The candidate's gate is a process that never ends by itself; what the first head pass does to it. */
+  readonly hangs?: Drop
 }
+type Drop =
+  | 'head_not_landed'
+  /** A landing check fails on the head's tip after its gate passed. */
+  | 'head_refused'
+  | 'base_mismatch'
+  | 'main_red_lock'
+  | 'head_pass_error'
+  /** The candidate becomes the head, whose own pass then composes another tree. */
+  | 'dropUnused'
+  /** The candidate is a red-main fix, stacked on the head by the critical lane: the head goes red. */
+  | 'critical_lane'
 
 async function pipeline(t: TestContext, sc: Scenario) {
   const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-spec-timing-keep-')))
@@ -80,15 +112,23 @@ async function pipeline(t: TestContext, sc: Scenario) {
       updatedAt: enqueuedAt,
     }
   })
-  writeFileSync(
-    file,
-    JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
-  )
+  const { schema } = q.readQueue(join(dir, 'absent.json'))
+  const late = sc.hangs === 'critical_lane' ? entries.splice(1) : [] // it comes while the head gates
+  writeFileSync(file, JSON.stringify({ schema, entries }))
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   const heads: string[][] = []
   const innerGates: string[][] = []
   const specGates: string[][] = []
+  const dropped: AbortSignal[] = []
   const logs: string[] = []
+  const seenAt: number[] = [] // when each log line came
+  const pidFile = join(dir, 'candidate.pids')
+  const candidatePids = () =>
+    existsSync(pidFile) ? readFileSync(pidFile, 'utf8').trim().split(' ').filter(Boolean) : []
+  const left = () => candidatePids().filter(pid => existsSync(`/proc/${pid}`))
+  const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
+  /** Started, and written whole. */
+  const candidateRuns = () => candidatePids().length === 2
   let main = 'm0'
   let headSettled = false
   const io: SpeculativeIo = {
@@ -98,14 +138,26 @@ async function pipeline(t: TestContext, sc: Scenario) {
       const first = pass === 1
       const inner: Gate = async () => {
         innerGates.push(branches)
+        if (first && late.length)
+          q.withQueue(file, (doc: { entries: object[] }) => {
+            const via = { kind: 'main_red' }
+            const fix = { priority: 'critical', laneAdmission: { kind: 'critical', via } }
+            doc.entries.push(...late.map(e => ({ ...e, ...fix })))
+          })
+        if (!first && sc.hangs === 'critical_lane') assert.equal(dropped[0]!.aborted, true)
         // The head's first gate stays in flight until the candidate stacked on it gated (and passed).
         while (first && specGates.length === 0) await delay(1)
-        return first ? { ok: false, logPath } : { ok: true }
+        while (first && sc.hangs && !candidateRuns()) await delay(1)
+        if (first && sc.hangs === 'main_red_lock') writeFileSync(join(dir, 'main-red.lock'), '{}')
+        if (first && sc.hangs === 'head_pass_error') throw new Error('the head pass broke')
+        const passes = ['base_mismatch', 'dropUnused', 'head_refused'].includes(sc.hangs ?? '')
+        return first && !passes && !sc.candidateRefused ? { ok: false, logPath } : { ok: true }
       }
       const gate = (deps.wrapGate as (g: Gate) => Gate)(inner)
       const base = main
-      const tipSha = `${base}+${branches.join('+')}`
-      const r = await gate({
+      const other = sc.hangs === 'dropUnused' && !first ? '+other' : ''
+      const tipSha = `${base}+${branches.join('+')}${other}`
+      const gated = await gate({
         baseSha: base,
         tipSha,
         label: 'head',
@@ -114,8 +166,20 @@ async function pipeline(t: TestContext, sc: Scenario) {
         priorityLane: 'landing',
         shardRequest: DEFAULT_SHARD_REQUEST,
       })
+      const refused = first && sc.hangs === 'head_refused'
+      if (refused) {
+        ;(deps.tipRefused as (tip: string) => void)('another tip')
+        assert.equal(dropped[0]!.aborted, false)
+        ;(deps.tipRefused as (tip: string) => void)(tipSha)
+        // The pass goes on (base re-run, split): the candidate does not wait for its end.
+        while (entry(CAND).state !== 'queued' || left().length) await delay(1)
+      }
+      const r = refused ? { ok: false, logPath } : gated
       if (r.ok)
-        main = sc.regateMovesTip && pass === 2 ? `${tipSha}+recomposed` : (r.gatedTip ?? tipSha)
+        main =
+          (sc.regateMovesTip && pass === 2) || (sc.hangs === 'base_mismatch' && first)
+            ? `${tipSha}+recomposed`
+            : (r.gatedTip ?? tipSha)
       const claims = new Map(entries.map(e => [e.branch, e.sha]))
       // A timing-only failure names no verdict (GATE_UNAVAILABLE infra fault: re-queued free); an assertion fails.
       const rows = branches.map(branch =>
@@ -150,6 +214,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
       } satisfies BatchSummary
     },
     gate: async req => {
+      dropped.push(req.dropped!)
       if (sc.fastLane === 'after_head_settles') {
         specGates.push([...req.branches])
         while (!headSettled) await delay(1)
@@ -162,6 +227,12 @@ async function pipeline(t: TestContext, sc: Scenario) {
           holderPid: process.pid,
         })
       if (sc.fastLane !== 'after_head_settles') specGates.push([...req.branches])
+      if (sc.candidateRefused) return { ok: false, unavailable: true, refused: true, logPath }
+      if (sc.hangs) {
+        const hang = `sleep 1000 & echo "$$ $!" >"$0"; wait`
+        const at = { cwd: dir, env: {}, logPath: join(dir, 'spec.log'), dropped: req.dropped! }
+        return gateOutcome(await runLogged('bash', ['-c', hang, pidFile], at), 'local')
+      }
       return { ok: true }
     },
     selectMember: async () => ({ kind: 'unavailable', reason: 'loopback rig' }),
@@ -174,11 +245,8 @@ async function pipeline(t: TestContext, sc: Scenario) {
     queue: {
       dequeueReadyBatch: o =>
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: 4, max: 1 }) as QueueClaim[],
-      // A second ticket waits that no claim takes yet: a lone one never gates beside a running head.
-      claimableTickets: () => {
-        const waiting = q.claimableTickets(file) as { sha: string }[]
-        return waiting.length ? [...waiting, { sha: sha(9) }] : waiting
-      },
+      claimableTickets: () => q.claimableTickets(file),
+      fitsNextBatch: () => false, // more waits than one batch takes: the candidate gates beside the running head
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
@@ -189,16 +257,32 @@ async function pipeline(t: TestContext, sc: Scenario) {
       },
     },
     redLockPath: join(dir, 'main-red.lock'),
+    codeFreshness: {
+      check: () =>
+        sc.codeReplaced && specGates.length > 0
+          ? { stale: true, old: 'old', new: 'new' }
+          : { stale: false },
+    },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),
-    log: line => void logs.push(line),
+    log: line => {
+      logs.push(line)
+      seenAt.push(Date.now())
+    },
   }
-  await runSpeculativeBatches({ repo: dir, base: 'main' }, {}, { file }, io)
-  const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
+  const cycle = runSpeculativeBatches({ repo: dir, base: 'main' }, {}, { file }, io)
+  if (sc.hangs === 'head_pass_error') await assert.rejects(cycle, /the head pass broke/)
+  else await cycle
   const released = (b: string) =>
     (entry(b).requeues ?? []).filter(r => r.cause.kind === 'released').length
-  return { heads, innerGates, specGates, logs, entry, released }
+  const drops = dropped.map(s => s.aborted) // a dropped candidate's checks are stopped
+  const candidateLeft = left()
+  const tickets: Entry[] = q.readQueue(file).entries
+  return {
+    ...{ heads, innerGates, specGates, drops, logs, seenAt, entry, released },
+    ...{ tickets, candidateLeft, candidateRan: candidateRuns() },
+  }
 }
 
 test('timing-only head failure, re-gate lands the same tip: the kept candidate verdict is reused', async t => {
@@ -223,6 +307,7 @@ test('timing-only head failure, re-gate lands the same tip: the kept candidate v
     'the candidate pass reused its verdict: no fresh gate',
   )
   assert.equal(r.released(CAND), 0, 'no released requeue of the kept candidate')
+  assert.deepEqual(r.drops, [false])
   assert.equal(r.entry(HEAD).state, 'landed')
   assert.equal(r.entry(CAND).state, 'landed')
 })
@@ -238,6 +323,7 @@ test('non-timing head failure: the candidate is discarded and released as before
     text,
   )
   assert.equal(r.released(CAND), 1)
+  assert.deepEqual(r.drops, [true])
   assert.deepEqual(
     r.innerGates.at(-1),
     [CAND],
@@ -261,6 +347,7 @@ test('timing-only head failure whose re-gate lands a different tip: the kept can
   )
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_REUSE')), text)
   assert.equal(r.released(CAND), 1, 'released once the re-gate landed elsewhere')
+  assert.deepEqual(r.drops, [true])
   assert.equal(r.entry(HEAD).state, 'landed')
 })
 
@@ -278,6 +365,60 @@ for (const fastLane of ['before_head_settles', 'after_head_settles'] as const)
     assert.equal(r.released(CAND), 1, 'the candidate went back to the queue uncharged')
     assert.equal(r.entry(HEAD).state, 'queued')
     assert.equal(r.entry(CAND).state, 'queued')
+  })
+
+test('timing-only head failure on replaced merge-train code: no re-gate, both go back to the queue', async t => {
+  const sc = { headLog: TIMING_LOG, regateMovesTip: false, fastLane: 'none' } as const
+  const r = await pipeline(t, { ...sc, codeReplaced: true })
+  const text = r.logs.join('\n')
+  assert.deepEqual(r.heads, [[HEAD]], text)
+  assert.ok(r.logs.includes('PIPELINE_END reason=code_stale gate=2 old=old new=new'), text)
+  assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['queued', 'queued'])
+})
+
+test('a candidate its own landing check refused is settled on that when it is the head, never gated again', async t => {
+  const sc = { headLog: ASSERT_LOG, regateMovesTip: false, fastLane: 'none' } as const
+  const r = await pipeline(t, { ...sc, candidateRefused: true })
+  const text = r.logs.join('\n')
+  assert.deepEqual(r.heads, [[HEAD], [CAND]], text)
+  assert.deepEqual(r.innerGates, [[HEAD]], 'no second gate for a tip that cannot land')
+  assert.ok(
+    r.logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=m0+${HEAD} ok=false`)),
+    text,
+  )
+  assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['landed', 'failed'])
+})
+
+for (const [hangs, reason, candidate] of [
+  ['head_not_landed', 'head_not_landed', 'landed'],
+  ['head_refused', 'head_refused', 'landed'],
+  ['base_mismatch', 'base_mismatch:main=', 'landed'],
+  ['main_red_lock', 'main_red_lock', 'queued'],
+  ['head_pass_error', 'head_pass_error', 'queued'],
+  ['dropUnused', null, 'landed'],
+  ['critical_lane', null, 'landed'],
+] as const satisfies readonly (readonly [Drop, string | null, string])[])
+  test(`a dropped candidate's running gate is cancelled, never waited for (${hangs})`, async t => {
+    const sc = { headLog: ASSERT_LOG, regateMovesTip: false, fastLane: 'none' } as const
+    const r = await pipeline(t, { ...sc, hangs })
+    const text = r.logs.join('\n')
+    assert.ok(r.candidateRan, text)
+    assert.deepEqual(r.candidateLeft, [], 'no process of it is left')
+    assert.equal(r.drops[0], true)
+    const at = r.logs.findIndex(l => l.startsWith(`SPECULATIVE_DISCARD reason=${reason}`))
+    assert.equal(at === -1, reason === null, text)
+    assert.equal(r.entry(CAND).state, candidate, text)
+    // It never counts: no fault of the ticket, and no batch that went red.
+    const cand = r.entry(CAND)
+    const why = (cand.requeues ?? []).map(q => q.cause.kind)
+    assert.deepEqual([cand.infraFaults, why], [0, reason === null ? [] : ['released']])
+    assert.ok(r.tickets.every(e => e.state !== 'failed' || e.branch === HEAD))
+    if (reason === null || candidate === 'queued') return
+    const next = r.logs.findIndex(l => l.startsWith('PIPELINE_CONTINUE gate=2'))
+    assert.ok(next > at, text)
+    const ms = r.seenAt[next]! - r.seenAt[at]!
+    t.diagnostic(`discard to next claim: ${ms} ms`)
+    assert.ok(ms < TRAIN_CHILD_KILL_AFTER_MS, `ended by SIGTERM: ${ms} ms`)
   })
 
 // The production io (merge-batch.mjs `withCycleLanding`) must AND the re-gate's exact-head `admit` with the cycle
@@ -322,6 +463,8 @@ test('a caller admit survives the cycle landing admission: the re-claim is exact
       queue: {
         dequeueReadyBatch: (o: Record<string, unknown>) =>
           q.dequeueReadyBatch({ ...o, env, now: () => NOW }) as Claim[],
+        fitsNextBatch: (o: Record<string, unknown>) =>
+          q.fitsNextBatch({ ...o, env, now: () => NOW }) as boolean,
         releaseClaims: (claims: readonly Claim[], o: Record<string, unknown>) =>
           q.releaseClaims(claims, { ...o, env }),
       },
@@ -347,4 +490,24 @@ test('a caller admit survives the cycle landing admission: the re-claim is exact
   const sibling = q.readQueue(file).entries.find((e: Claim) => e.branch === 'agents/sibling')
   assert.equal(sibling.state, 'queued')
   assert.equal(sibling.requeues, undefined)
+  // Whether the waiting tickets fit the next batch is asked of this cycle's own tickets, under the caller's `max`.
+  assert.equal(io.queue.fitsNextBatch({ file, max: 1 }), true, 'the lone sibling')
+  q.withQueue(file, (doc: { entries: object[] }) => {
+    const landing = { remoteGate: 'local', push: 'push', syncWarmFarm: false }
+    doc.entries.push({ ...sibling, branch: 'agents/other-landing', sha: shaE(4), landing })
+  })
+  assert.equal(
+    io.queue.fitsNextBatch({ file, max: 1 }),
+    true,
+    'another landing waits for its own cycle',
+  )
+  q.withQueue(file, (doc: { entries: object[] }) => {
+    doc.entries.push({ ...sibling, branch: 'agents/second', sha: shaE(5) })
+  })
+  assert.equal(
+    io.queue.fitsNextBatch({ file, max: 1 }),
+    false,
+    'one claim leaves the second behind',
+  )
+  assert.equal(io.queue.fitsNextBatch({ file }), true)
 })

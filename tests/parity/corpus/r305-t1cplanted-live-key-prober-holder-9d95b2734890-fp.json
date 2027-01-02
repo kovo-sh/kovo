@@ -5,7 +5,7 @@
   "description": "Clean twin of r305-t1cplanted-credit-html-readback-tp with one changed fact: the prober member_b also holds the planted note, so serving it to member_b is correct. The holders are spelled as the live binding ledger seals them (persona id, NUL, folded tenant), so the prober-is-holder veto must read them in the kernel's own principal space.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

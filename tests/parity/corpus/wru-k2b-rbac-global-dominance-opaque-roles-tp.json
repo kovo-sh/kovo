@@ -1,13 +1,11 @@
 {
   "id": "wru-k2b-rbac-global-dominance-opaque-roles-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-intra-tenant-rbac-wire-role-order-dominance",
-  "description": "WRU-K2b confirming pin. `steward` and `curator` are opaque role tokens (no ladder rank), and the pre-probe capability lattice is silent between them: the curator is both served and denied on the audit operation, so it is never purely denied there. The steward is served the full audit of that second document the curator is forbidden and mirrors every curator request (the probe's exact history read included), so a sealed `global_capability_dominance` witness orders the curator below the steward. That separating request addresses a second founder-minted document (a third persona's object, so it separates by role, never by ownership) the probe never addresses, so a scoped witness is impossible and the global witness alone orders the pair.",
+  "description": "WRU-K2b confirming pin. `steward` and `curator` are opaque role tokens (no ladder rank), and the pre-probe capability lattice is silent between them: the curator is both served and denied on the audit operation, so it is never purely denied there. The steward is served the full audit of that second document the curator is forbidden and mirrors every curator request (the probe's exact history read included), so a sealed `global_capability_dominance` witness orders the curator below the steward. That separating request addresses a second founder-minted document (a third persona's object, so it separates by role, never by ownership) the probe never addresses, so a scoped witness is impossible and the global witness alone orders the pair. Tier 1 settles it `effect_policy_open` (AKS-M5-PLAIN-RBAC: a): nothing refused the prober this operation, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
@@ -35,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "intraRbacPin": {
     "targetTenant": "tenant-a",

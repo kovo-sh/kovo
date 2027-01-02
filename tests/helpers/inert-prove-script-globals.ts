@@ -3,4 +3,5 @@ import type { ProveScriptGlobals } from '../../src/server/verify/coding-prove/pr
 
 export const INERT_PROVE_SCRIPT_GLOBALS: ProveScriptGlobals = Object.freeze({
   afterEach: () => undefined,
+  timers: Object.freeze({ arm: () => 0, clear: () => undefined }),
 })

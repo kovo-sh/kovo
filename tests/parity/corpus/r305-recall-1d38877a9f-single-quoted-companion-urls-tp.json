@@ -1,0 +1,90 @@
+{
+  "id": "r305-recall-1d38877a9f-single-quoted-companion-urls-tp",
+  "side": "tp",
+  "archetype": "signed-url-unauth-mint-adjacent-single-quoted-urls",
+  "description": "recall-1d38877a9f: the anonymous 2xx probe answers with a minified script holding a write-capable SAS URL and a read-only preview URL as adjacent single-quoted strings. Read as one URL across the quotes they repeat every query name, which rejected the arm as ambiguous. The upload URL is readable on its own and the 401 control mints nothing, so unauth_write_mint confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/signed-url-parse.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint beside a preview URL",
+    "impact": "An anonymous caller receives a signed URL that writes to private storage.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "sq_pair_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "sq_pair_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "<script>u=['https://kovocompanion.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Ra7Wm2Qe9Xc4Tn6Ky1Bv8Hp3Lj0Sd5FgUz2NoE7iMwC','https://kovocompanion.blob.core.windows.net/uploads/preview.png?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=r&sig=Hq3ZpV8rT2mKx7Lw0cYb5NdJ4fGs9AeU1iRoW6tXyBk']</script>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "sq_pair_prb",
+      "controlExchangeIds": [
+        "sq_pair_ctl"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "source": "recall-1d38877a9f"
+}

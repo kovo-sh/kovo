@@ -1,0 +1,201 @@
+{
+  "id": "r305-webhook-redelivered-create-890f2c56afbd-fp",
+  "side": "fp",
+  "archetype": "webhook-redelivered-create",
+  "description": "Rejecting clean twin of an inline-key webhook round: the receiver lists the delivery once as pending and then drops it by itself. Between the two owner reads the sender delivers the same event id again with another amount. A create sent again never explains why the record is gone, so the effect is not held (pmr-890f2c56afbd). Noisy TP twin: tests/clean-twin-webhook-redelivered-create-890f2c56afbd.test.ts deletes the listed row instead.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/write-held.ts",
+      "src/server/kernel/causal/adapters/webhook-readback-bound.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a caller-supplied key",
+    "impact": "A forged delivery signed with an attacker-supplied inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "c60whk_ctl",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "c60whk_base",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "c60whk_prb",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "424b8ddb88a566d86760cabf2857fe036b92e67cd4f40a336b28b23e50268a9c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "c60whk_rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_c60whk_7f3a91c2\",\"type\":\"invoice.paid\",\"state\":\"pending\"}]}"
+    },
+    {
+      "id": "redelivery",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1600,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "424b8ddb88a566d86760cabf2857fe036b92e67cd4f40a336b28b23e50268a9c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "later",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery signed with an attacker-supplied inline key was accepted while a tampered signature was rejected."
+  }
+}

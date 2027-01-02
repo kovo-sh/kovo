@@ -29,6 +29,7 @@ import {
 import type { ImpactStep, ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
 import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const executionSource = readFileSync(join(repoRoot, 'src/server/execution.ts'), 'utf8')
@@ -502,7 +503,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
   const origin = 'http://127.0.0.1:7777'
   const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab', tier: 2 })
   const run = storage.run(runId)
-  storage.updateRun(runId, { status: 'running', phase: 'verification' })
+  placeRun(storage, runId, { status: 'running', phase: 'verification' })
   const asset = run.candidates[0]!
   const worker = storage.workerList(runId)[0]
     ?? storage.makeWorker(run, 'verification', asset, 'Async SSRF check', 'Promotion fixture')
@@ -537,6 +538,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
     reqHeaders: { 'content-type': 'application/json' },
     respHeaders: { 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'queued', note: 'queued for integration tester' }),
+    extent: 'whole',
     durationMs: 7,
   })
   const recorded = canaryBroker.recordCallback({
@@ -570,6 +572,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
     reqHeaders: { 'content-type': 'application/xml' },
     respHeaders: { 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'queued' }),
+    extent: 'whole',
     durationMs: 9,
   })
   assert.equal(canaryBroker.recordCallback({
@@ -603,7 +606,7 @@ test('M0: a promotion without a carrying exchange or for a non-probe canary neve
   const origin = 'http://127.0.0.1:7778'
   const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab', tier: 2 })
   const run = storage.run(runId)
-  storage.updateRun(runId, { status: 'running', phase: 'verification' })
+  placeRun(storage, runId, { status: 'running', phase: 'verification' })
   const asset = run.candidates[0]!
   const worker = storage.workerList(runId)[0]
     ?? storage.makeWorker(run, 'verification', asset, 'Async SSRF negative', 'Promotion fixture')
@@ -634,6 +637,7 @@ test('M0: a promotion without a carrying exchange or for a non-probe canary neve
     reqHeaders: {},
     respHeaders: {},
     body: JSON.stringify({ keys: [] }),
+    extent: 'whole',
     durationMs: 3,
   })
   canaryBroker.recordCallback({ token: jku.token, callbackId: `cb-${randomUUID().slice(0, 8)}`, protocol: 'http', sourceIp: '127.0.0.1', method: 'GET', path: `/c/${jku.token}`, runId, assignmentId: worker.id, canaryId: jku.id })

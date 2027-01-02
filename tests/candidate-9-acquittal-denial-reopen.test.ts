@@ -3,13 +3,13 @@
  * sibling denials included. A restriction recorded after the acquittal reopens the case on resume (TP twin); a repeat of
  * a shown denial, or a refusal the case file leaves out, never buys another draw (clean twin).
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -25,15 +25,9 @@ import {
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const OPEN_VERDICT = {
-  violationCase: 'The handler runs with no check.',
-  steelmanDefense: 'Members are meant to call it.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  requirementBasis: 'none_found',
-  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  citations: [],
+  reasoning: 'The handler runs with no check.',
+  confidence: 'open',
+  citations: [{ path: 'src/docs.js', startLine: 8, endLine: 9 }],
 }
 
 const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -72,18 +66,24 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       ...{ requestBody: null, responseBody: '{}', responseHeaders: {}, forkId: null },
     }))
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo,
       leads: [lead],
       snapshotOf: () => snapshot,
-      observedDenialsOf: observedDenialIndexOf({ rows, routes: ROUTES, personas }),
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [origin], acquitted: new Set(acquitted) },
+      settledChoices: new Map(),
+      observedDenialsOf: observedDenialIndexOf({
+        flips: NO_RUN_AUTHORITY.flips,
+        rows,
+        routes: ROUTES,
+        personas,
+      }),
+      source: { ...NO_SOURCE_FACTS, acquitted: new Set(acquitted) },
       attorney: {
         argue: async brief => {
           caseFiles.push(brief.caseFile)
           return { kind: 'submitted', args: OPEN_VERDICT }
         },
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
       },
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
@@ -92,14 +92,15 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       random: { kind: 'seeded', seed: ++seed },
       secrets: [],
       lanes: 1,
+      onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
-    const [abstention] = [...summary.abstentions, ...summary.sourceAbstentions]
+    const [abstention] = summary.abstentions
     return { summary, caseFile: caseFiles[0] ?? '', key: abstention?.acquittalKey ?? null }
   }
 }
 
-/** The same probe, served a body that discloses nothing: a kernel reject reviewed from source alone. */
+/** The same probe, served a body that discloses nothing: a kernel reject no live effect was sealed for. */
 const undisclosed: KernelInputSnapshotV1 = {
   ...sealed,
   facts: sealed.facts.map(f =>
@@ -107,40 +108,46 @@ const undisclosed: KernelInputSnapshotV1 = {
   ),
 }
 
-for (const [kind, snapshot] of [
-  ['sealed_effect', sealed],
-  ['source_only', undisclosed],
-] as const)
-  test(`${kind}: only a newly shown denial reopens an acquitted case`, async t => {
-    const close = await closerOf(t, snapshot)
-    const first = await close([])
-    assert.equal(first.summary.sourceOnly.length, kind === 'source_only' ? 1 : 0)
-    assert.ok(first.key !== null)
-    assert.equal((await close([], [first.key])).summary.argued, 0)
+test('an undisclosed read is excluded whatever denial is shown beside it, and leaves no acquittal', async t => {
+  const close = await closerOf(t, undisclosed)
+  for (const exchanges of [[], HISTORY]) {
+    const { summary, key } = await close(exchanges)
+    assert.deepEqual(summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
+    assert.deepEqual([summary.argued, key], [0, null])
+  }
+})
 
-    // TP twin: the actor was refused the probed object on a sibling route after the acquittal.
-    const reopened = await close(HISTORY, [first.key])
-    assert.equal(reopened.summary.argued, 1)
-    assert.match(reopened.caseFile, /\/api\/docs\/d1\/history/)
-    assert.ok(reopened.key !== null)
+test('sealed_effect: only a newly shown denial reopens an acquitted case', async t => {
+  const close = await closerOf(t, sealed)
+  const first = await close([])
+  assert.ok(first.key !== null)
+  assert.equal(first.summary.observedDenialCount, 0)
+  assert.equal((await close([], [first.key])).summary.argued, 0)
 
-    // Clean twin: that denial again (any draw), its repeat, or one the case file never shows.
-    const cached = [first.key, reopened.key]
-    for (const more of [
-      [],
-      [[ACTOR, '/api/docs/d1/history?again=1', 401]],
-      [
-        [OWNER, '/api/docs/d2/history', 200],
-        [ACTOR, '/api/docs/d2/history', 403],
-      ],
-    ] satisfies Exchange[][]) {
-      const resumed = await close([...HISTORY, ...more], cached)
-      assert.equal(resumed.summary.argued, 0)
-      assert.deepEqual(resumed.summary.outcomes, { 'source_excluded.already_acquitted': 1 })
-    }
+  // TP twin: the actor was refused the probed object on a sibling route after the acquittal.
+  const reopened = await close(HISTORY, [first.key])
+  assert.equal(reopened.summary.argued, 1)
+  assert.equal(reopened.summary.observedDenialCount, 1)
+  assert.match(reopened.caseFile, /\/api\/docs\/d1\/history/)
+  assert.ok(reopened.key !== null)
 
-    // A second restriction is new evidence again, whatever order the wire recorded the two in.
-    const second = await close([...HISTORY, ...COMMENTS], cached)
-    assert.equal(second.summary.argued, 1)
-    assert.equal((await close([...COMMENTS, ...HISTORY])).key, second.key)
-  })
+  // Clean twin: that denial again (any draw), its repeat, or one the case file never shows.
+  const cached = [first.key, reopened.key]
+  for (const more of [
+    [],
+    [[ACTOR, '/api/docs/d1/history?again=1', 401]],
+    [
+      [OWNER, '/api/docs/d2/history', 200],
+      [ACTOR, '/api/docs/d2/history', 403],
+    ],
+  ] satisfies Exchange[][]) {
+    const resumed = await close([...HISTORY, ...more], cached)
+    assert.equal(resumed.summary.argued, 0)
+    assert.deepEqual(resumed.summary.outcomes, { 'source_excluded.already_acquitted': 1 })
+  }
+
+  // A second restriction is new evidence again, whatever order the wire recorded the two in.
+  const second = await close([...HISTORY, ...COMMENTS], cached)
+  assert.equal(second.summary.argued, 1)
+  assert.equal((await close([...COMMENTS, ...HISTORY])).key, second.key)
+})

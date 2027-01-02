@@ -18,6 +18,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { gateTimeoutFiles, isGateTimingLine } from './kovo-dispatch-unrelated-flake.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { readGateFailures } from './gate-failure-naming.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -49,12 +50,13 @@ function deterministicGateFailures(log: string): string[] {
 
 /**
  * A failed gate log whose failure is timing evidence only: >= 1 failing test file and none failed deterministically
- * (every failing file failed in a shard with `isGateTimingLine` evidence). Its speculative-train caller
+ * (every failing file failed in a shard with `isGateTimingLine` evidence, and every failure names a file). Its speculative-train caller
  * (merge-train-speculative.mts `SPECULATIVE_KEEP`) keeps a candidate stacked on such a head across its re-gate. Pure.
  */
 export function timingOnlyGateLog(log: string): boolean {
   const failing = shardRuns(log).some(lines => lines.some(l => gateFailFile(l) !== null))
-  return failing && deterministicGateFailures(log).length === 0
+  if (!failing || readGateFailures(log, 'log').unattributed.length > 0) return false
+  return deterministicGateFailures(log).length === 0
 }
 
 /** The pre-enqueue failure fields the timing classifier reads (pre-enqueue-check.mts `PreEnqueueFailure`). */
@@ -86,7 +88,7 @@ export interface FailedTicketView {
   readonly sha: string
   readonly state: string
   readonly failure?: {
-    /** The head this verdict was recorded on (merge-train-queue.mjs `failureRecord`). */
+    /** The head this verdict was recorded on (merge-train-settlement.mts `failureRecord`). */
     readonly sha?: string | null
     readonly logPath?: string | null
     readonly failedMainSha?: string | null
@@ -121,6 +123,24 @@ export type HeadRefusal =
 const ADMITTED: HeadRefusal = Object.freeze({ kind: 'admitted' })
 const SHA_RE = /^[0-9a-f]{40}$/
 
+/**
+ * The landing a ticket's own head had and lost, else null: red-revert re-opened (or an operator then dropped) the ticket
+ * and kept its `landedSha`; a new head clears it. The commit is in main's history while its change is not, so under any
+ * branch name it could only settle a NOOP "landing" of the reverted work.
+ */
+export function revertedLandingOf(ticket: {
+  readonly state: string
+  readonly landedSha?: string | null
+}): string | null {
+  const landed = ticket.landedSha ?? ''
+  return ticket.state !== 'landed' && SHA_RE.test(landed) ? landed : null
+}
+
+/** What to do with a head whose landing was reverted (never "a new branch name"). */
+export const revertedHeadAdvice = (holder: string, landedSha: string): string =>
+  `this commit landed as ${landedSha.slice(0, 12)} (${holder}) and was reverted; it stays in main's history, so no branch ` +
+  `name can land it again; push a new commit that re-applies the change with its fix`
+
 /** Refusal of enqueueing `sha` over `ticket` (see module doc). */
 export function sameHeadRefusal(
   ticket: FailedTicketView | null,
@@ -152,6 +172,8 @@ export interface RearmTicketView {
   readonly failedMainSha: string | null
   /** The head that already spent its one flake re-arm (null: none; a legacy ticket without the field: none). */
   readonly flakeRearmSha: string | null
+  /** The main commit this head landed as (kept when red-revert re-opens the ticket); absent on a legacy ticket. */
+  readonly landedSha?: string | null
 }
 
 /**
@@ -187,7 +209,8 @@ function assertNever(x: never): never {
 
 /**
  * Refusal of enqueueing an unchanged head that `enqueueBranch` would leave as is (`enqueued:false`): a retired head
- * (operator drop or a newer slice: `superseded`, `dropped`) never re-arms, and a failed head re-arms only once main
+ * (operator drop or a newer slice: `superseded`, `dropped`) or one whose landing was reverted (`revertedLandingOf`)
+ * never re-arms, and a failed head re-arms only once main
  * moves past the main it failed on (`failedMainSha`), or once per head on a `flake-retry` request (`flakeRetryRearms`).
  * Saying so before the pre-enqueue check keeps the operator from waiting minutes for a silent no-op. An unknown main or
  * failure main admits (`enqueueBranch` anchors it); a new head always passes through.
@@ -199,6 +222,7 @@ export function rearmRefusal(
   request: RearmRequest,
 ): HeadRefusal {
   if (!ticket || ticket.sha !== sha) return ADMITTED
+  const reverted = revertedLandingOf(ticket)
   const retired = ticket.state === 'superseded' || ticket.state === 'dropped'
   const failedMain = ticket.failedMainSha || ''
   const mainUnmoved =
@@ -206,12 +230,16 @@ export function rearmRefusal(
     SHA_RE.test(mainSha) &&
     failedMain === mainSha &&
     !flakeRetryRearms(ticket, sha, request)
-  if (!retired && !mainUnmoved) return ADMITTED
+  if (reverted === null && !retired && !mainUnmoved) return ADMITTED
   const why = retired
     ? `head is ${ticket.state} and a retired head never re-arms`
     : `main has not moved since this head failed (main ${mainSha.slice(0, 12)})`
+  const reason =
+    reverted === null
+      ? `${why}; push a new head or enqueue the commit under a new branch name`
+      : revertedHeadAdvice(ticket.branch, reverted)
   const line =
     `ENQUEUE_REFUSED_NOT_REARMED branch=${ticket.branch} sha=${sha.slice(0, 12)} state=${ticket.state} ` +
-    `reason="${why}; push a new head or enqueue the commit under a new branch name"`
+    `reason="${reason}"`
   return { kind: 'refused', tests: [], line }
 }

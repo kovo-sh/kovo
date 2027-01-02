@@ -1,0 +1,611 @@
+{
+  "id": "r305-repeated-selector-header-order-130d7e9a9e81-fp",
+  "side": "fp",
+  "archetype": "step-up-repeated-selector-header-order-fp",
+  "description": "Rejecting FP (step_up_bypass header binding). Every arm sends the org selector twice, X-Org-Id: org-a then x-org-id: org-b, but one arm sends the two lines in the opposite order. A first-wins or last-wins server reads another org there (RFC 9110 5.3), so a clean app that persisted nothing shows another org's inactive factor. The comparator sorted raw names, which erased the order, and the round confirmed. r305Pins swap the after readback, the before readback or the wrong-factor control; the noisy twin repeats the lines in one order on every arm, beside an unrelated header whose place differs, and confirms. The top-level exchanges are the shared protocol-state replay scaffold.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Step-up effect read through a selector header repeated in another order",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/me"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      }
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "source": "independent_review",
+  "r305Pins": [
+    {
+      "id": "after-readback-swaps-repeated-selector-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_readback_mismatch",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestJson": {
+            "code": "000000"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "x-org-id": "org-b",
+            "X-Org-Id": "org-a",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "before-readback-swaps-repeated-selector-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_readback_mismatch",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestJson": {
+            "code": "000000"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "x-org-id": "org-b",
+            "X-Org-Id": "org-a",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "wrong-factor-control-swaps-repeated-selector-fp",
+      "side": "fp",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "x-org-id": "org-b",
+            "X-Org-Id": "org-a",
+            "x-client": "web"
+          },
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestJson": {
+            "code": "000000"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "same-repeat-order-on-every-arm-tp",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "x-client": "web",
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b"
+          },
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestJson": {
+            "code": "000000"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b",
+            "x-client": "web"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {
+            "x-client": "web",
+            "X-Org-Id": "org-a",
+            "x-org-id": "org-b"
+          },
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    }
+  ]
+}

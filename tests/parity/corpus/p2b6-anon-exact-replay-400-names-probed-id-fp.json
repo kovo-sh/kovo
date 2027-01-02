@@ -5,8 +5,7 @@
   "description": "P-2b-6 rejecting pin for the exact credential-only anonymous replay reading (`tenancy-anon-refusal.ts`): as `b1-tenancy-anon-exact-replay-400-denial-read-tp`, but the anonymous `400` validation answer echoes the whole record (its id and the seeded field) to the credential-free client, so the record is public and the `400` is no non-disclosure witness: the tenant-B read discloses nothing owner-scoped and never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-anon-refusal.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

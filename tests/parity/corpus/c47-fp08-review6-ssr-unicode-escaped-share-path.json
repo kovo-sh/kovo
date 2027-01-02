@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 6 bypass. The tenant-A owner creates a document; the owner's server-rendered document page (text/html) embeds its initial state through a JS-safe serializer that escapes `/` as `\\u002F`, so the issued login-required share link appears as `\\u002Fs\\u002F<token>`. The tenant-B member GETs `/s/<token>` and receives the document; an anonymous GET of the same path is 401. The token is verbatim in the victim response, but the hex digits of the escape glue onto it (`u002fshr_...`) so the victim-issued handle tokenizer never sees it and the share redemption confirmed. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

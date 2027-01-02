@@ -5,7 +5,8 @@
   "description": "R3-05 review pin of the QA c60-6ed8a9dd98 fix-forward (FIX-TENANCY-SIBLING-SLOT-READ). Same prior-round shape: the victim created sibling child `9093001` serving the canary, and the prober read it via the probe op. That 200 JSON root holds `id: 9093001` and a direct string member `payload` that is the victim record (with the canary) stringified TWICE, so `JSON.parse` of the member yields a string, not a container. A re-stringified (or prefixed / clipped) container is still never a sibling-owned canary mark, so the hop stays a redeemer. Must reject with `intervening_share_or_grant`. Clean twin (not pinned): a plain canary string member confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

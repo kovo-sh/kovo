@@ -5,8 +5,9 @@
   "description": "Rejecting FP pin (independent R3-05 review, handsOverValue duplicate-key variant). A third-tenant `GET /api/v1/roles/1 -> 200` repeats the `inviteCode` key: a short decimal first, then an UNQUOTED integer code past 2^53 last; the tenant-a prober then reads the tenant-b timesheet carrying that code in `x-invite-code`. The wire body is not one unique reading, so no wire spelling exists for the bigint and both first-wins / last-wins parsed readings fold it into the double (`1.2345678901234568e+22`), which never matches the carried code. The base kernel dropped the third-party veto here; the decoded number past the safe-integer range with no wire numeral of that value now fails closed: `intervening_share_or_grant`. Scaffolded by hand from lossy-key-inert-read-unquoted-bigint-handover-fp (tenancyPin cases are not scaffold-replayable).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

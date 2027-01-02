@@ -5,10 +5,11 @@
  * `merge-gate` lease is forced onto `local` on the canonical ledger (journaled as a `place` event with its jobKind),
  * renewed while the gate runs, and released after it. One stderr line records why:
  * `<tag>: PLACE node=local job=merge-gate reason=<reason> lease=<id> (<label>)`.
- * Never reached with `local` parked in the compute-pool registry: merge-batch-default-gate `localGateState()` turns
+ * Never reached with `local` parked in the compute-pool registry: merge-local-gate-state `localGateRefusal` turns
  * every would-be local gate into a GATE_UNAVAILABLE retry before it leases here.
  */
 
+import type { JobWait } from './pool-critical-waiter.mts'
 import { forceLocalLease } from './pool-lease-rehome.mts'
 
 const JOB = 'merge-gate'
@@ -46,11 +47,14 @@ export async function leaseLocalGate({
   reason,
   label,
   tag = 'merge-batch',
+  wait = null,
   log = (m: string) => void process.stderr.write(`${m}\n`),
 }: {
   readonly reason: string
   readonly label: string
   readonly tag?: string
+  /** The wait of the gate that found no remote. */
+  readonly wait?: JobWait | null
   readonly log?: (m: string) => void
 }): Promise<() => void> {
   if (!REASON_RE.test(reason))
@@ -60,6 +64,7 @@ export async function leaseLocalGate({
   const got = forceLocalLease({
     env: process.env,
     jobKind: JOB,
+    wait,
     caller: `${tag}:local-gate`,
     ttlSec: lib.leaseTtlMs(JOB) / 1000,
     profile: { cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers },

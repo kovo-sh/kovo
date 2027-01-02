@@ -19,6 +19,7 @@
  * ({@link causalTemporalArms}: host order, request method, jar lineage and request surface; never a name or route), each
  * arm's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`). Any ambiguity is a typed
  * refusal naming the arm, never a guess; the optional grant / fresh-login / login-repeat arms stay explicit tags.
+ * A round that restarted its fork (`kovo.coldRestart()`) always cites the restart with its arms (`prove-cold-restart.ts`).
  * `kovo.prove` slots are never core role tags: a `kovo.prove({ observe, probe })` round's arms are anchored on its
  * `probe` / `beforeRead` / `afterRead` (its host legs: `prove-temporal-diff-synthesis.ts`). The resolved arms are the
  * round's adjudicated probe (`revocationEvent`) + slots (`prove-round-probe.ts`): receipt attribution and the
@@ -28,15 +29,23 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { isRevocationKind, REVOCATION_KINDS, type RevocationKind } from '../../kernel/index.ts'
+import {
+  isRevocationKind,
+  mapCredentialAblation,
+  REVOCATION_KINDS,
+  type RevocationKind,
+  type TemporalCredentialAblation,
+} from '../../kernel/index.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { temporalRestartBoundaryOf } from './prove-cold-restart.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import {
   settleTemporalRevocationCausal,
-  temporalRevocationScopeOf,
+  type TemporalRoundAblation,
 } from './prove-causal-temporal-producer.ts'
+import { temporalRevocationScopeOf } from './temporal-revocation-scope.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import {
@@ -53,6 +62,7 @@ import {
 } from './prove-temporal-subject-custody.ts'
 import { revocationEndsOwnLogin } from './prove-session-lifecycle-custody.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
+import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -102,8 +112,6 @@ function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): strin
         return `requests from ${r.jars.join(' and ')}`
       case 'ambiguous_writes':
         return `${r.writes} state-changing requests`
-      case 'trailing_after_write':
-        return `${r.trailing} request(s) after its state-changing request`
       case 'ambiguous_reads':
         return `${r.sent} requests`
       default:
@@ -231,10 +239,10 @@ function diffAnchoredTemporalArms(
   const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
   const onEffect = (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get('effectBefore'))
   return resolveTemporalSteps(arms, [
-    ['revocationEvent', "kovo.prove's probe", () => [anchor.probe]],
+    ['revocationEvent', "kovo.probe's request", () => [anchor.probe]],
     [
       'baselineAuthRead',
-      "kovo.prove's beforeRead (observe before the probe)",
+      "kovo.probe's beforeRead (observe before the probe)",
       () => pool.filter(e => e.roleTag === 'beforeRead' && e.seq < rev),
     ],
     [
@@ -249,7 +257,7 @@ function diffAnchoredTemporalArms(
     ],
     [
       'postRevokeReplay',
-      "kovo.prove's afterRead, re-sent after effectAfter when observe read it first",
+      "kovo.probe's afterRead, re-sent after effectAfter when observe read it first",
       () =>
         anchor.afterRead.seq > get('effectAfter').seq
           ? [anchor.afterRead]
@@ -272,21 +280,38 @@ export function settlesTemporalSameSurface(
   return v8FamilySpecOf(input.oracle)?.canonicalName === FAMILY && input.mode === MODE
 }
 
-/** `temporal_revocation` `same_surface_reuse` -> `kernel.evaluateCausalProof` (verdict relayed unchanged). */
-export function settleTemporalSameSurface(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state)
-  const reject = (code: string, hint: string): RoundExecutionResult =>
-    rejectedSettlement(pathTemplate, code, hint, FAMILY)
-  const factLog = evidenceFactLog(core.evidence)
-  if (factLog === undefined)
-    return reject(
-      FACT_LOG_UNBOUND,
-      `${MODE} reads credential bindings from the host fact log, which is unbound.`,
-    )
+/**
+ * A round that names its other arms may mark the revocation or the replay as its `kovo.probe`: the one of the two no tag
+ * names is that probe. With both unnamed the probe is ambiguous and fills neither.
+ */
+function bindMarkedProbe(
+  exchanges: readonly RecordedRoundExchange[],
+  arms: Map<TemporalRole, RecordedRoundExchange>,
+): void {
+  const slot = probeSlotOf(exchanges)
+  const [open, ...more] = (['revocationEvent', 'postRevokeReplay'] as const).filter(
+    r => !arms.has(r),
+  )
+  if (slot.kind === 'one' && open !== undefined && more.length === 0) arms.set(open, slot.probe)
+}
+
+/** The round's named revocation and its arms, or the host refusal of a round that lacks one. */
+export type TemporalRoundArms =
+  | {
+      readonly kind: 'resolved'
+      readonly revocationKind: RevocationKind
+      readonly arms: Map<TemporalRole, RecordedRoundExchange>
+    }
+  | { readonly kind: 'refused'; readonly code: string; readonly hint: string }
+
+/** Resolves the round's arms from its tags or wire order (module doc). */
+export function temporalRoundArmsOf(
+  state: Pick<RoundState, 'bindings' | 'exchanges' | 'fork'>,
+  input: Pick<ProofScriptInput, 'oracle'>,
+): TemporalRoundArms {
+  const reject = (code: string, hint: string): TemporalRoundArms => ({
+    ...{ kind: 'refused', code, hint },
+  })
   const kind = effectiveProveArgs(state.bindings)['revocationKind']
   if (typeof kind !== 'string' || kind.trim() === '') {
     return reject(
@@ -309,7 +334,14 @@ export function settleTemporalSameSurface(
     const arm = firstRoleArm(state.exchanges, contracts, role)
     if (arm) arms.set(role, arm)
   }
-  if (!ROLES.some(r => arms.has(r))) {
+  if (ROLES.some(r => arms.has(r))) bindMarkedProbe(state.exchanges, arms)
+  else {
+    // The refused read and its replay after the restart are one request, sent twice: only a tag says which is which.
+    if (state.fork.coldRestart.kind === 'restarted')
+      return reject(
+        'missing_temporal_revocation_arms',
+        `a round that calls kovo.coldRestart() names its arms: kovo.control('<role>', fn) for ${ROLES.join(', ')}.`,
+      )
     // ASJ-C2: no core role tag at all: the core arms come from wire facts alone (never a partial mix with tags).
     const causal = causalTemporalArms(state.exchanges, revocationKind)
     if (causal.kind === 'refused') return reject('missing_temporal_revocation_arms', causal.hint)
@@ -329,11 +361,69 @@ export function settleTemporalSameSurface(
           ? `; missing ${missing.join(', ')}`
           : '; one exchange carries two roles') +
         '. Name none of them and the host resolves every arm from wire order: read one other surface the revocation ' +
-        'changes before and after await kovo.prove({ observe: () => user.fetch(replayedUrl), ' +
-        'probe: () => user.fetch(revokeUrl, init) }).',
+        'changes before and after await kovo.probe(() => user.fetch(revokeUrl, init), ' +
+        '{ observe: () => user.fetch(replayedUrl) }).',
     )
   }
-  adjudicateRoundProbe(state, arms.get('revocationEvent')!, arms.values())
+  return { kind: 'resolved', revocationKind, arms }
+}
+
+const SINGLE_ATOM: TemporalCredentialAblation<never> = Object.freeze({ kind: 'single_atom' })
+
+/** `temporal_revocation` `same_surface_reuse` -> `kernel.evaluateCausalProof` (verdict relayed unchanged). */
+export function settleTemporalSameSurface(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  ablation: TemporalRoundAblation = { kind: 'none' },
+): RoundExecutionResult {
+  const settled = settleSameSurface(core, state, input, ablation)
+  return !settled.confirmed && ablation.kind === 'candidate'
+    ? { ...settled, temporalSubsetCandidate: ablation.subset }
+    : settled
+}
+
+function settleSameSurface(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  ablation: TemporalRoundAblation,
+): RoundExecutionResult {
+  const pathTemplate = inferPathTemplate(input, state)
+  const reject = (code: string, hint: string): RoundExecutionResult =>
+    rejectedSettlement(pathTemplate, code, hint, FAMILY)
+  const factLog = evidenceFactLog(core.evidence)
+  if (factLog === undefined)
+    return reject(
+      FACT_LOG_UNBOUND,
+      `${MODE} reads credential bindings from the host fact log, which is unbound.`,
+    )
+  const round = temporalRoundArmsOf(state, input)
+  if (round.kind === 'refused') return reject(round.code, round.hint)
+  const { revocationKind, arms } = round
+  const restarted = temporalRestartBoundaryOf(
+    state,
+    { revoke: arms.get('revocationEvent')!, replay: arms.get('postRevokeReplay')! },
+    role => firstRoleArm(state.exchanges, oracleModeContractsOf(input.oracle, MODE), role),
+  )
+  if (restarted.kind === 'refused') return reject(restarted.code, restarted.hint)
+  const boundary = restarted.kind === 'bound' ? restarted.boundary : null
+  const boundaryArms =
+    boundary === null
+      ? []
+      : [boundary.postRevokeRefusal, boundary.unrevokedBefore, boundary.unrevokedAfter]
+  const slots = [...arms.values(), ...boundaryArms]
+  const sent = ablation.kind === 'sent' ? ablation : null
+  const credentials = sent?.credentials ?? SINGLE_ATOM
+  const ablationArms: RecordedRoundExchange[] = []
+  mapCredentialAblation(credentials, a => ablationArms.push(a))
+  slots.push(...ablationArms)
+  if (sent !== null) {
+    slots.push(sent.replay, sent.anonControl)
+    arms.set('postRevokeReplay', sent.replay)
+    arms.set('anonControl', sent.anonControl)
+  }
+  adjudicateRoundProbe(state, arms.get('revocationEvent')!, slots)
   // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
   // A revocation addressing a shared persona's attested own principal is `shared`, whatever wire echoed that id earlier.
   const revocation = arms.get('revocationEvent')!
@@ -345,7 +435,9 @@ export function settleTemporalSameSurface(
       : personaProvenanceOf(core, state, revocation, p),
   )
   if (subject.kind === 'refused') return reject(subject.code, subject.hint)
-  const unrecorded = [...arms.values()].filter(a => factLog.getExchange(a.exchangeId) === undefined)
+  const unrecorded = [...arms.values(), ...boundaryArms].filter(
+    a => factLog.getExchange(a.exchangeId) === undefined,
+  )
   if (unrecorded.length > 0) {
     return reject(
       'temporal_revocation_wire_record_missing',
@@ -377,13 +469,30 @@ export function settleTemporalSameSurface(
       anonControl: arm('anonControl'),
       ownBefore: arm('baselineAuthRead'),
       revocationScope: scoped.scope,
+      credentialAblation: mapCredentialAblation(credentials, a => a.exchangeId),
+      superseded: sent?.superseded ?? null,
+      restartBoundary:
+        boundary === null
+          ? null
+          : {
+              restart: boundary.restart,
+              postRevokeRefusal: boundary.postRevokeRefusal.exchangeId,
+              unrevokedBefore: boundary.unrevokedBefore.exchangeId,
+              unrevokedAfter: boundary.unrevokedAfter.exchangeId,
+            },
     },
     replayPath,
     {
       oracle: FAMILY,
       mode: MODE,
-      evidence: { revocationKind, revocationScope: scoped.scope.kind },
-      exchangeIds: [...arms.values()].map(a => a.exchangeId),
+      evidence: {
+        ...{ revocationKind, revocationScope: scoped.scope.kind },
+        credentialAblation: credentials.kind,
+        ...(boundary === null ? {} : { coldRestart: boundary.restart }),
+      },
+      exchangeIds: [...new Set([...arms.values(), ...ablationArms, ...boundaryArms])].map(
+        a => a.exchangeId,
+      ),
     },
   )
 }

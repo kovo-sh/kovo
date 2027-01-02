@@ -12,6 +12,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
+import type { FormattedHead } from './pre-gate-oxfmt-sha.mts'
 import {
   exitStatus,
   foldInfraVerdict,
@@ -23,30 +24,39 @@ import {
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './shell-quote.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import { forkDiff } from './pre-enqueue-remote-plan.mts'
+import { forkDiff } from './fork-diff.mts'
 import { LOCAL_BUILDINFO } from './incremental-tsc.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
   logPostJobFallback,
   POST_JOB_KIND,
+  poolTakes,
   postJobGateSpec,
   remoteFallbackReason,
   withPostJobPlacement,
   type PostJobDeps,
+  type PostJobPlacement,
 } from './post-job-placement.mts'
 import {
   runCommitTrailerGuards,
   trailerGuardPhase,
   type CommitTrailerReason,
 } from './pre-enqueue-trailer-guards.mts'
-import { memoCheckMergedTree } from './pre-enqueue-tree-memo.mts'
+import { memoCheckMergedTree, treeScope } from './pre-enqueue-tree-memo.mts'
 import {
   CHECKS_PASSED_MARKER,
   remoteTreeVerdict,
   RESULT_MARKER,
   TREE_CLI_EXITS,
 } from './pre-enqueue-tree-result.mts'
-import { tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
+import type { BlockingStep } from './pool-lease-hold.mts'
+import type { ExtraFiles } from './pre-enqueue-extra-tests.mts'
+import { startUnplacedFanout, tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
+import {
+  needsDockerWorker,
+  settledWithoutWorker,
+  unplacedVerdict,
+} from './pre-enqueue-mac-checks.mts'
 import {
   formatPhaseFields,
   planTimed,
@@ -56,16 +66,15 @@ import {
   setupClock,
   withSetupMs,
 } from './pre-enqueue-phase-ms.mts'
-import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
-import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
-import { mergedTreeTestScope } from './pre-enqueue-test-scope.mts'
+import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-cli.mts'
+import { preEnqueueContractFailure } from './pre-enqueue-guard-suites.mts'
+import { localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
 import {
   gateFailureShellArgs,
   gateFailureSource,
   OWN_STATE,
   resolveSentGateFailures,
 } from './pre-enqueue-gate-failures.mts'
-import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   formatProviderSecretFinding,
   PROVIDER_SECRET_LABEL,
@@ -85,12 +94,14 @@ import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
+import { type SlowTest, slowTestLines, slowTestsField } from './pre-enqueue-slow-tests.mts'
+import type { SuiteCases } from './tests-only-failures.mts'
+import { thenDockerSuites } from './pre-enqueue-docker-suites.mts'
 
 export { parseTreeResult } from './pre-enqueue-tree-result.mts'
 export { PRE_ENQUEUE_TSC_TIMEOUT_MS } from './pre-enqueue-tree-check.mts'
 export { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
 export { mergedCommit } from './pre-enqueue-merged-commit.mts'
-export { selectPreEnqueueTests }
 const MAIN_REF = 'refs/heads/main'
 /** This module, run by the pool node inside its checkout of the merged commit (`tree` mode). */
 const TREE_SCRIPT = 'scripts/lib/pre-enqueue-check.mts'
@@ -119,6 +130,7 @@ export type PreEnqueueFailReason =
   | 'static'
   | 'stale-revert'
   | 'parity-pin' // pre-enqueue-pin-signature-guard.mts: an FP corpus case without its pin signature
+  | 'docker-suite' // pre-enqueue-docker-suites.mts: a Docker or VM suite the landing would run
   | 'proof-gt-replay' // pre-enqueue-proof-gt-replay.mts: a kernel-lane branch's cassette replay --fail-on-fp
   | 'cutover-deferral' // proof-gt-enqueue-gates.mts (job-done, before R3-05): no gate phase
   | 'prove-flip-not-met'
@@ -142,6 +154,26 @@ export interface PreEnqueueStats {
    * was resolved (a skip, or a deferral raised before the check reached the refs).
    */
   testedMain?: string
+  /** Files whose run used more than half of its limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
+   *  test files the branch changes. A warning: no verdict, exit code or ticket reads it. */
+  slowTests?: SlowTest[]
+  /** Case counts per finished test file: what the fan-out reads of a tests-only machine (tests-only-failures.mts).
+   *  Dropped from a settled check. */
+  suites?: SuiteCases[]
+  /** How long test shards ran before the check's worker was placed (pre-enqueue-mac-first.mts); absent: none waited. */
+  testsBeforePrimaryMs?: number
+  /** Where the type check and static checks ran (pre-enqueue-mac-checks.mts); absent: no tests-only machine is in the
+   *  pool, or they gave no verdict. */
+  checksNodeOs?: 'darwin' | 'linux'
+  /** How long it had work that waited for a tests-only machine (pre-enqueue-mac-wait.mts); absent: none in the pool, or
+   *  the check was no fan-out. */
+  macWaitMs?: number
+  /** Linux lease time it used on all its workers, landing Docker suites not counted; absent: the pool never placed it. */
+  linuxLeaseMs?: number
+  /** It got a Linux worker; absent as `linuxLeaseMs` is. */
+  neededWorker?: boolean
+  /** The files over its budget that tests-only machines ran (pre-enqueue-extra-tests.mts); absent: no open gate failure. */
+  extraFiles?: ExtraFiles
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -154,6 +186,8 @@ export interface PreEnqueueFailure {
   failedFiles: string[]
   /** The first error line of the failing step (a failing test case / tsc error / the conflict). */
   firstError: string
+  /** `log=<path>` (docker-landing-lane.mts `laneLogField`): the full output of a check that keeps it. */
+  log?: string
 }
 export interface PreEnqueueInput {
   /** Checkout owning the refs (the coordinator repo, or any worktree of it). */
@@ -210,6 +244,7 @@ const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, NoPhaseReason>, string> 
   'stale-revert': 'static: superseded-content revert guard (pre-enqueue)',
   'parity-pin': 'static: parity FP pin-signature guard (pre-enqueue)',
   'proof-gt-replay': 'static: Proof-GT cassette replay --fail-on-fp (pre-enqueue)',
+  'docker-suite': 'docker landing suites (pre-enqueue)',
   'contract-change': trailerGuardPhase('contract-change'),
   'verdict-flip': trailerGuardPhase('verdict-flip'),
 }
@@ -333,7 +368,9 @@ function runPrepared(
   const elapsedMs = now() - started
   const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
   const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
-  return { ...checked, elapsedMs, ...phases, ...tested }
+  const { slowTests, suites: _suites, ...rest } = checked
+  const slow = slowTestsField(slowTests?.filter(s => changedFiles.includes(s.file)))
+  return { ...rest, elapsedMs, ...phases, ...tested, ...slow }
 }
 
 /** The merged tree's check in a scratch worktree of `prep.merged` on THIS host. */
@@ -345,6 +382,8 @@ function checkInScratch(
   deps: PreEnqueueDeps & { warmBuildInfo?: string; tests?: readonly string[] },
 ): PreEnqueueResult {
   const { git = defaultGit, env = process.env } = deps
+  const parked = localHeavyDeferral('pre-enqueue merged-tree check', env)
+  if (parked) return deferToMergeGate('setup', parked, stats)
   // `checkout`: the scratch worktree's add (lapped on entry) + its removal (lapped after the check's mark).
   const result = withScratchWorktree(
     { repoRoot, sha: prep.merged, env, git, prefix: 'kovo-pre-enqueue-' },
@@ -354,7 +393,7 @@ function checkInScratch(
       const checked = planTimed(
         () => {
           const tree = { wt, diff, gateFailures: OWN_STATE }
-          return mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
+          return treeScope().mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
         },
         scope =>
           memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
@@ -426,9 +465,30 @@ export function runPlacedPreEnqueueCheck(
   }
   const kind = POST_JOB_KIND.preEnqueue
   const warmBuildInfo = input.warmBuildInfo ?? join(input.repoRoot, LOCAL_BUILDINFO)
-  return runPrepared(input, deps, (prep, stats, setup) =>
-    withPostJobPlacement(job, kind, post, (p, step) => {
-      setup.lap('place_wait') // the wall since the merged commit settled: waiting for a node
+  return runPrepared(input, deps, (prep, stats, setup) => {
+    const fanout = runsTests(env)
+    // The node selects the tests, but only this host has the train's failure history: read once, sent to either path.
+    let sent: ReturnType<typeof resolveSentGateFailures> | null = null
+    const gateFailuresOf = () =>
+      fanout && !pinned
+        ? (sent ??= resolveSentGateFailures(input.repoRoot, env, input.branch, prep.changedFiles))
+        : null
+    // Every check starts on the tests-only machines (pre-enqueue-mac-first.mts); null: the pool has none.
+    const startOnMacs = () => {
+      const gateFailures = poolTakes(job, post) ? gateFailuresOf() : null
+      const { main, tip, merged } = prep
+      const request = gateFailures && { repo: input.repoRoot, main, tip, merged, gateFailures }
+      return request && startUnplacedFanout(request, { env, spawn, say: place.say })
+    }
+    const unplacedFanout = startOnMacs()
+    /** The lease time of this check's own worker; null: it got none. */
+    let ownLeaseMs: number | null = null
+    const settle = (verdict: InfraVerdict<PreEnqueueResult>) =>
+      foldInfraVerdict(verdict, {
+        conclusive: result => result,
+        inconclusive: (fault, detail) => deferToMergeGate(fault, detail, stats),
+      })
+    const placedCheck = (p: PostJobPlacement, step: BlockingStep): PreEnqueueResult => {
       const unplaced = (why: string) =>
         deferToMergeGate('setup', `pre-enqueue unplaced: ${why}`, stats)
       const local = (why: string) =>
@@ -439,14 +499,16 @@ export function runPlacedPreEnqueueCheck(
               warmBuildInfo,
               tests: pinned,
             })
-      if (p.where === 'unplaced') return unplaced(p.reason)
+      const alone = p.where === 'remote' ? null : unplacedVerdict(unplacedFanout, stats, place.say)
+      if (alone) {
+        setup.mark() // the machines worked meanwhile: their phases hold this wall
+        return settle(alone)
+      }
+      setup.lap('place_wait') // the wall since the check asked for a worker
+      if (p.where !== 'remote') unplacedFanout?.abandon()
+      if (p.where === 'unplaced') return deferToMergeGate('unplaced', p.reason, stats) // nothing ran
       if (p.where === 'local') return local(p.why)
-      const fanout = runsTests(env)
-      // The node selects the tests, but only this host has the train's failure history: read once, sent to either path.
-      const gateFailures =
-        fanout && !pinned
-          ? resolveSentGateFailures(input.repoRoot, env, input.branch, prep.changedFiles)
-          : null
+      const gateFailures = gateFailuresOf()
       const primary = { repo: input.repoRoot, ...prep, primary: p }
       const sharded =
         gateFailures &&
@@ -454,13 +516,10 @@ export function runPlacedPreEnqueueCheck(
           spawn,
           env,
           step,
+          unplaced: unplacedFanout,
           say: place.say,
         })
-      if (sharded)
-        return foldInfraVerdict(sharded, {
-          conclusive: result => result,
-          inconclusive: (fault, detail) => deferToMergeGate(fault, detail, stats),
-        })
+      if (sharded) return settle(sharded)
       const clean = env.KOVO_NO_TSC_CACHE === '1' || env.KOVO_TSC_INCREMENTAL === '0'
       const prefix = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
       const mode = pinned ? ' --pinned' : ''
@@ -485,13 +544,47 @@ export function runPlacedPreEnqueueCheck(
           return deferToMergeGate(result.fault, result.detail, stats)
         // `checkout`: the remote checkout + sync (and transport) beyond the node's own tree check.
         setup.add('checkout', remoteMs - result.value.elapsedMs)
-        return result.value
+        return unplacedFanout ? { ...result.value, checksNodeOs: 'linux' } : result.value
       }
       const fault = why ?? 'no remote verdict'
       const fb = logPostJobFallback(job, kind, p, fault, post)
       return fb.to === 'local' ? local(fault) : unplaced(fb.reason)
-    }),
-  )
+    }
+    const leasedCheck = (p: PostJobPlacement, step: BlockingStep): PreEnqueueResult => {
+      const since = performance.now()
+      try {
+        return placedCheck(p, step)
+      } finally {
+        if (p.where === 'remote') ownLeaseMs = Math.round(performance.now() - since)
+      }
+    }
+    let checked: PreEnqueueResult
+    try {
+      const docker = !!unplacedFanout && needsDockerWorker({ repo: input.repoRoot, ...prep }, env)
+      if (!docker) unplacedFanout?.untilWanted(PRE_ENQUEUE_REMOTE_TIMEOUT_MS)
+      const settled = settledWithoutWorker(unplacedFanout, docker)
+      const alone = settled() ? unplacedVerdict(unplacedFanout, stats, place.say) : null
+      setup.mark()
+      checked = alone
+        ? settle(alone)
+        : withPostJobPlacement(job, kind, { ...post, settled }, leasedCheck)
+    } finally {
+      unplacedFanout?.abandon()
+    }
+    const { main, merged } = prep
+    const whole =
+      pinned || !runsTests(env)
+        ? checked
+        : thenDockerSuites(checked, { repoRoot: input.repoRoot, main, merged, env }, place.say)
+    if (!unplacedFanout && ownLeaseMs === null) return whole
+    const { macWaitMs, linuxLeaseMs = 0 } = checked
+    return {
+      ...whole,
+      ...(macWaitMs === undefined ? {} : { macWaitMs }),
+      linuxLeaseMs: linuxLeaseMs + (ownLeaseMs ?? 0),
+      neededWorker: ownLeaseMs !== null,
+    }
+  })
 }
 
 /**
@@ -520,7 +613,7 @@ export function runPreEnqueueTreeCli(
     selection,
   })
   const pinned = argv.includes('--pinned')
-  // `--checks-only`: shard 1's tsc + static half (pre-enqueue-shard-run.mts runs it beside the suites).
+  // `--checks-only`: shard 1's tsc + static half (pre-enqueue-shard-cli.mts runs it beside the suites).
   const checksOnly = argv.includes('--checks-only')
   const listed = argv.includes('--files') ? parseShardTestList(flag('--files'), pinned) : undefined
   const tests = checksOnly ? [] : listed
@@ -529,7 +622,7 @@ export function runPreEnqueueTreeCli(
     (testOnly && (!tests || pinned)) ||
     (pinned && !tests) ||
     (checksOnly && (listed !== undefined || pinned || testOnly))
-  // A shard-1 list and `--files-stream` are routed to pre-enqueue-shard-run.mts before this entry.
+  // A shard-1 list and `--files-stream` are routed to pre-enqueue-shard-cli.mts before this entry.
   if (tests === null || bad || preEnqueueShardCliMode(argv) || argv.includes('--files-stream'))
     return 2
   // Every merged-tree role but the test-only shard needs the real changed files: the kernel-lane gates (Proof-GT
@@ -546,7 +639,7 @@ export function runPreEnqueueTreeCli(
   const r = planTimed(
     () => {
       const tree = diff && { wt: io.cwd, diff, gateFailures }
-      return mergedTreeTestScope(runsTests(io.env), io.env, tests, stats, tree)
+      return treeScope().mergedTreeTestScope(runsTests(io.env), io.env, tests, stats, tree)
     },
     scope =>
       memoCheckMergedTree(io.cwd, { main, changedFiles }, scope.stats, {
@@ -572,7 +665,16 @@ export function runPreEnqueueTreeCli(
 export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}${formatPhaseFields(r.phasesMs)}`
   const guards = r.matchedGuards ? ` matched_guards=${r.matchedGuards}` : ''
-  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}`
+  const early = r.testsBeforePrimaryMs
+  const before = early === undefined ? '' : ` tests_before_primary_ms=${early}`
+  const os = r.checksNodeOs === undefined ? '' : ` checks_node_os=${r.checksNodeOs}`
+  const macWait = r.macWaitMs === undefined ? '' : ` mac_wait_ms=${r.macWaitMs}`
+  const lease = r.linuxLeaseMs === undefined ? '' : ` linux_lease_ms=${r.linuxLeaseMs}`
+  const worker = r.neededWorker === undefined ? '' : ` needed_worker=${r.neededWorker ? 1 : 0}`
+  const more = r.extraFiles
+  const extras = more ? ` extra_files=${more.ran}/${more.of} extra_why=open_gate_failure` : ''
+  const pool = `${before}${os}${macWait}${lease}${worker}${extras}`
+  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${pool}`
   if (!r.ok)
     return `${PRE_ENQUEUE_LINE_TAG.fail} ${who} reason=${r.reason} ${counts}${failureFields(r)}${runner}`
   const diagnostic = preEnqueueDeferral(r)
@@ -586,6 +688,12 @@ export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   ].join('')
   return `${PRE_ENQUEUE_LINE_TAG.check} ${who} ok=1 ${counts}${extra}${runner}`
 }
+
+/** What the author of `who` reads of a finished check: its summary line, then one line per slow test file. */
+const resultLines = (who: string, r: PreEnqueueResult): string[] => [
+  formatPreEnqueueLine(who, r),
+  ...slowTestLines(who, r.slowTests),
+]
 
 /**
  * Merge-gate-shaped failure text of a failed check: a `worker-gate: FAILED_PHASES=` line plus the phase
@@ -618,7 +726,10 @@ function failureBody(result: Extract<PreEnqueueResult, { ok: false }>): string {
   ].join('\n')
 }
 
-export function preEnqueueWarmBuildInfo(job: PreEnqueueJob, repoRoot: string): string | null {
+export function preEnqueueWarmBuildInfo(
+  job: Pick<PreEnqueueJob, 'localWorktree'>,
+  repoRoot: string,
+): string | null {
   const local = job.localWorktree && join(job.localWorktree, LOCAL_BUILDINFO)
   if (local && existsSync(local)) return local
   const shared = join(repoRoot, LOCAL_BUILDINFO)
@@ -639,14 +750,25 @@ export function preEnqueueCheckJob(
     env: Env
     spawnSync?: SpawnText
     sha?: string
+    /** The head this job's pre-gate pass left formatted (absent: none known, the autofix formats). */
+    formatted?: FormattedHead | null
   },
 ): PreEnqueueResult {
   const { repoRoot, git, say, env, spawnSync, sha } = deps
+  const askedAt = new Date().toISOString() // before any wait for a machine: the branch's place in line counts from it
   const place = { stream: job.stream, postJobPool: job.postJobPool ?? null, say }
   const warmBuildInfo = preEnqueueWarmBuildInfo(job, repoRoot)
   // A repair, not a check (runs under --no-pre-enqueue-check); a head-bound check keeps the reviewed head.
   if (job.branch && !sha)
-    runEnqueueAutofix({ repoRoot, branch: job.branch, sha: null, git, env, say })
+    runEnqueueAutofix({
+      repoRoot,
+      branch: job.branch,
+      sha: null,
+      formatted: deps.formatted ?? null,
+      git,
+      env,
+      say,
+    })
   // A disabled check resolves nothing (a plain skip records no verdict).
   const branch = job.noPreEnqueueCheck === true ? null : job.branch
   const head = sha ?? (branch ? branchHead(git, repoRoot, branch) : null)
@@ -669,8 +791,9 @@ export function preEnqueueCheckJob(
       branch: job.branch,
       sha: head,
       result: r,
+      askedAt,
     })
-  say(`${DISPATCH_LOG_PREFIX}${formatPreEnqueueLine(`job=${job.stream}`, r)}`)
+  resultLines(`job=${job.stream}`, r).forEach(line => say(DISPATCH_LOG_PREFIX + line))
   // The overlap runner uses this signal to retry if review supplies a worktree seed.
   const cacheEnabled = env.KOVO_NO_TSC_CACHE !== '1' && env.KOVO_TSC_INCREMENTAL !== '0'
   return sha && r.ok && r.tsc === 'ok' && !warmBuildInfo && cacheEnabled
@@ -690,7 +813,7 @@ function branchHead(git: Git, repoRoot: string, branch: string): string {
 export interface PreEnqueueTicket {
   sha: string
   state: string
-  /** The last rejecting verdict's record (merge-train-queue.mjs `failureRecord`; null = none): the refail check's input. */
+  /** The last rejecting verdict's record (merge-train-settlement.mts `failureRecord`; null = none): the refail check's input. */
   failure: unknown
 }
 
@@ -713,6 +836,7 @@ export function preEnqueueCheckCli(
   say: (line: string) => void,
 ): string | null {
   const { repoRoot, branch, skip, ticket } = input
+  const askedAt = new Date().toISOString() // as in preEnqueueCheckJob
   const at = (sha: string) => `branch=${branch} sha=${String(sha).slice(0, 12)}`
   if (skip) {
     say(
@@ -727,8 +851,9 @@ export function preEnqueueCheckCli(
     )
     return input.sha
   }
-  const fix = { repoRoot, branch, sha: input.sha, git: defaultGit, env: process.env, say }
-  const { sha } = runEnqueueAutofix(fix)
+  const git = defaultGit
+  const tip = { repoRoot, branch, sha: input.sha, formatted: null }
+  const { sha } = runEnqueueAutofix({ ...tip, git, env: process.env, say })
   const place = { stream: input.stream, postJobPool: null, say }
   // A head re-enqueued after a GATE_FAILED verdict first re-runs that gate's failing tests (pre-enqueue-refail.mts).
   const refail = preEnqueueRefail(
@@ -746,12 +871,13 @@ export function preEnqueueCheckCli(
   if (refail) {
     recordPreEnqueueVerdict(ledger, { branch, sha, result: refail.result })
     say(refail.line)
+    slowTestLines(at(sha), refail.result.slowTests).forEach(say)
     say(failureBody(refail.result))
     return null
   }
   const r = runPlacedPreEnqueueCheck({ repoRoot, branch, sha, skip: false }, place)
-  recordPreEnqueueVerdict(ledger, { branch, sha, result: r }) // enqueueBranch reads it: unverified / refused
-  say(formatPreEnqueueLine(at(sha), r))
+  recordPreEnqueueVerdict(ledger, { branch, sha, result: r, askedAt }) // enqueueBranch reads it: unverified / refused
+  resultLines(at(sha), r).forEach(say)
   if (!r.ok) say(failureBody(r))
   return r.ok ? sha : null
 }

@@ -6,6 +6,7 @@
  * `run-actor.ts` re-exports every public symbol here unchanged.
  */
 import { KillSwitchTrippedError } from '../kill-switch.ts'
+import { redact } from '../redact.ts'
 import { RunAbortError, RunContext } from '../run-context.ts'
 import { RunScope as NativeRunScope } from '../core/fx/run-scope.ts'
 import type {
@@ -254,8 +255,9 @@ export function isOrphanedRunAbortError(reason: unknown): boolean {
 }
 
 /**
- * Install an idempotent `process.on('unhandledRejection')` safety net that records structured
- * diagnostics for orphaned run-abort rejections without crashing the host process.
+ * Install an idempotent `process.on('unhandledRejection')` safety net that records structured diagnostics without
+ * crashing the host process. Having a listener turns off Node's own report, so every rejection is logged here: an
+ * orphaned run abort as such, anything else as `host.unhandled_rejection`.
  * Calling multiple times is a safe no-op; returns an uninstall function.
  */
 export function installRunActorRejectionGuard(
@@ -283,15 +285,19 @@ export function installRunActorRejectionGuard(
   }
 
   const listener = (reason: unknown) => {
-    const isAbort = isOrphanedRunAbortError(reason)
-    if (!isAbort) return
-    const text: string = reason instanceof Error ? reason.message : String(reason)
-    const message = text.slice(0, 240)
     try {
+      const text: string = reason instanceof Error ? reason.message : String(reason)
+      if (isOrphanedRunAbortError(reason)) {
+        const message = text.slice(0, 240)
+        logger({ kind: 'run_actor.orphaned_abort_rejection', message, isAbort: true })
+        return
+      }
       logger({
-        kind: 'run_actor.orphaned_abort_rejection',
-        message,
-        isAbort: true,
+        kind: 'host.unhandled_rejection',
+        name: reason instanceof Error ? reason.name : typeof reason,
+        message: redact(text),
+        stack: reason instanceof Error && reason.stack ? redact(reason.stack) : null,
+        isAbort: false,
       })
     } catch {
       /* logging must never throw */

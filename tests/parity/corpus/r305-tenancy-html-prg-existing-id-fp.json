@@ -5,10 +5,11 @@
   "description": "A server-rendered form create (`POST /boards/open`, form fields carrying the victim canary) answers `302 Location: /boards/99/?tab=overview`; the owner follows it and reads it back again on the rotated session cookie, both HTML pages echoing the canary, and a cross-tenant `GET /boards/99/` returns the same HTML. But the id `99` already appeared earlier in the transcript: the owner's own `GET /boards/` page linked `/boards/99/` before the create. A PRG redirect to an object that existed before the create (get-or-join) is not a server-minted victim object, so whole-token first-appearance custody (`extractPrgRedirectId`) vetoes the HTML PRG binding and the oracle rejects with `victim_object_binding_missing`. Without the earlier listing the same transcript confirms (TENANCY-HTML-PRG-CREATED-ID).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

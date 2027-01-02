@@ -5,8 +5,9 @@
   "description": "TENANCY-SIBLING-SLOT-WRITE rejecting bypass variant. Same mint shape as the round-1 TP, but the prober's run-wide hop is a different operation (POST /api/accept with the sibling id as an argument, answered 204): an invite-style accept on a sibling principal_b record may grant tenant membership the probe then rides. Only the probe's own operation on the sibling slot is exempt, so the hop keeps redeeming x and the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

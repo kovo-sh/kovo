@@ -73,7 +73,7 @@ import { renderSlimKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { SHARED_PLANE_README_FILE, writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from './types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
-import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
+import { dispatchCodingSwarmBuiltin, type RelayedToolHandlers } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace, WorkspaceLeaseMode } from './run-artifacts.ts'
 
@@ -113,10 +113,10 @@ export interface SeamSandboxDeps {
 export interface SeamSandbox {
   readonly port: RuntimeSandboxPort
   openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
-  /** The mode every workspace opens in. */
-  readonly opensIn: WorkspaceLeaseMode
   /** The mode `workerId`'s workspace is in now: what the swarm's memory accounting charges a container for. */
   leaseModeOf(workerId: string): WorkspaceLeaseMode
+  /** Whether `workerId`'s own container is open now: until then its memory has not left the host's `MemAvailable`. */
+  containerOpen(workerId: string): boolean
   dispose(): Promise<void>
 }
 
@@ -127,11 +127,12 @@ export interface SeamSandbox {
  * exactly like a direct call. A frame still in flight when its shell call settles (exit, timeout, kill) is counted
  * (`workspace.relay.dispatch_outlived_shell`): the host builtin it serves outlives the shell that asked for it.
  */
-function relayBuiltinDispatch(h: CodingSwarmToolHandlers): RelayDispatch {
+function relayBuiltinDispatch(relayed: RelayedToolHandlers): RelayDispatch {
   return async call => {
-    const r = await dispatchCodingSwarmBuiltin(call.builtin, [...call.argv], call.stdin, h, {
-      kind: 'relayed',
-    })
+    const { builtin, argv, stdin } = call
+    const r = await relayed.serve(call, handlers =>
+      dispatchCodingSwarmBuiltin(builtin, [...argv], stdin, handlers, { kind: 'relayed' }),
+    )
     return { outcome: 'relay_builtin', exitCode: r.exitCode, text: r.text }
   }
 }
@@ -321,6 +322,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const open = new Set<SwarmWorkspace>()
   // Workers whose open workspace was promoted to its own container; an entry leaves with its workspace.
   const promoted = new Set<string>()
+  // Workers whose own container is open; an entry leaves when that container is dropped.
+  const containers = new Set<string>()
   // The run-shared plane: prepared once (first workspace), mounted read-only into every workspace, cleaned on dispose.
   let shared: { readonly plane: RunSharedPlane; readonly cleanup: () => void } | null = null
   // One preparation at a time: concurrent first `openWorkspace` calls share it; a failed one is retried by the next.
@@ -462,6 +465,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     // A (re)opened sticky container gets a fresh relay token before its first command runs.
     const openLease = async (): Promise<SeamSandboxLease> => {
       const [held, r] = await Promise.all([pool.acquire(laneSignal, mounts), relayOf()])
+      containers.add(workerId)
       try {
         r?.rotateToken()
       } catch {
@@ -478,8 +482,12 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const dropLease = async (broken: boolean): Promise<void> => {
       const held = lease
       lease = null
-      if (held)
-        await held.then(l => l.release(broken)).catch(() => bump('workspace.lease_open_failed'))
+      if (!held) return
+      const close = (l: SeamSandboxLease): Promise<void> => {
+        containers.delete(workerId)
+        return l.release(broken)
+      }
+      await held.then(close).catch(() => bump('workspace.lease_open_failed'))
     }
     // Non-root worker files (`mkdtemp` 0o700 TMPDIRs, spills) would otherwise stay unreadable / unsweepable by a
     // different-UID host: while the sticky container is still up, widen the scratch to the owner + shared group,
@@ -631,7 +639,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   return {
     port,
     openWorkspace,
-    opensIn: deps.leaseMode,
+    containerOpen: workerId => containers.has(workerId),
     leaseModeOf: workerId => (promoted.has(workerId) ? 'sticky_workspace' : deps.leaseMode),
     async dispose() {
       controller.abort(new Error('coding-swarm seam sandbox closed.'))

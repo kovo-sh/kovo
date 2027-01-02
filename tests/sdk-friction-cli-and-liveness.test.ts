@@ -47,6 +47,9 @@ import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -88,7 +91,7 @@ const finishScan = (): SwarmLlmResponse =>
 
 function scriptedLlm(step: (idx: number) => SwarmLlmResponse) {
   const snapshots: string[][] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => snapshots.length,
@@ -98,7 +101,7 @@ function scriptedLlm(step: (idx: number) => SwarmLlmResponse) {
       await new Promise(r => setImmediate(r))
       return step(snapshots.length - 1)
     },
-  }
+  })
   return { port, snapshots }
 }
 
@@ -133,12 +136,13 @@ function fakeRuntime(
       },
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
@@ -168,7 +172,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
     await runMinimalCodingWorker({
       rt: f.rt,
       llm: llm.port,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -179,7 +183,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
     })
     const outs = firstTurnResults(llm.snapshots, 4)
     assert.equal(outs.length, 4)
@@ -212,7 +216,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
     await runMinimalCodingWorker({
       rt: f.rt,
       llm: llm.port,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -223,7 +227,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
     })
     assert.deepEqual(
       f.proofScripts.map(p => [p.oracle, p.script, p.dryRun]),
@@ -255,8 +259,8 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
     const llm = scriptedLlm(i =>
       i === 0
         ? reply([
-            bash('kovo-run --prove bola --json', 'await kovo.http("alice", "/v/1")'),
-            bash('kovo-run --prove bola', 'await kovo.http("alice", "/v/1")'),
+            bash('kovo-run --prove bola --json', 'await kovo.user("alice").fetch("/v/1")'),
+            bash('kovo-run --prove bola', 'await kovo.user("alice").fetch("/v/1")'),
           ])
         : reply([]),
     )
@@ -264,7 +268,7 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
     await runMinimalCodingWorker({
       rt: f.rt,
       llm: llm.port,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -275,7 +279,7 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
     })
     assert.equal(f.proofScripts.length, 2, 'both lines ran a proof')
     const [withJson, without] = firstTurnResults(llm.snapshots, 2)
@@ -436,6 +440,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       ({
         ...base,
         origin: TARGET,
+        from: 'live_target',
         reason: 'x',
         timestamp: 0,
         statusClass: 'origin_down',
@@ -476,7 +481,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       kind: 'broker.origin_breaker_open',
       runId: 'r',
       origin: TARGET,
-      targetClass: 'local_lab',
+      from: 'live_target',
       statusClass: 'origin_down',
       status: 502,
       consecutiveOpens: 2,
@@ -508,14 +513,14 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
     const runId = 'run-engine-dead-origin'
     const llm = scriptedLlm(i =>
       i === 0
-        ? reply([bash('kovo-run --prove bola', 'await kovo.http("alice", "/v/1")')])
+        ? reply([bash('kovo-run --prove bola', 'await kovo.user("alice").fetch("/v/1")')])
         : finishScan(),
     )
     const dead = (n: number): BrokerLoadEvent => ({
       kind: 'broker.origin_breaker_open',
       runId,
       origin: TARGET,
-      targetClass: 'local_lab',
+      from: 'live_target',
       statusClass: 'origin_down',
       consecutiveOpens: n,
       reason: 'Observed 5 connection resets/timeouts within 30s.',

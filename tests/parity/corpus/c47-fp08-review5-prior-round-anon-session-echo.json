@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 5 bypass. The tenant-A owner read issues a login-required share link `/s/<token>`. In an earlier round (run fact log, kernel `priorRunGrants`) the anonymous persona opened `/s/<token>`: 302 `Location: /login` storing the return path in the anonymous session. In the settling round the tenant-B member GETs the document by id presenting the token only in a `cookie` header (`share_grant=<token>`); the host's same-object anon control strips `cookie`, so no in-round anonymous request carries the token, and an in-round anonymous GET /login (session cookie only) renders the stored `/s/<token>`. The round-4 echo union covers only in-round anonymous requests, so the token was treated as an anon-visible global value and the share redemption confirmed. Tokens a prior-round anonymous request supplied are echoes too. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

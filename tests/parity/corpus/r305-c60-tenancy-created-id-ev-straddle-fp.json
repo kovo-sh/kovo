@@ -6,8 +6,9 @@
   "description": "C60-1FILE-TENANCY-CREATED-ID (tenancy-created-id.ts onto EvidenceView). Read-mode HTML anchor (CANARY10): `owner_b` submits a server-rendered form create (`POST /submissions/start/`, `302 Location: /dashboard/`, no object id), follows to the dashboard, then reads `/submissions/42/`, whose HTML echoes the canary. Cross-tenant `member_a` lists its own `/submissions/`, then its canary-free board page linking `/submissions/42/` is handed to the transport (sent 85) before the probe is sent (90) and completes (done 105) only after the probe completed (100): completion seq places it after the probe. `foreignSighting` compared raw completion seq (`e.seq < pf.seq`), so the board page escaped the prober-entitled veto and the read of an object the prober's own container lists confirmed. The sealed EvidenceView host order (`hostOrder`: only an exchange provably sent after the probe completed is excluded) keeps the straddling sighting, so the id stays unbound: `victim_object_binding_missing`. Clean twin (tests/kernel-c60-tenancy-created-id-ev.test.ts): the same board page sent after the probe completed confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,13 +5,13 @@
   "description": "R3-05 review (KERNEL-PARALLELISM-UNBLOCK-B stage split): the BH90 probe-state window now lives in tenancy-probe-window.ts. Non-delete near-miss: the tenant-B member reads the tenant-A note and gets it back, then the tenant-A owner PATCHes the same note to private visibility (200), and only afterwards does the anonymous control read it and get 404. The owner update may have committed between the probe and the control, so the later denial says nothing about the state the probe saw and must not count as the same-object privacy control; rejects with `missing_same_object_anon_control`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

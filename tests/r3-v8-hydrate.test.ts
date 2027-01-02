@@ -330,8 +330,9 @@ test('R3-C-5(a) + R4-C-5: genuine cross-tenant/cross-resource replay confirms wh
 
 test('R3-C-5(b): echoed foreign ID in denied/errors/forbidden and worker request-body tenant MUST reject', () => {
   const ctrl = signedEntry('bpa-ctrl', makeStep({
-    id: 'bpa-ctrl', arm: 'control', method: 'GET', status: 403,
-    pathAndQuery: '/api/v1/secrets/sec_foreign_2',
+    id: 'bpa-ctrl', arm: 'control', method: 'POST', status: 403,
+    pathAndQuery: '/api/v1/secrets/batch',
+    requestJson: { ids: ['sec_foreign_2'] },
     json: { error: 'forbidden' },
   }), { seq: 1, timestampMs: 1000 })
 
@@ -974,8 +975,9 @@ test('R3-C-5(b): echoed foreign ID in denied/errors/forbidden and worker request
 
 test('R3-C-5(b): genuine batch_partial_authz with host-known tenant and non-error foreign item confirms cleanly', () => {
   const ctrl = signedEntry('bpa-ok-ctrl', makeStep({
-    id: 'bpa-ok-ctrl', arm: 'control', method: 'GET', status: 403,
-    pathAndQuery: '/api/v1/secrets/sec_foreign_2',
+    id: 'bpa-ok-ctrl', arm: 'control', method: 'POST', status: 403,
+    pathAndQuery: '/api/v1/secrets/batch',
+    requestJson: { ids: ['sec_foreign_2'] },
     json: { error: 'forbidden' },
   }), { seq: 1, timestampMs: 1000 })
 

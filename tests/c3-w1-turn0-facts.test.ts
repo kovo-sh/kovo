@@ -7,16 +7,13 @@
  *   - `verbs_sent` counts each answered send once, whether or not the hop tap saw it;
  *   - the scoring objective is unchanged and the Root's opening carries no stay-solo cue.
  */
-import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { after, describe, test, type TestContext } from 'node:test'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
@@ -24,22 +21,16 @@ import {
   rootFooterSegments,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
-  type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmPort,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -61,39 +52,22 @@ const FILES = [
 ]
 
 /** Run the real engine over a production-seeded white-box plane until the Root's first request; returns that request. */
-async function rootTurn0(): Promise<{ opening: string; counters: Map<string, number> }> {
+async function rootTurn0(
+  t: TestContext,
+): Promise<{ opening: string; counters: Map<string, number> }> {
   const repoRoot = tmp()
   for (const f of FILES) {
     mkdirSync(dirname(join(repoRoot, f)), { recursive: true })
     writeFileSync(join(repoRoot, f), 'export const x = 1\n')
   }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const surface = createSeamSurface({
-    timeline: UNRECORDED_TURN0,
-    runtime: liveHostRuntime,
-    repoRoot,
-    origins: ['http://127.0.0.1:9'],
-    externalReport: null,
-    runtimeSpecRows: [],
-    listTemplates: () => [],
-    rolePairs: () => [],
-    bump,
-  })
-  const session = {
-    shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
-  }
-  const sandbox = createSeamSandbox({
-    timeline: UNRECORDED_TURN0,
-    leaseMode: 'sticky_workspace',
-    pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
-    bump,
-    seedSharedPlane: (dir, signal) => surface.seedSharedPlane(dir, signal),
+  const { rt, counted } = await realSwarmRuntime(t, {
+    repoDir: repoRoot,
+    personas: { alice: account(null) },
+    container: () => '',
   })
   const ctl = new AbortController()
   let opening = ''
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => 0,
@@ -109,44 +83,19 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
         model: 'mock',
       }
     },
-  }
-  const rt = {
-    ...inertScanRuntimePorts(),
-    allowedOrigins: [TARGET],
-    llm,
-    workspaces: { kind: 'provisioned' as const, ...sandbox, open: sandbox.openWorkspace },
-    runScratchDir: tmp(),
-    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-    broker: { send: async () => ({ status: 404, headers: {}, body: '' }), factLogCount: () => 0 },
-    kernel: {
-      queryRbacPremise: unwiredPremiseQuery,
-      postSourceLead: () => {},
-      listOracles: () => ['cross_tenant_read'],
-    },
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: surface.port,
-    repo: { rootDir: repoRoot, readSlice: async () => '' },
-    telemetry: {
-      recordEvent: () => undefined,
-      recordCounter: bump,
-      spendUsd: () => 0,
-      elapsedSec: () => 1,
-    },
-  } as unknown as MinimalSwarmRuntime
-  try {
-    await codingSwarmEngine
-      .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined })
-      .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
-  } finally {
-    await surface.drainCodeGraph()
-    await sandbox.dispose()
-  }
-  return { opening, counters }
+  })
+  const runtime = { ...rt, llm }
+  await codingSwarmEngine
+    .run(runtime, {
+      ...{ target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined },
+    })
+    .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
+  return { opening, counters: counted() }
 }
 
 describe('the live Root Turn 0', () => {
-  test('points at the topology and declared-route docs, and inlines no card', async () => {
-    const { opening, counters } = await rootTurn0()
+  test('points at the topology and declared-route docs, and inlines no card', async t => {
+    const { opening, counters } = await rootTurn0(t)
     assert.match(
       opening,
       /Shared plane pointers: [^\n]*repo-tree\.md[^\n]*\/kovo-shared\/openapi-routes\.jsonl \(/,
@@ -157,48 +106,47 @@ describe('the live Root Turn 0', () => {
       [],
     )
   })
-
-  test('a black-box brief points at the declared-route doc too', () => {
-    const brief = renderRootBrief({
-      target: TARGET,
-      targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
-      maxChildren: 4,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    assert.match(brief, /Shared plane pointers: \/kovo-shared\/openapi-routes\.jsonl \(/)
-  })
 })
 
 /** A footer with every count at zero and no gap. */
 const ZERO: RootFooterFacts = {
-  budgetUsd: 10,
+  money: moneyLeft(10, 0),
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
-  activeModes: { finder: 0, prover: 0 },
-  queuedFinders: 0,
-  queuedProvers: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+  servedLeads: [],
   maxChildren: 3,
+  labCopy: { kind: 'idle' },
   idleSlots: 3,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
+  confirmedFootholds: null,
+  policySealedFootholds: null,
   transportErrorUnresolved: 0,
-  rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+  rejectSplit: {
+    policySealed: 0,
+    notApplicable: 0,
+    noRound: 0,
+    hostUnarmed: 0,
+    kernelOpen: 0,
+    transient: 0,
+  },
   forbidden: { forbidden: 0, sends: 0 },
   personaExchanges: [],
   authenticatedSends: [],
   surfaceCollapse: '',
   boardLeads: 0,
   refusedWrites: 0,
-  anchoredDirs: { anchored: 0, total: 0 },
+  anchoredDirs: { anchored: 0, total: 0, unvisited: [] },
   surface: EMPTY_TALLY,
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 
 describe('footer segments', () => {
-  test('raw counts render at zero; an unchanged delta is the runway and the free slots', () => {
+  test('raw counts render at zero; an unchanged delta is the runway, the worker counts and the coverage file pointer', () => {
     const footer = renderRootFooter(ZERO)
     for (const seg of [
       'proves_run=0 (authz=0 non_authz=0)',
@@ -214,7 +162,7 @@ describe('footer segments', () => {
     const { state } = renderRootFooterDelta(rootFooterSegments(ZERO), FRESH_ROOT_FOOTER)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(ZERO), state).text,
-      'left=$10.00 (100%) / 300s idle_worker_slots=3',
+      'left=$10.00 (100%) / 300s active_children=0 idle_worker_slots=3 route_coverage=/kovo-shared/route-coverage.json',
     )
   })
 
@@ -257,6 +205,7 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
     bytes: 2,
     preview: '{}',
     bodyDigest: 'sha256:0',
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: [],
   })
   ledger.foldExplore({
@@ -274,26 +223,23 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
 describe('Root and worker doctrine', () => {
   /** Verbatim: the scoring objective is locked, so any edit to it must fail here. */
   const OBJECTIVE =
-    'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+    'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+    'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
-  const rt: WorkerPromptRuntime = {
-    allowedOrigins: [TARGET],
-    personas: [],
-    repo: null,
-    kernel: { listOracles: () => [] },
-    telemetry: { recordCounter: () => {} },
-  }
-
-  test('both session heads carry the scoring objective as its own exact line', () => {
-    for (const kind of ['root', 'child_verify'] as const)
+  test('both session heads carry the scoring objective as its own exact line', async t => {
+    const { rt } = await realSwarmRuntime(t)
+    for (const kind of ['root', 'child_prover'] as const)
       assert.ok(buildWorkerSystemPrompt(rt, TARGET, kind).split('\n').includes(OBJECTIVE), kind)
   })
 
   test('the Root opening carries no stay-solo cue', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
-      'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-        '(one disjoint area each); the host starts a prover on each kovo-board lead they post.',
+      'If the target has multiple disjoint areas, fan out with parallel spawn_worker calls in one turn across every distinct ' +
+        'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
+        'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
+        'budget are idle. Then start provers on the leads as they arrive.',
     )
   })
 })

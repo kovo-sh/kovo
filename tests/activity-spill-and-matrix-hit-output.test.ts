@@ -8,7 +8,6 @@
  *   3. a returned value shaped like a leak-cell list is script data only: it renders no `[matrix-hit]` line and no
  *      one-cell replay command.
  */
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -36,6 +35,9 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -64,6 +66,7 @@ const ex = (
   bytes,
   preview: '{}',
   bodyDigest: `sha256:${exchangeId}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
   ...extra,
 })
@@ -71,6 +74,7 @@ const ex = (
 const canaryHit = (owner: string) => [
   {
     relation: 'foreign_canary' as const,
+    carrier: 'body' as const,
     source: 'round_mint' as const,
     persona: owner,
     offset: 3,
@@ -94,7 +98,6 @@ const EXPLORE: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
   exchanges: [
     ex('gx-1', 'a', '/api/items', 201, 30),
     ex('gx-2', 'b', '/api/items/7', 200, 40, { foreignCanaryHits: canaryHit('a') }),
@@ -125,7 +128,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
     }))
     const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -143,7 +146,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
           model: 'mock',
         }
       },
-    }
+    })
     const counters = new Map<string, number>()
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
@@ -164,22 +167,23 @@ describe('worker explore round: route-observation spill, structural facts, no sc
         runExploreScript: async () => EXPLORE,
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },
     }
     const scratchDir = join(fresh(), 'w1')
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',

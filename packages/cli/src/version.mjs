@@ -1,6 +1,6 @@
 // Single source of truth for the CLI version and the container image tags it pins.
 import { readFileSync } from 'node:fs'
-import { isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CliError } from './util.mjs'
 
@@ -70,7 +70,16 @@ const INSTALL_REF_RE = /^[A-Za-z0-9._/-]{1,200}$/
 const COMMIT_RE = /^[0-9a-f]{40}$/
 const REINSTALL_HINT = 'Re-run the installer from https://kovo.sh/llms-install.md to rewrite it.'
 
-const shaTag = commit => `sha-${commit.slice(0, 7)}`
+/** The image tag of a commit. */
+const shaTag = commit => `sha-${commit}`
+
+/**
+ * The tag names the image of `commit`. An image published before images had the full name has only the short one, which another
+ * commit can share: the installer took it only when the image's own label named this commit, and `server-pin.mjs` checks that
+ * label again before the server starts.
+ * @param {unknown} tag @param {string} commit @returns {tag is string}
+ */
+const isTagOf = (tag, commit) => tag === shaTag(commit) || tag === `sha-${commit.slice(0, 7)}`
 
 function malformed(detail) {
   return new CliError(`The Kovo install record (install.json beside the CLI) is malformed: ${detail}.`, { hint: REINSTALL_HINT })
@@ -87,12 +96,12 @@ function parseServerRecord(server, commit) {
   switch (record.kind) {
     case 'exact':
       if (commit === null) throw malformed('an "exact" server pin needs the 40-hex CLI "commit"')
-      if (record.imageTag !== shaTag(commit)) throw malformed(`"server.imageTag" must be "${shaTag(commit)}" for commit ${commit}`)
+      if (!isTagOf(record.imageTag, commit)) throw malformed(`"server.imageTag" must be "${shaTag(commit)}" for commit ${commit}`)
       return { kind: 'exact', imageTag: record.imageTag }
     case 'nearest_image': {
       const imageCommit = record.imageCommit
       if (typeof imageCommit !== 'string' || !COMMIT_RE.test(imageCommit)) throw malformed('"server.imageCommit" must be a 40-hex commit')
-      if (record.imageTag !== shaTag(imageCommit)) throw malformed(`"server.imageTag" must be "${shaTag(imageCommit)}"`)
+      if (!isTagOf(record.imageTag, imageCommit)) throw malformed(`"server.imageTag" must be "${shaTag(imageCommit)}"`)
       return { kind: 'nearest_image', imageTag: record.imageTag, imageCommit }
     }
     default:
@@ -164,6 +173,12 @@ export function serverPin(source) {
 /** The CLI's own directory, which the installers replace on every run (it holds `install.json`). */
 export const INSTALL_DIR = fileURLToPath(new URL('..', import.meta.url))
 
+/** Whether this CLI is one that `npx` runs: it is in npm's cache, which can be emptied at any time. @param {string} [dir] */
+export const isNpxRun = (dir = INSTALL_DIR) => dir.split(/[\\/]/).includes('_npx')
+
+/** Whether this CLI is where the installers and `npx @kovo-sh/cli setup` put it: `.kovo/cli`. @param {string} [dir] */
+export const isPlaced = (dir = INSTALL_DIR) => basename(dir) === 'cli' && basename(dirname(dir)) === '.kovo'
+
 function readBeside(dir, name) {
   try {
     return readFileSync(join(dir, name), 'utf8')
@@ -176,6 +191,34 @@ function readBeside(dir, name) {
 /** @param {string} [dir] @returns {InstallSource} */
 export function installSource(dir = INSTALL_DIR) {
   return parseInstallMetadata({ json: readBeside(dir, 'install.json'), ref: readBeside(dir, '.install-ref') })
+}
+
+/** Which Kovo a CLI is: two git installs can have the same package version, so their commit counts too. */
+function ownVersion() {
+  try {
+    const source = installSource()
+    return source.kind === 'package' ? CLI_VERSION : `${CLI_VERSION} ${source.commit ?? source.ref}`
+  } catch (error) {
+    // What needs the install record refuses it with its own error; `kovo --help` and the like go on without it.
+    if (error instanceof CliError) return `${CLI_VERSION} (unreadable install record)`
+    throw error
+  }
+}
+
+/**
+ * Names this very Kovo in the records it leaves for later commands. Read when the process starts: an installer can put another version in
+ * its place while a background job is at work.
+ */
+export const THIS_KOVO = ownVersion()
+
+/**
+ * The web address of a page of `docs/`, as it was in the commit or release of this CLI (`ref` only when an old installer
+ * recorded no commit). For a place that has no `kovo guide`: a system without Kovo, or an install without its guide.
+ * @param {string} page below `docs/`, without `.md` @param {InstallSource} [source] @returns {string}
+ */
+export function docsAddress(page, source = installSource()) {
+  const version = source.kind === 'package' ? DEFAULT_IMAGE_TAG : (source.commit ?? source.ref)
+  return `https://raw.githubusercontent.com/kovo-sh/kovo/${version}/docs/${page}.md`
 }
 
 /**

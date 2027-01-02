@@ -1,6 +1,7 @@
 // What `kovo persona test` asks the app with: `--verify-path /<path>` opens a page, `--verify 'POST /<path>'` sends a
 // read-only request for an app whose API takes no GET (tRPC, GraphQL, RPC). The coding agent picks it from the app's
 // source; the server only compares the answer with a signed-out one. Leaf module: no I/O.
+import { isPrintable, kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -14,8 +15,14 @@ const HELP = 'kovo persona test --help'
 
 const usage = (/** @type {string} */ message, /** @type {string} */ hint) => new CliError(message, { exitCode: 8, hint })
 
+/** A path or URL Kovo keeps and prints later holds no line break or other control character. */
+export function checkPrintable(flag, value, hint) {
+  if (value !== undefined && !isPrintable(value)) throw usage(`${flag} holds a line break or another invisible character.`, hint)
+}
+
 /** `--verify-path` names a path on the app (a leading `//` would name another host). */
 export function checkVerifyPath(path, hint) {
+  checkPrintable('--verify-path', path, hint)
   if (path !== undefined && (!path.startsWith('/') || path.startsWith('//'))) {
     throw usage('--verify-path must be a path on the app that starts with "/" (for example /account).', hint)
   }
@@ -41,6 +48,7 @@ export function verifyTarget(flags) {
   if (path !== undefined) throw usage('Pass --verify or --verify-path, not both.', HELP)
   const [, method, target] = /^([A-Za-z]+) +(\/(?!\/)\S*)$/.exec(verify.trim()) ?? []
   if (target === undefined) throw usage('--verify is a method and a path on the app, for example \'POST /api/me\'.', HELP)
+  checkPrintable('--verify', target, HELP)
   checkFilledIn(target)
   switch (method.toUpperCase()) {
     case 'GET':
@@ -64,23 +72,35 @@ function jsonBody(body) {
   try {
     JSON.parse(body)
   } catch {
-    throw usage('--verify-body must be JSON, for example \'{}\'.', HELP)
+    throw usage('--verify-body must be JSON, for example \'{}\'. PowerShell drops the quotes inside it: there, pipe the JSON to the '
+      + 'command and pass --verify-body -.', HELP)
   }
   return body
 }
 
-/** The flags that name this target again. @param {VerifyTarget} target @param {(value: string) => string} quote */
-export function verifyFlags(target, quote) {
+/** The arguments that name this target again. @param {VerifyTarget} target @returns {string[]} */
+export function verifyArgs(target) {
   switch (target.kind) {
     case 'saved':
-      return ''
+      return []
     case 'page':
-      return ` --verify-path ${quote(target.path)}`
+      return ['--verify-path', target.path]
     case 'post':
-      return ` --verify ${quote(`POST ${target.request.path}`)} --verify-body ${quote(target.request.body)} --verify-read-only`
+      return ['--verify', `POST ${target.request.path}`, '--verify-body', target.request.body, '--verify-read-only']
     default:
       throw new Error(`unexpected verify target ${JSON.stringify(target)}`)
   }
+}
+
+/**
+ * The arguments that name the address of a request, when a check may go to another one by itself: the first address is where a named
+ * request goes, and the `saved` one goes to its own.
+ * @param {string | null | undefined} origin @param {import('./persona-scan.mjs').PersonaView} persona
+ * @param {VerifyTarget['kind']} kind of the request in the same command @returns {string[]}
+ */
+export function originArgs(origin, { originAllowlist, verifyOrigin }, kind) {
+  const at = originAllowlist.indexOf(origin ?? '')
+  return at > 0 || (at === 0 && kind === 'saved' && verifyOrigin !== null) ? ['--origin', String(origin)] : []
 }
 
 /** The fields of the server's check input. @param {VerifyTarget} target */
@@ -99,15 +119,16 @@ export function verifyInput(target) {
 
 /**
  * The two ways to name a better request, as commands for these accounts with only the app's own path left to fill in.
- * @param {string} again `kovo persona test <handles> --project <id>` @param {(value: string) => string} quote
+ * @param {{ platform: string }} ctx @param {string[]} again the arguments of `kovo persona test <handles> --project <id>`
  * @param {string} pageText what the page is for @param {string} [postPath] the path to POST to, when it is known
  * @returns {Fix[]}
  */
-export function verifyFixes(again, quote, pageText, postPath = '/<path>') {
-  const post = verifyFlags({ kind: 'post', request: { method: 'POST', path: postPath, body: '{}', readOnly: true } }, quote)
+export function verifyFixes(ctx, again, pageText, postPath = '/<path>') {
+  const page = verifyArgs({ kind: 'page', path: '/<path>' })
+  const post = verifyArgs({ kind: 'post', request: { method: 'POST', path: postPath, body: '{}', readOnly: true } })
   return [
-    { text: pageText, command: `${again}${verifyFlags({ kind: 'page', path: '/<path>' }, quote)}` },
+    { text: pageText, command: kovoCommand([...again, ...page], ctx) },
     { text: 'If the API takes only POST (tRPC, GraphQL, RPC), send a request the app\'s code shows only reads, best the one '
-      + 'that returns the current user', command: `${again}${post}` },
+      + 'that returns the current user', command: kovoCommand([...again, ...post], ctx) },
   ]
 }

@@ -51,15 +51,14 @@ test('a prove-only scan of a clean twin reports the exchanges its proof rounds s
   const out = await host.runProofScript({
     oracle: 'cross_tenant_read',
     hypothesis: "the outsider reads the owner's note",
-    script: `await kovo.prove({
-      setup: () => kovo.users.owner.fetch('/api/notes', {
+    script: `
+      await kovo.setup(() => kovo.users.owner.fetch('/api/notes', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ body: kovo.mint('victimCanary') }),
-      }),
-      control: () => kovo.users.owner.fetch('/api/notes/n1'),
-      probe: () => kovo.users.outsider.fetch('/api/notes/n1'),
-    })`,
+      }))
+      await kovo.control(() => kovo.users.owner.fetch('/api/notes/n1'))
+      await kovo.probe(() => kovo.users.outsider.fetch('/api/notes/n1'))`,
   })
   assert.equal(out.confirmed, false, 'the clean twin still rejects')
   assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
@@ -94,7 +93,7 @@ test('a round that sent nothing, and host recon traffic, stay a measured 0', asy
   const out = await host.runProofScript({
     oracle: 'cross_tenant_read',
     hypothesis: 'nothing is sent',
-    script: `if (false) await kovo.prove({ probe: () => kovo.users.outsider.fetch('/api/notes/n1') })`,
+    script: `if (false) await kovo.probe(() => kovo.users.outsider.fetch('/api/notes/n1'))`,
   })
   assert.notEqual(out.preflightRefused, true, JSON.stringify(out))
   counters.set('broker.exchanges', 37)

@@ -19,6 +19,7 @@ import type {
   RuntimeWireBody,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
+import { restoreHandleCase } from './prove-handle-subst.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /**
@@ -153,7 +154,7 @@ function parsePart(raw: unknown, index: number): ParsedPart {
       : undefined
   const contentType =
     raw['contentType'] !== undefined
-      ? headerText(raw['contentType'], `${at}.contentType`, 'refused')
+      ? restoreHandleCase(headerText(raw['contentType'], `${at}.contentType`, 'refused'))
       : filename !== undefined || !isText
         ? 'application/octet-stream'
         : undefined

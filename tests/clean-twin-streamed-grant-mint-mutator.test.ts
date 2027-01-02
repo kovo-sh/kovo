@@ -14,9 +14,9 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_BC_ACCESS } from '../scripts/lib/clean-twin-mutators-r305-bc-streamed-grant-mint.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const SEED = 'tests/parity/corpus/v10-tenancy-canary-sanitized-subset-full-object-read-tp.json'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -29,7 +29,7 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.ok(s.kind === 'oracle_input')
-  return evaluateTenancyCanary(s.input as TenancyCanaryInput)
+  return judgeRecordedGrants(s.input as TenancyCanaryInput)
 }
 
 test('Family BC: the seed confirms and every redeemed streamed mint rejects', () => {

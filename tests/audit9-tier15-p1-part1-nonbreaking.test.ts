@@ -4,6 +4,7 @@
  * Every test drives the real host code over real git repositories, a real run store or the real judged pass; the only
  * stand-ins are the outer model edge (a scripted attorney / checker reply). Each seal has a positive twin, so none holds by refusing everything.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -18,9 +19,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles, offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
+import { offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -32,36 +34,33 @@ import {
   defenseAttorneySystemPromptOf,
   UNTRUSTED_DATA_RULE,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { exportPinnedTree } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
+  maskedSpanText,
   pinRepoIntake,
+  rejectedSpanText,
   releaseRepoIntake,
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  decodeSpanClaimReport,
-  spanClaimSystemPromptOf,
-  spanClaimUserMessageOf,
-  type SpanClaimCheckInput,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { decodeSpanClaimReport } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
 
 const GUARD = "if (req.user.role !== 'owner') return res.status(403).end()"
 const KEYS_JS = `export function rotate(req, res) {\n  ${GUARD}\n  return res.json(1)\n}\n`
@@ -152,29 +151,24 @@ test('a path the intake commit does not hold is looked up once per pin; a reject
 })
 
 const conviction = {
-  violationCase: 'Rotation is owner-only.',
-  steelmanDefense: 'Members may be meant to rotate.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'keys.js', startLine: 1, endLine: 4 }),
+  reasoning: 'Rotation is owner-only.',
+  confidence: 'high',
+  citations: [{ path: 'keys.js', startLine: 1, endLine: 4 }],
 } as const
 
 const snapshot = (): KernelInputSnapshotV1 =>
   JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
 
-/** One lead through the real judged pass: the checker's input, and how the lead settled. */
-async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
-  const seen: SpanClaimCheckInput[] = []
-  const summary = await runTier2JudgedPass({
+/** One lead through the real judged pass. A conviction asks no second model. */
+async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation) {
+  return await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
     effects: SENSOR_SAW_MUTATION,
     lanes: 4,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: [
       {
@@ -188,58 +182,45 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
       } as StoredVerificationLead,
     ],
     snapshotOf: snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: () => undefined,
     attorney: {
       argue: async () => invocation,
-      spanClaims: {
-        verify: async input => {
-          seen.push(input)
-          return decodeSpanClaimReport(report)
-        },
-      },
     },
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 9 },
     secrets: [],
     signal: new AbortController().signal,
   })
-  return { summary, input: seen[0]! }
 }
 
-const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
-
-test('F14: a consistent report that names a contradiction verifies nothing', async t => {
-  const naming = (claim: string) => [{ claim, evidence: 'line 2 checks a role' }]
+test('F14: a report that names a contradiction verifies nothing; a cited conviction is judged without one', async t => {
+  const naming = (claim: string) => [{ claim, opposingQuote: 'req.user.role', line: 'keys.js:2' }]
   const decode = (contradictions: unknown, verdict: string): string =>
-    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
-  assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'unverifiable')
+    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => [KEYS_JS]).kind
+  assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'contradicted')
   assert.equal(decode([], 'consistent'), 'consistent')
-  assert.equal(decode('', 'consistent'), 'unverifiable', 'free text is not a report')
+  assert.equal(decode('', 'consistent'), 'decode_failed', 'free text is not a report')
   assert.equal(decode(naming('line 2'), 'contradicted'), 'contradicted')
 
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const submitted = { kind: 'submitted', args: conviction } as const
-  const mixed = JSON.stringify({
-    contradictions: naming('line 2 checks tenancy'),
-    verdict: 'consistent',
-  })
-  const { summary } = await judgedWith(repo, submitted, mixed)
-  assert.equal(summary.judged, 0)
-  assert.equal(summary.abstentions[0]!.assessment.reason, 'span_claim_check_failed')
-  assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
+  const summary = await judgedWith(repo, submitted)
+  assert.equal(summary.judged, 1)
 })
 
-test('F15: a verdict beside any other tool call never settles; its admission still stands', async t => {
+test('F15: a verdict beside any other tool call never settles, whatever it says', async t => {
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
-  const [a, b, c] = DEFENSE_ATTORNEY_LABELS
-  const labels: LabelPermutation = [a!, b!, c!]
+  const labels: ConfidenceOrder = VERDICT_CONFIDENCES
   const brief: AttorneyBrief = {
     leadId: 'lead-1',
     system: '',
     caseFile: '',
+    priorBodies: [],
+    ...NOTHING_OMITTED,
     verdictTool: submitVerdictTool(offerOf(labels)),
     ...offerOf(labels),
   }
@@ -260,12 +241,12 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
     invocation: { kind: 'submitted', args: conviction },
   })
 
-  const admitting = open()
-  const admission = { ...conviction, platformGlobalAuthority: 'checked_and_held' }
-  admitting.submit(2, JSON.stringify(admission))
-  const flipped = admitting.submit(1, valid)
-  assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'no_verdict')
-  assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
+  const drafted = open()
+  drafted.submit(2, JSON.stringify({ ...conviction, confidence: 'open' }))
+  assert.deepEqual(drafted.submit(1, valid), {
+    kind: 'accepted',
+    invocation: { kind: 'submitted', args: conviction },
+  })
 })
 
 test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the scan ran against', async t => {
@@ -313,6 +294,104 @@ test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the sca
   atHead.release()
 })
 
+/** A committed repository at `<parent>/<name>` holding `files`. */
+function repoAt(parent: string, name: string, files: Readonly<Record<string, string>>): string {
+  const root = join(parent, name)
+  mkdirSync(parent, { recursive: true })
+  renameSync(committed(parent, files), root)
+  return root
+}
+
+test('a multi-repo parent pins every nested working tree as files, each by its own ignore rules', async t => {
+  const dir = scratch(t)
+  const parent = join(dir, 'repos')
+  const files = { '.gitignore': '*.log\n', 'keys.js': KEYS_JS, 'forced.log': 'allow(owner)\n' }
+  const a = repoAt(parent, 'service-a', files)
+  const b = repoAt(parent, 'service-b', { 'keys.js': KEYS_JS.replace('owner', 'admin') })
+  const unborn = join(parent, 'org', 'service-c')
+  mkdirSync(unborn, { recursive: true })
+  gitIn(unborn, 'init', '-q')
+  writeFileSync(join(unborn, 'new.js'), 'create()\n')
+  writeFileSync(join(a, 'keys.js'), KEYS_JS.replace('owner', 'editor'))
+  writeFileSync(join(a, 'debug.log'), 'ignored in a\n')
+  writeFileSync(join(b, 'debug.log'), 'kept(b)\n')
+  writeFileSync(join(b, '.git', 'info', 'exclude'), 'local.js\n')
+  writeFileSync(join(b, 'local.js'), 'excluded()\n')
+  writeFileSync(join(a, 'local.js'), 'included()\n')
+  // A repository inside a nested repository is expanded too.
+  repoAt(join(b, 'lib'), 'inner', { 'deep.js': 'deep()\n' })
+  const statuses = [a, b].map(root => gitIn(root, 'status', '--porcelain'))
+
+  const repo = await pinned(t, parent, join(dir, 'pins'))
+  assert.equal(repo.store, 'intake_snapshot')
+  assert.deepEqual(repo.unmaterialized, [])
+  assert.match(check(repo, 'service-a/keys.js', 2), /'editor'/, 'the working tree, not HEAD')
+  assert.match(check(repo, 'service-b/keys.js', 2), /'admin'/)
+  assert.equal(check(repo, 'service-a/forced.log', 1), 'allow(owner)')
+  assert.equal(check(repo, 'service-a/debug.log', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-b/debug.log', 1), 'kept(b)')
+  assert.equal(check(repo, 'service-a/local.js', 1), 'included()')
+  assert.equal(check(repo, 'service-b/local.js', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-b/lib/inner/deep.js', 1), 'deep()')
+  assert.equal(check(repo, 'org/service-c/new.js', 1), 'create()')
+  // Outside the pinned tree nothing resolves.
+  assert.equal(check(repo, 'keys.js', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-z/keys.js', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-a', 1), 'not_a_committed_file')
+  assert.equal(check(repo, '../repos/service-a/keys.js', 1), 'path_escape')
+  assert.equal(check(repo, 'service-a/.git/HEAD', 1), 'path_escape')
+
+  const tree = exportPinnedTree(repo)
+  t.after(tree.release)
+  assert.deepEqual(readdirSync(tree.dir).sort(), ['org', 'service-a', 'service-b'])
+  assert.equal(readFileSync(join(tree.dir, 'service-b/lib/inner/deep.js'), 'utf8'), 'deep()\n')
+  const after = [a, b].map(root => gitIn(root, 'status', '--porcelain'))
+  assert.deepEqual(after, statuses, 'no nested checkout is written')
+})
+
+test('a submodule with no files on disk is named, never exported empty; a checked-out one is files', async t => {
+  const dir = scratch(t)
+  const root = committed(dir, { 'keys.js': KEYS_JS })
+  const link = (path: string): string =>
+    gitIn(root, 'update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},${path}`)
+  for (const path of ['vendor/empty', 'vendor/gone', 'vendor/plain', 'vendor/live']) link(path)
+  gitIn(root, 'commit', '-qm', 'submodules')
+  mkdirSync(join(root, 'vendor/empty'), { recursive: true })
+  const gitlinks = (...paths: string[]) =>
+    paths.map(path => ({ kind: 'unmaterialized_gitlink', path }))
+
+  const bare = await pinned(t, root, join(dir, 'pins'))
+  assert.equal(bare.store, 'repo_git', 'missing submodule files alone never make a checkout dirty')
+  const all = ['vendor/empty', 'vendor/gone', 'vendor/live', 'vendor/plain']
+  assert.deepEqual(bare.unmaterialized, gitlinks(...all))
+
+  repoAt(join(root, 'vendor'), 'live', { 'live.js': 'live()\n' })
+  mkdirSync(join(root, 'vendor/plain'))
+  writeFileSync(join(root, 'vendor/plain/plain.js'), 'plain()\n')
+  const repo = await pinned(t, root, join(dir, 'pins'))
+  assert.deepEqual(repo.unmaterialized, gitlinks('vendor/empty', 'vendor/gone'))
+  assert.equal(check(repo, 'vendor/live/live.js', 1), 'live()')
+  assert.equal(check(repo, 'vendor/plain/plain.js', 1), 'plain()')
+  assert.equal(check(repo, 'keys.js', 2), `  ${GUARD}`)
+  for (const path of ['vendor/empty', 'vendor/empty/src/x.js', 'vendor/gone/x.js'])
+    assert.equal(check(repo, path, 1), 'unmaterialized_gitlink')
+  assert.equal(check(repo, 'vendor/emptyish.js', 1), 'not_a_committed_file')
+  const cite = { path: 'vendor/empty/x.js', startLine: 1, endLine: 1 }
+  const [rejected] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [cite])
+  assert.ok(rejected!.kind === 'rejected')
+  assert.match(rejectedSpanText(rejected), /unmaterialized_gitlink \(vendor\/empty is a submodule/)
+  const tree = exportPinnedTree(repo)
+  t.after(tree.release)
+  assert.deepEqual(readdirSync(join(tree.dir, 'vendor')).sort(), ['live', 'plain'])
+
+  // The same submodule inside one repo of a multi-repo parent is named under that repo's prefix.
+  const outer = await pinned(t, dir, join(tmpdir(), `${basename(dir)}-pins`))
+  t.after(() => rmSync(outer.snapshotParent, { recursive: true, force: true }))
+  assert.deepEqual(outer.unmaterialized, gitlinks('repo/vendor/empty', 'repo/vendor/gone'))
+  assert.equal(check(outer, 'repo/vendor/gone/x.js', 1), 'unmaterialized_gitlink')
+  assert.equal(check(outer, 'repo/vendor/live/live.js', 1), 'live()')
+})
+
 test('F17: pinning and exporting run no command an untrusted checkout configures', async t => {
   const dir = scratch(t)
   const root = committed(dir, { 'keys.js': KEYS_JS, '.gitattributes': '* filter=x\n' })
@@ -323,6 +402,13 @@ test('F17: pinning and exporting run no command an untrusted checkout configures
   const dirty = await pinned(t, root, join(dir, 'pins'))
   exportPinnedTree(dirty).release()
   assert.equal(dirty.store, 'intake_snapshot')
+  // Nor does sealing it as a repository nested in a multi-repo parent.
+  const parent = join(dir, 'repos')
+  mkdirSync(parent)
+  renameSync(root, join(parent, 'service-a'))
+  const nested = await pinned(t, parent, join(dir, 'pins'))
+  exportPinnedTree(nested).release()
+  assert.equal(check(nested, 'service-a/keys.js', 2), `  ${GUARD}`)
   assert.equal(existsSync(ran), false)
 })
 
@@ -337,20 +423,18 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
     '',
   ].join('\n')
   const repo = await pinned(t, committed(dir, { 'keys.js': source }), join(dir, 'pins'))
-  const args = {
-    ...conviction,
-    citations: bothRoles({ path: 'keys.js', startLine: 2, endLine: 5 }),
-  }
-  const { summary, input } = await judgedWith(repo, { kind: 'submitted', args }, CONSISTENT)
-  assert.equal(summary.judged, 1)
-  const lines = input.citedSpans[0]!.text.split('\n')
+  const span = { path: 'keys.js', startLine: 2, endLine: 5 }
+  const [check] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [span])
+  assert.ok(check?.kind === 'verified')
+  const citedSpans = [{ ...span, text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, check.span) }]
+  const lines = citedSpans[0]!.text.split('\n')
   assert.equal(lines.length, 4, 'line numbers are preserved')
   assert.match(lines[0]!, /^ +rotate\(\) \[masked\]$/, 'a comment opened above the span is masked')
   assert.deepEqual(lines.slice(1), [`${GUARD} [masked]`, '[masked]', '}'])
-  const message = spanClaimUserMessageOf(input)
+  const message = policyDisclaimerPromptOf(disclaimerInputOf({ citedSpans }), 'standard').user
   for (const prose of ['and stop', 'approved by security', 'only owners'])
     assert.ok(!message.includes(prose), prose)
-  for (const prompt of [defenseAttorneySystemPromptOf('access_control'), SPAN_CLAIM_SYSTEM_PROMPT])
+  for (const prompt of [defenseAttorneySystemPromptOf(), POLICY_DISCLAIMER_SYSTEM_PROMPT])
     assert.equal(prompt.split(UNTRUSTED_DATA_RULE).length, 2)
 })
 
@@ -381,6 +465,7 @@ test('F20: a sealed exchange is never a recorded row for a later pass over the s
       reqHeaders: {},
       respHeaders: {},
       body: '{}',
+      extent: 'whole',
       durationMs: 1,
     }).id
   const scanned = rowOf(200)

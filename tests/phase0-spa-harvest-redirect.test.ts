@@ -123,6 +123,7 @@ function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: runId ? { runId } : {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
@@ -141,7 +142,7 @@ function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
 }
 
 describe('WireTap document redirect passthrough + jar mirroring + chunk cache', () => {
-  test('a document 3xx reaches Chromium with its scope-validated location; XHR keeps broker-followed redirects', async () => {
+  test('a document 3xx reaches Chromium with its scope-validated location; an XHR 3xx does as sent', async () => {
     const { site, hits, denied } = tapSite((path): Served =>
       path === '/'
         ? { status: 302, headers: { location: '/app/dashboard' } }
@@ -171,12 +172,9 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
 
     const xhr = fakeRoute({ url: `${APP}/api/me`, resourceType: 'fetch' })
     await interceptBrowserRequest(xhr.route, noopContext, deps, site)
-    assert.deepEqual(
-      hits.slice(2),
-      ['/api/me', '/api/me/v2'],
-      'the broker follows the XHR redirect',
-    )
-    assert.equal(xhr.out.fulfilled?.status, 200)
+    assert.deepEqual(hits.slice(2), ['/api/me'], 'Chromium follows it, by its own CORS rules')
+    assert.equal(xhr.out.fulfilled?.status, 302)
+    assert.equal(xhr.out.fulfilled?.headers?.location, '/api/me/v2')
 
     const created = fakeRoute({ url: `${APP}/api/items`, resourceType: 'fetch' })
     await interceptBrowserRequest(created.route, noopContext, deps, site)
@@ -185,7 +183,7 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
       '/api/items/9',
       'non-redirect Location stays readable',
     )
-    assert.deepEqual(hits.slice(4), ['/api/items'], 'a 201 Location is never followed')
+    assert.deepEqual(hits.slice(3), ['/api/items'], 'a 201 Location is never followed')
   })
 
   test('jar cookies mirror only for responses that rotate the jar', async () => {
@@ -248,113 +246,7 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
 })
 
 // ---------------------------------------------------------------------------------------------
-// Minimal fake DOM (no browser binary in the unit gate).
-
-class FakeEl {
-  readonly nodeType = 1
-  attrs: Record<string, string>
-  children: FakeEl[] = []
-  parentElement: FakeEl | null = null
-  ownText: string
-  clicks = 0
-  submits = 0
-  checked?: boolean
-  value = ''
-  onClick?: () => void
-  readonly tagName: string
-  constructor(tagName: string, attrs: Record<string, string> = {}, text = '', kids: FakeEl[] = []) {
-    this.tagName = tagName.toUpperCase()
-    this.attrs = attrs
-    this.ownText = text
-    for (const kid of kids) this.append(kid)
-  }
-  append(kid: FakeEl): void {
-    kid.parentElement = this
-    this.children.push(kid)
-  }
-  remove(): void {
-    const parent = this.parentElement
-    if (parent) parent.children = parent.children.filter(c => c !== this)
-    this.parentElement = null
-  }
-  get textContent(): string {
-    return [this.ownText, ...this.children.map(c => c.textContent)].join(' ').trim()
-  }
-  getAttribute(name: string): string | null {
-    return this.attrs[name] ?? null
-  }
-  setAttribute(name: string, value: string): void {
-    this.attrs[name] = value
-  }
-  hasAttribute(name: string): boolean {
-    return name in this.attrs
-  }
-  getBoundingClientRect() {
-    return { width: 10, height: 10 }
-  }
-  dispatchEvent(): boolean {
-    return true
-  }
-  click(): void {
-    this.clicks += 1
-    this.onClick?.()
-  }
-  requestSubmit(): void {
-    this.submits += 1
-  }
-  closest(sel: string): FakeEl | null {
-    for (let node: FakeEl | null = this; node; node = node.parentElement)
-      if (matchesCompound(node, sel)) return node
-    return null
-  }
-  descendants(): FakeEl[] {
-    return this.children.flatMap(c => [c, ...c.descendants()])
-  }
-  querySelectorAll(sel: string): FakeEl[] {
-    return querySelectorAllFrom(this, sel)
-  }
-  querySelector(sel: string): FakeEl | null {
-    return this.querySelectorAll(sel)[0] ?? null
-  }
-  get options() {
-    return []
-  }
-}
-
-function matchesCompound(el: FakeEl, compound: string): boolean {
-  const m = /^([a-z]*)(?:#([\w-]+))?((?:\[[^\]]+\])*)$/i.exec(compound.trim())
-  if (!m) throw new Error(`unsupported selector ${compound}`)
-  if (m[1] && el.tagName.toLowerCase() !== m[1].toLowerCase()) return false
-  if (m[2] && el.attrs.id !== m[2]) return false
-  for (const attr of (m[3] ?? '').match(/\[[^\]]+\]/g) ?? []) {
-    const a = /^\[([\w-]+)(?:(\*?=)"([^"]*)"(?:\s+i)?)?\]$/.exec(attr)
-    if (!a) throw new Error(`unsupported attribute selector ${attr}`)
-    const actual = el.attrs[a[1]!]
-    if (actual === undefined) return false
-    if (a[2] === '=' && actual !== a[3]) return false
-    if (a[2] === '*=' && !actual.toLowerCase().includes(a[3]!.toLowerCase())) return false
-  }
-  return true
-}
-
-function querySelectorAllFrom(root: FakeEl, selector: string): FakeEl[] {
-  return selector.split(',').flatMap(group => {
-    const parts = group
-      .trim()
-      .split(/\s*>\s*|\s+/)
-      .filter(Boolean)
-    return root.descendants().filter(el => {
-      if (!matchesCompound(el, parts[parts.length - 1]!)) return false
-      let node = el.parentElement
-      for (let i = parts.length - 2; i >= 0; i -= 1) {
-        while (node && !matchesCompound(node, parts[i]!)) node = node.parentElement
-        if (!node) return false
-        node = node.parentElement
-      }
-      return true
-    })
-  })
-}
+// Page functions run here, over a document the test installs (no browser binary in the unit gate).
 
 function installGlobals(values: Record<string, unknown>): () => void {
   const g = globalThis as Record<string, unknown>
@@ -369,25 +261,9 @@ function installGlobals(values: Record<string, unknown>): () => void {
   }
 }
 
-function fakePage(body: FakeEl, url = `${APP}/app`): PlaywrightPage & { clicked: string[] } {
-  const clicked: string[] = []
-  return {
-    clicked,
-    on: () => undefined,
-    goto: async () => null,
-    waitForTimeout: async () => undefined,
-    waitForLoadState: async () => undefined,
-    click: async (selector: string) => {
-      const el = querySelectorAllFrom(body, selector)[0]
-      if (!el) throw new Error('missing')
-      el.click()
-      clicked.push(el.attrs.id ?? selector)
-    },
-    url: () => url,
-    title: async () => '',
-    evaluate: async (fn: (arg: never) => unknown, arg?: unknown) => fn(arg as never),
-    close: async () => undefined,
-  } as unknown as PlaywrightPage & { clicked: string[] }
+/** A page whose functions run here, over the globals the test installed. */
+const pageHere: Pick<PlaywrightPage, 'evaluate'> = {
+  evaluate: async <T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A) => fn(arg as A),
 }
 
 describe('opaque-origin-safe snapshots + router-history trail', () => {
@@ -416,8 +292,7 @@ describe('opaque-origin-safe snapshots + router-history trail', () => {
       window: { localStorage: {}, sessionStorage: {} },
     })
     try {
-      const page = fakePage(new FakeEl('body'))
-      const probe = await captureProbeSnapshot(page, {
+      const probe = await captureProbeSnapshot(pageHere, {
         canaryToken: null,
         selector: null,
         postMessageOrigin: null,

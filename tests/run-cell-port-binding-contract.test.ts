@@ -6,7 +6,7 @@
  *     host's `kovo.browser` (built from `seam.browser`) reaches it — `seam.browser_bound`;
  *     a cell without one fails closed (`seam.in_process.browser_unbound`), never an HTTP GET posing as a render.
  *   - repo: `whitebox` mounts a CoW clone under the project's `/repos` root (`rt.repo` reads it) and removes it on
- *     dispose; `blackbox` binds no repo port.
+ *     dispose; `blackbox` is refused.
  *   - LLM: `cassette` hands the engine the seam's own provider port through the cassette observer.
  *   - `run_cell.executions` per cell.
  */
@@ -27,6 +27,10 @@ import { runCell, type RunCellResult, type RunLlmBinding } from '../src/server/a
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  STOP_REASON_COUNTER_PREFIX,
+  type SwarmStopReason,
+} from '../src/server/engine/coding-swarm/types.ts'
 import type { KovoEngine, KovoEngineResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
@@ -106,11 +110,12 @@ interface Observed {
   llm: unknown
 }
 
-function probeEngine(observed: Observed): KovoEngine {
+function probeEngine(observed: Observed, stop: SwarmStopReason | null): KovoEngine {
   return {
     id: 'cell-contract-engine',
     async run(rt, cfg): Promise<KovoEngineResult> {
       const swarmRt = rt as MinimalSwarmRuntime
+      if (stop !== null) rt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stop}`)
       observed.llm = swarmRt.llm ?? null
       observed.repoRead = swarmRt.repo ? await swarmRt.repo.readSlice('src/app.ts', 1, 1) : null
       return {
@@ -137,6 +142,7 @@ interface CellCase {
 
 async function runContractCell(
   c: CellCase,
+  stop: SwarmStopReason | null = null,
 ): Promise<{ result: RunCellResult; observed: Observed; reposDir: string }> {
   const dir = tempDir('run-cell-contract-')
   const storage = new Store(dir)
@@ -164,7 +170,7 @@ async function runContractCell(
         canaryBroker: runtime.canaryBroker,
         ...(c.withBrowser ? { browser } : {}),
       },
-      engine: probeEngine(observed),
+      engine: probeEngine(observed, stop),
       target: origin,
       environment: 'local-lab',
       capabilityTier: 2,
@@ -199,25 +205,30 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
     assert.equal(existsSync(join(reposDir, 'cell')), false, 'cell repo mount removed at dispose')
   })
 
-  it('black-box cell: no repo port; an unbound browser fails closed', async () => {
-    const { result, observed } = await runContractCell({
-      repo: { kind: 'blackbox' },
+  it('a cell without source is refused before its engine runs', async () => {
+    await assert.rejects(
+      runContractCell({ repo: { kind: 'blackbox' }, llm: { kind: 'live' }, withBrowser: false }),
+      { name: 'RunIntakeRefusedError', code: 'source_missing' },
+    )
+  })
+
+  it('an unbound browser fails closed', async () => {
+    const { result } = await runContractCell({
+      repo: { kind: 'whitebox', repoDir: makeRepo() },
       llm: { kind: 'live' },
       withBrowser: false,
     })
     assert.equal(result.stopReason, 'completed', String(result.error))
     assert.equal(result.hostCounters['run_cell.executions'], 1)
-    assert.equal(result.hostCounters['seam.in_process.repo_blackbox'], 1)
     assert.equal(result.hostCounters['seam.in_process.browser_unbound'], 1)
     assert.equal(result.hostCounters['seam.browser_bound'], undefined)
-    assert.equal(observed.repoRead, null)
   })
 
   it('cassette cell: the engine gets the seam provider port through the cassette observer', async () => {
     const wrapped: unknown[] = []
     const marker = { model: 'cassette-observed' }
     const { result, observed } = await runContractCell({
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: makeRepo() },
       llm: {
         kind: 'cassette',
         mode: 'playback',
@@ -236,9 +247,24 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
     assert.equal(result.hostCounters['seam.browser_bound'], 1)
   })
 
+  it('the cell ends the way the engine says it stopped', async () => {
+    const cell: CellCase = {
+      repo: { kind: 'whitebox', repoDir: makeRepo() },
+      llm: { kind: 'live' },
+      withBrowser: false,
+    }
+    for (const [stop, want] of [
+      ['finished', 'completed'],
+      ['usd_budget', 'budget_exhausted'],
+      ['deadline', 'timed_out'],
+      ['root_empty_response', 'engine_error'],
+    ] as const)
+      assert.equal((await runContractCell(cell, stop)).result.stopReason, want, stop)
+  })
+
   it('a cassette with no bound port fails the cell closed (never a silent no-LLM cell)', async () => {
     const { result } = await runContractCell({
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: makeRepo() },
       llm: {
         kind: 'cassette',
         mode: 'record',

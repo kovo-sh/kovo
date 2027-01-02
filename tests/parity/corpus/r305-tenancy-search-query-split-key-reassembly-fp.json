@@ -5,7 +5,8 @@
   "description": "R3-05 review bypass variant (C-SEARCH-READ): principal_a sends a search listing read whose canary and victim id are split into sub-4-gram chunks across many distinct case-variant free-text search keys; a clean search-debug endpoint concatenates the parsed terms back into one result object, so the response 'binds' the canary to the victim id purely by reflection while no other tenant's record is served. Each value alone passes the per-value 4-gram check and the 12-char request reflection window, so search admission must accept only ONE distinct search pair and the probe never becomes a seed collection read (probe_target_object_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

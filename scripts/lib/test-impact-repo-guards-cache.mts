@@ -4,6 +4,9 @@
  * guard-logic modules writes its own file beside main's instead of evicting it (the next main gate stays warm). A read
  * refreshes the file's mtime and every write prunes the directory to the {@link KEPT_ANALYZERS} most recently used
  * analyser files (disk retention: a pruned analyser only re-derives on its next scan).
+ *
+ * `KOVO_TEST_IMPACT_READ_CACHE_DIR` names a second cache directory that lookups fall back to and never write: a test with
+ * a private, empty `KOVO_CACHE_DIR` sets it to read what the host's gates already derived (`readOnlyCacheDir`).
  */
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -37,8 +40,16 @@ export function repoGuardCachePath(analyzer: string, env: ProcEnv = process.env)
   return resolvePath(dir, CACHE_DIR, `${analyzer}.json`)
 }
 
-/** The cached entries of `analyzer` at `path` (none when absent, e.g. pruned by a concurrent writer). */
-export function readRepoGuardCache(path: string, analyzer: string): Entries {
+/** `<read-only cache dir>/<name>`, or null when none is set or it is the lookup's own directory `own`. */
+export function readOnlyCacheDir(name: string, own: string, env: ProcEnv): string | null {
+  const base = env.KOVO_TEST_IMPACT_READ_CACHE_DIR?.trim()
+  if (!base) return null
+  const dir = resolvePath(base, name)
+  return dir === own ? null : dir
+}
+
+/** The entries stored at `path` (none when absent, e.g. pruned by a concurrent writer). */
+function readEntries(path: string, analyzer: string): Entries {
   let text: string
   try {
     text = readFileSync(path, 'utf8')
@@ -51,13 +62,24 @@ export function readRepoGuardCache(path: string, analyzer: string): Entries {
     throw new Error(
       `test-impact-repo-guards: ${path} holds analyser ${file.analyzer}, not ${analyzer}`,
     )
+  return file.tests
+}
+
+/** The cached entries of `analyzer` at `path`, over those of the read-only cache directory (if one is set). */
+export function readRepoGuardCache(
+  path: string,
+  analyzer: string,
+  env: ProcEnv = process.env,
+): Entries {
+  const own = readEntries(path, analyzer)
   try {
     const now = new Date()
     utimesSync(path, now, now)
   } catch (err) {
     if (!isMissing(err)) throw err
   }
-  return file.tests
+  const shared = readOnlyCacheDir(CACHE_DIR, resolvePath(path, '..'), env)
+  return shared ? { ...readEntries(join(shared, `${analyzer}.json`), analyzer), ...own } : own
 }
 
 /**
@@ -69,7 +91,7 @@ export function writeRepoGuardCache(path: string, analyzer: string, derived: Ent
   mkdirSync(dir, { recursive: true })
   atomicWriteJsonSync(path, {
     analyzer,
-    tests: { ...readRepoGuardCache(path, analyzer), ...derived },
+    tests: { ...readEntries(path, analyzer), ...derived },
   } satisfies CacheFile)
   const files: { readonly name: string; readonly mtimeMs: number }[] = []
   for (const name of readdirSync(dir)) {

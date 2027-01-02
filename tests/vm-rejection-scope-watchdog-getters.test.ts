@@ -9,7 +9,7 @@ import { consoleTextOf } from './helpers/console-notes.ts'
 
 // Async `kovo.*` capabilities run on the host queue (`VmRejectionScope.run`), outside the round's V8 watchdog. The realm
 // membrane therefore snapshots every script argument synchronously, inside the realm call frame: a script getter,
-// Proxy trap or class accessor on a `kovo.http` argument spins under the watchdog (the round ends `sandbox_timeout`)
+// Proxy trap or class accessor on a `user.fetch` argument spins under the watchdog (the round ends `sandbox_timeout`)
 // instead of wedging the whole host process past `timeoutMs`.
 
 const REPO_ROOT = join(import.meta.dirname, '..')
@@ -18,12 +18,12 @@ const CHILD_TIMEOUT_MS = 60_000
 const moduleUrl = (rel: string) => JSON.stringify(pathToFileURL(join(REPO_ROOT, rel)).href)
 
 const SPINNING_ARGUMENTS = {
-  getter: `await kovo.http('alice', { get method() { for (;;) {} }, path: '/x' })`,
-  proxy: `await kovo.http('alice', '/x', new Proxy({}, { ownKeys() { for (;;) {} } }))`,
-  nested: `await kovo.http('alice', '/x', { method: 'POST', json: { get a() { for (;;) {} } } })`,
+  getter: `await kovo.user('alice').fetch('/x', { get method() { for (;;) {} } })`,
+  proxy: `await kovo.user('alice').fetch('/x', new Proxy({}, { ownKeys() { for (;;) {} } }))`,
+  nested: `await kovo.user('alice').fetch('/x', { method: 'POST', json: { get a() { for (;;) {} } } })`,
   accessor: `class Init { get method() { for (;;) {} } }
     const init = new Init(); Object.defineProperty(init, 'json', { enumerable: true, get() { for (;;) {} } })
-    await kovo.http('alice', '/x', init)`,
+    await kovo.user('alice').fetch('/x', init)`,
 } as const
 
 const spinningChild = `
@@ -68,7 +68,7 @@ function hostWith(sent: Sent[]) {
 }
 
 describe('prove realm snapshots kovo.* arguments under the V8 watchdog', () => {
-  it('a spinning getter / Proxy trap / accessor in kovo.http arguments ends the round sandbox_timeout', () => {
+  it('a spinning getter / Proxy trap / accessor in user.fetch arguments ends the round sandbox_timeout', () => {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([k]) => k !== 'NODE_TEST_CONTEXT' && k !== 'NODE_OPTIONS',
@@ -91,18 +91,18 @@ describe('prove realm snapshots kovo.* arguments under the V8 watchdog', () => {
     }
   })
 
-  it('normal kovo.http calls still send, from a snapshot a later script mutation cannot change', async () => {
+  it('normal user.fetch calls still send, from a snapshot a later script mutation cannot change', async () => {
     const sent: Sent[] = []
     const host = hostWith(sent)
     const res = await host.runProofScript({
       oracle: 'tenancy_canary',
       timeoutMs: 5_000,
       script: `
-        const plain = await kovo.http('alice', '/api/items', { method: 'POST', json: { a: 1 } })
+        const plain = await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { a: 1 } })
         console.log('plain', String(plain.status))
         let reads = 0
         const init = { method: 'POST', json: { get b() { reads++; return 2 } } }
-        const pending = kovo.http('alice', '/api/other', init)
+        const pending = kovo.user('alice').fetch('/api/other', init)
         init.method = 'DELETE'
         init.json = { b: 'mutated' }
         const r = await pending

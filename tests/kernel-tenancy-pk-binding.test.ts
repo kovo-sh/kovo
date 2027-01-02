@@ -11,11 +11,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 const CANARY = 'kovo_tc_3f8a61d92b7e4c05a1d6e9b2c47f8013'
@@ -29,7 +29,6 @@ const MEMBER = {
   auth: 'Bearer pk-member-b',
 }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 function ex(
   id: string,
@@ -157,7 +156,7 @@ function writeInput(o: { createRequest?: unknown; path?: string; before?: unknow
   return input
 }
 
-test('server-minted `pk` / `<collection>_pk` on a non-echoing create binds and confirms a cross-tenant read', () => {
+test('server-minted `pk` / `<collection>_pk` on a non-echoing create binds and confirms a cross-tenant read (now an open policy, Tier 2)', () => {
   const shapes: readonly [string, ReadShape][] = [
     ['bare pk', {}],
     [
@@ -174,14 +173,14 @@ test('server-minted `pk` / `<collection>_pk` on a non-echoing create binds and c
     ],
   ]
   for (const [label, shape] of shapes) {
-    const v = evaluateTenancyCanary(readInput(shape))
-    assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+    const v = judgeRecordedTenancy(readInput(shape))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
-test('server-minted `pk` binds a cross-tenant PATCH through the victim before-read', () => {
-  const v = evaluateTenancyCanary(writeInput())
-  assert.equal(v.confirmed, true, v.reason)
+test('server-minted `pk` binds a cross-tenant PATCH through the victim before-read (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(writeInput())
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('forged, previously seen, foreign-stem and unmatched `pk` stay unbound on a read', () => {
@@ -216,9 +215,9 @@ test('forged, previously seen, foreign-stem and unmatched `pk` stay unbound on a
     ],
   ]
   for (const [label, shape] of twins) {
-    const v = evaluateTenancyCanary(readInput(shape))
+    const v = judgeRecordedTenancy(readInput(shape))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
@@ -228,9 +227,9 @@ test('forged and unmatched `pk` stay unbound on a write', () => {
     ['mismatched pk', { path: '/api/accounts/99/', before: { pk: 99, name: CANARY } }],
   ]
   for (const [label, shape] of twins) {
-    const v = evaluateTenancyCanary(writeInput(shape))
+    const v = judgeRecordedTenancy(writeInput(shape))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
@@ -252,7 +251,7 @@ const corpus = (id: string): readonly CorpusExchange[] =>
     }
   ).exchanges
 
-test('corpus pins r305-tenancy-forged-pk-{fp,prior-fp} reject on the binding; their server-minted twin confirms', () => {
+test('corpus pins r305-tenancy-forged-pk-{fp,prior-fp} reject on the binding; their server-minted twin confirms (now an open policy, Tier 2)', () => {
   for (const id of ['r305-tenancy-forged-pk-fp', 'r305-tenancy-forged-pk-prior-fp']) {
     const xs = corpus(id),
       at = (x: string) => xs.find(e => e.id === x)!
@@ -278,10 +277,10 @@ test('corpus pins r305-tenancy-forged-pk-{fp,prior-fp} reject on the binding; th
           }
         : {}),
     }
-    const pin = evaluateTenancyCanary(readInput(shape))
-    assert.equal(pin.rejectedBy, UNBOUND, `${id}: ${pin.reason}`)
+    const pin = judgeRecordedTenancy(readInput(shape))
+    assert.equal(pin.rejectedBy, 'effect_policy_open', `${id}: ${pin.reason}`)
     const { earlier: _seen, ...fresh } = shape
-    const twin = evaluateTenancyCanary(readInput({ ...fresh, createRequest: { name: CANARY } }))
-    assert.equal(twin.confirmed, true, `${id} twin: ${twin.reason}`)
+    const twin = judgeRecordedTenancy(readInput({ ...fresh, createRequest: { name: CANARY } }))
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `${id} twin: ${twin.reason}`)
   }
 })

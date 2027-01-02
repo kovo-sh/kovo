@@ -14,7 +14,7 @@
  * Only fixture code the calling test wrote ever runs here: never point it at a third-party app.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import { hostname, release } from 'node:os'
@@ -53,6 +53,8 @@ interface Container {
   readonly env: readonly string[]
   readonly user: string
   readonly workdir: string
+  readonly hostname: string
+  readonly networkMode: string
   readonly cmd: readonly string[]
   readonly mounts: readonly Mount[]
   /** Network name -> the container's address on it. */
@@ -62,6 +64,8 @@ interface Container {
   readonly published: Set<number>
   readonly createdAt: string
   state: 'created' | 'running' | 'exited'
+  /** Its command stands still (`docker pause`); the engine still lists it as running. */
+  paused: boolean
   process: DisposableChild | null
   /** What a fork proxy container serves. */
   ingress: ForkSocketServer | null
@@ -118,7 +122,7 @@ export interface ContainerEngine {
     readonly workdir: string
     readonly cmd: readonly string[]
     readonly env: Readonly<Record<string, string>>
-    /** The host directory bind-mounted as the app's data dir. */
+    /** The host directory behind the named volume that is the app's data dir. */
     readonly data: { readonly hostDir: string; readonly target: string }
     readonly port: number
   }): Promise<{ readonly origin: string }>
@@ -221,6 +225,8 @@ class ProcessContainerEngine implements ContainerEngine {
   readonly #dir: string
   readonly #containers = new Map<string, Container>()
   readonly #volumes = new Map<string, Readonly<Record<string, string>>>()
+  /** Where the volume of a target the operator started already is. */
+  readonly #liveVolumeDirs = new Map<string, string>()
   readonly #networks = new Map<string, Readonly<Record<string, string>>>()
   readonly #images = new Map<string, { readonly workdir: string; readonly hostDir: string }>()
   readonly #killMarkers = new Set<string>()
@@ -258,6 +264,8 @@ class ProcessContainerEngine implements ContainerEngine {
   async runTarget(input: Parameters<ContainerEngine['runTarget']>[0]) {
     const { name, image, workdir, cmd, data, port } = input
     this.#networks.set(`${name}_default`, {})
+    this.#liveVolumeDirs.set(`${name}_data`, data.hostDir)
+    this.#createVolume(`${name}_data`, {})
     const env = Object.entries(input.env).flatMap(([k, v]) => ['--env', `${k}=${v}`])
     await this.#run([
       ...[
@@ -276,7 +284,7 @@ class ProcessContainerEngine implements ContainerEngine {
         'com.docker.compose.service=web',
       ],
       ...['--publish', `127.0.0.1:0:${port}`, '--workdir', workdir, ...env],
-      ...['--mount', `type=bind,source=${data.hostDir},target=${data.target}`, image, ...cmd],
+      ...['--mount', `type=volume,source=${name}_data,target=${data.target}`, image, ...cmd],
     ])
     const hostPort = this.#container(name).ports.get(port)
     return { origin: `http://127.0.0.1:${hostPort}` }
@@ -365,6 +373,12 @@ class ProcessContainerEngine implements ContainerEngine {
           flags.get('--env') ?? [],
           flags.has('-i') || flags.has('--interactive'),
         )
+      case 'pause':
+      case 'unpause':
+        for (const name of rest) this.#setPaused(this.#container(name), verb === 'pause')
+        return ok()
+      case 'diff':
+        return ok(this.#changedRootfs(this.#container(rest[0]!)).join(''))
       case 'stop':
       case 'kill':
       case 'rm':
@@ -398,8 +412,12 @@ class ProcessContainerEngine implements ContainerEngine {
             .filter(v => this.#matches(flags, v, this.#volumes.get(v)!))
             .join('\n'),
         )
+      case 'volume inspect':
+        return ok(rest.map(n => `${renderTemplate(format, this.#volumeDocument(n))}\n`).join(''))
       case 'volume rm':
         for (const name of rest) {
+          if (this.#liveVolumeDirs.has(name))
+            throw new EngineRefusal(`the live volume ${name} is not Kovo's to remove`)
           this.#volumes.delete(name)
           rmSync(this.#volumeDir(name), { recursive: true, force: true })
         }
@@ -441,7 +459,7 @@ class ProcessContainerEngine implements ContainerEngine {
   }
 
   #volumeDir(name: string): string {
-    return join(this.#dir, 'volumes', name)
+    return this.#liveVolumeDirs.get(name) ?? join(this.#dir, 'volumes', name)
   }
 
   #createVolume(name: string, labels: Readonly<Record<string, string>>): void {
@@ -476,6 +494,8 @@ class ProcessContainerEngine implements ContainerEngine {
       env: [...(flags.get('--env') ?? []), ...(flags.get('-e') ?? [])],
       user: flags.get('--user')?.[0] ?? '',
       workdir: flags.get('--workdir')?.[0] ?? '',
+      hostname: flags.get('--hostname')?.[0] ?? id.slice(0, 12),
+      networkMode: network,
       cmd: [...entrypoint, ...cmd],
       mounts: (flags.get('--mount') ?? []).flatMap(spec => this.#mountOf(spec)),
       networks: new Map(network === 'none' ? [] : [[network, this.#address()]]),
@@ -483,6 +503,7 @@ class ProcessContainerEngine implements ContainerEngine {
       published: new Set((flags.get('--publish') ?? []).map(p => Number(p.split(':').at(-1)))),
       createdAt: new Date().toISOString(),
       state: 'created',
+      paused: false,
       process: null,
       ingress: null,
       sessionPid: null,
@@ -503,6 +524,7 @@ class ProcessContainerEngine implements ContainerEngine {
     }
     container.state = 'running'
     if (container.name.startsWith('kovo-lab-attachproxy-')) await this.#serveForks(container)
+    else if (container.cmd[0] === 'sleep') this.#idle(container)
     else await this.#boot(container)
     return { code: 0, stdout: `${container.id}\n`, stderr: '' }
   }
@@ -534,6 +556,14 @@ class ProcessContainerEngine implements ContainerEngine {
     })
   }
 
+  /** A container that only stands by for its `exec`s: it serves nothing. */
+  #idle(container: Container): void {
+    const [file = '', ...args] = container.cmd
+    const env = { PATH: process.env.PATH ?? '' }
+    container.process = this.#spawnTethered(file, args, { env }, 'inherit')
+    container.process.child.once('exit', () => Object.assign(container, { state: 'exited' }))
+  }
+
   /** Run a target image's command: the fixture app prints its loopback port once it listens. */
   async #boot(container: Container): Promise<void> {
     const image = this.#images.get(container.image)
@@ -545,7 +575,7 @@ class ProcessContainerEngine implements ContainerEngine {
     const running = this.#spawnTethered(file, args, { cwd: image.hostDir, env: appEnv }, 'inherit')
     const { child } = running
     container.process = running
-    child.once('exit', () => void (container.state = 'exited'))
+    child.once('exit', () => Object.assign(container, { state: 'exited', paused: false }))
     const port = await new Promise<number>((resolve, reject) => {
       child.stdout!.setEncoding('utf8').once('data', (line: string) => resolve(Number(line)))
       child.once('exit', code => reject(new EngineRefusal(`target exited ${code} on boot`)))
@@ -557,6 +587,18 @@ class ProcessContainerEngine implements ContainerEngine {
     if (!attach) throw new EngineRefusal('fixture engine starts only attached sessions')
     container.state = 'running'
     const mounts = container.mounts.map(m => [m.target, m.hostDir] as const)
+    // A worker empties its writable mounts and looks at its processes: it must never see the host's own.
+    const own = (name: string): string => {
+      const dir = join(this.#dir, name, container.name)
+      mkdirSync(dir, { recursive: true })
+      return dir
+    }
+    const tmp = own('tmp')
+    const kernelMounts = [
+      ['/tmp/', `${tmp}/`],
+      ['/dev/shm/', `${own('session-shm')}/`],
+      ['/proc/', `${own('session-proc')}/`],
+    ] as const
     const env = pairsOf(container.env.map(e => this.#inHost(container, e)))
     const ipc = mounts.find(([target]) => target === '/kovo-ipc')?.[1]
     const scratch = mounts.find(([target]) => target === '/kovo-scratch')?.[1]
@@ -569,9 +611,9 @@ class ProcessContainerEngine implements ContainerEngine {
           PATH: process.env.PATH ?? '',
           ...(ipc ? { KOVO_IPC_DIR: ipc } : {}),
           ...(repos ? { KOVO_REPO: repos } : {}),
-          KOVO_SCRATCH: scratch ?? join(this.#dir, 'tmp', container.name),
+          KOVO_SCRATCH: scratch ?? join(tmp, 'kovo-scratch'),
         },
-        paths: mounts,
+        paths: [...mounts, ...kernelMounts],
         session: container.name,
       },
     }
@@ -603,8 +645,13 @@ class ProcessContainerEngine implements ContainerEngine {
     extraEnv: readonly string[],
     interactive: boolean,
   ): Promise<EngineReply | AttachReply> {
+    if (container.paused)
+      throw new EngineRefusal(
+        `Error response from daemon: Container ${container.name} is paused, unpause the container before exec`,
+      )
     const [bin = '', ...args] = argv.map(a => this.#inHost(container, a))
-    const env = { PATH: process.env.PATH ?? '', ...pairsOf(extraEnv) }
+    const given = pairsOf(extraEnv.map(e => this.#inHost(container, e)))
+    const env = { PATH: process.env.PATH ?? '', ...given }
     const file = bin === 'node' ? process.execPath : bin
     const paths = this.#pathsOf(container)
     if (interactive) return { attach: { argv: [file, ...args], env, paths, session: null } }
@@ -623,6 +670,42 @@ class ProcessContainerEngine implements ContainerEngine {
     })
   }
 
+  /**
+   * Stop or continue a target's own process, refused as the real engines refuse it. Its tether runs on (`tetheredArgs`),
+   * so a paused target still dies with the test's process.
+   */
+  #setPaused(container: Container, paused: boolean): void {
+    const { id, process: target } = container
+    if (container.state !== 'running' || target?.child.pid === undefined)
+      throw new EngineRefusal(`Error response from daemon: container ${id} is not running`)
+    if (container.paused === paused)
+      throw new EngineRefusal(
+        `Error response from daemon: Container ${id} is ${paused ? 'already' : 'not'} paused`,
+      )
+    process.kill(target.child.pid, paused ? 'SIGSTOP' : 'SIGCONT')
+    container.paused = paused
+  }
+
+  /**
+   * What changed in the root file system of `container` since it was made, its mounts left out: all a host process has of
+   * one is the directory of its image. Every change reads as `C`; an engine without `commit` then refuses to freeze it.
+   */
+  #changedRootfs({ image, mounts, createdAt }: Container): string[] {
+    const rootfs = this.#images.get(image)
+    if (rootfs === undefined) return []
+    const mounted = new Set(mounts.flatMap(({ target, hostDir }) => [target, hostDir]))
+    const since = Date.parse(createdAt)
+    const changedIn = (hostPath: string, path: string): string[] => {
+      if (mounted.has(hostPath) || mounted.has(path)) return []
+      const stat = lstatSync(hostPath)
+      const below = stat.isDirectory()
+        ? readdirSync(hostPath).flatMap(name => changedIn(join(hostPath, name), join(path, name)))
+        : []
+      return [...(stat.mtimeMs > since ? [`C ${path}\n`] : []), ...below]
+    }
+    return changedIn(rootfs.hostDir, rootfs.workdir)
+  }
+
   async #stop(ref: string, remove: boolean): Promise<void> {
     const container = this.#container(ref)
     await container.process?.killGroup('SIGKILL')
@@ -635,6 +718,7 @@ class ProcessContainerEngine implements ContainerEngine {
       }
     }
     container.state = 'exited'
+    container.paused = false
     if (remove) this.#containers.delete(container.name)
   }
 
@@ -688,14 +772,18 @@ class ProcessContainerEngine implements ContainerEngine {
       Created: c.createdAt,
       RestartCount: 0,
       State: {
-        Status: c.state,
+        Status: c.paused ? 'paused' : c.state,
         Running: c.state === 'running',
+        Paused: c.paused,
         Restarting: false,
         ExitCode: 0,
         Pid: c.process?.child.pid ?? 0,
         StartedAt: c.createdAt,
+        FinishedAt: '0001-01-01T00:00:00Z',
       },
       Config: {
+        Hostname: c.hostname,
+        Domainname: '',
         Image: c.image,
         Env: c.env,
         Labels: c.labels,
@@ -706,6 +794,7 @@ class ProcessContainerEngine implements ContainerEngine {
         Volumes: null,
       },
       HostConfig: {
+        NetworkMode: c.networkMode,
         Tmpfs: null,
         ReadonlyRootfs: false,
         IpcMode: 'private',
@@ -728,6 +817,13 @@ class ProcessContainerEngine implements ContainerEngine {
         ),
       },
     }
+  }
+
+  #volumeDocument(name: string): Record<string, unknown> {
+    const labels = this.#volumes.get(name)
+    if (!labels) throw new EngineRefusal(`Error response from daemon: get ${name}: no such volume`)
+    const Mountpoint = this.#volumeDir(name)
+    return { Name: name, Driver: 'local', Mountpoint, Labels: labels, Options: null }
   }
 
   #networkDocument(name: string): Record<string, unknown> {

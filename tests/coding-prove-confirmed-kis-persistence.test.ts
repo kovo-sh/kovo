@@ -16,7 +16,7 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-/** Two-tenant record API whose object read skips the tenant check (the confirmed cross-tenant read). */
+/** Two-tenant record API that serves an owner's record to a signed-out read (the confirmed anonymous read). */
 function recordApi(): RequestListener {
   const records = new Map<string, { id: string; tenant: string; note: string }>()
   let nextId = 100
@@ -30,7 +30,7 @@ function recordApi(): RequestListener {
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(body))
       }
-      if (!auth) return send(401, { error: 'unauthorized' })
+      if (!auth && req.method !== 'GET') return send(401, { error: 'unauthorized' })
       if (req.method === 'POST' && path === '/api/records') {
         const { note } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { note: string }
         const rec = {
@@ -42,6 +42,8 @@ function recordApi(): RequestListener {
         return send(201, rec)
       }
       const rec = /^\/api\/records\/(\d+)$/.exec(path) && records.get(path.split('/').at(-1)!)
+      const tenant = auth === 'tok-a' ? 'tenant-a' : 'tenant-b'
+      if (rec && auth && rec.tenant !== tenant) return send(403, { error: 'forbidden' })
       if (req.method === 'GET' && rec) return send(200, rec)
       return send(404, { error: 'not_found' })
     })
@@ -50,12 +52,11 @@ function recordApi(): RequestListener {
 
 const READ_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const rec = (await created.json());
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+  await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
+  await kovo.user('peer').fetch('/api/records/' + rec.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
 `
 
 test(

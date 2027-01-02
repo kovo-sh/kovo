@@ -1,10 +1,10 @@
 /**
  * dj-tier-taxonomy-v1 S1 (Rung 1, `<2s`, `$0`, zero internal mocks): the single exported tier ADT (`src/lead.ts`)
- * and its `leads.json` / Markdown projection. Real `selectWireLeads` / `selectUnprovedExploreLeads` leads, a real
- * `settleTier2Assessment` verdict, real `settleSourceEvidencedVerdict` verdicts and a real `Store` feed
+ * and its `leads.json` / Markdown projection. Real `selectWireLeads` leads, a real
+ * `settleTier2Assessment` verdict, stored Tier 3 rows and a real `Store` feed
  * `formatReviewedLeadsJson` + `buildReviewedLeadsAppendix`:
  *   - only reviewed rows export: Tier 2 Live Verified and Tier 3 Source-Evidenced (CI exit 0, never confirmed);
- *   - every unreviewed stored lead (sealed kernel reject, unproved explore) is absent and only counted as internal;
+ *   - every unreviewed stored lead (sealed kernel reject, an older build's unproved explore row) is absent and only counted as internal;
  *   - an operator-dismissed or out-of-scope Tier 3 row never exports;
  *   - redaction scrubs a stored secret from both `leads.json` and the Markdown appendix.
  */
@@ -14,8 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import {
   exportedTierSpec,
   internalLeadCustodyOf,
@@ -34,10 +33,6 @@ import {
 import type { RedactionPolicy } from '../src/server/redact.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   LIVE_VERIFIED_EXPORTED_TIER as VERDICT_EXPORTED_TIER,
@@ -45,9 +40,10 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
 const SECRET = 'q7Z!tier-taxonomy-secret-9xK'
 const POLICY: RedactionPolicy = {
   zdr: false,
@@ -68,31 +64,15 @@ function kernelLeads(): readonly VerificationLead[] {
   return leads
 }
 
-/** One real unproved explore lead: a restricted member served a record another member is refused. */
-function exploreLead(): VerificationLead {
-  let seq = 0
-  const ex = (persona: string | null, status: number, path: string): ExploreExchangeRow => ({
-    id: `bx-${++seq}`,
-    origin: EXPLORE_ORIGIN,
-    finalOrigin: EXPLORE_ORIGIN,
-    method: 'GET',
-    pathAndQuery: path,
-    personaHandle: persona,
-    status,
-  })
-  const { leads } = selectUnprovedExploreLeads({
-    rows: [
-      ex('admin_a', 200, '/api/admin/users'),
-      ex('member_a', 403, '/api/admin/users'),
-      ex('member_a', 200, '/api/orgs/7/billing'),
-      ex('member_b', 403, '/api/orgs/7/billing'),
-    ],
-    attempted: [],
-    confirmed: [],
-  })
-  assert.equal(leads.length, 1)
-  assert.equal(leads[0]!.admitClass, 'explore_unproved')
-  return leads[0]!
+/** A row an older build stored for an exchange no round sealed (nothing admits one now): it stays an internal lead. */
+function exploreRow(runId: string): VerificationLeadInput {
+  return {
+    ...{ runId, origin: EXPLORE_ORIGIN, operationKey: 'GET /api/orgs/:id/billing' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/orgs/:id/billing', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'], kisSnapshotId: null },
+    missingFact: null,
+  }
 }
 
 /** The run-close lead -> `verification_leads` mapping (`run-session-leads.ts#leadRowInput`). */
@@ -119,38 +99,40 @@ function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
 
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
+    preWriteOwner: 'none',
+    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+    premise: {
+      operation: { kind: 'decoded', effect: 'read' },
+      gatedCredential: 'none',
+    },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
-        violationCase: 'The member reads another tenant record.',
-        steelmanDefense: `The route might be public; config token ${SECRET} is unrelated.`,
-        platformGlobalAuthority: 'none' as const,
-        executedBranchData: 'tenant_private_or_state_change' as const,
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
+        reasoning: 'The member reads another tenant record.',
+        effectDataClass: 'metadata',
+        confidence: 'high',
+        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
       },
-      checks: CITATION_ROLES.map(() => ({
-        kind: 'verified' as const,
-        span: {
-          spanId: 'span-1',
-          path: repoPath('src/notes.ts'),
-          startLine: 3,
-          endLine: 9,
-          commitSha: 'c'.repeat(40),
-          fileSha256: 'f'.repeat(64),
-          spanSha256: 'e'.repeat(64),
-          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+      checks: [
+        {
+          kind: 'verified' as const,
+          span: {
+            spanId: 'span-1',
+            path: repoPath('src/notes.ts'),
+            startLine: 3,
+            endLine: 9,
+            commitSha: 'c'.repeat(40),
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+          },
+          executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      })),
-      spanClaim: { kind: 'consistent' },
+      ],
     },
   })
   assert.equal(verdict.tier, 'judged')
@@ -198,9 +180,8 @@ test('exportedTierSpec: every tier label comes from the one ADT; only Tier 1 is 
 
 test('internalLeadCustodyOf: a sealed kernel-reject lead is kis_sealed; every missing predicate fails closed', () => {
   const [sealed] = kernelLeads()
-  assert.equal(sealed!.admitClass === 'explore_unproved', false)
   assert.equal(internalLeadCustodyOf(sealed!), 'kis_sealed')
-  assert.equal(internalLeadCustodyOf(exploreLead()), 'unsealed_explore')
+  assert.equal(internalLeadCustodyOf(exploreRow('run')), 'unsealed_explore')
   const base = {
     kisSnapshotId: 'kis-1',
     admitClass: 'premise_gap',
@@ -228,7 +209,7 @@ test('internalLeadCustodyOf: a sealed kernel-reject lead is kis_sealed; every mi
       witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: ['ex-2'] }],
     }),
     'kis_sealed',
-    'a KernelRejectLead shape (reasonCode + witnesses) classifies the same',
+    'a VerificationLead shape (reasonCode + witnesses) classifies the same',
   )
 })
 
@@ -245,56 +226,41 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     vulnClass: 'destructive',
     admitClass: 'safety_blocked_destructive',
   })
-  storage.upsertVerificationLead(rowOf(runId, exploreLead()))
+  storage.upsertVerificationLead(exploreRow(runId))
   storage.recordPolicyCorroboratedAssessment(
     runId,
     judgedRow,
     judgedVerdict(judgedLead!.operationKey),
+    {
+      ...{ score: 4.3, severity: 'medium', effectDataClass: 'metadata' },
+      vector: VECTOR,
+    },
   )
 
+  const argued = `The handler trusts req.body.accountId; ${SECRET} is never checked.`
   const subject = {
     sourceLeadRef: 'board-1',
     origin: EXPLORE_ORIGIN,
     method: 'POST',
     pathTemplate: '/api/webhooks/billing',
-    operationKey: 'POST /api/webhooks/billing',
+    vulnerabilityCase: argued,
   }
-  const board = { intakeSource: 'board_lead', wireWitness: null } as const
-  const argued = `The handler trusts req.body.accountId; ${SECRET} is never checked.`
-  const boardRow = storage.recordSourceEvidencedFinding(
-    runId,
-    subject,
-    mintSourceEvidence(board, argued),
-    'test-model',
-    () => false,
-  )
+  const boardRow = insertSourceEvidencedRow(storage, runId, subject)
   const wireWitness = {
     leadId: witnessRow.id,
     kisSnapshotId: rejectedLead!.kisSnapshotId!,
     admitClass: 'safety_blocked_destructive',
     rejectCode: rejectedLead!.reasonCode!,
   } as const
-  const witnessed = storage.recordSourceEvidencedFinding(
-    runId,
-    {
-      ...subject,
-      sourceLeadRef: witnessRow.id,
-      method: 'DELETE',
-      pathTemplate: '/api/admin/purge',
-      operationKey: 'DELETE /api/admin/purge',
-    },
-    mintSourceEvidence({ intakeSource: 'kernel_reject_unreviewed', wireWitness }, argued),
-    'test-model',
-    () => false,
-  )
+  const witnessed = insertSourceEvidencedRow(storage, runId, {
+    ...subject,
+    sourceLeadRef: witnessRow.id,
+    method: 'DELETE',
+    pathTemplate: '/api/admin/purge',
+    wireWitness,
+  })
   const other = (operationKey: string, origin: string) =>
-    storage.recordSourceEvidencedFinding(
-      runId,
-      { ...subject, origin, operationKey },
-      mintSourceEvidence(board, argued),
-      'test-model',
-      () => false,
-    )
+    insertSourceEvidencedRow(storage, runId, { ...subject, origin, operationKey })
   storage.dismissSourceEvidencedFinding(runId, other('POST /dismissed', EXPLORE_ORIGIN).id, null)
   other('POST /out-of-scope', 'http://127.0.0.1:4499')
 
@@ -353,6 +319,8 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
   const h2 = md.indexOf('### Tier 2: Live Verified (1)')
   const h3 = md.indexOf('### Tier 3: Source-Evidenced (2)')
   assert.ok(h2 > 0 && h3 > h2, 'Tier 2 then Tier 3 render as separate sections')
+  assert.ok(md.slice(h2, h3).includes(`| 4.3 medium (\`${VECTOR}\`) |`))
+  assert.doesNotMatch(md.slice(h3), /CVSS|calibrated/i, 'Tier 3 is unrated')
   assert.ok(md.slice(h3).includes('src/routes/webhooks.ts:42-68'))
   assert.ok(md.slice(h3).includes(wireWitness.kisSnapshotId), 'the wire witness is named')
   assert.doesNotMatch(md, /Runtime-Evidenced|Unverified Lead|explore_unproved/)

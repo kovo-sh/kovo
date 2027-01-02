@@ -9,12 +9,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { Execution } from '../src/server/execution.ts'
 import { RunAbortError } from '../src/server/run-context.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 interface WakeInternals {
   capabilityVaults: Map<string, unknown>
@@ -37,16 +38,14 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake read fault containment',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Keep live runs alive across transient wake read faults',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   const run = store.run(runId)
 
   // Keep the sweep scoped to the tracked-run loop: no retest dispatch, no runnable-run driving.
@@ -89,7 +88,7 @@ test('a non-lookup read fault in the wake sweep keeps the live run, its actor an
   const { store, execution, internals, runId, events, disposals } = setup(t)
   const actor = internals.actors.get(runId)
   assert.ok(actor, 'fixture must start with a live run actor')
-  store.listApprovalLeases = () => {
+  store.listBoardMembers = () => {
     throw new Error('database is locked')
   }
 
@@ -114,11 +113,11 @@ test('a non-lookup read fault in the wake sweep keeps the live run, its actor an
 
 test('a missing-run lookup still evicts the vault and disposes the actor', async t => {
   const { store, execution, internals, runId, events, disposals } = setup(t)
-  const originalRun = store.run.bind(store)
-  store.run = ((id: string) => {
-    if (id === runId) throw new RunNotFoundError()
+  const originalRun = store.findRun.bind(store)
+  store.findRun = ((id: string) => {
+    if (id === runId) return err({ kind: 'run_not_found' })
     return originalRun(id)
-  }) as Store['run']
+  }) as Store['findRun']
 
   execution.wake()
 
@@ -138,11 +137,11 @@ test('a missing-run lookup still evicts the vault and disposes the actor', async
 
 test('a non-not-found run lookup fault is reported without disposal', async t => {
   const { store, execution, internals, runId, events, disposals } = setup(t)
-  const originalRun = store.run.bind(store)
-  store.run = ((id: string) => {
+  const originalRun = store.findRun.bind(store)
+  store.findRun = ((id: string) => {
     if (id === runId) throw new SyntaxError('Unexpected token in JSON at position 3')
     return originalRun(id)
-  }) as Store['run']
+  }) as Store['findRun']
 
   execution.wake()
 

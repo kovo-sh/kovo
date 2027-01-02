@@ -76,7 +76,7 @@ export function prepareCellDataDir(input: {
   return { dataDir, isolated, releaseCredentialsDir }
 }
 
-/** Agentic preflight: load usable model profiles (diagnostics go to `notes`). */
+/** Agentic preflight: load usable model profiles (diagnostics go to `notes`); none at all is a configuration error. */
 export function loadCellModelProfiles(input: {
   storage: Store
   args: RealisticArgs
@@ -99,8 +99,15 @@ export function loadCellModelProfiles(input: {
       profileLoadErrors.push(detail)
       notes.push(`model profile lookup failed: ${detail}`)
     }
-    if (isolated && profiles.length === 0) {
+    if (profiles.length === 0) {
       const detail = profileLoadErrors.length ? ` (${profileLoadErrors.join('; ')})` : ''
+      if (!isolated) {
+        throw new PreflightError(
+          `no model profile: cell data dir ${storage.directory} loaded 0 usable model profiles${detail}. ` +
+            'Point --data-dir at a Kovo data dir with an enabled model profile, and add --isolate-data-dir when ' +
+            'running several cells (each cell otherwise gets its own fresh store under --data-dir).',
+        )
+      }
       throw new PreflightError(
         `isolated agentic data dir prepared from ${isolated.source} loaded 0 usable model profiles${detail}. ` +
           'Verify KOVO_CREDENTIALS_DIR and source credentials are non-symlink owner-only files/dirs.',

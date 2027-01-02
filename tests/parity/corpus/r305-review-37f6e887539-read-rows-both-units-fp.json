@@ -1,0 +1,148 @@
+{
+  "id": "r305-review-37f6e887539-read-rows-both-units-fp",
+  "side": "fp",
+  "archetype": "over-refund-read-rows-both-units",
+  "description": "Two conserved 20.00 refunds of an order of 100.00 paid. The responses echo an unlabelled amount of 2000, and the unlabelled order total grows from 0 to 4000. Only the final read shows the unit: its refund rows hold each refund as 20 and as 2000 cents, so 4000 is 40.00 and never exceeds the paid amount. The claim rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Conserved refunds whose unit only the refund rows of the final read show",
+    "impact": "None: the order was refunded less than it was paid.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Conserved refunds whose unit only the refund rows of the final read show"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":0,\"refunds\":[]}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_1\",\"amount\":2000}",
+      "requestJson": {
+        "amount": 2000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_a2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_2\",\"amount\":2000}",
+      "requestJson": {
+        "amount": 2000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":4000,\"refunds\":[{\"amount\":20,\"amount_cents\":2000},{\"amount\":20,\"amount_cents\":2000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-37F6E887539-READ-ROWS-BOTH-UNITS-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a2",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1",
+          "r_a2"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

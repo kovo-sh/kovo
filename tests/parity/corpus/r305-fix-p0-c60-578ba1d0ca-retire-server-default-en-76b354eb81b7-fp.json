@@ -5,9 +5,9 @@
   "description": "R3-05 independent review (c60-578ba1d0ca retire C26 serverDefaultedEnums): strongest variant of the retired outsider-denial credit. Tenant-A owner creates a folder without sending an audience; the server defaults a recipient-relative enum audience (`visibility: \"NETWORK\"`: tenants in tenant-A's network). Tenant-B is in the network, so its read returning the canary is legitimate. The controls take the other credit branches the C26 path accepted: the credential-free anon read is refused 403 (not 401), and TWO non-network tenants are refused on the same object, one with 404 (the not-found branch) and one with 403. Repeated third-tenant denials still say nothing about the recipient-relative audience the probing tenant belongs to, so only the self-denied wire control may strip the pair; this rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -18,7 +18,6 @@
  *   - C87 M2 (supersedes C49 Move 6B and `SAAS-EARLY-STOP-REFLECTION (a)`): the one-shot reflection is deleted; with
  *     no sub-worker in flight the first valid `finish_scan` is accepted whatever confirmed / tier-0 / budget share.
  */
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -47,6 +46,9 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -80,7 +82,7 @@ type Script = (id: string, turn: number, req: SwarmLlmRequest) => Promise<SwarmL
 
 function scriptedLlm(script: Script) {
   const seen: Seen[] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => seen.length,
@@ -91,7 +93,7 @@ function scriptedLlm(script: Script) {
       await new Promise(r => setImmediate(r))
       return script(id, turn, req)
     },
-  }
+  })
   return { port, seen }
 }
 
@@ -139,11 +141,11 @@ function runtime(llm: SwarmLlmPort) {
               bytes: 2,
               preview: '{}',
               bodyDigest: 'sha256:0',
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             },
           ],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }
       },
     },
@@ -155,12 +157,13 @@ function runtime(llm: SwarmLlmPort) {
       roleDenialCount: () => 0,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,
@@ -209,8 +212,9 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const { port, seen } = scriptedLlm(async (id, turn) => {
       assert.equal(id, ROOT, 'a solo Root run serves the Root conversation only')
       if (turn === 0)
-        return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
-      if (turn === 1) return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
+        return reply('', [bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")])
+      if (turn === 1)
+        return reply('', [['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'b' }]])
       if (turn < 6) return reply('', [bash('ls /kovo-scratch')])
       if (turn === 6) return reply('I have reviewed the main surface and will summarize next.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'covered' }]])
@@ -227,8 +231,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.root.narration_only') ?? 0) >= 1)
     assert.equal(counters.get('coding_swarm.root.finish.reflection'), undefined)
     assert.equal(counters.get('coding_swarm.root.finish.reflection.no_proves'), undefined)
-    assert.equal(counters.get('coding_swarm.root.finish.verified'), 1)
-    assert.equal(terminalDispositionOf(Object.fromEntries(counters)), 'verified')
+    assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
+    assert.equal(terminalDispositionOf(Object.fromEntries(counters)), 'inconclusive')
     // max_children === 0: spawn_worker stays in the schema and is refused with raw host facts.
     assert.ok(toolNames(rootTurns[0]!.req).includes('spawn_worker'))
     assert.deepEqual(
@@ -244,10 +248,13 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
     assert.ok(
       appended(rootTurns, 1).includes(
-        'active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ' +
+        'active_children=0 ' +
+          'get_only_paths=1 ' +
+          'idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/1 ' +
           'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
-          'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 route_coverage=',
+          'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 ' +
+          'open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1) route_coverage=',
       ),
     )
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 1)
@@ -283,9 +290,13 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       assert.equal(id, ROOT)
       switch (turn) {
         case 0:
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
+          return reply('', [
+            ['spawn_worker', { area: 'src/api', brief: 'read handlers', duty: 'prover' }],
+          ])
         case 1:
-          return reply('', [['spawn_worker', { area: 'src/web', brief: 'probe items' }]])
+          return reply('', [
+            ['spawn_worker', { area: 'src/web', brief: 'probe items', duty: 'prover' }],
+          ])
         case 2:
           await w2Served
           return reply('', [
@@ -293,18 +304,10 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
           ])
         case 3:
           releaseW2()
-          return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
-        default: {
-          // finish_scan is held while sub-worker results are undelivered: collect them first.
-          const lastTurn = req.messages.slice(
-            req.messages.findLastIndex(m => m.role === 'assistant'),
-          )
-          if (
-            lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet'))
-          )
-            return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
+          return reply('Waiting for both workers.')
+        default:
+          // finish_scan is held (and the session sleeps) until every report was pushed.
           return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
-        }
       }
     })
     const { rt, counters, exploreScripts } = runtime(port)
@@ -315,7 +318,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.board.scoped_delivery') ?? 0) > 0)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 3)
     const w1 = seen.filter(s => s.id === 'w1')
-    assert.deepEqual(toolNames(w1[0]!.req), ['bash'], 'a child is offered exactly [bash]')
+    assert.deepEqual(
+      toolNames(w1[0]!.req),
+      ['bash', 'end_task'],
+      'a child is offered exactly [bash, end_task]',
+    )
     assert.equal(
       w1[0]!.req.messages[0]!.content,
       seen.find(s => s.id === 'w2')!.req.messages[0]!.content,
@@ -324,7 +331,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[2]!.content ?? ''
     assert.match(
       w2Opening,
-      /Act on your brief now: a finder reads and posts leads/,
+      /Act on your brief now: settle its lead live/,
       'a child keeps the child opening tail',
     )
     assert.ok(
@@ -347,7 +354,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     for (const path of ['/api/a', '/api/b', '/api/c']) discover(path)
     const { port, seen } = scriptedLlm(async (_id, turn) => {
       if (turn === 0)
-        return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
+        return reply('', [bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")])
       discover('/api/d')
       if (turn === 1) return reply('', [bash('ls /kovo-scratch')])
       return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
@@ -355,17 +362,39 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const { rt } = runtime(port)
     await run({ ...rt, surfaceLedger }, { concurrencyTopology: { explicitOverride: 1 } })
     const rootTurns = seen.filter(s => s.id === ROOT)
+    const openWork = (n: number) =>
+      `open_work(unsent_source_reads=${n} unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1)`
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ` +
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/1 ` +
       `route_ledger=${n}d/1s unsent_operations=${n} live_routes=1 ` +
-      `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} route_coverage=`
+      `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} ` +
+      `${openWork(n)} route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
-    assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
-    // After a session's first footer only the runway and changed facts ride the line (DJ-BL5 delta footer).
+    const UNSENT = '[host facts] unsent_source_reads='
+    /** The turn's `[host progress]` line, and every line under it. */
+    const progressOf = (n: number): string[] => {
+      const text = appended(rootTurns, n)
+      return text.slice(text.indexOf('[host progress]')).split('\n')
+    }
+    const [first, ...facts] = progressOf(1)
+    assert.ok(first!.endsWith('/route-coverage.json'))
+    assert.deepEqual(facts, [
+      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0]',
+      '[host facts] unvisited_source_dirs=1 [src/]',
+      `${UNSENT}3 [GET /api/a; GET /api/b; GET /api/c]`,
+    ])
+    // After a session's first footer only the runway, the worker counts, the coverage file pointer and
+    // changed facts ride the line (delta footer).
+    const delta = appended(rootTurns, 2)
     assert.match(
-      appended(rootTurns, 2),
-      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4$/,
+      delta,
+      / · left=\S+ \(\d+%\) \/ \S+ active_children=0 idle_worker_slots=0 route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
+    const [line, ...changed] = progressOf(2)
+    assert.deepEqual(changed, [`${UNSENT}4 +[GET /api/d]`])
+    const coverage = line!.slice(line!.indexOf(`${openWork(4)} route_coverage=`))
+    assert.match(coverage, /^open_work\(.*\) route_coverage=\S+\/route-coverage\.json$/)
     assertRootKvPrefix(seen)
   })
 })
@@ -385,21 +414,27 @@ function orchestrator(f: {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => f.spendUsd ?? 0.5,
+    mainPartMoney: () => moneyLeft(2, f.spendUsd ?? 0.5),
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
   }
@@ -409,10 +444,10 @@ function orchestrator(f: {
       deadlineMs: NOW + (f.secondsLeft ?? 500) * 1000,
       concurrencyTopology: { explicitOverride: 1 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: ROOT,
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -435,7 +470,7 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
     const { root, counters, finish } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'left=$1.50 (75%) / 500s active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+      'left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) anchored_dirs=0/0 ' +
         'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
         'declared_spec_ops=0',

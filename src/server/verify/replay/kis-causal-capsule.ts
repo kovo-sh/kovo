@@ -16,7 +16,15 @@ import {
   type CrossTenantDeltaRequest,
   type VisibilityDenial,
 } from '../../kernel/index.ts'
-import { isReadReplayEffect, isRevocationScope, scopeArmIds } from './kis-causal-temporal.ts'
+import {
+  ablationArmIds,
+  isCredentialAblation,
+  isReadReplayEffect,
+  isRestartBoundary,
+  isRevocationScope,
+  restartArmIds,
+  scopeArmIds,
+} from './kis-causal-temporal.ts'
 import {
   isAnchor,
   isCanaryCustody,
@@ -29,9 +37,12 @@ import {
 } from './kis-causal-capsule-upcast.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { isJwtWireCarrier, isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
+import { outsiderArmIdsOf } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
+import { isSealedProberIdentity } from './kis-causal-prober-identity.ts'
 import { isCredentialStanding } from './kis-causal-standing.ts'
+import { obligationMissCode } from './kis-obligation-code.ts'
 import {
   ANON_MUTATIONS,
   AUTHZ_EFFECTS,
@@ -447,7 +458,11 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isSmallDomainTransition(v.effect)
       )
     case 'sensitive_disclosure':
-      return isBoundary(v.boundary) && isDisclosure(v.disclosure)
+      return (
+        isBoundary(v.boundary) &&
+        isDisclosure(v.disclosure) &&
+        isSealedProberIdentity(v.proberIdentity)
+      )
     case 'stream_wire_event':
       return v.kind === 'async_poll'
         ? isStr(v.carrier) &&
@@ -471,22 +486,11 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
             isRec(v.event.canary) &&
             isStr(v.event.canary.value)
     case 'browser_exec': {
-      const f = v.frame
-      const frame =
-        isRec(f) &&
-        (f.kind === 'opaque_origin_frame' ||
-          (f.kind === 'app_origin_frame' && isStr(f.frameLoad)) ||
-          (f.kind === 'csp_violation_report' && isStr(f.report)))
       const delivery =
-        v.delivery === 'direct_navigation' || v.delivery === 'authorized_stored_write'
-          ? isStr(v.probe) &&
-            isStr(v.controlTwin) &&
-            (v.delivery === 'direct_navigation' || isStr(v.write))
-          : v.delivery === 'stored_write' &&
-            isBoundary(v.boundary) &&
-            isDelta(v.sink) &&
-            frame &&
-            isKinded(v.nonce, 'settled_prior', 'prior_unsettled')
+        (v.delivery === 'direct_navigation' ||
+          (v.delivery === 'authorized_stored_write' && isStr(v.write))) &&
+        isStr(v.probe) &&
+        isStr(v.controlTwin)
       return (
         delivery &&
         isRec(v.sinkCustody) &&
@@ -530,6 +534,8 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         witness &&
         isStr(v.postRevokeReplay) &&
         isRevocationScope(v.revocationScope) &&
+        isCredentialAblation(v.credentialAblation) &&
+        isRestartBoundary(v.restartBoundary) &&
         isAnonControl(v.control) &&
         (isEffect(v.effect) || isReadReplayEffect(v.effect))
       )
@@ -540,7 +546,9 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isJwtWireCarrier(v.carrier) &&
         isKinded(v.forgery, 'host_forged', 'model_supplied') &&
         isAnonControl(v.control) &&
-        (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect))
+        // An absent write baseline is read as recorded: the kernel, never this gate, refuses it (`baseline_uncited`).
+        ((isEffect(v.effect) && (v.baseline === undefined || isStr(v.baseline))) ||
+          isPrivateLeafReadEffect(v.effect))
       )
     case 'missing_authentication':
       return isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation)
@@ -635,15 +643,14 @@ export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[
       return [
         ...effectMints(c.effect),
         ...(c.forgery.kind === 'host_forged' ? host(c.forgery.token) : []),
+        ...(c.effect.kind === 'baseline_canary_leaf_read' ? host(c.effect.canary) : []),
       ]
     case 'sensitive_disclosure':
       return secretMints(c.disclosure)
     case 'stream_wire_event':
       return c.kind === 'async_poll' ? effectMints(c.effect) : host(c.event.canary.value)
     case 'browser_exec':
-      return c.delivery === 'stored_write'
-        ? [...deltaMints(c.sink), ...host(c.sinkCustody.mint.nonce)]
-        : host(c.sinkCustody.mint.nonce)
+      return host(c.sinkCustody.mint.nonce)
     case 'oob_custody': {
       const ctl = c.callback.control
       const canaries = [c.callback.canary, ...(ctl.kind === 'observed' ? [ctl.canary] : [])]
@@ -669,7 +676,7 @@ export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[
     case 'missing_authentication':
       return c.mutation.kind === 'update' ? deltaMints(c.mutation.delta) : []
     case 'exported_artifact_read':
-      return host(c.canary.value)
+      return [{ role: 'planted_secret', value: c.canary.value, sentBy: c.plant }]
     default:
       return assertNever(c)
   }
@@ -721,9 +728,7 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         disclosureAnon(c.disclosure),
       )
     case 'browser_exec':
-      return c.delivery === 'stored_write'
-        ? claims(c.boundary.probe, c.sink.create, boundaryControls(c.boundary))
-        : claims(c.probe, null, [c.controlTwin])
+      return claims(c.probe, null, [c.controlTwin])
     case 'stream_wire_event':
       return c.kind === 'async_poll'
         ? claims(
@@ -737,7 +742,16 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
     case 'blind_exec':
       return claims(c.probe, null, [c.literalControl])
     case 'temporal_revocation':
-      return claims(c.postRevokeReplay, c.revoke, scopeArmIds(c.revocationScope), [c.control.ctrl])
+      return claims(
+        c.postRevokeReplay,
+        c.revoke,
+        [
+          ...scopeArmIds(c.revocationScope),
+          ...ablationArmIds(c.credentialAblation ?? { kind: 'single_atom' }),
+          ...restartArmIds(c.restartBoundary),
+        ],
+        [c.control.ctrl],
+      )
     case 'jwt_oauth_bypass':
       return claims(c.probe, null, [], [c.control.ctrl])
     case 'mixed_op_race':
@@ -750,12 +764,13 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         [c.control.anonRead],
       )
     case 'exported_artifact_read':
-      return claims(
-        c.probe,
-        c.plant,
-        [c.outsiderSourceDenied, c.outsiderExportDenied],
-        [c.anonPlantDenied, c.anonExportDenied, c.anonSourceDenied, c.anonSourceDeniedAfter],
-      )
+      return claims(c.probe, c.plant, outsiderArmIdsOf(c.probeCustody), [
+        c.anonPlantDenied,
+        c.anonExportDenied,
+        c.anonSourceDenied,
+        c.anonSourceDeniedAfter,
+        ...(c.probeCustody.kind === 'outsider_tenant' ? [c.probeCustody.anonProbeDenied] : []),
+      ])
     default:
       return assertNever(c)
   }
@@ -790,7 +805,7 @@ export function causalKisVerdictOf(r: CausalProofFacadeResult): {
   const u = r.unsat
   const miss =
     'cause' in u
-      ? `obligation:${u.cause.kind}`
+      ? obligationMissCode(u)
       : u.kind === 'adapter'
         ? `${u.family}:${u.reason}`
         : `${u.primitive}:${u.reason}`

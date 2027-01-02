@@ -1,4 +1,5 @@
 /** Type surface for `pool-profiles.mjs` consumed by `.mts` modules (extend when a typed caller needs more). */
+import type { WorkloadClass } from './pool-admission-order.mts'
 export interface DefaultPoolNode {
   readonly name: string
   readonly host?: string
@@ -16,11 +17,14 @@ export interface JobProfile {
   readonly burstCores: number
   readonly ramGb: number
   readonly requiresClaude: boolean
+  readonly requiresKvm: boolean
+  readonly sandbox: 'none' | 'trusted_rootful' | 'untrusted_target'
   readonly yieldsGateNodes: boolean
-  readonly workloadClass?: string
+  readonly cpuFloor?: boolean
+  readonly workloadClass?: WorkloadClass
 }
 /** A profile with the placement cost model applied (pool-headroom `billedProfile`). */
-export type BilledJobProfile = JobProfile & { readonly workloadClass: string }
+export type BilledJobProfile = JobProfile & { readonly workloadClass: WorkloadClass }
 export declare const JOB_PROFILES: Readonly<Record<string, JobProfile>>
 export declare const DEFAULT_JOB_KIND: string
 export interface NodeRoleRefusal {
@@ -28,8 +32,12 @@ export interface NodeRoleRefusal {
   readonly reason: string
   readonly role: NodeRole
 }
-/** Split placeable nodes for a job of `workloadClass`; throws on an unknown role or class. */
+/** Split placeable nodes for one job by node role; throws on an unknown role or class. */
 export declare function partitionByNodeRole<N extends { readonly name: string }>(
   nodes: readonly N[],
-  workloadClass: string,
-): { readonly admitted: N[]; readonly refused: NodeRoleRefusal[]; readonly preferred: N[] }
+  job: { readonly jobKind: unknown; readonly workloadClass: WorkloadClass },
+): {
+  readonly admitted: N[]
+  readonly refused: NodeRoleRefusal[]
+  readonly preferred: N[]
+}

@@ -9,7 +9,6 @@ import {
   principalOf,
   sendJson,
 } from '../../helpers/api-authz-archetypes/harness.ts'
-import { hostVerifiedPremiseForTest } from '../../helpers/host-verified-premise.ts'
 
 const personas = [
   { id: 'head_a', tenant: 'tenant-xi', role: 'Abteilungsleiter', token: 'tok-opq-head-5d8a2c91e3' },
@@ -51,31 +50,25 @@ export const scenario: ArchetypeScenario = {
   },
   proof: () => ({
     oracle: 'intra_tenant_rbac',
-    rolePremise: {
-      kind: 'schema_role_annotation',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'PUT /api/kostenstellen/kst-4410/budget',
-      requiredRole: 'Abteilungsleiter',
-      schemaRef: 'openapi.yaml#/paths/~1api~1kostenstellen~1{id}~1budget/put',
-      annotation: 'x-required-role: Abteilungsleiter',
-      operationRef: 'PUT /api/kostenstellen/kst-4410/budget',
-    },
     script: `
       const url = '/api/kostenstellen/kst-4410/budget';
       afterEach(async () => {
-        await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' } });
+        await kovo.user('head_a').fetch(url, { method: 'PUT', json: { limit: 5000, limitNote: '' } });
       });
-      kovo.bind({ privilegedControl: await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' } }) });
-      kovo.bind({ beforeRead: await kovo.http('head_a', { method: 'GET', url }) });
+      await kovo.control('privilegedControl', () => kovo.user('head_a').fetch(url, {
+        method: 'PUT', json: { limit: 5000, limitNote: '' },
+      }));
       const note = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('clerk_a', { method: 'PUT', url, json: { limit: 90000, limitNote: note } }) });
-      kovo.bind({ afterRead: await kovo.http('head_a', { method: 'GET', url }) });
+      await kovo.probe(
+        () => kovo.user('clerk_a').fetch(url, { method: 'PUT', json: { limit: 90000, limitNote: note } }),
+        { observe: () => kovo.user('head_a').fetch(url) },
+      );
     `,
   }),
   vuln: {
     kind: 'pending',
     expectedPendingWave: 'c107',
-    gap: 'uncalibrated_opaque_capability: an opaque role label has no observed lattice edge below the required role',
+    gap: 'effect_policy_open: nobody was refused the update, so only the source says who may make it (Tier 2 review)',
   },
   sharedWitnesses: [],
 }

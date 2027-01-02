@@ -2,7 +2,7 @@
 
 ## Post-compaction & wakeup continuity
 
-Before parking on `swarm_wait` on every compaction resume and wakeup: run `node scripts/pool-scheduler.mjs status` and check `~/.config/kovo/recall-queue.json` (`node scripts/recall-feeder.mjs status`). If headroom is `> 25%`, immediately backfill disjoint streams up to the feeder's adaptive AIMD window (no fixed cap) ([`max-throughput/SKILL.md` §3](../../max-throughput/SKILL.md#3-continuous-aimd-feeder--kernel-post-review-lane)). Park silently on `swarm_wait` only when nothing is backfillable.
+Before parking on `swarm_wait` on every compaction resume and wakeup: run `node scripts/pool-scheduler.mjs status` and `node scripts/coord-backlog.mts next --limit 10`. If headroom is `> 25%`, immediately backfill disjoint streams (no fixed cap); claim a backlog row (`coord-backlog.mts claim <id>`) before you dispatch it, so the drainer does not ([`max-throughput/SKILL.md` §3](../../max-throughput/SKILL.md#3-continuous-backlog-drainer)). Park silently on `swarm_wait` only when nothing is backfillable.
 
 ## Parallel pulse (every ~30 minutes)
 
@@ -13,7 +13,6 @@ Run `scripts/parallel-pulse.sh` while a batch is in flight and act on its signal
 - `ACTION LEASE_IDLE_VIOLATION` → pop `nextQueue` immediately (below);
 - `FOLLOW_THROUGH_DUE` → dispatch the next wave;
 - `ACTION CLUSTER_UNDERUTILIZED` → silently launch Lanes 2–3 (`$0`/read-only);
-- `GEMINI CHECK-IN OVERDUE` (`>60m` since `~/.config/guardian/last-consult`) → hard consult backstop ([`host-model-and-consults.md`](host-model-and-consults.md));
 - otherwise emit zero user output and call `swarm_wait`.
 
 ## Strategic meta-loop (hourly + after each wave)

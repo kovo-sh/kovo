@@ -5,7 +5,7 @@
  *
  * Only what the operator attested or the host's own login adapter used is bound — nothing is defaulted and no path
  * is inferred:
- * - attested principals: each persona's operator-configured login identifier (`loginConfig.email`), digested;
+ * - attested principals: every custody identifier of each persona ({@link personaCustodyIdentifiers}), digested;
  * - verified login targets: the operator-configured `loginUrl` of a JSON-adapter persona (the host itself POSTs the
  *   persona credential there; an unset URL contributes nothing, never the adapter's conventional fallback path);
  * - credential carriers: the persona's minted session carrier (`header:authorization` for a bearer session,
@@ -25,7 +25,9 @@ import {
   type AuthCustodyRoute,
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
+import { type GuestEntryPage, staticPageUrlOf } from '../../core/http/guest-entry-page.ts'
 import { sameSessionRoute } from '../../core/http/session-end-wire.ts'
+import { loginTargetsOf } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { basicAuthorizationUserId, bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
 import { staticPersonaFrame } from '../custody/persona-extra-headers.ts'
@@ -65,8 +67,7 @@ export function deriveVaultAuthCustodyFacts(
   const principals: string[] = []
   const namespaces: string[] = []
   for (const persona of personas.values()) {
-    const email = persona.loginConfig?.email
-    if (email) principals.push(attestPrincipalValue(email))
+    principals.push(...personaCustodyIdentifiers(persona).map(attestPrincipalValue))
     const target = jsonLoginTarget(persona)
     if (target) verifiedLoginTargets.push(target)
     if (persona.session) namespaces.push(...sessionCarriers(persona, persona.session))
@@ -118,6 +119,40 @@ export function deriveVaultSessionLifecycleRoutes(
     .flatMap(m => m.sessionEndRoutes)
     .filter(route => !loginRoutes.some(login => sameSessionRoute(login, route)))
   return { loginRoutes, sessionEndRoutes }
+}
+
+/** Every persona sign-in capture's same-origin redirect targets. No login target: a redirect alone mints no credential. */
+export const vaultAuthRedirectTargets = (
+  personas: ReadonlyMap<string, Pick<ResolvedPersona, 'custodyManifest'>>,
+): readonly AuthCustodyRoute[] =>
+  [...personas.values()].flatMap(p => p.custodyManifest?.redirectTargets ?? [])
+
+/**
+ * The pages each persona's sign-in passed while it was still signed out: those its capture saw store a cookie, then its
+ * sign-in pages (captured, or recorded by the operator), whose cookies nobody may have seen.
+ */
+export function vaultGuestEntryPages(
+  personas: ReadonlyMap<
+    string,
+    Pick<ResolvedPersona, 'custodyManifest' | 'loginConfig' | 'session'>
+  >,
+): GuestEntryPage[] {
+  return [...personas.values()].flatMap(({ custodyManifest, loginConfig, session }) => {
+    const manifest = session?.custodyManifest ?? custodyManifest
+    const seen = (manifest?.guestEntryRoutes ?? []).map(({ origin, path, cookieDomains }) => ({
+      url: `${origin}${path}`,
+      cookieDomains,
+    }))
+    const signInPages = [
+      ...(manifest?.loginEntryRoutes ?? []).map(({ origin, path }) => `${origin}${path}`),
+      loginTargetsOf(loginConfig).loginUrl ?? '',
+    ].flatMap(raw => {
+      const page = URL.parse(raw)
+      const url = page === null ? null : staticPageUrlOf(page)
+      return url === null ? [] : [{ url, cookieDomains: null }]
+    })
+    return [...seen, ...signInPages]
+  })
 }
 
 /**

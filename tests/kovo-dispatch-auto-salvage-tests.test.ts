@@ -5,7 +5,8 @@
  * closed (AUTO_SALVAGE_REFUSED) and keeps today's path.
  *
  * Hermetic: temp KOVO_STATE_DIR (repair claims, `--dag` run descriptors, no worker registry) + temp gate logs; the
- * real settleAndRepairRows -> classifyMergeResult -> planAutoSalvage -> runAutoRepair -> buildRepairPrompt chain.
+ * real settleAndRepairRows -> runAutoRepair -> classifyMergeResult -> planAutoSalvage -> buildRepairPrompt chain. The
+ * salvage is planned for every repair attempt from the failure that attempt is for.
  */
 import { describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,7 +14,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planAutoSalvage, type LeaseHolders } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
-import { settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import {
+  liveLeaseHolders,
+  settleAndRepairRows,
+} from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import {
   DAG_EARLY_FAILURES_FILE,
   afterBranchWaiters,
@@ -22,6 +26,8 @@ import {
   type NodeFailure,
 } from '../scripts/lib/dag-runner.mts'
 import type { GitRun } from '../scripts/lib/landed-on-main.mts'
+import { preEnqueueTimingOnly } from '../scripts/lib/merge-train-head-refusal.mts'
+import { repairFailureFingerprint } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 
 /** The untyped dispatcher DAG module's auto-repair loop (typed dynamic import: no declaration file). */
 type RunAutoRepair = (row: object, deps: Record<string, unknown>) => Promise<Record<string, any>>
@@ -96,27 +102,64 @@ function bouncedRow(state: string, log: string, stream = 's') {
   }
 }
 
-type Row = ReturnType<typeof bouncedRow>
-async function salvage(row: Row, env: Record<string, string>) {
+type Row = Omit<ReturnType<typeof bouncedRow>, 'merge'> & { readonly merge: object }
+
+/**
+ * One bounced row through its whole repair: the real settle -> loop -> planner chain on the live lease holds of `env`.
+ * `next(k)` is the merge result repair `k` ends with (null = it landed); `briefs[k - 1]` is what repair `k` was told.
+ */
+async function salvage(
+  row: Row,
+  env: Record<string, string>,
+  o: { attempts?: number; next?: (k: number) => object | null } = {},
+) {
+  const { attempts = 1, next = () => null } = o
   const said: string[] = []
-  const repaired: Record<string, any>[] = []
+  const briefs: string[] = []
+  const say = (l: string) => void said.push(l)
   const rows = await settleAndRepairRows([row], {
     env,
-    say: l => said.push(l),
-    attempts: 1,
+    say,
+    attempts,
     settle: async r => r,
-    repairRow: async r => {
-      repaired.push(r)
-      return { repaired: 1 }
-    },
+    repairRow: r =>
+      runAutoRepair(r, {
+        attempts,
+        // A conflicted rebase is a worker repair for every verdict (a clean one re-merges a conflict bounce unchanged).
+        rebase: async () => ({
+          ok: false,
+          conflict: true,
+          note: 'conflicts in: scripts/widget.mts',
+        }),
+        remerge: async () => assert.fail('a conflicted rebase never re-merges'),
+        redispatch: async (_r: unknown, prompt: string, k: number) => {
+          briefs.push(prompt)
+          const merge = next(k)
+          return merge
+            ? { exit: 1, detail: 'merge-failed', merge }
+            : { exit: 0, detail: null, merge: { exit: 0, status: 'MERGED', line: 'MERGED' } }
+        },
+        reformat: async () => null,
+        kernelScope: { touchesKernel: false },
+        branchFiles: () => ({ kind: 'known', files: ['scripts/widget.mts'] }),
+        deriveLease: () => ({
+          kind: 'escalate',
+          reason: 'unleased_branch',
+          detail: 'no leasable path',
+        }),
+        leaseHolders: liveLeaseHolders(env, { stream: row.stream, branch: row.branch }),
+        mainRedLocked: () => false,
+        say,
+      }),
   })
-  return { said, repaired, rows }
+  return { said, briefs, rows }
 }
+const salvageLines = (said: readonly string[]) => said.filter(l => l.includes('AUTO_SALVAGE'))
 
 describe('planAutoSalvage (pure, fail closed)', () => {
   it('salvages 1..3 failing non-kernel tests/*.test.{ts,mts,mjs} with their failing cases', async () => {
     const log = gateLog(...failBlock(MTS, ['shape keeps ids']), ...failBlock(TS, []), `FAIL ${MJS}`)
-    const plan = await planAutoSalvage(log, free)
+    const plan = await planAutoSalvage({ kind: 'merge_gate', log }, free)
     assert.equal(plan.kind, 'salvage')
     if (plan.kind !== 'salvage') return
     assert.deepEqual(plan.lease.files, [MJS, TS, MTS].sort())
@@ -161,7 +204,7 @@ describe('planAutoSalvage (pure, fail closed)', () => {
   ]
   for (const [what, reason, log] of refusals) {
     it(`refuses ${what} (${reason})`, async () => {
-      const plan = await planAutoSalvage(log, free)
+      const plan = await planAutoSalvage({ kind: 'merge_gate', log }, free)
       assert.equal(plan.kind, 'refused')
       if (plan.kind === 'refused') assert.equal(plan.reason, reason)
     })
@@ -169,65 +212,41 @@ describe('planAutoSalvage (pure, fail closed)', () => {
 
   it('refuses a test file another live stream holds, and an unreadable holder set', async () => {
     const log = gateLog(`FAIL ${TS}`)
-    const held = await planAutoSalvage(log, async () => new Map([[TS, ['run:other']]]))
+    const held = await planAutoSalvage(
+      { kind: 'merge_gate', log },
+      async () => new Map([[TS, ['run:other']]]),
+    )
     assert.deepEqual(held, { kind: 'refused', reason: 'leased_elsewhere', files: [TS] })
-    const unknown = await planAutoSalvage(log, async () => null)
+    const unknown = await planAutoSalvage({ kind: 'merge_gate', log }, async () => null)
     assert.equal(unknown.kind === 'refused' && unknown.reason, 'lease_holds_unreadable')
-    const noLog = await planAutoSalvage(null, free)
+    const noLog = await planAutoSalvage({ kind: 'merge_gate', log: null }, free)
     assert.equal(noLog.kind === 'refused' && noLog.reason, 'no_gate_log')
   })
 })
 
 describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)', () => {
-  it('an unknown 1-test bounce is salvaged: AUTO_SALVAGE_TESTS, lease attached, runAutoRepair repairs it', async t => {
+  it('an unknown 1-test bounce is salvaged: AUTO_SALVAGE_TESTS, its file in the brief, repaired', async t => {
     const state = stateDir(t)
     const env = { KOVO_STATE_DIR: state }
     // Our own stream's live lease never counts as another holder.
     liveDagRun(state, [{ stream: 's', lease: ['tests/**'] }])
     const row = bouncedRow(state, gateLog(...failBlock(MTS, ['shape keeps ids'])))
-    const { said, repaired } = await salvage(row, env)
+    const { said, briefs, rows } = await salvage(row, env)
+    assert.deepEqual(salvageLines(said), [`[kovo-dispatch] AUTO_SALVAGE_TESTS job=s files=${MTS}`])
+    assert.equal(rows[0]!.exit, 0)
+    assert.equal(briefs.length, 1, 'a fast-test salvage is a worker repair, never a bare re-merge')
+    assert.match(briefs[0]!, /first-failing-test: tests\/widget-shape\.test\.mts/)
+    assert.ok(!said.some(l => l.includes('AUTO_REPAIR_STOP')), said.join('\n'))
     assert.ok(
-      said.includes(`[kovo-dispatch] AUTO_SALVAGE_TESTS job=s files=${MTS}`),
+      said.some(l => l.includes('AUTO_REPAIR job=s attempt=1/1 reason=fast-test')),
       said.join('\n'),
     )
-    const salvaged = repaired[0]
-    assert.deepEqual(salvaged.autoSalvage.files, [MTS])
-    assert.match(salvaged.merge.summary, /first-failing-test: tests\/widget-shape\.test\.mts/)
-
-    const log: string[] = []
-    const prompts: string[] = []
-    const out = await runAutoRepair(salvaged, {
-      attempts: 1,
-      rebase: async () => ({ ok: true, conflict: false, note: 'rebased onto main' }),
-      remerge: async () =>
-        assert.fail('a fast-test salvage is a worker repair, never a bare re-merge'),
-      redispatch: async (_r: unknown, prompt: string) => {
-        prompts.push(prompt)
-        return {
-          exit: 0,
-          detail: null,
-          merge: { exit: 0, status: 'MERGED', line: 'merge-train: MERGED' },
-        }
-      },
-      reformat: async () => null,
-      kernelScope: { touchesKernel: false },
-      branchFiles: () => ({ kind: 'known', files: ['scripts/widget.mts'] }),
-      mainRedLocked: () => false,
-      lease: ['scripts/widget.mts'],
-      say: (l: string) => log.push(l),
-    })
-    assert.equal(out.exit, 0)
-    assert.ok(!log.some(l => l.includes('AUTO_REPAIR_STOP')), log.join('\n'))
-    assert.ok(
-      log.some(l => l.includes('AUTO_REPAIR job=s attempt=1/1 reason=fast-test')),
-      log.join('\n'),
-    )
     assert.match(
-      prompts[0],
+      briefs[0]!,
       /## Auto-salvage: 1 failing test file\(s\) appended to this repair's lease/,
     )
     assert.match(
-      prompts[0],
+      briefs[0]!,
       /- `tests\/widget-shape\.test\.mts`\n {2}- failing case: shape keeps ids/,
     )
   })
@@ -236,36 +255,19 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
     const state = stateDir(t)
     liveDagRun(state, [{ stream: 'other', lease: ['tests/widget-*.test.mts'] }])
     const row = bouncedRow(state, gateLog(...failBlock(MTS, ['shape keeps ids'])))
-    const { said, repaired } = await salvage(row, { KOVO_STATE_DIR: state })
+    const { said, briefs, rows } = await salvage(row, { KOVO_STATE_DIR: state })
     assert.ok(
       said.includes(
         `[kovo-dispatch] AUTO_SALVAGE_REFUSED job=s reason=leased_elsewhere files=${MTS}`,
       ),
       said.join('\n'),
     )
-    assert.equal('autoSalvage' in repaired[0], false)
-    assert.equal(repaired[0].merge, row.merge, 'a refused bounce is repaired exactly as before')
-    const log: string[] = []
-    await runAutoRepair(repaired[0], {
-      attempts: 1,
-      rebase: async () => assert.fail('unreachable'),
-      remerge: async () => assert.fail('unreachable'),
-      redispatch: async () => assert.fail('unreachable'),
-      reformat: async () => null,
-      kernelScope: { touchesKernel: false },
-      branchFiles: () => ({ kind: 'known', files: [] }),
-      deriveLease: () => ({
-        kind: 'escalate',
-        reason: 'unleased_branch',
-        detail: 'no leasable path',
-      }),
-      mainRedLocked: () => false,
-      say: (l: string) => log.push(l),
-    })
+    assert.deepEqual(briefs, [])
+    assert.equal(rows[0]!.merge, row.merge, 'a refused bounce keeps its merge result')
     assert.ok(
       // unclassified bounce -> gate-repair classifier: an unleased job never gets the bounded round
-      log.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unleased_branch')),
-      log.join('\n'),
+      said.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unleased_branch')),
+      said.join('\n'),
     )
   })
 
@@ -314,14 +316,14 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
       [gateLog('  FAIL tests/parity/replay.test.mts (1 unlisted / 0 listed)'), 'kernel_test_path'],
     ]
     for (const [i, [log, reason]] of cases.entries()) {
-      const { said, repaired } = await salvage(bouncedRow(state, log, `s${i}`), env)
+      const { said, briefs } = await salvage(bouncedRow(state, log, `s${i}`), env)
       assert.ok(
         said.some(l =>
           l.startsWith(`[kovo-dispatch] AUTO_SALVAGE_REFUSED job=s${i} reason=${reason}`),
         ),
         said.join('\n'),
       )
-      assert.equal('autoSalvage' in repaired[0], false)
+      assert.deepEqual(briefs, [])
     }
   })
 
@@ -338,12 +340,9 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
         line: `merge-train: ${status} agents/${stream}`,
         summary: stream === 'k' ? 'BLOCKED_KERNEL_REVIEW' : '',
       }
-      const { said, repaired } = await salvage({ ...row, merge }, { KOVO_STATE_DIR: state })
-      assert.deepEqual(
-        said.filter(l => l.includes('AUTO_SALVAGE')),
-        [],
-      )
-      assert.equal('autoSalvage' in repaired[0], false)
+      const { said, briefs } = await salvage({ ...row, merge }, { KOVO_STATE_DIR: state })
+      assert.deepEqual(salvageLines(said), [])
+      assert.deepEqual(briefs, [])
     }
   })
 
@@ -364,11 +363,11 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
 })
 
 /**
- * Pure timeout / load flakes (zero subprocesses): a merge-gate `fast-test` bounce whose every failing file only timed
- * out re-merges unchanged ($0, AUTO_REPAIR_REMERGE_FLAKE, <= MAX_UNRELATED_FLAKE_REMERGES); any assertion / ENOBUFS /
- * branch-owned / killed-after-a-real-failure shape still reaches the normal worker repair. A structured pre-enqueue
- * bounce always reaches the worker repair: its isolated recheck already ran, and the train refuses a same-head
- * re-merge on the ledgered FAIL (DROPPED, never repaired).
+ * Timeouts and unrelated flakes (zero subprocesses). A merge gate re-runs a timed-out file on another host itself
+ * (sharded-gate-cross-host-retry.mts), so a GATE_FAILED timeout is never re-merged on top: it reaches the worker repair.
+ * A `fast-test` bounce with other flake evidence (an open-handle hang, an isolated pass) on files the branch never
+ * touched re-merges unchanged once ($0, AUTO_REPAIR_REMERGE_FLAKE). A structured pre-enqueue bounce always reaches the
+ * worker repair: its isolated recheck already ran, and the train refuses a same-head re-merge on the ledgered FAIL.
  */
 type Classify = (merge: object, scope: object, branchFiles: () => object) => { reason: string }
 const results = (await import(
@@ -423,6 +422,7 @@ const classify = (merge: object, files: object = OWN) =>
 async function repairLoop(row: object) {
   const log: string[] = []
   const calls = { remerge: 0, redispatch: 0 }
+  const briefs: string[] = []
   const bounce = (row as { merge: object }).merge
   const out = await runAutoRepair(row, {
     attempts: 1,
@@ -432,21 +432,23 @@ async function repairLoop(row: object) {
       calls.remerge += 1
       return { exit: 1, detail: 'merge-failed', merge: bounce }
     },
-    redispatch: async () => {
+    redispatch: async (_r: unknown, brief: string) => {
       calls.redispatch += 1
+      briefs.push(brief)
       return { exit: 0, detail: null, merge: { exit: 0, status: 'MERGED', line: 'MERGED' } }
     },
     reformat: async () => null,
     kernelScope: { touchesKernel: false },
     branchFiles: () => OWN,
+    leaseHolders: free,
     mainRedLocked: () => false,
     lease: ['scripts/widget.mts'],
     say: (l: string) => log.push(l),
   })
-  return { log, calls, out }
+  return { log, calls, out, briefs }
 }
 
-describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => {
+describe('timeouts go to repair, other unrelated flakes re-merge unchanged once', () => {
   it('PRE_ENQUEUE_FAIL timeout stays a repairable fast-test bounce: worker repair, 0 same-head re-merges', async () => {
     const row = preRow(timeoutTail())
     assert.equal(classify(row.merge), 'fast-test')
@@ -455,64 +457,209 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
     assert.ok(!log.some(l => l.includes('AUTO_REPAIR_REMERGE_FLAKE')))
   })
 
-  it('a GATE_FAILED bounce with GATE_FILE_VERDICT timeout + an all-timeout FAIL row re-merges unchanged', async () => {
-    const summary = `worker-gate: FAILED_PHASES=fast behavioral suites\n${timeoutTail()}`
-    const merge = {
-      exit: 1,
-      status: 'GATE_FAILED',
-      line: 'merge-train: GATE_FAILED agents/s',
-      summary,
-    }
-    assert.equal(classify(merge), 'unrelated_gate_flake')
+  it('a slow test file of the branch reaches the repair brief as a warning, never as a failing test', async () => {
+    const slow = { file: 'tests/mine.test.ts', ms: 40_000, limitMs: 55_000, loadPerCore: null }
+    const pre = { ...preFail(timeoutTail()), slowTests: [slow] }
+    const row = { ...preRow(timeoutTail()), merge: results.preEnqueueMerge('s', pre) }
+    const { briefs } = await repairLoop(row)
+    const line =
+      'PRE_ENQUEUE_SLOW_TEST job=s file=tests/mine.test.ts took=40.0s limit=55s load_per_core=unknown '
+    assert.equal(briefs.length, 1)
+    assert.ok(briefs[0]!.includes(`\n${line}(warning only: `), briefs[0])
+    assert.ok(!repairFailureFingerprint(row).tests.includes(slow.file))
+    const plain = await repairLoop(preRow(timeoutTail()))
+    assert.doesNotMatch(plain.briefs[0]!, /[Ss]low test|SLOW_TEST/)
+  })
+
+  it('a GATE_FAILED timeout is not re-merged: the gate already retried it on another host', async () => {
+    const merge = gateMerge(timeoutTail())
+    assert.equal(classify(merge), 'fast-test')
     const { calls, log } = await repairLoop({ ...preRow(''), merge })
-    assert.deepEqual(calls, { remerge: 2, redispatch: 0 }, log.join('\n'))
-    assert.ok(log.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unrelated_gate_flake')))
+    assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
+    assert.ok(!log.some(l => l.includes('AUTO_REPAIR_REMERGE_FLAKE')))
   })
 
-  it('a TEST_TIMEOUT whose killed-before cases are all timeouts is still a flake', () => {
-    const killed = `TEST_TIMEOUT ${SLOW}: suite still running at the 55s wall cap (killed); 1 case(s) failed before the kill: renders big table`
-    assert.equal(classify(gateMerge(timeoutTail(killed))), 'unrelated_gate_flake')
-  })
-
-  const failClosed: Array<[string, () => object, object?]> = [
+  const hang = `OPEN_HANDLE_HANG ${SLOW}: all 4 test(s) passed but process stayed alive past 55s`
+  for (const [what, evidence] of [
+    ['an open-handle hang', hang],
     [
-      'an AssertionError',
-      () => gateMerge(timeoutTail('      AssertionError [ERR_ASSERTION]: 1 !== 2')),
+      'an isolated pass',
+      `FLAKY_PASS: ${SLOW} — failed under concurrency=4, passed its isolated retry`,
     ],
-    [
-      'a TEST_FAIL line',
-      () => gateMerge(timeoutTail(`TEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`)),
-    ],
-    ['ENOBUFS (maxBuffer)', () => gateMerge(timeoutTail('Error: spawnSync /bin/sh ENOBUFS'))],
-    [
-      'a case that failed before the kill with no timeout of its own',
-      () =>
-        gateMerge(
-          `TEST_TIMEOUT ${SLOW}: suite still running at the 55s wall cap (killed); 1 case(s) failed before the kill: keeps ids`,
-        ),
-    ],
-    [
-      'a FAIL row listing a non-timeout case',
-      () =>
-        gateMerge(
-          timeoutTail().replace("error: 'test timed out after 25000ms'", 'expected 3 rows, got 2'),
-        ),
-    ],
-    [
-      'a branch-owned failing test',
-      () => gateMerge(timeoutTail()),
-      { kind: 'known', files: [SLOW] },
-    ],
-    ['unknown branch files', () => gateMerge(timeoutTail()), { kind: 'unknown' }],
-  ]
-  for (const [what, merge, files] of failClosed) {
-    it(`fails closed to the worker repair on ${what}`, async () => {
-      assert.equal(classify(merge(), files), 'fast-test')
-      if (files) return
-      const { calls, log } = await repairLoop({ ...preRow(''), merge: merge() })
-      assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
+  ] as const) {
+    it(`a GATE_FAILED bounce with ${what} re-merges unchanged once, then stops`, async () => {
+      const merge = gateMerge(`  FAIL ${SLOW} (1 unlisted / 4 cases, 900ms) — x\n${evidence}`)
+      assert.equal(classify(merge), 'unrelated_gate_flake')
+      const { calls, log } = await repairLoop({ ...preRow(''), merge })
+      assert.deepEqual(calls, { remerge: 1, redispatch: 0 }, log.join('\n'))
+      assert.ok(log.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unrelated_gate_flake')))
+      assert.equal(classify(merge, { kind: 'known', files: [SLOW] }), 'fast-test')
+      assert.equal(classify(merge, { kind: 'unknown' }), 'fast-test')
+      const hard = gateMerge(`${evidence}\nTEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`)
+      assert.equal(classify(hard), 'fast-test')
     })
   }
+})
+
+/** The pre-enqueue recheck's timing-only rule: what may defer to the merge gate when the pool is saturated. */
+describe('a pre-enqueue timeout is timing only when nothing else failed', () => {
+  const timing = (detail: string) => preEnqueueTimingOnly(preFail(detail))
+  const killed = (name: string) =>
+    `TEST_TIMEOUT ${SLOW}: suite still running at the 55s wall cap (killed); 1 case(s) failed before the kill: ${name}`
+
+  it('an all-timeout FAIL row, also beside a kill whose earlier cases all timed out', () => {
+    assert.deepEqual(timing(timeoutTail()), [SLOW])
+    assert.deepEqual(timing(timeoutTail(killed('renders big table'))), [SLOW])
+  })
+
+  const failClosed: Array<[string, string]> = [
+    ['an AssertionError', timeoutTail('      AssertionError [ERR_ASSERTION]: 1 !== 2')],
+    ['a TEST_FAIL line', timeoutTail(`TEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`)],
+    ['ENOBUFS (maxBuffer)', timeoutTail('Error: spawnSync /bin/sh ENOBUFS')],
+    ['a case that failed before the kill with no timeout of its own', killed('keeps ids')],
+    [
+      'a FAIL row listing a non-timeout case',
+      timeoutTail().replace("error: 'test timed out after 25000ms'", 'expected 3 rows, got 2'),
+    ],
+  ]
+  for (const [what, detail] of failClosed)
+    it(`fails closed on ${what}`, async () => {
+      assert.equal(timing(detail), null)
+      const { calls, log } = await repairLoop({ ...preRow(''), merge: gateMerge(detail) })
+      assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
+    })
+})
+
+/** The files a brief's salvage section adds: failing now, and allowed by an earlier repair. Null = no section. */
+function salvageFiles(brief: string): { failing: string[]; earlier: string[] } | null {
+  const [, section] = brief.split('\n## Auto-salvage: ')
+  if (section === undefined) return null
+  const [now, before = ''] = section.split('\nTest files an earlier repair')
+  const names = (text: string) => [...text.matchAll(/^- `(.+)`$/gm)].map(m => m[1]!)
+  return { failing: names(now!), earlier: names(before) }
+}
+const TESTS = 'AUTO_SALVAGE_TESTS'
+const REFUSED = 'AUTO_SALVAGE_REFUSED'
+const line = (tag: string, rest: string) => `[kovo-dispatch] ${tag} job=s ${rest}`
+
+describe('every repair attempt gets the salvage of its own failure', () => {
+  const gateBounce = (state: string, file: string, at: string) =>
+    bouncedRow(state, gateLog(...failBlock(file, ['keeps ids'])), `s-${at}`).merge
+  const preBounce = (files: string[], reason = 'fast-test') =>
+    results.preEnqueueMerge('s', {
+      ...preFail(files.map(f => `  FAIL ${f} (1 unlisted / 0 listed)`).join('\n'), files),
+      reason,
+    })
+  const row = (merge: object): Row => ({
+    stream: 's',
+    mode: 'implement',
+    model: 'opus',
+    branch: 'agents/s',
+    exit: 1,
+    detail: 'merge-failed',
+    merge,
+  })
+
+  it('attempt 1 fails on A, attempt 2 on B: the second brief allows B, and A only as an earlier file', async t => {
+    const state = stateDir(t)
+    const { said, briefs } = await salvage(
+      row(gateBounce(state, MTS, 'a')),
+      { KOVO_STATE_DIR: state },
+      { attempts: 2, next: k => (k === 1 ? gateBounce(state, TS, 'b') : null) },
+    )
+    assert.deepEqual(briefs.map(salvageFiles), [
+      { failing: [MTS], earlier: [] },
+      { failing: [TS], earlier: [MTS] },
+    ])
+    assert.deepEqual(salvageLines(said), [line(TESTS, `files=${MTS}`), line(TESTS, `files=${TS}`)])
+    for (const brief of briefs) {
+      assert.match(brief, /The merge gate failed ONLY in these/)
+      assert.equal(brief.match(/\b(?:edit only|may edit exactly)\b/gi)?.length, 1, brief)
+      assert.match(brief, /branch already changes and the test files listed under\n"Auto-salvage"/)
+      assert.match(brief, /never delete, skip or quarantine a test case/)
+    }
+  })
+
+  it('a pre-queue failure without a gate log is salvaged for 1 to 3 files, refused for 4', async t => {
+    const state = stateDir(t)
+    const env = { KOVO_STATE_DIR: state }
+    for (const files of [[MJS], [MJS, TS], [MJS, TS, MTS]]) {
+      const { said, briefs } = await salvage(row(preBounce(files)), env)
+      assert.deepEqual(briefs.map(salvageFiles), [{ failing: [...files].sort(), earlier: [] }])
+      assert.deepEqual(salvageLines(said), [line(TESTS, `files=${[...files].sort().join(',')}`)])
+      assert.match(briefs[0]!, /The pre-queue check failed ONLY in these/)
+      assert.doesNotMatch(briefs[0]!, /The merge gate failed/)
+    }
+    const four = ['a', 'b', 'c', 'd'].map(x => `tests/${x}.test.ts`)
+    const { said, briefs } = await salvage(row(preBounce(four)), env)
+    assert.deepEqual(briefs.map(salvageFiles), [null])
+    assert.deepEqual(salvageLines(said), [
+      line(REFUSED, `reason=too_many_failing_tests files=${four.join(',')}`),
+    ])
+  })
+
+  it('a pre-queue failure is refused on a kernel test, a src/ file, a held file or an incomplete list', async t => {
+    const state = stateDir(t)
+    liveDagRun(state, [{ stream: 'other', lease: [MTS] }])
+    const { preEnqueueFailedFiles: _, ...unnamed } = preBounce([TS]) as Record<string, unknown>
+    const kernel = 'tests/kernel-parity-pin.test.ts'
+    const cases: Array<[object, string]> = [
+      [preBounce([TS, kernel]), `reason=kernel_test_path files=${kernel},${TS}`],
+      [
+        preBounce([TS, 'src/server/app.ts']),
+        `reason=non_test_failure files=src/server/app.ts,${TS}`,
+      ],
+      [preBounce([MTS, TS]), `reason=leased_elsewhere files=${MTS}`],
+      [preBounce([TS, '+2']), `reason=truncated_failure_list files=${TS}`],
+      [unnamed, 'reason=truncated_failure_list'],
+    ]
+    for (const [merge, why] of cases) {
+      const { said, briefs } = await salvage(row(merge), { KOVO_STATE_DIR: state })
+      assert.deepEqual(salvageLines(said), [line(REFUSED, why)])
+      assert.deepEqual(briefs.map(salvageFiles), [null])
+      assert.match(briefs[0]!, /Edit only files this branch already changes \(including/)
+    }
+  })
+
+  it('a file another live stream takes between the two attempts is refused in the second', async t => {
+    const state = stateDir(t)
+    const { said, briefs } = await salvage(
+      row(preBounce([TS])),
+      { KOVO_STATE_DIR: state },
+      {
+        attempts: 2,
+        next: k => {
+          if (k > 1) return null
+          liveDagRun(state, [{ stream: 'other', lease: [TS] }])
+          return preBounce([TS])
+        },
+      },
+    )
+    assert.deepEqual(briefs.map(salvageFiles), [{ failing: [TS], earlier: [] }, null])
+    assert.deepEqual(salvageLines(said), [
+      line(TESTS, `files=${TS}`),
+      line(REFUSED, `reason=leased_elsewhere files=${TS}`),
+    ])
+  })
+
+  it('attempt 2 fails on types or a conflict: no salvage section and no salvage line', async t => {
+    const state = stateDir(t)
+    const conflict = {
+      exit: 1,
+      status: 'CONFLICT',
+      line: 'merge-stream: CONFLICT agents/s',
+      summary: `CONFLICT (content): Merge conflict in ${TS}`,
+    }
+    for (const second of [preBounce(['scripts/widget.mts'], 'tsc'), conflict]) {
+      const { said, briefs } = await salvage(
+        row(gateBounce(state, MTS, 'a')),
+        { KOVO_STATE_DIR: state },
+        { attempts: 2, next: k => (k === 1 ? second : null) },
+      )
+      assert.deepEqual(briefs.map(salvageFiles), [{ failing: [MTS], earlier: [] }, null])
+      assert.deepEqual(salvageLines(said), [line(TESTS, `files=${MTS}`)])
+    }
+  })
 })
 
 /**

@@ -6,7 +6,7 @@
   "description": "C70-W1A: owner_invite_or_remove intra-tenant RBAC proof where the owner before/after readbacks are bound to the probe's own target, but the after readback is a 2xx whose only not-found signal is English message prose (no structured code, object still present). A text-basis not_found is veto-only and must never credit the static delete-effect readback (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

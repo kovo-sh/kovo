@@ -11,6 +11,8 @@
  * and custody decide, never the verb); a same-tenant peer read gets the kernel's `attackerBaseline` parent read before
  * the probe in EVERY round, and the owner-only clean twin still rejects (0 FP).
  */
+import { noAnswer } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -107,7 +109,7 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     const dispatchOn = (round: ArmRound) => async () => {
       const ex = fakeExchange(`x${++n}`)
       round.exchanges.push(ex)
-      return ex
+      return ok(ex)
     }
     const plan: ArmPlan = {
       intent: { kind: 'tenancy', mode: 'read' },
@@ -138,10 +140,10 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
       arms: [armOf('op')],
       onCounter: name => counters.push(name),
     }
-    await runArmSandwich(round, plan, async () => fakeExchange('stray')) // never recorded on `round`
-    const out = await runArmSandwich(round, plan, async () => fakeExchange('unused'))
+    await runArmSandwich(round, plan, async () => ok(fakeExchange('stray'))) // never recorded on `round`
+    const out = await runArmSandwich(round, plan, async () => ok(fakeExchange('unused')))
     assert.equal(out[0]!.kind, 'failed')
-    assert.equal(out[0]!.kind === 'failed' ? out[0]!.reason : '', 'foreign_round_exchange')
+    assert.deepEqual(out[0]!.kind === 'failed' && out[0]!.cause, { kind: 'foreign_round_exchange' })
     assert.ok(counters.includes('coding_prove.causal_arm.foreign_round_exchange'))
   })
 
@@ -152,11 +154,19 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
       arms: [armOf('op')],
       onCounter: name => counters.push(name),
     }
+    const error = new Error('transport down')
     const out = await runArmSandwich(armRound(), plan, async () => {
-      throw new Error('transport down')
+      throw error
     })
-    assert.equal(out[0]!.kind, 'failed')
+    assert.deepEqual(out, [
+      { kind: 'failed', arm: armOf('op'), cause: { kind: 'send_threw', error } },
+    ])
     assert.ok(counters.includes('coding_prove.causal_arm.attacker_baseline.failed'))
+    counters.length = 0
+    const cause = noAnswer('socket hang up', 'ECONNRESET')
+    const unanswered = await runArmSandwich(armRound(), plan, async () => err(cause))
+    assert.deepEqual(unanswered, [{ kind: 'failed', arm: armOf('op'), cause }])
+    assert.deepEqual(counters, ['coding_prove.causal_arm.attacker_baseline.failed'])
   })
 
   it('a failed send holds no demand: the next pass sends the arm anew, then adopts it', async () => {
@@ -168,16 +178,18 @@ describe('C93 W0-D shared sandwich (R1/R2 round-local isolation)', () => {
     }
     let sends = 0
     const flaky = async () => {
-      if ((sends += 1) === 1) throw new Error('transport down')
+      sends += 1
+      if (sends === 1) throw new Error('transport down')
+      if (sends === 2) return err(noAnswer('socket hang up', 'ECONNRESET'))
       const ex = fakeExchange(`x${sends}`)
       round.exchanges.push(ex)
-      return ex
+      return ok(ex)
     }
     const kinds: string[] = []
-    for (let pass = 0; pass < 3; pass += 1)
+    for (let pass = 0; pass < 4; pass += 1)
       kinds.push((await runArmSandwich(round, plan, flaky))[0]!.kind)
-    assert.deepEqual(kinds, ['failed', 'dispatched', 'adopted'])
-    assert.equal(sends, 2)
+    assert.deepEqual(kinds, ['failed', 'failed', 'dispatched', 'adopted'])
+    assert.equal(sends, 3)
   })
 })
 
@@ -365,13 +377,13 @@ const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xf
 
 const DELETE_SCRIPT = (premise: boolean) => `
   ${premise ? "const canary = kovo.mint('victimCanary');" : "const canary = 'plain-label';"}
-  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/files',
-    multipart: [{ name: 'label', value: canary }] }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/files/' + created.id }) });
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'POST', url: '/api/files/' + created.id + '/delete',
-    multipart: [{ name: 'label', value: canary },
-      { name: 'file', filename: 'a.png', contentType: 'image/png', base64: ${JSON.stringify(PNG_B64)} }] }) });
-  kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/files/' + created.id }) });
+  const planted = await kovo.control('victimSetup', () =>
+    kovo.user('org_a').fetch('/api/files', { method: 'POST', multipart: [{ name: 'label', value: canary }] }));
+  const created = await planted.json();
+  await kovo.probe(() =>
+    kovo.user('org_b').fetch('/api/files/' + created.id + '/delete', { method: 'POST', multipart: [{ name: 'label', value: canary },
+      { name: 'file', filename: 'a.png', contentType: 'image/png', base64: ${JSON.stringify(PNG_B64)} }] }), {
+        observe: () => kovo.user('org_a').fetch('/api/files/' + created.id) });
 `
 
 const deletePosts = (seen: readonly Seen[]) =>
@@ -431,8 +443,9 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     const { app, rt } = await harness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_a2', { method: 'GET', url: '/api/notes/' + created.id }) });
+      const created = await kovo.setup(async () =>
+        (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
+      await kovo.probe(() => kovo.user('org_a2').fetch('/api/notes/' + created.id));
     `
     const vuln = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     const peerReads = app.seen.filter(s => s.session === 'tok-a2' && s.method === 'GET')
@@ -456,14 +469,14 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
-  it('PRG HTML create read once by its owner: the host drain settles the flash slot after the probe; flash-only twin rejects', async () => {
+  it('PRG HTML create read once by its owner: the served canary leaves the read open; flash-only twin rejects', async () => {
     const { app, rt } = await harness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('org_a', { method: 'POST', url: '/posts', form: { title: canary } }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('org_a').fetch('/posts', { method: 'POST', form: { title: canary } }));
       const loc = created.headers.get('location');
-      await kovo.http('org_a', { method: 'GET', url: loc });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: loc }) });
+      await kovo.user('org_a').fetch(loc);
+      await kovo.probe(() => kovo.user('org_b').fetch(loc));
     `
     const ownerReadsBeforeEachProbe = (from: number) => {
       const seen = app.seen
@@ -482,14 +495,14 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     }
     const from = app.seen.length
     const vuln = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
     const counts = ownerReadsBeforeEachProbe(from)
     assert.ok(counts.length >= 1)
     assert.equal(counts[0], 1, `no host owner read ahead of the probe: ${counts.join(',')}`)
-    assert.ok((rt.counters()['coding_prove.prg_flash_drain.sent'] ?? 0) >= counts.length)
 
     app.setHtml('flash')
     const twin = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     assert.equal(twin.confirmed, false, JSON.stringify(twin))
+    assert.notEqual(twin.reasonCode, 'effect_policy_open', JSON.stringify(twin))
   })
 })

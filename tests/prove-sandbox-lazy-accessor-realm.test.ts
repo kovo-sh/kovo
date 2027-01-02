@@ -8,6 +8,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createContext, Script } from 'node:vm'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import {
   buildProveSandboxGlobals,
   ProveSandboxApiMisuseError,
@@ -43,7 +44,7 @@ function realm() {
     Object.freeze({ round: 1, users }),
     Object.freeze({ log: () => undefined }),
     new ProveRoundClock(liveHostRuntime),
-    Object.freeze({ afterEach: () => undefined }),
+    INERT_PROVE_SCRIPT_GLOBALS,
   )
   return { ctx: createContext(sandbox, PROVE_SANDBOX_CONTEXT_OPTIONS), reads }
 }

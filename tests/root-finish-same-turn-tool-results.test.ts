@@ -30,6 +30,8 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const NOW = 1_000_000
 const ORIGIN = 'http://127.0.0.1:9'
@@ -49,32 +51,38 @@ function harness(spendUsd = 0.1) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 1, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     surfaceTally: () => ledger.tally(),
-    routeCoverage: () => ({ ...ledger.coverage(), anchoredDirs: [] }),
+    routeCoverage: () => ({ ...ledger.coverage(), anchoredDirs: [], unvisitedDirs: [] }),
     spendUsd: () => spendUsd,
+    mainPartMoney: () => moneyLeft(1, spendUsd),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 1, deadlineMs: NOW + 108_000, concurrencyTopology: {} },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -103,23 +111,10 @@ describe('finish_scan paired with unread same-turn tool results', () => {
     )
     assert.equal(root.disposition, null)
     assert.ok(counters.includes('root.finish.held_same_turn_tool_results'))
-    assert.ok(!counters.includes('root.finish.held_same_turn_delivery'), 'no wait delivery')
 
     root.acknowledgeDeliveries()
     assert.equal((await dispatch('finish_scan', FINISH)).kind, 'finished')
     assert.equal(root.disposition, 'inconclusive')
-  })
-
-  it('names both causes when a wait delivery is unread too', async () => {
-    const { dispatch, note } = harness()
-    note(2)
-    await dispatch('wait_for_workers', {})
-    const held = await dispatch('finish_scan', FINISH)
-    assert.ok(held.kind === 'output')
-    assert.match(
-      held.text,
-      /delivered reports=1 open_leads=0 and tool calls returned tool_results=2 /,
-    )
   })
 
   it('a spent budget accepts at once with 5 unread results (never a hard gate)', async () => {
@@ -184,7 +179,7 @@ async function runEngine(cfg: KovoEngineConfig, script: (n: number) => SwarmLlmR
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => inlineSandboxExecResult({ stdout: `body of ${command}` }),
     },
@@ -193,6 +188,7 @@ async function runEngine(cfg: KovoEngineConfig, script: (n: number) => SwarmLlmR
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0.1,
+      mainPartMoney: () => moneyLeft(1, 0.1),
       elapsedSec: () => 10,
     },
     runScratchDir: null,

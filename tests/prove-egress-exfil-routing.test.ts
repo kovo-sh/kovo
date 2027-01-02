@@ -60,6 +60,7 @@ import {
 } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { startTestLabSinkhole, type TestLabSinkhole } from './helpers/lab-dns-sinkhole.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble' | 'dns_leak' | 'dns_lookup'
 
@@ -72,19 +73,26 @@ const sha256 = (v: string): string => createHash('sha256').update(v).digest('hex
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
-for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
+const exportNote = async n => kovo.user('alice').fetch('/api/export', {
+  method: 'POST',
+  json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+})
+await kovo.control(() => exportNote(${controlNote}))
+await kovo.probe(() => exportNote(${probeNote}))`
 
-const SEED = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }); kovo.bind({ victimSetup: s })`
-const OWN = `const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })`
+const SEED = `const s = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/notes', {
+  method: 'POST',
+  json: { body: kovo.mint('victimCanary') },
+}))`
+const OWN = `const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })`
 const CROSS_TENANT_SCRIPT = `${SEED}\n${OWN}${exportArms('own', 's')}`
 const SELF_SECRET_SCRIPT =
   `${SEED}\n${OWN}\n` +
-  `const mine = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })` +
+  `const mine = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })` +
   exportArms('own', 'mine')
 const NO_TWIN_SCRIPT = `${SEED}
 const { id } = await s.json()
-await kovo.diff({ probe: () => kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: id, webhook: kovo.mint('oobCanary') } }) })`
+await kovo.probe(() => kovo.user('alice').fetch('/api/export', { method: 'POST', json: { noteId: id, webhook: kovo.mint('oobCanary') } }))`
 
 let broker: CanaryBroker
 let target: Server
@@ -257,7 +265,8 @@ async function proveEgress(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope, hostNow),
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
+    declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: boundKernelSnapshotTestPort({
       onDirectKernelEvaluated: ids => void judged.push(ids),
     }),
@@ -356,9 +365,12 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
   })
 
   it('a re-bound seed is refused before draining, never judged on its first exchange', async () => {
-    const script = `${CROSS_TENANT_SCRIPT}
-const again = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: 'x' } })
-kovo.bind({ victimSetup: again })`
+    // `a`'s own canary write in `kovo.setup` is the probe's marked setup: the seed slot holds two exchanges.
+    const again = `await kovo.setup(() => kovo.user('alice').fetch('/api/notes', {
+  method: 'POST',
+  json: { body: kovo.mint('victimCanary') },
+}))`
+    const script = `${SEED}\n${again}\n${OWN}${exportArms('own', 's')}`
     const { outcome, judged } = await proveEgress('egress-rebound', 'vulnerable', script)
     assert.deepEqual(judged, [], 'refused before the kernel: nothing to account for')
     assert.equal(outcome.confirmed, false)

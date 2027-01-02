@@ -36,6 +36,7 @@ import {
   originProvenanceOf,
   plantedRowSlotOf,
   requestCarriesMarker,
+  type MarkerProber,
   type MarkerSendRecord,
   type PlantedSeedMarker,
   type PlantedSeedProbeAttribution,
@@ -57,8 +58,7 @@ export const UNATTESTED_READ_SEED_WIRE_LIFTED_COUNTER =
   'coding_prove.unattested_read_seed_wire_lifted'
 
 /**
- * A same-tenant (owner, probe) role pair the host hands the kernel, mirroring `tenancy-canary.ts`'s same-tenant gates
- * exactly: an equal non-elevated peer (`assessPeerTier`), or a ranked non-elevated prober below a named holder off the
+ * A same-tenant (owner, probe) role pair the host hands the kernel, under the kernel's same-tenant gates: an equal non-elevated peer (`assessPeerTier`), or a ranked non-elevated prober below a named holder off the
  * peer ladder (`holderOutranks`, judged further by the kernel's `heldAbove` custody witness). A prober that outranks
  * the owner, an unequal ranked pair on the ladder, an unranked prober, or an equal elevated pair never qualifies.
  */
@@ -126,7 +126,8 @@ export function grantSeedTierRefusalHint(
   return (
     `grant seed tier refused: owner ${b.ownerPersona} (role ${role(b.ownerRole)}) read its planted marker, but the ` +
     `same-tenant probe ${b.probePersona} (role ${role(b.probeRole)}) is neither its equal-tier peer nor a ranked ` +
-    'prober below an off-ladder holder'
+    'prober below an off-ladder holder. Pivot immediately to intra_tenant_rbac on existing seeded records without ' +
+    'mutating team or role membership.'
   )
 }
 
@@ -189,7 +190,33 @@ export function grantSeedOwnerMint(
 ): GrantSeedBinding {
   const markers = exclusiveMarkersOf(personas)
   const probe = bindingProbeOf(markers, exchanges)
-  if (!probe || !isTenantAttributedActor(probe)) return { kind: 'none' }
+  return probe === null
+    ? { kind: 'none' }
+    : bindGrantSeed(markers, probe, probe.responseBody, exchanges, runSends)
+}
+
+/**
+ * {@link grantSeedOwnerMint} for a probe about to be sent (`probe.seq`: after every recorded exchange): the binding the
+ * settlement will reach on the reads recorded so far.
+ */
+export function grantSeedOwnerMintAhead(
+  personas: Iterable<CodingProvePersonaInfo>,
+  probe: MarkerProber,
+  exchanges: readonly RecordedProveExchange[],
+  runSends: readonly MarkerSendRecord[],
+): GrantSeedBinding {
+  return bindGrantSeed(exclusiveMarkersOf(personas), probe, '', exchanges, runSends)
+}
+
+/** The one binding rule of both entries (`answer`: the probe's response body, empty before it is sent). */
+function bindGrantSeed(
+  markers: readonly PlantedSeedMarker[],
+  probe: MarkerProber,
+  answer: string,
+  exchanges: readonly RecordedProveExchange[],
+  runSends: readonly MarkerSendRecord[],
+): GrantSeedBinding {
+  if (!isTenantAttributedActor(probe)) return { kind: 'none' }
   const bound: ProveCanaryMint[] = []
   let refused: Extract<GrantSeedBinding, { kind: 'tier_refused' }> | null = null
   let unattested = 0
@@ -219,7 +246,7 @@ export function grantSeedOwnerMint(
     bound.push(binding.mint)
   }
   const latest = [...bound].sort((a, b) => b.mintedSeq! - a.mintedSeq!)
-  const mint = latest.find(m => probe.responseBody.includes(m.plaintext)) ?? latest[0]
+  const mint = latest.find(m => answer.includes(m.plaintext)) ?? latest[0]
   if (mint !== undefined) return { kind: 'bound', mint }
   if (refused !== null) return refused
   return unattested > 0

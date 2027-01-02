@@ -1,16 +1,19 @@
 /**
- * The ONE post-loop review at run close: advisory, CI exit `0`, offline.
+ * The ONE Tier 2 review pass at run close: advisory, CI exit `0`, offline. The reviews the scan already started
+ * (`streaming-tier2-coordinator.ts`) are its first reviews; it argues the rest.
  *
  * Phase 2 of the run close (`run-session-close.ts#startPostLoopReview`) starts it after `settleRunSessionLeads` persisted
  * the run's open `verification_leads` and `releaseLiveTargets` tore down the world state, persona clones, refreshers and
  * forks, and BEFORE `finalizeRun` settles the run row and writes the report. The report waits for it, bounded by the
  * pass's one registered wall (`resolveTier2JudgedWallMs(session.maxDurationMs, cases)`: Phase 1 already spent the run
  * wall). The pass records its deadline on `policy.tier2_judged.started`, so the outer poller extends its stop past it.
- * It reviews every open lead and every `kovo-board lead` post in one queue (`unified-intake.ts`), each in one uncaged
+ * It reviews every open lead the host sealed a live effect for (`unified-intake.ts`; every other lead and every
+ * `kovo-board lead` post is excluded at `$0`), each in one uncaged
  * Defense-Attorney conversation on the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`: a turn driver whose tool
- * surface is `bash` + `submit_verdict`), at most the run's worker lanes at once:
- *   - `bash` runs in the attorney's own sandbox (`createSeamSandbox`: `/repos` read-only, a fresh `/kovo-scratch`,
- *     `/kovo-shared/kovo.d.ts` + `docs/*.md`) and reaches no network and no host builtin;
+ * surface is `bash` + `submit_verdict`), every case at once while budget remains (`attorneyLanesOf`) and the provider
+ * serves cleanly (`attorney-burst-pacer.ts`):
+ *   - each `bash` command leases a wiped read-only container of the pass's warm pool (`/repos`,
+ *     `/kovo-shared/kovo.d.ts` + `docs/*.md`) and reaches no network and no host builtin but `kovo-graph`;
  *   - `/repos` is ONE export of the pinned intake commit, never the live checkout (`intake-pin.ts`);
  *   - the conversation ends at a `submit_verdict` that is its turn's only tool call (or a text-only turn / refused
  *     turn: abstain, never a verdict);
@@ -19,55 +22,67 @@
  *     the operator's `--budget-usd` and the wall are the only limits.
  * Each case file of a sealed effect also carries the run's host-recorded same-origin observed denials
  * (`judged-observed-denials.ts`: the probe actor refused 401/403 on a sibling route an object another persona was served
- * 2xx; raw broker facts only).
+ * 2xx, a parent of it, or a request naming no object; raw broker facts only), and what the application answered that actor
+ * on reads that name no object.
  * Phase 2 starts on a fresh run provider circuit (Phase 1's cooldowns are not inherited) and its stall-credited horizon
  * is hard-stopped at the pass wall, so no provider wait can outlive `maxWallMs`. Each case settles on its own: one
  * still arguing at the wall never erases a sibling's persisted verdict.
  * The model is operator-configurable (`KOVO_TIER2_ATTORNEY_PROFILE`, any provider family). Every citation is resolved at
  * the run's pinned intake commit. A sealed live effect persists ONLY a `judged` verdict (Tier 2,
- * `policy_corroborated_assessments`), a source-only case ONLY a `source_evidenced` one (Tier 3,
- * `source_evidenced_findings`); each abstain is one advisory `policy.tier2_judged.lead_abstained` run event (`review`,
- * reason, detail, reply, packet hash). A fault is recorded as `policy.tier2_judged.failed` and swallowed here: the review
+ * `policy_corroborated_assessments`); each abstain is one advisory `policy.tier2_judged.lead_abstained` run event (`review`,
+ * reason, detail, reply, packet hash). A lead whose review faulted is named in the end event's `faultedLeads`, and the pass still
+ * settles on its siblings. A fault of the pass, or of every review it argued, is recorded as `policy.tier2_judged.failed` and swallowed here: the review
  * never changes the CLI exit code.
  */
-import { EXPLORE_UNPROVED_ORACLE } from '../../lead.ts'
+import { foldedConvictionKeysOf, standingRootCausesOf } from './judged-root-causes.ts'
+import { argueVerdict, invocationOf } from './verdict-conversation.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
+import { tier2CvssOf } from '../verify/tier2-cvss-facts.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
+import { JUDGING_SHORT_OF_MONEY_EVENT } from '../core/ports/llm-spend.ts'
+import { judgingAccount } from '../engine/llm-spend-ledger.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
-import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
+import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
-import { observedDenialIndexOf } from './judged-observed-denials.ts'
-import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
-import { answersReview } from '../storage/repos/source-evidenced-findings.ts'
+import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
+import { judgedAttemptOf } from './judged-attempt.ts'
+import {
+  settlingReadsOf,
+  siblingFactReaderOf,
+  type SiblingFactReader,
+} from './jar-denial-relabel.ts'
+import { caseFundingOf, judgingPricesOf } from './judging-money.ts'
+import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
+import type { ReviewTimeline } from '../observability/post-loop-review.ts'
 import type { RunEvidence } from './run-evidence.ts'
 import type { ReviewLeadSet } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
   type AbstainedOutcome,
-  type AttorneyInvocation,
   type AttorneyPort,
-  type LeadAbstention,
-  type SourceAbstention,
+  type Tier2JudgedPass,
 } from '../verify/policy-corroboration/attorney-runner.ts'
+import { acquittedReviewIn } from '../verify/policy-corroboration/acquittal-cache.ts'
+import { SealedDeliveryFactsRepository } from '../storage/repos/sealed-delivery-facts.ts'
+import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wire-effect.ts'
+import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
-import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
-import type { DefenseAttorneyReply } from '../verify/policy-corroboration/reviewer-reply.ts'
-import type { SettledSourceEvidence } from '../verify/policy-corroboration/tier3-verdict-mint.ts'
-import type {
-  BoardLeadPost,
-  SourceReviewSubject,
-} from '../verify/policy-corroboration/unified-intake.ts'
+import { NO_FIRST_REVIEWS, type FirstReviews } from '../verify/policy-corroboration/first-review.ts'
+import { VERDICT_CONFIDENCES } from '../verify/policy-corroboration/reviewer-reply.ts'
+import { sealedAbstainDetailOf } from '../verify/policy-corroboration/attorney-outcomes.ts'
 import {
-  asksSameQuestion,
-  SOURCE_FACT_KEYS,
-} from '../verify/policy-corroboration/verdict-facts-shared.ts'
-import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
+  oneReviewPerProbeExchange,
+  type BoardLeadPost,
+  type SettledChoice,
+} from '../verify/policy-corroboration/unified-intake.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
   bindPinnedRepoReviewer,
   reviewEvent,
+  type ReviewerPoolStats,
+  type ReviewerProviderHealth,
   type ReviewWall,
   type ReviewerSession,
   type ReviewerUnavailable,
@@ -84,8 +99,9 @@ type EmptyLeadSetReason =
 
 /** Why the pass did not run (every open lead stays an internal investigation lead; recorded on `policy.tier2_judged.skipped`). */
 export type Tier2SkipReason =
-  | 'no_mounted_repo'
   | 'repo_unpinned'
+  /** The review's signal aborted after the pin, before its wall opened (`startPostLoopReview`). */
+  | 'aborted_before_review'
   | EmptyLeadSetReason
   | ReviewerUnavailable['reason']
 
@@ -116,6 +132,12 @@ export type Tier2AttorneyBinding =
     }
   | ReviewerUnavailable
 
+/** The pool stats of each live binding (`bindLiveAttorney`); a scripted binding has no pool and no entry. */
+const livePoolStats = new WeakMap<
+  Extract<Tier2AttorneyBinding, { kind: 'bound' }>,
+  () => ReviewerPoolStats
+>()
+
 export interface Tier2AttorneyBindInput extends ReviewPassWindow {
   readonly session: ReviewerSession
 }
@@ -125,6 +147,7 @@ export type Tier2AttorneyBinder = (input: Tier2AttorneyBindInput) => Tier2Attorn
 /**
  * The pass's run event kinds. `started` carries `{ deadlineMs, maxWallMs }` (the pass wall) and is followed by
  * a `settled` or `failed` once the pass ends; outer pollers read the pair (`scripts/lib/tier2-poll-deadline.ts`).
+ * Every `settled` / `failed` carries `spendUsd`, what the reviewer spent so far.
  */
 export const TIER2_JUDGED_EVENT = {
   started: 'policy.tier2_judged.started',
@@ -133,51 +156,20 @@ export const TIER2_JUDGED_EVENT = {
   skipped: 'policy.tier2_judged.skipped',
   leadAbstained: 'policy.tier2_judged.lead_abstained',
   leadJudged: 'policy.tier2_judged.lead_judged',
+  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review covers that probe exchange, or (`rootCause`) its defect. */
+  leadDeduplicated: 'policy.tier2_judged.lead_deduplicated',
 } as const
 
 type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
 
-/** The reply half of an abstain event (`null` fields: the conversation settled no reply). */
-const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unknown> => ({
-  label: reply?.label ?? null,
-  violationCase: reply?.violationCase ?? null,
-  ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
-  steelmanDefense: reply?.steelmanDefense ?? null,
-  citations: reply?.citations ?? null,
-})
-
-const sealedAbstainDetailOf = ({ lead, assessment, reply, acquittalKey }: LeadAbstention) => ({
-  review: 'sealed_effect',
-  leadId: lead.id,
-  operation: assessment.operation,
-  reason: assessment.reason,
-  detail: assessment.detail,
-  packetSha256: assessment.packetSha256,
-  acquittalKey,
-  ...replyDetailOf(reply),
-  ciExitPolicy: assessment.ciExitPolicy,
-})
-
-const sourceAbstainDetailOf = ({ subject, settlement, reply, acquittalKey }: SourceAbstention) => ({
-  review: 'source_only',
-  leadId: subject.sourceLeadRef,
-  operation: `${subject.method.toUpperCase()} ${subject.pathTemplate}`,
-  reason: settlement.reason,
-  detail: settlement.detail,
-  packetSha256: settlement.packetSha256,
-  acquittalKey,
-  ...replyDetailOf(reply),
-  ciExitPolicy: settlement.ciExitPolicy,
-})
-
 /** The summary's counts, for the pass end event (each abstain has its own event). */
 function countsOf(summary: PassSummary): Record<string, unknown> {
-  const { abstentions: _sealed, sourceAbstentions: _source, sourceOnly, ...counts } = summary
+  const { abstentions: _sealed, sourceOnly, ...counts } = summary
   return { ...counts, sourceOnly: sourceOnly.length }
 }
 
 /** The acquittal keys every earlier close of the run recorded on its `lead_abstained` events. */
-function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
+export function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
   const rows = session.graph.storage.client
     .prepare(
       `SELECT json_extract(detail, '$.acquittalKey') AS key FROM events
@@ -188,42 +180,80 @@ function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
 }
 
 /**
- * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
- * the span-claim check reported on would-be convictions, and the rows each tier persisted.
+ * The keys of the convictions earlier closes of the run recorded on `lead_judged` events, each only while its lead's
+ * assessment row is stored, and those of the leads folded into one that stands.
+ */
+export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
+  const rows = session.graph.storage.client
+    .prepare(
+      `SELECT json_extract(e.detail, '$.convictionKey') AS key FROM events e
+       JOIN policy_corroborated_assessments a
+         ON a.run_id = e.run_id AND a.lead_id = json_extract(e.detail, '$.leadId')
+       WHERE e.run_id = ? AND e.kind = ? AND json_extract(e.detail, '$.convictionKey') IS NOT NULL`,
+    )
+    .all(session.run.id, TIER2_JUDGED_EVENT.leadJudged)
+  const folded = foldedConvictionKeysOf(session, TIER2_JUDGED_EVENT.leadDeduplicated)
+  return new Set([...rows.map(({ key }) => String(key)), ...folded])
+}
+
+/** The leads of the run a conviction is stored for. */
+export const convictedLeadIdsOf = ({ graph, run }: Tier2JudgedSession): ReadonlySet<string> =>
+  new Set(graph.storage.listPolicyCorroboratedAssessmentsForRun(run.id).map(a => a.leadId))
+
+/**
+ * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, and
+ * the findings it surfaced, and every settled reply by the confidence it stated.
  */
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
-  const { state_delta, disclosure, db_row } = summary.effects
-  const { consistent, contradicted, unverifiable } = summary.spanClaims
+  const { state_delta, disclosure, stored_sink_execution, db_row, opaque_bytes } = summary.effects
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
+  trace.count('policy.review.effect.authority_gain', summary.effects.authority_gain)
+  trace.count('policy.review.effect.credential_takeover', summary.effects.credential_takeover)
+  trace.count(
+    'policy.review.effect.minted_credential_reach',
+    summary.effects.minted_credential_reach,
+  )
+  trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
     summary.effects.admin_equals_member_identical_body,
   )
   trace.count('policy.review.effect.db_row', db_row)
+  trace.count('policy.review.mint_carrier.opaque_bytes', opaque_bytes)
+  trace.count('policy.review.mint_carrier.sealed_delivery', summary.effects.sealed_delivery)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
-  for (const reason of ['refuted_on_wire', 'already_acquitted'] as const)
+  trace.count('policy.review.observed_denials', summary.observedDenialCount)
+  trace.count('policy.review.actor_identity_reads', summary.actorIdentityCount)
+  trace.count('policy.review.owner_identity_reads', summary.ownerIdentityCount)
+  trace.count('policy.review.suspected_grants_shown', summary.suspectedGrantCount)
+  for (const reason of [
+    'unwitnessed_source_only',
+    'already_acquitted',
+    'already_judged',
+    'highest_ranked_actor_only',
+  ] as const)
     trace.count(
       `policy.review.excluded.${reason}`,
       summary.outcomes[`source_excluded.${reason}`] ?? 0,
     )
   trace.count('policy.review.peak_sandboxes', summary.peakSandboxes)
-  trace.count('policy.review.span_claim.consistent', consistent)
-  trace.count('policy.review.span_claim.contradicted', contradicted)
-  trace.count('policy.review.span_claim.unverifiable', unverifiable)
+  trace.count('policy.review.surfaced.high', summary.surfaced.high)
+  for (const level of VERDICT_CONFIDENCES)
+    trace.count(`policy.review.stated.${level}`, summary.stated[level])
+  trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
-  trace.count('policy.tier3_source_evidenced.persisted', summary.sourceEvidenced)
 }
 
 /**
- * The routes the denial index joins against and a board lead takes its origin from, read at pass time: the session-open
+ * The routes the denial index joins against and a lead is shown under, read at pass time: the session-open
  * routes (Phase-0 catalogs) plus every route persisted since (live surface probing), deduplicated by `routeKey` with the
  * session-open route kept.
  */
-function judgedRoutesOf(session: Tier2JudgedSession): readonly GridRoute[] {
+export function judgedRoutesOf(session: Tier2JudgedSession): readonly GridRoute[] {
   const byKey = new Map(session.routes.map(r => [r.routeKey, r]))
   for (const r of bootstrapV9Routes(session.graph.storage, session.run))
     if (!byKey.has(r.routeKey)) byKey.set(r.routeKey, r)
@@ -236,11 +266,14 @@ type PassEnd =
   | { readonly kind: 'lead_faulted'; readonly summary: PassSummary }
   | { readonly kind: 'wall_exhausted'; readonly summary: PassSummary }
 
-/** A settled pass's end: unsettled leads (the wall aborted them) outrank per-lead faults, then a clean settle. */
+/**
+ * A settled pass's end: unsettled leads (the wall aborted them) come first. A fault is its own lead's (`faultedLeads`): the
+ * pass failed only when no review it argued got past one, and otherwise settled with every sibling's verdict.
+ */
 const passEndOf = (summary: PassSummary): PassEnd =>
   summary.wallExhausted > 0
     ? { kind: 'wall_exhausted', summary }
-    : summary.faulted > 0
+    : summary.faulted > 0 && summary.faulted >= summary.argued
       ? { kind: 'lead_faulted', summary }
       : { kind: 'settled', summary }
 
@@ -248,50 +281,80 @@ const passEndOf = (summary: PassSummary): PassEnd =>
 export interface ReviewedRun {
   readonly leadSet: ReviewLeadSet
   readonly evidence: RunEvidence
+  /** Records the pass under the attempt of its close. */
+  readonly timeline: ReviewTimeline
 }
 
-/** Everything one review pass decides on: the run's open leads and every stored board lead (a `kovo-board acquit` is board-local). */
+/**
+ * The reviews the operator budget pays for at once: every case, for as long as it has money left. A review waiting on the
+ * model holds no container. The provider's own headroom paces the turns (each takes a permit of its profile's adaptive
+ * governor, `llm-concurrency-governor.ts`), and its drops and stalls pace the reviews (`providerStrainOf`). With nothing left to spend each review is refused at its first turn.
+ */
+export const attorneyLanesOf = (pass: {
+  readonly caseCount: number
+  readonly remainingUsd: number
+}): number => (pass.remainingUsd > 0 ? pass.caseCount : 1)
+
+/**
+ * The stream drops and stalls of the run's provider circuit, which the reviewer's turn drivers record on even when a
+ * failover hides them from the conversation. A fault a sibling provider absorbs (it is healthy and serving) is no strain:
+ * the turn moves there, so a narrower pass would relieve nothing. Once the sibling faults too, every fault counts again.
+ * Subscribe after the bind: it opens Phase 2's fresh circuit.
+ */
+export const providerStrainOf =
+  (session: Pick<Tier2JudgedSession, 'run' | 'graph'>): ProviderStrainFeed =>
+  listener => {
+    const circuit = runProviderCircuit(session.run.id, {
+      now: session.graph.runtime.monotonicNow,
+    })
+    return circuit.onFaultEpisode((fault, providerId) => {
+      switch (fault) {
+        case 'stream_drop':
+        case 'stall_timeout':
+          return circuit.siblingServesCleanly(providerId) ? undefined : listener(fault)
+        case 'rate_limited': // the governor's own signal
+        case 'server':
+          return
+        default:
+          return assertNever(fault, 'ProviderFailbackFaultKind')
+      }
+    })
+  }
+
+/** Everything one review pass decides on: the run's open leads, and every stored board lead (excluded, one timeline row each). */
 export interface Tier2JudgedPlan extends ReviewedRun {
-  /** The reviewable leads of `leadSet` (`[]` for a faulted set: only the board leads are argued). */
+  /** The reviewable leads of `leadSet`, one per argued probe exchange (never empty). */
   readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
-  /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and every case; opened after the seal). */
+  /** What the dedup settled of `leads`, which the briefs are built from; emptied once they are (it holds capsules). */
+  readonly settledChoices: Map<StoredVerificationLead, SettledChoice>
+  /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and `leads`; opened after the seal). */
   readonly maxWallMs: number
 }
 
-const skipJudged = (
+/** Record why no pass ran. */
+export function skipJudged(
   session: Tier2JudgedSession,
+  timeline: ReviewTimeline,
   reason: Tier2SkipReason,
   diag: Record<string, unknown> = {},
-): void =>
+): void {
+  timeline.skipped(reason, diag)
   reviewEvent(session, TIER2_JUDGED_EVENT.skipped, 'Tier 2 Judged pass skipped.', {
     reason,
     ...diag,
   })
+}
 
-/** The leads `leadSet` hands the pass, and what its skip records when neither they nor the board leave a case. */
+/** The leads `leadSet` hands the pass, and what its skip records when it holds none. */
 function reviewableLeadsOf(leadSet: ReviewLeadSet): {
   readonly leads: readonly StoredVerificationLead[]
   readonly whenEmpty: EmptyLeadSetReason
   readonly diag: Record<string, unknown>
 } {
   switch (leadSet.kind) {
-    case 'reconciled': {
-      // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
-      // (`run-evidence.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
-      // before any attorney call.
-      const { leads } = leadSet
-      return {
-        leads: [
-          ...leads.filter(l => l.kisSnapshotId !== null),
-          ...leads.filter(
-            l => l.kisSnapshotId === null && l.admitClass === EXPLORE_UNPROVED_ORACLE,
-          ),
-        ],
-        whenEmpty: 'no_open_leads',
-        diag: {},
-      }
-    }
+    case 'reconciled':
+      return { leads: leadSet.leads, whenEmpty: 'no_open_leads', diag: {} }
     case 'selection_unreadable': {
       const { unreadableSnapshots } = leadSet
       return { leads: [], whenEmpty: 'lead_selection_unreadable', diag: { unreadableSnapshots } }
@@ -307,68 +370,95 @@ function reviewableLeadsOf(leadSet: ReviewLeadSet): {
   }
 }
 
-/**
- * What the pass argues: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
- * still hold a row the operator kept and newer evidence refuted) and every stored board post. `null` when there is nothing
- * to argue (the skip is recorded, under the fault's own reason when the settlement failed).
- */
-export function planTier2JudgedPass(
-  session: Tier2JudgedSession,
-  { leadSet, evidence }: ReviewedRun,
-): Tier2JudgedPlan | null {
-  if (session.repoDir === null) {
-    skipJudged(session, 'no_mounted_repo')
-    return null
-  }
-  const { leads, whenEmpty, diag } = reviewableLeadsOf(leadSet)
-  const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
-  if (leads.length + boardLeads.length === 0) {
-    skipJudged(session, whenEmpty, diag)
-    return null
-  }
-  const maxWallMs = resolveTier2JudgedWallMs(
-    session.maxDurationMs,
-    leads.length + boardLeads.length,
+/** The host-recorded sibling facts a lead's case file may show, over the run's whole recorded wire. */
+export const observedDenialsReaderOf = (
+  { personas }: Tier2JudgedSession,
+  evidence: RunEvidence,
+  routes: readonly GridRoute[],
+): SiblingFactReader => {
+  const rows = evidence.wire()
+  const identities = deriveVaultProberIdentities(personas)
+  const { authority, readExchange } = evidence
+  return siblingFactReaderOf(
+    { ...{ rows, routes, personas, identities }, flips: authority.flips, readExchange },
+    evidence,
   )
-  return { leadSet, leads, evidence, boardLeads, maxWallMs }
 }
 
-/** The run facts a source-only case is decided on, read at pass time. */
-function sourceFactsOf(
-  session: Tier2JudgedSession,
-  { boardLeads, evidence }: Tier2JudgedPlan,
-  routes: readonly GridRoute[],
-) {
-  const { storage } = session.graph
-  const runId = session.run.id
-  return {
-    boardLeads,
-    proved: [
-      // A resumed run's earlier confirmations are in the ledger too (`priorConfirmedOperationsOf`), each under its class.
-      ...session.confirmedOperations.operations(),
-    ],
-    // A standing assessment's lead names the contract that was argued. One whose lead was retracted settles nothing, and
-    // one whose lead a finding superseded is settled by that finding (`proved`).
-    corroborated: storage
-      .listPolicyCorroboratedAssessmentsForRun(runId)
-      .flatMap(({ origin, operationKey, standing }) =>
-        standing.kind === 'standing'
-          ? [{ origin, operationKey, vulnClass: standing.vulnClass }]
-          : [],
-      ),
-    // A row whose lead no longer stands answers nothing (`recordSourceEvidencedFinding` replaces it), unless dismissed.
-    reviewed: storage.listSourceEvidencedFindingsForRun(runId).filter(answersReview),
-    // Only a board lead is ever excluded on a veto.
-    wireVetoes: boardLeads.length === 0 ? [] : evidence.sealed().selection.wireVetoes,
-    acquitted: acquittedKeysOf(session),
-    routes,
-    approvedOrigins: session.approvedCandidateOrigins,
-  }
+/**
+ * Only the deliveries the round closes sealed report beside the capsules: a DB bracket is sealed in the capsule it was read
+ * around (`db-row-effect.ts`).
+ */
+export const sealedEffectsOf = ({
+  run: { id: runId },
+  graph,
+}: Pick<Tier2JudgedSession, 'run' | 'graph'>): SealedEffectSource => {
+  const sealed = new SealedDeliveryFactsRepository(graph.storage, runId)
+  return { runId, port: { kind: 'deliveries', deliveriesOf: id => sealed.ofProbe(id) } }
 }
+
+/** `open` with one lead per probe exchange its review would argue, and what each kept lead is argued on. Records nothing. */
+export const reviewChoicesOf = (
+  session: Tier2JudgedSession,
+  {
+    evidence,
+    routes,
+    observedDenialsOf,
+  }: {
+    readonly evidence: RunEvidence
+    readonly routes: readonly GridRoute[]
+    readonly observedDenialsOf: SiblingFactReader
+  },
+  open: readonly StoredVerificationLead[],
+  intakeHeadSha: string,
+  /** What earlier closes acquitted; a caller settling many groups reads it once. */
+  acquitted: ReadonlySet<string> = acquittedKeysOf(session),
+  convicted: ReadonlySet<string> = convictedLeadIdsOf(session),
+): ReturnType<typeof oneReviewPerProbeExchange> =>
+  oneReviewPerProbeExchange(
+    {
+      ...settlingReadsOf(evidence, observedDenialsOf),
+      effects: sealedEffectsOf(session),
+      authority: evidence.authority,
+      source: { routes },
+      isAcquitted: acquittedReviewIn(intakeHeadSha, acquitted),
+      isConvicted: lead => convicted.has(lead.id),
+    },
+    open,
+  )
+
+/**
+ * What there is to review: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
+ * still hold a row the operator kept and newer evidence refuted). `null` when there is none, whatever the board holds: a
+ * board post is never argued, so it buys no wall, lane or reviewer container (the skip is recorded,
+ * under the fault's own reason when the settlement failed).
+ */
+export function openLeadsToReview(
+  session: Tier2JudgedSession,
+  { leadSet, timeline }: ReviewedRun,
+): readonly StoredVerificationLead[] | null {
+  const { leads: open, whenEmpty, diag } = reviewableLeadsOf(leadSet)
+  if (open.length === 0) {
+    skipJudged(session, timeline, whenEmpty, diag)
+    return null
+  }
+  return open
+}
+
+/** What the run left besides its leads, read at pass time. */
+const sourceFactsOf = (
+  session: Tier2JudgedSession,
+  { boardLeads }: Tier2JudgedPlan,
+  routes: readonly GridRoute[],
+): Tier2JudgedPass['source'] => ({
+  ...{ boardLeads, routes },
+  ...{ acquitted: acquittedKeysOf(session), convicted: convictedKeysOf(session) },
+  rootCauses: standingRootCausesOf(session, TIER2_JUDGED_EVENT.leadJudged),
+})
 
 /**
  * Run the review over the run's pinned intake under the pass's one wall (`run-session-close.ts` pins the intake, opens
- * the wall after the seal and owns both releases). Settles within `plan.maxWallMs`; an unpinned intake is the `repo_unpinned`
+ * the wall after the seal and the target teardown, and owns both releases). Settles within `plan.maxWallMs`; an unpinned intake is the `repo_unpinned`
  * skip. Never rejects: a fault is `policy.tier2_judged.failed`.
  */
 export async function startTier2JudgedPass(
@@ -377,25 +467,42 @@ export async function startTier2JudgedPass(
   intake: RepoIntakePin,
   wall: ReviewWall,
   binder: Tier2AttorneyBinder,
+  /** The reviews the scan already started (`streaming-tier2-coordinator.ts`). */
+  firstReviews: FirstReviews = NO_FIRST_REVIEWS,
 ): Promise<void> {
-  const { leads, evidence, maxWallMs } = plan
-  const caseCount = leads.length + plan.boardLeads.length
+  const { leads, settledChoices, evidence, timeline, maxWallMs } = plan
+  const caseCount = leads.length
   const { signal, deadlineMs } = wall
   if (intake.kind !== 'pinned') {
-    skipJudged(session, 'repo_unpinned', { sealAborted: signal.aborted, detail: intake.detail })
+    const { detail } = intake
+    skipJudged(session, timeline, 'repo_unpinned', { sealAborted: signal.aborted, detail })
     return
   }
+  const money = judgingAccount(session.graph.storage, session.run.id)
+  // `0` until a reviewer is bound: nothing can have been spent.
+  let spendUsd = (): number => 0
   try {
     await judgeOver(intake.repo)
   } catch (err) {
+    timeline.ended({ error: err })
     reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
       errorName: err instanceof Error ? err.name : typeof err,
+      spendUsd: spendUsd(),
       ciExitPolicy: 0,
     })
+  } finally {
+    money.stop()
+    settledChoices.clear() // a pass that bound no reviewer built no brief
   }
 
   /** The pass over the sealed intake (returns at once when no attorney binds: the skip or failure is recorded). */
   async function judgeOver(repo: PinnedRepo): Promise<void> {
+    // Read before the bind: a store fault here leaves no bound reviewer to close.
+    const beforeBind = session.graph.storage.run(session.run.id)
+    const lanes = attorneyLanesOf({
+      caseCount,
+      remainingUsd: beforeBind.budgetUsd - beforeBind.spentUsd - beforeBind.reservedUsd,
+    })
     let binding: Tier2AttorneyBinding
     try {
       binding = binder({
@@ -405,15 +512,19 @@ export async function startTier2JudgedPass(
         leadCount: caseCount,
         signal,
         deadlineMs,
+        expireWallIfDue: wall.expireIfDue,
         maxWallMs,
+        timeline,
       })
     } catch (err) {
+      timeline.ended({ error: err })
       reviewEvent(
         session,
         TIER2_JUDGED_EVENT.failed,
         'Tier 2 Judged attorney could not be bound.',
         {
           errorName: err instanceof Error ? err.name : typeof err,
+          spendUsd: spendUsd(),
           ciExitPolicy: 0,
         },
       )
@@ -422,124 +533,160 @@ export async function startTier2JudgedPass(
     if (binding.kind === 'unavailable') {
       // Fail closed, self-diagnosing: the requested profile id and the graph's profile count ride the skip event.
       const { kind: _kind, reason, ...diag } = binding
-      return skipJudged(session, reason, diag)
+      return skipJudged(session, timeline, reason, diag)
     }
+    spendUsd = binding.spendUsd
     reviewEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
       deadlineMs,
       maxWallMs,
       leadSet: plan.leadSet.kind,
       leads: leads.length,
       boardLeads: plan.boardLeads.length,
-      lanes: session.run.workerConcurrency,
+      lanes,
     })
+    const { model: reviewerModel } = binding
+    timeline.reviewersReady(() => {
+      const { budgetUsd, spentUsd } = session.graph.storage.run(session.run.id)
+      return {
+        ...{ model: reviewerModel, lanes, maxWallMs, deadlineMs },
+        budget: {
+          limitUsd: budgetUsd,
+          spentUsd,
+          remainingUsd: Math.max(0, budgetUsd - spentUsd),
+        },
+      }
+    })
+    const { storage } = session.graph
+    timeline.leadOrigins(() => reviewLeadOriginsOf(storage, session.run.id, leads, plan.boardLeads))
     session.graph.trace.count('policy.blind_judge.offline_only')
     let recording = true
     // Built once, on first use inside the pass (a store fault settles the pass `failed`), released with the evidence.
     let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
-    const denialCounts = new Map<string, number>()
     const observedDenialsIn =
       (routes: readonly GridRoute[]) =>
       (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
-        const { personas } = session
-        const rows = evidence.wire()
-        const facts = (denialsOf ??= observedDenialIndexOf({ rows, routes, personas }))(lead)
-        denialCounts.set(lead.id, facts.length)
-        return facts
+        denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
+        return denialsOf(lead)
       }
-    const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
+    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims, standing) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
-      session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
-      // The conviction's argued case and branch facts, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
+      const { effect } = verdict
+      const { rootCause } = standing
+      if (standing.kind === 'folded') {
+        const { reviewedAs } = standing
+        const { probeExchangeId } = effect
+        reviewEvent(
+          session,
+          TIER2_JUDGED_EVENT.leadDeduplicated,
+          'The conviction of another lead has the same root cause.',
+          {
+            leadId: lead.id,
+            reviewedAs,
+            probeExchangeId,
+            convictionKey,
+            rootCause,
+            ciExitPolicy: 0,
+          },
+        )
+        return
+      }
+      const cvss = tier2CvssOf({
+        ...{ vulnClass: lead.vulnClass, method: lead.method, effect },
+        effectDataClass: verdict.effectDataClass,
+        snapshot: judgedAttemptOf(storage, session.run.id, lead, effect.probeExchangeId),
+      })
+      storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict, cvss)
+      // The conviction's confidence and reasoning, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
       // same reply fields).
       reviewEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
         leadId: lead.id,
         operation: verdict.operation,
         packetSha256: verdict.packetSha256,
-        violationCase: verdict.violationCase,
-        platformGlobalAuthority: verdict.platformGlobalAuthority,
-        executedBranchData: verdict.executedBranchData,
-        executedBranchPolicy: verdict.executedBranchPolicy,
-        restrictionBasis: verdict.restrictionBasis,
-        requirementBasis: verdict.requirementBasis,
+        ...{ convictionKey, claims, rootCause },
+        confidence: verdict.confidence,
+        reasoning: verdict.reasoning,
         effect: verdict.effect,
+        effectDataClass: verdict.effectDataClass,
+        verifiedCitedDefectClass: verdict.verifiedCitedDefectClass ?? null,
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }
     // Durable as each case settles: a crash later in the pass never costs a resumed run its acquittals.
-    const onAbstain = (o: AbstainedOutcome): void => {
+    const onAbstain = ({ abstention }: AbstainedOutcome): void => {
       if (!recording) return
-      const detail =
-        o.kind === 'abstain'
-          ? {
-              ...sealedAbstainDetailOf(o.abstention),
-              // An empty denial index is visible per lead (`null`: the lead's case file was never built).
-              observedDenialCount: denialCounts.get(o.abstention.lead.id) ?? null,
-            }
-          : sourceAbstainDetailOf(o.abstention)
+      const detail = sealedAbstainDetailOf(abstention)
       reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Post-loop review abstained.', detail)
     }
-    const { port: attorney, model } = binding
-    const recordSource = (subject: SourceReviewSubject, verdict: SettledSourceEvidence): void => {
-      if (!recording) return
-      session.graph.storage.recordSourceEvidencedFinding(
-        session.run.id,
-        subject,
-        verdict,
-        model,
-        existing => asksSameQuestion(existing, verdict.vulnClass),
-      )
-    }
+    const { port: attorney } = binding
+    const prices = judgingPricesOf(session)
+    if (prices !== null) money.begin(prices)
     const reviewAll = async (): Promise<PassEnd> => {
       const routes = judgedRoutesOf(session)
-      const settling = runTier2JudgedPass({
-        repo,
-        leads,
-        source: { ...sourceFactsOf(session, plan, routes), record: recordSource },
-        snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
-        authority: evidence.authority,
-        observedDenialsOf: observedDenialsIn(routes),
-        record,
-        onAbstain,
-        attorney,
-        liveness: LEXICAL_SPAN_LIVENESS,
-        random: { kind: 'crypto' },
-        secrets: session.secrets,
-        effects: {
-          runId: session.run.id,
-          port: session.graph.storage.sealedEffectFacts.port(),
+      const settling = runTier2JudgedPass(
+        {
+          repo,
+          leads,
+          settledChoices,
+          source: sourceFactsOf(session, plan, routes),
+          snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
+          authority: evidence.authority,
+          observedDenialsOf: observedDenialsIn(routes),
+          record,
+          onAbstain,
+          timeline,
+          attorney,
+          liveness: LEXICAL_SPAN_LIVENESS,
+          random: { kind: 'crypto' },
+          secrets: session.secrets,
+          effects: sealedEffectsOf(session),
+          lanes,
+          onProviderStrain: providerStrainOf(session),
+          signal,
         },
-        lanes: session.run.workerConcurrency,
-        signal,
-      })
-      // The pass built every brief before it returned: no recorded body is held through the conversations.
-      releaseEvidence()
+        firstReviews,
+        // No recorded body is held through the conversations.
+        releaseEvidence,
+        caseFundingOf(money),
+      )
       return passEndOf(await settling)
     }
     const releaseEvidence = (): void => {
       denialsOf = null
+      settledChoices.clear()
       evidence.release()
     }
     const end = await reviewAll().catch((error: unknown): PassEnd => ({ kind: 'faulted', error }))
     // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
     recording = false
+    timeline.ended(end.kind === 'faulted' ? { error: end.error } : null)
     session.graph.trace.count('policy.review.pollution_fork_scoped', evidence.forkScoped())
     releaseEvidence()
     wall.end()
-    if (end.kind !== 'faulted') countReview(session, end.summary)
+    if (end.kind !== 'faulted') {
+      countReview(session, end.summary)
+      const { notPaid, leads: decided } = end.summary
+      if (notPaid > 0)
+        reviewEvent(
+          session,
+          JUDGING_SHORT_OF_MONEY_EVENT,
+          `The budget could not pay to judge ${notPaid} of ${decided} possible findings. The most serious were judged first.`,
+          { notJudged: notPaid, leads: decided },
+        )
+    }
+    // Read before the teardown, which empties the pool.
+    const poolStats = livePoolStats.get(binding)?.() ?? null
     // Torn down before the end event: a poller reads `settled` / `failed` as "the close tail is next".
     const closeFault = await binding.close().then(
       () => null,
       (error: unknown) => ({ error }),
     )
-    const observedDenialCount = [...denialCounts.values()].reduce((a, b) => a + b, 0)
-    session.graph.trace.count('policy.review.observed_denials', observedDenialCount)
     const common = {
       maxWallMs,
       intakeHeadSha: repo.intakeHeadSha,
       intakeStore: repo.store,
-      spendUsd: binding.spendUsd(),
-      observedDenialCount,
+      spendUsd: spendUsd(),
+      ...(poolStats !== null ? { poolStats } : {}),
       ciExitPolicy: 0,
     }
     switch (end.kind) {
@@ -552,6 +699,7 @@ export async function startTier2JudgedPass(
       case 'faulted':
         reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
           errorName: end.error instanceof Error ? end.error.name : typeof end.error,
+          observedDenialCount: null, // no summary: what the case files showed is unknown
           ...common,
         })
         break
@@ -581,49 +729,40 @@ export async function startTier2JudgedPass(
 }
 
 /**
- * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling: a
- * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`).
+ * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling:
+ * one `submit_verdict` conversation per case (`verdict-conversation.ts`).
  */
-export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBinding {
-  const reviewer = bindPinnedRepoReviewer({
-    ...input,
-    reviewerId: 'tier2-attorney',
-    sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
-  })
-  if (reviewer.kind === 'unavailable') return reviewer
-  const { model, spendUsd, close } = reviewer
-  const argue: AttorneyPort['argue'] = (brief, signal) => {
-    const submissions = createVerdictSubmissions(brief, {
-      repo: input.repo,
-      liveness: LEXICAL_SPAN_LIVENESS,
-    })
-    return reviewer.review<AttorneyInvocation>(
-      brief,
-      {
-        submit: (turnToolCalls, raw) => {
-          const checked = submissions.submit(turnToolCalls, raw)
-          return checked.kind === 'accepted'
-            ? { kind: 'accepted', end: checked.invocation }
-            : { kind: 'rejected', toolResult: checked.toolResult }
-        },
-        unfinished: submissions.unfinished,
+export function bindLiveAttorney(
+  input: Tier2AttorneyBindInput,
+  providerHealth: ReviewerProviderHealth = 'fresh',
+): Tier2AttorneyBinding {
+  const reviewer = bindPinnedRepoReviewer(
+    {
+      ...input,
+      // The close may move them under a reviewer the scan bound.
+      get deadlineMs() {
+        return input.deadlineMs
       },
-      signal,
-    )
-  }
-  return {
+      get maxWallMs() {
+        return input.maxWallMs
+      },
+      reviewerId: 'tier2-attorney',
+      sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
+    },
+    providerHealth,
+  )
+  if (reviewer.kind === 'unavailable') return reviewer
+  const { model, spendUsd, poolStats, close } = reviewer
+  const source = { repo: input.repo, liveness: LEXICAL_SPAN_LIVENESS }
+  const argue: AttorneyPort['argue'] = async (brief, signal, exchangeRead) =>
+    invocationOf(await argueVerdict(reviewer, source, brief, signal, exchangeRead))
+  const bound: Extract<Tier2AttorneyBinding, { kind: 'bound' }> = {
     kind: 'bound',
-    port: { argue, spanClaims: reviewer.spanClaimsOf(judgedSpanClaimMessagesOf) },
+    port: { argue },
     model,
     spendUsd,
     close,
   }
+  livePoolStats.set(bound, poolStats)
+  return bound
 }
-
-/** The live pass over the operator's attorney config. */
-export const startLiveUnifiedReviewPass = (
-  session: Tier2JudgedSession,
-  plan: Tier2JudgedPlan,
-  intake: RepoIntakePin,
-  wall: ReviewWall,
-): Promise<void> => startTier2JudgedPass(session, plan, intake, wall, bindLiveAttorney)

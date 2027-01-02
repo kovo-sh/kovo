@@ -7,7 +7,6 @@
  * Correct behavior: once the drain returned and disposed the run's resources, the review is no longer running on them
  * (its signal aborted) and the close teardown (`seam.session.closed`) has landed.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -39,6 +38,7 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 test('stop-path drain on a deadline_stop review: review aborted and close teardown landed', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -80,7 +80,7 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
     saveKernelInputSnapshot(storage, JSON.parse(strippedSnapshotRow().snapshotJson), { runId })
       .saved,
   )
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
 
   // The run's RunContext: its signal is the Phase-1 run signal; a shorter drain stands in for the 5s production default.
   // The review starts inside it, and only once `git` pinned the repo: it must outlast that on a loaded host.
@@ -106,7 +106,6 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
 
   const bound: AbortSignal[] = []
   const port: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: (_brief, signal) =>
       new Promise(resolve => {
         const done = () => resolve({ kind: 'no_verdict', detail: 'aborted' })
@@ -147,12 +146,13 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
       },
       () => undefined,
       null,
-      (s, leads, parent) =>
+      (s, leads, parent, released) =>
         startPostLoopReview(
           s,
           leads,
           (rs, plan, intake, wall) => startTier2JudgedPass(rs, plan, intake, wall, binder),
           parent,
+          released,
         ),
     )
     if (pending !== null) await pending

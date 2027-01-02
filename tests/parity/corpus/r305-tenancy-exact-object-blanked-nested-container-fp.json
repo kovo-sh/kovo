@@ -5,10 +5,11 @@
   "description": "R3-05 review pin (tenancy_canary read, exact object): the shared object's tenant-B view keeps every key but blanks an owner-only nested container to null, lists the retained keys in permuted order, and a second byte-identical tenant-A owner readback agrees, so the object is a per-caller sanitized projection (rejects with cross_tenant_read_sanitized_subset). Full-view BOLA twin: r305-tenancy-access-connection-mode-not-grant-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

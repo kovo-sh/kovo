@@ -30,7 +30,7 @@ import {
   type MetaRound,
   type MetaScenario,
 } from './wire-codec-fuzz-cases.ts'
-import { boundForkUniverse, pooledFork } from './fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks, testForkSql } from './fork-db-ports.ts'
 
 /** Field values every encoding must carry verbatim: form / JSON / RFC 2046 delimiters and multi-byte text. */
 const NOTE_VALUES = ['a&b=c', '100%25 +1', '"q"\\n', '--boundary--', 'é–漢🔒', '{"k":[1]}', '']
@@ -112,7 +112,7 @@ export async function universeProve(
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       forks.checkedOut += 1
       const forkId = `kovo_fork_${String(forks.checkedOut).padStart(16, '0')}`
       const container = `kovo-lab-fork-${forkId}`
@@ -122,13 +122,13 @@ export async function universeProve(
           {
             ...{ forkId, backend: 'sqlite_s0', containerName: container },
             origin: await serveTarget(t, protocol, opposite(liveTwin)),
-            connections: [{ engine: 'sqlite', container, file: `/data/${forkId}.db` }],
+            sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
             fsSentinel: { kind: 'not_armed' },
           },
           async () => void (forks.disposed += 1),
         ),
       }
-    },
+    }),
   }
   const { host, factLog, counters } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
     browserPort: browserBinding(origin),

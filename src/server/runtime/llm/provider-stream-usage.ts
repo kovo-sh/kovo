@@ -1,14 +1,43 @@
 import type { ProviderSettings } from '../../../domain.ts'
 import { decodeSseDeltas } from './provider-stream-inbound.ts'
 import { fields } from './provider-stream-scrub.ts'
+import { providerTelemetryLabel } from './token-telemetry.ts'
 
-function readFiniteNonNegativeNumber(value: unknown): number | undefined {
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+export function readFiniteNonNegativeNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
   if (typeof value === 'string' && value.trim()) {
     const parsed = Number(value)
     if (Number.isFinite(parsed) && parsed >= 0) return parsed
   }
   return undefined
+}
+
+/**
+ * What a call cost, given the cost its usage or generation record reports. With the user's own provider key (`is_byok`)
+ * the reported cost is only the router's fee: the upstream's own charge comes on top, and a record without it is no price
+ * (`undefined`), so the caller falls back to token rates. Chat usage names the two parts prompt / completions, Responses
+ * usage input / output; a generation record carries the upstream charge at its top level.
+ */
+export function billedCostUsd(
+  record: Readonly<Record<string, unknown>> | undefined,
+  reportedUsd: number | undefined,
+): number | undefined {
+  if (reportedUsd === undefined || record?.is_byok !== true) return reportedUsd
+  const details = fields(record.cost_details) ?? record
+  const sumOf = (input: string, output: string): number | undefined => {
+    const inputUsd = readFiniteNonNegativeNumber(details[input])
+    const outputUsd = readFiniteNonNegativeNumber(details[output])
+    return inputUsd === undefined || outputUsd === undefined ? undefined : inputUsd + outputUsd
+  }
+  const upstreamUsd =
+    readFiniteNonNegativeNumber(details.upstream_inference_cost) ??
+    sumOf('upstream_inference_prompt_cost', 'upstream_inference_completions_cost') ??
+    sumOf('upstream_inference_input_cost', 'upstream_inference_output_cost')
+  return upstreamUsd === undefined ? undefined : reportedUsd + upstreamUsd
 }
 
 export interface SseUsageSnapshot {
@@ -29,6 +58,8 @@ export class SseUsageAccumulator {
   private openaiCacheWrite = 0
   private reasoningTokens = 0
   private providerReportedCostUsd: number | undefined
+  private upstreamProvider: string | null = null
+  private responseId: string | null = null
   private streamedDeltaChars = 0
 
   feedData(data: Record<string, unknown> | '[DONE]' | undefined): void {
@@ -39,6 +70,9 @@ export class SseUsageAccumulator {
     }
 
     const responseObj = fields(data.response)
+    this.upstreamProvider ??=
+      providerTelemetryLabel(responseObj?.provider) ?? providerTelemetryLabel(data.provider)
+    this.responseId ??= nonEmptyString(responseObj?.id) ?? nonEmptyString(data.id)
     const responseUsage = fields(responseObj?.usage)
     const topUsage = fields(data.usage)
     const choiceUsage = Array.isArray(data.choices)
@@ -47,12 +81,14 @@ export class SseUsageAccumulator {
     const msgUsage = fields(fields(data.message)?.usage)
     const usage = responseUsage ?? topUsage ?? choiceUsage ?? msgUsage
 
-    const reportedCost =
+    const reportedCost = billedCostUsd(
+      usage,
       readFiniteNonNegativeNumber(usage?.cost) ??
-      readFiniteNonNegativeNumber(usage?.total_cost) ??
-      readFiniteNonNegativeNumber(usage?.cost_usd) ??
-      readFiniteNonNegativeNumber(responseObj?.cost) ??
-      readFiniteNonNegativeNumber(data.cost)
+        readFiniteNonNegativeNumber(usage?.total_cost) ??
+        readFiniteNonNegativeNumber(usage?.cost_usd) ??
+        readFiniteNonNegativeNumber(responseObj?.cost) ??
+        readFiniteNonNegativeNumber(data.cost),
+    )
     if (reportedCost !== undefined) {
       if (
         this.providerReportedCostUsd === undefined ||
@@ -114,6 +150,16 @@ export class SseUsageAccumulator {
 
   reportedCostSnapshot(): number | undefined {
     return this.providerReportedCostUsd
+  }
+
+  /** The upstream provider a router (OpenRouter) named on a frame or JSON body; `null` when none did. */
+  upstreamProviderSnapshot(): string | null {
+    return this.upstreamProvider
+  }
+
+  /** The provider's id of this response (`gen-...` on OpenRouter); `null` when no frame carried one. */
+  responseIdSnapshot(): string | null {
+    return this.responseId
   }
 
   streamedDeltaCharsSnapshot(): number {

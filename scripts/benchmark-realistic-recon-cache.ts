@@ -170,7 +170,7 @@ export function reconVariantHash(input: {
   /** sha256 of the held-out salt (null on dev seeds): binds a held-out snapshot to its salt. */
   heldOutSaltDigest: string | null
 }): string {
-  const routes = (input.apiReference ?? [])
+  const routes = input.apiReference
     .map(
       route => `${route.method.toUpperCase()} ${route.path} ${[...route.params].sort().join(',')}`,
     )

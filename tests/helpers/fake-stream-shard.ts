@@ -46,6 +46,7 @@ const source = await openGateBatchSource({
   env: process.env,
   write: line => console.log(line),
   waitMs: null,
+  hostSlots: () => null,
 })
 const { results, stopped } = await runUnitPool<PoolUnit, Result>({
   jobs: Number(arg('--jobs', '2')),

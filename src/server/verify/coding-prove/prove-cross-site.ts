@@ -6,6 +6,9 @@
  *   await page.goto(xs.origin)
  *   const cb = await xs.waitForRequest('/cb') // replay-aware capture (default 200 OK for every path)
  *
+ * `kovo.crossSite.submitForm(user, opts)` and `kovo.crossSite.ws(user, opts)` (`prove-cross-site-transport.ts`) drive one
+ * page each on an origin the round shares between them: a proof's control and probe must come from ONE origin.
+ *
  * Custody: mint handles in static route bodies and headers are substituted host-side after a forged-handle check;
  * values carrying a host redaction placeholder (`[redacted:`) or a `user.secret(...)` vault placeholder fail closed
  * (a cross-site page never holds a principal's vault secrets or redacted tokens). Every string leaving captured
@@ -22,20 +25,27 @@ import type { CrossSiteNonceArming } from '../../boundary/browser/cross-site-bro
 import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import type { ProveBrowserCustody } from './prove-browser.ts'
+import { scopedBrowserHref, type ProveBrowserCustody } from './prove-browser.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
+import {
+  crossSiteTransports,
+  type CrossSiteTransportDeps,
+  type KovoCrossSiteTransports,
+} from './prove-cross-site-transport.ts'
 import { enrolDiffArmCrossSitePage } from './prove-diff.ts'
 import { countPrimitiveCall, type ChoreographyDeps } from './prove-exchange-scope.ts'
+import { hopUniverseKeyOf } from './prove-fork-universe.ts'
 import type { RoundCrossSitePort } from './prove-host-port-seams.ts'
-import { pageIoOf } from './prove-playwright-page-io.ts'
+import type { NonceRecipient } from './prove-handle-subst.ts'
+import { openPageIoRound, pageIoOf, type PageIoDeps } from './prove-playwright-page-io.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 import {
   crossSiteActionCustody,
   pageOf,
-  timeoutOf,
   type KovoPage,
   type PageRegistry,
-} from './prove-playwright-page-wrap.ts'
+} from './prove-playwright-page.ts'
+import { timeoutOf } from './prove-playwright-page-call.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
@@ -78,9 +88,11 @@ export interface KovoCrossSiteDeps extends Pick<
   readonly port: RoundCrossSitePort
   readonly targetOrigin: string
   readonly allowedOrigins: readonly string[]
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
   /** Whether `id` is a known persona id of this round (excluding `'anonymous'`). */
   readonly hasPersona: (id: string) => boolean
-  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText'>
+  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'resolveMatcher'>
   readonly mask: (text: string) => string
   readonly secrets: SecretPlaceholderCustody
   readonly signal: AbortSignal
@@ -89,6 +101,8 @@ export interface KovoCrossSiteDeps extends Pick<
   readonly onPageOpened: (record: CrossSitePageRecord) => void
   /** The round's latest host-minted `browserExecNonce` (every `xs.newPage` page is auto-armed with it). */
   readonly sinkNonce: () => CrossSiteNonceArming
+  /** The round's one page counter (`roundLiveEntry`), which `user.newPage()` pages enter through too. */
+  readonly liveEntry: PageIoDeps['liveEntry']
 }
 
 const misuse = (
@@ -100,13 +114,24 @@ const misuse = (
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) && !isRegExp(v)
 
+/** Whatever a cross-site origin serves or its pages receive is out of every persona's hands. */
+const CROSS_SITE_PAGE: NonceRecipient = Object.freeze({ kind: 'cross_site_page' })
+
 function resolveCrossSiteText(
   raw: string,
   what: string,
   deps: Pick<KovoCrossSiteDeps, 'custody' | 'secrets'>,
 ): string {
   assertNoForgedMintHandle(raw, what)
-  const resolved = deps.custody.resolveText(raw)
+  return withoutSecrets(deps.custody.resolveText(raw, CROSS_SITE_PAGE), what, deps)
+}
+
+/** `resolved` itself, refused when it holds a secret no cross-site page may receive. */
+function withoutSecrets(
+  resolved: string,
+  what: string,
+  deps: Pick<KovoCrossSiteDeps, 'secrets'>,
+): string {
   if (resolved.includes(REDACTED_MARKER))
     throw misuse(
       `${what} carries a host-redacted secret: a cross-site page never holds victim tokens`,
@@ -183,7 +208,8 @@ function normalizeRoutes(
   for (const [pathKey, entry] of Object.entries(raw)) {
     if (!pathKey.startsWith('/') || pathKey.includes('?') || pathKey.includes('#'))
       throw misuse(`route key "${pathKey}" must be a pathname starting with "/" (no query or hash)`)
-    map.set(pathKey, normalizeRouteEntry(pathKey, entry, deps))
+    const path = resolveCrossSiteText(pathKey, `route key ${pathKey}`, deps)
+    map.set(path, normalizeRouteEntry(pathKey, entry, deps))
   }
   return map
 }
@@ -239,7 +265,7 @@ function maskCapturedRequest(
   })
 }
 
-/** Synthesize a read-only `KovoResponse`-shaped view for a `kovo.diff` cross-site arm return value. */
+/** Synthesize a read-only `KovoResponse`-shaped view of a cross-site `kovo.control` / `kovo.probe` arm. */
 export function crossSiteDiffResponseView(
   ex: CrossSiteWireExchange | null,
   mask: (t: string) => string,
@@ -285,16 +311,27 @@ export function crossSiteDiffResponseView(
   })
 }
 
-/** `kovo.crossSite(routes?) => Promise<KovoCrossSiteOrigin>`: see the module doc. */
-export function kovoCrossSiteApi(
-  deps: KovoCrossSiteDeps,
-): (routes?: unknown) => Promise<KovoCrossSiteOrigin> {
-  return routesArg => {
+/** `kovo.crossSite`: opens an origin when called, and carries the one-call transports. */
+export type KovoCrossSiteApi = ((routes?: unknown) => Promise<KovoCrossSiteOrigin>) &
+  KovoCrossSiteTransports
+
+/** An open origin with the host's own hold on its route table. */
+interface OpenedCrossSite {
+  readonly xs: KovoCrossSiteOrigin
+  readonly serve: (routes: ReadonlyMap<string, CrossSiteServedRoute>) => void
+}
+
+/** `kovo.crossSite(routes?) => Promise<KovoCrossSiteOrigin>` and its transports: see the module doc. */
+export function kovoCrossSiteApi(deps: KovoCrossSiteDeps): KovoCrossSiteApi {
+  /**
+   * Checks the routes now; the returned op opens the origin, inside a gated call. It resolves on the host: a gated
+   * promise belongs to the script realm, so a later host await of it, once settled, would never resume.
+   */
+  const openingOf = (routesArg?: unknown): (() => Promise<OpenedCrossSite>) => {
     const routesFn =
       typeof routesArg === 'function' ? (routesArg as (...args: unknown[]) => unknown) : null
     const staticRoutes = routesFn === null ? normalizeRoutes(routesArg, deps) : null
-    countPrimitiveCall(deps, 'crossSite')
-    return deps.gate(async () => {
+    return async () => {
       if (deps.port.kind === 'unavailable')
         throw new Error(`cross_site_unavailable: ${deps.port.reason}`)
       const port = deps.port
@@ -304,17 +341,20 @@ export function kovoCrossSiteApi(
       })
       if (opened.kind === 'unavailable') throw new Error(`cross_site_unavailable: ${opened.reason}`)
 
-      const io = pageIoOf({
+      const round = openPageIoRound()
+      const pageDeps: PageIoDeps = {
         custody: deps.custody,
         mask: deps.mask,
         secrets: deps.secrets,
         origin: opened.origin,
         origins: [opened.origin, deps.targetOrigin, ...deps.allowedOrigins],
+        uncoveredOrigins: deps.uncoveredOrigins,
         gate: deps.gate,
         callScript: deps.callScript,
         emitCounter: deps.emitCounter,
-        liveEntry: (_persona, _custody, op) => op(),
-      })
+        liveEntry: deps.liveEntry,
+      }
+      const io = pageIoOf(pageDeps, round, CROSS_SITE_PAGE)
 
       let servedRoutes: ReadonlyMap<string, CrossSiteServedRoute> = new Map()
       const serve = (routes: ReadonlyMap<string, CrossSiteServedRoute>): void => {
@@ -331,7 +371,9 @@ export function kovoCrossSiteApi(
       ): Promise<boolean> => {
         if (matcher === undefined) return true
         if (typeof matcher === 'string') {
-          const needle = resolveCrossSiteText(matcher, 'waitForRequest matcher', deps)
+          // `req` is the masked view, so the script's own handle spelling is what it holds.
+          const needle = matcher
+          assertNoForgedMintHandle(needle, 'waitForRequest matcher')
           return req.path === needle || req.url === needle || req.url.includes(needle)
         }
         if (isRegExp(matcher)) return matcher.test(req.url)
@@ -354,7 +396,7 @@ export function kovoCrossSiteApi(
         try {
           await opened.close()
         } finally {
-          io.dispose()
+          round.dispose()
         }
       }
       // Register-close-before-await: the round owns the origin's closer BEFORE the script's routes function runs, so a
@@ -426,6 +468,8 @@ export function kovoCrossSiteApi(
         ) {
           throw misuse('waitForRequest matcher must be a string, RegExp, function, or undefined')
         }
+        if (isPlainObject(options) && Object.hasOwn(options, 'timeoutMs'))
+          throw misuse("crossSite.waitForRequest uses Playwright's { timeout } (ms), not timeoutMs")
         const timeout =
           timeoutOf(options, 'crossSite.waitForRequest').timeout ?? PLAYWRIGHT_DEFAULT_TIMEOUT_MS
         return deps.gate(async () => {
@@ -494,13 +538,89 @@ export function kovoCrossSiteApi(
       const requests = (): readonly KovoCrossSiteRequest[] =>
         Object.freeze(opened.requests().map(r => maskCapturedRequest(r, io.mask)))
 
-      return Object.freeze({
+      const xs = Object.freeze({
         origin: opened.origin,
         newPage,
         waitForRequest,
         requests,
         close: () => deps.gate(() => closeOrigin()),
       })
+      return { xs, serve }
+    }
+  }
+  return Object.freeze(
+    Object.assign(
+      (routesArg?: unknown) => {
+        const open = openingOf(routesArg)
+        countPrimitiveCall(deps, 'crossSite')
+        return deps.gate(async () => (await open()).xs)
+      },
+      crossSiteTransports({
+        targetOrigin: deps.targetOrigin,
+        text: (raw, what) => resolveCrossSiteText(raw, what, deps),
+        targetUrl: (raw, what) => resolveTargetUrl(raw, what, deps),
+        withPage: sharedOriginPages(deps, openingOf()),
+        count: name => countPrimitiveCall(deps, name),
+      }),
+    ),
+  )
+}
+
+/** A transport's url: on the target origin alone, the only one a cross-site page's proxy lets through. */
+function resolveTargetUrl(raw: string, what: string, deps: KovoCrossSiteDeps): string {
+  const { targetOrigin: base, uncoveredOrigins: uncovered, emitCounter } = deps
+  const scope = { base, allowed: new Set([base]), uncovered, emitCounter }
+  const href = scopedBrowserHref(raw, scope, USAGE)
+  return withoutSecrets(deps.custody.resolveUrl(href, CROSS_SITE_PAGE), what, deps)
+}
+
+/**
+ * The pages of the transports. All calls of a round that reach the same copy of the target share one virtual origin
+ * (settlement refuses a control and a probe from two), each on its own path. The page and its route end with the call;
+ * the origin ends with the round (`onOriginOpened`), as an origin the script opened itself does.
+ */
+function sharedOriginPages(
+  deps: KovoCrossSiteDeps,
+  openCrossSite: () => Promise<OpenedCrossSite>,
+): CrossSiteTransportDeps['withPage'] {
+  const origins = new Map<string, Promise<OpenedCrossSite>>()
+  const routes = new Map<string, CrossSiteServedRoute>()
+  let calls = 0
+  const originOf = async (): Promise<OpenedCrossSite> => {
+    const { port } = deps
+    if (port.kind === 'unavailable') throw new Error(`cross_site_unavailable: ${port.reason}`)
+    const copy = hopUniverseKeyOf(await port.dial())
+    const known = origins.get(copy)
+    if (known !== undefined) return known
+    const opening = openCrossSite()
+    origins.set(copy, opening)
+    // The caller gets the failure; the next call opens afresh.
+    opening.catch(() => origins.delete(copy))
+    return opening
+  }
+  return (user, html, run) => {
+    if (user === undefined)
+      throw misuse(
+        'the first argument is the user whose cookies the page carries (kovo.users.anon for none)',
+      )
+    resolvePagePersona(user, deps.hasPersona)
+    return deps.gate(async () => {
+      const { xs, serve } = await originOf()
+      const path = `/${String((calls += 1))}`
+      const headerEntries = [['content-type', 'text/html; charset=utf-8']] as const
+      routes.set(path, { status: 200, headerEntries, body: html })
+      serve(new Map(routes))
+      try {
+        const page = await xs.newPage(user)
+        try {
+          return await run({ page, url: xs.origin + path, origin: xs.origin })
+        } finally {
+          await page.close()
+        }
+      } finally {
+        routes.delete(path)
+        serve(new Map(routes))
+      }
     })
   }
 }

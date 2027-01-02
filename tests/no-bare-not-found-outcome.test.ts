@@ -159,7 +159,7 @@ test('QA-7D42-A: each credit-polarity served reading inside a veto scope is caug
 
 test('QA-7D42-A: veto-polarity reads, credit reads outside veto scopes, and credit-premise gates stay legal', t => {
   const premise = 'src/server/kernel/causal/adapters/temporal-revocation-adapter.ts'
-  const frozen = 'src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+  const frozen = 'src/server/kernel/support/tenancy-prior-grant-scope.ts'
   const unfrozen = 'src/server/kernel/oracles/legacy-scope.ts'
   const vetoCredit = 'export function causalVeto(f) {\n  return !servedRecord(f)\n}\n'
   assert.deepEqual(

@@ -13,10 +13,9 @@
  *     the kernel; a confirmed grant opens the principal's epoch citing `M`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import {
   evaluateSelfRoleGrant,
   type SelfRoleGrantInput,
@@ -25,7 +24,6 @@ import {
   priorGrantEpochsWellFormed,
   priorGrantEpochVeto,
 } from '../src/server/kernel/support/prior-grant-epoch.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   OriginStateEpochLedger,
@@ -45,7 +43,10 @@ import {
   type TwinFreshnessFacts,
   type TwinRunLogExchange,
 } from '../src/server/verify/coding-prove/prove-twin-freshness.ts'
+import { replayingKis } from './helpers/self-grant-kis-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 interface C59Pin {
@@ -122,9 +123,8 @@ describe('host ledger: ordered, cited prior-run grant epochs', () => {
     path: ['id'],
     value: 'u_alice',
   }
-  const fakeCore = () => ({ onCounter: () => undefined }) as unknown as ProveHostCore
   test('facts are in open order and keep the citation of the grant that first opened them', () => {
-    const core = fakeCore()
+    const core = testProveHostCore()
     principalEpochLedgerOf(originStateEpochLedgerOf(core), 'pat').invalidatePrincipalEpoch(
       { ...ANCHOR, value: 'u_pat' },
       ORIGIN,
@@ -338,17 +338,18 @@ describe('host: attestTwinFreshness over the run fact log', () => {
 })
 
 describe('settlement: only a typed fresh twin reaches the kernel', () => {
-  const repo = mkdtempSync(join(tmpdir(), 'kovo-pgi-self-grant-'))
-  after(() => rmSync(repo, { recursive: true, force: true }))
-  mkdirSync(join(repo, 'src'))
-  writeFileSync(
-    join(repo, 'src', 'members.ts'),
-    ['// member profile DTO', 'export const profileRole = { role: serverManaged() }'].join('\n'),
-  )
+  const role = { type: 'string', readOnly: true }
+  const schema = {
+    type: 'object',
+    properties: { profile: { type: 'object', properties: { role } } },
+  }
+  const requestBody = { content: { 'application/json': { schema } } }
+  const document = { openapi: '3.0.0', paths: { '/api/me': { patch: { requestBody } } } }
   const clean = pin('clean-twin-unrelated-open-epoch').input
   const twin = clean.premise.twin
   const obs = (freshness: TwinFreshnessAttestation): SelfGrantObservations => ({
     transcript: clean.transcript,
+    absentAnonRefusalPairs: [],
     superiorControlG: clean.superiorControlGId,
     anonGate: clean.anonGateId,
     deniedBeforeG: clean.deniedBeforeGId,
@@ -373,13 +374,22 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
       tenant: 'org-a',
     },
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-      target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath: ['profile', 'role'] },
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/members.ts', line: 2 },
-        restriction: 'role is server managed',
+      kind: 'schema_positive_readonly_or_closed',
+      target: {
+        method: 'PATCH',
+        path: '/api/me',
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: ['profile', 'role'],
       },
+      schema: {
+        kind: 'runtime_exchange',
+        exchangeId: 'openapi',
+        url: 'http://127.0.0.1:4410/openapi.json',
+        text: JSON.stringify(document),
+      },
+      skeletonControl: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: twin.principal,
         freshness,
@@ -400,7 +410,8 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
           return kernel.evaluateSelfRoleGrant(i)
         },
       },
-      source: { kind: 'mounted', repoRoot: repo },
+      kis: replayingKis(),
+      source: TEST_SOURCE_REPO,
       denialLedger: { invalidatePrincipalEpoch: (a, o, g) => void opened.push([a, o, g]) },
       onCounter: () => undefined,
     })

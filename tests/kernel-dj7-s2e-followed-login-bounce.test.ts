@@ -14,7 +14,7 @@ import { describe, it } from 'node:test'
 import { htmlFormScopes } from '../src/server/core/http/html-wire-codec.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { AnonStateRefusalInput } from '../src/server/kernel/support/anon-refusal-witness.ts'
 import {
   anonArmOf,

@@ -8,16 +8,19 @@
  * switch registry) exporting `invariant: RepoInvariant`. This runner loads them all and checks them over ONE
  * shared `RepoInvariantContext`: each top-level root is walked once, each file read once and parsed at most once
  * (`typescript-v6`, which `scripts/run-static-checks.ts` memoizes across every static check of its run), and the
- * resolver config, layer map and move ledger are loaded once.
+ * resolver config, layer map and move ledger are loaded once. A rule about what a change ADDS compares with
+ * `ctx.base()`, the gate's base tree (`scripts/lib/gate-base-tree.mts`), read once for all rules.
  *
  * A rule returns violation messages; a throw is a violation too (fail closed), as is a discovery that finds no
  * rule or a module without a well-formed `invariant` export. Every rule carries its own negative control
- * (`fixtures.violating` must fail, `fixtures.clean` must pass), exercised by `tests/static-invariants-runner.test.ts`.
+ * (`fixtures.violating` must fail, `fixtures.clean` must pass), exercised by `tests/check-repo-invariants.test.ts`.
  *
  * Usage:
  *   node scripts/check-repo-invariants.mts                 # every rule over this checkout, exit 0 / 1
  *   node scripts/check-repo-invariants.mts --root <dir>    # another tree (fixture repos)
  *   node scripts/check-repo-invariants.mts --only a,b      # a subset of rule ids (unknown id: exit 2)
+ *   node scripts/check-repo-invariants.mts --shard 1/2     # every 2nd discovered rule, from the 1st: parts 1/n .. n/n
+ *                                                          # hold every rule once (a part without a rule: exit 1)
  *   node scripts/check-repo-invariants.mts --json          # machine-readable report on stdout
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -25,12 +28,14 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { createLayerResolver } from './check-layer-boundaries.ts'
+import { type BaseTreeLoad, loadBaseTree } from './lib/gate-base-tree.mts'
 import { DEFAULT_LAYER_MAP, loadLayerMap, type LayerMap } from './lib/layer-map.ts'
 import {
   loadRepoMoveLedger,
   resolveCanonicalPath,
   type PathMoveLedger,
 } from './lib/path-aliases.ts'
+import { parseStaticCheckShard, type StaticCheckShard } from './lib/static-check-lanes.mts'
 import {
   extractResolvedSourceFileImports,
   loadResolverConfig,
@@ -44,6 +49,8 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const INVARIANTS_DIR = fileURLToPath(new URL('./static-invariants/', import.meta.url))
 /** Directory names no walk descends into (dependency trees and VCS metadata are never repo source). */
 const UNWALKED_DIRS: ReadonlySet<string> = new Set(['node_modules', '.git'])
+/** The files `ctx.base()` compares. */
+const CODE_FILE = /\.[cm]?[jt]sx?$/
 
 /** A repo tree written file by file (repo-relative posix path -> text): a rule's negative-control fixture. */
 export type FixtureFiles = Readonly<Record<string, string>>
@@ -69,7 +76,17 @@ export interface RepoInvariantContext {
   /** Import edges of `rel` resolved against the tree's tsconfig paths. */
   imports(rel: string): readonly ResolvedImportEdge[]
   layers(): LayerView
+  /**
+   * The gate's base tree over every code file of the repo ({@link CODE_FILE}). `no_base` means the base cannot be read,
+   * never that nothing changed: a rule that needs it must report that it could not judge.
+   */
+  base(): BaseTreeLoad
 }
+
+/** Where `ctx.base()` comes from: the checkout's git history, or a fixture's base given as files. */
+export type BaseSource =
+  | { readonly kind: 'git' }
+  | { readonly kind: 'files'; readonly files: FixtureFiles }
 
 export interface RepoInvariant {
   /** Stable id: the module basename. */
@@ -78,8 +95,15 @@ export interface RepoInvariant {
   readonly description: string
   /** Violation messages (empty = holds). */
   check(ctx: RepoInvariantContext): readonly string[]
-  /** Negative control: `violating` must yield >= 1 violation, `clean` none (`tests/static-invariants-runner.test.ts`). */
-  readonly fixtures: { readonly clean: FixtureFiles; readonly violating: FixtureFiles }
+  /**
+   * Negative control: `violating` must yield >= 1 violation, `clean` none (`tests/check-repo-invariants.test.ts`).
+   * `base` is the base tree both are compared with; without it every file is new.
+   */
+  readonly fixtures: {
+    readonly clean: FixtureFiles
+    readonly violating: FixtureFiles
+    readonly base?: FixtureFiles
+  }
 }
 
 export interface RuleResult {
@@ -100,7 +124,10 @@ function once<T>(make: () => T): () => T {
   return () => (value ??= { v: make() }).v
 }
 
-export function createRepoContext(rootDir: string): RepoInvariantContext {
+export function createRepoContext(
+  rootDir: string,
+  baseSource: BaseSource = { kind: 'git' },
+): RepoInvariantContext {
   const root = resolve(rootDir)
   const texts = new Map<string, string>()
   const parsed = new Map<string, ts.SourceFile>()
@@ -148,6 +175,20 @@ export function createRepoContext(rootDir: string): RepoInvariantContext {
     return sf
   }
 
+  const now = (rel: string): string | null =>
+    statSync(join(root, rel), { throwIfNoEntry: false })?.isFile() ? read(rel) : null
+  const base = once((): BaseTreeLoad => {
+    if (baseSource.kind === 'git')
+      return loadBaseTree({
+        ...{ cwd: root, dir: '.', env: process.env, now },
+        keep: file => CODE_FILE.test(file),
+      })
+    const files = Object.entries(baseSource.files)
+    const old = new Map(files.filter(([rel, text]) => now(rel) !== text))
+    const paths = new Set(files.map(([rel]) => rel))
+    return { kind: 'ok', base: { commit: 'fixture', why: 'fixture base files', paths, old } }
+  })
+
   return {
     root,
     read,
@@ -168,6 +209,7 @@ export function createRepoContext(rootDir: string): RepoInvariantContext {
       return out
     },
     layers,
+    base,
   }
 }
 
@@ -195,6 +237,17 @@ export function ruleModuleNames(dir: string): string[] {
   return names
 }
 
+/** Part `k` of `n` of the sorted rule modules: every n-th name from the k-th; an empty part throws (fail closed). */
+export function shardRuleModules(
+  names: readonly string[],
+  { k, n }: StaticCheckShard,
+): readonly string[] {
+  const part = names.filter((_, i) => i % n === k - 1)
+  if (part.length === 0)
+    throw new Error(`${TAG}: part ${k}/${n} holds none of the ${names.length} rule modules`)
+  return part
+}
+
 /** The well-formed `invariant` export of rule module `name`; a malformed module throws (fail closed). */
 export function invariantOf(name: string, mod: { invariant?: unknown }): RepoInvariant {
   const id = name.slice(0, -'.mts'.length)
@@ -204,13 +257,15 @@ export function invariantOf(name: string, mod: { invariant?: unknown }): RepoInv
 }
 
 /**
- * Every `static-invariants/*.mts` rule, sorted by id. The import site names INVARIANTS_DIR itself (never a
+ * Every `static-invariants/*.mts` rule (or one part of them), sorted by id. The import site names INVARIANTS_DIR itself (never a
  * caller-supplied directory), so the test-impact graph scopes it to `scripts/static-invariants/` instead of
  * marking this runner opaque for every test that reaches it.
  */
-export async function loadInvariants(): Promise<RepoInvariant[]> {
+export async function loadInvariants(
+  shard: StaticCheckShard = { k: 1, n: 1 },
+): Promise<RepoInvariant[]> {
   const out: RepoInvariant[] = []
-  for (const name of ruleModuleNames(INVARIANTS_DIR))
+  for (const name of shardRuleModules(ruleModuleNames(INVARIANTS_DIR), shard))
     out.push(
       invariantOf(
         name,
@@ -246,12 +301,14 @@ export function runInvariants(
 interface CliOptions {
   readonly root: string
   readonly only: ReadonlySet<string> | null
+  readonly shard: StaticCheckShard | undefined
   readonly json: boolean
 }
 
 function parseCli(argv: readonly string[]): CliOptions {
   let root = REPO_ROOT
   let only: Set<string> | null = null
+  let shard: StaticCheckShard | undefined
   let json = false
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -262,10 +319,13 @@ function parseCli(argv: readonly string[]): CliOptions {
     }
     if (arg === '--root') root = resolve(value())
     else if (arg === '--only') only = new Set(value().split(',').filter(Boolean))
+    else if (arg === '--shard') shard = parseStaticCheckShard(value())
     else if (arg === '--json') json = true
     else throw new Error(`unknown argument '${arg}'`)
   }
-  return { root, only, json }
+  if (only !== null && shard !== undefined)
+    throw new Error('--only and --shard are mutually exclusive')
+  return { root, only, shard, json }
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
@@ -274,10 +334,12 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     opts = parseCli(argv)
   } catch (err) {
     process.stderr.write(`${TAG}: ${(err as Error).message}\n`)
-    process.stderr.write(`Usage: node scripts/${TAG}.mts [--root <dir>] [--only id,id] [--json]\n`)
+    process.stderr.write(
+      `Usage: node scripts/${TAG}.mts [--root <dir>] [--only id,id | --shard k/n] [--json]\n`,
+    )
     return 2
   }
-  let rules = await loadInvariants()
+  let rules = await loadInvariants(opts.shard)
   if (opts.only !== null) {
     const known = new Set(rules.map(r => r.id))
     const unknown = [...opts.only].filter(id => !known.has(id))

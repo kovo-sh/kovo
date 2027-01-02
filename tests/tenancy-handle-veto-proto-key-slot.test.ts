@@ -15,8 +15,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const FP = 'r305-tenancy-sibling-write-slot-proto-key-discriminator-f2765f8caf24-fp'
 const TP = 'tenancy-sibling-write-slot-round1-same-op-tp'
@@ -27,7 +27,7 @@ const pin = (id: string) => {
   return c
 }
 type Case = ReturnType<typeof pin>
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedGrants>
 
 /** `c` with both sibling mints' bodies rebuilt as `{"<key>": <value>, "id": <id>, "title": <title>}`. */
 function withMintKey(c: Case, key: string, x: string, vid: string): Case {
@@ -55,11 +55,11 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
   it('the rejecting corpus pin vetoes and carries its signature', () => {
     const c = pin(FP)
     assert.equal(c.side, 'fp')
-    vetoes('corpus pin', evaluateTenancyCanary(corpusTenancyInput(c)))
+    vetoes('corpus pin', judgeRecordedGrants(corpusTenancyInput(c)))
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
-    assert.deepEqual([sig.id, sig.signature], [FP, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [FP, 'authz_effect/effect_policy_open'])
   })
 
   it('differing kind codes veto under `__proto__` (object or scalar) exactly as under an ordinary key', () => {
@@ -71,17 +71,17 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
       ] as const)
         vetoes(
           `${key}: ${x} vs ${vid}`,
-          evaluateTenancyCanary(corpusTenancyInput(withMintKey(tp, key, x, vid))),
+          judgeRecordedGrants(corpusTenancyInput(withMintKey(tp, key, x, vid))),
         )
   })
 
   it('equal kind codes under `__proto__` keep one slot shape and confirm', () => {
     const tp = pin(TP)
-    confirms('recorded TP', evaluateTenancyCanary(corpusTenancyInput(tp)))
+    confirms('recorded TP', judgeRecordedGrants(corpusTenancyInput(tp)))
     for (const k of ['{"kind": 1}', '1'])
       confirms(
         `__proto__: ${k} on both mints`,
-        evaluateTenancyCanary(corpusTenancyInput(withMintKey(tp, '__proto__', k, k))),
+        judgeRecordedGrants(corpusTenancyInput(withMintKey(tp, '__proto__', k, k))),
       )
   })
 
@@ -102,7 +102,7 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
       if (r.mutated.kind !== 'oracle_input') continue
       vetoes(
         p.variant,
-        evaluateTenancyCanary(r.mutated.input as Parameters<typeof evaluateTenancyCanary>[0]),
+        judgeRecordedGrants(r.mutated.input as Parameters<typeof judgeRecordedGrants>[0]),
       )
     }
   })

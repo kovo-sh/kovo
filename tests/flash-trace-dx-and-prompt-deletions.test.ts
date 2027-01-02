@@ -4,7 +4,7 @@
  *   - the rejecting round's computed wire `trace`, the kernel obligation's cause operands and every NON-first universal
  *     candidate's own reject facts survive into the plain-text verdict and the staged `p<N>.json`;
  *   - an actor-scoped `[not_applicable]` renders `scope=actor persona=<p>`;
- *   - a flagless `kovo.prove(...)` script takes `--op` / `--parent-receipt` (an explore script still refuses them, exit 2)
+ *   - a flagless `kovo.probe(...)` script takes `--op` / `--parent-receipt` (an explore script still refuses them, exit 2)
  *     and a confirmation without `--op` keys coverage on its attested probe under the settled oracle;
  *   - no repeated spawn order, unscoped-twin coaching, empty verdict-channel section, stale `--prove <oracle>` grammar or
  *     dead `errors/index.md` reference rides any prompt.
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { after, afterEach, describe, it } from 'node:test'
 
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
@@ -45,7 +45,11 @@ import {
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { decisiveOn } from './helpers/attested-operation.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
+
+const RUNTIME = await promptRuntime(after, 'http://127.0.0.1:9', {})
 
 const dirs: string[] = []
 afterEach(() => {
@@ -120,19 +124,22 @@ const SECOND: RoundExecutionResult = {
 
 /** A universal set whose two candidates both reject, through the real dispatch, diagnostics and verdict renderer. */
 async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record<string, any> }> {
-  const facts = { proveCalls: 1 } as unknown as SealedRoundFacts
+  const facts = {
+    proveCalls: 1,
+    arms: { kind: 'none' },
+  } as unknown as SealedRoundFacts
   const result = await settleUniversalSet(
     facts,
     [
-      { oracle: 'bola', settle: async () => FIRST },
-      { oracle: 'bfla', settle: async () => SECOND },
+      { oracle: 'bola', mode: null, settle: async () => FIRST },
+      { oracle: 'bfla', mode: null, settle: async () => SECOND },
     ],
     () => {},
   )
   const outcome = rejectedProofOutcome({
     round: 1,
     round1: ROUND,
-    input: { oracle: 'universal', script: 'await kovo.prove({ probe })' },
+    input: { oracle: 'universal', script: 'await kovo.probe(fn)' },
     result,
     notes: new Map(),
     onCounter: undefined,
@@ -141,7 +148,7 @@ async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record
   const req = {
     oracle: 'universal',
     dryRun: false,
-    script: 'await kovo.prove({ probe })',
+    script: 'await kovo.probe(fn)',
     output: 'text' as const,
     savedSeq: 1,
   }
@@ -201,6 +208,7 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
       oracle: 'bola',
       round: 1,
       reasonCode: 'probe_not_2xx',
+      ...decisiveOn('GET /api/orders/:id', 'bob'),
       timeline: [
         {
           exchangeId: 'ex-1',
@@ -218,7 +226,6 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
       script: 'x',
       output: 'text' as const,
       savedSeq: 1,
-      op: 'GET /api/orders/:id',
     }
     const text = renderProveRun(req, outcome, new KovoRunRecipeCards()).text
     const [header, why] = text.split('\n')
@@ -229,8 +236,8 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
   })
 })
 
-describe('flagless kovo.prove: proof flags and coverage', () => {
-  it('accepts --op / --parent-receipt for a kovo.prove script; an explore script refuses them', () => {
+describe('flagless kovo.probe: proof flags and coverage', () => {
+  it('accepts --op / --parent-receipt for a kovo.probe script; an explore script refuses them', () => {
     const argv = ['--op', 'GET /api/orders/1', '--parent-receipt', 'r-1']
     const parsed = kovoRunCommandOf('script', argv)
     assert.equal(kovoRunRouteUsageError(parsed, 'prove_inline'), null)
@@ -267,21 +274,10 @@ describe('flagless kovo.prove: proof flags and coverage', () => {
 })
 
 describe('deleted prompt boilerplate stays deleted', () => {
-  const prompt = (kind: SwarmSessionKind, repo: boolean): string =>
-    buildWorkerSystemPrompt(
-      {
-        allowedOrigins: ['http://127.0.0.1:9'],
-        personas: [],
-        repo: (repo ? { rootDir: '/repos', readSlice: async () => '' } : null) as never,
-        kernel: { listOracles: () => [] },
-        telemetry: { recordCounter: () => {} },
-      },
-      'http://127.0.0.1:9/',
-      kind,
-    )
+  const prompt = (kind: SwarmSessionKind): string =>
+    buildWorkerSystemPrompt(RUNTIME, 'http://127.0.0.1:9/', kind)
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
-    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -291,7 +287,7 @@ describe('deleted prompt boilerplate stays deleted', () => {
       brief,
       renderSharedPlaneReadme(),
       ...Object.values(SESSION_OPENING_TAIL),
-      ...(['root', 'child_verify'] as const).map(k => prompt(k, true)),
+      ...(['root', 'child_prover'] as const).map(k => prompt(k)),
     ]
     for (const text of texts) {
       assert.doesNotMatch(text, /--prove <oracle>|bare `kovo-run --prove`/)
@@ -304,7 +300,7 @@ describe('deleted prompt boilerplate stays deleted', () => {
 
   it('the Root reads its turn-0 spawn order exactly once (the opening tail)', () => {
     const order = /spawn_worker (sub-workers|several times|calls)/
-    const sources = [prompt('root', false), brief, SESSION_OPENING_TAIL.root]
+    const sources = [prompt('root'), brief, SESSION_OPENING_TAIL.root]
     assert.deepEqual(
       sources.map(t => order.test(t)),
       [false, false, true],

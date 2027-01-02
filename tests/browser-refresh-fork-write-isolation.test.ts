@@ -8,6 +8,7 @@ import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/b
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { APP, refresherInputsStore } from './helpers/refresher-inputs-store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const FORK = 'kovo-pgfork-00000000000000a1'
 
@@ -23,7 +24,7 @@ function lab(t: TestContext) {
   })
   const { store, projectId, personaId } = stored
   const refresh = (runId?: string) =>
-    manager.authenticatePersona(store, projectId, personaId, undefined, runId)
+    manager.authenticatePersona(store, projectId, personaId, undefined, runId).then(succeeded)
   return { ...stored, manager, refresh, launches: () => launches }
 }
 
@@ -68,11 +69,13 @@ test('a captured session is never refreshed inside the fork whose writes the liv
     loopbackOrigin: 'http://127.0.0.1:41932',
     canonicalOrigin: 'http://127.0.0.1:41931',
     s0Epoch: null,
+    templateId: null,
   }
   await assert.rejects(
     manager.mintIsolatedPersonaSession('alice', run, {
       ...{ storage: store, projectId, personaId },
       universe: { kind: 'fork', dial },
+      waiting: new AbortController().signal,
     }),
     err => err instanceof PersonaAuthError && err.code === 'UNSUPPORTED_ADAPTER',
   )

@@ -24,12 +24,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isEligible } from './lib/oxfmt-eligible.mts'
 
 export const MAX_ADDED_LINE = 140
 export const PRINT_WIDTH = 100
 const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const ELIGIBLE_RE = /^(?:src|scripts|worker|tests)\/(?!.*node_modules\/).*\.(?:[mc]?[jt]s|tsx)$/
-const EXCLUDED_RE = /^(?:tests\/parity\/corpus|tests\/sim\/cassettes)\//
 const DIFF_U0 = 'diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -M'.split(' ')
 const EXEMPT_LINE_RE = /^(?:import\b|export\s.*\bfrom\s|\/\/|\/\*|\*)|https?:\/\//
 
@@ -99,8 +98,6 @@ function changedFiles(root, base, o) {
   }
   return out
 }
-
-export const isEligible = path => ELIGIBLE_RE.test(path) && !EXCLUDED_RE.test(path)
 
 function runOxfmt(env, args, cwd) {
   const r = spawnSync(env.bin, [...env.flags, ...args], { cwd, ...GIT_IO, stdio: 'pipe' })

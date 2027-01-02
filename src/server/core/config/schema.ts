@@ -12,7 +12,9 @@
  */
 
 import { isAbsolute, resolve } from 'node:path'
+import { namesAnthropicModel } from '../../../shared/anthropic-model.ts'
 import { KOVO_PATH_ENV_KEYS, resolveKovoDataDir } from './kovo-paths.ts'
+import { unixSocketPathOverflow } from './unix-socket-path.ts'
 
 /** The only legal config key kinds. Adding `'pipeline'` here is forbidden by AGENTS.md. */
 export type ConfigKeyKind = 'operational' | 'safety'
@@ -33,9 +35,6 @@ export const CASSETTE_PLAYBACK_ENV = 'KOVO_LLM_CASSETTE_PLAYBACK'
 /** Target-load knob env names (authoritative; re-exported by `target-load-policy.ts`). */
 export const TARGET_LOAD_ENV_KEYS = Object.freeze({
   loopbackOriginMaxInFlight: 'KOVO_BROKER_LOOPBACK_IN_FLIGHT',
-  externalApexMaxRps: 'KOVO_EXTERNAL_APEX_MAX_RPS',
-  externalIpMaxRps: 'KOVO_EXTERNAL_IP_MAX_RPS',
-  externalIpMaxInFlight: 'KOVO_EXTERNAL_IP_MAX_IN_FLIGHT',
   phase0OriginConcurrency: 'KOVO_PHASE0_ORIGIN_CONCURRENCY',
   phase0BrowserConcurrency: 'KOVO_PHASE0_BROWSER_CONCURRENCY',
   baselineCaptureConcurrency: 'KOVO_BASELINE_CAPTURE_CONCURRENCY',
@@ -122,18 +121,6 @@ const MODEL_ENV_DESCRIPTORS = Object.fromEntries(
 
 /** Declarative registry of every host env key this layer owns (`buildKovoConfig` + budget resolvers). */
 export const KOVO_CONFIG_KEYS = Object.freeze({
-  allowLocalLab: {
-    env: 'KOVO_ALLOW_LOCAL_LAB',
-    kind: 'safety',
-    summary:
-      'Operator opt-in for http / loopback / private local-lab targets (exactly "1"; fail-closed).',
-  },
-  runTimeline: {
-    env: 'KOVO_DEV_RUN_TIMELINE',
-    kind: 'safety',
-    summary:
-      'Team-only run timeline page and API (exactly "1"; fail-closed). Steps are recorded either way.',
-  },
   allowedPorts: {
     env: 'KOVO_ALLOWED_PORTS',
     kind: 'safety',
@@ -214,10 +201,19 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     summary:
       "Tier 2 Judged attorney model: a saved model profile id (any provider family), unset = the run's tactical pool, `off` = skip.",
   },
+  kovoVersion: {
+    env: 'KOVO_VERSION',
+    kind: 'operational',
+    summary: 'Version label of a packaged Kovo build (the image build arg); "dev" means unknown.',
+  },
+  licenseKey: {
+    env: 'KOVO_LICENSE_KEY',
+    kind: 'operational',
+    summary: 'Kovo Pro license key; Settings → License can store one instead.',
+  },
 } as const satisfies Record<string, ConfigKeyDescriptor>)
 
 export interface SafetyConfig {
-  readonly allowLocalLab: boolean
   readonly allowedPorts: readonly number[]
   /** Absolute data dir (`KOVO_DATA_DIR`, else the `kovo-paths.ts` profile default). */
   readonly dataDir: string
@@ -307,11 +303,6 @@ export interface ModelEnvBootstrapConfig {
 // Canonical parsers (module-internal; lower layers consume the built `KovoConfig`)
 // ---------------------------------------------------------------------------
 
-/** Canonical safety opt-in: exactly `'1'`. Fail-closed — `'true'`, `'yes'`, `' 1'` stay OFF. */
-export function parseSafetyFlag(raw: string | undefined): boolean {
-  return raw === '1'
-}
-
 /** Comma-separated TCP ports; keeps only integers in `[1, 65535]`. */
 function parsePortList(raw: string | undefined): number[] {
   if (!raw) return []
@@ -347,8 +338,11 @@ function parsePositiveNumber(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
-// kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
-const UNIX_SOCKET_PATH_MAX_BYTES = 107
+/** A version label, trimmed; `null` when it is blank, not a string, or the Docker build default `dev`. */
+export function parseKovoVersion(raw: unknown): string | null {
+  const version = typeof raw === 'string' ? raw.trim() : ''
+  return version === '' || version.toLowerCase() === 'dev' ? null : version
+}
 
 /**
  * Fail-closed AF_UNIX socket path: absolute, already normalized (no `..`, `//`, or trailing `/`), NUL-free, and
@@ -361,9 +355,8 @@ function parseUnixSocketPath(envKey: string, raw: string): string {
   if (raw.includes('\0')) reject('it contains a NUL byte')
   if (!isAbsolute(raw)) reject('it must be an absolute path')
   if (resolve(raw) !== raw) reject('it must be a normalized path (no "..", "//", or trailing "/")')
-  const bytes = Buffer.byteLength(raw)
-  if (bytes > UNIX_SOCKET_PATH_MAX_BYTES)
-    reject(`it is ${bytes} bytes; AF_UNIX sun_path allows at most ${UNIX_SOCKET_PATH_MAX_BYTES}`)
+  const over = unixSocketPathOverflow(raw)
+  if (over) reject(`it is ${over.bytes} bytes; AF_UNIX sun_path allows at most ${over.maxBytes}`)
   return raw
 }
 
@@ -385,7 +378,6 @@ export function buildEngineRunConfig(env: ConfigEnv): Readonly<EngineRunConfig> 
 /** Parse only the safety slice (hot-path friendly: touches four keys). */
 export function buildSafetyConfig(env: ConfigEnv): Readonly<SafetyConfig> {
   return Object.freeze({
-    allowLocalLab: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLocalLab.env]),
     allowedPorts: Object.freeze(parsePortList(env[KOVO_CONFIG_KEYS.allowedPorts.env])),
     dataDir: resolveKovoDataDir(env),
     dockerHost: env[KOVO_CONFIG_KEYS.dockerHost.env]?.trim() || null,
@@ -422,9 +414,6 @@ export type Tier2AttorneyConfig =
 /** Stable error code for the permanent Flash-only Tier 2 Judged policy (never an Anthropic attorney). */
 export const TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN = 'TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN'
 
-/** Anthropic provider / model-family names a Tier 2 attorney identifier may never contain (case-insensitive). */
-const ANTHROPIC_MODEL_FAMILY = ['claude', 'sonnet', 'opus', 'haiku', 'anthropic'] as const
-
 /**
  * Fail closed when a Tier 2 attorney identifier (profile id, model id, or endpoint) names an Anthropic model or
  * provider: the Defense-Attorney pass permanently runs on DeepSeek Flash.
@@ -433,10 +422,7 @@ export function assertTier2AttorneyNotAnthropic(
   subject: string,
   ...identifiers: readonly string[]
 ): void {
-  const hit = identifiers.find(id => {
-    const folded = id.toLowerCase()
-    return ANTHROPIC_MODEL_FAMILY.some(name => folded.includes(name))
-  })
+  const hit = identifiers.find(namesAnthropicModel)
   if (hit === undefined) return
   throw new Error(
     `${TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN}: ${KOVO_CONFIG_KEYS.tier2AttorneyProfile.env} resolves ${subject} ` +
@@ -451,6 +437,16 @@ export function buildTier2AttorneyConfig(env: ConfigEnv): Readonly<Tier2Attorney
   if (raw === 'off') return Object.freeze({ kind: 'off' })
   assertTier2AttorneyNotAnthropic('profile id', raw)
   return Object.freeze({ kind: 'profile', profileId: raw })
+}
+
+/** Parse only the build's own version label (`KOVO_VERSION`); `null` when unknown. */
+export function buildKovoVersion(env: ConfigEnv): string | null {
+  return parseKovoVersion(env[KOVO_CONFIG_KEYS.kovoVersion.env])
+}
+
+/** The Kovo Pro license key text (`KOVO_LICENSE_KEY`); `null` when unset or blank. `license.ts` verifies it. */
+export function buildLicenseKey(env: ConfigEnv): string | null {
+  return env[KOVO_CONFIG_KEYS.licenseKey.env]?.trim() || null
 }
 
 /** Pure: env snapshot → deeply frozen, typed `KovoConfig`. Never reads `process.env` itself. */

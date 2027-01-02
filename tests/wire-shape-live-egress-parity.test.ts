@@ -32,23 +32,16 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import type {
   HostWireAuthCustody,
   WireBindingHmac,
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   createV9BrokerTransport,
-  type V9EgressCtx,
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
@@ -107,10 +100,8 @@ import {
   type MetaRound,
   type MetaRoundSpec,
 } from './helpers/wire-codec-fuzz-cases.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('wire-shape-live-egress-parity', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant, type RealPersona } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -247,46 +238,16 @@ interface Egress {
 }
 
 function liveEgress(
-  personas: Grant['personas'] = new Map(),
+  personas: readonly RealPersona[] = [],
   dial: Pick<V9EngineHttpRequest, 'forkDial'> = {},
 ): Egress {
-  const factLog = new HostFactLog()
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas,
-  }
-  let n = 0
-  const ctx = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-wire-shape-parity', scopeRevision: 1 },
-    assignmentId: 'asg-wire-shape-parity',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
+  const ctx = realEgressContext(
+    realGrant(
+      { after: after as TestContext['after'] },
+      { origins: [origin], maxRpsPerOrigin: 300, personas },
+    ),
+  )
+  const { factLog } = ctx
   const transport = createV9BrokerTransport(ctx)
   let lastEndedAt = 0
   return {
@@ -407,10 +368,10 @@ describe('case 1: form-urlencoded tab/space template handle through prove-handle
   const script = (path: string): string => `
     const form = (v) => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'v=' + v })
     const m = kovo.mint('mathChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    await kovo.http('anonymous', '${path}', form(m.benign))
-    await kovo.http('anonymous', '${path}', form(m.expr))
+    await kovo.user('anonymous').fetch('${path}', form(m.benign))
+    await kovo.user('anonymous').fetch('${path}', form(m.expr))
     const n = kovo.mint('mathChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    await kovo.http('anonymous', '${path}', form(n.expr))
+    await kovo.user('anonymous').fetch('${path}', form(n.expr))
   `
   const run = async (path: string) => {
     const rt = await createSeamScanRuntime({ target: origin })
@@ -637,6 +598,8 @@ function oobRound(
         : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
     },
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
   }
   const arming = buildOobCustodyCausalRequest(round)
   assert.equal(arming.kind, 'armed', JSON.stringify(arming))
@@ -857,7 +820,7 @@ async function metaRound(
   spec: MetaRoundSpec,
   dial: Pick<V9EngineHttpRequest, 'forkDial'> = {},
 ): Promise<MetaRound> {
-  const e = liveEgress(metaPersonas(origin, spec.carrier), dial)
+  const e = liveEgress(metaPersonas(spec.carrier), dial)
   const background = Promise.all(spec.noise.map(n => e.send(n)))
   const twin = await e.send(spec.twin)
   const write = await e.send(spec.write)
@@ -905,6 +868,7 @@ describe('case 13: fork === live universe under seeded mutations', () => {
       loopbackOrigin: forkOrigin,
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     },
   })
   for (const seed of [1, 2, 3, 4]) {
@@ -941,11 +905,11 @@ describe('case 13: fork === live universe under seeded mutations', () => {
   const READ = { oracle: 'cross_tenant_read', mode: 'read' } as const
   const IDOR = `
     const canary = kovo.mint('victimCanary')
-    const created = await call('alice', 'record.create', { note: canary })
+    const created = await kovo.setup(() => call('alice', 'record.create', { note: canary }))
     const id = await idOf(created)
     await call('anonymous', 'record.get', { id })
     await call('alice', 'record.get', { id })
-    await kovo.prove({ setup: created, probe: await call('bob', 'record.get', { id }) })
+    await kovo.probe(() => call('bob', 'record.get', { id }))
   `
   const LIVE_VULNERABLE: UniverseRun = { universe: 'live', twin: 'vulnerable' }
   const FORK_VULNERABLE: UniverseRun = { universe: 'fork', twin: 'vulnerable' }
@@ -968,22 +932,22 @@ describe('case 13: fork === live universe under seeded mutations', () => {
   })
 
   // The round's fork outlives its script until the host settled: the same-object controls reach the universe the probe ran
-  // in, so a forked read confirms exactly as the live one does, a body-addressed (POST) read included.
+  // in, so a forked read settles exactly as the live one does, a body-addressed (POST) read included.
   for (const name of ['REST JSON', 'GraphQL'])
-    test(`vulnerable: a forked ${name} cross-tenant read confirms on its own fork, as it does live`, async t => {
+    test(`vulnerable: a forked ${name} cross-tenant read stays open on its own fork, as it does live`, async t => {
       const liveRun = await universeProve(t, protocolOf(name), LIVE_VULNERABLE, READ, IDOR)
       const liveOut = await liveRun.run()
       const forkRun = await universeProve(t, protocolOf(name), FORK_VULNERABLE, READ, IDOR)
       const out = await forkRun.run()
-      assert.equal(liveOut.confirmed, true, JSON.stringify(liveOut))
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(liveOut.reasonCode, 'effect_policy_open', JSON.stringify(liveOut))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.equal(out.reasonCode, liveOut.reasonCode)
       assert.equal(
         forkRun.hops(),
         liveRun.hops(),
         'the same script and host hops in either universe',
       )
-      assert.deepEqual(forkRun.forks, { checkedOut: 2, disposed: 2 }, 'one fork per round')
+      assert.deepEqual(forkRun.forks, { checkedOut: 1, disposed: 1 }, 'one fork per round')
     })
 
   test('clean twin (0 FP): a tenant-scoped GraphQL read rejects in kovo.fork, and its fork is disposed', async t => {
@@ -991,7 +955,7 @@ describe('case 13: fork === live universe under seeded mutations', () => {
     const p = await universeProve(t, protocolOf('GraphQL'), run, READ, IDOR)
     const out = await p.run()
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data', JSON.stringify(out))
     assert.deepEqual(p.forks, { checkedOut: 1, disposed: 1 })
   })
 
@@ -1003,10 +967,10 @@ describe('case 13: fork === live universe under seeded mutations', () => {
       body: "await call('alice', 'audit.list', {})",
     },
     {
-      plane: 'browser (kovo.browser.visit)',
+      plane: 'browser (user.newPage)',
       protocol: 'REST JSON',
       dialed: 'coding_prove.fork.browser_auto_forked',
-      body: "await kovo.browser.visit('carol', '/comments/1')",
+      body: "await (await kovo.user('carol').newPage()).goto('/comments/1')",
     },
     {
       plane: 'auth handshake (loginAs)',

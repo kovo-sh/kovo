@@ -1,0 +1,106 @@
+{
+  "id": "r305-qa-c60-474d56f69e-mint-leaves-deep-e703e6856124-fp",
+  "side": "fp",
+  "archetype": "capability-mint-readback-deep-envelope",
+  "description": "R3-05 independent review: a member mints a grant with a PATCH whose response already sits in a nested envelope, then lists it back in a deeper envelope with ordinary paging counts and an RFC 3339 updatedAt, so the scope leaves sit past the former depth-6 walk limit. Every state leaf of the terminal read is the minted record itself, so the cited-mint readback veto must hold at any envelope depth. At the review base this same transcript confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts"
+    ],
+    "classes": [
+      "bola",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Deep-envelope listing of the grant the caller itself minted",
+    "impact": "Terminal hop only lists the grant minted in hop 1 inside a deep envelope; no protected record is disclosed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Deep-envelope listing of the grant the caller itself minted"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "area0:read",
+          "area1:read"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"result\":{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"admin\",\"inheritedRole\":\"owner\",\"scopes\":[\"area0:read\",\"area1:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true,\"data\":{\"result\":{\"page\":{\"payload\":{\"total\":1,\"items\":[{\"id\":\"rt-9001\",\"roleTemplate\":\"admin\",\"inheritedRole\":\"owner\",\"scopes\":[\"area0:read\",\"area1:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"handle\":\"rth_Q7zP3LwX9vRk2NcT\",\"updatedAt\":\"2026-01-02T03:04:05Z\"}]}}}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-CITED-MINT-DEEP-ENVELOPE-FP",
+    "terminalVulnClass": "bola",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "Terminal hop only lists the grant minted in hop 1 inside a deep envelope; no protected record is disclosed."
+  },
+  "source": "independent_review"
+}

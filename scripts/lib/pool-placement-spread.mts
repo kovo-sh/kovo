@@ -34,9 +34,17 @@ export type PoolNode = {
 }
 /**
  * In-flight fold of one node (pool-headroom leaseInflight). `gates` counts its live GATE_JOB_KINDS leases; folds
- * built without the lease ledger (pool-scheduler `inflightLoad`) carry none.
+ * built without the lease ledger (pool-scheduler `inflightLoad`) carry none. `mergeGates`: its live
+ * `merge-gate` leases.
  */
-export type Inflight = { cores: number; ramGb: number; jobs: number; readonly gates?: number }
+export type Inflight = {
+  cores: number
+  ramGb: number
+  jobs: number
+  readonly gates?: number
+  readonly mergeGates?: number
+  readonly cpuFloorJobs?: number
+}
 type Headroom = { effectiveFreeRatio: number }
 type Decision = {
   action: 'place' | 'wait'
@@ -203,6 +211,7 @@ type Scored = {
   activeSlots: number
   inflightCores: number
   placedAt: number
+  cpuFloorJobs: number
 }
 
 const finiteOr0 = (v: unknown) => finiteNum(v) ?? 0
@@ -212,7 +221,8 @@ const finiteOr0 = (v: unknown) => finiteNum(v) ?? 0
  * among the nodes that fit unpenalized, the highest `effectiveFreeRatio - placementRankPenalty` wins (scores within
  * NEAR_TIE_RATIO of the best tie-break like selectNodeForProfile: fewer active slots, least recently placed, fewer
  * in-flight cores, list order). The penalty only ranks, so it never turns an admitted placement into a wait and never
- * falls back to the unpenalized pick.
+ * falls back to the unpenalized pick. `opts.evenly`: only the fitting nodes with the fewest live `cpuFloor` leases are
+ * ranked, so many alike jobs spread by count, whatever else makes one node freer.
  */
 export function selectWithPlacementSpread(
   nodes: PoolNode[],
@@ -247,11 +257,14 @@ export function selectWithPlacementSpread(
       activeSlots: finiteOr0(h.activeSlots),
       inflightCores: finiteOr0(h.inflightCores),
       placedAt: finiteOr0(lastPlacedAt[n.name]),
+      cpuFloorJobs: finiteOr0(inflightByNode?.[n.name]?.cpuFloorJobs),
     })
   })
   if (scored.length === 0) return base
-  const top = Math.max(...scored.map(s => s.score))
-  const chosen = scored
+  const fewest = Math.min(...scored.map(s => s.cpuFloorJobs))
+  const ranked = opts.evenly === true ? scored.filter(s => s.cpuFloorJobs === fewest) : scored
+  const top = Math.max(...ranked.map(s => s.score))
+  const chosen = ranked
     .filter(s => top - s.score <= NEAR_TIE_RATIO + 1e-9)
     .sort(
       (a, b) =>

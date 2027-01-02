@@ -1,5 +1,5 @@
 /**
- * Realm membrane snapshot (`prove-realm-snapshot.ts`): `kovo.http` normalizes its arguments on the host queue, outside
+ * Realm membrane snapshot (`prove-realm-snapshot.ts`): `user.fetch` normalizes its arguments on the host queue, outside
  * the round's V8 watchdog, so script code reachable from an argument (getter, Proxy trap, own `toString` / `valueOf`,
  * a patched realm prototype behind a boxed primitive or a byte view) must run only inside the realm call frame, or
  * never. A script-supplied value that would need script code to read fails closed as `sandbox_api_misuse`; plain
@@ -12,7 +12,6 @@ import { describe, it } from 'node:test'
 import { Script } from 'node:vm'
 import ts from 'typescript-v6'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { isRealmBinaryShim } from '../src/server/verify/coding-prove/prove-sandbox-binary.ts'
 import { realmBodyCarrierOf } from '../src/server/verify/coding-prove/prove-form-carriers.ts'
@@ -26,8 +25,12 @@ import {
   buildProveSandboxGlobals,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import {
+  NO_REALM_HANDLES,
+  snapshotRealmInput,
+} from '../src/server/verify/coding-prove/prove-realm-snapshot.ts'
 import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
@@ -77,7 +80,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
       let gets = 0
       const headers = new Proxy({ 'x-a': '1' }, { get(t, k) { traps++; return t[k] } })
       const init = { get headers() { gets++; return headers } }
-      const p = kovo.http('alice', '/api/items', init)
+      const p = kovo.user('alice').fetch('/api/items', init)
       console.log('sync', traps + '/' + gets)
       await p
       console.log('after', traps + '/' + gets)
@@ -91,7 +94,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
     const { out, sent } = await runScript(`
       let ran = 0
       const v = { toString() { ran++; return 'x' }, valueOf() { ran++; return 1 } }
-      try { await kovo.http('alice', '/api/items', { headers: { 'x-a': v } }) } catch (e) {
+      try { await kovo.user('alice').fetch('/api/items', { headers: { 'x-a': v } }) } catch (e) {
         console.log('code', e.reasonCode)
       }
       console.log('ran', String(ran))
@@ -102,7 +105,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a non-terminating toString fails closed promptly instead of hanging the host', async () => {
     const { out, sent, elapsedMs } = await runScript(
-      `await kovo.http('alice', '/api/items', { headers: { 'x-a': { toString() { for (;;) {} } } } })`,
+      `await kovo.user('alice').fetch('/api/items', { headers: { 'x-a': { toString() { for (;;) {} } } } })`,
       500,
     )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
@@ -121,7 +124,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a non-terminating getter is bounded by the round watchdog (never on the host queue)', async () => {
     const { out, sent, elapsedMs } = await runScript(
-      `await kovo.http('alice', '/api/items', { get headers() { for (;;) {} } })`,
+      `await kovo.user('alice').fetch('/api/items', { get headers() { for (;;) {} } })`,
       80,
     )
     assert.equal(out.reasonCode, 'sandbox_timeout')
@@ -136,7 +139,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a throwing getter surfaces to the script as its own catchable error', async () => {
     const { out, sent } = await runScript(`
-      try { await kovo.http('alice', '/api/items', { get headers() { throw new Error('boom') } }) } catch (e) {
+      try { await kovo.user('alice').fetch('/api/items', { get headers() { throw new Error('boom') } }) } catch (e) {
         console.log('msg', e.message)
       }
     `)
@@ -150,8 +153,8 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
       String.prototype.toString = function () { ran++; for (;;) {} }
       const TA = Object.getPrototypeOf(Uint8Array.prototype)
       Object.defineProperty(TA, 'buffer', { get() { ran++; for (;;) {} } })
-      await kovo.http('alice', '/s', { headers: { 'x-a': new String('q') }, json: { s: new String('w') } })
-      await kovo.http('alice', '/b', { method: 'PUT', body: new Uint8Array([0x72, 0x61, 0x77]) })
+      await kovo.user('alice').fetch('/s', { headers: { 'x-a': new String('q') }, json: { s: new String('w') } })
+      await kovo.user('alice').fetch('/b', { method: 'PUT', body: new Uint8Array([0x72, 0x61, 0x77]) })
       console.log('ran', String(ran))
     `)
     assert.deepEqual(notesOf(out), { ran: '0' })
@@ -169,7 +172,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
       Number.prototype.toString = spin
       Number.prototype.valueOf = spin
       Boolean.prototype.valueOf = spin
-      await kovo.http('alice', '/j', {
+      await kovo.user('alice').fetch('/j', {
         method: 'POST',
         json: { d: new Date(5), n: new Number(7), b: new Boolean(true), s: new String('w') },
       })
@@ -186,7 +189,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a json body holding a realm function / own toJSON fails closed before any send', async () => {
     const { out, sent } = await runScript(
-      `await kovo.http('alice', '/j', { json: { a: { toJSON() { for (;;) {} } } } })`,
+      `await kovo.user('alice').fetch('/j', { json: { a: { toJSON() { for (;;) {} } } } })`,
       500,
     )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
@@ -196,8 +199,8 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('realm shim carriers still resolve by identity (URLSearchParams query / body)', async () => {
     const { sent } = await runScript(`
-      await kovo.http('alice', '/q', { query: new URL('http://x/?w=9').searchParams })
-      await kovo.http('alice', '/f', { method: 'POST', body: new URLSearchParams({ c: '3' }) })
+      await kovo.user('alice').fetch('/q', { query: new URL('http://x/?w=9').searchParams })
+      await kovo.user('alice').fetch('/f', { method: 'POST', body: new URLSearchParams({ c: '3' }) })
     `)
     assert.equal(new URL(sent[0]!.url).search, '?w=9')
     assert.equal(sent[1]!.body, 'c=3')
@@ -282,9 +285,17 @@ describe('prove realm membrane snapshot: the host normalizer never runs traps or
     const shared = { k: 'v' }
     const cyclic: Record<string, unknown> = { shared, again: shared }
     cyclic['self'] = cyclic
-    const out = normalizeProveHttpCall('alice', '/x', { json: cyclic }).req.json as typeof cyclic
+    const fail = (problem: string) => new Error(problem)
+    const out = snapshotRealmInput(cyclic, 'args', NO_REALM_HANDLES, fail) as typeof cyclic
     assert.equal(out['self'], out, 'cycles survive the snapshot')
     assert.equal(out['shared'], out['again'], 'shared references stay shared')
+    const sent = normalizeProveHttpCall('alice', '/x', { json: { shared, again: shared } }).req
+      .json as typeof cyclic
+    assert.equal(sent['shared'], sent['again'], 'a json body keeps shared references shared')
+    misuse(
+      () => normalizeProveHttpCall('alice', '/x', { json: cyclic }),
+      /"json" is not JSON-serializable \(cyclic value\)/,
+    )
   })
 
   it('byte bodies and URLSearchParams carriers snapshot unchanged', () => {
@@ -505,67 +516,90 @@ describe('prove realm membrane snapshot: realm built-ins and Blob / FormData nev
   })
 })
 
-describe('prove realm membrane snapshot: kovo.browser steps are snapshotted before any host read', () => {
-  const reached: unknown[] = []
-  const api = createProveBrowserApi({
-    browserPort: {
-      visitPage: async () => {
+describe('prove realm membrane: live page arguments run script code only under the round watchdog', () => {
+  /** One explore script over a live page; every load or action reaching the browser port lands in `reached`. */
+  async function pageRound(script: string, timeoutMs = 30_000) {
+    const reached: unknown[] = []
+    const port = withRenderedLivePages({
+      visitPage: async (_persona, url) => {
+        reached.push(url)
         throw new Error('port reached')
       },
       runSession: async (_persona, _url, steps) => {
         reached.push(steps)
         throw new Error('port reached')
       },
-    },
-    emitCounter: () => undefined,
-    onCapturedExchange: () => undefined,
-    allowedOrigins: ['http://127.0.0.1:9'],
-    personas: ['alice'],
-    custody: testBrowserCustody(),
-  })
-  const realm = buildProveSandboxGlobals(
-    {},
-    {},
-    new ProveRoundClock(liveHostRuntime),
-    INERT_PROVE_SCRIPT_GLOBALS,
-  )
-  realm['hits'] = 0
-  const realmSteps = (source: string): unknown =>
-    new Script(source, { filename: 'browser-steps.js' }).runInContext(realm)
-  const misuseOf = async (run: () => Promise<unknown>): Promise<string> => {
-    const err = await run().then(
-      () => assert.fail('the browser call did not fail closed'),
-      (e: unknown) => e,
-    )
-    assert.ok(err instanceof ProveSandboxApiMisuseError, String(err))
-    return err.message
-  }
-
-  it('a Proxy / getter / patched realm built-in step fails closed without running script code', async () => {
-    const hostile = [
-      `[new Proxy({ kind: 'click', selector: 'a' }, { get() { globalThis.hits++ }, ownKeys() { globalThis.hits++; return [] } })]`,
-      `[{ get kind() { globalThis.hits++; return 'click' }, selector: 'a' }]`,
-      `Object.defineProperty(Date.prototype, 'kind', { get() { globalThis.hits++; return 'click' } }); [new Date(0)]`,
-    ]
-    const problems: string[] = []
-    for (const source of hostile) {
-      problems.push(await misuseOf(() => api.session('alice', '/', realmSteps(source) as never)))
-    }
-    assert.equal(realm['hits'], 0, 'a step hook ran on the host')
-    assert.equal(reached.length, 0)
-    assert.ok(problems[0]?.startsWith('args[2][0] is a Proxy'), problems[0])
-    assert.ok(problems[1]?.startsWith('args[2][0].kind is a getter'), problems[1])
-    assert.ok(problems[2]?.startsWith('steps[0].kind must be'), problems[2])
-  })
-
-  it('options carrying a getter fail closed; plain host steps still reach the port', async () => {
-    const opts = realmSteps(`({ get timeoutMs() { globalThis.hits++; return 5 } })`)
-    const problem = await misuseOf(() => api.visit('alice', '/', opts as never))
-    assert.ok(problem.startsWith('args[2].timeoutMs is a getter'), problem)
-    assert.equal(realm['hits'], 0)
-    await assert.rejects(api.session('alice', '/', [{ kind: 'click', selector: '#go' }]), {
-      message: 'port reached',
     })
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'realm-live-page',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: attestedPersonas([...PERSONAS]),
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+      browserPort: {
+        kind: 'bound',
+        forRound: () => port,
+        crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+      },
+    })
+    return { out: await host.runExploreScript({ script, timeoutMs }), reached }
+  }
+  const PAGE = "const page = await kovo.user('alice').newPage();"
+
+  it('a Proxy url or a patched realm built-in fails closed without running script code', async () => {
+    const hostile = [
+      [
+        `await page.goto(new Proxy({}, { get() { globalThis.hits++; return 'a' } }))`,
+        /^url must be a non-empty string/,
+      ],
+      [
+        `Object.defineProperty(Date.prototype, 'name', { get() { globalThis.hits++; return 'a' } });
+         await page.locator('#f').setInputFiles([new Date(0)])`,
+        /files\[0\] needs string name, mimeType and content/,
+      ],
+      [
+        `await page.locator({ toString() { globalThis.hits++; return '#go' } }).click()`,
+        /selector must be a string/,
+      ],
+    ] as const
+    for (const [call, problem] of hostile) {
+      const { out, reached } = await pageRound(
+        `${PAGE} globalThis.hits = 0
+         try { ${call} } catch (e) { return [globalThis.hits, e.name, e.message] }`,
+      )
+      assert.equal(out.ok, true, JSON.stringify(out.error))
+      const [hits, name, message] = out.returnValue as readonly unknown[]
+      assert.equal(name, 'ProveSandboxApiMisuseError', `${call}: ${JSON.stringify(out)}`)
+      assert.match(String(message).replace(/^live page: /, ''), problem)
+      assert.equal(hits, 0, `a hook ran: ${call}`)
+      assert.deepEqual(reached, [])
+    }
+  })
+
+  for (const [what, call] of [
+    ['newPage options getter', `kovo.user('alice').newPage({ get viewport() { for (;;) {} } })`],
+    ['goto url Proxy trap', `page.goto(new Proxy({}, { ownKeys() { for (;;) {} } }))`],
+    ['goto options getter', `page.goto('/', { get timeout() { for (;;) {} } })`],
+    [
+      'file getter',
+      `page.locator('#f').setInputFiles([{ get name() { for (;;) {} }, mimeType: 'text/plain', buffer: Buffer.from('x') }])`,
+    ],
+    [
+      'file Proxy trap',
+      `page.locator('#f').setInputFiles([new Proxy({ name: 'a' }, { get() { for (;;) {} } })])`,
+    ],
+  ] as const)
+    it(`a never-returning ${what} is ended by the round deadline, never on the host stack`, async () => {
+      const { out, reached } = await pageRound(`${PAGE} await ${call}`, 400)
+      assert.equal(out.ok, false, JSON.stringify(out))
+      assert.equal(out.error?.reasonCode, 'sandbox_timeout', JSON.stringify(out.error))
+      assert.deepEqual(reached, [])
+    })
+
+  it('plain arguments still reach the port', async () => {
+    const { out, reached } = await pageRound(`${PAGE} await page.locator('#go').click()`)
+    assert.equal(out.error?.message, 'port reached')
     assert.deepEqual(reached, [[{ kind: 'click', selector: '#go' }]])
   })
 })

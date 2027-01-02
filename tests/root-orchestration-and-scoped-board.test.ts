@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { resolveMaxSubWorkers } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import type { KovoConcurrencyTopology } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import {
-  recordSharedReconRefusal,
-  SeamBrokerRefusal,
-} from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import {
   RefusedWriteFrontier,
   refusedWriteLeadSink,
@@ -23,12 +15,6 @@ import {
   withRootIdentity,
   workerAssignmentIdOf,
 } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
-import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import {
-  createSwarmRunLedger,
-  type MinimalSwarmRuntime,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
@@ -47,12 +33,11 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
-import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
-
-const FORKABLE = { kind: 'fork_available' } as const
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const NOW = 1_000_000
@@ -63,8 +48,8 @@ const call = (name: string, args: unknown): SwarmLlmToolCall => ({
   function: { name, arguments: JSON.stringify(args) },
 })
 
-function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+function harness(topology: KovoConcurrencyTopology, provesRun = 0, confirmed = 0) {
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const host: RootOrchestrationHost = {
@@ -72,25 +57,27 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async waitSec => ({
-      text: JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
-      reports: 0,
-      openLeads: 0,
-    }),
     provesRun: () => ({ authz: provesRun, nonAuthz: 0 }),
-    confirmed: () => ({ authz: 0, nonAuthz: 0 }),
+    confirmed: () => ({ authz: confirmed, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0.25,
+    mainPartMoney: () => moneyLeft(2, 0.25),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }
@@ -99,7 +86,7 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -159,11 +146,14 @@ describe('RootOrchestrator control tools', () => {
       return o.kind === 'output' ? o.text : ''
     }
     assert.match(
-      await text({ area: './src//api/', brief: 'read guards' }),
+      await text({ duty: 'prover', area: './src//api/', brief: 'read guards' }),
       /^spawned w1 area='src\/api'; /,
     )
-    assert.match(await text({ area: 'src/api/users', brief: 'probe' }), /^spawned w2 /)
-    assert.match(await text({ area: 'src/api', brief: 'probe' }), /^spawned w3 /)
+    assert.match(
+      await text({ duty: 'prover', area: 'src/api/users', brief: 'probe' }),
+      /^spawned w2 /,
+    )
+    assert.match(await text({ duty: 'prover', area: 'src/api', brief: 'probe' }), /^spawned w3 /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area]),
       [
@@ -174,17 +164,22 @@ describe('RootOrchestrator control tools', () => {
     )
     assert.equal(counters.filter(c => c === 'root.spawn').length, 3)
     assert.match(await text({ area: 'x' }), /area and brief are required/)
-    assert.match(await text({ area: '../etc', brief: 'y' }), /not a repo-relative path prefix/)
+    assert.match(
+      await text({ duty: 'prover', area: '../etc', brief: 'y' }),
+      /not a repo-relative path prefix/,
+    )
   })
 
   it('keeps spawn_worker in the run-constant schema and refuses cleanly at max_children = 0', async () => {
     assert.deepEqual(
       COORDINATOR_SWARM_TOOLS.map(t => t.name),
-      ['spawn_worker', 'wait_for_workers', 'message_worker', 'stop_worker', 'finish_scan'],
+      ['spawn_worker', 'message_worker', 'stop_worker', 'finish_scan'],
     )
     const { root, launched } = harness({ explicitOverride: 1 })
     assert.equal(root.topology.maxChildren, 0)
-    const out = await root.dispatch(call('spawn_worker', { area: 'src', brief: 'x' }))
+    const out = await root.dispatch(
+      call('spawn_worker', { duty: 'prover', area: 'src', brief: 'x' }),
+    )
     assert.deepEqual(out, {
       kind: 'output',
       text: '[host facts] spawn_worker refused: active_children=0 max_children=0',
@@ -213,39 +208,55 @@ describe('RootOrchestrator control tools', () => {
       counters.some(c => c.startsWith('root.finish.reflection')),
       false,
     )
-    const after = await root.dispatch(call('spawn_worker', { area: 'a', brief: 'b' }))
+    const after = await root.dispatch(
+      call('spawn_worker', { duty: 'prover', area: 'a', brief: 'b' }),
+    )
     assert.match(
       after.kind === 'output' ? after.text : '',
       /already accepted \(disposition=inconclusive\)/,
     )
   })
 
+  it('reports a verified claim as verified only on a host confirmation, and never holds it', async () => {
+    for (const [confirmed, status] of [
+      [0, 'inconclusive'],
+      [1, 'verified'],
+    ] as const) {
+      const { root, counters } = harness({ explicitOverride: 2 }, 3, confirmed)
+      const fin = await root.dispatch(
+        call('finish_scan', { disposition: 'verified', summary: 's' }),
+      )
+      assert.deepEqual(fin, { kind: 'finished', disposition: status, summary: 's' })
+      assert.equal(root.disposition, status)
+      assert.ok(counters.includes(`root.finish.${status}`), counters.join(','))
+    }
+  })
+
   it('accepts call #1 after proves ran, and narration-only turns never terminate', async () => {
     const { root } = harness({ explicitOverride: 2 }, 3)
-    const n = root.narrationOnly()
-    assert.equal(n.kind, 'continue')
     assert.equal(
-      n.notice,
-      '[host notice] No tool called (narration only). active_workers=0 active_finders=0 active_provers=0 ' +
-        'queued_provers=0 idle_slots=1 spend=$0.25/$2.00 elapsed=30s/630s.',
+      root.narrationOnly(),
+      '[host notice] No tool called (narration only). No worker is running, so nothing will wake you: ' +
+        'call a tool to go on. The scan stays open until finish_scan.',
     )
     assert.equal(root.disposition, null)
     const fin = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
     assert.deepEqual(fin, { kind: 'finished', disposition: 'budget', summary: 's' })
   })
 
-  it('routes wait_for_workers to the host and message_worker to a targeted board note', async () => {
+  it('refuses the retired wait_for_workers and routes message_worker to a targeted board note', async () => {
     const { board, root } = harness({ explicitOverride: 3 })
-    const w = await root.dispatch(call('wait_for_workers', { waitSec: 5 }))
-    assert.deepEqual(w, { kind: 'output', text: '{"wokeOn":"heartbeat","waitSec":5}' })
-    const neg = await root.dispatch(call('wait_for_workers', { waitSec: -1 }))
-    assert.match(neg.kind === 'output' ? neg.text : '', /positive number/)
+    const retired = await root.dispatch(call('wait_for_workers', {}))
+    assert.match(
+      retired.kind === 'output' ? retired.text : '',
+      /^unknown tool 'wait_for_workers' \(root tools: spawn_worker, message_worker, stop_worker, finish_scan\)$/,
+    )
     const absent = await root.dispatch(call('message_worker', { workerId: 'w9', message: 'hi' }))
     assert.match(
       absent.kind === 'output' ? absent.text : '',
       /^\[host facts\] message_worker refused: w9 is not running/,
     )
-    await root.dispatch(call('spawn_worker', { area: 'lib', brief: 'b' }))
+    await root.dispatch(call('spawn_worker', { duty: 'prover', area: 'lib', brief: 'b' }))
     const sent = await root.dispatch(
       call('message_worker', { workerId: 'w1', message: 'check lib/auth' }),
     )
@@ -269,7 +280,7 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
   })
 
   it('delivers only confirmations, own messages and overlapping-area lifecycle (O(N), not full fan-out)', () => {
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const spawn = (id: string, area: string) => {
       board.recordWorkerLifecycle(id, { phase: 'spawned', area })
     }
@@ -319,61 +330,49 @@ describe('raw board lead counts', () => {
     const { board, root } = harness({ explicitOverride: 5 })
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     assert.match(root.hostFacts(), / board_leads=1 /)
-    await root.dispatch(call('spawn_worker', { area: 'src/billing', brief: 'b' }))
+    await root.dispatch(call('spawn_worker', { duty: 'prover', area: 'src/billing', brief: 'b' }))
     assert.match(root.hostFacts(), / board_leads=1 /, 'the Root judges coverage, not the host')
   })
 })
 
-describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery', () => {
-  const ORIGIN = 'http://127.0.0.1:4013'
-
-  it("the Root's refused DELETE becomes a board lead and a tier0Open obligation (root_agent caller)", async () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+describe('W5-5: Root refused writes and whole-target leads', () => {
+  it("the Root's refused DELETE becomes a tier0Open obligation, never a board lead (root_agent caller)", async t => {
+    const board = new SwarmBoard()
     const frontier = new RefusedWriteFrontier()
     const counters: string[] = []
     const sink = refusedWriteLeadSink(board, frontier, 'root', n => void counters.push(n))
-    const sent: unknown[] = []
-    const base = {
-      broker: { send: async (_persona: string, req: unknown) => void sent.push(req) },
-      kernel: {
-        runProofScript: async (input: unknown) => void sent.push(input),
-        runExploreScript: async (input: unknown) => void sent.push(input),
-      },
-      workspaces: HOST_ONLY_TEST_WORKSPACES,
-    } as unknown as MinimalSwarmRuntime
-    const rootRt = withRootIdentity(base, 'root', sink)
-    await rootRt.broker.send('alice', {
-      method: 'DELETE',
-      url: `${ORIGIN}/api/items/12`,
-      round: { kind: 'no_round', reason: 'test' },
+    const { origin } = await listenDisposable(t, (_req, res) => void res.end('{}'))
+    const run = await realSwarmRuntime(t, {
+      target: origin,
+      personas: { alice: account('t1') },
     })
-    const caller = (sent[0] as { caller: RuntimeRoundCaller }).caller
-    assert.equal(caller.kind, 'root_agent')
+    const { rt: base, sent } = run.watchSends()
+    const rootRt = withRootIdentity(base, 'root', sink)
+    await assert.rejects(
+      rootRt.broker.send('alice', {
+        method: 'DELETE',
+        url: `${origin}/api/items/12`,
+        round: { kind: 'no_round', reason: 'test' },
+      }),
+      { reasonCode: 'shared_recon_destructive_refused' },
+    )
+    const caller = sent[0]?.caller
+    assert.equal(caller?.kind, 'root_agent')
     // The Root keeps the run-session assignment and run signal.
-    const run = new AbortController().signal
+    const { signal } = new AbortController()
     assert.equal(workerAssignmentIdOf('sess', caller), 'sess')
     assert.equal(callerWorkerIdOf(caller, 'root'), 'root')
-    assert.equal(roundCancelOf(run, caller), run)
-    const refusal = new SeamBrokerRefusal(
-      'BROKER_DENIED',
-      ORIGIN,
-      'shared_recon_destructive_refused',
-    )
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12', FORKABLE)
+    assert.equal(roundCancelOf(signal, caller), signal)
     assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
-    const leads = boardLeadRows(board.readDeltaSince(0).events)
-    assert.deepEqual(
-      leads.map(l => [l.workerId, l.targetArea, l.route]),
-      [['root', 'api/items/{id}', 'DELETE /api/items/{id}']],
-    )
-    assert.deepEqual(counters, ['board.refused_write_posted'])
+    assert.deepEqual(boardLeadRows(board.leads.rows()), [])
+    assert.deepEqual(counters, ['board.refused_write_registered'])
   })
 
   it("a 'whole-target' lead reaches running sub-area verify workers", () => {
     assert.equal(leaseAreasOverlap(WHOLE_TARGET_LEASE_AREA, 'src/api'), true)
     assert.equal(leaseAreasOverlap('src/api', ` ${WHOLE_TARGET_LEASE_AREA} `), true)
     assert.equal(leaseAreasOverlap('src/api', 'web'), false)
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     const lead = board.postLead(
       'host',
@@ -388,63 +387,9 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       'the whole-target lead reaches the running sub-area verify worker',
     )
     assert.deepEqual(
-      boardLeadRows(board.readDeltaSince(0).events).map(l => l.targetArea),
+      boardLeadRows(board.leads.rows()).map(l => l.targetArea),
       [WHOLE_TARGET_LEASE_AREA],
     )
-  })
-
-  it('wait_for_workers delivers each lead once (no host re-surfacing)', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
-    const controller = new AbortController()
-    const board = new SwarmBoard(() => {})
-    const counters: string[] = []
-    const pool = new SwarmWorkerPool({
-      // No worker is launched: the pool only reads the board.
-      rt: {
-        hostRuntime: liveHostRuntime,
-        telemetry: { recordCounter: () => {} },
-        workspaces: HOST_ONLY_TEST_WORKSPACES,
-      } as unknown as MinimalSwarmRuntime,
-      llm: {
-        model: 'm',
-        complete: async () => assert.fail('no LLM call expected'),
-        calls: () => 0,
-        spendUsd: () => 0,
-      },
-      board,
-      refusedWrites: new RefusedWriteFrontier(),
-      ledger: createSwarmRunLedger(),
-      target: 'http://127.0.0.1:9/',
-      sessionPrefix: 'w5-5',
-      signal: controller.signal,
-      admitTurn: () => true,
-      budgetUsd: 1,
-      deadlineMs: () => null,
-      contextWindow: 200_000,
-      toolOutputMaxBytes: 64_000,
-      scratchRoot: dir,
-      counter: n => void counters.push(n),
-      wakeDispatch: () => undefined,
-      failRun: err => {
-        throw err
-      },
-    })
-    const leadsOf = async () => {
-      const r = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-        openLeadCount: number
-        openLeads: { seq: number }[]
-      }
-      return [r.openLeadCount, r.openLeads.map(l => l.seq)]
-    }
-    try {
-      board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
-      assert.deepEqual(await leadsOf(), [1, [1]], 'a new lead is delivered once')
-      assert.deepEqual(await leadsOf(), [1, []], 'no re-delivery')
-      assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 0)
-    } finally {
-      controller.abort()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 
   it('the KV-cached session prompts stay at the exact pinned token budget', () => {
@@ -452,6 +397,10 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2520,"child_verify":1761/)
+    // The script compares each measured count with its one pin, SESSION_PROMPT_TOKEN_CEILINGS, and fails on any difference.
+    assert.match(
+      r.stdout,
+      /^PASS session prompt tokens \{"root":\d+,"child_auditor":\d+,"child_prover":\d+\}/,
+    )
   })
 })

@@ -6,7 +6,7 @@
   "description": "R3-05 independent-review rejecting FP pin (DJ-7 S2 guest identity quantifier). The anonymous control is answered with an auth-shaped wire 401 and rides an unbound custody whose cookie atoms are only PARTLY broker-stamped guest: the anti-forgery cookie is in guestAtomHmacs, but the session cookie's value HMAC is not (a value the broker never filed as minted on a guest-only hop of the round control jar, e.g. one promoted to a principal session). A guest-bound identity needs EVERY wire atom to be a sealed guest cookie (universal, never existential), so the arm is credentialed: its 401 is no anonymous refusal (not_credential_free) and the denial control is missing. Clean twin: r305-dj7-s2-guest-401-tp (both cookies guest-stamped) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/anon-replay-refusal.ts",
       "src/server/kernel/support/evidence-binding-types.ts"
     ],

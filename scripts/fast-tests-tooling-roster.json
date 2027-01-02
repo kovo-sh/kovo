@@ -1,11 +1,6 @@
 {
   "description": "Legacy pure-tooling fast tests that predate the Wave 3 cap (TEST-DEL-TOOLING-CAP: a), checked by scripts/static-invariants/fast-tests-product-boundary.mts. Shrink-only: delete an entry with its test, drop a debt tag once paid down; never add one (a new pure-tooling test is capped instead).",
   "legacy": {
-    "tests/arch-w0b-kernel-gov.test.ts": [
-      "spawns",
-      "slow"
-    ],
-    "tests/brief-lease-caller-gap.test.ts": [],
     "tests/check-contract-change-history.test.ts": [
       "spawns",
       "slow"
@@ -22,9 +17,6 @@
     "tests/check-lossless-binding-firewall-json-first-body.test.ts": [
       "spawns"
     ],
-    "tests/dispatch-requires-preflight.test.ts": [
-      "spawns"
-    ],
     "tests/fast-test-timings-coverage.test.ts": [
       "spawns"
     ],
@@ -32,7 +24,6 @@
       "spawns",
       "slow"
     ],
-    "tests/flake-rows-host-load.test.ts": [],
     "tests/gate-build-reuse.test.ts": [
       "spawns"
     ],
@@ -53,7 +44,7 @@
     "tests/kernel-evidence-firewall-ts7-parity.test.ts": [
       "spawns"
     ],
-    "tests/kernel-post-review-closure-diff-scope.test.ts": [
+    "tests/kernel-review-pool-offload.test.ts": [
       "spawns"
     ],
     "tests/kovo-dispatch-worker-exec-inbox.test.ts": [
@@ -68,10 +59,6 @@
     "tests/merge-train-normal-fills-spare.test.ts": [],
     "tests/merge-train-orphan-lease-source.test.ts": [
       "spawns"
-    ],
-    "tests/merge-train-p0-lane-trailers.test.ts": [
-      "spawns",
-      "slow"
     ],
     "tests/merge-train-pressure-train-host.test.ts": [
       "spawns"
@@ -91,10 +78,6 @@
       "slow"
     ],
     "tests/r3-06-quarantine.test.ts": [
-      "slow"
-    ],
-    "tests/r3-kernel-cosmetic-gate.test.ts": [
-      "spawns",
       "slow"
     ],
     "tests/remote-gate-transport-plumbing.test.ts": [

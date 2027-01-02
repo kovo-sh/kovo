@@ -4,8 +4,9 @@
  * bisect node pickers, the remote gate with one sibling retry, the leased local worktree gate, the sharded gate's
  * first-shard placement, and the FAST_IMPACT_P0 admission. Verdict reuse lives per unit inside the gate (the gate unit
  * cache, gate-unit-cache.mts), never here.
- * With `local` parked in the compute-pool registry (`localGateState()`), no gate ever runs on this host: `auto` and
- * `off` behave like `force` (an unplaceable / unreachable remote is a typed GATE_UNAVAILABLE retry).
+ * With `local` parked in the compute-pool registry or no node_modules in the repo (`localGateRefusal`), no gate ever runs on this host: `auto` and
+ * `off` behave like `force` (an unplaceable / unreachable remote is a typed GATE_UNAVAILABLE retry). A custom gate
+ * command runs only on this host, so there it is refused without a pick: a bounded setup fault, never NO_HEADLESS_NODE.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
@@ -22,10 +23,13 @@ import { markScopedGatePass, recordGateUnitSkips } from './post-merge-full-sweep
 import {
   type ChildExit,
   INFRA_FAULT_EXIT,
+  NO_HEADLESS_NODE,
   gateVerdict,
   WORKER_GATE_EXITS,
   spawnSyncExit,
 } from './merge-infra-verdict.mts'
+import { endJobWait, type JobWait, newJobWait, openToGate } from './pool-critical-waiter.mts'
+import { gatePickPriority } from './pool-scheduler-priority.mts'
 import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -39,8 +43,7 @@ import {
 } from './post-merge-full-sweep.mts'
 import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './gate-shard-balance.mts'
 import { localFirstShard, remoteFirstShard } from './sharded-gate-first-shard.mts'
-import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import type { LocalGate } from './merge-batch-solo-fanout.mts'
+import { localGateRefusal } from './merge-local-gate-state.mts'
 import type { FirstShard, ShardedGateRequest, ShardedGateResult } from './remote-sharded-gate.mts'
 import type { ShardRequest } from './merge-batch-shard-request.mts'
 import { isShardRequest, shardRequestExports, withResidual } from './merge-batch-shard-request.mts'
@@ -62,20 +65,6 @@ const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
 const say = (m: string) => void process.stderr.write(`${m}\n`)
 
-/**
- * Whether a merge gate may run on this host: post-job-remote-offload `isLocalNodeDisabled` (the one registry reader)
- * parks `local` -> 'disabled'. An unreadable / malformed registry fails closed ('disabled', reported on stderr).
- */
-export function localGateState(): LocalGate {
-  try {
-    return isLocalNodeDisabled() ? 'disabled' : 'enabled'
-  } catch (err) {
-    const msg = String((err as Error)?.message ?? err).split('\n')[0]
-    say(`merge-batch: compute-pool registry unreadable (${msg}); no local gate (fail closed)`)
-    return 'disabled'
-  }
-}
-
 /** parsePickDecision() (merge-gate-placement.mjs): `host` is '' unless a remote node was placed. */
 export interface PickDecision {
   readonly action: 'place' | 'wait'
@@ -96,6 +85,10 @@ interface PlacementWaitOpts {
   readonly sleep?: ((ms: number) => Promise<void>) | undefined
   readonly now?: (() => number) | undefined
   readonly tag: string
+  /** Where the caller goes when nothing places; `none` waits out every reason. */
+  readonly fallback: 'local' | 'none'
+  /** Ends the wait. */
+  readonly dropped: AbortSignal | null
 }
 const placement = (await import(new URL('./merge-gate-placement.mjs', import.meta.url).href)) as {
   parsePickDecision(stdout: unknown): PickDecision
@@ -138,7 +131,14 @@ const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url
   probePool(o: { nodes: readonly PoolNode[] }): Promise<{ nodes: PoolNode[] }>
   pickWithLeases(
     state: { nodes: readonly PoolNode[] },
-    o: { job: string; leasePid: number; nodeName?: string; excludeNode?: string },
+    o: {
+      job: string
+      priority: string
+      leasePid: number
+      wait: JobWait | null
+      nodeName?: string
+      excludeNode?: string
+    },
     leaseOpts: { store?: object },
   ): { decision: NodeDecision; lease: { id: string } | null }
   selectNode(
@@ -150,6 +150,7 @@ const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url
 }
 type Transact = (o: {
   jobKind: string
+  wait: JobWait | null
   now: number
   select: (view: PlacementLedgerView) => NodeDecision
   lease: () => object
@@ -178,19 +179,28 @@ const errorText = (err: unknown): string => {
  * node was placed; `leaseId` is the placement lease pool-scheduler recorded (the caller MUST releasePoolLease it).
  * In-process: the `pick --json` CLI's own probePool + pickWithLeases, owned by this process (no node child per
  * pick); a ledger-off run gets a fresh process-local store per pick, as each CLI child had. A config / probe throw is
- * reported and is a `pool_scheduler_failed` wait.
+ * reported and is a `pool_scheduler_failed` wait. `wait`: the gate's wait across its picks. `priorityLane`: a speculative
+ * gate yields the nodes a landing's Docker suite waits for (pool-scheduler-priority.mts).
  */
 export async function pickPoolHost({
   node = '',
   excludeNode = '',
-}: { node?: string; excludeNode?: string } = {}): Promise<PickDecision> {
+  wait = null,
+  priorityLane = 'landing',
+}: {
+  node?: string
+  excludeNode?: string
+  wait?: JobWait | null
+  priorityLane?: GatePriorityLane
+} = {}): Promise<PickDecision> {
   try {
     const state = await scheduler.probePool({ nodes: scheduler.loadPoolConfig() })
     const pin = { ...(node ? { nodeName: node } : {}), ...(excludeNode ? { excludeNode } : {}) }
     const leaseOpts = leasesLib.leasesDisabled()
       ? { store: leasesLib.createMemoryLeaseStore() }
       : {}
-    const pick = { job: 'merge-gate', leasePid: process.pid, ...pin }
+    const priority = gatePickPriority(priorityLane)
+    const pick = { job: 'merge-gate', priority, leasePid: process.pid, wait, ...pin }
     const { decision, lease } = scheduler.pickWithLeases(state, pick, leaseOpts)
     const leaseId = lease ? { leaseId: lease.id } : {}
     // The CLI's JSON line: its scores -> the gate log GATE_PLACEMENT header.
@@ -238,18 +248,24 @@ export async function placeHeadlessRescue({
   probe = scheduler.probePool,
   loadNodes = scheduler.loadPoolConfig,
   transact = leasesLib.transactPlacement,
+  wait = null,
+  priorityLane = 'landing',
 }: {
   probe?: typeof scheduler.probePool
   loadNodes?: () => PoolNode[]
   transact?: Transact
+  wait?: JobWait | null
+  priorityLane?: GatePriorityLane
 } = {}): Promise<PickDecision> {
   try {
-    const nodes = drainUnhealthyGateNodes((await probe({ nodes: loadNodes() })).nodes) // TRAIN-RELIABILITY f
+    const healthy = drainUnhealthyGateNodes((await probe({ nodes: loadNodes() })).nodes) // TRAIN-RELIABILITY f
+    const nodes = openToGate(priorityLane, healthy)
     const now = Date.now()
     const prof = scheduler.JOB_PROFILES['merge-gate']
     const { decision, lease } = transact({
       jobKind: 'merge-gate',
       now,
+      wait,
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         selectHeadlessRescue(
           leasesLib.withContainerReservations(nodes, leases, now),
@@ -377,7 +393,10 @@ export interface DefaultGateIo {
   readonly sleep?: (ms: number) => Promise<void>
   readonly now?: () => number
   readonly renewLease?: RenewLease
-  readonly headlessRescue?: () => Promise<PickDecision>
+  readonly headlessRescue?: (o: {
+    wait: JobWait
+    priorityLane: GatePriorityLane
+  }) => Promise<PickDecision>
   /** The sharded gate + the (base, tip) plans its selection reads (merge-tip-plan.mts `plannedShardedGate`): one value, so
    * the gate's held plan and the sharded selection can never live in different registries. Absent = no sharded gate. */
   readonly planned?: PlannedShardedGate | null
@@ -400,6 +419,8 @@ export interface GateRequest {
   readonly onStarted?: () => void
   /** GATE-CPU-PRIORITY lane (gate-priority-lane.mts); a JS caller without a valid lane is refused, never defaulted. */
   readonly priorityLane: GatePriorityLane
+  /** Aborted once nobody has a use for the verdict (absent: never). */
+  readonly dropped?: AbortSignal | null
 }
 export type GateResult = (GateOutcome | ShardedGateResult) & {
   readonly logPath: string
@@ -407,10 +428,20 @@ export type GateResult = (GateOutcome | ShardedGateResult) & {
   readonly placeMs?: number
 }
 
+/** A gate the train dropped: no verdict. */
+const droppedGate = (logPath: string) => ({
+  ok: false as const,
+  unavailable: true as const,
+  host: 'dropped',
+  rc: INFRA_FAULT_EXIT,
+  logPath,
+  fault: 'dropped: nothing may use its verdict',
+})
+
 /**
  * Default gate: remote via pool-scheduler remote-gate (exit 75 => unreachable: one sibling headless node via
  * `pick --exclude-node`, then the local worktree gate), else local worktree gate. `local` disabled in the registry
- * (localGateState, read per gate): never the local worktree gate; no remote verdict => `unavailable` (retried).
+ * or no node_modules (localGateRefusal, read per gate): never the local worktree gate; no remote verdict => `unavailable` (retried).
  * Every gate runs: verdict reuse is per unit inside the gate (gate-unit-cache.mts); a PASS whose log shows a skipped
  * (cache-hit) test unit or a non-full fast lane is marked SCOPED_GATE (post-merge-full-sweep-mark.mts).
  * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and `local`
@@ -421,6 +452,9 @@ export type GateResult = (GateOutcome | ShardedGateResult) & {
  * shards every gate of every fast-suite lane (decided once on the merged tip) over the headless nodes with shard
  * headroom; with none, its shard 1 runs on this gate's own placement (`placeFirst`: a solo fan-out / bisect pin, a
  * remote pick, or `local()`) and remote shards late-join (null => the single-node gate below, same placement).
+ * A dropped gate (`req.dropped`) stops wherever it is: the placement wait, the plan, every shard with its cross-host
+ * retry, or the single-node gate. It settles `unavailable` once its processes, on the nodes too, and its leases are gone;
+ * its logs are no evidence: no timing harvest, flake row or sweep mark comes from them.
  */
 export function makeDefaultGate(
   opts: DefaultGateOpts,
@@ -439,7 +473,8 @@ export function makeDefaultGate(
       logPath,
       cmd = gateCmd,
     }: { baseSha: string; tipSha: string; logPath: string; cmd?: string },
-    run: LocalRun = (wt, env) => runGate('bash', ['-c', cmd], { cwd: wt, logPath, env }),
+    dropped: AbortSignal | null,
+    run: LocalRun = (wt, env) => runGate('bash', ['-c', cmd], { cwd: wt, logPath, env, dropped }),
   ): Promise<GateOutcome> {
     const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-gate-'))
     rmSync(wt, { recursive: true, force: true })
@@ -498,13 +533,14 @@ export function makeDefaultGate(
     baseSha: req.baseSha,
     tipSha: req.tipSha,
     baseRef: opts.base,
+    priorityLane: req.priorityLane,
   })
   // One tip plan per (base, tip) for the whole gate call: the sharded gate and its selection share it.
   return async function gate(req) {
     return withTipPlan(tipPlans, tipAt(req), async (): Promise<GateResult> => {
       if (!isGatePriorityLane(req.priorityLane))
         throw new TypeError(
-          `merge-batch gate ${req.label}: priorityLane must be landing|speculative|advisory`,
+          `merge-batch gate ${req.label}: priorityLane must be landing|speculative|speculative_critical|advisory`,
         )
       if (!isShardRequest(req.shardRequest))
         throw new TypeError(`merge-batch gate ${req.label}: shardRequest is off-contract`)
@@ -521,6 +557,7 @@ export function makeDefaultGate(
                 baseSha: req.baseSha,
                 tipSha: req.tipSha,
                 branches: req.branches ?? [],
+                dropped: req.dropped ?? null,
               },
               { stateDir: opts.stateDir },
               io.fastImpactPlan,
@@ -545,14 +582,15 @@ export function makeDefaultGate(
       } finally {
         list?.dispose()
       }
+      if (req.dropped?.aborted) return { ...droppedGate(r.logPath), placeMs }
       harvestGateLogTimings(r.logPath, timingsPath) // per-file GATE_FILE_MS -> shard balancing (placement only)
       // A PASS on a non-full fast lane, or one that skipped a cache-hit test unit, owes the post-merge full sweep
       // (FAST_IMPACT_P0 tips are marked at admission); either way its skipped test units are recorded for the sweep.
       const mark = !(r.ok && sweepMarks)
         ? null
         : fast?.files
-          ? recordGateUnitSkips({ repo: opts.repo, tipSha: req.tipSha, logPath: r.logPath })
-          : markScopedGatePass({ ...markAt(req), logPath: r.logPath })
+          ? recordGateUnitSkips({ ...markAt(req), logPath: r.logPath, env: process.env })
+          : markScopedGatePass({ ...markAt(req), logPath: r.logPath, env: process.env })
       if (mark?.line) process.stderr.write(`[merge-batch] ${mark.line}\n`)
       if (mark && !mark.ok) {
         const fault = `scoped gate PASS without its post-merge sweep mark (${mark.line})`
@@ -574,7 +612,7 @@ export function makeDefaultGate(
    * (the sharded gate's and this one's selection); `shardList`: its residual staged as `--shard-files-from`.
    */
   async function placedGate(
-    { baseSha, tipSha, label, hint, host: pinned, priorityLane }: GateRequest,
+    { baseSha, tipSha, label, hint, host: pinned, priorityLane, dropped = null }: GateRequest,
     request: ShardRequest,
     hooks: { placed(): void; started(): void },
     shardList: { readonly path: string } | null,
@@ -587,20 +625,35 @@ export function makeDefaultGate(
     const logPath = join(logDir, mergeLogFileName(slug(label), Date.now()))
     // Every gate owns its log from the start (a placement wait included); GATE_PLACEMENT headers prepend above it.
     appendFileSync(logPath, `${formatGateStartLine(label, pinned, hint)}\n`)
-    const mode = customCmd ? 'off' : opts.remoteGate
-    // `force`, or `local` parked: an unplaced / unreachable remote is GATE_UNAVAILABLE, never a local gate.
-    const localOff = localGateState() === 'disabled'
+    // `force`, or no local gate (`localGateRefusal`): an unplaced / unreachable remote is GATE_UNAVAILABLE, never a local gate.
+    const refusal = localGateRefusal(opts.repo)
+    const localOff = refusal !== null
+    if (customCmd && localOff) {
+      const fault = `${refusal}; a custom gate command only runs locally`
+      say(`merge-batch: ${fault}; no gate for ${label}`)
+      const refused = { ok: false, unavailable: true, host: 'local', rc: INFRA_FAULT_EXIT } as const
+      return { ...refused, logPath, fault }
+    }
+    const asked = localOff && opts.remoteGate === 'off' ? 'force' : opts.remoteGate
+    const mode = customCmd ? 'off' : asked
     const remoteOnly = mode === 'force' || localOff
-    const unplacedFault = localOff
-      ? { fault: 'local node disabled; no headless node placeable' }
-      : {}
+    const unplacedFault = localOff ? { fault: `${refusal}; no headless node placeable` } : {}
     const leases = new Set<string>()
     // One leased merge-gate pick (`pin`: { node, excludeNode }); `once` skips the bounded transient re-pick.
+    const isDropped = () => dropped?.aborted === true
+    // The gate's wait for its node: its picks, the headless rescue and the local fallback after them.
+    const wait = newJobWait('merge-gate', true)
     const place = async (pin: { node?: string; excludeNode?: string }, once = false) => {
-      const pickOnce = () => pickPoolHost(pin)
+      const pickOnce = () => pickPoolHost({ ...pin, wait, priorityLane })
       const pick = once
         ? await pickOnce()
-        : await pickWithBoundedWait(pickOnce, { sleep: io.sleep, now: io.now, tag: 'merge-batch' })
+        : await pickWithBoundedWait(pickOnce, {
+            sleep: io.sleep,
+            now: io.now,
+            tag: 'merge-batch',
+            fallback: remoteOnly ? 'none' : 'local',
+            dropped,
+          })
       if (pick.leaseId) leases.add(pick.leaseId)
       return pick
     }
@@ -619,8 +672,8 @@ export function makeDefaultGate(
     }
     // Headless-first: the scheduler chose `local` / could not place -> any online headless node >= 5% headroom.
     const rescued = async (pick: PickDecision) => {
-      if (pick.host) return { pick, placedVia: '' }
-      const rescue = await (io.headlessRescue || placeHeadlessRescue)()
+      if (pick.host || isDropped()) return { pick, placedVia: '' }
+      const rescue = await (io.headlessRescue || placeHeadlessRescue)({ wait, priorityLane })
       if (rescue.leaseId) leases.add(rescue.leaseId)
       if (!rescue.host) return { pick, placedVia: '' }
       if (pick.leaseId) drop(pick.leaseId)
@@ -638,6 +691,7 @@ export function makeDefaultGate(
         : await leaseLocalGate({
             reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible',
             label,
+            wait,
           })
       return {
         unlease,
@@ -657,9 +711,13 @@ export function makeDefaultGate(
       : pinned || (hint === 'local' ? 'local' : '')
     // The ONE placement of a gate's first node: shard 1 of a zero-node sharded start, or the single-node gate.
     const placeTarget = async (): Promise<{ pick: PickDecision; placedVia: string }> => {
-      const pinnedPick = target ? await place({ node: target }, target !== 'local') : null
-      if (pinnedPick && target === 'local') return { pick: pinnedPick, placedVia: '' }
-      return rescued(pinnedPick?.action === 'place' ? pinnedPick : await place({}))
+      try {
+        const pinnedPick = target ? await place({ node: target }, target !== 'local') : null
+        if (pinnedPick && target === 'local') return { pick: pinnedPick, placedVia: '' }
+        return await rescued(pinnedPick?.action === 'place' ? pinnedPick : await place({}))
+      } finally {
+        endJobWait(wait)
+      }
     }
     // Sharded gate with no shard node at start: shard 1 goes exactly where this single-node gate would run it.
     const placeFirst = async (): Promise<FirstShard> => {
@@ -669,8 +727,8 @@ export function makeDefaultGate(
         header(pick.node || pick.host, pick.host, placedVia || pick.reason || 'placed', pick)
         return remoteFirstShard(pick)
       }
-      if (remoteOnly)
-        return { kind: 'unavailable', host: 'no-headless-node', rc: REMOTE_UNREACHABLE }
+      if (remoteOnly || isDropped())
+        return { kind: 'unavailable', host: NO_HEADLESS_NODE, rc: REMOTE_UNREACHABLE }
       const { unlease, reason } = await leaseLocal(pick, false)
       header('local', 'local', reason, pick)
       const release = () => {
@@ -682,6 +740,7 @@ export function makeDefaultGate(
         (shardCmd, shardLog, spawnNow) =>
           local(
             { baseSha, tipSha, logPath: shardLog },
+            dropped,
             (wt, env) => spawnNow(['bash', '-c', shardCmd], shardLog, { cwd: wt, env }).done,
           ).then(o => o.rc),
         release,
@@ -701,6 +760,7 @@ export function makeDefaultGate(
             priorityLane,
             timingsPath,
             placeFirst,
+            dropped,
           })
         : null
     // Its shards spawn only after async placement: the post-gate checks' blocking work may overlap that wait, and any
@@ -721,18 +781,18 @@ export function makeDefaultGate(
         pick?.action === 'place' ? `placed ${pick.node || 'local'}` : pick?.reason || 'wait'
       const then = !remoteOnly
         ? 'gate runs locally'
-        : `remote gate unavailable (${localOff ? 'local node disabled' : '--remote-gate force'})`
+        : `remote gate unavailable (${refusal ?? '--remote-gate force'})`
       if (!host && target !== 'local')
         say(`merge-batch: no headless pool node placeable for ${label} (${why}); ${then}`)
     }
     // The placement leases cover the whole gate (remote, sibling retry, or local fallback) and are always released.
     try {
+      if (isDropped()) return droppedGate(logPath)
       if (!host && remoteOnly) {
-        if (mode === 'off') say(`merge-batch: local node disabled; no local gate for ${label}`)
         return {
           ok: false,
           unavailable: true,
-          host: 'no-headless-node',
+          host: NO_HEADLESS_NODE,
           rc: REMOTE_UNREACHABLE,
           logPath,
           ...unplacedFault,
@@ -748,7 +808,9 @@ export function makeDefaultGate(
           cmd: laneCmd,
           shardList,
           role: gateUnitRoleOfLane(priorityLane),
+          dropped,
         })
+        if (isDropped()) return droppedGate(logPath)
         const v = gateVerdict(r.rc, `remote gate @${host}`, WORKER_GATE_EXITS)
         if (v.kind === 'conclusive') return { ok: v.value === 0, host, rc: r.rc, logPath }
         // remote-gate's own last stderr lines (its `no verdict ... reason= error=` line) name the cause.
@@ -759,7 +821,11 @@ export function makeDefaultGate(
         // dead node's lease goes now.
         if (pick?.leaseId) drop(pick.leaseId)
         const failed = host
-        pick = attempt === 0 ? await place({ excludeNode: failed }, true) : null
+        try {
+          pick = attempt === 0 ? await place({ excludeNode: failed }, true) : null
+        } finally {
+          endJobWait(wait)
+        }
         host = pick?.action === 'place' && pick.host !== failed ? pick.host : ''
         placedVia = `sibling_retry:${failed}_unreachable`
         if (host) say(`merge-batch: ${fault}; retrying ${label} on sibling ${host}`)
@@ -769,7 +835,7 @@ export function makeDefaultGate(
       const { unlease, reason } = await leaseLocal(pick, placedVia.startsWith('sibling_retry'))
       mark('local', 'local', reason, pick)
       try {
-        return { ...(await local({ baseSha, tipSha, logPath, cmd: localCmd })), logPath }
+        return { ...(await local({ baseSha, tipSha, logPath, cmd: localCmd }, dropped)), logPath }
       } finally {
         unlease()
       }
@@ -792,6 +858,7 @@ export function makeDefaultGate(
       cmd,
       shardList,
       role,
+      dropped,
     }: {
       baseSha: string
       tipSha: string
@@ -801,6 +868,7 @@ export function makeDefaultGate(
       shardList: { readonly path: string } | null
       /** The run's dispatch-ledger role: it shadows the gate unit cache (gate-unit-cache-store.mts). */
       role: GateUnitRole
+      dropped: AbortSignal | null
     },
   ): Promise<{ rc: number; tail: string }> {
     const args = [
@@ -826,7 +894,12 @@ export function makeDefaultGate(
     })
     const from = existsSync(logPath) ? statSync(logPath).size : 0
     try {
-      const rc = await runGate(process.execPath, args, { cwd: opts.repo, logPath, env: {} })
+      const rc = await runGate(process.execPath, args, {
+        cwd: opts.repo,
+        logPath,
+        env: {},
+        dropped,
+      })
       return { rc, tail: logTailSince(logPath, from) }
     } finally {
       stopHeartbeat()

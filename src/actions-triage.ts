@@ -47,6 +47,7 @@ export const listVerificationLeadsAction = createServerFn({ method: 'GET' })
     runId: id,
     includeInternal: z.boolean().optional(),
     includeSuperseded: z.boolean().optional(),
+    includeWriteUps: z.boolean().optional(),
   }))
   .handler(({ data }) => leadsRpc.listVerificationLeads(actionContext(), data))
 
@@ -76,7 +77,6 @@ export const reverifyLeadAction = createServerFn({ method: 'POST' })
     leadId: findingOrProposalId.optional(),
     title: leadText,
     origin: z.string().url().max(2000).optional(),
-    targetAssetId: id.optional(),
     missingFact: leadText.optional(),
     rejectCode: leadText.optional(),
     note: z.string().max(1000).optional(),

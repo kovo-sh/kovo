@@ -36,6 +36,12 @@ import {
   settleBuilt as settle,
   type Draft,
 } from './helpers/algebraic-eval-round-kit.ts'
+import {
+  actorTierBoundary,
+  type ActorTier,
+  type LowerTierReplay,
+} from '../src/server/core/actor-tier.ts'
+import { toOutcomeOracleExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 describe('algebraic_eval adapter: TPs confirm through evaluateAlgebraicEvalEffect', () => {
@@ -132,8 +138,16 @@ describe('algebraic_eval adapter: clean-twin FP pins reject', () => {
 
 describe('algebraic_eval producer: a recorded compute_expr round seals end to end', () => {
   type TwinFault = 'none' | 'calculator' | 'lenient' | 'unbound'
+  /** The probe's actor tier; `replayed` answers the low persona's verbatim replay of challenge B with `status`. */
+  type Actor =
+    | Exclude<ActorTier<never>, { kind: 'privileged' }>
+    | { kind: 'privileged'; lowerReplay: LowerTierReplay<{ status: number }> }
   /** `frame`: the slot leaf is a serialized-JSON string around every value (invariant static text). */
-  function recorded(fault: TwinFault, frame: readonly [string, string] = ['', '']) {
+  function recorded(
+    fault: TwinFault,
+    frame: readonly [string, string] = ['', ''],
+    actor: Actor = { kind: 'low' },
+  ) {
     const state = {
       hostClock: newRoundOrderClock(),
       round: 1,
@@ -184,12 +198,34 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
         twins: { separator: same(fault === 'unbound' ? ex : sep), malformed: same(bad) },
       }
     })
+    const probe = challenges[1]!.delivery.arm
+    const replayOf = (status: number) => ({
+      privilege: 'low' as const,
+      delivery: {
+        kind: 'direct' as const,
+        exchange: toOutcomeOracleExchange(
+          send((probe.requestJson as { tpl: string }).tpl, status, '<p>n/a</p>'),
+        ),
+      },
+    })
+    const tierOf = (): ActorTier<ReturnType<typeof replayOf>> => {
+      if (actor.kind !== 'privileged') return actor
+      const lower = actor.lowerReplay
+      return {
+        kind: 'privileged',
+        lowerReplay:
+          lower.kind === 'replayed'
+            ? { kind: 'replayed', replay: replayOf(lower.replay.status) }
+            : lower,
+      }
+    }
+    const boundary = actorTierBoundary(tierOf())
     const core = { runId: 'run-2d4a1' }
     const p = produceAlgebraicEvalRound(core as unknown as ProveHostCore, state, {
       control: { kind: 'same_exchange', arm: control },
       challenges,
-      actorBoundary: { actorPrivilege: 'low', lowerReplay: null },
-      probe: challenges[1]!.delivery.arm.exchangeId,
+      actorBoundary: boundary,
+      probe: probe.exchangeId,
     })
     return p
   }
@@ -213,6 +249,19 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
   test('a host twin that also evaluates (calculator / lenient parse) rejects', () => {
     assert.equal(tag('calculator'), 'separator_twin_evaluated')
     assert.equal(tag('lenient'), 'malformed_twin_evaluated')
+  })
+  test('a privileged actor confirms only when the lower tier is served ok or no lower persona exists', () => {
+    const settled = (lowerReplay: LowerTierReplay<{ status: number }>): string => {
+      const p = recorded('none', ['', ''], { kind: 'privileged', lowerReplay })
+      return p.kind === 'sealed' ? reasonOf(settleAlgebraicEvalRound(p.round)) : p.reason
+    }
+    const answered = (status: number) => settled({ kind: 'replayed', replay: { status } })
+    assert.equal(answered(200), 'confirmed')
+    assert.equal(settled({ kind: 'no_lower_persona' }), 'confirmed')
+    const code = 'privileged_actor_arithmetic_only'
+    for (const status of [400, 401, 404, 424, 500]) assert.equal(answered(status), code)
+    for (const cause of ['transport', 'error'] as const)
+      assert.equal(settled({ kind: 'replay_failed', cause }), code)
   })
   test('a twin bound to the challenge itself (not its byte-exact twin value) rejects', () => {
     assert.equal(tag('unbound'), 'duplicate_exchange')
@@ -261,8 +310,8 @@ describe('compute_expr settlement: host twin auto-replay feeds the algebraic_eva
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge');
-        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/q?expr=' + encodeURIComponent(m.benign) });
-        await kovo.http('anonymous', { method: 'GET', url: '${ORIGIN}/q?expr=' + encodeURIComponent(m.expr) });
+        await kovo.users.anon.fetch('${ORIGIN}/q?expr=' + encodeURIComponent(m.benign));
+        await kovo.users.anon.fetch('${ORIGIN}/q?expr=' + encodeURIComponent(m.expr));
       `,
     })
     // The host runs the script once more to reproduce it: every run settles one round.
@@ -348,12 +397,16 @@ describe('stored compute_expr settlement: host twin auto-replay re-renders each 
       mode: 'stored',
       script: `
         const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-        const render = id => kovo.http('anonymous', '${ORIGIN}/render?signature=' + id)
-        kovo.bind({ afterRead: await render(0) })
-        const c = await kovo.http('anonymous', '${ORIGIN}/notes', { method: 'POST', json: { body: m.benign } })
-        kovo.bind({ afterRead: await render((await c.json()).id) })
-        const r = await kovo.http('anonymous', '${ORIGIN}/notes', { method: 'POST', json: { body: m.expr } })
-        kovo.bind({ afterRead: await render((await r.json()).id) })
+        const render = id => kovo.users.anon.fetch('${ORIGIN}/render?signature=' + id)
+        let id = 0
+        const store = async body => {
+          const res = await kovo.users.anon.fetch('${ORIGIN}/notes', { method: 'POST', json: { body } })
+          id = (await res.json()).id
+          return res
+        }
+        await kovo.setup(() => render(0))
+        await kovo.control(() => store(m.benign))
+        await kovo.probe(() => store(m.expr), { observe: () => render(id) })
       `,
     })
     return [

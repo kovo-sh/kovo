@@ -9,7 +9,7 @@
  * stream to the host socket in the run's proxy handshake dir, prefixed by a 9-byte preamble (transport, the
  * kernel-observed peer IPv4 + port, the local port) the peer cannot forge. The host decodes (RFC 1035 DNS, TLS
  * ClientHello SNI, HTTP request head, SMTP command lines; `lab-net-sinkhole-codecs.ts`), answers, attests the peer to
- * one container of this run (`createLabNetworkPeerAttestor`: one cached, single-flight peer map per sinkhole) and seals one {@link NetSinkholeWitness} per observation, before
+ * one container of this run (`createLabPeerAttestor`: one cached, single-flight peer map per sinkhole; a snapshot-fork clone's own socket names it) and seals one {@link NetSinkholeWitness} per observation, before
  * any redaction, tagged with the watched run secrets whose exact bytes it carries. A DNS query of an attested peer is
  * also bridged to the canary broker that minted the token in its name (`canary-broker-lab-dns.ts`).
  *
@@ -22,6 +22,7 @@ import { chmodSync } from 'node:fs'
 import { maxHeaderSize } from 'node:http'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { dnsQnameForms } from '../../boundary/transport/canary-broker-dns.ts'
 import { bridgeLabDnsQuery } from '../../boundary/transport/canary-broker-lab-dns.ts'
 import type { AttestedLabDnsQuery } from '../../boundary/transport/canary-broker-lab-dns.ts'
@@ -48,8 +49,12 @@ import {
 import type { DnsSinkholeAnswer } from './lab-net-sinkhole-codecs.ts'
 import { writePaced } from './lab-paced-socket.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
-import { createLabNetworkPeerAttestor } from './lab-proxy-egress-sink.ts'
-import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
+import { createLabPeerAttestor } from './lab-proxy-egress-sink.ts'
+import type {
+  LabNetworkPeerAttestation,
+  LabPeerAttributionSource,
+  VmCloneListener,
+} from './lab-proxy-egress-sink.ts'
 import {
   LAB_LABELS,
   SINKHOLE_SOCKET_FILE,
@@ -233,69 +238,88 @@ function serveDns(conn: SinkholeConn, sinkholeIp: LabBridgeIpv4, initial: Buffer
   pump()
 }
 
+/** One mail session. `unread`: bytes received and not yet consumed (at rest: a cut command line, never body bytes). */
+type SmtpSession =
+  | { readonly phase: 'command'; readonly unread: Buffer }
+  | { readonly phase: 'data'; readonly unread: Buffer; readonly body: SmtpDataBody }
+  | { readonly phase: 'over' }
+
 /**
  * SMTP (server speaks first): one witness per command line and per DATA body, answered per RFC 5321. A DATA body is
  * bounded by the registered {@link CAPTURED_WIRE_VAULT_MAX_BYTES} ceiling (`552`, an explicit `decode_failed` witness,
  * and the session ends), replies are backpressured ({@link writePaced}), and nothing is buffered once the session ends.
  */
 function serveSmtp(conn: SinkholeConn, initial: Buffer): void {
-  let buf = initial
-  let body: SmtpDataBody | null = null
-  let closed = false
+  let session: SmtpSession = { phase: 'command', unread: initial }
   const close = (reply: string): void => {
-    closed = true
-    buf = Buffer.alloc(0)
-    body = null
+    session = { phase: 'over' }
     conn.socket.end(reply)
   }
   const pump = (): void => {
-    while (!closed) {
-      if (body !== null) {
-        if (buf.length === 0) return
-        const step = body.push(buf)
-        buf = Buffer.alloc(0)
-        if (step.kind === 'more') return
-        if (step.kind === 'overflow') {
+    for (;;) {
+      switch (session.phase) {
+        case 'over':
+          return
+        case 'data': {
+          const { body, unread } = session
+          if (unread.length === 0) return
+          const step = body.push(unread)
+          session = { phase: 'data', unread: Buffer.alloc(0), body }
+          if (step.kind === 'more') return
+          if (step.kind === 'overflow') {
+            conn.record({
+              kind: 'decode_failed',
+              detail: `SMTP DATA body over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes (${step.bytes} read)`,
+            })
+            return close('552 5.3.4 Message size exceeds fixed maximum message size\r\n')
+          }
+          const { data, rest } = step
           conn.record({
-            kind: 'decode_failed',
-            detail: `SMTP DATA body over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes (${step.bytes} read)`,
+            kind: 'smtp_data',
+            bytes: data.length,
+            sha256: createHash('sha256').update(data).digest('hex'),
+            text: data.toString('utf8'),
           })
-          return close('552 5.3.4 Message size exceeds fixed maximum message size\r\n')
+          session = { phase: 'command', unread: rest }
+          writePaced(conn.socket, '250 OK\r\n')
+          break
         }
-        const { data, rest } = step
-        conn.record({
-          kind: 'smtp_data',
-          bytes: data.length,
-          sha256: createHash('sha256').update(data).digest('hex'),
-          text: data.toString('utf8'),
-        })
-        buf = rest
-        body = null
-        writePaced(conn.socket, '250 OK\r\n')
-        continue
+        case 'command': {
+          const { unread } = session
+          const lf = unread.indexOf('\r\n')
+          if (lf < 0) {
+            if (unread.length < SMTP_MAX_COMMAND_LINE_OCTETS) return
+            conn.record({
+              kind: 'decode_failed',
+              detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets`,
+            })
+            return close('500 Line too long\r\n')
+          }
+          const command = parseSmtpCommand(unread.toString('utf8', 0, lf))
+          const rest = unread.subarray(lf + 2)
+          session = { phase: 'command', unread: rest }
+          conn.record({ kind: 'smtp_command', ...command })
+          const { reply, next } = smtpReplyFor(command)
+          if (next === 'quit') return close(reply)
+          writePaced(conn.socket, reply)
+          if (next === 'data')
+            session = {
+              phase: 'data',
+              unread: rest,
+              body: new SmtpDataBody(CAPTURED_WIRE_VAULT_MAX_BYTES),
+            }
+          break
+        }
+        default:
+          return assertNever(session)
       }
-      const lf = buf.indexOf('\r\n')
-      if (lf < 0) {
-        if (buf.length < SMTP_MAX_COMMAND_LINE_OCTETS) return
-        conn.record({
-          kind: 'decode_failed',
-          detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets`,
-        })
-        return close('500 Line too long\r\n')
-      }
-      const command = parseSmtpCommand(buf.toString('utf8', 0, lf))
-      buf = buf.subarray(lf + 2)
-      conn.record({ kind: 'smtp_command', ...command })
-      const { reply, next } = smtpReplyFor(command)
-      if (next === 'quit') return close(reply)
-      writePaced(conn.socket, reply)
-      if (next === 'data') body = new SmtpDataBody(CAPTURED_WIRE_VAULT_MAX_BYTES)
     }
   }
   writePaced(conn.socket, '220 kovo-sinkhole ESMTP\r\n')
   conn.socket.on('data', (chunk: Buffer) => {
-    if (closed) return
-    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
+    if (session.phase === 'over') return
+    const { unread } = session
+    session = { ...session, unread: unread.length === 0 ? chunk : Buffer.concat([unread, chunk]) }
     pump()
   })
   pump()
@@ -362,11 +386,9 @@ function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
 
 /** Bind the sinkhole's host stream: attest each stream's peer, then serve and seal it by transport and port. */
 async function startNetSinkholeHost(input: {
-  readonly runId: string
-  readonly networkName: string
+  readonly attribution: LabPeerAttributionSource
   readonly sinkholeIp: LabBridgeIpv4
   readonly socketPath: string
-  readonly docker: DockerRunner
   readonly onWitness: (witness: NetSinkholeWitness) => void
   /** Every DNS query of an attested peer, as spelled on the wire (pre-redaction; host memory only). */
   readonly onAttestedDnsQuery: (query: AttestedLabDnsQuery) => void
@@ -379,10 +401,8 @@ async function startNetSinkholeHost(input: {
     )
   }
   const scope = new RunScope()
-  const attestor = createLabNetworkPeerAttestor(input.docker, {
-    runId: input.runId,
-    networks: { kind: 'fixed', networks: [input.networkName] },
-  })
+  const { runId } = input.attribution
+  const attestor = createLabPeerAttestor(input.attribution)
   scope.defer(() => attestor.clear())
   const accept = (socket: Socket, preamble: Buffer, rest: Buffer): void => {
     const transport =
@@ -401,12 +421,12 @@ async function startNetSinkholeHost(input: {
           if (raw.kind === 'dns_query' && peer.kind === 'attested')
             input.onAttestedDnsQuery({
               ...dnsQnameForms(raw.qname),
-              peer: { runId: input.runId, containerId: peer.containerId, connId },
+              peer: { runId, containerId: peer.containerId, connId },
               ...{ peerIp, qtype: raw.qtype },
             })
-          const { event, watchedSecrets } = sealLabSensorEvent(input.runId, raw)
+          const { event, watchedSecrets } = sealLabSensorEvent(runId, raw)
           input.onWitness({
-            runId: input.runId,
+            runId,
             sinkholeIp: input.sinkholeIp,
             ...processHostOrderClock().stamp(),
             peerIp,
@@ -447,6 +467,50 @@ async function startNetSinkholeHost(input: {
   // The 0700 proxy handshake dir already confines the inode: 0666 lets the sinkhole's foreign uid dial it.
   chmodSync(input.socketPath, 0o666)
   return { close: () => scope.dispose() }
+}
+
+type SinkholeEmit = (kind: string, message: string, detail: Record<string, unknown>) => void
+
+/** Report a host stream's observations as run events and bridge its attested DNS queries to the canary broker. */
+function reportTo(
+  emit: SinkholeEmit,
+): Pick<Parameters<typeof startNetSinkholeHost>[0], 'onWitness' | 'onAttestedDnsQuery'> {
+  return {
+    onWitness: witness =>
+      emit('lab.net_sinkhole.witness', `Sinkhole ${witness.event.kind} from ${witness.peerIp}`, {
+        ...witness,
+      }),
+    onAttestedDnsQuery: query => {
+      try {
+        bridgeLabDnsQuery(query)
+      } catch (err) {
+        // A broker fault never costs the container its DNS answer or the run its sinkhole witness.
+        emit('lab.net_sinkhole.dns_bridge_failed', 'Lab DNS callback was not recorded.', {
+          connId: query.peer.connId,
+          error: err instanceof Error ? err.name : typeof err,
+        })
+      }
+    },
+  }
+}
+
+/**
+ * Bind one snapshot-fork clone's own sinkhole stream. The sinkhole container is already running inside the guest, so
+ * `sinkholeIp` is the frozen address it answers with, the same in every clone.
+ */
+export function bindVmCloneSinkholeHost(input: {
+  readonly clone: VmCloneListener
+  readonly sinkholeIp: LabBridgeIpv4
+  readonly socketPath: string
+  readonly emit: SinkholeEmit
+}): Promise<{ close(): Promise<void> }> {
+  const { clone, sinkholeIp, socketPath, emit } = input
+  return startNetSinkholeHost({
+    attribution: clone,
+    sinkholeIp,
+    socketPath,
+    ...reportTo(emit),
+  })
 }
 
 /** Pure builder for the sinkhole container argv (role `relay`). */
@@ -516,28 +580,15 @@ export async function startLabNetSinkhole(
     .slice(0, 12)
   const containerName = `kovo-lab-sinkhole-${suffix}`
   const host = await startNetSinkholeHost({
-    runId: input.runId,
-    networkName: input.networkName,
+    attribution: {
+      kind: 'docker_network_ip',
+      docker,
+      runId: input.runId,
+      networks: { kind: 'fixed', networks: [input.networkName] },
+    },
     sinkholeIp: ip,
     socketPath: join(input.sensorDir, SINKHOLE_SOCKET_FILE),
-    docker,
-    onWitness: witness =>
-      input.emit(
-        'lab.net_sinkhole.witness',
-        `Sinkhole ${witness.event.kind} from ${witness.peerIp}`,
-        { ...witness },
-      ),
-    onAttestedDnsQuery: query => {
-      try {
-        bridgeLabDnsQuery(query)
-      } catch (err) {
-        // A broker fault never costs the container its DNS answer or the run its sinkhole witness.
-        input.emit('lab.net_sinkhole.dns_bridge_failed', 'Lab DNS callback was not recorded.', {
-          connId: query.peer.connId,
-          error: err instanceof Error ? err.name : typeof err,
-        })
-      }
-    },
+    ...reportTo(input.emit),
   })
   try {
     input.onContainerNamed(containerName)

@@ -1,7 +1,7 @@
 /**
  * Host re-fetch of a schema document the run already knows (`layer: verify`, host replay only; the untouched C59 kernel
- * judges). A `self_role_grant` round that fetched no restricting schema, and cites no source restriction, still has a
- * premise when the run recorded one before anything was written (`knownRestrictingSchemaOf`). The host re-sends that
+ * judges). A `self_role_grant` round that fetched no restricting schema still has a premise when the run recorded one
+ * before anything was written (`knownRestrictingSchemaOf`), whatever source line its params cite. The host re-sends that
  * recorded `GET` as the persona that read it, so the round shows the document the target serves now; custody stays with
  * the run-wide rule (`schemaRunCustodyOf`): a body that differs from the pre-write read proves nothing.
  */
@@ -11,11 +11,7 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import {
-  knownRestrictingSchemaOf,
-  sourceMassAssignPremise,
-  whiteboxRestrictionCitationOf,
-} from './prove-mass-assign-premise.ts'
+import { knownRestrictingSchemaOf, sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -29,7 +25,6 @@ export async function refetchKnownSchema(
   probe: RecordedProveExchange,
   fieldPath: JsonPath,
 ): Promise<void> {
-  if (whiteboxRestrictionCitationOf(state.bindings).kind !== 'absent') return
   const own = sourceMassAssignPremise({
     ...{ core, exchanges: state.exchanges, probe, fieldPath, opId: '' },
     hostOrder: id => roundHostOrder(state, id),

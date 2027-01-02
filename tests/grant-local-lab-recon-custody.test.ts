@@ -16,11 +16,13 @@ import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import type { StateChangeDecision } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:43117')
 
-function labGrant(t: { after(fn: () => void): void }) {
+function labGrant(t: { after(fn: () => void): void }, origin = LAB_ORIGIN) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v9-lab-custody-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -30,14 +32,12 @@ function labGrant(t: { after(fn: () => void): void }) {
   const project = storage.createProject({
     requestId: randomUUID(),
     name: `Lab custody ${randomUUID().slice(0, 6)}`,
-    seeds: [LAB_ORIGIN],
-    environment: 'local-lab',
+    seeds: [origin],
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'v9 local-lab recon custody',
-    sourceMode: 'public',
     capabilityTier: 3,
   } as Parameters<Store['createRun']>[0])
   storage.command(
@@ -54,7 +54,7 @@ function labGrant(t: { after(fn: () => void): void }) {
       consent: true,
     }),
   )
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   const run = storage.run(runId)
   const created = storage.makeWorker(
     run,
@@ -63,10 +63,10 @@ function labGrant(t: { after(fn: () => void): void }) {
     'Lab worker',
     'Lab custody',
     {
-      sourceOrigins: [LAB_ORIGIN],
+      sourceOrigins: [origin],
     },
   )
-  const worker = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const worker = placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
   const host = {
     storage,
     canaryBroker: {},
@@ -131,8 +131,23 @@ describe('buildV9Grant local-lab state changes honour hopCustody', () => {
       ),
       'approved',
     )
-    const denials = storage.listApprovalRequests(runId).filter(a => a.status === 'denied')
+    const denials = storage.eventsOfKinds(runId, ['approval.auto_denied'])
     assert.ok(denials.length >= 2, 'each refused recon write is audited')
+  })
+
+  test('an approved host outside the lab address rule is never auto-approved', t => {
+    const origin = requireCanonicalOrigin('http://app.localhost:43117')
+    const { approve } = labGrant(t, origin)
+    for (const hopCustody of ['shared_explore', 'isolated_prove'] as const)
+      assert.notEqual(
+        approve(origin, 'POST', '/api/entries', {
+          body: '{"title":"canary"}',
+          headers: JSON_HEADERS,
+          hopCustody,
+        }).kind,
+        'approved',
+        hopCustody,
+      )
   })
 
   test('a benign shared explore create stays approved', t => {

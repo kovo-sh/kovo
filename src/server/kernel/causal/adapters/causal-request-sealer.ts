@@ -20,8 +20,6 @@
  * seal-minted `reobserved_unchanged` premise (its witness refs belong to another view) have no cited form.
  */
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
-import type { DoseMagnitude, DoseResponseWitness } from '../count-dose.ts'
-import type { HostDeltaMint } from '../delta-witness.ts'
 import type {
   BlindExecEffectInput,
   OobCallbackEffectInput,
@@ -30,30 +28,30 @@ import {
   custodyTaggedRace,
   type MixedOpRaceEffectInput,
 } from '../effects/event-plane-race-effect.ts'
-import {
-  baselineTaggedMint,
-  type ProjectionDisclosureTarget,
-  type ReadDisclosureEffect,
-  type ViewerBaseline,
-} from '../effects/read-disclosure-effect.ts'
-import type { CodecPath } from '../entity-binding.ts'
-import type { CausalEffect, CausalPrimitiveMiss } from '../evaluator.ts'
+import type { CausalPrimitiveMiss } from '../evaluator.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import {
   adaptJwtOauthBypass,
   adaptMixedOpRace,
   adaptTemporalRevocation,
+  refuseUnbaselinedJwt,
   mapRevocationScope,
   type RevocationScope,
   type WireJwtCarrier,
   type WireJwtForgery,
 } from './auth-lifecycle-causal-adapter.ts'
 import {
+  mapCredentialAblation,
+  type TemporalCredentialAblation,
+} from './temporal-revocation-adapter.ts'
+import { mapRestartBoundary, type TemporalRestartBoundary } from './temporal-revocation-restart.ts'
+import {
+  mergeRunLedger,
   poisons,
   primitiveMiss,
+  roundWindowIds,
   sealLedger,
   settleCausalAuthz,
-  type CitedDeltaRound,
   type IntraTenantRoleAuthzFamily,
 } from './authz-causal-bridge.ts'
 import type {
@@ -63,6 +61,8 @@ import type {
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
 import type { DbRowStageOutcome } from '../db-row-diff-evaluation.ts'
+import { cleanlyRefused } from '../db-row-diff-run-vetoes.ts'
+import { armPlace, before, snapPlace } from '../db-row-frame.ts'
 import { evaluateDbRowReadStage, isDbRowReadBracket } from '../db-row-read-stage.ts'
 import {
   isHostFreshTenantAttestation,
@@ -70,15 +70,14 @@ import {
 } from '../../support/tenancy-grant-provenance.ts'
 import {
   adaptBlindExec,
-  adaptBrowserExec,
   adaptOobCustody,
   adaptSensitiveDisclosure,
   type CausalAdapterEvaluation,
-  type NonceDisposition,
   type OobControlTwin,
 } from './non-authz-causal-adapter.ts'
 import { adaptBrowserNavigationExec } from './browser-navigation-exec-adapter.ts'
-import { disclosureGrantMiss } from './disclosure-grant-provenance.ts'
+import { disclosureGrantMiss, type SealedProberIdentity } from './disclosure-grant-provenance.ts'
+import type { ProberIdentityAttestation } from '../run-grant-custody-input.ts'
 import type { BrowserSinkCustody } from './browser-exec-parity.ts'
 import {
   adaptStreamWireEvent,
@@ -91,8 +90,18 @@ import {
 } from './missing-authn-causal-adapter.ts'
 import {
   adaptExportedArtifactRead,
+  citeExportedArtifactRead,
+  servesHeldBytes,
   type ExportedArtifactCausalRequest,
 } from './exported-artifact-causal-adapter.ts'
+import {
+  effect,
+  readDisclosure,
+  typedStateDelta,
+  type CitedEffect,
+  type CitedReadDisclosure,
+  type CitedTypedStateDelta,
+} from './cited-causal-effect.ts'
 import {
   floorDisclosure,
   floorEffect,
@@ -128,50 +137,6 @@ export type {
   SmallDomainTransitionCausalRequest,
 } from './intra-tenant-causal-sealer.ts'
 
-// ---- cited effects and premises ----
-
-/** A typed state delta with its principal_b create and every round arm cited. */
-export interface CitedTypedStateDelta {
-  readonly kind: 'typed_state_delta'
-  readonly create: ArmId
-  readonly entityPath: CodecPath
-  readonly fieldPath: CodecPath
-  readonly hostMints: readonly HostDeltaMint[]
-  readonly rounds: readonly CitedDeltaRound[]
-  readonly otherWrites: readonly string[]
-}
-type CitedDisclosureTarget = { readonly [K in keyof ProjectionDisclosureTarget]: ArmId }
-type SecretMintDisclosure = Extract<ReadDisclosureEffect, { readonly kind: 'secret_mint' }>
-type ProjectionDisclosure = Extract<
-  ReadDisclosureEffect,
-  { readonly kind: 'projection_differential' }
->
-/** A read disclosure with its plant / reads / anon control cited. */
-export type CitedReadDisclosure =
-  | (Omit<SecretMintDisclosure, 'plant' | 'viewerBaseline' | 'exposure' | 'anonControl'> & {
-      readonly plant: ArmId
-      readonly viewerBaseline: ViewerBaseline<ArmId>
-      readonly exposure: ArmId
-      readonly anonControl: ArmId
-    })
-  | (Omit<ProjectionDisclosure, 'targets'> & {
-      readonly targets: readonly [
-        CitedDisclosureTarget,
-        CitedDisclosureTarget,
-        ...CitedDisclosureTarget[],
-      ]
-    })
-/** A dose round with its bracketing reads cited (only a host-randomized dose is representable). */
-export type CitedDoseWitness = Omit<DoseResponseWitness, 'baseline' | 'readback' | 'magnitude'> & {
-  readonly baseline: ArmId
-  readonly readback: ArmId
-  readonly magnitude: Extract<DoseMagnitude, { readonly kind: 'host_randomized' }>
-}
-/** A bounded causal effect, cited. */
-export type CitedEffect =
-  | CitedTypedStateDelta
-  | { readonly kind: 'count_dose'; readonly witness: CitedDoseWitness }
-  | { readonly kind: 'read_disclosure'; readonly disclosure: CitedReadDisclosure }
 // ---- the request union ----
 
 export interface IntraTenantRoleCausalRequest extends LedgerCited {
@@ -185,6 +150,8 @@ export interface SensitiveDisclosureCausalRequest extends LedgerCited {
   readonly family: 'sensitive_disclosure'
   readonly boundary: CitedBoundary
   readonly disclosure: CitedReadDisclosure
+  /** The host's attestation of the viewer's own identities (absent: none reached this round). It only ever adds a veto. */
+  readonly proberIdentity?: ProberIdentityAttestation | SealedProberIdentity
 }
 export type StreamWireEventCausalRequest =
   | (LedgerCited & {
@@ -215,24 +182,12 @@ export type StreamWireEventCausalRequest =
     })
 /**
  * A `browser_exec` request, tagged by how the payload reached the executing page (`delivery`; an untagged request fails
- * closed): `stored_write`, the actor's stored write another principal's frame load later executed (bounded);
+ * closed, as does the retired bounded `stored_write` of an old capsule):
  * `direct_navigation`, a reflected / DOM execution the probe navigation itself delivered (self-controlled `browser_sink`);
  * or `authorized_stored_write`, a `low` / `anon` writer's own write a distinct viewer executed (`browser_sink`).
  * Host Playwright `sinkCustody` is navigation / witness data only, its page identity read off the cited arms.
  */
 export type BrowserExecCausalRequest =
-  | (LedgerCited & {
-      readonly family: 'browser_exec'
-      readonly delivery: 'stored_write'
-      readonly boundary: CitedBoundary
-      readonly sink: CitedTypedStateDelta
-      readonly frame:
-        | { readonly kind: 'app_origin_frame'; readonly frameLoad: ArmId }
-        | { readonly kind: 'opaque_origin_frame' }
-        | { readonly kind: 'csp_violation_report'; readonly report: ArmId }
-      readonly nonce: NonceDisposition
-      readonly sinkCustody: BrowserSinkCustody
-    })
   | (LedgerCited & {
       readonly family: 'browser_exec'
       readonly delivery: 'direct_navigation'
@@ -287,6 +242,10 @@ export interface TemporalRevocationCausalRequest extends LedgerCited {
   readonly revocationScope: RevocationScope<ArmId>
   readonly control: CitedNegControl<'authn'>
   readonly effect: CitedEffect | CitedReadReplay
+  /** Which credentials of G0 the replay needed (absent: `single_atom`, as every request recorded before it). */
+  readonly credentialAblation?: TemporalCredentialAblation<ArmId>
+  /** The host restarted the target between G0's refusal and its replay (absent: no restart). */
+  readonly restartBoundary?: TemporalRestartBoundary<ArmId>
 }
 /** 2B-Pre-4k: revoked grant G0's `replay` (the probe) of its own whole pre-revoke read `ownBefore`, cited. */
 interface CitedReadReplay {
@@ -295,14 +254,17 @@ interface CitedReadReplay {
   readonly replay: ArmId
   readonly otherWrites: readonly string[]
 }
-export interface JwtOauthBypassCausalRequest extends LedgerCited {
+/** CC0405-D3: every forged round cites its genuine baseline once: a read inside its effect, a write beside it. */
+export type JwtOauthBypassCausalRequest = LedgerCited & {
   readonly family: 'jwt_oauth_bypass'
   readonly probe: ArmId
   readonly carrier: WireJwtCarrier
   readonly forgery: WireJwtForgery
   readonly control: CitedNegControl<'authn'>
-  readonly effect: CitedEffect | CitedPrivateLeafRead
-}
+} & (
+    | { readonly effect: CitedPrivateLeafRead | CitedCanaryLeafRead }
+    | { readonly effect: CitedEffect; readonly baseline: ArmId }
+  )
 /** 2B-Pre-2k2: the forged `probe`'s read of the host-issued `baseline`'s private leaf, no `withheld` arm served, cited. */
 interface CitedPrivateLeafRead {
   readonly kind: 'baseline_private_leaf_read'
@@ -310,6 +272,11 @@ interface CitedPrivateLeafRead {
   readonly probe: ArmId
   readonly withheld: readonly ArmId[]
   readonly otherWrites: readonly string[]
+}
+/** CC0405-D3: the same read, witnessed by the baseline persona's registered host `canary` (an HTML page, or a guest view). */
+interface CitedCanaryLeafRead extends Omit<CitedPrivateLeafRead, 'kind'> {
+  readonly kind: 'baseline_canary_leaf_read'
+  readonly canary: string
 }
 export interface MixedOpRaceCausalRequest extends LedgerCited {
   readonly family: 'mixed_op_race'
@@ -377,80 +344,7 @@ function oobControlTwin(t: OobCustodyCausalRequest['controlTwin'], cite: Citatio
 /** A dominance served arm that is not a sealed safe read (unwinds to one `dominance_served_not_safe_read` reject). */
 class UnsafeDominanceServed extends Error {}
 
-function typedStateDelta(
-  e: CitedTypedStateDelta,
-  cite: Citation,
-): Extract<CausalEffect, { readonly kind: 'typed_state_delta' }> {
-  const rounds = e.rounds.map(r => ({
-    mintId: r.mintId,
-    baseline: cite.arm(r.baseline),
-    write: cite.arm(r.write),
-    readback: cite.arm(r.readback),
-  }))
-  // The generic sealer cites no planted-row anchor: the entity is always a served create.
-  const create = cite.arm(e.create)
-  const entityOrigin = { kind: 'served_create' } as const
-  return { ...e, create, entityOrigin, rounds, otherWrites: cite.ids(e.otherWrites) }
-}
-
-/** An observed baseline's read resolved to its sealed arm (an untagged baseline fails in the leaf). */
-function viewerBaseline(b: ViewerBaseline<ArmId>, cite: Citation): ViewerBaseline {
-  const tagged: ViewerBaseline<ArmId> | undefined = b
-  return tagged?.kind === 'observed' ? { kind: 'observed', arm: cite.arm(tagged.arm) } : tagged
-}
-
-function readDisclosure(d: CitedReadDisclosure, cite: Citation): ReadDisclosureEffect {
-  const otherWrites = cite.ids(d.otherWrites)
-  switch (d.kind) {
-    case 'secret_mint': {
-      const mint = baselineTaggedMint(d)
-      return {
-        ...mint,
-        plant: cite.arm(mint.plant),
-        viewerBaseline: viewerBaseline(mint.viewerBaseline, cite),
-        exposure: cite.arm(mint.exposure),
-        anonControl: cite.arm(mint.anonControl),
-        otherWrites,
-      }
-    }
-    case 'projection_differential': {
-      const target = (t: CitedDisclosureTarget): ProjectionDisclosureTarget => ({
-        privileged: cite.arm(t.privileged),
-        lowBefore: cite.arm(t.lowBefore),
-        exposure: cite.arm(t.exposure),
-        anonControl: cite.arm(t.anonControl),
-      })
-      const [a, b, ...rest] = d.targets
-      return { ...d, targets: [target(a), target(b), ...rest.map(target)], otherWrites }
-    }
-    default:
-      return assertNever(d)
-  }
-}
-
-function effect(e: CitedEffect, cite: Citation): CausalEffect {
-  switch (e.kind) {
-    case 'typed_state_delta':
-      return typedStateDelta(e, cite)
-    case 'count_dose': {
-      const w = e.witness
-      const witness = {
-        ...w,
-        baseline: cite.arm(w.baseline),
-        readback: cite.arm(w.readback),
-        doses: cite.ids(w.doses),
-        otherWrites: cite.ids(w.otherWrites),
-      }
-      return { kind: 'count_dose', witness }
-    }
-    case 'read_disclosure':
-      return { kind: 'read_disclosure', disclosure: readDisclosure(e.disclosure, cite) }
-    default:
-      return assertNever(e)
-  }
-}
-
-/** A `browser_exec` request on its delivery's adapter (an untagged delivery fails closed `delivery_untagged`). */
+/** A `browser_exec` request on its delivery's adapter (an untagged or retired one fails closed `delivery_untagged`). */
 function browserExec(
   req: BrowserExecCausalRequest,
   p: FactEvidenceProjection,
@@ -467,19 +361,15 @@ function browserExec(
     const e = { family, probe, controlTwin, delivery, sinkCustody, premises }
     return adaptBrowserNavigationExec(e, p)
   }
-  if (req.delivery !== 'stored_write') return malformed(family, 'delivery_untagged')
-  const f = req.frame
-  const frame =
-    f.kind === 'app_origin_frame'
-      ? { kind: f.kind, frameLoad: cite.arm(f.frameLoad) }
-      : f.kind === 'csp_violation_report'
-        ? { kind: f.kind, report: cite.arm(f.report) }
-        : f
-  const sink = typedStateDelta(req.sink, cite)
-  const { nonce } = req
-  return withBoundary(req.boundary, cite, boundary =>
-    adaptBrowserExec({ family, boundary, sink, frame, nonce, sinkCustody, premises }, p),
-  )
+  const untagged: never = req
+  void untagged
+  return malformed(family, 'delivery_untagged')
+}
+
+/** R3-05: a replayed capsule's non-string canary reads as the empty one, which no gate admits (never as "no canary"). */
+function canaryOf(e: CitedCanaryLeafRead): string {
+  const canary: unknown = e.canary
+  return typeof canary === 'string' ? canary : ''
 }
 
 type NonCrossTenantRequest = Exclude<CausalProofRequest, CrossTenantCausalRequest>
@@ -524,7 +414,8 @@ function settleSealed(
             { family: req.family, boundary, disclosure, premises: handoffs },
             p,
           )
-          return r.ok ? (disclosureGrantMiss(req.boundary, cited, p, ledger, c) ?? r) : r
+          if (!r.ok) return r
+          return disclosureGrantMiss(req.boundary, cited, p, ledger, c, req.proberIdentity) ?? r
         }),
       )
     }
@@ -618,6 +509,14 @@ function settleSealed(
                 otherWrites: c.ids(req.effect.otherWrites),
               }
             : effect(req.effect, c),
+        credentialAblation: mapCredentialAblation(
+          req.credentialAblation ?? { kind: 'single_atom' },
+          c.arm,
+        ),
+        // The boundary only vetoes, so its arms go unnamed: each still poisons a quiet window as any ledger exchange does.
+        ...(req.restartBoundary === undefined
+          ? {}
+          : { restartBoundary: mapRestartBoundary(req.restartBoundary, cite.arm) }),
         premises: handoffs,
       }
       // CO-T3: floored only once every role arm is resolved, so no named arm poisons its own window.
@@ -633,12 +532,16 @@ function settleSealed(
         forgery: req.forgery,
         control: { kind: req.control.kind, ctrl: c.arm(req.control.ctrl) },
         effect:
-          req.effect.kind === 'baseline_private_leaf_read'
+          req.effect.kind === 'baseline_private_leaf_read' ||
+          req.effect.kind === 'baseline_canary_leaf_read'
             ? {
-                ...req.effect,
+                kind: 'baseline_private_leaf_read' as const,
+                canary:
+                  req.effect.kind === 'baseline_canary_leaf_read' ? canaryOf(req.effect) : null,
                 baseline: c.arm(req.effect.baseline),
                 probe: c.arm(req.effect.probe),
-                withheld: req.effect.withheld.map(id => c.arm(id)),
+                // R3-05: unnamed (`cite`, never `c`): a list cannot vouch for a write in it. The real controls are named above.
+                withheld: req.effect.withheld.map(id => cite.arm(id)),
                 otherWrites: c.ids(req.effect.otherWrites),
               }
             : effect(req.effect, c),
@@ -648,7 +551,13 @@ function settleSealed(
       const f = req.forgery
       const roles = f.kind === 'host_forged' ? [...named, f.invalidControl] : named
       const floor = ledgerWriteFloor(p, ledger, new Set(roles))
-      return tag(adaptJwtOauthBypass({ ...e, effect: floorEffect(e.effect, floor) }, p))
+      const floored = { ...e, effect: floorEffect(e.effect, floor) }
+      // CC0405-D3: a write's baseline is resolved unnamed (a served baseline write still poisons the quiet window).
+      const read = floored.effect.kind === 'baseline_private_leaf_read' ? floored.effect : null
+      const cited: unknown = read === null && 'baseline' in req ? req.baseline : undefined
+      const baseline = read?.baseline ?? (typeof cited === 'string' ? cite.arm(cited) : null)
+      if (baseline !== null) return tag(adaptJwtOauthBypass({ ...floored, baseline }, p))
+      return tag(refuseUnbaselinedJwt(floored, p))
     }
     case 'mixed_op_race': {
       const [first, second, ...rest] = req.racers
@@ -674,11 +583,41 @@ function settleSealed(
       const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
-    case 'exported_artifact_read':
-      return tag(adaptExportedArtifactRead(req, p, cite, handoffs))
+    case 'exported_artifact_read': {
+      const { cite: c, named } = namingCitation(cite)
+      const cited = citeExportedArtifactRead(req, c)
+      // CO-T3: floored only once every arm (template peers included) is named.
+      const mayWrite = ledger.filter(a => !servesHeldBytes(p, a))
+      const otherWrites = ledgerWriteFloor(p, mayWrite, named)(cited.otherWrites, [])
+      return tag(
+        adaptExportedArtifactRead({ ...cited, otherWrites }, p, c.arm(req.probe), handoffs),
+      )
+    }
     default:
       return assertNever(req)
   }
+}
+
+/**
+ * R3-05: a sibling hop `mergeRunLedger` interleaved with the bracket. Its stamps are no tick of the round's counter, so
+ * the stages judge it as strictly before the bracket; only its sealed `seq` places it. Past the last round hop surely
+ * before the bracket's first read (none: from the round's first hop) it may ride the bracket, where every exchange but a
+ * clean refusal that is no write vetoes, whoever sent it (a safe, redirect-answered confirmation link may publish the row).
+ */
+function siblingIntrudes(
+  p: FactEvidenceProjection,
+  run: readonly CustodyArm[],
+  round: readonly CustodyArm[],
+  bracket: CrossTenantDbBracketRequest['dbRowDiff'],
+): boolean {
+  const open = snapPlace(isDbRowReadBracket(bracket) ? bracket.sPre : bracket.s0PreControl)
+  const own = new Set(round.map(a => a.fact.exchangeId))
+  const last = run.findLast(a => own.has(a.fact.exchangeId) && before(armPlace(a), open))
+  const window = roundWindowIds(run, last === undefined ? own : new Set([last.fact.exchangeId]))
+  return run.some(a => {
+    const id = a.fact.exchangeId
+    return window.has(id) && !own.has(id) && (poisons(p, a) || !cleanlyRefused(p, a))
+  })
 }
 
 /**
@@ -700,7 +639,8 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
   const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
   if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')
     return malformed(req.family, 'canary_custody_unattested')
-  const sealed = sealLedger([...req.runWide.priorRunExchanges, ...req.ledger])
+  const run = mergeRunLedger(req.runWide.priorRunExchanges, req.ledger)
+  const sealed = run === null ? null : sealLedger(run)
   if (sealed === null) return malformed(req.family, 'ledger_unsealed')
   const probe = sealed.arms.get(bracket.probeExchangeId)
   const controls = bracket.controlsInPreWindow.map(id => sealed.arms.get(id))
@@ -726,6 +666,8 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
     void untagged
     return malformed(req.family, 'db_bracket_untagged')
   }
+  if (outcome.confirmed && siblingIntrudes(sealed.p, common.run, round, bracket))
+    outcome = { confirmed: false, reasonCode: 'db_row_diff_window_intruded' }
   const credit = outcome.confirmed ? outcome.credit : null
   const row =
     credit?.kind === 'read_disclosure'
@@ -780,7 +722,7 @@ export function settleCausalProofRequest(req: CausalProofRequest): CausalSealedE
         : malformed(req.family, 'body_address_control_unbridged')
     default: {
       const run = req.family === 'small_domain_transition' ? smallDomainSealedRun(req) : req.ledger
-      const sealed = sealLedger(run)
+      const sealed = run === null ? null : sealLedger(run)
       if (sealed === null) return malformed(req.family, 'ledger_unsealed')
       const arm = (id: ArmId): CustodyArm => {
         const a = sealed.arms.get(id)

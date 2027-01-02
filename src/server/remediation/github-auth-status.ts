@@ -4,11 +4,14 @@
  */
 import { existsSync, lstatSync, rmSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { err, isErr, isOk, tryResult, unwrapOr } from '../core/fx/result.ts'
+import type { Result } from '../core/fx/result.ts'
 import type {
   GithubAuthHost,
   GithubAuthStatus,
   GithubPatSource,
   GithubPatStatus,
+  GithubVaultFile,
   StoredGithubVaultCredential,
 } from './github-auth-types.ts'
 import {
@@ -17,6 +20,7 @@ import {
   clearObservedGithubInstallations,
   fingerprintGithubToken,
   githubAppInstallUrl,
+  isMissingFile,
   observedGithubInstallations,
   readGithubPat,
   saveGithubClientId,
@@ -101,42 +105,45 @@ export function clearGithubPatWith(
   return { cleared, status: host.getGithubPatStatus(dataDir) }
 }
 
+interface ActiveGithubCredential {
+  credential: StoredGithubVaultCredential
+  path: string
+  source: GithubPatSource
+}
+
+/** The credential in use. A stored one that cannot be read never falls back to the fixture. */
+function readActiveGithubCredential(
+  host: GithubAuthHost,
+  dataDir?: string,
+  explicitPatPath?: string,
+): Result<ActiveGithubCredential, 'missing' | 'unreadable'> {
+  const read = (path: string, source: GithubPatSource) =>
+    tryResult(
+      () => ({ credential: host.readGithubVaultCredential(path), path, source }),
+      cause => (isMissingFile(cause) ? 'missing' : 'unreadable'),
+    )
+  const fixturePath = host.getDefaultGithubPatPath()
+  if (explicitPatPath) {
+    const isFixture = fixturePath && resolve(explicitPatPath) === resolve(fixturePath)
+    return read(explicitPatPath, isFixture ? 'fixture' : 'vault')
+  }
+  if (dataDir) {
+    const stored = read(vaultGithubPatPath(dataDir), 'vault')
+    if (isOk(stored) || stored.error === 'unreadable') return stored
+  }
+  if (!host.isLegacyFixtureGithubPatFallbackEnabled() || !fixturePath) return err('missing')
+  return read(fixturePath, 'fixture')
+}
+
 export function getGithubPatStatusWith(
   host: GithubAuthHost,
   dataDir?: string,
   explicitPatPath?: string,
 ): GithubPatStatus {
-  const fixturePath = host.getDefaultGithubPatPath()
-  if (explicitPatPath) {
-    try {
-      const pat = readGithubPat(explicitPatPath)
-      const source: GithubPatSource =
-        fixturePath && resolve(explicitPatPath) === resolve(fixturePath) ? 'fixture' : 'vault'
-      return { configured: true, source, tokenKind: classifyGithubPatKind(pat) }
-    } catch {
-      return { configured: false, source: null, tokenKind: null }
-    }
-  }
-  if (dataDir) {
-    const vaultPath = vaultGithubPatPath(dataDir)
-    if (existsSync(vaultPath)) {
-      try {
-        const pat = readGithubPat(vaultPath)
-        return { configured: true, source: 'vault', tokenKind: classifyGithubPatKind(pat) }
-      } catch {
-        return { configured: false, source: null, tokenKind: null }
-      }
-    }
-  }
-  if (!host.isLegacyFixtureGithubPatFallbackEnabled() || !fixturePath) {
-    return { configured: false, source: null, tokenKind: null }
-  }
-  try {
-    const pat = readGithubPat(fixturePath)
-    return { configured: true, source: 'fixture', tokenKind: classifyGithubPatKind(pat) }
-  } catch {
-    return { configured: false, source: null, tokenKind: null }
-  }
+  const active = readActiveGithubCredential(host, dataDir, explicitPatPath)
+  if (isErr(active)) return { configured: false, source: null, tokenKind: null }
+  const { credential, source } = active.value
+  return { configured: true, source, tokenKind: classifyGithubPatKind(credential.accessToken) }
 }
 
 export function getGithubAuthStatusWith(
@@ -145,90 +152,60 @@ export function getGithubAuthStatusWith(
   explicitPatPath?: string,
   githubBaseUrl?: string,
 ): GithubAuthStatus {
-  const resolvedClient = host.resolveGithubClientId(dataDir)
+  const unreadable = () => 'unreadable' as const
+  const client = tryResult(() => host.resolveGithubClientId(dataDir), unreadable)
+  const slug = tryResult(() => host.resolveGithubAppSlug(dataDir), unreadable)
+  const active = readActiveGithubCredential(host, dataDir, explicitPatPath)
+  const unreadableFiles: GithubVaultFile[] = [
+    ...(isErr(active) && active.error === 'unreadable' ? (['github.pat'] as const) : []),
+    ...(isErr(client) || isErr(slug) ? (['github-app.json'] as const) : []),
+  ]
+
+  const resolvedClient = unwrapOr(client, { clientId: null, source: null })
   const clientIdSource =
     resolvedClient.source === 'env' || resolvedClient.source === 'vault'
       ? resolvedClient.source
       : null
-  const appSlug = host.resolveGithubAppSlug(dataDir)
-  const installUrl = githubAppInstallUrl(appSlug, githubBaseUrl)
-  const baseUnconfigured: GithubAuthStatus = {
-    configured: false,
-    source: null,
-    tokenKind: null,
-    authKind: null,
-    login: null,
-    expiresAt: null,
-    githubDeviceFlowConfigured: Boolean(resolvedClient.clientId),
-    clientIdSource,
-    appSlug,
-    installUrl,
-  }
-
-  const readStatusFromPath = (targetPath: string, source: GithubPatSource): GithubAuthStatus => {
-    const cred = host.readGithubVaultCredential(targetPath)
-    const effectiveClient = cred.clientId
-      ? {
-          clientId: cred.clientId,
-          source:
-            cred.clientId === DEFAULT_KOVO_GITHUB_CLIENT_ID
-              ? clientIdSource
-              : ((clientIdSource ?? 'vault') as 'env' | 'vault'),
-        }
-      : { clientId: resolvedClient.clientId, source: clientIdSource }
-    const observed = observedGithubInstallations.get(resolve(targetPath))
-    const observedMatch =
-      observed && observed.tokenFingerprint === fingerprintGithubToken(cred.accessToken)
-        ? observed
-        : null
+  const appSlug = unwrapOr(slug, null)
+  const app = { appSlug, installUrl: githubAppInstallUrl(appSlug, githubBaseUrl), unreadableFiles }
+  if (isErr(active)) {
     return {
-      configured: true,
-      source,
-      tokenKind: classifyGithubPatKind(cred.accessToken),
-      authKind: cred.authKind,
-      login: cred.login ?? null,
-      expiresAt: cred.expiresAt ?? null,
-      githubDeviceFlowConfigured: Boolean(effectiveClient.clientId),
-      clientIdSource: effectiveClient.source,
-      appSlug,
-      installUrl,
-      ...(observedMatch
-        ? {
-            installations: observedMatch.installations.map(item => ({ ...item })),
-            needsAppInstall: observedMatch.needsAppInstall,
-            privateRepoCount: observedMatch.privateRepoCount,
-          }
-        : {}),
+      configured: false,
+      source: null,
+      tokenKind: null,
+      authKind: null,
+      login: null,
+      expiresAt: null,
+      githubDeviceFlowConfigured: Boolean(resolvedClient.clientId),
+      clientIdSource,
+      ...app,
     }
   }
 
-  const fixturePath = host.getDefaultGithubPatPath()
-  if (explicitPatPath) {
-    try {
-      const source: GithubPatSource =
-        fixturePath && resolve(explicitPatPath) === resolve(fixturePath) ? 'fixture' : 'vault'
-      return readStatusFromPath(explicitPatPath, source)
-    } catch {
-      return baseUnconfigured
-    }
-  }
-  if (dataDir) {
-    const vaultPath = vaultGithubPatPath(dataDir)
-    if (existsSync(vaultPath)) {
-      try {
-        return readStatusFromPath(vaultPath, 'vault')
-      } catch {
-        return baseUnconfigured
-      }
-    }
-  }
-  if (!host.isLegacyFixtureGithubPatFallbackEnabled() || !fixturePath) {
-    return baseUnconfigured
-  }
-  try {
-    return readStatusFromPath(fixturePath, 'fixture')
-  } catch {
-    return baseUnconfigured
+  const { credential: cred, path, source } = active.value
+  const customClient = cred.clientId && cred.clientId !== DEFAULT_KOVO_GITHUB_CLIENT_ID
+  const observed = observedGithubInstallations.get(resolve(path))
+  const observedMatch =
+    observed && observed.tokenFingerprint === fingerprintGithubToken(cred.accessToken)
+      ? observed
+      : null
+  return {
+    configured: true,
+    source,
+    tokenKind: classifyGithubPatKind(cred.accessToken),
+    authKind: cred.authKind,
+    login: cred.login ?? null,
+    expiresAt: cred.expiresAt ?? null,
+    githubDeviceFlowConfigured: Boolean(cred.clientId ?? resolvedClient.clientId),
+    clientIdSource: customClient ? (clientIdSource ?? 'vault') : clientIdSource,
+    ...app,
+    ...(observedMatch
+      ? {
+          installations: observedMatch.installations.map(item => ({ ...item })),
+          needsAppInstall: observedMatch.needsAppInstall,
+          privateRepoCount: observedMatch.privateRepoCount,
+        }
+      : {}),
   }
 }
 
@@ -237,7 +214,10 @@ export function hasGithubPatWith(
   patPathOrOptions?: string | { dataDir?: string; patPath?: string },
 ): boolean {
   if (typeof patPathOrOptions === 'object' && patPathOrOptions !== null) {
-    return host.getGithubPatStatus(patPathOrOptions.dataDir, patPathOrOptions.patPath).configured
+    const { dataDir, patPath } = patPathOrOptions
+    const active = readActiveGithubCredential(host, dataDir, patPath)
+    // An unreadable credential exists: the caller goes on to use it and gets the reason it fails.
+    return isOk(active) || active.error === 'unreadable'
   }
   if (typeof patPathOrOptions === 'string') {
     try {

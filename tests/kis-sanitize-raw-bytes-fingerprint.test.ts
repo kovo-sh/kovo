@@ -6,7 +6,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { observedCustodyText } from '../src/server/core/http/body-observation.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   digestStandInSegments,
@@ -19,6 +18,7 @@ import {
 import { redactKeepingCanaries } from '../src/server/verify/replay/kis-wire-fidelity.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'r305-c60-9eb0-raw-bytes-beside-hashed-token-anchor-fp'
 const HEX = 'ef'.repeat(32)
@@ -40,7 +40,7 @@ describe('KIS sanitization keeps recorded digest stand-ins (c60 raw bytes beside
     const c = loadInlineTenancyCorpus().find(x => x.id === PIN)
     assert.ok(c, `missing pinned capsule ${PIN}`)
     const input = corpusTenancyInput(c)
-    const v = evaluateTenancyCanary(input)
+    const v = judgeRecordedTenancy(input)
     const live = { confirmed: v.confirmed, reasonCode: v.confirmed ? null : (v.rejectedBy ?? null) }
     assert.equal(live.confirmed, false)
     const captured = captureTenancyCanarySnapshot(input, v, {})

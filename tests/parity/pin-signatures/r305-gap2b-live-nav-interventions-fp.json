@@ -1,4 +1,4 @@
 {
   "id": "r305-gap2b-live-nav-interventions-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_browser_host_intervened+redirect_browser_nav_not_canary_origin+redirect_browser_nav_witness_not_host_witnessed+redirect_browser_nav_witness_not_isolated_chromium+redirect_browser_variant_no_navigation"
 }

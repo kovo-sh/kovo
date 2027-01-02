@@ -34,7 +34,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { rmSync, statSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
@@ -650,7 +650,7 @@ async function main(argv = process.argv.slice(2)) {
   process.exitCode = res.exitCode
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   main().catch((err) => {
     process.stderr.write(`[sync-remote-main] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1

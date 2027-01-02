@@ -21,6 +21,7 @@ import {
   withStagedRepos,
   type WorkerContainerCore,
 } from './worker-backend-exec.ts'
+import { SLOW_WORKER_START, WorkerCreate } from './worker-create-wait.ts'
 import {
   classifyWorkerCreateFailure,
   WORKER_CREATE_PROBE_TIMEOUT_MS,
@@ -53,6 +54,7 @@ export async function openWorkerSession(
   core.host.trackLiveContainer(name)
   let repos: ReposAcquisition = { kind: 'not_requested' }
   let ipcDir: string | undefined
+  const create = new WorkerCreate()
   const teardown = () =>
     core.teardownContainer(name, () => {
       if (repos.kind === 'staged') repos.release()
@@ -63,12 +65,14 @@ export async function openWorkerSession(
     repos = core.acquireReposForCall(options, `sess-${randomUUID()}`)
     const effectiveOptions = withStagedRepos(options, repos)
     ipcDir = allocateSessionIpcDir(core.host, 'sess-ipc')
-    await core.docker(
+    await create.run(
+      core.docker,
       core.containerCreateArgs(name, assignmentId, ['--session'], effectiveOptions, ipcDir),
-      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      signal,
+      options?.onSlowStart ?? (() => console.warn(`[worker-docker] ${SLOW_WORKER_START}`)),
     )
   } catch (error) {
-    await teardown()
+    await create.remove(teardown)
     throw await classifyWorkerCreateFailure(
       error,
       core.image,

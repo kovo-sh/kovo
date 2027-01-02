@@ -1,8 +1,10 @@
 // Every live scan parses proof scripts: load the compiler (`verify/coding-prove/ts-compiler.ts`) before the first round.
+import { isLabProject } from '../domain/project-inputs.ts'
 import 'typescript-v6'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { getAppRuntime, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
+import { getAppRuntime, storeRecoveryError, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
+import { unwrapOrThrow } from './core/fx/result.ts'
 import {
   maxWorkerConcurrency,
   type CheckCoverage,
@@ -15,19 +17,15 @@ import {
   type Grant,
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
-import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
-import { request as httpRequest } from 'node:http'
-import { exchangeHttp1 } from './boundary/egress/gateway-http1.ts'
-import { wireAbortReason } from './boundary/egress/wire-stream.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
 import { RunWallClockBudgets, type ExecutionWallClockOptions } from './orchestration/run-wallclock-helper.ts'
 import { readEngineRunConfig } from './core/config/index.ts'
 import { resolveLlmTurnTimeoutBudgets } from './run-safety-budgets.ts'
-import { AssignmentClaimRegistry, claimAssignment, purgeActiveJobsForRun } from './assignment-claim.ts'
+import { AssignmentClaimRegistry, claimAssignment } from './assignment-claim.ts'
 import type {
-  ExecActiveJob,
+  ExecAdmittedJob,
   ExecCoordinatorTask,
   ExecCoreServices,
 } from './orchestration/exec-exchange.ts'
@@ -37,12 +35,16 @@ import {
 import { ExecVerifier } from './verify/inline/exec-verify.ts'
 import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
+import { ActiveJobs } from './orchestration/active-jobs.ts'
 import type { LabRunner } from './lab-runner.ts'
+import type { ServerPlace } from './runtime/lab/lab-shared-names.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
+import { recordLostAnswers } from './storage/repos/lost-answers.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
+import { mapResult, unwrapOr } from './core/fx/result.ts'
 import type { KovoEngine } from './core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from './engine/coding-swarm/coordinator-engine.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
@@ -52,7 +54,10 @@ import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
+import { projectLabGateway } from './boundary/custody/lab-gateway.ts'
 import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
+import { isPrivacySwitchOn } from '../domain/env-switch.ts'
+import type { LabGateway } from '../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
@@ -107,6 +112,8 @@ import {
   grantStateChangeApprover,
   permitted,
   projectReposMount,
+  readReposMount,
+  requireRunIntake,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -118,9 +125,10 @@ import type { LabTargetHandle } from './lab-runner.ts'
 import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.ts'
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
+import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 
 /** BH24-01: the one triage-aware Gate-6 advisory band (`false_positive`/`accepted_risk`/`severityOverride` honored). */
 export { gate6AdvisoryBand, isGate6AdvisoryEligible } from './core/dedup/gate6-advisory-band.ts'
@@ -138,44 +146,12 @@ export function createBroker(options: {
   canaryBroker: CanaryBroker
   runtime: HostRuntime
 }) {
-  const target = process.env.KOVO_NETWORK_FIXTURE
-  const sharedOpts = { // shared by all three production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
+  const sharedOpts = { // shared by both production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
     originBudgetBreaker: {}, storage: options.storage, canaryBroker: options.canaryBroker, runtime: options.runtime,
   }
-  if (!target) {
-    return process.env.KOVO_OFFLINE === '1'
-      ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
-      : new RequestBroker(sharedOpts)
-  }
-  const fixture = new URL(target)
-  if (fixture.origin !== target || fixture.hostname !== '127.0.0.1' || fixture.protocol !== 'http:' || !fixture.port) {
-    throw new Error('KOVO_NETWORK_FIXTURE must identify a loopback HTTP origin.')
-  }
-  return new RequestBroker({
-    ...sharedOpts,
-    source: 'fixture response',
-    resolve: async host => host.endsWith('.private-fixture.example')
-      ? [{ address: '127.0.0.1', family: 4 }]
-      : [{ address: '93.184.216.34', family: 4 }],
-    transport: async (url, _address, signal, options) => {
-      const headers: Record<string, string> = Object.fromEntries(
-        Object.entries(options?.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'content-length'),
-      )
-      headers['x-kovo-fixture-target'] = url.href
-      if (options?.body !== undefined) headers['content-length'] = String(Buffer.byteLength(options.body))
-      const method = (options?.method ?? 'GET').toUpperCase()
-      return exchangeHttp1({
-        open: onResponse => httpRequest(fixture, { method, headers, signal, agent: false }, onResponse),
-        method, body: options?.body, signal, abortReason: wireAbortReason, tlsOf: null, pinned: null, label: 'Fixture HTTP/1.1 response',
-        read: options?.readBody === false
-          ? { kind: 'skip' }
-          : {
-              kind: 'capture', cap: options?.maxBodyBytes ?? defaultMaxBodyBytes,
-              wholeBodyMaxBytes: options?.wholeBodyMaxBytes ?? null,
-            },
-      })
-    },
-  })
+  return isPrivacySwitchOn(process.env.KOVO_OFFLINE)
+    ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
+    : new RequestBroker(sharedOpts)
 }
 
 export interface ExecutionOptions extends ExecutionWallClockOptions {
@@ -185,6 +161,7 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   backend?: WorkerBackend
   personaAuth?: PersonaAuthManager
   labRunner?: LabRunner
+  serverPlace?: ServerPlace
   /**
    * No model profile is ever loaded: the default engine fails such a run closed (`NO_LLM_RETIRED`).
    * When false (default) pure v9 owns every live run (it fails loudly without a model).
@@ -193,7 +170,7 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   /**
    * Wall-clock ceiling the harness will allow for the whole run. The concurrent lane derives its
    * own deadline as `min(240 s, 40% × maxDurationMs)`. Falls back to
-   * `KOVO_MAX_DURATION_MS`, then 600 s (which keeps the 240 s lane cap).
+   * `KOVO_MAX_DURATION_MS`, then the workload-scaled budget (which keeps the 240 s lane cap).
    */
   maxDurationMs?: number
   /**
@@ -238,7 +215,9 @@ export class Execution {
   readonly personaAuth: PersonaAuthManager
   private readonly personaCustody: ExecutionPersonaCustody // run-scoped custody <-> session pool binding (in-process parity)
   readonly labRunner: LabRunner
-  readonly active = new Map<string, Active>()
+  readonly serverPlace: ServerPlace
+  /** Every job that may act for a run right now; `ActiveJobs` alone adds and removes. */
+  readonly active = new ActiveJobs()
   /** Unified per-run orchestration state (Move O5: single-call atomic cleanup on run disposal). */
   readonly runState = new RunOrchestrationStateStore()
   // Live projection views over `runState` keeping legacy external hosts & test seams intact.
@@ -247,10 +226,8 @@ export class Execution {
   readonly circuitNotified = this.runState.prefixedSetView('circuitNotified', ':')
   readonly runAuthStarted = this.runState.mapView('runAuthStarted')
   readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
-  private readonly pendingTier3ApprovalKeys = new Set<string>()
   /** Exact, single-use Tier-3 approvals consumed by the broker fast path (see authorizeStateChange). */
   readonly stateChangeApprovals = new StateChangeApprovalLedger()
-  readonly burstApprovalInstances = new Map<string, { remaining: number; expiresAt: number }>()
   readonly deterministicOnly: boolean
   /** C2-B: per-run workload-scaled wall-clock budget, resolved + persisted once (`run.wall_clock_budget`). */
   readonly wallClock: RunWallClockBudgets
@@ -268,6 +245,8 @@ export class Execution {
   readonly ownsLabRunner: boolean
   readonly actors = new Map<string, RunActor>()
   readonly timedOutActors = new Map<string, RunActor>()
+  /** The run the newest actor was made for, kept after its disposal: `stop()` records its teardown steps there. */
+  lastActorRunId: string | null = null
   readonly disposingRuns = new Map<string, Promise<RunDrainReport | null>>()
   readonly livenessEmittedByRun = new Map<string, Set<string>>()
   readonly maintenanceTasks = new Set<Promise<unknown>>()
@@ -280,11 +259,6 @@ export class Execution {
   private readonly engine: KovoEngine
   /** Outer abort-timer hard stops armed by the run's driver (the CLI poll loop), consumed by the run's session. */
   private readonly runHardStops = new Map<string, RunHardStop>()
-  readonly stagingTaggedMutations = this.runState.mapView('stagingTaggedMutations')
-  readonly stagingUntaggedSkipped = this.runState.mapView('stagingUntaggedSkipped')
-  readonly stagingCleaned = this.runState.mapView('stagingCleaned')
-  readonly stagingCreatedEntities = this.runState.mapView('stagingCreatedEntities')
-  readonly stagingGrants = this.runState.mapView('stagingGrant')
   readonly claimRegistry = new AssignmentClaimRegistry()
   readonly board: RunBoardPoster
   readonly verifier: ExecVerifier
@@ -310,7 +284,7 @@ export class Execution {
     this.engine = options.engine ?? codingSwarmEngine
     this.wallClock = new RunWallClockBudgets({
       storage, approvedHostCount: run => approvedOriginsSet(run).size,
-      mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length,
+      mountedRepoCount: projectId => mapResult(readReposMount(this, projectId), mount => mount.mountedRepos.length),
       event: (id, k, m, d) => this.safeEvent(id, k, m, d),
     }, options.maxDurationMs, options.requestedMaxDurationMs)
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
@@ -346,6 +320,7 @@ export class Execution {
     this.backend = services.backend
     this.ownsLabRunner = services.ownsLabRunner
     this.labRunner = services.labRunner
+    this.serverPlace = services.serverPlace
     const core: ExecCoreServices = {
       storage: this.storage, broker: this.broker, browser: this.browser,
       canaryBroker: this.canaryBroker, backend: this.backend,
@@ -361,14 +336,13 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      waitForTier3Approval: (job, input, signal) => this.tier3Approvals.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
       recordSpecVerification: (runId, specId, feedback, summary) =>
         this.storage.recordReplaySpecVerification(runId, specId, feedback, summary),
     })
     this.reconPlanner = new ExecReconPlanner({
       ...core, active: this.active, coordinator: this.coordinator,
-      buildGrant, projectReposMount: reposMount, completeWorker,
+      buildGrant, readReposMount: projectId => readReposMount(this, projectId), completeWorker,
       authorize: job => authorize(this, job),
       currentCoordinator: (runId, task) => currentCoordinator(this, runId, task),
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),
@@ -376,16 +350,7 @@ export class Execution {
     this.workerRunner = new ExecWorkerRunner({ ...core, workerSessionClones: this.workerSessionClones })
     this.tier3Approvals = new RunTier3ApprovalCoordinator({
       storage: this.storage,
-      broker: this.broker,
       active: this.active,
-      pendingTier3ApprovalKeys: this.pendingTier3ApprovalKeys,
-      stateChangeApprovals: this.stateChangeApprovals,
-      burstApprovalInstances: this.burstApprovalInstances,
-      authorize: job => authorize(this, job),
-      check: job => check(this, job),
-      postApprovalCard: (run, input, secrets) => this.board.postApprovalCard(run, input, secrets),
-      postApprovalResolution: (run, input, secrets) => this.board.postApprovalResolution(run, input, secrets),
-      registerTimer: (runId, name, timer) => this.ensureRunActor(runId).registerTimer(name, timer),
       scheduleWake: () => this.scheduleWake(),
     })
   }
@@ -407,10 +372,6 @@ export class Execution {
     runId: string, label: string, fn: (signal: AbortSignal) => Promise<T> | T, options?: SpawnTaskOptions,
   ): SupervisedTask<T> {
     return this.ensureRunActor(runId).spawn(label, fn, options)
-  }
-  /** Run a background action (e.g. subdomain discovery) supervised by `RunActor` + `TaskSupervisor`. */
-  runSupervisedBackgroundTask(runId: string, label: string, fn: (signal: AbortSignal) => Promise<void>): Promise<void> {
-    return this.spawnRunTask(runId, label, fn).promise.then(() => undefined)
   }
   /** True when `runId` has any tracked in-flight actor task, worker, planner, lane, or drain. */
   isRunTrackedActive(runId: string): boolean { return isExecutionRunTrackedActive(runId, this) }
@@ -446,7 +407,8 @@ export class Execution {
 
   /** Clear per-run state; the returned promise settles once the run's `RunScope` (fx-2) is LIFO-disposed. */
   cleanupRunState(runId: string, actor?: RunActor): Promise<RunScopeDisposeResult> {
-    purgeActiveJobsForRun(this.active, runId, this.claimRegistry)
+    this.active.disposeRun(runId)
+    this.claimRegistry.disposeRun(runId)
     this.reconPlanner.clearRunState(runId)
     this.runState.disposeRun(runId)
     this.board.cleanupRun(runId)
@@ -510,7 +472,7 @@ export class Execution {
     )
     const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
     const currentSecrets = () => mergeRunSecretsWithCustody(secrets, personaSecrets(personas), custody)
-    const allowLocalLab = project.environment === 'local-lab', storage = this.storage
+    const allowLocalLab = isLabProject(project), storage = this.storage
     const readLiveMaxRpsPerOrigin = (): number => {
       try {
         return this.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin
@@ -534,23 +496,18 @@ export class Execution {
       get labVendorRoutes(): LabVendorRoutes {
         return projectLabVendorRoutes(storage, project.id)
       },
+      get labGateway(): LabGateway {
+        return projectLabGateway(storage, project.id)
+      },
       ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
       // Second-order canary scanning needs both the store and the minting broker; without these
       // the broker/browser silently skip `scanSecondOrderMarkers`.
       storage: this.storage,
       canaryBroker: this.canaryBroker,
       scopeRevision: run.scopeRevision,
-      // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy, and an
-      // explicit operator lease (never a body-hash token) authorizes an otherwise-refused route.
+      // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy.
       scopePolicy: this.storage.scopePolicy(run),
       approvalPolicy: run.approvalPolicy,
-      // Explicit operator leases authorize otherwise-refused routes for long-lived engagements.
-      // Ephemeral local labs keep the exact single-use fingerprint ledger authoritative, so a
-      // consumed instance can never be replayed.
-      approvalLeases: (origin, method, pathAndQuery, personaHandle) => {
-        if (project.environment === 'local-lab') return false
-        return this.storage.approvalLeaseAuthorizer(run.id)(origin, method, pathAndQuery, personaHandle)
-      },
       mintCanary: (purpose, origin) => {
         const minted = this.canaryBroker.mintCanary(run.id, purpose, origin, {
           storage: this.storage,
@@ -607,11 +564,16 @@ export class Execution {
     try { spawned = this.spawnRunTask(run.id, useV9 ? 'v9-option7' : 'v10-matrix-nollm', async signal => {
       let hardStop: RunHardStop | undefined // armed by the driver at wake; consumed by this run's one session
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
-      try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles); await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
+      try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles)
+        await requireOwnAddresses(this, run.id, signal)
+        await recordLostAnswers(this.storage.session, run.id) // what a power cut took is known before anything reads the record
+        await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
+        requireRunIntake(this.storage, this.storage.run(run.id)) // the sync above can change the checkout
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,
-          mountedRepos: () => this.projectReposMount(run.projectId).mountedRepos.length,
+          // A folder that cannot be read adds no work: the session says so and goes on without source.
+          mountedRepos: () => unwrapOr(readReposMount(this, run.projectId), { mountedRepos: [] }).mountedRepos.length,
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
@@ -623,12 +585,13 @@ export class Execution {
       } catch (error) {
         if (!currentCoordinator(this, run.id, task)) return
         const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
-        this.storage.transaction(() => {
+        // First no more requests, then the disk: the wake below forces what the run stored.
+        this.storage.lostAnswers.endBeforeForcing(run.id, () => this.storage.transaction(() => {
           const current = this.storage.run(run.id)
           this.storage.setStatus(current, 'failed')
           this.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${msg}`)
           this.storage.writeReport(this.storage.run(run.id), true)
-        })
+        }))
       } finally {
         // owner-checked: never evict a resumed successor's task slot or its armed hard stop (run-scoped disposal)
         if (releaseOwnedTaskSlot(this.threatModeling, run.id, task)) this.runHardStops.delete(run.id)
@@ -655,7 +618,7 @@ export class Execution {
   ): Promise<PatchProposal> {
     const host: PatchWorkflowHost = {
       storage: this.storage, broker: this.broker,
-      backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry,
+      backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry, active: this.active,
       projectReposMount: projectId => this.projectReposMount(projectId),
       getLabTargetHandle: id => this.getLabTargetHandle(id),
       approvedOriginsSet,
@@ -692,11 +655,13 @@ export function productionTurnTimeouts(): V9TurnTimeoutOverrides {
   return resolveLlmTurnTimeoutBudgets(readEngineRunConfig())
 }
 
+/** The server's engine. It wakes on any request, so there is none over a store whose crash recovery failed. */
 export function execution(): Execution {
   const key = resolve(dataDirectory())
   const reg = getExecutionRegistry()
   let existing = reg.get(key)
   if (!existing) {
+    unwrapOrThrow(getAppRuntime().recoverStore(), storeRecoveryError)
     existing = new Execution(store(), { turnTimeouts: productionTurnTimeouts() })
     reg.set(key, existing)
   }

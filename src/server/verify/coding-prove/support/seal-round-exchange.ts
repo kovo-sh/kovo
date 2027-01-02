@@ -19,6 +19,7 @@ import { factLogWireAuthCustody } from '../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { custodyInSession } from '../prove-session-gap.ts'
 import type { RoundState } from '../prove-round-state.ts'
 
 /**
@@ -38,7 +39,7 @@ export function sealRoundExchange(
   axis: RoundOrderAxis = { kind: 'round_tick', state },
 ): WitnessedWireExchange {
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
-  const { exchangeId, ...wire } = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
+  const { exchangeId, responseBinary, ...wire } = kernelWireCoreOf(ex, kernelBodySourceOf(fact))
   return sealWitnessedWireExchange({
     hostWitness: createHostVerifiedExchangeWitness(exchangeId, 'broker_transcript'),
     ...wire,
@@ -46,13 +47,13 @@ export function sealRoundExchange(
     principal: ex.actorPersona,
     credentialFingerprint: ex.credentialFingerprint,
     // Broker HMAC credential atoms off the fact log (sealed with the hop): kernels compare bindings without plaintext.
-    wireAuthCustody: roundWireAuthCustodyOf(core, exchangeId),
+    wireAuthCustody: custodyInSession(ex, roundWireAuthCustodyOf(core, exchangeId)),
     requestBody: wire.requestBody ?? '',
     // Broker binary custody recorded off the send port (never script bytes): byte-exact kernels read it first.
-    ...(ex.binaryCustody
+    ...(responseBinary
       ? {
-          responseBodyBase64: ex.binaryCustody.bodyBase64,
-          responseBodyTruncated: ex.binaryCustody.truncated,
+          responseBodyBase64: responseBinary.bodyBase64,
+          responseBodyTruncated: responseBinary.truncated,
         }
       : {}),
     // BH94: the round's host event-order stamps (unstamped when this round's host never dispatched it).

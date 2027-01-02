@@ -5,8 +5,7 @@
   "description": "C84-W1 independent R3-05 review rejecting FP (intra_tenant_rbac_bfla, edge-challenge media-type parity on marker-swap controls): the anonymous marker-swap arm of an owner-guarded GraphQL mutation receives an HTTP 403 HTML edge challenge (text/html) in front of the JSON GraphQL API (application/json). Because markerSwapControl swaps the request marker leaf, assessBoundDenialControl short-circuited on request_drift before checking edge_challenge_not_authz; before the review fix sealedAnonDenied credited the HTML 403 and the kernel confirmed. A wire 403/404 off the probe's response media type must never credit a denied anonymous control even when markerSwapControl or header drift prevented exact request binding.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/typed-outcome-control.ts",
       "src/server/kernel/support/typed-outcome.ts"
     ],

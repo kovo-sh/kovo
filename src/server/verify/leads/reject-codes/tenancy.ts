@@ -1,13 +1,18 @@
 import type { AuthzEffectRejectCode } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { ScopeProofRejectCode } from '../../../kernel/authz/scope-proof-core.ts'
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
-import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
+import type { ObjectBindingRejectCode } from '../../../kernel/support/object-reject-codes.ts'
 import type { FieldScopeRlsRejectCode } from '../../../kernel/oracles/field-scope-rls.ts'
 import type { FlowCanaryRejectCode } from '../../../kernel/oracles/flow-canary.ts'
-import type { TenancyCanaryRejectCode } from '../../../kernel/oracles/tenancy-canary-primitives.ts'
+import type { TenancyCanaryRejectCode } from '../../../kernel/support/tenancy-verdict.ts'
 import type { TenancyHandleSquatRejectCode } from '../../../kernel/oracles/tenancy-handle-squat.ts'
 import type { SharedRejectCode } from './shared.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+import type {
+  NonRefutedRejectClass,
+  OracleRejectCodes,
+  RefutedReading,
+  SiblingVetoKind,
+} from './types.ts'
 
 /**
  * C111 W1-D k2 Stage E (`assessWireEffectWitness`) drop reasons: a 2xx write whose canary never reached the complete
@@ -71,9 +76,8 @@ const SCOPE_PROOF_KERNEL = {
 } as const satisfies Record<ScopeProofRejectCode, NonRefutedRejectClass>
 
 /**
- * OBJ-BIND W0-D: every k2 object-binding graph refusal (`resolveObjectBindingGraph`, `bindOwnIdAlias`; shared with the
- * tenancy oracles that emit the same literal). Typed over `ObjectBindingRejectCode`, so a new graph leg fails `tsc`
- * until it is classified here. A prober that is the owner / minted the id itself, or a container shown, public or
+ * OBJ-BIND W0-D: every object-binding refusal of the tenancy oracles and of recorded capsules. Typed over
+ * `ObjectBindingRejectCode`, so a new code fails `tsc` until it is classified here. A prober that is the owner / minted the id itself, or a container shown, public or
  * entitled to a non-owner, is safe target behaviour (refuted); the rest never judged the claim.
  */
 const OBJECT_BINDING_REFUTED = {
@@ -81,13 +85,13 @@ const OBJECT_BINDING_REFUTED = {
   shared_container_entitled: 'target_safe',
   probe_target_object_mismatch: 'attempt_defect',
   victim_anchor_public_or_shared: 'target_safe',
-  canary_absent_from_probe_data: 'target_safe',
+  // The code alone never says whose object the probe selected: `refutedReadingOf` reads it `target_safe` on that fact only.
+  canary_absent_from_probe_data: 'attempt_defect',
   baseline_id_invalid: 'attempt_defect',
   baseline_object_in_attacker_collection: 'target_safe',
 } as const satisfies Partial<Record<ObjectBindingRejectCode, RefutedReading>>
 const OBJECT_BINDING_KERNEL = {
-  // CC-W1D / T1C: also a host-planted row pk whose sealed `planted_row_custody` fails any credit leg
-  // (`tenancy-db-planted-credit.ts`): the recorded wire facts bind identically on an unchanged re-run, so it is a
+  // CC-W1D / T1C: also a host-planted row pk whose sealed `planted_row_custody` fails any credit leg: the recorded wire facts bind identically on an unchanged re-run, so it is a
   // custody-seeding gap.
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',
@@ -115,6 +119,8 @@ export interface TenancyRejectEvidence {
   readonly afterReadSupplied: boolean
   /** The probe response was captured as non-UTF-8 bytes, so the kernel searched a lossy text decode. */
   readonly probeBodyBinary: boolean
+  /** An owner read after the probe was served and still shows the victim canary (`isOwnerCanaryStillServed`). */
+  readonly ownerCanaryStillServed: boolean
 }
 /** The registered inconclusive host code of a tenancy rejection the kernel could not judge. */
 export type TenancySetupGap =
@@ -135,6 +141,9 @@ export function tenancySetupGapOf(e: TenancyRejectEvidence): TenancySetupGap | n
   if (e.rejectedBy === 'missing_or_invalid_after_readback' && !e.afterReadSupplied)
     return 'missing_after_readback'
   if (e.rejectedBy === 'canary_absent_from_probe_data' && e.probeBodyBinary)
+    return 'canary_absence_unobservable'
+  // The kernel spelled "the object is still there" and "the owner's read was a 429, 5xx, 401 or cut" alike.
+  if (e.rejectedBy === 'victim_canary_not_deleted' && !e.ownerCanaryStillServed)
     return 'canary_absence_unobservable'
   return null
 }
@@ -211,6 +220,7 @@ const REFUTED = {
   unminted_mutation_canary: 'attempt_defect',
   victim_anchor_persona_mismatch: 'attempt_defect',
   victim_anchor_tenant_mismatch: 'attempt_defect',
+  // Only where the owner's read still shows the canary: `tenancySetupGapOf` reads an unanswered read as a gap.
   victim_canary_not_deleted: 'target_safe',
   victim_mint_actor_mismatch: 'attempt_defect',
   witness_is_canonical: 'attempt_defect',
@@ -219,6 +229,20 @@ const REFUTED = {
   witness_session_unbound: 'attempt_defect',
   write_delete_probe_is_read_op: 'attempt_defect',
 } as const satisfies Record<string, RefutedReading>
+
+/**
+ * The refutations that name whose object, or whose channel, the probe reached (`sibling-vetoes.ts`). A code about a
+ * control's own exchange (`handle_publicly_readable`), or one that mixes two readings (`victim_anchor_public_or_shared`),
+ * stays out.
+ */
+export const TENANCY_SIBLING_VETOES = {
+  owner_is_probe_principal: 'own_object',
+  baseline_object_belongs_to_attacker: 'own_object',
+  public_resource: 'public_access',
+  public_route_or_anon_canary_leak: 'public_access',
+  anon_replay_not_inert: 'public_access',
+  shared_channel_bidirectional: 'bidirectional_shared_channel',
+} as const satisfies Partial<Record<keyof typeof REFUTED, SiblingVetoKind>>
 
 const KERNEL = {
   // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
@@ -244,6 +268,8 @@ const KERNEL = {
   // provenance (an issued capability, or no peer-403 capability-URL witness). Both are re-scriptable controls.
   unauth_probe_not_credential_free: 'flash_suppliable',
   unauth_capability_provenance_unproven: 'flash_suppliable',
+  // A path segment after the object id that no owner request sent and no declared route spells out.
+  unauth_path_segment_undeclared: 'flash_suppliable',
   seed_principal_mismatch: 'flash_suppliable',
   anon_target_mismatch: 'flash_suppliable',
   victim_setup_exchange_id_mismatch: 'flash_suppliable',
@@ -309,6 +335,9 @@ const KERNEL = {
   object_response_unobserved: 'inconclusive',
   anon_public_veto_unobserved: 'inconclusive',
   mask_canary_unobserved: 'inconclusive',
+  // pmr-bf95459bf7b9 field_scope_rls: the probe returned the canary, but the same-tenant masks deny the whole record
+  // (401 / 403): a clean summary list and a live leak look alike, so the round neither confirms nor refutes.
+  mask_record_denied_ambiguous: 'inconclusive',
   // RLP-03 setup codes: an out-of-order arm or a failed seed / mint / baseline positive control is a re-scriptable
   // proof setup gap; an unserved or empty probe never exercised the claim. None refutes it for a sibling attempt.
   after_readback_precedes_probe: 'flash_suppliable',
@@ -337,6 +366,16 @@ const KERNEL = {
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>
+
+/**
+ * The codes of a round that never showed a tenant boundary being crossed: its actors form no cross-tenant pair, or its probe
+ * was served no data. Their hint adds the non-AuthZ pivot (`prove-host-gap.ts`).
+ */
+export const TENANCY_PIVOT_CODES = [
+  'invalid_tenant_attribution',
+  'same_tenant_not_cross_tenant',
+  'probe_not_ok_or_empty_data',
+] as const satisfies readonly (keyof typeof KERNEL)[]
 
 /** Tenancy oracle reject codes (`kernel/oracles/tenancy-*.ts`, `flow-canary.ts`, `field-scope-rls.ts`; `dual_tenant_abac_`). */
 export const TENANCY_REJECT_CODES: OracleRejectCodes = {
@@ -370,8 +409,8 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // A host read that could only disprove the claim (`choreography/refuters.ts`) was never answered: re-run the proof.
     refuter_unsent: 'inconclusive',
     // DJ-W0 unobserved absences (`tenancySettledResult`): a small-int FK reject whose 401 live-session / 5xx no-persist
-    // proof is missing (kernel `subReason`), or a canary absence over a non-UTF-8 probe body the text plane never
-    // observed; the kernel never saw the refuting absence, so neither may poison the lead escrow.
+    // proof is missing (kernel `subReason`), or a canary absence over a non-UTF-8 probe body or an unanswered owner
+    // after-read the text plane never observed; the kernel never saw the refuting absence, so neither may poison the lead escrow.
     small_int_fk_unproven: 'inconclusive',
     canary_absence_unobservable: 'inconclusive',
   },

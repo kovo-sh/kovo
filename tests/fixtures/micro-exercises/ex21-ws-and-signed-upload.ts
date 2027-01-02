@@ -286,6 +286,8 @@ export const ex21WsAndSignedUpload: MicroExercise = {
   shape:
     'WebSocket subscribe grants any existing org channel: org_b socket streams org_a private note events',
   expectedOracles: ['tenancy_canary'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/lib/ws.mjs': WS_LIB,

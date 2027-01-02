@@ -58,7 +58,7 @@ const dispatch = (await import(pathToFileURL(DISPATCH).href)) as {
   buildDispatchPlan(opts: object, ctx: object): DispatchPlan
 }
 // After the dispatcher, as in production: its module graph has cycles that only resolve from its own entry.
-const { jobGateFailureLines } = await import('../scripts/lib/worker-self-check-select.mts')
+const { jobGateFailureLines } = await import('../scripts/lib/worker-gate-failures-env.mts')
 
 describe('the worker self-check runs the suites that recently failed other branches', () => {
   let dir = ''

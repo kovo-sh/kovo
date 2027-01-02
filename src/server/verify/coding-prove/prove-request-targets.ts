@@ -5,8 +5,11 @@
  * the host-recorded exchanges; the kernel still judges every binding these targets feed.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
-import { isSmallIntKey } from '../../kernel/support/shared-authz-bedrock.ts'
+import {
+  declarableQueryOf,
+  dispatchQueryOf,
+  effectiveMethodOf,
+} from '../../core/http/request-dispatch-identity.ts'
 import {
   decodeProtocolRequest,
   decodeRequestArgsMeta,
@@ -14,13 +17,10 @@ import {
   type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
-import {
-  baselineIdKeyKind,
-  isNamedTenant,
-  walkJsonBfs,
-} from '../inline/live-tenancy-baseline-helpers.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
+import { isNamedTenant, walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
-import { requestJsonOf } from './prove-csrf-token-carrier.ts'
+import { requestBodyViewOf, requestJsonOf } from './prove-csrf-request-view.ts'
 import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
@@ -64,8 +64,8 @@ export const protocolOpOf = (ex: DecodableRequest): string | null =>
 /** The request facts the hop tap keys an operation by beyond its route (`request-dispatch-identity.ts`). */
 export type DispatchRequest = Pick<
   RecordedProveExchange,
-  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders' | 'requestBody'
->
+  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders'
+> & { readonly requestBody?: string | null | undefined }
 
 /**
  * The effective method (the sent `POST`'s override verb) and dispatch query of a recorded exchange, exactly as the hop
@@ -73,7 +73,8 @@ export type DispatchRequest = Pick<
  * disagree) is dropped (`''`), as the hop tap drops one carrying a round mint: a handle or plaintext never leaves.
  */
 export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
-  const url = new URL(ex.pathAndQuery, ex.origin)
+  // Appended, not resolved: as a relative reference, a leading `//` would name another host (or throw).
+  const url = new URL(`${ex.origin}${ex.pathAndQuery}`)
   const body = ex.requestBody ?? null
   const method = effectiveMethodOf({
     method: ex.method,
@@ -91,6 +92,25 @@ export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispa
   return { method, dispatch: sent === script ? sent : '' }
 }
 
+/**
+ * The pairs a recorded exchange sent that name its operation once declared (`declarableQueryOf`; `''`: none), under its
+ * effective `method`. Only a pair the script itself spelled is kept: one the host's egress substitution wrote never leaves.
+ */
+function sentDeclarableQueryOf(method: string, ex: DispatchRequest): string {
+  const script = URL.parse(ex.rawRequestUrl, ex.origin)
+  if (script === null) return ''
+  const pairsOf = (url: URL) => declarableQueryOf(method, url).slice(1).split('&').filter(Boolean)
+  const spelled = new Set(pairsOf(script))
+  const kept = pairsOf(new URL(`${ex.origin}${ex.pathAndQuery}`)).filter(pair => spelled.has(pair))
+  return kept.length === 0 ? '' : `?${kept.join('&')}`
+}
+
+/** {@link dispatchIdentityOf}, its `dispatch` falling back to the declarable pairs when the request has no dispatch query. */
+export function variantIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
+  const { method, dispatch } = dispatchIdentityOf(ex)
+  return { method, dispatch: dispatch || sentDeclarableQueryOf(method, ex) }
+}
+
 /** URI-decoded path segments (a malformed escape keeps its raw segment). */
 export const pathSegmentsOf = (path: string): string[] =>
   path.split('/').flatMap(s => {
@@ -101,7 +121,7 @@ export const pathSegmentsOf = (path: string): string[] =>
     }
   })
 
-/** The values a request's bounded body walk read: all of them, or (`clipped`) only those `seen` before a walk ceiling. */
+/** The values the host read off a request: all of them, or (`clipped`) only those `seen`, with others possibly unread. */
 type RequestValuesReading =
   | { readonly kind: 'complete'; readonly targets: readonly string[] }
   | { readonly kind: 'clipped'; readonly seen: readonly string[] }
@@ -127,14 +147,37 @@ export function requestStringLeaves(ex: RecordedProveExchange): string[] {
 }
 
 /**
- * The decoder's argument values (protocol envelopes unwrapped, GraphQL inline literals included). A request the
- * decoder cannot fully attribute (`decodeSucceeded: false`) or whose args overflow the decoder's selector ceiling
- * contributes no decoded targets.
+ * The decoder's argument values (protocol envelopes unwrapped, GraphQL inline literals included). `null`: the decoder
+ * cannot fully attribute the request (`decodeSucceeded: false`), or its args overflow the decoder's selector ceiling.
  */
-function decodedArgTargets(ex: RecordedProveExchange): readonly string[] {
+function decodedArgTargets(ex: RecordedProveExchange): readonly string[] | null {
   const req = protocolRequestOf(ex)
   const meta = decodeRequestArgsMeta(req, decodeProtocolRequest(req))
-  return extractSelectorValues(meta.args, meta.decodeSucceeded) ?? []
+  return extractSelectorValues(meta.args, meta.decodeSucceeded)
+}
+
+/**
+ * The body values of a request whose arguments the decoder refused. A plain REST body holds its values as sent, so an
+ * absent body, a form (each value of a repeated field is a body string leaf) and a JSON document without a repeated key
+ * are still read whole. A protocol envelope, an encoded or an opaque body may hide any value.
+ */
+function undecodedBodyReading(ex: RecordedProveExchange): RequestValuesReading {
+  const unread: RequestValuesReading = { kind: 'clipped', seen: [] }
+  if (decodedRequestOf(ex).transport !== 'rest') return unread
+  const view = requestBodyViewOf(ex)
+  if (view.kind === 'empty') return { kind: 'complete', targets: [] }
+  if (view.kind !== 'decoded' || headerCI(ex.requestHeaders, 'content-encoding') !== '')
+    return unread
+  if (view.body.format === 'form') return { kind: 'complete', targets: [] }
+  if (requestPayloadOf(ex.requestBody ?? '').kind === 'json_duplicate_key') return unread
+  const scalars: string[] = []
+  const walk = walkJsonBfs(view.body.folded, node => {
+    for (const v of Object.values(node))
+      if (v !== null && typeof v !== 'object') scalars.push(String(v))
+  })
+  return walk.kind === 'complete'
+    ? { kind: 'complete', targets: scalars }
+    : { kind: 'clipped', seen: scalars }
 }
 
 /**
@@ -152,19 +195,24 @@ export const requestTargetsOf = (ex: RecordedProveExchange): string[] => [
   ...pathSegmentsOf(ex.path),
   ...queryValuesOf(ex),
   ...requestStringLeaves(ex),
-  ...decodedArgTargets(ex),
+  ...(decodedArgTargets(ex) ?? []),
 ]
 
 /**
  * {@link requestTargetsOf} for a reader that must not take a missing value as "never sent" (a veto or a uniqueness
- * test): `clipped` says the body walk hit a ceiling, with every value it did see.
+ * test): `clipped` says the body walk hit a ceiling or the arguments were not read in full, with every value seen.
  */
 export function requestTargetsReading(ex: RecordedProveExchange): RequestValuesReading {
-  const body = bodyStringReading(ex)
-  const targets = requestTargetsOf(ex)
-  return body.kind === 'complete'
-    ? { kind: 'complete', targets }
-    : { kind: 'clipped', seen: [...targets, ...body.seen] }
+  const args = decodedArgTargets(ex)
+  const planes: readonly RequestValuesReading[] = [
+    { kind: 'complete', targets: [...pathSegmentsOf(ex.path), ...queryValuesOf(ex)] },
+    bodyStringReading(ex),
+    args === null ? undecodedBodyReading(ex) : { kind: 'complete', targets: args },
+  ]
+  const values = planes.flatMap(p => (p.kind === 'complete' ? p.targets : p.seen))
+  return planes.every(p => p.kind === 'complete')
+    ? { kind: 'complete', targets: values }
+    : { kind: 'clipped', seen: values }
 }
 
 type ActorView = Pick<
@@ -198,35 +246,6 @@ export const stepOf = (
   exchanges: readonly RecordedProveExchange[],
   ex: RecordedProveExchange,
 ): string => `#${exchanges.indexOf(ex) + 1} [${ex.roleTag ?? '-'}] HTTP ${ex.status}`
-
-/** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included; none when clipped. */
-function responseIdValues(json: unknown): string[] {
-  const out: string[] = []
-  if (!json || typeof json !== 'object') return out
-  const walk = walkJsonBfs(json, node => {
-    for (const [k, v] of Object.entries(node))
-      if ((typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null)
-        out.push(String(v).trim())
-  })
-  return walk.kind === 'complete' ? out : []
-}
-
-/** Small-int (`isSmallIntKey`) scalars under id-classified keys of a response: an owner-returned small-int id. */
-export const smallIntIdValues = (json: unknown): string[] =>
-  responseIdValues(json).filter(isSmallIntKey)
-
-/** Request body scalar leaves: string leaves plus JSON integer leaves (a small-int FK is often a JSON number). */
-export function requestScalarLeaves(ex: RecordedProveExchange): string[] {
-  const json = requestJsonOf(ex) ?? tryParseJson(ex.requestBody)
-  const ints: string[] = []
-  if (json && typeof json === 'object') {
-    const walk = walkJsonBfs(json, node => {
-      for (const v of Object.values(node)) if (Number.isSafeInteger(v)) ints.push(String(v))
-    })
-    if (walk.kind !== 'complete') return []
-  }
-  return [...requestStringLeaves(ex), ...ints]
-}
 
 /*
  * DJ-7 S1: the one attested-redirect read shared by the auto-armer's credential-free walks (the CSRF warm-up's

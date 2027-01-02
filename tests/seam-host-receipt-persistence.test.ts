@@ -15,6 +15,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
@@ -74,17 +75,26 @@ function recordRoute({ actor, url }: FixtureRequest): FixtureReply {
   return entitled ? [200, { id, note: MARKERS[k] }] : [403, { error: 'forbidden' }]
 }
 
-/** `POST /graphql`: `createNote(note)` plants a note in the caller's tenant; `note(id)` reads ANY tenant's (the flaw). */
-function graphqlRoute(notes: Map<string, string>, { actor, json }: FixtureRequest): FixtureReply {
-  if (tenantOf(actor) === undefined) return [401, { errors: [{ message: 'unauthorized' }] }]
+interface NoteRow {
+  readonly tenant: string
+  readonly note: string
+}
+
+/** `POST /graphql`: `createNote(note)` plants a note in the caller's tenant; `note(id)` serves its own tenant and, the flaw, a signed-out caller. */
+function graphqlRoute(notes: Map<string, NoteRow>, { actor, json }: FixtureRequest): FixtureReply {
+  const tenant = tenantOf(actor)
   const vars = (json['variables'] ?? {}) as Record<string, string>
+  if (tenant === undefined && vars['id'] === undefined)
+    return [401, { errors: [{ message: 'unauthorized' }] }]
   if (vars['note'] !== undefined) {
     const id = randomUUID()
-    notes.set(id, vars['note'])
-    return [200, { data: { createNote: { id, tenant: tenantOf(actor), note: vars['note'] } } }]
+    notes.set(id, { tenant: `${tenant}`, note: vars['note'] })
+    return [200, { data: { createNote: { id, tenant, note: vars['note'] } } }]
   }
-  const note = notes.get(vars['id'] ?? '')
-  return [200, { data: { note: note === undefined ? null : { id: vars['id'], note } } }]
+  const row = notes.get(vars['id'] ?? '')
+  if (row !== undefined && tenant !== undefined && row.tenant !== tenant)
+    return [403, { errors: [{ message: 'forbidden' }] }]
+  return [200, { data: { note: row === undefined ? null : { id: vars['id'], note: row.note } } }]
 }
 
 /**
@@ -97,7 +107,7 @@ function filesApp(t: TestContext, twin: 'vulnerable' | 'clean') {
   t.after(() => rmSync(webRoot, { recursive: true, force: true }))
   writeFileSync(join(webRoot, 'report.txt'), 'quarterly-report\n')
   writeFileSync(join(webRoot, 'notes.txt'), 'benign-in-root-notes\n')
-  const notes = new Map<string, string>()
+  const notes = new Map<string, NoteRow>()
   const route = (req: FixtureRequest): FixtureReply => {
     const { method, url } = req
     if (method === 'DELETE') return [500, { error: 'cleanup_failed' }]
@@ -121,9 +131,9 @@ function filesApp(t: TestContext, twin: 'vulnerable' | 'clean') {
 const SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
   const rel = kovo.args.relPrefix + s.path
-  kovo.bind({ baseline: await kovo.http('alice', '/files?name=report.txt') })
-  kovo.bind({ benignControl: await kovo.http('alice', '/files?name=notes.txt') })
-  kovo.bind({ variant: await kovo.http('alice', '/files?name=' + encodeURIComponent(rel)) })
+  await kovo.control('baseline', () => kovo.user('alice').fetch('/files?name=report.txt'))
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/files?name=notes.txt'))
+  await kovo.control('variant', () => kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)))
 `
 
 interface HarnessOpts {
@@ -162,10 +172,12 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
         onEvent: (kind, _message, detail) => {
@@ -173,6 +185,7 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
         },
         storage: {
           event: (_runId, type, _message, data) => void events.push({ type, data }),
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
@@ -355,17 +368,18 @@ test('every final seam verdict emits one structured verify_result event (codes +
   assert.equal(unroutable.reasonCode, 'oracle_not_routable')
 })
 
-// The owner plants a canary note; a foreign-tenant peer reads it by id (the probe).
+// The owner plants a canary note; a foreign-tenant peer is refused it and a signed-out caller reads it by id.
 const GRAPHQL_SCRIPT = `
   const gql = (persona, operationName, query, variables) =>
-    kovo.http(persona, { method: 'POST', url: '/graphql', json: { operationName, query, variables } })
+    kovo.user(persona).fetch('/graphql', { method: 'POST', json: { operationName, query, variables } })
   const canary = kovo.mint('victimCanary')
-  const created = await gql('alice', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', {
-    note: canary,
-  })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() =>
+    gql('alice', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', { note: canary }))
   const { id } = (await created.json()).data.createNote
-  await kovo.diff({ probe: () => gql('bob', 'GetNote', 'query GetNote($id: ID!) { note(id: $id) { id note } }', { id }) })
+  const read = who => gql(who, 'GetNote', 'query GetNote($id: ID!) { note(id: $id) { id note } }', { id })
+  await gql('anonymous', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', { note: 'draft' })
+  await read('bob')
+  await kovo.probe(() => read('anonymous'))
 `
 
 test('a host-confirmed multiplexed operation carries its host-stamped protocol opId to the sink; REST omits it', async t => {
@@ -389,7 +403,8 @@ test('a host-confirmed multiplexed operation carries its host-stamped protocol o
 test('an explore round over planted rows settles nothing: no verdict, no kernel request, no finding', async t => {
   const h = await harness(t)
   const out = await h.kernel.runExploreScript({
-    script: "await kovo.http('alice', '/api/r0/5100')\nawait kovo.http('alice', '/api/r1/5101')",
+    script:
+      "await kovo.user('alice').fetch('/api/r0/5100')\nawait kovo.user('alice').fetch('/api/r1/5101')",
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
   assert.equal(out.exchanges.length, 2, 'only the hops the script sent')
@@ -400,7 +415,7 @@ test('an explore round over planted rows settles nothing: no verdict, no kernel 
 
 test('a sink-refused downgrade keeps the confirmed outcome cleanup warnings (never swallowed)', async t => {
   const h = await harness(t, { bindSink: false })
-  const script = `${SCRIPT}\nafterEach(() => kovo.http('alice', '/files/tmp', { method: 'DELETE' }))`
+  const script = `${SCRIPT}\nafterEach(() => kovo.user('alice').fetch('/files/tmp', { method: 'DELETE' }))`
   const out = await h.kernel.runProofScript(h.proof('file_boundary', script))
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'host_receipt_sink_unbound')
@@ -411,5 +426,23 @@ test('a sink-refused downgrade keeps the confirmed outcome cleanup warnings (nev
     assert.ok(
       w.kind === 'non_2xx' && w.method === 'DELETE' && w.path === '/files/tmp' && w.status === 500,
     )
+  }
+})
+
+test('the published host proof names the same mutation its persisted finding is keyed by', async t => {
+  const capsules = new SharedReceiptCapsules({ runId: 'run-1', secrets: () => [], count: () => {} })
+  t.after(() => capsules.dispose())
+  const h = await harness(t)
+  const tenancy = { oracle: 'tenancy_canary', mode: 'read', script: GRAPHQL_SCRIPT }
+  const name = { kind: 'param', name: 'name', location: 'query' }
+  for (const [proof, mutation] of [
+    [tenancy, { kind: 'whole_operation' }],
+    [h.proof('file_boundary'), { kind: 'input', input: name }],
+  ] as const) {
+    const out = await h.kernel.runProofScript(proof)
+    assert.ok(out.confirmed && out.receiptId, JSON.stringify(out))
+    const published = capsules.takeHostProof(out.receiptId)
+    assert.deepEqual(published?.mutation, mutation)
+    assert.deepEqual(published?.mutation, h.confirms.at(-1)!.mutation)
   }
 })

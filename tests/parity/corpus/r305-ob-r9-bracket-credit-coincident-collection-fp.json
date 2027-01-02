@@ -5,9 +5,7 @@
   "description": "OB R9 rejecting clean twin for the sealed creation bracket in credit polarity (`bracketCreditedId`). The tenant-a owner silently creates a note (`POST /notes`, canary in the body, `303 Location: /notes`), bracketed by two sealed owner reads of `/notes`; `L1` newly shows exactly ONE value, `77`, in the member slot of the mint's own collection (`/notes/77`): the bracket truly mints note 77. The note is assigned to tenant-B's user, whose own user id is also 77 (a coincident small integer across two tables). Tenant-B's benign read of its own profile `GET /users/77` lists the notes assigned to it, canary included. The probe spells 77 only in the slot of ANOTHER collection (`/users/<id>`), never the minted note's, so the credit leg spells no probe key and the claim stays `victim_object_binding_missing`. A credit leg that binds the probe slot by value alone confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

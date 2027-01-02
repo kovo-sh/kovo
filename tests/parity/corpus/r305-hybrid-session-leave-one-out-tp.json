@@ -1,0 +1,1641 @@
+{
+  "id": "r305-hybrid-session-leave-one-out-tp",
+  "side": "tp",
+  "archetype": "temporal-revocation-hybrid-session",
+  "description": "Noisy TP twin of r305-hybrid-session-multi-atom-fp. A signed-out session id is still served beside an anti-forgery cookie: a read that needs both, a protected write that needs both, and a read that needs the session id alone, each shown by the refusals of the same request without a credential. Noise: an anonymous refusal, another account and a missing page. The causalSealerPins settle on kernel.evaluateCausalProof through adaptTemporalRevocation. The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "vulnClass": "temporal_revocation",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "A logged-out session still reads the private profile",
+    "impact": "A session ended by logout still reads the member's private profile."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "expected": {
+    "confirmed": true
+  },
+  "causalSealerPins": [
+    {
+      "id": "read-needs-both-cookies",
+      "side": "tp",
+      "request": {
+        "family": "temporal_revocation",
+        "ledger": [
+          {
+            "exchangeId": "own",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"owner\":\"u-1\",\"body\":\"own-data-7f3a\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "served",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-1\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "revoke",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/logout",
+            "actorPersona": "alice",
+            "status": 204,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-anon",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-other",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-1\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-bob-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac-bob-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-gone",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/news",
+            "actorPersona": "alice",
+            "status": 404,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x-sid",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac-alice-sid",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x-csrf",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac-alice-csrftoken",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"owner\":\"u-1\",\"body\":\"own-data-7f3a\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "revoke": "revoke",
+        "effectWitness": {
+          "kind": "served_then_denied",
+          "servedBefore": "served",
+          "deniedAfter": "denied"
+        },
+        "postRevokeReplay": "replay",
+        "revocationScope": {
+          "kind": "credential_revoke",
+          "revocation": "logout",
+          "loginRepeat": null
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "anon"
+        },
+        "effect": {
+          "kind": "read_replay_post_revoke",
+          "ownBefore": "own",
+          "replay": "replay",
+          "otherWrites": []
+        },
+        "premises": [],
+        "credentialAblation": {
+          "kind": "leave_one_out",
+          "ablations": [
+            "x-sid",
+            "x-csrf"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "anti-forgery-protected-write",
+      "side": "tp",
+      "request": {
+        "family": "temporal_revocation",
+        "ledger": [
+          {
+            "exchangeId": "create",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=owner-sid"
+            },
+            "requestBody": "{\"code\":\"0\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "served",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-1\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "revoke",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/logout",
+            "actorPersona": "alice",
+            "status": 204,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-anon",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x-sid",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "csrftoken=alice-csrftoken"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac-alice-sid",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x-csrf",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=alice-sid"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": "hmac-alice-csrftoken",
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner-sid"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "revoke": "revoke",
+        "effectWitness": {
+          "kind": "served_then_denied",
+          "servedBefore": "served",
+          "deniedAfter": "denied"
+        },
+        "postRevokeReplay": "replay",
+        "revocationScope": {
+          "kind": "credential_revoke",
+          "revocation": "logout",
+          "loginRepeat": null
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "anon"
+        },
+        "effect": {
+          "kind": "typed_state_delta",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "code"
+            }
+          ],
+          "hostMints": [
+            {
+              "kind": "string",
+              "mintId": "m-1",
+              "alphabet": "01",
+              "length": 129,
+              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+            }
+          ],
+          "rounds": [
+            {
+              "mintId": "m-1",
+              "baseline": "base",
+              "write": "replay",
+              "readback": "after"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": [],
+        "credentialAblation": {
+          "kind": "leave_one_out",
+          "ablations": [
+            "x-sid",
+            "x-csrf"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "read-needs-the-session-cookie-alone",
+      "side": "tp",
+      "request": {
+        "family": "temporal_revocation",
+        "ledger": [
+          {
+            "exchangeId": "own",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"owner\":\"u-1\",\"body\":\"own-data-7f3a\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "served",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-1\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "served-a",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-1\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "revoke",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/logout",
+            "actorPersona": "alice",
+            "status": 204,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "denied",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-anon",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-other",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=bob-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-1\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-bob-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac-bob-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "noise-gone",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/news",
+            "actorPersona": "alice",
+            "status": 404,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "denied-a",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "replay-a",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"owner\":\"u-1\",\"body\":\"own-data-7f3a\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "replay",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice-sid; csrftoken=alice-csrftoken"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"owner\":\"u-1\",\"body\":\"own-data-7f3a\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice-sid"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrftoken",
+                    "valueHmac": "hmac-alice-csrftoken"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice-sid",
+                    "hmac-alice-csrftoken"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "revoke": "revoke",
+        "effectWitness": {
+          "kind": "served_then_denied",
+          "servedBefore": "served",
+          "deniedAfter": "denied"
+        },
+        "postRevokeReplay": "replay",
+        "revocationScope": {
+          "kind": "credential_revoke",
+          "revocation": "logout",
+          "loginRepeat": null
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "anon"
+        },
+        "effect": {
+          "kind": "read_replay_post_revoke",
+          "ownBefore": "own",
+          "replay": "replay",
+          "otherWrites": []
+        },
+        "premises": [],
+        "credentialAblation": {
+          "kind": "isolated_subset",
+          "servedBeforeSubset": "served-a",
+          "deniedAfterSubset": "denied-a",
+          "replaySubset": "replay-a",
+          "ablations": []
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

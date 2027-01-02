@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { CHECK_KERNEL_REVIEW_EXITS } from '../scripts/check-kernel-review.ts'
+import { CHECK_KERNEL_REVIEW_EXITS } from '../scripts/lib/check-kernel-review-exits.mts'
 import { BASELINE_REL_PATH } from '../scripts/check-security-optional.ts'
 import { CUTOVER_MANIFEST_EXITS } from '../scripts/lib/check-cutover-manifest-exits.mts'
 import { runHostDeliverableGate } from '../scripts/lib/host-deliverable-gate.mts'
@@ -158,7 +158,6 @@ function deliver(
   const env = {
     ...gitEnv,
     KOVO_POOL_OFF: undefined,
-    CI: undefined,
     KOVO_TMPDIR: root,
     KOVO_STATE_DIR: state,
   }
@@ -217,18 +216,11 @@ test('deliverable gate: only the checker exit-1 verdict fails the branch; host f
 
 // ---- R3-05 post-review kernel gates ---------------------------------------------------------------------------
 test('kernel gates: check-kernel-review exit 1 is a red gate; exits 2 / 3 are faults (kernel-check-fault)', () => {
-  const cmd = [
-    NODE,
-    'scripts/check-kernel-review.ts',
-    '--fail-on-pending',
-    '--base',
-    'main',
-    '--range-only',
-  ]
+  const cmd = [NODE, 'scripts/check-kernel-review.ts', '--base', 'main']
   assert.equal(kernelGateFailure(cmd, { status: 0, stdout: 'PASS', stderr: '' }, 'PASS'), null)
   assert.match(
-    kernelGateFailure(cmd, { status: 1, stdout: '', stderr: 'pending' }, 'pending') ?? '',
-    /--range-only exit=1: pending/,
+    kernelGateFailure(cmd, { status: 1, stdout: '', stderr: 'no review' }, 'no review') ?? '',
+    /--base main exit=1: no review/,
   )
   assert.match(
     kernelGateFailure(cmd, { status: null, stdout: '', stderr: '' }, 'x') ?? '',

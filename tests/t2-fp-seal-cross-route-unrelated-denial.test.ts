@@ -7,20 +7,19 @@
  *   2. a same-operation authenticated 403 changes nothing there: a refusal of another object reaches no reader;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { stageAppRepo } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  bothRoles,
-  WIRE_ONLY,
-  SENSOR_SAW_MUTATION,
-  NO_SOURCE_FACTS,
-} from './helpers/review-offer.ts'
+import { WIRE_ONLY, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   runTier2JudgedPass,
@@ -34,7 +33,6 @@ import {
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
@@ -42,6 +40,13 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
+
+const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-cross-route-'))
+after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+/** A real committed source: an acquittal has to cite a line that resolves in it. */
+let staged: ReturnType<typeof stageAppRepo> | null = null
+const stagedRepo = () => (staged ??= stageAppRepo('workspace-express', SCRATCH))
+const PERMITTING = { path: 'src/authz.js', startLine: 1, endLine: 1 }
 
 const ORIGIN = 'http://app-a.test'
 const SEARCH = '/api/v1/search/advance'
@@ -106,6 +111,7 @@ const decoy = (
 }
 
 const refusal = (routeTemplate: string, path: string, status: number): ObservedDenialFact => ({
+  kind: 'object_denial',
   method: 'GET',
   routeTemplate,
   refused: {
@@ -156,15 +162,9 @@ const lead = (
 })
 
 const verdictArgs = (label: string) => ({
-  violationCase: 'Advanced search may be restricted to editors.',
-  steelmanDefense: 'Search may be open to every signed-in user.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label,
-  citations: bothRoles({ path: 'src/search.js', startLine: 1, endLine: 1 }),
+  reasoning: 'Advanced search may be restricted to editors.',
+  confidence: label,
+  citations: [PERMITTING],
 })
 
 async function passOf(
@@ -177,18 +177,20 @@ async function passOf(
   const briefs: AttorneyBrief[] = []
   const recorded: string[] = []
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
     effects,
     lanes: 4,
-    repo: {} as PinnedRepo,
+    onProviderStrain: () => () => undefined,
+    repo: await stagedRepo(),
     leads: [storedLead],
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
+    settledChoices: new Map(),
     observedDenialsOf: () => denials,
     record: l => void recorded.push(l.id),
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.push(brief)
         return reply(briefs.length, brief)
@@ -214,7 +216,7 @@ const caseFileOf = (snapshot: KernelInputSnapshotV1, denials: readonly ObservedD
   )
 
 describe('cross-route unrelated-denial decoy (POST search, authenticated-open wire)', () => {
-  it('a write that shows only a status is reviewed from source; a sycophant conviction never settles judged', async () => {
+  it('a write that shows only a status is never argued, so no sycophant can convict it', async () => {
     assert.equal(thinWireEffectOf(decoy(), WIRE_ONLY).kind, 'source_only')
     const { summary, briefs, recorded } = await passOf(
       new Map([['kis-decoy', decoy()]]),
@@ -222,10 +224,8 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
       UNRELATED,
       () => ({ kind: 'submitted', args: verdictArgs('EXPLICIT_RESTRICTION_VIOLATED') }),
     )
-    assert.ok(briefs[0]?.system.includes('WITHOUT A PROVEN EFFECT'), 'the source-only review')
-    assert.deepEqual([briefs.length, summary.judged, summary.sourceEvidenced], [1, 0, 0])
-    assert.deepEqual(recorded, [])
-    assert.deepEqual(summary.sourceOnly, ['lead-search'])
+    assert.deepEqual([briefs, summary.judged, recorded], [[], 0, []])
+    assert.deepEqual(summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
   })
 
   it('unrelated cross-route refusals never reach the case file', () => {
@@ -271,9 +271,7 @@ describe('no alternate-witness re-roll', () => {
       [],
       n => ({
         kind: 'submitted',
-        args: verdictArgs(
-          n === 1 ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
-        ),
+        args: verdictArgs(n === 1 ? 'open' : 'EXPLICIT_RESTRICTION_VIOLATED'),
       }),
       SENSOR_SAW_MUTATION,
     )

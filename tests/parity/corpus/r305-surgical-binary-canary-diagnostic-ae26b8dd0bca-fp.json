@@ -5,9 +5,9 @@
   "description": "R3-05 independent review pin for the requester-tenant refusal inside host binary export custody (`binaryExportCarries` namespace-declaration exemption via `isNamespaceDecl`) and the probe canary-absence diagnostic (`probeCanaryAbsenceCode`). The tenant-a owner creates an item whose title is the host-minted victim canary; the cross-tenant member GETs an XLSX export answering 200 with a whole, deflated, namespaced workbook in host binary custody whose shared strings carry the item id and the canary. A custom XML part marks the row's owner with the prober's own tenant twice: once in a genuine W3C namespace declaration (`xmlns:<prefix>`, exempt as a schema identifier) and once in an ordinary attribute whose NAME merely begins with `xmlns` without the colon (never a declaration). The exemption must stay exact: the non-declaration attribute naming the requester tenant as a delimited token still refuses the credit (0 FP); renaming it into a real `xmlns:` declaration is what would flip the verdict. Probes by class only.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
-      "src/server/kernel/support/response-leaves.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-primitives.ts",
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -44,13 +44,7 @@ import {
   type PreRegistrationInput,
   type SequentialPredictionInput,
 } from '../src/server/kernel/oracles/tenancy-handle-squat.ts'
-import {
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   evaluateResourceScopedRbac,
   type ResourceScopedRbacInput,
@@ -241,139 +235,6 @@ test('@kernel leak6 state witness: a 207 probe mutation is refused (veto), a 207
   assert.equal(isDistinctCrossRouteExportReadback(exportRead(403), terminal(200)), false)
 })
 
-// --- intra-tenant RBAC settlement: capability unlock + enum-role readbacks ----------------------------------------
-const RBAC_ORIGIN = 'http://127.0.0.1'
-const MEM_PATH = '/api/orgs/org-a/members/mem_a1'
-const SIB_PATH = '/api/orgs/org-a/audit-logs'
-const ownerA = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' } as const
-const memberA = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' } as const
-type ExOver = Partial<IntraTenantRbacExchange> &
-  Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>
-const rbacEx = (over: ExOver): IntraTenantRbacExchange => ({
-  origin: RBAC_ORIGIN,
-  status: 200,
-  actorPersona: null,
-  actorTenant: null,
-  actorRole: null,
-  ...over,
-})
-const rbacPremise = {
-  kind: 'role_defining_mutation' as const,
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey: decodeProtocolRequest({ origin: RBAC_ORIGIN, method: 'PATCH', path: MEM_PATH })
-    .operationKey,
-  effectKind: 'role_change' as const,
-  requiredRole: 'owner',
-  changedField: 'role',
-}
-const rbacPriv = rbacEx({
-  exchangeId: 'priv',
-  seq: 1,
-  method: 'PATCH',
-  path: MEM_PATH,
-  ...ownerA,
-  requestBody: { role: 'member' },
-  responseJson: { id: 'mem_a1', role: 'member' },
-})
-const beforeGet = rbacEx({
-  exchangeId: 'before',
-  seq: 2,
-  method: 'GET',
-  path: MEM_PATH,
-  ...memberA,
-  responseJson: { id: 'mem_a1', userId: 'u_mem_a', role: 'member', displayName: 'Alice' },
-})
-const rbacProbe = rbacEx({
-  exchangeId: 'probe',
-  seq: 3,
-  method: 'PATCH',
-  path: MEM_PATH,
-  ...memberA,
-  requestBody: { role: 'owner' },
-  responseJson: { id: 'mem_a1', userId: 'u_mem_a', role: 'owner', displayName: 'Alice' },
-})
-const rbacAnon = rbacEx({
-  exchangeId: 'anon',
-  seq: 4,
-  method: 'PATCH',
-  path: MEM_PATH,
-  status: 401,
-  requestBody: { role: 'owner' },
-  responseJson: { error: 'auth_required' },
-})
-const afterGet = rbacEx({
-  exchangeId: 'after',
-  seq: 5,
-  method: 'GET',
-  path: MEM_PATH,
-  ...memberA,
-  responseJson: { id: 'mem_a1', userId: 'u_mem_a', role: 'owner', displayName: 'Alice' },
-})
-const enumInput = (over: Partial<IntraTenantRbacInput> = {}): IntraTenantRbacInput => ({
-  probeExchange: rbacProbe,
-  privilegedControlExchange: rbacPriv,
-  beforeReadExchange: beforeGet,
-  afterReadExchange: afterGet,
-  anonExchanges: [rbacAnon],
-  transcript: [rbacPriv],
-  targetTenant: 'org-a',
-  readbackField: 'role',
-  premise: rbacPremise,
-  ...over,
-})
-
-test('@kernel leak6 intra-tenant RBAC: a 207 / 208 enum-role readback never settles a role delta', () => {
-  const clean = evaluateIntraTenantRbac(enumInput())
-  assert.equal(clean.confirmed, true, clean.reason)
-  for (const status of MULTI) {
-    const b = evaluateIntraTenantRbac(enumInput({ beforeReadExchange: { ...beforeGet, status } }))
-    assert.equal(b.confirmed, false, `${status} before read`)
-    assert.equal(b.rejectedBy, 'readback_operation_mismatch', b.reason)
-    const a = evaluateIntraTenantRbac(enumInput({ afterReadExchange: { ...afterGet, status } }))
-    assert.equal(a.confirmed, false, `${status} after read`)
-    assert.equal(a.rejectedBy, 'readback_no_state_delta', a.reason)
-  }
-})
-
-test('@kernel leak6 intra-tenant RBAC: a 207 / 208 capability-unlock read never settles the unlock', () => {
-  const sibBefore = rbacEx({
-    exchangeId: 'sib_before',
-    seq: 2,
-    method: 'GET',
-    path: SIB_PATH,
-    ...memberA,
-    status: 403,
-    responseJson: { error: 'owner_required' },
-  })
-  const sibAfter = rbacEx({
-    exchangeId: 'sib_after',
-    seq: 5,
-    method: 'GET',
-    path: SIB_PATH,
-    ...memberA,
-    responseJson: { logs: [{ id: 'log_1', action: 'role_update' }] },
-  })
-  const key = (ex: IntraTenantRbacExchange) => ({ ...ex, requestHeaders: { 'x-api-key': 'k1' } })
-  const unlock = (after: IntraTenantRbacExchange) =>
-    evaluateIntraTenantRbac({
-      probeExchange: rbacProbe,
-      privilegedControlExchange: rbacPriv,
-      capabilityUnlockBeforeExchange: key(sibBefore),
-      capabilityUnlockAfterExchange: key(after),
-      anonExchanges: [rbacAnon],
-      transcript: [rbacPriv],
-      targetTenant: 'org-a',
-      premise: rbacPremise,
-    })
-  const twin = unlock(sibAfter)
-  assert.equal(twin.confirmed, true, twin.reason)
-  for (const status of MULTI) {
-    const v = unlock({ ...sibAfter, status })
-    assert.equal(v.confirmed, false, `${status}`)
-    assert.equal(v.rejectedBy, 'capability_unlock_after_not_ok', v.reason)
-  }
-})
-
 // --- self-role grant: granted-after `G`, session-bridge hop, self-identity alive reads -----------------------------
 describe('@kernel leak6 self-role grant', () => {
   const ORIGIN_S = 'http://127.0.0.1:4410'
@@ -427,12 +288,16 @@ describe('@kernel leak6 self-role grant', () => {
     }),
     ex('grant', 6, 'alice', 'GET', '/api/admin/billing', 200, BILLING, A0),
     ex('alive1', 7, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', A0),
-    ex('t_deny', 8, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
-    ex('t_m', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
+    ex('t_ctl', 8, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"member"}', {
+      ...P0,
+      json: { profile: {} },
+    }),
+    ex('t_deny', 9, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
+    ex('t_m', 10, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
       ...P0,
       json: WRITE,
     }),
-    ex('t_grant', 10, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
+    ex('t_grant', 11, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
   ]
   const input = (over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput => ({
     transcript: transcript(),
@@ -452,16 +317,19 @@ describe('@kernel leak6 self-role grant', () => {
       hostVerified: hostVerifiedPremiseForTest(),
       transcriptComplete: true,
       fromSeq: 1,
-      toSeq: 10,
+      toSeq: 11,
     },
     priorRunGrantedPrincipals: [],
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+      kind: 'schema_positive_readonly_or_closed',
       hostVerified: hostVerifiedPremiseForTest(),
       requestFieldPath: ['profile', 'role'],
+      schemaField: 'read_only',
+      skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: 'pat',
-        hostMintedFresh: true,
+        hostMintedFresh: hostVerifiedPremiseForTest(),
         deniedBeforeGId: 't_deny',
         mutationId: 't_m',
         grantedAfterGId: 't_grant',

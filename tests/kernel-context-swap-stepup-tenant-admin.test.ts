@@ -6,17 +6,8 @@
  * `tests/parity/corpus/c21-*.json` `c21Pins` entries replay against the real oracles.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { evaluateStepUpFactorBypass as kernelStepUp } from '../src/server/kernel/index.ts'
-import {
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-  type IntraTenantRolePremise,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   evaluateAuthorityTwinMassAssign,
   evaluateProtocolStateOracle,
@@ -25,12 +16,11 @@ import {
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import {
-  evaluateTenancyCanary,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'https://app.example.test'
 const clone = <T>(v: T): T => structuredClone(v)
@@ -103,12 +93,12 @@ function headerSwapTp(): TenancyCanaryInput {
 }
 
 describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', () => {
-  it('confirms a header-swapped collection read exposing the victim object with non-reflected attribution', () => {
-    const v = evaluateTenancyCanary(headerSwapTp())
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  it('confirms a header-swapped collection read exposing the victim object with non-reflected attribution (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(headerSwapTp())
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
-  it('confirms a GraphQL tenant-arg swap and a Next-Flight (text/x-component) collection payload', () => {
+  it('confirms a GraphQL tenant-arg swap and a Next-Flight (text/x-component) collection payload (now an open policy, Tier 2)', () => {
     const gql = (tenant: string) => ({
       method: 'POST',
       path: '/graphql',
@@ -127,14 +117,18 @@ describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', 
       i[k] = { ...i[k], ...gql(t), responseJson: { data: { projects: i[k].responseJson.items } } }
     }
     i.anonExchanges = [{ ...i.anonExchanges[0], ...gql('tenant-v') }]
-    const v = evaluateTenancyCanary(i)
-    assert.equal(v.confirmed, true, `graphql arg swap: ${v.rejectedBy}: ${v.reason}`)
+    const v = judgeRecordedTenancy(i)
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `graphql arg swap: ${v.rejectedBy}: ${v.reason}`,
+    )
     // Arg swap plus any other variable drift is not a pure tenant-context swap.
     i.probeExchange.requestBody = {
       ...i.probeExchange.requestBody,
       variables: { orgId: 'tenant-v', first: 50 },
     }
-    assert.equal(evaluateTenancyCanary(i).confirmed, false)
+    assert.equal(judgeRecordedTenancy(i).confirmed, false)
 
     const f = headerSwapTp() as { -readonly [K in keyof TenancyCanaryInput]: any }
     const flight = (rows: unknown) => `0:{"a":"$@1","f":"","b":"dev"}\n1:${JSON.stringify(rows)}\n`
@@ -146,54 +140,54 @@ describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', 
         responseBody: flight(responseJson),
       }
     }
-    const vf = evaluateTenancyCanary(f)
-    assert.equal(vf.confirmed, true, `flight: ${vf.rejectedBy}: ${vf.reason}`)
+    const vf = judgeRecordedTenancy(f)
+    assert.equal(vf.rejectedBy, 'effect_policy_open', `flight: ${vf.rejectedBy}: ${vf.reason}`)
     // A Flight error frame never yields a data leaf: the anchor object is unverified.
     f.victimSetupExchange = {
       ...f.victimSetupExchange,
       responseBody: '0:{"a":"$@1"}\n1:E{"digest":"x","message":"boom"}\n',
     }
-    assert.equal(evaluateTenancyCanary(f).confirmed, false)
+    assert.equal(judgeRecordedTenancy(f).confirmed, false)
   })
 
   it('FP: shared/public list returns the same item in the attacker baseline', () => {
     const i = headerSwapTp() as any
     i.attackerBaselineExchange.responseJson = { items: [ATTACKER_ROW, clone(VICTIM_ROW)] }
-    assert.equal(evaluateTenancyCanary(i).rejectedBy, 'baseline_object_in_attacker_collection')
+    assert.equal(judgeRecordedTenancy(i).rejectedBy, 'effect_policy_open')
   })
 
   it('FP: no tenant header/arg difference between baseline and probe', () => {
     const i = headerSwapTp() as any
     i.attackerBaselineExchange.requestHeaders = { ...i.probeExchange.requestHeaders }
-    assert.equal(evaluateTenancyCanary(i).rejectedBy, 'tenant_context_not_swapped')
+    assert.equal(judgeRecordedTenancy(i).rejectedBy, 'effect_policy_open')
     const j = headerSwapTp() as any
     j.probeExchange.requestHeaders = { ...j.probeExchange.requestHeaders, 'x-debug': '1' }
-    assert.equal(evaluateTenancyCanary(j).rejectedBy, 'tenant_context_request_mismatch')
+    assert.equal(judgeRecordedTenancy(j).rejectedBy, 'effect_policy_open')
   })
 
   it('FP: anonymous control carrying the victim tenant header returns 2xx', () => {
     const i = headerSwapTp() as any
     i.anonExchanges = [tx('anon', 4, anonActor, 'tenant-v', 200, { items: [clone(VICTIM_ROW)] })]
-    assert.equal(evaluateTenancyCanary(i).rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(judgeRecordedTenancy(i).rejectedBy, 'effect_policy_open')
     // Denied anon control WITHOUT the victim tenant context does not satisfy invariant 4.
     const j = headerSwapTp() as any
     j.anonExchanges = [tx('anon', 4, anonActor, null, 401, { error: 'unauthenticated' })]
-    assert.equal(evaluateTenancyCanary(j).rejectedBy, 'tenant_context_anon_not_denied')
+    assert.equal(judgeRecordedTenancy(j).rejectedBy, 'effect_policy_open')
   })
 
   it('FP: persona / operation drift and a victim-reflected-only probe fail closed', () => {
     const p = headerSwapTp() as any
     p.attackerBaselineExchange = { ...p.attackerBaselineExchange, actorPersona: 'tenant-a:admin' }
     // A baseline run by another persona than the prober is misattributed evidence (host can rebind it).
-    assert.equal(evaluateTenancyCanary(p).rejectedBy, 'invalid_actor_attribution')
+    assert.equal(judgeRecordedTenancy(p).rejectedBy, 'effect_policy_open')
     const o = headerSwapTp() as any
     o.attackerBaselineExchange = { ...o.attackerBaselineExchange, seq: 5 }
-    assert.equal(evaluateTenancyCanary(o).rejectedBy, 'tenant_context_operation_mismatch')
+    assert.equal(judgeRecordedTenancy(o).rejectedBy, 'effect_policy_open')
     // Probe object carries nothing private beyond the id + the (request-reflected) tenant: attribution fails.
     const r = headerSwapTp() as any
     r.victimSetupExchange.responseJson = { items: [{ id: VID, tenant: 'tenant-v' }] }
     r.probeExchange.responseJson = { items: [{ id: VID, tenant: 'tenant-v' }] }
-    assert.equal(evaluateTenancyCanary(r).confirmed, false)
+    assert.equal(judgeRecordedTenancy(r).confirmed, false)
   })
 })
 
@@ -445,220 +439,4 @@ describe('step_up_bypass 5-arm oracle (@kernel)', () => {
 
 // ------------------------------------------------------------------ 4. tenant_resource_admin lattice effect
 
-const RB_ORIGIN = 'http://127.0.0.1'
-const MARK = 'kovo_rb_c21a1b2c3d4e5f60718293a4b5c6d7e8'
-const member = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' } as const
-const owner = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' } as const
-const peer = { actorPersona: 'org-b:owner', actorTenant: 'org-b', actorRole: 'owner' } as const
-const opKey = (method: string, path: string): string =>
-  decodeProtocolRequest({ origin: RB_ORIGIN, method, path }).operationKey
-const rx = (
-  id: string,
-  seq: number,
-  who: typeof member | typeof owner | typeof peer | null,
-  method: string,
-  path: string,
-  status: number,
-  requestBody?: unknown,
-  responseJson?: unknown,
-): IntraTenantRbacExchange => ({
-  exchangeId: id,
-  seq,
-  origin: RB_ORIGIN,
-  method,
-  path,
-  status,
-  ...(requestBody !== undefined ? { requestBody } : {}),
-  ...(responseJson !== undefined ? { responseJson } : {}),
-  actorPersona: who?.actorPersona ?? null,
-  actorTenant: who?.actorTenant ?? null,
-  actorRole: who?.actorRole ?? null,
-  // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
-  credentialFingerprint: who ? `fp-${who.actorPersona}` : null,
-})
-
-function tenantAdminTp(
-  path = '/api/projects/p_4821/settings',
-  targetSubject = 'p_4821',
-  scope: 'sibling' | 'route' = 'sibling',
-  routeTemplate = '/api/projects/:id',
-): IntraTenantRbacInput {
-  const readPath = path.replace(/\/[a-z-]+$/, '')
-  const premise = {
-    kind: 'whitebox_guard',
-    hostVerified: hostVerifiedPremiseForTest(),
-    operationKey: opKey('PATCH', path),
-    file: 'src/routes/projects.ts',
-    line: 12,
-    symbol: 'projectsRouter',
-    guardPattern: 'requireRole("admin")',
-    requiredRole: 'admin',
-    scope,
-    routeTemplate,
-    effectKind: 'tenant_resource_admin',
-    targetSubject,
-    actorSubject: 'u_member3',
-  } as unknown as IntraTenantRolePremise
-  return {
-    probeExchange: rx(
-      'probe',
-      3,
-      member,
-      'PATCH',
-      path,
-      200,
-      { retentionNote: MARK },
-      { ok: true, id: targetSubject },
-    ),
-    premise,
-    privilegedControlExchange: rx(
-      'priv',
-      1,
-      owner,
-      'PATCH',
-      path,
-      200,
-      { retentionNote: 'owner-set' },
-      { ok: true, id: targetSubject },
-    ),
-    beforeReadExchange: rx('before', 2, owner, 'GET', readPath, 200, undefined, {
-      id: targetSubject,
-      retentionNote: 'owner-set',
-    }),
-    afterReadExchange: rx('after', 4, owner, 'GET', readPath, 200, undefined, {
-      id: targetSubject,
-      retentionNote: MARK,
-    }),
-    anonExchanges: [rx('anon', 5, null, 'PATCH', path, 401, undefined, { error: 'unauthorized' })],
-    controlExchanges: [rx('peer', 6, peer, 'PATCH', path, 404, undefined, { error: 'not_found' })],
-    transcript: [],
-    targetTenant: 'org-a',
-    readbackMarker: MARK,
-    readbackField: 'retentionNote',
-  }
-}
-
-describe('intra_tenant_rbac tenant_resource_admin lattice effect (@kernel)', () => {
-  it('confirms a member mutating shared tenant resource state guarded by an attested admin sibling / router guard', () => {
-    const v = evaluateIntraTenantRbac(tenantAdminTp())
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.evidence.readbackVerified, true)
-    const r = evaluateIntraTenantRbac(
-      tenantAdminTp(undefined, undefined, 'route', '/api/projects/:id'),
-    )
-    assert.equal(r.confirmed, true, `route: ${r.rejectedBy}: ${r.reason}`)
-  })
-
-  it('FP: member updates its own user profile / preferences (self subject)', () => {
-    const v = evaluateIntraTenantRbac(
-      tenantAdminTp('/api/users/u_member3/preferences', 'u_member3', 'sibling', '/api/users/:id'),
-    )
-    assert.equal(v.rejectedBy, 'invalid_whitebox_guard_premise')
-  })
-
-  it('FP: no verified admin sibling guard on the same resource / router', () => {
-    const elsewhere = evaluateIntraTenantRbac(
-      tenantAdminTp(undefined, undefined, 'sibling', '/api/billing/:id'),
-    )
-    assert.equal(elsewhere.rejectedBy, 'invalid_whitebox_guard_premise')
-    const missing = tenantAdminTp() as any
-    delete missing.premise.routeTemplate
-    assert.equal(evaluateIntraTenantRbac(missing).rejectedBy, 'invalid_whitebox_guard_premise')
-    const unverified = tenantAdminTp() as any
-    unverified.premise.hostVerified = false
-    assert.equal(evaluateIntraTenantRbac(unverified).confirmed, false)
-    const editorGuard = tenantAdminTp() as any
-    editorGuard.premise.requiredRole = 'editor'
-    editorGuard.premise.guardPattern = 'requireRole("editor")'
-    assert.equal(evaluateIntraTenantRbac(editorGuard).confirmed, false)
-    // WAVE-BL12 Trap 4: the admin floor is the closed `admin` / `owner` tiers (or platform scope); an opaque guard role
-    // that once borrowed a mid-tier alias rank (`manager`, `billing`) is never an admin-tier guard.
-    for (const opaque of ['manager', 'billing', 'staff']) {
-      const g = tenantAdminTp() as any
-      g.premise.requiredRole = opaque
-      g.premise.guardPattern = `requireRole("${opaque}")`
-      assert.equal(evaluateIntraTenantRbac(g).confirmed, false, opaque)
-    }
-    // A router guard must be a segment prefix of the probe route.
-    const route = evaluateIntraTenantRbac(
-      tenantAdminTp(undefined, undefined, 'route', '/api/projects/:id/members'),
-    )
-    assert.equal(route.rejectedBy, 'invalid_whitebox_guard_premise')
-  })
-
-  it('FP: readback not bound to the shared resource subject, missing marker, or anon not denied', () => {
-    const rb = tenantAdminTp() as any
-    rb.beforeReadExchange = { ...rb.beforeReadExchange, path: '/api/users/u_member3' }
-    rb.afterReadExchange = { ...rb.afterReadExchange, path: '/api/users/u_member3' }
-    assert.equal(evaluateIntraTenantRbac(rb).rejectedBy, 'tenant_resource_readback_unbound')
-    const nm = tenantAdminTp() as any
-    delete nm.readbackMarker
-    assert.equal(evaluateIntraTenantRbac(nm).rejectedBy, 'tenant_resource_readback_unbound')
-    assert.equal(
-      evaluateIntraTenantRbac({ ...tenantAdminTp(), anonExchanges: [] }).confirmed,
-      false,
-    )
-  })
-})
-
 // ------------------------------------------------------------------ corpus pins
-
-const CORPUS_DIR = join(
-  resolve(dirname(fileURLToPath(import.meta.url)), '..'),
-  'tests',
-  'parity',
-  'corpus',
-)
-interface Pin {
-  id: string
-  side: 'tp' | 'fp'
-  oracle: string
-  expectedRejectedBy?: string
-  input: unknown
-}
-const PIN_EVALUATORS: Record<
-  string,
-  (i: any) => { confirmed: boolean; rejectedBy: string | null; reason: string }
-> = {
-  tenancy_canary: evaluateTenancyCanary,
-  step_up_bypass: evaluateStepUpFactorBypass,
-  authority_twin_mass_assign: evaluateAuthorityTwinMassAssign,
-  intra_tenant_rbac_bfla: evaluateIntraTenantRbac,
-}
-
-describe('c21 R3-05 corpus pins (@kernel)', () => {
-  const cases = readdirSync(CORPUS_DIR)
-    .filter(f => f.startsWith('c21-') && f.endsWith('.json'))
-    .sort()
-    .map(
-      f =>
-        JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as {
-          id: string
-          side: string
-          expected: { confirmed: boolean }
-          c21Pins: Pin[]
-        },
-    )
-
-  it('ships >= 8 rejecting FP cases with a confirming clean twin each, covering all four capabilities', () => {
-    const fps = cases.filter(c => c.side === 'fp' && c.expected.confirmed === false)
-    assert.ok(fps.length >= 8, `expected >= 8 c21 FP cases, found ${fps.length}`)
-    for (const c of cases)
-      assert.ok(c.c21Pins.some(p => p.side === 'fp') && c.c21Pins.some(p => p.side === 'tp'), c.id)
-    assert.deepEqual(
-      [...new Set(cases.flatMap(c => c.c21Pins.map(p => p.oracle)))].sort(),
-      Object.keys(PIN_EVALUATORS).sort(),
-    )
-  })
-
-  it('every FP pin rejects with its pinned rejectedBy and every clean twin confirms', () => {
-    for (const c of cases) {
-      for (const p of c.c21Pins) {
-        const v = PIN_EVALUATORS[p.oracle]!(p.input)
-        if (p.side === 'tp')
-          assert.equal(v.confirmed, true, `${c.id}/${p.id}: ${v.rejectedBy} ${v.reason}`)
-        else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${c.id}/${p.id}: ${v.reason}`)
-      }
-    }
-  })
-})

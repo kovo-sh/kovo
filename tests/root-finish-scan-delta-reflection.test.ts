@@ -3,8 +3,8 @@
  *
  *   (a) `finish_scan` is never applied while a sub-worker runs or its settled report is uncollected; once both are
  *       `0` the next valid call is accepted at once (no reflection, no delta on new board leads / worker reports);
- *   (b) `disposition=verified` with `confirmed=0` and unresolved transport-error proves is accepted as the model's
- *       advisory label (`root.finish.verified_refused_*` never counted); the raw transport fact stays on the footer;
+ *   (b) `disposition=verified` with `confirmed=0` and unresolved transport-error proves is accepted and
+ *       reported `inconclusive` (`root.finish.verified_refused_*` never counted); the raw transport fact stays on the footer;
  *       `ProveTransportErrorLedger` resolves a key on any later non-transport verdict;
  *   (c) a clean finish is accepted on call #1 at turn 0 with no spend: no turn or budget minimum.
  */
@@ -22,6 +22,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 
@@ -35,7 +36,7 @@ interface State {
 function harness(init: Partial<State> = {}) {
   const state: State = { active: 0, uncollected: 0, confirmed: 0, transportErrors: 0, ...init }
   const counters: string[] = []
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const host: RootOrchestrationHost = {
     launch: () => {
       state.active += 1
@@ -43,21 +44,27 @@ function harness(init: Partial<State> = {}) {
     isRunning: () => state.active > 0,
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => state.uncollected,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),
     confirmed: () => ({ authz: state.confirmed, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => state.transportErrors,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(5, 0),
     elapsedSec: () => 0,
     counter: name => void counters.push(name),
   }
@@ -66,7 +73,7 @@ function harness(init: Partial<State> = {}) {
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -87,7 +94,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
   it('never applies finish_scan while a sub-worker runs or its report is uncollected', async () => {
     const h = harness()
     assert.match(
-      textOf(await h.call('spawn_worker', { area: 'src/api', brief: 'probe' })),
+      textOf(await h.call('spawn_worker', { duty: 'prover', area: 'src/api', brief: 'probe' })),
       /^spawned w1/,
     )
     for (let i = 0; i < 2; i += 1) {
@@ -97,7 +104,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
       assert.ok(
         heldText.startsWith(
           '[host facts] finish_scan not applied: sub-worker results not delivered yet ' +
-            '(active_children=1 uncollected_reports=0; wait_for_workers delivers them): ',
+            '(active_children=1 uncollected_reports=0): ',
         ),
         heldText,
       )
@@ -107,7 +114,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
     h.state.uncollected = 1
     assert.match(
       textOf(await h.finish('inconclusive')),
-      /\(active_children=0 uncollected_reports=1; /,
+      /\(active_children=0 uncollected_reports=1\)/,
     )
     assert.equal(h.counters.filter(c => c === 'root.finish.refused_children_in_flight').length, 3)
     assert.equal(h.root.disposition, null)
@@ -131,17 +138,18 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
   })
 })
 
-describe('(b) the disposition is advisory: no verified-label refusal', () => {
+describe('(b) a verified claim is never refused, and reported only on a host confirmation', () => {
   it('accepts verified with confirmed=0 and unresolved transport errors on call #1', async () => {
     const h = harness({ transportErrors: 2 })
     assert.match(h.root.hostFacts(), / transport_error_unresolved=2 /)
-    assert.deepEqual(await h.finish('verified'), finished('verified'))
-    assert.equal(h.root.disposition, 'verified')
+    assert.deepEqual(await h.finish('verified'), finished('inconclusive'))
+    assert.equal(h.root.disposition, 'inconclusive')
     assert.ok(
       !h.counters.some(c => c.startsWith('root.finish.verified_refused_')),
       h.counters.join(','),
     )
-    assert.ok(h.counters.includes('root.finish.verified'))
+    assert.ok(h.counters.includes('root.finish.inconclusive'))
+    assert.ok(!h.counters.includes('root.finish.verified'))
   })
 
   it('ProveTransportErrorLedger tracks the latest verdict per oracle + operation key', () => {
@@ -166,7 +174,7 @@ describe('(b) the disposition is advisory: no verified-label refusal', () => {
 describe('(c) clean finish has zero turn / budget minimums', () => {
   it('accepts the first finish_scan at turn 0 with no spend, no children', async () => {
     const h = harness()
-    assert.deepEqual(await h.finish('verified'), finished('verified'))
+    assert.deepEqual(await h.finish('verified'), finished('inconclusive'))
     assert.ok(!h.counters.includes('root.finish.refused_children_in_flight'))
   })
 })

@@ -11,9 +11,11 @@ import {
   buildWorkerSystemPrompt,
   NON_DESTRUCTIVE_SAFETY_RULES,
   ROUND_TARGET_FACT,
+  SESSION_OPENING_TAIL,
   type SwarmSessionKind,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE as CORE } from '../src/server/engine/coding-swarm/swarm-proof-api-preamble.ts'
 import {
   renderKovoSdkDts,
@@ -30,13 +32,14 @@ import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const PROVER_LINE = workerDutyLine('prover')
+
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 const MARKER = '\nRun facts:\n'
 
 const runtime = (origin: string, persona: string, oracles: number): WorkerPromptRuntime => ({
   allowedOrigins: [origin],
   personas: [{ id: persona, authenticated: true, tenant: `${persona}-t`, role: 'member' }],
-  repo: null,
   kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.slice(oracles).map(s => s.canonicalName) },
   telemetry: { recordCounter: () => {} },
 })
@@ -63,20 +66,53 @@ describe('KV prefix: one run-invariant head, the round-target fact in Run facts'
     })
 })
 
+describe('fan-out and first-proof wording', () => {
+  const root = split('https://app-a.test', 'alpha', 0, 'root')
+
+  it('the Root head and opening tail give each spawn one cohesive module and leave the rest of a cluster to its warm prover', () => {
+    assert.match(
+      root.head,
+      /spawn deep auditors across every disjoint unvisited area in parallel with spawn_worker, one cohesive module or directory each/,
+    )
+    assert.match(
+      root.head,
+      /start warm provers in parallel, one per unrelated cluster of leads .*: it drains the related ones itself/,
+    )
+    assert.match(
+      SESSION_OPENING_TAIL.root,
+      /one disjoint area each: one cohesive module or directory/,
+    )
+  })
+
+  it('no session is told to prove a route merely because it answered 2xx', () => {
+    const early =
+      'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.probe` script on it'
+    for (const kind of ['root', 'child_prover'] as const)
+      assert.equal(split('https://app-a.test', 'alpha', 0, kind).prompt.includes(early), false)
+    assert.equal(PROVER_LINE.includes(early), false)
+    assert.match(PROVER_LINE, /A served route with no suspected access flaw is no AuthZ lead/)
+  })
+
+  it('no fan-out or worker text names a --prove form', () => {
+    for (const text of [root.prompt, PROVER_LINE, ...Object.values(SESSION_OPENING_TAIL)])
+      assert.doesNotMatch(text, /kovo-run --prove/)
+  })
+})
+
 describe('fork-vs-live text matches the host fork custody', () => {
   const origin = 'https://app-a.test'
   const bound = {
     forkUniverse: {
       kind: 'bound' as const,
       port: {
-        forkability: refusedAtS0('no_lab_db'),
-        fork: async () => ({ kind: 'unavailable' as const, reason: 'no_lab_db' as const }),
+        forkability: refusedAtS0('engine_unforkable'),
+        fork: async () => ({ kind: 'unavailable' as const, reason: 'engine_unforkable' as const }),
       },
     },
   }
   const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }
   const custody = (core: typeof bound | typeof unbound) =>
-    exploreRoundCustodyOf({ explore: autoForkPlanOf(core) })
+    exploreRoundCustodyOf(autoForkPlanOf(core))
 
   it('explore: every persona on a fork, the recon lane without one', () => {
     assert.equal(custody(bound).exploreSendableAll, true)
@@ -93,40 +129,44 @@ describe('fork-vs-live text matches the host fork custody', () => {
   })
 
   it('prove: a proof round opens on its own fork on a forkable lab, on the live target without one', () => {
-    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop', checkout: null })
+    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop' })
     const dial = roundHopDialOf({ fork: newRoundForkLedger(autoForkPlanOf(unbound)) }, origin)
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
-    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends everything to its own fresh copy/)
+    assert.match(ROUND_TARGET_FACT, /a kovo\.probe round sends everything to its own fresh copy/)
     assert.match(
       ROUND_TARGET_FACT,
       /or to the live target when it needs a second origin or an OOB canary/,
     )
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /writes that reach the live target persist/)
+    assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist/)
   })
 })
 
 describe('one kovo-run form, newPage and the 2x-run rule', () => {
-  it('delegation text names plain kovo-run, never --prove or a stop order', () => {
+  it('delegation text names kovo-run and the lead oracle flag, never --prove or a stop order', () => {
     const brief = renderRootBrief({
       target: 'https://app-a.test/',
-      targetMode: { kind: 'blackbox', liveBaseUrl: 'https://app-a.test' },
       maxChildren: 2,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-    assert.match(brief, /kovo\.prove script \(plain `kovo-run`, no flag\)/)
+    assert.match(
+      brief,
+      /kovo\.probe script run with `kovo-run`, or `kovo-run --oracle <id>` when the lead names an oracle/,
+    )
+    assert.doesNotMatch(brief, /no flag/)
     for (const text of [brief, SPAWN_WORKER_PI_TOOL.description]) {
-      assert.match(text, /host (itself )?starts one prover on (every|each) open/)
+      assert.match(text, /host starts no worker on a lead/i)
       assert.doesNotMatch(text, /--prove|then return|and returns/)
     }
   })
 
-  it('the documented routing is the real one: a kovo.prove script proves, any other explores', () => {
-    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.prove({ probe: r })'), 'prove_inline')
+  it('the documented routing is the real one: a kovo.probe script proves, any other explores', () => {
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.probe(() => r)'), 'prove_inline')
     assert.equal(classifyUnifiedKovoRun({}, "await alice.fetch('/')"), 'explore')
     assert.match(
       CORE,
-      /A script calling kovo\.prove\(\.\.\.\) runs TWICE with fresh mints, on its own forked copy or the live target/,
+      /A script calling kovo\.probe\(\.\.\.\) runs TWICE with fresh mints, on its own forked copy or the live target/,
     )
     assert.match(CORE, /Any other script explores once\./)
   })
@@ -135,7 +175,7 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     const dts = renderKovoSdkDts()
     assert.match(CORE, /await alice\.newPage\(\) is a Playwright page/)
     assert.match(CORE, /Pages load the same copy of the target user\.fetch does/)
-    assert.match(dts, /newPage\(\): Promise<KovoPage>/)
+    assert.match(dts, /newPage\(options\?: KovoNewPageOptions\): Promise<KovoPage>/)
     assert.match(dts, /on the same copy of the target, closed at round end/)
     assert.match(
       dts,

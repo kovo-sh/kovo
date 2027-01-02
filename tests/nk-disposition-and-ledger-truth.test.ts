@@ -5,6 +5,7 @@
  *   (b) a model-authored `--op` never re-keys a verdict away from the operation the host attests;
  *   (c) a denial code whose timeline shows nobody refused (a `302` write) is a gap, never an enforced control.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -18,6 +19,10 @@ import {
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RouteLedgerSettlement } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import {
+  describeOracles,
+  routeSettlesNonAuthz,
+} from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 
@@ -28,15 +33,20 @@ const TARGET = toCanonicalOrigin('http://app-a.test')!
 const OTHER = toCanonicalOrigin('http://svc-b.test')!
 
 const inapplicable = (oracle: string) =>
-  proveDispositionOf({ oracle, opId: OP }, { confirmed: false, reasonCode: 'not_applicable' })
-const confirmed = (oracle: string) =>
-  proveDispositionOf({ oracle, opId: OP }, { confirmed: true, receiptId: 'rc-1' })
+  proveDispositionOf(
+    { oracle },
+    { confirmed: false, reasonCode: 'not_applicable', ...decisiveOn(OP) },
+  )
+const confirmed = (oracle: string) => proveDispositionOf({ oracle }, confirmedOn(OP))
 
 describe('(a) a single-oracle not_applicable leaves the other oracles open', () => {
   test('a not_applicable retires nothing; a confirmation retires the raw differential', () => {
     const counters: string[] = []
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
-    assert.equal(s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }), true)
+    assert.equal(
+      s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }, ['x1']),
+      true,
+    )
 
     s.settle(inapplicable(RBAC))
     assert.equal(counters.length, 0, 'a single-oracle not_applicable retires nothing')
@@ -49,8 +59,8 @@ describe('(a) a single-oracle not_applicable leaves the other oracles open', () 
     const counters: string[] = []
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
     const route = operationKey(OP)
-    s.admit('principal_split', { origin: OTHER, route })
-    s.settle(confirmed(RBAC)) // attests no origin: the bare --op names the target
+    s.admit('principal_split', { origin: OTHER, route }, ['x1'])
+    s.settle(confirmed(RBAC)) // attests no origin: the run's target stands in
     s.settle({ ...confirmed(RBAC), origin: TARGET })
     assert.deepEqual(counters, [])
     s.settle({ ...confirmed(RBAC), origin: OTHER })
@@ -71,7 +81,7 @@ describe('(a2) only an access-control confirmation answers a difference between 
       for (const kind of SPLITS) {
         const { counters, s } = settlement()
         s.settle(confirmed(oracle))
-        assert.equal(s.admit(kind, at), true, `${oracle} ${kind}`)
+        assert.equal(s.admit(kind, at, ['x1']), true, `${oracle} ${kind}`)
         s.settle(confirmed(`${oracle}`))
         s.settle({ ...confirmed(oracle), oracle: 'compute_expr' })
         assert.deepEqual(counters, [], `${oracle} ${kind}`)
@@ -82,22 +92,63 @@ describe('(a2) only an access-control confirmation answers a difference between 
     for (const oracle of [RBAC, TENANCY, 'missing_authentication'])
       for (const kind of SPLITS) {
         const { counters, s } = settlement()
-        s.admit(kind, at)
+        s.admit(kind, at, ['x1'])
         s.settle(confirmed('query_differential'))
         s.settle(confirmed(oracle))
         assert.deepEqual(counters, [`wire_lead.retired.${kind}`])
         const later = settlement()
         later.s.settle(confirmed(oracle))
-        assert.equal(later.s.admit(kind, at), false)
+        assert.equal(later.s.admit(kind, at, ['x1']), false)
         assert.deepEqual(later.counters, ['wire_lead.settled_before_post'])
       }
   })
 
+  /** The AuthZ-tallied routes whose claim is no answer to who may reach the operation. */
+  const OTHER_DEFECTS = [
+    'auth_state_machine',
+    'step_up_bypass',
+    'anti_abuse_parity',
+    'signed_url_upload_policy',
+    'xff_ratelimit_bypass',
+    'app_stated_limits',
+    'browser_csrf',
+    'browser_clickjacking',
+    'browser_sso',
+    'browser_cswsh',
+  ]
+  const authzRoutes = describeOracles().filter(r => !routeSettlesNonAuthz(r))
+
+  test('TP: a rate-limit, CSRF or framing confirmation neither retires nor suppresses it', () => {
+    for (const oracle of OTHER_DEFECTS)
+      for (const kind of SPLITS) {
+        const posted = settlement()
+        posted.s.admit(kind, at, ['x1'])
+        posted.s.settle(confirmed(oracle))
+        assert.deepEqual(posted.counters, [], `${oracle} ${kind}`)
+        const later = settlement()
+        later.s.settle(confirmed(oracle))
+        assert.equal(later.s.admit(kind, at, ['x1']), true, `${oracle} ${kind}`)
+      }
+  })
+
+  test('clean twin: every other AuthZ route still answers it', () => {
+    const answering = authzRoutes.filter(r => {
+      const { s } = settlement()
+      s.settle(confirmed(r.canonical))
+      return !s.admit('principal_split', at, ['x1'])
+    })
+    assert.deepEqual(
+      answering.map(r => r.canonical),
+      authzRoutes.map(r => r.canonical).filter(name => !OTHER_DEFECTS.includes(name)),
+    )
+    assert.ok(answering.length > 0)
+  })
+
   test('any confirmation answers an unexplored template; none answers a crossed canary', () => {
     const { counters, s } = settlement()
-    s.admit('unexplored_template', at)
+    s.admit('unexplored_template', at, ['x1'])
     for (const kind of ['foreign_canary', 'redirect_canary', 'vertical_canary'] as const)
-      s.admit(kind, at)
+      s.admit(kind, at, ['x1'])
     s.settle(confirmed('query_differential'))
     s.settle(confirmed(RBAC))
     assert.deepEqual(counters, ['wire_lead.retired.unexplored_template'])
@@ -131,13 +182,15 @@ describe('(b) the attested operation beats a named --op', () => {
       }
   })
 
-  test('the named --op still keys a verdict whose round attests no operation', () => {
+  test('a named --op never keys a verdict whose round attests no operation', () => {
     const unanchored = {
       ...rejected,
       decisive: { probe: { ...probe, probeAnchor: 'none' } },
     } as const
-    const d = proveDispositionOf({ oracle: TENANCY, opId: 'GET /api/docs/7' }, unanchored)
-    assert.equal(dispositionKeyOf(d), `GET /api/docs/:id ${TENANCY}`)
+    const named = { oracle: TENANCY, opId: 'GET /api/docs/7' }
+    const d = proveDispositionOf(named, unanchored)
+    assert.equal(dispositionKeyOf(d), null)
+    assert.equal(settlesOperation(d), false)
   })
 })
 
@@ -153,8 +206,9 @@ describe('(c) enforced_control needs a refusal on the recorded timeline', () => 
   })
   const denied = (timeline?: readonly ProofScriptTimelineExchange[]) =>
     proveDispositionOf(
-      { oracle: 'cross_tenant_write', opId: 'POST /projects/7/archive' },
+      { oracle: 'cross_tenant_write' },
       {
+        ...decisiveOn('POST /projects/7/archive'),
         confirmed: false,
         reasonCode: 'probe_not_2xx',
         ...(timeline === undefined ? {} : { timeline }),

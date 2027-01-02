@@ -14,10 +14,12 @@ import type {
   CodingProvePersonaInfo,
   ProveHostCore,
 } from './prove-host-core.ts'
+import type { MintedBearerProvenance } from './prove-auth-jar-bearer.ts'
+import { isJarAccountPersona } from './persona-aliases.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
-import { sharedReconExplorePersonasOf } from './support/boot-persona-custody.ts'
+import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
   attributeHostPersonaHop,
   HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
@@ -62,6 +64,8 @@ export interface HostPersonaIncarnation {
   readonly fingerprint: string | null
   readonly creationSeq: number
   readonly previous: HostPersonaIncarnation | null
+  /** The recorded mint of the token a `kovo.jar({ bearer, from })` account rides; `none` for every other sign-in. */
+  readonly mintedBearer: MintedBearerProvenance
 }
 
 export interface HostPersonaSession {
@@ -77,7 +81,7 @@ export interface HostPersonaSession {
 
 /**
  * One host persona id's slot: `pending` = a round reserved the id synchronously before its handshake's first wire hop
- * (a concurrent same-id handshake fails with zero hops; nothing rides as it yet), `registered` = its live session,
+ * (a concurrent same-label handshake takes another id; nothing rides as it yet), `registered` = its live session,
  * `tombstone` = the round that registered it ended: the id is never sendable again (every host path fails closed
  * instead of reaching the transport as an unknown static persona); only a later round's fresh sign-in re-occupies it.
  * A tombstone holds no round state, jar or secret: only the ended incarnation's attribution metadata. A `pending`
@@ -198,8 +202,8 @@ export type PersonaSendPlane = 'round_dial' | 'canonical_only'
 
 /**
  * The personas one round's own script may send as or list (`kovo.http` / `kovo.ws` / `kovo.browser` / `kovo.personas`):
- * a proof round's whole registry view; an explore round's shared-target view scoped to the recon lane plus every
- * elevated `shared_any` account (`sharedReconExplorePersonasOf` over the configured roster; the same lane on forkable
+ * a proof round's whole registry view; an explore round's shared-target view scoped to the recon lane
+ * (`exploreReconPersonasOf` over the configured roster; the same lane on forkable
  * and unforkable labs, the one `personas.json` stamps `exploreSendable`) plus the pool user it drew itself. An explore hop is a run-wide fact every later tenancy proof
  * reads as `priorRunGrants`, so a prove actor's own exploratory read would veto its own prove window; host-side sweeps
  * settling in proof rounds keep {@link roundPersonasOf}.
@@ -212,10 +216,11 @@ export function sendablePersonasOf(
   const visible = roundPersonasOf(core, round)
   if (!round.explore) return visible
   // DJBLH S1: a send the round's dial routes reaches only the explore round's disposable `S_0` fork.
-  if (plane === 'round_dial' && exploreRoundCustodyOf(round.fork).exploreSendableAll) return visible
+  if (plane === 'round_dial' && exploreRoundCustodyOf(round.fork.universe.plan).exploreSendableAll)
+    return visible
   // One lane for every shared-target send, forkable lab or not: each such hop rides `shared_explore` custody, so the
-  // local-lab judge guards an elevated persona's canonical page / socket exactly as on an unforkable target.
-  const lane = new Set(sharedReconExplorePersonasOf([...core.personaMap.values()]).map(p => p.id))
+  // local-lab judge guards a recon persona's canonical page / socket exactly as on an unforkable target.
+  const lane = new Set(exploreReconPersonasOf([...core.personaMap.values()]).map(p => p.id))
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
   // A visible pool user is one this round holds (`disposableUserVisible`): the one round that draws it sends as it.
   return visible.filter(
@@ -227,7 +232,7 @@ export function sendablePersonasOf(
  * The ids of THIS round's own `external_flow` sign-ins (`user.loginAs`): a fresh identity the round created, never a
  * configured roster principal, so no prove round can ever send as it (round teardown tombstones it) and the recon
  * lane's custody filter never withholds it. A `persona_login` generation (`vault_persona` ride) inherits its vault
- * persona's custody and stays under `sharedReconExplorePersonasOf`.
+ * persona's custody and stays under `exploreReconPersonasOf`.
  */
 export function roundExternalSignInsOf(
   sessions: HostPersonaSessions,
@@ -337,10 +342,19 @@ export function hostPersonaSessionSend(
       URL.canParse(req.url, session.headerOrigin) &&
       new URL(req.url, session.headerOrigin).origin === session.headerOrigin
     const isolated = session.rides.kind === 'carrier_isolated'
+    // Named as host-sent: a proof round admits a run-observed bearer only when the host put it there.
+    // A jar holds one credential header, whatever its name (`JarBearerHeaderSpec`).
+    const sent = isJarAccountPersona(persona)
+      ? [...session.headers.values()]
+      : [session.headers.get('authorization')]
+    const signedIn = onOrigin ? sent.filter(value => value !== undefined) : []
     const carry = isolated || (onOrigin && session.headers.size > 0)
     const hop = {
       ...req,
       ...(carry ? { headers: carriedHeaders(req, session, onOrigin) } : {}),
+      ...(signedIn.length > 0
+        ? { hostVaultSecrets: [...(req.hostVaultSecrets ?? []), ...signedIn] }
+        : {}),
       ...(isolated ? { disableAutoReauth: true } : {}),
       session: session.jarKey,
     }

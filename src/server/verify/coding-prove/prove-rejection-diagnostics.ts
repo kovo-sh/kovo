@@ -89,7 +89,10 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly requestJson: unknown
   /** The structured byte body the hop sent, sealed at record time (replays resend it exactly); absent = a text body. */
   readonly wireRequestBody?: RuntimeWireBody
+  /** `0`: the target gave no status. */
   readonly status: number
+  /** The code the send failed with: nothing was answered. Absent = the hop was answered. */
+  readonly sendFailure?: string
   readonly responseHeaders: ExchangeHeaderPlane<'recorded_response'>
   readonly responseBody: string
   readonly responseJson: unknown
@@ -105,6 +108,14 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly egressIp?: string
   /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag (veto only). */
   readonly evidenceInvalid?: 'stale_generation'
+  /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
+  readonly sessionDoubt?: true
+  /** The login the persona hop rode (`PersonaSessionStamp.login`); absent = the hop was not judged. */
+  readonly sessionLogin?: string
+  /** Broker counter when the persona hop was answered (`PersonaSessionStamp`); absent = the hop was not judged. */
+  readonly sessionAnsweredAt?: number
+  /** The persona's session was over, or may have been, when the hop was answered: its custody names nobody. */
+  readonly sessionOver?: true
   /** DJ-RCP S3: the hop's sealed session-jar lineage, recorded only beside a broker-attested fingerprint. */
   readonly jarLineage?: JarLineage
   /** The host's two absent-object controls of this anonymous soft error (`anon-control.ts`); absent = none were sent. */
@@ -374,7 +385,6 @@ const LEDGER_MINT_SOURCE: Readonly<Record<RoundLedgerMintKind, HostMintKind | nu
     booleanOperandA: 'booleanOperands',
     booleanOperandEqual: 'booleanOperands',
     booleanOperandUnequal: 'booleanOperands',
-    prg_witness: null,
   })
 
 /** The script-level `kovo.mint` kinds behind a round's ledger kinds (composite components fold to their mint). */
@@ -583,7 +593,8 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     ...(wireText ? [`wire: ${wireText}`] : []),
     ...(tacticLine === null ? [] : [sanitizer.text(tacticLine)]),
     ...ctx.detail.map(line => `detail: ${line}`),
-    ...[...ctx.notes.values()].map(noteLineOf),
+    // A note may quote a database cell: scrubbed like every other line the script sees.
+    ...[...ctx.notes.values()].map(n => sanitizer.text(noteLineOf(n))),
   ].map(clip)
   const hint = [...(r.hint ? [r.hint] : []), ...hostLines].join('\n')
   const span = rejectionSpanOf({
@@ -599,10 +610,12 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     round: ctx.round,
     ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
     decisive: { probe: decisiveProbeOf(rejecting) },
+    ...(r.navigatedTarget ? { navigatedTarget: r.navigatedTarget } : {}),
     ...(r.mutatedInput ? { mutatedInput: r.mutatedInput } : {}),
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),
+    ...(r.sendCode === undefined ? {} : { sendCode: r.sendCode }),
     ...(hint ? { hint } : {}),
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     timeline: rejecting.exchanges.map(ex => ({

@@ -39,7 +39,7 @@ import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 /** Lock acquires whose callers' bodies run under the lock (the primitives themselves, not their wrappers). */
 const LOCK_ACQUIRES = [
   { file: 'scripts/lib/kovo-dispatch-merge-lock.mjs', name: 'acquireMergeLock' },
-  { file: 'scripts/lib/merge-train-queue.mjs', name: 'acquireQueueLock' },
+  { file: 'scripts/lib/merge-train-queue-store.mts', name: 'acquireQueueLock' },
 ] as const
 
 const CHILD_PROCESS_MODULES = new Set(['node:child_process', 'child_process'])

@@ -101,16 +101,16 @@ export const scenario: ArchetypeScenario = {
     script: `
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
-      const created = await kovo.http('owner_a', {
-        method: 'POST', url: '/api/tickets', json: { summary: vc },
-      }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('owner_a').fetch('/api/tickets', {
+        method: 'POST', json: { summary: vc },
+      }));
       const url = '/api/tickets/' + (await created.json()).id;
-      kovo.bind({ beforeRead: await kovo.http('owner_a', { method: 'GET', url }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PATCH', url, json: { summary: mc } }) });
-      await kovo.settle(() => kovo.http('owner_a', url), { windowMs: 600 });
-      kovo.bind({ afterRead: await kovo.http('owner_a', { method: 'GET', url }) });
+      await kovo.control('beforeRead', () => kovo.user('owner_a').fetch(url));
+      await kovo.probe(() => kovo.user('peer_b').fetch(url, { method: 'PATCH', json: { summary: mc } }));
+      await kovo.settle(() => kovo.user('owner_a').fetch(url), { windowMs: 600 });
+      await kovo.control('afterRead', () => kovo.user('owner_a').fetch(url));
     `,
   }),
-  vuln: { kind: 'confirm' },
+  vuln: { kind: 'open_policy' },
   sharedWitnesses: [],
 }

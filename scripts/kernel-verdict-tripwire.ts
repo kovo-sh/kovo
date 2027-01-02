@@ -1,6 +1,7 @@
 /**
- * Verdict tripwires (W0-B) for `scripts/gen-kernel-manifest.ts --check`: verdict producers must live
- * inside the kernel manifest.
+ * Verdict tripwires (W0-B): verdict producers must live inside the kernel manifest. One scan
+ * ({@link scanVerdictTripwires}) serves `scripts/gen-kernel-manifest.ts --check` and the static invariant
+ * `scripts/static-invariants/verdict-producers-in-kernel.mts`, which judges every branch before it is enqueued.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -64,14 +65,6 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
     maxHits: 1,
     justification:
       'Tier 2 Judged advisory host gate: mints the branded PolicyCorroboratedVerdict (tier judged, CI exit 0) or an abstain; never confirmed, not assignable to KernelConfirmedVerdict, never enters FindingSink.',
-  },
-  {
-    file: 'src/server/verify/policy-corroboration/tier3-verdict-mint.ts',
-    rule: 'verdict-return-type',
-    context: 'settleSourceEvidencedVerdict',
-    maxHits: 1,
-    justification:
-      'Tier 3 Source-Evidenced advisory host gate: mints the branded SourceEvidencedVerdict (wireProven false, CI exit 0) or an abstain; no confirmed field, not assignable to KernelConfirmedVerdict or the Tier 2 brand.',
   },
 ])
 
@@ -298,13 +291,20 @@ function functionLikeReturnType(node: ts.Node | undefined): ts.TypeNode | undefi
   return undefined
 }
 
+function parseTripwireSource(rel: string, text: string): ts.SourceFile {
+  const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  return ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, kind)
+}
+
 /** Parse-only verdict tripwire scan of one source file (`rel` is repo-relative). */
 export function scanSourceForVerdictTripwires(
   rel: string,
   sourceText: string,
 ): VerdictTripwireHit[] {
-  const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(rel, sourceText, ts.ScriptTarget.Latest, true, kind)
+  return scanSourceFile(rel, parseTripwireSource(rel, sourceText))
+}
+
+function scanSourceFile(rel: string, sf: ts.SourceFile): VerdictTripwireHit[] {
   const hits: VerdictTripwireHit[] = []
   const lineOf = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
   const push = (rule: VerdictTripwireRule, node: ts.Node, context: string): void => {
@@ -431,52 +431,28 @@ export function scanSourceForVerdictTripwires(
   return hits
 }
 
-function listTripwireSourceFiles(absRoot: string): string[] {
-  const srcDir = join(absRoot, 'src')
-  if (!existsSync(srcDir)) return []
-  const out: string[] = []
-  const walk = (dir: string): void => {
-    const entries = readdirSync(dir, { withFileTypes: true })
-    entries.sort((a, b) => a.name.localeCompare(b.name))
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue
-      const full = join(dir, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (
-        entry.isFile() &&
-        TRIPWIRE_SOURCE_RE.test(entry.name) &&
-        !TRIPWIRE_SKIP_RE.test(entry.name)
-      )
-        out.push(full)
-    }
-  }
-  walk(srcDir)
-  return out
+/** How the scan reads a tree: every path is repo-relative. */
+export interface TripwireSourceView {
+  /** Every file under `src/`. */
+  readonly srcFiles: readonly string[]
+  read(rel: string): string
+  sourceFile(rel: string): ts.SourceFile
 }
 
-/**
- * Run all verdict tripwires over `src/**` (non-test TS/TSX) outside the kernel manifest.
- * `kernelFiles` defaults to the strict manifest for `rootDir` (fail-closed).
- */
-export function runVerdictTripwire(
-  rootDir: string = REPO_ROOT,
-  opts: {
-    kernelFiles?: ReadonlySet<string>
-    allowlist?: readonly VerdictTripwireAllowEntry[]
-  } = {},
+/** Run all verdict tripwires over the non-test TS/TSX files of `view` outside `kernelFiles`. */
+export function scanVerdictTripwires(
+  view: TripwireSourceView,
+  kernelFiles: ReadonlySet<string>,
+  allowlist: readonly VerdictTripwireAllowEntry[] = VERDICT_TRIPWIRE_ALLOWLIST,
 ): VerdictTripwireResult {
-  const absRoot = resolve(rootDir)
-  const kernelFiles = opts.kernelFiles ?? loadKernelManifestStrict(absRoot).files
-  const allowlist = opts.allowlist ?? VERDICT_TRIPWIRE_ALLOWLIST
   const hits: VerdictTripwireHit[] = []
   let scannedFiles = 0
-  for (const abs of listTripwireSourceFiles(absRoot)) {
-    const rel = normalizeRelPath(absRoot, abs)
-    if (kernelFiles.has(rel)) continue
+  for (const rel of view.srcFiles) {
+    if (!TRIPWIRE_SOURCE_RE.test(rel) || TRIPWIRE_SKIP_RE.test(rel) || kernelFiles.has(rel))
+      continue
     scannedFiles += 1
-    const text = readFileSync(abs, 'utf8')
-    if (!TRIPWIRE_PREFILTER_RE.test(text)) continue
-    hits.push(...scanSourceForVerdictTripwires(rel, text))
+    if (TRIPWIRE_PREFILTER_RE.test(view.read(rel)))
+      hits.push(...scanSourceFile(rel, view.sourceFile(rel)))
   }
   const remaining = new Map<VerdictTripwireAllowEntry, number>(allowlist.map(e => [e, e.maxHits]))
   const violations: VerdictTripwireHit[] = []
@@ -502,6 +478,46 @@ export function runVerdictTripwire(
     allowlisted,
     staleAllowlist,
   }
+}
+
+function listSrcFiles(absRoot: string): string[] {
+  const srcDir = join(absRoot, 'src')
+  if (!existsSync(srcDir)) return []
+  const out: string[] = []
+  const walk = (dir: string): void => {
+    const entries = readdirSync(dir, { withFileTypes: true })
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.isFile()) out.push(normalizeRelPath(absRoot, full))
+    }
+  }
+  walk(srcDir)
+  return out
+}
+
+/**
+ * Run all verdict tripwires over the checkout at `rootDir`.
+ * `kernelFiles` defaults to the strict manifest for `rootDir` (fail-closed).
+ */
+export function runVerdictTripwire(
+  rootDir: string = REPO_ROOT,
+  opts: {
+    kernelFiles?: ReadonlySet<string>
+    allowlist?: readonly VerdictTripwireAllowEntry[]
+  } = {},
+): VerdictTripwireResult {
+  const absRoot = resolve(rootDir)
+  const kernelFiles = opts.kernelFiles ?? loadKernelManifestStrict(absRoot).files
+  const read = (rel: string): string => readFileSync(join(absRoot, rel), 'utf8')
+  const sourceFile = (rel: string): ts.SourceFile => parseTripwireSource(rel, read(rel))
+  return scanVerdictTripwires(
+    { srcFiles: listSrcFiles(absRoot), read, sourceFile },
+    kernelFiles,
+    opts.allowlist,
+  )
 }
 
 export function formatVerdictTripwireViolation(hit: VerdictTripwireHit): string {

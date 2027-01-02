@@ -6,11 +6,13 @@
  *
  *   add  --json '<obj>' | --source <room> --track <t> --priority p0..p3 --urgency pull|interrupt --files a,b
  *        --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel] [--origin-room <slug>]
+ *        [--defect missed_finding|wrong_confirmation]   (a P0 of track recall must say it)
  *   list [--track <t>] [--status open|claimed|done] [--source <s>] [--json]
  *   next [--track <t>] [--limit <n>] [--json] [--include-deferred] [--emit-dag <out.dag.json> ...]
  *   triage-c100 [--track <t>] [--json]
  *   claim <id...> [--by <name>]
  *   done  <id...> [--sha <sha>]   (the last open item of an origin room closing prints SIGNOFF_DUE)
+ *   defect <id...> --is missed_finding|wrong_confirmation   (says it for rows already there, done ones too)
  *   release <id...> (--by <claimer> | --all-claimers)   (claimed -> open)
  *   reconcile-orphans --before <ISO-date> [--dry-run] [--close-missing-only] [--json]
  *   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
@@ -21,11 +23,13 @@
 import { dirname, resolve } from 'node:path'
 import {
   BacklogInputError,
+  DEFECTS,
   STATUSES,
   addItem,
   claimItems,
   compileDag,
   defaultBacklogPath,
+  defectItems,
   doneItems,
   mutateBacklog,
   pruneStaleMergeNoise,
@@ -35,7 +39,7 @@ import {
   validateInput,
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
-import type { BacklogItem, Priority, Status } from './lib/coord-backlog.mts'
+import type { BacklogItem, Defect, Priority, Status } from './lib/coord-backlog.mts'
 import { markSignoffDue, pendingSignoffsPath, signoffDueLine } from './pending-signoffs.mts'
 import { gateGitProbe, gateGitRead } from './lib/gate-git.mts'
 import {
@@ -84,10 +88,11 @@ export function rankWithRecallLane(
 }
 type Flags = Record<string, string | true>
 
-const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|release|reconcile-orphans|prune-stale-merge-noise|reconcile-pmr> [options] [--file <path>]
+const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|defect|release|reconcile-orphans|prune-stale-merge-noise|reconcile-pmr> [options] [--file <path>]
   add   --json '<obj>' | --source <room> --track <t> --priority p0|p1|p2|p3 --urgency pull|interrupt
         --files a,b --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel]
-        [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0)
+        [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0 and need --defect)
+        [--defect missed_finding|wrong_confirmation]  required for --track recall --priority p0
   list  [--track <t>] [--status open|claimed|done] [--source <s>] [--json]
   next  [--track <t>] [--limit <n>] [--json] [--emit-dag <out.dag.json> [--brief-dir <dir>] [--model <m>]]
         Lane 0: open --track recall p0/p1 items rank ahead of every other track (c60, systemic, ...) at any priority.
@@ -95,6 +100,7 @@ const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|
   triage-c100 [--track <t>] [--json]  open items: dispatch_now vs defer_to_causal_parity grouped by C100 wave
   claim <id...> [--by <name>]
   done  <id...> [--sha <sha>]  (closing an originRoom's last open item marks its sign-off due: SIGNOFF_DUE)
+  defect <id...> --is missed_finding|wrong_confirmation  say which defect open, claimed or done rows are about
   release <id...> (--by <claimer> | --all-claimers)  hand claimed rows back to open
   reconcile-orphans --before <ISO-date> [--dry-run] [--close-missing-only] [--json]
         Claimed rows last updated before the date that no agents/<id> branch, live DAG run or merge ticket owns:
@@ -108,7 +114,7 @@ const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|
 const PRUNE = 'prune-stale-merge-noise'
 const RECONCILE_PMR = 'reconcile-pmr'
 const RECONCILE_ORPHANS = 'reconcile-orphans'
-const ID_COMMANDS: ReadonlySet<string> = new Set(['claim', 'done', 'release'])
+const ID_COMMANDS: ReadonlySet<string> = new Set(['claim', 'done', 'defect', 'release'])
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/
 const VALUE_FLAGS: Record<string, readonly string[]> = {
   add: [
@@ -123,12 +129,14 @@ const VALUE_FLAGS: Record<string, readonly string[]> = {
     '--ref',
     '--brief',
     '--origin-room',
+    '--defect',
   ],
   list: ['--track', '--status', '--source'],
   next: ['--track', '--limit', '--emit-dag', '--brief-dir', '--model'],
   'triage-c100': ['--track'],
   claim: ['--by'],
   done: ['--sha'],
+  defect: ['--is'],
   release: ['--by'],
   [RECONCILE_ORPHANS]: ['--before'],
   [PRUNE]: ['--older-than-hours'],
@@ -198,6 +206,7 @@ function addPayload(f: Flags): unknown {
       briefPath: val(f, '--brief'),
       allowKernel: f['--allow-kernel'] === true ? true : undefined,
       originRoom: val(f, '--origin-room'),
+      defect: val(f, '--defect'),
     }).filter(([, v]) => v !== undefined),
   )
 }
@@ -232,6 +241,14 @@ function pruneAgeMs(flags: Flags): number {
   if (!raw.trim() || !Number.isFinite(ageMs) || ageMs < 0)
     throw new BacklogInputError('--older-than-hours must be a finite non-negative number')
   return ageMs
+}
+
+/** The `--is` of `defect`. */
+function defectFlag(flags: Flags): Defect {
+  const raw = val(flags, '--is')
+  const defect = DEFECTS.find(d => d === raw)
+  if (defect === undefined) throw new BacklogInputError(`defect needs --is ${DEFECTS.join('|')}`)
+  return defect
 }
 
 /** Whose claims `release` hands back: exactly one of `--by` or `--all-claimers` (null). */
@@ -285,7 +302,7 @@ function latestGreenMain(cwd: string): { sha: string; committedAtMs: number } | 
  * re-marked even when already accepted because new owned work closed). `closed` holds only items this call moved
  * to done, so a replayed `done` re-marks nothing.
  */
-function markRoomSignoffsDue(
+export function markRoomSignoffsDue(
   closed: readonly BacklogItem[],
   items: readonly BacklogItem[],
   io: {
@@ -366,6 +383,15 @@ export function main(
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
       if (cmd === 'done')
         markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout, stderr })
+      return 0
+    }
+    if (cmd === 'defect') {
+      const is = defectFlag(flags)
+      const stated = mutateBacklog(file, items => {
+        const out = defectItems(items, ids, is, now())
+        return { items: out.items, result: out.stated }
+      })
+      for (const { id, was } of stated) stdout.write(`defect ${id} ${was ?? 'not_said'} -> ${is}\n`)
       return 0
     }
     if (cmd === 'release') {

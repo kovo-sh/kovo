@@ -1,6 +1,6 @@
 /**
  * KIS hydrate (snapshot -> native kernel input): the exact inverse of capture (`kernel-input-snapshot.ts`) for the
- * kernel-relevant shape of the exchange families (flow canary, tenancy canary, intra-tenant RBAC), and of the families
+ * kernel-relevant shape of the exchange families (flow canary, tenancy canary), and of the families
  * whose capsule carries its kernel input verbatim (`causal_authz`, `header_contract`). The window stamps and
  * premises capture and hydrate share live here, so the two directions never drift.
  */
@@ -11,7 +11,6 @@ import type {
   FlowCanaryMint,
   HostCanaryMintRecord,
   IntraTenantRbacExchange,
-  IntraTenantRbacInput,
   TenancyCanaryExchange,
   TenancyCanaryInput,
   TenancyCanaryMode,
@@ -39,14 +38,16 @@ import { kisLosslessPathOf } from './kis-capsule-arms.ts'
 import { resolveExchangeClaims, type ResolvedFactId } from './kis-exchange-claims-codec.ts'
 import { queryRecordOfPairs } from './kis-query-plane.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
-import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
+import { remintedWitness, resealWireExchange } from './kis-wire-witness.ts'
 import { encodeKisMintDraw } from './kis-mint-custody-codec.ts'
+import { hydrateKisDeclaredProbeRoute } from './kis-declared-route-codec.ts'
 import { hydrateKisTenantHierarchy } from './kis-tenant-hierarchy-codec.ts'
 
 /** Tenancy window stamps of one fact (absent stays absent; a sealed `jarLineage` re-frozen). */
 export const windowStamps = ({
   factLogSeq: s,
   evidenceInvalid: t,
+  sessionDoubt: d,
   attestedAuthHeaders: h,
   jarLineage: j,
   stateUniverse: u,
@@ -54,18 +55,20 @@ export const windowStamps = ({
 }: KisWindowStamps & Pick<KisFact, 'exchangeId'>) => ({
   ...(s !== undefined ? { factLogSeq: s } : {}),
   ...(t !== undefined ? { evidenceInvalid: t } : {}),
+  ...(d !== undefined ? { sessionDoubt: d } : {}),
   ...(h !== undefined ? { attestedAuthHeaders: h } : {}),
   ...(j !== undefined ? { jarLineage: freezeJarLineage(j) } : {}),
   ...(u !== undefined ? { stateUniverse: u } : {}),
   ...(a !== undefined ? { absentAnonControls: a } : {}),
 })
 
+/** Recorded headers as wire lines. An unrecorded (`null`) value leaves its bare name, never a made-up `null` text. */
 export function headerMapToLines(
-  h: Readonly<Record<string, string>> | undefined,
+  h: Readonly<Record<string, string | null>> | undefined,
 ): string | undefined {
   if (h === undefined) return undefined
   return Object.entries(h)
-    .map(([k, v]) => (k.startsWith('x-kis-raw-') ? v : `${k}: ${v}`))
+    .map(([k, v]) => (v === null ? k : k.startsWith('x-kis-raw-') ? v : `${k}: ${v}`))
     .join('\r\n')
 }
 
@@ -280,9 +283,9 @@ export function hydrateTenancyCanaryInput(
     ...hydrateOwnFkWitness(c.secondaryFkAttachWitness, ex),
     ...lists,
     ...windowPremises(c),
-    ...(s.bindingLedger ? { bindingLedger: s.bindingLedger } : {}), // OB-W1D: re-sealed ledger
     runGrantCustody: hydrateRunGrantCustody(s),
     tenantHierarchy: hydrateKisTenantHierarchy(c),
+    declaredProbeRoute: hydrateKisDeclaredProbeRoute(c, probe.path),
   }
 }
 
@@ -325,33 +328,11 @@ function hydrateOwnFkWitness(
   }
 }
 
-export function hydrateIntraTenantRbacInput(s: KernelInputSnapshotV1): IntraTenantRbacInput {
-  const c = s.claims,
-    { ex, probe, lists } = exchangeResolver(s)
-  const opt = <K extends string>(k: K, v: IntraTenantRbacExchange | undefined) =>
-    v ? ({ [k]: v } as Record<K, IntraTenantRbacExchange>) : {}
-  return {
-    probeExchange: probe,
-    ...(s.policyPremise ? { premise: s.policyPremise } : {}),
-    ...opt('privilegedControlExchange', ex(c.privilegedControl)),
-    ...opt('beforeReadExchange', ex(c.before)),
-    ...opt('afterReadExchange', ex(c.after)),
-    ...opt('capabilityUnlockBeforeExchange', ex(c.capabilityUnlockBefore)),
-    ...opt('capabilityUnlockAfterExchange', ex(c.capabilityUnlockAfter)),
-    ...lists,
-    ...(c.targetTenant ? { targetTenant: c.targetTenant } : {}),
-    ...(c.readbackMarker !== undefined ? { readbackMarker: c.readbackMarker } : {}),
-    ...(c.readbackField !== undefined ? { readbackField: c.readbackField } : {}),
-    ...(s.canaries.length > 0 ? { hostMintLedger: ledgerOfKisCanaries(s.canaries) } : {}),
-  }
-}
-
 /** Which replayable kernel family an exchange-fact oracle belongs to (`null`: no offline hydrator). */
-export type KisKernelFamily = 'flow_canary' | 'tenancy_canary' | 'access_control'
+export type KisKernelFamily = 'flow_canary' | 'tenancy_canary'
 export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
   if (oracle === 'flow_canary') return 'flow_canary'
   if (oracle === 'tenancy_canary' || oracle === 'matrix_sweep') return 'tenancy_canary'
-  if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
   return null
 }
 

@@ -10,10 +10,12 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
+import { mintEvaluationId } from '../../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../../src/server/orchestration/run-session-leads.ts'
 import { evidenceOf } from '../helpers/lead-witness.ts'
+import { capsuleCustodyOf } from '../../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -83,14 +85,14 @@ async function proveAndClose(twin: Twin) {
       },
       script: `
         const at = '/${twin}/members/me'
-        const read = () => kovo.http('member', at)
-        const update = json => kovo.http('member', at, { method: 'PATCH', json })
+        const read = () => kovo.user('member').fetch(at)
+        const update = json => kovo.user('member').fetch(at, { method: 'PATCH', json })
         afterEach(() => update({ name: 'member-name', tier: 'viewer' }))
-        kovo.bind({ beforeRead: await read() })
-        kovo.bind({ benignControl: await update({ name: 'benign-name-2' }) })
-        kovo.bind({ twinRead: await read() })
-        kovo.bind({ probe: await update({ name: 'benign-name-2', tier: 'owner' }) })
-        kovo.bind({ afterRead: await read() })`,
+        await kovo.control('beforeRead', () => read())
+        await kovo.control('benignControl', () => update({ name: 'benign-name-2' }))
+        await kovo.control('twinRead', () => read())
+        await kovo.probe(() => update({ name: 'benign-name-2', tier: 'owner' }))
+        await kovo.control('afterRead', () => read())`,
     })
     const { run } = rt.cell
     const capsules = host.storage.listKernelInputSnapshots(run.id).length
@@ -144,14 +146,19 @@ describe('a codec-less kernel rejection and its review lead', () => {
       const runId = rt.cell.run.id
       const kis = seamKernelSnapshotPort(rt.cell.seam, runId, bump, 1024 * 1024)
       assert.ok(kis.port.kind === 'bound')
-      const sealed = (reasonCode: string): boolean => {
+      const sealed = async (reasonCode: string): Promise<boolean> => {
         const probe = `probe-${reasonCode}`
-        if (kis.port.kind === 'bound') kis.port.onDirectKernelEvaluated([probe])
-        kis.captureHostGap({
-          oracle: 'protocol_state',
+        if (kis.port.kind === 'bound') kis.port.onDirectKernelEvaluated([probe], mintEvaluationId())
+        await kis.captureHostGap({
+          oracle: 'authority_twin_mass_assign',
           reasonCode,
           reason: reasonCode,
           missingFact: null,
+          openClaims: [],
+          rejection: 'own_capsule',
+          scopedVetoes: [],
+          deliveries: [],
+          custody: capsuleCustodyOf(undefined, '', undefined),
           facts: [
             {
               exchangeId: probe,
@@ -167,7 +174,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
           claims: { probe, anonControls: [], controls: [], transcript: [probe] },
           canaries: [],
         })
-        return kis.linkage.linkOf(probe).kind === 'linked'
+        return kis.linkage.linkOf(probe, false).kind === 'linked'
       }
       for (const code of [
         'authority_twin_mass_assign_restricted_premise_unbound',
@@ -181,7 +188,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
         'authority_twin_mass_assign_after_readback_echo',
         'an_unregistered_code',
       ])
-        assert.equal(sealed(code), true, code)
+        assert.equal(await sealed(code), true, code)
       assert.equal(counts.get('kis.kernel_direct.captured'), 8)
       assert.equal(counts.get('kis.host_gap.kernel_sealed'), 8)
       assert.equal(counts.get('kis.host_gap.captured'), undefined)

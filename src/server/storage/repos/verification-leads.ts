@@ -3,27 +3,39 @@
  * (yet) confirm. Leads never carry severity, a replay spec, or a verification tier, and never inflate
  * `findingCount` / `confirmedCount`. Exposed on the `Store` facade (`upsertVerificationLead`, ...).
  *
- * Identity: one row per `(runId, origin, operationKey, vulnClass, oracle)`; a repeat write brings the row to
- * the lead's current facts and witnesses, bumps `attemptCount` when it carries a new exchange or witness, and keeps the
- * id and operator disposition; an unchanged lead writes nothing. The run close reconciles all its leads in one IMMEDIATE
- * transaction (`reconcileRunLeads`). A confirmed finding on the same
- * `(runId, origin, operationKey)` supersedes every open lead there (`FindingSink.confirm`).
+ * Identity: one row per `(runId, origin, operationKey, vulnClass, oracle)`; a repeat write brings the row to the lead's
+ * current facts and witnesses, bumps `attemptCount` when it carries a new exchange or witness, and keeps the id and
+ * operator disposition; one that states another sealed effect leaves an event (`LEAD_EFFECT_REPLACED_EVENT`); an
+ * unchanged lead writes nothing. The run close reconciles all its leads in one IMMEDIATE transaction
+ * (`reconcileRunLeads`). A confirmed finding on the same `(runId, origin, operationKey)` supersedes every open lead
+ * there (`FindingSink.confirm`).
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
-import { canonicalizeLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { storedExploreExchangeIds, storedWitnessSnapshotIds } from '../../../lead.ts'
+import {
+  canonicalizeLeadOperationKey,
+  withoutObjectSelector,
+} from '../../core/url/lead-operation-key.ts'
+import { storedWitnessSnapshotIds } from '../../../lead.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { own } from '../../interlock/owner.ts'
+import {
+  type Decision,
+  loadReview,
+  OnReview,
+  Review,
+  review,
+  type Said,
+  saveReview,
+} from '../lead-review-machine.ts'
 import { storedOperatorNote } from '../operator-note.ts'
 import { verificationLeads } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
-import type { StoreDb } from '../store-session-types.ts'
-
-export const verificationLeadDispositions = ['open', 'dismissed', 'reverify_requested'] as const
-export type VerificationLeadDisposition = (typeof verificationLeadDispositions)[number]
+import type { DbSession, StoreDb } from '../store-session-types.ts'
 
 /** Local structural lead shape (unified with `src/lead.ts` in Wave 1). */
 export interface StoredVerificationLead {
@@ -44,7 +56,7 @@ export interface StoredVerificationLead {
   readonly evidence: Readonly<Record<string, unknown>>
   readonly attemptCount: number
   readonly supersededByFindingId: string | null
-  readonly operatorDisposition: VerificationLeadDisposition
+  readonly operatorDisposition: Said
   readonly operatorNote: string | null
   readonly createdAt: number
   readonly updatedAt: number
@@ -70,7 +82,7 @@ export interface VerificationLeadInput {
 export interface VerificationLeadListOptions {
   /** Include leads superseded by a confirmed finding (default: false). */
   readonly includeSuperseded?: boolean
-  readonly disposition?: VerificationLeadDisposition
+  readonly disposition?: Said
 }
 
 /** A stored lead whose JSON column did not hold its declared shape; the write replaced it with the admitted facts. */
@@ -105,7 +117,11 @@ interface VerificationLeadsSource {
   readonly db: StoreDb
   readonly client: DatabaseSync
   transaction<T>(fn: () => T, options: { behavior: 'immediate' }): T
+  readonly event: DbSession['event']
 }
+
+/** A lead write put another sealed effect in the slot of an earlier one. */
+export const LEAD_EFFECT_REPLACED_EVENT = 'verification_lead.effect_replaced'
 
 type LeadRow = typeof verificationLeads.$inferSelect
 
@@ -114,27 +130,18 @@ function carriesNewAttempt(prior: StoredVerificationLead, input: VerificationLea
   const known = new Set([
     ...prior.exchangeIds,
     ...(storedWitnessSnapshotIds(prior.evidence) ?? []),
-    ...storedExploreExchangeIds(prior.evidence),
     ...(prior.kisSnapshotId === null ? [] : [prior.kisSnapshotId]),
   ])
   const carried = [
     ...(input.exchangeIds ?? []),
     ...(storedWitnessSnapshotIds(input.evidence ?? {}) ?? []),
-    ...storedExploreExchangeIds(input.evidence ?? {}),
   ]
   return carried.some(id => !known.has(id))
 }
 
-const isDisposition = (value: string): value is VerificationLeadDisposition =>
-  (verificationLeadDispositions as readonly string[]).includes(value)
-
-function assertDisposition(value: string, leadId: string): VerificationLeadDisposition {
-  if (isDisposition(value)) return value
-  throw new InvariantError(
-    'invariant.verification_lead_disposition',
-    `Lead ${leadId} has unknown operator disposition "${value}".`,
-  )
-}
+/** The probe exchange whose effect a lead states: every sealed lead lists it first (`run-session-leads.ts`). */
+const probeExchangeOf = (exchangeIds: readonly string[] | undefined): string | null =>
+  exchangeIds?.[0] ?? null
 
 type LeadJsonColumn = 'exchange_ids_json' | 'evidence_json'
 
@@ -172,7 +179,6 @@ function decodeRow(row: LeadRow): LeadRowDecode {
       ...rest,
       exchangeIds: exchangeIds.data,
       evidence: evidence.data,
-      operatorDisposition: assertDisposition(row.operatorDisposition, row.id),
     },
   }
 }
@@ -194,12 +200,50 @@ function assertLeadIdentity(identity: VerificationLeadIdentity): void {
   }
 }
 
+/** The one writer of a lead's review. */
+const ownReviews = (store: VerificationLeadsSource) =>
+  own(review, {
+    store,
+    table: 'verification_leads',
+    columns: ['operator_disposition', 'superseded_by_finding_id'],
+    save: saveReview,
+    load: loadReview,
+    born: [Review.Open()],
+    deletable: ['Open', 'Decided', 'Replaced'],
+    together: () => {},
+  })
+
+/** Leads of one run, oldest first; superseded leads only when `includeSuperseded`. */
+export function verificationLeadsOfRun(
+  db: StoreDb,
+  runId: string,
+  options: VerificationLeadListOptions = {},
+): StoredVerificationLead[] {
+  const t = verificationLeads
+  return db
+    .select()
+    .from(t)
+    .where(
+      and(
+        eq(t.runId, runId),
+        options.includeSuperseded ? undefined : isNull(t.supersededByFindingId),
+        options.disposition ? eq(t.operatorDisposition, options.disposition) : undefined,
+      ),
+    )
+    .orderBy(asc(t.createdAt), asc(t.id))
+    .all()
+    .map(fromRow)
+}
+
 export class VerificationLeadsRepository {
   /** The owning facade; `db` / `client` are read per query so a replaced handle is always honoured. */
   private readonly source: VerificationLeadsSource
 
+  private readonly reviews: ReturnType<typeof ownReviews>
+
   constructor(source: VerificationLeadsSource) {
     this.source = source
+    this.reviews = ownReviews(source)
   }
 
   private get db(): StoreDb {
@@ -303,7 +347,6 @@ export class VerificationLeadsRepository {
           oracle: input.oracle,
           ...facts,
           attemptCount: 1,
-          operatorDisposition: 'open',
           createdAt: now,
           updatedAt: now,
         })
@@ -317,6 +360,7 @@ export class VerificationLeadsRepository {
       if (prior.kind === 'malformed')
         replacedMalformed = { leadId: prior.leadId, column: prior.column }
       // An unreadable row cannot show what it already held, so its repair never counts as a new attempt.
+      if (prior.kind === 'decoded') this.reportReplacedEffect(prior.lead, input)
       const attempts = prior.kind === 'decoded' && carriesNewAttempt(prior.lead, input) ? 1 : 0
       this.db
         .update(verificationLeads)
@@ -331,25 +375,35 @@ export class VerificationLeadsRepository {
     return { lead: fromRow(this.byIdentity(input)!), replacedMalformed }
   }
 
-  /** Leads of one run, oldest first; superseded leads only when `includeSuperseded`. */
+  /** Never a silent overwrite: names both effects, and whether the lead still cites the earlier one as a witness. */
+  private reportReplacedEffect(prior: StoredVerificationLead, input: VerificationLeadInput): void {
+    const replaced = probeExchangeOf(prior.exchangeIds)
+    const by = probeExchangeOf(input.exchangeIds)
+    if (replaced === null || replaced === by) return
+    const cited = storedWitnessSnapshotIds(input.evidence ?? {}) ?? []
+    this.source.event(
+      input.runId,
+      LEAD_EFFECT_REPLACED_EVENT,
+      'A review lead now states another sealed effect.',
+      {
+        leadId: prior.id,
+        operationKey: prior.operationKey,
+        vulnClass: prior.vulnClass,
+        oracle: prior.oracle,
+        replacedProbeExchangeId: replaced,
+        replacedKisSnapshotId: prior.kisSnapshotId,
+        probeExchangeId: by,
+        kisSnapshotId: input.kisSnapshotId ?? null,
+        isStillWitness: prior.kisSnapshotId !== null && cited.includes(prior.kisSnapshotId),
+      },
+    )
+  }
+
   listVerificationLeadsForRun(
     runId: string,
     options: VerificationLeadListOptions = {},
   ): StoredVerificationLead[] {
-    const t = verificationLeads
-    return this.db
-      .select()
-      .from(t)
-      .where(
-        and(
-          eq(t.runId, runId),
-          options.includeSuperseded ? undefined : isNull(t.supersededByFindingId),
-          options.disposition ? eq(t.operatorDisposition, options.disposition) : undefined,
-        ),
-      )
-      .orderBy(asc(t.createdAt), asc(t.id))
-      .all()
-      .map(fromRow)
+    return verificationLeadsOfRun(this.db, runId, options)
   }
 
   /** Count of live (non-superseded, non-dismissed) leads for one run (the same SQL the run rollups use). */
@@ -362,7 +416,8 @@ export class VerificationLeadsRepository {
    * `findingId`; returns the count. `settles` decides per lead class: a lead of any other class stays open.
    * BH16-04: matches the key as given AND its canonical lead form (`{orgId}` / `:orgId` -> `:id`, protocol `#<opId>`
    * kept), so a minted finding key supersedes leads saved by the rejection tap. A multiplexed key never matches an
-   * opId-less or different-opId row on the same transport.
+   * opId-less or different-opId row on the same transport. A finding's key names no object selector, so it settles the
+   * leads of every selector on its operation.
    */
   supersedeVerificationLeadByOperation(
     runId: string,
@@ -378,49 +433,56 @@ export class VerificationLeadsRepository {
       )
     }
     const t = verificationLeads
-    const settled = this.db
-      .select({ id: t.id, vulnClass: t.vulnClass })
-      .from(t)
-      .where(
-        and(
-          eq(t.runId, runId),
-          eq(t.origin, normalizeOrigin(origin)),
-          inArray(t.operationKey, [
-            ...new Set([operationKey, canonicalizeLeadOperationKey(operationKey)]),
-          ]),
-          isNull(t.supersededByFindingId),
-        ),
-      )
-      .all()
-      .filter(l => settles(l.vulnClass))
-    for (const { id } of settled)
-      this.db
-        .update(t)
-        .set({ supersededByFindingId: findingId, updatedAt: Date.now() })
-        .where(eq(t.id, id))
-        .run()
-    return settled.length
+    const named = new Set([operationKey, canonicalizeLeadOperationKey(operationKey)])
+    return this.source.transaction(
+      () => {
+        const settled = this.db
+          .select({ id: t.id, vulnClass: t.vulnClass, operationKey: t.operationKey })
+          .from(t)
+          .where(
+            and(
+              eq(t.runId, runId),
+              eq(t.origin, normalizeOrigin(origin)),
+              isNull(t.supersededByFindingId),
+            ),
+          )
+          .all()
+          .filter(
+            l =>
+              (named.has(l.operationKey) || named.has(withoutObjectSelector(l.operationKey))) &&
+              settles(l.vulnClass),
+          )
+        for (const { id } of settled) {
+          unwrapOrThrow(this.reviews.send(id, OnReview.Replace({ findingId })), no => new Error(no))
+          this.db.update(t).set({ updatedAt: Date.now() }).where(eq(t.id, id)).run()
+        }
+        return settled.length
+      },
+      { behavior: 'immediate' },
+    )
   }
 
-  /** Operator triage of one lead (`open` / `dismissed` / `reverify_requested`). */
+  /** What the operator decided about one lead, with the note that says why. */
   setVerificationLeadDisposition(
     runId: string,
     leadId: string,
-    disposition: VerificationLeadDisposition,
+    decision: Decision,
     note?: string | null,
   ): StoredVerificationLead {
     const t = verificationLeads
-    const row = this.db
-      .update(t)
-      .set({
-        operatorDisposition: assertDisposition(disposition, leadId),
-        operatorNote: storedOperatorNote(note, `Lead ${leadId}`),
-        updatedAt: Date.now(),
-      })
-      .where(and(eq(t.runId, runId), eq(t.id, leadId)))
-      .returning()
-      .get()
-    if (!row) throw new Error('Verification lead not found.')
-    return fromRow(row)
+    return this.source.transaction(
+      () => {
+        const lead = and(eq(t.runId, runId), eq(t.id, leadId))
+        if (!this.db.select({ id: t.id }).from(t).where(lead).get())
+          throw new Error('Verification lead not found.')
+        unwrapOrThrow(this.reviews.send(leadId, OnReview.Decide({ decision })), no => new Error(no))
+        const notes = {
+          operatorNote: storedOperatorNote(note, `Lead ${leadId}`),
+          updatedAt: Date.now(),
+        }
+        return fromRow(this.db.update(t).set(notes).where(lead).returning().all()[0]!)
+      },
+      { behavior: 'immediate' },
+    )
   }
 }

@@ -5,6 +5,7 @@
  * `signed-url-exchange.ts`, `signed-url-traversal.ts` and the oracle entry `signed-url-mint.ts`.
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
+import { stripTrailingRun } from '../../core/http/auth-denial-codes.ts'
 import type { NormalizedRequestCarrier } from './wire-carrier-primitives.ts'
 
 export type SignedCloudStorageProvider = 'gcs' | 'aws_s3' | 'azure_blob' | 'cloudflare_r2'
@@ -301,7 +302,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
   return rawStoragePathHasDotSegment(trimmed) ? null : parseCollapsedSignedCloudUrl(trimmed, cloud)
 }
 
-const trimUrlCandidate = (rawUrl: string): string => rawUrl.trim().replace(/[),.;]+$/, '')
+const trimUrlCandidate = (rawUrl: string): string => stripTrailingRun(rawUrl.trim(), '),.;')
 
 interface CloudStorageUrl {
   readonly parsed: URL
@@ -439,11 +440,25 @@ export type SignedUrlMintFail = (
   extra?: Record<string, unknown>,
 ) => SignedUrlMintAssessment
 
+/**
+ * Why an arm's signed cloud URL is ambiguous:
+ * - `dot_segment_key`: it reads as signed only through the collapse of a raw `.` / `..` key segment;
+ * - `repeated_query_key`: it repeats a query name;
+ * - `decoded_or_header_carrier`: one reading, but only decoded text (string escapes, HTML references, an unencoded
+ *   apostrophe) or a response header other than `Location` shows it, so its exact spelling is a guess.
+ */
+export type SignedCloudUrlAmbiguityKind =
+  | 'dot_segment_key'
+  | 'repeated_query_key'
+  | 'decoded_or_header_carrier'
+
 /** Signed cloud URLs extracted from one exchange (plus write-envelope hints). */
 export interface SignedCloudUrlExtraction {
   urls: ParsedSignedCloudUrl[]
-  /** Candidates that read as signed only through a raw dot-segment collapse: the arm fails closed on any. */
+  /** Candidates with no single certain reading: the arm fails closed on any. */
   ambiguousKeyUrls: string[]
+  /** Each distinct cause behind `ambiguousKeyUrls`, in first-seen order; empty exactly when that list is. */
+  ambiguousKinds: readonly SignedCloudUrlAmbiguityKind[]
   hasWriteEnvelopeHint: boolean
   writeHintReason: string | null
 }

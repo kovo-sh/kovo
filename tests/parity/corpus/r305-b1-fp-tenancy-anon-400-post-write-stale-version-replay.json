@@ -5,9 +5,10 @@
   "description": "PROOF-GT-BURNDOWN b1 R3-05 independent-review rejecting FP (write mode, E1 + denied control): the record is editable by any caller (no principal check) and guards edits with an optimistic-concurrency version in the request body. The tenant-B PATCH carrying version 3 is served and bumps the record to version 4; the anonymous replay of the exact same request, sent only after the probe committed, is refused 400 because the version is now stale, not because the caller lacks a principal. An exact replay after a committed mutation meets the state the probe left, so the 400 never isolates the principal and must not credit a refused anon / denied control; before review the b1 exact-replay 400 credit confirmed this clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -244,7 +244,7 @@ Docker prod smoke plan
   8. Through $DOCKER_PROXY_HOST: docker version + image inspect $WORKER_IMAGE + --rm hardened sibling worker;
        EXEC=0 negative control: docker -H $DOCKER_PROXY_HOST exec (and volume ls / network ls) => HTTP 403.
   9. [e2e] Clean HTTP fixture $FIXTURE (alias $FIXTURE_ALIAS:$FIXTURE_PORT on $NETWORK), then
-       scripts/cli.ts scan --local-lab (0 model profiles)
+       scripts/cli.ts scan (0 model profiles)
        --origin http://$FIXTURE_ALIAS:$FIXTURE_PORT --timeout-sec $SCAN_TIMEOUT_SEC
        --output-dir $SMOKE_OUT_MODEL_REQUIRED => exit 1, run failed, V9_MODEL_REQUIRED event, 0 findings; then
        scripts/cli.ts scan --no-llm => exit 1 (retired flag).
@@ -429,7 +429,7 @@ for kv in "${PROXY_ENV[@]}"; do PROXY_ENV_ARGS+=(-e "$kv"); done
 say "booting docker-proxy sidecar $PROXY_IMAGE (EXEC=0, docker.sock:ro) on internal $PROXY_NETWORK..."
 docker run -d --name "$PROXY" --label "$LABEL" --restart no \
   --network "$PROXY_NETWORK" --network-alias "$PROXY_ALIAS" \
-  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro --security-opt label=disable \
   "${PROXY_ENV_ARGS[@]}" \
   "$PROXY_IMAGE" >/dev/null \
   || fail "docker run failed for the docker-proxy sidecar '$PROXY_IMAGE'."
@@ -492,6 +492,7 @@ compose_proxy="$(grep -v '^[[:space:]]*#' <<<"$(compose_service docker-proxy)")"
 for needle in \
   "image: ${PROXY_IMAGE}" \
   '- ${KOVO_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro' \
+  '- label=disable' \
   '- docker_socket_net'; do
   grep -qF -- "$needle" <<<"$compose_proxy" \
     || fail "docker-compose.yml services.docker-proxy drifted: missing '$needle' (update this smoke in lockstep)."
@@ -837,10 +838,23 @@ http.createServer((req, res) => {
   # fallback. This mirrors the Web RPC MODEL_REQUIRED gate above for the CLI surface.
   say "running kovo scan on 0 model profiles (expect V9_MODEL_REQUIRED fail-fast)..."
   MODEL_REQUIRED_LOG="$WORKDIR/scan-model-required.log"
+  # A scan needs source: one file stands in for the fixture's, since no model ever reads it here. The two manifests
+  # are the operator's lists of repos that no scan may open; this repo is on neither.
+  docker exec -e HOME=/data/smoke-home -w /app "$CONTAINER" sh -c '
+    set -e
+    mkdir -p /data/smoke-source
+    echo "export {}" > /data/smoke-source/app.js
+    for dir in "$(node scripts/lib/kovo-state-dir.mts root)" "$(env -u KOVO_STATE_DIR node scripts/lib/kovo-state-dir.mts root)"; do
+      mkdir -p "$dir"
+      echo "{\"targets\":[\"example/sealed-app\"]}" > "$dir/frozen-blind-targets.json"
+      echo "{\"schema\":\"kovo.oss-corpus-manifest/v1\",\"repos\":{}}" > "$dir/oss-corpus-manifest.json"
+    done' \
+    || fail_with_logs "could not write the fixture source for kovo scan."
   set +e
-  timeout $(( SCAN_TIMEOUT_SEC + 60 )) docker exec -e KOVO_ALLOW_LOCAL_LAB=1 -w /app "$CONTAINER" \
-    node "${NODE_HARDENING_FLAGS[@]}" scripts/cli.ts scan --local-lab \
+  timeout $(( SCAN_TIMEOUT_SEC + 60 )) docker exec -e HOME=/data/smoke-home -w /app "$CONTAINER" \
+    node "${NODE_HARDENING_FLAGS[@]}" scripts/cli.ts scan \
       --origin "http://${FIXTURE_ALIAS}:${FIXTURE_PORT}" \
+      --repo /data/smoke-source \
       --timeout-sec "$SCAN_TIMEOUT_SEC" \
       --output-dir "$SMOKE_OUT_MODEL_REQUIRED" >"$MODEL_REQUIRED_LOG" 2>&1
   mr_rc=$?
@@ -1000,6 +1014,9 @@ http.createServer((req, res) => {
     const { proveSpineActivations } = await import(`${appRoot}/scripts/lib/prove-spine-activation.mts`)
     process.env.KOVO_ALLOW_LOCAL_LAB = "1"
     const dataDir = fs.mkdtempSync(path.join(scratchBase, "kovo-prove-smoke-"))
+    const repoDir = path.join(dataDir, "prove-smoke-source")
+    fs.mkdirSync(repoDir)
+    fs.writeFileSync(path.join(repoDir, "index.js"), "export const page = () => `<h1>Smoke Home</h1>`\n")
     const storage = new Store(dataDir)
     const canaryBroker = new CanaryBroker({ storage })
     let cell = null
@@ -1011,7 +1028,7 @@ http.createServer((req, res) => {
         maxTokens: 4096, thinkingLevel: "medium", roleAffinity: "tactical", inputCostPerMtok: 0, cachedInputCostPerMtok: 0,
         outputCostPerMtok: 0 }, storage, { skipConnectionCheck: true })
       cell = await createInProcessExecutionSeam({
-        storage, repo: { kind: "blackbox" }, target: origin, environment: "local-lab", capabilityTier: 2,
+        storage, repo: { kind: "whitebox", repoDir }, target: origin, environment: "local-lab", capabilityTier: 2,
         services: { broker: new RequestBroker({ storage, canaryBroker }), personaAuth: new PersonaAuthManager(), canaryBroker },
         goal: "kovo prod smoke benign canary", personas: [], budgetUsd: 1, maxRpsPerOrigin: maxRpsPerOriginCeiling,
         maxDurationMs: 60000, signal: AbortSignal.timeout(90000),
@@ -1019,8 +1036,9 @@ http.createServer((req, res) => {
       bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
       const out = await bridge.runtime.kernel.runProofScript({ oracle: "compute_expr", mode: "ssti", script: `
         const m = kovo.mint("mathChallenge")
-        kovo.bind({ benignControl: await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.benign)) })
-        await kovo.diff({ probe: () => kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.expr)) })` })
+        const render = v => kovo.users.anon.fetch("/?v=" + encodeURIComponent(v))
+        await kovo.control("benignControl", () => render(m.benign))
+        await kovo.probe(() => render(m.expr))` })
       if (out.confirmed !== false) fail("production prove spine confirmed a finding on the clean fixture")
       if (out.reasonCode !== "causal_effect_unwitnessed" || !/^algebraic_eval challenge_unsolved\b/.test(out.hint ?? ""))
         fail(`kernel did not refute the benign canary (reason=${out.reasonCode})`)

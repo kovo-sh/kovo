@@ -1,6 +1,8 @@
 // Overview: state-aware run hero, written verdict, severity tally, confidence meter, key stats,
-// queue summary, top findings, workflow summary, requests/min traffic sparkline, coverage.
+// top findings, workflow summary, requests/min traffic sparkline, coverage.
 // Waiting runs render the consent sheet.
+import { isFixTrial } from '../../../domain.ts'
+import { endedInLossesNote } from '../../../shared/unfinished-checks.ts'
 import { useEffect, useMemo, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { ACTIVE_TRIAGE_BUCKETS, projectTriagedFindings, runFindingsScopeContext } from '../../../findings-view.ts'
@@ -8,7 +10,6 @@ import type { FindingTriageBucket } from '../../../findings-view.ts'
 import { runLifecycleMeta, runLifecycleOf, runModeMeta, runModeOf } from '../../run-state.ts'
 import type { LifecycleTone } from '../../run-state.ts'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
-import { useDecisions } from '../decisions.tsx'
 import { FindingTitle, HostLabel } from '../display.tsx'
 import { fmtDate, fmtN, fmtTime, host, plural } from '../format.ts'
 import { CovSwatch, LiveDot, SevGlyph, StatusGlyph } from '../glyphs.tsx'
@@ -18,7 +19,7 @@ import { normFStatus, PHASE_LABEL, SEV, SEV_COL, SEV_LABEL, SEV_ORDER, stLabel }
 import type { ViewId } from '../meta.ts'
 import { buildTrafficSparkline, coverageCounts, deriveRunHero } from '../model.ts'
 import type { HeroActionId, RunHeroModel, TrafficSparkline } from '../model.ts'
-import { AnimatedNumber, Meter } from '../motion.tsx'
+import { Meter } from '../motion.tsx'
 import { useLinks, useNav, useViewState } from '../nav.tsx'
 import { Num } from '../num.tsx'
 import { localTimeText, useHydrated } from '../turn-format.ts'
@@ -40,10 +41,9 @@ function Go({ to, children }: { to: ViewId; children: string }) {
   </button>
 }
 
-/** Compute the live-strip status line, surfacing login-persona auth before threat-model workers spawn. */
+/** Compute the live-strip status line, surfacing login-persona auth before the first workers spawn. */
 export function liveOverviewSummary(input: {
   phase: string
-  roundNo: number
   runningWorkers: readonly { title: string }[]
   approvedPersonaIds: readonly string[]
   personas: readonly { id: string; handle: string; authKind: string }[]
@@ -51,12 +51,8 @@ export function liveOverviewSummary(input: {
   hasThreatModel: boolean
 }): string {
   if (input.runningWorkers.length > 0) {
-    // A pure-v9 run keeps one long-lived engine worker running, so the live round (Wave 1 = 1, Wave-2 round N = 1 + N) rides along.
-    return [
-      input.runningWorkers.slice(0, 2).map(w => w.title).join(' · ')
-        + (input.runningWorkers.length > 2 ? ` +${input.runningWorkers.length - 2} more` : ''),
-      input.roundNo > 0 && `Round ${input.roundNo}`,
-    ].filter(Boolean).join(' · ')
+    return input.runningWorkers.slice(0, 2).map(w => w.title).join(' · ')
+      + (input.runningWorkers.length > 2 ? ` +${input.runningWorkers.length - 2} more` : '')
   }
   if (input.phase === 'threat_model' && !input.hasThreatModel && input.approvedPersonaIds.length > 0) {
     const approvedSet = new Set(input.approvedPersonaIds)
@@ -80,7 +76,7 @@ export function liveOverviewSummary(input: {
       }
     }
   }
-  return `${PHASE_LABEL[input.phase] ?? (input.phase || 'Running')} · Round ${input.roundNo ?? 0}`
+  return PHASE_LABEL[input.phase] ?? (input.phase || 'Running')
 }
 
 const HERO_TONE: Record<LifecycleTone, string> = {
@@ -133,10 +129,10 @@ function RunOverview() {
   const { detail, counts, events, send, pending } = useRun()
   const model = useRunModel()
   const v = useVerdict()
-  const q = useDecisions()
   const nav = useNav()
   const links = useLinks()
   const r = detail.run
+  const endedInLosses = endedInLossesNote(r)
   const rep = model.report
   const [goalOpen, setGoalOpen] = useState(false)
   // Lifecycle-derived (same as the hero / traffic panel): stopped and failed runs are settled, never "so far".
@@ -159,23 +155,6 @@ function RunOverview() {
   const top = triaged.rows.slice(0, 7)
   const worstRow = v.worst ? triaged.byId.get(v.worst.id) : undefined
   const cov = coverageCounts(detail.coverageEntries)
-  const s = q.sections
-  const [, setFindingsTab] = useViewState<string>('findings.tab', 'confirmed')
-  // Review counts reviewed Tier 2 / Tier 3 leads only; internal drafts never ask for the operator's attention.
-  const needs = { decide: s.decide.length, review: v.openReviewed, follow: s.follow.length }
-  const needsAny = needs.decide + needs.review + needs.follow > 0
-
-  const openNeed = (sec: 'decide' | 'review' | 'follow') => {
-    if (sec === 'review' && needs.review > 0) {
-      setFindingsTab('leads')
-      nav.setView('findings')
-      return
-    }
-    const first = s[sec === 'review' ? 'decide' : sec][0] ?? s.decide[0] ?? s.follow[0]
-    if (first) nav.open('queue', { kind: 'queue', id: first.key }, { push: false })
-    else nav.setView('queue')
-  }
-
   const phases = model.workflow.phases
   const failedWorkers = detail.assignments.filter(a => a.status === 'failed')
   const failed = failedWorkers.length
@@ -185,7 +164,6 @@ function RunOverview() {
   const maxP = Math.max(1, ...phases.map(p => model.workflow.byPhase.get(p)?.length ?? 0))
   const liveSummary = liveOverviewSummary({
     phase: r.phase,
-    roundNo: r.roundNo,
     runningWorkers,
     approvedPersonaIds: r.approvedPersonaIds,
     personas: detail.personas,
@@ -195,7 +173,6 @@ function RunOverview() {
   const hero = deriveRunHero({
     status: detail.activity?.lifecycle ?? r.status,
     phase: r.phase,
-    roundNo: r.roundNo,
     spentUsd: r.spentUsd,
     budgetUsd: r.budgetUsd,
     spentRequests: r.spentRequests,
@@ -242,6 +219,9 @@ function RunOverview() {
         {worst.origin && <span className="min-w-0 max-w-[38%] shrink truncate font-mono text-[12px] text-fg-subtle" title={worst.origin}><HostLabel host={host(worst.origin)} quiet max={28} /></span>}
       </p>}
       {v.dek && <p className="m-0 mt-1 flex min-w-0 items-center gap-2 text-[13px] leading-5 text-fg-muted"><span>{v.dek}</span></p>}
+      {endedInLosses && <p data-ov-unfinished="" className="m-0 mt-1 max-w-[820px] text-pretty text-[13px] leading-5 text-fg">
+        {endedInLosses}
+      </p>}
 
       <div className="mt-[18px] grid grid-cols-[1.15fr_1fr_1fr] border-y border-line max-[1180px]:grid-cols-2">
         <div className="min-w-0 pb-3.5 pr-[18px] pt-3 max-[1180px]:col-span-full max-[1180px]:border-b max-[1180px]:border-line max-[1180px]:pr-0">
@@ -307,37 +287,6 @@ function RunOverview() {
         <div>
           <div className="pt-4">
             <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">
-              Needs you<Go to="queue">Open queue</Go>
-            </h4>
-            {needsAny
-              ? <div className="grid grid-cols-3 overflow-hidden rounded-lg border border-line">
-                {([['decide', 'Decide', 'To approve or deny'], ['review', 'Review', 'Tier 2 and Tier 3 leads'], ['follow', 'Follow up', 'Flagged coverage']] as const).map(([k, l, sub], idx) => {
-                  const hot = k === 'decide' && s.decide.length > 0
-                  return <button
-                    key={k}
-                    type="button"
-                    className={cn(
-                      'flex h-auto cursor-pointer flex-col items-start gap-px whitespace-normal rounded-none border-0 bg-transparent px-3 py-[9px] text-left font-sans shadow-none transition-colors duration-[var(--d1)] hover:bg-hover',
-                      idx > 0 && 'border-l border-line',
-                    )}
-                    onClick={() => openNeed(k)}
-                  >
-                    <span className={cn('num flex items-center gap-[7px] text-[15px] font-medium leading-[22px]', hot ? 'text-warn' : 'text-fg')}>
-                      {hot && <StatusGlyph status="paused" />}
-                      <AnimatedNumber id={'ov.q.' + k} value={needs[k]} />
-                      <span className="text-[12.5px] font-medium text-fg-muted">{l}</span>
-                    </span>
-                    <span className="text-[11.5px] font-normal text-fg-subtle">{sub}</span>
-                  </button>
-                })}
-              </div>
-              : <div className="flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[12.5px] text-fg-muted">
-                <StatusGlyph status="complete" />{model.findings.length ? 'Nothing needs you. Every finding is decided or verified.' : 'Nothing needs you.'}
-              </div>}
-          </div>
-
-          <div className="pt-4">
-            <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">
               Most serious findings
               {triaged.rows.length > 0 && <span className="num font-normal text-fg-subtle">
                 {fmtN(top.length)} of {fmtN(triaged.rows.length)}
@@ -396,7 +345,8 @@ function RunOverview() {
             >
               {phases.map(p => {
                 const ws = model.workflow.byPhase.get(p) ?? []
-                if (!ws.length && p === 'retest') return null
+                // New runs never enter `verification` (proof happens while testing), so only old runs show that row.
+                if (!ws.length && (isFixTrial(p) || p === 'verification')) return null
                 const dn = ws.filter(a => a.status === 'complete').length
                 const pz = ws.filter(a => a.status === 'paused' || a.status === 'waiting_approval').length
                 const run = ws.filter(a => a.status === 'running').length

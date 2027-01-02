@@ -16,11 +16,13 @@
  *      after STALE_TIP_REAP_AFTER_SEC with no holder record; a live recorded holder is respected
  *      (queue-stale-tip-reap.mts);
  *   2. under `--wait-leases`, no OTHER live (alive-PID) `--dag` run holds an active node whose lease overlaps the
- *      requested files where either side is `exclusive` (OPTIMISTIC-GIT-CONCURRENCY: a plain overlap only logs
- *      SOFT_LEASE_OVERLAP_HINT and never parks). Dead-PID run descriptors are pruned on sight;
+ *      requested files where exactly one side is `exclusive` (two exclusive sides: the go-claim of 3 orders them;
+ *      OPTIMISTIC-GIT-CONCURRENCY: a plain overlap only logs SOFT_LEASE_OVERLAP_HINT and never parks). Dead-PID run
+ *      descriptors are pruned on sight;
  *   3. the wait then takes / checks an atomic go-claim (kovo-dispatch-queue-claim.mts): dispatch-wide waits publish
- *      a stream claim held until exit; an `exclusive` DAG node publishes a per-node claim released the instant the node
- *      terminates (`nodeExclusiveWaiter`); a non-exclusive leased node only checks for a colliding exclusive claim.
+ *      a stream claim held until exit; an `exclusive` DAG node publishes a per-node claim that stands until the node has
+ *      ended and its merge ticket is settled, then looks at the other runs once more and gives way to a node that became
+ *      active meanwhile; a non-exclusive leased node is `active` first and then only checks for a colliding claim.
  * A MISSING after-branch (no local / `origin` ref for any candidate name, not landed) with zero live presence (no
  * in-flight `--dag` node, no stream claim, no parked re-dispatch, no live back-pressure park, no live merge-train
  * ticket) and still absent from
@@ -38,7 +40,12 @@ import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import { foldInfraVerdict } from './merge-infra-verdict.mts'
 import { legacyPidOnlyAlive, type OwnerAlive, ownerAlive, sameOwner } from './boot-safe-lock.mts'
-import { type LiveRun, type LiveRunNode, scanLiveDagRuns } from './dag-run-dir-reap.mts'
+import {
+  type LiveRun,
+  type LiveRunNode,
+  type LiveRunScan,
+  scanLiveDagRuns,
+} from './dag-run-dir-reap.mts'
 import {
   type GitRun,
   type LandedOnMain,
@@ -48,7 +55,11 @@ import {
   spawnGitRun,
   trainQueueFile,
 } from './landed-on-main.mts'
+import { claimTickets } from './kovo-dispatch-claim-ticket.mts'
 import {
+  BUSY,
+  type ClaimDeps,
+  heldQueueClaimRelease,
   type QueueReservation,
   queueClaimBlocker,
   tryQueueClaim,
@@ -58,7 +69,11 @@ import {
   staleTipReapLine,
   staleTipReapVerdict,
 } from './queue-stale-tip-reap.mts'
-import { parkedRedispatchPid, registerParkedRedispatch } from './queue-parked-redispatch.mts'
+import {
+  heldParkedRelease,
+  parkedRedispatchPid,
+  registerParkedRedispatch,
+} from './queue-parked-redispatch.mts'
 import { join } from 'node:path'
 import { DRAINER_WAKE_STAMP } from './drainer-wake.mts'
 import { resolveKovoStateDir, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
@@ -88,8 +103,8 @@ const MISSING_AFTER_BRANCH_GRACE_MS = 60_000
 /** EX_TEMPFAIL: the preconditions never cleared within the wait ceiling. */
 export const QUEUE_WAIT_TIMEOUT_EXIT_CODE = 75
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
-const BUSY = new Set(['pending', 'active'])
 const PRE = '[kovo-dispatch]'
+const DISPATCH_CLAIM_KEY = 'dispatch'
 
 type UsageErrorCtor = new (message: string) => Error
 type Env = Readonly<Record<string, string | undefined>>
@@ -195,7 +210,7 @@ async function missingBranchPresence(
     return `pressure-ledger-unreadable:${JSON.stringify(errText(err))}`
   }
   const { queuePath, readQueue } = (await import(
-    new URL('./merge-train-queue.mjs', import.meta.url).href
+    new URL('./merge-train-queue-store.mts', import.meta.url).href
   )) as {
     queuePath(env: Env): string
     readQueue(file: string): { entries: readonly { branch?: string; state?: string }[] }
@@ -329,8 +344,10 @@ export interface LeaseRequest {
 }
 
 /**
- * Active nodes of OTHER live runs whose lease overlaps the request: `blocking` when either side is exclusive, else a
+ * Active nodes of OTHER live runs whose lease overlaps the request: `blocking` when one side is exclusive, else a
  * soft `hint` (OPTIMISTIC-GIT-CONCURRENCY). Pending nodes never block: once they start they see the exclusive claim.
+ * Two exclusive sides are ordered by their go-claims alone (tryQueueClaim, under one mutex): `active` also covers a
+ * node still parked before its claim, which holds nothing, so judging it here made two parked nodes block each other.
  */
 function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
   const blocking: ActiveLeaseConflict[] = []
@@ -339,6 +356,7 @@ function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
     if (isOwnRun(run, req.selfPid)) continue // intra-DAG order is the run's own leaseWait edges
     for (const n of run.nodes) {
       if (n.status !== 'active' || !n.lease) continue
+      if (req.exclusive && n.exclusive) continue // the claim step decides
       const lease = n.lease
       const overlappingFiles = req.files.filter(f => lease.some(g => leaseGlobsOverlap(f, g)))
       if (!overlappingFiles.length) continue
@@ -349,7 +367,7 @@ function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
   return { blocking, hints }
 }
 
-/** Active nodes of other live (alive-PID) `--dag` runs whose lease overlaps the request with an exclusive side. */
+/** Active nodes of other live (alive-PID) `--dag` runs whose lease overlaps the request with one exclusive side. */
 export async function findConflictingActiveLeases(
   req: LeaseRequest,
   stateDir: string,
@@ -386,7 +404,7 @@ export interface QueueWaitOptions {
   claim: QueueClaimStep
   isPidAlive?: IsPidAlive
   git?: GitRun
-  /** Merge-train MERGED records; default: the train queue file (merge-train-queue.mjs queuePath()). */
+  /** Merge-train MERGED records; default: the train queue file (merge-train-queue-store.mts queuePath()). */
   landingRecords?: () => Promise<readonly LandingRecord[]>
   pid?: number
   now?: () => number
@@ -454,10 +472,15 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
       `p:${file}`,
       `${PRE} QUEUE_PARKED_ENTRY_UNDECODABLE${label} file=${file} reason=${JSON.stringify(why)}`,
     )
-  let blocked = false
-  for (;;) {
+  const look = () => {
     const scan = scanLiveDagRuns(o.stateDir, isPidAlive)
     for (const p of scan.pruned) o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=${p.reason}`)
+    return scan
+  }
+  const deps = await claimDeps(o.env, selfPid, isPidAlive)
+  let blocked = false
+  for (;;) {
+    const scan = look()
     // An unreadable descriptor may hide an in-flight node or a held lease: busy (fail closed), never skipped.
     for (const u of scan.unreadable)
       notice(
@@ -529,8 +552,8 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
       } else if (landing.kind === 'missing') {
         // No local / origin-tracking ref: fail fast once the grace passed with zero live presence (renamed or never
         // dispatched producer); any presence, or an undecidable `origin` probe, keeps the normal wait.
-        const deps = { stateDir: o.stateDir, env: o.env, selfPid, isPidAlive, onUndecodable }
-        const presence = await missingBranchPresence(b, stream, deps)
+        const at = { stateDir: o.stateDir, env: o.env, selfPid, isPidAlive, onUndecodable }
+        const presence = await missingBranchPresence(b, stream, at)
         if (presence !== null) {
           missingSince.delete(b)
           pending.push(`branch:${b}(missing:${presence})`)
@@ -563,8 +586,7 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
     if (o.waitLeases) {
       const req = { files: o.requestedFiles, exclusive: o.exclusive, selfPid }
       const { blocking, hints } = leaseConflicts(scan.runs, req)
-      for (const c of blocking)
-        pending.push(`lease:${c.runId}/${c.stream}(${c.overlappingFiles.join(',')})`)
+      pending.push(...blocking.map(conflictWhy))
       for (const c of hints) {
         const files = c.overlappingFiles.join(',')
         const line = `${PRE} SOFT_LEASE_OVERLAP_HINT${label} run_id=${c.runId} stream=${c.stream} files=${files}`
@@ -573,8 +595,7 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
     }
     let release = () => {}
     if (!pending.length && o.claim.kind !== 'none') {
-      const deps = { pid: selfPid, isPidAlive, overlap: leaseGlobsOverlap }
-      const why = claimBlocker(o.stateDir, o.claim, deps)
+      const why = claimBlocker(o.stateDir, o.claim, deps, look)
       if (typeof why === 'string') pending.push(why)
       else release = why.release
     }
@@ -598,20 +619,46 @@ async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<Queu
   }
 }
 
-/** One go-claim step: the blocking reason, or the release of a published (or no-op for a checked) claim. */
+const conflictWhy = (c: ActiveLeaseConflict) =>
+  `lease:${c.runId}/${c.stream}(${c.overlappingFiles.join(',')})`
+
+export const claimDeps = async (
+  env: Env,
+  pid: number,
+  isPidAlive: IsPidAlive,
+): Promise<ClaimDeps> => ({
+  ...{ pid, isPidAlive, overlap: leaseGlobsOverlap },
+  ticketOf: await claimTickets(env),
+})
+
+/**
+ * One go-claim step: the blocking reason, or the release of a published (or no-op for a checked) claim. A node without a
+ * claim is `active` before it looks at ours, and we look at `active` again after ours is published: one of us sees the
+ * other. If we do, we give way, because we cannot tell whether it works already.
+ */
 function claimBlocker(
   stateDir: string,
-  step: Exclude<QueueClaimStep, { kind: 'none' }>,
-  deps: Parameters<typeof tryQueueClaim>[2],
+  { kind, reservation }: Exclude<QueueClaimStep, { kind: 'none' }>,
+  deps: ClaimDeps,
+  look: () => LiveRunScan,
 ): string | { release: () => void } {
-  if (step.kind === 'check')
-    return queueClaimBlocker(stateDir, step.reservation, deps) ?? { release: () => {} }
-  const claim = tryQueueClaim(stateDir, step.reservation, deps)
-  return claim.kind === 'blocked' ? claim.why : { release: claim.release }
+  if (kind === 'check')
+    return queueClaimBlocker(stateDir, reservation, deps) ?? { release: () => {} }
+  const claim = tryQueueClaim(stateDir, reservation, deps)
+  if (claim.kind === 'blocked') return claim.why
+  if (!reservation.exclusive) return claim // it meets every exclusive node at the claims
+  const { runs, unreadable } = look()
+  const seen = [
+    ...unreadable.map(u => `unreadable-run:${u.runId}`),
+    ...leaseConflicts(runs, { ...reservation, selfPid: deps.pid }).blocking.map(conflictWhy),
+  ]
+  if (seen.length === 0) return claim
+  claim.giveWay()
+  return seen.join(' ')
 }
 
 /** Dispatcher options the queue reads (parseDispatchArgs fills them). */
-interface QueueOpts {
+export interface QueueOpts {
   jobs?: { stream?: string }[]
   afterBranches?: string[]
   waitLeases?: boolean
@@ -619,7 +666,7 @@ interface QueueOpts {
   queueMaxWaitSec?: number
   dag?: { lease?: string[] }[] | null
 }
-interface QueueCtx {
+export interface QueueCtx {
   repoDir: string
   stateDir: string
   say: (line: string) => void
@@ -637,7 +684,7 @@ export function queueFlagProblem(opts: QueueOpts): string | null {
   return null
 }
 
-const waitWith = (opts: QueueOpts, ctx: QueueCtx) => ({
+export const waitWith = (opts: QueueOpts, ctx: QueueCtx) => ({
   stateDir: ctx.stateDir,
   repoDir: ctx.repoDir,
   pollMs: opts.queuePollMs ?? QUEUE_POLL_MS,
@@ -681,7 +728,7 @@ export async function awaitDispatchQueue(
           streams,
           files: requestedFiles,
           exclusive: false,
-          key: 'dispatch',
+          key: DISPATCH_CLAIM_KEY,
         },
       },
     })
@@ -696,6 +743,16 @@ export async function awaitDispatchQueue(
     ctx.say(`${PRE} QUEUE_WAIT_FAILED ${errText(err)}`)
     return QUEUE_WAIT_TIMEOUT_EXIT_CODE
   }
+}
+
+/**
+ * The dispatch-wide gate of a dispatcher that passed it and then started itself again (kovo-dispatch-code-restart.mts):
+ * its claim files still stand under this pid, so it only takes over their release at exit. Judging the branches again
+ * would read their landings as older than the wait (`stale_tip`).
+ */
+export function resumeDispatchQueue(stateDir: string): void {
+  process.once('exit', heldQueueClaimRelease(stateDir, process.pid, DISPATCH_CLAIM_KEY))
+  process.once('exit', heldParkedRelease(stateDir, process.pid))
 }
 
 /** Per-node waiter for DAG `afterBranches` (runDagDispatch `host.queueWait`), anchored at dispatcher registration. */
@@ -713,76 +770,4 @@ export function nodeQueueWaiter(opts: QueueOpts, ctx: QueueCtx) {
       nodeId: at.id,
       signal: at.signal,
     })
-}
-
-/** The DAG node shape the exclusive waiter reads. */
-export interface ExclusiveWaitNode {
-  readonly id: string
-  readonly lease?: readonly string[]
-  readonly exclusive?: boolean
-  readonly job?: { readonly stream: string }
-}
-
-/**
- * Per-node exclusive gate (runDagDispatch `host.exclusiveWait`), run just before a leased job node starts. An
- * `exclusive` node parks until no other run's active node overlaps its lease and no colliding claim is live, then
- * publishes its per-node claim (`release` = the node's terminal transition). A non-exclusive leased node only checks,
- * silently unless blocked, that no live exclusive claim overlaps it.
- */
-export function nodeExclusiveWaiter(opts: QueueOpts, ctx: QueueCtx) {
-  const base = waitWith(opts, ctx)
-  const registeredAt = new Date().toISOString()
-  return async (node: ExclusiveWaitNode, signal: AbortSignal): Promise<QueueWaitResult> => {
-    const lease = node.lease ?? []
-    const exclusive = node.exclusive === true
-    const streams = node.job ? [node.job.stream] : []
-    const reservation = { streams, files: lease, exclusive, key: node.id }
-    if (!exclusive) {
-      const deps = { pid: process.pid, isPidAlive: ownerAlive, overlap: leaseGlobsOverlap }
-      if (queueClaimBlocker(ctx.stateDir, reservation, deps) === null)
-        return { ok: true, waitedSec: 0, release: () => {} }
-    }
-    return waitForQueuePreconditions({
-      ...base,
-      registeredAt,
-      afterBranches: [],
-      waitLeases: exclusive,
-      requestedFiles: lease,
-      exclusive,
-      claim: exclusive ? { kind: 'publish', reservation } : { kind: 'check', reservation },
-      nodeId: node.id,
-      signal,
-    })
-  }
-}
-
-/**
- * Run `run` for a DAG node under its exclusive gate: unleased / cmd nodes run as-is; an exclusive node on a host
- * without the waiter fails closed (`exclusive-wait-unwired`); a failed wait settles the node
- * (`abortExit` when aborted, QUEUE_WAIT_TIMEOUT_EXIT_CODE on timeout); the claim is released when `run` settles.
- */
-export async function withNodeExclusiveGate<R>(
-  node: ExclusiveWaitNode,
-  gate: {
-    wait: ReturnType<typeof nodeExclusiveWaiter> | undefined
-    signal: AbortSignal
-    abortExit: number
-  },
-  run: () => Promise<R>,
-): Promise<R | { exit: number; detail: string }> {
-  if (!node.job || !node.lease?.length) return run()
-  if (!gate.wait) {
-    // fail closed for an exclusive node; a waiter-less host (unit-test runDag hosts) runs only soft-hint nodes
-    return node.exclusive ? { exit: 1, detail: 'exclusive-wait-unwired' } : run()
-  }
-  const q = await gate.wait(node, gate.signal)
-  if (!q.ok) {
-    const exit = q.reason === 'aborted' ? gate.abortExit : QUEUE_WAIT_TIMEOUT_EXIT_CODE
-    return { exit, detail: `exclusive-wait-${q.reason}` }
-  }
-  try {
-    return await run()
-  } finally {
-    q.release()
-  }
 }

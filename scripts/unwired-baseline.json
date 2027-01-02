@@ -5,18 +5,6 @@
   ],
   "keepUnwired": [
     {
-      "key": "src/server/core/scope/policy.ts::evaluateSignedScopeRequest",
-      "disposition": "keep-unwired",
-      "ticket": "MEASURED-GATE-SIGNED-SCOPE",
-      "reason": "Precision-sensitive signed-scope request enforcement; keep unwired until measured-gate ticket lands."
-    },
-    {
-      "key": "src/server/core/scope/policy.ts::signScopeManifest",
-      "disposition": "keep-unwired",
-      "ticket": "MEASURED-GATE-SIGNED-SCOPE",
-      "reason": "Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands."
-    },
-    {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
       "disposition": "keep-unwired",
       "ticket": "C60-W1-S1B-WIRING",
@@ -49,6 +37,7 @@
   ],
   "baselinedExports": [
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+    "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_NAME",
@@ -57,29 +46,18 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
-    "src/server/kernel/authz/authz-effect-witness.ts::evaluateAuthzEffectWitness",
-    "src/server/kernel/authz/scope-proof-core.ts::verifyScopeProof",
-    "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
-    "src/server/kernel/authz/wire-rbac-core.ts::evaluateWireRbac",
-    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
-    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
-    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
-    "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts::adaptParserCacheDiff",
-    "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
-    "src/server/kernel/support/object-anchor.ts::bindExactLeafTarget",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
+    "src/server/runtime/lab/lab-sql-canary-plant.ts::plantSqlCanary",
+    "src/server/runtime/lab/lab-sql-canary-plant.ts::readSqlCanaryCell",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
-    "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
-    "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
-    "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential"
+    "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
   ],
   "ticketedAdditions": [
     {
@@ -87,6 +65,12 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
+      "owner": "kvmw-w0-ports",
+      "ticket": "KVMW-W1-GUEST-VM",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
@@ -137,60 +121,6 @@
       "expires": "2027-01-17"
     },
     {
-      "key": "src/server/kernel/authz/authz-effect-witness.ts::evaluateAuthzEffectWitness",
-      "owner": "aks-w1a-authz-effect-witness",
-      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/authz/scope-proof-core.ts::verifyScopeProof",
-      "owner": "aks-w1b-scope-proof-core",
-      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
-      "owner": "aks-w0-authz-kernel-adts-iso",
-      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/authz/wire-rbac-core.ts::evaluateWireRbac",
-      "owner": "aks-w1c-wire-rbac-core",
-      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
-      "owner": "lkd-w0d-v8-adapters",
-      "ticket": "LKD-W1C-V8-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
-      "owner": "lkd-w0d-v8-adapters",
-      "ticket": "LKD-W1C-V8-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
-      "owner": "lkd-w0d-v8-adapters",
-      "ticket": "LKD-W1C-V8-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts::adaptParserCacheDiff",
-      "owner": "lkd-w0d-v8-adapters",
-      "ticket": "LKD-W1C-V8-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
-      "owner": "lkd-w0d-v8-adapters",
-      "ticket": "LKD-W1C-V8-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
@@ -200,12 +130,6 @@
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/object-anchor.ts::bindExactLeafTarget",
-      "owner": "aks-w1a-authz-effect-witness",
-      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
       "expires": "2027-01-31"
     },
     {
@@ -221,9 +145,15 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
-      "owner": "c104a-w0-c2-webauthn-mint",
-      "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
+      "key": "src/server/runtime/lab/lab-sql-canary-plant.ts::plantSqlCanary",
+      "owner": "kvm-witnesses",
+      "ticket": "kvmw-w2-sql-canary-wiring",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-sql-canary-plant.ts::readSqlCanaryCell",
+      "owner": "kvm-witnesses",
+      "ticket": "kvmw-w2-sql-canary-wiring",
       "expires": "2027-01-31"
     }
   ]

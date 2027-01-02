@@ -5,8 +5,9 @@
   "description": "R3-05 independent review of WRU-K1 (CWE-306 private-object witness). An author creates a post; an anonymous create and an anonymous bare list of the collection are both 401, and a tenant-b member is refused (403) the collection listing filtered by the post's id in a query value. An anonymous read of the post itself returns it. Neither credit addresses the probed object: a private (or id-filtered) listing says nothing about whether the child is public, and no non-owner was ever refused the object itself. Before WRU-K1 the anonymous bare parent-list denial credited the private-object witness and this confirmed; the id-filtered tenant denial is the strongest parent-shaped substitute and must not resurrect it. Expected: reject missing_same_operation_denied_control. 1-change confirming twin: tenant_b_filter addresses the post itself (GET /api/posts/p2318, 404), a named non-victim tenant denied on the probed object.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

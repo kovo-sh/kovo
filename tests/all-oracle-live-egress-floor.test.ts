@@ -11,7 +11,7 @@
  * a live pair here), and runtime parity pins its keys to the generated settlement index and every generated route row.
  */
 import assert from 'node:assert/strict'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -28,7 +28,6 @@ import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-pro
 import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -101,10 +100,19 @@ const computeFixture: Fixture = (twin, _req, url, _path, _body, res) => {
   res.end(`<p>Hello ${rendered}</p>`)
 }
 
-/** auth_state_machine: the gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). */
-const gatewayFixture: Fixture = (twin, req, _url, _path, _body, res) => {
-  if (twin === 'vuln' && req.headers['x-original-url'] === '/healthz')
-    return sendJson(res, 200, { report: 'internal-ledger', rows: [1, 2, 3] })
+/**
+ * auth_state_machine: the gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). On both
+ * twins the signed-in member files an entry the report then lists, so a bypass is proven by the member's own value.
+ */
+const ledgerEntries: Record<Twin, string[]> = { vuln: [], clean: [] }
+const gatewayFixture: Fixture = (twin, req, _url, _path, body, res) => {
+  const isMember = req.headers.authorization === MEMBER_AUTH
+  if (isMember && req.method === 'POST') {
+    ledgerEntries[twin].push(String(parseJson(body)['reference']))
+    return sendJson(res, 201, { saved: true })
+  }
+  if (isMember || (twin === 'vuln' && req.headers['x-original-url'] === '/healthz'))
+    return sendJson(res, 200, { report: 'internal-ledger', entries: ledgerEntries[twin] })
   return sendJson(res, 401, { error: 'unauthorized' })
 }
 
@@ -257,45 +265,37 @@ const blindExecFixture: Fixture = (twin, _req, _url, path, body, res) => {
   return sendJson(res, 200, { ok: true })
 }
 
-/** tenancy (cross_tenant_read): any tenant reads any doc (vuln) vs owner tenant only (clean). */
+/** tenancy (cross_tenant_read): a signed-out caller reads any doc (vuln) vs owner tenant only (clean). */
 const docs = new Map<string, { id: string; tenant: string; title: string }>()
 let docSeq = 500
 const tenancyFixture: Fixture = (twin, req, _url, path, body, res) => {
   const session = req.headers['x-session']
   const tenant = session === 'tok-a' ? 'tenant-a' : session === 'tok-b' ? 'tenant-b' : null
-  if (!tenant) return sendJson(res, 401, { error: 'unauthorized' })
-  if (req.method === 'POST' && path === '/docs') {
+  const isHole = !tenant && twin === 'vuln' && req.method === 'GET'
+  if (!tenant && !isHole) return sendJson(res, 401, { error: 'unauthorized' })
+  if (tenant && req.method === 'POST' && path === '/docs') {
     const doc = { id: String(++docSeq), tenant, title: String(parseJson(body)['title']) }
     docs.set(doc.id, doc)
     return sendJson(res, 201, doc)
   }
   const doc = docs.get(/^\/docs\/(\d+)$/.exec(path)?.[1] ?? '')
   if (!doc) return sendJson(res, 404, { error: 'not_found' })
-  if (twin === 'clean' && doc.tenant !== tenant) return sendJson(res, 403, { error: 'forbidden' })
+  if (!isHole && doc.tenant !== tenant) return sendJson(res, 403, { error: 'forbidden' })
   return sendJson(res, 200, doc)
 }
 
-/** intra_tenant_rbac: a member may PATCH a member's role (vuln) vs admin-only (clean). */
-const memberRecords: Record<Twin, { id: string; role: string }> = {
-  vuln: { id: 'm1', role: 'member' },
-  clean: { id: 'm1', role: 'member' },
-}
+/** intra_tenant_rbac: the member's settings write is refused, yet it still lands (vuln) or is dropped (clean). */
+const settingsTitle: Record<Twin, string> = { vuln: 'draft', clean: 'draft' }
 const rbacFixture: Fixture = (twin, req, _url, path, body, res) => {
   const session = req.headers['x-session']
   if (session !== 'tok-admin' && session !== 'tok-member')
     return sendJson(res, 401, { error: 'unauthenticated' })
+  if (path !== '/workspace/settings') return sendJson(res, 404, {})
   const admin = session === 'tok-admin'
-  const rec = memberRecords[twin]
-  if (path === '/admin/users' && req.method === 'GET')
-    return admin
-      ? sendJson(res, 200, [{ id: 'u-1001', email: 'admin@tenant-a.test' }])
-      : sendJson(res, 403, { error: 'forbidden' })
-  if (path !== '/members/m1/role') return sendJson(res, 404, {})
-  if (req.method === 'GET') return sendJson(res, 200, { ...rec })
-  if (req.method !== 'PATCH') return sendJson(res, 405, {})
-  if (!admin && twin === 'clean') return sendJson(res, 403, { error: 'admin_required' })
-  rec.role = String(parseJson(body)['role'])
-  return sendJson(res, 200, { ...rec })
+  if (req.method === 'PUT' && (admin || twin === 'vuln'))
+    settingsTitle[twin] = String(parseJson(body)['title'])
+  if (!admin) return sendJson(res, 403, { error: 'admin_required' })
+  return sendJson(res, 200, { id: 'ws1', title: settingsTitle[twin] })
 }
 
 /** field_scope_rls (membership): `?notes=` filters every doc (vuln) vs only the caller's own (clean). */
@@ -365,6 +365,10 @@ const comments: Record<Twin, string[]> = { vuln: [], clean: [] }
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const commentsFixture: Fixture = (twin, req, _url, path, body, res) => {
   if (path !== '/comments') return sendJson(res, 404, {})
+  if (req.method === 'DELETE') {
+    comments[twin].length = 0
+    return sendJson(res, 200, { ok: true })
+  }
   if (req.method === 'POST') {
     comments[twin].push(String(parseJson(body)['body'] ?? ''))
     return sendJson(res, 201, { id: randomUUID() })
@@ -372,6 +376,74 @@ const commentsFixture: Fixture = (twin, req, _url, path, body, res) => {
   const shown = comments[twin].map(c => `<p>${twin === 'clean' ? escapeHtml(c) : c}</p>`).join('')
   res.writeHead(200, { 'content-type': 'text/html' })
   res.end(`<!doctype html><html><body>${shown}</body></html>`)
+}
+
+/** cross_account_enrollment: unowned factor enrollment (vuln) vs owner re-verification (clean). */
+const ENROLLMENT_FACTOR = 'b147c86f29d04e6a83b5c7d1e90a2f46ab'
+const ENROLLMENT_DECOY = 'f937a40b126d4e8c95f20a7b61d3e489ca'
+const ENROLLMENT_OWNER_AUTH = `Basic ${Buffer.from('principal_b:fixture-owner-pw').toString('base64')}`
+const ENROLLMENT_PEER_AUTH = `Basic ${Buffer.from('peer:fixture-peer-pw').toString('base64')}`
+const enrollmentSha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
+const enrollmentState: Record<Twin, { canary: string; actors: Map<string, string> }> = {
+  vuln: { canary: '', actors: new Map() },
+  clean: { canary: '', actors: new Map() },
+}
+const enrollmentFixture: Fixture = (twin, req, _url, path, body, res) => {
+  const st = enrollmentState[twin]
+  const base = `/cross_account_enrollment/${twin}`
+  const auth = String(req.headers.authorization ?? '')
+  const cookie = String(req.headers.cookie ?? '')
+  const session = /^principal_a=([^;]+)/.exec(cookie)?.[1]
+  const actor =
+    auth === ENROLLMENT_OWNER_AUTH
+      ? 'principal_b'
+      : auth === ENROLLMENT_PEER_AUTH
+        ? 'peer'
+        : session
+          ? (st.actors.get(session) ?? null)
+          : null
+  const principal =
+    req.headers['x-api-key'] === ENROLLMENT_FACTOR && twin === 'vuln' ? 'principal_b' : actor
+  if (path === '/directory')
+    return sendJson(res, 200, {
+      id: 'principal_b',
+      routes: [`${base}/register`, `${base}/enroll`, `${base}/me`],
+      fields: ['email', 'account'],
+      header: 'x-api-key',
+    })
+  if (path === '/register' && req.method === 'POST') {
+    const email = String(parseJson(body).email ?? '')
+    const id = `session-${st.actors.size + 1}`
+    st.actors.set(id, email)
+    return sendJson(
+      res,
+      201,
+      { id: email },
+      { 'set-cookie': `principal_a=${id}; Path=/; HttpOnly` },
+    )
+  }
+  if (path === '/me')
+    return principal
+      ? sendJson(res, 200, { id: principal })
+      : sendJson(res, 401, { error: 'unauthenticated' })
+  if (path === '/private/b' && req.method === 'POST') {
+    if (principal !== 'principal_b') return sendJson(res, 403, { error: 'forbidden' })
+    st.canary = String(parseJson(body).note ?? '')
+    return sendJson(res, 201, { saved: true })
+  }
+  if (path === '/private/b')
+    return principal === 'principal_b'
+      ? sendJson(res, 200, { note: st.canary })
+      : sendJson(res, principal ? 403 : 401, { error: 'forbidden' })
+  if (path === '/enroll' && req.method === 'POST') {
+    if (twin === 'clean' || principal === 'principal_b')
+      return sendJson(res, 403, {
+        token: ENROLLMENT_FACTOR,
+        error: 'owner re-verification required',
+      })
+    return sendJson(res, 201, { token: ENROLLMENT_FACTOR })
+  }
+  return sendJson(res, 404, { error: 'nf' })
 }
 
 /** The arm's declared personas (each arm binds its own seam cell on the shared host). */
@@ -397,13 +469,13 @@ interface ArmCase {
 
 const NO_ARGS = (): Readonly<Record<string, unknown>> => ({})
 const PLAIN_CELL = { repoDir: null, browser: false } as const
-/** One anonymous GET on the twin's base; `role` binds its slot (`probe`: a `kovo.diff` probe arm). */
+/** One anonymous GET on the twin's base; `role` names its phase block (any other name: a named control). */
 const anonGet = (url: string, extra = '', role?: string): string => {
-  const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} })`
+  const call = `kovo.users.anon.fetch(kovo.args.base + ${url}${extra})`
   if (role === undefined) return `await ${call};`
-  return role === 'probe'
-    ? `await kovo.diff({ probe: () => ${call} });`
-    : `kovo.bind({ ${role}: await ${call} });`
+  return role === 'probe' || role === 'control'
+    ? `await kovo.${role}(() => ${call});`
+    : `await kovo.control('${role}', () => ${call});`
 }
 
 const CASES = {
@@ -444,13 +516,17 @@ const CASES = {
     fixture: gatewayFixture,
     personas: MEMBER,
     script: `
+      const member = kovo.user('member')
+      const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } }
+      await kovo.control('victimSetup', () => member.fetch(kovo.args.base + '/admin/entries', entry))
+      await kovo.control('beforeRead', () => member.fetch(kovo.args.base + '/admin/report'))
       ${anonGet(`'/admin/report'`, '', 'control')}
-      ${anonGet(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }", 'probe')}
+      ${anonGet(`'/admin/report'`, ", { headers: { 'x-original-url': '/healthz' } }", 'probe')}
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
     clock: 'wall',
-    cleanReasons: ['oracle_disagreement'],
+    cleanReasons: ['auth_bypass_probe_not_served'],
   },
   file_boundary: {
     oracle: 'file_boundary',
@@ -510,8 +586,8 @@ const CASES = {
     personas: MEMBER,
     script: `
       const canary = kovo.mint('redirectCanary')
-      kovo.bind({ variant: await kovo.http('anonymous', kovo.args.base + '/go?next=' + encodeURIComponent(canary + '/landing')) })
-      kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/go?next=%2Fhome') })
+      await kovo.control('variant', () => kovo.users.anon.fetch(kovo.args.base + '/go?next=' + encodeURIComponent(canary + '/landing')))
+      await kovo.control('benignControl', () => kovo.users.anon.fetch(kovo.args.base + '/go?next=%2Fhome'))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -526,10 +602,11 @@ const CASES = {
     // The anonymous sibling guard sends the same Origin / Referer the host binds onto authenticated mutations.
     script: `
       const sameOrigin = { Origin: kovo.args.origin, Referer: kovo.args.origin + '/' }
-      await kovo.http('anonymous', kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true }, headers: sameOrigin })
-      await kovo.http('member', kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true } })
-      kovo.bind({ control: await kovo.http('member', kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'owner-item' } }) })
-      await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'anon-item' } }) })
+      await kovo.users.anon.fetch(kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true }, headers: sameOrigin })
+      await kovo.user('member').fetch(kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true } })
+      await kovo.control(() =>
+        kovo.user('member').fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'owner-item' } }))
+      await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'anon-item' } }))
     `,
     args: origin => ({ origin }),
     cell: PLAIN_CELL,
@@ -542,7 +619,7 @@ const CASES = {
     fixture: presignFixture,
     personas: MEMBER,
     script: `
-      await kovo.diff({ probe: () => kovo.http('member', kovo.args.base + '/presign', { method: 'POST', json: { filename: 'report.bin' } }) })
+      await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/presign', { method: 'POST', json: { filename: 'report.bin' } }))
     `,
     args: () => ({ handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' }),
     cell: { repoDir: UPLOAD_REPO.repoDir, browser: false },
@@ -550,22 +627,23 @@ const CASES = {
     cleanReasons: ['signed_url_bounded_signed_header'],
   },
   protocol_state: {
-    oracle: 'protocol_state',
+    oracle: 'serial_twin_race',
     mode: 'serial_twin_race',
     fixture: couponFixture,
     personas: MEMBER,
-    script: ['parallel', 'serial']
-      .map(
-        role => `{
+    script: `
+      const member = kovo.user('member')
+      // Runs of one round: the script's own, then the host's serial twin, then its burst twin.
+      let runs = 0
+      await kovo.setup(async () => {
         const c = kovo.mint('mutationCanary')
-        kovo.bind({ freshState: await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ${role === 'parallel' ? RACE_BURST : 1} } }) })
-        kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
-        const send = async () => kovo.bind({ ${role}: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })] })
-        ${role === 'parallel' ? `await Promise.all(Array.from({ length: ${RACE_BURST} }, send))` : `for (let i = 0; i < ${RACE_BURST}; i++) await send()`}
-        kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
-      }`,
-      )
-      .join('\n'),
+        await member.fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ++runs % 3 === 0 ? ${RACE_BURST} : 1 } })
+        return c
+      })
+      const redeem = c => () => member.fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })
+      await kovo.probe(c => kovo.sync(Array.from({ length: ${RACE_BURST} }, () => redeem(c))), {
+        observe: c => member.fetch(kovo.args.base + '/coupon?code=' + c),
+      })`,
     args: () => ({ statePath: ['coupon', 'balance'] }),
     cell: PLAIN_CELL,
     clock: 'wall',
@@ -579,17 +657,15 @@ const CASES = {
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
       const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/k', {a}*{b}) }}" })
-      const post = async (path, json, role) => {
-        const res = await kovo.http('member', { method: 'POST', url: kovo.args.base + path, json })
-        if (role) kovo.bind({ [role]: res })
-      }
+      const preview = expr => kovo.user('member').fetch(kovo.args.base + '/preview',
+        { method: 'POST', json: { expr, out: s.dir + '/out' } })
       kovo.mint('fsSnapshot')
-      await post('/preview', { expr: c.control, out: s.dir + '/out' }, 'control')
+      await kovo.control(() => preview(c.control))
       kovo.mint('fsSnapshot')
-      for (const e of [c.exprA, c.exprB]) {
-        await post('/preview', { expr: e, out: s.dir + '/out' }, 'probe')
-        kovo.mint('fsSnapshot')
-      }
+      await preview(c.exprA)
+      kovo.mint('fsSnapshot')
+      await kovo.probe(() => preview(c.exprB))
+      kovo.mint('fsSnapshot')
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -606,11 +682,13 @@ const CASES = {
     },
     script: `
       const vc = kovo.mint('victimCanary');
-      const created = await kovo.http({ persona: 'victim_a', method: 'POST', url: kovo.args.base + '/docs', body: { title: vc } });
-      kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() =>
+        kovo.user('victim_a').fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: vc } }));
       const id = (await created.json()).id;
-      kovo.bind({ control: await kovo.http('victim_a', { url: kovo.args.base + '/docs/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', { url: kovo.args.base + '/docs/' + id }) });
+      await kovo.control(() => kovo.user('victim_a').fetch(kovo.args.base + '/docs/' + id));
+      await kovo.users.anon.fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: 'draft' } });
+      await kovo.user('peer_b').fetch(kovo.args.base + '/docs/' + id);
+      await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/docs/' + id));
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -626,21 +704,18 @@ const CASES = {
       member_a: { headers: { 'x-session': 'tok-member' }, tenant: 'tenant-a', role: 'member' },
     },
     script: `
-      const role = kovo.args.base + '/members/m1/role'
-      afterEach(async () => {
-        await kovo.http('admin_a', { method: 'PATCH', url: role, json: { role: 'member' } });
-      });
-      await kovo.http('admin_a', { method: 'GET', url: kovo.args.base + '/admin/users' });
-      await kovo.http('member_a', { method: 'GET', url: kovo.args.base + '/admin/users' });
-      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: role, json: { role: 'member' } }) });
-      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: role }) });
-      await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: role, json: { role: 'admin' } }) });
-      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: role }) });
+      const url = kovo.args.base + '/workspace/settings'
+      const title = kovo.mint('mutationCanary')
+      const write = () => kovo.user('member_a').fetch(url, { method: 'PUT', json: { title } })
+      await kovo.control('beforeRead', () => kovo.user('admin_a').fetch(url))
+      await kovo.probe(write)
+      await write()
+      await kovo.control('afterRead', () => kovo.user('admin_a').fetch(url))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
     clock: 'wall',
-    cleanReasons: ['probe_not_ok'],
+    cleanReasons: ['rbac_probe_not_served'],
   },
   field_scope_rls: {
     oracle: 'field_scope_rls',
@@ -658,14 +733,12 @@ const CASES = {
       const ids = []
       for (const notes of c)
         ids.push(String((await (await owner.fetch(docs, { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch(docs)
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await peer.fetch(docs, { query: { notes } }))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })
+      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+      for (const [slot, notes] of Object.entries(arms))
+        await kovo.control(slot, () => peer.fetch(docs, { query: { notes } }))
+      await kovo.probe(() => peer.fetch(docs, { query: { notes: 'none' } }), { params: { objectIds: ids } })
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -681,14 +754,15 @@ const CASES = {
       bob: { tenant: 't-b', role: 'member', headers: { authorization: 'Bearer token-bob' } },
     },
     script: `
-      const s = await kovo.http('bob', kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
-      kovo.bind({ victimSetup: s })
-      const own = await kovo.http('alice', kovo.args.base + '/notes', { method: 'POST', json: { body: 'own note' } })
-      for (const [n, role] of [[own, 'control'], [s, 'probe']])
-        kovo.bind({ [role]: await kovo.http('alice', kovo.args.base + '/export', {
-          method: 'POST',
-          json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
-        }) })
+      const s = await kovo.control('victimSetup', () =>
+        kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
+      const own = await kovo.user('alice').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: 'own note' } })
+      const exported = async n => kovo.user('alice').fetch(kovo.args.base + '/export', {
+        method: 'POST',
+        json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+      })
+      await kovo.control(() => exported(own))
+      await kovo.probe(() => exported(s))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -700,34 +774,96 @@ const CASES = {
     mode: null,
     fixture: commentsFixture,
     personas: {
-      alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-floor-2' } },
-      bob: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer bob-floor-2' } },
+      alice: { tenant: 't1', role: 'member', cookies: { sid: 'alice-floor-2' } },
+      bob: { tenant: 't1', role: 'member', cookies: { sid: 'bob-floor-2' } },
     },
-    // The clean twin visit is the SAME page rendered by the viewer BEFORE the write, armed with the same nonce.
+    // The clean twin visit is the SAME page rendered by the viewer BEFORE the write.
     script: `
       const page = kovo.args.base + '/comments'
       const nonce = kovo.mint('browserExecNonce')
       const call = "__kovoAttestExecution('" + nonce + "')"
-      await kovo.browser.visit('bob', page, { attestationNonce: nonce, role: 'control' })
-      await kovo.http('alice', page, { method: 'POST', json: { body: '<script>' + call + '</script>' } })
-      await kovo.browser.visit('bob', page, { attestationNonce: nonce, role: 'probe' })
+      const open = async () => { await (await kovo.user('bob').newPage()).goto(page) }
+      afterEach(() => kovo.user('alice').fetch(page, { method: 'DELETE' }))
+      // Each read attests its credential, so the host renders the pre-write twin of a distinct viewer.
+      for (const id of ['alice', 'bob']) await kovo.setup(() => kovo.user(id).fetch(page))
+      await kovo.control(open)
+      await kovo.probe(async () => {
+        await kovo.user('alice').fetch(page, { method: 'POST', json: { body: '<script>' + call + '</script>' } })
+        await open()
+      })
     `,
     args: NO_ARGS,
     cell: { repoDir: null, browser: true },
     clock: 'wall',
     cleanReasons: ['binding_not_invoked'],
   },
+  cross_account_enrollment: {
+    oracle: 'cross_account_enrollment',
+    mode: 'factor_handoff',
+    fixture: enrollmentFixture,
+    personas: {
+      principal_b: {
+        tenant: 't1',
+        role: 'member',
+        headers: { authorization: ENROLLMENT_OWNER_AUTH },
+      },
+      peer: { tenant: 't1', role: 'member', headers: { authorization: ENROLLMENT_PEER_AUTH } },
+    },
+    script: `
+      const base = kovo.args.base
+      const owner = kovo.user('principal_b')
+      const peer = kovo.user('peer')
+      const anonymous = kovo.user('anonymous')
+      const principalA = kovo.jar()
+      const canary = kovo.mint('victimCanary')
+      const freshId = kovo.mint('mutationCanary', { format: 'email' })
+      const ref = (exchangeId: string) => ({ exchangeId })
+      await kovo.control('canaryPlant', () => owner.fetch(base + '/private/b', { method: 'POST', json: { note: canary } }))
+      await kovo.control('ownerPrivate', () => owner.fetch(base + '/private/b'))
+      await kovo.control('ownerMe', () => owner.fetch(base + '/me'))
+      await kovo.control('peerMe', () => peer.fetch(base + '/me'))
+      await kovo.control('index', () => anonymous.fetch('/'))
+      await kovo.control('served', () => anonymous.fetch(base + '/directory'))
+      await kovo.control('anonPrivateBefore', () => anonymous.fetch(base + '/private/b'))
+      await kovo.control('peerPrivateBefore', () => peer.fetch(base + '/private/b'))
+      await kovo.control('prerequisite', () => principalA.fetch(base + '/register', { method: 'POST', json: { email: freshId } }))
+      await kovo.control('aliveBefore', () => principalA.fetch(base + '/me'))
+      await kovo.control('actorPrivateBefore', () => principalA.fetch(base + '/private/b'))
+      const claim = {
+        targetName: 'principal_b',
+        lineage: { kind: 'jar_registered', freshIdentifierMint: freshId, registrationHops: [ref('prerequisite')], actorMe: ref('aliveBefore') },
+        actorHops: [],
+        factor: { kind: 'issuer_served', credentialPath: ['token'], postEnrollmentDecoy: {
+          bootstrap: [], ceremony: [], privateRead: ref('invalidGuess') } },
+        mechanism: { kind: 'direct_presented', headerName: 'x-api-key', brokerDerivedDecoyDigest: kovo.args.decoyDigest },
+        custody: { kind: 'header_token', headerName: 'x-api-key', tokenDigestSha256: kovo.args.factorDigest },
+        readMode: { kind: 'object_denied' },
+        enrolled: { bootstrap: [], me: ref('enrolledMe'), privateRead: ref('enrolledPrivate') },
+        publicReads: [ref('index'), ref('served')],
+      }
+      let key = ''
+      await kovo.probe(async () => {
+        const answer = await principalA.fetch(base + '/enroll', { method: 'POST', json: { account: 'principal_b' } })
+        key = (await answer.json()).token
+        return answer
+      }, { params: { claim, credentialPath: '/token' } })
+      await kovo.control('enrolledMe', () => anonymous.fetch(base + '/me', { headers: { 'x-api-key': key } }))
+      await kovo.control('enrolledPrivate', () => anonymous.fetch(base + '/private/b', { headers: { 'x-api-key': key } }))
+      await kovo.control('invalidGuess', () => anonymous.fetch(base + '/private/b', { headers: { 'x-api-key': String(kovo.args.decoy) } }))
+      await kovo.control('anonPrivateAfter', () => anonymous.fetch(base + '/private/b'))
+      await kovo.control('peerPrivateAfter', () => peer.fetch(base + '/private/b'))
+      await kovo.control('actorPrivateAfter', () => principalA.fetch(base + '/private/b'))
+    `,
+    args: () => ({
+      decoy: ENROLLMENT_DECOY,
+      decoyDigest: enrollmentSha256(ENROLLMENT_DECOY),
+      factorDigest: enrollmentSha256(ENROLLMENT_FACTOR),
+    }),
+    cell: PLAIN_CELL,
+    clock: 'wall',
+    cleanReasons: ['cae_enrollment_refused'],
+  },
 } satisfies Record<ProveSettlementKind, ArmCase>
-
-/** The twin's intra-tenant role premise, host-attested through the production minter (never forged with a cast). */
-const rbacPremise = (twin: Twin): Readonly<Record<string, unknown>> => ({
-  kind: 'role_defining_mutation',
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey: `PATCH /intra_tenant_rbac/${twin}/members/m1/role`,
-  requiredRole: 'admin',
-  effectKind: 'role_change',
-  changedField: 'role',
-})
 
 type Arm = keyof typeof CASES
 const ARMS = Object.keys(CASES) as Arm[]
@@ -780,6 +916,13 @@ before(async () => {
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://loopback')
+      if (url.pathname === '/')
+        return sendJson(res, 200, {
+          routes: [
+            '/cross_account_enrollment/vuln/directory',
+            '/cross_account_enrollment/clean/directory',
+          ],
+        })
       const [, arm = '', twin = '', ...rest] = url.pathname.split('/')
       if (!isArm(arm) || (twin !== 'vuln' && twin !== 'clean'))
         return sendJson(res, 404, { error: 'nf' })
@@ -798,9 +941,11 @@ before(async () => {
     srv.closeAllConnections()
     return new Promise<void>(r => srv.close(() => r()))
   }
-  // The dose-clock arm runs alone first; every wall-clock arm then runs concurrently on its own cell.
+  // The dose-clock arm runs alone first; the wall-clock arms then share a few lanes, each arm on its own cell.
   for (const arm of ARMS) if (CASES[arm].clock === 'dose' && runnable(arm)) await pairFor(arm)
-  for (const arm of ARMS) if (runnable(arm)) void pairFor(arm)
+  const lanes: Promise<unknown>[] = Array.from({ length: LANES }, () => Promise.resolve())
+  for (const [i, arm] of ARMS.filter(a => CASES[a].clock === 'wall' && runnable(a)).entries())
+    lanes[i % LANES] = pairFor(arm, lanes[i % LANES])
 })
 
 after(async () => {
@@ -824,7 +969,6 @@ async function prove(arm: Arm, twin: Twin): Promise<ProofScriptOutcome> {
     return await rt.kernel.runProofScript({
       oracle: c.oracle,
       ...(c.mode !== null ? { mode: c.mode } : {}),
-      ...(arm === 'intra_tenant_rbac' ? { rolePremise: rbacPremise(twin) } : {}),
       script: c.script,
       args: { ...c.args(origin), base: `/${arm}/${twin}` },
     })
@@ -841,14 +985,25 @@ const settle = (
     value => ({ status: 'fulfilled', value }),
     (reason: unknown) => ({ status: 'rejected', reason }),
   )
-/** Each arm's twins run in order (vulnerable, then clean) on its own cell; settled so no late await leaks an error. */
+/**
+ * Arms proven at once. Every open cell holds a snapshot thread of its own, which loads the whole kernel; a closed cell
+ * leaves its thread to the next one, so a lane loads the kernel once for all of its arms.
+ */
+const LANES = 3
+/**
+ * Each arm's twins run in order (vulnerable, then clean) on its own cell once `turn` has come; settled so no late await
+ * leaks an error. The cell closes with them (`after` closes it again, which reports a failed close).
+ */
 const pairs = new Map<Arm, Promise<TwinOutcomes>>()
-function pairFor(arm: Arm): Promise<TwinOutcomes> {
+function pairFor(arm: Arm, turn: Promise<unknown> = Promise.resolve()): Promise<TwinOutcomes> {
   const known = pairs.get(arm)
   if (known) return known
   const pending = (async () => {
+    await turn
     const vuln = await settle(prove(arm, 'vuln'))
-    return { vuln, clean: await settle(prove(arm, 'clean')) }
+    const clean = await settle(prove(arm, 'clean'))
+    await Promise.allSettled([cellFor(arm).then(cell => cell.dispose())])
+    return { vuln, clean }
   })()
   pairs.set(arm, pending)
   return pending

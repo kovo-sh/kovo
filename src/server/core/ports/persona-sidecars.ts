@@ -1,9 +1,12 @@
 /**
  * The one table of files that live beside a persona credential (`<credentialId><suffix>`, owner-only), and the only
- * code that removes or moves them as a set. Every deletion covers the whole table, so a new sidecar never outlives its
- * persona. `ENOENT` alone means "never written"; any other failure reaches the caller or the log.
+ * code that removes or moves them as a set. Every deletion covers all that is named after the credential, so neither a new
+ * sidecar nor the half of one that a killed Kovo was writing outlives its persona. `ENOENT` alone means "never written"; any
+ * other failure reaches the caller or the log.
  */
-import { chmodSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, unlinkSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
+import { writeFileDurable } from '../fs/durable-file.ts'
 
 export type PersonaSidecar =
   | 'headers'
@@ -41,19 +44,31 @@ const SPECS: readonly PersonaSidecarSpec[] = Object.values(PERSONA_SIDECARS)
 
 const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
-/** Unlink the credential and every sidecar; one failure never stops the rest. */
-function unlinkAll(credentialPath: string): { removed: number; failures: Error[] } {
-  let removed = 0
+/** The credential itself, and every file beside it that has its name and a dot before the rest. */
+function filesOf(credentialPath: string): string[] {
+  const id = basename(credentialPath)
+  return readdirSync(dirname(credentialPath))
+    .filter(name => name === id || name.startsWith(`${id}.`))
+    .map(name => credentialPath + name.slice(id.length))
+}
+
+/** Unlink the credential and all its files; one failure never stops the rest. */
+function unlinkAll(credentialPath: string): { leftOnDisk: string[]; failures: Error[] } {
+  const leftOnDisk: string[] = []
   const failures: Error[] = []
-  for (const suffix of ['', ...SPECS.map(spec => spec.suffix)]) {
+  const attempt = (path: string, work: () => void) => {
     try {
-      unlinkSync(credentialPath + suffix)
-      removed += 1
+      work()
     } catch (err) {
-      if (!isMissing(err)) failures.push(err as Error)
+      if (isMissing(err)) return
+      leftOnDisk.push(path)
+      failures.push(err as Error)
     }
   }
-  return { removed, failures }
+  attempt(credentialPath, () => {
+    for (const path of filesOf(credentialPath)) attempt(path, () => unlinkSync(path))
+  })
+  return { leftOnDisk, failures }
 }
 
 /** Remove a credential with all its sidecars; throws, after trying every file, when one could not be removed. */
@@ -68,10 +83,10 @@ export function unlinkCredentialFiles(credentialPath: string): void {
 
 /**
  * {@link unlinkCredentialFiles} for a caller that can no longer fail (its rows are committed, or it is already
- * reporting another error): a file left on disk is logged. Returns the number of files removed.
+ * reporting another error): a file left on disk is logged. Returns the files left.
  */
-export function discardCredentialFiles(credentialPath: string): number {
-  const { removed, failures } = unlinkAll(credentialPath)
+export function discardCredentialFiles(credentialPath: string): string[] {
+  const { leftOnDisk, failures } = unlinkAll(credentialPath)
   if (failures.length > 0)
     console.warn(
       JSON.stringify({
@@ -79,7 +94,7 @@ export function discardCredentialFiles(credentialPath: string): number {
         errors: failures.map(f => f.message),
       }),
     )
-  return removed
+  return leftOnDisk
 }
 
 /**
@@ -90,8 +105,7 @@ export function moveSidecarsOnRotate(fromPath: string, toPath: string): void {
   for (const { suffix, onRotate } of SPECS) {
     if (onRotate !== 'move') continue
     try {
-      writeFileSync(toPath + suffix, readFileSync(fromPath + suffix), { mode: 0o600, flag: 'wx' })
-      chmodSync(toPath + suffix, 0o600)
+      writeFileDurable(toPath + suffix, readFileSync(fromPath + suffix))
     } catch (err) {
       if (!isMissing(err)) throw err
     }

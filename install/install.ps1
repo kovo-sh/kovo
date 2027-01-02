@@ -16,7 +16,7 @@
 #   2. installs the Kovo CLI to .kovo\cli. Default: `@kovo-sh/cli` from https://registry.npmjs.org at the exact version
 #      of its `latest` dist-tag, with that Node's own npm (--ignore-scripts, npm's sha512 integrity check, then
 #      `npm audit signatures`). With KOVO_INSTALL_REF (testers): packages\cli from a GitHub source zip instead, at the
-#      commit whose server images (ghcr.io sha-<7 hex>) are published, so CLI and server come from one commit (main and
+#      commit whose server images (ghcr.io sha-<commit>) are published, so CLI and server come from one commit (main and
 #      tags: the newest published first-parent commit; any other branch: its tip, with the nearest published
 #      ancestor's server when the tip has none), recorded in .kovo\cli\install.json. Each case has one path: a failed
 #      install stops, it never falls back to the other;
@@ -69,6 +69,28 @@ function Install-Kovo {
   if ($testGhcr) { $GhcrUrl = $testGhcr }
 
   function Say([string]$msg) { Write-Host "kovo-install: $msg" }
+
+  # Put $Dir first on the user PATH; $false when it is there already. The registry value is read and written as it is, with its kind:
+  # [Environment]::GetEnvironmentVariable fills in %USERPROFILE% and the like, and would write that back into other programs' entries.
+  # The CLI does the same (packages/cli/src/windows-user-path.mjs).
+  function Add-UserPathEntry([string]$Dir) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+      $raw = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      # Windows itself makes this value a REG_EXPAND_SZ.
+      $kind = if ($null -eq $raw) { 'ExpandString' } else { [string]$key.GetValueKind('Path') }
+      if (@('String', 'ExpandString') -notcontains $kind) { throw "The user PATH in the registry is not text ($kind), so Kovo left it as it is." }
+      foreach ($entry in ([string]$raw).Split(';')) {
+        $place = if ($kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($entry) } else { $entry }
+        if ($place.TrimEnd('\') -ieq $Dir) { return $false }
+      }
+      $value = if ([string]$raw -eq '') { $Dir } else { "$Dir;$raw" }
+      $key.SetValue('Path', $value, [Microsoft.Win32.RegistryValueKind]$kind)
+    } finally { $key.Close() }
+    # Changes nothing (no such variable exists), but .NET tells the running programs then that the environment has changed.
+    [Environment]::SetEnvironmentVariable('KOVO_PATH_CHANGED', [NullString]::Value, 'User')
+    return $true
+  }
   $runSetup = -not ($env:KOVO_INSTALL_NO_SETUP -eq '1' -or ($PassThru -contains '--no-setup'))
   $setupArgs = @($PassThru | Where-Object { $_ -ne '--no-setup' })
 
@@ -120,6 +142,15 @@ function Install-Kovo {
           Say "your Node.js v$systemNodeVersion at $systemNode has no npm beside it; using Kovo's own Node.js"
           $systemNode = ''
           $systemNodeVersion = ''
+        }
+        # `kovo` sends its requests through a proxy with this function of Node.js (packages/cli/src/outside-request.mjs).
+        if ($systemNode -and ($env:HTTPS_PROXY -or $env:HTTP_PROXY)) {
+          $canUseProxy = (& $systemNode -p "typeof require('http').setGlobalProxyFromEnv" 2>$null | Out-String).Trim()
+          if ($canUseProxy -ne 'function') {
+            Say "your Node.js v$systemNodeVersion at $systemNode is too old to use your proxy; using Kovo's own Node.js"
+            $systemNode = ''
+            $systemNodeVersion = ''
+          }
         }
       } else {
         Say "the node on PATH is '$foundVersion'; Kovo needs $NodeMinVersion or newer"
@@ -231,12 +262,16 @@ function Install-Kovo {
 // Embedded verbatim in install/install.sh and install/install.ps1 (tests/cli-installer.test.ts pins the copies equal).
 // Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
 // main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
-// nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
-// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
+// nearest ancestor with images when its tip has none. argv, one of:
+//   pick <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
+//   download <url> <file>   (the source archive of the picked commit, so every GitHub call has the same retry rule)
+// `pick` stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
 // commits were skipped = install.json `behind` (JSON). Notes go to stderr.
-const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
-const owner = repo.split('/')[0]
-const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+
+const [command, ...args] = process.argv.slice(2)
 const manifestTypes = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',
@@ -251,33 +286,103 @@ const fail = msg => {
 const short = sha => sha.slice(0, 7)
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-async function request(url, init) {
+// Seconds to wait before each new try of a call that got HTTP 500-599 or lost its connection.
+const RETRY_PAUSES = [2, 4, 8]
+const AGAIN = 'Wait a minute, then run the same line again.'
+const toldRetry = new Set()
+
+// `HTTP 404: <GitHub's message>`; the status alone when the body is not JSON (an outage page is HTML).
+function statusOf(answer) {
+  let message
   try {
-    return await fetch(url, { redirect: 'error', ...init })
-  } catch (error) {
-    return fail(`could not reach ${url}: ${error?.cause?.message ?? error?.message ?? error}`)
+    message = JSON.parse(answer.body)?.message
+  } catch {
+    message = undefined
+  }
+  return typeof message === 'string' && message !== '' ? `HTTP ${answer.status}: ${message}` : `HTTP ${answer.status}`
+}
+// When a rate limit ends: `retry-after` (seconds or a date), else the reset time of a used-up quota.
+function limitEnd(headers) {
+  const after = headers.get('retry-after')
+  const reset = headers.get('x-ratelimit-reset')
+  let at = NaN
+  if (after) at = /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after)
+  else if (reset && (headers.get('x-ratelimit-remaining') ?? '0') === '0') at = Number(reset) * 1000
+  const end = new Date(Math.ceil(at / 60_000) * 60_000)
+  if (Number.isNaN(end.getTime())) return AGAIN
+  const minutes = Math.max(1, Math.ceil((at - Date.now()) / 60_000))
+  const clock = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
+  return `Run the same line again after ${clock} (in ${plural(minutes, 'minute')}).`
+}
+
+// Every call to GitHub and ghcr.io. Resolves { status, body } for an answer the caller must judge; an outage that
+// outlasts the retries and a rate limit stop the install here. `what` starts the error message.
+async function ask(service, what, url, init = {}, read = res => res.text()) {
+  // Only a loopback fixture can shorten the pauses.
+  const secondMs = url.startsWith('http://127.0.0.1:') ? Number(process.env.KOVO_INSTALL_TEST_SECOND_MS ?? 1000) : 1000
+  const headers = { 'user-agent': 'kovo-install', ...init.headers }
+  for (let attempt = 0; ; attempt += 1) {
+    let problem
+    let advice = AGAIN
+    try {
+      const res = await fetch(url, { redirect: 'manual', ...init, headers })
+      const answer = { status: res.status, body: await read(res) }
+      // ghcr.io also answers 403 for an image that is not public.
+      if (res.status === 429 || (res.status === 403 && service === 'GitHub')) {
+        fail(`${what}: ${service} limits how many requests it takes from this network (${statusOf(answer)}). ${limitEnd(res.headers)}`)
+      }
+      if (res.status < 500) return answer
+      problem = statusOf(answer)
+    } catch (error) {
+      // fetch wraps every network error; a bare system error is this computer's (a full disk).
+      if (error?.syscall) fail(`${what}: ${error.message}`)
+      problem = `no answer from ${new URL(url).origin}: ${error?.cause?.message || error?.cause?.code || error?.message || error}`
+      advice = `Check your internet connection. ${AGAIN}`
+    }
+    if (attempt === RETRY_PAUSES.length) fail(`${what} (${problem}). ${advice}`)
+    if (!toldRetry.has(service)) say(`${service} has a problem (${problem}); trying again`)
+    toldRetry.add(service)
+    await new Promise(resolve => setTimeout(resolve, RETRY_PAUSES[attempt] * secondMs))
   }
 }
-async function errorText(res) {
-  const body = await res.text().catch(() => '')
+const isOk = answer => answer.status >= 200 && answer.status < 300
+function parsed(answer) {
   try {
-    return JSON.parse(body).message ?? body
+    return JSON.parse(answer.body)
   } catch {
-    return body
+    return null
   }
 }
 
-// One page of `git log <sha>` (newest first; GitHub's page maximum is 100), indexed by commit id.
-const commits = new Map()
-async function loadHistory(start) {
-  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=100`
-  const res = await request(url, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
-  })
-  if (!res.ok) {
-    fail(`GitHub could not list the commits of ${start} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+if (command === 'download') {
+  const [url, file] = args
+  const what = `could not download ${url}`
+  const save = async res => {
+    if (!res.ok || res.body === null) return res.text()
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(file))
+    return ''
   }
-  const page = await res.json().catch(() => null)
+  const answer = await ask('GitHub', what, url, { headers: { 'accept-encoding': 'identity' } }, save)
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
+  process.exit(0)
+}
+
+const [ref, repo, apiBase, ghcrBase, walkLimit] = args
+const owner = repo.split('/')[0]
+const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+const githubJson = { headers: { accept: 'application/vnd.github+json' } }
+
+// One page of `git log <sha>` (newest first), indexed by commit id. A long list takes GitHub seconds, and one of the
+// newest commits nearly always has images: ask for few, and for more each time none of them fits (GitHub's maximum is 100).
+const commits = new Map()
+let pageSize = 10
+async function loadHistory(start) {
+  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=${pageSize}`
+  pageSize = Math.min(pageSize * 3, 100)
+  const what = `GitHub could not list the commits of ${start} in ${repo}`
+  const answer = await ask('GitHub', what, url, githubJson)
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
+  const page = parsed(answer)
   if (!Array.isArray(page) || page.length === 0) fail(`GitHub listed no commits for ${start} in ${repo}.`)
   for (const commit of page) {
     if (typeof commit?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(commit.sha)) {
@@ -293,34 +398,63 @@ const tokens = new Map()
 async function pullToken(image) {
   if (!tokens.has(image)) {
     const url = `${ghcrBase}/token?scope=repository:${image}:pull&service=ghcr.io`
-    const res = await request(url, { headers: { 'user-agent': 'kovo-install' } })
-    if (!res.ok) fail(`ghcr.io refused an anonymous pull token for ${image} (HTTP ${res.status}).`)
-    const body = await res.json().catch(() => null)
+    const what = `ghcr.io gave no anonymous pull token for ${image}`
+    const answer = await ask('ghcr.io', what, url)
+    if (!isOk(answer)) fail(`${what} (HTTP ${answer.status}).`)
+    const body = parsed(answer)
     if (typeof body?.token !== 'string' || body.token === '') fail(`ghcr.io sent no pull token for ${image}.`)
     tokens.set(image, body.token)
   }
   return tokens.get(image)
 }
+const registryHeaders = async image => ({ accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}` })
 async function hasImage(image, tag) {
   const url = `${ghcrBase}/v2/${image}/manifests/${tag}`
-  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}`, 'user-agent': 'kovo-install' }
-  const res = await request(url, { method: 'HEAD', headers })
-  if (res.status === 200) return true
-  if (res.status === 404) return false
-  return fail(`ghcr.io answered HTTP ${res.status} for ghcr.io/${image}:${tag}; cannot tell whether it is published.`)
+  const headers = await registryHeaders(image)
+  const what = `cannot tell whether ghcr.io/${image}:${tag} is published`
+  const { status } = await ask('ghcr.io', what, url, { method: 'HEAD', headers })
+  if (status === 200) return true
+  if (status === 404) return false
+  return fail(`${what} (HTTP ${status}).`)
 }
-const published = async sha => {
-  const found = await Promise.all(images.map(image => hasImage(image, `sha-${short(sha)}`)))
-  return found.every(Boolean)
+// A manifest or an image's config, as JSON; null when ghcr.io has none of that name.
+async function registryJson(image, path) {
+  const what = `cannot read ${path} of ghcr.io/${image}`
+  // ghcr.io redirects a config to its storage; fetch does not send the token there.
+  const init = { redirect: 'follow', headers: await registryHeaders(image) }
+  const answer = await ask('ghcr.io', what, `${ghcrBase}/v2/${image}/${path}`, init)
+  if (answer.status === 404) return null
+  if (!isOk(answer)) fail(`${what} (HTTP ${answer.status}).`)
+  return parsed(answer) ?? fail(`${what} (it is not JSON).`)
+}
+// Whether the image under this tag says, on every platform, that it was built from exactly this commit.
+async function isBuiltFrom(image, tag, sha) {
+  const top = await registryJson(image, `manifests/${tag}`)
+  if (top === null) return false
+  // An index also lists what the build says about itself, under no real platform.
+  const builds = Array.isArray(top.manifests)
+    ? await Promise.all(
+        top.manifests.filter(m => m?.platform?.os === 'linux').map(m => registryJson(image, `manifests/${m.digest}`)),
+      )
+    : [top]
+  const configs = await Promise.all(builds.map(build => build && registryJson(image, `blobs/${build.config?.digest}`)))
+  return configs.length > 0 && configs.every(c => c?.config?.Labels?.['org.opencontainers.image.revision'] === sha)
+}
+// The tag under which both images of a commit are published, or null. The full commit names it. Commits published before that
+// name existed have only the first 7 characters, which another commit can share: there the images themselves must name the commit.
+async function publishedTag(sha) {
+  const all = async test => (await Promise.all(images.map(test))).every(Boolean)
+  const full = `sha-${sha}`
+  if (await all(image => hasImage(image, full))) return full
+  const old = `sha-${short(sha)}`
+  return (await all(image => isBuiltFrom(image, old, sha))) ? old : null
 }
 
 async function isTag(name) {
-  const url = `${apiBase}/repos/${repo}/git/ref/tags/${name}`
-  const res = await request(url, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
-  })
-  if (res.status === 404) return false
-  if (!res.ok) fail(`GitHub could not look up tag ${name} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  const what = `GitHub could not look up tag ${name} in ${repo}`
+  const answer = await ask('GitHub', what, `${apiBase}/repos/${repo}/git/ref/tags/${name}`, githubJson)
+  if (answer.status === 404) return false
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
   return true
 }
 
@@ -329,11 +463,13 @@ const cliFollowsImage = ref === 'main' || (await isTag(ref))
 const tip = await loadHistory(ref)
 let sha = tip
 let picked = null
+let imageTag = null
 let walked = 0
 while (walked < Number(walkLimit)) {
   if (!commits.has(sha)) await loadHistory(sha)
   walked += 1
-  if (await published(sha)) {
+  imageTag = await publishedTag(sha)
+  if (imageTag !== null) {
     picked = sha
     break
   }
@@ -349,7 +485,6 @@ if (picked === null) {
   )
 }
 
-const imageTag = `sha-${short(picked)}`
 const skipped = walked - 1
 if (picked === tip) {
   process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
@@ -372,13 +507,16 @@ if (picked === tip) {
       [System.IO.File]::WriteAllText($pickPath, $pickJs)
       Say "looking up the newest commit of $ref with published server images"
       # Native stderr must not become a terminating error under ErrorActionPreference=Stop (Windows PowerShell 5.1).
-      $previous = $ErrorActionPreference
-      $ErrorActionPreference = 'Continue'
-      $previousProxyFlag = $env:NODE_USE_ENV_PROXY
-      $env:NODE_USE_ENV_PROXY = '1'
-      try { $pick = @(& $nodeExe $pickPath $ref $GithubRepo $GithubApiUrl $GhcrUrl $ImageWalkMaxCommits); $pickCode = $LASTEXITCODE }
-      finally { $ErrorActionPreference = $previous; $env:NODE_USE_ENV_PROXY = $previousProxyFlag }
-      if ($pickCode -ne 0) { throw "kovo-install: could not pick a commit of $ref with published server images (see above)." }
+      function Invoke-Picker([string[]]$PickerArgs) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $previousProxyFlag = $env:NODE_USE_ENV_PROXY
+        $env:NODE_USE_ENV_PROXY = '1'
+        try { & $nodeExe $pickPath @PickerArgs; $pickerCode = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $previous; $env:NODE_USE_ENV_PROXY = $previousProxyFlag }
+        if ($pickerCode -ne 0) { throw 'kovo-install: the install stopped. The error line above says why and what to do.' }
+      }
+      $pick = @(Invoke-Picker @('pick', $ref, $GithubRepo, $GithubApiUrl, $GhcrUrl, $ImageWalkMaxCommits))
       $commit = if ($pick.Count -ge 1) { [string]$pick[0] } else { '' }
       $serverJson = if ($pick.Count -ge 2) { [string]$pick[1] } else { '' }
       $behindMember = if ($pick.Count -ge 3) { ",`"behind`":$([string]$pick[2])" } else { '' }
@@ -388,9 +526,9 @@ if (picked === tip) {
       $installLabel = "$ref @ $($commit.Substring(0, 12))"
       Say "downloading Kovo CLI at $installLabel"
       $srcZip = Join-Path $stage 'kovo-src.zip'
-      Invoke-WebRequest -UseBasicParsing -Uri "$CliBaseUrl/$GithubRepo/zip/$commit" -OutFile $srcZip
+      Invoke-Picker @('download', "$CliBaseUrl/$GithubRepo/zip/$commit", $srcZip)
 
-      # Extract only <top>/packages/cli/** entry by entry: the full repo has paths that overflow MAX_PATH.
+      # Extract only <top>/packages/cli/** and the guide's pages, entry by entry: the full repo has paths that overflow MAX_PATH.
       $cliStage = Join-Path $stage 'cli'
       $archive = [System.IO.Compression.ZipFile]::OpenRead($srcZip)
       try {
@@ -404,8 +542,10 @@ if (picked === tip) {
           $slash = $name.IndexOf('/')
           if ($slash -lt 0) { continue }
           $rest = $name.Substring($slash + 1)
-          if (-not $rest.StartsWith('packages/cli/')) { continue }
-          $rel = $rest.Substring('packages/cli/'.Length)
+          # The pages are what `kovo guide` prints, as the npm package brings them.
+          if ($rest -match '^docs/llms-install/([^/]+\.md)$') { $rel = "guide/$($Matches[1])" }
+          elseif ($rest.StartsWith('packages/cli/')) { $rel = $rest.Substring('packages/cli/'.Length) }
+          else { continue }
           if (-not $rel -or $rel.Split('/') -contains '..') { continue }
           $dest = Join-Path $cliStage ($rel -replace '/', '\')
           if ($name.EndsWith('/')) { New-Item -ItemType Directory -Force -Path $dest | Out-Null; continue }
@@ -415,6 +555,11 @@ if (picked === tip) {
       } finally { $archive.Dispose() }
       if (-not (Test-Path -LiteralPath (Join-Path $cliStage 'bin\kovo.mjs')) -or -not (Test-Path -LiteralPath (Join-Path $cliStage 'src\cli.mjs'))) {
         throw "kovo-install: ref $ref has no packages/cli (is it a Kovo ref?)."
+      }
+      # A ref from before `kovo guide` has pages, but no guide.md.
+      $guideStage = Join-Path $cliStage 'guide'
+      if ((Test-Path -LiteralPath $guideStage) -and -not (Test-Path -LiteralPath (Join-Path $guideStage 'guide.md'))) {
+        Remove-Item -Recurse -Force -LiteralPath $guideStage
       }
     }
 
@@ -446,42 +591,70 @@ if (picked === tip) {
     } else {
       "irm https://raw.githubusercontent.com/$GithubRepo/$reinstallRef/install/install.ps1 ^| iex"
     }
+    # The one envelope an agent reads on stdout when there is no Node.js to print it. cmd.exe prints `|` inside double quotes as
+    # it is, so no string in it may hold a double quote.
+    $setRef = if ($ref) { "`$env:KOVO_INSTALL_REF='$ref'; " } else { '' }
+    $fixRef = if ($ref) { $ref } else { $reinstallRef }
+    $fix = "`$env:KOVO_INSTALL_NO_SETUP='1'; ${setRef}irm https://raw.githubusercontent.com/$GithubRepo/$fixRef/install/install.ps1 | iex"
+    $noNode = '{"schemaVersion":"kovo.agent/v1","command":"kovo","status":"env_missing","exitCode":4,"data":{"message":' +
+      '"The Node.js that runs Kovo is missing or older than ' + $NodeMinVersion +
+      '. Re-run the Kovo installer in PowerShell: it keeps your setup and data."},"warnings":[],"remediation":[{"code":"next_step",' +
+      '"message":"Re-run the Kovo installer in PowerShell, then run the same kovo command again","command":"' + $fix +
+      '"}],"telemetry":{"durationMs":0,"runId":null}}'
     $shim = @(
       '@echo off',
-      'rem Kovo CLI shim (written by install.ps1): runs the CLI in %USERPROFILE%\.kovo with the private Node runtime',
-      'rem when present, otherwise with the system Node the installer found (empty when it downloaded the runtime).',
+      'rem Kovo CLI shim (written by the Kovo installer): runs the CLI in %USERPROFILE%\.kovo with the private Node runtime',
+      'rem when present, otherwise with the system Node the installer found (empty when it downloaded the runtime),',
+      'rem otherwise with the node.exe on PATH: an update can remove the folder the found Node was in.',
       'setlocal',
       'set "KOVO_ROOT=%~dp0.."',
       "set `"SYSTEM_NODE=$($systemNode.Replace('%', '%%'))`"",
       'if exist "%KOVO_ROOT%\runtime\node\node.exe" goto private',
-      'if not defined SYSTEM_NODE goto stale',
-      'if not exist "%SYSTEM_NODE%" goto stale',
-      "`"%SYSTEM_NODE%`" -e `"$nodeOk`" >nul 2>&1 || goto stale",
+      'if not defined SYSTEM_NODE goto onpath',
+      'if not exist "%SYSTEM_NODE%" goto onpath',
+      "`"%SYSTEM_NODE%`" -e `"$nodeOk`" >nul 2>&1 || goto onpath",
       '"%SYSTEM_NODE%" "%KOVO_ROOT%\cli\bin\kovo.mjs" %*',
+      'exit /b %ERRORLEVEL%',
+      ':onpath',
+      # Searches PATH only, never the current folder (which `node` alone or `where node` would try first).
+      'set "PATH_NODE="',
+      'for %%N in (node.exe) do set "PATH_NODE=%%~$PATH:N"',
+      'if not defined PATH_NODE goto stale',
+      "`"%PATH_NODE%`" -e `"$nodeOk`" >nul 2>&1 || goto stale",
+      '"%PATH_NODE%" "%KOVO_ROOT%\cli\bin\kovo.mjs" %*',
       'exit /b %ERRORLEVEL%',
       ':private',
       '"%KOVO_ROOT%\runtime\node\node.exe" "%KOVO_ROOT%\cli\bin\kovo.mjs" %*',
       'exit /b %ERRORLEVEL%',
       ':stale',
+      'if "%~1"=="" goto plain',
+      'if "%~1"=="--json" goto json',
+      'shift /1',
+      'goto stale',
+      ':json',
+      "echo $noNode",
+      'exit /b 4',
+      ':plain',
       'if not defined SYSTEM_NODE set "SYSTEM_NODE=%KOVO_ROOT%\runtime\node\node.exe"',
       ">&2 echo kovo: Node.js %SYSTEM_NODE% is missing or older than $NodeMinVersion; re-run the Kovo installer in PowerShell: $reinstall",
       'exit /b 1'
     ) -join "`r`n"
     Set-Content -LiteralPath (Join-Path $binDir 'kovo.cmd') -Value $shim -Encoding ASCII
 
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = @()
-    if ($userPath) { $entries = @($userPath -split ';' | Where-Object { $_ }) }
-    if ($entries | Where-Object { $_.TrimEnd('\') -ieq $binDir }) {
-      Say "PATH already contains $binDir"
-    } else {
-      [Environment]::SetEnvironmentVariable('Path', (@($binDir) + $entries) -join ';', 'User')
-      Say "added $binDir to your user PATH"
-    }
+    if (Add-UserPathEntry $binDir) { Say "added $binDir to your user PATH" } else { Say "PATH already contains $binDir" }
     if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -ieq $binDir })) { $env:Path = "$binDir;$env:Path" }
 
     if ($systemNode) { Say "installed Kovo CLI ($installLabel) into $kovoDir, running on your Node.js v$systemNodeVersion" }
     else { Say "installed Kovo CLI ($installLabel) with Node.js v$NodeVersion into $kovoDir" }
+    if (Test-Path -LiteralPath (Join-Path $cliDir 'guide\guide.md')) {
+      Say 'coding agents: go on with the guide of this Kovo, unless you have read it already (then do not open it again):'
+      Say '    & "$HOME\.kovo\bin\kovo.cmd" guide'
+    } else {
+      # An older Kovo has no `kovo guide`: its guide is on the web.
+      $guideRef = if ($ref) { $commit } else { $reinstallRef }
+      Say 'coding agents: go on with the guide for this version:'
+      Say "    https://raw.githubusercontent.com/$GithubRepo/$guideRef/docs/llms-install.md"
+    }
     Say 'kovo works in this PowerShell session now; other already-open terminals need a restart.'
     $installed = $true
   } finally {

@@ -13,28 +13,20 @@
  * Defensive QA verification only: benign loopback requests against a host-owned fixture.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { after, describe, it, type TestContext } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 
-import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginQuiesceBarrierRegistry,
   OriginQuiesceError,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { LIVE_EGRESS_STAMP_EVENT } from '../src/server/engine/live-egress-witness-fields.ts'
-import {
-  createV9BrokerTransport,
-  type V9EgressCtx,
-  type V9QuiesceHold,
-} from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport, type V9QuiesceHold } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {
@@ -45,13 +37,12 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('prove-quiesce-window-parked-sibling', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -94,7 +85,7 @@ function mint(factLog: HostFactLog, round: readonly RecordedProveExchange[]) {
     recorded(factLog),
     round,
     judgedQuiesceSpan(round),
-    { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE },
+    { inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: HOP_LEASE },
   )
   assert.equal(w.kind, 'run_window')
   if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')
@@ -130,87 +121,57 @@ async function target(t: TestContext, hold: boolean) {
 
 interface Worker {
   send(method: string, path: string, quiesce?: V9QuiesceHold): Promise<EngineHttpResponse>
-  readonly events: string[]
+  readonly assignmentId: string
+  events(): string[]
 }
 
-/** One worker's production live egress (`createV9BrokerTransport`) over the shared broker, recording into `factLog`. */
-function worker(
-  broker: Pick<RequestBroker, 'executeHttp'>,
-  origin: string,
-  factLog: HostFactLog,
-  assignmentId: string,
-  signal: AbortSignal = new AbortController().signal,
-): Worker {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
+/** One run on `origin`: its broker, its fact log, and any number of workers that send through its live egress. */
+function openRun(t: TestContext, origin: string) {
+  const run = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 })
+  const { broker, graph, stored } = run
+  const context = realEgressContext(run)
+  const { factLog } = context
+  /** One more worker of the run (`createV9BrokerTransport` under an assignment of its own); `signal` stops it alone. */
+  const worker = (signal?: AbortSignal): Worker => {
+    const { id: assignmentId } = stored.store.makeWorker(
+      ...([run.run, 'investigation', run.run.candidates[0], 'Test', 'Test'] as const),
+    )
+    const host = signal === undefined ? graph : { ...graph, signal: brandPhase1AbortSignal(signal) }
+    const transport = createV9BrokerTransport({ ...context, host, assignmentId })
+    return {
+      assignmentId,
+      // Quiesce telemetry only: not the record every hop leaves (its row and its EP-W1 egress stamp, pinned elsewhere).
+      events: () =>
+        stored
+          .events()
+          .filter(e => e.detail['assignmentId'] === assignmentId)
+          .map(e => e.kind)
+          .filter(kind => kind !== LIVE_EGRESS_STAMP_EVENT && kind !== 'broker.exchange'),
+      send: (method, path, quiesce) =>
+        transport({
+          round: { kind: 'no_round', reason: 'test' },
+          hopCustody: 'isolated_prove',
+          origin,
+          method,
+          path,
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+          ...(quiesce ? { quiesce } : {}),
+        }),
+    }
   }
-  const events: string[] = []
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal,
-      broker,
-      storage: {
-        checkBudgetExceeded: () => false,
-        noteEndpointProbe: () => {},
-        // Quiesce telemetry only: every fact-logged hop's EP-W1 egress stamp is pinned in its own suite.
-        event: (_runId: string, kind: string) => {
-          if (kind !== LIVE_EGRESS_STAMP_EVENT) events.push(kind)
-        },
-      },
-      exchangeRecorder: { record: () => ({ id: `${assignmentId}-bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: RUN_ID, scopeRevision: 1 },
-    assignmentId,
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-  const transport = createV9BrokerTransport(egress)
-  return {
-    events,
-    send: (method, path, quiesce) =>
-      transport({
-        round: { kind: 'no_round', reason: 'test' },
-        hopCustody: 'isolated_prove',
-        origin,
-        method,
-        path,
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-        ...(quiesce ? { quiesce } : {}),
-      }),
-  }
-}
-
-function newBroker(): RequestBroker {
-  return new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore })
+  return { broker, factLog, worker, runId: run.run.id }
 }
 
 /** Counts sibling mutations entering the broker (each one has already opened its dispatch-ledger entry). */
-function countingBroker(broker: RequestBroker): { broker: RequestBroker; entered: () => number } {
+function countEntered(broker: RequestBroker): () => number {
   let entered = 0
   const real = broker.executeHttp.bind(broker)
   broker.executeHttp = (req, grant, signal) => {
     if (req.method === 'POST' && req.pathAndQuery === '/api/reset') entered += 1
     return real(req, grant, signal)
   }
-  return { broker, entered: () => entered }
+  return () => entered
 }
 
 /** Wait until `count` siblings entered the broker, then let them reach the barrier's FIFO. */
@@ -248,17 +209,15 @@ const HOP_LEASE = () => ({ kind: 'hop_lease' }) as const
 describe('origin-quiesce window: siblings parked behind an exclusive hold (live egress)', () => {
   it('12 parked sibling POSTs never poison the holder window, before or after they land', async t => {
     const fixture = await target(t, false)
-    const factLog = new HostFactLog()
-    const { broker, entered } = countingBroker(newBroker())
-    const w0 = worker(broker, fixture.origin, factLog, 'w0')
-    const siblings = Array.from({ length: SIBLINGS }, (_, i) =>
-      worker(broker, fixture.origin, factLog, `w${i + 1}`),
-    )
+    const { broker, factLog, runId, worker } = openRun(t, fixture.origin)
+    const entered = countEntered(broker)
+    const w0 = worker()
+    const siblings = Array.from({ length: SIBLINGS }, () => worker())
     const leaseToken = await broker.acquireQuiesceLease(
-      { runId: RUN_ID, assignmentId: 'w0', origin: fixture.origin },
+      { runId, assignmentId: w0.assignmentId, origin: fixture.origin },
       null,
     )
-    const hold = { workerId: 'w0', leaseToken }
+    const hold = { workerId: w0.assignmentId, leaseToken }
     const inFlight: Promise<EngineHttpResponse>[] = []
     const round = await w0Round(w0, fixture.origin, hold, async () => {
       for (const s of siblings) inFlight.push(s.send('POST', '/api/reset'))
@@ -268,21 +227,20 @@ describe('origin-quiesce window: siblings parked behind an exclusive hold (live 
     assert.equal(fixture.resets(), 0, 'no parked sibling byte reached the target during the hold')
     assert.deepEqual(mint(factLog, round), { foreign: 0, reject: null })
 
-    broker.releaseQuiesceLease(RUN_ID, leaseToken)
+    broker.releaseQuiesceLease(runId, leaseToken)
     await Promise.all(inFlight)
     assert.equal(fixture.resets(), SIBLINGS, 'every sibling is admitted once the hold is released')
     assert.deepEqual(mint(factLog, round), { foreign: 0, reject: null })
-    assert.deepEqual(w0.events, [], 'admitted hops never report a barrier bypass')
+    assert.deepEqual(w0.events(), [], 'admitted hops never report a barrier bypass')
   })
 })
 
 describe('origin-quiesce window: fail-closed falsifiers', () => {
   it('(i) a sibling POST sent with no hold inside the window and landing past the readback counts', async t => {
     const fixture = await target(t, true)
-    const factLog = new HostFactLog()
-    const broker = newBroker()
-    const w0 = worker(broker, fixture.origin, factLog, 'w0')
-    const w1 = worker(broker, fixture.origin, factLog, 'w1')
+    const { factLog, worker } = openRun(t, fixture.origin)
+    const w0 = worker()
+    const w1 = worker()
     let sibling: Promise<EngineHttpResponse> | null = null
     const round = await w0Round(w0, fixture.origin, undefined, async () => {
       sibling = w1.send('POST', '/api/reset')
@@ -296,16 +254,15 @@ describe('origin-quiesce window: fail-closed falsifiers', () => {
 
   it('(ii) a transport that never fires the admission hook keeps the send-time mark and reports it', async t => {
     const fixture = await target(t, true)
-    const factLog = new HostFactLog()
-    const broker = newBroker()
-    const bypass: Pick<RequestBroker, 'executeHttp'> = {
-      executeHttp: (req, grant, signal) => {
-        const { onQuiesceAdmitted: _dropped, ...rest } = req
-        return broker.executeHttp(rest, grant, signal)
-      },
+    const { broker, factLog, worker } = openRun(t, fixture.origin)
+    const real = broker.executeHttp.bind(broker)
+    broker.executeHttp = (req, grant, signal) => {
+      if (req.pathAndQuery !== '/api/reset') return real(req, grant, signal)
+      const { onQuiesceAdmitted: _dropped, ...rest } = req
+      return real(rest, grant, signal)
     }
-    const w0 = worker(broker, fixture.origin, factLog, 'w0')
-    const w1 = worker(bypass, fixture.origin, factLog, 'w1')
+    const w0 = worker()
+    const w1 = worker()
     let sibling: Promise<EngineHttpResponse> | null = null
     const round = await w0Round(w0, fixture.origin, undefined, async () => {
       sibling = w1.send('POST', '/api/reset')
@@ -314,16 +271,15 @@ describe('origin-quiesce window: fail-closed falsifiers', () => {
     fixture.release()
     await sibling
     assert.deepEqual(mint(factLog, round), { foreign: 1, reject: 'foreign_mutations_in_window' })
-    assert.deepEqual(w1.events, [DISPATCH_RECORDED_UNADMITTED_EVENT])
-    assert.deepEqual(w0.events, [])
+    assert.deepEqual(w1.events(), [DISPATCH_RECORDED_UNADMITTED_EVENT])
+    assert.deepEqual(w0.events(), [])
   })
 
   it('(iii) an admitted sibling POST whose socket resets mid-flight stays abandoned and counts', async t => {
     const fixture = await target(t, false)
-    const factLog = new HostFactLog()
-    const broker = newBroker()
-    const w0 = worker(broker, fixture.origin, factLog, 'w0')
-    const w1 = worker(broker, fixture.origin, factLog, 'w1')
+    const { factLog, worker } = openRun(t, fixture.origin)
+    const w0 = worker()
+    const w1 = worker()
     const round = await w0Round(w0, fixture.origin, undefined, async () => {
       await assert.rejects(w1.send('POST', '/api/boom'))
     })
@@ -334,24 +290,29 @@ describe('origin-quiesce window: fail-closed falsifiers', () => {
 describe('origin-quiesce window: siblings refused at the barrier leave no trace', () => {
   it('a parked sibling aborted before admission never reaches the wire nor poisons a window', async t => {
     const fixture = await target(t, false)
-    const factLog = new HostFactLog()
-    const { broker, entered } = countingBroker(newBroker())
-    const w0 = worker(broker, fixture.origin, factLog, 'w0')
+    const { broker, factLog, runId, worker } = openRun(t, fixture.origin)
+    const entered = countEntered(broker)
+    const w0 = worker()
     const abort = new AbortController()
-    const w1 = worker(broker, fixture.origin, factLog, 'w1', abort.signal)
+    const w1 = worker(abort.signal)
     const leaseToken = await broker.acquireQuiesceLease(
-      { runId: RUN_ID, assignmentId: 'w0', origin: fixture.origin },
+      { runId, assignmentId: w0.assignmentId, origin: fixture.origin },
       null,
     )
-    const round = await w0Round(w0, fixture.origin, { workerId: 'w0', leaseToken }, async () => {
-      const parked = w1.send('POST', '/api/reset')
-      await untilParked(entered, 1)
-      abort.abort()
-      await assert.rejects(parked)
-    })
+    const round = await w0Round(
+      w0,
+      fixture.origin,
+      { workerId: w0.assignmentId, leaseToken },
+      async () => {
+        const parked = w1.send('POST', '/api/reset')
+        await untilParked(entered, 1)
+        abort.abort()
+        await assert.rejects(parked)
+      },
+    )
     assert.equal(fixture.resets(), 0)
     assert.deepEqual(mint(factLog, round), { foreign: 0, reject: null })
-    broker.releaseQuiesceLease(RUN_ID, leaseToken)
+    broker.releaseQuiesceLease(runId, leaseToken)
 
     const next = await w0Round(w0, fixture.origin, undefined, async () => {})
     assert.deepEqual(mint(factLog, next), { foreign: 0, reject: null })

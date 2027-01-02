@@ -37,7 +37,7 @@ export function hopMintHandlesOf(
     if (stale === undefined) return handles
     onCounter?.(STALE_MINT_HANDLE_COUNTER)
     throw new ProveSandboxApiMisuseError(
-      `kovo.http: ${field} carries ${stale}, a mint handle this round never minted (a stale handle kept from an ` +
+      `user.fetch: ${field} carries ${stale}, a mint handle this round never minted (a stale handle kept from an ` +
         'earlier round or run); nothing was sent',
       STALE_HANDLE_USAGE,
     )

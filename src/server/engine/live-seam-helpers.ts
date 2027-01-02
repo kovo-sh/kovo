@@ -5,8 +5,13 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
-import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
+import { isLabProject } from '../../domain/project-inputs.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
+import { On } from '../storage/run-machine.ts'
+import { tryRecordEvent } from '../core/fx/try-store.ts'
+import { isLocalLabAutoApprovalOrigin, type CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
+import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
 import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
 import { authorizeStateChange, type StateChangeApprovalContext } from '../boundary/transport/approval-judge.ts'
 import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
@@ -26,8 +31,8 @@ import type { LiveRunGraph } from './live-adapters.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Phase } from '../../domain/run.ts'
+import type { LabGateway } from '../../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../../domain/lab-vendor-routes.ts'
-import type { ChainStepStatus } from '../../step-status.ts'
 import { phase0TransportDeadReason, type Phase0TransportDeadReason } from '../discovery/providers/phase0/edge-wall.ts'
 
 /** Stable, actionable denial code for an unapproved public-target state change (kept in audit meta + events). */
@@ -57,24 +62,20 @@ function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly Na
   return Object.fromEntries(out)
 }
 
-/** Public Tier-3 state change: active operator lease (shared `authorizeStateChange`, as v8), else Tier-3 `yolo` (never `prod_readonly`
+/** Public Tier-3 state change: approved only under Tier-3 `yolo` (never `prod_readonly`
  * or race/RCE/compressed/method-override shapes). Denials emit an explicit `state_change_requires_approval` event; never silent. */
 function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[], denied: Set<string>,
   origin: CanonicalOrigin, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
-  const leaseAuthorizes = host.storage.approvalLeaseAuthorizer(f.id)
-  const leased = authorizeStateChange({
-    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, leaseAuthorizes,
-  })
-  if (leased.approved) return STATE_CHANGE_APPROVED
-  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400), readOnlyEnv = f.environmentMode === 'prod_readonly'
+  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+  const readOnlyEnv = host.storage.scopePolicy(f).mode === 'prod_readonly'
   const hardEscalation = !c || Boolean(c.isRaceBurst || c.isRceProof || c.hasCompressedBody || c.hasMethodOverride), worker = host.storage.worker(assignmentId)
   if (f.capabilityTier >= 3 && f.approvalPolicy === 'yolo' && !readOnlyEnv && !hardEscalation && worker) {
     host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null, rationale: 'v9 Option 7 autonomous Tier-3 state change',
-      requestPreview: preview, decision: 'approved', decidedBy: 'auto-yolo', riskLevel: 'medium', policyNote: 'Autonomous (yolo) policy on an approved in-scope origin; broker hard invariants enforced.', secrets })
+      decision: 'approved', decidedBy: 'auto-yolo', riskLevel: 'medium', policyNote: 'Autonomous (yolo) policy on an approved in-scope origin; broker hard invariants enforced.', secrets })
     return STATE_CHANGE_APPROVED
   }
   const detail = readOnlyEnv ? 'prod_readonly environment never permits state changes' : f.capabilityTier < 3 ? 'run capability tier is below 3' : f.approvalPolicy === 'strict' ? 'strict approval policy'
-    : f.approvalPolicy === 'yolo' ? 'request shape always requires explicit human approval' : 'no active approval lease for this route'
+    : f.approvalPolicy === 'yolo' ? 'request shape always requires explicit human approval' : 'no approval for this route'
   const key = `${origin} ${method.toUpperCase()} ${pathAndQuery} ${detail}`
   if (!denied.has(key) && denied.size < 200 && denied.add(key)) host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${V9_STATE_CHANGE_DENIAL_CODE}): ${preview}`, { assignmentId, origin, method: method.toUpperCase(),
     path: redact(pathAndQuery, secrets).slice(0, 512), reason: V9_STATE_CHANGE_DENIAL_CODE, code: V9_STATE_CHANGE_DENIAL_CODE, detail })
@@ -94,7 +95,7 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
     ? disposableTargetOf(disposableObjects, origin, pathAndQuery) : NOT_DISPOSABLE_TARGET
   const verdict = authorizeStateChange({
     runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision,
-    context: c ? { ...c, disposableTarget } : null, localLabAutoApproval: true,
+    context: c ? { ...c, disposableTarget } : null, localLabAutoApproval: isLocalLabAutoApprovalOrigin(origin),
   })
   if (verdict.approved && !verdict.refusal && disposableTarget.kind === 'disposable_run_created') {
     const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
@@ -108,7 +109,7 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
   const worker = host.storage.worker(assignmentId)
   const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
   if (worker) host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null,
-    rationale: 'v9 local-lab shared explore hop state change', requestPreview: preview, decision: 'denied', decidedBy: 'auto-review:local-lab',
+    rationale: 'v9 local-lab shared explore hop state change', decision: 'denied', decidedBy: 'auto-review:local-lab',
     riskLevel: 'high', policyNote: `${verdict.refusal.code}: ${verdict.refusal.reason}`, secrets })
   else host.storage.event(f.id, 'v9.state_change_denied', `v9 local-lab recon state change refused (${verdict.refusal.code}): ${preview}`,
     { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
@@ -158,7 +159,7 @@ export function buildV9Grant(
   reconAlternative: ReconIsolatedAlternative, disposableObjects: RunDisposableObjectPort,
 ): Grant {
   const project = host.storage.project(run.projectId)
-  const allowLocalLab = project.environment === 'local-lab'
+  const allowLocalLab = isLabProject(project)
   const permittedAtAdmission = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   const readMaxRps = (): number => { try { return host.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin } catch { return run.maxRpsPerOrigin } }
   const deniedStateChanges = new Set<string>(), allowedPorts = v9ApprovedOriginPorts(permittedAtAdmission)
@@ -169,10 +170,10 @@ export function buildV9Grant(
     // The lab's faked vendor pages (`lab-vendor-route.ts`): browser-navigable through the lab gate, never a target. Read
     // live, so routes a mid-run `kovo lab boot` re-registers (a new gate address or CA) apply to the next visit.
     get labVendorRoutes(): LabVendorRoutes { return projectLabVendorRoutes(host.storage, project.id) },
+    get labGateway(): LabGateway { return projectLabGateway(host.storage, project.id) },
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,
-    approvalLeases: (o, m, p, ph) => allowLocalLab ? false : host.storage.approvalLeaseAuthorizer(run.id)(o, m, p, ph),
     mintCanary: (purpose, origin) => { const m = host.canaryBroker.mintCanary(run.id, purpose, origin, { storage: host.storage, assignmentId }); return { httpUrl: m.httpUrl, url: m.url } },
     canRead: origin => {
       if (host.signal.aborted) return false
@@ -193,7 +194,8 @@ export function buildV9Grant(
     audit: (action, target, status, meta) => {
       const d = auditMetaDetail(meta, secrets), what = [d.method, d.path, 'on'].filter(Boolean).join(' ')
       const message = `v9 broker ${action}: ${what === 'on' ? '' : `${what} `}${target.slice(0, 180)}${d.reason ? ` (${d.reason.slice(0, 180)})` : ''}`
-      try { host.storage.event(run.id, `broker.${action}`, message, { assignmentId, origin: target, ...(status !== undefined ? { status } : {}), ...d }) } catch { /* ignore if closed */ }
+      const detail = { assignmentId, origin: target, ...(status !== undefined ? { status } : {}), ...d }
+      tryRecordEvent(host.storage, run.id, `broker.${action}`, message, detail)
     },
   }
 }
@@ -213,7 +215,7 @@ const PRE_INVESTIGATION_PHASE: Readonly<Record<Phase, boolean>> = {
 export function markV9InvestigationPhase(host: Pick<LiveRunGraph, 'storage'>, run: Run): void {
   try {
     const fresh = host.storage.run(run.id)
-    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.updateRun(run.id, { phase: 'investigation' })
+    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.send(run.id, On.Enter({ phase: 'investigation' }))
   } catch { /* store closed / run gone: the phase is cosmetic and finalize still closes the run */ }
 }
 
@@ -245,7 +247,7 @@ export function recordV9OriginCoverage(
     const st = stats.get(normalizeBreakerOrigin(asset.origin)), outcome = st ? hostCoverageOutcome(st) : ''
     if (!st || (st.responses === 0 && !st.quarantined)) continue
     const worker = asset.id === primary.assetId ? primary : host.storage.makeWorker(run, 'investigation', asset, v9OriginSweepTitle(asset.origin), `v9 Option 7 sweep coverage for ${asset.origin}.`)
-    if (worker !== primary) host.storage.updateWorker(worker.id, { status: st.quarantined ? 'failed' : 'complete', lease: null, leaseExpiresAt: null, outcome })
+    if (worker !== primary) host.storage.sendWorker(worker.id, st.quarantined ? OnWorker.Fail() : OnWorker.Finish(), { outcome })
     host.storage.addFact(run, worker, { kind: 'note', origin: asset.origin, summary: `v9 origin coverage: ${outcome}`,
       data: { v9OriginStatus: st.quarantined ? 'quarantined' : 'probed', responses: st.responses, timeouts: st.timeouts,
       throttled: st.throttled, tarpitExempt: st.tarpitExempt, recoveries: st.recoveries }, secrets })
@@ -431,31 +433,6 @@ export function createV9CoverageLedger(
       return closed
     },
   }
-}
-
-/** Whether a seeded step is still open at v9 close; exhaustive over `ChainStepStatus` so a new status must be classified. */
-function isOpenSeededStep(status: ChainStepStatus): boolean {
-  switch (status) {
-    case 'pending': case 'ready': case 'running': case 'blocked': return true
-    case 'complete': case 'tainted': case 'canceled': case 'infra_failed': case 'turn_capped': case 'nudged_out':
-    case 'rotated_partial': case 'model_failure': return false
-    default: return assertNever(status)
-  }
-}
-
-/** Cancel every open Phase-0 seeded chain step at v9 close, so Workflow `queuedSteps` drains. */
-export function settleV9SeededSteps(storage: Store, run: Run, assignmentId: string): { canceled: number } {
-  let canceled = 0
-  const goalRevision = storage.run(run.id).goalRevision
-  for (const step of storage.listChainSteps(run.id, goalRevision)) {
-    if (!isOpenSeededStep(step.status)) continue
-    storage.updateChainStep(step.id, { status: 'canceled' }); canceled += 1
-  }
-  if (canceled > 0) {
-    const message = `Option 7 v9 canceled ${canceled} open seeded step(s).`
-    storage.event(run.id, 'v9.option7.steps_settled', message, { canceled, assignmentId })
-  }
-  return { canceled }
 }
 
 /** Persist one threat-model entry per approved origin (the Report's Threat Model section). */

@@ -84,7 +84,7 @@ const cells = cases.flatMap(c => {
     cell(c.id, 'clean_twin', fp, { kind: 'held', statuses: [403] }),
   ]
 })
-const report = buildGauntletReport({ mode, seed: 1, runDir: null, cells, cases, wallMs: 1 })
+const report = buildGauntletReport({ mode, seed: 1, runDir: null, cells, cases, wallMs: 1, counters: {} })
 process.stdout.write(JSON.stringify(report) + '\\n')
 process.exitCode = report.gate.kind === 'pass' ? 0 : 1
 `

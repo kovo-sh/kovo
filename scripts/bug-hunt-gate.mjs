@@ -4,13 +4,16 @@
  * with zero LLM calls, whether the recurring defensive QA audit runs the full multi-lens sweep
  * (`RUN_FULL`), only the `$0` soak (`SOAK_ONLY`), or yields to a red main (`YIELD_RED_MAIN`).
  * `RUN_FULL` emits the wide fan-out plan (BUG-HUNT-UPGRADE a):
- *   - `lenses`: every lens, all on `opus`;
- *   - `hotspotLenses`: the top P0/P1-density directory buckets from the ledger;
+ *   - `lenses`: every lens, all on `opus`; a lens with a `scope` covers only what that field says;
+ *   - `hotspotLenses`: the top P0/P1-density directory buckets from the ledger, minus kernel directories;
  *   - `deltaShards`: `lastAuditedSha..HEAD` production changes grouped into directory shards, each with a
  *     git `pathspec` the room renders as one `git diff` per shard;
- *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep).
- *   - `adtDebtHotspots`: the top primitive-obsession clusters (`check-adt-primitive-debt.mts` scan, in-process),
- *     attached to the `golden-arch` lens as context and repeated top-level for Step 3d structural briefs.
+ *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep), minus kernel files.
+ *   - `adtDebtHotspots`: the top primitive-obsession clusters outside kernel files (`check-adt-primitive-debt.mts` scan,
+ *     on a pool node when this host has no packages; `adtDebtUnavailable` = why there is no answer), attached to the
+ *     `golden-arch` lens as context and repeated top-level for Step 3d structural briefs.
+ * Kernel code (`kernelMembership`) is read only where it changed, through `deltaShards`: no standing lens,
+ * hotspot, debt cluster or sibling sweep names it (BUGHUNT-REAL-CASES c).
  * Every non-red output also carries `classFlushAlerts` and `structuralEscalations` (recurring P0/P1 classes
  * to escalate to the coordinator for a structural fix: `burst` / `recurred_after_fix` / `consecutive_cycles`).
  * Consumer: the bug-hunt room reading this `--json` output; the room-doc step listing these fields
@@ -22,12 +25,17 @@
  *   | --mark-audited <sha> [--advance-rotation 2] [--summary <json>] | --record-finding <json>
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / busy ledger lock / git failure.
  */
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { rankClusters, scanRepo } from './check-adt-primitive-debt.mts'
+import { kernelMembership } from './kernel-manifest-membership.ts'
+import { askAdtDebtHotspots } from './lib/adt-debt-ask.mts'
+import {
+  activeLeases,
+  changedFileLoc,
+  computeDelta,
+  PRODUCTION_PATHSPEC,
+} from './lib/bug-hunt-git.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { CLOSED_STATUSES, OPEN_STATUSES, fail, isObj } from './lib/fingerprint-ledger.mjs'
@@ -41,20 +49,21 @@ import {
   updateLedger,
 } from './lib/fingerprint-ledger.mjs'
 
+export { activeLeases, computeDelta, PRODUCTION_PATHSPEC }
+
 export const LENSES = Object.freeze([
-  ...['storage-ui-mcp', 'kernel-replay-narrative', 'c16-protocol-floor'],
-  ...['real-cve-circularity', 'lifecycle-concurrency', 'accel-vel-infra'],
-  'golden-arch',
+  ...['storage-ui-mcp', 'c16-protocol-floor', 'real-cve-circularity'],
+  ...['lifecycle-concurrency', 'accel-vel-infra', 'golden-arch'],
 ])
+/** What a lens leaves out, emitted as its `scope`; a lens without an entry has no such limit. */
+const LENS_SCOPES = Object.freeze({
+  'c16-protocol-floor':
+    'only files that are no kernel files: skip every file listed in scripts/kernel-manifest.json, ' +
+    'src/server/kernel/** and src/server/proof-kernel/**',
+})
 /** Every lens runs on regular `opus`. */
 const LENS_MODEL = 'opus'
-/** Production paths only: test dirs and `*.test.*` files never count toward the diff gate. */
-export const PRODUCTION_PATHSPEC = Object.freeze([
-  ...['src', 'scripts', 'packages', 'worker', ':(exclude)tests'],
-  ...[':(exclude,glob)**/tests/**', ':(exclude,glob)**/*.test.*'],
-])
 const MAX_RUNS = 50
-const MAX_LEASE_FILES = 400
 const MAX_FINGERPRINTS = 500
 // The one state resolver merge-stream.sh / sync-priorities.mjs use, so the gate sees the real red lock.
 const STATE_DIR = resolveKovoStateDir()
@@ -73,36 +82,12 @@ const LOAD_OPTIONS = Object.freeze({ rotationModulo: LENSES.length })
 export const loadLedger = path => loadSharedLedger(path, LOAD_OPTIONS)
 
 /** Every lens on `opus`, every cycle. */
-export const selectLenses = () => LENSES.map(lens => ({ lens, model: LENS_MODEL }))
-
-/**
- * Per-file changed LOC (added + deleted) for production paths in `range`. `-z` keeps paths unquoted;
- * renames report the destination path; binary files count 0.
- */
-function changedFileLoc(repo, range) {
-  const out = git(repo, ['diff', '--numstat', '-z', range, '--', ...PRODUCTION_PATHSPEC])
-  const tokens = out.split('\0')
-  const files = []
-  for (let i = 0; i < tokens.length; i++) {
-    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(tokens[i])
-    if (!m) continue
-    let file = m[3]
-    if (file === '') {
-      file = tokens[i + 2] ?? ''
-      i += 2
-    }
-    const loc = [m[1], m[2]].reduce((n, v) => n + (v === '-' ? 0 : Number(v)), 0)
-    if (file) files.push({ file, loc })
-  }
-  return files
-}
-
-export function computeDelta(repo, baseSha) {
-  const range = `${baseSha}..HEAD`
-  const revs = git(repo, ['rev-list', '--no-merges', range, '--', ...PRODUCTION_PATHSPEC])
-  const loc = changedFileLoc(repo, range).reduce((n, f) => n + f.loc, 0)
-  return { range, nonTestCommits: revs.split('\n').filter(Boolean).length, nonTestChangedLoc: loc }
-}
+export const selectLenses = () =>
+  LENSES.map(lens => ({
+    lens,
+    model: LENS_MODEL,
+    ...(LENS_SCOPES[lens] ? { scope: LENS_SCOPES[lens] } : {}),
+  }))
 
 /**
  * Directory bucket for a repo-relative path: `src/server/<dir>` under `src/server/`, otherwise the
@@ -120,9 +105,21 @@ function bucketOf(path) {
 
 const TEST_EXCLUDES = PRODUCTION_PATHSPEC.filter(p => p.startsWith(':(exclude'))
 
-/** Highest P0/P1-density buckets in the ledger (all statuses): top `count` with `>= minP1s`. */
+/** Are more than half of the production files `spec` covers in `repo` kernel files? */
+function isMostlyKernel(repo, spec, isKernel) {
+  const out = git(repo, ['ls-files', '-z', '--', spec, ...TEST_EXCLUDES])
+  const files = out.split('\0').filter(Boolean)
+  return files.filter(isKernel).length * 2 > files.length
+}
+
+/**
+ * Highest P0/P1-density buckets in the ledger (all statuses): top `count` with `>= minP1s`. A bucket of all or
+ * mostly kernel files is passed over and the next one takes its place.
+ */
 function selectHotspotLenses(
+  repo,
   ledger,
+  isKernel,
   { count = HOTSPOT_LENS_COUNT, minP1s = HOTSPOT_MIN_P1S } = {},
 ) {
   const byBucket = new Map()
@@ -134,7 +131,7 @@ function selectHotspotLenses(
     byBucket.set(bucket, entry)
   }
   return [...byBucket.values()]
-    .filter(b => b.p1Count >= minP1s)
+    .filter(b => b.p1Count >= minP1s && !isMostlyKernel(repo, b.spec, isKernel))
     .sort((a, b) => b.p1Count - a.p1Count || a.bucket.localeCompare(b.bucket))
     .slice(0, count)
     .map(b => ({
@@ -203,61 +200,6 @@ function previousAuditMs(repo, ledger) {
   return Number.isFinite(at) ? Math.min(at, committedMs) : committedMs
 }
 
-const unquote = p => p.replace(/^.* -> /, '').replace(/^"|"$/g, '')
-const porcelainPaths = out =>
-  out.split('\n').flatMap(l => (l.length > 3 ? [unquote(l.slice(3))] : []))
-
-const realOrSelf = p => {
-  try {
-    return realpathSync(p)
-  } catch {
-    return resolve(p) // not created yet: nothing can live inside it, so the lexical path is exact
-  }
-}
-/** `${KOVO_CACHE_DIR:-~/.cache/kovo}/tmp`: where the host checks out its own detached gate/review worktrees. */
-const hostTmpRoot = env =>
-  realOrSelf(join(env.KOVO_CACHE_DIR?.trim() || join(homedir(), '.cache', 'kovo'), 'tmp'))
-const isInside = (path, root) => {
-  const rel = relative(root, realOrSelf(path))
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-}
-
-/**
- * Dirty files across every non-main worktree, so auto-fix dispatch never collides with a lease. Host-owned
- * temp worktrees (detached AND under `${KOVO_CACHE_DIR}/tmp`: warm gate slots, merge manifests, post-merge
- * reviews) are not agent leases and are skipped; the count stays visible in `skippedHostWorktrees`. Every
- * branch-carrying worktree is kept wherever it lives.
- */
-export function activeLeases(repo, env = process.env) {
-  const blocks = (git(repo, ['worktree', 'list', '--porcelain'], true) ?? '').split('\n\n')
-  const tmpRoot = hostTmpRoot(env)
-  const files = new Set()
-  const worktrees = []
-  let skippedHostWorktrees = 0
-  blocks.forEach((block, idx) => {
-    const lines = block.split('\n')
-    const path = lines.find(l => l.startsWith('worktree '))?.slice(9)
-    const branch = lines.find(l => l.startsWith('branch '))?.slice(18) ?? null
-    const skip = lines.includes('bare') || lines.some(l => l.startsWith('prunable'))
-    if (idx === 0 || !path || skip || branch === 'main' || !existsSync(path)) return
-    if (branch === null && lines.includes('detached') && isInside(path, tmpRoot)) {
-      skippedHostWorktrees += 1
-      return
-    }
-    const status = git(path, ['status', '--porcelain', '--untracked-files=all'], true)
-    const dirty = status === null ? [] : porcelainPaths(status)
-    if (dirty.length) worktrees.push({ path, branch, dirty: dirty.length })
-    for (const f of dirty) files.add(f)
-  })
-  const sorted = [...files].sort()
-  return {
-    activeLeaseFiles: sorted.slice(0, MAX_LEASE_FILES),
-    activeLeaseFilesTruncated: sorted.length > MAX_LEASE_FILES,
-    skippedHostWorktrees,
-    worktrees,
-  }
-}
-
 export function fingerprintsByStatus(ledger) {
   const entries = Object.entries(ledger.findings)
   const pick = st => entries.filter(([, f]) => st.includes(f?.status)).map(([fp]) => fp)
@@ -315,14 +257,19 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
 function fanOutPlan(repo, ledger, range) {
   // `range` is null exactly on an initial run (no reachable prior audit): every fixed P0/P1 is a sweep.
   const sinceMs = range ? previousAuditMs(repo, ledger) : null
-  const adtDebtHotspots = rankClusters(scanRepo(repo).hits).slice(0, HOTSPOT_LENS_COUNT)
+  const isKernel = kernelMembership(repo)
+  const debt = askAdtDebtHotspots(repo, HOTSPOT_LENS_COUNT)
+  const adtDebtHotspots = debt.kind === 'answered' ? debt.value : []
   return {
     lenses: selectLenses().map(l => (l.lens === 'golden-arch' ? { ...l, adtDebtHotspots } : l)),
     adtDebtHotspots,
-    hotspotLenses: selectHotspotLenses(ledger),
+    ...(debt.kind === 'answered' ? {} : { adtDebtUnavailable: debt.reason }),
+    hotspotLenses: selectHotspotLenses(repo, ledger, isKernel),
     deltaShards: range ? planDeltaShards(changedFileLoc(repo, range)) : [],
     siblingSweepsSince: sinceMs === null ? null : new Date(sinceMs).toISOString(),
-    siblingSweeps: fixedSiblingSweeps(ledger, { sinceMs }),
+    siblingSweeps: fixedSiblingSweeps(ledger, { sinceMs }).filter(
+      s => typeof s.file !== 'string' || !isKernel(s.file.trim()),
+    ),
   }
 }
 

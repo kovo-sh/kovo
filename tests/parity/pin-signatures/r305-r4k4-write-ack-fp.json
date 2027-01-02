@@ -1,4 +1,4 @@
 {
   "id": "r305-r4k4-write-ack-fp",
-  "signature": "proof_receipt/impact:remediation_access_denied"
+  "signature": "surviving_evaluator/rbac_core:granted_after_not_substantive+mutation_not_committed+twin_mutation_not_committed"
 }

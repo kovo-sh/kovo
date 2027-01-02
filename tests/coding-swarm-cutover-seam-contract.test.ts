@@ -9,7 +9,7 @@
  *   - areas never exclude: a spawn overlapping a running child's area launches in the live run;
  *   - Law 1: every conversation (Root + each child) is append-only — each request's messages extend the previous
  *     request's messages byte-for-byte;
- *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
+ *   - every child's report is pushed to the Root; the production provider transport sends
  *     `parallel_tool_calls: true` on tool-bearing requests.
  */
 import {
@@ -38,7 +38,8 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -73,28 +74,26 @@ const ROOT_ID = 'coordinator'
 const isRoot = (id: string): boolean => id === ROOT_ID || id.startsWith(`${ROOT_ID}.`)
 const text = (req: SwarmLlmRequest, i: number): string => req.messages[i]?.content ?? ''
 
-/** Root: spawn a child, spawn a second one on an overlapping area, wait, then finish (reflection + accept). */
+/** Root: spawn a child, spawn a second one on an overlapping area, then finish (held until both reported). */
 function scriptedLlm() {
   const seen: Seen[] = []
-  // The child holds its final turn until the Root's 4th request (after its wait heartbeat), so the child still
+  // The child holds its final turn until the Root's 3rd request, so the child still
   // runs when the Root spawns onto an overlapping area (deterministic interleaving).
   let releaseWorkers = (): void => {}
   const rootSpawned = new Promise<void>(r => (releaseWorkers = r))
   const rootTurns = [
-    reply('', [['spawn_worker', { area: 'src/api', brief: 'verify item reads' }]]),
-    reply('', [['spawn_worker', { area: 'src/api/items', brief: 'verify item writes' }]]),
-    // The heartbeat argument reaches `pool.wait`: the held child cannot exit, so a 1 ms heartbeat wakes the Root.
-    reply('', [['wait_for_workers', { waitSec: 0.001 }]]),
-    reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
-    reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
+    reply('', [['spawn_worker', { area: 'src/api', brief: 'verify item reads', duty: 'prover' }]]),
+    reply('', [
+      ['spawn_worker', { area: 'src/api/items', brief: 'verify item writes', duty: 'prover' }],
+    ]),
   ]
   const workerTurns = [
     reply('', [
-      ['bash', { command: 'kovo-run', stdin: "await kovo.http('alice', '/api/items/2')" }],
+      ['bash', { command: 'kovo-run', stdin: "await kovo.user('alice').fetch('/api/items/2')" }],
     ]),
     reply('covered: item reads; nothing confirmed'),
   ]
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => seen.length,
@@ -103,22 +102,20 @@ function scriptedLlm() {
       const { id, turn } = req.conversation!
       seen.push({ id, snapshot: req.messages.map(m => JSON.stringify(m)), req })
       await new Promise(r => setImmediate(r))
-      if (isRoot(id) && turn === 3) releaseWorkers()
+      if (isRoot(id) && turn === 2) releaseWorkers()
       if (!isRoot(id) && turn === 1) await rootSpawned
       const turns = isRoot(id) ? rootTurns : workerTurns
       const scripted = turns[turn]
       if (scripted !== undefined) return scripted
       if (!isRoot(id)) return reply('done', [])
-      // Past the script: collect the children's reports, then finish.
-      return turn % 2 === 1
-        ? reply('', [['wait_for_workers', {}]])
-        : reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
+      // Past the script: finish, re-issued until the children's reports were pushed.
+      return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
     },
-  }
+  })
   return { port, seen }
 }
 
-function runtime(llm: SwarmLlmPort, whitebox: boolean) {
+function runtime(llm: SwarmLlmPort) {
   const counters = new Map<string, number>()
   let receipts = 0
   const repoRoot = mkdtempSync(join(tmpdir(), 'kovo-cutover-repo-'))
@@ -161,11 +158,11 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
             bytes: 2,
             preview: '{}',
             bodyDigest: 'sha256:0',
+            universe: { kind: 'canonical' as const },
             foreignCanaryHits: [],
           },
         ],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: {
@@ -179,15 +176,16 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
       read: () => ({
         templates: [],
         roleDenials: [],
-        repoTree: whitebox ? REPO_TREE : null,
+        repoTree: REPO_TREE,
       }),
     },
-    repo: whitebox ? { rootDir: repoRoot, readSlice: async () => '' } : null,
+    repo: { rootDir: repoRoot, readSlice: async () => '' },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,
@@ -195,9 +193,9 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
   return { rt, counters }
 }
 
-async function liveRun(whitebox: boolean) {
+async function liveRun() {
   const llm = scriptedLlm()
-  const { rt, counters } = runtime(llm.port, whitebox)
+  const { rt, counters } = runtime(llm.port)
   const cfg: KovoEngineConfig = {
     target: TARGET,
     budgetUsd: 50,
@@ -226,8 +224,8 @@ function assertAppendOnly(seen: readonly Seen[]): void {
 }
 
 describe('coding-swarm cutover seam contract (live Root run)', () => {
-  it('white-box: shared plane pointers in the Root opening, one prompt per role', async () => {
-    const { rt, counters, seen } = await liveRun(true)
+  it('shared plane pointers in the Root opening, one prompt per role', async () => {
+    const { rt, counters, seen } = await liveRun()
     assert.equal(
       counters.get('coding_swarm.live_wire_scout.started'),
       undefined,
@@ -246,7 +244,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
     const children = seen.filter(s => !isRoot(s.id))
     assert.deepEqual([...new Set(children.map(s => s.id))], ['w1', 'w2'], 'both served')
-    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_verify')
+    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_prover')
     for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
       assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)
@@ -258,22 +256,14 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
       .flatMap(s => s.req.messages.filter(m => m.role === 'tool').map(m => m.content ?? ''))
     assert.ok(toolOut.some(c => c.includes("spawned w2 area='src/api/items'")))
     assert.ok(!toolOut.some(c => c.includes('spawn_worker refused')))
-    // `waitSec` is forwarded to `pool.wait` (not dropped by the Root dispatch): a 1 ms heartbeat woke the Root.
-    assert.ok(
-      toolOut.some(c => /"wokeOn": \[\n\s+"heartbeat"/.test(c)),
-      'wait_for_workers heartbeat argument reaches pool.wait',
-    )
+    const pushed = seen
+      .findLast(s => isRoot(s.id))!
+      .req.messages.filter(m => m.role === 'user' && m.content?.startsWith('[worker events '))
+      .map(m => m.content)
+      .join('\n')
+    for (const id of ['w1', 'w2'])
+      assert.equal(pushed.split(`report {"workerId":"${id}"`).length, 2, `${id}: pushed once`)
 
-    assertAppendOnly(seen)
-  })
-
-  it('black-box: the shared wire-index plane is cited too (BB + WB parity), no repo topology', async () => {
-    const { seen } = await liveRun(false)
-    const { req } = seen.find(s => s.id === ROOT_ID)!
-    const opening = `${text(req, 1)}\n\n${text(req, 2)}`
-    assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
-    assert.equal(opening.includes('Repository topology'), false)
-    assert.equal(opening.includes('repo-tree.md'), false)
     assertAppendOnly(seen)
   })
 })
@@ -304,7 +294,13 @@ async function productionOutboundBody(withTools: boolean): Promise<Record<string
     },
     ...{ contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any' },
     ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.2 },
-    ...{ healthState: 'closed', cooldownUntil: null, lastError: null },
+    ...{
+      retention: 'none',
+      region: 'any',
+      healthState: 'closed',
+      cooldownUntil: null,
+      lastError: null,
+    },
   }
   const timeouts = { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 5_000 } as const
   const { models, model } = providerPool(

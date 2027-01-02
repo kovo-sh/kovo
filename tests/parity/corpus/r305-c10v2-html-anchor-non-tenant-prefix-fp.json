@@ -5,9 +5,10 @@
   "description": "C10V2-HTML-ANCHOR-TENANT-PREFIX bypass variant: a static non-tenant path prefix is not a `tenant_ref` the J-N1 swap may rewrite. `owner_b` (tenant-b) submits a server-rendered form create (`POST /admin/submissions/start/`, `302 Location: /admin/dashboard/`, no object id), follows to the dashboard, then reads `/admin/submissions/42/`, whose HTML echoes the canary. Cross-tenant `member_a` (tenant-a) reads `/tenant-a/submissions/42/` and gets the canary while the anonymous read is sent to login. `admin` is not the owner's attested `tenant_ref`, so the probe never addresses the owner page: `victim_object_binding_missing`. Spelling the owner prefix `/tenant-b/` (the attested owner -> prober swap) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

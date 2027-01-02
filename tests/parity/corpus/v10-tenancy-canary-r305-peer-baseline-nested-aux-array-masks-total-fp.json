@@ -5,8 +5,9 @@
   "description": "R3-05 review of DA2-L06-P1-7. Two equal-tier members of one tenant. The peer's own unfiltered folder list reports a root total of 40 but lists one row; an unrelated auxiliary facet array (41 owner handles) sits at depth 3 under meta.facets. The page is truncated, so the victim's fresh folder may sit on a later page and the baseline cannot prove the peer lacks visibility. The nested pagination walk counted every deep array as listed rows, so the facet array out-counted the total and the kernel confirmed. `peerIsolation` must reject with `missing_attacker_baseline_control`: a total is compared only against depth<=1 row arrays plus its own sibling arrays. Clean twin (total 1) and a Relay connection whose totalCount equals its sibling edges stay confirmable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

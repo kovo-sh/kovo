@@ -97,7 +97,7 @@ function fixture(t: TestContext) {
     base,
     head,
   } as BriefFinding
-  const opts = { kernel: false, chain: null, members: [], stall: null }
+  const opts = { kernel: false, chain: null, members: [], stall: null, rejections: [] }
   const lint = (text: string) => {
     const promptFile = join(root, `${Math.random().toString(16).slice(2)}.md`)
     writeFileSync(promptFile, text)

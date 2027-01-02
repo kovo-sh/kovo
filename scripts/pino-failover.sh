@@ -201,11 +201,11 @@ release_lease() {
 }
 
 # ── Merge-train host record ───────────────────────────────────────────────────────────────────────────────────────
-# The record lives where the queue reads it: merge-train-queue.mjs `queueStateDir` (scripts/lib/kovo-state-dir.mts
+# The record lives where the queue reads it: merge-train-queue-store.mts `queueStateDir` (scripts/lib/kovo-state-dir.mts
 # `resolveMergeTrainQueueDir`) -- resolved by that same function so writer and reader never disagree.
 train_host_file() {
-  # The module path travels by env: as argv[1] it would trip the queue module's own CLI main-guard.
-  PINO_FAILOVER_QUEUE_MODULE="${SCRIPT_DIR}/lib/merge-train-queue.mjs" node --input-type=module -e \
+  # The module path travels by env, never as argv[1].
+  PINO_FAILOVER_QUEUE_MODULE="${SCRIPT_DIR}/lib/merge-train-queue-store.mts" node --input-type=module -e \
     'const { pathToFileURL } = await import("node:url")
      const queue = await import(pathToFileURL(process.env.PINO_FAILOVER_QUEUE_MODULE).href)
      process.stdout.write(`${queue.queueStateDir()}/merge-train-host.json`)'
@@ -421,7 +421,9 @@ do_failback() {
     log "dry-run: would probe primary ${primary_url} (refuse with exit ${EXIT_PRIMARY_REFUSED} unless reachable)"
     log "dry-run: would flush: node ${BLOB_SYNC} --endpoint ${endpoint} --tier 1 --lease-id <recorded in ${lease_file}>"
     log "dry-run: would stop the systemd lease guardian"
-    log "dry-run: would run: systemctl --user stop $(printf '%s\n' "${SERVICES[@]}" | tac | paste -sd ' ')"
+    local unit stop_order=""
+    for unit in "${SERVICES[@]}"; do stop_order="${unit}${stop_order:+ ${stop_order}}"; done
+    log "dry-run: would run: systemctl --user stop ${stop_order}"
     log "dry-run: would run: tailscale serve reset"
     log "dry-run: would release the lease: node ${BLOB_SYNC} --endpoint ${endpoint} --lease release --lease-id <recorded>"
     log "dry-run: would re-probe primary ${primary_url} to verify handback"

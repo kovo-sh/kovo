@@ -72,6 +72,9 @@ function forkSentinelDirOf({
   switch (site.kind) {
     case 'private_write_dir':
       return site.hostDir
+    case 'guest_witness':
+      // The refused mint is what re-runs the round on an independent boot (`prove-sensor-clone-reach.ts`).
+      throw unavailable(`fork ${forkId} keeps its FS sentinels in its guest, not in a host dir`)
     case 'not_armed':
       throw unavailable(`fork ${forkId} mounts no FS sentinel dir (not_armed)`)
     case 'not_carried':

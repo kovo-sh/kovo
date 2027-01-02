@@ -32,6 +32,9 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.test'
 const WIRE: TurnWireOrigin = {
@@ -55,12 +58,13 @@ function workerRuntime(): MinimalSwarmRuntime {
     kernel: testKernelPort({ listOracles: () => ['bola'] }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 0,
     },
   }
@@ -76,7 +80,7 @@ function scriptedPort(turns: { text: string; stop?: TurnStopReason }[], seen: Co
         seen.push([...req.messages])
         const turn = turns[seen.length - 1]!
         const actions = extractActionsFromContent([{ type: 'text', text: turn.text }], WIRE)
-        return turn.stop ? attachTurnStopReason(actions, turn.stop) : actions
+        return ok(turn.stop ? attachTurnStopReason(actions, turn.stop) : actions)
       },
     },
     () => {},
@@ -112,24 +116,24 @@ describe('turn stop reason channel', () => {
 describe('worker loop: length-truncated text turn', () => {
   test('appends one continuation notice, keeps the truncated reply verbatim, finishes on the clean stop', async () => {
     const seen: ContextMessage[][] = []
-    const llm = scriptedPort(
-      [
-        { text: 'partial analysis of the route tab', stop: 'length' },
-        // The clean prose reply is warned once; the next one ends the child's session.
-        { text: 'area exhausted', stop: 'stop' },
-        { text: 'area exhausted', stop: 'stop' },
-      ],
-      seen,
+    const llm = endsByTask(
+      scriptedPort(
+        [
+          { text: 'partial analysis of the route tab', stop: 'length' },
+          { text: 'area exhausted', stop: 'stop' },
+        ],
+        seen,
+      ),
     )
     const counters: string[] = []
     const rt = workerRuntime()
     const root = mkdtempSync(join(tmpdir(), 'ha-w0-length-'))
     dirs.push(root)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: { ...rt, telemetry: { ...rt.telemetry, recordCounter: n => void counters.push(n) } },
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -142,7 +146,7 @@ describe('worker loop: length-truncated text turn', () => {
       toolOutputMaxBytes: 16_384,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(seen.length, 3, 'the truncated turn never ended the session')
+    assert.equal(seen.length, 2, 'the truncated turn never ended the session')
     assert.equal(
       counters.filter(n => n === 'coding_swarm_minimal.llm.length_continuation').length,
       1,

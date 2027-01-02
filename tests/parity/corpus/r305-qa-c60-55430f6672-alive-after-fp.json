@@ -5,10 +5,7 @@
   "description": "R3-05 rejecting FP pin for QA c60-55430f6672 (object-binding outsider control liveness). Outer case (the shared c106 verifyReceipt carrier, rejecting on the role-gated view split; verifyReceipt reads no session liveness): an outsider is refused a role-gated view of the note 403 and the only later 2xx on the outsider credential is GET /health, a route that also answers 200 credential-free. aliveAfter accepted that 2xx as proof the outsider session outlived the denial, so an expired-session 403 stood in for an authorization denial. `objectGraphPins` replay resolveObjectBindingGraph over the exact-template control: the public-route-only witness rejects negative_control_missing_or_csrf, while the clean twin whose later 2xx is GET /api/me (refused 401 credential-free) still binds read_reveals. Run by tests/qa-c60-55430f6672-alive-after-public-route-fp.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-credential-plane.ts",
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-audience.ts"
+      "src/server/kernel/support/auth-refusal.ts"
     ],
     "classes": [
       "bola",

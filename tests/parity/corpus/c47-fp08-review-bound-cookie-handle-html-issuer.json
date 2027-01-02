@@ -5,7 +5,8 @@
   "description": "R3-05 review bypass variant of C47 S0-D FP-08. The tenant-A owner creates a document. A second tenant-A persona (admin, not the anchor persona) opens the HTML collaboration panel, whose markup (not JSON) carries a server-issued login-required share link `/s/<token>`. The tenant-B member then GETs the document by id (`/api/docs/<id>`, an object-bound probe, not a collection read) presenting the share token only in a `cookie` header (`share_grant=<token>`), and receives the document; an anonymous GET of the same URL with the same cookie is 401. The token is a capability issued inside the victim tenant and handed to tenant B, not a missing tenant guard. Exercises an object-bound probe, a cookie carrier, a non-JSON issuer body, and a non-anchor victim-tenant issuer; no victim exchange addressed the token, so no anchor/write address exemption applies. Must reject with `intervening_share_or_grant`. Clean twin: the same by-id read without the cookie confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

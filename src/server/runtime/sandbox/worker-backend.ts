@@ -9,11 +9,14 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
 import { clamp, formatWorkerFailure } from './worker-backend-docker.ts'
 import { assertDaemonMountMode } from './daemon-profile.ts'
-import { allocateMountDir, MOUNTS, normalizeRwDirPermissions, toMountArg, WORKER_IMAGE_TAG, WORKER_UID } from './mount-manifest.ts'
+import { IPC_DIR_PREFIX, ownedDirPrefix } from './owned-shm-dir.ts'
+import { allocateMountDir, MOUNTS, normalizeRwDirPermissions, toMountArg, WORKER_UID } from './mount-manifest.ts'
+import { WORKER_IMAGE_TAG } from './worker-image-tag.ts'
 import {
   cachedDaemonCpuCount, cachedWorkerPortabilityPlan, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv, workerIdentityArgs,
 } from './worker-backend-portability.ts'
 import { runEngineArgvSyncAs, spawnEngineArgv } from '../lab/container-engine-runner.ts'
+import { UNLOGGED } from '../lab/sandbox-rule-log-driver.ts'
 import {
   prepareReposMount as stageReposMount, resolveReposMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
 } from './worker-backend-mounts.ts'
@@ -195,7 +198,8 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv = process.env): nu
 
 /** Per-container host tmpfs (or DooD scratch) dir mounted at `/kovo-ipc` (one-shot and `--session`). */
 function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.env): string {
-  const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix: 'kovo-ipc-' })
+  const prefix = ownedDirPrefix(IPC_DIR_PREFIX)
+  const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix })
   try {
     normalizeRwDirPermissions(ipcDir, resolveWorkerSharedGid(env))
   } catch (error) {
@@ -293,6 +297,7 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
     ...workerIdentityArgs(cachedWorkerPortabilityPlan(mountEnv), WORKER_UID, sharedGid),
     '--read-only', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
+    ...UNLOGGED, // the attached CLI is the one reader of a worker's output
     '--pids-limit', String(pidsLimit),
     '--cpus', String(cpus),
     '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,
@@ -376,6 +381,7 @@ export class LinuxWorkerBackend implements WorkerBackend {
   reclaimInactive() {
     return this.reclaiming ??= (async () => {
       try {
+        await this.core.removeRetained()
         // This workspace's containers in any state, except this process's own.
         const { owner } = this.core
         if (owner) {

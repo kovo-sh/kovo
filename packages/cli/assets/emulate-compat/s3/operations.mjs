@@ -8,7 +8,7 @@ import {
 } from './signature.mjs'
 import {
   completeUpload, currentObject, deleteObject, deleteVersion, findVersion, isVersionId, listObjects, listVersions, newBucket,
-  putObject, putPart, startUpload,
+  packBuckets, putObject, putPart, startUpload, unpackBuckets,
 } from './store.mjs'
 
 /**
@@ -197,7 +197,7 @@ function requireWritable(headers, current) {
  * The fake S3 over a set of buckets and access keys.
  * @param {{ buckets: { name: string, publicRead: boolean }[], keys: readonly AccessKey[], endpointHost: string,
  *   now: () => number }} opts `endpointHost`: the fake's own host name (requests to it are path-style)
- * @returns {(req: import('../proxy.mjs').FixRequest) => Promise<Response>}
+ * @returns {((req: import('../proxy.mjs').FixRequest) => Promise<Response>) & { kept: import('../keep/keeper.mjs').Kept }}
  */
 export function createS3({ buckets: seeded, keys, endpointHost, now }) {
   /** @type {Map<string, Bucket>} */
@@ -604,7 +604,7 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
     return target.key === '' ? bucketOperation(call) : objectOperation(call, true)
   }
 
-  return async req => {
+  const serve = async req => {
     const response = req.method === 'OPTIONS' ? preflight(req) : await answer(req).catch(error => {
       if (error instanceof S3Error) return errorResponse(error.failure, req.method, error.headers)
       if (error instanceof URIError) return errorResponse(failure(400, 'InvalidURI', "Couldn't parse the specified URI."), req.method)
@@ -617,6 +617,16 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
     }
     return response
   }
+  /** @type {import('../keep/keeper.mjs').Kept} */
+  const kept = {
+    save: blobs => packBuckets(buckets, blobs),
+    load(saved, blobs) {
+      buckets.clear()
+      for (const [name, bucket] of unpackBuckets(saved, blobs)) buckets.set(name, bucket)
+    },
+    start() {},
+  }
+  return Object.assign(serve, { kept })
 }
 
 /** The CORS preflight of a browser upload: the fake lets any origin in, as a bucket set up for browser uploads does. */

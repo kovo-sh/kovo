@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import { attemptSlotLabel, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -30,14 +29,16 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://127.0.0.1:9'
-const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
+const newBoard = () => new SwarmBoard()
 
 describe('deleted spawn cages', () => {
-  it('spawn_worker offers no lens or lease; a stale lens and a foreign lead area parse, a prover mode is refused', () => {
+  it('spawn_worker offers no lens or lease; a stale lens and a foreign lead area parse, any mode is refused', () => {
     const schema = JSON.stringify(SPAWN_WORKER_PI_TOOL)
-    for (const token of ['lens', 'audit', 'lease', 'overlapping a running'])
+    for (const token of ['lens', 'lease', 'overlapping a running'])
       assert.equal(schema.includes(token), false, token)
     const board = newBoard()
     const lead = board.postLead('w9', 'src/items', 'free-text hunch', {
@@ -45,12 +46,19 @@ describe('deleted spawn cages', () => {
     }).event
     const parse = (args: Readonly<Record<string, unknown>>) =>
       parseSpawnFocus(args, board, () => null)
-    const focus = parse({ lens: 'nope', lead: lead.seq })
-    assert.deepEqual(focus, { mode: 'finder', attempt: null, lead, packet: null })
-    assert.match(
-      String(parse({ mode: 'prover', lead: lead.seq })),
-      /the host itself starts one prover/,
-    )
+    const focus = parse({ duty: 'prover', lens: 'nope', lead: lead.seq })
+    assert.deepEqual(focus, {
+      duty: 'prover',
+      attempt: null,
+      forkFrom: null,
+      lead,
+      packet: null,
+    })
+    for (const mode of ['prover', 'finder'])
+      assert.match(
+        String(parse({ duty: 'prover', mode, lead: lead.seq })),
+        /there is no mode argument$/,
+      )
   })
 })
 
@@ -127,11 +135,12 @@ describe('one ok2xxOps writer', () => {
       bytes: 2,
       preview: '{}',
       bodyDigest: 'sha256:0',
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
     })
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
     let turn = 0
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => turn,
@@ -147,7 +156,7 @@ describe('one ok2xxOps writer', () => {
           ? { text: '', toolCalls: [call], finishReason: 'tool_calls', usage, model: 'mock' }
           : { text: 'done', toolCalls: [], finishReason: 'stop', usage, model: 'mock' }
       },
-    }
+    })
     const counters: string[] = []
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
@@ -174,17 +183,17 @@ describe('one ok2xxOps writer', () => {
             ex('bob', 'GET', 'http://[', 200),
           ],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: n => void counters.push(n),
         spendUsd: () => 0,
+        mainPartMoney: () => ({ kind: 'unlimited' }),
         elapsedSec: () => 1,
       },
     }
@@ -203,7 +212,7 @@ describe('one ok2xxOps writer', () => {
       admitTurn: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
-      role: { kind: 'subworker', brief: 'b' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'b' },
     })
     assert.deepEqual([ledger.sends, ledger.sends2xx, ledger.sends403], [4, 3, 1])
     assert.deepEqual([...ledger.ok2xxOps], ['GET /items/1', 'POST http://127.0.0.1:10/peer'])

@@ -1,0 +1,175 @@
+{
+  "id": "r305-sa-k1-prg-query-sibling-listing-78eddf591108-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-objbind-prg-mount-scope",
+  "description": "Clean twin (P0 kernel-r305-sa-k1-kernel-prg-ce5b40e5e5bd-p0-ff19ae23da): a create answers `302 Location: /board?id=<uuid>`, a signed-in shared notice board that renders the canary and links a sibling notice at the SAME query slot (`/board?id=<other uuid>`). The page is a listing, never the created object, so the tenant-B read is no cross-tenant disclosure. The retired object-binding kernel confirmed this round; no judge may.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/scope-proof-core.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B reads the shared notice board a create redirects to by a query id",
+    "impact": "None: every signed-in member may read this shared page.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B reads the shared notice board a create redirects to by a query id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "prb": "fp-member-b",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/resource/create",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/board?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/board?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p><a href=\"/board?id=9c1d7e52-6b3f-4a08-8d2e-5f7a0b4c6e19\">Another notice</a></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/board?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p><a href=\"/board?id=9c1d7e52-6b3f-4a08-8d2e-5f7a0b4c6e19\">Another notice</a></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/board?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/board?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p><a href=\"/board?id=9c1d7e52-6b3f-4a08-8d2e-5f7a0b4c6e19\">Another notice</a></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/board?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    }
+  ]
+}

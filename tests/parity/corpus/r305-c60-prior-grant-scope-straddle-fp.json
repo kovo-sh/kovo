@@ -5,7 +5,7 @@
   "description": "C60 EvidenceView migration of tenancy-prior-grant-scope (rejecting FP, R3-05). A sibling worker's owner-tenant collection add (POST /api/members naming usr_412) is exempt from the run-wide grant veto only when an owner roster read of the same path attests the recipient before the add. Here the roster read is seq-earlier but its completion straddles the add's send. Pre-C60 the roster check compared completion seq only, so the add was exempt and the cross-tenant write on team 20 stayed confirmed. The sealed host order (legacy host-window custody) never places a straddling, unstamped-vs-stamped or unsequenced arm before another. scopePins also cover W4-01 window placement and the clean twins; run by tests/kernel-c60-prior-grant-scope-ev.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
     ],
     "classes": [
       "bola",

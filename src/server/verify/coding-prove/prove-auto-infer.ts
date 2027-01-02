@@ -28,6 +28,7 @@ import {
 } from '../../host-fact-evidence-view.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { EvidenceView } from '../../kernel/evidence-view/types.ts'
+import { isSessionUnattested } from '../../kernel/fact-graph/types.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
@@ -149,6 +150,36 @@ const sightingOf = (w: Witness): SightingExchange => ({
     body: w.fact.rawRequestBody,
   },
 })
+
+/** One recorded exchange of a round beside the ledger row the kernel reads it as. */
+export interface SealedSighting {
+  readonly ex: RecordedProveExchange
+  readonly at: SightingExchange
+}
+
+/**
+ * A whole round as the kernel's sighting ledger over `view`, the caller's own seal of the same hops (`null`: the host log
+ * does not attest and credit every hop, `view` misses one, or nobody knows whose answer the probe is).
+ */
+export function sealRoundSightings(
+  factLog: HostFactLog | null,
+  exchanges: readonly RecordedProveExchange[],
+  view: EvidenceView,
+): readonly SealedSighting[] | null {
+  if (factLog === null) return null
+  // Read by a caller whose session was over, the probe shows what a visitor sees, never what the persona may.
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind === 'one' && isSessionUnattested(slot.probe)) return null
+  const agreed = exchanges.map(ex => ({ ex, fact: agreeingFact(factLog, ex) }))
+  if (agreed.some(({ fact }) => fact === null)) return null
+  const logged = sealHostFactEvidence(factLog, null)
+  const hops = agreed.flatMap(({ ex, fact }) => {
+    const ref = view.ref(ex.exchangeId)
+    const credited = fact !== null && attest(logged, ex, fact) !== null
+    return credited && !('kind' in ref) ? [{ ex, at: sightingOf({ ex, fact, ref }) }] : []
+  })
+  return hops.length === exchanges.length ? hops : null
+}
 
 /** Exact JSON leaves of the sealed response equal to the folded `needle` (`0` on any unreadable or unbounded body). */
 function exactJsonLeaves(view: EvidenceView, ref: AttestedExchangeRef, needle: string): number {
@@ -412,7 +443,7 @@ export interface RoundFirstSight {
 }
 
 /**
- * The settled round's summary. Precedence mirrors `settleTenancy` exactly: only a tenancy read with no explicit adopt
+ * The settled round's summary. Precedence mirrors `settleBoundTenancy` exactly: only a tenancy read with no explicit adopt
  * settles the inference, only when {@link settlementAdoptedBindings} fed it, and only when the fed binding actually
  * supplies the baseline: a bound seed mint keeps the baseline unless {@link adoptGetFallbackBinding} hands it to the fed
  * adopt (a seed-mint-settled round is `not_applicable`, never gated by the Round 2 binding pair check).
@@ -435,7 +466,7 @@ export function roundFirstSightSummaryOf(
 }
 
 /**
- * `settleTenancy`'s seed-mint arbitration, re-derived without mutating the round's mints (`bindOwnerCanary` stamps the
+ * `settleBoundTenancy`'s seed-mint arbitration, re-derived without mutating the round's mints (`bindOwnerCanary` stamps the
  * owner it binds, so it reads copies): no bound seed mint, or an adopt-GET fallback that takes the baseline from it.
  */
 function firstSightSuppliesBaseline(

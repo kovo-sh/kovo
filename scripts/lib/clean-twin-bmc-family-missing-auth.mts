@@ -2,7 +2,7 @@
  * BMC family `missing_auth` (CWE-306). Pure; every trace is synthetic (`*.example.test`).
  *
  * One claim per kernel entry point (`k = 2..3`):
- *  - `read`: an anonymous read of a private entity, settled by `createKernel().evaluateTenancyCanary` (the oracle that
+ *  - `read`: an anonymous read of a private entity, settled by `createKernel().evaluateAnonymousPrivateRead` (the oracle that
  *    owns `unauth_probe_not_credential_free` and the private-object witness);
  *  - `update`: an anonymous write of it, settled by `createKernel().evaluateCausalProof` (whose `missing_authentication`
  *    family judges writes only).
@@ -234,7 +234,7 @@ function readVerdict(t: BoundedTrace<MissingAuthWireFacts>, canary: string): Bmc
   if (create === null || probe === null)
     return rejected('missing_auth', MALFORMED_SPEC, 'an arm is not in the round')
   const others = t.exchanges.filter(ex => ex !== create && ex !== probe).map(canaryExchange)
-  const v = createKernel().evaluateTenancyCanary({
+  const v = createKernel().evaluateAnonymousPrivateRead({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [

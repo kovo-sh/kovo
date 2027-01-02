@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/db-engine/mysql-mariadb.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const CTR = 'kovo-lab-db-00aa11bb22'
 
@@ -29,6 +29,7 @@ function gatedExec(): { exec: DbPlantExecutor; release: () => void } {
         })
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, release }

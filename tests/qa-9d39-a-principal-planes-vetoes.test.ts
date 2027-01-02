@@ -24,9 +24,7 @@ import type { DbRowInsertBracket } from '../src/server/kernel/causal/db-row-diff
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { servedRecord } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { wireRefusalStanding } from '../src/server/kernel/support/clean-wire-refusal.ts'
 import {
   principalPlanesOf,
@@ -36,6 +34,7 @@ import {
 } from '../src/server/kernel/support/principal-planes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const MARK = 'mk_7Qz2Wp9Lx4'
@@ -178,23 +177,23 @@ describe('QA-9D39-A owner-sent capability veto: GraphQL upload part named like i
     ),
   })
   it('rejects: the owner key is the file content of a part named `file` (the codec args hold `file: null`)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(load(UPLOAD_PIN)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(load(UPLOAD_PIN)))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('recall: the keyless clone still confirms', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(keyless(load(UPLOAD_PIN))))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  it('recall: the keyless clone still confirms (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(corpusTenancyInput(keyless(load(UPLOAD_PIN))))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })
 
 describe('QA-9D39-A clean wire refusal: a repeated `result` key never hides a surviving result', () => {
   it('rejects: the refused RPC issuer stays a full issuer and its invite redeems', () => {
-    const v = evaluateTenancyCanary(corpusTenancyInput(load(REFUSAL_PIN)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(load(REFUSAL_PIN)))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('recall: the same refusal without the repeated key is clean and the read confirms', () => {
+  it('recall: the same refusal without the repeated key is clean and the read confirms (now an open policy, Tier 2)', () => {
     const c = load(REFUSAL_PIN)
     const clean: PinnedCorpusCase = {
       ...c,
@@ -204,8 +203,8 @@ describe('QA-9D39-A clean wire refusal: a repeated `result` key never hides a su
           : e,
       ),
     }
-    const v = evaluateTenancyCanary(corpusTenancyInput(clean))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    const v = judgeRecordedTenancy(corpusTenancyInput(clean))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })
 
@@ -581,7 +580,7 @@ function visEx(e: VisEx, seq: number): TenancyCanaryExchange {
   }
 }
 /** Both creates send `type: folder`; the prober is denied on the baseline, then sends `extra` prober reads. */
-function drv002(extra: readonly VisEx[]): ReturnType<typeof evaluateTenancyCanary> {
+function drv002(extra: readonly VisEx[]): ReturnType<typeof judgeRecordedTenancy> {
   let seq = 1
   const at = (e: VisEx) => visEx(e, seq++)
   const setup = at({
@@ -635,7 +634,7 @@ function drv002(extra: readonly VisEx[]): ReturnType<typeof evaluateTenancyCanar
   })
   const probe = at({ id: 'prb', persona: 'member_b', status: 200, body: PROBER_VIEW })
   const postAnon = at({ id: 'post_anon', persona: null, status: 401, body: {} })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -669,17 +668,17 @@ const gqlRead = (data: unknown): VisEx => ({
 })
 
 describe('QA-9D39-A DRV-002 baseline denial reads every prober request plane and GraphQL `data` beside FORBIDDEN', () => {
-  it('TP: a lone prober denial on the baseline confirms', () => {
+  it('TP: a lone prober denial on the baseline confirms (now an open policy, Tier 2)', () => {
     const v = drv002([])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('FP: a GraphQL 200 serving the baseline `data` beside a typed FORBIDDEN keeps the veto', () => {
     const v = drv002([gqlRead({ folder: { id: BASE_ID, title: 'own folder' } })])
     assert.equal(v.confirmed, false, v.reason)
   })
-  it('TP: a GraphQL FORBIDDEN with null `data` serves nothing: the read confirms', () => {
+  it('TP: a GraphQL FORBIDDEN with null `data` serves nothing: the read confirms (now an open policy, Tier 2)', () => {
     const v = drv002([gqlRead({ folder: null })])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('FP: a served prober read naming the baseline id only in a request header keeps the veto', () => {
     const v = drv002([

@@ -15,7 +15,7 @@
 import { assertNever } from './merge-infra-verdict.mts'
 import { shellQuote } from './pool-remote-run.mts'
 
-/** Linux per-boot random UUID: changes on every boot, constant within one. */
+/** Linux per-boot random UUID: changes on every boot, constant within one (macOS: `kern.bootsessionuuid`). */
 export const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
 /** `<boot_id> <pid|->` of a run's remote temp dir (`-` = preflight allocated it; no remote script owns it yet). */
 export const REMOTE_OWNER_FILE = 'kovo-owner'
@@ -32,8 +32,12 @@ export function parseBootId(raw: string | null | undefined): string | null {
   return BOOT_ID_RE.test(v) ? v : null
 }
 
+/** macOS keeps the same kind of id (upper case) in a sysctl; a failed read prints nothing and fails. */
+const MAC_BOOT_ID_SH =
+  'u=$(PATH="$PATH:/usr/sbin" sysctl -n kern.bootsessionuuid 2>/dev/null) && [ -n "$u" ] && echo "$u" | tr A-F a-f'
+
 /** POSIX sh command substitution printing the node's boot id (`none` when unreadable). */
-export const BOOT_ID_SH = `$(cat ${BOOT_ID_PATH} 2>/dev/null || echo none)`
+export const BOOT_ID_SH = `$(cat ${BOOT_ID_PATH} 2>/dev/null || { ${MAC_BOOT_ID_SH}; } || echo none)`
 
 /** Preflight fragment (`;`-joined): record `<boot_id> -` in the freshly allocated "$td" (needs "$bid"). */
 export const PREFLIGHT_OWNER_RECORD_SH = `[ -n "$td" ] && printf '%s -\\n' "$bid" > "$td/${REMOTE_OWNER_FILE}"`

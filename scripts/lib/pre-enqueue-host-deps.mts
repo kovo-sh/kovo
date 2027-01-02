@@ -7,7 +7,7 @@
  * tsc failed TS2307 on a dependency worker/package.json declares; the bounce probed main ALONE, main failed the same
  * way, and auto-repair deferred every row as a red main. A missing install is a host fault, never a red main or a
  * branch bounce: it fails as the typed `host-deps` reason whose every detail line starts
- * `PRE_ENQUEUE_HOST_DEPS_MISSING dir=<package dir>`, and the main-alone probe (kovo-dispatch-dag.mjs) treats it as
+ * `PRE_ENQUEUE_HOST_DEPS_MISSING dir=<package dir>`, and the main-alone probe (kovo-dispatch-dag-repair.mts) treats it as
  * a host fault (kovo-dispatch-red-main.mts `recordHostDepsMissing`).
  *
  * Outcomes split by cause (QA 8222489f9): the borrowed node_modules mirror MAIN's lockfile, so a dependency the

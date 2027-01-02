@@ -21,7 +21,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 
-const CODE = 'missing_role_restriction_premise'
+const CODE = 'effect_policy_open'
 const COUNTER = 'coding_prove.rbac.topology_pivot'
 const ORIGIN = 'http://127.0.0.1:9'
 const SETTINGS = '/api/settings/motd'
@@ -97,14 +97,11 @@ async function settle(hops: readonly Hop[]) {
       kernel: createProveHostKernel(),
       personas,
       personaInfoOf: infoOf,
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: n => void counters.push(n),
       hostOrder: sequentialRoundHostOrder(() => exchanges),
-      factLogSeqOf: preRoundFactLogTestSeq(() => exchanges),
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -116,10 +113,9 @@ async function settle(hops: readonly Hop[]) {
     markerMintForTest(MARK),
     [],
   )
-  // Every round here is premise-less: never a finding, always the typed gap and the kernel's own obligation.
+  // Every round here is an open role policy: never a finding, always the typed gap.
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, CODE, out.hint ?? '')
-  assert.deepEqual(out.obligationUnsat?.edit.rewitness, ['role_denial_witness', 'member_alive'])
   assert.ok(out.facts?.kind === 'role_premise_gap', JSON.stringify(out.facts))
   return { gap: out.facts, pivots: counters.filter(c => c.startsWith(COUNTER)) }
 }
@@ -142,7 +138,7 @@ describe('absent role premise beside a cross-tenant refusal', () => {
     ['POST', 'write'],
     ['DELETE', 'delete'],
   ] as const)
-    it(`${method}: the gap keeps its obligation and carries the ${mode} pivot`, async () => {
+    it(`${method}: the open policy carries the ${mode} pivot`, async () => {
       const { gap, pivots } = await settle(writeRound(method, [denied(method)]))
       assert.deepEqual(gap.crossTenantPivot, {
         kind: 'tenancy_topology_gap',

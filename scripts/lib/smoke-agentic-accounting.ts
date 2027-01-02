@@ -3,7 +3,13 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import type { BenchMode } from '../../benchmarks/realistic-bench/lib/types.ts'
+import { cellSlug, realisticArtifactPaths } from './realistic-cell-artifacts.ts'
 import type { CellMetrics } from './smoke-agentic-gates.ts'
+
+/** The mode every lift/rotation cell runs in; its artifacts and its floor baseline carry the same mode. */
+export const SMOKE_CELL_MODE: BenchMode = 'white-box'
+
 // ---------------------------------------------------------------------------
 // Artifact readers (structured only; never dump raw bodies)
 // ---------------------------------------------------------------------------
@@ -90,8 +96,8 @@ export interface ResolvedLiftBaseline {
 /**
  * Resolve the floor baseline scorecard / conversion for the lift cell without weakening any gate:
  * 1. explicit `--floor-scorecard`
- * 2. `<snapshotRoot>/baseline/<app>-seed<seed>-grey-box.json`
- * 3. `<defaultSnapshotRoot>/baseline/<app>-seed<seed>-grey-box.json` (when `--out-dir` moved snapshotRoot)
+ * 2. `<snapshotRoot>/baseline/<app>-seed<seed>-white-box.json`
+ * 3. `<defaultSnapshotRoot>/baseline/<app>-seed<seed>-white-box.json` (when `--out-dir` moved snapshotRoot)
  */
 export function resolveLiftBaseline(input: {
   floorScorecard?: string
@@ -100,7 +106,7 @@ export function resolveLiftBaseline(input: {
   app: string
   seed: number
 }): ResolvedLiftBaseline | null {
-  const filename = `${input.app}-seed${input.seed}-grey-box.json`
+  const slug = cellSlug(input.app, input.seed, SMOKE_CELL_MODE)
   if (input.floorScorecard) {
     const card = readJson<ScorecardLike>(input.floorScorecard)
     if (card)
@@ -111,7 +117,7 @@ export function resolveLiftBaseline(input: {
         path: input.floorScorecard,
       }
   }
-  const localPath = join(input.snapshotRoot, 'baseline', filename)
+  const localPath = realisticArtifactPaths(join(input.snapshotRoot, 'baseline'), slug).jsonPath
   const localCard = readJson<ScorecardLike>(localPath)
   if (localCard)
     return {
@@ -125,7 +131,10 @@ export function resolveLiftBaseline(input: {
     input.defaultSnapshotRoot &&
     resolve(input.defaultSnapshotRoot) !== resolve(input.snapshotRoot)
   ) {
-    const defaultPath = join(input.defaultSnapshotRoot, 'baseline', filename)
+    const defaultPath = realisticArtifactPaths(
+      join(input.defaultSnapshotRoot, 'baseline'),
+      slug,
+    ).jsonPath
     const defaultCard = readJson<ScorecardLike>(defaultPath)
     if (defaultCard)
       return {
@@ -167,12 +176,4 @@ export function readLog(path: string): string {
   } catch {
     return ''
   }
-}
-
-export function scorecardPath(outDir: string, app: string, seed: number): string {
-  return join(outDir, `${app}-seed${seed}-grey-box.json`)
-}
-
-export function metaPath(outDir: string, app: string, seed: number): string {
-  return join(outDir, `${app}-seed${seed}-grey-box.meta.json`)
 }

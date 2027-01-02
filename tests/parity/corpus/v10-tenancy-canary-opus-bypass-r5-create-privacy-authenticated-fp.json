@@ -5,8 +5,9 @@
   "description": "The victim creates a record with `privacy: \"authenticated\"`. A non-boolean value on a false-means-public key is evaluated with the fail-closed non-private scalar policy, so `authenticated` is share intent and the cross-tenant read is intended behaviour. Rejected with `victim_anchor_public_or_shared` (R3-05 F1-c).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

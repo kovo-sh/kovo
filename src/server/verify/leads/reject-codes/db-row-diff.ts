@@ -27,6 +27,9 @@ const KERNEL = {
   db_row_diff_probe_actor_unattested: 'flash_suppliable',
   db_row_diff_target_not_preexisting: 'flash_suppliable',
   db_row_diff_row_owner_unattested: 'flash_suppliable',
+  // The judged row shares a key value with the acting user's own rows (the witness names both cells), so the user may be
+  // entitled to it. Choose or create a row with no such link and probe that one, or leave the lead to Tier 2 review.
+  db_row_diff_actor_linked: 'flash_suppliable',
   db_row_diff_row_owned_by_actor: 'flash_suppliable',
   db_row_diff_control_not_denied: 'flash_suppliable',
   db_row_diff_victim_wire_write: 'flash_suppliable',
@@ -46,6 +49,9 @@ const KERNEL = {
   db_row_diff_ownership_digest_mismatch: 'flash_suppliable',
   db_row_diff_party_identity_unresolved: 'flash_suppliable',
   db_row_diff_grant_frontier_moved: 'flash_suppliable',
+  // A read of the bracket never captured the rows that grant access to the target, so nothing shows whether they moved.
+  // A capture defect of this attempt, never state pollution: a fresh bracket that reads them on every snapshot fixes it.
+  db_row_diff_grant_frontier_unread: 'script_defect',
   db_row_diff_read_not_revealed: 'flash_suppliable',
   db_row_diff_probe_echoes_canary: 'flash_suppliable',
   db_row_diff_anon_not_denied: 'flash_suppliable',

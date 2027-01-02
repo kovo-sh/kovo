@@ -6,8 +6,7 @@
   "description": "R3-05 post-merge P0 kernel-r305-wave2b-control-b-3a2e4be22858-p0-365c155cbe. intra_tenant_rbac (declared_policy write) over a Post/Redirect/Get form: the member probe 303s to the show page, the admin privileged control succeeds on its own wire (host-ok 2xx), and the cited DOM leaf of the after page carries the probe marker while the before page carries it nowhere. But both the before and after page reads ran in the prober (member) session, so the marker can be a session-scoped echo of the refused submission (flash message, sticky form value, old-input stash) with no durable write. A text/html readback credits only readers isolated from the prober (named non-anonymous persona other than the prober, never the probe credential), so the kernel must reject (markup_readback_unbound since pmr-59b3c9f2a1b5: a markup readback binds no record in any session, inconclusive, never refuted). rbacSnapshotPins: the wave2b confirming TP snapshot (2xx control) with the before/after readbacks re-attributed to the prober session.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

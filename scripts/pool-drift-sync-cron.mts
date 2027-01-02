@@ -9,6 +9,8 @@
  * 3. Otherwise `kovo-pool-sync.mjs --nodes <drifted> --with-creds --with-image --json` for the DRIFTED nodes only
  *    (`--dry-run` stops after reporting them). Errored nodes (unreachable, operator-needed) are reported, never synced.
  *
+ * A `testsOnly` node (kovo-pool-sync) never gets credentials or the worker image; lacking them is not drift.
+ *
  * One run at a time: a non-blocking `flock(1)` on `~/.cache/kovo/pool-drift-sync.lock`, held by a helper whose
  * lifetime is tied to this process's stdin pipe (released on exit, crash, or SIGKILL). A run that finds the lock
  * held prints `POOL_DRIFT_SYNC skipped reason=lock_held` and exits 0, so an overlapping timer tick is benign.
@@ -53,6 +55,8 @@ interface PoolNode {
   node: string
   status: string
   error?: string
+  /** Only on a `testsOnly` node: the sync names a missing Playwright Chromium, the machine's own setup installs it. */
+  chromium?: { state: string; detail: string | null }
 }
 interface PoolResult {
   ok: boolean
@@ -80,8 +84,11 @@ function parsePoolResult(stdout: string): PoolResult | null {
 /** Last non-empty stderr line (pool-sync's own `[kovo-pool-sync] ...` message; it never prints secrets). */
 const lastLine = (text: string): string => text.trim().split('\n').pop()?.trim() ?? ''
 const csv = (xs: string[]): string => (xs.length ? xs.join(',') : 'none')
-const nodeCell = (n: PoolNode): string =>
-  n.error ? `${n.node}:${n.status}(${n.error})` : `${n.node}:${n.status}`
+const nodeCell = (n: PoolNode): string => {
+  const chromium = n.chromium?.state === 'missing' ? `chromium_missing:${n.chromium.detail}` : null
+  const why = n.error ?? chromium
+  return why ? `${n.node}:${n.status}(${why})` : `${n.node}:${n.status}`
+}
 
 /** A failed pool-sync invocation: exit 2 (usage/config) propagates, anything else is a node-level failure (1). */
 function invocationFailure(

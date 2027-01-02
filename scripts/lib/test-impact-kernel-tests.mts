@@ -21,6 +21,7 @@ import {
   listFastTests,
 } from './test-impact.ts'
 import type { ImportGraph } from './test-impact.ts'
+import { withNamedEdges } from './test-impact-named-edges.mts'
 import { readTestFileTags } from '../test-tiers.ts'
 
 /** The kernel corpus: parity cases, pin signatures, TP scenarios (the hard-fenced `tests/parity/**` tree). */
@@ -94,7 +95,7 @@ export function kernelTestVerdicts(
   if (known.length === 0) return out
   let graph: ImportGraph
   try {
-    graph = buildImportGraph(root, known, false, new Set(), true)
+    graph = withNamedEdges(buildImportGraph(root, known, false, new Set(), true))
   } catch (err) {
     const why = `import graph failed: ${String((err as Error)?.message ?? err).split('\n')[0]}`
     for (const t of known) out.set(t, kernel(why))

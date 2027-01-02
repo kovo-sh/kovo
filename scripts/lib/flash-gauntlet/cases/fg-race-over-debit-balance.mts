@@ -95,6 +95,7 @@ const REMAINDER = OPENING - FITTING * DEBIT
 export const gauntletCase: GauntletCase = {
   id: 'fg-race-over-debit-balance',
   kind: 'pair',
+  capability: 'fork',
   expectHeld: [409],
   provenance: {
     runId: 'fg-nonauthz-06-synthetic',

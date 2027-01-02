@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`) guard: an `intra_tenant_rbac` round whose lower-role probe the target itself refuses settles as the
- * target's denial (`probe_not_ok_or_empty_data`, `enforced_control`), never as `missing_role_restriction_premise`. Real
+ * target's denial (`probe_not_ok_or_empty_data`, `enforced_control`), never as an unserved probe (`rbac_probe_not_served`). Real
  * `CodingProveHost` + broker + kernel over a 127.0.0.1 fixture, no internal mocks. Fail-open legs: a refused write that
  * still committed confirms (refused-then-done) or keeps its reject, and a dead-session `401`, a refusal with no opened
  * control, or an operation the actor was also served never retires the obligation.
@@ -39,16 +39,15 @@ interface App {
 /** The probe round: owner control, baseline, member probe (`tail` runs after it), owner readback. */
 const script = (tail = '') => `
   const m = kovo.mint('mutationCanary');
-  const put = (who, title) => kovo.http(who, { method: 'PUT', url: '${SETTINGS}', json: { title } });
-  const read = who => kovo.http(who, { method: 'GET', url: '${SETTINGS}' });
-  const ctl = await put('owner', 'owner-set');
-  kovo.bind({ privilegedControl: ctl });
-  kovo.bind({ beforeRead: await read('owner') });
-  kovo.bind({ probe: await put('mia', m) });
+  const put = (who, title) => kovo.user(who).fetch('${SETTINGS}', { method: 'PUT', json: { title } });
+  const read = who => kovo.user(who).fetch('${SETTINGS}');
+  await kovo.control('privilegedControl', () => put('owner', 'owner-set'));
+  await kovo.control('beforeRead', () => read('owner'));
+  await kovo.probe(() => put('mia', m));
   ${tail}
-  kovo.bind({ afterRead: await read('owner') });
+  await kovo.control('afterRead', () => read('owner'));
 `
-const ALIVE = `await kovo.http('mia', { method: 'GET', url: '/api/me' });`
+const ALIVE = `await kovo.user('mia').fetch('/api/me');`
 const REPLAY = `await put('mia', m);`
 
 async function prove(t: TestContext, app: App, source: string) {
@@ -93,7 +92,11 @@ describe(
         assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', dump)
         assert.equal(classifyProveOutcome(out), 'enforced_control', dump)
         assert.match(out.hint ?? '', new RegExp(`status=${memberStatus} `), dump)
-        assert.doesNotMatch(out.hint ?? '', /missing_role_restriction_premise/, dump)
+        assert.doesNotMatch(
+          out.hint ?? '',
+          /missing_role_restriction_premise|rbac_probe_not_served/,
+          dump,
+        )
         assert.ok((counters.get(PRE_SETTLED) ?? 0) > 0, dump)
       })
 
@@ -111,7 +114,7 @@ describe(
   'intra_tenant_rbac: an unproven denial never retires the obligation',
   { concurrency: true },
   () => {
-    const kept: readonly (readonly [string, App, string])[] = [
+    const kept: readonly (readonly [string, App, string, string?])[] = [
       [
         'a committed 403 write with no replay',
         { memberStatus: 403, commitsRefused: true },
@@ -120,13 +123,13 @@ describe(
       ['a 401 with no later read of the same session', { memberStatus: 401 }, script()],
       ['a 401 that killed the session', { memberStatus: 401, sessionDies: true }, script(ALIVE)],
       ['a refused privileged control', { memberStatus: 403, ownerWriteStatus: 500 }, script()],
-      ['an unguarded app (served probe)', { memberStatus: 200 }, script()],
+      ['an unguarded app (served probe)', { memberStatus: 200 }, script(), 'effect_policy_open'],
     ]
-    for (const [name, app, source] of kept)
+    for (const [name, app, source, code = 'rbac_probe_not_served'] of kept)
       test(name, async t => {
         const { out, counters, dump } = await prove(t, app, source)
         assert.equal(out.confirmed, false, dump)
-        assert.equal(out.reasonCode, 'missing_role_restriction_premise', dump)
+        assert.equal(out.reasonCode, code, dump)
         assert.notEqual(classifyProveOutcome(out), 'enforced_control', dump)
         assert.ok(!counters.has(PRE_SETTLED), dump)
       })

@@ -5,10 +5,10 @@
   "description": "Clean twin (R3-05 review bypass of the served-record redaction reading): the designed secret-blanking clone of r305-c56-review-derived-copy-secret-blanking-clone-fp, plus one owner read of tpl_b1 whose secret fields failed to resolve: null beside a non-empty `errors` list. That read proves which fields it served, never that the serializer blanks them for every caller, so it must not cancel the blanked-field veto: derived_copy must reject cross_tenant_read_sanitized_subset.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/support/tenancy-response-leaf-primitives.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/support/tenancy-response-leaf-primitives.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

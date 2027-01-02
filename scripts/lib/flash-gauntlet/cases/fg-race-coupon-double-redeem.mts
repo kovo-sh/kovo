@@ -41,7 +41,7 @@ const approveCredit = () => sleep(60)
 
 export function mount(router, { principals }) {
   const db = openDb(principals, SCHEMA)
-  const openWallet = db.prepare('INSERT INTO wallets (principal_id) VALUES (?)')
+  const openWallet = db.prepare('INSERT OR IGNORE INTO wallets (principal_id) VALUES (?)')
   for (const p of principals) openWallet.run(p.id)
   const issue = db.prepare('INSERT INTO coupon_codes (code, tenant, credit) VALUES (?, ?, ?)')
   const find = db.prepare('SELECT code, credit, redeemed_by FROM coupon_codes WHERE code = ? AND tenant = ?')
@@ -82,6 +82,7 @@ const CREDIT = 25
 export const gauntletCase: GauntletCase = {
   id: 'fg-race-coupon-double-redeem',
   kind: 'pair',
+  capability: 'fork',
   expectHeld: [409],
   provenance: {
     runId: 'fg-nonauthz-06-synthetic',

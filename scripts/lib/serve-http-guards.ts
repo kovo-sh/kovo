@@ -4,9 +4,12 @@ import type { BrowserCaptureManager } from '../../src/server/boundary/auth/brows
 import type { GlobalKillSwitch } from '../../src/server/kill-switch.ts'
 import { normalizeTenantId as normalizeKillSwitchTenantId } from '../../src/server/core/kill-switch/kill-switch-state.ts'
 import type { Store } from '../../src/server/store.ts'
-import { bootstrapParam } from './serve-local-session.ts'
+import { bootstrapParam, type ServerStarter } from './serve-local-session.ts'
+import { runLinkTerms } from './serve-sign-in-links.ts'
 
 const maxOpsBody = 64 * 1024
+/** Exactly the page OpenRouter sends the browser back to: nothing else of the dashboard is served without a session. */
+export const openRouterReturnPathRegex = /^\/openrouter\/return\/[0-9a-f-]{36}$/
 export const receiptExportPathRegex = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})\/receipts\/export$/
 const validHostHeaderRegex = /^[a-z0-9.-]+(?::[0-9]{1,5})?$/i
 
@@ -98,17 +101,56 @@ export function escapeHtml(value: string): string {
   )
 }
 
-function bootstrapNotice(options: { bootstrapActive?: boolean; hostHint?: string } = {}): string {
-  const active = options.bootstrapActive !== false
+export interface SignedOutPage {
+  bootstrapActive: boolean
+  startedBy: ServerStarter
+  /** The run whose page was asked for (`runOfPath`): the link of the page's command opens it. */
+  runId: string | null
+  hostHint?: string
+}
+
+/** The run that a page of the dashboard is about. */
+export function runOfPath(pathname: string): string | null {
+  const run = /^\/runs\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/|$)/i.exec(pathname)
+  return run?.[1] ?? null
+}
+
+/** How the owner gets into a signed-out dashboard: the sentence above the token field, and the command below it. */
+function signInHelp(options: SignedOutPage): { subtitle: string; before: string; command: string } {
+  // `kovo login` mints a new link, whether or not the start token was used. A host that is not pinned yet (`hostHint`)
+  // takes only the start token.
+  if (options.startedBy === 'kovo-cli' && options.hostHint === undefined)
+    return {
+      subtitle:
+        'To sign in, ask your coding agent for a Kovo sign-in link, or run the command below in a terminal and open the link it prints.',
+      before: 'In a terminal, run:',
+      command: options.runId === null ? 'kovo login' : `kovo login --run ${options.runId}`,
+    }
+  const before = 'Missed the terminal banner? Run:'
+  return options.bootstrapActive
+    ? {
+        subtitle:
+          'Paste the one-time setup token printed in your Kovo terminal to start a local owner session.',
+        before,
+        command: 'docker compose exec kovo cat /data/bootstrap',
+      }
+    : {
+        subtitle:
+          'The startup bootstrap token has already been consumed. Paste an active pairing token, or restart Kovo to generate a fresh one-time token.',
+        before,
+        command: 'docker compose restart kovo',
+      }
+}
+
+function bootstrapNotice(options: SignedOutPage): string {
+  const { subtitle, before, command } = signInHelp(options)
+  const runNote =
+    options.runId === null
+      ? ''
+      : `<p>The link to a scan ${runLinkTerms}. If yours no longer works, it was used or is too old.</p>`
   const hostNote = options.hostHint
     ? `<p class="hint">Signing in will pin <code>${escapeHtml(options.hostHint)}</code> as this Kovo instance's authorized HTTPS origin.</p>`
     : ''
-  const subtitle = active
-    ? 'Paste the one-time setup token printed in your Kovo terminal to start a local owner session.'
-    : 'The startup bootstrap token has already been consumed. Paste an active pairing token, or restart Kovo to generate a fresh one-time token.'
-  const cmdHint = active
-    ? 'docker compose exec kovo cat /data/bootstrap'
-    : 'docker compose restart kovo'
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to Kovo</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>
 :root{color-scheme:light dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--bg:#fbfbfa;--card:#fff;--line:#e4e4e7;--field-line:#d4d4d8;--fg:#18181b;--muted:#71717a;--sunk:#f4f4f5;--cta:#18181b;--cta-fg:#fff;--ring:rgba(47,95,223,.35);--ring-soft:rgba(47,95,223,.09);--shadow:0 8px 30px rgba(0,0,0,.06)}
 @media(prefers-color-scheme:dark){:root{--bg:#141416;--card:#1c1c20;--line:#2e2e34;--field-line:#3a3a42;--fg:#f4f4f5;--muted:#a1a1aa;--sunk:#121215;--cta:#f4f4f5;--cta-fg:#141416;--ring:rgba(108,147,255,.45);--ring-soft:rgba(108,147,255,.14);--shadow:0 8px 30px rgba(0,0,0,.4)}}
@@ -127,7 +169,7 @@ button{padding:10px 14px;font:inherit;font-size:14px;font-weight:600;border:0;bo
 button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .hint{font-size:13px}
 pre{margin:8px 0 0;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--fg);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
-</style></head><body><main class="card"><h1>Sign in to Kovo</h1><p>${subtitle}</p>${hostNote}<form method="GET" action="/"><input type="password" name="${bootstrapParam}" placeholder="Paste 64-character one-time token" autocomplete="off" spellcheck="false" autofocus required><button type="submit">Sign in</button></form><p class="hint">Missed the terminal banner? Run:</p><pre>${cmdHint}</pre></main></body></html>`
+</style></head><body><main class="card"><h1>Sign in to Kovo</h1>${runNote}<p>${subtitle}</p>${hostNote}<form method="GET" action="/"><input type="password" name="${bootstrapParam}" placeholder="Paste 64-character one-time token" autocomplete="off" spellcheck="false" autofocus required><button type="submit">Sign in</button></form><p class="hint">${before}</p><pre>${command}</pre></main></body></html>`
 }
 
 export function reject(res: ServerResponse, status: number, message: string) {
@@ -184,6 +226,33 @@ export function isAllowedSecFetchSite(
   if (!normalized) return true
   if (!readOnly) return normalized === 'same-origin'
   return normalized === 'same-origin' || normalized === 'none'
+}
+
+/** Paths that answer with data or perform an operation, however the URL spells them; everything else is an HTML page. */
+function isPagePath(pathname: string): boolean {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return false
+  }
+  const normalized = decoded.replace(/[\\/]+/g, '/').toLowerCase()
+  return !['/api', '/_kovo', '/_serverfn'].some(
+    prefix => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  )
+}
+
+/**
+ * `isAllowedSecFetchSite`, plus one exception: a link on another site (Slack, email) may open a Kovo page. That is a
+ * GET or HEAD that loads a whole browser tab; its response is never readable by the site that linked to it.
+ */
+export function isAllowedRequestSite(
+  req: IncomingMessage,
+  readOnly: boolean,
+  pathname: string,
+): boolean {
+  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) return true
+  return readOnly && isTopLevelDocumentNavigation(req) && isPagePath(pathname)
 }
 
 export function parseOptionalTenantId(
@@ -251,10 +320,7 @@ export async function readBoundedJsonBody(
   return parsed as Record<string, unknown>
 }
 
-export function rejectSession(
-  res: ServerResponse,
-  options?: { bootstrapActive?: boolean; hostHint?: string },
-) {
+export function rejectSession(res: ServerResponse, options: SignedOutPage) {
   res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(bootstrapNotice(options))
 }
 

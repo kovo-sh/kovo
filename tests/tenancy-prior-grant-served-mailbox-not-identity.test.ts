@@ -11,12 +11,9 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49417'
 const BEFORE = 'kovo_tc_6c1e9a3f7b2d4e8a0c5f1b9d3e7a2c64'
@@ -123,7 +120,7 @@ const billingContact = servedRead('/api/org/billing-contact', {
 
 function assertVeto(run: readonly Ex[], label: string): void {
   const input = writeInput(run)
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedGrants(input)
   assert.equal(v.confirmed, false, `${label}: must veto`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   assert.match(v.reason, /run-wide grant g$/, label)
@@ -132,7 +129,7 @@ function assertVeto(run: readonly Ex[], label: string): void {
   assert.match((scoped as { reason?: string }).reason ?? '', /run-wide grant g$/, label)
 }
 const assertConfirms = (run: readonly Ex[], label: string): void => {
-  const v = evaluateTenancyCanary(writeInput(run))
+  const v = judgeRecordedGrants(writeInput(run))
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
 }
 

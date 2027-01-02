@@ -1,5 +1,5 @@
 /**
- * The Chromium-free visit driver of a loopback prove round: a `kovo.browser.visit` is one top-level document GET riding
+ * The Chromium-free page driver of a loopback prove round: a live page's `goto` is one top-level document GET riding
  * the run's real brokered send (a sealed hop of the run fact log), and only an executing inline `<script>` presenting
  * the armed nonce to the attestation binding counts as a callback (the C-8 attestor's counting rules). Bound through the
  * production `createBrowserPort` / `bindScopedBrowserGrant` seams, so only the Chromium page itself is stood in for.
@@ -23,6 +23,7 @@ import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/tran
 import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { QUIESCED_VISIT_OUTCOME } from './browser-visit-outcome.ts'
 import { unexpectedHandleLivePage } from './live-page-test-fakes.ts'
+import { withRenderedLivePages } from './rendered-live-page.ts'
 
 /** The attestation binding an executing payload calls with its nonce. */
 export const BINDING = '__kovoAttestExecution'
@@ -113,7 +114,8 @@ export function browserBinding(origin: string) {
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
     return {
       kind: 'bound',
-      forRound: (_quiesceOf, universe) => withBrowserQuiesce(runtime, HOP_LEASE_ONLY, universe),
+      forRound: (_quiesceOf, universe) =>
+        withRenderedLivePages(withBrowserQuiesce(runtime, HOP_LEASE_ONLY, universe)),
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
       crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
     }

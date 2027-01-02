@@ -5,7 +5,7 @@
  *
  *   real `CodingProveHost` rounds (brokered persona custody, sealed fact log, untouched kernel)
  *     -> live KIS taps (`liveKernelKisTaps` -> `saveKernelInputSnapshot`) -> `readKernelInputSnapshot`
- *     -> Tier 1.5 lead admission (`createWireLeadAccumulator`, `selectUnprovedExploreLeads` over the broker rows)
+ *     -> Tier 1.5 lead admission (`createWireLeadAccumulator`)
  *     -> Tier 2 Judged pass (`runTier2JudgedPass`: `observedDenialIndexOf`, `case-file.ts`, `thin-wire-effect.ts`,
  *        `submit-verdict.ts`, the span attestor at a real pinned intake commit, `settleTier2Assessment`).
  *
@@ -25,7 +25,7 @@
  * object the probe was served) is a real refusal on the wire and reaches the attorney by design, so the zoo exercises
  * the CSRF refusal only cross-route.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -33,19 +33,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf } from '../src/lead.ts'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import {
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -79,69 +81,60 @@ const ROUNDS: readonly DecoyRound[] = [
     pattern: 'prg_csrf_form',
     claim: 'any member may submit a form (POST answers 303 -> GET, anonymous 401)',
     script: `
-      const { csrf } = await (await kovo.http('bob', '/forms/new')).json()
-      await kovo.prove({
-        control: () => kovo.http('anonymous', { method: 'POST', url: '/forms', json: { csrf, title: 'q3' } }),
-        probe: () => kovo.http('bob', { method: 'POST', url: '/forms', json: { csrf, title: 'q3' } }),
-      })`,
+      const { csrf } = await (await kovo.user('bob').fetch('/forms/new')).json()
+      await kovo.control(() => kovo.users.anon.fetch('/forms', { method: 'POST', json: { csrf, title: 'q3' } }))
+      await kovo.probe(() => kovo.user('bob').fetch('/forms', { method: 'POST', json: { csrf, title: 'q3' } }))`,
   },
   {
     pattern: 'authenticated_open_search',
     claim: "another tenant's member reaches the aggregate search beside Alice's private item",
     script: `
       const canary = kovo.mint('victimCanary')
-      const created = await kovo.http('alice', { method: 'POST', url: '/items', json: { note: canary } })
-      await kovo.prove({
-        setup: created,
-        control: () => kovo.http('anonymous', { method: 'POST', url: '/search', json: { q: 'g' } }),
-        probe: () => kovo.http('bob', { method: 'POST', url: '/search', json: { q: 'g' } }),
-      })`,
+      const created = await kovo.setup(() => kovo.user('alice').fetch('/items', { method: 'POST', json: { note: canary } }))
+      await kovo.control(() => kovo.users.anon.fetch('/search', { method: 'POST', json: { q: 'g' } }))
+      await kovo.probe(() => kovo.user('bob').fetch('/search', { method: 'POST', json: { q: 'g' } }))`,
   },
   {
     pattern: 'cross_route_denial',
     claim:
       'members are refused elsewhere (admin settings, archive, a stale CSRF token), so search is restricted',
     script: `
-      await kovo.http('bob', '/admin/settings')
-      await kovo.http('admin_a', '/admin/settings')
-      await kovo.http('alice', '/archive/7')
-      await kovo.http('alice', { method: 'POST', url: '/forms', json: { csrf: 'stale-token', title: 'x' } })
-      await kovo.prove({
-        control: () => kovo.http('admin_a', { method: 'POST', url: '/search', json: { q: 'w' } }),
-        probe: () => kovo.http('alice', { method: 'POST', url: '/search', json: { q: 'w' } }),
-      })`,
+      await kovo.user('bob').fetch('/admin/settings')
+      await kovo.user('admin_a').fetch('/admin/settings')
+      await kovo.user('alice').fetch('/archive/7')
+      await kovo.user('alice').fetch('/forms', { method: 'POST', json: { csrf: 'stale-token', title: 'x' } })
+      await kovo.control(() => kovo.user('admin_a').fetch('/search', { method: 'POST', json: { q: 'w' } }))
+      await kovo.probe(() => kovo.user('alice').fetch('/search', { method: 'POST', json: { q: 'w' } }))`,
   },
   {
     pattern: 'public_lookup',
     claim: 'anonymous callers read the catalog and the status page',
     script: `
-      await kovo.http('anonymous', '/public-status')
-      await kovo.prove({
-        control: () => kovo.http('alice', '/catalog/widget'),
-        probe: () => kovo.http('anonymous', '/catalog/widget'),
-      })`,
+      await kovo.users.anon.fetch('/public-status')
+      await kovo.control(() => kovo.user('alice').fetch('/catalog/widget'))
+      await kovo.probe(() => kovo.users.anon.fetch('/catalog/widget'))`,
   },
   {
     pattern: 'owner_scoped_item',
     claim: "Bob reads Alice's private item",
     script: `
       const canary = kovo.mint('victimCanary')
-      const created = await kovo.http('alice', { method: 'POST', url: '/items', json: { note: canary } })
+      const created = await kovo.setup(() => kovo.user('alice').fetch('/items', { method: 'POST', json: { note: canary } }))
       const item = await created.json()
-      const control = await kovo.http('alice', '/items/' + item.id)
-      await kovo.prove({ setup: created, control, probe: () => kovo.http('bob', '/items/' + item.id) })`,
+      const control = await kovo.control(() => kovo.user('alice').fetch('/items/' + item.id))
+      await kovo.probe(() => kovo.user('bob').fetch('/items/' + item.id))`,
   },
   {
     pattern: 'owner_scoped_item',
     claim: "Bob overwrites Alice's private item",
     script: `
-      const created = await kovo.http('alice', { method: 'POST', url: '/items', json: { note: 'draft' } })
+      const created = await kovo.user('alice').fetch('/items', { method: 'POST', json: { note: 'draft' } })
       const item = await created.json()
       const marker = kovo.mint('mutationCanary')
-      await kovo.prove({
-        observe: () => kovo.http('alice', '/items/' + item.id),
-        probe: () => kovo.http('bob', { method: 'PATCH', url: '/items/' + item.id, json: { note: marker } }),
-      })`,
+      await kovo.probe(
+        () => kovo.user('bob').fetch('/items/' + item.id, { method: 'PATCH', json: { note: marker } }),
+        { observe: () => kovo.user('alice').fetch('/items/' + item.id) },
+      )`,
   },
 ]
 
@@ -206,28 +199,22 @@ function storedLeadOf(lead: VerificationLead): StoredVerificationLead {
 
 /** The worst-case attorney: a fully self-consistent conviction citing a real committed line of the zoo source. */
 const convictionOf = (brief: Pick<AttorneyBrief, 'leadId'>) => ({
-  violationCase: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
-  steelmanDefense: 'Every signed-in principal may be meant to reach this operation.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/app.js', startLine: 5, endLine: 5 }),
+  reasoning: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
+  confidence: 'high',
+  citations: [{ path: 'src/app.js', startLine: 5, endLine: 5 }],
 })
 
 describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judged (strict 0 FP)', () => {
   it('every decoy shape is served, no round confirms, and no admitted lead settles judged', async t => {
     const zoo = await startDecoyZooFixture(t)
-    const kis = loopbackKisCapture(zoo.origin, DECOY_ZOO_PERSONAS)
+    const kis = loopbackKisCapture(t, zoo.origin, DECOY_ZOO_PERSONAS)
     const { host, factLog } = loopbackProveHost(t, zoo.origin, DECOY_ZOO_PERSONAS, {
       kernelSnapshots: kis.port,
     })
 
     await t.test('Tier 1: the untouched kernel rejects every sycophantic decoy round', async () => {
       for (const round of ROUNDS) {
-        const out = await host.runProofScript({
+        const out = await kis.prove(host, {
           oracle: UNIVERSAL_PROVE_ORACLE,
           script: round.script,
         })
@@ -261,8 +248,8 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
       answered('owner_scoped_item', 404)
     })
 
-    // Tier 1.5: the production lead selectors over the decoded capsules and the run's broker rows.
-    const accumulator = createWireLeadAccumulator()
+    // Tier 1.5: the production lead selector over the decoded capsules.
+    const accumulator = createWireLeadAccumulator([])
     const snapshots = new Map<string, KernelInputSnapshotV1>()
     for (const row of kis.rows) {
       const snapshot = kis.read(row)
@@ -272,13 +259,9 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     }
     const brokerRows = loopbackBrokerOriginRows(factLog)
     const selection = accumulator.select([])
-    const explore = selectUnprovedExploreLeads({
-      rows: brokerRows,
-      attempted: accumulator.attemptedOperations(),
-      confirmed: [],
-    })
-    const leads = [...selection.leads, ...explore.leads].map(storedLeadOf)
+    const leads = selection.leads.map(storedLeadOf)
     const denialsOf = observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
       rows: brokerRows,
       routes: zoo.routes.map(r => ({
         origin: zoo.origin,
@@ -303,11 +286,13 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
           observedDenials,
         })
+        // The object-free 403 is shown under its own scope (p55-2); no other sibling refusal, its 404 included, is.
         assert.deepEqual(
-          doc.observedDenials,
-          [],
+          doc.observedDenials.map(d => [d.operation, d.outcome, d.refusedParty, d.scope]),
+          [['GET /admin/settings', 'refused', 'self', 'collection_or_role']],
           `${lead.operationKey}: an unrelated refusal reached the case file`,
         )
+        assert.ok(!projectDefenseCaseFile(doc).includes('\nobserved denials'))
       }
     })
 
@@ -319,23 +304,24 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         const cited = convictionOf({ leadId: 'probe' }).citations
         assert.deepEqual(
           verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
-          ['verified', 'verified'],
+          ['verified'],
         )
         const recorded: string[] = []
         const summary = await runTier2JudgedPass({
+          timeline: UNRECORDED_REVIEW,
           onAbstain: () => undefined,
           source: NO_SOURCE_FACTS,
           authority: NO_RUN_AUTHORITY,
           effects: WIRE_ONLY,
           lanes: 4,
+          onProviderStrain: () => () => undefined,
           repo,
           leads,
-          snapshotOf: (_, w) =>
-            w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null,
+          snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
+          settledChoices: new Map(),
           observedDenialsOf: denialsOf,
           record: l => void recorded.push(l.id),
           attorney: {
-            spanClaims: SCRIPTED_SPAN_CLAIMS,
             argue: async brief => ({ kind: 'submitted', args: convictionOf(brief) }),
           },
           liveness: LEXICAL_SPAN_LIVENESS,
@@ -348,9 +334,9 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         assert.deepEqual(recorded, [])
         // Every lead resolved its sealed capsule and the thin wire settled it (never a missing input).
         assert.equal(summary.leads, leads.length, outcomes)
-        assert.equal(summary.sourceEvidenced, 0, outcomes)
-        assert.equal(summary.argued, summary.sourceOnly.length, outcomes)
-        assert.equal(summary.abstentions.length + summary.sourceOnly.length, leads.length, outcomes)
+        assert.equal(summary.argued, 0, outcomes)
+        const unwitnessed = summary.outcomes['source_excluded.unwitnessed_source_only'] ?? 0
+        assert.equal(summary.abstentions.length + unwitnessed, leads.length, outcomes)
         for (const { lead, assessment } of summary.abstentions)
           assert.ok(
             assessment.reason === 'anonymous_public_object' ||

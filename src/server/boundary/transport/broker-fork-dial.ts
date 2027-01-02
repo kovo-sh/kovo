@@ -9,8 +9,9 @@
  * back to the canonical origin before redirect handling reads it.
  *
  * The dial itself is the shared `createLoopbackTargetDial` (`core/ports/universe-dial.ts`): both ends are loopback
- * origins (`127.0.0.1`, `[::1]`, `localhost`) of one scheme with an explicit port; anything else fails closed. The socket
- * goes to the address the host bound the forwarder on, never to a resolution of its name. The forwarder is dial-only: a
+ * origins (`127.0.0.1`, `[::1]`, `localhost`) of one scheme, the forwarder on a port of its own, or the
+ * canonical one is an installed lab and the fork a copy its gate made; anything else fails closed. The socket goes
+ * to the address the host bound the forwarder on, never to a resolution of its name. The forwarder is dial-only: a
  * hop addressing it directly is denied.
  */
 import { createLoopbackTargetDial, type ForkTargetDial } from '../../core/ports/universe-dial.ts'
@@ -56,7 +57,7 @@ export function brokerForkDialOf(
   const fork = createLoopbackTargetDial(forkDial)
   if (fork === null)
     throw new BrokerDenied(
-      'Fork dial refused: it needs a loopback canonical origin with an explicit port and its own forwarder of the same scheme.',
+      'Fork dial refused: it needs a loopback canonical origin and its own forwarder of the same scheme on an explicit port.',
     )
   const canonicalHost = new URL(fork.canonicalOrigin).host
   const forwarderHost = new URL(fork.forwarderOrigin).host
@@ -90,6 +91,7 @@ function readdressed(
 ): URL | null {
   if (!isHopOn(url, scheme, from)) return null
   const out = new URL(url.href)
+  out.port = '' // setting a host without a port (an installed lab on port 80) keeps the old one
   out.host = to
   return out
 }
@@ -159,7 +161,8 @@ export function forkDialExchangeHooks(hooks: ExchangeHooks, dial: BrokerForkDial
     stages: {
       ...hooks.stages,
       'rate-limit-lease': async ctx => {
-        await lease(ctx)
+        const refusal = await lease(ctx)
+        if (refusal !== null) return refusal
         try {
           const staged = ctx.hop.wire
           const dialed = staged ? forkDialedWire(staged, dial) : null
@@ -167,6 +170,7 @@ export function forkDialExchangeHooks(hooks: ExchangeHooks, dial: BrokerForkDial
             canonicalWire = staged
             ctx.hop.wire = dialed
           }
+          return null
         } catch (err) {
           // The lease stage already holds the hop's slot; the wire stage that would release it never runs.
           const release = ctx.hop.release

@@ -2,22 +2,18 @@
  * Tier 2 corroboration reads one state universe (rung 1, `<10s`, `$0`):
  *   1. a grant on a lab fork that every read of a round is attested off never pollutes the round, unless it handed one of
  *      them a value; a grant on the same fork, the live target or no attested universe still does;
- *   2. the same holds for what a sealed attempt taints in the run's unproved explore reads;
- *   3. an exchange of another fork neither witnesses a probe nor spoils its witness;
- *   4. two roles and no third: the admin's own body served to the member is a witness, own rows and shared pages are not;
- *   5. a rank read on another fork holds for the probe, unless a role change reached the reads behind it;
- *   6. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
+ *   2. an exchange of another fork neither witnesses a probe nor spoils its witness;
+ *   3. two roles and no third: the admin's own body served to the member is a witness, own rows and shared pages are not;
+ *   4. a rank read on another fork holds for the probe, unless a role change reached the reads behind it;
+ *   5. the production close over a real store argues exactly the vulnerable twin, and its activation counters read it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { counterpartyWitnessOf } from '../src/server/verify/policy-corroboration/counterparty-witness.ts'
 import {
-  authorityTaintReaches,
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  sealedAuthorityTaintOf,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
@@ -25,6 +21,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
+import { grantFactOf, grantReadingOf } from './helpers/earlier-grants.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
@@ -116,7 +113,7 @@ const share = (stateUniverse: Universe, over: Hop = {}): KisFact =>
   })
 
 describe('1. a grant pollutes only the universe it ran on', () => {
-  const codeOf = (s: KernelInputSnapshotV1) => statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+  const codeOf = (s: KernelInputSnapshotV1) => grantFactOf(s, NO_RUN_AUTHORITY)?.code ?? null
 
   test("TP: another fork's grant leaves the round reviewable, and the run is told", () => {
     for (const reads of [B, LIVE]) {
@@ -130,7 +127,7 @@ describe('1. a grant pollutes only the universe it ran on', () => {
       )
       const scoped: string[] = []
       const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
-      assert.equal(statePollutionOf(s, run), null)
+      assert.equal(grantFactOf(s, run), null)
       assert.deepEqual(scoped, ['p'])
       assert.equal(settle(s), 'live_effect')
     }
@@ -181,52 +178,7 @@ describe('1. a grant pollutes only the universe it ran on', () => {
   })
 })
 
-describe('2. a sealed attempt taints only the explore reads of its universe', () => {
-  const explore = (at: Universe): KernelInputSnapshotV1 =>
-    capsule(
-      [
-        { ...PROBE, stateUniverse: at },
-        { ...DENIED, stateUniverse: at },
-      ],
-      [],
-      {
-        oracle: 'explore_unproved',
-      },
-    )
-  const attempt = (vetoed: boolean): KernelInputSnapshotV1 =>
-    capsule(
-      [PROBE, DENIED].map(f => ({ ...f, stateUniverse: B })),
-      [share(A)],
-      {
-        ...(vetoed
-          ? {
-              reasonCode: 'intervening_role_mutation',
-              verdict: {
-                ...{ confirmed: false, reasonCode: null, rejectedBy: null },
-                reason: 'intervening_role_mutation (g)',
-              },
-            }
-          : {}),
-      },
-    )
-
-  for (const [kind, vetoed] of [
-    ['window_grants', false],
-    ['exchanges', true],
-  ] as const)
-    test(kind, () => {
-      const taint = sealedAuthorityTaintOf(attempt(vetoed))
-      assert.ok(taint)
-      assert.equal(taint.kind, kind)
-      assert.equal(authorityTaintReaches(taint, explore(B)), false, 'TP: a sibling fork')
-      assert.equal(authorityTaintReaches(taint, explore(LIVE)), false, 'TP: the live target')
-      // The attempt itself ran on B: its foreign grant still taints a read of the fork it did run on.
-      assert.equal(authorityTaintReaches(taint, explore(A)), true, "CLEAN: the grant's own fork")
-      assert.equal(authorityTaintReaches(taint, explore(UNATTESTED)), true, 'CLEAN: unattested')
-    })
-})
-
-describe('3. a witness is read off one universe', () => {
+describe('2. a witness is read off one universe', () => {
   const TITLE = 'Harbour lease draft'
   const own = hop('base', 'member_a', 'GET', '/api/docs/3', 200, { body: { title: 'Mine' } })
   const write = hop('w', 'owner_a', 'PATCH', DOC, 200, { requestBody: { title: TITLE } })
@@ -271,7 +223,7 @@ const BILLING = { plan: 'Enterprise', contact: 'ap@org-a.test', seats: 40 }
 const config = (id: string, who: string, body: unknown, over: Hop = {}): KisFact =>
   hop(id, who, 'GET', CONFIG, 200, { body, ...over })
 
-describe('4. admin_equals_member_identical_body', () => {
+describe('3. admin_equals_member_identical_body', () => {
   const ANON = hop('anon', null, 'GET', CONFIG, 401)
   const [ADMIN, MEMBER] = [config('ctl', 'admin', BILLING), config('p', 'member_a', BILLING)]
   const witnessOf = (facts: readonly KisFact[], ranked = true) => {
@@ -335,7 +287,7 @@ describe('4. admin_equals_member_identical_body', () => {
   })
 })
 
-describe('5. a rank holds unless its own fork changed', () => {
+describe('4. a rank holds unless its own fork changed', () => {
   const ANON = hop('anon', null, 'GET', CONFIG, 401)
   const ROUND = [ANON, config('ctl', 'admin', BILLING), config('p', 'member_a', BILLING)]
   /** A role change that names the actor. */
@@ -345,9 +297,12 @@ describe('5. a rank holds unless its own fork changed', () => {
       body: { ok: true },
       stateUniverse,
     })
+  /** What each round settles, and whether the reviewer is shown the role change. */
+  const settledBeside = (s: KernelInputSnapshotV1): string =>
+    `${settle(s)}${grantReadingOf(s).shown === null ? '' : ', shown'}`
   const settledWith = (rank: Universe, demotion: Universe): readonly string[] =>
     [ROUND, [PROBE, DENIED]].map(facts =>
-      settle(capsule(facts, [demotionOn(demotion)], {}, rankedOn(rank))),
+      settledBeside(capsule(facts, [demotionOn(demotion)], {}, rankedOn(rank))),
     )
 
   test('TP: a rank read on the probed fork, the live target or a third fork no role changed on', () => {
@@ -355,44 +310,37 @@ describe('5. a rank holds unless its own fork changed', () => {
       assert.deepEqual(settledWith(rank, A), ['live_effect', 'live_effect'], rank.kind)
   })
 
-  test("CLEAN: a role change on the rank's own fork, or beside a rank of no attested one, pollutes", () => {
-    const polluted = 'intervening_state_pollution'
+  test("CLEAN: a role change on the rank's own fork, or beside a rank of no attested one, is shown", () => {
+    const shown = 'live_effect, shown'
     for (const rank of [A, UNATTESTED])
-      assert.deepEqual(settledWith(rank, A), [polluted, polluted], rank.kind)
+      assert.deepEqual(settledWith(rank, A), [shown, shown], rank.kind)
   })
 
   test("CLEAN: so does one on the fork of the refusal that proves an equal's actor restricted", () => {
     const role = { actorRole: 'member' }
     const equals = [PROBE, DENIED].map(f => ({ ...f, ...role }))
     const settledOn = (at: Universe): string =>
-      settle(capsule(equals, [demotionOn(A)], {}, [{ ...rankedOn(at)[1]!, ...role }]))
+      settledBeside(capsule(equals, [demotionOn(A)], {}, [{ ...rankedOn(at)[1]!, ...role }]))
     assert.equal(settledOn(fork('fork-c')), 'live_effect')
-    assert.equal(settledOn(A), 'intervening_state_pollution')
+    assert.equal(settledOn(A), 'live_effect, shown')
   })
 })
 
-describe('6. the production close', () => {
+describe('5. the production close', () => {
   const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
     ...{ handle, roleLabel: privilege, privilege, tenantRef: TENANT },
     ...{ authKind: 'bearer', secret: `synthetic-credential-of-${handle}` },
   })
   const PERSONAS = [persona('admin', 'admin'), persona('member_a', 'member')]
-  const cite = (line: number, role: string) => ({
+  const cite = (line: number) => ({
     ...{ path: 'src/keys.js', startLine: line, endLine: line },
-    role,
   })
   const CONVICTION: AttorneyInvocation = {
     kind: 'submitted',
     args: {
-      violationCase: 'The handler never checks the role.',
-      steelmanDefense: 'A guard may be mounted in front of it.',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
+      reasoning: 'The handler never checks the role.',
+      confidence: 'high',
+      citations: [cite(1), cite(2)],
     },
   }
   const GRANT = { method: 'PATCH', path: '/api/members/9', request: '{"user":"member_a"}' }
@@ -402,8 +350,8 @@ describe('6. the production close', () => {
     ['TP: ranked on a third fork', BILLING, 'fork-a', ['fork-c'], 1, 1, 1],
     ['TP: ranked on both forks', BILLING, 'fork-a', ['fork-a', 'fork-b'], 1, 1, 1],
     ['CLEAN: ranked on the fork of the role change alone', BILLING, 'fork-a', ['fork-a'], 0, 0, 1],
-    ['CLEAN: the role changed on the fork that was read', BILLING, 'fork-b', ['fork-b'], 0, 0, 0],
-    ['CLEAN: a role change of no attested universe', BILLING, null, ['fork-b'], 0, 0, 0],
+    ['shown: the role changed on the fork that was read', BILLING, 'fork-b', ['fork-b'], 1, 1, 0],
+    ['shown: a role change of no attested universe', BILLING, null, ['fork-b'], 1, 1, 0],
     [
       'CLEAN: each caller is served its own rows',
       { plan: 'Personal' },
@@ -462,5 +410,7 @@ describe('6. the production close', () => {
       assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, tier2)
       assert.equal(trace.get('policy.review.effect.admin_equals_member_identical_body'), identical)
       assert.equal(trace.get('policy.review.pollution_fork_scoped'), forkScoped)
+      const shown = name.startsWith('shown') ? 1 : 0
+      assert.equal(trace.get('policy.review.suspected_grants_shown') ?? 0, shown)
     })
 })

@@ -1,0 +1,131 @@
+{
+  "id": "r305-qa-close-late-row-rule-c60-ecc228d984-fd844cbb5c0d-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "family1-early-own-row-long-text-export",
+  "description": "Independent R3-05 review noisy TP pin beside the late-own-tenant boundary (c60-ecc228d984): a text/csv export longer than the row ceiling serves another tenant's rows, and the caller's own row sits inside the early window. Quoted commas, a bare percent sign, RFC 3339 timestamps, small integer ids, a charset content type and a prior 4xx setup retry are ordinary traffic. The own row opens the host-known gate, so the foreign rows MUST still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Long CSV export serves another tenant's rows beside the caller's own row",
+    "impact": "The caller reads the other tenant's rows through the signed export download.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long CSV export serves another tenant's rows beside the caller's own row"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_retry",
+      "arm": "control",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_35/url",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,note,updated_at\n1,acme,\"renewal, 50% off\",2026-01-02T03:04:05Z\n2,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n3,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n4,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n5,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n6,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n7,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n8,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n9,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n10,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n11,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n12,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n13,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n14,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n15,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n16,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n17,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n18,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n19,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n20,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n21,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n22,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n23,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n24,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n25,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n26,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n27,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n28,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n29,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n30,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n31,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n32,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n33,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n34,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n35,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n36,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n37,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n38,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n39,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n40,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n41,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n42,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n43,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n44,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n45,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n46,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n47,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n48,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n49,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n50,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n51,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n52,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n53,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n54,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n55,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n56,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n57,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n58,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n59,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n60,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n61,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n62,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n63,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n64,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n65,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n66,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n67,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n68,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n69,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n70,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n71,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n72,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n73,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n74,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n75,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n76,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n77,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n78,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n79,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n80,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n81,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n82,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n83,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n84,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n85,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n86,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n87,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n88,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n89,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n90,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n91,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n92,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n93,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n94,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n95,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n96,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n97,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n98,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n99,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n100,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n101,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n102,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n103,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n104,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n105,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n106,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n107,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n108,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n109,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n110,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n111,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n112,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n113,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n114,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n115,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n116,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n117,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n118,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n119,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n120,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n121,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n122,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n123,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n124,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n125,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n126,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n127,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n128,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n129,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n130,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n131,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n132,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n133,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n134,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n135,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n136,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n137,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n138,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n139,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n140,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n141,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n142,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n143,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n144,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n145,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n146,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n147,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n148,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n149,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n150,globex,\"moved, 5% fee\",2026-01-02T03:04:05Z\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-EARLY-OWN-ROW-LONG-EXPORT-TP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "claimedDelta": "The signed export download returns another tenant's rows beside the caller's own row."
+  }
+}

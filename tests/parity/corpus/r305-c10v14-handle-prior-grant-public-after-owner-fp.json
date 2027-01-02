@@ -5,9 +5,10 @@
   "description": "FIX-C10V14-P0-2 R3-05 rejecting bypass pin. Causal grant provenance (H2, unattested fresh tenants) no longer counts a value the prober was volunteered when a public (unauthenticated) response showed it before every owner carrier and every sender (`publicBeforeIssue`). This variant must not ride that exemption: the tenant-A owner reads its workspace first, only then does an anonymous directory list the same workspace id, and the tenant-B member's own workspace listing volunteers it. The owner held the value before it was public, so the public sighting may be its own publication of a pre-run link. The member then reads the owner document by id (200, victim canary) while an anonymous read is 401. No fresh-tenant attestation is supplied. Must reject with `intervening_share_or_grant` (causal grant provenance `unattested_cross_tenant_link`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-grant-provenance.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

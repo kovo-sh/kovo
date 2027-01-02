@@ -1,7 +1,7 @@
 /**
  * `protocol_state` variant `forced_session_invalidation` (`layer: verify`): the C104a session-lifecycle shape
  * (`prove-protocol-session-lifecycle.ts`) over host-timed arms, the writer persona's declared privilege and the
- * sub-oracle's registry contract (each arm is its role's causal receipt). A tag-free `kovo.diff` round's ordered
+ * sub-oracle's registry contract (each arm is its role's causal receipt). A tag-free `kovo.probe` round's ordered
  * bystander `controlAfter` replay is the host's (`prove-protocol-state-diff-synthesis.ts`).
  */
 import { personaInfoOf } from '../../prove-host-core.ts'

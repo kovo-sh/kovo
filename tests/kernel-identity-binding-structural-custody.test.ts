@@ -10,6 +10,7 @@
  * The settlement routes an explicit `identity_binding` call (the advertised `auth_state_machine` mode) to the
  * identity-binding kernel, with the host canary ledger (`mintedCanaries`) in the fact graph.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -474,6 +475,7 @@ function round(
   })
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: C }]
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
@@ -524,6 +526,7 @@ const HOPS: readonly Hop[] = [
 const settle = (hops: readonly Hop[], factLog?: HostFactLog) => {
   const { core, state } = round(hops, factLog)
   const r = settleAuthStateMachine({
+    prepared: { kind: 'transcript' },
     envelope: sealRoundEnvelope(core, state),
     core,
     state,
@@ -565,6 +568,7 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
       [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],
       [
         settleAuthStateMachine({
+          prepared: { kind: 'transcript' },
           envelope: sealRoundEnvelope(core, unbound.state),
           core,
           state: unbound.state,

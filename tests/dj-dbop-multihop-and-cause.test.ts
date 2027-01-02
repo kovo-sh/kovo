@@ -8,9 +8,10 @@
  *     `AmbiguousCause`: a 0-FK audit copy beside the owned row stays refused (`owned_plus_no_fk_copy`, CE-12), as do
  *     `multiple_owned_rows`, `multiple_cells` and `multiple_databases`; an FK-dominant walked pair still narrows;
  *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`;
- *   - P38 `created_wire_key`: the post-create locate (`captureCreatePostSnapshot`) narrows an all-owned, non-FK-dominated
- *     pair to the ONE row the create's wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a
- *     no-FK or foreign copy refuses before any key narrowing.
+ *     a copy in a composite-key or key-less table refuses too, whatever text surrounds the draw in its cell;
+ *   - P38 `created_wire_key`: `requestVerdict` narrows an all-owned, non-FK-dominated pair to the ONE row the create's
+ *     wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a no-FK or foreign copy refuses
+ *     before any key narrowing.
  * Synthetic names only (`articles`, `reviews`, `alice` / `bob` / `carol`).
  */
 import assert from 'node:assert/strict'
@@ -26,7 +27,6 @@ import {
   type DbConnection,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { captureCreatePostSnapshot } from '../src/server/runtime/lab/db-row-create-scan.ts'
 import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import { captureDbRowSnapshot } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
@@ -40,7 +40,7 @@ import {
 } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
 const PERSONAS: readonly LabPlantPersona[] = [
@@ -91,6 +91,7 @@ function sqliteExecutor(): DbPlantExecutor {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -202,47 +203,54 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
   })
 })
 
-describe('P38: created_wire_key narrows the post-create locate (real SQLite)', () => {
-  const post = async (file: string, plaintext: string, createdWireKeys: readonly string[]) => {
-    const plant = plantOf(file)
-    const graph = await plant.introspect(signal())
-    const canary = { owner: 'bob', plaintext, createdWireKeys }
-    const read = await captureCreatePostSnapshot(
-      [{ plantIndex: 0, plant, graph }],
-      canary,
+describe('E2: a canary in a table with no single-column key counts as a located row', () => {
+  const hex = (): string => randomBytes(16).toString('hex')
+  const PINS = `CREATE TABLE pins (user_id INTEGER NOT NULL REFERENCES users(id),
+      article_id INTEGER NOT NULL REFERENCES articles(id), label TEXT, extra TEXT,
+      PRIMARY KEY (user_id, article_id));
+    CREATE TABLE scraps (label TEXT);`
+  const locate = (sql: string, ...plaintexts: string[]) =>
+    locateDbCanaries(
+      [plantOf(seedDb(`${PINS} ${sql}`))],
+      plaintexts.map(plaintext => ({ owner: 'bob', plaintext })),
       CTX,
       signal(),
+      'one',
     )
-    if (read.kind === 'complete') return { table: read.location.table, pk: read.location.pk }
-    return read.kind === 'unlocated' && read.location.reason === 'row_ambiguous'
-      ? read.location.cause
-      : read.kind
-  }
-  const ownedPair = (c: string, logPk: number) =>
-    seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
-      INSERT INTO reviews (id, article_id, title) VALUES (${logPk}, 10, 'log ${c}');`)
+  const review = (id: number, title: string): string =>
+    `INSERT INTO reviews (id, article_id, title) VALUES (${id}, 10, '${title}');`
+  const pin = (user: number, label: string, extra = ''): string =>
+    `INSERT INTO pins VALUES (${user}, 10, '${label}', '${extra}');`
+  const companion = { kind: 'refused', reason: 'row_ambiguous', cause: 'unkeyed_companion' }
 
-  it('narrows two walked-owned rows to the ONE row a created wire key names', async () => {
+  const layouts: readonly (readonly [string, string])[] = [
+    ['prefixed hex', `kovo_tc_${hex()}`],
+    ['prefixed base64url', 'kovo_tc_Zk3_pQ9xR-tLw7VnYs2HgA'],
+    ['tagged', `kovo_tc_item_${hex()}`],
+    ['email', `${hex()}@kovo-mint.invalid`],
+    ['bare hex', hex()],
+  ]
+  for (const [name, c] of layouts)
+    it(`${name}: a foreign composite-key or key-less copy refuses the keyed row`, async () => {
+      assert.deepEqual(await locate(review(5, c) + pin(101, c), c), [companion])
+      assert.deepEqual(await locate(review(5, c) + pin(101, '', `see ${c}!`), c), [companion])
+      const scrap = `INSERT INTO scraps VALUES ('${c}');`
+      assert.deepEqual(await locate(review(5, c) + scrap, c), [companion])
+    })
+
+  it('a canary only such a row holds is row_unkeyed, and two such rows are ambiguous', async () => {
     const c = marker()
-    assert.deepEqual(await post(ownedPair(c, 7), c, ['5', 'change']), { table: 'reviews', pk: '5' })
+    assert.deepEqual(await locate(pin(101, c), c), [{ kind: 'refused', reason: 'row_unkeyed' }])
+    assert.deepEqual(await locate(pin(101, c) + pin(102, c), c), [companion])
   })
 
-  it('a key naming both rows, or no key, stays multiple_owned_rows (fail closed)', async () => {
-    const c = marker()
-    const file = ownedPair(c, 7)
-    assert.equal(await post(file, c, ['5', '7']), 'multiple_owned_rows')
-    assert.equal(await post(file, c, ['9']), 'multiple_owned_rows')
-    assert.equal(await post(file, c, []), 'multiple_owned_rows')
-  })
-
-  it('a no-FK or foreign copy refuses before any key narrowing', async () => {
-    const c = marker()
-    const noFk = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
-      INSERT INTO audit_log (id, ref_type, ref_id, diff) VALUES (68, 'Review', 5, 'title: ${c}');`)
-    assert.equal(await post(noFk, c, ['5']), 'owned_plus_no_fk_copy')
-    const foreign = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}'),
-      (6, 11, 'x ${c}');`)
-    assert.equal(await post(foreign, c, ['5']), 'unowned_copy')
+  it("another canary's copy, or an unrelated pin, never refuses a canary's one row", async () => {
+    const [a, b] = [marker(), marker()]
+    const sql = review(5, a) + review(6, b) + pin(101, b) + pin(102, marker())
+    assert.deepEqual(await locate(sql, a, b), [
+      { kind: 'row', table: 'reviews', pk: '5', plantIndex: 0 },
+      companion,
+    ])
   })
 })
 

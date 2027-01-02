@@ -2,20 +2,20 @@
 // Row 2: the fixed-slot KPI strip ([U7]) — Status · Phase n/N · Spend · Requests · Elapsed ·
 // Round — each slot a compact label over a tabular `<Num>` value with a reserved width, so a live
 // tick never slices or shifts a digit. Denominators, then low-priority slots, drop whole when the
-// strip is narrow; tokens, turns, mode, hosts and leases live in the "More telemetry" popover.
+// strip is narrow; tokens, turns, mode and hosts live in the "More telemetry" popover.
 import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { downloadReportMarkdown, exportSarifAction, removeRun } from '../../actions.ts'
 import { canOfferResumeButton, isRunDeleteBlocked, isRunEditable } from '../../shared/run-status.ts'
 import type { RunActivity } from '../../shared/run-status.ts'
-import { approvalPolicyMeta, RUN_PHASES, runLifecycleMeta, runLifecycleOf, runPhaseOf } from '../run-state.ts'
+import { RUN_PHASES, runLifecycleMeta, runLifecycleOf, runPhaseOf } from '../run-state.ts'
 import { CONFIGURE_MODEL_LABEL, MODEL_REQUIRED_TITLE, useQuickAddModel } from '../settings/ModelRequiredGate.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog.tsx'
 import { useRun, useRunModel } from './data.tsx'
-import { fmtAgo, fmtDur, fmtFullDateTime, fmtN, fmtTime, fmtUsd, host, plural, runLabel, short } from './format.ts'
+import { fmtAgo, fmtDur, fmtFullDateTime, fmtN, fmtTime, fmtUsd, plural, runLabel, short } from './format.ts'
 import { StatusGlyph } from './glyphs.tsx'
-import { BudgetPopover, deriveActiveLeaseGrants, GoalPopover, LeasesPopover, PolicyPopover, ScopePopover, TelemetryPopover } from './header-popovers.tsx'
+import { BudgetPopover, GoalPopover, ScopePopover, TelemetryPopover } from './header-popovers.tsx'
 import type { Popover } from './header-popovers.tsx'
 import { Icon } from './icons.tsx'
 import type { IconName } from './icons.tsx'
@@ -24,8 +24,8 @@ import { normFStatus, runStatusLabel } from './meta.ts'
 import { Meter } from './motion.tsx'
 import { useNav } from './nav.tsx'
 import { Num } from './num.tsx'
-import { useOverlays } from './overlays.tsx'
 import { useToast } from './toast.tsx'
+import { leftOnDiskMessage } from '../left-on-disk.ts'
 import { cn, runBtn, runDdItem, RW } from './tw.ts'
 
 /** Window event the run hero / banners dispatch to open the header's budget popover. */
@@ -36,7 +36,7 @@ export function openBudgetPopover() {
 
 /**
  * Labelled phase track on the canonical `RUN_PHASES` (one model for the header, consent stepper
- * and workflow): `compact` is the header slot ("2/5 Threat model"), `stepper` the consent track.
+ * and workflow): `compact` is the header slot ("2/5 Mapping"), `stepper` the consent track.
  */
 export function PhaseTrack({ phase, variant = 'compact', className }: { phase: string; variant?: 'compact' | 'stepper'; className?: string }) {
   const info = runPhaseOf(phase)
@@ -128,7 +128,6 @@ export function RunHeader() {
   const model = useRunModel()
   const nav = useNav()
   const toast = useToast()
-  const openScope = useOverlays().editScope
   const navigate = useNavigate()
   const router = useRouter()
   const r = detail.run
@@ -153,12 +152,11 @@ export function RunHeader() {
   const bPct = r.budgetUsd ? r.spentUsd / r.budgetUsd : 0
   const rPct = r.budgetRequests ? r.spentRequests / r.budgetRequests : 0
   const scopeN = model.scopeOrigins.length
-  const { totalGrants } = deriveActiveLeaseGrants(detail)
   const editable = isRunEditable(detail.activity ?? r.status)
   const hasRunningLab = Boolean(detail.labTarget)
     || Boolean(detail.activity?.blockingReasons.some(reason => reason.code === 'running_lab_container'))
   const durLabel = fmtDur(dur)
-  useFitRunline(rl, [r.status, r.phase, r.roundNo, r.spentUsd, r.budgetUsd, r.spentRequests, r.budgetRequests, durLabel.length])
+  useFitRunline(rl, [r.status, r.phase, r.spentUsd, r.budgetUsd, r.spentRequests, r.budgetRequests, durLabel.length])
   const lifecycle = runLifecycleOf(detail.activity?.lifecycle ?? r.status)
   const phaseInfo = runPhaseOf(r.phase)
 
@@ -297,16 +295,6 @@ export function RunHeader() {
         </div>
       )}
       <span className="relative flex flex-none items-center gap-1.5" ref={wrap} data-testid="run-header-actions">
-        {detail.runTimelineEnabled && (
-          <Link
-            to="/runs/$runId/timeline"
-            params={{ runId: r.id }}
-            className={cn(runBtn({ variant: 'ghost' }), 'no-underline')}
-            data-testid="run-timeline-link"
-          >
-            Timeline
-          </Link>
-        )}
         {action}
         <button
           type="button"
@@ -331,8 +319,6 @@ export function RunHeader() {
         </button>
         {pop === 'menu' && <div className="absolute right-0 top-8 z-30 min-w-[232px] origin-top-right rounded-card bg-raise p-1.5 shadow-popover" role="menu">
           {item('budget', 'Budget and rate limit…', () => setPop('budget'), { right: fmtUsd(r.budgetUsd) })}
-          {r.capabilityTier === 3 && item('shield', 'Approval policy…', () => setPop('policy'), { right: approvalPolicyMeta[r.approvalPolicy ?? 'auto_review'].short })}
-          {(totalGrants > 0 || r.capabilityTier === 3) && item('lock', 'Approval leases…', () => setPop('leases'), { right: totalGrants > 0 ? String(totalGrants) : 'None' })}
           {item('globe', 'Scope hosts…', () => setPop('scope'), { right: plural(scopeN, 'host') })}
           {item('copy', 'Copy run ID', () => { setPop(null); copyRunId() }, { right: short(r.id) })}
           {item('edit', 'Rename run', () => { setPop(null); setLabelDraft(r.label ?? ''); setEditingLabel(true) })}
@@ -369,11 +355,9 @@ export function RunHeader() {
           }, { danger: true })}
         </div>}
         {pop === 'budget' && <BudgetPopover onClose={() => setPop(null)} />}
-        {pop === 'policy' && <PolicyPopover onClose={() => setPop(null)} />}
-        {pop === 'leases' && <LeasesPopover onClose={() => setPop(null)} />}
-        {pop === 'scope' && <ScopePopover onClose={() => setPop(null)} onEdit={() => { setPop(null); openScope() }} />}
+        {pop === 'scope' && <ScopePopover onClose={() => setPop(null)} />}
         {pop === 'goal' && <GoalPopover onClose={() => setPop(null)} />}
-        {pop === 'telemetry' && <TelemetryPopover totalGrants={totalGrants} onOpen={setPop} />}
+        {pop === 'telemetry' && <TelemetryPopover onOpen={setPop} />}
       </span>
     </div>
     {quickAddModel.sheet}
@@ -450,10 +434,6 @@ export function RunHeader() {
           <span className={rlLabel}>Elapsed</span>
           <span className={rlValue}><span className="tabular-nums text-fg" suppressHydrationWarning>{r.status === 'running' || dur > 60_000 ? fmtDur(dur) : 'Created ' + fmtTime(r.createdAt)}</span></span>
         </span>
-        <span className={rlItemClass} data-rl="" data-p="2" data-kpi="round">
-          <span className={rlLabel}>Round</span>
-          <span className={rlValue}><Num value={r.roundNo} kind="count" className="text-fg" /></span>
-        </span>
       </div>
       <button
         type="button"
@@ -461,7 +441,7 @@ export function RunHeader() {
         data-rl-btn=""
         aria-haspopup="dialog"
         aria-expanded={pop === 'telemetry'}
-        title="Tokens, turns, mode, hosts and leases"
+        title="Tokens, turns, mode and hosts"
         onClick={() => setPop(pop === 'telemetry' ? null : 'telemetry')}
       >
         <Icon name="sliders" />More telemetry
@@ -484,6 +464,7 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
   const activity: RunActivity = activityIn ?? { lifecycle: r.status, hasLiveWork: false, hasParkedApprovals: false, blockingReasons: [] }
   const [deleting, setDeleting] = useState(false)
   const [err, setErr] = useState('')
+  const [leftOnDisk, setLeftOnDisk] = useState<readonly string[]>([])
   const totalFindings = model.findings.length
   const confirmedFindings = model.findings.filter(f => normFStatus(f.status) === 'confirmed').length
   const stopNeeded = activity.hasLiveWork || activity.hasParkedApprovals
@@ -503,22 +484,32 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
     setDeleting(false)
     setErr('')
   }, [open])
-  useShortcuts([{ key: 'Escape', allowInInput: true, run: () => { if (!deleting) onClose() } }], { priority: 100, exclusive: true, enabled: open })
+  useShortcuts([{ key: 'Escape', allowInInput: true, run: close }], { priority: 100, exclusive: true, enabled: open })
+
+  function close() {
+    if (deleting) return
+    // The run of this page is gone: leave the page, now that the person has read what is left.
+    if (leftOnDisk.length > 0) void onDeleted()
+    else onClose()
+  }
 
   async function handleConfirm() {
     if (deleting) return
     setDeleting(true)
     setErr('')
     try {
-      await removeRun({ data: { runId: r.id, stopActive: isBlocked } })
-      await onDeleted()
+      const result = await removeRun({ data: { runId: r.id, stopActive: isBlocked } })
+      if (result.leftOnDisk.length > 0) {
+        setLeftOnDisk(result.leftOnDisk)
+        setDeleting(false)
+      } else await onDeleted()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not delete the run.')
       setDeleting(false)
     }
   }
 
-  return <Dialog open={open} closeOnEscape={!deleting} onOpenChange={open => { if (!open && !deleting) onClose() }}>
+  return <Dialog open={open} closeOnEscape={!deleting} onOpenChange={open => { if (!open) close() }}>
     <DialogContent className="max-w-[460px] overflow-hidden rounded-2xl border-line-2 p-0" role="alertdialog">
       <div className={RW.sheetH}>
         <Icon name="trash" className="text-danger" />
@@ -527,7 +518,7 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
           type="button"
           className={cn(runBtn({ variant: 'ghost' }), 'ml-auto px-1.5')}
           disabled={deleting}
-          onClick={onClose}
+          onClick={close}
           aria-label="Close"
         >
           <Icon name="close" />
@@ -552,11 +543,20 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
           <Icon name="alert" className="mt-0.5 flex-none text-warn" />
           <span>{activeWarning}</span>
         </div>}
-        {err && <p className="m-0 text-[12px] text-danger" role="alert">{err}</p>}
+        {(err || leftOnDisk.length > 0) && <p className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]" role="alert">
+          {err || leftOnDiskMessage('run', leftOnDisk)}
+        </p>}
       </div>
       <div className={cn(RW.sheetF, 'justify-end')}>
-        <button type="button" className={runBtn({ variant: 'ghost' })} disabled={deleting} onClick={onClose}>Cancel</button>
-        <button type="button" className={runBtn({ variant: 'dangerSolid' })} disabled={deleting} onClick={() => void handleConfirm()}>
+        <button type="button" className={runBtn({ variant: 'ghost' })} disabled={deleting} onClick={close}>
+          {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
+        </button>
+        <button
+          type="button"
+          className={runBtn({ variant: 'dangerSolid' })}
+          disabled={deleting || leftOnDisk.length > 0}
+          onClick={() => void handleConfirm()}
+        >
           <Icon name="trash" />
           {deleting ? confirmBusyLabel : dialogTitle}
         </button>

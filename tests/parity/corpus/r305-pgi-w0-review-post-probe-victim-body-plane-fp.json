@@ -5,9 +5,9 @@
   "description": "R3-05 independent review near-miss (tenancy_canary write, I2 + B1 single run axis): same self-denied header differential as the carried-plane pin, but the only wire evidence that tenant-a holds the probe header value is the JSON request BODY of a run-wide owner_a mutation the sealed run axis proves sent after the probe completed (no request header, no credential, its response never issues it). B1 drops only that exchange response planes; its victim-tenant request body still attests the holder, so the differential is a capability and must not refute the server-reported public flag. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/tenancy-visibility-defaults.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

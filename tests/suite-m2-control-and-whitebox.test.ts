@@ -18,7 +18,6 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { resolveV8OracleFamilyOrDiagnostic } from '../src/server/v8-oracle-hydrate.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
@@ -66,7 +65,6 @@ describe('RequestBroker isolated control sessions', () => {
       requestId: randomUUID(),
       name: 'Control Session Isolation Project',
       seeds: [targetOrigin],
-      environment: 'public',
     })
 
     const loginPersona = createProjectPersona(storage, {
@@ -135,7 +133,6 @@ describe('RequestBroker isolated control sessions', () => {
         requestId: randomUUID(),
         projectId,
         goal: 'Verify control session isolation',
-        sourceMode: 'public',
         capabilityTier: 2,
         approvedPersonaIds,
         budgetUsd: 10,
@@ -174,7 +171,10 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
 
     // Mint isolated session: must execute login flow and return a distinct token without touching disk or sessionPool.
-    const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, { origin: targetOrigin, universe: CANONICAL_LOGIN })
+    const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, {
+      ...{ origin: targetOrigin, universe: CANONICAL_LOGIN },
+      waiting: new AbortController().signal,
+    })
     assert.equal(getLoginCount(), 2)
     assert.ok(isolated.kind === 'minted')
     assert.equal(isolated.session.headers.Authorization, 'Bearer tok_minted_seq_2_abcdef123456')
@@ -185,7 +185,7 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
     assert.deepEqual(buildPersonaHeader(grantMember, targetOrigin), sharedHeaderBefore)
 
-    const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }
+    const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN, waiting: new AbortController().signal }
     // A static credential is unisolatable, and an unknown persona a fault: neither makes a login HTTP call.
     const unisolatable = { kind: 'unisolatable', why: 'static_credential' }
     assert.deepEqual(await authManager.mintIsolatedPersonaSession('static_viewer', runId, live), unisolatable)
@@ -236,8 +236,8 @@ describe('RequestBroker isolated control sessions', () => {
     const broker = new SealedRunBroker({
       resolve: async () => [publicAddr],
       transport,
-      mintIsolatedSession: ({ personaHandle, runId: reqRunId, origin }) =>
-        authManager.mintIsolatedPersonaSession(personaHandle, reqRunId, { storage, origin, universe: CANONICAL_LOGIN }),
+      mintIsolatedSession: ({ personaHandle, runId: reqRunId, origin, waiting }) =>
+        authManager.mintIsolatedPersonaSession(personaHandle, reqRunId, { storage, origin, universe: CANONICAL_LOGIN, waiting }),
     })
     t.after(() => broker.disposeRun(runId))
 

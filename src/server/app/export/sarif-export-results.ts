@@ -4,9 +4,14 @@
  * triage suppressions and the `properties.kovo` evidence envelope.
  */
 import { createHash } from 'node:crypto'
+import type { SecurityPolicyDisclaimer } from '../../../domain.ts'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
 import { computeFindingFingerprint } from '../../core/dedup/finding-fingerprint.ts'
+import {
+  projectRedactedPath,
+  projectRedactedText,
+} from '../../core/redact/redact-path-projection.ts'
 import type { PortableCompositeReceiptRecord } from '../../receipt-export.ts'
 import { redact, redactForExport } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -68,7 +73,7 @@ function ensureFindingRule(
     name: ruleMeta.name,
     shortDescription: { text: redactForExport(ruleMeta.name, secrets) },
     fullDescription: {
-      text: redact(
+      text: projectRedactedText(
         finding.impact ||
           finding.reason ||
           `Security vulnerability classified under ${ruleMeta.id}.`,
@@ -150,10 +155,32 @@ function buildSecondaryEndpoints(
     .map(a => ({
       origin: redact(a.origin, ctx.secrets),
       method: a.method.toUpperCase(),
-      endpoint: redact(a.endpoint, ctx.secrets),
+      endpoint: projectRedactedPath(a.endpoint, ctx.secrets),
       role: a.role,
       exchangeId: a.exchangeId,
     }))
+}
+
+/** The repository's own words about the boundary, every string redacted. Advisory: it feeds no other result field. */
+function buildSecurityPolicyDisclaimer(
+  finding: SarifFindingInput,
+  secrets: readonly NamedSecret[],
+): { securityPolicyDisclaimer?: SecurityPolicyDisclaimer } {
+  const stated = finding.securityPolicyDisclaimer
+  if (!stated) return {}
+  return {
+    securityPolicyDisclaimer: {
+      path: redact(stated.path, secrets),
+      startLine: stated.startLine,
+      endLine: stated.endLine,
+      commitSha: redact(stated.commitSha, secrets),
+      fileSha256: redact(stated.fileSha256, secrets),
+      spanSha256: redact(stated.spanSha256, secrets),
+      verbatimExcerpt: redact(stated.verbatimExcerpt, secrets),
+      disclaimedBoundaryQuote: redact(stated.disclaimedBoundaryQuote, secrets),
+      rationale: redact(stated.rationale, secrets),
+    },
+  }
 }
 
 /** One `endpoint` logical location per secondary endpoint, named like the primary endpoint's logical location. */
@@ -180,10 +207,7 @@ function buildFindingLocations(
   const logicalName = `${finding.origin}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`
   const logicalLoc = {
     name: redact(logicalName, secrets),
-    fullyQualifiedName: redact(
-      `${finding.origin}::${finding.category ?? ruleMeta.id}::${endpoint}`,
-      secrets,
-    ),
+    fullyQualifiedName: `${redact(`${finding.origin}::${finding.category ?? ruleMeta.id}`, secrets)}::${endpoint}`,
     kind: 'endpoint',
   }
   const logicalLocations = [logicalLoc, ...secondaryLogicalLocations(secondary)]
@@ -198,7 +222,6 @@ function buildFindingLocations(
           region: {
             startLine: Math.max(1, loc.startLine),
             ...(loc.endLine && loc.endLine >= loc.startLine ? { endLine: loc.endLine } : {}),
-            ...(loc.snippet ? { snippet: { text: redact(loc.snippet, secrets) } } : {}),
           },
         },
         logicalLocations,
@@ -315,7 +338,7 @@ export function buildFindingSarifResult(
 
   const ruleIndex = ensureFindingRule(ctx, finding, ruleMeta, level, secScore, isStaticVerified)
 
-  const endpoint = finding.endpoint || '/'
+  const endpoint = projectRedactedPath(finding.endpoint || '/', secrets)
   const secondaryEndpoints = buildSecondaryEndpoints(ctx, finding)
   const locations = buildFindingLocations(finding, ruleMeta, endpoint, secrets, secondaryEndpoints)
 
@@ -356,7 +379,7 @@ export function buildFindingSarifResult(
   const approvedPatches = ctx.patchesByFinding.get(finding.id) ?? []
   const fixes = buildFindingFixes(approvedPatches, finding, secrets)
 
-  const messageText = redact(
+  const messageText = projectRedactedText(
     `[${verificationTier === 'static_verified' ? 'Static Advisory' : verificationTier === 'baseline_confirmed' ? 'Baseline Confirmed' : 'Runtime Confirmed'}] ${finding.title} (${finding.origin}): ${finding.reason}`,
     secrets,
   )
@@ -422,6 +445,7 @@ export function buildFindingSarifResult(
         ...(finding.severityChangeConditions
           ? { severityChangeConditions: finding.severityChangeConditions }
           : {}),
+        ...buildSecurityPolicyDisclaimer(finding, secrets),
         remediation: finding.remediation,
         ...(typeof finding.cvssScore === 'number' && finding.cvssVector
           ? { cvssScore: finding.cvssScore, cvssVector: finding.cvssVector }

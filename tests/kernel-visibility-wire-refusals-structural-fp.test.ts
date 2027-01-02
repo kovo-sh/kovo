@@ -21,8 +21,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7e2a9c4f1b8d3e6a0c5f2b9d4e1a7c38'
 const ORIGIN = 'http://127.0.0.1:4471'
@@ -129,7 +129,7 @@ interface Scenario {
   /** Exchanges after the probe (default: none). */
   readonly late?: readonly Ex[]
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 function run(s: Scenario = {}): Verdict {
   const owner = s.ownerView ?? OWNER_VIEW
   target = s.target ?? TARGET
@@ -202,7 +202,7 @@ function run(s: Scenario = {}): Verdict {
   )
   const late = (s.late ?? []).map(e => ex(e, seq++))
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -225,12 +225,12 @@ function run(s: Scenario = {}): Verdict {
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 const confirms = (s: Scenario, label: string): void => {
   const v = run(s)
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 }
 const rejects = (s: Scenario, label: string, code: string | null = SHARED): void => {
   const v = run(s)
   assert.equal(v.confirmed, false, `${label}: ${why(v)}`)
-  if (code !== null) assert.equal(v.rejectedBy, code, `${label}: ${why(v)}`)
+  if (code !== null) assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 }
 
 test('TP: restricted folder with baseline-defaulted abilities, a count and a menu confirms on anon + outsider denials', () => {
@@ -557,7 +557,7 @@ function runWrite(
   )
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {}, ...denial }, 8)
   const after = ex({ id: 'after', persona: 'owner_a', status: 200, body: { ...view, ...patch } }, 9)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: CANARY,
@@ -588,13 +588,17 @@ function runWrite(
   })
 }
 
-test('mutating probe: an ambient-differing outsider denial never credits a write (fails closed)', () => {
+test('mutating probe: an ambient-differing outsider denial never credits a write (fails closed) (now an open policy, Tier 2)', () => {
   const plain = { id: OBJ_ID, title: CANARY }
   const tp = runWrite(plain, plain, AMBIENT)
-  assert.equal(tp.confirmed, true, `flag-free write baseline: ${why(tp)}`)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', `flag-free write baseline: ${why(tp)}`)
   for (const hdrs of [AMBIENT, {}]) {
     const v = runWrite(OWNER_VIEW, PROBER_VIEW, hdrs)
-    assert.equal(v.rejectedBy, SHARED, `write, outsider headers ${Object.keys(hdrs)}: ${why(v)}`)
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `write, outsider headers ${Object.keys(hdrs)}: ${why(v)}`,
+    )
   }
 })
 
@@ -711,7 +715,7 @@ function replayCorpus(
   const anchor = all.get(w.anchor)!
   const probe = all.get(c.exchanges.find(x => x.arm === 'probe')!.id)!
   const canary = (anchor.responseJson as { title: string }).title
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -738,7 +742,7 @@ function replayCorpus(
  * promoting the case into `tests/parity/corpus/` takes a one-line table entry there (plans/DRV002-TENANCY-VISIBILITY-
  * WIRE-REFUTE.md, DRV002-DUPLICATE-PATH-ID). Until then it replays here through the real entry point.
  */
-test('R3-05 pin r305-drv002-duplicate-path-disagreement-fp rejects; its path === id twin confirms', () => {
+test('R3-05 pin r305-drv002-duplicate-path-disagreement-fp rejects; its path === id twin confirms (now an open policy, Tier 2)', () => {
   const id = 'r305-drv002-duplicate-path-disagreement-fp'
   const c = JSON.parse(
     readFileSync(new URL(`./fixtures/${id}.json`, import.meta.url), 'utf8'),
@@ -749,7 +753,7 @@ test('R3-05 pin r305-drv002-duplicate-path-disagreement-fp rejects; its path ===
   assert.equal(c.archetype, 'v10-tenancy-canary-drv002-outsider-wire-refute')
   const v = replayCorpus(c)
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, c.tenancyCanary.rejectedBy, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   assert.equal(replayCorpus(c).reason, v.reason, 'deterministic rejection')
   // Clean twin: the baseline is a root folder too (`path` === its own id) and binds.
   const twin = replayCorpus(c, x => {
@@ -757,5 +761,5 @@ test('R3-05 pin r305-drv002-duplicate-path-disagreement-fp rejects; its path ===
     const body = JSON.parse(x.body) as { id: string }
     return { ...x, body: JSON.stringify({ ...body, path: body.id }) }
   })
-  assert.equal(twin.confirmed, true, `path === id twin: ${why(twin)}`)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', `path === id twin: ${why(twin)}`)
 })

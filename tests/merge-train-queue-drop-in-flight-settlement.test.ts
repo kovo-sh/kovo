@@ -1,5 +1,5 @@
 /**
- * Operator drop of an IN-FLIGHT ticket (scripts/lib/merge-train-queue.mjs `dropBranch`) must be terminal: the
+ * Operator drop of an IN-FLIGHT ticket (scripts/lib/merge-train-queue-store.mts `dropBranch`) must be terminal: the
  * consumer's later cycle settlement (applyBatchResults / markFailed / markLanded) must not overwrite the
  * superseded / DROPPED state, so the dropped branch is never re-claimed nor offered to the orphan-repair sweep.
  * The clean twin (an undropped in-flight claim) keeps settling normally.
@@ -12,7 +12,16 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
+}
 const sweep = await import(
   pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-orphan-sweep.mts')).href
 )

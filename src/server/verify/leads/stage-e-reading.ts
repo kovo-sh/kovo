@@ -11,13 +11,27 @@ import {
 } from '../../kernel/causal/wire-effect-witness.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
+import { changesAuthorityOn } from '../policy-corroboration/authority-gain.ts'
+import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
+import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
+import {
+  firstDeltaOf,
+  isStateRead,
+  showsCounterpartyState,
+} from '../policy-corroboration/readback-delta.ts'
+import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { isAnonymousKisFact } from '../policy-corroboration/wire-facts.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 
 /**
  * `refuted`: the write never persisted (the clean-twin no-op write decoy). `unsettled`: Stage E dropped the capsule
  * without observing that (an after-read that is missing, not 2xx, cut or unordered, a canary already there before the
- * probe, an unbound markup echo): no lead may rest on it, yet the wire refuted nothing. `none`: no Stage E objection.
+ * probe, an unbound markup echo): no lead may rest on that attempt, yet the wire refuted nothing. `none`: no Stage E objection.
  */
 export type StageEReading = 'refuted' | 'unsettled' | 'none'
 
@@ -48,8 +62,35 @@ function isMarkupRead(f: KisFact): boolean {
 }
 
 /**
+ * A readback shows what the write changed, whether or not it shows the canary. The prober's own readback counts only where
+ * it bears on the claim, and never as a page: a page may echo the submitted input once (a Post-Redirect-Get flash).
+ */
+function hasReadbackDelta(s: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const isOwn = (f: KisFact): boolean => f.actorPersona === probe.actorPersona
+  if (firstDeltaOf(s, probe, before => !isOwn(before)) !== null) return true
+  const isAccessClaim = factScopeOf(kisOracleIdentityOf(s)) === 'access_control'
+  const bears = (before: KisFact): boolean =>
+    isOwn(before) &&
+    !isMarkupRead(before) &&
+    (!isAccessClaim || showsCounterpartyState(s, before, probe))
+  const own = firstDeltaOf(s, probe, bears)
+  return own !== null && !isMarkupRead(own.after)
+}
+
+/**
+ * The capsule itself shows that the write took effect. A `mutationCanary` sent in a field no read returns, or beside a
+ * value the server computes, is absent from every readback of such a write, so its absence refutes nothing.
+ */
+const hasSealedWriteEffect = (s: KernelInputSnapshotV1, probe: KisFact): boolean =>
+  dbRowEffectOf(s) !== null ||
+  hasReadbackDelta(s, probe) ||
+  anonymousWriteEffectOf(s, probe) !== null ||
+  credentialTakeoverEffectOf(s, probe) !== null ||
+  changesAuthorityOn(s, probe)
+
+/**
  * CE-11: a markup after-read binds the canary to state only when a distinct named principal reads it; the prober's own
- * session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does.
+ * session or an anonymous read never does. Asked only where no sealed effect shows that the write persisted.
  */
 function isUnboundMarkupReadback(
   s: KernelInputSnapshotV1,
@@ -63,8 +104,9 @@ function isUnboundMarkupReadback(
 
 /**
  * Stage E over a recorded `write`-mode capsule carrying a host `mutationCanary` and an after-read; any other capsule
- * reads `none`. The before-read is `claims.before`, else a replay-safe read `claims.anchor` (an owner-setup write never
- * is one).
+ * reads `none`, and so does a write whose effect the capsule shows without the canary (`hasSealedWriteEffect`). The
+ * before-read is `claims.before`, else `claims.anchor`, where that is a state read (`isStateRead`): a `POST` the host
+ * attested is one, an owner-setup write never is.
  */
 export function stageEReadingOf(s: KernelInputSnapshotV1, rejectCode: string): StageEReading {
   const canary = s.claims.mutationCanary
@@ -72,11 +114,13 @@ export function stageEReadingOf(s: KernelInputSnapshotV1, rejectCode: string): S
   const fact = (id: string | null | undefined): KisFact | undefined =>
     id ? s.facts.find(f => f.exchangeId === id) : undefined
   const probe = fact(s.claims.probe)
-  if (!probe || isReplaySafeReadMethod(probe.method)) return 'none'
+  // The kernel stage judges no write sent by a read method (a mutation over `GET`), so it has no objection to one.
+  if (!probe || isStateRead(s, probe) || isReplaySafeReadMethod(probe.method)) return 'none'
+  if (hasSealedWriteEffect(s, probe)) return 'none'
   const after = fact(s.claims.after)
   const before = fact(s.claims.before) ?? fact(s.claims.anchor)
   const stage = assessWireEffectWitness({
-    beforeRead: before && isReplaySafeReadMethod(before.method) ? wireEffectFactOf(before) : null,
+    beforeRead: before && isStateRead(s, before) ? wireEffectFactOf(before) : null,
     probe: wireEffectFactOf(probe),
     afterRead: after ? wireEffectFactOf(after) : null,
     mutationCanary: canary,

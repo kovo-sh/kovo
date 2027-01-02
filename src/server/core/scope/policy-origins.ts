@@ -9,23 +9,21 @@ import {
   isUuidSegment,
 } from '../url/id-segment-shape.ts'
 
+/** Only `ephemeral_lab` may change state. The other two are names stored on old runs; both are read-only. */
 export const environmentModes = ['prod_readonly', 'staging_isolated', 'ephemeral_lab'] as const
-export type EnvironmentMode = (typeof environmentModes)[number]
 
 export const originRoles = ['target', 'auth', 'asset'] as const
 export type OriginRole = (typeof originRoles)[number]
 
-export const TENANT_TAG_PREFIX = 'kovo-qa-'
-
 export interface ScopePolicy {
-  mode: EnvironmentMode
+  mode: (typeof environmentModes)[number]
   /** Active probing, mutation (when the mode permits) and verification are allowed. */
   targetOrigins: readonly string[]
   /** External SSO/IdP origins: persona redirects and token exchange only, never probed. */
   authOrigins?: readonly string[]
   /** CDN/static hosts: passive GET asset hydration only, never probed. */
   assetOrigins?: readonly string[]
-  /** Optional `staging_isolated` denylist of routes (path prefixes). */
+  /** Routes (path prefixes) no redirect hop, page socket or session refresh may reach. */
   routeDenylist?: readonly string[]
   /**
    * H-3: Host-confirmed GraphQL endpoints (exact canonical pathnames like `/graphql` or
@@ -33,19 +31,10 @@ export interface ScopePolicy {
    * for the read-only GraphQL exception — path-suffix guessing is disabled.
    */
   confirmedGraphqlEndpoints?: readonly string[]
-  /** Run-scoped synthetic-tenant tag (`kovo-qa-<runId>-`). */
-  tenantTag?: string | null
   runId?: string | null
-  /**
-   * R2-H-1: True when `staging_isolated` was derived automatically (not explicitly declared by
-   * the operator). On derived staging runs, host-injected run-tag headers (`x-kovo-tenant-tag`,
-   * `x-kovo-run-id`) are NEVER treated as standalone isolation proof.
-   */
-  derivedEnvironmentMode?: boolean
 }
 
 export type ScopeSurface = 'broker' | 'browser'
-export type ScopeHook = 'setup' | 'cleanup'
 
 export interface ScopeRequest {
   origin: string
@@ -55,15 +44,11 @@ export interface ScopeRequest {
   headers?: Record<string, string | string[] | undefined>
   /** Optional per-request confirmed GraphQL endpoints override (defaults to `policy.confirmedGraphqlEndpoints`). */
   confirmedGraphqlEndpoints?: readonly string[]
-  /** R2-H-1: Per-request override indicating a derived (non-explicit) staging environment mode. */
-  derivedEnvironmentMode?: boolean
   /**
    * The request is a redirect hop rather than an actively-selected probe. IdP redirects and
    * CDN hydration transit are only reachable under this flag.
    */
   redirectHop?: boolean
-  /** Explicit `staging_isolated` setup/cleanup hook context. */
-  hook?: ScopeHook | null
   /** Override the surface (defaults to `broker`). */
   surface?: ScopeSurface
 }
@@ -75,9 +60,6 @@ export type ScopeDecisionCode =
   | 'auth_origin_active_probe'
   | 'asset_origin_active_probe'
   | 'readonly_environment'
-  | 'staging_denylist'
-  | 'staging_untagged_mutation'
-  | 'invalid_scope_manifest'
 
 export interface ScopeDecision {
   allowed: boolean
@@ -166,7 +148,7 @@ export type RoutePattern = string & { readonly [routePatternBrand]: true }
 
 /**
  * Stable route key: identifier-shaped segments collapse to `*`, literals are lowercased and the
- * query string is dropped. Shared by durable approval leases and the `staging_isolated` denylist
+ * query string is dropped. Shared by durable approval leases and the route denylist
  * so "same route" means the same thing everywhere. THE minting point of the {@link RoutePattern} brand.
  */
 export function routePatternForPath(pathAndQuery: string): RoutePattern {
@@ -192,11 +174,6 @@ function routePatternText(pathAndQuery: string): string {
     return segment.toLowerCase()
   })
   return segments.join('/') || '/'
-}
-
-/** The run-scoped synthetic tenant tag required for `staging_isolated` mutations. */
-export function tenantTagForRun(runId: string): string {
-  return `${TENANT_TAG_PREFIX}${runId}-`
 }
 
 function normalizedOriginList(origins: readonly string[] | undefined): Set<string> {
@@ -230,11 +207,4 @@ export function provenanceOriginsFor(policy: ScopePolicy): Set<string> {
 /** A finding survives a cross-origin hop only through a benign auth/asset origin. */
 export function isProvenanceOriginAllowed(policy: ScopePolicy, origin: string): boolean {
   return originRoleFor(policy, origin) !== null
-}
-
-/** Default mode when an operator has not chosen one: disposable labs stay open, live stays read-only. */
-export function defaultEnvironmentMode(
-  projectEnvironment: 'public' | 'local-lab' | string,
-): EnvironmentMode {
-  return projectEnvironment === 'local-lab' ? 'ephemeral_lab' : 'prod_readonly'
 }

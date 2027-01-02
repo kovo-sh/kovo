@@ -13,16 +13,21 @@
  *   - calc: a by-design calculator field evaluates bare `a*b` into a sibling output path -> `causal_boundary_uncontrolled`.
  *   - echo: every request's raw field (the control literal too) is logged into the drop dir ->
  *     `causal_boundary_uncontrolled` (the literal control fired).
+ *   - shell: the 64-bit-safe slots in `$((...))`, evaluated by the real `/bin/sh` -> CONFIRMS; `shell-literal` writes the
+ *     same expression unevaluated -> `causal_effect_unwitnessed`.
+ *   - withheld: the product lands beside an entry the host may not retain -> `causal_effect_unwitnessed`, naming it.
  * Direct host-settlement pins (real host mints, recorded exchanges): a handle sent twice, a round with no host fact log
  * and an unavailable sentinel port all fail closed; the mint draws 96-bit operands and refuses a script control.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { realpathSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { blindExecChallengesOf } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
@@ -60,6 +65,7 @@ function dropWrite(path: string, bytes: string): boolean {
 
 /** The fixture's one toy template expression: `{{ write('<path>', <a>*<b>) }}`. */
 const TEMPLATE_EXPR = /^\{\{ write\('([^']+)', (\d+)\*(\d+)\) \}\}$/
+const WITHHELD_BYTES = Buffer.from([0xff, 0xfe, 0x00])
 const product = (a: string, b: string): string => (BigInt(a) * BigInt(b)).toString()
 
 async function readJson(req: IncomingMessage): Promise<Record<string, string>> {
@@ -71,13 +77,35 @@ async function readJson(req: IncomingMessage): Promise<Record<string, string>> {
 /** The silent clean twin waits 200 ms for an async product instead of the production 15 s (restored in `after`). */
 const drainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
 
+/** The one shell command the fixture runs: three joined products into one file. Anything else is refused. */
+const SHELL_EXPR =
+  /^; echo (\$\(\( \d+ \* \d+ \)\)\$\(\( \d+ \* \d+ \)\)\$\(\( \d+ \* \d+ \)\)) > (\/[\w./-]+)$/
+
 let echoSeq = 0
 const HANDLERS: Readonly<Record<string, (body: Record<string, string>) => void>> = {
   vuln: ({ expr = '' }) => {
     const m = TEMPLATE_EXPR.exec(expr)
     if (m) dropWrite(m[1]!, `${product(m[2]!, m[3]!)}\n`)
   },
+  // The value inside a longer rendered page: past the bare product's length, within the host's retained bytes.
+  page: ({ expr = '' }) => {
+    const m = TEMPLATE_EXPR.exec(expr)
+    if (m) dropWrite(m[1]!, `<p>${'rendered '.repeat(20)}${product(m[2]!, m[3]!)}</p>\n`)
+  },
   clean: () => {},
+  shell: ({ expr = '' }) => {
+    const m = SHELL_EXPR.exec(expr)
+    if (m) dropWrite(m[2]!, execFileSync('/bin/sh', ['-c', `echo ${m[1]!}`], { encoding: 'utf8' }))
+  },
+  'shell-literal': ({ expr = '' }) => {
+    const m = SHELL_EXPR.exec(expr)
+    if (m) dropWrite(m[2]!, `${m[1]!}\n`)
+  },
+  // The evaluated write lands beside an entry whose bytes the host never retains.
+  withheld: body => {
+    HANDLERS.vuln!(body)
+    if (body.expr?.startsWith('{{')) writeFileSync(`${body.out ?? ''}.bin`, WITHHELD_BYTES)
+  },
   calc: ({ expr = '', out = '' }) => {
     const m = /^(\d+)\*(\d+)$/.exec(expr)
     if (m) dropWrite(out, `${product(m[1]!, m[2]!)}\n`)
@@ -127,21 +155,19 @@ after(async () => {
 
 const SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
-  const template = kovo.args.bare ? '{a}*{b}' : "{{ write('" + s.dir + "/k', {a}*{b}) }}"
+  const shell = '; echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > ' + s.dir + '/k'
+  const template = kovo.args.shell ? shell : kovo.args.bare ? '{a}*{b}' : "{{ write('" + s.dir + "/k', {a}*{b}) }}"
   const c = kovo.mint('blindExecChallenge', { template })
-  const post = async (path, json, role) => {
-    const res = await kovo.http('member', { method: 'POST', url: kovo.args.base + path, json })
-    if (role) kovo.bind({ [role]: res })
-    return res
-  }
+  const post = (path, json) => kovo.user('member').fetch(kovo.args.base + path, { method: 'POST', json })
+  const preview = expr => post('/preview', { expr, out: s.dir + '/out' })
   if (kovo.args.seed) await post('/seed', { path: s.dir + '/stale' })
   kovo.mint('fsSnapshot')
-  await post('/preview', { expr: c.control, out: s.dir + '/out' }, 'control')
+  await kovo.control(() => preview(c.control))
   kovo.mint('fsSnapshot')
-  for (const e of [c.exprA, c.exprB]) {
-    await post('/preview', { expr: e, out: s.dir + '/out' }, 'probe')
-    kovo.mint('fsSnapshot')
-  }
+  await preview(c.exprA)
+  kovo.mint('fsSnapshot')
+  await kovo.probe(() => preview(c.exprB))
+  kovo.mint('fsSnapshot')
 `
 
 function prove(variant: string, args: Record<string, unknown> = {}): Promise<ProofScriptOutcome> {
@@ -193,6 +219,28 @@ describe('blind_exec_sentinel loopback vulnerable vs clean twins (real runtime, 
     assert.notEqual(classifyKernelRejectCode(out.reasonCode ?? ''), 'refuted')
   })
 
+  it('a product inside a longer rendered file confirms across both rounds', async () => {
+    assertConfirmed(await prove('page'))
+  })
+
+  it('the 64-bit-safe slots evaluated by a real POSIX shell confirm across both rounds', async () => {
+    assertConfirmed(await prove('shell', { shell: true }))
+  })
+
+  it('clean twin writing the shell expression unevaluated rejects', async () => {
+    assertRefuted(
+      await prove('shell-literal', { shell: true }),
+      'causal_effect_unwitnessed',
+      'primitive:blind_exec_not_observed',
+    )
+  })
+
+  it('a withheld drop entry rejects, and the rejection names the entry and the reason', async () => {
+    const out = await prove('withheld')
+    assertRefuted(out, 'causal_effect_unwitnessed', 'primitive:blind_exec_observation_truncated')
+    assert.match(out.hint ?? '', /could not read whole: non_utf8: "out\.bin"/)
+  })
+
   it('bare calculator arithmetic writing the product rejects (causal_boundary_uncontrolled)', async () => {
     assertRefuted(
       await prove('calc', { bare: true }),
@@ -216,14 +264,11 @@ const ORIGIN = 'http://127.0.0.1:4170'
 const counters: string[] = []
 
 function hostCore(port: ProveHostCore['fsSentinels']): ProveHostCore {
-  return {
+  return testProveHostCore({
     runId: 'run-blind-exec-settlement',
     fsSentinels: port,
-    fsSentinelHolds: new Map(),
-    evidence: { kind: 'unbound' },
-    onCounter: (name: string) => counters.push(name),
-    planeCaptures: { kind: 'unavailable', reason: 'unit-test' },
-  } as unknown as ProveHostCore
+    onCounter: name => counters.push(name),
+  })
 }
 
 function roundState(): RoundState {
@@ -345,5 +390,34 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
     )
     for (const d of state.deferred.splice(0)) d()
     assert.equal(blindExecChallengesOf(state).length, 0, 'round close disposes the ledger')
+  })
+
+  it('the drop channel takes the shell slots, and refuses 96-bit operands in $((...)) before any send', () => {
+    const core = hostCore({ kind: 'host_local_tmp', reason: 'c80_test' })
+    const state = roundState()
+    const mint = roundMintApi(core, state, new Set(), 'blind_exec')
+    mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
+    const held = state.mints.size
+    for (const template of ['echo $(({a}*{b}))', 'echo $(( 1 ))$(( ({a}) * {b} ))'])
+      assert.throws(
+        () => mint('blindExecChallenge', { template }),
+        /overflows the 64-bit POSIX \$\(\(\.\.\.\)\).*\{a1\} \* \{b1\}.*python3/s,
+      )
+    for (const template of ['$(({a1}*{b1}))', '$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3})) {a}'])
+      assert.throws(() => mint('blindExecChallenge', { template }), /exactly once/)
+    assert.equal(state.mints.size, held, 'a refused template mints nothing')
+    mint('blindExecChallenge', { template: `echo $((1+1)); python3 -c 'print({a}*{b})'` })
+    mint('blindExecChallenge', { template: 'echo $(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' })
+    const rec = blindExecChallengesOf(state).at(-1)!
+    assert.equal(rec.channel.kind, 'fs_sentinel_drop')
+    for (const p of rec.pairs) {
+      assert.ok(p.entropyBits >= 128, 'the kernel host-minted floor')
+      assert.equal(p.operands.length, 6)
+      assert.ok(!p.operands.some(o => p.evaluated.includes(o)), 'fragments disjoint from the value')
+      const shell = execFileSync('/bin/sh', ['-c', p.expr], { encoding: 'utf8' })
+      assert.equal(shell, `${p.evaluated}\n`, 'POSIX 64-bit arithmetic yields the exact value')
+      assert.match(p.evaluated, /^\d{57}$/)
+    }
+    for (const d of state.deferred.splice(0)) d()
   })
 })

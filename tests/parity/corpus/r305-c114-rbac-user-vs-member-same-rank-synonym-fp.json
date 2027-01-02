@@ -5,10 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (wru-k2). One persona's role is spelled `user`, the other's `member`: two spellings of one tier. Both are served the same team listing and the same exact request; no separating pair exists on the wire. A role-name spelling never orders two personas, so the `user` persona reading what the `member` persona reads is no BFLA.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

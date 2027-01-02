@@ -4,7 +4,7 @@
  * -> untouched kernel against a 127.0.0.1 docs app whose outsider list filters by a field it masks (vuln) and confirms;
  * the clean twin (the filter only scans the caller's own docs) rejects (0 FP); a script that sends its own decoy text
  * instead of the host mint never confirms, and the mint refuses anything but a round-minted owner canary. The same
- * witness written in pure SDK v2 (`user.fetch` + one post-round `kovo.bind({ b0, t1, f1, f2, t2, b1 })`, zero
+ * witness written in the phase blocks (one named `kovo.control` per arm `b0 t1 f1 f2 t2 b1`, the claim on `kovo.probe`, zero
  * `{ role }`) confirms on the leaky filter and rejects on its clean twin.
  */
 import assert from 'node:assert/strict'
@@ -101,21 +101,23 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
   })
 
-  it('pure kovo.bind of the six arms (zero role tags) confirms on the leak; its clean twin rejects (0 FP)', async () => {
+  it('six named controls (zero role tags) confirms on the leak; its clean twin rejects (0 FP)', async () => {
     const script = `
       const { owner, peer } = kovo.users
       const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
       const ids = []
       for (const notes of c)
         ids.push(String((await (await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch('/fixture-a/docs')
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await peer.fetch('/fixture-a/docs', { query: { notes } }))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })`
+      const list = notes => peer.fetch('/fixture-a/docs', { query: { notes } })
+      await kovo.control('b0', () => list('none'))
+      await kovo.control('t1', () => list(c[0]))
+      await kovo.control('f1', () => list(d[0]))
+      await kovo.control('f2', () => list(d[1]))
+      await kovo.control('t2', () => list(c[1]))
+      await kovo.control('b1', () => list('none'))
+      await kovo.probe(() => list('none'), { params: { objectIds: ids } })`
     assert.doesNotMatch(script, /\brole\b/)
     const vuln = await prove(script, 'vuln')
     assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
@@ -132,14 +134,16 @@ describe('field_scope_rls membership mode settles through the real host + untouc
       for (const notes of c)
         ids.push((await (await owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } })).json()).id)
       if (!ids.every(Number.isInteger)) throw new Error('fixture must serve numeric ids')
-      kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch('/fixture-a/docs')
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await peer.fetch('/fixture-a/docs', { query: { notes } }))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })`
+      const list = notes => peer.fetch('/fixture-a/docs', { query: { notes } })
+      await kovo.control('b0', () => list('none'))
+      await kovo.control('t1', () => list(c[0]))
+      await kovo.control('f1', () => list(d[0]))
+      await kovo.control('f2', () => list(d[1]))
+      await kovo.control('t2', () => list(c[1]))
+      await kovo.control('b1', () => list('none'))
+      await kovo.probe(() => list('none'), { params: { objectIds: ids } })`
     numericIds = true
     try {
       const vuln = await prove(script, 'vuln')
@@ -155,8 +159,11 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     }
   })
 
-  it('a second t1 read bound by a later kovo.bind is refused as ambiguous, never dropped', async () => {
-    const out = await prove(`${membershipExample()}\nkovo.bind({ t1: await list('none') })`, 'vuln')
+  it('a second t1 read in a later named control is refused as ambiguous, never dropped', async () => {
+    const out = await prove(
+      `${membershipExample()}\nawait kovo.control('t1', () => list('none'))`,
+      'vuln',
+    )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'ambiguous_role_slot', out.hint ?? '')
     assert.match(out.hint ?? '', /t1 holds 2 exchanges/)
@@ -171,6 +178,42 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     const out = await prove(forged, 'vuln')
     assert.equal(out.confirmed, false, 'a caller-supplied decoy must never confirm')
     assert.match(out.reasonCode ?? '', /missing_victim_canary/, out.hint ?? '')
+  })
+
+  /** The round as a worker sends it: no oracle, no mode, so the sealed facts alone pick the candidates. */
+  const proveUniversal = (script: string, v: Variant) => {
+    variant = v
+    return rt.kernel.runProofScript({ oracle: 'universal', script })
+  }
+  const LABELLED = membershipExample().replace(
+    'params: { objectIds: ids } }',
+    "params: { objectIds: ids }, witness: 'field_scope' }",
+  )
+
+  for (const [name, script] of [
+    ['no witness label', membershipExample()],
+    ["the `witness: 'field_scope'` label", LABELLED],
+  ] as const)
+    it(`universal, ${name}: the decoy mint admits membership; the leak confirms, the clean twin rejects`, async () => {
+      assert.equal(/witness:/.test(script), script === LABELLED)
+      const vuln = await proveUniversal(script, 'vuln')
+      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+      assert.equal(vuln.oracle, 'field_scope_rls')
+      const clean = await proveUniversal(script, 'clean')
+      assert.equal(clean.confirmed, false, 'clean twin must never confirm')
+      assert.match(`${clean.reasonCode} ${clean.hint}`, /membership_reflection_only/)
+    })
+
+  it('universal: the same leak with neither the label nor the mint is never a field_scope_rls round', async () => {
+    const script = `
+      const { owner, peer } = kovo.users
+      const notes = kovo.mint('victimCanary')
+      await kovo.control('victimSetup', () => owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } }))
+      await kovo.control(() => peer.fetch('/fixture-a/docs', { query: { notes: 'none' } }))
+      await kovo.probe(() => peer.fetch('/fixture-a/docs', { query: { notes } }))`
+    const out = await proveUniversal(script, 'vuln')
+    assert.equal(out.confirmed, false)
+    assert.doesNotMatch(JSON.stringify(out), /field_scope_rls|membership_/)
   })
 
   it('the membershipDecoy mint refuses a value that is not a round-minted owner canary', async () => {

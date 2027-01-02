@@ -5,8 +5,9 @@
   "description": "C60 R3-05 review (tenancy_canary, C60-1FILE-TENANCY-CONTEXT-SWAP): the cross-tenant delete probe answers with a Next-Flight (text/x-component) result row declaring zero affected rows, but the recorded body is shorter than its identity-coded Content-Length (a cut capture). The delete zero-affected veto must count an unobservable Flight result as a hit (fail closed) instead of reading it as 'no leaf' and lifting the veto; the after-read 404 alone never proves the attacker's delete took effect.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

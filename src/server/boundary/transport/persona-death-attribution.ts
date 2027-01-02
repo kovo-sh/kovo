@@ -156,6 +156,12 @@ export interface SuspectMutation {
   readonly at: number
 }
 
+/** An accepted write with its request path and custody exchange sequence number. */
+export interface CustodySuspect extends SuspectMutation {
+  readonly pathname: string
+  readonly exchangeSeq: number
+}
+
 /** The persona's newest exchange whose response cleared / rewrote its session cookie (blamed on confirmed death). */
 export interface CookieKillSuspect extends SuspectMutation {
   readonly effect: SessionCookieEffect
@@ -193,9 +199,16 @@ function tenancyScope(x: Pick<AttributedExchange, 'runKey' | 'personaKey' | 'per
   return tenant ? `${x.runKey}\0tenant\0${tenant}` : `${x.personaKey}\0self`
 }
 
+/** What one answer says of the login it rode. */
+export interface ReadAnswer {
+  /** Only the account gets it: the login lived when the request was sent. */
+  readonly isEvidence: boolean
+  /** The answer cleared or replaced the session cookie, and may have ended the login with it. */
+  readonly cookieKill: readonly CookieKillSuspect[]
+}
+
 /** Run-scoped death-attribution ledger (keys carry the `runKey\0` prefix; released by `disposeRun`). */
 export class PersonaDeathAttribution {
-  private readonly cookieKills = new Map<string, CookieKillSuspect>()
   /** Persona key -> `2xx` GETs refused as liveness evidence (declared shareable across principals). */
   private readonly shareableRefused = new Map<string, number>()
   /** Persona key -> `2xx` exchanges refused as liveness evidence because their response cleared / rewrote the session. */
@@ -208,18 +221,18 @@ export class PersonaDeathAttribution {
   private readonly credentialKills = new Map<string, CredentialKillSuspect>()
 
   /**
-   * One non-expired persona exchange: records a cookie-kill suspect (any method) and returns whether its `2xx` is
-   * credential-dependent liveness evidence. Such a success sent after the suspect clears it (the session survived); a
-   * response that itself changed the session cookies is never evidence (nor a probe-replayable witness).
+   * One non-expired persona exchange: whether its `2xx` is credential-dependent liveness evidence, and whether it is a
+   * cookie-kill suspect (any method). A response that itself changed the session cookies is never evidence (nor a
+   * probe-replayable witness).
    */
-  observe(x: AttributedExchange, headers: HeaderBag, host: CustodyHost): boolean {
+  observe(x: AttributedExchange, headers: HeaderBag, host: CustodyHost): ReadAnswer {
     const pk = x.personaKey
     const ok = x.status >= 200 && x.status < 300
     const effect = x.status < 400 ? exchangeSessionCookieEffect(x, headers) : null
     const shareable = ok && !credentialDependentResponse(headers)
     if (shareable && x.method.toUpperCase() === 'GET')
       this.shareableRefused.set(pk, (this.shareableRefused.get(pk) ?? 0) + 1)
-    const evidence = ok && !shareable && effect === null
+    const isEvidence = ok && !shareable && effect === null
     if (ok && x.mutating)
       this.credentialKills.set(tenancyScope(x), {
         ...{
@@ -230,39 +243,31 @@ export class PersonaDeathAttribution {
         },
         ...{ at: host.now(), origin: x.origin, pathAndQuery: x.pathAndQuery },
       })
-    const prior = this.cookieKills.get(pk)
-    if (evidence && prior && x.startedAt > prior.at) this.cookieKills.delete(pk)
-    if (effect === null) return evidence
+    if (effect === null) return { isEvidence, cookieKill: [] }
     if (ok && !shareable)
       this.sessionCookieRefused.set(pk, (this.sessionCookieRefused.get(pk) ?? 0) + 1)
     const method = x.method.toUpperCase()
-    this.cookieKills.set(pk, {
+    const suspect = {
       ...{ personaKey: pk, handle: x.handle, method, template: x.template },
       ...{ effect, at: host.now(), pathAndQuery: x.pathAndQuery },
-    })
-    return false
-  }
-
-  /** Take the persona's cookie-kill suspect observed after its last credential-dependent success (if any). */
-  takeCookieKill(personaKey: string, lastOkSentAt: number): CookieKillSuspect | null {
-    const suspect = this.cookieKills.get(personaKey)
-    if (!suspect) return null
-    this.cookieKills.delete(personaKey)
-    return suspect.at >= lastOkSentAt ? suspect : null
+    }
+    return { isEvidence, cookieKill: [suspect] }
   }
 
   /**
    * The newest `2xx` mutation of a header-carried persona's tenancy scope sent after its last credential-dependent
-   * success (`null` for a cookie / bundle session, whose death the cookie-kill suspect explains).
+   * success and answered after its login began at `loginAt` (`null` for a cookie / bundle session, whose death the
+   * cookie-kill suspect explains).
    */
   takeCredentialKill(
     x: Pick<AttributedExchange, 'runKey' | 'personaKey' | 'persona'>,
     lastOkSentAt: number,
+    loginAt: number,
   ): CredentialKillSuspect | null {
     if (personaCredentialCarrier(x.persona)?.kind !== 'header') return null
     const scope = tenancyScope(x)
     const suspect = this.credentialKills.get(scope)
-    if (!suspect || suspect.at < lastOkSentAt) return null
+    if (!suspect || suspect.at < lastOkSentAt || suspect.at <= loginAt) return null
     this.credentialKills.delete(scope)
     return suspect
   }
@@ -355,12 +360,7 @@ export class PersonaDeathAttribution {
     const prefix = `${runKey}\0`
     for (const key of [...this.sharedRouteKills])
       if (key.startsWith(prefix)) this.sharedRouteKills.delete(key)
-    const stores = [
-      this.cookieKills,
-      this.shareableRefused,
-      this.sessionCookieRefused,
-      this.credentialKills,
-    ]
+    const stores = [this.shareableRefused, this.sessionCookieRefused, this.credentialKills]
     for (const store of stores)
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
   }

@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting clean twin (RSR-W1 #12b isPriorRoundSetupGrant). The recall twin's wire facts, except the earlier round's setup create on the same shared workspace route is sent as raw JSON that repeats the members key: a foreign-tenant (Tenant-B) members cap first, then the owner's own-tenant cap. A last-wins decode folds it into a byte-identical canary-swapped copy of the settling setup with only an own-tenant cap, while a first-wins server seats Tenant-B in the workspace. The lossy duplicate-key body is not one reading, so the earlier create keeps vetoing as intervening_share_or_grant (fail closed).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/round-setup-grant.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/round-setup-grant.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

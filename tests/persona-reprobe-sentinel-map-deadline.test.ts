@@ -57,10 +57,9 @@ function limitRun(t: TestContext) {
   })
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Egress limit', seeds: ['https://app-a.example'] },
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'egress deadline', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'egress deadline' },
     ...{ capabilityTier: 1, budgetUsd: 1, budgetRequests: 10, maxRpsPerOrigin: 1 },
     ...{ workerConcurrency: 1, workerMaxTurns: 1 },
   })

@@ -5,9 +5,10 @@
   "description": "Clean twin of wave2c-location-sibling-create-tp: before the create, the owner's collection page `/en/123/lead/` already links the member `3/change/` (a relative href resolving to `/en/123/lead/3/change/`), so the `302 Location: /en/123/lead/3/change/` of `POST /en/123/lead/add/` names a pre-existing member of the same collection, never a server-minted object. Same-collection first-appearance custody resolves earlier targets against their page URL and vetoes the binding: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

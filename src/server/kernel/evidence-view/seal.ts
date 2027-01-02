@@ -831,10 +831,18 @@ const frameOf = (
 ): ResponseFrame => ({ method, status, target, requestHeaders, responseHeaders })
 
 /**
- * DJ-RCP S0: the witnessed, fact-graph, hydratable and outcome-oracle sources carry no per-line `Set-Cookie` cut
- * record (only the host-fact adapter, `host-fact-evidence-view.ts`, does), so their `set-cookie` lines read as recorded.
+ * DJ-RCP S0: the witnessed, fact-graph and hydratable sources carry no per-line `Set-Cookie` cut record (only the
+ * host-fact adapter, `host-fact-evidence-view.ts`, and protocol-state arms do), so their `set-cookie` lines read as
+ * recorded.
  */
 const SOURCE_RECORDS_NO_SET_COOKIE_CUT = false
+/**
+ * pmr-fad132589de5: a protocol-state arm's `Set-Cookie` plane may be cut: one raw line was, or some header value was (the
+ * joined multi-line `Set-Cookie` is one). A plain outcome arm records neither.
+ */
+const setCookieCutOf = (ex: OutcomeOracleSealExchange | ProtocolStateSealExchange): boolean =>
+  ('responseSetCookieHeaderTruncated' in ex && ex.responseSetCookieHeaderTruncated === true) ||
+  ('responseHeaderTruncated' in ex && ex.responseHeaderTruncated === true)
 
 const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /** Unreachable after `witnessedExchangeError` admitted the exchange; reads as lossy (fail closed) if it ever is. */
@@ -1208,7 +1216,7 @@ function admitOutcomeOracleExchanges(
       wire: {
         requestHeaders,
         responseHeaders,
-        responseSetCookieTruncated: SOURCE_RECORDS_NO_SET_COOKIE_CUT,
+        responseSetCookieTruncated: setCookieCutOf(ex),
       },
     })
   }

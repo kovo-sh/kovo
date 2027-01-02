@@ -13,11 +13,8 @@ import {
   assertLegitimateControl,
   type ControlLegitimacyExchange,
 } from '../src/server/proof-kernel/control-legitimacy.ts'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -258,7 +255,7 @@ function receiptVerdict(route: string, probeValue: string, wrongValues: readonly
     oobEventIds: [],
     claimedDelta: 'An app-defined header unlocked the share without the share password check.',
   }
-  return verifyReceipt(receipt, { entries })
+  return verifyWithOwnerEvidence(receipt, { entries })
 }
 
 test('@kernel FP_P0 receipt: the clean-twin value-gated share-password header never confirms; an unissuable value still does', () => {

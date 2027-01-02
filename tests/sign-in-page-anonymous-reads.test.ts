@@ -3,7 +3,12 @@
  * the browser holds nothing of the account's the page may, and never after. The first part is the production driver, CDP
  * gate and block recorder over a loopback app, with a scripted single-page app for a browser; the rest is the gate alone.
  */
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserLocator,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -13,15 +18,16 @@ import {
   type SignInAnswer,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { SignInTimers } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ACCOUNT, SESSION, signInAt } from './helpers/form-login-driver.ts'
-import { inFormField } from './helpers/auth-browser-driver-fake.ts'
+import { inFormField, type FakeField } from './helpers/auth-browser-driver-fake.ts'
+import { cdpSessionStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -35,14 +41,9 @@ interface SpaOptions {
 
 /** A browser on a page that shows its form once its two POST reads were answered, and tells CDP of every request. */
 function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}) {
-  type Listener = (value: unknown) => void
   const events = () => {
-    const listeners = new Map<string, Listener[]>()
-    return {
-      on: (event: string, listener: Listener) =>
-        void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
-      emit: (event: string, value: unknown) => listeners.get(event)?.forEach(on => on(value)),
-    }
+    const { on, tell: emit } = standInEvents()
+    return { on, emit }
   }
   const [pageEvents, contextEvents, cdp, own] = [events(), events(), events(), events()]
   const jar = new Map(held.map(value => ['sid', value]))
@@ -70,7 +71,7 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
     }
     say('request', request)
     const id = `hop-${++hops}`
-    own.emit('Network.requestWillBeSent', { requestId: id })
+    own.emit('Network.requestWillBeSent', { requestId: id, request: { url, method: 'POST' } })
     const pause = (answer: object) => {
       const { promise, resolve: told } = Promise.withResolvers<boolean>()
       paused.set(id, told)
@@ -118,11 +119,11 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
   const locator = (selector: string) => {
     const field = ['password', 'email'].find(name => selector.includes(`type="${name}"`))
     const shown = () => field !== undefined && shows && !signedIn
-    const self = {
+    const self: AuthBrowserLocator & FakeField = {
       ...{ first: () => self, and: () => self, filter: () => self },
       count: async () => (shown() ? 1 : 0),
       isVisible: async () => shown(),
-      waitFor: ({ state, timeout }: { state: string; timeout: number }) =>
+      waitFor: ({ state, timeout }) =>
         new Promise<void>((done, fail) => {
           const look = () => {
             if (shown() !== (state === 'visible')) return
@@ -136,42 +137,43 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
           look()
         }),
       ...inFormField,
-      fill: async (value: string) => void typed.set(field ?? '', value),
+      fill: async value => void typed.set(field ?? '', value),
       ...{ click: submit, press: submit },
     }
     return self
   }
-  const page = {
+  const page: AuthBrowserPage = {
     ...{ on: pageEvents.on, locator, url: () => `${origin}/${signedIn ? 'home' : 'login'}` },
     goto: async () => (void load(), null),
     ...{ waitForTimeout: async () => {}, waitForLoadState: async () => {} },
     ...{ getByRole: () => fakeRoleButtons(), mainFrame: () => null, frames: () => [] },
-    ...{ evaluate: async () => [], close: async () => {} },
+    ...{ evaluate: async (): Promise<any> => [], close: async () => {} },
   }
-  const send = async (method: string, { requestId = '' }: { requestId?: string } = {}) => {
+  const send = (method: string, params: unknown) => {
+    const { requestId = '' } = (params ?? {}) as { requestId?: string }
     if (method.startsWith('Fetch.continue')) paused.get(requestId)?.(true)
     if (method === 'Fetch.failRequest') paused.get(requestId)?.(false)
     return method === 'Target.getTargetInfo' ? { targetInfo: { targetId: 'main' } } : {}
   }
-  const context = {
+  const context: AuthBrowserContext = {
     ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
     ...{ on: contextEvents.on, newPage: async () => page, close: async () => {} },
     browser: () => ({
-      newBrowserCDPSession: async () => ({ send, on: cdp.on, detach: async () => {} }),
+      newBrowserCDPSession: async () =>
+        cdpSessionStandIn({ send, on: cdp.on, detach: async () => {} }),
     }),
-    newCDPSession: async () => ({ send, on: own.on }),
+    newCDPSession: async () => cdpSessionStandIn({ send, on: own.on }),
     storageState: async () => ({ cookies: [], origins: [] }),
     cookies: async () =>
       [...jar].map(([name, value]) => ({
         ...{ name, value, domain: new URL(origin).hostname, path: '/', expires: -1 },
-        ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
+        ...{ httpOnly: true, secure: false, sameSite: 'Lax' as const },
       })),
   }
-  return async () =>
-    ({
-      newContext: async () => context,
-      close: async () => {},
-    }) as unknown as AuthBrowserDriver
+  return async (): Promise<AuthBrowserDriver> => ({
+    newContext: async () => context,
+    close: async () => {},
+  })
 }
 
 /** Every quiet window is over at once: the page above answers its driver only when it is done. */
@@ -194,7 +196,7 @@ describe('a sign-in page that posts for its configuration before it shows a form
     signInAt(origin, { timeoutMs, timers, launchBrowser: spaBrowser(origin, options) })
   async function refused(origin: string, options: SpaOptions) {
     const failed = await drive(origin, options, 100)
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     const { observation } = failed
     assert.ok(observation)
     return { message: failed.message, observation }
@@ -225,7 +227,8 @@ describe('a sign-in page that posts for its configuration before it shows a form
       const listed = blockedRequests.map(({ url, needed }) => [url, needed])
       assert.deepEqual(
         listed,
-        READS.map(path => [origin + path, false]),
+        READS.map(path => [origin + path, true]),
+        'the page then showed no control, so it needed them',
       )
       for (const blocked of blockedRequests) {
         assert.match(blocked.reason, reason)
@@ -261,6 +264,7 @@ describe('the gate alone', () => {
       destination: url.origin === APP ? 'exact' : 'idp',
       headers: asRawCallerHeaders({ ...JSON_TYPE, ...headers }),
       body: method === 'GET' ? { kind: 'none' } : { kind: 'bytes', bytes },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
   }
@@ -363,12 +367,13 @@ test('a refused write stays listed after the control it came from led nowhere, a
   const blocks = createSignInBlockRecorder()
   const announce = { url: () => 'http://app-a:3000/api/start', resourceType: () => 'fetch' }
   blocks.attach({
-    on: (_event: string, listener: (request: unknown) => void) => listener(announce),
-  } as unknown as Parameters<typeof blocks.attach>[0])
+    on: (_event, listener) => listener(announce),
+  })
   const refuse = (query: string, lostSignIn: boolean) =>
     blocks.onRefusedWrite({
+      ...{ kind: 'write', method: 'POST' },
       ...{ url: `http://app-a:3000/api/start${query}`, origin: 'http://app-a:3000' },
-      ...{ code: 'scope_denied', reason: 'why', lostSignIn },
+      ...{ code: 'scope_denied', reason: 'why', lostSignIn, makesNothing: false },
     })
   const undo = blocks.checkpoint()
   refuse('?n=1', false)
@@ -377,10 +382,93 @@ test('a refused write stays listed after the control it came from led nowhere, a
     blocks.blockedRequests([]).map(({ needed }) => needed),
     [true],
   )
+  // A sign-in that worked names it, without what it hides, but nothing of another origin or that the page got past.
+  let past = false
+  const service = 'https://service.example.test'
+  blocks.onRefusedWrite({
+    ...{ kind: 'at_service', method: 'PUT', url: `${service}/me/secret-1?t=secret-1` },
+    ...{ origin: service, code: 'scope_denied', reason: 'no secret-1', lostSignIn: false },
+    makesNothing: false,
+    gotPast: () => past,
+  })
+  const url = 'http://app-a:3000/api/start'
+  const start = { method: 'POST', url, reason: 'why', makesNothing: false, toOwnPage: false }
+  const heldBack = (of: string) => blocks.heldBack(['secret-1'], origin => origin.startsWith(of))
+  assert.deepEqual(heldBack('http://'), [start])
+  assert.deepEqual(heldBack('http'), [
+    start,
+    {
+      method: 'PUT',
+      url: `${service}/me/[redacted]`,
+      reason: 'no [redacted]',
+      makesNothing: false,
+      toOwnPage: false,
+    },
+  ])
+  past = true
+  assert.deepEqual(heldBack('http'), [start])
   undo()
-  const [listed, ...more] = blocks.blockedRequests([])
+  assert.deepEqual(heldBack('http'), [])
+  const [listed, ...more] = blocks
+    .blockedRequests([])
+    .filter(({ url }) => !url?.startsWith(service))
   assert.deepEqual(
     [listed?.url, listed?.needed, listed?.reason, more.length],
     [...['http://app-a:3000/api/start', false, 'why', 0]],
   )
+})
+
+test('a held back write that makes nothing never hides another one to the same address', () => {
+  const url = 'http://app-a:3000/sign-in'
+  for (const order of [
+    [true, false],
+    [false, true],
+  ]) {
+    const blocks = createSignInBlockRecorder()
+    for (const makesNothing of order)
+      blocks.onRefusedWrite({
+        ...{ kind: 'write', method: 'POST', url, origin: 'http://app-a:3000' },
+        ...{ code: 'scope_denied', reason: 'why', lostSignIn: true, makesNothing },
+      })
+    assert.deepEqual(
+      blocks.heldBack([], () => true),
+      order.map(makesNothing => ({
+        ...{ method: 'POST', url, reason: 'why', makesNothing, toOwnPage: false },
+      })),
+    )
+  }
+})
+
+test('only a page the sign-in went on to is one that asks its own address, and only by a script', () => {
+  const APP = 'http://app-a:3000'
+  const heldBackAt = (path: string, resourceType: string, goesOn: boolean) => {
+    const blocks = createSignInBlockRecorder()
+    const { on, tell } = standInEvents()
+    blocks.attachWindows({ on })
+    const url = `${APP}${path}`
+    blocks.attach({
+      on: (_event, listener) => listener({ url: () => url, resourceType: () => resourceType }),
+    })
+    const opens = (to: string) => {
+      const frame = () => ({ parentFrame: () => null })
+      const request = { url: () => APP + to, isNavigationRequest: () => true, frame }
+      tell('request', request)
+      const answer = { request: () => request, url: request.url, headers: () => ({}) }
+      tell('response', { ...answer, status: () => 200 })
+    }
+    const opened = blocks.openPage()
+    opens('/login')
+    opened({ kind: 'answered', status: 200 })
+    if (goesOn) opens('/home')
+    blocks.onRefusedWrite({
+      ...{ kind: 'write', method: 'POST', url, origin: APP, code: 'scope_denied', reason: 'why' },
+      ...{ lostSignIn: true, makesNothing: false },
+    })
+    return blocks.heldBack([], () => true).map(({ toOwnPage }) => toOwnPage)
+  }
+  assert.deepEqual(heldBackAt('/home', 'fetch', true), [true])
+  assert.deepEqual(heldBackAt('/home', 'document', true), [false], 'a form that submits itself')
+  assert.deepEqual(heldBackAt('/api/records', 'fetch', true), [false])
+  assert.deepEqual(heldBackAt('/login', 'fetch', true), [false], 'the page had gone on')
+  assert.deepEqual(heldBackAt('/login', 'fetch', false), [false], 'the sign-in page itself')
 })

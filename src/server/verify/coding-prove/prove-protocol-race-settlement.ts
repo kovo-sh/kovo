@@ -24,12 +24,18 @@ import {
 import type { RaceExchangeRecord, RaceTranscript } from '../inline/race-twin-request-identity.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { HANDSHAKE_HOP_ROLE, sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import {
+  originDispatchLedgerOf,
+  type ReadWindow,
+  type UnrecordedDispatch,
+} from './prove-origin-dispatch-ledger.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
+import { unequalSecondOriginOf } from './prove-race-second-origin-parity.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { forkFreshStateOf, type ForkScopedExchange } from './prove-fork-universe.ts'
 import {
@@ -49,6 +55,8 @@ export type RaceShapeGap =
   | { readonly kind: 'fresh_state_unbound'; readonly gap: string }
   | { readonly kind: 'witness_unbound'; readonly gap: string }
   | { readonly kind: 'param_malformed'; readonly gap: string }
+  /** A twin's `after` readback and its settled tail re-read disagree: a lagging replica or an async commit. */
+  | { readonly kind: 'after_read_unsettled'; readonly gap: string }
 
 export type RaceShape =
   | {
@@ -165,6 +173,14 @@ function precedesRound(
   )
 }
 
+/** Whether `ex` is a handshake ledger row whose own request the run fact log sealed (its recorder id names the fact). */
+function sealedSignInHop(
+  ex: RecordedRoundExchange,
+  factLog: Pick<HostFactLog, 'getExchange'>,
+): boolean {
+  return ex.roleTag === HANDSHAKE_HOP_ROLE && sealedRoundFactOf(ex, factLog) !== undefined
+}
+
 /**
  * The race custody view: the round's host facts (start time + duration from the run fact log) merged in host `seq`
  * order with every run-wide sealed exchange the round did not record (sibling rounds / workers), so the readback-window
@@ -174,34 +190,55 @@ function precedesRound(
  * span) overlapping the round's window has no sealed fact the veto could read, so the view fails closed (a typed
  * `witness_unbound` gap): the
  * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included. A write on
- * a universe no round exchange reached (a sibling fork) is in no window of the round.
+ * a universe no round exchange reached (a sibling fork) is in no window of the round. A WebSocket the app never closed has
+ * a sealed fact, but the app may write for it after that fact landed, so it fails the view closed too.
+ * A sign-in of the host is the one exception to the round's window. Whoever asked for it, it does not count if the app had
+ * answered it before the setup of the first twin was sent, or if it began after the last twin's `after` readback: then every
+ * twin met the same app. One between the twins counts: it may give one twin what the other had used up. Twins on forks of
+ * their own share no app, so there every sign-in counts.
  */
 function raceTranscriptOf(
   core: ProveHostCore,
   exchanges: readonly RecordedRoundExchange[],
+  twins: ProveCallTwins | null,
 ):
   | RaceTranscript
   | { readonly kind: 'no_custody' }
   | Extract<RaceShapeGap, { kind: 'witness_unbound' }> {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return { kind: 'no_custody' }
-  const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
-  const roundIds = new Set(exchanges.map(ex => ex.exchangeId))
+  // A sign-in hop is recorded twice: its sealed fact stands for it below, on the host clock its ledger row lacks.
+  const own = exchanges.filter(ex => !sealedSignInHop(ex, factLog))
+  const round = own.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
+  const roundIds = new Set(own.map(ex => ex.exchangeId))
   const first = round.reduce<RaceExchangeRecord | null>(
     (a, { record }) => (a && a.seq <= record.seq ? a : record),
     null,
   )
   const dispatches = originDispatchLedgerOf(factLog)
   const universes = dispatches.universesOf(exchanges)
-  const unrecorded = dispatches.unrecordedInWindow(
-    { anchorSeq: first?.seq ?? 0, endSeq: Number.POSITIVE_INFINITY },
-    universes,
-  )
-  if (
-    unrecorded.abandonedOverflowed ||
-    unrecorded.spans.some(d => !isReplaySafeReadMethod(d.method))
-  )
+  const window = { anchorSeq: first?.seq ?? 0, endSeq: Number.POSITIVE_INFINITY }
+  if (dispatches.unfinishedInWindow(window, universes))
+    return { kind: 'witness_unbound', gap: UNFINISHED_SOCKET_GAP }
+  const unrecorded = dispatches.unrecordedInWindow(window, universes)
+  const runs = twins?.kind === 'twins' ? twins.runs : []
+  const windows = runs.map((run): ReadWindow | null => {
+    const [first, last] = [run.setupFrom, run.after].map(id => factLog.getExchange(id))
+    return first && last ? { first, last } : null
+  })
+  const isOneApp = runs.every(run => run.universe.kind === 'live_fresh_state')
+  const isOutsideTwins = (d: UnrecordedDispatch): boolean => {
+    const places = new Set(windows.map(w => (w === null ? 'during' : dispatches.placeOf(d, w))))
+    return isOneApp && places.size === 1 && !places.has('during')
+  }
+  const blocking = unrecorded.spans.filter(d => {
+    if (isReplaySafeReadMethod(d.method)) return false
+    return d.sentBy.kind === 'request' || !isOutsideTwins(d)
+  })
+  if (unrecorded.abandonedOverflowed || blocking.some(d => d.sentBy.kind === 'request'))
     return { kind: 'witness_unbound', gap: UNRECORDED_WRITE_GAP }
+  if (blocking.length > 0)
+    return { kind: 'witness_unbound', gap: isOneApp ? SIGN_IN_GAP : FORKED_SIGN_IN_GAP }
   const foreign = factLog
     .orderedExchanges()
     .filter(f => !roundIds.has(f.exchangeId) && dispatches.mayReach(f, universes))
@@ -222,6 +259,20 @@ const UNRECORDED_WRITE_GAP =
   'a state-changing request of this run was still in flight (or abandoned unanswered) inside the race readback ' +
   'window, so its write has no sealed fact the readback-window veto can read: settle the race after every sibling ' +
   'request has answered (await it before the twins run)'
+
+const UNFINISHED_SOCKET_GAP =
+  'a WebSocket of this run ended without a close frame from the app during the race, so the app may still write for it and ' +
+  'no record says when: race in a script that opens no WebSocket, or only one that the app itself closes'
+
+const SIGN_IN_GAP =
+  "a sign-in ran between the setup of the race's first twin and the last readback, or had no answer by then, and no record " +
+  'says what it wrote: call user.loginAs before kovo.setup, never inside it (each twin runs the setup again), and await it. ' +
+  'If this script signs nobody in, the host renewed a session meanwhile: run the proof again'
+
+const FORKED_SIGN_IN_GAP =
+  'a sign-in ran in a race whose twins each have a fork of their own, and no record says what it wrote there: race with ' +
+  'the sessions the users already have, without user.loginAs. If this script signs nobody in, the host renewed a session ' +
+  'meanwhile: run the proof again'
 
 /** Plaintext of every host-minted `mutationCanary` handle of the round. */
 export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, string> =>
@@ -268,8 +319,8 @@ function ownFreshStateOf(
 
 /** The one host twin custody that runs a race's twins (the host stamps every slot below itself). */
 const TWINS_RACE_FIX =
-  "await kovo.prove({ twins: 'race', setup: () => owner.fetch(createUrl, init), before: s => owner.fetch(readUrl), " +
-  'probe: s => kovo.sync([() => owner.fetch(opUrl, init), ...]), after: s => owner.fetch(readUrl) }) runs the burst ' +
+  'await kovo.setup(() => owner.fetch(createUrl, init)); await kovo.probe(s => kovo.sync([() => ' +
+  'owner.fetch(opUrl, init), ...]), { observe: s => owner.fetch(readUrl) }) runs the burst ' +
   'twin and its serial twin on fresh target copies'
 
 const FRESH_STATE_FIX =
@@ -277,27 +328,6 @@ const FRESH_STATE_FIX =
   '2xx JSON response that serves ONE value every arm of the twin sends)'
 
 type RoundTwins = Extract<ProveCallTwins, { kind: 'twins' }>
-
-/**
- * Whether `race` twins settle as `serial_twin_race`: the host ran them in place, serial first, and no arm carried an own
- * `mutationCanary` effect witness (one its twin's setup did not mint), so only the conserved readback number can count
- * their effects.
- */
-export function liveSerialTwinRace(
-  twins: RoundTwins,
-  state: Pick<RoundState, 'exchanges' | 'canaries'>,
-): boolean {
-  const canaries = new Set(
-    state.canaries.filter(c => c.kind === 'mutationCanary').map(c => c.handle),
-  )
-  const handlesOf = (id: string): readonly string[] =>
-    state.exchanges.find(e => e.exchangeId === id)?.usedHandles ?? []
-  const carriesWitness = (run: RoundTwins['runs'][number]): boolean => {
-    const setup = new Set(handlesOf(run.fresh))
-    return run.arms.some(id => handlesOf(id).some(h => canaries.has(h) && !setup.has(h)))
-  }
-  return serialFirstLiveRace(twins) && !twins.runs.some(carriesWitness)
-}
 
 interface NumberLeaf {
   readonly path: readonly string[]
@@ -321,21 +351,119 @@ function numberLeavesOf(json: unknown): ReadonlyMap<string, NumberLeaf> {
 }
 
 /**
+ * Whether two reads of one surface hold numbers at the same paths and agree (no tolerance) on the one at `statePath`, the
+ * only number the kernel reads: a server clock beside it may tick. An empty `statePath` names none, so all must agree.
+ */
+function sameNumbers(a: unknown, b: unknown, statePath: readonly string[]): boolean {
+  const [x, y] = [numberLeavesOf(a), numberLeavesOf(b)]
+  const named = statePath.length === 0 ? null : JSON.stringify(statePath)
+  return (
+    x.size === y.size &&
+    [...x].every(([key, { value }]) => {
+      const other = y.get(key)
+      return other !== undefined && (other.value === value || (named !== null && key !== named))
+    })
+  )
+}
+
+/**
  * The conserved-state path of a host-run race that named none: the ONE number the serial twin's arms moved between its
- * own readbacks. None or several read as no path (the host never picks among candidates), so the kernel refuses the
- * round as `missing_state_readback`.
+ * own readbacks. None or several read as no path (the host never picks among candidates), and so does an `after` its
+ * settled tail re-read (`afterConfirm`) disagrees with, so the host never derives a path from an unsettled read.
  */
 export function movedStatePathOf(state: RoundState): readonly string[] {
   const serial = roundTwinsOf(state.proveCalls)?.runs.find(r => r.role === 'serial')
   if (serial === undefined) return []
-  const read = (id: string): ReadonlyMap<string, NumberLeaf> =>
-    numberLeavesOf(state.exchanges.find(e => e.exchangeId === id)?.responseJson)
-  const after = read(serial.after)
-  const moved = [...read(serial.before)].flatMap(([key, { path, value }]) => {
+  const read = (id: string): unknown => state.exchanges.find(e => e.exchangeId === id)?.responseJson
+  const { after: afterId, afterConfirm } = serial
+  if (afterConfirm !== null && !sameNumbers(read(afterId), read(afterConfirm), [])) return []
+  const after = numberLeavesOf(read(afterId))
+  const moved = [...numberLeavesOf(read(serial.before))].flatMap(([key, { path, value }]) => {
     const settled = after.get(key)
     return settled === undefined || settled.value === value ? [] : [path]
   })
   return moved.length === 1 ? moved[0]! : []
+}
+
+/** A twin's settled tail re-read; `unrecorded`: its twin run names one the round holds no exchange of. */
+type SettledTail =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unrecorded'; readonly exchangeId: string }
+  | { readonly kind: 'read'; readonly exchange: RecordedRoundExchange }
+
+/**
+ * The settled tail of one `after` readback: its host twin run's `afterConfirm`, else (script-tagged twins) the next
+ * role-tagged exchange when it is an `afterRead` repeating the same read. Any other tagged exchange belongs to the next
+ * twin or to another surface, so it confirms nothing.
+ */
+function settledTailOf(state: RoundState, after: RecordedRoundExchange): SettledTail {
+  const xs = state.exchanges
+  const run = roundTwinsOf(state.proveCalls)?.runs.find(r => r.after === after.exchangeId)
+  if (run !== undefined) {
+    const id = run.afterConfirm
+    if (id === null) return { kind: 'none' }
+    const exchange = xs.find(e => e.exchangeId === id)
+    return exchange ? { kind: 'read', exchange } : { kind: 'unrecorded', exchangeId: id }
+  }
+  const next = xs.find(e => e.seq > after.seq && e.roleTag !== undefined)
+  const repeats =
+    next?.roleTag === 'afterRead' &&
+    next.origin === after.origin &&
+    next.method === after.method &&
+    next.pathAndQuery === after.pathAndQuery &&
+    next.actorPersona === after.actorPersona
+  return repeats ? { kind: 'read', exchange: next } : { kind: 'none' }
+}
+
+/**
+ * Why `side`'s `after` readback is unsettled (`null`: its settled tail agrees, or it has none): both reads serve the
+ * same number at `statePath` (empty: the same numbers everywhere) and list the same `witnesses` (the arms' persisted
+ * effects a mixed race counts).
+ */
+function unsettledAfterOf(
+  state: RoundState,
+  side: 'parallel' | 'serial',
+  after: RecordedRoundExchange | undefined,
+  statePath: readonly string[],
+  witnesses: readonly string[],
+): string | null {
+  if (after === undefined) return null
+  const tail = settledTailOf(state, after)
+  switch (tail.kind) {
+    case 'none':
+      return null
+    case 'unrecorded':
+      return `the ${side} twin's settled tail re-read ${tail.exchangeId} was not recorded`
+    case 'read': {
+      const [read, reread] = [after, tail.exchange]
+      const pair = `the ${side} twin's after readback ${read.exchangeId} and its re-read ${reread.exchangeId}`
+      if (!sameNumbers(read.responseJson, reread.responseJson, statePath))
+        return `${pair} serve different numbers`
+      const lists = (ex: RecordedRoundExchange, w: string) => ex.responseBody.includes(w)
+      return witnesses.every(w => lists(read, w) === lists(reread, w))
+        ? null
+        : `${pair} list different race effects`
+    }
+    default:
+      return assertNever(tail)
+  }
+}
+
+const SETTLED_READ_FIX =
+  'a lagging replica or an async commit is no race effect: read back a surface whose numbers have settled once the ' +
+  'probe has answered and change only with the raced operation'
+
+/** The gap of forked twins a live second origin served differently (`null`: none; no fact log is `no_custody`). */
+function secondOriginGapOf(
+  core: ProveHostCore,
+  state: RoundState,
+): Extract<RaceShapeGap, { kind: 'witness_unbound' }> | null {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) return null
+  const twins = roundTwinsOf(state.proveCalls)
+  const { exchanges, hostClock } = state
+  const gap = unequalSecondOriginOf(twins, exchanges, core.targetOrigin, factLog, hostClock.byId)
+  return gap === null ? null : { kind: 'witness_unbound', gap }
 }
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
@@ -357,8 +485,10 @@ export function shapeSerialTwinRace(
       'its race as ONE kovo.sync([...]) barrier)'
     return { kind: 'burst_missing', gap }
   }
-  const transcript = raceTranscriptOf(core, xs)
+  const transcript = raceTranscriptOf(core, xs, roundTwinsOf(state.proveCalls))
   if ('kind' in transcript) return transcript
+  const unequal = secondOriginGapOf(core, state)
+  if (unequal !== null) return unequal
   const idOf = (ex: RecordedRoundExchange | undefined): string => ex?.exchangeId ?? ''
   const canaryPlaintexts = mutationCanariesOf(state)
   const twin = (batch: readonly RecordedRoundExchange[]) => {
@@ -385,6 +515,13 @@ export function shapeSerialTwinRace(
   })
   if (unbound.length > 0)
     return { kind: 'fresh_state_unbound', gap: `${unbound.join('; ')}: ${FRESH_STATE_FIX}` }
+  const path = statePath()
+  const unsettled = [
+    unsettledAfterOf(state, 'parallel', p.after, path, []),
+    unsettledAfterOf(state, 'serial', s.after, path, []),
+  ].filter(why => why !== null)
+  if (unsettled.length > 0)
+    return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }
   const request = serialTwinRaceCustodyRequest({
     transcript,
     batchId: `${core.runId}:r${state.round}:race`,
@@ -392,7 +529,7 @@ export function shapeSerialTwinRace(
     serial: serial.map(e => ({ exchangeId: idOf(e), status: e.status })),
     state: {
       kind: 'fresh_twins',
-      statePath: statePath(),
+      statePath: path,
       parallel: {
         freshStateId: p.freshState!.id,
         freshStateToken: p.freshState!.token,
@@ -503,13 +640,28 @@ const runKindOf = (r: MixedRun): 'parallel' | 'serial' | null => {
  * so a raw body would read as a header-borne canary). A canary a folded duplicate key hides is simply absent: the
  * kernel then rejects the arm (`probe_missing_canary`), never confirms on it.
  */
-function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
+export function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
   const { requestBody: _rawWireBody, ...exchange } = arm
   return exchange
 }
 
+/**
+ * The effect witness of one race arm: the ONE host-minted `mutationCanary` it carried that no setup did (`null`: none, or
+ * several).
+ */
+export function armWitnessOf(
+  ex: RecordedRoundExchange,
+  canaryPlaintexts: ReadonlyMap<string, string>,
+  setupHandles: ReadonlySet<string>,
+): string | null {
+  const own = [...new Set(ex.usedHandles)].filter(
+    h => canaryPlaintexts.has(h) && !setupHandles.has(h),
+  )
+  return own.length === 1 ? canaryPlaintexts.get(own[0]!)! : null
+}
+
 const MIXED_RUN_FIX =
-  `${TWINS_RACE_FIX} (twins: 'race_mutual' adds the reversed serial order; count_exceeds_serial reads ` +
+  `${TWINS_RACE_FIX} (a kovo.sync([...]) of two different requests also runs the reversed serial order; count_exceeds_serial reads ` +
   "params.allowedLimit); every probe arm carries ONE own kovo.mint('mutationCanary') handle"
 
 /**
@@ -526,6 +678,8 @@ export function shapeMixedOpRace(
   const inv = mixedInvariantOf(state)
   if ('kind' in inv) return inv
   if (!evidenceFactLog(core.evidence)) return { kind: 'no_custody' }
+  const unequal = secondOriginGapOf(core, state)
+  if (unequal !== null) return unequal
   const { runs, stray } = mixedRunsOf(state.exchanges)
   if (stray.length > 0) {
     const ids = stray.map(e => e.exchangeId).join(', ')
@@ -557,16 +711,19 @@ export function shapeMixedOpRace(
     return { kind: 'fresh_state_unbound', gap }
   }
   const setupHandles = new Set(runs.flatMap(r => r.fresh.usedHandles))
-  const witnessOf = (ex: RecordedRoundExchange): string | null => {
-    const own = [...new Set(ex.usedHandles)].filter(h => canaries.has(h) && !setupHandles.has(h))
-    return own.length === 1 ? canaries.get(own[0]!)! : null
-  }
+  const witnessOf = (ex: RecordedRoundExchange) => armWitnessOf(ex, canaries, setupHandles)
   const unwitnessed = runs.flatMap(r => r.arms.filter(a => witnessOf(a) === null))
   if (unwitnessed.length > 0) {
     const ids = unwitnessed.map(e => e.exchangeId).join(', ')
     const gap = `race arm(s) ${ids} must each carry exactly one own kovo.mint('mutationCanary') handle`
     return { kind: 'witness_unbound', gap }
   }
+  const witnesses = runs.flatMap(r => r.arms.map(a => witnessOf(a)!))
+  const unsettled = runs.flatMap(
+    (r, i) => unsettledAfterOf(state, kinds[i]!, r.after, [], witnesses) ?? [],
+  )
+  if (unsettled.length > 0)
+    return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }
   const runOf = (r: MixedRun, i: number): MixedRaceRun => ({
     batchId: `${core.runId}:r${state.round}:mixed:${i}`,
     freshStateId: fresh.get(r)!.id,

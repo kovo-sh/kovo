@@ -24,6 +24,13 @@ const scored = {
   outcome: 'ran',
 }
 const unscoredFloorProbe = { ...scored, passed: false }
+// A case whose expected outcome is a Tier 2 lead, as the runner scores it.
+const policyOpen = {
+  ...scored,
+  expected: 'policy_open',
+  expectedConfirmed: false,
+  confirmed: false,
+}
 const ceiling = (...cases) => ubCeilingsByApp({ cases }).get('app-a')
 
 describe('ubCeilingsByApp', () => {
@@ -46,6 +53,12 @@ describe('ubCeilingsByApp', () => {
     const cases = [scored, unscoredFloorProbe]
     assert.equal(ceiling(...cases), 1)
     assert.equal(aggregateUpperBound(cases).verifierCeilingPct, 50)
+  })
+
+  it('leaves a passed policy_open lead out of the ceiling and its denominator', () => {
+    assert.equal(ceiling(policyOpen), 0)
+    assert.equal(ceiling(scored, policyOpen), 1)
+    assert.equal(aggregateUpperBound([scored, policyOpen]).verifierCeilingPct, 100)
   })
 
   it('reports the scored ceiling through the real CLI process', () => {

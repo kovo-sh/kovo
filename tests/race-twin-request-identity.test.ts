@@ -369,6 +369,22 @@ describe('form keys named like Object.prototype members', () => {
     assert.equal(identity('code=a+b'), identity('code=a%20b'), 'one decoded value, two spellings')
   })
 
+  it('a malformed percent escape in the query leaves the arm no identity; valid UTF-8 spellings still decode', () => {
+    const t = raceTranscriptRecorder('run-malformed-query-arm')
+    const identity = (path: string) =>
+      raceArmRequestIdentity(t, record(t, 'POST', { path }, 200, {}, 1, 1).exchangeId, null)
+    for (const query of ['action=%E0', '%E0=claim', 'action=%', 'action=%zz', 'n=1&action=%E1'])
+      assert.equal(identity(`/rpc?${query}`), null, query)
+    assert.deepEqual(identity('/rpc?b=%C3%A9+x&a=2&a=1')?.query, [
+      ['a', '2'],
+      ['a', '1'],
+      ['b', 'é x'],
+    ])
+    const rpc = (action: string) => (): Req => ({ path: `/rpc?action=${action}` })
+    assert.equal(race(rpc('%C3%A9'), rpc('%C3%A9')).confirmed, true)
+    assert.equal(race(rpc('%E0'), rpc('%E0')).confirmed, false)
+  })
+
   it('binds them into the arm request identity', () => {
     const t = raceTranscriptRecorder('run-proto-keys')
     const identity = (body: string) => {

@@ -1,10 +1,17 @@
 /**
  * Council 2 M2 (Seam Edge `E3`, `layer: verify`): the 1-request SQL Token-Containment statement probe a
- * `query_differential` round runs before any six-arm window. The host mints ONE breakout canary `V` (two 16-character
- * CSPRNG base62 runs around the host's own `'||'`: >= 190 bits, the one placed SQL quote at offset 16), brackets every
- * statement journal the run attached, replays the settled false arm ONCE with its `booleanPair` slot re-minted as
+ * `query_differential` round runs before any six-arm window. The host mints ONE breakout canary `V`, brackets every
+ * statement journal the run attached, replays the settled false arm ONCE with its whole slot re-minted as
  * `baseValue + V`, and reads back what the database servers attest they executed. The untouched kernel
  * (`settleQueryDifferentialRound` -> `sql-containment.ts`) judges the sealed round; this module never decides.
+ *
+ * Canary styles: a quoted `V` is two 16-character CSPRNG base62 runs around the host's own `'||'` or `"||"`; an unquoted
+ * `V` is two 20-digit CSPRNG numbers around the host's own `-`, for a slot the application interpolates with no quote.
+ * {@link planStatementProbe} orders the styles by the frame the settled arms were written in; the caller sends one probe
+ * per style, each minted after the last one's bracket closed, until a round confirms.
+ *
+ * The slot is the arms' `booleanPair` handle, or the one slot holding a `booleanOperands` comparison
+ * (`prove-statement-probe-slot.ts`).
  *
  * Journals (`ProveStatementJournalPort`, one per attached DB server):
  *   - `cloned_server`: the server's own log (`lab-fork-statement-journal.ts`: Postgres `csvlog` simple / prepared
@@ -12,8 +19,13 @@
  *     value rides `detail`, never the statement text, so a parameterized clean twin never shows `V` raw);
  *   - `wire_tap`: the `kovo-db-tap` statement log of the same engine (`lab-tap-statement-log.ts`): MySQL / MariaDB, and
  *     the stand-in of a cloned Postgres journal that reads `unattested` (a superuser app role may silence its log).
- * Fail closed: an engine with no readable journal, a `truncated` read, or an `unattested` read with no wire-tap
- * stand-in makes the round's journal `truncated` (the kernel rejects `sensor_envelope_truncated`).
+ *   - `host_sensor`: the SQLite statements the host `kovo-sensor-bpf` uprobe saw the target prepare
+ *     (`lab-sqlite-statement-log.ts`; SQLite has no server log and no wire). One cut statement reads `truncated`.
+ * Fail closed, per engine: no readable journal, a `truncated` read, or an `unattested` read with no wire-tap stand-in
+ * leaves that engine unread, and none of its statements count. An unread engine never erases what another engine's journal
+ * attests whole: it is sealed as one `truncated` entry after every whole statement, so a breakout read whole still
+ * confirms and a round without one rejects `sensor_record_unread`, never as a clean read. With every engine unread the
+ * round's journal is `truncated` (the kernel rejects `sensor_envelope_truncated`).
  *
  * Host order: every stamp rides the round's ONE host order counter (`prove-host-order.ts`). The bracket opens on a
  * tick strictly after the mint and before the probe is sent; the host stamps each statement it reads back, in journal
@@ -23,39 +35,45 @@
  * statement it credits was read inside it.
  */
 import { randomInt } from 'node:crypto'
+import {
+  booleanPairBaseValueRejection,
+  type BooleanPairStyle,
+} from '../../kernel/support/boolean-pair.ts'
+import { booleanBaseClauseRejection } from '../../kernel/support/boolean-base-scalar.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
 import type {
-  SqlBreakoutCanary,
+  HostBreakoutCanary,
   SqlStatementEntry,
   SqlStatementJournal,
+  SqlStatementSource,
 } from '../../kernel/causal/effects/sql-containment.ts'
 import type {
   ForkStatement,
   ForkStatementRead,
-  ForkStatementSource,
 } from '../../runtime/lab/lab-fork-statement-journal.ts'
-import { readForkStatements } from '../../runtime/lab/lab-fork-statement-journal.ts'
-import type {
-  LabTapStatementLog,
-  TapStatementEngine,
-} from '../../runtime/lab/lab-tap-statement-log.ts'
+import { openForkStatementBracket } from '../../runtime/lab/lab-fork-statement-journal.ts'
+import type { LabSqliteStatementLog } from '../../runtime/lab/lab-sqlite-statement-log.ts'
+import type { LabTapStatementLog } from '../../runtime/lab/lab-tap-statement-log.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import type { RoundState } from './prove-round-state.ts'
+import type { RoundLedgerMintKind, RoundState } from './prove-round-state.ts'
+import { operandSlotOf } from './prove-statement-probe-slot.ts'
 
 /** One statement journal a run attached to a database server. */
 export type ProveStatementJournal =
   | {
       readonly kind: 'cloned_server'
-      readonly source: ForkStatementSource
+      readonly source: ForkStatementJournalSpec
       /** The admitted engine executor (`docker exec` boundary) the journal is read through. */
       readonly run: (argv: string[], signal: AbortSignal) => Promise<string>
     }
   | { readonly kind: 'wire_tap'; readonly log: LabTapStatementLog }
+  | { readonly kind: 'host_sensor'; readonly log: LabSqliteStatementLog }
 
 /**
  * The run's statement journals: `bound` (read lazily at probe time: a tap names its log once it starts), else
@@ -66,30 +84,31 @@ export type ProveStatementJournalPort =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** The SQL dialect the kernel lexes a journal's statements in (MariaDB speaks MySQL's). */
-type SqlEngine = TapStatementEngine
+type SqlEngine = SqlStatementSource['engine']
 
 const engineOf = (j: ProveStatementJournal): SqlEngine => {
   switch (j.kind) {
     case 'cloned_server':
-      return j.source.engine === 'postgres' ? 'postgres' : 'mysql'
+      return j.source.kind === 'postgres' ? 'postgres' : 'mysql'
     case 'wire_tap':
+    case 'host_sensor':
       return j.log.engine
     default:
       return assertNever(j, 'ProveStatementJournal')
   }
 }
 
-/** One statement the host read back inside the bracket, stamped on the round counter at read time. */
+/** One statement read back inside the bracket (`truncated`: an unread engine), stamped on the round counter at read time. */
 interface ReadStatement {
   readonly engine: SqlEngine
   readonly hostOrder: number
-  readonly sql: string
+  readonly text: SqlStatementEntry['text']
 }
 
 /** What the host holds of one sent probe; the builder seals it onto the round's epoch (`containmentJournalOf`). */
 export interface StatementProbeRecord {
   readonly probe: RecordedRoundExchange
-  readonly canary: Extract<SqlBreakoutCanary, { readonly kind: 'host_minted' }>
+  readonly canary: HostBreakoutCanary
   /** The bracket's open / close ticks: the probe's span the kernel judges. */
   readonly bracket: { readonly openOrder: number; readonly closeOrder: number }
   readonly journal:
@@ -97,27 +116,60 @@ export interface StatementProbeRecord {
     | { readonly kind: 'truncated'; readonly cause: string }
 }
 
-/** Why no probe was sent: the round then runs its six-arm windows unchanged. */
-export type StatementProbeOutcome =
-  | { readonly kind: 'probed'; readonly record: StatementProbeRecord }
-  | { readonly kind: 'not_probed'; readonly reason: string }
-
 const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 /** Characters per CSPRNG run of the canary (two runs: 32 * log2(62) ~= 190.5 bits). */
 const CANARY_RUN_CHARS = 16
-/** The host's one placed SQL quote, closing and reopening the literal around a concatenation operator. */
-const CANARY_JOINT = "'||'"
-const CANARY_ENTROPY_BITS = Math.floor(2 * CANARY_RUN_CHARS * Math.log2(BASE62.length))
+const QUOTED_ENTROPY_BITS = Math.floor(2 * CANARY_RUN_CHARS * Math.log2(BASE62.length))
+/** Digits per CSPRNG number of an unquoted canary (`[1-9][0-9]{19}`). */
+const CANARY_NUMBER_DIGITS = 20
+const UNQUOTED_ENTROPY_BITS = Math.floor(
+  2 * (Math.log2(9) + (CANARY_NUMBER_DIGITS - 1) * Math.log2(10)),
+)
 
 const base62Run = (): string =>
   Array.from({ length: CANARY_RUN_CHARS }, () => BASE62.charAt(randomInt(BASE62.length))).join('')
+const decimalRun = (): string =>
+  Array.from({ length: CANARY_NUMBER_DIGITS }, (_x, i) =>
+    String(i === 0 ? randomInt(1, 10) : randomInt(10)),
+  ).join('')
 
-/** A fresh host breakout canary `V` (its value only; the mint order is stamped when the host commits it). */
-export function mintBreakoutCanaryValue(): {
-  readonly value: string
-  readonly quoteOffset: number
-} {
-  return { value: `${base62Run()}${CANARY_JOINT}${base62Run()}`, quoteOffset: CANARY_RUN_CHARS }
+/** How a probe's canary leaves the application's value: closing its quote, or, unquoted, as a subquery. */
+export type StatementProbeStyle = 'single_quote' | 'double_quote' | 'unquoted'
+type Minted<C> = C extends HostBreakoutCanary ? Omit<C, 'mintedOrder'> : never
+
+/**
+ * A fresh host breakout canary `V` (its mint order is stamped when the host commits it). `baseEmpty`: the slot holds `V`
+ * alone, so an unquoted `V` opens with its own subquery instead of the operator that joins it to the base. The subquery
+ * is what a digits-and-signs or arithmetic input filter cuts, so only SQL syntax the client controls carries `V` whole.
+ */
+export function mintBreakoutCanaryValue(
+  style: StatementProbeStyle,
+  baseEmpty: boolean,
+): Minted<HostBreakoutCanary> {
+  const quotedBy = (quote: string) =>
+    ({
+      kind: 'host_minted',
+      value: `${base62Run()}${quote}||${quote}${base62Run()}`,
+      quoteOffset: CANARY_RUN_CHARS,
+      entropyBits: QUOTED_ENTROPY_BITS,
+    }) as const
+  switch (style) {
+    case 'single_quote':
+      return quotedBy("'")
+    case 'double_quote':
+      return quotedBy('"')
+    case 'unquoted': {
+      const head = `${baseEmpty ? '' : '-'}(select(${decimalRun()})`
+      return {
+        kind: 'host_minted_unquoted',
+        value: `${head}-${decimalRun()})`,
+        operatorOffset: head.length,
+        entropyBits: UNQUOTED_ENTROPY_BITS,
+      }
+    }
+    default:
+      return assertNever(style, 'StatementProbeStyle')
+  }
 }
 
 /** One open bracket over one journal: `close` reads back what the server attested since it opened. */
@@ -129,14 +181,13 @@ async function openJournal(j: ProveStatementJournal, signal: AbortSignal): Promi
   const engine = engineOf(j)
   switch (j.kind) {
     case 'cloned_server': {
-      const before = await readForkStatements(j.run, j.source, 0, signal)
-      if (before.kind === 'unattested') return { engine, kind: j.kind, close: async () => before }
-      const since = before.cursor
-      return { engine, kind: j.kind, close: s => readForkStatements(j.run, j.source, since, s) }
+      const bracket = await openForkStatementBracket(j.run, j.source, signal)
+      return { engine, kind: j.kind, close: bracket.close }
     }
-    case 'wire_tap': {
-      const bracket = j.log.open()
-      // `close` drains the tap streams first: the probe's response can land before its statement is decoded.
+    case 'wire_tap':
+    case 'host_sensor': {
+      const bracket = j.kind === 'wire_tap' ? j.log.open() : await j.log.open(signal)
+      // `close` drains the tap / sensor streams first: the probe's response can land before its statement is decoded.
       return { engine, kind: j.kind, close: s => bracket.close(s) }
     }
     default:
@@ -149,38 +200,55 @@ type JournalRead = {
   readonly kind: ProveStatementJournal['kind']
   readonly read: ForkStatementRead
 }
-type StandingReads =
-  | {
-      readonly kind: 'complete'
-      readonly reads: readonly {
-        readonly engine: SqlEngine
-        readonly statements: readonly ForkStatement[]
-      }[]
-    }
-  | { readonly kind: 'truncated'; readonly cause: string }
+type StandingRead = { readonly engine: SqlEngine } & (
+  | { readonly kind: 'complete'; readonly statements: readonly ForkStatement[] }
+  | { readonly kind: 'unread'; readonly cause: string }
+)
 
 /**
- * Per engine, the journal read that stands: the cloned server's own log, else (its read `unattested`: a superuser
- * session) the same engine's wire tap; a `truncated` read of either, or no attested read, fails the round closed.
+ * The journal read of one engine that stands: the cloned server's own log, else (its read `unattested`: a superuser
+ * session) the same engine's wire tap; a `truncated` read of either, or no attested read, leaves the engine unread.
  */
-function standingReads(reads: readonly JournalRead[]): StandingReads {
-  const standing: { engine: SqlEngine; statements: readonly ForkStatement[] }[] = []
-  for (const engine of new Set(reads.map(r => r.engine))) {
-    const ofEngine = reads.filter(r => r.engine === engine)
-    for (const r of ofEngine)
-      if (r.read.kind === 'truncated')
-        return { kind: 'truncated', cause: `${engine}_${r.kind}:${r.read.cause}` }
-    const complete = (k: ProveStatementJournal['kind']) =>
-      ofEngine.find(r => r.kind === k && r.read.kind === 'complete')?.read
-    const read = complete('cloned_server') ?? complete('wire_tap')
-    if (read === undefined || read.kind !== 'complete') {
-      const why = ofEngine.find(r => r.read.kind === 'unattested')?.read
-      const reason = why?.kind === 'unattested' ? why.reason : 'no_journal'
-      return { kind: 'truncated', cause: `${engine}_unattested:${reason}` }
-    }
-    standing.push({ engine, statements: read.statements })
-  }
-  return { kind: 'complete', reads: standing }
+function standingRead(engine: SqlEngine, ofEngine: readonly JournalRead[]): StandingRead {
+  for (const r of ofEngine)
+    if (r.read.kind === 'truncated')
+      return { engine, kind: 'unread', cause: `${engine}_${r.kind}:${r.read.cause}` }
+  const complete = (k: ProveStatementJournal['kind']) =>
+    ofEngine.find(r => r.kind === k && r.read.kind === 'complete')?.read
+  const read = complete('cloned_server') ?? complete('wire_tap') ?? complete('host_sensor')
+  if (read?.kind === 'complete') return { engine, kind: 'complete', statements: read.statements }
+  // A `positive_only` read cannot say what is missing from it, so it never stands for the engine's whole journal.
+  const [reason = 'no_journal'] = ofEngine.flatMap(({ read: r }) =>
+    r.kind === 'unattested' || r.kind === 'positive_only' ? [r.reason] : [],
+  )
+  return { engine, kind: 'unread', cause: `${engine}_unattested:${reason}` }
+}
+
+/**
+ * The reads of one bracket as the round's journal: every whole statement in journal order, then one `truncated` entry
+ * per unread engine. The kernel credits a whole breakout before it reaches an unread entry, and rejects on one otherwise.
+ */
+function journalOf(
+  state: RoundState,
+  reads: readonly JournalRead[],
+): StatementProbeRecord['journal'] {
+  const standing = [...new Set(reads.map(r => r.engine))].map(engine =>
+    standingRead(
+      engine,
+      reads.filter(r => r.engine === engine),
+    ),
+  )
+  const unread = standing.filter(r => r.kind === 'unread')
+  if (unread.length === standing.length)
+    return { kind: 'truncated', cause: unread.map(r => r.cause).join(',') }
+  const statements: ReadStatement[] = []
+  const stamp = (engine: SqlEngine, text: ReadStatement['text']) =>
+    statements.push({ engine, hostOrder: nextHostTick(state), text })
+  for (const r of standing)
+    if (r.kind === 'complete')
+      for (const { sql } of r.statements) stamp(r.engine, { kind: 'whole', sql })
+  for (const r of unread) stamp(r.engine, { kind: 'truncated' })
+  return { kind: 'complete', statements }
 }
 
 /**
@@ -190,44 +258,128 @@ function standingReads(reads: readonly JournalRead[]): StandingReads {
 export const STATEMENT_PROBE_UNJOURNALED_COUNTER =
   'coding_prove.query_diff.statement_probe_unjournaled'
 
+/** The slot a round's statement probes re-mint, and the canary styles worth sending there, best first. */
+export interface StatementProbePlan {
+  readonly kind: 'planned'
+  readonly styles: readonly StatementProbeStyle[]
+  readonly baseValue: string
+  readonly mintKind: RoundLedgerMintKind
+  /** Re-send the false arm with the whole slot replaced by `handle`. */
+  readonly send: (handle: string) => Promise<RecordedRoundExchange>
+  readonly journals: readonly ProveStatementJournal[]
+}
+
+/** The canary styles for a slot framed as `style`; an unquoted one only where the base is itself an unquoted scalar. */
+function probeStylesOf(style: BooleanPairStyle, baseValue: string): readonly StatementProbeStyle[] {
+  const unquotable =
+    baseValue === '' ||
+    (baseValue === baseValue.trim() && booleanPairBaseValueRejection(baseValue, 'numeric') === null)
+  const unquoted: readonly StatementProbeStyle[] = unquotable ? ['unquoted'] : []
+  switch (style) {
+    case 'numeric':
+      return [...unquoted, 'single_quote']
+    case 'single_quote':
+      return ['single_quote', ...unquoted]
+    case 'double_quote':
+      return ['double_quote', 'single_quote']
+    default:
+      return assertNever(style, 'BooleanPairStyle')
+  }
+}
+
+/** The frame a script wrote its comparison in: the first SQL quote between the base value and the first operand. */
+function framingOf(armText: string, baseValue: string, aHandle: string): BooleanPairStyle {
+  const from = armText.startsWith(baseValue) ? baseValue.length : 0
+  for (const ch of armText.slice(from, armText.indexOf(aHandle))) {
+    if (ch === "'") return 'single_quote'
+    if (ch === '"') return 'double_quote'
+  }
+  return 'numeric'
+}
+
+type Replay = (
+  src: RecordedRoundExchange,
+  swaps: readonly (readonly [string, string])[],
+) => Promise<RecordedRoundExchange>
+type ProbeSlot = Pick<StatementProbePlan, 'styles' | 'baseValue' | 'mintKind' | 'send'>
+export interface SettledArms {
+  readonly baselineEx: RecordedRoundExchange
+  readonly trueEx: RecordedRoundExchange
+  readonly falseEx: RecordedRoundExchange
+}
+
+/** The slot the settled arms carry their host mint in, or why no probe can be re-minted there. */
+function probeSlotOf(
+  state: RoundState,
+  { baselineEx, trueEx, falseEx }: SettledArms,
+  replay: Replay,
+): ProbeSlot | { readonly unprobeable: string } {
+  const carries = (e: RecordedRoundExchange, h: string): boolean => e.usedHandles.includes(h)
+  const pair = state.booleanPairs.findLast(
+    bp => carries(trueEx, bp.trueHandle) && carries(falseEx, bp.falseHandle),
+  )
+  if (pair !== undefined) {
+    const { baseValue, style } = pair.pair
+    return {
+      styles: probeStylesOf(style, baseValue),
+      baseValue,
+      mintKind: 'booleanFalse',
+      send: handle => replay(falseEx, [[pair.falseHandle, handle]]),
+    }
+  }
+  const ops = state.booleanOperands.findLast(
+    r => carries(falseEx, r.aHandle) && carries(falseEx, r.bUnequalHandle),
+  )
+  if (ops === undefined) return { unprobeable: 'false_arm_not_host_minted' }
+  const slot = operandSlotOf(ops, falseEx, baselineEx)
+  if (slot === null) return { unprobeable: 'operand_slot_unlocated' }
+  const { baseValue, armText } = slot
+  if (booleanBaseClauseRejection(baseValue) !== null)
+    return { unprobeable: 'operand_base_not_scalar' }
+  return {
+    styles: probeStylesOf(framingOf(armText, baseValue, ops.aHandle), baseValue),
+    baseValue,
+    mintKind: 'booleanOperandUnequal',
+    send: handle => replay(slot.withHandle(handle), []),
+  }
+}
+
 /**
- * Send the round's one statement probe (module doc), or name why none was sent: the settled false arm carries no host
- * `booleanPair` record (its slot is the record's `baseValue + falseSuffix`), or no journal is attached
- * ({@link STATEMENT_PROBE_UNJOURNALED_COUNTER}). A replay transport failure throws, like `replayExchange`.
+ * The round's statement probes (module doc), or why none is sent: the settled arms carry no re-mintable host slot, or no
+ * journal is attached ({@link STATEMENT_PROBE_UNJOURNALED_COUNTER}).
  */
+export function planStatementProbe(
+  core: ProveHostCore,
+  state: RoundState,
+  arms: SettledArms,
+  replay: Replay,
+): StatementProbePlan | { readonly kind: 'not_probed'; readonly reason: string } {
+  const slot = probeSlotOf(state, arms, replay)
+  if ('unprobeable' in slot) return { kind: 'not_probed', reason: slot.unprobeable }
+  const port = core.statementJournal
+  const journals = port.kind === 'bound' ? port.journals() : []
+  if (journals.length > 0) return { kind: 'planned', ...slot, journals }
+  core.onCounter?.(STATEMENT_PROBE_UNJOURNALED_COUNTER)
+  const reason = port.kind === 'bound' ? 'no_statement_journal_attached' : port.reason
+  return { kind: 'not_probed', reason }
+}
+
+/** Send one statement probe of `plan` in `style`. A replay transport failure throws, like `replayExchange`. */
 export async function sendStatementProbe(
   core: ProveHostCore,
   state: RoundState,
-  falseEx: RecordedRoundExchange,
-  trueEx: RecordedRoundExchange,
-  replay: (
-    src: RecordedRoundExchange,
-    swaps: readonly (readonly [string, string])[],
-  ) => Promise<RecordedRoundExchange>,
-): Promise<StatementProbeOutcome> {
-  const rec = state.booleanPairs.findLast(
-    bp =>
-      trueEx.usedHandles.includes(bp.trueHandle) && falseEx.usedHandles.includes(bp.falseHandle),
-  )
-  if (rec === undefined) return { kind: 'not_probed', reason: 'false_arm_not_boolean_pair' }
-  const unjournaled = (reason: string): StatementProbeOutcome => {
-    core.onCounter?.(STATEMENT_PROBE_UNJOURNALED_COUNTER)
-    return { kind: 'not_probed', reason }
-  }
-  const port = core.statementJournal
-  if (port.kind === 'unavailable') return unjournaled(port.reason)
-  const journals = port.journals()
-  if (journals.length === 0) return unjournaled('no_statement_journal_attached')
+  plan: StatementProbePlan,
+  style: StatementProbeStyle,
+): Promise<StatementProbeRecord> {
   const signal = effectiveRoundSignal(state.signal)
-  const v = mintBreakoutCanaryValue()
-  const plaintext = `${rec.pair.baseValue}${v.value}`
+  const v = mintBreakoutCanaryValue(style, plan.baseValue === '')
+  const plaintext = `${plan.baseValue}${v.value}`
   const handle = mintHandle(plaintext)
-  // The probe's slot is the record's false slot re-minted (`baseValue + V`): a `booleanPair` ledger plaintext.
-  state.mints.set(handle, { handle, kind: 'booleanFalse', plaintext })
-  const mintedOrder = nextHostTick(state)
-  const opened = await Promise.all(journals.map(j => openJournal(j, signal)))
+  state.mints.set(handle, { handle, kind: plan.mintKind, plaintext })
+  const canary: HostBreakoutCanary = { ...v, mintedOrder: nextHostTick(state) }
+  const opened = await Promise.all(plan.journals.map(j => openJournal(j, signal)))
   const openOrder = nextHostTick(state)
-  const probe = await replay(falseEx, [[rec.falseHandle, handle]])
+  const probe = await plan.send(handle)
   core.onCounter?.('coding_prove.query_diff.statement_probe_sent')
   const reads = await Promise.all(
     opened.map(async (o): Promise<JournalRead> => ({
@@ -236,34 +388,21 @@ export async function sendStatementProbe(
       read: await o.close(signal),
     })),
   )
-  const canary = {
-    kind: 'host_minted',
-    value: v.value,
-    quoteOffset: v.quoteOffset,
-    entropyBits: CANARY_ENTROPY_BITS,
-    mintedOrder,
-  } as const
-  const standing = standingReads(reads)
-  if (standing.kind === 'truncated') {
-    const closeOrder = nextHostTick(state)
-    const journal = { kind: 'truncated', cause: standing.cause } as const
-    return {
-      kind: 'probed',
-      record: { probe, canary, bracket: { openOrder, closeOrder }, journal },
-    }
-  }
-  const statements: ReadStatement[] = []
-  for (const { engine, statements: read } of standing.reads)
-    for (const s of read) statements.push({ engine, hostOrder: nextHostTick(state), sql: s.sql })
+  const journal = journalOf(state, reads)
   const closeOrder = nextHostTick(state)
-  return {
-    kind: 'probed',
-    record: {
-      probe,
-      canary,
-      bracket: { openOrder, closeOrder },
-      journal: { kind: 'complete', statements },
-    },
+  return { probe, canary, bracket: { openOrder, closeOrder }, journal }
+}
+
+function clientStatementOf(engine: SqlEngine): SqlStatementSource {
+  switch (engine) {
+    case 'postgres':
+      return { engine, log: 'csvlog', location: 'client_statement' }
+    case 'mysql':
+      return { engine, log: 'general_log', location: 'client_statement' }
+    case 'sqlite':
+      return { engine, log: 'prepare_uprobe', location: 'client_statement' }
+    default:
+      return assertNever(engine, 'SqlEngine')
   }
 }
 
@@ -271,7 +410,8 @@ export async function sendStatementProbe(
  * The record's statements as the kernel's journal on the round epoch. Every standing journal is a client-statement
  * site: the cloned-server parser keeps only the server's own statement-logger / `ERROR`-row `query` records (a
  * function's `RAISE`, a nested query and a location-less row never become statements), and a tap statement is a
- * client `Query` / `Parse` / `COM_QUERY` / `COM_STMT_PREPARE` frame.
+ * client `Query` / `Parse` / `COM_QUERY` / `COM_STMT_PREPARE` frame, and a sensor statement is the text a caller handed to
+ * SQLite's prepare entry.
  */
 export function containmentJournalOf(
   record: StatementProbeRecord,
@@ -282,11 +422,8 @@ export function containmentJournalOf(
   const entries = j.statements.map((s): SqlStatementEntry => ({
     orderEpochId,
     hostOrder: s.hostOrder,
-    source:
-      s.engine === 'postgres'
-        ? { engine: 'postgres', log: 'csvlog', location: 'client_statement' }
-        : { engine: 'mysql', log: 'general_log', location: 'client_statement' },
-    text: { kind: 'whole', sql: s.sql },
+    source: clientStatementOf(s.engine),
+    text: s.text,
   }))
   return { kind: 'complete', orderEpochId, entries }
 }

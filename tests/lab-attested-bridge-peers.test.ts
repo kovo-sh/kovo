@@ -7,8 +7,8 @@
  *     or a non-empty `bridgePeers`; a peers-only descriptor opens with no ext host and keeps its 0600 refusal.
  *   - An attested sidecar is admitted bridgeable and dual-homed onto the fork's `kovo-lab-forknet-*` bridge (never the
  *     fork joining the live network); the stop reaper detaches it.
- *   - A sidecar spoofing `kovo.harness.role` / `dev.kovo.role` labels without attestation stays `unreachable`, and an
- *     attested peer fronting a cloned server or labelled `db-tap` stays refused.
+ *   - A sidecar spoofing `kovo.harness.role` / `dev.kovo.role` labels without attestation is a sibling to freeze, never
+ *     carried live, and an attested peer fronting a cloned server or labelled `db-tap` stays refused.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,9 +24,9 @@ import {
   type ForkLedger,
   startForkIsolation,
   stopForkIsolation,
+  hostForkIo,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import {
   admitIsolatedFork,
   readmitIsolatedFork,
@@ -39,9 +39,17 @@ import {
   readLabSensorsDescriptor,
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { idOf, pgForkEngine, type PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import {
+  idOf,
+  networkIdOf,
+  pgForkEngine,
+  type PgForkEngineHost,
+} from './helpers/pg-fork-server-engine.ts'
+import { closedSurvey } from './helpers/stack-survey.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-abp-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -109,43 +117,40 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       calls.push([...argv])
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec,
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
-    networkName: LIVE_NET,
+    networkNames: [networkIdOf(LIVE_NET)],
     fronts: () => [],
     signal: signal(),
   })
-  const s0 = await freezeServerS0(PG_ADAPTER, io, {
-    runId: RUN_ID,
-    spec,
-    identities: [LIVE],
-    signal: signal(),
-  })
-  const attest = (externalBridgePeerIds: ReadonlySet<string>) =>
-    attestPgForkPeers(exec, {
+  const s0 = clonedOrThrow(
+    await freezeServerS0(PG_ADAPTER, io, {
       runId: RUN_ID,
-      networkName: LIVE_NET,
-      primary: PRIMARY,
-      servers: [s0],
-      externalBridgePeerIds,
+      spec,
+      identities: [LIVE],
+      signal: signal(),
+    }),
+  )
+  const attest = (externalBridgePeerIds: ReadonlySet<string>) =>
+    closedSurvey(exec, {
+      ...{ runId: RUN_ID, primary: PRIMARY, servers: [s0], externalBridgePeerIds },
       signal: signal(),
     })
   const mountCache = new LabForkMountCache()
   const inputOf = (externalBridgePeerIds: ReadonlySet<string>) => ({
     runId: RUN_ID,
-    networkName: LIVE_NET,
     primary: PRIMARY,
-    primaryMounts: [],
+    ...{ primaryMounts: [], hostOwnedMounts: [] },
     servers: [s0],
-    otherNetworks: [],
-    replacedMounts: [],
+    siblings: new Set<string>(),
     externalBridgePeerIds,
     mountCache,
     signal: signal(),
@@ -220,21 +225,32 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   const admission = await stack.admit(new Set([id]))
   assert.deepEqual(admission, {
     kind: 'admitted',
-    peers: [{ container: id, name: SIDECAR.container, aliases: ['mailer'] }],
+    peers: [
+      {
+        container: id,
+        name: SIDECAR.container,
+        aliases: ['mailer'],
+        attestedBy: 'sensors_descriptor',
+        endpoints: [{ network: networkIdOf(LIVE_NET), aliases: ['mailer'] }],
+      },
+    ],
   })
   if (admission.kind !== 'admitted') return
   const ledger: ForkLedger = { runId: RUN_ID, created: [] }
-  const iso = await startForkIsolation(
-    stack.io,
-    {
-      runId: RUN_ID,
-      servers: [stack.s0],
-      peers: admission.peers,
-      resolver: { kind: 'engine_internal' },
-      readyTimeoutMs: 2_000,
-      signal: signal(),
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      stack.io,
+      {
+        runId: RUN_ID,
+        servers: [stack.s0],
+        peers: admission.peers,
+        resolver: { kind: 'engine_internal' },
+        ...noSiblings(networkIdOf(LIVE_NET)),
+        readyTimeoutMs: 2_000,
+        signal: signal(),
+      },
+      ledger,
+    ),
   )
   assert.match(iso.network, /^kovo-lab-forknet-[0-9a-f]{12}$/)
   const create = stack.calls.find(a => a[0] === 'network' && a[1] === 'create')
@@ -260,27 +276,26 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     container: idOf(SIDECAR.container),
     name: SIDECAR.container,
     aliases: ['mailer'],
+    attestedBy: 'sensors_descriptor',
+    endpoints: [{ network: networkIdOf(LIVE_NET), aliases: ['mailer'] }],
   }
-  // Labels and names alone: only the attested sidecar bridges, the spoof is a live sibling.
-  assert.deepEqual(await stack.attest(new Set([sidecar.container])), {
-    bridgeable: [sidecar],
-    unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
-      name,
-      containerId: idOf(name),
-      service: null,
-    })),
-    unattested: [],
+  const surveyed = async (ids: ReadonlySet<string>) => {
+    const { peers, siblings, refused } = await stack.attest(ids)
+    return { peers, siblings: siblings.map(([name]) => name), refused }
+  }
+  // Labels and names alone: only the attested sidecar bridges. The spoof and the tap are live siblings a fork gets only
+  // as its own frozen copy; the pooler answers the clone's own name, which no copy may.
+  assert.deepEqual(await surveyed(new Set([sidecar.container])), {
+    peers: [sidecar],
+    siblings: [POOLER, TAP, SPOOF].map(host => host.container),
+    refused: [POOLER.container],
   })
   // Listing the pooler and the tap never admits them: they front a live server.
   const listed = new Set([SIDECAR, POOLER, TAP].map(h => idOf(h.container)))
-  assert.deepEqual(await stack.attest(listed), {
-    bridgeable: [sidecar],
-    unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
-      name,
-      containerId: idOf(name),
-      service: null,
-    })),
-    unattested: [],
+  assert.deepEqual(await surveyed(listed), {
+    peers: [sidecar],
+    siblings: [SPOOF.container],
+    refused: [POOLER, TAP].map(host => host.container),
   })
   assert.deepEqual(bareRefusal(await stack.admit(listed)), {
     kind: 'unavailable',

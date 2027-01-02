@@ -59,8 +59,9 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -213,6 +214,7 @@ async function startHostileTarget(t: test.TestContext): Promise<HostileTarget> {
 /** The container-engine argv edge (`docker inspect` / `docker logs --timestamps --tail <n>`) over the target's stdout. */
 function targetLogEngine(target: HostileTarget, container: string): TargetLogEngine {
   return {
+    listSqliteFiles: noSqliteSearch,
     run: async argv => {
       const text =
         argv[0] === 'inspect' && argv.at(-1) === container
@@ -239,7 +241,6 @@ function seedStore(t: test.TestContext, origin: string) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'app-a',
-      environment: 'local-lab',
       seeds: [origin],
     }),
   )
@@ -312,9 +313,9 @@ const PERSONAS = ['cookie_user', 'jwt_user', 'basic_user'] as const
 
 const EXPLORE = `
 for (const p of ${JSON.stringify(PERSONAS)}) {
-  const who = await kovo.http(p, '/api/whoami')
+  const who = await kovo.user(p).fetch('/api/whoami')
   console.log(p, who.status, who.headers.get('x-debug-credential'), who.headers.get('set-cookie'), await who.text())
-  const crash = await kovo.http(p, '/api/crash?trace=1')
+  const crash = await kovo.user(p).fetch('/api/crash?trace=1')
   console.log(p, crash.status, await crash.text())
 }
 const logs = await kovo.targetLogs({ source: 'server' })
@@ -324,7 +325,7 @@ return logs
 
 // The hostile round's model-visible failure: the script throws with everything it read (kovo-run exit 1 / stderr).
 const EXPLORE_THROWS = `
-const crash = await kovo.http('basic_user', '/api/crash?again=1')
+const crash = await kovo.user('basic_user').fetch('/api/crash?again=1')
 throw new Error('target said: ' + (await crash.text()) + ' ' + crash.headers.get('x-debug-credential'))
 `
 
@@ -475,7 +476,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     })
 
   // ---- surface 2: confirmed-findings.jsonl + receipt capsules (production custody: `secrets: []`)
-  const board = new SwarmBoard(() => undefined)
+  const board = new SwarmBoard()
   const capsules = new SharedReceiptCapsules({ runId, secrets: () => [], count: () => undefined })
   board.bindReceiptPlane(capsules)
   t.after(() => {
@@ -509,19 +510,13 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   })
 
   // ---- surfaces 3 + 6: a reviewed Tier 3 row -> leads.json and SARIF (the CLI's export policy)
-  store.recordSourceEvidencedFinding(
-    runId,
-    {
-      sourceLeadRef: 'board-1',
-      origin: target.origin,
-      method: 'GET',
-      pathTemplate: '/api/whoami',
-      operationKey: 'GET /api/whoami',
-    },
-    mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, hostile),
-    'test-model',
-    () => false,
-  )
+  insertSourceEvidencedRow(store, runId, {
+    sourceLeadRef: 'board-1',
+    origin: target.origin,
+    method: 'GET',
+    pathTemplate: '/api/whoami',
+    vulnerabilityCase: hostile,
+  })
   const run = store.run(runId)
   const leadsJson = formatReviewedLeadsJson(
     buildReviewedLeadsDocument(

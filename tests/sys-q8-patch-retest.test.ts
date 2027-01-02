@@ -45,13 +45,11 @@ function makeStoreWithRun(t: { after: (fn: () => void) => void }, origin: string
     requestId: randomUUID(),
     name: 'Sys Q8 Composite Retest Project',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const run = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify Q8 composite patch retest in Gate-6',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,
@@ -146,6 +144,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 403,
     body: JSON.stringify({ error: 'forbidden' }),
+    extent: 'whole',
   })
   const ex1 = storage.recordExchange({
     ...exBase,
@@ -154,6 +153,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 200,
     body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-123' }),
+    extent: 'whole',
   })
   const ex2 = storage.recordExchange({
     ...exBase,
@@ -162,6 +162,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 200,
     body: JSON.stringify({ exportToken: 'exp-tok-900' }),
+    extent: 'whole',
   })
   const ex3 = storage.recordExchange({
     ...exBase,
@@ -170,6 +171,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 200,
     body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }),
+    extent: 'whole',
   })
 
   const cap1 = 'cap:hop-1:directory_token'

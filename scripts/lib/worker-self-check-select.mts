@@ -24,44 +24,15 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { readGateFailureHistory, type GateFailureHistory } from './gate-failure-history.mts'
-import { parseSentGateFailures, resolveSentGateFailures } from './pre-enqueue-gate-failures.mts'
-import { forkDiff, type Git } from './pre-enqueue-remote-plan.mts'
+import { parseSentGateFailures } from './pre-enqueue-gate-failures.mts'
 import {
   readExpectedTimings,
   resolveFastTestJobs,
   selectPreflightTests,
 } from './preflight-test-select.ts'
-import { shellQuote } from './shell-quote.mts'
+import { WORKER_GATE_FAILURES_ENV } from './worker-gate-failures-env.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
-
-const JOB_GATE_FAILURES_ENV = 'KOVO_JOB_GATE_FAILURES'
-const WORKER_GATE_FAILURES_ENV = 'KOVO_WORKER_GATE_FAILURES'
-
-/**
- * Coordinator: the job-command lines exporting the recorded gate failures for `branch` (none when nothing is recorded).
- * `tip` is an existing branch's tip: its diff against `main` also promotes the open failures it overlaps.
- */
-export function jobGateFailureLines(o: {
-  readonly repoRoot: string
-  readonly env: Env
-  readonly branch: string
-  readonly main: string
-  readonly tip: string | null
-  readonly git: Git
-}): string[] {
-  const changed = o.tip === null ? [] : forkDiff(o.git, o.repoRoot, o.main, o.tip).changed
-  const sent = resolveSentGateFailures(o.repoRoot, o.env, o.branch, changed)
-  if (sent.overlap.length + sent.recent.length + sent.recentOnce.length === 0) return []
-  const value = shellQuote(JSON.stringify(sent))
-  return [`${JOB_GATE_FAILURES_ENV}=${value}; export ${JOB_GATE_FAILURES_ENV}`]
-}
-
-/** worker-exec: the worker env entry carrying the dispatcher's history (every `KOVO_JOB_*` is dropped at the spawn). */
-export function workerGateFailuresEnv(env: Env): Record<string, string> {
-  const sent = env[JOB_GATE_FAILURES_ENV]
-  return sent ? { [WORKER_GATE_FAILURES_ENV]: sent } : {}
-}
 
 function historyOf(root: string, env: Env): GateFailureHistory {
   const raw = env[WORKER_GATE_FAILURES_ENV]

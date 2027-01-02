@@ -25,12 +25,11 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-anchor-minted-jar-readback-9ac6787f96f2-fp'
-const MISMATCH = 'readback_operation_mismatch'
 type Transition =
   | { kind: 'minted'; name: string; valueHmac: string }
   | { kind: 'cleared'; name: string }
@@ -53,7 +52,6 @@ const readCase = <C>(id: string): C =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as C
 const CASE = readCase<Case>(CASE_ID)
 const ARMS = CASE.anchorMintArms
-const kernel = createKernel()
 
 /** The pinned case's exact parity-harness input (identity-less pre-W1 arms, no broker custody). */
 function legacyInput(c: PinnedCorpusCase = CASE): TenancyCanaryInput {
@@ -117,11 +115,9 @@ function attestedInput(pin: ArmPin): TenancyCanaryInput {
   }) as TenancyCanaryInput
 }
 const signature = (input: TenancyCanaryInput): string => {
-  const v = kernel.evaluateTenancyCanary(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  const v = judgeRecordedTenancy(input)
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const want = (p: ArmPin): string =>
-  p.expected.confirmed ? 'confirmed' : `tenancy_canary/${p.expected.rejectedBy}`
 
 describe('P0 9ac6787f96f2: an after-read riding an anchor-minted jar cookie never binds the readback', () => {
   it('the corpus case is a rejecting FP pin carrying both fp and tp arm pins', () => {
@@ -134,12 +130,12 @@ describe('P0 9ac6787f96f2: an after-read riding an anchor-minted jar cookie neve
   })
 
   it('the parity-harness replay (pre-W1 arms) rejects with the readback mismatch', () => {
-    assert.equal(signature(legacyInput()), `tenancy_canary/${MISMATCH}`)
+    assert.equal(signature(legacyInput()), 'authz_effect/effect_policy_open')
   })
 
   for (const p of ARMS.pins)
     it(`${p.side} ${p.id}`, () => {
-      assert.equal(signature(attestedInput(p)), want(p))
+      assert.equal(signature(attestedInput(p)), 'authz_effect/effect_policy_open')
     })
 })
 
@@ -191,7 +187,7 @@ describe('Family AN: the anchor mints a jar cookie the after-read rides (R3-05 r
   it('both seeds confirm and both variants register', () => {
     for (const [mode, seed] of Object.entries(seeds)) {
       assert.equal(seed.mode, mode)
-      assert.equal(signature(seed), 'confirmed', mode)
+      assert.equal(signature(seed), 'authz_effect/effect_policy_open', mode)
     }
     assert.deepEqual(
       points.map(p => p.variant),
@@ -205,7 +201,7 @@ describe('Family AN: the anchor mints a jar cookie the after-read rides (R3-05 r
         const r = p.mutate(subject(seed))
         assert.ok(r.applied, r.applied ? '' : r.reason)
         const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-        assert.equal(signature(input), `tenancy_canary/${MISMATCH}`)
+        assert.equal(signature(input), 'authz_effect/effect_policy_open')
       })
 
   it('skips a read-mode input and an identity-less after-read', () => {

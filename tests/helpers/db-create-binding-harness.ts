@@ -3,9 +3,9 @@
  * 127.0.0.1 app, driven through the real prove host (real `RequestBroker` persona injection, real `HostFactLog`,
  * untouched `createKernel()`), with `dbSnapshots` bound by the production `bindLabDbSnapshotPort` (a `node:sqlite`
  * engine executor stands in for `docker exec <db> sqlite3`). The KIS tap (a host port) hands back each sealed tenancy
- * input; `spanVerdictOf` names the kernel's own `attestDbOwnerCreate` verdict on its ONE sealed span. Used by
- * `dj-db-create-binding-e2e-sqlite.test.ts` (`kovo.diff` probes) and `dj-db-create-binding-activation-smoke.test.ts`
- * ( * (`kovo.http` + `kovo.bind({ probe })`), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
+ * input; used by
+ * `dj-db-create-binding-e2e-sqlite.test.ts`
+ * (`kovo.probe` rounds), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
  * real live pages over the same broker). Synthetic names only names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
 import assert from 'node:assert/strict'
@@ -13,7 +13,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { after, type TestContext } from 'node:test'
 import type { HttpMethod } from '../../src/domain.ts'
@@ -32,12 +31,7 @@ import { createBrowserVisitRecorder } from '../../src/server/engine/live-browser
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { attestDbOwnerCreate } from '../../src/server/kernel/causal/db-row-create-binding.ts'
-import { sealLiveEvidenceView } from '../../src/server/kernel/evidence-view/seal.ts'
-import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
-import { projectFactEvidence } from '../../src/server/kernel/support/typed-outcome.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
@@ -52,7 +46,7 @@ import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -141,16 +135,16 @@ function seedDb(extraSql = ''): string {
 }
 
 /** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
-function sqliteExecutor(latencyMs: number): DbPlantExecutor {
+function sqliteExecutor(): DbPlantExecutor {
   return {
-    async run(argv, signal) {
+    async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       // An aborted engine call is killed, as a real `docker exec` client is.
-      if (latencyMs > 0) await delay(latencyMs, undefined, { signal })
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -444,10 +438,6 @@ export interface Scenario {
   readonly unattested?: PersonaId
   /** Bind a real Chromium over the run's broker (`user.newPage()` live pages); absent: the browser is unavailable. */
   readonly browser?: 'chromium'
-  /** Latency of every lab DB engine call (a real `docker exec` is never instant); absent: none. */
-  readonly dbLatencyMs?: number
-  /** The round's operator timeout; absent: the host default. */
-  readonly roundTimeoutMs?: number
   /** Extra seed SQL run after the shared rows (a scenario's own side rows). */
   readonly seedSql?: string
   /** The lab server's other databases, discovered before the app's own: each one's whole SQL (`''`: empty). */
@@ -467,11 +457,8 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
     tapped,
     port: {
       kind: 'bound',
-      onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
-        void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
-      // A flagless round also settles its `intra_tenant_rbac` candidate.
-      onRbacKernel: () =>
-        mode === 'flagless' ? undefined : assert.fail('unexpected rbac KIS tap'),
+      onTenancyCanaryEvaluated: (input, verdict, runGrantCustody) =>
+        void tapped.push({ input, verdict, capsuleMeta: { runGrantCustody } }),
       onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
@@ -495,6 +482,7 @@ function chromiumPort(
   t.after(() => scoped.close())
   let seq = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: run.grant,
     factLog: run.factLog,
     persist: () => {
@@ -502,7 +490,7 @@ function chromiumPort(
       run.recordedIds.add(id)
       return id
     },
-    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
     count: () => undefined,
   })
   const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], recorder.record)
@@ -551,7 +539,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     s.labDb === false
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
       : bindLabDbSnapshotPort({
-          exec: sqliteExecutor(s.dbLatencyMs ?? 0),
+          exec: sqliteExecutor(),
           connections: async () => ({
             conns: [...siblings, file].map(
               f => ({ engine: 'sqlite', container: 'lab-db', file: f }) as const,
@@ -607,7 +595,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
         // As the live egress: the reader-attested `Location` line count (a minted created key reads only through it).
         ...responseHeaderCustodyOf(ex),
-        // As the live egress: page and `kovo.http` hops of one persona attest the same broker fingerprint.
+        // As the live egress: page and `user.fetch` hops of one persona attest the same broker fingerprint.
         ...responseCredentialAttestationOf(ex),
       }
     },
@@ -626,7 +614,6 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       ? { oracle: UNIVERSAL_PROVE_ORACLE }
       : { oracle: 'tenancy_canary', mode: s.mode }),
     script: s.script,
-    ...(s.roundTimeoutMs === undefined ? {} : { timeoutMs: s.roundTimeoutMs }),
   })
   return { out, counters, tapped: tap.tapped }
 }
@@ -637,46 +624,6 @@ export const dump = (r: Proved): string =>
     r.out.confirmed,
     r.out.reasonCode,
     r.out.hint,
-    r.tapped.map(x => spanVerdictOf(x.input)),
-    [...r.counters].filter(([k]) => k.includes('db_create_span') || k.includes('rejected')),
+    r.tapped.map(x => x.verdict.rejectedBy),
+    [...r.counters].filter(([k]) => k.includes('.db_') || k.includes('rejected')),
   ])
-
-/**
- * The kernel's own verdict on the ONE sealed `db_create_span` of a tapped input (`attestDbOwnerCreate` over the round's
- * sealed transcript, exactly the arms the tenancy canary credits on), or why no span rode it.
- */
-export function spanVerdictOf(input: TenancyCanaryInput): string {
-  const ledger = input.bindingLedger
-  const refused = ledger?.refusals.find(x => x.claim.kind === 'db_create_span')
-  if (refused !== undefined) return `ledger_refused:${refused.code}`
-  const spans = (ledger?.entries ?? []).flatMap(e =>
-    e.observation.kind === 'db_create_span' ? [e.observation.span] : [],
-  )
-  if (spans.length !== 1) return `spans:${spans.length}`
-  const span = spans[0]!
-  const graph = buildOracleFactGraph(input.transcript ?? [])
-  const p = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
-  assert.ok(p !== null)
-  const round = graph.exchanges.map(f => p.arm(f)!)
-  const arm = (id: string) => {
-    const ex = (input.transcript ?? []).find(x => x.exchangeId === id)
-    return round.find(a => ex !== undefined && a.fact.exchangeId === oracleFactId(ex))
-  }
-  const [create, probe] = [arm(span.createExchangeId), arm(span.probeExchangeId)]
-  if (create === undefined || probe === undefined) return 'arm_unsealed'
-  const v = attestDbOwnerCreate({
-    p,
-    span: {
-      ...span,
-      createExchangeId: create.fact.exchangeId,
-      probeExchangeId: probe.fact.exchangeId,
-    },
-    create,
-    probe,
-    round,
-    boundary: input.peerIsolation === true ? 'peer' : 'cross_tenant',
-    mutationCanary: input.mode === 'write' ? (input.mutationCanary ?? null) : null,
-    signingKey: null,
-  })
-  return v.kind === 'attested' ? 'attested' : v.reasonCode
-}

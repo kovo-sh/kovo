@@ -6,9 +6,7 @@
   "description": "Scrubbed live credential headers (authorization [redacted] on every persona exchange): the owner_a control carries a host-recorded kis-fp broker fingerprint but the member_a probe carries none. A scrubbed plane keys to no credential and a missing fingerprint proves nothing, so the byte-identical PDF pair is never two provably distinct principals and intra-tenant-rbac must reject the binary readback (confirmed: false). WRU-K4c: owner_a is served one exact read member_a is forbidden pre-probe, so member_a's order below owner is wire-proved and the scrubbed-plane readback veto is what rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-wire-readback.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -1,8 +1,7 @@
 /**
- * `step_up_bypass` settlement routes every kernel effect through one exhaustive switch. Login-stage effects
- * (`session_elevation`, `credential_rotation`) fail closed with a named custody gap before the kernel: the host attests
- * no session minted by a recorded probe / login-twin exchange (a `persona_login` generation rides a vault-minted
- * credential, never the probe's), so shaping them would let a clean twin confirm. An unknown effect names the full set.
+ * `step_up_bypass` settlement routes every kernel effect through one exhaustive switch. `session_elevation` fails closed
+ * with a named custody gap before the kernel when a round lacks its login arms; `credential_rotation` always does, since a
+ * round only holds fresh sign-ins (`dj32-credential-rotation-loopback.test.ts`). An unknown effect names the full set.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -30,8 +29,8 @@ test('credential_rotation fails closed with the login-twin custody gap (no arms 
     oracle: 'step_up_bypass',
     args: { effect: 'credential_rotation', statePath: '/active' },
     script: `
-      kovo.bind({ unauthControl: await kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
-      await kovo.diff({ probe: () => kovo.http('anonymous', '/account/password', { method: 'POST', json: {} }) })
+      await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))
+      await kovo.probe(() => kovo.user('anonymous').fetch('/account/password', { method: 'POST', json: {} }))
     `,
   })
   assert.equal(out.confirmed, false)
@@ -48,8 +47,8 @@ test('session_elevation fails closed up front even without the five step-up arms
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
-      kovo.bind({ afterRead: await kovo.http('anonymous', '/profile') })
+      await kovo.probe(() => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))
+      await kovo.control('afterRead', () => kovo.user('anonymous').fetch('/profile'))
     `,
   })
   assert.equal(out.confirmed, false)
@@ -62,7 +61,7 @@ test('an unknown step-up effect is a malformed param naming every kernel effect'
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
     args: { effect: 'password_reset', statePath: '/active' },
-    script: `await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })`,
+    script: `await kovo.probe(() => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'protocol_state_param_malformed', JSON.stringify(out))

@@ -24,7 +24,7 @@ import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-sto
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { renderWireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -42,6 +42,7 @@ import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.t
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
 const dir = mkdtempSync(join(tmpdir(), 'kovo-c2l2-pr3-'))
@@ -92,7 +93,7 @@ describe('run-wide <worker>:r<N> replay', () => {
     let turn = 0
     let outputs: string[] = []
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => turn,
@@ -106,11 +107,11 @@ describe('run-wide <worker>:r<N> replay', () => {
         const toolCalls = [{ id: `c${turn}`, type: 'function' as const, function: fn }]
         return { text: '', toolCalls, finishReason: 'tool_calls', usage, model: 'mock' }
       },
-    }
+    })
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
       ...{ rt, llm, ledger, workerId },
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       area: 'whole-target',
       target: live.origin,
       sessionId: `s-${workerId}`,
@@ -124,7 +125,7 @@ describe('run-wide <worker>:r<N> replay', () => {
   }
 
   const send = (worker: string) =>
-    `await kovo.http('alice', '/api/${worker}/' + kovo.state.get('who'))`
+    `await kovo.user('alice').fetch('/api/${worker}/' + kovo.state.get('who'))`
   const rounds = (worker: string) =>
     [
       `kovo.state.set('who', '${worker}-early')`,
@@ -186,14 +187,32 @@ describe('run-wide <worker>:r<N> replay', () => {
     assert.deepEqual(store.viewOf('w1').get('r1')?.state, { kind: 'unreadable', error })
   })
 
-  it('a wire lead cites the qualified id', () => {
-    const lead = renderWireAnomaly({
-      ...{ kind: 'principal_split', route: operationKey('GET /api/a'), detail: 'd' },
-      servedBy: { origin: toCanonicalOrigin('http://app-a.test')!, target: true },
-      exchangeIds: ['x1'],
-      origin: { kind: 'round', workerId: 'w1', roundId: 'r3' },
+  it('a wire anomaly names the round a peer replays by its qualified id', t => {
+    const plane = mkdtempSync(join(tmpdir(), 'kovo-anomaly-round-'))
+    t.after(() => rmSync(plane, { recursive: true, force: true }))
+    const posted: WireAnomaly[] = []
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
+      target: 'http://app-a.test',
+      counter: () => {},
+      personas: [{ id: 'alice', authenticated: true }],
+      onAnomaly: a => void posted.push(a),
     })
-    assert.match(lead, / · a proof replays it with --from w1:r3$/)
+    ledger.foldExplore({
+      ...{ workerId: 'w1', roundId: 'r3', personaCount: 1, plane },
+      exchanges: [
+        {
+          ...{ exchangeId: 'x1', persona: 'alice', method: 'GET', path: '/api/a', status: 302 },
+          universe: { kind: 'canonical' as const },
+          ...{ bytes: 0, preview: '', bodyDigest: 'sha256:0', foreignCanaryHits: [] },
+          redirectCanaryOrigin: 'http://canary.invalid',
+        },
+      ],
+    })
+    assert.deepEqual(
+      posted.map(a => [a.kind, a.route, a.exchangeIds, a.origin]),
+      [['redirect_canary', 'GET /api/a', ['x1'], { kind: 'round', workerId: 'w1', roundId: 'r3' }]],
+    )
   })
 })
 
@@ -210,7 +229,7 @@ describe('raw universe footer', () => {
     const stop = rt.hopTap.subscribe(h => tapped && ledger.recordHop(h))
     try {
       const input = {
-        script: `await kovo.http('alice', '/api/${roundId}')`,
+        script: `await kovo.user('alice').fetch('/api/${roundId}')`,
         caller: rootCaller(),
         archive: {
           scratchDir: join(dir, roundId),
@@ -221,6 +240,7 @@ describe('raw universe footer', () => {
       const outcome = await rt.kernel.runExploreScript(input)
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
       const folded = foldExploreRound({
+        landings: [],
         ...{ ledger, input, outcome, personas: rt.personas, sessionWorkerId: 'root' },
         counter: () => {},
       })

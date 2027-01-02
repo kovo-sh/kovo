@@ -32,7 +32,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import {
   planProveWebsocket,
-  ProveWsRequestError,
   projectProveWebsocket,
   wsPlanScope,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
@@ -42,6 +41,7 @@ import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
@@ -122,6 +122,7 @@ function brokerWith(
       subprotocol: null,
       frames,
       ...accounting,
+      closeFrameReceived: true,
       closeCode: 1000,
       closeReason: null,
       error: null,
@@ -272,6 +273,7 @@ test('the run fact is recorded from Plane-1 and a cut capture carries the trunca
     truncatedBytes: captureTruncated ? 9 : 0,
     captureTruncated,
     originAttestation: { kind: 'same_origin' },
+    closeFrameReceived: true,
     closeCode: 1000,
     closeReason: null,
     error: null,
@@ -314,16 +316,19 @@ test('the run fact is recorded from Plane-1 and a cut capture carries the trunca
 })
 
 test('kovo.ws origin: only a round-minted canary origin is admitted (fail closed otherwise)', () => {
-  const core = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]) }
+  const uncoveredOrigins = new Set<string>()
+  const core = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]), uncoveredOrigins }
   const scope = wsPlanScope(core, [
     { kind: 'corsCanaryOrigin', plaintext: CANARY_ORIGIN },
     { kind: 'redirectCanary', plaintext: 'https://kovo-redirect-00.invalid' },
   ])
-  const same = planProveWebsocket({ url: '/socket' }, scope, wsResolver())
+  const same = valueOf(planProveWebsocket({ url: '/socket' }, scope, wsResolver()))
   assert.equal(same.originHeader, ORIGIN)
   assert.deepEqual(same.originAttestation, { kind: 'same_origin' })
 
-  const minted = planProveWebsocket({ url: '/socket', origin: CANARY_ORIGIN }, scope, wsResolver())
+  const minted = valueOf(
+    planProveWebsocket({ url: '/socket', origin: CANARY_ORIGIN }, scope, wsResolver()),
+  )
   assert.equal(minted.originHeader, CANARY_ORIGIN)
   assert.deepEqual(minted.originAttestation, {
     kind: 'host_minted_cross_site',
@@ -331,10 +336,8 @@ test('kovo.ws origin: only a round-minted canary origin is admitted (fail closed
   })
 
   for (const origin of ['https://third-party.invalid', 'https://kovo-redirect-00.invalid']) {
-    assert.throws(
-      () => planProveWebsocket({ url: '/socket', origin }, scope, wsResolver()),
-      (err: unknown) => err instanceof ProveWsRequestError && err.code === 'unminted_origin',
-    )
+    const refused = planProveWebsocket({ url: '/socket', origin }, scope, wsResolver())
+    assert.equal(failureOf(refused).kind, 'unminted_origin')
   }
 })
 
@@ -466,6 +469,7 @@ test(
         truncatedFrames: 0,
         truncatedBytes: 0,
         captureTruncated: false,
+        closeFrameReceived: true,
         closeCode: 1008,
         closeReason: `bad ${JAR}`,
         error: null,

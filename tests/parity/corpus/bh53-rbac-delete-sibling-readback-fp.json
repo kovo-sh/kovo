@@ -6,8 +6,7 @@
   "description": "BH53: owner_invite_or_remove intra-tenant RBAC proof where the member probe removes mem_42 but the owner before/after readbacks target sibling mem_43 (200 then 404). The static delete-effect branch must bind the readback to the probe's own target, so a sibling object's state change never proves the probe's delete (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

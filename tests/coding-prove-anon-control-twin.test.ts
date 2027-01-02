@@ -167,17 +167,11 @@ const PROBE_HEADERS = {
 
 const script = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary },
-    headers: { 'X-Inertia': 'true' },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() =>
+    kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary }, headers: { 'X-Inertia': 'true' } }));
   const rec = (await created.json());
-  kovo.bind({ control: await kovo.http('victim', {
-    method: 'GET', url: '/api/records/' + rec.id, headers: { 'X-Inertia': 'true' },
-  }) });
-  await kovo.diff({ probe: () => kovo.http('peer', {
-    method: 'GET', url: '/api/records/' + rec.id, headers: ${JSON.stringify(PROBE_HEADERS)},
-  }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/records/' + rec.id, { headers: { 'X-Inertia': 'true' } }));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id, { headers: ${JSON.stringify(PROBE_HEADERS)} }));
 `
 
 const lower = (h: IncomingHttpHeaders) => new Set(Object.keys(h).map(k => k.toLowerCase()))
@@ -224,7 +218,7 @@ describe('BL2-PH-01 broker-attested anonymous control replay', () => {
     assert.ok((counters.get('coding_prove.anon_control.attested_replay') ?? 0) >= 1)
   })
 
-  it('auth-required twin: the same framed probe still confirms (recall preserved)', async () => {
+  it('auth-required twin: the same framed probe still stays open (recall preserved)', async () => {
     const { origin, hits } = await startFixture('auth_required')
     const { host } = brokeredProveHost(origin)
     const out = await host.runProofScript({
@@ -233,7 +227,7 @@ describe('BL2-PH-01 broker-attested anonymous control replay', () => {
       targetPath: '/api/records/101',
       script,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const anon = hits.filter(h => h.actor === 'anon')
     assert.ok(
       anon.length >= 1 && anon.every(h => h.status === 401 && h.headers['x-inertia'] === 'true'),

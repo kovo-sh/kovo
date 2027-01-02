@@ -5,7 +5,7 @@
  *     membership in the declared persona set (`kovo.users` keys + recorded actors), never a name shape; the
  *     `field_scope_rls` registry contract declares the settlement's own 2 slots (the 2-vs-5 drift);
  *   - `control_or_budget_gap`: an unarmed disclosure's missing anon / control leg;
- *   - `protocol_custody_gap`: all 9 sub-gaps (settlement-driven where the shaper decides them);
+ *   - `protocol_custody_gap`: all 10 sub-gaps (settlement-driven where the shaper decides them);
  *   - `grant_veto`: factual cited-grant vs probe comparisons (round hop and run-wide fact-log principal);
  *   - `object_binding_gap`: the unbound anchor's ids, skipped owner response and candidate / observed ids;
  *   - `readback_shape_diff`: names exactly the request entries the kernel's readback parity compares (credentials
@@ -13,6 +13,8 @@
  *   - `baseline_readback_unbound`: the econ baseline slot's first failed recorded predicate;
  *   - an `obligation` witness still carries the settlement's typed fact (orthogonal, sanitized).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -97,7 +99,9 @@ function roundState(
   opts: { canaries?: unknown[]; cliArgs?: Record<string, unknown> } = {},
 ): RoundState {
   return {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
+    fork: newSharedRoundForkLedger(),
     round: 1,
     explore: false,
     mints: new Map(),
@@ -185,6 +189,7 @@ describe('role_slot_gap', () => {
 
   it('tenancy_handle_squat names every open witness slot through its declared-persona port', async () => {
     const deps = {
+      choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       declaredPersonaIds: ['alice'],
     } as unknown as Parameters<typeof settleHandleSquat>[1]
@@ -215,7 +220,7 @@ describe('control_or_budget_gap', () => {
   })
 })
 
-describe('protocol_custody_gap: all 9 sub-gaps', () => {
+describe('protocol_custody_gap: all 10 sub-gaps', () => {
   const protocol = (state: RoundState, oracle: string, mode?: string) =>
     factsOfKind(
       settleProtocolState(core, state, { oracle, ...(mode ? { mode } : {}), script: '' }),
@@ -223,17 +228,8 @@ describe('protocol_custody_gap: all 9 sub-gaps', () => {
     )
   const canary = { handle: 'h-c', kind: 'mutationCanary', plaintext: 'kovo_tc_0123456789abcdef' }
 
-  it('sub_oracle_unresolved carries no sub-oracle', () => {
-    const f = protocol(roundState([]), 'protocol_state')
-    assert.deepEqual(f, {
-      kind: 'protocol_custody_gap',
-      subOracle: null,
-      subGap: { gap: 'sub_oracle_unresolved', named: 'protocol_state' },
-    })
-  })
-
   it('role_arm_missing: the first required role the round left untagged', () => {
-    const f = protocol(roundState([ex('parallel')]), 'protocol_state', 'serial_twin_race')
+    const f = protocol(roundState([ex('parallel')]), 'serial_twin_race')
     assert.equal(f.subOracle, 'serial_twin_race')
     assert.deepEqual(f.subGap, { gap: 'role_arm_missing', role: 'freshState' })
   })
@@ -310,7 +306,6 @@ describe('protocol_custody_gap: all 9 sub-gaps', () => {
   it('token_custody rides the closed arm and its sanitizer unchanged', () => {
     const f = protocolCustodyFactsOf('jwt_oauth_bypass', {
       gap: 'token_custody',
-      tamperKind: 'alg_none',
     })!
     assert.deepEqual(
       rejectFactsWithLeaves(f, s => `<${s}>`),

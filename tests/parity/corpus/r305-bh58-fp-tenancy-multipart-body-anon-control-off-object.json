@@ -5,9 +5,10 @@
   "description": "R3-05 BH58 review bypass. Same RPC-style REST read as the BH58 pin, but the object id travels in a multipart/form-data body. The tenant-B member posts the tenant-A note id as a multipart field and gets the note back; the only anonymous exchange posts a different note id the same way and gets 401. In the raw multipart text the id is preceded by CRLF, which JSON escaping turns into a letter, so a bounded id search over the JSON-serialized body misses it, the body-equality conjunct is skipped, and the off-object anonymous 401 counts as the same-object denied control. targetsExactObject still accepts the probe from the raw body and the decoded multipart args. Must reject with `missing_same_object_anon_control`. Clean twin: the anonymous request posts the probed id in the same multipart body and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

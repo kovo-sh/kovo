@@ -17,7 +17,6 @@ const GATE_LAND_ARG = 4 // landWithLeaseGate(row, planJob, plan, gate, land)
 const LANDING_FUNCTIONS = new Set([
   'fastMergeOntoTarget',
   'runRepairMerge',
-  'runMergeStream',
   'runMergeStreamOffLoop',
   'waitRedMainThenRemerge',
 ])
@@ -122,11 +121,20 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
   it('the known landing paths are found inside the gate (the guard is not vacuous)', () => {
     const gated = allUses().filter(u => u.allowed === 'gated')
     const at = (file: string, name: string) => gated.some(u => u.file === file && u.name === name)
-    assert.ok(at('scripts/kovo-dispatch.mjs', 'mergeTrain.enqueue'), 'merge-train settle')
-    assert.ok(at('scripts/kovo-dispatch.mjs', 'fastMergeOntoTarget'), '--target-branch fast-merge')
-    assert.ok(at('scripts/lib/kovo-dispatch-dag.mjs', 'runRepairMerge'), 'auto-repair remerge')
     assert.ok(
-      at('scripts/lib/kovo-dispatch-dag.mjs', 'mergeTrain.remerge'),
+      at('scripts/lib/kovo-dispatch-execute.mts', 'mergeTrain.enqueue'),
+      'merge-train settle',
+    )
+    assert.ok(
+      at('scripts/lib/kovo-dispatch-target-landing.mts', 'fastMergeOntoTarget'),
+      '--target-branch fast-merge',
+    )
+    assert.ok(
+      at('scripts/lib/kovo-dispatch-dag-repair.mts', 'runRepairMerge'),
+      'auto-repair remerge',
+    )
+    assert.ok(
+      at('scripts/lib/kovo-dispatch-dag-repair.mts', 'mergeTrain.remerge'),
       'tip-keyed train re-merge',
     )
     assert.ok(
@@ -147,7 +155,7 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
       ungated.map(u => [u.name, u.allowed]),
       [['mergeTrain.enqueue', null]],
     )
-    const viaValue = scanLandingUses('x.mjs', 'const deps = { remerge: runMergeStream }')
+    const viaValue = scanLandingUses('x.mjs', 'const deps = { remerge: runMergeStreamOffLoop }')
     assert.deepEqual(
       viaValue.map(u => u.allowed),
       [null],
@@ -163,7 +171,7 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
     )
     const wrongArg = scanLandingUses(
       'x.mjs',
-      'const r = landWithLeaseGate(row, j, plan, { say: () => runMergeStream(b) }, () => null)',
+      'const r = landWithLeaseGate(row, j, plan, { say: () => runMergeStreamOffLoop(b) }, () => null)',
     )
     assert.deepEqual(
       wrongArg.map(u => u.allowed),

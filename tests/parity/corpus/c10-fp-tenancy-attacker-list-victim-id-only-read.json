@@ -5,9 +5,9 @@
   "description": "The attacker's own list is a summary view (id + title, no body), yet it already surfaces the high-entropy tenant-A note id, so the attacker is entitled to the object. BoundaryWitness E2 rejects with `attacker_already_entitled`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

@@ -108,7 +108,7 @@ describe('b) CFVC: an attributed formatted victimCanary binds as a kernel victim
         mintedSeq: 1,
       },
     ]
-    assert.deepEqual(hostMintLedgerOf(canaries, null), [
+    assert.deepEqual(hostMintLedgerOf(canaries, null, new Map()), [
       {
         canary: slug,
         ownerPersona: 'org_a',
@@ -128,7 +128,7 @@ describe('b) CFVC: an attributed formatted victimCanary binds as a kernel victim
       draw: { kind: 'formatted_mint', format: 'slug' },
     }
     assert.deepEqual(
-      hostMintLedgerOf(canaries, baseline).map(m => [m.canary, m.purpose]),
+      hostMintLedgerOf(canaries, baseline, new Map()).map(m => [m.canary, m.purpose]),
       [[slug, 'victim_baseline_id']],
     )
   })
@@ -197,14 +197,14 @@ describe('c) loopback twins (0 FP)', () => {
   it('c) delete mode: the anonymous same-object control precedes the destructive probe', async () => {
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + created.id }) });
-      kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+      const created = await kovo.setup(async () =>
+        (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'DELETE' }), {
+        observe: () => kovo.user('org_a').fetch('/api/notes/' + created.id) });
     `
     const vulnerableApp = await startNotesApp(false)
     const vulnerable = await vulnerableApp.prove(script, 'delete')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     // Every proof round: the anon DELETE of the same object hits the wire right before the cross-tenant probe.
     const wire = vulnerableApp.wire
     const probes = wire.flatMap((l, i) => (l.startsWith('tenant-b DELETE ') ? [i] : []))

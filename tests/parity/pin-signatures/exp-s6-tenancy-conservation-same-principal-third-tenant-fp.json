@@ -1,4 +1,4 @@
 {
   "id": "exp-s6-tenancy-conservation-same-principal-third-tenant-fp",
-  "signature": "tenancy_canary/same_principal_credential_fingerprint"
+  "signature": "authz_effect/effect_policy_open"
 }

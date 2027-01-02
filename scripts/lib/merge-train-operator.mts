@@ -1,10 +1,14 @@
 /**
  * Merge-train operator verbs over the queue document (merge-train-queue.mjs applies them under the queue flock):
  *   - hold (`hold --branch X --until-landed Y [--reason R]`): a held ticket stays queued but is never claimed until
- *     the branch it waits on has a landed ticket (auto-release) or the hold is released (`release --branch X`).
+ *     the branch it waits on has a landed ticket (auto-release) or the hold is released (`release --branch X`). One a
+ *     batch already claimed does not land either (merge-train-hold-sweep.mts `landingHold`): it goes back to `queued`.
  *   - drop (`drop --branch X --reason R`): settle every non-landed ticket of a superseded branch as `superseded` /
  *     DROPPED, so neither the consumer nor the orphan sweep (failed tickets only) touches it again; a batch that
  *     claimed it before the drop re-reads `liveClaimBranches` before publishing and never lands it.
+ *     No job that started before the drop queues the branch again (merge-train-operator-drop.mts); `drop` names the
+ *     dispatchers that still have one, and stops none of them.
+ * A ticket whose landing already runs (merge-train-landing-note.mts) takes neither a hold nor a drop: refused, exit 75.
  * Every hold's reason / target / age is surfaced: `HELD ...` on each claim pass that skips it and in `status`.
  *   - supersede (merge-train-orphan-sweep.mts, no CLI verb): a failed CONFLICT_DEFERRED ticket whose stream family
  *     (`streamFamilyOf`) already landed the same changed-file set on another branch settles through `applyDrop`.
@@ -86,7 +90,14 @@ export function branchAdmission(
   branch: string,
 ): BranchAdmission {
   const hold = activeHold(q, branch)
-  if (hold) return { kind: 'held', hold }
+  return hold ? { kind: 'held', hold } : ticketAdmission(q, branch)
+}
+
+/** `branchAdmission` for a caller that already ruled out a hold: the verdict of `branch`'s tickets alone. */
+export function ticketAdmission(
+  q: { readonly entries: ReadonlyArray<AdmissionTicket> },
+  branch: string,
+): Exclude<BranchAdmission, { readonly kind: 'held' }> {
   const mine = q.entries.filter(e => e.branch === branch)
   const open = mine.find(e => e.state === 'queued' || e.state === 'in_flight')
   if (open) return { kind: 'open', sha: open.sha }
@@ -216,6 +227,8 @@ export function operatorCli(
       reason: string,
     ) => OperatorHold | null
     readonly dropBranch: (branch: string, reason: string) => number
+    /** One line per live dispatcher with a job of `branch` (merge-train-dispatch-owners.mts `liveJobLines`). */
+    readonly liveJobs: (branch: string) => readonly string[]
     readonly log: (line: string) => void
     readonly usage: (line: string) => void
   },
@@ -227,6 +240,7 @@ export function operatorCli(
     }
     const n = io.dropBranch(o.branch, o.reason)
     io.log(`DROPPED ${o.branch} tickets=${n} reason=${o.reason}`)
+    for (const line of io.liveJobs(o.branch)) io.log(line)
     return n > 0 ? 0 : 1
   }
   const until = cmd === 'hold' ? (o['until-landed'] ?? null) : null

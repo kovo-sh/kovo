@@ -18,15 +18,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import {
-  BOOT_ID_PATH,
   classifyPostStartIdentity,
   parseBootId,
   parseNodeIdentity,
 } from '../scripts/lib/node-boot-identity.mts'
 import { type BootIdentity, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
+import { currentBootId } from '../scripts/lib/file-lock.mts'
 import { tryQueueClaim } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { type ParkRow, reconcile, replay } from '../scripts/lib/merge-train-pressure-ledger.mts'
 import { acquirePidLock, readLivePidLockHolder } from '../scripts/lib/pid-claim.mts'
@@ -35,7 +35,6 @@ import { acquireSweepLock, releaseSweepLock } from '../scripts/lib/post-merge-fu
 import { attributePostStartExit } from '../scripts/lib/remote-job-launch.mts'
 import {
   pendingStrandedBundles,
-  recordStrandedBundle,
   recoverStrandedBundles,
   strandedLedgerPath,
 } from '../scripts/lib/remote-stranded-bundles.mts'
@@ -47,7 +46,7 @@ const { selectNode } = (await import('../scripts/pool-scheduler.mjs' as string))
 }
 
 const NODE = 'kovo-test-a'
-const BOOT = readFileSync(BOOT_ID_PATH, 'utf8').trim()
+const BOOT = currentBootId() ?? assert.fail('this host has no readable boot id')
 const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
 const SHA = 'a'.repeat(40)
 const stream = (code: number | null) => ({ code, error: undefined, stdinError: undefined }) as never
@@ -173,6 +172,13 @@ const kept = (runId: string, host = NODE, branch = 'agents/p1') => ({
   repoDir: '/repo',
   sha: SHA,
 })
+
+/** The row a dispatcher from before `out.json` appends after two failed downloads. */
+function recordStrandedBundle(env: NodeJS.ProcessEnv, row: ReturnType<typeof kept>): void {
+  mkdirSync(dirname(strandedLedgerPath(env)), { recursive: true })
+  const text = JSON.stringify({ kind: 'kept', ...row, at: new Date().toISOString() })
+  appendFileSync(strandedLedgerPath(env), `${text}\n`)
+}
 
 /** In-process ExecCmd: answers by argv shape, records every call. */
 function fakeExec(answer: (cmd: string, args: readonly string[]) => Partial<ExecResult>) {
@@ -332,6 +338,7 @@ for (const c of [
       pid: process.pid,
       isPidAlive: ownerAlive,
       overlap: () => false,
+      ticketOf: () => 'Settled',
     })
     if (c.dead) {
       assert.equal(claim.kind, 'claimed')

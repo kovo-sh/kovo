@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
 import type {
   PersonaAuthStrategyDeps,
@@ -14,6 +15,7 @@ import type {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { globalKillSwitch } from '../src/server/kill-switch.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -47,6 +49,7 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
       throw new Error('browser not used')
     },
     launchBrowserSession: undefined,
+    beginWrites: () => () => undefined,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
       ({
@@ -68,7 +71,7 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
       })
     },
     finishSession: (_sessionPath, session) => session,
-    browserHostSafety: async () => ({ safe: true, addresses: [] }),
+    browserHostSafety: async () => ok({ safe: true, addresses: [] }),
     createFormLoopbackProxy: async () => {
       throw new Error('proxy not used')
     },
@@ -80,22 +83,24 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
 
 async function login(prefetch: Prefetch, headers?: Record<string, string>): Promise<LoginCapture> {
   const capture: LoginCapture = { headers: {}, body: {} }
-  await jsonLoginStrategy(
-    deps(prefetch, capture),
-    { id: 'p-csrf', handle: 'csrf', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona,
-    {
-      adapter: 'json',
-      csrfPrefetchUrl: `${ORIGIN}/csrf`,
-      tokenJsonPath: 'access_token',
-      ...(headers ? { headers } : {}),
-    } as unknown as PersonaLoginConfig,
-    'u@csrf.example',
-    'pw-csrf',
-    ORIGIN,
-    'https_only',
-    undefined,
-    null,
-    false,
+  succeeded(
+    await jsonLoginStrategy(
+      deps(prefetch, capture),
+      { id: 'p-csrf', handle: 'csrf', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona,
+      {
+        adapter: 'json',
+        csrfPrefetchUrl: `${ORIGIN}/csrf`,
+        tokenJsonPath: 'access_token',
+        ...(headers ? { headers } : {}),
+      } as unknown as PersonaLoginConfig,
+      'u@csrf.example',
+      'pw-csrf',
+      ORIGIN,
+      'https_only',
+      undefined,
+      null,
+      false,
+    ),
   )
   return capture
 }
@@ -134,6 +139,23 @@ test('a body token outranks the double-submit cookie value on the paired header'
     body: '<meta name="csrf-token" content="masked-tok">',
   })
   assert.equal(lowerKeys(seen.headers)['x-csrftoken'], 'masked-tok')
+})
+
+test('a generic <meta> token never outranks a double-submit cookie or response header, but rides alone', async () => {
+  const page = {
+    headers: { 'content-type': 'text/html' },
+    body: '<meta name="api-token" content="map-key-1a">',
+  }
+  const beside = lowerKeys(
+    (await login({ ...page, cookies: ['XSRF-TOKEN=cookie-tok; Path=/'] })).headers,
+  )
+  assert.equal(beside['x-xsrf-token'], 'cookie-tok')
+  assert.equal(beside['x-csrf-token'], undefined)
+  const header = { ...page.headers, 'x-csrftoken': 'hdr-tok' }
+  const besideHeader = lowerKeys((await login({ ...page, headers: header })).headers)
+  assert.equal(besideHeader['x-csrftoken'], 'hdr-tok')
+  assert.equal(besideHeader['x-csrf-token'], undefined)
+  assert.equal(lowerKeys((await login(page)).headers)['x-csrf-token'], 'map-key-1a')
 })
 
 test('an HttpOnly CSRF-named cookie is never replayed as a request header', async () => {

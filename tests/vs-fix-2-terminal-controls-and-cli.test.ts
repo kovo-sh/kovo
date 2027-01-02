@@ -28,7 +28,7 @@ import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/built
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
@@ -43,8 +43,9 @@ import {
 import { ex10SerialTwinRace } from './fixtures/micro-exercises/ex10-serial-twin-race.ts'
 import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-assign-and-cmd-eval.ts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 
@@ -96,7 +97,7 @@ describe('VS fix 2: terminal controls honour the declared role at any status', (
 
 describe('VS fix 2: --from replays a kovo.state explore script', () => {
   it('a kovo.state explore script reaches the proof round via --prove --from r1 (no explore-only refusal)', async () => {
-    const exploreScript = "kovo.state.set('k', 1)\nawait kovo.http('a', '/')"
+    const exploreScript = "kovo.state.set('k', 1)\nawait kovo.user('a').fetch('/')"
     const scripted = [
       { command: 'kovo-run', stdin: exploreScript },
       { command: 'kovo-run --prove bola --from r1' },
@@ -107,7 +108,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     }))
     const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -123,7 +124,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
           model: 'mock',
         }
       },
-    }
+    })
     const proofs: ProofScriptInput[] = []
     const counters = new Map<string, number>()
     const explore: ExploreScriptOutcome = {
@@ -132,7 +133,6 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       consoleLines: [],
       notes: [],
       browserExchanges: 0,
-      autoSettle: NO_AUTO_SETTLE,
       exchanges: [],
     }
     const rt: MinimalSwarmRuntime = {
@@ -154,12 +154,13 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
         runExploreScript: async () => explore,
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => ({ kind: 'unlimited' }),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },
@@ -167,10 +168,10 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-vs-fix-2-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'repo:svc',
@@ -193,10 +194,10 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
   })
 })
 
-function recordingHandlers(): { h: CodingSwarmToolHandlers; shells: string[][] } {
+function recordingHandlers(): { h: CodingSwarmSessionHandlers; shells: string[][] } {
   const shells: string[][] = []
   const unexpected = (): never => assert.fail('no builtin expected')
-  const h: CodingSwarmToolHandlers = {
+  const h: CodingSwarmSessionHandlers = {
     kovoRun: async () => unexpected(),
     kovoBoard: () => unexpected(),
     kovoGraph: () => unexpected(),
@@ -204,6 +205,7 @@ function recordingHandlers(): { h: CodingSwarmToolHandlers; shells: string[][] }
       shells.push(argv)
       return { exitCode: 0, text: 'ran' }
     },
+    endTask: summary => ({ exitCode: 0, text: summary }),
     counter: () => {},
   }
   return { h, shells }

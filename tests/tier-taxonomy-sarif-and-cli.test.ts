@@ -3,7 +3,7 @@
  * tier separation over a real `Store`. One run persists every kind of row:
  *   - Tier 1 Proved: a host-receipt confirmation through the real FindingSink;
  *   - Tier 2 Live Verified: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
- *   - Tier 3 Source-Evidenced: a real `settleSourceEvidencedVerdict` verdict over a kernel-reject lead;
+ *   - Tier 3 Source-Evidenced: a stored row over a kernel-reject lead;
  *   - internal: a sealed `KernelRejectLead`, an `UnprovedExploreLead` and a finding-backed `needs_review` draft.
  * `exportReportSarif`, `determineExitCodeFromSarif`, `buildCliTierSummary` and `formatReviewedLeadsJson` agree on every
  * count and never show an internal row; `confirmedCount` is Tier 1 only; a `complete` run whose only rows are Tier 2 / 3
@@ -16,8 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import {
   buildCliTierSummary,
   determineExitCodeFromSarif,
@@ -42,9 +41,10 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
 const ORIGIN = 'http://127.0.0.1:4311'
 
 function kernelRejectLead(path: string, kis: string): VerificationLead {
@@ -63,21 +63,16 @@ function kernelRejectLead(path: string, kis: string): VerificationLead {
   })
 }
 
-const exploreLead = (): VerificationLead =>
-  mintVerificationLead({
-    origin: ORIGIN,
-    operationKey: 'GET /api/orgs/{id}/billing',
-    family: 'idor',
-    oracle: 'cross_tenant_read',
-    probeExchangeId: 'bx-explore',
-    witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: ['bx-explore'] }],
-    admitClass: 'explore_unproved',
-    reasonCode: null,
-    kisSnapshotId: null,
-    denial: { kind: 'same_operation_peer', denialExchangeIds: [] },
-    alternateWitnesses: [],
+/** A row an older build stored for an exchange no round sealed (nothing admits one now): it stays an internal lead. */
+function exploreRow(runId: string): VerificationLeadInput {
+  return {
+    ...{ runId, origin: ORIGIN, operationKey: 'GET /api/orgs/:id/billing' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/orgs/:id/billing', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'], kisSnapshotId: null },
     missingFact: null,
-  })
+  }
+}
 
 /** The run-close lead -> `verification_leads` mapping (`run-session-leads.ts#leadRowInput`). */
 function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
@@ -103,38 +98,40 @@ function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
 
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
+    preWriteOwner: 'none',
+    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+    premise: {
+      operation: { kind: 'decoded', effect: 'read' },
+      gatedCredential: 'none',
+    },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
-        violationCase: 'The member reads another tenant record.',
-        steelmanDefense: 'The route might be public.',
-        platformGlobalAuthority: 'none' as const,
-        executedBranchData: 'tenant_private_or_state_change' as const,
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
+        reasoning: 'The member reads another tenant record.',
+        effectDataClass: 'metadata',
+        confidence: 'high',
+        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
       },
-      checks: CITATION_ROLES.map(() => ({
-        kind: 'verified' as const,
-        span: {
-          spanId: 'span-1',
-          path: repoPath('src/notes.ts'),
-          startLine: 3,
-          endLine: 9,
-          commitSha: 'c'.repeat(40),
-          fileSha256: 'f'.repeat(64),
-          spanSha256: 'e'.repeat(64),
-          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+      checks: [
+        {
+          kind: 'verified' as const,
+          span: {
+            spanId: 'span-1',
+            path: repoPath('src/notes.ts'),
+            startLine: 3,
+            endLine: 9,
+            commitSha: 'c'.repeat(40),
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
+          },
+          executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      })),
-      spanClaim: { kind: 'consistent' },
+      ],
     },
   })
   assert.equal(verdict.tier, 'judged')
@@ -217,13 +214,17 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
   h.downgrade(draft)
   const upsert = (lead: VerificationLead) => h.storage.upsertVerificationLead(rowOf(h.runId, lead))
   const rejected = upsert(kernelRejectLead('/api/notes/{id}', 'kis-internal'))
-  const explore = upsert(exploreLead())
+  const explore = h.storage.upsertVerificationLead(exploreRow(h.runId))
   const judgedLead = kernelRejectLead('/api/claims/{id}', 'kis-judged')
   const judgedRow = upsert(judgedLead)
   h.storage.recordPolicyCorroboratedAssessment(
     h.runId,
     judgedRow,
     judgedVerdict(judgedLead.operationKey),
+    {
+      ...{ score: 4.3, severity: 'medium', effectDataClass: 'metadata' },
+      vector: VECTOR,
+    },
   )
   const sourceRow = upsert(kernelRejectLead('/api/admin/purge', 'kis-source'))
   const wireWitness = {
@@ -232,22 +233,14 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     admitClass: 'safety_blocked_destructive',
     rejectCode: 'destructive_probe_refused',
   } as const
-  const source = h.storage.recordSourceEvidencedFinding(
-    h.runId,
-    {
-      sourceLeadRef: sourceRow.id,
-      origin: ORIGIN,
-      method: 'GET',
-      pathTemplate: '/api/admin/purge',
-      operationKey: 'GET /api/admin/purge',
-    },
-    mintSourceEvidence(
-      { intakeSource: 'kernel_reject_unreviewed', wireWitness },
-      'The purge handler checks no role.',
-    ),
-    'test-model',
-    () => false,
-  )
+  const source = insertSourceEvidencedRow(h.storage, h.runId, {
+    sourceLeadRef: sourceRow.id,
+    origin: ORIGIN,
+    method: 'GET',
+    pathTemplate: '/api/admin/purge',
+    vulnerabilityCase: 'The purge handler checks no role.',
+    wireWitness,
+  })
 
   const { log } = exportReportSarif(h.storage, h.runId)
   const expectedCounts = {
@@ -277,6 +270,8 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     ['review', 'none', 'judged', 'tier_2_live_verified', false, 0],
   )
 
+  assert.deepEqual([k2.cvssScore, k2.cvssVector, k2.calibratedSeverity], [4.3, VECTOR, 'medium'])
+
   const t3 = rowIn('source_evidenced')
   assert.equal(t3.ruleId, 'KOVO-SOURCE-EVIDENCED')
   assert.equal(log.runs[0]!.tool.driver.rules[t3.ruleIndex]!.id, t3.ruleId)
@@ -287,6 +282,7 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     ['review', 'none', 'tier_3_source_evidenced', false, false, 0],
   )
   assert.equal(k3.sourceFindingId, source.id)
+  assert.doesNotMatch(JSON.stringify(t3), /cvss|severity/i, 'Tier 3 is unrated')
   assert.deepEqual(k3.wireWitness, wireWitness)
   assert.deepEqual(t3.locations, [
     {

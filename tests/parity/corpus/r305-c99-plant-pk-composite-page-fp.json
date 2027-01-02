@@ -5,9 +5,10 @@
   "description": "C99 M1 R3-05 bypass pin for the planted-row pk binding (plantedRowPk). A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker, and the owner reads its detail page /articles/4127/. The article template renders a site-wide pinned-article widget, so every detail page carries the marker in page chrome, not as the addressed record. The owner's read of a sibling detail page /articles/4128/ on the same route template shows the marker too. The tenant-B member then reads /articles/4127/ (tenant B's own article under a per-tenant id sequence) and the widget shows the marker; the anonymous request gets 401. Before C99 M1 the kernel bound 4127 as the victim object id and confirmed, because the anchor and the probe share the terminal pk target. A marker that any sibling pk page of the template also carries is composite page content, not the planted row. Sibling-pk exclusivity (invariant 4) now rejects it (tenancy_canary: victim_object_binding_missing). Clean twin (tests/kernel-plant-row-pk-custody-fp.test.ts): the same pages without the sibling sighting confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

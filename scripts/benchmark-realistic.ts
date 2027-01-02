@@ -15,19 +15,19 @@
 //
 // Usage:
 //   KOVO_ALLOW_LOCAL_LAB=1 npm run benchmark:realistic -- \
-//     --app acme-saas --seed 1 --mode grey-box --budget-usd 5 \
+//     --app acme-saas --seed 1 --mode white-box --budget-usd 5 \
 //     --out-dir /tmp/rb-v4-base
 //
 // Held-out seeds (>= 1_000_000) additionally require KOVO_RB_HELDOUT_SALT
 // (>= 16 chars). The salt is read from the environment only and is never written
 // to an artifact.
 //
-// Model usage: a fresh per-cell data directory has no provider profile, so the
-// run is deterministic/Zero-LLM (`Execution` stops after threat model because it
-// has no investigator). Point `--data-dir` at a Kovo data directory that has
-// an enabled model profile to run the full agentic loop. `--no-llm` refuses to
-// run when such a profile is present. The selected model mode is always recorded
-// in the artifact metadata; results are never simulated.
+// Model usage: point `--data-dir` at a Kovo data directory that has an enabled model
+// profile. A cell that loads none exits 2 before the app boots. The selected model mode is
+// always recorded in the artifact metadata; results are never simulated.
+//
+// Exit code: non-zero when any cell threw, was inert, or its run ended `failed`. Scorecards of
+// such runs are still written for diagnosis, but they do not measure recall.
 
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -39,6 +39,7 @@ import type {
 import { startRealisticApp, briefingFor, gradeRun } from '../benchmarks/realistic-bench/run.ts'
 import { assertLocalLabAllowed } from '../benchmarks/realistic-bench/lib/safety.ts'
 import { endpointMatches } from '../benchmarks/realistic-bench/grader/match.ts'
+import { MAIN_PART_STOPPED_AT_BUDGET_EVENT } from '../src/server/core/ports/llm-spend.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
@@ -52,6 +53,7 @@ import {
   fail, parseRealisticArgs, realisticExecutionRunOptions, resolveOobCallbackPorts, usage,
 } from './benchmark-realistic-args.ts'
 import { resolveGitState } from './bench-ledger.ts'
+import { cellSlug } from './lib/realistic-cell-artifacts.ts'
 import { recordMatrixSeedExposure } from './lib/heldout-seed-exposure.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import {
@@ -62,15 +64,15 @@ import {
   prepareCellDataDir, selectCellVerifierBackend,
 } from './benchmark-realistic-cell-steps.ts'
 import {
-  pickLoginPath, planCell, probeLoginPath, probeVerifyPath, startSynthBenchSession, stopEngine, waitForTerminal,
+  pickLoginPath, planCell, probeVerifyPath, startSynthBenchSession, stopEngine, waitForTerminal,
 } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
 import {
-  cellSlug, makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
+  makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
 } from './benchmark-realistic-data-dir.ts'
 import {
   assertAgenticPreflight, collectRunEvents, concurrencyMeta, countTableRows, describeModelMode, detectWorkerSessions,
-  isInertAgenticRun, openCellStore, runWorkerConcurrency, summarizeAssignments, summarizeLeadFunnel,
+  invalidCellErrors, isInertAgenticRun, openCellStore, runWorkerConcurrency, summarizeAssignments, summarizeLeadFunnel,
   summarizeRequestBudgets,
 } from './benchmark-realistic-diagnostics.ts'
 import { buildFalsePositiveEvidence, buildTelemetry, translateFindings } from './benchmark-realistic-findings.ts'
@@ -126,7 +128,7 @@ export type {
   SurfaceReplayResult, ReconCaptureInput, ReconCaptureResult, ApplyReconInput, ApplyReconResult,
 } from './benchmark-realistic-recon-snapshot.ts'
 export {
-  pickLoginPath, probeLoginPath, briefingToOpenApi, planCell, waitForTerminal, stopEngine, startSynthBenchSession,
+  pickLoginPath, briefingToOpenApi, planCell, waitForTerminal, stopEngine, startSynthBenchSession,
   synthRunTurnOutcome,
 } from './benchmark-realistic-cell-support.ts'
 export type {
@@ -226,16 +228,12 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       ...(args.heldOut ? { heldOutSalt: process.env.KOVO_RB_HELDOUT_SALT } : {}),
       oobCallbackPorts,
     })
-    const briefing = briefingFor(started, args.mode)
+    const briefing = briefingFor(started)
     for (const p of briefing.personas) secrets.push({ value: p.password, placeholder: '[[persona-password]]' })
     synthSession?.trackSecrets(briefing.personas.map(p => p.password))
 
-    let loginPath = pickLoginPath(briefing)
-    if (!loginPath && args.mode === 'black-box') {
-      loginPath = await probeLoginPath(briefing.origin, briefing.personas)
-      if (loginPath) notes.push(`black-box login route discovered by convention probe: ${loginPath}`)
-      else notes.push('black-box login route not discovered; personas are not registered')
-    }
+    const loginPath = pickLoginPath(briefing)
+    if (!loginPath) notes.push('the API reference names no login route; personas are not registered')
     const plan = planCell(briefing, loginPath, { opaqueLabels: args.opaqueLabels })
     const verifyPath = loginPath ? await probeVerifyPath(briefing, loginPath) : null
     if (loginPath)
@@ -245,34 +243,26 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
 
     const recon = planCellReconCache({ args, app, seed, loginPath, briefing, plan })
 
-    let mountedRepos: string[] = []
     let personaIds: string[] = []
     const project = storage.createProject({
       requestId: randomUUID(),
       name: `realistic-bench ${app} seed ${seed} (${args.mode})`,
       seeds: [briefing.origin],
-      environment: 'local-lab',
     })
     projectId = project.id
 
-    if (plan.openApi) {
-      storage.importProjectSpec({
-        requestId: randomUUID(),
-        projectId,
-        name: `realistic-bench-${app}-api.json`,
-        kind: 'openapi',
-        origin: briefing.origin,
-        content: JSON.stringify(plan.openApi, null, 2),
-      })
-    }
+    storage.importProjectSpec({
+      requestId: randomUUID(),
+      projectId,
+      name: `realistic-bench-${app}-api.json`,
+      kind: 'openapi',
+      origin: briefing.origin,
+      content: JSON.stringify(plan.openApi, null, 2),
+    })
 
-    mountedRepos = args.mode === 'white-box'
-      ? await makeWhiteBoxMount(briefing, dataDir, projectId)
-      : []
-    if (mountedRepos.length) {
-      whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
-      notes.push(`white-box read-only source mount: ${mountedRepos.join(', ')}`)
-    }
+    whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
+    const mountedRepos = await makeWhiteBoxMount(briefing, dataDir, projectId)
+    notes.push(`white-box read-only source mount: ${mountedRepos.join(', ')}`)
 
     if (loginPath) {
       for (const p of plan.personas) {
@@ -302,7 +292,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       requestId: randomUUID(),
       projectId,
       goal: plan.mission,
-      sourceMode: 'public',
       capabilityTier: plan.capabilityTier,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: personaIds,
@@ -431,7 +420,10 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       runEndedAt: nowMs(),
       spentUsd: finalRun.spentUsd,
       budgetUsd: args.budgetUsd,
-      budgetExhausted: wait.timedOut || finalRun.status === 'budget_paused',
+      budgetExhausted:
+        wait.timedOut ||
+        finalRun.status === 'budget_paused' ||
+        storage.eventsOfKinds(runId, [MAIN_PART_STOPPED_AT_BUDGET_EVENT]).length > 0,
     })
 
     const gradeInput: GradeInput = {
@@ -674,13 +666,9 @@ async function main(): Promise<void> {
     process.stderr.write(`error: ${failure.item.app} seed=${failure.item.seed}: ${failure.error.message}\n`)
     exitCode = Math.max(exitCode, Number((failure.error as { exitCode?: number }).exitCode ?? 1))
   }
-  const inert = ok.filter(result => result.meta.inert)
-  if (inert.length) {
-    process.stderr.write(
-      `error: ${inert.length} agentic cell(s) were inert (no facts, no findings, no completed investigation); `
-      + 'their scorecards are not investigation evidence\n',
-    )
-    exitCode = Math.max(exitCode, 2)
+  for (const invalid of invalidCellErrors(ok.map(result => result.meta))) {
+    process.stderr.write(`error: ${invalid.message}\n`)
+    exitCode = Math.max(exitCode, invalid.exitCode)
   }
   if (exitCode) process.exitCode = exitCode
 }

@@ -11,6 +11,8 @@
  *    headers instead of replaying the leader's.
  * 4. A `browser_session` password login minting a JWT carries a refresh cadence; an expired warm session refreshes
  *    proactively at run start.
+ * 5. An isolated session's re-login hands its credential to a shared session it evicted, as its first login does; a
+ *    shared session that survives the re-login keeps its own.
  */
 import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import type {
@@ -37,7 +39,6 @@ import { createProjectPersona, type ResolvedPersona } from '../src/server/bounda
 import { personaSessionKeeperKey } from '../src/server/broker-session-isolation.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { recoveredWith } from '../src/server/boundary/transport/broker-reauth-recovery.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   createCustodyHost,
   type CustodyExchange,
@@ -52,6 +53,9 @@ import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -134,12 +138,18 @@ after(() => {
   return new Promise<void>(r => server.close(() => r()))
 })
 
-function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run, kind, _message, detail) => void events.push({ kind, detail: detail ?? {} }),
-  }
+type LoginHandlers = Pick<
+  ConstructorParameters<typeof SealedRunBroker>[0] & object,
+  'mintIsolatedSession' | 'reauth'
+>
+
+function harness(
+  t: TestContext,
+  runId: string,
+  persona: ResolvedPersona,
+  logins: LoginHandlers = {},
+) {
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const grant: Grant = {
     canRead: o => o === origin,
     audit: () => undefined,
@@ -149,12 +159,12 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([[persona.handle, persona]]),
   }
-  const broker = new SealedRunBroker({ transportConfig: { http2: false }, storage })
+  const broker = new SealedRunBroker({ transportConfig: { http2: false }, storage, ...logins })
   t.after(() => {
     broker.disposeRun(runId)
     broker.closeTransport()
   })
-  const send = (method: 'GET' | 'POST', pathAndQuery: string) =>
+  const send = (method: 'GET' | 'POST', pathAndQuery: string, session?: string) =>
     broker.executeHttp(
       {
         ...{
@@ -165,6 +175,7 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
           pathAndQuery,
         },
         ...{ personaHandle: persona.handle, runId },
+        ...(session === undefined ? {} : { session }),
         ...(method === 'POST'
           ? { body: '{}', headers: { 'content-type': 'application/json' } }
           : {}),
@@ -172,7 +183,7 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
       grant,
       AbortSignal.timeout(4_000),
     )
-  return { broker, events, send, kinds: () => events.map(e => e.kind) }
+  return { broker, events, send, kinds: () => events().map(e => e.kind) }
 }
 
 test('1. production run custody rotates the pool with the adopted JWT exp; a concurrent file write never clobbers it', async t => {
@@ -293,7 +304,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
     ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
-    request: { hopCustody: 'host_choreography' },
+    request: { hopCustody: 'host_choreography', origin: 'http://app-a.test' },
     send: async () => assert.fail('a broker-wide refresh never probes liveness'),
     registerSecret: () => {},
     event: () => {},
@@ -306,13 +317,21 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
     const exchange: CustodyExchange = {
       ...{ runKey, personaKey, handle: 'member', persona: undefined, origin: exchangeOrigin },
       ...{ pathAndQuery: '/api/orders', template: `${exchangeOrigin}/api/orders`, method: 'GET' },
-      ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
+      ...{
+        mutating: false,
+        status: 401,
+        startedAt: 40_000,
+        callerAuthHeaders: [],
+        withheldAuthHeaders: [],
+        declared: false,
+      },
       wireCookies: { sent: new Map(), jarAdopts: false },
       servedGeneration: UNATTRIBUTED_GENERATION,
     }
     return runPersonaSessionSentinel({
       ...{ keeper, custody, exchange, signal: { expired: true, reason: 'http_401' }, lease: null },
       ...{ callerRevocation: false, autoReauth: true, livenessProbe: false, host },
+      ...{ sessionEnded: false, flightHost: () => host },
       response: { headers: {}, body: '', mediaType: 'application/json' },
       personaHeaders: { Authorization: 'Bearer stale' },
       refresh: async () => {
@@ -355,7 +374,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
     ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
-    request: { hopCustody: 'host_choreography' },
+    request: { hopCustody: 'host_choreography', origin: 'http://app-a.test' },
     send: async () => assert.fail('the joiner never runs its own recover task'),
     registerSecret: () => {},
     event: () => {},
@@ -366,7 +385,14 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
   const exchange: CustodyExchange = {
     ...{ runKey, personaKey, handle: 'member', persona: undefined, origin: 'http://app-a.test' },
     ...{ pathAndQuery: '/api/orders', template: 'http://app-a.test/api/orders', method: 'GET' },
-    ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
+    ...{
+      mutating: false,
+      status: 401,
+      startedAt: 40_000,
+      callerAuthHeaders: [],
+      withheldAuthHeaders: [],
+      declared: false,
+    },
     wireCookies: { sent: new Map(), jarAdopts: false },
     servedGeneration: UNATTRIBUTED_GENERATION,
   }
@@ -374,6 +400,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
     runPersonaSessionSentinel({
       ...{ keeper, custody, exchange, signal: { expired: true, reason: 'http_401' }, lease: null },
       ...{ callerRevocation: false, autoReauth: true, livenessProbe: false, host },
+      ...{ sessionEnded: false, flightHost: () => host },
       response: { headers: {}, body: '', mediaType: 'application/json' },
       personaHeaders: { Authorization: 'Bearer stale' },
       refresh: async () => {
@@ -418,7 +445,7 @@ test('4a. a browser_session password login minting a JWT carries a refresh caden
       resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => manager.stopAll())
-    const result = await manager.authenticatePersona(storage, projectId, personaId)
+    const result = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
     assert.equal(result.adapterUsed, 'browser_session', label)
     if (wantCadence) {
       assert.ok(
@@ -441,7 +468,6 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
     requestId: randomUUID(),
     name: 'Preflight',
     seeds: [app],
-    environment: 'public',
   })
   for (const [label, firstExpSec, wantPreflight] of [
     ['expired', -120, true],
@@ -469,7 +495,6 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
       requestId: randomUUID(),
       projectId,
       goal: 'preflight',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: [created.id],
       ...{
@@ -512,6 +537,60 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
     manager.stopRunRefreshers(runId, 'run')
   }
 })
+
+for (const mode of ['single', 'concurrent'] as const) {
+  test(`5. an isolated re-login on a ${mode}-session app leaves the shared persona live without a re-mint`, async t => {
+    const runId = `p1-relogin-${mode}-${randomUUID()}`
+    const live = new Set<string>()
+    const login = () => {
+      if (mode === 'single') for (const old of live) valid.delete(old)
+      const token = jwt(3600)
+      live.add(token)
+      valid.add(token)
+      return token
+    }
+    const persona: ResolvedPersona = {
+      ...{ id: 'p-member', handle: 'member', roleLabel: 'member', originAllowlist: [origin] },
+      ...{ authKind: 'bearer', headerName: null, secret: login(), canaryMarkers: [] },
+    }
+    const isolated: string[] = []
+    let sharedLogins = 0
+    const h = harness(t, runId, persona, {
+      mintIsolatedSession: async () => {
+        const token = login()
+        isolated.push(token)
+        return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
+      },
+      reauth: async () => {
+        sharedLogins += 1
+        persona.secret = login()
+        return { kind: 'refreshed' }
+      },
+    })
+    // The first isolated login precedes every shared 2xx, so it cannot tell whether it evicted the shared session.
+    assert.equal((await h.send('GET', '/api/me', 'round-a')).status, 200)
+    assert.ok(!h.kinds().includes('broker.persona_session_concurrency_classified'))
+    assert.equal((await h.send('GET', '/api/me')).status, 200)
+    const sharedBefore = persona.secret
+    const loginsBefore = sharedLogins
+    assert.equal(loginsBefore, mode === 'single' ? 1 : 0)
+    // The isolated session ends (the single-session app ended it at the shared login); its next request logs in again.
+    valid.delete(isolated[0]!)
+    assert.equal((await h.send('GET', '/api/me', 'round-a')).status, 200)
+    assert.equal(isolated.length, 2, 'the isolated session logged in again')
+
+    const classified = h
+      .events()
+      .find(e => e.kind === 'broker.persona_session_concurrency_classified')
+    assert.ok(classified, 'the re-login settles whether the app keeps one session')
+    const adopted = h.kinds().includes('broker.persona_auth.cookie_escrow_adopted')
+    assert.equal(adopted, mode === 'single')
+    assert.equal(persona.secret, mode === 'single' ? isolated[1] : sharedBefore)
+    assert.equal((await h.send('GET', '/api/me')).status, 200)
+    assert.equal(sharedLogins, loginsBefore, 'the shared persona never logs in again')
+    assert.equal(isolated.length, 2, 'nor does the isolated one')
+  })
+}
 
 /** A static bearer persona whose login URL + liveness calibration classify the app's signed-out answers. */
 function livenessPersona(token: string): ResolvedPersona {

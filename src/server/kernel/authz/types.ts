@@ -121,6 +121,8 @@ export type UniverseIsolationRejectCode =
   /** A cited arm is missing, names another probe, is out of order, was not served, or has the wrong principal. */
   | 'round_arms_unbound'
   | 'in_fork_intervening_mutation'
+  /** The unlisted hops are all attested reads that granted nothing: still an open round, so still refused. */
+  | 'in_fork_intervening_safe_read'
   | 'canonical_unlisted_hop'
   | 'canonical_window_unquiesced'
   | 'canonical_sibling_control_unproven'

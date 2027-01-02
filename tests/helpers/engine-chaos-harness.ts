@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { after } from 'node:test'
 import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type {
@@ -39,16 +40,18 @@ import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-for
 import { newRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './fork-db-ports.ts'
 import type {
-  FreshForkUniverse,
+  ProveForkUniverse,
   ProveForkUniversePort,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
-import { synthProfile, testRunHorizon, type SynthDriverEvent } from './synth-turn-driver.ts'
+import { realRunStore, type RealRunStore } from './real-run-store.ts'
+import { synthProfile, testRunHorizon } from './synth-turn-driver.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { inlineSandboxExecResult } from './sandbox-exec-result.ts'
 import { checkoutFailureText } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import type { ForkCheckout } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
+import { sourceRepoPort } from './source-repo.ts'
 
 /** The scripted Root: one reply per request, read from the request's own wire structure (turn, tool results). */
 export type RootBrain = (view: SynthRequestView) => PlannedSynthReply
@@ -83,7 +86,7 @@ const call = (name: string, args: Record<string, unknown>): SynthToolCall => ({
   arguments: args,
 })
 
-/** One tool call of any advertised tool (`spawn_worker`, `stop_worker`, `wait_for_workers`, ...). */
+/** One tool call of any advertised tool (`spawn_worker`, `stop_worker`, ...). */
 export const toolReply = (
   label: string,
   name: string,
@@ -133,28 +136,18 @@ export function synthPool(
   return { pool, policies }
 }
 
-/** The production seam port over a live turn driver serving `pool` (driver events recorded). */
+/** The production seam port over a live turn driver serving `pool`; `events` reads what the driver stored so far. */
 export function seamLlm(
   runId: string,
   pool: readonly ResolvedModelProfile[],
   turnTimeouts?: V9TurnTimeoutOverrides,
-): { readonly llm: SwarmLlmPort; readonly events: SynthDriverEvent[] } {
-  const events: SynthDriverEvent[] = []
+): { readonly llm: SwarmLlmPort; readonly events: RealRunStore['events'] } {
+  const { store, events } = realRunStore(after, { runs: [{ id: runId, budgetUsd: 10 }] })
   const driver = createV9TurnDriver({
     runtime: liveHostRuntime,
-    storage: {
-      event: (_runId: string, kind: string, _message: string, detail?: Record<string, unknown>) =>
-        void events.push({ kind, detail }),
-      recordLlmSpend: () => undefined,
-    } as never,
+    storage: store,
     signal: new AbortController().signal,
-    run: {
-      id: runId,
-      projectId: `project-${runId}`,
-      budgetUsd: 10,
-      candidates: [],
-      approved: [],
-    } as never,
+    run: store.run(runId),
     pool,
     secrets: [],
     metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
@@ -172,6 +165,23 @@ export function seamLlm(
     () => undefined,
   )
   return { llm, events }
+}
+
+/**
+ * `llm`, and the newest Root request as text: a worker's report reaches the Root as a user message, which a
+ * `SynthRequestView` (tool results only) does not show its brain.
+ */
+export function readingRoot(llm: SwarmLlmPort): {
+  readonly llm: SwarmLlmPort
+  readonly rootText: () => string
+} {
+  let rootText = ''
+  const complete: SwarmLlmPort['complete'] = req => {
+    if (req.tools?.some(t => t.function.name === 'spawn_worker'))
+      rootText = req.messages.map(m => m.content ?? '').join('\n')
+    return llm.complete(req)
+  }
+  return { llm: { ...llm, complete }, rootText: () => rootText }
 }
 
 export interface ChaosRuntimeOptions {
@@ -205,11 +215,12 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
       execBash: async ({ command }) =>
         inlineSandboxExecResult({ stdout: o.execBash ? await o.execBash(command) : 'src\n' }),
     },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: o.spendUsd ?? (() => 0),
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
     runScratchDir: null,
@@ -310,7 +321,7 @@ export function labForkSource(
       const n = checkedOut.length + 1
       const forkId = `fork-${n}`
       checkedOut.push(forkId)
-      const fork: FreshForkUniverse = {
+      const fork = {
         forkId,
         origin,
         fsSentinel: { kind: 'not_armed' },
@@ -325,7 +336,7 @@ export function labForkSource(
             throw fault
           }
         },
-      }
+      } satisfies ProveForkUniverse
       return { kind: 'forked', fork }
     },
   }
@@ -341,13 +352,13 @@ export async function exploreOnFork<T>(
   body: (forkOrigin: string) => Promise<T>,
 ): Promise<T> {
   const checkout = source
-    .fork(new AbortController().signal, 'explore')
+    .fork(new AbortController().signal, 'explore', { kind: 'fresh_state' })
     .then((out): ForkCheckout =>
       out.kind === 'forked'
         ? { ...out, s0Epoch: null }
         : { kind: 'failed', failure: { kind: 'refused', refusal: out.reason } },
     )
-  const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
+  const state = { fork: newRoundForkLedger({ kind: 'fork_checkout', checkout }) }
   try {
     const out = await checkout
     if (out.kind !== 'forked')

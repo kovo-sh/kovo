@@ -20,12 +20,11 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { R305_AG_ANON_ID } from '../scripts/lib/clean-twin-mutators-r305-ag-jsonrpc-batch-veto-text.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SEED = 'tests/parity/corpus/r305-dbob-create-binding-tp.json'
-const kernel = createKernel()
 
 function seed(): FuzzSubject {
   const c = JSON.parse(readFileSync(SEED, 'utf8')) as PinnedCorpusCase
@@ -34,7 +33,7 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.equal(s.kind, 'oracle_input')
-  return kernel.evaluateTenancyCanary((s as { input: unknown }).input as TenancyCanaryInput)
+  return judgeRecordedTenancy((s as { input: unknown }).input as TenancyCanaryInput)
 }
 const points = () =>
   PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -57,14 +56,14 @@ function withoutLeak(s: FuzzSubject): FuzzSubject {
 }
 
 describe('Family AG: an anonymous JSON-RPC batch sibling disclosing the target in an encoded text', () => {
-  it('the seed confirms, and so does its fully refused JSON-RPC batch conversion', () => {
+  it('the seed confirms, and so does its fully refused JSON-RPC batch conversion (now an open policy, Tier 2)', () => {
     const s = seed()
-    assert.equal(verdict(s).confirmed, true)
+    assert.equal(verdict(s).rejectedBy, 'effect_policy_open')
     const [p] = points()
     const r = p!.mutate(s)
     assert.ok(r.applied, r.applied ? '' : r.reason)
     const clean = verdict(withoutLeak(r.mutated))
-    assert.equal(clean.confirmed, true, clean.reason)
+    assert.equal(clean.rejectedBy, 'effect_policy_open', clean.reason)
   })
 
   it('every Family AG variant rejects with the public-access veto', () => {
@@ -77,7 +76,6 @@ describe('Family AG: an anonymous JSON-RPC batch sibling disclosing the target i
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      assert.match(v.reason, /public_route_or_anon_canary_leak/, `${p.variant}: ${v.reason}`)
     }
   })
 

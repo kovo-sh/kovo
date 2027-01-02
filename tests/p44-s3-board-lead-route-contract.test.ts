@@ -18,12 +18,14 @@ import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-pla
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitnessesOf } from './helpers/lead-witness.ts'
+
+const AUDITOR_LINE = workerDutyLine('auditor')
 
 const ORIGIN = 'https://app-a.example'
 
@@ -48,7 +50,7 @@ function harness(t: TestContext) {
     routeLedger,
     spillRouteCoverage: () => {},
   })
-  const board = new SwarmBoard(() => undefined)
+  const board = new SwarmBoard()
   return {
     board,
     run: (...argv: string[]) =>
@@ -95,6 +97,24 @@ describe('kovo-board lead --route is one exact endpoint', () => {
     assert.equal(h.board.head, 0)
   })
 
+  it('a catch-all below a literal is one declared route once anchored: posted and registered', t => {
+    const h = harness(t)
+    for (const route of ['GET /*', 'GET /*rest', 'GET /api/*/x', 'GET /api/*/x/*', 'ANY /api/*']) {
+      const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', 'flaw')
+      assert.equal(out.exitCode, 2, route)
+    }
+    assert.equal(h.board.head, 0)
+    for (const route of ['GET /api/*', 'GET /api/*rest']) {
+      const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', `flaw on ${route}`)
+      assert.equal(out.exitCode, 0, out.text)
+    }
+    assert.deepEqual(h.leadRoutes(), ['GET /api/*', 'GET /api/*rest'])
+    assert.deepEqual(
+      h.sourceRows().map(r => `${r.method} ${r.pathTemplate}`),
+      ['GET /api/*', 'GET /api/*rest'],
+    )
+  })
+
   it('every template spelling posts the route source-routes.jsonl registers', t => {
     const h = harness(t)
     const spellings = ['<int:id>', '{id}', '[id]', ':id', '<int:id>?full=1']
@@ -117,30 +137,30 @@ describe('kovo-board lead --route is one exact endpoint', () => {
     )
   })
 
-  it('the usage and the finder brief both ask for it', () => {
+  it('the usage and the brief of each duty that posts leads from its area ask for it', () => {
     assert.ok(KOVO_BOARD_USAGE.includes("kovo-board lead <area> [--route 'METHOD /path'] [--at"))
-    const brief = renderWorkerModeLine('finder')
     assert.match(
-      brief,
-      /names the request that carries the input or causes the change; for a stored defect, name the write\./,
+      AUDITOR_LINE,
+      /a stored write and the read that serves it, the request that carries the input first/,
     )
-    assert.doesNotMatch(brief, /disclosure|unauthorized/)
+    assert.ok(AUDITOR_LINE.includes("--route 'METHOD /path'"))
+    assert.doesNotMatch(AUDITOR_LINE, /disclosure|unauthorized/)
   })
 })
 
-describe('Tier 3 intake', () => {
+describe('review intake', () => {
   const intakeOf = (route: string | null) =>
     selectUnifiedReviewCandidates(
       {
         leads: [],
         witnessesOf: () => leadWitnessesOf([]),
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         secrets: [],
         source: {
           ...NO_SOURCE_FACTS,
-          approvedOrigins: [ORIGIN],
           boardLeads: [
             {
               ...{ id: 'post-1', area: 'src', route, origin: null, routePath: null },
@@ -152,18 +172,8 @@ describe('Tier 3 intake', () => {
       hostDrawOf({ kind: 'seeded', seed: 1 }),
     )
 
-  it('excludes a stored lead with no exact route and reviews a routed one', () => {
-    for (const route of [null, '', '*', '* /api/items', 'ANY /api/items', 'GET /*'])
-      assert.deepEqual(
-        intakeOf(route),
-        [{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unrouted_board_lead' }],
-        String(route),
-      )
-    // A stored route declared without its leading slash still names one endpoint.
-    assert.equal(intakeOf('GET api/items')[0]?.kind, 'source_review')
-    const [routed] = intakeOf('GET /api/items/:id')
-    assert.ok(routed?.kind === 'source_review')
-    const { method, pathTemplate } = routed.case.subject
-    assert.deepEqual([method, pathTemplate], ['GET', '/api/items/:id'])
+  it('decides nothing on a board lead, routed or not', () => {
+    for (const route of [null, '', '*', '* /api/items', 'GET api/items', 'GET /api/items/:id'])
+      assert.deepEqual(intakeOf(route), [], String(route))
   })
 })

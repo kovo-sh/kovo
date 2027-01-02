@@ -1,4 +1,5 @@
 /** A coupon app with a check-then-act race, live and as an in-process lab fork universe (`LabForkPort`), for fork proofs. */
+import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createTlsServer } from 'node:https'
@@ -13,7 +14,7 @@ import {
   type ForkOriginBase,
   forkOriginBase,
 } from '../../src/server/runtime/lab/lab-fork-origin.ts'
-import { pooledFork } from './fork-db-ports.ts'
+import { pooledFork, independentForks, testForkSql } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 
 export type Twin = 'vulnerable' | 'clean'
@@ -36,7 +37,7 @@ export function forkUniverseOf(
       origin,
       containerName: connection.container,
       fsSentinel: { kind: 'not_armed' },
-      connections: [connection],
+      sql: testForkSql(connection),
     },
     dispose,
   )
@@ -130,7 +131,7 @@ export function couponForkPort(
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       const log: string[] = []
       ledger.logs.set(forkId, log)
@@ -141,23 +142,35 @@ export function couponForkPort(
         await server.close()
       }
       return { kind: 'forked', fork: forkUniverseOf(forkId, server.origin, dispose) }
-    },
+    }),
   }
   return { port, ledger }
 }
 
+/**
+ * The forks of a {@link RACE_TWINS} proof, three per settled round in checkout order: the one its script met the
+ * `kovo.sync` race on (nothing redeemed there), then one fresh fork per twin, each of which redeemed.
+ */
+export function assertRacedForks({
+  checkouts,
+  logs,
+}: {
+  readonly checkouts: readonly string[]
+  readonly logs: ReadonlyMap<string, readonly string[]>
+}): void {
+  assert.ok(checkouts.length >= 3 && checkouts.length % 3 === 0, checkouts.join(','))
+  assert.deepEqual(
+    checkouts.map(id => logs.get(id)!.includes('POST /redeem')),
+    checkouts.map((_, i) => i % 3 !== 0),
+  )
+}
+
 export const RACE_TWINS = `
-  kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
-  const read = c => kovo.http(principal.id, '/coupon?code=' + c.code)
-  const redeem = c => () => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: c.code } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(r => r.json()),
-    before: read,
-    probe: c => kovo.sync([redeem(c), redeem(c), redeem(c)]),
-    after: read,
-  })
+  const read = c => principal.fetch('/coupon?code=' + c.code)
+  const redeem = c => () => principal.fetch('/redeem', { method: 'POST', json: { code: c.code } })
+  await kovo.setup(() => principal.fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c), redeem(c)]), { observe: read, params: { statePath: '/coupon/balance' } })
 `
 export const MEMBER = {
   member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m-1' } },

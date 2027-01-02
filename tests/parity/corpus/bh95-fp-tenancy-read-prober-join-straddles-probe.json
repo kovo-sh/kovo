@@ -5,9 +5,10 @@
   "description": "BH95 host-ordered grant window. In the proof round the tenant-B owner (the prober) joins tenant A's open team; the join is sent before the probe is sent and lands after the probe's response (seq is completion order, so it sorts after the probe). The join may have committed before the read. Before BH95 `windowGrantVetoes` dropped any grant with seq after the window end. Must reject with `intervening_share_or_grant`. Clean twin: the same join sent after the probe completed confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

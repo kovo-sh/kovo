@@ -5,7 +5,6 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CdpWitnessBus } from '../src/server/boundary/browser/browser-witness-cdp.ts'
 import {
   crossSiteHostNow,
   type CdpWitnessSession,
@@ -15,16 +14,23 @@ import {
   type CrossSiteCdpWitness,
   type WitnessFrameGap,
 } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
-import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import { buildCrossSiteMessageDelivery } from '../src/server/verify/coding-prove/prove-browser-exec-message-delivery.ts'
 import { inertMintOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import type { BrowserExecCausalPort } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
 import {
   recordCrossSitePage,
-  type CrossSitePageRecord,
+  type CrossSiteReplayOrigin,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import {
+  armedEmbedder,
+  browserPageStandIn,
+  cdpTargetStandIn,
+  crossSitePageOver,
+  pageSessionStandIn,
+  witnessBusStandIn,
+} from './helpers/real-browser-ports.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const ORIGIN = 'http://kovo-xs-0a1b2c3d.invalid'
@@ -35,16 +41,12 @@ const POST_MESSAGE = '__kovoCrossSitePostMessage'
 const CLICK = '__kovoCrossSiteClick'
 const CONTEXT = 7
 
-const cdpSession = (over: Partial<CdpWitnessSession> = {}): CdpWitnessSession => ({
-  target: 'oopif',
-  key: 'oopif:S-1',
-  targetId: 'T-1',
-  url: `${TARGET}/embed`,
-  frameId: 'F-1',
-  send: async () => ({}),
-  on: () => undefined,
-  ...over,
-})
+const cdpSession = (over: Partial<CdpWitnessSession> = {}): CdpWitnessSession =>
+  cdpTargetStandIn({
+    ...{ target: 'oopif', key: 'oopif:S-1', targetId: 'T-1', url: `${TARGET}/embed` },
+    ...{ frameId: 'F-1', run: 'paused', send: async () => ({}), on: () => undefined },
+    ...over,
+  })
 const refusing = cdpSession({
   send: async method => {
     if (method === 'Runtime.addBinding') throw new Error('binding refused')
@@ -62,8 +64,12 @@ const GOOD_CLICK = JSON.stringify({ isTrusted: true, userActivation: true })
 /** The real witness over a fake bus whose one OOPIF is `child`; its witness-world context is reported iff instrumented. */
 async function witnessOf(child: CdpWitnessSession = cdpSession()) {
   const { consumer, over } = crossSiteFrameWitness({ kind: 'unarmed' })
-  const bus = { page: cdpSession({ target: 'page', key: 'page' }), omitted: () => 0 }
-  const witness = over(bus as unknown as CdpWitnessBus)
+  const witness = over(
+    witnessBusStandIn({
+      page: cdpSession({ target: 'page', key: 'page' }),
+      omitted: () => 0,
+    }),
+  )
   await consumer.instrument(child)
   const emit = (method: string, params: Record<string, unknown>) =>
     consumer.onEvent(child, method, params, { origin: ORIGIN })
@@ -167,32 +173,28 @@ const documentLoad = (url: string, frameId: string, at: number) => ({
   },
 })
 
-function pageOver(
+/** A page whose frame of the target ran a script with the armed nonce, or ran none. */
+async function pageOver(
   origin: string,
   at: number,
   witness: CrossSiteCdpWitness,
-  callbacks: readonly unknown[],
+  ran: 'the nonce' | 'nothing',
 ) {
-  const attestor = {
-    nonce: NONCE,
-    settle: async () => ({ kind: 'settled', callbacks: callbacks, armedNonceRefused: 0 }),
-    snapshot: () => ({
-      ...{ callbackCount: callbacks.length, rejectedAttempts: 0, binding: { kind: 'attached' } },
-      priorNonceCalls: { settled: 0, unsettled: 0 },
-    }),
-  }
-  return {
+  const embed = `${TARGET}/embed`
+  const { attestor, execute } = await armedEmbedder({ nonce: NONCE, origin, embed, frame: 'F-1' })
+  if (ran === 'the nonce') execute(NONCE)
+  return pageSessionStandIn({
     browserContextId: `ctx-${origin}`,
     attestation: { kind: 'armed', attestor },
-    page: { goto: async () => null },
+    page: crossSitePageOver(
+      origin,
+      browserPageStandIn({ url: () => `${origin}/`, goto: async () => null }),
+    ),
     drain: async () => ({ kind: 'settled' }),
     close: async () => undefined,
-    wireLog: losslessWire([
-      documentLoad(`${origin}/`, 'F-0', at),
-      documentLoad(`${TARGET}/embed`, 'F-1', at),
-    ]),
+    wireLog: losslessWire([documentLoad(`${origin}/`, 'F-0', at), documentLoad(embed, 'F-1', at)]),
     witnesses: rootWitness(witness),
-  } as unknown as CrossSiteOriginPageSession
+  })
 }
 
 type Witnessed = Awaited<ReturnType<typeof witnessOf>>
@@ -206,14 +208,10 @@ async function deliveryWith(twinFault: (w: Witnessed) => void, probeFault = noth
   twin.report(POST_MESSAGE, messageFrom(TWIN_ORIGIN, inertMintOf(NONCE)))
   probeFault(probe)
   twinFault(twin)
-  const callback = {
-    ...{ frameUrl: `${TARGET}/embed`, runtimeOrigin: TARGET, attestedAt: at + 1 },
-    ...{ channel: 'isolated_binding', frameId: 'F-1', target: 'oopif' },
-  }
-  const replayPort = {
+  const replayPort: CrossSiteReplayOrigin = {
     origin: TWIN_ORIGIN,
     setRoutes: () => undefined,
-    newPage: async () => pageOver(TWIN_ORIGIN, at, twin.witness, []),
+    newPage: () => pageOver(TWIN_ORIGIN, at, twin.witness, 'nothing'),
   }
   const state = {
     browserExecNonces: [{ nonce: NONCE }],
@@ -223,14 +221,12 @@ async function deliveryWith(twinFault: (w: Witnessed) => void, probeFault = noth
   recordCrossSitePage(state, {
     origin: ORIGIN,
     targetOrigin: TARGET,
-    session: pageOver(ORIGIN, at, probe.witness, [callback]),
-    twinReplay: {
-      routes: new Map(),
-      replay: (_: AbortSignal, run: (r: typeof replayPort) => unknown) => run(replayPort),
-    },
-  } as unknown as CrossSitePageRecord)
-  const causal = { ledgerOf: () => [] } as unknown as BrowserExecCausalPort
-  return buildCrossSiteMessageDelivery(state, causal)
+    dial: CANONICAL_DIAL,
+    session: await pageOver(ORIGIN, at, probe.witness, 'the nonce'),
+    actions: () => [],
+    twinReplay: { routes: new Map(), replay: (_signal, run) => run(replayPort) },
+  })
+  return buildCrossSiteMessageDelivery(state, { ledgerOf: () => [] })
 }
 
 const LOSSY = { kind: 'unarmed', reason: 'browser_exec_message_ledger_lossy' }

@@ -3,8 +3,9 @@
  * handlers touch machine verdicts, severities, or confirmation receipts.
  *
  * - `listVerificationLeads` returns the two reviewed advisory tiers, redacted under the fail-closed export policy:
- *   Tier 2 Live Verified (`policy_corroborated_assessments`) and Tier 3 Source-Evidenced (`source_evidenced_findings`,
- *   operator-dismissed rows included with their disposition). Unpromoted `verification_leads` rows are internal
+ *   Tier 2 Live Verified (`policy_corroborated_assessments`, each with its advisory CVSS v3.1 grade) and Tier 3
+ *   Source-Evidenced (`source_evidenced_findings`, unrated, operator-dismissed rows included with their disposition).
+ *   Unpromoted `verification_leads` rows are internal
  *   investigation leads: only their count ships by default, the rows only with `includeInternal: true`. A lead a
  *   reviewed tier promoted never reappears among them. A reviewed row whose backing lead was retracted or superseded
  *   by a Tier 1 finding is neither listed nor counted.
@@ -16,18 +17,24 @@
  *   that finding is still unverified (`needs_review` / `pending` / `inconclusive`): confirmed or
  *   static-advisory findings are triaged from the finding inspector, never through the leads path.
  * - `reverifyLead` enqueues a host-composed `inject_hint` run command (the command the Queue's
- *   follow-ups send) and wakes execution. For a stored lead the hint and target asset are composed
+ *   follow-ups send) and wakes execution. For a stored lead the hint is composed
  *   from the server-side row (client lead strings are ignored) and the `reverify_requested`
  *   disposition commits in the same transaction as the command, so a rejected command leaves it open.
+ *   The target asset is always looked up here from the lead's own origin: a lead, stored or finding-backed, whose host
+ *   left the approved scope is refused before either write. A finding-backed lead without an origin targets no host.
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
 import type { ExportedTierCounts, InternalLeadCustody } from '../../../lead.ts'
+import type { LiveVerifiedWriteUp } from '../../../shared/finding-reproduction.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
+import { isStandingAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
 import { isStandingSourceEvidence } from '../../storage/repos/source-evidenced-findings.ts'
+import { NoReview } from '../../storage/lead-review-machine.ts'
+import { modelReady } from '../../runtime/llm/model-settings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { Store } from '../../store.ts'
+import type { Run, Store, StorePart } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import { loadExportRedactionPolicy } from '../export/export-redaction-policy.ts'
 import {
@@ -39,6 +46,8 @@ import {
   type SourceEvidencedExportRecord,
   type UnverifiedLeadRecord,
 } from '../export/leads-export.ts'
+import { attributedAssessmentsOf } from '../export/judged-actor-persona.ts'
+import { liveVerifiedWriteUpsOf } from '../export/reproduction/live-verified-write-up.ts'
 import type { ActionContext } from '../action-context.ts'
 
 /** Finding statuses that make a row an unverified lead (mirrors the browser lead projection). */
@@ -72,7 +81,6 @@ interface ReverifyLeadInput {
   leadId?: string
   title: string
   origin?: string
-  targetAssetId?: string
   missingFact?: string
   rejectCode?: string
   note?: string
@@ -113,9 +121,24 @@ function reverifiableStoredLead(db: Store, runId: string, leadId: string): Store
     .find(l => l.id === leadId)
   if (!lead) throw new Error('Verification lead not found.')
   if (lead.supersededByFindingId) {
-    throw new Error('This lead was already confirmed as a finding; there is nothing to re-verify.')
+    throw new Error(NoReview.Replaced)
   }
   return lead
+}
+
+/** The approved asset on the lead's own host. Throws without one: no other host stands in for it. */
+function approvedAssetIdOf(run: Run, leadOrigin: string): string {
+  const origin = normalizeOrigin(leadOrigin)
+  const asset = run.candidates.find(
+    c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === origin,
+  )
+  if (!asset) {
+    throw new Error(
+      `This lead's host (${originHost(origin) ?? origin}) is no longer in the approved scope; ` +
+        'approve it again before re-verifying the lead.',
+    )
+  }
+  return asset.id
 }
 
 interface ListVerificationLeadsInput {
@@ -124,6 +147,8 @@ interface ListVerificationLeadsInput {
   includeInternal?: boolean
   /** With `includeInternal`: every stored row, including superseded, dismissed and promoted ones. */
   includeSuperseded?: boolean
+  /** Opt in to what a report prints of each Tier 2 row: its plain title, the reviewer's case, the steps and the fix. */
+  includeWriteUps?: boolean
 }
 
 /** One reviewed Tier 3 row as every export projects it, plus the operator's disposition. */
@@ -139,17 +164,17 @@ export interface VerificationLeadsRpcResponse {
   readonly tierCounts: Omit<ExportedTierCounts, 'tier1Proved'>
   /** Present only when the caller asked with `includeInternal: true`. */
   readonly internalLeads?: UnverifiedLeadRecord[]
+  /** One per `judgedAssessments` row; present only when the caller asked with `includeWriteUps: true`. */
+  readonly judgedWriteUps?: readonly LiveVerifiedWriteUp[]
 }
 
 /** Open, still-standing reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
 export function countReviewedLeads(
-  db: Pick<Store, 'listPolicyCorroboratedAssessmentsForRun' | 'listSourceEvidencedFindingsForRun'>,
+  db: StorePart<'listPolicyCorroboratedAssessmentsForRun' | 'listSourceEvidencedFindingsForRun'>,
   runId: string,
 ): { judged: number; sourceEvidenced: number } {
   return {
-    judged: db
-      .listPolicyCorroboratedAssessmentsForRun(runId)
-      .filter(a => a.standing.kind === 'standing').length,
+    judged: db.listPolicyCorroboratedAssessmentsForRun(runId).filter(isStandingAssessment).length,
     sourceEvidenced: db
       .listSourceEvidencedFindingsForRun(runId)
       .filter(f => isStandingSourceEvidence(f) && f.operatorDisposition === 'open').length,
@@ -163,14 +188,14 @@ function listVerificationLeads(
   const db = store()
   const run = db.run(data.runId) // fails fast on an unknown run
   const includeSuperseded = data.includeSuperseded === true
-  const judgedAssessments = db
-    .listPolicyCorroboratedAssessmentsForRun(data.runId)
-    .filter(a => a.standing.kind === 'standing')
-    .map(buildJudgedLeadExportRecord)
+  const judged = db.listPolicyCorroboratedAssessmentsForRun(data.runId).filter(isStandingAssessment)
   const sourceEvidenced = db
     .listSourceEvidencedFindingsForRun(data.runId)
     .filter(isStandingSourceEvidence)
   const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
+  const judgedAssessments = attributedAssessmentsOf(db, data.runId, judged, rows).map(
+    buildJudgedLeadExportRecord,
+  )
   const internal = selectInternalLeads(rows, judgedAssessments, sourceEvidenced)
   const reviewed = countReviewedLeads(db, data.runId)
   const policy = loadExportRedactionPolicy(db, run, {
@@ -200,7 +225,10 @@ function listVerificationLeads(
       : {}),
   }
   // Argued cases, titles, path templates and missing facts carry target / model text: redact before the wire.
-  return redactExportJson(response, policy, null)
+  const redacted = redactExportJson(response, policy, null)
+  if (data.includeWriteUps !== true) return redacted
+  // Each write-up is redacted where it is made: a second pass over a command would cut its quotes.
+  return { ...redacted, judgedWriteUps: liveVerifiedWriteUpsOf(db, data.runId, judged, policy) }
 }
 
 /** Secret-free disposition receipt for a stored lead. */
@@ -253,20 +281,20 @@ function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyL
   const result = db.transaction(
     () => {
       const lead = data.leadId ? reverifiableStoredLead(db, data.runId, data.leadId) : null
-      // Stored leads: hint and target come from the server row, never from client-echoed lead strings.
-      const run = db.run(data.runId)
-      const targetAssetId = lead
-        ? run.candidates.find(
-            c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === lead.origin,
-          )?.id
-        : data.targetAssetId
-      const queued = runs().command({
-        requestId: data.requestId ?? randomUUID(),
-        runId: data.runId,
-        action: 'inject_hint',
-        hint: leadReverifyHint(lead ? buildStoredLeadRecord(lead) : data, data.note),
-        ...(targetAssetId ? { targetAssetId } : {}),
-      })
+      // Stored leads: hint and origin come from the server row, never from client-echoed lead strings.
+      const origin = lead ? lead.origin : data.origin
+      const targetAssetId =
+        origin === undefined ? null : approvedAssetIdOf(db.run(data.runId), origin)
+      const queued = runs().command(
+        {
+          requestId: data.requestId ?? randomUUID(),
+          runId: data.runId,
+          action: 'inject_hint',
+          hint: leadReverifyHint(lead ? buildStoredLeadRecord(lead) : data, data.note),
+          ...(targetAssetId ? { targetAssetId } : {}),
+        },
+        modelReady(db),
+      )
       if (lead)
         db.setVerificationLeadDisposition(data.runId, lead.id, 'reverify_requested', data.note)
       return queued

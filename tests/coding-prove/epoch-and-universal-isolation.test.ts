@@ -14,6 +14,7 @@
  * Eager-refuter half: a refuter the target never answered (gateway flap, throttle, lost socket, or any `5xx` of the owner
  * readback) ends the claim `refuter_unsent`, and a listing the script read too early never stands in for the host's (0 FP).
  */
+import { ok } from '../../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
@@ -22,6 +23,7 @@ import {
   liveSettlementBrokerPorts,
   settlementBrokersOf,
 } from '../../src/server/verify/coding-prove/choreography/dischargers.ts'
+import { armPlannedAnonReplay } from '../../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { roleSlotOverlayOf } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { completeTenancyCausalArms } from '../../src/server/verify/coding-prove/choreography/refuters.ts'
 import {
@@ -260,7 +262,7 @@ describe('G7: the sandwich ledger', () => {
       const [out] = await runArmSandwich(round, plan, async () => {
         const sent = row(exchanges.length + 1)
         exchanges.push(sent)
-        return sent
+        return ok(sent)
       })
       if (out === undefined || out.kind === 'failed') assert.fail(JSON.stringify(out))
       return [out.kind, out.exchange.seq]
@@ -338,9 +340,36 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
       tagsOf(state.exchanges).includes('control'),
     )
     assert.equal(seen, false, 'a candidate that demands no such arm reads none')
-    transcript.closeCandidates(state)
+    transcript.closeCandidates(state, null)
     assert.deepEqual(tagsOf(state.exchanges), [...between, 'control'])
     assert.deepEqual(tagsOf(exchanges), clean, 'the recorded rows were never retagged')
+  })
+
+  test('a sibling reads the anonymous control already sent under its tag, and never sends it again', async t => {
+    const call = { oracle: 'cross_tenant_read', mode: 'read' }
+    const round = await openRound(t, recordsApp('vulnerable'), call)
+    const { core, state } = round
+    const { transcript } = state.choreography
+    const read = { method: 'GET', url: TARGET, role: 'probe' }
+    const probe = await dispatchExchange(core, state, 'attacker', read)
+    const anonTags = () => state.exchanges.filter(e => e.roleTag === 'anon').map(e => e.exchangeId)
+    const settle = (oracle: string) =>
+      transcript.settleAs(
+        state,
+        oracle,
+        () => {},
+        async () => {
+          const before = anonTags()
+          await armPlannedAnonReplay(core, state, call, probe)
+          return { before, after: anonTags() }
+        },
+      )
+    const first = await settle('candidate_a')
+    assert.equal(first.after.length, 1)
+    const sent = state.exchanges.length
+    assert.deepEqual(anonTags(), [], 'the round itself records the control untagged')
+    assert.deepEqual(await settle('candidate_b'), { before: [], after: first.after })
+    assert.equal(state.exchanges.length, sent, 'nothing was sent twice')
   })
 
   test('a settlement that throws still leaves its siblings a clean transcript', async () => {
@@ -361,8 +390,8 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
       },
     )
     await assert.rejects(failed, /socket closed/)
-    // The round's own (script) control and every other slot stand.
-    assert.deepEqual(tagsOf(round.exchanges), ['control', 'probe', '-', 'afterRead'])
+    // The round's own (script) slots stand; no tag the settlement sent does, whatever its role.
+    assert.deepEqual(tagsOf(round.exchanges), ['control', 'probe', '-', '-'])
   })
 
   test('a deadline that outruns a candidate loses none of its rows, and a late mask reaches every copy', async () => {
@@ -421,10 +450,10 @@ describe('M4b: a universal round through the real prove host', () => {
   /** `listed`: the prober's own listing shows the item (a shared object); `scoped`: reads are tenant-scoped. */
   type ReadTwin = 'vulnerable' | 'listed' | 'scoped'
   const SCRIPT = `
-    const made = await kovo.http('owner', 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } })
-    kovo.bind({ victimSetup: made })
+    const made = await kovo.setup(() =>
+      kovo.user('owner').fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
     const { id } = await made.json()
-    await kovo.prove({ probe: () => kovo.http('attacker', '/fixture-a/items/' + id) })
+    await kovo.probe(() => kovo.user('attacker').fetch('/fixture-a/items/' + id))
   `
   async function prove(t: TestContext, twin: ReadTwin) {
     const personas = PERSONAS.map(({ seedRows: _planted, ...p }) => p)
@@ -449,16 +478,16 @@ describe('M4b: a universal round through the real prove host', () => {
     return { out, count: (name: string) => counters.get(name) ?? 0 }
   }
 
-  test('the vulnerable twin confirms its one oracle, each candidate isolated', async t => {
+  test('the vulnerable twin leaves open its one oracle, each candidate isolated', async t => {
     const { out, count } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.ok(count(CANDIDATE_TAGS_ISOLATED) > 0)
-    assert.equal(count('coding_prove.universal.ambiguous_multi_oracle'), 0)
+    assert.equal(count('coding_prove.universal.premise_conflict'), 0)
   })
 
   for (const [twin, reason] of [
-    ['listed', 'attacker_already_entitled'],
+    ['listed', 'effect_policy_open'],
     ['scoped', 'probe_not_ok_or_empty_data'],
   ] as const)
     test(`clean twin (${twin}): never confirms (0 FP)`, async t => {
@@ -610,17 +639,17 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
     const { host, counters } = loopbackProveHost(t, origin, people)
     const script = `
       ${steps.before ?? ''}
-      const made = await kovo.http('owner', 'POST ${base}', { json: { name: kovo.mint('victimCanary') } })
-      kovo.bind({ victimSetup: made })
+      const made = await kovo.setup(() =>
+        kovo.user('owner').fetch('${base}', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
       const { id } = await made.json()
       ${steps.after ?? ''}
-      await kovo.prove({ probe: () => kovo.http('attacker', '${base}/' + id) })
+      await kovo.probe(() => kovo.user('attacker').fetch('${base}/' + id))
     `
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     const listing = [...counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
     return { out, listing, dump: JSON.stringify({ out, counters: [...counters] }, null, 1) }
   }
-  const lists = (base: string) => `await kovo.http('attacker', '${base}')`
+  const lists = (base: string) => `await kovo.user('attacker').fetch('${base}')`
 
   test('clean twin: a catalog whose listing is down never confirms (0 FP)', async t => {
     const listingDown: Fault = req =>
@@ -633,13 +662,13 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
   test('clean twin: a catalog listed before the create is listed again by the host (0 FP)', async t => {
     const { out, listing, dump } = await prove(t, { catalog: true }, { before: lists(BASE) })
     assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'attacker_already_entitled', dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
     assert.deepEqual(listing, ['coding_prove.prober_listing.replayed'], dump)
   })
 
-  test('the vulnerable twin still confirms when its script listed too early', async t => {
+  test('the vulnerable twin still stays open when its script listed too early', async t => {
     const { out, dump } = await prove(t, { catalog: false }, { before: lists(BASE) })
-    assert.equal(out.confirmed, true, dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
   })
 
   const SCOPED = '/fixture-a/spaces/5101/items'
@@ -650,7 +679,7 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
       { after: lists(SCOPED) },
     )
     assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'attacker_already_entitled', dump)
+    assert.equal(out.reasonCode, 'effect_policy_open', dump)
     assert.deepEqual(listing, ['coding_prove.prober_listing.present'], dump)
   })
 })

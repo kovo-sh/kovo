@@ -41,7 +41,7 @@ import { canaryTokenOf } from '../src/server/runtime/lab/db-row-canary-locate.ts
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 /** A production host DB-plant marker (`raw_token`: a 16-byte draw as 32 lowercase hex). */
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
@@ -87,6 +87,7 @@ function sqliteExecutor(): DbPlantExecutor {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

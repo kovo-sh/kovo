@@ -3,7 +3,8 @@
  * verdict source (`kernel.evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwt-forgery-gate.ts`); the settlement attests
  * the probe's compact JWS (and every JWS the target served in the round) through the broker wire-custody primitive. A
  * probe token the target itself served (minted or echoed), a non-JWS or control token, or a JOSE structure that
- * contradicts the declared technique never confirms.
+ * contradicts a recorded capsule's technique never confirms. S3-B: a live round arms `token_derived`; the script's
+ * `tamperKind` label decides nothing.
  *
  * Part 1 replays the causal `c55Pins` of `tests/parity/corpus/r305-protocol-state-jwt-{clean-twin,noncanonical-replay}-fp.json`
  * on the real kernel; part 2 pins the forgery gate; part 3 drives real `createSeamScanRuntime` -> `CodingProveHost` ->
@@ -42,12 +43,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 type PinCase = {
   id: string
@@ -254,11 +253,11 @@ const prove = (script: string, variant: string, tamperKind: string): Promise<Pro
     args: { tamperKind, base: `/${variant}`, forged: FORGED },
   })
 
-const BASELINE = `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`
-const CONTROL = `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`
-const UNAUTH = `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`
+const BASELINE = `await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me'))`
+const CONTROL = `await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }))`
+const UNAUTH = `await kovo.control('unauthControl', () => kovo.users.anon.fetch(kovo.args.base + '/me'))`
 const probeWith = (token: string) =>
-  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': ${token} } }) })`
+  `await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': ${token} } }))`
 const FORGED_ROUND = [BASELINE, CONTROL, UNAUTH, probeWith('kovo.args.forged')].join('\n')
 
 describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the kernel', () => {
@@ -267,7 +266,7 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
       BASELINE,
       CONTROL,
       UNAUTH,
-      `const guest = (await (await kovo.http('anonymous', kovo.args.base + '/guest')).json()).token`,
+      `const guest = (await (await kovo.users.anon.fetch(kovo.args.base + '/guest')).json()).token`,
       probeWith('guest'),
     ].join('\n')
     const out = await prove(s, 'clean', 'unverified_signature')
@@ -305,11 +304,15 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
     assert.equal(hostVuln.confirmed, true, JSON.stringify({ rc: hostVuln.reasonCode }))
   })
 
-  it('0 FP: a declared tamper kind the wire JWS contradicts never confirms', async () => {
+  it('S3-B: a script label the wire JWS contradicts decides nothing: vuln confirms, clean twin refused', async () => {
     const out = await prove(FORGED_ROUND, 'vuln', 'alg_none')
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled')
-    assert.match(out.hint ?? '', /tamper_kind_unwitnessed/, String(out.hint))
+    assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, hint: out.hint }))
+    assert.ok(out.receiptId)
+    const clean = await prove(FORGED_ROUND, 'clean', 'alg_none')
+    assert.equal(clean.confirmed, false)
+    assert.equal(clean.receiptId, undefined)
+    assert.equal(clean.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(clean.hint ?? '', /primitive:probe_not_served/, String(clean.hint))
   })
 })
 
@@ -457,9 +460,10 @@ function jwtRound(t: JwtTwin = {}) {
     { baseline: at(4), invalidControl: at(2), unauthControl: at(3), probe: at(5) },
     {
       probeJwsSha256: t.attested === undefined ? sha(FORGED) : t.attested,
+      probeJwsHeader: null,
       servedJwsDigests: t.served ?? [sha(GENUINE)],
+      ownerCanaries: [],
     },
-    'unverified_signature',
   )
 }
 const kernelOf = (a: JwtCausalArming) => {
@@ -583,8 +587,12 @@ function readRound(t: ReadTwin = {}): JwtCausalArming {
   return buildJwtOauthBypassCausalRequest(
     { exchanges: xs, ledger: factLedger(xs), deltaMints: [] },
     { baseline: at(1), invalidControl: at(2), unauthControl: at(3), probe: at(4) },
-    { probeJwsSha256: sha(FORGED), servedJwsDigests: t.served ?? [sha(GENUINE)] },
-    'unverified_signature',
+    {
+      probeJwsSha256: sha(FORGED),
+      probeJwsHeader: null,
+      servedJwsDigests: t.served ?? [sha(GENUINE)],
+      ownerCanaries: [],
+    },
   )
 }
 type ArmedJwt = Extract<JwtCausalArming, { kind: 'armed' }>['request']
@@ -695,7 +703,12 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
     assert.equal(readCorpus.side, 'fp')
     assert.deepEqual(
       readCorpus.causalSealerPins.map(p => p.request),
-      readPins().map(p => p.request),
+      // The corpus was recorded with a script label; the live producer arms the same request token-derived.
+      readPins().map(({ request }) => {
+        assert.ok(request.forgery.kind === 'host_forged')
+        assert.equal(request.forgery.technique, 'token_derived')
+        return { ...request, forgery: { ...request.forgery, technique: 'unverified_signature' } }
+      }),
       'corpus requests drifted from the builders',
     )
     assert.equal(readCorpus.causalSealerPins.filter(p => p.side === 'tp').length, 1)
@@ -710,8 +723,8 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
   })
 
   for (const pin of readCorpus.causalSealerPins)
-    it(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
-      const { live, row } = settleWithKis(pin.request)
+    it(`${pin.side} ${pin.id}: live settle == offline KIS replay`, async () => {
+      const { live, row } = await settleWithKis(pin.request)
       assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
       if (!live.ok) {
         assert.equal(live.rejectCode, pin.expected.rejectCode)
@@ -727,9 +740,9 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
       assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
     })
 
-  it('a capsule naming an unknown carrier or a malformed private-leaf read is refused whole', () => {
+  it('a capsule naming an unknown carrier or a malformed private-leaf read is refused whole', async () => {
     const json = inlineInsertedSnapshotJson(
-      settleWithKis(readCorpus.causalSealerPins[0]!.request).row,
+      (await settleWithKis(readCorpus.causalSealerPins[0]!.request)).row,
     )
     assert.ok(parseKernelInputSnapshot(json))
     for (const patch of [
@@ -753,7 +766,7 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
 })
 
 /** Settles one request live through the production KIS tap; returns the verdict and the persisted capsule. */
-function settleWithKis(request: ArmedJwt) {
+async function settleWithKis(request: ArmedJwt) {
   const rows: Array<KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>> = []
   const store = {
     insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
@@ -762,16 +775,14 @@ function settleWithKis(request: ArmedJwt) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'run-jwt-read'),
-    new Map(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
     onCounter: () => undefined,
   } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
   const live = evaluateCausalProofWithKis(core, request)
+  await settled()
   assert.equal(rows.length, 1, 'every settlement persists one capsule')
   return { live, row: rows[0]! }
 }

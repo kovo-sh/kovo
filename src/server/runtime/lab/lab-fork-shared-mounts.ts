@@ -2,8 +2,9 @@
 /**
  * A fork's mounts beside its live primary's (`layer: runtime`, read by
  * `lab-fork-coordinator.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live
- * mounts it replaces ({@link admissionMounts}) and launch it with its own copy of each (`lab-fork-app-mounts.ts`), so it
- * shares, `readonly`, only the host-minted read sentinel, one regular file, and a read-only volume nothing can write.
+ * mounts it replaces ({@link admissionMounts}) and launch it with the fork's own copy of each ({@link appOwnMounts}), the
+ * same one its siblings' clones mount, so it shares, `readonly`, only the host-minted read sentinel, one regular file, and
+ * a read-only volume nothing can write.
  *
  *   - FS sentinel: an armed run binds `<hostDir>/write -> writeDir` writable into EVERY live service. A fork swaps that
  *     one bind for a fresh `<hostDir>/fork-*` dir of its own at the same `writeDir` ({@link mintForkSentinelWriteDir})
@@ -13,19 +14,23 @@
  *     pair: the private write dir and the run's read file bound at the run's own out-of-root paths (`added`), unless a
  *     live mount already holds either target (fail closed: no sentinel, never a shadowed live mount).
  *   - Booted launch argv ({@link bootedForkMountArgs}): the live primary's argv split into the kinds with no shared
- *     source (a tmpfs) and the fork's own mounts (its cloned data volume, its clones, its sentinels).
+ *     source (a tmpfs) and the fork's own mounts (its clones, its sentinels).
  */
 import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import { isSameMount, ownMountFor } from './lab-attach-fork-launch.ts'
 import type { AttachMount, ForkOwnMount } from './lab-attach-fork-launch.ts'
-import { readableMountsOfArgs } from './lab-fork-pg-route.ts'
-import { forkVolumeMountArgs } from './lab-fork-volume-clone.ts'
-import type { LabPrimaryVolume } from './lab-runner-base.ts'
+import { forkMountValue, sourcesFor } from './lab-fork-opaque-clone.ts'
+import type { ForkSources } from './lab-fork-opaque-clone.ts'
+import type { FrozenApp } from './lab-fork-opaque-sibling.ts'
+import { readableMountsOfArgs } from './lab-fork-mount-argv.ts'
+import { heldMountOf } from './lab-fork-stack-mounts.ts'
+import { occupies } from './lab-fork-witness-mount.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
+import type { VmGuestWitness } from './vm/vm-guest-witness.ts'
 
 /** A booted fork's mount argv: the live argv it repeats (a tmpfs; anything else would be forced `readonly`) and its own. */
 export interface LabForkMountArgs {
@@ -34,12 +39,13 @@ export interface LabForkMountArgs {
 }
 
 /**
- * Where a fork's FS sentinel tree lives on the host: its private write dir, nowhere because the run arms no sentinel, or
- * nowhere although it arms one (`why`: the run's is a pre-planted read-only file, the live primary holds one bind of the
- * pair, or a live mount sits at a sentinel target).
+ * Where a fork's FS sentinels live: its private write dir on the host, a VM clone's own witness directory (which only its
+ * guest reads and plants in), nowhere because the run arms no sentinel, or nowhere although it could (`why`: the run's is
+ * a pre-planted read-only file, the live primary holds one bind of the pair, or a live mount sits at a sentinel target).
  */
 export type ForkFsSentinel =
   | { readonly kind: 'private_write_dir'; readonly hostDir: string }
+  | ({ readonly kind: 'guest_witness' } & VmGuestWitness)
   | { readonly kind: 'not_armed' }
   | {
       readonly kind: 'not_carried'
@@ -62,10 +68,10 @@ export interface ForkSentinelWriteDir {
 /** What a fork launch mounts for the run's sentinel: its write dir, or the reason it has none. */
 export type ForkSentinelMount =
   | ForkSentinelWriteDir
-  | Exclude<ForkFsSentinel, { readonly kind: 'private_write_dir' }>
+  | Extract<ForkFsSentinel, { readonly kind: 'not_armed' | 'not_carried' }>
 
 /** The live sentinel's read and write binds exactly as a service launch mounts them (`[]` for a read-only spec). */
-function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly AttachMount[] {
+export function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly AttachMount[] {
   if (spec === undefined || spec.readOnly === true) return []
   const env = runtimeConfigEnv()
   const { hostDir, readPath, writeDir } = spec
@@ -76,58 +82,55 @@ function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly Atta
 }
 
 /**
- * The live primary's mounts as one fork admission weighs them: the data volume its DB fork replaces (`cloned`), and
- * every other mount but the run's host-minted sentinel binds.
+ * The live primary's mounts as one fork admission weighs them: the run's host-minted sentinel binds, which no fork copies,
+ * and every other mount.
  */
 export function admissionMounts(
   mounts: readonly AttachMount[],
-  input: {
-    readonly cloned: LabPrimaryVolume | null
-    readonly sentinel: LabFsSentinelMount | undefined
-  },
-): { readonly primaryMounts: AttachMount[]; readonly replacedMounts: AttachMount[] } {
-  const { cloned } = input
-  const sentinel = liveSentinelMounts(input.sentinel)
-  const replaced = (m: AttachMount): boolean =>
-    cloned !== null &&
-    m.kind === 'volume' &&
-    m.name === cloned.volumeName &&
-    posix.normalize(m.target) === posix.normalize(cloned.dataDir)
-  return {
-    primaryMounts: mounts.filter(m => !replaced(m) && !sentinel.some(s => isSameMount(s, m))),
-    replacedMounts: mounts.filter(replaced),
-  }
+  sentinel: LabFsSentinelMount | undefined,
+): { readonly primaryMounts: AttachMount[]; readonly hostOwnedMounts: readonly AttachMount[] } {
+  const hostOwnedMounts = liveSentinelMounts(sentinel)
+  const primaryMounts = mounts.filter(m => !hostOwnedMounts.some(own => isSameMount(own, m)))
+  return { primaryMounts, hostOwnedMounts }
+}
+
+/** The app's own replacement of each of its `mounts`, out of the one copy the fork holds of every source. */
+export const appOwnMounts = (
+  mounts: readonly AttachMount[],
+  app: FrozenApp,
+  sources: ForkSources,
+): ForkOwnMount[] => {
+  const own = sourcesFor(sources, app.user)
+  return mounts.map(live => {
+    const held = heldMountOf(app.mounts, live)
+    if (held === undefined) throw new Error(`lab fork: S_0 holds no mount at ${live.target}`)
+    // The launch applies the app's own subpath, as it does to any other value.
+    const whole = held.kind === 'volume' ? { ...held, subpath: null } : held
+    return { live, value: forkMountValue(own, whole) }
+  })
 }
 
 /**
- * A booted fork's launch mounts: the live argv with the data volume swapped for its clone (exactly once,
- * `forkVolumeMountArgs`) and every other mount for the fork's own (`own`: a mount without one throws); a tmpfs owns no
- * shared source and rides as spelled.
+ * A booted fork's launch mounts: the live argv with every mount swapped for the fork's own (`own`: a mount without one
+ * throws); a tmpfs owns no shared source and rides as spelled, and a mount in `dropped` is left out.
  */
 export function bootedForkMountArgs(
   mountArgs: readonly string[],
   input: {
-    readonly clone: { readonly live: LabPrimaryVolume; readonly cloneName: string } | null
     readonly own: readonly ForkOwnMount[]
     /** Fork-owned `--mount` values with no live counterpart (a fork-owned sentinel pair). */
     readonly added: readonly string[]
+    readonly dropped: readonly AttachMount[]
   },
 ): LabForkMountArgs {
   const own: string[] = input.added.flatMap(value => ['--mount', value])
-  let rest = [...mountArgs]
-  const { clone } = input
-  if (clone !== null) {
-    const swapped = forkVolumeMountArgs(rest, clone.live, clone.cloneName)
-    const at = swapped.findIndex((arg, i) => arg !== rest[i])
-    own.push('--mount', swapped[at] ?? '')
-    rest = [...swapped.slice(0, at - 1), ...swapped.slice(at + 1)]
-  }
   const shared: string[] = []
-  for (let at = 0; at < rest.length; at += 2) {
-    const pair = rest.slice(at, at + 2)
+  for (let at = 0; at < mountArgs.length; at += 2) {
+    const pair = mountArgs.slice(at, at + 2)
     const [mount] = readableMountsOfArgs(pair)
     if (mount === undefined) shared.push(...pair)
-    else own.push('--mount', ownMountFor(input.own, mount))
+    else if (!input.dropped.some(d => isSameMount(d, mount)))
+      own.push('--mount', ownMountFor(input.own, mount))
   }
   return { shared, own }
 }
@@ -176,12 +179,6 @@ export function mintForkSentinelWriteDir(
     rmSync(hostDir, { recursive: true, force: true })
     throw error
   }
-}
-
-/** Whether live mount `m` sits at, above or below `target` (a fork-owned bind there would shadow or split it). */
-function occupies(m: AttachMount, target: string): boolean {
-  const [a, b] = [posix.normalize(m.target), posix.normalize(target)]
-  return a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
 }
 
 /** What a fork launched with `mount` hands the prove host. */

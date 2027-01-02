@@ -11,7 +11,7 @@ describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, r
   test('an untransformed clean twin that confirms rejects as an FP identity miss (real TP-invariance fuzzer)', () =>
     rejectsConfirming(
       'identity-miss',
-      "c === source.fixtures.find(f => f.side === 'fp').source",
+      "c === fixtures.find(f => f.side === 'fp').source",
       'FP_IDENTITY_MISS',
     ))
 })

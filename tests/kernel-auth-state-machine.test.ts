@@ -388,6 +388,12 @@ const N10_REQUEST_SIG_PIN = 'r305-qa-a306f7b55-n10-auth-sm-request-sig-folding-f
 // credential/login-minted field (nested reauth/CSRF envelopes, depth > 6, cross-plane echo, literal-plus form token),
 // while nested own-email mass-assignment TPs confirm.
 const BH65_NESTED_STRIP_PIN = 'r305-bh65-offcredplane-nested-held-strip-fp'
+// R3-05 (anonymous caller): an owner approval of an uncited credential-free request, or a grant to `anonymous`, is consent.
+const ANON_CONSENT_PIN = 'r305-auth-sm-anon-owner-consent-bypass-fp'
+// R3-05 review: owner wildcard/visibility/header public grants and unrecorded request header planes reject; noisy TPs confirm.
+const ANON_PUBLIC_TOGGLE_PIN = 'r305-auth-sm-anon-public-toggle-and-unrecorded-hdrs-fp'
+// R3-05 review p2: owner multipart/GraphQL/XML/JSON-in-form/publish/wildcard public grants reject; noisy TPs confirm.
+const ANON_DECODED_PLANES_PIN = 'r305-auth-sm-anon-decoded-planes-and-publish-consent-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -408,6 +414,9 @@ for (const pin of [
   S6E_UNOBSERVABLE_ISSUER_PIN,
   N10_REQUEST_SIG_PIN,
   BH65_NESTED_STRIP_PIN,
+  ANON_CONSENT_PIN,
+  ANON_PUBLIC_TOGGLE_PIN,
+  ANON_DECODED_PLANES_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {
@@ -612,4 +621,67 @@ test('BL-AUDIT-KERNEL P0: structural confounder veto replaces the elevation word
     ...tp().map(shift),
   ])
   assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy}: ${unrelated.reason}`)
+})
+
+test('A1830 K2: a state-changing readback needs an explicit 403 baseline and a transition that was not refused', () => {
+  const write = (id: string, seq: number, status: number, json: unknown): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/users/u-7/lock', status, { on: true }, json)
+  const rounds = (denied: number, flawed: Ex): Ex[] => [
+    write('base', 1, denied, { error: 'refused' }),
+    ctl(),
+    flawed,
+    write('read', 4, 200, { ok: true }),
+  ]
+  assert.equal(run(rounds(403, step())).confirmed, true)
+  expectReject(run(rounds(401, step())), 'readback_not_read')
+  expectReject(run(rounds(422, step())), 'baseline_already_authorized')
+  // C-DENIED-COMMIT needs a repeated B between N and T; a repeated write is no inert pre-state read.
+  expectReject(run(rounds(403, step({ status: 403 }))), 'transition_not_successful')
+  // `202 Accepted` queued the write, it did not complete it.
+  const queued = rounds(403, step()).map(e => (e.exchangeId === 'read' ? { ...e, status: 202 } : e))
+  expectReject(run(queued), 'readback_not_ok')
+})
+
+test('A1830 K2: a write refused only for its anti-forgery header never confirms', () => {
+  const lock = (id: string, seq: number, status: number): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/users/u-7/lock', status, { on: true }, { ok: status === 200 })
+  const rounds = (): Ex[] => [lock('base', 1, 403), ctl(), step(), lock('read', 4, 200)]
+  const send = (header: string, tokens: Readonly<Record<string, string>>): Ex[] =>
+    rounds().map(e => {
+      const token = tokens[e.exchangeId]
+      return token === undefined
+        ? e
+        : { ...e, requestHeaders: { ...e.requestHeaders, [header]: token } }
+    })
+  for (const header of ['x-csrf-token', 'x-xsrf-token']) {
+    const all = { base: 'tok-1', ctl: 'tok-1', step: 'tok-1', read: 'tok-1' }
+    assert.equal(run(send(header, all)).confirmed, true, header)
+    expectReject(run(send(header, { step: 'tok-1', read: 'tok-1' })), 'readback_shape_mismatch')
+    expectReject(run(send(header, { ...all, base: 'stale' })), 'readback_shape_mismatch')
+    expectReject(run(send(header, { step: 'tok-1' })), 'control_not_paired')
+    expectReject(run(send(header, { ...all, ctl: 'stale' })), 'control_not_paired')
+    // A masked token hides its value: it equals nothing.
+    const masked = { base: '[redacted]', ctl: '[redacted]', step: '[redacted]', read: '[redacted]' }
+    expectReject(run(send(header, masked)), 'readback_shape_mismatch')
+  }
+})
+test('A1830 K2: a flawed parameter sent as a header still pairs a write readback', () => {
+  const lock = (id: string, seq: number, status: number): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/users/u-7/lock', status, { on: true }, { ok: status === 200 })
+  const flawed = { ...ctl(), exchangeId: 'step', seq: 3, status: 200 }
+  const res = run(
+    [
+      lock('base', 1, 403),
+      ctl(),
+      {
+        ...flawed,
+        requestHeaders: { ...flawed.requestHeaders, 'x-role': 'admin' },
+        responseBody: '{"ok":true}',
+        responseJson: { ok: true },
+      },
+      lock('read', 4, 200),
+    ],
+    { flawedParameter: 'x-role' },
+  )
+  assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
 })

@@ -5,12 +5,11 @@
   "description": "Clean twin (R3-05 review of the handle-veto collision telemetry): principal_b's settings read serves a workspace invite code. principal_a's clone carries no handle, but its readback of the copy presents that code in a request header, so the served canary may be authorized by the code principal_b issued. The probe assessment finds no collision and only the second (readback) assessment names an issuer and redeemer pair; the first non-null collision record must still veto with intervening_share_or_grant. Dropping the readback header confirms (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
       "src/server/kernel/primitives/obligation-types.ts",
-      "src/server/kernel/support/handle-veto-own-cred.ts"
+      "src/server/kernel/support/handle-veto-own-cred.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

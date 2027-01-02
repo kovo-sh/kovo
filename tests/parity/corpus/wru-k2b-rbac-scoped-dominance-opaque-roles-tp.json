@@ -1,13 +1,11 @@
 {
   "id": "wru-k2b-rbac-scoped-dominance-opaque-roles-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-intra-tenant-rbac-wire-role-order-dominance",
-  "description": "WRU-K2b confirming pin. `steward` and `curator` are opaque role tokens (no ladder rank), and the pre-probe capability lattice is silent between them: the curator is both served and denied on the audit operation, so it is never purely denied there. On the founder's document the steward is served the full audit the curator is forbidden, mirrors every curator request on that document, and was served the probe's exact history read, so a sealed `scoped_capability_dominance` witness orders the curator below the steward: the curator's read of the steward-guarded history is a BFLA. A global witness is impossible here (the steward never mirrors the curator's own profile read), so the scoped witness alone orders the pair.",
+  "description": "WRU-K2b confirming pin. `steward` and `curator` are opaque role tokens (no ladder rank), and the pre-probe capability lattice is silent between them: the curator is both served and denied on the audit operation, so it is never purely denied there. On the founder's document the steward is served the full audit the curator is forbidden, mirrors every curator request on that document, and was served the probe's exact history read, so a sealed `scoped_capability_dominance` witness orders the curator below the steward: the curator's read of the steward-guarded history is a BFLA. A global witness is impossible here (the steward never mirrors the curator's own profile read), so the scoped witness alone orders the pair. Tier 1 settles it `effect_policy_open` (AKS-M5-PLAIN-RBAC: a): nothing refused the prober this operation, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
@@ -35,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "intraRbacPin": {
     "targetTenant": "tenant-a",

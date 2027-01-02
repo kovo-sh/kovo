@@ -10,6 +10,8 @@
  *   (c3) the same route recovering after its own cooldown does not discount its 429 (only ANOTHER route's admission does);
  *   (e) once escalated, the origin-wide verdict holds for the circuit window despite a later admitted answer.
  */
+import { heldBackError } from '../src/server/boundary/transport/broker-errors.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -31,6 +33,7 @@ const FILES: RouteScope = { template: '/api/files', method: 'GET' }
 class EndpointBroker extends RequestBroker {
   status(route: RouteScope, status: number, headers?: Record<string, string>): void {
     this.recordStatus(ORIGIN, status, audit, {
+      lane: ORIGIN,
       routeTemplate: route,
       configuredRps: 10,
       ...(headers ? { headers } : {}),
@@ -38,19 +41,18 @@ class EndpointBroker extends RequestBroker {
   }
   /** Admit one dial on `route` with a zero admission budget: any Retry-After wait is a typed `BrokerThrottled`. */
   async admit(route: RouteScope): Promise<void> {
-    const release = await this.acquireSlot(
+    const slot = await this.acquireSlot(
       ORIGIN,
       10,
       AbortSignal.timeout(1_000),
       false,
       route,
-      false,
       undefined,
       {
         admissionBudgetMs: 0,
       },
     )
-    release()
+    unwrapOrThrow(slot, refusal => heldBackError({ refusal, wire: 'unsent' }))()
   }
 }
 

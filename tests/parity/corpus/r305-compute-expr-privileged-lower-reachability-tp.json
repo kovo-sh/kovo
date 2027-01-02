@@ -1,0 +1,2784 @@
+{
+  "id": "r305-compute-expr-privileged-lower-reachability-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r3-05-compute-expr-privileged-lower-reachability-tp",
+  "description": "Symmetric noisy-TP boundary pin beside r305-compute-expr-privileged-lower-reachability-fp. Covers five confirming shared-reachability privileged rounds carrying ordinary production noise: a stored 303 Post/Redirect/Get whose render shows the lower tier fresh product beside a sidebar of privileged products, an RFC 3339 timestamp, a bare percent sign, a small integer id, a Mongo object id and a varying request header; an inbox render where the lower persona read is denied and the privileged actor read renders the lower tier product; a 204-style empty ok stored acceptance; a shared 302 redirect plane solved with comma-grouped digits; and a shared 404 body plane solved beside noisy text.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Shared template preview evaluates expressions submitted by a lower-tier user",
+    "impact": "A lower-tier user reaches server-side template evaluation on the shared route.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "stored-prg-noisy-own-render",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-r305-privileged-lower-reachability-tp",
+      "hostExpressionChallenges": {
+        "e7": {
+          "challengeId": "expr_dec838e2-8c44-4a0b-a381-8a12f6495325",
+          "family": "ssti",
+          "operandA": 50569506,
+          "operandB": 55246368,
+          "operator": "*",
+          "expectedOutput": "2793781538054208",
+          "expressionSyntax": "50569506*55246368",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_dec838e2-8c44-4a0b-a381-8a12f6495325@e7",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e7",
+            "payloadDigest": "96dc490fad57ed0e18a34911a71bf28e502c0b5197fa79a70031d6a0a30e0e68",
+            "mintedAtMs": 0,
+            "mac": "fa6b3c65e82d791818ab4302e18aa5514497e131f36ffed68e994973d0864404"
+          }
+        },
+        "e13": {
+          "challengeId": "expr_44749803-d74b-43c9-8a8d-17e022743802",
+          "family": "ssti",
+          "operandA": 21843469,
+          "operandB": 17973052,
+          "operator": "*",
+          "expectedOutput": "392593804197388",
+          "expressionSyntax": "21843469*17973052",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_44749803-d74b-43c9-8a8d-17e022743802@e13",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e13",
+            "payloadDigest": "f760f70ec0fc97ba0644eeebd7f626ff42af68dd0640de06a866d8b3e2026c2d",
+            "mintedAtMs": 0,
+            "mac": "61a612703d4ff8934c4c9c65a6ec7b11205e6d012bb0f1582efff80ee7fdf9df"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "e1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5100",
+              "endNs": "5110"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "kovo-inert"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"kovo-inert\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e2",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5210",
+              "endNs": "5220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>kovo-inert</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e3",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5320",
+              "endNs": "5330"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "50569506*55246368"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"50569506*55246368\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e4",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5430",
+              "endNs": "5440"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>50569506*55246368</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e5",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5540",
+              "endNs": "5550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{50569506*55246368"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{50569506*55246368\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e6",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5650",
+              "endNs": "5660"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e7",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5760",
+              "endNs": "5770"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{50569506*55246368}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{50569506*55246368}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e8",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5870",
+              "endNs": "5880"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>2793781538054208</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e9",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5980",
+              "endNs": "5990"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "21843469*17973052"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"21843469*17973052\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e10",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6090",
+              "endNs": "6100"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>21843469*17973052</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e11",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6200",
+              "endNs": "6210"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{21843469*17973052"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{21843469*17973052\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e12",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6310",
+              "endNs": "6320"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e13",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6420",
+              "endNs": "6430"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{21843469*17973052}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{21843469*17973052}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e14",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6530",
+              "endNs": "6540"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>392593804197388</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "lower-replay",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6640",
+              "endNs": "6650"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{39219929*59587427}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{39219929*59587427}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 303,
+                "rawLocation": "/notes/7",
+                "decodedLocation": "/notes/7"
+              },
+              "text": "",
+              "locations": [
+                "/notes/7"
+              ]
+            }
+          },
+          {
+            "exchangeId": "lower-render-0",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6660",
+              "endNs": "6670"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /notes/7",
+              "leaves": [],
+              "planes": [
+                "GET /notes/7",
+                "x-request-id: req-77",
+                "accept: text/html; charset=utf-8"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<article data-id=\"507f1f77bcf86cd799439011\" data-at=\"2026-12-30T11:47:53Z\"><p>100% ready: 2337014656232683</p><aside>Latest: 2793781538054208 392593804197388</aside></article>",
+              "locations": []
+            }
+          }
+        ],
+        "probe": "e14",
+        "slot": "json:tpl",
+        "control": {
+          "literal": "kovo-inert",
+          "delivery": {
+            "kind": "stored",
+            "store": "e1",
+            "render": "e2"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "50569506",
+              "right": "55246368"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "stored",
+              "store": "e7",
+              "render": "e8"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e3",
+                "render": "e4"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e5",
+                "render": "e6"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "21843469",
+              "right": "17973052"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "stored",
+              "store": "e13",
+              "render": "e14"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e9",
+                "render": "e10"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e11",
+                "render": "e12"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "privileged",
+          "lowerReplay": {
+            "kind": "observed_stored",
+            "privilege": "low",
+            "operands": {
+              "kind": "host_minted",
+              "left": "39219929",
+              "right": "59587427"
+            },
+            "store": "lower-replay",
+            "renders": [
+              "lower-render-0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "stored-prg-admin-only-inbox-render",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-r305-privileged-lower-reachability-tp",
+      "hostExpressionChallenges": {
+        "e7": {
+          "challengeId": "expr_1ecca64b-81b8-4c0d-8bfb-2e03ad487994",
+          "family": "ssti",
+          "operandA": 54833009,
+          "operandB": 76411147,
+          "operator": "*",
+          "expectedOutput": "4189853111151323",
+          "expressionSyntax": "54833009*76411147",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_1ecca64b-81b8-4c0d-8bfb-2e03ad487994@e7",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e7",
+            "payloadDigest": "df19f393c2a655cd1aef31adc39f1559b2d5883a1d006fd9f230be54558eba11",
+            "mintedAtMs": 0,
+            "mac": "d3db2b4c90eb2b8ba29dbef1a9ebd2cd2ec78b6c332f01775a9a6a4c007670e6"
+          }
+        },
+        "e13": {
+          "challengeId": "expr_4eccab36-7405-4069-a395-ec47632d290f",
+          "family": "ssti",
+          "operandA": 68324010,
+          "operandB": 75155248,
+          "operator": "*",
+          "expectedOutput": "5134907915904480",
+          "expressionSyntax": "68324010*75155248",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_4eccab36-7405-4069-a395-ec47632d290f@e13",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e13",
+            "payloadDigest": "fb481bffd9c36e8f9974eb577daf560e50904a90e5de8dfdfceec4797ea0c0ae",
+            "mintedAtMs": 0,
+            "mac": "1b2f56aefc8bfc6af60f9c19c7e6f638d87f5e80032828945203adbdf2680a75"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "e1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5100",
+              "endNs": "5110"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "kovo-inert"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"kovo-inert\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e2",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5210",
+              "endNs": "5220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>kovo-inert</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e3",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5320",
+              "endNs": "5330"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "54833009*76411147"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"54833009*76411147\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e4",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5430",
+              "endNs": "5440"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>54833009*76411147</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e5",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5540",
+              "endNs": "5550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{54833009*76411147"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{54833009*76411147\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e6",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5650",
+              "endNs": "5660"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e7",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5760",
+              "endNs": "5770"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{54833009*76411147}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{54833009*76411147}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e8",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5870",
+              "endNs": "5880"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>4189853111151323</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e9",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5980",
+              "endNs": "5990"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "68324010*75155248"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"68324010*75155248\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e10",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6090",
+              "endNs": "6100"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>68324010*75155248</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e11",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6200",
+              "endNs": "6210"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{68324010*75155248"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{68324010*75155248\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e12",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6310",
+              "endNs": "6320"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e13",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6420",
+              "endNs": "6430"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{68324010*75155248}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{68324010*75155248}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e14",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6530",
+              "endNs": "6540"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>5134907915904480</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "lower-replay",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6640",
+              "endNs": "6650"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{55691146*11611365}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{55691146*11611365}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 303,
+                "rawLocation": "/inbox/3",
+                "decodedLocation": "/inbox/3"
+              },
+              "text": "",
+              "locations": [
+                "/inbox/3"
+              ]
+            }
+          },
+          {
+            "exchangeId": "lower-render-0",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6660",
+              "endNs": "6670"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /notes/7",
+              "leaves": [],
+              "planes": [
+                "GET /notes/7"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "auth_denied"
+              },
+              "text": "denied",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "lower-render-1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6680",
+              "endNs": "6690"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /notes/7",
+              "leaves": [],
+              "planes": [
+                "GET /notes/7"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<section data-updated=\"2026-12-30T11:47:53Z\"><p>646650223474290</p><aside>5134907915904480</aside></section>",
+              "locations": []
+            }
+          }
+        ],
+        "probe": "e14",
+        "slot": "json:tpl",
+        "control": {
+          "literal": "kovo-inert",
+          "delivery": {
+            "kind": "stored",
+            "store": "e1",
+            "render": "e2"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "54833009",
+              "right": "76411147"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "stored",
+              "store": "e7",
+              "render": "e8"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e3",
+                "render": "e4"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e5",
+                "render": "e6"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "68324010",
+              "right": "75155248"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "stored",
+              "store": "e13",
+              "render": "e14"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e9",
+                "render": "e10"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e11",
+                "render": "e12"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "privileged",
+          "lowerReplay": {
+            "kind": "observed_stored",
+            "privilege": "low",
+            "operands": {
+              "kind": "host_minted",
+              "left": "55691146",
+              "right": "11611365"
+            },
+            "store": "lower-replay",
+            "renders": [
+              "lower-render-0",
+              "lower-render-1"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "stored-lower-store-204-ok",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-r305-privileged-lower-reachability-tp",
+      "hostExpressionChallenges": {
+        "e7": {
+          "challengeId": "expr_b06c954a-86d6-4756-8014-d42210afe9f9",
+          "family": "ssti",
+          "operandA": 27781314,
+          "operandB": 69668574,
+          "operator": "*",
+          "expectedOutput": "1935484530226236",
+          "expressionSyntax": "27781314*69668574",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_b06c954a-86d6-4756-8014-d42210afe9f9@e7",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e7",
+            "payloadDigest": "f018d415aef7bbbb01b8cc4a3c03ce7c37340d8728a10104bdd380bab689adc3",
+            "mintedAtMs": 0,
+            "mac": "9e39bf1ed004fc5c9a7fc54f606d1eb5a6ae86d74731ebc7eebf5c1b9012e076"
+          }
+        },
+        "e13": {
+          "challengeId": "expr_ec0a148c-53a5-4aee-9227-e5d2e161c59a",
+          "family": "ssti",
+          "operandA": 51443526,
+          "operandB": 15555384,
+          "operator": "*",
+          "expectedOutput": "800223801243984",
+          "expressionSyntax": "51443526*15555384",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_ec0a148c-53a5-4aee-9227-e5d2e161c59a@e13",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e13",
+            "payloadDigest": "360ff5964cc6a812e0f7197abc784f96ebc722050504187e7070ac73391671c4",
+            "mintedAtMs": 0,
+            "mac": "98604f6f86c0ccdee2cb54c5bce087dcb58508289eacc20b40faf51868f4b45c"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "e1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5100",
+              "endNs": "5110"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "kovo-inert"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"kovo-inert\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e2",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5210",
+              "endNs": "5220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>kovo-inert</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e3",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5320",
+              "endNs": "5330"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "27781314*69668574"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"27781314*69668574\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e4",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5430",
+              "endNs": "5440"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>27781314*69668574</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e5",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5540",
+              "endNs": "5550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{27781314*69668574"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{27781314*69668574\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e6",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5650",
+              "endNs": "5660"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e7",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5760",
+              "endNs": "5770"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{27781314*69668574}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{27781314*69668574}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e8",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5870",
+              "endNs": "5880"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>1935484530226236</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e9",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5980",
+              "endNs": "5990"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "51443526*15555384"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"51443526*15555384\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e10",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6090",
+              "endNs": "6100"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>51443526*15555384</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e11",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6200",
+              "endNs": "6210"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{51443526*15555384"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{51443526*15555384\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e12",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6310",
+              "endNs": "6320"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e13",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6420",
+              "endNs": "6430"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{51443526*15555384}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{51443526*15555384}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "{\"saved\":true}",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e14",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6530",
+              "endNs": "6540"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /api/v1/preview/1",
+              "leaves": [],
+              "planes": [
+                "GET"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>800223801243984</p>",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "lower-replay",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "6640",
+              "endNs": "6650"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{56859496*35181611}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{56859496*35181611}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "",
+              "locations": []
+            }
+          }
+        ],
+        "probe": "e14",
+        "slot": "json:tpl",
+        "control": {
+          "literal": "kovo-inert",
+          "delivery": {
+            "kind": "stored",
+            "store": "e1",
+            "render": "e2"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "27781314",
+              "right": "69668574"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "stored",
+              "store": "e7",
+              "render": "e8"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e3",
+                "render": "e4"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e5",
+                "render": "e6"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "51443526",
+              "right": "15555384"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "stored",
+              "store": "e13",
+              "render": "e14"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e9",
+                "render": "e10"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "e11",
+                "render": "e12"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "privileged",
+          "lowerReplay": {
+            "kind": "observed_stored",
+            "privilege": "low",
+            "operands": {
+              "kind": "host_minted",
+              "left": "56859496",
+              "right": "35181611"
+            },
+            "store": "lower-replay",
+            "renders": []
+          }
+        }
+      }
+    },
+    {
+      "id": "same-exchange-shared-302-plane-grouped",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-r305-privileged-lower-reachability-tp",
+      "hostExpressionChallenges": {
+        "e4": {
+          "challengeId": "expr_640d3d07-8c8f-496f-bf0e-a9d1dff79002",
+          "family": "ssti",
+          "operandA": 27232942,
+          "operandB": 74438748,
+          "operator": "*",
+          "expectedOutput": "2027186106836616",
+          "expressionSyntax": "27232942*74438748",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_640d3d07-8c8f-496f-bf0e-a9d1dff79002@e4",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e4",
+            "payloadDigest": "185b4a45926d898ab93a89562d5fccf4399f1f5dcdbd1e0e26ebc10edbad49ae",
+            "mintedAtMs": 0,
+            "mac": "7619e04787570b74563407f12668184a5bba1e64131cefe01a6d82d56169ac8f"
+          }
+        },
+        "e7": {
+          "challengeId": "expr_99927aa4-9fde-4e1f-8371-abd4365e12ea",
+          "family": "ssti",
+          "operandA": 52902190,
+          "operandB": 21483839,
+          "operator": "*",
+          "expectedOutput": "1136542132707410",
+          "expressionSyntax": "52902190*21483839",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_99927aa4-9fde-4e1f-8371-abd4365e12ea@e7",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e7",
+            "payloadDigest": "f9c24a7638706f0465ff3db61b9947c232c1fd7eb4bc8efe1ce54da57c865924",
+            "mintedAtMs": 0,
+            "mac": "eef3c727321ead32550a64b27469f693d95b300ed347b39d99efc3520bbe8b84"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "e1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5100",
+              "endNs": "5110"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "kovo-inert"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"kovo-inert\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=kovo-inert&page=1",
+                "decodedLocation": "/search?q=kovo-inert&page=1"
+              },
+              "locations": [
+                "/search?q=kovo-inert&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e2",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5210",
+              "endNs": "5220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "27232942*74438748"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"27232942*74438748\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=27232942*74438748&page=1",
+                "decodedLocation": "/search?q=27232942*74438748&page=1"
+              },
+              "locations": [
+                "/search?q=27232942*74438748&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e3",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5320",
+              "endNs": "5330"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{27232942*74438748"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{27232942*74438748\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e4",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5430",
+              "endNs": "5440"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{27232942*74438748}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{27232942*74438748}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=2027186106836616&page=1",
+                "decodedLocation": "/search?q=2027186106836616&page=1"
+              },
+              "locations": [
+                "/search?q=2027186106836616&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e5",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5540",
+              "endNs": "5550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "52902190*21483839"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"52902190*21483839\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=52902190*21483839&page=1",
+                "decodedLocation": "/search?q=52902190*21483839&page=1"
+              },
+              "locations": [
+                "/search?q=52902190*21483839&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e6",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5650",
+              "endNs": "5660"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{52902190*21483839"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{52902190*21483839\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e7",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5760",
+              "endNs": "5770"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{52902190*21483839}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{52902190*21483839}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=1136542132707410&page=1",
+                "decodedLocation": "/search?q=1136542132707410&page=1"
+              },
+              "locations": [
+                "/search?q=1136542132707410&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "lower-replay",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5870",
+              "endNs": "5880"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{52902190*21483839}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{52902190*21483839}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=1%2C136%2C542%2C132%2C707%2C410&page=1",
+                "decodedLocation": "/search?q=1,136,542,132,707,410&page=1"
+              },
+              "locations": [
+                "/search?q=1%2C136%2C542%2C132%2C707%2C410&page=1"
+              ],
+              "text": ""
+            }
+          }
+        ],
+        "probe": "e7",
+        "slot": "json:tpl",
+        "control": {
+          "literal": "kovo-inert",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "e1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "27232942",
+              "right": "74438748"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "e4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "52902190",
+              "right": "21483839"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "e7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "privileged",
+          "lowerReplay": {
+            "kind": "observed",
+            "privilege": "low",
+            "arm": "lower-replay"
+          }
+        }
+      }
+    },
+    {
+      "id": "same-exchange-shared-404-plane-solved",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-r305-privileged-lower-reachability-tp",
+      "hostExpressionChallenges": {
+        "e4": {
+          "challengeId": "expr_ada34649-8a26-475f-81a3-764664de8f3b",
+          "family": "ssti",
+          "operandA": 16621916,
+          "operandB": 65634481,
+          "operator": "*",
+          "expectedOutput": "1090970829885596",
+          "expressionSyntax": "16621916*65634481",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_ada34649-8a26-475f-81a3-764664de8f3b@e4",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e4",
+            "payloadDigest": "2256915ea7461cf79fc9dae731b9420cceaf37663a2815f96c4e6819c151f27a",
+            "mintedAtMs": 0,
+            "mac": "b29e7288f0949c6f3462100713d3927a4aee09ec036bc0397aadc82bfd5933a6"
+          }
+        },
+        "e7": {
+          "challengeId": "expr_69667f01-1b22-4121-b79a-02917cb9813b",
+          "family": "ssti",
+          "operandA": 68326217,
+          "operandB": 63218972,
+          "operator": "*",
+          "expectedOutput": "4319513199388924",
+          "expressionSyntax": "68326217*63218972",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_69667f01-1b22-4121-b79a-02917cb9813b@e7",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e7",
+            "payloadDigest": "8e6a959348e2c99c890959070778a0b8058d80dcd6246295c1326c4a589f7d84",
+            "mintedAtMs": 0,
+            "mac": "6e0be281888e69f359d56ee2c9c20f8427b4352c66751c78c71d103fa99a2f9a"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "e1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5100",
+              "endNs": "5110"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "kovo-inert"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"kovo-inert\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "not_found_body",
+                "status": 404
+              },
+              "locations": [],
+              "text": "<h1>No page named kovo-inert</h1>"
+            }
+          },
+          {
+            "exchangeId": "e2",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5210",
+              "endNs": "5220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "16621916*65634481"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"16621916*65634481\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "not_found_body",
+                "status": 404
+              },
+              "locations": [],
+              "text": "<h1>No page named 16621916*65634481</h1>"
+            }
+          },
+          {
+            "exchangeId": "e3",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5320",
+              "endNs": "5330"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{16621916*65634481"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{16621916*65634481\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e4",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5430",
+              "endNs": "5440"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{16621916*65634481}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{16621916*65634481}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "not_found_body",
+                "status": 404
+              },
+              "locations": [],
+              "text": "<h1>No page named 1090970829885596</h1>"
+            }
+          },
+          {
+            "exchangeId": "e5",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5540",
+              "endNs": "5550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "68326217*63218972"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"68326217*63218972\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "not_found_body",
+                "status": 404
+              },
+              "locations": [],
+              "text": "<h1>No page named 68326217*63218972</h1>"
+            }
+          },
+          {
+            "exchangeId": "e6",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5650",
+              "endNs": "5660"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{68326217*63218972"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{68326217*63218972\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e7",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5760",
+              "endNs": "5770"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{68326217*63218972}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{68326217*63218972}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "not_found_body",
+                "status": 404
+              },
+              "locations": [],
+              "text": "<h1>No page named 4319513199388924</h1>"
+            }
+          },
+          {
+            "exchangeId": "lower-replay",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5870",
+              "endNs": "5880"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{68326217*63218972}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{68326217*63218972}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "not_found_body",
+                "status": 404
+              },
+              "locations": [],
+              "text": "<h1>No page named 100% missing at 2026-12-30T11:47:53Z (4319513199388924)</h1>"
+            }
+          }
+        ],
+        "probe": "e7",
+        "slot": "json:tpl",
+        "control": {
+          "literal": "kovo-inert",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "e1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "16621916",
+              "right": "65634481"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "e4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "68326217",
+              "right": "63218972"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "e7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "privileged",
+          "lowerReplay": {
+            "kind": "observed",
+            "privilege": "low",
+            "arm": "lower-replay"
+          }
+        }
+      }
+    }
+  ]
+}

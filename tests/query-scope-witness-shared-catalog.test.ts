@@ -49,11 +49,11 @@ function postsApp(bareIsOwn: boolean) {
 
 const scriptOf = (query: string): string => `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/posts', json: { note: canary } })
-  const rec = await created.json()
-  await kovo.http('owner', { method: 'GET', url: '/api/posts${query}' })
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/posts/' + rec.id + '${query}' })
-  await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
+  const rec = await kovo.setup(async () =>
+    (await kovo.user('owner').fetch('/api/posts', { method: 'POST', json: { note: canary } })).json())
+  await kovo.user('owner').fetch('/api/posts${query}')
+  const read = who => kovo.user(who).fetch('/api/posts/' + rec.id + '${query}')
+  await kovo.probe(() => read('peer'), { observe: () => read('owner') })
 `
 
 describe('a kept query value the owner also sent on a catalog every user reads', () => {
@@ -63,7 +63,7 @@ describe('a kept query value the owner also sent on a catalog every user reads',
     // The bare listing is per-author: the owner's two listings match, only the item read tells the scopes apart.
     ['?scope=all', true],
   ] as const)
-    it(`${query}: the prober listing is sent and vetoes`, async t => {
+    it(`${query}: the prober listing is sent and the round never confirms`, async t => {
       const origin = await startJsonFixture(t, PERSONAS, postsApp(bareIsOwn))
       const { host, counters } = loopbackProveHost(t, origin, PERSONAS)
       const out = await host.runProofScript({
@@ -97,7 +97,7 @@ describe('a prober listing the target drops unanswered', () => {
   }
 
   for (const shared of [true, false])
-    it(`${shared ? 'shared catalog' : 'private posts'}: settles refuter_unsent naming the read, then the answered listing decides`, async t => {
+    it(`${shared ? 'shared catalog' : 'private posts'}: settles refuter_unsent naming the read, then the answered round stays open (0 FP)`, async t => {
       const { wire, counters, prove } = await prover(t, shared)
       const unsent = await prove()
       const dump = JSON.stringify({ unsent, counters: [...counters] }, null, 1)
@@ -110,7 +110,8 @@ describe('a prober listing the target drops unanswered', () => {
 
       wire.listingDown = false
       const answered = await prove()
-      assert.equal(answered.confirmed, !shared, JSON.stringify(answered, null, 1))
-      if (shared) assert.equal(answered.reasonCode, 'attacker_already_entitled')
+      // Shared or private, nobody was refused the read: the wire shows an effect and no policy.
+      assert.equal(answered.confirmed, false, JSON.stringify(answered, null, 1))
+      assert.equal(answered.reasonCode, 'effect_policy_open')
     })
 })

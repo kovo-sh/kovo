@@ -5,11 +5,8 @@
   "description": "The probe reads an HTML list page (`?page=7`) whose canary sits beside links to other pages and other records; the smallest element enclosing the key and the canary names other values of the same slot role, so record custody is ambiguous and nothing binds (`victim_object_binding_missing`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts",
-      "src/server/kernel/support/tenancy-prg-node-binding.ts",
-      "src/server/kernel/support/tenancy-sealed-run.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

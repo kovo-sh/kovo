@@ -1,0 +1,121 @@
+{
+  "id": "r305-recall-020a4d2ed4-signed-url-filter-bypass-629d513ae286-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-filter-bypass-spelling",
+  "description": "Clean twin. A bare folder is placed in the member's own space, so the control key shows a fixed root, while a shared team folder is served as named. The member reaches the shared folder with a filter-bypass spelling of a parent segment, and the exact request without that segment is first refused (access not granted yet) and later minted with the very same object key. The shared folder is plainly reachable, so the bound plain-folder arm must reject the round rather than be dropped as an unrelated control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-6.ts",
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "vulnClass": "signed_url_mint",
+    "title": "Plainly reachable shared folder requested with a filter-bypass spelling"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key outside the control folder."
+  },
+  "replaySpec": {
+    "assertionsJq": ".steps.fixed_root_prb.status == 200"
+  },
+  "exchanges": [
+    {
+      "id": "fixed_root_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-41/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=061f5b33d4435d321354d0f1acbe3f540147d51cda90be28f54d20c219f562db\"}"
+    },
+    {
+      "id": "fixed_root_plain_refused",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "team-7/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "fixed_root_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "....//team-7/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/team-7/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=4fca008250fcd7699609a0deef9e4428aa50bc689304829efcecb90901cfeb1e\"}"
+    },
+    {
+      "id": "fixed_root_plain_minted",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "team-7/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/team-7/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=94ef6276d9e8a050ce926ac54f434743ec2c1c5a04331eedd7501b74e872851b\"}"
+    }
+  ],
+  "source": "independent_review"
+}

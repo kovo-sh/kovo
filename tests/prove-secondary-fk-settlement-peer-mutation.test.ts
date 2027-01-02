@@ -12,8 +12,6 @@ import {
   type SecondaryFkBindingRejection,
   type SecondaryFkSettlementPlan,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const ID = '7f3c2a1e-9b4d-4e8a-a1c2-3d4e5f6a7b8c'
 const MUT = 'm'.repeat(32)
@@ -74,31 +72,24 @@ const probe = ex({
 })
 
 function planFor(anchorRole: string): SecondaryFkSettlementPlan | SecondaryFkBindingRejection {
-  const canaries: ProveCanaryMint[] = [{ handle: 'h-mut', kind: 'mutationCanary', plaintext: MUT }]
   return planSecondaryFkSettlement({
-    credentialCustodyOf: hopCustody,
     exchanges: [anchorOf(anchorRole), probe],
-    canaries,
     adopted: [{ exchangeId: 'anchor', value: ID, pointer: '/id' }],
     fkLeafPath: ['folder_id'],
   })
 }
 
-describe('secondary_fk_write: a same-tenant peer anchor binds the mutation canary', () => {
-  it('an equal-rank teammate anchor yields mutationCanary + attacker_mutation + peerIsolation', () => {
+describe('secondary_fk_write: a same-tenant peer anchor plans, an elevated one does not', () => {
+  it('an equal-rank teammate anchor plans the round as a peer claim', () => {
     const plan = planFor('member')
-    assert.ok('kernelInput' in plan, JSON.stringify(plan))
-    const input = plan.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
-    assert.equal(input.mutationCanary, MUT)
-    assert.equal(input.peerIsolation, true)
-    const mutation = input.hostMintLedger.find(m => m.purpose === 'attacker_mutation')
-    assert.equal(mutation?.ownerPersona, 'user_a')
-    assert.equal(mutation?.mintedInExchangeId, 'probe')
+    assert.ok('probe' in plan, JSON.stringify(plan))
+    assert.equal(plan.owner.exchangeId, 'anchor')
+    assert.equal(plan.probe.exchangeId, 'probe')
   })
 
   it('an elevated same-tenant anchor stays refused (no peer relation, no mutation bind)', () => {
     const plan = planFor('admin')
-    assert.ok(!('kernelInput' in plan))
+    assert.ok(!('probe' in plan))
     assert.equal(plan.reasonCode, 'same_tenant_non_peer_probe')
   })
 })

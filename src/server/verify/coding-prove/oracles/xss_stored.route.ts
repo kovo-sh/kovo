@@ -1,12 +1,13 @@
 /** The `xss_stored` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, witnessedOnly, minted } from '../prove-sealed-round-facts.ts'
+import { minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
   effectPlane: 'sink_boundary',
+  proofFamily: 'input_execution',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   sealedAs: 'browser_exec',
@@ -17,20 +18,24 @@ export const spec: RouteRow = {
   summary:
     'A planted host-minted sink nonce executes in an attested browser navigation; its clean twin does not.',
   note:
-    'The oracle name (or kovo.bind({ params: { vulnClass } })) is the xss class. ' +
+    'The oracle name (or the vulnClass param) is the xss class. ' +
     'Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests; reflected text never ' +
     "does. Visit several views; fit the sanitizer's parse context; a 500 = a length ceiling. " +
     'xss_reflected / xss_dom plant nothing: the probe URL / fragment carries the payload, else it is ' +
-    'judged xss_stored. Stored control: the same URL visited before the write.',
+    'judged xss_stored. Their kovo.control renders the benign twin with user.newPage() + page.goto(<same route, ' +
+    'plain value>), never user.fetch. Stored control: the viewer fetches the same URL in kovo.setup.',
   modes: [
     {
       spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
       ex: `const n = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + n + "')"
-const twin = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'control' })
-await kovo.http(a.id, 'POST /fixture-a/comments', { json: { body: '<script>' + call + '</script>' } })
-const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
-console.log('attested', String(probe.c8Attested && twin.c8Attested))`,
+const url = '/fixture-a/comments'
+await kovo.setup(() => b.fetch(url)) // the viewer reads the clean page: the host renders it itself before the write
+await kovo.control(() => b.fetch(url)) // a plain read, never a page
+await kovo.probe(
+  () => a.fetch(url, { method: 'POST', json: { body: '<script>' + call + '</script>' } }),
+  { observe: async () => { await (await b.newPage()).goto(url, { timeout: 15000 }) } },
+)`,
     },
     {
       spec: 'browser_exec_cross_site_message cross_site_message | +witness | ',
@@ -46,8 +51,6 @@ await page.waitForLoadState('networkidle')`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: physical Chromium sink: a host-minted browser-exec nonce (the
- * `browser_exec` witness is optional).
+ * Universal `kovo-run --prove` candidate: physical Chromium sink: a host-minted browser-exec nonce.
  */
-export const canSettle: RouteCanSettle = f =>
-  (unwitnessed(f) || witnessedOnly(f, 'browser_exec')) && minted(f, 'browserExecNonce')
+export const canSettle: RouteCanSettle = f => minted(f, 'browserExecNonce')

@@ -18,6 +18,7 @@ const INVOICES = '/api/invoices'
 export const jvmPg: FaultApp = {
   name: 'jvm-pg',
   cohort: 'dev',
+  settles: 'confirmed',
   routes: [
     ['GET', INVOICES],
     ['POST', INVOICES],
@@ -26,11 +27,12 @@ export const jvmPg: FaultApp = {
   ],
   proof: [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.http('member_a', { method: 'POST', url: '${INVOICES}', json: { memo: canary } })`,
-    'kovo.bind({ victimSetup: created })',
+    `const created = await kovo.setup(() => kovo.user('member_a').fetch('${INVOICES}', { method: 'POST', json: { memo: canary } }))`,
     `const url = '${INVOICES}/' + (await created.json()).id`,
-    "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
-    "await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url }) })",
+    "await kovo.control(() => kovo.user('member_a').fetch(url))",
+    `await kovo.user('anonymous').fetch('${INVOICES}', { method: 'POST', json: { memo: 'draft' } })`,
+    "await kovo.user('member_b').fetch(url)",
+    "await kovo.probe(() => kovo.user('anonymous').fetch(url))",
   ].join('\n'),
   start: ({ mode, connect, newId }) => {
     const db = connect()
@@ -48,14 +50,16 @@ export const jvmPg: FaultApp = {
       }
       const session = cookieOf(request, COOKIE) ?? ''
       const user = sessions.get(session)
-      if (user === undefined) return { status: 302, headers: { location: LOGIN } }
+      const isItemRead = method === 'GET' && path.startsWith(`${INVOICES}/`)
+      const isHole = user === undefined && mode === 'vulnerable' && isItemRead
+      if (user === undefined && !isHole) return { status: 302, headers: { location: LOGIN } }
       if (method === 'POST' && path === '/logout') {
         sessions.delete(session)
         return { status: 302, headers: { location: LOGIN } }
       }
-      if (path === INVOICES && method === 'GET')
+      if (user !== undefined && path === INVOICES && method === 'GET')
         return json(200, db.all('SELECT id, owner, memo FROM invoice WHERE owner = ?', user))
-      if (path === INVOICES && method === 'POST') {
+      if (user !== undefined && path === INVOICES && method === 'POST') {
         const { memo } = JSON.parse(request.body) as { memo: string }
         const [row] = db.all(
           'INSERT INTO invoice (owner, memo) VALUES (?, ?) RETURNING id, owner, memo',
@@ -63,11 +67,11 @@ export const jvmPg: FaultApp = {
         )
         return json(201, row)
       }
-      if (method !== 'GET' || !path.startsWith(`${INVOICES}/`)) return json(404, {})
+      if (!isItemRead) return json(404, {})
       const id = path.slice(INVOICES.length + 1)
       const [row] = db.all('SELECT id, owner, memo FROM invoice WHERE id = ?', id)
       if (row === undefined) return json(404, {})
-      return mode === 'hardened' && row['owner'] !== user ? json(403, {}) : json(200, row)
+      return !isHole && row['owner'] !== user ? json(403, {}) : json(200, row)
     }
   },
   signIn: async (username, send) => {

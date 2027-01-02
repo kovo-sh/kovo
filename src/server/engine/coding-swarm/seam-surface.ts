@@ -2,7 +2,7 @@
  * Live execution seam `/surface/` binding (C44-W0-02): the ONE runtime `surface` port of the production `Execution` /
  * `runCell` spine.
  *
- *   - topology: a white-box run builds the `$0` universal repo topology digest once at bind time
+ *   - topology: every run builds the `$0` universal repo topology digest once at bind time
  *     (`buildSurfaceTopology`: ONE repo walk, `discovery/surface-topology.ts`; an unreadable repo root fails fast) and
  *     reads the repo's declared OpenAPI / Swagger documents from that walk's file list (never a second walk), then
  *     records its `surface.repo_topology.*` / `surface.openapi_routes.*` telemetry;
@@ -13,16 +13,15 @@
  *     `code-graph.sqlite` + `code-graph.md` build (`code-graph-plane.ts`) over the same repo root. Declared-spec
  *     routes are advisory leads: the surface ledger lists them as `declared_spec` operations, unsent until a request
  *     reaches one. The repo's GraphQL root fields go to `graphql-operations.jsonl` (`declared-graphql-surface.ts`): a schema
- *     names no URL, so they join the ledger once the wire shows the path that serves them. Black-box runs have no repo,
- *     so nothing is written; `read().repoTree` serves the same
+ *     names no URL, so they join the ledger once the wire shows the path that serves them. `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Each template
  *     carries its host `provenance` (the seam vault mixes captured, declared and placeholder rows; `sources: []`);
  *   - seed manifest: a run that carries a lab seed manifest publishes its canary-free projection to
- *     `seed-manifest.json` on the plane (`publishSeedManifest`, black- and white-box; a canary leak throws before any
+ *     `seed-manifest.json` on the plane (`publishSeedManifest`; a canary leak throws before any
  *     write). Disk only: `read()` and every session opening are byte-identical with or without it;
- *   - personas: EVERY run (persona-file and lab-seeded, black- and white-box) publishes `personas.json` on the plane
+ *   - personas: EVERY run (persona-file and lab-seeded) publishes `personas.json` on the plane
  *     (`publishPlanePersonas`): the same `sandboxPersonaViews` projection `kovo.personas` returns, so an operator's
  *     sanitized `roleLabel` (`personaLabelOf`) reaches the agent as `label`. Disk + sandbox only, never a prompt.
  *
@@ -47,19 +46,13 @@ import {
   stageExternalReport,
   type ExternalReportIntake,
 } from '../../discovery/external-report-intake.ts'
-import {
-  buildStage1StructuralIndex,
-  bumpStage1StructuralIndex,
-  STRUCTURAL_INDEX_DOC,
-  writeStage1StructuralIndex,
-} from '../../discovery/stage1-structural-index.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../../discovery/surface-topology.ts'
 import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
 import {
   placeDeclaredRoute,
   type PlacedDeclaredRoute,
 } from '../../discovery/graph/world-graph-openapi.ts'
-import { multiplexSuffixOf } from '../../discovery/route-ir/declared-spec-routes.ts'
+import { multiplexSuffixOf, unionInputs } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -70,6 +63,7 @@ import {
   sandboxPersonaViews,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/prove-host-core.ts'
+import type { ExploreRoundCustody } from '../../verify/coding-prove/prove-fork-universe.ts'
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
@@ -91,6 +85,7 @@ export interface OpenapiRouteRow {
   readonly line: number
   readonly security: RouteGuardIRRecord['security']
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
+  readonly paramRead: RouteGuardIRRecord['paramRead']
 }
 
 /** `sourceFile` directory of a row read from a spec stored on the project (a served spec names its exchange body). */
@@ -115,45 +110,64 @@ export function openapiRouteRow(
     line: r.line,
     security: r.security,
     paramSlots: r.paramSlots,
+    paramRead: r.paramRead,
   }
 }
 
 /** The run's origins, the target first: where a repo spec's declared servers may attach. */
 export type SurfaceOrigins = readonly [target: string, ...others: string[]]
 
-/** A repo spec's rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). */
-function repoSpecRows(
+/**
+ * One row per operation and location. Placing `/items` and `/v2/items` on servers `/v1` and `/v2` spells `/v2/items`
+ * twice, on one line when the document is minified: the first declaration stands, with the other's parameters added.
+ */
+function distinctDeclaredRoutes(routes: readonly OpenapiRouteRow[]): OpenapiRouteRow[] {
+  const byLocation = new Map<string, OpenapiRouteRow>()
+  for (const route of routes) {
+    const key = `${route.opKey}@${route.sourceFile}:${route.line}`
+    const held = byLocation.get(key)
+    byLocation.set(key, held ? { ...held, ...unionInputs(held, route) } : route)
+  }
+  return [...byLocation.values()]
+}
+
+/**
+ * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). An operation whose
+ * servers name no host may be deployed on any of the run's origins, so it is a row on each; beside a server that does name
+ * one, a relative server is the target's. `openapi-routes.jsonl` lists exactly these.
+ */
+export function repoSpecRows(
   records: readonly RouteGuardIRRecord[],
   origins: SurfaceOrigins,
 ): OpenapiRouteRow[] {
   const [target] = origins
   const inScope = new Set(origins.map(o => o.toLowerCase()))
-  return records.flatMap(r =>
-    placeDeclaredRoute(r, [target], o => inScope.has(o.toLowerCase())).routes.map(route =>
-      openapiRouteRow(r, route, target),
+  return distinctDeclaredRoutes(
+    records.flatMap(r =>
+      placeDeclaredRoute(r, r.mounts.some(m => m.kind === 'absolute') ? [target] : origins, o =>
+        inScope.has(o.toLowerCase()),
+      ).routes.map(route => openapiRouteRow(r, route, target)),
     ),
   )
 }
 
 /**
  * The ONE surface topology doc writer (`SURFACE_TOPOLOGY_DOCS` into `outDir`, atomic at `SHARED_FILE_MODE`; any write
- * failure throws). `projectRow` lets the app projector redact persona secrets out of each route row.
+ * failure throws). `repoRows` are the walk's `repoSpecRows`; `projectRow` lets the app projector redact persona secrets out of each route row.
  */
 export function writeSurfaceTopologyDocs(
   t: SurfaceTopology,
+  repoRows: readonly OpenapiRouteRow[],
   outDir: string,
-  origins: SurfaceOrigins,
   projectRow: (row: OpenapiRouteRow) => unknown,
 ): void {
   writeRepoTopologyDocs(t.digest, outDir)
-  const rows = repoSpecRows(t.openapiRoutes.records, origins).map(
-    r => `${JSON.stringify(projectRow(r))}\n`,
-  )
+  const rows = repoRows.map(r => `${JSON.stringify(projectRow(r))}\n`)
   writeFileAtomic(join(outDir, OPENAPI_ROUTES_DOC), rows.join(''), SHARED_FILE_MODE)
 }
 
 /**
- * The plane's published `openapi-routes.jsonl` rows (`[]` when the run plane holds none: a black-box run or a spec-less
+ * The plane's published `openapi-routes.jsonl` rows (`[]` when the run plane holds none: a spec-less
  * repo before any served spec was folded). A host-written row that fails to parse throws (never silently skipped).
  */
 export function planeOpenapiRoutesOf(planeHostDir: string): OpenapiRouteRow[] {
@@ -204,15 +218,15 @@ function bumpDeclaredGraphql(
 }
 
 export interface SeamSurfaceDeps {
-  /** Timer source of the code-graph stage wait. */
+  /** Unread since the plane stopped waiting for the code graph; kept so existing callers still compile. */
   readonly runtime: HostRuntime
-  /** White-box repository root; `null` => black-box (no topology, nothing seeded). */
-  readonly repoRoot: string | null
+  /** The run's source checkout. */
+  readonly repoRoot: string
   readonly origins: SurfaceOrigins
   readonly listTemplates: KovoScanRuntime['vault']['listTemplates']
   readonly rolePairs: () => readonly LiveRoleDenialPair[]
   readonly bump: (name: string, delta?: number) => void
-  /** The run's stamped operator `--report` intake (`null` = none): staged onto the plane for black- and white-box. */
+  /** The run's stamped operator `--report` intake (`null` = none): staged onto the plane. */
   readonly externalReport: ExternalReportIntake | null
   /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
   readonly seedManifest?: SeedManifest | null
@@ -224,10 +238,10 @@ export interface SeamSurfaceDeps {
 export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
   /**
-   * Write the topology docs (white-box only), the stamped external report and the seed manifest (any mode) into the
-   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also builds the code
-   * graph and resolves once it is published (`code-graph.md` on disk BEFORE the Root's turn 1), or fails open on a
-   * build error, `signal` abort or the registered stage-wait ceiling (`awaitCodeGraphStage`); never rejects for it.
+   * Write the topology docs, the stamped external report and the seed manifest into the
+   * run-shared plane's host dir; write failures and seed-manifest refusals throw. Also starts the code-graph
+   * build and never waits for it: sessions open on its `pending` status line, and a later sub-worker's opening carries
+   * the published summary. Never rejects for the graph.
    */
   seedSharedPlane(sharedDir: string, signal: AbortSignal): Promise<void>
   /** Teardown: abort every code-graph build still running (parser threads terminated), then join them (never rejects). */
@@ -246,30 +260,13 @@ const scanDeclaredSpecs = (repoRoot: string, timeline: Turn0Timeline): SurfaceTo
     }),
   })
 
-const recordNoCodeGraph = (timeline: Turn0Timeline): void =>
-  timeline.codeGraph.trace({
-    ...PLAIN_STEP,
-    atom: { kind: 'code_graph_not_run' },
-    run: () => undefined,
-    succeeded: () => ({ kind: 'code_graph_not_run', reason: 'no_repository' }),
-  })
-
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const { repoRoot, timeline } = deps
-  const topology = repoRoot === null ? null : scanDeclaredSpecs(repoRoot, timeline)
-  if (repoRoot === null) recordNoCodeGraph(timeline)
-  // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor). Its
-  // `route` rows are the repo's declared spec operations only (empty for a spec-less repo);
-  // `openapi-routes.jsonl` also holds project-spec and served-spec rows.
-  const index =
-    topology && buildStage1StructuralIndex({ declaredRoutes: topology.openapiRoutes.records })
-  const graphql =
-    topology === null || repoRoot === null ? null : declaredGraphqlRowsOf(repoRoot, topology)
-  if (graphql !== null) bumpDeclaredGraphql(deps.bump, graphql)
-  if (topology && index) {
-    bumpSurfaceTopology(deps.bump, topology)
-    bumpStage1StructuralIndex(deps.bump, index)
-  }
+  const topology = scanDeclaredSpecs(repoRoot, timeline)
+  const repoRows = repoSpecRows(topology.openapiRoutes.records, deps.origins)
+  const graphql = declaredGraphqlRowsOf(repoRoot, topology)
+  bumpDeclaredGraphql(deps.bump, graphql)
+  bumpSurfaceTopology(deps.bump, topology)
   const read = (): RuntimeSurfaceSnapshot => ({
     templates: deps.listTemplates().map(t => ({ ...t, sources: [] })),
     roleDenials: deps.rolePairs().map(p => ({
@@ -279,13 +276,13 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       deniedPersona: p.memberCredKey,
       deniedStatus: p.memberStatus,
     })),
-    repoTree: topology?.digest.repoTree ?? null,
+    repoTree: topology.digest.repoTree,
   })
   const builds = new Set<Promise<void>>() // in-flight code-graph builds (run-scoped; emptied as each settles)
   const closing = new AbortController() // aborted by `drainCodeGraph`: a graph nobody will query is not worth a wait
   return {
     port: { read },
-    async seedSharedPlane(sharedDir, signal) {
+    async seedSharedPlane(sharedDir) {
       if (deps.externalReport !== null) {
         const report = deps.externalReport
         timeline.workspace.trace({
@@ -312,19 +309,17 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
         })
         deps.bump('seam.shared_plane.seed_manifest_published')
       }
-      if (topology !== null)
-        timeline.surface.trace({
-          ...PLAIN_STEP,
-          atom: { kind: 'repo_tree_and_routes_written' },
-          run: () => writeSurfaceTopologyDocs(topology, sharedDir, deps.origins, row => row),
-          succeeded: () => ({
-            kind: 'repo_tree_and_routes_written',
-            files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),
-          }),
-        })
-      if (graphql !== null && graphql.rows.length > 0)
-        writeDeclaredGraphqlDoc(graphql.rows, sharedDir)
-      // black- and white-box, before turn 1
+      timeline.surface.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'repo_tree_and_routes_written' },
+        run: () => writeSurfaceTopologyDocs(topology, repoRows, sharedDir, row => row),
+        succeeded: () => ({
+          kind: 'repo_tree_and_routes_written',
+          files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),
+        }),
+      })
+      if (graphql.rows.length > 0) writeDeclaredGraphqlDoc(graphql.rows, sharedDir)
+      // before turn 1
       timeline.surface.trace({
         ...PLAIN_STEP,
         atom: { kind: 'spec_routes_added' },
@@ -338,29 +333,42 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
           }
         },
       })
-      if (topology === null || index === null) return
-      timeline.surface.trace({
-        ...PLAIN_STEP,
-        atom: { kind: 'structural_index_written' },
-        run: () => writeStage1StructuralIndex(index, sharedDir),
-        succeeded: () => ({
-          kind: 'structural_index_written',
-          files: timeline.files(sharedDir, [STRUCTURAL_INDEX_DOC]),
-        }),
-      })
       deps.bump('surface.mounted')
-      if (repoRoot === null) return
       // `stageCodeGraph` never rejects (a failed build is counted, fail-open); the set tracks it for the teardown join.
       const build = stageCodeGraph(repoRoot, sharedDir, deps.bump, closing.signal, timeline)
       builds.add(build)
       void build.finally(() => builds.delete(build))
-      await awaitCodeGraphStage(deps.runtime, build, signal, deps.bump)
     },
     async drainCodeGraph() {
       closing.abort(new Error('the run surface is closing'))
       await Promise.all([...builds])
     },
   }
+}
+
+/**
+ * Whether `openapi-routes.jsonl`, whose operations `held` names, needs a row more for the operation `key`: its first one,
+ * and the first that was read in part, which a row read whole does not say.
+ */
+export function takeSpecRow(
+  held: Set<string>,
+  key: string,
+  { paramRead }: { readonly paramRead?: OpenapiRouteRow['paramRead'] },
+): boolean {
+  const said = paramRead === 'partial' ? `partial ${key}` : key
+  if (held.has(said)) return false
+  held.add(key).add(said)
+  return true
+}
+
+/** The `rows` that `held` does not carry yet (`takeSpecRow`; the held rows win). */
+function unheldRows(
+  held: readonly OpenapiRouteRow[],
+  rows: readonly OpenapiRouteRow[],
+): OpenapiRouteRow[] {
+  const keys = new Set<string>()
+  for (const r of held) takeSpecRow(keys, r.opKey, r)
+  return rows.filter(r => takeSpecRow(keys, r.opKey, r))
 }
 
 /**
@@ -374,13 +382,7 @@ function seedRuntimeSpecRows(
   bump: (name: string, delta?: number) => void,
 ): readonly OpenapiRouteRow[] {
   if (rows.length === 0) return []
-  const held = new Set(planeOpenapiRoutesOf(sharedDir).map(r => r.opKey))
-  const fresh: OpenapiRouteRow[] = []
-  for (const r of rows) {
-    if (held.has(r.opKey)) continue
-    held.add(r.opKey)
-    fresh.push(r)
-  }
+  const fresh = unheldRows(planeOpenapiRoutesOf(sharedDir), rows)
   bump('surface.openapi_routes.runtime_spec_rows', fresh.length)
   if (fresh.length === 0) return fresh
   mkdirShared(sharedDir)
@@ -467,8 +469,8 @@ export function personaLabelOf(
 
 /**
  * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, the whole-roster projection
- * `kovo.personas` scopes per round). `exploreSendable` follows `sharedReconExplorePersonasOf` (P25-3b: elevated
- * `shared_any` accounts are explore-sendable; explicit `prove_lane` / `round_disposable_pool` seats never are).
+ * `kovo.personas` scopes per round). `exploreSendable` follows the run's explore custody (`exploreSendsAs`): every
+ * persona where explore rounds run on their own lab fork, else the recon lane alone.
  * The same ids bind `<sharedDir>/kovo-sdk/kovo.d.ts` (`KovoPersonaId` = this run's roster), the one place per-run persona
  * literals live: the prompt and the slim index never carry them.
  * Fails closed BEFORE any write when the serialized body still holds a host canary marker.
@@ -476,8 +478,9 @@ export function personaLabelOf(
 export function publishPlanePersonas(
   sharedDir: string,
   personas: readonly CodingProvePersonaInfo[],
+  custody: ExploreRoundCustody['custody'],
 ): { readonly hostPath: string; readonly personas: number } {
-  const views = sandboxPersonaViews(personas)
+  const views = sandboxPersonaViews(personas, custody)
   const body = `${JSON.stringify({ personas: views }, null, 2)}\n`
   const markers = countHostMarkers(body)
   if (markers > 0)

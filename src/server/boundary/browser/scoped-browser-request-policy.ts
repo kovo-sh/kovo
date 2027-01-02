@@ -578,13 +578,14 @@ export function verifySubresourceIntegrity(
 
 /**
  * Per-visit ledger of the subresources the visit's in-scope documents referenced (exact URLs, never origins alone),
- * the first parsed document's byte size, and every refused subrequest origin with its count. Lives and dies with one
- * isolated visit.
+ * the first parsed document's byte size, every refused subrequest origin with its count, and each change at the lab's
+ * Firestore that did not leave. Lives and dies with one isolated visit.
  */
 export class PassiveSubresourceLedger {
   private readonly references = new Map<string, PassiveSubresourceReference>()
   private readonly denials = new Map<string, number>()
   private readonly pinned = new Map<string, string>()
+  private readonly heldBack = new Map<string, number>()
   private documentBytes: number | null = null
 
   /** Record a brokered in-scope 2xx document: its byte size (first one only) and every subresource it references. */
@@ -611,11 +612,16 @@ export class PassiveSubresourceLedger {
     this.denials.set(origin, (this.denials.get(origin) ?? 0) + 1)
   }
 
+  recordHeldBack(reason: string): void {
+    this.heldBack.set(reason, (this.heldBack.get(reason) ?? 0) + 1)
+  }
+
   report(): PassiveSubresourceReport {
     return {
       documentBytes: this.documentBytes,
       denied: [...this.denials].map(([origin, count]) => ({ origin, count })),
       pinned: [...this.pinned].map(([href, sha256]) => ({ href, sha256 })),
+      heldBack: [...this.heldBack].map(([reason, count]) => ({ reason, count })),
     }
   }
 }

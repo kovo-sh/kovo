@@ -3,7 +3,6 @@
  *
  * Strict, pure host-side extraction of `victim_baseline_id` records and sealed host tenancy-canary mint/bind custody.
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { defineContract, post } from '../../core/contracts/index.ts'
@@ -26,7 +25,6 @@ export const norm = (s: string | null | undefined): string => (typeof s === 'str
 export const isNamedTenant = (t: string | null | undefined): t is string => {
   const v = norm(t); return v.length > 0 && !PUBLIC_TENANTS.has(v)
 }
-const { hasPeriodicBody } = secondaryFk
 
 /**
  * Baseline-id admission is the kernel's own gate (`isValidBaselineObjectId`): an opaque high-entropy id or a canonical
@@ -243,52 +241,12 @@ export function isCleanEmptyQueryGet(ex: {
     || isStructuralScalarArg(k, v) || isAttestedOwnScopeArg(v, ownScope))
 }
 
-// ---- Host-sealed seed canaries (v11 host canary seeding & binding, C11 scoped proof ledger) --------------------------
-// Host seeders (Stage 0.5 World Builder, matrix-sweep owner seeding) mint `kovo_tc_<32hex>` tokens whose
-// INTENDED owning principal + purpose (+ optional `runId` scope) are sealed INTO the token: 16 hex nonce + 16 hex
-// HMAC-SHA256 tag under a per-process host key. There is NO process-global intent registry: binding re-derives custody
-// from the token alone, so nothing leaks across runs (a `runId`-scoped token never binds under another run) and nothing
-// needs disposal. Every live egress exchange passes through `registerBaselineIdsFromExchange`, which binds a sealed
-// token only when that exact principal carries it in the REQUEST of an `ok` mutating exchange (2xx, or a 301/302/303/307/308
-// non-auth `Location` redirect create). Unsealed (LLM-invented) tokens, reads, echoes, and foreign principals never bind.
-type HostMintPurpose = 'victim_seed' | 'attacker_mutation'
-const HOST_MINT_PURPOSES: readonly HostMintPurpose[] = ['victim_seed', 'attacker_mutation']
+// ---- Host-minted seed canaries (C11 scoped proof ledger) --------------------------------------------------------------
+// Every live egress exchange passes through `registerBaselineIdsFromExchange`, which attributes an unbound ledger mint
+// only to the principal that carries it in the REQUEST of an `ok` mutating exchange (2xx, or a 301/302/303/307/308
+// non-auth `Location` redirect create). Tokens the ledger never minted, reads, echoes and foreign principals never bind.
 const HOST_TC_TOKEN_RE = /kovo_tc_[0-9a-f]{32}(?![0-9A-Za-z_-])/g
-const HOST_SEAL_KEY = randomBytes(32)
 const REDIRECT_CREATE_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
-const sealTag = (scope: string, owner: string, purpose: HostMintPurpose, nonce: string): string =>
-  createHmac('sha256', HOST_SEAL_KEY).update(`${scope}\u0000${norm(owner)}\u0000${purpose}\u0000${nonce}`).digest('hex').slice(0, 16) // 64-bit tag (token format)
-
-/** One sealed `kovo_tc_<16hex nonce><16hex tag>` token (re-drawn up to 8x past low-entropy / periodic bodies). */
-function sealHostToken(owner: string, purpose: HostMintPurpose, runId: string | undefined): string {
-  let hex = ''
-  for (let i = 0; i < 8; i += 1) {
-    const nonce = randomBytes(8).toString('hex')
-    hex = `${nonce}${sealTag(runId?.trim() ?? '', owner, purpose, nonce)}`
-    if (new Set(hex).size >= 8 && !hasPeriodicBody(hex)) break
-  }
-  return `kovo_tc_${hex}`
-}
-/**
- * Mint a 128-bit `kovo_tc_<32hex>` host canary sealing its intended owning principal/purpose (and optional `runId` scope).
- * Strict non-empty owner: a `''` literal is a type error and a blank runtime owner throws (fail closed). There is no
- * unsealed fallback.
- */
-export function mintHostTenancyCanary<T extends string>(
-  ownerPrincipal: T & (T extends '' ? never : unknown), purpose: HostMintPurpose = 'victim_seed', runId?: string,
-): string {
-  const owner = typeof ownerPrincipal === 'string' ? ownerPrincipal.trim() : ''
-  if (!owner) throw new TypeError('mintHostTenancyCanary: owner principal must be a non-empty persona handle')
-  return sealHostToken(owner, purpose, runId)
-}
-/** Re-derive the sealed host intent of `token` for `persona` under `runId` scope; `null` = unsealed / foreign principal / other run. */
-function unsealHostIntent(token: string, persona: string, runId: string | undefined): HostMintPurpose | null {
-  const hex = token.slice('kovo_tc_'.length), nonce = hex.slice(0, 16), tag = Buffer.from(hex.slice(16), 'hex')
-  for (const purpose of HOST_MINT_PURPOSES) {
-    if (timingSafeEqual(tag, Buffer.from(sealTag(runId?.trim() ?? '', persona, purpose, nonce), 'hex'))) return purpose
-  }
-  return null
-}
 /** True iff a mutating response proves a create/update landed: semantic-`ok` 2xx, or a non-auth `Location` 3xx redirect create. */
 export function isBindableCreateResponse(status: number, headers?: HeaderBag): boolean {
   if (status >= 200 && status < 300) return true
@@ -317,16 +275,8 @@ function bindHostMintedCanariesFromExchange(
   if (res.outcome !== 'ok' || !isBindableCreateResponse(params.status, params.responseHeaders)) return
   const mintedAt = { mintedInExchangeId: params.exchangeId, ...(params.seq !== undefined ? { mintedSeq: params.seq } : {}) }
   for (const token of reqTokens) {
-    const intent = unsealHostIntent(token, persona, params.runId) // null: unsealed, caller-echoed / foreign principal, or other run
-    const idx = ledger.findIndex(m => m.canary === token && (!intent || m.purpose === intent))
+    const idx = ledger.findIndex(m => m.canary === token)
     const existing = idx >= 0 ? ledger[idx]! : undefined
-    if (intent) {
-      if (existing && (existing.mintedInExchangeId || existing.purpose === 'attacker_mutation')) continue // first binding wins
-      const rec: HostCanaryMintRecord = { canary: token, ownerPersona: persona, ownerTenant: tenant, purpose: intent, ...(intent === 'victim_seed' ? mintedAt : {}) }
-      if (existing) ledger[idx] = rec
-      else ledger.push(rec)
-      continue
-    }
     // Ledger-minted (agent `mint_canary`) record still awaiting attribution: bind only a consistent, unbound record.
     if (!existing || existing.mintedInExchangeId) continue
     if (existing.ownerPersona && norm(existing.ownerPersona) !== norm(persona)) continue
@@ -337,8 +287,8 @@ function bindHostMintedCanariesFromExchange(
 }
 /**
  * Register host mint-ledger entries from one authenticated live exchange (called from `recordV9Exchange`):
- *   - binds host-sealed `victim_seed` / `attacker_mutation` canaries carried in the request of a successful mutating
- *     exchange (2xx, or a non-auth `Location` 3xx redirect create; pass `responseHeaders`) by their intended principal
+ *   - binds host-minted `victim_seed` / `attacker_mutation` canaries carried in the request of a successful mutating
+ *     exchange (2xx, or a non-auth `Location` 3xx redirect create; pass `responseHeaders`) by their principal
  *     (exact `mintedInExchangeId` / `mintedSeq` = the CREATE exchange + owner principal/tenant);
  *   - registers `victim_baseline_id` entries from an authenticated 2xx empty-query GET response.
  */
@@ -349,8 +299,6 @@ export function registerBaselineIdsFromExchange(
     readonly pathAndQuery: string; readonly requestHeaders?: HeaderBag
     readonly requestBody?: unknown; readonly responseJson?: unknown; readonly responseHeaders?: HeaderBag
     readonly actorPersona: string | null | undefined; readonly actorTenant: string | null | undefined
-    /** Run scope sealed into `mintHostTenancyCanary(…, runId)` tokens: a token minted for another run never binds here. */
-    readonly runId?: string
     /** The actor's attested own scope (same builder as the verifier harvest), resolved only for a non-empty-argument read. */
     readonly ownScope?: () => ReadonlySet<string> | undefined
   },

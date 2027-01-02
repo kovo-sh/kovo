@@ -114,7 +114,7 @@ export const SCAN_FILES: readonly string[] = [
  * exists fails (prune it here).
  */
 export const LOSSLESS_ACCESSORS: Readonly<Record<string, readonly string[]>> = {
-  'src/server/verify/coding-prove/prove-csrf-token-carrier.ts': ['requestBodyViewOf'],
+  'src/server/verify/coding-prove/prove-csrf-request-view.ts': ['requestBodyViewOf'],
 }
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 

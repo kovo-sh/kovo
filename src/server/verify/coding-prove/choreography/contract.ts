@@ -13,12 +13,6 @@
  * `hostRoles`, and a leg sends only a role the round has not bound.
  */
 import type { SettlementArm } from './arm-plan.ts'
-import type {
-  PreProbeWitnessDeps,
-  PreProbeWrite,
-  RbacArmBrokerDeps,
-  RbacCausalArms,
-} from './families/rbac-witnesses.choreography.ts'
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import type { JudgeBuffer } from '../projector/judge-buffer.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -62,33 +56,10 @@ export interface JudgedChoreography {
   ) => Promise<RoundExecutionResult>
 }
 
-/**
- * Host reads that witness another family's premise: they send and record only, never a verdict. That family's settlement
- * and the pre-probe spine import the module itself; the generated index only registers it.
- */
-export interface WitnessChoreography {
-  readonly kind: 'witnesses'
-  /** Last before a write probe reaches the wire. */
-  readonly beforeProbe: (
-    deps: PreProbeWitnessDeps,
-    probe: PreProbeWrite,
-    round: readonly RecordedProveExchange[],
-  ) => Promise<void>
-  /** After the probe, before the settlement seals its verdict (`null`: no ledger is bound). */
-  readonly beforeVerdict: (
-    deps: RbacArmBrokerDeps,
-    probe: RecordedProveExchange,
-    exchanges: readonly RecordedProveExchange[],
-    tenant: string,
-    orderOf: () => (persona: string, than: string, tenant: string | null) => boolean,
-    marker: string | null,
-  ) => Promise<RbacCausalArms | null>
-}
+export type Choreography = LegChoreography | JudgedChoreography
 
-export type Choreography = LegChoreography | JudgedChoreography | WitnessChoreography
-
-/** The tenant-wide part of the `intra_tenant_rbac` arm and its witness reads (the arm's C59 sub-oracles are variants). */
-export type RbacFamilyPart = 'rbac' | 'rbac_witnesses'
+/** The tenant-wide part of the `intra_tenant_rbac` arm (the arm's C59 sub-oracles are variants). */
+export type RbacFamilyPart = 'rbac'
 
 /** What a choreography module may be named after. */
 export type ChoreographyKey = SettlementArm | ProtocolSubOracle | RbacFamilyPart

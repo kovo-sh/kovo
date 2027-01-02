@@ -54,6 +54,7 @@ function ensureKernelInputSnapshotTables(ctx: MigrationContext): void {
  * so unexpected / injected schema drift still fails closed in `Store.verifySchema()`.
  * Atomic: every repair step (and the trigger reinstall) commits together or rolls back together, so
  * a mid-repair failure never leaves a half-repaired DB with dropped confirmation triggers.
+ * For old stores only, no new column goes here: see `applyAdditiveStoreTables`.
  */
 export function repairKnownSchemaDrift(
   client: DatabaseSync,
@@ -118,18 +119,11 @@ function applyKnownSchemaDriftRepairs(
       installPromotedFindingSyncTriggers(ctx)
     } else repairStalePromotedFindingSync(ctx)
   }
-  if (ctx.tableExists('approval_leases')) {
-    ctx.ensureColumn(
-      'approval_leases',
-      'lease_scope',
-      "TEXT NOT NULL DEFAULT 'route' CHECK (lease_scope IN ('route', 'prefix', 'host_nondestructive'))",
-    )
-    ctx.ensureColumn('approval_leases', 'max_uses', 'INTEGER')
-    ctx.ensureColumn('approval_leases', 'cross_persona', 'INTEGER NOT NULL DEFAULT 0')
-  }
   if (ctx.tableExists('projects')) {
     ctx.ensureColumn('projects', 'lab_sign_in_providers', "TEXT NOT NULL DEFAULT '[]'")
     ctx.ensureColumn('projects', 'lab_vendor_routes', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`)
+    ctx.ensureColumn('projects', 'lab_listed_hosts', "TEXT NOT NULL DEFAULT '[]'")
+    ctx.ensureColumn('projects', 'lab_data_stores', "TEXT NOT NULL DEFAULT '[]'")
     ctx.ensureColumn('projects', 'lab_gateway', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`)
   }
   if (ctx.tableExists('personas')) {

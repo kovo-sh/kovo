@@ -9,6 +9,7 @@ import type { PersonaCookieRecord } from '../custody/vault.ts'
 import type { SignInHeaderCustody } from '../custody/custody-manifest-schema.ts'
 import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
@@ -79,8 +80,15 @@ export async function settleInteractiveSessionHeaders(input: {
       ? [url]
       : [],
   )
+  // The browser session itself is complete: a failed proof only leaves its extra headers out, and says so.
+  const notVerified = (why: string): InteractiveSessionHeaders => ({
+    headersByOrigin: new Map(),
+    custody: { minted: {}, companions: {}, retired: [...new Set(candidateValues(issued))] },
+    needsSecondSignIn: null,
+    notice: `Request headers (${names.join(', ')}) were not saved, because Kovo could not verify them: ${why}`,
+  })
   try {
-    const settled = await settleSessionHeaders({
+    const proved = await settleSessionHeaders({
       ...{ deps, candidates, cookies, pass, held: null, declared: {} },
       // The operator typed it in the browser: Kovo never learned the account name.
       ...{ persona: 'interactive_capture', identifier: '', verifyUrl: null },
@@ -88,6 +96,8 @@ export async function settleInteractiveSessionHeaders(input: {
       scope: { allowlist: origins.capturedAppOrigins, plaintext },
       ...{ signal: undefined, tenantId: null },
     })
+    if (isErr(proved)) return notVerified(proved.error.message)
+    const settled = proved.value
     const { custody, headersByOrigin } = settled
     if (settled.needsSecondSignIn)
       return {
@@ -104,13 +114,6 @@ export async function settleInteractiveSessionHeaders(input: {
     return { headersByOrigin, custody, needsSecondSignIn: null, notice }
   } catch (error) {
     if (error instanceof KillSwitchTrippedError) throw error
-    // The browser session itself is complete: a failed proof only leaves its extra headers out, and says so.
-    const why = error instanceof Error ? error.message : String(error)
-    return {
-      headersByOrigin: new Map(),
-      custody: { minted: {}, companions: {}, retired: [...new Set(candidateValues(issued))] },
-      needsSecondSignIn: null,
-      notice: `Request headers (${names.join(', ')}) were not saved, because Kovo could not verify them: ${why}`,
-    }
+    return notVerified(error instanceof Error ? error.message : String(error))
   }
 }

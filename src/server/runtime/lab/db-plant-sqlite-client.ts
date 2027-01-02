@@ -7,10 +7,14 @@
  *   3. `node_sqlite`: in-container `node` with the built-in `node:sqlite` module (Node >= 22.5);
  *   4. `helper_container`: a digest-pinned helper image (rung 2's script) sharing the app container's volumes through
  *      `--volumes-from`, run `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges` as a
- *      non-root numeric user (SANDBOX-RULE admits `--volumes-from` only in that hardened shape).
+ *      non-root numeric user (SANDBOX-RULE admits `--volumes-from` only in that hardened shape). A guest's engine knows
+ *      the image by the ref it loaded it under (`DbConnection.helperImage`). Only a write mounts those volumes writable:
+ *      a probe, a read and a session mount them `:ro`, so an `S_0` freeze never takes Kovo's own reader for a writer.
  *
  * Rungs 2-4 never splice anything into code: the file, the access mode and the SQL text ride as positional arguments
- * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Every rung keeps the CLI's semantics: a `read` opens the file read-only
+ * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Rung 3
+ * also gets them as `--env` values and reads those first: an image may link `node` to Bun, whose `-e` drops every
+ * argument after `--`. Every rung keeps the CLI's semantics: a `read` opens the file read-only
  * and refuses an absent file (never creates one); a `write` runs every statement fail-stop (`-bail`), and stdout is
  * the CLI's list mode (one line per row, cells joined by `|`, NULL as the empty string; rungs 2-4 print a BLOB as
  * lowercase hex, as the driver's `asText` does).
@@ -18,7 +22,10 @@
  * {@link sqliteSessionArgv} is the same ladder as one long-lived read-only client over stdin, so every rung can hold a
  * snapshot transaction open across statements. Rungs 2-4 take one JSON line per statement ({@link sqliteScriptFrame}).
  */
+import { SQLITE_OPEN_PROBE } from './db-engine/sqlite-open-probe.ts'
 import type { DbConnection } from './db-plant.ts'
+import { LAB_SQLITE_HELPER_ROLE, labHelperRunLabels } from './lab-labels.ts'
+import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 
 /** Which client runs a SQLite connection's statements (`helper_container.user`: numeric non-root `uid:gid`). */
 export type SqliteClient =
@@ -40,37 +47,113 @@ export const SQLITE_HELPER_IMAGE =
 /** The helper's identity while it only `stat`s the file (`nobody:nogroup`), and its fallback for a root-owned file. */
 export const SQLITE_HELPER_PROBE_USER = '65534:65534'
 
-/** Rung 2 (and the helper): a read opens `mode=ro`, a write `mode=rw` (neither creates a file) in autocommit. */
-const PYTHON_SCRIPT = [
-  'import sqlite3, sys',
+/**
+ * The helper's private tmpfs for {@link PYTHON_OPEN_RO_MOUNT}'s copies. A path of its own, never `/tmp`: the app may hold
+ * its database in a volume there. It is as large as the engine's default (a share of the host's memory).
+ */
+const WAL_COPY_DIR = '/kovo-wal-copy'
+
+/** `opened(f)` in the app container: one read-only connection (never creates a file) in autocommit. */
+const PYTHON_OPEN = [
+  'import contextlib, json, sqlite3, sys',
   'from urllib.parse import quote',
-  'f, a, q = sys.argv[1:4]',
-  "w = a == 'write'",
-  "c = sqlite3.connect('file:' + quote(f) + ('?mode=rw' if w else '?mode=ro'), uri=True, isolation_level=None)",
-  'if w:',
-  '    c.executescript(q)',
-  'else:',
-  '    for r in c.execute(q).fetchall():',
-  "        sys.stdout.buffer.write(('|'.join('' if v is None else v.hex() if isinstance(v, bytes) else str(v) for v in r) + '\\n').encode('utf-8'))",
+  'def ro(f):',
+  "    return sqlite3.connect('file:' + quote(f) + '?mode=ro', uri=True, isolation_level=None)",
+  'def opened(f):',
+  '    return contextlib.closing(ro(f))',
 ].join('\n')
 
 /**
- * Rung 2 (and the helper) as a session: one `{ sql, end }` JSON line per statement, answered by its rows and the `end`
- * line. `execute` under `isolation_level=None` runs exactly one statement and never commits on its own (unlike
- * `executescript`), so a `BEGIN` stays open until its `COMMIT`. Any error ends the process (`-bail`).
+ * `opened(f)` on a `:ro` mount. SQLite reads a WAL database there, uncheckpointed frames included, while its `-shm`
+ * exists; without one (its last client closed, or left only a `-wal`) it cannot create it and refuses. Only then is the
+ * database copied to the private tmpfs (the last argument) and opened there; `immutable=1` would skip the `-wal`.
+ *
+ * The copy is one committed state even if the app starts writing meanwhile: the `-wal` is copied after the database, so
+ * it holds every frame a checkpoint moved during the copy, unless it was restarted or replaced. That changes its
+ * header (new salts) or inode, and the whole open is tried again.
  */
-const PYTHON_SESSION_SCRIPT = [
-  'import json, sqlite3, sys',
-  'from urllib.parse import quote',
-  "c = sqlite3.connect('file:' + quote(sys.argv[1]) + '?mode=ro', uri=True, isolation_level=None)",
-  'o = sys.stdout.buffer',
+const PYTHON_OPEN_RO_MOUNT = [
+  PYTHON_OPEN,
+  'import os, shutil, tempfile',
+  'def wal_mode(f):',
+  "    with open(f, 'rb') as h:",
+  "        return h.read(20)[18:] == b'\\x02\\x02'",
+  'def mark(f):',
+  '    s = os.stat(f)',
+  '    try:',
+  "        with open(f + '-wal', 'rb') as h:",
+  '            wal = (os.fstat(h.fileno()).st_ino, h.read(32))',
+  '    except FileNotFoundError:',
+  '        wal = None',
+  '    return s.st_ino, s.st_size, s.st_mtime_ns, wal',
+  'def copied(f, to):',
+  '    f = os.path.realpath(f)',
+  '    before = mark(f)',
+  '    try:',
+  '        shutil.copyfile(f, to)',
+  '        if before[3] is not None:',
+  "            shutil.copyfile(f + '-wal', to + '-wal')",
+  '        return mark(f) == before',
+  '    except FileNotFoundError:',
+  '        return False',
+  '@contextlib.contextmanager',
+  'def opened(f):',
+  '    while True:',
+  '        with contextlib.closing(ro(f)) as c:',
+  '            try:',
+  `                c.execute('${SQLITE_OPEN_PROBE}').fetchone()`,
+  '            except sqlite3.OperationalError as e:',
+  '                refused = e.sqlite_errorcode & 255 in (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY)',
+  '                if not refused or not wal_mode(f):',
+  '                    raise',
+  '            else:',
+  '                yield c',
+  '                return',
+  '        with tempfile.TemporaryDirectory(dir=sys.argv[-1]) as d:',
+  "            if copied(f, d + '/db'):",
+  "                with contextlib.closing(ro(d + '/db')) as c:",
+  '                    yield c',
+  '                return',
+].join('\n')
+
+/** One row in the CLI's list mode. */
+const PYTHON_ROW = [
   "t = lambda v: '' if v is None else v.hex() if isinstance(v, bytes) else str(v)",
-  'for line in sys.stdin.buffer:',
-  '    q = json.loads(line)',
-  "    for r in c.execute(q['sql']):",
-  "        o.write(('|'.join(map(t, r)) + '\\n').encode('utf-8'))",
-  "    o.write((q['end'] + '\\n').encode('utf-8'))",
-  '    o.flush()',
+  "row = lambda r: ('|'.join(map(t, r)) + '\\n').encode('utf-8')",
+].join('\n')
+
+/** Rung 2 (and the helper), after its `opened`: a read opens `mode=ro`, a write `mode=rw` (neither creates a file). */
+const PYTHON_ONE_SHOT = [
+  PYTHON_ROW,
+  'f, a, q = sys.argv[1:4]',
+  "if a == 'write':",
+  "    sqlite3.connect('file:' + quote(f) + '?mode=rw', uri=True, isolation_level=None).executescript(q)",
+  'else:',
+  '    with opened(f) as c:',
+  '        for r in c.execute(q).fetchall():',
+  '            sys.stdout.buffer.write(row(r))',
+].join('\n')
+
+/**
+ * Rung 2 (and the helper) as a session, after its `opened`: one `{ sql, end }` JSON line per statement, answered by its
+ * rows and the `end` line. `execute` under `isolation_level=None` runs exactly one statement and never commits on its
+ * own (unlike `executescript`), so a `BEGIN` stays open until its `COMMIT`. The file is opened again for every
+ * transaction (a statement outside one is its own), so a copy is never older than what it answers. Any error ends the
+ * process (`-bail`).
+ */
+const PYTHON_SESSION = [
+  PYTHON_ROW,
+  'o = sys.stdout.buffer',
+  'lines = iter(sys.stdin.buffer)',
+  'for line in lines:',
+  '    with opened(sys.argv[1]) as c:',
+  '        while line is not None:',
+  '            q = json.loads(line)',
+  "            for r in c.execute(q['sql']):",
+  '                o.write(row(r))',
+  "            o.write((q['end'] + '\\n').encode('utf-8'))",
+  '            o.flush()',
+  '            line = next(lines, None) if c.in_transaction else None',
 ].join('\n')
 
 /** A `node:sqlite` cell in the CLI's list mode (`String(Uint8Array)` would print `0,255`). */
@@ -81,21 +164,26 @@ const NODE_CELL =
 const NODE_SCRIPT = [
   "const fs = require('node:fs')",
   "const { DatabaseSync } = require('node:sqlite')",
-  'const [f, a, q] = process.argv.slice(1)',
+  'const { env, argv } = process',
+  'const f = env.KOVO_SQLITE_FILE || argv[1]',
+  'const a = env.KOVO_SQLITE_ACCESS || argv[2]',
+  'const q = env.KOVO_SQLITE_SQL || argv[3]',
   "const w = a === 'write'",
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
   'const db = new DatabaseSync(f, { readOnly: !w })',
-  'if (w) db.exec(q)',
-  'else for (const r of db.prepare(q).all())',
+  'const s = w ? db.exec(q) : db.prepare(q)',
+  // Row by row, so that no more than one is in memory. Node has had `iterate` since 22.13.
+  'if (!w) for (const r of s.iterate ? s.iterate() : s.all())',
   "  fs.writeSync(1, Object.values(r).map(cell).join('|') + '\\n')",
 ].join('\n')
 
-/** Rung 3 as a session: the protocol of {@link PYTHON_SESSION_SCRIPT}; lines are split on `\n` alone, as JSON allows U+2028. */
+/** Rung 3 as a session: the protocol of {@link PYTHON_SESSION}; lines are split on `\n` alone, as JSON allows U+2028. */
 const NODE_SESSION_SCRIPT = [
   "const fs = require('node:fs')",
   "const { DatabaseSync } = require('node:sqlite')",
-  'const [f] = process.argv.slice(1)',
+  'const { env, argv } = process',
+  'const f = env.KOVO_SQLITE_FILE || argv[1]',
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
   'const db = new DatabaseSync(f, { readOnly: true })',
@@ -109,6 +197,13 @@ const NODE_SESSION_SCRIPT = [
   "    process.stdout.write(rows.join('') + end + '\\n')",
   '  }',
   '})',
+].join('\n')
+
+/** Rung 3's probe: the module loads, and a value given by `--env` arrives (the scripts above take theirs that way). */
+const NODE_PROBE_SCRIPT = [
+  "require('node:sqlite')",
+  'const { env } = process',
+  "if (env.KOVO_SQLITE_PROBE !== 'ok') process.exit(1)",
 ].join('\n')
 
 /** Helper probe: the file's owner `uid:gid` as the helper (sharing the app volumes) sees it. */
@@ -125,12 +220,22 @@ const scriptArgs = (conn: SqliteConnection, sql: string, access: SqliteAccess): 
   sql,
 ]
 
-/** The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in (`-i`: a stdin session). */
-function helperRun(container: string, user: string, stdin: 'closed' | 'open' = 'closed'): string[] {
+/**
+ * The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in (`-i`: a stdin session). A
+ * `read` cannot write the app's volumes; a `write` can, and so rightly blocks an `S_0` freeze while it runs. For a
+ * run, its lab booted or attached, it carries the run's labels, so a fork never takes Kovo's own helper for a service of the target.
+ */
+function helperRun(
+  { container, helperImage = SQLITE_HELPER_IMAGE, runId }: SqliteConnection,
+  user: string,
+  access: SqliteAccess,
+  stdin: 'closed' | 'open' = 'closed',
+): string[] {
   return [
     'run',
     ...(stdin === 'open' ? ['-i'] : []),
     '--rm',
+    ...(runId === undefined ? [] : labHelperRunLabels(runId, LAB_SQLITE_HELPER_ROLE)),
     '--network',
     'none',
     '--read-only',
@@ -138,13 +243,15 @@ function helperRun(container: string, user: string, stdin: 'closed' | 'open' = '
     'ALL',
     '--security-opt',
     'no-new-privileges',
+    ...UNLOGGED,
     '--user',
     user,
     '--pull',
     'missing',
+    ...(access === 'read' ? ['--tmpfs', `${WAL_COPY_DIR}:rw,noexec,nosuid,nodev`] : []),
     '--volumes-from',
-    container,
-    SQLITE_HELPER_IMAGE,
+    access === 'read' ? `${container}:ro` : container,
+    helperImage,
   ]
 }
 
@@ -175,7 +282,7 @@ export function sqliteClientArgv(
         'python3',
         '-I',
         '-c',
-        PYTHON_SCRIPT,
+        `${PYTHON_OPEN}\n${PYTHON_ONE_SHOT}`,
         ...scriptArgs(conn, sql, access),
       ]
     case 'node_sqlite':
@@ -183,6 +290,12 @@ export function sqliteClientArgv(
         'exec',
         '--env',
         'NODE_OPTIONS=',
+        '--env',
+        `KOVO_SQLITE_FILE=${conn.file}`,
+        '--env',
+        `KOVO_SQLITE_ACCESS=${access}`,
+        '--env',
+        `KOVO_SQLITE_SQL=${sql}`,
         conn.container,
         'node',
         '--experimental-sqlite',
@@ -193,12 +306,13 @@ export function sqliteClientArgv(
       ]
     case 'helper_container':
       return [
-        ...helperRun(conn.container, client.user),
+        ...helperRun(conn, client.user, access),
         'python3',
         '-I',
         '-c',
-        PYTHON_SCRIPT,
+        `${PYTHON_OPEN_RO_MOUNT}\n${PYTHON_ONE_SHOT}`,
         ...scriptArgs(conn, sql, access),
+        ...(access === 'read' ? [WAL_COPY_DIR] : []),
       ]
     default:
       return assertNever(client)
@@ -207,76 +321,26 @@ export function sqliteClientArgv(
 
 /** The structured engine argv of one long-lived READ-ONLY session on `conn.file` through `client`, fed over stdin. */
 export function sqliteSessionArgv(conn: SqliteConnection, client: SqliteClient): string[] {
-  const python = ['python3', '-I', '-c', PYTHON_SESSION_SCRIPT, conn.file]
+  const python = (open: string) => ['python3', '-I', '-c', `${open}\n${PYTHON_SESSION}`, conn.file]
   switch (client.kind) {
     case 'sqlite3_cli': {
       const flags = ['-batch', '-bail', '-noheader', '-readonly']
       return ['exec', '-i', conn.container, 'sqlite3', ...flags, conn.file]
     }
     case 'python3_stdlib':
-      return ['exec', '-i', conn.container, ...python]
+      return ['exec', '-i', conn.container, ...python(PYTHON_OPEN)]
     case 'node_sqlite':
       return [
-        ...['exec', '-i', '--env', 'NODE_OPTIONS=', conn.container],
+        ...['exec', '-i', '--env', 'NODE_OPTIONS=', '--env', `KOVO_SQLITE_FILE=${conn.file}`],
+        conn.container,
         ...['node', '--experimental-sqlite', '-e', NODE_SESSION_SCRIPT, '--', conn.file],
       ]
     case 'helper_container':
-      return [...helperRun(conn.container, client.user, 'open'), ...python]
-    default:
-      return assertNever(client)
-  }
-}
-
-/** How long an online backup waits for a lock another connection holds before the reset is refused. */
-export const SQLITE_RESET_BUSY_MS = 1_000
-
-/** A `sqlite3` dot-command argument: its double-quoted form resolves backslash escapes. */
-const dotArgument = (text: string): string =>
-  `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
-
-/**
- * Rung 2's online backup: `backup` alone retries a busy file without end, so its progress callback ends it on the first
- * step (after the connection's own `timeout`) answering `SQLITE_BUSY` (5) or `SQLITE_LOCKED` (6).
- */
-const PYTHON_BACKUP_SCRIPT = [
-  'import sqlite3, sys',
-  'from urllib.parse import quote',
-  'f, s, t = sys.argv[1:4]',
-  "o = lambda p, m: sqlite3.connect('file:' + quote(p) + '?mode=' + m, uri=True, isolation_level=None, timeout=int(t) / 1000)",
-  'def busy(status, remaining, total):',
-  '    if status in (5, 6):',
-  "        raise sqlite3.OperationalError('SQLITE_BUSY')",
-  "o(s, 'ro').backup(o(f, 'rw'), progress=busy)",
-].join('\n')
-
-/** The argv writing `s0File` over `conn.file` in place, or the rung that has no bounded backup. */
-export type SqliteBackup =
-  | { readonly kind: 'argv'; readonly argv: string[] }
-  | { readonly kind: 'unsupported'; readonly rung: SqliteClientRung }
-
-/** SQLite's online backup of `s0File` onto `conn.file` through `client`: same inode, under SQLite's own locks. */
-export function sqliteBackupArgv(
-  conn: SqliteConnection,
-  client: SqliteClient,
-  s0File: string,
-): SqliteBackup {
-  switch (client.kind) {
-    case 'sqlite3_cli': {
-      const flags = ['-batch', '-bail', '-cmd', `.timeout ${SQLITE_RESET_BUSY_MS}`]
-      const restore = `.restore main ${dotArgument(s0File)}`
-      return {
-        kind: 'argv',
-        argv: ['exec', conn.container, 'sqlite3', ...flags, conn.file, restore],
-      }
-    }
-    case 'python3_stdlib': {
-      const python = ['python3', '-I', '-c', PYTHON_BACKUP_SCRIPT]
-      const args = [conn.file, s0File, String(SQLITE_RESET_BUSY_MS)]
-      return { kind: 'argv', argv: ['exec', conn.container, ...python, ...args] }
-    }
-    case 'node_sqlite':
-    case 'helper_container':
-      return { kind: 'unsupported', rung: client.kind }
+      return [
+        ...helperRun(conn, client.user, 'read', 'open'),
+        ...python(PYTHON_OPEN_RO_MOUNT),
+        WAL_COPY_DIR,
+      ]
     default:
       return assertNever(client)
   }
@@ -288,9 +352,14 @@ export const sqliteScriptFrame = (sql: string, sentinel: string): string =>
 
 /**
  * The no-op argv proving `rung` runs in (or, for the helper, beside) `conn.container`; it exits 0 only when the
- * client and its SQLite module load. The helper probe prints the file's owner `uid:gid` as seen through the volumes.
+ * client and its SQLite module load. The helper probe prints the file's owner `uid:gid` as seen through the volumes; it
+ * runs as `probeUser` (numeric non-root `uid:gid`), which no other rung reads.
  */
-export function sqliteClientProbeArgv(conn: SqliteConnection, rung: SqliteClientRung): string[] {
+export function sqliteClientProbeArgv(
+  conn: SqliteConnection,
+  rung: SqliteClientRung,
+  probeUser: string = SQLITE_HELPER_PROBE_USER,
+): string[] {
   switch (rung) {
     case 'sqlite3_cli':
       return ['exec', conn.container, 'sqlite3', '-version']
@@ -301,21 +370,16 @@ export function sqliteClientProbeArgv(conn: SqliteConnection, rung: SqliteClient
         'exec',
         '--env',
         'NODE_OPTIONS=',
+        '--env',
+        'KOVO_SQLITE_PROBE=ok',
         conn.container,
         'node',
         '--experimental-sqlite',
         '-e',
-        "require('node:sqlite')",
+        NODE_PROBE_SCRIPT,
       ]
     case 'helper_container':
-      return [
-        ...helperRun(conn.container, SQLITE_HELPER_PROBE_USER),
-        'python3',
-        '-I',
-        '-c',
-        STAT_SCRIPT,
-        conn.file,
-      ]
+      return [...helperRun(conn, probeUser, 'read'), 'python3', '-I', '-c', STAT_SCRIPT, conn.file]
     default:
       return assertNever(rung)
   }
@@ -330,8 +394,9 @@ export const SQLITE_CLIENT_RUNGS: readonly SqliteClientRung[] = [
 ]
 
 /**
- * The helper's run-as identity from the probe's `uid:gid` owner line: the owner itself when non-root (a root group
- * maps to `nogroup`), else the unprivileged probe identity (a root-owned file then stays read-only: writes fail closed).
+ * The helper's run-as identity from a `uid:gid` line (the probe's owner line, or a container's configured user): each
+ * id itself when non-root, else the unprivileged probe identity's (`nobody` / `nogroup`). A root-owned file keeps its
+ * non-root group, so a group-readable one stays readable; writes to it fail closed unless that group may write.
  * Null when the line is not one numeric `uid:gid`.
  */
 export function helperUserOf(ownerLine: string): string | null {
@@ -340,8 +405,7 @@ export function helperUserOf(ownerLine: string): string | null {
   if (!match) return null
   const [uid, gid] = [Number(match[1]), Number(match[2])]
   if (!Number.isSafeInteger(uid) || !Number.isSafeInteger(gid)) return null
-  if (uid === 0) return SQLITE_HELPER_PROBE_USER
-  return `${uid}:${gid === 0 ? 65534 : gid}`
+  return `${uid === 0 ? 65534 : uid}:${gid === 0 ? 65534 : gid}`
 }
 
 function assertNever(value: never): never {

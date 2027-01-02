@@ -30,7 +30,12 @@ export interface RunPersonaCustodyBinding {
   readonly reauth: ReadonlyMap<string, PersonaReauth>
   readonly pool: Pick<
     PersonaSessionPool,
-    'has' | 'session' | 'rotate' | 'noteSuccess' | 'observeRotations'
+    | 'has'
+    | 'session'
+    | 'rotate'
+    | 'noteSuccess'
+    | 'observeRotations'
+    | 'observeBeforePeriodicRefresh'
   >
 }
 
@@ -54,6 +59,10 @@ export interface CustodyExchange {
   readonly wireCookies: WireSessionCookies
   /** Caller-set credential headers beside the vault carrier (`persona-caller-carrier.ts`; never session evidence). */
   readonly callerAuthHeaders: readonly string[]
+  /** Vault headers the broker left out, so that no persona credential rode the hop (never session evidence either). */
+  readonly withheldAuthHeaders: readonly string[]
+  /** The caller changed the login or may be ending the session itself (`isDeclaredHop`): it says nothing of its end. */
+  readonly declared: boolean
 }
 
 /** Escrow input planes: a sibling login's minted headers + the shared persona's current ones (absent: no credential). */

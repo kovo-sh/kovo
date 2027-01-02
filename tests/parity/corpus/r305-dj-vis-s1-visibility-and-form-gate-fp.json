@@ -5,8 +5,7 @@
   "description": "DJ-VIS S1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-2 request-plane closure). The member is refused GET /api/docs/doc_r9x (404) between two owner reads that serve it, is served a sibling record, is refused again after the probe, and the unfiltered GET /api/docs lists doc_r9x to the owner only; but the probe GET /api/docs?ids=doc_r9x&teamId=t_7 adds a team scope selector beyond R, so its rows may be the member's own team view of a shared record (an entitled scope), never a role bypass: visibility_framing_extension_unbound. Every other leg is present, so only the request-plane closure rejects it. The same transcript without the added selector confirms: tests/dj-vis-s1-visibility-premise.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

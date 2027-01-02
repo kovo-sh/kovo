@@ -42,20 +42,20 @@ for (const [name, acceptsForwardedIdentity] of [
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin' }) });
-        await kovo.diff({ probe: () => kovo.http('anonymous', {
-          method: 'GET', url: '/admin', headers: { 'x-forwarded-user': 'qa-reviewer' }
-        }) });
+        await kovo.control(() => kovo.users.anon.fetch('/admin'));
+        await kovo.probe(() => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }));
       `,
     })
     assert.ok(seen.includes(false), 'anonymous control reached the loopback target')
     assert.ok(seen.includes(true), 'forwarded-identity variant reached the loopback target')
-    assert.equal(out.confirmed, acceptsForwardedIdentity, JSON.stringify(out))
-    if (acceptsForwardedIdentity) {
-      assert.equal(out.round, 2)
-      assert.ok(out.receiptId)
-    } else {
-      assert.equal(out.receiptId, undefined, 'clean twin has no confirmed receipt')
-    }
+    // With no account, no wire fact shows whose data the bypass reached: the vulnerable build is a Tier 2 lead (its
+    // admission is `auth-bypass-wire-content.test.ts`), and the clean twin is refused before that question.
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(
+      out.reasonCode,
+      acceptsForwardedIdentity ? 'auth_bypass_content_unproven' : 'auth_bypass_probe_not_served',
+      JSON.stringify(out),
+    )
+    assert.equal(out.receiptId, undefined, 'no confirmed receipt')
   })
 }

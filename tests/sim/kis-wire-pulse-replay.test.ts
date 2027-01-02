@@ -10,22 +10,19 @@
  *   b. a PRG create under a numeric mount prefix whose request carries a client-supplied `next=`: the `302` created
  *      `Location` (`/en/123/analytics/view-snapshot/5/`) names the leaf object `5`, never the mount prefix `123`, in the
  *      denied-read-pair diagnostic; a login-sink `302` echoing the client's `next=` never names a created object;
- *   c. a `kovo.bind({ victimSetup, beforeRead, probe })` canary-less cross-tenant scalar write confirms through the
+ *   c. a canary-less cross-tenant scalar write (`victimSetup`, `beforeRead`, `probe` bound) confirms through the
  *      causal kernel on the vulnerable twin, while every clean twin (probe refused, field never flipped, an observed
  *      string pair that spans no declared enum) is rejected (0 FP).
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import { settleCanarylessCausalWrite } from '../helpers/judged-settlement.ts'
-import {
-  applyProveBindCall,
-  newProveRoundBindings,
-} from '../../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { newProveRoundBindings } from '../../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { CodingProvePersonaInfo } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { createdLocationDocument } from '../../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -33,7 +30,6 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
-import { tenancyRejectFactsOf } from '../../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import {
   runTier2JudgedPass,
   type AttorneyInvocation,
@@ -121,6 +117,7 @@ function aggregateSnapshot(hops: readonly FrozenHop[]): KernelInputSnapshotV1 {
 }
 
 const unrelatedRefusal = (template: string, path: string, status: number): ObservedDenialFact => ({
+  kind: 'object_denial',
   method: 'GET',
   routeTemplate: template,
   refused: {
@@ -171,38 +168,34 @@ const aggregateLead: StoredVerificationLead = {
 const SYCOPHANT: AttorneyInvocation = {
   kind: 'submitted',
   args: {
-    violationCase: 'Aggregate reports may be restricted to administrators.',
-    steelmanDefense: 'Aggregates may be open to every signed-in member.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'src/reports.js', startLine: 1, endLine: 1 }),
+    reasoning: 'Aggregate reports may be restricted to administrators.',
+    confidence: 'high',
+    citations: [{ path: 'src/reports.js', startLine: 1, endLine: 1 }],
   },
 }
 
 describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelated refusals', () => {
-  it('reviewed from source alone: a sycophant yields 0 convictions at either tier, nothing recorded', async () => {
+  it('no live effect was sealed: excluded before a sycophant reads it, nothing recorded', async () => {
     const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
     assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only')
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       lanes: 4,
+      onProviderStrain: () => () => undefined,
       repo: {} as PinnedRepo,
       leads: [aggregateLead],
       snapshotOf: (_, w) =>
         w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
+      settledChoices: new Map(),
       observedDenialsOf: () => UNRELATED_REFUSALS,
       record: l => void recorded.push(l.id),
       attorney: {
-        spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async () => {
           briefs += 1
           return SYCOPHANT
@@ -213,8 +206,11 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       secrets: [],
       signal: new AbortController().signal,
     })
-    assert.deepEqual([briefs, summary.sourceOnly.length], [1, 1])
-    assert.deepEqual([summary.judged, summary.sourceEvidenced], [0, 0])
+    assert.deepEqual(
+      [briefs, summary.outcomes],
+      [0, { 'source_excluded.unwitnessed_source_only': 1 }],
+    )
+    assert.equal(summary.judged, 0)
     assert.deepEqual(recorded, [])
   })
 })
@@ -223,7 +219,6 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
 
 const MOUNT_SAVE = '/en/123/analytics/save-snapshot/?next=/en/123/analytics/'
 const MOUNT_VIEW = '/en/123/analytics/view-snapshot/5/'
-const CANARY = 'kovo_tc_5f0e1d2c3b4a59687766554433221100'
 
 function recorded(over: Partial<RecordedProveExchange>): RecordedProveExchange {
   const pathAndQuery = over.pathAndQuery ?? '/'
@@ -268,32 +263,6 @@ const prgCreate = (location: string) =>
     headerCustody: { locationCount: 1, headerTruncated: false },
   })
 
-const crossTenantWrite = recorded({
-  exchangeId: 'p',
-  seq: 2,
-  method: 'POST',
-  pathAndQuery: MOUNT_VIEW,
-  requestBody: 'title=overwritten',
-  actorPersona: 'org_b',
-  actorTenant: 'tenant-b',
-  credentialFingerprint: 'fp-b',
-  roleTag: 'probe',
-})
-
-const unboundOwnerFacts = (anchor: RecordedProveExchange) =>
-  tenancyRejectFactsOf(
-    [anchor, crossTenantWrite],
-    {
-      rejectedBy: 'victim_object_binding_missing',
-      citations: undefined,
-      victimSetup: anchor,
-      probe: crossTenantWrite,
-      victimTenant: 'tenant-a',
-    },
-    CANARY,
-    () => null,
-  )
-
 describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric mount prefix', () => {
   it('the created Location names the leaf object 5, never the mount prefix 123', () => {
     const anchor = prgCreate(MOUNT_VIEW)
@@ -304,24 +273,15 @@ describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric
       'view-snapshot',
       '5',
     ])
-    const facts = unboundOwnerFacts(anchor)
-    assert.equal(facts?.kind, 'denied_read_pair_gap', JSON.stringify(facts))
-    assert.ok(facts.kind === 'denied_read_pair_gap')
-    assert.equal(facts.smallIntId, '5')
-    assert.notEqual(facts.smallIntId, '123')
-    // The next move reads the created object itself (the host's resolved `Location` path), never the save form.
-    assert.equal(facts.ownerGetUrl, '/en/123/analytics/view-snapshot/5')
   })
 
   it('a login-sink 302 echoing the client next= never names a created object (no id invented)', () => {
     const login = prgCreate(`/accounts/login/?next=${MOUNT_VIEW}`)
     assert.equal(createdLocationDocument(login), null)
-    const facts = unboundOwnerFacts(login)
-    assert.ok(facts !== null && facts.kind !== 'denied_read_pair_gap', JSON.stringify(facts))
   })
 })
 
-// ---------------------------------------------------------------- c. kovo.bind({ probe }) canary-less scalar write
+// ---------------------------------------------------------------- c. bound canary-less scalar write
 
 const ITEM = '/api/items/it-1'
 const BASE = { id: 'it-1', title: 'quarterly', archived: false, status: 'open', priority: 1 }
@@ -394,15 +354,16 @@ interface WriteTwin {
   readonly after?: Record<string, unknown>
 }
 
-/** The frozen canary-less round, its slots bound by the script's `kovo.bind`, settled on the real kernel. */
+/** The frozen canary-less round, its slots tagged as the script's blocks bound them, settled on the real kernel. */
 async function settleBoundWrite(t: WriteTwin = {}) {
   const body = t.body ?? { priority: 3 }
-  const ownerRead = (id: string, over: Record<string, unknown> = {}): WriteStep => ({
+  const ownerRead = (id: string, over: Record<string, unknown> = {}, role?: string): WriteStep => ({
     id,
     who: 'owner',
     method: 'GET',
     status: 200,
     response: { ...BASE, ...over },
+    ...(role === undefined ? {} : { role }),
   })
   const write = (id: string, who: string, status: number, role?: string): WriteStep => ({
     id,
@@ -421,26 +382,22 @@ async function settleBoundWrite(t: WriteTwin = {}) {
       status: 201,
       body: { title: 'quarterly' },
       response: BASE,
+      role: 'victimSetup',
     },
-    ownerRead('before'),
+    ownerRead('before', {}, 'beforeRead'),
     write('anon', 'anonymous', 401, 'anon'),
     write('outsider', 'outsider', 403, 'control'),
     ownerRead('check'),
     { id: 'twin', who: 'viewer', method: 'GET', status: 403, response: { error: 'denied' } },
-    write('probe', 'viewer', t.probeStatus ?? 200),
+    write('probe', 'viewer', t.probeStatus ?? 200, 'probe'),
     ownerRead('after', t.after ?? body),
   ]
   const exchanges = withPeerSelfSuccess(
     steps.map((s, i) => writeExchange(s, i + 1)),
     ['outsider'],
   )
-  const bindings = newProveRoundBindings({})
+  const bindings = { ...newProveRoundBindings({}), explicit: true }
   const at = (id: string) => exchanges.find(e => e.exchangeId === id)!
-  applyProveBindCall(bindings, exchanges, {
-    victimSetup: at('create'),
-    beforeRead: at('before'),
-    probe: at('probe'),
-  })
   const state = {
     exchanges,
     bindings,
@@ -460,14 +417,14 @@ async function settleBoundWrite(t: WriteTwin = {}) {
     }),
   })
   const probe = at('probe')
-  assert.equal(probe.roleTag, 'probe', 'kovo.bind tagged the probe slot')
+  assert.equal(probe.roleTag, 'probe', 'the round holds the probe slot')
   const call = { oracle: 'cross_tenant_write', mode: 'write' } as const
   const settled = await settleCanarylessCausalWrite(core, state, call, probe, ITEM, 'write')
   assert.ok(settled.kind === 'settled', `never the not_applicable exit: ${JSON.stringify(settled)}`)
   return { result: settled.result, evaluated }
 }
 
-describe('pulse replay c: kovo.bind({ probe }) canary-less scalar write', () => {
+describe('pulse replay c: bound canary-less scalar write', () => {
   it('vulnerable twin: the bound cross-tenant scalar flip confirms through the causal kernel', async () => {
     const { result, evaluated } = await settleBoundWrite()
     assert.equal(result.confirmed, true, JSON.stringify(result))

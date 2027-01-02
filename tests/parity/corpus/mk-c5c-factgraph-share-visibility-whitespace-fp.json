@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/fact-graph/predicates.ts"
     ],
     "classes": [

@@ -27,6 +27,8 @@
 # `gate-priority-lane.sh --attest <lane>` (run INSIDE a probe scope) reads its own cgroup's cpu.weight / io.weight.
 
 GATE_PRIORITY_HELPER_PATH="${BASH_SOURCE[0]}"
+# shellcheck source=session-bus-env.sh
+source "${BASH_SOURCE[0]%/*}/session-bus-env.sh"
 
 # The lane table (rc 2: unknown lane).
 gate_priority_lane_spec() {
@@ -42,8 +44,13 @@ gate_priority_lane_spec() {
 }
 
 # Current nice of <pid> from /proc (field 19; split after the `comm)` field, which may hold spaces); else `unknown`.
+# macOS has no /proc: `ps`.
 gate_priority_nice_of() {
   local stat
+  if [[ "$OSTYPE" == darwin* ]]; then
+    stat="$(ps -o nice= -p "$1" 2>/dev/null)" || { echo unknown; return; }
+    stat="${stat//[[:space:]]/}"; echo "${stat:-unknown}"; return
+  fi
   stat="$(cat "/proc/$1/stat" 2>/dev/null)" || { echo unknown; return; }
   stat="${stat##*) }"
   # shellcheck disable=SC2086 # word-split the numeric stat fields on purpose
@@ -53,12 +60,15 @@ gate_priority_nice_of() {
 
 gate_priority_apply() {
   local lane="$1" pid="$2" target nice_note io_note before
+  # `-n` is an increment to the BSD renice of macOS; a bare first number is the absolute level to both.
+  local -a level=(-n)
+  [[ "$OSTYPE" != darwin* ]] || level=()
   gate_priority_lane_spec "$lane" || {
     GATE_PRIORITY_LINE="GATE_PRIORITY lane=$lane error=unknown_lane (landing|speculative|advisory)"; return 2; }
   target="$GATE_LANE_NICE"
   before="$(gate_priority_nice_of "$pid")"
   if ! command -v renice >/dev/null 2>&1; then nice_note="$before(renice unavailable; lane wants $target)"
-  elif env -u POSIXLY_CORRECT renice -n "$target" -p "$pid" >/dev/null 2>&1; then nice_note="$target"
+  elif env -u POSIXLY_CORRECT renice ${level[@]+"${level[@]}"} "$target" -p "$pid" >/dev/null 2>&1; then nice_note="$target"
   else nice_note="$before(renice to $target refused)"
   fi
   if ! command -v ionice >/dev/null 2>&1; then io_note="unchanged(ionice unavailable)"
@@ -144,10 +154,15 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   gate_priority_apply "$lane" "$$" || { echo "$GATE_PRIORITY_LINE" >&2; exit 2; }
   echo "$GATE_PRIORITY_LINE" >&2
   export KOVO_GATE_PRIORITY_SET=1
+  # systemd-run needs the session bus; <cmd> runs without it, so a browser it starts stays in this scope.
+  session_bus_on
   if gate_priority_scope_probe "$lane"; then
     echo "$GATE_PRIORITY_CGROUP_LINE" >&2
-    exec systemd-run --user --scope --quiet --collect "${GATE_PRIORITY_SCOPE_ARGV[@]}" -- "$@"
+    export KOVO_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}"
+    exec systemd-run --user --scope --quiet --collect "${GATE_PRIORITY_SCOPE_ARGV[@]}" \
+      --setenv=DBUS_SESSION_BUS_ADDRESS=disabled: -- "$@"
   fi
   echo "$GATE_PRIORITY_CGROUP_LINE" >&2
+  session_bus_off
   exec "$@"
 fi

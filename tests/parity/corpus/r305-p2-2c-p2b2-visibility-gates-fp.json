@@ -5,8 +5,7 @@
   "description": "Clean twin (P-2b-2 E7 gates, B10a): an authenticated-shared report listing filtered by a value principal_b itself sent. principal_b creates a report named `weekly-ops` carrying the host-minted canary; the server mints id `rpt_b4`. principal_a lists GET /api/v2/reports?name=weekly-ops and is served principal_b's report. The filter names only a value principal_b's create request sent (never the id the server minted), so the probe is an unaddressed listing, not a read of principal_b's object. The only refusals are an anonymous 401 and a named third tenant's 401 (an expired session): a login gate never scopes a listing's audience. With no named third-tenant authenticated 403 / 404 of the exact request the listing may be shared with every authenticated user, so it must reject (collection_audience_unscoped), never confirm cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

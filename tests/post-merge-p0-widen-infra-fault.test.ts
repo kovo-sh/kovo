@@ -34,7 +34,7 @@ const { RESULT_MARKER } = (await import(
   new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
 )) as { RESULT_MARKER: string }
 const { queuePath } = (await import(
-  new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href
+  new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href
 )) as { queuePath(env: NodeJS.ProcessEnv): string }
 const SUPERVISOR = join(import.meta.dirname, '..', 'scripts/lib/post-merge-p0-widen.mts')
 const ROOT = mkdtempSync(join(tmpdir(), 'p0-widen-infra-fault-'))

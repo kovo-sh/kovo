@@ -5,7 +5,7 @@
   "description": "EXP-B4 R3-05 rejecting FP (intra_tenant_rbac_bfla): a declared_policy premise the host did not bind (hostVerified false, missing or malformed policyDigest, bare /** pattern, wildcard rule id) must reject even over a full member-rotates-owner-secret marker readback. b4Pins carry the oracle-level FP variants plus the confirming host-bound clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

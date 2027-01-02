@@ -20,6 +20,7 @@ import { installHydrationLatch, waitHydratedAndSettled } from './hydration-latch
 import { spawnKovoServer } from './kovo-server.ts'
 import type { KovoServerProcess } from './kovo-server.ts'
 import { seedEnabledModelProfile } from './seed-model-profile.ts'
+import { mountOpenProjectSource } from './ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 export const CI_MULT = process.env.CI ? 2 : 1
@@ -158,7 +159,7 @@ const LONG_NAME = (
   .slice(0, 180)
 const LONG_HOST =
   'https://very-long-unbroken-subdomain-for-tenant-routing-and-regional-failover-0.api.acme-enterprise-customer-identity.example'
-const ORIGINS = ['https://app.acme-cloud.example', 'https://api.acme-cloud.example', LONG_HOST]
+const ORIGINS = ['https://app.acme-cloud.localhost', 'https://api.acme-cloud.localhost', LONG_HOST]
 const DAY = 86_400_000
 
 export interface Seeded {
@@ -241,14 +242,14 @@ function seedStressRun(dataDir: string, runId: string): Seeded {
 
     const insX = db.prepare(
       `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method, path_and_query,
-         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at)
-       VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?)`,
+         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at, extent)
+       VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?, 'whole')`,
     )
     const methods = ['GET', 'POST', 'OPTIONS', 'PATCH', 'DELETE']
     const respHeaders = {
       'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
       'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
-      'access-control-allow-origin': 'https://app.acme-cloud.example',
+      'access-control-allow-origin': 'https://app.acme-cloud.localhost',
       'x-request-correlation-identifier-for-distributed-tracing-pipeline': 'a'.repeat(120),
     }
     for (let i = 0; i < 30; i += 1) {
@@ -397,7 +398,6 @@ export const VIEWS = (s: Seeded) => [
   { name: 'findings-degenerate', path: `/runs/${s.runId}?view=findings&sel=finding:f-11` },
   { name: 'traffic-drawer', path: `/runs/${s.runId}?view=exchanges&sel=exchange:x-0` },
   { name: 'activity', path: `/runs/${s.runId}?view=activity` },
-  { name: 'queue', path: `/runs/${s.runId}?view=queue` },
   { name: 'consent', path: `/runs/${s.consentRunId}?view=overview` },
   { name: 'empty-complete', path: `/runs/${s.emptyRunId}?view=overview` },
 ]
@@ -571,6 +571,8 @@ export interface RunWorkbenchHarness {
   readonly seeded: Seeded | undefined
   /** Uncaught page errors from every page this suite opened. */
   readonly pageErrors: readonly string[]
+  /** Write extra rows into the served database. */
+  withDb(fn: (db: DatabaseSync) => void): void
   open(
     combo: Combo,
     path: string,
@@ -615,6 +617,7 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
       await page.getByLabel('Sites').fill(ORIGINS.slice(0, 2).join('\n'))
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible' })
@@ -635,6 +638,11 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
     await browser?.close().catch(() => undefined)
     await kovo?.stop().catch(() => undefined)
   })
+
+  const writeDb = (fn: (db: DatabaseSync) => void): void => {
+    assert.ok(kovo, 'the server runs')
+    withDb(kovo.dataDir, fn)
+  }
 
   async function open(
     combo: Combo,
@@ -683,6 +691,7 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
       return seeded
     },
     pageErrors,
+    withDb: writeDb,
     open,
   }
 }

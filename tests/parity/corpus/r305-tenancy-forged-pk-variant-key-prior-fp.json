@@ -5,9 +5,10 @@
   "description": "FIX-C10V8-TENANCY-PK-ID-KEY bypass variant: a NON-echoing victim create under `/api/accounts/` returns `{pk: 42}`, but an earlier owner listing already returned the same object as `{account_pk: 42}` (a key the created-id grammar normalizes to the same created-id key set). The value was not minted by the create. The first-sight walk must compare normalized created-id keys, not the raw create key, so the oracle must reject with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

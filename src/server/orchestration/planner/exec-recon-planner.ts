@@ -1,5 +1,5 @@
 import { endpointSources } from '../../../domain.ts'
-import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'; export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
+import { isErr } from '../../core/fx/result.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import { resolveRunPersonas } from '../../boundary/custody/vault.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
@@ -104,22 +104,21 @@ export class ExecReconPlanner {
     const approvedOrigins = new Set(approvedAssets.map(a => a.origin))
     if (freshRun.phase0CompletedAt) return this.recordPhase0Skipped(run.id, 'already_mapped')
     if (approvedOrigins.size === 0) return
-    const { claimed, job } = claimThreatModelWorker(host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
-      `Map the deterministic surface (endpoints, JS, forms, subdomains) of ${approvedAssets.length} approved hosts before planning.`)
-    try {
-      const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
-      const { reposDir } = host.projectReposMount(freshRun.projectId)
-      const ctx = { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets }
-      const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
-      if (host.storage.worker(claimed.id).status !== 'running') return
-      const latest = host.storage.run(freshRun.id)
-      const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
-      host.completeWorker(claimed, latest, latest.phase0CompletedAt
-        ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
-        : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
-    } finally {
-      host.active.delete(claimed.id)
-    }
+    using scope = new DisposableStack()
+    const { claimed, job } = claimThreatModelWorker(scope, host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
+      `Map the deterministic surface (endpoints, JS, forms) of ${approvedAssets.length} approved hosts before planning.`)
+    const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
+    const mount = host.readReposMount(freshRun.projectId)
+    // A folder that cannot be read is still handed over: the walk of it records why.
+    const { reposDir } = isErr(mount) ? mount.error : mount.value
+    const ctx = { job, claimed, approvedOrigins, reposDir, grant, secrets }
+    const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
+    if (host.storage.worker(claimed.id).status !== 'running') return
+    const latest = host.storage.run(freshRun.id)
+    const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
+    host.completeWorker(claimed, latest, latest.phase0CompletedAt
+      ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
+      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
   }
 
   startCoordinator(run: Run, profiles: readonly ResolvedModelProfile[]) {

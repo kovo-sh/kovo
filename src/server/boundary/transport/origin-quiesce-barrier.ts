@@ -16,6 +16,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import {
   ORIGIN_QUIESCE_HOLD_MAX_MS,
   ORIGIN_QUIESCE_WAIT_MAX_MS,
@@ -48,6 +49,8 @@ export interface OriginQuiesceHop {
   /** Idempotent; a mutating hop (blocking every exclusive drain) or `PASSIVE_READ` hop (blocking an `exclusive_burst`
    * drain) counts as in flight until released. */
   release(): void
+  /** The hop goes on when its lease ends, so that end never retires it: the next exclusive drain waits for it. */
+  outliveLease(): void
 }
 
 export interface OriginQuiesceCounters {
@@ -94,6 +97,10 @@ const quiesceError = (code: OriginQuiesceErrorCode, detail: string) =>
   new OriginQuiesceError(code, detail)
 
 export class OriginQuiesceError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'OriginQuiesceError')
+  }
+
   readonly code: OriginQuiesceErrorCode
   constructor(code: OriginQuiesceErrorCode, detail: string) {
     super(`origin quiesce barrier: ${code}: ${detail}`)
@@ -143,7 +150,11 @@ interface Lane {
   epoch: number
   holder: LeaseState | null
   readonly queue: Waiter[]
-  readonly liveMutations: Set<{ readonly token: string; uncertain: boolean }>
+  readonly liveMutations: Set<{
+    readonly token: string
+    uncertain: boolean
+    outlivesLease: boolean
+  }>
   /** In-flight `PASSIVE_READ` hops (one record per hop, deleted on its release); `retired` = a stalled drain gave up. */
   readonly liveReads: Set<{ readonly token: string; retired: boolean }>
   readonly leases: Set<LeaseState>
@@ -314,7 +325,7 @@ class OriginQuiesceBarrier {
     const lane = lease.lane
     let retired = 0
     for (const record of lane.liveMutations) {
-      if (record.token !== lease.token || record.uncertain) continue
+      if (record.token !== lease.token || record.uncertain || record.outlivesLease) continue
       record.uncertain = true
       lane.uncertainLive += 1
       retired += 1
@@ -332,6 +343,22 @@ class OriginQuiesceBarrier {
     if (lease.lane.holder !== lease || lease.holdDeadlineAt === null)
       return { kind: 'not_holding', state: lease.state }
     return { kind: 'holding', deadlineMs: lease.holdDeadlineAt }
+  }
+
+  /**
+   * Restart the revocation clock of the lease's live exclusive hold and return its new deadline. It never grants: a
+   * lease that holds nothing (revoked included) stays `not_holding`. For a lane no other worker can queue on (a round's
+   * private fork); on a shared lane a renewed hold would outlast its waiters' own ceiling.
+   */
+  renewHold(leaseToken: string): OriginQuiesceHoldDeadline {
+    const lease = this.#requireLease(leaseToken)
+    if (lease.lane.holder === lease && lease.holdDeadlineAt !== null) this.#armHoldClock(lease)
+    return this.holdDeadlineMs(leaseToken)
+  }
+
+  /** Read-only: whether a hop may still enter with `leaseToken` (neither released nor revoked). */
+  hasLiveLease(leaseToken: string): boolean {
+    return this.#leases.get(leaseToken)?.state === 'open'
   }
 
   snapshotLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
@@ -409,12 +436,16 @@ class OriginQuiesceBarrier {
       const release = () => {
         if (lane.liveReads.delete(read) && !this.#disposed) this.#pump(lane)
       }
-      return { epoch: lane.epoch, mutating, release }
+      return { epoch: lane.epoch, mutating, release, outliveLease: () => undefined }
     }
-    if (!mutating) return { epoch: lane.epoch, mutating, release: () => undefined }
+    if (!mutating)
+      return {
+        ...{ epoch: lane.epoch, mutating },
+        ...{ release: () => undefined, outliveLease: () => undefined },
+      }
     lane.epoch += 1
     lease.own += 1
-    const record = { token: lease.token, uncertain: false }
+    const record = { token: lease.token, uncertain: false, outlivesLease: false }
     lane.liveMutations.add(record)
     return {
       epoch: lane.epoch,
@@ -423,6 +454,9 @@ class OriginQuiesceBarrier {
         if (!lane.liveMutations.delete(record)) return
         if (record.uncertain) lane.uncertainLive -= 1
         if (!this.#disposed) this.#pump(lane)
+      },
+      outliveLease: () => {
+        record.outlivesLease = true
       },
     }
   }
@@ -463,12 +497,17 @@ class OriginQuiesceBarrier {
       lane.holder = lease
       lease.hold = waiter.exclusive
       this.#count(lease, 'exclusive_grants')
-      lease.holdDeadlineAt = this.#runtime.monotonicNow() + this.#holdMaxMs
-      lease.holdTimer = this.#runtime.schedule(this.#holdMaxMs, () => this.#revoke(lease), 'unref')
+      this.#armHoldClock(lease)
     } else {
       this.#count(lease, 'shared_grants')
     }
     this.#settleWaiter(waiter, this.#admit(lease, waiter.mutating, isPassive(waiter)))
+  }
+
+  #armHoldClock(lease: LeaseState): void {
+    lease.holdTimer?.dispose()
+    lease.holdDeadlineAt = this.#runtime.monotonicNow() + this.#holdMaxMs
+    lease.holdTimer = this.#runtime.schedule(this.#holdMaxMs, () => this.#revoke(lease), 'unref')
   }
 
   #failWaiter(waiter: Waiter, code: 'wait_timeout' | 'aborted'): void {

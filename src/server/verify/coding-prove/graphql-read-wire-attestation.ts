@@ -11,6 +11,7 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { inspectGraphqlRequestSlots, type GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
 
@@ -50,3 +51,14 @@ export function isWireAttestedGraphqlRead(
   if (results.length !== slots.length) return false
   return slots.every((slot, i) => slotAttested(slot, results[i]))
 }
+
+/** {@link isWireAttestedGraphqlRead} over a round's own recorded exchange. */
+export const isAttestedGraphqlReadExchange = (ex: RecordedProveExchange): boolean =>
+  isWireAttestedGraphqlRead({
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    requestHeaders: ex.requestHeaders,
+    rawRequestBody: ex.requestBody ?? null,
+    rawResponseBody: ex.responseBody,
+  })

@@ -87,8 +87,7 @@ export function hasDuplicateJsonKey(raw?: string): boolean {
 }
 
 /**
- * Canonical readback field each role-defining effect kind changes (effect kind -> changed field). Keys mirror the
- * kernel's `RoleDefiningEffectKind` union (core imports nothing upward; parity is pinned by
+ * Canonical readback field each role-defining effect kind changes (effect kind -> changed field; pinned by
  * `tests/recorded-exchange-port-canonical.test.ts`). Host-recorded before/after readbacks are matched against these
  * fields to attest which role-defining effect a rejected attempt actually produced.
  */

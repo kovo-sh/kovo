@@ -5,31 +5,27 @@
  *   - RBAC settlement (its `mutationCanary` marker pick): the two-marker round confirms on one probe only;
  *   - RBAC alive broker: no denial replay goes out beside several probes;
  *   - session-ending custody: broker re-auth is off (a re-minted login would mask the end).
- * Every settlement and broker hop is real: a 127.0.0.1 app <- `RequestBroker` <- the production prove host.
+ * A v2 script cannot tag two probes (its second `kovo.probe` is refused, pinned live), so the several-tags settlements
+ * run on hand-recorded rounds. Every other settlement and broker hop is real: a 127.0.0.1 app <- `RequestBroker` <- the production prove host.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import { framingHeadersOf } from '../../src/server/core/http/framing-headers.ts'
 import { attestHostVerifiedPremise } from '../../src/server/core/host-verified-premise.ts'
+import type { ProofScriptOutcome } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { decodeProtocolRequest } from '../../src/server/protocol/operation-ir.ts'
-import { PROOF_ROUND_IO } from '../../src/server/verify/coding-prove/prove-explore.ts'
-import { buildProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
-import { dispatchExchange } from '../../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
-import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { oracleModeContractsOf } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
   probeSlotOf,
 } from '../../src/server/verify/coding-prove/prove-probe-tag.ts'
-import { memberAliveProbeOf } from '../../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
+import { planSecondaryFkSettlement } from '../../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import {
-  brokeredReadRequest,
-  type DenialReplay,
-} from '../../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+  createProveHostKernel,
+  NO_ROLE_DENIAL_WITNESSES,
+} from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   roundSessionLifecycleOf,
@@ -41,7 +37,15 @@ import {
   serveTarget,
   type Twin,
 } from '../helpers/protocol-matrix-target.ts'
-import { proveHostTestPorts } from '../helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from '../helpers/judged-settlement.ts'
+import {
+  NO_ARM_IDENTITY,
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+  proveHostTestPorts,
+  sequentialRoundHostOrder,
+} from '../helpers/prove-host-test-ports.ts'
+import { markerMintForTest } from '../helpers/rbac-marker-mint.ts'
 import {
   loopbackBrokerSend,
   loopbackPersonaInfos,
@@ -83,6 +87,13 @@ const hop = (
   usedHandles: [],
   ...(roleTag === undefined ? {} : { roleTag }),
 })
+
+/** A second `kovo.probe` never reaches settlement: its block refuses the call, on any target. */
+function assertSecondProbeRefused(out: ProofScriptOutcome, where: string): void {
+  assert.equal(out.confirmed, false, where)
+  assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+  assert.match(out.hint ?? '', /a script proves one probe: call kovo\.probe once/)
+}
 
 describe('probeSlotOf', () => {
   it('closes the slot by arity and names every conflicting 1-based step', () => {
@@ -152,16 +163,15 @@ async function settleFk(t: TestContext, twin: Twin, extraProbe: boolean) {
   })
   const script = `
     const m = kovo.mint('mutationCanary')
-    const created = await kovo.http('org_a', '/api/projects', { method: 'POST', json: { name: 'core' } })
+    const created = await kovo.user('org_a').fetch('/api/projects', { method: 'POST', json: { name: 'core' } })
     const projectId = (await created.json()).id
-    const victim = await kovo.http('org_a', '/api/projects')
-    const base = await kovo.http('org_b', '/api/projects')
-    const before = await kovo.http('org_b', '/api/tasks')
-    const probe = await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } })
-    const after = await kovo.http('org_b', '/api/tasks')
-    afterEach(async () => kovo.http('org_b', '/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }))
-    kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/project_id' })
-    ${extraProbe ? "kovo.bind({ probe: await kovo.http('org_b', '/api/projects') })" : ''}
+    await kovo.control('victimSetup', () => kovo.user('org_a').fetch('/api/projects'))
+    await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/projects'))
+    const { probe } = await kovo.probe(
+      () => kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } }),
+      { observe: () => kovo.user('org_b').fetch('/api/tasks'), params: { fkLeafPath: '/project_id' } })
+    afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }))
+    ${extraProbe ? "await kovo.probe(() => kovo.user('org_b').fetch('/api/projects'))" : ''}
   `
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
@@ -182,12 +192,10 @@ async function settleRbac(t: TestContext, twin: Twin, extraProbe: boolean) {
     const id = await idOf(await call('admin', 'record.create', { note: 'seed' }))
     const planted = kovo.mint('mutationCanary')
     const marker = kovo.mint('mutationCanary')
-    const privilegedControl = await call('admin', 'record.update', { id, note: planted })
-    const beforeRead = await call('admin', 'record.get', { id })
-    const probe = await call('alice', 'record.update', { id, note: marker })
-    const afterRead = await call('admin', 'record.get', { id })
-    kovo.bind({ privilegedControl, beforeRead, probe, afterRead })
-    ${extraProbe ? "kovo.bind({ probe: await call('alice', 'record.get', { id }) })" : ''}
+    await kovo.control('privilegedControl', () => call('admin', 'record.update', { id, note: planted }))
+    await kovo.probe(() => call('alice', 'record.update', { id, note: marker }), {
+      observe: () => call('admin', 'record.get', { id }) })
+    ${extraProbe ? "await kovo.probe(() => call('alice', 'record.get', { id }))" : ''}
   `
   return host.runProofScript({
     oracle: 'intra_tenant_rbac',
@@ -207,96 +215,107 @@ async function settleRbac(t: TestContext, twin: Twin, extraProbe: boolean) {
 }
 
 describe('settlements over the probe slot', () => {
-  it('secondary FK: one probe confirms the vulnerable twin and rejects the clean twin', async t => {
+  it('secondary FK: one probe leaves open the vulnerable twin and rejects the clean twin', async t => {
     const vulnerable = await settleFk(t, 'vulnerable', false)
-    assert.equal(vulnerable.out.confirmed, true, JSON.stringify(vulnerable.out))
+    assert.equal(vulnerable.out.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable.out))
     const clean = await settleFk(t, 'clean', false)
     assert.equal(clean.out.confirmed, false)
     assert.notEqual(clean.out.reasonCode, 'ambiguous_probe_tag')
     assert.deepEqual([vulnerable.ambiguous, clean.ambiguous], [false, false])
   })
 
-  it('secondary FK: a second probe tag rejects ambiguous_probe_tag on both twins', async t => {
-    for (const twin of ['vulnerable', 'clean'] as const) {
-      const { out, ambiguous } = await settleFk(t, twin, true)
-      assert.equal(out.confirmed, false, twin)
-      assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
-      assert.match(out.hint ?? '', /steps #\d+, #\d+ all fill the probe slot/)
-      assert.ok(ambiguous, 'the fail-closed exit is counted')
-    }
+  it('secondary FK: a second kovo.probe is refused on both twins', async t => {
+    for (const twin of ['vulnerable', 'clean'] as const)
+      assertSecondProbeRefused((await settleFk(t, twin, true)).out, twin)
   })
 
-  it('RBAC with two markers: one probe settles, a second probe tag rejects ambiguous_probe_tag', async t => {
+  it('secondary FK: a second probe tag rejects ambiguous_probe_tag at settlement', () => {
+    const projectId = randomUUID()
+    const served = { id: projectId, name: 'core' }
+    const write = { title: 'm', project_id: projectId }
+    const json = (ex: RecordedProveExchange, res: unknown, req?: unknown) => ({
+      ...ex,
+      responseBody: JSON.stringify(res),
+      responseJson: res,
+      ...(req === undefined ? {} : { requestBody: JSON.stringify(req), requestJson: req }),
+    })
+    const attacker = { actorTenant: 'tenant-b' }
+    const probe = json(
+      { ...hop(2, 'POST', '/api/tasks', 'org_b', 'probe'), ...attacker },
+      { id: randomUUID(), ...write },
+      write,
+    )
+    const second = { ...hop(3, 'GET', '/api/projects', 'org_b', 'probe'), ...attacker }
+    const owner = json(hop(1, 'GET', '/api/projects', 'org_a', 'victimSetup'), {
+      projects: [served],
+    })
+    const plan = (exchanges: readonly RecordedProveExchange[]) => {
+      const counters: string[] = []
+      const out = planSecondaryFkSettlement({
+        exchanges,
+        adopted: [],
+        fkLeafPath: ['project_id'],
+        onCounter: name => void counters.push(name),
+      })
+      return { out, ambiguous: counters.includes(AMBIGUOUS_PROBE_SLOT_COUNTER) }
+    }
+    const one = plan([owner, probe])
+    assert.ok('probe' in one.out, JSON.stringify(one.out))
+    assert.equal(one.out.probe.exchangeId, 'ex-2')
+    const { out, ambiguous } = plan([owner, probe, second])
+    assert.ok('reasonCode' in out)
+    assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
+    assert.match(out.hint, /steps #2, #3 all fill the probe slot/)
+    assert.deepEqual([one.ambiguous, ambiguous], [false, true], 'the fail-closed exit is counted')
+  })
+
+  it('RBAC with two markers: one probe settles, a second kovo.probe is refused', async t => {
     const vulnerable = await settleRbac(t, 'vulnerable', false)
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     const clean = await settleRbac(t, 'clean', false)
     assert.equal(clean.confirmed, false)
     assert.notEqual(clean.reasonCode, 'ambiguous_probe_tag')
-    for (const twin of ['vulnerable', 'clean'] as const) {
-      const out = await settleRbac(t, twin, true)
-      assert.equal(out.confirmed, false, twin)
-      assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
-    }
+    for (const twin of ['vulnerable', 'clean'] as const)
+      assertSecondProbeRefused(await settleRbac(t, twin, true), twin)
   })
-})
 
-const MEMBER: LoopbackPersona = {
-  handle: 'member',
-  tenant: 'tenant-a',
-  role: 'member',
-  token: 'sess-member-a40b7c92de',
-}
-
-/** The alive broker's wire after a round that tagged `probes` GET hops, with one planned denial replay. */
-async function aliveWire(t: TestContext, probes: number) {
-  const wire: string[] = []
-  const origin = await startJsonFixture(t, [MEMBER], ({ url }) => {
-    wire.push(url.pathname)
-    return url.pathname === '/api/reports/9' ? [403, { error: 'forbidden' }] : [200, { id: 7 }]
-  })
-  const log = new HostFactLog()
-  const recording = bindRecordedEvidence(log, loopbackBrokerSend(t, origin, [MEMBER], log))
-  const counters: string[] = []
-  const core = buildProveHostCore({
-    ...proveHostTestPorts(recording.evidence),
-    runId: 'run-probe-slot-arity',
-    targetOrigin: origin,
-    personas: loopbackPersonaInfos([MEMBER]),
-    send: recording.send,
-    onCounter: name => void counters.push(name),
-  })
-  const round = { args: {} }
-  const io = PROOF_ROUND_IO
-  const { state } = openRoundSandbox(core, 1, 1, round, new Set(), new Map(), [], io, null)
-  for (let i = 1; i <= probes; i += 1)
-    await dispatchExchange(core, state, 'member', { url: `/api/records/${i}`, role: 'probe' })
-  wire.length = 0
-  const port = memberAliveProbeOf(core, state)
-  if (port.kind !== 'bound') return assert.fail(port.kind)
-  const framingHeaders = framingHeadersOf({}, () => false)
-  const alive = { origin, pathAndQuery: '/api/me', credKey: 'member', timeoutMs: 5_000 }
-  const denied: DenialReplay = {
-    method: 'GET',
-    pathAndQuery: '/api/reports/9',
-    framingHeaders,
-    body: null,
-    deniedExchangeId: 'prior-denial',
-    denial: 'wire_403',
-    separatingSuperior: null,
-  }
-  const request = { ...brokeredReadRequest({ ...alive, framingHeaders }), completion: [denied] }
-  await port.send(request, new AbortController().signal)
-  return { wire, ambiguous: counters.includes(AMBIGUOUS_PROBE_SLOT_COUNTER) }
-}
-
-describe('RBAC alive broker over the probe slot', () => {
-  it('one read probe replays the planned denial; none or several send the alive read alone', async t => {
-    assert.deepEqual(await aliveWire(t, 1), {
-      wire: ['/api/me', '/api/reports/9'],
-      ambiguous: false,
-    })
-    assert.deepEqual(await aliveWire(t, 0), { wire: ['/api/me'], ambiguous: false })
-    assert.deepEqual(await aliveWire(t, 2), { wire: ['/api/me'], ambiguous: true })
+  it('RBAC with two markers: a second probe tag rejects ambiguous_probe_tag at settlement', async () => {
+    const personas = [
+      { id: 'admin', tenant: 'tenant-a', role: 'admin' },
+      { id: 'alice', tenant: 'tenant-a', role: 'member' },
+    ]
+    const exchanges = [
+      hop(1, 'PUT', '/records/1', 'admin', 'privilegedControl'),
+      hop(2, 'PUT', '/records/1', 'alice', 'probe'),
+      hop(3, 'GET', '/records/1', 'alice', 'probe'),
+    ]
+    const sent: string[] = []
+    const out = await settleProveIntraTenantRbac(
+      {
+        kernel: createProveHostKernel(),
+        personas,
+        personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
+        roleWitnesses: NO_ROLE_DENIAL_WITNESSES,
+        ensureAnonControl: async () => void sent.push('anonymous control'),
+        kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
+        onCounter: () => undefined,
+        hostOrder: sequentialRoundHostOrder(() => exchanges),
+        smallDomainK6: NO_SMALL_DOMAIN_K6,
+        wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+        armIdentityOf: NO_ARM_IDENTITY,
+        originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
+      },
+      exchanges,
+      { oracle: 'intra_tenant_rbac', script: '' },
+      undefined,
+      markerMintForTest('kovo_rb_5e2a9c7b1d3f4a6c8e0b2d4f6a8c0e1d'),
+      [],
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
+    assert.match(out.hint ?? '', /steps #2, #3 all fill the probe slot/)
+    assert.deepEqual(sent, [], 'no host replay goes out beside several probes')
   })
 })
 

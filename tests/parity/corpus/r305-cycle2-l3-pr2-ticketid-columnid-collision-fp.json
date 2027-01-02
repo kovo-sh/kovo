@@ -5,11 +5,7 @@
   "description": "Cycle2-L3 PR-2 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): on `PATCH /api/columns/3/tickets/57` the in-window owner control repeats `{\"ticketId\":57,\"columnId\":3}`. With one-digit REST path parameters admitted, value-only binding would let both secondary leaves match path ids, yet `columnId` may itself be the in-window change (moving the ticket into a column the actor holds). Secondary keys never bind a path id; must reject with intervening_role_mutation. Clean twin (`id: 57` + marker) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

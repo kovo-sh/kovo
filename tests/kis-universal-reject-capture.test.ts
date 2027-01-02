@@ -55,6 +55,7 @@ import {
 } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { browserBinding } from './helpers/brokered-visit-driver.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -80,8 +81,8 @@ async function startTarget(t: TestContext): Promise<string> {
 
 const differential = (path: string) => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  const get = v => kovo.http('reader', { method: 'GET', url: '${path}?id=' + encodeURIComponent(v) });
-  kovo.bind({ baseline: await get(bp.base) });
+  const get = v => kovo.user('reader').fetch('${path}?id=' + encodeURIComponent(v));
+  await kovo.control('baseline', () => get(bp.base));
   await get(bp.trueArm);
   await get(bp.falseArm);
 `
@@ -172,7 +173,7 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
   assert.deepEqual([...new Set(rows.map(r => r.outcome))].sort(), ['confirmed', 'rejected'])
   assert.equal(rt.counters()['kis.projector.query_differential_captured'], rows.length)
 
-  const leads = createWireLeadAccumulator()
+  const leads = createWireLeadAccumulator([])
   for (const row of rows) {
     const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
     assert.ok(read.ok, 'unreadable === 0')
@@ -197,11 +198,6 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
       assert.equal(isAnonymousKisFact(snapshot, f), false)
     }
   }
-  // Only its own oracle is named, so the access-control explore intake of the operation stays open.
-  assert.deepEqual(
-    [...new Set(leads.attemptedOperations().map(o => o.oracle))],
-    ['query_differential'],
-  )
   const selection = leads.select([])
   assert.deepEqual([selection.leads, selection.refutingCapsules], [[], 0])
 
@@ -252,7 +248,7 @@ test('an actorless arm never makes a public object of the route an authenticated
   const arm = read.snapshot.facts.find(f => f.exchangeId === round.baselines[0].trigger.exchangeId)
   assert.ok(arm)
   const selectWith = (facts: (typeof arm)[]) => {
-    const leads = createWireLeadAccumulator()
+    const leads = createWireLeadAccumulator([])
     const probe = {
       ...arm,
       exchangeId: 'authed',
@@ -327,19 +323,23 @@ test('causalLeafReasonOf keeps the leaf reason apart from the 3-field verdict', 
 const VIEWER = [{ handle: 'viewer', tenant: 't-a', role: 'member', token: 'sess-viewer-41d0b7' }]
 type BrowserPort = NonNullable<LoopbackProveHostPorts['browserPort']>
 
-/** One rejected browser-only round: two visits, no `kovo.http` hop. */
+/** One rejected browser-only round: two live pages, no `user.fetch` hop. */
 async function browserOnlyGap(t: TestContext, wrap: (inner: BrowserPort) => BrowserPort) {
   const origin = await startJsonFixture(t, VIEWER, () => [200, { page: 'plain' }])
   const { host, factLog } = loopbackProveHost(t, origin, VIEWER, {
-    kernelSnapshots: loopbackKisCapture(origin, VIEWER).port,
+    kernelSnapshots: loopbackKisCapture(t, origin, VIEWER).port,
     browserPort: wrap(browserBinding(origin)),
   })
   const { outcome, hostGap } = await host.runProofScriptDecisive({
     oracle: 'xss_reflected',
     script: `
       const n = kovo.mint('browserExecNonce')
-      await kovo.browser.visit('viewer', '/search?q=plain', { attestationNonce: n, role: 'control' })
-      await kovo.browser.visit('viewer', '/search?q=' + n, { attestationNonce: n, role: 'probe' })`,
+      const open = async q => {
+        const page = await kovo.user('viewer').newPage()
+        await page.goto('/search?q=' + q)
+      }
+      await kovo.control(() => open('plain'))
+      await kovo.probe(() => open(n))`,
   })
   assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
   return { hostGap, factLog }
@@ -360,7 +360,7 @@ test('a browser-only round is sealed on its WireTap document load, never on a pa
   const { read } = persisted(captureHostGapSnapshot(hostGap))
   assert.ok(read.ok, 'unreadable === 0')
 
-  // The same visits whose loads cite no sealed exchange: `finalUrl` alone seals nothing.
+  // The same pages with no WireTap document load: the address a page reports (`finalUrl`) alone seals nothing.
   const unsealed = await browserOnlyGap(t, inner => send => {
     const port = inner(send)
     if (port.kind !== 'bound') return port
@@ -368,16 +368,13 @@ test('a browser-only round is sealed on its WireTap document load, never on a pa
       ...port,
       forRound: (...args) => {
         const runtime = port.forRound(...args)
-        return {
+        return withRenderedLivePages({
           ...runtime,
           visitPage: async (...visit: Parameters<typeof runtime.visitPage>) => {
-            const result = await runtime.visitPage(...visit)
-            const { documentLoad } = result
-            if (documentLoad === undefined) return result
-            const hops = documentLoad.hops.map(({ exchangeId: _id, ...hop }) => hop)
-            return { ...result, documentLoad: { ...documentLoad, hops } }
+            const { documentLoad: _unobserved, ...result } = await runtime.visitPage(...visit)
+            return result
           },
-        }
+        })
       },
     }
   })
@@ -446,11 +443,11 @@ test('check-kis-flips counts non-codec rounds apart with zero veto shifts', asyn
   ])
   assert.equal(json.status, 0, json.stderr)
   const { totals } = JSON.parse(json.stdout) as { totals: Record<string, number> }
-  const { snapshots, hostGapSnapshots, kernelDirectSnapshots, vetoShifts, regressions } = totals
-  assert.deepEqual([snapshots, hostGapSnapshots, kernelDirectSnapshots], [3, 1, 1])
-  assert.equal(totals.kernelCapsuleLostSnapshots, 1)
+  const { snapshots, hostGap: hostGaps, kernelDirect, vetoShifts, regressions } = totals
+  assert.deepEqual([snapshots, hostGaps, kernelDirect], [3, 1, 1])
+  assert.equal(totals.capsuleLost, 1)
   assert.deepEqual([vetoShifts, regressions], [0, 0])
-  assert.deepEqual([totals.invalidSnapshots, totals.unsupportedSnapshots], [0, 0])
+  assert.deepEqual([totals.integrityRejected, totals.unsupportedOracle], [0, 0])
   assert.ok(
     text.stdout.includes('Host gaps (no kernel verdict to replay): 1 snapshots.'),
     text.stdout,

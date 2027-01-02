@@ -3,7 +3,9 @@
  * server (no Docker, no network, temp dirs only):
  *   - every service's newest lines, both streams in the order they were written, stopped services included;
  *   - every value of `.kovo/.env` is replaced, also URL-, HTML- and JSON-escaped and as the lines of a PEM key;
- *   - nothing of Kovo's own containers or of another lab is ever asked for;
+ *   - nothing of what Kovo puts into every lab, or of another lab, is ever asked for;
+ *   - Kovo's Firebase sign-in service and its Supabase are read only when they are asked for by name;
+ *   - of `kovo-ext` only the requests its stand-ins refused are shown, and no value in their paths;
  *   - one service, `--tail` and `--since` reach the engine; a wrong one is a usage error that says what to pass.
  */
 import assert from 'node:assert/strict'
@@ -11,12 +13,13 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { auth0Refusal } from '../src/server/runtime/lab/lab-idp-auth0.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const load = rel => import(pathToFileURL(join(SRC, rel)).href)
 const { labProjectName } = await load('lab-boot.mjs')
-const { labSecretScrub } = await load('lab-logs.mjs')
+const { labSecretScrub } = await load('lab-secret-scrub.mjs')
 
 /** @param {number} second */
 const at = second => `2026-01-31T09:30:${String(second).padStart(2, '0')}.000000000Z`
@@ -27,8 +30,10 @@ const ok = stdout => ({ code: 0, stdout, stderr: '' })
 /** An engine whose containers are `rows`; `docker logs` answers `logs[id]`. Every call is recorded. */
 function fakeEngine(rows, logs) {
   const calls = []
-  const docker = async args => {
+  const docker = async (args, options) => {
     calls.push(args)
+    if (args[0] === 'logs')
+      assert.equal(options.newestLines, Number(args[args.indexOf('--tail') + 1]))
     if (args[0] === 'ps') {
       const wanted = args[args.indexOf('--filter') + 1].replace(
         'label=com.docker.compose.project=',
@@ -47,7 +52,7 @@ function fakeEngine(rows, logs) {
 }
 
 /** A lab of `web` and `db`, beside Kovo's own containers and another lab; `env` is its `.kovo/.env`. */
-function world(t, env, logs) {
+function world(t, env, logs, more = []) {
   const h = harness(t)
   mkdirSync(join(h.repo, '.kovo'))
   writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}')
@@ -61,6 +66,7 @@ function world(t, env, logs) {
       { project, id: 'c-gate', service: 'kovo-egress', status: 'Up 3 minutes (healthy)' },
       { project, id: 'c-trust', service: 'kovo-trust', status: 'Exited (0) 3 minutes ago' },
       { project, id: 'c-build', service: '', status: 'Up 1 minute' },
+      ...more.map(service => ({ project, id: `c-${service}`, service, status: 'Up 1 minute' })),
       { project: 'kovo', id: 'c-kovo', service: 'kovo', status: 'Up 1 hour' },
       { project: 'kovo-lab-other-0123abcd', id: 'c-other', service: 'web', status: 'Up 1 hour' },
     ],
@@ -114,6 +120,49 @@ test("every service's log in the order it was written, and only this lab's own s
     },
   ])
   assert.deepEqual(readIds(calls).sort(), ['c-db', 'c-web'])
+})
+
+test('the secure name of another service beside an error gets the name to write, and nothing else does', async t => {
+  const logs = { 'c-db': DB }
+  const { h, run } = world(t, '', logs, ['orders', 'supabase-kong'])
+  const slug = labProjectName(h.repo).replace('kovo-lab-', '')
+  const host = `orders.${slug}.localhost`
+  writeFileSync(join(h.repo, '.kovo', '.env'), `ORDERS_URL=http://${host}:3000\n`)
+  const said = async (line, service = 'web') => {
+    logs[`c-${service}`] = ok(lines([1, line]))
+    return /Between containers, .*/.exec((await run([service])).data.message)?.[0] ?? ''
+  }
+  const instead = (write, of = host) => `write \`${write}\` instead of \`${of}\``
+  for (const [line, write] of [
+    [
+      `[client 10.9.0.5:4321] cURL error 7: Failed to connect to ${host} port 3000 after 0 ms: Couldn't connect to server for http://${host}:3000/x`,
+      'http://orders:3000',
+    ],
+    [`Error: connect ECONNREFUSED 127.0.0.1:80 http://${host}/v1`, 'http://orders'],
+    [`https://${host}:8443/: Connection refused`, 'https://orders:8443'],
+    [`${host}: connection refused`, 'orders'],
+  ]) {
+    const text = await said(line)
+    assert.ok(text.includes(instead(write)), text)
+    assert.equal(text.split('instead of').length, 2, text)
+  }
+  const supabase = `supabase.${slug}.localhost`
+  assert.ok(
+    (await said(`Failed to connect to ${supabase} port 8000 after 0 ms`)).includes(
+      instead('http://supabase-kong:8000', supabase),
+    ),
+  )
+  for (const line of [
+    `Calling http://${host}:3000/x`,
+    `Failed to connect to orders port 3000 after 0 ms: Couldn't connect to server`,
+    `Failed to connect to orders.other-0123abcd.localhost port 3000 after 0 ms`,
+    `Failed to connect to pay.example port 443: Connection refused, referer: http://${host}:3000/`,
+    `connect() failed (111: Connection refused), upstream: "http://10.9.0.4:9000", host: "x", referrer: "http://${host}:3000/"`,
+    // The name did lead to the other container, which does not listen.
+    `connect ECONNREFUSED 10.9.0.4:3000 http://${host}:3000`,
+  ])
+    assert.equal(await said(line), '', line)
+  assert.equal(await said(`Failed to connect to ${host} port 3000`, 'orders'), '')
 })
 
 const SECRET = 'p&s <"w\'/+= d%'
@@ -226,8 +275,8 @@ test('one service, --tail and --since', async t => {
 test('a wrong service or range is a usage error, and nothing is read', async t => {
   const { calls, run } = world(t, '', {})
   for (const [flags, says] of [
-    [['api'], /no service "api"\. Its services: db, web\./],
-    [['kovo-ext'], /no service "kovo-ext"/],
+    [['api'], /no service "api"\. Its services: db, kovo-ext, web\./],
+    [['kovo-egress'], /no service "kovo-egress"/],
     [['--tail', '0'], /--tail must be a number of lines/],
     [['--since', '--follow'], /--since/],
     [['--since', 'yesterday'], /--since must be how long ago/],
@@ -238,6 +287,56 @@ test('a wrong service or range is a usage error, and nothing is read', async t =
     assert.match(data.message, says)
   }
   assert.deepEqual(readIds(calls), [])
+})
+
+test("Kovo's Firebase and Supabase are read by their names, and left out without one", async t => {
+  const copies = ['kovo-firebase', 'supabase-auth', 'supabase-migrate']
+  const { calls, run } = world(t, '', { 'c-web': ok(''), 'c-db': DB }, copies)
+  const { data } = await run([])
+  assert.deepEqual(
+    data.logs.map(log => log.name),
+    ['db', 'web'],
+  )
+  assert.match(
+    data.message,
+    /lines of db, web, .* by its name: kovo-ext, kovo-firebase, supabase-auth, supabase-migrate\./,
+  )
+  assert.deepEqual(readIds(calls).sort(), ['c-db', 'c-web'])
+
+  const said = Object.fromEntries(copies.map(name => [`c-${name}`, ok(lines([1, `${name} says`]))]))
+  const named = world(t, '', said, copies)
+  for (const name of copies) {
+    const { envelope, data: one } = await named.run([name])
+    assert.equal(envelope.status, 'ok', name)
+    assert.deepEqual(one.logs, [
+      { kind: 'read', name, state: 'Up 1 minute', lines: [`${name} says`] },
+    ])
+  }
+})
+
+test('kovo-ext shows which calls of Auth0 the lab lacks, and nothing that names a person or a ticket', async t => {
+  const ext = (method, path, status, error) => {
+    const headers = [['content-type', 'application/json']]
+    const answer = { status, headers, body: JSON.stringify({ error }) }
+    return `kovo-ext: ${auth0Refusal({ method, path }, answer)}`
+  }
+  const log = lines(
+    [1, 'kovo-ext: saved the records of ada@app-a.test'],
+    [2, ext('GET', '/api/v2/users/auth0%7Cada/organizations', 404, 'not_found')],
+    [3, ext('GET', '/api/v2/users/ada@app-a.test', 404, 'not_found')],
+    [4, ext('POST', '/oauth/token', 400, 'invalid_grant')],
+    [5, ext('GET', '/u/reset-verify/Zk3v9QxT', 404, 'not_found')],
+  )
+  const { calls, run } = world(t, '', { 'c-ext': ok(log) })
+  const { envelope, data } = await run(['kovo-ext'])
+  assert.equal(envelope.status, 'ok')
+  assert.deepEqual(data.logs[0].lines, [
+    'Auth0 stand-in: GET /api/v2/users/<id>/organizations is not in the lab (404)',
+    'Auth0 stand-in: GET /api/v2/users/<id> is not in the lab (404)',
+    'Auth0 stand-in: POST /oauth/token refused (400 invalid_grant)',
+    'Auth0 stand-in: GET /u/reset-verify/<id> is not in the lab (404)',
+  ])
+  assert.deepEqual(readIds(calls), ['c-ext'])
 })
 
 test('a lab that is down says how to boot it, and an unreachable engine how to start it', async t => {
@@ -255,4 +354,11 @@ test('a lab that is down says how to boot it, and an unreachable engine how to s
   assert.equal(dead.envelope.status, 'error')
   assert.match(dead.data.message, /Cannot connect to the Docker daemon/)
   assert.equal(dead.envelope.remediation[0].command, 'kovo setup --json')
+})
+
+test('a line written over many times gives no more lines than were asked for', async t => {
+  const bar = Array.from({ length: 500 }, (_, i) => `${i} %`).join('\r')
+  const { run } = world(t, '', { 'c-web': ok(lines([1, bar], [2, 'done'])), 'c-db': DB })
+  const { data } = await run(['web', '--tail', '3'])
+  assert.deepEqual(data.logs[0].lines, ['498 %', '499 %', 'done'])
 })

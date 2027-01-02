@@ -9,6 +9,7 @@
  *     `sensitive_disclosure` rounds, whose kernel reads credential / principal custody the loopback runtime does not hold
  *     (its redacted readback credential is pinned as `credential_weak` in `tests/na-t1-file-authsm-header.test.ts`).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -24,6 +25,7 @@ import {
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { GENERATED_PROJECTOR_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { ensureAuthContractCausalArms } from '../src/server/verify/coding-prove/prove-auth-contract-arms.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -51,6 +53,7 @@ const USERS = Object.keys(TOKENS) as User[]
 /** Every twin's own state (a twin never sees the other's writes). */
 const fresh = () => ({
   docs: [] as { id: string; owner: User; notes: string }[],
+  entries: [] as string[],
 })
 const states = { vuln: fresh(), clean: fresh() }
 
@@ -73,14 +76,23 @@ function answer(
     if (vuln) doseOffsetMs += seconds * 1000
     return [200, { rows: [{ id: 1 }] }]
   }
-  if (path === '/gateway')
-    return vuln && req.headers['x-original-url'] === '/healthz'
-      ? [200, { report: 'internal-ledger', rows: [1, 2, 3] }]
-      : [401, { error: 'unauthorized' }]
   const user = USERS.find(u => req.headers.authorization === `Bearer ${TOKENS[u]}`)
+  // The report lists what a signed-in user filed (`POST /entries`), so a bypass is proven by that user's own value.
+  if (path === '/gateway')
+    return user !== undefined || (vuln && req.headers['x-original-url'] === '/healthz')
+      ? [200, { report: 'internal-ledger', entries: state.entries }]
+      : [401, { error: 'unauthorized' }]
+  // The same rewrite header opens a page that holds nothing any user filed.
+  if (path === '/notice')
+    return req.headers['x-original-url'] === '/healthz'
+      ? [200, { report: 'service-notice', entries: ['maintenance-window-4417'] }]
+      : [401, { error: 'unauthorized' }]
   if (user === undefined) return [401, { error: 'unauthorized' }]
   const route = `${req.method} ${path}`
   switch (route) {
+    case 'POST /entries':
+      state.entries.push(String(body['reference']))
+      return [201, { saved: true }]
     // field_scope_rls: `?notes=` filters every document (vuln) or only the caller's own (clean).
     case 'POST /docs': {
       const doc = { id: `d${state.docs.length + 1}`, owner: user, notes: String(body['notes']) }
@@ -153,10 +165,26 @@ const CASES: readonly Case[] = [
     name: 'auth_state_machine single-hop (routed to the terminal settlement)',
     arm: 'auth_state_machine',
     oracle: 'auth_state_machine',
-    cleanReasons: ['oracle_disagreement'],
+    cleanReasons: ['auth_bypass_probe_not_served'],
     script: `
-      kovo.bind({ control: await kovo.http('anonymous', at('/gateway')) })
-      kovo.bind({ probe: await kovo.http('anonymous', at('/gateway'), { headers: { 'x-original-url': '/healthz' } }) })
+      const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } }
+      await kovo.control('victimSetup', () => kovo.user('alice').fetch(at('/entries'), entry))
+      await kovo.control('beforeRead', () => kovo.user('alice').fetch(at('/gateway')))
+      await kovo.control(() => kovo.users.anon.fetch(at('/gateway')))
+      await kovo.probe(() => kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }))
+    `,
+  },
+  {
+    // pmr-e651fc3e0834: no owner read, so the host canary the owner's write planted is the round's only content witness.
+    name: 'auth_state_machine single-hop over a planted canary alone',
+    arm: 'auth_state_machine',
+    oracle: 'auth_state_machine',
+    cleanReasons: ['auth_bypass_probe_not_served'],
+    script: `
+      const entry = { method: 'POST', json: { reference: kovo.mint('victimCanary') } }
+      await kovo.control('victimSetup', () => kovo.user('alice').fetch(at('/entries'), entry))
+      await kovo.control(() => kovo.users.anon.fetch(at('/gateway')))
+      await kovo.probe(() => kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }))
     `,
   },
   {
@@ -169,15 +197,13 @@ const CASES: readonly Case[] = [
       const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
       const ids = []
       for (const notes of c)
-        ids.push(String((await (await kovo.http('alice', at('/docs'), { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
-      for (const u of ['alice', 'bob']) await kovo.http(u, at('/docs'))
+        ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
+      for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await kovo.http('bob', at('/docs?notes=' + encodeURIComponent(notes))))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })
+      const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
+      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+      for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
+      await kovo.probe(() => list('none'), { params: { objectIds: ids } })
     `,
   },
   {
@@ -193,13 +219,28 @@ const CASES: readonly Case[] = [
     ],
     script: `
       const dose = kovo.mint('timingDose', { unitSeconds: 0.15 })
-      await kovo.http('anonymous', at('/items?id=1'))
-      await kovo.http('anonymous', at('/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')))
+      await kovo.users.anon.fetch(at('/items?id=1'))
+      await kovo.users.anon.fetch(at('/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')))
     `,
   },
 ]
 
 describe('live projector settlement', () => {
+  it('auth_state_machine single-hop: a served page without the planted canary proves no content', async () => {
+    const out = await rt.kernel.runProofScript({
+      oracle: 'auth_state_machine',
+      script: `
+        const entry = { method: 'POST', json: { reference: kovo.mint('victimCanary') } }
+        const rewrite = { headers: { 'x-original-url': '/healthz' } }
+        await kovo.control('victimSetup', () => kovo.user('alice').fetch('/clean/entries', entry))
+        await kovo.control(() => kovo.users.anon.fetch('/clean/notice'))
+        await kovo.probe(() => kovo.users.anon.fetch('/clean/notice', rewrite))
+      `,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'auth_bypass_content_unproven', JSON.stringify(out))
+  })
+
   for (const c of CASES)
     it(`${c.name}: the vulnerable target confirms, its clean twin rejects`, async () => {
       const prove = (twin: Twin) =>
@@ -333,6 +374,7 @@ async function settleRecorded(
     getRoleDenialWitnesses: {
       kind: 'bound',
       witnesses: () => [MANAGER_OVER_MEMBER],
+      vetoWitnesses: () => [],
       dispatchOrderOf: () => null,
     } as unknown as ProveRoleWitnessPort,
     kernelSnapshots: boundKernelSnapshotTestPort({
@@ -342,6 +384,7 @@ async function settleRecorded(
     onCounter: name => counters.push(name),
   })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     ...{ round: 1, explore: false, mints: new Map(), deltaMints: new Map(), deferred: [] },
     ...{ canaries: [{ handle: HANDLE, kind: 'victimCanary', plaintext: CANARY }], oobMints: [] },
@@ -482,10 +525,11 @@ describe('recorded rounds through settleRound', () => {
 describe('projector settlement structure', () => {
   const ARMS = ['auth_state_machine', 'field_scope_rls', 'timing_dose'] as const
 
-  it('the three arms settle synchronously', () => {
+  it('the three arms settle synchronously', async () => {
     const core = testProveHostCore()
     for (const arm of ARMS) {
       const state = {
+        choreography: newRoundChoreographyState(),
         hostClock: newRoundOrderClock(),
         ...{ round: 1, mints: new Map(), exchanges: [], canaries: [], seq: 1 },
         ...{ bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() } },
@@ -493,8 +537,13 @@ describe('projector settlement structure', () => {
       const input = { oracle: arm, script: '' }
       const round = { envelope: sealRoundEnvelope(core, state), core, state, input }
       // What the host's preparation hands each builder for an empty round (nothing to send).
+      const armed = await ensureAuthContractCausalArms(core, state, input)
       const out = {
-        auth_state_machine: () => GENERATED_PROJECTOR_SETTLEMENTS.auth_state_machine(round),
+        auth_state_machine: () =>
+          GENERATED_PROJECTOR_SETTLEMENTS.auth_state_machine({
+            ...round,
+            prepared: { kind: 'single_hop', armed },
+          }),
         field_scope_rls: () =>
           GENERATED_PROJECTOR_SETTLEMENTS.field_scope_rls({
             ...round,

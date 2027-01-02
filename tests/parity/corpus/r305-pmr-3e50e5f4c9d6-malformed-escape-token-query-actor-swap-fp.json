@@ -6,7 +6,7 @@
   "description": "R3-05 bypass pin for post-merge P0 pmr-3e50e5f4c9d6 (decodeUrlencodedPlane kept malformed % escapes): hop_1 (pre-seeded member_a) mints a share token and hop_2 switches to a DIFFERENT pre-seeded persona (helper_a) carrying it in a token-named query parameter beside a junk parameter with a malformed percent escape (`?token=<tok>&next=%zz`). A same-credential ablation control without the token is denied, so the value_binding read as live and the lenient URLSearchParams reading saw one well-formed `token` key, exempting hop_2 from actor_continuity and confirming. A malformed escape leaves the query unreadable (servers disagree on which parameters they read), so the plane is unreadable: the hop is never exempt, echo exclusion counts the query as lost, and the chain rejects at attacker_provenance / actor_continuity.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/self-role-grant.ts",
       "src/server/kernel/receipts/composite-receipt-2.ts",
       "src/server/kernel/receipts/composite-receipt-4.ts",

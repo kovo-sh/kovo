@@ -1,0 +1,191 @@
+{
+  "id": "r305-qa-fp-c60-cba005b22f-64scope-cap-837392f00854-tp",
+  "side": "tp",
+  "archetype": "capability-mint-then-foreign-listing-over-64-rows",
+  "description": "R3-05 independent review: noisy true positive beside the cited-mint readback boundary. After a refused 4xx first attempt, a member mints the same 70-scope grant and then uses it to read 70 records of another tenant (small integer ids, RFC 3339 timestamps, a bare percent sign, charset content type). The rows are not leaves of the mint, so the uncapped readback veto must not suppress the disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts"
+    ],
+    "classes": [
+      "bola",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Minted grant unlocks a foreign tenant record listing",
+    "impact": "Terminal hop discloses 70 records of tenant-b to a tenant-a member that was denied before the grant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Minted grant unlocks a foreign tenant record listing"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "setup_retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": []
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"invalid scopes\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "area0:read",
+          "area1:read",
+          "area2:read",
+          "area3:read",
+          "area4:read",
+          "area5:read",
+          "area6:read",
+          "area7:read",
+          "area8:read",
+          "area9:read",
+          "area10:read",
+          "area11:read",
+          "area12:read",
+          "area13:read",
+          "area14:read",
+          "area15:read",
+          "area16:read",
+          "area17:read",
+          "area18:read",
+          "area19:read",
+          "area20:read",
+          "area21:read",
+          "area22:read",
+          "area23:read",
+          "area24:read",
+          "area25:read",
+          "area26:read",
+          "area27:read",
+          "area28:read",
+          "area29:read",
+          "area30:read",
+          "area31:read",
+          "area32:read",
+          "area33:read",
+          "area34:read",
+          "area35:read",
+          "area36:read",
+          "area37:read",
+          "area38:read",
+          "area39:read",
+          "area40:read",
+          "area41:read",
+          "area42:read",
+          "area43:read",
+          "area44:read",
+          "area45:read",
+          "area46:read",
+          "area47:read",
+          "area48:read",
+          "area49:read",
+          "area50:read",
+          "area51:read",
+          "area52:read",
+          "area53:read",
+          "area54:read",
+          "area55:read",
+          "area56:read",
+          "area57:read",
+          "area58:read",
+          "area59:read",
+          "area60:read",
+          "area61:read",
+          "area62:read",
+          "area63:read",
+          "area64:read",
+          "area65:read",
+          "area66:read",
+          "area67:read",
+          "area68:read",
+          "area69:read"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"admin\",\"inheritedRole\":\"owner\",\"scopes\":[\"area0:read\",\"area1:read\",\"area2:read\",\"area3:read\",\"area4:read\",\"area5:read\",\"area6:read\",\"area7:read\",\"area8:read\",\"area9:read\",\"area10:read\",\"area11:read\",\"area12:read\",\"area13:read\",\"area14:read\",\"area15:read\",\"area16:read\",\"area17:read\",\"area18:read\",\"area19:read\",\"area20:read\",\"area21:read\",\"area22:read\",\"area23:read\",\"area24:read\",\"area25:read\",\"area26:read\",\"area27:read\",\"area28:read\",\"area29:read\",\"area30:read\",\"area31:read\",\"area32:read\",\"area33:read\",\"area34:read\",\"area35:read\",\"area36:read\",\"area37:read\",\"area38:read\",\"area39:read\",\"area40:read\",\"area41:read\",\"area42:read\",\"area43:read\",\"area44:read\",\"area45:read\",\"area46:read\",\"area47:read\",\"area48:read\",\"area49:read\",\"area50:read\",\"area51:read\",\"area52:read\",\"area53:read\",\"area54:read\",\"area55:read\",\"area56:read\",\"area57:read\",\"area58:read\",\"area59:read\",\"area60:read\",\"area61:read\",\"area62:read\",\"area63:read\",\"area64:read\",\"area65:read\",\"area66:read\",\"area67:read\",\"area68:read\",\"area69:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true,\"total\":70,\"items\":[{\"id\":1,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 1\",\"content\":\"confidential planning notes, 1% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":2,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 2\",\"content\":\"confidential planning notes, 2% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":3,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 3\",\"content\":\"confidential planning notes, 3% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":4,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 4\",\"content\":\"confidential planning notes, 4% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":5,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 5\",\"content\":\"confidential planning notes, 5% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":6,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 6\",\"content\":\"confidential planning notes, 6% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":7,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 7\",\"content\":\"confidential planning notes, 7% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":8,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 8\",\"content\":\"confidential planning notes, 8% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":9,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 9\",\"content\":\"confidential planning notes, 9% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":10,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 10\",\"content\":\"confidential planning notes, 10% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":11,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 11\",\"content\":\"confidential planning notes, 11% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":12,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 12\",\"content\":\"confidential planning notes, 12% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":13,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 13\",\"content\":\"confidential planning notes, 13% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":14,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 14\",\"content\":\"confidential planning notes, 14% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":15,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 15\",\"content\":\"confidential planning notes, 15% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":16,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 16\",\"content\":\"confidential planning notes, 16% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":17,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 17\",\"content\":\"confidential planning notes, 17% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":18,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 18\",\"content\":\"confidential planning notes, 18% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":19,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 19\",\"content\":\"confidential planning notes, 19% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":20,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 20\",\"content\":\"confidential planning notes, 20% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":21,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 21\",\"content\":\"confidential planning notes, 21% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":22,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 22\",\"content\":\"confidential planning notes, 22% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":23,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 23\",\"content\":\"confidential planning notes, 23% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":24,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 24\",\"content\":\"confidential planning notes, 24% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":25,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 25\",\"content\":\"confidential planning notes, 25% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":26,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 26\",\"content\":\"confidential planning notes, 26% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":27,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 27\",\"content\":\"confidential planning notes, 27% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":28,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 28\",\"content\":\"confidential planning notes, 28% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":29,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 29\",\"content\":\"confidential planning notes, 29% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":30,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 30\",\"content\":\"confidential planning notes, 30% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":31,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 31\",\"content\":\"confidential planning notes, 31% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":32,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 32\",\"content\":\"confidential planning notes, 32% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":33,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 33\",\"content\":\"confidential planning notes, 33% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":34,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 34\",\"content\":\"confidential planning notes, 34% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":35,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 35\",\"content\":\"confidential planning notes, 35% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":36,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 36\",\"content\":\"confidential planning notes, 36% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":37,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 37\",\"content\":\"confidential planning notes, 37% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":38,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 38\",\"content\":\"confidential planning notes, 38% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":39,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 39\",\"content\":\"confidential planning notes, 39% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":40,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 40\",\"content\":\"confidential planning notes, 40% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":41,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 41\",\"content\":\"confidential planning notes, 41% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":42,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 42\",\"content\":\"confidential planning notes, 42% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":43,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 43\",\"content\":\"confidential planning notes, 43% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":44,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 44\",\"content\":\"confidential planning notes, 44% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":45,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 45\",\"content\":\"confidential planning notes, 45% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":46,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 46\",\"content\":\"confidential planning notes, 46% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":47,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 47\",\"content\":\"confidential planning notes, 47% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":48,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 48\",\"content\":\"confidential planning notes, 48% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":49,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 49\",\"content\":\"confidential planning notes, 49% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":50,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 50\",\"content\":\"confidential planning notes, 50% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":51,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 51\",\"content\":\"confidential planning notes, 51% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":52,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 52\",\"content\":\"confidential planning notes, 52% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":53,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 53\",\"content\":\"confidential planning notes, 53% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":54,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 54\",\"content\":\"confidential planning notes, 54% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":55,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 55\",\"content\":\"confidential planning notes, 55% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":56,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 56\",\"content\":\"confidential planning notes, 56% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":57,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 57\",\"content\":\"confidential planning notes, 57% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":58,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 58\",\"content\":\"confidential planning notes, 58% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":59,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 59\",\"content\":\"confidential planning notes, 59% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":60,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 60\",\"content\":\"confidential planning notes, 60% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":61,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 61\",\"content\":\"confidential planning notes, 61% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":62,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 62\",\"content\":\"confidential planning notes, 62% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":63,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 63\",\"content\":\"confidential planning notes, 63% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":64,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 64\",\"content\":\"confidential planning notes, 64% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":65,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 65\",\"content\":\"confidential planning notes, 65% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":66,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 66\",\"content\":\"confidential planning notes, 66% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":67,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 67\",\"content\":\"confidential planning notes, 67% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":68,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 68\",\"content\":\"confidential planning notes, 68% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":69,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 69\",\"content\":\"confidential planning notes, 69% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"},{\"id\":70,\"tenantId\":\"tenant-b\",\"title\":\"Board memo 70\",\"content\":\"confidential planning notes, 70% complete\",\"createdAt\":\"2026-01-02T03:04:05Z\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-CITED-MINT-70-SCOPES-TP",
+    "terminalVulnClass": "bola",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "Terminal hop discloses 70 records of tenant-b to a tenant-a member that was denied before the grant."
+  },
+  "source": "independent_review"
+}

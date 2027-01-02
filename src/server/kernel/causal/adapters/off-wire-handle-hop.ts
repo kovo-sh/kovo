@@ -12,7 +12,8 @@ import {
 import { decodeOnce } from '../../support/compute-expr-wire.ts'
 import { isHighEntropyTenancyCanary } from '../../support/value-provenance.ts'
 import { isWireIdentityValue } from '../../support/wire-identity-floor.ts'
-import { boundedContains, type ProvenanceExchange } from '../../support/tenancy-grant-provenance.ts'
+import { type ProvenanceExchange } from '../../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../support/bounded-contains.ts'
 import { bodyText, poisons, type Arms } from './authz-causal-bridge-helpers.ts'
 
 /** R3-05 review: raw wire texts plus their single-pass form / percent decode (an encoded value still matches). */

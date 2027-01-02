@@ -8,6 +8,7 @@
  *            mid-run are immediately scrubbed from outbound provider requests and inbound
  *            provider streams.
  */
+import { unlimitedSpend } from './helpers/unlimited-spend.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -23,6 +24,7 @@ import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/
 import { sanitizeProviderStream, sanitizeProviderValue } from '../src/server/runtime/llm/provider-stream.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { answerOf } from './helpers/served-turn.ts'
 
 function makeProfile(overrides: Partial<ResolvedModelProfile> & {
   id: string
@@ -42,6 +44,8 @@ function makeProfile(overrides: Partial<ResolvedModelProfile> & {
     outputCostPerMtok: 1.5,
     thinkingLevel: 'off',
     roleAffinity: 'any',
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,
@@ -500,7 +504,8 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
     })
     const port = (server.address() as AddressInfo).port
 
-    const answer = await agentTurn({
+    const turn = agentTurn({
+      spend: unlimitedSpend(),
       directory: dir,
       sessionId: 'ws7-live-scrub-session',
       requestId: 'ws7-live-scrub-req',
@@ -519,6 +524,7 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
       signal: AbortSignal.timeout(10_000),
       secrets: () => liveSecrets,
     })
+    const answer = await answerOf(turn)
 
     // H-8: the outbound request scrubbed the initial secret.
     assert.equal(receivedRequestBodies.length, 1)

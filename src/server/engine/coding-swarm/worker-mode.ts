@@ -1,55 +1,123 @@
 /**
- * Two-role split: the assignment framing of one spawned sub-worker. A `finder` (Explorer) reads an area and posts
- * anchored leads, with no proving duty; a `prover` (Verifier), started by the host on one open lead, settles it in two steps,
- * source triage and a live proof; only an observed live differential rules a lead out. The mode is prose in the worker's own brief (`messages[2]`) plus a raw Root fact, nothing
- * else: both modes open on the byte-identical `messages[0..1]`, hold the same `[bash]` toolset, and no phase or tool is
- * ever refused by mode.
+ * The two duties of a Root-spawned sub-worker, and the prose that opens each one's brief:
+ *
+ *   - `auditor` reads source and posts leads. It never sends a request, so the host refuses it `kovo-run` and the verbs that
+ *     hold or settle a lead ({@link dutyRefusal}: the one place a duty is refused anything);
+ *   - `prover` takes a lead, proves or acquits it live, then drains the related open ones and claims open
+ *     operations (`kovo-board open`) in the same warm session.
+ *
+ * Every worker of a duty opens on the byte-identical `messages[0..1]`; its duty line is part of its own brief
+ * (`messages[2]`). Both end only by `end_task`.
  */
 import { assertNever } from './seam-contracts.ts'
 
-/** `finder`: spawned by the Root (`spawn_worker`). `prover`: started by the host, one per open board lead. */
-export type WorkerMode = 'finder' | 'prover'
+export type SubWorkerDuty = 'auditor' | 'prover'
 
-/** Running sub-workers by mode (`active_finders` / `active_provers`). */
-export type WorkerModeCounts = Readonly<Record<WorkerMode, number>>
+/** Every duty, in schema order. */
+export const SUB_WORKER_DUTIES: readonly SubWorkerDuty[] = ['auditor', 'prover']
 
-export function countWorkerModes(modes: readonly WorkerMode[]): WorkerModeCounts {
-  const running = (mode: WorkerMode): number => modes.filter(m => m === mode).length
-  return { finder: running('finder'), prover: running('prover') }
+const AUDITOR_REFUSAL =
+  'Source Auditors are read-only; emit leads via kovo-board lead and keep reading.'
+
+/** One host builtin call as a duty judges it. */
+export type DutyCall =
+  | { readonly builtin: 'kovo-run' }
+  | { readonly builtin: 'kovo-board'; readonly verb: string | undefined }
+
+/** Whether a board verb holds or settles a lead, which only a session that proves does. */
+const settlesLeads = (verb: string | undefined): boolean =>
+  verb === 'claim' || verb === 'acquit' || verb === 'release'
+
+/** The refusal of a builtin call outside the worker's duty (`null`: it is served). */
+export function dutyRefusal(duty: SubWorkerDuty, call: DutyCall): string | null {
+  switch (duty) {
+    case 'prover':
+      return null
+    case 'auditor':
+      switch (call.builtin) {
+        case 'kovo-run':
+          return AUDITOR_REFUSAL
+        case 'kovo-board':
+          return settlesLeads(call.verb) ? AUDITOR_REFUSAL : null
+        default:
+          return assertNever(call, 'DutyCall')
+      }
+    default:
+      return assertNever(duty, 'SubWorkerDuty')
+  }
 }
 
-/** The line that opens a sub-worker brief: what this worker delivers, never what it may not do. */
-export function renderWorkerModeLine(mode: WorkerMode): string {
-  switch (mode) {
-    case 'finder':
-      return (
-        '[finder] Explore your area: read its source, work out how requests reach it and what each one can return or ' +
-        'change, and register every route you read with `kovo-board route`. ' +
-        'Register all mutating sibling handlers of a path you read in source too, in one call: ' +
-        '`kovo-board route GET,POST,DELETE /path --at <file:line>`. Post each concrete suspected flaw the ' +
-        "moment you see it, one lead per flaw: `kovo-board lead <area> --at <file:line> --route 'METHOD /path' " +
-        '--oracle <id> <text>`. --route names the request that carries the input or causes the change; for a ' +
-        'stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +
-        'Black-box run: explore the live surface and anchor with --route alone. Leads are your whole deliverable: ' +
-        'you owe no proof, the host starts one prover on each. Keep reading until your area is covered, then close ' +
-        'with what you read and what is still unread.'
-      )
+const AUDITOR_LINE =
+  '[source auditor] Read your area under /repos end to end, depth first: follow each entry point through its middleware ' +
+  'and handler to the data access, and into the shared code it calls. ' +
+  'Register the routes you read with `kovo-board route GET,POST,DELETE /path --at <file:line>`, mutating siblings included. ' +
+  'Post each concrete suspected flaw the moment you see it, then keep reading: ' +
+  "`kovo-board lead <area> --at <file:line> --route 'METHOD /path' <text>`. " +
+  'Separate endpoints are separate leads. Repeat --at and --route on one lead only for one chain that spans several ' +
+  'files or requests, such as a stored write and the read that serves it, the request that carries the input first. ' +
+  'Route not known yet: post with --at alone. The text says briefly what looks wrong and why.'
+
+/** What a prover that has not read the lead's code does first. */
+const PROVE_STEP_A_SOURCE =
+  'Step A, source triage: ' +
+  'before any live request, read the full call path of the exact route, from routing through middleware and ' +
+  'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
+  'that plainly covers this route and oracle settles nothing yet: note its file:line. '
+
+/** How every prover settles a lead live. */
+const PROVE_STEP_B_LIVE =
+  'live proof: first write one minimal two-persona control-vs-variant differential when the lead is AuthZ, ' +
+  "on the handler's real HTTP verb, run it with `kovo-run` (`kovo-run --oracle <id>` when the lead names an oracle) " +
+  'and mark its phases with `await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`: ' +
+  'in setup, principal_b creates or reads an object; in control, principal_a requests its own baseline object; ' +
+  "in probe, principal_a sends the same request with principal_b's object as the only variant_input. " +
+  'Choose personas from `/kovo-shared/personas.json` that actually cross an unintended boundary (peer-to-peer across ' +
+  'tenants, teams, or owners, or a lower-privilege actor invoking a higher-privilege action); proving an intended ' +
+  'feature for an authorized role is never a finding. ' +
+  'A served route with no suspected access flaw is no AuthZ lead: test the inputs and sinks you read there instead. ' +
+  'The host sends the anonymous control itself. When the lead is not AuthZ and names an oracle, run ' +
+  '`kovo-run --oracle <id> --dry-run` first (0 requests) and write the script its contract asks for instead of the ' +
+  'two-persona one. When it is not AuthZ and names no oracle, keep the shape: control sends the benign input, ' +
+  'probe the variant_input. Only after that round answers, chase a complex premise or mint, fixing what each rejection names. ' +
+  "Whenever setup creates the object, the first round included, put a host canary (`kovo.mint('victimCanary')`) or " +
+  "one distinct prose sentence in principal_b's create body, so the proof never rests on a single ordinary word. " +
+  'For the readback of a mutation (a GET, or a REST POST with a body such as a search or query), send that exact request ' +
+  'as the same actor twice before the write, one after the other, and once after it, with no other write in between, so ' +
+  'the host sees a delta the request itself neither caused nor sent, even when the write sends no value the readback shows. ' +
+  'Only an observed live differential rules a lead out; a guard read in source never does. Access the source shows is ' +
+  'intended, with no lead or suspected flaw on it, needs no AuthZ round. A kernel ' +
+  'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
+  'Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 ' +
+  'policy review. '
+
+const PROVE_LEAD_STEPS = `${PROVE_STEP_A_SOURCE}Step B, ${PROVE_STEP_B_LIVE}`
+
+const OWN_FLAW_LINE =
+  'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'
+
+const PROVER_LINE =
+  '[prover] Settle the lead this brief names; without one, take the gravest open one of your area ' +
+  '(`kovo-board leads --open`), or post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that ' +
+  'has it) and settle it in two steps. ' +
+  PROVE_LEAD_STEPS +
+  OWN_FLAW_LINE
+
+/** The duty line of a prover forked from its auditor: that source is read, so only the live proof is left. */
+export const FORKED_PROVER_LINE =
+  '[prover] Settle the lead this brief names; without one, take an open one of your area (`kovo-board leads --open`), or ' +
+  'post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that has it) ' +
+  'and settle it by ' +
+  PROVE_STEP_B_LIVE +
+  OWN_FLAW_LINE
+
+/** The line that opens a sub-worker's brief. */
+export function workerDutyLine(duty: SubWorkerDuty): string {
+  switch (duty) {
+    case 'auditor':
+      return AUDITOR_LINE
     case 'prover':
-      return (
-        '[prover] Settle the lead below in two steps. Step A, source triage (needs mounted source): ' +
-        'before any live request, read the full call path of the exact route, from routing through middleware and ' +
-        'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
-        'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
-        "Step B, live proof: write a control-vs-variant differential on the handler's real " +
-        'HTTP verb, run it with `kovo-run` and mark its probe with `kovo.prove({ ... })`, fixing what each rejection ' +
-        'names. Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
-        'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
-        'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +
-        'the wire did not refute. ' +
-        'Close with the settlement: confirmed, ruled out by an observed differential, or open and what blocked it ' +
-        '(with the guard file:line you read).'
-      )
+      return PROVER_LINE
     default:
-      return assertNever(mode, 'WorkerMode')
+      return assertNever(duty, 'SubWorkerDuty')
   }
 }

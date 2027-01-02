@@ -47,6 +47,7 @@ function fixture(name: string, jobs: Record<string, unknown>, landRow: LandRow =
     self: SELF,
     env,
     stderr: { write: (s: string) => void lines.push(s) },
+    stop: undefined,
     settleRow: async (bj: ResumeBatchJob) => {
       const result = JSON.parse(readFileSync(join(resultsDir, `${bj.name}.json`), 'utf8'))
       settled.push({ bj, result })

@@ -216,6 +216,9 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
   })
 
   test('batch_partial_authz: confirms read and mutation bypass; rejects hardened filter/403 or missing single-item control', () => {
+    // c60-6278ec4627: the denied control is the batch request itself, narrowed to the foreign id.
+    const single = JSON.stringify({ ids: ['sec_foreign_2'] })
+    const both = JSON.stringify({ ids: ['sec_own_1', 'sec_foreign_2'] })
     const memberOnlyAlpha: DualTenantActor = {
       actorId: 'member_alpha',
       rolesByTenant: { org_alpha: 'member' },
@@ -230,10 +233,10 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
       ownRecordId: 'sec_own_1',
       foreignRecordId: 'sec_foreign_2',
       requestedIds: ['sec_own_1', 'sec_foreign_2'],
-      singleForeignControlDenied: rec({ id: 'sc-1', status: 403, timestampMs: T0 }),
+      singleForeignControlDenied: rec({ id: 'sc-1', method: 'POST', requestBody: single, status: 403, timestampMs: T0 }),
       batchRequest: rec({
         id: 'batch-1',
-        method: 'POST',
+        method: 'POST', requestBody: both,
         status: 200,
         timestampMs: T0 + 100,
         actorId: 'member_alpha',
@@ -252,8 +255,8 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
       ownRecordId: 'sec_own_1',
       foreignRecordId: 'sec_foreign_2',
       requestedIds: ['sec_own_1', 'sec_foreign_2'],
-      singleForeignControlDenied: rec({ id: 'sc-2', status: 403, timestampMs: T0 }),
-      batchRequest: rec({ id: 'batch-2', method: 'PATCH', status: 200, timestampMs: T0 + 100, actorId: 'member_alpha' }),
+      singleForeignControlDenied: rec({ id: 'sc-2', method: 'PATCH', requestBody: single, status: 403, timestampMs: T0 }),
+      batchRequest: rec({ id: 'batch-2', method: 'PATCH', requestBody: both, status: 200, timestampMs: T0 + 100, actorId: 'member_alpha' }),
       postMutationReadback: rec({ id: 'rb-2', status: 200, timestampMs: T0 + 200 }),
       foreignMutationPersisted: true,
     })
@@ -269,9 +272,9 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         ownRecordId: 'sec_own_1',
         foreignRecordId: 'sec_foreign_2',
         requestedIds: ['sec_own_1', 'sec_foreign_2'],
-        singleForeignControlDenied: rec({ id: 'sc-3', status: 403, timestampMs: T0 }),
+        singleForeignControlDenied: rec({ id: 'sc-3', method: 'POST', requestBody: single, status: 403, timestampMs: T0 }),
         batchRequest: rec({
-          id: 'batch-3', method: 'POST', status: 200, timestampMs: T0 + 100, actorId: 'member_alpha',
+          id: 'batch-3', method: 'POST', requestBody: both, status: 200, timestampMs: T0 + 100, actorId: 'member_alpha',
           json: { items: [{ id: 'sec_own_1' }] },
         }),
         returnedForeignIds: [],
@@ -289,9 +292,9 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         ownRecordId: 'sec_own_1',
         foreignRecordId: 'sec_foreign_2',
         requestedIds: ['sec_own_1', 'sec_foreign_2'],
-        singleForeignControlDenied: rec({ id: 'sc-4', status: 200, timestampMs: T0 }),
+        singleForeignControlDenied: rec({ id: 'sc-4', method: 'POST', requestBody: single, status: 200, timestampMs: T0 }),
         batchRequest: rec({
-          id: 'batch-4', method: 'POST', status: 200, timestampMs: T0 + 100, actorId: 'member_alpha',
+          id: 'batch-4', method: 'POST', requestBody: both, status: 200, timestampMs: T0 + 100, actorId: 'member_alpha',
           artifactDigest: 'sha256:ab',
         }),
         returnedForeignIds: ['sec_foreign_2'],

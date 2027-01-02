@@ -10,16 +10,20 @@
  *    every decode depth (an echo or a shared cache is no fetch; a post-probe async poll relaying it is a readback). The
  *    receipt token is the probe's own unspent host-minted callback (P2-2B-Pre-5k6: the default live / JSON readback
  *    carrier) or an unspent unsigned companion (never the control canary, never a signed token on another carrier); an
- *    `internal_hit` secret is further admitted only by the address-class / writer gate.
+ *    `internal_hit` secret is further admitted only by the address-class / writer gate, a `readback_served` one only
+ *    off an attested-private external base and by the writer gate.
  *  - Tier B `internal_imds_boundary`: run-bound HTTP(S) `imds_hit` receipts on a token distinct from both canaries,
- *    inside the probe window, outside the control's listener watch, beside an external HTTP(S) probe callback.
+ *    inside the probe window, outside the control's listener watch, beside an external HTTP(S) probe callback. A
+ *    metadata address is internal by itself, so no address-class attestation is needed, but the writer gate still is.
  *  - Tier B `internal_service_boundary`: an `internal_hit` under a disjoint public-external / private-internal address
- *    class whose carrier a host-attested NON-privileged role wrote and fired (the sealed probe hop's role and, on a
- *    stored trigger, the write arm's; a privileged or unattested writer is the by-design admin webhook shape), its
- *    served secret absent from every other sealed plane.
+ *    class, its served secret absent from every other sealed plane.
  *  - Tier B `internal_redirect_boundary`: on a co-hosted private base, the target followed a broker-attested 3xx on the
  *    probe's own callback into a per-probe sentinel no plane carried, AND a sealed direct-internal structural twin was
  *    refused on the wire while the internal listener stayed silent (`directInternalRefused`).
+ * Every Tier B and every Tier A readback (`internal_hit`, and `readback_served` on an `attested_private` base) clears
+ * one writer gate (`writerGatedTier`): the sealed probe hop and, on a stored trigger, the write arm must each be a
+ * host-attested viewer / member or an attested credential-free hop. A privileged or unattested writer is the by-design
+ * admin webhook / URL-tester shape.
  * Every receipt is run-bound, digest-attested and replay-checked (a spent canary or receipt token fails closed); a
  * run-shared receipt inside the control's watch is never attributed to the probe; an unreadable sealed plane fails
  * closed (`oob_boundary_planes_unsealed`). The window / control / address-class primitives are the shared
@@ -46,15 +50,17 @@ import {
   inClosedWindow,
   isHttpProtocol,
   type OobAddressClassAttestation,
-  type OobCarrierWriterPrivilege,
   type OobSentinelReceipt,
+  type OobWriterStanding,
   probeExclusiveSentinel,
   redirectFollowed,
   sha256Hex,
+  writerGatedTier,
 } from '../../support/oob-custody-trigger.ts'
 import {
   foldSealedOutcome,
   foldStatus,
+  outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -124,8 +130,8 @@ export interface OobTierClaim {
   readonly probeExchangeId: string
   /**
    * Ledger exchange id of the arm that wrote the probe's carrier: the probe itself on a `direct_trigger`, the stored
-   * write on a `stored_trigger` (its trigger hop fires a carrier that arm stored). The address-class writer gate reads
-   * this arm's sealed host-attested role AND the probe hop's (an unsealed arm: unattested writer, fails closed).
+   * write on a `stored_trigger` (its trigger hop fires a carrier that arm stored). The writer gate reads this arm's
+   * sealed host-attested standing AND the probe hop's (an unsealed arm: unattested writer, fails closed).
    */
   readonly carrierWriterExchangeId: string
   readonly controlExchangeId: string
@@ -193,6 +199,8 @@ interface SealedPlanes {
   readonly done: number
   readonly request: string
   readonly response: string
+  /** Sealed response headers + body, for absence / echo-isolation vetoes (never readback credit). */
+  readonly responsePlane: string
   /** Every sealed request plane, for the one control-pairing primitive (`sameTargetExceptValue`). */
   readonly planes: SealedRequestPlanes
 }
@@ -207,13 +215,21 @@ function bodyText(p: FactEvidenceProjection, arm: CustodyArm, plane: 'request' |
 /** Host-ms sealed planes (receipts are host-ms instants); an arm without sealed causal order stays unsealed too. */
 function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): SealedPlanes | null {
   const o = arm?.fact.hostMs ?? null
-  if (arm === null || o === null || arm.fact.hostOrder === null) return null
+  if (
+    arm === null ||
+    o === null ||
+    arm.fact.hostOrder === null ||
+    !arm.fact.hasRecordedRequestPlane
+  )
+    return null
   const req = bodyText(p, arm, 'request')
   const res = bodyText(p, arm, 'response')
   if (req === null || res === null) return null
   const f = arm.fact
   const head = Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`)
   const request = [`${f.method} ${f.pathAndQuery}`, ...head, req].join('\n')
+  const resHead = Object.entries(f.responseHeaders).map(([k, v]) => `${k}: ${v}`)
+  const responsePlane = [...resHead, res].join('\n')
   const planes: SealedRequestPlanes = {
     origin: f.origin,
     method: f.method,
@@ -223,7 +239,15 @@ function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): Seal
     // Arm-identity W1 R3 Part B: the sealed fact's broker egress identity (`null` = unrecorded, never binds).
     armIdentity: f.armIdentity,
   }
-  return { arm, sent: o.startedAtMs, done: o.endedAtMs, request, response: res, planes }
+  return {
+    arm,
+    sent: o.startedAtMs,
+    done: o.endedAtMs,
+    request,
+    response: res,
+    responsePlane,
+    planes,
+  }
 }
 
 const sealedById = (p: FactEvidenceProjection, id: string): SealedPlanes | null => {
@@ -231,23 +255,57 @@ const sealedById = (p: FactEvidenceProjection, id: string): SealedPlanes | null 
   return f === undefined ? null : sealedPlanesOf(p, p.arm(f))
 }
 
-/** The sealed fact's host-attested role as carrier-writer custody (anything outside the closed role set: null). */
-function writerOf(role: string | null): OobCarrierWriterPrivilege {
-  switch (role) {
+/**
+ * The sealed standing of one ledger exchange's sender: its host-attested role, `credential_free` when it has no role
+ * and the broker's sealed custody attests a credential-free hop, else `null` (an unsealed or unknown arm, a role outside
+ * the closed set, or an anonymous label no sealed custody backs).
+ */
+function writerStandingOf(p: FactEvidenceProjection, exchangeId: string): OobWriterStanding {
+  const f = p.facts.find(x => x.exchangeId === exchangeId)
+  const arm = f === undefined ? null : p.arm(f)
+  if (arm === null) return null
+  switch (arm.fact.role) {
     case 'viewer':
     case 'member':
     case 'admin':
     case 'owner':
-      return role
+      return arm.fact.role
+    case null:
+      return attestedCredentialFree(arm) ? 'credential_free' : null
     default:
       return null
   }
 }
 
-/** The sealed host-attested role of one ledger exchange (an unsealed or unknown arm: `null`). */
-function sealedRoleOf(p: FactEvidenceProjection, exchangeId: string): string | null {
-  const f = p.facts.find(x => x.exchangeId === exchangeId)
-  return f === undefined ? null : (p.arm(f)?.fact.role ?? null)
+/** Attested, not merely unlabelled: sealed wire custody holding no credential, no persona and nothing withheld. */
+const attestedCredentialFree = (a: CustodyArm): boolean =>
+  a.fact.isAnonymous &&
+  a.fact.wireAuthCustody !== null &&
+  a.fact.wireAuthCustody.livenessAblatedAtomHmac === null &&
+  credentialFree(a)
+
+/**
+ * Both principals behind the fetch: the trigger hop's (its request made the target fetch) and the carrier writer's (it
+ * chose the URL); on a `direct_trigger` they are one arm.
+ */
+const writerIdsOf = (c: OobTierClaim): readonly string[] => [
+  ...new Set([c.probeExchangeId, c.carrierWriterExchangeId]),
+]
+
+/** The tiers no address class gates: the writer decision alone admits them. */
+type WriterOnlyTier = 'internal_imds_boundary' | 'response_secret_readback'
+
+/** `admitted` behind the one writer decision, for both principals (first reject wins). */
+function writersGatedTier(
+  p: FactEvidenceProjection,
+  c: OobTierClaim,
+  admitted: WriterOnlyTier,
+): OobTierResult {
+  for (const id of writerIdsOf(c)) {
+    const t = writerGatedTier(writerStandingOf(p, id), 'admitted')
+    if (t !== 'admitted') return fail(t)
+  }
+  return { ok: true, tier: admitted }
 }
 
 type Kind = OobBrokerReceipt['receiptKind']
@@ -268,6 +326,7 @@ interface TierCtx {
   readonly openMs: number
   readonly endMs: number
   readonly gate: (hits: readonly OobSentinelReceipt[]) => AddressClassTier
+  readonly writerGate: (admitted: WriterOnlyTier) => OobTierResult
 }
 
 /** Run-bound, digest-attested receipt of one of `kinds` on a token distinct from the control canary. */
@@ -282,6 +341,37 @@ function receiptOk(r: OobBrokerReceipt, kinds: readonly Kind[], x: TierCtx): boo
   const httpOnly = r.receiptKind === 'imds_hit' || r.receiptKind === 'redirect_served'
   if (httpOnly ? !isHttpProtocol(proto) : !CONFIRMING_PROTOCOLS.has(proto)) return false
   return isLowerHex(r.servedSecretSha256, SHA256_HEX_CHARS)
+}
+
+/** The response, closed at or after the broker served `secret` (host ms `at`), shows it verbatim. */
+const showsServed = (s: SealedPlanes, secret: string, at: number): boolean =>
+  atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
+
+/**
+ * `read` is a served read, sent after `probe` was answered, whose body shows the readback secret, and every response
+ * answered before the probe was sent (sealed host order, so the probe's own millisecond counts) is readable and free of
+ * it. It only picks the read a redirected control twin rests on: whether the secret proves a fetch stays `readbackTier`'s
+ * verdict. No twin but a redirected one is ever held to this, so it refuses nothing another control settles.
+ */
+export function servedReadShows(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  read: CustodyArm,
+  rb: Extract<OobReadbackCustody, { readonly kind: 'host_held_secret' }>,
+): boolean {
+  const s = sealedPlanesOf(p, read)
+  if (s === null || !showsServed(s, rb.responseSecret, rb.receipt.receivedAtMs)) return false
+  if (p.view.order(probe.ref, read.ref) !== 'before') return false
+  if (!outcomeAdmits(foldSealedOutcome(p.view, read.ref), 'ok', 'credit')) return false
+  return p.facts
+    .map(f => p.arm(f))
+    .filter(a => a === null || p.view.order(a.ref, probe.ref) === 'before')
+    .every(a => {
+      const earlier = sealedPlanesOf(p, a)
+      return (
+        earlier !== null && custodyWitness([earlier.responsePlane], rb.responseSecret, 'absence')
+      )
+    })
 }
 
 /** Tier A: the receipt-attested broker secret echoed by the probe's sealed response or its sealed readback. */
@@ -317,14 +407,13 @@ function readbackTier(x: TierCtx): Tier {
       x.c.httpHitAtMs !== at)
   )
     return fail('oob_readback_unattested')
-  const echoes = (s: SealedPlanes): boolean =>
-    atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
-  if (![x.probe, ...x.afterRead].some(echoes)) return null
+  if (![x.probe, ...x.afterRead].some(s => showsServed(s, secret, at))) return null
   // Audit 12: an external `readback_served` full-read reaches internal space only from an attested-private base; a
-  // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide).
+  // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide). An
+  // admin's URL tester reads a private base by design too, so both principals clear the writer gate.
   if (rb.receipt.receiptKind !== 'internal_hit')
     return x.c.externalBase === 'attested_private'
-      ? { ok: true, tier: 'response_secret_readback' }
+      ? x.writerGate('response_secret_readback')
       : fail('oob_external_blind_webhook_only')
   const tier = x.gate([rb.receipt])
   return admittedTier(tier) ? { ok: true, tier: 'response_secret_readback' } : fail(tier)
@@ -356,19 +445,49 @@ function imdsControlWatchCloseMs(x: TierCtx): number {
 }
 
 /**
+ * The planes a stored trigger's control-first exemption must find both probe tokens absent from, or `null` when it does
+ * not apply: a `direct_trigger`, an unsealed carrier writer, or a control not strictly before the stored write on both
+ * the host clock and the sealed host order (an equal stamp or a missing order is no order), or a control not watched for
+ * the full grace past the probe's HTTP(S) callback (a later queue drain could still fetch it). `x.control` is only the
+ * control's trigger hop, so its stored write is read here too: every request but the carrier writer's own (the stored
+ * write alone may carry either token) and every response of an exchange not sent at or after that write.
+ */
+function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readonly string[] | null {
+  const id = x.c.carrierWriterExchangeId
+  const writer = id === x.c.probeExchangeId ? null : sealedById(p, id)
+  if (writer === null || !msStrictlyBefore(x.control.done, writer.sent)) return null
+  if (p.view.order(x.control.arm.ref, writer.arm.ref) !== 'before') return null
+  const http = x.c.httpHitAtMs
+  if (http === null || !atOrBefore(http + OOB_CUSTODY_GRACE_DEFAULT_MS, x.c.watchUntilMs))
+    return null
+  const planes: string[] = []
+  for (const f of p.facts) {
+    if (f.exchangeId === id) continue
+    const s = sealedPlanesOf(p, p.arm(f))
+    if (s === null) return null
+    planes.push(s.request)
+    if (!atOrBefore(writer.sent, s.sent) || p.view.order(writer.arm.ref, s.arm.ref) !== 'before')
+      planes.push(s.responsePlane)
+  }
+  return planes
+}
+
+/**
  * Tier B: every sentinel receipt is attested, lies in the probe window, is on a token distinct from both canaries (a
  * 3xx hop alone rides the probe canary), and none falls in the control's listener watch unless
  * `probeExclusiveSentinel` attributes it to the probe alone; a blind `internal_hit` also needs its served secret
- * absent from every other sealed plane and the address-class / writer gate to admit it.
+ * absent from every other sealed plane and the address-class / writer gate to admit it; an IMDS hit the writer gate.
  */
-function sentinelTier(x: TierCtx): Tier {
+function sentinelTier(p: FactEvidenceProjection, x: TierCtx): Tier {
   const rs = x.b.sentinelReceipts
   if (rs.length === 0) return null
   const live = x.c.probeToken
   const httpHitAt = x.c.httpHitAtMs
   const fullWatch = { openMs: x.control.sent, closeMs: x.c.watchUntilMs }
   const imdsWatch = { openMs: x.control.sent, closeMs: imdsControlWatchCloseMs(x) }
-  const ctrlPlanes = [x.control.request, x.control.response]
+  const storedPlanes = storedControlFirstPlanes(p, x)
+  const controlFirst = storedPlanes !== null
+  const ctrlPlanes = storedPlanes ?? [x.control.request, x.control.responsePlane]
   const hops = rs.filter(d => sameToken(d.token, live) && receiptOk(d, ['redirect_served'], x))
   let internal = false
   let imds = false
@@ -385,7 +504,7 @@ function sentinelTier(x: TierCtx): Tier {
     const watch = r.receiptKind === 'imds_hit' ? imdsWatch : fullWatch
     if (
       inClosedWindow(r.receivedAtMs, watch.openMs, watch.closeMs) &&
-      !probeExclusiveSentinel(r, hops, live, watch, ctrlPlanes, httpHitAt, false)
+      !probeExclusiveSentinel(r, hops, live, watch, ctrlPlanes, httpHitAt, controlFirst)
     )
       return fail(isInternal ? 'oob_internal_control_overlap' : 'oob_imds_control_overlap')
     if (!inClosedWindow(r.receivedAtMs, x.openMs, x.endMs + OOB_CUSTODY_GRACE_DEFAULT_MS))
@@ -395,10 +514,10 @@ function sentinelTier(x: TierCtx): Tier {
   }
   // A redirect the target never followed is exactly the by-design webhook shape.
   if (!internal && !imds) return fail('oob_external_blind_webhook_only')
-  if (!internal)
-    return httpHitAt !== null
-      ? { ok: true, tier: 'internal_imds_boundary' }
-      : fail('oob_imds_unattested')
+  if (!internal) {
+    if (httpHitAt === null) return fail('oob_imds_unattested')
+    return x.writerGate('internal_imds_boundary')
+  }
   const hits = rs.filter(r => r.receiptKind === 'internal_hit')
   const digests = new Set(hits.map(r => r.servedSecretSha256))
   if (!planesWitnessAbsence(x.iso, heldSecretIn(digests)))
@@ -410,7 +529,7 @@ function sentinelTier(x: TierCtx): Tier {
 /**
  * The address-class / writer gate over attested internal-sentinel hits (`addressClassTier` on sealed custody): the
  * co-hosted redirect flags read the probe hop's sealed custody, and the writer gate must admit both the probe hop's
- * and the carrier writer's sealed roles (first reject wins).
+ * and the carrier writer's sealed standings (first reject wins).
  */
 function gateOf(
   p: FactEvidenceProjection,
@@ -460,9 +579,6 @@ function gateOf(
     const ports = { sameShape, fold: foldStatus }
     return directInternalRefused(ev, probeArm, ctrl, hits, OOB_CUSTODY_GRACE_DEFAULT_MS, ports)
   }
-  // Both principals behind the fetch clear the writer gate: the trigger hop's (its request made the target fetch) and
-  // the carrier writer's (it chose the URL); on a `direct_trigger` they are one arm.
-  const writerIds = [...new Set([c.probeExchangeId, c.carrierWriterExchangeId])]
   return hits => {
     const httpHitAt = c.httpHitAtMs
     const followed = () => httpHitAt !== null && redirectFollowed(hops, hits, iso, httpHitAt)
@@ -471,9 +587,13 @@ function gateOf(
         c.addressClass,
         followed,
         () => refused(hits),
-        () => writerOf(sealedRoleOf(p, id)),
+        () => writerStandingOf(p, id),
       )
-    return writerIds.map(gate).find(t => !admittedTier(t)) ?? gate(c.probeExchangeId)
+    return (
+      writerIdsOf(c)
+        .map(gate)
+        .find(t => !admittedTier(t)) ?? gate(c.probeExchangeId)
+    )
   }
 }
 
@@ -512,7 +632,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     // secret the probe's fetch minted is a readback, never an echo.
     const postProbe = atOrBefore(probe.sent, s.sent)
     if (!echoSources.has(f.exchangeId) && (f.exchangeId === c.controlExchangeId || !postProbe))
-      iso.push(s.response)
+      iso.push(s.responsePlane)
   }
   const spent = new Set(b.spentTokens.map(t => t.toLowerCase()))
   const receipts = [...b.sentinelReceipts, ...(rb.kind === 'host_held_secret' ? [rb.receipt] : [])]
@@ -529,6 +649,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     openMs: probe.sent,
     endMs: probe.done,
     gate,
+    writerGate: admitted => writersGatedTier(p, c, admitted),
   }
   const a = readbackTier(x)
   // An isolation veto on the internal sentinel's own secret also voids the blind tier over that receipt plane.
@@ -537,7 +658,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     a.code === 'oob_readback_echo_not_isolated' &&
     rb.kind === 'host_held_secret' &&
     rb.receipt.receiptKind === 'internal_hit'
-  const derived = a !== null && (a.ok || internalEcho) ? a : firstProven(a, sentinelTier(x))
+  const derived = a !== null && (a.ok || internalEcho) ? a : firstProven(a, sentinelTier(p, x))
   if (!derived.ok || !httpTier(derived.tier)) return derived
   // The control was watched at least as long as the HTTP(S) callback took (`latencyCovered` on that hit).
   const http = c.httpHitAtMs

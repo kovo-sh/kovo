@@ -289,8 +289,7 @@ function hostFor(app: App, trace: TraceIdMode, anonWire: RuntimeWireRequestAttes
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req =>
-        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, browserGrant, () => []),
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, browserGrant, broker),
     },
   }
   const host = createCodingProveHost({

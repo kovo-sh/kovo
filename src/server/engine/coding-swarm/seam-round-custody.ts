@@ -20,6 +20,8 @@ import type { BrowserQuiesceOf } from '../../boundary/browser/wire-tap.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import type { RequestBroker } from '../../boundary/transport/broker.ts'
+import type { RedeemedForkScope } from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { roundEphemeralJarSessionKeys } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import {
   createRoundLeaseAttribution,
@@ -42,7 +44,7 @@ export interface SeamRoundCustody {
   readonly endSession: ProveSessionEnd
   /** The run broker's session-ending shared-principal shield (`openSessionEndingRound`). */
   readonly sessionEndingRounds: ProveSessionEndingRoundPort
-  /** `credential_redemption` redeemed-bearer registration on the run broker, scoped to the round's broker handle. */
+  /** redeemed-token registration on the run broker, scoped to the round's broker handle. */
   readonly redeemedTokens: ProveRedeemedTokenPort
   readonly originQuiesce: ProveOriginQuiescePort
   /** Bridge close: count the run barrier's distinct worker buckets (`broker.quiesce.distinct_worker_buckets`). */
@@ -91,7 +93,7 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
         // guard) and the round itself (the page's refusals latch with the round's, whichever jar the page rides).
         const quiesce = await quiesceOf(origin)
         return {
-          ...roundHopAdmission(quiesce, leases, 'kovo.browser'),
+          ...roundHopAdmission(quiesce, leases, 'user.newPage'),
           hopCustody: quiesce.hopCustody,
           round: quiesce.round,
         }
@@ -171,6 +173,7 @@ export function createSeamRoundCustody(
       }
     },
     holdDeadline: leaseToken => broker.quiesceHoldDeadline(st.runId, leaseToken),
+    renewHold: leaseToken => broker.renewQuiesceHold(st.runId, leaseToken),
     // The same mint `kovo.http` (live-egress) and `user.loginAs` (credential vault) key the round jar under.
     assignmentOf: caller => workerAssignmentIdOf(workerId, caller),
   }
@@ -183,14 +186,6 @@ export function createSeamRoundCustody(
       if (n > 0) st.bump('broker.control_jar_disposed', n)
     }
   }
-  const redeemedTokens: ProveRedeemedTokenPort = {
-    kind: 'bound',
-    register: (session, origin, digests) =>
-      broker.registerRedeemedTokenDigests(
-        { runId: st.runId, round: roundSessionBrokerHandle(session), origin },
-        digests,
-      ),
-  }
   return {
     runtime: broker.runtime,
     send,
@@ -202,13 +197,32 @@ export function createSeamRoundCustody(
       open: sharedPersonas => broker.openSessionEndingRound(st.runId, sharedPersonas),
       addressesSharedPrincipal: (pathname, sharedPersonas) =>
         broker.addressesSharedPrincipal(st.runId, pathname, sharedPersonas),
+      verifySessions: (session, leaseOn, signal) =>
+        broker.verifyRoundSessions(st.runId, roundSessionBrokerHandle(session), leaseOn, signal),
     },
-    redeemedTokens,
+    redeemedTokens: redeemedTokenPort(broker, st.runId),
     originQuiesce,
     reportQuiesceTelemetry: () => {
       const { distinctWorkerBuckets } = broker.quiesceTelemetry(st.runId)
       st.bump('broker.quiesce.distinct_worker_buckets', distinctWorkerBuckets)
     },
+  }
+}
+
+/** The run broker's redeemed-token registration and bearer binding, on each round's own broker handle. */
+function redeemedTokenPort(
+  broker: Pick<RequestBroker, 'registerRedeemedTokenDigests' | 'bindRedeemedBearer'>,
+  runId: string,
+): ProveRedeemedTokenPort {
+  const scopeOf = (session: string, origin: string, forkScope: RedeemedForkScope) => ({
+    ...{ runId, round: roundSessionBrokerHandle(session), forkScope, origin },
+  })
+  return {
+    kind: 'bound',
+    register: (session, origin, digests, forkScope) =>
+      broker.registerRedeemedTokenDigests(scopeOf(session, origin, forkScope), digests),
+    bindBearer: (session, origin, token, forkScope, scheme) =>
+      broker.bindRedeemedBearer(scopeOf(session, origin, forkScope), token, scheme),
   }
 }
 

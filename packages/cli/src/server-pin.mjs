@@ -3,9 +3,10 @@
 // started); after it, the running `kovo` container's OCI labels (set by .github/workflows/docker-publish.yml on every
 // main and release image) must name the image this CLI pins (`serverPin` in version.mjs); anything else stops with
 // both versions and the exact fix. A container whose labels cannot be read is a mismatch too (fail closed).
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
-import { shellQuote } from './fix-prompt.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { checkHealth } from './rpc.mjs'
 import { compose, runStackDocker } from './stack.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, readState } from './util.mjs'
 import { CLI_VERSION, KOVO_IMAGE_REPOSITORY, installSource, serverPin } from './version.mjs'
 
@@ -112,8 +113,7 @@ function overrides(ctx, config, flags) {
 
 /** `kovo up --pull --json` for this stack dir: recreates the stack on the freshly pulled pinned image. */
 export function serverFixCommand(dir) {
-  const quoted = dir && (/^[\w./~-]+$/.test(dir) ? dir : shellQuote(dir))
-  return quoted ? `kovo up --dir ${quoted} --pull --json` : 'kovo up --pull --json'
+  return kovoCommand(['up', ...(dir ? ['--dir', dir] : []), '--pull', '--json'])
 }
 
 /**
@@ -200,6 +200,13 @@ export async function assertServerPin(ctx, config, flags) {
   throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
 }
 
+/** Is the server of a pin the one that runs now, as its labels say, and healthy? @returns {Promise<(pin: ServerPin) => boolean>} */
+export async function healthyServer(ctx, config) {
+  if (!(await checkHealth(ctx, { url: config.url, origin: config.origin })).ok) return () => false
+  const running = await readRunningServer(ctx, config)
+  return pin => checkServer(pin, running).kind === 'match'
+}
+
 /**
  * The pair `kovo status --json` reports without touching Docker: the pin, and the running server the last
  * `kovo up` / start step verified against this same pin (null when never verified or the pin changed since).
@@ -225,13 +232,38 @@ export function serverOutdated(ctx, home) {
   return checkServer(serverPin((ctx.installSource ?? installSource)()), server.running).kind === 'mismatch'
 }
 
+/**
+ * That the server which runs is still the one from before an update, for `kovo status`; null when it is not. Reads what
+ * {@link serverOutdated} reads.
+ * @param {object} ctx @param {string} home @param {string} command what goes on with the update @returns {string | null}
+ */
+export function unfinishedUpdate(ctx, home, command) {
+  const running = readState(home).server?.running
+  if (!running || !serverOutdated(ctx, home)) return null
+  const pin = describePin(serverPin((ctx.installSource ?? installSource)()))
+  return `An update of Kovo is not finished: its server is still ${describeRunning(running)}, and this Kovo needs ${pin}. ` +
+    `\`${command}\` goes on with it.`
+}
+
+/**
+ * Refuse to call a Kovo up to date whose server is not the image this CLI pins, in the words of a start that finds one. Reads what
+ * {@link serverOutdated} reads.
+ * @param {object} ctx @param {{ home: string, pin: ServerPin }} config @param {{ dir?: string, tag?: string }} flags
+ */
+export function assertServerNotOutdated(ctx, config, flags) {
+  if (!serverOutdated(ctx, config.home)) return
+  const running = readState(config.home).server?.running ?? { kind: 'unreadable', reason: 'its last start did not end well' }
+  const check = { kind: /** @type {const} */ ('mismatch'), pin: config.pin, running }
+  throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
+}
+
 /** The `kovo.agent/v1` error envelope for a refused server, naming the pinned and running versions. */
 export function serverMismatchEnvelope(command, error, durationMs) {
   return {
     schemaVersion: AGENT_SCHEMA_VERSION,
     command,
     status: 'error',
-    exitCode: AGENT_EXIT_CODES.error,
+    exitCode: agentExitCode(command, 'error'),
     data: {
       message: error.message,
       server: { pinned: error.check.pin, running: error.check.running, checked: error.subject },

@@ -31,7 +31,6 @@ describe('(a) multi-class white-box audit mandate', () => {
     const origin = 'http://app-a.test'
     const brief = renderRootBrief({
       target: origin,
-      targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: origin },
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -44,25 +43,25 @@ describe('(a) multi-class white-box audit mandate', () => {
   })
 })
 
-describe('(d) shared-recon destructive refusal -> open board obligation', () => {
-  const callerOf = (board: SwarmBoard, counters: string[]): RuntimeRoundCaller => ({
+describe('(d) shared-recon destructive refusal -> open frontier obligation', () => {
+  const callerOf = (
+    board: SwarmBoard,
+    counters: string[],
+    frontier = new RefusedWriteFrontier(),
+  ): RuntimeRoundCaller => ({
     kind: 'swarm_worker',
     workerId: 'w2',
     signal: new AbortController().signal,
     sessionEnd: new AbortController().signal,
-    refusedWrites: refusedWriteLeadSink(
-      board,
-      new RefusedWriteFrontier(),
-      'w2',
-      n => void counters.push(n),
-    ),
+    refusedWrites: refusedWriteLeadSink(board, frontier, 'w2', n => void counters.push(n)),
   })
   const origin = 'http://127.0.0.1:4013'
 
-  test('the refusal records one route-anchored lead (method + routeShape), deduplicated', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  test('the refusal records one frontier row (method + routeShape), deduplicated, and no board lead', () => {
+    const board = new SwarmBoard()
     const counters: string[] = []
-    const caller = callerOf(board, counters)
+    const frontier = new RefusedWriteFrontier()
+    const caller = callerOf(board, counters, frontier)
     const refusal = new SeamBrokerRefusal(
       'BROKER_DENIED',
       origin,
@@ -70,20 +69,13 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
     )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7', FORKABLE)
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7', FORKABLE)
-    const leads = board
-      .readDeltaSince(0)
-      .events.filter(e => e.kind === 'note' && e.audience === 'lead')
-    assert.equal(leads.length, 1)
-    const lead = leads[0]!
-    assert.ok(lead.kind === 'note' && lead.audience === 'lead')
-    assert.equal(lead.route, 'DELETE /api/entries/{id}')
-    assert.ok(lead.text.includes('shared_recon_destructive_refused'))
-    assert.ok(lead.text.includes('kovo-run --prove'))
-    assert.deepEqual(counters, ['board.refused_write_posted', 'board.refused_write_duplicate'])
+    assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/entries/{id}' }])
+    assert.equal(board.head, 0)
+    assert.deepEqual(counters, Array(2).fill('board.refused_write_registered'))
   })
 
   test('any other refusal or a non-worker caller records nothing', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     const caller = callerOf(board, [])
     recordSharedReconRefusal(
       new SeamBrokerRefusal('BROKER_DENIED', origin, 'forbidden_header'),

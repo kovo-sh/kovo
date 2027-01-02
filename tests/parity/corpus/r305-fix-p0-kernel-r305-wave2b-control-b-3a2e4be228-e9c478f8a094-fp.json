@@ -6,8 +6,7 @@
   "description": "R3-05 independent-review bypass variant for post-merge P0 fix 6dd26071bc31 (intra_tenant_rbac privileged control). Redirect-back app answers refused and committed form writes with a method-preserving 307 to the same show page; the admin control Location differs from the probe Location only by surrounding whitespace (equal after trimming), and the admin after page renders the submitted value at the cited DOM leaf (echo, not a committed member write). Under the reverted probe-matched 3xx credit this transcript confirmed; a 3xx control is no independent witness of the higher role succeeding, so the kernel must reject with invalid_privileged_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

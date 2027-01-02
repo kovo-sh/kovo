@@ -5,7 +5,7 @@
   "description": "QA-A1A78DA5D n1 (R3-05 rejecting FP) on tenancy-prior-grant-scope.ts grantLeaves. A sibling worker's owner-tenant invite on doc 20 names one witnessed non-prober mailbox as a value, but its JSON body also carries a recipient only as an object KEY (the prober's own mailbox, or a numeric principal id) with an identifier-free role value. The unenumerable-recipient rule covered form keys only and JSON was walked by Object.values, so the invite read as addressed elsewhere (exempt) and the cross-tenant write on doc 20 stayed confirmed. A recipient-shaped JSON object key now makes the grant unenumerable (veto), uniformly with form keys. scopePins run in tests/kernel-grant-debit-visibility-soundness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
     ],
     "classes": [
       "bola",

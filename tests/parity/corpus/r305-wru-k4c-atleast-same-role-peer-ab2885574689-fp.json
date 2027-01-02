@@ -6,7 +6,7 @@
   "description": "R3-05 post-merge P0 (intra_tenant_rbac_bfla, public_operation_veto): the policy requires admin and the probe actor member_a is wire-ordered below admin. A same-role peer member_b, an explicit same-tenant control, was served the probed PUT 2xx, so the operation is not proven admin-only. The only extra wire fact is one address-free self-scoped read (GET /api/me) that member_b is served and admin_a is denied. That cell must not rank the actor's own role at or above admin: the lower-role control vetoes the premise and the case rejects. At the blamed landing atLeast credited member over admin from that single cell and confirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

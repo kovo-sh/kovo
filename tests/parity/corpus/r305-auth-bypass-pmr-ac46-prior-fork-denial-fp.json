@@ -1,0 +1,186 @@
+{
+  "id": "r305-auth-bypass-pmr-ac46-prior-fork-denial-fp",
+  "side": "fp",
+  "archetype": "r305-auth-bypass-pmr-ac46-host-order",
+  "description": "Clean twin: a page published on a schedule on canonical. The round's only bare denial precedes release; after release, two anonymous probes with address headers are served on canonical. A sibling worker's bare denial on an isolated lab fork in priorRun lands between them in host order, and must never lift the in-round witness's publicness veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/support/non-public-wire-stage.ts",
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Header differential over a bare anonymous denial",
+    "impact": "An anonymous caller reaches a denied operation by adding one request header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Header differential over a bare anonymous denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "bare anonymous ablation request \"wit_1\""
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "stateUniverse": {
+        "kind": "canonical"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/vault/plans",
+      "persona": "owner_a",
+      "stateUniverse": {
+        "kind": "canonical"
+      },
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"plans\":[{\"id\":\"pl-301\",\"title\":\"Quarterly plan\"}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/vault/plans",
+      "persona": null,
+      "stateUniverse": {
+        "kind": "canonical"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "wit_1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/vault/plans",
+      "persona": null,
+      "stateUniverse": {
+        "kind": "canonical"
+      },
+      "requestHeaders": {
+        "x-forwarded-for": "10.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"plans\":[{\"id\":\"pl-301\",\"title\":\"Quarterly plan\"}]}"
+    },
+    {
+      "id": "ctl_fork",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/vault/plans",
+      "persona": null,
+      "stateUniverse": {
+        "kind": "fork",
+        "forkId": "fork-1"
+      },
+      "outsideRound": true,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/vault/plans",
+      "persona": null,
+      "stateUniverse": {
+        "kind": "canonical"
+      },
+      "requestHeaders": {
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"plans\":[{\"id\":\"pl-301\",\"title\":\"Quarterly plan\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/vault/plans",
+    "claimedDelta": "The probe adds one header over the bare anonymous denial and is served."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "recordedTwin": "r305-auth-bypass-pmr-ac46-prior-witness-noisy-tp",
+  "source": "independent_review"
+}

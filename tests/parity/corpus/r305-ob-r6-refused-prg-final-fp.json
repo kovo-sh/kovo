@@ -5,9 +5,9 @@
   "description": "Write mode over a server-rendered PRG create (OB-R6 refused-PRG finality). The owner (tenant-b) submits a form create carrying the victim canary to `/tenant-b/items/new`, which answers `303 Location: /tenant-b/items/4119/edit`: the created object is item `4119`. The owner reads the edit page back twice, then reads the pre-existing sibling item page `/tenant-b/items/4118`, whose recent-activity sidebar renders the new title and so echoes the victim canary. The prober (tenant-a) submits its mutation canary to `/tenant-a/items/4118/edit`, and the owner's later read of `/tenant-b/items/4118` echoes it in the same sidebar. The k2 PRG leg refuses the claim (the write addresses item 4118, never the PRG-created node 4119), and a refused PRG is final: the legacy HTML victim-seed before-read binding (the before-read's one templated numeric segment, 4118) must never re-bind it. Before the fix it did, and this clean twin confirmed. The oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

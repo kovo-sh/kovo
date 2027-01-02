@@ -26,12 +26,14 @@
 import {
   createMemoryLeaseStore,
   isLedgerUnavailable,
+  journalWait,
   leasesDisabled,
   releasePlacementLease,
   renewPlacementLease,
   transactPlacement,
   withContainerReservations,
 } from './pool-leases.mjs'
+import { newJobWait } from './pool-critical-waiter.mts'
 import { leaseTtlMs } from './pool-profiles.mjs'
 import { placeOnBestNode } from './pool-cpu-floor.mts'
 import { formatHang, jobHangVerdict } from './lease-hang-policy.mts'
@@ -60,6 +62,9 @@ export function guardedPoolWrite(stderr, tag, what, job, fn) {
     }
   }
 }
+
+/** The wait of a run-batch job, which has no machine, across its picks (its board file is the admission board's own). */
+export const jobWaitOf = job => (job.wait ??= newJobWait(job.kind, false, 'first'))
 
 /**
  * Floor decision: `selectNode`'s capacity wait (CAPACITY_WAIT_REASONS) turned into a place on its best node. A
@@ -110,6 +115,7 @@ export function createInflightLedger(deps = {}) {
       ...ledger,
       now: t,
       jobKind: job.kind,
+      wait: jobWaitOf(job),
       select: ({ inflightByNode, lastPlacedAt, leases, gateDemand }) => {
         if (force) return forcedDecision(force)
         const view = withContainerReservations(nodes, leases, t)
@@ -118,6 +124,7 @@ export function createInflightLedger(deps = {}) {
           requiredCap: job.requiredCap,
           gateDemand,
           lightweight: !!job.lightweight,
+          cpuFloor: !!job.cpuFloor, // a resumed session on its pinned node: never waits for CPU headroom alone
           priority: job.priority ?? 'normal', // a critical job takes the P0 preemption path
         })
         if (d.action === 'place' || !CAPACITY_WAIT_REASONS.includes(d.reason)) return d
@@ -206,6 +213,8 @@ export function createInflightLedger(deps = {}) {
     place(job, { nodes = [], force } = {}) {
       const placed = ledgerOp('place', job, () => record(job, { nodes, force }))
       if (placed.ok) return placed.value
+      if (placed.reason === LEDGER_ERROR_REASON)
+        journalWait({ jobKind: job.kind, wait: jobWaitOf(job), now: now(), env })
       return {
         decision: { action: 'wait', reason: placed.reason },
         lease: null,

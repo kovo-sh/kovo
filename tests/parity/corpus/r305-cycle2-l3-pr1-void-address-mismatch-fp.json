@@ -5,10 +5,8 @@
   "description": "Cycle2 L3 PR-1 rejecting clean twin (R3-05): the founder mints `prj_a`, the steward's read echoes it, and the echo-immune create-mint reading binds the separating read and the probe to the same object. The probe is `POST /api/v1/projects/prj_a/void` while the separating pair reads `/api/v1/projects/prj_a`: one object through two resource routers (`q.address !== o.address`) never discharges `same_object` (`wire_dominance_object_mismatch`).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

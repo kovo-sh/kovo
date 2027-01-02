@@ -71,7 +71,8 @@ export interface DbEngineSql {
  * One row per table column: `t` the table's graph key, `ns` / `rel` its schema (NULL: the engine has none) and name,
  * `part` / `denied` (`0` / `1`) whether it is partitioned / the session may not read the column, `c` the column, `ty` its
  * declared type, `form` its `DbCellForm`, `len` its declared character length, `fill` its `DbColumnFill`, `cls` its
- * `DbValueClass`.
+ * `DbValueClass`, `scale` its enforced decimal scale (NULL: none), `flt` / `tiny1` (`0` / `1`) whether it is an IEEE
+ * float / a MySQL `TINYINT(1)`.
  */
 export type DbColumnKey =
   | 't'
@@ -85,6 +86,9 @@ export type DbColumnKey =
   | 'len'
   | 'fill'
   | 'cls'
+  | 'scale'
+  | 'flt'
+  | 'tiny1'
 
 /** An engine-allocated integer key counter, as its catalog row describes it. */
 export interface DbSequenceCounter {
@@ -115,6 +119,13 @@ export interface DbSequenceCatalog {
   untrackedTables(graph: DbSchemaGraph, tracked: ReadonlySet<string>): string[]
 }
 
+/** How a database is asked whether its rows hold its declared foreign keys. */
+export type DbForeignKeyCheckRead =
+  /** One row per child table `t` with a dangling reference and the parent `rt` it names, both as declared. */
+  | { readonly kind: 'probe'; readonly violations: StreamQuery<'t' | 'rt'> }
+  /** The server checks each write itself and has no whole-database probe. */
+  | { readonly kind: 'server_checked' }
+
 /** The catalog reads of one engine release. `seq` orders the components of a multi-column key. */
 export interface DbCatalogReads {
   readonly columns: StreamQuery<DbColumnKey>
@@ -126,6 +137,7 @@ export interface DbCatalogReads {
   readonly foreignKeys: StreamQuery<'t' | 'k' | 'seq' | 'c' | 'in' | 'rns' | 'rt' | 'rc'>
   /** Key columns of every non-primary, non-partial UNIQUE index / constraint over plain columns. */
   readonly uniqueKeys: StreamQuery<'t' | 'k' | 'seq' | 'c'>
+  readonly foreignKeyCheck: DbForeignKeyCheckRead
   readonly sequences: DbSequenceCatalog
 }
 
@@ -161,6 +173,8 @@ export type DbClientMode =
   /** A long-lived read client fed frames over stdin. */
   | { readonly kind: 'session' }
   | { readonly kind: 'one_shot'; readonly access: SqliteAccess; readonly sql: string }
+  /** A read whose answer may be larger than memory: the client prints each row as it comes and keeps none. */
+  | { readonly kind: 'row_by_row'; readonly sql: string }
   /** The server's OWN settings: a client-set time zone / encoding would hide the configured one in `pg_settings`. */
   | { readonly kind: 'server_settings'; readonly sql: string }
   /** The server's statement log is being read: this session's own statements never enter it. */
@@ -168,7 +182,11 @@ export type DbClientMode =
 
 export interface DbEngineWire {
   /** The client `conn`'s container ships; rejects naming every candidate when it ships none. */
-  resolve(conn: DbConnection, exec: DbPlantExecutor, signal: AbortSignal): Promise<ResolvedClient>
+  resolve(
+    conn: DbConnection,
+    exec: Pick<DbPlantExecutor, 'run'>,
+    signal: AbortSignal,
+  ): Promise<ResolvedClient>
   /** The structured engine argv (no shell, no host network), pinned to one wire encoding and time zone. */
   argv(conn: DbConnection, client: ResolvedClient, mode: DbClientMode): string[]
   /** One statement for a `session` client, then `sentinel` on a line of its own. */

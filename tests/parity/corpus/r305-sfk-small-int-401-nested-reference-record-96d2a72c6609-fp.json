@@ -6,7 +6,7 @@
   "description": "DJ-K2 R3-05 rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a refused unissued-id control and no prober-tenant collision, BUT the prober read of /api/teams/42 was answered 401 and the prober's own-team create response EMBEDS the referenced template team as a nested object (template team 63 and its name, first sighted there). The only same-plane 2xx read on the /api/teams/:id template after the 401 is of that referenced template team, which a dead session may also be served. The per-id 'held by exactly one object' test alone credits the embedded record as the prober's own (its read carries every value minted in the embedded object), so the branch head before this pin CONFIRMED it; a write whose response holds its own mints in more than one object leaves its own record ambiguous and credits no id. mintedIntReplay replays the real oracle: as recorded, with an id-only embedded reference, a reference embedded in an array, and sibling own/reference objects it MUST reject with baseline_id_invalid (subReason small_int_fk_unproven); the tp twin (a create body without the embedded reference, own-record read of team 17 after the 401) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,6 +1,6 @@
 /**
  * Explorer-to-prover signal fidelity (Rung 1, hermetic, `$0`, < 5s, real board / sink / ledger / worker loop):
- *   F-14  a lead longer than the board display ceiling persists uncut (redacted); only the board line is clipped;
+ *   F-14  a long lead stays whole on the board line and persists whole (redacted);
  *   F-15  confirmations, leads and settlements of operations multiplexed on one URL stay distinct;
  *   F-22  a source-registered `?action=` or `#protocol-op` handler is its own route row, with its own handler file;
  *   F-16  an unauthenticated-vs-authenticated split never consumes the split between principals;
@@ -13,7 +13,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import type {
   ExploreScriptExchange,
   ProofScriptOutcome,
@@ -41,17 +40,14 @@ import {
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { leadWitnessesOf } from './helpers/lead-witness.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -94,14 +90,13 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
   const sourceRoutes = new SourceRouteSink()
   const plane = { hostDir, mountedAt: '/kovo-shared' }
   sourceRoutes.bind({ repoRoot, plane, routeLedger: ledger, spillRouteCoverage: () => {} })
-  const cuts: number[] = []
-  const board = new SwarmBoard(n => void cuts.push(n))
+  const board = new SwarmBoard()
   const emitter = new SourceLeadEmitter({
     rt: { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime,
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
@@ -116,24 +111,22 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
       .split('\n')
       .map(l => JSON.parse(l) as { method: string; pathTemplate: string })
       .map(r => `${r.method} ${r.pathTemplate}`)
-  return { board, cuts, run, rows, ledger, sourceRoutes }
+  return { board, run, rows, ledger, sourceRoutes }
 }
 
 describe('F-14: a durable lead is uncut', () => {
-  it('the board line is clipped while board_leads holds the whole redacted text', t => {
+  it('the board line holds the whole text and board_leads the whole redacted text', t => {
     const store = new Store(tempDir(t))
     t.after(() => store.close())
     const { id: projectId } = store.createProject({
       requestId: randomUUID(),
       name: 'Uncut leads',
       seeds: ['https://app-a.example'],
-      environment: 'public',
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'Persist uncut leads.',
-      sourceMode: 'public',
       capabilityTier: 2,
       budgetUsd: 5,
       budgetRequests: 200,
@@ -147,22 +140,19 @@ describe('F-14: a durable lead is uncut', () => {
     ])
     const h = boardHarness(t, persist)
     const body = 'handler detail '.repeat(300)
-    assert.ok(body.length > SWARM_BOARD_ENTRY_TEXT_MAX_BYTES)
     const lead = (tail: string) =>
       h.run(['lead', 'src', '--route', 'GET /docs/:id', `${body}${tail} ${secret} end`])
     lead('tail-1')
-    // The same first 2 KiB and length, another conclusion: a different lead.
+    // The same opening and length, another conclusion: a different lead.
     lead('tail-2')
     assert.match(lead('tail-2'), /already on the board/)
 
     const events = h.board.readDeltaSince(0).events
     assert.equal(events.length, 2)
-    for (const e of events) {
-      assert.ok(e.kind === 'note')
-      assert.match(e.text, /bytes omitted at the board entry ceiling\]$/)
-      assert.doesNotMatch(e.text, /tail-/)
-    }
-    assert.ok(h.cuts.length > 0, 'the display cut stays reported')
+    assert.deepEqual(
+      events.map(e => (e.kind === 'note' ? e.text : e.kind)),
+      ['tail-1', 'tail-2'].map(tail => `${body}${tail} ${secret} end`),
+    )
     assert.deepEqual(
       store.listBoardLeads(runId).map(l => l.text),
       ['tail-1', 'tail-2'].map(tail => `${body}${tail} [persona:a:token] end`),
@@ -179,12 +169,13 @@ function runtime(o: Partial<MinimalSwarmRuntime>): MinimalSwarmRuntime {
     kernel: testKernelPort(),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 0,
     },
     ...o,
@@ -215,10 +206,10 @@ async function childSession(
       ...turns[served++],
     }),
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const dir = tempDir(t)
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' },
+    role: { kind: 'subworker', duty: 'prover', brief: '' },
     rt: runtime({
       kernel: testKernelPort({ postSourceLead: l => void durable.push(l.text), ...kernel }),
     }),
@@ -303,39 +294,10 @@ describe('F-15: one operation key from the prover to the board', () => {
     assert.equal(names('POST /graphql', OP_B), true, 'a bare URL lead')
     assert.equal(names(OP_A, 'POST /graphql'), false)
   })
-
-  it('the source review places an operation lead on the origin serving its URL', () => {
-    const [primary, second] = ['https://app-a.example', 'https://app-b.example']
-    const [review] = selectUnifiedReviewCandidates(
-      {
-        leads: [],
-        witnessesOf: () => leadWitnessesOf([]),
-        observedDenialsOf: () => [],
-        authority: NO_RUN_AUTHORITY,
-        effects: WIRE_ONLY,
-        secrets: [],
-        source: {
-          ...NO_SOURCE_FACTS,
-          approvedOrigins: [primary, second],
-          routes: [{ origin: second, method: 'POST', pathTemplate: '/graphql' }],
-          boardLeads: [
-            {
-              ...{ id: 'p1', area: 'src', route: OP_A, origin: null, routePath: null },
-              ...{ oracle: 'bola', text: 'No check.' },
-            },
-          ],
-        },
-      },
-      hostDrawOf({ kind: 'seeded', seed: 1 }),
-    )
-    assert.ok(review?.kind === 'source_review')
-    assert.equal(review.case.subject.origin, second)
-    assert.equal(review.case.subject.operationKey, OP_A)
-  })
 })
 
 describe('F-22: source routes keep their dispatched operation', () => {
-  it('each handler is its own row, owed route and handler file; a REST query is still dropped', t => {
+  it('each handler is its own row, owed route and handler file, a declared REST query included', t => {
     const h = boardHarness(t)
     const batch = [
       `${OP_A} a.ts:1`,
@@ -349,7 +311,7 @@ describe('F-22: source routes keep their dispatched operation', () => {
     const ops = [
       ...[OP_A, OP_B, ACTION_A, ACTION_B],
       'POST /orgs/:orgId#next-action:save',
-      'GET /items/:id',
+      'GET /items/:id?sort=asc',
     ]
     assert.deepEqual(h.rows(), ops)
     assert.deepEqual(
@@ -375,6 +337,7 @@ describe('F-16: authentication and principal splits', () => {
     bytes: 2,
     preview: '{}',
     bodyDigest: `sha256:${seq}`,
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: [],
   })
   const folded = (t: TestContext, ...rounds: ExploreScriptExchange[][]) => {
@@ -428,11 +391,10 @@ describe('F-24: a reply cut at the output ceiling', () => {
       cut('orders skip the owner '),
       cut('check; refunds skip '),
       { text: 'the tenant check' },
-      { text: 'done' },
     ])
-    assert.equal(result.stopReason, 'finished')
-    assert.deepEqual(durable, [joined, 'done'])
-    assert.equal(result.summary, `${joined}\n\ndone`)
+    assert.equal(result.stopReason, 'budget')
+    assert.deepEqual(durable, [joined])
+    assert.equal(result.summary, joined)
   })
 
   it('a session stopped before the continuation keeps the cut part', async t => {

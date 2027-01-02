@@ -5,10 +5,11 @@
   "description": "BH49 R3-05 review variant: the afterRead sends the tenant-context selector twice under case-variant names, the swapped value first and the before-read's value last. The fact graph keeps one value per lower-cased header name, so a fact-level comparison saw the before-read's value and confirmed the 404 as a deletion. The request-plane binding compares the raw wire headers, so this rejects with `readback_operation_mismatch`. Clean twin: a single identical selector confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/signed-url-exchange.ts"
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

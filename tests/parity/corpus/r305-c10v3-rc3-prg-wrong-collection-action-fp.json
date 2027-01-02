@@ -5,8 +5,9 @@
   "description": "C10V3-RC3 seam B rejecting pin. Write mode over a server-rendered PRG create. The owner (tenant-b) submits a form create carrying the victim canary to `/partners/requests`, which answers `302 Location: /partners/requests/352`; the owner reads that page back twice and then (before-read) once more, each echoing the victim canary. The prober (tenant-a) posts its mutation canary to `/orders/352/cancelation`: a single static action segment, but under ANOTHER collection (`orders`) than the created object's (`requests`), so the numeric id coincides across resources. The owner's later read of `/partners/requests/352` echoes the mutation canary. The same-collection alias action relaxation only admits a probe whose segment before the id is the created collection segment, so the object stays unbound (`victim_object_binding_missing`). The twin probe `/requests/352/cancelation` confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

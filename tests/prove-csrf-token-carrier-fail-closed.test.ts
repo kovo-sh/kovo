@@ -59,6 +59,7 @@ function stateOf(probe: Hop): ReturnType<typeof csrfTokenStateOf> {
     ex(3, { origin: CROSS, ...probe }),
   ]
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges } as never,
     control: exchanges[1] as never,
     probe: exchanges[2] as never,

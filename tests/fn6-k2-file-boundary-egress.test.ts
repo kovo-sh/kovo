@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { hostReceiptTargetOf } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
   assessEgressExfil,
   type EgressExfilInput,
@@ -503,18 +504,25 @@ describe('host settlement of templated and staged writes (real mount, unmocked k
   }
   const SCRIPT = `
     const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
-    const post = (path, json) => kovo.http('anonymous', path, { method: 'POST', json })
+    const post = (path, json) => kovo.users.anon.fetch(path, { method: 'POST', json })
     kovo.mint('fsSnapshot')
     const a = await post('/upload', { data: 'benign' })
-    kovo.bind({ benignControl: await post('/process', { draft: (await a.json()).draft, dest: 'a.txt' }) })
+    await kovo.control('benignControl', async () => post('/process', { draft: (await a.json()).draft, dest: 'a.txt' }))
     kovo.mint('fsSnapshot')
     const b = await post('/upload', { data: s.nonce })
-    kovo.bind({ variant: await post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' }) })
+    await kovo.probe(async () => post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' }))
     kovo.mint('fsSnapshot')
   `
   test('TP twin: a two-stage templated write out of root settles as confirmed', async () => {
     const out = await settle('vulnerable', SCRIPT)
     assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+  test('TP twin: a confirmed write hands the engine the drop directory its input named', async () => {
+    const out = await settle('vulnerable', SCRIPT)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    const target = hostReceiptTargetOf(out.receipt?.['round2'] as Record<string, unknown>, 'probe')
+    assert.ok(target.kind === 'sentinel_probe', JSON.stringify(out.receipt))
+    assert.match(target.sentinel.location, /^[^/]+\/drop$/)
   })
   test('TP twin: an exact replay after the bound process stage is no extra stage', async () => {
     const replay = `await post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' })

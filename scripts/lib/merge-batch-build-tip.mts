@@ -24,6 +24,16 @@ export interface BuiltTip<B extends TipMember> {
 const isAncestor = (repo: string, a: string, b: string): boolean =>
   git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok
 
+/**
+ * `head` is on `sha`'s first-parent line, so taking `sha` as the next tip keeps main's own line. A branch that merged
+ * main in holds `head` only as a second parent: landing it as it is would make main's first-parent history the
+ * branch's and hide every landing since the fork from whatever walks that line (2026-12-27, a 19-commit cutover).
+ */
+const extendsFirstParentLine = (repo: string, head: string, sha: string): boolean => {
+  const own = git(repo, ['rev-list', '--first-parent', '--parents', `${head}..${sha}`]).out
+  return own.split('\n').at(-1)?.split(' ')[1] === head
+}
+
 export function buildTip<B extends TipMember>(
   repo: string,
   baseSha: string,
@@ -45,7 +55,7 @@ export function buildTip<B extends TipMember>(
       included.push(b)
       continue
     }
-    if (isAncestor(repo, head, b.sha)) {
+    if (isAncestor(repo, head, b.sha) && extendsFirstParentLine(repo, head, b.sha)) {
       head = b.sha
       tipOwner = 'branch'
       included.push(b)

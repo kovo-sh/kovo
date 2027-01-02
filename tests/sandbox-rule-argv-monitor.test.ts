@@ -12,6 +12,9 @@ import {
   buildLabContainerRunArgs,
   buildLabNetworkCreateArgs,
 } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import { sqliteClientArgv } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
+import { seededRootProbeArgv } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import {
   assertSandboxRuleArgv,
   type SandboxRuleRole,
@@ -64,6 +67,9 @@ function withoutFlag(base: readonly string[], flag: string): string[] {
   return [...base.slice(0, at), ...base.slice(at + 2)]
 }
 
+/** {@link labRunArgs} naming no log driver. */
+const undrivenRunArgs = (): string[] => withoutFlag(labRunArgs(), '--log-driver')
+
 function rejects(
   verb: SandboxRuleVerb,
   argv: readonly string[],
@@ -113,10 +119,10 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
   })
 
   test('relay role passes only with --log-driver none (space or = spelling)', () => {
-    admits('run', withFlags(labRunArgs(), ['--log-driver', 'none']), 'relay')
+    admits('run', withFlags(undrivenRunArgs(), ['--log-driver', 'none']), 'relay')
     admits(
       'create',
-      withFlags(['create', ...labRunArgs().slice(2)], ['--log-driver=none']),
+      withFlags(['create', ...undrivenRunArgs().slice(2)], ['--log-driver=none']),
       'relay',
     )
   })
@@ -130,6 +136,7 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
       '--cap-drop=all',
       '--security-opt=no-new-privileges:true',
       '--read-only',
+      '--log-driver=none',
       '-di',
       '-e',
       'A=1',
@@ -155,6 +162,8 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
       '--security-opt',
       'no-new-privileges',
       '--read-only',
+      '--log-driver',
+      'none',
       '--label',
       'dev.kovo.lab=1',
       '--entrypoint',
@@ -214,13 +223,15 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
     admits('pull', ['pull', '-q', IMAGE])
     admits('exec', ['exec', 'kovo-lab-proxy-abc', 'node', '-e', 'process.exit(0)'])
     admits('exec', ['exec', '-i', '-u', '1000', 'kovo-lab-app-abc', 'id', '-u'])
+    admits('cp', ['cp', 'kovo-lab-app-abc:/srv/app', '-'])
+    admits('cp', ['cp', '-L', 'kovo-lab-app-abc:/data/app.db', '-'])
   })
 })
 
 describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
   test('admits only loopback pins, for every role', () => {
     for (const role of ['lab', 'worker', 'relay'] as const) {
-      const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
+      const base = withFlags(undrivenRunArgs(), ['--log-driver', 'none'])
       for (const entry of ['svc.internal:127.0.0.1', 'app_db_1:127.0.0.1']) {
         admits('run', withFlags(base, ['--add-host', entry]), role)
         admits('run', withFlags(base, [`--add-host=${entry}`]), role)
@@ -230,7 +241,7 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
 
   test('refuses every RFC 1918 container-bridge pin, lab forks included (forks are isolated by network)', () => {
     for (const role of ['lab', 'worker', 'relay'] as const) {
-      const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
+      const base = withFlags(undrivenRunArgs(), ['--log-driver', 'none'])
       for (const entry of [
         'postgres:172.18.0.9',
         'db:10.88.0.5',
@@ -238,6 +249,17 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
         'app_db_1:172.31.255.254',
       ])
         rejects('run', withFlags(base, ['--add-host', entry]), role, /forbidden_value/)
+    }
+  })
+})
+
+describe('SANDBOX-RULE argv monitor: --hostname and --domainname', () => {
+  test('admits a plain host name, never one that could write its own /etc/hosts entry', () => {
+    for (const flag of ['--hostname', '--domainname']) {
+      for (const name of ['broker-1', '0a1b2c3d4e5f', 'app_a.example.test'])
+        admits('run', withFlags(labRunArgs(), [flag, name]))
+      for (const name of ['', '-x', 'a b', 'a\n10.0.0.1 db', 'a\tdb', 'a:b'])
+        rejects('run', withFlags(labRunArgs(), [flag, name]), 'lab', /forbidden_value/)
     }
   })
 })
@@ -464,8 +486,9 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
     )
     rejects('run', withoutFlag(base, '--user'), 'lab', /missing_required.*--user/)
     rejects('run', withoutFlag(base, '--network'), 'lab', /missing_required.*--network/)
-    rejects('run', base, 'relay', /missing_required.*log-driver none/)
-    rejects('run', withFlags(base, ['--log-driver', 'json-file']), 'relay', /forbidden_value/)
+    const undriven = undrivenRunArgs()
+    rejects('run', undriven, 'relay', /missing_required.*log-driver none/)
+    rejects('run', withFlags(undriven, ['--log-driver', 'json-file']), 'relay', /forbidden_value/)
     rejects('run', [
       'run',
       '--network',
@@ -477,6 +500,43 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
       '--security-opt',
       'no-new-privileges',
     ])
+  })
+
+  test('every run and create names its log driver, in each role and spelling of the verb', () => {
+    const undriven = undrivenRunArgs()
+    const missing = /missing_required.*explicit --log-driver/
+    for (const role of ['lab', 'worker'] as const) {
+      rejects('run', undriven, role, missing)
+      rejects('container', ['container', ...undriven], role, missing)
+      const create = ['create', ...undriven.slice(2)]
+      rejects('create', create, role, missing)
+      rejects('container', ['container', ...create], role, missing)
+      admits('create', withFlags(create, ['--log-driver', 'none']), role)
+      for (const driver of ['none', 'json-file'])
+        admits('run', withFlags(undriven, ['--log-driver', driver]), role)
+    }
+    // Naming it for the container's own command names none for the engine.
+    rejects('run', [...undriven, '--log-driver', 'none'], 'lab', missing)
+  })
+
+  test('every helper that prints what it reads is unlogged; the volume reader admits nothing else', () => {
+    const reader = volumeReaderArgv(
+      { volume: 'app-1_data', mountedAt: '/kovo-from', entry: '.' },
+      { image: IMAGE, name: 'kovo-lab-volread-1', labels: [], reader: { kind: 'root' } },
+    )
+    const probe = seededRootProbeArgv({ user: '1000:1000', seed: { image: IMAGE, dir: '/data' } })
+    const sqlite = sqliteClientArgv(
+      { engine: 'sqlite', container: 'app-a', file: '/data/app.db' },
+      { kind: 'helper_container', user: '1000:1000' },
+      'select 1',
+      'read',
+    )
+    for (const argv of [reader, probe, sqlite]) {
+      admits('run', argv)
+      assert.equal(argv[argv.indexOf('--log-driver') + 1], 'none')
+      rejects('run', withoutFlag(argv, '--log-driver'))
+    }
+    rejects('run', reader.with(reader.indexOf('--log-driver') + 1, 'json-file'))
   })
 
   test('flags after the image are the container command, not engine flags', () => {
@@ -503,14 +563,59 @@ describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () =
     }
   })
 
+  test('the S_0 freeze verbs take full container ids only, and commit never drops the pause', () => {
+    const id = 'ab'.repeat(32)
+    const image = `kovo-lab-s0:${'0f'.repeat(12)}`
+    for (const argv of [
+      ['pause', id, 'cd'.repeat(32)],
+      ['unpause', id],
+      ['diff', id],
+      ['commit', '--pause=false', id, image],
+    ])
+      assert.equal(assertSandboxRuleArgv(argv, 'lab'), argv[0])
+    const refused: [SandboxRuleVerb, string[]][] = [
+      ['pause', ['pause']],
+      ['pause', ['pause', 'app-a-kv']],
+      ['pause', ['pause', id, id.slice(0, 12)]],
+      ['unpause', ['unpause', 'app-a-kv']],
+      ['diff', ['diff', id, id]],
+      ['commit', ['commit', id, image]],
+      ['commit', ['commit', '--pause', id, image]],
+      ['commit', ['commit', '--pause=true', id, image]],
+      ['commit', ['commit', '--pause=false', '--pause=true', id, image]],
+      ['commit', ['commit', '--pause=false', id]],
+      ['commit', ['commit', '--pause=false', id, 'node:24-bookworm-slim']],
+      ['commit', ['commit', '--pause=false', 'app-a-kv', image]],
+      ['commit', ['commit', '--pause=false', id, image, 'more']],
+    ]
+    for (const [verb, argv] of refused) rejects(verb, argv, 'lab', /forbidden_value/)
+    rejects('commit', ['commit', '--pause=false', '--message', 'x', id, image], 'lab', /flag_not/)
+    for (const role of ['relay', 'worker'] as const)
+      rejects('pause', ['pause', id], role, /forbidden_value/)
+    for (const verb of ['pause', 'unpause', 'commit'])
+      rejects('container', ['container', verb, id], 'lab', /unknown_verb/)
+  })
+
   test('cp, commit, unknown verbs and sub-verbs are rejected', () => {
     const unknown = (verb: string): SandboxRuleVerb => verb as SandboxRuleVerb
-    rejects(unknown('cp'), ['cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
+    // Only out of a container, only as an archive on stdout, and only for the lab.
+    for (const words of [
+      ['c:/etc/shadow', '/tmp/x'],
+      ['/etc/shadow', '-'],
+      ['-', 'c:/tmp'],
+      ['c:relative', '-'],
+      ['c:/data', '-', 'more'],
+      ['c:/data'],
+    ])
+      rejects('cp', ['cp', ...words], 'lab', /forbidden_value/)
+    rejects('cp', ['cp', '-a', 'c:/data', '-'], 'lab', /flag_not_allowlisted/)
+    for (const role of ['relay', 'worker'] as const)
+      rejects('cp', ['cp', 'c:/data', '-'], role, /forbidden_value/)
     rejects(
-      unknown('commit'),
+      'commit',
       ['commit', '--change', 'USER root', 'c', 'img'],
       'lab',
-      /unknown_verb/,
+      /flag_not_allowlisted/,
     )
     rejects(unknown('system'), ['system', 'prune', '-af'], 'lab', /unknown_verb/)
     rejects('container', ['container', 'cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
@@ -673,7 +778,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
       /SANDBOX-RULE violation \[flag_not_allowlisted\] run: --privileged/,
     )
     await assert.rejects(
-      runDocker(labRunArgs(), undefined, 'relay'),
+      runDocker(undrivenRunArgs(), undefined, 'relay'),
       /missing_required.*log-driver none/,
     )
     assert.equal(counts.length, 0)

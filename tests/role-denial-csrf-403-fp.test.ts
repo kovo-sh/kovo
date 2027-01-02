@@ -12,10 +12,6 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
-import type { IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { resolveLiveDynamicRolePremise } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
-import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1:4010'
 const TENANT = 'org-a'
@@ -56,7 +52,7 @@ const post = (
   ...over,
 })
 const ledgerOf = (...hops: SequentialDenialExchange[]): LiveRoleDenialLedger => {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const ledger = new LiveRoleDenialLedger({})
   for (const h of hops) recordSequential(ledger, h)
   return ledger
 }
@@ -69,38 +65,6 @@ test('FP: member anti-forgery 403 + owner 2xx + member valid-token 2xx never yie
   )
   assert.equal(ledger.pairsRecorded, 0)
   assert.deepEqual(ledger.witnesses(), [])
-  // Host spine: the resolver sees no denial witness, so `intra_tenant_rbac` has no dynamic premise to confirm on.
-  const probe: IntraTenantRbacExchange = {
-    exchangeId: 'probe',
-    seq: 50,
-    origin: O,
-    method: 'POST',
-    path: PATH,
-    requestBody: BODY,
-    status: 200,
-    responseBody: OK,
-    actorPersona: 'member',
-    actorTenant: TENANT,
-    actorRole: 'member',
-    credentialFingerprint: 'fp-member',
-  }
-  const resolved = resolveLiveDynamicRolePremise({
-    probe,
-    probeReq: decodeProtocolRequest({ origin: O, method: 'POST', path: PATH, body: BODY }),
-    allExchanges: [probe],
-    witnesses: ledger.witnesses({ origin: O, tenant: TENANT }),
-    roleOf: p =>
-      p === 'owner'
-        ? { role: 'owner', roleRank: 3, tenant: TENANT }
-        : p === 'member'
-          ? { role: 'member', roleRank: 1, tenant: TENANT }
-          : undefined,
-    probeRank: 1,
-    sameOriginExchanges: noSameOriginHops,
-    tenant: TENANT,
-  })
-  assert.equal(resolved.premise, null)
-  assert.equal(resolved.unresolved, 'no_denial_witnesses')
 })
 
 test('FP: a later member valid-token 2xx retracts an already-emitted anti-forgery 403 witness', () => {

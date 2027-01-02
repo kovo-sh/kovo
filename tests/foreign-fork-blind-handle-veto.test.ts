@@ -10,14 +10,19 @@ import { describe, it } from 'node:test'
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import {
+  pinnedCase,
+  pinnedLiveSignature,
+  pinnedVerdict,
+  pinSignature,
+} from './helpers/pinned-case-variant.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 type Who = keyof typeof WHO
@@ -91,7 +96,7 @@ const upload = (
 function verdict(prior: readonly Hop[], round?: EgressUniverse, probe: Partial<Hop> = {}) {
   const doc = { id: 'doc_Rk4TwNpQe', title: CANARY }
   const at = on(round)
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -137,7 +142,8 @@ describe('P48 corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
     })
   it('the readable text-only twin confirms', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48fhv-text-multipart-redeemer-tp'))

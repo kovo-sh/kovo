@@ -112,7 +112,7 @@ describe('terminal evidence rejections carry actionable hints', () => {
     for (const exchanges of [[], [unrecorded]]) {
       const res = settleTerminalOracle(deps, { oracle: 'auth_state_machine' }, exchanges, undefined)
       assert.equal(res.reasonCode, 'evidence_not_in_fact_log')
-      assert.match(res.hint ?? '', /kovo\.http/)
+      assert.match(res.hint ?? '', /user\.fetch in (?:this|THIS) round/)
     }
   })
 })

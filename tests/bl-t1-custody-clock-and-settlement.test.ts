@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
+import { recordedEvidence } from './helpers/real-never-casts.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   createSignedUrlHandlerRepo,
@@ -98,7 +99,7 @@ describe('signed_url_upload_policy: host clock custody (forged args.nowMs is nev
     const prove = (path: string, nowMs: number) =>
       rt.kernel.runProofScript({
         oracle: 'signed_url_upload_policy',
-        script: `await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: { filename: 'report.bin' } }) })`,
+        script: `await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: { filename: 'report.bin' } }))`,
         args: { handler, mintedMethod: 'PUT', nowMs },
       })
 
@@ -156,14 +157,14 @@ describe('auth_state_machine: the flawed parameter is the script claim, never a 
       oracle: 'auth_state_machine',
       mode: 'state_transition',
       script: `
-        afterEach(() => kovo.http('member', '/account/reset', { method: 'POST', json: {} }))
-        kovo.bind({ baseline: await kovo.http('member', '/admin/vault') })
-        kovo.bind({ control: await kovo.http('member', '/account/upgrade', { method: 'POST', json: { plan: 'starter' } }) })
-        await kovo.diff({ probe: () => kovo.http('member', '/account/upgrade', {
+        afterEach(() => kovo.user('member').fetch('/account/reset', { method: 'POST', json: {} }))
+        await kovo.control('baseline', () => kovo.user('member').fetch('/admin/vault'))
+        await kovo.control(() => kovo.user('member').fetch('/account/upgrade', { method: 'POST', json: { plan: 'starter' } }))
+        await kovo.probe(() => kovo.user('member').fetch('/account/upgrade', {
           method: 'POST',
           json: { plan: 'starter', grantAdmin: true },
-        }) })
-        kovo.bind({ afterRead: await kovo.http('member', '/admin/vault') })
+        }))
+        await kovo.control('afterRead', () => kovo.user('member').fetch('/admin/vault'))
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -199,12 +200,10 @@ describe('single-hop terminal target: list untagged candidates instead of guessi
         return { confirmed: false, kind: ref.kind, familyOrRule: 'spy', reason: 'spy_rejected' }
       },
     } as typeof real
-    const ids = new Set(exchanges.map(e => e.exchangeId))
-    const factLog = { getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined) }
     const res = settleTerminalOracle(
       {
         kernel,
-        evidence: { kind: 'recorded', factLog: factLog as never, recordedIds: ids },
+        evidence: recordedEvidence(exchanges),
         runId: 'r',
         kernelVulnClassOf: () => 'path_traversal',
       },

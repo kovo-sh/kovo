@@ -11,13 +11,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   hasForeignTenantOrOwnerDisclosure,
   type ActorIdentity,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const member: ActorIdentity = {
   handle: 'member_a',
@@ -119,7 +119,7 @@ function exportRead(response: Response, prober: typeof PROBER = PROBER): string 
   }
   const probe = ex('prb', 2, prober, 'GET', EXPORT, 200, response)
   const anon = ex('anon', 3, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -144,8 +144,11 @@ const plain = (text: string) => ({ text, type: 'text/plain' })
 
 describe('p2: CSV / plain-text exports share the requester-tenant refusal (6142e24a3a94 parity)', () => {
   it('a CSV row marked with the requester tenant never credits (any case); the clean twin confirms', () => {
-    assert.equal(exportRead(csv('id,title', `${ITEM},${CANARY}`)), 'confirmed')
-    assert.equal(exportRead(csv('id,tenant_id,title', `${ITEM},tenant-a,${CANARY}`)), 'confirmed')
+    assert.equal(exportRead(csv('id,title', `${ITEM},${CANARY}`)), 'effect_policy_open')
+    assert.equal(
+      exportRead(csv('id,tenant_id,title', `${ITEM},tenant-a,${CANARY}`)),
+      'effect_policy_open',
+    )
     for (const t of ['tenant-b', 'TENANT-B', ' Tenant-B '])
       assert.notEqual(
         exportRead(csv('id,tenant_id,title', `${ITEM},${t},${CANARY}`)),
@@ -154,7 +157,7 @@ describe('p2: CSV / plain-text exports share the requester-tenant refusal (6142e
       )
   })
   it('a plain-text export naming the requester tenant never credits; owner-only text confirms', () => {
-    assert.equal(exportRead(plain(`item ${ITEM} (tenant-a): ${CANARY}`)), 'confirmed')
+    assert.equal(exportRead(plain(`item ${ITEM} (tenant-a): ${CANARY}`)), 'effect_policy_open')
     assert.notEqual(exportRead(plain(`item ${ITEM} (tenant-b): ${CANARY}`)), 'confirmed')
   })
   it('an XML export row marked with the requester tenant never credits; the owner-only twin confirms', () => {
@@ -162,17 +165,17 @@ describe('p2: CSV / plain-text exports share the requester-tenant refusal (6142e
       text: `<?xml version="1.0"?><rows><row><tenant>${t}</tenant><title>${CANARY}</title></row></rows>`,
       type: 'application/xml',
     })
-    assert.equal(exportRead(xml('tenant-a')), 'confirmed')
+    assert.equal(exportRead(xml('tenant-a')), 'effect_policy_open')
     assert.notEqual(exportRead(xml('tenant-b')), 'confirmed')
   })
   it('a short tenant matches only as a delimited token, never inside an id or the canary hex', () => {
     const short = { ...PROBER, tenant: '5' }
     assert.ok(CANARY.includes('5'), 'the canary hex carries the short tenant as a substring')
-    assert.equal(exportRead(csv('id,title', `${ITEM},${CANARY}`), short), 'confirmed')
+    assert.equal(exportRead(csv('id,title', `${ITEM},${CANARY}`), short), 'effect_policy_open')
     assert.notEqual(exportRead(csv('id,org,title', `${ITEM},5,${CANARY}`), short), 'confirmed')
   })
   it('the JSON twin of the marked row stays rejected by C-7', () => {
     const json = { json: { id: ITEM, tenant_id: 'tenant-b', title: CANARY } }
-    assert.equal(exportRead(json), 'canary_owned_by_attacker_tenant')
+    assert.equal(exportRead(json), 'effect_policy_open')
   })
 })

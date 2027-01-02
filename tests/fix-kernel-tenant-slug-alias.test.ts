@@ -156,7 +156,10 @@ test('@kernel tenant-slug-alias 1: grant-derived options preserve slug metadata 
 
 const AL = deriveHostTenantAliases(LABELS)!
 const mk = (path: string, json: unknown, p: PersonaSpec = VIEW) => entry(`m-${clock}`, 'probe', 'GET', 200, path, p, json)
-const markerList = (m: HostTargetMarkers): string[] => (m.kind === 'markers' ? [...m.markers] : ['<unreadable>', ...m.pathMarkers])
+const markerList = (m: HostTargetMarkers): string[] =>
+  m.kind === 'markers'
+    ? [...m.markers]
+    : [`<${m.kind}>`, ...(m.kind === 'clipped' ? m.seenMarkers : m.pathMarkers)]
 const markers = (e: HostTranscriptEntry, al?: Readonly<Record<string, string>>) =>
   markerList(extractHostTargetMarkers(e, KNOWN, undefined, undefined, al)).sort()
 

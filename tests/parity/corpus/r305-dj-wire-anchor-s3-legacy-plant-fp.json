@@ -5,9 +5,9 @@
   "description": "DJ-WIRE-ANCHOR S3 clean twin: tenant-A's owner updates a pre-existing host-planted row in place (`POST /groups/tenant-a/records/5/update`, `303` back to the row page); the PRG landing and a second read render the canary; a named third tenant is refused the row page after the write; tenant-B reads it and gets the canary; the anonymous read bounces to `/login`. The mint ledger carries only a legacy `{ table, pk }` planted-row handle (no host address carrier), so the row is unattested: a pre-existing row is never fresh and `dbPlantedInPlaceHtmlReadId` binds only a `custody` slot (`plantedRowSlot`), so the claim rejects (victim_object_binding_missing). The vulnerable twin (tests/dj-wire-anchor-s3-dbplant-html-303patch.test.ts) replays the same wire facts with the custody carrier and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

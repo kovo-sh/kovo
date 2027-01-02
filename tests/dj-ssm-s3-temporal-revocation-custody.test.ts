@@ -19,7 +19,9 @@
  *   (e) P2-4: a shared revoker that reads a list before revoking the disposable subject keeps its role (the subject
  *       rides its own login, the revoker the round jar) and the round settles cleanly.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -30,17 +32,13 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  bindRecordedEvidence,
-  createProveHostKernel,
-} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   type CodingProveHostOptions,
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { HostPersonaSessions } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
+import type { HostPersonaSlot } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { temporalSubjectCustodyOf } from '../src/server/verify/coding-prove/prove-temporal-subject-custody.ts'
@@ -49,6 +47,7 @@ import {
   attestedPersonas,
   proveHostTestPorts,
   sessionEndingRoundsOver,
+  testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
 import type { ProveSessionEndingRoundPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 
@@ -159,8 +158,7 @@ function attestedCustody(origin: string): PersonaAuthCustody {
 
 const disposableSubject = 'const S = kovo.users.disposableUser'
 const disable = (who: Who) =>
-  `await kovo.http('owner', '/api/admin/users/${ID[who]}/disable', { method: 'POST', json: {} })`
-const BIND = "kovo.bind({ params: { revocationKind: 'account_disable' } })"
+  `await kovo.user('owner').fetch('/api/admin/users/${ID[who]}/disable', { method: 'POST', json: {} })`
 
 /**
  * One tag-free round: the subject reads `/api/me` (baseline) and `/api/settings` (effectBefore), the owner disables it,
@@ -168,13 +166,12 @@ const BIND = "kovo.bind({ params: { revocationKind: 'account_disable' } })"
  * `disposable`: the subject is the round's vault pool user; `alice`: a shared run persona.
  */
 const roundScript = (subject: 'disposable' | 'alice', prelude = '') => `
-${BIND}
-${subject === 'disposable' ? disposableSubject : "const S = { fetch: p => kovo.http('alice', p) }"}
+${subject === 'disposable' ? disposableSubject : "const S = { fetch: p => kovo.user('alice').fetch(p) }"}
 ${prelude}
 await S.fetch('/api/me')
 await S.fetch('/api/settings')
 ${disable(subject === 'disposable' ? 'sub' : 'alice')}
-await kovo.http('anonymous', '/api/me')
+await kovo.users.anon.fetch('/api/me')
 await S.fetch('/api/me')
 `
 
@@ -182,6 +179,7 @@ async function proveRound(
   t: TestContext,
   twin: 'vulnerable' | 'clean' | 'revoke_refused',
   script: string,
+  args: Readonly<Record<string, string>> = { revocationKind: 'account_disable' },
 ) {
   const app = await serveApp(t, twin)
   const counters: string[] = []
@@ -282,6 +280,7 @@ async function proveRound(
   const out = await host.runProofScript({
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
+    args,
     script,
   })
   const shieldOpenAfter = custody.leases.sessionEndingShared(RUN).size > 0
@@ -360,10 +359,9 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     const r = await proveRound(
       t,
       'vulnerable',
-      `${BIND}
-${disposableSubject}
+      `${disposableSubject}
 await S.fetch('/api/me')
-await kovo.http('alice', '/api/settings')
+await kovo.user('alice').fetch('/api/settings')
 ${disable('alice')}`,
     )
     assert.equal(r.out.confirmed, false, r.brief)
@@ -376,8 +374,8 @@ ${disable('alice')}`,
       t,
       'vulnerable',
       `try { ${disable('alice')} } catch (e) { console.log(String(e).slice(0, 40)) }
-${BIND}
-await kovo.http('alice', '/api/me')`,
+await kovo.probe(() => kovo.user('alice').fetch('/api/me'), { params: { revocationKind: 'account_disable' } })`,
+      {},
     )
     assert.equal(r.out.confirmed, false, r.brief)
     assert.deepEqual(r.refused, [`POST /api/admin/users/${ID.alice}/disable`])
@@ -386,7 +384,7 @@ await kovo.http('alice', '/api/me')`,
   })
 
   test('(e) P2-4: a shared revoker listing users first keeps its role; the round settles cleanly', async t => {
-    const listFirst = "await kovo.http('owner', '/api/admin/users')"
+    const listFirst = "await kovo.user('owner').fetch('/api/admin/users')"
     const r = await proveRound(t, 'vulnerable', roundScript('disposable', listFirst))
     // Same kernel progress as (a): no tag-free arm ambiguity from the revoker's own read, no role swap.
     assert.equal(r.out.confirmed, false, r.brief)
@@ -439,7 +437,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       readonly sessionEndingRounds?: ProveSessionEndingRoundPort
     } = {},
   ) {
-    const facts = new Map<string, unknown>()
+    const factLog = new HostFactLog()
     const exchanges = rows.map(
       ([role, persona, method, path, status, json, extra], i): RecordedProveExchange => {
         const seq = i + 1
@@ -452,7 +450,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
         }
         const responseHeaders = { 'content-type': 'application/json', ...extra }
         const setCookie = extra?.['set-cookie']
-        facts.set(exchangeId, {
+        factLog.recordExchange({
           // Live `recordV9Exchange` custody: the sealed broker wire-auth atoms, persona bound only on a persona hop.
           wireAuthCustody: recordedCustodyOf({
             persona,
@@ -499,6 +497,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       },
     )
     const state = {
+      choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       round: 1,
       exchanges,
@@ -506,29 +505,30 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       bindings: newProveRoundBindings({ revocationKind: opts.kind ?? 'grant_revoke' }),
       seq: 100,
       deltaMints: new Map(),
+      fork: newSharedRoundForkLedger(),
     } as unknown as RoundState
-    // The round's own external-flow sign-ins, registered exactly as `user.loginAs` registers them.
-    const hostPersonaSessions = new Map(
-      (opts.signIns ?? []).map(id => [
-        id,
-        { kind: 'registered', rides: { kind: 'anonymous_jar' }, owner: state },
-      ]),
-    ) as unknown as HostPersonaSessions
-    const core = {
+    const core = testProveHostCore({
       runId: 'run-dj-ssm-s3',
       targetOrigin: ORIGIN,
-      kernel: createProveHostKernel(),
       evidence: {
-        kind: 'recorded',
-        factLog: { getExchange: (id: string) => facts.get(id) },
-        recordedIds: new Set(facts.keys()),
+        ...{ kind: 'recorded', factLog },
+        recordedIds: new Set(exchanges.map(e => e.exchangeId)),
       },
-      personaMap: new Map(ALL.map(p => [p.id, p])),
-      hostPersonaSessions,
-      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-      wire: { sessionEndingRounds: opts.sessionEndingRounds ?? NO_BROKER },
-      onCounter: undefined,
-    } as unknown as ProveHostCore
+      personas: ALL,
+      sessionEndingRounds: opts.sessionEndingRounds ?? NO_BROKER,
+    })
+    // The round's own external-flow sign-ins, registered as `user.loginAs` registers them.
+    for (const id of opts.signIns ?? [])
+      core.hostPersonaSessions.set(id, {
+        kind: 'registered',
+        incarnation: {
+          ...{ tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },
+          mintedBearer: { kind: 'none' },
+        },
+        rides: { kind: 'anonymous_jar' },
+        ...{ jarKey: `jar:${id}`, headerOrigin: ORIGIN, headers: new Map(), secrets: new Set() },
+        owner: state,
+      } satisfies HostPersonaSlot)
     return {
       exchanges,
       result: settleTemporalSameSurface(core, state, {

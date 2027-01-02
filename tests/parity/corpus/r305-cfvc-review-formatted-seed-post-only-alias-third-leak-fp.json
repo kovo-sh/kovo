@@ -6,9 +6,10 @@
   "description": "R3-05 independent review of post-merge P0 kernel-r305-cfvc-w0-kernel-c-93e1e4b8c026-p0-19c6dba1dc (boundary-witness.ts conservationWitness). Near-miss of the bracketed third-tenant replay: the third tenant (org-c) never replays before the probe, and its only replay comes after the probe on a request-plane alias of the probe's target (percent-encoded collection segment, mixed case, trailing slash) and is served the victim seed. Conservation itself stays inconclusive (no pre-probe third-tenant bracket, no exact canonical replay), so only the audience-leak sweep (mayAnswerAsProbe via the alias-normalized path) can refute it as victim_anchor_public_or_shared; the anonymous same-object controls are denied, so the legacy denied-control path alone would confirm. The sweep must run for every admitted victim_seed, formatted draws included (tests/boundary-witness-formatted-seed-audience-leak.test.ts swaps each formatted draw into this round).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/formatted-canary-custody.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

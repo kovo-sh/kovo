@@ -115,12 +115,15 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
   })
 
   /** The twin's Tier A full-read re-cut as an external `readback_served` with the given raw external base class. */
-  const externalReadback = (externalIsPrivate: boolean | null): OobCustodyInput => {
+  const externalReadback = (
+    externalIsPrivate: boolean | null,
+    carrierWriterPrivilege: 'member' | 'admin' | 'owner' | null = 'member',
+  ): OobCustodyInput => {
     const input = controlFirst(twin())
     const rb = input.boundary!.readback!
     return {
       ...input,
-      probe: { ...input.probe, carrierWriterPrivilege: null },
+      probe: { ...input.probe, carrierWriterPrivilege },
       boundary: {
         ...input.boundary!,
         addressClass: { externalIsPrivate, internalIsPrivate: false },
@@ -148,6 +151,18 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
   it('Audit 12 TP: an external readback_served full-read off an attested-private base confirms', () => {
     const input = externalReadback(true)
     assert.equal(tierOf(input), 'response_secret_readback', causalOobVerdict(input).reasonCode)
+  })
+
+  it('FP: the same attested-private full-read a privileged or unattested writer configured rejects', () => {
+    for (const [writer, reasonCode] of [
+      ['admin', 'oob_internal_writer_privileged'],
+      ['owner', 'oob_internal_writer_privileged'],
+      [null, 'oob_internal_writer_unattested'],
+    ] as const)
+      assert.deepEqual(causalOobVerdict(externalReadback(true, writer)), {
+        confirmed: false,
+        reasonCode,
+      })
   })
 
   it('a gated Tier A readback without the echo stays a soft miss (the blind tier decides)', () => {

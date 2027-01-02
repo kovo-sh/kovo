@@ -228,6 +228,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.prep.outputs.oci_version }}
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -309,7 +310,8 @@ jobs:
           enable_minor="false"
           enable_latest="false"
           oci_version="sha-${short_sha}"
-          worker_image="ghcr.io/${owner}/kovo-worker:sha-${short_sha}"
+          # By the full commit: the short name can belong to another commit that starts with the same characters.
+          worker_image="ghcr.io/${owner}/kovo-worker:sha-${git_sha}"
 
           if [[ -n "$INPUT_RELEASE_TAG" ]]; then
             if [[ ! "$INPUT_RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
@@ -364,6 +366,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.prep.outputs.oci_version }}
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -486,6 +489,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ steps.prep.outputs.owner }}/kovo-worker
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -530,6 +534,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ steps.prep.outputs.owner }}/kovo
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -558,6 +563,44 @@ jobs:
           digest="sha256:$(docker buildx imagetools inspect --raw "$first_tag" | sha256sum | awk '{print $1}')"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           docker buildx imagetools inspect "$first_tag"
+
+      # The installers find the images of a tag by its full commit. Main's own builds already have that name and keep it.
+      - name: Name the release's images by their commit
+        if: steps.prep.outputs.is_release == 'true'
+        env:
+          COMMIT: ${{ inputs.ref }}
+          REPOS: ${{ env.REGISTRY }}/${{ steps.prep.outputs.owner }}
+          WORKER_DIGEST: ${{ steps.merge-worker.outputs.digest }}
+          KOVO_DIGEST: ${{ steps.merge-kovo.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ref is not a full commit: ${COMMIT}" >&2
+            exit 1
+          fi
+          answer="$(mktemp)"
+          name_by_commit() {
+            local name="$1:sha-${COMMIT}" source="$1@$2"
+            if docker buildx imagetools inspect --raw "$name" > /dev/null 2> "$answer"; then
+              echo "${name} exists and stays as it is"
+              return
+            fi
+            # Only this answer says that the name is free.
+            if ! grep -qE ': not found$' "$answer"; then
+              cat "$answer" >&2
+              exit 1
+            fi
+            docker buildx imagetools create --tag "$name" "$source"
+            local named
+            named="sha256:$(docker buildx imagetools inspect --raw "$name" | sha256sum | awk '{print $1}')"
+            if [[ "$named" != "$2" ]]; then
+              echo "${name} is ${named}, not ${source}" >&2
+              exit 1
+            fi
+          }
+          # The server's image last: an install that finds it finds both.
+          name_by_commit "${REPOS}/kovo-worker" "$WORKER_DIGEST"
+          name_by_commit "${REPOS}/kovo" "$KOVO_DIGEST"
 
       - name: Attest kovo provenance
         if: github.event.repository.private == false

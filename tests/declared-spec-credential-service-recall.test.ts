@@ -16,7 +16,7 @@ import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-r
 import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
-import type { Run } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const spec = (path: string): string =>
   JSON.stringify({ openapi: '3.0.0', paths: { [path]: { get: { responses: {} } } } })
@@ -31,21 +31,20 @@ function repo(t: TestContext, files: Readonly<Record<string, string>>): string {
   return root
 }
 
-function sessionRoutes(repoDir: string): string[] {
-  const graph = {
-    signal: new AbortController().signal,
-    storage: { event: () => {} },
-  } as unknown as LiveRunGraph
-  return buildSessionStaticSurface({
+function sessionRoutes(t: TestContext, repoDir: string): string[] {
+  const runId = 'run_credential_spec'
+  const { store, events } = realRunStore(fn => t.after(fn), { runs: [runId] })
+  const graph = { signal: new AbortController().signal, storage: store } as unknown as LiveRunGraph
+  const surface = buildSessionStaticSurface({
     graph,
-    run: { id: 'run_credential_spec' } as Run,
+    run: store.run(runId),
     assignmentId: 'asg_credential_spec',
     repoDir,
     mountedRepos: [],
     deadlineMs: Number.POSITIVE_INFINITY,
   })
-    .routeIr.map(r => r.pathTemplate)
-    .sort()
+  assert.equal(events('session.static_surface.built').length, 1)
+  return surface.routeIr.map(r => r.pathTemplate).sort()
 }
 
 const topologyRoutes = (root: string): string[] =>
@@ -61,7 +60,7 @@ const SPECS = {
 
 test('specs of a credential service reach the session surface and Phase-0', t => {
   const root = repo(t, SPECS)
-  assert.deepEqual(sessionRoutes(root), ['/api-keys', '/credentials/:id', '/items'])
+  assert.deepEqual(sessionRoutes(t, root), ['/api-keys', '/credentials/:id', '/items'])
   const signal = new AbortController().signal
   const delta = extractCodeRoutesDelta(
     { root },

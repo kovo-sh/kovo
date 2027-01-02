@@ -5,9 +5,10 @@
   "description": "R3-05 review of C60-E2E2235F7F-BODY-BOUND-SIBLING-SCOPE (rejecting FP, tenancy_canary): a sibling worker's tenant-a owner issues a partner-organization grant on a collection route directly under the probe's template prefix (no id in the path). The host-recorded request names the reader's tenant as a bare (non-mailbox, non-id) recipient value plus an incidental attested same-template sibling object id. The tenant-b reader is seated by that partner grant, so the later cross-tenant read is authorized. The body-bound sibling scope must treat a recipient carrying the prober tenant as a prober seat; must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

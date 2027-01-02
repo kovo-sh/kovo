@@ -6,8 +6,9 @@
   "description": "R3-05 secondary-fk-field-owner-20261204 bypass pin (independent Opus review): no GET /api/teams exists. org_a_owner's GET /api/tasks rows carry team_id team_a_7c4e9b21d3 AND a cross-tenant shared team_id team_shared_8b2f6d41c9; org_b_owner's only task also uses team_shared_8b2f6d41c9. The attacker's sole 'partition proof' FK value is shared with the victim listing, so the team_id field is demonstrably not tenant-partitioned and absence of team_a_7c4e9b21d3 from org_b's rows proves nothing about ownership. MUST fail closed with missing_attacker_baseline_control (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "QA-5F6F-N4: the owner reads its own record (the anchor), then the prober follows a safe-method (GET) redemption link whose route names an inflected share path noun before a token (`/invitations/<token>`), then reads the record while anonymous and third-tenant reads of it are refused. The redemption may have granted the prober, so the read is not a proven cross-tenant read. The safe-read hop gate admitted only open grant tokens (`invites`, `shares`) and action verbs, dropped the hop before its route-word test and confirmed; a share path segment before a handle keeps the hop a candidate grant (`intervening_share_or_grant`). A trailing collection noun (`GET /teams/<id>/members`) stays a plain read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

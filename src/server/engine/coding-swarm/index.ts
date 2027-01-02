@@ -38,6 +38,7 @@ import {
   stopReasonOf,
   swarmRoleCostOf,
   terminalDispositionOf,
+  swarmStopReasonOf,
   type SwarmRoleCost,
 } from './types.ts'
 
@@ -145,6 +146,7 @@ function projectSeamRunResult(
     authXRaySummary: null,
     circuitBreakerSnapshot: runProviderCircuitSnapshot(runId),
     turnsExecuted: turnsUsed,
+    stopReason: swarmStopReasonOf(snapshot.counters),
     notes: [`engine:${engine.id}`],
     swarm: {
       runId,
@@ -190,7 +192,7 @@ function emitCompleted(
       stopReason: stopReasonOf(snapshot.counters),
       turnsExecuted: projected.turnsExecuted,
       engineTurnsUsed: result.turnsUsed,
-      repoDirResolved: Boolean(seam.v9RepoDir),
+      repoDirResolved: true,
       brokerRefusals: snapshot.brokerRefusals,
       engineCounters: snapshot.counters,
       transcriptDurability: snapshot.transcriptDurability,

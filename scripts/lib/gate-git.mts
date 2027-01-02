@@ -38,13 +38,14 @@ function describeGitFailure(err: unknown): string {
   return typeof e.message === 'string' && e.message ? e.message : String(err)
 }
 
-/** Verdict-bearing git read: full stdout or `GateGitReadError`. */
-export function gateGitRead(rootDir: string, args: readonly string[]): string {
+/** Verdict-bearing git read: full stdout or `GateGitReadError`. `input` is what git reads on stdin. */
+export function gateGitRead(rootDir: string, args: readonly string[], input = ''): string {
   try {
     return execFileSync('git', args, {
       cwd: rootDir,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      input,
+      stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: GATE_GIT_MAX_BUFFER_BYTES,
     })
   } catch (err) {
@@ -63,6 +64,61 @@ export function gateGitProbe(
     if (err instanceof GateGitReadError) return { ok: false, stdout: '' }
     throw err
   }
+}
+
+/**
+ * Text of every `<ref>:<path>` spec in ONE `git cat-file --batch` pass (input order); a missing object or a
+ * non-blob is `null`. A failed or truncated batch throws `GateGitReadError` (callers decide fail-closed policy).
+ */
+export function catFileBlobs(rootDir: string, specs: readonly string[]): Array<string | null> {
+  if (specs.length === 0) return []
+  const args = ['cat-file', '--batch']
+  let out: Buffer
+  try {
+    out = execFileSync('git', args, {
+      cwd: rootDir,
+      input: specs.map(s => `${s}\n`).join(''),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: Infinity, // the whole parity corpus in one read; truncation would hide closures
+    })
+  } catch (err) {
+    throw new GateGitReadError(args, err instanceof Error ? err.message : String(err))
+  }
+  const texts: Array<string | null> = []
+  let offset = 0
+  for (const spec of specs) {
+    const headerEnd = out.indexOf(0x0a, offset)
+    if (headerEnd < 0) throw new GateGitReadError(args, `truncated batch output at ${spec}`)
+    const [, type, sizeText] = out.subarray(offset, headerEnd).toString('utf8').split(' ')
+    offset = headerEnd + 1
+    if (sizeText === undefined) {
+      texts.push(null) // `<spec> missing` / `<spec> ambiguous`: no content follows
+      continue
+    }
+    const size = Number(sizeText)
+    if (!Number.isSafeInteger(size) || offset + size > out.length) {
+      throw new GateGitReadError(args, `truncated blob for ${spec}`)
+    }
+    texts.push(type === 'blob' ? out.subarray(offset, offset + size).toString('utf8') : null)
+    offset += size + 1
+  }
+  return texts
+}
+
+/**
+ * The full commit sha behind each of `shas` (hex object names), read by one `git cat-file --batch-check`. A sha that is
+ * missing, ambiguous or not a commit has no entry.
+ */
+export function gateGitCommits(rootDir: string, shas: Iterable<string>): Map<string, string> {
+  const asked = [...new Set(shas)]
+  if (asked.length === 0) return new Map()
+  const args = ['cat-file', '--batch-check=%(objectname)']
+  const lines = gateGitRead(rootDir, args, asked.map(s => `${s}^{commit}\n`).join('')).split('\n')
+  if (lines.length !== asked.length + 1)
+    throw new GateGitReadError(args, `${lines.length - 1} answers for ${asked.length} objects`)
+  return new Map(
+    asked.flatMap((sha, i) => (/^[0-9a-f]+$/.test(lines[i]!) ? [[sha, lines[i]!] as const] : [])),
+  )
 }
 
 /** Runs a gate CLI body; a `GateGitReadError` becomes a clear FAIL line + `GATE_GIT_READ_FAILED_EXIT`. */

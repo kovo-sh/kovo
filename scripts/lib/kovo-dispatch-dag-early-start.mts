@@ -10,8 +10,8 @@
  *      real `job-done` hook, so every gate, the lease audit and the reviews see one ordinary branch cut from main. A
  *      conflict settles as the ordinary pre-enqueue conflict row (auto-repair owns it). When an upstream failed for
  *      good, the own change is replayed onto main too, but the job ends skipped.
- *   3. `land`: the one enqueue seam. It publishes a plain job's checked head to the scheduler while the head waits to
- *      land.
+ *   3. `land`: the one enqueue seam. It publishes a job's checked head to the scheduler while the head waits to land,
+ *      unless the job's own diff touches a kernel file or cannot be read. The kernel switches play no part in it.
  * The start is recorded as git refs before the worker runs and until the replay (kovo-dispatch-dag-early-record.mts);
  * no landing route takes the upstreams' code before they landed (unlanded-upstream-guard.mts).
  * A job whose start base cannot be built or recorded, or whose branch already exists, waits for the landings as before.
@@ -74,6 +74,7 @@ interface FinishAt {
   readonly self: string
   readonly env: Env
   readonly stderr: { write: (s: string) => unknown }
+  readonly stop: AbortSignal | undefined
 }
 interface LandRow {
   readonly branch: string

@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting FP pin for C60-FDEF1E36C6-SETUP-WALK-EXHAUSTION. A pre-setup 2xx listing read by user_a returns a wide JSON array whose leaf count exceeds the bounded kernel JSON walk node ceiling, and the resource identifier note_9f4c2a sits only after the ceiling, so the identifier pre-exists the victim setup and cannot be proven victim-minted. The victim setup POST then echoes note_9f4c2a in its 201 response, the causal value_binding edge binds that digest to the cross-account terminal read, and an unauthenticated exact-path control is denied 401. Because the prior response walk was truncated, the pre-existing-id veto must fail closed (never read a truncated walk as absence) and drop the victim-setup candidate. Twin: kern-2persona-victim-setup-read-idor-tp (no prior listing) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

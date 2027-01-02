@@ -41,8 +41,6 @@ const DELETED_SCOPE_KEY_C_RE =
   /file|path|resource|entity|object|record|doc|target|bucket|repo|folder/i
 const deletedIsScopeQueryKey = (k: string): boolean =>
   TENANT_SCOPE_KEY_RE.test(k) || DELETED_SCOPE_KEY_B_RE.test(k) || DELETED_SCOPE_KEY_C_RE.test(k)
-const DELETED_CREDENTIAL_CAP_RE =
-  /(?:token|secret|key|auth|session|jwt|bearer|cookie|cred|pass|login|sign)/i
 const DELETED_OWNER_ADMIN_RE = /^(?:owner|admin)$/i
 const DELETED_AUTH_LOGIC_CLS_RES: readonly RegExp[] = [
   /(?:^|_)(?:auth|authentication|jwt|oauth|sso|token|session|stale|privilege)(?:_|$)/i,
@@ -94,23 +92,9 @@ test('isScopeQueryKey was dead: the ephemeral-handle key language is disjoint fr
   assert.doesNotMatch(src('src/server/kernel/receipts/composite-terminal-3.ts'), /isScopeQueryKey/)
 })
 
-test('victim-setup cap-name regex was dead: findVictimSetupCandidate already drops credential-named boundCaps', () => {
-  const vs = src('src/server/kernel/invariants/victim-setup-idor.ts')
-  const decl = /const CREDENTIAL_CAP_RE =\s*(\/[^\n]+\/[a-z]*)\n/.exec(vs)
-  assert.ok(decl, 'CREDENTIAL_CAP_RE declaration moved')
-  assert.equal(
-    decl[1],
-    String(DELETED_CREDENTIAL_CAP_RE),
-    'upstream skip must cover exactly the deleted regex',
-  )
-  assert.match(
-    vs,
-    /if \(boundCap\) \{\s*if \(\s*helpers\.isLoginCap\(boundCap\) \|\|\s*CREDENTIAL_CAP_RE\.test\(boundCap\) \|\|/,
-  )
-  assert.doesNotMatch(
-    src('src/server/kernel/receipts/composite-receipt-4.ts'),
-    /token\|secret\|key\|auth\|session/,
-  )
+test('no composite prover reads a capability by its name: the owner-planted core settles it by provenance', () => {
+  for (const f of ['receipts/composite-receipt-4.ts', 'authz/composite-authz-adapter.ts'])
+    assert.doesNotMatch(src(`src/server/kernel/${f}`), /token\|secret\|key\|auth\|session/, f)
 })
 
 test('canonicalRole owner/admin == deleted /^(?:owner|admin)$/i on trimmed role tokens', () => {

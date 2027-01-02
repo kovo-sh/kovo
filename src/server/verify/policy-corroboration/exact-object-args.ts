@@ -8,11 +8,12 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { jsonPathLeaves } from '../../kernel/support/response-leaves.ts'
 import { childPointer, type RequestArgsReading } from '../../protocol/request-args-reading.ts'
+import { mapJsonScalars } from './json-scalars.ts'
 
 type Args = Readonly<Record<string, unknown>>
 
 /** Names the slot of a verbatim numeral; its one member is the scalar every leaf walk reads. */
-const NUMERAL_SLOT = '$numeral'
+export const NUMERAL_SLOT = '$numeral'
 
 /** `null`: the request names no provable object (fail closed). */
 export function exactObjectArgs(reading: RequestArgsReading): Args | null {
@@ -71,15 +72,14 @@ export function exactReplyLeaves(
 
 type SpellNumber = (value: number, pointer: string) => unknown
 
+const pointerOf = (parent: string, name: string | null, at: number): string =>
+  childPointer(parent, name ?? at)
+
 const mapMembers = (record: object, pointer: string, spell: SpellNumber): Args =>
   Object.fromEntries(
     Object.entries(record).map(([k, v]) => [k, mapNumbers(v, childPointer(pointer, k), spell)]),
   )
 
 /** `value` with each number replaced by what `spell` returns for it and its JSON Pointer. */
-function mapNumbers(value: unknown, pointer: string, spell: SpellNumber): unknown {
-  if (typeof value === 'number') return spell(value, pointer)
-  if (Array.isArray(value))
-    return value.map((v, i) => mapNumbers(v, childPointer(pointer, i), spell))
-  return value === null || typeof value !== 'object' ? value : mapMembers(value, pointer, spell)
-}
+const mapNumbers = (value: unknown, pointer: string, spell: SpellNumber): unknown =>
+  mapJsonScalars(value, pointer, pointerOf, (v, at) => (typeof v === 'number' ? spell(v, at) : v))

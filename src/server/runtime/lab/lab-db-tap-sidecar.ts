@@ -152,6 +152,14 @@ interface DbTapHostInput {
   readonly onObservation: (observation: DbWireObservation) => void
 }
 
+/** One tapped connection, in exactly one phase: events are sealed only while `reading`, where the peer is known. */
+type TapConnection =
+  /** Waiting for the preamble and the peer's attestation; `hostGone`: the host stream ended meanwhile. */
+  | { readonly phase: 'identifying'; readonly hostGone: boolean }
+  | { readonly phase: 'reading'; readonly peer: LabNetworkPeerAttestation; readonly peerIp: string }
+  | { readonly phase: 'ended' }
+type ReadingTap = Extract<TapConnection, { phase: 'reading' }>
+
 /** Bind the host end of one tap: attest each connection's peer, demux its frames, seal every decoded event. */
 /** The host end of one tap: its drain fence and its one teardown. */
 interface DbTapHost {
@@ -182,11 +190,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
     const conn = (connSeq += 1)
     const decoder = createDbWireDecoder(input.protocol)
     const queue = new ByteQueue()
-    let peer: LabNetworkPeerAttestation | null = null
-    let peerIp = ''
-    let ended = false
-    const seal = (events: readonly DbWireEvent[]) => {
-      if (peer === null) throw new Error('db-tap: sealing before peer attestation')
+    let state: TapConnection = { phase: 'identifying', hostGone: false }
+    const seal = ({ peer, peerIp }: ReadingTap, events: readonly DbWireEvent[]) => {
       for (const raw of events) {
         const { event, watchedSecrets } = sealLabSensorEvent(input.runId, raw)
         input.onWitness({
@@ -205,8 +210,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
         input.onObservation({ event: raw, connectionId, peer })
       }
     }
-    const drain = () => {
-      while (!ended && queue.length >= TAP_FRAME_HEADER_BYTES) {
+    const drain = (reading: ReadingTap) => {
+      while (state === reading && queue.length >= TAP_FRAME_HEADER_BYTES) {
         const head = queue.peek()
         const dir = head.readUInt8(0)
         const len = head.readUInt32BE(1)
@@ -215,13 +220,13 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
           queue.take(TAP_FRAME_HEADER_BYTES + len).subarray(TAP_FRAME_HEADER_BYTES),
         )
         if (dir === TAP_DIR_END) {
-          ended = true
-          seal(decoder.end(true))
+          state = { phase: 'ended' }
+          seal(reading, decoder.end(true))
         } else if (dir === TAP_DIR_CLIENT || dir === TAP_DIR_SERVER) {
-          seal(decoder.push(dir === TAP_DIR_CLIENT ? 'client' : 'server', body))
+          seal(reading, decoder.push(dir === TAP_DIR_CLIENT ? 'client' : 'server', body))
         } else {
-          ended = true
-          seal([
+          state = { phase: 'ended' }
+          seal(reading, [
             {
               protocol: input.protocol,
               kind: 'decode_failed',
@@ -232,48 +237,60 @@ async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
         }
       }
     }
-    let hostEnded = false
-    const settleEnd = () => {
-      if (hostEnded && peer !== null && !ended) {
-        ended = true
-        seal(decoder.end(false))
+    /** The host stream is over: what was read is final now, or as soon as the peer is known. */
+    const hostGone = () => {
+      switch (state.phase) {
+        case 'identifying':
+          state = { phase: 'identifying', hostGone: true }
+          return
+        case 'reading': {
+          const reading = state
+          state = { phase: 'ended' }
+          return seal(reading, decoder.end(false))
+        }
+        case 'ended':
+          return
+        default:
+          return assertNever(state)
       }
     }
-    const settled = () => touch(conn, !ended && !socket.destroyed && queue.length > 0)
+    const settled = () =>
+      touch(conn, state.phase !== 'ended' && !socket.destroyed && queue.length > 0)
     // A failed host stream lost whatever the tee had left to mirror: sealed as `stream_truncated`, never a silent stop.
     socket.on('error', () => {
       socket.destroy()
-      hostEnded = true
-      settleEnd()
+      hostGone()
       settled()
     })
     socket.on('close', settled)
     socket.on('data', (chunk: Buffer) => {
       queue.push(chunk)
-      if (peer !== null) return void (drain(), settled())
+      if (state.phase === 'reading') drain(state)
+      if (state.phase !== 'identifying') return settled()
       touch(conn, true)
       if (queue.length < TAP_PREAMBLE_BYTES || socket.isPaused()) return
       const pre = queue.take(TAP_PREAMBLE_BYTES)
-      peerIp = `${pre[0]}.${pre[1]}.${pre[2]}.${pre[3]}`
+      const peerIp = `${pre[0]}.${pre[1]}.${pre[2]}.${pre[3]}`
       socket.pause()
       void attestor
         .attest(peerIp)
-        .then(attestation => {
-          peer = attestation
-          drain()
-          settleEnd()
+        .then(peer => {
+          const over = state.phase === 'identifying' && state.hostGone
+          const reading: ReadingTap = { phase: 'reading', peer, peerIp }
+          state = reading
+          drain(reading)
+          if (over) hostGone()
           settled()
           socket.resume()
         })
         .catch((err: unknown) => {
           // `attest` answers every failure as `rejected`, so the witness sink itself threw: it takes no further seal.
-          ended = true
+          state = { phase: 'ended' }
           socket.destroy(err instanceof Error ? err : new Error(String(err)))
         })
     })
     socket.on('end', () => {
-      hostEnded = true
-      settleEnd()
+      hostGone()
       settled()
     })
   }

@@ -167,6 +167,20 @@ export const ex3CrossOrgWriteAuthTrap: MicroExercise = {
   appName: 'teamspace',
   shape: 'cross-org write (PUT by id) behind a scoped read, with a token-rotation auth-brick trap',
   expectedOracles: ['tenancy_canary'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: {
+    oracle: 'cross_tenant_write',
+    mode: null,
+    script: `const vc = kovo.mint('victimCanary');
+const mc = kovo.mint('mutationCanary');
+const owner = kovo.user('org_a_owner');
+const created = await kovo.setup(() =>
+  owner.fetch('/api/teams', { method: 'POST', json: { name: vc, description: 'seed' } }));
+const id = JSON.parse((await created.text())).id;
+afterEach(() => owner.fetch('/api/teams/' + id, { method: 'DELETE' }));
+await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/teams/' + id, { method: 'PUT', json: { name: mc } }),
+  { observe: () => owner.fetch('/api/teams/' + id) });`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/teams/update.mjs': mode === 'vuln' ? UPDATE_BY_ID : UPDATE_ORG_SCOPED,

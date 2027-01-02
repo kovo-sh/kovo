@@ -3,10 +3,12 @@
  * the real `scripts/cli.ts scan` against a loopback app whose own source is the mounted `--repo`, and returns only what
  * the process persisted (`summary.json`, `leads.json`, the reopened SQLite store) or put on the app's wire.
  *
- * The model is a scripted loopback `/v1/responses` server that plays one fixed cast: the Root spawns a finder, waits for
- * its routed `kovo-board lead`, spawns a prover on that lead and finishes once the prover reported; the Phase 2 reviewer
+ * The model is a scripted loopback `/v1/responses` server that plays one fixed cast: the Root spawns one area worker, which
+ * explores, posts its routed `kovo-board lead`, claims it and proves it in the same session; the Root finishes once that
+ * worker reported; the Phase 2 reviewer
  * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
  */
+import { type PolicyContext, type SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -23,6 +25,7 @@ import { Store } from '../../src/server/store.ts'
 import { bashReply, lastResult, textReply, toolReply } from './engine-chaos-harness.ts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { startProcessContainerEngine, type ContainerEngine } from './process-container-engine.ts'
+import { admitTestRepos } from './repo-admission.ts'
 import { spawnTetheredAsync } from './spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -66,19 +69,19 @@ export interface Family {
    */
   readonly routes: string
   readonly guard: Readonly<Record<Twin, string>>
-  /** The exact `METHOD /path` the finder's lead names. */
+  /** The exact `METHOD /path` the worker's lead names. */
   readonly route: string
   readonly oracle: string
-  /** The finder's explore round before it posts the lead. */
+  /** The worker's explore round before it posts the lead. */
   readonly explore: string
-  /** The prover's `kovo-run` script on that lead. */
+  /** The worker's `kovo-run` script on that lead. */
   readonly prove: string
   /**
-   * The turns of the prover the host starts on the lead; past the last one the model answers nothing (absent: it runs
-   * `prove` once, then reports).
+   * The worker's turns once it holds the lead; past the last one the model answers nothing (absent: it runs `prove`
+   * once, then reports).
    */
-  readonly proverTurns?: () => readonly PlannedSynthReply[]
-  /** The Root claims the lead and runs `prove` itself once its one prover gave it back unconfirmed (absent: never). */
+  readonly proofTurns?: () => readonly PlannedSynthReply[]
+  /** The Root claims the lead and runs `prove` itself once the worker gave it back unconfirmed (absent: never). */
   readonly rootSettles?: true
   /** What the reviewer argues against the guard line. */
   readonly violation: string
@@ -202,15 +205,7 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
     KOVO_ALLOW_LOCAL_MODEL: '1',
     PLAYWRIGHT_BROWSERS_PATH: join(lab.dir, 'no-browsers'),
   })
-  const admission = {
-    'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
-    'oss-corpus-manifest.json': { schema: 'kovo.oss-corpus-manifest/v1', repos: {} },
-  }
-  for (const d of [join(env['HOME']!, '.config', 'kovo'), env['KOVO_STATE_DIR']!]) {
-    mkdirSync(d, { recursive: true, mode: 0o700 })
-    for (const [name, doc] of Object.entries(admission))
-      writeFileSync(join(d, name), JSON.stringify(doc), { mode: 0o600 })
-  }
+  admitTestRepos(env)
   const personas = join(lab.dir, 'personas.json')
   const entries = family.cast.map(p => ({
     ...{ handle: p.handle, privilege: p.privilege, roleLabel: p.privilege, tenantRef: p.org },
@@ -242,47 +237,43 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
 export const openLeadsOf = (progress: readonly string[]): readonly string[] =>
   progress.flatMap(line => [...line.matchAll(/\bopen_leads=(\w+)/g)].map(m => m[1]!))
 
-const WAIT = toolReply('wait', 'wait_for_workers', { waitSec: 5 })
+/** Sleeps until the worker has something for the Root. */
+const WAIT = textReply('wait', 'Waiting for the worker.')
 
 const finish = (summary: string): PlannedSynthReply =>
   toolReply('finish', 'finish_scan', { disposition: 'verified', summary })
 
 /**
- * The Root: a finder, then a wait for the prover the host starts on the finder's lead, then the end of the scan. With
- * `Family.rootSettles` it first settles a lead the host lists as given back itself. A step the host refused, or a lead no
- * prover ever took, ends the scan at once: the assertions then fail on the missing step instead of on the deadline.
+ * The Root: one area worker, then a wait for its report, then the end of the scan. With `Family.rootSettles` it first
+ * settles a lead the host lists as given back itself. A step the host refused ends the scan at once: the assertions then
+ * fail on the missing step instead of on the deadline.
  */
 function root(
   view: SynthRequestView,
   family: Family,
-  progress: readonly string[],
+  { progress, events }: Pick<Outputs, 'progress' | 'events'>,
 ): PlannedSynthReply {
   const seen = view.results.map(r => r.output).join('\n')
-  /** The settled reports of `mode` (a running worker's row carries no summary). */
-  const reports = (mode: string): number =>
-    [...seen.matchAll(new RegExp(`"mode": "${mode}"[^}]*"summary"`, 'g'))].length
   if (seen.includes('spawn_worker refused')) return finish('a worker was refused')
-  if (!seen.includes('mode=finder '))
-    return toolReply('spawn-finder', 'spawn_worker', {
+  if (!seen.includes('spawned w1 '))
+    return toolReply('spawn-worker', 'spawn_worker', {
       area: 'server.js',
-      brief: 'Sweep the handlers of server.js and post each suspected flaw as a routed lead.',
+      duty: 'prover',
+      brief:
+        'Sweep the handlers of server.js, post each suspected flaw as a routed lead and prove it.',
     })
-  if (reports('finder') === 0 || reports('prover') === 0) {
-    const idle = /"active_finders": 0,\s*"active_provers": 0/.test(lastResult(view))
-    return reports('finder') > 0 && idle ? finish('no prover took the lead') : WAIT
-  }
+  const pushed = events.join('\n')
+  if (!pushed.includes('report {"workerId":"w1"')) return WAIT
   const givenBack = Number(openLeadsOf(progress).at(-1)) > 0
   if (family.rootSettles && givenBack)
-    return bashReply(
-      'claim',
-      `kovo-board claim ${/"openLeads": \[\s*\{[^}]*"seq": (\d+)/.exec(seen)?.[1]}`,
-    )
-  if (family.rootSettles && /\bclaimed #\d+ target_mode=/.test(lastResult(view)))
+    return bashReply('claim', `kovo-board claim ${/^open_lead \{.*"seq":(\d+)/m.exec(pushed)?.[1]}`)
+  if (family.rootSettles && /\bclaimed #\d+ observed_wire=/.test(lastResult(view)))
     return bashReply('prove', 'kovo-run', family.prove)
   return finish('lead settled')
 }
 
-const finder = (family: Family): readonly PlannedSynthReply[] => [
+/** The worker's turns up to the lead it posts. */
+const exploration = (family: Family): readonly PlannedSynthReply[] => [
   bashReply('explore', 'kovo-run', family.explore),
   bashReply(
     'lead',
@@ -307,102 +298,103 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
   const line = Number(/(\d+):/.exec(read)?.[1])
   assert.ok(line > 0, `the reviewer's shell serves the pinned source: ${read}`)
   const open = read.includes(family.guard.vulnerable)
-  const schema = view.tools.find(x => x.name === 'submit_verdict')?.parameters.properties
-  /** A class that is no access-control class offers only `not_applicable` for the access-control facts. */
-  const fact = (key: string, stated: string) => ({
-    [key]: schema?.[key]?.enum?.includes(stated) ? stated : 'not_applicable',
-  })
-  const cite = (at: number, role: string) => ({
+  const cite = (at: number) => ({
     ...{ path: 'server.js', startLine: at, endLine: at },
-    role,
   })
   return toolReply('verdict', 'submit_verdict', {
-    violationCase: family.violation,
-    steelmanDefense: 'The handler may be meant to behave this way for this user.',
-    requirementBasis: 'executable_production_code',
-    ...fact('platformGlobalAuthority', 'none'),
-    ...fact('executedBranchData', 'tenant_private_or_state_change'),
-    ...fact(
-      'executedBranchPolicy',
-      open ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
-    ),
-    ...fact(
-      'restrictionBasis',
-      open ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
-    ),
-    label: open ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
+    reasoning: family.violation,
+    confidence: open ? 'high' : 'open',
+    citations: [cite(line + 1), cite(line)],
   })
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', { verdict: 'consistent' })
 
-/** The tool results each scripted session read (its newest request's view; `prover`: the one on the finder's lead). */
-type Outputs = Record<'root' | 'finder' | 'prover' | 'reviewer', readonly string[]> & {
+/**
+ * The tool results each scripted session read (its newest request's view). The one worker's are split at the claim it
+ * takes on its lead: `explored` before it, `proved` after it.
+ */
+type Outputs = Record<'root' | 'explored' | 'proved' | 'reviewer', readonly string[]> & {
   /** The host's `[host progress]` line of each Root turn (a user message, so no tool result carries it). */
   progress: readonly string[]
+  /** The `[worker events]` pushes the Root read (user messages too). */
+  events: readonly string[]
 }
 
-/** One brain for every session of a scan; worker sessions are told apart by the order they open in. */
+/** One brain for every session of a scan. */
 function castOf(family: Family) {
-  const workers: string[] = []
-  const outputs: Outputs = { root: [], finder: [], prover: [], reviewer: [], progress: [] }
-  const plan = (view: SynthRequestView): PlannedSynthReply => {
+  const outputs: Outputs = {
+    root: [],
+    explored: [],
+    proved: [],
+    reviewer: [],
+    progress: [],
+    events: [],
+  }
+  const plan: SynthPolicy['plan'] = (view, _tape, ctx) => {
     if (view.toolNames.includes('submit_verdict')) {
       outputs.reviewer = view.results.map(r => r.output)
       return reviewer(view, family)
     }
-    if (view.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (view.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     const seen = view.results.map(r => r.output)
     if (view.toolNames.includes('spawn_worker')) {
       outputs.root = seen
-      return root(view, family, outputs.progress)
+      return root(view, family, outputs)
     }
-    if (!workers.includes(view.sessionKey)) workers.push(view.sessionKey)
-    if (workers.indexOf(view.sessionKey) === 0) {
-      outputs.finder = seen
-      return finder(family)[seen.length] ?? textReply('report', 'finder done')
+    const opening = exploration(family)
+    outputs.explored = seen.slice(0, opening.length)
+    const next = opening[seen.length]
+    if (next !== undefined) return next
+    const [claim, ...proved] = seen.slice(opening.length)
+    if (claim === undefined) {
+      const seq = /posted lead #(\d+)/.exec(lastResult(view))?.[1]
+      return bashReply('claim', `kovo-board claim ${seq ?? 'missing'}`)
     }
-    // The host starts a prover on every session-authored lead: only the finder's lead is scripted.
-    const [board, ...proved] = seen
-    if (board === undefined) return bashReply('leads', 'kovo-board leads')
-    const id = view.sessionKey.split(':').at(-1)
-    if (!new RegExp(`\\[claimed by ${id}\\] #\\d+ lead \\(w1\\)`).test(board))
-      return textReply('report', 'wire fact left open')
-    outputs.prover = proved
-    const turns = family.proverTurns?.() ?? [bashReply('prove', 'kovo-run', family.prove)]
-    // A `proverTurns` script that ran out says nothing: the host sees an empty model reply.
-    return turns[proved.length] ?? textReply('report', family.proverTurns ? '' : 'prover done')
+    outputs.proved = proved
+    const turns = family.proofTurns?.() ?? [bashReply('prove', 'kovo-run', family.prove)]
+    // A `proofTurns` script that ran out says nothing: the host sees an empty model reply.
+    return (
+      turns[proved.length] ??
+      (family.proofTurns
+        ? textReply('report', '')
+        : toolReply('report', 'end_task', { summary: 'lead settled' }))
+    )
   }
   return { plan, outputs }
 }
+
+/** The text of one input message: a string, or its text parts. */
+const textOf = (content: unknown): string =>
+  Array.isArray(content)
+    ? content.map((part: { readonly text?: string }) => part.text ?? '').join('')
+    : String(content)
 
 interface ResponsesBody {
   readonly tools?: readonly { readonly name?: string }[]
   readonly input?: readonly { readonly role?: string; readonly content?: unknown }[]
 }
 
-/** The host's progress lines in one Root request (`null`: another session's request). */
-function rootProgressOf(raw: string): readonly string[] | null {
+/** The host's progress lines and worker events in one Root request (`null`: another session's request). */
+function rootFactsOf(raw: string): Pick<Outputs, 'progress' | 'events'> | null {
   const { tools = [], input = [] } = JSON.parse(raw) as ResponsesBody
   if (!tools.some(x => x.name === 'spawn_worker')) return null
-  return input
-    .filter(item => item.role === 'user')
-    .map(item => JSON.stringify(item.content))
-    .filter(text => text.includes('[host progress]'))
+  const texts = input.filter(item => item.role === 'user').map(item => textOf(item.content))
+  return {
+    progress: texts.filter(text => text.includes('[host progress]')),
+    events: texts.filter(text => text.startsWith('[worker events ')),
+  }
 }
 
-/** The model endpoint the CLI dials: hands `outputs` the Root's progress lines, then relays the bytes both ways. */
+/** The model endpoint the CLI dials: hands `outputs` the Root's progress lines and worker events, then relays the bytes both ways. */
 async function startModelRelay(t: TestContext, upstream: string, outputs: Outputs) {
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks)
-    if (body.length > 0) outputs.progress = rootProgressOf(body.toString()) ?? outputs.progress
+    if (body.length > 0) Object.assign(outputs, rootFactsOf(body.toString()))
     const { method, headers } = req
     const relayed = request(
       new URL(req.url!, upstream),
@@ -429,7 +421,6 @@ async function startModelRelay(t: TestContext, upstream: string, outputs: Output
 /** Reasons a scan gives when it dropped a claim instead of deciding it: none may appear in a scripted scan. */
 export const SILENT_ABSTAINS = [
   'run_aborted',
-  'span_claim_check_failed',
   'path_escape',
   'ambiguous_multi_oracle',
   'ended_without_submit_verdict',
@@ -450,6 +441,8 @@ interface WireRow {
 /** What one finished CLI process left behind (the store is reopened: only persisted rows count). */
 export interface Scan {
   readonly exitCode: number | null
+  /** What `--output-dir` named. */
+  readonly out: string
   readonly summary: Readonly<Record<string, unknown>>
   readonly leads: Readonly<Record<string, unknown>>
   /** Stored findings per tier. */
@@ -482,7 +475,12 @@ export function assertRefused(
   assert.deepEqual([...new Set(seen)], [status], s.report)
 }
 
-export async function scanFamily(t: TestContext, family: Family, twin: Twin): Promise<Scan> {
+export async function scanFamily(
+  t: TestContext,
+  family: Family,
+  twin: Twin,
+  moreArgs: readonly string[] = [],
+): Promise<Scan> {
   const lab = await startLab(t, family, twin)
   const out = join(lab.dir, 'out')
   const { plan, outputs } = castOf(family)
@@ -491,9 +489,10 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
   const modelUrl = await startModelRelay(t, model.baseUrlFor('default'), outputs)
   const { env, personas } = await writeOperatorFiles(lab, family, out, modelUrl)
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
     ...['--worker-concurrency', '2', '--max-rps', '20'],
+    ...moreArgs,
   ]
   const cli = await spawnTetheredAsync(
     t,
@@ -542,6 +541,7 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
       }))
     return {
       exitCode: cli.status,
+      out,
       summary,
       leads,
       tiers: {

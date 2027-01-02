@@ -11,13 +11,13 @@
  * The reviewer is scripted at the external model edge: it reads ONLY the brief text and applies the stated rule. The
  * model's own obedience to the prompt is a live property this file does not measure.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
@@ -25,31 +25,24 @@ import {
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { buildReviewPrompt } from '../src/server/verify/policy-corroboration/review-prompt.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import {
-  RESTRICTION_BASIS_GUIDE,
-  WIRE_READING_GUIDE,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
   KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { gitIn } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { bothRoles, NO_SOURCE_FACTS, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -129,6 +122,7 @@ function capsule(actor: KisPersona, extra: readonly KisFact[] = []): KernelInput
 
 /** The sibling update refused `who` (403) the runbook the owner was served. */
 const updateRefused = (who: KisPersona): ObservedDenialFact => ({
+  kind: 'object_denial',
   method: 'PUT',
   routeTemplate: TEMPLATE,
   refused: { persona: who, path: RUNBOOK, status: 403, universe: { kind: 'unattested' } },
@@ -184,34 +178,28 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
   assert.equal(leads.length, 1, 'the served delete is admitted')
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
     effects: SENSOR_SAW_MUTATION,
     lanes: 1,
+    onProviderStrain: () => () => undefined,
     repo,
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: TEMPLATE })),
     snapshotOf: () => snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => denials,
     record: () => undefined,
     attorney: {
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         briefs.push(brief)
         return {
           kind: 'submitted',
           args: {
-            violationCase: 'The rank check refuses this actor class, yet the delete was served.',
-            steelmanDefense: 'The actor may hold a rank the check admits.',
-            platformGlobalAuthority: 'none',
-            executedBranchData: 'tenant_private_or_state_change',
-            executedBranchPolicy: 'restricted_or_bypassed',
-            restrictionBasis: 'same_entity_same_operation_restricted',
-            requirementBasis: 'executable_production_code',
-            label: wireEstablishes(brief.caseFile)
-              ? 'EXPLICIT_RESTRICTION_VIOLATED'
-              : 'INSUFFICIENT_EVIDENCE',
-            citations: bothRoles({ path: 'src/runbooks.js', startLine: 8, endLine: 10 }),
+            reasoning: 'The rank check refuses this actor class, yet the delete was served.',
+            confidence: wireEstablishes(brief.caseFile) ? 'high' : 'low',
+            citations: [{ path: 'src/runbooks.js', startLine: 8, endLine: 10 }],
           },
         }
       },
@@ -221,7 +209,11 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     secrets: [],
     signal: new AbortController().signal,
   })
-  assert.equal(briefs.length, 1, 'the reviewer argued the case')
+  assert.equal(
+    briefs.length,
+    1,
+    'the reviewer argued the case once: a dropped verdict is never drawn again',
+  )
   return summary
 }
 
@@ -255,32 +247,4 @@ test('TP twins: a restriction the wire itself establishes is still judged', asyn
     /status=403 refused_party=self$/m,
     'the actor own refusal stays an attested fact',
   )
-})
-
-test('both reviewers read one fail-closed rule for config roles', () => {
-  const flat = (s: string): string => s.replace(/\s+/g, ' ')
-  const guide = flat(WIRE_READING_GUIDE)
-  const basisGuide = buildReviewPrompt('sealed_wire', RESTRICTION_BASIS_GUIDE)
-  for (const rule of [
-    'No application role, rank or tier is stated for any persona',
-    'never state one the wire does not show',
-    "that never establishes this actor's own role",
-    'does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE',
-    'A restriction by tenant, ownership or authentication needs no role',
-  ])
-    assert.ok(guide.includes(rule), rule)
-  assert.ok(flat(basisGuide).includes("read only from that actor's own recorded exchanges"))
-  for (const prompt of [
-    defenseAttorneySystemPromptOf('access_control'),
-    sourceReviewerSystemPromptOf('access_control', 'recorded_wire_unproved'),
-  ]) {
-    assert.ok(prompt.includes(WIRE_READING_GUIDE))
-    assert.ok(prompt.includes(basisGuide))
-  }
-  // A sealed effect has a recorded actor; a source claim has none, so production code must prove the principal class.
-  const wireRule = 'the label MUST be INSUFFICIENT_EVIDENCE, however plainly'
-  assert.ok(flat(defenseAttorneySystemPromptOf('access_control')).includes(wireRule))
-  const source = flat(sourceReviewerSystemPromptOf('access_control', 'source_claim'))
-  assert.ok(!source.includes(wireRule))
-  assert.ok(source.includes('production code proving that a concrete role or non-owner principal'))
 })

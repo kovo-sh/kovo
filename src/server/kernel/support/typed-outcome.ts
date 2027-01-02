@@ -7,14 +7,11 @@
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { EvidenceView, LiveSealSource } from '../evidence-view/types.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import { isSessionUnattested, type FactExchange } from '../fact-graph/types.ts'
 import { sharesAttestedForgeryToken } from './forgery-plane-drift.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
 import { omitsRequestSlot, type RequestSlotCarrier, type SlotRequest } from './jwt-wire-carrier.ts'
-import {
-  envelopeCarriesErrors,
-  multiplexedEnvelopeHasPartialData,
-} from '../../protocol/wire-outcome-control.ts'
+import { envelopeCarriesErrors } from '../../protocol/wire-outcome-control.ts'
 import {
   wireStatus,
   foldWire,
@@ -346,6 +343,7 @@ export type DenialPremiseGap =
   | 'edge_challenge_not_authz'
   | 'login_wall_only'
   | 'gone'
+  | 'session_unattested'
   | 'unsealed'
 
 /** A sealed control outcome that credits a denial (an authorization denial or a non-gone not-found). */
@@ -446,22 +444,6 @@ function bodyless204MediaType(
   if (ms.size === 0) return ''
   const [m] = ms
   return ms.size === 1 ? (m ?? null) : null
-}
-
-/**
- * S1-RK5 (CF-10 follow-up): a served probe's media type where a bodyless `204` with no `Content-Type` also reads the
- * caller's `sameTargetRefs` (arms its binding layer bound to the probe's exact REST target; see
- * {@link bodyless204MediaType}). Any other probe reads its own, as {@link probeMediaType} `served_2xx_only` does.
- */
-export function bodyless204TargetMediaType(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  sameTargetRefs: readonly CustodyArm[],
-): string | null {
-  const own = responseMediaType(p, probe)
-  return own === '' && isBodyless204(p, probe)
-    ? bodyless204MediaType(p, probe, sameTargetRefs)
-    : own
 }
 
 /**
@@ -605,16 +587,51 @@ function headerPlaneOf(q: CustodyArm, swap: ReArmedCarrier | null): FactExchange
 }
 
 /**
+ * Where one request's principal credential is attested. `header`: a recorded credential header. `sealed`: only the
+ * broker's wire-auth custody holds one (a persona-vault credential never rides the recorded header plane).
+ * `credential_free`: neither, on a sealed custody. `unattested`: no credential header and no custody sealed, so an
+ * unprojected vault credential is not excluded.
+ */
+type CredentialPlaneStanding = 'header' | 'sealed' | 'credential_free' | 'unattested'
+
+export function credentialStandingOf(f: FactExchange): CredentialPlaneStanding {
+  if (credentialHeaderEntries(f).length > 0) return 'header'
+  const c = f.wireAuthCustody
+  if (c === null) return 'unattested'
+  return c.wireCredentialAtoms.length > 0 || c.hostPersonaBinding.kind === 'persona'
+    ? 'sealed'
+    : 'credential_free'
+}
+
+/** The gap in the principal contrast of two arms whose sealed `principal` bind is unobserved (`null`: one is anonymous). */
+function anonContrastGap(
+  control: FactExchange,
+  probe: FactExchange,
+  slot: RequestSlotCarrier | null,
+): 'principal_unchanged' | 'unsealed' | null {
+  const standings = [credentialStandingOf(control), credentialStandingOf(probe)]
+  const credentialed = standings.filter(s => s === 'header' || s === 'sealed').length
+  if (credentialed === 2) return 'unsealed'
+  if (slot !== null) return null
+  if (credentialed === 0) return 'principal_unchanged'
+  // A null seal beside a credential only the broker attests may itself be an unprojected vault hop, never anonymity.
+  return standings.includes('sealed') && standings.includes('unattested') ? 'unsealed' : null
+}
+
+/**
  * C84-W1 (M3, seam E3): whether `control` is a bound denial premise for `probe` (both minted by `p`). A denied control
  * is a premise for an authorization finding only when the denial is the application's own answer to the same request
  * the probe made, with nothing but the principal changed. Returns `no_premise` with the first failing check:
- *   - `unsealed`: either arm is foreign, cloned or the same exchange, or does not fold;
+ *   - `unsealed`: either arm is foreign, cloned or the same exchange, or does not fold; or the `principal` bind is
+ *     unobserved and no anonymous arm is attested beside a credentialed one (`anonContrastGap`);
  *   - `header_plane_drift`: bidirectional non-credential request-header parity fails (`nonCredHeadersMatch`: a control
  *     that drops or adds an anti-forgery, origin, mode or role-selector header);
  *   - `request_drift` (R3-05): sealed origin, object, operation, exact wire-order query pairs or raw request body differ;
  *   - `principal_unchanged` (R3-05): identical credentials, or both arms anonymous;
  *   - `forgery_plane_drift` (NC-B1): both arms present one host-attested anti-forgery digest, so the control replayed the
  *     probe principal's token outside its custody and its denial may be the forgery plane (`forgery-plane-drift.ts`);
+ *   - `session_unattested`: the broker tagged a credentialed control's denial as stale or its session as doubted, so it
+ *     denied nobody (judged after request parity and non-denials, so a tagged non-refused twin still vetoes);
  *   - `login_wall_only`: `unauthenticated` or an auth-sink redirect; `gone`: `410`;
  *   - `not_denied`: anything that does not credit a denial (a wire `403`) or a non-gone wire `404`;
  *   - `edge_challenge_not_authz`: the control's response media type differs from the probe's (an HTML edge challenge
@@ -651,51 +668,25 @@ export function assessBoundDenialControl(
   if (!('kind' in principalBind)) return noPremise('principal_unchanged')
   if (principalBind.fact.kind !== 'contradicted') {
     if (principalBind.fact.suffix !== 'principal_unobserved') return noPremise('unsealed')
-    const controlAnon = credentialHeaderEntries(control.fact).length === 0
-    const probeAnon = credentialHeaderEntries(probe.fact).length === 0
-    if (controlAnon && probeAnon && slot === null) return noPremise('principal_unchanged')
-    if (!controlAnon && !probeAnon) return noPremise('unsealed')
+    const gap = anonContrastGap(control.fact, probe.fact, slot)
+    if (gap !== null) return noPremise(gap)
   }
   const side = (a: CustodyArm) => ({ fact: a.fact, body: requestBodyOf(p, a) ?? null })
   if (sharesAttestedForgeryToken(side(control), side(probe)))
     return noPremise('forgery_plane_drift')
-  if (c.kind === 'denied' && c.outcome.kind !== 'forbidden') return noPremise('login_wall_only')
   if (c.kind === 'ok') return noPremise('not_denied')
   if (c.outcome.kind === 'not_found' && c.outcome.gone) return noPremise('gone')
+  if (
+    !control.fact.isAnonymous &&
+    isSessionUnattested(control.fact) &&
+    (c.kind === 'denied' || outcomeAdmits(c, 'not_found', 'credit'))
+  )
+    return noPremise('session_unattested')
+  if (c.kind === 'denied' && c.outcome.kind !== 'forbidden') return noPremise('login_wall_only')
   if (!outcomeAdmits(c, 'denied', 'credit') && !outcomeAdmits(c, 'not_found', 'credit'))
     return noPremise('not_denied')
   const [cm, qm] = [responseMediaType(p, control), probeMediaType(p, probe, acceptance)]
   if (cm === null || (cm !== qm && !untypedAckDenial(p, probe, qm, cm)))
     return noPremise('edge_challenge_not_authz')
   return Object.freeze({ kind: 'bound_denial', control, outcome: c })
-}
-
-/**
- * Veto polarity only: an arm whose sealed `2xx` multiplexed response carries protocol-envelope errors beside surviving
- * substantive data (GraphQL `errors[]` beside data, or a mixed tRPC / JSON-RPC batch) still served data, even when
- * `worstOutcome` folded the envelope to an error or denial. It never credits a probe; a foreign arm reads nothing.
- */
-export function sealedPartialOkVeto(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  if (!p.owns(arm)) return false
-  const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind === 'ok') return o.payload === 'partial' && outcomeAdmits(o, 'ok', 'veto')
-  // R3-05: a 2xx response whose wire body is ambiguous (duplicate JSON key), truncated, or has repeated outcome
-  // headers cannot rule out served data under veto polarity.
-  if (o.kind === 'unsealed')
-    return (
-      (o.gap === 'json_duplicate_key' ||
-        o.gap === 'header_repeated' ||
-        (o.gap === 'envelope_incomplete' && p.view.envelope(arm.ref).kind === 'truncated')) &&
-      outcomeIsOk(foldStatus(p.view.read(p.view.status(arm.ref))))
-    )
-  if (
-    o.outcome.source !== 'envelope' ||
-    !outcomeAdmits(o, 'ok', 'veto') ||
-    !outcomeIsOk(foldStatus(o.outcome.status))
-  )
-    return false
-  const op = p.view.decodedOperation(arm.ref)
-  const res = p.view.responseJson(arm.ref)
-  if (!op.ok || 'kind' in res) return false
-  return multiplexedEnvelopeHasPartialData(op.value.transport, p.view.read(res))
 }

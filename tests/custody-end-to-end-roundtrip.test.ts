@@ -146,7 +146,7 @@ function openVault(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin] },
   })
   const register = (storageState: unknown): string =>
     createBrowserSessionPersona(store, {
@@ -279,6 +279,37 @@ describe('rotation, edit and rollback', () => {
     assert.throws(() => commitPersonaSessionSnapshot(persona.sessionPath!, next), /corrupted/)
   })
 
+  test('a stored session whose origin rules are all unreadable is refused, never sent everywhere', t => {
+    const vault = openVault(t)
+    const { id, sessionPath, secretPath } = vault.resolve(vault.register(documentOf(FIRST)))
+    const sibling = 'https://api.app-a.test'
+    const sentTo = (persona: ResolvedPersona, to: string) =>
+      buildPersonaHeader(
+        { ...persona, originAllowlist: [origin, sibling] },
+        requireCanonicalOrigin(to),
+      )
+    const file = JSON.parse(readFileSync(sessionPath!, 'utf8'))
+    file.session.headers = { 'X-Shared': 'shared-0123456789' }
+    const store = (origins: string[]) => {
+      file.session.attachments = origins.map(rule => ({ origin: rule }))
+      writeFileSync(sessionPath!, JSON.stringify(file), { mode: 0o600 })
+    }
+    store(['app.example.com', origin])
+    assert.equal(sentTo(vault.resolve(id), origin)?.['X-Shared'], 'shared-0123456789')
+    assert.equal(sentTo(vault.resolve(id), sibling), null, 'one readable rule still restricts')
+    const live = vault.resolve(id)
+    store(['app.example.com'])
+    assert.throws(() => vault.resolve(id), /no readable origin/)
+    assert.throws(() => sentTo({ ...live, sessionMtimeMs: 0 }, sibling), /no readable origin/)
+
+    const bundle = { v: 2, headers: { 'X-Shared': 's' }, attachments: [{ origin: 'ftp://a.test' }] }
+    const legacy = { headerType: 'bearer', value: 'legacy-0123456789', adapterUsed: 'json', bundle }
+    const legacyPath = `${secretPath!}.session`
+    writeFileSync(legacyPath, JSON.stringify(legacy), { mode: 0o600 })
+    utimesSync(legacyPath, new Date(), new Date(Date.now() + 60_000))
+    assert.throws(() => vault.resolve(id), /no readable origin/)
+  })
+
   test('a credential adopted mid-run is redacted by a later read of the vault', t => {
     const vault = openVault(t)
     const { id } = createProjectPersona(vault.store, {
@@ -334,6 +365,7 @@ describe('scoped browser', () => {
     await interceptBrowserRequest(route, context, wireTapDeps, {
       ...{ broker, grant: grantOf(persona), tier: 3, allowLocalLab: true, assetScope: undefined },
       ...{ pageOrigin: origin, persona: persona.handle, brokerScope: scope, secrets: [] },
+      beforeWireSend: async () => undefined,
       ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, timeoutMs: 2_000 },
       ...{ signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
       onDenied: d => void denied.push(d.reason.kind === 'policy' ? d.reason.code : d.reason.kind),

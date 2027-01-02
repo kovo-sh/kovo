@@ -89,6 +89,7 @@ async function harness(t: TestContext) {
       release: token => broker.releaseQuiesceLease(runId, token),
       snapshot: token => broker.snapshotQuiesceLease(runId, token),
       holdDeadline: token => broker.quiesceHoldDeadline(runId, token),
+      renewHold: token => broker.renewQuiesceHold(runId, token),
       assignmentOf: () => WORKER,
     },
     send: async (_persona, req, signal) => {
@@ -114,8 +115,11 @@ describe('kovo.sync under a 5-rps origin token bucket', () => {
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        for (let i = 0; i < ${RPS + 1}; i++) await kovo.http('alice', '/drain/' + i)
-        const rs = await kovo.sync(Array.from({ length: 5 }, () => () => kovo.http('alice', '/race/redeem', { method: 'POST', json: { c: 1 } })))
+        for (let i = 0; i < ${RPS + 1}; i++) await kovo.user('alice').fetch('/drain/' + i)
+        const rs = await kovo.sync(Array.from({ length: 5 }, () => () => kovo.user('alice').fetch('/race/redeem', {
+          method: 'POST',
+          json: { c: 1 },
+        })))
         return rs.map(r => r.status)`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

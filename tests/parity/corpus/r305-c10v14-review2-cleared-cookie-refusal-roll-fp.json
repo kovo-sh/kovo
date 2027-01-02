@@ -5,8 +5,9 @@
   "description": "FIX-C10V14-P0-1 R3-05 independent review rejecting bypass pin. A typed REST refusal setting a cookie counts as a same-name session refresh (`sameCookieRefresh`) only when the persona's jar actually held that cookie beforehand. Here an earlier same-persona response cleared `tenant_grant` (`Set-Cookie: tenant_grant=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`), so a subsequent 404 refusal minting a live `tenant_grant` cookie on a handle-redeeming request introduces a new jar entry rather than rolling a held session. Tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

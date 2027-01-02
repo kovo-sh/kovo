@@ -22,12 +22,19 @@ import {
   checkoutFork,
 } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { boundForkUniverse, pooledLaunch, testForkSizing } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledLaunch,
+  testForkSizing,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -35,7 +42,7 @@ const RUN = 'run-unattested'
 const PEERS = 'fork_peers_unattested'
 const POOLER = 'its bridge cannot carry pooler-1'
 const TAP = 'its bridge cannot carry tap-1'
-const FORKABLE: S0Finding = { kind: 'forkable' }
+const FORKABLE: S0Finding = { kind: 'forkable', volatileSiblings: [] }
 
 /** Proof checkouts over the real pool of a lab whose engine answers `engine.survey`, then `engine.refusal` at launch. */
 function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:3000') {
@@ -52,10 +59,13 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
     label: 'lab fork',
     now: () => 0,
     s0: new S0Ledger(),
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     originOf: () => origin,
-    primaryIdOf: () => 'primary-a',
     keyOf: () => ({ id: 'template-a' }),
+    gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
     survey: async () => engine.survey,
     start: async () => ({ kind: 'ready' }),
@@ -70,7 +80,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
           backend: 'sqlite_s0',
           origin: 'http://127.0.0.1:4999',
           containerName: `kovo-lab-fork-${engine.launches}`,
-          connections: [{ engine: 'sqlite', container: 'app-a', file: ':memory:' }],
+          sql: testForkSql({ engine: 'sqlite', container: 'app-a', file: ':memory:' }),
           fsSentinel: { kind: 'not_armed' },
         },
         async () => {},
@@ -81,9 +91,9 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
   let asked = 0
   const bound = boundForkUniverse({
     forkability: signal => pool.forkability(RUN, signal),
-    fork: signal => {
+    fork: (signal, need) => {
       asked += 1
-      return pool.fork(RUN, signal)
+      return pool.fork(RUN, signal, need)
     },
     prewarm: signal => pool.prewarm(RUN, signal),
   })
@@ -104,6 +114,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
         signal: t.signal,
         clock: new ProveRoundClock(liveHostRuntime),
         explore: false,
+        ...{ round: 1, mints: new Map(), oobMints: [], fork: newSharedRoundForkLedger() },
       }),
   }
 }
@@ -243,7 +254,7 @@ it('no proof round it refuses reaches the live target, and the refusal names the
   const lab = labOf(t, unsettled(PEERS, POOLER), origin)
   const { forkUniverse } = lab
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, { forkUniverse })
-  const script = `await kovo.http('bob', { method: 'POST', url: '/notes', json: { text: 'x' } })`
+  const script = `await kovo.user('bob').fetch('/notes', { method: 'POST', json: { text: 'x' } })`
   const round = { oracle: 'tenancy_canary', mode: 'read', timeoutMs: 4_000, script } as const
   for (let nth = 1; nth <= 2; nth += 1) {
     const out = await host.runProofScript(round)

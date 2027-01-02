@@ -1,4 +1,4 @@
 {
   "id": "r305-seven-link-s2-k3-json-array-readback-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/csrf_bypass_readback_failed+csrf_bypass_state_not_persisted"
 }

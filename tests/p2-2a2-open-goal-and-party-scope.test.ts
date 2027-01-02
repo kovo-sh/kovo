@@ -9,7 +9,20 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { DbRowObservation } from '../src/server/host-db-snapshot-log.ts'
+import {
+  computeDbSnapshotDigest,
+  signHostDbRowSnapshotFact,
+  verifyHostDbRowSnapshotFact,
+  type DbLinkCatalogFact,
+  type DbRowObservation,
+  type HostDbRowSnapshotFact,
+} from '../src/server/host-db-snapshot-log.ts'
+import type {
+  ActorLinkVerdict,
+  ActorLinkWitness,
+  CellReference,
+  FrameVerdict,
+} from '../src/server/kernel/causal/db-row-diff-types.ts'
 import {
   holds,
   senderOf,
@@ -17,9 +30,10 @@ import {
   type Party,
   type PartyMatchScope,
 } from '../src/server/kernel/causal/db-row-diff-parties.ts'
-import type {
-  DbRowReadLeadCode,
-  DbRowStageRejectCode,
+import {
+  dbRowDiffEvaluation,
+  type DbRowReadLeadCode,
+  type DbRowStageRejectCode,
 } from '../src/server/kernel/causal/db-row-diff-evaluation.ts'
 import type {
   CausalDispositionByCode,
@@ -35,6 +49,11 @@ import type {
 import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
 import { CAUSAL_PROOF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/causal-proof.ts'
 import { DB_ROW_DIFF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/db-row-diff.ts'
+import {
+  NO_RUN_AUTHORITY,
+  statePollutionOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 const pin = <T extends true>(): T => true as T
@@ -61,6 +80,7 @@ const DISPOSITION = {
   db_row_diff_probe_actor_unattested: 'open_goal',
   db_row_diff_target_not_preexisting: 'open_goal',
   db_row_diff_row_owner_unattested: 'open_goal',
+  db_row_diff_actor_linked: 'open_goal',
   db_row_diff_row_owned_by_actor: 'refuted',
   db_row_diff_control_not_denied: 'open_goal',
   db_row_diff_victim_wire_write: 'open_goal',
@@ -78,6 +98,7 @@ const DISPOSITION = {
   db_row_diff_ownership_digest_mismatch: 'open_goal',
   db_row_diff_party_identity_unresolved: 'open_goal',
   db_row_diff_grant_frontier_moved: 'open_goal',
+  db_row_diff_grant_frontier_unread: 'open_goal',
   db_row_diff_read_not_revealed: 'open_goal',
   db_row_diff_probe_echoes_canary: 'open_goal',
   db_row_diff_anon_not_denied: 'open_goal',
@@ -211,4 +232,117 @@ test('principal_only rejects the clean twins: the actor own row, and unattested 
   // Two parties sharing one principal never resolve to either.
   const twin: Party = { role: 'peer', principal: 'alice', tenant: TENANT, ownPk: 'r-2' }
   assert.deepEqual(senderOf(sentBy('alice'), [actor, twin], scope), { kind: 'tenantless' })
+})
+
+// ---- DB-ROW-OWNERSHIP-CAUSAL W0: split reject codes, link ADTs and the signed link catalog ----
+
+test('an actor link is suppliable and an unread frontier is a script defect; neither is state pollution', () => {
+  const { kernel } = DB_ROW_DIFF_REJECT_CODES
+  assert.equal(DISPOSITION.db_row_diff_actor_linked, 'open_goal')
+  assert.equal(kernel.db_row_diff_actor_linked, 'flash_suppliable')
+  assert.equal(DISPOSITION.db_row_diff_grant_frontier_unread, 'open_goal')
+  assert.equal(kernel.db_row_diff_grant_frontier_unread, 'script_defect')
+
+  const stageOf = (reasonCode: DbRowStageRejectCode) => {
+    const e = dbRowDiffEvaluation({ confirmed: false, reasonCode })
+    assert.ok(!e.ok)
+    return e.rejectCode
+  }
+  assert.equal(stageOf('db_row_diff_actor_linked'), 'causal_boundary_uncontrolled')
+  assert.equal(stageOf('db_row_diff_grant_frontier_unread'), 'causal_spec_malformed')
+
+  const base = exportSnapshotOf([], 'p')
+  const pollutionOf = (reasonCode: DbRowStageRejectCode) =>
+    statePollutionOf({ ...base, reasonCode }, NO_RUN_AUTHORITY)?.code ?? null
+  assert.equal(pollutionOf('db_row_diff_grant_frontier_moved'), 'db_row_diff_grant_frontier_moved')
+  assert.equal(pollutionOf('db_row_diff_grant_frontier_unread'), null)
+  assert.equal(pollutionOf('db_row_diff_actor_linked'), null)
+})
+
+test('the link and frame ADTs are closed', () => {
+  pin<Exact<CellReference['kind'], 'none' | 'declared' | 'engine_generated_pk' | 'open'>>()
+  pin<
+    Exact<ActorLinkWitness['kind'], 'declared_fk' | 'shared_value' | 'composite_fk' | 'same_pk'>
+  >()
+  pin<Exact<ActorLinkVerdict['kind'], 'clear' | 'linked'>>()
+  pin<Exact<FrameVerdict['kind'], 'stable' | 'moved' | 'unread'>>()
+  // @ts-expect-error a linked verdict always names its witness
+  const bare: ActorLinkVerdict = { kind: 'linked' }
+  assert.ok(bare)
+})
+
+const SIGNING_KEY = 'test-signing-key'
+const LINK_CATALOG: DbLinkCatalogFact = {
+  tables: [
+    {
+      table: 'records',
+      primaryKey: ['id'],
+      pkEngineFilled: true,
+      foreignKeys: [
+        { columns: ['owner_id'], refTable: 'accounts', refColumns: ['id'] },
+        { columns: ['org_id', 'unit_id'], refTable: 'units', refColumns: ['org_id', 'id'] },
+      ],
+      fractionalOrFloatColumns: ['price'],
+      nonBoolTinyint1Columns: ['level'],
+    },
+  ],
+  sqliteFkCheckPassed: true,
+}
+const CATALOG_ROWS: readonly DbRowObservation[] = [row('bob', TENANT)]
+const unsignedFact = (): Omit<HostDbRowSnapshotFact, 'hostSignature'> => ({
+  snapshotId: 'epoch-1:s0',
+  epochId: 'epoch-1',
+  phase: 's0',
+  ownershipDigest: 'a'.repeat(64),
+  span: { startOrder: 1, endOrder: 2 },
+  catalogDigest: 'b'.repeat(64),
+  tables: ['records'],
+  capture: {
+    kind: 'complete',
+    rows: CATALOG_ROWS,
+    links: [],
+    rowCount: 1,
+    digest: computeDbSnapshotDigest(CATALOG_ROWS, []),
+  },
+})
+
+test('linkCatalog round-trips under the host signature: altered, dropped or added, it fails', () => {
+  const signed = signHostDbRowSnapshotFact(
+    { ...unsignedFact(), linkCatalog: LINK_CATALOG },
+    SIGNING_KEY,
+  )
+  assert.deepEqual(signed.linkCatalog, LINK_CATALOG)
+  const replayed = JSON.parse(JSON.stringify(signed)) as HostDbRowSnapshotFact
+  assert.equal(verifyHostDbRowSnapshotFact(replayed, SIGNING_KEY), true)
+
+  const altered = { ...signed, linkCatalog: { ...LINK_CATALOG, sqliteFkCheckPassed: false } }
+  assert.equal(verifyHostDbRowSnapshotFact(altered, SIGNING_KEY), false)
+  const { linkCatalog: _dropped, ...without } = signed
+  assert.equal(verifyHostDbRowSnapshotFact(without, SIGNING_KEY), false)
+  const legacy = signHostDbRowSnapshotFact(unsignedFact(), SIGNING_KEY)
+  const added = { ...legacy, linkCatalog: LINK_CATALOG }
+  assert.equal(verifyHostDbRowSnapshotFact(added, SIGNING_KEY), false)
+})
+
+test('a snapshot without linkCatalog keeps its recorded digest and signature byte for byte', () => {
+  // Recorded from the code before `linkCatalog` existed.
+  assert.equal(
+    computeDbSnapshotDigest(CATALOG_ROWS),
+    '83738aeefd9c4db56ddbbf35b52631dfccb70f92e505f2922e496e63a8505cb3',
+  )
+  assert.equal(
+    computeDbSnapshotDigest(CATALOG_ROWS, []),
+    '4af2d2acf8b7cc747dbfc4b4831ccd29a2f3bcfd2ae344249241fa892cfddbb7',
+  )
+  const legacy = signHostDbRowSnapshotFact(unsignedFact(), SIGNING_KEY)
+  assert.equal('linkCatalog' in legacy, false)
+  assert.equal(
+    legacy.hostSignature,
+    'b780b1cea7f22b9999f52f0c2e5e2b2a34e7698964a7d65b1b5fd085b8915b46',
+  )
+  const withCatalog = signHostDbRowSnapshotFact(
+    { ...unsignedFact(), linkCatalog: LINK_CATALOG },
+    SIGNING_KEY,
+  )
+  assert.deepEqual(withCatalog.capture, legacy.capture)
 })

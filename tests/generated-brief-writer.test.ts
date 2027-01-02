@@ -54,6 +54,7 @@ test('a repair brief quoting a home-path frame and a token is written lint-clean
     attempt: 1,
     attempts: 2,
     touchesKernel: false,
+    autoSalvage: null,
   })
   const file = join(dir, 'repair-1.prompt.md')
   writeGeneratedBrief(file, prompt)

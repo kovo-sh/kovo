@@ -5,8 +5,9 @@
   "description": "FIX-C10V8-VISIBILITY-INDEX-LOGIN-ANCHOR independent R3-05 review pin (tenancy_canary read): the verb negations `prevent`/`disallow`/`disable` negate only a key-final visibility stem (`preventIndexing`). In `disableVisibilityRestrictions: true` the verb negates the compound noun (restrictions), so the record is visible to everyone; reading it as a negated `visibility` stem turned an affirmative public anchor into a private one and lifted the veto. A non-final verb beside a visibility reading must fail closed to `ambig` and keep vetoing (victim_anchor_public_or_shared).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

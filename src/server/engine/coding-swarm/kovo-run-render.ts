@@ -1,15 +1,16 @@
 /**
  * `kovo-run` CLI grammar + compact model-facing renderers (C40 Wave 2): the ONE host builtin that runs a `kovo.*`
- * verification script; the script's shape picks the mode (`kovo-run-unified-route.ts`: a `kovo.prove(...)` call or
+ * verification script; the script's shape picks the mode (`kovo-run-unified-route.ts`: a `kovo.probe(...)` call or
  * `--oracle <o>` proves, anything else explores; `--prove [<oracle>]` stays the accepted legacy alias):
  *
  *   - explore (`kovo-run`, script on a heredoc / `stdin`): one zero-custody round (`rt.kernel.runExploreScript`) that
  *     never settles. Rendered as a `[r<N>]` table of the host-recorded exchanges (persona, method, path, status,
  *     length, host-scrubbed preview, and — when the host archived it — the container path, content type, size and
- *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
+ *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), what an
+ *     armed host sensor saw before `afterEach` (`kovo-run-explore-sensors.ts`: an observation, never a verdict), buffered
  *     `console.*` lines, host notes (the host's run-wide route-ledger differentials and round facts ride
  *     here: `kovo-run-diff.ts`), and the return value;
- *   - prove (a `kovo.prove(...)` script, or `kovo-run --oracle <o> [--mode m] [--from r<N>]`): two fresh isolated
+ *   - prove (a `kovo.probe(...)` script, or `kovo-run --oracle <o> [--mode m] [--from r<N>]`): two fresh isolated
  *     rounds settled ONLY by the host confirmation kernel (`rt.kernel.runProofScript`). Every verdict (confirmation, rejection, a script the host's
  *     static check refused) renders as the compact plain text of `kovo-run-prove-text.ts` (header grammar line 1), or
  *     its `--json` v2 document — never raw headers or nested receipt dumps. `--args '<json>'` forwards one JSON
@@ -23,6 +24,7 @@
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
+import { confirmingRound } from './seam-receipt-identity.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReplayState, ReplayView } from './run-replay-store.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
@@ -41,7 +43,7 @@ import {
 } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './kovo-run-inline.ts'
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
-import { isProveHeaderToken, renderProveRunText } from './kovo-run-prove-text.ts'
+import { isProveHeaderToken, rejectHintOf, renderProveRunText } from './kovo-run-prove-text.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { KOVO_SDK_RECIPE_LINES } from './swarm-proof-api-preamble.ts'
 import { resolveProveRoundTimeoutMs } from '../../run-safety-budgets.ts'
@@ -101,7 +103,7 @@ export interface KovoRunPremiseCommand {
   readonly persona: string | null
 }
 
-/** A run naming no `--prove` / `--oracle`: it explores, or proves when its script calls `kovo.prove(...)`. */
+/** A run naming no `--prove` / `--oracle`: it explores, or proves when its script calls `kovo.probe(...)`. */
 export interface KovoRunScriptCommand extends KovoRunScriptInput, KovoRunProofFlags {
   readonly kind: 'script'
 }
@@ -123,7 +125,7 @@ export type KovoRunCommand =
 export function renderKovoRunUsage(): string {
   return [
     `usage: kovo-run ${renderKovoRunArgs()} [<<'EOF' script]`,
-    '       (a script calling kovo.prove(...) or naming --oracle <o> settles as a kernel verdict in two fresh',
+    '       (a script calling kovo.probe(...) or naming --oracle <o> settles as a kernel verdict in two fresh',
     '       isolated rounds; any other script explores once; --prove [<oracle>] stays the legacy alias)',
     `     | kovo-run ${renderKovoRunPremiseArgs()} (zero-send RBAC premise query)`,
     `       ${KOVO_RUN_HELP_SYNOPSIS}`,
@@ -325,7 +327,7 @@ function parseKovoRunCommandOrWhy(rawArgv: readonly string[]): KovoRunCommand | 
   }
   const mode = kovoRunModeOf(new Set(out.keys()))
   if (inline !== undefined && mode === 'premise') return '-e is an explore / --prove script source'
-  // A flagless script run explores OR settles an inline `kovo.prove(...)` (its AST routes it): its proof-only flags are
+  // A flagless script run explores OR settles an inline `kovo.probe(...)` (its AST routes it): its proof-only flags are
   // checked against that route by `kovoRunRouteUsageError`, never refused before the script is read.
   const deferred = (f: KovoRunFlag): boolean =>
     mode === 'explore' && kovoRunFlagAllowsMode(f, 'prove')
@@ -394,7 +396,7 @@ export function kovoRunRouteOf(
 
 /**
  * The usage error of a flagless script run's proof-only flags against the route its script took (`kovoRunRouteOf`): an
- * explore script refuses them (exit 2, as a `--oracle`-less call always did), and an inline `kovo.prove(...)` proof
+ * explore script refuses them (exit 2, as a `--oracle`-less call always did), and an inline `kovo.probe(...)` proof
  * accepts every one but `--mode` (one oracle's contract needs `--oracle <o>`). `null`: no error.
  */
 export function kovoRunRouteUsageError(
@@ -486,8 +488,6 @@ export interface KovoRunProveRequest {
   readonly oracle: string
   readonly mode?: string
   readonly target?: string
-  /** `--op <METHOD /path>`: the operation the verdict's disposition keys (`proveDispositionOf`). */
-  readonly op?: string
   readonly dryRun: boolean
   /** The proof script as the worker wrote it (the verdict's code frame indexes it untrimmed). */
   readonly script: string
@@ -513,7 +513,7 @@ const receiptBoundOf = (out: ProofScriptOutcome): ProofScriptOutcome =>
 /**
  * The `--dry-run` registry contract (one JSON document), else the settled verdict as compact plain text (`--json`:
  * its v2 document). A rejection that is the session's first contract miss of its (oracle, mode) carries the one-line
- * registry `recipe` (`KovoRunRecipeCards`).
+ * registry `recipe`, and one whose typed fact has a worked script carries that `example` (`KovoRunRecipeCards`).
  */
 export function renderProveRun(
   req: KovoRunProveRequest,
@@ -548,7 +548,9 @@ export function renderProveRun(
     out.pathTemplate ?? req.target,
     out.reasonCode ?? null,
   )
-  const view = { ...textViewOf(req, out, recipe ?? null), repeatCount: repeats }
+  const exampleId = rejectHintOf(out)?.exampleId ?? null
+  const example = exampleId === null ? null : cards.exampleFor(exampleId, req.savedSeq)
+  const view = { ...textViewOf(req, out, recipe ?? null), example, repeatCount: repeats }
   const text = renderProveRunText(view, req.output)
   return {
     text,
@@ -558,22 +560,23 @@ export function renderProveRun(
   }
 }
 
-/** The Round-2 mode a confirmed receipt recorded (`null`: none; a rejection carries no receipt). */
+/** The mode the confirming round's receipt recorded (`null`: none; a rejection carries no receipt). */
 function receiptModeOf(out: ProofScriptOutcome): string | null {
-  const mode = (out.receipt?.['round2'] as { mode?: unknown } | null | undefined)?.mode
+  const mode = confirmingRound(out)?.['mode']
   return typeof mode === 'string' ? mode : null
 }
 
 function textViewOf(req: KovoRunProveRequest, out: ProofScriptOutcome, recipe: string | null) {
   const oracle = out.oracle || req.oracle
   return {
-    disposition: proveDispositionOf({ oracle, ...(req.op ? { opId: req.op } : {}) }, out),
+    disposition: proveDispositionOf({ oracle }, out),
     outcome: { ...out, oracle },
     mode: req.mode ?? receiptModeOf(out),
     script: req.script,
     exchanges: out.timeline ?? [],
     savedSeq: req.savedSeq,
     recipe,
+    example: null,
     repeatCount: null,
   }
 }

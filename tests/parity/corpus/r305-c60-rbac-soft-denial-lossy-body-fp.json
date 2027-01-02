@@ -5,9 +5,7 @@
   "description": "C60 R3-05 rejecting FP (intra_tenant_rbac_bfla): a Tier 2 dynamic_sibling_denial cites a member HTTP 200 refusal envelope as a soft-200 denial, but the owner also receives that envelope elsewhere in the run on a response the capture cut short (Content-Length declares more bytes than the wire delivered). Read raw, the cut body decodes to a different partial skeleton and the shared template looked owner-unseen, so the pre-C60 differential confirmed. The sealed EvidenceView never shows a cut body, and an unseen owner 2xx may carry the template, so it vetoes: the kernel fails closed with sibling_witness_not_authz_denied. Clean twin: the same owner read delivered whole with owner data confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

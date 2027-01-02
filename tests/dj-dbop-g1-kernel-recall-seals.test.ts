@@ -120,7 +120,7 @@ describe('G1 fix 2: a prior round of the exact probe is no echo', () => {
     const whole = wire(ACTOR, 'GET', '/api/records?scope=all', 200, {
       items: [{ id: PK, secret: CANARY }],
     })
-    assert.equal(reasonOf(settle({ prior: [whole] })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ prior: [whole] })), 'db_row_diff_actor_linked')
   })
 
   test('clean twin: the actor sent the canary in a request, even on the exact route', () => {
@@ -195,7 +195,7 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
     // P2-2A3 `FrameStable`: a frontier-less bracket now fails closed before any create is weighed.
     assert.equal(
       reasonOf(settle({ links: { sPre: null, sPost: null }, timeline: readWith([create()]) })),
-      'db_row_diff_grant_frontier_moved',
+      'db_row_diff_grant_frontier_unread',
     )
   })
 

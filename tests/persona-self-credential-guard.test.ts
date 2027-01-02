@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -22,11 +22,11 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
 } from '../src/server/boundary/transport/broker-types.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { PersonaSelfPrincipalLedger } from '../src/server/boundary/transport/persona-self-principal.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const APP_ORIGIN = 'https://app.self-credential.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -51,12 +51,7 @@ const bearer = (handle: string, secret: string): ResolvedPersona => ({
 function harness(reauth?: () => Promise<ReauthOutcome>) {
   const runId = `run-${randomUUID()}`
   const dead = new Set<string>()
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  } as unknown as SecondOrderStore
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const grant: Grant = {
     origin: APP_ORIGIN,
     tier: 3,
@@ -244,7 +239,7 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
     pathAndQuery: '/api/user/current',
   })
   assert.equal(res.status, 401, 'the rejection is returned as data, never gated')
-  const dead = h.events.filter(e => e.kind === 'broker.persona_dead')
+  const dead = h.events('broker.persona_dead')
   assert.equal(dead.length, 1)
   assert.equal(dead[0]?.detail.persona, 'owner')
   assert.equal(dead[0]?.detail.status, 401)
@@ -275,7 +270,7 @@ test('D clean twin: a typed failed re-auth stays refresh_failed (only typed no_h
     method: 'GET',
     pathAndQuery: '/api/user/current',
   })
-  const dead = h.events.filter(e => e.kind === 'broker.persona_dead')
+  const dead = h.events('broker.persona_dead')
   assert.deepEqual(
     dead.map(e => e.detail.recovery),
     ['refresh_failed'],

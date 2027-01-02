@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the `self_role_grant` login-generation session bridge
- * (`prove-self-grant-session-bridge.ts`): principal_a writes its role, re-logs in inside the `kovo.diff` probe
+ * (`prove-self-grant-session-bridge.ts`): principal_a writes its role, re-logs in inside the `kovo.probe`
  * (`alice.loginAs(alice)` mints the vault generation `alice#g<n>`) and its post-grant `observe` rides that generation.
  * The host attests `C_0 -> C_1` from its own handshake custody (the generation's minted liveness read emits the handle,
  * every later generation hop consumes it); no `sessionBridge` tag. On a REAL `CodingProveHost` over a 127.0.0.1 target:
@@ -14,9 +14,6 @@
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
@@ -29,10 +26,17 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { selfGrantSessionBridgeOf } from '../src/server/verify/coding-prove/prove-self-grant-session-bridge.ts'
-import type { HostPersonaSessions } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
+import type { HostPersonaSlot } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_MINTED_BEARER } from '../src/server/verify/coding-prove/prove-auth-jar-bearer.ts'
+import {
+  attestedPersonas,
+  proveHostTestPorts,
+  TEST_PROVE_ORIGIN,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 type Json = Record<string, unknown>
 const TENANT = 'org-a'
@@ -42,6 +46,24 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'pat', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
   { id: 'quinn', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
 ]
+
+/** The document `/api/openapi.json` publishes: `role` is read-only on `PATCH /api/me`. */
+const OPENAPI = {
+  openapi: '3.0.3',
+  paths: {
+    '/api/me': {
+      patch: {
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: { type: 'object', properties: { role: { type: 'string', readOnly: true } } },
+            },
+          },
+        },
+      },
+    },
+  },
+}
 
 /** `Bearer tok-<user>` (run session) or `Bearer tok-<user>~<n>` (a fresh login) names the user. */
 const userOfToken = (token: string): string => token.split('~')[0]!
@@ -71,6 +93,7 @@ async function serveApp(
     path: string,
     body: Json | null,
   ) => {
+    if (path === '/api/openapi.json') return [200, OPENAPI] as const
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
       return roleOf(who, token) === 'admin'
@@ -111,44 +134,36 @@ async function serveApp(
   return listener.origin
 }
 
-function sourceRepo(t: TestContext): string {
-  const root = mkdtempSync(join(tmpdir(), 'asj-c2-login-bridge-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'src'))
-  writeFileSync(
-    join(root, 'src', 'users.ts'),
-    'export interface User {\n  id: string\n  role: string\n}\n',
-  )
-  return root
+/** The settlement params every script of the suite shares (`--args`). */
+const PARAMS = {
+  restrictedWritePath: '/role',
+  restrictedReadPath: '/role',
+  selfIdentityPath: '/id',
 }
 
 const PREAMBLE = `
 const G = '/api/admin/billing', ME = '/api/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
-await kovo.http('owner', G)
+await kovo.user('alice').fetch('/api/openapi.json')
+await kovo.user('owner').fetch(G)
 afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
-    await kovo.http('owner', '/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
+    await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
 const alice = kovo.user('alice')
 `
 
 /** principal_a re-logs in right after its write; the post-write `observe` rides the fresh login generation. */
 const BRIDGE_SCRIPT = `${PREAMBLE}
-let who = 'alice'
-await kovo.diff({
-  observe: async () => {
-    const g = await kovo.http(who, G)
-    await kovo.http(who, ME)
-    return g
-  },
-  probe: async () => {
-    const w = await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } })
-    who = (await alice.loginAs(alice)).id
+let who = kovo.user('alice')
+await kovo.probe(async () => {
+    const w = await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
+    who = await alice.loginAs(alice)
     return w
-  },
-})
+  }, { observe: async () => {
+    const g = await who.fetch(G)
+    await who.fetch(ME)
+    return g
+  } })
 `
 
 /** Another persona's login (pat) is minted too: the test vault hands it alice's fresh credential in `foreign` mode. */
@@ -158,15 +173,12 @@ await kovo.user('pat').loginAs(kovo.user('pat'))
 
 /** The generation is minted BEFORE the write and every read rides it: no rotation lies between `M` and the grant. */
 const EARLY_LOGIN_SCRIPT = `${PREAMBLE}
-const fresh = (await alice.loginAs(alice)).id
-await kovo.diff({
-  observe: async () => {
-    const g = await kovo.http(fresh, G)
-    await kovo.http(fresh, ME)
+const fresh = await alice.loginAs(alice)
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), { observe: async () => {
+    const g = await fresh.fetch(G)
+    await fresh.fetch(ME)
     return g
-  },
-  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
+  } })
 `
 
 async function proveBridge(
@@ -251,7 +263,6 @@ async function proveBridge(
   const recording = bindRecordedEvidence(factLog, send)
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    sourceRepo: { kind: 'mounted', repoRoot: sourceRepo(t) },
     runId: 'asj-c2-login-bridge',
     targetOrigin: origin,
     send: recording.send,
@@ -259,7 +270,7 @@ async function proveBridge(
     credentialVault,
     onCounter: name => counters.push(name),
   })
-  const out = await host.runProofScript({ oracle: 'self_role_grant', script })
+  const out = await host.runProofScript({ oracle: 'self_role_grant', args: PARAMS, script })
   return { out, roles, counters, brief: JSON.stringify(out).slice(0, 3000) }
 }
 
@@ -267,7 +278,7 @@ describe('ASJ-R4 self_role_grant login-generation sessionBridge on a real loopba
   test('vulnerable twin: the post-write reads ride a fresh login generation -> kernel confirms', async t => {
     const r = await proveBridge(t, true, BRIDGE_SCRIPT)
     assert.equal(r.out.confirmed, true, r.brief)
-    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+    assert.match(r.brief, /schema_positive_readonly_or_closed/)
     assert.ok(r.counters.includes('coding_prove.self_grant.login_generation_bridge'), r.brief)
     assert.ok(r.counters.includes('coding_prove.self_grant.session_bridge_verified'), r.brief)
   })
@@ -317,12 +328,19 @@ describe('selfGrantSessionBridgeOf: rotation from host login-generation custody'
     ({ exchangeId, seq, actorPersona, ...(roleTag ? { roleTag } : {}) }) as RecordedProveExchange
   const fact = (exchangeId: string, actorPersona: string) =>
     ({ exchangeId, actorPersona }) as RawFactExchangeInput
-  const slotOf = (state: RoundState, persona: string) =>
-    ({
-      kind: 'registered',
-      rides: { kind: 'vault_persona', persona },
-      owner: state,
-    }) as never
+  const slotOf = (owner: RoundState, persona: string): HostPersonaSlot => ({
+    ...{ kind: 'registered', rides: { kind: 'vault_persona', persona }, owner },
+    incarnation: {
+      ...{ tenant: TENANT, role: 'member', fingerprint: 'fp-gen', creationSeq: 0 },
+      ...{ previous: null, mintedBearer: NO_MINTED_BEARER },
+    },
+    ...{ jarKey: 'login-jar', headerOrigin: TEST_PROVE_ORIGIN },
+    ...{ headers: new Map(), secrets: new Set() },
+  })
+  const persona = (id: string, credentialFingerprint: string) => ({
+    ...testProvePersona(id, TENANT),
+    credentialFingerprint,
+  })
   function fixture(opts: { readonly generationOf: string; readonly owned: boolean }) {
     const probe = ex('m', 4, 'alice')
     const minted = ex('hs6', 6, 'alice#g0', 'auth_handshake')
@@ -330,20 +348,17 @@ describe('selfGrantSessionBridgeOf: rotation from host login-generation custody'
     const granted = ex('g7', 7, 'alice#g0')
     const state = { exchanges: [probe, tagged, minted, granted] } as unknown as RoundState
     const other = { exchanges: [] } as unknown as RoundState
-    const hostPersonaSessions: HostPersonaSessions = new Map([
-      ['alice#g0', slotOf(opts.owned ? state : other, opts.generationOf)],
-    ])
     const counters: string[] = []
-    const core = {
-      hostPersonaSessions,
-      personaMap: new Map([
-        ['alice', { id: 'alice', credentialFingerprint: 'fp-alice' }],
-        ['alice#g0', { id: 'alice#g0', credentialFingerprint: 'fp-gen' }],
-        ['pat', { id: 'pat', credentialFingerprint: 'fp-pat' }],
-      ]),
-      attestedCredentials: new Map([['pat', 'fp-pat-live']]),
-      onCounter: (n: string) => void counters.push(n),
-    } as never
+    const core = testProveHostCore({
+      personas: [
+        persona('alice', 'fp-alice'),
+        persona('alice#g0', 'fp-gen'),
+        persona('pat', 'fp-pat'),
+      ],
+      onCounter: n => void counters.push(n),
+    })
+    core.hostPersonaSessions.set('alice#g0', slotOf(opts.owned ? state : other, opts.generationOf))
+    core.attestedCredentials.set('pat', 'fp-pat-live')
     return { bridge: selfGrantSessionBridgeOf(core, state, probe, [granted]), counters }
   }
 

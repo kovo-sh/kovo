@@ -5,8 +5,9 @@
   "description": "An authenticated author creates a document with an enumerable sub-floor id. The app honours a short out-of-band PIN for anyone who presents it, but rejects authenticated non-members (even with the PIN). The anonymous create and collection listing are refused, an anonymous read of the exact document without the PIN is refused (its id segment is percent-encoded, which the server decodes), a named non-victim tenant presenting the same PIN is denied, and the anonymous probe carrying the PIN is served. The refusal proves the PIN residue is what unlocks the object, so the CWE-306 `unauthenticated_private_canary` path must reject with `missing_same_operation_denied_control` whatever the spelling of the refused id segment. Clean twin: without the anonymous refusal the same-plane tenant denial still credits (documented sub-floor residual).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

@@ -159,6 +159,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     pageOrigin: APP,
     persona,
     brokerScope: { runId, forkDial },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
@@ -225,6 +226,7 @@ describe('WireTap static-chunk cache never crosses personas', () => {
         loopbackOrigin: 'http://127.0.0.1:9',
         canonicalOrigin: APP,
         s0Epoch: null,
+        templateId: null,
       }
       assert.equal(await load('alice', dial), '')
       assert.equal(await load('alice'), 'self.persona="alice"')

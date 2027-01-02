@@ -1,27 +1,48 @@
 /**
  * The sign-in side of a booted lab's `kovo-ext` service (`lab-external-host.ts`), when its lab file has `signIn`. The
- * plain OpenID Connect issuer is the host's own {@link MockOidcProvider}; Google and Microsoft sign-in, on their real
- * hosts, are two more of them recording into that provider's issuance ledger. Each signs its tokens and refuses unknown
+ * plain OpenID Connect issuer is the host's own {@link MockOidcProvider}; Google, Microsoft and Auth0 sign-in, on their
+ * real hosts, are more of them recording into that provider's issuance ledger. Each signs its tokens and refuses unknown
  * clients, wrong secrets, unregistered redirect URIs, forged or reused codes and tokens it did not sign. This module
  * adds only the vendors' paths and shapes (`lab-idp-shapes.ts`), the sign-in page, and its own part of the saved state.
  *
  * Nobody signs in without the account's password: `/authorize` sends the browser to {@link LAB_IDP_SIGN_IN_PATH} with a
  * sealed copy of the request, and only a valid {@link labIdpProof} mints the one-time consent ticket the provider
  * redeems for a code. The app's own `login_hint` is dropped, so a crafted link never picks the account.
+ *
+ * Each sealed request is its own, and good for one answer: a code, which the seal key derives from it, or an ID token. The
+ * issuance ledger, which outlives a restart, says whether that was given out.
+ *
+ * Accounts are those of the lab file. Only Auth0's may change while the lab runs, when a client of the tenant has `management`: then
+ * they are users of an {@link Auth0Directory}, saved with the rest, and each lab clone has a copy ({@link LabIdp.forClone}).
  */
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
+import { isPreflight } from '../../../../packages/cli/assets/lab-ext/cross-origin.mjs'
+import { labVendorOrigin } from '../../../domain/lab-vendor-routes.ts'
 import {
   LAB_IDP_FIELDS,
   LAB_IDP_SIGN_IN_PATH,
   labIdpProof,
 } from '../../core/auth/lab-idp-challenge.ts'
 import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
+import { errorAtApp } from './ext-oidc-response.ts'
+import {
+  auth0PageHeaders,
+  auth0Refusal,
+  auth0Rules,
+  auth0SignOut,
+  auth0TokenRequest,
+} from './lab-idp-auth0.ts'
+import { Auth0Directory, auth0DirectorySchema } from './lab-idp-auth0-directory.ts'
+import { auth0Management } from './lab-idp-auth0-management.ts'
+import type { Auth0MailSender } from './lab-idp-auth0-management-answers.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
 import type {
   LabIdpAccount,
+  LabIdpAuth0Config,
   LabIdpConfig,
   LabIdpProviderConfig,
   LabIdpVendorConfig,
@@ -29,17 +50,23 @@ import type {
 import {
   googleTokenInfo,
   LAB_AVATAR_SVG,
+  labIdpClients,
   labIdpDiscovery,
   labIdpEndpoint,
   labIdpIssuer,
   labIdpProfile,
+  labIdpRules,
   labIdpSubject,
 } from './lab-idp-shapes.ts'
 import type { LabIdpEndpoint } from './lab-idp-shapes.ts'
 
 const sealedRequestSchema = z.strictObject({
-  provider: z.enum(['google', 'microsoft', 'oidc']),
+  provider: z.enum(['google', 'microsoft', 'oidc', 'auth0']),
   query: z.string(),
+  /** Tells two starts of the same sign-in apart. */
+  start: z.string().min(1),
+  /** Where the issuance ledger stood at the start: what this request gives out is recorded from there on. */
+  since: z.number().int().nonnegative(),
 })
 
 /** One provider as `lab-idp.ts` drives it: `base` is the path prefix of its own routes (its issuer's path). */
@@ -56,7 +83,11 @@ interface ServedVendor extends Served {
 const labIdpStateSchema = z.strictObject({
   config: labIdpConfigSchema,
   sealKey: z.string().min(1),
-  vendors: z.array(z.strictObject({ kind: z.enum(['google', 'microsoft']), state: z.unknown() })),
+  vendors: z.array(
+    z.strictObject({ kind: z.enum(['google', 'microsoft', 'auth0']), state: z.unknown() }),
+  ),
+  /** The users and organizations of the Auth0 tenant; absent unless an app may change them. */
+  directory: auth0DirectorySchema.optional(),
 })
 export type LabIdpState = z.infer<typeof labIdpStateSchema>
 
@@ -65,6 +96,10 @@ export interface LabIdpOptions {
   readonly primary: MockOidcProvider
   readonly grantBudgetBytes: number
   readonly nowMs: () => number
+  /** One line of the service's own log; never a query, a header or a body. */
+  readonly log: (line: string) => void
+  /** Hands a mail of the Auth0 tenant to the lab's own mail catcher. */
+  readonly sendMail: Auth0MailSender
 }
 
 const basePath = (issuer: string): string => {
@@ -82,14 +117,13 @@ const reply = (status: number, type: string, body: string): ExtHttpReply => ({
 })
 const json = (status: number, value: unknown): ExtHttpReply =>
   reply(status, 'application/json', JSON.stringify(value))
+const unreadJson = (): ExtHttpReply =>
+  json(400, { error: 'invalid_request', error_description: 'the JSON body is not valid' })
 const page = (status: number, body: string): ExtHttpReply =>
   reply(status, 'text/html; charset=utf-8', `<!doctype html><title>Kovo lab sign-in</title>${body}`)
 
 const authorizeQuery = (req: ExtHttpRequest, url: URL): URLSearchParams =>
   req.method === 'POST' ? new URLSearchParams(req.body.toString('utf8')) : url.searchParams
-
-const locationOf = (answer: ExtHttpReply): string | null =>
-  answer.headers.find(([name]) => name === 'location')?.[1] ?? null
 
 /**
  * Google's userinfo also takes the access token as `?access_token=`. It becomes the bearer header the provider checks,
@@ -103,31 +137,64 @@ function withQueryToken(req: ExtHttpRequest, url: URL): ExtHttpRequest | null {
   return { ...req, headers: [...req.headers, ['authorization', `Bearer ${token}`]] }
 }
 
+const bearerOf = ({ headers }: ExtHttpRequest): string | null => {
+  const header = headers.find(([name]) => name.toLowerCase() === 'authorization')?.[1] ?? ''
+  return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : null
+}
+
 function sameText(a: string, b: string): boolean {
   const [x, y] = [Buffer.from(a), Buffer.from(b)]
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
+interface LabIdpParts {
+  readonly config: LabIdpConfig
+  readonly sealKey: Buffer
+  readonly primary: Served
+  readonly vendors: readonly ServedVendor[]
+  /** Null: every account is as the settings have it. */
+  readonly directory: Auth0Directory | null
+  readonly nowMs: () => number
+  readonly log: (line: string) => void
+  readonly sendMail: Auth0MailSender
+}
+
 export class LabIdp {
+  readonly #parts: LabIdpParts
   readonly #primary: Served
   readonly #vendors: readonly ServedVendor[]
   readonly #accounts: ReadonlyMap<string, LabIdpAccount>
   readonly #sealKey: Buffer
   readonly #config: LabIdpConfig
+  readonly #directory: Auth0Directory | null
   readonly #nowMs: () => number
+  readonly #log: (line: string) => void
 
-  constructor(state: LabIdpState, options: LabIdpOptions) {
-    const { primary, nowMs, grantBudgetBytes } = options
-    this.#config = state.config
-    this.#nowMs = nowMs
-    this.#sealKey = Buffer.from(state.sealKey, 'base64url')
-    this.#accounts = new Map(state.config.accounts.map(a => [a.email, a]))
-    this.#primary = { kind: 'oidc', provider: primary, base: basePath(primary.issuer) }
-    this.#vendors = state.config.providers.flatMap(config => {
+  constructor(parts: LabIdpParts) {
+    this.#parts = parts
+    this.#log = parts.log
+    this.#config = parts.config
+    this.#nowMs = parts.nowMs
+    this.#sealKey = parts.sealKey
+    this.#accounts = new Map(parts.config.accounts.map(a => [a.email, a]))
+    this.#primary = parts.primary
+    this.#vendors = parts.vendors
+    this.#directory = parts.directory
+  }
+
+  static #from(state: LabIdpState, options: LabIdpOptions): LabIdp {
+    const { primary, nowMs, grantBudgetBytes, log, sendMail } = options
+    let directory: Auth0Directory | null = null
+    const vendors = state.config.providers.flatMap((config): ServedVendor[] => {
       if (config.kind === 'oidc') return []
       const issuer = labIdpIssuer(config)
       const saved = state.vendors.find(v => v.kind === config.kind)
       const kept = saved && MockOidcProvider.restore(saved.state, nowMs, primary)
+      if (config.kind === 'auth0' && config.clients.some(c => c.management !== undefined))
+        directory =
+          state.directory !== undefined && kept?.issuer === issuer
+            ? Auth0Directory.restore(config, state.directory)
+            : Auth0Directory.first(config, state.config.accounts, nowMs())
       // Another tenant is another issuer: its tokens and keys start over.
       const provider =
         kept?.issuer === issuer
@@ -139,10 +206,34 @@ export class LabIdp {
             )
       return [{ kind: config.kind, config, provider, base: basePath(issuer) }]
     })
+    for (const own of state.config.providers) {
+      const provider = vendors.find(v => v.kind === own.kind)?.provider ?? primary
+      provider.serveRules(labIdpRules(own, provider.userinfoEndpoint, directory, nowMs))
+    }
+    const sealKey = Buffer.from(state.sealKey, 'base64url')
+    const own: Served = { kind: 'oidc', provider: primary, base: basePath(primary.issuer) }
+    return new LabIdp({
+      ...{ config: state.config, sealKey, primary: own, vendors, directory, nowMs, log, sendMail },
+    })
+  }
+
+  /**
+   * What a lab clone's app asks: this same provider with a copy of the users, roles and organizations, so that its changes end with the
+   * clone. Without such users there is nothing to change, and the clone asks this one. `sendMail`: to the clone's own mail catcher.
+   */
+  forClone(sendMail: Auth0MailSender): LabIdp {
+    if (this.#directory === null) return this
+    const directory = this.#directory.copy()
+    const vendors = this.#vendors.map(vendor => {
+      if (vendor.config.kind !== 'auth0') return vendor
+      const rules = auth0Rules(vendor.config, directory, this.#nowMs)
+      return { ...vendor, provider: vendor.provider.withRules(rules) }
+    })
+    return new LabIdp({ ...this.#parts, vendors, directory, sendMail })
   }
 
   static restore(raw: unknown, options: LabIdpOptions): LabIdp {
-    return new LabIdp(labIdpStateSchema.parse(raw), options)
+    return LabIdp.#from(labIdpStateSchema.parse(raw), options)
   }
 
   /**
@@ -155,10 +246,17 @@ export class LabIdp {
     options: LabIdpOptions,
   ): LabIdp {
     const sealKey = previous?.sealKey ?? randomBytes(32).toString('base64url')
-    const idp = new LabIdp({ config, sealKey, vendors: previous?.vendors ?? [] }, options)
+    const kept = previous?.directory
+    const idp = LabIdp.#from(
+      {
+        ...{ config, sealKey, vendors: previous?.vendors ?? [] },
+        ...(kept === undefined ? {} : { directory: kept }),
+      },
+      options,
+    )
     const register = (provider: MockOidcProvider, own: LabIdpProviderConfig | undefined): void =>
       provider.replaceRegistrations(
-        own === undefined ? [] : [own.client],
+        own === undefined ? [] : labIdpClients(own),
         own === undefined
           ? []
           : config.accounts.map(account => {
@@ -179,6 +277,7 @@ export class LabIdp {
       config: this.#config,
       sealKey: this.#sealKey.toString('base64url'),
       vendors: this.#vendors.map(v => ({ kind: v.config.kind, state: v.provider.snapshot() })),
+      ...(this.#directory === null ? {} : { directory: this.#directory.snapshot() }),
     }
   }
 
@@ -186,7 +285,31 @@ export class LabIdp {
   handle(host: string, req: ExtHttpRequest): ExtHttpReply {
     if (!req.path.startsWith('/')) return json(404, { error: 'not_found' })
     const url = new URL(`https://lab.invalid${req.path}`)
-    if (url.pathname === LAB_IDP_SIGN_IN_PATH) return this.#signIn(req, url)
+    for (const { config } of this.#vendors)
+      if (config.kind === 'auth0' && config.domain === host)
+        return this.#auth0Answer(config, req, url)
+    return this.#answer(host, req, url)
+  }
+
+  /** The tenant's answer, with what a page of a listed address needs to read it. */
+  #auth0Answer(tenant: LabIdpAuth0Config, req: ExtHttpRequest, url: URL): ExtHttpReply {
+    const path = url.pathname
+    const origin = req.headers.find(([name]) => name.toLowerCase() === 'origin')?.[1]
+    const asked = { method: req.method, origin }
+    const forPage = auth0PageHeaders(tenant, path, asked)
+    const own: ExtHttpReply =
+      forPage !== null && isPreflight(asked)
+        ? { status: 204, headers: [], body: '' }
+        : this.#answer(tenant.domain, req, url)
+    const answer = { ...own, headers: [...own.headers, ...(forPage ?? [])] }
+    const line = auth0Refusal({ method: req.method, path }, answer)
+    if (line !== null) this.#log(line)
+    return answer
+  }
+
+  #answer(host: string, req: ExtHttpRequest, url: URL): ExtHttpReply {
+    // A request that names no host is at none of the lab's.
+    if (url.pathname === LAB_IDP_SIGN_IN_PATH && host !== '') return this.#signIn(host, req, url)
     if (host === new URL(this.#primary.provider.issuer).hostname) {
       return url.pathname === `${this.#primary.base}/authorize`
         ? this.#authorize(this.#primary, authorizeQuery(req, url))
@@ -219,8 +342,23 @@ export class LabIdp {
         const key = createPublicKey({ key: { kty: 'RSA', n, e }, format: 'jwk' })
         return json(200, { [kid]: key.export({ type: 'spki', format: 'pem' }) })
       }
-      case 'token':
-        return provider.handle({ ...req, path: `${base}/token` })
+      case 'token': {
+        const asked = served.kind === 'auth0' ? auth0TokenRequest(req) : req
+        return asked === null ? unreadJson() : provider.handle({ ...asked, path: `${base}/token` })
+      }
+      case 'revoke': {
+        const asked = auth0TokenRequest(req)
+        return asked === null ? unreadJson() : provider.revoke(asked)
+      }
+      case 'management': {
+        const token = bearerOf(req)
+        const read = token === null ? null : provider.readToken(token)
+        const { tenant } = endpoint
+        const [directory, nowMs, { sendMail }] = [this.#directory, this.#nowMs(), this.#parts]
+        return auth0Management({ provider: tenant, directory, nowMs, sendMail }, req, url, read)
+      }
+      case 'sign_out':
+        return this.#signOut(provider, endpoint, req, url)
       case 'userinfo': {
         const asked = served.kind === 'google' ? withQueryToken(req, url) : req
         if (asked === null)
@@ -242,6 +380,36 @@ export class LabIdp {
     }
   }
 
+  /** Auth0's sign-out: the fake keeps no session, so it only sends the browser back to where the app may have it. */
+  #signOut(
+    provider: MockOidcProvider,
+    { way, tenant }: Extract<LabIdpEndpoint, { kind: 'sign_out' }>,
+    req: ExtHttpRequest,
+    url: URL,
+  ): ExtHttpReply {
+    const takes = way === 'v2' ? ['GET'] : ['GET', 'POST']
+    if (!takes.includes(req.method)) return page(405, `<p>Send ${takes.join(' or ')}.</p>`)
+    const asked = authorizeQuery(req, url)
+    const to = auth0SignOut(tenant, way, asked, token => provider.clientOfIdToken(token))
+    switch (to.kind) {
+      case 'leads_to':
+        return {
+          status: 302,
+          headers: [
+            ['location', to.href],
+            ['cache-control', 'no-store'],
+          ],
+          body: '',
+        }
+      case 'stays':
+        return page(200, '<p>You are signed out.</p>')
+      case 'refused':
+        return page(400, `<h1>Kovo lab: not a sign-out Auth0 would do</h1><p>${to.why}</p>`)
+      default:
+        return assertNever(to, 'Auth0SignOut')
+    }
+  }
+
   /** Google's token check: an ID token or an access token, each only under its own name (query, form or bearer header). */
   #tokenInfo(
     provider: MockOidcProvider,
@@ -251,10 +419,8 @@ export class LabIdp {
   ): ExtHttpReply {
     const form = new URLSearchParams(req.method === 'POST' ? req.body.toString('utf8') : '')
     const sent = (name: string) => url.searchParams.get(name) ?? form.get(name)
-    const header = req.headers.find(([name]) => name.toLowerCase() === 'authorization')?.[1] ?? ''
-    const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : null
     const idToken = sent('id_token')
-    const token = idToken ?? sent('access_token') ?? bearer
+    const token = idToken ?? sent('access_token') ?? bearerOf(req)
     const refused = (description: string) =>
       json(400, { error: 'invalid_token', error_description: description })
     if (token === null) return refused('either access_token, id_token, or token_handle required')
@@ -268,7 +434,8 @@ export class LabIdp {
     const query = new URLSearchParams(asked)
     query.delete('login_hint')
     const mode = query.get('response_mode')
-    if (mode !== null && mode !== 'query')
+    const takesMode = mode === 'query' || (mode === 'form_post' && served.provider.takesForms)
+    if (mode !== null && !takesMode)
       return json(400, {
         error: 'invalid_request',
         error_description: `response_mode ${mode} is not supported by Kovo's fake sign-in provider`,
@@ -279,12 +446,12 @@ export class LabIdp {
       query.set('scope', ['openid', ...scopes].join(' ').trim())
     // With no hint and no auto-consent subject, a request the provider would accept answers `login_required`.
     const answer = this.#providerAuthorize(served, query)
-    const location = locationOf(answer)
-    const error = location === null ? null : new URL(location).searchParams.get('error')
-    if (error !== 'login_required' || query.get('prompt') === 'none') return answer
+    if (errorAtApp(answer) !== 'login_required' || query.get('prompt') === 'none') return answer
     const request = this.#seal({
       provider: served.kind,
       query: query.toString(),
+      start: randomBytes(16).toString('base64url'),
+      since: this.#primary.provider.nextIssuance,
     })
     return {
       status: 302,
@@ -305,11 +472,17 @@ export class LabIdp {
     })
   }
 
-  #signIn(req: ExtHttpRequest, url: URL): ExtHttpReply {
+  #signIn(host: string, req: ExtHttpRequest, url: URL): ExtHttpReply {
     const request = url.searchParams.get('request') ?? ''
     const asked = this.#open(request)
     const served = [this.#primary, ...this.#vendors].find(s => s.kind === asked?.provider)
-    if (asked === null || served === undefined)
+    const code = this.#mac(`code\n${request}`)
+    const query = new URLSearchParams(asked?.query)
+    if (
+      asked === null ||
+      served === undefined ||
+      served.provider.mayHaveAnswered(query, code, asked.since)
+    )
       return page(400, '<p>This sign-in link is not valid any more. Start again from the app.</p>')
     if (req.method !== 'POST')
       return page(
@@ -319,19 +492,35 @@ export class LabIdp {
           `<input name="${LAB_IDP_FIELDS.proof}" autocomplete="off"><button type="submit">Sign in</button></form>`,
       )
     const form = new URLSearchParams(req.body.toString('utf8'))
-    const account = this.#accounts.get(form.get(LAB_IDP_FIELDS.account) ?? '')
-    const proof = form.get(LAB_IDP_FIELDS.proof) ?? ''
-    if (
-      account === undefined ||
-      !sameText(proof, labIdpProof(account.password, request, account.email))
-    )
-      return page(403, '<p>No lab test account with this email and password.</p>')
     const own = this.#config.providers.find(p => p.kind === served.kind)
     if (own === undefined) return page(400, '<p>This lab does not sign in with this provider.</p>')
+    const account = this.#accountOf(own, form.get(LAB_IDP_FIELDS.account) ?? '')
+    const proof = form.get(LAB_IDP_FIELDS.proof) ?? ''
+    const origin = labVendorOrigin(host)
+    if (
+      account === null ||
+      !sameText(proof, labIdpProof(account.password, { origin, request }, account.email))
+    )
+      return page(403, '<p>No lab test account with this email and password.</p>')
+    const { email, sub } = account
+    if (this.#directory !== null && own.kind === 'auth0') served.provider.releaseConsent(email, sub)
+    query.set('login_hint', served.provider.issueConsentTicket(email, sub))
+    return served.provider.authorizeWithCode(query, code)
+  }
+
+  /** Who signs in at the provider with this address, as it was typed; null when nobody can. */
+  #accountOf(
+    own: LabIdpProviderConfig,
+    email: string,
+  ): { email: string; password: string; sub: string } | null {
+    if (own.kind === 'auth0' && this.#directory !== null) {
+      const user = this.#directory.byEmail(email)
+      return user === null ? null : { email, password: user.password, sub: user.user_id }
+    }
+    const account = this.#accounts.get(email)
+    if (account === undefined) return null
     const { sub } = labIdpSubject(own, account, this.#config.claimNames)
-    const query = new URLSearchParams(asked.query)
-    query.set('login_hint', served.provider.issueConsentTicket(account.email, sub))
-    return this.#providerAuthorize(served, query)
+    return { email, password: account.password, sub }
   }
 
   #mac(payload: string): string {
@@ -343,11 +532,12 @@ export class LabIdp {
     return `${payload}.${this.#mac(payload)}`
   }
 
-  /** A sign-in request this provider sealed; null for anything else. */
+  /** A sign-in request this provider sealed; null for anything else, one that a version before this one sealed included. */
   #open(sealed: string): z.infer<typeof sealedRequestSchema> | null {
     const dot = sealed.indexOf('.')
     const payload = sealed.slice(0, Math.max(dot, 0))
     if (dot <= 0 || !sameText(sealed.slice(dot + 1), this.#mac(payload))) return null
-    return sealedRequestSchema.parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
+    const sealedRequest: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    return sealedRequestSchema.safeParse(sealedRequest).data ?? null
   }
 }

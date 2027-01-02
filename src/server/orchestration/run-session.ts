@@ -10,6 +10,7 @@
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
  */
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { defineContract, invariant, withContractScope } from '../core/contracts/index.ts'
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { join } from 'node:path'
@@ -23,6 +24,7 @@ import {
   resolveRunPersonas,
   type ResolvedPersona,
 } from '../boundary/custody/vault.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import { cloneWorkerPersona } from '../session-isolation.ts'
@@ -32,7 +34,6 @@ import {
   buildV9Grant,
   computeV9DeadlineMs,
   projectV9Principals,
-  resolveV9RepoDir,
   type LiveRunGraph,
   type LiveRunSession,
   type LiveRunSessionClose,
@@ -47,18 +48,24 @@ import {
   seedV9BreakerFromTransportDeadOrigins,
   v9TransportDeadOrigins,
 } from '../engine/live-seam-helpers.ts'
-import {
-  LiveRoleDenialLedger,
-  personaCustodyIdentifiers,
-} from '../engine/live-role-denial-ledger.ts'
+import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { requireRunSource } from './execution-grants.ts'
+import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
+import { parityRunOf, withForkParity } from './run-fork-parity.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import {
   closeRunSession,
   holdDrainForDeadlineUnwind,
-  startLivePostLoopReview,
+  openCloseTimeline,
+  type CloseTimeline,
 } from './run-session-close.ts'
+import { bindLiveAttorney } from './run-session-judged.ts'
+import {
+  createStreamingTier2Coordinator,
+  type StreamingTier2Coordinator,
+} from './streaming-tier2-coordinator.ts'
 import { borrowRunLabExt, type ReleaseRunLabExt } from './run-lab-ext.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
@@ -72,8 +79,10 @@ import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-ha
 import { peekSharedLabRunner } from '../lab-runner.ts'
 import { labRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import type { LabRunner } from '../lab-runner.ts'
+import { harmlessReadsOf } from '../runtime/lab/lab-copy-answers.ts'
 import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
+import { disposeRunCloneRestores } from '../engine/coding-swarm/fork-boot-meter.ts'
 import { hardStopCappedDeadlineMs } from '../engine/coding-swarm/seam-contracts.ts'
 import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import {
@@ -102,6 +111,7 @@ import { recordRunForkLaunches } from './run-fork-launch-log.ts'
 import {
   disposeRunForksThenDrain,
   labForkDbSnapshots,
+  RunLabCopy,
   runForkSourceOf,
   runForkUniverseBinding,
   startRunForkPrewarm,
@@ -136,13 +146,13 @@ export interface RunSession extends LiveRunSession {
   readonly closed: boolean
   /**
    * Tear down the run's forks (never rejects): the close does it before its review. `dispose` awaits the same teardown
-   * and reports its faults.
+   * and reports its faults; `onFault` is told of each one swallowed here.
    */
-  readonly releaseForks: () => Promise<void>
+  readonly releaseForks: (onFault: (error: unknown) => void) => Promise<void>
   digest(): RunSessionDigest
   /** Close a session no turn source settled (resources only, run row untouched) and drain `graph.scope`. */
   dispose(): Promise<RunScopeDrainReport>
-  /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
+  /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source). */
   readonly staticSurface: SessionStaticSurface
   /**
    * Host directory (the data dir's swept `tmp/`, never the attorney's `/workspace` mount) the Tier 2 Judged pass seals
@@ -155,10 +165,14 @@ export interface RunSession extends LiveRunSession {
   readonly labSensors: RunLabSensors
   /** The run's fork universe (`kovo.fork`) with its lab router's standby `prewarm` (`run-fork-prewarm.ts`). */
   readonly forkUniverse: ReturnType<typeof runForkUniverseBinding>
+  readonly labCopy: RunLabCopy
   /** Aborted on close: the session-lifetime prewarms (lab DB discovery, the hot standby fork) stop with it. */
   readonly prewarmSignal: AbortSignal
   /** Ends the drain-window hold of a Phase 1 unwinding past its deadline (`holdDrainForDeadlineUnwind`). */
   readonly releaseUnwindHold: () => void
+  readonly closeTimeline: CloseTimeline
+  /** The run's one Tier 2 review: early reviews while the scan runs, the pass at the close. */
+  readonly tier2Stream: StreamingTier2Coordinator
 }
 
 /**
@@ -176,21 +190,33 @@ export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): Sea
  * host-attested sidecars) are no database of the lab: discovery never anchors one, as the attach fork's does not.
  */
 function runDbSnapshotBinding(
-  lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
   runId: string,
+  lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
   origin: string,
   bridgePeerIds: ReadonlySet<string>,
   prewarmSignal: AbortSignal,
+  graphScope: LiveRunGraph['scope'],
 ): ProveDbSnapshotPort {
   const env = runtimeConfigEnv()
   const scope: KovoLabDbScope | null =
     lab !== undefined
-      ? { kind: 'kovo_lab', runId }
+      ? { kind: 'kovo_lab', runId: lab.labRunId } // the label its containers carry, also when the run adopted it
       : isAttachableOrigin(origin)
-        ? { kind: 'attach_origin', origin }
+        ? { kind: 'attach_origin', runId, origin }
         : null
   if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
-  const exec = createLabDbExecutor(env, prewarmSignal)
+  const engine = createLabDbExecutor(env, prewarmSignal)
+  // An aborted read stops its waiters at once, while its CLI child is still being killed: the drain outlasts the child.
+  const running = new Set<Promise<string>>()
+  graphScope.defer('lab-db-engine-reads', async () => void (await Promise.allSettled(running)))
+  const exec: typeof engine = {
+    ...engine,
+    run: (argv, signal) => {
+      const read = engine.run(argv, signal).finally(() => running.delete(read))
+      running.add(read)
+      return read
+    },
+  }
   return bindLabDbSnapshotPort({
     exec,
     // The gaps ride along: a gap DB has no snapshot, and every read claiming the whole lab refuses naming it.
@@ -228,16 +254,23 @@ export function runLabExtResolverMap(
 
 /**
  * Council 2 M2: a live run's DB statement journals, read at probe time: the `kovo-db-tap` statement log of each SQL
- * dialect a started tap of the run's lab fronts (`LabRunner.statementLogsFor`); no lab runner -> `unavailable`.
+ * dialect a started tap of the run's lab fronts (`LabRunner.statementLogsFor`), and the SQLite
+ * statements the host eBPF sensor witnessed (`LabRunner.sqliteStatementLogFor`); no lab runner -> `unavailable`.
  */
 export function runStatementJournalPort(
-  labRunner: Pick<LabRunner, 'statementLogsFor'> | undefined,
+  labRunner: Pick<LabRunner, 'statementLogsFor' | 'sqliteStatementLogFor'> | undefined,
   runId: string,
 ): ProveStatementJournalPort {
   if (labRunner === undefined) return { kind: 'unavailable', reason: 'no_lab_runner' }
   return {
     kind: 'bound',
-    journals: () => labRunner.statementLogsFor(runId).map(log => ({ kind: 'wire_tap', log })),
+    journals: () => {
+      const taps = labRunner
+        .statementLogsFor(runId)
+        .map(log => ({ kind: 'wire_tap', log }) as const)
+      const log = labRunner.sqliteStatementLogFor(runId)
+      return log === null ? taps : [...taps, { kind: 'host_sensor', log }]
+    },
   }
 }
 
@@ -295,6 +328,16 @@ function forkTeardownOnceOf(source: RunForkTeardown, runId: string) {
   }
 }
 
+/** Where a session stands to its one close. */
+type ClosePhase =
+  | { readonly phase: 'open' }
+  /** The synchronous part of the close is on the stack, or threw there: no tail exists to wait for. */
+  | { readonly phase: 'closing' }
+  /** The close goes on behind its review; `tail` ends, or fails, with it. */
+  | { readonly phase: 'reviewing'; readonly tail: Promise<void> }
+  /** The close was over when it returned. */
+  | { readonly phase: 'closed' }
+
 /** Open the run's ONE session over its `RunGraph`; identical for every `TurnSource` except the worker label. */
 export function openRunSession(
   graph: LiveRunGraph,
@@ -302,6 +345,7 @@ export function openRunSession(
   source: Pick<TurnSource<unknown>, 'kind' | 'worker'>,
 ): RunSession {
   const { storage, trace } = graph
+  const repoDir = requireRunSource(storage, run.projectId) // before the session holds anything to release
   const startedAt = graph.runtime.wallNow()
   const maxDurationMs = graph.config.maxDurationMs
   // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
@@ -350,25 +394,24 @@ export function openRunSession(
     source.worker.title,
     source.worker.objective,
   )
-  let releaseLiveClaim: (() => void) | null = null
-  try {
-    releaseLiveClaim = graph.claimLiveAssignment(assignment)
-    if (releaseLiveClaim) storage.updateWorker(assignment.id, { status: 'running' })
-  } catch {
-    /* ignore if closed */
-  }
+  const releaseLiveClaim = graph.claimLiveAssignment(assignment)
   const { personas, secrets, disposeClones } = bootstrapSessionPersonas(graph, run, assignment.id)
   const { principals } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)
   const primaryOrigin = runPrimaryOriginOf(run)
-  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
+  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself, else the gate's
+  // copies of a lab `kovo lab boot` started.
   const forkScope = labRunAttachScope(
     labRunner?.oobPeerTopologyFor(run.id) !== undefined,
     primaryOrigin,
+    harmlessReadsOf(graph.capturedWireVault.listReplayable(), primaryOrigin),
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkTeardown = forkSource === null ? null : forkTeardownOnceOf(forkSource, run.id)
-  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
+  const labForks = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
+  // No round gets a fork before the first one answered as the live target does.
+  const ofParity = { assignmentId: assignment.id, personas, secrets, grant: () => grant }
+  const forkUniverse = withForkParity(labForks, parityRunOf(graph, run, primaryOrigin, ofParity))
   sealRunEgress(graph.broker, run.id, {
     authority: 'run_session',
     approvedOrigins: [primaryOrigin, ...approvedOrigins],
@@ -382,7 +425,7 @@ export function openRunSession(
   })
   // P24-BS1b: run-created disposable objects; every pre-session world ID (seeds, Phase-0 wire) is baseline.
   const disposableObjects = openRunDisposableObjects({
-    environment: storage.project(run.projectId).environment,
+    localLab: isLabProject(storage.project(run.projectId)),
     approvedOrigins,
     personas,
     phase0Frames: graph.capturedWireVault.listReplayable(),
@@ -395,6 +438,11 @@ export function openRunSession(
     secrets,
     reconIsolatedAlternativeOf(forkUniverse),
     disposableObjects,
+  )
+  // What a page of a sign-in changes in the app's data takes its turn, and is marked, from here to the session's end.
+  const unbindChangeTurns = graph.personaAuth.bindRunChangeTurns(
+    run.id,
+    runSignInTurns({ broker: graph.broker, grant, runId: run.id }),
   )
   // Phase-0 `transport_dead` origins only: they pre-trip the breaker and drive the `$0` preflight; 401 / 403 roots stay live.
   const priorQuarantine: readonly V9PriorQuarantine[] = graph.priorQuarantine(run)
@@ -416,8 +464,6 @@ export function openRunSession(
   emitVaultTiers(graph, run.id, assignment.id, 'sealed')
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
-    // C50: the run's vault personas are the one custody source for every ledger recording path.
-    custodyOf: credKey => personaCustodyIdentifiers(personas.get(credKey)),
   })
   // C105 W0: Phase-0 principal captures reach the fresh ledger, bound to each hop's attested fingerprint + generation.
   backfillRoleDenialLedgerFromPhase0({
@@ -444,18 +490,10 @@ export function openRunSession(
       onConfirmedOperation: (origin, method, path, opId, vulnClass) => {
         confirmedOperations.observe(origin, method, path, opId, vulnClass)
         trace.count('seam.lead.confirmed_observed')
+        tier2Stream.onConfirmedOperation()
       },
     },
   })
-  const repoReading = resolveV9RepoDir(storage, run.projectId)
-  if (repoReading.kind === 'unreadable')
-    storage.event(
-      run.id,
-      'run.white_box_repo_unreadable',
-      'The mounted repository could not be read; this run continues without white-box source.',
-      { errorName: repoReading.errorName },
-    )
-  const repoDir = repoReading.kind === 'mounted' ? repoReading.dir : null
   const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
@@ -469,18 +507,17 @@ export function openRunSession(
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
   const dbPrewarm = new AbortController()
   const dbSnapshot = runDbSnapshotBinding(
-    labRunner?.oobPeerTopologyFor(run.id),
     run.id,
+    labRunner?.oobPeerTopologyFor(run.id),
     primaryOrigin,
     labRunner?.attachBridgePeersOf(run.id) ?? new Set(),
     dbPrewarm.signal,
+    graph.scope,
   )
-  let closed = false
-  /** The close tail still running behind the Tier 2 Judged pass (`dispose` awaits it before draining the scope). */
-  let closing: Promise<void> | null = null
+  let state: ClosePhase = { phase: 'open' }
   const close = (input: LiveRunSessionClose): void => {
-    if (closed) return
-    closed = true
+    if (state.phase !== 'open') return
+    state = { phase: 'closing' }
     dbPrewarm.abort()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
     try {
@@ -497,13 +534,22 @@ export function openRunSession(
       /* ignore if closed */
     }
     liveRoleDenialLedger.dispose()
-    closing = closeRunSession(
+    const tail = closeRunSession(
       session,
       input,
-      disposeClones,
+      () => {
+        unbindChangeTurns()
+        disposeClones()
+      },
       releaseLiveClaim,
-      startLivePostLoopReview,
+      (_session, reviewed, parent, released) =>
+        tier2Stream.drainAndFinalize(reviewed, parent, released),
     )
+    // Only a close that is over knows that it ran no review.
+    if (tail === null) {
+      state = { phase: 'closed' }
+      tier2Stream.abandon()
+    } else state = { phase: 'reviewing', tail: tail.finally(tier2Stream.abandon) }
   }
   const session: RunSession = {
     graph,
@@ -529,6 +575,7 @@ export function openRunSession(
     statementJournal: runStatementJournalPort(labRunner, run.id),
     labSensors,
     forkUniverse,
+    labCopy: new RunLabCopy(graph.runtime.monotonicNow),
     oobTarget,
     labExtResolverMap,
     routes,
@@ -541,14 +588,19 @@ export function openRunSession(
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
     prewarmSignal: dbPrewarm.signal,
     releaseUnwindHold: holdDrainForDeadlineUnwind(graph, deadlineMs),
-    releaseForks: async () => {
-      await Promise.allSettled([
+    releaseForks: async onFault => {
+      const settled = await Promise.allSettled([
         forkTeardown?.disposeAttachForks(),
         forkTeardown?.disposeBootedForks(),
       ])
+      for (const s of settled) if (s.status === 'rejected') onFault(s.reason)
+    },
+    closeTimeline: openCloseTimeline(graph, run.id, secrets),
+    get tier2Stream() {
+      return tier2Stream
     },
     get closed() {
-      return closed
+      return state.phase !== 'open'
     },
     close,
     digest: () => digestSession(session),
@@ -562,10 +614,21 @@ export function openRunSession(
         threatModel: null,
         sweep: null,
       })
-      if (closing !== null) await closing
+      switch (state.phase) {
+        case 'reviewing':
+          await state.tail
+          break
+        case 'open': // never: the close above left it
+        case 'closing':
+        case 'closed':
+          break
+        default:
+          assertNever(state)
+      }
       return disposeRunForksThenDrain(forkTeardown, run.id, () => graph.scope.drainAndDispose())
     },
   }
+  const tier2Stream = createStreamingTier2Coordinator(session, bindLiveAttorney)
   return session
 }
 
@@ -639,10 +702,12 @@ async function driveRunSession<R>(
   let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
   let stopLaunchLog: (() => void) | null = null
   let releaseLabExt: ReleaseRunLabExt | null = null
+  let forkRunId: string | null = null
   try {
     releaseLabExt = await borrowRunLabExt(graph, run)
     session = openRunSession(graph, source.prepare(graph, run), source)
     refuseUnhealthyPreflight(session)
+    session.tier2Stream.start()
     // Attach mode: the attached container's declared healthcheck seeds Turn 0's boot mount probe and its forks.
     await seedAttachBootFacts({
       runId: run.id,
@@ -653,13 +718,16 @@ async function driveRunSession<R>(
       execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
-    stopLaunchLog = recordRunForkLaunches(run.id, (kind, message, detail) =>
+    // An adopted lab's forks launch under the run id it was booted with.
+    forkRunId = peekSharedLabRunner()?.oobPeerTopologyFor(run.id)?.labRunId ?? run.id
+    stopLaunchLog = recordRunForkLaunches(forkRunId, (kind, message, detail) =>
       graph.storage.event(run.id, kind, message, detail),
     )
     // Post-seed t=0: S_0 freeze + one hot standby fork in the background (released on close).
     forkPrewarm = startRunForkPrewarm({
       runId: run.id,
       forkUniverse: session.forkUniverse,
+      labCopy: session.labCopy,
       sourceKind: source.kind,
       runSignal: AbortSignal.any([graph.signal, session.prewarmSignal]),
       now: graph.runtime.monotonicNow,
@@ -673,10 +741,15 @@ async function driveRunSession<R>(
       else await graph.scope.drainAndDispose()
     } finally {
       stopLaunchLog?.() // the session's teardown ended every launch
-      // After the session: its close still reads the records (the sensor envelope, late proofs).
-      await releaseLabExt?.()
+      try {
+        // After the session: its close still reads the records (the sensor envelope, late proofs).
+        await releaseLabExt?.()
+      } finally {
+        await forkPrewarm?.done
+        // The run's own disposers know only `run.id`; a stopping prewarm may publish a restore until it is done.
+        if (forkRunId !== null && forkRunId !== run.id) disposeRunCloneRestores(forkRunId)
+      }
     }
-    await forkPrewarm?.done
   }
 }
 

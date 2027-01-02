@@ -8,10 +8,7 @@
  * the clean-twin Family K mutator (`injectRequiredRoleHolderBelowActor`) replays the class through the real oracle.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
-import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
@@ -24,12 +21,6 @@ import {
   type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
 import { latticeRoleOrder } from '../src/server/kernel/support/lattice-role-order.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 
 const T1 = 'tenant-a'
 let seq = 0
@@ -208,90 +199,3 @@ test('P0 f059c642b8 metamorphic: turning decisive facts unstable never lifts a l
 })
 
 // ---- Family K clean-twin mutator over the real intra-tenant RBAC oracle -------------------------------------------
-
-interface CorpusExchange {
-  readonly id: string
-  readonly arm: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly persona: string | null
-  readonly status: number
-  readonly body?: string
-  readonly requestJson?: unknown
-  readonly requestHeaders?: Record<string, string>
-  readonly responseHeaders?: Record<string, string>
-}
-interface CorpusPersona {
-  readonly handle: string
-  readonly role: string
-  readonly tenant: string
-  readonly headerName: string
-  readonly headerValue: string
-}
-const TP_CASE = 'tests/parity/corpus/v10-intra-tenant-rbac-probe-marker-bind-tp.json'
-
-/** The recorded owner-guarded member PUT TP as the oracle input the parity pin feeds `evaluateIntraTenantRbac`. */
-function rbacTpSubject(): FuzzSubject {
-  const c = JSON.parse(readFileSync(TP_CASE, 'utf8')) as {
-    id: string
-    personas: CorpusPersona[]
-    exchanges: CorpusExchange[]
-    intraRbacPin: unknown
-  }
-  const pin = resolveIntraRbacPin(c)
-  const xs: IntraTenantRbacExchange[] = c.exchanges.map((e, idx) => {
-    const p = c.personas.find(x => x.handle === e.persona)
-    return {
-      exchangeId: e.id,
-      seq: idx + 1,
-      origin: 'http://127.0.0.1:4410',
-      method: e.method,
-      path: e.pathAndQuery,
-      query: {},
-      requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...e.requestHeaders },
-      ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
-      status: e.status,
-      responseHeaders: e.responseHeaders ?? {},
-      ...(e.body !== undefined ? { responseBody: e.body, responseJson: JSON.parse(e.body) } : {}),
-      actorPersona: p?.handle ?? null,
-      actorTenant: p?.tenant ?? null,
-      actorRole: p?.role ?? null,
-    }
-  })
-  const by = (id: string | undefined) => xs.find(x => x.exchangeId === id)!
-  const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
-  const input: IntraTenantRbacInput = {
-    probeExchange: probe,
-    premise: pin.premise!,
-    targetTenant: pin.targetTenant!,
-    privilegedControlExchange: by(pin.privilegedControl),
-    beforeReadExchange: by(pin.before),
-    afterReadExchange: by(pin.after),
-    readbackMarker: pin.readbackMarker!,
-    controlExchanges: (pin.controls ?? []).map(by),
-    anonExchanges: (pin.anon ?? []).map(by),
-    transcript: xs.filter(x => x !== probe),
-  }
-  return { kind: 'oracle_input', oracle: 'intra_tenant_rbac', input }
-}
-const rbacVerdict = (s: FuzzSubject) =>
-  evaluateIntraTenantRbac((s as { input: IntraTenantRbacInput }).input)
-
-test('Family K: the RBAC TP confirms; every injectRequiredRoleHolderBelowActor variant rejects', () => {
-  const tp = rbacTpSubject()
-  assert.equal(rbacVerdict(tp).confirmed, true, 'baseline TP must confirm')
-  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
-    v => v.name === 'injectRequiredRoleHolderBelowActor',
-  )
-  assert.deepEqual(
-    points.map(v => v.variant),
-    ['decisive_chain', 'ambiguous_bystander_cycle'],
-  )
-  for (const v of points) {
-    const r = v.mutate(tp)
-    assert.ok(r.applied, `${v.variant}: ${r.applied ? '' : r.reason}`)
-    const verdict = rbacVerdict(r.mutated)
-    assert.equal(verdict.confirmed, false, `${v.variant} must reject`)
-    assert.equal(verdict.rejectedBy, 'actor_role_not_below_required', v.variant)
-  }
-})

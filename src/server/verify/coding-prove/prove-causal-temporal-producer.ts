@@ -15,10 +15,13 @@
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import type { RevocationKind, TemporalRevocationCausalRequest } from '../../kernel/index.ts'
-import { assertNever } from '../../../shared/run-status.ts'
+import type {
+  TemporalCredentialAblation,
+  TemporalRestartBoundary,
+  TemporalRevocationCausalRequest,
+} from '../../kernel/index.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import { scopeArmIds } from '../replay/kis-causal-temporal.ts'
+import { ablationArmIds, scopeArmIds } from '../replay/kis-causal-temporal.ts'
 import {
   type CausalArming,
   causalMissRejection,
@@ -35,8 +38,31 @@ import {
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type { RoundExecutionResult, RoundState, TemporalSubsetReads } from './prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+
+/** The round's own replay and anonymous control, once the host sent the replay again. */
+export interface SupersededReplay {
+  readonly replay: RecordedRoundExchange
+  readonly anonControl: RecordedRoundExchange
+}
+
+/** What the host learned of the credentials a multi-credential replay needed (`prove-temporal-ablation.ts`). */
+export type TemporalRoundAblation =
+  /** Nothing: one credential, a round it cannot isolate, or no credential the replay needed. */
+  | { readonly kind: 'none' }
+  /** The replay needed `subset` alone: a fresh proof can show that part of the login revoked. */
+  | { readonly kind: 'candidate'; readonly subset: TemporalSubsetReads }
+  /** The ablation arms, and the replay (with its anonymous control) that settles in place of `superseded`. */
+  | {
+      readonly kind: 'sent'
+      /** `null`: the round's own replay settles it. */
+      readonly superseded: SupersededReplay | null
+      readonly replay: RecordedRoundExchange
+      /** The anonymous control of `replay`'s very request (the round's own, unless the request changed). */
+      readonly anonControl: RecordedRoundExchange
+      readonly credentials: TemporalCredentialAblation<RecordedRoundExchange>
+    }
 
 /** The round's revocation arms (each a distinct recorded exchange of the round). */
 export interface TemporalCausalArms {
@@ -48,6 +74,11 @@ export interface TemporalCausalArms {
   /** G0's own served read of the replayed request before the revoke (`baselineAuthRead`). */
   readonly ownBefore: RecordedRoundExchange
   readonly revocationScope: TemporalRevocationCausalRequest['revocationScope']
+  readonly credentialAblation: TemporalCredentialAblation<string>
+  /** The replay the host sent again as `postRevokeReplay` (`null`: `postRevokeReplay` is the round's only one). */
+  readonly superseded: SupersededReplay | null
+  /** The host's cold restart between the refused replay and the served one (`null`: the round restarted nothing). */
+  readonly restartBoundary: TemporalRestartBoundary<string> | null
 }
 
 /** The round facts a typed-delta producer reads: recorded exchanges, the complete fact ledger, the host delta mints. */
@@ -151,94 +182,31 @@ export function typedDeltaEffectOf(
   }
 }
 
-type RevocationScope = TemporalRevocationCausalRequest['revocationScope']
-/** The scope witness roles a round may bind beside its core arms. */
-export type TemporalScopeRole =
-  | 'loginRepeat'
-  | 'freshLoginGranted'
-  | 'freshLoginDenied'
-  | 'preGrantControl'
-  | 'grantEvent'
-
-/** The round's closed scope, or the host refusal of a round whose bound witnesses the kind's scope cannot cite. */
-export type TemporalScopeArming =
-  | { readonly kind: 'scoped'; readonly scope: RevocationScope }
-  | { readonly kind: 'refused'; readonly code: string; readonly hint: string }
-
 /**
- * 2B-Pre-4k2: the round's closed revocation scope from its bound witness roles. A `logout` / `token_revoke` cites its
- * optional `loginRepeat` sibling grant; `password_reset` / `account_disable` need the fresh-login pair and
- * `grant_revoke` / `share_revoke` the grant witnesses (missing: refused). A fresh-login pair bound beside a kind that
- * never locks the account's login is a mislabelled arm, refused rather than silently dropped (GEN10-W2 parity).
+ * {@link typedDeltaEffectOf} of a replay the host sent more than once (`copies`: the one it superseded, or the one with
+ * part of the login): each write is a delta of the one created entity, so the effect cites a round for each, in host
+ * order. Every copy is `named`: none is the entity's create, nor a stray write in another's window.
  */
-export function temporalRevocationScopeOf(
-  kind: RevocationKind,
-  id: (role: TemporalScopeRole) => string | undefined,
-): TemporalScopeArming {
-  const refused = (code: string, hint: string) => ({ kind: 'refused', code, hint }) as const
-  const fresh = [id('freshLoginGranted'), id('freshLoginDenied')] as const
-  switch (kind) {
-    case 'logout':
-    case 'token_revoke':
-    case 'grant_revoke':
-    case 'share_revoke':
-      if (fresh.some(r => r !== undefined))
-        return refused(
-          'fresh_login_control_not_applicable',
-          `a ${kind} never locks the account's login: bind freshLoginGranted / freshLoginDenied only on ` +
-            'password_reset / account_disable.',
-        )
-      break
-    case 'password_reset':
-    case 'account_disable':
-      break
-    default:
-      return assertNever(kind)
-  }
-  switch (kind) {
-    case 'logout':
-    case 'token_revoke':
-      return {
-        kind: 'scoped',
-        scope: {
-          kind: 'credential_revoke',
-          revocation: kind,
-          loginRepeat: id('loginRepeat') ?? null,
-        },
-      }
-    case 'password_reset':
-    case 'account_disable': {
-      const [freshLoginGranted, freshLoginRejection] = fresh
-      if (freshLoginGranted === undefined || freshLoginRejection === undefined)
-        return refused(
-          'fresh_login_denied_missing',
-          `a ${kind} needs the identical login granted before the baseline and denied after the revocation: ` +
-            'kovo.bind({ freshLoginGranted, freshLoginDenied }).',
-        )
-      const scope = {
-        kind: 'credential_revoke',
-        revocation: kind,
-        freshLoginGranted,
-        freshLoginRejection,
-      } as const
-      return { kind: 'scoped', scope }
-    }
-    case 'grant_revoke':
-    case 'share_revoke': {
-      const [preGrantControl, grantEvent] = [id('preGrantControl'), id('grantEvent')]
-      if (preGrantControl === undefined || grantEvent === undefined)
-        return refused(
-          'grant_witness_missing',
-          `a ${kind} needs the baseline request refused before the grant and the revoker's grant: ` +
-            'kovo.bind({ preGrantControl, grantEvent }).',
-        )
-      return {
-        kind: 'scoped',
-        scope: { kind: 'grant_or_share_revoke', revocation: kind, preGrantControl, grantEvent },
-      }
-    }
-    default:
-      return assertNever(kind)
+function replayedDeltaEffectOf(
+  round: CausalDeltaEffectRound,
+  probe: RecordedRoundExchange,
+  copies: readonly RecordedRoundExchange[],
+  named: ReadonlySet<string>,
+): TypedDeltaEffectArming {
+  const own = typedDeltaEffectOf(round, probe, named)
+  if (own.kind !== 'armed') return own
+  const writes = [...copies, probe].sort((a, b) => a.seq - b.seq)
+  const effects = writes.flatMap(write => {
+    const armed = write === probe ? own : typedDeltaEffectOf(round, write, named)
+    return armed.kind === 'armed' && armed.effect.create === own.effect.create ? [armed.effect] : []
+  })
+  return {
+    kind: 'armed',
+    effect: {
+      ...own.effect,
+      hostMints: effects.flatMap(e => e.hostMints),
+      rounds: effects.flatMap(e => e.rounds),
+    },
   }
 }
 
@@ -251,12 +219,24 @@ export function buildTemporalRevocationCausalRequest(
   arms: TemporalCausalArms,
 ): TemporalCausalArming {
   const probe = arms.postRevokeReplay
-  const { revocationScope, ...core } = arms
+  const { revocationScope, credentialAblation, superseded, restartBoundary, ...core } = arms
+  // The boundary's own arms stay unnamed: one of them that writes is another write of the round.
   const named = new Set([
     ...Object.values(core).map(a => a.exchangeId),
     ...scopeArmIds(revocationScope),
+    ...ablationArmIds(credentialAblation),
+    // The replay and control the host sent again. The kernel reads the ledger itself: it adds back to the other writes
+    // a replay that was a write and is no cited round, and a control that was no refusal.
+    ...(superseded === null
+      ? []
+      : [superseded.replay.exchangeId, superseded.anonControl.exchangeId]),
   ])
-  const typed = typedDeltaEffectOf(round, probe, named)
+  const alone =
+    credentialAblation.kind === 'isolated_subset' ? credentialAblation.replaySubset : null
+  const copies = round.exchanges.filter(
+    e => e.exchangeId === superseded?.replay.exchangeId || e.exchangeId === alone,
+  )
+  const typed = replayedDeltaEffectOf(round, probe, copies, named)
   if (typed.kind === 'unarmed') return typed
   const effect: TemporalRevocationCausalRequest['effect'] =
     typed.kind === 'armed'
@@ -280,6 +260,8 @@ export function buildTemporalRevocationCausalRequest(
     revocationScope,
     control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
     effect,
+    credentialAblation,
+    ...(restartBoundary === null ? {} : { restartBoundary }),
     premises: [],
   }
   return { kind: 'armed', request }
@@ -299,7 +281,8 @@ export function settleTemporalRevocationCausal(
   const round = {
     exchanges: state.exchanges,
     ledger: roundFactExchanges(core, state),
-    deltaMints: state.deltaMints.values(),
+    // Read once per replay (an iterator would be spent after the first).
+    deltaMints: [...state.deltaMints.values()],
   }
   const settled = settleCausalArming(
     core,

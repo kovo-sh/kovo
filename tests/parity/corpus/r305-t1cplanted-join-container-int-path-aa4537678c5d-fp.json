@@ -5,7 +5,7 @@
   "description": "The host planted note 2 for owner_a. The probed address `/projects/2` is a project shared with both tenants and linked to the note through a join table, so its key is in no direct FK parent of the note. The project page renders its own number and the note's text in one section, and it refuses project 9041, which does not exist. The named third tenant is no member (404). The integer 2 names the project here, so the planted note's key must not bind.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

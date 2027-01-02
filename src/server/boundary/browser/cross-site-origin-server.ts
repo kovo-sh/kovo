@@ -15,7 +15,7 @@ import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/f
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { redact, type NamedSecret } from '../../redact.ts'
-import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
@@ -24,6 +24,8 @@ import {
   crossSiteFrameWitness,
   viewportPoint,
 } from './cross-site-cdp-witness.ts'
+import { navigationSettleWindow } from './cross-site-navigation-settle.ts'
+import { liveResponseAsSent } from './cross-site-sent-policy.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { CrossSiteCdpWitness, CrossSiteWitnessExecution } from './cross-site-cdp-witness.ts'
 import {
@@ -76,6 +78,7 @@ import {
   type LocatorClickDispatch,
 } from './scoped-browser-live-locator.ts'
 import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
+import { livePageStandard } from './scoped-browser-live-page-standard.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
 import {
@@ -270,6 +273,25 @@ export async function openCrossSiteOriginServer(
   }
 }
 
+/** The calls that the wrapped page makes on a page of the browser. */
+type WrappedPage = Parameters<typeof livePageLocators>[0] &
+  Parameters<typeof livePageStandard>[0] &
+  Parameters<typeof liveWaitForRequest>[0] &
+  Pick<
+    Page,
+    | 'goto'
+    | 'reload'
+    | 'url'
+    | 'content'
+    | 'waitForURL'
+    | 'waitForLoadState'
+    | 'waitForResponse'
+    | 'waitForEvent'
+    | 'keyboard'
+    | 'isClosed'
+    | 'close'
+  >
+
 /**
  * Wrap a Mode 2 cross-site Playwright `Page` (or popup) as a {@link ScopedLivePage}:
  * - egress text is scrubbed of the custody union read at scrub time (never frozen at wrap time): persona needles, the
@@ -282,30 +304,35 @@ export async function openCrossSiteOriginServer(
  * - every input verb (locator inputs, `keyboardPress`) on the page or a popup calls `onInput` before it dispatches.
  */
 export function wrapCrossSiteLivePage(deps: {
-  readonly page: Page
+  readonly page: WrappedPage
   readonly root: boolean
   readonly crossSiteOrigin: CanonicalOrigin
   readonly grant: Grant
   readonly onPopup: (popup: Page) => Promise<void>
   readonly closeRoot: () => Promise<void>
-  readonly observers: WeakMap<Page, PassiveDialogObserver>
+  readonly observers: WeakMap<WrappedPage, PassiveDialogObserver>
   readonly latch: LiveFailureLatch
   readonly click: LocatorClickDispatch
   readonly onInput: () => void
+  /** Reads every finished response body before a script navigation discards it, until `signal` (never rejects). */
+  readonly settleBodies: (signal: AbortSignal) => Promise<void>
   /** Live broker run-registered secrets (`RequestBroker.getRegisteredSecrets`), read on every scrub. */
   readonly registeredSecrets: () => readonly NamedSecret[]
 }): ScopedLivePage {
   const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch, click } = deps
-  const { onInput, registeredSecrets } = deps
+  const { onInput, settleBodies, registeredSecrets } = deps
+  const settleOpen = async (window: () => AbortSignal): Promise<void> => {
+    if (!page.isClosed()) await settleBodies(window())
+  }
   const scrub = (text: string): string => {
     const secrets = wsRedactionSecrets(grant, undefined, registeredSecrets())
     return secrets.length > 0 ? redact(text, secrets) : text
   }
-  const observe = (p: Page): PassiveDialogObserver => {
+  const observe = (p: WrappedPage): PassiveDialogObserver => {
     let existing = observers.get(p)
     if (existing === undefined) {
       existing = attachPassiveDialogObserver(p, {
-        nonces: [],
+        nonces: () => [],
         onNonceSeen: () => undefined,
         onListenerError: err => latch.record(err),
       })
@@ -344,15 +371,30 @@ export function wrapCrossSiteLivePage(deps: {
     requestCustody: { kind: 'uncustodied', reason: 'cross_site_mode2_page' },
     latch,
   }
-  const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
-    r === null ? null : liveResponse(r, guards)
+  /** A script reads the headers the target sent, like the wire record; only the page itself got the shortened policy. */
+  const sentResponse = (r: Parameters<typeof liveResponse>[0]) =>
+    liveResponseAsSent(liveResponse(r, guards))
+  const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : sentResponse(r))
+  const navigate = async (timeout: number | undefined, go: () => ReturnType<Page['goto']>) => {
+    const window = navigationSettleWindow(timeout, CROSS_SITE_PAGE_DRAIN_MS)
+    await settleOpen(window)
+    const response = await latch.run(go)
+    await settleOpen(window)
+    return respond(response)
+  }
   const scoped: ScopedLivePage = {
     ...livePageLocators(page, guards, click),
+    ...livePageStandard(page, {
+      guards,
+      respond,
+      onNavigate: o => settleOpen(navigationSettleWindow(o?.timeout, CROSS_SITE_PAGE_DRAIN_MS)),
+      onDialog: listener => observer.addListener(listener),
+    }),
     goto: async (url, options) => {
       const target = screenUrl(url)
-      return respond(await latch.run(() => page.goto(target.href, options)))
+      return navigate(options?.timeout, () => page.goto(target.href, options))
     },
-    reload: async options => respond(await latch.run(() => page.reload(options))),
+    reload: options => navigate(options?.timeout, () => page.reload(options)),
     url: () => scrub(page.url()),
     content: async () => scrub(await latch.run(() => page.content())),
     waitForURL: (matcher, options) =>
@@ -366,9 +408,9 @@ export function wrapCrossSiteLivePage(deps: {
     waitForResponse: async (matcher, options) => {
       const native =
         typeof matcher === 'function'
-          ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, guards))
+          ? (r: Parameters<typeof liveResponse>[0]) => matcher(sentResponse(r))
           : matcher
-      return liveResponse(await latch.run(() => page.waitForResponse(native, options)), guards)
+      return sentResponse(await latch.run(() => page.waitForResponse(native, options)))
     },
     waitForRequest: (matcher, options) => liveWaitForRequest(page, matcher, options, guards),
     waitForEvent: async (event, options) => {
@@ -382,19 +424,7 @@ export function wrapCrossSiteLivePage(deps: {
         )
       const popup = await latch.run(() => page.waitForEvent('popup', options))
       await onPopup(popup)
-      return wrapCrossSiteLivePage({
-        page: popup,
-        root: false,
-        crossSiteOrigin,
-        grant,
-        onPopup,
-        closeRoot,
-        observers,
-        latch,
-        click: playwrightClick,
-        onInput,
-        registeredSecrets,
-      })
+      return wrapCrossSiteLivePage({ ...deps, page: popup, root: false, click: playwrightClick })
     },
     keyboardPress: async key => {
       onInput()
@@ -405,11 +435,6 @@ export function wrapCrossSiteLivePage(deps: {
         'cross_site_page_route_forbidden: Mode 2 sessions never intercept requests (route)',
       )
     },
-    on: (event, listener) => {
-      if (event !== 'dialog')
-        throw new TypeError(`cross-site page on() supports 'dialog' only, got ${String(event)}`)
-      observer.addListener(listener)
-    },
     isClosed: () => page.isClosed(),
     close: () => (root ? closeRoot() : page.close()),
   }
@@ -418,7 +443,7 @@ export function wrapCrossSiteLivePage(deps: {
 
 const playwrightClick: LocatorClickDispatch = (loc, options) => loc.click(options)
 
-// kovo-cap: physical:CROSS_SITE_PAGE_DRAIN_MS — upper bound waiting for in-flight CDP wire records during page teardown.
+// kovo-cap: physical:CROSS_SITE_PAGE_DRAIN_MS — upper bound of one wait for in-flight CDP wire records or bodies.
 const CROSS_SITE_PAGE_DRAIN_MS = 10_000
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
@@ -489,26 +514,21 @@ export interface CrossSiteOriginPageSession {
   close(): Promise<void>
 }
 
+/** The page's cookies whose `SameSite` custody read off their own `Set-Cookie`, their values as session-keyed HMACs. */
 export function attestedCrossSiteCookies(
-  cookies: readonly PersonaCookieRecord[],
+  cookies: readonly CustodyCookie[],
   sessionKey: Buffer,
 ): CrossSiteSessionCookie[] {
-  return cookies.flatMap(c =>
-    c.issuedSameSite === undefined
-      ? []
-      : [
-          {
-            name: c.name,
-            valueHmac: crossSiteCookieHmac(sessionKey, c.value),
-            sameSite: c.issuedSameSite,
-          },
-        ],
+  return cookies.flatMap(({ name, value, sameSite }) =>
+    sameSite.kind === 'wire_attested'
+      ? [{ name, valueHmac: crossSiteCookieHmac(sessionKey, value), sameSite: sameSite.issued }]
+      : [],
   )
 }
 
 /** Open one isolated Mode 2 BrowserContext + wrapped live page on an open virtual cross-site origin. */
 export async function openCrossSiteOriginPage(deps: {
-  readonly browser: PlaywrightBrowser
+  readonly browser: Pick<PlaywrightBrowser, 'newContext'>
   readonly server: CrossSiteOriginServer
   readonly grant: Grant
   readonly persona: string | null
@@ -756,6 +776,15 @@ export async function openCrossSiteOriginPage(deps: {
       click: witnessedClick,
       onInput: () => {
         inputs += 1
+      },
+      settleBodies: async signal => {
+        if (combined.aborted) return
+        const bound = AbortSignal.any([combined, signal])
+        await Promise.allSettled(recorders.map(r => r.bus.settleBodies(bound)))
+        if (combined.aborted || !signal.aborted) return
+        const why =
+          'cross-site navigation stopped waiting for response bodies: unread ones stay truncated'
+        process.emitWarning(why, { code: 'KOVO_CROSS_SITE_DRAIN_DEADLINE' })
       },
       registeredSecrets: deps.registeredSecrets,
     })

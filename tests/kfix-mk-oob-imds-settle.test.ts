@@ -21,6 +21,7 @@ import type {
   HostWireAuthCustody,
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -204,6 +205,8 @@ function round(o: {
         : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
     },
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
   }
 }
 

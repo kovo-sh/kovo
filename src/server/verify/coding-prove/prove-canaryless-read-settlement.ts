@@ -11,11 +11,13 @@
  *    stands); several: `unarmed`;
  *  - the viewer baseline is the prober's latest send of the probe's exact request before the plant; with none, the
  *    record the plant itself created (`created_by_plant`): the ONE scalar of its response that the probe's path
- *    addresses and the plant's own request never spelled;
+ *    addresses and the plant's own request never spelled (a decimal id: as a numeral, the kernel's own reading);
  *  - the field path is the ONE JSON leaf of the probe response spelling the mint verbatim (a host codec walk over a host
  *    value, never a key name); none or several: `unarmed`;
  *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
- *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`).
+ *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`);
+ *  - a cross-tenant viewer reaches no kernel, whether or not the app ever refused it this request: a shared document (or a
+ *    share that took effect late) answers the same, so the round stands as an open policy (`settleUnrefusedForeignRead`).
  * Canary-less R3 (Item 1): a round with NO such plant may still read a PRE-SEEDED private record of another tenant with
  * no marker at all (no in-run create, no host secret). It is cited as a cross-tenant `projection_differential`, whose
  * target ownership the kernel alone judges (`victimOwnsTarget`, R3-05: a wire denial of the viewer's canonical read never
@@ -39,9 +41,15 @@
  * `causal_disclosure_unarmed.<reason>`, carrying the producer's typed control gap, else `causal_read_unarmed` host steps.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  bodyMayNameDecimal,
+  mayNameDecimal,
+} from '../../kernel/causal/effects/private-read-custody.ts'
 import type { CodecLeaf, CodecPath } from '../../kernel/causal/entity-binding.ts'
+import { isDecimalIntKey } from '../../kernel/support/carries-token.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { CanarylessWriteSettlement } from './prove-canaryless-write-settlement.ts'
+import { settleUnrefusedForeignRead } from './prove-unrefused-foreign-read.ts'
 import { positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
   bindSensitiveDisclosureSpec,
@@ -120,18 +128,23 @@ function leafPathsOf(doc: unknown, value: string): DisclosureCodecPath[] {
 
 /**
  * The `created_by_plant` baseline: where the plant's served response minted the one handle the probe's path addresses
- * (`null`: none, or several distinct ones). A scalar the plant's own request spelled is the caller's, never minted.
+ * (`null`: none, or several distinct ones). A scalar the plant's own request spelled is the caller's, never minted; a
+ * decimal id is read as the kernel's freshness check reads it (a numeral, never digits inside a hex mint).
  */
 function createdBaselineOf(
   plant: RecordedProveExchange,
   probe: RecordedProveExchange,
 ): SecretViewerBaseline | null {
   const addressed = segmentsOf(probe)
-  const sent = `${plant.pathAndQuery}\n${plant.requestBody ?? ''}`
+  const [target, body] = [plant.pathAndQuery, plant.requestBody ?? '']
+  const sent = (id: string): boolean =>
+    isDecimalIntKey(id)
+      ? mayNameDecimal(target, id) || bodyMayNameDecimal(body, id)
+      : target.includes(id) || body.includes(id)
   const minted = (servedLeavesOf(plant) ?? []).filter(({ leaf }) => {
     if (leaf.kind !== 'string' && leaf.kind !== 'number') return false
     const text = String(leaf.value)
-    return addressed.has(text) && !sent.includes(text)
+    return addressed.has(text) && !sent(text)
   })
   const [first] = [...minted].sort((a, b) => a.path.length - b.path.length)
   if (first === undefined || new Set(minted.map(l => scalarKeyOf(l.leaf))).size !== 1) return null
@@ -182,6 +195,12 @@ export async function settleCanarylessCausalRead(
   if (paths.length > 1) return unarmed('secret_leaf_ambiguous')
   // The producer cites the exposure's latest anonymous replay after the plant (a safe read: replayed after the probe).
   await armPlannedAnonReplay(core, state, call, probe)
+  const shown = secret.find(v => leafPathsOf(probe.responseJson, v).length > 0)
+  const standing =
+    shown === undefined
+      ? null
+      : await settleUnrefusedForeignRead(core, state, { plant, probe, secret: shown, pathTemplate })
+  if (standing !== null) return { kind: 'settled', result: standing, dbMiss: null }
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,
@@ -221,7 +240,7 @@ const unarmedRead = (
 ): CanarylessReadSettlement => {
   core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
   const result = unarmedReadRejection(state.exchanges, pathTemplate, reason, arms, null)
-  return { kind: 'settled', result }
+  return { kind: 'settled', result, dbMiss: null }
 }
 
 /** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
@@ -276,7 +295,7 @@ async function settleReadSpec(
       exchangeIds: citedArmsOf(request),
     })
   })
-  return { kind: 'settled', result }
+  return { kind: 'settled', result, dbMiss: null }
 }
 
 type ProjectionSpec = Extract<

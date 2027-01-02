@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title>
+<style>
+  /* The button never holds still, so no click can be placed on it. */
+  @keyframes drift { from { transform: translateX(0) } to { transform: translateX(300px) } }
+  button { animation: drift 1s linear infinite alternate }
+</style></head>
+<body>
+<form method="post" action="/form-login">
+  <input name="username" autocomplete="username">
+  <input name="password" type="password">
+  <button type="submit">Sign in</button>
+</form>
+</body></html>

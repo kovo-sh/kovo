@@ -1,8 +1,8 @@
 // @kernel
 /**
- * compute_expr raw-expression echo veto on the `algebraic_eval` round (P2-2D-4a1,
- * `rawExpressionEchoExplainsOutput` in `kernel/support/compute-expr-wire.ts`): a challenge response whose raw or
- * unevaluated copy of the expression explains the answer is never an evaluation witness (`raw_expression_echoed`),
+ * compute_expr operand-echo veto on the `algebraic_eval` round (P2-2D-4a1, `showsBothOperands` in
+ * `kernel/causal/adapters/algebraic-eval-adapter.ts`): a challenge response that shows both host-minted operands
+ * beside the answer is never an evaluation witness (`raw_expression_echoed`),
  * calculator layouts that print the product beside the echoed expression keep vetoing, and a percent-encoded
  * self-link beside an in-place product is no longer exempt (the legacy control-literal offset exemption left with the
  * deleted oracle: an RSS / `og:url` self-link round is a pinned kernel FN, never a confirm). A response that solves the

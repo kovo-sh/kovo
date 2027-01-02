@@ -40,7 +40,8 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:9'
@@ -107,7 +108,6 @@ test('the focus intake stays scoredBenchmarkEligible=false, round-trips, and a b
 test('renderRootBrief: --focus-report appends exactly 2 report lines after a byte-identical brief', () => {
   const facts: RootBriefFacts = {
     target: `${ORIGIN}/`,
-    targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
     maxChildren: 2,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   }
@@ -189,7 +189,6 @@ function harness() {
           notes: [],
           exchanges: [],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }
       },
     },
@@ -201,12 +200,13 @@ function harness() {
       roleDenialCount: () => 0,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

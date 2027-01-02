@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-sign-in-data-'))
 process.env.KOVO_DATA_DIR = DATA
@@ -37,7 +38,6 @@ const { personaSignIn } = await import('../src/server/boundary/custody/lab-sign-
 const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { PersonaAuthManager } = await import('../src/server/boundary/auth/persona-auth.ts')
-const { PersonaAuthError } = await import('../src/server/boundary/auth/persona-auth-types.ts')
 const { testPersonaAuth } = await import('../src/server/boundary/auth/persona-auth-probe.ts')
 const { RequestBroker } = await import('../src/server/boundary/transport/broker.ts')
 
@@ -145,7 +145,7 @@ async function kovoServer(): Promise<{ url: string; calls: string[]; close: () =
 
 function labProject(name: string, environment: 'local-lab' | 'public' = 'local-lab'): string {
   const seed = environment === 'local-lab' ? LAB_ORIGIN : 'https://app-a.example'
-  return store().createProject({ requestId: randomUUID(), name, seeds: [seed], environment }).id
+  return store().createProject({ requestId: randomUUID(), name, seeds: [seed] }).id
 }
 
 /** A repo whose lab runs Clerk in test mode on a development app Kovo created, booted into `projectId`. */
@@ -284,11 +284,13 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
   assert.deepEqual(
     personaSignIn(store(), projectId, stored!.loginConfig!, 'ada+clerk_test@example.com'),
     {
-      idpOrigins: [FAPI_ORIGIN],
+      idpOrigins: [FAPI_ORIGIN, 'https://happy-lab-12.accounts.dev'],
       assetOrigins: [`https://${CLERK_ASSETS}`],
+      listedOrigins: [],
       emailCode: { kind: 'vendor_test_code', code: '424242' },
       vendorRoutes: { kind: 'none' },
       publicHeaders: [],
+      gateway: { kind: 'none' },
     },
   )
   for (const secret of [SK, PK]) assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret))
@@ -526,6 +528,7 @@ function clerkSignInBrowser(
       if (value !== '') filled.push({ selector, value })
     },
     evaluateAll: inFormField.evaluateAll,
+    elementHandle: inFormField.elementHandle,
     pressSequentially: async (value: string) => {
       filled.push({ selector, value })
     },
@@ -635,6 +638,7 @@ async function signInThrough(
   })
   const result = await manager
     .authenticatePersona(store(), projectId, id)
+    .then(succeeded)
     .catch((error: unknown) => error)
   return { result, filled: mock.filled }
 }
@@ -661,8 +665,8 @@ test('sign-in answers the email-code step with the development code only for a +
   assert.ok(tested.filled.some(f => f.selector.includes('one-time-code') && f.value === '424242'))
 
   const other = await signIn('bob', 'bob@example.com')
-  assert.ok(other.result instanceof PersonaAuthError)
-  assert.equal(other.result.code, 'MFA_REQUIRED')
+  assert.ok(other.result instanceof SignInFailed)
+  assert.deepEqual([other.result.kind, other.result.by], ['blocked', 'second_factor'])
   assert.ok(
     !other.filled.some(f => f.selector.includes('one-time-code')),
     'no code is guessed for a real address',
@@ -682,8 +686,8 @@ test('sign-in answers the email-code step with the development code only for a +
   assert.ok(own.filled.some(f => f.selector.includes('one-time-code') && f.value === '424242'))
 
   const ownPlain = await signIn('dave', 'dave@example.com')
-  assert.ok(ownPlain.result instanceof PersonaAuthError)
-  assert.equal(ownPlain.result.code, 'MFA_REQUIRED')
+  assert.ok(ownPlain.result instanceof SignInFailed)
+  assert.deepEqual([ownPlain.result.kind, ownPlain.result.by], ['blocked', 'second_factor'])
   assert.ok(!ownPlain.filled.some(f => f.selector.includes('one-time-code')))
 })
 
@@ -710,18 +714,22 @@ test('a sign-in form that never renders fails at the sign-in step budget with wh
   const mock = clerkSignInBrowser({ layout: 'one_page', renderDelayMs: 0, renders: false })
   const started = Date.now()
   const { result, filled } = await signInThrough(projectId, 'ada', 'ada@example.com', mock, 150)
-  assert.ok(result instanceof PersonaAuthError, String(result))
-  assert.equal(result.code, 'AUTH_FAILED')
+  assert.ok(result instanceof SignInFailed, String(result))
+  assert.equal(result.kind, 'not_completed')
   assert.match(result.message, /Could not locate an email\/username or password input/)
   assert.ok(Date.now() - started >= 150, 'it waited the sign-in step budget for the form')
   assert.deepEqual(result.observation, {
     step: 'open_sign_in',
     url: `${LAB_ORIGIN}/`,
     httpStatus: 200,
+    pageLoad: 'finished',
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
+    forms: null,
+    cause: { kind: 'no_form', scriptHosts: [] },
   })
   assert.deepEqual(filled, [], 'nothing is typed into a page without a form')
 })
@@ -762,10 +770,14 @@ test('persona test returns what the failed sign-in saw: the step, the page, its 
     step: 'open_sign_in',
     url: `${LAB_ORIGIN}/`,
     httpStatus: 200,
+    pageLoad: 'finished',
     inputs: none,
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
+    forms: null,
+    cause: { kind: 'no_form', scriptHosts: [] },
   })
   assert.match(noForm.authHint, /Could not locate an email\/username or password input/)
 

@@ -6,8 +6,7 @@
   "description": "R3-05 rejecting clean twin for the deletion of the OB R5 list-bracket producer chain (bracket_span -> list_bracketed). The tenant-a owner creates an item through a form whose response names no id; two owner reads of the SAME unscoped list page bracket the create (L0 without the canary, L1 with the new item link and the canary). A credential-free read of that same list page, recorded after L1 and before the probe, is served the new item link and the canary, so the item id is public before the tenant-b member reads /items/<id> (no tenant slot); the probe shows the canary while the anonymous replay of the item itself is refused. The read proves no cross-tenant boundary: the object id was first sighted on a credential-free exchange, an id-less create binds nothing outside the PRG leg, and an owner list bracket never buys a binding. It must stay unconfirmed through the proof-receipt and replay entry points.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/object-binding-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

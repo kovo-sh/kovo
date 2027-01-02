@@ -138,7 +138,7 @@ test('a solo re-review that never ran re-queues with its fault, never blames', a
     if (r.branch !== 'tests-b2') return { kind: 'pass' }
     return hasClosure(repo, r.base)
       ? { kind: 'violation', note: 'sibling refusal' }
-      : { kind: 'infra_fault', note: 'review child timed out' }
+      : { kind: 'infra_fault', ok: false, fault: 'no_verdict', note: 'review child timed out' }
   })
   assert.equal(b2?.status, 'GATE_UNAVAILABLE', JSON.stringify(b2))
   assert.match(b2?.note ?? '', /solo re-review faulted/)

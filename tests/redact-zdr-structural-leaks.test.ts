@@ -9,6 +9,7 @@ import {
   scanSecrets,
   sha256Prefix,
 } from '../src/server/redact.ts'
+import { redactExportJson } from '../src/server/core/redact/redact-export.ts'
 
 const NAMED = 'zdr-named-canary-77'
 const LUHN_PAN = 4532015112830366
@@ -29,6 +30,35 @@ describe('ZDR JSON redaction never leaks through keys or numeric literals', () =
     assert.equal(serialized.includes('keyAsSecretValue4242'), false)
     assert.ok(Object.keys(out).includes('[pii:email]'))
     assert.ok(Object.keys(out).includes('[S]'))
+  })
+
+  test('object keys under a credential-named or PII-named parent are scrubbed at every depth', () => {
+    const email = 'alice@example.com'
+    const secrets = [{ value: NAMED, placeholder: '[S]' }]
+    const byKey = { [NAMED]: { scopes: ['read'] }, [email]: [{ [NAMED]: true, [email]: 1 }] }
+    for (const parent of ['credentials', 'token', 'email']) {
+      const value = { [parent]: byKey }
+      const secretOnly = [
+        redactJsonValue(value, secrets),
+        redactExportJson(value, { zdr: false, secrets }, null),
+      ]
+      const zdr = [
+        redactZdrJsonValue(value, { secrets }),
+        redactExportJson(value, { zdr: true, secrets }, null),
+      ]
+      for (const out of [...secretOnly, ...zdr])
+        assert.equal(JSON.stringify(out).includes(NAMED), false, parent)
+      // Plain email addresses are personal data, which only the ZDR passes hide.
+      for (const out of zdr) {
+        assert.equal(JSON.stringify(out).includes(email), false, parent)
+        assert.deepEqual(out, {
+          [parent]: {
+            '[S]': { scopes: ['[redacted]'] },
+            '[pii:email]': [{ '[S]': true, '[pii:email]': '[redacted]' }],
+          },
+        })
+      }
+    }
   })
 
   test('numeric literals carrying a card, a registered secret, or a credential-key value are scrubbed', () => {

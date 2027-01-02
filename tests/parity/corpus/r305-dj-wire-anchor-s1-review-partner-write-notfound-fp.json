@@ -5,8 +5,8 @@
   "description": "R3-05 rejecting FP pin (DJ-WIRE-ANCHOR S1 fix-forward review, I3). Tenant-A owner creates a page sending only a title; the server reports an unsent `public: true` AND an unsent `visibility: \"partners\"`. Tenant B is a partner of tenant A (a relationship the run never observes on the wire); tenant C is not. Between the owner's beforeRead and the tenant-b member's PUT, an anonymous replay of the exact write is refused (401) and an equal-role, live tenant-c member's identical replay gets not-found (404), the S1 not-found extension of the write split; the owner's afterRead observes the member's mutation canary. The write split may strip only the public-READ boolean; a third-tenant refusal never refutes a recipient-relative audience the prober's tenant may belong to (partner editors), so the unsent enum keeps the lexical veto: `victim_anchor_public_or_shared`. Near-miss twin: the same run without the partner enum confirms (S1 TP3).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/tenancy-visibility-defaults.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

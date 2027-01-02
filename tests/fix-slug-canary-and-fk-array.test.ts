@@ -28,7 +28,6 @@ import {
   hostMintLedgerOf,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const SLUG = '3f9a1c7e5b2d4086a1e9c3b75d20f4e8'
 const PRIOR_ID = 'doc_7f3a9c2e1b44'
@@ -106,7 +105,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     assert.equal(binding.ownerPersona, 'org_a')
     // A composite id is no host draw (only the verbatim secret is): the record carries no `draw`.
     assert.deepEqual(binding.draw, { kind: 'unattested' })
-    const ledger = hostMintLedgerOf(canaries, binding)
+    const ledger = hostMintLedgerOf(canaries, binding, new Map())
     assert.deepEqual(ledger, [
       {
         canary: `space:Main.${SLUG}`,
@@ -129,7 +128,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     assert.equal(exactBinding?.canary, SLUG)
     // CFVC: the verbatim secret carries its host draw onto the kernel record (the pre-birth custody veto reads it).
     assert.deepEqual(
-      exactBinding ? hostMintLedgerOf(exact.canaries, exactBinding).at(-1)?.draw : null,
+      exactBinding ? hostMintLedgerOf(exact.canaries, exactBinding, new Map()).at(-1)?.draw : null,
       { kind: 'formatted_mint', format: 'slug' },
     )
     const unrelated = slugRound({ id: PRIOR_ID, title: SLUG })
@@ -199,7 +198,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     const binding = adoptedOwnerBinding([source, probe], [{ value: PRIOR_ID, exchangeId: 'list' }])
     assert.equal(binding?.canary, PRIOR_ID)
     assert.deepEqual(
-      hostMintLedgerOf([], binding).map(m => [m.canary, m.purpose]),
+      hostMintLedgerOf([], binding, new Map()).map(m => [m.canary, m.purpose]),
       [[PRIOR_ID, 'victim_baseline_id']],
     )
   })
@@ -229,10 +228,14 @@ describe('CFVC: a formatted victimCanary is a seed unless the read probe address
 
 const isPlan = (
   r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection,
-): r is SecondaryFkSettlementPlan => 'kernelInput' in r
+): r is SecondaryFkSettlementPlan => 'probe' in r
 
-/** Victim setup returning both team ids; the attacker probe body carries `body`. */
-function planFor(body: unknown, pointer: readonly string[]) {
+/** Victim setup returning `teams`; the attacker probe body carries `body`. */
+function planFor(
+  body: unknown,
+  pointer: readonly string[],
+  teams: readonly string[] = [TEAM_A, TEAM_X],
+) {
   const setup = ex({
     ...asA,
     exchangeId: 'setup',
@@ -240,7 +243,7 @@ function planFor(body: unknown, pointer: readonly string[]) {
     method: 'POST',
     path: '/api/teams',
     roleTag: 'victimSetup',
-    responseJson: { teams: [{ id: TEAM_A }, { id: TEAM_X }], orgs: [{ id: TEAM_A }] },
+    responseJson: { teams: teams.map(id => ({ id })) },
   })
   const probe = ex({
     ...asB,
@@ -252,27 +255,23 @@ function planFor(body: unknown, pointer: readonly string[]) {
     requestJson: body,
   })
   return planSecondaryFkSettlement({
-    credentialCustodyOf: hopCustody,
     exchanges: [setup, probe],
-    canaries: [],
     adopted: [],
     fkLeafPath: pointer,
   })
 }
 
-const victimIdOf = (r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection): string => {
-  assert.ok(isPlan(r), JSON.stringify(r))
-  const quiesce = { kind: 'single_worker_transcript', reason: 'unit' } as const
-  return r.kernelInput([], quiesce).victimCanary
-}
+/** The one team id whose owner anchor alone still plans the leaf at `pointer`. */
+const victimIdOf = (body: unknown, pointer: readonly string[]): string =>
+  [TEAM_A, TEAM_X].filter(id => isPlan(planFor(body, pointer, [id]))).join()
 
 describe('secondary_fk_write fkLeafPath RFC 6901 array-index segments', () => {
   it('resolves /teams/0 and /items/1/orgId to exactly that element', () => {
-    assert.equal(victimIdOf(planFor({ teams: [TEAM_A, TEAM_X] }, ['teams', '0'])), TEAM_A)
-    assert.equal(victimIdOf(planFor({ teams: [TEAM_A, TEAM_X] }, ['teams', '1'])), TEAM_X)
+    assert.equal(victimIdOf({ teams: [TEAM_A, TEAM_X] }, ['teams', '0']), TEAM_A)
+    assert.equal(victimIdOf({ teams: [TEAM_A, TEAM_X] }, ['teams', '1']), TEAM_X)
     const items = { items: [{ orgId: TEAM_X }, { orgId: TEAM_A }] }
-    assert.equal(victimIdOf(planFor(items, ['items', '1', 'orgId'])), TEAM_A)
-    assert.equal(victimIdOf(planFor({ wrap: items }, ['items', '0', 'orgId'])), TEAM_X)
+    assert.equal(victimIdOf(items, ['items', '1', 'orgId']), TEAM_A)
+    assert.equal(victimIdOf({ wrap: items }, ['items', '0', 'orgId']), TEAM_X)
   })
 
   it('keeps unnamed array hops matching every element (several candidates stay ambiguous)', () => {

@@ -4416,8 +4416,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "cross_tenant_template",
           "peerExport": "peerExport",
@@ -4428,7 +4426,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       },
       "expected": {
@@ -4710,8 +4713,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "cross_tenant_template",
           "peerExport": "peerExport",
@@ -4722,7 +4723,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       },
       "expected": {
@@ -5004,8 +5010,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "cross_tenant_template",
           "peerExport": "peerExport",
@@ -5016,7 +5020,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       },
       "expected": {

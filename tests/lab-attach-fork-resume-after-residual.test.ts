@@ -13,9 +13,10 @@ import { createForkCloneVolume } from '../src/server/runtime/lab/lab-attach-fork
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const RUN = 'run-attach-resume'
 const PID = 4242
@@ -58,7 +59,9 @@ function harness(t: TestContext) {
     }
     const clones: AttachForkVolumeClone[] = []
     const signal = new AbortController().signal
-    await createForkCloneVolume({ docker, supervisor }, { runId: RUN, into }, clones, signal)
+    clonedOrThrow(
+      await createForkCloneVolume({ docker, supervisor }, { runId: RUN, into }, clones, signal),
+    )
   }
   const record = () => readLabRunRecord(stateDir, RUN)
   return { stateDir, busy, created, processOf, supervisor, launchClone, record }

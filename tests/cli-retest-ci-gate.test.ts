@@ -20,7 +20,9 @@ import {
   type PersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI_NODE_FLAGS = [
@@ -31,8 +33,11 @@ const CLI_NODE_FLAGS = [
 
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id }) });
+  const created = await kovo.setup(async () =>
+    (await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('bob').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
 const PERSONAS = [
@@ -42,7 +47,7 @@ const PERSONAS = [
 
 type Mode = 'vulnerable' | 'clean' | 'unauthenticated'
 
-/** Notes API: `vulnerable` serves any reader, `clean` enforces ownership, `unauthenticated` rejects every session. */
+/** Notes API: only the owner reads a note; `vulnerable` also serves a signed-out read; `unauthenticated` rejects every session. */
 async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   const sessions = new Map<string, string>(PERSONAS.map(p => [p.secret, p.tenantRef]))
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
@@ -51,16 +56,20 @@ async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
     const tenant =
       mode === 'unauthenticated' ? undefined : sessions.get(String(req.headers['x-session'] ?? ''))
-    if (!tenant) return json(res, 401, { error: 'unauthorized' })
     const path = new URL(req.url ?? '/', 'http://loopback').pathname
-    if (path === '/api/notes' && req.method === 'POST') {
+    const skipsAuth = mode === 'vulnerable' && req.method === 'GET'
+    // The patched twin decides the signed-out read itself (`403`); any other signed-out request needs a session.
+    const isDecided = mode === 'clean' && req.method === 'GET'
+    if (!tenant && isDecided) return json(res, 403, { error: 'forbidden' })
+    if (!tenant && !skipsAuth) return json(res, 401, { error: 'unauthorized' })
+    if (tenant && path === '/api/notes' && req.method === 'POST') {
       const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
       notes.set(note.id, note)
       return json(res, 201, note)
     }
     const note = notes.get(path.slice('/api/notes/'.length))
     if (!path.startsWith('/api/notes/') || !note) return json(res, 404, { error: 'not_found' })
-    if (mode === 'clean' && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
+    if (tenant && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
     return json(res, 200, note)
   }
   const srv = createServer((req, res) => {
@@ -72,16 +81,6 @@ async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   t.after(() => new Promise<void>(done => (srv.closeAllConnections(), srv.close(() => done()))))
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
-  return `http://127.0.0.1:${addr.port}`
-}
-
-/** A 127.0.0.1 port with nothing listening (bound, then released). */
-async function closedPortOrigin(): Promise<string> {
-  const srv = createServer()
-  await new Promise<void>(done => srv.listen(0, '127.0.0.1', done))
-  const addr = srv.address()
-  assert.ok(addr && typeof addr !== 'string')
-  await new Promise<void>(done => srv.close(() => done()))
   return `http://127.0.0.1:${addr.port}`
 }
 
@@ -158,7 +157,8 @@ async function runRetest(
     origin,
     '--personas',
     personasPath,
-    '--local-lab',
+    '--repo',
+    SOURCE_REPO_DIR,
     '--json',
   ]
   const res = await spawnAsync(t, process.execPath, args, {
@@ -200,7 +200,7 @@ test('unauthenticated target: the refused setup is glue, never a fix -> exit 2',
 })
 
 test('unreachable target: a transport failure fails closed -> exit 2', async t => {
-  const run = await runRetest(t, await closedPortOrigin())
+  const run = await runRetest(t, `http://127.0.0.1:${await claimPort(t)}`)
   assert.equal(run.code, 2, run.stderr)
   assert.equal(run.summary.status, 'inconclusive', JSON.stringify(run.summary))
   assert.equal(run.summary.exchangeCount, 0, JSON.stringify(run.summary))

@@ -6,11 +6,9 @@
   "description": "P0 1a2d221da257 (R3-05 post-merge review of DJ6-S3). Two equal-tier members of tenant A. member_b's direct read control targets a sub-resource of member_a's team (GET /api/teams/team_a_7c3e9b1d/archive) that the app refuses for every principal: member_a's own read of it is a recorded 404 too. member_b links a task to the team carrying a fresh host-minted canary and member_a's before / after team readback shows it, while member_b's team listing omits the team. A refusal principal_b shares discriminates nothing, so the witness collapses to collection absence plus attach, which a benign org-wide shared FK attach (team-scoped filing) also shows. The peer arm credits the prober's refused direct read only beside principal_b's own fresh successful read of the same read (origin, exact path, decoded operation) serving the FK object: missing_direct_read_denied_control. Paired TP: r305-dj6-s3-peer-fk-owner-readback-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/support/tenant-boundary-relation.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

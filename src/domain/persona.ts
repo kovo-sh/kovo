@@ -69,6 +69,9 @@ export const personaLoginUrl = z
     }
   })
 
+/** A path Kovo prints later in a command: never one with a line break or another control character. */
+export const isPrintablePath = (path: string): boolean => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path)
+
 /** The app path a sign-in check opens: one only a signed-in user gets, so it tells the account from a signed-out one. */
 const personaVerifyPathSchema = z
   .string()
@@ -78,6 +81,7 @@ const personaVerifyPathSchema = z
     value => !value || (value.startsWith('/') && !value.startsWith('//')),
     'Verify path must start with "/".',
   )
+  .refine(isPrintablePath, 'Verify path must not hold a line break or another control character.')
   .optional()
 
 /**
@@ -101,6 +105,17 @@ export const personaVerifyRequestSchema = z.object({
 })
 export type PersonaVerifyRequest = z.output<typeof personaVerifyRequestSchema>
 
+/** What a sign-in check asks the app: a page opened with `GET`, or the read-only `POST` a coding agent named. */
+export type PersonaCheckRequest =
+  | { readonly method: 'GET'; readonly path: string }
+  | PersonaVerifyRequest
+
+/**
+ * The request saved with a persona, and the address of the app it is asked at. Without `origin` it is the persona's own
+ * first one: so is every request an older Kovo saved.
+ */
+export type PersonaSavedRequest = PersonaCheckRequest & { readonly origin?: string }
+
 function isJson(text: string): boolean {
   try {
     JSON.parse(text)
@@ -111,7 +126,7 @@ function isJson(text: string): boolean {
 }
 
 /** A provider the lab's sign-in fake plays (`signIn` in `.kovo/lab.json`; `SignInKind` in `packages/cli/src/lab-idp.mjs`). */
-const labIdpKinds = ['google', 'microsoft', 'oidc'] as const
+const labIdpKinds = ['google', 'microsoft', 'oidc', 'auth0'] as const
 export type LabIdpKind = (typeof labIdpKinds)[number]
 
 /** Sign-ins without a password: the app mails the account a link to open, or a code to type (local labs only). */
@@ -157,6 +172,11 @@ const personaLoginConfigFields = z.object({
   signInVia: z.enum(['sso', ...labIdpKinds, ...mailSignIns]).optional(),
   // Which link or code of that mail, when it offers several: a part of the link, or the words right before the code.
   mailHint: z.string().trim().min(1).max(200).optional(),
+  // The account's role in its Clerk organization (`kovo persona add --clerk-role`), kept to add the account again as it was.
+  clerkRole: z
+    .string()
+    .regex(/^org:[a-z0-9_]+$/)
+    .optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
@@ -298,12 +318,16 @@ export type PersonaAuthTestOutcome =
 
 /**
  * The last sign-in check of a persona (`testPersonaAuth`): only an account whose last check was `ok` counts as a
- * working test account. `accountKeys` are digests of what the check attests about WHO signed in (the credential it
+ * working test account. A page named for one check that refused only the persona's role leaves a last `ok` one in place,
+ * and so does a check that could not tell.
+ * `accountKeys` are digests of what the check attests about WHO signed in (the credential it
  * sent, and the user id the checked path answered): two personas sharing one are the same account.
  */
 export interface PersonaSignInCheck {
   readonly outcome: PersonaAuthTestOutcome
   readonly path: string
+  /** The address the check asked; absent on a check an older Kovo recorded, which is the persona's first one. */
+  readonly origin?: string
   /** The check page's HTTP status, null when it was never opened; absent on a check an older Kovo recorded. */
   readonly status?: number | null
   /** The `POST` the check sent, with the agent's word that it is read-only; absent when it opened a page. */
@@ -312,7 +336,8 @@ export interface PersonaSignInCheck {
   readonly accountKeys: readonly string[]
   /**
    * The check (`undecidedCheckKey`) that stayed `inconclusive` right after a sign-in made for it. While it is the same, a new
-   * sign-in would answer the same, so the next check reuses the session. Absent when there is none; a lab boot removes it.
+   * sign-in would answer the same, so the next check reuses the session. Beside an `ok` outcome it is a later check, which
+   * took nothing from the good one. Absent when there is none; a lab boot removes it.
    */
   readonly undecided?: string
 }
@@ -721,8 +746,11 @@ export interface PublicPersona {
   entitlement?: PersonaEntitlement | null
   /** The path a cookie, bearer or header persona is checked on; `null` / absent = the app root. */
   verifyPath?: string | null
-  /** The `POST` checks send instead of opening `verifyPath`, saved when one passed; `null` / absent = none. */
-  verifyRequest?: PersonaVerifyRequest | null
+  /**
+   * The request checks send instead of opening `verifyPath`, saved when one passed: a `POST`, or a page at another address
+   * of the app; `null` / absent = none.
+   */
+  verifyRequest?: PersonaSavedRequest | null
   /** The last sign-in check; `null` / absent = never checked since the persona was added or edited. */
   signInCheck?: PersonaSignInCheck | null
   originAllowlist: string[]

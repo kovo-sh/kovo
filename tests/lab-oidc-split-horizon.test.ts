@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { EgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { bindLiveSeamCrossSiteOrigin } from '../src/server/engine/live-seam-browser.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
@@ -24,6 +23,8 @@ import { LabExtResolverMap } from '../src/server/runtime/lab/lab-ext-resolver.ts
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const ISSUER = 'http://mock-idp:8080'
 const EXT_ORIGIN = 'http://kovo-ext:8081'
@@ -243,15 +244,20 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
       socket.once('error', (err: NodeJS.ErrnoException) => resolve(err.code ?? 'error'))
     })
 
-  test('a bound run map reaches the cross-site opener; stop closes the ext host with no leaked listener', async () => {
+  test('a bound run map reaches the cross-site opener; stop closes the ext host with no leaked listener', async t => {
     const handlesBefore = serverHandles()
     const { runDir, runHost, runEndpoints } = await startRunHost()
-    const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
+    const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
+      docker: async () => '',
+      stateDir: join(runDir, 'state'),
+    })
     try {
       let closes = 0
       const bound = await runner.bindExternalServices(
         'run-ext-a',
         {
+          host: runHost,
           endpoints: runEndpoints,
           canonical: [
             { service: 'oidc', origin: ISSUER },
@@ -296,7 +302,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           return { kind: 'unavailable' }
         },
       } as unknown as ScopedBrowser
-      const grant = { canRead: () => true } as unknown as Grant
+      const grant = realGrant(t, { environment: 'public', origins: [ISSUER] }).grant
       const opener = bindLiveSeamCrossSiteOrigin(
         browser,
         grant,
@@ -312,9 +318,11 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         'oidc + smtp + http: one AF_UNIX + one loopback listener each',
       )
 
-      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
+      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup (off Linux, that there is none), never
+      // a fabricated watch.
       const ebpf = (await runner.releaseExternalServices('run-ext-a'))?.ebpf
-      assert.equal(ebpf?.kind === 'unavailable' ? ebpf.reason : ebpf?.kind, 'cgroup_unmapped')
+      const reason = process.platform === 'linux' ? 'cgroup_unmapped' : 'non_linux'
+      assert.equal(ebpf?.kind === 'unavailable' ? ebpf.reason : ebpf?.kind, reason)
       await runner.stopLabTarget('run-ext-a')
       assert.equal(closes, 1)
       assert.deepEqual([...runner.extResolverFor('run-ext-a').virtualUpstreams()], [])
@@ -334,12 +342,17 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
   test('a refused canonical origin closes the handed-in host and binds nothing', async () => {
     const handlesBefore = serverHandles()
     const { runDir, runHost, runEndpoints } = await startRunHost()
-    const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
+    const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
+      docker: async () => '',
+      stateDir: join(runDir, 'state'),
+    })
     try {
       await assert.rejects(
         runner.bindExternalServices(
           'run-ext-b',
           {
+            host: runHost,
             endpoints: runEndpoints,
             canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
             planeCaptures: {

@@ -71,7 +71,7 @@ const CREDIT_PREMISE_GATES: ReadonlySet<string> = new Set([
  * veto scope are grandfathered. Never add an entry; delete one once its file is fixed or retired.
  */
 const LEGACY_VETO_BASELINE: ReadonlySet<string> = new Set([
-  'src/server/kernel/oracles/tenancy-prior-grant-scope.ts',
+  'src/server/kernel/support/tenancy-prior-grant-scope.ts',
 ])
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts'] as const
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([

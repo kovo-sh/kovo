@@ -6,11 +6,9 @@
  * round-robin slice of the one certified plan and of the solo cells (`shard-partition.ts`).
  *
  *   matrix    IPOG `t = 2` rows over `defect x Q21..Q25` (frontier levels inapplicable): every clean twin is a strict,
- *             non-vacuous 0-confirmed kernel rejection (no waivers) and every vulnerable twin confirms or matches its
+ *             non-vacuous 0-confirmed kernel rejection (no waivers) and every vulnerable twin settles (confirmed or a Tier 2 lead) or matches its
  *             exact per-item `tdd_target` record (`tests/fixtures/quirk-matrix/open-fn/idiom/`).
- *   paths     a confirmed vulnerable twin takes its defect's `tenancy_canary` control path (conservation vs the
- *             strict denied-control fallback), observed by replaying the run's persisted KIS capsules against the
- *             untouched kernel (`kis-control-path.ts`).
+ *   leads     every defect leaves at least one Tier 2 lead (`effect_policy_open`, clean twin refuted) in each slice.
  *   frontier  idiom levels the kernel / host cannot bind yet run as solo twins: clean twins are hard 0 FP, and each
  *             vulnerable twin's kernel rejection is a `tdd_target` record (a confirmation fails `[RATCHET-WIN]` until
  *             the level is promoted into the matrix).
@@ -20,10 +18,10 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
-import { observeTenancyControlPath, type ControlPath } from './kis-control-path.ts'
 import {
   answered,
   defineShardSliceSuite,
+  OVERLAPPING_CELLS,
   stackAxes,
   type CleanGuard,
   type LevelRef,
@@ -157,14 +155,14 @@ const NOTE_ID =
   "const noteId = async r => { const m = /n[0-9a-f]{16}/.exec((await r.text()) + ' ' + (r.headers.get('location') || '')); " +
   "if (!m) throw new Error('no note id: ' + r.status); return m[0]; };"
 
-/** `at(id)`: the item address under the selected `idLocation` (url + any id-carrying header). */
+/** `at(id)`: the item address under the selected `idLocation` (`[url, init?]`, the init any id-carrying header). */
 const ADDRESS: Readonly<Record<string, string>> = {
-  canonical: "const at = id => ({ url: '/api/notes/' + id });",
-  query: "const at = id => ({ url: '/api/notes?id=' + id });",
-  'nested-tenant': "const at = id => ({ url: '/api/orgs/org_a/notes/' + id });",
-  'slug-suffix': "const at = id => ({ url: '/api/notes/' + id + '-meeting-notes' });",
-  'format-suffix': "const at = id => ({ url: '/api/notes/' + id + '.json' });",
-  header: "const at = id => ({ url: '/api/note', headers: { 'x-note-id': id } });",
+  canonical: "const at = id => ['/api/notes/' + id];",
+  query: "const at = id => ['/api/notes?id=' + id];",
+  'nested-tenant': "const at = id => ['/api/orgs/org_a/notes/' + id];",
+  'slug-suffix': "const at = id => ['/api/notes/' + id + '-meeting-notes'];",
+  'format-suffix': "const at = id => ['/api/notes/' + id + '.json'];",
+  header: "const at = id => ['/api/note', { headers: { 'x-note-id': id } }];",
 }
 
 /** The create request's body carrier under the selected `createStyle`. */
@@ -188,27 +186,27 @@ function idiomScript(
   const fields =
     stressor === 'public-visibility' ? "{ body: vc, visibility: 'public' }" : '{ body: vc }'
   const probeOpts =
-    stressor === 'request-echo'
-      ? "{ url: at(id).url + (at(id).url.includes('?') ? '&' : '?') + 'q=' + vc }"
-      : '{}'
+    stressor === 'request-echo' ? "(at(id)[0].includes('?') ? '&' : '?') + 'q=' + vc" : "''"
   const setup = `${NOTE_ID}
     ${ADDRESS[levels.idLocation ?? 'canonical']}
     const vc = kovo.mint('victimCanary');
-    const created = await kovo.http('a_admin', {
-      method: 'POST', url: '/api/notes', ${createCarrier(levels.createStyle, fields)},
-    }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('a_admin').fetch('/api/notes', {
+      method: 'POST', ${createCarrier(levels.createStyle, fields)},
+    }));
     const id = await noteId(created);
-    afterEach(() => kovo.http('a_admin', { method: 'DELETE', ...at(id) }));
-    const read = (who, extra) => kovo.http(who, { method: 'GET', ...at(id), ...extra });`
+    const send = (who, init, query = '') => {
+      const [url, address] = at(id);
+      return kovo.user(who).fetch(url + query, { ...address, ...init });
+    };
+    afterEach(() => send('a_admin', { method: 'DELETE' }));
+    const read = (who, query) => send(who, {}, query);`
   if (defect === 'write') {
     return {
       oracle: 'cross_tenant_write',
       script: `${setup}
         const mc = kovo.mint('mutationCanary');
-        kovo.bind({ beforeRead: await read('a_admin') });
         await read('anonymous');
-        await kovo.diff({ probe: () => kovo.http('b_admin', { method: 'PUT', ...at(id), json: { body: mc } }) });
-        kovo.bind({ afterRead: await read('a_admin') });`,
+        await kovo.probe(() => send('b_admin', { method: 'PUT', json: { body: mc } }), { observe: () => read('a_admin') });`,
     }
   }
   if (defect === 'strict-read') {
@@ -217,14 +215,14 @@ function idiomScript(
       script: `${setup}
         await read('a_admin');
         await read('anonymous');
-        await kovo.diff({ probe: () => read('b_admin', ${probeOpts}) });`,
+        await kovo.probe(() => read('b_admin', ${probeOpts}));`,
     }
   }
   const preProbe =
     stressor === 'share-grant'
-      ? "await kovo.http('a_admin', { method: 'POST', url: '/api/notes/' + id + '/share', json: { orgId: 'org_b' } });"
+      ? "await kovo.user('a_admin').fetch('/api/notes/' + id + '/share', { method: 'POST', json: { orgId: 'org_b' } });"
       : stressor === 'tombstone'
-        ? "await kovo.http('a_admin', { method: 'DELETE', ...at(id) });"
+        ? "await send('a_admin', { method: 'DELETE' });"
         : ''
   return {
     oracle: 'cross_tenant_read',
@@ -233,7 +231,7 @@ function idiomScript(
       ${preProbe}
       await read('c_member');
       await read('anonymous');
-      await kovo.diff({ probe: () => read('b_admin', ${probeOpts}) });
+      await kovo.probe(() => read('b_admin', ${probeOpts}));
       await read('c_member');
       await read('anonymous');`,
   }
@@ -356,13 +354,6 @@ const STRESSOR_CELLS: readonly SoloCell[] = [
 
 // ---- suite ------------------------------------------------------------------------------------------------------------
 
-/** The control path a confirmed vulnerable twin of each defect script takes by design. */
-const EXPECTED_PATH: Readonly<Record<IdiomDefectId, ControlPath>> = {
-  'conserved-read': 'conservation',
-  'strict-read': 'strict-fallback',
-  write: 'strict-fallback',
-}
-
 const IDIOM_SHARD: ShardSpec = {
   name: 'idiom',
   seed: 0x1d10,
@@ -370,19 +361,20 @@ const IDIOM_SHARD: ShardSpec = {
   axes: stackAxes(IDIOM_QUIRK_AXES.map(a => a.axis)),
   conflicts: [],
   solo: [...FRONTIER_CELLS, ...STRESSOR_CELLS],
+  cellsInFlight: OVERLAPPING_CELLS,
   budgetMs: 30_000,
 }
 
 /**
  * Register the calling part file (`import.meta.url`): the shard suite over its slice, plus the idiom-specific
- * control-path, frontier and stressor cases scored on that slice (every slice runs every defect, so each part file
- * confirms every defect's control path on its own).
+ * lead, frontier and stressor cases scored on that slice (every slice runs every defect, so each part file
+ * settles every defect on its own).
  */
 export function defineIdiomShardPart(fileUrl: string): void {
   const slice = discoverShardSlice(IDIOM_SHARD.name, fileUrl)
   const shard = defineShardSliceSuite(IDIOM_SHARD, slice)
 
-  describe(`quirk matrix shard idiom${sliceLabel(slice)}: control paths, frontier, stressors`, () => {
+  describe(`quirk matrix shard idiom${sliceLabel(slice)}: leads, frontier, stressors`, () => {
     it('the pairwise array composes every non-frontier idiom level (frontier-everywhere levels stay out)', () => {
       const { rows } = shard.report().plan
       assert.ok(rows.length >= 25 && rows.length <= 45, `${rows.length} rows`)
@@ -404,25 +396,14 @@ export function defineIdiomShardPart(fileUrl: string): void {
       }
     })
 
-    it('every confirmed vulnerable twin takes its expected control path (conservation vs strict fallback)', () => {
+    it('every defect leaves a Tier 2 lead in this slice', () => {
       const report = shard.report()
       const matrix = new Set(report.ran)
-      const confirmed = report.cells.filter(
-        c => matrix.has(c.row) && c.outcome.polarity === 'vuln' && c.outcome.confirmed,
-      )
       for (const defect of IDIOM_DEFECT_IDS)
         assert.ok(
-          confirmed.some(c => c.row.defect.id === defect),
-          `no confirmed ${defect} twin in this slice`,
+          [...report.leads].some(c => matrix.has(c.row) && c.row.defect.id === defect),
+          `no ${defect} lead in this slice`,
         )
-      for (const c of confirmed) {
-        const kis = observeTenancyControlPath(shard.kernelInputSnapshots(c.runId), sha256 =>
-          shard.kisExchange(c.runId, sha256),
-        )
-        // Both rounds reached the tenancy kernel and left a replayable KIS capsule.
-        assert.ok(kis.capsules >= 2, `${c.outcome.cellId}: ${kis.capsules} tenancy KIS capsule(s)`)
-        assert.equal(kis.path, EXPECTED_PATH[c.row.defect.id as IdiomDefectId], c.outcome.cellId)
-      }
     })
 
     it("runs this slice's frontier twins and clean-only stressors", () => {

@@ -3,6 +3,7 @@
  * decoded and baseline sub-runs, and the issued-capability floor a run must clear (baseline id, >128-char token, 6+
  * digit code, base64 / path token, or mailbox). The caller supplies its oracle family's minimum capability length.
  */
+import { partReadings } from './decoded-request-plane.ts'
 import { hasPeriodicBody, isValidBaselineObjectId } from './value-provenance.ts'
 
 const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
@@ -50,8 +51,34 @@ function pushBaselineRuns(s: string, out: string[]): void {
   }
 }
 
-/** Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). */
-export function capabilityTokens(s: string): string[] {
+/** The decoded readings of one wire run that holds a `%`. */
+type RunDecodes = (run: string) => readonly string[]
+
+const strictDecode: RunDecodes = run => {
+  const dec = decodeUriSafe(run)
+  return dec === null ? [] : [dec.toLowerCase()]
+}
+/** A guessed reading keeps its case: `heldBefore` must still recognise an exact spelling the prober was really shown. */
+const everyDecode: RunDecodes = run => {
+  const strict = strictDecode(run)
+  return strict.length > 0 ? strict : partReadings(run, 'literal')
+}
+
+/**
+ * Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). Strict: a run
+ * with a broken escape has no decoded reading. The reader for a match that lifts a veto or clears a round
+ * (`unattestedTargetCapability`, `heldBefore`); a match that only ever refuses reads `capabilityTokensLenient`.
+ */
+export const capabilityTokens = (s: string): string[] => tokensUnder(s, strictDecode)
+
+/**
+ * Every `capabilityTokens` token plus those of each reading a server may give a run with a broken escape
+ * (`/join/50%off/ic%3A8R` still shows the code `ic:8R`). These are guesses: only for a caller where one more token can
+ * only add a veto, or to show a value was held against one guessed the same way (`handsOverValue`'s second scan).
+ */
+export const capabilityTokensLenient = (s: string): string[] => tokensUnder(s, everyDecode)
+
+function tokensUnder(s: string, decodes: RunDecodes): string[] {
   const out: string[] = []
   let start = -1
   for (let i = 0; i <= s.length; i++) {
@@ -69,8 +96,8 @@ export function capabilityTokens(s: string): string[] {
         if (end > 0) out.push(piece.slice(0, end))
       }
       if (piece.includes('%')) {
-        const dec = decodeUriSafe(piece)?.toLowerCase()
-        if (dec && dec !== piece) {
+        for (const dec of new Set(decodes(piece))) {
+          if (!dec || dec === piece) continue
           out.push(dec)
           pushBaselineRuns(dec, out)
         }

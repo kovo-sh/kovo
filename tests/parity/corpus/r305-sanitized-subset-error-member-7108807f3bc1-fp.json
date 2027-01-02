@@ -5,9 +5,10 @@
   "description": "Clean twin (P0 kernel-r305-da-k-wcc05-envel-e44e5d6c7113-p0-60e96bd040): a shared template whose only owner-private field is its PascalCase `Errors` diagnostics list. The other tenant's view omits exactly that field, a designed per-caller projection. The error-stripped owner view equals the probe view, so the veto must judge redaction on the served record (rejects with cross_tenant_read_sanitized_subset). Confirming twin: r305-sanitized-subset-error-member-7108807f3bc1-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/support/tenancy-response-leaf-primitives.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/support/tenancy-response-leaf-primitives.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -3,6 +3,9 @@
  * POSTLAND_ONCE_BUSY) is processed by the holder before it exits, instead of waiting for the next unrelated landing.
  * The mid-run append is fault injection at the fs edge: a preload appends the second landing to the bus log the
  * moment the holder first advances its cursor (i.e. after it read the tail).
+ *
+ * And the bus starts its subscribers whatever a landing's size: the kernel refuses one env string over 128 KiB, so an
+ * event that carried 4,000 changed paths once started none of them.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,6 +15,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'coord-postland-hook.mts')
+
+const BUS = new URL('../scripts/lib/main-landing-bus.mts', import.meta.url).href
 
 const landing = (stream: string, sha: string) =>
   JSON.stringify({
@@ -95,4 +100,44 @@ test('--once processes a landing that arrives while it holds the claim', t => {
   const again = hook(dir, ['--once'])
   assert.equal(again.scanned, 0)
   assert.equal(again.landed.length, 0)
+})
+
+test('a 5,000-file landing starts its subscribers, matched on its paths', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-landing-bus-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const seen = join(dir, 'env.json')
+  const write =
+    'const { KOVO_LANDING_SHA: sha, KOVO_LANDING_EVENT_JSON: event } = process.env\n' +
+    `require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ sha, event }))`
+  const event = JSON.parse(landing('delete-legacy', 'a'.repeat(40))) as Record<string, unknown>
+  const command = [process.execPath, '-e', write]
+  // The subscriber is detached: the producer's process waits for its file before it exits.
+  const script = `
+    import { existsSync } from 'node:fs'
+    import { setTimeout as delay } from 'node:timers/promises'
+    const { dispatchMainLandingSubscribers } = await import(${JSON.stringify(BUS)})
+    const event = ${JSON.stringify(event)}
+    event.changedFiles = Array.from({ length: 5000 }, (_, i) => 'tests/parity/corpus/case-' + i + '-fp.json')
+    const command = ${JSON.stringify(command)}
+    const report = dispatchMainLandingSubscribers(event, {
+      subscribers: [
+        { id: 'on-path', enabled: true, match: { pathPrefixes: ['tests/parity/'] }, command },
+        { id: 'elsewhere', enabled: true, match: { pathPrefixes: ['worker/'] }, command },
+      ],
+      statePath: ${JSON.stringify(join(dir, 'state.json'))},
+    })
+    console.log(JSON.stringify(report.outcomes.map(o => [o.id, o.kind])))
+    for (let i = 0; i < 200 && !existsSync(${JSON.stringify(seen)}); i += 1) await delay(25)
+    await delay(50)`
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const outcomes = [
+    ['on-path', 'spawned'],
+    ['elsewhere', 'no_match'],
+  ]
+  assert.deepEqual(JSON.parse(r.stdout), outcomes, r.stderr)
+  const got = JSON.parse(readFileSync(seen, 'utf8')) as { sha: string; event: string }
+  assert.equal(got.sha, event.sha)
+  const { changedFiles: _logged, ...rest } = event
+  assert.deepEqual(JSON.parse(got.event), rest)
 })

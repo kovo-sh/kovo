@@ -4,7 +4,8 @@
  * Extracted from `StoreSession` (ledger `split` of `src/server/store-session.ts`). It owns:
  *  - inserting `events` rows (single lifecycle/audit events and broker-exchange batches);
  *  - publishing each inserted row as a typed `RunEventDto` (`v: 1`, `toRunEventDtoV1`) to `run:<id>`
- *    subscribers, plus the global `wake` signal;
+ *    subscribers, plus the global `wake` signal (except for the scheduler's own `run.wake_step_failed`
+ *    reports: waking on those would retry a persistent fault on the microtask queue forever);
  *  - message-thread notifications (`id: 0`, `kind: 'message'`, not persisted as an event row).
  *
  * Timing contract: every notification is queued with `DbContext.afterCommit`, so subscribers fire
@@ -16,7 +17,7 @@
 import type { EventEmitter } from 'node:events'
 import { sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/node-sqlite'
-import { toRunEventDtoV1, type RunEventDto } from '../../shared/run-events.ts'
+import { toRunEventDtoV1, WAKE_STEP_FAILED_EVENT_KIND, type RunEventDto } from '../../shared/run-events.ts'
 import { redact, redactJsonValue } from '../redact.ts'
 import { withBusyRetry, type DbContext } from './db-context.ts'
 import * as tables from './schema.ts'
@@ -50,6 +51,8 @@ export class RunEventSink {
   private readonly context: DbContext
   private readonly emitter: EventEmitter
   private readonly beforeStatement: () => void
+  /** Refused events by run: a report may be written long after the run ended, so only its deletion drops them. */
+  private readonly refused = new Map<string, number>()
   private insertStatement: ReturnType<typeof prepareEventInsert> | undefined
 
   constructor(config: RunEventSinkConfig) {
@@ -62,15 +65,31 @@ export class RunEventSink {
 
   /** Persist one (redacted) run event and publish it after commit. */
   append(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}): EventRow {
-    const inserted = withBusyRetry(() => {
-      this.insertStatement ??= prepareEventInsert(this.db, this.workspaceId)
-      this.beforeStatement()
-      return this.insertStatement.get({
-        runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
+    let inserted: EventRow
+    try {
+      inserted = withBusyRetry(() => {
+        this.insertStatement ??= prepareEventInsert(this.db, this.workspaceId)
+        this.beforeStatement()
+        return this.insertStatement.get({
+          runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
+        })
       })
-    })
+    } catch (error) {
+      if (runId !== null) this.refused.set(runId, this.unstored(runId) + 1)
+      throw error
+    }
     this.publish([inserted])
     return inserted
+  }
+
+  /** How often an event of `runId` could not be stored since this store was opened. */
+  unstored(runId: string): number {
+    return this.refused.get(runId) ?? 0
+  }
+
+  /** `runId` was deleted. */
+  forget(runId: string): void {
+    this.refused.delete(runId)
   }
 
   /** Persist pre-redacted event drafts in one statement (exchange batches) and publish after commit. */
@@ -115,7 +134,7 @@ export class RunEventSink {
       for (const row of rows) {
         if (row.runId) this.emitter.emit('run:' + row.runId, toRunEventDtoV1(row, row.runId))
       }
-      this.emitter.emit('wake')
+      if (rows.some(row => row.kind !== WAKE_STEP_FAILED_EVENT_KIND)) this.emitter.emit('wake')
     })
   }
 

@@ -20,6 +20,7 @@ import type { ReplayVerificationResult } from '../replay/replay-verifier.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { Run } from '../../store.ts'
 import { confirmedCvssOf } from '../confirmed-finding-copy.ts'
+import { confirmedDispatchOf, UNDECLARED_OPERATIONS } from '../confirmed-dispatch.ts'
 import { confirmedFindingFingerprint, resolveConfirmedOpId } from '../confirmed-finding-identity.ts'
 
 function alignFindingForEvidence(
@@ -37,43 +38,17 @@ function alignFindingForEvidence(
   return { ...finding, cwe: label.cwe, category: label.category }
 }
 
-export function buildTier3VerifyGateReq(
-  spec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }>,
-  label: string,
-) {
-  return {
-    origin: spec.probeStep.request.origin,
-    method: spec.probeStep.request.method,
-    pathAndQuery: spec.probeStep.request.pathAndQuery,
-    personaHandle: spec.probeStep.request.persona ?? null,
-    rationale: `[rce_proof:${spec.proofMode}] ${label} for "${spec.title}"`,
-    requestPreview: JSON.stringify(
-      { proofMode: spec.proofMode, controlStep: spec.controlStep, probeStep: spec.probeStep },
-      null,
-      2,
-    ),
-    bodyPreview:
-      spec.probeStep.request.textBody ??
-      (spec.probeStep.request.jsonBody !== undefined
-        ? JSON.stringify(spec.probeStep.request.jsonBody)
-        : null),
-    hasMultipart: false,
-    isRceProof: true,
-  }
-}
-
 /**
  * Returns true when this run has live runtime verification available (`kovo_verify` supported by
- * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 or `prepared`
- * audit). On live-target runtime runs, static AST pattern matches cannot distinguish hardened/decoy
+ * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 audit). On live-target runtime runs, static AST pattern matches cannot distinguish hardened/decoy
  * controls from runtime-confirmable contract violations and must be recorded as `code_audit_suspect`
  * facts + proved with `kovo_verify` rather than persisted as findings.
  */
 export function isLiveRuntimeVerificationRun(
-  run: Pick<Run, 'capabilityTier' | 'sourceMode'>,
+  run: Pick<Run, 'capabilityTier'>,
   supportsVerifyScript: boolean,
 ): boolean {
-  return supportsVerifyScript && run.capabilityTier > 0 && run.sourceMode !== 'prepared'
+  return supportsVerifyScript && run.capabilityTier > 0
 }
 
 /** D2: needs_review note when a replay's confirmed ProofReceipt class has no canonical taxonomy entry. */
@@ -226,6 +201,23 @@ function confirmedRequestsFor(
   ]
 }
 
+/** The pairs that chose the handler, read off the replayed wire alone (`''`: no exchange hit the endpoint). */
+function replayedDispatchOf(
+  { exchanges }: Pick<ReplayVerificationResult, 'exchanges'>,
+  endpoint: string,
+  method: string | null,
+): string {
+  const hit = exchanges.findLast(
+    e => e.pathAndQuery === endpoint && (method === null || e.method.toUpperCase() === method),
+  )
+  if (!hit) return ''
+  const cited = exchanges.map(e => ({
+    ...{ origin: e.origin, method: e.method, pathAndQuery: e.pathAndQuery, headers: e.reqHeaders },
+    body: e.reqBody && !e.reqBody.truncated ? e.reqBody.text : null,
+  }))
+  return confirmedDispatchOf(hit, cited, { kind: 'unrecorded' }, UNDECLARED_OPERATIONS)
+}
+
 /**
  * R2-H-14 / H-18 / R3-11: Canonical CWE + accepted CWE family for a verified ProofReceipt
  * `vulnClass`, derived directly from `src/vuln-taxonomy.ts`. Confirmed finding CWE/category must
@@ -323,6 +315,7 @@ export function bindConfirmedFindingIdentity(
         endpoint,
         method,
         opId,
+        dispatch: replayedDispatchOf(replay, endpoint, method),
         // A declarative replay names its inputs in model-written spec fields, which attest no mutated input.
         mutation: { kind: 'unrecorded' },
       })

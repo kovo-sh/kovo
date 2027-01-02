@@ -1,6 +1,6 @@
 /**
  * kovo-dispatch hot-resume merge repair (`--auto-repair <N>`): the attempt loop of one merge-failed row
- * (`runAutoRepair`), the rebase it starts from and the re-dispatch pool. `repairMergeFailedRow` (kovo-dispatch-dag.mjs)
+ * (`runAutoRepair`), the rebase it starts from and the re-dispatch pool. `repairMergeFailedRow` (kovo-dispatch-dag-repair.mts)
  * wires it to the plan, the landing gate and the repair worker.
  *
  * Auto-repair: a mechanical merge bounce (see `classifyMergeFailure`) rebases `agents/<stream>` onto
@@ -30,9 +30,9 @@ import {
   buildRepairPrompt,
   type RepairTier,
 } from './kovo-dispatch-repair-brief.mts'
+import { planAttemptSalvage } from './kovo-dispatch-repair-claim.mts'
 import { preflightIndexLock, type GitRunner } from './kovo-dispatch-stale-index-lock.mts'
 import {
-  MAX_UNRELATED_FLAKE_REMERGES,
   UNRELATED_GATE_FLAKE,
   remergeUnrelatedFlake,
   type BranchFiles,
@@ -54,6 +54,7 @@ import {
   type KernelScope,
 } from './merge-gate-phases.mts'
 import type { BranchLeaseDerivation } from './merge-train-orphan-derived-lease.mts'
+import { FORMATTER_NO_VERDICT } from './pre-gate-oxfmt-sha.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 
 /** Reasons a clean rebase alone resolves (re-merge without a worker). */
@@ -89,6 +90,8 @@ export interface RebaseInput {
 /** The merge result fields the loop reads (merge-train / merge-batch / merge-stream producers, untyped .mjs). */
 type RepairMerge = NonNullable<Parameters<typeof classifyMergeResult>[0]> & {
   readonly logPath?: string | null
+  /** `preEnqueueMerge`'s warning lines of a failed pre-queue check. */
+  readonly preEnqueueSlowTests?: readonly string[]
 }
 interface RepairOutcome {
   readonly exit: number | null
@@ -124,10 +127,14 @@ interface AutoRepairDeps {
   readonly kernelScope: KernelScope | undefined
   readonly branchFiles: () => BranchFiles
   readonly deriveLease: () => BranchLeaseDerivation
+  /** Other live streams' holds, read anew for the salvage of every attempt. */
+  readonly leaseHolders: escalate.LeaseHolders
   readonly mainRedLocked: (row: RepairRow) => Promise<RedMainHold | boolean> | RedMainHold | boolean
   readonly kernelFlakeRetry?: (row: RepairRow) => kernelFlake.KernelFlakeRetry
   readonly revertNamedDeletions?: () => NamedDeletionRepair
   readonly lease?: readonly string[] | null
+  /** The dispatch was stopped (DAG_ABORT): asked before every step that starts something. */
+  readonly isStopped?: () => boolean
   readonly say?: Say
 }
 
@@ -186,7 +193,8 @@ export function rebaseStreamOntoMain({
  * `remerge(row, { flakeRetry })` / `redispatch(row, prompt, attempt)` -> `{ exit, detail, merge }`, `reformat(row)` ->
  * `runPreGateOxfmtAll` verdict, `deriveLease()` -> an unleased bounded round's `deriveBranchLease` verdict.
  * A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
- * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker.
+ * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker, and one no pool
+ * node could format (FORMATTER_NO_VERDICT) stops the loop: a host fault is never an LLM repair.
  * A pre-enqueue `stale-revert` bounce first tries `revertNamedDeletions()` once (kovo-dispatch-gate-repair.mts
  * `repairNamedStaleDeletions`): a `revert_of` verdict re-merges for $0; a `stop` falls through unchanged.
  * `mainRedLocked(current)` (the bounce about to be repaired) is re-read before every attempt: while main is red
@@ -197,6 +205,9 @@ export function rebaseStreamOntoMain({
  * row is returned still merge-failed. A main-alone probe `fault` is transient, never a verdict: it is re-probed at once
  * (main-health-verdict.mts never caches a fault); only a fault the re-probe repeats defers (`trigger=fault`, unknown =
  * red), and the deferred row's red-main wait keeps re-probing every poll. `mainRedLocked` may return a Promise.
+ * Each attempt's salvage (`planAttemptSalvage`: failing test files it may edit besides the branch's own) is planned from
+ * `current`, the failure that attempt repairs. A later brief gets an earlier attempt's files only as `earlierFiles`.
+ * `isStopped()` ends the loop before its next step (AUTO_REPAIR_STOP reason=aborted); the row stays merge-failed.
  */
 export async function runAutoRepair(
   row: RepairRow,
@@ -209,26 +220,37 @@ export async function runAutoRepair(
     kernelScope,
     branchFiles,
     deriveLease,
+    leaseHolders,
     mainRedLocked,
     kernelFlakeRetry = kernelFlake.KERNEL_FLAKE_RETRY_UNWIRED,
     revertNamedDeletions = NAMED_DELETION_REPAIR_UNWIRED,
     lease = null,
+    isStopped = () => false,
     say = () => {},
   }: AutoRepairDeps,
 ): Promise<RepairRow> {
   const agentDocsOnly = escalate.agentDocsOnlyLease(lease) // Neon-authored: never escalates off Gemini
   let current: RepairRow = row
   let repaired = 0
-  let flakeRemerges = 0 // $0 unrelated-flake re-merges (<= MAX_UNRELATED_FLAKE_REMERGES)
+  let flakeRemerged = false // one $0 unrelated-flake re-merge per row
   let kernelFlakeRetried = false // kernel-branch-flake-retry.mts: one same-head re-enqueue per row
   let revertOfTried = false // one $0 named-deletion Revert-of commit per row
   let opusRepairs = 0
   let boundedRounds = 0 // kovo-dispatch-gate-repair.mts rounds spent on unclassified (`unknown`) bounces
+  const salvagedFiles = new Set<string>() // test files a brief of this row already allowed
   // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
   let tier: RepairTier = { model: row.model ?? null, effort: row.effort ?? null }
   let escalation: escalate.RepairEscalation | null = null
   let fingerprint = escalate.repairFailureFingerprint(row)
+  const stopped = () => {
+    if (!isStopped()) return false
+    say(
+      `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=aborted (the dispatch was stopped)`,
+    )
+    return true
+  }
   for (let k = 1; k <= attempts; k++) {
+    if (stopped()) break
     let hold = await mainRedLocked(current)
     if (hold === 'fault') {
       say(
@@ -237,6 +259,7 @@ export async function runAutoRepair(
       )
       hold = await mainRedLocked(current)
     }
+    if (stopped()) break
     if (hold === HOST_DEPS_REASON) {
       say(
         `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${HOST_DEPS_REASON} ` +
@@ -246,21 +269,31 @@ export async function runAutoRepair(
     }
     if (deferAutoRepairOnRedMain(row.stream, k, () => hold, say))
       return { ...current, detail: REPAIR_DEFERRED_RED_MAIN, repaired }
+    const salvage = await planAttemptSalvage(row.stream, current.merge, {
+      holders: leaseHolders,
+      classify: merge => classifyMergeResult(merge), // kernel scope unknown: every hard stop stays armed
+      say,
+    })
+    if (stopped()) break
+    if (salvage && salvage.merge !== current.merge) {
+      current = { ...current, merge: salvage.merge } // an `unknown` bounce with its failing tests restored
+      fingerprint = escalate.repairFailureFingerprint(current)
+    }
     const text = current.merge?.summary || current.merge?.line || ''
     const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
     if (verdict.reason === UNRELATED_GATE_FLAKE) {
-      const again = flakeRemerges >= MAX_UNRELATED_FLAKE_REMERGES
       const next = await remergeUnrelatedFlake(row, verdict as UnrelatedGateFlakeVerdict, {
-        again,
+        again: flakeRemerged,
         remerge,
         say,
       })
-      flakeRemerges += 1
+      flakeRemerged = true
       current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
       if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
-      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerges bounds it
+      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerged bounds it to once
       continue
     }
+    if (salvage) say(escalate.autoSalvageLogLine(row.stream, salvage.plan))
     if (current.merge?.preEnqueueReason === STALE_REVERT_REASON && !revertOfTried) {
       revertOfTried = true
       const fix = revertNamedDeletions()
@@ -336,6 +369,7 @@ export async function runAutoRepair(
     if (opus) opusRepairs += 1
     if (bounded) boundedRounds += 1
     const rb = await rebase(row)
+    if (stopped()) break
     if (!rb.ok && !rb.conflict) {
       // Never repair, re-merge or re-gate on the pre-rebase tree: a non-conflict rebase failure is a hard stop.
       say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=rebase-failed (${rb.note})`)
@@ -346,22 +380,42 @@ export async function runAutoRepair(
       const why = fmt.reason ? ` reason=${fmt.reason}` : ''
       say(`[kovo-dispatch] AUTO_REPAIR_OXFMT job=${row.stream} fixed=${fmt.fixed ? 1 : 0}${why}`)
     }
+    if (fmt?.reason === FORMATTER_NO_VERDICT) {
+      say(
+        `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${FORMATTER_NO_VERDICT} ` +
+          '(no pool node formatted the branch: a host fault, never an LLM repair)',
+      )
+      break
+    }
+    if (stopped()) break
     const summary = extractMergeErrorSummary(text)
     const phaseTails = formatGatePhaseTails(text)
+    const lent = salvage?.plan.kind === 'salvage' ? salvage.plan.lease : null
     const prompt = bounded
       ? bounded.brief
       : opus
         ? buildOpusReviewRepairPrompt(row.branch, p0, { stream: row.stream, rebaseNote: rb.note })
         : buildRepairPrompt({
-            ...row,
-            ...verdict,
+            stream: row.stream,
+            branch: row.branch,
+            reason: verdict.reason,
             summary,
+            slowTests: current.merge?.preEnqueueSlowTests,
+            failedTests:
+              current.merge?.preEnqueueReason === 'fast-test'
+                ? current.merge.preEnqueueFailedFiles
+                : undefined,
             phaseTails,
             rebase: rb,
             attempt: k,
             attempts,
             touchesKernel: kernelScope?.touchesKernel !== false, // unknown scope: Parity-case rule stays armed
+            autoSalvage: lent && {
+              ...lent,
+              earlierFiles: [...salvagedFiles].filter(f => !lent.files.includes(f)),
+            },
           })
+    for (const f of lent?.files ?? []) salvagedFiles.add(f)
     const brief = escalation ? `${prompt}\n\n${escalate.buildEscalationBrief(escalation)}` : prompt
     const next =
       fmt?.fixed || (REBASE_ONLY.has(verdict.reason) && rb.ok)

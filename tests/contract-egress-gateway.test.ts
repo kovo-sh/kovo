@@ -17,7 +17,7 @@
  *     Wave-2B migration allowlist (strictly forbidding `persona-auth.ts`, `scoped-browser.ts`, and any
  *     new file from bypassing `EgressGateway`).
  */
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -436,6 +436,7 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowOrigin: labOrigins,
       // B5: local-lab DNS names reach loopback/private only as explicitly granted origins.
@@ -517,6 +518,7 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: false,
       allowOrigin: () => true,
       resolveHost: async host => {
@@ -785,14 +787,12 @@ const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = {
 }
 
 /**
- * The only production forwards of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`, the live turn
- * driver relays the run graph's `providerSeams` (whose every production source is pinned below), and the pool hands each
+ * The only production forwards of a test seam: the live turn driver relays the run graph's `providerSeams` (whose every production source is pinned below), and the pool hands each
  * attempt the seams its own caller passed.
  */
 const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = {
   'src/server/engine/live-turn-driver.ts': 1,
   'src/server/runtime/llm/provider-core-pool.ts': 1,
-  'src/server/runtime/llm/provider.ts': 1,
 }
 
 /**
@@ -823,7 +823,7 @@ describe('Contract: provider egress cannot be bypassed via production ProviderOp
     assert.deepEqual(built.timeouts, { kind: 'policy' })
   })
 
-  test('src/server never passes a ProviderTestSeams argument outside the allowlisted judge-port forward', () => {
+  test('src/server never passes a ProviderTestSeams argument outside the allowlisted forwards', () => {
     const seen: Record<string, number> = {}
     const violations: string[] = []
     for (const absPath of collectServerTsFiles(join(repoRoot, 'src/server'))) {

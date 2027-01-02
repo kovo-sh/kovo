@@ -50,6 +50,7 @@ import {
   H2UnavailableError,
   isH2ProtocolFailure,
   normalizeH2ResponseHeaders,
+  watchH2EndStream,
 } from './transport-h2.ts'
 import type { Http2PoolEntry } from './transport-h2.ts'
 import { exchangeHttp1, originFormOf, rawHeaderCustody, urlDialPort } from '../egress/gateway-http1.ts'
@@ -62,7 +63,6 @@ import {
   wireFailureOf,
   withEgressFloor,
 } from '../egress/wire-stream.ts'
-import type { WirePhase } from '../egress/wire-stream.ts'
 import { attachRefCountedWaiter } from '../../core/async/ref-counted-flight.ts'
 import type { RefCountedFlight, RefCountedWaiterPolicy } from '../../core/async/ref-counted-flight.ts'
 
@@ -298,27 +298,27 @@ function exchangeH2(
   { session, stream }: { session: ClientHttp2Session; stream: ClientHttp2Stream },
 ): Promise<RawHttpResponse> {
   return new Promise<RawHttpResponse & ResponseWireCustody>((resolve, reject) => {
-    let settled = false
-    let phase: WirePhase = 'headers'
+    let phase: 'headers' | 'body' | 'settled' = 'headers'
+    const endStreamSeen = watchH2EndStream(stream) // before any response frame can arrive
     const tls = session.socket instanceof TLSSocket ? extractTlsMetadata(session.socket, url.hostname) : undefined
     const egressIp = socketEgressIp(session.socket), egress = egressIp ? { egressIp } : {} // real socket, never a fallback
     const finish = () => {
-      settled = true
+      phase = 'settled'
       signal.removeEventListener('abort', onAbort)
     }
     const fail = (err: unknown) => {
-      if (settled) return
+      if (phase === 'settled') return
       finish()
       reject(err)
     }
     const onAbort = () => {
       stream.close(8 /* NGHTTP2_CANCEL */)
-      fail(wireAbortReason(signal, phase))
+      if (phase !== 'settled') fail(wireAbortReason(signal, phase))
     }
     signal.addEventListener('abort', onAbort, { once: true })
 
     stream.once('response', (rawHeaders, _flags, rawPairs) => {
-      if (settled) return
+      if (phase === 'settled') return
       try {
         phase = 'body'
         const status = Number(rawHeaders[':status'] ?? 0)
@@ -330,8 +330,9 @@ function exchangeH2(
           stream.close(8 /* NGHTTP2_CANCEL */)
           return
         }
-        collectH2Body(stream, { method, status }, headers, bodyCapOf(options), options.wholeBodyMaxBytes ?? null).then(read => {
-          if (settled) return
+        const whole = options.wholeBodyMaxBytes ?? null
+        collectH2Body(stream, endStreamSeen, { method, status }, headers, bodyCapOf(options), whole).then(read => {
+          if (phase === 'settled') return
           finish()
           resolve({ status, ...read, ...custody }) // every field forwarded: H2 matches H1
         }, fail)

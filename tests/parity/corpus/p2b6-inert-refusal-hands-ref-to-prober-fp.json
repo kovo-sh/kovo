@@ -5,8 +5,7 @@
   "description": "P-2b-6 rejecting pin for the inert-refusal window reading (`tenancy-window-grant.ts`): as `r305-c10v15-handle-veto-anon-refused-search-tp`, but the refused anonymous lookup hands on a fresh reference value that the prober then presents on its read, so the refusal may have relayed a grant handle and is no inert hop: never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-window-grant.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

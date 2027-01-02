@@ -1,140 +1,178 @@
-// Gate-v5 worker container hygiene: create→start failures, aborts and abandoned
-// `created` containers must never outlive the operation that made them.
-//
-// The stub-runner tests are deterministic and Docker-free; the final test is
-// Docker-gated (the release gate runs it with the daemon available) and proves
-// reclaim works against real `created` containers without touching fresh ones.
+/**
+ * The worker container on a real engine: how it is locked down, what its shell can reach, and that no container outlives the
+ * operation that made it. Its create arguments and the clean-up logic without an engine are in
+ * `v4-m3-worker-sast-templates.test.ts`.
+ *
+ * Gate: only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or worker image fails every test.
+ */
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test, { before } from 'node:test'
 import { promisify } from 'node:util'
+import { MOUNTS } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import { LinuxWorkerBackend, dockerCliRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { createSuiteBMockRepo } from './v3-fullstack-lab/mock-repo.ts'
 
 const execFile = promisify(execFileCb)
 
+const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
+const skip = REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
+const image = new LinuxWorkerBackend().workerImage
+
+before(async () => {
+  // Rejects with the engine's own words when the daemon or the image is missing.
+  if (REQUIRE_DOCKER) await execFile('docker', ['image', 'inspect', image], { timeout: 5_000 })
+})
+
 const job = () => ({ assignmentId: randomUUID(), files: [], command: 'true', outputs: [] as string[] })
 
-type Call = { args: string[]; input?: string }
-
-function stubDocker(handler: (args: string[], signal: AbortSignal) => Promise<string> | string) {
-  const calls: Call[] = []
-  const runner = async (args: string[], signal: AbortSignal, input?: string) => {
-    calls.push({ args, input })
-    return handler(args, signal)
-  }
-  return { calls, runner }
+function makeTempDir(t: test.TestContext, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  chmodSync(dir, 0o755)
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
 }
 
-const isCmd = (call: Call, ...head: string[]) => head.every((h, i) => call.args[i] === h)
-const rmTargets = (calls: Call[]) => calls
-  .filter(c => isCmd(c, 'container', 'rm', '--force'))
-  .flatMap(c => c.args.slice(3).filter(arg => !arg.startsWith('--')))
+test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 10001, v3 limits, air-gapped shell_exec', { skip }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-v3-worker-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const reposDir = join(root, 'repos')
+  mkdirSync(reposDir, { recursive: true })
+  createSuiteBMockRepo(reposDir)
+  const wsDir = join(root, 'ws')
+  mkdirSync(wsDir)
 
-async function dockerAvailable() {
-  try {
-    await execFile('docker', ['info', '--format', '{{.ServerVersion}}'], { timeout: 5_000 })
-    return true
-  } catch {
-    return false
-  }
-}
+  const backend = new LinuxWorkerBackend({ workspace: { id: 'v3-worker-ws', directory: wsDir } })
+  const assignmentId = randomUUID()
+  const abort = new AbortController()
+  const session = await backend.openSession(assignmentId, abort.signal, { reposDir })
+  t.after(() => session.close())
 
-test('worker lifecycle: create succeeds but start fails -> the container is removed before the call rejects', async () => {
-  const { calls, runner } = stubDocker(args => {
-    if (isCmd({ args }, 'container', 'ls')) return ''
-    if (isCmd({ args }, 'container', 'create')) return 'created'
-    if (isCmd({ args }, 'container', 'start')) throw new Error('daemon refused to start the container')
-    return ''
-  })
-  const backend = new LinuxWorkerBackend({ dockerRunner: runner })
-  await assert.rejects(() => backend.run(job(), AbortSignal.timeout(5_000)), /refused to start/)
-  const removed = rmTargets(calls)
-  assert.equal(removed.length, 1, 'exactly one rm --force must target the failed container')
-  assert.match(removed[0], /^kovo-[a-f0-9-]{36}$/)
-})
+  // `openSession` returns before the container is up; an answer from its shell means that it runs.
+  const first = await session.shellExec({ command: 'true', timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+  assert.equal(first.exitCode, 0)
+  const running = await execFile('docker', ['ps', '-q', '--filter', `label=dev.kovo.assignment=${assignmentId}`])
+  const containerId = running.stdout.trim()
+  assert.ok(containerId, 'session container must be running')
+  const inspect = JSON.parse((await execFile('docker', ['inspect', containerId])).stdout)[0]
+  const hc = inspect.HostConfig
+  assert.equal(hc.NetworkMode, 'none')
+  assert.equal(hc.ReadonlyRootfs, true)
+  assert.equal(hc.Privileged, false)
+  assert.deepEqual(hc.CapDrop, ['ALL'])
+  assert.ok((hc.SecurityOpt ?? []).some((o: string) => /no-new-privileges/.test(o)))
+  assert.equal(inspect.Config.User, '10001:10001')
+  assert.equal(hc.Memory, 1536 * 1024 * 1024)
+  assert.equal(hc.MemorySwap, 1536 * 1024 * 1024)
+  assert.equal(hc.NanoCpus, 2_000_000_000)
+  assert.equal(hc.PidsLimit, 256)
+  assert.match(hc.Tmpfs['/tmp'], /noexec/)
+  assert.match(hc.Tmpfs['/tmp'], /size=128m/)
+  const reposMount = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).find(m => m.Destination === '/repos')
+  assert.ok(reposMount, '/repos must be mounted')
+  assert.equal(reposMount.RW, false, '/repos must be read-only')
+  // Session mounts = repos + host-owned IPC plumbing, each with the manifest's RW policy (no extra host paths).
+  const sessionMounts = [MOUNTS.repos, MOUNTS.ipc].map(m => [m.target, !m.readonly]).sort()
+  const actualMounts = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).map(m => [m.Destination, m.RW]).sort()
+  assert.deepEqual(actualMounts, sessionMounts, 'only manifest session mounts may be bind-mounted')
 
-test('worker lifecycle: abort during start -> finally removes the created container', async () => {
-  const { calls, runner } = stubDocker((args, signal) => {
-    if (isCmd({ args }, 'container', 'ls')) return ''
-    if (isCmd({ args }, 'container', 'create')) return 'created'
-    if (isCmd({ args }, 'container', 'start')) {
-      return new Promise<string>((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-      })
-    }
-    return ''
-  })
-  const backend = new LinuxWorkerBackend({ dockerRunner: runner })
-  await assert.rejects(() => backend.run(job(), AbortSignal.timeout(50)))
-  assert.equal(rmTargets(calls).length, 1, 'an aborted startup must still remove the container')
-})
-
-test('worker lifecycle: created containers carry run, assignment, session and timestamp labels', async () => {
-  const { calls, runner } = stubDocker(args => {
-    if (isCmd({ args }, 'container', 'ls')) return ''
-    if (isCmd({ args }, 'container', 'create')) return 'created'
-    if (isCmd({ args }, 'container', 'start')) return JSON.stringify({ exitCode: 0, stdout: '', stderr: '', outputs: {} })
-    return ''
-  })
-  const backend = new LinuxWorkerBackend({ runId: 'run-gate-v5', dockerRunner: runner })
-  const raw = job()
-  await backend.run(raw, AbortSignal.timeout(5_000))
-  const create = calls.find(c => isCmd(c, 'container', 'create'))
-  assert.ok(create, 'create was invoked')
-  const labels = create!.args.flatMap((arg, i) => arg === '--label' ? [create!.args[i + 1]] : [])
-  const get = (name: string) => labels.find(l => l.startsWith(name + '='))?.slice(name.length + 1)
-  assert.equal(get('dev.kovo.run'), 'run-gate-v5')
-  assert.equal(get('dev.kovo.assignment'), raw.assignmentId)
-  assert.match(get('dev.kovo.session') ?? '', /^[a-f0-9-]{36}$/)
-  assert.ok(Number(get('dev.kovo.created-at')) > 0)
-})
-
-test('worker lifecycle: ownerless backends reclaim stale created containers but spare in-flight ones', async () => {
-  const staleName = 'kovo-' + randomUUID()
-  const freshName = 'kovo-' + randomUUID()
-  const staleId = 'a'.repeat(64)
-  const freshId = 'b'.repeat(64)
-  const now = Date.now()
-  const rows = [
-    `${staleId}\t${staleName}\t${now - 10 * 60_000}\t2026-11-22 02:00:00 -0800 PST`,
-    `${freshId}\t${freshName}\t${now}\t2026-11-22 02:00:00 -0800 PST`,
+  // Native shell_exec (python3 / node): no sockets, UID 10001, /repos read-only, timeout enforced.
+  const pyScript = [
+    'import os, socket',
+    'print("uid", os.getuid())',
+    's = socket.socket(); s.settimeout(1)',
+    'try:',
+    '    s.connect(("1.1.1.1", 80)); print("NET-REACHED")',
+    'except Exception as e:',
+    '    print("net-blocked", type(e).__name__)',
+    'try:',
+    '    open("/repos/northstar-app/pwned.txt", "w").write("x"); print("REPOS-WRITABLE")',
+    'except Exception as e:',
+    '    print("repos-readonly", type(e).__name__)',
   ].join('\n')
-  const { calls, runner } = stubDocker(args => {
-    if (isCmd({ args }, 'container', 'ls')) return rows
-    return ''
-  })
-  const backend = new LinuxWorkerBackend({ dockerRunner: runner })
-  await backend.reclaimInactive()
-  const removed = rmTargets(calls)
-  assert.deepEqual(removed, [staleId], 'only the aged created container is reclaimed')
-  assert.ok(!removed.includes(freshId))
-  assert.ok(!removed.includes(staleName), 'removal is by immutable id, not by name')
+  const shell = session.shellExec.bind(session)
+  const decoded = (src: string) => `"$(printf %s ${Buffer.from(src).toString('base64')} | base64 -d)"`
+  const py = await shell({ command: `python3 -c ${decoded(pyScript)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+  assert.equal(py.truncated, false)
+  assert.match(py.stdout, /uid 10001/)
+  assert.match(py.stdout, /net-blocked/)
+  assert.ok(!py.stdout.includes('NET-REACHED'))
+  assert.match(py.stdout, /repos-readonly/)
+
+  const nodeProbe =
+    "fetch('http://1.1.1.1', { signal: AbortSignal.timeout(1500) })" +
+    ".then(() => console.log('NET-REACHED'), () => console.log('net-blocked'))"
+  const node = await shell({ command: `node -e ${decoded(nodeProbe)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+  assert.match(node.truncated ? node.head : node.stdout, /net-blocked/)
+
+  const spin = await shell({ command: 'python3 -c "while True: pass"', timeoutMs: 2_000 }, AbortSignal.timeout(60_000))
+  assert.equal(spin.timedOut, true)
+})
+test('M3-T4: kovo-worker:v4 runs shell_exec as uid 10001 and denies network/RO-mount writes', { skip }, async (t) => {
+  const reposDir = makeTempDir(t, 'kovo-m3-sec-')
+  const appDir = join(reposDir, 'app')
+  mkdirSync(appDir, { recursive: true })
+  writeFileSync(join(appDir, 'index.ts'), 'export const ok = true\n')
+
+  const backend = new LinuxWorkerBackend()
+  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
+  t.after(() => session.close())
+
+  const probeSource = `
+import fs from 'node:fs';
+import net from 'node:net';
+let roErr = false;
+try { fs.writeFileSync('/repos/app/pwn.txt', 'x'); } catch { roErr = true; }
+const sock = net.connect({ host: '1.1.1.1', port: 80, timeout: 500 });
+sock.on('error', () => { process.stdout.write(JSON.stringify({ uid: process.getuid(), roErr, netBlocked: true })); });
+sock.on('connect', () => { process.stdout.write(JSON.stringify({ uid: process.getuid(), roErr, netBlocked: false })); sock.destroy(); });
+`
+  const encoded = Buffer.from(probeSource).toString('base64')
+  const scriptRes = await session.shellExec(
+    { command: `node --input-type=module -e "$(printf %s ${encoded} | base64 -d)"`, timeoutMs: 10_000 },
+    AbortSignal.timeout(15_000),
+  )
+  assert.equal(scriptRes.truncated, false)
+  const probe = JSON.parse(scriptRes.stdout) as { uid: number; roErr: boolean; netBlocked: boolean }
+  assert.equal(probe.uid, 10001)
+  assert.equal(probe.roErr, true)
+  assert.equal(probe.netBlocked, true)
 })
 
-test('worker lifecycle: reclaim is idempotent and concurrent callers share one sweep', async () => {
-  let lists = 0
-  const { calls, runner } = stubDocker(args => {
-    if (isCmd({ args }, 'container', 'ls')) {
-      lists += 1
-      return ''
-    }
-    return ''
-  })
-  const backend = new LinuxWorkerBackend({ dockerRunner: runner })
-  await Promise.all([backend.reclaimInactive(), backend.reclaimInactive(), backend.reclaimInactive()])
-  assert.equal(lists, 1, 'in-flight reclaim is coalesced')
-  await backend.reclaimInactive()
-  assert.equal(lists, 2, 'a later call sweeps again')
-  assert.equal(rmTargets(calls).length, 0)
-})
+test('shell_exec: >64 KiB output spills to scratch without terminating the worker session', { skip }, async () => {
+  const backend = new LinuxWorkerBackend({ runId: 'run-v6-verify-ipc' })
+  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(90_000))
+  const shell = session.shellExec.bind(session)
+  try {
+    // A genuinely large output: the combined stream spills to the worker scratch (head/tail + outputPath) instead of
+    // tripping the host's 64 KiB NDJSON line guard.
+    const large = await shell({ command: 'head -c 100000 /dev/zero | tr "\\0" a', timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+    assert.equal(large.exitCode, 0)
+    assert.equal(large.truncated, true)
+    assert.equal(large.totalBytes, 100_000)
+    assert.ok(large.truncated && large.outputPath.startsWith('/'), 'spilled output carries its scratch locator')
 
-test('worker lifecycle (docker): abandoned created container is reaped, fresh created container survives', async t => {
-  if (!(await dockerAvailable())) {
-    t.skip('Docker daemon unavailable')
-    return
+    const alive = await shell({ command: 'echo still-alive', timeoutMs: 10_000 }, AbortSignal.timeout(30_000))
+    assert.equal(alive.exitCode, 0)
+    assert.equal(alive.truncated ? alive.head : alive.stdout, 'still-alive\n')
+
+    const timedOut = await shell({ command: 'sleep 30', timeoutMs: 1_200 }, AbortSignal.timeout(30_000))
+    assert.equal(timedOut.exitCode, 124)
+    assert.equal(timedOut.timedOut, true)
+
+    const afterTimeout = await shell({ command: 'echo alive-after-timeout', timeoutMs: 10_000 }, AbortSignal.timeout(30_000))
+    assert.equal(afterTimeout.exitCode, 0)
+    assert.equal(afterTimeout.truncated ? afterTimeout.head : afterTimeout.stdout, 'alive-after-timeout\n')
+  } finally {
+    await session.close()
   }
-  const image = 'kovo-worker:v4'
+})
+
+test('worker lifecycle (docker): abandoned created container is reaped, fresh created container survives', { skip }, async t => {
   const staleName = 'kovo-' + randomUUID()
   const freshName = 'kovo-' + randomUUID()
   const now = Date.now()
@@ -152,36 +190,23 @@ test('worker lifecycle (docker): abandoned created container is reaped, fresh cr
   })
   const backend = new LinuxWorkerBackend()
   const list = async (name: string) => (await execFile('docker', ['container', 'ls', '--all', '--no-trunc', '--filter', 'name=^' + name + '$', '--format', '{{.ID}}'], { timeout: 5_000 })).stdout.trim()
-  // Reaping is best-effort: under a loaded daemon a create can still be settling when the
-  // sweep lists containers, and `docker rm` is intentionally non-fatal. Poll the same
-  // operation the production 30 s sweep performs rather than asserting a single pass.
-  let stale = ''
-  for (let attempt = 0; attempt < 15; attempt += 1) {
+  // `docker rm` is best-effort in a sweep, so the production sweep runs again until the engine no longer lists it.
+  const hung = AbortSignal.timeout(60_000)
+  do {
+    hung.throwIfAborted()
     await backend.reclaimInactive()
-    stale = await list(staleName)
-    if (!stale) break
-    await new Promise(resolve => setTimeout(resolve, 1_000))
-  }
-  assert.equal(stale, '', 'aged created container must be reaped')
+  } while (await list(staleName) !== '')
   assert.notEqual(await list(freshName), '', 'a fresh created container may be an in-flight create from another stream')
 })
 
 async function containersForAssignment(assignmentId: string) {
-  try {
-    const { stdout } = await execFile('docker', [
-      'container', 'ls', '--all', '--filter', `label=dev.kovo.assignment=${assignmentId}`, '--format', '{{.ID}} {{.Names}} {{.Status}}',
-    ], { timeout: 5_000 })
-    return stdout.trim()
-  } catch {
-    return ''
-  }
+  const { stdout } = await execFile('docker', [
+    'container', 'ls', '--all', '--filter', `label=dev.kovo.assignment=${assignmentId}`, '--format', '{{.ID}} {{.Names}} {{.Status}}',
+  ], { timeout: 5_000 })
+  return stdout.trim()
 }
 
-test('worker lifecycle (docker): normal completion leaves no container behind', async t => {
-  if (!(await dockerAvailable())) {
-    t.skip('Docker daemon unavailable')
-    return
-  }
+test('worker lifecycle (docker): normal completion leaves no container behind', { skip }, async () => {
   const backend = new LinuxWorkerBackend()
   const raw = job()
   const result = await backend.run(raw, AbortSignal.timeout(60_000))
@@ -189,11 +214,7 @@ test('worker lifecycle (docker): normal completion leaves no container behind', 
   assert.equal(await containersForAssignment(raw.assignmentId), '', 'a completed worker must be removed')
 })
 
-test('worker lifecycle (docker): forced start failure removes the created container exactly once', async t => {
-  if (!(await dockerAvailable())) {
-    t.skip('Docker daemon unavailable')
-    return
-  }
+test('worker lifecycle (docker): forced start failure removes the created container exactly once', { skip }, async () => {
   let createSeen = false
   let removed = 0
   const runner = async (args: string[], signal: AbortSignal, input?: string) => {
@@ -210,11 +231,7 @@ test('worker lifecycle (docker): forced start failure removes the created contai
   assert.equal(await containersForAssignment(raw.assignmentId), '', 'a failed startup must not leak its container')
 })
 
-test('worker lifecycle (docker): double-close and abort never throw "removal already in progress"', async t => {
-  if (!(await dockerAvailable())) {
-    t.skip('Docker daemon unavailable')
-    return
-  }
+test('worker lifecycle (docker): double-close and abort never throw "removal already in progress"', { skip }, async () => {
   const backend = new LinuxWorkerBackend()
   const raw = job()
   const session = await backend.openSession(raw.assignmentId, AbortSignal.timeout(30_000))
@@ -227,6 +244,5 @@ test('worker lifecycle (docker): double-close and abort never throw "removal alr
   const aborted = await backend.openSession(abortAssignment, controller.signal)
   controller.abort(new Error('scope revoked'))
   await aborted.close().catch(() => undefined)
-  await new Promise(resolve => setTimeout(resolve, 250))
   assert.equal(await containersForAssignment(abortAssignment), '', 'an aborted session must not leak its container')
 })

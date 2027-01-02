@@ -5,7 +5,8 @@
   "description": "Delete-mode E2 post-probe pin (independent R3-05 review, second round). The tenant-B attacker deletes a tenant-A note it already holds out of band (soft-delete app), then its own trash list, recorded only AFTER the probe, returns that note (its own id, tenant-a, private canary). A delete never newly exposes the victim object to the attacker, and host seq is completion-ordered, so the post-probe sighting is prior entitlement and must reject `attacker_already_entitled` on `attacker_trash`. A mutation-mode post-probe skip in E2 confirms this transcript. Removing the trash list confirms (tests/boundary-witness-pre-probe-seq.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

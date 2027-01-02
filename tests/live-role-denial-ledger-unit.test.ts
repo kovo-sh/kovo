@@ -1,7 +1,6 @@
 /**
  * `LiveRoleDenialLedger` unit contract: same-tenant owner-control vs member-variant denial pairing, fail-closed for
- * anonymous / cross-tenant / header-parity mismatches, typed-denied 2xx envelopes, page denials, member-alive
- * readbacks, and truncation telemetry at the pair ceiling.
+ * anonymous / cross-tenant / header-parity mismatches, typed-denied 2xx envelopes, page denials, and truncation telemetry at the pair ceiling.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -9,14 +8,12 @@ import { test } from 'node:test'
 import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
-  personaCustodyIdentifiers,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import {
   type SequentialDenialExchange,
   pairSequential,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -46,7 +43,6 @@ const withCounter = (maxPairs?: number) => {
   const counts = new Map<string, number>()
   const ledger = new LiveRoleDenialLedger({
     count: c => counts.set(c, (counts.get(c) ?? 0) + 1),
-    custodyOf: () => [],
     ...(maxPairs !== undefined ? { maxPairs } : {}),
   })
   return { ledger, counts }
@@ -68,7 +64,6 @@ test('same-tenant owner 200 vs member 403 pairs and fires the counter (credentia
   assert.equal(p!.memberExchangeId, m.exchangeId)
   assert.equal(p!.memberStatus, 403)
   assert.equal(p!.tenant, 'acme')
-  assert.equal(p!.memberAliveExchangeId, null)
   assert.equal(counts.get(LIVE_DENIAL_LEDGER_PAIRS_RECORDED), 1)
   // Re-feeding the same differential never duplicates the pair.
   recordSequential(ledger, member())
@@ -179,41 +174,6 @@ test('page denial: GET owner 200 vs member 302 to a different path; self-redirec
   assert.equal(ledger.pairs()[0]?.memberStatus, 302)
 })
 
-test('memberAlive: the first custody-anchored GET 2xx by the member after its denial back-fills its pairs', () => {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: k => (k === 'member' ? ['m@x.test'] : []) })
-  recordSequential(ledger, ex({}))
-  recordSequential(ledger, member())
-  assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
-  // C50: no custody anchor in the body (any key names): ignored.
-  recordSequential(
-    ledger,
-    ex({
-      credKey: 'member',
-      pathAndQuery: '/api/me',
-      responseBody: JSON.stringify({ id: 7, email: 'other@x.test' }),
-    }),
-  )
-  assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
-  const alive = ex({
-    credKey: 'member',
-    pathAndQuery: '/api/me',
-    responseBody: JSON.stringify({ user: { id: 7, contact: 'm@x.test' } }),
-  })
-  recordSequential(ledger, alive)
-  assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)
-  assert.deepEqual(ledger.witnesses()[0]?.memberCustody, ['m@x.test'])
-  // A later anchored read never overwrites the first one.
-  recordSequential(
-    ledger,
-    ex({
-      credKey: 'member',
-      pathAndQuery: '/api/me',
-      responseBody: JSON.stringify({ userId: 'u7', username: 'm@x.test' }),
-    }),
-  )
-  assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)
-})
-
 test('pair ceiling drops further pairs and emits truncation telemetry; dispose clears state', () => {
   const { ledger, counts } = withCounter(1)
   recordSequential(ledger, ex({}))
@@ -224,39 +184,4 @@ test('pair ceiling drops further pairs and emits truncation telemetry; dispose c
   ledger.dispose()
   assert.equal(ledger.pairsRecorded, 0)
   assert.equal(ledger.pairs().length, 0)
-})
-
-test('run persona custody: JWT `sub` of the vault secret / minted session; opaque tokens attest none', () => {
-  const jwt = (sub: string): string =>
-    [{ alg: 'none', typ: 'JWT' }, { sub }]
-      .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
-      .concat('sig')
-      .join('.')
-  const persona = (over: Partial<ResolvedPersona>): ResolvedPersona => ({
-    id: 'member',
-    handle: 'member',
-    roleLabel: 'member',
-    originAllowlist: [ORIGIN],
-    authKind: 'bearer',
-    headerName: null,
-    secret: 'opaque-member-token',
-    canaryMarkers: [],
-    ...over,
-  })
-  assert.deepEqual(personaCustodyIdentifiers(undefined), [])
-  assert.deepEqual(personaCustodyIdentifiers(persona({})), [])
-  assert.deepEqual(personaCustodyIdentifiers(persona({ secret: jwt('u_m1') })), ['u_m1'])
-  assert.deepEqual(personaCustodyIdentifiers(persona({ secret: `Bearer ${jwt('u_m2')}` })), [
-    'u_m2',
-  ])
-  assert.deepEqual(
-    personaCustodyIdentifiers(
-      persona({
-        authKind: 'login',
-        secret: jwt('u_s2'),
-        session: { headerType: 'bearer', value: jwt('u_s3'), adapterUsed: 'json' },
-      }),
-    ),
-    ['u_s2', 'u_s3'],
-  )
 })

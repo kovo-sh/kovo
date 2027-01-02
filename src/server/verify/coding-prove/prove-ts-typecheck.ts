@@ -1,7 +1,7 @@
 /**
  * The `type_error` facts of a script-text preflight refusal (`layer: verify`; SDK v2 hop 1c): the static check of
- * `prove-script-preflight.ts` (the V8 compile, then the `kovo.d.ts` SDK-surface `tsc` pass of `prove-ts-preflight.ts`)
- * refuses a never-runnable script BEFORE Round 1 with zero requests sent; this module turns that refusal's
+ * `prove-script-preflight.ts` (the V8 compile, then the `kovo.d.ts` SDK-surface `tsc` pass `prove-ts-preflight.ts` runs
+ * off-thread) refuses a never-runnable script BEFORE Round 1 with zero requests sent; this module turns that refusal's
  * `ProveDiagnostic` into the worker-facing shape:
  *   - `at`: `script:<line>:<col>` of the refused token (1-based, the script as written: annotation erasure keeps
  *     lines and columns, `stripRoundScriptTypes`);

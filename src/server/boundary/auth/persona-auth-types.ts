@@ -4,13 +4,16 @@
  * `persona-auth.ts` facade.
  */
 
+import { assertNever } from '../../../shared/run-status.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthBrowserDriver, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth-types.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import type { ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { IsolatedPersonaTarget } from './isolated-mint-target.ts'
+import type { EndSignInWrites } from './sign-in-marks.ts'
 import type {
   MintedPersonaSession,
   PersonaCookieRecord,
@@ -20,10 +23,25 @@ import type {
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { PersonaLoginAdapter, PersonaLoginConfig } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import type { SignInObservation } from './sign-in-observation.ts'
+import type { AccountAnswer } from './account-answers.ts'
+import type { FailedRenewal, SignInFailure } from './sign-in-failure.ts'
+import type { HeldBackRequest, UnopenedPage } from './sign-in-seen.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import type { Result } from '../../core/fx/result.ts'
+
+/** Whether a sign-in browser may connect to a host, and the addresses the host has now. */
+export interface HostSafety {
+  readonly safe: boolean
+  readonly addresses: readonly string[]
+}
+
+/** The lookup of the host failed, so its addresses are not known. */
+export interface HostLookupFailure {
+  readonly kind: 'dns_failed'
+  readonly reason: string
+}
 
 export type PersonaAuthErrorCode =
   | 'CAPTCHA_DETECTED'
@@ -32,13 +50,13 @@ export type PersonaAuthErrorCode =
   | 'UNSUPPORTED_ADAPTER'
   /** Kovo's credential origin policy refused the destination before any credential left the host. */
   | 'ORIGIN_REFUSED'
-  /** The app or its identity provider throttled the sign-in ({@link PersonaRateLimitedError}). */
+  /** The app or its identity provider throttled the sign-in. */
   | 'RATE_LIMITED'
   | 'AUTH_FAILED'
 
 /**
- * A typed sign-in failure. The auth manager that throws it and the RPC handler that reads it live in different module
- * copies of one server process, so `instanceof` answers from a process-wide tag (`module-copy-brand.ts`).
+ * A sign-in failure that has no name in `SignInFailure`. The auth manager that throws it and the RPC handler that reads it live
+ * in different module copies of one server process, so `instanceof` answers from a process-wide tag (`module-copy-brand.ts`).
  */
 export class PersonaAuthError extends Error {
   static {
@@ -46,48 +64,34 @@ export class PersonaAuthError extends Error {
   }
 
   readonly code: PersonaAuthErrorCode
-  /** What a browser sign-in saw when it failed (`sign-in-observation.ts`); null for every other sign-in. */
-  readonly observation: SignInObservation | null
 
-  constructor(
-    code: PersonaAuthErrorCode,
-    message: string,
-    observation: SignInObservation | null = null,
-  ) {
+  constructor(code: PersonaAuthErrorCode, message: string) {
     super(message)
     this.name = 'PersonaAuthError'
     this.code = code
-    this.observation = observation
   }
 }
 
-/** A throttled sign-in: nothing was learned about the credentials; `retryAfterSec` is the wait the server asked for. */
-export class PersonaRateLimitedError extends PersonaAuthError {
-  static {
-    brandAcrossModuleCopies(this, 'PersonaRateLimitedError')
-  }
-
-  /** Seconds the server asked to wait; null when it named no wait. */
-  readonly retryAfterSec: number | null
-
-  constructor(
-    message: string,
-    retryAfterSec: number | null,
-    observation: SignInObservation | null = null,
-  ) {
-    super('RATE_LIMITED', message, observation)
-    this.retryAfterSec = retryAfterSec
-  }
-}
+/** `unchanged`: a local credential re-read found the bytes already served, so nothing was renewed upstream. */
+export type Renewal = 'renewed' | 'unchanged'
 
 /**
  * Adapter session renewer. `recovery` tells the run refresher what a rejection leaves: `credential_login` — the
  * renewer is a distinct grant (e.g. a refresh-token POST), so a full credential login can still recover; `none` — the
  * renewer already repeats the adapter's own login/re-mint, so the rejection is surfaced without a duplicate attempt.
- * `'unchanged'` = a local credential re-read found the bytes already served: nothing was renewed upstream.
+ * A rejection it can name is a {@link FailedRenewal}: signing in again helps against none of these.
  */
-export type PersonaSessionRenewer = ((signal?: AbortSignal) => Promise<void | 'unchanged'>) & {
+export type PersonaSessionRenewer = ((
+  signal?: AbortSignal,
+  /** Why the session is renewed; without a word the credential in use counts as refused. */
+  trigger?: RefreshTrigger,
+) => Promise<Result<Renewal, FailedRenewal>>) & {
   readonly recovery: 'credential_login' | 'none'
+  /**
+   * When the session has to be renewed next, asked anew after each renewal; absent: at `refreshIntervalSec`. `lookNow` is called
+   * when its page received something new before that.
+   */
+  readonly nextRenewalAtMs?: (lookNow: () => void) => number
 }
 
 export interface AuthenticateResult {
@@ -105,6 +109,12 @@ export interface AuthenticateResult {
    * drove no page.
    */
   pageGets: readonly string[]
+  /** Requests of the signed-in page whose answer named the account (`account-answers.ts`); empty as for `pageGets`. */
+  accountAnswers: readonly AccountAnswer[]
+  /** What Kovo kept the page of the sign-in from sending although the account signed in; empty as for `pageGets`. */
+  heldBack: readonly HeldBackRequest[]
+  /** The last page of the browser that signed in, when it did not open; null when it did, and for a sign-in that drove no page. */
+  unopenedPage: UnopenedPage | null
   /** Composite v6 session (cookies/headers/storage bundle) for per-worker clone seeding. */
   session?: MintedPersonaSession
 }
@@ -112,9 +122,16 @@ export interface AuthenticateResult {
 /**
  * What a completed browser sign-in does with its signed-in page before the browser closes: nothing, or one step on that
  * page (`persona-checkout.ts`). The step reports its own outcome and never throws: the session is already captured.
+ * `keep_open`: a session that ends by itself is renewed by its own page (`signed-in-page.ts`), so the browser stays until
+ * `until` aborts or the kill switch trips; any other closes. `changedByRun`: the page is not opened again at that address.
  */
 export type AfterSignIn =
   | { readonly kind: 'close' }
+  | {
+      readonly kind: 'keep_open'
+      readonly until: AbortSignal
+      readonly changedByRun: (url: URL) => boolean
+    }
   | { readonly kind: 'use_page'; readonly run: (page: AuthBrowserPage) => Promise<void> }
 
 export const CLOSE_AFTER_SIGN_IN: AfterSignIn = Object.freeze({ kind: 'close' })
@@ -128,8 +145,8 @@ export interface ValidatedCredentialTarget {
 }
 
 /**
- * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab` on a
- * lab-enabled server (`KOVO_ALLOW_LOCAL_LAB=1`); even then plaintext reaches only exactly allowlisted lab origins
+ * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab`;
+ * even then plaintext reaches only exactly allowlisted lab origins
  * (`isLabCredentialOrigin`). Every other project is `https_only`.
  */
 export type CredentialPlaintextGrant = 'https_only' | 'local_lab'
@@ -165,12 +182,32 @@ export type RefreshTrigger =
       readonly reason: 'preflight_expired' | 'periodic_cadence' | 'state_restore_invalidation'
     }
 
-/** One upstream renewal committed to a run's pool entry (never an out-of-band `rotate()`). */
+/**
+ * Aborted once a request of the scan, which needs a session and waits for it, asks for a sign-in: at its start, or when it joins one that
+ * the clock began.
+ */
+export type RequestAsks = AbortSignal
+
+/** Whether a request waits for the renewal that `trigger` asks for, and not only the clock. */
+export function asksForRequest(trigger: RefreshTrigger): boolean {
+  if (trigger.kind === 'expiry') return true
+  switch (trigger.reason) {
+    case 'preflight_expired':
+    case 'periodic_cadence':
+      return false
+    case 'state_restore_invalidation':
+      return true
+    default:
+      return assertNever(trigger.reason, 'RefreshTrigger')
+  }
+}
+
+/** One new login of a run's pool entry: a sign-in or an upstream renewal (never an out-of-band `rotate()`). */
 export interface PersonaPoolRotation {
   readonly handle: string
   readonly generation: CredentialGeneration
   readonly session: MintedPersonaSession
-  readonly trigger: RefreshTrigger
+  readonly trigger: RefreshTrigger | { readonly kind: 'sign_in' }
 }
 
 /**
@@ -213,14 +250,20 @@ export interface PersonaSessionRegistration {
   session: MintedPersonaSession
   allowlist: readonly string[]
   /** Upstream renewer (adapter refresh closure or full re-authentication), bound to its run's own cancellation. */
-  refresh?: () => Promise<MintedPersonaSession | 'unchanged' | null>
+  refresh?: (trigger: RefreshTrigger, requestAsks: RequestAsks) => Promise<RenewedSession>
   /** Optional run namespace so concurrent runs sharing a handle never overwrite each other. */
   runId?: string
   /** Optional tenant scope for kill-switch enforcement on background/on-demand refreshes. */
   tenantId?: string | null
   /** Optional callback invoked when an upstream refresh fails. */
-  onRefreshError?: (error: unknown) => void
+  onRefreshError?: (why: RenewalError) => void
 }
+
+/** What the upstream renewer of a pool entry ends with; null: it stored no session. */
+export type RenewedSession = Result<MintedPersonaSession | 'unchanged' | null, SignInFailure>
+
+/** Why a renewal failed: a failure with a name, or what was thrown. */
+export type RenewalError = SignInFailure | { readonly kind: 'threw'; readonly error: unknown }
 
 export interface PersonaSessionClone {
   readonly id: string
@@ -294,6 +337,9 @@ export interface PersonaAuthStrategyDeps {
     label: string,
     options?: { requireResolution?: boolean },
   ): Promise<ValidatedCredentialTarget>
+  /** `AuthBrowserPorts.beginWrites` where this login's requests go: the live target, or its lab fork. */
+  readonly beginWrites: (origins: Iterable<string>) => EndSignInWrites
+  /** A request that may write has its mark until it is answered (`sign-in-marks.ts`). */
   credentialFetch(
     url: string,
     init: RequestInit,
@@ -313,7 +359,7 @@ export interface PersonaAuthStrategyDeps {
   browserHostSafety(
     origin: string,
     policy: AuthOriginPolicy,
-  ): Promise<{ safe: boolean; addresses: string[] }>
+  ): Promise<Result<HostSafety, HostLookupFailure>>
   createFormLoopbackProxy(params: {
     /** The project's tenant: a trip of its kill switch severs the proxy. */
     tenantId: string | null
@@ -340,12 +386,14 @@ export interface CredentialAuthRequest {
   readonly email: string
   readonly password: string
   readonly targetOrigin: string
-  /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
+  /** `local_lab` only for a local-lab project (see `CredentialPlaintextGrant`). */
   readonly plaintext: CredentialPlaintextGrant
   /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
   readonly signIn: PersonaSignIn
   /** Only a browser login has a page to use; the `json` adapter signs in without one. */
   readonly afterSignIn: AfterSignIn
+  /** What each change waits for that the page makes at the lab's Firestore, and who marks it: the run that signs in, if there is one. */
+  readonly changeTurns: ChangeTurns
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean

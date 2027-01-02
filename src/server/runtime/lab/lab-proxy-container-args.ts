@@ -10,6 +10,7 @@ import {
 } from './lab-proxy-spec.ts'
 import { LAB_BRIDGE_POOL_CIDR } from './sandbox-rule-dns.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
+import { LOGGED } from './sandbox-rule-log-driver.ts'
 
 // ===========================================================================
 // Writable database overlays & container run argv
@@ -190,7 +191,7 @@ export function buildSyntheticEnvArgs(
   extraInternalEnv: Record<string, string> = {},
 ): string[] {
   const synthetic = new Map<string, string>(
-    Object.entries({ PORT: String(internalPort), HOST: '0.0.0.0', KOVO_LAB: '1' }),
+    Object.entries({ PORT: String(internalPort), HOST: '0.0.0.0' }),
   )
   for (const [k, v] of Object.entries(env ?? {})) {
     if (!SAFE_ENV_KEY.test(k) || isForbiddenLabEnvEntry(k, String(v))) {
@@ -232,6 +233,12 @@ export interface LabContainerRunArgsInput {
   networkAliases?: string[]
   /** Docker `--entrypoint` override (Compose `entrypoint`). */
   entrypoint?: string
+  /** Docker `--workdir` (Compose `working_dir`); the image's own `WORKDIR` when undeclared. */
+  workingDir?: string
+  /** Docker `--hostname` (Compose `hostname`). */
+  hostname?: string
+  /** Docker `--init` (Compose `init: true`). */
+  init?: boolean
   /** Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`); validated fail-closed by {@link labOwnerLabelArgs}. */
   extraLabels?: Readonly<Record<string, string>>
   resolver: LabContainerResolver
@@ -293,6 +300,9 @@ export function labOwnerLabelArgs(ownerLabels: Readonly<Record<string, string>>)
   return args
 }
 
+/** The folder that Kovo itself mounts in memory on every lab container it boots; the app never declared it. */
+export const LAB_BOOT_TMPFS_TARGET = '/tmp'
+
 /** Pure builder for the `docker run` argv; exported so security invariants are unit-testable. */
 export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): string[] {
   const imageName = assertSafeLabImageReference(
@@ -322,8 +332,9 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   for (const alias of aliases) args.push('--network-alias', alias)
   if (input.resolver.kind === 'lab_sinkhole') args.push('--dns', input.resolver.ip)
   args.push('--user', containerUser, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges')
+  args.push(...LOGGED)
   if (input.readOnly !== false) args.push('--read-only')
-  args.push('--tmpfs', '/tmp:rw,nosuid,nodev,size=64m')
+  args.push('--tmpfs', `${LAB_BOOT_TMPFS_TARGET}:rw,nosuid,nodev,size=64m`)
   for (const spec of input.writableTmpfs ?? []) args.push('--tmpfs', spec)
   args.push(
     '--memory',
@@ -338,6 +349,9 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   for (const label of labels) args.push('--label', label)
   args.push(...ownerLabelArgs)
   if (input.entrypoint) args.push('--entrypoint', input.entrypoint)
+  if (input.workingDir !== undefined) args.push('--workdir', input.workingDir)
+  if (input.hostname !== undefined) args.push('--hostname', input.hostname)
+  if (input.init === true) args.push('--init')
   args.push(
     ...buildSyntheticEnvArgs(input.internalPort, input.env, input.extraEnv),
     ...input.mountArgs,

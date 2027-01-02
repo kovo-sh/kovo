@@ -19,18 +19,19 @@ import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { rootCauseField } from './kovo-dispatch-compact-output.mts'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { KERNEL_REVIEW_FAILED, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
-import { kernelLaneChain, kernelReviewModeOf } from './kernel-async-post-review.mts'
 import { SNIPER_POLL_INTERVAL_MS, runSniperVerifyGate } from './kovo-dispatch-sniper-verify.mts'
 import {
   defaultGit,
+  reviewMemoPreservedLine,
   runKernelReviewOverlap,
-  startPreEnqueueChild,
+  startPreEnqueueCheck,
 } from './kovo-dispatch-kernel-overlap.mts'
-import { reviewMemoPreservedLine } from './kovo-dispatch-pre-r305-static-gate.mts'
+import { startKernelReview } from './kovo-dispatch-kernel-steps.mts'
 import { jobDoneHeavyRunner, withPreGateOxfmtLock } from './job-done-offload.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withoutMergeLockLease } from './kovo-dispatch-merge-lock.mjs'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import { mergeJobEnv } from './merge-train-operator-drop.mts'
 import {
   extractOpusFindings,
   parseOpusFindingsText,
@@ -43,7 +44,7 @@ import { preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { PROVE_FLIP_INFRA_FAULT, runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
-import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
+import { flakeRechecks } from './kovo-dispatch-flake-rechecks.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
@@ -55,7 +56,9 @@ import {
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
-import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
+import { formattedHead, parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
+import { hostParked } from './host-parked.mts'
+import { preGateOxfmtOnPool } from './pool-oxfmt.mts'
 import {
   extractMergeErrorSummary,
   MERGE_FAILED,
@@ -130,23 +133,15 @@ export function buildMergeBatchCommand(branches) {
 }
 
 /**
- * One `merge-stream.sh <branch>` run. NEVER wrap it in `withMergeLock`: merge-stream.sh runs its
- * speculative pre-gate outside the repo-wide merge lock and takes that lock itself only to land
- * (a lease handed to it would be inherited and serialize the whole gate; ancestry alone never is).
+ * `[file, args, options]` of one `merge-stream.sh <branch>` child (lease-free env), logging MERGE_START. Run it only
+ * off the event loop (`runMergeStreamOffLoop`, `runRepairMerge`), never through spawnSync. NEVER wrap it in
+ * `withMergeLock`: merge-stream.sh runs its speculative pre-gate outside the repo-wide merge lock and takes that lock
+ * itself only to land (a lease handed to it would be inherited and serialize the whole gate; ancestry alone never is).
  */
-export function runMergeStream(
-  branch,
-  { repoRoot, env, spawnSync = nodeSpawnSync, say = () => {}, label },
-) {
-  const r = spawnSync(...mergeStreamSpawnArgs(branch, { repoRoot, env, say, label }))
-  return mergeStreamOutcome(branch, r, { env, say })
-}
-
-/** `[file, args, options]` of one `merge-stream.sh <branch>` child (lease-free env), logging MERGE_START. */
 export function mergeStreamSpawnArgs(branch, { repoRoot, env, say, label }) {
   const cmd = buildMergeCommand(branch)
   say(`[kovo-dispatch] MERGE_START ${label ?? `branch=${branch}`} cmd=${cmd.join(' ')}`)
-  const env1 = ensureKovoTmpEnv(withoutMergeLockLease(env))
+  const env1 = mergeJobEnv(ensureKovoTmpEnv(withoutMergeLockLease(env)), branch) // an operator drop since we started holds
   return [cmd[0], cmd.slice(1), { cwd: repoRoot, env: env1, encoding: 'utf8', maxBuffer: 64 << 20 }]
 }
 
@@ -262,62 +257,78 @@ export function oxfmtBase(job, base) {
  * restore a clean tree at that HEAD). Unfixable legacy line failures are reported as `legacy=<n>` for the
  * merge gate. Never throws and never fails the job. Returns `{ fixed, reason, files, legacy }`. Runs under the
  * host-wide `pre-gate-oxfmt` post-job lock.
+ * On a parked host (host-parked.mts: no npm packages) one pool node formats `job.branch` instead and the branch
+ * moves to its commit (pool-oxfmt.mts); no answer is `reason: FORMATTER_NO_VERDICT`, never `clean`.
  */
 export function runPreGateOxfmtAll(job, deps = {}) {
   const { env = process.env, say = () => {}, spawnSync = nodeSpawnSync, git = defaultGit } = deps
-  // Host-wide concurrency 1 (job-done-offload.mts): a DAG burst never stacks local oxfmt subprocesses.
-  return withPreGateOxfmtLock(() => {
-    const exists = deps.exists ?? existsSync
-    const wt = job.localWorktree
-    let files = []
-    let legacy = 0
-    const done = (fixed, reason) => {
-      const tail = `${fixed ? ` files=${files.length}` : ''}${reason ? ` reason=${reason}` : ''}${legacy ? ` legacy=${legacy}` : ''}`
-      say(`[kovo-dispatch] PRE_GATE_OXFMT job=${job.stream} fixed=${fixed ? 1 : 0}${tail}`)
-      return { fixed, reason, files, legacy }
-    }
-    if (job.mode !== 'implement' || !job.branch || !wt || !exists(wt))
-      return done(false, 'no-worktree')
-    if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
-      return done(false, 'not-on-branch')
-    const head = git(wt, ['rev-parse', 'HEAD'])
-    if (head.code !== 0 || !head.stdout) return done(false, 'no-head')
-    if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
-    const base = oxfmtBase(job, deps.base)
-    // Drift detection, the write + re-check and the kernel-file policy: the ONE shared primitive.
-    const plan = detectOxfmtDrift(wt, base, { spawnSync, env })
-    if (plan.kind === 'error') return done(false, 'check-error')
-    legacy = plan.legacy
-    const md = planMarkdownFix(wt, base, { git, spawnSync, env })
-    if (!md.ok) return done(false, `markdown-${md.error}`)
-    if (plan.drifted.length === 0 && md.drifted.length === 0)
-      return done(false, plan.clean ? 'clean' : 'legacy-lines-only')
-    // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
-    const restore = reason => {
-      git(wt, ['reset', '-q', '--hard', head.stdout])
-      const back =
-        git(wt, ['rev-parse', 'HEAD']).stdout === head.stdout &&
-        git(wt, ['diff', '--quiet', 'HEAD']).code === 0
-      return done(false, back ? reason : `${reason}+rollback-failed`)
-    }
-    const fmtFailure = writeOxfmtDrift(wt, base, plan.drifted, { spawnSync, env })
-    const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
-    const diff = git(wt, ['diff', '--name-only'])
-    if (diff.code !== 0) return restore('diff-failed')
-    const changed = diff.stdout.split('\n').filter(Boolean)
-    if (changed.length === 0) return done(false, 'write-noop')
-    const allowed = new Set([...plan.drifted, ...md.drifted])
-    if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
-    if (!mdOk || fmtFailure !== null) return restore('still-failing')
-    const ident = git(wt, ['config', 'user.email']).stdout
+  const report = r => {
+    const tail = `${r.fixed ? ` files=${r.files.length}` : ''}${r.reason ? ` reason=${r.reason}` : ''}${r.legacy ? ` legacy=${r.legacy}` : ''}`
+    say(`[kovo-dispatch] PRE_GATE_OXFMT job=${job.stream} fixed=${r.fixed ? 1 : 0}${tail}`)
+    return r
+  }
+  const repoRoot = deps.repoRoot ?? job.localWorktree
+  // The formatting commit in `cwd`: the host's identity (its own when git has none configured) and message.
+  const signed = cwd => ({
+    ident: git(cwd, ['config', 'user.email']).stdout
       ? []
-      : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
-    if (git(wt, ['add', '--', ...changed]).code !== 0) return restore('add-failed')
-    if (git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', PRE_GATE_OXFMT_MSG]).code !== 0)
-      return restore('commit-failed')
-    files = changed
-    return done(true, null)
-  }, env)
+      : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost'],
+    message: PRE_GATE_OXFMT_MSG,
+  })
+  // Host-wide concurrency 1 (job-done-offload.mts): a DAG burst never stacks local oxfmt subprocesses.
+  const here = () =>
+    withPreGateOxfmtLock(() => {
+      const exists = deps.exists ?? existsSync
+      const wt = job.localWorktree
+      let files = []
+      let legacy = 0
+      const done = (fixed, reason) => ({ fixed, reason, files, legacy })
+      if (job.mode !== 'implement' || !job.branch || !wt || !exists(wt))
+        return done(false, 'no-worktree')
+      if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
+        return done(false, 'not-on-branch')
+      const head = git(wt, ['rev-parse', 'HEAD'])
+      if (head.code !== 0 || !head.stdout) return done(false, 'no-head')
+      if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
+      const base = oxfmtBase(job, deps.base)
+      // Drift detection, the write + re-check and the kernel-file policy: the ONE shared primitive.
+      const plan = detectOxfmtDrift(wt, base, { spawnSync, env })
+      if (plan.kind === 'error') return done(false, 'check-error')
+      legacy = plan.legacy
+      const md = planMarkdownFix(wt, base, { git, spawnSync, env })
+      if (!md.ok) return done(false, `markdown-${md.error}`)
+      if (plan.drifted.length === 0 && md.drifted.length === 0)
+        return done(false, plan.clean ? 'clean' : 'legacy-lines-only')
+      // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
+      const restore = reason => {
+        git(wt, ['reset', '-q', '--hard', head.stdout])
+        const back =
+          git(wt, ['rev-parse', 'HEAD']).stdout === head.stdout &&
+          git(wt, ['diff', '--quiet', 'HEAD']).code === 0
+        return done(false, back ? reason : `${reason}+rollback-failed`)
+      }
+      const fmtFailure = writeOxfmtDrift(wt, base, plan.drifted, { spawnSync, env })
+      const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
+      const diff = git(wt, ['diff', '--name-only'])
+      if (diff.code !== 0) return restore('diff-failed')
+      const changed = diff.stdout.split('\n').filter(Boolean)
+      if (changed.length === 0) return done(false, 'write-noop')
+      const allowed = new Set([...plan.drifted, ...md.drifted])
+      if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
+      if (!mdOk || fmtFailure !== null) return restore('still-failing')
+      const { ident, message } = signed(wt)
+      if (git(wt, ['add', '--', ...changed]).code !== 0) return restore('add-failed')
+      if (git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', message]).code !== 0)
+        return restore('commit-failed')
+      files = changed
+      return done(true, null)
+    }, env)
+  if (job.mode !== 'implement' || !job.branch || !repoRoot || hostParked(env).kind === 'open')
+    return report(here())
+  const { branch } = job
+  const base = oxfmtBase(job, deps.base)
+  const asked = { repoRoot, branch, base, env, git, say, signed: () => signed(repoRoot), here }
+  return report(preGateOxfmtOnPool(asked, deps.ports))
 }
 
 export async function runJobDone(argv, deps = {}) {
@@ -455,9 +466,16 @@ export async function runJobDone(argv, deps = {}) {
       git: deps.git ?? defaultGit,
       env,
       inLease: fileInLease,
+      say,
+      runHeavy: jobDoneHeavyRunner(), // the brief's exit_commands leave a `local`-disabled host (job-done-offload.mts)
     }
     const outcome = await classifyNoCommits(
-      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
+      {
+        ...job,
+        promptFile: job.promptFile ?? null,
+        lease: job.lease ?? null,
+        alreadyFixedAfterSha: job.alreadyFixedAfterSha ?? null,
+      },
       markers.resultText,
       ncDeps,
     )
@@ -494,7 +512,7 @@ export async function runJobDone(argv, deps = {}) {
 
   // Pre-merge gates on a clean exit-0 implement branch: oxfmt + review chain (fail closed) + pre-enqueue check.
   // R3-05 kernel lane with auto-merge: oxfmt runs FIRST (reviewed bytes === merged bytes), then the review chain
-  // and the pre-enqueue check run concurrently on that head and BOTH must pass (kovo-dispatch-kernel-overlap).
+  // and every other check run concurrently on that head and ALL must pass (kovo-dispatch-kernel-overlap).
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
     // A critical job's review session and pre-enqueue picks take the P0 placement path (pool-scheduler-priority).
     const laneEnv = withPlacementLane(env, job.placementLane)
@@ -508,16 +526,24 @@ export async function runJobDone(argv, deps = {}) {
     // Scratch-worktree failures (pre-gate oxfmt / pre-enqueue) report git's own exit + stderr, never just "failed".
     const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
     // worker-exec already formatted exactly this tip (PRE_GATE_OXFMT_SHA): no scratch worktree + oxfmt re-run here.
+    // Its formatted head goes on to the enqueue autofix, which never formats that head again.
+    let formatted = null
     const preGate = () => {
       const bound = preGateOxfmtBinding(job, parsePreGateOxfmtSha(logText), {
         git,
         repoRoot: ctx.repoRoot,
       })
-      if (bound.kind === 'skip') return say(bound.line)
-      return (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+      const at = { git, repoRoot: ctx.repoRoot }
+      if (bound.kind === 'skip') {
+        say(bound.line)
+        const base = job.baseSha ?? oxfmtBase(job)
+        formatted = formattedHead({ fixed: true, reason: null }, job.branch, base, at)
+        return
+      }
+      const outcome = (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+      formatted = formattedHead(outcome, job.branch, oxfmtBase(job), at)
     }
-    const runReview = () =>
-      (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
+    const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
     const preDeps = {
       repoRoot: ctx.repoRoot,
       git,
@@ -526,19 +552,14 @@ export async function runJobDone(argv, deps = {}) {
     }
     // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR. One
     // verdict per failed result: the R3-05 overlap's pre-review recheck and failPre never re-run the same files.
-    const recheckFn = deps.recheckPreEnqueueFlake ?? recheckPreEnqueueFlake
-    const flakeVerdicts = new WeakMap()
-    const recheckFlake = pre => {
-      if (!flakeVerdicts.has(pre)) flakeVerdicts.set(pre, recheckFn(job, pre, preDeps))
-      return flakeVerdicts.get(pre)
-    }
+    const rechecks = (deps.flakeRechecks ?? flakeRechecks)(job, preDeps)
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
       // Only a recovered recheck (a ledgered pass) or a load flake (a ledgered merge-gate deferral) enqueues; anything
       // else (incl. capacity-timeout) is a repairable merge-failed row: a same-head enqueue would be refused on the
       // ledgered FAIL and dropped.
-      const { kind } = recheckFlake(pre)
+      const { kind } = rechecks.now(pre)
       if (kind !== 'recovered' && kind !== 'load-flake') mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
@@ -557,58 +578,57 @@ export async function runJobDone(argv, deps = {}) {
       ? (deps.proofGtEnqueueGates ?? runProofGtEnqueueGates)(job, preDeps)
       : { kind: 'pass' }
     const formatFirst = Boolean(job.autoMerge && job.kernelLane)
-    if (formatFirst && proofGt.kind === 'pass') preGate()
-    // The ~seconds post-merge lane (R305-POST-MERGE-POLICY a) runs serially: only a synchronous reviewer overlaps.
-    const overlap = formatFirst && kernelReviewModeOf(job) === 'sync'
+    if (formatFirst && proofGt.kind === 'pass') {
+      preGate()
+      // ENQUEUE_AUTOFIX may move the branch (a style(autofix) commit), so it runs BEFORE the review attests a head: the
+      // tip the merge admission compares is the attested one (never MERGE_REFUSED_UNATTESTED).
+      const autofix = deps.enqueueAutofix ?? runEnqueueAutofix
+      autofix({ ...preDeps, branch: job.branch, sha: null, formatted })
+    }
     if (proofGt.kind === 'fail') mergeFailedRow(proofGt.failure)
     else if (proofGt.kind !== 'pass')
       Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
-    else if (job.kernelReview && overlap) {
-      const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
+    else if (formatFirst) {
+      const startPre = deps.startPreEnqueue ?? startPreEnqueueCheck
+      const reviewDeps = { ...gateDeps, git, reviewFailureDetail: KERNEL_REVIEW_FAILED }
       const both = await runKernelReviewOverlap(job, {
-        runReview,
+        startReview: onRepair =>
+          (deps.startKernelReview ?? startKernelReview)(job, { ...reviewDeps, onRepair }),
         startPreEnqueue: lineSay => startPre(job, { ...preDeps, say: lineSay }),
-        preReviewGuard: deps.preReviewGuard,
-        preR305StaticGate: deps.preR305StaticGate,
-        recheckFlake,
+        rechecks,
         reviewFailureDetail: KERNEL_REVIEW_FAILED,
         git,
         repoRoot: ctx.repoRoot,
+        env: laneEnv,
         say,
       })
       switch (both.preReview.kind) {
-        case 'failed': // confirmed (already rechecked): the typed pre-enqueue row auto-repair routes; no review ran
+        case 'failed': // for good (already rechecked): the typed pre-enqueue row auto-repair routes
           mergeFailedRow(both.preReview.failure)
           break
         case 'passed':
         case 'recovered-after-flake': // a recovered recheck was reviewed like a first-try pass
         case 'load-flake-deferred': // a wall-cap load flake was reviewed; the merge gate re-gates its tests
           failPre(both.pre)
-          const memoKept = reviewMemoPreservedLine(
-            job.stream,
-            both.review,
-            result.exit ? both.pre : null,
-          )
-          if (memoKept) say(memoKept)
-          if (!both.review.ok) failReview(both.review) // the review detail wins when both fail
-          else attest(both.review)
           break
         default:
           throw new Error(`job-done: unknown pre-review outcome ${JSON.stringify(both.preReview)}`)
       }
+      const memoKept = reviewMemoPreservedLine(
+        job.stream,
+        both.review,
+        result.exit ? both.pre : null,
+      )
+      if (memoKept) say(memoKept)
+      if (!both.review.ok) failReview(both.review) // the review detail wins when both fail
+      else attest(both.review)
     } else {
-      // ENQUEUE_AUTOFIX may move the branch (a style(autofix) commit): on the kernel lane it runs BEFORE the lane
-      // attests a head, and the pre-enqueue check is then bound to that head (a head-bound check never autofixes),
-      // so the tip the merge admission compares is the attested one (never MERGE_REFUSED_UNATTESTED).
-      if (formatFirst)
-        (deps.enqueueAutofix ?? runEnqueueAutofix)({ ...preDeps, branch: job.branch, sha: null })
       const review = job.kernelReview ? await runReview() : null
       if (review && !review.ok) failReview(review)
       else if (review) attest(review)
       if (result.exit === 0 && job.autoMerge) {
-        if (!formatFirst) preGate()
-        const bound = formatFirst && result.attestedHead ? { sha: result.attestedHead } : {}
-        failPre(preEnqueueCheckJob(job, { ...preDeps, ...bound }))
+        preGate()
+        failPre(preEnqueueCheckJob(job, { ...preDeps, formatted }))
       }
     }
   }

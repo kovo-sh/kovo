@@ -1,12 +1,12 @@
 import { createFileRoute, Link, notFound, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { projectData, removeProject, removeProjectAsset, testPersonaAuthAction } from '../actions.ts'
+import { projectData, removeProject, testPersonaAuthAction } from '../actions.ts'
 import { isRunDeleteBlocked } from '../shared/run-status.ts'
+import { leftOnDiskMessage } from '../components/left-on-disk.ts'
 import { Icon } from '../components/run/icons.tsx'
 import { formatCount } from '../components/run-state.ts'
 import { ProjectEditModal } from '../components/project/ProjectEditModal.tsx'
-import { ProjectGuardrailsTab } from '../components/project/ProjectGuardrailsTab.tsx'
-import { ProjectInventoryTab } from '../components/project/ProjectInventoryTab.tsx'
+import { ProjectLabTab } from '../components/project/ProjectLabTab.tsx'
 import { ProjectNewRunSheet } from '../components/project/ProjectNewRunSheet.tsx'
 import { ProjectOverviewTab } from '../components/project/ProjectOverviewTab.tsx'
 import { ProjectPersonasTab } from '../components/project/ProjectPersonasTab.tsx'
@@ -64,7 +64,8 @@ function normalizeSyncErrorCode(raw: string): SyncErrorCode {
 
 export const Route = createFileRoute('/projects/$projectId')({
   validateSearch: (search: Record<string, unknown>): ProjectSearch => ({
-    ...(isProjectTab(search.tab) ? { tab: search.tab } : {}),
+    // Set even when unknown: the router keeps a raw `?tab=` that is only left out, and a retired tab has no panel.
+    tab: isProjectTab(search.tab) ? search.tab : undefined,
     ...(search.newRun === '1' || search.newRun === 1 || search.newRun === true ? { newRun: '1' } : {}),
     ...(typeof search.syncError === 'string' && search.syncError.trim().length > 0
       ? { syncError: normalizeSyncErrorCode(search.syncError) }
@@ -78,7 +79,7 @@ export const Route = createFileRoute('/projects/$projectId')({
       return raw
     },
   },
-  loader: async ({ params }) => {
+  loader: async ({ params }): Promise<ProjectLoaderData> => {
     try {
       return await projectData({ data: { projectId: params.projectId } })
     } catch (err) {
@@ -132,13 +133,11 @@ function HeaderSeedSummary({ seeds }: { seeds: readonly string[] }) {
 const PROJECT_TABPANEL_ID = 'project-tabpanel'
 const projectTabId = (tab: ProjectTabId) => `project-tab-${tab}`
 
-/** Count noun for a tab's screen-reader label ("Inventory, 24 hosts"). */
+/** Count noun for a tab's screen-reader label ("Runs, 24 runs"). */
 const TAB_COUNT_NOUN: Partial<Record<ProjectTabId, [string, string]>> = {
   runs: ['run', 'runs'],
-  inventory: ['host', 'hosts'],
   personas: ['account', 'accounts'],
   sources: ['spec', 'specs'],
-  guardrails: ['write rule', 'write rules'],
 }
 
 /**
@@ -227,7 +226,7 @@ function ProjectTabStrip({ activeTab, tabCounts, onSelectTab }: {
           const isActive = activeTab === tab.id
           const count = tabCounts[tab.id]
           const noun = TAB_COUNT_NOUN[tab.id]
-          // Explicit name so the badge never fuses with the label ("Inventory24").
+          // Explicit name so the badge never fuses with the label ("Runs24").
           const accessibleName = typeof count === 'number'
             ? [tab.label, [formatCount(count), noun ? (count === 1 ? noun[0] : noun[1]) : ''].filter(Boolean).join(' ')].join(', ')
             : undefined
@@ -287,6 +286,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
   const [deleteProjectOpen, setDeleteProjectOpen] = useState(false)
   const [deletingProject, setDeletingProject] = useState(false)
   const [deleteProjectError, setDeleteProjectError] = useState('')
+  const [leftOnDisk, setLeftOnDisk] = useState<readonly string[]>([])
   const [selectedPersonaIds, setSelectedPersonaIds] = useState<string[]>(() => personas.map(p => p.id))
   const [personaTests, setPersonaTests] = useState<Record<string, PersonaTestState>>({})
   const deleteCancelRef = useRef<HTMLButtonElement | null>(null)
@@ -322,15 +322,29 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
   const totalFindings = runs.reduce((sum, r) => sum + r.findingCount, 0)
   const totalConfirmed = runs.reduce((sum, r) => sum + r.confirmedCount, 0)
 
+  async function leaveDeletedProject() {
+    setDeleteProjectOpen(false)
+    await router.invalidate()
+    await navigate({ to: '/', replace: true })
+  }
+
+  function closeDeleteProject() {
+    if (deletingProject) return
+    setDeleteProjectError('')
+    if (leftOnDisk.length > 0) void leaveDeletedProject()
+    else setDeleteProjectOpen(false)
+  }
+
   async function confirmDeleteProject() {
     if (deletingProject) return
     setDeletingProject(true)
     setDeleteProjectError('')
     try {
-      await removeProject({ data: { projectId: project.id, stopActive: activeRunsCount > 0 } })
-      setDeleteProjectOpen(false)
-      await router.invalidate()
-      await navigate({ to: '/', replace: true })
+      const result = await removeProject({ data: { projectId: project.id, stopActive: activeRunsCount > 0 } })
+      if (result.leftOnDisk.length > 0) {
+        setLeftOnDisk(result.leftOnDisk)
+        setDeletingProject(false)
+      } else await leaveDeletedProject()
     } catch (err) {
       setDeleteProjectError(err instanceof Error ? err.message : 'Could not delete the project.')
       setDeletingProject(false)
@@ -383,10 +397,11 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
     }))
     try {
       const cfg = persona.loginConfig
-      const preferredOrigin = typeof cfg?.verifyOrigin === 'string' && persona.originAllowlist.includes(cfg.verifyOrigin)
+      // A saved request that is a POST, or at another address, replaces the path: the server picks it and its address.
+      const preferredOrigin = !persona.verifyRequest
+        && typeof cfg?.verifyOrigin === 'string' && persona.originAllowlist.includes(cfg.verifyOrigin)
         ? cfg.verifyOrigin
         : undefined
-      // A saved POST check replaces the path, so the server picks it.
       const preferredPath = !persona.verifyRequest
         && typeof cfg?.verifyPath === 'string' && cfg.verifyPath.startsWith('/') && !cfg.verifyPath.startsWith('//')
         ? cfg.verifyPath
@@ -418,13 +433,10 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
     }
   }
 
-  const allowlistCount = (project.sandboxWriteAllowlist ?? []).length
   const tabCounts: Partial<Record<ProjectTabId, number>> = {
     runs: runs.length,
-    inventory: assets.length,
     personas: personas.length,
     sources: specs.length,
-    ...(allowlistCount > 0 ? { guardrails: allowlistCount } : {}),
   }
 
   return (
@@ -439,7 +451,6 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
           <h1 className="min-w-[4ch] truncate text-[13.5px] font-semibold tracking-[-0.005em] text-fg" title={project.name}>
             {project.name}
           </h1>
-          {project.environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
           <HeaderSeedSummary seeds={project.seeds} />
           <div className="ml-auto flex flex-none items-center gap-1.5">
             <Button
@@ -545,15 +556,6 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
               onNewRun={() => setNewRunOpen(true)}
             />
           )}
-          {activeTab === 'inventory' && (
-            <ProjectInventoryTab
-              key={project.id}
-              data={data}
-              onDeleteAsset={assetId =>
-                removeProjectAsset({ data: { requestId: crypto.randomUUID(), projectId: project.id, assetId } })
-              }
-            />
-          )}
           {activeTab === 'personas' && (
             <ProjectPersonasTab
               key={project.id}
@@ -575,7 +577,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
             />
           )}
           {activeTab === 'sources' && <ProjectSourcesTab key={project.id} data={data} />}
-          {activeTab === 'guardrails' && <ProjectGuardrailsTab key={project.id} data={data} />}
+          {activeTab === 'lab' && <ProjectLabTab key={project.id} data={data} />}
         </div>
       </div>
 
@@ -601,10 +603,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
         open={deleteProjectOpen}
         closeOnEscape={!deletingProject}
         onOpenChange={nextOpen => {
-          if (!nextOpen && !deletingProject) {
-            setDeleteProjectOpen(false)
-            setDeleteProjectError('')
-          }
+          if (!nextOpen) closeDeleteProject()
         }}
       >
         <DialogContent
@@ -623,10 +622,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
               size="icon"
               className="size-[26px]"
               disabled={deletingProject}
-              onClick={() => {
-                setDeleteProjectOpen(false)
-                setDeleteProjectError('')
-              }}
+              onClick={closeDeleteProject}
               aria-label="Close"
             >
               <Icon name="close" size={14} />
@@ -671,9 +667,9 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
                 </span>
               </div>
             )}
-            {deleteProjectError && (
-              <p className="m-0 text-[12px] text-danger" role="alert">
-                {deleteProjectError}
+            {(deleteProjectError || leftOnDisk.length > 0) && (
+              <p className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]" role="alert">
+                {deleteProjectError || leftOnDiskMessage('project', leftOnDisk)}
               </p>
             )}
           </DialogBody>
@@ -683,18 +679,15 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
               type="button"
               variant="ghost"
               disabled={deletingProject}
-              onClick={() => {
-                setDeleteProjectOpen(false)
-                setDeleteProjectError('')
-              }}
+              onClick={closeDeleteProject}
             >
-              Cancel
+              {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
             </Button>
             <Button
               type="button"
               variant="default"
               className="data-[slot=button]:bg-danger data-[slot=button]:text-white data-[slot=button]:hover:bg-danger hover:brightness-[1.08]"
-              disabled={deletingProject}
+              disabled={deletingProject || leftOnDisk.length > 0}
               onClick={() => void confirmDeleteProject()}
             >
               <Icon name="trash" size={13} />

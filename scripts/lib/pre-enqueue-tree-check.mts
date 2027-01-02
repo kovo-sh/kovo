@@ -34,9 +34,10 @@ import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts
 import type { CheckedTsc } from './pre-enqueue-tree-result.mts'
 import {
   bundleMissingFor,
+  dropForeignBundle,
   PRODUCTION_BUNDLE,
-  selectPreEnqueueTests,
-} from './preflight-test-select.ts'
+  stampBundle,
+} from './production-bundle.mts'
 
 type Env = NodeJS.ProcessEnv
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
@@ -96,10 +97,11 @@ function fastTestFailure(output: string): Pick<PreEnqueueFailure, 'failedFiles' 
 type TreeCheckDeps = PreEnqueueDeps & {
   git: NonNullable<PreEnqueueDeps['git']>
   warmBuildInfo?: string
-  tests?: readonly string[]
+  /** The suites to run, selected by the caller (pre-enqueue-test-scope.mts): this check never selects any. */
+  tests: readonly string[]
   /**
    * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
-   * (pre-enqueue-shard-run.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
+   * (pre-enqueue-shard-cli.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
    */
   shard?: 'tests' | { kind: 'tsc-and-tests'; checksPassed: (tsc: CheckedTsc) => void }
 }
@@ -126,9 +128,9 @@ function checkMergedTreeTimed(
 ): InfraVerdict<PreEnqueueResult> {
   // A parent `node --test` context would make children report into it (exit 0) instead of failing.
   // The gate runner selects the pinned node itself (scripts/lib/prefer-mise-node.sh), whatever node runs this check.
-  const { NODE_TEST_CONTEXT: _parentTestContext, ...childEnv } = ensureKovoTmpEnv(
-    deps.env ?? process.env,
-  )
+  // KOVO_MERGE_GATE: no child of this gate may open a live model provider (open-live-eval-provider.mts refuses).
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)
+  const childEnv = { ...env, KOVO_MERGE_GATE: '1' }
   // An FP parity corpus case without its pin signature fails the pin suites in every train batch: refuse it here.
   const unpinned = pinSignatureFailure(wt, prep.changedFiles)
   if (unpinned) return conclusive({ ok: false, ...unpinned, ...stats(0, 0, 'parity-pin') })
@@ -195,9 +197,8 @@ function checkMergedTreeTimed(
     return conclusive({ ok: false, ...recall.value, ...stats(0, 0, 'recall-ratchet') })
   if (typeof deps.shard === 'object' && tscSkip !== 'skipped:shard')
     deps.shard.checksPassed(tscSkip ?? 'ok')
-  const { tests, selection } = deps.tests
-    ? { tests: [...deps.tests], selection: `pin-only: ${deps.tests.length} file(s)` }
-    : clock.time('plan', () => selectPreEnqueueTests(wt, prep.changedFiles, childEnv))
+  const tests = [...deps.tests]
+  const selection = `pin-only: ${tests.length} file(s)`
   const tscState = tscSkip ?? 'ok'
   // An empty pass still attests its suite list: `ran: []` is shard 1's checks-only receipt (its handed files are none).
   if (tests.length === 0)
@@ -206,6 +207,7 @@ function checkMergedTreeTimed(
   const testsDone = clock.start('tests')
   // A selected build-artifact consumer runs, never defers: build the bundle once first (a consumer such as the bundle
   // hash contract skips when it is missing, so it could not be attested otherwise). `bundleMissingFor` decides only this.
+  dropForeignBundle(wt)
   if (bundleMissingFor(wt, tests)) {
     const build = run('npm', ['run', 'build'], {})
     const verdict = syncGateVerdict(build, 'production bundle build', BUILD_EXITS)
@@ -222,6 +224,7 @@ function checkMergedTreeTimed(
         ...done,
       })
     }
+    stampBundle(wt)
   }
   // The receipt parser normalizes status and may read partial output. Capture the original exit first.
   let runnerFault: Extract<InfraVerdict<never>, { kind: 'inconclusive' }> | undefined
@@ -240,8 +243,13 @@ function checkMergedTreeTimed(
   )
   testsDone()
   if (runnerFault) return runnerFault
-  if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...done })
-  return conclusive(suitesFailure(t, done))
+  const ended = {
+    ...done,
+    ...(t.slowTests ? { slowTests: t.slowTests } : {}),
+    ...(t.suites ? { suites: t.suites } : {}),
+  }
+  if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...ended })
+  return conclusive(suitesFailure(t, ended))
 }
 
 /** A red suite run's branch failure: an off-pin node is `node-runtime`, anything else the failing suites. */

@@ -51,6 +51,7 @@ const COVER: Record<Pin['oracle'], string> = {
 const COMPUTE_EXPR_WIRE = 'src/server/kernel/support/compute-expr-wire.ts'
 /** P2-2D-4a2: the one authoritative `query_differential` settlement (`settleQueryDifferentialRound`). */
 const QD_ADAPTER = 'src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+const SQL_CANARY_ADAPTER = 'src/server/kernel/causal/adapters/sql-canary-adapter.ts'
 const QD_BODY_LEAVES = 'src/server/kernel/support/wire-body-identity.ts'
 const run = (p: Pin) =>
   settleQueryDiffFixture(
@@ -305,13 +306,26 @@ describe('c13 oracle purity (@kernel)', () => {
         // c60-a69af2433d: a header nonce never carries a token splitting the true arms from the false arms
         '../../../core/text/unicode-tokens.ts',
         '../../../protocol/operation-ir.ts',
-        // C60: raw request / response bodies are read through one sealed EvidenceView
-        '../../evidence-view/seal.ts',
+        // C60: raw request / response bodies are read through one sealed EvidenceView (`roundViewOf` seals it)
         '../../evidence-view/types.ts',
         '../../support/typed-outcome.ts',
         // the request body plane: every body byte binds to a leaf or fails closed
         '../../support/wire-body-identity.ts',
         '../../wire-leaves.ts',
+        // the out-of-scope SQL canary round, and the one seal of a round's exchanges
+        './sql-canary-adapter.ts',
+      ],
+      [SQL_CANARY_ADAPTER]: [
+        '../../../core/ports/guest-witness-ports.ts',
+        '../../evidence-view/seal.ts',
+        '../../evidence-view/types.ts',
+        '../../support/host-order.ts',
+        '../../support/request-credentials.ts',
+        '../../support/typed-outcome.ts',
+        '../db-row-frame.ts',
+        '../effects/algebraic-eval-effect.ts',
+        '../effects/observational-quotient-effect.ts',
+        '../effects/sql-canary-boundary-effect.ts',
       ],
       [QD_BODY_LEAVES]: [
         // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
@@ -326,7 +340,7 @@ describe('c13 oracle purity (@kernel)', () => {
         '../wire-leaves.ts',
       ],
     }
-    for (const f of [QD_ADAPTER, QD_BODY_LEAVES, COMPUTE_EXPR_WIRE]) {
+    for (const f of [QD_ADAPTER, SQL_CANARY_ADAPTER, QD_BODY_LEAVES, COMPUTE_EXPR_WIRE]) {
       const src = readFileSync(join(ROOT, f), 'utf8')
       const imports = [...src.matchAll(/^import [^;]*? from '([^']+)'/gms)].map(m => m[1])
       assert.deepEqual(imports, allowed[f], f)

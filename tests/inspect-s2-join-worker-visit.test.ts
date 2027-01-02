@@ -10,8 +10,6 @@
  *
  * Real loopback: a production `RequestBroker` against one host-owned 127.0.0.1 fixture; defensive QA only.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -25,22 +23,16 @@ import {
   type HarScratchRecord,
   type HarVisitMeta,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('inspect-s2-join-worker-visit', after)
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
+import type { RealGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const SESSION = 'asg-inspect-s2'
 const server = createServer((_req, res) => {
   res.writeHead(200, { 'content-type': 'application/json' })
   res.end('{"ok":true}')
@@ -56,65 +48,17 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-interface RecordedRow {
-  readonly id: string
-  readonly assignmentId: string
-  readonly workerId: string | undefined
-  readonly path: string
-}
-
-function egressCtx(rows: RecordedRow[]): V9EgressCtx {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  const broker = new SealedRunBroker({
-    rejectUnauthorized: false,
-    storage: brokerStore,
-  })
-  return {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: {
-        record: (input: {
-          assignmentId: string
-          exchange: { pathAndQuery: string }
-          attribution?: { workerId?: string }
-        }) => {
-          const id = `bx-s2-${rows.length + 1}`
-          rows.push({
-            id,
-            assignmentId: input.assignmentId,
-            workerId: input.attribution?.workerId,
-            path: input.exchange.pathAndQuery,
-          })
-          return { id }
-        },
-      },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-inspect-s2', scopeRevision: 1 },
-    assignmentId: SESSION,
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-  } as unknown as V9EgressCtx
-}
+/** The exchanges the store holds, with the worker each is attributed to. */
+const storedRows = ({ stored }: RealGrant) =>
+  stored.store.db
+    .select({
+      id: brokerExchanges.id,
+      assignmentId: brokerExchanges.assignmentId,
+      workerId: brokerExchanges.workerId,
+      path: brokerExchanges.pathAndQuery,
+    })
+    .from(brokerExchanges)
+    .all()
 
 const worker = (workerId: string): RuntimeRoundCaller => ({
   kind: 'swarm_worker',
@@ -125,9 +69,10 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
 })
 
 describe('live egress: per-worker worker_id attribution', () => {
-  test('concurrent distinct workers each record their own worker_id; the run session keeps its own', async () => {
-    const rows: RecordedRow[] = []
-    const send = createV9BrokerTransport(egressCtx(rows))
+  test('concurrent distinct workers each record their own worker_id; the run session keeps its own', async t => {
+    const { run, egress } = watchedRun(t, { origins: [origin] })
+    const SESSION = run.assignmentId
+    const send = createV9BrokerTransport(egress)
     const results = await Promise.all([
       send({
         round: { kind: 'no_round', reason: 'test' },
@@ -165,6 +110,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         round: { kind: 'no_round', reason: 'test' },
       }),
     ])
+    const rows = storedRows(run)
     assert.equal(rows.length, 4)
     const byPath = new Map(rows.map(r => [r.path, r]))
     assert.equal(byPath.get('/w1/a')?.workerId, `${SESSION}::w:w-1`)
@@ -177,10 +123,9 @@ describe('live egress: per-worker worker_id attribution', () => {
     assert.deepEqual(new Set(results.map(r => r.exchangeId)), new Set(rows.map(r => r.id)))
   })
 
-  test('a held quiesce lease hop is attributed to the lease worker', async () => {
-    const rows: RecordedRow[] = []
-    const ctx = egressCtx(rows)
-    const holder = `${SESSION}::w:w-9`
+  test('a held quiesce lease hop is attributed to the lease worker', async t => {
+    const { run, egress: ctx } = watchedRun(t, { origins: [origin] })
+    const holder = `${run.assignmentId}::w:w-9`
     const leaseToken = await ctx.host.broker.acquireQuiesceLease(
       { runId: ctx.run.id, assignmentId: holder, origin },
       null,
@@ -198,17 +143,21 @@ describe('live egress: per-worker worker_id attribution', () => {
     } finally {
       ctx.host.broker.releaseQuiesceLease(ctx.run.id, leaseToken)
     }
+    const rows = storedRows(run)
     assert.equal(rows.length, 1)
     assert.equal(rows[0]?.workerId, holder)
   })
 })
 
 function frame(path: string, status: number): WireTapCapturedFrame {
+  const origin = 'https://app.example'
+  const url = `${origin}${path}`
   return {
+    ...wireFrameOperationOf({ origin, method: 'GET', url, headers: new Map(), body: null }),
     capturedAt: new Date(0).toISOString(),
     method: 'GET',
-    url: `https://app.example${path}`,
-    origin: 'https://app.example',
+    url,
+    origin,
     resourceType: 'fetch',
     persona: null,
     requestHeaders: new Map([['accept', 'application/json']]),

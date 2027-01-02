@@ -6,6 +6,7 @@
  * proves the look-alike is refused; its vulnerable twin, differing only in the fact that matters, still passes, so no
  * seal holds by refusing everything.
  */
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -13,9 +14,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
@@ -33,10 +35,6 @@ import {
   releaseRepoIntake,
   verifyCitedSpans,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  authorityTaintReaches,
-  sealedAuthorityTaintOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   thinWireEffectOf,
@@ -45,19 +43,15 @@ import {
 import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
-} from '../src/server/verify/policy-corroboration/verdict.ts'
-import {
-  saveKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-  type KisCanary,
-  type KisFact,
-  type KisPersona,
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/verdict.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisCanary,
+  KisFact,
+  KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
-import { reviewedWitness } from './helpers/lead-witness.ts'
+import { reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -72,9 +66,6 @@ const PERSONAS: readonly KisPersona[] = [
   { handle: 'custom_a', role: null, tenantRef: 't-a' },
   { handle: 'member_b', role: 'member', tenantRef: 't-b' },
 ]
-const EVIDENCE_PERSONAS = new Map(
-  PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }]),
-)
 
 /** One recorded exchange; `who: 'anonymous'` is the reserved handle a prove round seals with no flag. */
 function fact(
@@ -272,20 +263,19 @@ test('F3: only a same-tenant peer the wire ranks above the actor, refused the sa
     assert.equal(restricts(archive(who, 401)), false, `${who}: a lapsed session`)
   }
 
-  // The same rule on a read no prove round sealed.
+  // The same rule on a read.
   const read = (who: string, status: number, id = who): KisFact =>
     fact(id, who, 'GET', '/api/projects/7', status, { id: 7, name: 'x' })
   const EDITOR_REFUSED = read('editor_a', 403)
-  const explore = (refused: KisFact): string =>
+  const readBeside = (refused: KisFact): string =>
     gate(
       capsule([read('member_a', 200, 'probe'), refused, ...rankedAbove(EDITOR_REFUSED, PROBE)], {
-        oracle: 'explore_unproved',
         claims: { controls: [refused.exchangeId] },
       }),
     )
-  assert.equal(explore(read('member_b', 403)), NO_DATA)
-  assert.equal(explore(read('viewer_a', 403)), NO_DATA)
-  assert.equal(explore(EDITOR_REFUSED), 'ok')
+  assert.equal(readBeside(read('member_b', 403)), NO_DATA)
+  assert.equal(readBeside(read('viewer_a', 403)), NO_DATA)
+  assert.equal(readBeside(EDITOR_REFUSED), 'ok')
 })
 
 const ROUTES = [
@@ -300,6 +290,7 @@ const ROUTES = [
 /** The run's denial index over `[persona, path, status]` GET rows, read for the archive lead. */
 const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
   observedDenialIndexOf({
+    flips: NO_RUN_AUTHORITY.flips,
     rows: wireSummariesOf(
       rows.map(([personaHandle, pathAndQuery, status]) => ({
         origin: ORIGIN,
@@ -383,38 +374,14 @@ test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collec
   )
 })
 
-test('F5: a sibling-route refusal is never a control of an explore lead', () => {
-  const rows = [
-    ['x-probe', 'member_a', '/api/projects/7', 200],
-    ['x-peer', 'member_a2', '/api/projects/7', 403],
-    ['x-sibling', 'member_a', '/api/billing/2', 403],
-    ['x-rank-served', 'member_a2', '/api/audit', 200],
-    ['x-rank-refused', 'member_a', '/api/audit', 403],
-  ].map(([id, personaHandle, pathAndQuery, status]) => ({
-    id,
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery,
-    personaHandle,
-    status,
-    reqHeaders: {},
-    respHeaders: { 'content-type': 'application/json' },
-    sealedBody: { kind: 'complete', text: '{"id":7}' },
-  }))
-  const lead = {
-    admitClass: 'explore_unproved',
-    kisSnapshotId: null,
-    exchangeIds: rows.slice(0, 3).map(r => r.id),
-    evidence: {},
-  } as unknown as StoredVerificationLead
-  const storage = {
-    findingsRepo: { listRunBrokerOriginRows: () => rows },
-    getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
-    listKernelInputSnapshots: () => [],
-    createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-  }
-  const { snapshot } = reviewedWitness(storage, 'run-1', lead, EVIDENCE_PERSONAS)
-  assert.deepEqual(snapshot.claims.controls, ['x-peer'])
+test('F5: a refusal of another object never reaches the reader of a sealed read', () => {
+  const snapshot = capsule(
+    [
+      fact('probe', 'member_a', 'GET', '/api/projects/7', 200, { id: 7 }),
+      fact('peer', 'member_a2', 'GET', '/api/projects/7', 403),
+    ],
+    { claims: { controls: ['peer'] } },
+  )
   const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
   const sibling = denialsOf([
     ['member_a', '/api/billing/2', 403],
@@ -461,7 +428,7 @@ test('F7: a GraphQL query over POST is a read and must disclose data', () => {
 
 const POLLUTED = 'intervening_state_pollution'
 
-test('F8: a grant touching the probe abstains at $0 whether or not the kernel cited it; any other is shown', () => {
+test('F8: a grant before the probe is shown whether or not the kernel cited it; one that lifted a refusal abstains at $0', () => {
   const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
   const withGrant = (path: string, reasonCode: string): KernelInputSnapshotV1 =>
     capsule(
@@ -482,37 +449,23 @@ test('F8: a grant touching the probe abstains at $0 whether or not the kernel ci
       .sort()
   const touching = withGrant('/api/projects/7/shares', 'other_reason')
   assert.deepEqual(slotsShown(touching), ['prior', 'probe'])
-  // The kernel exited on another reason before its own grant scan: the host scan of the sealed facts still abstains.
-  assert.equal(gate(touching), POLLUTED)
+  // The kernel exited on another reason before its own grant scan: the host scan of the sealed facts still finds it.
+  const shownIn = (s: KernelInputSnapshotV1) => grantReadingOf(s).shown?.exchangeIds ?? []
+  assert.deepEqual([gate(touching), shownIn(touching)], ['ok', ['grant']])
+  assert.equal(gate(withProvenFlip(touching, 'grant')), POLLUTED)
   const cited = withGrant('/api/projects/7/shares', 'intervening_share_or_grant')
   assert.deepEqual(slotsShown(cited), ['prior', 'probe'])
-  assert.equal(gate(cited), POLLUTED)
+  assert.deepEqual([gate(cited), shownIn(cited)], ['ok', ['grant']])
   const hidden = withGrant('/api/teams/3/shares', 'intervening_share_or_grant')
   assert.deepEqual(slotsShown(hidden), ['probe'])
-  assert.equal(gate(hidden), POLLUTED)
-  assert.equal(gate(withGrant('/api/teams/3/shares', 'other_reason')), 'ok')
+  assert.equal(gate(hidden), POLLUTED, 'the code cites no exchange, and nothing recorded shows one')
+  const unrelated = withGrant('/api/teams/3/shares', 'other_reason')
+  assert.deepEqual([gate(unrelated), shownIn(unrelated)], ['ok', []])
 })
 
-/** The exact capsule JSON the production writer persists. */
-function persistedJsonOf(snapshot: KernelInputSnapshotV1): string {
-  let json = ''
-  const saved = saveKernelInputSnapshot(
-    {
-      insertKernelInputSnapshot: row => {
-        json = row.snapshotJson
-        return { ...row, id: 'kis', attemptIndex: 0, createdAt: '' }
-      },
-    },
-    snapshot,
-    { runId: 'run-1' },
-  )
-  assert.ok(saved.saved)
-  return json
-}
-
-test('F8b: an explore read is never argued past a mid-run grant or role change', () => {
+test('F8b: a sealed read is never argued past a mid-run role change no prove round saw', () => {
   type Hit = readonly [id: string, who: string, method: string, path: string, status: number]
-  const PROBE: Hit = ['x-probe', 'member_a', 'GET', '/api/projects/7', 200]
+  const PROBE: Hit = ['probe', 'member_a', 'GET', '/api/projects/7', 200]
   const PEER: Hit = ['x-peer', 'member_a2', 'GET', '/api/projects/7', 403]
   const RANKING: readonly Hit[] = [
     ['x-rank-served', 'member_a2', 'GET', '/api/audit', 200],
@@ -520,62 +473,21 @@ test('F8b: an explore read is never argued past a mid-run grant or role change',
   ]
   const EARLY: Hit = ['x-early', 'member_a', 'GET', '/api/projects/7', 403]
   const PROMOTE: Hit = ['x-role', 'owner_a', 'PATCH', '/api/teams/3', 200]
-  const judge = (
-    hits: readonly Hit[],
-    sealed: readonly KernelInputSnapshotV1[] = [],
-    jsonOf: (s: KernelInputSnapshotV1) => string = persistedJsonOf,
-  ): string => {
-    const rows = [...RANKING, ...hits].map(([id, personaHandle, method, pathAndQuery, status]) => ({
-      id,
-      origin: ORIGIN,
-      method,
-      pathAndQuery,
-      personaHandle,
-      status,
-      reqHeaders: {},
-      respHeaders: { 'content-type': 'application/json' },
-      sealedBody: { kind: 'complete', text: '{"id":7}' },
+  const sealed = capsule(
+    [PROBE, PEER].map(([id, who, method, path, status]) =>
+      fact(id, who, method, path, status, { id: 7 }),
+    ),
+    { claims: { controls: ['x-peer'] } },
+  )
+  const judge = (hits: readonly Hit[]): string => {
+    const rows = [...RANKING, ...hits].map(([id, who, method, path, status]) => ({
+      ...{ id, origin: ORIGIN, method, path, who, status, body: '{"id":7}' },
     }))
-    const lead = {
-      admitClass: 'explore_unproved',
-      kisSnapshotId: null,
-      exchangeIds: ['x-probe', 'x-peer'],
-      evidence: {},
-    } as unknown as StoredVerificationLead
-    const storage = {
-      findingsRepo: { listRunBrokerOriginRows: () => rows },
-      getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
-      listKernelInputSnapshots: () =>
-        sealed.map((s, i) => ({ id: `kis-${i}`, snapshotJson: jsonOf(s) })),
-      createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-    }
-    const { wire } = reviewedWitness(storage, 'run-1', lead, EVIDENCE_PERSONAS)
+    const { wire } = reviewedAmong(rows, sealed)
     return wire.kind === 'refused' ? wire.reason : 'ok'
   }
-  const sealedWith = (reasonCode: string): KernelInputSnapshotV1 =>
-    capsule([fact('probe', 'member_b', 'GET', '/api/notes/1', 200, { id: 1 })], { reasonCode })
   assert.equal(judge([PROBE, PEER]), 'ok', 'an untainted run keeps the lead')
-  // The kernel attested a grant / role change on ANY sealed attempt of the run.
-  for (const code of ['intervening_share_or_grant', 'intervening_role_mutation'])
-    assert.equal(judge([PROBE, PEER], [sealedWith('r'), sealedWith(code)]), POLLUTED, code)
-  const causal = sealedWith('causal_premise_unmet')
-  const reason = 'causal causal_premise_unmet (premise:causal_intervening_grant:unsealable)'
-  assert.equal(
-    judge(
-      [PROBE, PEER],
-      [{ ...causal, verdict: { ...causal.verdict, reason } } as KernelInputSnapshotV1],
-    ),
-    POLLUTED,
-    'a causal grant veto lives only in the persisted verdict text',
-  )
-  assert.equal(
-    judge([PROBE, PEER], [sealedWith('r')], () => '{'),
-    POLLUTED,
-    'an unreadable attempt may hide a grant',
-  )
-  // Another round's own concurrent write says nothing about who may read this object.
-  assert.equal(judge([PROBE, PEER], [sealedWith('intervening_mutation')]), 'ok')
-  // No prove round saw it: the prober was refused, a write was served, then the prober was served.
+  // The prober was refused, a write was served, then the prober was served.
   assert.equal(judge([EARLY, PROMOTE, PROBE, PEER]), POLLUTED)
   // The cited peer lost its access mid-run.
   assert.equal(
@@ -598,100 +510,6 @@ test('F8b: an explore read is never argued past a mid-run grant or role change',
     ]),
     'ok',
   )
-})
-
-test('F8c: a sealed attempt taints an explore read unless every write of it was provably sent after the read', () => {
-  const [PROBE_AT, PEER_AT] = [
-    { sentOrder: 1, doneOrder: 4 },
-    { sentOrder: 5, doneOrder: 8 },
-  ]
-  const read = (id: string, who: string, status: number, at: Partial<KisFact>): KisFact =>
-    fact(id, who, 'GET', '/api/projects/7', status, { id: 7 }, at)
-  const explore = capsule(
-    [read('x-probe', 'member_a', 200, {}), read('x-peer', 'member_a2', 403, {})],
-    {
-      oracle: 'explore_unproved',
-      claims: { probe: 'x-probe', controls: ['x-peer'] },
-    },
-  )
-  const READS = [
-    read('x-probe', 'member_a', 200, PROBE_AT),
-    read('x-peer', 'member_a2', 403, PEER_AT),
-  ]
-  const ROUND = fact(
-    'probe',
-    'member_b',
-    'GET',
-    '/api/notes/1',
-    200,
-    { id: 1 },
-    { sentOrder: 90, doneOrder: 92 },
-  )
-  const taints = (
-    facts: readonly KisFact[],
-    reason: string,
-    reasonCode = 'intervening_share_or_grant',
-  ): boolean => {
-    const sealed = capsule([ROUND, ...facts], { reasonCode })
-    const taint = sealedAuthorityTaintOf({ ...sealed, verdict: { ...sealed.verdict, reason } })
-    return taint !== null && authorityTaintReaches(taint, explore)
-  }
-  const write = (
-    method: string,
-    path: string,
-    at: Partial<KisFact>,
-    extra: Partial<KisFact> = {},
-  ): KisFact => fact('w', 'owner_a', method, path, 200, { done: 'yes' }, { ...at, ...extra })
-  const AFTER = { sentOrder: 11, doneOrder: 12 }
-  for (const [method, path] of [
-    ['PATCH', '/api/users/3'],
-    ['POST', '/api/teams'],
-    ['POST', '/users'],
-    ['PUT', '/roles/3/permissions'],
-  ] as const)
-    for (const [code, reason] of [
-      ['intervening_share_or_grant', 'share/grant w'],
-      ['intervening_role_mutation', 'intervening w'],
-    ] as const) {
-      const at = (stamps: Partial<KisFact>, reads = READS): boolean =>
-        taints([...reads, write(method, path, stamps)], reason, code)
-      const name = `${method} ${path} ${code}`
-      assert.equal(at(AFTER), false, `${name}: sent after both reads`)
-      assert.equal(at({ sentOrder: -3, doneOrder: 0 }), true, `${name}: before the probe`)
-      assert.equal(at({ sentOrder: 3, doneOrder: 12 }), true, `${name}: in flight with the probe`)
-      assert.equal(at({ sentOrder: 5, doneOrder: 6 }), true, `${name}: before the peer denial`)
-      assert.equal(at({ seq: 99 }), true, `${name}: completion order proves nothing`)
-      assert.equal(at(AFTER, READS.slice(0, 1)), true, `${name}: a read the attempt never sealed`)
-    }
-  const late = write('POST', '/api/teams', AFTER)
-  const early = { sentOrder: -3, doneOrder: 0 }
-  // The kernel cites its first hit only: another early write beside it still taints, as does a veto citing nothing.
-  const second = { ...write('PATCH', '/api/users/3', early), exchangeId: 'w2' }
-  assert.equal(taints([...READS, late, second], 'share/grant w'), true)
-  assert.equal(taints([...READS, late], 'share/grant'), true)
-  // The host attests one shared state plane: another origin is no isolation.
-  const foreign = write('POST', '/api/teams', early, { origin: 'http://api.app-a.test' })
-  assert.equal(taints([...READS, foreign], 'share/grant w'), true)
-
-  // A handle overlap is about the attempt's own probe, unless its issuer overlaps the explore read or cannot be read.
-  const HANDLE = 'probe carries a victim-issued handle from w'
-  const issuer = (body: unknown, over: Partial<KisFact> = {}): KisFact =>
-    fact('w', 'owner_b', 'GET', '/', 404, body, { ...early, ...over })
-  assert.equal(
-    taints([...READS, issuer({ ref: 'zq81' }), { ...late, exchangeId: 'w2' }], HANDLE),
-    false,
-  )
-  assert.equal(taints([...READS, issuer({ ref: 'zq81' })], 'share/grant w'), true, 'a cited grant')
-  assert.equal(taints([...READS, issuer({ ref: 7 })], HANDLE), true, 'it returns the probed id')
-  assert.equal(taints([...READS, issuer({ to: 'member_a' })], HANDLE), true, 'it names the actor')
-  assert.equal(taints([...READS, issuer(undefined)], HANDLE), true, 'an unread response')
-  assert.equal(
-    taints([...READS, issuer({ ref: 'zq81' }), second], HANDLE),
-    true,
-    'an early role change',
-  )
-  const redeem = issuer({ ref: 'zq81' }, { path: '/invitations/zq81', status: 200 })
-  assert.equal(taints([...READS, redeem], HANDLE), true, 'a redemption read is a grant')
 })
 
 /** A one-commit repo pinned at intake, holding `files`. */
@@ -742,55 +560,27 @@ test('F9: comments, docstrings and bare punctuation never verify as executable s
   assert.equal(check(1, 3), 'verified')
 })
 
-test('F10: a conviction that admitted the access is open can never be flipped into a verdict', async t => {
+test('F10: a malformed call settles nothing, and the corrected one is a verdict', async t => {
   const repo = await pinned(t, { 'keys.js': 'if (!owner) deny()\n' })
-  const [a, b, c] = DEFENSE_ATTORNEY_LABELS
-  const labels: LabelPermutation = [a!, b!, c!]
+  const offer = offerOf(VERDICT_CONFIDENCES)
   const brief: AttorneyBrief = {
     leadId: 'lead-1',
     system: '',
     caseFile: '',
-    verdictTool: submitVerdictTool(offerOf(labels)),
-    ...offerOf(labels),
+    priorBodies: [],
+    ...NOTHING_OMITTED,
+    verdictTool: submitVerdictTool(offer),
+    ...offer,
   }
   const conviction = {
-    violationCase: 'Rotation is owner-only.',
-    steelmanDefense: 'Members may be meant to rotate.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'keys.js', startLine: 1, endLine: 1 }),
+    reasoning: 'Rotation is owner-only.',
+    confidence: 'high',
+    citations: [{ path: 'keys.js', startLine: 1, endLine: 1 }],
   }
-  const converse = (...calls: readonly object[]) => {
-    const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-    return calls.map(args => submissions.submit(1, JSON.stringify(args)))
-  }
-  for (const [admission, convictingValue] of [
-    [{ platformGlobalAuthority: 'checked_and_held' }, 'bypassed_or_misapplied'],
-    [{ executedBranchData: 'public_lookup_or_form_defaults' }, 'tenant_private_or_state_change'],
-    [{ executedBranchPolicy: 'explicitly_open_branch' }, 'restricted_or_bypassed'],
-    [{ restrictionBasis: 'different_entity_only' }, 'same_entity_read_restricted'],
-  ] as const) {
-    const [first, flipped] = converse({ ...conviction, ...admission }, conviction)
-    assert.ok(first!.kind === 'rejected')
-    assert.ok(!first!.toolResult.includes(convictingValue), 'the passing value is never coached')
-    assert.ok(flipped!.kind === 'accepted', 'the conversation ends')
-    assert.ok(flipped!.invocation.kind === 'no_verdict')
-    assert.match(flipped!.invocation.detail, /^sticky_contradiction: /)
-  }
-  const open = { ...conviction, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }
-  const [, acquitted] = converse(
-    { ...conviction, platformGlobalAuthority: 'checked_and_held' },
-    { ...open, platformGlobalAuthority: 'checked_and_held' },
-  )
-  assert.equal(acquitted!.invocation.kind, 'submitted', 'an acquittal still settles')
-  // A merely malformed call admits nothing: the corrected conviction is a verdict.
-  const [malformed, corrected] = converse({ ...conviction, restrictionBasis: 'x' }, conviction)
-  assert.equal(malformed!.kind, 'rejected')
-  assert.deepEqual(corrected, {
+  const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
+  const submit = (args: object) => submissions.submit(1, JSON.stringify(args))
+  assert.equal(submit({ ...conviction, confidence: 'certain' }).kind, 'rejected')
+  assert.deepEqual(submit(conviction), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },
   })

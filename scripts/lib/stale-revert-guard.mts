@@ -174,20 +174,31 @@ interface Reverted {
   to: string
 }
 
+/** One revert as a commit message names it: a commit (`from` null) or a landing range `from..to`; shas may be short. */
+export interface NamedRevert {
+  readonly from: string | null
+  readonly to: string
+}
+
+/** The reverts commit-message text names, each spelling once. The release scope check reads messages through this too. */
+export function namedReverts(messages: string): NamedRevert[] {
+  const named = new Map<string, NamedRevert>()
+  for (const m of messages.matchAll(REVERT_OF_RE))
+    named.set(m[0], m[2] ? { from: m[1]!, to: m[2] } : { from: null, to: m[1]! })
+  for (const m of messages.matchAll(GIT_REVERT_RE)) named.set(m[0], { from: null, to: m[1]! })
+  return [...named.values()]
+}
+
 /** Reverts named in `base..tip` commit messages, resolved (a name that resolves to no commit exempts nothing). */
 function revertedCommits(git: Git, base: string, tip: string): Verdict<Reverted[]> {
   const log = git(['log', '-z', '--format=%B', `${base}..${tip}`], [0], text)
   if (log.kind === 'inconclusive') return log
-  const named = new Map<string, [string | null, string]>()
-  for (const m of log.value.matchAll(REVERT_OF_RE))
-    named.set(m[0], m[2] ? [m[1]!, m[2]] : [null, m[1]!])
-  for (const m of log.value.matchAll(GIT_REVERT_RE)) named.set(m[0], [null, m[1]!])
   const resolve = (name: string) =>
     git(['rev-parse', '--verify', '--quiet', `${name}^{commit}`], [0, 1], (code, out) =>
       code === 0 ? out.trim() : '',
     )
   const out: Reverted[] = []
-  for (const [fromName, toName] of named.values()) {
+  for (const { from: fromName, to: toName } of namedReverts(log.value)) {
     const to = resolve(toName)
     if (to.kind === 'inconclusive') return to
     const from = fromName === null ? conclusive('') : resolve(fromName)

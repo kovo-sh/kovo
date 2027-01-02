@@ -4,7 +4,8 @@
  *   - a gate-adjacent helper that is neither runner nor selector code is graph-scoped; a runner edit stays FULL;
  *   - a selector-code diff selects tip ∪ the base tree's selector (a stub base selector proves the union), and a FULL
  *     base selector keeps the lane FULL;
- *   - a modified kernel-named or kernel-tagged test takes the kernel-core lane; a deleted one stays FULL.
+ *   - a modified kernel-named or kernel-tagged test takes the kernel-core lane; a deleted one stays FULL;
+ *   - the retired no-LLM slice options (`--app` and friends) are refused as unknown.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -29,6 +30,12 @@ describe('gate lane plan', { concurrency: true }, () => {
     const runner = await plan()
     assert.equal(runner.mode, 'full')
     assert.match(runner.reason, /scripts\/run-fast-tests\.mjs \(hard-protected\)/)
+  })
+
+  test('the retired no-LLM slice options are refused, never accepted to fail a green gate later', async t => {
+    const { plan } = gateLaneFixture(t, {})
+    for (const flag of ['--app', '--class', '--seed', '--split'])
+      await assert.rejects(plan({}, [flag, 'app-a']), new RegExp(`unknown option: ${flag}\\b`))
   })
 
   test("a selector-code diff unions the base tree's selector; a FULL base selector keeps the lane full", async t => {

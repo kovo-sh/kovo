@@ -16,17 +16,28 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { PersonaVerifyRequest } from '../src/domain.ts'
-import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
+import { NOTHING_TYPED } from '../src/server/boundary/auth/login-observation.ts'
 import { describeRateLimit } from '../src/server/boundary/auth/sign-in-rate-limit.ts'
 import { compareSignedOut } from '../src/server/boundary/auth/signed-out-differential.ts'
 import type { CheckAnswer } from '../src/server/boundary/auth/signed-out-differential.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  classifyLivenessProbe,
+  detectSessionExpiry,
+} from '../src/server/boundary/auth/session-liveness.ts'
+import {
+  createCustodyHost,
+  type LivenessTemplate,
+} from '../src/server/boundary/transport/persona-custody-host.ts'
+import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
+import { hostRuntimeOver, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { immediateRefreshTargetOf } from '../src/server/core/http/html-refresh.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
-import { scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
+import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const load = (file: string) =>
@@ -41,11 +52,28 @@ function tempDir(t: TestContext) {
   return dir
 }
 
+/** The live clock, but a wait for a request slot is over at once and moves it by as much; time limits stay real. */
+function waitsSkipped() {
+  let skippedMs = 0
+  return hostRuntimeOver({
+    monotonicNow: () => liveHostRuntime.monotonicNow() + skippedMs,
+    wallNow: () => liveHostRuntime.wallNow() + skippedMs,
+    schedule: (ms, fire, liveness) => {
+      if (liveness === 'unref') return liveHostRuntime.schedule(ms, fire, liveness)
+      const over = () => {
+        skippedMs += ms
+        fire()
+      }
+      return liveHostRuntime.schedule(0, over, liveness)
+    },
+  })
+}
+
 /** What the app answers for the user of a live session (null: signed out) on its `n`th page request. */
 type Page = (user: string | null, n: number) => { status?: number; body: string }
 
 /** An app whose every sign-in issues a new session; `signOutEveryone` is a changed cookie secret. */
-async function app(t: TestContext, page: Page) {
+async function app(t: TestContext, answers: Page) {
   const live = new Set<string>()
   let signIns = 0
   let asked = 0
@@ -56,7 +84,7 @@ async function app(t: TestContext, page: Page) {
       return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     }
     const session = /sid=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
-    const { status = 200, body } = page(live.has(session ?? '') ? 'ada' : null, (asked += 1))
+    const { status = 200, body } = answers(live.has(session ?? '') ? 'ada' : null, (asked += 1))
     res.writeHead(status, { 'content-type': 'text/html' }).end(body)
   })
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -65,25 +93,24 @@ async function app(t: TestContext, page: Page) {
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Liveness controls', seeds: [origin] },
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
     ...{ originAllowlist: [origin], authKind: 'login', secret: 'controls-pass-3e8' },
     ...{ canaryMarkers: [], loginConfig: { adapter: 'browser_session', email: 'ada@app-a.test' } },
   })
-  const manager = new PersonaAuthManager({
-    launchBrowser: scriptedSignInBrowser(origin, {
-      signedIn: async () => {},
-      // Read when the browser starts, before its sign-in issues the next session.
-      get cookies() {
-        return [{ name: 'sid', value: `s${signIns + 1}` }]
-      },
-    }),
+  const page = {
+    signedIn: async () => {},
+    // Read when the browser starts, before its sign-in issues the next session.
+    get cookies() {
+      return [{ name: 'sid', value: `s${signIns + 1}` }]
+    },
+  }
+  const manager = new ScriptedSignInManager(origin, page, {
     timeoutMs: 2_000,
     resolveHost: async () => ['127.0.0.1'],
   })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new RequestBroker({ rejectUnauthorized: false, runtime: waitsSkipped() })
   return {
     check: async (request?: PersonaVerifyRequest) => {
       const named = request === undefined ? {} : { request }
@@ -234,7 +261,10 @@ test('a difference counts only where repeated signed-out answers agree', async (
 
 test('a throttled sign-in quotes the app when no header names a wait, and never claims there is none', () => {
   const said = (body: string | undefined, retryAfterSec: number | null = null) =>
-    describeRateLimit('The app', 'POST http://app-a/login', { status: 429, retryAfterSec }, body)
+    describeRateLimit(
+      ...(['The app', 'POST http://app-a/login', { status: 429, retryAfterSec }, body] as const),
+      NOTHING_TYPED,
+    )
   const words = 'Too many sign-ins, try again after 5 minutes'
   for (const body of [
     words,
@@ -248,6 +278,118 @@ test('a throttled sign-in quotes the app when no header names a wait, and never 
     assert.match(said(body), /with HTTP 429\. The credentials were not judged\.$/, String(body))
   assert.match(said(words, 60), /with HTTP 429 and asked to wait 60 s\. /)
   assert.doesNotMatch(said('Slow\u001b[31m down'), /\u001b/)
+})
+
+// --- Immediate refresh navigations ---
+
+const APP = 'https://app-a.test'
+const HTML = { 'content-type': 'text/html; charset=utf-8' }
+const refreshTo = (content: string) =>
+  `<!doctype html><html><head><title>x</title><meta http-equiv="Refresh" content="${content}"></head></html>`
+
+test('an immediate refresh names its target; delayed, inert and non-document ones name none', () => {
+  const meta = (content: string) => immediateRefreshTargetOf(HTML, refreshTo(content))
+  for (const content of [
+    '0;url=/login',
+    '0; URL=/login',
+    "0;url='/login'",
+    '0 , /login',
+    'url=/login',
+  ])
+    assert.equal(meta(content), '/login', content)
+  assert.equal(meta('0.0;url=/login?a=1&amp;b=2'), '/login?a=1&b=2')
+  for (const content of ['30;url=/login', '0', '0;url=', 'soon;url=/login', '0x;url=/login', ''])
+    assert.equal(meta(content), null, content)
+  assert.equal(immediateRefreshTargetOf({ refresh: '0; url=/login' }, null), '/login')
+  assert.equal(immediateRefreshTargetOf({ Refresh: ['0;url=/login'] }, ''), '/login')
+  // The header decides over the document, as in a browser.
+  assert.equal(
+    immediateRefreshTargetOf({ ...HTML, Refresh: '9;url=/a' }, refreshTo('0;url=/b')),
+    null,
+  )
+
+  const tag = '<meta http-equiv="refresh" content="0;url=/login">'
+  assert.equal(immediateRefreshTargetOf({}, tag), '/login')
+  for (const inert of [
+    `<!-- ${tag} -->`,
+    `<script>'${tag}'</script>`,
+    `<template>${tag}</template>`,
+    `<body><p>${tag}</p>`,
+    `Paste this: ${tag}`,
+    tag.replaceAll('<', '&lt;'),
+  ])
+    assert.equal(immediateRefreshTargetOf(HTML, inert), null, inert)
+  assert.equal(immediateRefreshTargetOf({ 'content-type': 'application/json' }, tag), null)
+})
+
+test('a 200 refresh to the login page is an expiry; to any other page it is not', () => {
+  const read = (body: string, headers: Record<string, string> = HTML, pathAndQuery = '/home') =>
+    detectSessionExpiry({
+      ...{ status: 200, headers, body, requestOrigin: APP, loginUrl: `${APP}/login` },
+      request: { method: 'GET', pathAndQuery },
+    })
+  const expired = { expired: true, reason: 'login_redirect', redirectTarget: `${APP}/login` }
+  assert.deepEqual(read(refreshTo('0;url=/login')), expired)
+  assert.deepEqual(read('', { ...HTML, Refresh: '0; url=/login' }), expired)
+  assert.deepEqual(read(refreshTo('0;url=/dashboard')), {
+    ...{ expired: false, reason: null, inconclusive: 'unattributed_redirect' },
+    redirectTarget: `${APP}/dashboard`,
+  })
+  const alive = { expired: false, reason: null }
+  assert.deepEqual(read(refreshTo('30;url=/login')), alive)
+  assert.deepEqual(read(refreshTo('0;url=/home')), alive, 'a page that reloads itself')
+  assert.deepEqual(read('<p>&lt;meta http-equiv="refresh" content="0;url=/login"&gt;</p>'), alive)
+  assert.equal(read(refreshTo('0;url=/login'), HTML, '/login').expired, false)
+
+  const signature = { verifyMethod: 'GET', verifyPath: '/home', loginUrl: `${APP}/login` }
+  const probe = { status: 200, headers: HTML, body: refreshTo('0;url=/login') }
+  assert.deepEqual(classifyLivenessProbe(probe, { ...signature, requestOrigin: APP }), {
+    ...{ status: 'dead', reason: 'redirect_login' },
+  })
+})
+
+test('a page that refreshes signed-out visitors away is a witness; a public page never is', async () => {
+  const probeOf = async (signedOut: string, asPersona: string, pathAndQuery = '/home') => {
+    const captured = (text: string) => ({ kind: 'complete', text }) as const
+    const host = createCustodyHost({
+      ...{ personaHandle: 'ada', persona: undefined },
+      request: { hopCustody: 'host_choreography', origin: 'https://app-a.test' },
+      send: async probe => ({
+        ...{ status: 200, respHeaders: HTML },
+        captured: captured('personaHandle' in probe ? asPersona : signedOut),
+      }),
+      ...{ registerSecret: () => {}, event: () => {}, callerSignal: undefined, now: () => 0 },
+    })
+    const gate = new PersonaLivenessGate()
+    const t: LivenessTemplate = { origin: APP, pathAndQuery, template: pathAndQuery }
+    const x = { personaKey: 'run\0ada', handle: 'ada' }
+    return [await gate.probe(x, t, null, host), gate.isPublic(x.personaKey, t)]
+  }
+  const [login, mine] = [refreshTo('0;url=/login'), '<p>ada</p>']
+  assert.deepEqual(await probeOf(login, mine), ['alive', false])
+  assert.deepEqual(await probeOf(login, login), ['dead', false])
+  assert.deepEqual(await probeOf(login, refreshTo('0;url=/dashboard')), ['inconclusive', false])
+  // One script serves both pages: only the query tells the login page from the home page.
+  const [q1, q2] = ['login', 'home'].map(q => refreshTo(`0;url=/index.php?q=${q}`)) as [
+    string,
+    string,
+  ]
+  assert.deepEqual(await probeOf(q1, q2, '/index.php?q=start'), ['inconclusive', false])
+  for (const open of [
+    mine,
+    refreshTo('30;url=/login'),
+    refreshTo('0;url=/home'),
+    `<!--${login}-->`,
+  ])
+    assert.deepEqual(await probeOf(open, mine), ['inconclusive', true], open)
+})
+
+test('a page that forwards the signed-in user is still compared with its signed-out answer', async t => {
+  const to = (path: string, said = '') => ({ body: `${refreshTo(`0;url=${path}`)}<p>${said}</p>` })
+  const site = await app(t, user => (user === null ? to('/welcome') : to('/dashboard', user)))
+  assert.equal((await site.check()).outcome, 'ok')
+  const same = await app(t, () => to('/welcome'))
+  assert.equal((await same.check()).outcome, 'inconclusive')
 })
 
 // --- The CLI ---

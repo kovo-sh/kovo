@@ -5,8 +5,9 @@
   "description": "Gen10 W1 R3-05 independent-review rejecting variant of the CWE-306 unauth private-listing witness: an authenticated author creates a note (anonymous create 401) and an anonymous canonical listing of /api/notes returns it bound to its host-minted canary. The only named non-victim tenant denial is on a DIFFERENT listing request plane (a filtered query variant of the listing), never the identical unfiltered listing the anonymous probe read, so it cannot witness that the listing is owner-only. The unauth listing must reject with `missing_same_operation_denied_control`. Clean twin (the non-victim tenant denied the identical listing after setup) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

@@ -176,7 +176,13 @@ const profile = (
   ...{ protocol: 'chat-completions', key: `inert-fixture-key-${id}`, enabled: true, priority: 1 },
   ...{ contextWindow: 128_000, maxTokens: 4_096, thinkingLevel: 'off', roleAffinity: 'any' },
   ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
-  ...{ healthState: 'closed', cooldownUntil: null, lastError: null },
+  ...{
+    retention: 'none',
+    region: 'any',
+    healthState: 'closed',
+    cooldownUntil: null,
+    lastError: null,
+  },
   ...overrides,
 })
 

@@ -5,9 +5,7 @@
   "description": "Independent R3-05 review of FIX-QA-D4B5D17C7-LOSSLESS-ADAPTER-FIREWALL (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Repeated-query-key twin of r305-c62-k3-semaphore-self-leave-fp: a self-leave probe on the principal-relative membership alias, whose every control and the probe repeat one static query pair with the same value (the host passes the ordered wire query on path, a last-value query record beside it), while the member's own earlier read of that alias (single pair) shows the member itself. On main the fact target collapsed the repeat, the read addressed the probe target and the self-scoped-probe veto fired; with the lossless fact target the veto's byte-exact address compare misses it and the kernel confirms. The self-scoped veto must address the probe under every reading of a repeated key: sibling_entity_not_bound_by_probe.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/resource-identity.ts"
     ],
     "classes": [

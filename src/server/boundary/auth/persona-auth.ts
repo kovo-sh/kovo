@@ -4,6 +4,7 @@
  * and helper bodies live in the `persona-auth-*.ts` sub-modules, whose public names are re-exported here.
  */
 
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type { AuthBrowserDriver } from './auth-browser-driver.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
@@ -17,6 +18,7 @@ import type {
   PersonaSessionPoolOptions,
   PersonaSessionRegistration,
   RefreshTrigger,
+  RequestAsks,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
 } from './persona-auth-types.ts'
@@ -37,8 +39,10 @@ import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { KillSwitchTrippedError, globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { egressUniverseOf, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { mintedSessionToIsolatedResult } from '../../broker-session-isolation.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
@@ -46,13 +50,21 @@ import { type IsolatedMintResult, resolveIsolatedLogin } from './isolated-mint-t
 import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
+import { ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { SignInFailure } from './sign-in-failure.ts'
+import { signInError } from './sign-in-failure-outcome.ts'
 import { runSignInPair } from './sign-in-pair.ts'
+import { serverSignInTurns, type SignInTurns } from './sign-in-turns.ts'
+import { ASKED_BY_HOST, serverSignInMarks, type SignInAsker } from './sign-in-marks.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-auth-browser.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
 import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
 import type { LoginRequestLog } from './login-request-log.ts'
+import type { RunSignInTurns } from '../browser/lab-data-turns.ts'
+import { OUTSIDE_SCAN, type ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
 import { JOINED_INDEPENDENT_SIGNAL_COUNTER, drainJoinedIndependentSignalCount } from './persona-refresh-flight.ts'
@@ -199,19 +211,68 @@ function preferredVerifyOrigin(persona: ResolvedPersona, config: BrowserSessionL
   return allowlisted ? configured.origin : null
 }
 
+/** The copy of the app a login goes to: each counts its own sign-ins. */
+const appCopyOf = (universe: LoginUniverse, origin: string): string =>
+  universe.kind === 'fork' ? `${origin} in the fork ${universe.dial.forkId}` : origin
+
+/** A sign-in that names a run marks its list (`sign-in-marks.ts`). When the run has none, its events say so. */
+function sayWhenUnlisted(storage: Store, runId: string, handle: string): void {
+  if (serverSignInMarks().watches(runId)) return
+  const said =
+    `Persona "${handle}" signs in while this run has no list of requests to mark it on. ` +
+    'A proof that starts meanwhile gets the mark; one under way would not know of the sign-in.'
+  try {
+    storage.event(runId, 'persona.sign_in_unlisted', said, { persona: handle })
+  } catch (err) {
+    // The run is gone, or the store has closed: no reason to fail the sign-in.
+    reportCustodyFailure('event_sink')(err)
+  }
+}
+
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
+
+interface SignInOptions {
+  persist?: boolean
+  afterSignIn?: AfterSignIn
+  requestLog?: LoginRequestLog
+  /** Unless told, the sign-in is outside a scan. */
+  changeTurns?: ChangeTurns
+}
+
+type SignInArgs = [
+  storage: Store,
+  projectId: string,
+  personaId: string,
+  signal?: AbortSignal,
+  runId?: string,
+  options?: SignInOptions,
+]
+
+interface IsolatedMintOptions {
+  storage?: Store
+  projectId?: string
+  personaId?: string
+  origin?: string
+  signal?: AbortSignal
+  /** Aborts once nobody waits for the session any more: a sign-in that has not begun, or was throttled, is given up. */
+  waiting: AbortSignal
+  universe: LoginUniverse
+}
 
 export class PersonaAuthManager {
   private readonly options: PersonaAuthManagerOptions
   private readonly runTimers = new Map<string, NodeJS.Timeout[]>()
   private readonly runControllers = new Map<string, RunRefresherControllerEntry>()
+  /** By run, from the start of its session to its end ({@link bindRunChangeTurns}). */
+  private readonly runChangeTurns = new Map<string, RunSignInTurns>()
   private readonly sessionPool: PersonaSessionPool
   private readonly killSwitch: GlobalKillSwitch
   private readonly custody: CustodyVault
   private readonly refresherHost: PersonaRunRefresherHost
   protected readonly transport: CredentialTransport
-  protected readonly strategyDeps: PersonaAuthStrategyDeps
+  /** What every sign-in shares ({@link strategyDepsFor}). */
+  readonly #sharedDeps: Omit<PersonaAuthStrategyDeps, 'beginWrites' | 'credentialFetch'>
 
   constructor(options: PersonaAuthManagerOptions = {}) {
     this.options = options
@@ -230,7 +291,7 @@ export class PersonaAuthManager {
       timeoutMs,
     })
     this.transport = transport
-    this.strategyDeps = Object.freeze<PersonaAuthStrategyDeps>({
+    this.#sharedDeps = Object.freeze({
       killSwitch: this.killSwitch,
       timeoutMs,
       signInTimers: { schedule: (...args) => this.signInTimers().schedule(...args) },
@@ -239,8 +300,6 @@ export class PersonaAuthManager {
       launchBrowserSession: options.launchBrowserSession,
       mfaAbortMessage,
       assertCredentialTarget: (...args) => transport.assertCredentialTarget(...args),
-      credentialFetch: (url, init, target, _purpose, ...rest) =>
-        transport.credentialFetch(url, init, target, ...rest),
       finishSession,
       browserHostSafety: (...args) => transport.browserHostSafety(...args),
       createFormLoopbackProxy: params => transport.createFormLoopbackProxy(params),
@@ -254,6 +313,28 @@ export class PersonaAuthManager {
       authenticatePersona: (...args) => this.authenticatePersona(...args),
       registerSession: (...args) => this.registerSession(...args),
       stopRunRefreshers: (runId, scope) => this.stopRunRefreshers(runId, scope),
+      changeTurnsOf: (runId, requestAsks) => this.changeTurnsOf(runId, requestAsks),
+    })
+  }
+
+  /** The strategy's primitives for one sign-in: every mark it leaves on a scan's list says who asked for it. */
+  protected strategyDepsFor(askedBy: SignInAsker): PersonaAuthStrategyDeps {
+    const beginWrites = (origins: Iterable<string>) =>
+      serverSignInMarks().begin(origins, this.universe(), askedBy)
+    return Object.freeze<PersonaAuthStrategyDeps>({
+      ...this.#sharedDeps,
+      beginWrites,
+      credentialFetch: async (url, init, target, _purpose, ...rest) => {
+        const mayWrite = !isReplaySafeReadMethod(init.method ?? 'GET')
+        const endWrites = beginWrites(mayWrite ? [target.url.origin] : [])
+        try {
+          const response = await this.transport.credentialFetch(url, init, target, ...rest)
+          endWrites('answered')
+          return response
+        } finally {
+          endWrites('unknown')
+        }
+      },
     })
   }
 
@@ -262,13 +343,23 @@ export class PersonaAuthManager {
     return liveHostRuntime
   }
 
+  /** Where this manager's sign-ins write. */
+  protected universe(): EgressUniverse {
+    return egressUniverseOf(null)
+  }
+
+  /** The line of form sign-ins at one provider: the whole server's, unless a subclass owns its clock. */
+  protected signInTurns(): SignInTurns {
+    return serverSignInTurns()
+  }
+
   /** Active kill switch enforcing immediate halt on credential & refresher egress. */
   getKillSwitch(): GlobalKillSwitch {
     return this.killSwitch
   }
 
   /** The manager whose egress reaches `universe`: this one for the live target, a fork-confined one for a fork. */
-  protected loginHostIn(universe: LoginUniverse): Pick<PersonaAuthManager, 'authenticatePersona'> {
+  protected loginHostIn(universe: LoginUniverse): PersonaAuthManager {
     switch (universe.kind) {
       case 'canonical':
         return this
@@ -276,7 +367,7 @@ export class PersonaAuthManager {
         // The fork serves neither the lab's external parties nor an embedder's own transport: both stay out of it.
         const { fetchImpl: _transport, labHosts: _parties, egressBoundary, ...rest } = this.options
         const egress = forkLoginEgress(egressBoundary ?? defaultEgressBoundary, universe.dial)
-        return new ForkPersonaAuthManager({ ...rest, egressBoundary: egress })
+        return new ForkPersonaAuthManager({ ...rest, egressBoundary: egress }, universe.dial)
       }
       default:
         return assertNever(universe, 'LoginUniverse')
@@ -291,26 +382,37 @@ export class PersonaAuthManager {
     return custodyTelemetrySnapshot()
   }
 
-  async authenticatePersona(
+  /** One sign-in that the host starts on its own: no round asked for it, also when it names a run. */
+  async authenticatePersona(...args: SignInArgs): Promise<Result<AuthenticateResult, SignInFailure>> {
+    return await this.signIn(ASKED_BY_HOST, ...args)
+  }
+
+  private async signIn(
+    askedBy: SignInAsker,
     storage: Store,
     projectId: string,
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: { persist?: boolean; afterSignIn?: AfterSignIn; requestLog?: LoginRequestLog },
-  ): Promise<AuthenticateResult> {
+    options?: SignInOptions,
+  ): Promise<Result<AuthenticateResult, SignInFailure>> {
     const persist = options?.persist !== false
     const afterSignIn = options?.afterSignIn ?? CLOSE_AFTER_SIGN_IN
-    const deps = options?.requestLog?.observing(this.strategyDeps) ?? this.strategyDeps
+    const changeTurns = options?.changeTurns ?? OUTSIDE_SCAN
+    const ownDeps = this.strategyDepsFor(askedBy)
+    const deps = options?.requestLog?.observing(ownDeps) ?? ownDeps
     const project = storage.project(projectId)
     const tenantId = project.tenantId ?? null
     this.killSwitch.assertAllowed(tenantId)
     if (signal?.aborted) {
       throw (signal.reason instanceof Error ? signal.reason : new PersonaAuthError('AUTH_FAILED', 'Persona authentication aborted.'))
     }
-    const resolved = this.custody.resolvePersonas(storage, projectId, [personaId])
-    const persona = [...resolved.values()][0]
-    if (!persona) throw new PersonaAuthError('AUTH_FAILED', 'Persona not found.')
+    const resolve = (): ResolvedPersona => {
+      const [found] = this.custody.resolvePersonas(storage, projectId, [personaId]).values()
+      if (!found) throw new PersonaAuthError('AUTH_FAILED', 'Persona not found.')
+      return found
+    }
+    const persona = resolve()
     if (persona.authKind !== 'login') {
       throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Persona "${persona.handle}" uses static ${persona.authKind} auth, not email+password login.`)
     }
@@ -328,16 +430,17 @@ export class PersonaAuthManager {
     if (adapter === null) {
       throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Unsupported login adapter "${String(config.adapter)}".`)
     }
+    if (runId !== undefined && adapter !== 'imported') sayWhenUnlisted(storage, runId, persona.handle)
     // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
     // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
     const plaintext: CredentialPlaintextGrant =
-      project.environment === 'local-lab' && isLocalLabEnvEnabled() ? 'local_lab' : 'https_only'
+      isLabProject(project) ? 'local_lab' : 'https_only'
     const secretPath = persona.secretPath
-    const credentialRequest = (): CredentialAuthRequest => {
-      const { email, password } = this.custody.readLoginCredentials(secretPath)
+    const credentialRequest = (current: ResolvedPersona): CredentialAuthRequest => {
+      const { email, password } = this.custody.readLoginCredentials(current.secretPath ?? secretPath)
       const signIn = this.signInOf(storage, projectId, config, email)
       return {
-        persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
+        persona: current, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, changeTurns, signal, tenantId, persist,
         peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
       }
     }
@@ -350,10 +453,15 @@ export class PersonaAuthManager {
           )
         }
         const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
-        return await runSignInPair(deps, credentialRequest(), factorRun)
+        const { signIn } = credentialRequest(persona)
+        const turn = { providers: signIn.idpOrigins, signal, killSwitch: this.killSwitch, tenantId }
+        // Read anew: the password or the session may have changed while the account waited for its turn.
+        return await this.signInTurns().take(turn, endedWith =>
+          runSignInPair(deps, credentialRequest(resolve()), factorRun, endedWith),
+        )
       }
       case 'json': {
-        const { email, password } = credentialRequest()
+        const { email, password } = credentialRequest(persona)
         return await jsonLoginStrategy(
           deps, persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist, runId,
         )
@@ -375,6 +483,19 @@ export class PersonaAuthManager {
       default:
         return assertNever(adapter, 'PersonaLoginAdapter')
     }
+  }
+
+  /** From here on, what a page of the run's sign-ins changes at the lab's Firestore takes its turn there. Returns the unbind. */
+  bindRunChangeTurns(runId: string, turns: RunSignInTurns): () => void {
+    this.runChangeTurns.set(runId, turns)
+    return () => {
+      if (this.runChangeTurns.get(runId) === turns) this.runChangeTurns.delete(runId)
+    }
+  }
+
+  private changeTurnsOf(runId: string | undefined, requestAsks: RequestAsks): ChangeTurns {
+    const turns = runId === undefined ? undefined : this.runChangeTurns.get(runId)
+    return turns?.(requestAsks) ?? OUTSIDE_SCAN
   }
 
   /** Shared per-run/persona session clones. Seeded by startRunRefreshers()/registerSession(). */
@@ -416,9 +537,11 @@ export class PersonaAuthManager {
       const run = normalizedRunId ? this.runControllers.get(normalizedRunId) : undefined
       if (run?.controller.signal.aborted) return { kind: 'skipped', reason: 'aborted' }
       try {
-        return poolRefreshToReauthOutcome(
-          await this.sessionPool.refresh(handle, trigger, runId, { signal }),
-        )
+        const outcome = await this.sessionPool.refresh(handle, trigger, runId, { signal })
+        const waits = outcome === 'failed' || outcome === 'paced'
+        if (waits && this.sessionPool.isThrottled(handle, runId))
+          return { kind: 'skipped', reason: 'throttled' }
+        return poolRefreshToReauthOutcome(outcome)
       } catch (err) {
         return {
           kind: 'failed',
@@ -430,29 +553,43 @@ export class PersonaAuthManager {
     return { kind: 'skipped', reason: 'no_handler' }
   }
 
+  /** {@link mintIsolatedPersonaSession} for the proof round whose script asked for it (`user.loginAs`). */
+  async mintRoundPersonaSession(
+    askedBy: SignInAsker & { readonly kind: 'round' },
+    personaHandle: string,
+    runId: string | undefined,
+    options: IsolatedMintOptions,
+  ): Promise<IsolatedMintResult> {
+    return await this.mintIsolated(askedBy, personaHandle, runId, options)
+  }
+
   /**
    * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`: `unisolatable` for a static
-   * or imported credential, `fault` when the store or config names no login to run. THROWS when the login itself aborts or yields no
-   * session. A `fork` universe signs in to that lab fork only (`loginHostIn`): not one byte reaches the live target.
+   * or imported credential, `fault` when the store or config names no login to run. The sign-ins of one account take turns,
+   * and one the app throttled is tried again after the wait it named, as long as somebody is `waiting`.
+   * THROWS when the login itself aborts or yields no session. A `fork` universe signs in
+   * to that lab fork only (`loginHostIn`): not one byte reaches the live target.
    */
   async mintIsolatedPersonaSession(
     personaHandle: string,
     runId: string | undefined,
-    options: {
-      storage?: Store
-      projectId?: string
-      personaId?: string
-      origin?: string
-      signal?: AbortSignal
-      universe: LoginUniverse
-    },
+    options: IsolatedMintOptions,
+  ): Promise<IsolatedMintResult> {
+    return await this.mintIsolated(ASKED_BY_HOST, personaHandle, runId, options)
+  }
+
+  private async mintIsolated(
+    askedBy: SignInAsker,
+    personaHandle: string,
+    runId: string | undefined,
+    options: IsolatedMintOptions,
   ): Promise<IsolatedMintResult> {
     const runKey = normalizePoolRunId(runId)
     const entry = runKey ? this.runControllers.get(runKey) : undefined
     const registered = entry?.personas?.get(personaHandle)
     const login = resolveIsolatedLogin(personaHandle, runKey, registered, options)
     if (login.kind !== 'login') return login
-    const { target, originAllowlist, headerName } = login
+    const { target, originAllowlist, headerName, gateway } = login
     const runSignal = entry?.controller.signal
     const effectiveSignal =
       options.signal && runSignal
@@ -461,14 +598,24 @@ export class PersonaAuthManager {
     // A scripted login that fails is `mint_failed` (throws), never `unisolatable` (rides shared).
     if (effectiveSignal?.aborted)
       throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
-    const authRes = await this.loginHostIn(options.universe).authenticatePersona(
-      target.storage,
-      target.projectId,
-      target.personaId,
-      effectiveSignal,
-      runKey,
-      { persist: false },
+    const app = appCopyOf(options.universe, originAllowlist[0] ?? target.projectId)
+    const signal = AbortSignal.any([options.waiting, ...(effectiveSignal ? [effectiveSignal] : [])])
+    const tenantId = target.storage.project(target.projectId).tenantId ?? null
+    const signedIn = await this.signInTurns().takeUntilLetIn(
+      { account: `${app} ${target.personaId}`, app, signal, killSwitch: this.killSwitch, tenantId },
+      () =>
+        this.loginHostIn(options.universe).signIn(
+          askedBy,
+          target.storage,
+          target.projectId,
+          target.personaId,
+          effectiveSignal,
+          runKey,
+          // A round asks for it, and waits.
+          { persist: false, changeTurns: this.changeTurnsOf(runKey, AbortSignal.abort()) },
+        ),
     )
+    const authRes = unwrapOrThrow(signedIn, signInError)
     if (!authRes.session)
       throw new Error(`Isolated login of persona "${personaHandle}" returned no session.`)
     const origin =
@@ -476,7 +623,8 @@ export class PersonaAuthManager {
         ? options.origin
         : originAllowlist[0]
     const session =
-      origin && mintedSessionToIsolatedResult(authRes.session, originAllowlist, origin, headerName)
+      origin &&
+      mintedSessionToIsolatedResult(authRes.session, originAllowlist, origin, gateway, headerName)
     if (!session)
       return {
         ...{ kind: 'fault', why: 'no_credential_for_origin' },
@@ -550,13 +698,24 @@ export class PersonaAuthManager {
   protected async authenticateBrowserSession(
     deps: PersonaAuthStrategyDeps,
     ...args: StrategyArgs<typeof browserSessionLoginStrategy>
-  ): Promise<AuthenticateResult> {
+  ): ReturnType<typeof browserSessionLoginStrategy> {
     return await browserSessionLoginStrategy(deps, ...args)
   }
 }
 
 /** The login host of ONE lab fork (`loginHostIn`): every sign-in transport it owns is confined to the fork's egress. */
 class ForkPersonaAuthManager extends PersonaAuthManager {
+  readonly #dial: RuntimeForkDial
+
+  constructor(options: PersonaAuthManagerOptions, dial: RuntimeForkDial) {
+    super(options)
+    this.#dial = dial
+  }
+
+  protected override universe(): EgressUniverse {
+    return egressUniverseOf(this.#dial)
+  }
+
   /** A fork reaches none of the lab's external parties, the mail catcher included: no mail of its app ever comes. */
   protected override signInOf(...args: Parameters<typeof personaSignIn>): PersonaSignIn {
     const signIn = super.signInOf(...args)
@@ -566,7 +725,7 @@ class ForkPersonaAuthManager extends PersonaAuthManager {
   }
 
   /** A captured browser session refreshes through a pooled browser context whose egress no fork confines. */
-  protected override authenticateBrowserSession(): Promise<AuthenticateResult> {
+  protected override authenticateBrowserSession(): ReturnType<typeof browserSessionLoginStrategy> {
     const reason = 'A captured browser session cannot be refreshed inside a lab fork.'
     return Promise.reject(new PersonaAuthError('UNSUPPORTED_ADAPTER', reason))
   }

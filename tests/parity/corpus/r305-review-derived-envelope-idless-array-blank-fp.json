@@ -5,8 +5,9 @@
   "description": "R3-05 review bypass variant (clean twin): a secret-blanking duplicate that answers with an envelope-wrapped derived object (new id tpl_a9). principal_b creates a template carrying the host-minted canary plus an owner-supplied secret inside an array element; principal_a POSTs /api/v1/templates/tpl_b1/duplicate and receives { data: { id: tpl_a9, ... } }, copying the shared card fields (canary included) but blanking the array element's secret to an empty string. The only denied control is an anonymous 401. The derived view (aligned under the envelope on the canary key-path suffix, compared through the array) is a sanitized subset of the owner's own setup body, so the verdict rejects (cross_tenant_read_sanitized_subset), never confirming cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,9 +5,10 @@
   "description": "C60-S6B second R3-05 review rejecting FP pin (tenancy_canary read, near-miss of the truncated-walk class on the C29 whole-response flag): the canary-bearing victim record and its immediate container are clean, so the canary scope carries no audience. A root-level sibling subtree (not a visibility-named key, so the non-wide root projection drops it from the canary scope) declares an affirmative public visibility flag nine containers deep. Only the whole-response public-flag scan (`pubFlag`) can see it; before S6B that scan stopped at depth nine and read the cut remainder as 'not public', so tenant-b's read of a publicly listed record confirmed as a cross-tenant leak. The unpruned scan (a cut scan vetoes) must keep rejecting it: victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

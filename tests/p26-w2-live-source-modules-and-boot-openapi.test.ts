@@ -6,35 +6,22 @@
  *       healthcheck (`Config.Healthcheck.Test`, read through the container-engine argv edge).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 
 import { originBootFactsOf } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { seedAttachBootFacts } from '../src/server/orchestration/run-attach-boot-facts.ts'
 import { deriveHealthPathFromHealthcheck } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
-  MinimalSwarmRuntime,
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { EMPTY_COVERAGE } from './helpers/root-surface-host.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-
-const TARGET = 'http://127.0.0.1:9'
-const dirs: string[] = []
-after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
-const tmp = (tag: string): string => {
-  const d = mkdtempSync(join(tmpdir(), `kovo-p26w2-${tag}-`))
-  dirs.push(d)
-  return d
-}
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 /** Every file named `name` under `root` (recursive). */
 const findAll = (root: string, name: string): string[] =>
@@ -43,8 +30,7 @@ const findAll = (root: string, name: string): string[] =>
     .map(rel => join(root, rel))
 
 /** Run the coordinator until the Root's first LLM call, recording `order` (broker sends, `llm turn0`). */
-async function runToTurn0(order: string[]): Promise<unknown> {
-  const runScratch = tmp('scratch')
+async function runToTurn0(t: TestContext, order: string[]): Promise<unknown> {
   const ctl = new AbortController()
   let spilled: unknown = null
   const stop: SwarmLlmResponse = {
@@ -61,51 +47,33 @@ async function runToTurn0(order: string[]): Promise<unknown> {
     spendUsd: () => 0,
     async complete() {
       order.push('llm turn0')
-      const [cov] = findAll(runScratch, 'route-coverage.json')
+      const [cov] = findAll(rt.runScratchDir!, 'route-coverage.json')
       spilled = cov ? JSON.parse(readFileSync(cov, 'utf8')) : null
       ctl.abort()
       return stop
     },
   }
-  const rt = {
-    ...inertScanRuntimePorts(),
-    allowedOrigins: [TARGET],
-    llm,
-    runScratchDir: runScratch,
-    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-    authPaths: [],
-    broker: {
-      send: async (_persona: string, req: { url: string }) => {
-        order.push(`send ${new URL(req.url).pathname}`)
-        return { status: 404, headers: {}, body: 'not found' }
-      },
-      factLogCount: () => 0,
-    },
-    kernel: {
-      queryRbacPremise: unwiredPremiseQuery,
-      postSourceLead: () => {},
-      listOracles: () => ['cross_tenant_read'],
-    },
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: { read: () => null },
-    repo: null,
-    telemetry: {
-      recordEvent: () => undefined,
-      recordCounter: () => undefined,
-      spendUsd: () => 0,
-      elapsedSec: () => 1,
-    },
-  } as unknown as MinimalSwarmRuntime
+  const { origin } = await listenDisposable(t, (req, res) => {
+    order.push(`send ${req.url}`)
+    res.writeHead(404).end('not found')
+  })
+  const { rt } = await realSwarmRuntime(t, {
+    target: origin,
+    personas: { alice: account(null) },
+  })
+  const runtime = { ...rt, llm }
   await codingSwarmEngine
-    .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined })
+    .run(runtime, {
+      ...{ target: `${origin}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined },
+    })
     .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
   return spilled
 }
 
 describe('coordinator: what exists before the Root Turn 0', () => {
-  it('route-coverage.json is already spilled, and the host sent no request of its own', async () => {
+  it('route-coverage.json is already spilled, and the host sent no request of its own', async t => {
     const order: string[] = []
-    assert.deepEqual(await runToTurn0(order), EMPTY_COVERAGE)
+    assert.deepEqual(await runToTurn0(t, order), { ...EMPTY_COVERAGE, unvisitedDirs: ['src/'] })
     assert.deepEqual(order, ['llm turn0'])
   })
 })
@@ -122,6 +90,7 @@ function attachedEngine(origin: string, test: readonly string[], argvs: string[]
       const ports = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: port }] }
       return JSON.stringify(['c-app-a', ports, { 'com.docker.compose.project': 'app-a' }]) + '\n'
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

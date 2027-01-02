@@ -5,14 +5,15 @@
  * release.yml `publish-cli` can gate the npm publish on it before `npm ci`.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { execFile, spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_DIR = join(ROOT, 'packages', 'cli')
@@ -138,6 +139,90 @@ async function fakeKovo(t: { after: (fn: () => void) => void }, handlers: Handle
   return { url: `http://127.0.0.1:${port}`, port, calls, pairingCalls }
 }
 
+// --- What a command loads -------------------------------------------------------------------------
+
+/** The code of a module without its comments, where types are named with `import('…')` too. */
+const codeOf = (file: string) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+/** An `import(…)` of the module itself, not one in the text of a program that another process runs. */
+const LATE_IMPORT = /(?<![\w.'"`])import\(/
+
+test('version, help and a mistyped command load the module of no command', () => {
+  const commands = [...codeOf(join(PKG_DIR, 'src', 'cli.mjs')).matchAll(/import\('\.\/([^']+)'\)/g)].map(m => m[1]!)
+  assert.ok(['setup.mjs', 'stack.mjs', 'persona.mjs', 'guide.mjs'].every(name => commands.includes(name)), commands.join())
+  const script = `
+    import { registerHooks } from 'node:module'
+    const loaded = []
+    registerHooks({ load: (url, context, next) => (loaded.push(url), next(url, context)) })
+    const { runCli } = await import(process.argv[1])
+    const quiet = { stdout: () => {}, stderr: () => {} }
+    const codes = []
+    for (const line of ['--version', '--help', 'persona --help', 'persona test --help', 'presona list', 'persona tset'])
+      codes.push(await runCli(line.split(' '), quiet))
+    console.log(JSON.stringify({ loaded, codes }))`
+  const cliModule = pathToFileURL(join(PKG_DIR, 'src', 'cli.mjs')).href
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, cliModule], { encoding: 'utf8' })
+  assert.equal(child.status, 0, child.stderr)
+  const { loaded, codes } = JSON.parse(child.stdout) as { loaded: string[]; codes: number[] }
+  assert.deepEqual(codes, [0, 0, 0, 0, 1, 1])
+  assert.ok(loaded.includes(cliModule), 'the list has the files of this start')
+  assert.deepEqual(commands.filter(name => loaded.includes(pathToFileURL(join(PKG_DIR, 'src', name)).href)), [])
+})
+
+test('nothing but the start of a command imports a module later', () => {
+  const src = join(PKG_DIR, 'src')
+  const late = (readdirSync(src, { recursive: true }) as string[])
+    .filter(name => name.endsWith('.mjs') && LATE_IMPORT.test(codeOf(join(src, name))))
+  // `cli.mjs` calls the two loaders, `loadOffAnswer` and `loadVendorServices`, before a command starts. `self-install.mjs` has the
+  // Kovo it found in `~/.kovo` write its own launcher.
+  assert.deepEqual(late.sort(), ['cli.mjs', 'lab-vendor-catalog.mjs', 'rpc.mjs', 'self-install.mjs'])
+})
+
+test('a command that waits while an upgrade replaces the installed files ends as it would have; a broken install is told by Node.js', async t => {
+  const dir = tempDir(t)
+  const [install, home] = [join(dir, 'cli'), join(dir, '.kovo')]
+  const src = join(install, 'src')
+  for (const part of ['bin', 'src', 'assets', 'package.json']) cpSync(join(PKG_DIR, part), join(install, part), { recursive: true })
+  let asked = 0
+  // The server goes away in the middle of the request, and the files of the command are those of another version by then.
+  const server = createServer(req => {
+    asked += 1
+    for (const name of readdirSync(src, { recursive: true }) as string[])
+      if (name.endsWith('.mjs')) writeFileSync(join(src, name), "throw new Error('a file of another version')\n")
+    req.socket.destroy()
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const { port } = server.address() as { port: number }
+  mkdirSync(home)
+  // `kovo setup` made this home, so an answer about a server that is gone asks first whether `kovo down` stopped it.
+  writeFileSync(join(home, 'setup-state.json'), '{}')
+  writeFileSync(join(home, 'kovo-cli.json'), JSON.stringify({ port }))
+  const env = { HOME: dir, USERPROFILE: dir, KOVO_TOKEN: TOKEN }
+  const kovo = (...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
+    promisify(execFile)(process.execPath, [join(install, 'bin', 'kovo.mjs'), ...args], { cwd: dir, env }).then(
+      said => ({ code: 0, ...said }),
+      error => error,
+    )
+  const list = ['persona', 'list', '--project', PROJECT_ID, '--json']
+  const ended = await kovo(...list)
+  assert.ok(asked > 0, 'the files were replaced while the command waited')
+  assert.equal(ended.code, 1, ended.stderr)
+  const envelope = JSON.parse(ended.stdout)
+  assert.equal(envelope.status, 'error')
+  assert.match(envelope.data.message, /^Cannot reach Kovo at http:\/\/127\.0\.0\.1:/)
+  assert.equal(envelope.remediation[0].command, 'kovo setup --json')
+
+  cpSync(join(PKG_DIR, 'src'), src, { recursive: true })
+  rmSync(join(src, 'persona.mjs'))
+  const broken = await kovo(...list)
+  assert.equal(broken.code, 1)
+  assert.equal(broken.stdout, '')
+  assert.match(broken.stderr, /ERR_MODULE_NOT_FOUND/)
+})
+
 // --- Package hygiene ------------------------------------------------------------------------------
 
 test('package.json: @kovo-sh/cli, ESM, Node >=20.11, zero deps, no lifecycle scripts, public provenance', () => {
@@ -158,41 +243,61 @@ test('package.json: @kovo-sh/cli, ESM, Node >=20.11, zero deps, no lifecycle scr
   }
   // release.yml enforces { access: public, provenance: true } before the OIDC publish.
   assert.deepEqual(pkg.publishConfig, { access: 'public', provenance: true })
-  assert.deepEqual(pkg.files, ['bin/', 'src/', 'assets/', 'README.md', 'LICENSE'])
+  assert.deepEqual(pkg.files, ['bin/', 'src/', 'assets/', 'guide/', 'README.md', 'LICENSE'])
   assert.equal(pkg.repository?.directory, 'packages/cli')
-  for (const f of pkg.files) assert.ok(existsSync(join(PKG_DIR, f)), `published path ${f} must exist`)
+  // The release copies `guide/` from docs/llms-install right before the pack (tests/guide-ships-with-cli.test.mjs).
+  const source = (f: string) => (f === 'guide/' ? join(PKG_DIR, '..', '..', 'docs', 'llms-install', 'guide.md') : join(PKG_DIR, f))
+  for (const f of pkg.files) assert.ok(existsSync(source(f)), `published path ${f} must exist`)
 })
 
-test('npm pkg fix: packages/cli/package.json has nothing for npm to auto-correct (hermetic, no registry auth)', t => {
+test('npm pkg fix: packages/cli/package.json has nothing for npm to auto-correct (hermetic, no registry)', async t => {
   // `npm publish --dry-run` warns "requires you to be logged in" on unauthenticated CI runners, so run
   // npm's manifest fixer (the same normalizer publish uses) on a temp copy with an empty HOME/userconfig.
+  // `--offline` does not cover npm's own update check, which asks the registry in a new HOME: it is off, and a registry on
+  // this computer that npm would ask instead counts what still tries.
   const tmpHome = mkdtempSync(join(tmpdir(), 'kovo-cli-npm-home-'))
   const tmpPkg = mkdtempSync(join(tmpdir(), 'kovo-cli-npm-pkg-'))
   t.after(() => {
     rmSync(tmpHome, { recursive: true, force: true })
     rmSync(tmpPkg, { recursive: true, force: true })
   })
-  const env = { ...process.env, HOME: tmpHome, NPM_CONFIG_USERCONFIG: '/dev/null' }
+  let asked = 0
+  const registry = createServer((_req, res) => res.writeHead(404).end())
+  registry.on('connection', () => (asked += 1))
+  await new Promise<void>(done => registry.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    registry.closeAllConnections()
+    registry.close()
+  })
+  const { port } = registry.address() as { port: number }
+  // npm checks for updates only outside CI: the count means the same on every computer.
+  const { CI: _ci, ...outsideCi } = process.env
+  const env = {
+    ...outsideCi,
+    ...{ HOME: tmpHome, NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_REGISTRY: `http://127.0.0.1:${port}/` },
+    ...{ NPM_CONFIG_NOPROXY: '127.0.0.1', NPM_CONFIG_CACHE: join(tmpHome, 'npm-cache') },
+  }
   const original = readFileSync(join(PKG_DIR, 'package.json'), 'utf8')
   mkdirSync(join(tmpPkg, 'bin'))
   writeFileSync(join(tmpPkg, 'bin', 'kovo.mjs'), readFileSync(BIN))
   const manifest = join(tmpPkg, 'package.json')
-  const pkgFix = () => {
-    const res = spawnSync('npm', ['pkg', 'fix', '--offline', '--ignore-scripts'], { cwd: tmpPkg, env, encoding: 'utf8', timeout: 60_000 })
-    assert.equal(res.error, undefined, `npm pkg fix could not run: ${res.error?.message}`)
-    assert.equal(res.status, 0, `npm pkg fix failed:\n${res.stdout ?? ''}\n${res.stderr ?? ''}`)
+  const pkgFix = async () => {
+    const args = ['pkg', 'fix', '--offline', '--no-update-notifier', '--ignore-scripts']
+    // Rejects when npm cannot run, ends with another code than 0, or takes too long; the error has its output.
+    await promisify(execFile)('npm', args, { cwd: tmpPkg, env, timeout: 60_000 })
+    assert.equal(asked, 0, 'npm pkg fix asked the registry')
   }
 
   // 1+2. The real manifest survives `npm pkg fix` unchanged (byte-for-byte and structurally).
   writeFileSync(manifest, original)
-  pkgFix()
+  await pkgFix()
   const fixed = readFileSync(manifest, 'utf8')
   assert.deepEqual(JSON.parse(fixed), pkg, 'npm pkg fix rewrote packages/cli/package.json fields')
   assert.equal(fixed, original, 'npm pkg fix changed packages/cli/package.json bytes')
 
   // Sensitivity check: a leading `./` on bin.kovo IS rewritten, so the assertion above is meaningful.
   writeFileSync(manifest, JSON.stringify({ ...pkg, bin: { kovo: './bin/kovo.mjs' } }, null, 2) + '\n')
-  pkgFix()
+  await pkgFix()
   assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).bin, { kovo: 'bin/kovo.mjs' }, 'npm pkg fix must normalize ./bin/kovo.mjs')
 })
 
@@ -256,10 +361,12 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   // Pinned against the production TanStack Start build (build/server/server.js) of src/actions.ts.
   assert.equal(wire.serverFnId('runData'), '8211890cb2ef70bcbdc8acd02eab08dd3b1c2125aca12899a2ec51d0bd1d696b')
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
-    'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
-    'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel',
-    'registerPersona', 'removePersona', 'testPersonaAuthAction', 'registerLabSignInProvider',
-    'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
+    'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'removeProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
+    'downloadReportMarkdown', 'exportSarifAction', 'findingReproductionsAction',
+    'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'listModels', 'listProviders', 'toggleModelProfile',
+    'checkScanWorker',
+    'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
+    'registerLabVendorRoutes', 'registerLabGateway', 'forgetLabSignIns', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
   // Every module + method is pinned to the real `export const <name> = createServerFn({ method })` in source.
   for (const [name, { module, method }] of Object.entries(wire.SERVER_FNS) as Array<[string, { module: string; method: string }]>) {
@@ -271,7 +378,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
     assert.equal(wire.SERVER_FN_MODULES[name], module, 'SERVER_FN_MODULES is a view of SERVER_FNS')
     assert.equal(wire.SERVER_FN_METHODS[name], method, 'SERVER_FN_METHODS is a view of SERVER_FNS')
   }
-  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'registerBrowserSessionPersona'])
+  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'listVerificationLeadsAction', 'registerBrowserSessionPersona'])
   assert.equal(rpc.resolveServerFn('__proto__'), null)
   assert.throws(() => wire.serverFnId('notAServerFn'), /Unknown Kovo server function/)
 })
@@ -357,6 +464,7 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   assert.equal(envelope.command, 'up')
   assert.equal(envelope.status, 'ok')
   assert.equal(envelope.exitCode, 0)
+  assert.deepEqual(envelope.warnings.map((w: { code: string }) => w.code), ['chromium_sandbox_unchecked'])
   const out = envelope.data
   assert.equal(out.tag, version.DEFAULT_IMAGE_TAG)
   assert.deepEqual(out.pulled, [version.DEFAULT_KOVO_IMAGE, version.DEFAULT_WORKER_IMAGE])
@@ -373,7 +481,7 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   assert.ok(pin.includes(`KOVO_WORKER_IMAGE: "${version.DEFAULT_WORKER_IMAGE}"`))
 
   const up = calls.find(c => c.args.includes('up'))!
-  assert.deepEqual(up.args.slice(-4), ['up', '-d', '--no-build', '--remove-orphans'])
+  assert.deepEqual(up.args.slice(-3), ['up', '-d', '--no-build'])
   assert.ok(up.args.includes(join(home, 'compose.kovo-cli.yml')), 'compose must include the pin overlay')
   assert.equal(up.options.env.KOVO_IMAGE, version.DEFAULT_KOVO_IMAGE)
   assert.equal(up.options.env.KOVO_WORKER_IMAGE, version.DEFAULT_WORKER_IMAGE)
@@ -442,11 +550,13 @@ test('kovo down keeps volumes unless --volumes; logs/status route to compose; mi
 
   stack.materializeStack(home)
   assert.equal((await cli(['down', '--dir', home], { runner })).code, 0)
-  const down = calls.at(-1)!
+  // The labs are looked for after it.
+  const lastDown = () => calls.findLast(c => c.args.includes('compose') && c.args.includes('down'))!
+  const down = lastDown()
   assert.ok(down.args.includes('down') && !down.args.includes('--volumes') && !down.args.includes('-v'), 'volumes are kept by default')
   const purge = await cli(['down', '--dir', home, '--volumes'], { runner })
   assert.equal(purge.code, 0)
-  assert.ok(calls.at(-1)!.args.includes('--volumes'))
+  assert.ok(lastDown().args.includes('--volumes'))
   assert.match(purge.stderr, /volumes removed/)
 
   assert.equal((await cli(['logs', '--dir', home, '--service', 'kovo', '-f', '--tail', '50'], { runner })).code, 0)
@@ -457,7 +567,7 @@ test('kovo down keeps volumes unless --volumes; logs/status route to compose; mi
   const fake = await fakeKovo(t, {})
   const status = await cli(['status', '--dir', home, '--url', fake.url, '--json'], { runner })
   assert.equal(status.code, 0, status.stderr)
-  const parsed = JSON.parse(status.stdout)
+  const { data: parsed } = JSON.parse(status.stdout)
   assert.equal(parsed.health.ok, true)
   assert.deepEqual(parsed.services.map((s: { service: string }) => s.service), ['kovo', 'docker-proxy'])
   const down2 = await cli(['status', '--dir', home, '--url', 'http://127.0.0.1:1'], { runner })
@@ -482,6 +592,10 @@ function doctorDocker({
     if (sub[0] === 'exec' && sub[2] === 'kovo' && sub[3] === 'node') return SANDBOX_PROBE[sandbox]
     if (sub[0] === 'buildx' && sub[1] === 'version')
       return buildxCode === 0 ? { code: 0, stdout: 'github.com/docker/buildx v0.39.1\n' } : { code: buildxCode, stderr: "docker: unknown command: docker buildx" }
+    if (sub[0] === 'info' && infoCode === 0 && sub[2]?.includes('.CgroupDriver')) {
+      const limits = { cpu: true, memory: true, pids: true }
+      return { code: 0, stdout: JSON.stringify({ driver: 'systemd', security: ['name=seccomp'], limits }) }
+    }
     if (sub[0] === 'info') return infoCode === 0 ? { code: 0, stdout: '27.3.1\n' } : { code: infoCode, stderr: 'Cannot connect to the Docker daemon' }
     if (sub[0] === 'compose' && sub[1] === 'version') return { code: 0, stdout: 'v2.29.1\n' }
     if (sub[0] === 'ps' && sub[1] === '-q') return { code: 0, stdout: sub[2] === 'kovo' ? 'kovoid\n' : 'proxyid\n' }
@@ -518,8 +632,13 @@ const healthy = async () => ({ status: 200, headers: {}, text: 'ok' })
 test('kovo doctor: all checks PASS on the bundled topology (table + --json)', async t => {
   const home = join(tempDir(t), 'stack')
   stack.materializeStack(home)
+  rpc.writeSession(home, { url: 'http://127.0.0.1:8000', token: TOKEN })
   const { runner } = doctorDocker()
-  const json = await cli(['doctor', '--dir', home, '--json'], { runner, request: healthy, nodeVersion: '24.1.0' })
+  const request = async (url: string) => {
+    if (!url.includes(wire.serverFnId('checkScanWorker'))) return healthy()
+    return { status: 200, headers: {}, text: JSON.stringify(wire.encodePayload({ result: { kind: 'started' } }).t) }
+  }
+  const json = await cli(['doctor', '--dir', home, '--json'], { runner, request, nodeVersion: '24.1.0' })
   assert.equal(json.code, 0, json.stdout)
   const envelope = JSON.parse(json.stdout)
   assert.equal(envelope.schemaVersion, 'kovo.agent/v1')
@@ -530,14 +649,38 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   const report = envelope.data
   assert.equal(report.ok, true)
   assert.deepEqual(report.checks.map((c: { id: string }) => c.id), [
-    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'buildx', 'stack-files', 'health', 'isolation', 'worker-image', 'local-lab',
-    'server-image',
+    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'buildx', 'stack-files', 'health', 'isolation', 'worker-image',
+    'server-image', 'scan-worker', 'container-limits',
   ])
   assert.ok(report.checks.every((c: { status: string }) => c.status === 'PASS'), JSON.stringify(report.checks))
-  const text = await cli(['doctor', '--dir', home], { runner, request: healthy, nodeVersion: '24.1.0' })
+  const text = await cli(['doctor', '--dir', home], { runner, request, nodeVersion: '24.1.0' })
   assert.equal(text.code, 0)
   assert.match(text.stdout, /^STATUS\s+CHECK\s+DETAIL/)
   assert.match(text.stdout, /all required checks passed/)
+})
+
+test('kovo doctor fails for a lost key when no other model works, and warns when one does', async t => {
+  const home = join(tempDir(t), 'stack')
+  stack.materializeStack(home)
+  rpc.writeSession(home, { url: 'http://127.0.0.1:8000', token: TOKEN })
+  const keys = [{ state: 'unreadable', error: 'The saved API key is gone.' }, { state: 'ok' }]
+  for (const [health, code, status] of [[keys.slice(0, 1), 1, 'FAIL'], [keys, 0, 'WARN']] as const) {
+    const answers: Record<string, unknown> = {
+      checkScanWorker: { kind: 'started' },
+      listModels: health.map((_, i) => ({ id: `m${i}`, providerId: `p${i}`, enabled: true })),
+      listProviders: health.map((keyHealth, i) => ({ id: `p${i}`, name: `Provider ${i}`, keyHealth })),
+    }
+    const request = async (url: string) => {
+      const name = Object.keys(answers).find(known => url.includes(wire.serverFnId(known)))
+      if (name === undefined) return healthy()
+      return { status: 200, headers: {}, text: JSON.stringify(wire.encodePayload({ result: answers[name] }).t) }
+    }
+    const out = await cli(['doctor', '--dir', home, '--json'], { runner: doctorDocker().runner, request, nodeVersion: '24.1.0' })
+    assert.equal(out.code, code, out.stdout)
+    const row = JSON.parse(out.stdout).data.checks.find(({ id }: { id: string }) => id === 'model-key')
+    assert.deepEqual([row.status, row.detail], [status, 'Provider 0: The saved API key is gone.'])
+    assert.match(row.hint, /in the dashboard/, 'no setup on record: `kovo setup` is not about this Kovo')
+  }
 })
 
 test('kovo doctor FAILs on docker.sock in kovo, docker-proxy without EXEC=0, old Node, no daemon, or missing seccomp', async t => {
@@ -766,6 +909,7 @@ test('kovo upgrade fails closed when a running server cannot be checked for acti
     if (args[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
     if (args[0] === 'compose' && args[1] === 'version') return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
     if (args.includes('exec')) return { code: 1, stdout: '', stderr: 'no such container' }
+    if (args[0] === 'image') return { code: 1, stdout: '', stderr: 'No such image' }
     if (args.includes('ps') && args.includes('-q')) return { code: 0, stdout: 'kovoid\n', stderr: '' }
     if (args[0] === 'inspect') return { code: 0, stdout: JSON.stringify(RELEASE_LABELS), stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
@@ -809,7 +953,7 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
     runData: () => runPayload({ findings: [HIGH_CONFIRMED, HIGH_CANDIDATE, MEDIUM_CONFIRMED] }),
     exportSarifAction: (data: { runId: string; reportId?: string }) => {
       assert.deepEqual(data, { runId: RUN_ID, reportId: REPORT_ID })
-      return { filename: 'kovo.sarif', content: '{"version":"2.1.0"}' }
+      return { filename: 'kovo.sarif', content: '{\n  "version": "2.1.0"\n}\n' }
     },
     downloadReportMarkdown: (data: { reportId: string }) => ({ filename: 'r.md', content: `# Report ${data.reportId}\n` }),
   })
@@ -834,7 +978,7 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
   const sarifPath = join(dir, 'out', 'kovo.sarif')
   const exp = await cli(['runs', 'export', RUN_ID, ...conn, '--out', sarifPath])
   assert.equal(exp.code, 0, exp.stderr)
-  assert.equal(readFileSync(sarifPath, 'utf8'), '{"version":"2.1.0"}')
+  assert.equal(readFileSync(sarifPath, 'utf8'), '{\n  "version": "2.1.0"\n}\n')
   assert.equal(statSync(sarifPath).mode & 0o777, 0o600)
   const md = await cli(['runs', 'export', RUN_ID, ...conn, '--format', 'markdown'])
   assert.equal(md.stdout, `# Report ${REPORT_ID}\n`)
@@ -861,35 +1005,37 @@ function fakeSarif(findings: unknown[]) {
       const tierSection = f.status === 'confirmed' ? 'confirmed' : 'static_advisory'
       return { kind: 'fail', properties: { kovo: { findingId: f.id, effectiveSeverity: f.severity, tierSection } } }
     })
-  return JSON.stringify({ version: '2.1.0', runs: [{ results }] })
+  return `${JSON.stringify({ version: '2.1.0', runs: [{ results }] }, null, 2)}\n`
 }
 
-function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[], finalStatus = 'complete', budgetUsd = 1.5) {
+function scanServer(
+  t: { after: (fn: () => void) => void },
+  findings: unknown[],
+  finalStatus = 'complete',
+  budgetUsd = 1.5,
+  budgetWarning: string | null = null,
+  reviewError: string | null = null,
+) {
   let scoped = false
   let polls = 0
   return fakeKovo(t, {
-    createProject: (data: { name: string; seeds: string[]; environment: string; requestId: string }) => {
-      assert.deepEqual(data.seeds, ['https://target.test'])
-      assert.equal(data.environment, 'public')
-      assert.match(data.requestId, /^[0-9a-f-]{36}$/)
-      return { id: PROJECT_ID }
-    },
+    projectData: () => ({ assets: [{ origin: 'http://target-web:3000', thirdParty: false }], runs: [{ id: RUN_ID }] }),
     createRun: (data: Record<string, unknown>) => {
       assert.equal(data.projectId, PROJECT_ID)
-      assert.equal(data.sourceMode, 'public')
+      assert.equal('sourceMode' in data, false, 'the retired source mode is not sent')
       assert.equal(data.capabilityTier, 2)
       assert.equal(data.budgetUsd, budgetUsd)
       assert.equal(data.maxRpsPerOrigin, 3)
-      assert.match(String(data.goal), /Source repository for context: https:\/\/github\.com\/acme\/app/)
-      return { id: RUN_ID }
+      assert.match(String(data.requestId), /^[0-9a-f-]{36}$/)
+      return { id: RUN_ID, budgetWarning, reviewError }
     },
     runData: () => {
       polls += 1
       if (!scoped) {
-        if (polls === 1) return { ...runPayload({ status: 'running', phase: 'discovery' }), subdomainDiscoveryPending: true }
+        if (polls === 1) return runPayload({ status: 'running', phase: 'discovery' })
         const p = runPayload({ status: 'waiting', phase: 'review' })
         p.run.candidates = [
-          { id: ASSET_ID, origin: 'https://target.test', thirdParty: false },
+          { id: ASSET_ID, origin: 'http://target-web:3000', thirdParty: false },
           { id: '66666666-6666-4666-8666-666666666666', origin: 'http://cdn.third.test', thirdParty: true },
         ] as never
         return p
@@ -910,19 +1056,19 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
   })
 }
 
-const SCAN_ARGS = ['--origin', 'https://target.test/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3', '--repo', 'https://github.com/acme/app']
+const SCAN_ARGS = ['--origin', 'http://target-web:3000/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3']
 
-/** `https://target.test` is a live app (no lab record): record the user's staging permission first. */
-async function confirmedHome(dir: string) {
+/** A Kovo home with the lab that has `http://target-web:3000`. */
+function labHome(dir: string) {
   const home = join(dir, 'home')
-  const r = await cli(['target', 'confirm', 'https://target.test', '--environment', 'staging', '--owner-confirmed', '--approvals', 'review', '--dir', home])
-  assert.equal(r.code, 0, r.stderr)
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  writeFileSync(join(home, 'labs', 'kovo-lab-target.json'), JSON.stringify({ projectId: PROJECT_ID, origin: 'http://target-web:3000' }))
   return home
 }
 
-test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Markdown, exit 2 on verified >= --fail-on', async t => {
+test('kovo scan: creates a run in the project of the lab, approves scope, waits, writes SARIF/Markdown, exit 2 on verified >= --fail-on', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const fake = await scanServer(t, [HIGH_CONFIRMED, HIGH_CANDIDATE])
   const sarif = join(dir, 'reports', 'kovo.sarif')
   const markdown = join(dir, 'reports', 'kovo.md')
@@ -937,11 +1083,14 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   const out = envelope.data
   assert.equal(out.failOn, 'high')
   assert.deepEqual(out.budget, { kind: 'custom', preset: null, usd: 1.5 })
-  assert.equal(out.url, `${fake.url}/runs/${RUN_ID}`)
+  const link = { url: `${fake.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)}`, expiresAt: '2026-12-02T00:05:00Z' }
+  assert.deepEqual(out.dashboardLink, link)
+  assert.deepEqual([...new Set(r.stdout.match(new RegExp(`${fake.url}[^\\s"]*`, 'g')))], [link.url], 'one address, and it signs in')
+  assert.match(out.message, / Open the full results: \S+ \(this link works once, for 5 minutes, until \d+ \w+, \d\d:\d\d [^)]+\)\.$/)
   assert.equal(readFileSync(sarif, 'utf8'), fakeSarif([HIGH_CONFIRMED, HIGH_CANDIDATE]))
   assert.equal(readFileSync(markdown, 'utf8'), '# r\n')
   const names = fake.calls.map(c => c.name)
-  assert.deepEqual(names.slice(0, 2), ['createProject', 'createRun'])
+  assert.deepEqual(names.slice(0, 2), ['projectData', 'createRun'])
   assert.ok(names.indexOf('commandRun') > names.indexOf('createRun'))
   for (const c of fake.calls) {
     assert.equal(c.headers.cookie, `kovo_local=${TOKEN}`)
@@ -951,12 +1100,13 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
 
 test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when at/above; 1 when incomplete', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const base = (url: string) => ['scan', ...SCAN_ARGS, '--url', url, '--token', TOKEN, '--dir', home]
   const below = await scanServer(t, [MEDIUM_CONFIRMED, HIGH_CANDIDATE])
   const pass = await cli(base(below.url))
   assert.equal(pass.code, 0, pass.stderr)
   assert.match(pass.stdout, /Result    : PASS/)
+  assert.ok(pass.stdout.includes(`View      : ${below.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)} (this link works once`), pass.stdout)
 
   const atMedium = await scanServer(t, [MEDIUM_CONFIRMED])
   const fail = await cli([...base(atMedium.url), '--fail-on', 'medium'])
@@ -975,23 +1125,51 @@ test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when 
 
 test('kovo scan --no-wait returns the run id right after scope approval', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const fake = await scanServer(t, [])
   const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
   assert.equal(r.code, 0, r.stderr)
   assert.equal(r.stdout.trim(), RUN_ID)
+  assert.ok(r.stderr.includes(`View      : ${fake.url}/runs/${RUN_ID}?pair=`), r.stderr)
   assert.ok(fake.calls.some(c => c.name === 'commandRun' && c.data.action === 'scope'))
   assert.ok(!fake.calls.some(c => c.name === 'exportSarifAction'))
 })
 
+test('kovo scan passes on that its budget is too small, once, and scans all the same', async t => {
+  const home = labHome(tempDir(t))
+  const text = 'This budget of $1.50 is too small for vendor/dear: a scan needs about $9.66 to do its work.'
+  const fake = await scanServer(t, [], 'complete', 1.5, text)
+  const args = ['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait']
+  const json = await cli([...args, '--json'])
+  assert.equal(json.code, 0, json.stderr)
+  assert.deepEqual(JSON.parse(json.stdout).warnings, [{ code: 'budget_too_small', message: text }])
+  const plain = await cli(args)
+  assert.equal(plain.code, 0, plain.stderr)
+  assert.equal(plain.stderr.split(text).length, 2)
+  assert.ok(fake.calls.filter(c => c.name === 'commandRun' && c.data.action === 'scope').length >= 1)
+})
+
+test('kovo scan ends with the reason when its run did not reach scope review', async t => {
+  const home = labHome(tempDir(t))
+  const fake = await scanServer(t, [], 'complete', 1.5, null, 'database or disk is full')
+  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /did not reach scope review: database or disk is full/)
+  assert.ok(!fake.calls.some(c => c.name === 'commandRun'))
+})
+
 test('kovo scan --budget deep sends $50 on createRun + scope and reports the preset in the JSON output', async t => {
   const dir = tempDir(t)
-  const home = await confirmedHome(dir)
+  const home = labHome(dir)
   const fake = await scanServer(t, [], 'complete', 50)
   const args = ['scan', ...SCAN_ARGS.filter((_, i, a) => a[i] !== '--budget-usd' && a[i - 1] !== '--budget-usd'), '--budget', 'deep']
   const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait', '--json'])
   assert.equal(r.code, 0, r.stderr)
-  assert.deepEqual(JSON.parse(r.stdout).data.budget, { kind: 'preset', preset: 'deep', usd: 50 })
+  const started = JSON.parse(r.stdout).data
+  assert.deepEqual(started.budget, { kind: 'preset', preset: 'deep', usd: 50 })
+  assert.equal(started.dashboardLink.url, `${fake.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)}`)
+  assert.equal(started.url, undefined)
+  assert.match(started.message, / Open this scan in the dashboard: \S+ \(this link works once, for 5 minutes, until [^)]+\)\.$/)
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.budgetUsd, 50)
   assert.equal(fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data.budgetUsd, 50)
 })
@@ -1009,6 +1187,7 @@ test('kovo login: mints a pairing link from the local stack session and saves se
   const out = envelope.data
   assert.match(out.pairingUrl, /\?pair=c{64}$/)
   assert.ok(out.message.includes(out.pairingUrl), 'the link is in relayable text')
+  assert.match(out.message, /\(it works once, for 5 minutes, until /)
   assert.equal(out.sessionFile, join(home, 'session.json'))
   assert.equal(statSync(out.sessionFile).mode & 0o777, 0o600)
   assert.ok(calls.some(c => c.args.slice(-5).join(' ') === 'exec -T kovo cat /data/local-session'), 'reads the container session')

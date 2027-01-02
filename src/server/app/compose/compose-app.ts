@@ -10,11 +10,14 @@
 import { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
 import { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
+import type { BrokerReauthHandler } from '../../boundary/transport/broker-types.ts'
 import { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { getSharedLabRunner, type LabRunner } from '../../lab-runner.ts'
 // Fills the port through which an account that signs in by mail reads the lab's catcher.
 import '../../runtime/lab/lab-mail.ts'
+import { ownServerPlace, type ServerPlace } from '../../runtime/lab/lab-shared-names.ts'
 import { LinuxWorkerBackend, type WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../../store.ts'
 
@@ -26,6 +29,7 @@ export interface ExecutionServiceOverrides {
   readonly backend?: WorkerBackend
   readonly personaAuth?: PersonaAuthManager
   readonly labRunner?: LabRunner
+  readonly serverPlace?: ServerPlace
   /** Clock + timer source of the broker composed here (default: `liveHostRuntime`); an injected `broker` brings its own. */
   readonly hostRuntime?: HostRuntime
 }
@@ -40,6 +44,8 @@ export interface ExecutionServices {
   readonly ownsBroker: boolean
   readonly backend: WorkerBackend
   readonly labRunner: LabRunner
+  /** Where this server looks container names up, and the Docker that knows whose they are. */
+  readonly serverPlace: ServerPlace
   readonly ownsLabRunner: boolean
 }
 
@@ -51,7 +57,7 @@ interface ExecutionServiceRuntime {
   attachCanaryBroker(broker: CanaryBroker): void
 }
 
-/** Production broker factory (`execution.ts:createBroker`: network fixture / offline resolution / default egress). */
+/** Production broker factory (`execution.ts:createBroker`: offline resolution / default egress). */
 export type BrokerFactory = (options: {
   storage: Store
   canaryBroker: CanaryBroker
@@ -74,21 +80,32 @@ function resolveCanaryBroker(
   return composed
 }
 
+/**
+ * The ONE broker-wide re-auth of a run's personas: through the session pool, the run's own entry first.
+ * The caller's signal bounds only its wait; the trigger names the generation the rejected request carried.
+ * Typed outcomes keep `no_handler` (no replayable refresh) distinct from a failed refresh for the persona custody.
+ */
+export const poolReauthOf =
+  (personaAuth: PersonaAuthManager): BrokerReauthHandler =>
+  (personaHandle, runId, _origin, { trigger, signal }) => {
+    const scope = personaAuth.sessions.has(personaHandle, runId) ? runId : undefined
+    return personaAuth.requestReauthOutcome(personaHandle, trigger, scope, signal)
+  }
+
 /** An engine-owned broker re-authenticates personas (run-scoped first, unscoped fallback) and mints isolated sessions. */
 function wireOwnedBroker(
   broker: RequestBroker,
   storage: Store,
   personaAuth: PersonaAuthManager,
 ): RequestBroker {
-  // The caller's signal bounds only its wait; the trigger names the generation the rejected request carried.
-  // Typed outcomes keep `no_handler` (no replayable refresh) distinct from a failed refresh for the persona custody.
-  broker.setReauth((personaHandle, runId, _origin, { trigger, signal }) => {
-    const scope = personaAuth.sessions.has(personaHandle, runId) ? runId : undefined
-    return personaAuth.requestReauthOutcome(personaHandle, trigger, scope, signal)
+  broker.setReauth(poolReauthOf(personaAuth))
+  broker.setMintIsolatedSession(({ personaHandle, runId, askedBy, ...asked }) => {
+    const { origin, universe, waiting } = asked
+    const options = { storage, origin, universe, waiting }
+    return askedBy.kind === 'round'
+      ? personaAuth.mintRoundPersonaSession(askedBy, personaHandle, runId, options)
+      : personaAuth.mintIsolatedPersonaSession(personaHandle, runId, options)
   })
-  broker.setMintIsolatedSession(({ personaHandle, runId, origin, universe }) =>
-    personaAuth.mintIsolatedPersonaSession(personaHandle, runId, { storage, origin, universe }),
-  )
   return broker
 }
 
@@ -124,5 +141,6 @@ export function composeExecutionServices(
       }),
     labRunner: overrides.labRunner ?? getSharedLabRunner(),
     ownsLabRunner: Boolean(overrides.labRunner),
+    serverPlace: overrides.serverPlace ?? ownServerPlace(defaultRuntimeEnv().env),
   }
 }

@@ -18,7 +18,7 @@ import {
   type RootWorkerSpec,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import {
-  finderLeasesOf,
+  workerLeasesOf,
   type SwarmWorkspaceProvider,
 } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import {
@@ -26,25 +26,27 @@ import {
   disposeSeamWorkspace,
   seamWorkspaceFields,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { countWorkerModes } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
 const NOW = 1_000_000
 const never = new AbortController().signal
 
-/** The production workspace provider of a white-box (`repo`) or black-box run. */
-function providerOver(t: TestContext, repo: boolean) {
+/** The production workspace provider of a run. */
+function providerOver(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'bl-ram-'))
   const pool = createWorkerShellPool({
     assignmentId: 'a1',
     runId: 'run-bl-ram',
-    reposDir: repo ? dir : null,
+    reposDir: dir,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       openSession: async () => ({
         close: async () => undefined,
@@ -62,7 +64,7 @@ function providerOver(t: TestContext, repo: boolean) {
     },
   })
   const binding = bindSeamWorkspace(
-    { seam: repo ? { signal: never, v9RepoDir: dir } : { signal: never }, bump: () => undefined },
+    { seam: { signal: never }, bump: () => undefined },
     { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') },
     () => {},
     UNRECORDED_TURN0,
@@ -77,50 +79,63 @@ function providerOver(t: TestContext, repo: boolean) {
   return { pool, workspaces }
 }
 
-/** A Root over `slots` container slots (its own included) and a budget that affords far more lanes than that. */
-function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
+/**
+ * A Root over `slots` container slots (its own included) and a budget that affords far more lanes than that;
+ * `openContainers` counts the containers really open right now.
+ */
+function rootOver(provider: SwarmWorkspaceProvider, slots: number, openContainers: () => number) {
   const running: RootWorkerSpec[] = []
-  const counters: string[] = []
   const host: RootOrchestrationHost = {
     ...emptySurfaceHost(),
     launch: spec => void running.push(spec),
     isRunning: id => running.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => running.length,
-    activeModes: () => countWorkerModes(running.map(s => s.mode)),
-    finderLeases: () =>
-      finderLeasesOf(
+    workerLeases: () =>
+      workerLeasesOf(
         provider,
-        running.filter(s => s.mode === 'finder').map(s => s.workerId),
+        SWARM_COORDINATOR_CONVERSATION_ID,
+        running.map(s => s.workerId),
       ),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(50, 0),
     elapsedSec: () => 1,
-    counter: name => void counters.push(name),
+    counter: () => {},
   }
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 50, deadlineMs: NOW + 600_000 },
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
+    // As the kernel reports it: only an open container has left `MemAvailable`, a spawn alone changes nothing.
+    hostMemory: () => ({
+      memAvailableBytes: (slots - openContainers()) * SLOT,
+      standbyReserveBytes: 0,
+    }),
     leadPacket: () => null,
     now: () => NOW,
   })
   const spawn = async (): Promise<string> => {
-    const args = JSON.stringify({ area: 'src', brief: 'x' })
+    const args = JSON.stringify({ duty: 'prover', area: 'src', brief: 'x' })
     const out = await root.dispatch({
       id: 'c',
       type: 'function',
@@ -132,35 +147,28 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
   const spawnAll = async (n: number): Promise<void> => {
     for (let i = 0; i < n; i++) assert.match(await spawn(), /^spawned /)
   }
-  /** Post `n` leads and let the host start their provers; the provers running after that. */
-  const prove = (n: number): number => {
-    for (let i = 0; i < n; i++)
-      board.postLead('w9', 'src', `flaw ${board.head}`, { kind: 'model_authored' }, UNANCHORED_LEAD)
-    root.dispatchQueued()
-    return running.filter(s => s.mode === 'prover').length
-  }
-  return { root, board, running, counters, spawn, spawnAll, prove }
+  return { root, running, spawn, spawnAll }
 }
 
-describe('containerless finders take no container slot', () => {
-  it('white-box finders on the shared pool outnumber the container slots and leave them to provers', async t => {
-    const { pool, workspaces } = providerOver(t, true)
-    const r = rootOver(workspaces, 4)
+describe('containerless workers take no container slot', () => {
+  it('white-box workers on the shared pool outnumber the container slots', async t => {
+    const { pool, workspaces } = providerOver(t)
+    const r = rootOver(workspaces, 4, () => pool.stats().dedicated)
     await r.spawnAll(12)
     for (const s of r.running) {
       const ws = await workspaces.open(s.workerId, never)
       await ws.sandbox.execBash({ command: 'grep -rn handler src' })
     }
     assert.equal(pool.stats().dedicated, 0)
-    assert.equal(r.prove(4), 3)
-    assert.match(r.root.hostFacts(), / active_provers=3 queued_provers=1 /)
+    assert.match(await r.spawn(), /^spawned w13 /)
+    assert.match(r.root.hostFacts(), / active_children=13 /)
   })
 })
 
 describe('containerized workers stay charged', () => {
-  it('a finder that opens its own container takes a slot until its workspace is released', async t => {
-    const { pool, workspaces } = providerOver(t, true)
-    const r = rootOver(workspaces, 3)
+  it('a worker that opens its own container takes a slot until its workspace is released', async t => {
+    const { pool, workspaces } = providerOver(t)
+    const r = rootOver(workspaces, 3, () => pool.stats().dedicated)
     await r.spawnAll(2)
     const opened = []
     for (const s of r.running) {
@@ -170,47 +178,36 @@ describe('containerized workers stay charged', () => {
     }
     assert.equal(pool.stats().dedicated, 2)
     assert.equal(workspaces.leaseModeOf('w1'), 'sticky_workspace')
-    assert.equal(r.prove(1), 0)
+    const rootWs = await workspaces.open(SWARM_COORDINATOR_CONVERSATION_ID, never)
+    await rootWs.sandbox.execBash({ command: 'echo note > /kovo-scratch/note' })
+    // The Root and both workers hold all 3 slots: no memory is left for one more, wherever it opens.
+    assert.match(r.root.hostFacts(), / idle_worker_slots=0 max_children=2 /)
+    assert.match(await r.spawn(), /refused: active_children=2 max_children=2$/)
     r.running.shift()
     await opened[0]!.release()
     assert.equal(workspaces.leaseModeOf('w1'), 'lazy_shared_pool')
-    assert.equal(r.prove(0), 1)
-  })
-
-  it('black-box finders own a container from the start, so they are charged like provers', async t => {
-    const r = rootOver(providerOver(t, false).workspaces, 4)
-    await r.spawnAll(3)
-    assert.match(await r.spawn(), /refused: active_children=3 max_children=3$/)
+    assert.match(r.root.hostFacts(), / active_children=1 idle_worker_slots=1 max_children=2 /)
   })
 
   it('a host-only run keeps one slot per agent', async () => {
-    const r = rootOver({ kind: 'host_only', reason: 'test' }, 2)
+    const r = rootOver({ kind: 'host_only', reason: 'test' }, 2, () => 0)
     await r.spawnAll(1)
     assert.match(await r.spawn(), /refused/)
   })
 })
 
-describe('finders and queued provers do not starve each other', () => {
-  it('a prover backlog fills the slots, and finder spawns are still admitted and shown as open', async t => {
-    const r = rootOver(providerOver(t, true).workspaces, 4)
-    assert.equal(r.prove(28), 3)
-    assert.match(r.root.hostFacts(), / queued_provers=25 .* idle_worker_slots=4 /)
-    await r.spawnAll(20)
-    assert.equal(r.running.length, 23)
-  })
-
-  it('the ceiling never refuses a containerless agent, also past an overcommitted headroom', () => {
-    const memory = { memAvailableBytes: 4 * SLOT, standbyReserveBytes: SLOT }
-    const at = (
-      containerized: number,
-      containerless: number,
-      nextAgent: 'containerized' | 'containerless',
-    ) => resolveSwarmAgentHostCeiling(memory, { containerized, containerless, nextAgent })
-    assert.equal(at(1, 0, 'containerized'), 3)
-    assert.equal(at(1, 40, 'containerized'), 43)
-    assert.equal(at(3, 40, 'containerized'), 43, 'full: the next container is refused')
-    assert.equal(at(3, 40, 'containerless'), 44)
-    assert.equal(at(9, 40, 'containerized'), 49, 'promotions past the headroom admit no container')
-    assert.equal(at(9, 40, 'containerless'), 50)
+describe('the host agent ceiling', () => {
+  it('is every running agent plus the slots free right now, containerless agents included', () => {
+    const at = (freeSlots: number, containerized: number, containerless: number, unopened = 0) =>
+      resolveSwarmAgentHostCeiling(
+        { memAvailableBytes: (freeSlots + 1) * SLOT, standbyReserveBytes: SLOT },
+        { containerized, containerless, unopened },
+      )
+    assert.equal(at(3, 1, 0), 4)
+    assert.equal(at(3, 1, 40), 44)
+    assert.equal(at(3, 3, 40, 2), 44, 'a container still to open keeps its slot')
+    assert.equal(at(3, 4, 0, 4), 4, 'more to open than slots free: nobody else is admitted')
+    assert.equal(at(0, 3, 40), 43, 'no free slot: nobody else is admitted')
+    assert.equal(at(-1, 9, 40), 49, 'an overcommitted host admits nobody and stops nobody')
   })
 })

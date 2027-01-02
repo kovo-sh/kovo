@@ -5,8 +5,9 @@
   "description": "PMR-B69F419592AF R3-05 rejecting FP pin (tenancy_canary read): the blamed FIX-C10V8 kernel let the verb `disable` negate a key-final visibility stem, so `disableSearch: \"true\"` (a public help-center page that only switches off its in-page search box) read private and lifted the veto. A key-name verb list cannot attest privacy (R2): the verb only fails the key closed to `ambig`, so the public record keeps vetoing (victim_anchor_public_or_shared).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -204,7 +204,7 @@ export function classifyFuzzRun(exit: ChildExit, stdout: string, stderr: string)
 
 // @syntactic-regex: the clean-twin fuzzer's own breach lines (`<KIND> {json}`, `settleFuzzerRun`)
 const BREACH_RE =
-  /^(?:CLEAN_TWIN_FP|PERSISTED_DRIFT|NOISE_RECALL_REGRESSION|TIERB_RECALL_FLIP) \{.*\}$/
+  /^(?:CLEAN_TWIN_FP|PERSISTED_DRIFT|NOISE_RECALL_REGRESSION|BMC_RECALL_REGRESSION|TIERB_RECALL_FLIP) \{.*\}$/
 
 export type SoakClass = Pick<FuzzRunClass, 'verdict' | 'failedNames' | 'detail'>
 
@@ -453,6 +453,7 @@ export function kernelFpFuzzBacklogInput(
     track: 'recall',
     priority: 'p0',
     urgency: 'interrupt',
+    defect: 'wrong_confirmation',
     files: [...KERNEL_FP_FUZZ_SUITES, KERNEL_FP_FUZZ_SOAK[0]],
     summary,
     ref: `kernel-fp-fuzz:${receipt.sha}`,

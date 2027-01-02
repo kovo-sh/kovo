@@ -1,4 +1,4 @@
 {
   "id": "cso-gap1-browser-csrf-matrix-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/browser_csrf:browser_csrf_ambient_cookie_unattested+browser_csrf_canary_not_cross_site+browser_csrf_custody_unsealed+browser_csrf_exchange_unsealed+browser_csrf_get_not_top_level_navigation+browser_csrf_host_order_broken+browser_csrf_initiator_unbound+browser_csrf_malformed_input+browser_csrf_missing_unauth_twin+browser_csrf_no_state_change+browser_csrf_not_cross_site_request+browser_csrf_request_refused+browser_csrf_samesite_blocks+browser_csrf_unauth_twin_changed_state+browser_csrf_unauth_twin_invalid+browser_csrf_unsupported_method"
 }

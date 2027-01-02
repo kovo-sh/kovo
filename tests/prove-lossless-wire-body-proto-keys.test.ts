@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { requestJsonOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { requestJsonOf } from '../src/server/verify/coding-prove/prove-csrf-request-view.ts'
 import { foldWirePairs } from '../src/server/verify/wire-key-fold.ts'
 
 const PROTO_NAMES = ['__proto__', 'constructor', 'toString'] as const

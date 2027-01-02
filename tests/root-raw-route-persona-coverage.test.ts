@@ -2,9 +2,10 @@
  * Raw route coverage for the Root (Rung 1, hermetic, `$0`, < 5s):
  *
  *   - `RunSurfaceAdapter.coverage()` lists every named and sent operation once, with its raw answers; a prove retires none;
- *   - the footer and every `wait_for_workers` result carry the live route count and the `route-coverage.json` path;
+ *   - the footer carries the live route count and the `route-coverage.json` path;
  *   - `finish_scan` is accepted on the first call with every list open (zero forced continue, zero turn/phase gate).
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,7 +20,6 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   RunSurfaceAdapter,
@@ -32,6 +32,7 @@ import {
   surfaceRow,
 } from './helpers/root-surface-host.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const NOW = 1_000_000
@@ -66,10 +67,11 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 const confirm = (opId: string, oracle = 'cross_tenant_read') =>
-  proveDispositionOf({ oracle, opId }, { confirmed: true, receiptId: 'rc' })
+  proveDispositionOf({ oracle }, confirmedOn(opId))
 
 describe('RunSurfaceAdapter.coverage: raw route x persona facts', () => {
   it('lists every discovered and sent route with its raw answers; a prove retires none', () => {
@@ -135,24 +137,25 @@ describe('RunSurfaceAdapter.coverage: raw route x persona facts', () => {
 
 function rootOf(routes: RouteCoverageFacts) {
   const counters: string[] = []
-  const summaries: RootHostSummary[] = []
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, hostSummary) => {
-      summaries.push(hostSummary())
-      return { text: '{}', reports: 0, openLeads: 0 }
-    },
     provesRun: () => ({ authz: 5, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -161,15 +164,16 @@ function rootOf(routes: RouteCoverageFacts) {
     surfaceTally: () => ({ ...EMPTY_TALLY, discovered: 1, wireSent: 1, unsent: 1, live: 1 }),
     routeCoverage: () => routes,
     spendUsd: () => 0.5,
+    mainPartMoney: () => moneyLeft(2, 0.5),
     elapsedSec: () => 100,
     counter: name => void counters.push(name),
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 2, deadlineMs: NOW + 480_000, concurrencyTopology: { explicitOverride: 3 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -179,24 +183,25 @@ function rootOf(routes: RouteCoverageFacts) {
       type: 'function',
       function: { name, arguments: JSON.stringify(args) },
     })
-  return { root, counters, summaries, call }
+  return { root, counters, call }
 }
 
 const OPEN: RouteCoverageFacts = {
   ...EMPTY_COVERAGE,
   operations: [
-    surfaceRow('GET /api/delta/:id', { state: 'sent', liveExemplar: '/api/delta/7' }),
+    surfaceRow('GET /api/delta/:id', { state: 'acted', liveExemplar: '/api/delta/7' }),
     surfaceRow('POST /api/gamma', { sources: ['declared_spec'] }),
   ],
   anchoredDirs: ['src/admin/'],
+  unvisitedDirs: [],
 }
 
 describe('Root dynamic observation: raw route summary, remaining wall time, free finish_scan', () => {
-  it('carries the live route count and the file path, never a route name', async () => {
-    const { root, summaries, call } = rootOf(OPEN)
+  it('carries the live route count, the file path and the open work, never a route no one was served', async () => {
+    const { root } = rootOf(OPEN)
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
-    root.spillRouteCoverage()
+    await root.flushRouteCoverage()
     const footer = root.hostFacts()
     assert.match(footer, /^left=\$1\.50 \(75%\) \/ 480s /)
     assert.match(
@@ -205,22 +210,6 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 
-    await call('wait_for_workers', { waitSec: 1 })
-    assert.deepEqual(summaries, [
-      {
-        activeChildren: 0,
-        maxChildren: 2,
-        queuedFinders: 0,
-        queuedProvers: 0,
-        liveRoutes: 1,
-        getOnlyPaths: 0,
-        unsentAllowedPaths: 0,
-        routeCoverageFile: '/kovo-shared/route-coverage.json',
-        spendUsd: 0.5,
-        budgetUsd: 2,
-        secondsLeft: 480,
-      },
-    ])
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')), OPEN)
   })
 

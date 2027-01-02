@@ -36,6 +36,8 @@ import type { RunForkSource } from '../../engine/live-bootstrap.ts'
 import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
+import { disposeRunCloneRestores } from '../../engine/coding-swarm/fork-boot-meter.ts'
+import { disposeRunSpendHolds } from '../../engine/llm-spend-ledger.ts'
 import { liveRunScope, registerRunDisposer } from '../../run-disposers.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import {
@@ -51,6 +53,8 @@ import { createFindingSink, type FindingSink } from '../../verify/finding-sink.t
 // A run's vault disposable pool slots outlive each prove host core (retests) and clear only with the run scope.
 registerRunDisposer('coding-prove:vault-disposable-pool', disposeRunVaultPoolSlots)
 registerRunDisposer('factor-custody:spent-steps', disposeRunFactorSteps)
+registerRunDisposer('fork-boot-meter:clone-restores', disposeRunCloneRestores)
+registerRunDisposer('llm-spend-ledger:run-holds', disposeRunSpendHolds)
 
 const LAB_RUNNER_FORKS: RunForkSource = Object.freeze({ kind: 'lab_runner' })
 
@@ -170,6 +174,14 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
   const { storage } = deps
   // Torn down with the run's catalog (`releaseV9RunWorldState` / the `v9-wire-template-catalog` run disposer).
   const capturedWireVault = resolveRunCapturedWireVault(runId)
+  // A host-made identity read belongs to the run session's own assignment, whichever worker's hop asked for it.
+  let sessionAssignment: Assignment | null = null
+  deps.broker.bindRunHostExchanges(runId, read => {
+    const assignmentId = sessionAssignment?.id
+    return assignmentId === undefined
+      ? null
+      : recordWireExchange(storage, { run, assignmentId, ...read }).id
+  })
   const graph: LiveRunGraph = {
     runId,
     runtime: deps.broker.runtime,
@@ -189,7 +201,10 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     profiles: deps.profiles,
     signal: brandPhase1AbortSignal(deps.signal),
     permitted: deps.permitted,
-    claimLiveAssignment: deps.claimLiveAssignment ?? (() => null),
+    claimLiveAssignment: assignment => {
+      sessionAssignment = assignment
+      return deps.claimLiveAssignment?.(assignment) ?? null
+    },
     priorQuarantine: deps.priorQuarantine ?? (() => []),
     recordCoverage: deps.recordCoverage ?? createCoverageRecorder(storage, deps.permitted),
     originBudgetBreaker: new OriginBudgetBreaker(

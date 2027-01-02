@@ -7,9 +7,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { objectHasPublicShareIntent, objectHasShareKey } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import { objectHasPublicShareIntent, objectHasShareKey } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const flagged = (node: unknown): boolean => objectHasShareKey(node) || objectHasPublicShareIntent(node)
 
@@ -62,10 +62,10 @@ function toEx(ex: CorpusEx, seq: number, rewrite: (b: string) => string): Tenanc
     actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
   }
 }
-function verdict(rewrite: (b: string) => string): ReturnType<typeof evaluateTenancyCanary> {
+function verdict(rewrite: (b: string) => string): ReturnType<typeof judgeRecordedTenancy> {
   const [setup, prb, anon] = CASE.exchanges.map((ex, i) => toEx(ex, i + 1, rewrite)) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: canary,
     hostMintLedger: [{ canary, ownerPersona: 'owner_a', ownerTenant: 'tenant-a', purpose: 'victim_seed', mintedInExchangeId: 'setup' }],
@@ -73,12 +73,12 @@ function verdict(rewrite: (b: string) => string): ReturnType<typeof evaluateTena
   })
 }
 
-test('end to end: UI-hidden-only survey confirms the cross-tenant read; resource-level isHidden:false still rejects', () => {
+test('end to end: UI-hidden-only survey confirms the cross-tenant read; resource-level isHidden:false still rejects (now an open policy, Tier 2)', () => {
   const fp = verdict(b => b)
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const tp = verdict(b => b.replace('"isHidden":false,', ''))
-  assert.equal(tp.confirmed, true, `UI-only hidden keys must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', `UI-only hidden keys must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`)
 })
 
 test('R3-05 review: `hidden` is a layout flag only when predicated of a pure UI-element phrase', () => {

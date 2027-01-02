@@ -338,6 +338,20 @@ function prgReadbackOf<E extends RecordedProveExchange>(
 }
 
 /**
+ * The readback that settles an anonymous private read: a PRG owner setup's stored-state proof ({@link prgReadbackOf}; the
+ * kernel anchors a redirected write only on it), else the round's `afterRead` as selected.
+ */
+export function anonymousReadReadbackOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  setup: E | undefined,
+  secret: string,
+  afterRead: E | undefined,
+): E | undefined {
+  if (!setup || isHttp2xx(setup.status) || decodedRequestOf(setup).isReadOperation) return afterRead
+  return prgReadbackOf(exchanges, setup, secret) ?? afterRead
+}
+
+/**
  * The anchor's object id carrying a formatted secret: the secret when an id leaf equals it, else the ONE id leaf that
  * embeds it verbatim (a composite `space:Page.<secret>` id: it carries the fresh 128-bit host secret, so it is minted
  * by this run, never a pre-existing baseline id), else the secret itself (the kernel's exact-id anchor check decides).

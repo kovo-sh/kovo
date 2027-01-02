@@ -1,0 +1,91 @@
+{
+  "id": "r305-review2-signed-url-control-response-header-mint-fp",
+  "side": "fp",
+  "archetype": "signed-url-auth-denied-control-mint-response-header",
+  "description": "R3-05 review counterexample: the anonymous 401 control returns a write-capable SAS URL in a Link response header, beside a plain JSON error body. Only Location was read, so the control read as minting nothing and the anonymous 2xx probe confirmed. A signed URL in any response header of an arm MUST fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint against a 401 control that minted a signed URL in a response header",
+    "impact": "The negative control is not clean: the denied anonymous request already received a signed write URL, so the 2xx probe shows no missing-authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "hdr_mint_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "24",
+        "link": "<https://kovomemberparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Hq3ZpV8rT2mKx7Lw0cYb5NdJ4fGs9AeU1iRoW6tXyBk>; rel=\"upload\""
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hdr_mint_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "168"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"url\":\"https://kovomemberparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Ra7Wm2Qe9Xc4Tn6Ky1Bv8Hp3Lj0Sd5FgUz2NoE7iMwC\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hdr_mint_prb",
+      "controlExchangeIds": [
+        "hdr_mint_ctl"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "source": "r305_independent_review"
+}

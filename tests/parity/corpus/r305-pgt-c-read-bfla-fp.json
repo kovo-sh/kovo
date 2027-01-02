@@ -5,8 +5,7 @@
   "description": "PGT-C rejecting clean twin (CWE-285 intra_tenant_rbac read BFLA, direct-denial read role boundary). The direct detail route GET /api/v1/releases/:id is NOT role-restricted for the probe persona: the member is served the release (200) before and after the probe, exactly like the admin. The member is alive on GET /me (200) and is served the nested child route GET /api/v1/releases/:id/changes with the admin's body; the anonymous child read is 401 and the viewer child read 403. With no wire-attested direct denial for the probe persona on the target there is no role boundary to bypass, so the read probe must never confirm (fail closed: probe_persona allowed on the direct route).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

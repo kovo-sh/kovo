@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/evidence-view/custody-view.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

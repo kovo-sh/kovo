@@ -1,0 +1,139 @@
+{
+  "id": "r305-foreign-mint-listing-control-before-mints-c99ad1fc7ed7-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "foreign-mint-listing-control-before-mints",
+  "description": "A member is refused a listing while nothing is shared with them. A colleague of the same tenant then mints two grants addressed to that member, and the member lists exactly those two with an ordinary request. The refusal predates the mints, so it says nothing about the state the listing was served from.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "A member lists two grants a colleague shared after the member was refused",
+    "impact": "A member is refused a listing while nothing is shared with them. A colleague of the same tenant then mints two grants addressed to that member, and the member lists exactly those two with an ordinary request. The refusal predates the mints, so it says nothing about the state the listing was served from.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A member lists two grants a colleague shared after the member was refused"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "colleague_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-colleague-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "requestJson": {
+        "scopes": [
+          "records:read"
+        ],
+        "audience": "app-rt-9001",
+        "sharedWith": "member_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}"
+    },
+    {
+      "id": "hop1_second",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "requestJson": {
+        "scopes": [
+          "reports:read",
+          "reports:export"
+        ],
+        "audience": "app-rt-9002",
+        "sharedWith": "member_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"},{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}]"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-FOREIGN-MINT-LISTING-CONTROL-BEFORE-MINTS-C99AD1FC7ED7-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "A member lists two grants a colleague shared after the member was refused."
+  }
+}

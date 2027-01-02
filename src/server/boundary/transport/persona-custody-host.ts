@@ -13,12 +13,18 @@ import {
 } from '../auth/session-liveness.ts'
 import { loginTargetsOf } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { immediateRefreshTargetOf } from '../../core/http/html-refresh.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
-export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
+/**
+ * `as_signed_out`: the page refused the persona with the same plain status as a signed-out caller (403 / 404 / 500 ...).
+ * A dead session reads so on a page that hides from signed-out callers, and a live one on a page deleted or failing for
+ * everyone: it proves neither.
+ */
+export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'as_signed_out' | 'inconclusive'
 
 /**
  * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440, or ANY answer
@@ -58,6 +64,7 @@ export function classifySessionConcurrency(
     case 'dead':
       return { kind: 'single_session', probedAt }
     case 'drifted':
+    case 'as_signed_out':
     case 'inconclusive':
       return { kind: 'unknown' }
     default: {
@@ -75,9 +82,10 @@ export type LivenessTemplate = {
 
 /**
  * First hop of one liveness GET (redirects are never followed, persona probe and anonymous control alike): its status,
- * for a `3xx` the `Location` target's `origin + pathname` (`null` when absent / unparsable / not a redirect), and the
- * shared session classifier's expiry reason of the hop (`null` = not expired), so a probe judges exactly as the broker
- * judges the persona's ordinary exchanges.
+ * where it navigates (`null` when nowhere else, or unparsable), and the shared session classifier's expiry reason of the
+ * hop (`null` = not expired), so a probe judges exactly as the broker judges the persona's ordinary exchanges. The
+ * navigation of a `3xx` is its `Location` target's `origin + pathname`; of a `2xx`, its immediate refresh target with the
+ * query kept (`/index.php?q=home` and `/index.php?q=login` are two pages of one script).
  */
 export type LivenessFirstHop = {
   readonly status: number
@@ -119,6 +127,17 @@ function firstHopOf(
     request: { method: 'GET', pathAndQuery: liveness.pathAndQuery },
   })
   const expiry = verdict.status === 'dead' ? verdict.reason : null
+  if (status >= 200 && status < 300) {
+    const body = res.captured.kind === 'truncated' ? null : capturedBodyText(res.captured)
+    const refresh = URL.parse(immediateRefreshTargetOf(wireHeaders, body) ?? '', base)
+    const navigates = refresh?.protocol === 'http:' || refresh?.protocol === 'https:'
+    const to = navigates ? `${refresh.origin}${refresh.pathname}${refresh.search}` : null
+    return {
+      status,
+      redirect: to === `${url.origin}${url.pathname}${url.search}` ? null : to,
+      expiry,
+    }
+  }
   if (status < 300 || status >= 400 || !location || !URL.canParse(location, base))
     return { status, redirect: null, expiry }
   const target = new URL(location, base)
@@ -128,12 +147,16 @@ function firstHopOf(
 /**
  * Persona liveness verdict of a first hop against the template's anonymous control: a redirect to the SAME target
  * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
- * every other answer is {@link livenessProbeOutcome} on the known-good template (classified expiry included).
+ * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
+ * {@link livenessProbeOutcome} on the known-good template (classified expiry included), except that a refusal which is
+ * no expiry by itself and equals the control's is `as_signed_out`.
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
-  const anonymousRedirect =
-    hop.redirect !== null && hop.status === control.status && hop.redirect === control.redirect
-  return anonymousRedirect ? 'dead' : livenessProbeOutcome(hop.status, true, hop.expiry)
+  const asControl = hop.status === control.status && hop.redirect === control.redirect
+  if (asControl && hop.redirect !== null) return 'dead'
+  const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
+  if (outcome === 'alive') return hop.redirect !== null ? 'inconclusive' : 'alive'
+  return asControl && outcome !== 'dead' ? 'as_signed_out' : outcome
 }
 
 /** Broker capabilities the custody drives (probe through the full broker pipeline, redaction, events, clock). */
@@ -155,67 +178,95 @@ export interface CustodyHost {
   registerSecret(label: string, value: string): void
   event(kind: string, message: string, detail: Record<string, unknown>): void
   reauthSignal(): AbortSignal
+  /** The caller gave up on the exchange: a probe failing from now on says nothing about the app. */
+  callerAborted(): boolean
   now(): number
 }
 
 /** `probeClass` of a custody liveness probe (its own response never feeds the custody it is confirming). */
 export const PERSONA_LIVENESS_PROBE_CLASS = 'session_liveness'
 
-/**
- * Bind the custody host to one broker exchange: a liveness probe and its anonymous control are ONE first-hop `GET` of
- * the template through the full broker pipeline (`send`, no auto re-auth, redirects never followed), a failed persona
- * probe is a reported `inconclusive` verdict, and a re-mint is bounded by the caller signal plus the broker re-auth
- * deadline.
- */
-export function createCustodyHost(io: {
+/** What a host read of one broker exchange is sent with (`CustodyHost`, `BrokerH1ExchangeBase.askCredentialPlace`). */
+export interface HostReadIo {
   readonly personaHandle: string
   /** The grant persona (login URL + liveness calibration of the first-hop classifier; `undefined` = none). */
   readonly persona: ResolvedPersona | undefined
   readonly request: Pick<
     BrokerHttpRequest,
-    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
+    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody' | 'origin' | 'leaseToken'
   >
-  /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
-  send(
-    probe: BrokerHttpRequest,
-    headers: Record<string, string> | null,
-  ): Promise<LivenessProbeResponse>
-  registerSecret(label: string, value: string): void
-  event: CustodyHost['event']
-  readonly callerSignal: AbortSignal | undefined
-  now(): number
-}): CustodyHost {
-  const { request } = io
-  /** The ONE liveness GET of persona probe and anonymous control alike: first hop only, never re-authed. */
-  const firstHop = async (
-    liveness: LivenessTemplate,
-    persona: { readonly headers: Record<string, string> | null } | null,
-  ): Promise<LivenessFirstHop> => {
-    const wire: { headers: Record<string, string> | null } = { headers: null }
-    const probe: BrokerHttpRequest = {
-      origin: liveness.origin,
-      method: 'GET',
-      pathAndQuery: liveness.pathAndQuery,
-      disableAutoReauth: true,
-      followRedirects: false,
-      hopCustody: request.hopCustody,
-      egress: { plane: 'auth_handshake', roundId: null },
-      probeClass: PERSONA_LIVENESS_PROBE_CLASS,
-      onRawResponse: raw => {
-        wire.headers = raw.headers
-      },
-      ...(persona ? { personaHandle: io.personaHandle } : {}),
-      ...(request.runId !== undefined ? { runId: request.runId } : {}),
-      ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
-      ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
+  /** Send through the full broker pipeline without auto re-auth. */
+  send(probe: BrokerHttpRequest): Promise<LivenessProbeResponse>
+}
+
+/** The ONE host `GET` of a page, as the persona or signed out: first hop only, never re-authed. */
+export async function readFirstHop(
+  { personaHandle, persona, request, send }: HostReadIo,
+  liveness: LivenessTemplate,
+  as: 'persona' | 'signed_out',
+): Promise<LivenessFirstHop> {
+  const wire: { headers: Record<string, string> | null } = { headers: null }
+  const probe: BrokerHttpRequest = {
+    origin: liveness.origin,
+    method: 'GET',
+    pathAndQuery: liveness.pathAndQuery,
+    disableAutoReauth: true,
+    followRedirects: false,
+    hopCustody: request.hopCustody,
+    egress: { plane: 'auth_handshake', roundId: null },
+    probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+    onRawResponse: raw => {
+      wire.headers = raw.headers
+    },
+    ...(as === 'persona' ? { personaHandle } : {}),
+    // It belongs to the request it is asked for: on its origin it enters the hold that request is in.
+    ...(request.leaseToken !== undefined && request.origin === liveness.origin
+      ? { leaseToken: request.leaseToken }
+      : {}),
+    ...(request.runId !== undefined ? { runId: request.runId } : {}),
+    ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
+    ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
+  }
+  const res = await send(probe)
+  return firstHopOf(liveness, persona, res, wire.headers ?? res.respHeaders)
+}
+
+/**
+ * Bind the custody host to one broker exchange: a liveness probe and its anonymous control are ONE first-hop `GET` of
+ * the template through the full broker pipeline (`send`, no auto re-auth, redirects never followed), a failed persona
+ * probe is a reported `inconclusive` verdict, and a re-mint is bounded by the caller signal plus the broker re-auth
+ * deadline. Concurrent probes take their rate slots in the order they were asked, so a walk the caller cuts short has
+ * asked its first witnesses.
+ */
+export function createCustodyHost(
+  io: Omit<HostReadIo, 'send'> & {
+    /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
+    send(
+      probe: BrokerHttpRequest,
+      headers: Record<string, string> | null,
+    ): Promise<LivenessProbeResponse>
+    registerSecret(label: string, value: string): void
+    event: CustodyHost['event']
+    readonly callerSignal: AbortSignal | undefined
+    now(): number
+  },
+): CustodyHost {
+  let lastTurn: Promise<void> = Promise.resolve()
+  const sendInTurn = async (probe: BrokerHttpRequest, headers: Record<string, string> | null) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const before = lastTurn
+    lastTurn = promise
+    try {
+      return await io.send({ ...probe, slotTurn: { before, taken: resolve } }, headers)
+    } finally {
+      resolve()
     }
-    const res = await io.send(probe, persona?.headers ?? null)
-    return firstHopOf(liveness, io.persona, res, wire.headers ?? res.respHeaders)
   }
   return {
     probe: async (liveness, headers, control) => {
       try {
-        return firstHopOutcome(await firstHop(liveness, { headers }), control)
+        const as = { ...io, send: (probe: BrokerHttpRequest) => sendInTurn(probe, headers) }
+        return firstHopOutcome(await readFirstHop(as, liveness, 'persona'), control)
       } catch (err) {
         io.event(
           'broker.persona_liveness_probe_failed',
@@ -230,7 +281,8 @@ export function createCustodyHost(io: {
     },
     probeAnonymous: async liveness => {
       try {
-        return await firstHop(liveness, null)
+        const as = { ...io, send: (probe: BrokerHttpRequest) => sendInTurn(probe, null) }
+        return await readFirstHop(as, liveness, 'signed_out')
       } catch (err) {
         io.event(
           'broker.persona_liveness_anonymous_probe_failed',
@@ -246,6 +298,7 @@ export function createCustodyHost(io: {
       const deadline = AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS)
       return io.callerSignal ? AbortSignal.any([io.callerSignal, deadline]) : deadline
     },
+    callerAborted: () => io.callerSignal?.aborted ?? false,
     now: io.now,
   }
 }

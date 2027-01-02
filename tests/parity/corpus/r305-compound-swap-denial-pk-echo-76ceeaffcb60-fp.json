@@ -5,10 +5,11 @@
   "description": "R3-05 pin for compoundTenantParentSwap (plantedRowPk read; P0 4938a1b62f). A lab DbPlant row (notes, pk 5203) carries the tenant-a owner's planted marker, and the owner reads /tenant-a/projects/77/notes/5203/view. The tenant-b member reads /tenant-b/projects/55/notes/5203/view, a compound tenant_ref + parent-container swap with the static collection noun and /view tail repeated verbatim, and the anonymous request gets 401. The member holds no owner-tenant session. Its only boundary denial is a 404 on the owner's exact target, and that 404 page links /tenant-b/projects/55/notes/5203/view, so the member was shown the same pk in its own namespace before the probe. The refusal still counts as the boundary control, but a refusal whose response names the pk is never exempt from the foreign-sighting veto (the PGT-VOBM-1 denied port). The read therefore stays rejected (tenancy_canary: victim_object_binding_missing). Clean twin (tests/tenancy-planted-row-compound-scope.test.ts): an owner refusal, or a pk-free prober 404, confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

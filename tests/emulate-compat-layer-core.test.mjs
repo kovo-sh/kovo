@@ -1,19 +1,30 @@
 /**
  * Kovo compatibility layer core (`packages/cli/assets/emulate-compat/`): the per-service credential gate answers an
  * unknown credential the way the vendor does before Emulate sees it, GitHub's client_secret_basic token exchange is
- * moved into the body, a failing fix answers 502, public seed ports map to Emulate's internal ports, and nothing is
- * ever forwarded to a host other than Emulate on loopback. A fake upstream HTTP server stands in for Emulate: no real
+ * moved into the body, a failing fix answers 502, public seed ports map to Emulate's internal ports (new ones when
+ * something else took them), a taken public port is named, a killed layer leaves no Emulate behind, and nothing is ever
+ * forwarded to a host other than Emulate on loopback. A fake upstream HTTP server stands in for Emulate: no real
  * Emulate, Docker or network.
  */
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { once } from 'node:events'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { claimPort } from './helpers/claimed-port.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 
 const LAYER_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli', 'assets', 'emulate-compat')
 const { createProxy } = await import(pathToFileURL(join(LAYER_DIR, 'proxy.mjs')).href)
@@ -37,7 +48,7 @@ const SEED = {
 }
 
 /** A fake Emulate: records every request (with its body) and answers with `handler` or a 200 echo. */
-async function fakeUpstream(handler = null) {
+async function fakeUpstream(handler = null, port = 0) {
   const requests = []
   const server = http.createServer(async (req, res) => {
     const chunks = []
@@ -53,7 +64,7 @@ async function fakeUpstream(handler = null) {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ echoed: seen.url }))
   })
-  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  await new Promise(r => server.listen(port, '127.0.0.1', r))
   return { port: server.address().port, requests, close: () => new Promise(r => server.close(r)) }
 }
 
@@ -112,13 +123,14 @@ async function withProxy(service, run, opts = {}) {
   }
 }
 
-test('the health path answers without a credential or a log line, and follows Emulate', async () => {
+test('the health path answers without a credential or a log line, and follows Emulate', async t => {
   const env = { KOVO_S3_ACCESS_KEY_ID: 'AKIALABKEY', KOVO_S3_SECRET_ACCESS_KEY: 'lab-only' }
   const seed = { ...SEED, aws: { port: 4007, s3: { buckets: [{ name: 'app-a-uploads' }] } } }
   const services = ['aws', 'slack', 'github']
   const loaded = await loadFixes(services, seed, { env, log: () => {}, fronted: [] })
   for (const service of services) {
-    const upstream = await fakeUpstream()
+    // Claimed: once it is closed, no other test answers on it.
+    const upstream = await fakeUpstream(null, await claimPort(t))
     const proxy = await startProxy(service, upstream.port, { fixes: loaded.get(service) })
     try {
       const health = () => send(proxy.port, { path: '/_kovo/health' })
@@ -609,7 +621,7 @@ test('no request leaves for a non-Emulate host, whatever its target or Host head
   }
 })
 
-test('the proxy streams bodies and answers 502 when Emulate is unreachable', async () => {
+test('the proxy streams bodies and answers 502 when Emulate is unreachable', async t => {
   await withProxy('stripe', async ({ upstream, proxy }) => {
     const big = 'a=' + 'x'.repeat(256 * 1024)
     const res = await send(proxy.port, {
@@ -624,9 +636,7 @@ test('the proxy streams bodies and answers 502 when Emulate is unreachable', asy
     assert.equal(res.status, 200)
     assert.equal(upstream.requests[0].body, big)
   })
-  const closed = await fakeUpstream()
-  await closed.close()
-  const proxy = await startProxy('stripe', closed.port)
+  const proxy = await startProxy('stripe', await claimPort(t))
   try {
     const res = await send(proxy.port, {
       path: '/v1/customers',
@@ -678,40 +688,37 @@ test('start arguments mirror emulate start, and a service without a fix file is 
   )
 })
 
-/** A fake `emulate` binary: serves each seeded service on its seed port, echoing which service answered. */
+/**
+ * A fake `emulate` binary: serves each seeded service on its seed port, echoing which service answered, and like
+ * Emulate tells its parent when it serves and stops when that parent is gone. With FAKE_EMULATE_THIEF (a URL) it first
+ * tells the test its ports, so the test can take one.
+ */
 const FAKE_EMULATE = `
 import http from 'node:http'
+import { once } from 'node:events'
 import { readFileSync, writeFileSync } from 'node:fs'
 const args = process.argv.slice(2)
 const flag = name => args[args.indexOf(name) + 1]
 const seed = JSON.parse(readFileSync(flag('--seed'), 'utf8'))
+const services = flag('--service').split(',')
 if (process.env.FAKE_EMULATE_ARGS) writeFileSync(process.env.FAKE_EMULATE_ARGS, JSON.stringify({ args, seed }))
-for (const service of flag('--service').split(',')) {
-  http.createServer((req, res) => {
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ service, url: req.url }))
-  }).listen(seed[service].port, flag('--host'))
-}
-process.on('SIGTERM', () => {
+const stop = () => {
   if (process.env.FAKE_EMULATE_STOPPED) writeFileSync(process.env.FAKE_EMULATE_STOPPED, 'stopped')
   process.exit(0)
-})
-`
-
-async function freePorts(n) {
-  const out = []
-  const servers = []
-  for (let i = 0; i < n; i++) {
-    const server = http.createServer()
-    await new Promise(r => server.listen(0, '127.0.0.1', r))
-    servers.push(server)
-    out.push(server.address().port)
-  }
-  await Promise.all(
-    servers.map(server => new Promise(r => (server.close(r), server.closeAllConnections()))),
-  )
-  return out
 }
+process.on('SIGTERM', stop)
+process.on('disconnect', stop)
+if (process.env.FAKE_EMULATE_THIEF)
+  await fetch(process.env.FAKE_EMULATE_THIEF, { method: 'POST', body: String(seed[services[0]].port) })
+for (const service of services) {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ service, url: req.url }))
+  })
+  await once(server.listen(seed[service].port, flag('--host')), 'listening')
+}
+process.send({ type: 'emulate:ready', text: 'fake emulate serves' })
+`
 
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-compat-test-'))
@@ -720,9 +727,55 @@ function scratch() {
   return { dir, fake }
 }
 
-test('startLayer maps each public seed port to Emulate on an internal loopback port and stops Emulate', async () => {
+/** Loaded into a layer process: it stops when the test that started it is gone, however that test died. */
+const STOP_WITH_TEST =
+  "data:text/javascript,process.on('disconnect',()=>process.kill(process.pid,'SIGTERM'))"
+
+/** Run `layer.mjs` as a real process for Slack on `port`, with the fake `emulate` on PATH. */
+function runLayer(t, port, env = {}) {
   const { dir, fake } = scratch()
-  const [githubPort, stripePort] = await freePorts(2)
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bin = join(dir, 'bin')
+  const shim = join(bin, 'emulate')
+  mkdirSync(bin)
+  writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`)
+  chmodSync(shim, 0o755)
+  const seedPath = join(dir, 'emulate.config.json')
+  writeFileSync(seedPath, JSON.stringify({ ...SEED, slack: { ...SEED.slack, port } }))
+  const stopped = join(dir, 'stopped')
+  // The helper kills the process group in t.after; the test itself signals only the layer, which must stop Emulate.
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [
+      ...['--import', STOP_WITH_TEST, join(LAYER_DIR, 'layer.mjs')],
+      ...['start', '--host', '127.0.0.1', '--seed', seedPath, '--service', 'slack'],
+    ],
+    {
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        FAKE_EMULATE_STOPPED: stopped,
+        ...env,
+      },
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    },
+  )
+  let stderr = ''
+  child.stderr.on('data', d => (stderr += d))
+  const exited = new Promise(r => child.once('close', (code, signal) => r({ code, signal })))
+  const listening = async () => {
+    while (!stderr.includes(`listening=127.0.0.1:${port}`)) {
+      assert.deepEqual([child.exitCode, child.signalCode], [null, null], stderr)
+      await new Promise(r => setTimeout(r, 25))
+    }
+  }
+  return { child, exited, listening, stderr: () => stderr, stopped }
+}
+
+test('startLayer maps each public seed port to Emulate on an internal loopback port and stops Emulate', async t => {
+  const { dir, fake } = scratch()
+  const [githubPort, stripePort] = [await claimPort(t), await claimPort(t)]
   const seedPath = join(dir, 'emulate.config.json')
   writeFileSync(
     seedPath,
@@ -768,77 +821,119 @@ test('startLayer maps each public seed port to Emulate on an internal loopback p
     await assert.rejects(send(githubPort, { path: '/user' }), /ECONNREFUSED/)
   } finally {
     delete process.env.FAKE_EMULATE_ARGS
+    await layer?.stop()
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
 test('layer.mjs runs as a real process with emulate on PATH and shuts down cleanly on SIGTERM', async t => {
-  const { dir, fake } = scratch()
-  const bin = join(dir, 'bin')
-  const shim = join(bin, 'emulate')
-  mkdirSync(bin)
-  writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`)
-  chmodSync(shim, 0o755)
-  const [slackPort] = await freePorts(1)
-  const seedPath = join(dir, 'emulate.config.json')
-  writeFileSync(seedPath, JSON.stringify({ ...SEED, slack: { ...SEED.slack, port: slackPort } }))
-  const stopped = join(dir, 'stopped')
-  // The helper kills the process group in t.after; the test itself signals only the layer, which must stop Emulate.
-  const { child } = spawnDisposable(
-    t,
-    process.execPath,
-    [
-      join(LAYER_DIR, 'layer.mjs'),
-      'start',
-      '--host',
-      '127.0.0.1',
-      '--seed',
-      seedPath,
-      '--service',
-      'slack',
-    ],
-    {
-      env: {
-        ...process.env,
-        PATH: `${bin}${delimiter}${process.env.PATH}`,
-        FAKE_EMULATE_STOPPED: stopped,
-      },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    },
+  const slackPort = await claimPort(t)
+  const { child, exited, listening, stderr, stopped } = runLayer(t, slackPort)
+  await listening()
+  const refused = await send(slackPort, {
+    method: 'POST',
+    path: '/api/auth.test',
+    headers: bearer('xoxb-madeup'),
+  })
+  assert.deepEqual(refused.json, { ok: false, error: 'invalid_auth' })
+  const ok = await send(slackPort, {
+    method: 'POST',
+    path: '/api/auth.test',
+    headers: bearer('xoxb-seeded'),
+  })
+  assert.deepEqual(ok.json, { service: 'slack', url: '/api/auth.test' })
+  assert.match(
+    stderr(),
+    /kovo-compat service=slack fix=slack-credential-gate refused-unknown-credential POST \/api\/auth\.test/,
   )
-  let stderr = ''
-  child.stderr.on('data', d => (stderr += d))
-  const exited = new Promise(r => child.once('exit', (code, signal) => r({ code, signal })))
-  try {
-    while (!stderr.includes(`listening=127.0.0.1:${slackPort}`)) {
-      assert.equal(child.exitCode, null, stderr)
-      await new Promise(r => setTimeout(r, 25))
+  assert.ok(!stderr().includes('xoxb-madeup'))
+  child.kill('SIGTERM')
+  assert.deepEqual(await exited, { code: 0, signal: null })
+  assert.equal(
+    readFileSync(stopped, 'utf8'),
+    'stopped',
+    'Emulate got SIGTERM before the layer exited',
+  )
+})
+
+test('an internal port something else takes first: the layer says so and starts Emulate on another one', async t => {
+  const slackPort = await claimPort(t)
+  const offered = []
+  // Takes the first port Emulate is about to open, and answers on it as a stranger.
+  const stranger = http.createServer((_req, res) => res.end('stranger'))
+  const { origin } = await listenDisposable(t, async (req, res) => {
+    let port = ''
+    for await (const chunk of req) port += chunk
+    offered.push(Number(port))
+    if (offered.length === 1) {
+      stranger.listen(offered[0], '127.0.0.1')
+      // Taken by yet another process: just as good.
+      await once(stranger, 'listening').catch(error => assert.equal(error.code, 'EADDRINUSE'))
     }
-    const refused = await send(slackPort, {
-      method: 'POST',
-      path: '/api/auth.test',
-      headers: bearer('xoxb-madeup'),
-    })
-    assert.deepEqual(refused.json, { ok: false, error: 'invalid_auth' })
-    const ok = await send(slackPort, {
-      method: 'POST',
-      path: '/api/auth.test',
-      headers: bearer('xoxb-seeded'),
-    })
-    assert.deepEqual(ok.json, { service: 'slack', url: '/api/auth.test' })
-    assert.match(
-      stderr,
-      /kovo-compat service=slack fix=slack-credential-gate refused-unknown-credential POST \/api\/auth\.test/,
-    )
-    assert.ok(!stderr.includes('xoxb-madeup'))
-    child.kill('SIGTERM')
-    assert.deepEqual(await exited, { code: 0, signal: null })
-    assert.equal(
-      readFileSync(stopped, 'utf8'),
-      'stopped',
-      'Emulate got SIGTERM before the layer exited',
-    )
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+    res.end()
+  })
+  t.after(() => (stranger.close(), stranger.closeAllConnections()))
+  const { listening, stderr } = runLayer(t, slackPort, { FAKE_EMULATE_THIEF: origin })
+  await listening()
+  // The last start is the one that serves (another test's layer may take a port too, so not always the second).
+  const taken = offered[0]
+  const used = offered.at(-1)
+  assert.notEqual(used, taken)
+  assert.match(
+    stderr(),
+    new RegExp(`emulate=port-taken .*EADDRINUSE.*:${taken}.*starting it again on new internal`),
+  )
+  assert.ok(stderr().includes(`emulate=127.0.0.1:${used}`), stderr())
+  const ok = await send(slackPort, { path: '/api/auth.test', headers: bearer('xoxb-seeded') })
+  assert.deepEqual(ok.json, { service: 'slack', url: '/api/auth.test' })
+})
+
+test('a taken public seed port is an error that names the port and the service, and stops Emulate', async t => {
+  const slackPort = await claimPort(t)
+  await listenDisposable(t, (_req, res) => res.end('the other program'), { port: slackPort })
+  const { exited, stderr, stopped } = runLayer(t, slackPort)
+  assert.deepEqual(await exited, { code: 1, signal: null })
+  assert.match(
+    stderr(),
+    new RegExp(
+      `kovo-compat lab-file-fault: port ${slackPort}, which the seed gives slack, is already in use .*; ` +
+        'give slack another port',
+    ),
+  )
+  assert.equal(readFileSync(stopped, 'utf8'), 'stopped')
+})
+
+test('two services on one seed port are refused before Emulate starts', async t => {
+  const { dir } = scratch()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const seedPath = join(dir, 'emulate.config.json')
+  writeFileSync(seedPath, JSON.stringify({ ...SEED, slack: { ...SEED.slack, port: 4001 } }))
+  await assert.rejects(
+    startLayer({
+      argv: ['start', '--seed', seedPath, '--service', 'github,slack'],
+      emulateCommand: [join(dir, 'never-started')],
+      tlsFile: null,
+      log: () => {},
+    }),
+    /the seed gives github and slack the same port 4001/,
+  )
+})
+
+test('a killed layer leaves no Emulate behind, and a killed test leaves no layer behind', async t => {
+  const untilStopped = async file => {
+    while (!existsSync(file)) await new Promise(r => setTimeout(r, 25))
   }
+  const killed = runLayer(t, await claimPort(t))
+  await killed.listening()
+  killed.child.kill('SIGKILL')
+  await untilStopped(killed.stopped)
+
+  // What the layer sees when the test process dies: its end of the channel closes.
+  const orphaned = runLayer(t, await claimPort(t))
+  await orphaned.listening()
+  // Not `exited`: Node reports no `close` for a child whose channel this side closed.
+  const gone = once(orphaned.child, 'exit')
+  orphaned.child.disconnect()
+  assert.deepEqual(await gone, [0, null])
+  await untilStopped(orphaned.stopped)
 })

@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "to": "src/server/kernel/support/tenancy-verdict.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "to": "src/server/kernel/support/canary-object-custody.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-created-id.ts",
+      "to": "src/server/kernel/support/canary-request-planes.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "to": "src/server/kernel/support/id-segment.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-location-id.ts",
+      "to": "src/server/kernel/support/created-location-id.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-visibility.ts",
+      "to": "src/server/kernel/support/share-grant-visibility.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "to": "src/server/kernel/support/anchor-wire-control.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+      "to": "src/server/kernel/support/canary-sanitized-subset.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/object-binding-types.ts",
+      "to": "src/server/kernel/support/object-reject-codes.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/object-binding-credential-plane.ts",
+      "to": "src/server/kernel/support/auth-refusal.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/object-binding-prg-mention.ts",
+      "to": "src/server/kernel/support/host-part-fields.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+      "to": "src/server/kernel/support/tenancy-secondary-fk-primitives.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
+      "to": "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "to": "src/server/kernel/support/tenancy-probe-window.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/boundary-witness.ts",
+      "to": "src/server/kernel/support/boundary-witness.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "to": "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
+      "to": "src/server/kernel/support/tenancy-prior-grant-nonrest.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "to": "src/server/kernel/support/tenancy-handle-veto.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "to": "src/server/kernel/support/tenancy-peer-binding.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary.ts",
+      "to": "src/server/kernel/support/tenancy-verdict.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    }
+  ]
+}

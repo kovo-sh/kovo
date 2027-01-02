@@ -5,8 +5,7 @@
   "description": "R3-05 independent review rejecting FP pin for OB-R5 sole graph authority (selector foreign_held veto now refutes at victim-node binding). Variant of r305-ob-r5-sole-authority-fp where the non-owner holder of the container id is the prober's OWN principal and its holding precedes the probe: the tenant-A owner creates a board and a canary card in it; the tenant-B member's own earlier listing already served the board id; the tenant-B member then reads the board and is served the nested canary card, with an anonymous 401 control. The board is visible to the prober's tenant before the probe, so it is no owner-exclusive victim object: the claim must stay unconfirmed through the proof-receipt and replay entry points.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-admission.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { formatFailCause } from '../scripts/lib/flake-ledger-sink.mts'
 import {
   gateTimeoutFiles,
   isGateTimingLine,
@@ -71,6 +72,40 @@ test('cross-host retry: a CPU-budget-only failure with a passing retry is host_c
   // The retry must pass and run every file.
   assert.equal(crossHostRetryClears(REAL_EXCERPT, [QUIRK], [QUIRK], false), false)
   assert.equal(crossHostRetryClears(REAL_EXCERPT, [QUIRK], [], true), false)
+})
+
+test('cross-host retry: the runner types a thrown timeout as a failure, and its FAIL row still decides', () => {
+  // The 2026-12-29 gate of tests/merge-gate-recall-ratchet.test.ts: a child of the test hit its own time limit.
+  const child =
+    `  FAIL ${OTHER} (1 unlisted / 8 cases, 36289ms) — the graders pass inside the budget — ` +
+    '{"kind":"inconclusive","fault":"timeout","detail":"timed out (spawnSync bash ETIMEDOUT)"}'
+  const cause = (file: string, ...types: string[]) =>
+    formatFailCause(
+      file,
+      types.map(failureType => [{ failureType }]),
+    )
+  for (const [file, row] of [
+    [QUIRK, CPU_FAIL],
+    [OTHER, child],
+  ] as const) {
+    const log = `${cause(file, 'testCodeFailure', 'testCodeFailure')}\n${row}`
+    assert.match(log, /"cause":"failure"/)
+    assert.equal(crossHostRetryClears(log, [file], [file], true), true, row)
+  }
+  // A time limit of the runner's own is typed: there the cause decides over the row.
+  const row = `  FAIL ${OTHER} (1 unlisted / 2 cases, 25958ms) — loopback — test timed out after 25000ms`
+  for (const [types, clears] of [
+    [['testTimeoutFailure', 'timeout'], true],
+    [['testTimeoutFailure', 'testCodeFailure'], false],
+  ] as const) {
+    const log = `${cause(OTHER, ...types)}\n${row}`
+    assert.equal(crossHostRetryClears(log, [OTHER], [OTHER], true), clears, types.join())
+  }
+  // One file's typed cause never clears another that the log says nothing of; a torn line proves nothing.
+  const two = `${cause(QUIRK, 'timeout')}\n${row}`
+  assert.equal(crossHostRetryClears(two, [OTHER], [OTHER], true), false)
+  const torn = `GATE_FILE_FAIL_CAUSE {"file":"tes\n${cause(OTHER, 'timeout')}\n${row}`
+  assert.equal(crossHostRetryClears(torn, [OTHER], [OTHER], true), false)
 })
 
 test('cross-host retry: a CPU-budget failure beside an assertion failure is fail_stands', () => {

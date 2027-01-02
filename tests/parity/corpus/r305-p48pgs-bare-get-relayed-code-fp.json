@@ -5,7 +5,8 @@
   "description": "P48 rejecting pin. principal_b opened the record through a bare GET action that showed an access code in a response header, and the probe presents that code, so the read is authorized. tests/p48-prior-grant-scope-foreign-fork.test.ts replays this shape with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

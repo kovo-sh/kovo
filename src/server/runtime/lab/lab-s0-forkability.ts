@@ -21,22 +21,20 @@ import type {
   StandingUnforkableReason,
   TargetForkability,
   TransientForkFaultReason,
+  VolatileSibling,
 } from '../../core/ports/target-forkability.ts'
 import { deferRunCleanup } from '../../run-disposers.ts'
-import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type { DbPlantExecutor } from './db-plant.ts'
 import {
   composeServicesAmong,
-  isCompleted,
+  isPaused,
   isTransientPrimary,
   isUp,
   labelsOfDoc,
   standingServiceOf,
 } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
-import { containerGone } from './lab-fork-pg-mounts.ts'
-import { parseMounts } from './lab-db-discovery.ts'
-import type { LabServiceLaunch } from './lab-launch-profile.ts'
-import { LAB_LABELS } from './lab-proxy-spec.ts'
+import { containerGone } from './lab-engine-list.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -62,7 +60,9 @@ export interface UnsettledFinding {
 export type RefusedFinding = StandingFinding | UnsettledFinding
 
 /** What one survey of the engine says about the target. */
-export type S0Finding = { readonly kind: 'forkable' } | RefusedFinding
+export type S0Finding =
+  | { readonly kind: 'forkable'; readonly volatileSiblings: readonly VolatileSibling[] }
+  | RefusedFinding
 
 export const unsettled = (fault: LabForkFault, detail: string): UnsettledFinding => ({
   kind: 'unsettled',
@@ -155,6 +155,8 @@ async function attestPrimary(
   const named = typeof doc.Name === 'string' ? doc.Name : ''
   if ((named.startsWith('/') ? named.slice(1) : named) !== name)
     return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
+  if (isPaused(doc))
+    return unsettled('s0_freeze_refused', `s0_quiesce_broken: primary ${name} is already paused`)
   if (!isUp(doc)) return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
   if (isTransientPrimary(labelsOfDoc(doc), runId))
     return unsettled('fork_mounts_unattested', `primary ${name} is a one-off container`)
@@ -166,7 +168,7 @@ async function attestPrimary(
  * the same running service when the engine is asked again. Anything less is `fault`: a cited container that vanished,
  * stopped or was re-labelled since the survey says the stack is moving, whatever the others are.
  */
-export async function attestStandingPeers(
+async function attestStandingPeers(
   exec: Pick<DbPlantExecutor, 'run'>,
   input: OnPrimary & { readonly found: readonly SurveyedContainer[]; readonly fault: LabForkFault },
 ): Promise<
@@ -260,156 +262,6 @@ export async function standingOnPrimary(
   }
 }
 
-/** What a DB discovery of the target answers (`lab-fork-universe-discovery.ts`). */
-type DbRediscovery =
-  | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
-  | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
-
-/** A primary Kovo booted itself, with what it launched for the run. */
-interface OnBootedRun extends OnPrimary {
-  /** Every service container Kovo launched for the run, the primary included. */
-  readonly services: readonly LabServiceLaunch[]
-}
-
-/** Why a service container can keep state by the way Kovo launched it, or null. */
-function launchedStateOf(launch: LabServiceLaunch): string | null {
-  const { service, readOnlyRootfs, writableMounts } = launch
-  if (!readOnlyRootfs) return `service ${service} has a writable rootfs`
-  if (writableMounts.length > 0)
-    return `service ${service} has writable mounts: ${writableMounts.join(', ')}`
-  return null
-}
-
-/** One reading of a booted run's own containers: each one's state and start, or why it does not prove them stateless. */
-type RunLiveness =
-  | { readonly kind: 'settled'; readonly starts: readonly string[] }
-  | { readonly kind: 'unproven'; readonly detail: string }
-
-/**
- * Every container labelled as booted by the run, in any state. The primary must be up. Every other service must be a
- * one-shot step that completed with exit code 0: one that still runs may serve a database, whatever its image is
- * called. No service may hold a writable mount its launch does not show (an image `VOLUME`), nor a rootfs the engine
- * mounts otherwise than its launch recorded. A container without a service label is Kovo's own (the lab proxy, the
- * sinkhole): the launch argv stamps that label on every service.
- */
-async function readRunLiveness(
-  exec: Pick<DbPlantExecutor, 'run'>,
-  { runId, primary, services, signal }: OnBootedRun,
-): Promise<RunLiveness> {
-  const unproven = (detail: string) => ({ kind: 'unproven', detail }) as const
-  const filter = `label=${LAB_LABELS.run}=${runId}`
-  const list = ['ps', '--all', '--quiet', '--no-trunc', '--filter', filter]
-  assertSandboxRuleArgv(list, 'lab')
-  const ids = (await exec.run(list, signal)).split('\n').flatMap(line => line.trim() || [])
-  if (!ids.includes(primary.id))
-    return unproven(`primary ${primary.name} is no container of the run now`)
-  const gone = services.find(({ containerId }) => !ids.includes(containerId))
-  if (gone !== undefined) return unproven(`service ${gone.service} has no container of the run now`)
-  const starts: string[] = []
-  for (const doc of await Promise.all(ids.map(id => inspectContainer(exec, id, signal)))) {
-    const { StartedAt } = asRecord(doc.State)
-    const up = isUp(doc)
-    const settled = up || (doc.Id !== primary.id && isCompleted(doc))
-    if (!settled || typeof StartedAt !== 'string' || StartedAt === '')
-      return unproven(`container ${String(doc.Name)} of the run is not up`)
-    const launch = services.find(({ containerId }) => containerId === doc.Id)
-    if (launch !== undefined) {
-      if (up && doc.Id !== primary.id)
-        return unproven(`service ${launch.service} is a long-running sidecar`)
-      if (asRecord(doc.HostConfig).ReadonlyRootfs !== launch.readOnlyRootfs)
-        return unproven(
-          `service ${launch.service} has another rootfs mode than it was launched with`,
-        )
-      const held = parseMounts(doc.Mounts).find(
-        mount => mount.writable && !launch.sentinelWriteDirs.includes(mount.destination),
-      )
-      if (held !== undefined)
-        return unproven(`service ${launch.service} has a writable mount: ${held.destination}`)
-    } else if (labelsOfDoc(doc)[LAB_LABELS.service] !== undefined)
-      return unproven(`container ${String(doc.Name)} is no service the run launched`)
-    starts.push(JSON.stringify([doc.Id, up, StartedAt, doc.RestartCount ?? null]))
-  }
-  return { kind: 'settled', starts: starts.sort() }
-}
-
-/**
- * "No database" of a lab Kovo booted itself (never of an attached stack, whose containers no label lists whole): every
- * container of the run carries its label, so a database that is only restarting is listed as not up. Discovery is asked
- * again between two readings of the run: when both saw the same starts of the same containers, every one of them that
- * runs at all was up while `rediscover` looked.
- *
- * Discovery reads env contracts and files, so it can miss a server: finding none proves nothing by itself. What does is
- * how Kovo launched the run (`services`): no service has a writable rootfs or mount, and the primary is the only one
- * still running. Anything else may hold a database, so it is `unsettled`; no image or env name is ever consulted.
- *
- * Accepted: what the primary keeps in RAM. A SQLite file on a tmpfs or `/dev/shm` is found by discovery, but state in
- * the process's own memory (a map, `sqlite::memory:`) or in any other tmpfs file is invisible to the engine and no
- * fork could copy it, so `no_lab_db` says "no database a fork could isolate", never "the app is stateless".
- */
-export async function noLabDbFinding(
-  exec: Pick<DbPlantExecutor, 'run'>,
-  input: OnBootedRun & {
-    readonly rediscover: () => Promise<DbRediscovery>
-  },
-): Promise<RefusedFinding> {
-  const { primary, services, signal } = input
-  const incomplete = (detail: string) => unsettled('db_discovery_incomplete', detail)
-  if (!services.some(({ containerId }) => containerId === primary.id))
-    return incomplete(`primary ${primary.name} has no launch record`)
-  const stateful = services.flatMap(launch => launchedStateOf(launch) ?? [])
-  if (stateful.length > 0) return incomplete(stateful.join('; '))
-  try {
-    const before = await readRunLiveness(exec, input)
-    if (before.kind === 'unproven') return incomplete(before.detail)
-    const again = await input.rediscover()
-    if (again.kind === 'gaps') return incomplete(again.gaps.join('; '))
-    if (again.conns.length > 0) return incomplete('a database came up since the first discovery')
-    const after = await readRunLiveness(exec, input)
-    if (after.kind === 'unproven') return incomplete(after.detail)
-    if (!isDeepStrictEqual(after, before))
-      return incomplete('a container of the run started or stopped during the discovery')
-  } catch (err) {
-    signal.throwIfAborted()
-    return incomplete(`the run's containers are unattested: ${errDetail(err)}`)
-  }
-  return standingOnPrimary(exec, { ...input, refusal: { proof: 'primary', reason: 'no_lab_db' } })
-}
-
-/**
- * Several live DBs no fork can tell apart are standing only when every container holding one is: the primary itself, or
- * a running service of its compose project. A holder may be named by id or by name, so they compare as inspected.
- */
-export async function ambiguousDbFinding(
-  exec: Pick<DbPlantExecutor, 'run'>,
-  input: OnPrimary & { readonly holders: readonly string[] },
-): Promise<RefusedFinding> {
-  const { signal } = input
-  const fault = 'db_discovery_incomplete'
-  const primary = await attestPrimary(exec, input)
-  if (primary.kind === 'unsettled') return primary
-  const beside = new Map<string, SurveyedContainer>()
-  for (const holder of new Set(input.holders)) {
-    let doc: Awaited<ReturnType<typeof inspectContainer>>
-    try {
-      doc = await inspectContainer(exec, holder, signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      return unsettled(fault, `DB container ${holder} is unattested: ${errDetail(err)}`)
-    }
-    if (doc.Id !== primary.doc.Id)
-      beside.set(doc.Id, { containerId: doc.Id, service: standingServiceOf(doc) })
-  }
-  const found = [...beside.values()]
-  if (found.length > 0) {
-    const attested = await attestStandingPeers(exec, { ...input, found, fault })
-    if (attested.kind === 'unsettled') return attested
-    if (attested.peers.length < found.length)
-      return unsettled(fault, 'a DB container is no running service of the compose project')
-  }
-  const refusal = { proof: 'primary', reason: 'db_connections_ambiguous' } as const
-  return standingOnPrimary(exec, { ...input, refusal })
-}
-
 const startsContainer = (argv: readonly string[]): boolean => {
   const verb = argv[0] === 'container' ? argv[1] : argv[0]
   return verb === 'run' || verb === 'create'
@@ -428,12 +280,13 @@ export class ContainerSpawnMeter {
   }
 
   /** A freeze reads one-shot, whatever `exec` holds. */
-  exec(exec: Pick<DbPlantExecutor, 'run'>): DbPlantExecutor {
+  exec(exec: Pick<DbPlantExecutor, 'run' | 'listSqliteFiles'>): DbPlantExecutor {
     return {
       run: (argv, signal) => {
         this.#count(argv)
         return exec.run(argv, signal)
       },
+      listSqliteFiles: (query, signal) => exec.listSqliteFiles(query, signal),
       readSession: { kind: 'startup_one_shot' },
     }
   }
@@ -457,7 +310,7 @@ function deepFreeze<T>(value: T): T {
 
 /** Survey the target once and mint its immutable forkability; an unsettled survey mints nothing (an abort rejects). */
 export async function attestS0Forkability(input: {
-  readonly exec: Pick<DbPlantExecutor, 'run'>
+  readonly exec: Pick<DbPlantExecutor, 'run' | 'listSqliteFiles'>
   /** The meter the target's universe was started through (a fresh one when nothing was started). */
   readonly meter: ContainerSpawnMeter
   readonly survey: (exec: DbPlantExecutor) => Promise<S0Finding>
@@ -473,8 +326,10 @@ export async function attestS0Forkability(input: {
       trialContainerSpawns: meter.spawns,
     })
   switch (finding.kind) {
-    case 'forkable':
-      return attested({ kind: 'forkable', s0Epoch: randomUUID() })
+    case 'forkable': {
+      const { volatileSiblings } = finding
+      return attested({ kind: 'forkable', s0Epoch: randomUUID(), volatileSiblings })
+    }
     case 'standing': {
       const { reason: standingReason, topology } = finding
       return attested({ kind: 'permanently_unforkable', standingReason, topology })
@@ -504,10 +359,9 @@ export interface S0Target {
 
 /**
  * The frozen `S_0` reading of each run's target, shared by every router that serves it. The first attested reading of a
- * run's origin is the only one until the run ends (`run-disposers.ts`) or its lab boots again ({@link S0Ledger.forget}),
- * or, for `no_lab_db`, until a patch swap replaces the primary it is about ({@link S0Ledger.release}): no disposal of
- * its forks and no second router replaces it. A run that is re-attached to another origin finds nothing here: that is
- * another target.
+ * run's origin is the only one until the run ends (`run-disposers.ts`) or its lab boots again ({@link S0Ledger.forget}):
+ * no disposal of its forks and no second router replaces it. A run that is re-attached to another origin finds nothing
+ * here: that is another target.
  */
 export class S0Ledger {
   readonly #frozen = new Map<string, Map<string, AttestedS0>>()
@@ -520,11 +374,6 @@ export class S0Ledger {
   /** Drop every reading of the run: its lab boots again, and a new boot may listen on a port an earlier one had. */
   forget(runId: string): void {
     this.#frozen.delete(runId)
-  }
-
-  /** Drop the one reading of `target`: a patch swap replaced the primary it was attested of. */
-  release({ runId, origin }: S0Target): void {
-    this.#frozen.get(runId)?.delete(canonicalOrigin(origin))
   }
 
   /** `reading`, frozen for the target, or the one another router froze first. */
@@ -543,23 +392,25 @@ export class S0Ledger {
   }
 }
 
-/** Why one checkout of a target attested `forkable` failed: a standing reason that shows up later is the stack moving. */
+/**
+ * The fault a standing reason is for a checkout that may not call its target unforkable: the topology it is about is
+ * unattested. None of them says the primary was replaced: only the engine's own answer about the primary does, and that
+ * alone retires the started universe (`lab-fork-pool.ts`).
+ */
 export function checkoutFaultOf(reason: StandingUnforkableReason | LabForkFault): LabForkFault {
   switch (reason) {
     case 'live_mount_shared':
-      return 'fork_mounts_unattested'
-    case 'fork_peers_unreachable':
-      return 'fork_peers_unattested'
-    case 'run_has_no_lab':
-      return 'template_retargeting'
     case 'engine_unforkable':
-    case 'no_lab_db':
     case 'db_connections_ambiguous':
     case 'db_env_unrewritable':
     case 'sqlite_tmpfs_unshareable':
     case 'sqlite_root_owned':
+      return 'fork_mounts_unattested'
+    case 'fork_peers_unreachable':
     case 'attach_network_ambiguous':
-      return 'fork_primary_drifted'
+      return 'fork_peers_unattested'
+    case 'run_has_no_lab':
+      return 'template_retargeting'
     default:
       return reason
   }

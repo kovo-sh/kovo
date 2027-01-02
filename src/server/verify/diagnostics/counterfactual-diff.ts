@@ -15,14 +15,8 @@
  */
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
-import { createKernel, type IntraTenantRolePremise } from '../../kernel/index.ts'
-import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
-import { rankRole } from '../../core/auth/persona-rank.ts'
 import {
-  hydrateIntraTenantRbacInput, kernelFamilyOf,
+  kernelFamilyOf,
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
 import { citedIdsOf } from '../coding-prove/prove-rejection-facts.ts'
@@ -32,7 +26,7 @@ import { evaluateSnapshot, isAnonFact } from '../replay/kis-evaluate-snapshot.ts
 export { evaluateSnapshot } from '../replay/kis-evaluate-snapshot.ts'
 
 export const COUNTERFACTUAL_EDITS = [
-  'backfillTenantRef', 'stripEnvelopeHeaders', 'freshPass2Canary', 'bindHostRolePremise', 'supplyPrivilegedControl',
+  'backfillTenantRef', 'stripEnvelopeHeaders', 'freshPass2Canary',
   'stripCitedGrants', // last: an earlier edit may uncover a grant veto
 ] as const
 export type CounterfactualEdit = typeof COUNTERFACTUAL_EDITS[number]
@@ -88,31 +82,8 @@ export const REASON_REMEDIATION_HINTS: Readonly<Record<string, CounterfactualEdi
   anon_target_mismatch: 'stripEnvelopeHeaders',
   victim_setup_exchange_id_mismatch: 'freshPass2Canary', victim_mint_unbound: 'freshPass2Canary', victim_mint_exchange_missing: 'freshPass2Canary',
   missing_victim_setup_exchange: 'freshPass2Canary', seq_order: 'freshPass2Canary', seed_lacks_canary: 'freshPass2Canary',
-  missing_role_restriction_premise: 'bindHostRolePremise', unverified_role_restriction_premise: 'bindHostRolePremise',
-  premise_operation_mismatch: 'bindHostRolePremise', cross_tenant_denial_not_role_premise: 'bindHostRolePremise',
-  missing_privileged_control: 'supplyPrivilegedControl', invalid_privileged_control: 'supplyPrivilegedControl',
-  privileged_control_not_before_readback: 'supplyPrivilegedControl',
   intervening_share_or_grant: 'stripCitedGrants',
 })
-
-// ------------------------------------------------------------------------------------------------
-// Kernel evaluation (unchanged kernel, read-only)
-// ------------------------------------------------------------------------------------------------
-
-const kernel = createKernel()
-
-/**
- * `true` iff `evaluateSnapshot` would dispatch `s` to its intra-tenant RBAC arm (no capsule arm matches first).
- * Edited counterfactual variants on that arm replay through the non-minting `kernel.replayCounterfactualPremise`.
- */
-const isRbacReplaySnapshot = (s: KernelInputSnapshotV1): boolean =>
-  kisPayloadOf(s).kind === 'exchange_facts' && kernelFamilyOf(s.oracle) === 'access_control'
-
-/** Would the kernel confirm an edited variant? A counterfactual is telemetry, never a witnessed kernel confirmation. */
-function variantWouldConfirm(v: KernelInputSnapshotV1): boolean {
-  if (isRbacReplaySnapshot(v)) return kernel.replayCounterfactualPremise(hydrateIntraTenantRbacInput(v)).wouldConfirm
-  return evaluateSnapshot(v)?.confirmed === true
-}
 
 // ------------------------------------------------------------------------------------------------
 // Edit lattice (each edit: snapshot -> edited snapshot, or `null` when inapplicable / no-op)
@@ -147,7 +118,7 @@ function inferTenant(map: Map<string, string>, persona: string | null): string |
   return map.get(norm(persona)) ?? null
 }
 
-/** Populate missing fact/mint tenant attribution (and an absent RBAC target-tenant binding) from the attested tenant map. */
+/** Populate missing fact/mint tenant attribution from the attested tenant map. */
 function backfillTenantRef(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | null {
   const map = tenantMap(s)
   let changed = false
@@ -172,12 +143,7 @@ function backfillTenantRef(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | nu
     changed = true
     return { ...p, tenantRef: t }
   })
-  let claims = s.claims
-  if (kernelFamilyOf(s.oracle) === 'access_control' && !claims.targetTenant) {
-    const probe = facts.find(f => f.exchangeId === claims.probe)
-    if (probe?.actorTenant) { claims = { ...claims, targetTenant: probe.actorTenant }; changed = true }
-  }
-  return changed ? { ...s, facts, canaries, personas, claims } : null
+  return changed ? { ...s, facts, canaries, personas } : null
 }
 
 /** Drop the credential plane and request-shaping envelope (`core/http/credential-headers.ts`) before matching. */
@@ -220,46 +186,6 @@ function freshPass2Canary(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | nul
   return withClaims({ ...s, canaries }, claims)
 }
 
-/** Probe operation key exactly as the kernel derives it (`buildOracleFactGraph`). */
-function kernelOperationKey(s: KernelInputSnapshotV1): string | null {
-  const probe = hydrateIntraTenantRbacInput(s).probeExchange
-  return buildOracleFactGraph([probe]).exchangesById.get(oracleFactId(probe))?.operationKey ?? null
-}
-
-/**
- * Re-attest the role-defining premise the attempt RECORDED (e.g. unverified, or bound to another operation) on the
- * probe's own operation. `null` (inapplicable) when none was recorded: field / path words never imply an effect.
- */
-function bindHostRolePremise(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | null {
-  const probe = factOf(s, s.claims.probe), prior = s.policyPremise
-  if (kernelFamilyOf(s.oracle) !== 'access_control' || !probe || isReplaySafeReadMethod(probe.method)) return null
-  if (prior?.kind !== 'role_defining_mutation' || !prior.requiredRole || !prior.changedField.trim()) return null
-  const operationKey = kernelOperationKey(s)
-  if (!operationKey || (prior.hostVerified === true && prior.operationKey === operationKey)) return null
-  const policyPremise: IntraTenantRolePremise = {
-    kind: 'role_defining_mutation', hostVerified: attestHostVerifiedPremise('role_defining_mutation'), operationKey,
-    requiredRole: prior.requiredRole, effectKind: prior.effectKind, changedField: prior.changedField,
-  }
-  return { ...s, policyPremise }
-}
-
-/** Pair an existing pre-probe, same-target, higher-role same-tenant 2xx exchange as the privileged control. */
-function supplyPrivilegedControl(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | null {
-  const probe = factOf(s, s.claims.probe)
-  if (kernelFamilyOf(s.oracle) !== 'access_control' || !probe || probe.seq === null) return null
-  const current = factOf(s, s.claims.privilegedControl)
-  const before = factOf(s, s.claims.capabilityUnlockBefore) ?? factOf(s, s.claims.before)
-  const ceiling = Math.min(probe.seq, before?.seq ?? Number.POSITIVE_INFINITY)
-  const required = s.policyPremise?.requiredRole, actorRank = rankRole(probe.actorRole)
-  const pick = s.facts.filter(f => f.exchangeId !== probe.exchangeId && f.exchangeId !== current?.exchangeId && !isAnonFact(f)
-    && norm(f.actorTenant) === norm(probe.actorTenant) && norm(f.actorPersona) !== norm(probe.actorPersona)
-    && (required ? norm(f.actorRole) === norm(required) || rankRole(f.actorRole) >= rankRole(required)
-      : rankRole(f.actorRole) > actorRank)
-    && f.method.toUpperCase() === probe.method.toUpperCase() && f.path === probe.path && is2xx(f.status)
-    && f.seq !== null && f.seq < ceiling).sort(latestFirst)[0]
-  return pick ? withClaims(s, { privilegedControl: pick.exchangeId }) : null
-}
-
 /** Does any string leaf of `v` equal `id`? */
 const namesId = (v: unknown, id: string): boolean =>
   v === id || (typeof v === 'object' && v !== null && Object.values(v).some(x => namesId(x, id)))
@@ -272,11 +198,6 @@ function isLoadBearing(s: KernelInputSnapshotV1, id: string): boolean {
 
 /** The unchanged kernel's grant citation on `s`; empty when it would confirm or rejects for any other reason. */
 function citedGrantsOf(s: KernelInputSnapshotV1, onEvaluation: () => void): readonly string[] {
-  if (isRbacReplaySnapshot(s)) {
-    // An edited RBAC input that would confirm must never reach the minting facade.
-    onEvaluation()
-    if (variantWouldConfirm(s)) return []
-  }
   onEvaluation()
   const r = evaluateSnapshot(s)
   return r === null || r.confirmed ? [] : citedIdsOf(r.citations, 'grant')
@@ -289,7 +210,7 @@ function citedGrantsOf(s: KernelInputSnapshotV1, onEvaluation: () => void): read
  */
 function stripCitedGrants(s: KernelInputSnapshotV1, onEvaluation: () => void): KernelInputSnapshotV1 | null {
   const family = kernelFamilyOf(s.oracle)
-  if (kisPayloadOf(s).kind !== 'exchange_facts' || (family !== 'tenancy_canary' && family !== 'access_control')) return null
+  if (kisPayloadOf(s).kind !== 'exchange_facts' || family !== 'tenancy_canary') return null
   let cur = s
   for (let cited = citedGrantsOf(cur, onEvaluation); cited.length > 0; cited = citedGrantsOf(cur, onEvaluation)) {
     if (cited.some(id => factOf(cur, id) === undefined || isLoadBearing(cur, id))) return null
@@ -305,8 +226,7 @@ function stripCitedGrants(s: KernelInputSnapshotV1, onEvaluation: () => void): K
 
 type EditFn = (s: KernelInputSnapshotV1, onEvaluation: () => void) => KernelInputSnapshotV1 | null
 const EDIT_FNS: Readonly<Record<CounterfactualEdit, EditFn>> = {
-  stripCitedGrants, backfillTenantRef, stripEnvelopeHeaders, freshPass2Canary, supplyPrivilegedControl,
-  bindHostRolePremise,
+  stripCitedGrants, backfillTenantRef, stripEnvelopeHeaders, freshPass2Canary,
 }
 
 /**
@@ -358,7 +278,7 @@ export function analyzeCounterfactuals(
   let totalRejected = 0, skippedOverBudget = 0, unexplained = 0, unsupported = 0, replayDrift = 0, nowConfirmed = 0, evals = 0
   const onEvaluation = (): void => { evals++ }
   const evalOnce = (v: KernelInputSnapshotV1): KisKernelResult | null => { evals++; return evaluateSnapshot(v) }
-  const variantOnce = (v: KernelInputSnapshotV1): boolean => { evals++; return variantWouldConfirm(v) }
+  const variantOnce = (v: KernelInputSnapshotV1): boolean => evalOnce(v)?.confirmed === true
   const record = (editSet: CounterfactualEdit[], s: KernelInputSnapshotV1, pins: CounterfactualNegativeControlPin[]) => {
     const key = editSet.join('+')
     const b = buckets.get(key) ?? { editSet, unlocked: 0, ops: new Set<string>(), reasons: new Map<string, number>(), pins: new Map() }

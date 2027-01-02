@@ -103,6 +103,7 @@ interface Opts {
   readonly twinBy?: Who | null
   readonly write?: Raw
   readonly probeLoad?: Raw
+  readonly twinLoad?: Raw
   /** Host order of the three sealed rows (default: twin, write, view). */
   readonly order?: readonly ('twin' | 'write' | 'view')[]
   readonly custody?: (c: BrowserSinkCustody) => BrowserSinkCustody
@@ -115,7 +116,7 @@ function storedLowPriv(o: Opts = {}): CausalProofRequest {
   const writeBy = o.writeBy !== undefined ? o.writeBy : kind === 'anon' ? null : writer
   const viewBy = o.viewBy !== undefined ? o.viewBy : viewer
   const rows = {
-    twin: view(o.twinBy !== undefined ? o.twinBy : viewBy),
+    twin: o.twinLoad ?? view(o.twinBy !== undefined ? o.twinBy : viewBy),
     write: o.write ?? comment(writeBy),
     view: o.probeLoad ?? view(viewBy),
   }
@@ -437,6 +438,257 @@ describe('browser_exec authorized_stored_write: writer distinctness reads the se
       'viewer_not_attested_persona',
     )
   })
+})
+
+/** `row` with one field of its projected broker custody changed. */
+function withCustody(row: Raw, change: Partial<HostWireAuthCustody>): Raw {
+  const plane = row.wireAuthCustody
+  assert.ok(plane?.kind === 'projected')
+  return {
+    ...row,
+    wireAuthCustody: { kind: 'projected', custody: { ...plane.custody, ...change } },
+  }
+}
+const unattested = (row: Raw): Raw => ({
+  ...row,
+  wireAuthCustody: { kind: 'unprojected', reason: 'broker_unprojected' },
+})
+const ablated = (row: Raw): Raw =>
+  withCustody(row, { livenessAblatedAtomHmac: hmac('withheld-session') })
+
+describe("W1-K2: a broker-attested credential-free visitor executes a low persona writer's stored write", () => {
+  /** The confirming round; every FP below changes one fact of it. */
+  const VISITOR: Opts = { viewBy: null }
+
+  test('TP attested low writer, credential-free twin and view in sealed order', () => {
+    const req = storedLowPriv(VISITOR)
+    const r = settleCausalProofRequest(req)
+    assert.ok(r.ok, JSON.stringify(r))
+    const facade = kernel.evaluateCausalProof(req)
+    assert.ok(facade.ok, JSON.stringify(facade))
+    assert.equal(facade.verdict.reason, 'causal_proof_confirmed')
+  })
+
+  const PINS: readonly (readonly [string, Opts, CausalRejectCode, string])[] = [
+    [
+      'an anonymous writer (the visitor may be the writer)',
+      { writer: 'anon' },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a declared low writer whose write carried no credential',
+      { writeBy: null },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a persona-unbound credentialed writer',
+      { writeBy: { sid: 'ghost', persona: null } },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a writer hop the broker never attested',
+      { write: unattested(comment(writer)) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a writer hop with a withheld session credential',
+      { write: ablated(comment(writer)) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a privileged writer',
+      { writer: 'privileged' },
+      'causal_boundary_uncontrolled',
+      'xss_stored_privileged_writer',
+    ],
+    [
+      'an undeclared writer',
+      { writer: 'undeclared' },
+      'causal_boundary_uncontrolled',
+      'xss_stored_writer_undeclared',
+    ],
+    [
+      'a view the broker never attested',
+      { probeLoad: unattested(view(null)) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a view stripped of its session credential',
+      { probeLoad: ablated(view(null)) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a view riding a persona-unbound cookie',
+      { probeLoad: view({ sid: 'ghost', persona: null }) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a credentialed clean twin beside a credential-free view',
+      { twinBy: viewer },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a clean twin the broker never attested',
+      { twinLoad: unattested(view(null)) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a clean twin stripped of its session credential',
+      { twinLoad: ablated(view(null)) },
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    ],
+    [
+      'a fired clean twin',
+      {
+        custody: c => ({
+          ...c,
+          twin: { ...c.twin, bindingInvoked: true, witnesses: c.probe.witnesses },
+        }),
+      },
+      'causal_boundary_uncontrolled',
+      'clean_twin_fired',
+    ],
+    [
+      'a clean twin loaded after the write',
+      { order: ['write', 'twin', 'view'] },
+      'causal_boundary_uncontrolled',
+      'clean_twin_after_sink_write',
+    ],
+    [
+      'a view loaded before the write',
+      { order: ['twin', 'view', 'write'] },
+      'causal_boundary_uncontrolled',
+      'frame_precedes_sink_write',
+    ],
+    [
+      'a view whose own request carried the nonce',
+      { probeLoad: view(null, `${PAGE}?c=${SINK_NONCE}`) },
+      'causal_effect_unwitnessed',
+      'stored_render_carries_payload',
+    ],
+  ]
+  const [UNCONTROLLED, UNPROVEN] = [
+    'causal_boundary_uncontrolled',
+    'clean_twin_not_viewer',
+  ] as const
+  /** `row` with extra recorded request headers its broker custody never projected. */
+  const sent = (row: Raw, headers: Record<string, string>): Raw => ({
+    ...row,
+    requestHeaders: { ...row.requestHeaders, ...headers },
+  })
+  const atom = (carrier: WireCredentialAtom['carrier'], name: string, value: string) => ({
+    carrier,
+    name,
+    valueHmac: hmac(value),
+  })
+  const SID = atom('cookie', 'sid', 'writer')
+  const bound = (...values: string[]): Partial<HostWireAuthCustody> => ({
+    hostPersonaBinding: {
+      kind: 'persona',
+      personaHandle: 'writer',
+      atomHmacs: values.map(hmac),
+    },
+  })
+  const write = comment(writer)
+  const mixed = (...atoms: WireCredentialAtom[]) =>
+    withCustody(write, { wireCredentialAtoms: [SID, ...atoms], ...bound('writer') })
+
+  /** The write rode a credential beside its persona's own: who authored it is unproven. */
+  const IMPURE_WRITES: readonly (readonly [string, Raw])[] = [
+    ['a non-vault Authorization atom', mixed(atom('header', 'authorization', 'admin'))],
+    ['a jar-only cookie atom', mixed(atom('cookie', 'remember', 'admin'))],
+    ['a non-vault query atom', mixed(atom('query', 'token', 'admin'))],
+    [
+      'a repeated cookie slot, both vault values',
+      withCustody(write, {
+        wireCredentialAtoms: [SID, atom('cookie', 'sid', 'other')],
+        ...bound('writer', 'other'),
+      }),
+    ],
+    ['a recorded Authorization no atom names', sent(write, { authorization: 'Bearer admin' })],
+    ['a recorded private-token no atom names', sent(write, { 'private-token': 'admin' })],
+    ['a recorded cookie no atom names', sent(write, { cookie: 'sid=writer; remember=admin' })],
+    ['a recorded nameless cookie pair', sent(write, { cookie: 'sid=writer; admin-session' })],
+    ['a recorded repeated cookie', sent(write, { cookie: 'sid=writer; sid=other' })],
+    ['an attested header no atom names', { ...write, attestedAuthHeaders: ['x-session'] }],
+  ]
+  for (const [name, row] of IMPURE_WRITES)
+    test(`FP a persona write carrying ${name}`, () => {
+      rejected(
+        settleCausalProofRequest(storedLowPriv({ ...VISITOR, write: row })),
+        UNCONTROLLED,
+        UNPROVEN,
+      )
+      // The same write opposite an attested persona viewer is no proven writer either.
+      assert.equal(kernel.evaluateCausalProof(storedLowPriv({ write: row })).ok, false)
+    })
+
+  test('TP a write whose recorded credentials are all its vault atoms, or a redaction stand-in', () => {
+    const both = withCustody(write, {
+      wireCredentialAtoms: [SID, atom('header', 'authorization', 'writer-jwt')],
+      ...bound('writer', 'writer-jwt'),
+    })
+    for (const row of [
+      { ...sent(both, { authorization: 'Bearer w' }), attestedAuthHeaders: ['authorization'] },
+      sent(write, { cookie: '[redacted]' }),
+      { ...write, attestedAuthHeaders: ['cookie'] },
+    ]) {
+      const r = settleCausalProofRequest(storedLowPriv({ ...VISITOR, write: row }))
+      assert.ok(r.ok, JSON.stringify(r))
+    }
+  })
+
+  /** Empty atoms, yet another plane of the hop names a credential or a principal. */
+  const SIGNED_IN: readonly (readonly [string, (row: Raw) => Raw])[] = [
+    ['a nameless cookie', r => sent(r, { cookie: 'opaque-session' })],
+    ['a named cookie', r => sent(r, { cookie: 'sid=writer' })],
+    ['a private-token header', r => sent(r, { 'private-token': 'secret' })],
+    ['an x-api-key header', r => sent(r, { 'x-api-key': 'secret' })],
+    ['an Authorization header', r => sent(r, { authorization: 'Bearer secret' })],
+    ['a scrubbed attested header', r => ({ ...r, attestedAuthHeaders: ['x-session'] })],
+    ['a persona actor label', r => ({ ...r, actorPersona: 'writer' })],
+  ]
+  for (const [name, change] of SIGNED_IN)
+    test(`FP a view, a clean twin or both carrying ${name}`, () => {
+      const row = change(view(null))
+      for (const loads of [
+        { probeLoad: row },
+        { twinLoad: row },
+        { probeLoad: row, twinLoad: row },
+      ])
+        assert.equal(
+          kernel.evaluateCausalProof(storedLowPriv({ ...VISITOR, ...loads })).ok,
+          false,
+          JSON.stringify(Object.keys(loads)),
+        )
+      // An anonymous write showing the same is no credential-free write (the viewer may be its author).
+      const anon = storedLowPriv({ writer: 'anon', write: change(comment(null)) })
+      assert.equal(kernel.evaluateCausalProof(anon).ok, false)
+    })
+
+  test('TP hops the host labels anonymous', () => {
+    const row: Raw = { ...view(null), actorPersona: 'anonymous' }
+    const r = settleCausalProofRequest(storedLowPriv({ ...VISITOR, probeLoad: row, twinLoad: row }))
+    assert.ok(r.ok, JSON.stringify(r))
+  })
+
+  for (const [name, opts, code, reason] of PINS)
+    test(`FP ${name}`, () => {
+      const req = storedLowPriv({ ...VISITOR, ...opts })
+      rejected(settleCausalProofRequest(req), code, reason)
+      assert.equal(kernel.evaluateCausalProof(req).ok, false)
+    })
 })
 
 /** R3-05 P0 e8df76ae8b corpus pins: each sealer request replays through the kernel facade from its persisted JSON. */

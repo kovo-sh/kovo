@@ -5,7 +5,7 @@
   "description": "C60 EvidenceView migration of intra-tenant-rbac (rejecting FP, R3-05, intra_tenant_rbac_bfla). The privileged control must surely complete before the probe (and before the state before-read), and the anonymous denied control must lie surely after the probe (delete effects: surely inside the before-read..probe window). Pre-C60 these checks compared completion seq only, so a control whose completion straddles the probe send was credited; the sealed host order (sealFactTranscript, legacy host-window custody) never places a straddling or mixed-stamp arm before another. Here the anonymous DELETE denial is completion-seq between the before-read and the probe but completes after the probe was sent. c60Pins also pin a privileged control straddling the probe and one straddling the before-read (both untranscribed, so no intervening-mutation veto applies), plus the stamped and unstamped clean twins; run by tests/kernel-c60-intra-tenant-rbac-ev.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

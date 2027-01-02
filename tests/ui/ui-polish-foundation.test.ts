@@ -424,8 +424,6 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
     // A real local-lab project (through the real form) for the dropdown + New run sheet.
     await page.getByLabel('Project name').fill('QA polish target')
     await page.getByLabel('Sites').fill(target.origin)
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.getByLabel('Target environment').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 })
     projectPath = new URL(page.url()).pathname
@@ -966,7 +964,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
         const recommended = sheet.locator('[data-slot=badge]', { hasText: 'Recommended' })
         const recommendedRatio = await recommended.evaluate(el => window.__qa.textContrast(el.querySelector('[data-slot=badge-label]') ?? el))
         assert.ok(recommendedRatio >= 4.5, `${label}: Recommended badge AA (${recommendedRatio.toFixed(2)})`)
-        await sheet.getByText('Paste one key; Kovo pre-fills endpoint, model, and limits.', { exact: false }).waitFor({ state: 'visible' })
+        await sheet.getByText('Paste one key; Kovo pre-fills the rest.', { exact: false }).waitFor({ state: 'visible' })
         await sheet.getByRole('button', { name: /Customize profile name/ }).click()
         const panel = sheet.locator('[data-slot=disclosure-content]').first()
         await panel.waitFor({ state: 'visible' })
@@ -1150,7 +1148,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
     await page.keyboard.press('Escape')
     await sheet.waitFor({ state: 'detached', timeout: 5_000 })
 
-    await page.locator('body').click({ position: { x: 300, y: 800 } }).catch(() => {})
+    // Focus is back on the row's Edit button, where the shortcut works.
     await page.keyboard.press('?')
     const help = page.locator('[data-slot=dialog-content][aria-label="Keyboard shortcuts"]')
     await help.waitFor({ state: 'visible' })

@@ -1,7 +1,7 @@
 /**
  * P44 S1 (Rung 1, hermetic, `$0`, < 5s): the Root's `[host progress]` line counts unassigned leads and live routes
  * whatever tool the turn called.
- *   (a) one real engine run whose Root never calls `wait_for_workers` and whose only worker slot is busy;
+ *   (a) one real engine run whose Root never waits and whose only worker slot is busy;
  *   (b) a spawn on a lead takes it out of `open_leads` while its worker runs;
  *   (c) the Root prompt carries one dispatch sentence beside the untouched scoring objective.
  */
@@ -28,9 +28,13 @@ import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: object]
@@ -67,11 +71,12 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const posted = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const lead = "kovo-board lead src/api --route 'GET /api/items/:id' --oracle cross_tenant_read x"
-  const ROUND = "await kovo.http('bob', '/openapi.json'); await kovo.http('bob', '/api/items/7')"
+  const ROUND =
+    "await kovo.user('bob').fetch('/openapi.json'); await kovo.user('bob').fetch('/api/items/7')"
   const rootCalls: readonly Call[] = [
-    ['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }],
+    ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'sweep the handlers' }],
     ['bash', { command: 'kovo-run', stdin: ROUND }],
-    ['bash', { command: 'kovo-board note idle' }],
+    ['bash', { command: 'kovo-board fact --basis source_only idle' }],
     ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
   ]
   const guard = createKvPrefixGuard({ prefixMessages: 2 })
@@ -90,7 +95,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
     model: 'fixture',
     usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
   })
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     ...{ model: 'fixture', contextWindow: 200_000, calls: () => served, spendUsd: () => 0 },
     complete: async req => {
       served += 1
@@ -120,7 +125,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
       if (call[0] === 'finish_scan') release.resolve()
       return reply([call])
     },
-  }
+  })
   const engineRt: SeamCodingSwarmRuntime = { ...rt, llm }
   await codingSwarmEngine.run(engineRt, {
     target: `${target}/`,
@@ -135,9 +140,24 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const next = progress.find(c => c.includes(' open_leads=1 '))
   assert.ok(next, progress.join('\n---\n'))
   assert.match(progress[0]!, / idle_worker_slots=0 /)
-  assert.doesNotMatch(next, /idle_worker_slots/, 'an unchanged zero is not repeated')
+  assert.match(
+    next,
+    / idle_worker_slots=0 active_provers=1 /,
+    'an unchanged slot count is repeated',
+  )
+  assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
-  assert.ok(!next.includes('\n'), 'counts only: no lead or route row')
+  const OPEN =
+    '(authz,input_execution,header_contract) ' +
+    'coverage=single_persona_2xx served=bob untested=anonymous proves=0'
+  assert.deepEqual(
+    next.split('\n').slice(1),
+    [
+      `[host facts] unproved_served_claims=2 [GET /openapi.json ${OPEN}; GET /api/items/:id ${OPEN}]`,
+      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_acted=bob)]',
+    ],
+    'the footer keeps counts, each served read has a row, and no lead has one',
+  )
   const kv = guard.telemetry()
   assert.ok(kv.guardedTurns >= rootCalls.length)
   assert.deepEqual(
@@ -148,7 +168,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
 })
 
 function harness(leadPacket: LeadPacketReader = () => null) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const counters: string[] = []
   let launchFails = false
   const running = new Set<string>()
@@ -160,51 +180,59 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     isRunning: id => running.has(id),
     stopWorker: () => 'not_running',
     activeChildren: () => running.size,
-    activeModes: () => ({ finder: 0, prover: running.size }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 1,
     counter: name => void counters.push(name),
   }
   const orchestrator = new RootOrchestrator({
     cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 }, deadlineMs: undefined },
     ...{ board, host, rootId: 'root', leadPacket, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const role = { kind: 'root', orchestrator, brief: '' } as const
   let state = FRESH_ROLE_PROGRESS
   const progress = (): string => {
-    const facts = roleProgressFacts(role, () => {}, state)
+    const facts = roleProgressFacts(role, () => {}, state, null)
     state = facts.state
     return facts.text
   }
+  /** The full footer, as a fresh session reads it. */
+  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS, null).text
   const spawn = (args: object) =>
     orchestrator.dispatch({
       id: 'c',
       type: 'function',
       function: {
         name: 'spawn_worker',
-        arguments: JSON.stringify({ area: 'src/items', brief: 'b', ...args }),
+        arguments: JSON.stringify({ duty: 'prover', area: 'src/items', brief: 'b', ...args }),
       },
     })
   const failLaunch = (fails: boolean) => void (launchFails = fails)
-  return { board, counters, orchestrator, role, progress, spawn, failLaunch }
+  return { board, counters, orchestrator, role, progress, footer, spawn, failLaunch }
 }
 
 describe('(b) spawned lead seqs', () => {
-  test('a started prover decrements open_leads; a finder does not, and a failed launch gives its lead back', async () => {
+  test('only a claim decrements open_leads: a spawn on a lead takes one, a failed launch gives it back', async () => {
     const uses: number[] = []
     const h = harness(seq => {
       uses.push(seq)
@@ -221,14 +249,14 @@ describe('(b) spawned lead seqs', () => {
     assert.deepEqual(uses, [], 'a footer reads no source packet')
     await h.spawn({})
     h.failLaunch(true)
-    assert.throws(() => h.orchestrator.dispatchQueued(), /launch failed/)
-    assert.match(h.progress(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/, 'given back')
+    await assert.rejects(h.spawn({ lead: 1 }), /launch failed/)
+    assert.match(h.footer(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/)
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
-    assert.match(h.progress(), / open_leads=2 /, 'a finder holds no lead')
-    h.orchestrator.dispatchQueued()
-    assert.match(h.progress(), / open_leads=1 /, 'lead 1 already had its one prover')
-    h.board.leads.claim(1, 'root', { readWire: cursor => ({ rows: [], cursor }) })
+    assert.match(h.progress(), / open_leads=1 /, 'the spawn claimed the lead for its worker')
+    const wire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
+    h.board.leads.claim(2, 'w1', wire)
+    assert.equal(h.board.leads.claim(1, 'root', wire).kind, 'refused')
     assert.match(h.progress(), / open_leads=none/)
     assert.doesNotMatch(h.progress(), /open_leads/, 'a zero is stated once')
   })
@@ -248,7 +276,11 @@ describe('(b) spawned lead seqs', () => {
 test('(c) the Root head carries one dispatch sentence beside the untouched scoring objective', () => {
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
-  assert.equal(head.split('Board leads: the host starts one prover on every open').length, 2)
-  const child = sessionPromptText('child_verify').head
-  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads >'))
+  assert.equal(
+    head.split('Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel')
+      .length,
+    2,
+  )
+  const child = sessionPromptText('child_prover').head
+  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads'))
 })

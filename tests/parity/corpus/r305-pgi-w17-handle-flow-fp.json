@@ -8,7 +8,8 @@
       "src/server/kernel/causal/handle-flow.ts",
       "src/server/kernel/causal/handle-flow-discharges.ts",
       "src/server/kernel/causal/handle-flow-types.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

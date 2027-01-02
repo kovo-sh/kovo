@@ -14,15 +14,10 @@ import {
   createContractScope,
   withContractScope,
 } from '../src/server/core/contracts/index.ts'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-  type TenancyCanaryVerdict,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryInput, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import { Store } from '../src/server/store.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { promiseHooksActive } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
@@ -35,70 +30,25 @@ import {
   kisParityOf,
   type KisParity,
 } from '../src/server/verify/replay/kis-live-parity.ts'
+import { anonymousItemRead } from './helpers/anonymous-read-round.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { captureKernelDirectSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PARITY = 'verify.kis.live_replay_parity'
 const NEVER_GAINS = 'verify.kis.rejected_never_flips_confirmed_on_sanitize'
-const CANARY = 'kovo_tc_4d2b8e6a0c9f1e3b5a7d9c2e4f6a8b0d'
-const NO_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
 const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 
-/** A cross-tenant read the kernel confirms (`leaks`) or rejects; `pad` pushes bodies out of the inline capsule. */
-function tenancyInput(probeId: string, leaks: boolean, pad = ''): TenancyCanaryInput {
-  const fact = (
-    exchangeId: string,
-    seq: number,
-    actorPersona: string | null,
-    actorTenant: string | null,
-    status: number,
-  ): TenancyCanaryExchange => ({
-    exchangeId,
-    seq,
-    origin: 'https://catalog.example.test',
-    method: 'GET',
-    path: '/items/demo',
-    status,
-    actorPersona,
-    actorTenant,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(
-      status === 200
-        ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY, pad }
-        : { denied: true },
-    ),
-  })
-  const setup = fact('setup', 1, 'owner-a', 'tenant-a', 200)
-  const anon = fact('anon', 3, null, null, 401)
-  return {
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: [
-      {
-        canary: CANARY,
-        ownerPersona: 'owner-a',
-        ownerTenant: 'tenant-a',
-        purpose: 'victim_seed',
-        mintedInExchangeId: 'setup',
-      },
-    ],
-    victimSetupExchange: setup,
-    probeExchange: fact(probeId, 2, 'member-b', 'tenant-b', leaks ? 200 : 403),
-    anonExchanges: [anon],
-    transcript: [anon],
-    priorRunGrants: [],
-  }
-}
-
 /** The production seam port over a real run store, whose reads and writes `faults` may break. */
 function seamOver(
   t: TestContext,
-  faults: { readonly stored?: (json: string) => string; readonly dropBodies?: boolean } = {},
+  faults: {
+    readonly stored?: (json: string) => string
+    readonly dropBodies?: boolean
+    readonly onRead?: (sha256: string) => void
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-kis-parity-'))
   const store = new Store(dir)
@@ -110,13 +60,11 @@ function seamOver(
     requestId: randomUUID(),
     name: 'app-a',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'KIS parity',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 0,
@@ -125,13 +73,16 @@ function seamOver(
     workerMaxTurns: 1,
   })
   const events: string[] = []
-  const { stored = json => json, dropBodies = false } = faults
+  const { stored = json => json, dropBodies = false, onRead = () => undefined } = faults
   const storage = {
     insertKernelInputSnapshot: (row: Parameters<Store['insertKernelInputSnapshot']>[0]) =>
       store.insertKernelInputSnapshot({ ...row, snapshotJson: stored(row.snapshotJson) }),
-    readKisExchange: (id: string, sha256: string) =>
-      dropBodies ? null : store.readKisExchange(id, sha256),
+    readKisExchange: (id: string, sha256: string) => {
+      onRead(sha256)
+      return dropBodies ? null : store.readKisExchange(id, sha256)
+    },
     event: (_runId: string | null, kind: string) => void events.push(kind),
+    recordProofAttempt: () => {},
     run: (id: string) => store.run(id),
   }
   const seam = createTestExecutionSeam({
@@ -151,10 +102,14 @@ function seamOver(
     events,
     count: (name: string) => counters.get(`kis.${name}`) ?? 0,
     rows: () => store.listKernelInputSnapshots(runId),
+    /** One tapped evaluation, awaited as the verdict that settles on it is. */
     settle: (
       input: TenancyCanaryInput,
-      verdict: TenancyCanaryVerdict = evaluateTenancyCanary(input),
-    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_LEDGER, NO_CUSTODY),
+      verdict: TenancyCanaryVerdict = judgeRecordedTenancy(input),
+    ): Promise<void> => {
+      port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map(), mintEvaluationId())
+      return kis.saved()
+    },
   }
 }
 
@@ -163,9 +118,9 @@ describe('live KIS replay parity', () => {
     const scope = enforce()
     await withContractScope(scope, async () => {
       const s = seamOver(t)
-      s.settle(tenancyInput('leak', true))
-      s.settle(tenancyInput('large', true, 'x y '.repeat(4096))) // its bodies live in `kis_exchanges`
-      s.settle(tenancyInput('denied', false))
+      await s.settle(anonymousItemRead('leak', true))
+      await s.settle(anonymousItemRead('large', true, 'x y '.repeat(4096))) // its bodies live in `kis_exchanges`
+      await s.settle(anonymousItemRead('denied', false))
       assert.deepEqual(
         s.rows().map(r => r.outcome),
         ['confirmed', 'confirmed', 'rejected'],
@@ -176,27 +131,27 @@ describe('live KIS replay parity', () => {
     scope.assertClean()
   })
 
-  it('a confirmation lost in storage is recorded; the finding keeps its linked capsule', t => {
+  it('a confirmation lost in storage is recorded; the finding keeps its linked capsule', async t => {
     const scope = enforce()
     const s = seamOver(t, {
-      stored: json => json.replaceAll('"actorPersona":"member-b"', '"actorPersona":"owner-a"'),
+      stored: json => json.replaceAll('"actorTenant":"tenant-b"', '"actorTenant":"tenant-a"'),
     })
-    withContractScope(scope, () => s.settle(tenancyInput('leak', true)))
+    await withContractScope(scope, () => s.settle(anonymousItemRead('leak', true)))
     assert.deepEqual(
       scope.trips().map(({ first }) => [first.id, first.severity]),
       [[PARITY, 'diagnostic']],
     )
     assert.equal(s.count('parity.diverged'), 1)
-    assert.equal(s.kis.linkage.linkOf('leak').kind, 'linked')
+    assert.equal(s.kis.linkage.linkOf('leak', true).kind, 'linked')
     assert.ok(!s.events.includes('v11.kis.persist_failed'), 'the row did persist')
   })
 
-  it('an unreadable row trips for a confirmation, never for a rejection', t => {
+  it('an unreadable row trips for a confirmation, never for a rejection', async t => {
     const large = 'x y '.repeat(4096)
     for (const leaks of [true, false]) {
       const scope = enforce()
       const s = seamOver(t, { dropBodies: true })
-      withContractScope(scope, () => s.settle(tenancyInput('probe', leaks, large)))
+      await withContractScope(scope, () => s.settle(anonymousItemRead('probe', leaks, large)))
       assert.equal(s.count('parity.unreadable'), 1)
       assert.equal(s.count('snapshot_probe_unreadable'), 1)
       assert.deepEqual(
@@ -206,14 +161,14 @@ describe('live KIS replay parity', () => {
     }
   })
 
-  it('a rejection whose saved copy confirms throws out of the persist path, after the row was reported', t => {
+  it('a rejection whose saved copy confirms throws out of the persist path, after the row was reported', async t => {
     const scope = enforce()
     const s = seamOver(t)
-    const input = tenancyInput('leak', true)
-    const denied = evaluateTenancyCanary(tenancyInput('denied', false))
+    const input = anonymousItemRead('leak', true)
+    const denied = judgeRecordedTenancy(anonymousItemRead('denied', false))
     assert.equal(denied.confirmed, false)
-    withContractScope(scope, () =>
-      assert.throws(
+    await withContractScope(scope, () =>
+      assert.rejects(
         () => s.settle(input, denied),
         (err: unknown) =>
           err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,
@@ -223,16 +178,37 @@ describe('live KIS replay parity', () => {
     assert.equal(s.rows().length, 1)
     assert.equal(s.count('parity.diverged'), 1)
   })
+
+  it('it still throws at once when the run already read back every body of the capsule', async t => {
+    const scope = enforce()
+    const reads: string[] = []
+    const s = seamOver(t, { onRead: sha256 => void reads.push(sha256) })
+    const input = anonymousItemRead('leak', true, 'x y '.repeat(4096))
+    const denied = judgeRecordedTenancy(anonymousItemRead('denied', false))
+    await withContractScope(scope, async () => {
+      await s.settle(input)
+      const first = reads.length
+      assert.ok(first > 0, 'its bodies live in `kis_exchanges`')
+      await s.settle(input)
+      assert.equal(reads.length, first, 'a verified body is read back once')
+      await assert.rejects(
+        () => s.settle(input, denied),
+        (err: unknown) =>
+          err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,
+      )
+    })
+    assert.deepEqual([s.count('parity.match'), s.count('parity.diverged')], [2, 1])
+  })
 })
 
 describe('kisParityOf', () => {
   const capture = (input: TenancyCanaryInput): KernelInputSnapshotV1 =>
-    captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
   const read = (snapshot: KernelInputSnapshotV1) =>
     ({ ok: true, snapshot, storage: 'v3_content_addressed' }) as const
   const lost = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
     ({ ...s, canaries: [] }) as KernelInputSnapshotV1
-  const live = capture(tenancyInput('leak', true))
+  const live = capture(anonymousItemRead('leak', true))
 
   /** `parity` trips nothing. */
   const quiet = (parity: KisParity): void => {
@@ -254,14 +230,14 @@ describe('kisParityOf', () => {
       ...live,
       runGrantCustody: {
         wireAuthCustody: { kind: 'unattested', reason: 'test' },
-        proberIdentity: { kind: 'attested', persona: 'member-b', identities: ['member-b'] },
+        proberIdentity: { kind: 'attested', persona: 'member_b', identities: ['member_b'] },
       },
     } as KernelInputSnapshotV1
     const redacted = {
       ...lost(attested),
       runGrantCustody: {
         wireAuthCustody: { kind: 'unattested', reason: 'test' },
-        proberIdentity: { kind: 'unattested', persona: 'member-b', reason: 'identity_redacted' },
+        proberIdentity: { kind: 'unattested', persona: 'member_b', reason: 'identity_redacted' },
       },
     } as KernelInputSnapshotV1
     const withheld = kisParityOf(attested, read(redacted))

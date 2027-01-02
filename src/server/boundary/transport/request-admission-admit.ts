@@ -14,7 +14,6 @@ import {
   isRouteDenylisted,
   originRoleFor,
 } from '../../core/scope/policy.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import { computeHostApprovalRiskFloor, detectMultipartRequest } from './approval-judge.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { classifyRequestTarget, targetReadings } from './admitted-request-target.ts'
@@ -45,7 +44,6 @@ import { isValidWebsocketSubprotocol, validateCallerHeaders } from './request-ad
 import {
   admissionTierToCapabilityTier,
   capabilityTierToAdmissionTier,
-  isDurableRouteLeaseEligible,
   isGrantedLoopbackOrigin,
   isLocalLabEnabled,
   isOriginInGrantScope,
@@ -560,6 +558,7 @@ function admitCallerHeaders(
       ...(kind !== 'websocket' && request.isRedeemedToken
         ? { isRedeemedToken: request.isRedeemedToken }
         : {}),
+      ...(request.isVaultSecretValue ? { isVaultSecretValue: request.isVaultSecretValue } : {}),
     })
     if (!hdrCheck.ok) {
       return build(
@@ -734,34 +733,6 @@ function admitClassification(
     isStructuralMutation: classification.isStructuralMutation,
     mutationKind: classification.kind,
   })
-  const leaseMatchContext: LeaseMatchContext = {
-    origin: initialOrigin,
-    body: hasMultipartParts ? null : (request.body ?? null),
-    headers: decisionHeaders,
-    hasMultipart: classification.hasMultipart,
-    multipartKind,
-    isRaceBurst: request.isRaceBurst === true,
-    hasCompressedBody: classification.hasCompressedBody,
-    hasMethodOverride: classification.hasMethodOverride,
-    hasOverCapBody: classification.hasOverCapBody,
-    overrideScanIncomplete: classification.overrideScanIncomplete,
-    hasOverrideRisk: classification.hasOverrideRisk,
-    isStructuralMutation: classification.isStructuralMutation,
-    mutationKind: classification.kind,
-    effectiveMethod: classification.effectiveMethod,
-    hostFloor,
-    environmentMode: effectiveScopePolicy?.mode ?? null,
-    ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
-  }
-  // A durable lease covers a route; an ambiguous target names more than one.
-  const leaseEligibleForRequest =
-    ctx.target.kind === 'canonical' &&
-    isDurableRouteLeaseEligible(classification, {
-      isRaceBurst: request.isRaceBurst === true,
-      scope: 'any',
-      pathAndQuery: canonical,
-      context: leaseMatchContext,
-    })
   return {
     ...ctx,
     decisionHeaders,
@@ -770,7 +741,5 @@ function admitClassification(
     evaluateConsuming,
     multipartKind,
     hostFloor,
-    leaseMatchContext,
-    leaseEligibleForRequest,
   }
 }

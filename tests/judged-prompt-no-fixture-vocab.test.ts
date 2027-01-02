@@ -10,15 +10,10 @@ import { test } from 'node:test'
 import { offerOf } from './helpers/review-offer.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
+import type { ConfidenceOrder } from '../src/server/verify/policy-corroboration/verdict.ts'
 
 const APPS = join(import.meta.dirname, 'fixtures', 'c111-open-by-design', 'apps')
-const OFFERED: LabelPermutation = [
-  'EXPLICIT_RESTRICTION_VIOLATED',
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
-]
+const OFFERED: ConfidenceOrder = ['high', 'open', 'low', 'medium']
 
 /** Compound identifiers (an internal lower→Upper hump), e.g. `isGlobalAdmin` / `IsGlobalAdmin`, case-folded. */
 const compoundIdentifiers = (text: string): Set<string> =>
@@ -41,17 +36,8 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
     'the fixture walk must see the platform-admin fixture identifiers',
   )
   for (const [name, text] of [
-    ['attorney system prompt', defenseAttorneySystemPromptOf('access_control')],
+    ['attorney system prompt', defenseAttorneySystemPromptOf()],
     ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
-    ...(['access_control', 'not_access_control'] as const).flatMap(scope =>
-      (['recorded_wire_unproved', 'source_claim'] as const).map(
-        evidence =>
-          [
-            `source reviewer system prompt (${scope}, ${evidence})`,
-            sourceReviewerSystemPromptOf(scope, evidence),
-          ] as const,
-      ),
-    ),
   ] as const) {
     const leaked = [...compoundIdentifiers(text)].filter(id => fixture.has(id))
     assert.deepEqual(leaked, [], `${name} must not name fixture-app identifiers`)

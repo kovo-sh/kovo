@@ -9,7 +9,7 @@
  *      same-tenant workspace + attacker 403, sighted victim sibling 404, PUT setup + non-credential
  *      capabilityHandle + query-param ID, minimal `{ id }` create + substantive read, dual_tenant_abac).
  *    - WRITE IDOR (PATCH with attacker-written value in readback, POST action with bracketing baseline delta).
- *    - DELETE IDOR (victim pre-DELETE 2xx GET baseline + victim post-DELETE exact-path 404 readback).
+ *    - DELETE IDOR (two alike victim pre-DELETE 2xx GET baselines + victim post-DELETE exact-path 404 readback).
  *  - Negative FPs (ALL MUST REJECT):
  *    - Opus R3-05 Round 1 bypasses (Items 1-7 + 3-hop admin middle hop):
  *      1. Ignored query param returning attacker's own list / echo-wrapped victimId / prior-attacker value.
@@ -45,6 +45,10 @@ import type { ImpactStep } from '../src/server/proof-receipt.ts'
 
 const ORIGIN = 'https://app.example.test'
 const SIGNING_KEY = 'kern-2persona-victim-setup-idor-test-key'
+
+/** The content type a client sends `text` with. */
+const bodyTypeOf = (text: string): string =>
+  text.startsWith('{') ? 'application/json' : 'application/x-www-form-urlencoded'
 
 function makeEntry(
   exchangeId: string,
@@ -93,9 +97,14 @@ function makeEntry(
       sameSite: null,
     },
     ...(opts.json !== undefined ? { json: opts.json } : {}),
+    ...(opts.json !== undefined && opts.body === undefined ? { body: JSON.stringify(opts.json) } : {}),
     ...(opts.body !== undefined ? { body: opts.body } : {}),
     ...(opts.requestJson !== undefined ? { requestJson: opts.requestJson } : {}),
-    requestHeaders: opts.requestHeaders ?? (actor ? { authorization: `Bearer tok-${actor}` } : {}),
+    ...(typeof opts.requestJson === 'string' ? { requestBody: opts.requestJson } : {}),
+    requestHeaders: {
+      ...(opts.requestHeaders ?? (actor ? { authorization: `Bearer tok-${actor}` } : {})),
+      ...(typeof opts.requestJson === 'string' ? { 'content-type': bodyTypeOf(opts.requestJson) } : {}),
+    },
     responseHeaders: opts.responseHeaders ?? { 'content-type': 'application/json' },
   }
   const base: HostTranscriptEntry = {
@@ -103,7 +112,7 @@ function makeEntry(
     origin: opts.origin ?? ORIGIN,
     step,
     timestampMs: opts.timestampMs,
-    ...(opts.seq !== undefined ? { seq: opts.seq } : {}),
+    seq: opts.seq ?? opts.timestampMs,
     actorPersona: actor,
     ...(opts.actorRoleLabel !== undefined ? { actorRoleLabel: opts.actorRoleLabel } : { actorRoleLabel: actor ? `${role ?? 'member'}${tenant ? ` (${tenant})` : ''}` : null }),
     ...(tenant !== null ? { actorTenant: tenant } : {}),
@@ -245,7 +254,7 @@ test('clean-twin: anonymous 401/403 on a sibling ID is not a denied control even
     })
     const res = verify(makeReceipt({ terminalVulnClass: 'idor' }), [setup, ctrl, probe])
     assert.equal(res.confirmed, false, `anon ${status} on sibling ID must reject`)
-    assert.ok(res.reason.includes('victim_setup_idor_missing_denied_control'), `expected missing_denied_control, got: ${res.reason}`)
+    assert.ok(res.reason.includes('owner_planted_missing_denied_control'), `unexpected reason, got: ${res.reason}`)
   }
 })
 
@@ -397,7 +406,7 @@ test('c60-8c7ee98750: a bracketing baseline binds only the readback\'s own recor
   assert.equal(judge({ ...unrecorded, hostSignature: signHostRecord(unrecorded, SIGNING_KEY) }).confirmed, false)
 })
 
-test('2-persona victim-setup DELETE IDOR confirms with victim pre-DELETE 2xx GET baseline and victim exact-path 404 readback', () => {
+test('2-persona victim-setup DELETE IDOR confirms with two alike victim pre-DELETE 2xx GET baselines and victim exact-path 404 readback', () => {
   const setup = makeEntry('ex_setup', {
     arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000,
     actorPersona: 'user_a',
@@ -425,7 +434,13 @@ test('2-persona victim-setup DELETE IDOR confirms with victim pre-DELETE 2xx GET
     hop2Method: 'DELETE', hop2Path: '/api/notes/note_a9c4e7',
     postChainReadbackIds: ['ex_rb'],
   })
-  const res = verify(receipt, [setup, preBaseline, ctrl, probe, rb])
+  const { hostSignature: _sig, ...read } = preBaseline
+  const again = { ...read, exchangeId: 'ex_pre_get2', step: { ...read.step, id: 'ex_pre_get2' }, timestampMs: 1300, seq: 1300 }
+  const reread = { ...again, hostSignature: signHostRecord(again, SIGNING_KEY) }
+  const once = verify(receipt, [setup, preBaseline, ctrl, probe, rb])
+  assert.equal(once.confirmed, false, 'one owner read may itself use the note up')
+  assert.equal(once.reason, 'owner_planted_delete_needs_two_alike_owner_reads')
+  const res = verify(receipt, [setup, preBaseline, reread, ctrl, probe, rb])
   assert.equal(res.confirmed, true, `expected DELETE IDOR with victim pre-DELETE baseline + 404 readback to confirm, got: ${res.reason}`)
 })
 
@@ -450,7 +465,7 @@ test('Opus Item 1: rejects GET IDOR when response returns attacker own list, ech
   })
   const r1 = verify(makeReceipt({ hop2Path: '/api/notes?id=note_a9c4e7' }), [setup, ctrl, probeOwnList])
   assert.equal(r1.confirmed, false, 'ignored query param returning attacker own list must reject')
-  assert.ok(r1.reason.includes('victim_setup_idor_victim_data_unproven'), `expected victim_data_unproven, got: ${r1.reason}`)
+  assert.ok(r1.reason.includes('owner_planted_content_not_served'), `unexpected reason, got: ${r1.reason}`)
 
   // Echoed `?id=` under `query` / `requestedId` key alongside attacker's own list
   const probeEcho = makeEntry('ex_probe', {
@@ -491,7 +506,7 @@ test('Opus Item 2: rejects attacker 404 on an unsighted/non-existent sibling ID 
   })
   const res = verify(makeReceipt({}), [setup, unsightedCtrl, probe])
   assert.equal(res.confirmed, false, 'unsighted attacker 404 on non-existent sibling ID must reject')
-  assert.ok(res.reason.includes('victim_setup_idor_missing_denied_control'), `expected missing_denied_control, got: ${res.reason}`)
+  assert.ok(res.reason.includes('owner_planted_missing_denied_control'), `unexpected reason, got: ${res.reason}`)
 })
 
 test('Opus Item 3: public-route veto rejects when anon gets 200 on ANY sibling ID of the same route template', () => {
@@ -514,7 +529,7 @@ test('Opus Item 3: public-route veto rejects when anon gets 200 on ANY sibling I
   })
   const res = verify(makeReceipt({ preChainControlIds: ['ex_ctrl', 'ex_anon_pub'] }), [setup, anonSibling200, attacker403, probe])
   assert.equal(res.confirmed, false, 'anon 200 on sibling route template must veto')
-  assert.ok(res.reason.includes('victim_setup_idor_public_route'), `expected public_route veto, got: ${res.reason}`)
+  assert.ok(res.reason.includes('owner_planted_public_route'), `unexpected reason, got: ${res.reason}`)
 })
 
 test('Opus Item 4: rejects DELETE readback on ancestor prefix (/api/notes, /api) and exact-path 404 without victim pre-DELETE 2xx baseline', () => {
@@ -562,7 +577,7 @@ test('Opus Item 4: rejects DELETE readback on ancestor prefix (/api/notes, /api)
   })
   const rNoPre = verify(makeReceipt({ hop2Method: 'DELETE', postChainReadbackIds: ['ex_rb'] }), [setup, ctrl, probe, rbExact])
   assert.equal(rNoPre.confirmed, false, 'DELETE exact-path 404 without prior victim 2xx GET baseline must reject')
-  assert.ok(rNoPre.reason.includes('victim_setup_idor_missing_readback'), `expected missing_readback, got: ${rNoPre.reason}`)
+  assert.ok(rNoPre.reason.includes('owner_planted_delete_needs_two_alike_owner_reads'), `unexpected reason, got: ${rNoPre.reason}`)
 })
 
 test('Opus Item 5: rejects silently ignored PATCH when setup returned only { id } or { id, owner } and readback is unchanged', () => {
@@ -586,7 +601,7 @@ test('Opus Item 5: rejects silently ignored PATCH when setup returned only { id 
     })
     const res = verify(makeReceipt({ hop2Method: 'PATCH', postChainReadbackIds: ['ex_rb'] }), [setup, ctrl, probe, rbUnchanged])
     assert.equal(res.confirmed, false, `ignored PATCH with setup=${JSON.stringify(setupBody)} must reject`)
-    assert.ok(res.reason.includes('victim_setup_idor_missing_readback'), `expected missing_readback, got: ${res.reason}`)
+    assert.ok(res.reason.includes('owner_planted_object_unchanged'), `unexpected reason, got: ${res.reason}`)
   }
 })
 
@@ -672,7 +687,15 @@ test('Opus Item 7: same-tenant workspace teammates reject anon-only 401/403 cont
   })
   const res = verify(makeReceipt({}), [setup, anon401, probe])
   assert.equal(res.confirmed, false, 'same-tenant teammates with anon-only 401 control must reject')
-  assert.ok(res.reason.includes('same-tenant'), `expected same-tenant denial reason, got: ${res.reason}`)
+  assert.ok(res.reason.includes('owner_planted_missing_denied_control'), `expected missing denied control, got: ${res.reason}`)
+  // TP twin: only the shared tenant refuses it; the same chain across two tenants confirms.
+  const across = makeEntry('ex_probe', {
+    arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
+    actorPersona: 'user_b', actorTenant: 'org_other',
+    json: { id: 'note_a9c4e7', title: 'Team doc', content: 'Shared workspace doc' },
+  })
+  const twin = verify(makeReceipt({}), [setup, anon401, across])
+  assert.equal(twin.confirmed, true, twin.reason)
 })
 
 test('Opus Test F: 3-hop chain with elevated admin middle hop (victim setup -> admin share -> attacker) rejects', () => {
@@ -730,7 +753,7 @@ test('Opus R2 N1b/N2/N3/N4/N5/N6: closes ID-only echo, mixed-case tenant, setup 
     json: { noteId: 'note_a9c4e7', hint: 'You have no access to this note' },
   })])
   assert.equal(rN1b.confirmed, false, 'N1b echoed requested ID + hint must reject')
-  assert.ok(rN1b.reason.includes('victim_setup_idor_victim_data_unproven'), `expected victim_data_unproven, got: ${rN1b.reason}`)
+  assert.ok(rN1b.reason.includes('owner_planted_content_not_served'), `unexpected reason, got: ${rN1b.reason}`)
 
   // N2: Mixed-case & trailing-whitespace same tenant must reject anon-only control
   assert.equal(verify(makeReceipt({}), [
@@ -822,7 +845,7 @@ test('Opus R3 B1-B4: closes form/string requestJson sharing, private=false & vis
   const probeSelfOnly = makeEntry('ex_probe', { arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000, actorPersona: 'user_b', actorTenant: 'tenant_b', json: { self: '/api/notes/note_a9c4e7', comments: [], summary: 'No comments yet for this item' } })
   const rSelf = verify(makeReceipt({}), [setupWithSelf, ctrl, probeSelfOnly])
   assert.equal(rSelf.confirmed, false, 'R3-E self-link echo containing minted ID must reject')
-  assert.ok(rSelf.reason.includes('victim_setup_idor_victim_data_unproven'), `expected victim_data_unproven, got: ${rSelf.reason}`)
+  assert.ok(rSelf.reason.includes('owner_planted_content_not_served'), `unexpected reason, got: ${rSelf.reason}`)
 
   // B4: untimestamped intervening DELETE fails closed
   const base = makeEntry('ex_base', { arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 1200, actorPersona: 'user_a', actorTenant: 'tenant_a', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' } })

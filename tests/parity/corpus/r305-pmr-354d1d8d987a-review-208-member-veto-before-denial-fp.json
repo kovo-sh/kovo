@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/predicates.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

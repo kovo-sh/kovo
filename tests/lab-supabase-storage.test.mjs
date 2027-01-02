@@ -21,6 +21,20 @@ test("Storage runs on the lab's own keys, keeps its files, and shows no docs pag
     ANON_KEY: '${KOVO_SUPABASE_ANON_KEY}',
     SERVICE_KEY: '${KOVO_SUPABASE_SERVICE_ROLE_KEY}',
     AUTH_JWT_SECRET: '${KOVO_SUPABASE_JWT_SECRET}',
+    // The public key alone: what Auth signs with is Auth's.
+    JWT_JWKS: JSON.stringify({
+      keys: [
+        {
+          kty: 'EC',
+          crv: 'P-256',
+          alg: 'ES256',
+          use: 'sig',
+          kid: '${KOVO_SUPABASE_SIGNING_KEY_ID}',
+          x: '${KOVO_SUPABASE_SIGNING_KEY_X}',
+          y: '${KOVO_SUPABASE_SIGNING_KEY_Y}',
+        },
+      ],
+    }),
     DATABASE_URL:
       'postgres://supabase_storage_admin:${KOVO_SUPABASE_DB_PASSWORD}@supabase-db:5432/postgres',
     STORAGE_BACKEND: 'file',
@@ -69,7 +83,7 @@ test("sizes are read as the CLI reads them, and a bucket without one gets the la
   const [report] = supabaseReports(world.read())
   assert.deepEqual(
     report.settings.find(s => s.name === 'storage.fileSizeLimit'),
-    { name: 'storage.fileSizeLimit', value: '5MiB', from: 'app' },
+    { name: 'storage.fileSizeLimit', value: '5MiB', from: 'lab.json' },
   )
 })
 

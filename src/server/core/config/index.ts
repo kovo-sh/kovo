@@ -6,7 +6,7 @@
  * never through its own hand-rolled parser.
  *
  * `readRuntimeConfig()` is rebuilt from the LIVE env on every call (no memoization), so tests that
- * flip `process.env.KOVO_ALLOW_LOCAL_LAB` between cases keep their exact semantics.
+ * flip a `process.env` key between cases keep their exact semantics.
  */
 import { statSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -15,10 +15,10 @@ import {
   buildTier2AttorneyConfig,
   buildEngineRunConfig,
   buildKovoConfig,
+  buildKovoVersion,
+  buildLicenseKey,
   buildModelEnvBootstrapConfig,
   buildSafetyConfig,
-  KOVO_CONFIG_KEYS,
-  parseSafetyFlag,
 } from './schema.ts'
 import type {
   CanaryRelayConfig,
@@ -34,6 +34,7 @@ export {
   buildKovoConfig,
   EnvSecret,
   MODEL_ENV_BOOTSTRAP_KEYS,
+  parseKovoVersion,
   TARGET_LOAD_ENV_KEYS,
 } from './schema.ts'
 export type {
@@ -99,6 +100,16 @@ export function readTier2AttorneyConfig(env?: ConfigEnv): Readonly<Tier2Attorney
   return buildTier2AttorneyConfig(env ?? runtimeEnv())
 }
 
+/** `KOVO_VERSION` from `env`, else the live env (rebuilt per call); `null` when unset, blank or `dev`. */
+export function readKovoVersion(env?: ConfigEnv): string | null {
+  return buildKovoVersion(env ?? runtimeEnv())
+}
+
+/** `KOVO_LICENSE_KEY` from `env`, else the live env (rebuilt per call); `null` when unset or blank. */
+export function readLicenseKeyConfig(env?: ConfigEnv): string | null {
+  return buildLicenseKey(env ?? runtimeEnv())
+}
+
 /** A fresh frozen `KovoConfig` built from the live runtime env. */
 export function readRuntimeConfig(): Readonly<KovoConfig> {
   return buildKovoConfig(runtimeEnv())
@@ -109,23 +120,15 @@ export function resolveSafetyConfig(env?: ConfigEnv): Readonly<SafetyConfig> {
   return buildSafetyConfig(env ?? runtimeEnv())
 }
 
-/** Process-level local-lab opt-in (`KOVO_ALLOW_LOCAL_LAB=1`), read from `env`, else the live env. */
-export function isLocalLabAllowed(env?: ConfigEnv): boolean {
-  return resolveSafetyConfig(env).allowLocalLab
+/** Always true: local labs are the only targets, so no process opt-in is left. Goes with its last callers. */
+export function isLocalLabAllowed(_env?: ConfigEnv): boolean {
+  return true
 }
 
-/** Team-only run timeline opt-in (`KOVO_DEV_RUN_TIMELINE=1`), read from `env`, else the live env. */
-export function isRunTimelineEnabled(env?: ConfigEnv): boolean {
-  return parseSafetyFlag((env ?? runtimeEnv())[KOVO_CONFIG_KEYS.runTimeline.env])
-}
-
-/**
- * Effective local-lab gate: the grant must request it AND the operator must have opted in.
- * Replaces every `Boolean(grant.allowLocalLab && process.env.KOVO_ALLOW_LOCAL_LAB === '1')`.
- */
+/** Whether the grant reaches local-lab addresses: only its own `allowLocalLab` says so, no process flag. */
 export function grantAllowsLocalLab(
   grant: { readonly allowLocalLab?: boolean | null } | null | undefined,
-  env?: ConfigEnv,
+  _env?: ConfigEnv,
 ): boolean {
-  return Boolean(grant?.allowLocalLab) && isLocalLabAllowed(env)
+  return Boolean(grant?.allowLocalLab)
 }

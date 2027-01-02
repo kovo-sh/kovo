@@ -5,11 +5,7 @@
   "description": "C62 rejecting FP (intra_tenant_rbac_bfla): memberAlive is a peerless SSR account page GET /account whose markup carries the member's attested custody email. Markup is never custody-only (markup_requires_peer): without a distinct-principal read of the same template there is no differential, and no addressed read binds the member's own record id, so member PATCH /api/users/u_member3 (self-mutation) must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/response-leaves.ts"
     ],
     "classes": [

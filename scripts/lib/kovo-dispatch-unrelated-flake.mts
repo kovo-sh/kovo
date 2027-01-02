@@ -11,20 +11,21 @@
  *   - the base verdict is a repairable `fast-test` bounce, and every root-cause worker-gate phase (when a
  *     FAILED_PHASES line exists) is a fast behavioral suite (no typecheck / lint / ratchet / conflict);
  *   - the gate log names >= 1 failing test file, every failing file has flake evidence (`OPEN_HANDLE_HANG`, or
- *     `FLAKY_PASS:` = its isolated retry passed, or pure timeout / load evidence: `TEST_TIMEOUT`, `GATE_FILE_VERDICT
- *     {"verdict":"timeout"}`, a FAIL row whose every case is a `TIMEOUT (>Ns)` / `test timed out after Nms` /
- *     `spawnSync .. ETIMEDOUT` case), and none has a hard-fail line (`FLAKE_RETRY_FAIL:` = failed again in
- *     isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
- *     ratchet tests fail on branches that never touch them. Timeout evidence never counts beside an assertion /
- *     `ENOBUFS` / `maxBuffer` / tsc line, a non-timeout case, or a case that failed before a wall-cap kill;
+ *     `FLAKY_PASS:` = its isolated retry passed), and none has a hard-fail line (`FLAKE_RETRY_FAIL:` = failed again
+ *     in isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
+ *     ratchet tests fail on branches that never touch them;
+ *   - every failure names a file (gate-failure-naming.mts): a STALE entry or a bare `FAIL:` is the branch's to repair;
  *   - the branch's own changed files are known, and none of them is a failing file or appears anywhere in
  *     the log excerpt.
+ *
+ * A timeout is no flake evidence here: the sharded gate itself re-runs a timed-out file on another host
+ * (sharded-gate-cross-host-retry.mts), so a GATE_FAILED timeout already had its retry. `gateTimeoutFiles` below is the
+ * shared all-timeout classifier of that retry, the pre-enqueue flake recheck and the same-head refusal.
  */
 import { CANCELLED_BY_PARENT_RE } from './flake-ledger-sink.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { gateExcerptLines, readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases, withoutInventoryLines, type GatePhase } from './merge-gate-phases.mts'
-import { computeImpactedTests } from './test-impact.ts'
 
 export const UNRELATED_GATE_FLAKE = 'unrelated_gate_flake'
 
@@ -53,9 +54,6 @@ function assertNever(x: never): never {
   throw new Error(`unexpected variant: ${JSON.stringify(x)}`)
 }
 
-const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-/** worker-gate / pre-enqueue phase-tail prefix (`   | <line>`): the runner line follows it verbatim. */
-const TAIL_PREFIX_RE = /^\s*\| ?/
 /** Per-file verdict lines: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` are flake evidence, `TEST_TIMEOUT` is timeout evidence,
  *  `FLAKE_RETRY_FAIL:` / `TEST_FAIL` are hard fails (deterministic). */
 const FILE_VERDICT_RE =
@@ -73,11 +71,13 @@ const WALL_CAP_CASE = '<timeout>'
 /** tests/helpers/shard-cpu-budget.ts `checkShardBudget` overrun verdict (`cpu <n>ms > <n>ms budget`): a calibrated
  *  timing check, so a loaded host misses it and an idle one passes (timing evidence, never an assertion). */
 const CPU_BUDGET_VERDICT_RE = /\bcpu \d+ms > \d+ms budget\b/
-/** A timeout / load failure: the runner's wall-cap kill, a node:test case timeout, a child spawn timeout, a shard
- *  CPU-budget overrun. */
+/** A time limit the test itself found passed, and threw: a child spawn timeout, a shard CPU-budget overrun. */
+const THROWN_TIMEOUT_RE = new RegExp(
+  String.raw`\bspawnSync\b.*\bETIMEDOUT\b|` + CPU_BUDGET_VERDICT_RE.source,
+)
+/** A timeout / load failure: the runner's wall-cap kill, a node:test case timeout, or a thrown one. */
 const TIMEOUT_SIGNAL_RE = new RegExp(
-  String.raw`\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|\bspawnSync\b.*\bETIMEDOUT\b|` +
-    CPU_BUDGET_VERDICT_RE.source,
+  String.raw`\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|` + THROWN_TIMEOUT_RE.source,
 )
 /** Runner substrings of timing / CPU evidence on a log line (run-fast-tests.sh + fast-test-hang-classifier.mts). */
 const TIMING_TOKENS: readonly string[] = [
@@ -98,14 +98,11 @@ const HARD_FAIL_RE =
   /AssertionError|ERR_ASSERTION|\bENOBUFS\b|\bmaxBuffer\b|\berror TS\d+|<process-error>/
 const FAST_TEST_PHASE_RE = /^fast behavioral suites\b/
 
-/** Log lines with ANSI codes and the phase-tail `| ` prefix stripped. */
-function logLines(text: string): string[] {
-  return text.split('\n').map(l => l.replace(ANSI_RE, '').replace(TAIL_PREFIX_RE, ''))
-}
-
 /** One run-fast-tests FAIL row: whether its listed cases are all timeouts, and those timeout case names. */
 interface FailBlock {
   readonly allTimeout: boolean
+  /** One of its timeouts was thrown by the test (`THROWN_TIMEOUT_RE`). */
+  readonly thrown: boolean
   readonly timeoutCases: readonly string[]
 }
 /** file -> FAIL block. All-timeout needs >= 1 listed case, every unlisted failure listed, each one a timeout or a
@@ -134,6 +131,7 @@ function failBlocks(lines: readonly string[]): ReadonlyMap<string, FailBlock> {
     const prior = blocks.get(head[2])
     blocks.set(head[2], {
       allTimeout: allTimeout && (prior?.allTimeout ?? true),
+      thrown: (prior?.thrown ?? false) || timeout.some(c => THROWN_TIMEOUT_RE.test(c.text)),
       timeoutCases: [...(prior?.timeoutCases ?? []), ...timeout.map(c => c.name)],
     })
   }
@@ -161,7 +159,7 @@ interface FileEvidence {
  * `TEST_TIMEOUT` line says a case that is no listed timeout case failed before the kill. Pure.
  */
 export function gateTimeoutFiles(text: string): ReadonlySet<string> {
-  const lines = logLines(text)
+  const lines = gateExcerptLines(text)
   const blocks = failBlocks(lines)
   const timeoutCases = new Set([...blocks.values()].flatMap(b => b.timeoutCases))
   const timeouts = new Set<string>()
@@ -178,11 +176,19 @@ export function gateTimeoutFiles(text: string): ReadonlySet<string> {
   if (manifest === null || lines.some(l => HARD_FAIL_RE.test(l))) return new Set()
   return new Set([...timeouts, ...manifest].filter(f => !blocked.has(f)))
 }
-/** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` always count, then `gateTimeoutFiles`. */
+/**
+ * The files of a gate log whose FAIL rows are all timeouts, one of them thrown by the test itself (`THROWN_TIMEOUT_RE`).
+ * The runner types that `failure` like any other throw (`GATE_FILE_FAIL_CAUSE`): only the row says it is a timeout. Pure.
+ */
+export function thrownTimeoutFiles(text: string): ReadonlySet<string> {
+  const rows = [...failBlocks(gateExcerptLines(text))]
+  return new Set(rows.filter(([, b]) => b.allTimeout && b.thrown).map(([f]) => f))
+}
+/** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG`, never a timeout (see module doc). */
 function fileEvidence(text: string): FileEvidence {
-  const flaky = new Set<string>(gateTimeoutFiles(text))
+  const flaky = new Set<string>()
   const hardFail = new Set<string>()
-  for (const line of logLines(text)) {
+  for (const line of gateExcerptLines(text)) {
     const m = FILE_VERDICT_RE.exec(line)
     if (m && FLAKE_EVIDENCE_TOKENS.has(m[1])) flaky.add(m[2])
     else if (m && HARD_FAIL_TOKENS.has(m[1])) hardFail.add(m[2])
@@ -200,9 +206,10 @@ export function rootCauseFastOnly(phases: readonly GatePhase[]): boolean {
   return (root.length ? root : phases).every(p => FAST_TEST_PHASE_RE.test(p.label))
 }
 
-/** The log's failing files when each has flake evidence and none a hard fail, else null. */
+/** The log's failing files when they are its only failures and each has flake evidence and none a hard fail, else null. */
 function flakyFailingFiles(text: string): readonly string[] | null {
-  const failing = [...new Set(failingTestFilesFromGateLog(logLines(text).join('\n')))].sort()
+  const { named: failing, unattributed } = readGateFailures(text, 'excerpt')
+  if (unattributed.length > 0) return null
   const { flaky, hardFail } = fileEvidence(text)
   return failing.length > 0 && failing.every(f => flaky.has(f) && !hardFail.has(f)) ? failing : null
 }
@@ -218,7 +225,7 @@ function untouchedBy(
     case 'unknown':
       return null
     case 'known': {
-      const excerpt = withoutInventoryLines(logLines(text).join('\n'))
+      const excerpt = withoutInventoryLines(gateExcerptLines(text).join('\n'))
       const touched = scope.files.some(f => failing.includes(f) || excerpt.includes(f))
       return touched ? null : { repairable: false, reason: UNRELATED_GATE_FLAKE, files: failing }
     }
@@ -254,21 +261,17 @@ interface FlakeRemergeRequest {
 }
 const FLAKE_REMERGE: FlakeRemergeRequest = Object.freeze({ flakeRetry: true })
 
-/** $0 unchanged flake re-merges one auto-repair row may spend before AUTO_REPAIR_STOP (operator brief bound). */
-export const MAX_UNRELATED_FLAKE_REMERGES = 2 // kovo-cap: physical:UNRELATED_FLAKE_REMERGES_2
-
 interface FlakeStepDeps<R> {
-  /** The row spent its MAX_UNRELATED_FLAKE_REMERGES flake re-merges: a repeat flake stops instead of re-merging. */
+  /** A flake re-merge already ran for this row: a repeat flake stops instead of re-merging again. */
   readonly again: boolean
   readonly remerge: (row: FlakeRow, request: FlakeRemergeRequest) => Promise<R>
   readonly say: (line: string) => void
 }
 
 /**
- * Auto-repair step for an `unrelated_gate_flake` bounce: re-merges the unchanged branch through its flake re-arm
- * (AUTO_REPAIR_REMERGE_FLAKE, never a worker) and resolves the merge result; once `again` (the caller's
- * MAX_UNRELATED_FLAKE_REMERGES are spent) it resolves `null` (AUTO_REPAIR_STOP). The queue's once-per-head
- * `flakeRearmSha` may refuse an earlier repeat of the same head.
+ * Auto-repair step for an `unrelated_gate_flake` bounce: the first one re-merges the unchanged branch through its
+ * one flake re-arm (AUTO_REPAIR_REMERGE_FLAKE, never a worker) and resolves the merge result; a repeat resolves `null`
+ * (AUTO_REPAIR_STOP). Bounded to once by `again` here and by the queue's once-per-head `flakeRearmSha`.
  */
 export async function remergeUnrelatedFlake<R>(
   row: FlakeRow,
@@ -284,140 +287,4 @@ export async function remergeUnrelatedFlake<R>(
   }
   say(`[kovo-dispatch] AUTO_REPAIR_REMERGE_FLAKE ${tag} files=${verdict.files.join(',')}`)
   return remerge(row, FLAKE_REMERGE)
-}
-
-/**
- * `--target-branch` preflight (`runTargetPreflightGate`) flake triage. One failed preflight gate is
- * `retryable` ONLY when ALL of these hold; every other shape (and every error) is `retryable: false`:
- *   - the gate named >= 1 root-cause phase and every one is a fast behavioral suite (a typecheck, lint,
- *     ratchet or other static phase is never a flake), and it named >= 1 failing test file;
- *   - the branch's touched files are known and the import closure is `scoped` (a FULL closure covers
- *     every test), and no failing test is touched, in that closure, or opaque to it;
- *   - each failing test either PASSES one isolated re-run on the branch head, or fails that re-run and
- *     then fails on `baseRef` with the identical non-empty failure signature (red on base too).
- */
-export type TestClosure =
-  | {
-      readonly kind: 'scoped'
-      /** Tests whose dependency closure contains a touched file. */
-      readonly closureTests: readonly string[]
-      /** Tests with an unresolvable dependency: treated as inside the closure. */
-      readonly opaqueTests: readonly string[]
-    }
-  | { readonly kind: 'full'; readonly reason: string }
-
-export type IsolatedCheckRef =
-  | { readonly kind: 'head' }
-  | { readonly kind: 'base'; readonly ref: string }
-export type IsolatedCheckResult =
-  | { readonly kind: 'pass' }
-  /** `signature`: the normalized failure (failing subtests + assertion); compared verbatim head vs base. */
-  | { readonly kind: 'fail'; readonly signature: string }
-  | { readonly kind: 'error'; readonly detail: string }
-
-export interface TargetBranchPreflightFlakeInput {
-  readonly failedTests: readonly string[]
-  /** Gate FAILED_PHASES (`parseFailedPhases(gateLog)`). */
-  readonly failedPhases: readonly GatePhase[]
-  readonly touchedFiles: BranchFiles
-  readonly baseRef: string
-  readonly closure: (touched: readonly string[]) => TestClosure
-  readonly runIsolatedCheck: (req: {
-    readonly test: string
-    readonly ref: IsolatedCheckRef
-  }) => Promise<IsolatedCheckResult>
-}
-
-export type TargetBranchPreflightFlake =
-  | {
-      readonly retryable: true
-      readonly reason: string
-      readonly unrelatedTests: readonly string[]
-    }
-  | { readonly retryable: false; readonly reason: string }
-
-/** Production `closure` dep: the gate's own fail-closed reverse-import-graph selector. */
-export function testImpactClosure(repoRoot: string): (touched: readonly string[]) => TestClosure {
-  return touched => {
-    const r = computeImpactedTests(repoRoot, touched)
-    return r.mode === 'scoped'
-      ? { kind: 'scoped', closureTests: r.closureTests, opaqueTests: r.opaqueTests }
-      : { kind: 'full', reason: r.reason }
-  }
-}
-
-/** Why `test` is not an unrelated flake, or `null` when its isolated evidence clears it. */
-async function isolatedFlakeBlocker(
-  test: string,
-  baseRef: string,
-  run: TargetBranchPreflightFlakeInput['runIsolatedCheck'],
-): Promise<string | null> {
-  const head = await run({ test, ref: { kind: 'head' } })
-  switch (head.kind) {
-    case 'pass':
-      return null
-    case 'error':
-      return `${test}: isolated head re-run errored (${head.detail})`
-    case 'fail':
-      break
-    default:
-      return assertNever(head)
-  }
-  if (!head.signature) return `${test}: isolated head re-run failed without a failure signature`
-  const base = await run({ test, ref: { kind: 'base', ref: baseRef } })
-  switch (base.kind) {
-    case 'pass':
-      return `${test}: fails in isolation on head but passes on ${baseRef} (branch-caused)`
-    case 'error':
-      return `${test}: ${baseRef} re-run errored (${base.detail})`
-    case 'fail':
-      return base.signature === head.signature
-        ? null
-        : `${test}: ${baseRef} failure differs from the head failure (branch-caused)`
-    default:
-      return assertNever(base)
-  }
-}
-
-/** `--target-branch` preflight flake triage (contract: the doc block above `TestClosure`). */
-export async function classifyTargetBranchPreflightFlake(
-  input: TargetBranchPreflightFlakeInput,
-): Promise<TargetBranchPreflightFlake> {
-  const no = (reason: string): TargetBranchPreflightFlake => ({ retryable: false, reason })
-  const { failedTests, failedPhases, touchedFiles, baseRef } = input
-  if (!failedPhases.length) return no('gate named no FAILED_PHASES (unknown failure)')
-  if (!rootCauseFastOnly(failedPhases))
-    return no(`non-test gate phase failed: ${failedPhases.map(p => p.label).join('; ')}`)
-  const failing = [...new Set(failedTests)].sort()
-  if (!failing.length) return no('fast-suite phase failed without a named test file')
-  if (!baseRef) return no('no base ref to compare against')
-  switch (touchedFiles.kind) {
-    case 'unknown':
-      return no('branch touched files unknown')
-    case 'known':
-      break
-    default:
-      return assertNever(touchedFiles)
-  }
-  const closure = input.closure(touchedFiles.files)
-  switch (closure.kind) {
-    case 'full':
-      return no(`import closure is FULL (${closure.reason})`)
-    case 'scoped':
-      break
-    default:
-      return assertNever(closure)
-  }
-  const inside = new Set([...touchedFiles.files, ...closure.closureTests, ...closure.opaqueTests])
-  const related = failing.filter(t => inside.has(t))
-  if (related.length) return no(`failing test(s) inside the branch closure: ${related.join(',')}`)
-  for (const test of failing) {
-    const blocker = await isolatedFlakeBlocker(test, baseRef, input.runIsolatedCheck)
-    if (blocker) return no(blocker)
-  }
-  return {
-    retryable: true,
-    reason: `unrelated flake: ${failing.length} test(s) outside the branch closure clear isolated re-run / ${baseRef}`,
-    unrelatedTests: failing,
-  }
 }

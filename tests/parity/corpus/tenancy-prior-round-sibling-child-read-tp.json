@@ -1,11 +1,12 @@
 {
   "id": "tenancy-prior-round-sibling-child-read-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-prior-round-sibling-read",
-  "description": "FIX-TENANCY-SIBLING-SLOT-READ true positive. In an earlier round (kernel `priorRunGrants`, host facts #9 and #11) the tenant-b victim created its own child under shared parent 7 (`POST /api/parents/7/children` answers the child `9093001`, which carries the parent's canary as a direct member) and the tenant-a prober read that sibling through the probe's own operation (`GET /api/parents/7/children/9093001`). The settling round's victim id `1` is a short decimal, so a bare `1` in the sibling response (a nested type id) tied the sibling read to the victim object and made it a redeemer of the victim-issued child id: the settling cross-tenant read was vetoed as `intervening_share_or_grant`. A victim creating a private child for itself grants the prober nothing; the sibling id is exempt for that same-operation, same-credential hop. Must confirm.",
+  "description": "FIX-TENANCY-SIBLING-SLOT-READ true positive. In an earlier round (kernel `priorRunGrants`, host facts #9 and #11) the tenant-b victim created its own child under shared parent 7 (`POST /api/parents/7/children` answers the child `9093001`, which carries the parent's canary as a direct member) and the tenant-a prober read that sibling through the probe's own operation (`GET /api/parents/7/children/9093001`). The settling round's victim id `1` is a short decimal, so a bare `1` in the sibling response (a nested type id) tied the sibling read to the victim object and made it a redeemer of the victim-issued child id: the settling cross-tenant read was vetoed as `intervening_share_or_grant`. A victim creating a private child for itself grants the prober nothing; the sibling id is exempt for that same-operation, same-credential hop. Must confirm. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -33,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

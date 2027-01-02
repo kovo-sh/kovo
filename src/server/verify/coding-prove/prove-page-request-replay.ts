@@ -5,7 +5,8 @@
  *
  *   await page.route('**\/api/**', r => (r.request().method() === 'POST' ? r.abort() : r.continue()))
  *   const [req] = await Promise.all([page.waitForRequest(r => r.method() === 'POST'), button.click({ noWaitAfter: true })])
- *   await kovo.diff({ control: () => owner.fetch(req), probe: () => outsider.fetch(req) })
+ *   await kovo.control(() => owner.fetch(req))
+ *   await kovo.probe(() => outsider.fetch(req))
  *
  * The script only ever holds the masked `KovoPageRequest` view; the host resolves it (by identity, never by its
  * script-visible fields) to the page's pre-redaction custody (`capturedLiveRequestOf`): the exact method, url, header
@@ -36,9 +37,10 @@ import {
   classifyAntiForgeryFormField,
 } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { decodeMultipartEnvelope, multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import type { ProveMultipartPart } from './prove-http-body.ts'
-import type { KovoPageRequest } from './prove-playwright-page-wrap.ts'
+import type { KovoPageRequest } from './prove-playwright-page.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
@@ -71,6 +73,13 @@ export interface PageRequestReplayContext {
   readonly roundId: string
   /** The run's granted origins (the replay's url origin must be one of them). */
   readonly allowedOrigins: readonly string[]
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
+  /**
+   * Told every text of the request the replaying persona is about to send. The capture is already in plaintext, so no
+   * handle marks a sink nonce in it.
+   */
+  readonly release: (planes: readonly string[]) => void
 }
 
 interface RegisteredPageRequest {
@@ -93,7 +102,7 @@ export function registerPageRequestHandle(
 /**
  * True when a `user.fetch` input is Request-shaped (an own `url` METHOD, never a getter read): it takes the replay path
  * and either resolves to a captured request or fails closed. A url string, `URL` or `{ url: string }` request object
- * keeps the ordinary `kovo.http` path.
+ * keeps the ordinary `user.fetch` path.
  */
 export function isPageRequestReplayInput(input: unknown): boolean {
   if (input === null || typeof input !== 'object') return false
@@ -140,10 +149,12 @@ function custodyOf(input: unknown, ctx: PageRequestReplayContext): CapturedLiveR
       'the request has no host custody (a cross-site page never rides the broker); send user.fetch(url, init)',
     )
   const origin = URL.parse(custody.url)?.origin
-  if (origin === undefined || !ctx.allowedOrigins.includes(origin))
+  if (origin === undefined || !ctx.allowedOrigins.includes(origin)) {
+    const note = uncoveredNote(origin ?? 'null', ctx.uncoveredOrigins)
     throw replayMisuse(
-      `the request origin ${origin ?? 'null'} is outside the run's granted origins`,
+      `the request origin ${origin ?? 'null'} is outside the run's granted origins${note}`,
     )
+  }
   return custody
 }
 
@@ -270,7 +281,7 @@ type ReplayBodyCarrier = Pick<ProveHttpRequest, 'body' | 'bodyBase64'> & {
   readonly multipart?: readonly ProveMultipartPart[]
 }
 
-/** The `user.fetch(req)` replay request: a `kovo.http` request object (`multipart` = the structured form carrier). */
+/** The `user.fetch(req)` replay request: a brokered request object (`multipart` = the structured form carrier). */
 export type PageRequestReplay = ProveHttpRequest & {
   readonly multipart?: readonly ProveMultipartPart[]
 }
@@ -322,6 +333,16 @@ function replayBodyOf(
     ? { carrier: { body: text } }
     : { carrier: { body: framed.bytes.toString('utf8') }, contentType: framed.contentType }
 }
+
+/** Every text of a replay body; Base64 bytes stay Base64, which a nonce scan reads at every alignment. */
+const replayBodyTextsOf = ({ body, bodyBase64, multipart }: ReplayBodyCarrier): string[] => [
+  ...[body, bodyBase64].filter(t => typeof t === 'string'),
+  ...(multipart ?? []).flatMap(p => [
+    p.name,
+    p.filename ?? '',
+    ('value' in p ? p.value : p.base64) ?? '',
+  ]),
+]
 
 const custodyInBody = (): ProveSandboxApiMisuseError =>
   replayMisuse(
@@ -380,13 +401,15 @@ export function resolvePageRequestReplay(
   const { carrier, contentType } = replayBodyOf(custody, secrets)
   const reframed: readonly (readonly [string, string])[] =
     contentType === undefined ? [] : [['content-type', contentType]]
+  const headers = replayHeadersOf(custody, secrets, [
+    ...reframed,
+    ...overrideHeadersOf(init?.['headers']),
+  ])
+  ctx.release([custody.url, ...Object.values(headers), ...replayBodyTextsOf(carrier)])
   return {
     url: custody.url,
     method: custody.method,
-    headers: replayHeadersOf(custody, secrets, [
-      ...reframed,
-      ...overrideHeadersOf(init?.['headers']),
-    ]),
+    headers,
     ...carrier,
     ...(csrf === 'omit' ? { csrf } : {}),
   }

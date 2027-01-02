@@ -20,8 +20,8 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CANARY = 'kovo_tc_5c1e8a3f7b2d9e4a6c0f1b8d3e7a2c94'
 const DOC_ID = 'ln_4Rw8pK2z'
@@ -158,7 +158,7 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
   const probe = await hop('probe', 'prove_p1', 'GET', DOC_PATH)
   const anon = await hop('anon', null, 'GET', DOC_PATH)
   assert.equal(probe.status, 200)
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

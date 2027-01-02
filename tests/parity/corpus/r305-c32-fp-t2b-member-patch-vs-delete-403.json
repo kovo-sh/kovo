@@ -5,9 +5,7 @@
   "description": "C32-W0-K1 R3-05 rejecting FP (FP-T2-B, intra_tenant_rbac_bfla): Tier 2 dynamic_sibling_denial where member has readWrite PATCH (rank 1) and cites owner-only DELETE 403 (rank 2) on the same entity E. Delete 403 NEVER licenses Update/Create 200, even if sibEffectRank or probeEffectRank is spoofed. Must fail closed with non_monotonic_sibling_effect_rank.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

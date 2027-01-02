@@ -1,15 +1,17 @@
 import { useState } from 'react'
-import type { ReactNode } from 'react'
 import { listModels, listProviders } from '../../actions.ts'
+import { DEFAULT_PROVIDER } from '../../domain.ts'
 import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { Icon } from '../run/icons.tsx'
 import { ModelProfileSheet } from './ModelProfileSheet.tsx'
+import { CreateOpenRouterKey } from './ProviderKeyEntry.tsx'
 
 /** Shared copy for every "no enabled model profile" scan gate (New run, Re-run, scope approval, resume). */
 export const MODEL_REQUIRED_TITLE = 'Add an AI model provider to start scanning'
 export const MODEL_REQUIRED_BODY =
-  'Kovo requires an enabled LLM model profile (e.g. OpenRouter, OpenAI, Anthropic, or local Ollama/vLLM) to run scans.'
+  'Kovo requires an enabled LLM model profile (e.g. OpenRouter, OpenAI, or local Ollama/vLLM) to run scans. ' +
+  'Local models also need Kovo started with KOVO_ALLOW_LOCAL_MODEL=1. Anthropic models cannot run the Tier 2 review.'
 export const CONFIGURE_MODEL_LABEL = 'Configure a model'
 
 /**
@@ -60,8 +62,11 @@ export function useQuickAddModel(onConfigured: () => unknown) {
   return { open, opening, openSheet: () => void openSheet(), sheet }
 }
 
-/** Restrained amber inline callout explaining why scanning is blocked. */
-export function ModelRequiredCallout({ className, action }: { className?: string; action?: ReactNode }) {
+/**
+ * Restrained amber inline callout explaining why scanning is blocked. `onKeySaved` opens the model sheet, which then
+ * offers the key just made with OpenRouter.
+ */
+export function ModelRequiredCallout({ className, onKeySaved }: { className?: string; onKeySaved: () => void }) {
   return (
     <div
       role="status"
@@ -75,8 +80,12 @@ export function ModelRequiredCallout({ className, action }: { className?: string
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium text-fg">{MODEL_REQUIRED_TITLE}</span>
         <span className="text-fg-muted">{MODEL_REQUIRED_BODY}</span>
+        <CreateOpenRouterKey
+          className="mt-1.5"
+          target={{ kind: 'add', protocol: DEFAULT_PROVIDER.protocol }}
+          onSignedIn={onKeySaved}
+        />
       </div>
-      {action != null && <div className="flex flex-none items-center self-center">{action}</div>}
     </div>
   )
 }

@@ -25,6 +25,7 @@ import {
   sourceAuthorityTwinPremise,
   whiteboxRestrictionCitationOf,
 } from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
+import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { proveHostTestPorts, sealedRoundEvidence } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -59,6 +60,7 @@ function exchange(o: {
   readonly method: string
   readonly path: string
   readonly body?: string
+  readonly mediaType?: string
   readonly response?: unknown
 }): RecordedProveExchange {
   seq += 1
@@ -74,9 +76,10 @@ function exchange(o: {
     rawRequestUrl: `${ORIGIN}${o.path}`,
     rawRequestHeaders: {},
     rawRequestBody: o.body,
-    requestHeaders: {},
+    requestHeaders:
+      o.body === undefined ? {} : { 'Content-Type': o.mediaType ?? 'application/json' },
     requestBody: o.body,
-    requestJson: o.body === undefined ? undefined : JSON.parse(o.body),
+    requestJson: o.body === undefined || o.mediaType !== undefined ? undefined : JSON.parse(o.body),
     status: 200,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody,
@@ -102,8 +105,14 @@ const coreOf = (exchanges: readonly RecordedProveExchange[]) =>
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
 
-function source(b: ProveRoundBindings, before: RecordedProveExchange[] = []) {
-  const probe = exchange({ method: 'PATCH', path: '/account', body: '{"name":"n","plan":"pro"}' })
+const jsonProbe = () =>
+  exchange({ method: 'PATCH', path: '/account', body: '{"name":"n","plan":"pro"}' })
+
+function source(
+  b: ProveRoundBindings,
+  before: RecordedProveExchange[] = [],
+  probe: RecordedProveExchange = jsonProbe(),
+) {
   const exchanges = [...before, probe]
   const stamps = new Map(exchanges.map(e => [e.exchangeId, e.seq]))
   return sourceAuthorityTwinPremise({
@@ -161,6 +170,84 @@ describe('authority_twin_mass_assign white-box premise sourcing', () => {
       exchange({ method: 'GET', path: '/openapi.json', response: doc }),
     ])
     assert.equal(r.kind, 'resolved', JSON.stringify(r))
+  })
+
+  it('the schema premise binds the media type the probe sent, never the JSON entry for a form write', () => {
+    const plan = (readOnly: boolean) => ({
+      schema: { type: 'object', properties: { plan: { type: 'string', readOnly } } },
+    })
+    const sourced = (content: unknown) =>
+      source(
+        bindings({}),
+        [
+          exchange({
+            method: 'GET',
+            path: '/openapi.json',
+            response: {
+              openapi: '3.0.3',
+              paths: { '/account': { patch: { requestBody: { content } } } },
+            },
+          }),
+        ],
+        exchange({
+          method: 'PATCH',
+          path: '/account',
+          body: 'name=n&plan=pro',
+          mediaType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        }),
+      )
+    const form = 'application/x-www-form-urlencoded'
+    const r = sourced({ [form]: plan(true) })
+    assert.equal(r.kind, 'resolved', JSON.stringify(r))
+    assert.match(gapOf(sourced({ 'application/json': plan(true) })), /schema_media_type_unbound/)
+    assert.match(
+      gapOf(sourced({ 'application/json': plan(true), [form]: plan(false) })),
+      /schema_field_writable/,
+    )
+  })
+
+  describe('a FormData probe (no recorded Content-Type: the transport writes it with the boundary)', () => {
+    const plan = (readOnly: boolean) => ({
+      schema: { type: 'object', properties: { plan: { type: 'string', readOnly } } },
+    })
+    const multipart = 'multipart/form-data'
+    const sealedParts = {
+      multipartParts: [
+        { name: 'name', value: 'n' },
+        { name: 'plan', value: 'pro' },
+      ],
+    }
+    const sourced = (
+      content: unknown,
+      sent: Pick<RecordedProveExchange, 'wireRequestBody'> = { wireRequestBody: sealedParts },
+    ) => {
+      const paths = { '/account': { patch: { requestBody: { content } } } }
+      const doc = { openapi: '3.0.3', paths }
+      const schemaRead = exchange({ method: 'GET', path: '/openapi.json', response: doc })
+      const base = exchange({ method: 'PATCH', path: '/account' })
+      const body = proveWireBodyTranscript(sealedParts)
+      const probe = { ...base, rawRequestBody: body, requestBody: body, ...sent }
+      assert.deepEqual(probe.requestHeaders, {})
+      return source(bindings({}), [schemaRead], probe)
+    }
+
+    it('binds the declared multipart/form-data schema from the sealed parts', () => {
+      const r = sourced({ [multipart]: plan(true) })
+      assert.equal(r.kind, 'resolved', JSON.stringify(r))
+    })
+
+    it('clean twins stay unresolved: JSON-only operation, writable multipart field, no sealed parts', () => {
+      const jsonOnly = gapOf(sourced({ 'application/json': plan(true) }))
+      assert.match(jsonOnly, /schema_media_type_unbound.*declares no 'multipart\/form-data' entry/)
+      const writable = { 'application/json': plan(true), [multipart]: plan(false) }
+      assert.match(gapOf(sourced(writable)), /schema_field_writable/)
+      const noParts = [{}, { wireRequestBody: { multipartParts: [] } }]
+      for (const sent of [...noParts, { wireRequestBody: { bodyBase64: 'AAEC' } }])
+        assert.match(
+          gapOf(sourced({ [multipart]: plan(true) }, sent)),
+          /schema_media_type_unbound.*the probe sent 'no Content-Type'/,
+        )
+    })
   })
 
   it('clean twins stay unresolved: a line naming no such field, an out-of-repo path, malformed, absent', () => {
@@ -246,12 +333,16 @@ after(async () => {
   rmSync(repoRoot, { recursive: true, force: true })
 })
 
+/** The phase block that fills `role`: the probe, else the named control slot. */
+const blockOf = (role: string): string =>
+  role === 'probe' ? 'kovo.probe(' : `kovo.control('${role}', `
+
 const script = (who: string, path: string) => {
   const write = (body: string, role: string) =>
-    `kovo.bind({ ${role}: await kovo.http('${who}', '${path}', { method: 'PATCH', json: ${body} }) })`
-  const read = (role: string) => `kovo.bind({ ${role}: await kovo.http('${who}', '${path}') })`
+    `await ${blockOf(role)}() => kovo.user('${who}').fetch('${path}', { method: 'PATCH', json: ${body} }))`
+  const read = (role: string) => `await ${blockOf(role)}() => kovo.user('${who}').fetch('${path}'))`
   return [
-    `await kovo.http('${who}', '/account/reset', { method: 'POST', json: {} })`,
+    `await kovo.user('${who}').fetch('/account/reset', { method: 'POST', json: {} })`,
     read('beforeRead'),
     write(`{ name: 'benign-name-2' }`, 'benignControl'),
     read('twinRead'),

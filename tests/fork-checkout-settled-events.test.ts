@@ -4,21 +4,16 @@
  * run's SQLite store.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import type { Store } from '../src/server/store.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { POOL_RUN, scriptedForkPool, settle } from './helpers/lab-fork-pool-harness.ts'
-import { openPrimedStore } from './helpers/store-template.ts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:3000'
-const HOP = "await kovo.http('anonymous', '/notes/1')"
+const HOP = "await kovo.users.anon.fetch('/notes/1')"
 
 /** The per-run summary the baselines are measured with: waits by purpose, how many a ready standby served, and p50 / p90. */
 const WAITS_SQL = `
@@ -35,38 +30,20 @@ SELECT purpose, total AS checkouts,
 FROM c GROUP BY purpose ORDER BY purpose`
 
 async function lab(t: TestContext, store: 'ok' | 'dead') {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-fork-checkout-'))
-  const storage: Store = openPrimedStore(dir)
-  t.after(() => {
-    storage.close()
-    rmSync(dir, { recursive: true, force: true })
-  })
-  const { runId } = await setupApprovedRun(storage, {
-    ...{ environment: 'local-lab', seeds: [ORIGIN], tier: 2, budgetRequests: 10 },
-  })
+  const { stored, run, seam } = realScanSeam(t, { origins: [ORIGIN] })
+  const { store: storage } = stored
+  const runId = run.id
+  if (store === 'dead') stored.refuseEvents('fork_checkout.settled')
   const h = scriptedForkPool(t)
   const bumps: string[] = []
-  const event = (...args: Parameters<Store['event']>) => {
-    if (store === 'dead') throw new Error('ENOSPC: run store unavailable')
-    return storage.event(...args)
-  }
+  const v9ForkUniverse = boundForkUniverse({
+    forkability: forkableAtS0,
+    fork: (signal, need) => h.pool.fork(POOL_RUN, signal, need),
+    prewarm: signal => h.pool.prewarm(POOL_RUN, signal),
+  })
+  const state = createTestSeamBridgeState(runId, { ...seam, v9ForkUniverse })
   const kernel = createSeamKernelPort(
-    {
-      runId,
-      seam: {
-        ...{ hostRuntime: liveHostRuntime, browser: null, deadlineMs: Date.now() + 60_000 },
-        signal: new AbortController().signal,
-        storage: { event, run: (id: string) => storage.run(id) },
-        v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        v9ForkUniverse: boundForkUniverse({
-          forkability: forkableAtS0,
-          fork: signal => h.pool.fork(POOL_RUN, signal),
-          prewarm: signal => h.pool.prewarm(POOL_RUN, signal),
-        }),
-      },
-      counters: new Map(),
-      bump: (name: string) => void bumps.push(name),
-    } as unknown as Parameters<typeof createSeamKernelPort>[0],
+    { ...state, bump: name => void bumps.push(name) },
     async () => ({ status: 200, headers: {}, body: '{}' }),
     [ORIGIN],
     [{ id: 'anonymous', tenant: '', role: 'anonymous', authenticated: false, routingHeaders: {} }],
@@ -103,11 +80,15 @@ test('a standby hit, a cold launch and a refusal are read back with their wait, 
   const { waitMs: hitMs, ...hitFacts } = hit
   assert.deepEqual(hitFacts, {
     ...{ purpose: 'explore', outcome: 'delivered', forkId: 'f1', servedFrom: 'ready_standby' },
+    forkGrade: 'independent_boot',
+    ...{ vitalityMs: 0, readmitMs: 0 }, // the scripted engine's clock stands still
   })
   const { waitMs: coldMs, ...coldFacts } = cold
   assert.deepEqual(coldFacts, {
     ...{ purpose: 'prove', outcome: 'delivered', servedFrom: 'cold_launch' },
     forkId: `f${launched + 1}`,
+    forkGrade: 'independent_boot',
+    ...{ vitalityMs: 0, readmitMs: 0 }, // the scripted engine's clock stands still
   })
   assert.ok(Number(hitMs) >= 0 && Number(coldMs) >= 25, `${hitMs} / ${coldMs}`)
   const refused = rest.filter(d => d['outcome'] === 'refused')

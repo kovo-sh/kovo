@@ -12,7 +12,7 @@ import {
   type ProviderOptions,
 } from './provider-core-options.ts'
 import type { OpenProfileStream } from './provider-core-stream.ts'
-import { classifyProviderFailure } from './provider-fetch-transport.ts'
+import { classifyProviderFailure } from './provider-failure-classifier.ts'
 
 /**
  * The typed failure of an attempt that ended in `error`: the transport's own typing first, else the classified error
@@ -65,13 +65,17 @@ export function recordAttemptFailure(
   waitMs: number | null,
 ): void {
   if (!emitTelemetry) return
+  const maxEventLoopDelayMs = attempt.loopDelay.maxMs()
   const event = {
+    ...(attempt.telemetryRecorded ? {} : attempt.permit),
     profileId: candidate.id,
     providerName: candidate.name,
     model: candidate.model,
     costUsd: 0,
     http429: typed?.status === 429,
     retryWaitMs: waitMs ?? 0,
+    ...(typed?.errorCauseCode === undefined ? {} : { errorCauseCode: typed.errorCauseCode }),
+    ...(maxEventLoopDelayMs === null ? {} : { maxEventLoopDelayMs }),
   }
   if (continues) {
     emitTelemetry({

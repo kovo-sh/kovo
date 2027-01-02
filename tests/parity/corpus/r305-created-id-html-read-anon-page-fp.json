@@ -5,9 +5,10 @@
   "description": "CANARY10-READ-MODE-HTML-ANCHOR clean twin: the owner show page is ANONYMOUSLY readable. `owner_b` submits a server-rendered form create (`POST /submissions/start/`, form fields carrying the victim canary) that answers `302 Location: /dashboard/` (no object id); the owner follows to the dashboard and later reads its own show page `/submissions/42/`, whose HTML echoes the canary. Cross-tenant `member_a` reads `/submissions/42/` and gets the canary, but an anonymous read of the same page is served `200` with the canary: the page is public, not tenant-owned, so the read-mode HTML anchor stays closed and the claim rejects `victim_object_binding_missing`. Answering the anonymous read with a `302` to the login page confirms (tests/kernel-created-id-read-mode-html-anchor.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

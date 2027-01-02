@@ -6,8 +6,8 @@
   "description": "R3-05 independent review FP pin: the probe answers a same-origin Post-Redirect-Get 303 validation bounce back to the create form (no persisted child), and the attacker afterRead re-renders the flashed submission (mutation canary and victim FK, attacker organization) as a listed row with no server-minted id. The own-FK differential has no per-row minted analog for the echo, so no persisted attach is proved. Must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

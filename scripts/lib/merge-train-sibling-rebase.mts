@@ -225,7 +225,8 @@ function publishRebase(
     // First-enqueue-to-land: this re-queue is the batch's CONFLICT_DEFERRED verdict on the claimed head, never a
     // pre-enqueue refusal noted while it was in flight (merge-train-first-enqueue.mts).
     const verdict = { ...e, status: MERGE_STATUS.CONFLICT_DEFERRED, refusedHead: null }
-    const first = carryFirstEnqueue(verdict, { sha: to, at, flake: false, repair: false })
+    const req = { sha: to, at, flake: false, repair: false, checkAskedAt: null } // the rebase runs no check
+    const first = carryFirstEnqueue(verdict, req)
     Object.assign(e, {
       ...first,
       refusedHead: null,
@@ -296,7 +297,7 @@ function rebaseOne(
 
 /**
  * Rebase every CONFLICT_DEFERRED sibling of a batch pass onto `mainSha` (see the module comment), THEN run the
- * consumer's own settlement (`settle`, merge-train-queue.mjs applyBatchResults) over `results` with each infra-faulted
+ * consumer's own settlement (`settle`, merge-train-settlement.mts applyBatchResults) over `results` with each infra-faulted
  * sibling's row rewritten to an `infra_fault` row, and return its buckets with each rebased / fast-failed branch moved
  * to its real bucket (the settlement found it already published: stale).
  */

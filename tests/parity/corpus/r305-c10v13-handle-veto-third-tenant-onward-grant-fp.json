@@ -5,8 +5,9 @@
   "description": "FIX-C10V13-P0-2 R3-05 rejecting bypass pin. Run-wide (`priorRunGrants`): the principal_b owner lists its workspace invites (an opaque invite code); a third-tenant admin (tenant-c, neither principal_b's nor the prober's tenant) redeems that code on an opaque route; the principal_a member's own profile returns its user id; the third-tenant admin then submits that user id to a team-membership route (an onward grant to the prober). The principal_a member reads the principal_b document by id (200, victim canary) while an anonymous read is 401. Third-tenant hops no longer redeem for the prober unless a wire flow ties them to it: here the admin's onward request carries the prober's own returned id, so ALL of that persona's hops stay redeemers and the read must still reject with `intervening_share_or_grant`. Clean twin `r305-c10v13-handle-veto-third-tenant-unrelated-tp` (no onward grant) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

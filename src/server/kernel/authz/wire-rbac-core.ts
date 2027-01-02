@@ -1,54 +1,34 @@
 /**
- * AuthZ kernel, wire RBAC core (M5; pure, sync, zero wordlists). A member and a superior ran on one closed round:
- *  1. `canonical_refusal`: the member's canonical read is a wire `403` on both sides of the probe, and the probe is a
- *     non-canonical spelling (RFC 3986) of that request, served the superior's exact marked answer. A `403` on another
- *     operation, beside a query / header change, or on a non-canonical spelling (a default-deny path policy refuses
- *     those while it grants the canonical read) says nothing about the probe: the policy stays open.
- *  2. `role_defining_mutation`: the superior assigned the member's role at a path that names the member, the member
- *     re-sent that request with only the role raised to the superior's attested one, and a capability refused with a
- *     wire `403` just before is served just after (also the member-alive guard).
- * Writes behind a refused canonical request have no claim here and refuse (`wire_rbac_arms_unbound`).
- * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2. A subject
- * named only in the body or query, or by an integer id, is never bound (a known miss).
+ * AuthZ kernel, wire RBAC core (M5; pure, sync, zero wordlists). A member and a superior ran on one closed round, and the
+ * one claim is `canonical_refusal`: the member's canonical read is a wire `403` on both sides of the probe, and the probe
+ * is a non-canonical spelling (RFC 3986) of that request, served the superior's exact marked answer. A `403` on another
+ * operation, beside a query / header change, or on a non-canonical spelling (a default-deny path policy refuses those
+ * while it grants the canonical read) says nothing about the probe: the policy stays open.
+ * Writes have no claim here and refuse (`wire_rbac_arms_unbound`): a policy that lets a member overwrite the role a
+ * superior assigned is wire-identical to a self-promotion.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { foldOutcome, outcomeIsAuthDenial, outcomeIsWholeOk } from '../../protocol/wire-outcome.ts'
 import type { HostCanary } from '../causal/db-row-diff-types.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import type { PrincipalCustodyKey, SightingExchange } from '../support/first-sight.ts'
-import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
+import type { SightingExchange } from '../support/first-sight.ts'
+import { requestPathSegments } from '../support/object-address.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
-import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzVerdict, StateUniverse } from './types.ts'
 
 type Ref = AttestedExchangeRef
 
-export type WireRbacClaim =
-  | {
-      readonly kind: 'canonical_refusal'
-      readonly deniedBefore: Ref
-      readonly deniedAfter: Ref
-      /** The superior is served the member's refused request, byte for byte. */
-      readonly superior: Ref
-      /** Planted by the host in the record the canonical read serves. */
-      readonly marker: HostCanary
-    }
-  | {
-      readonly kind: 'role_defining_mutation'
-      /** Role tokens of the two personas as the host's persona registry attests them, never a model claim. */
-      readonly roles: { readonly member: string; readonly superior: string }
-      /**
-       * The account or membership id host custody attests for `principal` alone: never a model claim, a tenant /
-       * workspace id, or a value another principal shares.
-       */
-      readonly subject: { readonly principal: PrincipalCustodyKey; readonly id: string }
-      readonly assigned: Ref
-      readonly refused: Ref
-      readonly unlocked: Ref
-      readonly superior: Ref
-    }
+export interface WireRbacClaim {
+  readonly kind: 'canonical_refusal'
+  readonly deniedBefore: Ref
+  readonly deniedAfter: Ref
+  /** The superior is served the member's refused request, byte for byte. */
+  readonly superior: Ref
+  /** Planted by the host in the record the canonical read serves. */
+  readonly marker: HostCanary
+}
 
 export interface WireRbacInput {
   readonly view: EvidenceView
@@ -65,7 +45,7 @@ export type WireRbacRejectCode =
   /** The ledger and the universe's dispatch list are not one set of sealed, distinct exchanges. */
   | 'wire_rbac_ledger_unsealed'
   | 'wire_rbac_window_unquiesced'
-  /** A cited arm is missing, out of order, or not the read / write its claim needs. */
+  /** A cited arm is missing, out of order, or not the read its claim needs. */
   | 'wire_rbac_arms_unbound'
   | 'wire_rbac_principal_unbound'
   | 'wire_rbac_anon_not_refused'
@@ -75,15 +55,12 @@ export type WireRbacRejectCode =
   /** The refused request and the probe are byte-identical: a flapping answer is no bypass. */
   | 'wire_rbac_framing_delta_absent'
   | 'wire_rbac_refusal_not_reconfirmed'
-  | 'wire_rbac_role_assignment_unbound'
-  | 'wire_rbac_capability_unlock_unproven'
 
 type OpenReason = Extract<AuthzVerdict, { readonly kind: 'effect_policy_open' }>['reason']
 export type WireRbacVerdict =
   | { readonly kind: 'confirmed'; readonly via: WireRbacClaim['kind'] }
   | { readonly kind: 'effect_policy_open'; readonly reason: OpenReason }
   | { readonly kind: 'refused'; readonly code: WireRbacRejectCode }
-type Claim<K extends WireRbacClaim['kind']> = Extract<WireRbacClaim, { readonly kind: K }>
 
 const refuse = (code: WireRbacRejectCode): WireRbacVerdict => ({ kind: 'refused', code })
 const open = (reason: OpenReason): WireRbacVerdict => ({ kind: 'effect_policy_open', reason })
@@ -117,7 +94,7 @@ function canonicalSegments(x: SightingExchange): readonly string[] | null {
   return segments?.some(s => s.includes('..')) ? null : segments
 }
 
-/** The wire readings both claims share. */
+/** The wire readings the claim is judged on. */
 function readerOf({ view, ledger }: WireRbacInput) {
   const headersOf = ({ request: { headers } }: SightingExchange) =>
     headers.kind === 'folded' ? Object.fromEntries(headers.entries) : null
@@ -125,12 +102,13 @@ function readerOf({ view, ledger }: WireRbacInput) {
     const body = view.rawBodyText(ref, 'response')
     return 'kind' in body ? null : view.read(body)
   }
-  const outcome = (x: SightingExchange) => {
+  const exchangeOf = (x: SightingExchange) => {
     const { method, target: pathAndQuery, body } = x.request
     const requestBody = typeof body === 'string' ? body : null
     const request = { method, pathAndQuery, requestHeaders: headersOf(x), requestBody }
-    return foldOutcome({ ...request, status: view.read(view.status(x.ref)), responseBody: text(x) })
+    return { ...request, status: view.read(view.status(x.ref)), responseBody: text(x) }
   }
+  const outcome = (x: SightingExchange) => foldOutcome(exchangeOf(x))
   const contrast = (a: SightingExchange, b: SightingExchange) =>
     view.bind(a.ref, b.ref, ['origin', 'principal'], { baseline: null })
   /** Equal method, body and non-credential headers on one origin. */
@@ -186,13 +164,12 @@ function readerOf({ view, ledger }: WireRbacInput) {
       ),
   }
 }
-type Reader = ReturnType<typeof readerOf>
 
 function judgeRefusal(
   { view, anon }: WireRbacInput,
-  r: Reader,
+  r: ReturnType<typeof readerOf>,
   probe: SightingExchange,
-  { marker, deniedBefore, deniedAfter, superior }: Claim<'canonical_refusal'>,
+  { marker, deniedBefore, deniedAfter, superior }: WireRbacClaim,
 ): WireRbacVerdict {
   const a = r.arms({ deniedBefore, deniedAfter, superior })
   const probed = canonicalTarget(probe)
@@ -221,61 +198,6 @@ function judgeRefusal(
   return { kind: 'confirmed', via: 'canonical_refusal' }
 }
 
-type Roles = Claim<'role_defining_mutation'>['roles']
-/** `b` is `a` with exactly one body value changed, from the member's attested role to the superior's. */
-function raisesRole(a: SightingExchange, b: SightingExchange, roles: Roles): boolean {
-  const [own, probed] = [a, b].map(x => extractRequestAddressSurface(x.request))
-  if (own?.kind !== 'decoded' || probed?.kind !== 'decoded') return false
-  if (own.slots.length !== probed.slots.length || a.request.target !== b.request.target)
-    return false
-  const pairs = own.slots.map((s, i) => [s, probed.slots[i]!] as const)
-  const shape = (s: (typeof own.slots)[number]) => JSON.stringify([s.carrier, s.valueType])
-  const [change, ...more] = pairs.filter(([x, y]) => x.exact !== y.exact)
-  if (!change || more.length > 0 || pairs.some(([x, y]) => shape(x) !== shape(y))) return false
-  const inBody = change[0].carrier.plane === 'body_json' || change[0].carrier.plane === 'form'
-  return inBody && change[0].exact === roles.member && change[1].exact === roles.superior
-}
-
-type Subject = Claim<'role_defining_mutation'>['subject']
-/**
- * The write's path names the member. A self-scoped route (`/me/mode`) changes its caller's own record, so the superior's
- * write there assigned the member nothing. An integer id may be any row's (`/orgs/7/me/mode`).
- */
-const namesMember = (write: SightingExchange, { id }: Subject): boolean =>
-  !Number.isInteger(Number(id)) && canonicalSegments(write)?.includes(id) === true
-
-function judgeMutation(
-  { view, ledger, anon }: WireRbacInput,
-  r: Reader,
-  probe: SightingExchange,
-  { roles, subject, assigned, refused, unlocked, superior }: Claim<'role_defining_mutation'>,
-): WireRbacVerdict {
-  const a = r.arms({ assigned, refused, unlocked, superior })
-  if (!a || !r.ordered(a.assigned, a.refused, probe, a.unlocked) || r.reads(probe))
-    return refuse('wire_rbac_arms_unbound')
-  const own = subject.principal === probe.principal
-  if (!own || !r.principals(probe, [a.refused, a.unlocked], [a.assigned, a.superior]))
-    return refuse('wire_rbac_principal_unbound')
-  // Any other write before the probe, or any hop since the assignment, may have delegated role management.
-  const listed = [assigned, refused, probe.ref, superior, anon]
-  const delegated = ledger.some(
-    x => !listed.includes(x.ref) && !r.reads(x) && view.order(probe.ref, x.ref) !== 'before',
-  )
-  if (delegated || !r.quiet(a.assigned, a.unlocked, listed))
-    return refuse('wire_rbac_intervening_hop')
-  if (!r.served(a.assigned) || !r.served(a.superior))
-    return refuse('wire_rbac_superior_control_unproven')
-  const plane = view.bind(probe.ref, assigned, ['origin', 'operation', 'requestPlane'], {
-    baseline: null,
-  })
-  if ('kind' in plane || !namesMember(a.assigned, subject) || !raisesRole(a.assigned, probe, roles))
-    return refuse('wire_rbac_role_assignment_unbound')
-  const sameCapability = [a.unlocked, a.superior].every(x => r.sameRequest(a.refused, x))
-  if (!r.reads(a.refused) || !sameCapability || !r.wire403(a.refused) || !r.served(a.unlocked))
-    return refuse('wire_rbac_capability_unlock_unproven')
-  return { kind: 'confirmed', via: 'role_defining_mutation' }
-}
-
 /** The dispatches the universe served, or `null` when its window is not proven quiet. */
 function dispatchesOf(u: StateUniverse, mode: 'read' | 'write'): readonly Ref[] | null {
   if (u.kind === 'hermetic_s0_fork') return u.ledgerDispatches
@@ -298,12 +220,5 @@ export function evaluateWireRbac(input: WireRbacInput): WireRbacVerdict {
     return refuse('wire_rbac_ledger_unsealed')
   if (!r.isAnon(a.anon) || !r.sameRequest(a.probe, a.anon) || !r.denied(a.anon))
     return refuse('wire_rbac_anon_not_refused')
-  switch (claim.kind) {
-    case 'canonical_refusal':
-      return judgeRefusal(input, r, a.probe, claim)
-    case 'role_defining_mutation':
-      return judgeMutation(input, r, a.probe, claim)
-    default:
-      return assertNever(claim)
-  }
+  return judgeRefusal(input, r, a.probe, claim)
 }

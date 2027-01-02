@@ -5,8 +5,7 @@
   "description": "C60 P0 c60-b762a60a5a rejecting FP pin for `mintedBy` (`object-binding-path-swap.ts`, PGT-A attested parent-scope swap). member_a (tenant-a) reads owner_b's server-rendered item `/projects/77/items/4` under its own scope `/projects/55/items/4`; the swap of `77` -> `55` was credited as a `minted_scope` slot because each scope create `POST /projects/new` answered a PRG `302` naming the scope id. But owner_b's scope create chose the id itself: its form body sent `slug=%37%37` (the percent-escaped spelling of `77`), which the raw bounded-token request reading (`requestMentions`) never decoded, so the client-chosen scope id passed as server-minted and the canary read confirmed. The shared `requestMentions` now also reads the decoded address slots (`requestRawMentionsId`: percent / JSON-unicode escapes decoded, `_charset_` / binary / undeclared bodies unreadable), so the scope is never minted and the swap fails closed. Clean twin (`name=team`, no client-chosen id) confirms (tests/pgt-a-minted-scope-escaped-client-id-proof.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-path-swap.ts",
-      "src/server/kernel/support/object-binding-prg-arms.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

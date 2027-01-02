@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Kovo — Kovo Docs</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>(function(){try{var p=localStorage.getItem('kovo-rfd-theme');document.documentElement.dataset.theme=(p==='light'||p==='dark')?p:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){document.documentElement.dataset.theme='dark';}})();</script>
+<link rel="stylesheet" href="./rfd.css">
+</head>
+<body>
+
+<kovo-topbar active="setup"></kovo-topbar>
+
+<section class="rfd-hero">
+  <div class="container">
+    <div class="rfd-hero-inner">
+      <h1>Install Kovo</h1>
+      <p class="rfd-hero-sub">Paste one line into your coding agent, or install by hand.</p>
+    </div>
+  </div>
+</section>
+
+<div class="rfd-body-wrap">
+  <div class="container">
+    <div class="rfd-body-cols">
+      <article class="asciidoc-body">
+        <p>Open your coding agent in the folder of your app and paste this line:</p>
+
+<pre><code class="language-text">Install Kovo by following https://kovo.sh/llms-install.md</code></pre>
+
+<p>Your agent installs Kovo, starts a private copy of your app and tells you when it is done. You can stop at any time and say "continue the Kovo setup" later.</p>
+
+<h2 id="install-questions">What you will be asked</h2>
+
+<ul>
+<li><strong>Connect OpenRouter.</strong> Open the link your agent gives you and approve Kovo. The AI model is paid from your credit at <a href="https://openrouter.ai">OpenRouter</a>.</li>
+<li><strong>Choose the app to test.</strong> The one in this folder, another folder, or a public GitHub repository. Only test apps that you own or may test.</li>
+<li><strong>Miscellaneous tasks that may be required for setup:</strong>
+<ul>
+<li>Windows: a permission, and sometimes a restart.</li>
+<li>Linux: sometimes one <code>sudo</code> command.</li>
+<li>Apps that use services such as Clerk or Stripe: which test version to use.</li>
+</ul></li>
+</ul>
+
+<h2 id="install-hand">Install by hand</h2>
+
+<p>Run this in the folder of your app. You need Node.js 20.11.0 or newer.</p>
+
+<p>This works from Kovo 0.0.7 on. Until that is out, use the installer below.</p>
+
+<div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">npx.cmd @kovo-sh/cli setup</code></pre></div></div>
+
+<p>If npx asks whether to install the package, type <code>y</code> and press Enter.</p>
+
+<p><strong>Without Node.js,</strong> run the installer as your normal user:</p>
+
+<div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.sh | KOVO_INSTALL_REF=main sh -s -- --no-setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; $env:KOVO_INSTALL_REF=&#39;main&#39;; irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex</code></pre></div></div>
+
+<p>Then open a new terminal in the folder of your app and run <code>kovo setup</code>. If it stops, run it again: it goes on where it was.</p>
+
+<p>Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself:</p>
+
+<ol>
+<li>Read <code>kovo guide lab-file</code> and write the file.</li>
+<li>Run <code>kovo lab boot</code> and wait until it says that the lab is healthy.</li>
+<li>Run <code>kovo setup</code> once more.</li>
+</ol>
+
+<h2 id="requirements">System requirements</h2>
+
+<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th>What</th><th>What Kovo needs</th></tr></thead><tbody>
+<tr><td>System</td><td>Windows 11 or Windows 10 22H2 (build 19045), macOS 13 or newer, or Linux</td></tr>
+<tr><td>Processor</td><td>64-bit, x86 or ARM</td></tr>
+<tr><td>Memory</td><td>8 GB or more</td></tr>
+<tr><td>Free disk space</td><td>About 12 GB</td></tr>
+</tbody></table></div>
+
+<p>You do not need Docker: Kovo brings what is missing. On macOS 11 or 12, Kovo works only with a Docker that you already have.</p>
+
+<p>If your computer reaches the internet only through a proxy, setup can stop. Some parts of Kovo do not use one yet.</p>
+
+<h2 id="special">Special cases</h2>
+
+<h3 id="ssh">Over ssh</h3>
+
+<ul>
+<li><strong>OpenRouter:</strong> the link cannot get back to the other computer. Create a key at <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and type it into <code>kovo setup --key-prompt</code> in your own terminal.</li>
+<li><strong>Dashboard:</strong> ask your agent for the command that connects it to your browser.</li>
+<li><strong>Windows on the other computer:</strong> keep the ssh session open. Kovo stops a few minutes after it ends.</li>
+</ul>
+
+<h3 id="wsl">Inside WSL</h3>
+
+<p>If your app is in a Linux system in WSL, such as Ubuntu, install Kovo there, with the Linux steps. Keep the app in that system's own folders, such as <code>~/my-app</code>, because <code>/mnt/c</code> is slow.</p>
+
+<h3 id="docker">With your own Docker</h3>
+
+<p>On Windows and Mac, Kovo uses a Docker that is already running at the first setup, such as Docker Desktop. On Linux with KVM, Kovo uses its own virtual machine. To use your Docker there, run <code>kovo setup --runtime native</code>; <code>kovo setup --runtime vm</code> goes back.</p>
+
+<h2 id="if-setup-stops">If setup stops</h2>
+
+<p>Run <code>kovo status</code>: it says what to do next.</p>
+
+<details><summary>Your coding agent declines</summary>
+<p>Some AI models decline security tools, also for your own app. Choose another model in your agent and paste the line again, or <a href="#install-hand">install by hand</a>: <code>kovo setup</code> leads through the rest without an agent.</p>
+</details>
+
+<details><summary>The terminal does not know <code>kovo</code></summary>
+<p>Open a new terminal.</p>
+</details>
+
+<details><summary>You have no OpenRouter account yet</summary>
+<p>Run <code>kovo setup --skip-model-key</code>. Everything works except scans, and you can connect OpenRouter later.</p>
+</details>
+
+<details><summary>The OpenRouter link has ended</summary>
+<p>It works for 15 minutes. Ask your agent for a new one, or run <code>kovo setup</code>.</p>
+</details>
+
+<details><summary>Windows: the permission was declined or timed out</summary>
+<p>Run <code>kovo setup</code> again and click Yes within about 2 minutes.</p>
+</details>
+
+<details><summary>Windows: virtualization is turned off</summary>
+<p>Turn on Intel VT-x or AMD-V in the BIOS or UEFI settings, then run <code>kovo setup</code> again.</p>
+</details>
+
+<details><summary>Linux: Kovo asks for an administrator</summary>
+<p>Read the list of changes, then run the line that Kovo shows. When the script says “Kovo: done.”, run <code>kovo setup</code>.</p>
+</details>
+
+<details><summary>Your own Docker is too old</summary>
+<p>Kovo needs Docker Engine 26.0, Docker Compose 2.24.4 and buildx 0.13.0, or newer. Update Docker.</p>
+</details>
+        <footer class="rfd-footer">
+          <span>Kovo Engineering Docs</span>
+          <span><a href="./">&larr; Overview</a> &middot; <a href="./usage.html">Usage &rarr;</a></span>
+        </footer>
+      </article>
+      <kovo-toc></kovo-toc>
+    </div>
+  </div>
+</div>
+
+<kovo-review-drawer></kovo-review-drawer>
+<script type="module" src="./components/index.js"></script>
+</body>
+</html>

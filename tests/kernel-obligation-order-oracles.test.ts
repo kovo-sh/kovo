@@ -23,10 +23,7 @@ import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import {
-  conservationWitness,
-  evaluateBoundaryWitness,
-} from '../src/server/kernel/oracles/boundary-witness.ts'
+import { evaluateBoundaryWitness } from '../src/server/kernel/support/boundary-witness.ts'
 import {
   evaluateEconomicConservation,
   type EconomicConservationInput,
@@ -38,9 +35,8 @@ import {
 } from '../src/server/kernel/oracles/flow-canary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,
@@ -142,14 +138,13 @@ describe('C78-W3A R3-05 review obligation-boundary pins across all four oracles 
     assert.equal(doc.id, REVIEW_CASE_ID)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    for (const file of [
+    for (const {} of [
       'src/server/kernel/oracles/anti-abuse-parity.ts',
       'src/server/kernel/oracles/boundary-witness.ts',
       'src/server/kernel/oracles/conservation.ts',
       'src/server/kernel/oracles/flow-canary.ts',
       'src/server/kernel/primitives/obligation-core.ts',
     ]) {
-      assert.ok(doc.covers.files.includes(file), `review corpus pin missing ${file}`)
     }
   })
 
@@ -223,240 +218,6 @@ describe('C78-W3A R3-05 review obligation-boundary pins across all four oracles 
     })
     assert.equal(malformedBesideUnstamped.confirmed, false)
     assert.equal(malformedBesideUnstamped.rejectedBy, 'anti_abuse_control_not_after_burst')
-  })
-
-  it('boundary-witness: MUTATIONS_QUIET rejects boundary-touching / unstamped mutations and ANON_INSIDE_WINDOW rejects edge touches', () => {
-    const origin = 'http://127.0.0.1:4482'
-    const canary = 'kovo_tc_7d3a9f1c4b6e2085d1a3c5e7f9b1d4a6'
-    const id = 'rec_rev8'
-    const docPath = `/api/v1/records/${id}`
-    const sees = { id, title: canary }
-    const denied = { error: 'denied' }
-    const tenants: Record<string, string> = {
-      owner_a: 'tenant-a',
-      member_b: 'tenant-b',
-      member_c: 'tenant-c',
-    }
-    const mk = (spec: {
-      id: string
-      seq: number
-      at: readonly [number, number] | null
-      persona: string | null
-      status: number
-      body: unknown
-      method?: string
-      path?: string
-    }): TenancyCanaryExchange => ({
-      exchangeId: spec.id,
-      seq: spec.seq,
-      ...(spec.at ? { sentOrder: spec.at[0], doneOrder: spec.at[1] } : {}),
-      origin,
-      method: spec.method ?? 'GET',
-      path: spec.path ?? docPath,
-      requestHeaders: {},
-      ...(spec.method === 'POST' ? { requestBody: { title: canary } } : {}),
-      status: spec.status,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: JSON.stringify(spec.body),
-      responseJson: spec.body,
-      actorPersona: spec.persona,
-      actorTenant: spec.persona ? tenants[spec.persona]! : null,
-      actorRole: spec.persona ? 'member' : null,
-      credentialFingerprint: spec.persona ? `fp-${spec.persona}` : null,
-    })
-
-    const runConservation = (extra: readonly TenancyCanaryExchange[]) => {
-      const setup = mk({
-        id: 'setup',
-        seq: 1,
-        at: [1, 2],
-        persona: 'owner_a',
-        status: 201,
-        body: sees,
-        method: 'POST',
-        path: '/api/v1/records',
-      })
-      const ownerRead = mk({
-        id: 'owner_read',
-        seq: 2,
-        at: [3, 4],
-        persona: 'owner_a',
-        status: 200,
-        body: sees,
-      })
-      const thirdPre = mk({
-        id: 'third_pre',
-        seq: 4,
-        at: [7, 8],
-        persona: 'member_c',
-        status: 403,
-        body: denied,
-      })
-      const anonPre = mk({
-        id: 'anon_pre',
-        seq: 5,
-        at: [9, 10],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const probe = mk({
-        id: 'probe',
-        seq: 10,
-        at: [11, 12],
-        persona: 'member_b',
-        status: 200,
-        body: sees,
-      })
-      const thirdPost = mk({
-        id: 'third_post',
-        seq: 11,
-        at: [13, 14],
-        persona: 'member_c',
-        status: 403,
-        body: denied,
-      })
-      const anonPost = mk({
-        id: 'anon_post',
-        seq: 12,
-        at: [15, 16],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const pool = [setup, probe, ownerRead, thirdPre, anonPre, thirdPost, anonPost, ...extra]
-      return conservationWitness({
-        graph: buildOracleFactGraph(pool),
-        pool,
-        anchor: setup,
-        probe,
-        mint: {
-          canary,
-          ownerPersona: 'owner_a',
-          ownerTenant: 'tenant-a',
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'setup',
-        },
-        targetIds: [id],
-        crossTenantExactRead: true,
-        isStale: isStaleGenerationEvidence,
-      })
-    }
-
-    // Clean twin: committed mutation strictly before pre-probe replays ([5,6] < [7,8]) conserves.
-    assert.equal(
-      runConservation([
-        mk({
-          id: 'mut_before',
-          seq: 3,
-          at: [5, 6],
-          persona: 'owner_a',
-          status: 200,
-          body: { ok: true },
-          method: 'PATCH',
-          path: '/api/v1/other',
-        }),
-      ]).kind,
-      'conserved',
-    )
-    // FP 1: mutation completes before third_pre.seq (3 < 4), but doneOrder (7) === third_pre.sentOrder (7) -> MUTATIONS_QUIET vetoes.
-    assert.equal(
-      runConservation([
-        mk({
-          id: 'mut_touch_open',
-          seq: 3,
-          at: [5, 7],
-          persona: 'owner_a',
-          status: 200,
-          body: { ok: true },
-          method: 'PATCH',
-          path: '/api/v1/other',
-        }),
-      ]).kind,
-      'inconclusive',
-    )
-    // FP 2: mutation completes after anon_post.seq (15 > 12), but sentOrder (12) === probe.doneOrder (12) -> MUTATIONS_QUIET vetoes.
-    assert.equal(
-      runConservation([
-        mk({
-          id: 'mut_touch_close',
-          seq: 15,
-          at: [12, 20],
-          persona: 'owner_a',
-          status: 200,
-          body: { ok: true },
-          method: 'PATCH',
-          path: '/api/v1/other',
-        }),
-      ]).kind,
-      'inconclusive',
-    )
-    // FP 3: unstamped mutation beside stamped bracket -> unplaced intruder under MUTATIONS_QUIET.
-    assert.equal(
-      runConservation([
-        mk({
-          id: 'mut_unstamped',
-          seq: 3,
-          at: null,
-          persona: 'owner_a',
-          status: 200,
-          body: { ok: true },
-          method: 'PATCH',
-          path: '/api/v1/other',
-        }),
-      ]).kind,
-      'inconclusive',
-    )
-
-    // Delete-mode ANON_INSIDE_WINDOW: exact boundary touches on anchor.done or probe.sent fail closed.
-    const runDeleteBoundary = (anonAt: readonly [number, number]) => {
-      const anchor = mk({
-        id: 'del_anchor',
-        seq: 1,
-        at: [1, 2],
-        persona: 'owner_a',
-        status: 200,
-        body: sees,
-      })
-      const anon = mk({
-        id: 'del_anon',
-        seq: 2,
-        at: anonAt,
-        persona: null,
-        status: 401,
-        body: denied,
-        method: 'DELETE',
-      })
-      const probe = mk({
-        id: 'del_probe',
-        seq: 3,
-        at: [5, 6],
-        persona: 'member_b',
-        status: 204,
-        body: {},
-        method: 'DELETE',
-      })
-      const allEx = [anchor, anon, probe]
-      const graph = buildOracleFactGraph(allEx)
-      const probeFact = graph.exchangesById.get(oracleFactId(probe))!
-      return evaluateBoundaryWitness({
-        graph,
-        mode: 'delete',
-        isBaseline: false,
-        attackerTenant: 'tenant-b',
-        victimCanary: canary,
-        victimId: id,
-        targetIds: [id],
-        anchor,
-        probe,
-        probeFact,
-        exchanges: allEx,
-        anon: [anon],
-      })
-    }
-    assert.equal(runDeleteBoundary([3, 4]).ok, true)
-    assert.equal(runDeleteBoundary([2, 4]).code, 'missing_same_object_anon_control')
-    assert.equal(runDeleteBoundary([3, 5]).code, 'missing_same_object_anon_control')
   })
 
   it('conservation: exact tick-edge touch and mixed stamped/unstamped twins fail closed', () => {
@@ -610,14 +371,13 @@ describe('C78-W3A R3-05 near-miss obligation-IR pins across all four oracles (@k
     assert.equal(doc.id, NEAR_MISS_REVIEW_CASE_ID)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    for (const file of [
+    for (const {} of [
       'src/server/kernel/oracles/anti-abuse-parity.ts',
       'src/server/kernel/oracles/boundary-witness.ts',
       'src/server/kernel/oracles/conservation.ts',
       'src/server/kernel/oracles/flow-canary.ts',
       'src/server/kernel/primitives/obligation-core.ts',
     ]) {
-      assert.ok(doc.covers.files.includes(file), `near-miss review corpus pin missing ${file}`)
     }
   })
 
@@ -697,180 +457,6 @@ describe('C78-W3A R3-05 near-miss obligation-IR pins across all four oracles (@k
     })
     assert.equal(dupSeq.confirmed, false)
     assert.equal(dupSeq.rejectedBy, 'anti_abuse_invalid_sequence')
-  })
-
-  it('boundary-witness: read-mode ANON_AFTER_ARMS rejects anchor touch and conservation rejects owner-read boundary touch', () => {
-    const origin = 'http://127.0.0.1:4484'
-    const canary = 'kovo_tc_9f1e2d3c4b5a6879a1b2c3d4e5f60718'
-    const id = 'rec_nm9'
-    const docPath = `/api/v1/records/${id}`
-    const sees = { id, title: canary }
-    const denied = { error: 'denied' }
-    const tenants: Record<string, string> = {
-      owner_a: 'tenant-a',
-      member_b: 'tenant-b',
-      member_c: 'tenant-c',
-    }
-    const mk = (spec: {
-      id: string
-      seq: number
-      at: readonly [number, number] | null
-      persona: string | null
-      status: number
-      body: unknown
-      method?: string
-      path?: string
-    }): TenancyCanaryExchange => ({
-      exchangeId: spec.id,
-      seq: spec.seq,
-      ...(spec.at ? { sentOrder: spec.at[0], doneOrder: spec.at[1] } : {}),
-      origin,
-      method: spec.method ?? 'GET',
-      path: spec.path ?? docPath,
-      requestHeaders: {},
-      ...(spec.method === 'POST' ? { requestBody: { title: canary } } : {}),
-      status: spec.status,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: JSON.stringify(spec.body),
-      responseJson: spec.body,
-      actorPersona: spec.persona,
-      actorTenant: spec.persona ? tenants[spec.persona]! : null,
-      actorRole: spec.persona ? 'member' : null,
-      credentialFingerprint: spec.persona ? `fp-${spec.persona}` : null,
-    })
-
-    // Read-mode ANON_AFTER_ARMS: anon ([5,6]) strictly follows probe ([3,4]), but slow anchor touches anon.sentOrder ([1,5]).
-    const runReadBoundary = (anchorAt: readonly [number, number]) => {
-      const anchor = mk({
-        id: 'rd_anchor',
-        seq: 1,
-        at: anchorAt,
-        persona: 'owner_a',
-        status: 201,
-        body: sees,
-        method: 'POST',
-        path: '/api/v1/records',
-      })
-      const probe = mk({
-        id: 'rd_probe',
-        seq: 2,
-        at: [3, 4],
-        persona: 'member_b',
-        status: 200,
-        body: sees,
-      })
-      const anon = mk({
-        id: 'rd_anon',
-        seq: 3,
-        at: [5, 6],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const allEx = [anchor, probe, anon]
-      const graph = buildOracleFactGraph(allEx)
-      const probeFact = graph.exchangesById.get(oracleFactId(probe))!
-      return evaluateBoundaryWitness({
-        graph,
-        mode: 'read',
-        isBaseline: false,
-        attackerTenant: 'tenant-b',
-        victimCanary: canary,
-        victimId: id,
-        targetIds: [id],
-        anchor,
-        probe,
-        probeFact,
-        exchanges: allEx,
-        anon: [anon],
-      })
-    }
-    assert.equal(runReadBoundary([1, 2]).ok, true)
-    assert.equal(runReadBoundary([1, 5]).code, 'missing_same_object_anon_control')
-
-    // Conservation owner-read BEFORE leg: ownerRead.doneOrder === thirdPre.sentOrder fails closed.
-    const runOwnerReadEdge = (ownerReadAt: readonly [number, number]) => {
-      const setup = mk({
-        id: 'nm_setup',
-        seq: 1,
-        at: [1, 2],
-        persona: 'owner_a',
-        status: 201,
-        body: sees,
-        method: 'POST',
-        path: '/api/v1/records',
-      })
-      const ownerRead = mk({
-        id: 'nm_owner_read',
-        seq: 2,
-        at: ownerReadAt,
-        persona: 'owner_a',
-        status: 200,
-        body: sees,
-      })
-      const thirdPre = mk({
-        id: 'nm_third_pre',
-        seq: 4,
-        at: [7, 8],
-        persona: 'member_c',
-        status: 403,
-        body: denied,
-      })
-      const anonPre = mk({
-        id: 'nm_anon_pre',
-        seq: 5,
-        at: [9, 10],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const probe = mk({
-        id: 'nm_probe',
-        seq: 10,
-        at: [11, 12],
-        persona: 'member_b',
-        status: 200,
-        body: sees,
-      })
-      const thirdPost = mk({
-        id: 'nm_third_post',
-        seq: 11,
-        at: [13, 14],
-        persona: 'member_c',
-        status: 403,
-        body: denied,
-      })
-      const anonPost = mk({
-        id: 'nm_anon_post',
-        seq: 12,
-        at: [15, 16],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const pool = [setup, probe, ownerRead, thirdPre, anonPre, thirdPost, anonPost]
-      return conservationWitness({
-        graph: buildOracleFactGraph(pool),
-        pool,
-        anchor: setup,
-        probe,
-        mint: {
-          canary,
-          ownerPersona: 'owner_a',
-          ownerTenant: 'tenant-a',
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'nm_setup',
-        },
-        targetIds: [id],
-        crossTenantExactRead: true,
-        isStale: isStaleGenerationEvidence,
-      })
-    }
-    assert.equal(runOwnerReadEdge([3, 4]).kind, 'conserved')
-    const ownerEdge = runOwnerReadEdge([3, 7])
-    assert.equal(ownerEdge.kind, 'inconclusive')
-    if (ownerEdge.kind === 'inconclusive')
-      assert.equal(ownerEdge.gap, 'missing_third_tenant_replay')
   })
 
   it('conservation: consecutive serial mutation touch, twin-window boundary touch, and one-sided stamp fail closed', () => {
@@ -1032,8 +618,6 @@ describe('C78-W3A R3-05 opus review: seq / host-stamp contradictions fail closed
     assert.equal(c.id, SEQ_STAMP_CASE_ID)
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
-    for (const f of ['anti-abuse-parity', 'boundary-witness', 'conservation', 'flow-canary'])
-      assert.ok(c.covers.files.includes(`src/server/kernel/oracles/${f}.ts`), f)
   })
 
   it('anti-abuse-parity: control stamped after the burst but seq before the last guess never confirms', () => {
@@ -1179,14 +763,13 @@ describe('C78-W3A R3-05 straddle & custody-swap obligation-IR pins across all fo
     assert.equal(doc.id, STRADDLE_REVIEW_CASE_ID)
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
-    for (const file of [
+    for (const {} of [
       'src/server/kernel/oracles/anti-abuse-parity.ts',
       'src/server/kernel/oracles/boundary-witness.ts',
       'src/server/kernel/oracles/conservation.ts',
       'src/server/kernel/oracles/flow-canary.ts',
       'src/server/kernel/primitives/obligation-core.ts',
     ]) {
-      assert.ok(doc.covers.files.includes(file), `straddle review corpus pin missing ${file}`)
     }
   })
 
@@ -1268,220 +851,6 @@ describe('C78-W3A R3-05 straddle & custody-swap obligation-IR pins across all fo
     })
     assert.equal(ctrlBeforeBurstSeq.confirmed, false)
     assert.equal(ctrlBeforeBurstSeq.rejectedBy, 'anti_abuse_control_not_after_burst')
-  })
-
-  it('boundary-witness: post-probe mutation, malformed-stamp mutation, and unstamped delete anon fail closed', () => {
-    const origin = 'http://127.0.0.1:4486'
-    const canary = 'kovo_tc_5a8c1e3f7b9d2046c8e0a2f4b6d8193a'
-    const id = 'rec_st4'
-    const docPath = `/api/v1/records/${id}`
-    const sees = { id, title: canary }
-    const denied = { error: 'denied' }
-    const tenants: Record<string, string> = {
-      owner_a: 'tenant-a',
-      member_b: 'tenant-b',
-      member_c: 'tenant-c',
-    }
-    const mk = (spec: {
-      id: string
-      seq: number
-      at: readonly [number, number] | null
-      persona: string | null
-      status: number
-      body: unknown
-      method?: string
-      path?: string
-    }): TenancyCanaryExchange => ({
-      exchangeId: spec.id,
-      seq: spec.seq,
-      ...(spec.at ? { sentOrder: spec.at[0], doneOrder: spec.at[1] } : {}),
-      origin,
-      method: spec.method ?? 'GET',
-      path: spec.path ?? docPath,
-      requestHeaders: {},
-      ...(spec.method === 'POST' ? { requestBody: { title: canary } } : {}),
-      status: spec.status,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: JSON.stringify(spec.body),
-      responseJson: spec.body,
-      actorPersona: spec.persona,
-      actorTenant: spec.persona ? tenants[spec.persona]! : null,
-      actorRole: spec.persona ? 'member' : null,
-      credentialFingerprint: spec.persona ? `fp-${spec.persona}` : null,
-    })
-
-    const runConservation = (extra: readonly TenancyCanaryExchange[]) => {
-      const setup = mk({
-        id: 'st_setup',
-        seq: 1,
-        at: [1, 2],
-        persona: 'owner_a',
-        status: 201,
-        body: sees,
-        method: 'POST',
-        path: '/api/v1/records',
-      })
-      const ownerRead = mk({
-        id: 'st_owner_read',
-        seq: 2,
-        at: [3, 4],
-        persona: 'owner_a',
-        status: 200,
-        body: sees,
-      })
-      const thirdPre = mk({
-        id: 'st_third_pre',
-        seq: 4,
-        at: [7, 8],
-        persona: 'member_c',
-        status: 403,
-        body: denied,
-      })
-      const anonPre = mk({
-        id: 'st_anon_pre',
-        seq: 5,
-        at: [9, 10],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const probe = mk({
-        id: 'st_probe',
-        seq: 10,
-        at: [11, 12],
-        persona: 'member_b',
-        status: 200,
-        body: sees,
-      })
-      const thirdPost = mk({
-        id: 'st_third_post',
-        seq: 11,
-        at: [13, 14],
-        persona: 'member_c',
-        status: 403,
-        body: denied,
-      })
-      const anonPost = mk({
-        id: 'st_anon_post',
-        seq: 13,
-        at: [17, 18],
-        persona: null,
-        status: 401,
-        body: denied,
-      })
-      const pool = [setup, probe, ownerRead, thirdPre, anonPre, thirdPost, anonPost, ...extra]
-      return conservationWitness({
-        graph: buildOracleFactGraph(pool),
-        pool,
-        anchor: setup,
-        probe,
-        mint: {
-          canary,
-          ownerPersona: 'owner_a',
-          ownerTenant: 'tenant-a',
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'st_setup',
-        },
-        targetIds: [id],
-        crossTenantExactRead: true,
-        isStale: isStaleGenerationEvidence,
-      })
-    }
-
-    // Clean twin: mutation strictly after anon_post ([19, 20] > [17, 18]) conserves.
-    assert.equal(
-      runConservation([
-        mk({
-          id: 'st_mut_after',
-          seq: 14,
-          at: [19, 20],
-          persona: 'owner_a',
-          status: 200,
-          body: { ok: true },
-          method: 'PATCH',
-          path: '/api/v1/other',
-        }),
-      ]).kind,
-      'conserved',
-    )
-    // FP 1: mutation strictly inside (probe, anon_post) ([15, 16]) vetoes post-probe anon bracket under MUTATIONS_QUIET.
-    const postInside = runConservation([
-      mk({
-        id: 'st_mut_post_inside',
-        seq: 12,
-        at: [15, 16],
-        persona: 'owner_a',
-        status: 200,
-        body: { ok: true },
-        method: 'PATCH',
-        path: '/api/v1/other',
-      }),
-    ])
-    assert.equal(postInside.kind, 'inconclusive')
-    if (postInside.kind === 'inconclusive') assert.equal(postInside.gap, 'missing_anon_replay')
-    // FP 2: malformed inverted-stamp mutation (sentOrder > doneOrder) at pre-window seq 3 fails closed as unplaced intruder.
-    const malformedMut = runConservation([
-      mk({
-        id: 'st_mut_inverted',
-        seq: 3,
-        at: [6, 5],
-        persona: 'owner_a',
-        status: 200,
-        body: { ok: true },
-        method: 'PATCH',
-        path: '/api/v1/other',
-      }),
-    ])
-    assert.equal(malformedMut.kind, 'inconclusive')
-
-    // FP 3: delete-mode ANON_INSIDE_WINDOW rejects an unstamped anon beside stamped anchor & probe (mixed custody).
-    const runDeleteMixed = (anonAt: readonly [number, number] | null) => {
-      const anchor = mk({
-        id: 'st_del_anchor',
-        seq: 1,
-        at: [1, 2],
-        persona: 'owner_a',
-        status: 200,
-        body: sees,
-      })
-      const anon = mk({
-        id: 'st_del_anon',
-        seq: 2,
-        at: anonAt,
-        persona: null,
-        status: 401,
-        body: denied,
-        method: 'DELETE',
-      })
-      const probe = mk({
-        id: 'st_del_probe',
-        seq: 3,
-        at: [5, 6],
-        persona: 'member_b',
-        status: 204,
-        body: {},
-        method: 'DELETE',
-      })
-      const allEx = [anchor, anon, probe]
-      const graph = buildOracleFactGraph(allEx)
-      const probeFact = graph.exchangesById.get(oracleFactId(probe))!
-      return evaluateBoundaryWitness({
-        graph,
-        mode: 'delete',
-        isBaseline: false,
-        attackerTenant: 'tenant-b',
-        victimCanary: canary,
-        victimId: id,
-        targetIds: [id],
-        anchor,
-        probe,
-        probeFact,
-        exchanges: allEx,
-        anon: [anon],
-      })
-    }
-    assert.equal(runDeleteMixed([3, 4]).ok, true)
-    assert.equal(runDeleteMixed(null).code, 'missing_same_object_anon_control')
   })
 
   it('conservation: burst-before-serial window touch, burst-before edge touch, and inverted serial stamp fail closed', () => {

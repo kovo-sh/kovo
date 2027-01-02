@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/anonymous-read-view.ts",
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "authentication",

@@ -19,11 +19,19 @@
  * LAN worker), `standby{provider,resourceGroup,vmName}` (the deallocated cloud VM scripts/standby-worker.mts drives),
  * `disabled`, `brokerNode` (a home broker that runs `git push` / `gh` / pool ssh through the node channel as the same OS
  * user every process there shares: NEVER takes a dispatched job; `loadPoolConfig` drops it unless `includeBrokerNodes`,
- * `partitionByLifecycle` parks it as `broker_node`, and `assertNotBrokerTarget` refuses any remote run aimed at it
- * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a gate-class job: merge gate,
- * merge-train check, worker gate, pre-enqueue check, KVM cert; pool-profiles `partitionByNodeRole` + gate-worker-health
- * `drainUnhealthyGateNodes`; coding / research / ops jobs still place there). Pool-level option (object form only): `autoBurstOnSaturation`
- * (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
+ * `partitionByLifecycle` parks it as `broker_node`, and `assertDispatchTarget` refuses any remote run aimed at it
+ * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a merge gate or a
+ * merge-train check; pool-profiles `partitionByNodeRole` + gate-worker-health `drainUnhealthyGateNodes`; pre-enqueue
+ * checks, worker gates and coding / research / ops jobs still place there), `testsOnly` (a machine that only runs test
+ * files, for pre-queue checks and, unless it is also `gateDisabled`, merge gates, and the plan and checks step of a
+ * pre-queue check: `loadPoolConfig` drops it unless `includeTestsOnlyNodes`, even under `includeBrokerNodes`, and
+ * `assertDispatchTarget` refuses any other run aimed at it with TESTS_ONLY_NODE_FORBIDDEN; not allowed on `local` or
+ * with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
+ * `x86_64` | `aarch64` (`arm64`, the macOS `uname -m`, is read as `aarch64`).
+ * `dockerVm` (a `darwin` node only): the name of the Lima VM of this Mac that runs Docker suites of landings and pre-queue
+ * checks (mac-docker-group.mts); unset = none run there.
+ * `placementTier` (integer >= 1): the order machines get jobs in, lowest first (pool-placement-tier.mts); unset = last.
+ * Pool-level option (object form only): `autoBurstOnSaturation` (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
  * `loadPoolConfig` and filters container placement with `sandboxEligibleNodes` (untrusted targets: rootless only).
  */
@@ -108,13 +116,7 @@ export function envLayoutPath(key: LayoutKey, env: Env = process.env): string {
 type Env = Record<string, string | undefined>
 
 /** Named host merge/review/gate state locations (resolved by scripts/lib/kovo-state-dir.mts). */
-export type KovoStateLocation =
-  | 'gate'
-  | 'ciHeal'
-  | 'reviewQueue'
-  | 'recallQueue'
-  | 'warmFarmState'
-  | 'labState'
+export type KovoStateLocation = 'gate' | 'ciHeal' | 'reviewQueue' | 'warmFarmState' | 'labState'
 
 export interface KovoStateLocationSpec {
   /** Historical per-location override env. */
@@ -142,11 +144,6 @@ export const KOVO_STATE_LOCATIONS: Readonly<Record<KovoStateLocation, KovoStateL
       rel: 'review-queue.json',
       followsStateRoot: true,
     },
-    recallQueue: {
-      env: 'KOVO_RECALL_QUEUE_PATH',
-      rel: 'recall-queue.json',
-      followsStateRoot: true,
-    },
     warmFarmState: {
       env: 'KOVO_WARM_FARM_STATE_DIR',
       rel: 'warm-farm-state',
@@ -165,6 +162,10 @@ export function suiteStateEnv(dir: string): Record<string, string> {
 /** CPU architectures a node may declare (`kvm-cert` VM images are x86_64-only). */
 export const NODE_ARCHES = Object.freeze(['x86_64', 'aarch64'] as const)
 export type NodeArch = (typeof NODE_ARCHES)[number]
+
+/** Operating systems a node may declare (`darwin` only on a `testsOnly` node). */
+const NODE_OSES = Object.freeze(['linux', 'darwin'] as const)
+type NodeOs = (typeof NODE_OSES)[number]
 
 /**
  * Container sandbox runtime a node has VERIFIED (scripts/pool-join.sh step-1 probe -> registry `sandboxRuntime`).
@@ -286,6 +287,10 @@ const NODE_KEYS = new Set([
   'disabled',
   'brokerNode',
   'gateDisabled',
+  'testsOnly',
+  'os',
+  'placementTier',
+  'dockerVm',
 ])
 
 /**
@@ -317,8 +322,10 @@ export function nodeLifecycle(node: Pick<PoolNodeConfig, 'state'>): NodeLifecycl
 
 /** Placement refusal reason of a `brokerNode: true` registry entry (never takes a dispatched job). */
 export const BROKER_NODE_REASON = 'broker_node'
-/** Fail-closed code of a remote run aimed at a `brokerNode: true` entry (`assertNotBrokerTarget`). */
+/** Fail-closed code of a remote run aimed at a `brokerNode: true` entry (`assertDispatchTarget`). */
 export const BROKER_NODE_FORBIDDEN = 'BROKER_NODE_FORBIDDEN'
+/** The same for a `testsOnly: true` entry and a run that is not a test-only shard. */
+const TESTS_ONLY_NODE_FORBIDDEN = 'TESTS_ONLY_NODE_FORBIDDEN'
 
 /** A home broker node: its OS user holds `git push` / `gh` / pool ssh custody, so no dispatched job runs there. */
 export function isBrokerNode(node: Pick<PoolNodeConfig, 'brokerNode'>): boolean {
@@ -385,8 +392,16 @@ export interface PoolNodeConfig {
   location?: string
   /** Operator display flag for war-room nodes (Machines dialog badge). */
   warRoom?: boolean
-  /** Never takes a gate-class job (pool-profiles `node_gate_disabled`); absent = gates allowed. */
+  /** Never takes a merge gate or merge-train check (pool-profiles `node_gate_disabled`); absent = allowed. */
   gateDisabled?: boolean
+  /** Only runs test files; seen only by a `loadPoolConfig({ includeTestsOnlyNodes: true })` caller. Absent = `false`. */
+  testsOnly?: boolean
+  /** Always set on a `testsOnly` node; absent on any other = `linux` (undeclared). */
+  os?: NodeOs
+  /** Order among machines that admit a job, lowest first (pool-placement-tier `byPlacementTier`); absent = last. */
+  placementTier?: number
+  /** The Lima VM of this Mac that runs Docker suites (mac-docker-group.mts); absent = it runs none. */
+  dockerVm?: string
 }
 type Warn = (message: string) => void
 const stderrWarn: Warn = message => void process.stderr.write(`[pool-registry] WARN ${message}\n`)
@@ -513,7 +528,7 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   const layout = normalizeLayout(name, raw.layout, local ? undefined : raw.repoDir)
   const agy = normalizeAgy(name, raw.agy)
   const externalRepos = normalizeExternalRepos(name, raw.externalRepos)
-  const arch = raw.arch
+  const arch = raw.arch === 'arm64' ? 'aarch64' : raw.arch
   if (arch !== undefined && !(NODE_ARCHES as readonly unknown[]).includes(arch)) {
     throw new PoolConfigError(
       `compute pool node "${name}": arch must be one of ${NODE_ARCHES.join(', ')}`,
@@ -561,6 +576,34 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   if (raw.gateDisabled !== undefined && typeof raw.gateDisabled !== 'boolean') {
     throw new PoolConfigError(`compute pool node "${name}": gateDisabled must be a boolean`)
   }
+  if (raw.testsOnly !== undefined && typeof raw.testsOnly !== 'boolean') {
+    throw new PoolConfigError(`compute pool node "${name}": testsOnly must be a boolean`)
+  }
+  if (raw.testsOnly === true && (local || raw.brokerNode === true)) {
+    throw new PoolConfigError(
+      `compute pool node "${name}": testsOnly is not allowed ${local ? 'on `local`' : 'together with brokerNode'}`,
+    )
+  }
+  const os = raw.os === undefined && raw.testsOnly === true ? 'linux' : raw.os
+  if (os !== undefined && !(NODE_OSES as readonly unknown[]).includes(os)) {
+    throw new PoolConfigError(
+      `compute pool node "${name}": os must be one of ${NODE_OSES.join(', ')}`,
+    )
+  }
+  if (os === 'darwin' && raw.testsOnly !== true) {
+    throw new PoolConfigError(`compute pool node "${name}": os "darwin" requires testsOnly: true`)
+  }
+  const tier = raw.placementTier
+  if (tier !== undefined && !(typeof tier === 'number' && Number.isInteger(tier) && tier >= 1)) {
+    throw new PoolConfigError(`compute pool node "${name}": placementTier must be an integer >= 1`)
+  }
+  const { dockerVm } = raw
+  if (dockerVm !== undefined && (typeof dockerVm !== 'string' || !NODE_NAME_RE.test(dockerVm))) {
+    throw new PoolConfigError(`compute pool node "${name}": dockerVm must be the name of a Lima VM`)
+  }
+  if (dockerVm !== undefined && os !== 'darwin') {
+    throw new PoolConfigError(`compute pool node "${name}": dockerVm requires os "darwin"`)
+  }
   const sandboxRuntime = raw.sandboxRuntime
   if (
     sandboxRuntime !== undefined &&
@@ -592,6 +635,10 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
     ...(typeof location === 'string' ? { location } : {}),
     ...(typeof raw.warRoom === 'boolean' ? { warRoom: raw.warRoom } : {}),
     ...(typeof raw.gateDisabled === 'boolean' ? { gateDisabled: raw.gateDisabled } : {}),
+    ...(typeof raw.testsOnly === 'boolean' ? { testsOnly: raw.testsOnly } : {}),
+    ...(os !== undefined ? { os: os as NodeOs } : {}),
+    ...(tier !== undefined ? { placementTier: tier as number } : {}),
+    ...(typeof dockerVm === 'string' ? { dockerVm } : {}),
   }
 }
 
@@ -650,7 +697,7 @@ type RegistryIo = {
 }
 
 /** The registry text in effect (KOVO_COMPUTE_POOL, then compute-pool.json) or null (DEFAULT_POOL). */
-function poolSource({
+export function poolSource({
   env = process.env,
   readFile = (p: string) => readFileSync(p, 'utf8'),
   exists = existsSync,
@@ -664,51 +711,92 @@ function poolSource({
 /**
  * Resolve the pool registry: KOVO_COMPUTE_POOL, then compute-pool.json, then DEFAULT_POOL. `includeDisabled`
  * keeps `disabled: true` entries (pool-join re-enrollment reads a parked node's layout); `includeBrokerNodes` keeps
- * `brokerNode: true` entries (inventory / layout readers and `assertNotBrokerTarget` only: every placement consumer
- * takes the default, so a broker node is never probed or placed on); `warn` receives the unknown-key warnings
- * (default: stderr). A registry whose every entry is a broker node throws (nothing is dispatchable).
+ * `brokerNode: true` entries (inventory / layout readers and `assertDispatchTarget` only: every placement consumer
+ * takes the default, so a broker node is never probed or placed on); `includeTestsOnlyNodes` keeps `testsOnly: true`
+ * entries (test-file runners, layout / lifecycle readers and `assertDispatchTarget`; independent of `includeBrokerNodes`); `warn` receives the unknown-key warnings
+ * (default: stderr). A registry whose every entry is dropped throws (nothing is dispatchable).
  */
 export function loadPoolConfig({
   warn = stderrWarn,
   includeDisabled = false,
   includeBrokerNodes = false,
+  includeTestsOnlyNodes = false,
   ...io
 }: RegistryIo & {
   warn?: Warn
   includeDisabled?: boolean
   includeBrokerNodes?: boolean
+  includeTestsOnlyNodes?: boolean
 } = {}): PoolNodeConfig[] {
   const spec = poolSource(io)
   if (!spec) return DEFAULT_POOL.map(n => ({ ...n }))
   const nodes = parsePoolSpec(spec.text, spec.source, { warn, includeDisabled })
-  if (includeBrokerNodes) return nodes
-  const dispatchable = excludeBrokerNodes(nodes)
-  if (dispatchable.length === 0)
+  const visible = includeTestsOnlyNodes ? nodes : nodes.filter(n => n.testsOnly !== true)
+  const kept = includeBrokerNodes ? visible : excludeBrokerNodes(visible)
+  if (kept.length === 0)
     throw new PoolConfigError(
-      `${spec.source}: every compute pool node is a brokerNode (nothing dispatchable)`,
+      `${spec.source}: every compute pool node is a brokerNode or testsOnly (nothing dispatchable)`,
     )
-  return dispatchable
+  return kept
 }
 
 /**
- * Fail closed (PoolConfigError `BROKER_NODE_FORBIDDEN`) when a remote run's ssh `host` or placed `nodeName` names a
- * `brokerNode: true` registry entry (by name, ssh alias, or `poolNodeName`): the last-mile guard every remote run
- * resolves through (kovo-paths `resolveRemoteTarget`), so an explicit / ad-hoc target can never reach a broker.
+ * `nodes` with the lifecycle the registry gives each of them now. A waiting job keeps the node list it started with, so
+ * every probe asks again: a node drained meanwhile takes nothing more, and one that is back takes jobs again. One that
+ * is `testsOnly` since the list was read takes nothing more from it either: that list knows it as a full worker. A node
+ * the registry does not name keeps its own state, as does every node while the registry cannot be read (one `warn`).
  */
-export function assertNotBrokerTarget(
+export function withCurrentLifecycle<
+  T extends Pick<PoolNodeConfig, 'name' | 'state'> & { readonly testsOnly?: boolean },
+>(nodes: readonly T[], { warn = stderrWarn, ...io }: RegistryIo & { warn?: Warn } = {}): T[] {
+  try {
+    const spec = poolSource(io)
+    if (!spec) return [...nodes]
+    const parsed = parsePoolSpec(spec.text, spec.source, { warn: () => {}, includeDisabled: true })
+    const now = new Map(parsed.map(n => [n.name, n]))
+    return nodes.map(n => {
+      const current = now.get(n.name)
+      if (!current) return n
+      const state = current.testsOnly && !n.testsOnly ? 'draining' : current.state
+      return state === n.state ? n : { ...n, state }
+    })
+  } catch (err) {
+    warn(
+      `compute pool lifecycle not re-read, waiting jobs keep the last one: ${(err as Error).message}`,
+    )
+    return [...nodes]
+  }
+}
+
+/**
+ * Fail closed (PoolConfigError) when a remote run's ssh `host` or placed `nodeName` names (by name, ssh alias, or
+ * `poolNodeName`) a `brokerNode: true` entry (`BROKER_NODE_FORBIDDEN`), or a `testsOnly: true` one without
+ * `allowTestsOnly` (`TESTS_ONLY_NODE_FORBIDDEN`): the last-mile guard every remote run resolves through (kovo-paths
+ * `resolveRemoteTarget`), so an explicit / ad-hoc target can never reach either.
+ */
+export function assertDispatchTarget(
   nodes: readonly PoolNodeConfig[],
-  { host, nodeName }: { host: string; nodeName: string | null },
+  {
+    host,
+    nodeName,
+    allowTestsOnly,
+  }: { host: string; nodeName: string | null; allowTestsOnly: boolean },
 ): void {
   const targets = new Set([host, ...(nodeName === null ? [] : [nodeName])])
-  const hit = nodes.find(
-    n =>
-      isBrokerNode(n) &&
-      [n.name, n.host, n.poolNodeName].some(id => id !== undefined && targets.has(id)),
+  const named = nodes.filter(n =>
+    [n.name, n.host, n.poolNodeName].some(id => id !== undefined && targets.has(id)),
   )
-  if (hit)
+  const broker = named.find(isBrokerNode)
+  if (broker)
     throw new PoolConfigError(
-      `${BROKER_NODE_FORBIDDEN}: node "${hit.name}" is a brokerNode (${BROKER_NODE_REASON}): ` +
+      `${BROKER_NODE_FORBIDDEN}: node "${broker.name}" is a brokerNode (${BROKER_NODE_REASON}): ` +
         'no dispatched job, gate, or rerun may run on it',
+    )
+  const testsOnly = allowTestsOnly ? undefined : named.find(n => n.testsOnly === true)
+  if (testsOnly)
+    throw new PoolConfigError(
+      `${TESTS_ONLY_NODE_FORBIDDEN}: node "${testsOnly.name}" is testsOnly: ` +
+        'only test shards and the plan and checks step of a pre-queue check may run on it',
     )
 }
 

@@ -1,5 +1,5 @@
 /**
- * FCJ S1b-1 (<5s, `$0`, loopback only): `kovo.diff` drives the pre-send host brokers by its phases alone (the
+ * FCJ S1b-1 (<5s, `$0`, loopback only): the phase blocks drive the pre-send host brokers by its phases alone (the
  * probe phase's claimed first hop, `claimDiffProbeHop`, with the slots staged before it already bound).
  *
  * Loopback (production `createSeamScanRuntime` seam, untouched kernel; zero script `{ role }`): a tenancy `delete`
@@ -106,16 +106,13 @@ async function harness() {
 /** owner = org_a, peer = org_a2 (same tenant), outsider = org_b (`kovo.users` topology slots). */
 const diffScript = (canary: boolean, probeUser: 'peer' | 'outsider', probe: string) => `
   const { owner, peer, outsider } = kovo.users
-  await kovo.diff({
-    setup: async () => (await (await owner.fetch('/api/notes', { method: 'POST',
-      json: { body: ${canary ? "kovo.mint('victimCanary')" : "'plain'"} } })).json()).id,
-    observe: id => owner.fetch('/api/notes/' + id),
-    control: id => owner.fetch('/api/notes/' + id),
-    probe: id => ${probeUser}.fetch(${probe}),
-  })
+  await kovo.setup(async () => (await (await owner.fetch('/api/notes', { method: 'POST',
+      json: { body: ${canary ? "kovo.mint('victimCanary')" : "'plain'"} } })).json()).id)
+  await kovo.control(id => owner.fetch('/api/notes/' + id))
+  await kovo.probe(id => ${probeUser}.fetch(${probe}), { observe: id => owner.fetch('/api/notes/' + id) })
 `
 
-describe('kovo.diff drives the pre-send brokers over the production seam (loopback, zero { role })', () => {
+describe('the phase blocks drive the pre-send brokers over the production seam (loopback, zero { role })', () => {
   it('tenancy delete: the probe arm gets its anonymous control strictly before it', async () => {
     const { app, rt } = await harness()
     const script = diffScript(

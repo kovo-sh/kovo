@@ -5,7 +5,7 @@
   "description": "The owner's record carries its own `Errors` list and a `hint` sentence naming the item. The cross-tenant read is refused in a 200 envelope with the same sentence. An owner reply beside an error owns only a member whose whole value is the canary, so the sentence is no served record and it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

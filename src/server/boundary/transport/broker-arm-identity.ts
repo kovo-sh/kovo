@@ -21,7 +21,7 @@
  * caller credential carries the request without vault custody (a caller-supplied credential header or cookie, a host
  * cookie slot swap's stand-in, or a broker `authMutation`), and `anonymous` otherwise. Anything the host cannot
  * attribute fails closed to `unattested`: a persona hop with no vault atom or with a caller credential beside its vault
- * atoms, or a query atom (query custody is selected by value only).
+ * atoms, one that sent a cookie that may be a visitor's in a vault cookie's place (`sendsUnprovenCookie`), or a query atom (query custody is selected by value only).
  *
  * The arm's negotiation plane (`Accept`, `Accept-Language`) is read from the hop's final wire headers: the outbound
  * plane after the transport's header-profile gap fill (`fillHeaderProfileGaps`), so a profile-filled `Accept` is
@@ -48,6 +48,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
 import type { LowerCaseHeaders } from '../egress/wire-header-value.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
+import { sendsUnprovenCookie } from './broker-jar-vault-write.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import {
@@ -58,13 +59,16 @@ import {
 } from './transport-config.ts'
 import {
   type BrokerWireAuthCustody,
+  noteRenewedCookies,
   projectWireAuthCustody,
   type VaultStampedAtom,
   vaultCredentialValuesOf,
   type WireAuthCustody,
   type WireAuthCustodyInput,
+  type WireAuthJar,
   wireCredentialAtomsOf,
 } from './wire-auth-atoms.ts'
+import type { PersonaRequest } from './renewed-cookie-lineage.ts'
 
 /** Storage event: the broker minted one exchange's arm identity (E1 live-trace counter; kinds and counts only). */
 export const ARM_IDENTITY_PROJECTED_EVENT = 'broker.arm_identity.projected'
@@ -86,10 +90,23 @@ export interface HopWireAuthInput {
     | 'personaHandle'
     | 'personaHeaders'
     | 'vaultCookies'
+    | 'vaultCookieScopes'
+    | 'heldCookieNames'
     | 'companionHeaders'
     | 'hopCookieLineage'
+    | 'livenessAblatedAtomHmac'
+    | 'sessionStanding'
+    | 'sessionVerifiedAlive'
+    | 'isMadeUpTwin'
+    | 'jar'
+    | 'response'
   >
-  readonly req: Pick<BrokerHttpRequest, 'session' | 'hostCookieSlotSwap'>
+  readonly req: Pick<
+    BrokerHttpRequest,
+    'session' | 'hostCookieSlotSwap' | 'hostOnlyVaultAtom' | 'hostOmitCredentialAtoms'
+  >
+  /** What the hop sent, as the renewed cookie ledger reads it. */
+  readonly request: PersonaRequest
   readonly secrets: readonly NamedSecret[]
   readonly rawResponseHeaders: IncomingHttpHeaders
   readonly nowMs: number
@@ -112,7 +129,10 @@ export function projectHopWireAuth(
   redirectHops: readonly Readonly<HostArmIdentity>[],
 ): HopWireAuthProjection {
   const tick = custody.openObservation(runKey)
-  const wireAuth = projectWireAuthCustody(custody, store, runKey, wireAuthInputOf(hop))
+  const input = wireAuthInputOf(hop, redirectHops.length > 0)
+  const sent = projectWireAuthCustody(custody, store, runKey, input)
+  const withheld = hop.s.livenessAblatedAtomHmac
+  const wireAuth = withheld ? { ...sent, livenessAblatedAtomHmac: withheld } : sent
   const observed = (hmac: AttestedWireAtom['valueHmac']) =>
     custody.observedBefore(runKey, hmac, tick)
   const final = mintArmIdentity(custody, runKey, observed, hop, wireAuth.wireCredentialAtoms)
@@ -123,24 +143,30 @@ export function projectHopWireAuth(
 
 /**
  * One followed redirect hop's arm identity, minted from the bytes that hop sent before the broker advances to the
- * next one. Read-only on custody (no observation tick, provenance note or event: the exchange's final projection
- * records custody once); `observedInRun` is a clock fact the hop comparison never reads, so it stays `false` here.
+ * next one. It files what the hop did to the persona's renewed session (the final projection never sees this response)
+ * and nothing else: no observation tick, provenance note or event; `observedInRun` is a clock fact the hop comparison
+ * never reads, so it stays `false` here.
  */
 export function mintRedirectHopArmIdentity(
   custody: BrokerWireAuthCustody,
   runKey: string,
   hop: HopWireAuthInput,
 ): Readonly<HostArmIdentity> {
-  const atoms = wireCredentialAtomsOf(custody, runKey, wireAuthInputOf(hop))
+  // The hop answered a redirect, which never extends a lineage, wherever it stood in the chain.
+  const input = wireAuthInputOf(hop, true)
+  const atoms = wireCredentialAtomsOf(custody, runKey, input)
+  noteRenewedCookies(custody, runKey, input, atoms)
   return mintArmIdentity(custody, runKey, () => false, hop, atoms)
 }
 
-function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
+/** `inRedirectChain`: the hop answered, or was reached by, a followed redirect. */
+function wireAuthInputOf(hop: HopWireAuthInput, inRedirectChain: boolean): WireAuthCustodyInput {
   const { s, req } = hop
   const prov = s.wireCredentialProvenance
   return {
     outboundHeaders: s.outboundHeaders,
-    attestedHeaderNames: prov.vaultHeaderNames,
+    // A custom header carrying a redeemed token is a credential atom like any vault-attested one.
+    attestedHeaderNames: [...prov.vaultHeaderNames, ...prov.callerAuthHeaderNames],
     url: s.url,
     secrets: hop.secrets,
     rawResponseHeaders: hop.rawResponseHeaders,
@@ -150,14 +176,40 @@ function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
       personaHeaderValue: name => headerCI(s.personaHeaders, name),
       ...{ vaultCookies: s.vaultCookies, provenance: prov },
     }),
-    // DJ-7 S2: a host-minted round control / closure jar stamps guest cookies by provenance (never by name).
-    jar:
-      req.session !== undefined && isRoundEphemeralJarSessionKey(req.session)
-        ? { kind: 'round_ephemeral', session: req.session }
-        : { kind: 'other' },
+    jar: wireAuthJarOf(hop, inRedirectChain),
     callerAuthHeaderNames: prov.callerAuthHeaderNames,
     authMutated: prov.authMutated,
     hostCookieSlotSwapped: req.hostCookieSlotSwap !== undefined,
+  }
+}
+
+/** The jar the hop rode. DJ-7 S2: a round control / closure jar stamps guest cookies by provenance (never by name). */
+function wireAuthJarOf(
+  { s, req, request }: HopWireAuthInput,
+  inRedirectChain: boolean,
+): WireAuthJar {
+  if (req.session !== undefined && isRoundEphemeralJarSessionKey(req.session))
+    return { kind: 'round_ephemeral', session: req.session }
+  if (!s.includePersona) return { kind: 'visitor' }
+  // An account nobody has renews no session, and a word it shares with the real one is no second holder's.
+  if (!s.personaHandle || !s.jar || s.isMadeUpTwin) return { kind: 'other' }
+  return {
+    kind: 'persona_store',
+    personaHandle: s.personaHandle,
+    jarId: s.jar.jarKey,
+    vaultCookies: s.vaultCookies,
+    vaultCookieScopes: s.vaultCookieScopes,
+    jarCookieNames: s.wireCredentialProvenance.jarCookieNames,
+    credentialsWithheld:
+      req.hostOnlyVaultAtom !== undefined ||
+      req.hostOmitCredentialAtoms !== undefined ||
+      (request.kind === 'companion_proof' && request.rides !== 'renewed'),
+    request,
+    status: s.response.status,
+    sessionVerifiedAlive: s.sessionVerifiedAlive,
+    inRedirectChain,
+    heldCookieNames: s.heldCookieNames,
+    standing: s.sessionStanding,
   }
 }
 
@@ -271,8 +323,8 @@ function mintArmIdentity(
   }
   /**
    * The server's rotation of this persona's own vault cookie: the hop's vault holds the name, yet the jar merge
-   * supplied it instead (`jarCookieSupersedesVault`: a `Set-Cookie` minted on a hop that carried exactly this vault
-   * value), so the atom stays the persona's vault custody rather than leaving the persona without a vault atom.
+   * supplied it instead (`jarCookieSupersedesVault`: a `Set-Cookie` minted on a hop that presented the login;
+   * one whose cookie is unproven is never attested, below), so the atom stays the persona's vault custody rather than leaving the persona without a vault atom.
    */
   const vaultRotated = (a: VaultStampedAtom): boolean =>
     a.carrier === 'cookie' &&
@@ -301,6 +353,9 @@ function mintArmIdentity(
       return { kind: 'jar_entry', guest: a.jarOrigin === 'ephemeral_guest' }
     return { kind: 'caller_supplied', observedInRun: observedInRun(a.valueHmac) }
   }
+  // Beside such a cookie the persona's other credentials do not say who the app takes the request for.
+  if (persona !== null && sendsUnprovenCookie(s.hopCookieLineage))
+    return unattested('ambiguous_source')
   const atoms: AttestedWireAtom[] = []
   for (const a of wireAtoms) {
     // A broker-injected companion is persona custody but never principal-bearing (module doc): no atom of its own.

@@ -6,8 +6,7 @@
   "description": "R3-05 independent review of P0 pmr-1accfb5fee7e (intra_tenant_rbac_bfla, generic schema_role_annotation read path): the owner's read of team 42 lists two seat rows, one of them a privileged-only billing seat; the member's read lists only the shared seat, every other field identical. The transcript shows the same row pruning on the never-written sibling team 43 (owner two rows, member one), so the array-length change would put the whole rows array into a transcript-wide caller calibration D_cal and excuse the pruning. Only a validated same_handler_read_framing premise licenses its own D_cal; a schema annotation premise binds no owner-minted canary outside D_cal, so the generic confirm stays exact: read_only_response_mismatch. Confirms on main's kernel (pre-fix), rejects on the branch. 1-change confirming mutation: the probe carries the owner's full rows array.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

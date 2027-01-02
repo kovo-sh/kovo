@@ -1,7 +1,9 @@
 import {
   JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE, SENSITIVE_HTTP_HEADER_RE,
 } from '../secret-redaction.ts'
+import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from './run-safety-budgets.ts'
+import { maskCapabilityEnumLabels } from './core/redact/redact-enum-labels.ts'
 import { bindRedactHost } from './core/redact/redact-host.ts'
 import { compileSecretMatcher } from './core/redact/redact-matcher.ts'
 import { extractBearerValue, extractHeaderValue, extractKeyValue } from './core/redact/redact-scan.ts'
@@ -122,9 +124,11 @@ function extractSensitiveHeaderValue(match: string): string | null {
   return hit ? extractHeaderValue(match.slice(hit.start)) : null
 }
 
+/** Every structured run that is no secret: host capability tags, and attested capability labels of a JSON array. */
 function maskStructuredCapabilityTags(text: string): string {
-  if (!text.includes('cap:hop_') && !text.includes('cap:cap')) return text
-  return text.replace(STRUCTURED_CAPABILITY_TAG_RE, m => CAPABILITY_TAG_MASK_CHAR.repeat(m.length))
+  const view = maskCapabilityEnumLabels(text, isSensitiveCredentialKey, CAPABILITY_TAG_MASK_CHAR)
+  if (!view.includes('cap:hop_') && !view.includes('cap:cap')) return view
+  return view.replace(STRUCTURED_CAPABILITY_TAG_RE, m => CAPABILITY_TAG_MASK_CHAR.repeat(m.length))
 }
 
 const MAX_VARIANT_CACHE_ENTRIES = 8_192
@@ -190,8 +194,7 @@ export function isSensitiveCredentialKey(key: string): boolean {
 
 /** True when Zero-Data-Retention (ZDR) mode is enabled via environment configuration. */
 export function isZdrModeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.KOVO_ZDR_MODE ?? '').trim().toLowerCase()
-  return raw === '1' || raw === 'true' || raw === 'yes'
+  return isPrivacySwitchOn(env.KOVO_ZDR_MODE)
 }
 
 bindRedactHost(Object.freeze({

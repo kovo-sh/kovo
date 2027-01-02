@@ -12,10 +12,15 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fastForward } from '../scripts/lib/merge-batch-landing.mts'
-import { NOTES_REF, SCOPED_GATE_LANE } from '../scripts/lib/post-merge-full-sweep-mark.mts'
+import { SCOPED_GATE_LANE, writeSweepMark } from '../scripts/lib/post-merge-full-sweep-mark.mts'
 
 const RUNNER = fileURLToPath(new URL('../scripts/lib/post-merge-full-sweep.mts', import.meta.url))
-const ENV_KEYS = ['KOVO_STATE_DIR', 'KOVO_TMPDIR', 'KOVO_POST_MERGE_SWEEP_CMD'] as const
+const ENV_KEYS = [
+  'KOVO_STATE_DIR',
+  'KOVO_GATE_STATE_DIR',
+  'KOVO_TMPDIR',
+  'KOVO_POST_MERGE_SWEEP_CMD',
+] as const
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'sweep-hourly-'))
@@ -25,6 +30,7 @@ function fixture(t: TestContext) {
   mkdirSync(stateDir, { recursive: true })
   const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
   process.env.KOVO_STATE_DIR = stateDir
+  process.env.KOVO_GATE_STATE_DIR = stateDir
   process.env.KOVO_TMPDIR = join(dir, 'tmp')
   process.env.KOVO_POST_MERGE_SWEEP_CMD = 'true'
   t.after(() => {
@@ -49,8 +55,8 @@ function fixture(t: TestContext) {
     git('commit', '-qm', file)
     const sha = git('rev-parse', 'HEAD')
     if (baseSha) {
-      const mark = { lane: SCOPED_GATE_LANE, stateDir, baseSha, fastLane: 'graph' }
-      git('notes', `--ref=${NOTES_REF}`, 'add', '-f', '-m', JSON.stringify(mark), sha)
+      const mark = { lane: SCOPED_GATE_LANE, stateDir, baseSha, fastLane: 'graph' } as const
+      assert.deepEqual(writeSweepMark(repo, sha, mark), { ok: true })
     }
     return sha
   }

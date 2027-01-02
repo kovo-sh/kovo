@@ -7,7 +7,10 @@ import ipaddr from 'ipaddr.js'
 import { resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import {
+  isLocalLabAutoApprovalOrigin,
   isLoopbackLiteral,
+  labAppsOf,
+  secureLabAppOf,
   stripBracketsAndZone,
   type CanonicalOrigin,
   requireCanonicalOrigin,
@@ -78,11 +81,13 @@ export function classifyAddress(address: string): AddressClass {
 
 /**
  * Address class a URL host names WITHOUT a DNS lookup: `localhost` / `*.localhost` (RFC 6761, loopback by definition)
- * and IP literals in any bracket / zone / IPv4-mapped form go through {@link classifyDetailedAddress}; any other DNS
+ * and IP literals in any bracket / zone / IPv4-mapped form go through {@link classifyDetailedAddress}. A lab's secure name
+ * (`secureLabAppOf`) is `private`: it names a container of its own on the lab's network, never this computer. Any other DNS
  * name is `null` (its resolved addresses are classified by the pinned lookup at dial time).
  */
 export function classifyHostLiteral(host: string): DetailedAddressClass | null {
   const bare = stripBracketsAndZone(host).toLowerCase().replace(/\.$/, '')
+  if (secureLabAppOf(bare) !== null) return 'private'
   if (bare === 'localhost' || bare.endsWith('.localhost')) return 'loopback'
   return isIpLiteralHost(bare) ? classifyDetailedAddress(bare) : null
 }
@@ -99,17 +104,48 @@ export function isMetadataOrLinkLocalAddress(address: string): boolean {
 // DNS Resolution & Pinned Lookup
 // ---------------------------------------------------------------------------
 
+const dnsCodeOf = (err: unknown): unknown =>
+  err instanceof Error && 'code' in err ? err.code : null
+
+/** What the system's lookup says of `host`: no address only when nobody has the name; rejects when the lookup failed. */
+async function systemAddresses(host: string): Promise<string[]> {
+  try {
+    return (await dnsLookup(host, { all: true, order: 'verbatim' })).map(entry => entry.address)
+  } catch (err) {
+    if (dnsCodeOf(err) === 'ENOTFOUND') return []
+    throw err
+  }
+}
+
+/**
+ * Kovo's one lookup, asked at every connection, which then goes to its answer. A lab's name (`labAppsOf`) must lead into the
+ * lab, to a private address of its containers' network: for a stopped service Docker passes the name on, and whatever answers
+ * then, on this computer or elsewhere, would get what is meant for the lab. One other address among the answers refuses them all.
+ * A lookup that failed is refused as `dns_failed`. `EAI_AGAIN` for a name only a lab has is no failure but "no address": Docker's
+ * DNS says it of a stopped service, and answers for a running one by itself, whatever the servers it asks for other names do.
+ */
 export async function defaultResolveHost(hostname: string): Promise<string[]> {
   const bare = stripBracketsAndZone(hostname)
   if (!bare) return []
   if (isIpLiteralHost(bare)) return [bare]
   if (bare.toLowerCase() === 'localhost') return ['127.0.0.1', '::1']
+  const host = normalizeHostname(bare)
+  let addresses: string[]
   try {
-    const records = await dnsLookup(bare, { all: true, order: 'verbatim' })
-    return records.map(entry => entry.address)
-  } catch {
-    return []
+    addresses = await systemAddresses(bare)
+  } catch (err) {
+    if (dnsCodeOf(err) === 'EAI_AGAIN' && isLocalLabAutoApprovalOrigin(host)) return []
+    const cause = err instanceof Error ? err.message : String(err)
+    throw new EgressDeniedError('dns_failed', `Refused ${host}: its name lookup failed (${cause}).`)
   }
+  if (labAppsOf(host).length === 0) return addresses
+  const outside = addresses.find(address => classifyDetailedAddress(address) !== 'private')
+  if (outside === undefined) return addresses
+  const where = classifyDetailedAddress(outside) === 'loopback' ? 'this computer' : outside
+  throw new EgressDeniedError(
+    'lab_not_running',
+    `Refused ${host}: the lab is not running (its name leads to ${where}).`,
+  )
 }
 
 function toPinnedAddresses(addresses: readonly (string | PinnedAddress)[]): PinnedAddress[] {
@@ -227,27 +263,57 @@ export function sameIpAddress(a: string, b: string): boolean {
   }
 }
 
-/** True when `host:port` (or any of its pinned addresses on `port`) is a Docker control endpoint. */
+type DockerControlVerdict =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'hit'; readonly endpoint: DockerControlEndpoint }
+  /** The endpoint's own name could not be looked up, so no address can be told apart from it. */
+  | {
+      readonly kind: 'undecided'
+      readonly endpoint: DockerControlEndpoint
+      readonly cause: string
+    }
+
+/**
+ * Addresses of a Docker control host; rejects when the lookup failed. An empty answer from the policy's resolver may hide a
+ * failure (`defaultResolveHost` answers `[]` for `EAI_AGAIN` of a one-label name), so the system is asked too: only its "no such name" means no address.
+ */
+async function dockerControlAddresses(host: string, policy: EgressPolicy): Promise<string[]> {
+  if (isIpLiteralHost(host)) return [host]
+  const answered = policy.resolveHost ? await policy.resolveHost(host) : []
+  return answered.length > 0 ? answered : await systemAddresses(host)
+}
+
+/** Whether `host:port` (or any of its pinned addresses on `port`) is a Docker control endpoint. */
 async function hitsDockerControlEndpoint(
   hostname: string,
   port: number,
   pinned: readonly PinnedAddress[] | null,
   policy: EgressPolicy,
-): Promise<DockerControlEndpoint | null> {
+): Promise<DockerControlVerdict> {
   for (const endpoint of dockerControlEndpoints()) {
     if (endpoint.port !== port) continue
-    if (endpoint.host === hostname) return endpoint
+    if (endpoint.host === hostname) return { kind: 'hit', endpoint }
     if (!pinned) continue
-    const endpointAddrs = isIpLiteralHost(endpoint.host)
-      ? [endpoint.host]
-      : await (policy.resolveHost ?? defaultResolveHost)(endpoint.host).catch(() => [])
+    let endpointAddrs: string[]
+    try {
+      endpointAddrs = await dockerControlAddresses(endpoint.host, policy)
+    } catch (err) {
+      return {
+        kind: 'undecided',
+        endpoint,
+        cause: err instanceof Error ? err.message : String(err),
+      }
+    }
     const loopbackEndpoint = isLoopbackLiteral(endpoint.host)
     for (const entry of pinned) {
-      if (endpointAddrs.some(addr => sameIpAddress(addr, entry.address))) return endpoint
-      if (loopbackEndpoint && classifyDetailedAddress(entry.address) === 'loopback') return endpoint
+      if (
+        endpointAddrs.some(addr => sameIpAddress(addr, entry.address)) ||
+        (loopbackEndpoint && classifyDetailedAddress(entry.address) === 'loopback')
+      )
+        return { kind: 'hit', endpoint }
     }
   }
-  return null
+  return { kind: 'clear' }
 }
 
 // ---------------------------------------------------------------------------
@@ -384,15 +450,21 @@ export async function resolveAndValidateHost(
 
   // Docker daemon / socket-proxy endpoints are denied unconditionally (even `allowLocalLab`).
   const port = effectivePort(url)
-  const denyDockerEndpoint = (endpoint: DockerControlEndpoint): never =>
+  const refuseDockerEndpoint = async (pinned: readonly PinnedAddress[] | null): Promise<void> => {
+    const verdict = await hitsDockerControlEndpoint(hostname, port, pinned, policy)
+    if (verdict.kind === 'clear') return
+    const endpoint = `${verdict.endpoint.host}:${verdict.endpoint.port}`
     denyWithAudit(
       policy,
       url,
       'host_denied',
-      `Egress destination "${hostname}:${port}" is a Docker control endpoint (${endpoint.host}:${endpoint.port}); never permitted.`,
+      verdict.kind === 'hit'
+        ? `Egress destination "${hostname}:${port}" is a Docker control endpoint (${endpoint}); never permitted.`
+        : `Egress destination "${hostname}:${port}" could not be told apart from the Docker control endpoint ` +
+            `(${endpoint}), whose name lookup failed (${verdict.cause}); refusing the connection.`,
     )
-  const namedDockerHit = await hitsDockerControlEndpoint(hostname, port, null, policy)
-  if (namedDockerHit) denyDockerEndpoint(namedDockerHit)
+  }
+  await refuseDockerEndpoint(null)
 
   const origin = requireCanonicalOrigin(url.origin)
   const allowLocalLab = Boolean(policy.allowLocalLab)
@@ -448,10 +520,15 @@ export async function resolveAndValidateHost(
       exactOriginAllowed ||
       policy.allowLocalLabOrigin?.(origin) === true)
 
+  const labTarget = policy.labTargetOrigin?.(origin) === true
+
   const rawAddresses =
     policy.pinnedAddresses && policy.pinnedAddresses.length > 0
       ? [...policy.pinnedAddresses]
-      : await (policy.resolveHost ?? defaultResolveHost)(hostname)
+      : await (policy.resolveHost ?? defaultResolveHost)(hostname).catch((err: unknown) => {
+          if (err instanceof EgressDeniedError) denyWithAudit(policy, url, err.code, err.message)
+          throw err
+        })
   const pinned = toPinnedAddresses(rawAddresses)
   if (pinned.length === 0) {
     denyWithAudit(
@@ -462,8 +539,7 @@ export async function resolveAndValidateHost(
     )
   }
 
-  const resolvedDockerHit = await hitsDockerControlEndpoint(hostname, port, pinned, policy)
-  if (resolvedDockerHit) denyDockerEndpoint(resolvedDockerHit)
+  await refuseDockerEndpoint(pinned)
 
   for (const entry of pinned) {
     const kind = classifyDetailedAddress(entry.address)
@@ -475,7 +551,15 @@ export async function resolveAndValidateHost(
         `Egress host "${hostname}" resolved to link-local/cloud-metadata address (${entry.address}); never permitted.`,
       )
     }
-    if (kind === 'public') continue
+    if (kind === 'public') {
+      if (!labTarget) continue
+      denyWithAudit(
+        policy,
+        url,
+        'public_ip_blocked',
+        `Lab target "${hostname}" resolved to public address (${entry.address}); a lab is only on this computer.`,
+      )
+    }
     if (kind === 'loopback') {
       if (localLabGranted || privateHostAllowed || loopbackOnlyHostAllowed || loopbackOriginGranted)
         continue

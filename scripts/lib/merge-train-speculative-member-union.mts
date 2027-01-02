@@ -17,6 +17,7 @@
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { DEFAULT_SHARD_REQUEST, type ShardRequest } from './merge-batch-shard-request.mts'
+import type { GatePriorityLane } from './gate-priority-lane.mts'
 import type { TipPlans } from './merge-tip-plan.mts'
 
 export interface SpecMember {
@@ -28,6 +29,10 @@ export interface MemberPlanAt {
   readonly onSha: string
   readonly gateTip: string
   readonly member: SpecMember
+  /** The lane of the gate it plans for: the plan's pool pick yields exactly when that gate's does. */
+  readonly priorityLane: GatePriorityLane
+  /** Aborted once the train drops the batch: the plan is cancelled. */
+  readonly dropped: AbortSignal
 }
 /** A member's own selection: scoped test files (present in the gate tip), the full lane, or no answer. */
 export type MemberSelection =
@@ -63,6 +68,8 @@ export async function memberUnionRequest(
     readonly onSha: string
     readonly gateTip: string
     readonly members: readonly SpecMember[]
+    readonly priorityLane: GatePriorityLane
+    readonly dropped: AbortSignal
   },
   select: SelectMember,
   log: (line: string) => void,
@@ -72,9 +79,10 @@ export async function memberUnionRequest(
     log(`${head} members=${at.members.length} request=default reason=head_gate`)
     return DEFAULT_SHARD_REQUEST
   }
+  const { onSha, gateTip, priorityLane, dropped } = at
   const picks = await Promise.all(
     at.members.map(member =>
-      select({ onSha: at.onSha, gateTip: at.gateTip, member }).catch(
+      select({ onSha, gateTip, member, priorityLane, dropped }).catch(
         (err: unknown): MemberSelection => ({
           kind: 'unavailable',
           reason: `member select threw: ${errText(err)}`,
@@ -114,7 +122,7 @@ export async function memberUnionRequest(
  * the gate's own selection uses. A plan deferred to a shard node (pool capacity) has no node here: `unavailable`.
  */
 export function memberSelector(tipPlans: TipPlans, repo: string, baseRef: string): SelectMember {
-  return async ({ onSha, gateTip, member }) => {
+  return async ({ onSha, gateTip, member, priorityLane, dropped }) => {
     const mb = gitVerdict(
       trainGit(repo, ['merge-base', onSha, member.sha], process.env),
       'git merge-base',
@@ -132,11 +140,12 @@ export function memberSelector(tipPlans: TipPlans, repo: string, baseRef: string
       tipSha: member.sha,
       label: `member-plan ${member.name}`,
       shardRequest: DEFAULT_SHARD_REQUEST,
-      priorityLane: 'speculative',
+      priorityLane,
       // A plan only: no gate command, log, timings or shard placement (a deferred plan is `unavailable` below).
       gateCmd: '',
       logPath: '',
       timingsPath: '',
+      dropped,
       placeFirst: () => Promise.reject(new Error('a member plan never places a shard')),
     })
     switch (sel.kind) {

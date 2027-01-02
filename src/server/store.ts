@@ -5,8 +5,11 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
+import type { DbWriteOptions } from './storage/db-context.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
+import { tryResult, type Result } from './core/fx/result.ts'
+import type { RealStore } from './core/ports/boundary-storage.ts'
 import { OobDrainCoordinator } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
 import { recordStoreStartupReclaimedContainers } from './core/ports/lifecycle.ts'
@@ -21,13 +24,15 @@ import { projectDetailWithRollups, workspaceSummaryWithRollups } from './storage
 import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
 import { ModelProvidersRepository } from './storage/repos/model-providers.ts'
+import { listPublicProjectFiles } from './storage/store-facade-migrations-mvp-cleanup.ts'
 import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-providers.ts'
+import { TeamAuthRepository } from './storage/repos/team-auth.ts'
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
 import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
-import { recordSourceEvidencedFinding, SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
-import { SealedEffectFactsRepository } from './storage/repos/sealed-effect-facts.ts'
+import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
+import { LostAnswers } from './storage/repos/lost-answers.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -38,54 +43,14 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
-import { openReadOnlySqlite } from './storage/sqlite-read-only.ts'
-
-/** Store open mode: `exclusive` holds the data dir's process lock; `read_only` takes no lock and writes nothing. */
-type StoreProcessLock = { readonly kind: 'exclusive'; readonly db: DatabaseSync } | { readonly kind: 'read_only' }
-
-function acquireProcessLock(directory: string): StoreProcessLock {
-  const db = new DatabaseSync(join(directory, 'process-lock.sqlite'))
-  try {
-    db.exec('BEGIN EXCLUSIVE')
-  } catch {
-    db.close()
-    throw new Error('Another Kovo server is using this data directory.')
-  }
-  return { kind: 'exclusive', db }
-}
-
-function releaseProcessLock(lock: StoreProcessLock): void {
-  if (lock.kind === 'read_only') return
-  try { lock.db.exec('ROLLBACK') } catch { /* the lock transaction may already be gone */ }
-  try { lock.db.close() } catch { /* teardown is best-effort */ }
-}
-
-/**
- * Read-only open: no mkdir, no process lock, no migrations / FTS DDL / settings writes / recovery.
- * The handle is `immutable=1` when no `-wal` / `-shm` exists, so any write attempt fails with SQLITE_READONLY.
- * A schema that drifts from `schema.ts` (e.g. a DB a newer or older kovo has not migrated) fails closed.
- */
-function openStoreReadOnly(path: string, ftsMode: FtsMode): {
-  client: DatabaseSync; report: MigrationRunReport; ftsAvailable: boolean; ftsTableExists: boolean
-} {
-  const client = openReadOnlySqlite(path)
-  try {
-    assertSqliteJsonSupport(client)
-    verifyStoreSchema(client, 'read_only_snapshot')
-    const version = Number((client.prepare('PRAGMA user_version').get() as { user_version?: unknown }).user_version ?? 0)
-    const ftsTableExists = client
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'broker_exchanges_fts'").get() !== undefined
-    return {
-      client,
-      report: { fromVersion: version, toVersion: version, applied: [] },
-      ftsAvailable: ftsTableExists && ftsMode !== 'off',
-      ftsTableExists,
-    }
-  } catch (error) {
-    client.close()
-    throw error
-  }
-}
+import { forceToDisk } from './core/fs/durable-file.ts'
+import { changeStoreForm } from './storage/store-before-migration.ts'
+import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
+import {
+  createStoredKisExchangeReader, insertStoredKernelInputSnapshot, KernelSnapshotFeed, listStoredKernelInputSnapshots,
+  readStoredKisExchange, type KernelInputSnapshotInsert, type KernelInputSnapshotRow, type KernelSnapshotListener,
+  type KisExchangeReader,
+} from './storage/store-facade-kernel-snapshots.ts'
 
 export {
   RunDeleteBusyError,
@@ -94,6 +59,10 @@ export {
   type DeleteExecutionControl,
   type DeleteLabControl,
 } from './storage/store-facade-delete-guard.ts'
+
+export type {
+  KernelInputSnapshotInsert, KernelInputSnapshotRow, KisExchangeBlob, KisExchangeReader,
+} from './storage/store-facade-kernel-snapshots.ts'
 
 export { isOpaqueResourceId } from './resource-harvest.ts'
 
@@ -118,8 +87,6 @@ export {
   verificationClassForFinding,
   type AgentScriptProofRecord,
   type AppendTenantAuditLogInput,
-  type ApprovalLeaseRow,
-  type ApprovalRequest,
   type Assignment,
   type BenchmarkRunRow,
   type BoardMemberRow,
@@ -171,23 +138,6 @@ export {
 
 /** Finite per-exchange cap on persisted (already redacted) request bodies; truncation is reported to the caller. */
 const REQ_BODY_ARTIFACT_MAX_BYTES = 256 * 1024
-export type KernelInputSnapshotRow = typeof tables.kernelInputSnapshots.$inferSelect
-/** One c111 W0-B `kis_exchanges` body a `kis-cas/v3` capsule cites by SHA-256 (stored once per run). */
-export interface KisExchangeBlob { readonly sha256: string; readonly body: string }
-/** KIS insert input: the store allocates `attemptIndex` (and defaults `id` / `createdAt`); `exchanges` land with it. */
-export type KernelInputSnapshotInsert = Omit<KernelInputSnapshotRow, 'id' | 'createdAt' | 'attemptIndex'> & {
-  id?: string; createdAt?: string; readonly exchanges: readonly KisExchangeBlob[]
-}
-/**
- * Pass-scoped reader of one run's `kis_exchanges` bodies: ONE compiled statement, and each body fetched at most once
- * per digest. Rows are content-addressed and immutable, and JS strings are immutable, so every capsule citing a digest
- * shares the one body string (every resolution is still re-digested by `readKernelInputSnapshot`). The owning pass
- * calls `dispose()` when it completes: the cache is released and any later `read` throws (no cross-run leak).
- */
-export interface KisExchangeReader {
-  readonly read: (sha256: string) => string | null
-  readonly dispose: () => void
-}
 
 /**
  * Install fail-closed confirmation-evidence triggers on `findings`.
@@ -258,6 +208,26 @@ function installConfirmationGuards(ctx: MigrationContext): void {
 
 const STORE_MIGRATIONS: readonly MigrationStep[] = buildStoreMigrations({ installConfirmationGuards })
 
+/**
+ * The members `K` of a real `Store`: what a function that needs only part of the store asks for. A plain object with
+ * the same methods does not fit, so a test hands over a real one (`tests/helpers/real-run-store.ts`).
+ */
+export type StorePart<K extends keyof Store> = Pick<Store, K> & RealStore
+
+/** Requests that were sent but are in no row: their evidence is missing and `spent_requests` is too low. */
+export interface ExchangesNotSaved {
+  kind: 'exchanges_not_saved'
+  count: number
+  cause: unknown
+}
+
+export function describeStoreCloseFailure({ count, cause }: ExchangesNotSaved): string {
+  return `store-close: ${count} exchange(s) were not saved: ${cause instanceof Error ? cause.message : String(cause)}`
+}
+
+/** Puts the seal on the class: type checker only, there is no such field at run time. */
+export interface Store extends RealStore {}
+
 export class Store {
   /** Ordered transactional SQLite schema migrations (`v -> v+1`). */
   static readonly migrations: readonly MigrationStep[] = STORE_MIGRATIONS
@@ -296,18 +266,20 @@ export class Store {
   readonly modelProfileRows: ModelProfilesRepository
   readonly modelProviderRows: ModelProvidersRepository
   readonly runTelemetryRows: RunTelemetryRowsRepository
+  /** Kovo Pro team members, invites and sign-in sessions (empty in open-source mode). */
+  readonly teamAuth: TeamAuthRepository
   /** C19 unverified verification leads (kept out of `findings`; never counted as confirmed). */
   readonly verificationLeads: VerificationLeadsRepository
   /** c111 Tier 2 Judged assessments (advisory; never findings, never a CI exit code). */
   readonly policyCorroborated: PolicyCorroboratedAssessmentsRepository
   /** Tier 3 Source-Evidenced findings (advisory; never wire-proven, never findings, never a CI exit code). */
   readonly sourceEvidenced: SourceEvidencedFindingsRepository
-  /** Sensor-attested DB / OS effect facts of a run's probes (written by the lab sensors; never findings). */
-  readonly sealedEffectFacts: SealedEffectFactsRepository
+  readonly lostAnswers: LostAnswers
   private readonly processLock: StoreProcessLock
   /** `true` when opened with `readOnly: true`: every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
   private readonly emitter = new EventEmitter()
+  private closed?: Result<void, ExchangesNotSaved>
   private ftsAvailable = false
   /** True whenever the FTS5 virtual table exists, even if the active mode is `off`. */
   private ftsTableExists = false
@@ -369,7 +341,7 @@ export class Store {
         this.workspace = current
       } else {
         assertSqliteJsonSupport(rawClient)
-        this.migrationReport = runSqliteMigrations(rawClient, STORE_MIGRATIONS)
+        this.migrationReport = changeStoreForm(rawClient, path, STORE_MIGRATIONS)
         // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
         sweepRetiredModelCredentials(rawClient, directory)
         applyAdditiveStoreTables(sqliteMigrationContext(rawClient))
@@ -398,6 +370,12 @@ export class Store {
         listProjectPersonas: projectId => listStoredProjectPersonas(this, projectId),
         busyDeadlineMs: options.busyDeadlineMs,
       })
+      if (!this.readOnly) {
+        // v22 post-commit half: the files of the public projects that the committed migration deleted.
+        listPublicProjectFiles(this.session)
+        // What a delete of an earlier server had no time for, or the disk refused.
+        this.session.filesToRemove.remove()
+      }
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)
@@ -405,10 +383,11 @@ export class Store {
       this.modelProfileRows = new ModelProfilesRepository(this, this.workspace.id)
       this.modelProviderRows = new ModelProvidersRepository(this, this.workspace.id)
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)
+      this.teamAuth = new TeamAuthRepository(this)
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
       this.sourceEvidenced = new SourceEvidencedFindingsRepository(this)
-      this.sealedEffectFacts = new SealedEffectFactsRepository(this)
+      this.lostAnswers = new LostAnswers(this.session)
       if (!this.readOnly && options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
     } catch (error) {
       if (rawClient) {
@@ -419,8 +398,18 @@ export class Store {
     }
   }
 
-  close() {
-    try { this.flushNow() } catch { /* teardown is best-effort */ }
+  /** Always closes, and says what it could not save. A second call closes nothing and gives the same answer. */
+  close(): Result<void, ExchangesNotSaved> {
+    return (this.closed ??= this.closeOnce())
+  }
+
+  get isClosed(): boolean { return this.closed !== undefined }
+
+  private closeOnce(): Result<void, ExchangesNotSaved> {
+    const saved = tryResult(
+      () => this.flushNow(),
+      cause => ({ kind: 'exchanges_not_saved' as const, count: this.session.unsavedExchanges(), cause }),
+    )
     try { this.client.close() } catch { /* ignore */ }
     releaseProcessLock(this.processLock)
     const registry = (globalThis as Record<symbol, Map<string, Store> | undefined>)[STORE_SINGLETON_SYMBOL]
@@ -428,23 +417,35 @@ export class Store {
     if (registry?.get(resolvedDir) === this) {
       registry.delete(resolvedDir)
     }
+    return saved
   }
 
   // --- Shared DbSession Facade ---
 
   flushNow(): void { return this.session.flushNow() }
 
-  transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T {
+  transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T {
     return this.session.transaction(fn, options)
+  }
+
+  /**
+   * What was committed, and which keys and sign-ins were removed, before this call is on the disk when it resolves. `scripts/serve.ts`
+   * waits for it before it answers a call that changes something, so no such call has to ask for it. A scan goes on meanwhile.
+   */
+  async forceToDisk(): Promise<void> {
+    const { logFile } = this.dbContext
+    if (logFile !== null) await forceToDisk(logFile, 'file')
+    await forceToDisk(kovoCredentialsDir(this.directory), 'folder')
   }
 
   afterCommit(fn: () => void): void { this.session.afterCommit(fn) }
   /** Authoritative W1-B storage transaction context (`storage/db-context.ts`) behind `transaction` / `afterCommit`. */
   get dbContext() { return this.session.dbContext }
 
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result
-  operate(input: { requestId: string }, apply: () => { id: string }): { id: string } {
-    return this.session.operate(input, apply)
+  operate<Result extends { id: string }>(
+    input: { requestId: string }, apply: () => Result, options?: Pick<DbWriteOptions, 'durable'>,
+  ): Result {
+    return this.session.operate(input, apply, options)
   }
 
   hasCascadeSchema(): boolean { return this.session.hasCascadeSchema() }
@@ -452,9 +453,12 @@ export class Store {
   onRunEvent(...args: Parameters<DbSession['onRunEvent']>) { return this.session.onRunEvent(...args) }
   onWake(...args: Parameters<DbSession['onWake']>) { return this.session.onWake(...args) }
   emitWake() { return this.session.emitWake() }
+  chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
+  unstoredEvents(runId: string): number { return this.session.unstoredEvents(runId) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }
+  forceBlobs(...args: Parameters<DbSession['forceBlobs']>) { return this.session.forceBlobs(...args) }
   readBlobBytes(...args: Parameters<DbSession['readBlobBytes']>) { return this.session.readBlobBytes(...args) }
   readBlob(...args: Parameters<DbSession['readBlob']>) { return this.session.readBlob(...args) }
 
@@ -480,14 +484,13 @@ export class Store {
   updateProjectSandboxWriteAllowlist(...args: Parameters<ProjectsRepository['updateProjectSandboxWriteAllowlist']>) { return this.projectsRepo.updateProjectSandboxWriteAllowlist(...args) }
   addProjectAsset(...args: Parameters<ProjectsRepository['addProjectAsset']>) { return this.projectsRepo.addProjectAsset(...args) }
   updateProjectAssetScope(...args: Parameters<ProjectsRepository['updateProjectAssetScope']>) { return this.projectsRepo.updateProjectAssetScope(...args) }
-  importProjectDns(...args: Parameters<ProjectsRepository['importProjectDns']>) { return this.projectsRepo.importProjectDns(...args) }
-  importProjectAccessPolicy(...args: Parameters<ProjectsRepository['importProjectAccessPolicy']>) { return this.projectsRepo.importProjectAccessPolicy(...args) }
   setProjectTenant(...args: Parameters<ProjectsRepository['setProjectTenant']>) { return this.projectsRepo.setProjectTenant(...args) }
   getProjectTenant(...args: Parameters<ProjectsRepository['getProjectTenant']>) { return this.projectsRepo.getProjectTenant(...args) }
   listProjectsForTenant(...args: Parameters<ProjectsRepository['listProjectsForTenant']>) { return this.projectsRepo.listProjectsForTenant(...args) }
 
   // --- Runs Repository Facade ---
 
+  findRun(...args: Parameters<RunsRepository['findRun']>) { return this.runsRepo.findRun(...args) }
   run(...args: Parameters<RunsRepository['run']>) { return this.runsRepo.run(...args) }
   recover(...args: Parameters<RunsRepository['recover']>) { return this.runsRepo.recover(...args) }
   recordLabContainer(...args: Parameters<RunsRepository['recordLabContainer']>) { return this.runsRepo.recordLabContainer(...args) }
@@ -496,9 +499,6 @@ export class Store {
   deleteLabContainer(...args: Parameters<RunsRepository['deleteLabContainer']>) { return this.runsRepo.deleteLabContainer(...args) }
   listOrphanedLabContainers() { return this.runsRepo.listOrphanedLabContainers() }
   scopePolicy(...args: Parameters<RunsRepository['scopePolicy']>) { return this.runsRepo.scopePolicy(...args) }
-  hasExplicitEnvironmentMode(...args: Parameters<RunsRepository['hasExplicitEnvironmentMode']>) { return this.runsRepo.hasExplicitEnvironmentMode(...args) }
-  setEnvironmentMode(...args: Parameters<RunsRepository['setEnvironmentMode']>) { return this.runsRepo.setEnvironmentMode(...args) }
-  setRouteDenylist(...args: Parameters<RunsRepository['setRouteDenylist']>) { return this.runsRepo.setRouteDenylist(...args) }
   setOriginRole(...args: Parameters<RunsRepository['setOriginRole']>) { return this.runsRepo.setOriginRole(...args) }
   boardMember(...args: Parameters<RunsRepository['boardMember']>) { return this.runsRepo.boardMember(...args) }
   listBoardMembers(...args: Parameters<RunsRepository['listBoardMembers']>) { return this.runsRepo.listBoardMembers(...args) }
@@ -520,36 +520,24 @@ export class Store {
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
   deleteRun(...args: Parameters<RunsRepository['deleteRun']>) {
     this.oobDrain.cancel(args[0])
-    return this.runsRepo.deleteRun(...args)
+    const result = this.runsRepo.deleteRun(...args)
+    if (result.deleted) this.session.forgetUnstoredEvents(args[0])
+    return result
   }
   runDetail(...args: Parameters<RunsRepository['runDetail']>) { return this.runsRepo.runDetail(...args) }
   workerList(...args: Parameters<RunsRepository['workerList']>) { return this.runsRepo.workerList(...args) }
   runnable() { return this.runsRepo.runnable() }
   runsWithPendingRetests() { return this.runsRepo.runsWithPendingRetests() }
+  findWorker(...args: Parameters<RunsRepository['findWorker']>) { return this.runsRepo.findWorker(...args) }
   worker(...args: Parameters<RunsRepository['worker']>) { return this.runsRepo.worker(...args) }
   saveThreatModel(...args: Parameters<RunsRepository['saveThreatModel']>) { return this.runsRepo.saveThreatModel(...args) }
   latestThreatModel(...args: Parameters<RunsRepository['latestThreatModel']>) { return this.runsRepo.latestThreatModel(...args) }
   listChainSteps(...args: Parameters<RunsRepository['listChainSteps']>) { return this.runsRepo.listChainSteps(...args) }
   addChainStep(...args: Parameters<RunsRepository['addChainStep']>) { return this.runsRepo.addChainStep(...args) }
-  updateChainStep(...args: Parameters<RunsRepository['updateChainStep']>) { return this.runsRepo.updateChainStep(...args) }
-  refreshReadyChainSteps(...args: Parameters<RunsRepository['refreshReadyChainSteps']>) { return this.runsRepo.refreshReadyChainSteps(...args) }
-  createApprovalRequest(...args: Parameters<RunsRepository['createApprovalRequest']>) { return this.runsRepo.createApprovalRequest(...args) }
+  sendStep(...args: Parameters<RunsRepository['sendStep']>) { return this.runsRepo.sendStep(...args) }
   recordAutoApprovalDecision(...args: Parameters<RunsRepository['recordAutoApprovalDecision']>) { return this.runsRepo.recordAutoApprovalDecision(...args) }
-  getApprovalRequest(...args: Parameters<RunsRepository['getApprovalRequest']>) { return this.runsRepo.getApprovalRequest(...args) }
-  listApprovalRequests(...args: Parameters<RunsRepository['listApprovalRequests']>) { return this.runsRepo.listApprovalRequests(...args) }
-  grantApprovalLease(...args: Parameters<RunsRepository['grantApprovalLease']>) { return this.runsRepo.grantApprovalLease(...args) }
-  listApprovalLeases(...args: Parameters<RunsRepository['listApprovalLeases']>) { return this.runsRepo.listApprovalLeases(...args) }
-  revokeApprovalLease(...args: Parameters<RunsRepository['revokeApprovalLease']>) { return this.runsRepo.revokeApprovalLease(...args) }
-  extendApprovalLease(...args: Parameters<RunsRepository['extendApprovalLease']>) { return this.runsRepo.extendApprovalLease(...args) }
-  leaseAuthorizes(...args: Parameters<RunsRepository['leaseAuthorizes']>) { return this.runsRepo.leaseAuthorizes(...args) }
-  approvalLeaseAuthorizer(...args: Parameters<RunsRepository['approvalLeaseAuthorizer']>) { return this.runsRepo.approvalLeaseAuthorizer(...args) }
-  parkWorkerForApproval(...args: Parameters<RunsRepository['parkWorkerForApproval']>) { return this.runsRepo.parkWorkerForApproval(...args) }
-  resumeParkedWorker(...args: Parameters<RunsRepository['resumeParkedWorker']>) { return this.runsRepo.resumeParkedWorker(...args) }
-  parkedWorkerCount(...args: Parameters<RunsRepository['parkedWorkerCount']>) { return this.runsRepo.parkedWorkerCount(...args) }
-  decideApproval(...args: Parameters<RunsRepository['decideApproval']>) { return this.runsRepo.decideApproval(...args) }
   setApprovalPolicy(...args: Parameters<RunsRepository['setApprovalPolicy']>) { return this.runsRepo.setApprovalPolicy(...args) }
-  approveSimilarEndpoint(...args: Parameters<RunsRepository['approveSimilarEndpoint']>) { return this.runsRepo.approveSimilarEndpoint(...args) }
-  approveAllPending(...args: Parameters<RunsRepository['approveAllPending']>) { return this.runsRepo.approveAllPending(...args) }
+  reserveLlmSpend(...args: Parameters<RunsRepository['reserveLlmSpend']>) { return this.runsRepo.reserveLlmSpend(...args) }
   recordLlmSpend(...args: Parameters<RunsRepository['recordLlmSpend']>) { return this.runsRepo.recordLlmSpend(...args) }
   checkBudgetExceeded(...args: Parameters<RunsRepository['checkBudgetExceeded']>) { return this.runsRepo.checkBudgetExceeded(...args) }
   createRun(...args: Parameters<RunsRepository['createRun']>) { return this.runsRepo.createRun(...args) }
@@ -557,11 +545,15 @@ export class Store {
   makeWorker(...args: Parameters<RunsRepository['makeWorker']>) { return this.runsRepo.makeWorker(...args) }
   updateRun(...args: Parameters<RunsRepository['updateRun']>) { return this.runsRepo.updateRun(...args) }
   updateWorker(...args: Parameters<RunsRepository['updateWorker']>) { return this.runsRepo.updateWorker(...args) }
+  sendWorker(...args: Parameters<RunsRepository['sendWorker']>) { return this.runsRepo.sendWorker(...args) }
+  send(...args: Parameters<RunsRepository['send']>) { return this.runsRepo.send(...args) }
   setStatus(...args: Parameters<RunsRepository['setStatus']>) { return this.runsRepo.setStatus(...args) }
+  recordProofAttempt(...args: Parameters<RunsRepository['recordProofAttempt']>) { return this.runsRepo.recordProofAttempt(...args) }
   writeReport(...args: Parameters<RunsRepository['writeReport']>) { return this.runsRepo.writeReport(...args) }
   command(...args: Parameters<RunsRepository['command']>) { return this.runsRepo.command(...args) }
   updateRunPhase0Completed(...args: Parameters<RunsRepository['updateRunPhase0Completed']>) { return this.runsRepo.updateRunPhase0Completed(...args) }
   setRunTenant(...args: Parameters<RunsRepository['setRunTenant']>) { return this.runsRepo.setRunTenant(...args) }
+  findRunTenant(...args: Parameters<RunsRepository['findRunTenant']>) { return this.runsRepo.findRunTenant(...args) }
   getRunTenant(...args: Parameters<RunsRepository['getRunTenant']>) { return this.runsRepo.getRunTenant(...args) }
   assertRunTenantAccess(...args: Parameters<RunsRepository['assertRunTenantAccess']>) { return this.runsRepo.assertRunTenantAccess(...args) }
   listRunsForTenant(...args: Parameters<RunsRepository['listRunsForTenant']>) { return this.runsRepo.listRunsForTenant(...args) }
@@ -582,9 +574,6 @@ export class Store {
   }
 
   // --- Tier 3 Source-Evidenced Facade (reviewed source spans, never wire-proven, CI exit 0, never `findings`) ---
-  recordSourceEvidencedFinding(...args: Parameters<typeof recordSourceEvidencedFinding> extends [unknown, ...infer Rest] ? Rest : never) {
-    return recordSourceEvidencedFinding(this, ...args)
-  }
   listSourceEvidencedFindingsForRun(
     ...args: Parameters<SourceEvidencedFindingsRepository['listSourceEvidencedFindingsForRun']>
   ) {
@@ -632,54 +621,20 @@ export class Store {
     this.client.prepare('UPDATE broker_exchanges SET req_body_artifact_id = ? WHERE id = ? AND run_id = ?').run(artifactId, exchangeId, runId)
     return { artifactId, truncated: capped.length < body.length }
   }
-  /** `attempt_index` is allocated atomically in SQL (per-run `MAX + 1`), so restarts/resumes and concurrent writers never collide. */
-  /** The capsule and its content-addressed bodies commit together (`INSERT OR IGNORE`: one body row per run digest). */
+  private readonly kernelSnapshots = new KernelSnapshotFeed()
   insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
-    const id = r.id ?? randomUUID(), createdAt = r.createdAt ?? new Date().toISOString()
-    return this.transaction(() => {
-      const blob = this.client.prepare('INSERT OR IGNORE INTO kis_exchanges (run_id, sha256, body, created_at) VALUES (?, ?, ?, ?)')
-      for (const e of r.exchanges) blob.run(r.runId, e.sha256, e.body, createdAt)
-      const out = this.client.prepare('INSERT INTO kernel_input_snapshots (id, run_id, attempt_index, oracle, op_id, outcome, '
-        + 'reason_code, snapshot_json, created_at) SELECT ?, ?, COALESCE(MAX(attempt_index), -1) + 1, ?, ?, ?, ?, ?, ? '
-        + 'FROM kernel_input_snapshots WHERE run_id = ? RETURNING attempt_index AS attemptIndex')
-        .get(id, r.runId, r.oracle, r.opId, r.outcome, r.reasonCode, r.snapshotJson, createdAt, r.runId) as { attemptIndex: number }
-      return { id, runId: r.runId, attemptIndex: out.attemptIndex, oracle: r.oracle, opId: r.opId, outcome: r.outcome,
-        reasonCode: r.reasonCode, snapshotJson: r.snapshotJson, createdAt }
-    }, { behavior: 'immediate' })
+    return this.kernelSnapshots.published(insertStoredKernelInputSnapshot(this, r))
+  }
+  /** Be told of every capsule persisted for `runId`; returns the unsubscribe. */
+  observeKernelSnapshots(runId: string, listener: KernelSnapshotListener): () => void {
+    return this.kernelSnapshots.observe(runId, listener)
   }
   /** One run's `kis_exchanges` body by digest (`null` = absent); the reader re-digests it (never trusted as stored). */
-  readKisExchange(runId: string, sha256: string): string | null {
-    const row = this.client.prepare('SELECT body FROM kis_exchanges WHERE run_id = ? AND sha256 = ?').get(runId, sha256) as
-      { body: string } | undefined
-    return row?.body ?? null
-  }
+  readKisExchange(runId: string, sha256: string): string | null { return readStoredKisExchange(this, runId, sha256) }
   /** The pass-scoped memoized form of `readKisExchange` (see `KisExchangeReader`); the caller disposes it. */
-  createKisExchangeReader(runId: string): KisExchangeReader {
-    const select = this.client.prepare('SELECT body FROM kis_exchanges WHERE run_id = ? AND sha256 = ?')
-    const bodies = new Map<string, string>()
-    let disposed = false
-    return {
-      read: sha256 => {
-        if (disposed) throw new Error('KisExchangeReader used after dispose')
-        const cached = bodies.get(sha256)
-        if (cached !== undefined) return cached
-        const row = select.get(runId, sha256) as { body: string } | undefined
-        if (row === undefined) return null
-        bodies.set(sha256, row.body)
-        return row.body
-      },
-      dispose: () => {
-        disposed = true
-        bodies.clear()
-      },
-    }
-  }
-  listKernelInputSnapshots(runId?: string): KernelInputSnapshotRow[] {
-    const cols = 'id, run_id AS runId, attempt_index AS attemptIndex, oracle, op_id AS opId, outcome, reason_code AS reasonCode, '
-      + 'snapshot_json AS snapshotJson, created_at AS createdAt FROM kernel_input_snapshots'
-    const q = runId === undefined ? this.client.prepare(`SELECT ${cols} ORDER BY run_id, attempt_index`)
-      : this.client.prepare(`SELECT ${cols} WHERE run_id = ? ORDER BY attempt_index`)
-    return (runId === undefined ? q.all() : q.all(runId)) as unknown as KernelInputSnapshotRow[]
+  createKisExchangeReader(runId: string): KisExchangeReader { return createStoredKisExchangeReader(this, runId) }
+  listKernelInputSnapshots(runId?: string, afterAttempt?: number): KernelInputSnapshotRow[] {
+    return listStoredKernelInputSnapshots(this, runId, afterAttempt)
   }
   searchExchanges(...args: Parameters<FindingsRepository['searchExchanges']>) { return this.findingsRepo.searchExchanges(...args) }
   pruneExchanges(...args: Parameters<FindingsRepository['pruneExchanges']>) { return this.findingsRepo.pruneExchanges(...args) }

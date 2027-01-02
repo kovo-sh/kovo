@@ -1,23 +1,14 @@
 /**
- * Turn-0 symbol outline + exact verification command for worker briefs (dispatch speedup).
+ * Turn-0 symbol outline for worker briefs (dispatch speedup).
  *
  * `outlineTopLevelSymbols` lists one line per top-level declaration of a leased source file with its exact 1-based
  * line range (`L12-L48 export function foo(a, b)`), from a parser-only AST (`ts.createSourceFile`, no program, no
  * typechecker), so a worker jumps straight to `sed -n 12,48p` instead of a `rg`/`cat` exploration loop. Exported
  * declarations are always listed; non-exported ones only when they declare a function, class, type or enum.
- *
- * `formatNodeTestCommand` renders the exact `node --test <files>` command over the runnable `*.test.*` files among
- * the leased paths and the direct test importers of the leased files.
+ * Rendering, and the verification command beside it, are turn0-outline-text.mts.
  */
 import ts from 'typescript-v6'
-
-export type OutlineEntry = {
-  readonly startLine: number
-  readonly endLine: number
-  readonly signature: string
-}
-
-const RUNNABLE_TEST_RE = /\.test\.[cm]?[jt]sx?$/
+import type { OutlineEntry } from './turn0-outline-text.mts'
 
 function modifierPrefix(node: ts.Node): string {
   const mods = ts.canHaveModifiers(node) ? (ts.getModifiers(node) ?? []) : []
@@ -107,16 +98,4 @@ export function outlineTopLevelSymbols(text: string, fileRel: string): OutlineEn
     entries.push({ startLine, endLine, signature })
   }
   return entries
-}
-
-export function renderOutlineEntry({ startLine, endLine, signature }: OutlineEntry): string {
-  return `  - \`L${startLine}-L${endLine}\` \`${signature}\``
-}
-
-const isRunnableTestFile = (file: string): boolean => RUNNABLE_TEST_RE.test(file)
-
-/** Exact `node --test` command over the sorted, de-duplicated runnable test files, or `null` when there are none. */
-export function formatNodeTestCommand(testFiles: readonly string[]): string | null {
-  const files = [...new Set(testFiles.filter(isRunnableTestFile))].sort()
-  return files.length ? `node --test ${files.join(' ')}` : null
 }

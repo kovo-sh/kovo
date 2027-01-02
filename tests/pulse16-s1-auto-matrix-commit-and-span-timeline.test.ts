@@ -4,22 +4,20 @@
  * showed, and no unrecorded step is ever invented.
  * Synthetic records API only.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
   CaseParty,
   DefenseCaseDoc,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
-import {
-  spanClaimSystemPromptOf,
-  spanClaimProbeOf,
-  spanClaimUserMessageOf,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
+import { NO_SIBLING_SPANS } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 
 const party = (persona: string, tenant: string): CaseParty => ({
   persona,
@@ -34,6 +32,21 @@ const leadDoc: DefenseCaseDoc = {
   operation: 'GET /api/records/:id',
   actor: P1,
   counterparty: P2,
+  preWriteOwner: 'none',
+  actorOrder: { above: [], below: [] },
+  storedExecution: 'none',
+  anonymousWrite: 'none',
+  delivery: 'none',
+  vaultMatch: 'none',
+  credentialSignIn: 'none',
+  mintedCredential: 'none',
+  gatedCredential: 'none',
+  hostMints: [],
+  suspectedGrants: [],
+  authorityGain: 'none',
+  presentedValueSources: [],
+  siblingSpans: NO_SIBLING_SPANS,
+  ...NOTHING_OMITTED,
   timeline: [
     {
       step: 1,
@@ -66,44 +79,67 @@ const leadDoc: DefenseCaseDoc = {
       step: 4,
       slot: 'probe',
       party: P1,
+      fork: 'live_target',
       status: 200,
       request: NONE,
       response: { kind: 'full', text: '{"id":5}' },
+      requestContentType: null,
+      responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
     {
       step: 2,
       slot: 'other',
       party: P1,
+      fork: 'live_target',
       status: 404,
       request: NONE,
       response: { kind: 'full', text: '{"error":1}' },
+      requestContentType: null,
+      responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
     {
       step: 1,
       slot: 'setup',
       party: P2,
+      fork: 'live_target',
       status: 200,
       request: NONE,
       response: { kind: 'full', text: '{"id":5}' },
+      requestContentType: null,
+      responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
     {
       step: 3,
       slot: 'baseline',
       party: P1,
+      fork: 'live_target',
       status: 200,
       request: NONE,
       response: { kind: 'full', text: '{"items":[],"totalCount":0}' },
+      requestContentType: null,
+      responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
   ],
   observedDenials: [
     {
       outcome: 'refused',
       refusedParty: 'self',
+      scope: 'same_object',
       operation: 'PATCH /api/records/:id',
-      refused: { party: P1, path: '/api/records/5', status: 403 },
-      served: { party: P2, path: '/api/records/5', status: 200 },
+      refused: { party: P1, path: '/api/records/5', status: 403, fork: 'live_target' },
+      served: { party: P2, path: '/api/records/5', status: 200, fork: 'live_target' },
     },
   ],
+  actorIdentity: [],
+  ownerIdentity: [],
 }
 
 describe('spanClaimProbeOf carries the host-recorded timeline and probed-object denials', () => {
@@ -119,7 +155,9 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
         '4 probe GET /api/records/5 -> 200',
       ],
     )
-    assert.deepEqual(probe.timeline[2]!.response, {
+    const listed = probe.timeline[2]!
+    assert.ok('response' in listed)
+    assert.deepEqual(listed.response, {
       kind: 'full',
       text: '{"items":[],"totalCount":0}',
     })
@@ -128,34 +166,17 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
       ['PATCH /api/records/:id'],
     )
     // The check's one user message carries those exact recorded facts.
-    const message = spanClaimUserMessageOf({
-      review: { kind: 'sealed_effect', probe },
-      scope: 'access_control',
-      violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
-      steelmanDefense: '',
-      platformGlobalAuthority: 'none' as const,
-      executedBranchData: 'tenant_private_or_state_change' as const,
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      citedSpans: [],
-    })
+    const message = policyDisclaimerPromptOf(
+      disclaimerInputOf({
+        review: { kind: 'sealed_effect', probe },
+        violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
+      }),
+      'standard',
+    ).user
     assert.ok(message.includes('"path": "/api/records/7"') && message.includes('"status": 404'))
     assert.ok(message.includes('totalCount'))
-    assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /timeline/u)
-    assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /probedObjectDenials/u)
-  })
-
-  it('the prompt keeps the rules a recorded exchange is read by', () => {
-    assert.match(
-      SPAN_CLAIM_SYSTEM_PROMPT,
-      /treats a probedObjectNotFound 404 as an authorization denial/u,
-    )
-    assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /cites an exchange the PROBE\s+does not record/u)
-    assert.match(
-      SPAN_CLAIM_SYSTEM_PROMPT,
-      /calls a peer's refusal the refusal of the probe's own party/u,
-    )
+    assert.match(POLICY_DISCLAIMER_SYSTEM_PROMPT, /timeline/u)
+    assert.match(POLICY_DISCLAIMER_SYSTEM_PROMPT, /probedObjectDenials/u)
   })
 
   it('never invents a step: a timeline row without its exchange row is dropped; no probe row -> null', () => {

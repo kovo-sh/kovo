@@ -13,11 +13,8 @@ import {
   assertLegitimateControl,
   type ControlLegitimacyExchange,
 } from '../src/server/proof-kernel/control-legitimacy.ts'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -222,7 +219,7 @@ function receiptVerdict(
     claimedDelta:
       'A tampered unsigned role cookie bypassed authentication and returned ops settings.',
   }
-  const res = verifyReceipt(receipt, { entries })
+  const res = verifyWithOwnerEvidence(receipt, { entries })
   return { confirmed: res.confirmed, reason: res.reason }
 }
 

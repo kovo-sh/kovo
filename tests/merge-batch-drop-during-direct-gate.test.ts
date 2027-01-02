@@ -3,6 +3,7 @@
  * queue before publishing, so an operator drop / hold issued WHILE the gate runs never lands:
  *   (a) red fix-forward (`defaultRedFixForwardDeps` -> `runWaivingMergeBatch --train-queue <queue>`): the emergency
  *       ticket dropped mid-gate is not published (PUBLISH_SKIPPED_DROPPED) and the waived main-red.lock stays;
+ *       held mid-gate it is not published either, and is `queued` again under its hold, not failed;
  *   (b) operator fast lane (`defaultFastLaneDeps` -> `merge-batch --admission-queue <queue>`): a hold set mid-gate
  *       (after fastLaneSkip already passed) is re-checked before the publish: nothing lands, the ticket stays queued;
  *   (c) clean twins: no drop / hold -> both land (the fix-forward clears its lock).
@@ -17,7 +18,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
-import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue.mjs'
+import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue-store.mts'
 import {
   attemptRedFixForward,
   defaultRedFixForwardDeps,
@@ -26,7 +27,7 @@ import { defaultFastLaneDeps, runFastLane } from '../scripts/lib/merge-train-sta
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const QUEUE_LIB = pathToFileURL(
-  join(import.meta.dirname, '..', 'scripts', 'lib', 'merge-train-queue.mjs'),
+  join(import.meta.dirname, '..', 'scripts', 'lib', 'merge-train-queue-store.mts'),
 ).href
 const ENV_KEYS = [
   'KOVO_STATE_DIR',
@@ -110,7 +111,8 @@ type F = ReturnType<typeof fixture>
 const ticketOf = (f: F, branch: string) => readQueue(f.file).entries.find(e => e.branch === branch)
 
 async function fixForward(f: F) {
-  const body = `source=merge_batch_main_red\nsha=${'c'.repeat(40)}\nfailed_tests=tests/x.test.ts\n`
+  const red = f.git('rev-parse', 'main') // the lock's stamp is its verdict on main's current head
+  const body = `source=merge_batch_main_red\nsha=${red}\nfailed_tests=tests/x.test.ts\n`
   assert.equal(stampRedLock(f.lockFile, body, 'create').outcome, 'created')
   const token = readRedLock(f.lockFile)!.token
   enqueueBranch(
@@ -144,6 +146,16 @@ test('(a) a fix-forward ticket dropped mid-gate is not published and the red loc
   assert.equal(f.git('rev-parse', 'main'), mainBefore, 'the dropped ticket never landed')
   assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing: the waived lock stays')
   assert.equal(ticketOf(f, 'agents/fix-a')?.state, 'superseded')
+})
+
+test('(a) a fix-forward ticket held mid-gate is not published and goes back to the queue', async t => {
+  const f = fixture(t, 'hold', 'agents/fix-a')
+  const { r, token, mainBefore, lines } = await fixForward(f)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'requeued', lines.join('\n'))
+  assert.equal(f.git('rev-parse', 'main'), mainBefore, 'the held ticket never landed')
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing: the waived lock stays')
+  const e = ticketOf(f, 'agents/fix-a')
+  assert.deepEqual([e?.state, e?.attempts, e?.failure], ['queued', 0, null])
 })
 
 test('(c) clean twin: an undropped fix-forward lands and clears its lock', async t => {

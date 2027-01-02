@@ -5,9 +5,10 @@
   "description": "R3-05 independent review rejecting FP bypass pin for EP-W1 (M2b) `sealProberCustody`, which widened the blind-issuer credit from plain GET reads to any inert method. The tenant-a member first sends an opaque reference token on its own preferences read. The tenant-b owner then issues a run-wide state-changing POST whose response is broker-cut (blind) and answered 2xx, its captured prefix opening with a structured error envelope. The prober then reads the tenant-b document by id carrying the token (200, victim canary) while an anonymous read is 401. Prober custody (`sent`) only proves the prober held the token earlier; a non-safe 2xx issuer may have committed a grant binding that token (`committed`, `mutationMayHaveCommitted`), so it is never credited. Crediting any non-redirect, cookie-free blind hop the prober pre-sent a token to would confirm; it must reject with `intervening_share_or_grant`. The 4xx refused twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/handle-veto-own-cred.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-own-cred.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

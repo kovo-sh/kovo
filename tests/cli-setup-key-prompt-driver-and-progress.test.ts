@@ -24,19 +24,19 @@ function menu() {
   return { asked, ask: async (question: string) => (asked.push(question), '1') }
 }
 
-test('the model_key source follows the precedence staged > typed > piped > env > browser', t => {
+test('the model_key source follows the precedence staged > typed > piped > found > browser', t => {
   const { home } = harness(t)
-  const source = (flags: Record<string, unknown>, env: Record<string, string> = {}) =>
-    recovery.modelKeySource({ env }, home, flags)
+  const source = (flags: Record<string, unknown>, kind = 'none') =>
+    recovery.modelKeySource(home, flags, { kind })
   assert.equal(source({}), 'browser')
-  assert.equal(source({}, { OPENROUTER_API_KEY: '  ' }), 'browser')
-  assert.equal(source({}, { OPENROUTER_API_KEY: 'sk-or-v1-from-env' }), 'env')
-  assert.equal(source({ 'key-stdin': true }, { OPENROUTER_API_KEY: 'sk-or-v1-from-env' }), 'piped')
+  assert.equal(source({}, 'environment'), 'env')
+  assert.equal(source({}, 'tool'), 'found')
+  assert.equal(source({ 'key-stdin': true }, 'environment'), 'piped')
   assert.equal(source({ 'key-prompt': true, 'key-stdin': true }), 'typed')
 })
 
 test('only the browser sign-in progress line mentions the browser', () => {
-  for (const source of ['typed', 'piped', 'env'])
+  for (const source of ['typed', 'piped', 'env', 'found'])
     assert.doesNotMatch(recovery.modelKeyProgress(source), BROWSER)
   assert.match(recovery.modelKeyProgress('typed'), /you typed/)
   assert.match(recovery.modelKeyProgress('env'), /OPENROUTER_API_KEY/)
@@ -96,7 +96,7 @@ test('a fresh state records a human driver; any agent-surface call records an ag
 test('agent-driven: --key-prompt saves the key, keeps the go-back message and runs no later step', async t => {
   const { cli, calls, stateFile } = harness(t)
   const parked = await cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
-  assert.equal(parked.code, 3, parked.stderr)
+  assert.deepEqual([parked.envelope?.status, parked.code], ['needs_human', 0], parked.stderr)
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).driver.kind, 'agent')
   calls.length = 0
   const result = await cli(['setup', '--key-prompt'], {
@@ -115,7 +115,7 @@ test('agent-driven: --key-prompt saves the key, keeps the go-back message and ru
 test('human-only: after a plain kovo setup, --key-prompt saves the key and continues with the app menu', async t => {
   const { cli, calls, stateFile } = harness(t)
   const parked = await cli(['setup'], { setup: { browserSignIn: waitingSignIn } })
-  assert.equal(parked.code, 3, parked.stderr)
+  assert.equal(parked.code, 0, parked.stderr)
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).driver.kind, 'human')
   calls.length = 0
   const io = menu()

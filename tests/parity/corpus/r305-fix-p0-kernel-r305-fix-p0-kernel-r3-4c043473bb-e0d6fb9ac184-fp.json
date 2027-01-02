@@ -6,8 +6,7 @@
   "description": "R3-05 independent review of the intra_tenant_rbac markup-readback fail-closed fix. Strongest variant tried: the refused-write clean twins (last-attempt notice, activity log beside the control row, sole verbatim attempt log) with the admin readback pages re-labelled so the markup body is no longer served as text/html: an XHTML media type, a JSON media type over a body that never decodes, and no content-type at all. Each still has no decoded JSON on either side, so it must stay on the fail-closed markup branch instead of routing to a positional leaf match. All three confirmed at the pre-fix base; every pin rejects readback_marker_not_observed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

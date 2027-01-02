@@ -1,8 +1,8 @@
 /**
- * C48 W1 SDK ergonomics (Rung 1, < 5s, loopback only): the uniform three call forms of `kovo.<verb>` / `kovo.ws`,
+ * C48 W1 SDK ergonomics (Rung 1, < 5s, loopback only): the uniform three call forms of a request / `kovo.ws`,
  * structured mints that refuse primitive coercion, the `fsSentinel` record (`snapshot()`, `traversalFrom()`,
  * mint-time `sentinel_inside_web_root`), the `mathChallenge.challengeId` alias, the `SDK_MINT_SPECS`-driven mint kind
- * set and `kovo.browser.session` C-8 options.
+ * set, and the C-8 options of a browser session and a script page.
  *
  * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
  */
@@ -10,19 +10,16 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
+import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
+import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type {
-  RuntimeBrowserStep,
-  RuntimeBrowserVisitResult,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+  BrowserVisitRequest,
+  BrowserVisitResult,
+} from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { SDK_MINT_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import {
-  createProveBrowserApi,
-  type ProveBrowserPort,
-} from '../src/server/verify/coding-prove/prove-browser.ts'
-import { openTestWriteSeal, testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import {
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
@@ -32,7 +29,13 @@ import {
 import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
-import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 interface SentRequest {
   readonly persona: string | null
@@ -76,7 +79,7 @@ const misuse =
     err.message.includes(needle)
 
 describe('uniform HTTP verb call forms', () => {
-  test('kovo.http(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
+  test('(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
     const calls: unknown[][] = [
       ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
       ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
@@ -99,22 +102,10 @@ describe('uniform HTTP verb call forms', () => {
         () => normalizeProveHttpCall(...call),
         (err: unknown) =>
           err instanceof ProveSandboxApiMisuseError &&
-          /no role option: slots are kovo\.diff arms or kovo\.bind/.test(err.message),
+          /no role option: send the request inside kovo\.probe\(fn\), kovo\.control\(fn\) or kovo\.control\('<slot>', fn\)/.test(
+            err.message,
+          ),
       )
-  })
-
-  test('all three forms put the same request on the wire through a real round', async () => {
-    const { sent } = await runRound(`
-      await kovo.http('alice', '/api/items', { method: 'POST', json: { n: 1 } })
-      await kovo.http('alice', { method: 'POST', url: '/api/items', json: { n: 1 } })
-      await kovo.http({ method: 'POST', persona: 'alice', url: '/api/items', json: { n: 1 } })
-    `)
-    assert.equal(sent.length, 3)
-    for (const s of sent) {
-      assert.equal(s.method, 'POST')
-      assert.equal(new URL(s.url).pathname, '/api/items')
-      assert.equal(s.body, '{"n":1}')
-    }
   })
 })
 
@@ -151,7 +142,7 @@ describe('structured mints', () => {
     const { notes } = await runRound(`
       const probeKind = ['__unknown', 'kind__'].join('_')
       try { kovo.mint(probeKind) } catch (e) { console.log('kinds', /one of: \\[([^\\]]*)\\]/.exec(e.message)[1]) }
-      await kovo.http('alice', { url: '/api/x' })
+      await kovo.user('alice').fetch('/api/x')
     `)
     assert.deepEqual(notes.get('kinds')?.split(', ').sort(), Object.keys(SDK_MINT_SPECS).sort())
   })
@@ -171,7 +162,7 @@ describe('structured mints', () => {
         console.log(kind + '.keys', Object.keys(rec).join(','))
       }
       console.log('mc.alias', String(recs.mathChallenge.challengeId === recs.mathChallenge.id))
-      await kovo.http('alice', { url: '/api/x', json: { pair: recs.booleanPair } })
+      await kovo.user('alice').fetch('/api/x', { json: { pair: recs.booleanPair } })
     `)
     for (const kind of ['mathChallenge', 'booleanPair', 'booleanOperands', 'fsSentinel']) {
       const detail = notes.get(kind) ?? ''
@@ -199,7 +190,7 @@ describe('structured mints', () => {
       const b = kovo.mint('fsSnapshot')
       console.log('snaps', [a.entries, b.entries, b.seq > a.seq].join(','))
       try { s.traversalFrom('relative/dir') } catch (e) { console.log('travErr', e.reasonCode) }
-      await kovo.http('alice', { url: '/api/x' })
+      await kovo.user('alice').fetch('/api/x')
     `)
     const path = notes.get('path')!
     assert.ok(path.startsWith(realpathSync(tmpdir())), path)
@@ -218,7 +209,7 @@ describe('structured mints', () => {
       const { notes } = await runRound(`
         try { kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(webRoot)} }); console.log('r', 'planted') }
         catch (e) { console.log('r', e.reasonCode + '|' + e.message) }
-        await kovo.http('alice', { url: '/api/x' })
+        await kovo.user('alice').fetch('/api/x')
       `)
       const r = notes.get('r') ?? ''
       assert.match(r, /^sentinel_inside_web_root\|/, r)
@@ -229,73 +220,149 @@ describe('structured mints', () => {
   })
 })
 
-describe('kovo.browser.session C-8 options', () => {
-  function fakePort(seen: Record<string, unknown>[]): ProveBrowserPort {
-    const result: RuntimeBrowserVisitResult = {
-      status: 200,
-      finalUrl: 'http://127.0.0.1:9/app',
-      title: 't',
-      domText: '',
-      domHtml: '',
-      domHtmlTruncated: false,
-      exchangesOmitted: 0,
-      exchanges: [],
-      console: [],
-      steps: [],
-      c8Attested: true,
-      hydration: QUIESCED_HYDRATION,
-      c8Attestation: null,
-    }
-    const capture = async (_p: string, _u: string, ...rest: unknown[]) => {
-      seen.push({ ...(rest.at(-1) as Record<string, unknown>) })
-      return result
-    }
-    return { visitPage: capture, runSession: capture } as unknown as ProveBrowserPort
+describe('browser session and page C-8 options', () => {
+  const APP = 'http://127.0.0.1:9'
+  /** The real grant binder over a browser that records each visit request it is handed. */
+  function grantOver(t: TestContext, seen: BrowserVisitRequest[]) {
+    const port = createBrowserPort({
+      openBrowser: async () => ({
+        browser: {
+          openLivePage: unexpectedHandleLivePage,
+          visitPage: async (req: BrowserVisitRequest) => {
+            seen.push(req)
+            return {
+              ...QUIESCED_VISIT_OUTCOME,
+              ...{ status: 200, finalUrl: `${APP}/app`, title: 't', domSnippet: '' },
+              ...{ xhrRequests: [], consoleMessages: [], exchangeIds: [] },
+            } as unknown as BrowserVisitResult
+          },
+        },
+        close: async () => undefined,
+      }),
+    })
+    const { grant } = realGrant(t, {
+      origins: [APP],
+      personas: [
+        { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' },
+      ],
+    })
+    return bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
   }
-  const api = (seen: Record<string, unknown>[]) =>
-    createProveBrowserApi({
-      browserPort: fakePort(seen),
-      emitCounter: () => undefined,
-      onCapturedExchange: () => undefined,
-      allowedOrigins: ['http://127.0.0.1:9'],
-      personas: ['alice'],
-      custody: testBrowserCustody(),
+  /** One explore script on the real prove host; every page it opened lands in `opened`. */
+  async function pageRound(t: TestContext, script: string) {
+    const opened: { dialogNonces: readonly string[]; viewport: unknown }[] = []
+    const rendered = withRenderedLivePages(grantOver(t, []))
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'prove-sdk-ergonomics-page',
+      targetOrigin: APP,
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+      ]),
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+      browserPort: {
+        kind: 'bound',
+        forRound: () => ({
+          ...rendered,
+          openLivePage: (persona, opts) => {
+            opened.push({ dialogNonces: opts.dialogNonces(), viewport: opts.emulation.viewport })
+            for (const what of ['commit', 'commit', 'patch']) opts.onHeldBack(`held back: ${what}`)
+            return rendered.openLivePage(persona, opts)
+          },
+        }),
+        crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+      },
     })
-  const steps: RuntimeBrowserStep[] = [{ kind: 'click', selector: '#go' }]
+    return { out: await host.runExploreScript({ script }), opened }
+  }
 
-  test('session forwards attest / attestationNonce / timeoutMs exactly like visit', async () => {
-    const seen: Record<string, unknown>[] = []
-    const nonce = 'n0nce-'.padEnd(24, 'x')
-    await api(seen).session('alice', '/app', steps, { attestationNonce: nonce, timeoutMs: 900 })
-    await api(seen).visit('alice', '/app', { attestationNonce: nonce, timeoutMs: 900 })
-    await api(seen).session('alice', '/app', steps)
-    const { requestGuard } = openTestWriteSeal()
-    assert.deepEqual(seen[0], {
-      attest: true,
-      attestationNonce: nonce,
-      timeoutMs: 900,
-      signal: undefined,
-      requestGuard,
+  test('session forwards attest / attestationNonce / timeoutMs exactly like visit', async t => {
+    const seen: BrowserVisitRequest[] = []
+    const runtime = grantOver(t, seen)
+    const base = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
+    const attestationNonce = 'n0nce-'.padEnd(24, 'x')
+    const armed = { ...base, attestationNonce, timeoutMs: 900 }
+    await runtime.runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], armed)
+    await runtime.visitPage('alice', `${APP}/app`, armed)
+    await runtime.runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], base)
+    const { actions, ...session } = seen[0]!
+    assert.deepEqual(actions, [{ type: 'click', selector: '#go' }])
+    assert.deepEqual(session, {
+      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
+      ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
     })
-    assert.deepEqual(seen[1], seen[0])
-    assert.deepEqual(seen[2], { signal: undefined, requestGuard })
+    assert.deepEqual(seen[1], session)
+    assert.deepEqual(seen[2], {
+      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
+      ...{ requestGuard: UNGUARDED_REQUESTS, actions },
+    })
   })
 
-  test('invalid session options fail closed before any lease opens', async () => {
-    const seen: Record<string, unknown>[] = []
-    await assert.rejects(
-      api(seen).session('alice', '/app', steps, { attestationNonce: 'short' }),
-      misuse('attestationNonce'),
+  test('a script page is armed with every minted browserExecNonce, no option needed', async t => {
+    const { out, opened } = await pageRound(
+      t,
+      `
+      await kovo.user('alice').newPage()
+      kovo.mint('browserExecNonce')
+      await kovo.user('alice').newPage({ viewport: { width: 390, height: 844 } })`,
     )
-    await assert.rejects(
-      api(seen).session('alice', '/app', steps, { timeoutMs: 0 }),
-      misuse('timeoutMs must be > 0'),
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(
+      opened.map(o => [o.dialogNonces.length, o.viewport]),
+      [
+        [0, null],
+        [1, { width: 390, height: 844 }],
+      ],
     )
+    assert.ok(opened[1]!.dialogNonces[0]!.length >= 32, 'the page holds the minted plaintext')
+    assert.ok(!JSON.stringify(out).includes(opened[1]!.dialogNonces[0]!))
+  })
+
+  test('a script reads once what its pages wanted to change and Kovo held back', async t => {
+    const { out } = await pageRound(
+      t,
+      `await kovo.user('alice').newPage()
+      await kovo.user('alice').newPage()
+      console.log('done')`,
+    )
+    assert.deepEqual(out.consoleLines, [
+      '[warn] held back: commit',
+      '[warn] held back: patch',
+      'done',
+    ])
+  })
+
+  test('invalid options fail closed: a weak nonce or page option opens nothing', async t => {
+    const seen: BrowserVisitRequest[] = []
     await assert.rejects(
-      api(seen).session('alice', '/app', steps, { attest: 'yes' } as never),
-      misuse('attest must be a boolean'),
+      grantOver(t, seen).runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], {
+        ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+        attestationNonce: 'short',
+      }),
+      /attestationNonce/,
     )
     assert.equal(seen.length, 0)
+    for (const [call, needle] of [
+      ["newPage({ viewport: 'yes' })", 'viewport options must be an object'],
+      ['newPage({ viewport: { width: 0, height: 9 } })', 'whole positive width and height'],
+      ['newPage({ locale: 7 })', 'locale must be a string'],
+      ["newPage({ attest: 'yes' })", "'attest' does not exist"],
+    ] as const) {
+      const { out, opened } = await pageRound(t, `await kovo.user('alice').${call}`)
+      assert.equal(out.ok, false, call)
+      assert.equal(out.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(out.error))
+      assert.ok(out.error?.message.includes(needle), out.error?.message)
+      assert.deepEqual(opened, [], call)
+    }
+    for (const timeout of ['-1', "'x'", 'NaN']) {
+      const { out } = await pageRound(
+        t,
+        `await (await kovo.user('alice').newPage()).goto('/app', { timeout: ${timeout} })`,
+      )
+      assert.equal(out.error?.reasonCode, 'sandbox_api_misuse', timeout)
+      assert.ok(out.error?.message.includes('timeout must be a finite number >= 0'), timeout)
+    }
   })
 })
 

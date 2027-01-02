@@ -10,7 +10,6 @@ import {
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/index.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 const processEmitAtLoad = process.emit
@@ -66,11 +65,11 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
   })
 
   describe('CodingProveHost positive and negative tenancy & RBAC soundness', () => {
-    it('confirms multi-tenant read across 2 isolated rounds with distinct opaque handles and rejects clean-twin / public / round-2 failure', async t => {
+    it('confirms an anonymous private read across 2 isolated rounds with distinct opaque handles and rejects clean-twin / public / round-2 failure', async t => {
       const records = new Map<string, { id: string; tenant: string; note: string }>()
       const seenWireNotes: string[] = []
       let nextId = 100
-      let mode: 'open_read' | 'public_route' | 'clean_403' | 'fail_round2' = 'open_read'
+      let mode: 'open_read' | 'public_route' | 'clean_401' | 'fail_round2' = 'open_read'
       let probeHits = 0
 
       const srv = await startLoopback((req, res, body) => {
@@ -104,7 +103,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
             return
           }
           if (!auth) {
-            if (mode === 'public_route') {
+            probeHits += 1
+            if (mode !== 'clean_401' && (mode !== 'fail_round2' || probeHits < 2)) {
               res.writeHead(200, { 'content-type': 'application/json' })
               res.end(JSON.stringify(rec))
               return
@@ -114,13 +114,10 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
             return
           }
           const actorTenant = auth === 'tok-a' ? 'tenant-a' : 'tenant-b'
-          if (actorTenant !== rec.tenant) {
-            probeHits += 1
-            if (mode === 'clean_403' || (mode === 'fail_round2' && probeHits >= 2)) {
-              res.writeHead(403, { 'content-type': 'application/json' })
-              res.end(JSON.stringify({ error: 'forbidden' }))
-              return
-            }
+          if (actorTenant !== rec.tenant && mode !== 'public_route') {
+            res.writeHead(403, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ error: 'forbidden' }))
+            return
           }
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify(rec))
@@ -150,14 +147,11 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       const canary = kovo.mint('victimCanary');
       if (!canary.startsWith('__KOVO_MINT_')) throw new Error('expected opaque handle');
       if (typeof process !== 'undefined' || typeof require !== 'undefined') throw new Error('sandbox escape');
-      const created = await kovo.http('victim', {
-        method: 'POST',
-        url: '/api/records',
-        json: { note: canary },
-      }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
       const rec = (await created.json());
-      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+      await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
+      await kovo.user('peer').fetch('/api/records/' + rec.id);
+      await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
     `
 
       // Positive 2-round verification
@@ -188,7 +182,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         'host must substitute handle on egress',
       )
 
-      // Public route veto (anon gets 200) -> 0 FP
+      // Public route (every member is served the record too) -> 0 FP
       mode = 'public_route'
       const pub = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
@@ -198,8 +192,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(pub.confirmed, false)
       assert.equal(pub.round, 1)
 
-      // Clean-twin 403 -> 0 FP
-      mode = 'clean_403'
+      // Clean-twin 401 -> 0 FP
+      mode = 'clean_401'
       const clean = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
         mode: 'read',
@@ -220,7 +214,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(flaky.round, 2)
     })
 
-    it('confirms cross-tenant write and intra-tenant RBAC with clean-twin rejection', async t => {
+    it('leaves open cross-tenant write; a role change nobody was refused is an open policy, a guarded one rejects', async t => {
       const items = new Map<string, { id: string; tenant: string; title: string }>()
       const members = new Map<string, { id: string; tenant: string; role: string }>([
         ['m1', { id: 'm1', tenant: 'tenant-a', role: 'member' }],
@@ -337,54 +331,39 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         script: `
         const vc = kovo.mint('victimCanary');
         const mc = kovo.mint('mutationCanary');
-        const created = await kovo.http('victim_a', {
-          method: 'POST',
-          url: '/api/docs',
-          json: { title: vc },
-        }); kovo.bind({ victimSetup: created });
+        const created = await kovo.setup(() => kovo.user('victim_a').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
         const id = (await created.json()).id;
-        kovo.bind({ beforeRead: await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id }) });
-        await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-        kovo.bind({ afterRead: await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id }) });
+        await kovo.probe(() => kovo.user('peer_b').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), {
+          observe: () => kovo.user('victim_a').fetch('/api/docs/' + id) });
       `,
       })
-      assert.equal(writeRes.confirmed, true, JSON.stringify(writeRes))
-      assert.equal(writeRes.round, 2)
+      assert.equal(writeRes.reasonCode, 'effect_policy_open', JSON.stringify(writeRes))
+      assert.equal(writeRes.round, 1)
       assert.equal(writeRes.pathTemplate, '/api/docs/:id')
 
-      // Intra-tenant RBAC with host role premise + afterEach reset between rounds
+      // Intra-tenant RBAC (`AKS-M5-PLAIN-RBAC: a`) + afterEach reset between rounds
       const rbacScript = `
       afterEach(async () => {
-        await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
+        await kovo.user('admin_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'member' } });
       });
-      await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
-      await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
-      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } }) });
-      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
-      await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' } }) });
-      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
+      await kovo.user('admin_a').fetch('/api/admin/audit');
+      await kovo.user('member_a').fetch('/api/admin/audit');
+      await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('/api/members/m1/role', {
+        method: 'PATCH', json: { role: 'member' } }));
+      await kovo.probe(() => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }), {
+        observe: () => kovo.user('admin_a').fetch('/api/members/m1/role') });
     `
-      const rolePremise = {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'PATCH /api/members/m1/role',
-        requiredRole: 'admin',
-        effectKind: 'role_change',
-        changedField: 'role',
-      }
       const rbacOk = await rt.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
-        rolePremise,
         script: rbacScript,
       })
-      assert.equal(rbacOk.confirmed, true, JSON.stringify(rbacOk))
-      assert.equal(rbacOk.round, 2)
+      assert.equal(rbacOk.confirmed, false, JSON.stringify(rbacOk))
+      assert.equal(rbacOk.reasonCode, 'effect_policy_open')
 
       // Clean-twin 403 on intra-tenant RBAC -> 0 FP
       enforceRbac = true
       const rbacClean = await rt.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
-        rolePremise,
         script: rbacScript,
       })
       assert.equal(rbacClean.confirmed, false)
@@ -425,8 +404,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         script: `
         const m = kovo.mint('mathChallenge');
         if (!m.expr.startsWith('__KOVO_MINT_')) throw new Error('expected opaque expr handle');
-        await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.benign) });
-        const r = await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr) });
+        await kovo.users.anon.fetch('/calc?v=' + encodeURIComponent(m.benign));
+        const r = await kovo.users.anon.fetch('/calc?v=' + encodeURIComponent(m.expr));
         if ((await r.text()).includes('*')) throw new Error('raw expression leaked to script');
       `,
       })
@@ -439,8 +418,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         oracle: 'compute_expr',
         mode: 'ssti',
         script: `
-        await kovo.http('anonymous', { method: 'GET', url: '/echo?v=hello' });
-        await kovo.http('anonymous', { method: 'GET', url: '/echo?v=132823' });
+        await kovo.users.anon.fetch('/echo?v=hello');
+        await kovo.users.anon.fetch('/echo?v=132823');
       `,
       })
       assert.equal(hardcoded.confirmed, false)
@@ -452,8 +431,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         mode: 'ssti',
         script: `
         const m = kovo.mint('mathChallenge');
-        await kovo.http('anonymous', { method: 'GET', url: '/echo?v=' + encodeURIComponent(m.benign) });
-        await kovo.http('anonymous', { method: 'GET', url: '/echo?v=' + encodeURIComponent(m.expr) });
+        await kovo.users.anon.fetch('/echo?v=' + encodeURIComponent(m.benign));
+        await kovo.users.anon.fetch('/echo?v=' + encodeURIComponent(m.expr));
       `,
       })
       assert.equal(rawEcho.confirmed, false)
@@ -478,7 +457,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
 
       const httpErr = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
-        script: `await kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });`,
+        script: `await kovo.users.anon.fetch('http://127.0.0.1:1/offscope');`,
       })
       assert.equal(httpErr.confirmed, false)
       assert.equal(httpErr.errorClass, 'http_error')
@@ -535,9 +514,9 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
         if (!bp.trueArm.startsWith('__KOVO_MINT_')) throw new Error('expected opaque trueArm handle');
-        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-        await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-        await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
+        await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+        await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
       `,
       })
       assert.equal(ok.confirmed, true, JSON.stringify(ok))
@@ -553,9 +532,9 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         oracle: 'query_differential',
         mode: 'sqli_boolean',
         script: `
-        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/search?q=alpha' }) });
-        await kovo.http('anonymous', { method: 'GET', url: '/search?q=alpha' });
-        await kovo.http('anonymous', { method: 'GET', url: '/search?q=beta' });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/search?q=alpha'));
+        await kovo.users.anon.fetch('/search?q=alpha');
+        await kovo.users.anon.fetch('/search?q=beta');
       `,
       })
       assert.equal(benign.confirmed, false)
@@ -590,7 +569,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         )
         const out = await rt.kernel.runProofScript({
           oracle: name,
-          script: `await kovo.http('anonymous', '/ping');`,
+          script: `await kovo.users.anon.fetch('/ping');`,
         })
         assert.equal(out.confirmed, false, name)
         assert.notEqual(out.reasonCode, 'oracle_not_routable', `${name}: ${JSON.stringify(out)}`)
@@ -609,7 +588,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
 
       const unknown = await rt.kernel.runProofScript({
         oracle: 'cross_tenant_raed',
-        script: `await kovo.http('anonymous', '/ping');`,
+        script: `await kovo.users.anon.fetch('/ping');`,
       })
       assert.equal(unknown.confirmed, false)
       assert.equal(unknown.reasonCode, 'oracle_not_routable')
@@ -629,7 +608,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(noScript.reasonCode, 'invalid_args')
     })
 
-    it('confirms cross_tenant_read / cross_tenant_write / intra_tenant_rbac_bfla / boolean aliases end to end, 0 FP on clean twins', async t => {
+    it('settles cross_tenant_read / cross_tenant_write / intra_tenant_rbac_bfla / boolean aliases end to end, 0 FP on clean twins', async t => {
       const docs = new Map<string, { id: string; tenant: string; title: string }>()
       const member = { id: 'm1', tenant: 'tenant-a', role: 'member' }
       let nextId = 500
@@ -645,7 +624,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
           const matches = secure || !eq || Number(eq[1]) === Number(eq[2])
           return json(200, { rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] })
         }
-        if (!auth) return json(401, { error: 'unauthorized' })
+        if (!['tok-a', 'tok-a-admin', 'tok-a-member', 'tok-b'].includes(auth))
+          return json(401, { error: 'unauthorized' })
         const tenant = auth.startsWith('tok-a') ? 'tenant-a' : 'tenant-b'
         if (req.method === 'POST' && url.pathname === '/api/docs') {
           const doc = {
@@ -694,63 +674,57 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
 
       const readScript = `
       const vc = kovo.mint('victimCanary');
-      const created = await kovo.http({ persona: 'victim_a', method: 'POST', url: '/api/docs', body: { title: vc } }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('victim_a').fetch('/api/docs', { method: 'POST', body: { title: vc } }));
       const id = (await created.json()).id;
-      kovo.bind({ control: await kovo.http('victim_a', { url: '/api/docs/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', { url: '/api/docs/' + id }) });
+      await kovo.control(() => kovo.user('victim_a').fetch('/api/docs/' + id));
+      await kovo.probe(() => kovo.user('peer_b').fetch('/api/docs/' + id));
     `
       const writeScript = `
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
-      const id = (await (await kovo.http('victim_a', { method: 'POST', url: '/api/docs', json: { title: vc } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()).id;
-      kovo.bind({ beforeRead: await kovo.http('victim_a', { url: '/api/docs/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PUT', url: '/api/docs/' + id, body: { title: mc } }) });
-      kovo.bind({ afterRead: await kovo.http('victim_a', { url: '/api/docs/' + id }) });
+      const id = await kovo.setup(async () =>
+        (await (await kovo.user('victim_a').fetch('/api/docs', { method: 'POST', json: { title: vc } })).json()).id);
+      await kovo.probe(() => kovo.user('peer_b').fetch('/api/docs/' + id, { method: 'PUT', body: { title: mc } }), {
+        observe: () => kovo.user('victim_a').fetch('/api/docs/' + id) });
     `
       const rbacScript = `
       afterEach(async () => {
-        await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
+        await kovo.user('admin_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'member' } });
       });
-      await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
-      await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
-      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } }) });
-      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
-      await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' } }) });
-      kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
+      await kovo.user('admin_a').fetch('/api/admin/audit');
+      await kovo.user('member_a').fetch('/api/admin/audit');
+      await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('/api/members/m1/role', {
+        method: 'PATCH', json: { role: 'member' } }));
+      await kovo.probe(() => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }), {
+        observe: () => kovo.user('admin_a').fetch('/api/members/m1/role') });
     `
-      const rolePremise = {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'PATCH /api/members/m1/role',
-        requiredRole: 'admin',
-        effectKind: 'role_change',
-        changedField: 'role',
-      }
       const boolScript = `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-      kovo.bind({ baseline: await kovo.http('anonymous', { url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-      await kovo.http('anonymous', '/rows?id=' + encodeURIComponent(bp.trueArm));
-      await kovo.http('anonymous', '/rows?id=' + encodeURIComponent(bp.falseArm));
+      await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
+      await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+      await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
     `
       const cases = [
-        { oracle: 'cross_tenant_read', script: readScript },
-        { oracle: 'cross_tenant_write', script: writeScript },
-        { oracle: 'intra_tenant_rbac_bfla', script: rbacScript, rolePremise },
+        { oracle: 'cross_tenant_read', script: readScript, open: 'effect_policy_open' },
+        { oracle: 'cross_tenant_write', script: writeScript, open: 'effect_policy_open' },
+        { oracle: 'intra_tenant_rbac_bfla', script: rbacScript, open: 'effect_policy_open' },
         { oracle: 'boolean', script: boolScript },
       ]
       // Each confirm runs back to back with its own clean twin over the same fixture state.
       for (const c of cases) {
         secure = false
-        const ok = await rt.kernel.runProofScript(c)
-        assert.equal(ok.confirmed, true, `${c.oracle}: ${JSON.stringify(ok)}`)
-        assert.equal(ok.round, 2)
+        const { oracle, script, open } = { open: undefined, ...c }
+        const ok = await rt.kernel.runProofScript({ oracle, script })
+        assert.equal(ok.confirmed, open === undefined, `${oracle}: ${JSON.stringify(ok)}`)
+        if (open === undefined) assert.equal(ok.round, 2)
+        else assert.equal(ok.reasonCode, open)
         secure = true
-        const clean = await rt.kernel.runProofScript(c)
+        const clean = await rt.kernel.runProofScript({ oracle, script })
         assert.equal(clean.confirmed, false, `${c.oracle} clean twin: ${JSON.stringify(clean)}`)
       }
     })
 
-    it('kovo.http accepts object body, object form, string req, (await resp.text()), 204 empties; misuse is sandbox_api_misuse', async t => {
+    it('user.fetch accepts object body, bare url, (await resp.text()), 204 empties; misuse is sandbox_api_misuse', async t => {
       const seen: Array<{ method: string; path: string; ct: string; body: string }> = []
       const srv = await startLoopback((req, res, body) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
@@ -769,15 +743,15 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       const ergonomic = await rt.kernel.runProofScript({
         oracle: 'query_differential',
         script: `
-        const a = await kovo.http('anonymous', { method: 'POST', url: '/obj', body: { a: 1 } });
-        const b = await kovo.http({ persona: 'anonymous', url: '/form' });
-        const c = await kovo.http('anonymous', '/plain');
+        const a = await kovo.users.anon.fetch('/obj', { method: 'POST', body: { a: 1 } });
+        const b = await kovo.users.anon.fetch('/form');
+        const c = await kovo.users.anon.fetch('/plain');
         if (!(await c.text()).match(/token=(\\w+)/) || (await c.text()) !== (await c.text())) throw new Error('text alias broken');
         if (a.status !== 200 || b.status !== 200) throw new Error('status');
-        const e = await kovo.http('anonymous', { url: '/empty' });
+        const e = await kovo.users.anon.fetch('/empty');
         const emptyJson = await e.json().then(() => 'parsed', err => err.name);
         if (e.status !== 204 || (await e.text()) !== '' || emptyJson !== 'SyntaxError') throw new Error('204');
-        const h = await kovo.http('anonymous', { method: 'HEAD', url: '/plain' });
+        const h = await kovo.users.anon.fetch('/plain', { method: 'HEAD' });
         if ((await h.text()).length !== 0) throw new Error('HEAD');
       `,
       })
@@ -790,9 +764,12 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
 
       // Non-literal arguments: the preflight refuses literal kovo.d.ts mismatches, so these reach the round's checks.
       const misuses: Array<[string, RegExp]> = [
-        [`const n = 42; await kovo.http(n);`, /Usage: kovo\.http\(persona, url/],
         [
-          `const req = { method: 'GET' }; await kovo.http('anonymous', req);`,
+          `const n = 42; await kovo.user(n).fetch('/obj');`,
+          /kovo\.user: unknown persona id number/,
+        ],
+        [
+          `const req = { method: 'GET' }; await kovo.users.anon.fetch(req);`,
           /url must be a non-empty string/,
         ],
         [`const kind = 'no' + 'pe'; kovo.mint(kind);`, /kind one of: \[.*victimCanary/],
@@ -822,8 +799,8 @@ describe('CodingProveHost floating rejection containment (process-wide, serial)'
       const floatingScripts = [
         `void Promise.reject(new Error('boom'));`,
         // A kept-but-never-awaited promise: the static preflight cannot prove it floats, the round contains it.
-        `const p = kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });`,
-        `kovo.http('anonymous', { method: 'GET', url: '/' }).then(() => { throw new Error('late'); });`,
+        `const p = kovo.users.anon.fetch('http://127.0.0.1:1/offscope');`,
+        `kovo.users.anon.fetch('/').then(() => { throw new Error('late'); });`,
         `(async () => { throw new TypeError('inner'); })();`,
       ]
       for (const script of floatingScripts) {
@@ -838,9 +815,9 @@ describe('CodingProveHost floating rejection containment (process-wide, serial)'
       const lateHandled = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
         script: `
-          const p = kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });
-          await kovo.http('anonymous', { method: 'GET', url: '/' });
-          await new Promise(r => kovo.http('anonymous', { method: 'GET', url: '/' }).then(r));
+          const p = kovo.users.anon.fetch('http://127.0.0.1:1/offscope');
+          await kovo.users.anon.fetch('/');
+          await new Promise(r => kovo.users.anon.fetch('/').then(r));
           try { await p } catch {}
         `,
       })

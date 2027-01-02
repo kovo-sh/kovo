@@ -10,7 +10,14 @@ import {
   VaultCookieReissueLedger,
 } from './broker-vault-cookie-samesite.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
-import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { projectRedactedPath } from '../../core/redact/redact-path-projection.ts'
+import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { splitResponseCookies } from './broker-token-alone.ts'
+import {
+  companionRequestOf,
+  isUnnamedAnswer,
+  splitRenewalProofSetCookies,
+} from './broker-renewal-proof.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -23,6 +30,8 @@ import {
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
+import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
+import { personaRequestOf } from './renewed-cookie-lineage.ts'
 import { projectWireFraming } from './broker-wire-framing.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
@@ -40,10 +49,17 @@ import {
   hardMaxBodyBytes,
   normalizeRunKey,
 } from './broker-types.ts'
-import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
-import { headerCI } from '../../core/http/header-read.ts'
-import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
+import { vaultWritesOf } from './broker-jar-vault-write.ts'
+import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
+import {
+  captureJarCookiesAndCsrf,
+  discardedCookieSecrets,
+  type JarCaptureOpts,
+} from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
+import { VAULT_SECRET_CARRIED_EVENT, vaultSecretAbsentFrom } from './broker-redeemed-admission.ts'
+import { targetCopyOf } from './broker-redeemed-tokens.ts'
+import { withheldPersonaHeaders } from './broker-document-navigation.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
 import { forkHopSessionOf } from './broker-fork-session.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -75,17 +91,32 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     method: BrokerHttpRequest['method'],
     body: string | Buffer | undefined,
   ): void {
+    // Asked with some of its cookies left out, the app may answer as to a new visitor: the jar keeps the session it has.
+    if (isUnnamedAnswer(s.companionProof, s.response)) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
+    }
     // DJ-RCP S2 (CE-22): the persona's `principalEpoch` already moved at this hop's wire settle on ANY `Set-Cookie`
     // (`stampHopJarLineage`), jar-less and `frozen_jar` hops included; a cut raw line leaves the jar state unattested.
     if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
-    if (s.includePersona && s.personaHandle) {
+    const holder = s.replaceableLogin?.persona
+    if (holder) {
       const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
         name: i.entry.cookie.name,
         value: i.action === 'delete' ? '' : i.entry.cookie.value,
         sameSite: i.entry.cookie.sameSite,
       }))
-      const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
-      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
+      const records = holder.session?.bundle?.cookies
+      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', holder.handle, records, issued)
+    }
+    if (s.discardResponseCookies) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
+    }
+    // A baseline page that refused the persona may hand it a visitor's cookie: its jar keeps the session it has.
+    if (s.identityBaseline && s.includePersona && !isHttp2xxStatus(s.response.status)) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
     }
     if (s.jar) {
       const opts: JarCaptureOpts = {
@@ -93,14 +124,26 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         wasMutating: this.isMutatingMethod(method, typeof body === 'string' ? body : undefined),
         ...{ retiredSecrets: [], transientSecrets: [] },
       }
-      const captured = {
-        mediaType: s.obs.mediaType,
-        text: capturedBodyText(readCompleteBrokerBody(s.response)),
-      }
+      const only = s.renewalProofOnlyCookies
+      // A proof hop's answer brings no anti-forgery token either: neither its body nor its other headers are read.
+      const captured =
+        only === null
+          ? {
+              mediaType: s.obs.mediaType,
+              text: capturedBodyText(readCompleteBrokerBody(s.response)),
+            }
+          : { mediaType: '', text: '' }
       const host = this.jarCaptureHost()
-      const { jar, url, response, vaultCookies } = s
-      const vaultAt = personaVaultCookiesAtPath(s, grant)
-      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)
+      const { jar, url, vaultCookies } = s
+      const { headers, status } = s.response
+      const { stored, refused } =
+        only === null
+          ? splitResponseCookies(s.crossSite, headers, url)
+          : splitRenewalProofSetCookies(only, status, headers, url)
+      s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
+      const response = { ...s.response, headers: stored }
+      const writes = vaultWritesOf(s)
+      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, writes, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
     }
   }
@@ -115,15 +158,56 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     s: ExchangeHopState,
     req: BrokerHttpRequest,
     grant: Grant,
+    method: string,
     secrets: readonly NamedSecret[],
   ): HopWireAuthInput {
     const personaHandle = s.personaHandle
     return {
       ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
+      // A followed hop that still writes re-sends the exchange's own body; one that dropped it is a `GET`.
+      request: s.companionProof
+        ? companionRequestOf(s.companionProof, s.response)
+        : s.identityBaseline
+          ? { kind: 'identity_baseline', isOwnPage: asksOwnVerifyPage(s, req, grant) }
+          : personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
       nowMs: this.now(),
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,
     }
+  }
+
+  /**
+   * Whether no hop of the exchange carried a persona vault secret on any carrier (`vaultSecretAbsentFrom`). A persona's
+   * own request always reads `false`: its credential may ride a jar rotation the vault no longer spells.
+   */
+  private attestVaultSecretAbsent(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    redirectPaths: readonly string[],
+  ): boolean {
+    if (s.includePersona) return false
+    const absent = vaultSecretAbsentFrom(
+      {
+        headers: { ...req.headers, ...s.outboundHeaders },
+        urls: [
+          new URL(req.pathAndQuery, s.url),
+          s.url,
+          ...redirectPaths.map(path => new URL(path, s.url)),
+        ],
+        body: s.wireRequestBody,
+      },
+      this.personaVaultValues(req, grant),
+    )
+    const runKey = this.resolveScopeRunKey(req, grant)
+    if (!absent)
+      (this.options.storage ?? grant.storage)?.event(
+        runKey === 'default' ? null : runKey,
+        VAULT_SECRET_CARRIED_EVENT,
+        'An anonymous request carried a persona vault secret, or a body the host cannot read.',
+        { runId: runKey },
+      )
+    return absent
   }
 
   /**
@@ -136,6 +220,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     req: BrokerHttpRequest,
     grant: Grant,
     hops: {
+      /** The method the final hop sent. */
+      method: string
       redirectOrigins: string[]
       redirectPaths: readonly string[]
       redirectOutcome: RedirectOutcome
@@ -149,6 +235,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     },
   ): BrokerExchangeResult {
     const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
+    // A made-up account is nobody: its exchange names no persona and attests no persona credential.
+    const isNobody = s.isMadeUpTwin
     const vaultCookieSameSite = attestVaultCookieSameSite({
       vaultCookieNames: s.wireCredentialProvenance.vaultCookieNames,
       vaultCookies: s.vaultCookies,
@@ -230,24 +318,42 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       rawResponseHeaders: response.headers,
       rawBody,
     })
-    const hopInput = this.hopWireAuthInput(s, req, grant, effectiveSecrets)
+    const hopInput = this.hopWireAuthInput(s, req, grant, hops.method, effectiveSecrets)
     // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
-    const { wireAuth, armIdentity } = projectHopWireAuth(
+    const { wireAuth: projected, armIdentity: hopIdentity } = projectHopWireAuth(
       this.wireAuthCustody,
       store,
       runKey,
       hopInput,
       hops.redirectHopArmIdentities,
     )
+    const armIdentity = isNobody
+      ? freezeHostArmIdentity({ kind: 'unattested', reason: 'ambiguous_source' })
+      : hopIdentity
+    const speaker: ExchangeHopState = isNobody
+      ? {
+          ...{ ...s, includePersona: false, personaHandle: undefined },
+          wireCredentialProvenance: { ...s.wireCredentialProvenance, personaHandle: null },
+        }
+      : s
+    const vaultSecretAbsent = this.attestVaultSecretAbsent(s, req, grant, hops.redirectPaths)
+    const wireAuth = { ...projected, vaultSecretAbsent }
+    const answer = {
+      ...{ method: hops.method, status: response.status, mediaType: obs.mediaType, body: rawBody },
+      isCredentialFree: vaultSecretAbsent && projected.wireCredentialAtoms.length === 0,
+    }
+    this.appShippedValues.observe(runKey, targetCopyOf(req), answer, grant.personas?.values() ?? [])
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
       outboundHeaders,
       s.wireCredentialProvenance.vaultHeaderNames,
     )
+    // Not gated on `includePersona`: a load that lost its only credential no longer speaks for its persona.
+    const withheld = withheldPersonaHeaders(req, s.effectivePersona.personaHeaders)
     const sseOpen = {
       log: this.wireEventLogs.logFor(runKey),
       exchangeId: randomUUID(),
-      url: redact(`${url.origin}${url.pathname}`, effectiveSecrets),
+      url: projectRedactedPath(`${url.origin}${url.pathname}`, effectiveSecrets),
       status: response.status,
     }
     sseOpen.log.recordHttpExchangeEvent({
@@ -255,7 +361,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       method: req.method,
       url: sseOpen.url,
       status: response.status,
-      personaHandle: personaHandle ?? null,
+      personaHandle: speaker.personaHandle ?? null,
       credentialFingerprint: principalCredentialFingerprint,
     })
     const reqPlane = scrubOutboundRequestPlane({
@@ -265,6 +371,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: personaHandle ?? null,
       provenance: s.wireCredentialProvenance,
     })
+    // The paths below are evidence: `redact()` keeps a signature the kernel compares. Readers that show or join them project
+    // them (`projectRedactedPath`), which gives the key the wire event above carries.
     const result: BrokerExchangeResult = {
       origin: s.initialOrigin,
       finalOrigin: url.origin,
@@ -280,7 +388,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
             },
       method: req.method,
       pathAndQuery: redact(req.pathAndQuery, effectiveSecrets),
-      personaHandle: personaHandle ?? null,
+      personaHandle: speaker.personaHandle ?? null,
       status: response.status,
       mediaType: obs.mediaType,
       reqHeaders: brokerHeaderFields(reqPlane.headers),
@@ -303,10 +411,10 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
       ),
       durationMs: this.now() - s.started,
-      wireCredentialProvenance: s.wireCredentialProvenance,
+      wireCredentialProvenance: speaker.wireCredentialProvenance,
       csrfWireCarriers: hops.csrfCarriers,
       csrfWireBinding: hops.csrfWireBinding,
-      ...(reqPlane.credentialFingerprint !== null
+      ...(reqPlane.credentialFingerprint !== null && !isNobody
         ? { credentialFingerprint: reqPlane.credentialFingerprint }
         : {}),
       principalCredentialFingerprint,
@@ -316,10 +424,13 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       observation: obs,
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
-      jarLineage: this.mintExchangeJarLineage(s, runKey),
+      ...(s.sessionDoubt ? { sessionDoubt: true } : {}),
+      ...(withheld.length > 0 ? { withheldPersonaHeaders: withheld } : {}),
+      ...(s.personaSession ? { personaSession: s.personaSession } : {}),
+      jarLineage: this.mintExchangeJarLineage(speaker, runKey),
       wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),
       ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
-      ...(req.forkDial ? { forkSession: forkHopSessionOf(req.forkDial, s) } : {}),
+      ...(req.forkDial ? { forkSession: forkHopSessionOf(req.forkDial, speaker) } : {}),
       ...(response.setCookieLineTruncated === true
         ? { responseSetCookieHeaderTruncated: true }
         : {}),
@@ -354,21 +465,10 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
   }
 }
 
-/**
- * The vault cookies the exchange's persona presents to a path of the current origin; none once a redirect left the
- * initial origin (the vault credential never rides there, so no write there rotates it).
- */
-function personaVaultCookiesAtPath(
-  s: ExchangeHopState,
-  grant: Grant,
-): (cookiePath: string) => ReadonlyMap<string, string> {
-  if (!s.includePersona || s.url.origin !== s.initialOrigin) return () => new Map()
-  const credential = {
-    personaCookieRaw: headerCI(s.personaHeaders ?? {}, 'cookie'),
-    persona: s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined,
-    login: s.effectivePersona,
-  }
-  return cookiePath => vaultCookiesAt(credential, cookiePath).cookies
+/** Whether an identity baseline read asks the page its own persona's sign-in is checked on. */
+function asksOwnVerifyPage(s: ExchangeHopState, req: BrokerHttpRequest, grant: Grant): boolean {
+  const persona = s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined
+  return personaVerifyPathOn(persona, s.initialOrigin) === req.pathAndQuery
 }
 
 /** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */

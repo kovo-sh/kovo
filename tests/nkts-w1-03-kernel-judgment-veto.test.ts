@@ -3,22 +3,21 @@
  * safe is vetoed whether it served the probe or blocked it.
  *   - custody: every `NonCodecCustody` arm reads as its own `KernelJudgment`; only a host gap is unjudged;
  *   - persistence: a kernel capsule the real KIS port fails to save seals its round as `kernel_capsule_lost`;
- *   - veto: an access-control probe the target refused (`403` / `404` / `423`) with a safe-target refutation excludes the
- *     matching board post; a throttled probe, or a sink the probe never reached, excludes nothing.
+ *   - veto: an access-control probe the target refused (`403` / `404` / `423`) with a safe-target refutation vetoes the
+ *     object it probed; a throttled probe, or a sink the probe never reached, vetoes nothing.
  * Each refusal is paired with the attempt it must leave open.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import {
   persistV11Kis,
   type V11KisPersistResult,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import {
-  createWireLeadAccumulator,
-  selectWireLeads,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -31,14 +30,18 @@ import {
   kernelJudgmentOf,
   type HostGapRound,
 } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { createKisSaveThread } from '../src/server/verify/replay/kis-save-thread.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
-import { boardOf, ORIGIN, post } from './helpers/wire-veto-intake.ts'
+import { capsuleCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { CANARY_ABSENT, ORIGIN, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
 const ORACLE = 'tenancy_canary'
-const SAFE = 'canary_absent_from_probe_data'
+const SAFE = CANARY_ABSENT
 const GAP = 'missing_role_restriction_premise'
+
+const NO_CUSTODY = capsuleCustodyOf(undefined, '', undefined)
 
 interface Shape {
   readonly code?: string
@@ -49,7 +52,7 @@ interface Shape {
   readonly probe?: string
 }
 
-/** SYNTHETIC: one rejected round on `GET /api/items/7`. */
+/** SYNTHETIC: one rejected round on `GET /api/items/7`, whose owner was served the canary a `SAFE` probe lacks. */
 function round(shape: Shape = {}): HostGapRound {
   const { code = SAFE, status = 200, persona = 'member_a', path = ITEM } = shape
   const { oracle = ORACLE, probe = 'p' } = shape
@@ -59,11 +62,12 @@ function round(shape: Shape = {}): HostGapRound {
     ...{ actorPersona: persona, actorTenant: persona === null ? null : 'team-a' },
     isAnonymous: persona === null,
   }
-  return {
+  const rejected: HostGapRound = {
     ...{ oracle, reasonCode: code, reason: 'rejected', missingFact: null, facts: [fact] },
     claims: { probe, anonControls: [], controls: [], transcript: [probe] },
     canaries: [],
   }
+  return code === SAFE ? ownerSighted(rejected) : rejected
 }
 
 /** The same round as a codec-backed kernel capsule: no custody tag. */
@@ -84,24 +88,13 @@ const select = (...snapshots: readonly KernelInputSnapshotV1[]) =>
     rows: snapshots.map((snapshot, i) => ({ id: `kis-${i}`, snapshot })),
     confirmed: [],
   })
-const attemptedOf = (snapshot: KernelInputSnapshotV1) => {
-  const acc = createWireLeadAccumulator()
-  acc.add({ id: 'kis-0', snapshot })
-  return acc.attemptedOperations()
-}
-
-test('every kernel-judged custody refutes its siblings, vetoes and settles its operation', () => {
+test('every kernel-judged custody refutes its siblings, and vetoes', () => {
   for (const [judgment, seal] of JUDGED) {
     assert.equal(kernelJudgmentOf(seal()), judgment)
     const alone = select(seal())
     assert.deepEqual([alone.leads.length, alone.wireVetoes.length], [0, 1], judgment)
     const beside = select(seal(), replayable({ code: GAP }))
     assert.deepEqual([beside.leads.length, beside.wireVetoes.length], [0, 1], judgment)
-    assert.deepEqual(
-      attemptedOf(seal()).map(o => o.oracle),
-      [ORACLE],
-      judgment,
-    )
     // TP twins: another object, and a round the kernel left open, keep their lead.
     const other = select(seal(), replayable({ code: GAP, path: '/api/items/8' }))
     assert.equal(other.leads.length, 1, judgment)
@@ -109,11 +102,10 @@ test('every kernel-judged custody refutes its siblings, vetoes and settles its o
   }
 })
 
-test('TP twin: a host gap judged nothing: it refutes no sibling, vetoes nothing and settles nothing', () => {
+test('TP twin: a host gap judged nothing: it refutes no sibling, and vetoes nothing', () => {
   assert.equal(kernelJudgmentOf(hostGap()), 'unjudged_host_gap')
   const { leads, wireVetoes } = select(hostGap(), replayable({ code: GAP }))
   assert.deepEqual([leads.length, wireVetoes.length], [1, 0])
-  assert.deepEqual(attemptedOf(hostGap()), [])
 })
 
 /** The real KIS port over an in-memory run store that answers each insert as `insertOf` says. */
@@ -133,6 +125,7 @@ function kisPort(insertOf: (nth: number) => 'keep' | 'throw' | 'clip') {
       return { ...insert, id: `kis-${kept.length}`, attemptIndex: kept.length, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const seam = createTestExecutionSeam({
@@ -148,12 +141,20 @@ function kisPort(insertOf: (nth: number) => 'keep' | 'throw' | 'clip') {
   return { ...kis, port: kis.port, kept, count: (name: string) => counters.get(name) ?? 0 }
 }
 
-test('a kernel capsule the store did not keep seals its round as kernel_capsule_lost, never host_gap', () => {
+test('a kernel capsule the store did not keep seals its round as kernel_capsule_lost, never host_gap', async () => {
   for (const loss of ['throw', 'clip'] as const) {
     const s = kisPort(nth => (nth === 1 ? loss : 'keep'))
-    s.port.onProjectorSettled(replayable())
+    s.port.onProjectorSettled(replayable(), mintEvaluationId())
+    await s.saved()
     assert.equal(s.kept.length, 0)
-    s.captureHostGap(round())
+    await s.captureHostGap({
+      ...round(),
+      openClaims: [],
+      rejection: 'own_capsule',
+      scopedVetoes: [],
+      custody: NO_CUSTODY,
+      deliveries: [],
+    })
     assert.deepEqual(
       s.kept.map(k => k.custody),
       ['kernel_capsule_lost'],
@@ -162,16 +163,23 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
     assert.equal(s.count('kis.kernel_capsule_lost.captured'), 1)
     assert.equal(s.count('kis.host_gap.kernel_sealed'), 1)
     assert.equal(s.count('kis.host_gap.captured'), 0)
-    assert.equal(s.linkage.linkOf('p').kind, 'linked')
+    assert.equal(s.linkage.linkOf('p', false).kind, 'linked')
     // The sealed row still speaks for the kernel in the lead selection.
     assert.equal(select(...s.kept).wireVetoes.length, 1)
   }
 })
 
-test('the strongest custody of a round decides, and an unjudged round stays a host gap', () => {
+test('the strongest custody of a round decides, and an unjudged round stays a host gap', async () => {
   const saved = kisPort(() => 'keep')
-  saved.port.onProjectorSettled(replayable())
-  saved.captureHostGap(round())
+  saved.port.onProjectorSettled(replayable(), mintEvaluationId())
+  await saved.captureHostGap({
+    ...round(),
+    openClaims: [],
+    rejection: 'own_capsule',
+    scopedVetoes: [],
+    custody: NO_CUSTODY,
+    deliveries: [],
+  })
   assert.deepEqual(
     saved.kept.map(k => k.custody),
     [undefined],
@@ -180,13 +188,21 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   // A later loss on the same probe never unlinks the capsule that was saved.
   const thenLost = kisPort(nth => (nth === 1 ? 'keep' : 'throw'))
-  thenLost.port.onProjectorSettled(replayable())
-  thenLost.port.onProjectorSettled(replayable())
-  assert.equal(thenLost.linkage.linkOf('p').kind, 'linked')
+  thenLost.port.onProjectorSettled(replayable(), mintEvaluationId())
+  thenLost.port.onProjectorSettled(replayable(), mintEvaluationId())
+  await thenLost.saved()
+  assert.equal(thenLost.linkage.linkOf('p', false).kind, 'linked')
 
   const direct = kisPort(() => 'keep')
-  direct.port.onDirectKernelEvaluated(['p'])
-  direct.captureHostGap(round())
+  direct.port.onDirectKernelEvaluated(['p'], mintEvaluationId())
+  await direct.captureHostGap({
+    ...round(),
+    openClaims: [],
+    rejection: 'own_capsule',
+    scopedVetoes: [],
+    custody: NO_CUSTODY,
+    deliveries: [],
+  })
   assert.deepEqual(
     direct.kept.map(k => k.custody),
     ['kernel_direct'],
@@ -194,8 +210,22 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   // A host gap whose own capsule failed to save is still no kernel judgment, and speaks for no other round.
   const gap = kisPort(nth => (nth === 1 ? 'throw' : 'keep'))
-  gap.captureHostGap(round())
-  gap.captureHostGap(round())
+  await gap.captureHostGap({
+    ...round(),
+    openClaims: [],
+    rejection: 'own_capsule',
+    scopedVetoes: [],
+    custody: NO_CUSTODY,
+    deliveries: [],
+  })
+  await gap.captureHostGap({
+    ...round(),
+    openClaims: [],
+    rejection: 'own_capsule',
+    scopedVetoes: [],
+    custody: NO_CUSTODY,
+    deliveries: [],
+  })
   assert.deepEqual(
     gap.kept.map(k => k.custody),
     ['host_gap'],
@@ -204,7 +234,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   assert.equal(gap.count('kis.host_gap.kernel_sealed'), 0)
 })
 
-test('persistV11Kis returns its result and names the lost probe', () => {
+test('persistV11Kis returns its result and names the lost probe', async () => {
   const reported: V11KisPersistResult[] = []
   const kisSink = {
     store: {
@@ -216,36 +246,39 @@ test('persistV11Kis returns its result and names the lost probe', () => {
     runId: 'run',
     onResult: (r: V11KisPersistResult) => void reported.push(r),
   }
-  const ctx = { kisSink, personas: new Map() }
-  const lost = persistV11Kis(ctx, ORACLE, () => replayable())
+  const saves = createKisSaveThread(liveHostRuntime)
+  const ctx = { saves, kisSink: () => kisSink, personas: new Map(), operation: 'captured' } as const
+  const lost = await persistV11Kis(ctx, mintEvaluationId(), ORACLE, () => replayable())
   const failure = { saved: false, oracle: ORACLE, reason: 'persist_failed', errorName: 'TypeError' }
   assert.deepEqual(lost, { ...failure, probe: 'p' })
-  const uncaptured = persistV11Kis(ctx, ORACLE, () => {
+  const uncaptured = await persistV11Kis(ctx, mintEvaluationId(), ORACLE, () => {
     throw new TypeError('no capsule')
   })
   assert.deepEqual(uncaptured, { ...failure, probe: null })
   assert.deepEqual(reported, [lost, uncaptured])
   assert.equal(
-    persistV11Kis({ ...ctx, kisSink: undefined }, ORACLE, () => replayable()),
+    await persistV11Kis({ ...ctx, kisSink: () => undefined }, mintEvaluationId(), ORACLE, () =>
+      replayable(),
+    ),
     null,
   )
+  await saves.close()
 })
 
-test('clean twin: a blocked probe the kernel judged safe vetoes, and its board post is excluded', () => {
+test('clean twin: a blocked probe the kernel judged safe vetoes the object it probed', () => {
   for (const status of [403, 404, 423]) {
     const { leads, drops, wireVetoes } = select(replayable({ status }))
     assert.deepEqual(leads, [])
     assert.deepEqual(Object.fromEntries(drops), { probe_not_live_2xx: 1 }, String(status))
-    const onItem = { ...post(`GET ${ITEM}`, ITEM), oracle: ORACLE }
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), ['refuted_on_wire'])
-    // TP twin: a post about another object stays argued.
-    const other = { ...post('GET /api/items/8', '/api/items/8'), oracle: ORACLE }
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [other] }), [[other.text]])
+    assert.deepEqual(
+      wireVetoes.map(v => [v.vulnClass, v.target.path]),
+      [[ORACLE, ITEM]],
+    )
   }
 })
 
 test('TP twins: a blocked probe that shows nothing safe vetoes nothing', () => {
-  const sink = { oracle: 'oob_custody', code: 'oob_no_connection_hit' }
+  const sink = { oracle: 'file_boundary', code: 'sentinel_absent_from_variant' }
   for (const [why, snapshot] of [
     ['a defective attempt', replayable({ status: 403, code: 'same_principal' })],
     ['an open premise', replayable({ status: 403, code: GAP })],
@@ -258,19 +291,20 @@ test('TP twins: a blocked probe that shows nothing safe vetoes nothing', () => {
     assert.deepEqual(select(snapshot).wireVetoes, [], why)
 })
 
-test('TP twin: a sink the probe never reached is not refuted, and its board post is still argued', () => {
-  const sink = { oracle: 'oob_custody', code: 'oob_no_connection_hit' }
-  const onItem = { ...post(`GET ${ITEM}`, ITEM), oracle: sink.oracle }
+test('TP twin: a sink the probe never reached is not refuted', () => {
+  const sink = { oracle: 'file_boundary', code: 'sentinel_absent_from_variant' }
   for (const persona of ['member_a', null])
     for (const status of [401, 403, 404, 405, 429]) {
       const { leads, wireVetoes } = select(replayable({ ...sink, status, persona }))
       assert.deepEqual([leads, wireVetoes], [[], []], `${persona} ${status}`)
-      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), [[onItem.text]])
     }
-  // Clean twin: the same round served, with no callback, refutes the sink and excludes the post.
+  // Clean twin: the same round served, with the sentinel absent, refutes the sink.
   const { wireVetoes } = select(replayable({ ...sink, status: 200 }))
   assert.equal(wireVetoes.length, 1)
-  assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), ['refuted_on_wire'])
+  // TP twin: a served round with no callback speaks for its own attempt only.
+  const silent = { oracle: 'oob_custody', code: 'oob_no_connection_hit', status: 200 }
+  const quiet = select(replayable(silent))
+  assert.deepEqual([quiet.leads, quiet.wireVetoes], [[], []])
 })
 
 test('a blocked refutation never vetoes a proved operation', () => {

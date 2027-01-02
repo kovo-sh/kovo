@@ -56,6 +56,7 @@ import { gateToolchain, type GateToolchain } from './gate-toolchain.mts'
 import {
   ENTRY_VERSION,
   gateUnitStoreRoot,
+  HOST_SYSTEM,
   lookupReplica,
   producerOf,
   shadowFaultLine,
@@ -444,7 +445,7 @@ export function openGateUnitSession(o: {
     const argv = spec.argv.map(norm).join('\0')
     const inputs = sha256(spec.inputs.join('\0'))
     const digest = sha256(
-      JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs, harness.digest]),
+      JSON.stringify([ENTRY_VERSION, HOST_SYSTEM, id, argv, toolchain, inputs, harness.digest]),
     )
     const key: IndexKey = { unit: id, argv, toolchain, inputs, harness, digest }
     const index = unitIndexDigest(id, argv, inputs)

@@ -32,7 +32,6 @@ function setupApprovedRun(store: Store, name = 'R3 Floor Provenance App', origin
   const proj = store.createProject(newProject.parse({
     requestId: randomUUID(),
     name,
-    environment: 'public',
     seeds: [origin],
   }))
   const createdRun = store.createRun(newRun.parse({
@@ -138,6 +137,7 @@ function recordTestExchange(
     reqHeaders: {},
     respHeaders: {},
     body,
+    extent: 'whole',
     durationMs: 4,
   })
 }

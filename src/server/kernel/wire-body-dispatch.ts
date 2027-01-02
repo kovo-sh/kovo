@@ -350,6 +350,7 @@ const decodeXml: Decoder = (body, sink) => {
   return res !== 'malformed'
 }
 
+/** Strict: a broken escape keeps the whole raw text, so a leaf never credits a match on a guessed spelling. */
 export function safeDecodeComponent(s: string): string {
   try {
     return decodeURIComponent(s)

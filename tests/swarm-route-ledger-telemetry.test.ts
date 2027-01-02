@@ -5,7 +5,7 @@
  *   (a) declared spellings and refused sends are listed side by side, never joined;
  *   (b) a repeated send is never blocked, and a direct host send is a sighting;
  *   (d) an unchanged Root footer segment is elided from the delta, a cleared one reads `none` once;
- *   (e) a browser `unexplored_template` lead is Root-only and spawnable on any area through its route anchor;
+ *   (e) a browser `unexplored_template` anomaly is handed off once; a Root-only lead is spawnable on any area;
  *   (f) a child reads a lead or confirmation that landed during its last reply before it exits.
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -17,7 +17,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
@@ -27,25 +26,26 @@ import {
   type RootFooterSegment,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
-import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { postWireFactLead } from '../src/server/engine/coding-swarm/source-leads.ts'
 import {
-  ROOT_ONLY_LEAD_AREA,
   SwarmBoard,
   UNANCHORED_LEAD,
   WHOLE_TARGET_LEASE_AREA,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
   type SwarmLlmPort,
   type SwarmLlmRequest,
+  type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { nextReports } from './helpers/worker-events.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -78,6 +78,7 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 
@@ -96,6 +97,7 @@ function harness(
   /** One finished explore round through the engine's fold; returns its `[rN facts]` footer. */
   const round = (runTag: string, exchanges: ExploreScriptExchange[]): string => {
     const out = foldExploreRound({
+      landings: [],
       ledger,
       input: {
         script: '',
@@ -108,7 +110,6 @@ function harness(
         notes: [],
         exchanges,
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       },
       personas: PERSONAS,
       sessionWorkerId: 'w1',
@@ -203,88 +204,101 @@ describe('(d) Root footer delta', () => {
     const first = renderRootFooterDelta(footer(3), FRESH_ROOT_FOOTER)
     assert.equal(first.text, 'left=$1.00 (50%) / 9s active_children=0 open_leads=3 live_routes=4')
     const same = renderRootFooterDelta(footer(3), first.state)
-    assert.equal(same.text, 'left=$1.00 (50%) / 9s open_leads=3', 'open leads stand')
+    assert.equal(
+      same.text,
+      'left=$1.00 (50%) / 9s active_children=0 open_leads=3',
+      'live_routes is stated once',
+    )
     const cleared = renderRootFooterDelta(footer(0), same.state)
-    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s open_leads=none')
-    assert.equal(renderRootFooterDelta(footer(0), cleared.state).text, 'left=$1.00 (50%) / 9s')
+    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s active_children=0 open_leads=none')
+    assert.equal(
+      renderRootFooterDelta(footer(0), cleared.state).text,
+      'left=$1.00 (50%) / 9s active_children=0',
+    )
   })
 })
 
 describe('(e) browser coverage leads', () => {
-  test('unexplored_template reaches the Root only, and its route anchors a spawn on any area', () => {
-    const board = new SwarmBoard(() => {})
+  test('unexplored_template is handed off once; a lead on its route anchors a spawn on any area', () => {
+    const board = new SwarmBoard()
     for (const [id, area] of [
       ['w1', 'src/api'],
       ['w2', WHOLE_TARGET_LEASE_AREA],
     ] as const)
       board.recordWorkerLifecycle(id, { phase: 'spawned', area })
-    const { rt } = chaosRuntime({
-      runId: 'link3-leads',
-      target: TARGET,
-      llm: scripted(() => 'unused'),
-      kernel: { postSourceLead: () => {} },
-    })
-    const sink = {
-      rt,
-      board,
-      workerId: 'host',
-      area: WHOLE_TARGET_LEASE_AREA,
-      sources: new SourceRouteSink(),
-    }
-    const { ledger, round, dir } = harness(a => postWireFactLead(sink, a))
+    const anomalies: WireAnomaly[] = []
+    const { ledger, round, dir } = harness(a => void anomalies.push(a))
     const wireIndexFile = join(dir, 'wire-index.jsonl')
     const frame = { method: 'GET', url: `${TARGET}/api/exports/3`, persona: 'alice', status: 200 }
     writeFileSync(wireIndexFile, `${JSON.stringify({ ...frame, visit: 'v1', line: 1 })}\n`)
     ledger.foldWireIndex(wireIndexFile)
+    assert.deepEqual(
+      anomalies.map(a => [a.kind, a.route, a.origin]),
+      [['unexplored_template', 'GET /api/exports/:id', { kind: 'browser', visit: 'v1', line: 1 }]],
+    )
+    const { origin } = anomalies[0]!.servedBy
+    const anchor = { origin, route: anomalies[0]!.route, oracle: null }
+    const authorship = { kind: 'model_authored' } as const
+    board.postLead('w9', 'web/exports', 'unexplored export', authorship, anchor)
     const leads = () =>
       board
         .readDeltaSince(0)
         .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e] : []))
     assert.deepEqual(
       leads().map(l => [l.targetArea, l.route]),
-      [[ROOT_ONLY_LEAD_AREA, 'GET /api/exports/:id']],
+      [['web/exports', 'GET /api/exports/:id']],
     )
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
-    assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 0])
-    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null)
+    assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 1], 'only an overlapping area')
+    const focus = parseSpawnFocus({ duty: 'prover', lead: leads()[0]!.seq }, board, () => null)
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]
     round('r2', tapExchanges(ledger, TARGET, split))
     assert.deepEqual(
-      [leadsSeenBy('w1'), leadsSeenBy('w2')],
-      [1, 1],
-      'a wire differential still fans out',
+      anomalies.map(a => a.kind),
+      ['unexplored_template', 'principal_split'],
     )
+    assert.equal(leads().length, 1, 'a wire differential posts no lead')
   })
 })
 
-/** The external provider: one scripted prose reply per served turn. */
-function scripted(reply: (req: SwarmLlmRequest) => string): SwarmLlmPort {
+/** The external provider: one scripted reply per served turn, prose or an `end_task` report. */
+type Reply = Pick<SwarmLlmResponse, 'text' | 'toolCalls' | 'finishReason'>
+const says = (text: string): Reply => ({ text, toolCalls: [], finishReason: 'stop' })
+const ends = (summary: string): Reply => ({
+  text: '',
+  toolCalls: [
+    {
+      ...{ id: 'end', type: 'function' },
+      function: { name: 'end_task', arguments: JSON.stringify({ summary }) },
+    },
+  ],
+  finishReason: 'tool_calls',
+})
+function scripted(reply: (req: SwarmLlmRequest) => Reply): SwarmLlmPort {
   return {
     model: 'fixture',
     contextWindow: 200_000,
     calls: () => 0,
     spendUsd: () => 0,
     complete: async req => ({
-      text: reply(req),
-      toolCalls: [],
-      finishReason: 'stop',
+      ...reply(req),
       model: 'fixture',
       usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
     }),
   }
 }
 
-describe('(f) a child re-reads the board before it exits', () => {
+describe('(f) a child that only talks reads the board on its next turn', () => {
   async function runChild(duringFirstReply: (board: SwarmBoard) => void) {
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const transcripts: string[] = []
     const llm = scripted(req => {
       transcripts.push(req.messages.map(m => m.content ?? '').join('\n'))
       if (transcripts.length === 1) duringFirstReply(board)
-      return `reply ${transcripts.length}`
+      return transcripts.length === 1 ? says('reply 1') : ends('reply 2')
     })
     const { rt } = chaosRuntime({
       runId: 'link3-child',
@@ -305,39 +319,46 @@ describe('(f) a child re-reads the board before it exits', () => {
       admitTurn: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir(),
       counter: () => {},
-      wakeDispatch: () => undefined,
       failRun: err => assert.fail(String(err)),
     })
     const [workerId, area] = ['w1', 'src/api']
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
-    pool.launch({ workerId, area, mode: 'prover', brief: 'prove it', lead: UNANCHORED_LEAD })
+    pool.launch({
+      ...{ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD },
+      duty: 'prover',
+      start: { toolCallId: 'call_1', lead: null },
+      context: { kind: 'fresh' },
+    })
     await pool.drain()
-    const { reports } = await pool.wait(run.signal)
+    const reports = await nextReports(pool, run.signal)
     pool.dispose()
     board.dispose()
     return { transcripts, report: reports[0] }
   }
 
-  test('a lead that landed during the last reply gets one more turn', async () => {
+  test('a lead that landed during its prose is in front of it before it ends', async () => {
     const { transcripts, report } = await runChild(board =>
       board.postLead('w9', 'src/api', 'owner check skipped on PATCH', { kind: 'model_authored' }),
     )
     assert.equal(transcripts.length, 2)
     assert.match(transcripts[1]!, /Board update .*\n.*owner check skipped on PATCH/)
-    assert.equal(report?.summary, 'reply 1\n\nreply 2')
+    assert.equal(report?.summary, 'reply 2')
   })
 
-  test('a sibling lifecycle event or a Root-only note adds no turn past the one text-only warning', async () => {
+  test('a sibling lifecycle event is shown to it and a Root-only note is not', async () => {
     const { transcripts, report } = await runChild(board => {
       board.recordWorkerLifecycle('w9', { phase: 'spawned', area: 'src/api' })
       board.postNote('w9', 'plain note')
     })
     assert.equal(transcripts.length, 2)
-    assert.match(transcripts[1]!, /your next text-only reply ends this session/)
+    assert.match(transcripts[1]!, /The session stays open until end_task\./)
+    assert.match(transcripts[1]!, /Board update .*\n#\d+ w9 spawned on src\/api/)
+    assert.doesNotMatch(transcripts[1]!, /plain note/)
     assert.equal(report?.status, 'finished')
   })
 })

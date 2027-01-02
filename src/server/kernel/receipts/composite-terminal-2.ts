@@ -11,10 +11,11 @@ import {
   decodeEntryRequest,
   isStructuredEnvelopeTransport,
   protocolControlArgsMatch,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { reqPlane } from '../support/transcript-host-view.ts'
@@ -37,7 +38,7 @@ import {
   extractRouteTenantMarkers,
   rawPath,
   respTenants,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   withTextTokens,
   rawActor,
   tl,
@@ -83,31 +84,28 @@ export function evaluateExchangeTenantPrivilege(
   const routeTs = new Set(
     [...extractRouteTenantMarkers(rawPath(entry), profile.allTenants)].map(canon),
   )
-  const rTs = new Set([...respTenants(entry, profile.allTenants)].map(canon))
-  // QA-7D9F4030B: an unreadable request resolves no tenant (`null`), and fails closed below once no admin tenant hits.
+  const rTs = new Set([...respTenants(entry, profile.allTenants).markers].map(canon))
+  // QA-7D9F4030B: an unreadable request or a clipped response resolves no tenant (`null`), and fails closed below once no
+  // admin tenant hits.
   const hostTs = readableHostMarkers(
     extractHostTargetMarkers(
       entry,
       profile.allTenants,
-      e => extractEntryTenantMarkers(e, profile.allTenants),
+      e => scanEntryTenantMarkers(e, profile.allTenants),
       opts.mintedEntityIds,
       al,
     ),
   )
   // Host-known gating narrows only resolution: the ambiguity veto also counts non-host-known text tenant values (as the
   // JSON path does), so an unknown CSV/KV tenant beside a host-bound tenant fails closed.
-  const vetoTs = readableHostMarkers(
-    extractHostTargetMarkers(
+  const vetoMs = extractHostTargetMarkers(
       entry,
       profile.allTenants,
-      e => {
-        const r = respTenants(e, withTextTokens(profile.allTenants, e))
-        return r.size > 0 ? r : extractRouteTenantMarkers(rawPath(e), profile.allTenants)
-      },
+      e => scanEntryTenantMarkers(e, profile.allTenants, withTextTokens(profile.allTenants, e)),
       opts.mintedEntityIds,
       al,
     ),
-  )
+    vetoTs = readableHostMarkers(vetoMs)
   const capTs = new Set<string>(),
     rawA = rawActor(entry)
   for (const c of [
@@ -125,7 +123,14 @@ export function evaluateExchangeTenantPrivilege(
     return !opts.isTermHop && opts.allowDualAbacPrimeHop
       ? allow(adminHit)
       : forbid(adminMsg(adminHit), adminHit)
-  if (!hostTs || !vetoTs) return forbid(ambig(' (unreadable request body)'))
+  if (!hostTs || !vetoTs)
+    return forbid(
+      ambig(
+        vetoMs.kind === 'clipped'
+          ? ' (response past the read ceiling)'
+          : ' (unreadable request body)',
+      ),
+    )
   const ambigTs = new Set([...hostTs, ...vetoTs])
   if (ambigTs.size > 1) return forbid(ambig(` (${[...ambigTs].sort().join(', ')})`))
   if (hostTs.size === 1) return allow([...hostTs][0]!)
@@ -648,15 +653,18 @@ export const ROLE_MUTATION_PROTECTED_EFFECT_HINT =
   'role_mutation_requires_protected_effect: mutating a user/role/membership record verified only via self-profile ' +
   'readback (/me, /users/:id) is an intermediate privilege mint — chain a downstream hop or post-chain readback ' +
   'using the elevated session on a distinct privileged endpoint (with a pre-escalation 401/403 control on that endpoint).'
-/** Canonical lowercase path segments: <=3 percent-decode rounds (fail-closed on over-encoding/NUL/root-escape), `..` resolved. */
+/** How often `p` holds each character that shapes a path: separators, parameter marks, dots. */
+const pathShape = (p: string): string => [...'/\\;.'].map(c => p.split(c).length).join()
+/**
+ * Canonical lowercase path segments: <=3 percent-decode rounds (fail-closed on over-encoding/NUL/root-escape), `..`
+ * resolved. A path with a broken escape reads only when servers agree on its shape (no encoded separator, no `%uXXXX`).
+ */
 export function canonicalPathSegments(rawPath: string | null | undefined): string[] | null {
   let p = (rawPath ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0]!
   for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(p); i++) {
-    try {
-      p = decodeURIComponent(p)
-    } catch {
-      return null
-    }
+    const [kept, raw, units] = partReadings(p, 'literal')
+    if (raw !== undefined && (units !== kept || pathShape(kept) !== pathShape(raw))) return null
+    p = kept
   }
   if (/%[0-9a-f]{2}/i.test(p) || p.includes('\0')) return null
   const out: string[] = []

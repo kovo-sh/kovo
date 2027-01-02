@@ -9,10 +9,13 @@
  * `DELETE` is a typed cell / presence change like any other. The delta covers each read's bracket rows and its grant
  * frontier (`links`: a child comment inserted under the row's project). A frontier is a walk, not a table scan: a link
  * only one read holds was written by the probe (inserted, deleted, or its own FK moved into or out of the frontier)
- * only when both reads walked the same ancestor chain; under two chains the delta is refused (`frontier_moved`).
+ * only when both reads walked the same ancestor chain. When the probe's own write widened that chain (an audit FK now
+ * names the actor) or moved the live ownership plane, no frontier row is comparable: the delta then holds the changed
+ * bracket rows alone (each read by its exact key on both sides), and is refused when none changed. A chain that lost an
+ * ancestor (a re-parented row, a deleted parent) is always refused (`frontier_moved`).
  *
- * Fail closed, never partial: a side whose read is not whole, two reads under different catalogs or live ownership
- * planes, or a probe the delta is not bound to, carry NO rows (`truncated` / `refused`). Tables the reads could not cover
+ * Fail closed: a side whose read is not whole, two reads under different catalogs or out of order, or a probe the delta
+ * is not bound to, carry NO rows (`truncated` / `refused`). Tables the reads could not cover
  * ride `omittedTables`, and the reader fails closed on any of them. A delta alone never confirms anything: it carries no
  * ownership or control premise of its own.
  *
@@ -114,12 +117,16 @@ function chainOf(at: CompleteCapture, earlier: CompleteCapture): Set<string> {
   return chain
 }
 
-/** Whether a link only one of the reads holds may be a row the other never walked to (module doc). */
-function frontierMoved(pre: CompleteCapture, post: CompleteCapture): boolean {
+/**
+ * How the ancestor chain moved between two reads whose links differ (module doc): `same` (also when the links hold the
+ * same keys), `widened` (every earlier ancestor still walked, plus new ones), or `lost` (an earlier ancestor is gone).
+ */
+function chainMoveOf(pre: CompleteCapture, post: CompleteCapture): 'same' | 'widened' | 'lost' {
   const [before, after] = [presentRowsOf(pre.links ?? []), presentRowsOf(post.links ?? [])]
-  if (before.size === after.size && [...before.keys()].every(k => after.has(k))) return false
+  if (before.size === after.size && [...before.keys()].every(k => after.has(k))) return 'same'
   const [walkedPre, walkedPost] = [chainOf(pre, pre), chainOf(post, pre)]
-  return walkedPre.size !== walkedPost.size || [...walkedPre].some(k => !walkedPost.has(k))
+  if ([...walkedPre].some(k => !walkedPost.has(k))) return 'lost'
+  return walkedPre.size === walkedPost.size ? 'same' : 'widened'
 }
 
 /** The rows a whole read observed present, by `(table, pk)`. */
@@ -192,7 +199,16 @@ function unwholeCaptureOf(
     : { kind: 'truncated', cause: c.cause }
 }
 
-/** The delta capture of two reads: whole only when both are whole, under one catalog and one ownership plane. */
+/**
+ * Every bracket row that differs between two whole reads, frontier rows excluded: each was read by its exact key on both
+ * sides, so a moved frontier walk never makes one up.
+ */
+export const bracketMutationsOf = (
+  before: CompleteCapture,
+  after: CompleteCapture,
+): readonly DbMutatedRow[] => mutatedRowsOf(before.rows, after.rows)
+
+/** The delta capture of two whole reads under one catalog: bracket rows alone once the frame moved (module doc). */
 function deltaCaptureOf(
   pre: HostDbRowSnapshotFact,
   post: HostDbRowSnapshotFact,
@@ -201,16 +217,20 @@ function deltaCaptureOf(
   if (before.kind !== 'complete') return unwholeCaptureOf(before)
   if (after.kind !== 'complete') return unwholeCaptureOf(after)
   if (pre.catalogDigest !== post.catalogDigest) return { kind: 'refused', reason: 'catalog_moved' }
-  if (pre.ownershipDigest !== post.ownershipDigest)
-    return { kind: 'refused', reason: 'ownership_plane_moved' }
   if (!(pre.span.endOrder < post.span.startOrder))
     return { kind: 'refused', reason: 'snapshot_order_reversed' }
-  if (frontierMoved(before, after)) return { kind: 'refused', reason: 'frontier_moved' }
-  return {
-    kind: 'complete',
-    rows: mutatedRowsOf(observedRowsOf(before), observedRowsOf(after)),
-    omittedTables: omittedTablesOf(pre, post),
+  const chain = chainMoveOf(before, after)
+  if (chain === 'lost') return { kind: 'refused', reason: 'frontier_moved' }
+  const planeMoved = pre.ownershipDigest !== post.ownershipDigest
+  const omittedTables = omittedTablesOf(pre, post)
+  if (!planeMoved && chain === 'same') {
+    const rows = mutatedRowsOf(observedRowsOf(before), observedRowsOf(after))
+    return { kind: 'complete', rows, omittedTables }
   }
+  const rows = bracketMutationsOf(before, after)
+  if (rows.length === 0)
+    return { kind: 'refused', reason: planeMoved ? 'ownership_plane_moved' : 'frontier_moved' }
+  return { kind: 'complete', rows, omittedTables }
 }
 
 const hmacOf = (unsigned: UnsignedWitness, signingKey: string): string =>

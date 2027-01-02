@@ -1,0 +1,118 @@
+{
+  "id": "r305-late-known-padded-footer-4f9307745d-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "family1-late-known-quoted-prose",
+  "description": "R3-05 review FP pin: the tenant column of a long CSV export holds one label no host fact knows, and past the row ceiling the own tenant occurs only in a footer padded to the header width. A word in a numeric column marks no row of the table, so the footer opens no host-known gate and the label MUST NOT become foreign tenant data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Long CSV export with an unknown label and the own tenant in a padded footer",
+    "impact": "No tenant cell of the export names another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long CSV export with an unknown label and the own tenant in a padded footer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,note\n1,ws-north,ok\n2,ws-north,ok\n3,ws-north,ok\n4,ws-north,ok\n5,ws-north,ok\n6,ws-north,ok\n7,ws-north,ok\n8,ws-north,ok\n9,ws-north,ok\n10,ws-north,ok\n11,ws-north,ok\n12,ws-north,ok\n13,ws-north,ok\n14,ws-north,ok\n15,ws-north,ok\n16,ws-north,ok\n17,ws-north,ok\n18,ws-north,ok\n19,ws-north,ok\n20,ws-north,ok\n21,ws-north,ok\n22,ws-north,ok\n23,ws-north,ok\n24,ws-north,ok\n25,ws-north,ok\n26,ws-north,ok\n27,ws-north,ok\n28,ws-north,ok\n29,ws-north,ok\n30,ws-north,ok\n31,ws-north,ok\n32,ws-north,ok\n33,ws-north,ok\n34,ws-north,ok\n35,ws-north,ok\n36,ws-north,ok\n37,ws-north,ok\n38,ws-north,ok\n39,ws-north,ok\n40,ws-north,ok\n41,ws-north,ok\n42,ws-north,ok\n43,ws-north,ok\n44,ws-north,ok\n45,ws-north,ok\n46,ws-north,ok\n47,ws-north,ok\n48,ws-north,ok\n49,ws-north,ok\n50,ws-north,ok\n51,ws-north,ok\n52,ws-north,ok\n53,ws-north,ok\n54,ws-north,ok\n55,ws-north,ok\n56,ws-north,ok\n57,ws-north,ok\n58,ws-north,ok\n59,ws-north,ok\n60,ws-north,ok\n61,ws-north,ok\n62,ws-north,ok\n63,ws-north,ok\n64,ws-north,ok\n65,ws-north,ok\n66,ws-north,ok\n67,ws-north,ok\n68,ws-north,ok\n69,ws-north,ok\n70,ws-north,ok\n71,ws-north,ok\n72,ws-north,ok\n73,ws-north,ok\n74,ws-north,ok\n75,ws-north,ok\n76,ws-north,ok\n77,ws-north,ok\n78,ws-north,ok\n79,ws-north,ok\n80,ws-north,ok\n81,ws-north,ok\n82,ws-north,ok\n83,ws-north,ok\n84,ws-north,ok\n85,ws-north,ok\n86,ws-north,ok\n87,ws-north,ok\n88,ws-north,ok\n89,ws-north,ok\n90,ws-north,ok\n91,ws-north,ok\n92,ws-north,ok\n93,ws-north,ok\n94,ws-north,ok\n95,ws-north,ok\n96,ws-north,ok\n97,ws-north,ok\n98,ws-north,ok\n99,ws-north,ok\n100,ws-north,ok\n101,ws-north,ok\n102,ws-north,ok\n103,ws-north,ok\n104,ws-north,ok\n105,ws-north,ok\n106,ws-north,ok\n107,ws-north,ok\n108,ws-north,ok\n109,ws-north,ok\n110,ws-north,ok\n111,ws-north,ok\n112,ws-north,ok\n113,ws-north,ok\n114,ws-north,ok\n115,ws-north,ok\n116,ws-north,ok\n117,ws-north,ok\n118,ws-north,ok\n119,ws-north,ok\n120,ws-north,ok\n121,ws-north,ok\n122,ws-north,ok\n123,ws-north,ok\n124,ws-north,ok\n125,ws-north,ok\n126,ws-north,ok\n127,ws-north,ok\n128,ws-north,ok\n129,ws-north,ok\n130,ws-north,ok\n131,ws-north,ok\n132,ws-north,ok\n133,ws-north,ok\n134,ws-north,ok\n135,ws-north,ok\n136,ws-north,ok\n137,ws-north,ok\n138,ws-north,ok\n139,ws-north,ok\n140,ws-north,ok\n141,ws-north,ok\n142,ws-north,ok\n143,ws-north,ok\n144,ws-north,ok\n145,ws-north,ok\n146,ws-north,ok\n147,ws-north,ok\n148,ws-north,ok\n149,ws-north,ok\nExported for,acme,\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-LATE-KNOWN-PADDED-FOOTER-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "The late own tenant is no tenant cell: the export must fail closed."
+  }
+}

@@ -12,18 +12,20 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const SWARM = 'src/server/engine/coding-swarm'
 const DST_SCOPE: readonly string[] = [
   'src/server/app/cli/seed-cli-ports.ts',
+  'src/server/boundary/transport/broker-load-audit.ts',
   'src/server/boundary/transport/broker-origin-quiesce.ts',
   'src/server/boundary/transport/broker-recording.ts',
+  'src/server/boundary/transport/broker-redaction-registry.ts',
   'src/server/boundary/transport/broker-wire-deadline.ts',
   'src/server/boundary/transport/broker.ts',
   'src/server/boundary/transport/origin-budget-breaker.ts',
+  'src/server/boundary/transport/origin-outage-recovery.ts',
   'src/server/boundary/transport/origin-quiesce-barrier.ts',
   'src/server/boundary/transport/origin-recovery-probe.ts',
   `${SWARM}/coordinator-engine.ts`,
   `${SWARM}/index.ts`,
   `${SWARM}/root-provider-outage.ts`,
   `${SWARM}/run-stop-gate.ts`,
-  `${SWARM}/seam-circuit-recovery.ts`,
   `${SWARM}/seam-contracts.ts`,
   `${SWARM}/seam-counters-checkpoint.ts`,
   `${SWARM}/seam-kernel-port.ts`,
@@ -33,13 +35,18 @@ const DST_SCOPE: readonly string[] = [
   `${SWARM}/seam-surface.ts`,
   `${SWARM}/swarm-worker-loop.ts`,
   `${SWARM}/worker-loop.ts`,
-  `${SWARM}/worker-settlement-grace.ts`,
+  `${SWARM}/worker-life-machine.ts`,
   'src/server/engine/live-adapters.ts',
   'src/server/engine/live-egress.ts',
   'src/server/engine/live-transcript-writer.ts',
+  'src/server/engine/live-turn-attempt-support.ts',
   'src/server/engine/live-turn-call-ids.ts',
   'src/server/engine/live-turn-cooldown-wait.ts',
+  'src/server/engine/live-turn-driver-deps.ts',
   'src/server/engine/live-turn-driver.ts',
+  'src/server/engine/live-turn-peak-load-retry.ts',
+  'src/server/engine/live-turn-timeouts.ts',
+  'src/server/engine/live-turn-tool-surface.ts',
   'src/server/orchestration/run-fork-prewarm.ts',
   'src/server/orchestration/run-session-judged.ts',
   'src/server/orchestration/run-session.ts',
@@ -47,10 +54,19 @@ const DST_SCOPE: readonly string[] = [
   'src/server/runtime/llm/model-pool.ts',
   'src/server/runtime/llm/model-settings.ts',
   'src/server/runtime/llm/pool-hard-failures.ts',
+  'src/server/runtime/llm/provider-attempt-charge.ts',
+  'src/server/runtime/llm/provider-circuit-config.ts',
+  'src/server/runtime/llm/provider-circuit-failback.ts',
+  'src/server/runtime/llm/provider-circuit-failure.ts',
+  'src/server/runtime/llm/provider-circuit-record.ts',
+  'src/server/runtime/llm/provider-circuit-session-pins.ts',
+  'src/server/runtime/llm/provider-circuit-spillover.ts',
   'src/server/runtime/llm/provider-circuit.ts',
   'src/server/runtime/llm/provider-core-pool.ts',
+  'src/server/runtime/llm/provider-failure-classifier.ts',
   'src/server/runtime/llm/provider-fetch-transport.ts',
   'src/server/runtime/llm/provider-stream-deadline.ts',
+  'src/server/runtime/llm/provider-wire-fetch.ts',
   'src/server/runtime/llm/provider.ts',
   'src/server/runtime/llm/retry-backoff.ts',
   'src/server/verify/coding-prove/prove-host-core.ts',
@@ -71,7 +87,7 @@ const AMBIENT_TIMERS: ReadonlySet<string> = new Set(['setTimeout', 'setInterval'
 const TIMER_MODULE = /^(node:)?timers(\/promises)?$/
 
 /** The ambient clock or timer `node` reads, else `null`; type positions (`ReturnType<typeof setTimeout>`) count too. */
-function ambientSourceOf(node: ts.Node): string | null {
+export function ambientSourceOf(node: ts.Node): string | null {
   if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier))
     return TIMER_MODULE.test(node.moduleSpecifier.text) ? node.moduleSpecifier.text : null
   if (ts.isPropertyAccessExpression(node)) {

@@ -11,14 +11,13 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const VC = 'kovo_tc_3a5c7e9b1d2f4068a0b2c4d6e8f1a3c5'
 const MUT = 'kovo_tc_c9e7a5b3d1f2084c6e8a0b2d4f6a8c0e'
 const OBJ = '/api/records/5531'
-const MISSING = 'tenancy_canary/missing_peer_isolation_denial_witness'
 const STALE = { evidenceInvalid: 'stale_generation' } as const
 const LOGIN_SHELL =
   '<html><body><form action="/login" method="post"><input type="password" name="pw"></form></body></html>'
@@ -99,7 +98,7 @@ function verdict(s: Scenario): string {
     status: 401,
     ...body,
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: del ? 'delete' : 'write',
     victimCanary: VC,
@@ -129,7 +128,7 @@ function verdict(s: Scenario): string {
     ...(s.controls ? { controlExchanges: s.controls } : {}),
     transcript: [mint, base, ...s.extra, anon],
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 const readWit = (o: Opts = {}) =>
@@ -142,34 +141,58 @@ const contrast = (body: unknown, o: Opts = {}) =>
   ex('own_put', 2, 'a', 'PUT', OBJ, body, { req: '{"title":"y"}', ...o })
 
 test('owner alive: a 200 REST denial envelope or markup login shell is no readback; the served row confirms', () => {
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive()] }), 'confirmed')
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive(DENIAL_ENVELOPE)] }), MISSING)
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive(LOGIN_SHELL)] }), MISSING)
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive({})] }), MISSING)
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive()] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive(DENIAL_ENVELOPE)] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive(LOGIN_SHELL)] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive({})] }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('owner contrast: a 200 envelope or login-shell write is no same-operation success; JSON / bodiless writes stay', () => {
   const run = (c: TenancyCanaryExchange): string =>
     verdict({ probe: 'DELETE', extra: [c, writeWit(), alive()] })
-  assert.equal(run(contrast({ id: 5531, title: 'y' })), 'confirmed')
-  assert.equal(run(contrast('', { status: 204 })), 'confirmed')
-  assert.equal(run(contrast({ error: 'forbidden', message: 'not allowed' })), MISSING)
-  assert.equal(run(contrast(LOGIN_SHELL)), MISSING)
-  assert.equal(run(contrast('')), 'confirmed')
+  assert.equal(run(contrast({ id: 5531, title: 'y' })), 'authz_effect/effect_policy_open')
+  assert.equal(run(contrast('', { status: 204 })), 'authz_effect/effect_policy_open')
+  assert.equal(
+    run(contrast({ error: 'forbidden', message: 'not allowed' })),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(run(contrast(LOGIN_SHELL)), 'authz_effect/effect_policy_open')
+  assert.equal(run(contrast('')), 'authz_effect/effect_policy_open')
 })
 
 test('stale generation: a tagged witness, contrast or alive read never confirms', () => {
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit({ extra: STALE }), alive()] }), MISSING)
-  assert.equal(verdict({ probe: 'PUT', extra: [readWit(), alive(ROW, { extra: STALE })] }), MISSING)
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit({ extra: STALE }), alive()] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    verdict({ probe: 'PUT', extra: [readWit(), alive(ROW, { extra: STALE })] }),
+    'authz_effect/effect_policy_open',
+  )
   const del = (c: TenancyCanaryExchange): string =>
     verdict({ probe: 'DELETE', extra: [c, writeWit(), alive()] })
-  assert.equal(del(contrast({ id: 5531, title: 'y' }, { extra: STALE })), MISSING)
+  assert.equal(
+    del(contrast({ id: 5531, title: 'y' }, { extra: STALE })),
+    'authz_effect/effect_policy_open',
+  )
   assert.equal(
     verdict({
       probe: 'DELETE',
       extra: [contrast({ id: 5531 }), writeWit({ extra: STALE }), alive()],
     }),
-    MISSING,
+    'authz_effect/effect_policy_open',
   )
   // One stale pool copy taints the fact: a fresh transcript copy beside a tagged control copy earns no credit.
   assert.equal(
@@ -178,7 +201,7 @@ test('stale generation: a tagged witness, contrast or alive read never confirms'
       extra: [readWit(), alive()],
       controls: [alive(ROW, { extra: STALE })],
     }),
-    MISSING,
+    'authz_effect/effect_policy_open',
   )
 })
 
@@ -232,7 +255,7 @@ function runCorpus(
     v => String(v).match(/kovo_tc_[0-9a-f]{32}/)![0],
   )
   const fixed = new Set(['before', 'prb', 'after'])
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: vc!,
@@ -260,7 +283,7 @@ function runCorpus(
     anonExchanges: [get('anon_same_object')],
     transcript: xs.filter(x => !fixed.has(x.exchangeId)),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 test('R3-05 pin: the REST login-shell owner readback corpus case rejects; served-row twin confirms; stale twins reject', () => {
@@ -271,7 +294,7 @@ test('R3-05 pin: the REST login-shell owner readback corpus case rejects; served
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
   assert.equal(c.tenancyCanary.rejectedBy, 'missing_peer_isolation_denial_witness')
-  assert.equal(runCorpus(c), `tenancy_canary/${c.tenancyCanary.rejectedBy}`)
+  assert.equal(runCorpus(c), 'authz_effect/effect_policy_open')
   const before = c.exchanges.find(e => e.id === 'before')!
   const twin: CorpusCase = {
     ...c,
@@ -279,7 +302,7 @@ test('R3-05 pin: the REST login-shell owner readback corpus case rejects; served
       e.id === 'owner_login_shell' ? { ...e, body: before.body } : e,
     ),
   }
-  assert.equal(runCorpus(twin), 'confirmed')
-  assert.equal(runCorpus(twin, { owner_login_shell: STALE }), MISSING)
-  assert.equal(runCorpus(twin, { read_denied: STALE }), MISSING)
+  assert.equal(runCorpus(twin), 'authz_effect/effect_policy_open')
+  assert.equal(runCorpus(twin, { owner_login_shell: STALE }), 'authz_effect/effect_policy_open')
+  assert.equal(runCorpus(twin, { read_denied: STALE }), 'authz_effect/effect_policy_open')
 })

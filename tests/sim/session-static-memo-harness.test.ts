@@ -8,11 +8,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { applyEnv } from './cassette-replay-harness.ts'
+import { NO_ENGINE_HOST } from './sim-loopback-edge.ts'
 import { startRecordsTwin } from './synth-records-twin.ts'
 import { runSynthExecution } from '../../scripts/lib/synth-llm/execution-harness.ts'
 import { idealOraclePolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { withSessionStaticMemo } from '../../src/server/orchestration/session-static-memo.ts'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../src/server/runtime/lab/lab-host-process-target.ts'
 
 let server: SynthLlmServer
 let repo: string
@@ -37,6 +40,11 @@ after(async () => {
 
 test('two harness runs over copies of one checkout share one static white-box pass', async () => {
   const twin = await startRecordsTwin('hardened')
+  // The twin is declared the host process it is, so no fork checkout surveys the containers of the host.
+  const restoreEnv = applyEnv({
+    DOCKER_HOST: NO_ENGINE_HOST,
+    [LAB_HOST_PROCESS_ORIGIN_ENV]: twin.target.seeds[0],
+  })
   try {
     const outcomes = await withSessionStaticMemo(async () => {
       const seen: string[] = []
@@ -66,6 +74,7 @@ test('two harness runs over copies of one checkout share one static white-box pa
     })
     assert.deepEqual(outcomes, ['miss', 'hit'])
   } finally {
+    restoreEnv()
     await twin.stop()
   }
 })

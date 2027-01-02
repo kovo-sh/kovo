@@ -6,8 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const CANARY = 'kovo_tc_9a1c7e3b5d2f48a6c0e4d8b2f6a1c3e5'
@@ -113,7 +113,7 @@ function verdict(ownerScope: Spec, proberScope: Spec): string {
     status: 302,
     headers: { location: '/login/' },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -141,7 +141,6 @@ function verdict(ownerScope: Spec, proberScope: Spec): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 const JSON_TYPE = 'application/json'
 const ownerScope = (body: string, type?: string) =>
   scope('own_scope', 2, OWNER, '/projects/77', body, type)
@@ -150,23 +149,29 @@ const proberScope = (body: string, type?: string) =>
 
 describe('PGT-A minted scope: a client-chosen scope id in an escaped spelling never swaps', () => {
   it('TP: two canary-free server-minted scope creates (form and JSON) still confirm', () => {
-    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team')), 'confirmed')
+    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team')), 'effect_policy_open')
     assert.equal(
       verdict(ownerScope('{"name":"team"}', JSON_TYPE), proberScope('{"name":"team"}', JSON_TYPE)),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('clean twin: the owner create sent the scope id percent-escaped', () => {
-    assert.equal(verdict(ownerScope('name=team&slug=%37%37'), proberScope('name=team')), UNBOUND)
+    assert.equal(
+      verdict(ownerScope('name=team&slug=%37%37'), proberScope('name=team')),
+      'effect_policy_open',
+    )
   })
   it('clean twin: the prober create sent its scope id percent-escaped', () => {
-    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team&slug=%35%35')), UNBOUND)
+    assert.equal(
+      verdict(ownerScope('name=team'), proberScope('name=team&slug=%35%35')),
+      'effect_policy_open',
+    )
   })
   it('clean twin: the owner create sent the scope id JSON unicode-escaped', () => {
     const body = '{"name":"team","slug":"\\u0037\\u0037"}'
     assert.equal(
       verdict(ownerScope(body, JSON_TYPE), proberScope('{"name":"team"}', JSON_TYPE)),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })

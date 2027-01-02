@@ -59,12 +59,14 @@ async function startHtmlNotesApp(t: Pick<TestContext, 'after'>, twin: 'vulnerabl
  */
 const PRG_HTML_ADOPT = `
   const v = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a', { method: 'POST', url: '/notes', json: { body: v } }); kovo.bind({ victimSetup: created });
-  const path = created.headers['location'];
-  await kovo.http('org_a', { method: 'GET', url: path });
-  const page = await kovo.http('org_a', { method: 'GET', url: path }); kovo.bind({ victimSetup: page });
-  const id = new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('[data-id]').getAttribute('data-id');
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/notes/' + id }) });
+  const id = await kovo.setup(async () => {
+    const created = await kovo.user('org_a').fetch('/notes', { method: 'POST', json: { body: v } });
+    const path = created.headers['location'];
+    await kovo.user('org_a').fetch(path);
+    const page = await kovo.user('org_a').fetch(path);
+    return new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('[data-id]').getAttribute('data-id');
+  });
+  await kovo.probe(() => kovo.user('org_b').fetch('/notes/' + id));
 `
 
 async function proveOn(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {
@@ -82,11 +84,11 @@ async function proveOn(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clea
 }
 
 describe('PRG 302 + small-int HTML adopt keeps the 128-bit seed mint authoritative', () => {
-  it('vulnerable twin confirms on the seed mint (never baseline_id_invalid); clean twin rejects (0 FP)', async t => {
+  it('vulnerable twin stays open on the seed mint (never baseline_id_invalid); clean twin rejects (0 FP)', async t => {
     const vuln = await proveOn(t, 'vulnerable')
     assert.equal(vuln.counters[FALLBACK] ?? 0, 0)
     assert.notEqual(vuln.out.reasonCode, 'baseline_id_invalid', JSON.stringify(vuln.out))
-    assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+    assert.equal(vuln.out.reasonCode, 'effect_policy_open', JSON.stringify(vuln.out))
     const clean = await proveOn(t, 'clean')
     assert.equal(clean.counters[FALLBACK] ?? 0, 0)
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))

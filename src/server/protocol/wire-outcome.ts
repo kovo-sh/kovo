@@ -25,6 +25,7 @@ import { isCanonicalPathMove, normRedirectPath } from '../core/http/canonical-pa
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
+  HTTP_MULTI_STATUS,
   type DecodedRequest,
   type ProtocolRequestInput,
 } from './operation-ir.ts'
@@ -312,8 +313,6 @@ export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' || o.kind === 'forbidden'
 /** How a caller reads an outcome: `credit` needs the wire to prove it; `veto` stands unless the wire rules it out. */
 export type OutcomePolarity = 'credit' | 'veto'
-/** `207 Multi-Status` (RFC 4918) and `208 Already Reported` (RFC 5842): 2xx whose outcomes live per item in the body. */
-const HTTP_MULTI_STATUS: ReadonlySet<number | null> = new Set([207, 208])
 /**
  * c60-aad491dbcf (Leak 7): THE kernel's one typed 2xx status reading. `whole_ok` attests the whole request;
  * `multi_status` is a per-item `207` / `208` whose items may each have succeeded or been refused; `not_ok` is the rest.
@@ -351,6 +350,8 @@ export const outcomeIsWholeOk = (o: TypedOutcome): boolean =>
 /** Wire-only {@link outcomeIsWholeOk} of a bare status: whole-request 2xx credit, never a per-item `207` / `208`. */
 export const isWholeOkStatus = (status: number | null | undefined): boolean =>
   statusAdmitsOk(status, 'credit')
+/** Exactly `200 OK`: no `201 Created` / `202 Accepted` claim that a write landed or may still land (RFC 9110 15.3). */
+export const isPlainOkStatus = (status: number | null | undefined): boolean => status === 200
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */
@@ -359,13 +360,16 @@ export const outcomeIsDeniedOrNotFound = (o: TypedOutcome): boolean =>
 /** Redirect of any kind (login bounce, canonicalization, other). */
 export const outcomeIsRedirect = (o: TypedOutcome): boolean => o.kind === 'redirect'
 
+/** The status of a method-rewriting `302` / `303` redirect (whatever its sink), or `null` for any other outcome. */
+export const methodRewritingRedirectStatus = (o: TypedOutcome): 302 | 303 | null =>
+  o.kind === 'redirect' && (o.status === 302 || o.status === 303) ? o.status : null
+
 /** Origin + resolved `Location` of a same-origin, non-login-sink `302` / `303` (the PRG / canonical-move frame). */
 function sameOriginBounce(
   ex: OutcomeExchange,
   o: TypedOutcome,
 ): { readonly origin: URL; readonly target: URL } | null {
-  if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303))
-    return null
+  if (methodRewritingRedirectStatus(o) === null || authDenialOf(o).kind === 'denied') return null
   const location = headerCI(ex.responseHeaders, 'location')
   if (!location || typeof ex.origin !== 'string') return null
   let origin: URL, target: URL

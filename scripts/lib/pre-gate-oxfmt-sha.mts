@@ -29,13 +29,50 @@ type Git = (
 /** Outcomes after which the worktree head is exactly what job-done's pre-gate would leave unchanged. */
 const FORMATTED_REASONS: ReadonlySet<string | null> = new Set(['clean', 'legacy-lines-only'])
 
+/** `runPreGateOxfmtAll` on a merge host whose pool gave no answer: an infrastructure fault, never "clean". */
+export const FORMATTER_NO_VERDICT = 'formatter-no-verdict'
+
+/** Whether the pass left (or found) its head formatted: it committed the fix, or there was nothing to fix. */
+const leftFormatted = (o: PreGateOxfmtOutcome): boolean =>
+  o.fixed || FORMATTED_REASONS.has(o.reason)
+
+/** A commit a pre-gate pass left formatted, and the ref or commit its changed files were counted from. */
+export interface FormattedHead {
+  readonly sha: string
+  readonly base: string
+}
+
+/** The head `branch` now has, when `outcome` (a pass of it against `base`) left it formatted; else null. */
+export function formattedHead(
+  outcome: PreGateOxfmtOutcome | null | undefined,
+  branch: string,
+  base: string,
+  { git, repoRoot }: { readonly git: Git; readonly repoRoot: string },
+): FormattedHead | null {
+  if (!outcome || !leftFormatted(outcome)) return null
+  const tip = git(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])
+  return tip.code === 0 ? { sha: tip.stdout.trim(), base } : null
+}
+
+/** Whether `head` is `tip` and a pass against `base` would look at the same changed files (same merge-base). */
+export function formattedAgainst(
+  head: FormattedHead,
+  tip: string,
+  base: string,
+  { git, repoRoot }: { readonly git: Git; readonly repoRoot: string },
+): boolean {
+  if (head.sha !== tip) return false
+  const [was, now] = [head.base, base].map(b => git(repoRoot, ['merge-base', b, tip]))
+  return was!.code === 0 && now!.code === 0 && was!.stdout.trim() === now!.stdout.trim()
+}
+
 /** worker-exec: the marker line binding a formatted head, or null (no clean pre-gate outcome / unreadable head). */
 export function preGateOxfmtShaLine(
   outcome: PreGateOxfmtOutcome | null | undefined,
   worktree: string,
   git: Git,
 ): string | null {
-  if (!outcome || !(outcome.fixed || FORMATTED_REASONS.has(outcome.reason))) return null
+  if (!outcome || !leftFormatted(outcome)) return null
   const head = git(worktree, ['rev-parse', 'HEAD'])
   const sha = head.stdout.trim()
   return head.code === 0 && SHA_RE.test(sha) ? `${PRE_GATE_OXFMT_SHA_MARKER}${sha}` : null

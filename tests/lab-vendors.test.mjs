@@ -210,7 +210,7 @@ test('kovo lab boot stops for the vendor question before touching the engine', a
   }
   const result = await lab.labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: join('.kovo', 'lab.compose.yml'),
     service: null,
     port: null,
@@ -236,7 +236,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
 
   const live = await h.cli(args, { setup: { promptVendorKey: typed(`sk_live_${BODY}`) } })
   assert.equal(live.envelope?.status, 'needs_human')
-  assert.equal(live.code, 3)
+  assert.equal(live.code, 0)
   assert.ok(!live.stdout.includes(BODY))
 
   const usage = await h.cli([
@@ -388,9 +388,10 @@ async function bootWith(t, repo, services) {
     kovoProject: 'kovo',
     docker: async args => assert.fail(`no docker call before the vendor check: ${args.join(' ')}`),
     compose: async args => {
-      let rest = args.slice(args.lastIndexOf('-f') + 2)
+      let rest = args.includes('-f') ? args.slice(args.lastIndexOf('-f') + 2) : args
       while (rest[0] === '--env-file') rest = rest.slice(2)
       if (rest[0] === 'config') return { code: 0, stdout: JSON.stringify(model), stderr: '' }
+      if (rest[0] === 'version') return { code: 0, stdout: '5.8.1\n', stderr: '' }
       return assert.fail(`no compose ${rest.join(' ')} before the vendor check`)
     },
   }
@@ -402,7 +403,7 @@ async function bootWith(t, repo, services) {
   }
   return lab.labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: join('.kovo', 'lab.compose.yml'),
     service: null,
     port: null,
@@ -544,7 +545,10 @@ test('committed_vendor_key stops firing once the variable is overridden in .kovo
 })
 
 test('install guide: the agent fills vendors uses, relays vendor questions and never picks test mode', () => {
-  const core = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8').replace(/\s+/g, ' ')
+  const core = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8').replace(
+    /\s+/g,
+    ' ',
+  )
   for (const pin of ['data.vendorQuestions', 'Never pick test mode for the user'])
     assert.ok(core.includes(pin), pin)
   const page = readFileSync(join(ROOT, 'docs', 'llms-install', 'external-services.md'), 'utf8')

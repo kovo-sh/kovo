@@ -1,0 +1,108 @@
+{
+  "id": "recall-081eb64c5c-echoed-tenant-envelope-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "path-tenant-echoed-over-own-rows",
+  "description": "The app repeats the path tenant (org-b) on the outer envelope and serves only the caller's own org-a row. An earlier directory hop also names org-b. No org-b record is served, so neither the echoed envelope nor the directory hop proves a cross-tenant disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Path tenant repeated above own invoices",
+    "impact": "A member of org-a asks for the org-b invoice list and receives only its own org-a invoice under an envelope that repeats org-b.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Path tenant repeated above own invoices"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "RECALL-081EB64C5C-ECHOED-TENANT-ENVELOPE-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b invoice path answers 200 after a 403 control, with an org-b envelope over an org-a row."
+  }
+}

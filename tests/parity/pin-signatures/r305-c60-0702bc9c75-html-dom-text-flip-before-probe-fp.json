@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-0702bc9c75-html-dom-text-flip-before-probe-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:effect_precedes_probe"
 }

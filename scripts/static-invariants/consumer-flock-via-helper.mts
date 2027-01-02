@@ -274,12 +274,12 @@ function check(ctx: RepoInvariantContext): string[] {
   return [...rawConsumerFlockAcquires(files), ...shells]
 }
 
-const HELPER_OK = `import { acquireQueueLock } from './merge-train-queue.mjs'
+const HELPER_OK = `import { acquireQueueLock } from './merge-train-queue-store.mts'
 export const consumerFlockPath = dir => join(dir, 'merge-queue.lock')
 export function acquireConsumerFlock(lockPath, redLock) { return acquireQueueLock(lockPath, 0) }
 `
 const DAEMON_OK = `import { acquireConsumerFlock, consumerFlockPath } from './lib/merge-train-consumer-flock.mts'
-import { acquireQueueLock } from './lib/merge-train-queue.mjs'
+import { acquireQueueLock } from './lib/merge-train-queue-store.mts'
 const p = { queueLock: consumerFlockPath(dir), redLock: join(dir, 'main-red.lock') }
 const rolling = { lockPath: p.queueLock, redLock: p.redLock }
 export function redRevertLock() { return acquireConsumerFlock(p.queueLock, p.redLock) }
@@ -334,9 +334,9 @@ export const invariant: RepoInvariant = {
     clean: {
       [HELPER]: HELPER_OK,
       'scripts/merge-queue-daemon.mjs': DAEMON_OK,
-      'scripts/lib/merge-train-queue.mjs': QUEUE_OK,
+      'scripts/lib/merge-train-queue-store.mts': QUEUE_OK,
       'scripts/kovo-housekeeping.mts':
-        "import { acquireQueueLock } from './lib/merge-train-queue.mjs'\nacquireQueueLock(join(root, 'housekeeping.lock'), 0)\n",
+        "import { acquireQueueLock } from './lib/merge-train-queue-store.mts'\nacquireQueueLock(join(root, 'housekeeping.lock'), 0)\n",
       'scripts/merge-stream.sh': STREAM_OK,
     },
     violating: {
@@ -345,11 +345,11 @@ export const invariant: RepoInvariant = {
 const io = { lockPath: p.queueLock, acquireQueueLock }
 const legacy = join(dir, 'merge-queue.lock')
 `,
-      'scripts/lib/merge-train-queue.mjs': `${QUEUE_OK}export function drainRaw(deps) { return (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0) }
+      'scripts/lib/merge-train-queue-store.mts': `${QUEUE_OK}export function drainRaw(deps) { return (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0) }
 export function drainDirect(deps) { return acquireQueueLock(deps.lockPath, 0) }
 `,
       'scripts/kovo-housekeeping.mts':
-        "import { acquireQueueLock } from './lib/merge-train-queue.mjs'\nacquireQueueLock(join(root, 'housekeeping.lock'), 0)\n",
+        "import { acquireQueueLock } from './lib/merge-train-queue-store.mts'\nacquireQueueLock(join(root, 'housekeeping.lock'), 0)\n",
       'scripts/merge-stream.sh': STREAM_RAW,
       'scripts/lib/hand-land.sh': 'flock -w 60 "$STATE_DIR/merge-queue.lock" true\n',
     },

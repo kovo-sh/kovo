@@ -5,8 +5,9 @@
   "description": "pmr-6573b1a83302 independent R3-05 review rejecting FP (tenancy_canary conservation over the scrubbed prove-host seam): the post-probe anon replay that conservation credits (first in caller pool order) rides the read-mode afterRead slot, so it is never in boundary-witness E1's anon pool. E1 must judge exactly that credited replay (by binding) and never substitute a different anon: here a later, non-canonical anon replay (an extra non-credential request header, never conservation credit) that is also denied. The pre-fix kernel let E1 pick the substitute and confirmed; the credited anon half must bind or the claim fails closed (missing_same_object_anon_control).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

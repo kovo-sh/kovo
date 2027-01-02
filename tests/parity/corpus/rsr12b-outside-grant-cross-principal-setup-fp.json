@@ -5,8 +5,9 @@
   "description": "RSR-W1 #12b rejecting clean twin (outsideGrantVetoes). The recall twin's wire facts, except the earlier create on the same shared workspace route names Tenant-B's members cap: a genuine cross-principal share on the shared ancestor prefix, not a copy of the settling setup. It must keep vetoing as intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/round-setup-grant.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/round-setup-grant.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

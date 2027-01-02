@@ -18,6 +18,7 @@ import type { TappedBody } from './wire-tap-resource-types.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { RootNavAttempt, SubmitResponseFact } from './wire-tap-nav-ledger.ts'
 import type { NamedSecret } from '../../redact.ts'
+import type { WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
 
 /** Playwright `timeout` option bag shared by every live call (Playwright's own default when absent). */
 export interface LiveTimeoutOptions {
@@ -38,6 +39,8 @@ export interface ScopedLiveResponse {
   headers(): Record<string, string>
   text(): Promise<string>
   json(): Promise<unknown>
+  /** Playwright `response.body()`: the body bytes (scrubbed like `text`). */
+  body(): Promise<Uint8Array>
   /** The request this response answered (Playwright `response.request()`, scrubbed like the response). */
   request(): ScopedLiveRequest
 }
@@ -97,9 +100,17 @@ export type LiveRole = Parameters<Page['getByRole']>[0]
 export type LiveRoleOptions = Parameters<Page['getByRole']>[1]
 export type LiveTextOptions = Parameters<Page['getByText']>[1]
 
+/** Playwright `locator(selector, options)` / `locator.filter(options)`; inner locators are this page's own. */
+export interface LiveLocatorOptions {
+  readonly hasText?: string | RegExp
+  readonly hasNotText?: string | RegExp
+  readonly has?: ScopedLiveLocator
+  readonly hasNot?: ScopedLiveLocator
+}
+
 /** Locator factories shared by pages, frame locators and locators (Playwright's own names and arguments). */
 export interface ScopedLiveLocatorFactory {
-  locator(selector: string): ScopedLiveLocator
+  locator(selector: string, options?: LiveLocatorOptions): ScopedLiveLocator
   getByRole(role: LiveRole, options?: LiveRoleOptions): ScopedLiveLocator
   getByText(text: string | RegExp, options?: LiveTextOptions): ScopedLiveLocator
   getByLabel(text: string | RegExp, options?: LiveTextOptions): ScopedLiveLocator
@@ -120,21 +131,29 @@ export interface ScopedLiveLocator extends ScopedLiveLocatorFactory {
   first(): ScopedLiveLocator
   last(): ScopedLiveLocator
   nth(index: number): ScopedLiveLocator
+  filter(options?: LiveLocatorOptions): ScopedLiveLocator
   /** Playwright `noWaitAfter`: resolve once the click dispatched (a submit the script aborts never navigates). */
   click(options?: LiveClickOptions): Promise<void>
   fill(value: string, options?: LiveTimeoutOptions): Promise<void>
+  clear(options?: LiveTimeoutOptions): Promise<void>
   hover(options?: LiveTimeoutOptions): Promise<void>
   check(options?: LiveTimeoutOptions): Promise<void>
+  uncheck(options?: LiveTimeoutOptions): Promise<void>
   press(key: string, options?: LiveTimeoutOptions): Promise<void>
+  pressSequentially(text: string, options?: LiveTimeoutOptions): Promise<void>
   selectOption(values: string | readonly string[], options?: LiveTimeoutOptions): Promise<string[]>
   /** In-memory files only (the visit's `set_input_files` screen); no host filesystem path form exists. */
   setInputFiles(files: readonly BrowserInputFile[], options?: LiveTimeoutOptions): Promise<void>
   textContent(options?: LiveTimeoutOptions): Promise<string | null>
+  allTextContents(): Promise<string[]>
   innerText(options?: LiveTimeoutOptions): Promise<string>
   inputValue(options?: LiveTimeoutOptions): Promise<string>
   getAttribute(name: string, options?: LiveTimeoutOptions): Promise<string | null>
   count(): Promise<number>
-  isVisible(): Promise<boolean>
+  isVisible(options?: LiveTimeoutOptions): Promise<boolean>
+  isHidden(options?: LiveTimeoutOptions): Promise<boolean>
+  isEnabled(options?: LiveTimeoutOptions): Promise<boolean>
+  isChecked(options?: LiveTimeoutOptions): Promise<boolean>
   waitFor(options?: LiveTimeoutOptions & { readonly state?: LiveWaitForState }): Promise<void>
 }
 
@@ -148,10 +167,38 @@ export type LiveRequestMatcher =
   | RegExp
   | ((request: ScopedLiveRequest) => boolean | Promise<boolean>)
 
+/** A page console message (scrubbed). Its `JSHandle` args never leave the host: a handle can evaluate in the page. */
+export interface LiveConsoleMessage {
+  type(): string
+  text(): string
+  location(): { readonly url: string; readonly lineNumber: number; readonly columnNumber: number }
+}
+
+/** An uncaught page error (scrubbed). */
+export interface LivePageError {
+  readonly name: string
+  readonly message: string
+  readonly stack: string | null
+}
+
+/** The payload of each page event a script may listen to. */
+export interface LivePageEvents {
+  readonly dialog: ObservedDialog
+  readonly console: LiveConsoleMessage
+  readonly pageerror: LivePageError
+}
+
 /** One live persona page (or a popup it opened): Playwright `Page` idioms, host-custodied wire. */
 export interface ScopedLivePage extends ScopedLiveLocatorFactory {
   goto(url: string, options?: LiveNavigationOptions): Promise<ScopedLiveResponse | null>
   reload(options?: LiveNavigationOptions): Promise<ScopedLiveResponse | null>
+  goBack(options?: LiveNavigationOptions): Promise<ScopedLiveResponse | null>
+  goForward(options?: LiveNavigationOptions): Promise<ScopedLiveResponse | null>
+  title(): Promise<string>
+  /** Playwright `page.consoleMessages()`: what the page logged since it opened, no listener needed. */
+  consoleMessages(): Promise<readonly LiveConsoleMessage[]>
+  /** Playwright `page.pageErrors()`: every uncaught error since the page opened. */
+  pageErrors(): Promise<readonly LivePageError[]>
   url(): string
   content(): Promise<string>
   waitForURL(url: LiveUrlMatcher, options?: LiveNavigationOptions): Promise<void>
@@ -169,8 +216,11 @@ export interface ScopedLivePage extends ScopedLiveLocatorFactory {
   waitForEvent(event: 'popup' | 'close', options?: LiveTimeoutOptions): Promise<ScopedLivePage>
   keyboardPress(key: string): Promise<void>
   route(url: string | RegExp, handler: ScopedLiveRouteHandler): Promise<void>
-  /** Script dialog listener; it runs after the host's passive observer recorded the dialog, never racing it. */
-  on(event: 'dialog', listener: (dialog: ObservedDialog) => unknown): void
+  /** Script listener; a `dialog` one runs after the host's passive observer recorded the dialog, never racing it. */
+  on<E extends keyof LivePageEvents>(
+    event: E,
+    listener: (payload: LivePageEvents[E]) => unknown,
+  ): void
   isClosed(): boolean
   /** Closes this page; the root page's `close` tears down its whole Chromium lease (idempotent). */
   close(): Promise<void>
@@ -240,13 +290,13 @@ export interface HostScopedLivePage extends ScopedLivePage {
 }
 
 /**
- * One brokered, operation-bearing hop of a round-bound live page (never a passive static resource or asset hydration),
+ * One brokered, operation-bearing hop of a round-bound live page (never a static resource or asset hydration),
  * handed to its proof round's exchange ledger with the round's own host order stamps.
  */
 export interface LiveRoundHop {
   readonly url: URL
   /** The request the WireTap forwarded (unredacted host custody: method, headers, exact body). */
-  readonly request: Omit<WireTapHopFacts, 'admission'>
+  readonly request: Omit<WireTapHopFacts, 'admission' | 'preflightSentAtMs'>
   readonly exchange: BrokerExchangeResult
   /**
    * The response's own wire bytes, only Kovo's persona secrets scrubbed (`pageHopWireView`), so the body still matches
@@ -277,6 +327,26 @@ export interface LiveRoundPendingHop {
   readonly method: string
   readonly headers: RawCallerHeaders
   readonly body: TappedBody
+}
+
+/** The request bytes of a page hop that gets no round exchange. */
+export type LiveUncommittedHop = Pick<LiveRoundPendingHop, 'url' | 'headers' | 'body'>
+
+/** A hop the broker never answered, told once it failed: `sentAtMs` is the host clock just before it was sent. */
+export interface LiveUnansweredHop extends LiveRoundPendingHop {
+  readonly resourceType: string
+  readonly sentAtMs: number
+}
+
+/**
+ * A hop that never left the host, though its CORS preflight may have shown the app its URL (`preflightSentAtMs`: host
+ * clock just before that; `null`: none was sent). `preflight_refused`: the app does not permit it, so no browser sends it;
+ * `before_send_refused`: the round's own `beforeSend` refused it; `host_refused`: the host withheld it for another reason.
+ */
+export interface LiveUnsentHop extends LiveRoundPendingHop {
+  readonly resourceType: string
+  readonly cause: 'preflight_refused' | 'before_send_refused' | 'host_refused'
+  readonly preflightSentAtMs: number | null
 }
 
 /** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
@@ -310,15 +380,21 @@ export interface LiveRoundTap {
   /** Read once in the async context that opens the lease: whether its page rides the round jar or a fork of it. */
   readonly jarFork: () => LiveRoundJarFork
   readonly tick: () => number
-  /** Commit one hop into the round ledger: its round exchange id, `null` when it has no lossless ledger row. */
+  /** Commit one hop into the round ledger: its round exchange id, `null` when the tap keeps no ledger. */
   readonly commit: (hop: LiveRoundHop) => string | null
   /**
-   * Hook 1, awaited before the hop's send tick: the round's host-brokered pre-probe arms for the hop. Runs in the async
+   * Hook 1, awaited before the hop's send tick and after its CORS preflight: the round's host-brokered pre-probe arms for the hop. Runs in the async
    * context that opened the lease, like `commit`.
    */
   readonly beforeSend: (hop: LiveRoundPendingHop) => Promise<void>
   /** An admitted operation-bearing hop the broker never answered (it may have reached the wire); like `commit`. */
-  readonly onUnrecorded: () => void
+  readonly onUnrecorded: (hop: LiveUnansweredHop) => void
+  /** An operation-bearing hop that never left the host; like `commit`. */
+  readonly onUnsent: (hop: LiveUnsentHop) => void
+  /** A passive sub-resource hop, told just before it is sent: only read for a sink nonce (`commit` gets answered dynamic media). */
+  readonly onStaticHop: (hop: LiveUncommittedHop) => void
+  /** A page socket sent a client frame after the script had handed the lease `nonces` (frame bytes are never read). */
+  readonly onExposedSocketFrame: (nonces: readonly string[]) => void
   /** Subscribe to the round's jar rotations (the rotated origin); returns the unsubscribe. */
   readonly onJarRotated: (listener: (origin: string) => void) => () => void
 }
@@ -334,6 +410,27 @@ export type LiveJarBinding =
   | { readonly jar: 'lease' }
   | { readonly jar: 'round'; readonly tap: LiveRoundTap }
 
+/** The script's standard context options of a live page (`null`: Chromium's own default). */
+export interface LivePageEmulation {
+  readonly viewport: { readonly width: number; readonly height: number } | null
+  readonly locale: string | null
+}
+
+/** A page opened with no context option set. */
+export const DEFAULT_LIVE_EMULATION: LivePageEmulation = Object.freeze({
+  viewport: null,
+  locale: null,
+})
+
+/** Where a lease's captured frames and script chunks go: an isolated visit's own sinks, or nowhere. */
+export type LiveCaptureSinks =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'scratch'
+      readonly onCapturedFrame: (frame: WireTapCapturedFrame) => void
+      readonly onJsChunk: (chunk: WireTapJsChunk) => void
+    }
+
 /** Boundary request of one live page lease (built by the grant binder; every field is required). */
 export interface LivePageRequest {
   /** Credentialed persona handle, `null` for the unauthenticated persona (zero credentials attach). */
@@ -343,14 +440,21 @@ export interface LivePageRequest {
   readonly universe: LoginUniverse
   readonly quiesceOf: BrowserQuiesceOf
   readonly requestGuard: BrowserRequestGuard
-  /** Host-minted nonces the passive dialog observer watches for (`dialog_nonce_seen` diagnostics only). */
-  readonly dialogNonces: readonly string[]
+  /**
+   * The host-minted nonces so far. The execution witness arms the latest one at the root page's first `goto`; the passive
+   * dialog observer reads them at each dialog (`dialog_nonce_seen` diagnostics only).
+   */
+  readonly dialogNonces: () => readonly string[]
+  /** The page wanted to change data in the lab's Firestore, and that did not leave ({@link ScanBrowser.onHeldBack}). */
+  readonly onHeldBack: (reason: string) => void
   /** Run exchange recorder (host fact log) every brokered page exchange persists through; `null` = no run store. */
   readonly onExchange: VisitExchangeSink | null
   /** Grant-level egress scrub layered over the page's own secret redaction. */
   readonly scrub: (text: string) => string
   readonly entry: LivePageEntry
   readonly jar: LiveJarBinding
+  readonly emulation: LivePageEmulation
+  readonly capture: LiveCaptureSinks
 }
 
 /** A live page lease: the root page plus the promise that settles once its Chromium lease is torn down. */

@@ -181,6 +181,9 @@ export function buildSchemaGraph(
       maxLength: r.len === null ? null : smallIntOf(r, 'len', 'columns'),
       form: cellFormOf(r),
       fill: columnFill(r),
+      numericScale: r.scale === null ? null : smallIntOf(r, 'scale', 'columns'),
+      isFloatingPoint: flagOf(r, 'flt', 'columns'),
+      mysqlTinyint1: flagOf(r, 'tiny1', 'columns'),
     })
   }
   /** The table a constraint row is of; one no column row named is a table the session cannot see into. */

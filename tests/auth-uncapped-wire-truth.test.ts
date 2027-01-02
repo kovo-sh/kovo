@@ -121,7 +121,10 @@ test('a 10 KB bearer sent over loopback is captured whole and leaves no raw byte
     storageTokens: [],
     storageByOrigin: new Map(),
     interceptedBearers,
+    serviceTokens: [],
+    exchanges: [],
     allowlist: [origin],
+    gateway: { kind: 'none' },
     fallbackOrigin: origin,
     custodyManifest: {
       v: 1,
@@ -226,15 +229,44 @@ test('capture-time storage fallback binds only the verify origin own token', () 
     [APP_B, { 'x-csrf-token': 'csrf-b' }],
   ])
   for (const wire of [new Map<string, Record<string, string>>(), buckets]) {
-    const refused = buildObservedHeaderMaps(wire, order, APP_A, siblingOnly)
+    const refused = buildObservedHeaderMaps(wire, order, APP_A, siblingOnly, new Set())
     assert.ok(!JSON.stringify(refused).includes(sibling), 'a sibling token is never bound')
-    const bound = buildObservedHeaderMaps(wire, order, APP_A, both)
+    const bound = buildObservedHeaderMaps(wire, order, APP_A, both, new Set())
     assert.equal(bound.observedHeaders.Authorization, `Bearer ${own}`)
     assert.ok(!JSON.stringify(bound).includes(sibling))
   }
-  const multi = buildObservedHeaderMaps(buckets, order, APP_A, both).observedHeadersByOrigin
+  const multi = buildObservedHeaderMaps(
+    buckets,
+    order,
+    APP_A,
+    both,
+    new Set(),
+  ).observedHeadersByOrigin
   assert.equal(multi?.[APP_A]?.Authorization, `Bearer ${own}`)
   assert.equal(multi?.[APP_B]?.Authorization, undefined)
+})
+
+test('a stored token is never bound where a proven session header goes', () => {
+  const own = largeJwt('own')
+  const storage = { cookies: [], origins: [storageOf(APP_A, 'id_token', own)] }
+  const [a, b] = [{ 'x-session': 'proven-a' }, { 'x-session': 'proven-b' }]
+  const maps = (buckets: Record<string, Record<string, string>>, ...proven: string[]) =>
+    buildObservedHeaderMaps(
+      ...([new Map(Object.entries(buckets)), [APP_B, APP_A], APP_A, storage] as const),
+      new Set(proven),
+    )
+  assert.deepEqual(maps({ [APP_A]: a }, APP_A), { observedHeaders: a })
+  // The one map goes to every origin, so to the sibling whose header is proven too.
+  assert.deepEqual(maps({ [APP_B]: b }, APP_B), { observedHeaders: b })
+  assert.deepEqual(maps({ [APP_A]: a, [APP_B]: b }, APP_A, APP_B), {
+    ...{ observedHeaders: a, observedHeadersByOrigin: { [APP_A]: a, [APP_B]: b } },
+  })
+  // With a map per origin, the app's own origin keeps its token and the proven sibling never gets it.
+  const split = maps({ [APP_A]: { 'x-csrf-token': 'csrf-a' }, [APP_B]: b }, APP_B)
+  assert.deepEqual(split.observedHeadersByOrigin, {
+    [APP_A]: { 'x-csrf-token': 'csrf-a', Authorization: `Bearer ${own}` },
+    [APP_B]: b,
+  })
 })
 
 test('a large opaque login token is confirmed whole, and inline image data never blocks a real token', async () => {

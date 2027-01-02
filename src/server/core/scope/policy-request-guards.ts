@@ -1,21 +1,15 @@
 /**
- * Read-only privileged-route guard, auth token-exchange detection, route denylist and tenant-tag isolation proof.
+ * Read-only privileged-route guard, auth token-exchange detection and route denylist.
  * Split out of `policy.ts`, which re-exports the public surface unchanged.
  */
 import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
-import type { RoutePattern, ScopePolicy, ScopeRequest } from './policy-origins.ts'
+import type { RoutePattern, ScopePolicy } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import { isReadOnlyEgressRequest } from './policy-graphql.ts'
-import { hasDestructiveActionToken } from '../../../domain/approval.ts'
+import { decodeValidEscapes, hasDestructiveActionToken } from '../../../domain/approval.ts'
 import type { AuthCustodyRoute } from '../http/auth-custody-facts.ts'
 import { hitsSessionEndRoute } from '../http/session-end-wire.ts'
-
-/** Host-injected tracing/tagging headers that must NEVER serve as standalone isolation proof. */
-const HOST_INJECTED_TENANT_HEADERS: Readonly<Record<string, true>> = {
-  'x-kovo-tenant-tag': true,
-  'x-kovo-run-id': true,
-}
 
 /**
  * Inert static-asset suffixes: a stylesheet, source map, image or font is never an action's rendered format. Script
@@ -31,12 +25,7 @@ export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_
  * from a path spelling: only a wire-attested session-end route refuses (`evaluateReadOnlyPrivilegedGuard`).
  */
 function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
-  let decoded = pathAndQuery
-  try {
-    decoded = decodeURIComponent(pathAndQuery)
-  } catch {
-    /* malformed percent-encoding: judge the raw spelling */
-  }
+  const decoded = decodeValidEscapes(pathAndQuery)
   if (INERT_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
   return hasDestructiveActionToken(decoded)
 }
@@ -123,36 +112,4 @@ export function isRouteDenylisted(policy: ScopePolicy, pathAndQuery: string): bo
     if (base === '/') return true
   }
   return false
-}
-
-/**
- * Does the request carry the run-scoped synthetic tenant tag (path, body, or headers)?
- *
- * R2-H-1 / R3-H-1(a): When `ignoreHostInjected` is true (always enforced on derived `staging_isolated` runs), every
- * carrier the host itself may stamp is excluded so a host-stamped tag can never serve as standalone isolation proof:
- * the host tagging headers (`x-kovo-tenant-tag`, `x-kovo-run-id`) AND the whole request body (`tagStagingEntityBody`
- * / `tagStagingEntityForm` / `stagingProbeTag` may tag any body field, so no body field is structurally attributable to
- * the target). Only the path and non-host headers remain admissible.
- */
-export function requestCarriesTenantTag(
-  request: ScopeRequest,
-  tenantTag: string | null | undefined,
-  options: { ignoreHostInjected?: boolean } = {},
-): boolean {
-  const tag = (tenantTag ?? '').trim().toLowerCase()
-  if (!tag) return false
-  const ignoreHostInjected = options.ignoreHostInjected === true
-  const haystack = [
-    request.pathAndQuery,
-    ignoreHostInjected ? '' : (request.body ?? ''),
-    ...Object.entries(request.headers ?? {})
-      .filter(
-        ([key]) =>
-          !ignoreHostInjected || !Object.hasOwn(HOST_INJECTED_TENANT_HEADERS, key.toLowerCase()),
-      )
-      .flatMap(([key, value]) => [key, Array.isArray(value) ? value.join(' ') : (value ?? '')]),
-  ]
-    .join('\n')
-    .toLowerCase()
-  return haystack.includes(tag)
 }

@@ -2,6 +2,10 @@
  * ci-auto-heal worker briefs (scripts/ci-auto-heal.mjs): the heal / owned-fix prompt built from the bounded failure
  * dossier, and the fresh-session R3-05 kernel review prompt. Pure string builders.
  */
+import { MAX_FAILING_TESTS } from './ci-heal-dossier.mts'
+import { isAggregatorJob } from './ci-heal-local-verify.mts'
+import { failingFilesOf, uncoveredJobs } from './ci-heal-train-fate.mts'
+import { ALREADY_ON_MAIN_PREFIX } from './no-commits-outcome.mts'
 import { generatedRawFactsLine } from './raw-facts-justification.mts'
 
 const { neutralizeSecurityBriefText } = (await import(
@@ -10,7 +14,7 @@ const { neutralizeSecurityBriefText } = (await import(
 
 export const HEAL_MODEL_ID = 'claude-opus-5-6'
 
-/** The bounded failure dossier (ci-auto-heal.mjs buildDossier) as these briefs read it. */
+/** The bounded failure dossier (ci-heal-dossier.mts buildDossier) as these briefs read it. */
 interface HealDossier {
   readonly runId: string
   readonly headSha: string
@@ -23,6 +27,8 @@ interface HealDossier {
   }[]
   readonly suspectCommits: readonly { readonly sha: string; readonly subject: string }[]
   readonly newerInProgress?: { readonly runId: string; readonly headSha: string } | null
+  /** Set when the failed log was read incompletely: its test list may miss failures. */
+  readonly logUnreadable?: string
 }
 
 /** A bounded heal attempt, or the ONE owned fix after `maxAttempts` failed attempts (its history inlined). */
@@ -50,6 +56,34 @@ interface HealPromptInput {
  */
 export function buildHealPrompt(input: HealPromptInput): string {
   return neutralizeSecurityBriefText(rawHealPrompt(input))
+}
+
+/**
+ * The heal's `## Deliverable Check`: the failed run's test files pass. Declared only when those files are the whole
+ * failure (every failed job names its test files, the log was read in full) and reproduce off GitHub; otherwise the
+ * brief has none and an already-on-main claim stays unverified.
+ */
+function healDeliverableCheck(dossier: HealDossier, ciOnly: boolean): string[] {
+  const files = failingFilesOf(dossier.failedJobs)
+  const unnamed = uncoveredJobs(dossier.failedJobs, new Set(files), {
+    aggregates: isAggregatorJob,
+    maxTests: MAX_FAILING_TESTS,
+  })
+  if (ciOnly || dossier.logUnreadable || files.length === 0 || unnamed.length > 0) return []
+  const cmd = ['npx', 'tsx', '--test', ...files]
+  return [
+    '## Already fixed on main',
+    `If these tests already pass on your base because a commit after \`${dossier.headSha}\` fixed them, commit nothing and end with`,
+    `\`${ALREADY_ON_MAIN_PREFIX} <sha>\` naming that one main commit (it may be your base or older, never the failed head or its history).`,
+    'If a merge landed the fix, name the merge commit on main, not a commit of the merged branch.',
+    'The host re-runs the check below: it must fail on the first parent of that commit, and pass on that commit and on main.',
+    '',
+    '## Deliverable Check',
+    '```json',
+    JSON.stringify({ exit_commands: [{ id: 'ci-failing-tests', cmd }] }, null, 2),
+    '```',
+    '',
+  ]
 }
 
 function rawHealPrompt({
@@ -115,9 +149,10 @@ function rawHealPrompt({
     '2. Fix the root cause in product or test code. NEVER skip, delete, `.todo`, quarantine, or weaken a test or assertion; NEVER raise a ratchet baseline, budget, or cap to get green.',
     '3. NEVER flip a `confirmed`/verdict assertion and never edit TP/FP parity fixtures. If the only fix requires that, stop and explain in your final message (the coordinator will take over).',
     "4. Do not revert other streams' commits; do not touch `main`, push, or merge. Commit cleanly on your branch with a conventional `fix(ci): ...` subject.",
-    '5. Validate with targeted `node --test` runs, `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`, and `bash scripts/sim-gate.sh`.',
+    '5. Validate with targeted `node --test` runs and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
     '6. Never print secrets, tokens, or raw probe strings.',
     '',
+    ...healDeliverableCheck(dossier, ciOnly),
   ].join('\n')
 }
 

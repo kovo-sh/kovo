@@ -321,43 +321,6 @@ export function VList<T>({ items, itemKey, height, render, overscan = 10, classN
   </div>
 }
 
-// ---------------------------------------------------------------- tooltip
-
-export interface TipHandle { show: (content: ReactNode, x: number, y: number) => void; move: (x: number, y: number) => void; hide: () => void }
-
-/** Cursor tooltip. Imperative so hovering a big table doesn't re-render it. */
-export const Tip = forwardRef<TipHandle>(function Tip(_, ref) {
-  const [content, setContent] = useState<ReactNode>(null)
-  const [on, setOn] = useState(false)
-  const el = useRef<HTMLDivElement>(null)
-  const pos = useRef({ x: 0, y: 0 })
-  const place = () => {
-    const t = el.current
-    if (!t) return
-    const { x, y } = pos.current
-    const w = t.offsetWidth, h = t.offsetHeight
-    t.style.left = Math.min(window.innerWidth - w - 8, x + 14) + 'px'
-    t.style.top = (y + 18 + h > window.innerHeight ? y - h - 10 : y + 18) + 'px'
-  }
-  useImperativeHandle(ref, () => ({
-    show: (c, x, y) => { pos.current = { x, y }; setContent(c); setOn(true) },
-    move: (x, y) => { pos.current = { x, y }; place() },
-    hide: () => setOn(false),
-  }), [])
-  useLayoutEffect(place, [content, on])
-  return <div
-    ref={el}
-    className={cn(
-      'pointer-events-none fixed z-[80] max-w-[300px] rounded-[7px] bg-raise px-[9px] py-[7px] text-[12px] leading-[17px] text-fg-muted shadow-popover transition-[opacity,translate] duration-[var(--d1)] ease-kovo [&_b]:font-medium [&_b]:text-fg',
-      on ? 'translate-y-0 opacity-100' : 'translate-y-0.5 opacity-0 motion-reduce:translate-y-0',
-    )}
-    role="tooltip"
-    aria-hidden={!on}
-  >
-    {content}
-  </div>
-})
-
 /** Debounced value (server search). */
 export function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value)

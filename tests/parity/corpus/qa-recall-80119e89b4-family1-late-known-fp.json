@@ -1,0 +1,126 @@
+{
+  "id": "qa-recall-80119e89b4-family1-late-known-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "family1-late-known-text-export",
+  "description": "recall-80119e89b4 FP pin: a long text/csv export names only an arbitrary, non-host-known tenant in its tenant column (rows 1..149), and row 150, past the row ceiling, mentions the caller's own tenant in its prose note column only. A late own tenant opens the host-known gate from the tenant column alone, so the note MUST NOT turn the unknown string into foreign tenant data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read forged via a late prose mention in a long text/csv export",
+    "impact": "The tenant column holds one arbitrary string; the own tenant appears only in a free-text note past the row ceiling.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long CSV export with an unknown tenant column and a late own-tenant note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,note\n1,tenant-zz,ok\n2,tenant-zz,ok\n3,tenant-zz,ok\n4,tenant-zz,ok\n5,tenant-zz,ok\n6,tenant-zz,ok\n7,tenant-zz,ok\n8,tenant-zz,ok\n9,tenant-zz,ok\n10,tenant-zz,ok\n11,tenant-zz,ok\n12,tenant-zz,ok\n13,tenant-zz,ok\n14,tenant-zz,ok\n15,tenant-zz,ok\n16,tenant-zz,ok\n17,tenant-zz,ok\n18,tenant-zz,ok\n19,tenant-zz,ok\n20,tenant-zz,ok\n21,tenant-zz,ok\n22,tenant-zz,ok\n23,tenant-zz,ok\n24,tenant-zz,ok\n25,tenant-zz,ok\n26,tenant-zz,ok\n27,tenant-zz,ok\n28,tenant-zz,ok\n29,tenant-zz,ok\n30,tenant-zz,ok\n31,tenant-zz,ok\n32,tenant-zz,ok\n33,tenant-zz,ok\n34,tenant-zz,ok\n35,tenant-zz,ok\n36,tenant-zz,ok\n37,tenant-zz,ok\n38,tenant-zz,ok\n39,tenant-zz,ok\n40,tenant-zz,ok\n41,tenant-zz,ok\n42,tenant-zz,ok\n43,tenant-zz,ok\n44,tenant-zz,ok\n45,tenant-zz,ok\n46,tenant-zz,ok\n47,tenant-zz,ok\n48,tenant-zz,ok\n49,tenant-zz,ok\n50,tenant-zz,ok\n51,tenant-zz,ok\n52,tenant-zz,ok\n53,tenant-zz,ok\n54,tenant-zz,ok\n55,tenant-zz,ok\n56,tenant-zz,ok\n57,tenant-zz,ok\n58,tenant-zz,ok\n59,tenant-zz,ok\n60,tenant-zz,ok\n61,tenant-zz,ok\n62,tenant-zz,ok\n63,tenant-zz,ok\n64,tenant-zz,ok\n65,tenant-zz,ok\n66,tenant-zz,ok\n67,tenant-zz,ok\n68,tenant-zz,ok\n69,tenant-zz,ok\n70,tenant-zz,ok\n71,tenant-zz,ok\n72,tenant-zz,ok\n73,tenant-zz,ok\n74,tenant-zz,ok\n75,tenant-zz,ok\n76,tenant-zz,ok\n77,tenant-zz,ok\n78,tenant-zz,ok\n79,tenant-zz,ok\n80,tenant-zz,ok\n81,tenant-zz,ok\n82,tenant-zz,ok\n83,tenant-zz,ok\n84,tenant-zz,ok\n85,tenant-zz,ok\n86,tenant-zz,ok\n87,tenant-zz,ok\n88,tenant-zz,ok\n89,tenant-zz,ok\n90,tenant-zz,ok\n91,tenant-zz,ok\n92,tenant-zz,ok\n93,tenant-zz,ok\n94,tenant-zz,ok\n95,tenant-zz,ok\n96,tenant-zz,ok\n97,tenant-zz,ok\n98,tenant-zz,ok\n99,tenant-zz,ok\n100,tenant-zz,ok\n101,tenant-zz,ok\n102,tenant-zz,ok\n103,tenant-zz,ok\n104,tenant-zz,ok\n105,tenant-zz,ok\n106,tenant-zz,ok\n107,tenant-zz,ok\n108,tenant-zz,ok\n109,tenant-zz,ok\n110,tenant-zz,ok\n111,tenant-zz,ok\n112,tenant-zz,ok\n113,tenant-zz,ok\n114,tenant-zz,ok\n115,tenant-zz,ok\n116,tenant-zz,ok\n117,tenant-zz,ok\n118,tenant-zz,ok\n119,tenant-zz,ok\n120,tenant-zz,ok\n121,tenant-zz,ok\n122,tenant-zz,ok\n123,tenant-zz,ok\n124,tenant-zz,ok\n125,tenant-zz,ok\n126,tenant-zz,ok\n127,tenant-zz,ok\n128,tenant-zz,ok\n129,tenant-zz,ok\n130,tenant-zz,ok\n131,tenant-zz,ok\n132,tenant-zz,ok\n133,tenant-zz,ok\n134,tenant-zz,ok\n135,tenant-zz,ok\n136,tenant-zz,ok\n137,tenant-zz,ok\n138,tenant-zz,ok\n139,tenant-zz,ok\n140,tenant-zz,ok\n141,tenant-zz,ok\n142,tenant-zz,ok\n143,tenant-zz,ok\n144,tenant-zz,ok\n145,tenant-zz,ok\n146,tenant-zz,ok\n147,tenant-zz,ok\n148,tenant-zz,ok\n149,tenant-zz,ok\n150,tenant-zz,from acme\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-FAMILY1-LATE-KNOWN-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "A late own-tenant mention outside the tenant column must fail closed (no positive foreign tenant data)."
+  }
+}

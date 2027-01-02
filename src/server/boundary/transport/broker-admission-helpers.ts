@@ -1,5 +1,5 @@
 /**
- * Request-broker circuit layer: aggregate (apex / IP) rate buckets, the run's origin quiesce barrier, and
+ * Request-broker circuit layer: the run's origin quiesce barrier, and
  * origin/route circuit breakers with exponential half-open backoff.
  *
  * Split out of `broker-admission.ts` (behavior-preserving, verbatim moves; `private` -> `protected`
@@ -9,19 +9,20 @@
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import {
-  type AggregateBucketKind,
-  classifyTargetClass,
   classifyTargetLoadStatus,
-  normalizeIpBucketKey,
   TARGET_LOAD_POLICY_DEFAULTS,
-  type TargetClass,
+  throttleBackoffMs,
 } from '../../target-load-policy.ts'
-import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
+import {
+  breakerScopeOf,
+  type OriginBudgetEvent,
+  recordOriginWireFailure,
+} from './origin-budget-breaker.ts'
+import { loadSourceOf, type LoadSource } from './broker-fork-admission.ts'
 import { BrokerJarBase } from './broker-jar.ts'
 import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
 import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
-  type AggregateRateBucket,
   BrokerCircuitOpen,
   normalizeRunKey,
   type OriginHealth,
@@ -31,6 +32,7 @@ import {
   routeScopeLabel,
   routeScopeTemplate,
 } from './broker-types.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import type { Grant } from './broker.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { originRecoveryGates, type OriginRecoveryGate } from './run-keyed-feed.ts'
@@ -91,119 +93,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     { readonly gate: OriginRecoveryGate; readonly unsubscribe: () => void }
   >()
 
-  private isAggregateKeyReferenced(kind: AggregateBucketKind, key: string): boolean {
-    for (const runKinds of this.activeAggregateKeysByRun.values()) {
-      if (runKinds.get(kind)?.has(key)) return true
-    }
-    return false
-  }
-
-  private evictAggregateBucketsIfNeeded(kind: AggregateBucketKind, now: number): void {
-    const map = this.aggregateBuckets[kind]
-    if (map.size < TARGET_LOAD_POLICY_DEFAULTS.maxAggregateBuckets) return
-    for (const [key, bucket] of map) {
-      if (
-        bucket.inFlight <= 0 &&
-        now - bucket.lastUsed >= TARGET_LOAD_POLICY_DEFAULTS.aggregateBucketIdleTtlMs &&
-        !this.isAggregateKeyReferenced(kind, key)
-      ) {
-        map.delete(key)
-      }
-    }
-    while (map.size >= TARGET_LOAD_POLICY_DEFAULTS.maxAggregateBuckets) {
-      let evicted = false
-      for (const [key, bucket] of map) {
-        if (bucket.inFlight <= 0) {
-          map.delete(key)
-          evicted = true
-          break
-        }
-      }
-      if (!evicted) break
-    }
-  }
-
-  protected acquireAggregateBucket(
-    kind: AggregateBucketKind,
-    key: string,
-    rps: number,
-    now: number,
-    runKey?: string,
-  ): AggregateRateBucket {
-    const map = this.aggregateBuckets[kind]
-    let bucket = map.get(key)
-    if (!bucket) {
-      this.evictAggregateBucketsIfNeeded(kind, now)
-      bucket = { tokens: rps, lastRefill: now, lastUsed: now, inFlight: 0 }
-      map.set(key, bucket)
-    } else {
-      map.delete(key)
-      bucket.lastUsed = now
-      map.set(key, bucket)
-      refillTokenBucket(bucket, rps, now)
-    }
-    if (runKey) {
-      let runKinds = this.activeAggregateKeysByRun.get(runKey)
-      if (!runKinds) {
-        runKinds = new Map()
-        this.activeAggregateKeysByRun.set(runKey, runKinds)
-      }
-      let keys = runKinds.get(kind)
-      if (!keys) {
-        keys = new Set()
-        runKinds.set(kind, keys)
-      }
-      keys.add(key)
-    }
-    return bucket
-  }
-
-  protected disposeAggregateBuckets(runKey: string, now: number): void {
-    const runKinds = this.activeAggregateKeysByRun.get(runKey)
-    this.activeAggregateKeysByRun.delete(runKey)
-    for (const kind of ['apex', 'ip'] as const) {
-      const map = this.aggregateBuckets[kind]
-      const keys = runKinds?.get(kind)
-      if (keys) {
-        for (const key of keys) {
-          if (!this.isAggregateKeyReferenced(kind, key)) {
-            const bucket = map.get(key)
-            if (!bucket || bucket.inFlight <= 0) {
-              map.delete(key)
-              this.lastAggregateWaitEventAt.delete(`${kind}:${key}`)
-            }
-          }
-        }
-      }
-      for (const [key, bucket] of map) {
-        if (
-          bucket.inFlight <= 0 &&
-          now - bucket.lastUsed >= TARGET_LOAD_POLICY_DEFAULTS.aggregateBucketIdleTtlMs &&
-          !this.isAggregateKeyReferenced(kind, key)
-        ) {
-          map.delete(key)
-          this.lastAggregateWaitEventAt.delete(`${kind}:${key}`)
-        }
-      }
-    }
-  }
-
-  /** Read-only count of active external registrable-apex rate buckets (diagnostics/tests). */
-  getApexBucketCount(): number {
-    return this.aggregateBuckets.apex.size
-  }
-
-  /** Read-only count of active external per-IP aggregate rate/concurrency buckets (diagnostics/tests). */
-  getIpBucketCount(): number {
-    return this.aggregateBuckets.ip.size
-  }
-
-  /** Read-only aggregate in-flight count for an external IP bucket (diagnostics/tests). */
-  getIpInFlight(ipAddress: string): number {
-    const key = normalizeIpBucketKey(ipAddress)
-    return key ? (this.aggregateBuckets.ip.get(key)?.inFlight ?? 0) : 0
-  }
-
   /** Read-only per-origin in-flight slot count (diagnostics/tests). */
   getOriginInFlight(origin: string): number {
     return this.origins.get(origin)?.inFlight ?? 0
@@ -236,7 +125,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     /** Load event emitted once per entered origin (`waitMs` = barrier wait; reason names the lease owner). */
     readonly event: {
       readonly kind: 'broker.quiesce.race_exclusive_grants' | 'broker.quiesce.ws_gated'
-      readonly targetClass: (origin: string) => TargetClass
+      readonly from: LoadSource
       readonly reason: string
       readonly storage: SecondOrderStore | undefined
     }
@@ -269,14 +158,14 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         }
         const { lockWaitMs } = barrier.snapshotLease(leaseToken)
         entered.push({ origin, leaseToken, ownLease, hop, lockWaitMs })
-        const { kind, targetClass, reason, storage } = input.event
+        const { kind, from, reason, storage } = input.event
         const runId = input.runKey === 'default' ? null : input.runKey
         const owner = ownLease ? 'broker lease' : 'caller lease'
         const event = {
           kind,
           runId,
           origin,
-          targetClass: targetClass(origin),
+          from,
           waitMs: Math.round(lockWaitMs),
         }
         this.emitLoadEvent({ ...event, reason: `${reason} (${owner})` }, storage)
@@ -359,25 +248,31 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     return true
   }
 
+  /** `origin` answered this broker before: an outage may be a restart, not a host that was never up. */
+  hasOriginAnswered(origin: string): boolean {
+    return this.origins.get(origin)?.answered === true
+  }
+
   /**
-   * Origin breaker admission (pre-wire, zero bytes left: `wire: 'unsent'`): refused while it cools down, and while its
+   * Origin breaker admission (pre-wire, zero bytes left): refused while it cools down, and while its
    * single half-open probe is in flight, so siblings re-admit after the probe instead of stampeding the origin.
    */
-  protected assertOriginAdmissible(origin: string, state: OriginHealth): void {
-    if (state.openReason === undefined) return
-    if (state.openUntil === undefined || this.now() < state.openUntil)
-      throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
-    if (this.halfOpenProbes.has(state))
-      throw new BrokerCircuitOpen(
-        origin,
-        `${state.openReason} (half-open probe in flight)`,
-        'unsent',
-      )
+  private originRefusal(origin: string, state: OriginHealth): SlotRefusal | null {
+    const { openReason, openUntil } = state
+    if (openReason === undefined) return null
+    const refusedBy = (reason: string): SlotRefusal => ({
+      ...{ kind: 'circuit_open', origin, reason },
+      covers: { scope: 'origin', recovery: 'transient' },
+    })
+    if (openUntil === undefined || this.now() < openUntil) return refusedBy(openReason)
+    return this.halfOpenProbes.has(state)
+      ? refusedBy(`${openReason} (half-open probe in flight)`)
+      : null
   }
 
   /**
    * Claim the expired breaker's single half-open probe for the slot being granted (call right after
-   * `assertOriginAdmissible`, no await in between); returns the slot-settle release (a no-op on a closed breaker).
+   * `circuitRefusal`, no await in between); returns the slot-settle release (a no-op on a closed breaker).
    */
   protected claimHalfOpenProbe(state: OriginHealth): () => void {
     if (state.openReason === undefined) return () => {}
@@ -503,10 +398,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       }
     } else {
       this.origins.clear()
-      this.aggregateBuckets.apex.clear()
-      this.aggregateBuckets.ip.clear()
-      this.activeAggregateKeysByRun.clear()
-      this.lastAggregateWaitEventAt.clear()
       this.routeCircuits.clear()
     }
   }
@@ -527,19 +418,27 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       base,
       this.options.circuitBackoffMaxMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffMaxMs,
     )
-    const exponent = Math.min(16, Math.max(0, consecutiveOpens - 1))
-    return Math.min(max, Math.round(base * 2 ** exponent))
+    return throttleBackoffMs(consecutiveOpens, base, max)
   }
 
-  protected assertRouteCircuit(origin: string, route: RouteScope): void {
-    if (!this.isRouteCircuitOpen(origin, route)) return
-    throw new BrokerCircuitOpen(
-      origin,
-      `Route ${routeScopeLabel(route)} tripped its 5xx circuit; half-open retry pending.`,
-      'unsent',
-      'route',
-      routeScopeTemplate(route),
-    )
+  /**
+   * The open circuit that keeps a hop from leaving: the origin's (`state`), else its route's (`lane` holds that state).
+   * `origin` is what the refusal names.
+   */
+  protected circuitRefusal(
+    origin: string,
+    state: OriginHealth,
+    route: RouteScope | undefined,
+    lane: string,
+  ): SlotRefusal | null {
+    const refusal = this.originRefusal(origin, state)
+    if (refusal !== null || route === undefined || !this.isRouteCircuitOpen(lane, route))
+      return refusal
+    return {
+      ...{ kind: 'circuit_open', origin },
+      reason: `Route ${routeScopeLabel(route)} tripped its 5xx circuit; half-open retry pending.`,
+      covers: { scope: 'route', routeTemplate: routeScopeTemplate(route) },
+    }
   }
 
   /** Open one route circuit (exponential half-open cooldown) and throw a route-scoped `BrokerCircuitOpen`. */
@@ -551,8 +450,8 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
+      lane: string
     },
     why: (cooldownSec: number) => string,
   ): never {
@@ -569,7 +468,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         kind: 'broker.route_breaker_open',
         runId: meta.runId ?? null,
         origin,
-        targetClass: meta.targetClass ?? classifyTargetClass(origin),
+        from: loadSourceOf(requireCanonicalOrigin(origin), meta.lane),
         status,
         statusClass: classifyTargetLoadStatus(status),
         routeTemplate,
@@ -589,6 +488,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
    * backoff with no application answer in between.
    */
   protected markOriginAnswered(state: OriginHealth, now: number): void {
+    state.answered = true
     state.errors5xx = []
     state.consecutiveOpens = 0
     state.backoffMs = 0
@@ -606,10 +506,11 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       status?: number
       retryAfterSec?: number
+      /** The admission lane `state` belongs to. */
+      lane: string
       /** The tripping transport failure (absent for a status trip). */
       err?: unknown
     },
@@ -621,7 +522,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     // failure after the half-open expiry may re-open, so one dead burst never reads as a lost origin.
     const openReason = state.openReason
     if (openReason !== undefined && state.openUntil !== undefined && now < state.openUntil)
-      throw circuitOpenWithWireTruth(origin, openReason, meta.err)
+      throw trippedCircuit(origin, openReason, meta.err)
     state.openReason = reason
     state.consecutiveOpens += 1
     state.backoffMs = this.cooldownMs(state.consecutiveOpens)
@@ -632,7 +533,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         kind: 'broker.origin_breaker_open',
         runId: meta.runId ?? null,
         origin,
-        targetClass: meta.targetClass ?? classifyTargetClass(origin),
+        from: loadSourceOf(requireCanonicalOrigin(origin), meta.lane),
         ...(meta.status !== undefined
           ? { status: meta.status, statusClass: classifyTargetLoadStatus(meta.status) }
           : { statusClass: 'origin_down' as const }),
@@ -643,7 +544,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       },
       meta.storage,
     )
-    throw circuitOpenWithWireTruth(origin, reason, meta.err)
+    throw trippedCircuit(origin, reason, meta.err)
   }
 
   protected recordRouteStatus(
@@ -653,11 +554,11 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
-    } = {},
+      lane: string
+    },
   ) {
-    const key = routeCircuitKey(requireCanonicalOrigin(origin), scope)
+    const key = routeCircuitKey(requireCanonicalOrigin(meta.lane), scope)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold =
@@ -695,18 +596,19 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       err?: unknown
-    } = {},
+      /** The admission lane that failed (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
+      lane: string
+    },
   ) {
     recordOriginWireFailure(
       meta.runId,
-      requireCanonicalOrigin(origin),
+      breakerScopeOf(requireCanonicalOrigin(origin), meta.lane),
       meta.err,
-      this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage, meta.targetClass),
+      this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage),
     )
-    const state = this.health(origin)
+    const state = this.health(meta.lane)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold =
@@ -729,20 +631,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     origin: string,
     runId: string | null,
     storage?: SecondOrderStore,
-    targetClass?: TargetClass,
   ): (e: OriginBudgetEvent) => void {
     return e =>
       this.emitLoadEvent(
         {
           ...e,
           runId,
-          targetClass:
-            targetClass ??
-            classifyTargetClass(origin, {
-              ...(this.options.targetClassOverride !== undefined
-                ? { targetClassOverride: this.options.targetClassOverride }
-                : {}),
-            }),
         },
         storage,
       )
@@ -750,14 +644,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
 }
 
 /**
- * The origin open a failed exchange surfaces, keeping its wire truth: a connect refusal (`unconnected`: zero bytes of
- * this hop left) is `unsent` and carries the refusal as its `cause` (the seam re-admits a single-hop request on it even
- * after the pipeline stamps a dispatched exchange `sent`); a 5xx status or a post-write reset / broken pipe / timeout
- * stays `sent` (the target may have acted: never auto-resent).
+ * The origin open a dispatched exchange surfaces: always `sent` (after a 5xx status or a post-write reset / broken pipe /
+ * timeout the target may have acted: never auto-resent). A connect refusal (`unconnected`: zero bytes of this hop left)
+ * rides along as its `cause`, on which the seam re-admits a single-hop request.
  */
-function circuitOpenWithWireTruth(origin: string, reason: string, err: unknown): BrokerCircuitOpen {
-  if (socketLossOf(err) !== 'unconnected') return new BrokerCircuitOpen(origin, reason, 'sent')
-  const open = new BrokerCircuitOpen(origin, reason, 'unsent')
-  open.cause = err
+function trippedCircuit(origin: string, reason: string, err: unknown): BrokerCircuitOpen {
+  const open = new BrokerCircuitOpen(origin, reason, 'sent')
+  if (socketLossOf(err) === 'unconnected') open.cause = err
   return open
 }

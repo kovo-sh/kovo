@@ -5,10 +5,11 @@
   "description": "C106 W0 rejecting pin for the header-aware first sight (`first-sight.ts` `Location` plane). Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `GET /api/me/` was answered `302` with an empty body and `Location: http://127.0.0.1:8080/api/records/rec_9Hc2Lm5/`: the record code was already on the wire (the Location path terminal, origin authority dropped) before the create, so it is no fresh server mint and the read claim must reject `victim_object_binding_missing`. Clean twin (a Location naming an unrelated code, or the code only in the authority port) confirms in tests/kernel-c106-planes-sight.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/first-sight.ts",
       "src/server/kernel/support/object-address-planes.ts",
-      "src/server/kernel/support/html-attr-planes.ts"
+      "src/server/kernel/support/html-attr-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

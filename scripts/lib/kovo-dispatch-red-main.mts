@@ -11,14 +11,14 @@
  * (tests/red-main-verdict-single-primitive.test.ts also fails any script that pattern-matches red-main text).
  * `runAutoRepair` also re-checks the lock before every attempt: while it is held the row is returned untouched
  * (still `merge-failed`, so it stays repairable once main is green) and `AUTO_REPAIR_DEFERRED_RED_MAIN` is logged with
- * its real trigger: the held lock, or the local main-alone probe (kovo-dispatch-dag.mjs `mainRedOnItsOwn`).
+ * its real trigger: the held lock, or the local main-alone probe (kovo-dispatch-dag-repair.mts `mainRedOnItsOwn`).
  * A host-dependency gap (pre-enqueue-host-deps.mts `host-deps`) is neither: `recordHostDepsMissing` ledgers it once
  * as HOST_DEPS_MISSING (`merge-queue-daemon.mjs --status` dispatch_rejections) and nothing defers on it.
  *
  * A held lock defers only a bounce main can have caused (`redMainHold`): a branch-local static / trailer / diff-scoped
  * pre-enqueue failure repairs at once while main heals (a 6h lock once parked such branches, then the train gated
  * them only to GATE_FAILED on their own error), a whole-tree check asks the main-alone probe, and a fast-test bounce
- * defers only when the lock's structured `failed_tests` names one of its failing files.
+ * defers only when the lock names one of its failing files (`failed_tests` or `held_tests`).
  */
 
 import { recordDispatchRejection } from './dispatch-rejections.mts'
@@ -121,6 +121,7 @@ const LOCK_SCOPE: Readonly<Record<PreEnqueueFailReason, LockScope>> = {
   static: 'whole-tree',
   unwired: 'whole-tree',
   'fast-test': 'tests',
+  'docker-suite': 'tests',
   conflict: 'own',
   'provider-secret': 'own',
   'stale-revert': 'own',
@@ -143,7 +144,12 @@ export function wholeTreePreEnqueueReason(reason: unknown): boolean {
   return scopeOf(reason) === 'whole-tree'
 }
 
-/** The main-alone verdict (kovo-dispatch-dag.mjs `mainRedOnItsOwn`): red / fault trigger, green, or a host-deps gap. */
+/** Whether `reason` is a fault of the host the check ran on: no verdict on the branch, never an LLM repair. */
+export function hostFaultPreEnqueueReason(reason: PreEnqueueFailReason): boolean {
+  return LOCK_SCOPE[reason] === 'host'
+}
+
+/** The main-alone verdict (kovo-dispatch-dag-repair.mts `mainRedOnItsOwn`): red / fault trigger, green, or a host-deps gap. */
 type MainAlone = 'probe' | 'fault' | false | typeof HOST_DEPS_REASON
 /** One bounce's red-main hold: a deferral trigger, a host-deps stop, or false (repair now). */
 export type RedMainHold = RedMainTrigger | false | typeof HOST_DEPS_REASON
@@ -172,7 +178,7 @@ const listed = (files: readonly string[]): string =>
     : files.join(',')
 
 /**
- * Attribution of one bounce under a held lock. Reads the UNtruncated `preEnqueueFailedFiles` and lock `failed_tests`:
+ * Attribution of one bounce under a held lock. Reads the UNtruncated `preEnqueueFailedFiles` and lock tests:
  * a main-caused failing file at any index defers (only the `why` text is shortened, by `listed`).
  */
 function attributeLockedBounce(

@@ -17,7 +17,8 @@
  *   ledger has overflowed: later requests are dropped and counted, and no hop seals.
  *
  * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
- * hop's own `Proxy-*` lines never reach the target and are not recorded.
+ * hop's own `Proxy-*` lines never reach the target and are not recorded. A lab page's policy, which the proxy shortened for
+ * Chromium, is recorded as the target sent it (`cross-site-sent-policy.ts`).
  *
  * Malformed ExtraInfo: a header record or cookie list CDP did not report whole seals its own plane `truncated`, never as
  * a shorter lossless one.
@@ -30,6 +31,7 @@ import type {
   CrossSiteRecordedHeaders,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
+import { responseHeadersAsSent } from './cross-site-sent-policy.ts'
 import { WitnessRetention } from './witness-retention.ts'
 
 // kovo-cap: physical:CROSS_SITE_WIRE_RESPONSE_BODY — per-exchange response entity retained (over-ceiling = truncated).
@@ -52,6 +54,12 @@ export const crossSiteHostNow = (): number => performance.timeOrigin + performan
 
 export type CdpWitnessTarget = 'page' | 'oopif'
 
+/**
+ * Whether a target can have run a script: `paused` waits for the host to resume it, `never_ran` was detached while still
+ * paused, and `running` is every other target (resumed, or started by Chromium on its own).
+ */
+export type CdpTargetRun = 'paused' | 'running' | 'never_ran'
+
 /** One witnessed target's CDP session: the page itself, or one auto-attached OOPIF. */
 export interface CdpWitnessSession {
   readonly target: CdpWitnessTarget
@@ -61,6 +69,8 @@ export interface CdpWitnessSession {
   readonly url: string
   /** The target's main frame id (`Page.getFrameTree`; the owning iframe element's frame for an OOPIF). */
   readonly frameId: string | null
+  /** Live: read it when it is needed, never before an `await`. */
+  readonly run: CdpTargetRun
   readonly send: CdpSend
   on(event: string, listener: (params: unknown) => void): void
 }
@@ -262,13 +272,24 @@ function openEnded(chain: Chain): boolean {
   return type === 'fetch' || type === 'eventsource' || type === 'media'
 }
 
-/** Nothing more is expected for the chain. */
-function chainSettled(chain: Chain): boolean {
+/** What the ledger still waits for: a record (`wire`), or only the end of an XHR whose wire record is whole (`stream`). */
+export type WirePending = 'wire' | 'stream'
+
+/**
+ * What is still expected for the chain (`null`: nothing more). Unlike an {@link openEnded} load, an XHR normally reports
+ * its end, so an answered one is waited for; a streaming transport may hold it open for good.
+ */
+function chainPending(chain: Chain): WirePending | null {
   // Without a hop: ExtraInfo of a request issued before the witness attached, which CDP never reports.
-  if (chain.released || chain.hops.length === 0) return true
-  if (chain.end === 'open' && !openEnded(chain)) return false
+  if (chain.released || chain.hops.length === 0) return null
+  const last = chain.hops.at(-1)
+  const streaming =
+    chain.end === 'open' && last?.resourceType === 'xhr' && (last.answer ?? null) !== null
+  if (chain.end === 'open' && !streaming && !openEnded(chain)) return 'wire'
   const { requests, responses } = pairChain(chain)
-  return ![...requests, ...responses].some(p => p.kind === 'unproven' && p.reason === 'pending')
+  if ([...requests, ...responses].some(p => p.kind === 'unproven' && p.reason === 'pending'))
+    return 'wire'
+  return streaming ? 'stream' : null
 }
 
 const isHttpUrl = (url: string | null): boolean =>
@@ -327,17 +348,30 @@ export class CdpWireLedger {
     return cdpStr(cdpObj(tree.frame).id)
   }
 
-  settled(): boolean {
-    return (
-      this.loading.size === 0 &&
-      this.bodyReads.size === 0 &&
-      [...this.chains.values()].every(chainSettled)
-    )
+  /** Everything still waited for (empty: settled). */
+  pending(): readonly WirePending[] {
+    const open = [...this.chains.values()].map(chainPending).filter(p => p !== null)
+    return this.loading.size > 0 || this.bodyReads.size > 0 ? ['wire', ...open] : open
   }
 
   /** Whether an answered load's body may still be on its way. */
   bodiesOpen(): boolean {
     return [...this.chains.values()].some(c => !c.released && openEnded(c))
+  }
+
+  /** Whether a finished load's body is still being read. */
+  readingBodies(): boolean {
+    return this.bodyReads.size > 0
+  }
+
+  /** Whether a load whose body would be read may have ended without its end having arrived yet. */
+  hasOpenChains(): boolean {
+    // Past the ceiling no further body is read.
+    if (this.overflowedAt !== null) return false
+    return [...this.chains.values()].some(chain => {
+      const last = chain.hops.at(-1)
+      return !chain.released && chain.end === 'open' && last !== undefined && !binaryAsset(last)
+    })
   }
 
   /** The frame's load began in another session, and its end may have gone unreported. */
@@ -359,7 +393,7 @@ export class CdpWireLedger {
     else if (method === 'Network.responseReceivedExtraInfo' && id !== null) {
       this.keepInfo(this.chainOf(session, id)?.responseInfos, {
         status: cdpNum(p.statusCode),
-        headers: decodeCdpHeaderLines(p.headers, this.hmac),
+        headers: responseHeadersAsSent(decodeCdpHeaderLines(p.headers, this.hmac)),
       })
     } else if (method === 'Network.responseReceived' && id !== null) {
       const hop = this.chains.get(id)?.hops.at(-1)

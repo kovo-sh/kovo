@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-mass-assign-value-preexisting",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/authority_twin_mass_assign_value_preexisting"
 }

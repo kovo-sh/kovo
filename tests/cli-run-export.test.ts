@@ -4,6 +4,7 @@
  *     `<repo>/.kovo/runs/<run-id>/` through tmp + rename, and reports the report path in the envelope;
  *   - every file is redacted (auth headers, cookies, tokens), and SARIF keeps the server's 2.1.0 shape;
  *   - `.kovo/.gitignore` lists `runs/` (the root .gitignore is never touched);
+ *   - report.md and the scan's message say which routes Kovo found and which it never requested;
  *   - `kovo scan` exports automatically into the repo Kovo booted for the project, and skips a URL app.
  */
 import assert from 'node:assert/strict'
@@ -23,6 +24,8 @@ const { labProjectName } = await load('src/lab-boot.mjs')
 const setupState = await load('src/setup-state.mjs')
 
 const TOKEN = 'a'.repeat(64)
+/** The token of the link that signs in: in the answer, and in no file. */
+const LINK_TOKEN = 'e'.repeat(64)
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 const RUN_ID = '22222222-2222-4222-8222-222222222222'
 const REPORT_ID = '44444444-4444-4444-8444-444444444444'
@@ -33,6 +36,7 @@ const SECRETS = [
   'cookieSecretValue987654',
   'tokenSecretValue777',
   'sarifCookieValue31337',
+  'quotedLineValue4242',
 ]
 
 type T = { after: (fn: () => void) => void }
@@ -76,9 +80,17 @@ const SUPPRESSED = {
   ...placed('suppressed', 'low'),
 }
 
-function runPayload(status = 'complete') {
+/** What the fake server's latest report says of its routes (`undefined`: a server that saves no report body). */
+type ReportBody = { coverageSummary?: { surface?: unknown } } | undefined
+
+/** What the server says of checks that could not be finished (`null`: an older server, which says nothing). */
+type Unfinished = { account: unknown; note: string | null } | null
+
+function runPayload(status: string, body: ReportBody, unfinished: Unfinished) {
   return {
+    ...(unfinished === null ? {} : { unfinishedNote: unfinished.note }),
     run: {
+      ...(unfinished === null ? {} : { unfinishedChecks: unfinished.account }),
       id: RUN_ID,
       projectId: PROJECT_ID,
       goal: 'g',
@@ -113,10 +125,12 @@ function runPayload(status = 'complete') {
         },
       },
     ],
-    reports: [{ id: REPORT_ID, version: 1 }],
+    reports: [{ id: REPORT_ID, version: 1, ...(body === undefined ? {} : { body }) }],
   }
 }
 
+/** A server of before quotes the cited lines. */
+const QUOTED = { snippet: { text: "password: 'quotedLineValue4242'" } }
 const SARIF = JSON.stringify({
   $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
   version: '2.1.0',
@@ -127,6 +141,15 @@ const SARIF = JSON.stringify({
         {
           ruleId: 'kovo/bola',
           level: 'error',
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: 'app-a/src/a.ts' },
+                region: { startLine: 3, endLine: 4, ...QUOTED },
+                contextRegion: { startLine: 1, endLine: 9, ...QUOTED },
+              },
+            },
+          ],
           message: { text: 'Invoice read (Authorization: Bearer s3cr3tBearerValue123456)' },
           properties: {
             kovo: { findingId: 'f1', effectiveSeverity: 'high', tierSection: 'confirmed' },
@@ -138,16 +161,25 @@ const SARIF = JSON.stringify({
   ],
 })
 
-async function fakeKovo(t: T, status = 'complete') {
+async function fakeKovo(
+  t: T,
+  status = 'complete',
+  body: ReportBody = undefined,
+  unfinished: Unfinished = null,
+) {
   const byId = new Map(
     Object.keys(wire.SERVER_FN_MODULES).map((name: string) => [wire.serverFnId(name), name]),
   )
   const handlers: Record<string, (data: any) => unknown> = {
     createProject: () => ({ id: PROJECT_ID }),
-    projectData: () => ({ assets: [{ origin: 'http://app.test', thirdParty: false }] }),
+    // Kovo has scanned it before: only a first scan asks for its budget.
+    projectData: () => ({
+      assets: [{ origin: 'http://app.test', thirdParty: false }],
+      runs: [{ id: RUN_ID }],
+    }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: () => ({ ok: true }),
-    runData: () => runPayload(status),
+    runData: () => runPayload(status, body, unfinished),
     exportSarifAction: (data: { runId: string; reportId?: string }) => {
       assert.deepEqual(data, { runId: RUN_ID, reportId: REPORT_ID })
       return { filename: 'kovo.sarif', content: SARIF }
@@ -158,6 +190,10 @@ async function fakeKovo(t: T, status = 'complete') {
     req.on('data', c => chunks.push(c))
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://x')
+      if (url.pathname === '/_kovo/auth/pairing-link') {
+        const link = { url: `${req.headers.origin}/?bootstrap=${LINK_TOKEN}`, expiresAt: null }
+        return res.end(JSON.stringify(link))
+      }
       const name = byId.get(/^\/_serverFn\/([0-9a-f]{64})$/.exec(url.pathname)?.[1] ?? '')
       const handler = name === undefined ? undefined : handlers[name]
       if (!handler || req.headers.cookie !== `kovo_local=${TOKEN}`) {
@@ -309,13 +345,118 @@ test('kovo runs export --repo writes the four redacted files via tmp + rename an
   assert.match(report, /^# Kovo scan report: app-a/)
   assert.match(
     report,
-    /\*\*Verified findings:\*\* 1 \(0 critical, 1 high, 0 medium, 0 low, 0 informational\)/,
+    /\*\*Tier 1 — Proved:\*\* 1 \(0 critical, 1 high, 0 medium, 0 low, 0 informational\)/,
   )
   assert.match(report, /## 1\. Invoice read across tenants/)
   assert.match(report, /\*\*Route:\*\* `GET http:\/\/app\.test\/api\/invoices\/2`/)
   assert.match(report, /### How to reproduce[\s\S]*```bash\n[\s\S]*curl/)
   assert.ok(!report.includes('## 2.'), 'only verified findings get a section')
   assert.match(report, /1 unverified lead\(s\)/)
+})
+
+const SURFACE = {
+  kind: 'recorded',
+  found: 140,
+  requested: 96,
+  proved: 41,
+  notRequested: Array.from({ length: 44 }, (_, i) =>
+    i === 0 ? 'GET /api/billing/export' : `POST /api/items-${i}/archive`,
+  ),
+}
+
+async function scanWith(t: T, body: ReportBody) {
+  const { repo, home } = fixture(t)
+  bootedLab(home, repo)
+  const url = await fakeKovo(t, 'complete', body)
+  const at = ['--origin', 'http://app.test', '--dir', home, '--url', url, '--token', TOKEN]
+  const r = await cli(['scan', ...at, '--json'], repo)
+  assert.equal(r.code, 2, r.stderr)
+  const human = await cli(['scan', ...at], repo)
+  const report = readFileSync(join(repo, '.kovo', 'runs', RUN_ID, 'report.md'), 'utf8')
+  return { message: JSON.parse(r.stdout).data.message as string, human: human.stdout, report }
+}
+
+test('the report and the scan message say what was found and what was never requested', async t => {
+  const { message, human, report } = await scanWith(t, { coverageSummary: { surface: SURFACE } })
+  assert.ok(
+    report.includes(
+      'Routes: Kovo found 140, sent requests to 96, and ran a proof on 41.\n' +
+        'This is what Kovo found, not a count of every route in the app.\n',
+    ),
+    report,
+  )
+  const [, section = ''] = report.split('## Found but not requested (44)\n\n')
+  assert.deepEqual(
+    section.trimEnd().split('\n'),
+    SURFACE.notRequested.map(name => `- ${name}`),
+  )
+  const sentence =
+    'Kovo found 140 route(s) (not a count of every route in the app), sent requests to 96, ' +
+    'ran a proof on 41, and never requested 44.'
+  assert.ok(message.includes(sentence), message)
+  assert.match(message, /Give the user the report path/)
+  assert.ok(human.includes(`Routes    : ${sentence}`), human)
+})
+
+test('an older server, an old report or counts that do not add up read as not recorded, never as 0', async t => {
+  const bodies: ReportBody[] = [
+    undefined,
+    {},
+    { coverageSummary: {} },
+    { coverageSummary: { surface: { kind: 'not_recorded' } } },
+    { coverageSummary: { surface: { ...SURFACE, notRequested: [] } } },
+  ]
+  for (const body of bodies) {
+    const { message, human, report } = await scanWith(t, body)
+    assert.match(report, /^Routes: this report does not record which routes Kovo found\.$/m)
+    assert.doesNotMatch(report, /Kovo found \d|Found but not requested/)
+    assert.doesNotMatch(message + human, /route\(s\)/)
+  }
+})
+
+test('run.json and the report say which checks a complete run could not finish', async t => {
+  const none = { originOutage: 0, throttled: 0, timeLimit: 0, envFailure: 0, scanEnding: 0 }
+  const lost = { ...none, originOutage: 38 }
+  const some = { kind: 'some', checks: 117, ...lost, atEnd: lost }
+  const note =
+    'The last 38 of 117 proof attempts could not be finished because the target stopped answering. Kovo may have missed problems.'
+  const wentOn = { kind: 'some', checks: 39, ...none, throttled: 16, atEnd: none }
+  const fact =
+    '16 of 39 proof attempts were cut off because the target limited the number of requests. Kovo went on afterwards.'
+  const notRecorded = { kind: 'not_recorded' }
+  const olderServer = 'This Kovo server did not say whether all checks could be finished.'
+  for (const [status, sent, account, line] of [
+    ['complete', { account: some, note }, some, note],
+    ['complete', { account: wentOn, note: fact }, wentOn, fact],
+    ['complete', { account: { kind: 'none' }, note: null }, { kind: 'none' }, null],
+    ['complete', null, notRecorded, olderServer],
+    ['stopped', { account: notRecorded, note: null }, null, null],
+  ] as const) {
+    const { repo, home } = fixture(t)
+    const url = await fakeKovo(t, status, undefined, sent)
+    const at = ['--repo', repo, '--dir', home, '--url', url, '--token', TOKEN]
+    const r = await cli(['runs', 'export', RUN_ID, ...at, '--json'], repo)
+    assert.equal(r.code, 0, r.stderr)
+    const read = (name: string) => readFileSync(join(repo, '.kovo', 'runs', RUN_ID, name), 'utf8')
+    assert.deepEqual(JSON.parse(read('run.json')).unfinishedChecks, account)
+    const said = read('report.md')
+      .split('\n')
+      .filter(text => /finished|cut off/.test(text))
+    assert.deepEqual(said, line === null ? [] : [line])
+  }
+})
+
+test('a long route list is written whole, one line per route, with secrets removed', async t => {
+  const names = Array.from({ length: 1500 }, (_, i) => `GET /api/area-${i}`)
+  names.push('GET /api/open?token=tokenSecretValue777', 'GET /api/two\n## 9. Not a finding')
+  const surface = { ...SURFACE, found: 1502, requested: 0, proved: 0, notRequested: names }
+  const { report } = await scanWith(t, { coverageSummary: { surface } })
+  assert.equal(report.split('\n').filter(line => line.startsWith('- GET /api/')).length, 1502)
+  assert.ok(!report.includes('tokenSecretValue777') && !/^## 9\./m.test(report))
+  const none = { ...SURFACE, requested: 140, notRequested: [] }
+  const clean = await scanWith(t, { coverageSummary: { surface: none } })
+  assert.match(clean.report, /sent requests to 140/)
+  assert.doesNotMatch(clean.report, /Found but not requested/)
 })
 
 test('findings.sarif is the server SARIF 2.1.0 log with credentials redacted', async t => {
@@ -344,6 +485,26 @@ test('findings.sarif is the server SARIF 2.1.0 log with credentials redacted', a
   })
   assert.equal(result.properties.cookie, '[redacted]')
   assert.equal(result.message.text, 'Invoice read (Authorization: [redacted])')
+})
+
+test('a SARIF that runs export prints and one that scan writes quote no source line, and name its place', async t => {
+  const { repo, home } = fixture(t)
+  bootedLab(home, repo)
+  const url = await fakeKovo(t)
+  const at = ['--dir', home, '--url', url, '--token', TOKEN]
+  const printed = await cli(['runs', 'export', RUN_ID, '--format', 'sarif', ...at], repo)
+  assert.equal(printed.code, 0, printed.stderr)
+  const scan = ['scan', '--origin', 'http://app.test', '--sarif', 'out.sarif', '--json', ...at]
+  const scanned = await cli(scan, repo)
+  assert.equal(scanned.code, 2, scanned.stderr)
+  const expected = JSON.parse(SARIF)
+  expected.runs[0].results[0].locations[0].physicalLocation = {
+    artifactLocation: { uri: 'app-a/src/a.ts' },
+    region: { startLine: 3, endLine: 4 },
+    contextRegion: { startLine: 1, endLine: 9 },
+  }
+  for (const text of [printed.stdout, readFileSync(join(repo, 'out.sarif'), 'utf8')])
+    assert.deepEqual(JSON.parse(text), expected)
 })
 
 test('.kovo/.gitignore gains runs/ next to .env and the repo root .gitignore is untouched', async t => {
@@ -406,43 +567,30 @@ test('kovo scan exports into the repo whose lab registered the project once the 
   )
   assert.equal(readFileSync(join(repo, '.kovo', '.gitignore'), 'utf8'), '.env\nruns/\n')
   assertNoSecrets(dir)
+  assert.equal(out.dashboardLink.url, `${url}/runs/${RUN_ID}?bootstrap=${LINK_TOKEN}`)
+  assert.ok(readFileSync(join(dir, 'report.md'), 'utf8').includes(`${url}/runs/${RUN_ID}\n`))
+  // The report, what Kovo keeps of the scan, its logs.
+  const files = [repo, home].flatMap(root =>
+    readdirSync(root, { recursive: true, withFileTypes: true }).filter(one => one.isFile()),
+  )
+  assert.ok(files.length > 5)
+  for (const { parentPath, name } of files)
+    assert.ok(!readFileSync(join(parentPath, name), 'utf8').includes(LINK_TOKEN), name)
 })
 
 test('a URL app or an unlinked project is skipped with a note; nothing is written', async t => {
   const { root, repo, home } = fixture(t)
   const state = setupState.initialSetupState(CREATED_AT)
-  setupState.saveSetupState(home, { ...state, app: { kind: 'url', url: 'http://app.test' } })
+  const local = { kind: 'url', url: 'http://127.0.0.1:3000' }
+  setupState.saveSetupState(home, { ...state, app: local })
   const url = await fakeKovo(t)
-  const confirm = [
-    'target',
-    'confirm',
-    'https://app.test',
-    '--environment',
-    'staging',
-    '--owner-confirmed',
-    '--approvals',
-    'review',
-  ]
-  assert.equal((await cli([...confirm, '--dir', home], repo)).code, 0)
-  const scan = await cli(
-    [
-      'scan',
-      '--origin',
-      'https://app.test',
-      '--dir',
-      home,
-      '--url',
-      url,
-      '--token',
-      TOKEN,
-      '--json',
-    ],
-    repo,
-  )
-  assert.equal(scan.code, 2, scan.stderr)
-  assert.equal(JSON.parse(scan.stdout).data.export.kind, 'skipped')
-  assert.match(JSON.parse(scan.stdout).data.export.reason, /running URL/)
+  const conn = ['--dir', home, '--url', url, '--token', TOKEN, '--json']
+  const byUrl = await cli(['runs', 'export', RUN_ID, ...conn], repo)
+  assert.equal(byUrl.code, 0, byUrl.stderr)
+  assert.equal(JSON.parse(byUrl.stdout).data.export.kind, 'skipped')
+  assert.match(JSON.parse(byUrl.stdout).data.export.reason, /running URL/)
 
+  setupState.saveSetupState(home, state)
   const r = await cli(
     ['runs', 'export', RUN_ID, '--dir', home, '--url', url, '--token', TOKEN, '--json'],
     root,

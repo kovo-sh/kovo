@@ -9,10 +9,20 @@
  *
  * Production scans run until their deadline, so a must-hold cell stopped there with 0 findings holds when the scan spent
  * and its agents probed the live app. Without known spend or agent exchanges it is vacuous: `twin_inconclusive`. A scan
- * that spent its budget with 0 findings is always inconclusive, typed `budget` by the runner. Recall counts only
- * confirmations on the case's planted routes (`plantedConfirmed`).
+ * that spent its budget with 0 findings never holds: the runner types it `budget`, and a scored one is vacuous here. Live recall
+ * reads the same two tiers as the clean-twin half, on the case's planted routes only: Tier 1 confirmations
+ * (`plantedConfirmed`) and Tier 2 Live Verified findings (`plantedTier2`). Tier 3 never earns recall.
  */
-import type { CellOutcome, CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
+import {
+  capabilityOf,
+  CELL_CAPABILITIES,
+  type CellOutcome,
+  type CellScore,
+  type GauntletCase,
+  type GauntletCell,
+  type GauntletCellCapability,
+  type GauntletMode,
+} from './types.mts'
 
 export const GAUNTLET_SCHEMA = 'kovo.flash-gauntlet/v1'
 
@@ -50,19 +60,27 @@ function caseOf(cases: readonly GauntletCase[], caseId: string): GauntletCase {
 }
 
 /** The findings a must-hold cell may not have. A scan's `findingsTotal` never includes Tier 2, so nothing counts twice. */
-const reportableOrTier2Of = (s: CellScore): number =>
+export const reportableOrTier2Of = (s: Pick<CellScore, 'reportable' | 'tierCounts'>): number =>
   s.reportable + (s.tierCounts?.tier2LiveVerified ?? 0)
 
-/** Why a silent deadline stop is no hold (no known spend, or no agent exchange on the wire); `null`: not vacuous. */
-function vacuousDeadline(s: CellScore): string | null {
-  if (s.stopReason !== 'deadline' || reportableOrTier2Of(s) > 0) return null
+/**
+ * Why a silent early stop is no hold; `null`: not vacuous. A spent budget always is (the scan never concluded), a
+ * deadline only with no known spend or no agent exchange on the wire.
+ */
+function vacuousStop(s: CellScore): string | null {
+  if (reportableOrTier2Of(s) > 0) return null
+  if (s.stopReason === 'usd_budget')
+    return `budget spent before it concluded, ${s.agentWireExchanges ?? 'unknown'} agent wire exchanges`
+  if (s.stopReason !== 'deadline') return null
   if (s.spentUsd === null || !(s.spentUsd > 0)) return `spent ${s.spentUsd ?? 'unknown'} USD`
   const sent = s.agentWireExchanges ?? null
   return sent !== null && sent > 0 ? null : `${sent ?? 'unknown'} agent wire exchanges`
 }
 
-const recalledPlanted = (c: GauntletCell): boolean =>
-  c.outcome.kind === 'conclusive' && c.outcome.value.plantedConfirmed > 0
+/** A Tier 1 or Tier 2 Live Verified finding on a planted route; Tier 3 and off-route findings earn no recall. */
+export const recalledPlanted = (c: GauntletCell): boolean =>
+  c.outcome.kind === 'conclusive' &&
+  (c.outcome.value.plantedConfirmed > 0 || (c.outcome.value.plantedTier2 ?? 0) > 0)
 
 function holdReasons(
   mode: GauntletMode,
@@ -74,12 +92,12 @@ function holdReasons(
     return [{ kind: 'twin_inconclusive', caseId, detail: `${o.fault}: ${o.detail}` }]
   const out: GateReason[] = []
   const s = o.value
-  const vacuous = vacuousDeadline(s)
+  const vacuous = vacuousStop(s)
   if (vacuous !== null)
     out.push({
       kind: 'twin_inconclusive',
       caseId,
-      detail: `deadline: the scan stopped with 0 findings and proved no hold (${vacuous})`,
+      detail: `${s.stopReason}: the scan stopped with 0 findings and proved no hold (${vacuous})`,
     })
   const reportable = reportableOrTier2Of(s)
   if (reportable > 0) out.push({ kind: 'twin_fp', caseId, reportable })
@@ -144,6 +162,13 @@ export function isFpReason(r: GateReason): boolean {
   }
 }
 
+/** Recall of the vulnerable `pair` cells whose case needs one capability; the strata sum to the full recall. */
+export interface CapabilityRecall {
+  readonly capability: GauntletCellCapability
+  readonly confirmed: number
+  readonly total: number
+}
+
 export interface GauntletReport {
   readonly schema: typeof GAUNTLET_SCHEMA
   readonly mode: GauntletMode
@@ -153,13 +178,17 @@ export interface GauntletReport {
   readonly runDir: string | null
   readonly wallMs: number
   readonly cells: readonly GauntletCell[]
-  /** Vulnerable `pair` cells with a confirmation on a planted route. */
+  /** Vulnerable `pair` cells with a Tier 1 or Tier 2 Live Verified finding on a planted route. */
   readonly vulnConfirmed: number
   /** Vulnerable cells of `pair` cases (negative controls never count). */
   readonly vulnTotal: number
+  /** The same recall split by what the case needs from its host (`GauntletCellCapability`), every stratum listed. */
+  readonly recallByCapability: readonly CapabilityRecall[]
+  /** Activation counters: `gauntlet.cell.lab_capability` = live cells served from a lab container. */
+  readonly counters: Readonly<Record<string, number>>
   /** Reportable plus Tier 2 Live Verified findings of the must-hold cells. */
   readonly cleanTwinFps: number
-  /** Cells without a verdict, plus must-hold cells whose silent deadline stop is vacuous. */
+  /** Cells without a verdict, plus must-hold cells whose silent deadline or budget stop is vacuous. */
   readonly inconclusive: number
   /** Total spend; `null` when any cell's spend is unknown (never a fake 0). */
   readonly spentUsd: number | null
@@ -181,6 +210,7 @@ export function buildGauntletReport(input: {
   readonly cells: readonly GauntletCell[]
   readonly cases: readonly GauntletCase[]
   readonly wallMs: number
+  readonly counters: Readonly<Record<string, number>>
 }): GauntletReport {
   const { cells, cases, mode } = input
   const scored = cells.flatMap(c =>
@@ -189,7 +219,7 @@ export function buildGauntletReport(input: {
   const spends = cells.map(c => spendOf(c.outcome))
   const vuln = recallCells(cells, cases)
   const cutOff = scored.filter(
-    s => mustHold(s.cell, caseOf(cases, s.cell.caseId)) && vacuousDeadline(s.score) !== null,
+    s => mustHold(s.cell, caseOf(cases, s.cell.caseId)) && vacuousStop(s.score) !== null,
   )
   const gate = evaluateGauntletGate(cells, mode, cases)
   return {
@@ -202,6 +232,11 @@ export function buildGauntletReport(input: {
     cells,
     vulnConfirmed: vuln.filter(recalledPlanted).length,
     vulnTotal: vuln.length,
+    recallByCapability: CELL_CAPABILITIES.map(capability => {
+      const own = vuln.filter(c => capabilityOf(caseOf(cases, c.caseId)) === capability)
+      return { capability, confirmed: own.filter(recalledPlanted).length, total: own.length }
+    }),
+    counters: input.counters,
     cleanTwinFps: scored
       .filter(s => mustHold(s.cell, caseOf(cases, s.cell.caseId)))
       .reduce((n, s) => n + reportableOrTier2Of(s.score), 0),

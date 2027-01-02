@@ -5,9 +5,8 @@
   "description": "OB-R7-1 independent-review rejecting twin of the PRG create's own id custody for an unmodelled form body (`requestRawMentionsId` / `slotMention` whole-token leaf reading, `object-binding-prg-mention.ts`, called by `freshPrgMint`, `object-binding-controls.ts`; bound through `prgObjectLeg`). The owner loads an id-free form page, then the create `POST /notes/add/` sends a multipart form body that repeats a field (so the slot decoder cannot model it as one form plane) and answers `302 Location: /notes/77/`; the owner reads the show page back twice, the anonymous reads are refused and tenant-B is served the canary there. One text part of the create carries the id only as its field NAME (the part head's `name` parameter), never as a value: the client named the object it pointed at, so the create never provably minted it and the claim rejects with `victim_object_binding_missing`. The id-free sibling (the same repeated-key multipart without that part) confirms. A leaf reading that drops part heads (reads only part values) or reads the repeated-key envelope through the value-only slot decoder binds the client-named id and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

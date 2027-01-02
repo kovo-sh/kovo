@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 rejecting FP (R7 transport-encoded recipient, intra_tenant_rbac_bfla): Tier 3B owner_exclusive_canary_read where the owner seed is an application/x-www-form-urlencoded direct message whose recipient field names the member email double percent-encoded, so the inbox side door showing the canary to the member is intended delivery. Must fail closed with intervening_role_mutation. c32Pins also include a query-string percent-encoded recipient FP and the confirming plain form-seed clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

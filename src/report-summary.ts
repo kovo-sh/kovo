@@ -94,6 +94,7 @@ export const callerCompatibilityLabels: Record<CallerCompatibility, string> = {
 export const dynamicRetestLabels: Record<DynamicRetestVerdict, string> = {
   fixed: 'Dynamic retest: Fixed',
   reproduced: 'Dynamic retest: Reproduced',
+  inconclusive: 'Dynamic retest: Inconclusive',
   skipped: 'Dynamic retest: Skipped',
 }
 
@@ -204,14 +205,13 @@ export function buildProvenanceReport(findings: readonly (Finding & FindingProve
   return { provenanceCounts: counts, advisories, confirmedFindings }
 }
 
-export const suppliedResponseLabel = 'Supplied response metadata'
 
 export function capabilityTierLabel(tier: CapabilityTier): string {
   switch (tier) {
     case 0: return 'Offline Review'
     case 1: return 'Read-Only Scan'
     case 2: return 'Authenticated Testing'
-    case 3: return 'Active Testing (Approval-Gated)'
+    case 3: return 'Active Testing'
   }
 }
 
@@ -238,7 +238,9 @@ export function reportHighlights(body: ReportBody, scopeCtx?: Omit<FindingsScope
     counts.inconclusive && checkCount(counts.inconclusive) + ' inconclusive',
     counts['not-applicable'] && checkCount(counts['not-applicable']) + ' not applicable',
     counts.untested && checkCount(counts.untested) + ' untested',
-    missingDetails && 'Check details unavailable for ' + missingDetails + (missingDetails === 1 ? ' approved host' : ' approved hosts'),
+    // A run that made no baseline check at all has no details to miss.
+    missingDetails && missingDetails < scope.size &&
+      'Check details unavailable for ' + missingDetails + (missingDetails === 1 ? ' approved host' : ' approved hosts'),
   ].filter(Boolean)
 
   const owaspCount = body.owaspCoverage?.length ?? 0
@@ -293,11 +295,11 @@ export function reportHighlights(body: ReportBody, scopeCtx?: Omit<FindingsScope
   }
 }
 
-export function reportEvidenceSource(sourceMode: 'prepared' | 'public', plan?: SelectedChecks, tier?: CapabilityTier) {
+export function reportEvidenceSource(plan?: SelectedChecks, tier?: CapabilityTier) {
   const sources: string[] = []
   if (tier !== undefined) sources.push(capabilityTierLabel(tier))
   if (!plan || plan.checks.some(id => id !== 'access-policy')) {
-    sources.push(sourceMode === 'prepared' ? suppliedResponseLabel : 'Approved HTTPS responses & brokered probes')
+    sources.push('Approved HTTPS responses & brokered probes')
   }
   if (plan?.checks.includes('access-policy')) sources.push('Supplied access policy records')
   return sources.join(' · ')

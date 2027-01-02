@@ -6,6 +6,8 @@ import {
   CreateProjectGithubBlock,
   type GithubPatStatusSummary,
 } from '../components/project/CreateProjectGithubBlock.tsx'
+import { classifyGithubSyncError, failedRepoLines, type PartialRepoSync } from '../components/project/github-sync-outcome.ts'
+import { PartialRepoSyncBanner } from '../components/project/PartialRepoSyncBanner.tsx'
 import { fmtN, host, plural } from '../components/run/format.ts'
 import { StatusGlyph } from '../components/run/glyphs.tsx'
 import { Icon } from '../components/run/icons.tsx'
@@ -22,12 +24,10 @@ import { TelemetryConsentBanner } from '../components/shell/TelemetryConsentBann
 import { Badge } from '../components/ui/badge.tsx'
 import { Button, buttonVariants } from '../components/ui/button.tsx'
 import { Card } from '../components/ui/card.tsx'
-import { Checkbox } from '../components/ui/checkbox.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog.tsx'
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../components/ui/disclosure.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu.tsx'
 import { EmptyState } from '../components/ui/empty-state.tsx'
-import { Input, NativeSelect, Textarea } from '../components/ui/input.tsx'
+import { Input, Textarea } from '../components/ui/input.tsx'
 import { HintTooltip } from '../components/ui/tooltip.tsx'
 import type { RunStatus } from '../domain.ts'
 import { cn } from '../lib/cn.ts'
@@ -53,16 +53,16 @@ function CreateProjectSheet({
   canCancel,
   githubPatStatus,
   onClose,
+  onPartialSync,
 }: {
   isModal: boolean
   open?: boolean
   canCancel: boolean
   githubPatStatus: GithubPatStatusSummary
   onClose: () => void
+  onPartialSync: (sync: PartialRepoSync) => void
 }) {
   const navigate = useNavigate()
-  const [environment, setEnvironment] = useState<'public' | 'local-lab'>('public')
-  const [includeSubdomains, setIncludeSubdomains] = useState(true)
   const [selectedRepos, setSelectedRepos] = useState<string[]>([])
   const [submitStatus, setSubmitStatus] = useState('')
   const action = useAction()
@@ -70,8 +70,6 @@ function CreateProjectSheet({
 
   useEffect(() => {
     if (!isModal || open) return
-    setEnvironment('public')
-    setIncludeSubdomains(true)
     setSelectedRepos([])
     setSubmitStatus('')
   }, [isModal, open])
@@ -83,33 +81,36 @@ function CreateProjectSheet({
         event.preventDefault()
         if (overSyncCap) return
         const form = new FormData(event.currentTarget)
-        const nextEnv = environment
+        const projectName = String(form.get('name'))
         setSubmitStatus('Creating project…')
         void action.submit(async () => {
           const project = await createProject({ data: {
             requestId: crypto.randomUUID(),
-            name: String(form.get('name')),
+            name: projectName,
             seeds: String(form.get('seeds')).split(/[\s,]+/).filter(Boolean),
-            environment: nextEnv,
-            includeSubdomains: nextEnv === 'public' ? includeSubdomains : false,
           } })
           let syncError: string | undefined
+          let failed: string[] = []
           if (selectedRepos.length > 0) {
             setSubmitStatus(`Syncing ${selectedRepos.length} ${selectedRepos.length === 1 ? 'repo' : 'repos'}…`)
             try {
-              await syncGithubRepositories({ data: { projectId: project.id, repos: selectedRepos } })
+              const result = await syncGithubRepositories({ data: { projectId: project.id, repos: selectedRepos } })
+              failed = failedRepoLines(selectedRepos, result)
             } catch (err) {
               // Non-blocking: still open the newly created project cleanly and surface a retryable error banner.
               syncError = classifyGithubSyncError(err)
             }
           }
-          return { project, syncError }
-        }, async ({ project, syncError }) => {
+          return { project, syncError, failed }
+        }, async ({ project, syncError, failed }) => {
           setSubmitStatus('')
-          setEnvironment('public')
-          setIncludeSubdomains(true)
           setSelectedRepos([])
           onClose()
+          if (failed.length > 0) {
+            // Stay on Projects: repository names and server text never travel through the project page's URL.
+            onPartialSync({ projectId: project.id, projectName, requested: selectedRepos.length, failed })
+            return
+          }
           await navigate({
             to: '/projects/$projectId',
             params: { projectId: project.id },
@@ -148,38 +149,11 @@ function CreateProjectSheet({
           <Input name="name" placeholder="Acme Web" required maxLength={160} autoFocus={isModal} />
         </label>
 
-        <div className="grid gap-[9px]">
-          <label className="grid gap-1.5 text-[12.5px] font-medium text-fg">
-            <span>Sites</span>
-            <Textarea
-              className="w-full"
-              name="seeds"
-              rows={2}
-              placeholder={'https://app.example.com'}
-              required
-            />
-          </label>
-
-          <label
-            className={cn(
-              'flex select-none flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] font-[450] text-fg-muted',
-              environment !== 'public' ? 'cursor-default opacity-50' : 'cursor-pointer',
-            )}
-          >
-            <Checkbox
-              name="includeSubdomains"
-              checked={environment === 'public' ? includeSubdomains : false}
-              disabled={environment !== 'public' || action.pending}
-              aria-label="Include subdomains"
-              onCheckedChange={checked => setIncludeSubdomains(Boolean(checked))}
-            />
-            {/* No min-w-0: the longest word sets the floor, so the *.domain chip wraps instead of overlapping. */}
-            <span className="flex-[1_1_0] whitespace-normal sm:flex-none" data-slot="include-subdomains-text">Include subdomains</span>
-            <code className="rounded-[5px] border border-line-2 bg-sunk px-1.5 py-px font-mono text-[11px] text-fg-subtle">
-              *.domain
-            </code>
-          </label>
-        </div>
+        <label className="grid gap-1.5 text-[12.5px] font-medium text-fg">
+          <span>Sites</span>
+          <Textarea className="w-full" name="seeds" rows={2} placeholder="http://localhost:3000" required />
+          <span className="text-[12px] font-normal text-fg-subtle">Where the app runs on this computer or in its local lab.</span>
+        </label>
 
         <CreateProjectGithubBlock
           initialPatStatus={githubPatStatus}
@@ -187,31 +161,6 @@ function CreateProjectSheet({
           onChangeSelectedRepos={setSelectedRepos}
           disabled={action.pending}
         />
-
-        <Disclosure className="border-t border-line pt-2.5">
-          <DisclosureTrigger className="h-auto w-auto max-w-full whitespace-normal rounded-sm bg-transparent px-0 py-0.5 text-[12px] font-medium text-fg-subtle shadow-none hover:bg-transparent hover:text-fg-muted">
-            <span>Advanced configuration</span>
-            {environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
-          </DisclosureTrigger>
-          <DisclosureContent className="mt-2.5 grid gap-2.5 rounded-lg border border-line bg-sunk px-3 py-[11px]">
-            <label className="grid gap-1.5 text-[12.5px] font-medium text-fg">
-              <span>Target environment</span>
-              <NativeSelect
-                name="environment"
-                value={environment}
-                onChange={e => {
-                  const next = e.target.value === 'local-lab' ? 'local-lab' : 'public'
-                  setEnvironment(next)
-                  if (next !== 'public') setIncludeSubdomains(false)
-                  else setIncludeSubdomains(true)
-                }}
-              >
-                <option value="public">Public website</option>
-                <option value="local-lab">Local lab (localhost / private staging)</option>
-              </NativeSelect>
-            </label>
-          </DisclosureContent>
-        </Disclosure>
 
         {overSyncCap && <p role="alert" className="m-0 text-[12px] text-danger">Select at most {GITHUB_SYNC_REPO_MAX} repos to sync.</p>}
         <FormError error={action.error} />
@@ -323,22 +272,6 @@ function ModelPoolBanner({ title, body, cta }: { title: string; body: string; ct
 }
 
 // Trailing 72px column holds the persistent quiet row actions (never an overlay on the metrics).
-/**
- * Map an initial GitHub sync failure to a fixed error code for the project
- * page's banner. Only the code crosses the URL; the project page owns the copy,
- * so raw server text (or anything a crafted link puts in `?syncError=`) is
- * never rendered.
- */
-function classifyGithubSyncError(err: unknown): string {
-  const text = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
-  if (/rate.?limit|secondary rate|\b429\b/i.test(text)) return 'rate_limited'
-  if (/\b401\b|bad credentials|unauthori[sz]ed|token|not connected|no github|reconnect/i.test(text)) return 'auth'
-  if (/\b40[34]\b|not found|forbidden|permission|access denied|not accessible/i.test(text)) return 'repo_access'
-  if (/timed? ?out|timeout|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(text)) return 'network'
-  if (/too large|size limit|exceeds/i.test(text)) return 'too_large'
-  return 'unknown'
-}
-
 const PROJECT_GRID_COLS =
   'grid-cols-[minmax(200px,1.45fr)_minmax(160px,1.15fr)_minmax(170px,1fr)_150px_72px] max-[960px]:grid-cols-[minmax(170px,1.3fr)_minmax(130px,1fr)_140px_72px] max-[720px]:grid-cols-[minmax(0,1fr)_auto]'
 
@@ -482,7 +415,6 @@ function ProjectRow({ project, now, active, rowIndex, disambiguator, onOpen, onF
     >
       <div role="cell" className="flex min-w-0 items-center gap-2">
         <ProjectNameLink project={project} disambiguator={disambiguator} />
-        {project.environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
       </div>
 
       <div
@@ -602,6 +534,7 @@ function Workspace() {
   const now = useNow()
   const [modalOpen, setModalOpen] = useState(Boolean(search.new))
   const [filter, setFilter] = useState('')
+  const [partialSync, setPartialSync] = useState<PartialRepoSync>()
 
   useEffect(() => {
     if (search.new) {
@@ -621,7 +554,6 @@ function Workspace() {
     if (!q) return projects
     return projects.filter(p =>
       p.name.toLowerCase().includes(q) ||
-      p.environment.toLowerCase().includes(q) ||
       p.seeds.some(s => host(s).toLowerCase().includes(q)),
     )
   }, [projects, filter])
@@ -684,6 +616,8 @@ function Workspace() {
       )}
     </header>
 
+    {partialSync && <PartialRepoSyncBanner sync={partialSync} onDismiss={() => setPartialSync(undefined)} />}
+
     {!hasModel && (
       <ModelPoolBanner
         title="Connect an AI model to run assessments."
@@ -717,6 +651,7 @@ function Workspace() {
             canCancel={false}
             githubPatStatus={githubPatStatus}
             onClose={() => setModalOpen(false)}
+            onPartialSync={setPartialSync}
           />
           <TelemetryConsentBanner variant="onboarding" className="mt-6" />
         </div>
@@ -726,7 +661,7 @@ function Workspace() {
         {visibleProjects.length === 0 ? (
           <EmptyState
             title="No matching projects"
-            description={`Nothing matches “${filter.trim()}” in project names, environments, or seed hosts.`}
+            description={`Nothing matches “${filter.trim()}” in project names or seed hosts.`}
             className="py-14"
             action={(
               <>
@@ -792,6 +727,7 @@ function Workspace() {
         canCancel={true}
         githubPatStatus={githubPatStatus}
         onClose={() => setModalOpen(false)}
+        onPartialSync={setPartialSync}
       />
     )}
   </main>

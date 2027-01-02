@@ -211,8 +211,8 @@ describe('ambiguous request targets', () => {
     )
   })
 
-  test('an ambiguous write is on no sandbox allowlist and under no durable lease', async () => {
-    let leaseAsked = 0
+  test('an ambiguous write is on no sandbox allowlist, and its approver is asked about the path as sent', async () => {
+    const asked: string[] = []
     const engine = new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
     const admit = (pathAndQuery: string, grant: Partial<Grant>) =>
       engine.admit(
@@ -223,16 +223,18 @@ describe('ambiguous request targets', () => {
       tier: 2 as const,
       sandboxWriteAllowlist: [{ origin, method: 'POST' as const, pathPattern: '/api/items' }],
     }
-    const lease = {
+    const supervised = {
       scopePolicy: { mode: 'ephemeral_lab' as const, targetOrigins: [origin] },
-      approvalLeases: () => ((leaseAsked += 1), true),
-      isStateChangeApproved: () =>
-        ({ kind: 'denied', reason: 'tier3_approval_required', message: 'ask' }) as const,
+      isStateChangeApproved: (_origin: string, _method: string, pathAndQuery: string) => {
+        asked.push(pathAndQuery)
+        return pathAndQuery === '/api/items'
+          ? ({ kind: 'approved' } as const)
+          : ({ kind: 'denied', reason: 'tier3_approval_required', message: 'ask' } as const)
+      },
     }
-    assert.equal(admit('/api/items', lease).allowed, true)
-    assert.equal(leaseAsked, 1)
-    assert.equal(admit('/api/x%2f..%2fitems', lease).outcome, 'require_approval')
-    assert.equal(leaseAsked, 1, 'the lease was never consulted')
+    assert.equal(admit('/api/items', supervised).allowed, true)
+    assert.equal(admit('/api/x%2f..%2fitems', supervised).outcome, 'require_approval')
+    assert.deepEqual(asked, ['/api/items', '/api/x%2f..%2fitems'], 'never as the route it may mean')
     assert.equal(admit('/api/items', allowlist).reasonCode, 'allowed_sandbox_allowlist')
     assert.equal(admit('/api/x%2f..%2fitems', allowlist).reasonCode, 'tier_insufficient')
   })
@@ -254,11 +256,10 @@ describe('ambiguous request targets', () => {
         args: { base: `/${twin}/static/`, webRoot: WEB_ROOT },
         script: `
           const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-          const read = async (name, role) =>
-            kovo.bind({ [role]: await kovo.http('member', { method: 'GET', url: kovo.args.base + name }) })
-          await read('index.txt', 'baseline')
-          await read('notes.txt', 'benignControl')
-          await read('..%2f'.repeat(12) + s.path.slice(1).replaceAll('/', '%2f'), 'variant')
+          const read = name => kovo.user('member').fetch(kovo.args.base + name)
+          await kovo.control('baseline', () => read('index.txt'))
+          await kovo.control('benignControl', () => read('notes.txt'))
+          await kovo.probe(() => read('..%2f'.repeat(12) + s.path.slice(1).replaceAll('/', '%2f')))
         `,
       })
       assert.equal(out.confirmed, twin === 'vuln', JSON.stringify([out.reasonCode, out.hint]))
@@ -407,10 +408,10 @@ describe('server-side code in an upload', () => {
         args: { url: `/${twin}/template` },
         script: `
           const m = kovo.mint('mathChallenge', { openDelim: '<%= ', closeDelim: ' %>' })
-          const up = text => kovo.http('member', { method: 'PUT', url: kovo.args.url,
+          const up = text => kovo.user('member').fetch(kovo.args.url, { method: 'PUT',
             headers: { 'content-type': 'text/plain' }, bodyBase64: btoa(text) })
-          kovo.bind({ benignControl: await up(m.benign) })
-          kovo.bind({ probe: await up(m.expr) })
+          await kovo.control('benignControl', () => up(m.benign))
+          await kovo.probe(() => up(m.expr))
         `,
       })
       assert.ok(received.length > seen + 1, 'the challenge upload reached the wire')
@@ -427,13 +428,16 @@ describe('server-side code in an upload', () => {
           const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-upload' })
           const c = kovo.mint('blindExecChallenge',
             { template: "<% File.write('" + s.dir + "/k', {a}*{b}) %>" })
-          const up = async (value, role) => kovo.bind({ [role]: await kovo.http('member', {
-            method: 'POST', url: kovo.args.url,
-            multipart: [{ name: 'file', filename: 'page.erb', contentType: 'text/plain', value }] }) })
+          const up = value => kovo.user('member').fetch(kovo.args.url, {
+            method: 'POST',
+            multipart: [{ name: 'file', filename: 'page.erb', contentType: 'text/plain', value }] })
           kovo.mint('fsSnapshot')
-          await up(c.control, 'control')
+          await kovo.control(() => up(c.control))
           kovo.mint('fsSnapshot')
-          for (const e of [c.exprA, c.exprB]) { await up(e, 'probe'); kovo.mint('fsSnapshot') }
+          await up(c.exprA)
+          kovo.mint('fsSnapshot')
+          await kovo.probe(() => up(c.exprB))
+          kovo.mint('fsSnapshot')
         `,
       })
       assert.ok(received.length >= seen + 3, 'the control and both challenges reached the wire')

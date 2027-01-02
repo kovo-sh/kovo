@@ -1,4 +1,4 @@
 {
   "id": "r305-aks-w1e-anon-record-key-left-in-query-fp",
-  "signature": "tenancy_canary/absent_control_custody_invalid"
+  "signature": "authz_effect/effect_policy_open"
 }

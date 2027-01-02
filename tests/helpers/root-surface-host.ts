@@ -8,54 +8,79 @@ import type {
 import { toCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 
 export const EMPTY_TALLY: RouteLedgerTally = {
-  unproved: {
-    sourceRoutes: 0,
-    crossPersonaReads: 0,
-    crossPersonaWrites: 0,
-    deleteBesideCollection403: 0,
-  },
+  open: [],
   discovered: 0,
   wireSent: 0,
+  probedUnserved: [],
   unsent: 0,
   live: 0,
   verbsSent: {},
   getOnlyPaths: 0,
   unsentAllowedPaths: 0,
+  siblings: {
+    unsentMutating: [],
+    unsentSourceReads: [],
+    getOnlyPaths: [],
+    unsentAllowed: [],
+    unsentForms: [],
+  },
   declaredSpecOps: 0,
   unanchoredSiblingFiles: 0,
-  codeGraph: null,
+  routeFiles: [],
+  unplacedGraphql: [],
+  tracedSinks: [],
+  openWork: {
+    untriedWritesCount: 0,
+    unsentMutatingCount: 0,
+    unsentSourceReadsCount: 0,
+    unsettledWritesCount: 0,
+    unprovedReadsCount: 0,
+    unprovedRedirectsCount: 0,
+    unprovedInputExecutionCount: 0,
+    unprovedHeaderContractCount: 0,
+    unprovedCrossSiteCount: 0,
+    unprovedProtocolStateCount: 0,
+    untriedInputExecutionWritesCount: 0,
+    untriedHeaderContractWritesCount: 0,
+    unplacedGraphqlCount: 0,
+  },
 }
 
 export const EMPTY_COVERAGE: RouteCoverageFacts = {
   operations: [],
   mounts: [],
-  unproved_source_routes: [],
-  unproved_cross_persona_2xx: [],
-  unproved_delete_beside_collection_403: [],
+  open_operations: [],
+  unsent_mutating_ops: [],
+  unsent_source_reads: [],
   get_only_paths: [],
   unsent_allowed_methods: [],
   declared_spec_ops: 0,
   unplaced_graphql_operations: [],
   unanchored_sibling_files: [],
-  unvisited_graph_dirs: null,
-  unvisited_graph_files: null,
+  route_files: [],
   anchoredDirs: [],
+  unvisitedDirs: [],
 }
 
+/** Has no `wait_for_workers` stub on purpose: the Root is pushed worker events, so the host has no wait method. */
 export const emptySurfaceHost = (): Pick<
   RootSurfaceHost,
-  | 'finderLeases'
+  | 'workerLeases'
+  | 'labCopy'
   | 'refusedWrites'
   | 'anchoredDirs'
   | 'liveSourceDirs'
   | 'surfaceTally'
+  | 'servedLeads'
   | 'routeCoverage'
 > => ({
-  finderLeases: () => ({ containerless: 0, opensIn: 'sticky_workspace' }),
+  workerLeases: () => ({ containerless: 0, unopened: 0 }),
+  labCopy: () => ({ kind: 'idle' }),
   refusedWrites: () => [],
   anchoredDirs: () => [],
-  liveSourceDirs: () => ({ kind: 'black_box' }),
+  liveSourceDirs: () => ({ kind: 'listed', dirs: new Set() }),
   surfaceTally: () => EMPTY_TALLY,
+  servedLeads: () => [],
   routeCoverage: () => EMPTY_COVERAGE,
 })
 
@@ -68,6 +93,7 @@ export const surfaceRow = (
   origin: toCanonicalOrigin('http://app-a.test')!,
   state: 'unsent',
   sources: [],
+  paramSlots: [],
   authEvidence: [],
   proofs: [],
   liveExemplar: null,

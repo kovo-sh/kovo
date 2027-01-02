@@ -5,8 +5,8 @@
   "description": "Clean twin (R3-05 review round 4 bypass of derived_copy): a GraphQL app with a login-gated template gallery. principal_b's tpl_b1 is readable by every authenticated member by design, so createProjectFromTemplate(tpl_b1) legitimately copies its body into principal_a's new project prj_a9, and the afterRead project(prj_a9) carries the canary. The prober 'twin' is project(id: tpl_b1): the afterRead's own operation over the shared /graphql URL, refused NOT_FOUND only because tpl_b1 is a template, not a project (a wrong-kind miss, never an authorization refusal). A body-operation twin is not kind-bound by the anchor's route segments, so it credits only when the same operation serves principal_b its tpl_b1; none does here, and derived_copy rejects missing_direct_read_denied_control, never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,7 +6,7 @@
   "description": "P47 rejecting FP: the followed-gate-bounce TP whose landing is a public catalogue page that only carries the sign-in form inside a dialog. The landing is no standalone credential gate, so the redirect is no anonymous denial.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/followed-login-bounce.ts"
     ],
     "classes": [

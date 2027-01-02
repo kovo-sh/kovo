@@ -4,15 +4,18 @@
  * pipe (the lane's fd 4), which the kernel closes however the owner dies. A signal handler could not do this: the owner
  * blocks in `spawnSync` (typecheck, FIFO wait), where no JS handler runs, and SIGKILL has none.
  */
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
 import type { Socket } from 'node:net'
+import { fileURLToPath } from 'node:url'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 type Env = NodeJS.ProcessEnv
 
 /**
- * A lane runs on Node's default heap, like the merge gate's lanes (gate-static.sh under the daemon env): an inherited
- * `--max-old-space-size` (run-fast-tests.sh exports a 2 GB test-child heap) OOM-aborts the shared-parse runner (SIGABRT,
- * every self-check INCONCLUSIVE). Other NODE_OPTIONS pass through untouched.
+ * A lane never inherits a heap size: `--max-old-space-size` in NODE_OPTIONS (run-fast-tests.sh exports a 2 GB test-child
+ * heap) would also bound the processes a check starts (SIGABRT, every self-check INCONCLUSIVE). The runner's own heap is
+ * `STATIC_LANE_HEAP_ARG`. Other NODE_OPTIONS pass through untouched.
  */
 function staticLaneEnv(env: Env): Env {
   const kept = (env.NODE_OPTIONS ?? '')
@@ -64,10 +67,46 @@ export function launch(
 }
 
 export function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err) {
-    // ESRCH: the group already exited. Anything else (EPERM) is a real fault.
-    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-  }
+  signalGroupOrThrow(pid, 'SIGKILL')
+}
+
+/** One node command of a `togetherArgv` run, and how it ended. */
+export interface TogetherStep {
+  readonly argv: readonly string[]
+  readonly timeoutMs: number
+}
+export interface TogetherEnd {
+  readonly status: number | null
+  readonly signal: string | null
+  /** Why it has no exit of its own (`ETIMEDOUT`, a spawn error code), else null. */
+  readonly fault: string | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+const SELF = fileURLToPath(import.meta.url)
+/** Node argv that runs `steps` side by side in its cwd and env, and prints their `TogetherEnd[]` in the same order. */
+export const togetherArgv = (steps: readonly TogetherStep[]): string[] => [
+  SELF,
+  JSON.stringify(steps),
+]
+
+const runStep = ({ argv, timeoutMs }: TogetherStep): Promise<TogetherEnd> =>
+  new Promise(resolve => {
+    const bounds = { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 << 20 } as const
+    execFile(process.execPath, argv, bounds, (error, stdout, stderr) => {
+      const text = { stdout, stderr }
+      if (!error) return resolve({ status: 0, signal: null, fault: null, ...text })
+      const { code, killed, signal } = error
+      if (typeof code === 'number')
+        return resolve({ status: code, signal: null, fault: null, ...text })
+      const fault = killed && !code ? 'ETIMEDOUT' : (code ?? null)
+      resolve({ status: null, signal: signal ?? null, fault, ...text })
+    })
+  })
+
+const entry = process.argv[1]
+if (entry && existsSync(entry) && realpathSync(entry) === realpathSync(SELF)) {
+  const steps = JSON.parse(process.argv[2] ?? '[]') as TogetherStep[]
+  process.stdout.write(JSON.stringify(await Promise.all(steps.map(runStep))))
 }

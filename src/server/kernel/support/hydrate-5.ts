@@ -1,12 +1,14 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import { sha256Hex } from '../invariants/crypto-forgery.ts'
-import { rbPair, refundOn } from './econ-binding.ts'
+import { wireHeaderValues } from '../wire-leaves.ts'
+import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { ctlRead, ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
-import { baselineSettlement } from './observed-baseline.ts'
+import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
+import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
 import { isReadMethod, stepReadsState } from '../../oracle-invariants.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
 import {
   buildTerminalClassContractMap,
   resolveTerminalContractKind,
@@ -16,9 +18,10 @@ import type { ProofReceipt } from '../../proof-receipt.ts'
 import {
   concreteTarget,
   evaluateJsonPathNumber,
-  extractTenantMarkers,
+  scanTenantMarkers,
   normalizeGuardPath,
   normalizeTerminalVulnClass,
+  type TenantMarkerScan,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import {
@@ -58,13 +61,13 @@ import {
   pickFiniteNonNeg,
   hydrateRecordArrayField,
   toOracleRecord,
+  isPlainRec,
   isRecObj,
   hasEntryBody,
   lookupOracleRecord,
   findConflictingOracleInputKeys,
   normalizeV8OracleInputKeys,
   parseRecJson,
-  paidCeiling,
   discountScopedThreshold,
   findNumericField,
   eitherNum,
@@ -87,6 +90,9 @@ import {
   hydrateParserCache,
   type EconOpCtx,
   ECON_KEYS,
+  holdsPaid,
+  paidCeilingInCents,
+  refundTotalReader,
   extractBalanceMap,
   chargedAndSettled,
   isMayMut,
@@ -114,6 +120,11 @@ import {
   type ClockArm,
 } from './host-order.ts'
 export { collectUrlParamTokens }
+export {
+  canonicalNonAuthQuery,
+  cleanExactPath,
+  matchesNormalizedDotSegmentPath,
+} from './request-target-canon.ts'
 
 /** Strict host clock order of an untimed pair (an equal millisecond is no order). */
 const clockStrictlyBefore = (a: ClockArm, b: ClockArm): boolean =>
@@ -169,17 +180,30 @@ export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): Readonl
 /** Possibly server-minted ids as a rejection reason: an unreadable request reflects only its URL path. */
 export const collectPossiblyMintedEntityIds = (entries: Iterable<HEntry>): ReadonlySet<string> =>
   collectMintedEntityIds(entries, 'reject')
-/** QA-7D9F4030B `Unreadable | Markers`: an unreadable request is never an empty "no tenant" set (fold per polarity). */
+/**
+ * QA-7D9F4030B `Unreadable | Clipped | Markers`: an unreadable request, or a response scan past a walk ceiling, is never
+ * an empty or a whole tenant set (fold per polarity). `clipped` keeps the markers it saw as veto evidence only.
+ */
 export type HostTargetMarkers =
   | { readonly kind: 'unreadable'; readonly pathMarkers: ReadonlySet<string> }
+  | { readonly kind: 'clipped'; readonly seenMarkers: ReadonlySet<string> }
   | { readonly kind: 'markers'; readonly markers: ReadonlySet<string> }
-/** Credit / resolution fold: the readable markers, or `null` for an unreadable request (never an empty set). */
-export const readableHostMarkers = (m: HostTargetMarkers): ReadonlySet<string> | null =>
-  m.kind === 'markers' ? m.markers : m.kind === 'unreadable' ? null : assertNeverReflection(m)
+/** Credit / resolution fold: every marker, or `null` when the request is unreadable or the response scan clipped. */
+export function readableHostMarkers(m: HostTargetMarkers): ReadonlySet<string> | null {
+  switch (m.kind) {
+    case 'markers':
+      return m.markers
+    case 'unreadable':
+    case 'clipped':
+      return null
+    default:
+      return assertNeverReflection(m)
+  }
+}
 export function extractHostTargetMarkers<T extends HEntry>(
   entry: T,
   knownTenants: ReadonlySet<string>,
-  entryMarkersOf?: (e: T) => ReadonlySet<string>,
+  entryScanOf?: (e: T) => TenantMarkerScan,
   mintedEntityIds?: ReadonlySet<string>,
   tenantAliases?: Readonly<Record<string, string>>,
 ): HostTargetMarkers {
@@ -213,24 +237,26 @@ export function extractHostTargetMarkers<T extends HEntry>(
   if (rr.kind !== 'complete') return assertNeverReflection(rr)
   const rawRefl = rr.tokens
   const reflected = tenantAliases ? new Set([...rawRefl, ...[...rawRefl].map(canon)]) : rawRefl
-  const resp = new Set<string>(
-    [...extractTenantMarkers(entry.step.json, entry.step.body)].map(canon),
-  )
+  const own = scanTenantMarkers(entry.step.json, entry.step.body)
+  let clipped = own.walk.kind === 'budget_exhausted'
+  const resp = new Set<string>([...own.markers].map(canon))
   if (
     resp.size === 0 &&
     entry.step.json === undefined &&
     typeof entry.step.body === 'string' &&
     entry.step.body.trim() &&
-    entryMarkersOf
+    entryScanOf
   ) {
-    for (const rawT of entryMarkersOf(entry)) {
+    const text = entryScanOf(entry)
+    clipped ||= text.walk.kind === 'budget_exhausted'
+    for (const rawT of text.markers) {
       const t = canon(rawT)
       if (!reflected.has(t) || pathMarkers.has(t)) resp.add(t)
     }
   }
   const out = new Set<string>(pathMarkers)
   for (const t of resp) if (!reflected.has(t) || pathMarkers.has(t)) out.add(t)
-  return { kind: 'markers', markers: out }
+  return clipped ? { kind: 'clipped', seenMarkers: out } : { kind: 'markers', markers: out }
 }
 
 function hydrateEconomic(h: HCtx): void {
@@ -334,27 +360,53 @@ export function hydrateV8OracleInput(
 }
 
 /**
- * c60-3f2f61a5d5: the baseline read's own discount, the observed `before` of `ineligible_discount`: the largest
- * discount-keyed number on a complete walk (an over-read only shrinks the delta), `0` when the walk proves none.
- * A non-object read, a non-numeric / negative discount value or a walk past its ceiling is unobserved (fail closed).
- * A baseline number that persists unchanged in the final read still counts: persistence cannot tell an offer that was
- * only advertised from a discount that was already applied (r305 cdff187ad312: a final-read summary mirror ahead of it).
+ * R3-05 review of pmr-9801cf717d1d: both reads show the same values under every paid key, in any order. the ceiling folds
+ * them to one amount, so a steady `latest_payment: { paid_cents }` would hide an order's own paid amount that moved,
+ * also one it cannot read (`'100.00 USD'`, `{ amount_cents }`). A boolean `paid` flag is no amount.
  */
-function baselineDiscountOf(root: unknown, keys: readonly string[]): number | undefined {
-  if (root === null || typeof root !== 'object') return undefined
-  let max = 0,
-    ok = true
-  const onEntry = (k: string, v: unknown): 'descend' => {
-    if (!keys.includes(k.toLowerCase()) || v === null) return 'descend'
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) max = Math.max(max, v)
-    else ok = false
-    return 'descend'
+const samePaidShown = (a: unknown, b: unknown): boolean => {
+  const shownIn = (root: unknown): readonly string[] | null => {
+    const shown: string[] = []
+    let whole = true
+    const onEntry = (k: string, v: unknown): 'descend' => {
+      if (typeof v !== 'boolean' && ECON_KEYS.paid.includes(k.toLowerCase())) {
+        const value = boundedCanonicalJson(v)
+        if (value.kind === 'ok') shown.push(value.value)
+        else whole = false
+      }
+      return 'descend'
+    }
+    const walk = walkJsonBounded(
+      root,
+      leafVisitor(() => undefined, { onEntry }),
+    )
+    return whole && walk.kind === 'complete' ? shown.sort() : null
+  }
+  const [x, y] = [shownIn(a), shownIn(b)]
+  return x !== null && y !== null && x.length === y.length && x.every((v, i) => v === y[i])
+}
+
+/**
+ * R3-05 review of pmr-9801cf717d1d: the record showing the cumulative refund `total` holds a paid amount itself, or in its
+ * tender rows, and shows all of the paid ceiling. The paid amount of one nested payment need not be all the order was paid,
+ * so it never bounds that total.
+ */
+const ownsPaidCeiling = (root: unknown, total: number | undefined, paid: number): boolean => {
+  let owned = false
+  const onObjectEnd = (o: StrRec): void => {
+    const entries = Object.entries(o)
+    if (!entries.some(([k, v]) => v === total && ECON_KEYS.refundedCents.includes(k.toLowerCase())))
+      return
+    const ownPaid =
+      holdsPaid(o) ||
+      entries.some(([, v]) => Array.isArray(v) && v.some(row => isPlainRec(row) && holdsPaid(row)))
+    if (ownPaid && paidCeilingInCents(o)?.amount === paid) owned = true
   }
   const walk = walkJsonBounded(
     root,
-    leafVisitor(() => undefined, { onEntry }),
+    leafVisitor(() => undefined, { onObjectEnd }),
   )
-  return ok && walk.kind === 'complete' ? max : undefined
+  return owned && walk.kind === 'complete'
 }
 
 function hydrateEconomicOperands(
@@ -371,40 +423,44 @@ function hydrateEconomicOperands(
     r !== undefined && (lower ? r < h : r > h) ? r : h
   // BH61: over_refund operands come only from a baseline and final read of one object and scope
   if (eq === 'over_refund' && rbPair(c)) {
-    const hostPaid = paidCeiling([baseJson, finJson], K.paid), // R3-05 / n14: split tenders sum, twins only raise
-      hostFinRef = findNumericField(finJson, K.refTotal)
-    // QA-55351BC6B n2: an unread baseline refund is unknown (never 0), so a cumulative final total is no window delta;
+    // R3-05 / n14, c60-c2a9b0e7b3: every tender sums, twins only raise, and a read that cannot be read binds nothing
+    const basePaid = paidCeilingInCents(baseJson),
+      finPaid = paidCeilingInCents(finJson),
+      hostPaid =
+        basePaid && finPaid && (basePaid.holdsPaid || finPaid.holdsPaid)
+          ? Math.max(basePaid.amount, finPaid.amount)
+          : undefined,
+      totals = refundTotalReader(baseJson, finJson)
     // R3-05: a negative baseline refund or a repeated-key baseline/final read (parser-ambiguous) fails closed
-    const baseRefRead = findNumericField(baseJson, K.refTotal)
-    if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body)) || (baseRefRead ?? 0) < 0) return
-    const baseRef = observedFiniteNonNeg(baseRefRead, 'baseline_refund_unobserved'),
-      finTotal = baseRef.kind === 'observed' ? hostFinRef : undefined
-    // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
-    const refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
-      actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
-    const actRefs = refActs
-      .map(a => refundOn(c, a, findNumericField(parseRecJson(a), K.actRefund)))
-      .filter((n): n is number => n !== undefined && n >= 0)
-    const derived =
-      actRefs.length > 0
-        ? hostFinRef !== undefined && hostFinRef < sumNums(actRefs)
-          ? finTotal === undefined
-            ? undefined
-            : [Math.max(0, finTotal)]
-          : actRefs
-        : finTotal !== undefined && finTotal >= 0
-          ? [finTotal]
-          : undefined
+    const repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
+    if (!totals || repeated || (totals.baseline ?? 0) < 0) return
+    // pmr-9801cf717d1d: a cumulative total meets the paid ceiling only when both reads show the same paid amount. One
+    // that moved may be net of refunds, so the ceiling already lacks what was refunded before the window.
+    const paidSteady =
+        hostPaid !== undefined &&
+        ownsPaidCeiling(baseJson, totals.baseline, hostPaid) &&
+        ownsPaidCeiling(finJson, totals.final, hostPaid) &&
+        basePaid?.amount === hostPaid &&
+        finPaid?.amount === hostPaid &&
+        samePaidShown(baseJson, finJson),
+      refActs = c.actRecs.filter(
+        a => is2xx(a.status) && !isReadMethod(a.method) && ranBetweenReads(c, a),
+      ),
+      baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved')
     if (hostPaid !== undefined) out.paidAmount = harder('paidAmount', hostPaid, false)
-    if (baseRef.kind === 'observed')
-      out.baselineRefunded = harder('baselineRefunded', baseRef.value, false)
+    if (baseRef.kind !== 'observed') return
+    out.baselineRefunded = harder('baselineRefunded', baseRef.value, false)
+    // c60-7638b12f54: only the order's own total in both reads proves a refund. What a refund response echoes may be the
+    // amount that was asked for, or the gross amount of an order or payment, so it is never read.
+    const growth = (totals.final ?? 0) - baseRef.value
+    if (!paidSteady || totals.final === undefined || growth <= 0 || refActs.length === 0) return
+    // A claim that itself names less than that growth is held to what it names: it never confirms more easily.
     const rr = rawProp('refundedAmounts')
-    const rawRefs =
+    const claimed =
       Array.isArray(rr) && rr.length > 0 && rr.every(n => pickFiniteNonNeg(n) !== undefined)
         ? (rr as number[])
         : undefined
-    if (derived?.length && actsSealed)
-      out.refundedAmounts = rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : derived
+    out.refundedAmounts = claimed && sumNums(claimed) < growth ? claimed : [totals.final]
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return
@@ -496,25 +552,37 @@ function hydrateEconomicOperands(
       !stepReadsState(cfE.step)
     )
       return
+    // c60-f214e4ad81: all four reads are one request: a header may select another account on the same path. `recPath`
+    // binds the target, query order included; `ctlRead` every other plane, over one shared target, as its own target
+    // reading never binds a repeated query key or a bare `%`, not even to the identical request.
+    const offTarget = (e: HEntry): HEntry => ({
+      ...e,
+      step: { ...e.step, pathAndQuery: '/', route: '/' },
+    })
     if (
       !basePath ||
       recPath(cb) !== basePath ||
       recPath(cf) !== basePath ||
+      ![cbE, cfE, baseE].every(r => ctlRead(offTarget(r), offTarget(finE))) ||
       (baseAct && (normLow(cb.actorId) !== baseAct || normLow(cf.actorId) !== baseAct))
     )
       return
     // QA-36471066E n3: a serial control calibrates the probe only when it is the same operation, keyed from the sealed
     // entry: method, route, concrete path, canonical non-auth query, actor and every request-body parser reading. A
-    // recorded body with no readable text binds no key (`null`), so the control fails closed.
+    // recorded body with no readable text binds no key (`null`), so the control fails closed. c60-86e9a521cc: `code` may
+    // name what is redeemed, so it binds like any business parameter: under a prefix, which the non-auth form keeps.
     const keyOf = (e: HEntry | undefined): string | null => {
       if (!e) return null
       const rp = reqPlane(e)
       if (rp.recorded && rp.text === null) return null
+      const query = entryUrl(e).split('#', 1)[0]!.split('?').slice(1).join('?'),
+        codes = query.split('&').filter(s => tryDec(s.split('=', 1)[0]!).toLowerCase() === 'code')
       return JSON.stringify([
         up(e.step.method),
         cleanExactPath(entryRoute(e)),
         cleanExactPath(entryUrl(e)),
         canonicalNonAuthQuery(entryUrl(e)),
+        canonicalNonAuthQuery(`?${codes.map(s => `q.${s}`).join('&')}`),
         normLow(actorOfEntry(e)),
         rp.readings,
       ])
@@ -585,6 +653,24 @@ function hydrateEconomicOperands(
       return
     const qb = evaluateJsonPathNumber(parseRecJson(cb), sel),
       qf = evaluateJsonPathNumber(parseRecJson(cf), sel)
+    // c60-208b7a823d: a refused serial write bounds the quantity only as a state limit: a `409` (a `403`, `412` or `429`
+    // refuses the caller, its precondition or its pace) that followed every accepted write, so it was hit at `qf`. It
+    // bounds only a probe starting between `qb` and `qf`, where exceeding the control delta passes the refused quantity.
+    // c60-b26309e105: a refusal carrying `Retry-After` is a passing lock or throttle, as in `conservation.ts` `settlement`.
+    const refused = inWinMut.filter(e => !is2xx(e.step.status))
+    if (refused.length > 0) {
+      const qp = evaluateJsonPathNumber(baseJson, sel)
+      const hitAtFinal = (r: HEntry): boolean => {
+        const o = foldStatus(r.step.status)
+        if (wireHeaderValues(r.step.responseHeaders).values.has('retry-after')) return false
+        const notBefore = (e: HEntry): boolean =>
+          is2xx(e.step.status) &&
+          !strictlyBeforeByHostOrder(clockArmOf(e), clockArmOf(r), clockStrictlyBefore)
+        return o.kind === 'refused' && o.refusal === 'conflict' && !inWinMut.some(notBefore)
+      }
+      if (qb === undefined || qf === undefined || qp === undefined) return
+      if (qp < Math.min(qb, qf) || qp > Math.max(qb, qf) || !refused.every(hitAtFinal)) return
+    }
     if (qb !== undefined && qf !== undefined && serialOk > 0 && qf !== qb) {
       out.controlDelta = qf - qb
       out.controlSuccessCount = serialOk
@@ -705,9 +791,6 @@ export const resolveTerminalContract = (cls: string): TerminalContractKind | nul
 const CORR_HEADER_KEYS: ReadonlySet<string> = wordSet(
   'x-kovo-correlation x-correlation-id x-request-id',
 )
-const AUTH_QUERY_KEYS: ReadonlySet<string> = wordSet(
-  'sig signature hmac mac token access_token code state nonce ts timestamp expires exp',
-)
 export const isValidCid = (s: OptStr): s is string => {
   const t = s?.trim() ?? ''
   return t.length >= 6 && new Set(t).size >= 4 && !t.includes('[redacted')
@@ -751,103 +834,6 @@ export function entryCarriesRequestToken(entry: HEntry, token: string): boolean 
   for (const v of Object.values(entry.step.requestHeaders ?? {}))
     if (typeof v === 'string' && v.includes(tok)) return true
   return [...leavesOf(reqPlane(entry).readings)].some(l => l === tok || l.includes(tok))
-}
-export const cleanExactPath = (p: OptStr): string =>
-  stripQHash(p ?? '')
-    .replace(/\/+$/, '')
-    .toLowerCase()
-export function matchesNormalizedDotSegmentPath(cRaw: OptStr, rRaw: OptStr): boolean {
-  const norm = (s: string) => {
-    const st: string[] = []
-    for (const seg of cleanExactPath(s).split('/')) {
-      if (!seg || seg === '.') continue
-      if (seg === '..') st.pop()
-      else st.push(seg)
-    }
-    return '/' + st.join('/')
-  }
-  const cp = cleanExactPath(cRaw),
-    rp = cleanExactPath(rRaw)
-  return Boolean(
-    cp &&
-    rp &&
-    (rp.includes('/..') || rp.includes('/.') || cp.includes('/..') || cp.includes('/.')) &&
-    norm(cp) === norm(rp),
-  )
-}
-const canonQueryPart = (
-  raw: string,
-): { ok: true; decoded: string; encoded: string } | { ok: false } => {
-  const decPlus: string[] = [],
-    encPlus: string[] = []
-  for (const pp of raw.split('+')) {
-    const decSemi: string[] = [],
-      encSemi: string[] = []
-    for (const sp of pp.split(';')) {
-      try {
-        const d = decodeURIComponent(sp)
-        decSemi.push(d)
-        encSemi.push(encodeURIComponent(d))
-      } catch {
-        return { ok: false }
-      }
-    }
-    decPlus.push(decSemi.join(';'))
-    encPlus.push(encSemi.join(';'))
-  }
-  return { ok: true, decoded: decPlus.join('+'), encoded: encPlus.join('+') }
-}
-export function canonicalNonAuthQuery(p: OptStr): string {
-  const qIdx = (p ?? '').indexOf('?')
-  if (qIdx < 0) return ''
-  const rawQs = (p ?? '').slice(qIdx + 1).split('#', 1)[0]!
-  if (!rawQs) return ''
-  // QA-8E3EA2A05-DUP-QUERY-KEY-ORDER + R3-05 + PMR-0454806F3D17: parse wire segments directly without `URLSearchParams`
-  // so leading `?`, key case, whitespace, bare-key `=`, `+`/`%20`/`%2B`, `;`/`%3B`, and malformed `%` never alias.
-  // Valid queries stably sort by case-folded (+-normalized) key while emitting original wire key case (BH79 form).
-  // Any malformed `%` (or `;` inside an auth value) disables cross-pair sorting so wire order stays exact for
-  // bail-on-error and lenient parsers, while valid auth keys still drop and malformed/semicolon auth values redact
-  // behind a `%sig=` digest marker (never leaking raw auth values into `reqView`, never aliasing a clean query).
-  const pairs: [string, string][] = []
-  let hasMalformed = false
-  const segs = rawQs.split('&')
-  for (let idx = 0; idx < segs.length; idx += 1) {
-    const seg = segs[idx]!
-    if (!seg) continue
-    const eqIdx = seg.indexOf('='),
-      hasEq = eqIdx >= 0
-    const rawK = hasEq ? seg.slice(0, eqIdx) : seg,
-      rawV = hasEq ? seg.slice(eqIdx + 1) : ''
-    let leadQ = '',
-      keyBody = rawK
-    if (idx === 0 && rawK.startsWith('?')) {
-      let i = 0
-      while (i < rawK.length && rawK[i] === '?') i += 1
-      leadQ = rawK.slice(0, i)
-      keyBody = rawK.slice(i)
-    }
-    const kp = canonQueryPart(keyBody)
-    if (!kp.ok) {
-      hasMalformed = true
-      const wireSeg = idx > 0 && pairs.length === 0 && rawK.startsWith('?') ? `&${seg}` : seg
-      pairs.push([(leadQ + keyBody).toLowerCase(), wireSeg])
-      continue
-    }
-    const lk = (leadQ + kp.decoded).toLowerCase()
-    const encK = leadQ + kp.encoded
-    const vp = hasEq ? canonQueryPart(rawV) : { ok: true as const, decoded: '', encoded: '' }
-    if (!vp.ok) hasMalformed = true
-    if (AUTH_QUERY_KEYS.has(lk)) {
-      if (!vp.ok || rawV.includes(';')) {
-        hasMalformed = true
-        pairs.push([lk, `%sig=${encK}:${sha256Hex(rawV).slice(0, 16)}`])
-      }
-      continue
-    }
-    pairs.push([lk.replaceAll('+', ' '), hasEq ? `${encK}=${vp.ok ? vp.encoded : rawV}` : encK])
-  }
-  const ordered = hasMalformed ? pairs : pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return ordered.map(([, kv]) => kv).join('&')
 }
 export function sanitizeEmbeddedProofReceipt(pr: ProofReceipt): ProofReceipt {
   const { resourceTenant: _t, oracleEvents: _e, conservedBalance, ...rest } = pr

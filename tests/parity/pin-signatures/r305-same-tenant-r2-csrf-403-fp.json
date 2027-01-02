@@ -1,4 +1,4 @@
 {
   "id": "r305-same-tenant-r2-csrf-403-fp",
-  "signature": "proof_receipt/impact:remediation_access_denied"
+  "signature": "surviving_evaluator/refused_then_done:capability_unlock_effect_unbound+control_not_denied+twin_request_mismatch"
 }

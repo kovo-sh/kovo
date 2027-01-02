@@ -11,11 +11,19 @@ import type {
 } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
 import type { CrossSiteHostSpan, CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { CrossSiteClickjackingRecord } from './prove-cross-site-clickjacking.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+
+/**
+ * Runs one cross-site kernel evaluation as the round's (`judgeKernelWithKis`, bound by the settlement): the KIS port
+ * learns a kernel judged the round, so its rejection is never sealed as a host gap. A gap found before any kernel ran
+ * calls no judge.
+ */
+export type CrossSiteKernelJudge = <V>(evaluate: () => V) => V
 
 export interface CrossSiteStateReadback {
   readonly lossless: boolean
@@ -75,13 +83,16 @@ export type CrossSiteRoundRecord =
   | {
       readonly kind: 'recorded'
       readonly record: CrossSiteCsrfRecord
+      /** The operation the verdict is about: the victim page's cross-site request, never a readback. */
+      readonly navigatedTarget: ProofNavigatedTarget
       readonly readbackExchangeIds: readonly string[]
     }
   | {
       readonly kind: 'incomplete'
       readonly reasonCode: string
       readonly reason: string
-      readonly path: string | null
+      /** The victim page's cross-site request (`null`: no single one was observed). */
+      readonly navigatedTarget: ProofNavigatedTarget | null
       readonly readbackExchangeIds: readonly string[]
     }
 
@@ -153,9 +164,21 @@ export function roundCrossSiteRecordsOf(state: RoundState): readonly CrossSiteRo
   return roundRecords.get(state) ?? []
 }
 
-/** Keep one `kovo.diff` cross-site call's raw pages + `observe` exchanges for round settlement (dropped on teardown). */
+/**
+ * Keep one `kovo.diff` cross-site call's raw pages + `observe` exchanges for round settlement (dropped on teardown), and
+ * its window as a probe phase of the round.
+ */
 export function recordCrossSiteDiffInput(state: RoundState, input: CrossSiteDiffWindowInput): void {
   const known = roundDiffInputs.get(state)
+  state.phases.records.push({
+    phase: 'probe',
+    anchor: {
+      kind: 'cross_site_window',
+      windowId: `${state.session}:window:${known?.length ?? 0}`,
+    },
+    beforeRead: input.victimBefore?.exchangeId ?? null,
+    afterRead: input.victimAfter?.exchangeId ?? null,
+  })
   if (known !== undefined) return void known.push(input)
   roundDiffInputs.set(state, [input])
   state.deferred.push(() => roundDiffInputs.delete(state))

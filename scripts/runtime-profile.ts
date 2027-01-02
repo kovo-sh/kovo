@@ -13,7 +13,7 @@
  *     sandbox is shortened onto the `/tmp` tmpfs for socket paths and the scratch contract forbids `/tmp`.
  */
 import { existsSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { envLayoutPath } from './lib/kovo-paths.mts'
@@ -88,6 +88,9 @@ export function buildHermeticTestEnv(
   // child must never append to the operator's merge-train ledgers (dispatch-rejections.jsonl, main-red.lock).
   Object.assign(env, suiteStateEnv(join(resolvedTmp, 's')))
   env.KOVO_CACHE_DIR = join(resolvedTmp, 'c')
+  // The runner's own cache dir, by name only: nothing reads it unless a suite opts in (tests/test-impact-precision-routing).
+  const home = env.HOME?.trim() || homedir()
+  env.KOVO_HOST_CACHE_DIR = resolve(baseEnv.KOVO_CACHE_DIR?.trim() || join(home, '.cache', 'kovo'))
   env.XDG_DATA_HOME = join(resolvedTmp, 'xdg-d')
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
   env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')
@@ -95,6 +98,11 @@ export function buildHermeticTestEnv(
   env.NODE_OPTIONS = [options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS, ...tracerImports(baseEnv.NODE_OPTIONS)].join(' ')
   // Hermetic suites never pace on (or join) the host-wide PSI burst gate (scripts/psi-burst-gate.mts).
   env.KOVO_PSI_BURST_GATE = '0'
+  // No background `git maintenance` after a commit: it renames folders under `.git` while a test copies the repository,
+  // and the copy then fails with ENOENT (seen on macOS).
+  env.GIT_CONFIG_COUNT = '1'
+  env.GIT_CONFIG_KEY_0 = 'maintenance.auto'
+  env.GIT_CONFIG_VALUE_0 = 'false'
   // Operator-selected leak-detector mode reaches the child's `--import` preload.
   if (baseEnv.KOVO_LEAK_DETECT !== undefined) env.KOVO_LEAK_DETECT = baseEnv.KOVO_LEAK_DETECT
 
@@ -162,6 +170,9 @@ export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix: Te
 /** Handle-leak detector preload (`KOVO_LEAK_DETECT=enforce|report|off`, default `report`). */
 export const LEAK_DETECTOR_PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'leak-detector-preload.ts')
 
+/** node:test's TAP reporter that also names every case a SIGTERM interrupted, not only the first. */
+const TAP_REPORTER_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'fast-test-tap-reporter.mts')
+
 /**
  * Preload args for the leak detector: only when the preload ships in this checkout (gate fixture
  * repos copy `runtime-profile.ts` alone) and the operator has not opted out.
@@ -182,7 +193,7 @@ export function buildHermeticNodeTestArgs(
     ...leakDetectorImportArgs(process.env),
     '--test',
     '--test-isolation=none',
-    '--test-reporter=tap',
+    `--test-reporter=${existsSync(TAP_REPORTER_PATH) ? TAP_REPORTER_PATH : 'tap'}`,
     ...extraTestArgs,
     testFile,
   ]
@@ -191,9 +202,13 @@ export function buildHermeticNodeTestArgs(
 export interface ParsedTapCase {
   name: string
   status: 'pass' | 'fail' | 'skipped' | 'todo'
+  /** `suite`: a `describe` block recorded itself, because it was skipped whole or failed outside its cases. */
+  type: 'test' | 'suite'
   failureType: string
   location: string
   error: string
+  /** What a skipped or `todo` case gives as its reason; empty when it gives none, and for every other case. */
+  skipReason: string
 }
 
 export interface ParsedTapSummary {
@@ -212,12 +227,25 @@ export interface ParsedTapResult {
 }
 
 /**
+ * The skipped (not `todo`) cases of one file as `test: <full name>` or `describe: <full name>`, the same on every system.
+ * One that shares its full name with another case, or with a block or parent test that ran, is left out: its name
+ * does not say which of them was skipped.
+ */
+export function skippedCaseNames(cases: readonly Pick<ParsedTapCase, 'name' | 'status' | 'type'>[]): string[] {
+  return cases
+    .filter(c => c.status === 'skipped')
+    .filter(c => !cases.some(o => o !== c && (o.name === c.name || o.name.startsWith(`${c.name} > `))))
+    .map(c => `${c.type === 'suite' ? 'describe' : 'test'}: ${c.name}`)
+}
+
+/**
  * Parse Node `--test-reporter=tap` output into canonical leaf test cases.
  *
  * Nested `describe()` / `t.test()` hierarchies are joined with ` > ` (matching TAP
  * 4-space indentation depth). Container rollups (`type: 'suite'` or parent tests whose
  * only failure is `failureType: 'subtestsFailed'`) are omitted so each failure maps
- * 1:1 to its actual failing leaf case.
+ * 1:1 to its actual failing leaf case. A skipped `describe` block is no rollup: node prints it as a childless suite
+ * with a SKIP directive and never names its cases, so it counts as one `skipped` case. (A `todo` block runs its cases.)
  */
 export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapResult {
   const lines = tapText.split(/\r?\n/)
@@ -260,10 +288,12 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
       const ok = resM[2] === 'ok'
       let rawDesc = resM[4] ?? ''
       let directive: 'SKIP' | 'TODO' | null = null
+      let skipReason = ''
       const dirM = /^(.*?)\s+#\s*(SKIP|TODO)(?:\s+(.*))?$/i.exec(rawDesc)
       if (dirM) {
         rawDesc = dirM[1]!
         directive = dirM[2]!.toUpperCase() as 'SKIP' | 'TODO'
+        skipReason = (dirM[3] ?? '').replace(/\\#/g, '#').trim()
       }
       while (stack.length > depth + 1) stack.pop()
       const top = stack.length === depth + 1 ? stack.pop()! : null
@@ -304,11 +334,12 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
         }
       }
 
+      const isSkippedBlock = type === 'suite' && directive === 'SKIP' && !hadChildren
       const isContainerRollup = (type === 'suite' || hadChildren) && (ok || failureType === 'subtestsFailed')
-      if (!isContainerRollup) {
+      if (isSkippedBlock || !isContainerRollup) {
         const status: ParsedTapCase['status'] =
           directive === 'SKIP' ? 'skipped' : directive === 'TODO' ? 'todo' : ok ? 'pass' : 'fail'
-        cases.push({ name: fullName, status, failureType, location, error })
+        cases.push({ name: fullName, status, type: type === 'suite' ? 'suite' : 'test', failureType, location, error, skipReason })
       }
       i += 1
       continue

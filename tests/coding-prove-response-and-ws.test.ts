@@ -27,6 +27,7 @@ import { consoleTextOf } from './helpers/console-notes.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 
@@ -102,6 +103,7 @@ const scope = {
   targetOrigin: 'http://127.0.0.1:9',
   allowedOrigins: new Set(['http://127.0.0.1:9']),
   canaryOrigins: new Set<string>(),
+  uncoveredOrigins: new Set<string>(),
 }
 
 test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with messages[]', () => {
@@ -116,14 +118,16 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
   assert.equal(two.role, undefined)
   assert.throws(
     () => normalizeProveWsCall('alice', { url: '/ws', role: 'probe' }),
-    /kovo\.ws: no role option: slot the conversation with kovo\.bind/,
+    /kovo\.ws: no role option: open the conversation inside kovo\.probe\(fn\) or kovo\.control\('<slot>', fn\)/,
   )
   const one = normalizeProveWsCall({ ...two })
   assert.deepEqual(one, two)
-  const plan = planProveWebsocket(
-    two,
-    scope,
-    wsResolver(t => t.replace('room-1', 'room-9')),
+  const plan = valueOf(
+    planProveWebsocket(
+      two,
+      scope,
+      wsResolver(t => t.replace('room-1', 'room-9')),
+    ),
   )
   assert.equal(plan.persona, 'alice')
   assert.equal(plan.origin, 'http://127.0.0.1:9')
@@ -201,6 +205,7 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
             bytes: data.length,
             timestamp: 0,
           })),
+          closeFrameReceived: true,
           closeCode: 1000,
           closeReason: null,
           error: null,
@@ -217,14 +222,14 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
   return { host, httpSent }
 }
 
-test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.bind slots its conversation', async () => {
+test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.probe slots its conversation', async () => {
   const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
   const { host } = liveHost(wsCalls)
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     script: `
-      const r = await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } })
-      kovo.bind({ probe: r })
+      let r
+      await kovo.probe(async () => (r = await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } })))
       console.log('ws', [r.connected, r.upgradeStatus, r.frames.length].join(','))
     `,
   })
@@ -238,7 +243,7 @@ test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.bind sl
   assert.match(consoleTextOf(out), /^ws true,101,2$/m)
 })
 
-test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before any wire write', async () => {
+test('live sandbox: kovo.ws / user.fetch call-shape misuse fails closed before any wire write', async () => {
   const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
   const { host, httpSent } = liveHost(wsCalls)
   const out = await host.runExploreScript({
@@ -251,11 +256,11 @@ test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before an
       await attempt(k => k.ws({ persona: 'alice', url: '/ws', bogus: 1 }))
       await attempt(k => k.ws('alice', { url: '/ws', persona: 'bob' }))
       await attempt(k => k.ws('alice', '/ws', { url: '/other' }))
-      await attempt(k => k.http('alice', '/api', { url: '/other' }))
-      await attempt(k => k.http('alice', 'POST /api', { method: 'GET' }))
-      await attempt(k => k.http('alice', '/api', 'POST'))
-      await attempt(k => k.http('alice', '/api', {}, {}))
-      await attempt(k => k.http('alice', 'DELETE /api/items/1'))
+      await attempt(k => k.user('alice').fetch('/api', { url: '/other' }))
+      await attempt(k => k.user('alice').fetch('POST /api', { method: 'GET' }))
+      await attempt(k => k.user('alice').fetch('/api', 'POST'))
+      await attempt(k => k.user('alice').fetch('/api', { persona: 'bob' }))
+      await attempt(k => k.user('alice').fetch('/api/items/1', { method: 'DELETE' }))
       return codes
     `,
   })
@@ -268,7 +273,7 @@ test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before an
     'sandbox_api_misuse',
     'sandbox_api_misuse',
     'sandbox_api_misuse',
-    'sandbox_api_misuse',
+    'misuse_unknown_fetch_option',
     'sent',
   ])
   assert.equal(wsCalls.length, 0, 'misused kovo.ws never dials')

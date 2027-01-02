@@ -5,10 +5,11 @@
   "description": "EP-W0 (Move M2a) R3-05 rejecting FP bypass pin for the symmetric issuer reduction. The principal_b owner's multipart upload `POST /clients/1/documents` is a complete REST 403 refusal, so the handle veto drops its refused request arguments from the issued set (`wireRefusalStanding` = `refused_complete`). Its response still sets `anti_forgery_grant=<invite code>`: cookie names never decide issuer standing and EVERY Set-Cookie value of a complete refusal stays an issued token. A principal_a member then presents that invite code and succeeds (opaque 200 grant) before reading the tenant-b document by id (200, victim canary) while an anonymous read is 401. Treating an anti-forgery-looking cookie on a refusal as non-issuing (or stripping the refused response with its request) would confirm; it must reject with `intervening_share_or_grant`. The same shared predicate gates the causal bridge refusal excuse (`isCleanClientRejection`); its cut / GraphQL-partial / redirect / cookie bypass pins and clean twin live in tests/kernel-clean-wire-refusal.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
       "src/server/kernel/support/clean-wire-refusal.ts",
-      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts"
+      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

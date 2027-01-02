@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting pin (prgQueryPkBound / PGT-VOBM-1 quiet window): bypass twin of wave5-l2-prg-query-small-int-third-tenant-denied-tp. The tenant-c member is served another value of the query-addressed route, then performs a session-changing mutation (sign-out), and only afterwards is refused the exact target carrying the server-minted small-int PRG id. The refusal may be route-level (credential or role state changed between admission and refusal), so it is no pk-specific third-tenant denial: the admission/refusal pair straddles a mutation, the query pk never binds, and the read stays rejected (victim_object_binding_missing). The probe/denial leg stays quiet so only the admission leg is under test.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

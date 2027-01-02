@@ -2,27 +2,29 @@
  * Host preparation of `terminal` (`layer: verify`), routed or unrouted: every host leg the round's settlement still needs.
  *   - `temporal_revocation` `same_surface_reuse`: the subject's missing post-revocation effect read goes out first (its
  *     ordered replay re-send with it), then a `kovo.prove`-anchored round's host legs (Hook 2 anonymous control, ordered
- *     replay after every effect read);
+ *     replay after every effect read), then a replay of several credentials' ablation (`prove-temporal-ablation.ts`);
+ *   - a planted `cryptographic_scope_replay` / `parser_cache_differential` round (`prove-v8-adapter-wiring.ts`): the
+ *     probe's anonymous replay, then its standing as an open policy across a proven tenant line, else its disclosure
+ *     citation's host binding (which may send one third-tenant control);
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
  *   - live `economic_conservation` race twins: nothing;
- *   - every other round: the host's OOB custody attestation (with host arms), then the auth-contract causal ablation
- *     replays the kernel's R4-H-7 ablation and value-gated stages read (only for a round no OOB attestation settles).
+ *   - an out-of-band round: the host's OOB custody attestation (with host arms);
+ *   - every other round: nothing (its receipt rule settles it).
  */
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
+import { assertNever } from '../../../run-status.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { storedSinkPersonasOf } from '../choreography/stored-sink.ts'
 import { armTemporalDiffSynthesis, armTemporalEffect } from '../prove-temporal-diff-synthesis.ts'
+import { armTemporalCredentialAblation } from '../prove-temporal-ablation.ts'
 import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import type { TerminalEvidence } from '../projector/builders/terminal.ts'
-import { ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
 import { settlesLiveConservation } from '../prove-conservation-producer.ts'
 import { drainCrossSiteRound, settlesCrossSite } from '../prove-cross-site-settlement.ts'
-import {
-  credentialFingerprintOf,
-  kernelVulnClassOf,
-  type ProveHostCore,
-} from '../prove-host-core.ts'
+import { credentialFingerprintOf, type ProveHostCore } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { kernelVulnClassOf } from '../prove-oracle-routing.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
 import { internalSentinelOf } from '../prove-host-ports.ts'
@@ -38,7 +40,15 @@ import {
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
-import { settlesTemporalSameSurface } from '../prove-temporal-revocation-settlement.ts'
+import { bindSensitiveDisclosureSpec } from '../prove-causal-disclosure-producer.ts'
+import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
+import { settleUnrefusedSecret } from '../prove-unrefused-foreign-read.ts'
+import {
+  crossesTenantLine,
+  personaBoundedClaimOf,
+  V8_DISCLOSURE_CALL,
+  v8AdapterRouteOf,
+} from '../prove-v8-adapter-wiring.ts'
 
 /** The round's OOB host-arm port: the kernel attestation over the round as it stands, plus host mint / dispatch. */
 function oobHostArmPort(
@@ -86,6 +96,7 @@ function oobHostArmPort(
         ...{ drain, rung },
         causalCore: core,
         hostOrder: id => roundHostOrder(state, id),
+        binaryCustody: id => state.exchanges.find(e => e.exchangeId === id)?.binaryCustody ?? null,
         onCounter: core.onCounter,
       }),
     sinkPersonasOf: actor =>
@@ -104,10 +115,33 @@ export async function prepareTerminalRound({
   state,
   input,
 }: ProjectorSettlementContext): Promise<TerminalEvidence> {
-  if (settlesTemporalSameSurface(input)) {
-    await armTemporalEffect(core, state, input)
-    await armTemporalDiffSynthesis(core, state)
-    return { kind: 'temporal_same_surface' }
+  const route = v8AdapterRouteOf(input, state.exchanges)
+  switch (route.kind) {
+    case 'temporal_revocation':
+      await armTemporalEffect(core, state, input)
+      await armTemporalDiffSynthesis(core, state)
+      return {
+        kind: 'temporal_same_surface',
+        ablation: await armTemporalCredentialAblation(core, state, input),
+      }
+    case 'persona_bounded': {
+      const claim = personaBoundedClaimOf(core, state, route)
+      if (claim.kind === 'gap') return { kind: 'v8_persona_bounded', round: claim }
+      await armPlannedAnonReplay(core, state, V8_DISCLOSURE_CALL, claim.probe)
+      const { adapter, probe, plant, spec } = claim
+      if (crossesTenantLine(core, probe.actorPersona, plant.actorPersona)) {
+        const path = normalizePathTemplate(probe.path)
+        const result = await settleUnrefusedSecret(core, state, spec, path)
+        if (result !== null)
+          return { kind: 'v8_persona_bounded', round: { kind: 'standing', adapter, result } }
+      }
+      const bound = await bindSensitiveDisclosureSpec(core, state, spec)
+      return { kind: 'v8_persona_bounded', round: { kind: 'bound', claim, bound } }
+    }
+    case 'no_adapter':
+      break
+    default:
+      return assertNever(route, 'V8AdapterRoute')
   }
   if (settlesCrossSite(input)) {
     return { kind: 'cross_site', drained: await drainCrossSiteRound(state, input) }
@@ -118,8 +152,9 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
-  if (attestation.kind === 'none') await ensureAuthContractCausalArms(core, state, input)
-  return { kind: 'oob_attestation', attestation }
+  return attestation.kind === 'none'
+    ? { kind: 'terminal_receipt' }
+    : { kind: 'oob_attestation', attestation }
 }
 
 export const prepare: ArmPrepare<TerminalEvidence> = async ctx => ({

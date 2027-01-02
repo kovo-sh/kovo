@@ -183,34 +183,37 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
 
 const searchReadScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/search', json: { id } }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id))
+  await kovo.probe(() => kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }));
 `
 
-// The same read round, its POST probe bound outside \`kovo.diff\` (the pre-window warm-up cannot tell it from a setup write).
+// The same read round, its owner read a named `beforeRead` slot instead of the plain control.
 const boundSearchReadScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', {
+    method: 'POST', json: { title: vc },
+  }));
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  kovo.bind({ probe: await kovo.http('peer', { method: 'POST', url: '/search', json: { id } }) });
+  await kovo.control('beforeRead', () => kovo.user('victim').fetch('/api/docs/' + id));
+  await kovo.probe(() => kovo.user('peer').fetch('/search', { method: 'POST', json: { id } }));
 `
 
 const getOnlyScript = `
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/100' }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/docs/100' }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/100'))
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/100'));
 `
 
 const writeScript = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(
+    () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }),
+    { observe: () => kovo.user('victim').fetch('/api/docs/' + id) },
+  );
 `
 
 const anonOn = (wire: readonly WireLine[], method: string, path: string) =>
@@ -220,7 +223,7 @@ const anonWarmGets = (wire: readonly WireLine[]) =>
   wire.filter(w => w.actor === 'anon' && w.method === 'GET' && !w.path.startsWith('/api/'))
 
 describe('DJ-7 S1 method-keyed warm-up: a read-mode unsafe probe warms the control jar', () => {
-  it('vulnerable: read-mode POST behind CSRF + auth, the warmed anonymous POST is a 401 and the finding confirms', async () => {
+  it('vulnerable: read-mode POST behind CSRF + auth, the warmed anonymous POST is a 401 and the finding stays open', async () => {
     const { rt, wire } = await startFixture('auth_required', 'seeds_pair')
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -235,7 +238,7 @@ describe('DJ-7 S1 method-keyed warm-up: a read-mode unsafe probe warms the contr
       `the warmed control is an auth denial, never a CSRF refusal: ${JSON.stringify(anon)}`,
     )
     assert.ok((rt.counters()[`${COUNTER}acquired`] ?? 0) > 0, JSON.stringify(rt.counters()))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('clean twin: public read-mode POST behind CSRF answers the warmed control 200 and never confirms', async () => {
@@ -259,7 +262,7 @@ describe('DJ-7 S1 method-keyed warm-up: a read-mode unsafe probe warms the contr
   })
 })
 
-describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the control jar at control time', () => {
+describe('DJ-7 S1b read-mode POST probe beside a beforeRead control warms the control jar at control time', () => {
   const run = async (access: Access) => {
     const { rt, wire } = await startFixture(access, 'seeds_pair')
     const out = await rt.kernel.runProofScript({
@@ -288,13 +291,13 @@ describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the contro
     return { out, wire, anon, counters: rt.counters() }
   }
 
-  it('vulnerable: the warmed anonymous POST keeps its body and is a 401 auth denial; the finding confirms', async () => {
+  it('vulnerable: the warmed anonymous POST keeps its body and is a 401 auth denial; the finding stays open', async () => {
     const { out, anon } = await run('auth_required')
     assert.ok(
       anon.every(w => w.status === 401),
       JSON.stringify(anon),
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('a 500 from the warmed anonymous POST is followed by the anonymous owner anchor read', async () => {
@@ -359,7 +362,7 @@ describe('DJ-7 S1 bounded same-origin redirect walk of the warm-up', () => {
       anonPuts.every(w => w.status === 401 && w.cookies.has('csrftoken')),
       `the warmed control is an auth denial, never a CSRF refusal: ${JSON.stringify(anonPuts)}`,
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('never follows a cross-origin 302 (the warm-up ends unarmed)', async () => {

@@ -9,7 +9,7 @@
       "src/server/composite-receipt.ts",
       "src/server/core/graphql/lexer.ts",
       "src/server/core/graphql/selection-tree.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/proof-kernel/publicness.ts",
       "src/server/protocol/codecs/graphql.ts",
       "src/server/protocol/operation-ir.ts"

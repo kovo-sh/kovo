@@ -6,7 +6,7 @@
   "description": "Opus R3-05 B5 FP bypass pin: afterReadExchange is a PATCH with benign JSON body {displayName:'Alice'} but carries a custom non-safe header X-Act-As: administrator. Benign PATCH validation must inspect non-safe header values (not just header names) and fail closed with after_read_patch_not_benign.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

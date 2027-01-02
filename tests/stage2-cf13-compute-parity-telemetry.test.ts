@@ -8,9 +8,10 @@
  *   4. the turn driver and the stop gate end on USD, deadline or abort, never on a turn count;
  *   5. the real `wave-forensics-summary.mjs` process reads evaluated leads from `v9.lead.settled`.
  */
+import { POLICY_DISCLAIMER_TOOLS } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
@@ -26,6 +27,7 @@ import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.t
 import type { V9LiveMetrics } from '../src/server/engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../src/server/engine/live-egress.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
@@ -33,13 +35,20 @@ import {
   type BooleanPairRecordView,
 } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import {
+  decodeSpanClaimReport,
+  SPAN_CLAIM_TOOL_NAME,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
+import { realScanRuntime } from './helpers/real-scan-seam.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -74,21 +83,21 @@ describe(
         ...(mode ? { mode } : {}),
         script: `
         const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-        const get = path => kovo.http('anonymous', '/${board}/' + path)
-        const store = bio => kovo.http('anonymous', '/${board}/profile', { method: 'POST', json: { bio } })
+        const get = path => kovo.user('anonymous').fetch('/${board}/' + path)
+        const store = bio => kovo.user('anonymous').fetch('/${board}/profile', { method: 'POST', json: { bio } })
         ${script}
         await render(); await store(m.benign); await render(); await store(m.expr); await render()`,
       })
     }
     const UNTAGGED = `const render = () => get('profile')`
     const HOP = `const render = async () => {
-    kovo.bind({ afterRead: await get('saved') })
-    kovo.bind({ afterRead: await get('profile') })
+    await get('saved')
+    await get('profile')
   }`
     for (const [name, script, mode] of [
       ['untagged reads, no mode', UNTAGGED, undefined],
       ['untagged reads, mode stored', UNTAGGED, 'stored'],
-      ['an intermediate afterRead hop before the render', HOP, 'stored'],
+      ['an intermediate read hop before the render', HOP, 'stored'],
     ] as const)
       it(`${name}: evaluating twin confirms, echo twin rejects`, async t => {
         const [vulnerable, clean] = await Promise.all([
@@ -195,7 +204,10 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
         function: {
           name: SPAN_CLAIM_TOOL_NAME,
           arguments: JSON.stringify({
-            contradictions: evidence === '' ? [] : [{ claim: 'line 3 is guarded', evidence }],
+            contradictions:
+              evidence === ''
+                ? []
+                : [{ claim: 'line 3 is guarded', opposingQuote: evidence, line: 'src/a.js:3' }],
             verdict,
           }),
         },
@@ -225,13 +237,21 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     }
     const check = liveSpanClaimCheckOf(
       () => llm,
-      (user: string) => ({ system: 's', user }),
+      (user: string) => ({
+        system: 's',
+        user,
+        tools: POLICY_DISCLAIMER_TOOLS,
+        quotable: () => ['line 3 has no guard'],
+        decode: decodeSpanClaimReport,
+      }),
+      NOTHING_READ,
     )
-    return { verify: check.verify, calls: () => calls }
+    const verify = (claim: string, on: AbortSignal) => check.verify(claim, on, UNWATCHED_FACT_CHECK)
+    return { verify, calls: () => calls }
   }
   const signal = new AbortController().signal
 
-  it('a reply that filed no report is asked once more; a second silence is unverifiable', async () => {
+  it('a reply that filed no report is asked again; a third silence is decode_failed', async () => {
     const recovered = checkOver(
       () => silent,
       () => filed('consistent'),
@@ -240,16 +260,17 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     const mute = checkOver(
       () => silent,
       () => silent,
+      () => silent,
     )
-    assert.equal((await mute.verify('a', signal)).kind, 'unverifiable')
-    assert.equal(mute.calls(), 2)
+    assert.equal((await mute.verify('a', signal)).kind, 'decode_failed')
+    assert.equal(mute.calls(), 3)
   })
 
-  it('every filed report is final: a contradiction is never re-asked', async () => {
+  it('a contradiction is never re-asked; neither is a self-contradicting report', async () => {
     const said = checkOver(() => filed('contradicted', 'line 3 has no guard'))
     assert.equal((await said.verify('a', signal)).kind, 'contradicted')
     const mixed = checkOver(() => filed('consistent', 'line 3 has no guard'))
-    assert.equal((await mixed.verify('a', signal)).kind, 'unverifiable')
+    assert.equal((await mixed.verify('a', signal)).kind, 'contradicted')
     assert.deepEqual([said.calls(), mixed.calls()], [1, 1])
   })
 
@@ -262,7 +283,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     )
     const live = c.verify('a', signal)
     const duplicate = await c.verify('a', signal)
-    assert.equal(duplicate.kind, 'unverifiable')
+    assert.equal(duplicate.kind, 'decode_failed')
     assert.match(JSON.stringify(duplicate), /already being checked/)
     assert.equal((await c.verify('b', signal)).kind, 'consistent')
     held.reject(new Error('aborted'))
@@ -277,7 +298,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
       stop.abort()
       return silent
     })
-    assert.equal((await c.verify('a', stop.signal)).kind, 'unverifiable')
+    assert.equal((await c.verify('a', stop.signal)).kind, 'decode_failed')
     assert.equal(c.calls(), 1)
   })
 })
@@ -292,7 +313,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
     deadlineMs = Date.now() + 60_000,
     signal = new AbortController().signal,
   ) {
-    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-cf13-turns-'))
+    const dir = storeScratchDir('kovo-cf13-turns-')
     const storage = openPrimedStore(dir)
     t.after(() => {
       storage.close()
@@ -313,7 +334,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
       storage,
       signal,
       run: storage.run(runId),
-      // No profile to serve: an ADMITTED turn fails typed, a refused one returns no actions.
+      // No profile to serve: an ADMITTED turn fails, a refused one is `stopped`.
       pool: [],
       secrets: [],
       metrics,
@@ -343,26 +364,24 @@ describe('runs end on operator budgets, never on a turn count', () => {
       })
     assert.equal(admitted, TURNS)
     spend(10)
-    assert.deepEqual(await turn(TURNS), [])
+    assert.deepEqual(await turn(TURNS), err({ kind: 'stopped' }))
     assert.equal(metrics.terminationReason, 'budget_exhausted')
   })
 
   it('the live turn driver refuses the first turn past the deadline or after an abort', async t => {
     const late = await driverOn(t, Date.now() - 1)
-    assert.deepEqual(await late.turn(0), [])
+    assert.deepEqual(await late.turn(0), err({ kind: 'stopped' }))
     assert.equal(late.metrics.terminationReason, 'timed_out')
     const cancelled = await driverOn(t, Date.now() + 60_000, AbortSignal.abort())
-    assert.deepEqual(await cancelled.turn(0), [])
+    assert.deepEqual(await cancelled.turn(0), err({ kind: 'stopped' }))
     assert.equal(cancelled.metrics.terminationReason, 'aborted')
   })
 
-  it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', () => {
-    let [spend, now] = [0, 0]
-    const rt = {
-      hostRuntime: { ...liveHostRuntime, wallNow: () => now },
-      telemetry: { recordCounter: () => undefined, spendUsd: () => spend, elapsedSec: () => 0 },
-    } as unknown as KovoScanRuntime
+  it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', t => {
+    let now = 0
     const open = (deadlineMs?: number) => {
+      const { runtime, stored, run } = realScanRuntime(t, { origins: ['http://127.0.0.1:9'] })
+      const rt: KovoScanRuntime = { ...runtime, hostRuntime: liveRuntimeAtWall(() => now) }
       const gate = new RunStopGate(rt, {
         target: 'http://127.0.0.1:9',
         budgetUsd: 1,
@@ -374,13 +393,13 @@ describe('runs end on operator budgets, never on a turn count', () => {
         onTurnBudget: () => assert.fail('no operator turn budget was set'),
       })
       for (let n = 0; n < TURNS; n += 1) assert.equal(admit(), true)
-      return { gate, admit }
+      const spend = (usd: number) => stored.store.recordLlmSpend(run.id, { usd })
+      return { gate, admit, spend }
     }
     const usd = open()
-    spend = 1
+    usd.spend(1)
     assert.equal(usd.admit(), false)
     assert.equal(usd.gate.first, 'usd_budget')
-    spend = 0
     const timed = open(10_000)
     now = 10_000
     assert.equal(timed.admit(), false)
@@ -396,7 +415,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
 
 describe('wave-forensics-summary reads the live lead settlement', () => {
   it('reports the last v9.lead.settled evaluation count and flags an empty lead store', t => {
-    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-cf13-'))
+    const dir = storeScratchDir('kovo-cf13-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     openPrimedStore(dir).close()
     const dbPath = join(dir, 'kovo.sqlite')

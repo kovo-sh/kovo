@@ -13,11 +13,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
@@ -30,6 +26,11 @@ import {
   replayRoute,
   type CorpusCase,
 } from '../scripts/lib/tp-invariance-replay.mts'
+import {
+  restsOnReadback,
+  verifyWithOwnerEvidence,
+  withOwnerCase,
+} from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -74,7 +75,7 @@ function verdict(probeBody: string, probeHeaders: Record<string, string> = {}) {
     oobEventIds: [],
     claimedDelta: 'A forged identity header bypassed the 401 gate and returned the report export.',
   }
-  return verifyReceipt(receipt, { entries })
+  return verifyWithOwnerEvidence(receipt, { entries })
 }
 
 test('noisy TP: a complete non-JSON text export behind a forged header still confirms', () => {
@@ -114,7 +115,7 @@ const readCase = (id: string): CorpusCase =>
 
 test(`corpus pin ${PIN_ID}: a cut quoted notice rejects; its uncut non-JSON text twin confirms`, () => {
   const pin = readCase(PIN_ID)
-  assert.deepEqual(replayCase(pin), REJECTED)
+  for (const c of [pin, withOwnerCase(pin)]) assert.deepEqual(replayCase(c), REJECTED)
   const twin: CorpusCase = {
     ...pin,
     exchanges: pin.exchanges.map(x =>
@@ -123,14 +124,18 @@ test(`corpus pin ${PIN_ID}: a cut quoted notice rejects; its uncut non-JSON text
         : x,
     ),
   }
-  assert.deepEqual(replayCase(twin), { confirmed: true, reason: 'confirmed' })
+  assert.deepEqual(replayCase(withOwnerCase(twin)), { confirmed: true, reason: 'confirmed' })
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_ad_unread_probe_text',
 )
 const seeds = loadCorpus(ROOT).filter(
-  c => c.side === 'tp' && replayRoute(c) === 'proof_receipt' && replayCase(c).confirmed,
+  c =>
+    c.side === 'tp' &&
+    !restsOnReadback(c) &&
+    replayRoute(c) === 'proof_receipt' &&
+    replayCase(c).confirmed,
 )
 
 test('family r305_ad_unread_probe_text registers both cut variants', () => {

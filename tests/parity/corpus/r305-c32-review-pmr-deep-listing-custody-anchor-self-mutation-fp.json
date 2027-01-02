@@ -5,10 +5,7 @@
   "description": "Post-merge P0 pmr-b0fdd3c48020 rejecting FP (intra_tenant_rbac_bfla): memberAlive is a session record (custody email, session id), and the listing / readback rows sit at item depth 3 ({\"data\":{\"items\":[...]}}) with each custody email nested five levels below its item, past the retired silent depth-6 stop of the own-row walk. The own-row walk must use the registered bounded walk so the member’s own listed row stays excluded (collection_read_gate) and the page-gate readback self-mutation veto fires (server_page_gate); an exhausted walk fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/bounded-json-walk.ts"
     ],
     "classes": [

@@ -3,7 +3,7 @@
  */
 import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
-import type { EnvironmentMode, ScopeHook, ScopeSurface } from '../../core/scope/policy.ts'
+import type { ScopePolicy, ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
@@ -32,7 +32,6 @@ export type AdmissionReasonCode =
   | 'allowed_read_only'
   | 'allowed_graphql_readonly'
   | 'allowed_environment_contract'
-  | 'allowed_approval_lease'
   | 'allowed_sandbox_allowlist'
   | 'allowed_state_change_approved'
   | 'allowed_local_lab'
@@ -52,7 +51,6 @@ export type AdmissionReasonCode =
   | 'asset_origin_active_probe'
   | 'readonly_environment'
   | 'staging_denylist'
-  | 'staging_untagged_mutation'
   | 'explicit_denylist'
   | 'destructive_payload'
   | 'webshell_signature'
@@ -118,7 +116,6 @@ export interface AdmissionRequest {
   execMints?: readonly RuntimeHostExecMint[] | undefined
   personaHandle?: string | null | undefined
   authMutation?: BrokerAuthMutation | undefined
-  scopeHook?: ScopeHook | null | undefined
   surface?: ScopeSurface | undefined
   redirectHop?: boolean | undefined
   isRaceBurst?: boolean | undefined
@@ -143,23 +140,28 @@ export interface AdmissionRequest {
    */
   isAuthorizedEphemeralBearer?: ((tokenDigestSha256: string) => boolean) | undefined
   /**
-   * C92 M4: run-scoped predicate returning true ONLY when the SHA-256 of a caller-presented SIGNED compact JWS is a
-   * host derivation recorded in the broker's derivation ledger (and never a persona custody value). Absent = every
-   * signed caller JWS is denied.
+   * C92 M4: run-scoped predicate returning true ONLY when the SHA-256 of a caller-presented SIGNED compact JWS (or
+   * another credential) is a host derivation recorded in the broker's derivation ledger (and never a persona custody
+   * value). Absent = every signed caller JWS is denied.
    */
   isLedgerDerivedJws?: ((jwsSha256: string) => boolean) | undefined
   /**
-   * `(run, round, origin)`-scoped predicate returning true ONLY when the SHA-256 of a caller-presented `Authorization:
-   * Bearer` token is a captured non-vault artifact digest the host registered for this request's run, round
-   * (`session`) and origin (`RequestBroker.registerRedeemedTokenDigests`). Absent = no redemption.
+   * `(run, round, fork, origin)`-scoped predicate returning true ONLY when the SHA-256 of a caller-presented
+   * `Authorization` credential is a captured non-vault artifact digest the host registered for this request's run, round
+   * (`egress.roundId`), fork and origin (`RequestBroker.registerRedeemedTokenDigests`). Absent = no redemption.
    */
   isRedeemedToken?: ((tokenDigestSha256: string) => boolean) | undefined
+  /**
+   * Whether a caller header value is a persona vault secret, whatever the header's name (`vaultHeaderGuard`). Absent = the
+   * request's vault values were put there by the host or a page's own sign-in, not a script.
+   */
+  isVaultSecretValue?: ((headerValue: string) => boolean) | undefined
   runId?: string | undefined
   assignmentId?: string | undefined
   /**
-   * Host-only hop custody forwarded into the Tier-3 approval context (local-lab recon guard): every broker HTTP
-   * admission (`toAdmissionRequest`, the h1 redirect target) carries its required `BrokerHttpRequest.hopCustody`;
-   * absent only on scope-hop and WebSocket admissions.
+   * Host-only hop custody read by the local-lab recon guard (Tier-2 POST default and Tier-3 approval context): every
+   * broker HTTP admission, h1 redirect targets included, is built by `toAdmissionRequest` and carries its required
+   * `BrokerHttpRequest.hopCustody`; absent only on scope-hop and WebSocket admissions.
    */
   hopCustody?: BrokerHopCustody | undefined
 }
@@ -243,7 +245,7 @@ export interface GrantApprovalDegradation {
 
 export interface GrantApprovalContext {
   effectivePolicy: ApprovalPolicy | undefined
-  liveEnvironmentMode: EnvironmentMode | undefined
+  liveEnvironmentMode: ScopePolicy['mode'] | undefined
   explicitEnvironmentMode: boolean
   degradation?: GrantApprovalDegradation
 }
@@ -254,6 +256,7 @@ export interface ValidateCallerHeadersOptions {
   isAuthorizedEphemeralBearer?: (tokenDigestSha256: string) => boolean
   isLedgerDerivedJws?: (jwsSha256: string) => boolean
   isRedeemedToken?: (tokenDigestSha256: string) => boolean
+  isVaultSecretValue?: (headerValue: string) => boolean
 }
 
 export interface JsonRpcInspection {

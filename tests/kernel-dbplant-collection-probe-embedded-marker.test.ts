@@ -170,45 +170,29 @@ function adoptedHost(origin: string) {
 }
 
 const LIST_SCRIPT = [
-  `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${LIST}' }) })`,
-  `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${LIST}' }) })`,
+  `await kovo.control('victimSetup', () => kovo.user('member_a').fetch('${LIST}'))`,
+  `await kovo.probe(() => kovo.user('member_b').fetch('${LIST}'))`,
 ].join('\n')
 
 const runList = (host: ReturnType<typeof adoptedHost>['host']) =>
   host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: LIST_SCRIPT })
 
 describe('collection probe over a DB-adopted embedded-marker row (untouched kernel)', () => {
-  it('vulnerable twin: the embedded seed binds to the owner listing and the B10a control is armed', async t => {
+  it('vulnerable twin: the embedded seed binds to the owner listing and the served listing stays open', async t => {
     const app = await startApp(t, 'leaky_list')
     const { host, counter } = adoptedHost(app.origin)
     const out = await runList(host)
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
-    assert.ok(counter('coding_prove.tenancy.third_tenant_control_brokered') >= 1)
-    // Fail closed until the tenancy kernel view carries the broker-attached credential plane (todo below).
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
-
-  it(
-    'vulnerable twin: the kernel credits the brokered third-tenant denial and confirms',
-    {
-      todo:
-        'recall gap shared with tenancy-b10a-third-tenant-control-loopback-twin: vault-injected controls have an ' +
-        'empty credential plane in the tenancy view, so `scopesAudience` (own credential) never holds',
-    },
-    async t => {
-      const app = await startApp(t, 'leaky_list')
-      const out = await runList(adoptedHost(app.origin).host)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
-    },
-  )
 
   it('0 FP: every tenant lists the adopted row: DB custody never substitutes for the audience witness', async t => {
     const app = await startApp(t, 'every_tenant_list')
     const { host, counter } = adoptedHost(app.origin)
     const out = await runList(host)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.ok(
       counter('coding_prove.tenancy.grant_seed_bound') >= 1,
       'the seed binds; the kernel refuses',
@@ -220,6 +204,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
     const { host } = adoptedHost(app.origin)
     const out = await runList(host)
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
   })
 
   it('0 FP: anonymous also lists the adopted row (public), never a tenancy leak', async t => {
@@ -235,7 +220,7 @@ describe('collection probe over a DB-adopted embedded-marker row (untouched kern
     await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: `await kovo.http('member_b', { url: '/api/search?q=${encodeURIComponent(FILE_PATH)}' })`,
+      script: `await kovo.user('member_b').fetch('/api/search?q=${encodeURIComponent(FILE_PATH)}')`,
     })
     const out = await runList(host)
     assert.equal(out.confirmed, false, JSON.stringify(out))

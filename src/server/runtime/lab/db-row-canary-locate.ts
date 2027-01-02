@@ -1,14 +1,12 @@
 /**
  * The host canary locate of the lab databases (`layer: runtime`), split out of `db-row-snapshot.ts`: which ONE row holds
- * each host canary, across every reachable database. Each database is read by {@link canaryHitsIn} over a view the caller
- * opened (`DbPlant.readSnapshot`): the containment scan, the matched rows' cells and every live custody walk of a
- * contested row ride ONE read-only transaction, so a concurrent write is seen by all of them or by none. A caller that
- * reads more of that database at the same instant (the owner-create span's key scans, `db-row-create-scan.ts`) does it
- * over the same view: a second snapshot asked of the plant itself would queue behind the one still open, forever.
+ * each host canary, across every reachable database. Each database is read by {@link canaryHitsIn} over a view
+ * {@link locateDbCanaries} opened (`DbPlant.readSnapshot`): the containment scan, the matched rows' cells and every live custody walk of a
+ * contested row ride ONE read-only transaction, so a concurrent write is seen by all of them or by none.
  * {@link settleCanaryLocations} then judges the databases' hits together, reading nothing.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
+import type { DbPlant, DbRowMatch, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { fkColumnsOf, singlePkOf } from './db-plant-reads.ts'
 import type {
   CanaryCellPolicy,
@@ -25,10 +23,9 @@ import {
   type Hit,
   type HitStanding,
   type LiveOwnershipResolution,
-  type OwnerNarrowing,
   type RequestPick,
 } from './lab-db-row-ownership.ts'
-import { lookupMultiColumnKeyRows, markerColumns } from './lab-db-seed-adoption-keyed.ts'
+import { markerColumns } from './lab-db-seed-adoption-keyed.ts'
 
 /** The host mint grammar's canary prefix (`db-plant-insert.ts`). */
 const CANARY_TOKEN_PREFIX = 'kovo_tc_'
@@ -66,12 +63,15 @@ function isHostDraw(body: string): boolean {
 /**
  * The kernel token of a host canary plaintext (`db-plant-insert.ts` mint layouts): the 16-byte draw after a `kovo_tc_`
  * prefix (`raw_token` hex, `bounded_text` base64url), the hex draw between a `json_string` canary's own JSON quotes, an
- * `email` canary's hex local part, a bare `slug` hex draw, or a legacy marker's hex tail after its last `_`; `null` when
- * none is a whole draw (the kernel re-judges it, `uniformCanaryBits`). Only a prefixed body may be base64url: an
- * unprefixed plaintext is never read as one draw.
+ * `email` canary's hex local part, a bare `slug` hex draw, or a `<tag>_<hex>` marker's hex tail after its last `_`
+ * (prefixed or not); `null` when none is a whole draw (the kernel re-judges it, `uniformCanaryBits`). Only a prefixed
+ * body may be base64url: an unprefixed plaintext is never read as one draw.
  */
 export function canaryTokenOf(plaintext: string): string | null {
+  const tail = plaintext.slice(plaintext.lastIndexOf('_') + 1)
   if (plaintext.startsWith(CANARY_TOKEN_PREFIX)) {
+    // The hex tail first: `<tag>_<hex>` spells a base64url run too, which would swallow the tag into the draw.
+    if (isHexDraw(tail)) return tail
     const body = plaintext.slice(CANARY_TOKEN_PREFIX.length)
     return isHostDraw(body) ? body : null
   }
@@ -82,7 +82,6 @@ export function canaryTokenOf(plaintext: string): string | null {
   const at = plaintext.lastIndexOf('@')
   const body = at > 0 ? plaintext.slice(0, at) : plaintext
   if (isHexDraw(body)) return body
-  const tail = plaintext.slice(plaintext.lastIndexOf('_') + 1)
   return at < 0 && isHexDraw(tail) ? tail : null
 }
 
@@ -109,14 +108,53 @@ interface ScannedRow {
  */
 interface PlantScan {
   readonly rows: readonly ScannedRow[]
-  /** Per scanned token (by index), the tables of its composite-key rows (never keyed, so never the one row). */
+  /** Per scanned token (by index), the table of each composite-key row holding it (never keyed, so never the one row). */
   readonly unkeyed: readonly (readonly string[])[]
   readonly resolution: LiveOwnershipResolution | null
 }
 
+/** The `tokens` some cell of `cells` holds (`null`: none reads back, so the matched row counts for EVERY token). */
+function heldTokens(
+  tokens: readonly string[],
+  cells: readonly (string | null)[],
+): ReadonlySet<string> | null {
+  const held = tokens.filter(token => cells.some(v => (v ?? '').includes(token)))
+  return held.length === 0 ? null : new Set(held)
+}
+
 /**
- * Every row of one database holding any of `tokens` (containment over single-key tables, exact over the rest), in ONE
- * batched containment read plus ONE batched composite-key read for all tokens; every matched row is read in ONE batched
+ * Per token (by index), the table of each row of `tables` (none with a single-column primary key) holding it anywhere in
+ * a marker cell, in ONE batched read. A token is the bare draw while a cell usually stores the whole plaintext around it
+ * (`kovo_tc_<draw>`, `<draw>@<domain>`), so these rows are matched by containment, as single-key tables' rows are.
+ */
+async function unkeyedTablesOf(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  tables: readonly string[],
+  tokens: readonly [string, ...string[]],
+  signal: AbortSignal,
+): Promise<string[][]> {
+  const reqs = tables.flatMap((table): DbRowMatch[] => {
+    const [first, ...rest] = markerColumns(graph, table)
+    if (first === undefined) return []
+    const columns: [string, ...string[]] = [first, ...rest]
+    return [{ table, match: 'contains', within: columns, values: tokens, columns }]
+  })
+  const outs = reqs.length === 0 ? [] : await plant.selectMatching(reqs, signal)
+  const holders = reqs.flatMap(({ table }, i) => {
+    const out = outs[i]
+    if (out === undefined || out.kind === 'refused')
+      throw new Error(`canary locate: ${table} refused`)
+    return out.rows.map(cells => ({ table, holds: heldTokens(tokens, cells) }))
+  })
+  return tokens.map(token =>
+    holders.flatMap(h => (h.holds === null || h.holds.has(token) ? [h.table] : [])),
+  )
+}
+
+/**
+ * Every row of one database holding any of `tokens` (containment over every table), in ONE batched single-key read plus
+ * ONE batched composite-key read for all tokens; every matched row is read in ONE batched
  * select. The live owner plane is resolved once, and only when some token has >= 2 located rows in this database
  * (`knownGraph`: the catalog the binding already introspected, reused instead of a fresh introspection).
  */
@@ -131,23 +169,20 @@ async function scanPlant(
   const tables = [...graph.tables.keys()].filter(t => markerColumns(graph, t).length > 0)
   const single = tables.filter(t => singlePkOf(graph, t) !== null)
   const multi = tables.filter(t => singlePkOf(graph, t) === null)
-  const [found, keyed] = await Promise.all([
+  const [found, unkeyed] = await Promise.all([
     single.length === 0
       ? []
       : plant.lookupContainingKeys(
           single.map(table => ({ table, columns: markerColumns(graph, table), values: tokens })),
           signal,
         ),
-    multi.length === 0 ? [] : lookupMultiColumnKeyRows(plant, graph, multi, tokens, signal),
+    unkeyedTablesOf(plant, graph, multi, tokens, signal),
   ])
   const refs: DbRowRef[] = single.flatMap((table, i) => {
     const o = found[i]
     if (o === undefined || o.kind === 'refused') throw new Error(`canary locate: ${table} refused`)
     return o.keys.map(pk => ({ table, pk }))
   })
-  const unkeyed = tokens.map((_, i) =>
-    (keyed[i] ?? []).map(h => (h.kind === 'keyed' ? h.ref.table : h.table)),
-  )
   if (refs.length === 0) return { rows: [], unkeyed, resolution: null }
   const specs = refs.map(ref => {
     const t = graph.tables.get(ref.table)!
@@ -172,13 +207,12 @@ async function scanPlant(
       throw new Error(`canary locate: ${s.ref.table} row unreadable`)
     const cells = new Map(s.columns.map((c, k) => [c, out.rows[0]![k] ?? null] as const))
     const markers = s.markers.map(c => cells.get(c) ?? null)
-    const held = tokens.filter(token => markers.some(v => (v ?? '').includes(token)))
     return {
       ref: s.ref,
       edges: fkEdgesOf(graph, s.t, cells),
       cells,
       markers,
-      holds: held.length === 0 ? null : new Set(held),
+      holds: heldTokens(tokens, markers),
     }
   })
   const located = (token: string, at: number): number =>
@@ -193,7 +227,7 @@ async function scanPlant(
   return { rows, unkeyed, resolution }
 }
 
-/** One canary's located rows in one database, and the tables of the composite-key rows holding it there. */
+/** One canary's located rows in one database, and the table of each composite-key row holding it there. */
 interface CanaryHits {
   readonly hits: readonly Hit<CanaryHitVerdict>[]
   readonly unkeyed: readonly string[]
@@ -261,7 +295,7 @@ function locationOf(
  * through `view` alone: ONE scan for all tokens (`scanPlant`), then each contested row's custody walk. `knownGraph`: the
  * catalog the caller already introspected on that plant. Throws on a read failure.
  */
-export async function canaryHitsIn(
+async function canaryHitsIn(
   view: DbPlant,
   canaries: readonly DbCanary[],
   ownershipContext: DbSnapshotOwnershipContext,
@@ -290,14 +324,13 @@ export async function canaryHitsIn(
  * holding its kernel token (in the cells `cells` admits), DB-wide unique, or the FK-dominant root of an all-owned set
  * (`requestVerdict`: a foreign copy refuses `row_ambiguous` with its typed `AmbiguousCause`; a `no_owner_fk` copy beside
  * an owned row stays refused as `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous
- * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it; `narrowing` how
- * an all-owned set no FK dominance settles may still narrow (`OwnerNarrowing`). Reads no database.
+ * (`multiple_databases`). `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. Reads no
+ * database.
  */
-export async function settleCanaryLocations(
+async function settleCanaryLocations(
   canaries: readonly DbCanary[],
   byPlant: readonly (readonly CanaryHits[])[],
   cells: CanaryCellPolicy,
-  narrowing: OwnerNarrowing<CanaryHitVerdict>,
 ): Promise<CanaryLocation[]> {
   const out: CanaryLocation[] = []
   for (const c of canaries.keys()) {
@@ -313,7 +346,9 @@ export async function settleCanaryLocations(
       out.push({ kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_databases' })
       continue
     }
-    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, narrowing)
+    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
+      kind: 'fk_dominance_only',
+    })
     out.push(locationOf(pick, cells, db.plantIndex))
   }
   return out
@@ -341,5 +376,5 @@ export async function locateDbCanaries(
       ),
     ),
   )
-  return settleCanaryLocations(canaries, byPlant, cells, { kind: 'fk_dominance_only' })
+  return settleCanaryLocations(canaries, byPlant, cells)
 }

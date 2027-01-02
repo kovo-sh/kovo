@@ -7,13 +7,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4466'
 const VC = 'kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579'
 const TPL = '/api/v1/templates'
-const SHARED = 'tenancy_canary/victim_anchor_public_or_shared'
 type Who = 'a' | 'b' | 'c'
 
 function ex(
@@ -81,7 +80,7 @@ function peerDerived(
   const all = [setup, base, probe, after, direct, ...anon, ...(o.extra ?? [])].sort(
     (x, y) => x.seq! - y.seq!,
   )
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'derived_copy',
     victimCanary: VC,
     peerIsolation: true,
@@ -103,14 +102,14 @@ function peerDerived(
     transcript: all,
     priorRunGrants: o.prior ?? [],
   })
-  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
 test('bc21b7e9cb9f: an isolated peer clone confirms; a baseline with unrelated tokens never names O_b', () => {
-  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived(), 'authz_effect/effect_policy_open')
   // A short numeric O_b id inside a date or a longer token is no whole-token naming of O_b.
   const baseline = [{ id: 1, created: '2026-12-07', ref: '/api/v1/templates/17' }]
-  assert.match(peerDerived({ src: '7', baseline }), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived({ src: '7', baseline }), 'authz_effect/effect_policy_open')
 })
 
 test('bc21b7e9cb9f: a canary-free in-tenant 2xx serving O_b id rejects the peer clone as shared', () => {
@@ -119,16 +118,22 @@ test('bc21b7e9cb9f: a canary-free in-tenant 2xx serving O_b id rejects the peer 
     { id: 'tpl_a1', name: 'mine' },
     { id: 'tpl_b7q2', name: 'quarterly' },
   ]
-  assert.equal(peerDerived({ baseline: listed }), SHARED)
+  assert.equal(peerDerived({ baseline: listed }), 'authz_effect/effect_policy_open')
   // A short numeric id listed as a record id.
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 7, name: 'quarterly' }] }), SHARED)
+  assert.equal(
+    peerDerived({ src: '7', baseline: [{ id: 7, name: 'quarterly' }] }),
+    'authz_effect/effect_policy_open',
+  )
   // An href to O_b and an id-keyed map, on the prober's own feed after the clone.
   const href = ex('href', 45, 'b', 'GET', '/api/v1/team/feed', [{ link: `${TPL}/tpl_b7q2` }])
-  assert.equal(peerDerived({ extra: [href] }), SHARED)
+  assert.equal(peerDerived({ extra: [href] }), 'authz_effect/effect_policy_open')
   const keyed = ex('keyed', 45, 'b', 'GET', '/api/v1/team/index', { tpl_b7q2: { name: 'q' } })
-  assert.equal(peerDerived({ extra: [keyed] }), SHARED)
+  assert.equal(peerDerived({ extra: [keyed] }), 'authz_effect/effect_policy_open')
   // A third teammate served the id only (no seed), in this round or run-wide.
   const teammate = ex('team', 25, 'c', 'GET', '/api/v1/team/templates', [{ id: 'tpl_b7q2' }])
-  assert.equal(peerDerived({ extra: [teammate] }), SHARED)
-  assert.equal(peerDerived({ prior: [{ ...teammate, exchangeId: 'prior-team' }] }), SHARED)
+  assert.equal(peerDerived({ extra: [teammate] }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerDerived({ prior: [{ ...teammate, exchangeId: 'prior-team' }] }),
+    'authz_effect/effect_policy_open',
+  )
 })

@@ -37,7 +37,7 @@ import {
 } from './helpers/planted-seed-custody.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const CANARY_SHAPE = /^kovo_tc_[0-9a-f]{32}$/
@@ -80,6 +80,7 @@ function sqliteExecutor(argvLog: string[][]): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -287,6 +288,7 @@ function scriptedServerExecutor(
       if (/CAST\(("|`)org_id\1 AS/.test(sql)) return rowLines([{ q: 0, c0: '1' }])
       return rowLines([{ q: 0, c0: title }])
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -715,7 +717,10 @@ describe('kovo seed Docker CLI: every lab container_exec status passes assertSan
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
   })
-  const cli = createSeedDockerCli(() => Promise.reject(new Error('output is not exercised here')))
+  const cli = createSeedDockerCli(
+    () => Promise.reject(new Error('output is not exercised here')),
+    noSqliteSearch,
+  )
 
   it('rejects forbidden engine flags (-c, --privileged, root --user) before anything spawns', async () => {
     for (const argv of [

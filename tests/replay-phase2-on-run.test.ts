@@ -28,7 +28,7 @@ import {
   type Phase2ReplayEdges,
   type Phase2ReplayMode,
   type Phase2Scorecard,
-} from '../scripts/replay-phase2-on-run.mts'
+} from '../scripts/lib/phase2-replay.mts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
@@ -38,6 +38,9 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+import type { Phase2Diff } from '../scripts/lib/phase2-replay.mts'
 import {
   promptAwarePolicy,
   type PromptReply,
@@ -47,8 +50,10 @@ import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synt
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'replay-phase2-on-run.mts')
+const DIFF = join(import.meta.dirname, '..', 'scripts', 'eval-tier2-judged-replay.mts')
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const PERSONA_SECRET = 'member-a-fixture-credential'
 
@@ -150,7 +155,7 @@ async function recordRun(
       storage,
       { skipConnectionCheck: true },
     )
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, repoDir } = await setupApprovedRun(storage, {
     seeds: [input.origin],
     personas: [
       {
@@ -162,6 +167,8 @@ async function recordRun(
       },
     ],
   })
+  // A recorded store travels without its checkout: the replay is told where the source is.
+  rmSync(repoDir, { recursive: true })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
   settleRunSessionLeads(
@@ -177,7 +184,7 @@ async function recordRun(
       ...{ route, origin: null, routePath: null, oracle, text },
     })
   // A finished run that spent its whole operator budget: the replay reopens both on its clone.
-  storage.updateRun(runId, { status: 'complete', phase: 'complete' })
+  placeRun(storage, runId, { status: 'complete', phase: 'complete' })
   storage.updateRun(runId, { spentUsd: storage.run(runId).budgetUsd })
   storage.flushNow()
   const db = join(root, 'data', 'kovo.sqlite')
@@ -217,35 +224,24 @@ const call = (name: string, args: Record<string, unknown>): PromptReply => ({
   kind: 'tool_calls',
   calls: [{ name, arguments: args }],
 })
-const lines = (path: string, startLine: number, endLine: number, role: string) => ({
-  ...{ path, startLine, endLine, role },
+const lines = (path: string, startLine: number, endLine: number) => ({
+  ...{ path, startLine, endLine },
 })
 const verdict = (label: string, unguarded: ReturnType<typeof lines>): PromptReply =>
   call('submit_verdict', {
-    violationCase: 'The handler changes tenant state with no check.',
-    steelmanDefense: 'The router could verify the caller before this handler.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: [unguarded, lines('src/keys.js', 5, 5, 'restriction')],
+    reasoning: 'The handler changes tenant state with no check.',
+    confidence: label,
+    citations: [unguarded, lines('src/keys.js', 5, 5)],
   })
 
-/** Convicts everything but the guarded listing; its case against the audit webhook cites only a comment. */
+/** Convicts the one sealed effect; a source-only review would be a pass this run never opens. */
 function reviewer(ctx: PromptRequest): PromptReply | undefined {
   if (ctx.toolNames.includes('report_span_check'))
     return call('report_span_check', { contradictions: [], verdict: 'consistent' })
   if (!ctx.toolNames.includes('submit_verdict')) return undefined
-  const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-  if (!ctx.systemPrompt.includes('WITHOUT A PROVEN EFFECT'))
-    return verdict(VIOLATED, lines('src/keys.js', 2, 2, 'unguarded_path'))
-  if (ctx.userPrompt.includes('/api/webhooks/billing'))
-    return verdict(VIOLATED, lines('src/webhooks.js', 3, 3, 'unguarded_path'))
-  if (ctx.userPrompt.includes('/api/webhooks/audit'))
-    return verdict(VIOLATED, lines('src/webhooks.js', 2, 2, 'unguarded_path'))
-  return verdict('INSUFFICIENT_EVIDENCE', lines('src/keys.js', 6, 6, 'unguarded_path'))
+  const VIOLATED = 'high'
+  assert.ok(!ctx.systemPrompt.includes('WITHOUT A PROVEN EFFECT'), 'no source-only review')
+  return verdict(VIOLATED, lines('src/keys.js', 2, 2))
 }
 
 /** The container exec boundary: no scripted reviewer runs a shell command. */
@@ -292,19 +288,12 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     leads: 1,
     boardLeads: 5,
     sealedEffects: 1,
-    sourceOnly: 4,
-    refusedByReason: { unrouted_board_lead: 1 },
+    sourceOnly: 0,
+    refusedByReason: {},
     tier2Confirmed: 1,
-    tier3Confirmed: 1,
-    argued: 4,
-    outcomes: {
-      judged: 1,
-      source_evidenced: 1,
-      'source_abstain.label_insufficient_evidence': 1,
-      'source_abstain.span_unverified': 1,
-      'source_excluded.already_corroborated': 1,
-      'source_excluded.unrouted_board_lead': 1,
-    },
+    tier3Confirmed: 0,
+    argued: 1,
+    outcomes: { judged: 1 },
     failure: null,
   } as const
   assert.deepEqual(card, expected)
@@ -318,9 +307,7 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
   assert.ok(!existsSync(join(clone, 'credentials')))
   const store = new Store(clone, { autoRecover: false })
   try {
-    const [row, ...more] = store.listSourceEvidencedFindingsForRun(run.runId)
-    assert.deepEqual(more, [])
-    assert.equal(row!.pathTemplate, '/api/webhooks/billing')
+    assert.deepEqual(store.listSourceEvidencedFindingsForRun(run.runId), [])
     assert.equal(store.listPolicyCorroboratedAssessmentsForRun(run.runId).length, 1)
   } finally {
     store.close()
@@ -332,6 +319,123 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     ...second
   } = await replay(run, join(clone, 'kovo.sqlite'))
   assert.deepEqual(second, expected)
+  run.assertUntouched()
+})
+
+/** The kept clone of `run`'s one replay, as a recorded run: its Phase 2 events, verdicts and persona credentials. */
+function recordedClone(run: Recorded): string {
+  const [kept, ...others] = run.clones()
+  assert.deepEqual(others, [])
+  const clone = join(run.scratch, kept!)
+  cpSync(join(run.root, 'data', 'credentials'), join(clone, 'credentials'), { recursive: true })
+  return clone
+}
+const acquit = (ctx: PromptRequest): PromptReply | undefined =>
+  ctx.toolNames.includes('submit_verdict')
+    ? call('submit_verdict', {
+        reasoning: 'The handler changes tenant state with no check.',
+        confidence: 'open',
+        // An acquittal is kept for a later close only when it read the refused sibling too.
+        citations: [lines('src/keys.js', 2, 2), lines('src/keys.js', 5, 5)],
+      })
+    : undefined
+
+test('a case the recorded Phase 2 acquitted is argued again, never settled by that acquittal', async t => {
+  const model = await mockModel(t, acquit)
+  const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
+  const first = await replay(run, run.db, {}, true)
+  assert.deepEqual([first.argued, first.tier2Confirmed, first.failure], [1, 0, null])
+  const clone = recordedClone(run)
+  const store = new Store(clone, { autoRecover: false })
+  const kept = store.client
+    .prepare(
+      "SELECT json_extract(detail, '$.acquittalKey') AS key FROM events WHERE kind LIKE '%lead_abstained'",
+    )
+    .all()
+  store.close()
+  assert.ok(kept.length === 1 && typeof kept[0]!['key'] === 'string', JSON.stringify(kept))
+  const second = await replay(run, join(clone, 'kovo.sqlite'))
+  assert.deepEqual([second.argued, second.outcomes], [1, first.outcomes])
+})
+
+test('only the locked model reviews: another one is refused by name and never picked', async t => {
+  const model = await mockModel(t)
+  const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
+  const other = 'example/other-model'
+  await saveModelProfile(
+    {
+      ...{ name: 'other', endpoint: model.baseUrl, model: other, protocol: 'responses' },
+      ...{ key: 'sk-synthetic-other-key', priority: 900, enabled: true },
+      ...{ contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium' },
+      roleAffinity: 'tactical',
+      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+    },
+    run.storage,
+    { skipConnectionCheck: true },
+  )
+  run.storage.flushNow()
+  await assert.rejects(
+    replay(run, run.db, { model: other }),
+    /is example\/other-model: Tier 2 is reviewed by deepseek\//,
+  )
+  assert.equal(model.requests.length, 0)
+  assert.equal((await replay(run, run.db)).tier2Confirmed, 1)
+  const asked = model.requests.map(r => (r.body as { model?: unknown }).model)
+  assert.ok(asked.length > 0)
+  assert.deepEqual([...new Set(asked)], [FLASH])
+})
+
+test('--run-dir --diff: $0 over the intake; --live names the conviction another reviewer drops', async t => {
+  const model = await mockModel(t)
+  const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
+  await replay(run, run.db, {}, true)
+  const clone = recordedClone(run)
+  const args = ['--run-dir', clone, '--repo', run.repo, '--diff', '--json']
+  // The operator's own OpenRouter profile, never the recorded store's.
+  const standIn = await startLiveEvalStandIn(t, {
+    answer: ({ tools, system, user }) => {
+      const reply = acquit({ toolNames: tools, systemPrompt: system, userPrompt: user } as never)
+      assert.ok(reply?.kind === 'tool_calls')
+      return {
+        toolCalls: reply.calls.map(c => ({
+          ...{ name: c.name, arguments: JSON.stringify(c.arguments) },
+        })),
+      }
+    },
+  })
+  const env = { ...standIn.env, KOVO_TMPDIR: join(run.root, 'diff-scratch') }
+  const diff = (extra: readonly string[], over: NodeJS.ProcessEnv = {}) =>
+    spawnAsync(t, process.execPath, [...standIn.nodeArgs, DIFF, ...args, ...extra], {
+      ...{ cwd: run.root, env: { ...env, ...over }, signal: t.signal },
+    })
+  const asked = model.requests.length
+  const [intake, gated] = await Promise.all([diff([]), diff(['--live'], { KOVO_MERGE_GATE: '1' })])
+  assert.equal(intake.status, 0, intake.stderr + intake.stdout)
+  const same = JSON.parse(intake.stdout) as Phase2Diff
+  assert.deepEqual([same.changed, same.recorded.tier2Confirmed], [[], 1])
+  assert.deepEqual([gated.status, gated.stdout], [2, ''])
+  assert.match(gated.stderr, /live_provider_refused/)
+  assert.equal(standIn.calls.length, 0)
+
+  const live = await diff(['--live'])
+  assert.equal(live.status, 1, live.stderr + live.stdout)
+  const changed = JSON.parse(live.stdout) as Phase2Diff
+  assert.deepEqual(changed.changed, [
+    { what: `convicted ${ORIGIN} POST ${ROTATE}`, recorded: 1, replayed: 0 },
+  ])
+  assert.equal(changed.replayed.failure, null)
+  assert.ok(standIn.calls.length > 0)
+  assert.equal(model.requests.length, asked, 'the recorded profile is never called')
+
+  // The source store was never through a Phase 2, so there is nothing to compare with.
+  const none = await spawnAsync(
+    t,
+    process.execPath,
+    [DIFF, '--run-dir', run.root, '--repo', run.repo, '--diff'],
+    { cwd: run.root, env, signal: t.signal },
+  )
+  assert.equal(none.status, 2)
+  assert.match(none.stderr, /recorded no Phase 2/)
   run.assertUntouched()
 })
 
@@ -350,8 +454,8 @@ describe('the CLI process', { concurrency: true }, () => {
       leads: 1,
       boardLeads: 5,
       sealedEffects: 1,
-      sourceOnly: 4,
-      refusedByReason: { unrouted_board_lead: 1 },
+      sourceOnly: 0,
+      refusedByReason: {},
       tier2Confirmed: 0,
       tier3Confirmed: 0,
       argued: 0,
@@ -371,8 +475,7 @@ describe('the CLI process', { concurrency: true }, () => {
     const out = await cli(t, run, '--run-dir', run.root, '--repo', run.repo, '--json')
     assert.equal(out.status, 1, out.stderr)
     const card = JSON.parse(out.stdout) as Phase2Scorecard
-    // The sealed review settled nothing, so the post it would have covered is argued too.
-    assert.equal(card.argued, 5)
+    assert.equal(card.argued, 1)
     assert.match(card.failure!, /^no attorney conversation submitted a verdict: ./)
     assert.ok(out.stderr.includes(card.failure!))
     run.assertUntouched()

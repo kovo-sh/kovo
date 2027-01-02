@@ -39,6 +39,7 @@ import type { GateDaemonRun } from './gate-daemon-client.mts'
 import { waitForLaunchSignals } from './launch-signal-wait.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
+  assertNever,
   conclusive,
   gateVerdict,
   inconclusive,
@@ -50,19 +51,21 @@ import {
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
-import { killGroup, launch } from './pre-enqueue-static-launch.mts'
+import { killGroup, launch, type TogetherEnd, togetherArgv } from './pre-enqueue-static-launch.mts'
 import * as strictScope from './pre-enqueue-strict-scope.mts'
-import { selectPreEnqueueTests } from './preflight-test-select.ts'
-import type { ImportGraphSession } from './test-impact.ts'
 import {
   GATE_SPECS_TIMEOUT_MS,
   parseStaticCheckSpecs,
   specId,
   type StaticCheckSpec,
 } from './static-check-specs.mts'
-import { STATIC_LANE_CONCURRENCY, staticCheckLanes } from './static-check-lanes.mts'
-import { kernelLaneOf } from './kernel-lane.mts'
-import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
+import {
+  STATIC_LANE_CONCURRENCY,
+  STATIC_LANE_HEAP_ARG,
+  staticCheckLanes,
+} from './static-check-lanes.mts'
+import { hostParked } from './host-parked.mts'
+import { KERNEL_GUARD_CHECK_IDS, KERNEL_GUARD_SUITES } from './pre-enqueue-guard-suites.mts'
 
 type Env = NodeJS.ProcessEnv
 type Run = (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>
@@ -72,17 +75,21 @@ const RUNNER = join('scripts', 'run-static-checks.ts')
 /** The registry's check-unwired spec (its gate phase is `unwired-export ratchet`, not a `static:` phase). */
 const UNWIRED_CHECK_ID = 'check-unwired'
 /**
- * Registry checks pre-enqueue does not run here: `check-prod-deps` scans the merged build's import closure against
- * the lockfile (the gate's own prod-deps phase, beside the build), and provider secrets + the two commit-trailer
- * guards already ran on the coordinator before placement (in a worker session scripts/worker-self-check.sh runs
- * check-contract-change itself, unconditionally, via scripts/self-check-kernel-parity.sh: never skipped there).
+ * Registry checks pre-enqueue does not run here: provider secrets + the two commit-trailer guards already ran on the
+ * coordinator before placement (in a worker session scripts/worker-self-check.sh runs check-contract-change itself,
+ * unconditionally, via scripts/self-check-kernel-parity.sh: never skipped there).
  */
 const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
-  'check-prod-deps',
   'check-provider-secrets',
   'check-contract-change',
   'check-verdict-flip',
 ])
+/**
+ * The runtime-image check reads sources, the lockfile and the Dockerfile here: a file the image lacks bounces before the
+ * queue. The bundle's own imports stay with the gate, which builds; a pool slot's `build/` is another tree's.
+ */
+const withoutBuild = (s: StaticCheckSpec): StaticCheckSpec =>
+  specId(s) === 'check-prod-deps' ? { ...s, args: [...s.args, '--no-build'] } : s
 /** Per-check wall clock inside the runner (run-static-checks `--check-timeout-ms`). */
 const CHECK_TIMEOUT_MS = 60_000
 const TAIL_LINES = 40
@@ -100,26 +107,28 @@ const preEnqueueStaticRatchetsEnabled = (env: Env): boolean => env[OPT_OUT_ENV] 
 const LOCAL_HEAVY_TAG = 'LOCAL_DISABLED_FORBID_HEAVY'
 
 /**
- * Why `what` (a static-ratchet / fast-guard / pre-R3-05 run) must not start on this host, or null when it may: the
+ * Why `what` (a static-ratchet / fast-guard run) must not start on this host, or null when it may: the
  * compute-pool registry parks `local` and this process is no placed pool node (kovo-paths `remotePrelude` exports
  * `KOVO_POOL_REMOTE=1`). The registry is read with the pool-off override stripped (as dispatch-local-lock.mts):
- * `KOVO_POOL_OFF=1` / `CI` never re-open a parked `local` for heavy checks. `KOVO_ALLOW_LOCAL_HEAVY=1` is the
+ * `KOVO_POOL_OFF=1` never re-opens a parked `local` for heavy checks. `KOVO_ALLOW_LOCAL_HEAVY=1` is the
  * operator break-glass. An unreadable registry refuses too. Callers return their own inconclusive / fault verdict
  * (the merge gate decides), never a local run.
  */
 export function localHeavyDeferral(what: string, env: Env): string | null {
-  if (env.KOVO_POOL_REMOTE === '1' || env.KOVO_ALLOW_LOCAL_HEAVY === '1') return null
-  let parked: boolean
-  try {
-    parked = isLocalNodeDisabled(undefined, { ...env, KOVO_POOL_OFF: undefined, CI: undefined })
-  } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    return `${LOCAL_HEAVY_TAG} ${what}: compute-pool registry unreadable (${why}); deferred, not run here`
-  }
-  return parked
-    ? `${LOCAL_HEAVY_TAG} ${what}: the compute-pool registry parks \`local\` and this is no placed pool node; ` +
+  const host = hostParked(env)
+  switch (host.kind) {
+    case 'open':
+      return null
+    case 'unreadable':
+      return `${LOCAL_HEAVY_TAG} ${what}: compute-pool registry unreadable (${host.why}); deferred, not run here`
+    case 'parked':
+      return (
+        `${LOCAL_HEAVY_TAG} ${what}: the compute-pool registry parks \`local\` and this is no placed pool node; ` +
         'deferred, not run here'
-    : null
+      )
+    default:
+      return assertNever(host)
+  }
 }
 
 type StaticRatchetFailure = PreEnqueueFailure & { reason: 'static' | 'unwired' }
@@ -174,143 +183,16 @@ export function gateStaticSpecs(
   }
 }
 
-/** The gate's registry for `main...HEAD` of `wt`, minus PRE_ENQUEUE_STATIC_SKIP. */
-function preEnqueueStaticSpecs(
+/** The gate's registry for `main...HEAD` of `wt`, minus PRE_ENQUEUE_STATIC_SKIP, each spec as it runs here. */
+export function preEnqueueStaticSpecs(
   wt: string,
   main: string,
   run: Run,
 ): InfraVerdict<StaticCheckSpec[]> {
   const specs = gateStaticSpecs(wt, main, run)
   if (specs.kind === 'inconclusive') return specs
-  return conclusive(specs.value.filter(s => !PRE_ENQUEUE_STATIC_SKIP.has(specId(s))))
-}
-
-// --- Confirmation-kernel lane + its fast guard (KERNEL-REFACTOR-SPEED-AB) ---------------------------------------
-/**
- * The fast kernel guard suites (~3s together): the frequent one-case breaks of kernel branches. A kernel-lane
- * branch runs them before enqueue, the R3-05 reviewer before it exits, and the host before and after the review.
- */
-/**
- * The TP scenario parity suite (`tests/parity/tp-scenarios/*.json`, both twins through the real seam + untouched
- * kernel): the recall twin of the FP pins.
- */
-export const TP_SCENARIOS_PARITY_SUITE = 'tests/tp-scenarios-parity.test.ts'
-export const KERNEL_GUARD_SUITES: readonly string[] = [
-  'tests/kernel-evidence-binding-coverage.test.ts',
-  'tests/kernel-parity-pin.test.ts',
-  TP_SCENARIOS_PARITY_SUITE,
-]
-/** R3-05 reviewer lines for the TP scenario recall floor (C103): FP tightening must keep every `active` TP. */
-export function tpScenariosReviewLines(): string[] {
-  return [
-    `   \`${TP_SCENARIOS_PARITY_SUITE}\` must pass beside \`tests/kernel-parity-pin.test.ts\` (0 active TP regressions,`,
-    '   0 clean-twin FPs); state in your verdict summary whether the diff promotes any non-`active` case to `active`.',
-  ]
-}
-/** Registry checks of the kernel fast guard (spec ids): the static hits R3-05 reviewer edits have introduced. */
-export const KERNEL_GUARD_CHECK_IDS: ReadonlySet<string> = new Set([
-  'check-bl-heuristic-ratchet',
-  'check-layer-boundaries',
-  'check-status-literals',
-  'check-provider-secrets',
-])
-/** Impacted suites a kernel-lane branch runs pre-enqueue: the kernel suites + the path-parity corpus. */
-const KERNEL_IMPACTED_SUITE_RE = /^tests\/(?:kernel-[^/]+|path-parity)\.test\.ts$/
-
-/**
- * Pre-enqueue suites of a kernel-lane branch (null when `changed` touches no kernel-lane path of `root`'s
- * manifest): the impacted kernel / path-parity suites of the graph selection ∪ the KERNEL_GUARD_SUITES in `root`.
- * `graphs`: the plan's session (its repo-guard scan and import graphs are shared with the matched-guard floor).
- */
-export function kernelGuardTests(
-  root: string,
-  changed: readonly string[],
-  env: Readonly<Record<string, string | undefined>>,
-  graphs: ImportGraphSession,
-): { tests: string[]; lane: string[] } | null {
-  const lane = kernelLaneOf(root, changed)
-  if (lane.length === 0) return null
-  const impacted = selectPreEnqueueTests(root, changed, env, { graphs }).tests
-  const guards = KERNEL_GUARD_SUITES.filter(t => existsSync(join(root, t)))
-  const kernel = impacted.filter(t => KERNEL_IMPACTED_SUITE_RE.test(t))
-  return { tests: [...new Set([...kernel, ...guards])].sort(), lane }
-}
-
-// --- Script contract suites (THROUGHPUT-5X-B-PRE-ENQUEUE-CONTRACT-AUTOFIX) ---------------------------------------
-const isDirectScriptsChild = (p: string, prefix: string) =>
-  p.startsWith(prefix) && !p.slice('scripts/'.length).includes('/')
-const CHECK_SCRIPT_EXTS: readonly string[] = ['.ts', '.mts', '.mjs']
-interface ScriptContractRule {
-  readonly why: string
-  readonly trigger: (path: string) => boolean
-  readonly suites: readonly string[]
-}
-
-/** Fixed script contract rules (a baseline JSON's own checker suites are selected through its graph referrers). */
-export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
-  {
-    why: 'worker-gate.sh / scripts/check-*',
-    trigger: p =>
-      p === 'scripts/worker-gate.sh' ||
-      (isDirectScriptsChild(p, 'scripts/check-') && CHECK_SCRIPT_EXTS.some(e => p.endsWith(e))),
-    suites: ['tests/cluster-static-runner-and-signal-ledger.test.ts'],
-  },
-]
-const ALL_CONTRACT_SUITES: ReadonlySet<string> = new Set(
-  SCRIPT_CONTRACT_SUITES.flatMap(r => r.suites),
-)
-
-/**
- * The contract suites `changed` triggers that exist under `root` (sorted), plus the changed paths that triggered
- * them (`triggers`, sorted). Empty `tests` when the branch touches no mapped script.
- */
-export function scriptContractSuites(
-  root: string,
-  changed: readonly string[],
-): { tests: string[]; triggers: string[] } {
-  const paths = changed.map(p => p.trim()).filter(Boolean)
-  const hits = SCRIPT_CONTRACT_SUITES.map(r => ({ r, by: paths.filter(r.trigger) })).filter(
-    h => h.by.length,
-  )
-  const tests = hits.flatMap(h => h.r.suites).filter(t => existsSync(join(root, t)))
-  return {
-    tests: [...new Set(tests)].sort(),
-    triggers: [...new Set(hits.flatMap(h => h.by))].sort(),
-  }
-}
-
-/** Structured contract-suite failure of a pre-enqueue verdict: what a bounded fix-up pass is handed. */
-export interface PreEnqueueContractFailure {
-  /** Failing script contract suites, sorted. */
-  failedContractSuites: string[]
-  /** Compact fix-up diagnostics: one header line per failing suite + the runner's first failing case. */
-  diagnostics: string[]
-}
-
-/**
- * The script contract suites a failed pre-enqueue verdict names (null when it is not a fast-test failure of one).
- * Derived from `failedFiles` alone, so a remote `tree` verdict line needs no new wire field.
- */
-export function preEnqueueContractFailure(
-  r: Pick<PreEnqueueFailure, 'reason' | 'failedFiles' | 'firstError'>,
-): PreEnqueueContractFailure | null {
-  if (r.reason !== 'fast-test') return null
-  const failedContractSuites = [...new Set(r.failedFiles.filter(f => ALL_CONTRACT_SUITES.has(f)))]
-  if (failedContractSuites.length === 0) return null
-  failedContractSuites.sort()
-  const why = (suite: string) =>
-    SCRIPT_CONTRACT_SUITES.filter(x => x.suites.includes(suite))
-      .map(x => x.why)
-      .join('; ')
-  const first = r.firstError.replace(/\s+/g, ' ').trim()
-  return {
-    failedContractSuites,
-    diagnostics: [
-      ...failedContractSuites.map(s => `contract suite ${s} (script contract: ${why(s)})`),
-      ...(first ? [`first failing case: ${first}`] : []),
-      `fix-up: run \`node --test ${failedContractSuites.join(' ')}\` and fix the branch (edit a pin only for an intended contract change)`,
-    ],
-  }
+  const kept = specs.value.filter(s => !PRE_ENQUEUE_STATIC_SKIP.has(specId(s)))
+  return conclusive(kept.map(withoutBuild))
 }
 
 /** The merged tree's changed script blobs (no deletions, no symlinks) the gate daemon parses, with the tree oid. */
@@ -411,9 +293,10 @@ export function startPreEnqueueStaticRatchets(
   }))
   const runnerArgs = ['--specs', join(root, 'specs.tsv'), '--log-dir', logs]
   const timeout = ['--check-timeout-ms', String(CHECK_TIMEOUT_MS)]
+  const laneNode = [process.execPath, STATIC_LANE_HEAP_ARG]
   const steps: Array<{ dir: string; argv: string[] }> = lanes.map(({ k, dir }) => ({
     dir,
-    argv: [process.execPath, RUNNER, ...runnerArgs, '--shard', `${k}/${n}`, ...timeout],
+    argv: [...laneNode, RUNNER, ...runnerArgs, '--shard', `${k}/${n}`, ...timeout],
   }))
   if (request) {
     const paths = request.paths.flatMap(p => ['--path', p])
@@ -583,14 +466,28 @@ function staticFailure(failed: readonly CheckFailure[]) {
   } satisfies StaticRatchetFailure
 }
 
-/** Wall clock of one guard suite process (`node --test <suite>`; each measured < 3s alone). */
+/** Wall clock of one guard suite process (`node --test <suite>`). */
 const KERNEL_GUARD_SUITE_TIMEOUT_MS = 120_000
 type SpawnText = (
   cmd: string,
   args: string[],
   opts: SpawnSyncOptionsWithStringEncoding,
 ) => SpawnSyncReturns<string>
-type KernelGuardReason = 'static' | 'provider-secret' | 'fast-test'
+/** The reasons of a red guard, the one that names the failure first. */
+export const KERNEL_GUARD_REASONS = [
+  'provider-secret',
+  'contract-change',
+  'verdict-flip',
+  'static',
+  'fast-test',
+] as const
+type KernelGuardReason = (typeof KERNEL_GUARD_REASONS)[number]
+/** The checks whose failure has a reason of its own; every other one is `static`. */
+const GUARD_CHECK_REASONS: ReadonlyMap<string, KernelGuardReason> = new Map([
+  ['check-provider-secrets', 'provider-secret'],
+  ['check-contract-change', 'contract-change'],
+  ['check-verdict-flip', 'verdict-flip'],
+])
 export type KernelFastGuardVerdict =
   /** No gate registry, or neither a guard check nor a guard suite in the tree (fixture repos): nothing to run. */
   | { readonly kind: 'not-applicable' }
@@ -607,9 +504,38 @@ function guardSuiteTestCount(output: string, file: string): number {
   return [...output.matchAll(/^# Subtest: (.+)$/gm)].filter(m => !m[1]!.endsWith(file)).length
 }
 
+/** `steps` side by side through one `run` child, their ends in order (each as `spawnSync` would report it). */
+function runTogether(
+  steps: ReadonlyArray<{ readonly argv: string[]; readonly timeout: number }>,
+  run: Run,
+): InfraVerdict<Array<TogetherEnd & { error?: Error }>> {
+  const label = 'kernel fast guard'
+  const argv = togetherArgv(steps.map(s => ({ argv: s.argv, timeoutMs: s.timeout })))
+  const r = run(process.execPath, argv, {}) // each step has its own wall clock
+  const printed = syncGateVerdict(
+    r,
+    label,
+    verdictExitsReading([0], () => String(r.stdout ?? '')),
+  )
+  if (printed.kind === 'inconclusive') return printed
+  try {
+    const ends = JSON.parse(printed.value) as TogetherEnd[]
+    if (ends.length !== steps.length) throw new Error(`${ends.length} of ${steps.length} steps`)
+    return conclusive(
+      ends.map(e =>
+        e.fault ? { ...e, error: Object.assign(new Error(e.fault), { code: e.fault }) } : e,
+      ),
+    )
+  } catch (err) {
+    return inconclusive('no_verdict', `${label}: ${(err as Error).message}`)
+  }
+}
+
 /**
- * The kernel fast guard on the checkout `wt` (~6s): the KERNEL_GUARD_CHECK_IDS of the gate registry (args exactly as
- * the gate runs them, `base` = its `KOVO_GATE_BASE_REF`) + one `node --test` process per KERNEL_GUARD_SUITES file.
+ * The kernel fast guard on the checkout `wt`: the KERNEL_GUARD_CHECK_IDS of the gate registry (args exactly as
+ * the gate runs them, `base` = its `KOVO_GATE_BASE_REF`) + one `node --test` process per KERNEL_GUARD_SUITES file, all
+ * side by side: it takes as long as its longest one (`kernel-parity-pin`, which grows with the corpus). A step without a
+ * verdict makes the run a `fault`, unless another step failed: that failure is a verdict of its own.
  * Shared by the R3-05 pre-review guard (kovo-dispatch-kernel-overlap) and the post-review reviewer check.
  */
 export function runKernelFastGuard(
@@ -639,33 +565,44 @@ export function runKernelFastGuard(
   if (specs.length === 0 && suites.length === 0) return { kind: 'not-applicable' }
   const failed: Array<{ label: string; reason: KernelGuardReason; file?: string; output: string }> =
     []
+  let fault: string | null = null
   const steps = [
-    ...specs.map(s => ({ label: s.label, argv: [s.script, ...s.args], timeout: CHECK_TIMEOUT_MS })),
+    ...specs.map(s => ({
+      label: s.label,
+      reason: GUARD_CHECK_REASONS.get(specId(s)) ?? ('static' as const),
+      argv: [s.script, ...s.args],
+      timeout: CHECK_TIMEOUT_MS,
+    })),
     ...suites.map(t => ({
       label: t,
+      reason: 'fast-test' as const,
       argv: ['--test', '--test-reporter=tap', t],
       timeout: KERNEL_GUARD_SUITE_TIMEOUT_MS,
     })),
   ]
-  for (const step of steps) {
-    const r = run(process.execPath, step.argv, {}, step.timeout)
+  const ends = runTogether(steps, run)
+  if (ends.kind === 'inconclusive') return { kind: 'fault', detail: ends.detail }
+  for (const [i, step] of steps.entries()) {
+    const r = ends.value[i]!
     const label = `kernel fast guard: ${step.label}`
     // Static checks and `node --test` suites alike: 0 pass, 1 fail; any other exit names no verdict.
     const verdict = syncGateVerdict(r, label, STATIC_CHECK_EXITS)
-    if (verdict.kind === 'inconclusive') return { kind: 'fault', detail: verdict.detail }
-    const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`
-    const suite = step.argv[0] === '--test' ? step.label : undefined
+    const output = `${r.stdout}\n${r.stderr}`
+    if (verdict.kind === 'inconclusive') {
+      const last = tail(output).pop()?.trim()
+      fault ??= last ? `${verdict.detail}: ${last}` : verdict.detail
+      continue
+    }
+    const suite = step.reason === 'fast-test' ? step.label : undefined
     // A suite exiting 0 after running no test is no evidence (e.g. an inherited test-runner context).
     if (verdict.value === 'pass' && suite && guardSuiteTestCount(output, suite) === 0)
-      return { kind: 'fault', detail: `${label}: exit 0 with no test run` }
+      fault ??= `${label}: exit 0 with no test run`
     if (verdict.value === 'pass') continue
-    const secret = step.argv[0]?.endsWith('check-provider-secrets.mts')
-    const reason = suite ? 'fast-test' : secret ? 'provider-secret' : 'static'
-    failed.push({ label: step.label, reason, file: suite, output })
+    failed.push({ label: step.label, reason: step.reason, file: suite, output })
   }
+  if (failed.length === 0 && fault !== null) return { kind: 'fault', detail: fault }
   if (failed.length === 0) return { kind: 'pass', checks: specs.length, suites: suites.length }
-  const reasons: readonly KernelGuardReason[] = ['provider-secret', 'static', 'fast-test']
-  const first = reasons.flatMap(r => failed.filter(f => f.reason === r))[0]!
+  const first = KERNEL_GUARD_REASONS.flatMap(r => failed.filter(f => f.reason === r))[0]!
   const headline = (f: (typeof failed)[number]) =>
     tail(f.output).find(l => /\bfail|✖|not ok|error/i.test(l)) ?? tail(f.output).pop() ?? 'failed'
   return {

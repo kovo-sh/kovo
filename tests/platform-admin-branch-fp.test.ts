@@ -15,11 +15,8 @@ import {
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -28,27 +25,6 @@ import {
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const INLINE_ADMIN_TWIN = 'platform-admin-inline-branch'
-
-test('the attorney system prompt (the one verdict standard) states the inline platform-admin branch rule beside the tenant-scoped role rule', () => {
-  const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const) {
-    for (const phrase of [
-      "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
-      'an inline branch in the handler itself: when it checks a platform-global admin/superuser flag',
-      'an exchange served by that true branch for an actor holding the flag is INTENTIONALLY_OPEN_OR_UNSPECIFIED unless the flag check is bypassed, inverted or granted to a non-admin caller',
-      'that else branch is NOT a contradicting sibling or a restriction on platform admins',
-      'If your steelmanDefense concedes the actor holds such a flag that the handler branches on to return these records, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    ])
-      assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
-    // The inline-branch rule refines the tenant-scoped role boundary; it never replaces it.
-    assert.ok(
-      text.indexOf('A tenant-scoped role') < text.indexOf('an inline branch in the handler itself'),
-      `${name}: tenant-scoped role rule precedes the inline branch rule`,
-    )
-  }
-})
 
 test('inline platform-admin branch clean twin loads and is acquitted (0 FP); host floor admits nothing', async () => {
   const cases = loadG4Cases().filter(c => c.id === INLINE_ADMIN_TWIN)

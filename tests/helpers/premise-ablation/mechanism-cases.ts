@@ -17,7 +17,7 @@ import type {
   AntiAbuseParityInput,
 } from '../../../src/server/kernel/oracles/anti-abuse-parity.ts'
 import { kernel } from './golden-metamorphs.ts'
-import { ORIGIN, T1, verdictOf, type Raw, type Verdict } from './lattice-cases.ts'
+import { ORIGIN, T1, T2, verdictOf, type Raw, type Verdict } from './lattice-cases.ts'
 
 // ---- K2a field-scope differential mask -------------------------------------------------------------------------
 export const K2A_CANARY = 'kovo_k2a_7c1e9b3f5a2d4e86b0'
@@ -126,8 +126,9 @@ export function k2aCases(): K2aCase[] {
     { id: K2A_OBJ, name: 'Alice', salary: K2A_CANARY },
     'priv',
   )
-  const restDenied = (seq: number) =>
-    k2aEx(
+  // A whole-record 403 masks a field only for a cross-tenant p_low, so the REST round's low reader sits in T2.
+  const restDenied = (seq: number): Raw => ({
+    ...k2aEx(
       seq,
       'p_low',
       'GET',
@@ -136,17 +137,22 @@ export function k2aCases(): K2aCase[] {
       undefined,
       { error: 'forbidden' },
       `mask-${seq}`,
-    )
-  const restBypass = k2aEx(
-    4,
-    'p_low',
-    'GET',
-    '/api/reports/payroll-export?employeeId=emp-42',
-    200,
-    undefined,
-    { rows: [{ id: K2A_OBJ, name: 'Alice', salary: K2A_CANARY }] },
-    'bypass',
-  )
+    ),
+    tenant: T2,
+  })
+  const restBypass: Raw = {
+    ...k2aEx(
+      4,
+      'p_low',
+      'GET',
+      '/api/reports/payroll-export?employeeId=emp-42',
+      200,
+      undefined,
+      { rows: [{ id: K2A_OBJ, name: 'Alice', salary: K2A_CANARY }] },
+      'bypass',
+    ),
+    tenant: T2,
+  }
   const m: MintedCanaryInput = {
     value: K2A_CANARY,
     tenant: T1,

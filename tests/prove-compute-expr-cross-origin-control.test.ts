@@ -48,8 +48,8 @@ function host() {
 
 const script = (controlOrigin: string, open: string, close: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '${open}', closeDelim: '${close}' });
-  await kovo.http('anonymous', { method: 'GET', url: '${controlOrigin}/q?expr=' + encodeURIComponent(m.benign) });
-  await kovo.http('anonymous', { method: 'GET', url: '${X}/q?expr=' + encodeURIComponent(m.expr) });
+  await kovo.user('anonymous').fetch('${controlOrigin}/q?expr=' + encodeURIComponent(m.benign));
+  await kovo.user('anonymous').fetch('${X}/q?expr=' + encodeURIComponent(m.expr));
 `
 
 describe('compute_expr same-exchange settlement binds each arm origin', () => {
@@ -99,8 +99,8 @@ describe('compute_expr same-exchange settlement binds each arm origin', () => {
       mode: 'ssti',
       script: `
         const m = kovo.mint('mathChallenge');
-        await kovo.http('anonymous', { method: 'GET', url: '${Y}/q?expr=' + encodeURIComponent(m.benign) });
-        await kovo.http('anonymous', { method: 'GET', url: '${Y}/q?expr=' + encodeURIComponent(m.expr) });
+        await kovo.user('anonymous').fetch('${Y}/q?expr=' + encodeURIComponent(m.benign));
+        await kovo.user('anonymous').fetch('${Y}/q?expr=' + encodeURIComponent(m.expr));
       `,
     })
     assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, fs: out.failedStage }))

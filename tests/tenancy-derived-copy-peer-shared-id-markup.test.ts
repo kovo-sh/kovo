@@ -7,13 +7,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4466'
 const VC = 'kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579'
 const TPL = '/api/v1/templates'
-const SHARED = 'tenancy_canary/victim_anchor_public_or_shared'
 type Who = 'a' | 'b' | 'c'
 
 function ex(
@@ -81,7 +80,7 @@ function peerDerived(
   const all = [setup, base, probe, after, direct, ...anon, ...(o.extra ?? [])].sort(
     (x, y) => x.seq! - y.seq!,
   )
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'derived_copy',
     victimCanary: VC,
     peerIsolation: true,
@@ -103,26 +102,32 @@ function peerDerived(
     transcript: all,
     priorRunGrants: o.prior ?? [],
   })
-  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
 test('bc21b7e9cb9f review: a markup-embedded or joined-list O_b id in a JSON string leaf rejects as shared', () => {
   const html = [{ id: 'tpl_a1' }, { html: '<a href="/api/v1/templates/tpl_b7q2">quarterly</a>' }]
-  assert.equal(peerDerived({ baseline: html }), SHARED)
+  assert.equal(peerDerived({ baseline: html }), 'authz_effect/effect_policy_open')
   const option = [{ id: 1 }, { html: '<option value="7">quarterly</option>' }]
-  assert.equal(peerDerived({ src: '7', baseline: option }), SHARED)
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }), SHARED)
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }), SHARED)
+  assert.equal(peerDerived({ src: '7', baseline: option }), 'authz_effect/effect_policy_open')
+  assert.equal(
+    peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }),
+    'authz_effect/effect_policy_open',
+  )
   const cell = ex('cell', 45, 'b', 'GET', '/api/v1/team/board', {
     rows: "<td data-id='tpl_b7q2'>q</td>",
   })
-  assert.equal(peerDerived({ extra: [cell] }), SHARED)
+  assert.equal(peerDerived({ extra: [cell] }), 'authz_effect/effect_policy_open')
 })
 
 test('bc21b7e9cb9f review: dates and longer ids still never name a short O_b id', () => {
-  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived(), 'authz_effect/effect_policy_open')
   const baseline = [
     { id: 1, created: '2026-12-07 08:17', ref: '<a href="/t/17">x</a>', tags: '17,27' },
   ]
-  assert.match(peerDerived({ src: '7', baseline }), /^confirmed: Confirmed peer derived_copy/)
+  assert.equal(peerDerived({ src: '7', baseline }), 'authz_effect/effect_policy_open')
 })

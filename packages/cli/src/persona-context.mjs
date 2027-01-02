@@ -1,10 +1,11 @@
 // What every `kovo persona` command starts from: its usage errors and human output, the server connection, the project it
 // acts on (and that project's lab), and the persona it names.
-import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
-import { readLabRecord } from './lab-boot.mjs'
+import { agentExitCode } from './agent-envelope.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveProject } from './project-resolve.mjs'
 import { resolveConnection, resolveHome } from './rpc.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -22,7 +23,7 @@ export function textEmit(ctx) {
     const print = status === 'ok' ? ctx.out : ctx.err
     print(message)
     for (const fix of fixes) print(fix.command ? `  ${fix.text}: ${fix.command}` : `  ${fix.text}`)
-    return AGENT_EXIT_CODES[status]
+    return agentExitCode('persona', status)
   }
 }
 
@@ -64,7 +65,7 @@ export function noPositionals(positionals) {
 
 export function personaRef(positionals, sub) {
   const ref = positionals[0]
-  if (!ref) throw usage(`Name the persona: kovo persona ${sub} <handle|id>.`, 'kovo persona list --json')
+  if (!ref) throw usage(`Name the persona: ${kovoCommand(['persona', sub])} <handle|id>.`, 'kovo persona list --json')
   return String(ref)
 }
 
@@ -75,7 +76,7 @@ export function pickPersona(detail, project, ref) {
   if (resolved.kind === 'unknown') {
     const known = personas.map(p => p.handle).join(', ') || 'none yet'
     throw usage(`No persona "${ref}" in project ${project.projectId} (its personas: ${known}).`,
-      `kovo persona list --project ${project.projectId} --json`)
+      kovoCommand(['persona', 'list', '--project', project.projectId, '--json']))
   }
   return resolved.personas[0]
 }

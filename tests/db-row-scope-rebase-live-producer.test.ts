@@ -36,7 +36,7 @@ import {
   type Raw,
 } from './helpers/dj-dbop-bracket.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -84,6 +84,7 @@ const port = bindLabDbSnapshotPort({
       assertSandboxRuleArgv(argv, 'lab')
       return runFakeSqlite3Cli(argv, dir, printedRows)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   },
 })
@@ -137,10 +138,10 @@ describe('live fkEdges: the declared FKs a captured table reaches upward, host-s
     ])
   })
 
-  it('a capture with no such FK carries no fkEdges member and counts nothing', async () => {
+  it('a capture with no such FK signs an empty fkEdges (the catalog was read, never unknown) and counts nothing', async () => {
     for (const table of ['widgets', 'code_only']) {
       const { capture, sealed } = await sealedRead(table, '1')
-      assert.ok(!('fkEdges' in capture), table)
+      assert.deepEqual(capture.fkEdges, [], table)
       assert.equal(sealed, 0, table)
     }
   })

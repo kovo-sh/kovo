@@ -5,7 +5,7 @@
   "description": "DJ6-G2 rejecting twin of the G11 peer derived_copy re-pin: the identical round (two equal-tier members of one tenant, a full owner-paired listing baseline, refused direct and anonymous controls, no third principal served the template), with the prober tenant label spelled with different case and surrounding whitespace, but peerIsolation is explicitly false (no host-attested peer claim). The labels normalize to one tenant, so the spelling drift must never read as a cross-tenant pair, and without the peer claim the same-tenant pair is holder custody: derived_copy must reject same_tenant_not_cross_tenant (0 FP).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

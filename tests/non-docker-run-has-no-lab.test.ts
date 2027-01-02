@@ -30,10 +30,16 @@ import { POOL_RUN, scriptedForkPool } from './helpers/lab-fork-pool-harness.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-no-lab-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+// Stubbed live runs never mark this node busy for the real merge scheduler.
+process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 const scratchDir = (): string => mkdtempSync(join(SCRATCH, 'd-'))
 
 async function hostProcess(t: TestContext): Promise<{ origin: string; port: number }> {
@@ -62,7 +68,7 @@ function checkoutsOf(t: TestContext, source: Pick<LabRunner, 'forkPortFor'>, ori
   const counted: Pick<LabRunner, 'forkPortFor'> = {
     forkPortFor: (runId, scope) => {
       const port = source.forkPortFor(runId, scope)
-      return { ...port, fork: signal => ((asked += 1), port.fork(signal)) }
+      return { ...port, fork: (signal, need) => ((asked += 1), port.fork(signal, need)) }
     },
   }
   const scope = labRunAttachScope(false, origin)
@@ -78,6 +84,7 @@ function checkoutsOf(t: TestContext, source: Pick<LabRunner, 'forkPortFor'>, ori
     checkout: () =>
       checkoutFork(core, {
         ...{ signal: t.signal, explore: false },
+        ...{ round: 1, mints: new Map(), oobMints: [], fork: newSharedRoundForkLedger() },
         clock: new ProveRoundClock(liveHostRuntime),
       }),
   }
@@ -91,6 +98,7 @@ function attachedRun(
 ) {
   const shim = dockerShim(t, topology)
   const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
     docker: (argv, signal) => shim.run(argv, signal ?? t.signal),
     stateDir: scratchDir(),
     env: { ...shim.env, [LAB_HOST_PROCESS_ORIGIN_ENV]: declared },
@@ -123,7 +131,7 @@ describe('a declared host process', () => {
     const scope = { kind: 'attach_origin', origin } as const
     const remote = attachedRun(t, 'https://app-a.example.com', NO_CONTAINERS, 'https://a.example')
     await assert.rejects(
-      async () => remote.runner.forkPortFor('run-a', scope).fork(t.signal),
+      async () => remote.runner.forkPortFor('run-a', scope).fork(t.signal, FRESH_STATE),
       /must be a loopback origin/,
     )
   })
@@ -159,7 +167,7 @@ describe('an undeclared target stays transient', () => {
     lab.sim.template = null
     const port: LabForkPort = {
       forkability: signal => lab.pool.forkability(POOL_RUN, signal),
-      fork: signal => lab.pool.fork(POOL_RUN, signal),
+      fork: (signal, need) => lab.pool.fork(POOL_RUN, signal, need),
       prewarm: signal => lab.pool.prewarm(POOL_RUN, signal),
     }
     const run = checkoutsOf(t, { forkPortFor: () => port }, 'http://127.0.0.1:3000')
@@ -220,6 +228,8 @@ process.exitCode = 1
     const { origin, port } = await hostProcess(t)
     const shim = dockerShim(t, webAt(port))
     const dir = scratchDir()
+    const admission = { HOME: join(dir, 'home'), KOVO_STATE_DIR: join(dir, 'state') }
+    admitTestRepos(admission)
     const r = await runNode(
       t,
       [
@@ -228,12 +238,13 @@ process.exitCode = 1
           '--enable-experimental-regexp-engine-on-excessive-backtracks',
         ],
         ...['--regexp-backtracks-before-fallback=10000', join(ROOT, 'scripts/cli.ts')],
-        ...['scan', '--local-lab', '--origin', origin, '--output-dir', join(dir, 'out')],
+        ...['scan', '--origin', origin, '--repo', makeTestRepo(t)],
+        ...['--output-dir', join(dir, 'out')],
       ],
       {
         ...shim.env,
         ...{ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_DATA_DIR: await operatorDataDir() },
-        ...{ KOVO_STATE_DIR: join(dir, 'state'), [LAB_HOST_PROCESS_ORIGIN_ENV]: origin },
+        ...{ ...admission, [LAB_HOST_PROCESS_ORIGIN_ENV]: origin },
       },
     )
     assert.equal(r.code, 1, r.stderr)

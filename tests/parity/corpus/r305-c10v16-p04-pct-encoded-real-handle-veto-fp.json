@@ -5,8 +5,9 @@
   "description": "FIX-C10V16-P0-4 R3-05 rejecting bypass pin. The handle-veto tokenizer now treats a raw `%XX` escape as a separator so a URL-encoded bracket parameter name (`filters%5Bdate_range%5D`) shared with a principal_b navbar link no longer reads as a victim-issued handle. The separator must not blind the veto to a real percent-encoded opaque handle: the tenant-B owner's HTML dashboard links a share URL whose token is percent-encoded (`ab%2D9f3c2d1e`, a `-` escaped as `%2D`), and the tenant-A member then reads the tenant-B document by id presenting that identically encoded token as a query value (200, victim canary) while an anonymous replay is 401. The decoded half still yields the whole handle on both sides, so the read must still reject with `intervening_share_or_grant`. Clean twin: the same read carrying only a bracket filter key the navbar also links confirms (`tests/tenancy-handle-veto-pct-escape-toks.test.ts`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

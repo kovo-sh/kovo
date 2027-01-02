@@ -6,7 +6,7 @@
   "description": "V10 kernel upgrade #2 FP bypass pin: org_a_member sends PATCH /api/orgs/org-a/members/mem_a1 with role=owner, but the server preserves member role so beforeRead (role=member) and afterRead (role=member) show zero escalation. Must fail closed with enum_role_not_escalated (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

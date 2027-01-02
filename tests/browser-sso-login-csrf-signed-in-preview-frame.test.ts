@@ -15,7 +15,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { CrossSiteWireLog } from '../src/server/core/ports/browser-witness.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -129,7 +129,11 @@ async function prove(stateBound: boolean) {
     crossSite: {
       kind: 'bound',
       open: async req => {
-        const xs = await openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => [])
+        const xs = await openCrossSiteLiveOrigin(
+          { ...req, upstreams: new Map() },
+          grant,
+          new RequestBroker(),
+        )
         if (xs.kind !== 'open') return xs
         const newPage: typeof xs.newPage = async (...args) => {
           const session = await xs.newPage(...args)

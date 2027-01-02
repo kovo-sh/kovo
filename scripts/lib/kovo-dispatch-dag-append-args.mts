@@ -4,9 +4,9 @@
  */
 import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
+import { separateFlagValue } from './dispatch-flag-value.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
-import { SYNC_KERNEL_REVIEW_REASON_FLAG } from './kovo-dispatch-sync-kernel-review.mts'
 import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
@@ -39,8 +39,12 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
   '--model': 'model',
   '--effort': 'effort',
   '--mode': 'mode',
-  [SYNC_KERNEL_REVIEW_REASON_FLAG]: 'syncKernelReviewReason',
   ...REPEAT_PATCH_FLAG_KEYS,
+}
+/** The appended job's own kernel opt-in; without one it takes the live run's. */
+const KERNEL_FLAGS: Record<string, string> = {
+  '--kernel-review': 'kernelReview',
+  '--allow-kernel': 'allowKernel',
 }
 const LIST_FLAGS: Record<string, string> = {
   '--lease': 'lease',
@@ -68,8 +72,7 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
     const flag = eq > 0 ? argv[i].slice(0, eq) : argv[i]
     const take = () => {
       if (eq > 0) return argv[i].slice(eq + 1)
-      if (i + 1 >= argv.length) throw new UsageError(`${flag} requires a value`)
-      return argv[++i]
+      return separateFlagValue(flag, argv[++i], UsageError)
     }
     // A boolean flag: bare = on; `=true` / `=false` explicit; any other `=value` is refused (never read as on).
     const bool = () => {
@@ -81,6 +84,7 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
     if (flag === APPEND_FLAG) out.target = take()
     else if (flag === '--dag') out.dagFile = take()
     else if (SINGLE_APPEND_FLAGS[flag]) out.single[SINGLE_APPEND_FLAGS[flag]] = take()
+    else if (KERNEL_FLAGS[flag]) out.single[KERNEL_FLAGS[flag]] = bool()
     else if (LIST_FLAGS[flag]) {
       const key = LIST_FLAGS[flag]
       const prev = (out.single[key] as string[] | undefined) ?? []
@@ -91,8 +95,6 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
           .map(s => s.trim())
           .filter(Boolean),
       ]
-    } else if (flag === '--sync-kernel-review') {
-      if (bool()) out.single.syncKernelReview = true // reason: validateDispatchJobs
     } else if (flag === '--no-auto-chain') out.autoChain = !bool()
     else if (flag === ANY_ROOM_FLAG) out.anyRoom = bool()
     else if (flag === '--dry-run') out.dryRun = bool()

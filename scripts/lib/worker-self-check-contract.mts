@@ -47,19 +47,7 @@ export const COORDINATOR_OWNED_CHECKS_RULE =
   '`check-kernel-review`, `check-verdict-flip`, provenance): pre-enqueue runs them on the true base, ' +
   'and the self-check already runs the TP-twin part of `check-kernel-review`.'
 
-/** Paths whose suites `scripts/sim-gate.sh` runs, and the kernel, transport and prove host those suites drive. */
-const SIM_GATE_PATH_PREFIXES: readonly string[] = Object.freeze([
-  'tests/sim/',
-  'tests/kernel-prop/',
-  'tests/chaos/',
-  'tests/stateful-sim-',
-  'src/server/kernel/',
-  'src/server/boundary/transport/',
-  'src/server/verify/coding-prove/',
-  'scripts/sim-gate.sh',
-])
-
-/** The conditional sim-gate validation step. */
-export const SIM_GATE_STEP =
-  '`bash scripts/sim-gate.sh` ONLY when the diff touches ' +
-  `${SIM_GATE_PATH_PREFIXES.map(p => `\`${p}\``).join(', ')} (skip it otherwise)`
+/** The simulation suites a session runs itself; the full simulation gate runs only at merge. */
+export const SIM_SUITE_RULE =
+  'If you edit a file under `tests/sim/`, `tests/kernel-prop/`, `tests/chaos/` or a `tests/stateful-sim-*` file, run ' +
+  'that file with `node --test`; leave the full simulation gate to the merge gate.'

@@ -13,8 +13,13 @@ import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/pr
 import { dirname, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { personaAuthKinds, personaPrivileges } from '../../../domain/persona.ts'
-import { collectRecipeRefs, containsHostMarkerLiteral } from '../../../domain/seed-recipe.ts'
+import {
+  collectRecipeRefs,
+  containsHostMarkerLiteral,
+  seedDrift,
+} from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import type { LabDbPlantStartupOutcome, LabPlantPersona } from './lab-db-plant-startup.ts'
 import {
   applySeedRecipe,
@@ -22,8 +27,9 @@ import {
   personaHeaders,
   type SeedApplyInput,
   type SeedApplyState,
-  seedDrift,
+  type SeedDrift,
 } from './seed-apply.ts'
+import { everyOk } from './seed-apply-drift.ts'
 import { type SeedVerifyReport, verifySeededState } from './seed-verify.ts'
 
 const PERSONAS_FILE = 'personas.json'
@@ -91,12 +97,7 @@ async function pathExists(path: string): Promise<boolean> {
 function principalOf(report: SeedVerifyReport, handle: string): string {
   const principal = report.principals.get(handle)
   if (principal === undefined)
-    throw seedDrift(
-      'whoami',
-      'CAPTURE_UNRESOLVED',
-      `$.personas[${handle}]`,
-      'persona has no verified principal',
-    )
+    throw new Error(`lab seed: persona ${handle} was verified without a principal`)
   return principal
 }
 
@@ -104,7 +105,13 @@ function buildManifest(
   state: SeedApplyState,
   report: SeedVerifyReport,
   bootGenerationId: string,
-): SeedManifest {
+): Result<SeedManifest, SeedDrift> {
+  const paths = everyOk(state.recipe.objects, ({ readback }, i) =>
+    interpolate(state, readback.path, `$.objects[${i}].readback.path`, 'owner_readback', {
+      ...{ kind: 'persona', handle: readback.as },
+    }),
+  )
+  if (isErr(paths)) return paths
   const manifest: SeedManifest = {
     version: 1,
     bootGenerationId,
@@ -127,25 +134,19 @@ function buildManifest(
       readback: {
         as: o.readback.as,
         method: o.readback.method,
-        path: interpolate(
-          state,
-          o.readback.path,
-          `$.objects[${i}].readback.path`,
-          'owner_readback',
-          { kind: 'persona', handle: o.readback.as },
-        ),
+        path: paths.value[i] ?? '',
       },
     })),
     counters: { ...state.counters, ...report.counters },
   }
   if (containsHostMarkerLiteral(manifest))
-    throw seedDrift(
+    return seedDrift(
       'secret_leak',
       'MANIFEST_MARKER_LEAK',
       '$manifest',
       'a host marker would reach seed-manifest.json',
     )
-  return manifest
+  return ok(manifest)
 }
 
 /** Host-custody `personas.json`: minted credentials, live jars/headers, and the private canary ledger. */
@@ -153,7 +154,7 @@ function buildPersonasFile(
   state: SeedApplyState,
   report: SeedVerifyReport,
   bootGenerationId: string,
-): unknown {
+): Result<unknown, SeedDrift> {
   const owners = new Map(state.recipe.objects.map(o => [o.slug, o.ownerHandle]))
   const canaries = new Map<
     string,
@@ -165,19 +166,11 @@ function buildPersonasFile(
     const canary = state.minted.get(ref.raw)
     const ownerHandle = owners.get(slug)
     if (canary === undefined || ownerHandle === undefined)
-      throw seedDrift(
-        'canary_partition',
-        'REF_UNRESOLVED',
-        '$personas.canaries',
-        `canary ${slug} was not minted`,
-      )
+      throw new Error(`lab seed: canary ${slug} of a checked recipe was not minted`)
     canaries.set(ref.raw, { tenant, slug, ownerHandle, canary })
   }
-  return {
-    version: 1,
-    bootGenerationId,
-    recipeSha256: state.recipeSha256,
-    personas: state.recipe.personas.map(p => ({
+  const personas = everyOk(state.recipe.personas, p =>
+    mapResult(personaHeaders(state, p.handle, 'strict', 'whoami'), headers => ({
       handle: p.handle,
       roleLabel: p.roleLabel,
       authKind: p.authKind,
@@ -191,21 +184,25 @@ function buildPersonasFile(
           value,
         }),
       ),
-      headers: personaHeaders(state, p.handle, 'strict', 'whoami'),
+      headers,
       secret: state.minted.get(`$ref(mint:secret:${p.handle})`) ?? null,
       email: state.minted.get(`$ref(mint:email:${p.handle})`) ?? null,
     })),
-    canaries: [...canaries.values()],
-  }
+  )
+  const { recipeSha256 } = state
+  return mapResult(personas, seeded => ({
+    ...{ version: 1, bootGenerationId, recipeSha256 },
+    ...{ personas: seeded, canaries: [...canaries.values()] },
+  }))
 }
 
 /** Stages every file `0600` in a `0700` sibling directory, then publishes the whole generation with one rename. */
 async function publishGeneration(
   dir: string,
   files: ReadonlyArray<readonly [string, string | Buffer]>,
-): Promise<void> {
+): Promise<Result<void, SeedDrift>> {
   if (await pathExists(dir))
-    throw seedDrift('pin', 'GENERATION_EXISTS', dir, 'generation already published')
+    return seedDrift('pin', 'GENERATION_EXISTS', dir, 'generation already published')
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 })
   const staging = `${dir}.staging-${randomBytes(6).toString('hex')}`
   await mkdir(staging, { mode: 0o700 })
@@ -216,6 +213,7 @@ async function publishGeneration(
       await chmod(path, 0o600)
     }
     await rename(staging, dir)
+    return ok(undefined)
   } catch (err) {
     await rm(staging, { recursive: true, force: true })
     throw err
@@ -226,43 +224,51 @@ async function publishGeneration(
 export async function readSeedManifest(
   generationDir: string,
   bootGenerationId: string,
-): Promise<SeedManifest> {
+): Promise<Result<SeedManifest, SeedDrift>> {
   const text = await readFile(join(generationDir, MANIFEST_FILE), 'utf8')
   const manifest = manifestSchema.parse(JSON.parse(text) as unknown)
   if (manifest.bootGenerationId !== bootGenerationId)
-    throw seedDrift(
+    return seedDrift(
       'pin',
       'GENERATION_MISMATCH',
       generationDir,
       'seed manifest belongs to a different lab boot',
     )
-  return manifest
+  return ok(manifest)
 }
 
-/** Apply -> verify -> atomic publish. Throws typed `SEED_RECIPE_DRIFT` with zero files written on any failure. */
+/** Apply -> verify -> atomic publish. Zero files are written on any failure. */
 export async function runLabSeedGeneration(
   input: LabSeedGenerationInput,
-): Promise<LabSeedGeneration> {
+): Promise<Result<LabSeedGeneration, SeedDrift>> {
   const generationDir = resolve(input.generationDir)
   if (resolve(input.extHostStatePath).startsWith(`${generationDir}${sep}`))
     throw new Error('lab seed: extHostStatePath must live outside the generation directory')
   if (await pathExists(generationDir))
-    throw seedDrift('pin', 'GENERATION_EXISTS', generationDir, 'generation already published')
-  const state = await applySeedRecipe(input)
-  const report = await verifySeededState(state)
+    return seedDrift('pin', 'GENERATION_EXISTS', generationDir, 'generation already published')
+  const applied = await applySeedRecipe(input)
+  if (isErr(applied)) return applied
+  const state = applied.value
+  const verified = await verifySeededState(state)
+  if (isErr(verified)) return verified
+  const report = verified.value
   const manifest = buildManifest(state, report, input.bootGenerationId)
+  if (isErr(manifest)) return manifest
   const personas = buildPersonasFile(state, report, input.bootGenerationId)
+  if (isErr(personas)) return personas
   await input.extHost.persist()
   const extHostState = await readFile(input.extHostStatePath)
-  await publishGeneration(generationDir, [
-    [PERSONAS_FILE, JSON.stringify(personas)],
-    [MANIFEST_FILE, JSON.stringify(manifest)],
+  const published = await publishGeneration(generationDir, [
+    [PERSONAS_FILE, JSON.stringify(personas.value)],
+    [MANIFEST_FILE, JSON.stringify(manifest.value)],
     [EXT_HOST_STATE_FILE, extHostState],
   ])
-  return {
+  if (isErr(published)) return published
+  const readBack = await readSeedManifest(generationDir, input.bootGenerationId)
+  return mapResult(readBack, seeded => ({
     generationDir,
-    manifest: await readSeedManifest(generationDir, input.bootGenerationId),
-    counters: manifest.counters,
+    manifest: seeded,
+    counters: manifest.value.counters,
     captures: new Map(state.captures),
     plantPersonas: state.recipe.personas.map(p => ({
       handle: p.handle,
@@ -272,7 +278,7 @@ export async function runLabSeedGeneration(
         principalOf(report, p.handle),
       ].filter(v => v.length > 0),
     })),
-  }
+  }))
 }
 
 const dbPlantedCustodySchema = z.looseObject({
@@ -297,21 +303,11 @@ export async function publishDbPlantedCanaries(
   const path = join(generationDir, PERSONAS_FILE)
   const custody = dbPlantedCustodySchema.parse(JSON.parse(await readFile(path, 'utf8')) as unknown)
   if (custody.bootGenerationId !== bootGenerationId)
-    throw seedDrift(
-      'pin',
-      'GENERATION_MISMATCH',
-      path,
-      'personas.json belongs to a different lab boot',
-    )
+    throw new Error(`GENERATION_MISMATCH at ${path}: personas.json belongs to a different lab boot`)
   const tenantOf = new Map(custody.personas.map(p => [p.handle, p.tenantRef]))
   const planted = [...outcome.plantedRowsByPersona].flatMap(([ownerHandle, rows]) => {
     if (!tenantOf.has(ownerHandle))
-      throw seedDrift(
-        'canary_partition',
-        'REF_UNRESOLVED',
-        path,
-        `planted owner ${ownerHandle} is not seeded`,
-      )
+      throw new Error(`REF_UNRESOLVED at ${path}: planted owner ${ownerHandle} is not seeded`)
     // The host-attested row handle rides whole with the marker (no field dropped): the scan-time reader vaults it.
     return rows.map(({ plaintext: canary, ...row }) => ({
       provenance: 'db_plant' as const,
@@ -358,7 +354,7 @@ export interface LabVolumeCloneSwap {
   cloneVolume(baseline: string): Promise<string>
   /** Boots the patched container on `volume`; removes its own container on failure. */
   rebuild(volume: string): Promise<void>
-  /** Restarts the previous container on `liveVolume` (failed-swap rollback). */
+  /** Restarts the previous container on `liveVolume` and waits until it answers (failed-swap rollback). */
   resume(): Promise<void>
   /** Removes the previous (stopped) container after a successful swap, so its trial volume can be discarded. */
   retirePrevious(): Promise<void>

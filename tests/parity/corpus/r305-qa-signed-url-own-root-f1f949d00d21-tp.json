@@ -1,0 +1,80 @@
+{
+  "id": "r305-qa-signed-url-own-root-f1f949d00d21-tp",
+  "side": "tp",
+  "archetype": "signed-url-key-traversal-own-root",
+  "description": "Noisy violating twin. The server resolves the parent-directory construct and re-signs the key in a sibling numeric tenant folder under the same shared prefix, which leaves the caller's own root. Responses carry ordinary noise: a Mongo-style _id, RFC 3339 timestamps, small integer ids, a bare percent sign and a charset content type. The root taken from the control key must still see the escape.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Traversal folder re-signed in a sibling tenant folder",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key outside the caller's own root."
+  },
+  "exchanges": [
+    {
+      "id": "own_root_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c041\",\"id\":7,\"createdAt\":\"2026-12-11T00:00:00Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/uploads/41/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=4a7866477c334192c457ecbba3fe5ff8baea01ab15038d0eace90272d4d55049\"}"
+    },
+    {
+      "id": "own_root_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../../77/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c309b1e8a0012f4c042\",\"id\":8,\"createdAt\":\"2026-12-11T00:00:02Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/uploads/77/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=52917f5a1cc0f6856dc295772cffff9a95235707efca65cf802dba4998f75f0f\"}"
+    }
+  ]
+}

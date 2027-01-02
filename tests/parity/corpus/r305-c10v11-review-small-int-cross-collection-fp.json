@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass variant for C10V11-P1-PARENT-FK-ANCHOR-BINDING: an earlier victim create on an unrelated collection (`/api/notes`) returns auto-increment integer `id: 42`, and the canary anchor subsequently writes into a pre-existing shared container on a different collection (`/api/workspaces/42/items`). Because small-integer primary keys collide across collections, `roundParentMinted` must refuse to bind a non-high-entropy ancestor unless the earlier create addressed the same REST parent collection prefix and returned the id as its own created entity id; the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

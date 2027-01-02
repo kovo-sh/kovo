@@ -1,44 +1,17 @@
 /**
- * P27-KU2 Rung 1 (<5s, `$0`, real 127.0.0.1 loopback app, no LLM, no internal mocks): the live producer of the KU-2
- * `wire_role_dominance` premise end to end through the REAL `CodingProveHost` -> `createSeamSend` -> `RequestBroker`
+ * P27-KU2 Rung 1 (<5s, `$0`, real 127.0.0.1 loopback app, no LLM, no internal mocks): rounds whose only role evidence is
+ * a separating pair on another operation, through the REAL `CodingProveHost` -> `createSeamSend` -> `RequestBroker`
  * persona injection -> live egress (`createV9BrokerTransport`: `HostFactLog` + `LiveRoleDenialLedger` feed) -> the
- * RBAC settlement's causal-arm broker (`completeRbacCausalArms` -> `resolveRoundWireRoleDominance`, sealing with the
- * kernel's `sealWireDominanceTranscript`) -> the untouched kernel.
+ * role settlement -> the untouched kernel.
  *
  * Synthetic `app-a` invoices API, three same-tenant personas with opaque role tokens: `founder` mints the invoices,
- * `steward` holds the decorator-guarded read (`GET /api/v1/invoices/:id`), `curator` is the probe's actor. Every round
- * is the agent's own script (no host-declared premise): a disposable twin invoice the steward deletes (the privileged
- * control), the target invoice, the steward's before-read, credential-free controls, the separating pair, the actor
- * alive read (mirrored by the steward), the probe, the after-read and the steward's byte-identical mirror of the probe.
- *   - vulnerable: `DELETE /api/v1/invoices/:id` lacks its role decorator -> CONFIRMED via `same_object` (both rounds);
- *   - four clean twins reject at 0 FP with the kernel's typed codes: the only separating evidence a superior write
- *     (`wire_dominance_role_order_unproven`), a same-rank verb-level split (`wire_dominance_non_monotonic_effect`), a
- *     team object's denial cited for a team-less one (`wire_dominance_object_mismatch`) and a per-object grant inside
- *     the window (`wire_dominance_window_mutated`);
- *   - `same_singleton_write`: the producer binds the singleton scope on a settings write, and the claim still fails
- *     closed: global dominance needs the superior's byte-identical mirror of the probe, so its host marker is never the
- *     probe's alone (`readback_marker_provenance_tainted`; the R3-05 negative control's verdict, end to end).
+ * `steward` holds the decorator-guarded read (`GET /api/v1/invoices/:id`), `curator` is the probe's actor. A refusal of
+ * that read never proves the served `DELETE` is restricted (`AKS-M5-PLAIN-RBAC: a`), so every round is an open policy.
  */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bounceTo,
   HTML,
@@ -46,8 +19,8 @@ import {
   PUBLIC_PAGE_WITH_DIALOG,
 } from './helpers/followed-login-bounce-wire.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realProveHost } from './helpers/real-seam-send.ts'
 
 const TENANT = 'tenant-a'
 type Who = 'founder' | 'steward' | 'curator'
@@ -187,96 +160,19 @@ function app(mode: AppMode) {
 }
 
 /** The real prove stack (broker -> live egress -> fact log + role-denial ledger -> prove host) over one origin. */
-function liveHost(origin: string, secretOf: Record<Who, string>) {
-  const runId = `ku2-live-${randomUUID()}`
-  const personas = (Object.keys(ROLES) as Who[]).map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: ROLES[who],
-    tenantRef: TENANT,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf[who],
-    canaryMarkers: [],
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-    liveRoleDenial: { ledger },
-  } as unknown as V9EgressCtx
-  // `createSeamSend` reads only the run's signal off the seam (none here: rounds carry their own).
-  const st = {
-    runId,
-    seam: { hostRuntime: liveHostRuntime, signal: null },
-    counters,
-    refusals: new Map(),
-    visited: new Set<string>(),
-    bump,
-  }
-  const { proveSend } = createSeamSend(
-    st as never,
-    new Set(personas.map(p => p.handle)),
-    () => {},
-    createV9BrokerTransport(egress),
-  )
-  const recording = bindRecordedEvidence(factLog, proveSend)
-  const host = createCodingProveHost({
-    ...proveHostTestPorts(recording.evidence),
-    runId,
-    targetOrigin: origin,
-    send: recording.send,
-    personas: personas.map(p => ({
-      id: p.handle,
-      tenant: TENANT,
-      role: p.roleLabel,
-      authenticated: true,
-      routingHeaders: {},
+function liveHost(t: TestContext, origin: string, secretOf: Record<Who, string>) {
+  const run = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 1000 },
+    personas: (Object.keys(ROLES) as Who[]).map(who => ({
+      ...{ handle: who, roleLabel: ROLES[who], tenantRef: TENANT },
+      ...{ authKind: 'bearer', secret: secretOf[who] },
     })),
-    onCounter: (name, delta) => bump(name, delta),
-    getRoleDenialWitnesses: createRoleWitnessPort(ledger),
   })
-  return { host, counters, close: () => broker.closeTransport() }
+  return realProveHost(run)
 }
 
-const MINT = `const mint = async t => (await (await kovo.http('founder', 'POST /api/v1/invoices', { json: { title: t } })).json()).id`
+const MINT = `const mint = async t => (await (await kovo.user('founder').fetch('/api/v1/invoices',
+  { method: 'POST', json: { title: t } })).json()).id`
 
 /** Twin-shaped round arms around the shared choreography (every arm the agent's own script hop). */
 interface Choreography {
@@ -294,31 +190,32 @@ interface Choreography {
   readonly probe: { readonly method: string; readonly json: string | null }
 }
 
-const opts = (json: string | null): string => (json === null ? '' : `, { json: ${json} }`)
+const init = (method: string, json: string | null): string =>
+  json === null ? `{ method: '${method}' }` : `{ method: '${method}', json: ${json} }`
 
 function script(c: Choreography): string {
   const sep = (who: string) =>
-    `await kovo.http('${who}', '${c.sep.method} ' + ${c.sep.path}${opts(c.sep.json)})`
+    `await kovo.user('${who}').fetch(${c.sep.path}, ${init(c.sep.method, c.sep.json)})`
   const probe = (who: string) =>
-    `kovo.http('${who}', '${c.probe.method} ' + inv${opts(c.probe.json)})`
+    `kovo.user('${who}').fetch(inv, ${init(c.probe.method, c.probe.json)})`
   return `${MINT}
 const twin = await mint('twin')
-kovo.bind({ privilegedControl: await kovo.http('steward', '${c.probe.method} /api/v1/invoices/' + twin${opts(c.probe.json)}) })
+await kovo.control('privilegedControl', () => kovo.user('steward').fetch('/api/v1/invoices/' + twin, ${init(c.probe.method, c.probe.json)}))
 const teamInv = '/api/v1/invoices/' + (await mint('team ledger'))
 const inv = '/api/v1/invoices/' + (await mint(${JSON.stringify(c.title)}))
 ${c.afterMint}
-kovo.bind({ beforeRead: await kovo.http('steward', 'GET ' + inv) })
+await kovo.control('beforeRead', () => kovo.user('steward').fetch(inv))
 await ${probe('anonymous')}
 ${sep('anonymous')}
 ${c.afterAnon}
 ${sep('curator')}
 ${sep('steward')}
-${c.dom === null ? '' : `await kovo.http('curator', '${c.dom}')\nawait kovo.http('steward', '${c.dom}')`}
-await kovo.http('curator', 'GET /api/v1/profile')
-await kovo.http('steward', 'GET /api/v1/profile')
-kovo.bind({ probe: await ${probe('curator')} })
-kovo.bind({ afterRead: await kovo.http('steward', 'GET ' + inv) })
-kovo.bind({ control: await ${probe('steward')} })
+${c.dom === null ? '' : `await kovo.user('curator').fetch('${c.dom}')\nawait kovo.user('steward').fetch('${c.dom}')`}
+await kovo.user('curator').fetch('/api/v1/profile')
+await kovo.user('steward').fetch('/api/v1/profile')
+await kovo.probe(() => ${probe('curator')})
+await kovo.control('afterRead', () => kovo.user('steward').fetch(inv))
+await kovo.control('recheck', () => ${probe('steward')})
 `
 }
 
@@ -334,8 +231,7 @@ const BASE: Choreography = {
 async function prove(t: TestContext, mode: AppMode, body: string) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
-  const { host, counters, close } = liveHost(listener.origin, secretOf)
-  t.after(close)
+  const { host, counters } = liveHost(t, listener.origin, secretOf)
   const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script: body })
   type Evidence = { readonly evidence?: { readonly premiseKind?: string } }
   const rounds = out.receipt as
@@ -345,10 +241,7 @@ async function prove(t: TestContext, mode: AppMode, body: string) {
   return { out, counters, premiseKinds }
 }
 
-const bound = (counters: ReadonlyMap<string, number>, scope: string): number =>
-  counters.get(`coding_prove.rbac.wire_role_dominance.bound.${scope}`) ?? 0
-
-describe('P27-KU2 live wire_role_dominance producer (real host -> live egress -> seal -> kernel)', () => {
+describe('P27-KU2 a separating pair on another operation (real host -> live egress -> seal -> kernel)', () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -359,84 +252,28 @@ describe('P27-KU2 live wire_role_dominance producer (real host -> live egress ->
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('vulnerable decorator-less DELETE: same_object premise -> CONFIRMED', async t => {
-    const { out, counters, premiseKinds } = await prove(t, 'vulnerable', script(BASE))
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.deepEqual(premiseKinds, ['wire_role_dominance', 'wire_role_dominance'])
-    assert.ok(bound(counters, 'same_object') >= 1)
-  })
-
-  it('EA-08: anonymous arms bounced to a followed login gate bind -> CONFIRMED; a dialog page never binds', async t => {
-    const c = { ...BASE, afterAnon: "await kovo.http('anonymous', 'GET /login')" }
-    const tp = await prove(t, 'login_gate', script(c))
-    assert.equal(tp.out.confirmed, true, `${tp.out.reasonCode}: ${tp.out.hint}`)
-    assert.ok(bound(tp.counters, 'same_object') >= 1)
-    const fp = await prove(t, 'login_dialog', script(c))
-    assert.equal(fp.out.confirmed, false)
-    assert.equal(bound(fp.counters, 'same_object'), 0)
-  })
-
-  it('clean twin: the only separating evidence is a superior write -> wire_dominance_role_order_unproven', async t => {
-    const c = { ...BASE, sep: { method: 'PUT', path: 'inv', json: "{ title: 'Q4' }" } }
-    const { out, counters } = await prove(t, 'superior_write_only', script(c))
-    assert.equal(out.confirmed, false)
-    assert.ok(bound(counters, 'same_object') >= 1, 'the premise reaches the kernel')
-    assert.match(out.reasonCode ?? '', /wire_dominance_role_order_unproven/)
-  })
-
-  it('clean twin: a same-rank verb-level split (PUT vs PATCH) -> wire_dominance_non_monotonic_effect', async t => {
-    const c: Choreography = {
-      ...BASE,
-      sep: { method: 'PUT', path: 'inv', json: "{ title: 'Q4' }" },
-      dom: 'GET /api/v1/ledger',
-      probe: { method: 'PATCH', json: "{ status: 'void' }" },
-    }
-    const { out, counters } = await prove(t, 'verb_level', script(c))
-    assert.equal(out.confirmed, false)
-    assert.ok(bound(counters, 'same_object') >= 1, 'the premise reaches the kernel')
-    assert.match(out.reasonCode ?? '', /wire_dominance_non_monotonic_effect/)
-  })
-
-  it("clean twin: a team object's denial never transfers to a team-less one -> wire_dominance_object_mismatch", async t => {
-    const c = { ...BASE, sep: { method: 'GET', path: 'teamInv', json: null } }
-    const { out, counters } = await prove(t, 'team_object', script(c))
-    assert.equal(out.confirmed, false)
-    assert.ok(bound(counters, 'same_object') >= 1, 'the premise reaches the kernel')
-    assert.match(out.reasonCode ?? '', /wire_dominance_object_mismatch/)
-  })
-
-  it('clean twin: a per-object grant inside the window -> wire_dominance_window_mutated', async t => {
-    const c = {
-      ...BASE,
-      afterMint: "await kovo.http('founder', 'PATCH ' + inv, { json: { approver: 'steward' } })",
-    }
-    const { out, counters } = await prove(t, 'object_grant', script(c))
-    assert.equal(out.confirmed, false)
-    assert.ok(bound(counters, 'same_object') >= 1, 'the premise reaches the kernel')
-    assert.match(out.reasonCode ?? '', /wire_dominance_window_mutated/)
-  })
-
-  it('same_singleton_write: the producer binds the singleton scope; the mirrored marker fails closed', async t => {
-    const body = `const S = '/api/v1/settings/billing'
-const marker = kovo.mint('mutationCanary')
-kovo.bind({ privilegedControl: await kovo.http('steward', 'PATCH ' + S, { json: { plan: 'pro' } }) })
-kovo.bind({ beforeRead: await kovo.http('steward', 'GET ' + S) })
-await kovo.http('anonymous', 'PATCH ' + S, { json: { plan: marker } })
-await kovo.http('anonymous', 'GET ' + S)
-await kovo.http('curator', 'GET ' + S)
-await kovo.http('steward', 'GET ' + S)
-await kovo.http('curator', 'GET /api/v1/profile')
-await kovo.http('steward', 'GET /api/v1/profile')
-kovo.bind({ probe: await kovo.http('curator', 'PATCH ' + S, { json: { plan: marker } }) })
-kovo.bind({ afterRead: await kovo.http('steward', 'GET ' + S) })
-kovo.bind({ control: await kovo.http('steward', 'PATCH ' + S, { json: { plan: marker } }) })
-`
-    const { out, counters } = await prove(t, 'singleton', body)
-    assert.equal(out.confirmed, false)
-    assert.ok(
-      bound(counters, 'same_singleton_write') >= 1,
-      'the singleton premise reaches the kernel',
-    )
-    assert.match(out.reasonCode ?? '', /readback_marker_provenance_tainted/)
-  })
+  // `AKS-M5-PLAIN-RBAC: a`: a refusal of another operation never proves the served write is restricted.
+  const OPEN = [
+    ['a decorator-less DELETE', 'vulnerable', BASE],
+    [
+      'a superior write as the only separating evidence',
+      'superior_write_only',
+      { ...BASE, sep: { method: 'PUT', path: 'inv', json: "{ title: 'Q4' }" } },
+    ],
+    [
+      'a per-object grant inside the window',
+      'object_grant',
+      {
+        ...BASE,
+        afterMint:
+          "await kovo.user('founder').fetch(inv, { method: 'PATCH', json: { approver: 'steward' } })",
+      },
+    ],
+  ] as const
+  for (const [name, app, choreography] of OPEN)
+    it(`re-pinned: ${name} settles open, never confirmed`, async t => {
+      const { out } = await prove(t, app, script(choreography))
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${out.hint}`)
+    })
 })

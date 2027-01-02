@@ -5,10 +5,8 @@
   "description": "Cycle2 L3 PR-1 rejecting clean twin (R3-05): `prj_a` is never minted inside the transcript (a pre-existing id the requester supplies first), yet every served read echoes it as an exact JSON leaf. With no attested minter the producer falls back to `same_singleton_write`, whose arm checks no minter: an echoed path value is a wire object, never a singleton, so the premise rejects `wire_dominance_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

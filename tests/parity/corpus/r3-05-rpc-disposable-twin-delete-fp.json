@@ -5,8 +5,7 @@
   "description": "R3-05 F6 rejecting FP (intra_tenant_rbac_bfla): the tRPC probe deletes a project, but the privileged control runs a different procedure (team.delete) on a twin, so it never proves the admin can perform the probed RPC delete. rpcTwinPins carry the oracle-level rejecting FP pins (multi-field body drift, cross-operation RPC delete, client-chosen body id, same-entity collision) plus the confirming clean tRPC disposable-twin TP.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

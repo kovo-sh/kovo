@@ -9,7 +9,7 @@
  * Real `RequestBroker` over an in-process transport + public-address resolver stub (< 5s, no network).
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
@@ -18,7 +18,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -30,6 +29,9 @@ import {
 } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { SOURCE_REPO_DIR, mountSourceRepo } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 const ORIGIN = 'https://app.retest-round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -115,33 +117,40 @@ function artifactOf(grant: Grant, proof: { oracle: string; mode: string; script:
   } as Parameters<typeof buildPersistedProveArtifact>[0])
 }
 
-async function replayRetest(h: ReturnType<typeof harness>, artifact: PersistedProveArtifact) {
-  const row = proveArtifactStorageRow(artifact)
+async function replayRetest(
+  t: TestContext,
+  h: ReturnType<typeof harness>,
+  artifact: PersistedProveArtifact,
+) {
+  const [runId, findingId] = ['retest-round-jar', 'finding-round-jar']
+  const { store: storage, projectId } = realRunStore(close => t.after(close), { runs: [runId] })
+  mountSourceRepo(storage.directory, projectId)
+  storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   return retestPersistedProveArtifact({
     spec: { kind: 'http_chain', origin: ORIGIN, steps: [] },
     broker: h.broker,
     grant: h.grant,
     signal: AbortSignal.timeout(4_000),
-    storage: { findingsRepo: { proveArtifact: () => row } } as unknown as Store,
-    runId: 'retest-round-jar',
+    storage,
+    runId,
     assignmentId: 'a1',
-    findingId: 'finding-round-jar',
+    findingId,
+    reposDir: projectReposDir(storage.directory, projectId),
   })
 }
 
 const PROBE_SCRIPT = `
-await kovo.diff({ probe: () => kovo.http('alice', '/api/items') })
-kovo.bind({ benignControl: await kovo.http('alice', '/api/profile') })
+await kovo.probe(() => kovo.user('alice').fetch('/api/items'))
+await kovo.control('benignControl', () => kovo.user('alice').fetch('/api/profile'))
 `
 
 const REVOCATION_SCRIPT = `
-kovo.bind({ params: { revocationKind: 'logout' } })
-kovo.bind({ baselineAuthRead: await kovo.http('alice', '/api/me') })
-kovo.bind({ effectBefore: await kovo.http('alice', '/api/settings') })
-kovo.bind({ revocationEvent: await kovo.http('alice', '/logout', { method: 'POST', json: {} }) })
-kovo.bind({ effectAfter: await kovo.http('alice', '/api/settings') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/api/me') })
-kovo.bind({ postRevokeReplay: await kovo.http('alice', '/api/me') })
+await kovo.control('baselineAuthRead', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('effectBefore', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('revocationEvent', () => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }))
+await kovo.control('effectAfter', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/api/me'))
+await kovo.control('postRevokeReplay', () => kovo.user('alice').fetch('/api/me'))
 `
 
 const JAR_HANDLE = /^jar-[0-9a-f]{28}$/
@@ -155,7 +164,7 @@ describe('retest transports share the live seam round session handle', () => {
       mode: 'archive_entry_traversal',
       script: PROBE_SCRIPT,
     })
-    const out = await replayRetest(h, artifact)
+    const out = await replayRetest(t, h, artifact)
     assert.ok(out, 'artifact loaded')
     const roundSessions = h.sessions.filter((s): s is string => s !== undefined)
     assert.ok(roundSessions.length > 0, `retest sent round-scoped hops: ${JSON.stringify(h.wire)}`)
@@ -174,7 +183,7 @@ describe('retest transports share the live seam round session handle', () => {
       mode: 'same_surface_reuse',
       script: REVOCATION_SCRIPT,
     })
-    assert.ok(await replayRetest(h, artifact), 'artifact loaded')
+    assert.ok(await replayRetest(t, h, artifact), 'artifact loaded')
     assert.ok(h.mints.length >= 1, 'the revocation round minted an isolated upstream session')
     const logouts = h.wire.filter(w => w.path === '/logout')
     assert.ok(logouts.length >= 1)
@@ -197,7 +206,7 @@ describe('retest transports share the live seam round session handle', () => {
       broker: h.broker,
       grant: h.grant,
       artifact,
-      sanitizedRepoDir: null,
+      sanitizedRepoDir: SOURCE_REPO_DIR,
     })
     const signal = AbortSignal.timeout(4_000)
     for (const session of ['r1:1', 'r2:2']) {

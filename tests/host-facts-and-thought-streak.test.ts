@@ -20,7 +20,6 @@ const promptOf = (kind: SwarmSessionKind): string =>
     {
       allowedOrigins: ['https://app-a.test'],
       personas: [],
-      repo: null,
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     },
@@ -35,7 +34,10 @@ describe('WorkerTurnShape: thinking-only turns report thought_only_streak', () =
     for (let i = 1; i <= SWARM_EMPTY_RESPONSE_RETRIES + 3; i += 1) {
       t.noteTurn(thought)
       const turn = t.textOnlyTurn()
-      assert.deepEqual(turn, { kind: 'retry', notice: `[host notice] thought_only_streak=${i}` })
+      assert.deepEqual(turn, {
+        kind: 'thought_only',
+        notice: `[host notice] thought_only_streak=${i}`,
+      })
       assert.ok(!turn.notice.includes('Empty response'))
     }
   })
@@ -47,7 +49,7 @@ describe('WorkerTurnShape: thinking-only turns report thought_only_streak', () =
     t.noteTurn({ text: '', toolCalls: [{}] })
     t.noteTurn(thought)
     assert.deepEqual(t.textOnlyTurn(), {
-      kind: 'retry',
+      kind: 'thought_only',
       notice: '[host notice] thought_only_streak=1',
     })
     t.noteTurn(empty)
@@ -72,7 +74,7 @@ describe('WorkerTurnShape: thinking-only turns report thought_only_streak', () =
 
 describe('child static heads', () => {
   it('carry no per-worker activity-tail legend', () => {
-    for (const kind of ['root', 'child_verify'] as const)
+    for (const kind of ['root', 'child_prover'] as const)
       assert.ok(!promptOf(kind).includes('raw activity facts'), kind)
   })
 })

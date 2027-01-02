@@ -5,8 +5,9 @@
   "description": "An authenticated author creates a post with a predictable sequential id. The anonymous setup-operation denial and a named non-victim tenant's denial of the post were both sent to the probe's origin but with an explicit Host naming another virtual host (a gateway default vhost that refuses everything). The item route serves posts publicly by design, so the anonymous probe returns the fresh canary. Another vhost's blanket refusal proves nothing about this object, so the CWE-306 `unauthenticated_private_canary` path must reject with `missing_same_operation_denied_control`. Clean twin (the same denials on the probe's own Host authority) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

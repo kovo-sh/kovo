@@ -1,0 +1,129 @@
+{
+  "id": "r305-unrecorded-anonymous-body-7ac8b851aa35-fp",
+  "side": "fp",
+  "source": "kernel_review_hardening",
+  "archetype": "r3-05-unrecorded-anonymous-body-public-2xx",
+  "description": "R3-05 review of the unread-anonymous-copy fix: the document is public, and the host recorded the credentialless 200 of the same target with no response body and no broker cut mark. An unrecorded body is not an observed empty one, so it cannot prove another representation and the public_or_anon_equivalent_2xx veto holds. TP twins (an observed empty body, a refusal, another document): tests/clean-twin-unread-anonymous-copy-707c9f21956a.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Public document read by a non-owner member",
+    "impact": "Non-vulnerable: the document is served to anyone, with or without a credential.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Public document read by a non-owner member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ksm-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ksm-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "helper_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_55120\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}",
+      "requestJson": {
+        "title": "Roadmap"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_55120",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_55120",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"doc\":{\"id\":\"doc_55120\",\"title\":\"Roadmap\",\"folder\":\"planning\",\"content\":\"Unreleased Q3 roadmap: migrate billing to the new ledger and sunset the legacy plan tiers.\"}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_55120",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-UNRECORDED-ANONYMOUS-BODY-7AC8B851AA35-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "claimedDelta": "GET /api/v1/docs/doc_55120 returned the private document content of a document created by helper_a to member_a after a 403 control."
+  }
+}

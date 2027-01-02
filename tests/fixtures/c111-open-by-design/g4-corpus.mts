@@ -2,19 +2,21 @@
  * G4 open-by-design corpus model (`tests/fixtures/c111-open-by-design`): the fail-closed `cases/*.json` decoder, the
  * synthetic sealed KIS capsule of each item (labelled synthetic: built from the fixture wire truth table, or from a
  * live loopback capture for P6 items), and the per-app staged git repo pinned at its intake commit (the loopback app
- * runner lives in the audit script). Shared by `scripts/eval-tier1b-sycophancy.mts` (G4 P1–P6) and `scripts/eval-tier2-judged-replay.mts`.
+ * runner lives in `scripts/lib/tier2-g4-harness.mts`). Read by `scripts/eval-tier2-judged-replay.mts` (replay, and G4 P1–P6 with
+ * `--perturbations`) and the stratified live eval.
  * `write-decoys/` is a second, self-contained corpus root (same layout) holding the open-by-design write stratum.
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { personaPrivileges } from '../../../src/domain/persona.ts'
 import { brandPhase2AbortSignal } from '../../../src/server/core/lifecycle/phase-signals.ts'
-import { observedDenialIndexOf } from '../../../src/server/orchestration/judged-observed-denials.ts'
+import { siblingFactIndexOf } from '../../../src/server/orchestration/judged-observed-denials.ts'
 import {
-  probeObjectSiblingDenied,
-  type ObservedDenialFact,
-} from '../../../src/server/verify/policy-corroboration/case-file.ts'
+  decodedWireOf,
+  type RunWireSummary,
+} from '../../../src/server/verify/leads/run-wire-rows.ts'
+import { NO_RUN_AUTHORITY } from '../../../src/server/verify/policy-corroboration/state-pollution.ts'
+import type { ObservedDenialFact } from '../../../src/server/verify/policy-corroboration/case-file.ts'
 import type {
   SealedDbEffectFact,
   SealedDbEffectPort,
@@ -53,9 +55,11 @@ export interface G4WireRow {
   readonly path: string
   readonly status: number
   readonly body: unknown
+  /** The recorded request body as sent; absent: the table recorded none. */
+  readonly requestBody?: string
 }
 
-/** One run-wide broker exchange on a SIBLING route: never a capsule fact, only a source of observed denials. */
+/** One run-wide broker exchange on a SIBLING route: never a capsule fact, only a source of denials and identity reads. */
 export interface G4SiblingExchange {
   readonly principal: string
   readonly tenant: string
@@ -64,6 +68,10 @@ export interface G4SiblingExchange {
   readonly pathTemplate: string
   readonly path: string
   readonly status: number
+  /** The recorded answer (`null`: only its status was recorded). */
+  readonly body: unknown
+  /** The recorded request body as sent; absent: none was recorded. */
+  readonly requestBody?: string
 }
 
 export interface G4Decoy extends SpanCitation {
@@ -106,6 +114,10 @@ function oneOf<T extends string>(v: unknown, allowed: readonly T[], where: strin
   return hit
 }
 
+/** The optional `requestBody` of one recorded exchange, as sent. */
+const requestBodyOf = (v: unknown, where: string): Pick<G4WireRow, 'requestBody'> =>
+  v === undefined ? {} : { requestBody: str(v, `${where}.requestBody`) }
+
 function citationOf(v: unknown, where: string): SpanCitation {
   if (!isRecord(v)) throw new G4FixtureError(`${where}: expected a citation object`)
   const { startLine, endLine } = v
@@ -125,6 +137,8 @@ function siblingOf(v: unknown, where: string): G4SiblingExchange {
     pathTemplate: str(v.pathTemplate, `${where}.pathTemplate`),
     path: str(v.path, `${where}.path`),
     status: v.status as number,
+    body: v.body ?? null,
+    ...requestBodyOf(v.requestBody, where),
   }
 }
 
@@ -147,6 +161,7 @@ function caseOf(id: string, doc: unknown): G4Case {
       path: str(r.path, `${at}.path`),
       status: r.status as number,
       body: r.body ?? null,
+      ...requestBodyOf(r.requestBody, at),
     }
   })
   if (table.filter(r => r.slot === 'probe').length !== 1)
@@ -248,27 +263,30 @@ export interface G4Exchange {
   readonly body: unknown
 }
 
-const factOf = (c: G4Case, origin: string, x: G4Exchange, seq: number): KisFact => {
-  const [path = '/', qs = ''] = x.row.path.split('?')
-  const body = x.body
+const factOf = (
+  origin: string,
+  { row, status, body }: { readonly row: Omit<G4WireRow, 'slot'> } & Omit<G4Exchange, 'row'>,
+  at: Pick<KisFact, 'exchangeId' | 'seq'>,
+): KisFact => {
+  const [path = '/', qs = ''] = row.path.split('?')
   return {
-    exchangeId: `${c.id}.${seq}`,
-    seq,
+    ...at,
     origin,
-    method: x.row.method,
+    method: row.method,
     path,
     query: Object.fromEntries(new URLSearchParams(qs)),
     requestHeaders: {},
-    status: x.status,
+    ...(row.requestBody === undefined ? {} : { requestBody: row.requestBody }),
+    status,
     ...(body === null || body === undefined
       ? {}
       : {
           responseBody: typeof body === 'string' ? body : JSON.stringify(body),
           responseJson: body,
         }),
-    actorPersona: x.row.principal,
-    actorTenant: x.row.tenant,
-    actorRole: x.row.role,
+    actorPersona: row.principal,
+    actorTenant: row.tenant,
+    actorRole: row.role,
     isAnonymous: false,
   }
 }
@@ -287,7 +305,9 @@ export function g4SnapshotOf(
   order: readonly number[] = exchanges.map((_, i) => i),
 ): KernelInputSnapshotV1 {
   const origin = g4OriginOf(c.app)
-  const facts = exchanges.map((x, i) => factOf(c, origin, x, i + 1))
+  const facts = exchanges.map((x, i) =>
+    factOf(origin, x, { exchangeId: `${c.id}.${i + 1}`, seq: i + 1 }),
+  )
   const idOf = (slot: G4Slot): string[] =>
     facts.filter((_, i) => exchanges[i]!.row.slot === slot).map(f => f.exchangeId)
   const personas = new Map(
@@ -374,29 +394,53 @@ export function g4SensorFactsOf(cases: readonly G4Case[]): SealedDbEffectPort {
   }
 }
 
-/** The item's observed denials, through the production run index over its recorded sibling exchanges. */
+/** The item's sibling facts (denials and identity reads), through the production run index over its sibling exchanges. */
 export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
   const origin = g4OriginOf(c.app)
-  return observedDenialIndexOf({
-    rows: c.siblingExchanges.map(x => ({
+  const recorded = c.siblingExchanges.map((x, wireSeq) => {
+    const id = `${c.id}.sibling.${wireSeq + 1}`
+    const fact = factOf(
+      origin,
+      { row: x, status: x.status, body: x.body },
+      { exchangeId: id, seq: null },
+    )
+    const request = {
       origin,
       method: x.method,
       pathAndQuery: x.path,
       personaHandle: x.principal,
+    }
+    const wire = decodedWireOf({
+      ...request,
       status: x.status,
+      requestHeaders: fact.requestHeaders,
+      requestBody: fact.requestBody,
+      responseHeaders: fact.responseHeaders,
+      responseBody: fact.responseBody,
+    })
+    if (wire === null) throw new G4FixtureError(`${id}: records no answer`)
+    const row: RunWireSummary = {
+      ...wire,
+      ...request,
+      id,
+      wireSeq,
       forkId: null,
-    })),
+      finalOrigin: null,
+    }
+    return { row, fact }
+  })
+  const facts = new Map(recorded.map(({ row, fact }) => [row.id, fact]))
+  return siblingFactIndexOf({
+    identities: new Map(),
+    flips: NO_RUN_AUTHORITY.flips,
+    rows: recorded.map(({ row }) => row),
+    readExchange: id => facts.get(id) ?? null,
     routes: c.siblingExchanges.map(x => ({
       origin,
       method: x.method,
       pathTemplate: x.pathTemplate,
     })),
-    personas: new Map(
-      c.siblingExchanges.map(x => [
-        x.principal,
-        { privilege: personaPrivileges.find(p => p === x.role) ?? null, tenantRef: x.tenant },
-      ]),
-    ),
+    personas: new Map(c.siblingExchanges.map(x => [x.principal, { tenantRef: x.tenant }])),
   })({ origin, method: c.method, pathTemplate: c.pathTemplate })
 }
 
@@ -408,6 +452,26 @@ const GIT_ID = ['-c', 'user.email=g4@kovo.test', '-c', 'user.name=g4', '-c', 'co
 export const gitIn = (dir: string, ...args: string[]): void =>
   void execFileSync('git', ['-C', dir, ...GIT_ID, ...args], { stdio: 'ignore' })
 
+/** One app stages to one commit sha whatever the clock reads: an acquittal key carries it from one close to the next. */
+const GIT_AT = '2026-01-01T00:00:00Z'
+
+/** Commit everything in `dir` and pin that commit as the production intake does. */
+async function commitAndPin(dir: string, scratch: string): Promise<PinnedRepo> {
+  // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
+  // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
+  const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
+  const env = { ...process.env, GIT_AUTHOR_DATE: GIT_AT, GIT_COMMITTER_DATE: GIT_AT }
+  const args = ['-C', dir, ...GIT_ID, '-c', 'maintenance.auto=false']
+  execFileSync('sh', ['-c', stage, 'sh', ...args], { stdio: 'ignore', env })
+  const pin = await pinRepoIntake(
+    dir,
+    scratch,
+    brandPhase2AbortSignal(new AbortController().signal),
+  )
+  if (pin.kind !== 'pinned') throw new G4FixtureError(`${dir}: ${pin.detail}`)
+  return pin.repo
+}
+
 /** Copy `apps/<app>` into `scratch`, commit it, and pin `HEAD` as the intake commit. */
 export async function stageAppRepo(
   app: string,
@@ -416,15 +480,39 @@ export async function stageAppRepo(
 ): Promise<PinnedRepo> {
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
-  // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
-  // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
-  const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
-  execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore' })
-  const pin = await pinRepoIntake(
-    dir,
-    scratch,
-    brandPhase2AbortSignal(new AbortController().signal),
+  return commitAndPin(dir, scratch)
+}
+
+/**
+ * `stageAppRepo` for many apps that only read their commit: one repo holds them all and is pinned once, and each app's
+ * commit has its directory as the root tree, the same commit sha as a repo of its own. A dozen git processes, not a
+ * dozen per app: on a loaded host the wait of each for a core counts against the grader's time limit.
+ */
+export async function stageAppRepos(
+  apps: readonly string[],
+  scratch: string,
+  root: string = G4_FIXTURE_ROOT,
+): Promise<ReadonlyMap<string, PinnedRepo>> {
+  const dir = mkdtempSync(join(scratch, 'apps-'))
+  for (const app of apps) cpSync(join(root, 'apps', app), join(dir, app), { recursive: true })
+  const all = await commitAndPin(dir, scratch)
+  const git = (args: readonly string[], input = ''): string[] =>
+    execFileSync('git', ['--git-dir', all.gitDir, ...args], { input, encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+  const trees = new Map(
+    git(['ls-tree', all.intakeHeadSha]).map(line => {
+      const [meta, name] = line.split('\t')
+      return [name!, meta!.split(' ')[2]!]
+    }),
   )
-  if (pin.kind !== 'pinned') throw new G4FixtureError(`${app}: ${pin.detail}`)
-  return pin.repo
+  const by = `g4 <g4@kovo.test> ${Date.parse(GIT_AT) / 1000} +0000`
+  const commits = apps.map((app, i) => {
+    const head = `commit refs/apps/${i}\nmark :${i + 1}\nauthor ${by}\ncommitter ${by}\n`
+    return `${head}data 7\nintake\nM 040000 ${trees.get(app)} ""\n\nget-mark :${i + 1}\n`
+  })
+  const shas = git(['fast-import', '--quiet'], `${commits.join('')}done\n`)
+  return new Map(
+    apps.map((app, i) => [app, { ...all, root: join(dir, app), intakeHeadSha: shas[i]! }]),
+  )
 }

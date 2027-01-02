@@ -32,18 +32,22 @@
  * Prints one JSON `ImpactResult`; always exits 0 for a computed result (2 on usage errors).
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { FAST_TEST_RE, listFastTests } from './fast-test-inventory.mts'
 import {
+  GRAPH_CODE_ROOTS,
   dataFileRoute,
   gateRunnerFiles,
   gateSelectorFiles,
+  isShippedTreeFile,
   KERNEL_MANIFEST,
   NESTED_BUILD_INPUT_RE,
   SELECTOR_ROOT,
 } from './test-impact-routes.mts'
+import { withNamedEdges } from './test-impact-named-edges.mts'
 import { type ChangeBase, narrowClosureTests } from './test-impact-barrel-symbols.mts'
 import {
   directObserverTests,
@@ -53,6 +57,7 @@ import {
   type ReachScope,
 } from './test-impact-opaque.mts'
 
+export { listFastTests } from './fast-test-inventory.mts'
 export { kernelObservedFiles } from './test-impact-opaque.mts'
 export {
   dataFileRoute,
@@ -80,7 +85,6 @@ export {
   buildImportGraph,
   buildReverseEdges,
   codeMask,
-  DYNAMIC_IMPORT_RESOLUTIONS,
   dynamicImportResolution,
   isCodeFile,
   isTypeOnlyClause,
@@ -159,7 +163,6 @@ export interface ImpactResult {
 
 export const DEFAULT_MAX_CLOSURE_RATIO = 0.4
 
-const FAST_TEST_RE = /^tests\/(?:(?:sim|kernel-prop|chaos|coding-prove)\/)?[^/]+\.test\.ts$/
 /**
  * Always-on spine of every scoped (non-narrow) selection. The kernel suite (KERNEL_SUITE_RE) joins it whenever a
  * change is kernel-touched: a kernel/metadata file, any file below KERNEL_DIRS, or a kernel-observed dependency.
@@ -175,7 +178,6 @@ const ALWAYS_ON_SPINE: ReadonlySet<string> = new Set([
   'tests/sim/v9-cassette-replay.test.ts',
   'tests/sim/recall-default-on-replay.test.ts',
 ])
-const RUN_FAST_TESTS = 'scripts/run-fast-tests.sh'
 /** Confirmation-kernel source trees: every code file below them roots the kernel-dependency closure. */
 export const KERNEL_DIRS: readonly string[] = ['src/server/kernel', 'src/server/proof-kernel']
 /** Mandatory kernel/parity suite of a `pre-enqueue-closure` kernel diff (always-on of that lane). */
@@ -184,9 +186,6 @@ const KERNEL_SUITE_RE =
 /** `kernel-core` mandatory safety core (CPU-RADICAL-EFFICIENCY: a), beside every reverse importer of a manifest file. */
 const KERNEL_CORE_RE =
   /^tests\/(?:kernel-prop\/[^/]+|[^/]*(?:kernel|parity|contract|invariant|r305)[^/]*|verification-lead-lattice-and-admission)\.test\.ts$/
-/** Tier rows (`"tier|tests/x.test.ts|reason"`) in run-fast-tests.sh EXCLUDE_SPECS / UI_TIER_PINNED. */
-const TIER_ROW_RE = /^\s*"[a-z][a-z0-9-]*\|(tests\/[^|"]+\.test\.ts)\|/gm
-
 /** Changed paths that always force FULL (checked before the allowlist so the reason is specific). */
 const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^src\/server\/execution\.ts$/, 'execution hub (src/server/execution.ts)'],
@@ -199,7 +198,7 @@ const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
 ]
 /** Non-code files whose readers are found via path literals (docs pinned by suites). */
 const NON_CODE_SCOPED_RE = /^(?:(?:docs|plans|\.agents|\.opencode)\/.+|[^/]+\.md)$/
-const TRACED_TOPS = new Set(['src', 'worker', 'tests', 'scripts'])
+const TRACED_TOPS: ReadonlySet<string> = new Set(GRAPH_CODE_ROOTS)
 
 /** Kernel closure roots: every manifest file plus every code file under KERNEL_DIRS (existing files only). */
 function kernelRoots(root: string, kernel: ReadonlySet<string>): string[] {
@@ -241,35 +240,6 @@ function staleSpineEntry(
   )
 }
 
-export function listFastTests(
-  root: string,
-  changed: readonly string[] = [],
-): { universe: string[]; excluded: Set<string> } {
-  const excluded = new Set<string>()
-  const runner = resolve(root, RUN_FAST_TESTS)
-  if (existsSync(runner)) {
-    for (const m of readFileSync(runner, 'utf8').matchAll(TIER_ROW_RE)) excluded.add(m[1])
-  }
-  const universe = new Set(
-    changed.filter(
-      f => /^tests\/.+\.test\.ts$/.test(f) && !excluded.has(f) && existsSync(resolve(root, f)),
-    ),
-  )
-  for (const sub of ['', 'sim/', 'kernel-prop/', 'chaos/', 'coding-prove/']) {
-    let names: string[]
-    try {
-      names = readdirSync(resolve(root, 'tests', sub))
-    } catch {
-      continue
-    }
-    for (const name of names) {
-      const rel = `tests/${sub}${name}`
-      if (FAST_TEST_RE.test(rel) && !excluded.has(rel)) universe.add(rel)
-    }
-  }
-  return { universe: [...universe].sort(), excluded }
-}
-
 /**
  * `traced`: graph-traced as is (closure lanes: deleted files are ghost graph nodes); `data`: traced via its referrers.
  */
@@ -301,6 +271,7 @@ function classifyChanged(
     if (!isCode) return 'data'
     if (!exists && !precise)
       return { full: `deleted/missing code file requires full inventory: ${f}` }
+    if (isShippedTreeFile(f)) return precise ? 'data' : { full: `shipped tree file: ${f}` }
     return 'traced'
   }
   if (!isCode && NON_CODE_SCOPED_RE.test(f)) return 'traced'
@@ -311,7 +282,7 @@ function classifyChanged(
 const shellRunnable = (root: string, f: string, precise: boolean): boolean =>
   f.startsWith('scripts/')
     ? existsSync(resolve(root, f)) || precise
-    : precise && TRACED_TOPS.has(f.split('/')[0]) && !isCodeFile(f)
+    : precise && TRACED_TOPS.has(f.split('/')[0]) && (!isCodeFile(f) || isShippedTreeFile(f))
 
 /**
  * Compute the fast tests impacted by `changedFiles` (repo-relative POSIX paths). Never throws:
@@ -449,9 +420,12 @@ export function computeImpactedTests(
     const graphRoots = [...new Set([...universe, ...kRoots])]
     const guardScan = loadGuards()
     let graph = graphs.graph(root, graphRoots, !!narrowLane, ghosts, guardScan.edges)
-    let kernelView = kernelObservedFiles(graph, kRoots)
+    let kernelView = kernelObservedFiles(withNamedEdges(graph), kRoots)
     if (narrowLane && kernelView.dynamic)
-      kernelView = kernelObservedFiles(graphs.graph(root, kRoots, false, ghosts), kRoots)
+      kernelView = kernelObservedFiles(
+        withNamedEdges(graphs.graph(root, kRoots, false, ghosts)),
+        kRoots,
+      )
     const kernelChangedSet = new Set(kernelChanged)
     const inKernelDir = (f: string): boolean => KERNEL_DIRS.some(d => f.startsWith(`${d}/`))
     const kernelDeps = changed.filter(
@@ -470,6 +444,9 @@ export function computeImpactedTests(
       narrowLane = undefined // a kernel dependency is never narrowed: rebuild with every scope edge
       graph = graphs.graph(root, graphRoots, false, ghosts, guardScan.edges)
     }
+    // A changed kernel file or kernel suite selects by every edge, also one whose literal only names its target.
+    if (kernelCore || changed.some(f => kernel.has(f) || inKernelDir(f) || KERNEL_SUITE_RE.test(f)))
+      graph = withNamedEdges(graph)
     const narrow = narrowLane
     scannedFiles = graph.forward.size
     const opaqueScriptSources = [...graph.opaque].filter(
@@ -527,9 +504,10 @@ export function computeImpactedTests(
         ...dirObservers(f, graph.runtimeDirRefs),
         ...(shellRunners.get(f) ?? []),
       ]
-      if (observers.length === 0)
+      // A gate rule scoped to the folder reads the file in every merge check: an observer that seeds no suite.
+      if (observers.length === 0 && dirObservers(f, graph.ruleDirRefs).length === 0)
         return full(
-          `non-code file under ${f.split('/')[0]}/ has no path referrer or ancestor directory reference: ${f}`,
+          `${isCodeFile(f) ? 'shipped' : 'non-code'} file under ${f.split('/')[0]}/ has no path referrer or ancestor directory reference: ${f}`,
         )
       for (const o of observers) seeds.add(o)
     }

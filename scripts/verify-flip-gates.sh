@@ -5,11 +5,11 @@
 # KOVO_V9_BROWSER_DISCOVERY) until BOTH layers pass on the merged tree. This runner drives the existing harnesses
 # (it adds no new scan path) and folds their results into one structured JSON verdict:
 #
-#   --layer1  Hermetic Hostile Multi-Origin Black-Box + Playwright Workflow UI Durable Transcript E2E
+#   --layer1  Hermetic Hostile Multi-Origin (source mounted) + Playwright Workflow UI Durable Transcript E2E
 #             1. `npm run build` (the Workflow UI leg boots the production server bundle; --skip-build reuses it);
 #                runs ONCE as a shared prebuild before either layer forks
 #             2. hermetic unit suites: tests/v9-phase0-and-multi-origin.test.ts, tests/v9-durable-transcript.test.ts
-#             3. tests/ui/e2e-v9-realistic-blackbox.test.ts (4 loopback origins incl. a tarpit, $0 mock model,
+#             3. tests/ui/e2e-v9-realistic-local-lab.test.ts (4 loopback origins incl. a tarpit, $0 mock model,
 #                real Execution -> SQLite -> serve.ts -> Chromium Workflow UI)
 #             => { layer1: { passed, durableTranscriptOk, phase0CompletedOk, multiOriginOk, tarpitQuarantineOk, ... } }
 #             A missing Chromium (the E2E silently skips its UI leg) fails durableTranscriptOk closed.
@@ -36,9 +36,9 @@
 #             file forwards every flag into the `kovo` container (`KOVO_X: ${KOVO_X:-}`), because compose only
 #             passes host env through interpolation.
 #
-#   Review backlogs never gate a flip (`DECISION: REVIEW-LIMIT-2`): open kernel post-reviews
-#             (`check-kernel-review.ts --fail-on-pending`) and open post-merge P0s (`check-post-merge-review.mts
-#             --fail-on-open`) block release cuts only (`release-kovo`), so this runner invokes neither.
+#   Review backlogs never gate a flip (`DECISION: REVIEW-LIMIT-2`): open post-merge P0s
+#             (`check-post-merge-review.mts --fail-on-open`) block release cuts only (`release-kovo`), so this runner
+#             does not invoke that check.
 #
 #   --rescore <dir>  Re-score a previous run's artifact dir (its saved exit codes, TAP, and org-sim scorecard)
 #             without running anything — e.g. after a parser fix, or to re-check one layer.
@@ -77,7 +77,7 @@ readonly ROOT
 # OSS_FEATURE_FLAG_ALLOWLIST; update both when a flag is added or retired.
 readonly V10_FLAGS=(KOVO_V10_LEAD_MARKET KOVO_V10_MATRIX_SWEEP KOVO_V9_BROWSER_DISCOVERY)
 readonly L1_UNIT_SUITES=(tests/v9-phase0-and-multi-origin.test.ts tests/v9-durable-transcript.test.ts)
-readonly L1_E2E_SUITE="tests/ui/e2e-v9-realistic-blackbox.test.ts"
+readonly L1_E2E_SUITE="tests/ui/e2e-v9-realistic-local-lab.test.ts"
 readonly L1_E2E_TIMEOUT_MS=150000
 readonly README_COMPOSE="docker-compose.yml"
 readonly ORG_SIM_RUNNER="scripts/org-in-a-box/run-org-in-a-box.sh"
@@ -281,7 +281,7 @@ layer1_leg() {
   for i in "${!pids[@]}"; do rc=0; wait "${pids[$i]}" || rc=$?; rcs+="unit$i=$rc "; done
   # The E2E runs after the unit suites: it asserts wall-clock bounds (v9 leg < 6s, run < 35s); if the concurrent
   # Layer-2 Docker leg starves it on a small host, re-run with --sequential.
-  log "layer1: hostile multi-origin black-box + Workflow UI durable transcript E2E ($L1_E2E_SUITE)..."
+  log "layer1: hostile multi-origin (source mounted) + Workflow UI durable transcript E2E ($L1_E2E_SUITE)..."
   rc=0; "${L1_E2E_CMD[@]}" >"$ART_DIR/layer1/e2e.tap" 2>&1 || rc=$?
   rcs+="e2e=$rc"
   printf 'L1_LEG_RCS=%s\n' "$rcs" >"$ART_DIR/layer1/leg.state"
@@ -518,7 +518,7 @@ function tap(p) {
   const errors = [...t.matchAll(/^\s*error: (?:\|-?\n\s*)?['"]?(.+?)['"]?$/gm)].map(m => short(m[1]))
   const diags = [...t.matchAll(/^\s*# (.+)$/gm)].map(m => m[1])
   // First stack frame inside the suite file itself (the `location:` line is the test declaration, not a frame).
-  const frame = /^\s*stack: [\s\S]*?e2e-v9-realistic-blackbox\.test\.ts:(\d+):\d+/m.exec(t)
+  const frame = /^\s*stack: [\s\S]*?e2e-v9-realistic-local-lab\.test\.ts:(\d+):\d+/m.exec(t)
   return { ran: true, pass: num('pass'), fail: num('fail') + num('cancelled'), diags, errors, failLine: frame ? Number(frame[1]) : null }
 }
 // E2E assertion order: run setup -> phase0 -> multi-origin -> tarpit -> broker -> durable transcript -> UI.

@@ -28,6 +28,9 @@ import {
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import type { EgressForwardJudge } from '../src/server/core/ports/egress-judge.ts'
+import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { scanChangeTurns } from '../src/server/boundary/browser/lab-data-turns.ts'
+import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
@@ -37,8 +40,10 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { openLiveTestSession } from './helpers/live-run-graph.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const RUN = 'run-sealed'
 const ADMIN = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -195,6 +200,7 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
     loopbackOrigin: fork.origin,
     canonicalOrigin: live.origin,
     s0Epoch: null,
+    templateId: null,
   }
   return { live, fork, alias, broker, bind, grant, http, ws, attest, dial }
 }
@@ -304,7 +310,7 @@ describe('live egress judge', () => {
 
   test('G1: the custody vetoes of an HTTP write reach kovo.ws', async t => {
     // An unforkable target: only the persona custody can refuse here.
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     await run.attest()
     const close = run.broker.openSessionEndingRound(RUN, new Set(['bob']))
     await assert.rejects(
@@ -334,6 +340,47 @@ describe('live egress judge', () => {
     const escape = `/bounce?to=${encodeURIComponent(`${run.alias}${BOB_PATH}`)}`
     await assert.rejects(run.http('r1', 'PATCH', escape, fork), shielded)
     assert.deepEqual(run.live.seen, [])
+  })
+
+  test("G1: a page's change at the lab's Firestore is judged by the documents it changes, though its address names none", async t => {
+    const withData = (grant: Grant): Grant => ({
+      ...grant,
+      labGateway: {
+        ...{ kind: 'gateway', origin: run.live.origin, publicHeaders: [] },
+        tokens: { kind: 'as_sent' },
+        calledAs: { kind: 'other', origin: 'https://firestore.googleapis.com', dataPath: '/api' },
+      },
+    })
+    const run = await openRun(t, forkableAtS0)
+    await run.attest()
+    let left = 0
+    const begin = async (grant: Grant, ...documents: string[][]) => {
+      const turns = scanChangeTurns({
+        ...{ broker: run.broker, grant: withData(grant), persona: 'admin', runId: RUN },
+        ...{ assignmentId: undefined, requestGuard: UNGUARDED_REQUESTS, secrets: [] },
+        ...{ quiesceOf: HOP_LEASE_ONLY, onLeaving: () => void left++ },
+      })
+      const turn = await turns.begin({ writes: [], documents, told: '' }, signal(), () => undefined)
+      if (turn.kind === 'begun') turn.over()
+      return turn.kind === 'begun' ? turn.kind : turn.why
+    }
+    const [note, bob] = [
+      ['notes', '1'],
+      ['users', BOB],
+    ]
+    assert.equal(await begin(run.grant, note, bob), 'shared_account')
+    const unapproved: Grant = {
+      ...run.grant,
+      isStateChangeApproved: (...asked) => tier3ApprovalRequired(...asked),
+    }
+    assert.equal(await begin(unapproved, note), 'not_allowed')
+    assert.equal(await begin({ ...run.grant, canRead: () => false }, note), 'not_allowed')
+    assert.equal(left, 0)
+    // Another document, and the account of nobody else.
+    assert.equal(await begin(run.grant, note), 'begun')
+    assert.equal(await begin(run.grant, ['users', POOL]), 'begun')
+    assert.equal(left, 2)
+    assert.deepEqual(run.live.seen, [], 'the broker itself sends none of them')
   })
 
   test('G2: a refusal and a revert exemption stay in their own (run, round)', async t => {
@@ -380,7 +427,7 @@ describe('live egress judge', () => {
   })
 
   test('a disposed run stays closed to a late hop', async t => {
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     run.broker.disposeRun(RUN)
     const late = [
       () => run.ws('r1', '/socket', { sendMessages: [PROMOTE] }),
@@ -399,7 +446,7 @@ describe('live egress judge', () => {
 
   test('an unsealed run sends nothing, to the live target or a fork; a flow that names no run keeps its own admission', async t => {
     // The target could never fork: only the missing seal refuses.
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     const runId = 'run-unbound'
     const custody = wsCustodyOf(runId)
     const hops = [
@@ -426,7 +473,7 @@ describe('live egress judge', () => {
   })
 
   test('a released round sends nothing more on a socket still open, and its latch stays readable', async t => {
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     // The upgrade is judged; the round ends before its first message is.
     const res = await run.ws('r1', '/socket', {
       sendMessages: [PROMOTE],
@@ -502,7 +549,7 @@ describe('live egress judge', () => {
     })
     const out = await host.runExploreScript({
       script: `
-        await kovo.http('bob', { method: 'GET', url: '/api/me' })
+        await kovo.user('bob').fetch('/api/me')
         await kovo.jar().fetch('/login')
       `,
     })
@@ -544,7 +591,7 @@ describe('live egress judge', () => {
 
     broker.disposeRun(run.id)
     await assert.rejects(get(), SHUT)
-    storage.updateRun(run.id, { status: 'running' })
+    placeRun(storage, run.id, { status: 'running' })
     const session = openLiveTestSession(
       {
         ...{ storage, broker, personaAuth: execution.personaAuth, profiles: [] },

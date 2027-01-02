@@ -5,9 +5,7 @@
   "description": "C32-W0-K1 R3-05 rejecting FP (FP-T2-C, intra_tenant_rbac_bfla): Tier 2 dynamic_sibling_denial where member receives object-ownership 403 on owner's entity p_owner_99 and cites it against member's own POST /api/projects (unbound by E under same_owner_entity, and not ID-free under collection_read_gate). Must fail closed with sibling_entity_not_bound_by_probe / sibling_not_collection_read_gate.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

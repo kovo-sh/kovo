@@ -1,21 +1,25 @@
 /**
  * The RBAC settlement's rejection-hint assembly (`layer: verify`; advisory text only, never a settlement input): raw host
- * facts of the settled probe and of a `missing_role_restriction_premise` gap. A probe the target did not serve
+ * facts of the settled probe and of an open role policy. A probe the target did not serve
  * (`denied` / `not_found` / ...) leads the hint with its `probe_<outcome>` facts ({@link rbacRejectHintHead}), so a
- * `403` / `404` is never buried behind a premise veto.
+ * `403` / `404` is never buried behind the policy question.
  */
-import { assertNever } from '../../../shared/run-status.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import {
+  classifyWriteRedirect,
+  type PrgWriteClassification,
+} from '../../core/http/prg-write-redirect.ts'
+import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import type { IntraTenantRbacVerdict } from '../../kernel/oracles/intra-tenant-rbac.ts'
 import { buildOracleFactGraph } from '../../kernel/support/shared-authz-bedrock.ts'
-import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
-import type { RbacAliveProbeFact, RolePremiseGapFacts } from './prove-reject-facts-types.ts'
+import type { RolePremiseGapFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
-export const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
+/** The target did not serve the lower-role probe: no allow was observed, which says nothing about a role restriction. */
+export const RBAC_PROBE_NOT_SERVED_CODE = 'rbac_probe_not_served' satisfies RejectReasonCode
 
 /** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
 const probeFacts = (
@@ -32,11 +36,35 @@ export interface ProbeServedFact {
   readonly typedDenial: boolean
 }
 
-export function probeServedFactOf(probe: RecordedProveExchange): ProbeServedFact {
+/** How the redirect that answered a write reads, on an app served under `observedMounts`. */
+export const writeRedirectOf = (
+  { status, origin, responseHeaders }: RecordedProveExchange,
+  observedMounts: readonly string[],
+): PrgWriteClassification =>
+  classifyWriteRedirect(
+    {
+      status,
+      target: { kind: 'location', location: headerCI(responseHeaders, 'location'), origin },
+    },
+    observedMounts,
+  )
+
+/**
+ * The kernel's wire fold knows no mount, so it reads a write bounced to `/ctx/login` as served; the shared reading denies it.
+ * It takes nothing else away: another redirect (a `307`) may still have landed, which policy review asks of its effect.
+ */
+export function probeServedFactOf(
+  probe: RecordedProveExchange,
+  observedMounts: readonly string[],
+): ProbeServedFact {
   const view = toRbacExchange(probe)
   const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
   if (!fact) return { served: false, semanticOutcome: 'unobserved', typedDenial: false }
   const typedDenial = fact.hasTypedDenialError
+  const isBounced =
+    isStateChangingMethod(probe.method) &&
+    writeRedirectOf(probe, observedMounts).kind === 'auth_sink'
+  if (isBounced) return { served: false, semanticOutcome: 'denied', typedDenial }
   return {
     served: fact.semanticOutcome === 'ok' && !typedDenial,
     semanticOutcome: fact.semanticOutcome,
@@ -44,7 +72,7 @@ export function probeServedFactOf(probe: RecordedProveExchange): ProbeServedFact
   }
 }
 
-/** Raw facts of a probe the target did not serve, beside the kernel's own reject (advisory text only). */
+/** Raw facts of a probe the target did not serve, beside the settlement's reject (advisory text only). */
 const probeOutcomeFacts = (
   probe: RecordedProveExchange,
   template: string,
@@ -52,55 +80,26 @@ const probeOutcomeFacts = (
 ): string =>
   `probe_outcome=${fact.semanticOutcome} ${probeFacts(probe.method, template, probe.status, fact.typedDenial)}`
 
-/** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
-export interface PremiseHintProbe {
+/** The settled probe as the open-policy hint reports it (method, path template, recorded status). */
+interface PremiseHintProbe {
   readonly method: string
   readonly template: string
   readonly status: number
 }
 
-/**
- * `missing_role_restriction_premise` diagnostic as raw host facts: the veto key, the settled probe
- * (`probe=<METHOD> <template> status=<n> typedDenial=false` — only a probe the kernel's fact view saw served carries
- * these gap facts), the host-recorded denial witness count for the probe's origin + tenant, and the first
- * structural check the live premise resolver failed (`unresolved=`).
- */
-export function missingPremiseHint(
+/** An open role policy as raw host facts: the settled probe and the host-recorded denials on its origin + tenant. */
+const openPolicyHint = (
   reason: string,
   probe: PremiseHintProbe,
   denialWitnessCount: number,
-  unresolved: DynamicPremiseUnresolvedReason | null,
-  aliveProbe: RbacAliveProbeFact,
-): string {
-  return (
-    `${reason} veto=${MISSING_ROLE_PREMISE_CODE} ${probeFacts(probe.method, probe.template, probe.status, false)} ` +
-    `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}` +
-    aliveProbeNote(aliveProbe)
-  )
-}
-
-/** ` aliveProbe=<kind>[:<reason>|:<status>@<exchangeId>]` when the broker sent (or tried) an alive read, else ''. */
-function aliveProbeNote(a: RbacAliveProbeFact): string {
-  switch (a.kind) {
-    case 'not_probed':
-      return ''
-    case 'alive':
-    case 'not_alive':
-      return ` aliveProbe=${a.kind}:${a.status}@${a.exchangeId}`
-    case 'unavailable':
-    case 'seam_unavailable':
-      return ` aliveProbe=${a.kind}:${a.reason}`
-    case 'budget_exhausted':
-      return ` aliveProbe=${a.kind}`
-    default:
-      return assertNever(a, 'alive probe fact')
-  }
-}
+): string =>
+  `${reason}: ${probeFacts(probe.method, probe.template, probe.status, false)} ` +
+  `denialWitnessCount=${denialWitnessCount}`
 
 /**
  * The head of an RBAC reject hint. A probe the target did not serve leads with `probe_<outcome>: probe_outcome=<outcome>
- * probe=<METHOD> <template> status=<n> typedDenial=<bool>`, then the kernel's reason; a served probe's premise gap
- * renders {@link missingPremiseHint}; any other reject is the kernel's reason alone.
+ * probe=<METHOD> <template> status=<n> typedDenial=<bool>`, then the reason; a served probe's open policy renders
+ * {@link openPolicyHint}; any other reject is the reason alone.
  */
 export function rbacRejectHintHead(
   reason: string,
@@ -113,7 +112,7 @@ export function rbacRejectHintHead(
     return `probe_${served.semanticOutcome}: ${probeOutcomeFacts(probe, template, served)}; ${reason}`
   if (gap === null) return reason
   const settled = { method: probe.method, template, status: probe.status }
-  return missingPremiseHint(reason, settled, gap.denialWitnessCount, gap.unresolved, gap.aliveProbe)
+  return openPolicyHint(reason, settled, gap.denialWitnessCount)
 }
 
 /** Host-ledger denial witnesses as the write-side facts: the state-changing count and their `METHOD <template>` routes. */
@@ -135,31 +134,5 @@ export function writeDenialFactsNote(
   return (
     ` writeDenialWitnesses=${f.writeDenialWitnesses}` +
     (routes.length > 0 ? ` writeDenialRoutes=[${routes.join('; ')}]` : '')
-  )
-}
-
-/** The rejected RBAC verdict's additive typed fields (C74 M2): its citation and window-mutation marker. */
-type RbacTypedReject = Pick<IntraTenantRbacVerdict, 'citations' | 'windowMutation'>
-
-/**
- * The kernel's typed intervening citation (`<exchangeId>[#seq]`) as its recorded METHOD / path / persona, else its
- * unnamed witness -> probe window marker (raw facts only); `''` for any other code.
- */
-export function interveningExchangeNote(
-  code: string,
-  kernel: RbacTypedReject,
-  exchanges: readonly RecordedProveExchange[],
-): string {
-  if (code !== 'intervening_role_mutation') return ''
-  const cited = kernel.citations
-  const id = cited?.role === 'intervening' ? cited.exchangeIds[0] : undefined
-  if (!id) return kernel.windowMutation === true ? ' window_mutation=true' : ''
-  const mid =
-    exchanges.find(e => e.exchangeId === id) ??
-    exchanges.find(e => id.startsWith(`${e.exchangeId}#`))
-  if (!mid) return ` intervening_exchange=${id}`
-  return (
-    ` intervening_exchange=${mid.exchangeId} ${mid.method.toUpperCase()} ${mid.path} persona=${mid.actorPersona}` +
-    (mid.roleTag ? ` role=${mid.roleTag}` : '')
   )
 }

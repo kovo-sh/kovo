@@ -13,11 +13,13 @@ import {
   declaredReplyRejection,
   type DeclaredReadbackReply,
   SECRET_READBACK_REPLY,
+  validateDeclaredContentDisposition,
 } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { toReadbackJsonUrl } from '../../../boundary/transport/canary-broker-listeners.ts'
 import type { ReadbackReplyBody } from '../../../boundary/transport/canary-broker-types.ts'
 import type { OobAddressClassAttestation } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
+import { sinkNoncePlaneMayCarry } from '../../../core/http/sink-nonce-plane.ts'
 import { extractHandles, replaceHandlesRaw } from '../prove-handle-subst.ts'
 import type {
   InternalSentinelPort,
@@ -49,18 +51,19 @@ export const OOB_MINT_USAGE =
   "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
   '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
   "still proves the internal boundary; carrier: 'internal' substitutes to a live callback under a fresh internal " +
-  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path; it serves a secret the probe ' +
-  'response may echo) for fetchers that POST / append their own path; https / internal_https are live / internal over ' +
+  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path, serving a secret the probe ' +
+  'response must echo: a blind hit never confirms) for fetchers that POST / append their own path; ' +
+  'https / internal_https are live / internal over ' +
   "TLS (self-signed: only for fetchers that skip certificate checks); carrier: 'internal_tcp' substitutes to " +
   'tcp://<internal>:<port>/<sentinel>/<token>, a private raw-TCP port whose first line is a secret banner (a target ' +
-  'echoing it proves a readback; a connection that also sends the URL proves the blind internal boundary); ' +
+  'must echo it: a blind connection never confirms); ' +
   "carrier: 'redirect' substitutes to a live callback the broker answers with a 3xx into a host-held private " +
-  'sentinel (a webhook that follows it proves the internal redirect boundary; one that does not stays blind; a ' +
+  'sentinel (the probe response must echo the followed body: a blind followed redirect never confirms; a ' +
   "co-hosted broker also needs a refused direct twin: a carrier: 'internal' URL in the SAME slot / route, sent before the probe); " +
   'inert substitutes to a non-routable twin ' +
   'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
-  'the SAME slot / route as the probe, as the kovo.diff control arm. When the target stores the fetched body and only ' +
-  'returns it on a later read, bind that read with kovo.bind({ afterRead: res }) (after the probe, and after the ' +
+  'the SAME slot / route as the probe, inside kovo.control(fn). When the target stores the fetched body and only ' +
+  "returns it on a later read, send that read as kovo.control('afterRead', fn) (after the probe, and after the " +
   'control for its twin). ' +
   OOB_VERBATIM_URL_HINT
 
@@ -258,7 +261,7 @@ export type RoundOobMint =
   | { readonly kind: 'minted'; readonly mint: ProveOobMint }
   | { readonly kind: 'unbacked'; readonly reason: string }
 
-/** Mint a real broker canary for a proof round. */
+/** Mint a real broker canary for a round (an explore round only observes its callbacks). */
 export function mintRoundOobCanary(
   port: ProveOobCustodyPort,
   carrier: ProveOobCarrier,
@@ -276,7 +279,7 @@ export function mintRoundOobCanary(
 
 const REPLY_USAGE =
   "kovo.mint('oobCanary', { reply: new Response(body, { headers: { 'content-type': 'application/xml-dtd' } }) }): " +
-  'status 200, a content-type and no other header; the body may embed only oobCanary handles ' +
+  'status 200, a content-type, optionally a content-disposition, and no other header; the body may embed only oobCanary handles ' +
   '(live or inert); the live URL then serves it verbatim. ' +
   OOB_MINT_USAGE
 
@@ -312,6 +315,19 @@ export function oobReplyOptionOf(
   return { reply: declaredReplyOf(raw, mints), carrierOpts }
 }
 
+/** The reply's `content-disposition`, if it set one: a literal header value, never one a mint handle would fill. */
+function declaredDispositionOf(
+  raw: string | null,
+): Pick<DeclaredReadbackReply, 'contentDisposition'> {
+  if (raw === null) return {}
+  if (extractHandles(raw).length > 0) return refuse('content-disposition may not embed a handle')
+  try {
+    return { contentDisposition: validateDeclaredContentDisposition(raw) }
+  } catch (err) {
+    return refuse(err instanceof Error ? err.message : String(err))
+  }
+}
+
 function declaredReplyOf(
   raw: unknown,
   mints: ReadonlyMap<string, ReplyMintEntry>,
@@ -320,9 +336,12 @@ function declaredReplyOf(
   if (snap === undefined) return refuse('must be a `new Response(...)` built in this script')
   if (snap.status !== 200) return refuse(`status must be 200 (got ${snap.status})`)
   if (snap.otherHeaderNames.length > 0) {
-    return refuse(`must set only content-type (got ${snap.otherHeaderNames.join(', ')})`)
+    return refuse(
+      `must set only content-type and content-disposition (got ${snap.otherHeaderNames.join(', ')})`,
+    )
   }
   if (snap.contentType === null) return refuse('needs a content-type header')
+  const disposition = declaredDispositionOf(snap.contentDisposition)
   // Byte-exact handle swap: latin1 maps each byte to one code unit, so non-handle bytes survive untouched.
   const text = Buffer.from(snap.bodyBytes).toString('latin1')
   const named = extractHandles(text)
@@ -334,6 +353,15 @@ function declaredReplyOf(
     const kinds = [...new Set(secret.map(h => mints.get(h)!.kind))].join(', ')
     return refuse(`may embed only oobCanary handles, got a ${kinds} handle`)
   }
+  // The broker serves this body to the target outside the round's exchanges, so a nonce in it would name no sender.
+  const carriesNonce = [...mints.values()].some(
+    m =>
+      m.kind === 'browserExecNonce' &&
+      [text, disposition.contentDisposition ?? ''].some(plane =>
+        sinkNoncePlaneMayCarry(plane, m.plaintext),
+      ),
+  )
+  if (carriesNonce) return refuse('may not carry a browserExecNonce, in any encoding')
   const latin1Mints = new Map(
     [...mints]
       .filter(([, m]) => m.kind === REPLY_INTERPOLATED_KIND)
@@ -344,6 +372,7 @@ function declaredReplyOf(
     kind: 'declared',
     bodyBytes,
     contentType: snap.contentType,
+    ...disposition,
   }
   const why = declaredReplyRejection(declared)
   return why === null ? declared : refuse(why)

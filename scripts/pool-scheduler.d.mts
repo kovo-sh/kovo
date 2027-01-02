@@ -9,3 +9,5 @@ export interface RemoteGateResult {
   readonly error?: string
 }
 export declare function runRemoteGate(args?: Record<string, unknown>): Promise<RemoteGateResult>
+export declare const WAIT_EXIT_CODE: number
+export declare const REMOTE_UNREACHABLE_EXIT_CODE: number

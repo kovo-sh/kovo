@@ -11,7 +11,7 @@
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
  */
 import { hasUnsafeAdmissionPath } from '../../core/scope/policy.ts'
-import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
+import { circuitScopeText, isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
 import type {
   HopCustody,
@@ -23,6 +23,8 @@ import type {
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import { personaTotpSeed } from '../../boundary/custody/vault-persona-slots.ts'
+import { parseTotpSeed } from '../../boundary/auth/totp.ts'
 import { declaredParentTenantOf } from '../../../domain.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
@@ -52,13 +54,23 @@ import {
 } from '../live-transcript-writer.ts'
 import type { LoopTimeline } from '../../observability/loop-timeline.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
+import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
+import { setContentType, wireBodyTextOf } from '../../protocol/request-body-encoder.ts'
+import { type RequestCustody, type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
+import {
+  anonymousCarriersOf,
+  requestAuthCarrierOf,
+  requestCustodyOf,
+} from './prove-probed-input.ts'
+import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
 import {
+  resendingExploreReset,
   resendScopeOf,
   resolveOriginRecoveryPolicies,
   sendThroughOriginRecovery,
-} from './seam-circuit-recovery.ts'
+} from '../../boundary/transport/origin-outage-recovery.ts'
 import {
   assertNever,
   runWorkspaceCounter,
@@ -68,9 +80,19 @@ import {
 import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox, type SeamSandboxDeps } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
-import { type RouteHop, routeHopOf } from './swarm-hop-tap.ts'
+import {
+  type CredentialLinkReader,
+  credentialLinkReader,
+} from '../../core/http/credential-bearing-links.ts'
+import { personaCustodyIdentifiers } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import { originDispatchLedgerOf } from '../../verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import { universeStampOf } from '../../verify/coding-prove/prove-prior-run-grants.ts'
+import { servedIdParamsReader, type ServedIdParamsOf } from './served-id-params.ts'
+import { type RouteHop, routeHopOf, scrubWireRoute } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
-import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
@@ -146,7 +168,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
   // Summaries keep the prove host's (tenant, role) topology so prompts can attribute every persona.
   const summaries = [
     { id: ANONYMOUS_PERSONA, authenticated: false, tenant: null, role: null },
-    ...prove.map(({ id, tenant, role }): SeamSwarmPersona => {
+    ...prove.map(({ id, tenant, role, privilege, platformScope }): SeamSwarmPersona => {
       const grant = grantPersonas?.get(id)
       const originAllowlist = normalizeOriginAllowlist(
         grant?.originAllowlist ?? principals.get(id)?.originAllowlist,
@@ -158,15 +180,24 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         authenticated: true,
         tenant,
         role,
+        ...(privilege ? { privilege } : {}),
+        ...(platformScope === true ? { platformScope } : {}),
         ...(originAllowlist ? { originAllowlist } : {}),
         ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
         ...(signIn.kind === 'none' ? {} : { signIn }),
         // Lane custody (`exploreReconPersonasOf`): the recon lane explores, prove-lane / pool accounts stay out.
         ...(grant ? { custody: personaCustodyOf(grant) } : {}),
+        hasStepUpFactor: holdsStepUpFactor(grant),
       }
     }),
   ]
   return { summaries, prove }
+}
+
+/** Whether the vault can sign step-up codes for the persona (what `kovo.mint('stepUpFactor')` needs); never the seed. */
+function holdsStepUpFactor(grant: ResolvedPersona | undefined): boolean {
+  const seed = grant ? personaTotpSeed(grant) : null
+  return seed !== null && parseTotpSeed(seed) !== null
 }
 
 /**
@@ -192,9 +223,15 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
   // `BrokerThrottled` fact (`code: 'BROKER_THROTTLED'`, `retryAfterMs`) so callers wait out the cooldown.
   if (err instanceof BrokerThrottled) return null
   if (err instanceof BrokerCircuitOpen)
-    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
+    return new SeamBrokerRefusal(
+      'BROKER_CIRCUIT_OPEN',
+      origin,
+      err.reason,
+      err,
+      circuitScopeText(err),
+    )
   if (err instanceof HostQuarantinedError)
-    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
+    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err, 'scope=origin')
   if (isBrokerDenied(err))
     return new SeamBrokerRefusal('BROKER_DENIED', origin, err.reasonCode ?? null, err)
   // Pre-broker admission (zero wire bytes): a persona outside its origin scope is a principal-scope refusal; a
@@ -231,6 +268,8 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
     ...(view.egressIp ? { egressIp: view.egressIp } : {}),
     ...(view.evidenceInvalid ? { evidenceInvalid: view.evidenceInvalid } : {}),
+    ...(view.sessionDoubt ? { sessionDoubt: true } : {}),
+    ...(view.personaSession ? { personaSession: view.personaSession } : {}),
   }
 }
 
@@ -263,21 +302,119 @@ function resolveSendPersona(
 }
 
 /**
+ * The transport path of `url`. A synthetic operation-key fragment (`#next-action:<id>`, `#gql:<opId>`, ...) stays on it:
+ * the egress (`translateSyntheticWireTarget`) turns it into the header / mount it names, or refuses a malformed one. Any
+ * other fragment (`/docs#section`) is dropped, as standard `fetch` does; the broker would refuse the whole request.
+ */
+function transportPathOf(url: URL): string {
+  const target = `${url.pathname}${url.search}`
+  const split = stripSyntheticOperationFragment(`${target}${url.hash}`)
+  return split.ok && split.suffix === null ? target : `${target}${url.hash}`
+}
+
+const SENT_PARAMS_BOUNDARY = 'kovo-sent-params'
+
+/** The body text and headers the codecs read a hop by; `null`: its bytes are no text they could name a field in. */
+function readableBodyOf(
+  req: RuntimeHttpRequest,
+): { readonly headers: Record<string, string>; readonly body: string | undefined } | null {
+  const headers = { ...(req.headers ?? {}) }
+  if (req.multipartParts !== undefined) {
+    // A file's content names no parameter; it is left out, so a large upload stays readable. So are its header values.
+    const parts = req.multipartParts.map(({ name, value, filename, contentType }) => ({
+      ...{ name, contentType: contentType === undefined ? null : 'text/plain' },
+      ...(filename === undefined ? {} : { filename: 'file' }),
+      content: value ?? '',
+    }))
+    const form = encodeWireMultipart(parts, SENT_PARAMS_BOUNDARY)
+    const body = form.kind === 'encoded' ? wireBodyTextOf(form.body) : null
+    setContentType(headers, `multipart/form-data; boundary=${SENT_PARAMS_BOUNDARY}`, true)
+    return body === null ? null : { headers, body }
+  }
+  if (req.bodyBase64 === undefined) return { headers, body: req.body }
+  const body = wireBodyTextOf(Buffer.from(req.bodyBase64, 'base64'))
+  return body === null ? null : { headers, body }
+}
+
+/**
+ * The parameter names one answered hop sent (never a value). A name that spells a round mint is left out and its entry
+ * reads `unread`. Never throws: the target already served the hop, so a failed reading is counted, not retried.
+ */
+function sentParamsOfHop(
+  req: RuntimeHttpRequest,
+  url: URL,
+  custody: RequestCustody,
+  bump: SeamBridgeState['bump'],
+): readonly SentParams[] {
+  try {
+    const readable = readableBodyOf(req)
+    const mints = req.roundMints ?? []
+    const request = {
+      ...{ origin: url.origin, method: req.method, path: `${url.pathname}${url.search}` },
+      ...(readable ?? { headers: req.headers }),
+    }
+    const sent = sentParamsOf(request, custody).map((entry): SentParams => {
+      const names = entry.names.filter(({ name }) => scrubWireRoute(name, mints) === name)
+      const isWhole = readable !== null && names.length === entry.names.length
+      return { ...entry, names, unread: entry.unread || !isWhole }
+    })
+    for (const { rootField, names, unread } of sent) {
+      if (unread) bump('sent_params.unread')
+      if (rootField !== null) bump(`sent_params.root_field.${rootField.opType}`)
+      for (const { plane } of names) bump(`sent_params.${plane}`)
+    }
+    return sent
+  } catch {
+    bump('sent_params.read_failed')
+    return [{ rootField: null, names: [], unread: true }]
+  }
+}
+
+/** The run's one reader of which write set the value a later exchange signed in with, off its fact log. */
+const runCredentialLinksOf = (
+  factLog: HostFactLog | null | undefined,
+  personas: ReadonlyMap<string, ResolvedPersona> | undefined,
+): CredentialLinkReader =>
+  credentialLinkReader(
+    factLog
+      ? {
+          size: () => factLog.size,
+          ordered: () => factLog.orderedExchanges(),
+          universeOf: fact => universeStampOf(factLog, fact).stateUniverse,
+          sentAfterSeq: fact => originDispatchLedgerOf(factLog).dispatchedAfterSeq(fact),
+          known: [...(personas?.values() ?? [])].flatMap(personaCustodyIdentifiers),
+        }
+      : null,
+  )
+
+/**
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
- * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see).
+ * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see) and, beside it, the parameter names
+ * the hop sent. `servedIdParamsOf`: the run's one
+ * reader of served-id parameters, which the verdict intake shares with the tap. `newCredentialLinks`: the links the hops
+ * answered since its last call show.
  */
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
-  observe: (hop: RouteHop) => void,
+  observe: (hop: RouteHop, sent: readonly SentParams[]) => void,
   transport: V9BrokerHttpTransport,
-): { send: SeamSend; proveSend: SeamProveSend } {
+): {
+  send: SeamSend
+  proveSend: SeamProveSend
+  servedIdParamsOf: ServedIdParamsOf
+  newCredentialLinks: CredentialLinkReader
+} {
+  const { factLog, personas } = st.seam.swarmRuntime ?? {}
+  const servedIdParamsOf = servedIdParamsReader(factLog)
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId, st.seam.hostRuntime)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
     st.bump(`broker.refused.${refusal.error}`)
+    const { circuit } = refusal
+    if (circuit !== null) st.bump(`broker.circuit_open.${circuit.scope}.${circuit.sentState}`)
     throw refusal
   }
   const dispatch = async (
@@ -309,7 +446,7 @@ export function createSeamSend(
     const wire: V9EngineHttpRequest = {
       origin: url.origin,
       method: req.method.toUpperCase(),
-      path: `${url.pathname}${url.search}`,
+      path: transportPathOf(url),
       headers: { ...(req.headers ?? {}) },
       ...(req.body !== undefined ? { body: req.body } : {}),
       // In-memory bytes ride the broker byte staging verbatim; `live-egress` rejects conflicting body shapes.
@@ -328,6 +465,7 @@ export function createSeamSend(
           : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...(proveHop && req.discardResponseCookies ? { discardResponseCookies: true } : {}),
       // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
       ...(proveHop && req.hostCookieCustody ? { hostCookieCustody: req.hostCookieCustody } : {}),
       // P5C: a `kovo.fork` round's hop dials its lab fork universe (canonical URL); an explore hop never carries it.
@@ -337,6 +475,7 @@ export function createSeamSend(
       hopCustody,
       // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
+      ...(proveHop && req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
       ...(hold ? { quiesce: hold } : {}),
@@ -352,17 +491,18 @@ export function createSeamSend(
       const bump = (err: unknown) =>
         st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
       const scope = resendScopeOf(proveHop ? follow : true)
+      const dialed = { origin: wire.origin, forkDial: wire.forkDial ?? null }
       // A swarm worker's own stop (`roundCancelOf`) also ends the wait, not just the run / round signal.
       const waitSignal = roundCancelOf(signal ?? st.seam.signal ?? null, req.caller) ?? undefined
+      const exchange = resendingExploreReset(
+        () => transport(wire),
+        { method: wire.method, hopCustody },
+        waitSignal,
+        () => st.bump('broker.explore_reset_resent'),
+      )
       res = await (waitSignal === undefined
-        ? transport(wire)
-        : sendThroughOriginRecovery(
-            () => transport(wire),
-            scope,
-            waitSignal,
-            recoveryFor(url.origin),
-            bump,
-          ))
+        ? exchange()
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(dialed), bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {
@@ -379,11 +519,18 @@ export function createSeamSend(
     const operationKeyOf = (id: string): string | null =>
       st.seam.swarmRuntime?.factLog?.getExchange(id)?.operation.operationKey ?? null
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
-    const hop = routeHopOf({ ...answered, operationKeyOf }, st.bump)
-    if (hop !== null) observe(hop)
+    const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
+    const fact = st.seam.swarmRuntime?.factLog?.getExchange(exchangeId)
+    const anonymousCarriers = anonymous ? anonymousCarriersOf(fact) : null
+    const requestAuth = requestAuthCarrierOf(fact)
+    const read = { operationKeyOf, servedIdParamsOf, requestAuth, anonymousCarriers }
+    const hop = routeHopOf({ ...answered, ...page, ...read }, st.bump)
+    if (hop !== null) observe(hop, sentParamsOfHop(req, url, requestCustodyOf(fact), st.bump))
     return toRuntimeResponse(st, res)
   }
   return {
+    servedIdParamsOf,
+    newCredentialLinks: runCredentialLinksOf(factLog, personas),
     send: (persona, req) => dispatch(persona, req, false, 'shared_explore'),
     proveSend: (
       persona: string,
@@ -569,7 +716,7 @@ export type SeamWorkspaceBinding =
 /** Bind the workspace port once per run (counted `seam.workspace.*`); an `unavailable` port allocates nothing. */
 export function bindSeamWorkspace(
   st: Pick<SeamBridgeState, 'bump'> & {
-    readonly seam: Pick<V9Option7ExecutionSeam, 'signal' | 'v9RepoDir'>
+    readonly seam: Pick<V9Option7ExecutionSeam, 'signal'>
   },
   port: RunWorkspacePort,
   seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
@@ -581,7 +728,7 @@ export function bindSeamWorkspace(
       const { signal } = st.seam
       const sandbox = createSeamSandbox({
         pool: port.pool,
-        leaseMode: st.seam.v9RepoDir ? 'lazy_shared_pool' : 'sticky_workspace',
+        leaseMode: 'lazy_shared_pool',
         runScratchDir: port.runScratchDir,
         ...(signal ? { runSignal: signal } : {}),
         bump: st.bump,
@@ -613,8 +760,8 @@ export function seamWorkspaceFields(binding: SeamWorkspaceBinding): SeamWorkspac
         workspaces: {
           kind: 'provisioned',
           open: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
-          opensIn: sandbox.opensIn,
           leaseModeOf: workerId => sandbox.leaseModeOf(workerId),
+          containerOpen: workerId => sandbox.containerOpen(workerId),
         },
       }
     }

@@ -16,6 +16,7 @@ import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
+import { hostCookieCustodyBrokerFields } from '../../boundary/transport/broker-host-cookie-custody.ts'
 import { brokerBodyFields } from '../../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
@@ -24,7 +25,10 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { declaredGridRoleOf } from '../../core/auth/declared-grid-role.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
-import type { PersistedProveArtifact } from '../coding-prove/prove-artifact.ts'
+import {
+  checkPersistedProveArtifactVersion,
+  type PersistedProveArtifact,
+} from '../coding-prove/prove-artifact.ts'
 import { DISPATCH_RECORDED_UNADMITTED_EVENT } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import type { CodingProvePersonaInfo } from '../coding-prove/prove-host.ts'
 import {
@@ -44,6 +48,8 @@ import {
   grantProvePersonaAttestationsOf,
 } from '../coding-prove/support/host-tenancy-helpers.ts'
 import { bindProberIdentityPort } from '../fact-log-prober-identity.ts'
+import { hearScanDispatches } from '../scan-dispatch-feed.ts'
+import { listSignIns } from '../scan-sign-in-marks.ts'
 import { RETEST_WIRE_BODY_RECORDED, sendBrokerProveHop } from './broker-prove-hop.ts'
 import type {
   ReplayVerificationResult,
@@ -148,6 +154,11 @@ function brokerProveSend(
       headers: { ...(req.headers ?? {}) },
       ...brokerBodyFields(req),
       ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
+      ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
+      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
+      ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
+      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       ...(credentialed ? { persona } : {}),
       followRedirects: false,
       hopCustody: 'host_choreography',
@@ -230,17 +241,6 @@ function refusal(
   }
 }
 
-/**
- * The project repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL
- * handler) re-attest over the current checkout; no mounted repo fails every such settlement closed.
- */
-function replaySourceRepo(reposDir: string | undefined): RetestProveScriptDeps['sourceRepo'] {
-  const repoRoot = reposDir ? resolveWhiteBoxRepoRoot(reposDir) : null
-  return repoRoot
-    ? { kind: 'mounted', repoRoot }
-    : { kind: 'unavailable', reason: 'replay_retest_no_mounted_repo' }
-}
-
 const EXPECTED =
   'Persisted proof script re-settled by the confirmation kernel against the current target.'
 
@@ -279,6 +279,12 @@ export async function retestPersistedProveArtifact(
       {},
     )
   }
+  // A retired script never replays: refuse it before any persona, fact log or hop exists for it. An invalid artifact
+  // still passes the scope audit below and is refused by `retestProveScript`.
+  const checked = checkPersistedProveArtifactVersion(raw)
+  if (checked.kind === 'retired_v1') {
+    return refusal(checked.reason, checked.reason, { version: checked.version })
+  }
   const origin = typeof raw?.targetOrigin === 'string' ? raw.targetOrigin : ''
   if (!origin || !params.grant.canRead(origin)) {
     params.grant.audit('denied', origin || 'unknown')
@@ -293,6 +299,16 @@ export async function retestPersistedProveArtifact(
       origin,
     })
   }
+  // The repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL handler)
+  // re-attest over the current checkout. Without one the retest sends nothing.
+  const repoRoot = params.reposDir ? resolveWhiteBoxRepoRoot(params.reposDir) : null
+  if (repoRoot === null) {
+    return refusal(
+      'source_missing',
+      'The project has no mounted source code. Add the repository of the app to the project, then retest.',
+      { origin },
+    )
+  }
   const exchanges: BrokerExchangeResult[] = []
   const exchangeIds: string[] = []
   const personas = provePersonasOfGrant(params.grant)
@@ -304,6 +320,9 @@ export async function retestPersistedProveArtifact(
     brokerProveSend(params, factLog, tenantOf, exchanges, exchangeIds),
   )
   // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker drops its jars per round.
+  const endListing = listSignIns(loaded.runId, params.grant, factLog)
+  // The scan of the run may still be going on: its requests stand on the retest's ordered list too.
+  const endHearing = hearScanDispatches(loaded.runId, factLog)
   const settled = await retestProveScript(raw, {
     runId: loaded.runId,
     send: recording.send,
@@ -312,7 +331,7 @@ export async function retestPersistedProveArtifact(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: brokerRetestSessionEnd(params.broker, loaded.runId),
-    sourceRepo: replaySourceRepo(params.reposDir),
+    sourceRepo: { kind: 'mounted', repoRoot },
     sendWebsocket: recording.websocket(
       brokerRetestWebsocketPort({
         ...{ runId: loaded.runId, broker: params.broker, grant: params.grant },
@@ -320,6 +339,9 @@ export async function retestPersistedProveArtifact(
       }),
     ),
     positiveControl: { kind: 'none', reason: 'replay_retest_no_unpatched_baseline' },
+  }).finally(() => {
+    endListing()
+    endHearing()
   })
   const controlLeg = retestControlLeg(exchanges, origin)
   // A kernel refutation over hops the target never answered is an outage, not a fix.

@@ -13,23 +13,10 @@ Options:
   --delta-session <json>   Also verify a proposed host pass=delta reviewer-session record's chain at HEAD
   --tp-twins-only          Judge only the TP-twin parity rule over <base>..HEAD (no review trailer needed)
   -h, --help               Show this help
-
-Post-merge review backlog (Post-review: pending <review-id>; Expedited-kernel-fix: registers expedited-<sha12>):
-  --fail-on-pending        Exit 1 while any kernel post-review is unclosed (flip / release backstop)
-  --list-pending           List open/closed kernel post-reviews (exit 0 unless the scan itself fails);
-                           scans HEAD's full history (no commit-count window)
-  --range-only             With --base <ref>: scan only <ref>..HEAD (kovo-dispatch --kernel-review own-branch gate)
 `
 
 type ReviewCliArgs =
   | { kind: 'exit'; code: number }
-  | {
-      kind: 'pending'
-      rootDir: string
-      json: boolean
-      pendingMode: 'fail' | 'list'
-      since: string | null
-    }
   | {
       kind: 'range'
       rootDir: string
@@ -54,11 +41,8 @@ function usageError(message: string): ReviewCliArgs {
 export function parseKernelReviewCli(argv: readonly string[], repoRoot: string): ReviewCliArgs {
   let rootDir = repoRoot
   let baseRef = 'HEAD~1'
-  let explicitBase: string | null = null
-  let rangeOnly = false
   let tpTwinsOnly = false
   let json = false
-  let pendingMode: 'fail' | 'list' | null = null
   let deltaSession: string | undefined
   const widen: string[] = []
 
@@ -72,18 +56,6 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
       json = true
       continue
     }
-    if (arg === '--fail-on-pending') {
-      pendingMode = 'fail'
-      continue
-    }
-    if (arg === '--list-pending') {
-      pendingMode = pendingMode ?? 'list'
-      continue
-    }
-    if (arg === '--range-only') {
-      rangeOnly = true
-      continue
-    }
     if (arg === '--tp-twins-only') {
       tpTwinsOnly = true
       continue
@@ -92,7 +64,6 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
       const next = argv[i + 1]
       if (next === undefined) return usageError('--base requires a git ref')
       baseRef = next
-      explicitBase = next
       i += 1
       continue
     }
@@ -120,18 +91,8 @@ export function parseKernelReviewCli(argv: readonly string[], repoRoot: string):
     return usageError(`unknown argument '${arg}'`)
   }
 
-  if (pendingMode !== null && deltaSession !== undefined) {
-    return usageError('--delta-session is a range (--base) check, not a post-review scan')
-  }
-  if (tpTwinsOnly && (pendingMode !== null || deltaSession !== undefined)) {
+  if (tpTwinsOnly && deltaSession !== undefined) {
     return usageError('--tp-twins-only is a range (--base) check of its own')
-  }
-  if (rangeOnly && (pendingMode === null || explicitBase === null)) {
-    return usageError('--range-only requires --fail-on-pending/--list-pending AND --base <ref>')
-  }
-  if (pendingMode !== null) {
-    if (widen.length) return usageError('--widen requires a range check')
-    return { kind: 'pending', rootDir, json, pendingMode, since: rangeOnly ? explicitBase : null }
   }
   if (tpTwinsOnly) return { kind: 'tp-twins', rootDir, json, baseRef, widen }
   return { kind: 'range', rootDir, json, baseRef, deltaSession, widen }

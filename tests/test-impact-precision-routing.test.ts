@@ -24,10 +24,18 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   NO_GATE_FAILURE_HISTORY,
@@ -36,6 +44,7 @@ import {
 } from '../scripts/lib/gate-failure-history.mts'
 import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
 import type { ChangeBase } from '../scripts/lib/test-impact-barrel-symbols.mts'
+import { unversionedDirs } from '../scripts/lib/test-impact-guard-rules.mts'
 import { parityShardOf } from '../scripts/lib/test-impact-parity-routes.ts'
 import {
   preEnqueueFloorSuites,
@@ -120,7 +129,24 @@ function assertScoped(
   for (const t of mustSkip) assert.ok(!r.selectedTests.includes(t), `${t} not selected`)
 }
 
+/**
+ * One derive worker for a mini-repo's few suites: without a runner script of its own it falls back to eight, and each
+ * loads the TypeScript parser. The CLI cases below keep that default and a width of two.
+ */
+function oneDeriveLane(): void {
+  let prior: string | undefined
+  before(() => {
+    prior = process.env.KOVO_FAST_TEST_JOBS
+    process.env.KOVO_FAST_TEST_JOBS = '1'
+  })
+  after(() => {
+    if (prior === undefined) delete process.env.KOVO_FAST_TEST_JOBS
+    else process.env.KOVO_FAST_TEST_JOBS = prior
+  })
+}
+
 describe('closure-lane precision routing (fixture repo)', () => {
+  oneDeriveLane()
   test('a closure above 40% runs the exact closure; the default CLI lane keeps its ratio fallback', t => {
     const root = fixture(t)
     const r = closure(root, ['src/pr-hub.ts'])
@@ -151,6 +177,44 @@ describe('closure-lane precision routing (fixture repo)', () => {
       assert.equal(r.mode, 'full', `${changed}: ${r.reason}`)
       assert.ok(why.test(r.reason), r.reason)
     }
+  })
+
+  test('CLI and viewer code runs its importing and directory-loading suites; an unobserved file stays FULL', t => {
+    const root = fixture(t)
+    write(root, 'packages/pr-cli/src/run.mjs', 'export const run = 1\n')
+    write(root, 'packages/pr-cli/assets/entry.mjs', 'process.exit(0)\n')
+    write(
+      root,
+      'packages/pr-cli/src/layer.mjs',
+      "export const ASSETS = new URL('../assets/', import.meta.url)\n",
+    )
+    write(root, 'packages/pr-lone/x.mjs', 'export const x = 1\n')
+    write(root, 'tools/pr-view/copy.ts', 'export const copy = 1\n')
+    for (const [name, spec] of [
+      ['cli', '../packages/pr-cli/src/run.mjs'],
+      ['layer', '../packages/pr-cli/src/layer.mjs'],
+      ['copy', '../tools/pr-view/copy.ts'],
+    ])
+      write(root, `tests/pr-${name}.test.ts`, T(`import * as m from '${spec}'\nvoid m`))
+    assertScoped(
+      closure(root, ['packages/pr-cli/src/run.mjs']),
+      ['tests/pr-cli.test.ts'],
+      ['tests/pr-copy.test.ts'],
+    )
+    assertScoped(
+      closure(root, ['tools/pr-view/copy.ts']),
+      ['tests/pr-copy.test.ts'],
+      ['tests/pr-cli.test.ts'],
+    )
+    // Nothing imports the entry file: the module that copies its directory carries the change to its suite.
+    assertScoped(
+      closure(root, ['packages/pr-cli/assets/entry.mjs']),
+      ['tests/pr-layer.test.ts'],
+      ['tests/pr-cli.test.ts'],
+    )
+    const lone = closure(root, ['packages/pr-lone/x.mjs'])
+    assert.equal(lone.mode, 'full')
+    assert.match(lone.reason, /^shipped file under packages\/ has no path referrer/)
   })
 
   test('a deleted file is a ghost node: suites still naming it are selected, not the FULL inventory', t => {
@@ -195,7 +259,7 @@ describe('closure-lane precision routing (fixture repo)', () => {
       [SELECTOR, '--root', root, '--changed', 'src/pr-hub.ts', '--max-ratio', '1'],
       {
         encoding: 'utf8',
-        env: { ...process.env, KOVO_GATE_FULL: '0' },
+        env: { ...process.env, KOVO_GATE_FULL: '0', KOVO_FAST_TEST_JOBS: undefined },
         timeout: 20_000,
       },
     )
@@ -280,6 +344,7 @@ function guardFixture(t: { after: (fn: () => void) => void }): string {
 }
 
 describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixture repo)', () => {
+  oneDeriveLane()
   const change = ['src/pr-view.ts']
   const GUARD = 'tests/walks-root.test.ts'
 
@@ -315,6 +380,7 @@ describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixt
 })
 
 describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () => {
+  oneDeriveLane()
   const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
   let root = ''
   before(() => {
@@ -531,14 +597,23 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
   })
 })
 
+/**
+ * One selection session for the real-repo and scenario-walker blocks: neither the repo nor a scenario fixture changes once
+ * selected in, so the real-repo graph, clean-tree probe and gate-machinery walk happen once (as in production).
+ */
+const graphs = importGraphSession()
+
 describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
-  const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
-  // One selection session for the block: the repo does not change while it runs and every call asks
-  // for the identical graph, so the graph build and clean-tree probe happen once (as in production).
-  let graphs: ImportGraphSession
+  // Reads (never writes) what this host's gates already derived for the same content; a miss computes. The fixture cases
+  // above and below keep this file's empty cache directory.
   before(() => {
-    graphs = importGraphSession()
+    const host = process.env.KOVO_HOST_CACHE_DIR
+    if (host) process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR = host
   })
+  after(() => {
+    delete process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR
+  })
+  const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
   /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
   const selectedShards = (
     changed: readonly string[],
@@ -688,11 +763,13 @@ function tpScenarioFixture(t: { after: (fn: () => void) => void }): string {
 }
 
 describe('TP scenario records seed the scenario directory walkers (fixture repo)', () => {
+  oneDeriveLane()
   test('a changed scenario record selects the floor suite and every scenario walker', t => {
     const r = computeImpactedTests(tpScenarioFixture(t), [TP_SCENARIO], {
       env: {},
       kernelScope: 'pre-enqueue-closure',
       maxClosureRatio: 1,
+      graphs,
     })
     assertScoped(r, [TP_FLOOR, ...TP_WALKERS], [TP_OTHER_TEST, 'tests/filler-0.test.ts'])
   })
@@ -702,7 +779,40 @@ describe('TP scenario records seed the scenario directory walkers (fixture repo)
       env: {},
       kernelScope: 'pre-enqueue-closure',
       maxClosureRatio: 1,
+      graphs,
     })
     assertScoped(r, [TP_OTHER_TEST], [TP_FLOOR, ...TP_WALKERS])
   })
 })
+
+/**
+ * A checkout whose `node_modules` is a link selects the same tests as one with a real folder. Git answers no `check-ignore`
+ * question at all when one path leads through a link, and then every test with a directory edge counted as a guard of the
+ * whole repository.
+ */
+const LINK_DIRS = ['node_modules', 'node_modules/a', 'dist', 'tests/cases']
+
+function linkedCheckout(t: TestContext, packages: (root: string, real: string) => void): string {
+  const root = mkdtempSync(join(tmpdir(), 'linked-packages-'))
+  const real = mkdtempSync(join(tmpdir(), 'real-packages-'))
+  t.after(() => [root, real].forEach(d => rmSync(d, { recursive: true, force: true })))
+  mkdirSync(join(real, 'a'))
+  mkdirSync(join(root, 'tests/cases'), { recursive: true })
+  writeFileSync(join(root, 'tests/cases/one.json'), '{}')
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\ndist/\n')
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0)
+  packages(root, real)
+  return root
+}
+
+const PACKAGE_LAYOUTS: Record<string, (root: string, real: string) => void> = {
+  'a real folder': root => mkdirSync(join(root, 'node_modules/a'), { recursive: true }),
+  'a link': (root, real) => symlinkSync(real, join(root, 'node_modules')),
+  'no packages yet': () => {},
+}
+
+for (const [name, packages] of Object.entries(PACKAGE_LAYOUTS))
+  test(`packages as ${name}: only the ignored folders are unversioned`, t => {
+    const out = unversionedDirs(linkedCheckout(t, packages), LINK_DIRS)
+    assert.deepEqual([...out].sort(), ['dist', 'node_modules', 'node_modules/a'])
+  })

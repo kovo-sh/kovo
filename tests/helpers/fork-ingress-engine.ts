@@ -3,6 +3,7 @@
  * a fork is reached through it. {@link withForkIngress} wraps any scripted `docker`: an attach run's proxy `run` binds a
  * real `fork.sock` in the host dir it mounts on its own holder bridge, its `rm` closes it, and the vitality read
  * answers every container of the run as running unless it was removed or {@link ForkIngressEngine.kill}ed.
+ * An `S_0` freeze pauses and resumes the live app as an engine does, and its digest helper reads one digest per volume.
  * {@link serveForkSocket} alone stands for a booted lab's proxy, whose container the lab itself started.
  *
  * As the trusted proxy script does, a connection is `FORK <id>\n` then raw bytes, and only the host-written
@@ -15,9 +16,11 @@ import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../../src/server/runtime/disposable-handles.ts'
 import { LAB_FORK_SOCKET_FILE } from '../../src/server/runtime/lab/lab-proxy-relay.ts'
-import { WRITE_SURFACE_FORMAT } from '../../src/server/runtime/lab/lab-fork-write-surface.ts'
+import { LAUNCHED_FORK_FORMAT } from '../../src/server/runtime/lab/lab-fork-launch-pipeline.ts'
+import { FORK_OOB_PEER_FORMAT } from '../../src/server/runtime/lab/lab-fork-oob-peers.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
-import { flagValues } from './pg-fork-server-engine.ts'
+import { flagValues, idOf } from './pg-fork-server-engine.ts'
+import { freezableEngine } from './whole-inspect.ts'
 
 /** What answers behind every fork's target address: a canned `200`, or an app listening on a host loopback port. */
 export type ForkAppServer =
@@ -101,16 +104,9 @@ export interface ForkIngressEngine {
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 
-/** What the engine says of a container launched with `run`: its rootfs, and every `--mount` as writable as spelled. */
-function writeSurfaceAnswer(run: readonly string[]): string {
-  const mounts = flagValues(run, '--mount').map(value => {
-    const fields = value.split(',')
-    const field = (key: string): string =>
-      fields.find(f => f.startsWith(`${key}=`))?.slice(key.length + 1) ?? ''
-    return { Type: field('type'), Destination: field('target'), RW: !fields.includes('readonly') }
-  })
-  return JSON.stringify([run.includes('--read-only'), mounts])
-}
+/** What the engine says of a container launched with `run`: its boot. */
+const bootAnswer = (run: readonly string[]): string =>
+  JSON.stringify([idOf(nameOf(run)), '2026-01-01T00:00:00Z'])
 
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
 export function withForkIngress(
@@ -124,6 +120,7 @@ export function withForkIngress(
   const routed: ForkSocketServer['routed'][] = []
   const launched = new Map<string, readonly string[]>()
   const holders = new Set<string>()
+  const engine = freezableEngine(inner)
   const vitality = (names: readonly string[]): string =>
     names
       .map(name => {
@@ -135,11 +132,19 @@ export function withForkIngress(
       .join('')
   const docker: DockerRunner = async (args, signal, scope) => {
     if (args[0] === 'inspect' && args[4] === VITALITY_FORMAT) return vitality(args.slice(5))
-    if (args[0] === 'inspect' && args[4] === WRITE_SURFACE_FORMAT) {
+    if (args[0] === 'inspect' && args[4] === LAUNCHED_FORK_FORMAT) {
       const run = launched.get(args[5] ?? '')
       if (run === undefined) throw new Error(`No such container: ${args[5] ?? ''}`)
-      return writeSurfaceAnswer(run)
+      return bootAnswer(run)
     }
+    if (args[0] === 'inspect' && args[4] === FORK_OOB_PEER_FORMAT)
+      return args
+        .slice(5)
+        .map(name => {
+          if (!launched.has(name)) throw new Error(`No such container: ${name}`)
+          return `${idOf(name)}\n`
+        })
+        .join('')
     if (args[0] === 'network' && (args.at(-1) ?? '').startsWith('kovo-lab-attachhold-')) {
       if (args[1] === 'create') holders.add(args.at(-1) ?? '')
       if (args[1] === 'rm') holders.delete(args.at(-1) ?? '')
@@ -156,8 +161,8 @@ export function withForkIngress(
       served.set(nameOf(args), server)
       return `${nameOf(args)}-id\n`
     }
-    if (args[0] === 'run') launched.set(nameOf(args), [...args])
-    const answered = await inner(args, signal, scope)
+    if (args[0] === 'run' || args[0] === 'create') launched.set(nameOf(args), [...args])
+    const answered = await engine(args, signal, scope)
     if (args[0] === 'container' && args[1] === 'rm') {
       const name = args.at(-1) ?? ''
       state.set(name, 'removed')

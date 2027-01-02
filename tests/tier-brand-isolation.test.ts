@@ -7,14 +7,18 @@
  * `confirmed` field at all. Runtime: the authz facade witness mints only `confirmed: true`, Stage E drops the clean-twin
  * no-op write decoy (`r305-c111-stage-e-write-decoy-fp`) at `$0` and mints only a Tier 3 candidate otherwise.
  *
- * Tier 3 Source-Evidenced (`SourceEvidencedVerdict`): compile-time pins that it never crosses into a Tier 1
- * (`KernelConfirmedVerdict`, `FindingSink.confirm`) or Tier 2 (`JudgedAssessment`, the judged store) sink and that no
- * other tier crosses into its store; the real host gate mints it only on the full conjunction; the real store persists
- * it under its CHECK constraints and a read-only pre-upgrade snapshot lists it as empty; and the real-process
- * `check-adt-boundary-bans` run counts a `SourceEvidencedVerdict` named inside the Judged or confirmation seam.
+ * Tier 3 Source-Evidenced (`StoredSourceEvidencedFinding`, rows older runs stored): compile-time pins that one never
+ * crosses into a Tier 1 (`KernelConfirmedVerdict`, `FindingSink.confirm`) or Tier 2 (`JudgedAssessment`, the judged
+ * store) sink; the shared conviction gate convicts only on the full conjunction; the real store reads and dismisses a
+ * row under its CHECK constraints and a read-only pre-upgrade snapshot lists it as empty; and the real-process
+ * `check-adt-boundary-bans` run counts a lower tier brand named inside the shared review or the confirmation seam.
  */
-import type { AdjudicatedOutcome } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import {
+  settleAdjudicatedConviction,
+  type AttorneyOutcome,
+} from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { repoPath } from './helpers/branded-seams.ts'
+import { WRITE_PREMISE } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -29,7 +33,6 @@ import {
   createKernel,
   witnessAuthzVerdict,
   type AuthzFacadeVerdict,
-  type CounterfactualPremiseTelemetry,
   type SelfRoleGrantVerdict,
 } from '../src/server/kernel/index.ts'
 import type {
@@ -39,21 +42,16 @@ import type {
 } from '../src/shared/brands.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
 import type { JudgedAssessment } from '../src/server/verify/policy-corroboration/verdict.ts'
-import type { DefenseAttorneyReply } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import type { ReviewerReply } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type {
   CitedSpan,
   SpanVerification,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  settleSourceEvidencedVerdict,
-  type SettledSourceEvidence,
-  type SourceEvidenceIntakeRef,
-  type SourceEvidenceSettleInput,
-} from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import type { PolicyCorroboratedAssessmentsRepository } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
-import type { SourceEvidencedFindingRecord } from '../src/server/storage/repos/source-evidenced-findings.ts'
+import type { StoredSourceEvidencedFinding } from '../src/server/storage/repos/source-evidenced-findings.ts'
 import { verifyStoreSchema } from '../src/server/storage/store-facade-schema.ts'
 import { Store } from '../src/server/store.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 type V = {
@@ -67,7 +65,6 @@ export function tierIsolationTypeChecks(
   judged: PolicyCorroboratedVerdict<V>,
   suspected: WireHitUnboundCandidate,
   facade: AuthzFacadeVerdict<SelfRoleGrantVerdict>,
-  replay: CounterfactualPremiseTelemetry,
 ): void {
   // @ts-expect-error Tier 2 Judged never stands in for a Tier 1 kernel confirmation.
   const fromJudged: KernelConfirmedVerdict<V> = judged
@@ -79,14 +76,12 @@ export function tierIsolationTypeChecks(
   const judgedExit: PolicyCorroboratedVerdict<V>['ciExitPolicy'] = 2
   // @ts-expect-error The suspected tier's CI exit policy is locked to `0` at compile time.
   const suspectedExit: WireHitUnboundCandidate['ciExitPolicy'] = 2
-  // @ts-expect-error A counterfactual premise replay is telemetry: it has no `confirmed` verdict to persist.
-  const replayed: boolean = replay.confirmed
   // A confirmed authz facade result narrows to the Tier 1 witness.
   if (facade.confirmed) {
     const witnessed: KernelConfirmedVerdict<SelfRoleGrantVerdict> = facade
     void witnessed
   }
-  void [fromJudged, fromSuspected, fromRaw, judgedExit, suspectedExit, replayed]
+  void [fromJudged, fromSuspected, fromRaw, judgedExit, suspectedExit]
 }
 
 type JudgedStoreInput = Parameters<
@@ -94,12 +89,15 @@ type JudgedStoreInput = Parameters<
 >[2]
 type ConfirmInput = Parameters<FindingSink['confirm']>[0]
 
+type Tier3From<S extends StoredSourceEvidencedFinding['intakeSource']> = Extract<
+  StoredSourceEvidencedFinding,
+  { intakeSource: S }
+>
+
 /* --- Compile-time Tier 3 isolation (never executed; `tsc` is the assertion) --- */
 export function tier3IsolationTypeChecks(
-  sourceEvidenced: SettledSourceEvidence,
+  sourceEvidenced: StoredSourceEvidencedFinding,
   judged: JudgedAssessment,
-  kernel: KernelConfirmedVerdict<V>,
-  suspected: WireHitUnboundCandidate,
 ): void {
   // @ts-expect-error Tier 3 Source-Evidenced never stands in for a Tier 1 kernel confirmation.
   const toKernel: KernelConfirmedVerdict<V> = sourceEvidenced
@@ -114,57 +112,26 @@ export function tier3IsolationTypeChecks(
     tier: 'judged',
     ciExitPolicy: 0,
     label: judged.label,
-    steelmanDefense: judged.steelmanDefense,
+    reasoning: judged.reasoning,
     citedSpans: judged.citedSpans,
     packetSha256: judged.packetSha256,
   }
-  // @ts-expect-error A Tier 2 Judged assessment never enters the Tier 3 store.
-  const judgedToTier3: SourceEvidencedFindingRecord = judged
-  // @ts-expect-error A Tier 1 kernel confirmation never enters the Tier 3 store.
-  const kernelToTier3: SourceEvidencedFindingRecord = kernel
-  // @ts-expect-error A Tier 3 Suspected wire candidate never enters the Tier 3 Source-Evidenced store.
-  const suspectedToTier3: SourceEvidencedFindingRecord = suspected
-  // @ts-expect-error A structural `{ tier: 'source_evidenced' }` literal is not a gate-minted Tier 3 brand.
-  const forgedTier3: SourceEvidencedFindingRecord = {
-    tier: 'source_evidenced',
-    wireProven: false,
-    runtimeConfirmed: false,
-    countsTowardConfirmed: false,
-    ciExitPolicy: 0,
-    intakeSource: 'board_lead',
-    wireWitness: null,
-    label: 'SOURCE_EVIDENCED_DEFECT',
-    vulnClass: sourceEvidenced.vulnClass,
-    vulnerabilityCase: sourceEvidenced.vulnerabilityCase,
-    steelmanDefense: sourceEvidenced.steelmanDefense,
-    guardCheckTrace: sourceEvidenced.guardCheckTrace,
-    missingRuntimeProofReason: sourceEvidenced.missingRuntimeProofReason,
-    intakeCommitSha: sourceEvidenced.intakeCommitSha,
-    packetSha256: sourceEvidenced.packetSha256,
-    citedSpans: sourceEvidenced.citedSpans,
-  }
   // @ts-expect-error The source-evidenced tier's CI exit policy is locked to `0` at compile time.
-  const tier3Exit: SettledSourceEvidence['ciExitPolicy'] = 2
-  // @ts-expect-error A Tier 3 verdict is never wire proof.
-  const tier3Wire: SettledSourceEvidence['wireProven'] = true
-  // @ts-expect-error A Tier 3 verdict carries no `confirmed` verdict at all.
+  const tier3Exit: StoredSourceEvidencedFinding['ciExitPolicy'] = 2
+  // @ts-expect-error A Tier 3 row is never wire proof.
+  const tier3Wire: StoredSourceEvidencedFinding['wireProven'] = true
+  // @ts-expect-error A Tier 3 row carries no `confirmed` verdict at all.
   const tier3Confirmed: boolean = sourceEvidenced.confirmed
-  const boardLeadWithWitness: SourceEvidenceIntakeRef = {
-    intakeSource: 'board_lead',
-    // @ts-expect-error A board lead never carries a wire witness.
-    wireWitness: { leadId: 'l', kisSnapshotId: 'k', admitClass: 'premise_gap', rejectCode: 'r' },
+  // @ts-expect-error A board lead never carries a wire witness.
+  const boardLeadWitness: NonNullable<Tier3From<'board_lead'>['wireWitness']> = {
+    ...{ leadId: 'l', kisSnapshotId: 'k', admitClass: 'premise_gap', rejectCode: 'r' },
   }
-  // @ts-expect-error A kernel-rejected intake always carries its wire witness.
-  const kernelRejectWithoutWitness: SourceEvidenceIntakeRef = {
-    intakeSource: 'kernel_reject_unreviewed',
-    wireWitness: null,
-  }
-  // Each tier persists through its own store only.
-  const tier3Store: SourceEvidencedFindingRecord = sourceEvidenced
+  // @ts-expect-error A kernel-rejected row always carries its wire witness.
+  const kernelRejectWitness: Tier3From<'kernel_reject_unreviewed'>['wireWitness'] = null
+  // The Judged tier persists through its own store.
   const judgedStore: JudgedStoreInput = judged
-  void [toKernel, toConfirm, toJudged, toJudgedStore, forgedJudged, judgedToTier3, kernelToTier3]
-  void [suspectedToTier3, forgedTier3, tier3Exit, tier3Wire, tier3Confirmed, boardLeadWithWitness]
-  void [kernelRejectWithoutWitness, tier3Store, judgedStore]
+  void [toKernel, toConfirm, toJudged, toJudgedStore, forgedJudged, tier3Exit, tier3Wire]
+  void [tier3Confirmed, boardLeadWitness, kernelRejectWitness, judgedStore]
 }
 
 describe('authz facade witness (Tier 1 Proven)', () => {
@@ -181,16 +148,14 @@ describe('authz facade witness (Tier 1 Proven)', () => {
     assert.throws(() => witnessAuthzVerdict(thenable, 'test.thenable'), /thenable/)
   })
 
-  it('binds all 6 authz / RLS facades plus the non-minting counterfactual replay', () => {
+  it('binds all 5 authz / RLS facades', () => {
     const kernel = createKernel()
     for (const name of [
-      'evaluateTenancyCanary',
-      'evaluateIntraTenantRbac',
+      'evaluateAnonymousPrivateRead',
       'evaluateSelfRoleGrant',
       'evaluateResourceScopedRbac',
       'evaluateSameTenantRefusedThenDone',
       'evaluateFieldScopeRls',
-      'replayCounterfactualPremise',
     ] as const) {
       assert.equal(typeof kernel[name], 'function', name)
     }
@@ -330,7 +295,7 @@ describe('FP pin r305-c111-stage-e-write-decoy-fp', () => {
   })
 })
 
-/* --- Tier 3 Source-Evidenced: the real host gate, the real store, the real checker --- */
+/* --- The shared conviction gate, the Tier 3 store, the real checker --- */
 const COMMIT = 'c'.repeat(40)
 const span = (path: string, commitSha = COMMIT): CitedSpan => ({
   spanId: `span-${path}`,
@@ -342,106 +307,55 @@ const span = (path: string, commitSha = COMMIT): CitedSpan => ({
   spanSha256: 'e'.repeat(64),
   text: 'router.post(path, handler)',
 })
-const verified = (s: CitedSpan): SpanVerification => ({ kind: 'verified', span: s })
-const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply => ({
-  violationCase:
-    'The handler mutates account state from the request body without a signature check.',
-  steelmanDefense:
-    'Checked the router mounts and the auth middleware; this route is exempted from both.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
+const verified = (s: CitedSpan): SpanVerification => ({
+  kind: 'verified',
+  span: s,
+  executableText: s.text,
+})
+const reply = (over: Partial<ReviewerReply> = {}): ReviewerReply => ({
+  reasoning: 'The handler mutates account state from the request body without a signature check.',
+  effectDataClass: 'metadata',
+  confidence: 'high',
   citations: [
-    { path: 'src/routes/hook.ts', startLine: 42, endLine: 68, role: 'unguarded_path' },
-    { path: 'src/routes/accounts.ts', startLine: 42, endLine: 68, role: 'restriction' },
+    { path: 'src/routes/hook.ts', startLine: 42, endLine: 68 },
+    { path: 'src/routes/accounts.ts', startLine: 42, endLine: 68 },
   ],
   ...over,
 })
-const BOARD: SourceEvidenceIntakeRef = { intakeSource: 'board_lead', wireWitness: null }
-const settle = (
-  outcome: AdjudicatedOutcome,
-  intake: SourceEvidenceIntakeRef = BOARD,
-): ReturnType<typeof settleSourceEvidencedVerdict> => {
-  const input: SourceEvidenceSettleInput = {
-    intake,
-    vulnClass: 'authz',
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'write' } },
-    unproved: 'No HTTP exchange was recorded for this claim.',
+type Replied = Extract<AttorneyOutcome, { kind: 'replied' }>
+const settle = ({ reply, checks }: Replied) =>
+  settleAdjudicatedConviction({
+    reply,
+    checks,
+    premise: WRITE_PREMISE,
     intakeCommitSha: COMMIT,
-    packetSha256: 'a'.repeat(64),
-    outcome,
-  }
-  return settleSourceEvidencedVerdict(input)
-}
+  })
 const replied = (
-  over: Partial<DefenseAttorneyReply> = {},
+  over: Partial<ReviewerReply> = {},
   checks: readonly SpanVerification[] = [
     verified(span('src/routes/hook.ts')),
     verified(span('src/routes/accounts.ts')),
   ],
-  spanClaim: Extract<AdjudicatedOutcome, { kind: 'replied' }>['spanClaim'] = {
-    kind: 'consistent',
-  },
-): AdjudicatedOutcome => ({ kind: 'replied', reply: reply(over), checks, spanClaim })
-const minted = (
-  outcome: AdjudicatedOutcome,
-  intake?: SourceEvidenceIntakeRef,
-): SettledSourceEvidence => {
-  const r = settle(outcome, intake)
-  assert.equal(r.kind, 'source_evidenced', JSON.stringify(r))
-  if (r.kind !== 'source_evidenced') throw new Error('unreachable')
-  return r.verdict
-}
+): Replied => ({ kind: 'replied', reply: reply(over), checks })
 
-describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () => {
-  it('mints a frozen, never-confirmed, never-wire-proven verdict only on the full conjunction', () => {
-    const v = minted(replied())
-    assert.ok(Object.isFrozen(v))
-    assert.ok(!('confirmed' in v))
-    assert.deepEqual(
-      [v.tier, v.wireProven, v.runtimeConfirmed, v.countsTowardConfirmed, v.ciExitPolicy, v.label],
-      ['source_evidenced', false, false, false, 0, 'SOURCE_EVIDENCED_DEFECT'],
-    )
-    assert.deepEqual([v.intakeSource, v.wireWitness, v.citedSpans.length], ['board_lead', null, 2])
-    // Host facts, never the reviewer's words.
-    assert.equal(
-      v.guardCheckTrace,
-      'src/routes/hook.ts:42-68 (unguarded_path)\nsrc/routes/accounts.ts:42-68 (restriction)',
-    )
-    assert.equal(v.missingRuntimeProofReason, 'No HTTP exchange was recorded for this claim.')
-    const witness = {
-      leadId: 'lead-1',
-      kisSnapshotId: 'kis-1',
-      admitClass: 'safety_blocked_destructive',
-      rejectCode: 'r',
-    } as const
-    const k = minted(replied(), { intakeSource: 'kernel_reject_unreviewed', wireWitness: witness })
-    assert.deepEqual([k.intakeSource, k.wireWitness], ['kernel_reject_unreviewed', witness])
+describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
+  it('convicts on the full conjunction, with every verified span', () => {
+    assert.deepEqual(settle(replied()), {
+      kind: 'convicted',
+      confidence: 'high',
+      spans: [span('src/routes/hook.ts'), span('src/routes/accounts.ts')],
+    })
   })
 
-  it('abstains fail closed on every missing conjunct (no partial credit)', () => {
-    const reason = (outcome: AdjudicatedOutcome) => {
+  it('withholds the conviction on every missing conjunct (no partial credit)', () => {
+    const reason = (outcome: Replied) => {
       const r = settle(outcome)
-      return r.kind === 'abstain' ? r.reason : r.kind
+      return r.kind === 'gap' ? r.reason : r.kind
     }
-    assert.equal(reason({ kind: 'failed', detail: 'timeout' }), 'attorney_failed')
-    assert.equal(
-      reason({
-        kind: 'malformed',
-        parse: { kind: 'malformed', reason: 'label_not_offered', detail: 'x' },
-      }),
-      'malformed_reply',
-    )
-    assert.equal(
-      reason(replied({ label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' })),
-      'label_intentionally_open',
-    )
-    assert.equal(reason(replied({ label: 'INSUFFICIENT_EVIDENCE' })), 'label_insufficient_evidence')
-    assert.equal(reason(replied({ violationCase: '   ' })), 'blank_argument')
-    assert.equal(reason(replied({ steelmanDefense: '   ' })), 'empty_steelman')
+    assert.equal(reason(replied({ confidence: 'open' })), 'label_intentionally_open')
+    for (const confidence of ['medium', 'low'] as const)
+      assert.equal(reason(replied({ confidence })), 'label_insufficient_evidence', confidence)
+    assert.equal(reason(replied({ reasoning: '   ' })), 'blank_argument')
     assert.equal(reason(replied({ citations: [] }, [])), 'no_citation')
     const rejected: SpanVerification = {
       kind: 'rejected',
@@ -450,40 +364,14 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
     }
     const restriction = verified(span('src/routes/accounts.ts'))
     assert.equal(reason(replied({}, [rejected, restriction])), 'span_unverified')
-    // Only a verified `restriction` span shows the check is required: prose never does, whatever else resolves.
     assert.equal(
       reason(replied({}, [verified(span('src/routes/hook.ts')), rejected])),
-      'no_restriction_span',
+      'span_unverified',
     )
-    const unguarded = { path: 'src/routes/hook.ts', startLine: 42, endLine: 68 } as const
-    assert.equal(
-      reason(
-        replied({ citations: [{ ...unguarded, role: 'unguarded_path' }] }, [
-          verified(span('src/routes/hook.ts')),
-        ]),
-      ),
-      'no_restriction_span',
-    )
-    // The gate re-checks the facts itself: a defect outside the convicting tuple never mints.
-    for (const over of [
-      { platformGlobalAuthority: 'checked_and_held' },
-      { executedBranchPolicy: 'authorized_by_role_or_scope' },
-      { requirementBasis: 'non_executable_text_only' },
-      { restrictionBasis: 'not_applicable' },
-    ] as const)
-      assert.equal(reason(replied(over)), 'fact_rejected', JSON.stringify(over))
     // A span resolved at any other commit than the review's pinned intake commit never verifies.
     assert.equal(
       reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40))), restriction])),
       'span_unverified',
-    )
-    assert.equal(
-      reason(replied({}, undefined, { kind: 'contradicted', detail: 'x' })),
-      'span_claim_mismatch',
-    )
-    assert.equal(
-      reason(replied({}, undefined, { kind: 'unverifiable', detail: 'x' })),
-      'span_claim_check_failed',
     )
   })
 })
@@ -503,20 +391,14 @@ describe('source_evidenced_findings store', () => {
   const subject = {
     sourceLeadRef: 'board-msg-1',
     origin: 'http://app-a.test:8080',
-    method: 'post',
+    method: 'POST',
     pathTemplate: '/api/hooks/billing',
-    operationKey: 'POST /api/hooks/billing',
+    vulnerabilityCase: 'The handler mutates account state without a signature check.',
   }
 
-  it('persists only a branded verdict, idempotently, and dismisses it', async t => {
+  it('lists a stored row and dismisses it', async t => {
     const { storage, runId } = await tier3Store(t)
-    const row = storage.recordSourceEvidencedFinding(
-      runId,
-      subject,
-      minted(replied()),
-      'flash',
-      () => false,
-    )
+    const row = insertSourceEvidencedRow(storage, runId, subject)
     assert.deepEqual(
       [
         row.tier,
@@ -529,17 +411,7 @@ describe('source_evidenced_findings store', () => {
       ],
       ['source_evidenced', 'tier_3_source_evidenced', false, 0, 'board_lead', null, 'POST'],
     )
-    assert.equal(row.citedSpans.length, 2)
-    assert.ok(!('text' in row.citedSpans[0]!), 'span text is never stored')
-    const again = storage.recordSourceEvidencedFinding(
-      runId,
-      subject,
-      minted(replied({ steelmanDefense: 'other' })),
-      'flash',
-      () => false,
-    )
-    assert.equal(again.id, row.id, 'one row per (run, origin, operation, class)')
-    assert.equal(again.steelmanDefense, row.steelmanDefense)
+    assert.equal(row.citedSpans.length, 1)
     assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 1)
     const dismissed = storage.dismissSourceEvidencedFinding(runId, row.id, 'expected by design')
     assert.deepEqual(
@@ -558,13 +430,7 @@ describe('source_evidenced_findings store', () => {
 
   it('redacts a credential pasted into the dismissal note before storing it, keeping the prose', async t => {
     const { storage, runId } = await tier3Store(t)
-    const row = storage.recordSourceEvidencedFinding(
-      runId,
-      subject,
-      minted(replied()),
-      'flash',
-      () => false,
-    )
+    const row = insertSourceEvidencedRow(storage, runId, subject)
     const credential = randomBytes(24).toString('hex')
     const dismissed = storage.dismissSourceEvidencedFinding(
       runId,
@@ -580,7 +446,7 @@ describe('source_evidenced_findings store', () => {
     assert.equal(storage.dismissSourceEvidencedFinding(runId, row.id, '  ').operatorNote, null)
   })
 
-  it('a kernel-reject row binds its witness lead; the intake CHECK refuses a board lead carrying wire context', async t => {
+  it('a kernel-reject row reads back its witness lead; the intake CHECK refuses a board lead carrying wire context', async t => {
     const { storage, runId } = await tier3Store(t)
     const witness = {
       leadId: 'lead-7',
@@ -588,21 +454,11 @@ describe('source_evidenced_findings store', () => {
       admitClass: 'unseedable_custody',
       rejectCode: 'r',
     } as const
-    const verdict = minted(replied(), {
-      intakeSource: 'kernel_reject_unreviewed',
+    const row = insertSourceEvidencedRow(storage, runId, {
+      ...subject,
+      sourceLeadRef: 'lead-7',
       wireWitness: witness,
     })
-    assert.throws(
-      () => storage.recordSourceEvidencedFinding(runId, subject, verdict, 'flash', () => false),
-      /is not the reviewed intake row/,
-    )
-    const row = storage.recordSourceEvidencedFinding(
-      runId,
-      { ...subject, sourceLeadRef: 'lead-7' },
-      verdict,
-      'flash',
-      () => false,
-    )
     assert.deepEqual(row.wireWitness, witness)
     const insert = (intake: string, kis: string | null) =>
       storage.client
@@ -676,14 +532,14 @@ function adtBaseline(files: Record<string, string>): Record<string, number> {
 }
 
 describe('check-adt-boundary-bans tier firewall (real process)', () => {
-  const NAMES_TIER3 =
-    "import type { SourceEvidencedVerdict } from '../../shared/brands.ts'\nexport type X = SourceEvidencedVerdict<object, object>\n"
-  it('counts a SourceEvidencedVerdict named in the shared review or the confirmation seam; the Tier 3 owner stays quiet', () => {
+  const NAMES_SUSPECTED =
+    "import type { WireHitUnboundCandidate } from '../../shared/brands.ts'\nexport type X = WireHitUnboundCandidate\n"
+  it('counts a lower tier brand named in the shared review or the confirmation seam; the Tier 3 store stays quiet', () => {
     assert.deepEqual(
       adtBaseline({
-        'src/server/orchestration/run-session-judged.ts': NAMES_TIER3,
-        'src/server/verify/finding-sink.ts': NAMES_TIER3,
-        'src/server/verify/policy-corroboration/tier3-verdict-mint.ts': NAMES_TIER3,
+        'src/server/orchestration/run-session-judged.ts': NAMES_SUSPECTED,
+        'src/server/verify/finding-sink.ts': NAMES_SUSPECTED,
+        'src/server/storage/repos/source-evidenced-findings.ts': NAMES_SUSPECTED,
       }),
       {
         'src/server/orchestration/run-session-judged.ts': 2,

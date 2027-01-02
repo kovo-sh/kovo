@@ -6,8 +6,7 @@
   "description": "PEEL-ITR-MARKER-BIND clean twin: with no host-bound field the probe body must carry a sole distinct host marker; two distinct markers bind nothing and fail closed with missing_readback_field (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

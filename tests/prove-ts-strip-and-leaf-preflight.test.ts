@@ -92,9 +92,9 @@ describe('the --prove preflight compiles the erased script text', () => {
     peerPairTenantCount: 0,
   }
   const lint = (script: string) =>
-    lintProofScriptBeforeRun({ oracle: 'tenancy_canary', script }, ORACLES)
+    lintProofScriptBeforeRun({ oracle: 'tenancy_canary', script }, ORACLES, undefined)
 
-  it('a DOM-annotated fetch / EventSource script (realm Headers global included) passes the preflight', () => {
+  it('a DOM-annotated fetch / EventSource script (realm Headers global included) passes the preflight', async () => {
     const script = [
       'const owner = kovo.users.owner ?? kovo.users.anon',
       "const init: RequestInit = { method: 'POST', headers: new Headers({ 'content-type': 'application/grpc-web+proto' }),",
@@ -104,9 +104,10 @@ describe('the --prove preflight compiles the erased script text', () => {
       "const es = new owner.EventSource('/events')",
       'const fn: EventListener = (ev: Event) => { void (ev as MessageEvent).data }',
       "es.addEventListener('msg', fn)",
-      "await kovo.diff({ control: () => owner.fetch('/rpc', init), probe: () => kovo.users.anon.fetch('/rpc', init) })",
+      "await kovo.control(() => owner.fetch('/rpc', init))",
+      "await kovo.probe(() => kovo.users.anon.fetch('/rpc', init))",
       'void [control.bodyUsed, res.body]',
     ].join('\n')
-    assert.equal(lint(script), null)
+    assert.equal(await lint(script), null)
   })
 })

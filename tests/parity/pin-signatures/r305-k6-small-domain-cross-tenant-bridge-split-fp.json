@@ -1,4 +1,4 @@
 {
   "id": "r305-k6-small-domain-cross-tenant-bridge-split-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_not_denied:not_denied+causal_boundary_uncontrolled:control_state_stale+causal_boundary_uncontrolled:entity_in_actor_tenant+causal_boundary_uncontrolled:entity_tenant_unattested+causal_boundary_uncontrolled:entity_tenant_unbound+causal_effect_unwitnessed:entity_slot_unbound+causal_effect_unwitnessed:planted_entity_pre_anchor_poisoned+causal_premise_unmet:causal_intervening_grant:prober_identity_in_window_write"
 }

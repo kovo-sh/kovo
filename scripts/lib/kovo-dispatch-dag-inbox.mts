@@ -4,7 +4,7 @@
  *
  * Runner side (`openDagRun`, wired by the dispatcher CLI into `runDagDispatch` -> `runDag({ live })`):
  *   `${KOVO_STATE_DIR:-~/.config/kovo}/dag-runs/<run-id>/` (mode 0700) holds `meta.json` (pid, startTs, repo,
- *   baseRef, waveTitle, appendDeadlineTs, every node's id / stream / status / lease / dependsOn / leaseWait) + `inbox/` and
+ *   baseRef, waveTitle, kernelFlags, appendDeadlineTs, every node's id / stream / status / lease / dependsOn / leaseWait) + `inbox/` and
  *   `claimed/`. The runner polls `inbox/` while nodes run, CLAIMS each record by an atomic rename into `claimed/`,
  *   re-validates it against the live DAG (`planAppend`, the same rules the appender ran) and launches ready nodes.
  *   Right before its final drain exit it marks `meta.closed`, drains `inbox/` once more and re-opens when that
@@ -23,6 +23,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { isErr, type Result, tryResult } from '../../src/server/core/fx/result.ts'
 import { bootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import {
   type DagRunMeta,
@@ -33,6 +34,7 @@ import {
   readDagRunDir,
   readDagRuns,
 } from './dag-run-dir-reap.mts'
+import { DagRunFailure } from './dag-job-state.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -41,6 +43,9 @@ import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-d
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
+import type { RunKernelFlags } from './kovo-dispatch-kernel-launch.mts'
+import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
+import { isExternalRepo } from './kovo-dispatch-repo.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
 import type { RepeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
@@ -57,8 +62,6 @@ interface DagJob extends RepeatPatchExemptionFields {
   mode: string
   originRoom?: string // the job's sign-off origin pair (signoffOriginFields: both or neither)
   milestoneId?: string
-  syncKernelReview?: boolean // the R3-05 sync lane opt-in + its reason (validateDispatchJobs)
-  syncKernelReviewReason?: string
   [key: string]: unknown
 }
 
@@ -197,6 +200,8 @@ function planAppend(
   o: {
     baseDir: string
     live: readonly LiveNode[]
+    /** The live run's kernel flags: an appended job executes under them, like a launched one. */
+    kernelFlags: RunKernelFlags
     autoChain: boolean
     allowDeepDagReason: string | null
     normalizeJob: NormalizeJob
@@ -240,9 +245,10 @@ function planAppend(
     UsageError,
     notice: o.companion.say,
     repoDir: o.companion.repoRoot,
+    externalRepo: isExternalRepo(o.companion.repoRoot, defaultGit),
     env: o.companion.env,
   }
-  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })
+  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live, runFlags: o.kernelFlags } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
   const busy = live.filter(n => n.lease && BUSY.has(n.status))
   const autoLeaseWait: Record<string, string[]> = {}
@@ -298,8 +304,8 @@ function formatAutoChain(auto: Record<string, string[]>): string {
 
 interface RunState {
   nodes: DagNode[]
-  started: ReadonlySet<string>
-  results: ReadonlyMap<string, { status: string }>
+  /** What other processes read as the node's status (dag-job-state.mts). */
+  wordOf: (id: string) => string
   pump: () => void
   isAborted: () => boolean
 }
@@ -309,8 +315,8 @@ interface LiveDagRun {
   readonly dir: string
   /** runDag hands over its live state; starts the inbox poller while the append window is open. */
   start(state: RunState): void
-  /** Persist node statuses to `meta.json` (runDag calls it after every pump). */
-  sync(): void
+  /** Persist node statuses to `meta.json` (runDag calls it after every pump, and before a parked node goes on). */
+  sync(): Result<void, DagRunFailure>
   /** Final drain right before runDag would resolve: true when late appends were ingested (pump again). */
   settle(): boolean
   /** Mark the run closed (idempotent; runs in runDagDispatch's finally, SIGINT/SIGTERM included). */
@@ -322,6 +328,8 @@ interface OpenDagRunOptions {
   repo: string
   baseRef: string
   waveTitle: string
+  /** The launch's run-wide `--allow-kernel` / `--kernel-review`, recorded in `meta.json` for the appender. */
+  kernelFlags: RunKernelFlags
   appendWindowSec: number
   normalizeJob: NormalizeJob
   UsageError: UsageErrorCtor
@@ -368,7 +376,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   mkdirSync(join(init, 'claimed'), { mode: 0o700 })
   const deadline = o.appendWindowSec > 0 ? startTs + o.appendWindowSec * 1000 : null
   const head = { version: 1 as const, runId, pid: process.pid, owner: bootIdentity(process.pid) }
-  const when = { startTs, baseRef: o.baseRef }
+  const when = { startTs, baseRef: o.baseRef, kernelFlags: o.kernelFlags }
   const tail = { repo: o.repo, waveTitle: o.waveTitle, appendDeadlineTs: deadline, closed: false }
   const room = { ownerRoom: dagOwnerRoom(o.env) } // `--append latest` resolves only same-room runs
   const meta: DagRunMeta = { ...head, ...when, ...tail, ...room, closedTs: null, nodes: [] }
@@ -384,15 +392,11 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
     if (timer) clearInterval(timer)
     timer = null
   }
-  const statusOf = (id: string) => {
-    const r = state?.results.get(id)
-    return r ? r.status : state?.started.has(id) ? 'active' : 'pending'
-  }
-  const liveNodes = (): LiveNode[] =>
-    (state?.nodes ?? []).map(n => ({
+  const nodesOf = ({ nodes, wordOf }: RunState): LiveNode[] =>
+    nodes.map(n => ({
       id: n.id,
       stream: n.job?.stream ?? null,
-      status: statusOf(n.id),
+      status: wordOf(n.id),
       lease: n.lease ?? null,
       exclusive: n.exclusive === true,
       mode: n.job?.mode ?? null,
@@ -403,13 +407,16 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       milestoneId: n.job?.milestoneId ?? null,
     }))
   const writeMeta = () => {
-    meta.nodes = liveNodes()
-    try {
-      writeJsonAtomic(join(dir, 'meta.json'), meta)
-    } catch (err) {
-      if (!metaWarned) say(`${PRE} DAG_RUN_META_WRITE_FAILED run_id=${runId} ${errText(err)}`)
+    meta.nodes = state ? nodesOf(state) : []
+    const wrote = tryResult(
+      () => writeJsonAtomic(join(dir, 'meta.json'), meta),
+      error => DagRunFailure.NotPublished({ error }),
+    )
+    if (isErr(wrote) && !metaWarned) {
+      say(`${PRE} DAG_RUN_META_WRITE_FAILED run_id=${runId} ${errText(wrote.error.error)}`)
       metaWarned = true
     }
+    return wrote
   }
   const reject = (file: string, reason: string, entries?: unknown) => {
     say(`${PRE} DAG_APPEND_REJECTED run_id=${runId} file=${file} reason=${JSON.stringify(reason)}`)
@@ -433,7 +440,8 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       const { normalizeJob, UsageError } = o
       plan = planAppend(rec.entries, {
         baseDir: rec.baseDir,
-        live: liveNodes(),
+        live: nodesOf(state),
+        kernelFlags: o.kernelFlags,
         autoChain: rec.autoChain,
         allowDeepDagReason: rec.allowDeepDagReason,
         normalizeJob,
@@ -641,6 +649,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
     plan = planAppend(entries, {
       baseDir,
       live: pick.meta.nodes,
+      kernelFlags: pick.meta.kernelFlags,
       autoChain: args.autoChain,
       allowDeepDagReason: args.allowDeepDagReason,
       normalizeJob: host.normalizeJob,

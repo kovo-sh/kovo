@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/fact-graph/predicates.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/typed-outcome.ts"
     ],
     "classes": [

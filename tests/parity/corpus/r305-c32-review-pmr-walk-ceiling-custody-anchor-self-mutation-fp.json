@@ -5,10 +5,7 @@
   "description": "R3-05 independent review of fix-p0-rbac-self-walk-depth: rejecting FP boundary pin (intra_tenant_rbac_bfla). The actor's own listed row carries its custody email in an anchor-holding record nested through alternating array / object wrappers exactly at the deepest walkable depth (15, so the own-row walk completes and must exclude the row) and one level past the registered walk depth ceiling (16, so the walk is budget_exhausted and must fail closed instead of treating the unseen remainder as non-self). Covers collection_read_gate own-row exclusion and server_page_gate readback self-mutation; clean twins (mutating another member's row / an org setting) with the same depth-15 nesting still confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/bounded-json-walk.ts"
     ],
     "classes": [

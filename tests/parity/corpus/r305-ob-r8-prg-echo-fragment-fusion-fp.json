@@ -5,8 +5,8 @@
   "description": "OB R8 P0 R3-05 near-miss for the lossless PRG reissue veto (`locationReissuesId` / `isolatedValue`, `object-binding-prg-mention.ts`, called by `freshPrgMint`). The victim create answers `302 Location: /en/123/notes/x7k-q2/`; the owner reads it back and tenant-B is served the canary there. Later a credential-free login request sends a `next` whose decoded value ends in an escaped ampersand, and the server answers with a `Location` that echoes that value verbatim but appends a server-authored fragment whose numeric character reference fuses with the echoed escaped ampersand into a second whole id token. The echoed value is NOT isolated (its decoding does not split at the fragment edge), so it may not be blanked as an echo and the whole raw `Location` names the id: the reissue veto rejects with `victim_object_binding_missing`. A veto that blanked every echoed value without the edge-isolation check confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-controls.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

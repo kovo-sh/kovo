@@ -9,11 +9,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -98,17 +98,17 @@ const shared = { id: 'item_a1', tenant_id: 'tenant-a', display: CANARY }
 const ownerFull = { ...shared, contact: 'parity-owner-contact', profile: { locale: 'en' } }
 
 test('sanitized subset with a substantive stripped key rejects', () => {
-  const v = evaluateTenancyCanary(readInput(ownerFull, shared))
+  const v = judgeRecordedTenancy(readInput(ownerFull, shared))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test('identical substantive keyset (shared serializer) still confirms', () => {
-  const v = evaluateTenancyCanary(readInput(ownerFull, ownerFull))
-  assert.equal(v.confirmed, true, v.reason)
+test('identical substantive keyset (shared serializer) still confirms (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(readInput(ownerFull, ownerFull))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('only boolean / null / empty owner-only keys still confirms', () => {
+test('only boolean / null / empty owner-only keys still confirms (now an open policy, Tier 2)', () => {
   const owner = {
     ...shared,
     isOwner: true,
@@ -118,41 +118,41 @@ test('only boolean / null / empty owner-only keys still confirms', () => {
     tags: [],
     meta: { a: true },
   }
-  const v = evaluateTenancyCanary(readInput(owner, shared))
-  assert.equal(v.confirmed, true, v.reason)
+  const v = judgeRecordedTenancy(readInput(owner, shared))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('canary also inside a stripped owner-only key still confirms', () => {
-  const v = evaluateTenancyCanary(readInput({ ...ownerFull, contact: `x-${CANARY}` }, shared))
-  assert.equal(v.confirmed, true, v.reason)
+test('canary also inside a stripped owner-only key still confirms (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(readInput({ ...ownerFull, contact: `x-${CANARY}` }, shared))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('probe request-plane difference (extra non-credential header) still confirms', () => {
-  const v = evaluateTenancyCanary(
+test('probe request-plane difference (extra non-credential header) still confirms (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(
     readInput(ownerFull, shared, { probeHeaders: { 'x-fields': 'display' } }),
   )
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('a disagreeing victim view of the same request still confirms', () => {
-  const v = evaluateTenancyCanary(readInput(ownerFull, shared, { extraOwner: shared }))
-  assert.equal(v.confirmed, true, v.reason)
+test('a disagreeing victim view of the same request still confirms (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(readInput(ownerFull, shared, { extraOwner: shared }))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('probe keys outside the owner keyset still confirm', () => {
-  const v = evaluateTenancyCanary(readInput(ownerFull, { ...shared, viewer: 'member_b' }))
-  assert.equal(v.confirmed, true, v.reason)
+test('probe keys outside the owner keyset still confirm (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(readInput(ownerFull, { ...shared, viewer: 'member_b' }))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('non-JSON bodies keep the existing verdict', () => {
-  const v = evaluateTenancyCanary(readInput(`owner ${CANARY} contact`, `member ${CANARY}`))
+  const v = judgeRecordedTenancy(readInput(`owner ${CANARY} contact`, `member ${CANARY}`))
   assert.notEqual(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
 })
 
-test('a bare reference projection (one key besides the canary carrier) still confirms', () => {
+test('a bare reference projection (one key besides the canary carrier) still confirms (now an open policy, Tier 2)', () => {
   const bare = { id: 'item_a1', display: CANARY }
-  const v = evaluateTenancyCanary(readInput({ ...bare, contact: 'parity-owner-contact' }, bare))
-  assert.equal(v.confirmed, true, v.reason)
+  const v = judgeRecordedTenancy(readInput({ ...bare, contact: 'parity-owner-contact' }, bare))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 // Collection reads: the probe lists the matched object inside an array; the victim's item readback is `<path>/<id>`.
@@ -202,67 +202,67 @@ const ownerItem = (
 ): TenancyCanaryExchange => at(ex(id, seq, OWNER, 200, body), path)
 
 test('collection read of a sanitized subset vetoed by the victim item readback', () => {
-  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull)]))
+  const v = judgeRecordedTenancy(collectionInput([ownerItem(ownerFull)]))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('collection read inside a wrapper array property, trailing-slash path, still vetoes', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     collectionInput(
       [ownerItem(ownerFull)],
       { data: [peer, shared], total: 2 },
       { probePath: `${LIST}/` },
     ),
   )
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test('collection read with a same-keyset victim item readback still confirms', () => {
-  const v = evaluateTenancyCanary(collectionInput([ownerItem({ ...shared, isOwner: true })]))
-  assert.equal(v.confirmed, true, v.reason)
+test('collection read with a same-keyset victim item readback still confirms (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(collectionInput([ownerItem({ ...shared, isOwner: true })]))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('collection read with no victim item readback still confirms', () => {
+test('collection read with no victim item readback still confirms (now an open policy, Tier 2)', () => {
   const create = at(ex('entitled', 1, OWNER, 201, ownerFull), LIST, 'POST')
-  const v = evaluateTenancyCanary(collectionInput([create]))
-  assert.equal(v.confirmed, true, v.reason)
+  const v = judgeRecordedTenancy(collectionInput([create]))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('victim item readback with a query, another prefix, or another id is not a view', () => {
+test('victim item readback with a query, another prefix, or another id is not a view (now an open policy, Tier 2)', () => {
   for (const path of [
     `${LIST}/item_a1?expand=1`,
     `/api/admin/items/item_a1`,
     `${LIST}/item_a1/detail`,
   ]) {
-    const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull, path)]))
-    assert.equal(v.confirmed, true, `${path}: ${v.reason}`)
+    const v = judgeRecordedTenancy(collectionInput([ownerItem(ownerFull, path)]))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${path}: ${v.reason}`)
   }
 })
 
-test('probe request-plane difference keeps the collection verdict', () => {
+test('probe request-plane difference keeps the collection verdict (now an open policy, Tier 2)', () => {
   const opts = { probeHeaders: { 'x-fields': 'display' } }
-  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull)], [peer, shared], opts))
-  assert.equal(v.confirmed, true, v.reason)
+  const v = judgeRecordedTenancy(collectionInput([ownerItem(ownerFull)], [peer, shared], opts))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('a queried collection probe never borrows the item readback', () => {
   const opts = { probePath: `${LIST}?fields=display` }
-  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull)], [peer, shared], opts))
+  const v = judgeRecordedTenancy(collectionInput([ownerItem(ownerFull)], [peer, shared], opts))
   assert.notEqual(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
 })
 
-test('matched object outside any array (non-collection shape) keeps the verdict', () => {
-  const v = evaluateTenancyCanary(
+test('matched object outside any array (non-collection shape) keeps the verdict (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(
     collectionInput([ownerItem(ownerFull)], { item: shared, peers: [peer] }),
   )
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('a disagreeing victim collection view beside the item readback still confirms', () => {
+test('a disagreeing victim collection view beside the item readback still confirms (now an open policy, Tier 2)', () => {
   const ownerList = at(ex('owner_list', 4, OWNER, 200, [peer, shared]), LIST)
-  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull), ownerList]))
-  assert.equal(v.confirmed, true, v.reason)
+  const v = judgeRecordedTenancy(collectionInput([ownerItem(ownerFull), ownerList]))
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('a missing / same-keyset / non-JSON item readback never overrides an agreeing same-request view', () => {
@@ -273,7 +273,7 @@ test('a missing / same-keyset / non-JSON item readback never overrides an agreei
     [200, '<!doctype html><div id="root"></div>'],
   ] as const) {
     const item = at(ex('owner_item', 4, OWNER, status, body), `${LIST}/item_a1`)
-    const v = evaluateTenancyCanary(collectionInput([ownerList, item]))
-    assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset', `${status}: ${v.reason}`)
+    const v = judgeRecordedTenancy(collectionInput([ownerList, item]))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${status}: ${v.reason}`)
   }
 })

@@ -73,6 +73,12 @@ export const SEAM_SEVERITY_CONTRACT_TEXT = `SEVERITY CONTRACT:
   tests are P1-P3 advisory. The reply schema has one advisory level: report the evidence-backed ones as "P1" and
   omit the rest; never emit "P2" or "P3".`
 
+/** R6 clause both surfaces state verbatim: a mocked shell never proves a command that runs inside a container. */
+const CONTAINER_SHELL_REAL_DOCKER_TEXT =
+  'Any PR that authors or modifies shell commands executed inside Docker containers (wipe scripts, mount resets, IPC ' +
+  'relays) must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the real image the command runs in, ' +
+  'never trusting mocked shell sessions alone; a missing one is P0.'
+
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
 
@@ -169,13 +175,14 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
           'discriminated union + `assertNever`); never compare or pair exchanges or grants across forks without ' +
           'checking `stateUniverse`. Every new or modified ' +
           '`scripts/**` CLI/harness needs >= 1 real-process test spawning the actual script end to end against a ' +
-          'fast (< 5s) loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests.',
+          'fast (< 5s) loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests. ' +
+          CONTAINER_SHELL_REAL_DOCKER_TEXT,
         reviewer:
           'catch {} error erasure or silent {} tool-arg fallback. Also newly added: (a) a silent `string | null` ' +
           'default-scope fallback, where an unknown or null oracle, class, or scope defaults to an access-control or ' +
           'permissive scope instead of a closed discriminated union with `assertNever`; (b) a `StateUniverse`-blind ' +
           'cross-fork comparison that compares or pairs exchanges or grants across forks without checking ' +
-          '`stateUniverse`.',
+          `\`stateUniverse\`. ${CONTAINER_SHELL_REAL_DOCKER_TEXT}`,
         allowlist:
           'explicit non-fatal telemetry in telemetry.ts; best-effort cleanup catches with a comment; a `null` arm ' +
           'that rejects, abstains, or stays an explicit unknown; pairs proven to share one `stateUniverse`.',
@@ -256,6 +263,25 @@ export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train counterexample-falsifica
   (d) emergency lane: an emergency/critical claim is blocked, queued behind normal members, or silently downgraded.
   Also require that the diff's tests/** changes include a negative-path test (wrong ejection/refusal/hold, torn row,
   or emergency lane) for the changed behavior.`
+
+/**
+ * What a user installs and runs: a package's code, shipped assets (a lockfile there picks what npm installs) and
+ * manifest, and the install scripts.
+ */
+export const SHIPPED_CLI_RE =
+  /^(?:packages\/[^/]+\/(?:(?:src|bin|assets)\/|package\.json$)|install\/[^/]+\.(?:sh|ps1)$)/
+
+/** Rendered by scripts/opus-diff-review.mjs only when a shipped CLI path is in the diff. */
+export const SHIPPED_CLI_RULE_TEXT = `Shipped-CLI scope (P0 when proven, report as ruleId "R6"):
+  packages/** and install/** run on a user's own machine, outside our sandbox, often with their Docker or root access.
+  Trace every changed command and path, and prove or falsify each of these failure modes:
+  (a) data loss: it deletes, overwrites, stops or resets a container, image, volume, network, file, directory, service
+      or setting that Kovo did not create, or that the code cannot prove Kovo created;
+  (b) weaker isolation: a sandbox, seccomp, capability, mount, port or egress limit is loosened, or a privileged command
+      takes a value that is not checked;
+  (c) false success: an interrupted, failed or repeated install, update or uninstall is reported as done, or leaves a
+      state the next run cannot repair.
+  R1 for these files: a live caller in packages/**, install/**, src/, worker/ or scripts/ is a production caller.`
 
 /** Greedy word wrap of `text` behind `prefix`; continuation lines get `indent`. */
 export function wrapContractLine(

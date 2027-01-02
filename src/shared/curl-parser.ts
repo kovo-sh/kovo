@@ -37,11 +37,13 @@ export interface FormatCurlExchangeInput {
   reqHeaders?: Record<string, string>
   personaHandle?: string | null
   body?: string | null
+  /** `host:port:address:port` for `--connect-to`: where the connection goes, while the request keeps its own address. */
+  connectTo?: string | null
 }
 
 /**
  * Formats a broker exchange as a sanitized, copy-ready POSIX cURL command.
- * Every dynamic argument (validated HTTP method, URL, every `-H` header, persona placeholder,
+ * Every dynamic argument (validated HTTP method, URL, `--connect-to`, every `-H` header, persona placeholder,
  * and optional `--data-raw` body) is quoted with `quotePosixShellArg` (zero double quotes,
  * zero raw shell interpolation).
  */
@@ -51,6 +53,7 @@ export function formatExchangeAsCurl(ex: FormatCurlExchangeInput): string {
   // them), so scrub signature / credential / token query params here before the command can leave Kovo.
   const url = `${ex.origin}${redactSecretQueryParams(ex.pathAndQuery)}`
   const lines = [`curl -i -X ${quotePosixShellArg(method)} ${quotePosixShellArg(url)}`]
+  if (ex.connectTo) lines.push(`  --connect-to ${quotePosixShellArg(ex.connectTo)}`)
   const entries = Object.entries(ex.reqHeaders ?? {})
   for (const [key, value] of entries) {
     if (key.toLowerCase() === 'host') continue

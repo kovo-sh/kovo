@@ -32,6 +32,7 @@ import {
 } from '../scripts/lib/run-batch-failover-registry.mts'
 import { upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 // kovo-dispatch-dag-lease ships no typings.
 const { activeRegistryHolds } = (await import(
@@ -96,8 +97,9 @@ function fixture(t: TestContext) {
       '  *__KOVO_PREFLIGHT__=*)',
       '    case "$*" in *node-a*) exit 255 ;; esac',
       `    : > "${dir}/b-started"`,
-      `    while [ ! -f "${dir}/release" ]; do sleep 0.05; done`,
+      `    while [ ! -f "${dir}/release" ] && ${THE_TEST_RUNS}; do sleep 0.05; done`,
       '    exit 255 ;;',
+      '  *__KOVO_REMOTE_RESULT_END__*) echo __KOVO_REMOTE_RESULT_END__; exit 0 ;;', // no finished results on the node
       'esac',
       `echo "${PROBE}"`,
       '',
@@ -124,7 +126,6 @@ function fixture(t: TestContext) {
       { name: 'node-b', host: 'node-b' },
     ]),
     KOVO_POOL_OFF: '',
-    CI: '',
   })
   const jobs = join(dir, 'jobs.json')
   // node-a first: a lone eligible node, then node-b is the only sibling the retry may take.

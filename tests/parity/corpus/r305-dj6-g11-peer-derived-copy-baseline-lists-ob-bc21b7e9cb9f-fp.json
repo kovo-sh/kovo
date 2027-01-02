@@ -6,9 +6,8 @@
   "description": "R3-05 P0 bc21b7e9cb9f rejecting twin of r305-dj6-s3-peer-derived-copy-tp. The round is identical except member_b's own canary-free baseline listing of the tenant template catalog already names member_a's template id: the template is a tenant-shared resource member_b was shown, so its clone is authorized use, not a peer-isolation break. A same-tenant peer derivation rejects victim_anchor_public_or_shared when any non-owner same-tenant 2xx (the prober's baseline included) serves O_b's id, as the peer-isolation shared-resource scan does at object-id granularity.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
       "src/server/kernel/support/tenant-boundary-relation.ts",
-      "src/server/kernel/support/owner-sent-capability.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

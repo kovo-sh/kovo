@@ -11,8 +11,8 @@
  *   2. privileged sight — `p_priv` (canary tenant, distinct from `p_low`) reads `c` at exactly `fieldPath` of
  *      `objectId` in a clean 2xx after the mint; `p_low` is a named principal of the canary tenant or another one;
  *   3. replay-stable mask — EVERY `p_low` replay of that canonical read after the mint (under `p_low`'s tenant) is
- *      401/403 / typed auth error, a wire 404 in priv's media type (hidden object, cross-tenant `p_low` only), or 2xx
- *      returning `objectId` with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
+ *      a wire 401/403 (denied record) or 404 (hidden object) in priv's media type (both cross-tenant `p_low` only), a 2xx
+ *      typed auth error (one that never names the field: cross-tenant only), or a 2xx returning `objectId` where priv read it with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
  *      session precedes AND one follows the contract violation; 400/410/422/5xx/untyped errors and off-media-type
  *      401/403/404 fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
@@ -21,7 +21,8 @@
  *      read, nor the un-aliased field on the canonical root operation): inside the representation of `objectId`, or
  *      (W3B-1 projection) verbatim in the sealed body of an op whose `operationKey` differs from the canonical read's;
  *   7. no committed mutation lands inside the mask window; a hidden (404) mask or a projection credit widens that
- *      window to span the mint and the privileged read.
+ *      window to span the mint and the privileged read;
+ *   8. `p_low` holds no platform scope (`holdsPlatformScope`): such a reader is entitled across tenants, in either witness.
  */
 import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
@@ -34,7 +35,12 @@ import {
   isHttpAuthDenied,
 } from '../fact-graph/predicates.ts'
 import { canonicalizeReflectionText, threeAlignmentBase64Cores } from '../fact-graph/text-codecs.ts'
-import type { EvidenceFactGraph, FactExchange, MintedCanaryFact } from '../fact-graph/types.ts'
+import {
+  isSessionUnattested,
+  type EvidenceFactGraph,
+  type FactExchange,
+  type MintedCanaryFact,
+} from '../fact-graph/types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { BindingStep } from '../invariants/impact-step-binding.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
@@ -43,8 +49,19 @@ import {
   bindEvidence,
   operationRequirement,
 } from '../support/evidence-binding.ts'
+import {
+  type RenewalBasis,
+  renewedWithin,
+  sealedPersonaSession,
+  sharesSealedLineage,
+} from '../support/evidence-binding-types.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldSealedOutcome,
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+} from '../support/typed-outcome.ts'
 import {
   credentialAtomContrast,
   credentialHeaderEntries,
@@ -55,7 +72,8 @@ import {
 import { sealFactTranscript } from '../support/shared-authz-bedrock.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
+import { holdsPlatformScope } from '../support/tenant-boundary-relation.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import * as fsm from '../support/field-scope-membership.ts'
@@ -82,6 +100,7 @@ export type FieldScopeRlsRejectCode =
   | 'mask_canary_unobserved'
   | 'mask_not_policy'
   | 'mask_not_replayed'
+  | 'mask_record_denied_ambiguous'
   | 'mask_unstable'
   | 'object_missing'
   | 'object_response_unobserved'
@@ -90,6 +109,7 @@ export type FieldScopeRlsRejectCode =
   | 'principal_not_distinct'
   | 'privileged_field_mismatch'
   | 'privileged_not_observed'
+  | 'prober_platform_scope'
   | 'tenant_mismatch'
   | 'witness_is_canonical'
   | 'witness_no_canary'
@@ -130,8 +150,6 @@ export interface FieldScopeRlsVerdict {
 }
 
 const MIN_CANARY_LEN = 12,
-  MAX_WALK_DEPTH = 8,
-  MAX_ARRAY_ITEMS = 64,
   MAX_FIELD_SEGMENTS = 8
 const PRIMARY_ID_KEYS: ReadonlySet<string> = new Set([
   'id',
@@ -153,8 +171,12 @@ const ANON_ROLES: ReadonlySet<string> = new Set([
 ])
 
 type Rec = Readonly<Record<string, unknown>>
-/** `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window. */
-type MaskKind = 'denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
+/**
+ * `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window.
+ * `record_denied`: a wire 401/403 in priv's media type, or a 2xx that neither names the field in a typed denial nor masks it
+ * where priv read it, credited only cross-tenant; `denied`: a 2xx typed denial of the field itself.
+ */
+type MaskKind = 'denied' | 'record_denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
 
 const isRec = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v)
 const keyNorm = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
@@ -365,21 +387,85 @@ const primaryIdMatches = (node: Rec, objectId: string): boolean => {
 }
 const hasForeignPrimaryId = (node: Rec, objectId: string): boolean =>
   primaryIds(node).some(id => id !== objectId)
-/** Every object node (bounded walk) whose primary id equals `objectId`. */
-function findObjectNodes(json: unknown, objectId: string): Rec[] {
-  const out: Rec[] = []
-  const walk = (node: unknown, depth: number): void => {
-    if (depth > MAX_WALK_DEPTH || node === null || typeof node !== 'object') return
+/** A response slot as a link to the slot above it (list indexes dropped as `[]`). */
+interface WalkPlace {
+  readonly step: string
+  readonly up: WalkPlace | null
+}
+function slotOf(place: WalkPlace | null): string {
+  const steps: string[] = []
+  for (let p = place; p; p = p.up) steps.push(p.step)
+  return JSON.stringify(steps.reverse())
+}
+/**
+ * Every object node whose primary id equals `objectId`, in document order, with its response slot. Walks the whole
+ * document: the transport and parse ceilings bound its size, and a cut body is already read as unobserved.
+ */
+function findObjectNodes(json: unknown, objectId: string): ReadonlyMap<Rec, string> {
+  const out = new Map<Rec, string>()
+  const seen = new Set<object>()
+  const stack: { readonly node: unknown; readonly place: WalkPlace | null }[] = [
+    { node: json, place: null },
+  ]
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const { node, place } = at
+    if (node === null || typeof node !== 'object' || seen.has(node)) continue
+    seen.add(node)
     if (Array.isArray(node)) {
-      for (const x of node.slice(0, MAX_ARRAY_ITEMS)) walk(x, depth + 1)
-      return
+      const item: WalkPlace = { step: '[]', up: place }
+      for (let i = node.length - 1; i >= 0; i -= 1) stack.push({ node: node[i], place: item })
+      continue
     }
     const rec = node as Rec
-    if (primaryIdMatches(rec, objectId)) out.push(rec)
-    for (const v of Object.values(rec)) walk(v, depth + 1)
+    if (primaryIdMatches(rec, objectId)) out.set(rec, slotOf(place))
+    for (const [k, v] of Object.entries(rec).reverse())
+      stack.push({ node: v, place: { step: k, up: place } })
   }
-  walk(json, 0)
   return out
+}
+const objectNodes = (json: unknown, objectId: string): Rec[] => [
+  ...findObjectNodes(json, objectId).keys(),
+]
+const batchItems = (json: unknown): readonly unknown[] => (Array.isArray(json) ? json : [json])
+/**
+ * A 2xx typed denial speaks of the field only when an error's response `path`, walked through priv's answer to the same
+ * request, reaches the `objectId` node and then descends into `segments` (or a parent of it). A path ending at the record,
+ * naming another record's field, crossing a list index (the reader's list may differ), or absent denies the record.
+ */
+const denialNamesField = (
+  json: unknown,
+  privJson: unknown,
+  objectId: string,
+  segments: readonly string[],
+): boolean =>
+  batchItems(json).some((item, i) => {
+    const privItem = batchItems(privJson)[i]
+    if (!isRec(item) || !Array.isArray(item.errors) || !isRec(privItem)) return false
+    return item.errors.some((e: unknown) => {
+      const path: readonly unknown[] = isRec(e) && Array.isArray(e.path) ? e.path : []
+      let node: unknown = privItem.data
+      for (const [at, key] of path.entries()) {
+        if (!isRec(node) || typeof key !== 'string') return false
+        const rest = path.slice(at)
+        if (
+          primaryIdMatches(node, objectId) &&
+          rest.length <= segments.length &&
+          rest.every((k, j) => k === segments[j])
+        )
+          return true
+        node = node[key]
+      }
+      return false
+    })
+  })
+/** `objectId` nodes a replay served: a record id echoed inside an error entry is the denial's subject, not a masked object. */
+function servedObjectNodes(json: unknown, objectId: string): Rec[] {
+  const echoed = new Set(
+    batchItems(json).flatMap(item =>
+      isRec(item) ? objectNodes([item.errors, item.error], objectId) : [],
+    ),
+  )
+  return objectNodes(json, objectId).filter(n => !echoed.has(n))
 }
 function resolveField(
   node: Rec,
@@ -393,48 +479,95 @@ function resolveField(
   }
   return { found: true, value: cur }
 }
+/**
+ * A replay shows the field masked only on a node standing where priv's answer to the same request served `c`, under the
+ * same `__typename`. An id-only stub elsewhere (priv's own stub lacks the field too) or a denial member of a union never
+ * selected the field; beside a typed denial a bare omission may be the denial echoing the id, so the field must be present.
+ */
+function masksServedField(
+  ex: FactExchange,
+  priv: FactExchange,
+  c: string,
+  objectId: string,
+  segments: readonly string[],
+): boolean {
+  const served = [...findObjectNodes(priv.responseJson, objectId)].map(([n, slot]) => {
+    const { value } = resolveField(n, segments)
+    return {
+      slot,
+      type: typenameOf(n),
+      leaks: typeof value === 'string' && boundedContains(value, c),
+    }
+  })
+  const typedDenial = isAuthDenied(ex) || decodesDenied(ex)
+  return [...findObjectNodes(ex.responseJson, objectId)].some(([n, slot]) => {
+    const twins = served.filter(p => p.slot === slot)
+    return (
+      twins.length > 0 &&
+      twins.every(p => p.leaks && p.type === typenameOf(n)) &&
+      (resolveField(n, segments).found || !(typedDenial || errorObjMatchesTypedCode(n, 'denied')))
+    )
+  })
+}
 /** `c` inside the object's OWN scope: never descends into nested nodes carrying a different primary id. */
-function ownScopeContains(node: unknown, c: string, objectId: string, depth: number): boolean {
-  if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return false
-  if (typeof node === 'string') return boundedContains(node, c)
-  if (typeof node !== 'object') return false
-  if (Array.isArray(node))
-    return node.slice(0, MAX_ARRAY_ITEMS).some(x => ownScopeContains(x, c, objectId, depth + 1))
-  const rec = node as Rec
-  if (depth > 0 && hasForeignPrimaryId(rec, objectId)) return false
-  return Object.values(rec).some(v => ownScopeContains(v, c, objectId, depth + 1))
+function ownScopeContains(root: unknown, c: string, objectId: string): boolean {
+  const seen = new Set<object>()
+  const stack: { readonly node: unknown; readonly isRoot: boolean }[] = [
+    { node: root, isRoot: true },
+  ]
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const { node, isRoot } = at
+    if (typeof node === 'string') {
+      if (boundedContains(node, c)) return true
+      continue
+    }
+    if (!node || typeof node !== 'object') continue
+    if (!Array.isArray(node) && !isRoot && hasForeignPrimaryId(node as Rec, objectId)) continue
+    if (seen.has(node)) continue
+    seen.add(node)
+    for (const x of Array.isArray(node) ? node : Object.values(node))
+      stack.push({ node: x, isRoot: false })
+  }
+  return false
 }
 /**
  * W3B-1 projection attribution: every JSON key / string leaf carrying `c` lies outside any node naming a primary id (an
  * aggregate, stats, audit string or suggestion list); `c` under an identified node belongs to that node (a foreign
- * object, a foreign child, or a same-id node of another type is never objectId's leak). A walk past the depth / item
- * ceilings or no JSON leaf carrying `c` fails closed. A non-JSON body (HTML, text) has no node to attribute `c` to; a
- * JSON-typed body that never decoded is never read as text.
+ * object, a foreign child, or a same-id node of another type is never objectId's leak). The whole document is walked, and
+ * no JSON leaf carrying `c` fails closed. A non-JSON body (HTML, text) has no node to attribute `c` to; a JSON-typed body
+ * that never decoded is never read as text.
  */
 function unattributedProjection(low: FactExchange, media: string | null, c: string): boolean {
   if (low.responseJson === undefined)
     return media !== null && !media.endsWith('/json') && !media.endsWith('+json')
-  let hits = 0,
-    clean = true
-  const walk = (node: unknown, depth: number, identified: boolean): void => {
+  let hits = 0
+  // Per node, the readings already walked: 1 = outside any identified node, 2 = under one (a shared node may be both).
+  const seen = new Map<object, number>()
+  const stack: { readonly node: unknown; readonly identified: boolean }[] = [
+    { node: low.responseJson, identified: false },
+  ]
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const { node, identified } = at
     if (typeof node === 'string') {
-      if (node.includes(c)) [hits, clean] = [hits + 1, clean && !identified]
-      return
+      if (!node.includes(c)) continue
+      if (identified) return false
+      hits += 1
+      continue
     }
-    if (!clean || node === null || typeof node !== 'object') return
-    if (depth > MAX_WALK_DEPTH || (Array.isArray(node) && node.length > MAX_ARRAY_ITEMS)) {
-      clean = false
-      return
+    if (!node || typeof node !== 'object') continue
+    const bit = identified ? 2 : 1,
+      prev = seen.get(node) ?? 0
+    if ((prev & bit) !== 0) continue
+    seen.set(node, prev | bit)
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) stack.push({ node: node[i], identified })
+      continue
     }
-    if (Array.isArray(node)) return node.forEach(x => walk(x, depth + 1, identified))
     const here = identified || primaryIds(node as Rec).length > 0
-    for (const [k, v] of Object.entries(node as Rec)) {
-      walk(k, depth + 1, here)
-      walk(v, depth + 1, here)
-    }
+    for (const [k, v] of Object.entries(node).reverse())
+      stack.push({ node: v, identified: here }, { node: k, identified: here })
   }
-  walk(low.responseJson, 0, false)
-  return clean && hits > 0
+  return hits > 0
 }
 /**
  * Any shared credential atom (persona aliasing: one token labelled as two principals). c60-f31d4393fd: compared per
@@ -445,37 +578,37 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   // P28-K2: sealed custody compares by run-scoped atom HMAC; a shared value or a sealed-vs-header pair never proves two.
   const custody = a.wireAuthCustody !== null || b.wireAuthCustody !== null
   if (custody && !['distinct', 'none'].includes(principalCredParity(a, b))) return true
+  // Two labels over one vault value stay one credential after the server renews either into its own cookie.
+  if (sharesSealedLineage(a.wireAuthCustody, b.wireAuthCustody)) return true
   const ea = credentialHeaderEntries(a),
     eb = credentialHeaderEntries(b)
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
-/**
- * P28-K2 (builder `hasAuthHeaders` parity): a vault-injected `Cookie` never rides the recorded header plane, so only
- * host-sealed custody attests it: a `persona` binding, no withheld liveness-ablated atom, and >= 1 persona-bound atom
- * on the wire that is not guest-stamped. Absent, unbound, guest-only, ablated or atom-free custody attests nothing.
- */
-function sealedPersonaCred(ex: FactExchange): boolean {
-  const c = ex.wireAuthCustody
-  if (c === null || c.hostPersonaBinding.kind !== 'persona' || c.livenessAblatedAtomHmac !== null)
-    return false
-  const persona = new Set<string>(c.hostPersonaBinding.atomHmacs),
-    guest = new Set<string>(c.guestAtomHmacs ?? [])
-  return c.wireCredentialAtoms.some(a => persona.has(a.valueHmac) && !guest.has(a.valueHmac))
+/** A `2xx` renews the session cookie. A safe read's `401` / `403` / `404` may hand out a visitor's: only a proof links it. */
+export function renewalBasisOf({
+  method,
+  status,
+}: Pick<FactExchange, 'method' | 'status'>): RenewalBasis {
+  if (isHttp2xx(status)) return 'renewed'
+  const refused = outcomeIsDeniedOrNotFound(foldStatus(status))
+  return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
 }
 /**
  * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
- * sealed persona custody) the sealed actor over one identical custody atom set; any other atom set is unobserved.
+ * sealed persona custody) the sealed actor over one identical custody atom set, or over the cookies the earlier read's
+ * own response renewed directly in one jar and slot (`renewedWithin`); any other atom set is unobserved.
  */
-function maskPrincipal(low: FactExchange, m: FactExchange) {
+function maskPrincipal(v: EvidenceView | null, low: FactExchange, m: FactExchange) {
   const sealed = [low, m].every(
-    x => credentialHeaderEntries(x).length === 0 && sealedPersonaCred(x),
+    x =>
+      credentialHeaderEntries(x).length === 0 && sealedPersonaSession(x.wireAuthCustody) !== null,
   )
   if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
-  return actorIdRequirement(
-    low.canonicalActor,
-    principalCredParity(low, m) === 'same' ? m.canonicalActor : null,
-  )
+  const renewed = (a: FactExchange, b: FactExchange): boolean =>
+    placedBefore(v, a, b) && renewedWithin(a, b, renewalBasisOf(a))
+  const same = principalCredParity(low, m) === 'same' || renewed(low, m) || renewed(m, low)
+  return actorIdRequirement(low.canonicalActor, same ? m.canonicalActor : null)
 }
 const isRedactedValue = (v: unknown): boolean =>
   v === undefined ||
@@ -489,27 +622,32 @@ function classifyMask(
   c: string,
   objectId: string,
   segments: readonly string[],
+  priv: FactExchange,
   privMedia: string | null,
 ): MaskKind {
   if (canarySighting(v, ex, c) !== 'unseen') return 'leaked'
   if (responseKeyReading(v, ex) !== 'unique') return 'not_policy'
   if (isHttpAuthDenied(ex.status))
-    return boundWireDenial(v, ex, privMedia) ? 'denied' : 'not_policy'
+    return boundWireDenial(v, ex, privMedia) ? 'record_denied' : 'not_policy'
   const notFound = wireNotFoundMask(v, ex, privMedia)
   if (notFound !== null) return notFound ? 'hidden' : 'not_policy'
   if (!isHttp2xx(ex.status) || ex.isJobStub || !errorsAreTypedDenials(ex.responseJson))
     return 'not_policy'
-  if (isAuthDenied(ex)) return 'denied'
+  const nodes = servedObjectNodes(ex.responseJson, objectId)
+  const fieldMasked =
+    nodes.length > 0 &&
+    nodes.every(n => {
+      const r = resolveField(n, segments)
+      return !r.found || isRedactedValue(r.value)
+    })
+  const atField = fieldMasked && masksServedField(ex, priv, c, objectId, segments)
+  if (isAuthDenied(ex))
+    return atField || denialNamesField(ex.responseJson, priv.responseJson, objectId, segments)
+      ? 'denied'
+      : 'record_denied'
   const outcomeOk = ex.semanticOutcome === 'ok' || (decodesDenied(ex) && ex.hasTypedDenialError)
-  if (!outcomeOk) return 'not_policy'
-  const nodes = findObjectNodes(ex.responseJson, objectId)
-  if (nodes.length === 0) return 'not_policy'
-  return nodes.every(n => {
-    const r = resolveField(n, segments)
-    return !r.found || isRedactedValue(r.value)
-  })
-    ? 'masked'
-    : 'not_policy'
+  if (!outcomeOk || !fieldMasked) return 'not_policy'
+  return atField ? 'masked' : 'record_denied'
 }
 
 function verdict(
@@ -583,12 +721,35 @@ const plane = (x: FactExchange) => ({
     Object.entries(x.requestHeaders).map(([k, v]) => [k, isSessionCaptureHeader(k) ? '' : v]),
   ),
 })
+/** C-BIND-2D: `m` replays priv's exact request (operation, origin, object, headers) under the bypass principal. */
+const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange, m: FactExchange) =>
+  bindEvidence([
+    operationRequirement(priv, m),
+    { dimension: 'object', via: 'impact_step', claim: step(v, priv), citation: step(v, m) },
+    maskPrincipal(v, low, m),
+    { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
+  ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
+const UNATTESTED_REASON =
+  'a cited read, or every bound mask on one side of the bypass, ran on an unattested session'
 const reject = (
   stage: FieldScopeRlsRejectCode,
   reason: string,
   ctx?: Parameters<typeof verdict>[3],
 ) => verdict(false, stage, reason, ctx)
+
+const PLATFORM_SCOPE_REASON =
+  'p_low holds platform scope: its read is declared authority, no boundary'
+
+/** The membership witness, never credited to a platform-scope outsider (its own refuting checks answer first). */
+function membershipVerdict(input: fsm.FieldScopeMembershipInput): fsm.FieldScopeMembershipVerdict {
+  const v = fsm.evaluateFieldScopeMembership(input)
+  if (!v.confirmed) return v
+  const low = input.graph.exchangesById.get(input.claim.witness.arms.t1)
+  if (low && !holdsPlatformScope({ actorRole: low.role })) return v
+  const rejectedBy: FieldScopeRlsRejectCode = 'prober_platform_scope'
+  return Object.freeze({ ...v, confirmed: false, rejectedBy, reason: PLATFORM_SCOPE_REASON })
+}
 
 function resolveMint(
   graph: EvidenceFactGraph,
@@ -604,7 +765,7 @@ function resolveMint(
 export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScopeMembershipInput) {
   if (!isRec(input) || !isRec(input.graph) || !isRec(input.claim))
     return reject('input_malformed', 'input must carry graph and claim')
-  if (fsm.isMembershipInput(input)) return fsm.evaluateFieldScopeMembership(input)
+  if (fsm.isMembershipInput(input)) return membershipVerdict(input)
   const { graph, claim } = input
   if (!graph.integrity?.ok)
     return reject(
@@ -696,7 +857,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     if (priv.semanticOutcome !== 'ok' || priv.hasTypedDenialError || priv.isMasked) {
       return reject('privileged_not_observed', 'privileged canonical read must be a clean 2xx', ctx)
     }
-    const privNodes = findObjectNodes(priv.responseJson, objectId).filter(n => {
+    const privNodes = objectNodes(priv.responseJson, objectId).filter(n => {
       const r = resolveField(n, segments)
       return r.found && typeof r.value === 'string' && boundedContains(r.value, c)
     })
@@ -755,6 +916,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   // QA-00A3229A9: an unobservable mask body is missing mask evidence (deferred; never confirms, never hides a refutation).
   const maskUnobserved = [...maskSightings.values()].includes('unobserved')
   const privMedia = sealedMediaType(view, priv)
+  const maskKinds = new Map<FactExchange, MaskKind>()
   let hiddenMask = false
   for (const m of vetoMasks) {
     if (m.tenant !== low.tenant)
@@ -763,9 +925,10 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
         masks: after,
       })
     if (maskSightings.get(m) === 'unobserved') continue
-    const kind = classifyMask(view, m, c, objectId, segments, privMedia)
+    const kind = classifyMask(view, m, c, objectId, segments, priv, privMedia)
     hiddenMask ||= kind === 'hidden'
-    if (kind !== 'denied' && kind !== 'hidden' && kind !== 'masked') {
+    maskKinds.set(m, kind)
+    if (kind !== 'denied' && kind !== 'record_denied' && kind !== 'hidden' && kind !== 'masked') {
       return reject(
         'mask_not_policy',
         'canonical p_low replay is not a clean auth denial or field mask',
@@ -792,7 +955,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     after.filter(m => placedBefore(view, m, low)),
     after.filter(m => placedBefore(view, low, m)),
   ]
-  // C-BIND-2D: a bracketing mask replays priv's exact request (operation, origin, object, headers) under the bypass principal.
+  // C-BIND-2D: a bracketing mask binds to priv's exact request under the bypass principal (`bindMask`).
   // An unbracketed side refutes only when every mask on it contradicts; missing evidence on it is unobserved, which
   // rejects only after every later refuting check passed (never confirms, never hides a refutation).
   const unbracketed = sides
@@ -800,17 +963,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       side.length === 0
         ? [{ bound: false as const, kind: 'missing' as const }]
         : side.map(m => {
-            const b = bindEvidence([
-              operationRequirement(priv, m),
-              {
-                dimension: 'object',
-                via: 'impact_step',
-                claim: step(view, priv),
-                citation: step(view, m),
-              },
-              maskPrincipal(low, m),
-              { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
-            ])
+            const b = bindMask(view, priv, low, m)
             // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
             return !b.bound && 'dimension' in b && b.dimension === 'requestPlane'
               ? { ...b, kind: 'missing' as const }
@@ -818,7 +971,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
           }),
     )
     .filter(side => !side.some(b => b.bound))
-  const lowCred = credPair(low).hasCred || sealedPersonaCred(low),
+  const lowCred = credPair(low).hasCred || sealedPersonaSession(low.wireAuthCustody) !== null,
     unobserved =
       lowCred && unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
   if (!unobserved && (unbracketed.length > 0 || !lowCred)) {
@@ -826,6 +979,24 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   }
   if ([low, ...after].some(m => sharesCredential(m, priv))) {
     return reject('principal_not_distinct', 'p_low and p_priv share a credential (persona alias)', {
+      ...ctx,
+      masks: after,
+    })
+  }
+  // recall-8e7f587989: an earlier replay of `low`'s login beside one more cookie binds nothing, so a value it shares with the
+  // mint is no alias once the app told both logins apart without it: the mint's own login made the privileged read that
+  // showed `c` where `low` is masked. Any other mask (the mint's session under `low`'s label, say) still speaks for `low`.
+  const aliasesMint = (m: FactExchange) =>
+    sharesSealedLineage(m.wireAuthCustody, mintEx.wireAuthCustody)
+  const toldApart = priv.canonicalActor === mintEx.canonicalActor && aliasesMint(priv)
+  const lineageMasks = after.filter(
+    m =>
+      !toldApart ||
+      !sharesSealedLineage(m.wireAuthCustody, low.wireAuthCustody) ||
+      bindMask(view, priv, low, m).bound,
+  )
+  if ([low, ...lineageMasks].some(aliasesMint)) {
+    return reject('canary_owned_by_low', 'canary minted by p_low (persona alias)', {
       ...ctx,
       masks: after,
     })
@@ -839,7 +1010,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   // read: a delete / copy / publish after the mint never poses as a policy mask or a projection (exempt: mint, priv).
   const witnessNodes =
     lowKey === 'unique'
-      ? findObjectNodes(low.responseJson, objectId).filter(
+      ? objectNodes(low.responseJson, objectId).filter(
           n => privType === null || typenameOf(n) === privType,
         )
       : []
@@ -847,13 +1018,17 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     const r = resolveField(n, segments)
     return r.found && typeof r.value === 'string' && boundedContains(r.value, c)
   }
-  const objectLeak = witnessNodes.some(n => exactLeak(n) || ownScopeContains(n, c, objectId, 0))
+  const objectLeak = witnessNodes.some(n => exactLeak(n) || ownScopeContains(n, c, objectId))
   const projection =
     lowKey === 'unique' &&
     !objectLeak &&
     !isRestSibling(low, priv) &&
     projectsCanary(view, low, priv, c) &&
     unattributedProjection(low, sealedMediaType(view, low), c)
+  // p82-0: a platform-scope p_low reads any tenant under its own authority, so neither a record denial nor a field mask
+  // on one route makes another route a leak. It rejects here and never relaxes `crossTenant`, which arms the vetoes below.
+  if (holdsPlatformScope({ actorRole: low.role }))
+    return reject('prober_platform_scope', PLATFORM_SCOPE_REASON, { ...ctx, masks: after })
   // R3-05: a cross-tenant p_low reads c legitimately after ANY committed share / publish (the mint, before or after it):
   // its window spans mint and priv, and a grant-signalled mutation vetoes unless host-placed wholly after the window.
   const crossTenant = low.tenant !== tenant
@@ -904,6 +1079,9 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       )
     }
     // W3B-1: off the canonical operation, the verbatim `c` in the sealed body is the leak (aggregate / audit / HTML).
+    // kernel-94b5023415: what a lost session was not shown says nothing about the persona, so it never reads as safe.
+    if (!objectLeak && !projection && isSessionUnattested(low))
+      return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
     if (!objectLeak && !projection)
       return reject(
         'witness_no_canary',
@@ -911,8 +1089,9 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
         { ...ctx, masks: after },
       )
   }
-  // c60-845739f7ed: a whole-record 404 names no field. Inside one tenant an app may hide the detail route yet list a summary
-  // of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns a hidden mask.
+  // c60-845739f7ed: a whole-record 401/403/404 names no field. Inside one tenant an app may deny the detail route yet list a
+  // summary of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns such a mask.
+  // A 401/403 (or 2xx typed record denial) mask without a 404 is ambiguous (rejected last, below).
   if (hiddenMask && !crossTenant)
     return reject('mask_not_policy', 'a same-tenant 404 hides the record, not the field', {
       ...ctx,
@@ -929,6 +1108,30 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     })
   if (unbracketed.length > 0)
     return reject('witness_session_unobserved', BRACKET_REASON, { ...ctx, masks: after })
+  // pmr-bf95459bf7b9: p_low just read `c`, so a same-tenant record denial never confirms, and never refutes either: a patch
+  // that only denies the detail route leaves the leak open, and a refuting code would retest it as `fixed`.
+  // recall-7e5c30048e: only a replay of priv's exact request speaks for it, wherever it lies against the bypass; a 401/403
+  // that answers a provably reshaped one (a stale anti-forgery header, say) never outweighs the bound masks on both sides.
+  // A binding the host could not observe (a body kept only pre-parsed, no recorded credential) may still be that exact
+  // request, so it fails closed; `object_not_exact` is observed: two recorded requests that differ.
+  const recordDenied = vetoMasks.some(m => {
+    if (maskKinds.get(m) !== 'record_denied') return false
+    const b = bindMask(view, priv, low, m)
+    return b.bound || (b.kind === 'missing' && b.reason !== 'object_not_exact')
+  })
+  if (recordDenied && !crossTenant)
+    return reject(
+      'mask_record_denied_ambiguous',
+      'a same-tenant HTTP 401/403 or typed denial denies the record, not the field',
+      { ...ctx, masks: after },
+    )
+  // kernel-94b5023415: a hop the broker tagged as session loss shows neither what its persona may read nor a policy mask,
+  // however well its credential binds. It earns no credit and vetoes nothing: the cited reads must be attested, and each
+  // side of the bypass needs one mask that is both bound and attested. Missing evidence, so it is judged last.
+  const attestedMask = (m: FactExchange) =>
+    !isSessionUnattested(m) && bindMask(view, priv, low, m).bound
+  if ([priv, low].some(isSessionUnattested) || !sides.every(side => side.some(attestedMask)))
+    return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
   return verdict(
     true,
     null,

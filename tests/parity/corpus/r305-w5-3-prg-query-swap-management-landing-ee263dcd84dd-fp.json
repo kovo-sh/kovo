@@ -5,9 +5,8 @@
   "description": "Same PRG create as the sub-resource twin, but the owner create redirects to the owner-only management surface /en/123/records/item/3/settings/ (the PRG landing page, route words after the id), the owner readback renders the canary there, the prober is cleanly refused that page, and the never-issued `id 999999` swap answers an empty page. A refused management surface only shows the prober cannot manage the record, never that it cannot read it (the object is intentionally readable across tenants through the whole query selector), so the PRG query selector stays unbound: the denied read must be the id-terminal /en/123/records/item/3/.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

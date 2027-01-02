@@ -5,6 +5,7 @@
  *    wire grammar), never by a header-name wordlist; each isolated login is a frozen generation (`G0`, re-login `G1`).
  *  - Isolation is structural (`control` role, `upstream_login` scope, role-less named session): label text is never read.
  */
+import { ASKED_BY_HOST } from '../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
@@ -21,6 +22,7 @@ import {
   resolveIsolatedSessionKey,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const values = (headers: Record<string, string>): string[] =>
@@ -84,7 +86,7 @@ describe('frozen per-login generations', () => {
       origin: 'https://a.test',
     }
     const label = async (): Promise<string> => {
-      const outcome = await cache.getOrMint(key, mint)
+      const outcome = await cache.getOrMint(key, loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST))
       assert.equal(outcome.kind, 'session')
       return outcome.kind === 'session' ? outcome.lookup.generation.label : ''
     }

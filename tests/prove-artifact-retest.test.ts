@@ -39,7 +39,11 @@ import {
   settlementTransportRejection,
 } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { disposeRunVaultPoolSlots } from '../src/server/verify/coding-prove/prove-disposable-pool.ts'
-import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import type { ProveExchangeCustodyStamps } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
+import {
+  retestProveScript,
+  type RetestProveScriptDeps,
+} from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import {
@@ -59,9 +63,9 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 // Script body only routes host-minted handles; the host owns every operand value.
 const PROOF_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+  await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
+  await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+  await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `
 
 async function loopbackTarget(t: test.TestContext) {
@@ -82,6 +86,33 @@ async function loopbackTarget(t: test.TestContext) {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   return { origin: `http://127.0.0.1:${addr.port}`, state }
+}
+
+type SentPairArm = Extract<
+  ProveExchangeCustodyStamps,
+  { hostBooleanPair: unknown }
+>['hostBooleanPair']
+
+/** The `true` arm text of each distinct host mint, in the order the mints were first sent. */
+const pairTextsOf = (sent: readonly SentPairArm[]): string[] => [
+  ...new Map(sent.map(s => [s.challengeId, s.trueValue])).values(),
+]
+
+/**
+ * The confirming phase's mints that `later` replays. `ids`: a host mint identity (random UUID) seen in both phases.
+ * `runs`: two consecutive pair texts of `earlier` sent consecutively again, i.e. stored values re-issued under new
+ * identities. One pair text is one of only 81,000, so a single repeat is chance (about 2% per run of this test) and is
+ * not reported; a consecutive two-pair repeat by chance is about 2 in 10 million.
+ */
+function replayedMints(earlier: readonly SentPairArm[], later: readonly SentPairArm[]) {
+  const ids = new Set(earlier.map(s => s.challengeId))
+  const runsOf = (sent: readonly SentPairArm[]) =>
+    pairTextsOf(sent).flatMap((text, i, all) => (i === 0 ? [] : [`${all[i - 1]} | ${text}`]))
+  const runs = new Set(runsOf(earlier))
+  return {
+    ids: [...new Set(later.map(s => s.challengeId))].filter(id => ids.has(id)),
+    runs: runsOf(later).filter(run => runs.has(run)),
+  }
 }
 
 function upsertConfirmedFinding(
@@ -144,6 +175,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   const sunk: ConfirmedOutcome[] = []
   // The seam fact log: every broker hop is recorded under its broker exchange id with its host custody stamp.
   const factLog = createHostFactLog()
+  const confirmSent: SentPairArm[] = []
   const proveSend: SeamProveSend = async (persona, req, _signal, custody) => {
     const res = await rt.broker.send(persona, req)
     const exchangeId = res.headers['x-kovo-exchange-id']
@@ -155,8 +187,10 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
       method: req.method,
       pathAndQuery: `${url.pathname}${url.search}`,
     }
+    const stamps = custody?.({ ...wire, requestBody: req.body ?? null })
+    if (stamps && 'hostBooleanPair' in stamps) confirmSent.push(stamps.hostBooleanPair)
     factLog.recordExchange({
-      ...custody?.({ ...wire, requestBody: req.body ?? null }),
+      ...stamps,
       ...wire,
       status: res.status,
       rawResponseBody: res.body,
@@ -177,14 +211,17 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         storage: {
           event() {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
@@ -247,7 +284,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(storage.findingsRepo.proveArtifact(runId, legacyId), null)
   const row = storage.findingsRepo.proveArtifact(runId, sinkFindingId)
   assert.ok(row)
-  assert.equal(row.version, 1)
+  assert.equal(row.version, 2)
   const artifact = validatePersistedProveArtifact(JSON.parse(row.artifactJson))
   assert.equal(artifact.oracle, 'query_differential')
   assert.equal(artifact.mode, 'sqli_boolean')
@@ -268,11 +305,25 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   // No minted value of the confirming rounds is ever persisted.
   for (const minted of confirmMints) assert.equal(row.artifactJson.includes(minted), false)
 
+  // The retest's hops, observed through the same host custody stamper as the confirming ones.
+  const retestSent: SentPairArm[] = []
+  const retestSend: RetestProveScriptDeps['send'] = async (persona, req, _signal, custody) => {
+    const res = await rt.broker.send(persona, req)
+    const exchangeId = res.headers['x-kovo-exchange-id']
+    assert.ok(exchangeId, 'the broker assigns an exchange id')
+    const { origin, pathname, search } = new URL(req.url, target.origin)
+    const stamps = custody?.({
+      ...{ exchangeId, origin, method: req.method, pathAndQuery: `${pathname}${search}` },
+      requestBody: req.body ?? null,
+    })
+    if (stamps && 'hostBooleanPair' in stamps) retestSent.push(stamps.hostBooleanPair)
+    return res
+  }
   const deps = {
     ...proveHostTestPorts(),
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     runId,
-    send: rt.broker.send,
+    send: retestSend,
     personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
     onCounter: bump,
     positiveControl: { kind: 'none', reason: 'test_no_unpatched_baseline' } as const,
@@ -281,11 +332,25 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
   const retestMints = target.state.seen.filter(v => v !== '1').slice(confirmMints.length)
   assert.ok(retestMints.length >= 4)
-  assert.equal(
-    retestMints.some(v => confirmMints.includes(v)),
-    false,
+  // Every minted value on either phase's wire has a host mint identity, so no replayed value escapes the comparison.
+  const armTexts = (sent: readonly SentPairArm[]) =>
+    sent.filter(s => s.arm !== 'baseline').map(s => s.mintedValue)
+  assert.deepEqual(armTexts(confirmSent).sort(), [...confirmMints].sort())
+  assert.deepEqual(armTexts(retestSent).sort(), [...retestMints].sort())
+  assert.deepEqual(
+    replayedMints(confirmSent, retestSent),
+    { ids: [], runs: [] },
     'retest mints fresh values',
   )
+  // The comparison sees a replay: of one stored mint, and of one round's values under new identities.
+  const oneMint = confirmSent.filter(s => s.challengeId === confirmSent[0]!.challengeId)
+  assert.equal(replayedMints(confirmSent, [...retestSent, ...oneMint]).ids.length, 1)
+  const oneRound = confirmSent
+    .slice(0, confirmSent.length / 2)
+    .map(s => ({ ...s, challengeId: `reissued-${s.challengeId}` }))
+  const reissued = replayedMints(confirmSent, [...retestSent, ...oneRound])
+  assert.deepEqual(reissued.ids, [])
+  assert.equal(reissued.runs.length, pairTextsOf(oneRound).length - 1)
 
   target.state.patched = true
   const fixed = await retestProveScript(artifact, deps)
@@ -440,7 +505,7 @@ test('Gate-4/6 baseline decision truth table: before/after replay decides caller
   assert.equal(d('reproduced', true, true, false).callerCompatibility, 'breaks_callers')
 })
 
-/** Notes API: `vulnerable` serves any authenticated reader, `clean` enforces ownership; `setupStatus` breaks the create. */
+/** Notes API: only the owner reads a note; `vulnerable` also serves a signed-out read; `setupStatus` breaks the create. */
 async function tenantNotesTarget(t: test.TestContext) {
   const state = { mode: 'vulnerable' as 'vulnerable' | 'clean', setupStatus: 201 }
   const sessions: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
@@ -452,8 +517,8 @@ async function tenantNotesTarget(t: test.TestContext) {
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
     const tenant = sessions[String(req.headers['x-session'] ?? '')]
     const url = new URL(req.url ?? '/', 'http://loopback')
-    if (!tenant) return json(res, 401, { error: 'unauthorized' })
-    if (url.pathname === '/api/notes' && req.method === 'POST') {
+    if (!tenant && req.method !== 'GET') return json(res, 401, { error: 'unauthorized' })
+    if (tenant && url.pathname === '/api/notes' && req.method === 'POST') {
       if (state.setupStatus !== 201) return json(res, state.setupStatus, { error: 'unavailable' })
       const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
       notes.set(note.id, note)
@@ -462,8 +527,8 @@ async function tenantNotesTarget(t: test.TestContext) {
     const m = /^\/api\/notes\/([^/]+)$/.exec(url.pathname)
     const note = m ? notes.get(m[1]!) : undefined
     if (!note) return json(res, 404, { error: 'not_found' })
-    if (state.mode === 'clean' && note.tenant !== tenant)
-      return json(res, 403, { error: 'forbidden' })
+    const isHole = state.mode === 'vulnerable' && !tenant
+    if (!isHole && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
     return json(res, 200, note)
   }
   const srv = createServer((req, res) => {
@@ -480,8 +545,11 @@ async function tenantNotesTarget(t: test.TestContext) {
 
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+  const created = (await (await kovo.setup(() =>
+    kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } }))).json());
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('org_b').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
 test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; clean twin still refutes', async t => {
@@ -596,9 +664,18 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   const slug: ProveCanaryMint[] = [
     { handle: uuid, kind: 'victimCanary', plaintext: uuid, format: 'uuid' },
   ]
+  const prgSetup = ex({
+    ...owner,
+    roleTag: 'victimSetup',
+    method: 'POST',
+    status: 303,
+    responseHeaders: { location: '/n/created-1' },
+    usedHandles: ['h1'],
+  })
   const rows: ReadonlyArray<readonly [ProveCanaryMint[], RecordedProveExchange[]]> = [
     [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 503, usedHandles: ['h1'] })]],
     [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 429, usedHandles: ['h1'] })]],
+    [seed, [prgSetup]],
     [seed, [ex({})]],
     [seed, [ex({ usedHandles: ['h1'] })]],
     [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })]],
@@ -616,6 +693,7 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   assert.deepEqual([...new Set(codes)].sort(), [
     'missing_host_victim_canary',
     'settlement_transport_error',
+    'setup_prg_readback_missing',
     'setup_rejected_non2xx',
     'victim_canary_handle_not_transmitted',
     'victim_canary_not_owner_sent',

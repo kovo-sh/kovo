@@ -3,7 +3,7 @@
  *
  *   - `compileProveScript`: wraps a script in the async IIFE the sandbox runs (TS annotations erased in place,
  *     `stripRoundScriptTypes`). Explore mode also accepts a 1-line expression whose value is the round's return
- *     value (`await kovo.http('anon', 'GET /api/health')`). Script line 1 is wrapper line 2 (`PROVE_SCRIPT_LINE_OFFSET`).
+ *     value (`await kovo.users.anon.fetch('/api/health')`). Script line 1 is wrapper line 2 (`PROVE_SCRIPT_LINE_OFFSET`).
  *   - `describeProveScriptError`: name / message / script line (wrapper-offset adjusted) of a compile or runtime
  *     error, read structurally from the (possibly cross-realm) error, plus a structured `reasonCode` when the host
  *     raised it (broker refusal, sandbox misuse, body shaping).
@@ -24,7 +24,9 @@ import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { type Context, Script } from 'node:vm'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
+import type { ExploreSensorFacts } from '../../core/ports/host-sensor-digest.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   compileSecretMatcher,
   type NamedSecret,
@@ -32,7 +34,6 @@ import {
   redactSignedUrlQueryParams,
 } from '../../redact.ts'
 import type {
-  RuntimeBrowserExchange,
   ExploreScriptErrorInfo,
   ExploreScriptExchange,
   ExploreScriptInput,
@@ -66,7 +67,6 @@ import {
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
 import { openPageBundleArchive } from './prove-shared-plane.ts'
-import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
 import {
   cookieHeaderPairs,
   urlDecodedCookieValue,
@@ -75,21 +75,14 @@ import {
   browserScratchTargetOf,
   type BrowserScratchTarget,
 } from '../../boundary/browser/har-scratch-sink.ts'
-import {
-  createProveBrowserApi,
-  type CreateProveBrowserApiOptions,
-  type ProveBrowserApi,
-} from './prove-browser.ts'
-import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import type { ProveScriptNote } from './prove-sandbox-api.ts'
 import {
   createProveSnapshotState,
   openExploreState,
   type KovoExploreState,
 } from './prove-explore-state.ts'
-import type { RoundBrowser } from './prove-round-browser.ts'
-import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
-import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
+import { redirectTargetOf } from '../../core/http/redirect-location.ts'
 import { redirectCanaryOriginOf } from './prove-explore-redirect-canary.ts'
 import {
   foreignCanaryHitsOf,
@@ -97,7 +90,7 @@ import {
   grantSeedHitCountOf,
   type OwnedPersonaCanary,
 } from './prove-explore-foreign-canary.ts'
-import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
+import { decodedBodyTextsOf } from './prove-explore-decoded-body.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 
@@ -303,7 +296,10 @@ const SAFE_RUN_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
  * value, every `cookie` / `set-cookie` pair value (URL-decoded too) and an auth-scheme token. These attested
  * runtime values are scrubbed byte-exactly from every archived field (no wordlists, no shape guessing).
  */
-function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
+export function exchangeCredentialSecrets(ex: {
+  readonly requestHeaders?: HeaderBag
+  readonly responseHeaders?: HeaderBag
+}): NamedSecret[] {
   const values = new Set<string>()
   const pairValue = (pair: string) => {
     const eq = pair.indexOf('=')
@@ -412,11 +408,13 @@ function archiveExploreExchange(
  */
 export function summarizeExploreExchange(
   ex: ExploreRecordedExchange,
+  universe: EgressUniverse,
   scrub: (text: string) => string,
   onClipped?: () => void,
   target?: ExploreExchangeArchiveTarget,
   redirectCanaryOrigins: ReadonlySet<string> = new Set(),
   personaCanaries: readonly OwnedPersonaCanary[] = [],
+  onUnread?: (counter: string) => void,
 ): ProveExploreExchange {
   const x = exactScrubberOf(ex, scrub)
   const body = x.text(ex.responseBody)
@@ -424,11 +422,16 @@ export function summarizeExploreExchange(
   if (preview.clippedBytes > 0) onClipped?.()
   const canaryOrigin = redirectCanaryOriginOf(ex, redirectCanaryOrigins)
   const requestUrl = `${ex.origin}${ex.pathAndQuery}`
-  const location = redirectLocationTemplateOf(
+  const redirectTarget = redirectTargetOf(
     { status: ex.status, headers: ex.responseHeaders, requestUrl },
     part => exploreWirePathOf(part, x.text),
   )
-  const foreignCanaryHits = foreignCanaryHitsOf(ex, body, personaCanaries)
+  const decoded =
+    personaCanaries.length === 0
+      ? []
+      : decodedBodyTextsOf(ex, why => onUnread?.(`coding_prove.explore.decoded_scan.${why}`))
+  const scanned = decoded.map(d => ({ ...d, scrubbed: () => x.text(d.text) }))
+  const foreignCanaryHits = foreignCanaryHitsOf(ex, body, personaCanaries, scanned)
   let archived: Pick<ProveExploreExchange, 'archive' | 'archiveError'> = {}
   if (target) {
     try {
@@ -441,6 +444,7 @@ export function summarizeExploreExchange(
   }
   return {
     exchangeId: ex.exchangeId,
+    universe,
     persona: ex.actorPersona,
     method: ex.method,
     path: exploreWirePathOf(ex.pathAndQuery, x.text),
@@ -450,7 +454,7 @@ export function summarizeExploreExchange(
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
     ...(canaryOrigin ? { redirectCanaryOrigin: canaryOrigin } : {}),
-    ...(location === null ? {} : { redirectLocationTemplate: location }),
+    ...(redirectTarget === null ? {} : { redirectTarget }),
     bodyDigest: `sha256:${createHash('sha256').update(body, 'utf8').digest('hex')}`,
     foreignCanaryHits,
     ...archived,
@@ -464,16 +468,22 @@ export interface OpenedExploreRound {
   readonly clock: ProveRoundClock
   readonly scope: VmRejectionScope
   readonly roundAbort: AbortController
+  /** Read what the pages the script left open show (never rejects; bounded per page), before `roundAbort` closes them. */
+  readonly readOpenPages: () => Promise<void>
   readonly deferred: Array<() => unknown>
   /** The round's `afterEach` cleanup failures (filled by its cleanup phase). */
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
   readonly notes: ReadonlyMap<string, ProveScriptNote>
   readonly exchanges: readonly ExploreRecordedExchange[]
+  /** The copy of the target a recorded exchange reached. */
+  universeOf(exchangeId: string): EgressUniverse
   consoleSnapshot(): readonly string[]
   /** Origins this round minted via `kovo.mint("redirectCanary")` (read after the script phase). */
   redirectCanaryOrigins(): ReadonlySet<string>
   /** The round's owner-attributed canary mints (read after the script phase, like `redirectCanaryOrigins`). */
   personaCanaries(): readonly OwnedPersonaCanary[]
+  /** What the round's physical sensors saw so far (read once: after the script phase, before `afterEach`). */
+  sensors(): ExploreSensorFacts
   scrub(text: string): string
 }
 
@@ -501,25 +511,21 @@ export interface ExploreRoundDeps {
 export interface ExploreRoundIo {
   readonly state?: KovoExploreState
   /**
-   * `kovo.browser` scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
+   * Browser page scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
    * with every frame's request template appended to the run-shared wire index (`/kovo-shared/wire-index.jsonl`).
    */
   readonly browserScratch?: BrowserScratchTarget & { readonly bundles: PageBundleArchive }
   /** Run-shared `kovo.fetchPageBundles` archive (`/kovo-shared/bundles/`); absent => nothing persisted. */
   readonly bundleArchive?: PageBundleArchive
-  /** Every same-origin exchange a `kovo.browser` visit captured (tallied into the outcome's `browserExchanges`). */
-  readonly onBrowserExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
   /** The opener reports the round's `kovo.targetLogs` port kind (the outcome's `targetLogs` fact). */
   readonly onTargetLogs: (kind: ProveLogsPort['kind']) => void
 }
 
 /**
  * The io of a `--prove` round: no explore `kovo.state` file (a proof reads the host's frozen snapshot), no scratch,
- * no bundle archive; captured browser exchanges are still counted by the bridge (`wire_catalog.from_browser`) but
- * feed no explore outcome.
+ * no bundle archive.
  */
 export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({
-  onBrowserExchange: () => undefined,
   onTargetLogs: () => undefined,
 })
 
@@ -532,8 +538,8 @@ const INVALID_EXPLORE_SCRIPT = refusedExploreOutcome({
 
 /**
  * Run ONE explore round to completion: open the sandbox (with `io.state` when a scratch dir is supplied), compile
- * (1-line expression allowed), execute under the round timeout, always run `afterEach` cleanups and drain the
- * realm, then project console / notes / exchanges / return value.
+ * (1-line expression allowed), execute under the round timeout, read the sensors, always run `afterEach` cleanups and
+ * drain the realm, then project console / notes / exchanges / return value.
  * Never settles: no confirmation kernel, no `FindingSink`, no custody.
  */
 export async function runExploreRound(
@@ -575,16 +581,11 @@ export async function runExploreRound(
       ),
       bundles: bundleArchive,
     }
-  let browserExchanges = 0
   const logs: { kind: ProveLogsPort['kind'] } = { kind: 'unavailable' }
   const round = open({
     ...(state ? { state } : {}),
     ...(browserScratch ? { browserScratch } : {}),
     ...(bundleArchive ? { bundleArchive } : {}),
-    onBrowserExchange: () => {
-      browserExchanges += 1
-      onCounter?.('coding_prove.explore.browser_exchanges')
-    },
     onTargetLogs: kind => void (logs.kind = kind),
   })
   opened = round
@@ -626,12 +627,16 @@ export async function runExploreRound(
         ? timedOut(err)
         : failed(err, deps.errorClassOf(err), deps.reasonCodeOf(err))
   } finally {
+    await round.readOpenPages()
     round.roundAbort.abort(new Error('explore script phase ended'))
   }
   let settled: SettledRead
+  let sensors: ExploreSensorFacts
   try {
     settled = await readSettledInRealm(round, timeoutMs, read)
     if (settled === UNREAD) onCounter?.('coding_prove.explore.outcome_read_timeout')
+    // Before `afterEach`: a cleanup may trigger, or undo, the very effect the script armed a sensor for.
+    sensors = round.sensors()
   } finally {
     await runDeferredCleanups(round.deferred, timeoutMs, onCounter, {
       realm: round.vmContext,
@@ -660,11 +665,13 @@ export async function runExploreRound(
   const exchanges = round.exchanges.map((ex, i) =>
     summarizeExploreExchange(
       ex,
+      round.universeOf(ex.exchangeId),
       t => round.scrub(t),
       clipped('preview'),
       archiveTarget && { ...archiveTarget, index: i + 1 },
       canaryOrigins,
       personaCanaries,
+      onCounter,
     ),
   )
   const grantSeedHits = grantSeedHitCountOf(exchanges)
@@ -690,8 +697,8 @@ export async function runExploreRound(
     consoleLines: round.consoleSnapshot(),
     notes: [...round.notes.values()].map(n => ({ ...n })),
     exchanges,
-    browserExchanges,
-    autoSettle: NO_AUTO_SETTLE, // the host replaces it with the opened round's `kovo.diff` reading
+    sensors,
+    browserExchanges: 0, // a live page's requests are round exchanges themselves (`exchanges`)
     ...(roundHar ? { roundHar } : {}),
     ...(logs.kind === 'bound' ? { targetLogs: 'bound' as const } : {}),
     ...(round.cleanupWarnings.length > 0 ? { cleanupWarnings: [...round.cleanupWarnings] } : {}),
@@ -710,67 +717,6 @@ function exactRoundScrub(round: OpenedExploreRound | undefined, text: string): s
   return secrets.length > 0
     ? compileSecretMatcher(secrets, { minLength: 4 }).redact(scrubbed)
     : scrubbed
-}
-
-/** The round call gate every async `kovo.*` call parks behind (`createRoundCallGate`). */
-export type RoundCallGate = <T>(op: () => Promise<T>) => Promise<T>
-
-/**
- * `kovo.browser` of one round (proof and explore alike): the rendered-visit bridge (`createProveBrowserApi`) over the
- * run's broker-proxied browser port, relative urls resolving against the target `origin`, every call behind the round
- * call `gate`. Each visit result returns its captured exchanges to the script itself (counted
- * `wire_catalog.from_browser`). Without a bound port every call rejects with the typed `browser_unavailable` misuse
- * error — never an HTTP GET passed off as a rendered visit.
- */
-export function roundBrowserApi(
-  browser: RoundBrowser,
-  gate: RoundCallGate,
-  /** The round io: an explore round's `browserScratch` persists per-visit HAR JSONL + DOM snapshots. */
-  io: ExploreRoundIo,
-  scope: Omit<
-    CreateProveBrowserApiOptions,
-    'browserPort' | 'allowedOrigins' | 'onCapturedExchange' | 'scratch'
-  > & {
-    readonly origin: string
-    readonly origins: Iterable<string>
-  },
-): ProveBrowserApi {
-  const { origin, origins, ...options } = scope
-  const others = [...origins].filter(o => o !== origin && isCanonicalHttpOrigin(o))
-  let api: ProveBrowserApi
-  switch (browser.kind) {
-    case 'bound':
-      api = createProveBrowserApi({
-        ...options,
-        browserPort: browser.port,
-        allowedOrigins: [origin, ...others],
-        onCapturedExchange: io.onBrowserExchange,
-        ...(io.browserScratch ? { scratch: io.browserScratch } : {}),
-      })
-      break
-    case 'unavailable': {
-      const unavailable = browserUnavailable(options.emitCounter, browser.reason)
-      api = { visit: unavailable, session: unavailable }
-      break
-    }
-    default:
-      return assertNever(browser, 'RoundBrowser')
-  }
-  return Object.freeze({
-    visit: (...a: Parameters<ProveBrowserApi['visit']>) => gate(() => api.visit(...a)),
-    session: (...a: Parameters<ProveBrowserApi['session']>) => gate(() => api.session(...a)),
-  })
-}
-
-function browserUnavailable(emitCounter: (name: string, delta?: number) => void, reason: string) {
-  return async (): Promise<never> => {
-    emitCounter('coding_prove.browser.unavailable')
-    throw new ProveSandboxApiMisuseError(
-      `kovo.browser: this run has no rendered browser bound (${reason}); use user.fetch / kovo.fetchPageBundles instead`,
-      'await kovo.browser.visit(persona, url, { attest?, timeoutMs? })',
-      'browser_unavailable',
-    )
-  }
 }
 
 /**

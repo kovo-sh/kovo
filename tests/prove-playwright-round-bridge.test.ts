@@ -14,19 +14,23 @@
  *  JAR  the tap's `scopeRef` is the round session's broker handle (the jar `kovo.http` rides); a committed `Set-Cookie`
  *       rotation reaches jar listeners (page re-mirror), and unsubscribe stops it.
  *  STA  passive static resource types are never operation-bearing (ledgers skip them).
+ *  TWIN a page write carrying the sink nonce is held until the viewer's clean twin rendered: a silent twin confirms, one
+ *       that fired rejects; the hold is bounded, and a sibling write waits for the same capture.
  *  FP   clean twin: an anonymous page hop commits as `anonymous` with a null credential fingerprint and no credential
- *       header, so it can never stand in for an authenticated principal; a raw-bytes hop is never committed.
+ *       header, so it can never stand in for an authenticated principal; a raw-bytes hop is committed as its exact bytes.
  */
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 
+import { observedCustodyText } from '../src/server/core/http/body-observation.ts'
+import { toRbacExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
@@ -39,7 +43,8 @@ import {
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import {
-  isStaticResourceType,
+  carriesOperation,
+  requestSurfaceOf,
   tappedBodyOf,
 } from '../src/server/boundary/browser/wire-tap-resource-types.ts'
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
@@ -83,10 +88,12 @@ import {
   createTestCodingSwarmSeam,
   seamFieldsFor,
 } from './helpers/seam-test-factory.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { pagePlantRound, type PagePlantOptions } from './helpers/page-plant-round.ts'
+import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from '../src/server/verify/coding-prove/prove-playwright-page-wait-url.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -218,6 +225,7 @@ function harness(
       session: 'round-jar',
       ...(opts.control ? { sessionGroupRole: 'control' as const } : {}),
     },
+    beforeWireSend: async () => undefined,
     quiesceOf: async origin => {
       const admitted = { ...(await HOP_LEASE_ONLY(origin)) }
       admissions.push(admitted)
@@ -407,11 +415,11 @@ describe('WireTap B4/B5 bedrock', () => {
     assert.equal(h.events[0]!.hop.admission, h.admissions[0], 'identity, not a copy')
   })
 
-  test('STA: passive static resource types are never operation-bearing', () => {
+  test('STA: passive static resource types are never operation-bearing before their answer', () => {
     for (const t of ['image', 'stylesheet', 'font', 'media', 'script', 'manifest', 'texttrack'])
-      assert.equal(isStaticResourceType(t), true, t)
+      assert.equal(carriesOperation(requestSurfaceOf(t)), false, t)
     for (const t of ['document', 'xhr', 'fetch', 'websocket', 'other'])
-      assert.equal(isStaticResourceType(t), false, t)
+      assert.equal(carriesOperation(requestSurfaceOf(t)), true, t)
   })
 })
 
@@ -578,7 +586,7 @@ describe('round exchange ledger bridge', () => {
     assert.deepEqual(rotated, [APP], 'unsubscribed')
   })
 
-  test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes / repeated-query hops are never committed', () => {
+  test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes / repeated-query hops are committed losslessly', () => {
     const { core, state, counters } = roundOf()
     const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     tapRound.commit({
@@ -620,8 +628,16 @@ describe('round exchange ledger bridge', () => {
       doneOrder: tapRound.tick(),
       redirectedFrom: null,
     })
-    assert.equal(state.exchanges.length, 1, 'no re-encoded body ever enters the ledger')
-    assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
+    const upload = state.exchanges[1]!
+    assert.equal(upload.exchangeId, 'run-ex-upload')
+    assert.deepEqual(upload.wireRequestBody, { bodyBase64: '/w==' }, 'the exact bytes')
+    assert.equal(
+      observedCustodyText(upload.requestBody!),
+      null,
+      'no re-encoded body ever enters the ledger',
+    )
+    assert.equal(upload.rawRequestBody, upload.requestBody)
+    assert.ok(counters.includes('coding_prove.live_round.bytes_body_sealed'))
     tapRound.commit({
       url: new URL(`${APP}/api/notes?id=1&id=2`),
       request: { method: 'GET', resourceType: 'fetch', headers: H({}), body: { kind: 'none' } },
@@ -632,12 +648,15 @@ describe('round exchange ledger bridge', () => {
       doneOrder: tapRound.tick(),
       redirectedFrom: null,
     })
+    const repeated = state.exchanges[2]!
+    assert.equal(state.exchanges.length, 3)
+    assert.equal(repeated.pathAndQuery, '/api/notes?id=1&id=2')
     assert.equal(
-      state.exchanges.length,
-      1,
-      'a repeated query key is never folded last-wins into the ledger',
+      toRbacExchange(repeated).path,
+      '/api/notes?id=1&id=2',
+      'a repeated query key never reaches a kernel folded last-wins',
     )
-    assert.ok(counters.includes('coding_prove.live_round.repeated_query_unrecorded'))
+    assert.ok(counters.includes('coding_prove.live_round.repeated_query_recorded'))
   })
 
   test('CUT: a broker-cut page body rides the reserved cut mark; its complete twin carries none', () => {
@@ -666,7 +685,7 @@ describe('round exchange ledger bridge', () => {
 describe('round jar key: a round page and kovo.http ride ONE broker jar on every admission', () => {
   const SESSION_ASSIGNMENT = 'asg-session'
   /** The run's real broker and Store under the seam (the custody's lease release reports through its storage). */
-  const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-round-bridge-'))
+  const storeDir = storeScratchDir('kovo-round-bridge-')
   const storage = openPrimedStore(storeDir)
   const roundBroker = new SealedRunBroker({})
   after(async () => {
@@ -684,10 +703,12 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: roundBroker },
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
+    hostPassiveIntrospect: { kind: 'unavailable' },
     v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
     v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
     v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+    v9LabCopy: { state: () => ({ kind: 'idle' }) },
     v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
   }
@@ -751,5 +772,46 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       runId: undefined,
       session: 'lp_x',
     })
+  })
+})
+
+describe('TWIN: a page-UI planting write captures the pre-write clean twin', () => {
+  const DROPPED = 'coding_prove.browser_render_sweep.prewrite_twin_dropped'
+  const planted = async (t: TestContext, opts: PagePlantOptions, writes = 1) => {
+    const round = pagePlantRound(opts)
+    t.after(round.end)
+    await Promise.all(Array.from({ length: writes }, round.plant))
+    return { ...round, before: [...round.visits] }
+  }
+
+  test('a silent twin confirms; one that fired before the write, or an inert page, never does', async t => {
+    const stored = await planted(t, { fires: plants => plants > 0 })
+    assert.deepEqual(
+      stored.before.map(v => [v.persona, new URL(v.url).pathname, v.plants]),
+      [['bob', '/feed', 0]],
+    )
+    const out = await stored.settle()
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    const always = await (await planted(t, { fires: () => true })).settle()
+    assert.deepEqual([always.confirmed, always.reasonCode], [false, 'clean_twin_fired'])
+    const inert = await (await planted(t, { fires: () => false })).settle()
+    assert.deepEqual([inert.confirmed, inert.reasonCode], [false, 'binding_not_invoked'])
+  })
+
+  test('two writes the page sends at once share one capture, rendered before either is sent', async t => {
+    const { before } = await planted(t, { fires: n => n > 0, reads: ['/feed', '/top'] }, 2)
+    assert.equal(before.map(v => v.plants).join(), '0,0')
+  })
+
+  test('a starved browser holds the write for less than its page action timeout, then fails closed', async t => {
+    const starved = { fires: () => true, reads: ['/feed', '/top'], browser: 'starved' } as const
+    const { before, counters, settle } = await planted(t, starved)
+    const heldMs = before.reduce((sum, v) => sum + v.timeoutMs, 0)
+    assert.ok(heldMs > 0 && heldMs < PLAYWRIGHT_DEFAULT_TIMEOUT_MS, `held ${heldMs}ms`)
+    assert.deepEqual(
+      counters.filter(c => c.startsWith(DROPPED)),
+      [`${DROPPED}.visit_failed`, `${DROPPED}.budget_exhausted`],
+    )
+    assert.equal((await settle()).confirmed, false)
   })
 })

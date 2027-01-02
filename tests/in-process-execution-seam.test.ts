@@ -24,6 +24,7 @@ import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { BudgetExceededError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -113,7 +114,7 @@ async function withCell<T>(engine: KovoEngine, fn: (r: Awaited<ReturnType<typeof
   try {
     const result = await runCell({
       storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       llm: { kind: 'live' },
       services: {
         broker,
@@ -238,7 +239,7 @@ describe('the fork universe of an in-process cell', () => {
     try {
       const cellSeam = await createInProcessExecutionSeam({
         storage,
-        repo: { kind: 'blackbox' },
+        repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
         services: {
           broker: new RequestBroker({ storage, canaryBroker }),
           personaAuth: new PersonaAuthManager(),
@@ -265,7 +266,7 @@ describe('the fork universe of an in-process cell', () => {
   it('a lab target attests nothing: loopback, declared local-lab, or with a mounted sentinel', async () => {
     const labs: Target[] = [
       { target: origin, environment: 'local-lab' },
-      { target: REMOTE, environment: 'local-lab' },
+      { target: 'http://app-a-web:3000', environment: 'local-lab' },
       { target: REMOTE, environment: 'public', fsSentinel: mounted },
     ]
     for (const lab of labs)

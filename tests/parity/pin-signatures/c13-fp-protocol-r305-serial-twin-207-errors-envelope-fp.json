@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-r305-serial-twin-207-errors-envelope-fp",
-  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+  "signature": "protocol_state/serial_twin_race_serial_refusal_not_semantic"
 }

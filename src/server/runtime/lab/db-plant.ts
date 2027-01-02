@@ -69,6 +69,7 @@ import {
 import { readCatalogState } from './db-catalog-state-read.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
+import type { SqliteFileQuery, SqliteListing } from './lab-sqlite-archive.ts'
 
 export type DbEngine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
 
@@ -86,14 +87,25 @@ export type DbConnection =
       readonly database: string
       readonly auth: DbClientAuth
     }
-  | { readonly engine: 'sqlite'; readonly container: string; readonly file: string }
+  | {
+      readonly engine: 'sqlite'
+      readonly container: string
+      readonly file: string
+      /** The helper image as `container`'s own engine loaded it; absent: that engine takes the pinned ref. */
+      readonly helperImage?: string
+      /** The Kovo run that reads the file: its helpers carry that run's labels. Absent: found outside any run. */
+      readonly runId?: string
+    }
 
 /**
  * Runs one admitted engine argv (`exec <container> <client> ...`) and resolves the client's stdout; rejects on a
  * non-zero exit. The live lab binding is `runEngineArgv(argv, signal, 'lab', env)`; tests plug a hermetic executor.
  */
 export interface DbPlantExecutor {
+  /** What the command printed, whatever the command is. */
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
+  /** The SQLite files that `query` shows, read as its output streams (live: `listSqliteFiles` of the engine runner). */
+  listSqliteFiles(query: SqliteFileQuery, signal: AbortSignal): Promise<SqliteListing>
   /** How its reads travel (`db-plant-read-session.ts`): every executor says so, none falls back in silence. */
   readonly readSession: DbReadSessionSpawner
 }
@@ -182,7 +194,27 @@ export interface DbColumnSchema {
   readonly form: DbCellForm
   /** How a fresh row's INSERT fills it (`DbColumnFill`). */
   readonly fill: DbColumnFill
+  /**
+   * The decimal scale the engine enforces on a `DECIMAL` / `NUMERIC` column (0: whole numbers only). Null: none is
+   * declared, the type is no decimal, or the engine enforces no scale (SQLite), so a cell may hold any fraction.
+   */
+  readonly numericScale: number | null
+  /** An IEEE binary float (SQLite: REAL affinity). */
+  readonly isFloatingPoint: boolean
+  /** Declared MySQL `TINYINT(1)`: its `boolean` value class is a guess that a key or a cell outside `{0, 1}` refutes. */
+  readonly mysqlTinyint1: boolean
 }
+
+/** Whether the rows hold every declared foreign key, or the engine has no probe that could tell. */
+export type DbForeignKeyIntegrity =
+  | { readonly kind: 'probed'; readonly ok: true }
+  | {
+      readonly kind: 'probed'
+      readonly ok: false
+      /** Each child table holding a dangling reference, with the parent it names. */
+      readonly violations: NonEmpty<{ readonly table: string; readonly refTable: string }>
+    }
+  | { readonly kind: 'server_checked' }
 
 /**
  * The engine's catalog verdict on who fills a column in an INSERT: `required` (NOT NULL, or a non-rowid sqlite key,
@@ -301,6 +333,19 @@ export type DbRowSelectOutcome =
       readonly reason: Extract<DbPlantRefusal, 'table_unknown' | 'column_unknown'>
     }
 
+/**
+ * Whole rows by a value any of several columns holds: rows of `table` where ANY of `within` equals (`exact`) or holds
+ * anywhere in its text form (`contains`, binary, wildcard-free) ANY of `values`. Unlike a `DbKeyLookup` it needs no
+ * single primary key. Callers own the token boundary of a `contains` match.
+ */
+export interface DbRowMatch {
+  readonly table: string
+  readonly match: 'exact' | 'contains'
+  readonly within: NonEmpty<string>
+  readonly values: NonEmpty<string>
+  readonly columns: readonly [string, ...string[]]
+}
+
 /** KU-3 whole-table scan: `columns` of EVERY row of `table` (`db-row-snapshot.ts` whole-scope reads). */
 export interface DbTableScan {
   readonly table: string
@@ -321,6 +366,8 @@ export interface DbPlant {
   introspect(signal: AbortSignal): Promise<DbSchemaGraph>
   /** The database's whole declared catalog and every key counter, or the counter the session may not read. */
   catalogState(signal: AbortSignal): Promise<DbCatalogState>
+  /** Whether the rows hold every declared foreign key; rejects when a declared key cannot be checked at all. */
+  checkForeignKeys(signal: AbortSignal): Promise<DbForeignKeyIntegrity>
   plant(req: DbPlantRequest, signal: AbortSignal): Promise<DbPlantOutcome>
   /** Batched owned inserts (`db-plant-insert.ts`): one outcome per request, in request order. */
   insertOwned(reqs: readonly DbInsertRequest[], signal: AbortSignal): Promise<DbPlantOutcome[]>
@@ -337,6 +384,8 @@ export interface DbPlant {
   ): Promise<DbKeyLookupOutcome[]>
   /** Batched exact row selects (FK graph walks): one outcome per request, admitted requests in batched reads. */
   selectRows(reqs: readonly DbRowSelect[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
+  /** Batched whole-row selects by a value of any named column (`DbRowMatch`): one outcome per request. */
+  selectMatching(reqs: readonly DbRowMatch[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /** Batched whole-table scans: one outcome per request, every row of each table. */
   scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
@@ -426,6 +475,18 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     return graph
   }
 
+  const checkForeignKeys = async (signal: AbortSignal): Promise<DbForeignKeyIntegrity> => {
+    const { foreignKeyCheck } = await catalogReads(signal)
+    if (foreignKeyCheck.kind === 'server_checked') return foreignKeyCheck
+    const what = 'foreignKeyCheck'
+    const [first, ...rest] = (await query(foreignKeyCheck.violations, what, signal)).map(r => ({
+      table: textOf(r, 't', what),
+      refTable: textOf(r, 'rt', what),
+    }))
+    if (first === undefined) return { kind: 'probed', ok: true }
+    return { kind: 'probed', ok: false, violations: [first, ...rest] }
+  }
+
   const readback = async (cell: DbCellRef, signal: AbortSignal): Promise<DbReadback> => {
     const graph = state.schema ?? (await introspect(signal))
     const pk = singlePk(graph, cell.table)
@@ -496,6 +557,18 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     return record(cell, plaintext, scope)
   }
 
+  /** The rows of `from.table` any of `within` matches any of `values` in. */
+  const matchSpec = (
+    from: { readonly table: string; readonly columns: readonly string[] },
+    match: DbRowMatch['match'],
+    within: NonEmpty<string>,
+    values: NonEmpty<string>,
+  ): SelectSpec => {
+    if (match === 'contains') return { ...from, match, keyColumns: within, keys: values }
+    const alone = (cell: string): NonEmpty<string> => [cell]
+    return { ...from, match, on: mapNonEmpty(within, alone), tuples: mapNonEmpty(values, alone) }
+  }
+
   /** Every request's matched primary keys in ONE batched read; catalog refusals are decided without a read. */
   const keyLookups = async (
     reqs: readonly DbKeyLookup[],
@@ -512,12 +585,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
       if (pk === null) return { kind: 'refused', reason: 'no_single_primary_key' }
       const [first, ...rest] = req.columns
       if (first === undefined) return { kind: 'keys', keys: [] }
-      const from = { table: req.table, columns: [pk] }
-      const keyColumns = [first, ...rest] as const
-      if (match === 'contains') return { ...from, match, keyColumns, keys: req.values }
-      const alone = (cell: string): NonEmpty<string> => [cell]
-      const tuples = mapNonEmpty(req.values, alone)
-      return { ...from, match, on: mapNonEmpty(keyColumns, alone), tuples }
+      return matchSpec({ table: req.table, columns: [pk] }, match, [first, ...rest], req.values)
     })
     const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
     const rows = await read(specs, signal)
@@ -548,6 +616,22 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     return selected(graph, staged, 'text', signal)
   }
 
+  const selectMatching = async (
+    reqs: readonly DbRowMatch[],
+    signal: AbortSignal,
+  ): Promise<DbRowSelectOutcome[]> => {
+    const graph = state.schema ?? (await introspect(signal))
+    const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
+      const table = graph.tables.get(req.table)
+      if (!table) return { kind: 'refused', reason: 'table_unknown' }
+      if (![...req.within, ...req.columns].every(c => table.columns.has(c)))
+        return { kind: 'refused', reason: 'column_unknown' }
+      const from = { table: req.table, columns: req.columns }
+      return matchSpec(from, req.match, req.within, req.values)
+    })
+    return selected(graph, staged, 'text', signal)
+  }
+
   /** The staged reads' outcomes, aligned: a refusal as is, every spec's rows from ONE batched read. */
   const selected = async (
     graph: DbSchemaGraph,
@@ -574,6 +658,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     labProvenance: 'sandbox-lab',
     introspect,
     catalogState: signal => readCatalogState(conn.engine, runSql, signal),
+    checkForeignKeys,
     plant,
     insertOwned: async (reqs, signal) => {
       const graph = state.schema ?? (await introspect(signal))
@@ -589,6 +674,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),
     lookupContainingKeys: (reqs, signal) => keyLookups(reqs, 'contains', signal),
     selectRows,
+    selectMatching,
     scanRows: (reqs, signal) => scan(reqs, 'text', signal),
     scanDigestRows: (reqs, signal) => scan(reqs, 'digest', signal),
     readSnapshot: (signal, body) =>

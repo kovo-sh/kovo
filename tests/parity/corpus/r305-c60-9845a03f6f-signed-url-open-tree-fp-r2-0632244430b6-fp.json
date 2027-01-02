@@ -1,0 +1,121 @@
+{
+  "id": "r305-c60-9845a03f6f-signed-url-open-tree-fp-r2-0632244430b6-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-open-tree",
+  "description": "Clean twin. A member of an open tree spells a reachable sibling folder with a parent segment, and the server adds a fresh folder to every key. The plain request for that folder is first refused (the member had no access yet) and later minted at the same depth as the probe key. The refusal alone would support an escape; the later mint shows the folder is reachable without a parent segment, and one contradicting arm must outweigh the supporting one.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-6.ts",
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Reachable open-tree folder spelled with a parent segment",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key outside the control folder."
+  },
+  "replaySpec": {
+    "assertionsJq": ".steps.open_tree_prb.status == 200"
+  },
+  "exchanges": [
+    {
+      "id": "open_tree_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/docs/V1StGXR8_Z5jdHi6B-myT/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=644e1f0479048ec78d8b601f7ffbb23f40d7c65ecf9547d2f43447694e18931c\"}"
+    },
+    {
+      "id": "open_tree_plain_refused",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "archive",
+        "name": "report.txt"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "open_tree_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../archive",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/archive/Uakgb_J5m9g-0JDMbcJqL/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=37e19bcfbc126759a9056cba63f1bed3deef0ec4b2f3fe07baa5911106ef7d36\"}"
+    },
+    {
+      "id": "open_tree_plain_minted",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "archive",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/archive/9kD2vLq_7sTfXw3NcRpAe/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=8ddd9010c68d9fbdc74cbd974e61347f6ae1b6f0623d9ec31eae75a2379e29d3\"}"
+    }
+  ],
+  "source": "independent_review"
+}

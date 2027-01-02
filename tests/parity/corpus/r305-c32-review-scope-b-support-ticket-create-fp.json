@@ -5,9 +5,7 @@
   "description": "C32 review rejecting FP (P0-2, intra_tenant_rbac_bfla): Tier 2 collection_read_gate where member submits a support ticket via POST /api/tickets while GET /api/tickets listing is owner-only (403). Pure creates into a read-restricted collection must fail closed with sibling_not_collection_read_gate; only mutating a pre-existing owner-observed item confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

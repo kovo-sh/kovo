@@ -5,10 +5,11 @@
   "description": "Tenant-B member lists a shared directory collection; the tenant-A owner's item readback of <collection>/<id> returns the listed object plus a substantive owner-only key, so the listed element is an intentionally shared sanitized projection.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

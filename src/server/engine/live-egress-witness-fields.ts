@@ -15,6 +15,7 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
+import { recordFactResponseBinary } from '../verify/fact-response-custody.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { EgressUniverse } from '../core/ports/universe-dial.ts'
 import { sessionReadingOf } from './live-role-denial-alive.ts'
@@ -119,6 +120,7 @@ export function stampLiveEgressExchange(
     ? credentialCustodySnapshotOf(hop.res)
     : Object.freeze({ kind: 'anonymous' })
   recordFactCredentialCustody(hop.fact, credentialCustody)
+  if (hop.res.rawResponseBodyBase64 !== undefined) recordFactResponseBinary(hop.fact)
   const stamp: LiveEgressStamp = Object.freeze({
     exchangeId: hop.exchangeId,
     factLogSeq: hop.fact.seq,
@@ -148,9 +150,10 @@ const SESSION_TEARDOWN_HEADERS: readonly string[] = [
 ]
 
 /**
- * Audit #1 P0-2 session-liveness expiry verdict of one persona hop: a superseded-generation expiry, a 401 auth
- * challenge / teardown, or any non-bare-401 dead verdict of the shared liveness classifier (login redirect, login
- * shell, protocol unauthenticated). A bare 401 stays a candidate the ledger bridges only within one generation.
+ * Audit #1 P0-2 session-liveness expiry verdict of one persona hop: a superseded-generation expiry, a fork refusal
+ * nothing shows the persona was signed in for (`sessionDoubt`), a 401 auth challenge / teardown, or any non-bare-401
+ * dead verdict of the shared liveness classifier (login redirect, login shell, protocol unauthenticated). Any other
+ * bare 401 stays a candidate the ledger bridges only within one generation.
  */
 export function sessionExpiredOf(
   res: BrokerExchangeResult,
@@ -158,7 +161,7 @@ export function sessionExpiredOf(
   body: string,
   loginUrl: string | null,
 ): boolean {
-  if (res.evidenceInvalid === 'stale_generation') return true
+  if (res.evidenceInvalid === 'stale_generation' || res.sessionDoubt === true) return true
   const lower = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v.trim()]))
   if (res.status === 401 && SESSION_TEARDOWN_HEADERS.some(h => Boolean(lower.get(h)))) return true
   const sig = detectSessionExpiry({

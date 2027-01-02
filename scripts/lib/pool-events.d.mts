@@ -8,6 +8,12 @@ export interface PoolEvent {
   readonly node?: string
   readonly jobKind?: string
   readonly cores?: number
+  readonly queueWaitMs?: number
+  readonly waitId?: string
+  /** `first`: the job has no machine yet; `more`: it has one and wants another. Absent: nobody said (never `first`). */
+  readonly asks?: 'first' | 'more'
+  /** Shared by all picks of one job, whatever their `waitId`. Absent: the caller handed none on. */
+  readonly jobId?: string
 }
 export declare function readPoolEvents(opts?: {
   env?: Env

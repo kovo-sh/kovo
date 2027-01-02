@@ -3,16 +3,11 @@
  *
  * The single injectable seam over the pure scope-policy primitives in `./policy.ts`. Boundary
  * modules (egress gateway, browser-session auth, persona auth adapters) evaluate request scope,
- * target-origin admission, route denylists, and signed scope-manifest verification through this
+ * target-origin admission and route denylists through this
  * interface instead of reaching into individual policy functions, so a hermetic test or a future
  * policy engine can swap the evaluator without touching every caller.
  *
  * Pure `core` layer: imports only `./policy.ts` (no I/O, no boundary/storage imports).
- *
- * Signed-scope request ENFORCEMENT and manifest SIGNING (`evaluateSignedScopeRequest`,
- * `signScopeManifest`) intentionally stay outside this SPI: they are `keep-unwired` under the
- * MEASURED-GATE-SIGNED-SCOPE ticket (`scripts/unwired-baseline.json`) and must not be wired live
- * through a side door. Manifest VERIFICATION is exposed because it is already live.
  */
 import {
   canonicalPathAndQuery,
@@ -22,13 +17,10 @@ import {
   isRouteDenylisted,
   normalizeScopeOrigin,
   originRoleFor,
-  verifyScopeManifest,
 } from './policy.ts'
 import type {
   OriginRole,
   ScopeDecision,
-  ScopeManifestVerification,
-  ScopeManifestVerifyOptions,
   ScopePolicy,
   ScopeRequest,
 } from './policy.ts'
@@ -46,12 +38,10 @@ export interface ScopeEvaluator {
   isRouteDenylisted(policy: ScopePolicy, pathAndQuery: string): boolean
   /** Read-only method classification (GET/HEAD/OPTIONS plus override-aware body checks). */
   isReadOnlyMethod(method: string, body?: string | null): boolean
-  /** Full request scope decision (method, origin, route, environment mode, tenant tag). */
+  /** Full request scope decision (method, origin, route, environment mode). */
   evaluateRequest(policy: ScopePolicy, request: ScopeRequest): ScopeDecision
   /** Browser-surface request scope decision (same classifier, `surface: 'browser'`). */
   evaluateBrowserRequest(policy: ScopePolicy, request: Omit<ScopeRequest, 'surface'>): ScopeDecision
-  /** Verify a signed scope manifest (signature, expiry, body shape). */
-  verifyManifest(manifest: unknown, options: ScopeManifestVerifyOptions): ScopeManifestVerification
 }
 
 /**
@@ -74,7 +64,6 @@ export function createScopeEvaluator(overrides: Partial<ScopeEvaluator> = {}): S
     isReadOnlyMethod: overrides.isReadOnlyMethod ?? isReadOnlyHttpMethod,
     evaluateRequest: overrides.evaluateRequest ?? evaluateScopeRequest,
     evaluateBrowserRequest: overrides.evaluateBrowserRequest ?? evaluateBrowserScopeRequest,
-    verifyManifest: overrides.verifyManifest ?? verifyScopeManifest,
   }
   return Object.freeze(evaluator)
 }

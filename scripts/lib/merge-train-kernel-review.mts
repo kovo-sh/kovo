@@ -10,7 +10,9 @@
  *
  * Both children route through kernel-check-offload.mts: on a pool remote when this host's `local` node is disabled
  * (only while the candidate leaves the checker's inputs byte-identical to `--base`), else serialized under the
- * host-wide `check-kernel-review` post-job lock; an unplaced remote run is `infra_fault` (never a pass).
+ * host-wide `check-kernel-review` post-job lock; an unplaced remote run is `infra_fault` (never a pass). One that spent
+ * its whole capacity wait is the pool's fault (`unplaced`: the ticket re-queues uncharged). A routing miss stays
+ * `no_verdict`: it answers at once and may be the candidate's own (an unresolvable base), so its retries are bounded.
  *
  * A non-zero exit always yields a diagnosable `note` (violations, else rc + stderr tail) so
  * `BLOCKED_KERNEL_REVIEW` never reaches the queue with an empty reason.
@@ -20,7 +22,8 @@
  * (merge-train-kernel-review-child.mts `reviewRangeInChild`).
  *
  * Range CLI (merge-stream.sh run_kernel_review + merge-batch `defaultKernelReview`):
- *   node scripts/lib/merge-train-kernel-review.mts --root <worktree> --base <sha> [--json]
+ *   node scripts/lib/merge-train-kernel-review.mts (--root <worktree> | --repo <repo> --commit <sha>) --base <sha> [--json]
+ *   `--commit` reviews `<base>..<sha>` of `<repo>` with nothing checked out, unless the checker runs on this host.
  *   Exit 0 only on an ok verdict; otherwise the reason is printed and the exit code comes from the fault-kind table
  *   (merge-infra-verdict outcomeExitCode): 1 on a violation, INFRA_FAULT_EXIT (75) when the review never ran.
  */
@@ -32,14 +35,19 @@ import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
-import { gateExits, outcomeExitCode, reviewOutcome } from './merge-infra-verdict.mts'
-import { runKernelCheck } from './kernel-check-offload.mts'
+import {
+  gateExits,
+  type InfraFault,
+  outcomeExitCode,
+  reviewOutcome,
+} from './merge-infra-verdict.mts'
+import { gitPlaceOf, type ReviewedTree, runKernelCheckOf } from './kernel-check-offload.mts'
+import { isTrainSpecialPath } from './kernel-lane.mts'
 import { wallClock } from './post-job-placement.mts'
-import { spawnPoolScheduler } from './post-job-remote-offload.mts'
+import { type SchedulerSpawn, spawnPoolScheduler } from './post-job-remote-offload.mts'
 
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export const CHECK_KERNEL_REVIEW_SCRIPT = join(SCRIPTS_DIR, 'check-kernel-review.ts')
-const SELF = fileURLToPath(import.meta.url)
 /** Repo-relative checker path for pool workers. */
 const CHECKER_REL = 'scripts/check-kernel-review.ts'
 /**
@@ -67,16 +75,30 @@ type ReviewJson = {
 /**
  * R3-05 outcome. `infra_fault`: the checker never produced a verdict (timeout / spawn failure / no or untrusted JSON /
  * setup failure) -- fail-closed (never lands) but transient, so the train retries it instead of blaming the code.
+ * Its `fault` says whether that retry is charged to the ticket (merge-infra-verdict `faultClass`).
  */
+export type TrainReviewFault = Extract<InfraFault, 'no_verdict' | 'unplaced'>
 export type TrainKernelReview =
   | { readonly kind: 'pass'; readonly ok: true; readonly note: '' }
   | { readonly kind: 'violation'; readonly ok: false; readonly note: string }
-  | { readonly kind: 'infra_fault'; readonly ok: false; readonly note: string }
+  | {
+      readonly kind: 'infra_fault'
+      readonly ok: false
+      readonly fault: TrainReviewFault
+      readonly note: string
+    }
 const violation = (note: string): TrainKernelReview => ({ kind: 'violation', ok: false, note })
-const infraFault = (note: string): TrainKernelReview => ({ kind: 'infra_fault', ok: false, note })
+const infraFault = (note: string, fault: TrainReviewFault = 'no_verdict'): TrainKernelReview => ({
+  kind: 'infra_fault',
+  ok: false,
+  fault,
+  note,
+})
 type ChildReview =
   | { readonly kind: 'review'; readonly review: ReviewJson; readonly rc: number | null }
   | { readonly kind: 'error'; readonly note: string }
+  /** The pool had no room for the checker within its whole wait. */
+  | { readonly kind: 'unplaced'; readonly note: string }
 
 function parseReview(stdout: string): ReviewJson | null {
   try {
@@ -115,25 +137,26 @@ function childTimeoutMs(env: NodeJS.ProcessEnv): number | string {
 
 /** One checker child: `local` args on this host, or `remote` (repo-relative) offloaded via kernel-check-offload. */
 type CheckerChild = {
-  readonly worktree: string
+  readonly tree: ReviewedTree
   readonly local: readonly string[]
   readonly remote: readonly string[]
   /** The default checker beside this module (BH16-01) may run as the candidate's unchanged copy remotely. */
   readonly trusted: boolean
+  readonly scheduler: SchedulerSpawn
 }
 
-function runChild(c: CheckerChild, label: string): ChildReview {
-  const env = ensureKovoTmpEnv()
+function runChild(c: CheckerChild, label: string, callerEnv: NodeJS.ProcessEnv): ChildReview {
+  const env = ensureKovoTmpEnv(callerEnv)
   const timeout = childTimeoutMs(env)
   if (typeof timeout === 'string') return { kind: 'error', note: `${label}: ${timeout}` }
   let raw: SpawnSyncReturns<string> | null = null
-  const run = runKernelCheck({
+  const run = runKernelCheckOf(c.tree, {
     label: 'check-kernel-review',
-    cwd: c.worktree,
     local: [process.execPath, ...c.local],
     remote: c.remote,
     checker: 'trusted-host',
     pinLocal: c.trusted ? null : 'custom_checker_script',
+    stateFile: null,
     timeoutMs: timeout,
     clock: wallClock,
     env,
@@ -147,11 +170,14 @@ function runChild(c: CheckerChild, label: string): ChildReview {
       raw = r
       return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' }
     },
-    scheduler: spawnPoolScheduler,
+    scheduler: c.scheduler,
     say: line => void process.stderr.write(`${line}\n`),
   })
   if (run.where === 'unplaced')
-    return { kind: 'error', note: `${label}: not offloaded (${run.reason}); review fails closed` }
+    return {
+      kind: run.cause === 'capacity' ? 'unplaced' : 'error',
+      note: `${label}: not offloaded (${run.reason}); review fails closed`,
+    }
   const local = raw as SpawnSyncReturns<string> | null
   if ((local?.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
     return {
@@ -169,23 +195,37 @@ function runChild(c: CheckerChild, label: string): ChildReview {
   return { kind: 'error', note: `${label} rc=${rc}: ${tail.join(' | ')}` }
 }
 
-/** Kernel review verdict for one merged candidate worktree (`special` = kernel-lane paths in its diff). */
-export function trainKernelReview(opts: {
-  readonly worktree: string
+interface SpecialPathsReview {
   readonly baseRef: string
   readonly special: readonly string[]
+  /** The caller's environment: where the checker may run (the pool registry) and its time limit. */
+  readonly env: NodeJS.ProcessEnv
   readonly script?: string
-}): TrainKernelReview {
+  /** The pool's transport (default: the real one). */
+  readonly scheduler?: SchedulerSpawn
+}
+
+/** Kernel review verdict for one merged candidate worktree (`special` = kernel-lane paths in its diff). */
+export const trainKernelReview = ({
+  worktree,
+  ...opts
+}: SpecialPathsReview & { readonly worktree: string }): TrainKernelReview =>
+  reviewTree({ kind: 'worktree', worktree }, opts)
+
+function reviewTree(tree: ReviewedTree, opts: SpecialPathsReview): TrainKernelReview {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
   const label = 'check-kernel-review'
-  const range = ['--root', opts.worktree, '--base', opts.baseRef]
+  // The offload names the root of a commit's tree, on either host; its sha is no folder, so it can never be read as one.
+  const root = tree.kind === 'worktree' ? tree.worktree : tree.commit
+  const range = ['--root', root, '--base', opts.baseRef]
   const child = (extra: readonly string[]): CheckerChild => ({
-    worktree: opts.worktree,
+    tree,
     local: [script, ...range, '--json', ...extra],
     remote: [CHECKER_REL, ...range, '--json', ...extra],
     trusted: script === CHECK_KERNEL_REVIEW_SCRIPT,
+    scheduler: opts.scheduler ?? spawnPoolScheduler,
   })
-  let res = runChild(child([]), label)
+  let res = runChild(child([]), label, opts.env)
   // Covered = reviewed by R3-05 or adjudicated by one of the checker's fail-closed equivalence predicates
   // (oxfmt format-equivalent, type-only emit-equivalent, dead-export deletion) -- exactly the files
   // check-kernel-review.ts removes from `kernelFilesTouched`. The train must agree with the checker,
@@ -201,8 +241,9 @@ export function trainKernelReview(opts: {
   }
   if (res.kind === 'review' && res.review.ok && uncovered(res.review).length) {
     const widen = opts.special.flatMap(path => ['--widen', path])
-    res = runChild(child(widen), `${label} (widened manifest)`)
+    res = runChild(child(widen), `${label} (widened manifest)`, opts.env)
   }
+  if (res.kind === 'unplaced') return infraFault(res.note, 'unplaced')
   if (res.kind === 'error') return infraFault(res.note)
   const missing = uncovered(res.review)
   if (res.review.ok && missing.length === 0) return { kind: 'pass', ok: true, note: '' }
@@ -214,27 +255,31 @@ export function trainKernelReview(opts: {
 }
 
 /**
- * The one candidate-range R3-05 entry, run by the range CLI: diffs `<base>..HEAD`
- * in `worktree`, keeps the kernel-lane paths (`isSpecial` = kovo-dispatch-kernel-review `isTrainSpecialPath`),
- * and delegates to `trainKernelReview`. A missing checker or unreadable diff fails closed (`infra_fault`).
+ * The one candidate-range R3-05 entry, run by the range CLI: diffs `<base>..HEAD` of a worktree or `<base>..<commit>` of
+ * a repo (where `base` is resolved too), keeps the kernel-lane paths (`isSpecial` = kernel-lane.mts
+ * `isTrainSpecialPath`), and has them reviewed. A missing checker or unreadable diff fails closed (`infra_fault`).
  */
-export function reviewCandidateRange(opts: {
-  readonly worktree: string
-  readonly base: string
-  readonly isSpecial: (path: string) => boolean
-  readonly script?: string
-}): TrainKernelReview {
+export function reviewCandidateRange(
+  opts: ReviewedTree & {
+    readonly base: string
+    readonly isSpecial: (path: string) => boolean
+    readonly script?: string
+    readonly scheduler?: SchedulerSpawn
+  },
+): TrainKernelReview {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
   if (!existsSync(script)) return infraFault(`kernel review script missing: ${script}`)
-  const diffArgs = ['diff', '--name-only', '--no-renames', '-z', `${opts.base}..HEAD`]
-  const diff = trainGit(opts.worktree, diffArgs, process.env)
+  const { dir, head } = gitPlaceOf(opts)
+  const diffArgs = ['diff', '--name-only', '--no-renames', '-z', `${opts.base}..${head}`]
+  const diff = trainGit(dir, diffArgs, process.env)
   const fault = gitStepFault(diff, 'git diff')
   if (fault || diff.kind !== 'exited')
     return infraFault(
       `could not read the candidate diff for R3-05: ${fault?.detail ?? diff.kind} (${fault?.fault ?? 'no_verdict'})`,
     )
   const special = diff.stdout.split('\0').filter(Boolean).filter(opts.isSpecial)
-  return trainKernelReview({ worktree: opts.worktree, baseRef: opts.base, special, script })
+  const { base: baseRef, scheduler } = opts
+  return reviewTree(opts, { baseRef, special, env: process.env, script, scheduler })
 }
 
 const LAND_WORKTREE_PREFIX = 'kovo-merge-batch-land-'
@@ -282,30 +327,34 @@ export const TRAIN_KERNEL_REVIEW_EXITS = gateExits({
   faults: { thrown: 2 },
 })
 
+function reviewedTree(argv: readonly string[]): ReviewedTree {
+  if (argv.includes('--root') === argv.includes('--commit'))
+    throw new Error('name what is reviewed: --root <worktree>, or --repo <repo> --commit <sha>')
+  if (argv.includes('--root'))
+    return { kind: 'worktree', worktree: resolve(requiredArg(argv, '--root')) }
+  const repo = resolve(requiredArg(argv, '--repo'))
+  return { kind: 'commit', repo, commit: requiredArg(argv, '--commit') }
+}
+
 /** Range CLI: always the checker beside this module (BH16-01), never the candidate worktree's copy. */
-async function rangeCli(argv: readonly string[]): Promise<number> {
-  const worktree = resolve(requiredArg(argv, '--root'))
+function rangeCli(argv: readonly string[]): number {
   const base = requiredArg(argv, '--base')
-  const lane = (await import(
-    new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
-  )) as {
-    isTrainSpecialPath: (path: string) => boolean
-  }
-  const verdict = reviewCandidateRange({ worktree, base, isSpecial: lane.isTrainSpecialPath })
+  const verdict = reviewCandidateRange({
+    ...reviewedTree(argv),
+    base,
+    isSpecial: isTrainSpecialPath,
+  })
   if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(verdict)}\n`)
   else if (verdict.ok) process.stdout.write('kernel review: ok\n')
   else process.stderr.write(`kernel review: BLOCKED (${verdict.kind}) — ${verdict.note}\n`)
   return outcomeExitCode(reviewOutcome(verdict))
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SELF) {
-  rangeCli(process.argv.slice(2)).then(
-    code => {
-      process.exitCode = code
-    },
-    (err: unknown) => {
-      process.stderr.write(`merge-train-kernel-review: ${(err as Error)?.message ?? err}\n`)
-      process.exitCode = 2
-    },
-  )
+if (import.meta.main) {
+  try {
+    process.exitCode = rangeCli(process.argv.slice(2))
+  } catch (err) {
+    process.stderr.write(`merge-train-kernel-review: ${(err as Error)?.message ?? err}\n`)
+    process.exitCode = 2
+  }
 }

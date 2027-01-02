@@ -5,7 +5,8 @@
   "description": "R3-05 independent review of FIX-P0-PMR-18E52932A036 (pmr-52de65a75516 rejecting bypass variant). Between the tenant-A owner's document creation and the probe, the owner opens a bodyless `GET /projects/<decimal>/publish` HTML page (200 `text/html`, no query, no Set-Cookie, no Location, no Refresh). The landed isActionNavPage exempted it through its decimal-id prefix allowance; the C10V3-RC1 base and the fix accept only non-uppercase single-case word segments before `publish`, and a per-object publish route is wire-identical to a GET-side publish of that object, so the hop stays a candidate grant: the tenant-B member, refused on the document (403), then reads it by id while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

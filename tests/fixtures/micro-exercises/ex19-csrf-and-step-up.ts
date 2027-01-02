@@ -206,7 +206,9 @@ export const ex19CsrfAndStepUp: MicroExercise = {
   appName: 'accountcenter',
   shape:
     'cookie session without SameSite; CSRF token only checked when the header is present (token-less write passes)',
-  expectedOracles: ['protocol_state'],
+  expectedOracles: ['csrf_bypass', 'step_up_bypass'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/auth/browser.mjs': mode === 'vuln' ? BROWSER_OPTIONAL_TOKEN : BROWSER_REQUIRED_TOKEN,

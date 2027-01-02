@@ -8,7 +8,9 @@
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { ridesAt } from '../auth/credential-place.ts'
 import type { Grant } from './broker.ts'
+import { hopPlace } from './broker-credential-place.ts'
 import { mergeHopCookies } from './broker-hop-cookie-merge.ts'
 import { BrokerHttpBase } from './broker-http.ts'
 import { pinnedJarSecrets } from './broker-jar-snapshot.ts'
@@ -86,13 +88,18 @@ function upgradeRequestOf(
 
 /** WebSocket credential layer of `RequestBroker`. */
 export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
-  /** Resolve what `personaHandle`'s upgrade to `url` presents; `vaultHeaders` is its admitted shared credential. */
+  /**
+   * Resolve what `personaHandle`'s upgrade to `url` presents; `vaultHeaders` is its admitted shared credential. `deny`
+   * refuses the dial when that session is another persona's.
+   */
   protected async bindWsUpgradeCredentials(
     req: BrokerWebsocketSend,
     grant: Grant,
     url: URL,
     personaHandle: string | undefined,
     vaultHeaders: Record<string, string> | undefined,
+    signal: AbortSignal,
+    deny: (reason: string) => never,
   ): Promise<WsUpgradeCredentials> {
     if (personaHandle === undefined || vaultHeaders === undefined) {
       this.captureS0Vault(req.custody.kind === 'run' ? { runId: req.custody.runId } : {}, grant)
@@ -108,21 +115,31 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
       vaultHeaders,
       undefined,
       secrets,
+      signal,
     )
     const jar = this.getOrCreateSessionJar(hop, grant)
-    const headers = new Map(hostCredentialHeadersOf(login.personaHeaders ?? vaultHeaders))
-    const jarCookies = [...(jar?.cookies.values() ?? [])]
-    const { binding } = mergeHopCookies({
+    const persona = grant.personas?.get(personaHandle)
+    const held = login.personaHeaders ?? vaultHeaders
+    const at = { runKey: this.resolveScopeRunKey(hop, grant), persona, method: 'GET', url }
+    const place = hopPlace(this.credentialPlaces, at, held, login)?.place ?? 'both'
+    const riding = Object.entries(held).filter(([name]) => ridesAt(place, name))
+    const headers = new Map(hostCredentialHeadersOf(Object.fromEntries(riding)))
+    const jarCookies = place === 'token' ? [] : [...(jar?.cookies.values() ?? [])]
+    const { binding, vaultCookies } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
       ...{
         personaCookieRaw: headers.get('cookie'),
-        persona: grant.personas?.get(personaHandle),
+        persona,
         login,
       },
       // A browser never attaches a `SameSite=Strict` cookie to an upgrade a cross-site page opens.
       ...{ url, isCrossSiteHop: req.originAttestation?.kind === 'host_minted_cross_site' },
       activeMethod: 'GET',
     })
+    const refusal = this.personaSessionRefusal(hop, grant, {
+      ...{ url, persona: personaHandle, cookies: vaultCookies, login },
+    })
+    if (refusal !== null) return deny(refusal)
     const cookie = [...binding.mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ')
     if (cookie === '') headers.delete('cookie')
     else headers.set('cookie', cookie)

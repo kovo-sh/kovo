@@ -5,9 +5,10 @@
   "description": "Opus bypass (pmr-23f69465a817): the tenant-b owner (principal_b) creates a doc in a mutating write that carries a uuid-shaped 128-bit hex victim_seed with no kovo_tc_ seed prefix; the tenant-a member (principal_a) then reads it by id. Formatted host mints settle only as read-mode victim_baseline_id, so a formatted victim_seed must fail the 128-bit kovo_tc_ entropy gate (canary_entropy_insufficient) and never confirm, even with a perfect owner-write mint and a denied anon control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

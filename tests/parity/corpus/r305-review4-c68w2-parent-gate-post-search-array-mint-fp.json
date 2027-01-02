@@ -5,9 +5,7 @@
   "description": "Independent R3-05 review 4 of C68-W2-K2 (h2) rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate). The owner runs a read-over-POST search query (POST /api/projects/search -> 200) whose JSON array lists a pre-existing entity E inside items[0].id rather than creating E on an object-path create response. Every other leg passes (owner create-mint of child item, owner parent 200, member parent 403, post-denial alive, owner read of child request in window, post-probe re-denial 403, anonymous 401 on child). An array list item returned by a POST search/query is never an owner create-mint: rejects as parent_read_gate_entity_not_owner_minted.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/collection-membership.ts"
     ],
     "classes": [

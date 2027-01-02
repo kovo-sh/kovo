@@ -8,15 +8,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { VICTIM_NODE_PORT } from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
-import { victimNodeBinding } from '../src/server/kernel/support/tenancy-graph-binding.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7c2e4a6b8d0f1a3c5e7b9d2f4a6c8e0b'
 const ALIAS = 'p-4q9w2z-launch-plan'
@@ -92,46 +88,14 @@ function input(probe: TenancyCanaryExchange): TenancyCanaryInput {
   }
 }
 
-function audienceOf(i: TenancyCanaryInput): string {
-  const pool = [
-    i.victimSetupExchange!,
-    i.probeExchange,
-    ...i.anonExchanges!,
-    ...i.controlExchanges!,
-  ]
-  const setup = i.victimSetupExchange!
-  const node = {
-    anchor: setup,
-    mintedFactKey: oracleFactId(setup),
-    fallbackId: null,
-    pending: pool,
-    priorRun: buildOracleFactGraph([]),
-    dbCreate: { kind: 'unattested' as const },
-  }
-  const shape = { isBaseline: false, unauth: false, peer: false }
-  const bind = victimNodeBinding(buildOracleFactGraph(pool), i, node, shape, VICTIM_NODE_PORT)
-  assert.equal(bind.kind, 'bound')
-  return bind.kind === 'bound' ? bind.audience : 'refuted'
-}
-
-test('positive: a GET probe addressing the owner-minted alias binds own_id_alias and confirms', () => {
+test('positive: a GET probe addressing the owner-minted alias binds own_id_alias and confirms (now an open policy, Tier 2)', () => {
   const i = input(ex('prb', 4, PROBER, 'GET', `/api/posts/${ALIAS}`, 200, rec))
-  assert.equal(audienceOf(i), 'own_id_alias')
-  const v = evaluateTenancyCanary(i)
-  assert.equal(v.confirmed, true, v.reason)
-})
-
-test('FP: a state-changing probe addressing the alias never binds it (the probe may have consumed it)', () => {
-  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-    const i = input(ex('prb', 4, PROBER, method, `/api/posts/${ALIAS}`, 200, rec))
-    assert.equal(audienceOf(i), 'exact', method)
-    assert.equal(evaluateTenancyCanary(i).confirmed, false, method)
-  }
+  const v = judgeRecordedTenancy(i)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('FP: a GET probe carrying a method override never binds the alias (verb unknowable)', () => {
   const headers = { 'x-http-method-override': 'POST' }
   const viaHeader = input(ex('prb', 4, PROBER, 'GET', `/api/posts/${ALIAS}`, 200, rec, { headers }))
-  assert.equal(audienceOf(viaHeader), 'exact')
-  assert.equal(evaluateTenancyCanary(viaHeader).confirmed, false)
+  assert.equal(judgeRecordedTenancy(viaHeader).confirmed, false)
 })

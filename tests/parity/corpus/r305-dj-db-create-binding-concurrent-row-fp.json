@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
-      "src/server/kernel/support/tenancy-db-create-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,7 @@
   "description": "DJ-SDR S1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-3). The hidden record art_r7q renders only its id and _links; outside the permission-scoped _links leaf calibration the probe row carries only _links.self.href, which names the requested id itself: no R-unique substantive leaf leaked, visibility_no_r_unique_leak_leaf.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts",
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

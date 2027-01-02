@@ -5,11 +5,12 @@
   "description": "PRG-CREATE-SUBPATH R3-05 review near-miss. A server-rendered form create posts to a path TWO digit-free static segments below the owner collection (`POST /partners/requests/new/form`, form fields carrying the victim canary) and answers `302 Location: /partners/requests/42`; the owner follows it and reads it back, both HTML pages echoing the canary. The cross-tenant probe reads the alias route `/requests/42/cancelation/new` (same collection segment before the id, another static prefix) and its HTML echoes the canary; no non-owner ever sighted the id. `createsInto` admits the collection plus at most ONE static segment, so a two-segment create path attests no collection: the segment before the id is not proven a server collection (it may be a verb / view namespace), the alias never binds and the claim rejects `victim_object_binding_missing`. The single-segment twin (`POST /partners/requests/new`) is the PRG-CREATE-SUBPATH positive.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

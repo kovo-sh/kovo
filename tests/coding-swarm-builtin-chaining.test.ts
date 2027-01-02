@@ -21,7 +21,7 @@ import {
   codingSwarmCallScheduling,
   dispatchCodingSwarmToolCall,
   shellTimeoutMsOf,
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   type CodingSwarmToolOutput,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 
@@ -116,9 +116,9 @@ describe('compound builtin command lines are relay calls', () => {
 })
 
 describe('relay dispatch and scheduling', () => {
-  function handlers(): { h: CodingSwarmToolHandlers; shells: unknown[][] } {
+  function handlers(): { h: CodingSwarmSessionHandlers; shells: unknown[][] } {
     const shells: unknown[][] = []
-    const h: CodingSwarmToolHandlers = {
+    const h: CodingSwarmSessionHandlers = {
       kovoRun: async argv => ({ exitCode: 0, text: `kovo-run ${argv.join(' ')}` }),
       kovoBoard: argv => ({ exitCode: 0, text: `kovo-board ${argv.join(' ')}` }),
       kovoGraph: argv => ({ exitCode: 0, text: `kovo-graph ${argv.join(' ')}` }),
@@ -126,6 +126,7 @@ describe('relay dispatch and scheduling', () => {
         shells.push([command, argv, stdin, hostBuiltins])
         return { exitCode: 0, text: 'shell ran' } satisfies CodingSwarmToolOutput
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: () => undefined,
     }
     return { h, shells }
@@ -176,10 +177,10 @@ describe('relay dispatch and scheduling', () => {
   })
 })
 
-describe('a relayed kovo-run (explore or inline kovo.prove) gets the registered shell deadline (pmr-0a18f7a0b6cc)', () => {
+describe('a relayed kovo-run (explore or inline kovo.probe) gets the registered shell deadline (pmr-0a18f7a0b6cc)', () => {
   async function timeoutClassOf(command: string): Promise<unknown> {
     let seen: unknown = 'not_relayed'
-    const h: CodingSwarmToolHandlers = {
+    const h: CodingSwarmSessionHandlers = {
       kovoRun: async () => ({ exitCode: 0, text: '' }),
       kovoBoard: () => ({ exitCode: 0, text: '' }),
       kovoGraph: () => ({ exitCode: 0, text: '' }),
@@ -187,14 +188,15 @@ describe('a relayed kovo-run (explore or inline kovo.prove) gets the registered 
         seen = timeout
         return { exitCode: 0, text: '' }
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: () => undefined,
     }
     await dispatchCodingSwarmToolCall(bashCall(command), h)
     return seen
   }
-  const prove = "await kovo.prove({ oracle: 'bola' })"
+  const prove = "await kovo.probe(() => kovo.users.anon.fetch('/x'))"
 
-  it('heredoc / -e scripts calling kovo.prove in a compound command match the --prove form', async () => {
+  it('heredoc / -e scripts calling kovo.probe in a compound command match the --prove form', async () => {
     for (const command of [
       `kovo-run <<'EOF' | jq .confirmed\n${prove}\nEOF`,
       `cd /repo && kovo-run <<'EOF' && echo done\n${prove}\nEOF`,
@@ -233,7 +235,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       .description
     assert.equal(description.split('\n').filter(line => line === `  ${KOVO_BOARD_USAGE}`).length, 1)
     const r = runKovoBoardCommand(
-      new SwarmBoard(() => undefined),
+      new SwarmBoard(),
       'w1',
       ['list'],
       undefined,
@@ -243,13 +245,22 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
     assert.deepEqual(r, { exitCode: 2, text: `usage: ${KOVO_BOARD_USAGE}` })
   })
 
-  it('names exactly the verbs the board command accepts, note included', () => {
+  it('names exactly the verbs the board command accepts, the retired note left out', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
-    assert.deepEqual(verbs, ['note', 'fact', 'lead', 'leads', 'claim', 'attach', 'acquit', 'route'])
+    assert.deepEqual(verbs, [
+      'fact',
+      'lead',
+      'leads',
+      'open',
+      'claim',
+      'release',
+      'attach',
+      'acquit',
+      'route',
+    ])
     const { board } = factBoundBoard()
     for (const argv of [
-      ['note', 'a'],
-      ['fact', 'b'],
+      ['fact', '--basis', 'source_only', 'b'],
       ['lead', 'orders', '--route', 'GET /orders', 'c'],
     ])
       assert.equal(

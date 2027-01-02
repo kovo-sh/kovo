@@ -25,6 +25,7 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const NOW = 1_000_000
@@ -44,7 +45,7 @@ interface Clock {
 }
 
 function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrencyTopology) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const clock: Clock = { spend: 0, sec: 0 }
@@ -53,21 +54,27 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => clock.spend,
+    mainPartMoney: () => moneyLeft(budgetUsd, clock.spend),
     elapsedSec: () => clock.sec,
     counter: name => void counters.push(name),
   }
@@ -80,7 +87,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -91,22 +98,26 @@ const text = (o: { kind: string; text?: string }): string =>
   o.kind === 'output' ? (o.text ?? '') : ''
 
 describe('spawn_worker launches one worker kind', () => {
-  it('requires only area and brief; an unknown mode is refused, never silently defaulted', async () => {
+  it('requires area, brief and duty; an omitted duty or an unknown mode is refused, never silently defaulted', async () => {
     assert.deepEqual((SPAWN_WORKER_PI_TOOL.parameters as { required: string[] }).required, [
       'area',
       'brief',
+      'duty',
     ])
     const { root, launched } = harness(6, 1200)
     const spawn = async (extra: Readonly<Record<string, unknown>>) =>
       text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' })))
-    assert.match(await spawn({}), /^spawned w1 area='src\/a'; /)
-    assert.match(await spawn({ mode: 'audit' }), /every spawned worker is a finder/)
+    assert.match(await spawn({}), /duty is required, auditor or prover /)
+    assert.match(await spawn({ duty: 'prover' }), /^spawned w1 area='src\/a'; /)
+    assert.match(await spawn({ duty: 'prover', mode: 'audit' }), /there is no mode argument$/)
     assert.equal(launched.length, 1)
     assert.deepEqual(Object.keys(launched[0]!).sort(), [
       'area',
       'brief',
+      'context',
+      'duty',
       'lead',
-      'mode',
+      'start',
       'workerId',
     ])
   })
@@ -120,9 +131,9 @@ describe('board leads ride the footer, never a finish hold', () => {
     board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items', { kind: 'model_authored' })
     assert.match(root.hostFacts(), / board_leads=2 anchored_dirs=0\/0 /)
-    // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: an advisory label, accepted.
+    // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: accepted, reported `inconclusive`.
     const out = await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' }))
-    assert.deepEqual(out, { kind: 'finished', disposition: 'verified', summary: 's' })
+    assert.deepEqual(out, { kind: 'finished', disposition: 'inconclusive', summary: 's' })
     assert.ok(
       !counters.some(c => c.startsWith('root.finish.verified_refused_')),
       counters.join(','),
@@ -194,7 +205,9 @@ describe('burn-rate lane sizing (no model names)', () => {
     clock.spend = PRICEY_RATE * 130
     const outs: string[] = []
     for (const area of ['a', 'b', 'c', 'd', 'e'])
-      outs.push(text(await root.dispatch(call('spawn_worker', { area, brief: 'x' }))))
+      outs.push(
+        text(await root.dispatch(call('spawn_worker', { duty: 'prover', area, brief: 'x' }))),
+      )
     const spawned = outs.filter(o => o.startsWith('spawned'))
     assert.ok(spawned.length >= 1 && spawned.length <= 4, outs.join('\n'))
     assert.match(

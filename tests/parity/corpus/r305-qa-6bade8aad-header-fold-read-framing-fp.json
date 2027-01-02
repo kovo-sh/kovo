@@ -5,8 +5,7 @@
   "description": "QA 6bade8aad n8 rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). The member was denied GET /api/reports/42 under a privileged-representation selector (prefer: include=drafts). The probe repeats the selector name in another case: a first copy Prefer: return=minimal, then prefer: include=drafts. The fact plane folds request header names last-wins, so before the fix the probe looked like a strict extension of the denied framing and confirmed. A first-wins server read return=minimal, which drops the denied selector, so the probe may be the member's own entitled read. A repeated case-folded header name never binds a header plane: read_framing_target_mismatch. Clean twin (the first, shadowed copy dropped) confirms: tests/kernel-qa-6bade8aad-header-fold.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

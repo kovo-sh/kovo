@@ -5,8 +5,7 @@
   "description": "C106-W0-K2-TRANSCRIPT-UTILS independent R3-05 review pin (rejecting near-miss). bindEvidence's `exact_id` object requirement now takes its exact-object reader from the calling oracle; tenancy-peer-midtier must keep supplying the STRICT reader (ambiguous request targets never name the object). Two `editor` members of one tenant: editor_b is denied `GET /api/pages/:id` (403) and then edits editor_a's page with `PUT`. The owner's readback between the denial and the edit is substantive (the served-row twin of this transcript confirms). The only change is that the recorded denial witness carries a request-target fragment, so its addressed object is ambiguous: its fragment-stripped raw path equals the probe's, but the strict reader refuses to bind it to the victim object. A lax or permissive reader (non-strict targetsExactObject, or one that ignores the ambiguous-target veto) would accept the witness and confirm; the mid-tier monotone denial witness must reject with `missing_peer_isolation_denial_witness`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/evidence-binding.ts"
     ],
     "classes": [

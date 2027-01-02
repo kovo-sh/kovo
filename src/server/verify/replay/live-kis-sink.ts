@@ -7,7 +7,10 @@
  * run in `kis_exchanges`, c111 W0-B) and counted as `kis.generic_record.written`.
  */
 import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-adjudicator.ts'
+import { operationKeyOf } from '../policy-corroboration/wire-facts.ts'
+import { sanitizedProbeFactOf, type KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import type { KisReadBackStore } from './kis-live-parity.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 
 /** Run-event kind + counter for each capsule persisted through the generic `KernelCallRecorder`. */
 const KIS_TELEMETRY_COUNTER_KIND = 'v11.kis.telemetry_counter'
@@ -24,12 +27,33 @@ const hasKisStore = (store: unknown): store is KisReadBackStore & Partial<LiveKi
   typeof (store as Partial<KisReadBackStore>).insertKernelInputSnapshot === 'function' &&
   typeof (store as Partial<KisReadBackStore>).readKisExchange === 'function'
 
+/**
+ * The operation of a capsule's decisive probe (`GET /api/reports/:id`, `POST /graphql#gql:query:report`): the one its
+ * kernel named, else the one the probe's recorded request decodes to. It is read off the sanitized probe, so a share
+ * token that is a path segment is already a fingerprint there and folds to `:id`: the key never spells a credential.
+ * Only the probe is redacted for that: the store redacts the whole capsule once, under the operation resolved here.
+ * `null`: the capsule names no recorded probe, or it cannot be captured (warned here; persisting it reports the loss).
+ */
+export function resolvedOpIdOf(
+  capture: () => KernelInputSnapshotV1,
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): string | null {
+  try {
+    const live = capture()
+    if (live.opId !== null) return live.opId
+    const probe = sanitizedProbeFactOf(live, texts)
+    return probe === null ? null : operationKeyOf(probe, null)
+  } catch (err) {
+    process.emitWarning(
+      `KIS operation id unresolved (${err instanceof Error ? err.name : typeof err})`,
+      { code: 'KOVO_KIS_PERSIST' },
+    )
+    return null
+  }
+}
+
 /** KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist and read back snapshots. */
-export function liveKisSink(
-  store: unknown,
-  runId: string,
-  opId?: string | null,
-): V11KisSink | undefined {
+export function liveKisSink(store: unknown, runId: string): V11KisSink | undefined {
   if (!hasKisStore(store)) return undefined
   const countRecord = liveTelemetryCounterSink(store, runId, KIS_TELEMETRY_COUNTER_KIND)
   const onResult = (r: V11KisPersistResult): void => {
@@ -54,12 +78,7 @@ export function liveKisSink(
       )
     }
   }
-  return {
-    store,
-    runId,
-    ...(opId ? { opId } : {}),
-    onResult,
-  }
+  return { store, runId, onResult }
 }
 
 /**

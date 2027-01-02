@@ -8,7 +8,7 @@ import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/built
 
 const SCRIPT = [
   '// the owner\'s record isn\'t visible to "other" tenants',
-  'const r = await kovo.http("GET", `/api/items/${id}`)',
+  'const r = await kovo.user("alice").fetch(`/api/items/${id}`)',
   "console.log('done')",
 ].join('\n')
 

@@ -1,4 +1,4 @@
 {
   "id": "r305-review-rbac-prober-member-promotion-fp",
-  "signature": "intra_tenant_rbac_bfla/intervening_share_or_grant"
+  "signature": "wire_rbac/effect_policy_open"
 }

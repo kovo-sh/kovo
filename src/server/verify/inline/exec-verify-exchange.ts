@@ -6,13 +6,13 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { AccessPolicySnapshot } from '../../../access-policy.ts'
+import type { AdmittedJob } from '../../../shared/brands.ts'
 import type {
   BrokerExchangeResult,
   PublicObservation,
   RequestBroker,
 } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
 import { categoryToOwaspCoverageCategory } from '../../coverage-category.ts'
 import type { EvidenceReview } from '../../evidence-checks.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -56,45 +56,19 @@ export type ExecActiveJob = {
   assignment: Assignment
   origins: Set<string>
   controller: AbortController
+  /** Whether the job takes one of the run's worker slots (`driveVerification`). */
+  holdsWorkerSlot: boolean
   /** Set when the provider-stream watchdog aborted this assignment (retry once). */
   stallAbort?: boolean
 }
+/** A job in the engine's list of active jobs: the only kind a broker grant is built for. */
+export type ExecAdmittedJob = AdmittedJob<ExecActiveJob>
 
 export type ExecCapture = { observation: PublicObservation | null; note: string }
 export type ExecReviewInput = {
   artifactId?: string | undefined
   reviews: EvidenceReview[]
   policy?: AccessPolicySnapshot | undefined
-}
-
-export interface ExecTier3ApprovalInput {
-  origin: string
-  method: string
-  pathAndQuery: string
-  personaHandle?: string | null
-  rationale: string
-  requestPreview: string
-  bodyPreview?: string | null
-  bodyHash?: string | null
-  headers?: NonNullable<HeaderBag>
-  hasMultipart?: boolean
-  isRceProof?: boolean
-  isRaceBurst?: boolean
-  approvalInstances?: number
-  additionalApprovalTargets?: Array<{
-    origin: string
-    method: string
-    pathAndQuery: string
-    personaHandle?: string | null
-    bodyHash?: string | null
-    bodyPreview?: string | null
-    headers?: Record<string, string>
-    hasMultipart?: boolean
-    isRaceBurst?: boolean
-    isRceProof?: boolean
-    instances?: number
-  }>
-  secrets: readonly NamedSecret[]
 }
 
 export interface RecordBrokerExchangeOptions {

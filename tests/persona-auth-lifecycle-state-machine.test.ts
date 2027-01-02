@@ -2,10 +2,9 @@
  * Persona auth lifecycle state machine (pure transitions + in-process real `RequestBroker` over a table-driven
  * transport, no network, <5s):
  *
- * - Transition: ONE `authenticated | degraded` ADT per persona with a pure transition. Every heal of a degraded
- *   persona (shared credential heals and isolated re-login heals alike) strictly advances the generation, so a
- *   degrade -> heal -> degrade sequence never republishes a stale `(persona, generation)` health pair; an isolated
- *   heal never moves the stale-generation credential clock; a fence is armed only on a degraded state.
+ * - Transition: ONE state per login with a pure transition; `interlock-walks.test.ts` holds its laws in every state. Here:
+ *   a fence is armed only on a degraded state, a new login ends all of the old one, and the health feed never
+ *   republishes a stale `(persona, generation)` pair through a degrade -> heal -> degrade sequence.
  * - Death attribution: a confirmed death after another persona's accepted mutation naming the dead persona's own
  *   attested principal (`PUT /api/users/3/password` revoking principal 3's credentials) is attributed to that
  *   exchange on the board reason and flags declared privileges stale; a mutation of a peer principal is never blamed
@@ -16,7 +15,7 @@
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
@@ -24,23 +23,25 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
 } from '../src/server/boundary/transport/broker-types.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   type PersonaAuthHealthEvent,
   personaAuthHealthFeed,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
-  INITIAL_PERSONA_AUTH_STATE,
-  type PersonaAuthState,
-  type PersonaAuthTransition,
-  transitionPersonaAuth,
-  wireCarrierSignature,
-} from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
+  EndedBy,
+  Login,
+  loginIn,
+  loginMachine,
+  On,
+  riddenLoginOf,
+} from '../src/server/boundary/transport/login-machine.ts'
+import { wireCarrierSignature } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import { degradedFenceDecision } from '../src/server/boundary/transport/persona-degraded-fence.ts'
 import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.lifecycle.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -64,23 +65,20 @@ type AppResponse = { status: number; headers?: Record<string, string>; body?: un
 function harness(
   handles: readonly string[],
   route: (r: AppRequest, isolatedLive: ReadonlySet<string>) => AppResponse,
+  loginConfig: ResolvedPersona['loginConfig'] = null,
 ) {
   const runId = `run-lifecycle-${randomUUID()}`
   let skew = 0
   let isoSeq = 0
   const mint = { fails: false, live: new Set<string>() }
   const wire: AppRequest[] = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const health: PersonaAuthHealthEvent[] = []
   const unsubscribe = personaAuthHealthFeed.subscribe(runId, e => void health.push(e))
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const persona = (handle: string): ResolvedPersona => ({
     ...{ id: `p_${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
     ...{ authKind: 'bearer', headerName: null, secret: tokenOf(handle), canaryMarkers: [] },
+    loginConfig,
   })
   const grant: Grant = {
     origin: ORIGIN,
@@ -127,12 +125,13 @@ function harness(
     method: BrokerHttpRequest['method'],
     pathAndQuery: string,
     session?: string,
+    roundId: string | null = null,
   ) =>
     broker.executeHttp(
       {
         ...{
           hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null } as const,
+          egress: { plane: 'script_http', roundId } as const,
           origin: ORIGIN,
           persona: handle,
           runId,
@@ -150,7 +149,7 @@ function harness(
       grant,
       AbortSignal.timeout(4_000),
     )
-  const find = (kind: string) => events.find(e => e.kind === kind)
+  const find = (kind: string) => events(kind)[0]
   return {
     wire,
     events,
@@ -163,83 +162,80 @@ function harness(
   }
 }
 
-/** Deterministic LCG so the transition fuzz is reproducible. */
-function lcg(seed: number) {
-  let s = seed >>> 0
-  return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32
+const START: Login = Login.SigningIn()
+/** The state after `event`; the very same one when the event says nothing in it. */
+const next = (state: Login, event: On): Login => {
+  const step = loginMachine.decide(state, event)
+  if (step === 'ignore') return state
+  return 'to' in step ? step.to : assert.fail('no event of a login is refused')
 }
-
-test('transition fuzz: every heal advances the generation; degrades never reuse a published generation', () => {
-  const rand = lcg(20261211)
-  for (let run = 0; run < 200; run += 1) {
-    let state: PersonaAuthState = INITIAL_PERSONA_AUTH_STATE
-    let at = 0
-    const alerts: Array<{ kind: 'degraded' | 'healed'; generation: number }> = []
-    for (let step = 0; step < 40; step += 1) {
-      at += 1
-      const pick = Math.floor(rand() * 6)
-      const t: PersonaAuthTransition = [
-        { kind: 'degrade', source: 'shared_session', reason: 'r', causingExchangeSeq: null, at },
-        { kind: 'degrade', source: 'isolated_relogin', reason: 'r', causingExchangeSeq: 7, at },
-        { kind: 'rearm_fence', at },
-        { kind: 'lift_fence' },
-        { kind: 'credential_healed', at, poolGeneration: rand() < 0.3 ? step : null },
-        { kind: 'isolated_healed' },
-      ][pick] as PersonaAuthTransition
-      const prev = state
-      state = transitionPersonaAuth(prev, t)
-      assert.ok(state.generation >= prev.generation, 'generation never decreases')
-      if (state.kind === 'degraded' && !state.alerted) {
-        alerts.push({ kind: 'degraded', generation: state.generation })
-        state = transitionPersonaAuth(state, { kind: 'alerted' })
-      }
-      if (prev.kind === 'degraded' && state.kind === 'authenticated') {
-        assert.ok(state.generation > prev.generation, 'a heal strictly advances the generation')
-        alerts.push({ kind: 'healed', generation: state.generation })
-      }
-      if (t.kind === 'isolated_healed') assert.equal(state.credentialAt, prev.credentialAt)
-    }
-    const degradedGens = alerts.filter(a => a.kind === 'degraded').map(a => a.generation)
-    assert.equal(new Set(degradedGens).size, degradedGens.length, 'one degrade per generation')
-    for (let i = 1; i < alerts.length; i += 1)
-      assert.notEqual(alerts[i]!.kind, alerts[i - 1]!.kind, 'alerts alternate degraded/healed')
-  }
-})
-
-test('an isolated heal only heals an isolated-relogin degrade; a shared death needs a credential heal', () => {
-  const shared = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, {
-    ...{ kind: 'degrade', source: 'shared_session', reason: 'no_reauth_bound' },
-    ...{ causingExchangeSeq: null, at: 5 },
-  })
-  assert.equal(transitionPersonaAuth(shared, { kind: 'isolated_healed' }), shared)
-  const healed = transitionPersonaAuth(shared, {
-    ...{ kind: 'credential_healed', at: 9, poolGeneration: null },
-  })
-  assert.deepEqual(healed, { kind: 'authenticated', generation: 1, credentialAt: 9 })
-  // A pool rotation further ahead wins (the custody never republishes a generation behind the pool).
-  const pooled = transitionPersonaAuth(healed, {
-    ...{ kind: 'credential_healed', at: 10, poolGeneration: 4 },
-  })
-  assert.equal(pooled.generation, 4)
-})
+const { shared_session, isolated_relogin } = EndedBy
 
 test('fence: armed only on a degraded state, lifted by an isolated re-login, half-open on the interval', () => {
-  const kindOf = (state: typeof INITIAL_PERSONA_AUTH_STATE, now: number) =>
-    degradedFenceDecision(state, 'owner', now).kind
-  assert.equal(kindOf(INITIAL_PERSONA_AUTH_STATE, 0), 'admitted')
+  const kindOf = (state: Login, now: number) => degradedFenceDecision(state, 'owner', now).kind
+  assert.equal(kindOf(START, 0), 'admitted')
   // A fence transition on an authenticated persona is a no-op (an armed authenticated fence is unrepresentable).
-  const rearmed = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, { kind: 'rearm_fence', at: 1 })
-  assert.equal(rearmed, INITIAL_PERSONA_AUTH_STATE)
-  const degraded = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, {
-    ...{ kind: 'degrade', source: 'isolated_relogin', reason: 'isolated_relogin_failed' },
-    ...{ causingExchangeSeq: null, at: 100 },
-  })
+  const rearmed = next(START, On.FenceRaised({ at: 1 }))
+  assert.equal(rearmed, START)
+  const degraded = next(START, On.Died({ by: isolated_relogin, at: 100 }))
   const fenced = degradedFenceDecision(degraded, 'owner', 100)
   assert.match(fenced.kind === 'fenced' ? fenced.message : '', /^persona_degraded: persona "owner"/)
   assert.equal(kindOf(degraded, 100 + INTERVAL), 'half_open_probe', 'half-open probe slot')
-  const lifted = transitionPersonaAuth(degraded, { kind: 'lift_fence' })
-  assert.equal(lifted.kind, 'degraded')
+  const lifted = next(degraded, On.FenceLifted())
+  assert.equal(lifted.kind, 'Ended')
   assert.equal(kindOf(lifted, 100), 'admitted')
+})
+
+const SUSPECT = {
+  ...{ personaKey: 'run\0owner\0shared', handle: 'owner', method: 'POST', template: '/api/save' },
+  ...{ at: 7, pathname: '/api/save', exchangeSeq: 1 },
+}
+/** Every suspect there is, each filed at `7`. */
+const suspected = (state: Login) =>
+  [
+    { ...SUSPECT, by: 'write' as const },
+    { ...SUSPECT, by: 'principal' as const },
+    { ...SUSPECT, by: 'cookie' as const, effect: 'cleared' as const, pathAndQuery: '/bye' },
+  ].reduce((s, suspect) => next(s, On.Suspected({ suspect })), state)
+
+test('a new login ends all that belonged to the one before, in every state', () => {
+  const signedIn = suspected(START)
+  const inDoubt = next(signedIn, On.CookieCleared({ at: 8 }))
+  const ended = next(signedIn, On.Died({ by: shared_session, at: 8 }))
+  const both = next(inDoubt, On.Died({ by: shared_session, at: 9 }))
+  assert.deepEqual(
+    [signedIn, inDoubt, ended, both].map(s => s.kind),
+    ['SignedIn', 'InDoubt', 'Ended', 'Ended'],
+  )
+  for (const state of [signedIn, inDoubt, ended, both]) {
+    const renewed = next(state, On.NewLogin({ began: 4, at: 20, generation: 0 }))
+    const wasCleared = state === inDoubt || state === both
+    const staleBefore = wasCleared ? 20 : -Infinity
+    const login = { began: 4, since: 20, generation: 1, staleBefore, suspects: [] }
+    assert.deepEqual(renewed, Login.SignedIn({ login }))
+    // Only a login whose cookie the app had cleared makes late answers worthless.
+    assert.equal(riddenLoginOf(renewed, 19), wasCleared ? 'superseded_jar' : 'live')
+    assert.equal(riddenLoginOf(renewed, 20), 'live')
+  }
+})
+
+test('the page of a dead login serves it again: the same login lives, and a cleared cookie stays in doubt', () => {
+  const dead = next(suspected(START), On.Died({ by: shared_session, at: 8 }))
+  const healed = next(dead, On.PageServed({ at: 20 }))
+  assert.equal(healed.kind, 'SignedIn')
+  assert.equal(loginIn(healed).began, 0, 'no new login')
+  // It outlived its own writes; what cleared the cookie, or changed the account, may still end it.
+  const left = loginIn(healed).suspects.map(s => s.by)
+  assert.deepEqual(left, ['principal', 'cookie'])
+
+  const cleared = next(next(dead, On.CookieCleared({ at: 9 })), On.PageServed({ at: 20 }))
+  assert.equal(cleared.kind, 'InDoubt')
+  assert.equal(riddenLoginOf(cleared, 30), 'dead_jar')
+  assert.equal(next(cleared, On.Retried({ at: 31 })).kind, 'SignedIn')
+  const signedIn = next(dead, On.NewLogin({ began: 4, at: 15, generation: 0 }))
+  assert.equal(next(signedIn, On.PageServed({ at: 20 })), signedIn, 'it is said of another login')
+  const unproven = next(START, On.CookieCleared({ at: 9 }))
+  assert.equal(next(unproven, On.Retried({ at: 31 })), unproven)
 })
 
 test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, persona, generation) triples', async t => {
@@ -290,7 +286,7 @@ test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, p
   const triples = h.health.map(e => `${e.kind}:${e.persona}:${e.generation}`)
   assert.deepEqual(triples, ['degraded:owner:0', 'healed:owner:1', 'degraded:owner:1'])
   assert.equal(new Set(triples).size, triples.length)
-  assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 2)
+  assert.equal(h.events('broker.persona_auth.degraded').length, 2)
 })
 
 /**
@@ -427,4 +423,117 @@ test('carrier parity clean twin: a same-carrier witness answering alive keeps th
   assert.deepEqual(personaProbes(h, mark, '/api/feed'), ['/api/me', '/api/projects'])
   assert.ok(h.find('broker.persona_auth.death_uncorroborated'))
   assert.equal(h.find('broker.persona_auth.degraded'), undefined)
+})
+
+test('a 403 on a login found dead is no evidence', async t => {
+  let dead = false
+  const h = harness(['member'], r =>
+    !dead ? { status: 200 } : { status: r.path === '/api/admin' ? 403 : 401 },
+  )
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  assert.equal(h.events('broker.persona_auth.degraded').length, 1)
+  h.advance(INTERVAL + 1)
+  const refused = await h.send('member', 'GET', '/api/admin')
+  assert.equal(refused.status, 403)
+  assert.equal(refused.evidenceInvalid, 'stale_generation')
+})
+
+test('TP twin: what a dead login is still served, and the answer that heals it, stay evidence', async t => {
+  let dead = false
+  const h = harness(['member'], r => ({ status: dead && r.path !== '/api/news' ? 401 : 200 }))
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  for (const path of ['/api/news', '/api/me']) {
+    h.advance(INTERVAL + 1)
+    dead = path === '/api/news'
+    const served = await h.send('member', 'GET', path)
+    assert.deepEqual([served.status, served.evidenceInvalid], [200, undefined], path)
+  }
+  assert.equal(h.events('broker.persona_auth.healed').length, 1)
+})
+
+test('with the fence lifted by an isolated login, every refusal of the dead shared one is no evidence', async t => {
+  let dead = false
+  const h = harness(['member'], (r, isolated) => {
+    if (isolated.has(r.token)) return { status: r.path === '/api/admin' ? 403 : 200 }
+    if (!dead && r.token !== '') return { status: 200 }
+    return { status: r.path === '/api/admin' ? 403 : 401 }
+  })
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  await h.send('member', 'GET', '/api/me', 'round-1')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  h.mint.live.clear()
+  h.advance(INTERVAL + 1)
+  assert.equal((await h.send('member', 'GET', '/api/me', 'round-1')).status, 200)
+  for (let hop = 0; hop < 2; hop += 1) {
+    const refused = await h.send('member', 'GET', '/api/admin')
+    assert.deepEqual([refused.status, refused.evidenceInvalid], [403, 'stale_generation'])
+  }
+  const own = await h.send('member', 'GET', '/api/admin', 'round-1')
+  assert.deepEqual([own.status, own.evidenceInvalid], [403, undefined], 'its own login lives')
+})
+
+test('TP twin: a write the dead shared login still gets applied stays evidence when it answers a redirect', async t => {
+  let dead = false
+  let location: string | null = null
+  const signIn = { adapter: 'json', loginUrl: `${ORIGIN}/login`, email: 'member@app.example' }
+  const app = (r: AppRequest, isolated: ReadonlySet<string>): AppResponse => {
+    if (r.path === '/api/save')
+      return { status: 303, ...(location === null ? {} : { headers: { location } }) }
+    if (r.path === '/api/saved' || r.path === '/login' || isolated.has(r.token))
+      return { status: 200 }
+    return { status: !dead && r.token !== '' ? 200 : 401 }
+  }
+  const h = harness(['member'], app, signIn as ResolvedPersona['loginConfig'])
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  await h.send('member', 'GET', '/api/me', 'round-1')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  h.mint.live.clear()
+  h.advance(INTERVAL + 1)
+  // The isolated login lifts the fence, and the shared one stays dead.
+  assert.equal((await h.send('member', 'GET', '/api/me', 'round-1')).status, 200)
+  for (const [to, status] of [
+    [null, 303],
+    ['/api/saved', 200],
+  ] as const) {
+    location = to
+    const answer = await h.send('member', 'POST', '/api/save')
+    assert.deepEqual([answer.status, answer.evidenceInvalid], [status, undefined], `${to}`)
+  }
+  // FP twin: sent to sign in, the write was refused, and the login page never becomes its answer.
+  location = '/login'
+  await assert.rejects(
+    h.send('member', 'POST', '/api/save'),
+    (err: unknown) => err instanceof BrokerDenied && err.reasonCode === 'persona_degraded',
+  )
+  assert.ok(!h.wire.some(r => r.path === '/login'))
+})
+
+test('the refusal that finds a login dead still voids what the round was served before it', async t => {
+  let dead = false
+  const h = harness(['member'], r => ({
+    status: r.path === '/api/news' || (!dead && r.token !== '') ? 200 : 401,
+  }))
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  dead = true
+  const served = await h.send('member', 'GET', '/api/news', undefined, 'round-1')
+  const refused = await h.send('member', 'GET', '/api/me', undefined, 'round-1')
+  assert.equal(h.events('broker.persona_auth.degraded').length, 1)
+  assert.deepEqual([refused.status, refused.evidenceInvalid], [401, 'stale_generation'])
+  const at = served.personaSession?.answeredAt ?? assert.fail('the serve is not stamped')
+  const gaps = refused.personaSession?.gaps ?? []
+  assert.ok(
+    gaps.some(({ after, until }) => after < at && at <= until),
+    JSON.stringify(gaps),
+  )
 })

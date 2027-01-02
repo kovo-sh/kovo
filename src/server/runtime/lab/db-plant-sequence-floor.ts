@@ -1,8 +1,8 @@
 /**
  * Lab DB sequence floors (`layer: runtime`, `db-plant.ts` sibling). A freshly seeded lab allocates 1-2 digit integer
  * keys (`/edit/1/`, `{"pk": 10}`), and such a value already occurs in the warmup bytes (`http/1.1`, `10px`, `id=1`), so
- * a fresh record's key can never be told apart from bytes seen before it. Right after introspection the plant raises
- * every engine-allocated integer key counter of the lab DB to a high-entropy floor: Postgres sequences (`setval`),
+ * a fresh record's key can never be told apart from bytes seen before it. Right after introspection the plant (or, on
+ * a pre-seeded lab, the lab-boot step after its read-only seed adoption) raises every engine-allocated integer key counter of the lab DB to a high-entropy floor: Postgres sequences (`setval`),
  * MySQL / MariaDB `AUTO_INCREMENT`, and SQLite `sqlite_sequence` rows of `AUTOINCREMENT` tables.
  *
  * Custody rules:
@@ -47,7 +47,8 @@ export function randomSequenceFloorBase(): number {
   return randomInt(FLOOR_BASE_LOW, FLOOR_BASE_HIGH + 1)
 }
 
-type SequenceSkipReason =
+/** Why a counter was not raised (exhaustive: a new reason fails every switch over it). */
+export type SequenceFloorSkipReason =
   /** The floor lies past the counter's own type range (or the signed 32-bit range): raising it would overflow. */
   | 'above_type_ceiling'
   /** A descending sequence: its next value is never raised. */
@@ -65,7 +66,7 @@ type SequenceSkipReason =
 
 interface SequenceSkip {
   readonly sequence: string
-  readonly reason: SequenceSkipReason
+  readonly reason: SequenceFloorSkipReason
   readonly detail: string | null
 }
 
@@ -90,6 +91,10 @@ interface SequenceFloorIo {
 
 /** The quoted relation and key column whose `MAX` bounds a counter from below (null: not tied to a column). */
 type KeyColumn = { readonly from: string; readonly column: string } | null
+
+/** Greatest value a Postgres `smallint` key column stores. */
+// kovo-cap: physical:SIGNED_INT16_KEY_RANGE (largest key an int2 column stores)
+const SMALLINT_KEY_CEILING = 2n ** 15n - 1n
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -140,6 +145,21 @@ function keyColumnOf({ engine, graph }: SequenceFloorIo, counter: DbSequenceCoun
     default:
       return assertNever(key)
   }
+}
+
+/**
+ * The highest key both the counter and the column it fills can hold. A Postgres sequence keeps its own `bigint` range
+ * even when the column it is owned by is a `smallint`, so the column's declared type is read from the schema graph.
+ */
+function ceilingOf({ graph }: SequenceFloorIo, { key, ceiling }: DbSequenceCounter): bigint {
+  if (key.kind !== 'column') return ceiling
+  const { schema, name } = key.relation
+  for (const { relation, columns } of graph.tables.values())
+    if (relation.schema === schema && relation.name === name)
+      return columns.get(key.column)?.declaredType === 'smallint'
+        ? bigMin(ceiling, SMALLINT_KEY_CEILING)
+        : ceiling
+  return ceiling
 }
 
 // ------------------------------------------------------------------------------------------------ key maxima
@@ -223,6 +243,7 @@ interface Raise {
 
 /** The floor of every counter (base + rank * stride, rank in sorted counter order) and the raise it needs, if any. */
 function planSequenceFloors(
+  io: SequenceFloorIo,
   counters: readonly DbSequenceCounter[],
   keyMaxes: readonly KeyMax[],
   floorBase: number,
@@ -234,7 +255,7 @@ function planSequenceFloors(
   const skipped: SequenceSkip[] = []
   let atFloor = 0
   for (const [rank, { c, max }] of order.entries()) {
-    const skip = (reason: SequenceSkipReason, detail: string | null = null): void => {
+    const skip = (reason: SequenceFloorSkipReason, detail: string | null = null): void => {
       skipped.push({ sequence: c.sequence, reason, detail })
     }
     if (c.access === 'denied') {
@@ -255,7 +276,7 @@ function planSequenceFloors(
       continue
     }
     const target = bigMax(floor, max.value + KEY_MAX_HEADROOM)
-    const ceiling = bigMin(c.ceiling, SEQUENCE_FLOOR_KEY_CEILING)
+    const ceiling = bigMin(ceilingOf(io, c), SEQUENCE_FLOOR_KEY_CEILING)
     if (target > ceiling) {
       skip('above_type_ceiling', `floor ${target} > ceiling ${ceiling}`)
       continue
@@ -341,7 +362,7 @@ export async function raiseSequenceFloors(
       skipped: [{ sequence: '*', reason: 'catalog_unreadable', detail: errText(err) }],
     }
   }
-  const plan = planSequenceFloors(counters, keyMaxes, floorBase)
+  const plan = planSequenceFloors(io, counters, keyMaxes, floorBase)
   const applied = await applyRaises(io, plan.raises, signal)
   return {
     floorBase,

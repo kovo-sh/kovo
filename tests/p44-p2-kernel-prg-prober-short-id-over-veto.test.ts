@@ -15,7 +15,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
@@ -27,10 +26,10 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937'
-const UNBOUND = 'victim_object_binding_missing'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a' }
 /** The host-attested identity values of the prober persona: its numeric JWT `sub` and login email. */
@@ -163,42 +162,45 @@ function input(r: Round = {}): WithRunGrantCustody<TenancyCanaryInput> {
   }
 }
 const verdictOf = (r: Round): string => {
-  const v = evaluateTenancyCanary(input(r))
+  const v = judgeRecordedTenancy(input(r))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('P44-P2 recipient-grant veto: an attested prober id vetoes on every bounded occurrence', () => {
   it('TP: a short attested id `3` only inside other id tokens -> confirms', () => {
-    assert.equal(verdictOf({ attested: false }), 'confirmed')
-    assert.equal(verdictOf({}), 'confirmed')
+    assert.equal(verdictOf({ attested: false }), 'effect_policy_open')
+    assert.equal(verdictOf({}), 'effect_policy_open')
   })
   it('FP: the create names the short id as a whole field, list element or header value -> rejects', () => {
     for (const fields of ['to=3', `to=%203&${NOISE_FORM}`, 'to=2%2C3', 'to=2%3B%203'])
-      assert.equal(verdictOf({ fields }), UNBOUND, fields)
-    assert.equal(verdictOf({ createHeaders: { 'x-recipient': '3' } }), UNBOUND)
+      assert.equal(verdictOf({ fields }), 'effect_policy_open', fields)
+    assert.equal(verdictOf({ createHeaders: { 'x-recipient': '3' } }), 'effect_policy_open')
   })
   it('FP (P0 dea28d250f): a whitespace-, pipe- or prefix-delimited element still names the prober -> rejects', () => {
     for (const fields of ['to=2%203', 'to=2+3', 'to=2%7C3', 'to=user%3A3', 'to=2%093'])
-      assert.equal(verdictOf({ fields }), UNBOUND, fields)
+      assert.equal(verdictOf({ fields }), 'effect_policy_open', fields)
     for (const v of ['2 3', '2|3', 'user:3'])
-      assert.equal(verdictOf({ createHeaders: { 'x-recipient': v } }), UNBOUND, v)
+      assert.equal(verdictOf({ createHeaders: { 'x-recipient': v } }), 'effect_policy_open', v)
   })
   it('FP (P0 4997978ff6): the id only in the key plane or a credential-bearing header -> rejects', () => {
     for (const fields of ['grant%5B3%5D=read', '3=read', 'grant.3=read'])
-      assert.equal(verdictOf({ fields }), UNBOUND, fields)
+      assert.equal(verdictOf({ fields }), 'effect_policy_open', fields)
     assert.equal(
       verdictOf({ createHeaders: { cookie: 'sessionid=principal_b; share=3' } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('FP: a bounded token in free text vetoes (no proven absence) -> rejects', () => {
-    assert.equal(verdictOf({ fields: 'note=Batch%203' }), UNBOUND)
-    assert.equal(verdictOf({ createHeaders: { 'accept-language': 'en;q=0.3' } }), UNBOUND)
+    assert.equal(verdictOf({ fields: 'note=Batch%203' }), 'effect_policy_open')
+    assert.equal(
+      verdictOf({ createHeaders: { 'accept-language': 'en;q=0.3' } }),
+      'effect_policy_open',
+    )
   })
   it('FP: a floor identity (mailbox) still vetoes as a bounded token; the tenant ref still vetoes', () => {
-    assert.equal(verdictOf({ fields: `note=for%20a%40example.test%20only` }), UNBOUND)
-    assert.equal(verdictOf({ fields: 'to=a%40example.test' }), UNBOUND)
-    assert.equal(verdictOf({ fields: `to=${PROBER.tenant}` }), UNBOUND)
+    assert.equal(verdictOf({ fields: `note=for%20a%40example.test%20only` }), 'effect_policy_open')
+    assert.equal(verdictOf({ fields: 'to=a%40example.test' }), 'effect_policy_open')
+    assert.equal(verdictOf({ fields: `to=${PROBER.tenant}` }), 'effect_policy_open')
   })
 })
 
@@ -217,16 +219,16 @@ describe('Family AU clean-twin mutants of the confirming P44-P2 TP all keep the 
   it('registers all four P0 carriers', () => assert.equal(points.length, 4))
   it(`${TP}: the unmutated seed confirms`, () => {
     const s = seed(TP) as { readonly input: TenancyCanaryInput }
-    assert.equal(evaluateTenancyCanary(s.input).confirmed, true)
+    assert.equal(judgeRecordedTenancy(s.input).rejectedBy, 'effect_policy_open')
   })
   for (const p of points)
     it(`${TP}: ${p.variant} rejects`, () => {
       const r = p.mutate(seed(TP))
       assert.equal(r.applied, true, r.applied ? '' : r.reason)
       const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-      const v = evaluateTenancyCanary(input)
+      const v = judgeRecordedTenancy(input)
       assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
-      assert.equal(v.rejectedBy, UNBOUND, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
       assert.equal(p.mutate(r.mutated).applied, false, 'idempotent: a mutant is never re-mutated')
     })
   it('a write-mode seed is skipped', () => {

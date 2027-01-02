@@ -180,6 +180,10 @@ export function compareHostOrder<T extends HostOrderArm>(
   return 'concurrent'
 }
 
+/** Host fact-log completion order of two stamped arms (`null`: an arm the fact log never stamped, so no order). */
+export const factLogOrder = (a: number | undefined, b: number | undefined): boolean | null =>
+  a === undefined || b === undefined ? null : a < b
+
 /**
  * One host-order domain over impact steps (structurally `impact-step-custody.ts` `OrderDomain`): `own` orders by the
  * sealed host-order rank (`true`: every step placed, `'partial'`: some; an unplaced step is `'unordered'`), `false` by

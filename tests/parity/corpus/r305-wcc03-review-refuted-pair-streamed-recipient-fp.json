@@ -5,7 +5,8 @@
   "description": "The owner creates a community invoice and the streamed reply names the prober as a partner. The prober's own denial under another team header refutes the sent community pair, but the refutation never read the stream, where the recipient is named. No refuted pair leaves the scan of a streamed record, so the compliant read rejects, as its plain JSON twin does.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

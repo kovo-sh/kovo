@@ -5,9 +5,7 @@
   "description": "OB R9 rejecting clean twin for the sealed creation bracket in credit polarity (`bracketCreditedId`, `object-binding-bracket-credit.ts`). The tenant-a owner's silent form create (`POST /notes`, canary in the body, `303 Location: /notes`) is bracketed by two sealed owner reads of `/notes` (each with the owner's own `/users/12` profile nav link). `L1` newly shows exactly ONE value, `77`, but the new row links only its assignee's pre-existing profile `/users/77` (tenant-B's own user id): the create newly LINKED 77, it never MINTED it. Tenant-B's benign read of its own profile `GET /users/77` lists the items assigned to it, canary included. The credit leg requires the id to fill the member slot of the mint's own collection (`/notes/<id>`), so it credits nothing and the claim stays `victim_object_binding_missing`. A credit leg that accepts any newly linked value binds 77 and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

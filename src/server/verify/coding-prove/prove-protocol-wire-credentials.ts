@@ -12,7 +12,7 @@ import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
-import { requestBodyViewOf } from './prove-csrf-token-carrier.ts'
+import { requestBodyViewOf } from './prove-csrf-request-view.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 export interface ProtocolWireCredentials {
@@ -209,8 +209,10 @@ function requestCarriersOf(
 
 /** Field values of a body the wire grammar decodes as a form (declared url-encoded / multipart media type); none otherwise. */
 function formFieldValuesOf(ex: ScriptRequest): string[] {
-  const view = requestBodyViewOf(ex)
-  return view.kind === 'form' ? view.pairs.map(([, v]) => v) : []
+  const reading = requestBodyViewOf(ex)
+  return reading.kind === 'decoded' && reading.body.format === 'form'
+    ? reading.body.pairs.map(([, v]) => v)
+    : []
 }
 
 /** Texts of a script request a value it sent occurs in: path + query, every script-set header, body (also decoded). */
@@ -286,7 +288,7 @@ export function isCredentialFreeForgedArm(
 }
 
 export const FORGED_ARM_CUSTODY_GAP =
-  "the kovo.diff probe and control arms must be sent as 'anonymous' carrying only the script-presented token: the host " +
+  "the kovo.probe and kovo.control arms must be sent as 'anonymous' carrying only the script-presented token: the host " +
   'refuses a forged arm sent as an authenticated persona, one the broker attached a persona or session-jar ' +
   'credential to (a wire cookie the script did not set, or one named like a cookie an earlier response of the round ' +
   'set), or one whose wire-auth custody the host never recorded; send the forged arms before any other request ' +

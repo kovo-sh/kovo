@@ -3,6 +3,8 @@ import {
   MAX_REDACT_INPUT_BYTES,
   redactJsonTree,
   redactWithMatcher,
+  type RenderHit,
+  withPlaceholder,
 } from './redact-heuristic.ts'
 import { compileSecretMatcher, type SecretMatcher } from './redact-matcher.ts'
 import type { NamedSecret } from './redact-types.ts'
@@ -72,34 +74,44 @@ function redactPiiWithMatcher(
   matcher?: SecretMatcher,
 ): string {
   if (!text) return text
-  let out =
+  const out =
     options.credentials === false
       ? text.length > MAX_REDACT_INPUT_BYTES
         ? `${text.slice(0, MAX_REDACT_INPUT_BYTES)}…[truncated]`
         : text
       : redactWithMatcher(text, matcher)
+  return redactPiiShapes(out, options, withPlaceholder)
+}
+
+/** The shapes of personal data alone, each hit written by `render`. */
+export function redactPiiShapes(
+  text: string,
+  options: PiiRedactionOptions,
+  render: RenderHit,
+): string {
+  let out = text
   if (options.emails !== false) {
-    out = out.replace(emailPiiPattern, '[pii:email]')
+    out = out.replace(emailPiiPattern, match => render(match, 0, '[pii:email]'))
   }
   if (options.cards !== false) {
     out = out.replace(cardCandidatePattern, match => {
       const digits = match.replace(/\D/g, '')
-      return passesLuhn(digits) ? '[pii:card]' : match
+      return passesLuhn(digits) ? render(match, 0, '[pii:card]') : match
     })
   }
   if (options.ssns !== false) {
-    out = out.replace(ssnPiiPattern, '[pii:ssn]')
+    out = out.replace(ssnPiiPattern, match => render(match, 0, '[pii:ssn]'))
   }
   if (options.phones !== false) {
     out = out.replace(phonePiiPattern, match => {
       // Avoid redacting ISO dates like 2026-11-24 or version strings.
       if (/^\d{4}-\d{2}-\d{2}$/.test(match.trim())) return match
       const digitCount = match.replace(/\D/g, '').length
-      return digitCount >= 10 && digitCount <= 15 ? '[pii:phone]' : match
+      return digitCount >= 10 && digitCount <= 15 ? render(match, 0, '[pii:phone]') : match
     })
   }
   if (options.ipAddresses === true) {
-    out = out.replace(ipv4PiiPattern, '[pii:ip]')
+    out = out.replace(ipv4PiiPattern, match => render(match, 0, '[pii:ip]'))
   }
   return out
 }

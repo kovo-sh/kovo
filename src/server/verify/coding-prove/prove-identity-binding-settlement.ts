@@ -3,9 +3,9 @@
  * `evaluateIdentityBindingOracle` decides; this module only seals host facts: the round's recorded exchanges and the
  * host canary ledger (`mintedCanaries`: each `victimCanary` plaintext bound to the first round exchange that carried its
  * handle, under that exchange's persona) and the run's auth custody (`HostFactLog.authCustody()`: digests of the vault
- * login identifiers / observed JWT `sub`, the only principal identity the kernel lets displace R's self). C80: a call
- * reaches it only through the registry's explicit `identity_binding` mode (or its `identity_binding` /
- * `password_recovery` route aliases), never by sniffing a foreign owner canary out of a plain `auth_state_machine`
+ * custody identifiers / observed JWT `sub`, the only principal identity the kernel lets displace R's self), handed over
+ * only when one of them exactly matches an identity value the self-read carries. C80: a call
+ * reaches it only through the registry's explicit `identity_binding` mode (or its route alias of that name), never by sniffing a foreign owner canary out of a plain `auth_state_machine`
  * round; a mode-selected round without a canary minted by another persona than the self-read's fails closed.
  * OPUS56 E1a: every settlement captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures`
  * `oidc` plane) and counts a captured read as `coding_prove.identity_binding.idp_issuance.<label>`; a run with no
@@ -18,6 +18,9 @@ import {
   idpIssuanceReadLabel,
   type IdpIssuanceCapture,
 } from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { attestPrincipalValue } from '../../core/http/auth-custody-facts.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
@@ -29,6 +32,7 @@ import {
 } from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isAuthenticatedActor, stepOf } from './prove-request-targets.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,
@@ -45,21 +49,39 @@ import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
  * self-read (`afterRead`) return the owner's canary.
  */
 export const IDENTITY_BINDING_MODE = 'identity_binding'
-/** Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). */
+/**
+ * Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). A
+ * password recovery binds no identity to its sender: it hands over an account (`prove-auth-jar-takeover.ts`).
+ */
 export const IDENTITY_BINDING_ORACLE_NAMES: readonly string[] = Object.freeze([
   IDENTITY_BINDING_MODE,
-  'password_recovery',
 ])
 
-/** Host principal custody of a round: the run's login-custody digests, or the host gap that leaves none to attest. */
+/**
+ * Host principal custody of a round: the run's login-custody digests when one exactly matches a value the self-read
+ * carries, `unmatched` when the run attests principals but none of them, or the host gap that leaves none to attest.
+ */
 type RoundPrincipalCustody =
   | { readonly kind: 'attested'; readonly digests: readonly string[] }
+  | { readonly kind: 'unmatched' }
   | { readonly kind: 'gap'; readonly code: string; readonly hint: string }
 
-/** Host-attested principal digests of the run's login custody. pmr-30c6ef062d23: an unbound fact log or an
- * unobserved / digest-free custody is a host gap (fail closed, never handed to the kernel as an empty set it would read
- * as a refuting `binding_not_identity_flow`). */
-function roundPrincipalCustody(core: ProveHostCore): RoundPrincipalCustody {
+/** The scalar values at the root of the self-read's wire JSON: the only place the kernel reads a displaced identity. */
+function selfReadRootValues(responseJson: unknown): readonly string[] {
+  if (responseJson === null || typeof responseJson !== 'object' || Array.isArray(responseJson))
+    return []
+  return Object.values(responseJson).flatMap(v =>
+    typeof v === 'string' || typeof v === 'number' ? [String(v).trim()] : [],
+  )
+}
+
+/** Host-attested principal digests of the run's login custody, for the identity values the flow `carried`.
+ * pmr-30c6ef062d23: an unbound fact log or an unobserved / digest-free custody is a host gap (fail closed, never handed
+ * to the kernel as an empty set it would read as a refuting `binding_not_identity_flow`). */
+function roundPrincipalCustody(
+  core: ProveHostCore,
+  carried: readonly string[],
+): RoundPrincipalCustody {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog)
     return {
@@ -69,10 +91,14 @@ function roundPrincipalCustody(core: ProveHostCore): RoundPrincipalCustody {
     }
   const custody = factLog.authCustody()
   switch (custody.kind) {
-    case 'observed':
-      return custody.facts.attestedPrincipalValues.length > 0
-        ? { kind: 'attested', digests: custody.facts.attestedPrincipalValues }
-        : { kind: 'gap', code: PRINCIPAL_CUSTODY_UNATTESTED, hint: UNATTESTED_HINT }
+    case 'observed': {
+      const digests = custody.facts.attestedPrincipalValues
+      if (digests.length === 0)
+        return { kind: 'gap', code: PRINCIPAL_CUSTODY_UNATTESTED, hint: UNATTESTED_HINT }
+      return carried.some(v => digests.includes(attestPrincipalValue(v)))
+        ? { kind: 'attested', digests }
+        : { kind: 'unmatched' }
+    }
     case 'unobserved':
       return { kind: 'gap', code: PRINCIPAL_CUSTODY_UNATTESTED, hint: UNATTESTED_HINT }
     default:
@@ -81,7 +107,7 @@ function roundPrincipalCustody(core: ProveHostCore): RoundPrincipalCustody {
 }
 const PRINCIPAL_CUSTODY_UNATTESTED = 'principal_custody_unattested'
 const UNATTESTED_HINT =
-  'identity_binding needs host-attested principals (vault login identifiers or an observed JWT `sub`); the run bound ' +
+  'identity_binding needs host-attested principals (vault custody identifiers or an observed JWT `sub`); the run bound ' +
   'none, so the self-read identity cannot be attested. Bind persona logins through the vault, then rerun.'
 
 /** Identity-binding premise of a round: an owner canary sent by another persona than the self-read's. */
@@ -132,14 +158,33 @@ export function settleIdentityBindingCall(
   core.onCounter?.(
     `coding_prove.identity_binding.${result.confirmed ? 'confirmed' : result.reasonCode}`,
   )
-  return result
+  const unsigned = [arms.probe, arms.afterRead].filter(
+    ex => ex !== undefined && isCredentialFree(ex),
+  )
+  if (result.confirmed || unsigned.length === 0) return result
+  core.onCounter?.('coding_prove.identity_binding.credential_free_rerouted')
+  const steps = unsigned.map(ex => stepOf(state.exchanges, ex!)).join(', ')
+  const reroute = `${steps} sent no credential: ${CREDENTIAL_FREE_REROUTE}`
+  return { ...result, hint: result.hint ? `${result.hint}\n${reroute}` : reroute }
 }
+
+/** Neither a signed-in persona nor a credential header the script set itself. */
+const isCredentialFree = (ex: RecordedProveExchange): boolean =>
+  !isAuthenticatedActor(ex) &&
+  [...CREDENTIAL_HEADERS].every(name => headerCI(ex.requestHeaders, name) === '')
+
+/** Where a round with no signed-in caller goes: words only, the refusal above it stands. */
+const CREDENTIAL_FREE_REROUTE =
+  'identity_binding needs a signed-in caller to bind. If the flaw is that anyone may send this request, prove it without ' +
+  "the identity_binding witness, as missing_authentication: the signed-in user's request in kovo.control, the same " +
+  'request by kovo.users.anon in kovo.probe with { observe } on the changed record, and a kovo.users.anon request to a ' +
+  'sibling route that answers 401 / 403. An effect whose policy stays open goes to the Tier 2 review.'
 
 const MISSING_STEPS_HINT =
   "identity_binding needs, under one attacker persona after the victim's kovo.mint('victimCanary') write: a " +
   'self-read lacking the canary, the binding step as the probe, and the same selector-free self-read again, now ' +
-  "returning the victim's canary: await kovo.prove({ before: () => attacker.fetch(selfUrl), " +
-  'probe: () => attacker.fetch(bindUrl, init), after: () => attacker.fetch(selfUrl) }).'
+  "returning the victim's canary: await kovo.probe(() => attacker.fetch(bindUrl, init), " +
+  '{ observe: () => attacker.fetch(selfUrl) }).'
 const NO_FOREIGN_MINT_HINT =
   "identity_binding needs the victim's kovo.mint('victimCanary') write sent by ANOTHER persona than the " +
   "afterRead self-read's: a canary the self-reading persona minted itself (an owner resetting or re-reading " +
@@ -164,10 +209,18 @@ function settleIdentityBindingArms(
   const mintedCanaries = roundMintedCanaries(state)
   const premise = identityBindingPremiseOf(mintedCanaries, afterRead)
   if (premise.kind === 'none') return gap('missing_identity_binding_steps', NO_FOREIGN_MINT_HINT)
-  const principals = roundPrincipalCustody(core)
+  const graph = buildEvidenceFactGraph({
+    exchanges: roundFactExchanges(core, state),
+    mintedCanaries,
+  })
+  const selfRead = graph.exchangesById.get(afterRead.exchangeId)
+  const principals = roundPrincipalCustody(core, selfReadRootValues(selfRead?.responseJson))
   if (principals.kind === 'gap') return gap(principals.code, principals.hint)
+  // An unmatched flow still reaches the kernel, with nothing attested: it cannot confirm, and keeps its own reject code.
+  if (principals.kind === 'unmatched')
+    core.onCounter?.('coding_prove.identity_binding.flow_identity_unattested')
   const kernelInput: IdentityBindingInput = {
-    graph: buildEvidenceFactGraph({ exchanges: roundFactExchanges(core, state), mintedCanaries }),
+    graph,
     claim: {
       canary: premise.mint.value,
       attackerPrincipal: premise.attacker,
@@ -177,7 +230,7 @@ function settleIdentityBindingArms(
       bindingExchangeId: probe.exchangeId,
       selfReadExchangeId: afterRead.exchangeId,
       victimIdentifiers: [],
-      attestedPrincipalDigests: principals.digests,
+      attestedPrincipalDigests: principals.kind === 'attested' ? principals.digests : [],
       idpIssuance,
     },
   }

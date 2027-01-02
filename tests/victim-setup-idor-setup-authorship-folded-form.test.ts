@@ -55,6 +55,7 @@ function ex(
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     ...(o.requestBody !== undefined ? { requestBody: o.requestBody } : {}),
     requestHeaders: {
       ...(o.actor ? { authorization: `Bearer tok-${o.actor}` } : {}),
@@ -69,6 +70,7 @@ function ex(
     origin: ORIGIN,
     step,
     timestampMs: o.ts,
+    seq: o.ts,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant ? { actorTenant: tenant } : {}),

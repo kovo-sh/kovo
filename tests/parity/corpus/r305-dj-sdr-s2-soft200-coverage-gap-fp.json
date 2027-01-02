@@ -5,10 +5,7 @@
   "description": "DJ-SDR S2 clean twin: the curator is also served a notes read the steward never replays, so the steward does not cover the curator (global dominance needs FULL coverage) and the soft-200 separating pair alone never orders: the wire order stays silent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

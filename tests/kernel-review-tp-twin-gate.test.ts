@@ -42,11 +42,10 @@ function judge(
     commitMessages: '',
     behavioral: () => new Set(changed),
     commits: [new Set([...changed, ...added.keys()])],
-    expedited: false,
     ...over,
   })
 }
-const pass = { violations: [], warnings: [] }
+const pass = { violations: [] }
 
 test('an FP corpus pin fails without a TP twin and passes with one on an intersecting covers.files', () => {
   for (const file of [KERNEL, ...NON_KERNEL]) {
@@ -106,10 +105,7 @@ test('a pin off the changed files belongs to its own commit, never to an unrelat
   )
 })
 
-test('a behavior-preserving range passes; an authenticated expedited fix only warns', () => {
+test('a behavior-preserving range passes', () => {
   const pin = corpus('veto-fp', KERNEL)
   assert.deepEqual(judge([], [pin]), pass)
-  const expedited = judge([KERNEL], [pin], { expedited: true })
-  assert.deepEqual(expedited.violations, [])
-  assert.match(expedited.warnings[0]!, /add a confirming TP twin beside "veto-fp"/)
 })

@@ -5,8 +5,7 @@
   "description": "C26-W2 R3-05 rejecting FP (intra_tenant_rbac_bfla): the privileged DELETE control targets a twin minted on a different collection (/api/teams) than the probe's /api/projects target, so it never proves the admin can perform the probed operation. c26w2Pins carry the oracle-level rejecting FP pins (cross-operation twin, unminted twin, same-entity collision) plus the confirming clean disposable-twin TP.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

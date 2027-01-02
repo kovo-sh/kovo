@@ -11,7 +11,7 @@
  *    the `/kovo-shared/docs` topic pages (`prove-sdk-docs.ts`) or the `/kovo-sdk` tree (`KOVO_SDK_DOCS`).
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
@@ -36,11 +36,14 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import {
   CODING_SWARM_TOOLS,
+  END_TASK_TOOL,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Check 1 — JSON null on optional tool arguments
@@ -88,44 +91,46 @@ const call = (name: string, args: Record<string, unknown>): SwarmLlmToolCall => 
 })
 
 function rootHarness() {
-  const waits: (number | undefined)[] = []
   const launched: string[] = []
   const host: RootOrchestrationHost = {
     launch: spec => void launched.push(spec.workerId),
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async waitSec => {
-      waits.push(waitSec)
-      return { text: '{}', reports: 0, openLeads: 0 }
-    },
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(6, 0),
     elapsedSec: () => 0,
     counter: () => {},
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 6, deadlineMs: 1_000_000 + 1_200_000 },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => 1_000_000,
   })
-  return { root, waits }
+  return { root }
 }
 
 /** One tool call through its real dispatcher: `null` = accepted, else the argument-error text. */
@@ -138,14 +143,15 @@ async function dispatchRoot(name: string, args: Record<string, unknown>): Promis
   return out.kind === 'output' && out.text.startsWith(`${name}:`) ? out.text : null
 }
 
-async function dispatchBash(args: Record<string, unknown>): Promise<ArgVerdict> {
+async function dispatchSession(name: string, args: Record<string, unknown>): Promise<ArgVerdict> {
   const counters: string[] = []
   const ok = { text: '', exitCode: 0 }
-  const out = await dispatchCodingSwarmToolCall(call('bash', args), {
+  const out = await dispatchCodingSwarmToolCall(call(name, args), {
     kovoRun: async () => ok,
     kovoBoard: () => ok,
     kovoGraph: () => ok,
     shell: async () => ok,
+    endTask: summary => ({ exitCode: 0, text: summary }),
     counter: n => void counters.push(n),
   })
   const argError = counters.find(c => c === 'tool.malformed_args' || c === 'tool.invalid_args')
@@ -153,11 +159,11 @@ async function dispatchBash(args: Record<string, unknown>): Promise<ArgVerdict> 
 }
 
 const ROOT_CONTROL = new Set(COORDINATOR_SWARM_TOOLS.map(t => t.name))
-const BASH = new Set(CODING_SWARM_TOOLS.map(t => t.function.name))
+const SESSION = new Set(CODING_SWARM_TOOLS.map(t => t.function.name))
 
 function dispatcherOf(name: string): (args: Record<string, unknown>) => Promise<ArgVerdict> {
   if (ROOT_CONTROL.has(name)) return args => dispatchRoot(name, args)
-  if (BASH.has(name)) return dispatchBash
+  if (SESSION.has(name)) return args => dispatchSession(name, args)
   return assert.fail(`${name}: coding-swarm tool without a dispatcher in this gate`)
 }
 
@@ -165,13 +171,13 @@ const requiredArgs = (s: ObjectSchema): Record<string, unknown> =>
   Object.fromEntries(s.required.map(k => [k, validValue(s.properties[k]!)]))
 
 describe('check 1: every coding-swarm tool accepts JSON null for omitted optional args', () => {
-  const tools = ROOT_SESSION_TOOLS
+  const tools = [...ROOT_SESSION_TOOLS, END_TASK_TOOL]
 
   it('covers every worker and Root tool schema (never vacuous)', () => {
     const names = tools.map(t => t.function.name).sort()
-    assert.deepEqual(names, [...BASH, ...ROOT_CONTROL].sort())
+    assert.deepEqual(names, [...SESSION, ...ROOT_CONTROL].sort())
     const withOptional = tools.filter(t => optionalKeys(schemaOf(t)).length > 0)
-    for (const n of ['bash', 'spawn_worker', 'wait_for_workers'])
+    for (const n of ['bash', 'spawn_worker'])
       assert.ok(
         withOptional.some(t => t.function.name === n),
         `${n} declares optional args`,
@@ -199,16 +205,16 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
     })
   }
 
-  it('wait_for_workers forwards a null waitSec as omitted (undefined), never as a value', async () => {
-    const { root, waits } = rootHarness()
-    await root.dispatch(call('wait_for_workers', { waitSec: null }))
-    assert.deepEqual(waits, [undefined])
-  })
-
   it('spawn_worker with null optional args spawns a plain worker', async () => {
     const { root } = rootHarness()
     const out = await root.dispatch(
-      call('spawn_worker', { area: 'src/a', brief: 'b', lead: null, attempt: null }),
+      call('spawn_worker', {
+        duty: 'prover',
+        area: 'src/a',
+        brief: 'b',
+        lead: null,
+        attempt: null,
+      }),
     )
     assert.equal(out.kind, 'output')
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area=/)
@@ -219,45 +225,27 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // Check 2 — every kovo.<verb> a prompt recommends is declared in kovo.d.ts and has a /kovo-sdk usage example
 // ---------------------------------------------------------------------------------------------------------------
 
-const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const TARGET = 'http://127.0.0.1:9'
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 
-function promptRuntime(repo: boolean) {
-  return {
-    repo: repo ? { root: '/repo', readFile: async () => '', listFiles: async () => [] } : null,
-    allowedOrigins: [TARGET],
-    personas: [
-      { id: 'owner', authenticated: true, tenant: 't1', role: null },
-      { id: 'outsider', authenticated: true, tenant: 't2', role: null },
-    ],
-    telemetry: { recordCounter: () => {} },
-    kernel: { listOracles: () => ['bola', 'tenancy_canary', 'query_differential'] },
-  }
-}
+const RUNTIME = await promptRuntime(after, TARGET, {
+  owner: { tenant: 't1', headers: { authorization: 'Bearer promptOwnerToken42' } },
+  outsider: { tenant: 't2', headers: { authorization: 'Bearer promptOutsiderToken42' } },
+})
 
 /** Every model-visible prompt surface of a coding-swarm run, rendered exactly as the sessions receive it. */
 function renderedPromptSurfaces(): Readonly<Record<string, string>> {
   const out: Record<string, string> = {}
-  for (const repo of [true, false])
-    for (const kind of SESSION_KINDS)
-      out[`system:${kind}:repo=${repo}`] = buildWorkerSystemPrompt(
-        promptRuntime(repo) as never,
-        TARGET,
-        kind,
-      )
+  for (const kind of SESSION_KINDS)
+    out[`system:${kind}`] = buildWorkerSystemPrompt(RUNTIME, TARGET, kind)
   for (const t of ROOT_SESSION_TOOLS)
     out[`tool:${t.function.name}`] =
       `${t.function.description}\n${JSON.stringify(t.function.parameters)}`
-  for (const targetMode of [
-    { kind: 'blackbox', liveBaseUrl: TARGET } as const,
-    { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TARGET } as const,
-  ])
-    out[`root-brief:${targetMode.kind}`] = renderRootBrief({
-      target: TARGET,
-      targetMode,
-      maxChildren: 4,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
+  out['root-brief'] = renderRootBrief({
+    target: TARGET,
+    maxChildren: 4,
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+  })
   out['worker-brief'] = renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })
   out.focus = renderWorkerFocusLines({
     attempt: { group: 'g', slot: 1, k: 2 },
@@ -290,7 +278,7 @@ function sdkDocCorpus(): string {
   ].join('\n')
 }
 
-/** A usage example: a call, or a member read off the verb (`kovo.users.owner`, `kovo.browser.visit(`). */
+/** A usage example: a call, or a member read off the verb (`kovo.users.owner`). */
 const hasUsageExample = (corpus: string, verb: string): boolean =>
   new RegExp(`(?<![\\w$])kovo\\.${verb.replace(/\$/g, '\\$')}\\s*(?:\\(|\\.[A-Za-z_$]|\\[)`).test(
     corpus,
@@ -307,10 +295,10 @@ describe('check 2: prompt kovo.<verb> parity with kovo.d.ts and /kovo-sdk', () =
       recommended.set(verb, [...(recommended.get(verb) ?? []), surface])
 
   it('the extractor and corpus are never vacuous', () => {
-    assert.ok(recommended.has('prove'), 'the system prompts recommend kovo.prove')
-    assert.ok(declared.has('http') && declared.has('diff') && declared.size >= 10)
-    assert.deepEqual(kovoVerbs('cat /kovo-shared/kovo.d.ts; kovo.http(a); kovo.users.owner'), [
-      'http',
+    assert.ok(recommended.has('probe'), 'the system prompts recommend kovo.probe')
+    assert.ok(declared.has('setup') && declared.has('probe') && declared.size >= 10)
+    assert.deepEqual(kovoVerbs('cat /kovo-shared/kovo.d.ts; kovo.probe(a); kovo.users.owner'), [
+      'probe',
       'users',
     ])
     assert.equal(hasUsageExample('`kovo.matrix` result', 'matrix'), false)

@@ -5,8 +5,8 @@
   "description": "Clean twin (R3-05 review of C60-BE1CE56C22, near-miss the control-window fix must keep rejecting): a template gallery where principal_b's template tpl_b7q2 is published (readable and cloneable by any caller) when principal_a clones it into its own workspace as tpl_a9x4 and reads the copy back. After the afterRead, principal_b unpublishes tpl_b7q2 through an async visibility change answered 202 Accepted (queued, so it may have committed). Only then are the prober direct-read twin, the anonymous direct read and the anonymous clone replay taken: all three are refused canary-free, but they observe the post-change private state, not O_b's state at the derivation. The pre-fix kernel credited these unbounded late controls and confirmed a cross-tenant derived copy; each control must sit in a mutation-free anchor -> control window, rejecting intervening_mutation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

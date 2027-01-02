@@ -9,6 +9,8 @@
  *     child sessions share ONE system prompt (`messages[0]`); each child keeps one `messages.slice(0, 2)` hash, and a
  *     Root `message_worker` note reaches its child through the scoped board view at the next turn boundary — never
  *     prepended or rewritten into the cached prefix.
+ *   - one surface read per Root turn: the pushed frontier, the footer and the open work of a turn share one
+ *     `surfaceTally()`, and say byte for byte what separate reads of the same surface say.
  */
 import {
   noForkBoot,
@@ -18,17 +20,37 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { describe, it } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { renderRootFooterDelta } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import { renderRootOpenWork } from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
+import {
+  RootOrchestrator,
+  type RootOrchestrationHost,
+} from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { FRESH_ROLE_PROGRESS } from '../src/server/engine/coding-swarm/root-session.ts'
+import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmMessage,
-  SwarmLlmPort,
-  SwarmLlmRequest,
-  SwarmLlmResponse,
+import {
+  createSwarmRunLedger,
+  runMinimalCodingWorker,
+  type MinimalSwarmRuntime,
+  type SwarmLlmMessage,
+  type SwarmLlmPort,
+  type SwarmLlmRequest,
+  type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 
@@ -60,30 +82,20 @@ const bash = (command: string, stdin?: string): [string, unknown] => [
   stdin === undefined ? { command } : { command, stdin },
 ]
 const explore = (): [string, unknown] =>
-  bash('kovo-run', "await kovo.http('alice', '/api/items/2')")
+  bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")
 const prove = (): [string, unknown] =>
   bash('kovo-run --prove cross_tenant_read --op "GET /api/items/2"', 'proof script')
 
 /**
- * Worker ids whose reports the host has delivered to this conversation: every `wait_for_workers` tool result is
- * `exit=0` plus the raw `SwarmWaitResult` JSON. The scripted Root reads the same host facts a model reads, never a
- * test-side flag raised before the host has collected the child's exit.
+ * Worker ids whose reports the host has pushed into this conversation. The scripted Root reads the same host facts a
+ * model reads, never a test-side flag raised before the host has collected the child's exit.
  */
 function deliveredReports(req: SwarmLlmRequest): string[] {
-  const waits = new Set(
-    req.messages.flatMap(m =>
-      (m.tool_calls ?? []).filter(c => c.function.name === 'wait_for_workers').map(c => c.id),
-    ),
-  )
   return req.messages
-    .filter(m => m.role === 'tool' && m.tool_call_id !== undefined && waits.has(m.tool_call_id))
-    .flatMap(m => {
-      const text = m.content ?? ''
-      const wait = JSON.parse(text.slice(text.indexOf('\n') + 1)) as {
-        reports: readonly { workerId: string }[]
-      }
-      return wait.reports.map(r => r.workerId)
-    })
+    .filter(m => m.role === 'user' && m.content?.startsWith('[worker events '))
+    .flatMap(m => (m.content ?? '').split('\n'))
+    .filter(line => line.startsWith('report '))
+    .map(line => (JSON.parse(line.slice('report '.length)) as { workerId: string }).workerId)
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -94,7 +106,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 function scriptedLlm(script: Script) {
   const calls: Call[] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => calls.length,
@@ -110,7 +122,7 @@ function scriptedLlm(script: Script) {
       await new Promise(r => setImmediate(r))
       return script(id, turn, req)
     },
-  }
+  })
   return { port, calls }
 }
 
@@ -150,7 +162,6 @@ function fakeRuntime(llm: SwarmLlmPort) {
         consoleLines: [],
         notes: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
         exchanges: [
           {
             exchangeId: 'x0',
@@ -161,6 +172,7 @@ function fakeRuntime(llm: SwarmLlmPort) {
             bytes: 2,
             preview: '{}',
             bodyDigest: 'sha256:0',
+            universe: { kind: 'canonical' as const },
             foreignCanaryHits: [],
           },
         ],
@@ -168,12 +180,13 @@ function fakeRuntime(llm: SwarmLlmPort) {
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
   }
@@ -215,7 +228,8 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
   it('solo Root: one sha256(messages.slice(0, 2)) across every LLM call; each call extends the last', async () => {
     const { port, calls } = scriptedLlm(async (_id, turn) => {
       if (turn === 0) return reply('', [explore()])
-      if (turn === 1) return reply('', [bash('kovo-board fact owner check missing on items')])
+      if (turn === 1)
+        return reply('', [bash('kovo-board fact --basis source_only owner check missing on items')])
       if (turn === 2) return reply('', [prove()])
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'GET /api/items/2' }]])
     })
@@ -245,8 +259,11 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
       if (id === ROOT) {
         if (turn === 0)
           return reply('', [
-            ['spawn_worker', { area: 'src/items', brief: 'cross-tenant item reads' }],
-            ['spawn_worker', { area: 'src/billing', brief: 'invoice reads' }],
+            [
+              'spawn_worker',
+              { duty: 'prover', area: 'src/items', brief: 'cross-tenant item reads' },
+            ],
+            ['spawn_worker', { duty: 'prover', area: 'src/billing', brief: 'invoice reads' }],
           ])
         if (turn === 1) {
           // Steer only once w2's first turn is in flight, so the note lands at its NEXT turn boundary.
@@ -256,13 +273,14 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
           ])
         }
         if (turn === 2) steered.resolve()
-        // The host holds finish_scan until wait_for_workers has delivered every child report, so the Root waits
-        // (event-driven: a worker exit or board post wakes it) until both reports arrived, then finishes.
-        if (deliveredReports(req).length < 2) return reply('', [['wait_for_workers', {}]])
+        // The host holds finish_scan until every child report was pushed, so the Root sleeps on a text-only reply
+        // (a worker exit or board post wakes it) until both reports arrived, then finishes.
+        if (deliveredReports(req).length < 2) return reply('Waiting for both workers.')
         return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
       }
       if (id === 'w1') {
-        if (turn === 0) return reply('', [bash('kovo-board fact w1 saw an owner check gap')])
+        if (turn === 0)
+          return reply('', [bash('kovo-board fact --basis source_only w1 saw an owner check gap')])
         return reply('w1 done')
       }
       if (turn === 0) {
@@ -301,5 +319,119 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
     for (const m of w2[0]!.messages)
       assert.ok(!m.content?.includes('steer: compare'), 'steering never enters the cached prefix')
     assert.ok((counters.get('coding_swarm.board.scoped_delivery') ?? 0) > 0)
+  })
+})
+
+/** A real Root orchestrator over a real surface ledger, whose host counts its `surfaceTally()` reads. */
+function countedRoot() {
+  const ledger = new RunSurfaceLedger()
+  const adapter = new RunSurfaceAdapter({
+    ...{ target: TARGET, ledger, counter: () => {}, onAnomaly: () => {} },
+    personas: ['alice', 'bob'].map(id => ({ id, authenticated: true })),
+  })
+  const reads = { tallies: 0, pending: false }
+  const none = { policySealed: 0, notApplicable: 0, noRound: 0, hostUnarmed: 0 }
+  const host: RootOrchestrationHost = {
+    launch: () => assert.fail('no spawn expected'),
+    isRunning: () => false,
+    stopWorker: () => 'not_running',
+    activeChildren: () => 0,
+    uncollectedReports: () => 0,
+    provesRun: () => ({ authz: 0, nonAuthz: 0 }),
+    confirmed: () => ({ authz: 0, nonAuthz: 0 }),
+    unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
+    proveRejects: () => ({ split: { ...none, kernelOpen: 0, transient: 0 } }),
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+    authenticatedPersonaSends: () => [],
+    personaExchanges: () => [],
+    ...emptySurfaceHost(),
+    surfaceTally: () => {
+      reads.tallies += 1
+      return adapter.tally()
+    },
+    spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(10, 1),
+    elapsedSec: () => 60,
+    counter: () => {},
+  }
+  const board = new SwarmBoard()
+  const root = new RootOrchestrator({
+    cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
+    ...{ board, host, rootId: ROOT, leadPacket: () => null, now: () => 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
+  })
+  const batch = { batchId: 'e1', reports: [], workers: [], openLeads: [], heldLeads: [] }
+  root.bindWorkerEvents({
+    peekEvents: () => (reads.pending ? { ...batch, quietWorkers: [] } : null),
+    eventsShown: () => void (reads.pending = false),
+    eventsRead: () => {},
+    conversationOpened: () => {},
+    parkUntilEvent: async () => {},
+    hasActiveChildren: () => false,
+    hasUncollectedEvents: () => false,
+  })
+  const answer = (method: string, path: string): void => {
+    const out = ledger.recordExchange({
+      ...{ origin: TARGET, method, path, persona: 'alice', status: 200, authenticated: true },
+      ...{ locationTemplate: null, credentialBearing: { kind: 'none' } as const },
+      ...{ wireObservedServedIdParams: [], attestedOwners: [], liveExemplar: null },
+      ...{ universe: { kind: 'canonical' }, workerId: 'w1', roundId: 'r1', exchangeId: path },
+    })
+    assert.equal(out.kind, 'recorded')
+  }
+  return { adapter, answer, board, reads, root }
+}
+
+describe('one surface tally per Root turn', () => {
+  it('every turn reads the surface once, and its text is the one separate reads give', async (t: TestContext) => {
+    const dir = mkdtempSync(join(tmpdir(), 'root-tally-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const { adapter, answer, board, reads, root } = countedRoot()
+    const perTurn: number[] = []
+    const pushes: number[] = []
+    let shown = FRESH_ROLE_PROGRESS
+    const { port, calls } = scriptedLlm(async (_id, turn, req) => {
+      perTurn.push(reads.tallies)
+      if (turn > 0) {
+        // Nothing moved since the boundary: read the surface again for each projection, as separate reads would.
+        const footer = renderRootFooterDelta(root.footerSegments(), shown.footer)
+        const openWork = root.openWork()
+        const text = `${footer.text === '' ? '' : ` · ${footer.text}`}${renderRootOpenWork(openWork, shown.openWork)}`
+        shown = { footer: footer.state, openWork }
+        const progress = req.messages.at(-1)!.content ?? ''
+        assert.ok(progress.startsWith('[host progress]'), progress)
+        assert.match(text, /\/api\/items\d/, 'the turn names the operation answered before it')
+        assert.equal(sha256(progress.slice(-text.length)), sha256(text), `turn ${turn}`)
+      }
+      const pushed = req.messages.filter(m => m.content?.startsWith('[worker events ')).at(-1)
+      if (pushed !== undefined && pushes.length === 0) {
+        pushes.push(turn)
+        const named = rootFrontierOf(adapter.tally()).unprovedServedReads
+        assert.ok(named.length > 0 && named.every(op => pushed.content!.includes(op)))
+      }
+      if (turn === 4)
+        return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
+      answer('GET', `/api/items${turn}`)
+      reads.pending = turn === 1 // turn 2 is pushed a batch
+      reads.tallies = 0
+      return reply('', [bash(`kovo-board fact --basis source_only note ${turn}`)])
+    })
+    const { rt } = fakeRuntime(port)
+    await runMinimalCodingWorker({
+      role: { kind: 'root', brief: '', orchestrator: root },
+      ...{ rt, llm: port, board, ledger: createSwarmRunLedger() },
+      ...{ workerId: ROOT, area: '', target: TARGET, sessionId: ROOT },
+      ...hostOnlySession(dir),
+      signal: new AbortController().signal,
+      admitTurn: () => true,
+      contextWindow: 200_000,
+      toolOutputMaxBytes: 16_384,
+    })
+    assert.equal(root.disposition, 'inconclusive')
+    assert.deepEqual(pushes, [2], 'one turn was pushed worker events')
+    assert.deepEqual(perTurn, [0, 1, 1, 1, 1], 'the opening turn shows no progress line')
+    assert.equal(new Set(calls.map(c => sha256(c.messages.slice(0, 2)))).size, 1)
+    assertAppendOnly(calls, ROOT)
   })
 })

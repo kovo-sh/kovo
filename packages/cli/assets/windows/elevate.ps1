@@ -11,11 +11,11 @@ param(
   [Parameter(Mandatory = $true)][string]$BusyFile,
   [string]$MsiPath = '',
   [string]$MsiSha256 = '',
-  [switch]$EnableFeatures
+  [string]$Features = ''
 )
 $ErrorActionPreference = 'Stop'
 $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$Script`"", '-BusyFile', "`"$BusyFile`"")
-if ($EnableFeatures) { $argList += '-EnableFeatures' }
+if ($Features -ne '') { $argList += @('-Features', $Features) }
 if ($MsiPath -ne '') { $argList += @('-MsiPath', "`"$MsiPath`"", '-MsiSha256', $MsiSha256) }
 try {
   $p = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -PassThru -WindowStyle Hidden -ArgumentList $argList

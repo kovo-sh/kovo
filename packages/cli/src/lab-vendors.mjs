@@ -6,7 +6,8 @@
 //
 // A faked vendor whose app verifies webhooks also names the variable the app reads the signing secret from
 // (`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`): Kovo mints that secret into `.kovo/.env` once, never printing it,
-// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`). Access keys a fake checks requests
+// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`). Clerk has the same setting in test mode, where
+// Kovo itself sends the app events about the accounts it adds, to `webhookUrl` (`lab-clerk-events.mjs`). Access keys a fake checks requests
 // against (`fakeKeys`: S3, Resend) are minted there the same way.
 //
 // The agent fills `uses` from the app code. Feature ids and whether each works through the fake are data in the layer's
@@ -22,372 +23,58 @@
 // `"keysFrom"` names the app folder to read them from, or `"kovo"` for always Kovo's app. Once compose
 // has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs,
 // and `fakeVendorRoutes` names the vendor hosts the lab routes to those fakes (transparent mode, `lab-ca.mjs`).
-import { randomBytes } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+//
+// The catalog and the lab file's `vendors` are read in `lab-vendor-catalog.mjs`, the reports and questions are worded in
+// `lab-vendor-advice.mjs`, and `.kovo/.env` keys are checked, minted and saved in `lab-vendor-keys.mjs`.
 import { createInterface } from 'node:readline/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { AGENT_GOES_ON, agentWaits, WAIT_COMMAND } from './agent-wait.mjs'
 import { gitTopLevel } from './app-pick.mjs'
-import { writeFileDurable } from './durable-write.mjs'
 import { CLERK_ENV } from './lab-clerk.mjs'
-import { keysFromProblem } from './lab-clerk-local-keys.mjs'
-import { readSeed } from './lab-emulate.mjs'
-import { clerkFrontendHost, ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
+import { oldClerkLibrary } from './lab-clerk-library.mjs'
+import { clerkFrontendHost, readLabSecrets, readManifestObject, writeLabManifest } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
+import {
+  askVendors, choiceMeanings, lacking, recommendation, recommendedUse, settleVendor, testModeOffer, usesText, useTest, vendorOptions,
+} from './lab-vendor-advice.mjs'
+import { labVendorCatalog, parseLabVendors, USES } from './lab-vendor-catalog.mjs'
+import { classifyVendorKey, mintFakeKeys, mintWebhookSecret, saveLabSecrets } from './lab-vendor-keys.mjs'
 import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
-import { remediation } from './setup-recovery.mjs'
+import { personText } from './setup-person.mjs'
+import { AFTER_TYPED_KEY, remediation, waitForKey } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
+import { kovoCommand } from './user-command.mjs'
+import { askVendorKey, vendorKeyCame } from './user-steps.mjs'
 import { CliError } from './util.mjs'
 
+export { vendorCatalog } from './lab-vendor-catalog.mjs'
+export { saveLabSecret } from './lab-vendor-keys.mjs'
+
 /**
- * @typedef {'fake' | 'test' | 'off'} VendorUse
- * @typedef {{ id: string, gap: string }} VendorTestGap a feature the vendor's test mode cannot exercise in the lab
- * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string, signIn: boolean }} VendorFeature
- *   `signIn`: the feature is part of the app's browser sign-in, which Kovo's persona sign-in needs (a vendor question
- *   recommends test mode when the app uses such a feature the fake lacks)
- * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
- *   prefixes
- * @typedef {{ label: string, hosts: string[], runtimeOnlyHosts: string[], seedHosts: (seed: Record<string, any>) => string[],
- *   assetHosts: string[], testKey: VendorTestKey | null, accountless: boolean,
- *   webhookSecret: { prefix: string } | null, fakeKeys: { env: string, prefix: string }[], features: VendorFeature[],
- *   testGaps: VendorTestGap[] }} VendorSpec a layer
- *   service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out);
- *   `runtimeOnlyHosts`: the `hosts` faked only while the lab runs, because image builds download from them too;
- *   `seedHosts`: more of them that depend on the vendor's seed entry (an S3 bucket's own host);
- *   `assetHosts`: hosts the vendor's sign-in widget loads subresources from in test mode (the sign-in browser loads
- *   them, never a credential); `testGaps`: used features test mode cannot exercise in the lab; `testKey` is null for a
- *   vendor without test-mode keys; `accountless`: test mode needs no key from the user (`lab-clerk.mjs`);
- *   `webhookSecret`: the prefix of the webhook signing secret Kovo mints for the fake (null: the fake signs no
- *   webhooks); `fakeKeys`: the variables and prefixes of the keys Kovo mints for the fake
- * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
- *   | { kind: 'decided', use: VendorUse, decidedBy: 'user', accepted: string[] }} VendorDecision `accepted`: the used
- *   features the fake lacked when the user picked it (empty for test and off)
- * @typedef {{ name: string, spec: VendorSpec, uses: string[], decision: VendorDecision, webhookSecretEnv: string | null }}
- *   LabVendor `webhookSecretEnv`: the `.kovo/.env` variable holding the webhook signing secret the app and the fake
- *   share (`vendors.<name>.webhookSecretEnv`), null when the lab names none
- * @typedef {{ vendor: string, use: VendorUse, decidedBy: 'kovo' | 'user', untested: string[], note: string,
- *   routes: string[] }} VendorReport one decided vendor as the ready envelope reports it (`note`: the one line for the
- *   user; `routes`: each vendor host the lab routes to Kovo's fake, as `api.stripe.com -> Kovo fake Stripe`)
+ * @typedef {import('./lab-repo-config.mjs').LabSecret} LabSecret
+ * @typedef {import('./lab-vendor-catalog.mjs').VendorUse} VendorUse
+ * @typedef {import('./lab-vendor-catalog.mjs').VendorTestGap} VendorTestGap
+ * @typedef {import('./lab-vendor-catalog.mjs').VendorFeature} VendorFeature
+ * @typedef {import('./lab-vendor-catalog.mjs').VendorTestKey} VendorTestKey
+ * @typedef {import('./lab-vendor-catalog.mjs').VendorSpec} VendorSpec
+ * @typedef {import('./lab-vendor-catalog.mjs').VendorDecision} VendorDecision
+ * @typedef {import('./lab-vendor-catalog.mjs').LabVendor} LabVendor
+ * @typedef {import('./lab-vendor-advice.mjs').VendorReport} VendorReport
+ * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
+ * @typedef {import('./lab-vendor-advice.mjs').VendorOption} VendorOption
+ * @typedef {import('./lab-vendor-advice.mjs').VendorQuestion} VendorQuestion
  * @typedef {{ host: string, vendor: string, label: string, composeService: string }} FakeRoute one faked vendor host
  *   and the Emulate sidecar (compose service) whose compatibility layer serves it over HTTPS
- * @typedef {{ use: VendorUse, text: string, command: string }} VendorOption
- * @typedef {{ vendor: string, question: string, lacks: string[], recommended: VendorUse, options: VendorOption[] }}
- *   VendorQuestion `recommended`: `test` when the fake lacks a used sign-in feature and the vendor has a test mode; when
- *   every use is `other`, `test` if the vendor has a test mode, else `off`
  * @typedef {{ kind: 'settled', vendors: VendorReport[] } | { kind: 'ask', reason: string, questions: VendorQuestion[] }
  *   | { kind: 'invalid', reason: string }} VendorSettlement
- * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string } | { kind: 'refused',
- *   reason: string }} VendorChoice
+ * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string, inTerminal?: string } | { kind: 'refused',
+ *   reason: string }} VendorChoice `inTerminal`: the name of the vendor whose key the user has to type in a terminal of
+ *   their own
  * @typedef {(prompt: string) => Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }
  *   | { kind: 'no_tty' }>} VendorKeyPrompt reads a test key at a hidden prompt (`prompt`: the text shown before it)
  */
-
-const SERVICES_DIR = fileURLToPath(new URL('../assets/emulate-compat/services/', import.meta.url))
-const LAB_MANIFEST = join('.kovo', 'lab.json')
-const USES = /** @type {const} */ (['fake', 'test', 'off'])
-/** The feature id every vendor has for calls no other id names. */
-const OTHER = 'other'
-const UNNAMED_CALLS = 'calls Kovo has no feature id for'
-/** A test key after its prefix, as the live-key check in `lab-repo-config.mjs` reads key bodies. */
-const KEY_BODY = /^[A-Za-z0-9]{16,}$/
-/** An environment variable name, as `vendors.<name>.webhookSecretEnv` must give one. */
-const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
-
-/**
- * Every vendor the layer fakes, by service name, from the service files' `vendor` exports.
- * @returns {Promise<Map<string, VendorSpec>>}
- */
-export async function vendorCatalog() {
-  /** @type {Map<string, VendorSpec>} */
-  const out = new Map()
-  for (const file of readdirSync(SERVICES_DIR).filter(f => f.endsWith('.mjs')).sort()) {
-    const mod = await import(pathToFileURL(join(SERVICES_DIR, file)).href)
-    const spec = mod.vendor
-    const hosts = spec?.hosts
-    const lowercase = list => Array.isArray(list) && list.every(h => typeof h === 'string' && h === h.toLowerCase())
-    const hostsOk = lowercase(hosts) && hosts.length > 0 && lowercase(spec.assetHosts)
-      && lowercase(spec.runtimeOnlyHosts) && spec.runtimeOnlyHosts.every(h => hosts.includes(h))
-    const testGapsOk = Array.isArray(spec?.testGaps)
-      && spec.testGaps.every(g => typeof g?.id === 'string' && typeof g.gap === 'string')
-    const keysOk = Array.isArray(spec?.fakeKeys)
-      && spec.fakeKeys.every(k => ENV_NAME.test(k?.env ?? '') && typeof k.prefix === 'string')
-    const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
-    const accountlessOk = typeof spec?.accountless === 'boolean' && (!spec.accountless || spec.testKey !== null)
-    const featuresOk = Array.isArray(spec?.features) && spec.features.every(featureOk)
-    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk
-      || !testGapsOk || !keysOk || typeof spec.seedHosts !== 'function')
-      throw new Error(
-        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, ` +
-          'runtimeOnlyHosts (some of hosts), seedHosts, assetHosts, accountless, webhookSecret, fakeKeys, ' +
-          'features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
-      )
-    out.set(mod.service, spec)
-  }
-  return out
-}
-
-/**
- * {@link vendorCatalog} for one lab: each vendor's `hosts` also name the ones its seed entry adds. An absent or broken
- * seed adds none here; `checkEmulateLab` refuses the lab for it.
- * @param {string} repo host path @returns {Promise<Map<string, VendorSpec>>}
- */
-async function labVendorCatalog(repo) {
-  const read = readSeed(repo)
-  const seed = read.kind === 'seed' ? read.seed : {}
-  const catalog = await vendorCatalog()
-  return new Map([...catalog].map(([name, spec]) => [name, { ...spec, hosts: [...spec.hosts, ...spec.seedHosts(seed[name] ?? {})] }]))
-}
-
-/** One `vendor.features` entry as {@link VendorFeature} types it. @param {any} f */
-function featureOk(f) {
-  if (typeof f?.id !== 'string') return false
-  if (f.fake === 'works') return true
-  return f.fake === 'lacks' && typeof f.gap === 'string' && typeof f.signIn === 'boolean'
-}
-
-/** @param {string} repo */
-const manifestPath = repo => join(repo, LAB_MANIFEST)
-
-/** `.kovo/lab.json` as an object ({} when absent). @param {string} repo */
-export function readManifestObject(repo) {
-  const file = manifestPath(repo)
-  if (!existsSync(file) || !statSync(file).isFile()) return { kind: 'object', value: {} }
-  try {
-    const value = JSON.parse(readFileSync(file, 'utf8'))
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return { kind: 'object', value }
-    return { kind: 'invalid', reason: '.kovo/lab.json must be a JSON object. Fix it, then retry.' }
-  } catch (error) {
-    return { kind: 'invalid', reason: `.kovo/lab.json is not valid JSON (${String(error?.message ?? error)}). Fix it, then retry.` }
-  }
-}
-
-/**
- * The `vendors` of `.kovo/lab.json`, checked against the catalog. An unknown vendor or feature id is refused with the
- * ids Kovo knows, so the agent fixes the file instead of the user answering a question about a typo.
- * @param {Record<string, any>} manifest @param {Map<string, VendorSpec>} catalog
- * @returns {{ kind: 'vendors', vendors: LabVendor[] } | { kind: 'invalid', reason: string }}
- */
-function parseLabVendors(manifest, catalog) {
-  const raw = manifest.vendors ?? {}
-  const invalid = why => ({ kind: 'invalid', reason: `.kovo/lab.json ${why}. Fix it, then retry.` })
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return invalid('needs `vendors` to be an object')
-  /** @type {LabVendor[]} */
-  const vendors = []
-  for (const [name, entry] of Object.entries(raw)) {
-    const at = `vendors.${name}`
-    const spec = catalog.get(name)
-    if (spec === undefined)
-      return invalid(
-        `${at}: Kovo has no fake for "${name}" (it fakes ${[...catalog.keys()].join(', ')}); list a real host it calls ` +
-          'under externalServices instead; sign-in with Google, Microsoft or OpenID Connect goes under signIn',
-      )
-    const known = spec.features.map(f => f.id)
-    const uses = entry?.uses
-    if (!Array.isArray(uses) || uses.length === 0 || !uses.every(id => typeof id === 'string'))
-      return invalid(`${at}.uses must list the ${spec.label} features the app calls, from: ${known.join(', ')}`)
-    const unknown = uses.find(id => !known.includes(id))
-    if (unknown !== undefined)
-      return invalid(`${at}.uses has "${unknown}"; ${spec.label} feature ids are ${known.join(', ')} (other: anything else)`)
-    const webhookSecretEnv = entry.webhookSecretEnv ?? null
-    if (webhookSecretEnv !== null) {
-      if (spec.webhookSecret === null) return invalid(`${at}.webhookSecretEnv: Kovo's ${spec.label} fake sends no webhooks`)
-      if (typeof webhookSecretEnv !== 'string' || !ENV_NAME.test(webhookSecretEnv))
-        return invalid(
-          `${at}.webhookSecretEnv must be the name of the variable the app reads its webhook secret from, ` +
-            'such as STRIPE_WEBHOOK_SECRET',
-        )
-    }
-    if (entry.keysFrom !== undefined) {
-      const problem = spec.accountless ? keysFromProblem(entry.keysFrom) : `does not apply to ${spec.label}`
-      if (problem !== null) return invalid(`${at}.keysFrom ${problem}`)
-    }
-    const { use, decidedBy } = entry
-    if (use === undefined && decidedBy === undefined) {
-      vendors.push({ name, spec, uses, decision: { kind: 'undecided' }, webhookSecretEnv })
-      continue
-    }
-    if (!USES.includes(use) || (decidedBy !== 'kovo' && decidedBy !== 'user'))
-      return invalid(`${at} needs both \`use\` (fake, test or off) and \`decidedBy\` (kovo or user), or neither`)
-    if (decidedBy === 'kovo') {
-      vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy }, webhookSecretEnv })
-      continue
-    }
-    const accepted = entry.accepted ?? []
-    if (!Array.isArray(accepted) || !accepted.every(id => typeof id === 'string'))
-      return invalid(`${at}.accepted must list the ${spec.label} feature ids the user accepted untested`)
-    vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy, accepted }, webhookSecretEnv })
-  }
-  return { kind: 'vendors', vendors }
-}
-
-/** The used features the fake lacks. @param {VendorSpec} spec @param {string[]} uses */
-const lacking = (spec, uses) => uses.filter(id => spec.features.find(f => f.id === id)?.fake !== 'works')
-
-/** Used feature ids in words the user can read. @param {string[]} uses */
-const usesText = uses => uses.map(id => (id === OTHER ? UNNAMED_CALLS : id)).join(', ')
-
-/** What the scan misses on Kovo's fake. @param {string[]} lacks used features the fake lacks (at least one) */
-function fakeGapText(lacks) {
-  const named = lacks.filter(id => id !== OTHER)
-  return [
-    ...(named.length ? [`${named.join(', ')} not tested`] : []),
-    ...(lacks.includes(OTHER) ? [`${UNNAMED_CALLS} may get wrong answers`] : []),
-  ].join('; ')
-}
-
-/** No used feature is one the fake is known to answer or lack. @param {LabVendor} v */
-const onlyUnnamedCalls = v => v.uses.every(id => id === OTHER)
-
-/**
- * The option a vendor question recommends, from the fake's declared features alone: the vendor's test mode when the
- * fake lacks a used feature of the app's browser sign-in (Kovo's personas could not sign in through it), else the fake.
- * An app whose every use is `other` gets nothing checked from the fake: test mode when the vendor has one, else off.
- * @param {LabVendor} v @returns {VendorUse}
- */
-function recommendedUse(v) {
-  if (onlyUnnamedCalls(v)) return v.spec.testKey === null ? 'off' : 'test'
-  if (v.spec.testKey === null) return 'fake'
-  const lacks = lacking(v.spec, v.uses)
-  return v.spec.features.some(f => f.fake === 'lacks' && f.signIn && lacks.includes(f.id)) ? 'test' : 'fake'
-}
-
-/** The question's closing recommendation. @param {LabVendor} v @param {VendorUse} use */
-function recommendation(v, use) {
-  const { label } = v.spec
-  if (use === 'fake') return `Recommended: the fake, which makes no real ${label} calls.`
-  const setup = v.spec.accountless ? ` (no ${label} account or user setup needed now: the app's own development keys, else an app Kovo creates)` : ''
-  if (onlyUnnamedCalls(v)) {
-    const why = `because the app makes only ${label} ${UNNAMED_CALLS}, so the fake checks nothing the app uses`
-    return use === 'test' ? `Recommended: ${label} test mode${setup}, ${why}.` : `Recommended: off, ${why}, and ${label} has no test mode.`
-  }
-  return `Recommended: ${label} test mode${setup}, because Kovo's test accounts sign in through ${label} and the fake ` +
-    'has no browser sign-in.'
-}
-
-/** @param {string} name @param {VendorSpec} spec @param {string[]} uses @param {VendorUse} use @param {'kovo' | 'user'} by
- * @returns {VendorReport} */
-function vendorReport(name, spec, uses, use, by) {
-  const { label } = spec
-  switch (use) {
-    case 'fake': {
-      const untested = lacking(spec, uses)
-      const testMode = spec.accountless ? `${label} test mode` : 'your test account'
-      const offer = by === 'kovo' && spec.testKey !== null ? `; ask to use ${testMode} instead` : ''
-      const note = untested.length ? `${label} faked; ${fakeGapText(untested)}` : `${label}: using Kovo fake${offer}`
-      const routes = spec.hosts.map(host => `${host} -> Kovo fake ${label}`)
-      return { vendor: name, use, decidedBy: by, untested, note, routes }
-    }
-    case 'test': {
-      // Test mode runs against the real vendor, which still cannot reach into the lab for some used features.
-      const gaps = spec.testGaps.filter(g => uses.includes(g.id))
-      const mode = spec.accountless ? `${label} test mode (a development app, no ${label} account needed)` : `your ${label} test account`
-      const untested = gaps.length ? `; ${gaps.map(g => `${g.id} not tested (${g.gap})`).join('; ')}` : ''
-      return { vendor: name, use, decidedBy: by, untested: gaps.map(g => g.id), note: `${label}: using ${mode}${untested}`, routes: [] }
-    }
-    case 'off':
-      return { vendor: name, use, decidedBy: by, untested: uses, note: `${label} off; not tested: ${usesText(uses)}`, routes: [] }
-    default:
-      throw new Error(`unexpected vendor use ${JSON.stringify(use)}`)
-  }
-}
-
-/**
- * The fake / test / off options for a vendor question. @param {LabVendor} v @param {string} fakeText the fake's option
- * @returns {VendorOption[]}
- */
-function vendorOptions(v, fakeText) {
-  const { label, testKey } = v.spec
-  const command = use => `kovo lab vendor ${v.name} --use ${use} --json`
-  /** @type {VendorOption[]} */
-  const options = [{ use: 'fake', text: fakeText, command: command('fake') }]
-  if (testKey !== null)
-    options.push({
-      use: 'test',
-      text: v.spec.accountless
-        ? `${label} test mode: your app's own ${label} development keys when its local env files (such as .env.local) hold ` +
-          `them, and Kovo's test accounts are created in that instance; else Kovo creates a ${label} development app for ` +
-          `this lab with no ${label} account. Real calls to ${v.spec.hosts.join(', ')} and the app's Frontend API; the ` +
-          'user may type other development keys in their own terminal instead'
-        : `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
-          'key in their own terminal',
-      command: command('test'),
-    })
-  options.push({ use: 'off', text: `No ${label}. Not tested: ${usesText(v.uses)}`, command: command('off') })
-  return options
-}
-
-/** What each choice means for the scan, one short sentence each. @param {LabVendor} v */
-function choiceMeanings(v) {
-  const { label, testKey } = v.spec
-  const test = testKey === null ? '' : ` Test mode: the scan also covers real ${label} test-mode answers, over the internet.`
-  return `Fake: the scan runs offline, and app paths that need an answer the fake gets wrong may fail or be missed.${test} ` +
-    `Off: ${label} calls fail, so the scan skips the app features that need them.`
-}
-
-/**
- * One question for a vendor whose fake lacks a used feature nobody accepted.
- * @param {LabVendor} v @param {string} why what changed since an earlier decision ('' for a first question)
- * @returns {VendorQuestion}
- */
-function vendorQuestion(v, why) {
-  const { label, testKey } = v.spec
-  const lacks = lacking(v.spec, v.uses)
-  const gaps = lacks.map(id => {
-    if (id === OTHER) return `${UNNAMED_CALLS}, which the fake may not answer correctly`
-    const feature = v.spec.features.find(f => f.id === id)
-    return feature?.fake === 'lacks' ? `${id} (${feature.gap})` : id
-  })
-  const options = vendorOptions(v, `Kovo's ${label} fake: ${fakeGapText(lacks)}`)
-  const test = testKey === null
-    ? ''
-    : v.spec.accountless
-      ? ` ${label} test mode (the app's own ${label} development keys, else a development app Kovo creates),`
-      : ` your ${label} test account,`
-  const recommended = recommendedUse(v)
-  const question =
-    `${why}The app uses ${label} (${usesText(v.uses)}), and Kovo's ${label} fake does not cover ${gaps.join('; ')}. Use ` +
-    `the fake,${test} or turn ${label} off? ${choiceMeanings(v)} ${recommendation(v, recommended)}`
-  return { vendor: v.name, question, lacks, recommended, options }
-}
-
-/**
- * Where one vendor stands at this boot: a decision to report, Kovo's fake to record, or a question for the user. A
- * Kovo decision holds only while the fake covers every used feature; a user decision holds unless the user picked the
- * fake and the app now uses a feature it lacks that the user did not accept.
- * @param {LabVendor} v
- * @returns {{ kind: 'report', report: VendorReport } | { kind: 'record_fake', report: VendorReport }
- *   | { kind: 'ask', question: VendorQuestion }}
- */
-function settleVendor(v) {
-  const lacks = lacking(v.spec, v.uses)
-  const { decision } = v
-  const { label } = v.spec
-  if (decision.kind === 'decided' && decision.decidedBy === 'user') {
-    const unaccepted = decision.use === 'fake' ? lacks.filter(id => !decision.accepted.includes(id)) : []
-    if (unaccepted.length === 0)
-      return { kind: 'report', report: vendorReport(v.name, v.spec, v.uses, decision.use, 'user') }
-    const why = `The user picked Kovo's ${label} fake, but the app now also uses ${usesText(unaccepted)}. `
-    return { kind: 'ask', question: vendorQuestion(v, why) }
-  }
-  if (lacks.length > 0) {
-    const why = decision.kind === 'decided' ? `Kovo had picked "${decision.use}" for ${label} before the app's uses changed. ` : ''
-    return { kind: 'ask', question: vendorQuestion(v, why) }
-  }
-  const report = vendorReport(v.name, v.spec, v.uses, 'fake', 'kovo')
-  return decision.kind === 'decided' && decision.use === 'fake' ? { kind: 'report', report } : { kind: 'record_fake', report }
-}
-
-/** @param {VendorQuestion[]} questions @returns {{ kind: 'ask', reason: string, questions: VendorQuestion[] }} */
-function askVendors(questions) {
-  const reason =
-    `Kovo needs the user's choice for ${questions.map(q => q.vendor).join(', ')}. Ask the user each question in ` +
-    'data.vendorQuestions as written, then run the command of the option they pick; never pick test mode for them. ' +
-    questions.map(q => q.question).join(' ')
-  return { kind: 'ask', reason, questions }
-}
 
 /** `.kovo/lab.json` vendors, checked. @param {string} repo */
 async function readLabVendors(repo) {
@@ -396,6 +83,12 @@ async function readLabVendors(repo) {
   const parsed = parseLabVendors(read.value, await labVendorCatalog(repo))
   return parsed.kind === 'invalid' ? parsed : { kind: 'vendors', manifest: read.value, vendors: parsed.vendors }
 }
+
+/**
+ * The vendor with what a question about it has to know of the app's library. Clerk is the one `accountless` vendor.
+ * @param {string} repo @param {GitRunner} git @param {LabVendor} v
+ */
+const withLibrary = async (repo, git, v) => ({ ...v, oldLibrary: v.spec.accountless ? await oldClerkLibrary(repo, git) : null })
 
 /**
  * What `.kovo/lab.json` records for one vendor right now, without settling or writing anything.
@@ -411,9 +104,9 @@ export async function labVendorDecision(repo, name) {
 /**
  * Settle the lab's vendors before a boot: re-evaluate every Kovo decision and record the fake for each vendor it fully
  * covers, keep every user decision that still covers `uses`, and turn the rest into questions for the user.
- * @param {string} repo host path @returns {Promise<VendorSettlement>}
+ * @param {string} repo host path @param {GitRunner} git @returns {Promise<VendorSettlement>}
  */
-export async function settleLabVendors(repo) {
+export async function settleLabVendors(repo, git) {
   const read = await readLabVendors(repo)
   if (read.kind === 'invalid') return read
   /** @type {VendorQuestion[]} */
@@ -423,7 +116,9 @@ export async function settleLabVendors(repo) {
   /** @type {LabVendor[]} */
   const record = []
   for (const v of read.vendors) {
-    const settled = settleVendor(v)
+    const first = settleVendor({ ...v, oldLibrary: null })
+    // Only a question has to know the app's library.
+    const settled = first.kind === 'ask' ? settleVendor(await withLibrary(repo, git, v)) : first
     switch (settled.kind) {
       case 'record_fake':
         record.push(v)
@@ -442,10 +137,13 @@ export async function settleLabVendors(repo) {
   const faked = read.vendors.filter(v => vendors.some(r => r.vendor === v.name && r.use === 'fake'))
   const listed = fakedButListed(read.manifest, faked)
   if (listed.kind === 'contradiction') return { kind: 'invalid', reason: listed.reason }
-  if (record.length) writeDecisions(repo, read.manifest, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
-  for (const v of faked) {
-    mintWebhookSecret(repo, v)
-    mintFakeKeys(repo, v)
+  if (record.length) {
+    const written = writeDecisions(repo, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
+    if (written.kind === 'invalid') return written
+  }
+  for (const v of read.vendors) {
+    if (vendors.some(r => r.vendor === v.name && r.use === v.spec.webhookSecret?.signedIn)) mintWebhookSecret(repo, v)
+    if (faked.includes(v)) mintFakeKeys(repo, v)
   }
   return questions.length === 0 ? { kind: 'settled', vendors } : askVendors(questions)
 }
@@ -464,7 +162,7 @@ function fakedButListed(manifest, faked) {
     if (hosts.length === 0) continue
     const { label } = v.spec
     const shown = hosts.join(', ')
-    const test = v.spec.testKey === null ? '' : `; to call the real ${label} test mode instead, the user runs \`kovo lab vendor ${v.name} --use test\``
+    const test = v.spec.testKey === null ? '' : `; to call the real ${label} test mode instead, the user runs \`${useTest(v.name)}\``
     const builds = hosts.filter(h => v.spec.runtimeOnlyHosts.includes(h))
     const build = builds.length === 0 ? '' : ` (when an image build downloads from ${builds.join(', ')}, list it in buildHosts instead)`
     const reason =
@@ -495,41 +193,29 @@ export async function fakedVendorHosts(repo, reports) {
 }
 
 /**
- * Vendor questions whose option commands act on the same lab as the call that asked them (`--repo` when needed).
- * @param {import('./lab-repo.mjs').LabRepo} lab @param {VendorQuestion[]} questions @returns {VendorQuestion[]}
- */
-export function scopeVendorQuestions(lab, questions) {
-  return questions.map(q => ({ ...q, options: q.options.map(o => ({ ...o, command: labCommand(lab, o.command) })) }))
-}
-
-/**
  * After compose normalized the lab file: every vendor `settleLabVendors` faked must be an Emulate service the lab runs
  * (`lab-emulate.mjs` `checkEmulateLab` `services`). A fake the lab does not run is no fake, so the vendor becomes a
  * question again whose fake option carries the fix for the lab file.
  * @param {string} repo host path @param {VendorReport[]} reports the settled vendors
- * @param {string[]} emulated Emulate service names the lab runs
+ * @param {string[]} emulated Emulate service names the lab runs @param {GitRunner} git
  * @returns {Promise<{ kind: 'emulated' } | { kind: 'ask', reason: string, questions: VendorQuestion[] }
  *   | { kind: 'invalid', reason: string }>}
  */
-export async function checkVendorFakes(repo, reports, emulated) {
+export async function checkVendorFakes(repo, reports, emulated, git) {
   const missing = new Set(reports.filter(r => r.use === 'fake' && !emulated.includes(r.vendor)).map(r => r.vendor))
   if (missing.size === 0) return { kind: 'emulated' }
   const read = await readLabVendors(repo)
   if (read.kind === 'invalid') return read
-  const questions = read.vendors.filter(v => missing.has(v.name)).map(v => {
-    const { label, testKey } = v.spec
+  const unserved = await Promise.all(read.vendors.filter(v => missing.has(v.name)).map(v => withLibrary(repo, git, v)))
+  const questions = unserved.map(v => {
+    const { label } = v.spec
     const fix =
       `add ${v.name} to the \`--service\` list of the lab's \`emulate\` service and seed it in .kovo/emulate.config.json ` +
       '(the Emulate layout in the install guide), then run `kovo lab boot` again'
-    const test = testKey === null
-    ? ''
-    : v.spec.accountless
-      ? ` ${label} test mode (the app's own ${label} development keys, else a development app Kovo creates),`
-      : ` your ${label} test account,`
     const recommended = recommendedUse(v)
     const question =
       `The lab runs no Emulate ${v.name} service, so Kovo's ${label} fake is not there for the app's ${label} calls ` +
-      `(${usesText(v.uses)}). Keep the fake (the agent will ${fix}),${test} or turn ${label} off? ` +
+      `(${usesText(v.uses)}). Keep the fake (the agent will ${fix}),${testModeOffer(v)} or turn ${label} off? ` +
       `${choiceMeanings(v)} ${recommendation(v, recommended)}`
     const options = vendorOptions(v, `Kovo's ${label} fake: the agent will ${fix}`)
     return { vendor: v.name, question, lacks: lacking(v.spec, v.uses), recommended, options }
@@ -561,15 +247,31 @@ export async function fakeVendorRoutes(repo, reports, sidecars) {
 /**
  * Write decisions into `.kovo/lab.json`, keeping every other field. `test` lists the vendor hosts in `externalServices`
  * (the egress gate lets the lab reach it); `fake` and `off` remove that entry. A user-picked fake records the used
- * features it lacks as `accepted`, so a feature added to `uses` later asks the user again.
- * @param {string} repo @param {Record<string, any>} manifest
- * @param {{ vendor: LabVendor, use: VendorUse, by: 'kovo' | 'user' }[]} decisions
+ * features it lacks as `accepted`, so a feature added to `uses` later asks the user again. Everything else stays as the
+ * file has it at the write; a vendor or list the user removed or broke meanwhile is theirs to settle, so nothing is written.
+ * @param {string} repo @param {{ vendor: LabVendor, use: VendorUse, by: 'kovo' | 'user' }[]} decisions
+ * @returns {ReturnType<typeof writeLabManifest>}
  */
-function writeDecisions(repo, manifest, decisions) {
+function writeDecisions(repo, decisions) {
+  return writeLabManifest(repo, current => withDecisions(current, decisions))
+}
+
+/**
+ * @param {Record<string, any>} manifest `.kovo/lab.json` as it is now
+ * @param {{ vendor: LabVendor, use: VendorUse, by: 'kovo' | 'user' }[]} decisions
+ * @returns {{ kind: 'next', manifest: Record<string, any> } | { kind: 'invalid', reason: string }}
+ */
+function withDecisions(manifest, decisions) {
+  const listed = manifest.externalServices ?? []
+  if (!Array.isArray(listed))
+    return { kind: 'invalid', reason: '.kovo/lab.json needs `externalServices` to be an array. Fix it, then retry.' }
   const vendors = { ...manifest.vendors }
-  let services = Array.isArray(manifest.externalServices) ? [...manifest.externalServices] : []
+  let services = [...listed]
   for (const { vendor, use, by } of decisions) {
-    const { accepted: _stale, ...entry } = vendors[vendor.name] ?? {}
+    const held = vendors[vendor.name]
+    if (held === null || typeof held !== 'object')
+      return { kind: 'invalid', reason: `.kovo/lab.json no longer lists vendors.${vendor.name}. Add it with its \`uses\`, then retry.` }
+    const { accepted: _stale, ...entry } = held
     const lacks = by === 'user' && use === 'fake' ? lacking(vendor.spec, vendor.uses) : []
     vendors[vendor.name] = lacks.length ? { ...entry, use, decidedBy: by, accepted: lacks } : { ...entry, use, decidedBy: by }
     services = services.filter(s => !vendor.spec.hosts.includes(s?.host))
@@ -577,61 +279,16 @@ function writeDecisions(repo, manifest, decisions) {
   }
   const next = { ...manifest, vendors }
   if (services.length || Array.isArray(manifest.externalServices)) next.externalServices = services
-  writeFileDurable(manifestPath(repo), `${JSON.stringify(next, null, 2)}\n`, 0o644)
+  return { kind: 'next', manifest: next }
 }
 
 /**
- * Whether a typed key is a test key of the vendor: a live-shaped key is refused first, then anything without a
- * documented test prefix.
- * @param {VendorSpec} spec @param {string} key
- * @returns {{ kind: 'test' } | { kind: 'live', vendor: string } | { kind: 'not_test' }}
- */
-function classifyVendorKey(spec, key) {
-  const live = liveVendor(key)
-  if (live !== null) return { kind: 'live', vendor: live }
-  const prefix = spec.testKey?.prefixes.find(p => key.startsWith(p))
-  return prefix !== undefined && KEY_BODY.test(key.slice(prefix.length)) ? { kind: 'test' } : { kind: 'not_test' }
-}
-
-/**
- * A faked vendor whose app verifies webhooks (`vendors.<name>.webhookSecretEnv`): make sure `.kovo/.env` holds a
- * signing secret under that name, minting a random one the first time. The app and the fake (seed `webhooks[]`
- * `secret_env`) both read it from there, so it never sits in a committed file and Kovo never prints it; a value
- * already there (also one the user set) is kept.
- * @param {string} repo @param {LabVendor} v
- */
-function mintWebhookSecret(repo, v) {
-  if (v.webhookSecretEnv === null || v.spec.webhookSecret === null) return
-  if (readLabSecrets(repo).some(s => s.name === v.webhookSecretEnv)) return
-  saveLabSecret(repo, v.webhookSecretEnv, `${v.spec.webhookSecret.prefix}${randomBytes(24).toString('hex')}`)
-}
-
-/**
- * Make sure `.kovo/.env` holds every key the vendor's fake checks requests against (`fakeKeys`), minting a random one
- * the first time. The app and the `emulate` service read the same variables, so no key sits in a committed file.
- * @param {string} repo @param {LabVendor} v
- */
-function mintFakeKeys(repo, v) {
-  const held = new Set(readLabSecrets(repo).map(s => s.name))
-  for (const { env, prefix } of v.spec.fakeKeys) if (!held.has(env)) saveLabSecret(repo, env, `${prefix}${randomBytes(20).toString('hex')}`)
-}
-
-/** Set `NAME=value` in `.kovo/.env` (replacing an earlier line), mode 0600, with `.kovo/.env` git-ignored. */
-export function saveLabSecret(repo, name, value) {
-  ensureLabGitignore(repo)
-  const file = join(repo, ...LAB_ENV_FILE.split('/'))
-  const lines = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l !== '') : []
-  const kept = lines.filter(line => line.trim().replace(/^export\s+/, '').split('=')[0].trim() !== name)
-  writeFileDurable(file, `${[...kept, `${name}=${value}`].join('\n')}\n`, 0o600)
-}
-
-/**
- * Record the user's choice for one vendor. `test` first reads a test key at the hidden prompt and saves it; nothing is
- * recorded when no test key arrives.
- * @param {string} repo @param {string} name @param {VendorUse} use @param {VendorKeyPrompt} promptKey
+ * Record the user's choice for one vendor. `test` first reads a test key at the hidden prompt; nothing is recorded when no
+ * test key arrives, and no key is saved when the choice cannot be recorded.
+ * @param {string} repo @param {string} name @param {VendorUse} use @param {VendorKeyPrompt} promptKey @param {GitRunner} git
  * @returns {Promise<VendorChoice>}
  */
-export async function chooseVendor(repo, name, use, promptKey) {
+export async function chooseVendor(repo, name, use, promptKey, git) {
   const read = readManifestObject(repo)
   if (read.kind === 'invalid') return { kind: 'refused', reason: read.reason }
   const catalog = await labVendorCatalog(repo)
@@ -643,21 +300,39 @@ export async function chooseVendor(repo, name, use, promptKey) {
     return { kind: 'refused', reason: `.kovo/lab.json lists no vendors.${name}${known}: add it with its \`uses\` first.` }
   }
   const { label, testKey } = vendor.spec
-  if (use === 'test' && vendor.spec.accountless) {
-    const keyed = await chooseOwnKeys(repo, name, vendor.spec, promptKey)
-    if (keyed.kind !== 'recorded') return keyed
-    writeDecisions(repo, read.value, [{ vendor, use, by: 'user' }])
-    return { kind: 'recorded', message: `${label}: recorded "test". ${keyed.message}` }
+  /** @param {LabSecret[]} keys the keys typed for this choice @returns {{ kind: 'recorded' } | { kind: 'refused', reason: string }} */
+  const record = keys => {
+    // The keys are saved once the choice is known to fit and before it is written, so a key that cannot be saved records nothing.
+    const written = writeLabManifest(repo, current => {
+      const next = withDecisions(current, [{ vendor, use, by: 'user' }])
+      if (next.kind === 'invalid') return next
+      const saved = saveLabSecrets(repo, keys)
+      return saved.kind === 'refused' ? { kind: 'invalid', reason: saved.reason } : next
+    })
+    if (written.kind === 'invalid') {
+      const unsaved = keys.length === 0 ? '' : ', and the key you typed was not saved'
+      return { kind: 'refused', reason: `Kovo did not record "${use}" for ${label}${unsaved}: ${written.reason}` }
+    }
+    return { kind: 'recorded' }
   }
+  if (use === 'test' && vendor.spec.accountless) {
+    const keyed = await chooseOwnKeys(repo, vendor, promptKey, git)
+    if (keyed.kind === 'needs_human') return keyed
+    const recorded = record(keyed.keys)
+    return recorded.kind === 'refused' ? recorded : { kind: 'recorded', message: `${label}: recorded "test". ${keyed.message}` }
+  }
+  /** @type {LabSecret[]} */
+  const keys = []
   if (use === 'test') {
     if (testKey === null) return { kind: 'refused', reason: `${label} has no test-mode keys: choose fake or off.` }
     const typed = await promptKey(`${label} test key: `)
-    const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type the ${label} test key there.`
+    const relay = `Run \`${useTest(name)}\` in your own terminal and type the ${label} test key there.`
     if (typed.kind === 'no_tty')
       return {
         kind: 'needs_human',
         reason: `The ${label} test key is typed at a hidden prompt, so the user runs this in their own terminal (agents: ` +
-          `relay it, never ask for the key in chat): kovo lab vendor ${name} --use test`,
+          `relay it, never ask for the key in chat): ${useTest(name)}`,
+        inTerminal: label,
       }
     if (typed.kind === 'cancelled') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
     const key = typed.kind === 'line' ? typed.text.trim() : ''
@@ -669,9 +344,10 @@ export async function chooseVendor(repo, name, use, promptKey) {
         kind: 'needs_human',
         reason: `That is not a ${label} test key (it starts with ${testKey.prefixes.join(' or ')}). ${relay}`,
       }
-    saveLabSecret(repo, testKey.env, key)
+    keys.push({ name: testKey.env, value: key })
   }
-  writeDecisions(repo, read.value, [{ vendor, use, by: 'user' }])
+  const recorded = record(keys)
+  if (recorded.kind === 'refused') return recorded
   const reach = vendor.spec.hosts.join(', ')
   const saved = use === 'test' ? ` The key is in ${LAB_ENV_FILE} as ${testKey?.env}, and the lab may reach ${reach}.` : ''
   return { kind: 'recorded', message: `${label}: recorded "${use}".${saved}` }
@@ -679,22 +355,30 @@ export async function chooseVendor(repo, name, use, promptKey) {
 
 /**
  * `--use test` for an accountless vendor (Clerk): in the user's own terminal they may type their own development keys
- * (secret, then publishable), which `.kovo/.env` keeps and which win over Kovo's app; Enter, or no terminal (an agent
+ * (secret, then publishable; `keys`, for the caller to save), which `.kovo/.env` keeps and which win over Kovo's app; Enter, or no terminal (an agent
  * relaying the user's pick), leaves the keys to the next boot: the app's own from its local env files, else an app Kovo
- * creates.
- * @param {string} repo @param {string} name the vendor @param {VendorSpec} spec @param {VendorKeyPrompt} promptKey
- * @returns {Promise<{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string }>}
+ * creates, unless the app's library is too old for that one.
+ * @param {string} repo @param {LabVendor} vendor @param {VendorKeyPrompt} promptKey @param {GitRunner} git
+ * @returns {Promise<{ kind: 'chosen', keys: LabSecret[], message: string } | { kind: 'needs_human', reason: string }>}
  */
-async function chooseOwnKeys(repo, name, spec, promptKey) {
+async function chooseOwnKeys(repo, vendor, promptKey, git) {
+  const { name, spec } = vendor
   const { label } = spec
-  const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type both ${label} development keys there.`
+  const { oldLibrary } = await withLibrary(repo, git, vendor)
+  const relay = `Run \`${useTest(name)}\` in your own terminal and type both ${label} development keys there.`
   const own = readLabSecrets(repo).some(s => s.name === CLERK_ENV.secret)
   const kovo = own
-    ? `The lab uses the ${label} keys already in ${LAB_ENV_FILE}; delete ${CLERK_ENV.secret} there to use the app's own keys or a ${label} development app Kovo creates instead.`
+    ? `The lab uses the ${label} keys already in ${LAB_ENV_FILE}; delete ${CLERK_ENV.secret} there to use the app's own keys`
+      + `${oldLibrary === null ? ` or a ${label} development app Kovo creates` : ''} instead.`
+    : oldLibrary !== null
+    ? `The next boot needs the user's own ${label} development keys, because the app's ${label} library is old (${oldLibrary}): it `
+      + "reads them in the app's local env files (such as .env.local). When they are not there, the user runs "
+      + `\`${useTest(name)}\` in their own terminal and types them.`
     : `The next boot uses the ${label} development keys in the app's local env files (such as .env.local); without any, Kovo creates ` +
-      `a ${label} development app for this lab (no ${label} account needed). To use other ${label} development keys, run \`kovo lab vendor ${name} --use test\` in your own terminal.`
-  const secret = await promptKey(`${label} secret key (sk_test_...; press Enter to use the app's own development keys, or an app Kovo creates): `)
-  if (secret.kind === 'no_tty' || (secret.kind === 'line' && secret.text.trim() === '')) return { kind: 'recorded', message: kovo }
+      `a ${label} development app for this lab (no ${label} account needed). To use other ${label} development keys, run \`${useTest(name)}\` in your own terminal.`
+  const orKovo = oldLibrary === null ? ', or an app Kovo creates' : ' from its local env files'
+  const secret = await promptKey(`${label} secret key (sk_test_...; press Enter to use the app's own development keys${orKovo}): `)
+  if (secret.kind === 'no_tty' || (secret.kind === 'line' && secret.text.trim() === '')) return { kind: 'chosen', keys: [], message: kovo }
   if (secret.kind !== 'line') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
   const secretKey = secret.text.trim()
   const shape = classifyVendorKey(spec, secretKey)
@@ -705,10 +389,9 @@ async function chooseOwnKeys(repo, name, spec, promptKey) {
   const publishableKey = publishable.kind === 'line' ? publishable.text.trim() : ''
   if (!publishableKey.startsWith('pk_test_') || clerkFrontendHost(publishableKey) === null)
     return { kind: 'needs_human', reason: `That is not a ${label} development publishable key (it starts with pk_test_). ${relay}` }
-  saveLabSecret(repo, CLERK_ENV.secret, secretKey)
-  saveLabSecret(repo, CLERK_ENV.publishable, publishableKey)
   return {
-    kind: 'recorded',
+    kind: 'chosen',
+    keys: [{ name: CLERK_ENV.secret, value: secretKey }, { name: CLERK_ENV.publishable, value: publishableKey }],
     message: `Your keys are in ${LAB_ENV_FILE} as ${CLERK_ENV.secret} and ${CLERK_ENV.publishable}, and the lab may reach ` +
       `${spec.hosts.join(', ')} and the Frontend API host the publishable key names.`,
   }
@@ -732,16 +415,24 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
       throw new CliError('Usage: kovo lab vendor <name> --use fake|test|off', { exitCode: 8 })
     const deps = { gitTopLevel, ...overrides }
     const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
-    const emit = labScopedEmit(plainEmit, lab)
+    const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
+    const emit = labCommandEmit(plainEmit, lab, { command: 'vendor', flags, positionals: positionals, folderFlag: '--repo' })
     const promptKey = deps.promptVendorKey ?? terminalKeyPrompt
-    const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey)
+    const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey, args => ctx.runner('git', args, {}))
     switch (chosen.kind) {
-      case 'recorded':
+      case 'recorded': {
+        vendorKeyCame(home, lab.repo, name, chosen.message)
+        const goesOn = !flags.json && agentWaits(home, 'vendor_key')
+        if (goesOn) return emit('ok', `${chosen.message} ${AGENT_GOES_ON}`)
         return emit('ok', chosen.message, {}, [remediation('Boot the lab again', 'kovo lab boot')])
-      case 'needs_human':
-        return emit('needs_human', chosen.reason, {}, [remediation('The user runs this in their own terminal',
-          `kovo lab vendor ${name} --use ${flags.use}`)])
+      }
+      case 'needs_human': {
+        const line = remediation('The user runs this in their own terminal', kovoCommand(['lab', 'vendor', name, '--use', flags.use]))
+        if (chosen.inTerminal === undefined || !flags.json) return emit('needs_human', chosen.reason, {}, [line])
+        askVendorKey(home, { repo: lab.repo, vendor: name, label: chosen.inTerminal })
+        const next = { kind: 'needs_human', step: 'lab_boot', command: WAIT_COMMAND }
+        return emit('needs_human', chosen.reason, { next }, [line, waitForKey('kovo lab boot --json', AFTER_TYPED_KEY)])
+      }
       case 'refused':
         return emit('error', chosen.reason, {}, [])
       default:
@@ -752,13 +443,13 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
 
 /**
  * Plain `kovo lab boot` in a terminal: ask each vendor question here before the boot, and record the answers.
- * @param {string} repo @param {{ write: (text: string) => unknown }} output
+ * @param {string} repo @param {{ write: (text: string) => unknown }} output @param {GitRunner} git
  */
-export async function askLabVendors(repo, output) {
-  const settled = await settleLabVendors(repo)
+export async function askLabVendors(repo, output, git) {
+  const settled = await settleLabVendors(repo, git)
   if (settled.kind !== 'ask') return
   for (const q of settled.questions) {
-    output.write(`${q.question}\n`)
+    output.write(`${personText(q.question)}\n`)
     const rl = createInterface({ input: process.stdin, output: process.stderr })
     const picks = q.options.map(o => o.use).join('/')
     const answer = (await rl.question(`${picks} [${q.recommended}]: `)).trim().toLowerCase() || q.recommended
@@ -768,7 +459,7 @@ export async function askLabVendors(repo, output) {
       output.write(`Nothing recorded for ${q.vendor}: answer one of ${picks}.\n`)
       continue
     }
-    const chosen = await chooseVendor(repo, q.vendor, option.use, terminalKeyPrompt)
-    output.write(`${chosen.kind === 'recorded' ? chosen.message : chosen.reason}\n`)
+    const chosen = await chooseVendor(repo, q.vendor, option.use, terminalKeyPrompt, git)
+    output.write(`${personText(chosen.kind === 'recorded' ? chosen.message : chosen.reason)}\n`)
   }
 }

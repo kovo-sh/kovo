@@ -48,7 +48,7 @@ import {
   resolvePageRequestReplay,
   type PageRequestReplay,
 } from '../src/server/verify/coding-prove/prove-page-request-replay.ts'
-import type { KovoPageRequest } from '../src/server/verify/coding-prove/prove-playwright-page-wrap.ts'
+import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import {
   ProveSandboxApiMisuseError,
   type ProveHttpRequest,
@@ -86,14 +86,17 @@ async function capturedRequest(
   roundId = 'round-a',
 ) {
   const body = spec.body ?? null
-  const request = {
+  const request: Pick<
+    PlaywrightRequest,
+    'headers' | 'method' | 'postData' | 'postDataBuffer' | 'resourceType' | 'url'
+  > = {
     url: () => spec.url ?? `${APP}/items/7`,
     method: () => spec.method ?? 'POST',
     headers: () => spec.headers ?? {},
     postData: () => spec.lossyText ?? (body === null ? null : body.toString('utf8')),
     postDataBuffer: () => (spec.lossyText === undefined ? body : null),
     resourceType: () => 'fetch',
-  } as unknown as PlaywrightRequest
+  }
   const page = { waitForRequest: async () => request } as unknown as PlaywrightLivePage
   const g: LivePageGuards = {
     scrub: t => t,
@@ -107,12 +110,19 @@ async function capturedRequest(
     latch: new LiveFailureLatch(),
   }
   const live = await liveWaitForRequest(page, () => true, undefined, g)
-  const view: KovoPageRequest = Object.freeze({ ...live })
+  const view: Awaited<ReturnType<KovoPage['waitForRequest']>> = Object.freeze({
+    ...live,
+    postDataJSON: () => null,
+  })
   registerPageRequestHandle(view, live, roundId)
   return view
 }
 
-const CTX = { roundId: 'round-a', allowedOrigins: [APP] }
+const CTX = {
+  roundId: 'round-a',
+  ...{ allowedOrigins: [APP], uncoveredOrigins: new Set<string>() },
+  release: () => undefined,
+}
 const failsClosed = (pattern: RegExp) => (err: unknown) =>
   err instanceof ProveSandboxApiMisuseError &&
   err.reasonCode === 'sandbox_api_misuse' &&
@@ -385,7 +395,7 @@ const PERSONA_VIEWS = [
 ] as const
 
 /**
- * `kovo.users` over a loopback server: the round's `kovo.http` sends every resolved replay as one real request (a
+ * `kovo.users` over a loopback server: the round's send makes every resolved replay as one real request (a
  * `multipart` carrier framed by the shared prove body builder), so a refusal's hop count is read off the wire.
  */
 async function wireUsers(t: TestContext, roundId: string) {
@@ -403,7 +413,12 @@ async function wireUsers(t: TestContext, roundId: string) {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     })
   })
-  const ctx = { roundId, allowedOrigins: [app.origin] }
+  const uncoveredOrigins = new Set<string>()
+  const ctx = {
+    roundId,
+    ...{ allowedOrigins: [app.origin], uncoveredOrigins },
+    release: () => undefined,
+  }
   const users = kovoUsersApi({
     personas: PERSONA_VIEWS,
     http: async (_persona, raw) => {
@@ -422,9 +437,10 @@ async function wireUsers(t: TestContext, roundId: string) {
       newPage: async () => assert.fail('unused'),
       pages: () => [],
       waitForPage: async () => assert.fail('unused'),
-      replayRequest: (input, init) => resolvePageRequestReplay(input, init, ctx),
+      replayRequest: (_persona, input, init) => resolvePageRequestReplay(input, init, ctx),
     },
     loginAs: async () => assert.fail('unused'),
+    freshSession: async () => assert.fail('unused'),
     disposable: () => assert.fail('unused'),
     disposableUser: () => undefined,
   })
@@ -775,10 +791,9 @@ async function prove(t: TestContext, twin: Twin, oracle: { mode: string; script:
 const FORMSET_DELETE = `
   const { owner, outsider } = kovo.users
   const canary = kovo.mint('victimCanary')
-  const created = await owner.fetch('/api/items', { method: 'POST', json: { title: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
-  kovo.bind({ beforeRead: await owner.fetch('/api/items/' + id) })
+  await kovo.control('beforeRead', () => owner.fetch('/api/items/' + id))
   const page = await owner.newPage()
   await page.goto('/forms/delete#' + id)
   await page.route('**/delete', r => r.abort())
@@ -788,8 +803,8 @@ const FORMSET_DELETE = `
   ])
   await page.close()
   await outsider.fetch('/items/new')
-  await kovo.diff({ probe: () => outsider.fetch(req) })
-  kovo.bind({ afterRead: await owner.fetch('/api/items/' + id) })
+  await kovo.probe(() => outsider.fetch(req))
+  await kovo.control('afterRead', () => owner.fetch('/api/items/' + id))
 `
 
 /**
@@ -799,8 +814,7 @@ const FORMSET_DELETE = `
 const SERVER_ACTION_READ = `
   const { owner, outsider } = kovo.users
   const canary = kovo.mint('victimCanary')
-  const created = await owner.fetch('/api/items', { method: 'POST', json: { title: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
   const page = await owner.newPage()
   await page.goto('/app#' + id)
@@ -811,7 +825,7 @@ const SERVER_ACTION_READ = `
   ])
   await page.close()
   await outsider.fetch('/items/new')
-  await kovo.diff({ probe: () => outsider.fetch(req) })
+  await kovo.probe(() => outsider.fetch(req))
   afterEach(() => owner.fetch(req))
 `
 
@@ -822,8 +836,7 @@ const SERVER_ACTION_READ = `
 const MULTIPART_UPLOAD_READ = `
   const { owner, outsider } = kovo.users
   const canary = kovo.mint('victimCanary')
-  const created = await owner.fetch('/api/items', { method: 'POST', json: { title: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => owner.fetch('/api/items', { method: 'POST', json: { title: canary } }))
   const { id } = await created.json()
   const page = await owner.newPage()
   await page.goto('/upload#' + id)
@@ -835,7 +848,7 @@ const MULTIPART_UPLOAD_READ = `
   await page.close()
   // Each persona's jar renders its own form token (the captured owner token part is stripped from every replay).
   for (const user of [owner, outsider]) await user.fetch('/items/new')
-  await kovo.diff({ probe: () => outsider.fetch(req) })
+  await kovo.probe(() => outsider.fetch(req))
   afterEach(() => owner.fetch(req))
 `
 
@@ -852,10 +865,10 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
     }
   })
 
-  it('TP-2: the formset delete replays with the outsider token and every hidden field; the vulnerable twin confirms', async t => {
+  it('TP-2: the formset delete replays with the outsider token and every hidden field; the vulnerable twin stays open', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { out, hits } = await prove(t, 'vulnerable', { mode: 'delete', script: FORMSET_DELETE })
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
     const probes = hits.filter(h => h.who === 'bob' && h.path.endsWith('/delete'))
     assert.ok(probes.length >= 1, JSON.stringify(hits))
     for (const p of probes) {
@@ -888,11 +901,11 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
       assert.equal(p.status, 403, JSON.stringify(p))
   })
 
-  it('TP-1: the Server Action replays exact framework bytes on both arms; the vulnerable twin confirms', async t => {
+  it('TP-1: the Server Action replays exact framework bytes on both arms; the vulnerable twin stays open', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { out, hits } = await prove(t, 'vulnerable', { mode: 'read', script: SERVER_ACTION_READ })
     const actions = hits.filter(h => h.method === 'POST' && /^\/items\/[^/]+$/.test(h.path))
-    assert.equal(out.confirmed, true, `${brief(out)} ${JSON.stringify(actions)}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${brief(out)} ${JSON.stringify(actions)}`)
     const bob = actions.filter(h => h.who === 'bob')
     assert.ok(bob.length >= 1 && actions.some(h => h.who === 'alice' && h.status === 200))
     for (const h of actions.filter(a => a.who !== null)) {
@@ -919,14 +932,14 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
     }
   })
 
-  it("TP-3: a multipart upload replays with the outsider's own token part and exact file bytes; the vulnerable twin confirms", async t => {
+  it("TP-3: a multipart upload replays with the outsider's own token part and exact file bytes; the vulnerable twin stays open", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { out, hits } = await prove(t, 'vulnerable', {
       mode: 'read',
       script: MULTIPART_UPLOAD_READ,
     })
     const uploads = hits.filter(h => h.method === 'POST' && h.path.endsWith('/attach'))
-    assert.equal(out.confirmed, true, `${brief(out)} ${JSON.stringify(uploads)}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${brief(out)} ${JSON.stringify(uploads)}`)
     const bob = uploads.filter(h => h.who === 'bob')
     assert.ok(bob.length >= 1, JSON.stringify(uploads))
     for (const h of bob) {
@@ -970,7 +983,7 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
   it("CT-2: forged and spread requests send 0 hops; csrf: 'omit' strips the owner token and sends none", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const script = (probe: string) =>
-      FORMSET_DELETE.replace('await kovo.diff({ probe: () => outsider.fetch(req) })', probe)
+      FORMSET_DELETE.replace('await kovo.probe(() => outsider.fetch(req))', probe)
     for (const forged of [
       `await outsider.fetch({ ...req })`,
       `await outsider.fetch({ url: () => req.url(), method: () => 'POST', headers: () => ({}), postData: () => null })`,
@@ -982,7 +995,7 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
     }
     const { hits } = await prove(t, 'vulnerable', {
       mode: 'delete',
-      script: script(`await kovo.diff({ probe: () => outsider.fetch(req, { csrf: 'omit' }) })`),
+      script: script(`await kovo.probe(() => outsider.fetch(req, { csrf: 'omit' }))`),
     })
     const omitted = hits.filter(h => h.who === 'bob' && h.path.endsWith('/delete'))
     assert.ok(omitted.length >= 1, JSON.stringify(hits))

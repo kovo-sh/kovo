@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { subscribe } from 'node:diagnostics_channel'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -14,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { main } from '../../scripts/synth-llm.ts'
+import { NO_ENGINE_HOST } from './sim-loopback-edge.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI = join(REPO, 'scripts/synth-llm.ts')
@@ -97,12 +99,15 @@ function early<T>(p: Promise<T>): Promise<T> {
   p.catch(() => undefined)
   return p
 }
+/** The engine every admitted container command of this process was sent to (the channel publishes synchronously). */
+const engineHosts = new Set<string | undefined>()
+subscribe('lab.sandbox_rule.allowlist_checked', () => engineHosts.add(process.env.DOCKER_HOST))
 const soakRun = early(cli(['soak', '--seeds', '3', '--seed', '40']))
 const replayRun = early(
   soakRun.catch(() => undefined).then(() => cli(['replay', '--repro', reproPath])),
 )
 const failoverRun = early(replayRun.catch(() => undefined).then(() => cli(['run', ...FAILOVER])))
-// The chain (~22s standalone, soak ~13s of it) starts at load, so a case awaiting it under 16-way gate load can
+// The chain (~7s standalone, soak ~5s of it) starts at load, so a case awaiting it under 16-way gate load can
 // outlive the default 25s case timeout; its cases get a budget just inside the 55s file budget (2x on CI, like
 // run-fast-tests.sh CI_TIMEOUT_SCALE).
 // @slow-budget-ok
@@ -143,6 +148,15 @@ test(
     writeFileSync(bad, '{"format":"other"}')
     assert.equal((await cli(['replay', '--repro', bad])).code, 2)
     assert.equal((await cli(['run', '--policy', 'nope'])).code, 2)
+  },
+)
+
+test(
+  "hermetic: no soak / replay / failover run asks the host's own container engine",
+  { timeout: CHAIN_BUDGET_MS },
+  async () => {
+    await Promise.all([soakRun, replayRun, failoverRun])
+    assert.deepEqual([...engineHosts], [NO_ENGINE_HOST])
   },
 )
 

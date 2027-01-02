@@ -5,7 +5,7 @@
   "description": "The owner's record embeds a failed sub-entry whose `item` is the canary itself. The cross-tenant read is refused in a 200 envelope that names the item the same way. A failed sub-entry of the owner reply owns no member on its own, so no record is served and it never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

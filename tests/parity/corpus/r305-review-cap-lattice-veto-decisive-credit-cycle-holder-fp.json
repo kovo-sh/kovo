@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/lattice-role-order.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

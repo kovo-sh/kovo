@@ -42,20 +42,33 @@ export interface Located {
   readonly node: Record<string, unknown>
 }
 
+/**
+ * One declared value with its `$ref` chain followed. `dangling`: the chain ends in a reference that resolves to nothing;
+ * `node` is the object holding it, so what is declared beside it can still be read, but never as all there is.
+ */
+export type Resolution =
+  | (Located & { readonly kind: 'resolved' | 'dangling' })
+  | { readonly kind: 'not_an_object' }
+
+/**
+ * Whether every input a declaration holds was read into a name. `partial`: a `$ref` resolves to nothing, an entry has no
+ * usable name or location, or a body names no key or may declare more at any depth, so an input may be missing.
+ */
+export type DeclaredParamRead = 'whole' | 'partial'
+
 /** `$ref` resolution of one declared document: follows references and records each distinct one that resolves to nothing. */
 export class RefResolver {
   readonly unresolved = new Set<string>()
 
-  /** `value` with its `$ref` chain followed; a reference that resolves to nothing yields the object holding it. */
-  resolve(doc: SpecDocument, value: unknown, depth = 0): Located | null {
+  resolve(doc: SpecDocument, value: unknown, depth = 0): Resolution {
     const node = asRecord(value)
-    if (!node) return null
-    if (typeof node.$ref !== 'string') return { doc, node }
+    if (!node) return { kind: 'not_an_object' }
+    if (typeof node.$ref !== 'string') return { kind: 'resolved', doc, node }
     const target = depth < 4 ? followRef(doc, node.$ref) : null
-    const resolved = target && this.resolve(target.doc, target.value, depth + 1)
-    if (resolved) return resolved
+    const end = target && this.resolve(target.doc, target.value, depth + 1)
+    if (end && end.kind !== 'not_an_object') return end
     this.unresolved.add(`${doc.source.kind === 'repo_file' ? doc.source.path : ''}\n${node.$ref}`)
-    return { doc, node }
+    return { kind: 'dangling', doc, node }
   }
 }
 

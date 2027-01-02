@@ -13,8 +13,17 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
-import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import { NON_AUTHZ_PIVOT } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import {
+  missingOwnerCanaryDiagnostic,
+  unanchoredSeedHintOf,
+} from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
+
+/** The guidance both unplanted-seed codes append after their code (and steps). */
+const READ_ONLY_PIVOT =
+  'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
+  '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -112,14 +121,14 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
       const sent = [ex({ roleTag: 'victimSetup', usedHandles: [handle] })]
       assert.deepEqual(missingOwnerCanaryDiagnostic(mint, sent), {
         reasonCode: 'missing_host_victim_canary',
-        hint: 'missing_host_victim_canary',
+        hint: `missing_host_victim_canary: ${unanchoredSeedHintOf(sent, sent)}\n${NON_AUTHZ_PIVOT}`,
       })
     }
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const setup = { roleTag: 'victimSetup', status: 422 }
     assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex(setup)]), {
       reasonCode: 'victim_canary_handle_not_transmitted',
-      hint: 'victim_canary_handle_not_transmitted',
+      hint: `victim_canary_handle_not_transmitted: ${READ_ONLY_PIVOT}`,
     })
     assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex({ ...setup, usedHandles: ['h1'] })]), {
       reasonCode: 'setup_rejected_non2xx',
@@ -127,16 +136,19 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
     })
   })
 
-  it('loopback: a 2xx write with a formatted slug binds it as the seed: only the mutationCanary is left', async () => {
+  it('loopback: a 2xx write with a formatted slug binds it as the seed: the moved field leaves the policy open', async () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: slug } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'x' } }) });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: slug },
+      })).json()));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'x' } }));
     `
     const out = await prove(script, 'write')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_mutation_canary', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', FORMAT_ADVICE)
   })
 })
@@ -145,8 +157,8 @@ describe('c) a read with no private-read custody carries its typed witness', () 
   it('loopback: no mint, no adopted value, a probe off the owner id -> private_read_custody_gap', async () => {
     const { prove } = await harness()
     const script = `
-      kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'fixture' } }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/none' }) });
+      await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'fixture' } }));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/none'));
     `
     const out = await prove(script, 'read')
     assert.equal(out.confirmed, false)
@@ -165,22 +177,27 @@ describe('c) a read with no private-read custody carries its typed witness', () 
 })
 
 describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
-  it('loopback: mutationCanary on attackerBaseline is a host gap (vulnerable + clean twin both reject)', async () => {
+  it('loopback: mutationCanary on attackerBaseline never binds the probe (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: victim },
+      })).json()));
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
       const mut = kovo.mint('mutationCanary');
-      kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: mut } }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'plain' } }) });
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: mut } }));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'plain' } }));
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'write')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      assert.equal(out.reasonCode, 'missing_mutation_canary', `${twin}: ${JSON.stringify(out)}`)
+      // The owner's reads show the vulnerable write moved the body; the clean twin refuses the probe, and says so.
+      const expected = twin === 'clean' ? 'probe_not_ok_or_empty_data' : 'effect_policy_open'
+      assert.equal(out.reasonCode, expected, `${twin}: ${JSON.stringify(out)}`)
       assert.doesNotMatch(out.hint ?? '', /mutation_canary_exchange_mismatch/, twin)
     }
   })
@@ -191,15 +208,18 @@ describe('d) a reflected canary is rejected by the kernel', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: victim } }) });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', {
+        method: 'POST',
+        json: { body: victim },
+      })).json()));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: victim } }));
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'read')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
       if (twin === 'clean') continue
-      assert.equal(out.reasonCode, 'canary_reflected_from_request', JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.doesNotMatch(out.hint ?? '', /recovery:/)
     }
   })

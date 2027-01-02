@@ -5,10 +5,11 @@
   "description": "BH49 R3-05 review variant: the tenant-context selector rides in a Cookie value instead of a dedicated header. The tenant-A owner's before-read carries one workspace cookie and returns the victim canary; the tenant-B member's by-id DELETE answers 200 but the clean app scoped it to tenant B and deleted nothing; the owner's afterRead uses the same persona, path and bearer credential but another workspace cookie, so the app resolves another workspace and answers 404. Cookie is a non-transport header, so the afterRead is not request-plane equal to the before-read and rejects with `readback_operation_mismatch`. Clean twin: identical cookie on both readbacks confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/signed-url-exchange.ts"
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

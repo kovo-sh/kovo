@@ -13,6 +13,7 @@ import type {
   RunWriteExchangeColumns,
 } from '../../core/ports/storage-boundary-ports.ts'
 import type { LabGateway, LabSignInProvider, LabVendorRoutes } from '../../../domain.ts'
+import { labGatewayOf } from '../../../domain.ts'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -117,13 +118,47 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
       .run()
   }
 
+  projectLabListedHosts(projectId: string): string[] {
+    const row = this.db
+      .select({ hosts: projects.labListedHosts })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .get()
+    return row?.hosts ?? []
+  }
+
+  setProjectLabListedHosts(projectId: string, hosts: readonly string[]): void {
+    this.db
+      .update(projects)
+      .set({ labListedHosts: [...hosts] })
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .run()
+  }
+
+  projectLabDataStores(projectId: string): string[] {
+    const row = this.db
+      .select({ places: projects.labDataStores })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .get()
+    return row?.places ?? []
+  }
+
+  setProjectLabDataStores(projectId: string, places: readonly string[]): void {
+    this.db
+      .update(projects)
+      .set({ labDataStores: [...places] })
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .run()
+  }
+
   projectLabGateway(projectId: string): LabGateway {
     const row = this.db
       .select({ gateway: projects.labGateway })
       .from(projects)
       .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
       .get()
-    return row?.gateway ?? { kind: 'none' }
+    return labGatewayOf(row?.gateway ?? { kind: 'none' })
   }
 
   setProjectLabGateway(projectId: string, gateway: LabGateway): void {

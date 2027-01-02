@@ -6,7 +6,7 @@
   "description": "Independent R3-05 review bypass variant for post-merge P0 pmr-3e50e5f4c9d6: same pre-seeded persona swap (member_a mints a share token, helper_a carries it on hop_2) but the junk parameter comes FIRST and its KEY (not value) is a lone percent-escaped byte that is not valid UTF-8 (`?%FF=1&token=<tok>`), mirrored on the same-credential denied ablation control (`?%FF=1`). The lenient URLSearchParams reading turned the key into U+FFFD and still saw one well-formed `token` key, so the ablation read the binding as live and hop_2 was exempt from actor_continuity (confirmed on 03aad72e42e). Through DecodedParamPlane the invalid-UTF-8 escape makes the whole plane unreadable regardless of position or key/value placement: the hop is never exempt, exclude-mode reads the query as lost, and the chain rejects at attacker_provenance / actor_continuity.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/self-role-grant.ts",
       "src/server/kernel/receipts/composite-receipt-2.ts",
       "src/server/kernel/receipts/composite-receipt-4.ts",

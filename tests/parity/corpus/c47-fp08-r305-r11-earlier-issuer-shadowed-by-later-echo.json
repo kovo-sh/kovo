@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review 11 near-miss pin (earliest issuer governs). A sibling worker earlier in the run (kernel `priorRunGrants`) recorded, in run-log order: the tenant-A owner reading the document, whose response carries a login-required share link (issuer), the tenant-B member redeeming that code through a neutral invite-accept endpoint (opaque 201, no victim data, no cookie), then the tenant-A owner listing the document's share links, which echoes the same code AFTER the redemption. The C47-FP08-11 ordering rule ignores the later echo for that hop, but the earlier owner-read issuer still precedes it, so the veto must hold: a refactor that keys each handle to its latest (or only one) victim issuer would let the post-redemption echo shadow the real issuer and confirm. The probe carries no handle. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

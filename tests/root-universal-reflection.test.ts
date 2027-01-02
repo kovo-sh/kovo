@@ -15,6 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue|stop now|wrap up/
@@ -33,21 +34,27 @@ function orchestrator(f: Facts) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 3, nonAuthz: 2 }),
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => f.spendUsd ?? 1.44,
+    mainPartMoney: () => moneyLeft(f.budgetUsd ?? 6, f.spendUsd ?? 1.44),
     elapsedSec: () => 310,
     counter: name => void counters.push(name),
   }
@@ -58,10 +65,10 @@ function orchestrator(f: Facts) {
       deadlineMs: secondsLeft === null ? undefined : NOW + secondsLeft * 1000,
       concurrencyTopology: { explicitOverride: 1 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -77,21 +84,23 @@ function orchestrator(f: Facts) {
   return { root, counters, finish }
 }
 
-const ACCEPTED = { kind: 'finished', disposition: 'verified', summary: 'done' } as const
+/** The model claims `verified`; only a host confirmation lets the run report it. */
+const accepted = (disposition: 'verified' | 'inconclusive') =>
+  ({ kind: 'finished', disposition, summary: 'done' }) as const
 
 describe('C49 6B (a)+(d) / C87 M2: no reflection, the first finish_scan is accepted', () => {
-  for (const [label, facts] of [
-    ['confirmed >= 1, runway left, an open tier-0 lead', { confirmed: 2 }],
-    ['confirmed = 0, runway left', { confirmed: 0 }],
-    ['unbounded budget, no deadline', { budgetUsd: 0, secondsLeft: null }],
+  for (const [label, facts, status] of [
+    ['confirmed >= 1, runway left, an open tier-0 lead', { confirmed: 2 }, 'verified'],
+    ['confirmed = 0, runway left', { confirmed: 0 }, 'inconclusive'],
+    ['unbounded budget, no deadline', { budgetUsd: 0, secondsLeft: null }, 'verified'],
   ] as const) {
     it(`accepts call #1: ${label}`, async () => {
       const { root, counters, finish } = orchestrator(facts)
-      assert.deepEqual(await finish(), ACCEPTED)
-      assert.equal(root.disposition, 'verified')
+      assert.deepEqual(await finish(), accepted(status))
+      assert.equal(root.disposition, status)
       assert.deepEqual(
         counters.filter(c => c.startsWith('root.finish.')),
-        ['root.finish.facts_plane_unbound', 'root.finish.verified'],
+        ['root.finish.facts_plane_unbound', `root.finish.${status}`],
       )
     })
   }
@@ -108,7 +117,7 @@ describe('C49 6B (b): the first call is accepted on an exhausted runway', () => 
   ] as const) {
     it(`accepts the first finish_scan at once: ${label}`, async () => {
       const { root, counters, finish } = orchestrator(facts)
-      assert.deepEqual(await finish(), ACCEPTED)
+      assert.deepEqual(await finish(), accepted('verified'))
       assert.equal(root.disposition, 'verified')
       assert.equal(counters.includes('root.finish.reflection'), false)
     })
@@ -120,7 +129,7 @@ describe('C49 6B (c): [host progress] reports the explicit remaining runway', ()
     const { root } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'left=$4.56 (76%) / 890s active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=5 (authz=3 non_authz=2) ' +
+      'left=$4.56 (76%) / 890s active_children=0 idle_worker_slots=0 max_children=0 proves_run=5 (authz=3 non_authz=2) ' +
         'confirmed=1 (authz=1 non_authz=0) anchored_dirs=0/0 ' +
         'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0',
     )

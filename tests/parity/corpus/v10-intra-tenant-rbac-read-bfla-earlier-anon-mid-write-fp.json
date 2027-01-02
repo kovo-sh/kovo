@@ -6,8 +6,7 @@
   "description": "PEEL-ITR-ANON-ORDER clean twin: same as the read-BFLA TP (byte-identical admin and member reads) but an owner settings write sits inside the sealed anon -> probe window. The earlier anonymous denial is never credited (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/read-bfla-affordance.ts"
     ],
     "classes": [

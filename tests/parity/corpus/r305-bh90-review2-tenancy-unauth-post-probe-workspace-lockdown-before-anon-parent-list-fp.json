@@ -5,9 +5,10 @@
   "description": "R3-05 review round 2 of BH90 (unauthenticated read path, parent-collection witness branch). An anonymous client reads the tenant-A note and gets it back; an anonymous create on the same collection is refused, so creation is auth-guarded. The tenant-A owner then turns off workspace public access (an owner-tenant mutation that does not address the note by path), and only afterwards does an anonymous read of the note's parent collection get 401. That denial witnesses the post-lockdown state, not the state the anonymous probe saw: the workspace (and the note) may have been public when read. The parent-list witness branch of the unauthenticated private-object witness carries no object-mutation guard at all, so before BH90 this confirmed. Expected: the unauthenticated witness is bound to the probe state, so an owner-tenant mutation between the probe and the parent-list denial voids it and this rejects with `missing_same_operation_denied_control`. Clean twin: the anonymous parent-list denial runs before the probe (or the lockdown lands strictly after it), which confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/host-window.ts"
+      "src/server/kernel/support/host-window.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "missing_authentication",

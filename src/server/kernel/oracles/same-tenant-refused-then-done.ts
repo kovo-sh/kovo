@@ -13,7 +13,7 @@
  *     link-follow read, an owner grant; in-flight straddles and pending `202` / job stub / unanswered earlier sends
  *     included) lies between `d` and the witness, so no sanctioned path or self-satisfiable precondition explains it;
  *  3. the effect holds: a same-tenant OTHER persona's substantive read of `d`'s own origin + path shows the canary at
- *     `d`'s key, and no response before `d` showed it;
+ *     `d`'s key, no response before `d` showed it, and that reader's later reads still do (`support/write-held.ts`);
  *  4. the host attests the transcript complete over the origin (broker quiescence: no sibling-worker write; no bound run
  *     fact log fails closed);
  *  5. the witness binds `d`'s origin, path and tenant, so no other route or resource counts.
@@ -80,7 +80,7 @@
  *     reader, would have lost the sibling as well;
  *  d. nothing else can have removed the target: between `secondPreRead` and `readbackId` no uncited exchange by anyone
  *     exists (a pending earlier send counts), and since the target's creation nobody sent any other state-changing
- *     request (one could have scheduled the removal);
+ *     request (one could have scheduled the removal); the target stays gone for that reader (`support/delete-held.ts`);
  *  e. strict order `siblingCreate < targetCreate < firstPreRead < secondPreRead < d < r < readback < siblingAfterRead`.
  * Reject codes reuse literals already classified in the reject lattice (`reject-codes/*`); `removal_readback` adds
  * `removal_sibling_underread`.
@@ -99,6 +99,7 @@ import {
   type JsonLeaf,
 } from '../support/bounded-json-walk.ts'
 import { isPageStore, pageStoreError, storeJsonOf } from '../support/html-store-readback.ts'
+import { segmentReadings } from '../invariants/impact-step-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
@@ -113,7 +114,9 @@ import {
   sealFactCustodyView,
   type FactCustodyView,
 } from '../support/scoped-capability-lattice.ts'
+import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
+import { canaryRowIdsOf, recreatesTarget, transcriptWriteHeld } from '../support/write-held.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
@@ -437,7 +440,21 @@ function canaryReadbackError(
   if (unreadableResponse(v, rb)) return 'object_response_unobserved'
   const seen = canaryKeys(rb.responseJson, canary)
   if (seen === null) return 'object_response_unobserved'
-  return seen.includes(sent[0]!) ? null : 'readback_marker_not_observed'
+  const shows = (x: Fx): boolean =>
+    !unreadableResponse(v, x) && canaryKeys(x.responseJson, canary)?.includes(sent[0]!) === true
+  const held =
+    seen.includes(sent[0]!) &&
+    transcriptWriteHeld({
+      exchanges: g.exchanges,
+      probe: d,
+      before: rb,
+      readback: rb,
+      targetId: null,
+      leakedRowIds: canaryRowIdsOf(rb, canary, sent[0]!),
+      controls: [],
+      stillShown: shows,
+    })
+  return held ? null : 'readback_marker_not_observed'
 }
 
 /**
@@ -626,18 +643,9 @@ function recordOf(leaf: JsonLeaf, all: readonly JsonLeaf[]) {
   const members = new Map(all.filter(inside).map(l => [l.path.slice(at.length), l.value]))
   return { at, collection: at.slice(0, open), members }
 }
-/** Raw and percent-decoded spellings of `segments` (an undecodable segment keeps its raw spelling only). */
-function spellings(segments: readonly string[]): ReadonlySet<string> {
-  const out = new Set<string>(segments)
-  for (const s of segments) {
-    try {
-      out.add(decodeURIComponent(s))
-    } catch {
-      out.add(s)
-    }
-  }
-  return out
-}
+/** Raw and percent-decoded spellings of `segments` (veto polarity: every reading of a broken escape). */
+const spellings = (segments: readonly string[]): ReadonlySet<string> =>
+  new Set(segments.flatMap(s => [s, ...segmentReadings(s, 'veto')]))
 /**
  * Condition C' over one response: both records at one collection position, and every member either record holds at a
  * dropped-segment value equal in the other (the alternate never dropped a persisted scope).
@@ -726,11 +734,17 @@ function scopeKeptError(d: Fx, read: Fx): string | null {
   const prefix = own.length > 0 && rs.length >= own.length && own.every((s, n) => s === rs[n])
   if (!(originGap(d, read) === null && prefix)) return 'read_route_scope_dropped'
   // A `;` path parameter (RFC 2396 §3.3) never hides a dot segment (`..;` climbs on servers that strip it).
-  const climbs = (s: string): boolean => {
+  const dots = (s: string): boolean => {
     const head = s.split(';')[0]!
-    return head === '.' || head === '..' || s.includes('/') || s.includes('\\')
+    return head === '.' || head === '..'
   }
-  if ([...spellings(rs.slice(own.length))].some(climbs)) return 'read_route_scope_dropped'
+  const parts = (s: string): readonly string[] => s.replaceAll('\\', '/').split('/')
+  // Beside a broken escape a decoded separator alone is text (`50%%2Foff`): there only a dot segment climbs.
+  const climbs = (segment: string): boolean =>
+    parts(segment).length > 1 ||
+    parts(segmentReadings(segment, 'credit')[0]).length > 1 ||
+    segmentReadings(segment, 'veto').some(s => parts(s).some(dots))
+  if (rs.slice(own.length).some(climbs)) return 'read_route_scope_dropped'
   const pairs = [...queryPairs(read.pathAndQuery)]
   const keys: string[] = []
   for (const p of queryPairs(d.pathAndQuery)) {
@@ -884,6 +898,16 @@ export type RefusedThenDoneRemoval = Readonly<{
 /** The one reject code this effect adds to the family's shared ones (`leads/reject-codes/rbac.ts` classifies it). */
 export type RefusedThenDoneRemovalRejectCode = 'removal_sibling_underread'
 const UNDERREAD: RefusedThenDoneRemovalRejectCode = 'removal_sibling_underread'
+/** Type-only: the family codes the same registry must classify beside it (it fails `tsc` on a gap). */
+export type RefusedThenDoneRoleRejectCode =
+  | 'capability_unlock_before_not_denied'
+  | 'capability_unlock_effect_unbound'
+  | 'invalid_privileged_control'
+  | 'missing_privileged_control'
+  | 'read_route_scope_dropped'
+  | 'readback_marker_not_observed'
+  | 'refused_write_echoed'
+  | 'write_only_route_unproven'
 
 /** The whole response text and every JSON reading of it, or `null`: cut, pre-parsed only, or a repeated key. */
 function wholeResponse(
@@ -1042,7 +1066,12 @@ function removalReadbackError(
     x => servesSibling(x) && !v.before(siblingAfter, x),
   ).length
   if (siblingViews < targetViews) return UNDERREAD
-  return removalWindowError(g, v, [d, target, second, after], arms)
+  const caused = removalWindowError(g, v, [d, target, second, after], arms)
+  if (caused) return caused
+  const recreates = (x: Fx): boolean => recreatesTarget(x, after, d, second)
+  return transcriptDeleteHeld({ exchanges: g.exchanges, readback: after, recreates })
+    ? null
+    : 'readback_marker_not_observed'
 }
 
 /** The host quiescence attestation covers the whole transcript (fact-graph seq integrity bracketing). */

@@ -5,7 +5,7 @@
   "description": "R3-05 independent review rejecting FP bypass pin for the veto-polarity Flight response sighting scan in `tenancy-context-swap.ts` (`sightsResponseValue`, read by `mintedOnFirstSight` and `timelineSightedValue`). Before the victim create `POST /api/records` returns `{record_code, title}`, an earlier `text/x-component` (Next.js Flight) response on the same owner (`POST /notes/preview`, chunked encoding with no `Content-Length`) is truncated mid length-prefixed `T` chunk (`0:[\"$@1\"]\\n1:T100,reserved `): its declared 256-byte chunk never completed, so the record code may have sat in the cut tail. Without Flight framing completeness checking, `rawPlanesSightValue` saw only the unhit prefix and `extractNextActionFlightData` returned `undefined` on truncation, causing `sightsResponseValue` to report unsighted and `evaluateTenancyCanary` to confirm. With `flightStreamUnobservable` (`readFlightRows` + `parseWireJsonText`), the truncated Flight frame fails closed as unobservable and rejects with `victim_object_binding_missing`. Clean twin (complete length-prefixed `T` chunk carrying an unrelated code) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

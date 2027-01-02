@@ -1,104 +1,16 @@
 /**
  * `kovo lab restore` of a lab with a Supabase stack (`packages/cli/src/lab-restore.mjs`): like a boot, it proves that the
  * stack refuses forged credentials and lists it in the result. A stack that accepts one is stopped, and a lab file that asks
- * for another stack than the recorded one is refused. Fake engine and temp dirs only (no Docker, no network).
+ * for another stack than the recorded one is refused. A boot stops a stack that accepts one too. Fake engine and temp dirs only (no Docker, no network).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { PUBLIC_CLI_DEFAULTS } from '../packages/cli/src/lab-supabase-checks.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
-import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
-
-const ADA = { email: 'ada@app-a.test', password: 'lab-ada' }
-const MANIFEST = { supabase: { accounts: [ADA] } }
-const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-
-/** A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0. */
-async function booted(t, manifest) {
-  const base = mkdtempSync(join(tmpdir(), 'kovo-supabase-restore-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
-  const repo = join(base, 'app-a')
-  mkdirSync(join(repo, '.kovo'), { recursive: true })
-  writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services:\n  web:\n    image: app-a\n')
-  const write = value => writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(value))
-  write(manifest)
-  const env = join(repo, '.kovo', '.env')
-  const secret = name =>
-    new RegExp(`^KOVO_SUPABASE_${name}=(.*)$`, 'm').exec(readFileSync(env, 'utf8'))?.[1] ?? ''
-  const model = {
-    name: labProjectName(repo),
-    services: { web: { image: 'app-a', expose: ['3000'], networks: { default: null } } },
-    networks: { default: { name: `${labProjectName(repo)}_default` } },
-  }
-  const state = { tamper: a => a, asked: 0, verbs: [], calls: [], steps: [] }
-  const engine = withEgressFakes({
-    kovoProject: 'kovo',
-    compose: async args => {
-      state.verbs.push(...['up', 'down'].filter(verb => args.includes(verb)))
-      if (args.includes('config')) return ok(JSON.stringify(model))
-      if (args.includes('ps'))
-        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
-      return ok()
-    },
-    docker: async (args, options) => {
-      const cmd = args.join(' ')
-      state.calls.push(cmd)
-      if (cmd.startsWith('ps -q --filter'))
-        return ok(cmd.endsWith('=supabase-db') ? 'db0001\n' : 'kovo0001\n')
-      if (args[0] === 'exec' && args.includes('db0001')) return databaseAnswer(args)
-      if (args[1] === '-i' && options?.input?.includes('"requests"')) {
-        const lab = {
-          jwtSecret: secret('JWT_SECRET'),
-          s3AccessKeyId: secret('S3_ACCESS_KEY_ID'),
-          s3SecretAccessKey: secret('S3_SECRET_ACCESS_KEY'),
-          account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
-          emailSignIn: true,
-        }
-        const answers = JSON.parse(gatewayStdout(lab, options.input))
-        return ok(JSON.stringify(answers.map(a => state.tamper(a, state.asked++))))
-      }
-      if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
-      if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
-      if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
-      return ok()
-    },
-  })
-  let now = 0
-  const clock = { now: () => now, sleep: async ms => void (now += ms) }
-  const home = join(base, 'home')
-  const ready = await labBoot(
-    { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
-    {
-      repo,
-      labRoot: repo,
-      composeFile: LAB_COMPOSE_FILE,
-      service: 'web',
-      port: 3000,
-      engine,
-      rpc: async name =>
-        name === 'createProject'
-          ? { id: '00000000-0000-4000-8000-0000000000eb' }
-          : name === 'workspaceData'
-            ? { projects: [] }
-            : { hosts: [] },
-      home,
-      env: {},
-      onProgress: () => {},
-    },
-  )
-  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
-  const restore = (tamper = a => a) => {
-    Object.assign(state, { tamper, asked: 0, verbs: [], calls: [], steps: [] })
-    return labRestore(clock, { repo, engine, home, onProgress: p => state.steps.push(p) })
-  }
-  return { ready, restore, state, write, env, secret }
-}
+import { booted, MANIFEST } from './helpers/lab-supabase-booted.mjs'
 
 test('a restart reruns the checks of a boot and lists the stack like one', async t => {
   const { ready, restore, state, env } = await booted(t, MANIFEST)
@@ -149,6 +61,25 @@ test('any forged credential that gets a 2xx fails the restart, and the lab is st
   assert.equal(dead.kind, 'failed', 'a stack that answers nothing proves nothing')
 })
 
+test('any forged credential that gets a 2xx fails the boot, and the lab is stopped', async t => {
+  const { boot, state } = await booted(t, MANIFEST)
+  const { credentialChecks } = await boot()
+  const gateway = credentialChecks.filter(c => c.service !== 'Supabase Postgres')
+  const controls = state.asked - gateway.length
+  for (const [i, check] of gateway.entries()) {
+    const failed = await boot((a, n) => (n === controls + i ? { ...a, status: 200 } : a))
+    assert.equal(failed.kind, 'failed', check.tried)
+    assert.ok(failed.hint.includes(check.tried), failed.hint)
+    assert.match(failed.hint, /Kovo stopped the lab; the data in its volumes stays\. Nothing/)
+    assert.deepEqual(state.verbs, ['up', 'down'])
+  }
+  // No clear answer: the lab goes on, and its logs say why.
+  const dead = await boot(a => ({ ...a, status: 0 }))
+  assert.equal(dead.kind, 'failed')
+  assert.match(dead.hint, /What runs of the lab goes on running \(web\)/)
+  assert.deepEqual(state.verbs, ['up'])
+})
+
 test("a public default of the Supabase CLI put into the lab's secrets is replaced before the restart", async t => {
   const { restore, env, secret } = await booted(t, MANIFEST)
   const { jwtSecret } = PUBLIC_CLI_DEFAULTS
@@ -163,6 +94,7 @@ test('a lab file that asks for another stack than the recorded one is refused be
   for (const manifest of [
     {},
     changed({ auth: { enableSignup: false } }),
+    changed({ auth: { legacyJwtSecret: true } }),
     changed({ storage: { buckets: { a: { public: true } } } }),
   ]) {
     write(manifest)
@@ -182,6 +114,108 @@ test('a lab file that asks for another stack than the recorded one is refused be
   assert.match((await restore()).hint, /set 15 or 17/)
   write(MANIFEST)
   assert.equal((await restore()).kind, 'ready')
+})
+
+const SQL = {
+  'supabase/baseline.sql': '',
+  'supabase/other.sql': '',
+  ...Object.fromEntries(
+    ['001', '002', '003', '004'].map(v => [`supabase/migrations/${v}_x.sql`, '']),
+  ),
+}
+const fromSql = more => ({
+  supabase: {
+    ...MANIFEST.supabase,
+    ...{ schemaFiles: ['baseline.sql'], migrationsAfter: '001', skipMigrations: ['003'] },
+    ...more,
+  },
+})
+/** Settings the services get as arguments, folders or an image, which no variable of theirs shows. */
+const OTHER_SQL = {
+  schemaFiles: fromSql({ schemaFiles: ['other.sql'] }),
+  migrationsAfter: fromSql({ migrationsAfter: '002' }),
+  skipMigrations: fromSql({ skipMigrations: ['004'] }),
+  'skipMigrations, taken out': fromSql({ skipMigrations: [] }),
+  seed: fromSql({ seed: ['other.sql'] }),
+  postgres: fromSql({ postgres: 15 }),
+}
+/** The record as a Kovo wrote it that had no label for the whole block. */
+function makeOlder({ home, repo }) {
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  const override = record.restore.override.replace(
+    /,"sh\.kovo\.lab-supabase-block":"[0-9a-f]{64}"/,
+    '',
+  )
+  writeLabRecord(home, project, { ...record, restore: { ...record.restore, override } })
+  return record.restore.override !== override
+}
+
+for (const older of [false, true]) {
+  const by = older ? 'an older Kovo' : 'this Kovo'
+
+  test(`a restart of a lab ${by} booted refuses each changed setting of its SQL, and runs an unchanged one`, async t => {
+    const pc = await booted(t, fromSql(), undefined, undefined, SQL)
+    assert.ok(!older || makeOlder(pc))
+    for (const [name, manifest] of Object.entries(OTHER_SQL)) {
+      pc.write(manifest)
+      const refused = await pc.restore()
+      assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'], name)
+      assert.match(
+        refused.hint,
+        /`supabase` in \.kovo\/lab\.json changed since .* `kovo lab boot --json`/,
+        name,
+      )
+      assert.deepEqual(pc.state.verbs, [], name)
+    }
+    pc.write(fromSql())
+    const again = await pc.restore()
+    assert.equal(again.kind, 'ready', JSON.stringify(again))
+    assert.deepEqual(again.vendors, pc.ready.vendors)
+  })
+}
+
+test('after an update of Kovo that changes the stack, a restart asks for a boot and does not blame the lab file', async t => {
+  const { home, repo, restore, boot, state } = await booted(t, MANIFEST)
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  const override = record.restore.override.replace(
+    /("sh\.kovo\.lab-supabase-settings":")[0-9a-f]{64}/,
+    `$1${'0'.repeat(64)}`,
+  )
+  assert.notEqual(override, record.restore.override)
+  writeLabRecord(home, project, { ...record, restore: { ...record.restore, override } })
+  const refused = await restore()
+  assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'])
+  assert.doesNotMatch(refused.hint, /lab\.json changed/)
+  assert.match(refused.hint, /Kovo was updated.*keeps the data.*`kovo lab boot --json`/)
+  assert.deepEqual(state.verbs, [])
+  assert.equal((await boot()).kind, 'ready')
+  assert.deepEqual(state.verbs, ['up'], 'a boot takes nothing down')
+  assert.equal((await restore()).kind, 'ready')
+})
+
+test('a restart does not mind the order of the keys, nor a migration added since, which only a boot applies', async t => {
+  const { write, restore, repo } = await booted(t, fromSql(), undefined, undefined, SQL)
+  write({ supabase: Object.fromEntries(Object.entries(fromSql().supabase).reverse()) })
+  assert.equal((await restore()).kind, 'ready')
+  writeFileSync(join(repo, 'supabase/migrations/005_x.sql'), '')
+  assert.equal((await restore()).kind, 'ready')
+})
+
+test('for a lab of an older Kovo a changed list of migrations may be a changed setting, and the answer says so', async t => {
+  const pc = await booted(t, fromSql(), undefined, undefined, SQL)
+  assert.ok(makeOlder(pc))
+  const added = join(pc.repo, 'supabase/migrations/005_x.sql')
+  writeFileSync(added, '')
+  const refused = await pc.restore()
+  assert.equal(refused.kind, 'failed')
+  assert.match(
+    refused.hint,
+    /or the list of its migration and seed files did \(an older Kovo booted it/,
+  )
+  rmSync(added)
+  assert.equal((await pc.restore()).kind, 'ready')
 })
 
 test('a lab without Supabase restarts as before, and one turned on since is refused', async t => {

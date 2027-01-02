@@ -5,14 +5,16 @@
  * `session-snapshot-*.ts` and `vault-scope-anchors.ts`; every symbol is re-exported here so importers keep using this module.
  */
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import type {
+  LabGateway,
   PersonaLoginConfig, PersonaPrivilege, PublicPersona, createPersona, deletePersona, updatePersona,
 } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter, type PersonaPlantedRow } from '../../../domain.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { loadKeyring, type KeyringLoad } from '../../core/result/stage-result.ts'
 import { readPersonaExtraHeadersFile, writePersonaExtraHeadersFile } from './persona-extra-headers.ts'
 import {
@@ -25,6 +27,7 @@ import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCa
 import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
 import * as principalFile from './persona-principal-sidecar.ts'
 import { assertOriginsWithinProjectScope } from './vault-scope-anchors.ts'
+import { projectLabGateway } from './lab-gateway.ts'
 import { withAdmittedSignInOrigins } from './lab-sign-in-providers.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -38,6 +41,8 @@ import {
   readSessionFileState,
 } from './vault-credential-files.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
+import { withPublicClientKeysLabeled } from './declared-client-keys.ts'
+import { credentialFilesAt, withNewCredential } from './vault-new-credential.ts'
 import { mergeEditedLoginConfig } from './vault-login-config-merge.ts'
 import { assertRefreshUrlInScope } from './vault-refresh-url.ts'
 import { readRetiredPersonaNeedles, removeRetiredPersonaNeedles, writeRetiredPersonaNeedles } from './vault-retired-needles.ts'
@@ -46,7 +51,7 @@ import { captureSecrets, scopeToPersona } from './session-snapshot-scope.ts'
 import {
   commitCapturedSession, dropMintedSession, readPersonaCapture, sessionPathOf,
 } from './session-snapshot-store.ts'
-import { discardCredentialFiles, moveSidecarsOnRotate, unlinkCredentialFiles } from '../../core/ports/persona-sidecars.ts'
+import { moveSidecarsOnRotate, unlinkCredentialFiles } from '../../core/ports/persona-sidecars.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 export type {
@@ -111,15 +116,14 @@ export function createProjectPersona(
   routingHeaders?: HeaderBag,
   plantedRows: readonly PersonaPlantedRow[] = [],
 ): { id: string; handle: string } {
-  return storage.operate(input, () => {
+  return withNewCredential(storage, fresh => storage.operate(input, () => {
     const project = storage.project(input.projectId)
     // Fail fast before any credential write: an out-of-scope origin would otherwise fail every run as opaque auth.
     assertOriginsWithinProjectScope(storage, project.id, input.originAllowlist)
     const dir = kovoCredentialsDir(storage.directory)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
-    const credentialId = 'persona-' + randomUUID()
-    const path = join(dir, credentialId)
+    const { credentialId, path } = fresh
 
     let canaryMarkers = [...input.canaryMarkers]
     let fileBody: string
@@ -176,8 +180,7 @@ export function createProjectPersona(
 
     const headerTemplates = input.authKind === 'login' ? loginHeaderTemplates(extraHeaders) : (extraHeaders ?? undefined)
     const routing = normalizePersonaRoutingHeaders(routingHeaders, input, headerTemplates)
-    writeFileSync(path, fileBody, { mode: 0o600, flag: 'wx' })
-    chmodSync(path, 0o600)
+    writeFileDurable(path, fileBody)
     writePersonaExtraHeadersFile(path, headerTemplates)
     writePersonaRoutingHeadersFile(path, routing)
     writePersonaPlantedRowsFile(path, plantedRows)
@@ -186,32 +189,28 @@ export function createProjectPersona(
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
     if (initialCapture) seedCapturedSession(path, initialCapture, dedupedAllowlist)
     const personaId = randomUUID()
-    try {
-      storage.boundaryRows.insertPersona({
-        id: personaId,
-        projectId: project.id,
-        handle: input.handle,
-        roleLabel: input.roleLabel,
-        tenantRef: input.tenantRef ?? null,
-        parentTenantRef: input.parentTenantRef ?? null,
-        platformScope: input.platformScope ?? false,
-        privilege: input.privilege ?? null,
-        entitlement: null,
-        verifyPath: input.verifyPath || null,
-        verifyRequest: null,
-        signInCheck: null,
-        originAllowlist: dedupedAllowlist,
-        authKind: input.authKind,
-        headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
-        loginConfig: storedLoginConfig,
-        credentialId,
-        canaryMarkers,
-        createdAt: Date.now(),
-      })
-    } catch (error) {
-      discardCredentialFiles(path)
-      throw error
-    }
+    storage.boundaryRows.insertPersona({
+      id: personaId,
+      projectId: project.id,
+      handle: input.handle,
+      roleLabel: input.roleLabel,
+      tenantRef: input.tenantRef ?? null,
+      parentTenantRef: input.parentTenantRef ?? null,
+      platformScope: input.platformScope ?? false,
+      privilege: input.privilege ?? null,
+      entitlement: null,
+      verifyPath: input.verifyPath || null,
+      verifyRequest: null,
+      signInCheck: null,
+      originAllowlist: dedupedAllowlist,
+      authKind: input.authKind,
+      headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
+      loginConfig: storedLoginConfig,
+      credentialId,
+      canaryMarkers,
+      createdAt: Date.now(),
+    })
+    fresh.keep()
     storage.event(null, 'persona.created', `Registered persona ${input.handle}.`, {
       projectId: project.id,
       personaId,
@@ -221,7 +220,7 @@ export function createProjectPersona(
       origins: input.originAllowlist,
     })
     return { id: personaId, handle: input.handle }
-  })
+  }, { durable: true }))
 }
 
 /** Workspace- and project-scoped `personas` row lookup (custody owns every persona row read/write). */
@@ -271,7 +270,7 @@ function snapshotNeedlesForApprovingRuns(storage: Store, projectId: string, pers
 }
 
 export function updateProjectPersona(storage: Store, input: z.output<typeof updatePersona>): { id: string; handle: string } {
-  return storage.operate(input, () => {
+  return withNewCredential(storage, fresh => storage.operate(input, () => {
     storage.project(input.projectId)
     const existing = findProjectPersonaRow(storage, input.projectId, input.personaId)
     if (!existing) throw new Error('Persona not found.')
@@ -369,45 +368,44 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     let rotatedPath: string | null = null
 
     if (newFileBody !== null) {
-      nextCredentialId = 'persona-' + randomUUID()
-      rotatedPath = join(dir, nextCredentialId)
-      writeFileSync(rotatedPath, newFileBody, { mode: 0o600, flag: 'wx' })
-      chmodSync(rotatedPath, 0o600)
+      nextCredentialId = fresh.credentialId
+      rotatedPath = fresh.path
+      writeFileDurable(rotatedPath, newFileBody)
     }
     const nextBasePath = rotatedPath ?? oldBasePath
 
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
-    try {
-      if (retiredNeedles) writeRetiredPersonaNeedles(nextBasePath, retiredNeedles)
-      updateProjectPersonaRow(storage, input.projectId, existing.id, {
-        roleLabel: input.roleLabel,
-        tenantRef: input.tenantRef !== undefined ? (input.tenantRef ?? null) : existing.tenantRef,
-        parentTenantRef: input.parentTenantRef !== undefined ? (input.parentTenantRef ?? null) : existing.parentTenantRef,
-        platformScope: input.platformScope ?? existing.platformScope,
-        privilege: input.privilege !== undefined ? (input.privilege ?? null) : existing.privilege,
-        originAllowlist: dedupedAllowlist,
-        authKind: input.authKind,
-        headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
-        ...(input.authKind === 'login' ? { verifyPath: null } : {}),
-        verifyRequest: null,
-        signInCheck: null, // like the cached session below: an edited account has not signed in yet
-        loginConfig: storedLoginConfig,
-        credentialId: nextCredentialId,
-        canaryMarkers,
-      })
-      if (rotatedPath) moveSidecarsOnRotate(oldBasePath, rotatedPath)
-      const custodyPatch = { lifecycle: input.lifecycle, custody: input.custody }
-      lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, custodyPatch)
-    } catch (error) {
-      if (rotatedPath) discardCredentialFiles(rotatedPath)
-      throw error
-    }
+    if (retiredNeedles) writeRetiredPersonaNeedles(nextBasePath, retiredNeedles)
+    updateProjectPersonaRow(storage, input.projectId, existing.id, {
+      roleLabel: input.roleLabel,
+      tenantRef: input.tenantRef !== undefined ? (input.tenantRef ?? null) : existing.tenantRef,
+      parentTenantRef: input.parentTenantRef !== undefined ? (input.parentTenantRef ?? null) : existing.parentTenantRef,
+      platformScope: input.platformScope ?? existing.platformScope,
+      privilege: input.privilege !== undefined ? (input.privilege ?? null) : existing.privilege,
+      originAllowlist: dedupedAllowlist,
+      authKind: input.authKind,
+      headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
+      ...(input.authKind === 'login' ? { verifyPath: null } : {}),
+      verifyRequest: null,
+      signInCheck: null, // like the cached session below: an edited account has not signed in yet
+      loginConfig: storedLoginConfig,
+      credentialId: nextCredentialId,
+      canaryMarkers,
+    })
+    if (rotatedPath) moveSidecarsOnRotate(oldBasePath, rotatedPath)
+    const custodyPatch = { lifecycle: input.lifecycle, custody: input.custody }
+    lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, custodyPatch)
 
     if (!retiredNeedles) removeRetiredPersonaNeedles(nextBasePath)
     // Invalidate any cached minted session when credentials or login config are updated; a rotation drops it with the
     // old credential, after the new one holds everything it keeps.
-    if (rotatedPath) discardCredentialFiles(oldBasePath)
-    else dropMintedSession(oldBasePath)
+    if (rotatedPath) {
+      const { filesToRemove } = storage.session
+      const old = credentialFilesAt(oldBasePath)
+      fresh.keep()
+      filesToRemove.add(old)
+      storage.afterCommit(() => void filesToRemove.remove(old))
+    } else dropMintedSession(oldBasePath)
     if (nextCapture && rotatedPath) seedCapturedSession(rotatedPath, nextCapture, dedupedAllowlist)
 
     storage.event(null, 'persona.updated', `Updated persona ${existing.handle}.`, {
@@ -420,7 +418,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       credentialRotated: Boolean(rotatedPath),
     })
     return { id: existing.id, handle: existing.handle }
-  })
+  }, { durable: true }))
 }
 
 export interface CreateBrowserSessionPersonaInput {
@@ -569,7 +567,8 @@ export function loadRunPersonaKeyring(
 ): KeyringLoad<NamedSecret> {
   return loadKeyring('persona_secrets', () => {
     const everApprovedIds = storage.boundaryRows.runKeyringPersonaIds(run.id)
-    const resolved = resolveRunPersonas(storage, run.projectId, everApprovedIds)
+    // Needles only: nothing is sent, so no rule of the lab's gateway is read.
+    const resolved = resolvePersonasFor(storage, run.projectId, everApprovedIds, { kind: 'none' })
     const resolvedIds = new Set([...resolved.values()].map(persona => persona.id))
     const missing = everApprovedIds.filter(id => !resolvedIds.has(id))
     if (missing.length > 0) {
@@ -580,6 +579,16 @@ export function loadRunPersonaKeyring(
 }
 
 export function resolveRunPersonas(storage: Store, projectId: string, approvedPersonaIds: readonly string[]): Map<string, ResolvedPersona> {
+  if (!approvedPersonaIds.length) return new Map()
+  return resolvePersonasFor(storage, projectId, approvedPersonaIds, projectLabGateway(storage, projectId))
+}
+
+function resolvePersonasFor(
+  storage: Store,
+  projectId: string,
+  approvedPersonaIds: readonly string[],
+  gateway: LabGateway,
+): Map<string, ResolvedPersona> {
   const allowed = new Set(approvedPersonaIds)
   const map = new Map<string, ResolvedPersona>()
   if (!allowed.size) return map
@@ -593,9 +602,12 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
     const routing = readPersonaRoutingHeadersFile(path, row)
     const plantedRows = readPersonaPlantedRowsFile(path, row.canaryMarkers)
     const sidecars = {
+      ...(gateway.kind === 'gateway' ? { labGateway: gateway } : {}),
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
       ...(routing.kind === 'declared' ? { routingHeaders: routing.headers } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
+      ...(row.verifyPath ? { verifyPath: row.verifyPath } : {}),
+      ...(row.verifyRequest ? { verifyRequest: row.verifyRequest } : {}),
       ...lifecycleFile.readPersonaLifecycleFile(path),
       ...(row.authKind !== 'login' ? principalFile.readPersonaPrincipalFile(path) : {}),
     }
@@ -743,7 +755,7 @@ export function buildPersonaSecretNeedles(
       refreshFromDisk: options.refreshFromDisk,
     })
   }
-  return builder.build()
+  return withPublicClientKeysLabeled(builder.build(), resolved.values())
 }
 
 export function personaSecrets(resolved: ReadonlyMap<string, ResolvedPersona>): NamedSecret[] {

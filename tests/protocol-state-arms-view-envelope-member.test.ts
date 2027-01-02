@@ -1,6 +1,6 @@
 /**
  * R3-05 P0 kernel-r305-qa-207-leak7-p0-dab4bdb5ac06-p0-ada830ccc2 (protocol-state family, veto polarity):
- * `failureServesPartialData` dropped any top-level member named `extensions` or `details` and read a wrapped
+ * the partial-data reading dropped any top-level member named `extensions` or `details` and read a wrapped
  * failure-flagged item whose result is scalar-only as dataless. `sealedControlAccepted` then read an earlier own-session
  * whole-`200` step-up batch as refused, the `step_up_bypass` `grace_window_open` opener veto skipped it, and the
  * factor-less probe confirmed. No member name is reserved metadata in every protocol, and a wrapped item carrying
@@ -21,7 +21,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { failureServesPartialData } from '../src/server/kernel/support/protocol-state-arms-view.ts'
+import { readEnvelope } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 
 interface Pin {
   readonly id: string
@@ -75,7 +75,7 @@ describe('a whole-200 failure envelope with a data-bearing member is no whole re
       { errors: [{ index: 0 }], results: [{ result: null, error: 'warn' }] },
       { errors: [{ index: 0 }], results: { ok: false, message: 'refused' } },
     ])
-      assert.equal(failureServesPartialData(body), true, JSON.stringify(body))
+      assert.equal(readEnvelope(body) === 'partial_data', true, JSON.stringify(body))
   })
 
   test('reader: a wrapped all-failure batch and an empty wrapped batch serve no partial data', () => {
@@ -86,7 +86,7 @@ describe('a whole-200 failure envelope with a data-bearing member is no whole re
       { ok: false, results: [] },
       { error: 'x', code: 403, message: 'refused' },
     ])
-      assert.equal(failureServesPartialData(body), false, JSON.stringify(body))
+      assert.equal(readEnvelope(body) === 'partial_data', false, JSON.stringify(body))
   })
 
   test('helpers: a data-bearing member beside the failure is neither a refusal nor a denial', () => {

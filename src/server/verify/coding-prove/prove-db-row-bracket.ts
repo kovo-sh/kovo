@@ -2,7 +2,7 @@
  * DJ-DBDIFF S2: the host's DB row-diff bracket around a tenancy write / delete probe (`layer: verify`). With a bound
  * lab DB snapshot port (`core.dbSnapshots`), a proof round's `role: 'probe'` hop that addresses exactly ONE row the
  * host DB-planted for another principal (a sealed `seedRows` custody row whose primary key the kernel's own
- * row-address judge reads on the probe request: `probeAddressSlot`) is bracketed on the round's one host counter
+ * row-address judge reads on the probe request: `prove-db-target-binding.ts`) is bracketed on the round's one host counter
  * (DJ-DB-OWNERSHIP-PLANE S2: the scope is live, `buildLiveDbBracketScope`: planted rows plus freshly HTTP-created rows
  * located by their round canary, each capture resolving custody against every round persona's live identity):
  *   `s0PreControl` < the round's pre-probe controls < `s1PreProbe` < probe < `s2PostProbe` < `s3Persist`.
@@ -22,8 +22,8 @@
  * `CrossTenantDbBracketRequest` carrying
  * `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
  * D3: a hop addressing no claimed row may still address a PRE-SEEDED one (never planted, no canary): it is bracketed only
- * when the live DB proves it one other-tenant persona's alone and links the actor to it nowhere (`preSeededTargetOf`,
- * `prove-db-preseeded-target.ts`), and every read of its bracket rides the ONE database it was located in.
+ * when the live DB proves it one other-tenant persona's alone and links the actor to it nowhere (`preSeededTargetOf`),
+ * and every read of its bracket rides the ONE database it was located in.
  * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing. A
  * `read` tenancy round opens the read bracket instead (`prove-db-read-bracket.ts`).
  */
@@ -55,14 +55,17 @@ import {
   type CounterSink,
   type PreProbeHop,
 } from './choreography/control-arm-builders.ts'
-import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
+import {
+  derivePersonaTenancy,
+  type TenancyCustodyMiss,
+} from './support/prove-exchange-custody-leaves.ts'
+import { isWireRefusedWrite } from './support/wire-reading.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   actorUnresolved,
   buildLiveDbBracketScope,
   dbBracketRequestOf,
   exchangesBetween,
-  hopRequestValues,
   liveRowGrantPremiseOf,
   locatedTargetsOf,
   norm,
@@ -70,8 +73,8 @@ import {
   originQuiesceOf,
   signRoundDbRead,
   sealedRoundLedgerOf,
+  type SealedRoundLedger,
   swapTargetSlot,
-  type LocatedTarget,
 } from './prove-db-bracket-scope.ts'
 import {
   boundSnapshotPort,
@@ -79,21 +82,15 @@ import {
   snapshotPortOn,
 } from './prove-db-universe-port.ts'
 import {
+  bracketReadOf,
   selectDischargingPeer,
   captureOn,
   discoverPeerRow,
   liveOwnedRowsOf,
   peerRowOf,
-  writeSlotOf,
-  type BracketAddress,
 } from './prove-db-bracket-peer.ts'
-import {
-  hopAddressesOf,
-  preSeededTargetOf,
-  type AddressingHop,
-} from './prove-db-preseeded-target.ts'
-import { bracketPlantOf } from './prove-db-bracket-plant.ts'
-import { foreignTargetOf } from './prove-db-bracket-target.ts'
+import { httpCanaryPlaneSettles, isReplayCreditable } from './prove-db-peer-deferral.ts'
+import { resolveTargetBinding } from './prove-db-target-binding.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -109,6 +106,7 @@ import {
   checkAutoReplayDbDiffWindow,
   presentRowOf,
   type AutoReplayAuthorship,
+  type AutoReplayDbDiffWindowAdmission,
 } from './wire-replay-custody.ts'
 
 const PHASES = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist'] as const
@@ -157,35 +155,6 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
     default:
       return assertNever(phase, 'DbBracketPhase')
   }
-}
-
-/**
- * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
- * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
- * (`probeAddressSlot`), or (Rule E, `bodyValueAddressSlot`) as its ONE whole value leaf beside no other object, or (G2) a small integer key on exactly ONE decoded terminal request-target
- * slot (`smallIntAddressSlot`): the kernel credits a small-int write only on the probe's own mutation canary's changed
- * cell or (KU-1) on the peer command-transition window every write bracket reads (`sendPeerTransitionWindow`). G4: the address is disambiguated against EVERY planted row before the actor's own
- * rows are set aside, so a key the actor's row of another table shares (principal_a's `tasks/<k>` beside principal_b's
- * `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails closed instead of cross-binding
- * to principal_b's row. A nested route naming several rows of one owner addresses their one declared-FK child
- * (`foreignTargetOf`, `prove-db-bracket-target.ts`).
- */
-async function bracketTargetOf(
-  core: ProveHostCore,
-  state: RoundState,
-  targets: readonly DbRowTarget[],
-  located: readonly LocatedTarget[],
-  hop: AddressingHop,
-  signal: AbortSignal,
-): Promise<BracketAddress | null> {
-  const values = hopRequestValues(hop)
-  if (values === null) return null
-  const addressed = hopAddressesOf(hop, values)
-  const hits = targets.filter(t => addressed(t.pk))
-  const target = await foreignTargetOf(core, state, { hits, targets, located }, hop, signal)
-  if (target === null) return null
-  // A small integer key is only ever addressed on the request target (`smallIntAddressSlot`).
-  return { target, slot: writeSlotOf(values, target.pk)?.kind ?? 'target' }
 }
 
 /**
@@ -273,7 +242,7 @@ function bracketReadContextOf(state: RoundState, scope: DbBracketScope): DbBrack
   for (const { fact } of state.dbRowSnapshots.snapshots)
     for (const row of fact.capture.kind === 'complete' ? fact.capture.rows : [])
       if (row.presence === 'present') seen.set(JSON.stringify([row.table, row.pk]), row)
-  return { ...scope.ownership, lastPresent: [...seen.values()] }
+  return bracketReadOf(scope, state.dbRowSnapshots.snapshots[0], [...seen.values()])
 }
 
 /**
@@ -372,11 +341,11 @@ function supersededScopeOf(
 /**
  * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
  * anonymous replay and its third-tenant peer replay (G1: the authenticated non-entitled outsider the kernel requires;
- * each adopted when an arm already sent that demand), then `s1PreProbe`. P27-KU1: an untagged authenticated write the
- * script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
+ * each adopted when an arm already sent that demand; no peer when `httpCanaryPlaneSettles`, unless the round is replayed for it), then `s1PreProbe`.
+ * P27-KU1: an untagged authenticated write the script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
- * planted, located or pre-seeded (`preSeededTargetOf`) row, or one whose table gives no third-tenant peer a row
+ * planted, located or pre-seeded row (`resolveTargetBinding`), or one whose table gives no third-tenant peer a row
  * (`selectDischargingPeer`: the kernel's required outsider), only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
@@ -415,29 +384,17 @@ export async function bracketDbRowPreWindow(
         located.map(l => l.target),
       )
     : null
-  const preSeeded =
-    claimed === null ? null : await preSeededTargetOf(core, state, hop, claimed, signal)
-  const rows =
-    claimed === null || preSeeded === null
-      ? (claimed?.targets ?? [])
-      : [...claimed.targets, preSeeded.target]
-  // The address is judged against every claimed row, whichever database holds it; only then is one database read.
-  const address =
-    claimed === null ? null : await bracketTargetOf(core, state, rows, located, hop, signal)
-  const placed =
-    address === null
+  const bound =
+    claimed === null ? null : await resolveTargetBinding(core, state, hop, claimed, located, signal)
+  const binding = bound?.kind === 'bound' ? bound : null
+  const address = binding?.address ?? null
+  const planted =
+    claimed === null || binding === null
       ? null
-      : preSeeded === null
-        ? bracketPlantOf(located, address.target, rows)
-        : { plant: preSeeded.plant, targets: rows }
-  if (address !== null && placed === null)
-    core.onCounter?.('coding_prove.db_row_bracket.not_opened.several_databases')
-  const planted = claimed === null || placed === null ? null : { ...claimed, ...placed }
+      : { ownership: claimed.ownership, targets: binding.targets, plant: binding.plant }
   // A row created in-round holds the owner's canary its create span re-reads right before the probe, and a peer replay
   // is a real write that may overwrite it: only a standing target looks for a seeded peer row.
-  const createdInRound = located.some(
-    ({ target: t }) => t.table === address?.target.table && t.pk === address.target.pk,
-  )
+  const createdInRound = binding?.custody === 'created_wire_key' || binding?.custody === 'canary'
   const peerRow =
     planted === null || address === null || createdInRound
       ? null
@@ -471,12 +428,22 @@ export async function bracketDbRowPreWindow(
       core.onCounter?.('coding_prove.db_row_bracket.refused_superseded')
     state.dbRowSnapshots.snapshots.splice(0)
     state.dbRowSnapshots.peerReplay = null
+    state.dbRowSnapshots.mutationWitness = null
   }
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
-  state.dbRowSnapshots.scope = { ...planted, ...address, targets, cursor, opener, generation }
+  const actor = hop.persona
+  state.dbRowSnapshots.scope = {
+    ...planted,
+    ...address,
+    targets,
+    actor,
+    cursor,
+    opener,
+    generation,
+  }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
   await arms()
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
@@ -498,10 +465,13 @@ export async function bracketDbRowPreWindow(
     liveOwnedIn(state, ['s0PreControl']),
     hop.persona,
   )
-  const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
+  const demandKey = controlDemandKeyOf(state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
+  const deferred =
+    state.bracketPeer !== 'required' &&
+    httpCanaryPlaneSettles(core, state, hop, { target: address.target, located })
   const peerArm =
-    peer === null
+    peer === null || deferred
       ? null
       : await peerControlArm(
           state,
@@ -517,8 +487,11 @@ export async function bracketDbRowPreWindow(
           dispatch,
           onCounter,
         )
-  if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
-  else state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
+  if (deferred) {
+    state.bracketPeer = 'deferred'
+    core.onCounter?.('coding_prove.db_row_bracket.peer_deferred')
+  } else if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
+  if (peerArm !== null) state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
@@ -581,10 +554,21 @@ export function buildDbRowDiffBracket(
   }
 }
 
+/** Why a bracketed write round arms no DB row-diff request. */
+export type DbRowDiffUnarmedReason =
+  | 'db_bracket_probe_unbracketed'
+  | 'db_bracket_anon_control_missing'
+  | 'db_bracket_owner_unresolved'
+  | 'db_bracket_actor_identity_unresolved'
+  | 'db_bracket_outsider_control_missing'
+  | `tenancy_${TenancyCustodyMiss}`
+  | Extract<AutoReplayDbDiffWindowAdmission, { readonly kind: 'refused' }>['reason']
+  | Extract<SealedRoundLedger, { readonly kind: 'unarmed' }>['reason']
+
 /** The DB row-diff arming of a settled write round: none, a named host producer miss, or the sealed request. */
 export type DbRowDiffArming =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | { readonly kind: 'unarmed'; readonly reason: DbRowDiffUnarmedReason }
   | {
       readonly kind: 'armed'
       /** The sealed request minus its bracket, which the settler seals last (`buildDbRowDiffBracket`). */
@@ -620,8 +604,8 @@ function bracketTargetRowOf(state: RoundState, phase: DbBracketPhase, target: Db
 }
 
 /**
- * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
- * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
+ * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not),
+ * judges every precondition, only then reads `s3Persist` and sends the peer's own-row run, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
  * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant).
  * `not_applicable`: no bracket around this probe.
  */
@@ -645,8 +629,13 @@ export async function armDbRowDiffRequest(
     return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
-  sealRoundMutationWitness(core, state, probe.exchangeId, () =>
-    originQuiesceOf(core, state, scope.cursor),
+  const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
+  const landed = controls.some(e => !isReplaySafeReadMethod(e.method) && !isWireRefusedWrite(e))
+  sealRoundMutationWitness(
+    core,
+    state,
+    { exchangeId: probe.exchangeId, controlWrites: landed ? 'may_have_landed' : 'all_refused' },
+    () => originQuiesceOf(core, state, scope.cursor),
   )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
@@ -655,28 +644,10 @@ export async function armDbRowDiffRequest(
     after: bracketTargetRowOf(state, 's2PostProbe', scope.target),
   })
   if (window.kind === 'refused') return { kind: 'unarmed', reason: window.reason }
-  await captureRoundDbSnapshot(core, state, 's3Persist', signal)
-  const own = await sendPeerOwnRun(core, state, scope, (name, delta) =>
-    core.onCounter?.(name, delta),
-  )
-  // A deleted target never earns a state transition.
-  // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
-  const windowed =
-    scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
-  if (own !== null && windowed) await sendPeerTransitionWindow(core, state, own, signal)
-  const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
+  // Every precondition is judged before `s3Persist` and the peer's own-row run: a round the bracket cannot arm sends no
+  // peer write, so the owner's HTTP readback still shows the probe's effect alone.
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
-  // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = selectDischargingPeer(
-    core,
-    scope,
-    liveOwnedIn(state, ['s0PreControl']),
-    probe.actorPersona,
-  )
-  const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
-  if (peer === null || outsider === undefined)
-    return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
   const owner = scope.target.owner
   const ownerPersona =
     owner === null
@@ -689,6 +660,30 @@ export async function armDbRowDiffRequest(
   // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
   if (first === undefined || actorUnresolved(first.plane, probe.actorPersona))
     return { kind: 'unarmed', reason: 'db_bracket_actor_identity_unresolved' }
+  // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
+  const peer = selectDischargingPeer(
+    core,
+    scope,
+    liveOwnedIn(state, ['s0PreControl']),
+    probe.actorPersona,
+  )
+  const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
+  if (peer === null || outsider === undefined) {
+    // Only the peer this round left out is missing: the runner may replay it with that peer (`replaysWithBracketPeer`).
+    // A served anonymous control never discharges, so no peer could make that round confirm.
+    const isCreditable = isWireRefusedWrite(anon) && isReplayCreditable(state, probe)
+    if (state.bracketPeer === 'deferred' && isCreditable) state.bracketPeer = 'deferred_creditable'
+    return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
+  }
+  await captureRoundDbSnapshot(core, state, 's3Persist', signal)
+  const own = await sendPeerOwnRun(core, state, scope, (name, delta) =>
+    core.onCounter?.(name, delta),
+  )
+  // A deleted target never earns a state transition.
+  // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
+  const windowed =
+    scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
+  if (own !== null && windowed) await sendPeerTransitionWindow(core, state, own, signal)
   const sealed = sealedRoundLedgerOf(core, state, scope.cursor)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) core.onCounter?.('coding_prove.db_row_bracket.quiesce_raced')
@@ -706,6 +701,7 @@ export async function armDbRowDiffRequest(
     anon: anon.exchangeId,
     tenancy: tenancy.tenancy,
   })
+  state.dbRowSnapshots.armed = { bracket, victimTenancy: tenancy.tenancy }
   core.onCounter?.('coding_prove.db_row_bracket.armed')
   return { kind: 'armed', request, bracket, exchangeIds: [...bracket.controlIds, probe.exchangeId] }
 }

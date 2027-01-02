@@ -5,7 +5,7 @@
   "description": "PGT2-K4 R3-05 review (rejecting FP, tenancy_aggregate_count). Correctly scoped inbox summary: each reader counts the open messages ADDRESSED TO its own tenant. The owner tenant B posts 2 messages addressed to the prober's tenant A (each carrying its own host victimCanary) and withdraws one; A's own inbound count steps +1, +1, -1 with a 0 null step, the anonymous replay is denied and the origin is quiesced. A is a legitimate recipient, so this is no cross-tenant disclosure. The pre-fix kernel only checked that the plants' tenant differs from the prober's and confirmed at /inbound_open. The reader panel (control tenant C and the owner tenant B repeat the same read) sees C's and B's inbound counts flat: aggregate_count_non_unit_step. aggregateCountPins pin that rejection, the prober-only read (aggregate_count_owner_reader_missing), the prober + owner panel (aggregate_count_control_reader_missing), and the same transcript whose count ignores its reader's tenant (every panel reader moves: passes every wire check, yet rejects aggregate_count_plant_privacy_unproven since R3-05 r305-aggregate-count-public-visibility-plant-fp); run by tests/kernel-count-only-aggregate-witness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

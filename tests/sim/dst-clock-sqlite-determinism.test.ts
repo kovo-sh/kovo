@@ -7,7 +7,7 @@
  *   3. Every `ORDER BY <stamp>` read ties on insertion order, whatever index the planner scans.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test, type TestContext } from 'node:test'
@@ -24,12 +24,13 @@ import { runProviderCircuit } from '../../src/server/engine/run-provider-circuit
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { OobRelayRepo } from '../../src/server/storage/repos/oob-relay-repo.ts'
 import type { Store } from '../../src/server/store.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
+import { servedBy } from '../helpers/served-turn.ts'
 
 const env = withEnv({ KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined })
 after(() => env[Symbol.dispose]())
@@ -38,7 +39,7 @@ const WALL_JUMP_MS = 120_000
 const NEVER = new AbortController().signal
 
 function scratch(t: TestContext): string {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-ct6-'))
+  const dir = storeScratchDir('kovo-ct6-')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -104,7 +105,7 @@ async function driverRig(t: TestContext, o: DriverRigOptions) {
     assertRunLimit: () => undefined,
   })
   return {
-    turn: (branchId: string) => driver(turnRequest(branchId)),
+    turn: (branchId: string) => servedBy(driver(turnRequest(branchId))),
     events,
     served: () => provider.requests.map(r => r.profileId),
     /** The run's shared circuit: the one the driver routes on. */

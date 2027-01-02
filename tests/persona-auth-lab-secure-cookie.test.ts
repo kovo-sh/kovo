@@ -5,16 +5,13 @@
  *   that origin's `Set-Cookie` so the sign-in browser keeps the cookie and sends it back; `__Secure-` / `__Host-`
  *   cookies and every non-lab or trustworthy origin stay untouched;
  * - a sign-in whose `Secure` cookie the browser dropped reports that reason, never a rejected password (a real
- *   `PersonaAuthManager`; only the Playwright browser driver is faked); with the server's lab flag off the same
+ *   `PersonaAuthManager`; only the Playwright browser driver is faked); outside a local-lab project the same
  *   plain-HTTP sign-in is refused before any browser launch;
  * - a cookie test account whose protected page redirects to the project's recorded sign-in page reports `expired`
  *   (a real `RequestBroker` against a `127.0.0.1` loopback app).
  */
 import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
-import type {
-  AuthBrowserDriver,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -27,23 +24,33 @@ import test from 'node:test'
 import type { TestContext } from 'node:test'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { keepLabSecureCookies } from '../src/server/boundary/auth/lab-secure-cookie.ts'
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
+import {
+  attestIssuedSameSite,
+  cookiesIssuedBy,
+} from '../src/server/boundary/auth/issued-same-site.ts'
+import {
+  keepLabSecureCookies,
+  keepLabSecureCookiesOf,
+} from '../src/server/boundary/auth/lab-secure-cookie.ts'
 import { LOGIN_AFFORDANCES } from '../src/server/boundary/auth/login-affordances.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { storeAsPublicProject, storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const SESSION_LINE = 'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=Lax'
 const HOST_PREFIXED_LINE = '__Host-csrf=lab_csrf_0123456789; Path=/; Secure'
-const LAB_ORIGIN = 'http://10.0.0.5:3000'
+const LAB_ORIGIN = 'http://app:3000'
 /** An allowlisted plain-HTTP origin that is NOT lab-shaped (a dotted public hostname): outside the lab grant. */
 const NON_LAB_ORIGIN = 'http://sso.app-a.example:3000'
 
-function labStore(t: TestContext, ...seeds: string[]) {
+function labStore(t: TestContext, seed: string) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-secure-cookie-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -53,8 +60,7 @@ function labStore(t: TestContext, ...seeds: string[]) {
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
     name: 'Lab secure cookie',
-    seeds,
-    environment: 'local-lab',
+    seeds: [seed],
   })
   return { storage, projectId }
 }
@@ -135,7 +141,7 @@ test('lab project + lab origin over http: the sign-in proxy keeps the Secure ses
     resolveHost: async host => (host === 'app' ? ['127.0.0.1'] : []),
   })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, persona.id),
+    manager.authenticatePersona(storage, projectId, persona.id).then(succeeded),
     /probe-complete/,
   )
   assert.deepEqual(lines, [
@@ -157,24 +163,58 @@ test('outside the lab scope the Secure attribute is untouched (non-lab, https, a
   ])
 })
 
+test('the record keeps the attribute the app sent, whichever sign-in read the line', () => {
+  const url = new URL('http://app-a:3000/login')
+  const recordOf = (line: string) => {
+    const answer = new Response(null, { headers: { 'set-cookie': line } })
+    const handed = keepLabSecureCookiesOf(answer, { url, labOrigin: true })
+    const [record] = cookieCodec.readSetCookie(handed.headers, url)
+    // A browser's jar tells the attribute it holds the cookie under, and nothing of the one that was sent.
+    const jar = record && { ...record, issuedSameSite: undefined }
+    const responseHeaders = { 'set-cookie': handed.headers.getSetCookie() }
+    const exchange = {
+      ...{ method: 'POST', url: url.href, requestHeaders: {}, responseHeaders },
+      requestBody: { kind: 'empty' } as const,
+    }
+    const [attested] = attestIssuedSameSite(jar ? [jar] : [], cookiesIssuedBy([exchange]), [])
+    return [record?.sameSite, record?.issuedSameSite, attested?.issuedSameSite]
+  }
+  assert.deepEqual(recordOf('sid=v1; Secure; SameSite=None'), ['Lax', 'None', 'None'])
+  assert.deepEqual(recordOf('sid=v1; samesite = NONE ; secure; Partitioned'), [
+    'Lax',
+    'None',
+    'None',
+  ])
+  // The last attribute of a name counts.
+  assert.deepEqual(recordOf('sid=v1; SameSite=None; Secure; SameSite=Strict'), [
+    'Strict',
+    'Strict',
+    'Strict',
+  ])
+  assert.deepEqual(recordOf('sid=v1; Secure; SameSite=Lax'), ['Lax', 'Lax', 'Lax'])
+  assert.deepEqual(recordOf('sid=v1; Secure'), [undefined, 'omitted', 'omitted'])
+  // The app's own mistake stays one: no browser keeps this cookie anywhere.
+  assert.deepEqual(recordOf('sid=v1; SameSite=None'), ['None', undefined, undefined])
+})
+
 /**
  * A real `PersonaAuthManager` form login (only the Playwright browser driver is faked, at the outer edge) whose submit
  * returns a `Set-Cookie` line from `origin` the browser never kept (`context.cookies()` stays empty), so the page stays
- * on the password form, under the plaintext lab grant (local-lab project, lab-enabled server). `cookieOrigin` = the
+ * on the password form, under the plaintext lab grant (local-lab project). `cookieOrigin` = the
  * allowlisted origin whose sign-in response set the dropped cookie (the lab origin itself by default).
- * `labEnabledAtSignIn: false` signs in after the server's lab flag is off (the same project is then HTTPS-only).
+ * `labProjectAtSignIn: false` signs in after the project stopped being a local-lab one (it is then HTTPS-only).
  */
 async function signInDroppingCookie(
   t: TestContext,
   line: string,
   cookieOrigin = LAB_ORIGIN,
-  opts: { labEnabledAtSignIn: boolean; launches?: { count: number } } = {
-    labEnabledAtSignIn: true,
+  opts: { labProjectAtSignIn: boolean; launches?: { count: number } } = {
+    labProjectAtSignIn: true,
   },
 ) {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const origin = LAB_ORIGIN
-  const { storage, projectId } = labStore(t, ...new Set([origin, cookieOrigin]))
+  const { storage, projectId } = labStore(t, origin)
+  storeLegacyLabScope(storage, projectId, cookieOrigin)
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
     projectId,
@@ -200,7 +240,7 @@ async function signInDroppingCookie(
       method: () => 'POST',
       resourceType: () => 'document',
       isNavigationRequest: () => false,
-      postData: () => null,
+      postData: () => 'username=alice@lab.test&password=lab-pass-1',
       headers: () => ({}),
     }),
   }
@@ -242,7 +282,7 @@ async function signInDroppingCookie(
     frames: () => [],
     evaluate: async <T>() => [] as T,
     async close() {},
-  } as unknown as AuthBrowserPage
+  }
   const browser = asAuthBrowserDriver({
     async newContext() {
       return {
@@ -263,29 +303,29 @@ async function signInDroppingCookie(
       if (opts.launches) opts.launches.count += 1
       return browser
     },
-    resolveHost: async () => [new URL(origin).hostname],
+    resolveHost: async () => ['172.18.0.5'],
   })
-  // The server's lab flag at sign-in time decides the plaintext grant (off = HTTPS-only for the same project).
-  using _signInEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: opts.labEnabledAtSignIn ? '1' : undefined })
-  return await manager.authenticatePersona(storage, projectId, persona.id)
+  // The project's environment at sign-in time decides the plaintext grant (public = HTTPS-only).
+  if (!opts.labProjectAtSignIn) storeAsPublicProject(storage, projectId)
+  return succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
 }
 
 test('a Secure cookie dropped outside the lab scope is the failure reason, never a wrong password', async t => {
   await assert.rejects(
     signInDroppingCookie(t, SESSION_LINE, NON_LAB_ORIGIN),
     (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
       /http:\/\/sso\.app-a\.example:3000 set a Secure cookie over plain HTTP/.test(err.message) &&
       /not evidence of a wrong password/.test(err.message) &&
       /use a local-lab project with a lab origin/.test(err.message),
   )
 })
 
-test('HTTPS-only sign-in (server lab flag off) refuses the plain-HTTP login before any browser launch', async t => {
+test('HTTPS-only sign-in (not a local-lab project) refuses the plain-HTTP login before any browser launch', async t => {
   const launches = { count: 0 }
   await assert.rejects(
-    signInDroppingCookie(t, SESSION_LINE, LAB_ORIGIN, { labEnabledAtSignIn: false, launches }),
+    signInDroppingCookie(t, SESSION_LINE, LAB_ORIGIN, { labProjectAtSignIn: false, launches }),
     (err: unknown) =>
       err instanceof PersonaAuthError &&
       /credentials are never sent over plaintext HTTP/.test(err.message),
@@ -293,20 +333,22 @@ test('HTTPS-only sign-in (server lab flag off) refuses the plain-HTTP login befo
   assert.equal(launches.count, 0, 'the credential never reached a browser over plain HTTP')
 })
 
-test('a __Host- cookie dropped on a lab origin names the HTTPS requirement of the prefix', async t => {
+test('a __Host- cookie dropped on a lab origin names the lab setting for it of the prefix', async t => {
   await assert.rejects(
     signInDroppingCookie(t, HOST_PREFIXED_LINE),
     (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
-      /__Secure- or __Host- cookie requires HTTPS even in a local lab/.test(err.message),
+      err instanceof SignInFailed &&
+      err.kind === 'not_completed' &&
+      /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/.test(
+        err.message,
+      ),
   )
 })
 
 test('a rejected sign-in without any Secure cookie still reports rejected credentials', async t => {
   await assert.rejects(
     signInDroppingCookie(t, 'flash=retry; Path=/'),
-    (err: unknown) => err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS',
+    (err: unknown) => err instanceof SignInFailed && err.kind === 'credentials_refused',
   )
 })
 
@@ -324,7 +366,7 @@ async function staleCookieProject(t: TestContext, withLoginPersona: boolean) {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><form><input type="password"></form>')
   })
-  const origin = `http://app-a.lab:${app.port}`
+  const origin = `http://app-a:${app.port}`
   const { storage, projectId } = labStore(t, origin)
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

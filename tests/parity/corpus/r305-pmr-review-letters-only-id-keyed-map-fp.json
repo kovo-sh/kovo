@@ -5,7 +5,8 @@
   "description": "R3-05 review bypass of the letters-only member-name exemption. principal_a's user id is a letters and `_` username that the upload shows only as a member name of an id-keyed map; the principal_b create assigns the record through a slots map keyed by it. It is spelled like a schema name, so no spelling rule may clear it. tests/tenancy-foreign-fork-grant-schema-key-tp.test.ts replays the shape with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

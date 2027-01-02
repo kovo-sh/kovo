@@ -19,17 +19,15 @@ import {
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
-import type {
-  IntraTenantRbacInput,
-  IntraTenantRbacVerdict,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
-  captureIntraTenantRbacSnapshot,
-  hydrateIntraTenantRbacInput,
+  captureTenancyCanarySnapshot,
+  hydrateTenancyCanaryInput,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const hmac = (c: string) => c.repeat(64) as WireBindingHmac
@@ -74,7 +72,7 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
       brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
       execute: async () =>
         ({ ...EXCHANGE, csrfWireBinding: CSRF }) as unknown as BrokerExchangeResult,
-      grant: { personas: [], secrets: [] },
+      grant: { personas: new Map(), secrets: [] },
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
       onWireBodyRecorded: () => undefined,
@@ -94,12 +92,30 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
         scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
         brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
         execute: async () => ({ ...EXCHANGE, ...reported }) as unknown as BrokerExchangeResult,
-        grant: { personas: [], secrets: [] },
+        grant: { personas: new Map(), secrets: [] },
         actorTenant: null,
         onRecordedUnadmitted: () => undefined,
         onWireBodyRecorded: () => undefined,
       } as unknown as Parameters<typeof sendBrokerProveHop>[0])
       assert.deepEqual(factLog.getExchange('hop-2')?.csrfWireBinding, recorded)
+    }
+  })
+
+  test("a retest fact attests the grant's typed privilege, never the role label", async () => {
+    for (const privilege of ['member', 'admin', null] as const) {
+      const factLog = new HostFactLog()
+      await sendBrokerProveHop({
+        factLog,
+        exchangeIdOf: () => 'hop-3',
+        scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
+        brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
+        execute: async () => EXCHANGE as unknown as BrokerExchangeResult,
+        grant: { personas: new Map([['alice', { roleLabel: 'member', privilege }]]), secrets: [] },
+        actorTenant: null,
+        onRecordedUnadmitted: () => undefined,
+        onWireBodyRecorded: () => undefined,
+      } as unknown as Parameters<typeof sendBrokerProveHop>[0])
+      assert.equal(factLog.getExchange('hop-3')?.actorPrivilege ?? null, privilege)
     }
   })
 })
@@ -180,29 +196,16 @@ describe('ABN R8: the retest seam stamps wire provenance exactly as the live sea
 describe('ABN R7: KIS round trip keeps the broker wire-auth custody plane', () => {
   test('capture -> sanitize -> JSON -> hydrate preserves wireAuthCustody', () => {
     const plane: WireAuthCustodyPlane = { kind: 'projected', custody: CUSTODY }
+    const recorded = tenancyInput()
     const input = {
-      probeExchange: {
-        exchangeId: 'probe',
-        seq: 1,
-        origin: ORIGIN,
-        method: 'PUT',
-        path: '/api/notes/n-1',
-        status: 200,
-        actorPersona: 'alice',
-        actorTenant: 'org-a',
-        actorRole: 'member',
-        requestHeaders: { cookie: 'sid=[REDACTED]' },
-        wireAuthCustody: plane,
-      },
-    } as unknown as IntraTenantRbacInput
-    const verdict = {
-      confirmed: false,
-      rejectedBy: 'missing_control',
-      reason: 'fixture',
-    } as unknown as IntraTenantRbacVerdict
-    const snap = sanitizeKernelInputSnapshot(captureIntraTenantRbacSnapshot(input, verdict))
+      ...recorded,
+      probeExchange: { ...recorded.probeExchange, wireAuthCustody: plane },
+    }
+    const snap = sanitizeKernelInputSnapshot(
+      captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input)),
+    )
     const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
     assert.ok(parsed)
-    assert.deepEqual(hydrateIntraTenantRbacInput(parsed).probeExchange.wireAuthCustody, plane)
+    assert.deepEqual(hydrateTenancyCanaryInput(parsed).probeExchange.wireAuthCustody, plane)
   })
 })

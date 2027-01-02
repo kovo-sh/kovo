@@ -5,8 +5,9 @@
   "description": "An authenticated author creates a document whose id is a random UUID. The app serves any document to whoever holds its URL (a capability link: the unguessable id is the read key), while the anonymous create and the anonymous collection listing are both refused. The anonymous probe reads the fresh canary by URL. The parent-collection 401 says nothing about a capability-sized id, so the CWE-306 `unauthenticated_private_canary` path must reject with `missing_same_operation_denied_control`. Clean twins: the same trace with an enumerable sub-floor id, or with a named non-victim tenant denied on the exact document, confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

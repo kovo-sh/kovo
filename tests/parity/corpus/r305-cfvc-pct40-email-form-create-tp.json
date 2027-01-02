@@ -1,13 +1,14 @@
 {
   "id": "r305-cfvc-pct40-email-form-create-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC %40 clean twin: a form-urlencoded owner create sends the host-drawn email victim_seed as %40; requestCarriesCanary credits that exact form decode as the birth, so the cross-tenant read confirms (the pre-send export alone separates r305-cfvc-pct40-email-pre-birth-fp).",
+  "description": "CFVC %40 clean twin: a form-urlencoded owner create sends the host-drawn email victim_seed as %40; requestCarriesCanary credits that exact form decode as the birth, so the cross-tenant read confirms (the pre-send export alone separates r305-cfvc-pct40-email-pre-birth-fp). Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

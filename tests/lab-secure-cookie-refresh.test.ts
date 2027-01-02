@@ -19,7 +19,6 @@ import { startInteractiveLoginCapture } from '../src/server/boundary/auth/browse
 import type { PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { describeSessionLivenessRefusal } from '../src/server/boundary/auth/session-liveness-refusal.ts'
-import { SessionLivenessError } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -31,6 +30,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { FORM } from './helpers/form-login-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const LAB_HOST = 'shop-0123abcd-web'
 /** A dotted public name: never lab-shaped, so outside the plaintext lab grant even when allowlisted. */
@@ -138,12 +138,12 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     assert.deepEqual(site.cookies, [''], 'the Secure attribute was left for the browser to enforce')
   })
 
-  test('a sign-in by hand whose only session cookie is __Host- names the HTTPS requirement', async t => {
+  test('a sign-in by hand whose only session cookie is __Host- names the lab setting for it', async t => {
     if (missing !== null) return t.skip(missing)
     const lab = await app(t, signsIn(`__Host-sid=${FIRST}; Path=/; HttpOnly; Secure; SameSite=Lax`))
     await assert.rejects(
       signInByHand(t, lab.at(LAB_HOST)),
-      /__Secure- or __Host- cookie requires HTTPS even in a local lab/,
+      /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/,
     )
   })
 
@@ -169,11 +169,11 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     if (missing !== null) return t.skip(missing)
     const lab = await app(t, rotates('__Host-sid'))
     await assert.rejects(refresh(lab.at(LAB_HOST), null), (err: unknown) => {
-      assert.ok(err instanceof SessionLivenessError, String(err))
-      assert.equal(err.verdict.status, 'dead')
+      assert.ok(err instanceof SignInFailed, String(err))
+      assert.ok(err.failure.kind === 'session_ended', err.failure.kind)
       assert.match(
-        describeSessionLivenessRefusal(err),
-        /__Host- cookie requires HTTPS even in a local lab/,
+        describeSessionLivenessRefusal(err.failure),
+        /__Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/,
       )
       assert.match(
         err.message,
@@ -202,7 +202,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
       rmSync(dir, { recursive: true, force: true })
     })
     const { id: projectId } = storage.createProject({
-      ...{ requestId: randomUUID(), name: 'Lab', seeds: [origin], environment: 'local-lab' },
+      ...{ requestId: randomUUID(), name: 'Lab', seeds: [origin] },
     })
     const persona = createProjectPersona(storage, {
       ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'User A' },
@@ -212,7 +212,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
       },
     })
     const { id: runId } = storage.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'refresh', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId, goal: 'refresh' },
       ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 5, budgetRequests: 0 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
     })

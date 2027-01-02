@@ -7,9 +7,10 @@
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/ir/wire-event-types.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/wire-event-leaves.ts",
-      "src/server/kernel/wire-leaves.ts"
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

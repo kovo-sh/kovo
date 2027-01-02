@@ -1,58 +1,47 @@
 /**
  * Live capacity of the host test-slot pool: the pure plan on numbers recorded from a busy gate node, the smoothed
- * reading, real pid-claim pools whose capacity moves (hand-back, merge-gate reservation, two waiter classes), and the
- * CLI entry point. Hermetic temp slot dirs, < 5s.
+ * reading, the load a landing gate leaves out (lane detection, slice metering, fallback), real pid-claim pools whose
+ * capacity moves (hand-back, merge-gate reservation, two waiter classes), and the CLI entry point. How a landing gate
+ * shares the pool with runners that see fewer slots: tests/gate-live-clamp.test.ts. Hermetic temp slot dirs, < 5s.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, loadavg, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import {
   CPU_SAMPLE_MS,
-  type CpuTimes,
   createHostSlotCapacity,
+  createOutrankedCpu,
+  GATE_SCOPE_CPU_WEIGHT,
+  gateCpuRank,
   hostTestSlotCount,
   type HostSlotReading,
   hostTestSlots,
+  type LoadSample,
   main,
   type OutsideLoadProbe,
+  outsideLoadProbe,
   planHostSlotCapacity,
   readProcStatCpu,
 } from '../scripts/lib/dynamic-test-slots.mts'
 import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
+import type { TestSlotCustody } from '../scripts/lib/test-slot-custody.mts'
 import {
-  createTestSlotCustody,
-  type HostSlotPool,
-  type TestSlotCustody,
-} from '../scripts/lib/test-slot-custody.mts'
+  GATES_CPU_WEIGHT,
+  KOVO_CHILD_SLICE_WEIGHTS,
+} from '../scripts/lib/worker-memcap-proportional.mts'
 import { formatTestSlotStats } from '../scripts/run-fast-tests.mjs'
+import { createTestSlotPool, heldSlots, runner, tempDir, tick } from './helpers/host-slot-runner.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
-  createTestSlotPool(o: {
-    dir: string
-    slots: number
-    capacity?: () => number
-    reservedSlots?: number
-    pid?: number
-    isAlive?: (pid: number) => boolean
-  }): HostSlotPool & { releaseAll(): void }
   createHostTestSlotPool(env: NodeJS.ProcessEnv): TestSlotCustody | null
 }
 const ROOT = resolve(import.meta.dirname, '..')
-const onLinux = { skip: existsSync('/proc/self/stat') ? false : 'needs procfs' }
-const tick = () => new Promise(res => setTimeout(res, 30))
-
-// Removed once every test's runners released their slots (per-test `after` hooks run before this file-level one).
-const roots: string[] = []
-after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
-function tempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-slot-capacity-'))
-  roots.push(dir)
-  return dir
-}
+/** For the one case that reads `/proc/stat` itself. */
+const onLinux = { skip: existsSync('/proc/stat') ? false : 'needs /proc/stat' }
 
 /** The recorded gate node: 32 CPUs under a 27-core quota, 29 busy, all 21 slots held. */
 const CORES = 27
@@ -61,22 +50,46 @@ const BUSY = 29
 const HELD = 21
 
 test('the recorded busy node offers fewer slots; an idle one keeps the ceiling', () => {
-  const at = (outsideCores: number) => planHostSlotCapacity({ cores: CORES, outsideCores }).slots
+  const plan = (cores: number, outsideCores: number) =>
+    planHostSlotCapacity({ system: 'linux', cores, outsideCores }).slots
+  const at = (outsideCores: number) => plan(CORES, outsideCores)
   assert.equal(hostTestSlotCount({ nproc: CORES }), 21)
   assert.equal(at(BUSY - HELD * 1.22), 18, 'test children charged at the 1.22-core estimate')
   assert.equal(at(BUSY - 14), 6, 'every gate process together burnt 14 cores')
   assert.equal(at(0), 21)
   assert.equal(at(0.5), 21, 'background noise inside the unshared fifth costs nothing')
   assert.equal(at(CPUS), 4, 'the heaviest child still fits a saturated node')
-  assert.equal(planHostSlotCapacity({ cores: 2, outsideCores: 9 }).slots, 1)
+  assert.equal(plan(2, 9), 1)
   assert.throws(() => at(Number.NaN), RangeError)
   assert.equal(hostTestSlotCount({ nproc: CORES, envSlots: '40' }), 40, 'operator override')
 })
 
+test('a Mac takes outside load from all its cores, up to the same ceiling', () => {
+  const at = (system: 'linux' | 'darwin', outsideCores: number) =>
+    planHostSlotCapacity({ system, cores: 10, outsideCores }).slots
+  assert.deepEqual([at('darwin', 2), at('linux', 2)], [8, 6])
+  assert.deepEqual([at('darwin', 0), at('darwin', 5)], [8, 5])
+  assert.equal(at('darwin', 10), 4, 'the heaviest child still fits a saturated Mac')
+
+  // The same through the live reading: ten windows of 2 busy cores.
+  const live = (system: 'linux' | 'darwin') => {
+    let windows = 0
+    const read = createHostSlotCapacity({
+      ...{ system, cores: () => 10, statCores: () => 10, load1: () => 0 },
+      cpuTimes: () => ({ busy: windows * 200, total: windows * 1000, outranked: 0 }),
+      now: () => windows * CPU_SAMPLE_MS,
+    })
+    for (; windows < 10; windows++) read()
+    return read().slots
+  }
+  assert.deepEqual([live('darwin'), live('linux')], [8, 6])
+})
+
 test('the live reading scales by the CPUs /proc/stat covers, ignores one-slot noise and recovers', () => {
   let now = 0
-  let times: CpuTimes = { busy: 0, total: 0 }
+  let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
   const probe: OutsideLoadProbe = {
+    system: 'linux',
     cores: () => CORES,
     statCores: () => CPUS,
     cpuTimes: () => times,
@@ -86,7 +99,7 @@ test('the live reading scales by the CPUs /proc/stat covers, ignores one-slot no
   const read = createHostSlotCapacity(probe)
   const window = (outside: number) => {
     now += CPU_SAMPLE_MS
-    times = { busy: times.busy + outside * 100, total: times.total + CPUS * 100 }
+    times = { busy: times.busy + outside * 100, total: times.total + CPUS * 100, outranked: 0 }
     return read()
   }
   assert.equal(window(1).slots, 21, 'a one-slot dip never shrinks the pool')
@@ -97,24 +110,6 @@ test('the live reading scales by the CPUs /proc/stat covers, ignores one-slot no
   const idle = Array.from({ length: 8 }, () => window(0)).at(-1)
   assert.equal(idle?.slots, 21)
 })
-
-/** One runner (its own pid) over a shared slot dir whose capacity the test moves. */
-function runner(
-  t: TestContext,
-  o: { dir: string; pid: number; slots: number; reservedSlots: number; capacity: () => number },
-) {
-  const pool = fast.createTestSlotPool({ ...o, isAlive: () => true })
-  const custody = createTestSlotCustody(pool)
-  t.after(() => {
-    custody.releaseParked()
-    pool.releaseAll()
-  })
-  return custody
-}
-const heldSlots = (dir: string): number[] =>
-  readdirSync(dir)
-    .flatMap(n => (n.startsWith('slot-') && !n.endsWith('.tmp') ? [Number(n.slice(5))] : []))
-    .sort((a, b) => a - b)
 
 test('a shrunken capacity takes back slots as units finish, and never a running one', async t => {
   const dir = join(tempDir(), 'test-slots')
@@ -185,7 +180,214 @@ test('a gate inside its reservation yields shared slots to a waiting runner inst
   for (const l of next) l.release()
 })
 
-test('procTreeTicks counts each process once, for its nearest root', onLinux, () => {
+/** One host whose outside load is scripted; `outranked` is the part a landing gate ranks above. */
+function scriptedOutside() {
+  let now = 0
+  let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
+  const probe = (landing: boolean): OutsideLoadProbe => ({
+    system: 'linux',
+    cores: () => CPUS,
+    statCores: () => CPUS,
+    cpuTimes: () => (landing ? times : { ...times, outranked: 0 }),
+    load1: () => 0,
+    now: () => now,
+  })
+  const window = (outside: number, outranked: number) => {
+    now += CPU_SAMPLE_MS
+    times = {
+      busy: times.busy + outside * 100,
+      total: times.total + CPUS * 100,
+      outranked: times.outranked + outranked * 100,
+    }
+  }
+  return { probe, window }
+}
+
+test('a landing gate keeps the slots lower-priority load takes from every other runner', () => {
+  const host = scriptedOutside()
+  const gate = createHostSlotCapacity(host.probe(true))
+  const plain = createHostSlotCapacity(host.probe(false))
+  const read = () => {
+    const [g, p] = [gate(), plain()]
+    assert.ok(g.kind === 'live' && p.kind === 'live')
+    assert.equal(g.sharedSlots, p.slots, 'the gate knows exactly the capacity the others see')
+    assert.ok(g.slots >= p.slots, `${g.slots} < ${p.slots}`)
+    assert.equal(p.sharedSlots, p.slots)
+    assert.equal(p.discountedCores, 0)
+    return { g, p }
+  }
+  for (const [outside, lower] of [
+    [3, 1],
+    [19, 12],
+    [2, 2],
+    [9, 9.5],
+    [16, 3],
+    [0, 0],
+  ] as const) {
+    host.window(outside, lower)
+    read()
+  }
+  for (let i = 0; i < 10; i++) (host.window(4 + 13, 13), read())
+  const { g, p } = read()
+  // 25.6 - 17 and 25.6 - 4 cores, each at most one slot above (the hysteresis band).
+  assert.ok(p.slots >= 8 && p.slots <= 9, `${p.slots}`)
+  assert.ok(
+    g.slots >= 21 && g.slots <= 22,
+    `load the gate does not outrank still counts: ${g.slots}`,
+  )
+  assert.equal(Math.round(g.discountedCores), 13)
+})
+
+test('a lower-priority runner that holds test slots is discounted once, not twice', () => {
+  let node = { busy: 0, total: 0 }
+  let lower = 0
+  let trees = new Map([
+    [1, 0],
+    [2, 0],
+  ])
+  const probe = outsideLoadProbe(
+    {
+      nodeTimes: () => node,
+      holders: () => [1, 1, 2],
+      treeTicks: () => trees,
+      inOutrankedSlice: pid => pid === 1,
+    },
+    { ticks: () => lower },
+  )
+  probe.cpuTimes()
+  // An advisory runner burns 500 ticks in its slots and 200 beside them, this gate 800, another gate 100.
+  node = { busy: 1600, total: 3200 }
+  lower = 700
+  trees = new Map([
+    [1, 500],
+    [2, 800],
+  ])
+  assert.deepEqual(probe.cpuTimes(), { busy: 300, total: 3200, outranked: 200 })
+})
+
+/** A cgroup tree with one gate scope of `scopeWeight` in kovo-gates.slice. */
+function cgroupTree(scopeWeight: number | null) {
+  const root = tempDir()
+  const kovo = '/user.slice/user@1.service/kovo.slice'
+  const own = `${kovo}/kovo-gates.slice/run-1.scope`
+  const put = (path: string, file: string, text: string) => {
+    mkdirSync(join(root, path), { recursive: true })
+    writeFileSync(join(root, path, file), text)
+  }
+  put(own, 'cgroup.procs', '')
+  put(`${kovo}/kovo-gates.slice`, 'cpu.weight', `${GATES_CPU_WEIGHT}\n`)
+  if (scopeWeight !== null) put(own, 'cpu.weight', `${scopeWeight}\n`)
+  const usage = (slice: string, sec: number) =>
+    put(`${kovo}/${slice}`, 'cpu.stat', `usage_usec ${sec * 1e6}\nuser_usec 1\n`)
+  const rank = (env: NodeJS.ProcessEnv = { KOVO_MERGE_GATE: '1' }, path = own) =>
+    gateCpuRank({ ...env, KOVO_CGROUP_ROOT: root }, () => `0::${path}\n`)
+  return { root, kovo, usage, rank }
+}
+
+test('only a merge gate in a gate lane outranks lower-priority work', () => {
+  const landing = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
+  assert.deepEqual(landing.rank(), {
+    ...{ kind: 'ranked', lane: 'landing' },
+    kovoDir: join(landing.root, landing.kovo),
+  })
+  assert.equal(landing.rank({ KOVO_GATE_SHARD_CHILD: '1' }).kind, 'ranked')
+  const second = cgroupTree(GATE_SCOPE_CPU_WEIGHT.speculative).rank()
+  assert.equal(second.kind === 'ranked' && second.lane, 'speculative')
+  assert.deepEqual(landing.rank({}), { kind: 'none' }, 'no merge gate')
+  const why = (r: ReturnType<typeof gateCpuRank>) => (r.kind === 'unranked' ? r.why : r.kind)
+  assert.equal(why(cgroupTree(100).rank()), 'no gate lane has cpu.weight=100')
+  assert.equal(why(cgroupTree(null).rank()), 'cgroup unreadable: ENOENT')
+  const elsewhere = `${landing.kovo}/kovo-advisory.slice/run-2.scope`
+  assert.equal(why(landing.rank(undefined, elsewhere)), 'not in kovo-gates.slice')
+  assert.equal(why(landing.rank(undefined, '/')), 'not in kovo-gates.slice')
+  writeFileSync(join(landing.root, landing.kovo, 'kovo-gates.slice', 'cpu.weight'), '100\n')
+  assert.equal(why(landing.rank()), 'kovo-gates.slice cpu.weight=100')
+})
+
+test('the scope weights are the ones the lane helper sets, and advisory has neither', async t => {
+  const plan = async (lane: string) => {
+    const helper = join(ROOT, 'scripts/lib/gate-priority-lane.sh')
+    const { stdout } = await spawnAsync(t, 'bash', [helper, '--plan', lane], {
+      cwd: ROOT,
+      signal: t.signal,
+    })
+    return / slice=(\S+) .* CPUWeight=(\d+) /.exec(stdout)?.slice(1)
+  }
+  for (const [lane, weight] of Object.entries(GATE_SCOPE_CPU_WEIGHT))
+    assert.deepEqual(await plan(lane), ['kovo-gates.slice', String(weight)])
+  assert.equal((await plan('advisory'))?.[0], 'kovo-advisory.slice')
+  const lighter = KOVO_CHILD_SLICE_WEIGHTS.filter(w => w.slice !== 'kovo-gates.slice')
+  assert.ok(lighter.every(w => w.CPUWeight < GATES_CPU_WEIGHT))
+})
+
+test('the outranked slices are metered from the first sample, across a slice that comes and goes', () => {
+  const tree = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
+  tree.usage('kovo-workers.slice', 1000)
+  const cpu = createOutrankedCpu(tree.rank())
+  assert.equal(
+    cpu.ticks(),
+    0,
+    'history before the run does not count; the advisory slice does not exist',
+  )
+  tree.usage('kovo-workers.slice', 1003)
+  tree.usage('kovo-advisory.slice', 2)
+  tree.usage('kovo-bench.slice', 50)
+  assert.equal(cpu.ticks(), 500, '3 s + 2 s; containers are never left out')
+  tree.usage('kovo-workers.slice', 1) // systemd dropped the slice and made it again
+  assert.equal(cpu.ticks(), 600)
+  writeFileSync(join(tree.root, tree.kovo, 'kovo-workers.slice', 'cpu.stat'), 'garbage\n')
+  assert.equal(cpu.failure(), null)
+  assert.equal(cpu.ticks(), 600)
+  assert.equal(cpu.failure(), 'slice cpu.stat: cpu.stat without usage_usec')
+  tree.usage('kovo-workers.slice', 9)
+  assert.equal(cpu.ticks(), 600, 'all load counts from the failure on')
+  assert.equal(createOutrankedCpu({ kind: 'none' }).ticks(), 0)
+})
+
+test('a merge gate says which rule its capacity followed; other runs say nothing', () => {
+  const env = () => ({ KOVO_CACHE_DIR: tempDir(), KOVO_MERGE_GATE: '1' })
+  const tree = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
+  const landing = hostTestSlots(env(), tree.rank())
+  landing.read()
+  assert.notEqual(landing.sharedCapacity, null)
+  assert.equal(landing.rankStats()?.rule, 'landing')
+  const speculative = hostTestSlots(env(), cgroupTree(GATE_SCOPE_CPU_WEIGHT.speculative).rank())
+  assert.deepEqual(
+    [speculative.lane, speculative.rankStats()?.rule],
+    ['speculative', 'speculative'],
+  )
+  const unproven = hostTestSlots(env(), cgroupTree(100).rank())
+  assert.deepEqual([unproven.sharedCapacity, unproven.lane], [null, null])
+  assert.deepEqual(unproven.rankStats(), {
+    rule: 'all-load-counts',
+    why: 'no gate lane has cpu.weight=100',
+  })
+  const plain = hostTestSlots({ KOVO_CACHE_DIR: tempDir() })
+  assert.deepEqual([plain.sharedCapacity, plain.rankStats()], [null, null])
+  const fixed = hostTestSlots({ ...env(), KOVO_TEST_SLOTS: '3' }, tree.rank())
+  assert.deepEqual([fixed.sharedCapacity, fixed.rankStats()], [null, null])
+
+  const stats = {
+    ...{ waited: 1, acquisitions: 2, waitedMs: 0, maxWaitMs: 0, slots: 25, dir: '/d', heavy: 0 },
+    ...{ maxWeight: 1, watchErrors: 0, capacity: 21, minCapacity: 18, hostClaims: 2 },
+  }
+  const line = (rank: ReturnType<typeof landing.rankStats>) =>
+    formatTestSlotStats({ ...stats, rank })
+  assert.match(
+    line({
+      ...{ rule: 'landing', discountedCores: 6.5, maxDiscountedCores: 13 },
+      ...{ sharedCapacity: 14, minSharedCapacity: 6 },
+    }) ?? '',
+    /; live capacity 21 \(min 18\); landing gate: 6\.5 core\(s\) .* \(max 13\), capacity 14 \(min 6\) with them; 2 host/,
+  )
+  assert.match(
+    line(unproven.rankStats()) ?? '',
+    /\(min 18\); no merge-gate capacity: no gate lane has cpu\.weight=100; 2 host/,
+  )
+  assert.equal(line(null), formatTestSlotStats(stats))
+})
+
+test('procTreeTicks counts each process once, for its nearest root', () => {
   const me = process.pid
   const own = (roots: number[]) => procTreeTicks(new Set(roots)).get(me) ?? 0
   const before = own([me])
@@ -225,22 +427,18 @@ test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, asy
   assert.equal(gate.reservedSlots, Math.min(gate.slots, 8))
 })
 
-test(
-  'dead slot claims (runners killed before release) hold no slot and never discount the host load',
-  onLinux,
-  () => {
-    const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22): no live process can hold it
-    const dir = join(tempDir(), 'test-slots')
-    mkdirSync(dir)
-    const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
-    for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
-    const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
-    const r = pool.read() // inside the first CPU window: the load1 warmup reading
-    const load1 = loadavg()[0]
-    assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
-    assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
-  },
-)
+test('dead slot claims (runners killed before release) hold no slot and never discount the host load', () => {
+  const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22) and macOS PID_MAX (99999): no live process can hold it
+  const dir = join(tempDir(), 'test-slots')
+  mkdirSync(dir)
+  const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
+  for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
+  const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
+  const r = pool.read() // inside the first CPU window: the load1 warmup reading
+  const load1 = loadavg()[0]
+  assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
+  assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
+})
 
 // A runner nested in a plain `node --test` suite (worker-self-check.sh, a shell) leaves the host's shared resources to
 // the outer run, as in the gate, whose hermetic suites carry a sandboxed cache dir. It used to queue on the host pool,
@@ -248,7 +446,7 @@ test(
 test('a nested runner finishes while every host slot is held, and leaves the inherited compile cache alone', async t => {
   const home = mkdtempSync(join(tmpdir(), 'nested-runner-'))
   const slots = hostTestSlotCount({ nproc: availableParallelism() })
-  const pool = fast.createTestSlotPool({ dir: join(home, '.cache/kovo/test-slots'), slots })
+  const pool = createTestSlotPool({ dir: join(home, '.cache/kovo/test-slots'), slots })
   t.after(() => {
     pool.releaseAll()
     rmSync(home, { recursive: true, force: true })

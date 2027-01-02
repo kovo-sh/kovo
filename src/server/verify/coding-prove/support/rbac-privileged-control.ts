@@ -4,9 +4,9 @@
  * swapped. The untouched kernel re-verifies the chosen control under its premise's required role.
  */
 import { oracleFactId } from '../../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { sealFactTranscript } from '../../../kernel/oracles/tenancy-location-id.ts'
+import { sealFactTranscript } from '../../../kernel/support/created-location-id.ts'
 import { sealedBefore } from '../../../kernel/oracles/tenancy-secondary-fk.ts'
-import { buildOracleFactGraph } from '../../../kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../../../kernel/support/share-grant-visibility.ts'
 import { buildCapabilityLattice } from '../../../kernel/support/capability-lattice.ts'
 import { verifyPrivilegedControl } from '../../../kernel/support/rbac-priv-control.ts'
 import { normStr } from '../../../kernel/support/tenant-identity.ts'
@@ -58,7 +58,7 @@ export function misorderedControlOf<E extends RecordedProveExchange>(
   return { control: first.control, fault: first.fault }
 }
 
-/** The misordered `control` arm as raw round facts. */
+/** The misordered `control` arm as raw round facts: they word the round's settlement and never decide it. */
 export const misorderedControlHint = (
   m: MisorderedControl<RecordedProveExchange>,
   probe: RecordedProveExchange,

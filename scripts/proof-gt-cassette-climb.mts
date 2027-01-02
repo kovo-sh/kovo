@@ -40,7 +40,7 @@ const USAGE = [
 export const ORACLE_LANES = [
   {
     id: 'tenancy',
-    oracleFiles: ['src/server/kernel/oracles/tenancy-canary.ts'],
+    oracleFiles: ['src/server/kernel/authz/scope-proof-core.ts'],
     rejectCodes: ['tenancy'],
     buckets: [
       'victim_object_binding_missing',
@@ -54,9 +54,9 @@ export const ORACLE_LANES = [
   },
   {
     id: 'rbac',
-    oracleFiles: ['src/server/kernel/oracles/intra-tenant-rbac.ts'],
+    oracleFiles: ['src/server/kernel/authz/wire-rbac-core.ts'],
     rejectCodes: ['rbac'],
-    buckets: ['missing_role_restriction_premise', 'privileged_field_mismatch'],
+    buckets: ['effect_policy_open', 'missing_role_restriction_premise', 'rbac_probe_not_served'],
   },
   {
     id: 'browser',
@@ -284,7 +284,7 @@ function laneWork(lane: RankedLane, bundle: Bundle, waveId: string) {
       'node scripts/check-kernel-evidence-firewall.ts',
       'node scripts/check-lossless-binding-firewall.ts',
       '```',
-      'Use the dispatcher’s async post-merge R3-05 review and let the merge train regenerate shared manifests.',
+      'The dispatcher runs the R3-05 review before landing; let the merge train regenerate shared manifests.',
     ].join('\n') + '\n'
   const job = {
     stream,
@@ -294,7 +294,6 @@ function laneWork(lane: RankedLane, bundle: Bundle, waveId: string) {
     lease,
     exclusive: true,
     kernelReview: true,
-    syncKernelReview: false,
     drum: PROOF_GT_CEILING_DRUM,
     priority: 'high',
   } as const

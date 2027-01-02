@@ -5,7 +5,7 @@
   "description": "QA c60-7250d83ff8 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial collection_read_gate): the probe and the in-window owner control send one GraphQL delete document whose operation directive makes the selection-tree argument view fail closed (decodeSucceeded false), so the codec args keep only the variables and drop the inline literal naming a peer webhook. The swap exemption trusts those args instead of walking the document, so the unbound peer literal never contaminated the window. A failed argument decode on either side never swaps; must reject with intervening_role_mutation.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

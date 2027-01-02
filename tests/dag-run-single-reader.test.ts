@@ -13,10 +13,9 @@ import { test, type TestContext } from 'node:test'
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
 import { readDagRunDir, readDagRuns } from '../scripts/lib/dag-run-dir-reap.mts'
-import { settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
-
-const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
-const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
+import { classifyMergeResult } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
+import { autoSalvageLogLine } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
+import { liveLeaseHolders, planAttemptSalvage } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 
 function tmp(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-drainer-live-dag-'))
@@ -62,7 +61,7 @@ function liveRun(runs: string): string {
   return id
 }
 
-test('an abandoned run folder with no meta.json is skipped, not thrown on', onLinux, t => {
+test('an abandoned run folder with no meta.json is skipped, not thrown on', t => {
   const runs = tmp(t)
   liveRun(runs)
   const dead = runId(deadPid(), 'bb')
@@ -77,27 +76,23 @@ test('an abandoned run folder with no meta.json is skipped, not thrown on', onLi
   )
 })
 
-test(
-  'an abandoned run folder with a garbled meta.json naming a dead owner is skipped',
-  onLinux,
-  t => {
-    const runs = tmp(t)
-    liveRun(runs)
-    const pid = deadPid()
-    const dead = runId(livePid(), 'cc') // run-id PID alive: the recorded owner decides
-    mkdirSync(join(runs, dead))
-    writeFileSync(
-      join(runs, dead, 'meta.json'),
-      JSON.stringify({ pid, owner: bootIdentity(livePid()) }),
-    )
-    assert.deepEqual(
-      readLiveDag(runs).busyJobs.map(j => j.stream),
-      ['live-stream'],
-    )
-  },
-)
+test('an abandoned run folder with a garbled meta.json naming a dead owner is skipped', t => {
+  const runs = tmp(t)
+  liveRun(runs)
+  const pid = deadPid()
+  const dead = runId(livePid(), 'cc') // run-id PID alive: the recorded owner decides
+  mkdirSync(join(runs, dead))
+  writeFileSync(
+    join(runs, dead, 'meta.json'),
+    JSON.stringify({ pid, owner: bootIdentity(livePid()) }),
+  )
+  assert.deepEqual(
+    readLiveDag(runs).busyJobs.map(j => j.stream),
+    ['live-stream'],
+  )
+})
 
-test('an unreadable run folder whose writer may be live fails closed', onLinux, t => {
+test('an unreadable run folder whose writer may be live fails closed', t => {
   const runs = tmp(t)
   const noMeta = runId(livePid(), 'dd')
   mkdirSync(join(runs, noMeta))
@@ -111,71 +106,51 @@ test('an unreadable run folder whose writer may be live fails closed', onLinux, 
   assert.throws(() => readLiveDag(runs), /owner=meta\.json/)
 })
 
-test(
-  'an unreadable folder not named like a run id cannot be judged and fails closed',
-  onLinux,
-  t => {
-    const runs = tmp(t)
-    mkdirSync(join(runs, 'not-a-run-id'))
-    assert.throws(() => readLiveDag(runs), /owner=foreign-name/)
-  },
-)
+test('an unreadable folder not named like a run id cannot be judged and fails closed', t => {
+  const runs = tmp(t)
+  mkdirSync(join(runs, 'not-a-run-id'))
+  assert.throws(() => readLiveDag(runs), /owner=foreign-name/)
+})
 
-test(
-  'readDagRuns: one typed entry per folder; dot and pruned folders are never yielded',
-  onLinux,
-  t => {
-    const runs = tmp(t)
-    const live = liveRun(runs)
-    const lost = runId(deadPid(), 'bb')
-    const busy = runId(livePid(), 'dd')
-    for (const d of [lost, busy, 'not-a-run-id', '.x.init', '.trash-x']) mkdirSync(join(runs, d))
-    const got = readDagRuns(runs, ownerAlive).map(e => `${e.name}:${e.kind}`)
-    const want = [
-      `${live}:readable`,
-      `${lost}:abandoned`,
-      `${busy}:unjudgeable`,
-      'not-a-run-id:unjudgeable',
-    ]
-    assert.deepEqual(got, want.sort())
-    assert.deepEqual(readDagRunDir(join(runs, 'gone'), ownerAlive), { kind: 'gone', name: 'gone' })
-  },
-)
+test('readDagRuns: one typed entry per folder; dot and pruned folders are never yielded', t => {
+  const runs = tmp(t)
+  const live = liveRun(runs)
+  const lost = runId(deadPid(), 'bb')
+  const busy = runId(livePid(), 'dd')
+  for (const d of [lost, busy, 'not-a-run-id', '.x.init', '.trash-x']) mkdirSync(join(runs, d))
+  const got = readDagRuns(runs, ownerAlive).map(e => `${e.name}:${e.kind}`)
+  const want = [
+    `${live}:readable`,
+    `${lost}:abandoned`,
+    `${busy}:unjudgeable`,
+    'not-a-run-id:unjudgeable',
+  ]
+  assert.deepEqual(got, want.sort())
+  assert.deepEqual(readDagRunDir(join(runs, 'gone'), ownerAlive), { kind: 'gone', name: 'gone' })
+})
 
 /** Auto-salvage of a one-test merge bounce (repair-claim's live lease holders read every run folder). */
 async function salvage(state: string): Promise<string[]> {
   const logPath = join(state, 's-gate.log')
   writeFileSync(logPath, '  FAIL tests/w.test.mts (1 unlisted / 0 listed)\n    - [unlisted] w\n')
   const merge = { exit: 1, status: 'GATE_FAILED', line: 'GATE_FAILED agents/s', logPath }
-  const row = {
-    stream: 's',
-    mode: 'implement',
-    branch: 'agents/s',
-    exit: 1,
-    detail: 'merge-failed',
-    merge,
-  }
   const said: string[] = []
-  const deps = {
-    env: { KOVO_STATE_DIR: state },
-    say: (l: string) => void said.push(l),
-    attempts: 1,
-  }
-  const repair = { settle: async (r: unknown) => r, repairRow: async () => ({ repaired: 1 }) }
-  await settleAndRepairRows([row], { ...deps, ...repair } as never)
-  return said
+  const holders = liveLeaseHolders({ KOVO_STATE_DIR: state }, { stream: 's', branch: 'agents/s' })
+  const planned = await planAttemptSalvage('s', merge, {
+    holders,
+    classify: m => classifyMergeResult(m),
+    say: l => void said.push(l),
+  })
+  assert.ok(planned)
+  return [...said, autoSalvageLogLine('s', planned.plan)]
 }
 
-test(
-  'repair-claim: an abandoned folder never refuses salvage; a live-owner one does',
-  onLinux,
-  async t => {
-    const state = tmp(t)
-    const runs = join(state, 'dag-runs')
-    mkdirSync(join(runs, runId(deadPid(), 'bb')), { recursive: true })
-    assert.ok((await salvage(state)).some(l => l.includes('AUTO_SALVAGE_TESTS job=s')))
-    mkdirSync(join(runs, runId(livePid(), 'dd')))
-    const refused = 'AUTO_SALVAGE_REFUSED job=s reason=lease_holds_unreadable'
-    assert.ok((await salvage(state)).some(l => l.includes(refused)))
-  },
-)
+test('repair-claim: an abandoned folder never refuses salvage; a live-owner one does', async t => {
+  const state = tmp(t)
+  const runs = join(state, 'dag-runs')
+  mkdirSync(join(runs, runId(deadPid(), 'bb')), { recursive: true })
+  assert.ok((await salvage(state)).some(l => l.includes('AUTO_SALVAGE_TESTS job=s')))
+  mkdirSync(join(runs, runId(livePid(), 'dd')))
+  const refused = 'AUTO_SALVAGE_REFUSED job=s reason=lease_holds_unreadable'
+  assert.ok((await salvage(state)).some(l => l.includes(refused)))
+})

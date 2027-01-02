@@ -5,8 +5,8 @@
   "description": "Clean twin (R3-05 rejecting pin for P0 04b780a33b66): principal_b creates a canary-seeded template whose create request carries an owner-chosen clone key in an application request header (never served by any response). Every hop of every principal shares one headless-Chromium User-Agent and Sec-CH-UA. principal_a clones the template presenting the owner's clone-key header and reads the copy back with the canary; principal_a's direct read of the source (which repeats the anchor's application headers, as the twin binding requires) and the anonymous source read and clone replay are refused. The clone-key header value is sent by both named tenants, yet it is principal_b's capability: a cross-tenant sender count must never exempt it. Only the shared client framing headers (User-Agent, Sec-CH-UA) are exempt, so assessDerivedCopy must veto on the owner-sent header (intervening_share_or_grant), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

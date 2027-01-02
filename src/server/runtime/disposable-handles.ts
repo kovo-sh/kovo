@@ -102,13 +102,21 @@ export type DisposableStreamListener =
   | { readonly kind: 'tcp'; readonly port: number; close(): Promise<void> }
   | { readonly kind: 'unix'; readonly socketPath: string; close(): Promise<void> }
 
+export type ListenDisposableStreamOptions = (
+  | ListenDisposableOptions
+  | ListenDisposableUnixOptions
+) & {
+  /** `true`: a peer that ended its side can still be written to, and `onConnection` ends the stream (default `false`). */
+  readonly allowHalfOpen?: boolean
+}
+
 /** Bind a raw stream server (TCP on `host`/`port`, or a Unix `socketPath`); `onConnection` owns each stream. */
 export async function listenDisposableStream(
   host: TeardownHost,
   onConnection: (socket: Socket) => void,
-  opts: ListenDisposableOptions | ListenDisposableUnixOptions,
+  opts: ListenDisposableStreamOptions,
 ): Promise<DisposableStreamListener> {
-  const server = createStreamServer(onConnection)
+  const server = createStreamServer({ allowHalfOpen: opts.allowHalfOpen ?? false }, onConnection)
   const deadlineMs = opts.closeDeadlineMs ?? LISTENER_CLOSE_DEADLINE_MS
   const sockets = new Set<Socket>()
   server.on('connection', (socket: Socket) => {
@@ -206,13 +214,17 @@ export function spawnDisposable(
   return { child, killGroup }
 }
 
-/** `false` once the group no longer exists (`ESRCH`); any other errno is surfaced. */
+/**
+ * `false` once the group no longer exists (`ESRCH`); any other errno is surfaced. macOS answers `EPERM` while a group
+ * holds only finished processes that nobody has collected yet: gone too.
+ */
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
     process.kill(-pid, signal)
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ESRCH' || (code === 'EPERM' && process.platform === 'darwin')) return false
     throw error
   }
 }

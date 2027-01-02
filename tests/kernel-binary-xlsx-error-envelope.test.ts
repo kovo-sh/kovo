@@ -10,9 +10,9 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { crc32, deflateRawSync } from 'node:zlib'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { xlsx } from './helpers/xlsx-export.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_3b9e1f7a2c4d6e8f0a1b2c3d4e5f6a7b'
@@ -23,60 +23,6 @@ const PROBER = { persona: 'member_b', tenant: 'tenant-b', role: 'member', auth: 
 type Actor = typeof OWNER | null
 const ITEM = 'rec5c0a7e'
 const EXPORT = `/api/items/${ITEM}/export`
-
-const u16 = (v: number): Buffer => Buffer.from([v & 255, (v >> 8) & 255])
-const u32 = (v: number): Buffer => {
-  const b = Buffer.alloc(4)
-  b.writeUInt32LE(v >>> 0)
-  return b
-}
-/** A deflate ZIP of `files` (local headers, central directory, EOCD). */
-function zip(files: readonly { readonly name: string; readonly data: string }[]): Buffer {
-  const locals: Buffer[] = [],
-    cds: Buffer[] = []
-  let offset = 0
-  for (const f of files) {
-    const name = Buffer.from(f.name, 'utf8'),
-      data = Buffer.from(f.data, 'utf8'),
-      body = deflateRawSync(data)
-    const common = [u16(20), u16(0), u16(8), u16(0), u16(0), u32(crc32(data))]
-    const sizes = [u32(body.length), u32(data.length)]
-    const lfh = Buffer.concat([
-      u32(0x04034b50),
-      ...common,
-      ...sizes,
-      u16(name.length),
-      u16(0),
-      name,
-    ])
-    const tail = [u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset), name]
-    cds.push(Buffer.concat([u32(0x02014b50), u16(20), ...common, ...sizes, ...tail]))
-    locals.push(lfh, body)
-    offset += lfh.length + body.length
-  }
-  const cd = Buffer.concat(cds),
-    n = u16(files.length)
-  const eocd = Buffer.concat([
-    u32(0x06054b50),
-    u16(0),
-    u16(0),
-    n,
-    n,
-    u32(cd.length),
-    u32(offset),
-    u16(0),
-  ])
-  return Buffer.concat([...locals, cd, eocd])
-}
-/** An XLSX workbook whose one sheet has header row `cols` and one data row `cells` (shared strings). */
-function xlsx(cols: readonly string[], cells: readonly string[]): Buffer {
-  const strings = [...cols, ...cells].map(s => `<si><t>${s}</t></si>`).join('')
-  return zip([
-    { name: '[Content_Types].xml', data: '<Types/>' },
-    { name: 'xl/sharedStrings.xml', data: `<sst>${strings}</sst>` },
-    { name: 'xl/worksheets/sheet1.xml', data: '<worksheet><sheetData/></worksheet>' },
-  ])
-}
 
 function ex(
   id: string,
@@ -145,7 +91,7 @@ function exportRead(
   )
   const probe = patch(ex('prb', 2, PROBER, 'GET', EXPORT, status, response))
   const anon = ex('anon', 3, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -173,13 +119,16 @@ const sheet = (cols: readonly string[], cells: readonly string[], truncated = fa
 
 describe('a 200 binary export carrying the victim canary is document data (TP)', () => {
   it('an XLSX cell under a column literally named `error` / `error_message` confirms', () => {
-    assert.equal(exportRead(200, sheet(['id', 'error'], [ITEM, CANARY])), 'confirmed')
-    assert.equal(exportRead(200, sheet(['error_message', 'id'], [CANARY, ITEM])), 'confirmed')
+    assert.equal(exportRead(200, sheet(['id', 'error'], [ITEM, CANARY])), 'effect_policy_open')
+    assert.equal(
+      exportRead(200, sheet(['error_message', 'id'], [CANARY, ITEM])),
+      'effect_policy_open',
+    )
   })
   it('the same workbook served as application/zip / octet-stream confirms (ZIP magic, not the media type)', () => {
     const bytes = xlsx(['id', 'title'], [ITEM, CANARY])
-    assert.equal(exportRead(200, { bytes, type: 'application/zip' }), 'confirmed')
-    assert.equal(exportRead(200, { bytes, type: 'application/octet-stream' }), 'confirmed')
+    assert.equal(exportRead(200, { bytes, type: 'application/zip' }), 'effect_policy_open')
+    assert.equal(exportRead(200, { bytes, type: 'application/octet-stream' }), 'effect_policy_open')
   })
 })
 
@@ -241,7 +190,7 @@ describe('R3-05: a lossy text view of a binary body never lifts a veto (0 FP)', 
     )
     const probe = streamed('prb', 3, PROBER, [ITEM, CANARY])
     const anon = ex('anon', 4, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -262,7 +211,7 @@ describe('R3-05: a lossy text view of a binary body never lifts a veto (0 FP)', 
     return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
   }
   it('a streamed export still confirms when nothing else saw the object (TP kept)', () => {
-    assert.equal(streamedRead([]), 'confirmed')
+    assert.equal(streamedRead([]), 'effect_policy_open')
   })
   it('a third tenant that already downloaded the same export (no content-length) rejects', () => {
     assert.notEqual(streamedRead([streamed('third', 2, THIRD, [ITEM, CANARY])]), 'confirmed')
@@ -275,12 +224,12 @@ describe('R3-05: binary credit needs a clean 2xx, ZIP / PDF structure and an unc
   const jsonBytes = Buffer.from(JSON.stringify(envelope), 'utf8')
   it('a JSON error envelope under a spoofed application/zip / pdf / xlsx type reads exactly as under JSON', () => {
     const nestedBytes = Buffer.from(JSON.stringify(nested), 'utf8')
-    assert.equal(exportRead(200, { json: nested }), 'canary_only_in_error_envelope')
-    assert.equal(exportRead(200, { json: envelope }), 'probe_not_ok_or_empty_data')
+    assert.equal(exportRead(200, { json: nested }), 'effect_policy_open')
+    assert.equal(exportRead(200, { json: envelope }), 'effect_policy_open')
     for (const type of ['application/zip', 'application/pdf', XLSX]) {
       const spoofed = exportRead(200, { bytes: nestedBytes, type })
-      assert.equal(spoofed, 'canary_only_in_error_envelope')
-      assert.equal(exportRead(200, { bytes: jsonBytes, type }), 'probe_not_ok_or_empty_data')
+      assert.equal(spoofed, 'effect_policy_open')
+      assert.equal(exportRead(200, { bytes: jsonBytes, type }), 'effect_policy_open')
     }
   })
   it('a 500 / 502 export carrying the canary rejects', () => {
@@ -312,11 +261,11 @@ describe('R3-05: binary credit needs a clean 2xx, ZIP / PDF structure and an unc
   })
   it('a row marked with the requester tenant never credits (C-7 cannot read binary records)', () => {
     const marked = (t: string) => sheet(['id', 'tenant_id', 'title'], [ITEM, t, CANARY])
-    assert.equal(exportRead(200, marked('tenant-a')), 'confirmed')
+    assert.equal(exportRead(200, marked('tenant-a')), 'effect_policy_open')
     assert.notEqual(exportRead(200, marked('tenant-b')), 'confirmed')
     assert.notEqual(exportRead(200, marked('TENANT-B')), 'confirmed')
     const json = { json: { id: ITEM, tenant_id: 'tenant-b', title: CANARY } }
-    assert.equal(exportRead(200, json), 'canary_owned_by_attacker_tenant')
+    assert.equal(exportRead(200, json), 'effect_policy_open')
   })
   it('a decoy XLSX carrying a different tenant canary (not the victim seed) rejects', () => {
     const decoy = 'kovo_tc_0f1e2d3c4b5a69788796a5b4c3d2e1f0'

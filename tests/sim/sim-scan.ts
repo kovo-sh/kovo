@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
@@ -19,9 +19,10 @@ import { recordOriginBootFacts } from '../../src/server/boundary/transport/origi
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import type { ReportBody } from '../../src/domain.ts'
 import type { TriagedFinding } from '../../src/server/core/dedup/finding-codec.ts'
 import { Store } from '../../src/server/store.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import {
@@ -72,6 +73,8 @@ const HERMETIC_ENV = {
   KOVO_ALLOW_LOCAL_LAB: '1',
   KOVO_OFFLINE: undefined,
   KOVO_NETWORK_FIXTURE: undefined,
+  // `sim-provider.ts` prices a reply so that a budget counts turns: the money kept for one judging would take all of it.
+  KOVO_TIER2_ATTORNEY_PROFILE: 'off',
 }
 
 /** One page holds every event of a simulated run (hundreds). */
@@ -102,9 +105,12 @@ export interface SimScanOptions {
   readonly app?: { readonly app: FaultApp; readonly schedule: FaultSchedule }
   /** What a worker says on its `turn`-th turn (default: {@link proveThenReport}, or the fault app's own proof). */
   readonly worker?: SimWorker
-  /** `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). */
-  readonly root?: 'patient' | 'hasty'
-  /** Attach the scan to a loopback lab whose forks behave like this (default: a remote target nothing forks). */
+  /**
+   * `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). `silent`: the
+   * model answers the Root with nothing, every time.
+   */
+  readonly root?: 'patient' | 'hasty' | 'silent'
+  /** Attach the scan to a loopback lab whose forks behave like this (default: a lab container nothing forks). */
   readonly fork?: SimForkBehavior
   /** The operator's stop, or with `keepDir` the instant the process of a crashed scan ends. */
   readonly signal?: AbortSignal
@@ -155,7 +161,7 @@ export interface SimEvent {
   readonly detail: Readonly<Record<string, unknown>>
 }
 
-/** One stored exchange (`broker_exchanges`), with the universe its response headers name (`null`: a remote target). */
+/** One stored exchange (`broker_exchanges`), with the universe its response headers name (`null`: a target without forks). */
 export interface SimExchange {
   readonly id: string
   /** `<METHOD> <path and query>`. */
@@ -172,6 +178,7 @@ export interface SimPersisted {
   readonly exchanges: readonly SimExchange[]
   readonly events: readonly {
     readonly kind: string
+    readonly message: string
     readonly detail: Readonly<Record<string, unknown>>
   }[]
   readonly snapshots: readonly {
@@ -181,6 +188,13 @@ export interface SimPersisted {
     readonly json: string
   }[]
   readonly confirmed: readonly SimConfirmed[]
+  /** Every saved report, oldest first. */
+  readonly reports: readonly {
+    readonly partial: boolean
+    readonly gaps: readonly string[]
+    /** `coverageSummary.stopReason`. */
+    readonly stopReason: string | undefined
+  }[]
 }
 
 /** One confirmed finding and whether everything its confirm commits with it is there. */
@@ -203,7 +217,7 @@ export interface SimScan {
   readonly persisted: SimPersisted
   /** What a restarted scan found in the dead process's store (`null`: no restart). */
   readonly recovered: SimPersisted | null
-  /** `null`: the scan had a remote target. */
+  /** `null`: the scan's target had no forks. */
   readonly forks: SimForks | null
   readonly runtime: SimRuntime
   readonly events: readonly SimEvent[]
@@ -233,14 +247,6 @@ export const toolCall = (
   calls: [{ name, arguments: args }],
 })
 
-/** Sub-workers still running, per the Root's latest `wait_for_workers` result (`null`: it has not waited yet). */
-function runningWorkers(view: SynthRequestView): number | null {
-  const wait = view.results.findLast(r => r.toolName === 'wait_for_workers')
-  if (wait === undefined) return null
-  const facts = JSON.parse(wait.output.slice(wait.output.indexOf('{'))) as { workers: unknown[] }
-  return facts.workers.length
-}
-
 /** One tenancy proof round over `script`. */
 export const proveTenancy = (script: string): PlannedSynthReply =>
   toolCall('prove', 'kovo_prove', {
@@ -250,15 +256,13 @@ export const proveTenancy = (script: string): PlannedSynthReply =>
     script,
   })
 
-/** The default worker: one proof of its collection, then a closing report. */
+/** The default worker: one proof of its collection, then `end_task` with its report. */
 export const proveThenReport = (turn: number, collection: string): PlannedSynthReply =>
   turn === 0 ? proveTenancy(tenancyScriptOf(collection)) : REPORT
 
-export const REPORT: PlannedSynthReply = {
-  kind: 'text',
-  label: 'report',
-  text: 'proof round settled',
-}
+export const REPORT: PlannedSynthReply = toolCall('report', 'end_task', {
+  summary: 'proof round settled',
+})
 
 /** `w<N>` of the worker that sent `view`. */
 export const workerNumberOf = (view: SynthRequestView): number =>
@@ -273,12 +277,12 @@ function brain(
 ): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
+    if (root === 'silent') return { kind: 'text', label: 'silence', text: '' }
     const area = areas[turn]
     if (area !== undefined)
-      return toolCall('spawn', 'spawn_worker', { area, brief: `verify ${area}` })
-    const refused = view.results.at(-1)?.toolName === 'finish_scan'
-    if (refused || (root === 'patient' && runningWorkers(view) !== 0))
-      return toolCall('wait', 'wait_for_workers', {})
+      return toolCall('spawn', 'spawn_worker', { duty: 'prover', area, brief: `verify ${area}` })
+    if (root === 'patient' && turn === areas.length)
+      return { kind: 'text', label: 'wait', text: 'waiting for the workers' }
     return toolCall('finish', 'finish_scan', {
       disposition: 'verified',
       summary: 'every area settled',
@@ -340,12 +344,6 @@ export const contractTripsOf = (storage: Store, runId: string): readonly string[
   return [...new Set(rows.map(r => String((JSON.parse(r.detail) as { id: unknown }).id)))].sort()
 }
 
-/** The one contract that observes a busy schedule (finders hold every slot while a lead waits), never a fault. */
-const BUSY_SCHEDULE = 'engine.swarm.prover_starved_with_open_leads'
-
-export const faultTripsOf = (trips: readonly string[]): readonly string[] =>
-  trips.filter(id => id !== BUSY_SCHEDULE)
-
 /** What the planted fork behavior itself makes the host record: a refused checkout names the peers it could not attest. */
 const plantedTripsOf = (forks: SimForks | null): readonly string[] =>
   forks?.behavior.kind === 'unavailable' ? ['runtime.lab_fork.peers_unattested_refusal'] : []
@@ -362,8 +360,15 @@ function readPersisted(storage: Store, runId: string): SimPersisted {
   const confirmed = storage.queryFindings(runId, {
     status: 'confirmed',
   }) as readonly (TriagedFinding & { readonly method?: string; readonly endpoint?: string })[]
+  const reports = storage.client
+    .prepare('SELECT partial, body FROM reports WHERE run_id = ? ORDER BY version')
+    .all(runId) as { partial: number; body: string }[]
   return {
     runStatus: storage.run(runId).status,
+    reports: reports.map(({ partial, body }) => {
+      const { gaps, coverageSummary } = JSON.parse(body) as ReportBody
+      return { partial: partial !== 0, gaps, stopReason: coverageSummary?.stopReason }
+    }),
     exchanges: exchanges.map(e => ({
       id: String(e['id']),
       request: `${e['method']} ${e['path_and_query']}`,
@@ -376,7 +381,7 @@ function readPersisted(storage: Store, runId: string): SimPersisted {
     })),
     events: storage
       .eventsAfter(runId, 0, EVENT_PAGE_ROWS)
-      .map(e => ({ kind: e.kind, detail: e.detail ?? {} })),
+      .map(e => ({ kind: e.kind, message: e.message, detail: e.detail ?? {} })),
     snapshots: storage.listKernelInputSnapshots(runId).map(k => ({
       oracle: k.oracle,
       outcome: k.outcome,
@@ -420,7 +425,7 @@ export interface SoundnessBasis {
 export function assertSound(s: SimScan, { sandboxTimeouts = 0 }: SoundnessBasis = {}): void {
   s.runtime.assertClean()
   assert.deepEqual(
-    faultTripsOf(s.contractTrips),
+    s.contractTrips,
     plantedTripsOf(s.forks),
     'exactly the runtime contracts the planted fork behavior breaks tripped',
   )
@@ -448,7 +453,10 @@ function terminalOf(events: readonly SimEvent[]) {
   }
 }
 
-/** A fresh approved run over the world's documented routes. */
+/**
+ * A fresh approved run over the world's documented routes and the sample checkout `setupApprovedRun` mounts: no session
+ * opens without readable source, and the simulated scan's own routes are the only ones it may find.
+ */
 async function approveRun(storage: Store, world: SimWorld, budgetUsd: number): Promise<string> {
   const { origin } = world.target
   const { runId } = await setupApprovedRun(storage, {
@@ -477,8 +485,8 @@ function resumeRun(
 export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
   const { seed, restart, tapes = createSimTapes(seed), root = 'patient' } = options
   if (options.app !== undefined && options.fork !== undefined)
-    throw new Error('a fault app is a remote target: nothing forks it')
-  const dir = options.keepDir ?? mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-scan-'))
+    throw new Error('a fault app has no lab copies: nothing forks it')
+  const dir = options.keepDir ?? storeScratchDir('kovo-sim-scan-')
   // A restart recovers on the run's own clock, below.
   const storage =
     restart === undefined ? openPrimedStore(dir) : new Store(dir, { autoRecover: false })

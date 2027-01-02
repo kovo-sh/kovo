@@ -5,8 +5,9 @@
   "description": "R3-05 rejecting FP pin for COHORT-B-HANDLE-VETO-STRUCTURAL-PLANES. The principal_b owner reads an HTML settings page whose form declares `password_1` / `password_2` controls (schema keys), renders a calendar date and a loopback link (public / transport tokens), and carries a team join code that embeds a date plus an opaque suffix in a hidden-input VALUE. The principal_a member submits a urlencoded form to an opaque route without share / grant vocabulary (200) sending the declared keys AND the join code as a field value, then reads the principal_b document by id. Dropping schema keys, pure ISO dates and IPv4 authorities must not drop a date-prefixed opaque code redeemed in a form value: the shared read is an intervening grant and must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

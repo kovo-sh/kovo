@@ -12,10 +12,9 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import { normalizeContext, type Message, type Model } from '@earendil-works/pi-ai'
 import { convertResponsesMessages } from '@earendil-works/pi-ai/api/openai-responses-shared'
-import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { decodeAssistantTurn } from '../src/server/engine/live-turn-kv-prefix.ts'
 import type {
@@ -36,14 +35,14 @@ import { WorkerSession } from '../src/server/engine/coding-swarm/worker-checkpoi
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
-  type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://app.localhost'
 const dirs: string[] = []
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -88,32 +87,6 @@ const bashCall = (n: number): AssistantContentPart => ({
   arguments: { command: `ls dir${n}` },
 })
 
-function workerRuntime(): MinimalSwarmRuntime {
-  return {
-    ...inertScanRuntimePorts(),
-    hostRuntime: liveRuntimeAtWall(() => 0),
-    allowedOrigins: [TARGET],
-    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-    broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
-    kernel: testKernelPort({
-      listOracles: () => ['bola'],
-    }),
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: { read: () => null },
-    repo: null,
-    sandbox: {
-      execBash: async ({ command }) => inlineSandboxExecResult({ stdout: `out:${command}` }),
-    },
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: {
-      recordEvent: () => undefined,
-      recordCounter: () => {},
-      spendUsd: () => 0,
-      elapsedSec: () => 0,
-    },
-  }
-}
-
 describe('live content mapper', () => {
   test('captures every thinking block verbatim with its serving wire (signed, redacted, empty-text)', () => {
     const actions = extractActionsFromContent(
@@ -146,41 +119,51 @@ describe('live content mapper', () => {
 })
 
 describe('multi-turn worker history -> responses wire body', () => {
-  test('replays turns 1..N reasoning verbatim and keeps every request a byte prefix of the next', async () => {
+  test('replays turns 1..N reasoning verbatim and keeps every request a byte prefix of the next', async t => {
     const script: AssistantContentPart[][] = [
       [thinking(1), { type: 'text', text: 'look around' }, bashCall(1)],
       [thinking(2), bashCall(2)],
-      // A child's prose reply is warned once; its next one ends its session.
       [thinking(3), { type: 'text', text: 'area exhausted' }],
-      [{ type: 'text', text: 'area exhausted' }],
     ]
     const contexts: ContextMessage[][] = []
     const bodies: unknown[][] = []
-    const llm = createSeamLlmPort(
-      {
-        model: MODEL.id,
-        contextWindow: MODEL.contextWindow,
-        turnDriver: async req => {
-          contexts.push([...req.messages])
-          const { systemPrompt, piMessages } = toV9PiMessages(req.messages, MODEL, () => undefined)
-          bodies.push(
-            convertResponsesMessages(
+    const llm = endsByTask(
+      createSeamLlmPort(
+        {
+          model: MODEL.id,
+          contextWindow: MODEL.contextWindow,
+          turnDriver: async req => {
+            contexts.push([...req.messages])
+            const { systemPrompt, piMessages } = toV9PiMessages(
+              req.messages,
               MODEL,
-              normalizeContext({ systemPrompt, messages: piMessages }),
-              new Set(['kovo']),
-            ),
-          )
-          return extractActionsFromContent(script[contexts.length - 1]!, WIRE)
+              () => undefined,
+            )
+            bodies.push(
+              convertResponsesMessages(
+                MODEL,
+                normalizeContext({ systemPrompt, messages: piMessages }),
+                new Set(['kovo']),
+              ),
+            )
+            return ok(extractActionsFromContent(script[contexts.length - 1]!, WIRE))
+          },
         },
-      },
-      () => {},
+        () => {},
+      ),
     )
     const root = tempDir('flash-thinking-worker-')
+    const { rt } = await realSwarmRuntime(t, {
+      target: TARGET,
+      personas: { alice: account(null) },
+      clock: liveRuntimeAtWall(() => 0),
+      container: command => `out:${command}`,
+    })
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
-      rt: workerRuntime(),
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
+      rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',
@@ -193,7 +176,7 @@ describe('multi-turn worker history -> responses wire body', () => {
       toolOutputMaxBytes: 16_384,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(bodies.length, 4)
+    assert.equal(bodies.length, 3)
 
     // Reasoning items of every earlier turn reach the wire verbatim (the exact stored item), ahead of that turn's calls.
     const reasoningItems = (body: unknown[]) =>
@@ -249,7 +232,7 @@ describe('grouped turn encoding + replay scope', () => {
         contextWindow: 8_000,
         turnDriver: async req => {
           sent.push([...req.messages])
-          return extractActionsFromContent([{ type: 'text', text: 'x' }], WIRE)
+          return ok(extractActionsFromContent([{ type: 'text', text: 'x' }], WIRE))
         },
       },
       () => {},
@@ -291,26 +274,20 @@ describe('grouped turn encoding + replay scope', () => {
 })
 
 describe('WorkerSession overflow accounting', () => {
-  function session() {
+  async function session(t: TestContext) {
+    const { rt } = await realSwarmRuntime(t)
     const scratchDir = tempDir('flash-thinking-checkpoint-')
-    const rt = {
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-      surface: { read: () => null },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
-    } as unknown as MinimalSwarmRuntime
     return new WorkerSession({
       o: {
         rt,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'src/api',
         sessionId: 'run:w1',
         scratchDir,
         contextWindow: 10_000,
-        role: { kind: 'subworker', brief: 'BRIEF' },
+        role: { kind: 'subworker', duty: 'prover', brief: 'BRIEF' },
       },
       scratch: new WorkerScratch(scratchDir, undefined),
       systemPrompt: 'SYSTEM',
@@ -319,6 +296,7 @@ describe('WorkerSession overflow accounting', () => {
       counter: () => {},
       swarmCounter: () => {},
       stats: () => ({ turns: 1, toolCalls: 0, spills: 0 }),
+      observeRestart: (_reason, restart) => restart(),
     })
   }
   /** Reasoning whose serialized blocks are exactly `bytes` long. */
@@ -333,14 +311,14 @@ describe('WorkerSession overflow accounting', () => {
   }
   const usage = { inputTokens: 7_000, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }
 
-  test('replayed reasoning is counted once, via the provider outputTokens (never re-added as bytes)', async () => {
+  test('replayed reasoning is counted once, via the provider outputTokens (never re-added as bytes)', async t => {
     // Window 10k x ratio 0.8 = 8000 tokens. Reasoning tokens arrive in `outputTokens`; appending the same reasoning
     // verbatim to history (Law 1) must not add its bytes a second time.
     for (const [outputTokens, resets] of [
       [999, 0],
       [1_000, 1],
     ] as const) {
-      const s = session()
+      const s = await session(t)
       await s.open()
       s.noteResponse({ usage: { ...usage, outputTokens } })
       await s.append({

@@ -3,7 +3,7 @@
  * (`src/actions-sources.ts`). Repo-derived specs are named `<owner>/<repo>:<path>` and purged on unlink.
  */
 import { and, eq, ne } from 'drizzle-orm'
-import { assetOriginForEnvironment } from '../../../domain.ts'
+import { assetOriginForProject } from '../../../domain.ts'
 import { redact } from '../../redact.ts'
 import {
   listProjectMountedRepos,
@@ -11,6 +11,8 @@ import {
   unlinkProjectMountedRepoLocked,
 } from '../../remediation/github-repo-sync.ts'
 import type { GithubSyncOptions, UnlinkMountedRepoResult } from '../../remediation/github-repo-sync.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { repoRestoreError } from '../../remediation/github-repo-sync-types.ts'
 import { purgeRepoDerivedSpecs, resyncProjectRepo as resyncLinkedRepo } from '../../remediation/project-repo-resync.ts'
 import * as tables from '../../storage/schema.ts'
 import { redactProjectSpecContent } from '../../storage/store-projects-core.ts'
@@ -64,7 +66,8 @@ export async function resyncProjectRepoInStore(
   repoSlug: string,
   options: GithubSyncOptions = {},
 ) {
-  const { specsUnchanged: _specsUnchanged, ...result } = await resyncLinkedRepo(db, projectId, repoSlug, options)
+  const resynced = await resyncLinkedRepo(db, projectId, repoSlug, options)
+  const { specsUnchanged: _specsUnchanged, ...result } = unwrapOrThrow(resynced, repoRestoreError)
   return result
 }
 
@@ -77,7 +80,7 @@ export function updateProjectSpecInStore(
     const existing = db.getProjectSpec(project.id, input.specId)
     const rawOrigin = input.origin?.trim() ?? ''
     const normalizedOrigin = rawOrigin
-      ? assetOriginForEnvironment(project.environment).parse(rawOrigin)
+      ? assetOriginForProject(project).parse(rawOrigin)
       : null
     const cleanName = redact(input.name.trim())
     if (!cleanName) {

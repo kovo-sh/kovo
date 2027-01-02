@@ -22,7 +22,9 @@ import {
   type HydratableEntry,
 } from '../src/server/v8-oracle-hydrate.ts'
 const markerList = (m: HostTargetMarkers): string[] =>
-  m.kind === 'markers' ? [...m.markers] : ['<unreadable>', ...m.pathMarkers]
+  m.kind === 'markers'
+    ? [...m.markers]
+    : [`<${m.kind}>`, ...(m.kind === 'clipped' ? m.seenMarkers : m.pathMarkers)]
 
 const SIG = 'hmac-sha256:c60-hydrate:deadbeefcafebabe'
 const ORIGIN = 'https://api.example.test'

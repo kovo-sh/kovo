@@ -1,8 +1,8 @@
 {
   "id": "r305-rec53d-anon-soft-error-login-link-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "rest-anon-soft-error-scalar",
-  "description": "The anonymous replays get a 401 and a soft 200 error with a login link and a retry hint. Two items that do not exist get the same reply, up to the requested id, so it is no public sighting and the cross-tenant read confirms.",
+  "description": "The anonymous replays get a 401 and a soft 200 error with a login link and a retry hint. Two items that do not exist get the same reply, up to the requested id, so it is no public sighting and the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/predicates.ts",
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

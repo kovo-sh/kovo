@@ -16,6 +16,8 @@ import type {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 
@@ -54,7 +56,7 @@ function stopScript(runSignal: AbortSignal): StopScript {
   let atStopReport: { runAborted: boolean } | null = null
   const brief = (m: { content?: string | null }, area: string) =>
     m.content?.includes(`, area ${area}]`) === true
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     calls: () => 0,
     spendUsd: () => 0,
@@ -62,13 +64,13 @@ function stopScript(runSignal: AbortSignal): StopScript {
       if ((r.conversation?.id ?? '') === 'coordinator') {
         const turn = r.conversation?.turn ?? 0
         rootSaw = r.messages.map(m => m.content ?? '').join('\n')
-        const stoppedSeen = /"status": "stopped_by_root"/.test(rootSaw)
-        const siblingSeen = /"workerId": "w2"[\s\S]*?"status": "finished"/.test(rootSaw)
+        const stoppedSeen = /^report \{"workerId":"w1".*"status":"stopped_by_root"/m.test(rootSaw)
+        const siblingSeen = /^report \{"workerId":"w2".*"status":"finished"/m.test(rootSaw)
         let tools
         if (turn === 0)
           tools = [
-            call('spawn_worker', { area: 'svc/hung', brief: 'hangs' }, 0),
-            call('spawn_worker', { area: 'svc/ok', brief: 'works' }, 1),
+            call('spawn_worker', { duty: 'auditor', area: 'svc/hung', brief: 'hangs' }, 0),
+            call('spawn_worker', { duty: 'auditor', area: 'svc/ok', brief: 'works' }, 1),
           ]
         else if (turn === 1)
           tools = [
@@ -81,7 +83,7 @@ function stopScript(runSignal: AbortSignal): StopScript {
             atStopReport = { runAborted: runSignal.aborted }
             siblingGate.resolve()
           }
-          tools = [call('wait_for_workers', { waitSec: 0.05 }, 0)]
+          return { ...done(), text: 'Waiting for the workers.' }
         } else tools = [call('finish_scan', { disposition: 'inconclusive', summary: 'done' }, 0)]
         return { ...done(), text: '', toolCalls: tools, finishReason: 'tool_calls' }
       }
@@ -95,7 +97,7 @@ function stopScript(runSignal: AbortSignal): StopScript {
       siblingAbortedAtReply = signal.aborted
       return done()
     },
-  }
+  })
   return {
     llm,
     rootSaw: () => rootSaw,
@@ -134,6 +136,7 @@ function swarmRuntime(llm: SwarmLlmPort) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },

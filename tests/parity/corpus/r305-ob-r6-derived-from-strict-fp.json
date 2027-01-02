@@ -5,7 +5,7 @@
   "description": "OB R6-1 strict lossless derived_from clean twin. Same sealed ledger as r305-ob-r6-derived-from-tp (fld_q3w8 contains the victim doc doc_k4m8), but principal_a's derivation is a body-addressed clone of its OWN folder (POST /api/folders/clone, source fld_a1) whose free-text note merely quotes the parent id inside a longer value. The parent id is no decoded address slot: the request touches fld_q3w8 only as an embedded substring (undecidable), so the sealed hop never binds and derived_copy rejects derivation_source_unbound. Before R6-1 the raw token scan credited the quote as the clone source and the round confirmed. Synthetic fill: the exchanges mirror the TP twin; only the derivation and its anonymous replay body change.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

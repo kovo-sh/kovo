@@ -12,10 +12,15 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { branchLaneFacts } from '../scripts/lib/merge-train-git-facts.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const LIB = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'scripts', 'lib')
-const q = await import(pathToFileURL(join(LIB, 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(pathToFileURL(join(LIB, 'merge-train-queue-store.mts')).href)),
+  ...(await import(pathToFileURL(join(LIB, 'merge-train-settlement.mts')).href)),
+  ...(await import(pathToFileURL(join(LIB, 'merge-train-dag-train.mts')).href)),
+}
 const binding = await import(pathToFileURL(join(LIB, 'merge-train-repair-binding.mts')).href)
 const ledger = await import(pathToFileURL(join(LIB, 'post-merge-review-ledger.mts')).href)
 
@@ -140,4 +145,24 @@ test('a remerge binding re-arms a still-failed ticket; a park older than the bin
       ),
     /exclusive/,
   )
+})
+
+test('the ticket a dispatcher enqueues carries every lane fact of its head', async () => {
+  const f = fixture()
+  let ticket: Record<string, unknown> | null = null
+  const train = q.createDagMergeTrain({
+    repo: f.repo,
+    env: f.env,
+    say: (l: string) => {
+      if (!l.includes('MERGE_ENQUEUED')) return
+      ticket = ticketOf(f.file)
+      q.dropBranch(BRANCH, 'seen', f.file) // ends the landing wait
+    },
+    lockTimeoutMs: 1000,
+    lockPollMs: 10,
+  })
+  await train.remerge(BRANCH, null)
+  const facts = branchLaneFacts(f.repo, 'main', f.repaired)
+  for (const [name, value] of Object.entries(facts).filter(([n]) => n !== 'trainTooling'))
+    assert.deepEqual(ticket?.[name], value, name)
 })

@@ -56,7 +56,7 @@ async function importVerdictExits(ref: string): Promise<VerdictExits<unknown>> {
   return exits
 }
 
-if (process.argv[1] && resolvePath(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const [mode, rcText = '', label = 'child', exitsRef = ''] = process.argv.slice(2)
   if (mode !== 'rc-verdict' || !exitsRef) {
     process.stderr.write(

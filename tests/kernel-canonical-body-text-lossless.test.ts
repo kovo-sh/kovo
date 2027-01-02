@@ -6,17 +6,8 @@
  * `r305-lossy-canonical-body-text-2p53-fp` rejects while its byte-identical clean twins confirm.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { canonicalBodyText } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { type IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
-
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const CORPUS = 'r305-lossy-canonical-body-text-2p53-fp'
 
 const WIRE_DISTINCT: readonly (readonly [string, string])[] = [
   ['{"id":9007199254740992}', '{"id":9007199254740993}'],
@@ -61,37 +52,4 @@ describe('@kernel canonicalBodyText: lossless wire-first body identity', () => {
   it('keeps a non-JSON wire text verbatim (form bodies stay readable to their callers)', () => {
     assert.equal(canonicalBodyText('a=1&b=2'), 'a=1&b=2')
   })
-})
-
-describe(`@kernel parity corpus c32Pins: ${CORPUS}`, () => {
-  const doc = JSON.parse(
-    readFileSync(join(REPO_ROOT, 'tests/parity/corpus', `${CORPUS}.json`), 'utf8'),
-  ) as {
-    readonly side: string
-    readonly expected: { readonly confirmed: boolean }
-    readonly c32Pins: readonly {
-      readonly id: string
-      readonly side: 'fp' | 'tp'
-      readonly expectedRejectedBy?: string
-      readonly input: IntraTenantRbacInput
-    }[]
-  }
-  it('is a rejecting FP case with FP pins and clean twins', () => {
-    assert.equal(doc.side, 'fp')
-    assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.c32Pins.some(p => p.side === 'fp') && doc.c32Pins.some(p => p.side === 'tp'))
-  })
-  for (const pin of doc.c32Pins)
-    it(`${pin.side.toUpperCase()} ${pin.id}`, () => {
-      const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
-      if (pin.side === 'fp') {
-        assert.equal(res.confirmed, false, `${pin.id}: FP pin confirmed`)
-        assert.equal(res.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${res.reason}`)
-      } else
-        assert.equal(
-          res.confirmed,
-          true,
-          `${pin.id}: clean twin rejected (${res.rejectedBy}: ${res.reason})`,
-        )
-    })
 })

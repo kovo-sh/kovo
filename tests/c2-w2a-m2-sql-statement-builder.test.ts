@@ -11,23 +11,24 @@
  * can confirm. All fixtures are synthetic (`app-a`).
  */
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { after, describe, it } from 'node:test'
 import { createDbWireDecoder } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
-import type { ForkStatementSource } from '../src/server/runtime/lab/lab-fork-statement-journal.ts'
+import type { ForkStatementJournalSpec } from '../src/server/core/ports/guest-witness-ports.ts'
 import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   mintBreakoutCanaryValue,
   type ProveStatementJournal,
 } from '../src/server/verify/coding-prove/prove-statement-probe.ts'
+import { fencedCsvlogRun } from './helpers/pg-journal-fence.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const MISS = JSON.stringify({ items: [], total: 0 })
 const SCRIPT = `
   const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })
   for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-    kovo.bind({ [role]: await kovo.http('anonymous', '/notes', { query: { q: v } }) })
+    await kovo.control(role, () => kovo.users.anon.fetch('/notes', { query: { q: v } }))
 `
 const SCRIPT_REQUESTS = 3
 const LOGGER = 'exec_simple_query, postgres.c:1'
@@ -175,22 +176,36 @@ after(async () => {
     })
 })
 
+/** The app's one input: a JSON / form `q`, an `x-note` header, a `/notes/<q>` path segment, else the `q` query pair. */
+function slotValueOf(req: IncomingMessage, body: string): string {
+  if (body.startsWith('{')) return String((JSON.parse(body) as { q: unknown }).q)
+  if (body !== '') return new URLSearchParams(body).get('q') ?? ''
+  if (typeof req.headers['x-note'] === 'string') return req.headers['x-note']
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  const segment = url.pathname.split('/')[2]
+  return segment === undefined ? (url.searchParams.get('q') ?? '') : decodeURIComponent(segment)
+}
+
 /** Serve `app` on loopback; `journals`: which statement journals the run attached (`csvlog` file and / or a tap). */
 async function prove(
   app: AppDb,
   attach: { readonly csvlog: boolean; readonly tap: 'postgres' | 'mysql' | null },
+  script: string = SCRIPT,
+  status = 200,
 ) {
   let csv = ''
   let hits = 0
   const tapLog = attach.tap === null ? null : new LabTapStatementLog(attach.tap, drainedAtOnce)
   const wire = tapLog === null ? null : tappedConnection(tapLog, 'conn-1')
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     hits += 1
-    const q = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('q') ?? ''
+    const chunks: Buffer[] = []
+    for await (const c of req) chunks.push(c as Buffer)
+    const q = slotValueOf(req, Buffer.concat(chunks).toString('utf8'))
     const db = app(q)
     csv += db.rows.join('')
     wire?.(db.wireSql)
-    res.writeHead(200, { 'content-type': 'application/json' })
+    res.writeHead(status, { 'content-type': 'application/json' })
     res.end(MISS)
   })
   servers.push(server)
@@ -198,10 +213,10 @@ async function prove(
   const addr = server.address()
   assert.ok(addr && typeof addr !== 'string')
   const execCalls: string[][] = []
-  const source: ForkStatementSource = {
-    engine: 'postgres',
+  const source: ForkStatementJournalSpec = {
+    kind: 'postgres',
     container: 'kovo-pgfork-app-a',
-    csvlogFile: '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv',
+    dataDirectory: '/var/lib/postgresql/data',
     superuserRoles: ['postgres'],
   }
   const journals: ProveStatementJournal[] = [
@@ -210,7 +225,10 @@ async function prove(
           {
             kind: 'cloned_server',
             source,
-            run: async (argv: string[]) => (execCalls.push(argv), csv),
+            run: fencedCsvlogRun(
+              () => csv,
+              argv => void execCalls.push(argv),
+            ),
           } as const,
         ]
       : []),
@@ -239,7 +257,7 @@ async function prove(
   const out = await host.runProofScript({
     oracle: 'query_differential',
     mode: 'sqli_boolean',
-    script: SCRIPT,
+    script,
   })
   const probes = counters.filter(c => c === 'coding_prove.query_diff.statement_probe_sent').length
   const lab: Lab = { journals, hits: () => hits, probes }
@@ -248,9 +266,10 @@ async function prove(
 
 describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journals (loopback, real kernel)', () => {
   it('the host breakout canary clears the kernel entropy floor around one placed quote', () => {
-    const a = mintBreakoutCanaryValue()
-    const b = mintBreakoutCanaryValue()
+    const a = mintBreakoutCanaryValue('single_quote', false)
+    const b = mintBreakoutCanaryValue('single_quote', false)
     assert.notEqual(a.value, b.value)
+    assert.ok(a.kind === 'host_minted' && a.entropyBits >= 127)
     assert.equal(a.value.charAt(a.quoteOffset), "'")
     assert.equal(
       a.value.split("'").length - 1,
@@ -316,6 +335,20 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
       )
   })
 
+  it('an unread Postgres journal beside a whole MySQL tap: only a breakout the tap read confirms', async () => {
+    const attach = { csvlog: true, tap: 'mysql' } as const
+    const beside =
+      (mysql: AppDb): AppDb =>
+      q => ({ rows: APPS.pg_superuser_interpolated(q).rows, wireSql: mysql(q).wireSql })
+    const vuln = await prove(beside(APPS.mysql_interpolated), attach)
+    assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+    assertOneRequestRounds(vuln.lab)
+    // Clean MySQL twin: the unread engine's own breakout never counts, and the miss is never told as a clean read.
+    const clean = await prove(beside(APPS.mysql_escaped), attach)
+    assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
+    assert.match(clean.out.hint ?? '', /sql_containment -> sensor_record_unread/)
+  })
+
   it('MySQL / MariaDB kovo-db-tap: an interpolated COM_QUERY confirms, a backslash-escaped one rejects', async () => {
     const vuln = await prove(APPS.mysql_interpolated, { csvlog: false, tap: 'mysql' })
     assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
@@ -325,10 +358,145 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
     assert.match(clean.out.hint ?? '', /sql_containment -> /)
   })
 
+  it('an unquoted canary is a subquery over two fresh numbers, joined to a non-empty base by its own operator', () => {
+    for (const baseEmpty of [true, false]) {
+      const v = mintBreakoutCanaryValue('unquoted', baseEmpty)
+      assert.ok(v.kind === 'host_minted_unquoted' && v.entropyBits >= 127)
+      assert.match(
+        v.value,
+        baseEmpty
+          ? /^\(select\([1-9]\d{19}\)-[1-9]\d{19}\)$/
+          : /^-\(select\([1-9]\d{19}\)-[1-9]\d{19}\)$/,
+      )
+      assert.equal(v.operatorOffset, baseEmpty ? 29 : 30)
+      assert.equal(v.value.charAt(v.operatorOffset), '-')
+    }
+    const dq = mintBreakoutCanaryValue('double_quote', false)
+    assert.ok(dq.kind === 'host_minted' && dq.value.charAt(dq.quoteOffset) === '"')
+  })
+
   it('no statement journal attached: no probe is sent and the six-arm fallback alone decides', async () => {
     const { out, counters } = await prove(APPS.pg_interpolated, { csvlog: false, tap: null })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.ok(!counters.includes('coding_prove.query_diff.statement_probe_sent'))
     assert.doesNotMatch(out.hint ?? '', /sql_containment/)
+  })
+})
+
+const pgStatement = (sql: string) => ({
+  rows: [pgRow({ message: `statement: ${sql}`, location: LOGGER })],
+  wireSql: sql,
+})
+const UNQUOTED_APPS = {
+  pg_numeric: q => pgStatement(`SELECT id, title FROM notes WHERE id = ${q}`),
+  pg_parameterized: q => ({
+    rows: [
+      pgRow({
+        message: 'execute S_1: SELECT id, title FROM notes WHERE id = $1',
+        detail: `parameters: $1 = '${q}'`,
+        location: 'exec_execute_message, postgres.c:2',
+      }),
+    ],
+    wireSql: 'SELECT id, title FROM notes WHERE id = $1',
+  }),
+  pg_parse_int: q => pgStatement(`SELECT id, title FROM notes WHERE id = ${parseInt(q, 10)}`),
+  /** Input filters that keep only characters no SQL predicate, `UNION` or subquery can be written in. */
+  pg_digits_and_signs: q =>
+    pgStatement(`SELECT id, title FROM notes WHERE id = ${q.replace(/[^0-9+-]/g, '')}`),
+  pg_arithmetic: q =>
+    pgStatement(`SELECT id, title FROM notes WHERE id = ${q.replace(/[^0-9+\-*/().]/g, '')}`),
+  pg_filter_dsl: q => pgStatement(`SELECT id, title FROM notes WHERE (${q})`),
+  mysql_numeric: q => ({ rows: [], wireSql: `SELECT id, title FROM notes WHERE id = ${q}` }),
+} satisfies Record<string, AppDb>
+
+const NUMERIC_PAIR = `
+  const m = kovo.mint('booleanPair', { baseValue: '7', style: 'numeric' })
+  for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
+    await kovo.control(role, () => kovo.users.anon.fetch('/notes', { query: { q: v } }))
+`
+/** A `booleanOperands` round over `send`; `quote` frames the comparison the script writes itself. */
+const operandScript = (send: string, base = "'7'", quote = '') => `
+  const ops = kovo.mint('booleanOperands')
+  const send = q => ${send}
+  const arm = b => \`7${quote} AND ${quote}\${ops.a}${quote}=${quote}\${b}\`
+  await kovo.control('baseline', () => send(${base}))
+  await kovo.control('trueArm', () => send(arm(ops.bEqual)))
+  await kovo.control('falseArm', () => send(arm(ops.bUnequal)))
+`
+const QUERY_SEND = "kovo.users.anon.fetch('/notes', { query: { q } })"
+const JSON_SEND = "kovo.users.anon.fetch('/notes', { method: 'POST', json: { page: 1, q } })"
+const FORM_SEND = "kovo.users.anon.fetch('/notes', { method: 'POST', form: { page: '1', q } })"
+const PATH_SEND = "kovo.users.anon.fetch('/notes/' + encodeURIComponent(q))"
+const HEADER_SEND = "kovo.users.anon.fetch('/notes', { headers: { 'x-note': q } })"
+const PG = { csvlog: true, tap: null } as const
+
+describe('unquoted canary: numeric slots and booleanOperands arms (loopback, real kernel)', () => {
+  for (const [name, app, attach, script, status] of [
+    ['Postgres booleanPair', UNQUOTED_APPS.pg_numeric, PG, NUMERIC_PAIR, 200],
+    ['Postgres booleanPair on a 500', UNQUOTED_APPS.pg_numeric, PG, NUMERIC_PAIR, 500],
+    [
+      'MySQL booleanPair on a 404',
+      UNQUOTED_APPS.mysql_numeric,
+      { csvlog: false, tap: 'mysql' },
+      NUMERIC_PAIR,
+      404,
+    ],
+    ['booleanOperands query', UNQUOTED_APPS.pg_numeric, PG, operandScript(QUERY_SEND), 200],
+    [
+      'booleanOperands query on a 404',
+      UNQUOTED_APPS.pg_numeric,
+      PG,
+      operandScript(QUERY_SEND),
+      404,
+    ],
+    ['booleanOperands JSON string', UNQUOTED_APPS.pg_numeric, PG, operandScript(JSON_SEND), 200],
+    [
+      'booleanOperands JSON number',
+      UNQUOTED_APPS.pg_numeric,
+      PG,
+      operandScript(JSON_SEND, '7'),
+      500,
+    ],
+    ['booleanOperands form body', UNQUOTED_APPS.pg_numeric, PG, operandScript(FORM_SEND), 200],
+    ['booleanOperands path segment', UNQUOTED_APPS.pg_numeric, PG, operandScript(PATH_SEND), 200],
+    ['booleanOperands header', UNQUOTED_APPS.pg_numeric, PG, operandScript(HEADER_SEND), 200],
+    [
+      'booleanOperands quoted sink',
+      APPS.pg_interpolated,
+      PG,
+      operandScript(QUERY_SEND, "'7'", "'"),
+      200,
+    ],
+  ] as const)
+    it(`${name} confirms on ONE statement probe`, async () => {
+      const { out, lab } = await prove(app, attach, script, status)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assertOneRequestRounds(lab)
+    })
+
+  for (const [name, app] of [
+    ['parameterized $1', UNQUOTED_APPS.pg_parameterized],
+    ['parseInt', UNQUOTED_APPS.pg_parse_int],
+    ['digits-and-signs filter', UNQUOTED_APPS.pg_digits_and_signs],
+    ['arithmetic filter', UNQUOTED_APPS.pg_arithmetic],
+    ['filter DSL', UNQUOTED_APPS.pg_filter_dsl],
+    ['ORM-escaped literal', APPS.pg_orm_escaped],
+  ] as const)
+    for (const [arms, script] of [
+      ['booleanPair', NUMERIC_PAIR],
+      ['booleanOperands', operandScript(QUERY_SEND)],
+      ['booleanOperands JSON', operandScript(JSON_SEND)],
+    ] as const)
+      it(`clean twin (${name}, ${arms}) never confirms (0 FP)`, async () => {
+        const { out, counters } = await prove(app, PG, script)
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.ok(counters.includes('coding_prove.query_diff.statement_probe_sent'))
+        assert.match(out.hint ?? '', /sql_containment -> /)
+      })
+
+  it('an operand whose baseline slot is itself a clause is never probed', async () => {
+    const script = operandScript(QUERY_SEND, "'id=7'")
+    const { counters } = await prove(UNQUOTED_APPS.pg_filter_dsl, PG, script)
+    assert.ok(!counters.includes('coding_prove.query_diff.statement_probe_sent'))
   })
 })

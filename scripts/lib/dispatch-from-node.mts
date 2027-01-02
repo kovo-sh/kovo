@@ -21,6 +21,8 @@
  *     private request dir. After the host dispatcher exits the gateway prints one
  *     `[kovo-dispatch-gateway] out <name> b64:<base64>` line per produced file (<= RELAY_OUT_MAX_BYTES); the node
  *     strips those lines from the relayed stdout and writes each file back to the caller's original path.
+ *   - `--attach <path>` (and a DAG job's `attach`) is validated and read on the node, then carried as a file the
+ *     gateway writes into that request dir (dispatch-relay-attachments.mts).
  */
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -28,6 +30,13 @@ import { constants, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { ALLOW_PROACTIVE_CYBER_KEY } from './dispatch-proactive-cyber.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
+import { ATTACH_FLAG } from './dispatch-attachments.mts'
+import {
+  attachmentCarrier,
+  isRelayAttachmentName,
+  relayAttachmentFault,
+} from './dispatch-relay-attachments.mts'
+import { separateFlagValue } from './dispatch-flag-value.mts'
 import { HOLD_FLAG } from './kovo-dispatch-auto-merge.mts'
 import { ANY_ROOM_FLAG, dagOwnerRoom } from './kovo-dispatch-dag-room.mts'
 
@@ -57,6 +66,7 @@ export class RelayRejectError extends Error {}
 
 export interface RelayFile {
   name: string
+  /** UTF-8 text of a prompt / DAG file; base64 for an attachment (`isRelayAttachmentName`). */
   content: string
 }
 
@@ -71,6 +81,7 @@ type ValueKind =
   | 'stream'
   | 'promptFile'
   | 'dagFile'
+  | 'attachFile'
   | 'token'
   | 'ident'
   | 'outFile'
@@ -87,6 +98,7 @@ const VALUE_FLAGS: Readonly<Record<string, ValueKind>> = {
   '--prompt-file': 'promptFile',
   '--dag': 'dagFile',
   '--batch': 'dagFile',
+  [ATTACH_FLAG]: 'attachFile',
   '--out': 'outFile',
   '--repo': 'repoName',
   '--job-kind': 'ident',
@@ -129,11 +141,10 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'leaseOrigin',
   'stream',
   'promptFile',
+  'attach',
   'model',
   'mode',
   'kernelReview',
-  'syncKernelReview',
-  'syncKernelReviewReason',
   'emergency', // repeat-patch tripwire; systemicRedesign is a host path, never relayed
   'emergencyRef',
   'allowKernel',
@@ -177,27 +188,36 @@ export function shouldRelayDispatchToHost(env: Env): boolean {
   return Boolean(env[DISPATCH_HOST_ENV]) && env[GATEWAY_ACTIVE_ENV] !== '1'
 }
 
-/** `--flag=value` -> `--flag value`, so both sides walk one grammar. */
+/** `--flag=value` -> `--flag value`; a value starting with `--` stays inline, the only form the dispatcher accepts. */
 function splitInlineValues(argv: readonly string[]): string[] {
   return argv.flatMap(a => {
     const eq = a.startsWith('--') ? a.indexOf('=') : -1
-    return eq > 0 ? [a.slice(0, eq), a.slice(eq + 1)] : [a]
+    return eq > 0 && !a.startsWith('--', eq + 1) ? [a.slice(0, eq), a.slice(eq + 1)] : [a]
   })
 }
 
 interface ArgvStep {
   flag: string
   kind: ValueKind | null
+  /** The argv token holding the value, after `prefix` (`--flag=` for an inline value, else empty). */
   valueIndex: number
+  prefix: string
 }
 
-/** Walk argv against the allowlist (a value flag always consumes the next token, as kovo-dispatch does). */
+const stepValue = (argv: readonly string[], s: ArgvStep) =>
+  argv[s.valueIndex].slice(s.prefix.length)
+const setStepValue = (argv: string[], s: ArgvStep, v: string) => {
+  argv[s.valueIndex] = s.prefix + v
+}
+
+/** Walk argv against the allowlist (value flags follow kovo-dispatch: `--flag value` or `--flag=value`). */
 function walkRelayArgv(argv: readonly string[]): ArgvStep[] {
   const steps: ArgvStep[] = []
   for (let i = 0; i < argv.length; i++) {
-    const flag = argv[i]
-    if (BOOL_FLAGS.has(flag)) {
-      steps.push({ flag, kind: null, valueIndex: -1 })
+    const eq = argv[i].startsWith('--') ? argv[i].indexOf('=') : -1
+    const flag = eq > 0 ? argv[i].slice(0, eq) : argv[i]
+    if (eq <= 0 && BOOL_FLAGS.has(flag)) {
+      steps.push({ flag, kind: null, valueIndex: -1, prefix: '' })
       continue
     }
     if (!Object.hasOwn(VALUE_FLAGS, flag)) {
@@ -207,8 +227,8 @@ function walkRelayArgv(argv: readonly string[]): ArgvStep[] {
           : `unexpected argument ${JSON.stringify(flag)} (subcommands never relay)`,
       )
     }
-    if (i + 1 >= argv.length) reject(`${flag} requires a value`)
-    steps.push({ flag, kind: VALUE_FLAGS[flag], valueIndex: ++i })
+    if (eq <= 0) separateFlagValue(flag, argv[++i], RelayRejectError)
+    steps.push({ flag, kind: VALUE_FLAGS[flag], valueIndex: i, prefix: eq > 0 ? `${flag}=` : '' })
   }
   return steps
 }
@@ -218,6 +238,20 @@ function checkLease(where: string, glob: string): void {
     reject(
       `${where}: lease glob ${JSON.stringify(glob)} must be repo-relative (no .., no leading /)`,
     )
+}
+
+/** A prompt / DAG reference must name a carried text file, an attach reference a carried attachment. */
+function checkCarried(
+  where: string,
+  v: unknown,
+  files: ReadonlySet<string>,
+  attachment: boolean,
+): string {
+  if (typeof v !== 'string' || !files.has(v) || isRelayAttachmentName(v) !== attachment)
+    return reject(
+      `${where}: ${JSON.stringify(v)} is not ${attachment ? 'an attachment' : 'a file'} carried in the relay request`,
+    )
+  return v
 }
 
 function checkValue(kind: ValueKind, flag: string, v: string, files: ReadonlySet<string>): void {
@@ -240,10 +274,8 @@ function checkValue(kind: ValueKind, flag: string, v: string, files: ReadonlySet
     v.split(',').forEach(
       id => NAME_RE.test(id.trim()) || reject(`${flag}: invalid id ${JSON.stringify(id)}`),
     )
-  else if (kind === 'promptFile' || kind === 'dagFile') {
-    if (!files.has(v))
-      reject(`${flag}: ${JSON.stringify(v)} is not a file carried in the relay request`)
-  }
+  else if (kind === 'promptFile' || kind === 'dagFile') checkCarried(flag, v, files, false)
+  else if (kind === 'attachFile') checkCarried(flag, v, files, true)
 }
 
 const isRelayRepoName = (v: string): v is RelayRepoName =>
@@ -304,12 +336,10 @@ function checkDagFile(
       (Array.isArray(raw.lease) ? raw.lease : [raw.lease]).forEach(g =>
         checkLease(where, String(g)),
       )
-    const pf = raw.promptFile
-    if (typeof pf !== 'string' || !files.has(pf))
-      return reject(
-        `${where}: promptFile ${JSON.stringify(pf)} is not a file carried in the relay request`,
-      )
-    referenced.add(pf)
+    referenced.add(checkCarried(`${where}: promptFile`, raw.promptFile, files, false))
+    if (raw.attach === undefined) return
+    if (!Array.isArray(raw.attach)) return reject(`${where}: attach must be a list of files`)
+    for (const a of raw.attach) referenced.add(checkCarried(`${where}: attach`, a, files, true))
   })
 }
 
@@ -342,7 +372,10 @@ export function validateRelayRequest(raw: unknown): RelayRequest {
     )
       reject('each file must be {name, content} strings')
     const name = String((f as Record<string, unknown>).name)
-    if (!FILE_NAME_RE.test(name) || name.includes('..'))
+    if (isRelayAttachmentName(name)) {
+      const fault = relayAttachmentFault(name, String((f as Record<string, unknown>).content))
+      if (fault) reject(fault)
+    } else if (!FILE_NAME_RE.test(name) || name.includes('..'))
       reject(`invalid relayed file name ${JSON.stringify(name)} (path traversal?)`)
     if (names.has(name)) reject(`duplicate relayed file name ${name}`)
     names.add(name)
@@ -357,10 +390,10 @@ export function validateRelayRequest(raw: unknown): RelayRequest {
   let outs = 0
   for (const step of walkRelayArgv(req.argv)) {
     if (step.kind === null) continue
-    const v = req.argv[step.valueIndex]
+    const v = stepValue(req.argv, step)
     checkValue(step.kind, step.flag, v, names)
     if (step.kind === 'outFile') outs++
-    if (step.kind === 'promptFile') referenced.add(v)
+    if (step.kind === 'promptFile' || step.kind === 'attachFile') referenced.add(v)
     if (step.kind === 'dagFile') {
       referenced.add(v)
       checkDagFile(step.flag, req.files.find(f => f.name === v) as RelayFile, names, referenced)
@@ -384,7 +417,7 @@ function envelopeBytes(req: RelayRequest): number {
 export function assertEnvelopeSize(bytes: number): void {
   if (bytes > RELAY_ENVELOPE_MAX_BYTES)
     reject(
-      `relay request is ${bytes} bytes (max RELAY_ENVELOPE_MAX_BYTES=${RELAY_ENVELOPE_MAX_BYTES}); split the DAG`,
+      `relay request is ${bytes} bytes (max RELAY_ENVELOPE_MAX_BYTES=${RELAY_ENVELOPE_MAX_BYTES}); split the DAG or attach less`,
     )
 }
 
@@ -401,7 +434,7 @@ export interface RelayBuild {
   outPaths: ReadonlyMap<string, string>
 }
 
-/** Node side: package argv + every referenced prompt / DAG file into one validated request (no env, no creds). */
+/** Node side: package argv + every referenced prompt / DAG / attached file into one validated request (no env, no creds). */
 export function buildRelayRequest(argv: readonly string[], o: BuildOptions): RelayBuild {
   const readFile = o.readFile ?? ((p: string) => readFileSync(p, 'utf8'))
   const read = (flag: string, path: string) => {
@@ -419,18 +452,27 @@ export function buildRelayRequest(argv: readonly string[], o: BuildOptions): Rel
     files.push({ name, content })
     return name
   }
-  for (const step of walkRelayArgv(args)) {
+  const carryAttachments = attachmentCarrier(files, RelayRejectError)
+  const steps = walkRelayArgv(args)
+  const attachSteps = steps.filter(s => s.kind === 'attachFile')
+  if (attachSteps.length) {
+    // One call for the whole flag list: basenames must be unique per job.
+    const paths = attachSteps.map(s => stepValue(args, s))
+    const names = carryAttachments(paths, o.cwd, ATTACH_FLAG)
+    attachSteps.forEach((s, i) => setStepValue(args, s, names[i]))
+  }
+  for (const step of steps) {
     if (step.kind === 'outFile') {
       const name = `out${outPaths.size}`
-      outPaths.set(name, resolve(o.cwd, args[step.valueIndex]))
-      args[step.valueIndex] = name
+      outPaths.set(name, resolve(o.cwd, stepValue(args, step)))
+      setStepValue(args, step, name)
       continue
     }
     const path =
       step.kind === 'promptFile' || step.kind === 'dagFile'
-        ? resolve(o.cwd, args[step.valueIndex])
+        ? resolve(o.cwd, stepValue(args, step))
         : ''
-    if (step.kind === 'promptFile') args[step.valueIndex] = carry(read(step.flag, path), '.md')
+    if (step.kind === 'promptFile') setStepValue(args, step, carry(read(step.flag, path), '.md'))
     if (step.kind !== 'dagFile') continue
     let parsed: unknown
     try {
@@ -438,14 +480,17 @@ export function buildRelayRequest(argv: readonly string[], o: BuildOptions): Rel
     } catch (err) {
       reject(`${step.flag} ${path}: invalid JSON (${(err as Error).message})`)
     }
-    for (const entry of dagEntries(`${step.flag} ${path}`, parsed)) {
-      if (isObject(entry) && typeof entry.promptFile === 'string')
+    for (const [i, entry] of dagEntries(`${step.flag} ${path}`, parsed).entries()) {
+      if (!isObject(entry)) continue
+      if (entry.attach !== undefined)
+        entry.attach = carryAttachments(entry.attach, dirname(path), `${step.flag} ${path}[${i}]`)
+      if (typeof entry.promptFile === 'string')
         entry.promptFile = carry(
           read('promptFile', resolve(dirname(path), entry.promptFile)),
           '.md',
         )
     }
-    args[step.valueIndex] = carry(`${JSON.stringify(parsed, null, 2)}\n`, '.json')
+    setStepValue(args, step, carry(`${JSON.stringify(parsed, null, 2)}\n`, '.json'))
   }
   const req: RelayRequest = {
     version: RELAY_VERSION,
@@ -475,13 +520,19 @@ export function rebaseRelayFileArgs(
   const argv = [...req.argv]
   const outNames: string[] = []
   for (const step of walkRelayArgv(argv)) {
-    const v = argv[step.valueIndex]
+    if (step.kind === null) continue
+    const v = stepValue(argv, step)
     if (step.kind === 'outFile') outNames.push(v)
-    if (step.kind === 'promptFile' || step.kind === 'dagFile' || step.kind === 'outFile')
-      argv[step.valueIndex] = join(dir, v)
+    if (
+      step.kind === 'promptFile' ||
+      step.kind === 'dagFile' ||
+      step.kind === 'attachFile' ||
+      step.kind === 'outFile'
+    )
+      setStepValue(argv, step, join(dir, v))
     if (step.kind === 'repoName') {
       if (!isRelayRepoName(v)) return reject(`--repo: unknown host repo ${JSON.stringify(v)}`)
-      argv[step.valueIndex] = repoDir(v)
+      setStepValue(argv, step, repoDir(v))
     }
   }
   return { argv, outNames }

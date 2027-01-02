@@ -8,13 +8,17 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   checkRequiresAtBase,
   parseRequires,
   PREFLIGHT_MISSING_PREREQ,
+  requiresRefusalResult,
+  withRequiresPreflight,
 } from '../scripts/lib/dispatch-requires-preflight.mts'
+import { poolOpPorts } from '../scripts/lib/pool-op.mts'
+import { answering } from './helpers/pool-op-reply.ts'
 
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -188,5 +192,95 @@ describe('runDagDispatch: PREFLIGHT_MISSING_PREREQ fails the node before any lau
     assert.match(err, /DELIVERABLE_MISSING export notYet in src\/a\.ts/)
     assert.doesNotMatch(err, /PREFLIGHT_MISSING_PREREQ id=ready/)
     assert.match(err, /DAG_SKIP id=down/)
+  })
+})
+
+const PARKED = JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'n1'] })
+const RULE = { kind: 'export', file: 'src/a.ts', name: 'mySymbol' } as const
+
+describe('a host without a parser asks the pool, and no answer is never the job at fault', () => {
+  /** One guarded launch whose pool is busy for the first `busy` picks. */
+  function guarded(t: TestContext, busy: number) {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { repo, sha } = baseRepo()
+    git(repo, 'branch', '-f', 'main')
+    const env = { ...process.env, KOVO_COMPUTE_POOL: PARKED, KOVO_POOL_REMOTE: undefined }
+    const free = answering({ kind: 'ok' })
+    let picks = 0
+    const scheduler: typeof free = (args, opts) =>
+      args[0] === 'pick' && ++picks <= busy
+        ? { status: 0, stdout: '{"action":"wait","reason":"pool_saturated"}', stderr: '' }
+        : free(args, opts)
+    const said: string[] = []
+    const abort = new AbortController()
+    const launch = withRequiresPreflight(
+      { id: 'n', requires: [RULE] },
+      async () => 'launched',
+      line => said.push(line),
+      abort.signal,
+      { ...poolOpPorts(env), say: () => {}, scheduler },
+    )
+    return {
+      run: () => launch({ repoRoot: repo, baseSha: sha }, {}),
+      said,
+      abort,
+      picks: () => picks,
+    }
+  }
+
+  it('asks a busy pool again until a node is free, then launches', async t => {
+    const g = guarded(t, 3)
+    let settled = false
+    const run = g.run().finally(() => (settled = true))
+    while (!settled) {
+      await new Promise(setImmediate)
+      t.mock.timers.tick(20_000)
+    }
+    assert.equal(await run, 'launched')
+    assert.equal(g.picks(), 4)
+    assert.equal(g.said.length, 3)
+    assert.match(g.said[0]!, /PREFLIGHT_NO_VERDICT id=n .*cause=capacity .*pool_saturated/)
+  })
+
+  it('an abort of the run ends the wait', async t => {
+    const g = guarded(t, Infinity)
+    const run = assert.rejects(g.run(), { name: 'AbortError' })
+    while (g.said.length === 0) await new Promise(setImmediate)
+    g.abort.abort()
+    await run
+  })
+
+  it('a pool that cannot answer ends the DAG node with the infrastructure exit, and launches nothing', async t => {
+    const { repo, sha } = baseRepo()
+    const before = process.env.KOVO_COMPUTE_POOL
+    const remote = process.env.KOVO_POOL_REMOTE
+    process.env.KOVO_COMPUTE_POOL = PARKED // the pool does not serve this throwaway repo
+    delete process.env.KOVO_POOL_REMOTE
+    t.after(() => {
+      if (before === undefined) delete process.env.KOVO_COMPUTE_POOL
+      else process.env.KOVO_COMPUTE_POOL = before
+      if (remote !== undefined) process.env.KOVO_POOL_REMOTE = remote
+    })
+    const nodes = dag.parseDagManifest([{ stream: 'x', promptFile: 'x.md', requires: [RULE] }], {
+      baseDir: tmp(),
+      normalizeJob: cli.normalizeJob,
+    })
+    let err = ''
+    await dag.runDagDispatch(
+      { dag: nodes, jobs: nodes.map((n: Rec) => n.job), autoMerge: false },
+      {
+        planFor: () => ({ repoRoot: repo, baseSha: sha, jobs: [{ branch: 'agents/x' }] }),
+        executePlan: () => assert.fail('nothing may launch'),
+        leaseTouchedFiles: () => [],
+        poolOk: () => true,
+        env: {},
+        stdout: { write: () => true },
+        stderr: { write: (c: string) => ((err += c), true) },
+        signalTarget: {},
+      },
+    )
+    assert.match(err, /PREFLIGHT_NO_VERDICT id=x .*cause=fault .*does not serve/)
+    assert.match(err, /DAG_DONE id=x exit=75/)
+    assert.equal(requiresRefusalResult(new Error('other')), null)
   })
 })

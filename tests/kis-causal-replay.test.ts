@@ -8,17 +8,10 @@ import assert from 'node:assert/strict'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { describe, test } from 'node:test'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-  ProveKernelSnapshotPort,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -27,7 +20,8 @@ import {
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
 const ORIGIN = 'https://app.example.test'
@@ -163,22 +157,14 @@ async function recordRound(
   custody: { readonly kind: 'owner_canary_veto' | 'standalone' } = OWNER_CANARY_VETO,
 ) {
   const store = memoryStore()
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-causal'), new Map())
-  const kernelSnapshots: ProveKernelSnapshotPort = {
-    kind: 'bound',
-    ...taps,
-    onDirectKernelEvaluated: () => undefined,
-  }
-  const core = {
-    personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
-    kernel: createKernel(),
-    kernelSnapshots,
-    onCounter: () => undefined,
-    sendFn: () => {
+  const { taps, settled } = liveKisTapsOver(store)
+  const core = testProveHostCore({
+    personas: PERSONAS,
+    kernelSnapshots: boundKernelSnapshotTestPort(taps),
+    send: () => {
       throw new Error('replay fixture must not reach the wire')
     },
-  } as unknown as ProveHostCore
+  })
   // Gap 2A H1: the third-tenant peer's own served write (`session_capability` custody) closes the round.
   const exchanges = withPeerSelfSuccess(
     steps.map((s, i) => exchange(s, i + 1)),
@@ -196,6 +182,7 @@ async function recordRound(
   const armed = await armCausalTenancyDelta(core, state, claim, custody)
   assert.ok(armed.kind === 'armed', JSON.stringify(armed))
   const live = evaluateCausalProofWithKis(core, armed.request)
+  await settled()
   assert.equal(store.rows.length, 1)
   return { live, json: inlineInsertedSnapshotJson(store.rows[0]!), row: store.rows[0]! }
 }

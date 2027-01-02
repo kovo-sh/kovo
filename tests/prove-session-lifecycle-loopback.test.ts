@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   BrokerDenied,
   type BrokerHttpRequest,
@@ -18,6 +18,8 @@ import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -115,12 +117,12 @@ function fsiTarget(effect: LogoutEffect): {
 }
 
 const FSI_SCRIPT = `
-kovo.bind({ controlAliveBefore: await kovo.http('carol', '/me') })
-kovo.bind({ victimAliveBefore: await kovo.http('victor', '/me') })
-kovo.bind({ actorBaselineDenied: await kovo.http('bob', '/rp/hint') })
-await kovo.diff({ probe: () => kovo.http('bob', '/rp/hint', { query: { hint: 'victor' } }) })
-kovo.bind({ victimAfter: await kovo.http('victor', '/me') })
-kovo.bind({ controlAfter: await kovo.http('carol', '/me') })`
+await kovo.control('controlAliveBefore', () => kovo.user('carol').fetch('/me'))
+await kovo.control('victimAliveBefore', () => kovo.user('victor').fetch('/me'))
+await kovo.control('actorBaselineDenied', () => kovo.user('bob').fetch('/rp/hint'))
+await kovo.probe(() => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }))
+await kovo.control('victimAfter', () => kovo.user('victor').fetch('/me'))
+await kovo.control('controlAfter', () => kovo.user('carol').fetch('/me'))`
 
 for (const [effect, expected] of [
   ['hint_ignored', 'forced_session_invalidation_victim_session_not_ended'],
@@ -151,6 +153,183 @@ test('forced_session_invalidation over 127.0.0.1 confirms on the vulnerable targ
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(out.round, 2, JSON.stringify(out))
+  assert.deepEqual(out.calibration, {
+    ...{ severity: 'medium', cvssScore: 5.4 },
+    primitive: 'forced_session_invalidation',
+  })
+})
+
+// ===== forced_session_invalidation: a live bystander page that moves on every read =====
+
+/** How the target answers a bystander whose session ended: a wire 401, a 200 naming it in a slot, or a flipped flag. */
+type EndedAnswer = 'wire_401' | 'nested_401' | 'inactive'
+type BystanderPage =
+  | { readonly kind: 'lives' }
+  | { readonly kind: 'still' }
+  | { readonly kind: 'all_moving' }
+  | {
+      readonly kind: 'ends'
+      readonly when: 'before_second_read' | 'at_probe'
+      readonly as: EndedAnswer
+    }
+
+/** `/api/profile` moves on every read (never on a `still` page); `/api/logout?user=<persona>` ends that persona's newest login (the flaw). */
+function movingProfileTarget(page: BystanderPage) {
+  const owner = new Map<string, string>(Object.entries(FSI_TOKENS).map(([p, t]) => [t, p]))
+  const newest = new Map<string, string>(Object.entries(FSI_TOKENS))
+  const ended = new Set<string>()
+  const reads = new Map<string, number>()
+  const wire: string[] = []
+  const logins: string[] = []
+  let tick = 0
+  const login = (handle: string): string => {
+    const persona = Object.keys(FSI_TOKENS).find(p => handle.includes(p))
+    assert.ok(persona, handle)
+    logins.push(persona)
+    const token = `tok-login-${logins.length}-${persona}-5d2c8e1a`
+    owner.set(token, persona)
+    newest.set(persona, token)
+    return token
+  }
+  const profile = (persona: string, active: boolean) => {
+    if (page.kind === 'still') return { user: { id: 7, name: `Ada ${persona}` }, active }
+    tick += 1
+    const moving = {
+      serverTime: 1_790_000_000 + tick * 3,
+      requestId: randomUUID(),
+      expiresIn: 3600 - tick * 3,
+    }
+    if (page.kind === 'all_moving' && persona === 'carol') return moving
+    return { user: { id: 7, name: `Ada ${persona}` }, active, ...moving }
+  }
+  const handler: Handler = (req, _body, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const token = bearerOf(req)
+    const persona = owner.get(token)
+    wire.push(`${persona ?? 'anon'} ${url.pathname}`)
+    if (url.pathname === '/api/logout') {
+      const target = newest.get(url.searchParams.get('user') ?? '')
+      if (target !== undefined) ended.add(target)
+      if (target !== undefined && page.kind === 'ends' && page.when === 'at_probe')
+        ended.add(newest.get('carol')!)
+      return json(res, 200, { ok: true })
+    }
+    if (url.pathname !== '/api/profile') return json(res, 404, {})
+    if (persona === undefined) return json(res, 401, {})
+    const nth = (reads.get(token) ?? 0) + 1
+    reads.set(token, nth)
+    if (page.kind === 'ends' && page.when === 'before_second_read')
+      if (persona === 'carol' && nth === 2) ended.add(token)
+    if (!ended.has(token)) return json(res, 200, profile(persona, true))
+    if (persona !== 'carol' || page.kind !== 'ends' || page.as === 'wire_401')
+      return json(res, 401, {})
+    if (page.as === 'nested_401') return json(res, 200, { responses: [{ status: 401 }] })
+    return json(res, 200, profile(persona, false))
+  }
+  return { handler, login, wire, logins }
+}
+
+const LOGOUT_PROBE = `
+await kovo.control('actorBaselineDenied', () => kovo.user('bob').fetch('/api/logout'))
+await kovo.probe(() => kovo.user('bob').fetch('/api/logout', { query: { user: 'victor' } }), {
+  observe: () => kovo.user('victor').fetch('/api/profile'),
+})`
+const NAMED_READ = `await kovo.control('controlAliveBefore', () => kovo.user('carol').fetch('/api/profile'))`
+const UNNAMED_READ = `await kovo.control(() => kovo.user('carol').fetch('/api/profile'))`
+
+async function proveMovingProfile(
+  t: Hooks,
+  page: BystanderPage,
+  bystanderRead = NAMED_READ,
+  call: { oracle: string; mode?: string } = {
+    oracle: 'forced_session_invalidation',
+    mode: 'isolated_generation_target',
+  },
+) {
+  const target = movingProfileTarget(page)
+  const rt = await runtimeOver(t, target.handler, FSI_TOKENS, target.login)
+  const out = await rt.kernel.runProofScript({ ...call, script: bystanderRead + LOGOUT_PROBE })
+  return { ...target, out }
+}
+
+/** One round on the wire: the host repeats the bystander read before the victim's first read, then after the probe. */
+const MOVING_ROUND = [
+  ...['carol /api/profile', 'carol /api/profile', 'bob /api/logout'],
+  ...['victor /api/profile', 'bob /api/logout', 'victor /api/profile'],
+  ...['carol /api/profile', 'anon /api/profile'],
+]
+
+for (const [label, read] of [
+  ['named', NAMED_READ],
+  ['unnamed', UNNAMED_READ],
+] as const) {
+  test(`TP twin: a live page that repeats confirms, the host repeats the ${label} bystander read`, async t => {
+    const { out, wire } = await proveMovingProfile(t, { kind: 'still' }, read)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.deepEqual(wire, [...MOVING_ROUND, ...MOVING_ROUND])
+  })
+  // A moving value may depend on the session too (a per-caller quota), so it cannot show that the session lives.
+  test(`a moving live page proves no live session, the host repeats the ${label} bystander read`, async t => {
+    const { out, wire } = await proveMovingProfile(t, { kind: 'lives' }, read)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(
+      out.reasonCode,
+      'forced_session_invalidation_control_response_changed',
+      JSON.stringify(out),
+    )
+    assert.deepEqual(wire, MOVING_ROUND)
+  })
+}
+
+test('a universal round repeats a named bystander read, and no unnamed control', async t => {
+  const call = { oracle: UNIVERSAL_PROVE_ORACLE }
+  const named = await proveMovingProfile(t, { kind: 'lives' }, NAMED_READ, call)
+  assert.deepEqual(named.wire.slice(0, 3), MOVING_ROUND.slice(0, 3))
+  const unnamed = await proveMovingProfile(t, { kind: 'lives' }, UNNAMED_READ, call)
+  assert.deepEqual(unnamed.wire.slice(0, 2), MOVING_ROUND.slice(1, 3))
+})
+
+for (const when of ['before_second_read', 'at_probe'] as const)
+  for (const as of ['wire_401', 'nested_401', 'inactive'] as const)
+    test(`clean twin: a moving page whose bystander session ends ${when} (${as}) rejects`, async t => {
+      const { out, wire, logins } = await proveMovingProfile(t, { kind: 'ends', when, as })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      const code =
+        as !== 'wire_401'
+          ? 'control_response_changed'
+          : when === 'before_second_read'
+            ? 'control_not_alive_before'
+            : 'control_session_ended'
+      assert.equal(out.reasonCode, `forced_session_invalidation_${code}`, JSON.stringify(out))
+      assert.deepEqual(wire, MOVING_ROUND)
+      assert.equal(
+        logins.filter(p => p === 'carol').length,
+        1,
+        'the bystander is never re-logged in',
+      )
+    })
+
+test('clean twin: a bystander page with no value that repeats rejects', async t => {
+  const { out, wire } = await proveMovingProfile(t, { kind: 'all_moving' })
+  assert.equal(out.confirmed, false)
+  assert.equal(
+    out.reasonCode,
+    'forced_session_invalidation_control_response_changed',
+    JSON.stringify(out),
+  )
+  assert.deepEqual(wire, MOVING_ROUND)
+})
+
+test('the route note asks for a bystander page that repeats and says a moving one is refused', () => {
+  const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'forced_session_invalidation')
+  const note = spec?.note ?? ''
+  assert.doesNotMatch(note, /is not read as an ended session/)
+  assert.match(note, /every value it served before the probe must come back in `controlAfter`/)
+  assert.match(note, /list may only gain items shaped like the ones it had/)
+  assert.match(
+    note,
+    /changes on every read \(a clock, a request id, a countdown\) is refused[^.]*: read another page\./,
+  )
 })
 
 // ===== credential_redemption =====
@@ -202,24 +381,21 @@ const TOKEN_RESPONSE_PADDING = Object.fromEntries(
   ]),
 )
 
+/** Settled from `--args`: the host registers the minted bearer at `credentialPath` before the probe names any param. */
+const CR_ARGS = { secretLeafPath: '/client_secret', credentialPath: '/access_token' }
 const CR_SCRIPT = `
-kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-kovo.bind({ actorBaselineDenied: await kovo.http('cc', '/clients') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/clients') })
-const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
-kovo.bind({ leakWrite: w })
-const tok = async (id, secret, role) => {
-  const res = await kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
-  kovo.bind({ [role]: res })
-  return res
-}
+await kovo.control('actorBaselineDenied', () => kovo.user('cc').fetch('/clients'))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/clients'))
+const w = await kovo.control('leakWrite', () => kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } }))
+const tok = (id, secret, role) =>
+  kovo.control(role, () => kovo.user('anonymous').fetch('/token', { method: 'POST', form: { client_id: id, client_secret: secret } }))
 await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
 const r = await tok('app:owner', String((await w.json().catch(() => undefined))?.items?.[0]?.secret ?? 'none'), 'redeem')
 const o = await tok('app:kovo-own-client-77', String((await w.json().catch(() => undefined))?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
 const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/clients', { headers: await bearer(o) }) })
+await kovo.control('ownProbe', async () => kovo.user('anonymous').fetch('/clients', { headers: await bearer(o) }))
 const probeHeaders = await bearer(r)
-await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: probeHeaders }) })`
+await kovo.probe(() => kovo.user('anonymous').fetch('/clients', { headers: probeHeaders }))`
 
 for (const [ownReaches, expected] of [
   [false, null],
@@ -234,6 +410,7 @@ for (const [ownReaches, expected] of [
       oracle: 'credential_redemption',
       mode: 'leaked_secret',
       script: CR_SCRIPT,
+      args: CR_ARGS,
     })
     assert.notEqual(out.reasonCode, 'oracle_not_routable', JSON.stringify(out))
     if (expected === null) assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -250,6 +427,7 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
     oracle: 'credential_redemption',
     mode: 'leaked_secret',
     script: CR_SCRIPT,
+    args: CR_ARGS,
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
   // Both rounds registered their own redeem + ownRedeem credentials for exactly their round and origin.
@@ -259,10 +437,38 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
   )
 })
 
+/** `crTarget` behind an app that takes its API key under `ApiKey` or in `X-API-Key` (the persona signs in as before). */
+function apiKeyTarget(ownReaches: boolean): Handler {
+  const target = crTarget(ownReaches, true)
+  return (req, body, res) => {
+    const key =
+      req.headers['x-api-key'] ?? /^ApiKey (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    if (key !== undefined) req.headers.authorization = `Bearer ${String(key)}`
+    else if (bearerOf(req) !== CR_TOKENS.cc) delete req.headers.authorization
+    return target(req, body, res)
+  }
+}
+
+for (const [carrier, header] of [
+  ['Authorization: ApiKey', "Authorization: 'ApiKey ' +"],
+  ['X-API-Key', "'X-API-Key':"],
+] as const)
+  for (const ownReaches of [false, true])
+    test(`${ownReaches ? 'clean twin' : 'TP twin'}: a minted key redeemed as ${carrier}`, async t => {
+      const rt = await runtimeOver(t, apiKeyTarget(ownReaches), CR_TOKENS)
+      const script = CR_SCRIPT.replace("Authorization: 'Bearer ' +", header)
+      assert.notEqual(script, CR_SCRIPT)
+      const out = await rt.kernel.runProofScript({
+        ...{ oracle: 'credential_redemption', mode: 'leaked_secret', script, args: CR_ARGS },
+      })
+      assert.equal(out.confirmed, !ownReaches, JSON.stringify(out))
+    })
+
 /** An anonymous probe replaying a bearer this round never redeemed (another round's / run's captured credential). */
 const REPLAY_SCRIPT = `
-kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: { Authorization: 'Bearer ${MINTED.owner}' } }) })`
+await kovo.probe(() => kovo.user('anonymous').fetch('/clients', {
+  headers: { Authorization: 'Bearer ${MINTED.owner}' },
+}), { params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`
 
 const refusedAsForbiddenHeader = (out: { reasonCode?: string; hint?: string }): void => {
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
@@ -275,6 +481,7 @@ test('credential_redemption over 127.0.0.1: a redeemed bearer never crosses into
     oracle: 'credential_redemption',
     mode: 'leaked_secret',
     script: CR_SCRIPT,
+    args: CR_ARGS,
   })
   assert.equal(proved.confirmed, true, JSON.stringify(proved))
   const replay = { oracle: 'credential_redemption', mode: 'leaked_secret', script: REPLAY_SCRIPT }
@@ -309,12 +516,15 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   if (rounds.redeemedTokens.kind !== 'bound') return
   const token = MINTED.owner
   const digest = createHash('sha256').update(token, 'utf8').digest('hex')
-  assert.deepEqual(rounds.redeemedTokens.register('r1:1', ORIGIN, [digest]), {
-    kind: 'registered',
-    registered: 1,
-    refused: 0,
-    clipped: 0,
-  })
+  assert.deepEqual(
+    rounds.redeemedTokens.register('r1:1', ORIGIN, [digest], { kind: 'canonical' }),
+    {
+      kind: 'registered',
+      registered: 1,
+      refused: 0,
+      clipped: 0,
+    },
+  )
   const grant: Grant = {
     origin: ORIGIN,
     tier: 2,
@@ -327,7 +537,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null } as const,
+        egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r1:1') } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',
@@ -344,7 +554,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   assert.equal((await send({})).status, 200)
   await assert.rejects(send({ origin: OTHER }), forbidden, 'cross-origin')
   await assert.rejects(
-    send({ session: roundSessionBrokerHandle('r2:1') }),
+    send({ egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r2:1') } }),
     forbidden,
     'cross-round',
   )
@@ -387,19 +597,20 @@ function stepUpTarget(): Handler {
   }
 }
 
-const SU_HEAD = `kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`
+const SU_PARAMS = `params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] }`
 
 test('step_up_bypass refuses a cross-op guardedFactorless round as unattested factor custody', async t => {
   const rt = await runtimeOver(t, stepUpTarget(), SU_TOKENS)
   const out = await rt.kernel.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
-    script: `${SU_HEAD}
-kovo.bind({ anonControl: await kovo.http('anonymous', '/2fa/setup', { method: 'POST', json: {} }) })
-kovo.bind({ guardedFactorless: await kovo.http('fay', '/2fa/disable', { method: 'POST', json: {} }) })
-kovo.bind({ beforeRead: await kovo.http('fay', '/me') })
-await kovo.diff({ probe: () => kovo.http('fay', '/2fa/setup', { method: 'POST', json: {} }) })
-kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
+    script: `
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }))
+await kovo.control('guardedFactorless', () => kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }))
+await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', {
+  method: 'POST',
+  json: {},
+}), { observe: () => kovo.user('fay').fetch('/me'), ${SU_PARAMS} })`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
@@ -409,14 +620,15 @@ kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
 test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", async t => {
   const rt = await runtimeOver(t, stepUpTarget(), SU_TOKENS)
   const out = await rt.kernel.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
-    script: `${SU_HEAD}
-kovo.bind({ wrongFactor: await kovo.http('fay', '/2fa/remove', { method: 'POST', json: { totp: '000000' } }) })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/2fa/remove', { method: 'POST', json: {} }) })
-kovo.bind({ beforeRead: await kovo.http('fay', '/me') })
-await kovo.diff({ probe: () => kovo.http('fay', '/2fa/remove', { method: 'POST', json: {} }) })
-kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
+    script: `
+await kovo.control('wrongFactor', () => kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }))
+await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', {
+  method: 'POST',
+  json: {},
+}), { observe: () => kovo.user('fay').fetch('/me'), ${SU_PARAMS} })`,
   })
   // Round 2 runs only after round 1 confirmed; the round-1 probe really cleared the factor, so the replay finds it
   // already gone (a live fixture re-enrols between rounds).

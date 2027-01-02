@@ -7,8 +7,7 @@
  *   - `sharedOpeningHead` is what a session opens with. A child freezes the prelude (or reuses the frozen one, counted
  *     `coding_swarm.prelude.frozen_shared_hits`). Plane facts that changed since the freeze are never spliced into the
  *     head: they come back as `update`, for the per-worker `messages[2]`.
- *   - A finder the Root spawned and a prover the host started on a lead open on the same head: what tells them apart (mode
- *     line, lead, claim, source lines) starts at `messages[2]`.
+ *   - Every area worker opens on the same head: its own area, lead, source lines and brief start at `messages[2]`.
  *   - The Root has no siblings and its own system prompt: its head is rendered live and freezes nothing.
  *
  * The check and the write are one synchronous step of the one host process that writes the plane, so concurrent session
@@ -74,7 +73,8 @@ export function sharedOpeningHead(
   switch (kind) {
     case 'root':
       return { head: current.join('\n'), update: '' }
-    case 'child_verify': {
+    case 'child_auditor':
+    case 'child_prover': {
       const { prior, text } = freezeAppPrelude(plane, '')
       if (prior === 'frozen') counter('prelude.frozen_shared_hits')
       const changed = current.filter(s => !text.includes(s))

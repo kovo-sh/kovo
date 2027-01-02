@@ -1,6 +1,6 @@
 /**
  * Run-shared plane surface facts of the production coding swarm (C44 cutover): the ONE place the swarm's raw surface
- * lives for every session, black-box and white-box alike (`/kovo-shared`, read-only in every workspace; host-only
+ * lives for every session (`/kovo-shared`, read-only in every workspace; host-only
  * `<scratch>/shared` without one — `run-artifacts.ts`).
  *
  *   - `observed-surface.jsonl`: the raw observed runtime surface (captured wire templates, projected `/surface/`
@@ -42,6 +42,7 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import {
   APP_PRELUDE_FILE,
   isInFlightPlaneEntry,
@@ -157,8 +158,9 @@ export function appendSharedFact(
   const line = JSON.stringify({
     seq: fact.seq,
     workerId: fact.workerId,
-    route: fact.route,
+    route: anchoredRouteOf(fact),
     oracle: fact.oracle,
+    basis: fact.basis,
     text: redact(fact.text, secrets),
   })
   appendLineShared(join(plane.hostDir, SHARED_FACTS_FILE), line)
@@ -227,7 +229,7 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
   }
   return (
     `Run-shared plane (read-only, the same for every worker): ${plane.mountedAt} — ` +
-    `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' kovo.browser / ` +
+    `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' user.newPage / ` +
     'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe; ' +
     `every kovo-board fact is mirrored (redacted) to ${SHARED_FACTS_FILE}; ` +
     `${SHARED_PLANE_README_FILE} documents each file's schema.`

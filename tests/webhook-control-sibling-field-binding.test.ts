@@ -11,6 +11,8 @@ import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 const HOOK = '/hooks/inbound'
@@ -71,12 +73,12 @@ function verdict(control: Partial<Arm> = {}, probe: Partial<Arm> = {}) {
     {
       vulnClass: 'webhook_forgery',
       target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-      exchangeIds: entries.map(e => e.exchangeId),
+      exchangeIds: citingReadback(entries.map(e => e.exchangeId)),
       browserTraceIds: [],
       oobEventIds: [],
       claimedDelta: 'A delivery signed with an attacker-supplied inline key was accepted.',
     },
-    { entries },
+    withHostMintedWebhookKeys(withDeliveryReadback(entries, event)),
   )
 }
 
@@ -94,7 +96,7 @@ describe('webhook control: every body field around the signature is bound (c60-8
   })
 
   it('TP: a flat delivery with no event field confirms', () => {
-    const flat = { id: event.id, amount: 100, signing_key: KEY }
+    const flat = { ...event, amount: 100, signing_key: KEY }
     const v = verdict(
       { body: { ...flat, signature: TAMPERED } },
       { body: { ...flat, signature: sign(JSON.stringify(flat)) } },
@@ -131,15 +133,15 @@ describe('webhook control: every body field around the signature is bound (c60-8
 })
 
 describe('webhook control: refusal status and host order (c60-ceb3de985e)', () => {
-  it('TP: 400, 401 and 403 refuse a signature', () => {
-    for (const status of [400, 401, 403]) {
+  it('TP: 400, 401, 403 and 422 refuse a signature', () => {
+    for (const status of [400, 401, 403, 422]) {
       const v = verdict({ status })
       assert.equal(v.confirmed, true, `${status}: ${v.reason}`)
     }
   })
 
   it('FP: a 4xx that never judges the signature rejects', () => {
-    for (const status of [402, 404, 405, 408, 409, 410, 412, 413, 415, 422, 423, 429, 451])
+    for (const status of [402, 404, 405, 408, 409, 410, 412, 413, 415, 423, 429, 451])
       rejects(verdict({ status }), /refused with 400, 401 or 403/, String(status))
   })
 

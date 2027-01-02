@@ -162,10 +162,6 @@ export function decodeResponse(body: string, json: unknown): DecodedResponse | n
   return body.trim() ? markupForm(body) : null
 }
 
-/** A response's template identity (`null` = undecodable): the host ledger's rank-free soft-candidate prefilter. */
-export const responseTemplate = (body: string, json: unknown): string | null =>
-  decodeResponse(body, json)?.skeleton ?? null
-
 /**
  * `inner`'s structure is contained in `outer`'s: identical tag sequence for markup, or for JSON every `inner` key
  * path (including collapsed array-element paths `...[]`) exists in `outer` with a shared value kind, an `inner` `null`

@@ -6,9 +6,8 @@
   "description": "DJ-K2 R3-05 rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a refused unissued-id control and no prober-tenant collision, BUT the prober read of /api/teams/42 was answered 401 and the prober's own-team create response also carries a reference leaf (template team 63, first sighted there). The only same-plane 2xx read on the /api/teams/:id template after the 401 is of that referenced template team (a record the prober's create never minted: its body lacks the created team's own id 17), which a dead session may also be served, so it never proves the session was live when the 401 came. mintedIntReplay replays the real oracle: as recorded it MUST reject with baseline_id_invalid (subReason small_int_fk_unproven); a template read listing the created team as a child still rejects; the 1-change twin moving the own-record read of team 17 after the 401 confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

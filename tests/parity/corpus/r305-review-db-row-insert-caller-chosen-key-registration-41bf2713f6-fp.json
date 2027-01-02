@@ -1,0 +1,190 @@
+{
+  "id": "r305-review-db-row-insert-caller-chosen-key-registration-41bf2713f6-fp",
+  "side": "fp",
+  "archetype": "r3-05-ku3-db-row-insert-caller-chosen-key-registration",
+  "description": "KU-3 rejecting clean twin (body-carried credential the caller chose; independent review of the c90e04df3f5f fix). A credential-free registration (POST /api/v1/devices/enrol, 201) sends a device key the caller generated and the application registers and echoes it. An upload with no credential header that presents that key in its request body is accepted 201, while a bare upload is refused 401 and the owner's private library lists the new stored name. The application authenticated that upload by its body, so this is no missing authentication. An accepted registration is no harmless echo: the db_row_insert stage must count what a served credential-free mutation of another operation sent as handed to the probe (db_row_insert_arm_unfit). The in-process variants, header-plane and vault-sealed, are pinned by tests/clean-twin-anonymous-enrolment-token-c90e04df3f5f.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-insert-stage.ts"
+    ],
+    "classes": [
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An upload presenting a device key a credential-free registration recorded is no anonymous create",
+    "vulnClass": "missing_authentication",
+    "impact": "Non-vulnerable clean twin: the upload authenticated itself with the registered device key in its request body."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "e1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/devices/enrol",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"device_key\":\"9d4f1c7a2e8b6035f1a4\"}",
+      "requestJson": {
+        "device_key": "9d4f1c7a2e8b6035f1a4"
+      }
+    },
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}"
+    },
+    {
+      "id": "g1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"folder-7a1\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "n1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "device_key": "9d4f1c7a2e8b6035f1a4"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "claimedDelta": "An upload presenting a registered device key in its body persisted a row the owner library reads back.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/uploads"
+  },
+  "source": "kernel_soundness_fix"
+}

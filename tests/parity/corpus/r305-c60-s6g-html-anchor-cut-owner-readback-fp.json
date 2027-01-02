@@ -5,8 +5,9 @@
   "description": "R3-05 independent review counterexample for C60-S6G. The CANARY10 read-mode HTML-anchor transcript of r305-created-id-html-read-anon-page-fp with the anonymous read refused (302 to login), except that the owner's own show-page readback never echoes the canary and declares a Content-Length that does not match its body. A cut owner page shows no canary, so no owner page anchors the created id and the claim must reject victim_object_binding_missing. C60-S6G moved exchangeMentions onto a sealed view in which an unobservable (cut) response body counts as a mention; ownerPageObject reads that mention as a credit (the page echoes the canary), so the cut canary-free readback anchors the id and the claim confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -53,6 +53,8 @@ function tempDir(t: TestContext) {
 /** One shell for every page; `/api/*` takes only POST. `ada` signs in through the form, `cookie` holds a session. */
 async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' = 'local-lab') {
   const asked: Sent[] = []
+  /** Whose session cookies the app issued. */
+  const users = new Set<string>()
   const { origin: loopback } = await listenDisposable(t, async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
@@ -61,12 +63,13 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
     const json = (status: number, value: unknown) =>
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
     if (path === '/auth/sign_in') return void json(200, {})
-    if (path === '/inbox' && !req.headers.cookie) return void json(401, {})
+    const named = /sid=session_(\w+)/.exec(req.headers.cookie ?? '')?.[1]
+    const user = named !== undefined && users.has(named) ? named : undefined
+    if (path === '/inbox' && user === undefined) return void json(401, {})
     if (path === '/gone') return void json(404, { error: 'not_found' })
     if (!path.startsWith('/api/'))
       return void res.writeHead(200, { 'content-type': 'text/html' }).end('<div id="app"></div>')
     if (req.method !== 'POST') return void json(405, { error: 'method_not_allowed' })
-    const user = /sid=session_(\w+)/.exec(req.headers.cookie ?? '')?.[1]
     if (path === '/api/config') return void json(200, { name: 'App A' })
     if (user === undefined) return void json(401, { error: 'authentication_required' })
     if (path === '/api/teams.info') return void json(200, { data: { id: JSON.parse(body).id } })
@@ -78,10 +81,11 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
   const storage = new Store(tempDir(t))
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'POST-only app', seeds: [origin], environment },
+    ...{ requestId: randomUUID(), name: 'POST-only app', seeds: [origin] },
   })
-  const add = (handle: string, kind: 'login' | 'cookie') =>
-    createProjectPersona(storage, {
+  const add = (handle: string, kind: 'login' | 'cookie') => {
+    users.add(handle)
+    return createProjectPersona(storage, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member', canaryMarkers: [] },
       originAllowlist: [origin],
       ...(kind === 'login'
@@ -91,6 +95,7 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
           }
         : { authKind: 'cookie', secret: `sid=session_${handle}` }),
     }).id
+  }
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {
       signedIn: async () => {},
@@ -122,14 +127,24 @@ test('a POST-only app confirms an account against the identical signed-out reque
     checked.authHint,
   )
   const sent = app.asked.filter(({ path }) => path === info.path)
-  // The held session, then two signed-out controls.
-  const [signedIn, signedOut, control] = [sent.at(-3)!, sent.at(-2)!, sent.at(-1)!]
+  // The held session, two signed-out controls, then a made-up session and the held one again.
+  const [signedIn, signedOut, control, madeUp, again] = sent.slice(-5) as [
+    Sent,
+    Sent,
+    Sent,
+    Sent,
+    Sent,
+  ]
   assert.deepEqual(control, signedOut)
   assert.match(String(signedIn.headers.cookie), /sid=session_ada/)
   assert.equal(signedOut.headers.cookie, undefined)
   const { cookie: _session, ...rest } = signedIn.headers
   assert.deepEqual({ ...signedIn, headers: rest }, signedOut)
   assert.deepEqual([signedOut.method, signedOut.body], ['POST', info.body])
+  assert.deepEqual(again, signedIn)
+  const { cookie: nobody, ...sameRest } = madeUp.headers
+  assert.match(String(nobody), /^sid=session_[a-z]{16}$/)
+  assert.deepEqual({ ...madeUp, headers: sameRest }, signedOut)
 
   // Kovo records the request with the agent's word, and a plain check sends it from now on.
   const { signInCheck, verifyRequest, loginConfig } = app.persona(ada)
@@ -190,9 +205,11 @@ test('a GET check sends the same request as before, and a passing page replaces 
       ['GET', '', undefined, undefined],
     )
   const { signInCheck, verifyRequest } = app.persona(bob)
-  assert.equal(signInCheck?.request, undefined)
+  const good = [signInCheck?.outcome, signInCheck?.request]
+  assert.deepEqual(good, ['ok', post('/api/me')], 'the undecided page leaves the good check')
   assert.equal(verifyRequest?.path, '/api/me', 'a page that did not pass replaces nothing')
   assert.equal((await app.check(bob, { path: '/inbox' })).outcome, 'ok')
+  assert.equal(app.persona(bob).signInCheck?.request, undefined)
   assert.deepEqual([app.persona(bob).verifyRequest, app.persona(bob).verifyPath], [null, '/inbox'])
 })
 
@@ -299,12 +316,89 @@ test('an inconclusive test names the real accounts in its commands, and token ac
   const people = TRIO.map(handle => row(handle))
   const plain = await kovo(t, people, ['test', ...TRIO], { outcome: 'inconclusive' })
   assert.deepEqual(plain.commands, [...otherRequest(TRIO), null])
-  assert.match(plain.stdout, /test-accounts\.md/)
+  assert.match(plain.stdout, /`kovo guide test-accounts-more`/)
   const args = ['test', ...TRIO, '--verify-path', '/home']
   const named = await kovo(t, people, args, { outcome: 'inconclusive', path: '/home' })
   assert.deepEqual(named.commands, otherRequest(TRIO))
   assert.match(named.env.data.message, /answers differently signed in, best one that returns the/)
   assert.doesNotMatch(named.stdout, /token account/i)
+})
+
+test('an inconclusive test names the request of the page that Kovo saw name the account', async t => {
+  const people = [row('ada')]
+  const undecided = { outcome: 'inconclusive', session: 'signed_in' }
+  const page = { ...undecided, accountRead: { kind: 'page', path: '/api/me' } }
+  const byGet = await kovo(t, people, ['test', 'ada'], page)
+  assert.deepEqual(byGet.commands, [`${testing(['ada'])} --verify-path /api/me --json`])
+  assert.match(byGet.env.data.message, /the page itself sent GET \/api\/me, and the app answered/)
+  assert.doesNotMatch(byGet.env.data.message, /Missing is a request/)
+  const madeUp = await kovo(t, people, ['test', 'ada'], { ...page, madeUp: 'varies' })
+  assert.equal(madeUp.commands[0], byGet.commands[0])
+
+  // At the account's second address the command holds that address too, also when only the page's own `POST` showed it.
+  const api = 'http://app-a-api:8000'
+  const both = [row('ada', { originAllowlist: ['http://app-a-web:3000', api] })]
+  const there = { ...undecided, accountRead: { kind: 'page', path: '/auth/me', origin: api } }
+  const atApi = await kovo(t, both, ['test', 'ada', '--verify-path', '/account'], there)
+  assert.match(atApi.env.data.message, /sent GET http:\/\/app-a-api:8000\/auth\/me, and/)
+  assert.deepEqual(atApi.commands, [
+    `${testing(['ada'])} --origin ${api} --verify-path /auth/me --json`,
+  ])
+  const session = { kind: 'address', method: 'POST', url: `${api}/session` }
+  const posted = await kovo(t, both, ['test', 'ada'], { ...undecided, accountRead: session })
+  for (const command of posted.commands.slice(0, 2))
+    assert.ok(command?.includes(` --origin ${api} --verify`), `${command}`)
+
+  // An app without a server: a document of the account's own, at the lab's address for the app's data.
+  const data = 'http://app-a-firestore:8080'
+  const path = '/v1/projects/app-a/databases/(default)/documents/users/Uq81fZ'
+  const withData = [row('ada', { originAllowlist: ['http://app-a-web:3000', data] })]
+  const document = { ...undecided, accountRead: { kind: 'record', path, origin: data } }
+  const byDocument = await kovo(t, withData, ['test', 'ada'], document)
+  assert.ok(byDocument.env.data.message.includes(`the lab has it at GET ${data}${path}`))
+  assert.match(byDocument.env.data.message, /if the rules of the app let only this account read it/)
+  const [again] = byDocument.commands
+  assert.ok(again?.includes(` --origin ${data} --verify-path `) && again.includes('users/Uq81fZ'))
+
+  // The account has no token for that address: the check says so once, whether or not it could tell the rest.
+  const notAtGateway = `No request of a scan goes to ${data} as this account, because x.`
+  for (const outcome of ['ok', 'inconclusive']) {
+    const answer = { outcome, session: 'signed_in', notAtGateway, authHint: notAtGateway }
+    const { env } = await kovo(t, withData, ['test', 'ada'], answer)
+    assert.equal(env.data.message.split(notAtGateway).length, 2, env.data.message)
+  }
+
+  const url = 'http://app-a-web:3000/api/session'
+  const post = { ...undecided, accountRead: { kind: 'address', method: 'POST', url } }
+  const byPost = await kovo(t, people, ['test', 'ada'], post)
+  assert.match(
+    byPost.env.data.message,
+    /Missing is a request.* sent POST http:\S+\/api\/session, and/,
+  )
+  // It may write, so no command sends it as it is.
+  assert.deepEqual(byPost.commands, [...otherRequest(['ada']), null])
+})
+
+test('a test to repeat names its address whenever the repeat would ask another one without it', async t => {
+  const [web, api] = ['http://app-a-web:3000', 'http://app-a-api:8000']
+  const origins = { originAllowlist: [web, api] }
+  const atApi = row('ada', {
+    ...origins,
+    verifyRequest: { method: 'GET', path: '/me', origin: api },
+  })
+  const limited = { outcome: 'rate_limited', retryAfterSec: 60, status: null }
+  const again = async (person: Row, args: string[]) =>
+    (await kovo(t, [person], ['test', 'ada', ...args], limited)).commands
+  const test = testing(['ada'])
+  assert.deepEqual(await again(atApi, ['--origin', web]), [`${test} --origin ${web} --json`])
+  assert.deepEqual(await again(atApi, ['--origin', api]), [`${test} --origin ${api} --json`])
+  assert.deepEqual(await again(atApi, []), [`${test} --json`])
+  // A named request goes to the first address by itself, and so does a check without a saved one.
+  const page = ['--verify-path', '/me']
+  assert.deepEqual(await again(atApi, ['--origin', web, ...page]), [
+    `${test} ${page.join(' ')} --json`,
+  ])
+  assert.deepEqual(await again(row('ada', origins), ['--origin', web]), [`${test} --json`])
 })
 
 test('the coverage hint says what is missing instead of repeating a check that cannot help', async t => {
@@ -336,6 +430,30 @@ test('the coverage hint says what is missing instead of repeating a check that c
   ]
   const coverage = personaCoverage(saved.map(personaView), PROJECT)
   assert.equal(coverage.accounts.notWorking[0]?.command, testing(['ada']))
+})
+
+test('a saved request at another address counts there, and an undecided test says the good one stays', async t => {
+  const api = 'http://app-a-api:8000'
+  const origins = { originAllowlist: ['http://app-a-web:3000', api] }
+  const undecidedAt = (path: string, origin?: string) => ({
+    signInCheck: { outcome: 'inconclusive', status: 200, path, origin, checkedAt: 1 },
+  })
+  const page = { method: 'GET', path: '/', origin: api }
+  const command = (over: object) => {
+    const view = personaView(row('ada', { ...origins, verifyRequest: page, ...over }))
+    assert.deepEqual([view.verifyPath, view.verifyPost, view.verifyOrigin], ['/', null, api])
+    return personaCoverage([view], PROJECT).accounts.notWorking[0]?.command
+  }
+  // The first address' root could not tell; the saved root of the other one is still worth asking, and only once.
+  assert.equal(command(undecidedAt('/')), testing(['ada']))
+  assert.equal(command(undecidedAt('/', api)), null)
+  const lost = personaView(row('ada', { verifyRequest: page }))
+  assert.deepEqual([lost.verifyPath, lost.verifyOrigin], [null, null], 'no address of the account')
+
+  const undecided = { outcome: 'inconclusive', signedOut: 'same', lastGoodAt: `${api}/auth/me` }
+  const { env, code } = await kovo(t, [row('ada', origins)], ['test', 'ada'], undecided)
+  assert.deepEqual([code, env.data.check.lastGoodAt], [7, `${api}/auth/me`])
+  assert.match(env.data.message, /The last good check, on http:\S+\/auth\/me, still counts\.$/)
 })
 
 test('accounts Kovo cannot tell apart are named in the command that would', () => {

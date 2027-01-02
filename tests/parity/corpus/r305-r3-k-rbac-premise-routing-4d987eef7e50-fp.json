@@ -5,8 +5,7 @@
   "description": "R3-05 independent review negative control: an unprivileged tenant-A member reaches the operation with no role premise while a same-tenant owner 2xx sits as the privileged control and a tenant-B owner 403 plus an anonymous 401 sit in the controls and transcript on the same operation. Neither a privileged control nor a cross-tenant denial is a host-verified role premise, so the claim rejects missing_role_restriction_premise with its role_denial_witness / member_alive obligation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

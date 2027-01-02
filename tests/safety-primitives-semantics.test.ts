@@ -1,55 +1,53 @@
 /**
- * `src/server/safety-primitives.ts` strictest semantics: `isSensitiveRepoEntry`, `isSensitiveRepoRelativePath`
- * (fail closed on empty / null byte / traversal) and `constantTimeStringEqual`. Moved out of the deleted governance
+ * Strictest safety-primitive semantics: `isSecretWorkspaceDir`, `isPatchWithheldPath` (fail closed on empty / null byte
+ * / traversal) and `constantTimeStringEqual`. Moved out of the deleted governance
  * tooling suite (TEST-DEL-CUT PR 3) because it pins product runtime behaviour.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  constantTimeStringEqual,
-  isSensitiveRepoEntry,
-  isSensitiveRepoRelativePath,
-} from '../src/server/safety-primitives.ts'
+import { isSecretWorkspaceDir } from '../src/server/core/fs/secret-workspace-path.ts'
+import { isPatchWithheldPath } from '../src/server/remediation/patch-path-custody.ts'
+import { constantTimeStringEqual } from '../src/server/safety-primitives.ts'
 
-test('safety-primitives.ts preserves strictest isSensitiveRepoEntry, isSensitiveRepoRelativePath, and constantTimeStringEqual semantics', () => {
-  // isSensitiveRepoEntry: sensitive dot-dirs including .git (strictest from exec-recon-planner.ts).
+test('isSecretWorkspaceDir, isPatchWithheldPath and constantTimeStringEqual keep the strictest semantics', () => {
+  // isSecretWorkspaceDir: sensitive dot-dirs including .git (strictest from exec-recon-planner.ts).
   for (const dir of ['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.git', '.SSH', '.GIT']) {
-    assert.equal(isSensitiveRepoEntry(dir, dir, true), true, `dir ${dir} must be sensitive`)
+    assert.equal(isSecretWorkspaceDir(dir), true, `dir ${dir} must be sensitive`)
   }
-  assert.equal(isSensitiveRepoEntry('.git/hooks', 'hooks', true), true)
-  assert.equal(isSensitiveRepoEntry('nested/.git/hooks', 'hooks', true), true)
-  assert.equal(isSensitiveRepoEntry('.ssh/sub', 'sub', true), true)
-  assert.equal(isSensitiveRepoEntry('src/components', 'components', true), false)
+  assert.equal(isSecretWorkspaceDir('.git/hooks'), true)
+  assert.equal(isSecretWorkspaceDir('nested/.git/hooks'), true)
+  assert.equal(isSecretWorkspaceDir('.ssh/sub'), true)
+  assert.equal(isSecretWorkspaceDir('src/components'), false)
 
   // Sensitive files, keys, .env variants, backslash normalization, and credential dirs.
-  assert.equal(isSensitiveRepoEntry('.env', '.env', false), true)
-  assert.equal(isSensitiveRepoEntry('.env.production.js', '.env.production.js', false), true)
-  assert.equal(isSensitiveRepoEntry('.env.local', '.env.local', false), true)
-  assert.equal(isSensitiveRepoEntry('.env.example', '.env.example', false), false)
-  assert.equal(isSensitiveRepoEntry('.env.sample', '.env.sample', false), false)
-  assert.equal(isSensitiveRepoEntry('.env.template', '.env.template', false), false)
-  assert.equal(isSensitiveRepoEntry('.git/config', 'config', false), true)
-  assert.equal(isSensitiveRepoEntry('.git\\config', 'config', false), true)
-  assert.equal(isSensitiveRepoEntry('.ssh/helper.ts', 'helper.ts', false), true)
-  assert.equal(isSensitiveRepoEntry('server.pem', 'server.pem', false), true)
-  assert.equal(isSensitiveRepoEntry('heldout.salt', 'heldout.salt', false), true)
-  assert.equal(isSensitiveRepoEntry('github.pat', 'github.pat', false), true)
-  assert.equal(isSensitiveRepoEntry('secrets.json', 'secrets.json', false), true)
-  assert.equal(isSensitiveRepoEntry('credentials/prod.json', 'prod.json', false), true)
-  assert.equal(isSensitiveRepoEntry('credentials/loader.ts', 'loader.ts', false), false)
-  assert.equal(isSensitiveRepoEntry('src/sibling.ts', 'sibling.ts', false), false)
+  assert.equal(isPatchWithheldPath('.env'), true)
+  assert.equal(isPatchWithheldPath('.env.production.js'), true)
+  assert.equal(isPatchWithheldPath('.env.local'), true)
+  assert.equal(isPatchWithheldPath('.env.example'), false)
+  assert.equal(isPatchWithheldPath('.env.sample'), false)
+  assert.equal(isPatchWithheldPath('.env.template'), false)
+  assert.equal(isPatchWithheldPath('.git/config'), true)
+  assert.equal(isPatchWithheldPath('.git\\config'), true)
+  assert.equal(isPatchWithheldPath('.ssh/helper.ts'), true)
+  assert.equal(isPatchWithheldPath('server.pem'), true)
+  assert.equal(isPatchWithheldPath('heldout.salt'), true)
+  assert.equal(isPatchWithheldPath('github.pat'), true)
+  assert.equal(isPatchWithheldPath('secrets.json'), true)
+  assert.equal(isPatchWithheldPath('credentials/prod.json'), true)
+  assert.equal(isPatchWithheldPath('credentials/loader.ts'), false)
+  assert.equal(isPatchWithheldPath('src/sibling.ts'), false)
 
-  // isSensitiveRepoRelativePath: fail-closed on empty, slash-only, null byte, and traversal (strictest).
-  assert.equal(isSensitiveRepoRelativePath(''), true)
-  assert.equal(isSensitiveRepoRelativePath('///'), true)
-  assert.equal(isSensitiveRepoRelativePath('src/\0app.ts'), true)
-  assert.equal(isSensitiveRepoRelativePath('../secrets.txt'), true)
-  assert.equal(isSensitiveRepoRelativePath('src/../.env'), true)
-  assert.equal(isSensitiveRepoRelativePath('.git/HEAD'), true)
-  assert.equal(isSensitiveRepoRelativePath('.ssh/id_rsa'), true)
-  assert.equal(isSensitiveRepoRelativePath('.env.production.js'), true)
-  assert.equal(isSensitiveRepoRelativePath('src/sibling.ts'), false)
-  assert.equal(isSensitiveRepoRelativePath('.env.example'), false)
+  // isPatchWithheldPath: fail-closed on empty, slash-only, null byte, and traversal (strictest).
+  assert.equal(isPatchWithheldPath(''), true)
+  assert.equal(isPatchWithheldPath('///'), true)
+  assert.equal(isPatchWithheldPath('src/\0app.ts'), true)
+  assert.equal(isPatchWithheldPath('../secrets.txt'), true)
+  assert.equal(isPatchWithheldPath('src/../.env'), true)
+  assert.equal(isPatchWithheldPath('.git/HEAD'), true)
+  assert.equal(isPatchWithheldPath('.ssh/id_rsa'), true)
+  assert.equal(isPatchWithheldPath('.env.production.js'), true)
+  assert.equal(isPatchWithheldPath('src/sibling.ts'), false)
+  assert.equal(isPatchWithheldPath('.env.example'), false)
 
   // constantTimeStringEqual: UTF-8 accuracy, length mismatch, empty strings, and non-string fail-closed.
   assert.equal(constantTimeStringEqual('', ''), true)

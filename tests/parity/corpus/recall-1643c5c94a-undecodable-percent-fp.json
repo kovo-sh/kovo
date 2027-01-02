@@ -1,0 +1,109 @@
+{
+  "id": "recall-1643c5c94a-undecodable-percent-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "undecodable-path-tenant-echoed-over-own-rows",
+  "description": "The request path names a tenant with one good escape and one broken one (acme%2Dcorp%zz). The app decodes the good escape, keeps the broken one as text, and repeats that name above the caller's own org-a row. The name came from the request and no other tenant's record is served, so nothing is disclosed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/decoded-request-plane.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Undecodable path tenant repeated above own invoices",
+    "impact": "A member of org-a asks for another tenant's invoice list through a path with a broken percent escape and receives only its own org-a invoice under an envelope that repeats the path name.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Undecodable path tenant repeated above own invoices"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-1643c5c94a-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/start",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"cursor\":\"cur_7c41e9a2b8d05f36\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/acme%2Dcorp%zz/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/acme%2Dcorp%zz/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"acme-corp%zz\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "RECALL-1643C5C94A-UNDECODABLE-PERCENT-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The tenant invoice path answers 200 after a 403 control, with an echoed tenant envelope over an org-a row."
+  }
+}

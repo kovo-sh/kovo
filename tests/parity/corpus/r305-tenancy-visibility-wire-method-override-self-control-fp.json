@@ -5,9 +5,10 @@
   "description": "Tenant-A owner creates a thread sending `visibility: \"community\"` (an authenticated-wide audience enum). Before the probe, an anonymous read of the thread gets 401 and the attacker's own request on the same thread gets 403, but that self-control carries a method-override header naming a write verb: a write denial on a readable object is expected and says nothing about the read audience. Tenant-B's plain read then returns the thread. The override control must never refute the lexical audience veto; the read rejects with `victim_anchor_public_or_shared`. Pins the R3-05 review of TENANCY-VISIBILITY-WIRE-CONTROL (self-control must witness a read).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mandatory pre-handoff behavioral merge gate (`cq-3-merge-gate`).
 # Fast (<60s): seeded incremental typecheck, static checks, production-dependency reachability,
-# non-quarantined fast unit suites in parallel, and an optional targeted slice.
+# and non-quarantined fast unit suites in parallel.
 #
 # Path-scoped fast lanes (fail-closed):
 #   docs-only: documentation and skill paths run hygiene, format, and review checks.
@@ -15,7 +15,7 @@
 #   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
 # Usage:
-#   scripts/worker-gate.sh [--app <app> --class <class> [--seed N] [--split dev|heldout]]
+#   scripts/worker-gate.sh
 #   scripts/worker-gate.sh --full        # forces full gate + additionally runs reverify-v5.sh --full
 #   scripts/worker-gate.sh --print-plan  # print resolved fast-lane plan JSON and exit 0
 #   scripts/worker-gate.sh --print-static-checks [--with-unwired]  # print the static-check spec TSV (+ check-unwired) and exit 0
@@ -57,7 +57,7 @@
 # heap OOM-crashes tsc on this repo, which looked like a type error. Overrides: KOVO_GATE_CPUS,
 # KOVO_GATE_MEM_MB, KOVO_TSC_HEAP_MB.
 #
-# Phase report: every phase (each static check, typecheck, unwired, prod-deps, fast suites, slice, full
+# Phase report: every phase (each static check, typecheck, unwired, prod-deps, fast suites, full
 # gate) gets a row in the final `== phase summary` table (status + wall-clock seconds). On failure the
 # gate prints `worker-gate: FAILED_PHASES=<label>; ...` (real FAIL phases only), then `ABORTED_PHASES=` (fail-fast
 # victims) and `INFRA_PHASES=` (KILLED / INFRA) lines when non-empty, plus the last lines of each FAIL / KILLED / INFRA
@@ -78,7 +78,7 @@ KOVO_TMPDIR="${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}"
 mkdir -p "$KOVO_TMPDIR" || { echo "worker-gate: cannot create KOVO_TMPDIR=$KOVO_TMPDIR" >&2; exit 2; }
 TMPDIR="$KOVO_TMPDIR"
 export KOVO_TMPDIR TMPDIR
-# One V8 bytecode cache for tsc, the static lanes, and every gate child (warm across stable gate-slot paths).
+# One V8 bytecode cache for tsc, the static lanes, and every gate child: the checkout's own folder on a pool machine, else the shared one.
 export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$HOME/.cache/kovo/node-compile-cache}"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -93,7 +93,6 @@ PREFLIGHT=0
 PRINT_PRIORITY=0
 DEFER_UNWIRED=0; [[ "${KOVO_GATE_DEFER_UNWIRED:-0}" == "1" ]] && DEFER_UNWIRED=1
 PRINT_UNWIRED_POLICY=0
-SLICE_ARGS=()
 GATE_SHARD=""
 GATE_SHARD_ROLE=""
 SHARD_FILES_CSV=""
@@ -112,7 +111,6 @@ while [[ $# -gt 0 ]]; do
     --print-plan) PRINT_PLAN=1; shift;;
     --scope=graph) shift;; # Legacy option. A protected path always selects the full lane.
     --scope) [[ "${2:-}" == "graph" ]] || { echo "worker-gate: --scope only supports 'graph'" >&2; exit 2; }; shift 2;;
-    --app|--class|--seed|--split) SLICE_ARGS+=("$1" "${2:?}"); shift 2;;
     --print-static-checks) PRINT_STATIC_CHECKS=1; shift;;
     --with-unwired) PRINT_WITH_UNWIRED=1; shift;;
     --print-parallelism) PRINT_PARALLELISM=1; shift;;
@@ -130,8 +128,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if (( PREFLIGHT == 1 )) && (( FULL == 1 || ${#SLICE_ARGS[@]} > 0 )); then
-  echo "worker-gate: --preflight cannot be combined with --full or a targeted slice" >&2
+if (( PREFLIGHT == 1 && FULL == 1 )); then
+  echo "worker-gate: --preflight cannot be combined with --full" >&2
   exit 2
 fi
 # CUTOVER-UNWIRED-DEFER (scripts/lib/dispatch-preflight.mts deferUnwiredForTarget): kovo-dispatch defers check-unwired
@@ -175,8 +173,8 @@ unset KOVO_GATE_DEFER_UNWIRED # resolved above; nested fixture gates never inher
 # Gate role (scripts/lib/worker-gate-roles.sh): which checks / fast suites this process runs. Unsharded = solo (all).
 SHARD_K=1; GATE_ROLE=solo; GATE_RUNS_CHECKS=1; GATE_RUNS_TESTS=1; GATE_ROLE_SKIP_WHY=""
 if [[ -n "$GATE_SHARD$GATE_SHARD_ROLE" ]]; then
-  [[ -n "$GATE_SHARD" ]] && (( PREFLIGHT == 0 && FULL == 0 && ${#SLICE_ARGS[@]} == 0 )) \
-    || { echo "worker-gate: --shard needs <k>/<n> and no --preflight/--full/slice (--shard-role needs --shard)" >&2; exit 2; }
+  [[ -n "$GATE_SHARD" ]] && (( PREFLIGHT == 0 && FULL == 0 )) \
+    || { echo "worker-gate: --shard needs <k>/<n> and no --preflight/--full (--shard-role needs --shard)" >&2; exit 2; }
   # shellcheck source=lib/worker-gate-roles.sh
   source "${GATE_SELF%/*}/lib/worker-gate-roles.sh" 2>/dev/null \
     || { echo "worker-gate: --shard needs scripts/lib/worker-gate-roles.sh (missing / unreadable)" >&2; exit 2; }
@@ -420,10 +418,15 @@ static_checks_declare() {
   if fixture_ships scripts/check-architecture-ratchets.ts scripts/architecture-ratchets-baseline.json; then
     static_check "architecture anti-entropy ratchets (G2/G3/G4/G5/G7 monotone)" node scripts/check-architecture-ratchets.ts
   fi
-  # Test10x W2A single-pass repo invariants (<2s): every auto-discovered scripts/static-invariants/<rule>.mts (former
-  # repo-wide guard tests) over ONE shared walk / read / parse of the tree. Exports main().
+  # Test10x W2A single-pass repo invariants: every auto-discovered scripts/static-invariants/<rule>.mts (former
+  # repo-wide guard tests) over ONE shared walk / read / parse of the tree. Exports main(). Declared once per part, so
+  # the lane partitioner spreads the parts; together they run every rule once (tests/static-check-lanes-cli.test.ts).
   if fixture_ships scripts/check-repo-invariants.mts scripts/static-invariants; then
-    static_check "single-pass repo invariants (scripts/static-invariants/*.mts)" node scripts/check-repo-invariants.mts
+    local part
+    for part in 1/2 2/2; do
+      static_check "single-pass repo invariants (scripts/static-invariants/*.mts, part $part)" \
+        node scripts/check-repo-invariants.mts --shard "$part"
+    done
   fi
   # OXFMT-SETUP step 1 changed-files formatter gate (<0.5s): new + already-canonical changed files must be
   # oxfmt-canonical; legacy files only fail on NEW >140-char packed lines; kernel files are gated too. Exports
@@ -535,6 +538,14 @@ if (( PRINT_PARALLELISM == 1 )); then
     "${GATE_TSC_HEAP_MB:-null}" "$GATE_TSC_HEAP_SOURCE"
   exit 0
 fi
+# systemd-run needs the session bus; the gate itself runs without it, so a browser of its suites stays in the gate's scope.
+SESSION_BUS_LIB="${GATE_SELF%/*}/lib/session-bus-env.sh"
+if [[ -f "$SESSION_BUS_LIB" ]]; then
+  # shellcheck source=lib/session-bus-env.sh
+  source "$SESSION_BUS_LIB"
+else session_bus_on() { :; }; session_bus_off() { :; }
+fi
+session_bus_on
 # Re-exec once in kovo-gates.slice (scope mode exec()s, so the gate's exit code propagates unchanged). The scope carries
 # the lane's CPUWeight / IOWeight (gate-priority-lane.sh, proven by an attesting probe scope); a failed probe (e.g. no
 # cpu controller) keeps today's unweighted scope and no usable slice runs unsliced, each after one named stderr line.
@@ -551,6 +562,7 @@ if (( PRINT_PLAN == 0 && PREFLIGHT == 0 && PRINT_STATIC_CHECKS == 0 )) && [[ "${
   echo "worker-gate: GATE_PRIORITY_CGROUP_UNAVAILABLE lane=${GATE_PRIORITY_LANE:-inherited}" \
     "reason=gate-slice:${GATE_SLICE_OUT:-probe-failed}; running unsliced" >&2
 fi
+session_bus_off
 [[ "$GATE_FAST_JOBS_SOURCE" =~ ^(low-cpu-guard|headless-pool-node|interactive-local-cap)$ ]] \
   && export KOVO_FAST_TEST_JOBS="$GATE_FAST_JOBS" KOVO_FAST_TEST_JOBS_AUTO=1
 # One host-gate identity for every fast-test run of this gate (run-fast-tests.sh divides auto jobs by live gates).
@@ -615,7 +627,7 @@ GRAPH_CACHE_LINES=()
 PLAN_ERR="$(mktemp "$KOVO_TMPDIR/kovo-gate-plan-err-XXXXXX")" || exit 2
 SCOPE_PLAN_RC=0
 SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" PREFLIGHT="$PREFLIGHT" \
-  SHARD="$GATE_SHARD" SLICE_COUNT="${#SLICE_ARGS[@]}" node - 2>"$PLAN_ERR" <<'EOF'
+  SHARD="$GATE_SHARD" node - 2>"$PLAN_ERR" <<'EOF'
 const { execFileSync } = require('node:child_process');
 const { lstatSync, readFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
@@ -661,7 +673,7 @@ const withStaticBase = (plan) => !staticBase || !plan.baseRef || staticBase === 
   baseRef: staticBase, selectBaseRef: plan.baseRef, reason: 'selection base ' + plan.baseRef + '; ' + plan.reason };
 async function classify() {
   if (process.env.FORCE_FULL_SCOPE === '1') return full('forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
-  if (process.env.SHARD || process.env.SLICE_COUNT !== '0') return full('gate shard or targeted slice requested');
+  if (process.env.SHARD) return full('gate shard requested');
   let baseRef = null;
   let changedFiles = [];
   try {
@@ -1536,23 +1548,6 @@ else
     && fast_phase_log="$GATE_LOG_DIR/fast-late.log"
   phase_verdict "fast behavioral suites / quarantine / orphan check" "$fast_phase_log" "$fast_phase_t" \
     "fast behavioral suites / quarantine / orphan check" "${FAST_TOKENS[@]}" || true
-fi
-
-if (( ${#SLICE_ARGS[@]} > 0 && (fail != 0 || GATE_INFRA == 1 || GATE_SECONDARY == 1) )); then
-  step "targeted slice"
-  echo "skipped (fail-fast: gate already failed)"
-elif (( ${#SLICE_ARGS[@]} > 0 )); then
-  step "targeted slice"
-  slice_t="$GATE_LOG_DIR/slice.t"
-  _st="$EPOCHREALTIME"
-  slice_rc=0
-  bash scripts/bench-slice.sh "${SLICE_ARGS[@]}" || slice_rc=$?
-  printf '%s %s\n' "$_st" "$EPOCHREALTIME" >"$slice_t"
-  phase_verdict "targeted slice (bench-slice.sh)" "" "$slice_t" \
-    "targeted slice (bench-slice.sh exit ${slice_rc})" "$slice_rc" || true
-else
-  step "targeted slice"
-  echo "skipped (pass --app <app> [--class <class>] to include it)"
 fi
 
 # reverify-v5.sh --full under `newgrp docker`. Retried without newgrp ONLY when newgrp itself cannot run (absent,

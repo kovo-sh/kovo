@@ -5,7 +5,7 @@
   "description": "The tenant-A owner creates a canary record and the tenant-B member later reads it by the id its create minted, while the anonymous replay of that read is refused. In an earlier run, though, the tenant-B member itself issued a served, cookie-free `GET /api/invites/accept?code=...` whose code was never on the wire (an emailed invite / share link handed over off-wire). That redemption may have granted the member access to the record, so the read is no cross-tenant disclosure. Every host-declared prior-run hop must be refused: a non-refused prior-run hop, even a cookie-free served safe read, vetoes with `prior_run_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

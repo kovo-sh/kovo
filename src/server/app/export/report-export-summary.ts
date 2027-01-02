@@ -1,5 +1,6 @@
 import type { Finding } from '../../../domain.ts'
 import { capabilityTierLabel, reportEvidenceSource } from '../../../report-summary.ts'
+import { unfinishedNote } from '../../../shared/unfinished-checks.ts'
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
 import { appendFindingMarkdown } from './report-export-finding.ts'
@@ -14,6 +15,7 @@ export function buildReportHeaderLines(
   const { run, report, policy, body, createdAt, approved } = ctx
   const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
   const { confirmedFindings, staticVerifiedFindings, severityCounts, staticSeverityCounts } = view
+  const lost = unfinishedNote(run)
   const lines = [
     `# Kovo v3 ${report.partial ? 'partial' : 'complete'} report`,
     '',
@@ -22,18 +24,25 @@ export function buildReportHeaderLines(
       `${staticVerified ? ` · **${staticVerified} static-verified ${staticVerified === 1 ? 'finding' : 'findings'}**` : ''}`,
     '',
     ...(coverage ? [inline(coverage, policy), ''] : []),
+    ...(lost === null ? [] : [lost, '']),
     `- **Run** ${run.id}`,
     `- **Report version** ${report.version}`,
     `- **Saved** ${new Date(createdAt).toISOString()}`,
     `- **Goal** ${inline(body.goal, policy)}`,
     `- **Capability tier** ${inline(capabilityTierLabel(body.capabilityTier), policy)}`,
     `- **Scope revision** ${body.scopeRevision} · **Goal revision** ${body.goalRevision}`,
-    `- **Evidence source** ${inline(reportEvidenceSource(run.sourceMode, body.selectedChecks), policy)}`,
+    `- **Evidence source** ${inline(reportEvidenceSource(body.selectedChecks), policy)}`,
     ...(plan ? ['- ' + inline(plan, policy)] : []),
     ...(body.metrics
       ? [
           `- **Execution metrics** ${body.metrics.turnsUsed} turns · ${body.metrics.requestsUsed} brokered requests · ${body.metrics.factsRecorded} facts` +
             ` · ${body.metrics.chainStepsCompleted} chain steps completed (${body.metrics.chainStepsUntested} untested) · $${body.metrics.spentUsd.toFixed(2)} USD`,
+          ...(body.metrics.judgingUsd === undefined
+            ? []
+            : [
+                `- **Cost** $${(body.metrics.spentUsd - body.metrics.judgingUsd).toFixed(2)} for the main part of the scan · ` +
+                  `$${body.metrics.judgingUsd.toFixed(2)} for judging what it found`,
+              ]),
         ]
       : []),
     '',

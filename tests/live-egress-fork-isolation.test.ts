@@ -8,30 +8,18 @@
  * the real host fact log and the real `LiveRoleDenialLedger`.
  */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
   createV9BrokerTransport,
-  type V9EgressCtx,
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
 import { createForkRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -73,63 +61,25 @@ async function harness(t: TestContext) {
   const canonical = await listenDisposable(t, canonicalApp.handler)
   const forkServer = await listenDisposable(t, forkApp.handler)
   const origin = canonical.origin
-  const runId = `fork-iso-${randomUUID()}`
-  const personas = (Object.keys(ROLES) as Who[]).map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: ROLES[who],
-    tenantRef: TENANT,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf[who],
-    canaryMarkers: [],
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const trace = createSeamTrace()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  const factLog = new HostFactLog()
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({ rejectUnauthorized: false }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace,
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-    liveRoleDenial: { ledger },
-  } as unknown as V9EgressCtx
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: (Object.keys(ROLES) as Who[]).map(who => ({
+      ...{ handle: who, roleLabel: ROLES[who], tenantRef: TENANT },
+      ...{ authKind: 'bearer', secret: secretOf[who] },
+    })),
+  })
+  const { trace } = run.graph
+  const egress = realEgressContext(run)
+  const { factLog } = egress
+  const { ledger } = egress.liveRoleDenial
   const transport = createV9BrokerTransport(egress)
   const dial: RuntimeForkDial = {
     forkId: 'fork-9f2c',
     loopbackOrigin: forkServer.origin,
     canonicalOrigin: origin,
     s0Epoch: null,
+    templateId: null,
   }
   const send = async (who: Who, universe: 'canonical' | 'fork') => {
     const req: V9EngineHttpRequest = {
@@ -220,6 +170,8 @@ describe("a proof round's own fork ledger", () => {
     assert.equal(await h.send('mia', 'canonical'), 403)
     assert.equal(await h.send('mia', 'fork'), 403)
     assert.equal(own.witnesses.witnesses().length, 0)
+    const vetoes = own.witnesses.vetoWitnesses().map(w => w.memberExchange.persona)
+    assert.deepEqual(vetoes, ['mia'], 'the live denial may only veto')
     const seen = own.witnesses.sameOriginExchanges(h.origin)
     assert.ok(seen.kind === 'complete')
     assert.equal(seen.exchanges.length, 3)

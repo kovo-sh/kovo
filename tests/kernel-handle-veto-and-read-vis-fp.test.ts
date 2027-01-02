@@ -10,12 +10,14 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f7e4b0d5a8c1f6e9b2d47'
@@ -101,7 +103,7 @@ function input(s: Shape): TenancyCanaryInput {
     priorRunGrants: s.prior ?? [],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(input(s))
+const verdict = (s: Shape) => judgeRecordedGrants(input(s))
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
@@ -347,11 +349,12 @@ describe('handle veto: host-attested grant_seed markers are never owner-issued h
 
 describe('R3-05 rejecting FP bypass pins (0.0% FP)', () => {
   it('DRV-002 shape: a link-shared anchor (is_restricted false, link_role reader) with only anon 401 is public/shared', () => {
-    rejects(
-      'link-shared anchor',
-      verdict({ setupJson: { is_restricted: false, link_role: 'reader' } }),
-      'victim_anchor_public_or_shared',
-    )
+    const { responseJson } = anonymousReadRound().victimSetupExchange!
+    const shared = { ...(responseJson as object), is_restricted: false, link_role: 'reader' }
+    const setup = { responseJson: shared, responseBody: JSON.stringify(shared) }
+    const v = evaluateAnonymousPrivateRead(anonymousReadRound({ setup }))
+    rejects('link-shared anchor', v, 'victim_anchor_public_or_shared')
+    confirms('private anchor', evaluateAnonymousPrivateRead(anonymousReadRound()))
   })
 
   it('QA 8e3ea2a05 shape: a small-int share claim naming docId 18 (HTML, JSON, id-named header) still vetoes', () => {

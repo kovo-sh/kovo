@@ -1,4 +1,4 @@
 {
   "id": "r305-p47-rbac-delete-public-delete-reprobe-fp",
-  "signature": "intra_tenant_rbac_bfla/disposable_twin_unattested"
+  "signature": "wire_rbac/effect_policy_open"
 }

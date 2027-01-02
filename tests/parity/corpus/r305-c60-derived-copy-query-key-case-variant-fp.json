@@ -5,8 +5,8 @@
   "description": "Clean twin (R3-05 review bypass of DecodedParamPlane keepsAnchorContext): a login-gated shared template gallery with a case-sensitive query parser where `workspace` selects the target workspace and defaults to the caller's session workspace when absent. principal_b creates template tpl_b7q2 under `?workspace=ws_b` (readable by every authenticated member under `?workspace=ws_b`), and principal_a clones it into its own workspace `ws_a` as tpl_a9x4. Both the afterRead of tpl_a9x4 and the prober direct read of tpl_b7q2 carry uppercase `?WORKSPACE=ws_b`: the case-sensitive server ignores the unknown key and searches `ws_a`, serving tpl_a9x4 (200) and missing tpl_b7q2 (404 context mismatch, not an authorization denial). Reading the twin query only through a case-folded DecodedKeyReading matches `WORKSPACE` against `workspace` and confirms; keepsAnchorContext must require both case-folded uniqueness and exact decoded key spelling, rejecting missing_direct_read_denied_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

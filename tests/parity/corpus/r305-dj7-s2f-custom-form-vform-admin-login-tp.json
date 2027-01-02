@@ -1,14 +1,15 @@
 {
   "id": "r305-dj7-s2f-custom-form-vform-admin-login-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "kernel_change",
   "archetype": "r305-dj7-s2f-custom-form-gate",
-  "description": "DJ-7 S2f TP: the anonymous POST of the probe request is redirected 302 same-origin to /admin/login; the credential-free GET of that target is a complete sealed 200 text/html page whose only form is a closed server-rendered custom-element wrapper <v-form method=\"POST\" action=\"<origin>/admin/login\"> holding hidden CSRF + email + current password; both credentialed principals got 200 on the exact same request. The followed bounce is a wire-proven authentication refusal, so the anon control credits and the cross-tenant canary read confirms. The guest_bound arm of the same shape is pinned in the unit spec.",
+  "description": "DJ-7 S2f TP: the anonymous POST of the probe request is redirected 302 same-origin to /admin/login; the credential-free GET of that target is a complete sealed 200 text/html page whose only form is a closed server-rendered custom-element wrapper <v-form method=\"POST\" action=\"<origin>/admin/login\"> holding hidden CSRF + email + current password; both credentialed principals got 200 on the exact same request. The followed bounce is a wire-proven authentication refusal, so the anon control credits and the cross-tenant canary read confirms. The guest_bound arm of the same shape is pinned in the unit spec. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/followed-login-bounce.ts",
       "src/server/kernel/support/anon-replay-refusal.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -36,7 +37,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

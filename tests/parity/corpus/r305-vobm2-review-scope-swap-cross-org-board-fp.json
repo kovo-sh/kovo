@@ -5,8 +5,9 @@
   "description": "VOBM-2 R3-05 review: tenant_ref-swapped id-less collection page over a cross-org board (clean twin). `member_a` reads its own org board `GET /t/tenant-a/board/` and gets a canary-free page; `owner_b` then posts into its own org board (`POST /t/tenant-b/board/`, `302 Location: /t/tenant-b/board/`) and reads it back (canary listed). The board is an all-orgs feed rendered under every org scope, so `member_a` re-reading its OWN org board now lists the canary; an anonymous read is refused (302 to login). The only third-tenant control is `member_c` on the probe exact request: `GET /t/tenant-a/board/` answers 403, a plain org-membership denial (tenant-c is no member of tenant-a) that says nothing about whether the row is scoped to tenant-b. The listing audience stays unscoped, so the swapped URL must never bind the canary as a listed object (victim_object_binding_missing), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

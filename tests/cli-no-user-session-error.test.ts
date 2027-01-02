@@ -13,7 +13,21 @@ const session: any = await import(
   pathToFileURL(join(PKG_DIR, 'src/runtime/linux-session.mjs')).href
 )
 
+/** The admin command is built for this host: sudo is installed, no desktop. */
+const host = (code: string | null) => ({
+  fs: kvmFs(code),
+  env: {},
+  exec: async (_cmd: string, args: string[]) => ({
+    code: args.at(-1) === 'sudo' ? 0 : 1,
+    stdout: '',
+    stderr: '',
+  }),
+})
+
 const kvmFs = (code: string | null) => ({
+  async readFile(path: string) {
+    throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
+  },
   async open() {
     if (code !== null) throw Object.assign(new Error(code), { code })
     return { close: async () => {} }
@@ -21,7 +35,7 @@ const kvmFs = (code: string | null) => ({
 })
 
 test('no user session with /dev/kvm denied: plain message, the kvm-group route to the Kovo VM first', async () => {
-  const kvm = await session.kvmGroupRoute({ fs: kvmFs('EACCES') }, 'kovo')
+  const kvm = await session.kvmGroupRoute(host('EACCES'), 'kovo')
   assert.equal(kvm.kind, 'kvm_group')
   const err = stack.noUserSessionError('kovo', kvm)
   assert.equal(err.name, 'CliError')
@@ -35,7 +49,7 @@ test('no user session with /dev/kvm denied: plain message, the kvm-group route t
 
 test('no user session without a denied /dev/kvm: only the direct-login route', async () => {
   for (const code of ['ENOENT', null]) {
-    const kvm = await session.kvmGroupRoute({ fs: kvmFs(code) }, 'kovo')
+    const kvm = await session.kvmGroupRoute(host(code), 'kovo')
     assert.deepEqual(kvm, { kind: 'none' })
     const err = stack.noUserSessionError('kovo', kvm)
     assert.equal(

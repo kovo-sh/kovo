@@ -6,7 +6,7 @@
   "description": "R3-05 independent-review rejecting FP pin (DJ-7 S2d broker-redacted guest plane). The anonymous control is answered with an auth-shaped wire 401 on an unbound custody whose cookie atoms are BOTH broker-sealed guest cookies, and the request plane carries no credential header at all (the broker redacted every credential it injected). Beside the guest cookies the custody records one broker-redacted non-cookie credential atom (a header-carrier atom, never on the request plane, its HMAC even listed in the guest set). A guest-bound identity needs every wire atom to be a sealed guest COOKIE: a redacted header credential is a principal credential that may have decided the 401, so the arm is credentialed (not_credential_free) and the denial control is missing. Clean twin: r305-dj7-s2-guest-401-tp (cookie-only guest custody) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/anon-replay-refusal.ts",
       "src/server/kernel/support/evidence-binding-types.ts"
     ],

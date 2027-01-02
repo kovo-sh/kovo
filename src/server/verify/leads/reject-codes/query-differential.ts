@@ -1,4 +1,48 @@
-import type { OracleRejectCodes } from './types.ts'
+import type { SqlCanaryRoundRejectCode } from '../../../kernel/causal/adapters/sql-canary-adapter.ts'
+import type { SharedRejectCode } from './shared.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
+
+/**
+ * The out-of-scope SQL canary round (`sql-canary-adapter.ts`, `sql-canary-boundary-effect.ts`). None refutes: a canary
+ * that was not reached says only that this one breakout text did not work.
+ */
+const SQL_CANARY = {
+  // The slot must hold a plain value, one quote, then the SQL naming the planted table, and nothing else may name it.
+  sql_canary_table_not_in_handle: 'flash_suppliable',
+  sql_canary_table_outside_handle: 'flash_suppliable',
+  sql_canary_framing_quote_misplaced: 'flash_suppliable',
+  sql_canary_off_slot_quote: 'flash_suppliable',
+  sql_canary_handle_ambiguous: 'flash_suppliable',
+  // A privileged actor needs a lower tier's own 401 / 403 on the same request.
+  sql_canary_lower_denial_unobserved: 'flash_suppliable',
+  // The same text shows the secret, or changes the cell, without its quote: the round says nothing about the quote.
+  sql_canary_secret_in_control: 'inconclusive',
+  sql_canary_control_changed_cell: 'inconclusive',
+  sql_canary_control_inconclusive: 'inconclusive',
+  sql_canary_secret_unread: 'inconclusive',
+  sql_canary_product_unwitnessed: 'inconclusive',
+  sql_canary_cell_unread: 'inconclusive',
+  // The host plants the table, mints the values and sends every exchange itself.
+  sql_canary_table_malformed: 'script_defect',
+  sql_canary_table_in_scope: 'script_defect',
+  sql_canary_route_unreadable: 'script_defect',
+  sql_canary_control_not_quote_twin: 'script_defect',
+  sql_canary_snapshot_unattested: 'script_defect',
+  sql_canary_secret_on_wire: 'script_defect',
+  sql_canary_product_on_wire: 'script_defect',
+  sql_canary_draw_count: 'script_defect',
+  sql_canary_draws_not_distinct: 'script_defect',
+  sql_canary_draw_template_variance: 'script_defect',
+  sql_canary_operand_out_of_range: 'script_defect',
+} as const satisfies Record<
+  Extract<SqlCanaryRoundRejectCode, `sql_canary_${string}`>,
+  NonRefutedRejectClass
+>
+/** The codes a canary round shares with the quotient rounds below. */
+type QuotientSharedCode = Exclude<
+  SqlCanaryRoundRejectCode,
+  keyof typeof SQL_CANARY | SharedRejectCode
+>
 
 /**
  * `query_differential` reject codes: the `observational_quotient` rounds (six-arm screen, randomized, stored) settled by
@@ -9,6 +53,7 @@ import type { OracleRejectCodes } from './types.ts'
 export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
   registry: 'query-differential',
   kernel: {
+    ...SQL_CANARY,
     // The host re-sends a full ABBA window (base_1 < base_2 < t1 < f1 < f2 < t2) with freshly minted operands itself.
     arms_not_ordered: 'flash_suppliable',
     same_request_repeats: 'flash_suppliable',
@@ -67,7 +112,8 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     ledger_duplicate: 'script_defect',
     effect_omits_probe: 'script_defect',
     plane_unsupported: 'script_defect',
-  },
+  } satisfies Record<QuotientSharedCode, NonRefutedRejectClass> &
+    Record<string, NonRefutedRejectClass>,
   host: {},
   refuted: {
     baseline_error: 'attempt_defect',
@@ -75,7 +121,8 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // Any refused false arm, a stable 403 / 404 included: an input filter answers it like a lookup that found no row.
     false_arm_error: 'attempt_defect',
     false_arm_not_differs: 'target_safe',
-    intentional_query_dsl_slot: 'target_safe',
+    // The slot takes a query language, so this pair cannot tell injection from use. It says nothing about the target.
+    intentional_query_dsl_slot: 'attempt_defect',
     same_request_arms: 'attempt_defect',
     true_arm_error: 'attempt_defect',
     true_arm_replays_baseline: 'attempt_defect',

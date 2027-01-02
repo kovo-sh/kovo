@@ -9,7 +9,9 @@
 // working directory and environment travel base64-encoded on its stdin, never on argv.
 import { spawn, spawnSync } from 'node:child_process'
 import { redactText } from './fix-prompt.mjs'
+import { KEY_VARIABLES } from './model-providers.mjs'
 import { CliError } from './util.mjs'
+import { quoteWindowsArg } from './windows-command-line.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
 /** Win32_ProcessStartup.CreateFlags: Detached_Process (8) | Create_New_Process_Group (512), like Node's `detached`. */
@@ -42,13 +44,13 @@ const HOST_PORTS = { platform: process.platform, execPath: process.execPath, cwd
 
 /**
  * Start `entry` as a detached, hidden Node process and return its pid (0 when a POSIX spawn produced no process; the
- * pidfile callers then see a dead job). The child never receives the OpenRouter key: only the server stores it.
+ * pidfile callers then see a dead job). The child never receives a model key: only the server stores it.
  * @param {DetachedLaunch} launch @param {DetachedPorts} [ports]
  * @returns {number}
  */
 export function startDetachedNode({ entry, payload, env }, ports = HOST_PORTS) {
   const childEnv = { ...env }
-  delete childEnv.OPENROUTER_API_KEY
+  for (const variable of KEY_VARIABLES) delete childEnv[variable]
   const args = [entry, JSON.stringify(payload)]
   if (ports.platform === 'win32') return startWithoutInheritedHandles(ports, args, childEnv)
   const child = ports.spawn(ports.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true, env: childEnv })
@@ -80,23 +82,4 @@ function startWithoutInheritedHandles(ports, args, env) {
   if (!result.error && result.status === 0 && /^[1-9][0-9]*$/.test(stdout)) return Number(stdout)
   const detail = result.error?.message ?? (String(result.stderr ?? '').trim().split('\n').at(-1) || `exit ${result.status}`)
   throw new CliError(`Kovo could not start a background process: ${redactText(detail, { max: 300 })}`)
-}
-
-/**
- * One argument quoted for the Microsoft C runtime / CommandLineToArgvW rules that `node.exe` parses its argv with:
- * always quoted; a run of backslashes is doubled before a quote (escaped or closing), and quotes are escaped.
- * @param {string} arg
- */
-function quoteWindowsArg(arg) {
-  let quoted = '"'
-  let backslashes = 0
-  for (const char of arg) {
-    if (char === '\\') {
-      backslashes += 1
-      continue
-    }
-    quoted += char === '"' ? `${'\\'.repeat(backslashes * 2 + 1)}"` : `${'\\'.repeat(backslashes)}${char}`
-    backslashes = 0
-  }
-  return `${quoted}${'\\'.repeat(backslashes * 2)}"`
 }

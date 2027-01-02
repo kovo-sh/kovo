@@ -28,10 +28,8 @@ import {
   roundReadbackJarSessionKey,
   roundSessionBrokerHandle,
 } from '../src/server/broker-session-isolation.ts'
-import {
-  factRequestHeadersWithRawCookie,
-  hostCookieCustodyBrokerFields,
-} from '../src/server/engine/live-egress-cookie-custody.ts'
+import { hostCookieCustodyBrokerFields } from '../src/server/boundary/transport/broker-host-cookie-custody.ts'
+import { factRequestHeadersWithRawCookie } from '../src/server/engine/live-egress-cookie-custody.ts'
 import type {
   HostWireAuthCustody,
   WireBindingHmac,

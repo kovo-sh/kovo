@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
-import { watchRunEvents } from '../src/components/run-timeline/feed.ts'
+import { watchRunEvents } from '../tools/run-viewer/ui/run-timeline/feed.ts'
 import {
   barOf,
   durationOf,
@@ -19,7 +19,7 @@ import {
   timeAxis,
   timelineRows,
   withRowOpen,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   buildRunTimeline,
   buildTimelineStepPage,
@@ -40,8 +40,8 @@ registerHooks({
     return { format: 'module', source: outputText, shortCircuit: true }
   },
 })
-const { TimelineTable } = await import('../src/components/run-timeline/timeline-table.tsx')
-const { StepDetailView } = await import('../src/components/run-timeline/step-detail.tsx')
+const { TimelineTable } = await import('../tools/run-viewer/ui/run-timeline/timeline-table.tsx')
+const { StepDetailView } = await import('../tools/run-viewer/ui/run-timeline/step-detail.tsx')
 
 const ORIGIN = 'https://app-a.example'
 const START = 1_000_000
@@ -134,7 +134,10 @@ const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =
       open,
       now: START,
       activeId: null,
-      chatAgentId: null,
+      panelRowId: null,
+      panelTurn: null,
+      isStepOpen: false,
+      isPanelOpen: false,
       stepHref: stepId => `/step/${stepId}`,
       onActivate: ignore,
       onOpenChange: ignore,
@@ -153,16 +156,16 @@ function stepPage(events: Parameters<typeof buildRunTimeline>[0], name: string, 
   )
 }
 
-test('the first view is three collapsed rows, and phases that do not exist yet claim nothing', () => {
+test('the first view is three collapsed rows, and phases without records claim nothing', () => {
   const phases = phasesOf(failedSignIn())
   assert.deepEqual(says(phases, parseOpen(undefined)), [
-    '1 Turn-0: has failure',
+    '1 Turn-0: some steps failed',
     '1 Continuous loop: not recorded for this run',
-    '1 Post-loop review: not built',
+    '1 Tier 2 policy reviewer: not recorded for this run',
   ])
   const html = table(phases, parseOpen(undefined))
   assert.equal(html.match(/data-row=/g)?.length, 3)
-  assert.equal(html.match(/aria-expanded="false"/g)?.length, 1)
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 2)
   assert.equal(html.includes('aria-expanded="true"'), false)
   assert.equal(html.match(/data-bar=/g)?.length, 1, 'only Turn-0 has a time')
 })
@@ -170,13 +173,14 @@ test('the first view is three collapsed rows, and phases that do not exist yet c
 test('open rows show every sign-in, its failure, and the steps the run never reached', () => {
   const phases = phasesOf(failedSignIn())
   assert.deepEqual(says(phases, ALL).slice(0, 5), [
-    '1 Turn-0: has failure',
-    '2 Run persona auth preflight: has failure',
+    '1 Turn-0: some steps failed',
+    '2 Run persona auth preflight: some steps failed',
     '3 user_a login: ok',
     '3 user_b login: failed',
     "2 Map the target's surface: not reached: a sign-in failed",
   ])
   const html = table(phases, ALL)
+  assert.equal(html.includes('<button'), false, 'only an agent’s status is a button')
   assert.ok(html.includes('213 ms') && html.includes('190 ms') && html.includes('403 ms'))
 })
 
@@ -221,8 +225,11 @@ test('arrow keys walk and fold the tree; Enter opens a step', () => {
   assert.deepEqual([...open], ['turn0'])
   press('End')
   assert.equal(active, 'post_loop_review')
-  assert.equal(press('ArrowRight'), null, 'a phase that is not built has nothing to open')
   assert.equal(press('ArrowDown'), null)
+  assert.equal(press('ArrowRight'), 'set_open')
+  press('ArrowRight')
+  assert.equal(active, 'choose_leads')
+  assert.equal(press('ArrowRight'), null, 'a step without records has nothing to open')
   assert.equal(press('a'), null)
 })
 
@@ -281,8 +288,8 @@ test('a failed code graph marks its parents while later steps still show', () =>
     scrub: String,
   })
   const rows = says(phasesOf(rec.events), ALL)
-  assert.ok(rows.includes('1 Turn-0: has failure'))
-  assert.ok(rows.includes('2 Build the tree-sitter code graph: has failure'))
+  assert.ok(rows.includes('1 Turn-0: some steps failed'))
+  assert.ok(rows.includes('2 Build the tree-sitter code graph: some steps failed'))
   assert.ok(rows.includes('3 render the brief: ok'))
   assert.ok(stepPage(rec.events, 'parse the repository files').includes('The parser stopped.'))
   const page = stepPage(rec.events, 'render the brief')
@@ -354,7 +361,7 @@ test('an older run says so and shows no time, bar or success', () => {
   assert.equal(timeAxis(phases, START), null)
   const rows = timelineRows(phases, ALL)
   assert.equal(rows.length, 9)
-  for (const row of rows.slice(0, 8)) {
+  for (const row of rows) {
     assert.equal(row.status.label, 'not recorded for this run')
     assert.equal(durationOf(row.time, START), null)
   }

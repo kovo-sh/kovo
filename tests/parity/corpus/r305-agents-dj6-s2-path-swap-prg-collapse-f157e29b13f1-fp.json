@@ -5,8 +5,7 @@
   "description": "R3-05 independent review pin (DJ6-S2 write-mode pathSwap). Write mode over a server-rendered PRG create: the owner (tenant-b) form-creates a node under parent container 7, answered 303 to its page; the owner reads the page back twice and again as the before-read. The prober (tenant-a) submits its mutation canary to the same object id under ITS OWN tenant_ref AND a different digit-bearing parent container (tenant_ref + ONE parent slot swap), and the owner after-read of its page echoes the mutation canary. The only refusal on record is a read-mode one (the owner was refused a read of the probe target); the anonymous control of the probe target is a login redirect, never an anonymous refusal. A denied_parent slot in a write / delete swap is credited only under the compound boundary-denial control with an anonymous refusal of the probe target (factPathSwap write mode), and a read-mode refusal never substitutes for it, so the swap stays unwitnessed and the object unbound (tenancy_canary: victim_object_binding_missing). Twin: with an anonymous 403 of the probe target the same transcript binds and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-path-swap.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

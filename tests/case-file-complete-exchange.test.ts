@@ -1,5 +1,5 @@
 /**
- * What both readers of one case are shown of an unsanitized capsule (an explore lead is built from raw broker rows):
+ * What both readers of one case are shown of an unsanitized capsule (a raw broker row may carry anything):
  * every recorded request body with its secrets redacted, a host mint kept verbatim, and one body state per side, so the
  * span-claim check never reads a cut or binary answer as a whole or an empty one.
  */
@@ -21,7 +21,7 @@ const OPERATOR_SECRET = 'operator-held-value-77'
 
 const capsuleOf = (probe: Partial<KisFact>): KernelInputSnapshotV1 => ({
   schemaVersion: 1,
-  oracle: 'explore_unproved',
+  oracle: 'access_control',
   opId: null,
   outcome: 'rejected',
   reasonCode: null,
@@ -96,7 +96,9 @@ test('a request body reaches both readers with its credentials redacted, whateve
 test('each side of an exchange says whether it is whole, cut, binary or unrecorded', () => {
   const kindsOf = (probe: Partial<KisFact>): readonly string[] => {
     const { request, response, timeline } = shownOf(probe).probe
-    assert.deepEqual([timeline[0]!.request, timeline[0]!.response], [request, response])
+    // The probe's own step refers to the bodies above it, which are stated once.
+    assert.ok(timeline[0]!.slot === 'probe' && 'same_as_top_level_probe' in timeline[0]!)
+    assert.ok(!('request' in timeline[0]!) && !('response' in timeline[0]!))
     return [request.kind, response.kind]
   }
   const cut = { responseHeaders: { 'X-Kovo-Truncated': '1' } }

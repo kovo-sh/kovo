@@ -5,7 +5,8 @@
   "description": "Clean twin: an authenticated-shared template listing. principal_b creates a template carrying the host-minted canary; principal_a lists GET /api/v1/templates (unaddressed collection) and sees it. The only denials are an anonymous 401 and a named third tenant's 401 (principal_c's session token is expired, so the server sees no valid session). A 401 is a login-gate witness whatever tenant label the host attaches, so it cannot scope the listing's audience (B10a). Only a third tenant's authenticated 403 / not-found on the probe's request plane can; the listing must reject collection_audience_unscoped.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

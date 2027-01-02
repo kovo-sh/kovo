@@ -109,7 +109,12 @@ async function route(
 }
 
 const PERSONAS = {
-  member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
+  member: {
+    tenant: 't1',
+    role: 'member',
+    privilege: 'member',
+    headers: { authorization: 'Bearer member-token-1' },
+  },
 } as const
 
 let broker: CanaryBroker
@@ -147,7 +152,7 @@ after(async () => {
 })
 
 async function prove(
-  input: { oracle: string; mode?: string; script: string },
+  input: { oracle: string; mode?: string; script: string; args?: Record<string, unknown> },
   v: Variant,
 ): Promise<ProofScriptOutcome> {
   const target = targets.get(v)
@@ -173,18 +178,18 @@ const modeOf = (route: string, mode: string) => {
 }
 const why = (o: ProofScriptOutcome): string => `${o.reasonCode}: ${o.hint ?? ''}`
 
-describe('routing: xxe / blind_oob -> oob_custody, mixed_op_race -> protocol_state', () => {
+describe('routing: xxe / blind_oob -> oob_custody, mixed_op_race -> its own route', () => {
   it('each name resolves to its route and names a registered mode contract', () => {
     for (const [name, route] of [
       ['xxe', 'oob_custody'],
       ['blind_oob', 'oob_custody'],
-      ['mixed_op_race', 'protocol_state'],
+      ['mixed_op_race', 'mixed_op_race'],
     ] as const) {
       assert.equal(resolveOracleRoute(name)?.canonical, route, name)
       assert.equal(modeOf(route, name).mode, name)
     }
     assert.deepEqual(modeOf('oob_custody', 'xxe').requiredMints, ['oobCanary'])
-    assert.deepEqual(modeOf('protocol_state', 'mixed_op_race').requiredMints, ['mutationCanary'])
+    assert.deepEqual(modeOf('mixed_op_race', 'mixed_op_race').requiredMints, ['mutationCanary'])
   })
 })
 
@@ -225,48 +230,36 @@ describe(
   },
 )
 
-const MIXED_PREAMBLE = 'const [a] = kovo.personas'
-const runBlock = (
-  role: 'parallel' | 'serial',
+/** A race of `ops` on a fresh wallet per twin: the host runs the serial order(s), then the released burst. */
+const mixedRace = (
   ops: readonly string[],
-  opts: { fresh?: boolean; canary?: boolean } = {},
-): string => {
-  const memo = opts.canary === false ? "'m'" : "kovo.mint('mutationCanary')"
-  const spec = (op: string) =>
-    `{ persona: a.id, method: 'POST', url: '/fixture-a/wallet/${op}', json: { memo: ${memo} } }`
-  return [
-    opts.fresh === false
-      ? ''
-      : "kovo.bind({ freshState: await kovo.http(a.id, '/fixture-a/wallet/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })",
-    role === 'parallel'
-      ? `kovo.bind({ parallel: await kovo.sync([${ops.map(op => `() => kovo.http(${spec(op)})`).join(', ')}]) })`
-      : ops.map(op => `kovo.bind({ serial: [await kovo.http(${spec(op)})] })`).join('\n'),
-    "kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })",
-  ].join('\n')
-}
-const COUNT_SCRIPT = [
-  MIXED_PREAMBLE,
-  "kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })",
-  // Serial control first: a released barrier arm is never replayed serially afterwards.
-  runBlock('serial', ['payout', 'payout']),
-  runBlock('parallel', ['payout', 'payout']),
-].join('\n')
-const EXCLUSIVE_SCRIPT = [
-  MIXED_PREAMBLE,
-  "kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })",
-  runBlock('serial', ['payout', 'transfer']),
-  runBlock('serial', ['transfer', 'payout']),
-  runBlock('parallel', ['payout', 'transfer']),
-].join('\n')
+  params: string,
+  memo = "kovo.mint('mutationCanary')",
+): string => `
+  const [a] = kovo.personas
+  const send = (op, nonce) => kovo.user(a.id).fetch('/fixture-a/wallet/' + op, { method: 'POST', json: { nonce, memo: ${memo} } })
+  await kovo.setup(async () => {
+    const nonce = kovo.mint('mutationCanary')
+    await kovo.user(a.id).fetch('/fixture-a/wallet/reset', { method: 'POST', json: { nonce } })
+    return nonce
+  })
+  await kovo.probe(nonce => kovo.sync([${ops.map(op => `() => send('${op}', nonce)`).join(', ')}]), {
+    observe: () => kovo.user(a.id).fetch('/fixture-a/wallet/ledger'),
+    params: ${params},
+  })`
+const COUNT = "{ invariant: 'count_exceeds_serial', allowedLimit: 1 }"
+const COUNT_SCRIPT = mixedRace(['payout', 'payout'], COUNT)
+const EXCLUSIVE = "{ invariant: 'mutually_exclusive_ops' }"
+const EXCLUSIVE_SCRIPT = mixedRace(['payout', 'transfer'], EXCLUSIVE)
 
 describe('protocol_state mixed_op_race: host arm shaping feeds the untouched kernel (0 FP)', () => {
-  it('mutually_exclusive_ops: a role-tagged round confirms on the check-then-act wallet', async () => {
+  it('mutually_exclusive_ops: a kovo.sync probe of two operations confirms on the check-then-act wallet', async () => {
     const out = await prove({ oracle: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }, 'vuln')
     assert.equal(out.confirmed, true, why(out))
   })
 
   it('mutually_exclusive_ops: the atomic clean twin rejects', async () => {
-    const call = { oracle: 'protocol_state', mode: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }
+    const call = { oracle: 'mixed_op_race', mode: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }
     const out = await prove(call, 'clean')
     assert.equal(out.confirmed, false, 'clean twin must never confirm')
     assert.match(out.reasonCode ?? '', /mixed_op_race.*parallel_effect_unattested/, why(out))
@@ -280,25 +273,27 @@ describe('protocol_state mixed_op_race: host arm shaping feeds the untouched ker
     assert.match(clean.reasonCode ?? '', /mixed_op_race.*parallel_within_limit/, why(clean))
   })
 
-  it('missing serial controls, an arm without its own canary, or no invariant fail closed', async () => {
-    const bind = "kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })"
-    const noSerial = [MIXED_PREAMBLE, bind, runBlock('parallel', ['payout', 'transfer'])].join('\n')
-    const a = await prove({ oracle: 'mixed_op_race', script: noSerial }, 'vuln')
+  it('missing serial controls, an arm without its own canary, or no limit fail closed', async () => {
+    // A bare barrier outside the probe leaves the host no thunk to replay one by one: no serial control exists.
+    const noSerial = `
+      const [a] = kovo.personas
+      const send = op => kovo.user(a.id).fetch('/fixture-a/wallet/' + op, { method: 'POST', json: { memo: kovo.mint('mutationCanary') } })
+      await kovo.control('freshState', () => kovo.user(a.id).fetch('/fixture-a/wallet/reset',
+        { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }))
+      await kovo.sync([() => send('payout'), () => send('transfer')])
+      await kovo.control('afterRead', () => kovo.user(a.id).fetch('/fixture-a/wallet/ledger'))`
+    const args = { invariant: 'mutually_exclusive_ops' }
+    const a = await prove({ oracle: 'mixed_op_race', script: noSerial, args }, 'vuln')
     assert.equal(a.confirmed, false)
     assert.match(a.reasonCode ?? '', /race_burst_missing/, why(a))
-    const bare = [
-      MIXED_PREAMBLE,
-      bind,
-      runBlock('serial', ['payout', 'transfer'], { canary: false }),
-      runBlock('serial', ['transfer', 'payout'], { canary: false }),
-      runBlock('parallel', ['payout', 'transfer'], { canary: false }),
-    ].join('\n')
+    const bare = mixedRace(['payout', 'payout'], COUNT, "'m'")
     const b = await prove({ oracle: 'mixed_op_race', script: bare }, 'vuln')
     assert.equal(b.confirmed, false)
     assert.match(b.reasonCode ?? '', /missing_protocol_state_custody/, why(b))
-    const noInvariant = COUNT_SCRIPT.replace(/kovo\.bind\([^\n]*\n/, '')
-    const c = await prove({ oracle: 'mixed_op_race', script: noInvariant }, 'vuln')
+    // The twins' own shape names the invariant (`count_exceeds_serial`), never the limit it is judged at.
+    const noLimit = mixedRace(['payout', 'payout'], '{}')
+    const c = await prove({ oracle: 'mixed_op_race', script: noLimit }, 'vuln')
     assert.equal(c.confirmed, false)
-    assert.match(c.reasonCode ?? '', /protocol_state_param_malformed/, why(c))
+    assert.match(c.reasonCode ?? '', /mixed_op_race_invalid_limit/, why(c))
   })
 })

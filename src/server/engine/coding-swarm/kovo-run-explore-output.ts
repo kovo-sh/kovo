@@ -4,14 +4,11 @@
  * exchange bodies `exchanges/r<N>-e<M>.body`, the run-shared browser wire index, the page-bundle index and the plane
  * README), or — with `kovo-run --json` — the same facts as ONE JSON document a `| jq` filter can address.
  *
- * Diff settle: the host's reading of the round's `kovo.diff` (`prove-auto-settle.ts`) renders as raw facts only — the
- * host never replays a round on its own. A cross-principal `2xx` with one registry fit cites the exact
- * `kovo-run --prove ... --from r<N>` command to run; a held fit cites it beside why a replay would re-mutate state;
- * an ambiguous reading lists its copy-paste candidate commands (none when no registry mode fits); a refused probe
- * renders its bail. With `--json` the same facts ride the `diffSettle` key.
- *
  * Prior: one `prior:` line per operation of the round the run had already drawn an answer on (JSON: `prior`), naming each
  * earlier persona, status and worker round. Raw facts of THIS new output only: no earlier output is ever rewritten.
+ *
+ * Sensors: a round that armed one (`kovo.mint('oobCanary')`, a nonce, a planted file) prints what the host saw before
+ * `afterEach` (`kovo-run-explore-sensors.ts`; JSON: `sensors`, the raw digest).
  *
  * Target logs: a round whose `kovo.targetLogs` is bound and that saw a 5xx or an empty-body 422 renders ONE `hint:`
  * line pointing at the redacted log read (JSON: `hint`); a clean round or an unbound reader renders none.
@@ -26,18 +23,15 @@ import type {
   RoundHarArtifact,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
+import { locationTemplateOf, shownLocationOf } from '../../core/http/redirect-location.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { renderForeignCanaryHit } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
-import type {
-  AutoSettleCandidate,
-  CrossPrincipalMatch,
-  ExploreAutoSettle,
-} from '../../core/ports/explore-auto-settle.ts'
 import { cleanupWarningsKey, renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
+import { renderExploreSensors } from './kovo-run-explore-sensors.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
 
@@ -53,82 +47,6 @@ interface ExploreArtifacts {
   readonly readme: string
 }
 
-/** ASCII letters / digits and the punctuation a POSIX shell word passes through unquoted. */
-const isShellInert = (c: string): boolean =>
-  (c >= 'a' && c <= 'z') ||
-  (c >= 'A' && c <= 'Z') ||
-  (c >= '0' && c <= '9') ||
-  '_.:=@/,+%-'.includes(c)
-
-/** One argv word as the `kovo-run` shell reads it: bare when shell-inert, else single-quoted. */
-const shellWord = (w: string): string =>
-  w !== '' && [...w].every(isShellInert) ? w : `'${w.replaceAll("'", `'\\''`)}'`
-
-/** The copy-paste proof command of one diff-settle candidate, replaying round `id`. */
-const diffSettleProveOf = (id: string, c: AutoSettleCandidate): string =>
-  `kovo-run --prove ${shellWord(c.oracle)} --mode ${shellWord(c.mode)} --op ${shellWord(c.op)} --from ${id}`
-
-const matchFactOf = (m: CrossPrincipalMatch): string =>
-  `${m.op} control=${m.control} probe=${m.probe} 2xx`
-
-/** The model-facing lines of a round's `kovo.diff` reading (`[]`: the round made no settle-relevant `kovo.diff`). */
-export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonly string[] {
-  switch (settle.kind) {
-    case 'none':
-      return []
-    case 'bail_denied': {
-      const { op, probe, status } = settle
-      return [
-        `diff_settle: bail_denied ${op} probe=${probe} status=${status} (refused: nothing to prove)`,
-      ]
-    }
-    case 'promote':
-      return [
-        `diff_settle: ${matchFactOf(settle.match)}; one registry fit, prove it: ${diffSettleProveOf(id, settle)}`,
-      ]
-    case 'held_destructive': {
-      const why =
-        settle.cause === 'cleanup_warnings'
-          ? 'an afterEach restore of this round failed'
-          : 'this round wrote state no kovo.diff victimSetup created'
-      return [
-        `diff_settle: held ${matchFactOf(settle.match)}: ${why}, and a proof replays the script twice more. ` +
-          'Create the mutated object in victimSetup (or fix the restore), ' +
-          `or replay explicitly: ${diffSettleProveOf(id, settle)}`,
-      ]
-    }
-    case 'ambiguous': {
-      const { diffCalls, matches, candidates } = settle
-      const ops = matches.map(matchFactOf).join('; ')
-      const why =
-        diffCalls > 1
-          ? `${diffCalls} kovo.diff calls in one round`
-          : `${candidates.length} registry (oracle, mode) fit`
-      const head = `diff_settle: ambiguous ${ops}: ${why}`
-      // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).
-      if (candidates.length === 0) return [head]
-      return [
-        `${head}; pass one explicitly:`,
-        ...candidates.map(c => `  ${diffSettleProveOf(id, c)}`),
-      ]
-    }
-    default:
-      return assertNever(settle, 'ExploreAutoSettle')
-  }
-}
-
-/** JSON view of a round's `kovo.diff` reading: the reading's raw facts and its proof command(s). */
-function diffSettleJson(id: string, settle: ExploreAutoSettle) {
-  const { kind: reading, ...facts } = settle
-  const prove =
-    settle.kind === 'ambiguous'
-      ? settle.candidates.map(c => diffSettleProveOf(id, c))
-      : settle.kind === 'promote' || settle.kind === 'held_destructive'
-        ? [diffSettleProveOf(id, settle)]
-        : []
-  return { reading, ...facts, prove }
-}
-
 const TARGET_LOGS_HINT =
   "hint: opaque 5xx/422 in this round; inspect redacted logs via await kovo.targetLogs({ since: 'round' })"
 
@@ -140,7 +58,7 @@ function targetLogsHintOf(out: ExploreScriptOutcome): readonly string[] {
 }
 
 const priorSightingOf = (s: ExplorePriorSighting): string =>
-  `${s.persona} ${s.status} ${s.workerId}:${s.roundId}${s.universe === 'fork' ? ' fork' : ''}`
+  `${s.persona} ${s.status}${s.graphqlRefused ? '(graphql_errors)' : ''} ${s.workerId}:${s.roundId}${s.universe === 'fork' ? ' fork' : ''}`
 
 /** `prior: GET /api/b (member 403 w1:r1, owner 200 root:prove-r1)`: one line per operation drawn before this round. */
 const renderPrior = (rows: readonly ExplorePriorRow[]): readonly string[] =>
@@ -222,7 +140,14 @@ function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
   return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
 }
 
-/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, console, return value. */
+/** The round's sensor lines, naming each exchange by its row (`#2`). */
+const sensorLinesOf = (out: ExploreScriptOutcome): readonly string[] =>
+  renderExploreSensors(out.sensors, id => {
+    const row = out.exchanges.findIndex(ex => ex.exchangeId === id)
+    return row === -1 ? id : `#${row + 1}`
+  })
+
+/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, sensors, console, return value. */
 export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
   const n = out.exchanges.length
   const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
@@ -234,8 +159,8 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   }
   out.exchanges.forEach((ex, i) => {
     const snippet = oneLine(ex.preview)
-    const to = ex.redirectLocationTemplate
-    const location = to === undefined ? '' : ` Location: ${oneLine(to)}`
+    const to = ex.redirectTarget
+    const location = to === undefined ? '' : ` Location: ${oneLine(shownLocationOf(to))}`
     const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)${location}`
     lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
     const canary = ex.redirectCanaryOrigin
@@ -250,6 +175,7 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
   )
   if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
+  lines.push(...sensorLinesOf(out))
   if (out.consoleLines.length > 0) {
     lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
   }
@@ -284,9 +210,12 @@ export function renderExploreOutput(
       bytes: ex.bytes,
       preview: ex.preview,
       ...(ex.redirectCanaryOrigin ? { redirectCanaryOrigin: ex.redirectCanaryOrigin } : {}),
-      ...(ex.redirectLocationTemplate === undefined
+      ...(ex.redirectTarget === undefined
         ? {}
-        : { redirectLocationTemplate: ex.redirectLocationTemplate }),
+        : {
+            redirectLocationTemplate: locationTemplateOf(ex.redirectTarget),
+            redirectTarget: ex.redirectTarget,
+          }),
       ...(ex.foreignCanaryHits ? { foreignCanaryHits: ex.foreignCanaryHits } : {}),
       ...(ex.archive
         ? {
@@ -307,9 +236,9 @@ export function renderExploreOutput(
       exchanges,
       console: out.consoleLines,
       notes: out.notes,
+      ...(sensorLinesOf(out).length > 0 ? { sensors: out.sensors } : {}),
       ...(out.returnValue !== undefined ? { return: out.returnValue } : {}),
       ...(out.error ? { error: out.error } : {}),
-      ...(out.autoSettle.kind !== 'none' ? { diffSettle: diffSettleJson(id, out.autoSettle) } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
       ...(out.prior ? { prior: out.prior } : {}),
       artifacts,
@@ -317,11 +246,7 @@ export function renderExploreOutput(
     return JSON.stringify(doc, null, 2)
   }
   const table = renderExploreRun(id, out)
-  const hitLines = [
-    ...renderDiffSettle(id, out.autoSettle),
-    ...hint,
-    ...renderPrior(out.prior ?? []),
-  ]
+  const hitLines = [...hint, ...renderPrior(out.prior ?? [])]
   const cleanup = (out.cleanupWarnings ?? []).map(renderCleanupWarningLine)
   return [...cleanup, table, ...hitLines, renderArtifactFooter(artifacts)].join('\n')
 }

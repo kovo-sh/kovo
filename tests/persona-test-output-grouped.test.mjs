@@ -98,7 +98,7 @@ test('three accounts with one inconclusive outcome are one group that names its 
   assert.equal(code, 7)
   assert.match(
     env.data.message,
-    /^0 of 3 personas sign in\. ada, alice, bob reached http:\/\/app-a-web:3000\/ \(HTTP 200\), but/,
+    /^Kovo cannot tell yet whether 3 of 3 personas sign in\. ada, alice, bob reached http:\/\/app-a-web:3000\/ \(HTTP 200\), but/,
   )
   assert.deepEqual(
     env.remediation.map(r => r.command),
@@ -150,7 +150,7 @@ test('different outcomes are separate groups, each with its own accounts and com
   assert.equal(code, 1)
   assert.match(
     env.data.message,
-    /^1 of 5 personas sign in; not ada, alice, bob, carl\. ada, bob reached .* alice, carl did not sign in \(rejected\)/,
+    /^1 of 5 personas sign in; 2 do not sign in \(alice, carl\); Kovo cannot tell yet whether 2 sign in \(ada, bob\)\. .*ada, bob reached .* alice, carl did not sign in \(rejected\)/,
   )
   assert.deepEqual(
     env.remediation.map(r => r.command),
@@ -208,4 +208,167 @@ test('the terminal says a group in a few lines', async t => {
   assert.equal(lines.length, 5, stderr)
   assert.match(lines[1], /^ada, alice, bob reached/)
   assert.ok(lines[2].includes(testAll))
+})
+
+test('the first sentence counts what Kovo knows of each account, and no more', async t => {
+  const refused = { outcome: 'expired', status: 401 }
+  const signedIn = { outcome: 'ok' }
+  const cases = [
+    [all(signedIn), 'All 3 personas sign in.'],
+    [all(rejected), '3 of 3 personas do not sign in.'],
+    [all(refused), '3 of 3 personas signed in, but did not pass the check.'],
+    [
+      { ada: signedIn, alice: signedIn, bob: rejected },
+      '2 of 3 personas sign in; 1 does not sign in (bob).',
+    ],
+    [
+      { ada: signedIn, alice: refused, bob: unsure },
+      '1 of 3 personas sign in; 1 signed in, but did not pass the check (alice); Kovo cannot tell yet whether 1 signs in (bob).',
+    ],
+    [
+      { ada: unsure, alice: unsure, bob: { outcome: 'refused' } },
+      'Kovo cannot tell yet whether 2 of 3 personas sign in (ada, alice); Kovo did not check 1 (bob).',
+    ],
+  ]
+  for (const [answers, sentence] of cases) {
+    const people = HANDLES.map(handle => row(handle))
+    const { env } = await personaTest(t, people, answers)
+    assert.ok(env.data.message.startsWith(sentence), env.data.message)
+  }
+})
+
+test('a session refused after a good sign-in is not called expired; the outcome stays for agents', async t => {
+  const refused = { outcome: 'expired', status: 401 }
+  const { env } = await personaTest(t, [row('ada')], { ada: refused })
+  assert.match(
+    env.data.message,
+    /^Persona ada signed in, but .* \(HTTP 401\) refused the session\. /,
+  )
+  assert.doesNotMatch(env.data.message, /expired/)
+  assert.equal(env.data.check.outcome, 'expired')
+})
+
+test('what Kovo held back of a sign-in that worked is said once, whether the check passes or not', async t => {
+  const why = 'the sign-in had already been answered, so the POST was not sent'
+  const kind = { makesNothing: false, toOwnPage: false }
+  const asked = { method: 'POST', url: `${ORIGIN}/api/records`, reason: why, ...kind }
+  const lost = { session: 'signed_in', heldBack: [asked] }
+  const said = 'Kovo held back POST /api/records ('
+  const lacks = 'so the app may lack what it would have made.'
+  for (const outcome of ['ok', 'inconclusive']) {
+    const { env } = await personaTest(t, [row('ada')], { ada: { outcome, ...lost } })
+    assert.equal(env.status, outcome)
+    assert.ok(env.data.message.includes(`While ada signed in, ${said}`), env.data.message)
+    assert.ok(env.data.message.includes(lacks), env.data.message)
+    assert.deepEqual(env.data.check.heldBack, [asked])
+  }
+  const several = {
+    ada: { outcome: 'ok', ...lost },
+    alice: { outcome: 'ok', heldBack: [asked, { ...asked, method: 'PUT' }] },
+    bob: { outcome: 'inconclusive', ...lost },
+  }
+  const people = () => HANDLES.map(handle => row(handle))
+  const { env } = await personaTest(t, people(), several)
+  assert.equal(count(env.data.message, said), 1)
+  assert.ok(env.data.message.includes(`While ada, bob signed in, ${said}`), env.data.message)
+  assert.match(env.data.message, /While alice signed in, .* and 1 more request of the page/)
+  // A terminal shows no data, so it has the reason.
+  const { stderr } = await personaTest(t, people(), several, false)
+  assert.ok(stderr.includes(`${said}${why}), ${lacks}`), stderr)
+  // What can have made nothing, as the last call of Clerk's library, is in the data and gets no warning; the app's own write does.
+  const empty = { ...asked, url: `${ORIGIN}/sign-in`, makesNothing: true }
+  const quiet = await personaTest(t, [row('ada')], { ada: { outcome: 'ok', heldBack: [empty] } })
+  assert.doesNotMatch(quiet.env.data.message, /held back/)
+  assert.deepEqual(quiet.env.data.check.heldBack, [empty])
+  const { makesNothing: _, toOwnPage: __, ...unsaid } = asked
+  const beside = { outcome: 'ok', heldBack: [empty, unsaid] }
+  const mixed = await personaTest(t, [row('ada')], { ada: beside })
+  assert.ok(mixed.env.data.message.includes(`While ada signed in, ${said}`), mixed.env.data.message)
+  assert.doesNotMatch(mixed.env.data.message, /more request/)
+  assert.deepEqual(mixed.env.data.check.heldBack, [empty, asked])
+  // An older server says nothing of it, and neither does Kovo.
+  const older = await personaTest(t, [row('ada')], { ada: { outcome: 'ok' } })
+  assert.doesNotMatch(older.env.data.message, /held back/)
+  assert.deepEqual(older.env.data.check.heldBack, [])
+})
+
+test('what pages asked of their own addresses is said once for the app, and as no loss', async t => {
+  const why = 'the sign-in was over, so the POST was not sent'
+  const own = { method: 'POST', url: `${ORIGIN}/home`, reason: why }
+  const read = { ...own, makesNothing: false, toOwnPage: true }
+  const loss = { ...own, url: `${ORIGIN}/api/records`, makesNothing: false, toOwnPage: false }
+  const answers = {
+    ada: { outcome: 'ok', heldBack: [read] },
+    alice: { outcome: 'ok', heldBack: [read, loss] },
+    bob: { outcome: 'ok', heldBack: [{ ...read, url: `${ORIGIN}/admin` }] },
+  }
+  const people = HANDLES.map(handle => row(handle))
+  const { message } = (await personaTest(t, people, answers)).env.data
+  assert.equal(count(message, 'Kovo did not send'), 1, message)
+  assert.match(message, /Kovo did not send POST \/home, POST \/admin, which pages of the app sent/)
+  assert.match(message, /While alice signed in, Kovo held back POST \/api\/records \(/)
+  assert.equal(count(message, 'may lack'), 1, message)
+})
+
+test('a last page that did not open is a warning of a sign-in that stays good', async t => {
+  const reason =
+    'Kovo did not allow it ("http://0.0.0.0:3000" is no origin the sign-in may navigate to)'
+  const ended = { outcome: 'ok', unopenedPage: { address: '0.0.0.0:3000/router', reason } }
+  const answers = { ada: ended, alice: ended, bob: { outcome: 'ok' } }
+  const people = HANDLES.map(handle => row(handle))
+  const { env } = await personaTest(t, people, answers)
+  assert.equal(env.status, 'ok')
+  assert.match(
+    env.data.message,
+    /At the end of the sign-in of ada, alice, the app led .* to 0\.0\.0\.0:3000\/router, and that page did not open: Kovo did not allow it \(.*KOVO_APP_URL.*KOVO_HOST_<SERVICE>/,
+  )
+  assert.equal(count(env.data.message, 'did not open'), 1)
+  assert.deepEqual(env.data.checks[0].check.unopenedPage, '0.0.0.0:3000/router')
+  assert.equal(env.data.checks[2].check.unopenedPage, null)
+})
+
+test('a check that fails right after a sign-in does not say that anything expired', async t => {
+  const fresh = { outcome: 'expired', status: 302, session: 'signed_in' }
+  const { env } = await personaTest(t, [row('ada')], { ada: fresh })
+  assert.match(env.data.message, /^Persona ada did not sign in at /)
+  assert.doesNotMatch(env.data.message, /expired/)
+  const held = await personaTest(t, [row('ada')], { ada: { ...fresh, session: null } })
+  assert.match(held.env.data.message, /did not sign in \(expired\) at /)
+})
+
+test("a sign-in that the lab's provider or the app's page stopped reaches the agent in their words, and blames no account", async t => {
+  const saw = (step, cause) => ({
+    ...{ step, url: 'http://app-a-web:3000/login', httpStatus: 200, pageLoad: 'finished', cause },
+    inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
+  })
+  const answer = {
+    ...{ responder: 'identity_provider', method: 'GET', url: 'http://mock-idp:8080/authorize' },
+    ...{ status: 400, codes: ['invalid_request'], message: 'redirect_uri is not registered' },
+  }
+  const returnTo = `${ORIGIN}/callback`
+  for (const [signIn, authHint, advice] of [
+    [
+      saw('provider_control', { kind: 'no_provider_control', scriptHosts: [] }),
+      'The page itself threw an error: "sdk-js must run on a secure origin". Set `"secureAddress": true`',
+      /correct that error first/,
+    ],
+    [
+      saw('provider_control', { kind: 'provider_refused_app', answer, returnTo }),
+      'It answered GET http://mock-idp:8080/authorize with HTTP 400 and said "redirect_uri is not registered"',
+      /do not change the account.*the app asks for http:\/\/app-a-web:3000\/callback/,
+    ],
+    [
+      saw('completion', { kind: 'no_session_after_provider' }),
+      'The app answered POST http://app-a-web:3000/callback with HTTP 500',
+      /the account and its secret are not the problem/,
+    ],
+  ]) {
+    const failed = { outcome: 'failed', path: null, status: null, signIn, authHint }
+    const { env } = await personaTest(t, [row('ada')], { ada: failed })
+    assert.equal(env.status, 'error')
+    assert.ok(env.data.message.includes(authHint), env.data.message)
+    assert.match(env.data.message, /ada did not sign in/)
+    assert.doesNotMatch(env.data.message, /sign-in itself worked/)
+    assert.match(env.remediation[0].message, advice)
+  }
 })

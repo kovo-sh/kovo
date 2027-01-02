@@ -50,7 +50,6 @@ const env = {
   KOVO_POOL_OFF: '1',
   KOVO_PENDING_SIGNOFFS_PATH: join(dir, 'pending-signoffs.jsonl'),
 }
-const REASON = 'human approval for the release-cut gate'
 const single = (...extra: string[]) => ['--stream', 'p56', '--prompt-file', PROMPT, ...extra]
 const parse = (argv: string[]) => parseDispatchArgs(argv, { env, cwd: REPO })
 const modelOf = (argv: string[]) => parse(argv).jobs.map(j => j.model)
@@ -64,8 +63,7 @@ const { CLAUDE_EFFORT_BY_MODE, DEFAULT_EXPECTED_MODEL } = (await import(
   pathToFileURL(join(REPO, 'scripts', 'dispatch-worker.mjs')).href
 )) as { CLAUDE_EFFORT_BY_MODE: Record<string, string>; DEFAULT_EXPECTED_MODEL: string }
 const MODES = ['implement', 'review', 'research', 'ops']
-const SYNC = ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]
-const KERNEL_LANES = [['--allow-kernel'], ['--kernel-review'], SYNC]
+const KERNEL_LANES = [['--allow-kernel'], ['--kernel-review']]
 const flagOf = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
 describe('every Opus lane runs claude-opus-5-6', () => {
@@ -82,11 +80,7 @@ describe('every Opus lane runs claude-opus-5-6', () => {
     for (const model of ['opus', OPUS56_MODEL]) {
       for (const flags of KERNEL_LANES)
         assert.deepEqual(modelOf(single('--model', model, ...flags)), [model], flags.join(' '))
-      for (const lane of [
-        { allowKernel: true },
-        { kernelReview: true },
-        { syncKernelReview: true, syncKernelReviewReason: REASON },
-      ])
+      for (const lane of [{ allowKernel: true }, { kernelReview: true }])
         assert.deepEqual(modelOf(['--dag', dag({ model, ...lane })]), [model], JSON.stringify(lane))
     }
   })

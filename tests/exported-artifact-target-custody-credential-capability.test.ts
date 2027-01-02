@@ -163,12 +163,16 @@ function request(rows: readonly Row[], target: Request['target']): Request {
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target,
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'outsider_tenant', anonProbeDenied: 'anonProbe', tenantEdges: [] },
+    probeCustody: {
+      kind: 'outsider_tenant',
+      anonProbeDenied: 'anonProbe',
+      tenantEdges: [],
+      outsiderSourceDenied: 'outSource',
+      outsiderExportDenied: 'outExport',
+    },
   }
 }
 

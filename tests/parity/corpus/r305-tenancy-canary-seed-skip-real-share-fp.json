@@ -5,8 +5,9 @@
   "description": "A cross-tenant `DELETE /api/notes/<id>` by tenant-b succeeds and the owner's readback answers 404, but the probe carries a share code that principal_b's own earlier `GET /api/me` was issued. The share code is not a host grant-attested persona seed (it is in no `grant_seed` ledger record), so the TENANCY-CANARY-SEEDS-WRITE-PUB grant-seed skip set never exempts it and the handle veto still rejects with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

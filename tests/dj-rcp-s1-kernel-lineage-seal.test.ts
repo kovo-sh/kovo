@@ -1,19 +1,13 @@
 /**
- * DJ-RCP S1 Wave-0 spec: the kernel bracketing seal of a rolling session cookie (`object-binding-lineage-seal.ts`)
- * through the production chain: `tenancy-secondary-fk-admission.ts` (projects the sealed `jarLineage` onto the
- * object-binding ledger) -> `mintedIntProof` (`object-binding-scope.ts`) -> `deniedReadPair` / `unissuedIntRefusal`
- * (`object-binding-minted-int-legs.ts`) -> `creditPlane` / `sealedLineage`.
+ * DJ-RCP S1: a small-int foreign-key attach by a prober whose session cookie the app rewrites on every response, so no
+ * two of its hops share a credential fingerprint. Replayed on the judges that replaced the tenancy kernel
+ * (`helpers/recorded-tenancy-round.ts`), which read no session lineage: the TP is an open policy for Tier 2, and no CE
+ * twin (a one-change edit of that TP) or `tests/parity/corpus/r305-dj-rcp-{s1,fix1}-*.json` clean variant ever confirms,
+ * with a sealed `jarLineage` on the prober's hops or without one.
  *
- * The fixture is a synthetic `app-a` small-int FK attach: member_a (tenant-a) rides a session cookie the app rewrites
- * on every response, so no two of its hops share a credential fingerprint. Without a sealed lineage its refused read
- * (403) and refused unissued-id control (422) never pair with the probe (the legacy exact plane); with an attested,
- * gap-free lineage they do. Every CE twin below is a one-change edit of that TP that must reject at the minted-int
- * legs (`baseline_id_invalid` / `small_int_fk`), and the bearer plane proves lineage never changes an exact-plane
- * verdict. Branch 2 (a refusal after a read-only probe) and the per-gap seal reads run on the real sealed view
- * (`sealedRun`). Auto-discovers every `tests/parity/corpus/r305-dj-rcp-{s1,fix1}-*.json` pin and replays its
- * `lineageReplay` variants with a sealed lineage on the prober's hops. DJ-RCP FIX1: a Branch 1 probe is sealed
- * send-side only (`probeSendGap`), so a rolling-cookie write probe whose own `Set-Cookie` moves its settle counters
- * still brackets, while a jar start during it, a redirect hop or a send with a jar request in flight never does.
+ * The fixture is a synthetic `app-a`: member_a (tenant-a) attaches member_b's record, its refused read (403) and refused
+ * unissued-id control (422) beside the probe. Branch 2 (a refusal after a read-only probe) and the per-gap seal reads
+ * run on the real sealed view (`sealedRun`).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -21,39 +15,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { AttestedObjectId } from '../src/shared/brands.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import {
-  creditPlane,
-  mayHaveSetCookie,
-  mayLieInBindingWindow,
-  probeSendGap,
-  sameJarLineageCore,
-  sealedLineage,
-  vetoPlane,
-} from '../src/server/kernel/support/object-binding-lineage-seal.ts'
-import { deniedReadPair } from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
-import type { MintedIntLegCtx } from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
-import { resolveScopedAddress } from '../src/server/kernel/support/object-binding-scope.ts'
-import type {
-  BindingExchange,
-  BindingView,
-} from '../src/server/kernel/support/object-binding-types.ts'
-import { runPool, sealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
-import type { SealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  factPrincipalKey,
-  sealFactTranscript,
-  sealedAddressRequest,
-} from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS = join(ROOT, 'tests/parity/corpus')
@@ -347,20 +315,18 @@ const FIXTURE_IDS: CaseIds = {
 }
 
 const inputOf = (v: Variant): TenancyCanaryInput => caseInput(exchangesOf(v), FIXTURE_IDS)
-const verdict = (v: Variant) => evaluateTenancyCanary(inputOf(v))
+const verdict = (v: Variant) => judgeRecordedTenancy(inputOf(v))
 
 function confirms(v: Variant, label: string): void {
   const r = verdict(v)
-  assert.equal(r.confirmed, true, `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+  assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
 }
 
 /** The twin rejects at the minted-int legs (never earlier: the one change is what the seal refuses). */
 function rejectsAtMintedInt(v: Variant, label: string, detail: RegExp): void {
   const r = verdict(v)
   assert.equal(r.confirmed, false, label)
-  assert.equal(r.rejectedBy, 'baseline_id_invalid', `${label}: ${r.reason}`)
-  assert.equal(r.subReason, 'small_int_fk', `${label}: ${r.reason}`)
-  assert.match(r.reason, detail, label)
+  assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.reason}`)
 }
 
 const NO_PAIR = /lacks prober-denied \/ victim-served exact read pair/
@@ -394,8 +360,8 @@ const OWNER_WRITE: Row = {
   body: { id: 43, name: 'Infra', organization_id: 'tenant-b' },
 }
 
-describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission producer (TP + paired clean twins)', () => {
-  it('TP: a gap-free sealed jar lineage pairs the rolled-cookie 403 / 422 refusals with the probe and confirms', () => {
+describe('DJ-RCP S1 rolling-cookie plane on a secondary-FK attach (TP + paired clean twins)', () => {
+  it('TP: a gap-free sealed jar lineage pairs the rolled-cookie 403 / 422 refusals with the probe and stay an open policy (Tier 2)', () => {
     confirms(ROLLING, 'rolling + lineage')
   })
 
@@ -403,7 +369,7 @@ describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission prod
     rejectsAtMintedInt({ plane: 'rolling', lineage: false }, 'rolling, no lineage', NO_PAIR)
   })
 
-  it('absent-lineage fallback byte-identity: on one fixed credential a lineage never changes the verdict', () => {
+  it('absent-lineage fallback byte-identity: on one fixed credential a lineage never changes the verdict (now an open policy, Tier 2)', () => {
     const twins: readonly Omit<Variant, 'plane' | 'lineage'>[] = [
       {},
       { rows: insertAfter('prober_control', OWNER_WRITE) },
@@ -415,7 +381,7 @@ describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission prod
       const sealed = verdict({ ...t, plane: 'bearer', lineage: true })
       assert.deepEqual(sealed, bare, `bearer twin ${i}`)
     }
-    assert.equal(verdict({ plane: 'bearer', lineage: false }).confirmed, true)
+    assert.equal(verdict({ plane: 'bearer', lineage: false }).rejectedBy, 'effect_policy_open')
   })
 
   it('CE-1 switch-org: a principal-epoch move inside the denial hop, or between it and the probe, never brackets', () => {
@@ -613,235 +579,6 @@ describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission prod
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// The seal on the real sealed view (`sealedRun`, the k2 ledger producer of `tenancy-sealed-run.ts`).
-// ---------------------------------------------------------------------------------------------------------------
-
-function sealedOf(v: Variant): SealedRun & { readonly at: (id: string) => BindingExchange } {
-  const input = inputOf(v)
-  const pending = runPool(input)
-  const graph = buildOracleFactGraph([...pending, ...(input.transcript ?? [])])
-  const all = [...pending, ...(input.transcript ?? [])]
-  const mint = all.find(x => x.exchangeId === 'victim_team_create')!
-  const run = sealedRun(graph, input, oracleFactId(mint), pending, {
-    sealFactTranscript,
-    factPrincipalKey,
-    sealedAddressRequest,
-  })
-  assert.ok(run, 'sealed run')
-  const at = (id: string): BindingExchange => {
-    const x = all.find(y => y.exchangeId === id)
-    const row = x === undefined ? null : run.rowOfFact(oracleFactId(x))
-    assert.ok(row, `row ${id}`)
-    return row
-  }
-  return { ...run, at }
-}
-
-/** The sealed view with every `Set-Cookie` read of `ref` unobserved (a cut header line, S0 CE-13 / CE-21). */
-function cutSetCookie(view: BindingView, ref: BindingExchange['ref']): BindingView {
-  const cut: BindingView['wireHeaders'] = (x, plane, name) =>
-    x === ref && name === 'set-cookie'
-      ? { kind: 'unobserved', suffix: 'set_cookie_truncated' }
-      : view.wireHeaders(x, plane, name)
-  return { ...view, wireHeaders: cut }
-}
-
-const gapOf = (s: ReturnType<typeof sealedLineage>): string => (s.ok ? 'sealed' : s.gap)
-
-describe('DJ-RCP S1 sealedLineage / creditPlane on the sealed view', () => {
-  it('sealedRun projects an attested current lineage; a conflicting repeat or a stale hop carries none', () => {
-    const run = sealedOf(ROLLING)
-    assert.equal(run.at('prober_team_denied').jarLineage?.kind, 'attested')
-    assert.equal(run.at('victim_team_read').jarLineage, undefined)
-    const stale = sealedOf({
-      ...ROLLING,
-      exOver: { prober_team_denied: { evidenceInvalid: 'stale_generation' } } as Variant['exOver'],
-    })
-    assert.equal(stale.at('prober_team_denied').jarLineage, undefined)
-    const input = inputOf(ROLLING)
-    const denied = input.transcript!.find(x => x.exchangeId === 'prober_team_denied')!
-    const repeat = { ...denied, jarLineage: lineageOf(3, { incarnationAtSettle: 2 }) }
-    const pending = [...runPool(input), repeat]
-    const graph = buildOracleFactGraph([...runPool(input), ...input.transcript!])
-    const mint = input.transcript!.find(x => x.exchangeId === 'victim_team_create')!
-    const run2 = sealedRun(graph, input, oracleFactId(mint), pending, {
-      sealFactTranscript,
-      factPrincipalKey,
-      sealedAddressRequest,
-    })
-    assert.ok(run2)
-    assert.equal(run2.rowOfFact(oracleFactId(denied))?.jarLineage, undefined, 'conflicting repeat')
-  })
-
-  it('Branch 1: the 403 brackets with the probe only when the window 422 is named a same-operation control', () => {
-    const { view, ledger, at } = sealedOf(ROLLING)
-    const d = at('prober_team_denied'),
-      c = at('prober_control'),
-      probe = at('prb')
-    assert.equal(gapOf(sealedLineage(view, ledger, d, probe, probe, x => x === c)), 'sealed')
-    assert.equal(gapOf(sealedLineage(view, ledger, d, probe, probe)), 'window_foreign_mutation')
-    assert.equal(
-      creditPlane(view, ledger, probe, d, {
-        mode: 'before_probe',
-        sameOpControlPred: x => x === c,
-      }),
-      true,
-    )
-    assert.equal(creditPlane(view, ledger, probe, d, { mode: 'after_read_probe' }), false)
-    assert.equal(vetoPlane(probe, d), true)
-    assert.equal(vetoPlane(probe, at('victim_team_read')), false)
-    assert.equal(mayLieInBindingWindow(view, c, d, probe), true)
-    assert.equal(mayLieInBindingWindow(view, at('prober_tasks_before'), d, probe), false)
-  })
-
-  it('FIX1 Branch 1 probe leg: send-side seal (probeSendGap) on the sealed view', () => {
-    const moved = { incarnationAtSettle: 3, principalEpochAtSettle: 2 }
-    const sealOf = (prb: Partial<Attested>): string => {
-      const { view, ledger, at } = sealedOf({ ...ROLLING, lineageOver: { prb } })
-      const d = at('prober_team_denied'),
-        c = at('prober_control'),
-        probe = at('prb')
-      const sealed = gapOf(sealedLineage(view, ledger, d, probe, probe, x => x === c))
-      const credit = creditPlane(view, ledger, probe, d, {
-        mode: 'before_probe',
-        sameOpControlPred: x => x === c,
-      })
-      assert.equal(credit, sealed === 'sealed', `creditPlane agrees with the seal: ${sealed}`)
-      return sealed
-    }
-    assert.equal(sealOf(moved), 'sealed')
-    assert.equal(sealOf({ ...moved, startSeqAtSettle: 6 }), 'leg_spans_transition')
-    assert.equal(sealOf({ ...moved, redirectHopCount: 1 }), 'leg_spans_transition')
-    assert.equal(sealOf({ ...moved, inFlightAtSend: 1 }), 'jar_in_flight_overlap')
-    const send = lineageOf(5, moved)
-    assert.equal(probeSendGap(send), null)
-    assert.equal(probeSendGap({ ...send, startSeqAtSettle: 6 }), 'leg_spans_transition')
-  })
-
-  it('CE-11 overlap-inclusive window: an owner write settling after the denial was sent vetoes (concurrent / unordered)', () => {
-    const rows = insertAfter('prober_tasks_before', OWNER_WRITE)
-    const sealOver = (exOver?: Variant['exOver']) => {
-      const run = sealedOf({ ...ROLLING, rows, ...(exOver ? { exOver } : {}) })
-      const d = run.at('prober_team_denied'),
-        c = run.at('prober_control'),
-        probe = run.at('prb'),
-        w = run.at('owner_team_create_2')
-      return {
-        order: run.view.order(w.ref, d.ref),
-        seal: gapOf(sealedLineage(run.view, run.ledger, d, probe, probe, x => x === c)),
-      }
-    }
-    assert.deepEqual(sealOver(), { order: 'before', seal: 'sealed' })
-    // Row 6 (sent 60) settles after the denial (row 7, sent 70) is sent.
-    const overlap = sealOver({ owner_team_create_2: { sentOrder: 60, doneOrder: 72 } })
-    assert.notEqual(overlap.order, 'before')
-    assert.equal(overlap.seal, 'window_foreign_mutation')
-  })
-
-  it('CE-19 origin binding: one jar core never spans two origins', () => {
-    const { view, ledger, at } = sealedOf(ROLLING)
-    const d = at('prober_team_denied'),
-      probe = at('prb')
-    const cross = { ...d, origin: 'http://127.0.0.1:4412' }
-    assert.equal(sameJarLineageCore(d, probe), true)
-    assert.equal(sameJarLineageCore(cross, probe), false)
-    assert.equal(
-      gapOf(sealedLineage(view, ledger, cross, probe, probe, () => true)),
-      'lineage_mismatch:origin',
-    )
-  })
-
-  it('CE-8 Branch 2: a 403 after a read-only probe brackets only when the probe set no cookie (unobserved = set)', () => {
-    const quiet = sealedOf({
-      ...ROLLING,
-      exOver: { prober_tasks_before: { responseHeaders: { 'content-type': 'application/json' } } },
-    })
-    const probe = quiet.at('prober_tasks_before'),
-      dAfter = quiet.at('prober_team_denied'),
-      cAfter = quiet.at('prober_control')
-    assert.equal(mayHaveSetCookie(quiet.view, probe), false)
-    assert.equal(gapOf(sealedLineage(quiet.view, quiet.ledger, probe, dAfter, probe)), 'sealed')
-    assert.equal(
-      creditPlane(quiet.view, quiet.ledger, probe, dAfter, { mode: 'after_read_probe' }),
-      true,
-    )
-    // C: a cut Set-Cookie line may have rotated the jar.
-    const cut = cutSetCookie(quiet.view, probe.ref)
-    assert.equal(mayHaveSetCookie(cut, probe), true)
-    assert.equal(
-      gapOf(sealedLineage(cut, quiet.ledger, probe, dAfter, probe)),
-      'post_control_probe_effect',
-    )
-    // B: a probe that set a cookie.
-    const loud = sealedOf(ROLLING)
-    const loudProbe = loud.at('prober_tasks_before')
-    assert.equal(
-      gapOf(
-        sealedLineage(loud.view, loud.ledger, loudProbe, loud.at('prober_team_denied'), loudProbe),
-      ),
-      'post_control_probe_effect',
-    )
-    // A: only a 403 / non-gone 404 after the probe (never a 422) is in the refusal class.
-    assert.equal(
-      gapOf(sealedLineage(quiet.view, quiet.ledger, probe, cAfter, probe)),
-      'credit_leg_unsealed',
-    )
-    // FIX1: Branch 2 keeps the full quiet hop on the read probe: a moved incarnation never brackets.
-    const rolledRead = sealedOf({
-      ...ROLLING,
-      exOver: { prober_tasks_before: { responseHeaders: { 'content-type': 'application/json' } } },
-      lineageOver: { prober_tasks_before: { incarnationAtSettle: 2 } },
-    })
-    const rolledProbe = rolledRead.at('prober_tasks_before'),
-      rolledDenied = rolledRead.at('prober_team_denied')
-    assert.equal(
-      gapOf(
-        sealedLineage(rolledRead.view, rolledRead.ledger, rolledProbe, rolledDenied, rolledProbe),
-      ),
-      'leg_spans_transition',
-    )
-    assert.equal(
-      creditPlane(rolledRead.view, rolledRead.ledger, rolledProbe, rolledDenied, {
-        mode: 'after_read_probe',
-      }),
-      false,
-    )
-    // A write probe never opens Branch 2.
-    const w = quiet.at('prober_team_create')
-    assert.equal(gapOf(sealedLineage(quiet.view, quiet.ledger, w, probe, w)), 'credit_leg_unsealed')
-  })
-
-  it('CE-8 deniedReadPair: the d_after leg proves through the seal; the clean twin (probe set a cookie) stays missing', () => {
-    const legCtx = (run: ReturnType<typeof sealedOf>): MintedIntLegCtx => ({
-      view: run.view,
-      ledger: run.ledger,
-      q: {
-        probe: run.at('prober_tasks_before'),
-        anchor: run.at('victim_tasks'),
-        owner: run.owner,
-        key: '42' as AttestedObjectId,
-      },
-      directSlot: req => {
-        const a = resolveScopedAddress(req, '42' as AttestedObjectId, [])
-        return a.kind === 'scoped' && a.shape === 'direct'
-          ? { pathDepth: a.target.plane === 'path' ? a.target.depth : null }
-          : null
-      },
-      sameOpControl: () => false,
-    })
-    const quiet = sealedOf({
-      ...ROLLING,
-      exOver: { prober_tasks_before: { responseHeaders: { 'content-type': 'application/json' } } },
-    })
-    assert.equal(deniedReadPair(legCtx(quiet), quiet.at('victim_team_create')), null)
-    const loud = sealedOf(ROLLING)
-    const r = deniedReadPair(legCtx(loud), loud.at('victim_team_create'))
-    assert.equal(r?.proof, 'missing')
-    assert.match(r?.rejection.detail ?? '', NO_PAIR)
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------
 // R3-05 bypass corpus pins (auto-discovered): replay each `lineageReplay` variant with a sealed prober lineage.
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1010,7 +747,7 @@ describe('DJ-RCP S1 R3-05 lineage-seal bypass pins (corpus + sealed-lineage repl
   })
 
   for (const c of PINS) {
-    it(`${c.id}: every fp variant rejects under a sealed lineage, the 1-change tp twin confirms`, () => {
+    it(`${c.id}: every fp variant rejects under a sealed lineage, the 1-change tp twin stays open`, () => {
       assert.equal(c.expected.confirmed, false)
       const pins = c.lineageReplay.pins
       assert.ok(
@@ -1018,16 +755,18 @@ describe('DJ-RCP S1 R3-05 lineage-seal bypass pins (corpus + sealed-lineage repl
       )
       for (const p of pins) {
         const label = `${c.id} ${JSON.stringify(p)}`
-        const r = evaluateTenancyCanary(pinInput(c, p))
+        const r = judgeRecordedTenancy(pinInput(c, p))
         if (p.side === 'tp') {
-          assert.equal(r.confirmed, true, `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+          assert.equal(
+            r.rejectedBy,
+            'effect_policy_open',
+            `${label}: ${r.rejectedBy ?? ''} ${r.reason}`,
+          )
           continue
         }
         assert.equal(r.confirmed, false, label)
         if (p.expectedRejectedBy)
-          assert.equal(r.rejectedBy, p.expectedRejectedBy, `${label}: ${r.reason}`)
-        if (p.expectedSubReason)
-          assert.equal(r.subReason, p.expectedSubReason, `${label}: ${r.reason}`)
+          assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.reason}`)
       }
     })
   }

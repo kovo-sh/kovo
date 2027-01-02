@@ -79,6 +79,8 @@ export type WireCredentialSource =
   | 'caller_self_minted'
   | 'ephemeral_observed'
   | 'persona_and_jar'
+  /** The host signed the session token itself (`kovo.forgeSession`): nobody's credential. */
+  | 'host_forged_session'
 
 /**
  * H-14: Non-secret wire credential provenance emitted by `RequestBroker` so proof-kernel
@@ -92,7 +94,12 @@ export interface WireCredentialProvenance {
   source: WireCredentialSource
   /** Distinct contributing credential sources on the wire. */
   sources: Array<
-    'persona_vault' | 'session_jar' | 'caller_self_minted' | 'ephemeral_observed' | 'csrf_bind'
+    | 'persona_vault'
+    | 'session_jar'
+    | 'caller_self_minted'
+    | 'ephemeral_observed'
+    | 'csrf_bind'
+    | 'host_forged_session'
   >
   /** Declared persona handle if persona credentials were transmitted on the final hop. */
   personaHandle: string | null
@@ -178,11 +185,24 @@ export type WireBindingHmac = string & { readonly __brand: 'WireBindingHmac' }
 /** Request plane one credential atom rode on. */
 export type WireCredentialCarrier = 'header' | 'cookie' | 'query'
 
+/**
+ * What one wire credential value was before redaction, read off its own bytes: a compact JWS that names a signing
+ * algorithm and has a signature, one that is unsecured (`alg: none`, or no signature), or anything else. Secret-free.
+ */
+export type WireAtomJwsCustody = 'signed_jws' | 'unsecured_jws' | 'non_jws'
+
 export interface WireCredentialAtom {
   readonly carrier: WireCredentialCarrier
   /** Lowercased header name, verbatim cookie name, or verbatim query parameter name. */
   readonly name: string
   readonly valueHmac: WireBindingHmac
+  /** Absent: a recording older than the stamp, which the kernel seals as `non_jws`. */
+  readonly jwsCustody?: WireAtomJwsCustody
+}
+
+/** An atom that states its {@link WireAtomJwsCustody}: what every live producer writes and the kernel seals. */
+export type StampedWireCredentialAtom = WireCredentialAtom & {
+  readonly jwsCustody: WireAtomJwsCustody
 }
 
 export type SetCookieTransition =
@@ -190,15 +210,89 @@ export type SetCookieTransition =
   | { readonly kind: 'cleared'; readonly name: string }
 
 /**
+ * One renewed cookie a refused read stands behind. A `401` / `403` / `404` answer minted `mintedHmac` for cookie `name`, and the
+ * host then read the persona's own identity with that cookie as its only credential: the app answered with the id it had
+ * attested for the persona before, and gives no visitor. `valueHmac` is that value, or the one the identity read renewed
+ * it into. In a {@link CompanionRenewal} the answer that minted it may also be a plain `2xx`.
+ */
+export interface RefusalProof {
+  readonly name: string
+  readonly valueHmac: WireBindingHmac
+  readonly mintedHmac: WireBindingHmac
+  /** The stored exchange of that identity read. Absent: the run stores none, or the record is older than the field. */
+  readonly proofExchangeId?: string
+}
+
+/** One cookie of a {@link NecessityProof}: its value when that read was sent, and the vault value it descends from. */
+export interface NecessityCookie {
+  readonly name: string
+  readonly valueHmac: WireBindingHmac
+  readonly rootHmac: WireBindingHmac
+}
+
+/**
+ * How an app says it does not know the caller. No other status shows that a cookie is the login: a page without a name
+ * (`200`), a `400`, `403`, `404` or redirect may be about a missing preference or anti-forgery cookie, and an outage, a
+ * limit, a timeout (`408`) or a proxy (`407`) answers for the app.
+ */
+export type NecessityStatus = 401
+
+/**
+ * What the host's identity read `proofExchangeId` carried when it left out one renewed cookie, `withheld`: every steady
+ * vault cookie, every other renewed one, and no other credential. The app answered `status` and named nobody.
+ */
+export interface NecessityProof {
+  readonly withheld: NecessityCookie
+  readonly renewed: readonly NecessityCookie[]
+  readonly steady: readonly { readonly name: string; readonly valueHmac: WireBindingHmac }[]
+  readonly status: NecessityStatus
+  readonly proofExchangeId: string
+}
+
+/**
+ * The session cookies the server renewed beside vault cookies that never change (`theme=dark` beside a rolling `sid`, or
+ * beside a session split over several rolling cookies). The host asked an identity page before it wrote this: the steady
+ * vault cookies alone did not name the persona, and the renewed ones alone did. Several are written only with one
+ * `necessityProofs` entry each: asked together alone, any of them may be a preference. The fields read as those of a
+ * `renewed_persona` binding, one value, one root and one slot per cookie; a `refusalProofs` entry here may also name the
+ * value that identity read itself renewed.
+ */
+export interface CompanionRenewal {
+  readonly atomHmacs: readonly WireBindingHmac[]
+  readonly rootHmacs: readonly WireBindingHmac[]
+  readonly jarId: WireBindingHmac
+  readonly cookieScopes: readonly string[]
+  readonly refusalProofs?: readonly RefusalProof[]
+  /** Absent: one cookie was renewed, so there is none to tell it from. */
+  readonly necessityProofs?: readonly NecessityProof[]
+}
+
+/**
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
- * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed. `unbound`:
- * the hop carried no persona-vault credential atom (anonymous, caller-minted, or jar-only).
+ * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed;
+ * `companionRenewal` names the session cookies proven to have been renewed beside them (absent: none was proven).
+ * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
+ * persona's vault values `rootHmacs`, inside the one session jar `jarId` (HMAC) and the exact vault slots `cookieScopes`
+ * (`[name, path, domain]` JSON); a rule that needs the vault value itself keeps reading `persona` only. The link between
+ * two hops is their own `setCookieTransitions`. `unbound`: the hop carried neither (anonymous, caller-minted, or an
+ * unattested jar cookie).
  */
 export type HostPersonaBinding =
   | {
       readonly kind: 'persona'
       readonly personaHandle: string
       readonly atomHmacs: readonly WireBindingHmac[]
+      readonly companionRenewal?: CompanionRenewal
+    }
+  | {
+      readonly kind: 'renewed_persona'
+      readonly personaHandle: string
+      readonly atomHmacs: readonly WireBindingHmac[]
+      readonly rootHmacs: readonly WireBindingHmac[]
+      readonly jarId: WireBindingHmac
+      readonly cookieScopes: readonly string[]
+      /** Absent: every renewal came on a `2xx` answer, or the record is older than the field. */
+      readonly refusalProofs?: readonly RefusalProof[]
     }
   | { readonly kind: 'unbound' }
 
@@ -218,6 +312,8 @@ export interface HostWireAuthCustody {
   readonly livenessAblatedAtomHmac: WireBindingHmac | null
   readonly hostPersonaBinding: HostPersonaBinding
   readonly guestAtomHmacs?: readonly WireBindingHmac[]
+  /** Broker checked every request carrier against persona vault secrets before redaction. */
+  readonly vaultSecretAbsent?: boolean
 }
 
 /**
@@ -231,6 +327,26 @@ export type WireAuthCustodyPlane =
       readonly kind: 'unprojected'
       readonly reason: 'fact_log_unbound' | 'exchange_unrecorded' | 'broker_unprojected'
     }
+
+const frozenNecessity = (p: NecessityProof): NecessityProof =>
+  Object.freeze({
+    ...{ status: p.status, proofExchangeId: p.proofExchangeId },
+    withheld: Object.freeze({ ...p.withheld }),
+    renewed: Object.freeze(p.renewed.map(c => Object.freeze({ ...c }))),
+    steady: Object.freeze(p.steady.map(c => Object.freeze({ ...c }))),
+  })
+
+/** Frozen copies of the array fields of a renewal; the proofs stay absent when they were. */
+const frozenRenewalLists = (r: CompanionRenewal) => ({
+  rootHmacs: Object.freeze([...r.rootHmacs]),
+  cookieScopes: Object.freeze([...r.cookieScopes]),
+  ...(r.refusalProofs === undefined
+    ? {}
+    : { refusalProofs: Object.freeze(r.refusalProofs.map(p => Object.freeze({ ...p }))) }),
+  ...(r.necessityProofs === undefined
+    ? {}
+    : { necessityProofs: Object.freeze(r.necessityProofs.map(frozenNecessity)) }),
+})
 
 /** Deep-frozen copy of one exchange's wire-auth custody (the host fact never aliases the caller's arrays). */
 export function freezeHostWireAuthCustody(
@@ -249,10 +365,26 @@ export function freezeHostWireAuthCustody(
       custody.setCookieTransitions.map(t => Object.freeze({ ...t })),
     ),
     livenessAblatedAtomHmac: custody.livenessAblatedAtomHmac,
+    ...(custody.vaultSecretAbsent === undefined
+      ? {}
+      : { vaultSecretAbsent: custody.vaultSecretAbsent === true }),
     hostPersonaBinding: Object.freeze(
-      binding.kind === 'persona'
-        ? { ...binding, atomHmacs: Object.freeze([...binding.atomHmacs]) }
-        : { ...binding },
+      binding.kind === 'unbound'
+        ? { ...binding }
+        : {
+            ...binding,
+            atomHmacs: Object.freeze([...binding.atomHmacs]),
+            ...(binding.kind === 'renewed_persona' ? frozenRenewalLists(binding) : {}),
+            ...(binding.kind === 'persona' && binding.companionRenewal !== undefined
+              ? {
+                  companionRenewal: Object.freeze({
+                    ...binding.companionRenewal,
+                    atomHmacs: Object.freeze([...binding.companionRenewal.atomHmacs]),
+                    ...frozenRenewalLists(binding.companionRenewal),
+                  }),
+                }
+              : {}),
+          },
     ),
     // Only a non-empty guest set is written: a guest-free custody stays byte-identical to its pre-DJ-7 record.
     ...(guest.length > 0 ? { guestAtomHmacs: Object.freeze(guest) } : {}),

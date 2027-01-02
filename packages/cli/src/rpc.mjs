@@ -8,12 +8,14 @@
 //     POST sends the seroval JSON body. Responses are seroval cross-JSON `{ result | error }`.
 //   - Health: unauthenticated `GET /health` -> 200 `ok`.
 //   - Pairing: authenticated `POST /_kovo/auth/pairing-link` -> `{ url, expiresAt, ttlSeconds }`.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { httpRequest } from './http.mjs'
-import { SKIPPABLE_STEPS } from './setup-state.mjs'
-import { redactText, shellQuote } from './fix-prompt.mjs'
+import { readPrivateFile, replaceFile } from './private-file.mjs'
+import { SKIPPABLE_STEPS, STEP_COMMANDS, setupStatePath } from './setup-state.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { kovoCommand, printedCommand } from './user-command.mjs'
 import { CliError, isLoopbackHostname, readState, stackConnection } from './util.mjs'
 import { SERVER_FNS, decodeNode, encodePayload, serverFnId } from './wire.mjs'
 
@@ -40,13 +42,13 @@ export function readSession(ctx, home) {
     const mode = statSync(file).mode & 0o777
     if ((mode & 0o077) !== 0) {
       throw new CliError(`${file} has insecure permissions (${mode.toString(8).padStart(4, '0')}); it holds a Kovo session secret.`, {
-        hint: `chmod 600 ${file}`,
+        hint: printedCommand('chmod', ['600', file], ctx),
       })
     }
   }
   let parsed
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readPrivateFile(file))
   } catch {
     throw new CliError(`${file} is not valid JSON.`, { hint: 'Run `kovo login` to recreate it.' })
   }
@@ -61,7 +63,7 @@ export function writeSession(home, session) {
   writeFileSync(tmp, `${JSON.stringify({ version: 1, ...session, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
   try {
     chmodSync(tmp, 0o600)
-    renameSync(tmp, file)
+    replaceFile(tmp, file)
     chmodSync(file, 0o600)
   } catch (error) {
     rmSync(tmp, { force: true })
@@ -83,10 +85,65 @@ export function normalizeServerUrl(raw) {
   return parsed.origin
 }
 
+/** The same server: equal origins, or two loopback names for one port. */
+function sameServer(a, b) {
+  if (a === b) return true
+  const [x, y] = [new URL(a), new URL(b)]
+  return x.protocol === y.protocol && x.port === y.port && isLoopbackHostname(x.hostname) && isLoopbackHostname(y.hostname)
+}
+
+/**
+ * The Kovo home whose setup runs the server at `url` on this computer, else null (a remote or unknown server).
+ * @param {string} home @param {string} url @param {string | undefined} stackUrl the stack's saved URL
+ * @returns {string | null}
+ */
+function setupHomeOf(home, url, stackUrl) {
+  if (!existsSync(setupStatePath(home))) return null
+  return sameServer(url, normalizeServerUrl(stackUrl ?? DEFAULT_URL)) ? home : null
+}
+
+/** @type {Promise<[typeof import('./runtime/index.mjs'), typeof import('./sandbox-stop.mjs')]> | null} */
+let offModules = null
+/**
+ * Load what {@link offAnswer} says it with. Both are built on this module, so it cannot import them at its top. A command loads
+ * them before it starts: the server goes away while an upgrade replaces these files too.
+ */
+export const loadOffAnswer = () => (offModules ??= Promise.all([import('./runtime/index.mjs'), import('./sandbox-stop.mjs')]))
+
+/**
+ * The one answer of every command that needs the server while Kovo is off since `kovo down`: that it is, and what starts it. It
+ * starts nothing. Null when Kovo is not off, or `conn` is not the server of a Kovo on this computer.
+ * @param {object} ctx @param {{ setupHome?: string | null }} conn @returns {Promise<{ message: string, hint: string } | null>}
+ */
+export async function offAnswer(ctx, { setupHome = null }) {
+  if (setupHome === null) return null
+  const [{ offSinceDown }, { offText }] = await loadOffAnswer()
+  if (!(await offSinceDown(ctx, setupHome))) return null
+  const hint = setupHome === resolveHome(ctx) ? STEP_COMMANDS.start : kovoCommand(['up', '--dir', setupHome], ctx)
+  return { message: offText(ctx), hint }
+}
+
+/** The error for a server that did not answer. @returns {Promise<RpcError>} */
+async function unreachableError(ctx, conn, error) {
+  const failure = { kind: /** @type {const} */ ('unreachable'), code: typeof error?.code === 'string' ? error.code : 'unknown' }
+  const off = await offAnswer(ctx, conn)
+  if (off !== null) return new RpcError(off.message, failure, off.hint)
+  const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
+  return new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, unreachableHint(ctx, conn))
+}
+
+/** What to do about an unreachable server. `kovo setup` has no `--dir`, so it is named only for the home it would use. */
+function unreachableHint(ctx, conn) {
+  // A hint that is exactly a `kovo …` command becomes the envelope's `remediation[].command`.
+  if (conn.setupHome && conn.setupHome === resolveHome(ctx)) return STEP_COMMANDS.start
+  return 'Is the stack running? Try `kovo status` or `kovo up`.'
+}
+
 /**
  * Resolve the server URL and session token for the Kovo home `home`.
  * URL: `--url` > `KOVO_URL` > session.json > the stack's saved bind/port (`kovo-cli.json`) > http://127.0.0.1:8000.
  * Token: `--token` > `KOVO_TOKEN` > session.json.
+ * `setupHome`: the home whose `kovo setup` runs that server ({@link setupHomeOf}).
  */
 export function resolveConnection(ctx, { url, token, home }) {
   const session = readSession(ctx, home)
@@ -107,7 +164,10 @@ export function resolveConnection(ctx, { url, token, home }) {
       hint: 'Run `kovo login` to mint a fresh session.',
     })
   }
-  return { url: resolvedUrl, origin, token: rawToken?.trim(), urlSource, tokenSource }
+  return {
+    url: resolvedUrl, origin, token: rawToken?.trim(), urlSource, tokenSource,
+    setupHome: setupHomeOf(home, resolvedUrl, fallback?.url),
+  }
 }
 
 function hostHeaders(conn) {
@@ -125,10 +185,9 @@ export const DEGRADED_DOCKER_HINT = "Kovo's docker-proxy cannot reach the Docker
  * `docker compose up -d` recreates docker-proxy whenever its socket mount changed.
  */
 export function degradedDockerRemediation(dir) {
-  const quoted = dir && (/^[\w./~-]+$/.test(dir) ? dir : shellQuote(dir))
   return {
     title: 'Re-detect the Docker engine socket and recreate docker-proxy',
-    command: quoted ? `kovo up --dir ${quoted}` : 'kovo up',
+    command: kovoCommand(['up', ...(dir ? ['--dir', dir] : [])]),
   }
 }
 
@@ -189,7 +248,7 @@ const warnedCleartextCookie = new WeakSet()
  */
 function ownerCookie(ctx, conn) {
   if (!conn.token) {
-    throw new CliError(`Not signed in to ${conn.url}.`, { hint: 'Run `kovo login` (or set KOVO_TOKEN) first.' })
+    throw new RpcError(`Not signed in to ${conn.url}.`, { kind: 'signed_out' }, 'Run `kovo login` (or set KOVO_TOKEN) first.')
   }
   const target = new URL(conn.url)
   if (target.protocol === 'http:' && !isLoopbackHostname(target.hostname) && !warnedCleartextCookie.has(ctx)) {
@@ -200,32 +259,46 @@ function ownerCookie(ctx, conn) {
   return `kovo_local=${conn.token}`
 }
 
-/** Authenticated `POST /_kovo/auth/pairing-link` -> one-click 5-minute single-use browser link. */
-export async function mintPairingLink(ctx, conn) {
+/**
+ * Authenticated `POST /_kovo/auth/pairing-link` -> a one-click, single-use browser link. The server says how long it works: longer for a
+ * run, whose unused link it gives again.
+ * @param {string | null} runId the run that the link is for
+ */
+export async function mintPairingLink(ctx, conn, runId) {
   const cookie = ownerCookie(ctx, conn)
   const request = ctx.request ?? httpRequest
-  const res = await request(`${conn.url}/_kovo/auth/pairing-link`, {
+  const body = JSON.stringify(runId === null ? { for: 'device' } : { for: 'run', runId })
+  const options = {
     method: 'POST',
     headers: {
       ...hostHeaders(conn),
       accept: 'application/json',
       'sec-fetch-site': 'same-origin',
       cookie,
-      'content-length': '0',
+      'content-type': 'application/json',
+      'content-length': String(Buffer.byteLength(body)),
     },
+    body,
     timeoutMs: 10_000,
-  })
+  }
+  let res
+  try {
+    res = await request(`${conn.url}/_kovo/auth/pairing-link`, options)
+  } catch (error) {
+    if (error instanceof CliError) throw error
+    throw await unreachableError(ctx, conn, error)
+  }
   if (res.status !== 200) {
     throw new CliError(`Kovo refused to mint a pairing link (HTTP ${res.status}).`, { hint: authHint(res.status) })
   }
-  let body
+  let link
   try {
-    body = JSON.parse(res.text)
+    link = JSON.parse(res.text)
   } catch {
     throw new CliError('Kovo returned an unreadable pairing-link response.')
   }
-  if (typeof body?.url !== 'string') throw new CliError('Kovo returned no pairing link.')
-  return { url: body.url, expiresAt: body.expiresAt, ttlSeconds: body.ttlSeconds }
+  if (typeof link?.url !== 'string') throw new CliError('Kovo returned no pairing link.')
+  return { url: link.url, expiresAt: link.expiresAt, ttlSeconds: link.ttlSeconds }
 }
 
 /** Read-only view of the `SERVER_FNS` entries defined outside `src/actions.ts` (kept for the bundle/MCP tests). */
@@ -242,8 +315,9 @@ export function resolveServerFn(name) {
 
 /**
  * An RPC that never got a server answer (`unreachable`: the transport error code) or that the session/origin gate
- * refused (`gate`). Callers that can recover (retry a restarting server, re-mint the session) branch on `failure`.
- * @typedef {{ kind: 'unreachable', code: string } | { kind: 'gate', status: 401 | 403 | 421 }} RpcFailure
+ * refused (`gate`), or that was never sent because this CLI has no session (`signed_out`). Callers that can recover
+ * (retry a restarting server, re-mint the session) branch on `failure`.
+ * @typedef {{ kind: 'unreachable', code: string } | { kind: 'gate', status: 401 | 403 | 421 } | { kind: 'signed_out' }} RpcFailure
  */
 export class RpcError extends CliError {
   /** @param {string} message @param {RpcFailure} failure @param {string | undefined} hint */
@@ -256,13 +330,15 @@ export class RpcError extends CliError {
 
 /**
  * The server function ran and threw (never a transport or gate failure): the message is the server's sanitized
- * words alone, so a command that owns the user-facing verdict (e.g. `persona test`) can report it as its result.
+ * words alone, so a command that owns the user-facing verdict (e.g. `persona test`) can report it as its result. `code`:
+ * the server's error code, null when it named none.
  */
 export class RpcServerError extends CliError {
-  /** @param {string} message @param {string | undefined} hint */
-  constructor(message, hint) {
+  /** @param {string} message @param {string | undefined} hint @param {string | null} code */
+  constructor(message, hint, code) {
     super(message, { hint })
     this.name = 'RpcServerError'
+    this.code = code
   }
 }
 
@@ -294,9 +370,7 @@ export async function rpcCall(ctx, conn, name, data, { timeoutMs = 60_000 } = {}
       })
   } catch (error) {
     if (error instanceof CliError) throw error
-    const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
-    const failure = { kind: 'unreachable', code: typeof error?.code === 'string' ? error.code : 'unknown' }
-    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, 'Is the stack running? Try `kovo status` or `kovo up`.')
+    throw await unreachableError(ctx, conn, error)
   }
   if (res.status === 401 || res.status === 403 || res.status === 421) {
     const failure = { kind: 'gate', status: res.status }
@@ -330,27 +404,58 @@ function sanitizeMessage(message) {
 /** A leading server error code (`MODEL_REQUIRED: `): internal, the agent-facing text starts at the sentence. */
 const SERVER_CODE_PREFIX = /^[A-Z][A-Z0-9_]*: /
 
+/** The command that a server message ends with (a refused scan start: `src/server/orchestration/run-own-addresses.ts`). */
+const LAST_COMMAND = /`(kovo [^`]+)`$/
+
 /**
  * A server function's thrown error -> the agent-facing CliError: the user-facing sentence without the RPC name or
- * the server's error-code prefix, and for a missing model the exact command setup itself offers to add the key.
+ * the server's error-code prefix, and as its hint the command the message ends with, or for a missing model the exact
+ * command setup itself offers to add the key.
  * @param {unknown} raw the server error message
  */
 function serverError(raw) {
   const text = String(raw ?? '')
   const code = SERVER_CODE_PREFIX.exec(text)?.[0].slice(0, -2) ?? null
   const message = sanitizeMessage(code === null ? text : text.slice(code.length + 2)) || sanitizeMessage(text)
-  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : undefined)
+  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : LAST_COMMAND.exec(text)?.[1], code)
 }
 
 // --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------
 // Every helper is a thin wrapper over a real production server function; none invents a route.
 
-/** `workspaceData` -> `{ projects, recentRuns }` (projects carry `latestRun`; recentRuns is newest-first). */
+/**
+ * `workspaceData` -> `{ projects, recentRuns, openRuns }` (projects carry `latestRun`; recentRuns is newest-first). Both hold the
+ * newest runs only; what is open is in `openRuns`, whole (`null`: an older server, which does not say).
+ */
 export async function listWorkspace(ctx, conn) {
   const ws = await rpcCall(ctx, conn, 'workspaceData', undefined)
   return {
     projects: Array.isArray(ws?.projects) ? ws.projects : [],
     recentRuns: Array.isArray(ws?.recentRuns) ? ws.recentRuns : [],
+    openRuns: Array.isArray(ws?.openRuns) ? ws.openRuns : null,
+  }
+}
+
+/** Every run of the workspace, newest first, not only the newest ones. @param {any[]} recentRuns of its `workspaceData` */
+export async function everyRun(ctx, conn, recentRuns) {
+  if (recentRuns.length === 0) return []
+  const shell = await rpcCall(ctx, conn, 'runShellData', { runId: recentRuns[0].id })
+  return Array.isArray(shell?.runs) && shell.runs.length > 0 ? shell.runs : recentRuns
+}
+
+/**
+ * The server's plain title and steps for each finding of a run, or for the one named. `not_given`: an older server, or one that
+ * cannot read them now; the finding itself is still good, so a caller goes on without them and says why.
+ * @param {{ runId: string, findingId?: string }} which
+ * @returns {Promise<import('./report-steps.mjs').ReproductionsRead>}
+ */
+export async function findingReproductions(ctx, conn, which) {
+  try {
+    const found = await rpcCall(ctx, conn, 'findingReproductionsAction', which)
+    return Array.isArray(found) ? { kind: 'given', found } : { kind: 'not_given', reason: 'The server gave no list.' }
+  } catch (error) {
+    if (!(error instanceof CliError) || error instanceof RpcError) throw error
+    return { kind: 'not_given', reason: error.message }
   }
 }
 

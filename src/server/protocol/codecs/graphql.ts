@@ -8,6 +8,8 @@
  * Pure, synchronous, zero I/O; documents go through the ONE spec lexer/parser (`core/graphql/lexer.ts`), never a path
  * guess: invalid documents are not GraphQL, over-budget or ambiguous ones fail closed as truncated mutation slots.
  */
+import { createHash } from 'node:crypto'
+
 import type {
   ArgSlot,
   CodecRequestMatch,
@@ -19,6 +21,7 @@ import type {
   TargetResponseDecode,
 } from '../operation-types.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   authRedirectDecode,
   classifyErrorCode,
@@ -34,6 +37,7 @@ import {
 import {
   bodyJsonOf,
   bodyTextOf,
+  jsonReadingsOf,
   jsonValueOf,
   lastQueryCopies,
   PROTOCOL_DECODE_BUDGETS,
@@ -45,6 +49,7 @@ import {
   decodeFormFields,
   isSubstantive,
   multipartJsonField,
+  oversizedMultipartFields,
   parseMultipartFields,
   slotsFromRecord,
 } from './rest.ts'
@@ -72,6 +77,11 @@ export interface GraphqlSlotInfo {
    * It has no root selections and no `persistedHash`, so the public-route veto keys its overlap token on this name.
    */
   readonly persistedName: string | null
+  /**
+   * The sha256 an automatic persisted query registration sends beside its document, when it is the hash of that document
+   * and the document holds one operation: only then does the hash alone name what ran. `null` otherwise.
+   */
+  readonly registeredHash: string | null
   readonly canonicalSignature: string
   /** {@link canonicalSignature} of the document without its field aliases: equal to it exactly when no field has one. */
   readonly aliasFreeSignature: string
@@ -112,6 +122,7 @@ type PersistedId =
   | { readonly kind: 'named'; readonly name: string }
 
 const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
+const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const SHA256_RE = /^[0-9a-f]{64}$/
 
 /** A record given inline or as a JSON-encoded string (GET query params); `undefined` otherwise. */
@@ -316,10 +327,24 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
 const urlEnvelope = (q: QueryPlane): Record<string, unknown> =>
   Object.fromEntries(lastQueryCopies(q))
 
-/** The raw URL envelope runs a GraphQL document or persisted operation (never a REST search `?query=` term). */
-function carriesGraphql(raw: Record<string, unknown>): boolean {
+/** The raw envelope runs a GraphQL document or persisted operation (never a REST search `query` term). */
+function carriesGraphql(raw: unknown): boolean {
   const env = envelopeOf(raw)
   return env !== null && (selectOperation(env).op !== null || env.persisted.kind !== 'none')
+}
+
+/**
+ * systemic-41b575aac9: a sole JSON / form body whose `query` is a REST search term has no document for a URL key to
+ * conflict with, so a repeated facet key never relabels it. Every copy is judged on its own, in the URL and under a
+ * repeated JSON body key (a first-wins server runs the earlier one), and a target that was never recorded may hold a
+ * document, so it still counts as one.
+ */
+function someCarrierRunsGraphql(req: ProtocolRequestView, raws: unknown[]): boolean {
+  return (
+    req.query.kind === 'unseen_target' ||
+    [...raws, ...jsonReadingsOf(req.body)].some(carriesGraphql) ||
+    req.query.pairs.some(([k, v]) => carriesGraphql({ [k]: v }))
+  )
 }
 
 /**
@@ -344,7 +369,7 @@ const TRUNCATED_PAIR = {
   aliasFreeQuery: null,
 } as const
 
-function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
+export function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
   const bodyJson = multipartJsonField(req, 'operations') ?? bodyJsonOf(req.body) // multipart upload
   const bodyText = bodyTextOf(req.body)
@@ -385,7 +410,8 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   // last-wins while first-wins servers run the other copy: it never decodes to one document either. A byte-identical
   // repeat has one reading on every server, so it still decodes (QA-0B992CAB0 n9 binds it).
   const conflict = bodyCarrier
-    ? urlCarrierConflicts(req, raws, merged)
+    ? urlCarrierConflicts(req, raws, merged) &&
+      (merged || isBatch || someCarrierRunsGraphql(req, raws))
     : urlOnlyCarrierConflicts(req)
   const slots = envs.map(env => {
     if (env === null) return null
@@ -425,6 +451,16 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
       rootSelections: op ? op.rootSelections : [],
       persistedHash,
       persistedName: p.kind === 'named' ? p.name : null,
+      registeredHash:
+        p.kind === 'sha256' &&
+        op !== null &&
+        op.rootSelections.length > 0 &&
+        !multiOp &&
+        !truncated &&
+        env.query !== undefined &&
+        sha256Hex(env.query) === p.id
+          ? p.id
+          : null,
       canonicalSignature: signatureOf(querySignature ?? unparsed),
       aliasFreeSignature: signatureOf(aliasFreeQuery ?? unparsed),
       truncated,
@@ -444,6 +480,13 @@ function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
     ? persistedSegment({ kind: 'named', name: slot.persistedName })
     : null
 }
+
+/** The `typed` token of a whole document by its hash: never a `<operation type>:<field>` token, so it meets only itself. */
+const documentToken = (hash: string): string => `persisted:${hash}`
+
+/** Own-property substantive check so prototype keys (`toString`, `valueOf`, `constructor`) omitted from `data` stay absent. */
+const hasSubstantiveKey = (data: Record<string, unknown>, key: string): boolean =>
+  Object.hasOwn(data, key) && isSubstantive(data[key])
 
 /** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
@@ -467,7 +510,7 @@ export function graphqlOverlapSets(
     if (side === 'public_candidate') {
       if (dataSubsKeys.length === 0) continue
       for (const sel of slot.rootSelections) {
-        if (isSubstantive(data![sel.responseKey])) {
+        if (hasSubstantiveKey(data!, sel.responseKey)) {
           typed.add(`${slot.type}:${sel.field}`)
           anyField.add(sel.field)
         }
@@ -476,11 +519,18 @@ export function graphqlOverlapSets(
         for (const k of dataSubsKeys) anyField.add(k)
         if (persistedToken !== null) persisted.add(persistedToken)
       }
+      // systemic-24cc60a9db: a hash-only probe runs the document an anonymous caller registered. It is public only when
+      // that caller was served every root field. Never a `persisted` token: one there also matches fields by bare name.
+      if (
+        slot.registeredHash !== null &&
+        slot.rootSelections.every(sel => hasSubstantiveKey(data!, sel.responseKey))
+      )
+        typed.add(documentToken(slot.registeredHash))
     } else {
       let addedData = false
       if (data) {
         for (const sel of slot.rootSelections) {
-          if (isSubstantive(data[sel.responseKey])) {
+          if (hasSubstantiveKey(data, sel.responseKey)) {
             typed.add(`${slot.type}:${sel.field}`)
             anyField.add(sel.field)
             addedData = true
@@ -498,6 +548,8 @@ export function graphqlOverlapSets(
           anyField.add(sel.field)
         }
       if (persistedToken !== null) persisted.add(persistedToken)
+      if (slot.type === 'persisted' && slot.persistedHash !== null)
+        typed.add(documentToken(slot.persistedHash))
     }
   }
   return { typed, anyField, persisted }
@@ -587,6 +639,26 @@ function fidelityOf({ pairs, overflow, conflict }: ParsedGqlRequest): OperationF
     : { kind: 'exact' }
 }
 
+/**
+ * c60-2046d38526: the GraphQL operation the fields of a multipart upload past the parse bound carry: its sole
+ * `operations` part, else its `query` / `extensions` fields. `null`: none, or no single reading. It names the operation
+ * (and whether it only reads); a URL document alone is not what the upload carries.
+ */
+export function oversizedGraphqlUpload(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'graphql'> | null {
+  const fields = oversizedMultipartFields(req)
+  if (fields === null) return null
+  const operations = fields.filter(([name]) => name === UPLOAD_CARRIER_KEY)
+  if (operations.length > 1) return null
+  const whole = operations.length === 1 ? parseWireJsonText(operations[0]![1].trim()) : null
+  if (whole !== null && whole.kind !== 'unique') return null
+  const value = whole === null ? decodeFormFields(fields, null).fields : whole.value
+  // A scalar carries no envelope, and the URL document beside it would be read instead.
+  if (!isRecord(value) && !Array.isArray(value)) return null
+  return decodeGraphqlRequest({ ...req, body: { kind: 'pre_parsed_lossy', value } })
+}
+
 /** Decode a GraphQL request; `null` when the request is not GraphQL-shaped. */
 export function decodeGraphqlRequest(
   req: ProtocolRequestView,
@@ -659,7 +731,7 @@ function decodeOne(result: unknown, status: number): OneDecode {
           : undefined
       // Dismiss a message-only denial only when it names a root field with substantive data; pathless denials fail closed.
       const targetEmpty =
-        data === undefined || (root !== undefined ? !isSubstantive(data[root]) : true)
+        data === undefined || (root !== undefined ? !hasSubstantiveKey(data, root) : true)
       if (!targetEmpty) continue
     }
     hits.push(hitFacts(hit))

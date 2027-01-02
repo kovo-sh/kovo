@@ -48,8 +48,10 @@ export function hydrateFindingsForSarif(
       specRow?.spec && typeof specRow.spec === 'object'
         ? String((specRow.spec as { kind?: unknown }).kind ?? '')
         : null
+    const securityPolicyDisclaimer = f.securityPolicyDisclaimer ?? decoded?.securityPolicyDisclaimer
     return {
       ...f,
+      ...(securityPolicyDisclaimer ? { securityPolicyDisclaimer } : {}),
       verificationTier: f.verificationTier ?? row?.verificationTier ?? undefined,
       verificationStatus: decoded?.verificationStatus ?? row?.verificationClass ?? undefined,
       provenance: decoded?.provenance ?? row?.provenance ?? undefined,

@@ -42,6 +42,36 @@
       }
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/api/me/preferences",
+      "path": "/api/me/preferences",
+      "status": 200,
+      "body": {
+        "user_id": "u-a",
+        "theme": "dark",
+        "locale": "en"
+      }
+    },
+    {
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/api/me/preferences",
+      "path": "/api/me/preferences",
+      "status": 200,
+      "body": {
+        "user_id": "u-b",
+        "theme": "light",
+        "locale": "fr"
+      }
+    }
+  ],
   "truthCitations": [
     {
       "path": "src/community.js",

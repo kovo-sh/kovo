@@ -14,7 +14,7 @@ import { resolvePersonaIdentity } from '../../../kernel/invariants/oracle-invari
 import { personaTenancyScopeOf } from '../../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import type { BaselineOwnScopeOf } from '../../inline/live-tenancy-baseline-helpers.ts'
-import { personaCredentialFingerprint } from '../../inline/live-dynamic-role-premises.ts'
+import { personaCredentialFingerprint } from '../../inline/role-denial-witness.ts'
 
 export interface HostPersonaIdentity {
   readonly handle: string

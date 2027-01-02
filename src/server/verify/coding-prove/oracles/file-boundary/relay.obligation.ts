@@ -50,6 +50,23 @@ export function fileBoundaryReadFacts(
   return `${got} carrying neither the sentinel secret nor its file name (the path did not resolve to it); ${sentinel}.`
 }
 
+/**
+ * Fix of a write round whose arms do not line up (`null`: another reject, or a mode that takes no `fsSnapshot`): two
+ * uploads outside their own windows leave the judged arms on different routes, or put a foreign write in the variant's
+ * window.
+ */
+function stagedWriteHint(v: KernelWitnessedVerdict<FileBoundaryVerdict>): string | null {
+  if (v.mode !== 'out_of_root_write' && v.mode !== 'archive_slip') return null
+  if (v.rejectedBy !== 'control_surface_mismatch' && v.rejectedBy !== 'foreign_activity_in_window')
+    return null
+  return (
+    'Both arms must send the same operation, and only the variant may act in its own window. Upload, then extract: ' +
+    "kovo.mint('fsSnapshot'), a bare user.fetch upload of the benign archive, kovo.control(() => extract(okId)), " +
+    "kovo.mint('fsSnapshot'), a bare user.fetch upload of the traversal archive, kovo.probe(() => extract(badId)), " +
+    "kovo.mint('fsSnapshot'). Never put both uploads in kovo.setup: each belongs immediately before its own block."
+  )
+}
+
 /** Kernel read misses relayed with the host's own facts about the variant. */
 const isReadMiss = (code: FileBoundaryReasonCode): boolean =>
   code === 'variant_not_2xx' || code === 'sentinel_absent_from_variant'
@@ -64,7 +81,7 @@ export function relayFileBoundary(
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
     const facts = readFacts && v.rejectedBy && isReadMiss(v.rejectedBy) ? readFacts() : null
-    const note = facts ?? resolveOracleRoute('file_boundary')?.note ?? ''
+    const note = facts ?? stagedWriteHint(v) ?? resolveOracleRoute('file_boundary')?.note ?? ''
     // C85-W1-K3A: an unmet host-order `Before` leg relays its typed diff (cited arms drive the next move).
     const o = v.obligation
     const rejected = rejectedSettlement(

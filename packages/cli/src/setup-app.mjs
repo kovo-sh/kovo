@@ -1,32 +1,46 @@
 // `kovo setup` app helpers beside the step machine: a running-URL app is checked from this computer and registered
-// as a project, and an app flag given after the app step passed is refused instead of being ignored.
+// as a project, and an app flag that names another app than the chosen one changes the app.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
+import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
+import { appFolderHere } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { readLabRecord } from './lab-record.mjs'
+import { outsideRequest, proxyUse } from './outside-request.mjs'
 import { rpcCall } from './rpc.mjs'
-import { CliError } from './util.mjs'
+import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
+import { CliError, isLoopbackHostname } from './util.mjs'
 
 const PROBE_TIMEOUT_MS = 10_000
 
 /**
- * One GET to the running app from this computer. Any HTTP answer (even 401 or 500) proves something listens there.
- * @param {{ request?: typeof httpRequest }} ctx @param {string} origin
+ * One GET to the running app from this computer. Any HTTP answer (even 401 or 500) proves something listens there. Over https a
+ * proxy only passes on a connection, and the answer in it is the app's. An http request it would answer itself when the app is
+ * down, and nothing in that answer says for certain whose it is: so an http app is asked directly.
+ * @param {{ request?: typeof outsideRequest }} ctx @param {string} origin
  * @returns {Promise<{ kind: 'reachable', status: number } | { kind: 'unreachable', reason: string }>}
  */
 export async function probeRunningApp(ctx, origin) {
-  const request = ctx.request ?? httpRequest
+  const { protocol, hostname } = new URL(origin)
+  const plain = protocol === 'http:'
+  const request = ctx.request ?? (plain ? httpRequest : outsideRequest)
   try {
     const res = await request(origin, { method: 'GET', headers: { accept: 'text/html,*/*' }, timeoutMs: PROBE_TIMEOUT_MS })
     return { kind: 'reachable', status: res.status }
   } catch (error) {
-    return { kind: 'unreachable', reason: redactText(error?.message ?? error, { max: 300 }) }
+    const reason = redactText(error?.message ?? error, { max: 300 })
+    const pastProxy = plain && !isLoopbackHostname(hostname) && proxyUse(process.env).kind === 'used'
+    const how = '; Kovo asked it directly, because a proxy can answer an http address in place of the app'
+    return { kind: 'unreachable', reason: pastProxy ? `${reason}${how}` : reason }
   }
 }
 
 /**
- * Register the running app as a project seeded with its origin (the same project shape `kovo scan --origin` creates),
- * so the dashboard opens on it instead of an empty workspace.
+ * Register the running app as a project seeded with its origin, so the dashboard opens on it instead of an empty workspace.
+ * `resolveChoice` takes only an app on this computer, so the project is a lab.
  * @param {object} ctx @param {object} conn local stack connection @param {string} origin
  * @returns {Promise<{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }>}
  */
@@ -37,7 +51,8 @@ export async function registerRunningApp(ctx, conn, origin) {
       requestId: randomUUID(),
       name,
       seeds: [origin],
-      environment: 'public',
+      // For a server from before a project was a lab by its addresses; a newer one ignores it.
+      environment: 'local-lab',
     })
     if (typeof project?.id !== 'string' || project.id === '')
       return { kind: 'failed', reason: 'The Kovo server returned no project id.' }
@@ -53,35 +68,113 @@ export async function registerRunningApp(ctx, conn, origin) {
  *   | { kind: 'running_url', url: string }} AppChoice an explicit `--app-*` flag
  */
 
+/**
+ * Why Kovo cannot test the folder this setup call is about, asked before setup does anything (on Windows it may otherwise
+ * end in an admin prompt and a restart first): the folder a flag names, else, before setup's first step has passed, the
+ * current one, which setup would offer when it is in a git repository. Later calls without a flag go on: setup's own
+ * "check again" command names no app, and the app step never offers a folder Kovo cannot test.
+ * @param {{ platform: string, cwd: string, env: Record<string, string | undefined> }} ctx
+ * @param {AppChoice | undefined} choice @param {import('./setup-state.mjs').SetupState} state
+ * @param {(ctx: object) => Promise<string | null>} gitTopLevel
+ * @returns {Promise<import('./folder-place.mjs').FolderRefusal | null>}
+ */
+export async function appPlaceRefusal(ctx, choice, state, gitTopLevel) {
+  if (choice?.kind === 'folder') return placeRefusal(folderPlace(ctx, choice.path))
+  if (choice?.kind === 'current') return placeRefusal(currentPlace(ctx))
+  if (choice !== undefined || state.app !== null || isPassed(state.steps.preflight)) return null
+  const place = currentPlace(ctx)
+  const offered = place.kind === 'lost' || (place.kind !== 'here' && (await gitTopLevel(ctx)) !== null)
+  return offered ? placeRefusal(place) : null
+}
+
 /** @param {SetupApp} app */
 const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github' ? app.url : app.path)
 
 /**
- * Setup tests one app: an `--app-*` flag naming another app once the app step passed would otherwise be ignored.
- * @param {object} ctx @param {AppChoice} choice @param {SetupApp} app the recorded app
- * @param {(ctx: object) => Promise<string | null>} gitTopLevel
+ * An `--app-*` flag while an app is chosen: when it names another one, setup tests that from now on. Nothing changes when the
+ * new app cannot be used, or while a scan of the old one has not finished.
+ * @param {object} ctx with KOVO_HOME set @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {AppChoice} choice @param {object} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
+ * @returns {Promise<{ kind: 'same' } | { kind: 'changed', state: import('./setup-state.mjs').SetupState, app: SetupApp,
+ *   crlfScripts: string[], note: string }
+ *   | Extract<Awaited<ReturnType<typeof import('./setup-deps.mjs').pickApp>>, { kind: 'needs_human' }>>}
  */
-export async function assertSameApp(ctx, choice, app, gitTopLevel) {
-  const same = await matches(ctx, choice, app, gitTopLevel)
-  if (same) return
-  throw new CliError(
-    `Setup already tests ${describeApp(app)}, so the new app option was not applied. To test a different app, ` +
-      'start setup over with `kovo setup --reset --json`, then choose the app again.',
-    { exitCode: 8, hint: 'kovo setup --reset --json' },
-  )
+export async function changeApp(ctx, home, state, choice, flags, deps) {
+  const old = /** @type {SetupApp} */ (state.app)
+  const known = path => (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(state), path)
+  if (await matches(ctx, choice, old, deps.gitTopLevel, known)) return { kind: 'same' }
+  if (isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
+  const picked = await deps.pickApp(ctx, flags, deps, false)
+  if (picked.kind === 'needs_human') return picked
+  const { app, crlfScripts } = picked
+  if (describeApp(app) === describeApp(old)) return { kind: 'same' }
+  const next = withOtherApp(state, app, ctx.now())
+  saveSetupState(home, next)
+  const note = `Kovo now tests ${describeApp(app)} instead of ${describeApp(old)}; the sandbox and the model key stay as they are.`
+  return { kind: 'changed', state: next, app, crlfScripts, note }
 }
 
-/** @param {object} ctx @param {AppChoice} choice @param {SetupApp} app @param {(ctx: object) => Promise<string | null>} gitTopLevel */
-async function matches(ctx, choice, app, gitTopLevel) {
+/** @param {import('./runtime/linux.mjs').ScanUse} scans @param {SetupApp} app */
+function assertNoScan(scans, app) {
+  const kept = `so Kovo still tests ${describeApp(app)}`
+  switch (scans.kind) {
+    case 'none':
+      return
+    case 'unfinished':
+      throw new CliError(`A scan has not finished (${scans.ids.join(', ')}), ${kept}.`, {
+        exitCode: 8,
+        hint: 'Wait until the scan has finished, or stop it (`kovo runs stop <run-id>`), then choose the app again.',
+      })
+    case 'unknown':
+      throw new CliError(`Kovo could not check whether a scan is running (${redactText(scans.reason)}), ${kept}.`, {
+        exitCode: 8,
+        hint: 'Run `kovo doctor` to see what is wrong, then choose the app again.',
+      })
+    default:
+      throw new CliError('Unexpected scan state.')
+  }
+}
+
+/**
+ * Stop the labs of the apps the user moved on from, once the sandbox runs, so that Docker does not start them again by itself: that
+ * would keep a lab whose folder lies inside or around one of theirs from starting. No user stopped them, so choosing such an app again
+ * starts its lab without a question. One that does not stop is tried again by the next setup call. @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {typeof import('./setup-deps.mjs').setupDeps} deps @param {(text: string) => void} say
+ * @returns {Promise<import('./setup-state.mjs').SetupState>}
+ */
+export async function stopLeftLabs(ctx, home, state, deps, say) {
+  let next = state
+  for (const path of state.leftLabs ?? []) {
+    const project = labProjectName(path)
+    const stopped = 'The lab was stopped: `kovo setup` goes on with another app.'
+    const stop = await deps.restLab(ctx, deps.labEngine(ctx, home), home, project, { stopped })
+    if (stop.kind === 'failed') {
+      say(`Kovo could not stop the lab of ${path} (${redactText(stop.reason)}); the next \`kovo setup --json\` tries again.`)
+      continue
+    }
+    if (stop.kind === 'stopped' || readLabRecord(home, project) !== null)
+      say(`The lab of ${path} is stopped, and its data was kept.`)
+    saveSetupState(home, (next = withoutLeftLab(next, path)))
+  }
+  return next
+}
+
+/**
+ * @param {object} ctx @param {AppChoice} choice @param {SetupApp} app @param {(ctx: object) => Promise<string | null>} gitTopLevel
+ * @param {(path: string) => string} known the path Kovo knows a folder by
+ */
+async function matches(ctx, choice, app, gitTopLevel, known) {
   switch (choice.kind) {
     case 'running_url':
       return app.kind === 'url' && URL.canParse(choice.url) && new URL(choice.url).origin === app.url
     case 'github':
       return app.kind === 'github' && app.url === choice.url
     case 'folder':
-      return app.kind !== 'url' && app.path === resolve(/** @type {any} */ (ctx).cwd, choice.path)
-    case 'current':
-      return app.kind !== 'url' && app.path === (await gitTopLevel(ctx))
+      return app.kind !== 'url' && app.path === known(resolve(/** @type {any} */ (ctx).cwd, choice.path))
+    case 'current': {
+      const here = await appFolderHere(/** @type {any} */ (ctx), gitTopLevel)
+      return app.kind !== 'url' && here !== null && app.path === known(here)
+    }
     default:
       throw new CliError('Unexpected app option.')
   }

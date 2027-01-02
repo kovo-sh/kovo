@@ -29,6 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import type { V9TurnTimeoutOverrides } from '../src/server/engine/live-turn-driver.ts'
 import type { Store } from '../src/server/store.ts'
+import { withEnv } from '../tests/helpers/with-env.ts'
 import { startSynthTarget as startRecordsVulnerable } from '../tests/sim/synth-records-twin.ts'
 import { startSynthTarget as startRecordsHardened } from '../tests/sim/synth-records-twin-hardened.ts'
 import { ChoiceTape } from './lib/synth-llm/choice-tape.ts'
@@ -353,6 +354,18 @@ async function closeAll(closers: ReadonlyArray<(() => Promise<void>) | undefined
   if (failed) throw failed.reason
 }
 
+/**
+ * This process serves the target itself, so it declares it a plain host process and hides the host's container engine.
+ * Otherwise every fork checkout lists and inspects that shared engine's containers, and a run's wall time follows
+ * whatever else the host runs. The env is process-wide: one run context at a time.
+ */
+async function hostProcessTargetEnv({ target }: SynthTargetHandle): Promise<Disposable> {
+  const { LAB_HOST_PROCESS_ORIGIN_ENV } =
+    await import('../src/server/runtime/lab/lab-host-process-target.ts')
+  const { NO_ENGINE_HOST } = await import('../tests/sim/sim-loopback-edge.ts')
+  return withEnv({ DOCKER_HOST: NO_ENGINE_HOST, [LAB_HOST_PROCESS_ORIGIN_ENV]: target.seeds[0] })
+}
+
 async function withRunContext<T>(values: CliValues, body: (c: RunContext) => Promise<T>) {
   // Validate every flag BEFORE any listener starts: a usage error must never leave a live handle behind.
   const chaos = parseChaos(values)
@@ -370,6 +383,7 @@ async function withRunContext<T>(values: CliValues, body: (c: RunContext) => Pro
     const start =
       typeof values.target === 'string' ? recordsTarget(values.target) : startStructuralTwin
     handle = await start()
+    using _env = await hostProcessTargetEnv(handle)
     server = await createSynthLlmServer()
     const failover = values.failover === true
     return await body({ server, handle, chaos, failover, timeoutMs, turnTimeouts, seq: 0 })

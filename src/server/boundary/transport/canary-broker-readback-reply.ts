@@ -92,28 +92,52 @@ export function planReadbackReply(
   accept: string | undefined,
 ): CanaryReply {
   if (plan.reply.kind === 'secret') return readbackReply(plan.secret, token, pathname, accept)
-  const { bodyBytes, contentType } = plan.reply
+  const { bodyBytes, contentType, contentDisposition } = plan.reply
   const receipt = { receiptKind: 'readback_served', responseBodyMode: 'declared_reply' } as const
-  return { status: 200, contentType, body: bodyBytes, token, receipt }
+  return {
+    ...{ status: 200, contentType, body: bodyBytes, token, receipt },
+    ...(contentDisposition === undefined ? {} : { contentDisposition }),
+  }
+}
+
+/** Why `raw` is not one non-empty visible-ASCII header value of at most `maxBytes` bytes (`null`: it is). */
+function headerValueRejection(name: string, raw: unknown, maxBytes: number): string | null {
+  if (typeof raw !== 'string') return `${name} must be a string`
+  if (raw.length === 0 || raw.length > maxBytes) return `${name} must be 1..${maxBytes} bytes`
+  // RFC 9110 field-value: visible ASCII + SP / HTAB, no leading / trailing whitespace.
+  // @syntactic-regex: rfc RFC 9110 §5.5 field-value — visible ASCII with inner SP / HTAB
+  if (!/^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(raw))
+    return `${name} must be one visible-ASCII header value`
+  return null
+}
+
+const contentDispositionRejection = (raw: unknown): string | null =>
+  headerValueRejection(
+    'content-disposition',
+    raw,
+    DECLARED_READBACK_REPLY_BUDGETS.maxContentDispositionBytes,
+  )
+
+/** The declared `content-disposition` as the broker will send it, unchanged; an unservable value throws a `TypeError`. */
+export function validateDeclaredContentDisposition(raw: unknown): string {
+  const why = contentDispositionRejection(raw)
+  if (why !== null) throw new TypeError(why)
+  return raw as string
 }
 
 /**
- * Why a declared reply cannot be served (`null` = servable): the body / content-type byte ceilings
- * (`DECLARED_READBACK_REPLY_BUDGETS`) and a content type that is one non-empty visible-ASCII header value (no CR / LF).
+ * Why a declared reply cannot be served (`null` = servable): the body and header byte ceilings
+ * (`DECLARED_READBACK_REPLY_BUDGETS`), and headers that are each one visible-ASCII value (no CR / LF).
  */
 export function declaredReplyRejection(reply: DeclaredReadbackReply): string | null {
   const { maxBodyBytes, maxContentTypeBytes } = DECLARED_READBACK_REPLY_BUDGETS
   if (reply.bodyBytes.byteLength > maxBodyBytes) {
     return `body is ${reply.bodyBytes.byteLength} bytes (ceiling ${maxBodyBytes})`
   }
-  const ct = reply.contentType
-  if (ct.length === 0 || ct.length > maxContentTypeBytes) {
-    return `content-type must be 1..${maxContentTypeBytes} bytes`
-  }
-  // RFC 9110 field-value: visible ASCII + SP / HTAB, no leading / trailing whitespace.
-  // @syntactic-regex: rfc RFC 9110 §5.5 field-value — visible ASCII with inner SP / HTAB
-  if (!/^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(ct)) {
-    return 'content-type must be one visible-ASCII header value'
-  }
-  return null
+  return (
+    headerValueRejection('content-type', reply.contentType, maxContentTypeBytes) ??
+    (reply.contentDisposition === undefined
+      ? null
+      : contentDispositionRejection(reply.contentDisposition))
+  )
 }

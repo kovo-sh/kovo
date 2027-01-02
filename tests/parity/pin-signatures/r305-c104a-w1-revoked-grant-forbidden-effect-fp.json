@@ -1,4 +1,4 @@
 {
   "id": "r305-c104a-w1-revoked-grant-forbidden-effect-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:revocation_effect_authz_only"
 }

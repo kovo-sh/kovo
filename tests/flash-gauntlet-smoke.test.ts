@@ -6,26 +6,27 @@
  * 2. Real process, alone under `--timeout-sec 1`: a hung route ends inconclusive through the per-cell
  *    `AbortSignal.timeout`. No healthy cell shares that deadline, so a loaded host cannot time one out.
  * 3. `evaluateGauntletGate` directly: a leaking negative control is a clean-twin FP, and no cells is `no_cases`.
- * 4. Live-mode persona files: each declares its principal, and the real loader + vault attest it on the app's `/api/me`.
+ * 4. Live-mode persona files: the real loader reads each as a `sid` cookie persona, and that cookie alone signs its
+ *    principal in to a generated app's `/api/me` and HTML page.
  *
  * The shipped cases' own smoke (every pair leaks, every twin holds) is `flash-gauntlet-case-coverage.test.ts` test 4.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { cliPersonaCreateInput, loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
+import { loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
 import {
   evaluateGauntletGate,
   type GateReason,
   type GauntletReport,
 } from '../scripts/lib/flash-gauntlet/gate.mts'
-import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
+import { writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
 import {
+  caseRepo,
   DEFAULT_CASES_DIR,
   discoverCases,
   writePersonaFiles,
@@ -34,14 +35,10 @@ import type { GauntletCase, GauntletCell } from '../scripts/lib/flash-gauntlet/t
 import {
   firstLeak,
   mintPrincipals,
+  newMarker,
   send,
   serveRepoApp,
 } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
-import { createPersona } from '../src/domain.ts'
-import { personaCustodyIdentifiers } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
-import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import { isCustodyAnchoredRead } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
-import { openPrimedStore } from './helpers/store-template.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -266,59 +263,52 @@ test('firstLeak keeps every held status: a vacuous 500 on an earlier probe fails
   })
 })
 
-test('live persona files declare the bearer principal: the vault attests it on the app own /api/me', async t => {
+test('live persona files carry the sid cookie: it alone signs in to /api/me and an HTML page', async t => {
   const dir = mkdtempSync(join(SCRATCH, 'personas-'))
   const gc = (await discoverCases(DEFAULT_CASES_DIR)).find(
-    c => c.id === 'list-403-item-patch-200-rbac',
+    c => c.id === 'stored-markup-peer-render-exec',
   )
   assert.ok(gc)
-  const repo = generateNoisyRepo({
-    caseId: gc.id,
-    seed: 1,
-    route: gc.routeModule('clean_twin'),
-    extraFiles: gc.extraFiles ?? {},
-    knobs: gc.noise ?? {},
-  })
-  await writeNoisyRepo(repo, join(dir, 'app'))
+  await writeNoisyRepo(caseRepo(gc, 'clean_twin', 'live', 1), join(dir, 'app'))
   const { origin, principals, close } = await serveRepoApp(
     join(dir, 'app'),
     mintPrincipals(gc.principals),
   )
   t.after(close)
+  const target = { origin, principals, signal: t.signal }
 
   const argv = writePersonaFiles(principals, join(dir, 'files'))
   assert.equal(argv.length, principals.length * 2)
-  const storage = openPrimedStore(join(dir, 'store'))
-  t.after(() => storage.close())
-  const { id: projectId } = storage.createProject({
-    requestId: randomUUID(),
-    name: 'Gauntlet personas',
-    seeds: [origin],
-    environment: 'local-lab',
-  })
-  const ids = principals.map((p, i) => {
+  const anonymous = await send(target, '/announcements')
+  assert.equal(anonymous.status, 401, 'the page needs a signed-in principal')
+
+  for (const [i, p] of principals.entries()) {
     assert.equal(argv[2 * i], '--persona')
     const spec = argv[2 * i + 1]
     const file = JSON.parse(readFileSync(spec.slice(spec.indexOf(':') + 1), 'utf8')) as unknown
     assert.deepEqual(file, {
-      secret: p.token,
-      authKind: 'bearer',
+      secret: `sid=${p.token}`,
+      authKind: 'cookie',
       principalIdentifier: p.handle,
       tenantRef: p.tenant,
       roleLabel: p.role,
       privilege: p.role,
     })
-    const input = cliPersonaCreateInput(loadPersonaFile(spec, [origin], true), projectId)
-    return createProjectPersona(storage, createPersona.parse(input)).id
-  })
-  const resolved = resolveRunPersonas(storage, projectId, ids)
-  const target = { origin, principals, signal: t.signal }
-  for (const p of principals) {
-    const custody = personaCustodyIdentifiers(resolved.get(p.handle))
-    assert.deepEqual(custody, [p.handle])
-    const me = JSON.parse((await send(target, '/api/me', { as: p })).body) as unknown
-    assert.ok(isCustodyAnchoredRead(me, custody, p.tenant), `${p.handle}: own identity read`)
-    for (const peer of principals.filter(x => x !== p))
-      assert.ok(!isCustodyAnchoredRead(me, [peer.handle], p.tenant), `${peer.handle}: peer read`)
+    const persona = loadPersonaFile(spec, [origin], true)
+    assert.equal(persona.authKind, 'cookie')
+    const headers = { cookie: persona.secret }
+
+    const me = await send(target, '/api/me', { headers })
+    assert.equal(me.status, 200)
+    assert.equal((JSON.parse(me.body) as { handle?: unknown }).handle, p.handle)
+
+    // The board names each post's author, so the page shows which principal the cookie signed in.
+    const title = newMarker()
+    const posted = await send(target, '/api/announcements', { headers, body: { title, body: 'x' } })
+    assert.equal(posted.status, 201)
+    const board = await send(target, '/announcements', { headers })
+    assert.equal(board.status, 200)
+    assert.match(board.headers.get('content-type') ?? '', /^text\/html/)
+    assert.ok(board.body.includes(`<h2>${title}</h2><p class="by">${p.handle}</p>`), p.handle)
   }
 })

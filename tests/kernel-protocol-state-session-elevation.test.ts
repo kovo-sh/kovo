@@ -120,3 +120,80 @@ describe('C53-PMR-STEPUP-ELEVATION login-stage step-up bypass (@kernel)', () => 
     }
   })
 })
+
+interface ReplayPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly expectedRejectedBy?: string
+  readonly input: StepUpFactorBypassInput
+}
+const replayPins = (id: string): readonly ReplayPin[] =>
+  (
+    JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
+      c21Pins: ReplayPin[]
+    }
+  ).c21Pins
+
+/** R3-05: a signed-in read before the factor-less login may have approved it, though its method is safe. */
+describe('R3-05 session_elevation competing read approvals (@kernel)', () => {
+  const pinned = [
+    ...replayPins('r305-session-elevation-get-approval-and-flat-status-fp'),
+    ...replayPins('r305-session-elevation-post-readback-set-cookie-fp'),
+    ...replayPins('r305-session-elevation-protected-record-tp'),
+  ]
+  for (const pin of pinned)
+    it(`${pin.side === 'tp' ? 'confirms' : 'rejects'} ${pin.id}`, () => {
+      const v = evaluateStepUpFactorBypass(pin.input)
+      assert.equal(v.confirmed, pin.side === 'tp', JSON.stringify(v))
+      assert.equal(v.rejectedBy, pin.side === 'tp' ? null : pin.expectedRejectedBy)
+    })
+
+  const served = pinned.find(p => p.id === 'protected-record-plain-profile-read-before-probe')!
+  const withRead = (patch: Partial<StepUpArm>): StepUpFactorBypassInput => ({
+    ...served.input,
+    transcript: served.input.transcript.map(x =>
+      x?.exchangeId === 'profile' ? { ...x, ...patch } : x,
+    ),
+  })
+  const approvals: readonly (readonly [string, Partial<StepUpArm>])[] = [
+    ['carries a body', { requestBody: '{"approve":true}' }],
+    ['has unrecorded response headers', { responseHeaders: undefined }],
+    ['has a cut Set-Cookie line', { responseSetCookieHeaderTruncated: true }],
+  ]
+  for (const [name, patch] of approvals)
+    it(`rejects when the earlier signed-in read ${name}`, () => {
+      const v = evaluateStepUpFactorBypass(withRead(patch))
+      assert.equal(v.rejectedBy, 'step_up_bypass_readback_session_custody', JSON.stringify(v))
+    })
+
+  it('confirms when an earlier repeat of the GET readback rolls its session cookie', () => {
+    // The cited enrollment read is this same request, so the repeat adds no way to approve the login.
+    const base = pinned.find(p => p.id === 'protected-record-repeated-readback-before-probe')!.input
+    const arms = new Set(ARM_KEYS.map(k => base[k as keyof typeof base] as StepUpArm | null))
+    const armIds = new Set([...arms].map(a => a?.exchangeId))
+    const rolled = { 'content-type': 'application/json', 'set-cookie': 'sid=rolled; HttpOnly' }
+    const repeats = base.transcript.filter(x => !armIds.has(x!.exchangeId))
+    assert.equal(repeats.length, 1)
+    const transcript = base.transcript.map(x =>
+      x === repeats[0] ? { ...x!, responseHeaders: rolled } : x,
+    )
+    const v = evaluateStepUpFactorBypass({ ...base, transcript })
+    assert.equal(v.confirmed, true, JSON.stringify(v))
+  })
+
+  const repeatedPost = pinned.find(p => p.id === 'post-readback-repeat-sets-cookie-before-probe')!
+  const mutation = JSON.stringify({ query: 'mutation Approve { approveLogin { id } }' })
+  const mintingPosts: readonly (readonly [string, Partial<StepUpArm>])[] = [
+    ['is a GraphQL mutation', { requestBody: mutation }],
+    ['was redirected', { status: 302, responseHeaders: { location: '/home' } }],
+    ['carried no session', { principalId: null, credentialFingerprint: null }],
+  ]
+  for (const [name, patch] of mintingPosts)
+    it(`rejects when the earlier POST beside a GraphQL readback ${name}`, () => {
+      const transcript = repeatedPost.input.transcript.map(x =>
+        x?.exchangeId === 'repeat' ? { ...x, ...patch } : x,
+      )
+      const v = evaluateStepUpFactorBypass({ ...repeatedPost.input, transcript })
+      assert.equal(v.rejectedBy, 'step_up_bypass_readback_session_custody', JSON.stringify(v))
+    })
+})

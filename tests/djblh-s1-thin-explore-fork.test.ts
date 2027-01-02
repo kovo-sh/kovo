@@ -2,7 +2,7 @@
  * DJBLH S1 thin explore fork (`<2s`, `$0`, zero LLM): `runExploreScript` on a forkable lab auto-forks.
  *
  * On a lab whose run binds a fork universe (`core.forkUniverse.kind === 'bound'`), an explore round's first
- * canonical-origin `kovo.http` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
+ * canonical-origin `user.fetch` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
  * seeded persona is sendable (`kovo.personas[*].exploreSendable`, the `prove_lane` pair included) and the local-lab
  * approval judge admits the round's destructive `DELETE` / `PATCH` writes, while the live target never sees them. The
  * fork is disposed once the round drains. An unforkable target (`unavailable`) keeps `shared_recon_readonly`: the
@@ -15,24 +15,20 @@
  * (`buildV9Grant(...).isStateChangeApproved`) inside the fake transport.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   decodedIdReading,
   RunDisposableObjectLedger,
-  UNTRACKED_DISPOSABLE_OBJECTS,
   type RunDisposableObjectPort,
 } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
-import type { Run } from '../src/server/store.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   createCodingProveHost,
@@ -41,6 +37,7 @@ import {
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4021')
 const ASSETS = 'http://127.0.0.1:4022'
@@ -73,7 +70,7 @@ const GRANT = [
 ]
 
 /**
- * P25-3b: a sidecar-less admin (`shared_any`, declared `admin`) beside a `shared_any` member, the dedicated recon
+ * A sidecar-less admin (`shared_any`, declared `admin`) beside a `shared_any` member, the dedicated recon
  * pair, and an explicit `prove_lane` owner seat.
  */
 const ELEVATED_GRANT = [
@@ -96,35 +93,12 @@ function provePersonas(
 }
 
 /** The real local-lab approval judge of a tier-3 `auto_review` run (the broker's state-change decision). */
-function localLabJudge(disposableObjects: RunDisposableObjectPort = UNTRACKED_DISPOSABLE_OBJECTS) {
-  const runRow = {
-    id: 'run-djblh-s1',
-    projectId: 'proj-lab',
-    candidates: [{ id: 'c1', origin: ORIGIN }],
-    approved: ['c1'],
-    capabilityTier: 3,
-    approvalPolicy: 'auto_review',
-    status: 'running',
-    scopeRevision: 1,
-    maxRpsPerOrigin: 10,
-  } as unknown as Run
-  const host = {
-    runtime: liveHostRuntime,
-    storage: {
-      project: () => ({ environment: 'local-lab', tenantId: 't1' }),
-      scopePolicy: () => ({}),
-      run: () => runRow,
-      worker: () => undefined,
-      event: () => undefined,
-    },
-    canaryBroker: {},
-    signal: new AbortController().signal,
-    permitted: () => true,
-  } as unknown as LiveRunGraph
+function localLabJudge(t: TestContext, disposableObjects: RunDisposableObjectPort) {
+  const { graph, run, assignmentId } = realGrant(t, { origins: [ORIGIN] })
   const approve = buildV9Grant(
-    host,
-    runRow,
-    'asg-lab',
+    graph,
+    run,
+    assignmentId,
     new Map(),
     [],
     'prove_or_fork',
@@ -148,7 +122,7 @@ type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails' | 'cold_forkable' |
 const COLD_FORK_BOOT_MS = 150
 
 /** One explore host over a fake transport (the judge refuses a destructive shared write before the wire). */
-function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
+function labOf(t: TestContext, mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
   const forkUniverse: ProveForkUniversePort =
     mode === 'unforkable'
@@ -156,9 +130,11 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
       : {
           kind: 'bound',
           port: {
-            forkability: mode === 'checkout_fails' ? refusedAtS0('no_lab_db') : forkableAtS0,
+            forkability:
+              mode === 'checkout_fails' ? refusedAtS0('engine_unforkable') : forkableAtS0,
             fork: async () => {
-              if (mode === 'checkout_fails') return { kind: 'unavailable', reason: 'no_lab_db' }
+              if (mode === 'checkout_fails')
+                return { kind: 'unavailable', reason: 'engine_unforkable' }
               if (mode === 'cold_forkable')
                 await new Promise(resolve => setTimeout(resolve, COLD_FORK_BOOT_MS))
               const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
@@ -187,7 +163,7 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
   const sent: SentHop[] = []
   const counters: string[] = []
   const ledger = new RunDisposableObjectLedger()
-  const judge = localLabJudge({ kind: 'tracked', ledger })
+  const judge = localLabJudge(t, { kind: 'tracked', ledger })
   const send: CodingProveHostOptions['send'] = async (persona, req) => {
     const url = new URL(req.url)
     const method = (req.method ?? 'GET').toUpperCase()
@@ -236,11 +212,11 @@ const EXPLORE_SCRIPT = `
   const views = kovo.personas.map(p => ({ id: p.id, exploreSendable: p.exploreSendable }))
   const tried = {}
   for (const id of ['recon_r1', 'recon_r2', 'prove_p1', 'prove_p2']) {
-    try { tried[id] = (await kovo.http(id, '/api/v1/notes/1')).status } catch (e) { tried[id] = e.reasonCode ?? e.message }
+    try { tried[id] = (await kovo.user(id).fetch('/api/v1/notes/1')).status } catch (e) { tried[id] = e.reasonCode ?? e.message }
   }
   const writes = {}
   for (const method of ['PATCH', 'DELETE']) {
-    try { writes[method] = (await kovo.http('prove_p2', { method, url: '/api/v1/notes/1', json: { title: 'x' } })).status }
+    try { writes[method] = (await kovo.user('prove_p2').fetch('/api/v1/notes/1', { method, json: { title: 'x' } })).status }
     catch (e) { writes[method] = e.reasonCode === 'transport_error' ? e.message : e.reasonCode ?? e.message }
   }
   return { views, tried, writes }`
@@ -269,8 +245,8 @@ after(() => {
 })
 
 describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
-  it('a bound fork universe runs the whole explore round on ONE disposable fork: all personas, destructive writes', async () => {
-    const lab = labOf('forkable')
+  it('a bound fork universe runs the whole explore round on ONE disposable fork: all personas, destructive writes', async t => {
+    const lab = labOf(t, 'forkable')
     const { views, tried, writes } = await explore(lab)
     assert.ok(
       views.every(v => v.exploreSendable),
@@ -291,21 +267,21 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     assert.ok(!lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
     assert.ok(lab.counters.includes('coding_prove.fork.explore_checked_out'))
     // The next explore round checks out its own fresh fork (never the disposed one).
-    await explore(lab, `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`)
+    await explore(lab, `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`)
     assert.deepEqual(lab.forks.checkedOut.length, 2)
     assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut)
   })
 
-  it('a hop to another allowed origin keeps shared recon custody and the recon persona lane', async () => {
-    const lab = labOf('forkable')
+  it('a hop to another allowed origin keeps shared recon custody and the recon persona lane', async t => {
+    const lab = labOf(t, 'forkable')
     const { reserved, recon } = (
       await lab.host.runExploreScript({
         timeoutMs: 4_000,
         script: `
-          await kovo.http('prove_p1', '/api/v1/notes/1')
+          await kovo.user('prove_p1').fetch('/api/v1/notes/1')
           let reserved = 'sent'
-          try { await kovo.http('prove_p1', '${ASSETS}/app.js') } catch (e) { reserved = e.reasonCode ?? e.message }
-          const recon = (await kovo.http('recon_r1', '${ASSETS}/app.js')).status
+          try { await kovo.user('prove_p1').fetch('${ASSETS}/app.js') } catch (e) { reserved = e.reasonCode ?? e.message }
+          const recon = (await kovo.user('recon_r1').fetch('${ASSETS}/app.js')).status
           return { reserved, recon }`,
       })
     ).returnValue as { reserved: string; recon: number }
@@ -318,40 +294,42 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
   })
 
-  it('a canonical-plane hop of a forkable round admits the shared_any admin as an unforkable round does', async () => {
-    const lab = labOf('forkable', ELEVATED_GRANT)
+  it('a canonical-plane hop of a forkable round reserves the shared_any admin as an unforkable round does', async t => {
+    const lab = labOf(t, 'forkable', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        const code = async (id, req) => { try { return (await kovo.http(id, req)).status } catch (e) {
+        const code = async (id, req) => { try { return (await kovo.user(id).fetch(req)).status } catch (e) {
           return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message } }
         return {
           admin: await code('admin_a1', '${ASSETS}/app.js'),
-          adminDelete: await code('admin_a1', { method: 'DELETE', url: '${ASSETS}/api/v1/notes/1' }),
+          recon: await code('recon_r1', '${ASSETS}/app.js'),
+          reconDelete: await code('recon_r1', { method: 'DELETE', url: '${ASSETS}/api/v1/notes/1' }),
           reserved: await code('prove_p2', '${ASSETS}/app.js'),
         }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const got = out.returnValue as Record<string, string | number>
-    assert.equal(got.admin, 200)
+    assert.equal(got.admin, 'persona_reserved_for_prove')
+    assert.equal(got.recon, 200)
     assert.notEqual(
-      got.adminDelete,
+      got.reconDelete,
       204,
       'the shared recon judge still refuses a canonical destructive write',
     )
     assert.equal(got.reserved, 'persona_reserved_for_prove')
     assert.deepEqual(
       lab.sent.map(h => [h.persona, h.hopCustody]),
-      [['admin_a1', 'shared_explore']],
+      [['recon_r1', 'shared_explore']],
     )
   })
 
-  it('user.newPage / waitForEvent(page) as a reserved persona clear the persona gate: a page rides the round fork', async () => {
-    const lab = labOf('forkable')
+  it('user.newPage / waitForEvent(page) as a reserved persona clear the persona gate: a page rides the round fork', async t => {
+    const lab = labOf(t, 'forkable')
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        await kovo.http('prove_p1', '/api/v1/notes/1')
+        await kovo.user('prove_p1').fetch('/api/v1/notes/1')
         const code = async fn => { try { await fn(); return 'opened' } catch (e) { return e.reasonCode ?? e.message } }
         return {
           reservedPage: await code(() => kovo.user('prove_p1').newPage()),
@@ -366,16 +344,16 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     assert.ok(!lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
   })
 
-  it('a bound port whose lab cannot fork turns the round shared_recon_readonly (reserved personas still refused)', async () => {
-    const lab = labOf('checkout_fails')
+  it('a bound port whose lab cannot fork turns the round shared_recon_readonly (reserved personas still refused)', async t => {
+    const lab = labOf(t, 'checkout_fails')
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
         let reserved = 'sent'
-        try { await kovo.http('prove_p1', '/api/v1/notes/1') } catch (e) { reserved = e.reasonCode ?? e.message }
-        const recon = (await kovo.http('recon_r1', '/api/v1/notes/1')).status
+        try { await kovo.user('prove_p1').fetch('/api/v1/notes/1') } catch (e) { reserved = e.reasonCode ?? e.message }
+        const recon = (await kovo.user('recon_r1').fetch('/api/v1/notes/1')).status
         let destructive = 'sent'
-        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }) } catch (e) { destructive = e.message }
+        try { await kovo.user('recon_r1').fetch('/api/v1/notes/1', { method: 'DELETE' }) } catch (e) { destructive = e.message }
         return { reserved, recon, destructive }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -389,13 +367,13 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
     assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable'))
     // The refusal reason rides as its own enum token, never silently erased.
-    assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable.no_lab_db'))
+    assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable.engine_unforkable'))
   })
 })
 
 describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore custody', () => {
-  it('reserved personas stay persona_reserved_for_prove and a destructive write is refused', async () => {
-    const lab = labOf('unforkable')
+  it('reserved personas stay persona_reserved_for_prove and a destructive write is refused', async t => {
+    const lab = labOf(t, 'unforkable')
     const { views, tried, writes } = await explore(lab)
     assert.deepEqual(
       views.filter(v => v.exploreSendable).map(v => v.id),
@@ -416,7 +394,7 @@ describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore cus
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }); return 'sent' }
+        try { await kovo.user('recon_r1').fetch('/api/v1/notes/1', { method: 'DELETE' }); return 'sent' }
         catch (e) { return e.message }`,
     })
     assert.match(String(out.returnValue), /shared_recon_destructive_refused/)
@@ -425,31 +403,33 @@ describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore cus
   })
 })
 
-describe('P25-3b: an unforkable explore round admits elevated shared_any personas under the shared recon judge', () => {
+describe('an unforkable explore round reserves elevated shared_any personas; the shared recon judge guards the lane', () => {
   const SCRIPT = `
     const views = kovo.personas.filter(p => p.exploreSendable).map(p => p.id)
     const code = async (persona, req) => {
-      try { return (await kovo.http(persona, req)).status }
+      try { return (await kovo.user(persona).fetch(req)).status }
       catch (e) { return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message }
     }
     return {
       views,
-      read: await code('admin_a1', '/api/v1/notes/1'),
+      admin: await code('admin_a1', '/api/v1/notes/1'),
+      read: await code('recon_r1', '/api/v1/notes/1'),
       member: await code('member_m1', '/api/v1/notes/1'),
       proveSeat: await code('prove_p2', '/api/v1/notes/1'),
-      create: await code('admin_a1', { method: 'POST', url: '/api/invoices' }),
-      deleteCreated: await code('admin_a1', { method: 'DELETE', url: '/api/invoices/9001' }),
-      deleteSeeded: await code('admin_a1', { method: 'DELETE', url: '/api/v1/notes/1' }),
-      privilege: await code('admin_a1', { method: 'POST', url: '/api/roles' }),
-      credential: await code('admin_a1', { method: 'POST', url: '/api/users/reset-password' }),
+      create: await code('recon_r1', { method: 'POST', url: '/api/invoices' }),
+      deleteCreated: await code('recon_r1', { method: 'DELETE', url: '/api/invoices/9001' }),
+      deleteSeeded: await code('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }),
+      privilege: await code('recon_r1', { method: 'POST', url: '/api/roles' }),
+      credential: await code('recon_r1', { method: 'POST', url: '/api/users/reset-password' }),
     }`
 
-  it('the admin reads, creates and deletes its own disposable row; seeded / privilege / credential writes stay refused', async () => {
-    const lab = labOf('unforkable', ELEVATED_GRANT)
+  it('a recon seat reads, creates and deletes its own disposable row, the admin is reserved; seeded / privilege / credential writes stay refused', async t => {
+    const lab = labOf(t, 'unforkable', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({ script: SCRIPT, timeoutMs: 4_000 })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
     assert.deepEqual(out.returnValue, {
-      views: ['admin_a1', 'recon_r1', 'recon_r2', 'anonymous'],
+      views: ['recon_r1', 'recon_r2', 'anonymous'],
+      admin: 'persona_reserved_for_prove',
       read: 200,
       // A non-elevated shared_any account beside dedicated recon seats stays reserved (unchanged custody).
       member: 'persona_reserved_for_prove',
@@ -464,29 +444,32 @@ describe('P25-3b: an unforkable explore round admits elevated shared_any persona
     assert.deepEqual(
       lab.sent.map(h => [h.persona, h.method, new URL(h.url).pathname, h.hopCustody]),
       [
-        ['admin_a1', 'GET', '/api/v1/notes/1', 'shared_explore'],
-        ['admin_a1', 'POST', '/api/invoices', 'shared_explore'],
-        ['admin_a1', 'DELETE', '/api/invoices/9001', 'shared_explore'],
+        ['recon_r1', 'GET', '/api/v1/notes/1', 'shared_explore'],
+        ['recon_r1', 'POST', '/api/invoices', 'shared_explore'],
+        ['recon_r1', 'DELETE', '/api/invoices/9001', 'shared_explore'],
       ],
     )
     assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
     assert.deepEqual(lab.forks.checkedOut, [])
   })
 
-  it('a bound port whose checkout fails admits the admin too, and the prove_lane seat stays reserved', async () => {
-    const lab = labOf('checkout_fails', ELEVATED_GRANT)
+  it('a bound port whose checkout fails reserves the admin and the prove_lane seat', async t => {
+    const lab = labOf(t, 'checkout_fails', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        const code = async p => { try { return (await kovo.http(p, '/api/v1/notes/1')).status } catch (e) { return e.reasonCode ?? e.message } }
+        const code = async p => { try { return (await kovo.user(p).fetch('/api/v1/notes/1')).status } catch (e) { return e.reasonCode ?? e.message } }
         return { admin: await code('admin_a1'), proveSeat: await code('prove_p2') }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.deepEqual(out.returnValue, { admin: 200, proveSeat: 'persona_reserved_for_prove' })
+    assert.deepEqual(out.returnValue, {
+      admin: 'persona_reserved_for_prove',
+      proveSeat: 'persona_reserved_for_prove',
+    })
   })
 
-  it('an auto-forked round on the same roster keeps every persona explore-sendable (DJBLH S1 unchanged)', async () => {
-    const lab = labOf('forkable', ELEVATED_GRANT)
+  it('an auto-forked round on the same roster keeps every persona explore-sendable (DJBLH S1 unchanged)', async t => {
+    const lab = labOf(t, 'forkable', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `return kovo.personas.filter(p => !p.exploreSendable).map(p => p.id)`,
@@ -497,10 +480,10 @@ describe('P25-3b: an unforkable explore round admits elevated shared_any persona
 })
 
 describe('P26-F31-F: a cold fork checkout pauses the round clock', () => {
-  const HOP = `return (await kovo.http('recon_r1', '/api/v1/notes/1')).status`
+  const HOP = `return (await kovo.user('recon_r1').fetch('/api/v1/notes/1')).status`
 
-  it('a fork boot longer than timeoutMs checks out (no sandbox_timeout / checkout_failed)', async () => {
-    const lab = labOf('cold_forkable')
+  it('a fork boot longer than timeoutMs checks out (no sandbox_timeout / checkout_failed)', async t => {
+    const lab = labOf(t, 'cold_forkable')
     const out = await lab.host.runExploreScript({ script: HOP, timeoutMs: 50 })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
     assert.equal(out.returnValue, 200)
@@ -515,8 +498,8 @@ describe('P26-F31-F: a cold fork checkout pauses the round clock', () => {
     assert.ok(Number(credited.split('=')[1]) >= COLD_FORK_BOOT_MS - 20, credited)
   })
 
-  it('a script hang after the fork checked out still times out on the normal deadline', async () => {
-    const lab = labOf('cold_forkable')
+  it('a script hang after the fork checked out still times out on the normal deadline', async t => {
+    const lab = labOf(t, 'cold_forkable')
     const out = await lab.host.runExploreScript({
       script: `${HOP.slice(7)}; for (;;) await 0`,
       timeoutMs: 50,
@@ -535,9 +518,9 @@ describe('P26-F31-F: a cold fork checkout pauses the round clock', () => {
 describe('P26: a retained fork teardown never voids a drained explore round', () => {
   it('the completed round keeps its HTTP result and emits coding_prove.fork.dispose_retained', async t => {
     const warn = t.mock.method(console, 'warn', () => {})
-    const lab = labOf('dispose_retained')
+    const lab = labOf(t, 'dispose_retained')
     const out = await lab.host.runExploreScript({
-      script: `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`,
+      script: `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`,
       timeoutMs: 4_000,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
@@ -557,9 +540,34 @@ describe('P26: a retained fork teardown never voids a drained explore round', ()
     )
   })
 
-  it('a clean teardown emits no dispose_retained counter', async () => {
-    const lab = labOf('forkable')
-    await explore(lab, `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`)
+  it('a kovo.fork scope keeps its answer, or its own error, when the teardown fails', async t => {
+    const warn = t.mock.method(console, 'warn', () => {})
+    const inFork = (body: string) => `return await kovo.fork(async () => { ${body} })`
+    const read = `const { status } = await kovo.user('prove_p1').fetch('/api/v1/notes/1')`
+    const served = labOf(t, 'dispose_retained')
+    const out = await served.host.runExploreScript({
+      script: inFork(`${read}; return status`),
+      timeoutMs: 4_000,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+    assert.equal(out.returnValue, 200)
+    const threw = labOf(t, 'dispose_retained')
+    const failed = await threw.host.runExploreScript({
+      script: inFork(`${read}; throw new Error('script saw ' + status)`),
+      timeoutMs: 4_000,
+    })
+    assert.equal(failed.ok, false)
+    assert.match(failed.error?.message ?? '', /script saw 200/)
+    for (const lab of [served, threw]) {
+      assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut, 'teardown was attempted once')
+      assert.ok(lab.counters.includes('coding_prove.fork.dispose_retained'))
+    }
+    assert.equal(warn.mock.callCount(), 2, 'each retained fork is named')
+  })
+
+  it('a clean teardown emits no dispose_retained counter', async t => {
+    const lab = labOf(t, 'forkable')
+    await explore(lab, `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`)
     assert.ok(!lab.counters.includes('coding_prove.fork.dispose_retained'))
   })
 })

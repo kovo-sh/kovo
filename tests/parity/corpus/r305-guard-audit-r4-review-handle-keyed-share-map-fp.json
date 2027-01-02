@@ -5,9 +5,10 @@
   "description": "R3-05 independent-review rejecting FP pin (R305-GUARD-AUDIT-R4). Cross-tenant read: the tenant-A owner creates a folder and the server reports a share-stem record keyed by a recipient handle with a boolean grant (`shared_with: { bob: true }`, where `bob` is the tenant-B prober's username, a handle no wire fact attests as an identity-floor token). Before the probe, an anonymous read of the folder gets 401 and a THIRD-tenant member replays the probe's exact read and gets 403, then reads its own folders with 2xx (live session). The tenant-B member then reads the folder and gets it. R4 treated every share-stem record whose leaves are all booleans on an identity-free path as naming no recipient, so `namesRecipient` passed, the outsider witness refuted the unsent `bob: true` leaf, and the lexical shared-anchor veto dropped. A record key is data exactly like a list element: `{ bob: true }` names the prober as surely as `[\"bob\"]`, and no key-name test separates `{ read: true }` from `{ bob: true }` without a wordlist. A non-empty share-stem record or list therefore stays a recipient (fail closed), and this rejects with `victim_anchor_public_or_shared`. Clean twin: a server-defaulted recipient-free `is_restricted: false` under the same controls confirms (tests/kernel-tenancy-visibility-outsider-refute.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

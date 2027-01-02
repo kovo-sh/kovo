@@ -24,15 +24,16 @@ import {
   type ForkIsolationFacts,
 } from '../src/server/verify/coding-prove/prove-fork-isolation.ts'
 import {
-  forkHopDialOf,
   UNREAD_FORK_SESSION,
-  type RoundUniverseState,
+  newSharedRoundForkLedger,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { FreshForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
-import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  On,
+  type RoundUniverseState,
+} from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
@@ -40,6 +41,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { settlingForkLedger } from './helpers/round-universes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -117,6 +119,7 @@ async function openRun(t: Pick<TestContext, 'after'>) {
   }
   const dialOf = (forkId: string): RuntimeForkDial => ({
     ...{ forkId, loopbackOrigin: fork.origin, canonicalOrigin: live.origin, s0Epoch: 's0-a' },
+    templateId: null,
   })
   const send = (
     persona: Handle | null,
@@ -245,18 +248,17 @@ const login = (forkId = FORK): ForkHopSession => ({
 })
 const anonymous: ForkHopSession = { kind: 'anonymous', forkId: FORK }
 
-const freshFork: FreshForkUniverse = {
+const freshFork = {
   ...{ forkId: FORK, origin: 'http://127.0.0.1:4101', dbSnapshots: NO_FORK_DB },
   ...{ ...FRESH_FORK_POD, ...FORK_IDLE, fsSentinel: { kind: 'not_armed' } },
   dispose: async () => undefined,
-}
+} satisfies ProveForkUniverse
 
-const onFork = (s0Epoch: string | null = 's0-a', installedAt = 0): RoundUniverseState => ({
-  ...{ kind: 'fork_settling', entry: 'auto', fork: freshFork, installedAt },
-  dial: forkHopDialOf('probe', freshFork, ORIGIN, s0Epoch),
-  roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
-  epochs: new OriginStateEpochLedger(() => undefined),
-})
+const onFork = (
+  s0Epoch: string | null = 's0-a',
+  installedAt = 0,
+  fork: ProveForkUniverse = freshFork,
+): RoundUniverseState => settlingForkLedger(fork, ORIGIN, s0Epoch, installedAt).universe
 
 /** A settled round whose exchange `x<i>` rode `sessions[i]`, spanning host ticks `2i+1` to `2i+2`. */
 function roundOf(
@@ -265,10 +267,12 @@ function roundOf(
 ): ForkIsolationFacts {
   const ids = sessions.map((_, i) => `x${i}`)
   return {
+    ...{ round: 1, mints: new Map(), oobMints: [] },
     fork: {
-      universe,
+      ...{ universe, boot: 'by_need' },
       scopes: ids.map((exchangeId, i) => ({
-        ...{ exchangeId, forkId: FORK, role: 'probe', session: sessions[i]! },
+        ...{ exchangeId, forkId: FORK, s0Epoch: null },
+        ...{ role: 'probe', session: sessions[i]! },
       })),
     },
     exchanges: ids.map(exchangeId => ({ exchangeId })),
@@ -351,20 +355,48 @@ describe('sealForkIsolationAttestation', () => {
   })
 
   it('refuses a round on no proof fork, an unread `S_0` and a fork that served before', () => {
-    for (const universe of [
-      { kind: 'uncommitted' },
-      { kind: 'live' },
-      { kind: 'fork_scope', dial: null },
-      { kind: 'twins_live' },
-      { kind: 'fork_spent' },
-    ] as const)
+    const { ScopeOpened, ScopeClosed, TwinsOnLive, DialedLive } = On
+    for (const [kind, ...path] of [
+      ['uncommitted'],
+      ['live', DialedLive()],
+      ['fork_scope', ScopeOpened()],
+      ['twins_live', ScopeOpened(), TwinsOnLive()],
+      ['fork_spent', ScopeOpened(), ScopeClosed()],
+    ] as const) {
+      const ledger = newSharedRoundForkLedger()
+      for (const event of path) ledger.send(event)
+      const { universe } = ledger
+      assert.equal(universe.kind, kind)
       assert.deepEqual(refusalOf(roundOf([vault()], universe)), ['not_on_proof_fork', null])
+    }
     assert.deepEqual(refusalOf(roundOf([vault()], onFork(null))), ['s0_epoch_unread', null])
-    const base = onFork()
-    assert.ok(base.kind === 'fork_settling')
-    const heap = { kind: 'db_reset_dirty_heap', heapEpoch: 1 } as const
-    const dirty = { ...base, fork: { ...base.fork, heap } }
-    assert.deepEqual(refusalOf(roundOf([vault()], dirty)), ['heap_not_clean', null])
+  })
+})
+
+describe('the seal of a template clone', () => {
+  const clone = {
+    kind: 'template_clone',
+    ...{ templateId: 'template-app-a', cloneId: FORK },
+    vmgenidUuid: '6f1c0f52-9a51-4c1e-8d43-2b7a90c4e611',
+  } as const
+  const base = roundOf([vault(), login()], onFork('s0-a', 0, { ...freshFork, entropy: clone }))
+  const refused = ['template_clone_entropy', null]
+
+  it('attests a Round 1 that needs fresh state alone', () => {
+    assert.equal(sealForkIsolationAttestation(base).kind, 'attested')
+  })
+
+  it('refuses every round that needs an independent boot', () => {
+    assert.deepEqual(refusalOf({ ...base, round: 2 }), refused)
+    const replay = { ...base, fork: { ...base.fork, boot: 'independent_only' as const } }
+    assert.deepEqual(refusalOf(replay), refused)
+    const mints = new Map([['h', { handle: 'h', kind: 'fsSentinel' as const, plaintext: 'p' }]])
+    assert.deepEqual(refusalOf({ ...base, mints }), refused)
+  })
+
+  it('still refuses a session of a sibling clone', () => {
+    const leaked = roundOf([vault(), login('fork-2')], base.fork.universe)
+    assert.deepEqual(refusalOf(leaked), ['cross_fork_session', 'x1'])
   })
 })
 
@@ -422,8 +454,8 @@ describe('a real proof round seals its fork', () => {
     })
     const script = `
       const url = '/notes/bob'
-      kovo.bind({ control: await kovo.http('bob', { method: 'GET', url }) })
-      await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) })`
+      await kovo.control(() => kovo.user('bob').fetch(url))
+      await kovo.probe(() => kovo.user('alice').fetch(url))`
     const result = await host.runProofScript({ oracle: 'cross_tenant_read', script })
     const custody = [...counters.keys()].filter(k => /_bound$|isolation_refused/.test(k)).sort()
     return { r, result, custody: custody.filter(k => k.startsWith('coding_prove.fork.')) }

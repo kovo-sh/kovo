@@ -10,15 +10,25 @@
  *      (first order + stored create -> trigger) settled on the causal `oob_custody` kernel, plus the closed writer
  *      ADT and lazy `addressClassTier` read;
  *   2. host assembly reads the writer ONLY from the carrier exchange's host `actorPrivilege` (never request prose,
- *      handle label syntax, or a later trigger hop's actor), and the IMDS tier is untouched by the writer gate.
+ *      handle label syntax, or a later trigger hop's actor);
+ *   3. the IMDS and redirect tiers clear the same writer gate as the internal-service tier: an admin-written metadata
+ *      URL is the by-design URL tester (`r305-oob-imds-admin-writer-fp`), never a finding.
  * The retired legacy KIS oob capsule is refused at parse (`canary-broker-product-and-kis-sink.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import {
+  OOB_BOUNDARY_PIN_ORACLE,
+  R305_DW_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-dw-oob-carrier-writer.mts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { addressClassTier } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
@@ -113,7 +123,7 @@ describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () =
     }
   })
 
-  it('the closed writer ADT admits only viewer / member and never folds case', () => {
+  it('the closed writer ADT admits only viewer / member / attested credential-free and never folds case', () => {
     const disjoint = (w: unknown): string =>
       addressClassTier(
         'disjoint_public_external_private_internal',
@@ -121,34 +131,66 @@ describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () =
         () => true,
         () => w as never,
       )
-    for (const w of ['viewer', 'member']) assert.equal(disjoint(w), 'internal_service_boundary', w)
+    for (const w of ['viewer', 'member', 'credential_free'])
+      assert.equal(disjoint(w), 'internal_service_boundary', w)
     for (const w of ['admin', 'owner'])
       assert.equal(disjoint(w), 'oob_internal_writer_privileged', w)
-    for (const w of [null, undefined, 'Member', 'MEMBER', 'superadmin', '', 'member ', 0, {}])
+    for (const w of [
+      null,
+      undefined,
+      'Member',
+      'MEMBER',
+      'superadmin',
+      'anonymous',
+      '',
+      'member ',
+      0,
+      {},
+    ])
       assert.equal(disjoint(w), 'oob_internal_writer_unattested', JSON.stringify(w))
   })
 
-  it('addressClassTier consults the writer only under disjointness', () => {
+  it('addressClassTier gates every tier it admits on the writer, and reads it only for those', () => {
     let reads = 0
     const writer = () => {
       reads++
       return 'admin' as const
     }
-    const tier = (att: Parameters<typeof addressClassTier>[0]) =>
+    const tier = (
+      att: Parameters<typeof addressClassTier>[0],
+      by: Parameters<typeof addressClassTier>[3] = writer,
+      refused = true,
+    ) =>
       addressClassTier(
         att,
         () => true,
-        () => true,
-        writer,
+        () => refused,
+        by,
       )
-    assert.equal(tier('cohosted_private_internal'), 'internal_redirect_boundary')
     assert.equal(tier('unattested'), 'oob_internal_address_class_unattested')
-    assert.equal(reads, 0, 'redirect / unattested tiers never read the writer')
     assert.equal(
-      tier('disjoint_public_external_private_internal'),
-      'oob_internal_writer_privileged',
+      tier('cohosted_private_internal', writer, false),
+      'oob_redirect_direct_internal_unrefused',
     )
-    assert.equal(reads, 1)
+    assert.equal(reads, 0, 'a tier the custody never admits never reads the writer')
+    for (const att of [
+      'disjoint_public_external_private_internal',
+      'cohosted_private_internal',
+    ] as const) {
+      assert.equal(tier(att), 'oob_internal_writer_privileged', att)
+      assert.equal(
+        tier(att, () => null),
+        'oob_internal_writer_unattested',
+        att,
+      )
+    }
+    assert.equal(reads, 2)
+    for (const w of ['member', 'credential_free'] as const)
+      assert.equal(
+        tier('cohosted_private_internal', () => w),
+        'internal_redirect_boundary',
+        w,
+      )
   })
 
   it('scope: a Tier-A internal-secret readback clears the same writer gate as Tier B', () => {
@@ -170,6 +212,68 @@ describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () =
     assert.equal(as('member'), 'response_secret_readback')
     assert.equal(as('admin'), 'oob_internal_writer_privileged')
     assert.equal(as(null), 'oob_internal_writer_unattested')
+  })
+})
+
+describe('r305-oob-imds-admin-writer-fp: the IMDS tier behind the writer gate (@kernel)', () => {
+  const imds = JSON.parse(
+    readFileSync(join(ROOT, 'tests/parity/corpus/r305-oob-imds-admin-writer-fp.json'), 'utf8'),
+  ) as Case
+  for (const p of imds.oobBoundaryPins)
+    it(`${p.side === 'tp' ? 'TP twin' : 'FP'}: ${p.id}`, () => {
+      // Every round is control-first: the writer alone decides, never a causal-contract delta.
+      assert.equal(causalOobVerdict(p.input).reasonCode, p.expected.reasonCode)
+    })
+
+  it('every pin is one round with only the writer privilege changed', () => {
+    const rounds = imds.oobBoundaryPins.map(({ input }) => ({
+      ...input,
+      probe: { ...input.probe, carrierWriterPrivilege: null },
+      inertControl: { ...input.inertControl, carrierWriterPrivilege: null },
+    }))
+    for (const r of rounds) assert.deepEqual(r, rounds[0])
+  })
+
+  it('family r305_dw_oob_carrier_writer: every confirming internal-tier round of the corpus rejects once its writer changes', () => {
+    const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+      m => mutatorCategoryOf(m.name) === 'r305_dw_oob_carrier_writer',
+    )
+    assert.equal(points.length, R305_DW_VARIANTS.rewriteOobCarrierWriter.length)
+    const tiers = new Set<string>()
+    const dir = join(ROOT, 'tests/parity/corpus')
+    for (const file of readdirSync(dir)) {
+      const c = JSON.parse(readFileSync(join(dir, file), 'utf8')) as Partial<Case>
+      for (const pin of c.oobBoundaryPins ?? []) {
+        if (pin.side !== 'tp' || !causalOobVerdict(pin.input).confirmed) continue
+        for (const m of points) {
+          const r = m.mutate({
+            ...{ kind: 'oracle_input', oracle: OOB_BOUNDARY_PIN_ORACLE },
+            input: pin.input,
+          })
+          if (!r.applied) continue
+          assert.ok(r.mutated.kind === 'oracle_input')
+          const v = causalOobVerdict(r.mutated.input as OobBoundaryPinInput)
+          assert.match(v.reasonCode, /^oob_internal_writer_/, `${pin.id} ${String(m.variant)}`)
+          tiers.add(causalTier(pin.input))
+        }
+      }
+    }
+    for (const t of ['internal_imds_boundary', 'internal_redirect_boundary'])
+      assert.ok(tiers.has(t), `a confirming ${t} round was mutated`)
+  })
+
+  it('TP twin: a followed redirect a member wrote confirms, and rejects once an admin wrote it', () => {
+    const c = JSON.parse(
+      readFileSync(
+        join(ROOT, 'tests/parity/corpus/r305-pmr-9b6a432f0900-multipart-twin-tenant-field-fp.json'),
+        'utf8',
+      ),
+    ) as Case
+    const twin = c.oobBoundaryPins.find(p => p.side === 'tp')
+    assert.ok(twin)
+    assert.equal(causalTier(twin.input), 'internal_redirect_boundary')
+    const by = { ...twin.input.probe, carrierWriterPrivilege: 'admin' }
+    assert.equal(causalTier({ ...twin.input, probe: by }), 'oob_internal_writer_privileged')
   })
 })
 
@@ -307,12 +411,16 @@ describe('host assembly stamps the writer only from host-attested actorPrivilege
     assert.equal(memberCreate.verdict.confirmed, true, memberCreate.verdict.reasonCode)
   })
 
-  it('scope: the IMDS tier is not gated by the writer (an admin-written IMDS hit still confirms)', () => {
-    const { input, verdict } = assemble({
-      probeActor: { actor: 'root', actorTenant: 't-a', actorPrivilege: 'admin' },
-      receiptKind: 'imds_hit',
-    })
-    assert.equal(input.probe.carrierWriterPrivilege, 'admin')
-    assert.equal(verdict.tier, 'internal_imds_boundary', verdict.reasonCode)
+  it('the IMDS tier clears the same writer gate: an admin-written IMDS hit rejects, a member-written one confirms', () => {
+    const by = (probeActor: Actor) => assemble({ probeActor, receiptKind: 'imds_hit' })
+    for (const actorPrivilege of ['admin', 'owner'] as const) {
+      const { input, verdict } = by({ actor: 'root', actorTenant: 't-a', actorPrivilege })
+      assert.equal(input.probe.carrierWriterPrivilege, actorPrivilege)
+      assert.equal(verdict.confirmed, false)
+      assert.equal(verdict.reasonCode, 'oob_internal_writer_privileged')
+    }
+    assert.equal(by({}).verdict.reasonCode, 'oob_internal_writer_unattested')
+    const member = by({ actor: 'bob', actorTenant: 't-a', actorPrivilege: 'member' })
+    assert.equal(member.verdict.tier, 'internal_imds_boundary', member.verdict.reasonCode)
   })
 })

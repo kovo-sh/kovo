@@ -6,10 +6,9 @@
   "description": "First-sight numeral polarity vs. the DJ-K2 own-record liveness veto (`support/first-sight.ts`, `support/object-binding-scope.ts` liveOwnRead): victim-minted small-int FK 42 with a refused unissued-id control; the prober read of /api/teams/42 is answered 401 and a LATER 2xx read of the prober's own team 17 exists, BUT before the denial the prober's read of its OTHER own team 5 was ALSO answered 401: the session refused the prober's own record, so the 401 on 42 may be a dead session. Team 5's create response carries a zero-padded timestamp field equal to its id; reading that padded field as a numeral sighting turns team 5's first sight from observer_owns_mint into a multi-slot collision, which silently drops it from the prober-own set and with it the own-record 401 veto. A veto-polarity broadening must never shrink a veto-side set. mintedIntReplay: as recorded it MUST reject (baseline_id_invalid / small_int_fk_unproven); the 1-change twin dropping the own-record 401 confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bola",

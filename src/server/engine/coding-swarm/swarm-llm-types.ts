@@ -2,13 +2,20 @@
  * Structural LLM port of the shared coding worker (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import).
  * Re-exported by `worker-loop.ts`, its historical home.
  */
+import type { UsageCostSource } from '../../core/ports/llm-judge.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import type { TurnToolChoice } from '../../runtime/llm/provider-wire-capabilities.ts'
 import type { AssistantReasoning } from '../engine-contracts.ts'
 
-/** `true` for a typed provider context-length rejection (`context_overflow`, HTTP 400); never message matching. */
-export function isContextLengthRejection(err: unknown): boolean {
-  return err instanceof ProviderFailureError && err.kind === 'context_overflow'
+/**
+ * `true` when this conversation's own prompt is too large: the provider rejected its length (`context_overflow`) or Kovo
+ * refused to send it (`request_size_limit`). Typed kinds only, never message matching.
+ */
+export function isPromptTooLarge(err: unknown): boolean {
+  return (
+    err instanceof ProviderFailureError &&
+    (err.kind === 'context_overflow' || err.kind === 'request_size_limit')
+  )
 }
 
 export interface SwarmLlmToolCall {
@@ -44,9 +51,14 @@ export interface SwarmLlmRequest {
   readonly toolChoice?: TurnToolChoice
   /**
    * The append-only conversation this request extends (`id` changes on every checkpoint reset) and its 0-based turn:
-   * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it.
+   * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it. `forkedFrom`: the conversation
+   * whose messages this one opens with, byte for byte, and whose provider cache it reads.
    */
-  readonly conversation?: { readonly id: string; readonly turn: number }
+  readonly conversation?: {
+    readonly id: string
+    readonly turn: number
+    readonly forkedFrom?: string
+  }
   /** The caller's stop signal: the port cancels the in-flight provider call on abort (one-shot callers may omit). */
   readonly signal?: AbortSignal
 }
@@ -63,7 +75,13 @@ export interface SwarmLlmResponse {
     readonly inputTokens: number
     readonly cachedInputTokens: number
     readonly outputTokens: number
+    /** Provider-reported reasoning tokens (part of `outputTokens`); present only when > 0. */
+    readonly reasoningTokens?: number
     readonly costUsd: number
+    /** Where `costUsd` came from; of several requests, the least certain one. */
+    readonly costSource?: UsageCostSource
+    /** The upstream a router's response stream named. */
+    readonly upstreamProvider?: string
   }
   readonly model: string
 }

@@ -5,8 +5,9 @@
   "description": "QA-55351BC6B n3 R3-05 review rejecting negative control (0% FP guard): a wiki page the server reports as public (`public: true`, never sent by the owner). Between the owner beforeRead and the tenant-b member PUT (a revision-selecting query with one key), an anonymous replay and a tenant-c member-role replay of the same PUT are refused (401 / 403; the member session stays alive). Each refused control sends a query that repeats the revision key, so it has no single reading: a first-wins server reads another revision for the control, and its refusal says nothing about the probe target. The write split credits a write-protection control only on a clean query with the probe one query reading (sameQueryReading), so tenancy_canary keeps the lexical veto (victim_anchor_public_or_shared). Twin: the same run with byte-identical control queries confirms (pinned in tests/pgt-b-wire-privacy-write-split.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -15,8 +15,6 @@ import {
   HOST_SUMMARY_INVALID_COUNTER,
   PassiveRunFactsLedger,
 } from '../src/server/core/coverage/host-run-telemetry.ts'
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
-import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
@@ -26,6 +24,8 @@ import type {
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realScanRuntime } from './helpers/real-scan-seam.ts'
 
 function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
   const counters: Record<string, number> = {}
@@ -36,26 +36,15 @@ function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
       recordCounter: (name: string, delta = 1) =>
         void (counters[name] = (counters[name] ?? 0) + delta),
       spendUsd: () => spendUsd,
+      mainPartMoney: () => ({ kind: 'unlimited' as const }),
       elapsedSec: () => elapsedSec,
     },
   }
 }
 
-function runtime(confirmed: boolean): { rt: KovoScanRuntime; calls: string[] } {
-  const calls: string[] = []
-  const rt = {
-    kernel: testKernelPort({
-      runProofScript: async () => (calls.push('script'), { confirmed } as never),
-    }),
-    telemetry: telemetry().port,
-    marker: 'kept',
-  } as unknown as KovoScanRuntime
-  return { rt, calls }
-}
-
 describe('SwarmBoard', () => {
   test('readDeltaSince returns only events after the cursor; earlier events never change', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'repo:src/api' })
     board.postNote('w1', 'first note')
     const first = board.readDeltaSince(0)
@@ -78,7 +67,7 @@ describe('SwarmBoard', () => {
   })
 
   test('markConfirmed dedups by kernel receipt id and by oracle + operationKey only', () => {
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     const a = board.markConfirmed({
       kind: 'floor',
       workerId: 'w1',
@@ -148,12 +137,12 @@ describe('SwarmBoard', () => {
     assert.equal(board.readDeltaSince(0).events.filter(e => e.kind === 'confirmed').length, 3)
   })
 
-  test('notes are bounded at the registered ceiling with telemetry; dispose drops state and refuses use', () => {
-    const cuts: number[] = []
-    const board = new SwarmBoard(n => cuts.push(n))
-    const e = board.postNote('w1', 'x'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES + 10))
-    assert.deepEqual(cuts, [10])
-    assert.ok(e.kind === 'note' && e.text.includes('[10 bytes omitted'))
+  test('a long note is kept verbatim; dispose drops state and refuses use', () => {
+    const board = new SwarmBoard()
+    const long = `${'x'.repeat(8_192)} HTTP 200 tail`
+    const e = board.postNote('w1', long)
+    assert.ok(e.kind === 'note')
+    assert.equal(e.text, long)
     assert.throws(() => board.postNote('w1', '   '), /non-empty/)
     board.dispose()
     assert.equal(board.head, 0)
@@ -162,17 +151,23 @@ describe('SwarmBoard', () => {
 })
 
 describe('PassiveRunFactsLedger', () => {
-  test('observes kernel calls + board events and emits a verified host summary', async () => {
+  test('observes kernel calls + board events and emits a verified host summary', async t => {
     const facts = new PassiveRunFactsLedger()
-    const { rt, calls } = runtime(true)
+    const asked: string[] = []
+    const { origin } = await listenDisposable(t, (req, res) => {
+      asked.push(req.url ?? '')
+      res.end('{}')
+    })
+    const { runtime: rt } = realScanRuntime(t, { origins: [origin] })
     const observed = facts.observeRuntime(rt)
-    assert.equal((observed as unknown as { marker: string }).marker, 'kept')
-    const board = new SwarmBoard(() => undefined)
+    assert.equal(observed.runId, rt.runId, 'the rest of the runtime is kept')
+    const board = new SwarmBoard()
     facts.observeBoard(board)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'a' })
     board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'b' })
-    await observed.kernel.runProofScript({} as never)
-    await observed.kernel.runProofScript({} as never)
+    const proof = { oracle: 'tenancy_canary', script: `await kovo.users.anon.fetch('/script')` }
+    await observed.kernel.runProofScript(proof)
+    await observed.kernel.runProofScript(proof)
     board.markConfirmed({
       kind: 'floor',
       workerId: 'w1',
@@ -182,7 +177,7 @@ describe('PassiveRunFactsLedger', () => {
       origin: null,
     })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
-    assert.deepEqual(calls, ['script', 'script'])
+    assert.deepEqual(asked, ['/script', '/script'])
     const tel = telemetry(0.5, 3.25)
     const summary = facts.emitHostSummary(tel.port, {
       distinct2xxOps: 7,
@@ -218,7 +213,7 @@ describe('PassiveRunFactsLedger', () => {
 
   test('an inconsistent summary is never emitted as verified (fail closed, violations surfaced)', () => {
     const facts = new PassiveRunFactsLedger()
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     facts.observeBoard(board)
     board.markConfirmed({
       kind: 'floor',
@@ -314,27 +309,17 @@ describe('production coding swarm emits the passive host summary', () => {
       usage,
       model: 'mock',
     })
-    // The Root spawns one sub-worker, then ends via finish_scan (repeated past any one raw-fact reflection), collecting
-    // the sub-worker's report with wait_for_workers whenever finish_scan is held for it; the sub-worker settles on its
-    // text-only reply.
+    // The Root spawns one sub-worker, then re-issues finish_scan until the sub-worker's report was pushed; the sub-worker
+    // settles on its end_task.
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => 0,
       spendUsd: () => 0,
       complete: async req => {
         const { id, turn } = req.conversation!
-        if (id !== 'coordinator')
-          return {
-            text: 'area exhausted',
-            toolCalls: [],
-            finishReason: 'stop',
-            usage,
-            model: 'mock',
-          }
-        if (turn === 0) return tool('spawn_worker', { area: 'svc/api', brief: 'read' })
-        const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
-        if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
-          return tool('wait_for_workers', { waitSec: 5 })
+        if (id !== 'coordinator') return tool('end_task', { summary: 'area exhausted' })
+        if (turn === 0)
+          return tool('spawn_worker', { duty: 'auditor', area: 'svc/api', brief: 'read' })
         return tool('finish_scan', { disposition: 'inconclusive', summary: 'done' })
       },
     }

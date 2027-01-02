@@ -6,8 +6,7 @@
   "description": "R3-05 K5 review pin for the pruneCalibrated fix (intra_tenant_rbac_bfla, whitebox_guard read): the shared calibration pair on the member-entitled document 78 (owner and member exact-request reads, never written) is a JSON array of scalars whose length differs by caller, so jsonDiffPaths records the root and D_cal = [[]] (the whole rendering is caller-dependent). On document 77 the member's probe is a scalar array that differs from the owner's read only by length, so every diff path lies in D_cal. A calibrated root must prune to nothing (undefined), never leak its scalar elements back as substantive residue: nothing is attributable outside D_cal, so the probe rejects as read_only_response_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-premise-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -7,17 +7,18 @@
  *     install ids, workspace data, or version headers are sent.
  *   - Strict 3s abort timeout, bounded response body, results cached in memory for 6h (failures for
  *     30m) and in-flight requests deduplicated, so the UI never hammers GitHub or stalls a page load.
- *   - Never self-updates. The UI only shows copyable host-side commands (`npx @kovo-sh/cli@latest
- *     upgrade` / `docker compose up -d --pull always`).
+ *   - Never self-updates. The UI only shows one copyable host-side command (`kovo upgrade`, or
+ *     `KOVO_VERSION=<vX.Y.Z> docker compose up -d`).
  *   - Dialed only through the canonical `EgressGateway` (`egressFetch`): public-address-only DNS
  *     pinning, no redirects, bounded body + timeout. No raw `fetch` outside the gateway.
- *   - Opt-out: `KOVO_DISABLE_UPDATE_CHECK=1` or `KOVO_OFFLINE=1`. Disabled under tests
+ *   - Opt-out: `KOVO_DISABLE_UPDATE_CHECK=1` or `KOVO_OFFLINE` on. Disabled under tests
  *     (`NODE_ENV=test`, `node --test` child or `--test-isolation=none` batch) unless a `fetchImpl`
  *     is injected.
  *   - Release-notes URLs are derived from the validated semver tag, never taken from the network.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isPrivacySwitchOn } from '../../domain/env-switch.ts'
 import { egressFetch } from '../boundary/egress/gateway.ts'
 
 export const UPDATE_CHECK_URL = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
@@ -33,6 +34,8 @@ export interface KovoUpdateStatus {
   /** Latest published (non-prerelease) version without the `v` prefix, or null when unknown. */
   latestVersion: string | null
   updateAvailable: boolean
+  /** What started this server, so the UI shows the one update command that fits. */
+  install: 'cli' | 'compose'
   /** `https://github.com/kovo-sh/kovo/releases/tag/v<latest>` (derived locally, never from the response). */
   releaseUrl: string | null
   publishedAt: string | null
@@ -160,6 +163,14 @@ export function getCurrentKovoVersion(env: NodeJS.ProcessEnv = process.env): str
   return readPackageVersion(join(root, 'packages', 'cli', 'package.json')) ?? readPackageVersion(join(root, 'package.json'))
 }
 
+/**
+ * `docker-compose.yml` alone runs the worker image tagged `latest`; the Kovo CLI always passes the tag it pins. A Compose
+ * stack whose user pinned `KOVO_VERSION` looks like the CLI's.
+ */
+export function kovoInstallKind(env: NodeJS.ProcessEnv): KovoUpdateStatus['install'] {
+  return (env.KOVO_WORKER_IMAGE ?? '').trim().endsWith(':latest') ? 'compose' : 'cli'
+}
+
 // --- Cached check ---------------------------------------------------------------------------------
 
 interface LatestRelease {
@@ -198,7 +209,7 @@ function isTestEnv(env: NodeJS.ProcessEnv, execArgv: readonly string[] = process
 
 function disabledReason(env: NodeJS.ProcessEnv, injected: boolean): string | null {
   if (env.KOVO_DISABLE_UPDATE_CHECK === '1') return 'opt_out'
-  if (env.KOVO_OFFLINE === '1') return 'offline_mode'
+  if (isPrivacySwitchOn(env.KOVO_OFFLINE)) return 'offline_mode'
   if (!injected && isTestEnv(env)) return 'test_env'
   return null
 }
@@ -242,20 +253,30 @@ async function fetchLatestRelease(fetchImpl: FetchLike, timeoutMs: number): Prom
   }
 }
 
-function toStatus(currentVersion: string | null, release: LatestRelease): KovoUpdateStatus {
+function toStatus(currentVersion: string | null, release: LatestRelease, env: NodeJS.ProcessEnv): KovoUpdateStatus {
   const cmp = currentVersion && release.latestVersion ? compareSemver(release.latestVersion, currentVersion) : null
   return {
     currentVersion,
     latestVersion: release.latestVersion,
     updateAvailable: cmp === 1,
+    install: kovoInstallKind(env),
     releaseUrl: release.releaseUrl,
     publishedAt: release.publishedAt,
     ...(release.error ? { error: release.error } : {}),
   }
 }
 
-function disabledStatus(currentVersion: string | null, reason: string): KovoUpdateStatus {
-  return { currentVersion, latestVersion: null, updateAvailable: false, releaseUrl: null, publishedAt: null, disabled: true, error: reason }
+function disabledStatus(currentVersion: string | null, reason: string, env: NodeJS.ProcessEnv): KovoUpdateStatus {
+  return {
+    currentVersion,
+    latestVersion: null,
+    updateAvailable: false,
+    install: kovoInstallKind(env),
+    releaseUrl: null,
+    publishedAt: null,
+    disabled: true,
+    error: reason,
+  }
 }
 
 /** Canonical outbound path: public GitHub API only, via `EgressGateway` (DNS-pinned, SSRF-checked, no redirects). */
@@ -292,9 +313,9 @@ export async function checkForKovoUpdate(opts: CheckForKovoUpdateOptions = {}): 
   const store = opts.store ?? processStore
   const currentVersion = opts.currentVersion !== undefined ? usableVersion(opts.currentVersion) : getCurrentKovoVersion(env)
   const reason = disabledReason(env, Boolean(opts.fetchImpl))
-  if (reason) return disabledStatus(currentVersion, reason)
-  if (!opts.force && store.entry && store.entry.expiresAt > now()) return toStatus(currentVersion, store.entry.release)
-  return toStatus(currentVersion, await refresh(opts, store, now))
+  if (reason) return disabledStatus(currentVersion, reason, env)
+  if (!opts.force && store.entry && store.entry.expiresAt > now()) return toStatus(currentVersion, store.entry.release, env)
+  return toStatus(currentVersion, await refresh(opts, store, now), env)
 }
 
 /**
@@ -307,10 +328,10 @@ export function peekKovoUpdateStatus(opts: CheckForKovoUpdateOptions = {}): Kovo
   const store = opts.store ?? processStore
   const currentVersion = opts.currentVersion !== undefined ? usableVersion(opts.currentVersion) : getCurrentKovoVersion(env)
   const reason = disabledReason(env, Boolean(opts.fetchImpl))
-  if (reason) return disabledStatus(currentVersion, reason)
+  if (reason) return disabledStatus(currentVersion, reason, env)
   // Unknown running version (dev build): nothing to compare, so never touch the network.
   if (!currentVersion) return null
-  if (store.entry && store.entry.expiresAt > now()) return toStatus(currentVersion, store.entry.release)
+  if (store.entry && store.entry.expiresAt > now()) return toStatus(currentVersion, store.entry.release, env)
   void checkForKovoUpdate({ ...opts, currentVersion, store, force: true }).catch(() => {})
-  return store.entry ? toStatus(currentVersion, store.entry.release) : null
+  return store.entry ? toStatus(currentVersion, store.entry.release, env) : null
 }

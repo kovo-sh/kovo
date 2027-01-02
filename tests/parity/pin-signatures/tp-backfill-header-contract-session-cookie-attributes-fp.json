@@ -1,4 +1,4 @@
 {
   "id": "tp-backfill-header-contract-session-cookie-attributes-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/csrf_bypass_csrf_cookie_samesite_blocks_cross_site"
 }

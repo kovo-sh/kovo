@@ -5,10 +5,7 @@
   "description": "DJ-SDR S2 rejecting clean twin of the soft-200 global TP: the export refusal pair is absent, so the refusal page recurs on one operation only (an unproven soft pair). No soft-200 separating pair is admitted and the wire order stays silent (`uncalibrated_opaque_capability`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

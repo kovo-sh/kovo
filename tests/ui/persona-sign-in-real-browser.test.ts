@@ -3,11 +3,13 @@
  * Chromium launcher and the form-login egress proxy) against local fixture pages (`tests/fixtures/sign-in-pages/`),
  * each one structural shape of a real auth widget: hidden submit decoys before the visible control, an untyped submit
  * button, a late-rendered form, an identifier → password → one-time-code flow, an Enter-only form, a sign-in API that
- * answers 403 with a JSON error envelope, a form that never renders and a submit control a click cannot reach.
+ * answers 403 with a JSON error envelope, a form that never renders, a submit control that never holds still and one that
+ * another element covers.
  * Fake locators cannot catch a driver assumption about how a real page renders; this suite runs the real thing.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { existsSync, readFileSync } from 'node:fs'
@@ -17,16 +19,12 @@ import { join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
-import {
-  PersonaAuthError,
-  PersonaAuthManager,
-} from '../../src/server/boundary/auth/persona-auth.ts'
-import {
-  CLOSE_AFTER_SIGN_IN,
-  PersonaRateLimitedError,
-} from '../../src/server/boundary/auth/persona-auth-types.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 const PAGES = resolve(import.meta.dirname, '../fixtures/sign-in-pages')
 const EMAIL = 'ada@app-a.test'
@@ -126,16 +124,18 @@ async function signInLab(): Promise<{ origin: string; close: () => Promise<void>
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 
 const SIGN_IN: PersonaSignIn = {
   idpOrigins: [],
   assetOrigins: [],
+  listedOrigins: [],
   emailCode: { kind: 'vendor_test_code', code: CODE },
   vendorRoutes: { kind: 'none' },
   publicHeaders: [],
+  gateway: { kind: 'none' },
 }
 
 let lab: { origin: string; close: () => Promise<void> } | null = null
@@ -171,32 +171,36 @@ async function signIn(page: string) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  return await runSignInPair(
-    manager.deps(),
-    {
-      persona,
-      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
-      email: EMAIL,
-      password: PASSWORD,
-      targetOrigin: origin,
-      plaintext: 'local_lab',
-      signIn: SIGN_IN,
-      afterSignIn: CLOSE_AFTER_SIGN_IN,
-      signal: undefined,
-      tenantId: null,
-      persist: false,
-      peerCredentials: () => new Set(),
-    },
-    { kind: 'no_run' },
+  return succeeded(
+    await runSignInPair(
+      manager.deps(),
+      {
+        persona,
+        config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
+        email: EMAIL,
+        password: PASSWORD,
+        targetOrigin: origin,
+        plaintext: 'local_lab',
+        signIn: SIGN_IN,
+        afterSignIn: CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signal: undefined,
+        tenantId: null,
+        persist: false,
+        peerCredentials: () => new Set(),
+      },
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
 }
 
-async function signInFailure(page: string): Promise<PersonaAuthError> {
+async function signInFailure(page: string): Promise<SignInFailed> {
   const error = await signIn(page).then(
     () => assert.fail(`${page} must not sign in`),
     (e: unknown) => e,
   )
-  assert.ok(error instanceof PersonaAuthError, `a PersonaAuthError, got ${String(error)}`)
+  assert.ok(error instanceof SignInFailed, `a SignInFailed, got ${String(error)}`)
   assert.ok(error.observation, 'every sign-in failure carries what the browser saw')
   assert.doesNotMatch(JSON.stringify(error.observation), new RegExp(PASSWORD))
   return error
@@ -235,7 +239,7 @@ test('a page with no submit control at all signs in by Enter in the last filled 
 test("the sign-in API's 403 JSON error is recorded with its status, codes and message, secret-free", async t => {
   if (chromiumMissing) return t.skip(chromiumMissing)
   const error = await signInFailure('provider-refusal.html')
-  assert.equal(error.code, 'INVALID_CREDENTIALS')
+  assert.equal(error.kind, 'credentials_refused')
   assert.equal(error.observation?.step, 'completion')
   assert.deepEqual(error.observation?.errorResponses, [
     {
@@ -253,8 +257,7 @@ for (const page of ['rate-limited.html', 'rate-limited-csrf.html']) {
   test(`a throttled email check on ${page} is rate limiting with the wait asked for, never bad credentials`, async t => {
     if (chromiumMissing) return t.skip(chromiumMissing)
     const error = await signInFailure(page)
-    assert.ok(error instanceof PersonaRateLimitedError, String(error))
-    assert.equal(error.code, 'RATE_LIMITED')
+    assert.equal(error.kind, 'rate_limited')
     assert.equal(error.retryAfterSec, 42)
     assert.match(
       error.message,
@@ -267,23 +270,44 @@ for (const page of ['rate-limited.html', 'rate-limited-csrf.html']) {
 test('a form that never renders fails opening the sign-in page with what the browser saw', async t => {
   if (chromiumMissing) return t.skip(chromiumMissing)
   const error = await signInFailure('never-renders.html')
-  assert.equal(error.code, 'AUTH_FAILED')
+  assert.equal(error.kind, 'not_completed')
   assert.deepEqual(error.observation, {
     step: 'open_sign_in',
     url: `${lab!.origin}/never-renders.html`,
     httpStatus: 200,
+    pageLoad: 'finished',
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
+    forms: null,
+    cause: { kind: 'no_form', scriptHosts: [] },
   })
 })
 
 test('a browser error (a click that times out) keeps the observation at the step it happened on', async t => {
   if (chromiumMissing) return t.skip(chromiumMissing)
-  const error = await signInFailure('covered-submit.html')
-  assert.equal(error.code, 'AUTH_FAILED')
+  const error = await signInFailure('moving-submit.html')
+  assert.equal(error.kind, 'not_completed')
   assert.match(error.message, /failed at step password .*Timeout/s)
+  assert.equal(error.observation?.step, 'password')
+  assert.deepEqual(error.observation?.inputs, {
+    identifier: true,
+    password: true,
+    oneTimeCode: false,
+    ssoLink: false,
+  })
+})
+
+test('a submit control under another element names that element at the step it happened on', async t => {
+  if (chromiumMissing) return t.skip(chromiumMissing)
+  const error = await signInFailure('covered-submit.html')
+  assert.equal(error.kind, 'not_completed')
+  assert.match(
+    error.message,
+    /^Kovo could not submit the sign-in form.* takes the click: <div> lies over/,
+  )
   assert.equal(error.observation?.step, 'password')
   assert.deepEqual(error.observation?.inputs, {
     identifier: true,

@@ -1,17 +1,20 @@
 /**
  * Request-broker base layer: all broker state (fields + constructor) and its per-run disposal, kill-switch
- * binding, load-event telemetry, persona-scope diagnostics, and the per-run secret registry that feeds redaction.
+ * binding and persona-scope diagnostics. The per-run secret registry that feeds redaction lives in
+ * `broker-redaction-registry.ts`, load-event publication and denial-audit scrubbing in `broker-load-audit.ts`.
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { CredentialPlaces } from '../auth/credential-place.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isOk, ok } from '../../core/fx/result.ts'
+import { tryRecordEvent } from '../../core/fx/try-store.ts'
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { ForkLoginLatches } from '../auth/fork-session-contracts.ts'
+import { ForkLoginLatches, type CloneLineage } from '../auth/fork-session-contracts.ts'
 import { S0SessionVault } from '../auth/s0-session-vault.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
-import { personaSecrets } from '../custody/vault.ts'
 import {
   CANONICAL_LOGIN,
   forkSessionKey,
@@ -20,9 +23,9 @@ import {
   resolveIsolatedSessionKey,
   type RoundPersonaLoginOutcome,
 } from '../../broker-session-isolation.ts'
-import { type NamedSecret, redact } from '../../redact.ts'
+import type { NamedSecret } from '../../redact.ts'
+import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import { resolveRunSafetyBudgets } from '../../run-safety-budgets.ts'
-import type { AggregateBucketKind, TargetClass } from '../../target-load-policy.ts'
 import {
   type AdmissionDecision,
   defaultRequestAdmissionEngine,
@@ -38,12 +41,18 @@ import { createTransportRegistry } from './pipeline.ts'
 import type { TransportRegistry } from './spi.ts'
 import { createH1Transport } from './transports/h1.ts'
 import { createWsTransport } from './transports/ws.ts'
-import { notePersonaCookieJar, type PersonaCookieLedger } from '../identity/cookie-ablation.ts'
+import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
-import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
-import { brokerLoadEventFeed } from './run-keyed-feed.ts'
+import { publishBrokerLoadEvent, scrubbedDenialMeta } from './broker-load-audit.ts'
 import {
-  type AggregateRateBucket,
+  isMutatingMethod,
+  type JarSecretBindOptions,
+  RunRedactionRegistry,
+} from './broker-redaction-registry.ts'
+import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
+import { cloneDrawnOn, noteSiblingCloneCollision } from './broker-fork-session.ts'
+import { PersonaSessionOwners } from './persona-session-owners.ts'
+import {
   type BrokerAuditMeta,
   type BrokerHttpRequest,
   type BrokerLoadEvent,
@@ -51,12 +60,12 @@ import {
   HARD_MAX_REDACTED_SECRETS_PER_RUN,
   normalizeRunKey,
   type OriginHealth,
-  RedactionCapacityError,
   type RouteHealth,
 } from './broker-types.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import type { WebsocketTransport } from './broker-ws.ts'
 import { BrokerWireAuthCustody } from './wire-auth-atoms.ts'
+import { AppShippedValues } from './app-shipped-values.ts'
 import { RedeemedTokenAllowlist } from './broker-redeemed-tokens.ts'
 import {
   RetiredCredentialDigests,
@@ -82,9 +91,6 @@ export abstract class BrokerRecordingBase {
   abstract purgeSessionJars(
     ...args: Parameters<RequestBroker['purgeSessionJars']>
   ): ReturnType<RequestBroker['purgeSessionJars']>
-  protected abstract disposeAggregateBuckets(
-    ...args: Parameters<RequestBroker['disposeAggregateBuckets']>
-  ): ReturnType<RequestBroker['disposeAggregateBuckets']>
   protected abstract resolveScopeRunKey(
     ...args: Parameters<RequestBroker['resolveScopeRunKey']>
   ): ReturnType<RequestBroker['resolveScopeRunKey']>
@@ -92,41 +98,14 @@ export abstract class BrokerRecordingBase {
   protected readonly options: BrokerOptions
   readonly runtime: HostRuntime
   protected readonly origins = new Map<string, OriginHealth>()
-  protected readonly aggregateBuckets: Record<
-    AggregateBucketKind,
-    Map<string, AggregateRateBucket>
-  > = {
-    apex: new Map(),
-    ip: new Map(),
-  }
-  protected readonly activeAggregateKeysByRun = new Map<
-    string,
-    Map<AggregateBucketKind, Set<string>>
-  >()
-  protected readonly lastAggregateWaitEventAt = new Map<string, number>()
   protected readonly routeCircuits = new Map<string, RouteHealth>()
   protected readonly sessionJars = new Map<string, SessionJar>()
-  /** Per-run persona-scope mismatch diagnostics (cleared cleanly on `disposeRun`). */
-  private readonly personaScopeMismatchesByRun = new Map<
-    string,
-    Array<{ origin: string; expected: string; observed: string; source: string }>
-  >()
+  /** The persona-scope mismatches each run has reported (cleared on `disposeRun`). */
   private readonly personaScopeMismatchKeysByRun = new Map<string, Set<string>>()
-  /** Per-run behavioral identity-cookie ledger (origin → persona → value digests; first presenter owns a session). */
-  protected readonly personaSessionOwnersByRun = new Map<string, PersonaCookieLedger>()
-  /** Per-run fail-closed redaction registries (never evict live-run secrets; cleared on `disposeRun`). */
-  private readonly redactedSecretsByRun = new Map<string, Map<string, NamedSecret>>()
-  /** Per-run lifecycle reference counts (`jarRefs` + `pinned`) for registered redaction secrets. */
-  protected readonly redactedSecretRefsByRun = new Map<
-    string,
-    Map<string, { jarRefs: number; pinned: boolean }>
-  >()
-  /** Per-run one-shot high-watermark (>=80%) capacity warning tracker. */
-  private readonly redactionCapacityWarnedByRun = new Set<string>()
-  /** Per-run flag set if a post-send mutating response overflowed capacity; forces pre-send fail-closed until headroom returns. */
-  private readonly redactionCapacitySaturatedByRun = new Set<string>()
-  /** Resolved per-run redaction secret cap from `RunSafetyBudgets`. */
-  private readonly resolvedMaxRedactedSecretsPerRun: number
+  /** Per-run behavioral identity-cookie ledgers (value digests; the first presenter owns a session). */
+  protected readonly personaSessionOwnersByRun = new Map<string, PersonaSessionOwners>()
+  /** Per-run fail-closed redaction registry: secrets, references, jar slots, capacity (cleared on `disposeRun`). */
+  private readonly redaction: RunRedactionRegistry
   protected readonly seenGcbTokens = new Map<string, { probeClass: string; verifyUsed: boolean }>()
   /** Q4: Run-scoped SHA-256 digests of signed/opaque tokens observed in non-privileged in-scope responses (never raw tokens). */
   protected readonly ephemeralTokenDigestsByRun = new Map<
@@ -145,16 +124,22 @@ export abstract class BrokerRecordingBase {
   protected mintIsolatedSessionHandler?: BrokerOptions['mintIsolatedSession']
   protected readonly isolatedSessions = new IsolatedSessionCache()
   /** Logins minted inside lab forks (`forkSessionKey`): their own table, so none ever evicts a live login. */
-  protected readonly forkSessions = new IsolatedSessionCache()
+  protected readonly forkSessions = new IsolatedSessionCache(runId =>
+    noteSiblingCloneCollision(this.options.storage, runId),
+  )
   protected readonly forkLogins = new ForkLoginLatches()
   /** Each run's persona credentials as its first hop found them. */
   protected readonly s0Vault = new S0SessionVault()
   /** Always-on shared-persona auth custody (liveness, rotation escrow, self-brick quarantine, degraded health). */
   protected readonly authCustody = new PersonaAuthCustody()
+  /** Which of a persona's credentials each part of the app takes (`disposeRun`). */
+  protected readonly credentialPlaces = new CredentialPlaces()
   /** C92 M1/M4: run-scoped wire-auth HMAC keys + host JWS derivation ledger (released on `disposeRun`). */
   protected readonly wireAuthCustody = new BrokerWireAuthCustody()
   /** `(run, round, origin)` allowlist of captured non-vault token digests an anonymous caller may redeem. */
   protected readonly redeemedTokens = new RedeemedTokenAllowlist()
+  /** Declared persona header values the app ships to everyone in its own scripts (`disposeRun`). */
+  protected readonly appShippedValues = new AppShippedValues()
   /** Digests of jar credential values that left the run's redaction table (redeemed-token exclusion, `disposeRun`). */
   protected readonly retiredCredentials = new RetiredCredentialDigests()
   /** C100 M2: each run's ONE sealed wire-event log, shared by HTTP exchanges and WS conversations (`disposeRun`). */
@@ -177,13 +162,17 @@ export abstract class BrokerRecordingBase {
         ? { overrides: { maxRedactedSecretsPerRun: options.maxRedactedSecretsPerRun } }
         : {}),
     })
-    this.resolvedMaxRedactedSecretsPerRun = Math.max(
-      1,
-      Math.min(
-        HARD_MAX_REDACTED_SECRETS_PER_RUN,
-        safetyBudgets.maxRedactedSecretsPerRun || DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
+    this.redaction = new RunRedactionRegistry({
+      maxRedactedSecretsPerRun: Math.max(
+        1,
+        Math.min(
+          HARD_MAX_REDACTED_SECRETS_PER_RUN,
+          safetyBudgets.maxRedactedSecretsPerRun || DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
+        ),
       ),
-    )
+      options,
+      retiredCredentials: this.retiredCredentials,
+    })
     this.transportConfig = resolveTransportConfig(defaults.env, options.transportConfig)
     this.httpTransport =
       options.transport ??
@@ -229,6 +218,7 @@ export abstract class BrokerRecordingBase {
    * C92 `persona_login`: one fresh upstream login of `personaHandle` for the isolated session a hop of `assignmentId`
    * carrying broker handle `session` to `origin` resolves (`resolveIsolatedSessionKey`), so those hops ride exactly it.
    * On a `forkDial` it signs in to that fork, under the fork's own session key and table: never a live login.
+   * `round` is the session of the proof round whose script asked for it.
    */
   mintRoundPersonaLogin(input: {
     runId: string
@@ -237,23 +227,31 @@ export abstract class BrokerRecordingBase {
     assignmentId: string
     origin: string
     forkDial: RuntimeForkDial | null
+    round: string
+    /** The round's own: it stops waiting for the login with it. */
+    signal: AbortSignal
   }): Promise<RoundPersonaLoginOutcome> {
-    const { personaHandle, session, assignmentId, origin, forkDial } = input
+    const { personaHandle, session, assignmentId, origin, forkDial, signal } = input
     const ownKey = resolveIsolatedSessionKey({ session, assignmentId }, { personaHandle })
     if (ownKey === null) return Promise.resolve({ kind: 'unisolatable' })
     const runId = this.resolveScopeRunKey({ runId: input.runId })
     const mint = this.mintIsolatedSessionHandler
-    const key = { runId, personaHandle, origin }
+    const askedBy = { kind: 'round', runId: input.runId, session: input.round } as const
+    const key = { runId, personaHandle, origin, askedBy }
     if (forkDial === null)
-      return mintRoundPersonaLogin(this.isolatedSessions, mint, CANONICAL_LOGIN, {
-        ...key,
-        sessionKey: ownKey,
-      })
+      return mintRoundPersonaLogin(
+        this.isolatedSessions,
+        mint,
+        CANONICAL_LOGIN,
+        { ...key, sessionKey: ownKey },
+        signal,
+      )
     return mintRoundPersonaLogin(
       this.forkSessions,
       mint,
       { kind: 'fork', dial: forkDial },
       { ...key, sessionKey: forkSessionKey(forkDial.forkId, ownKey) },
+      signal,
     )
   }
 
@@ -294,52 +292,53 @@ export abstract class BrokerRecordingBase {
     return this.options.storage
   }
 
+  /** Per-run lifecycle reference counts (`jarRefs` + `pinned`) for registered redaction secrets. */
+  protected get redactedSecretRefsByRun(): RunRedactionRegistry['redactedSecretRefsByRun'] {
+    return this.redaction.redactedSecretRefsByRun
+  }
+
   getRegisteredSecrets(runId?: string): NamedSecret[] {
-    if (runId !== undefined) {
-      const map = this.redactedSecretsByRun.get(normalizeRunKey(runId))
-      return map ? [...map.values()] : []
-    }
-    const merged = new Map<string, NamedSecret>()
-    for (const map of this.redactedSecretsByRun.values()) {
-      for (const [value, secret] of map.entries()) {
-        if (!merged.has(value)) merged.set(value, secret)
-      }
-    }
-    return [...merged.values()]
+    return this.redaction.getRegisteredSecrets(runId)
   }
 
   /**
-   * Detect two personas riding one server-side session: a second persona presenting the same value of
-   * a behaviorally classified identity carrier (`IdentityCarrierSet`, never cookie names) on the same
-   * origin. At most one of them is served its declared scope: only a `distinct` reading may send.
+   * The ONE session-sharing check of a brokered hop, HTTP request or WebSocket upgrade: why `persona` must not present
+   * `cookies` at `url` (`null`: the session is its own). Two personas presenting the same value of a behaviorally
+   * classified identity carrier (`IdentityCarrierSet`, never cookie names) on one origin ride one server session, so at
+   * most one of them is served its declared scope. The caller sends nothing on a refusal: the answer, and any claim
+   * drawn from it, would belong to the wrong actor.
    */
-  protected notePersonaSessionSharing(input: {
-    origin: CanonicalOrigin
-    persona: string
-    cookies: ReadonlyMap<string, string>
-    runId?: string | undefined
-    storage?: SecondOrderStore | undefined
-  }): ReturnType<typeof notePersonaCookieJar> {
-    const runKey = normalizeRunKey(input.runId)
-    let ledger = this.personaSessionOwnersByRun.get(runKey)
-    if (!ledger) this.personaSessionOwnersByRun.set(runKey, (ledger = new Map()))
-    const reading = notePersonaCookieJar(ledger, input)
+  protected personaSessionRefusal(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    presented: {
+      readonly url: URL
+      readonly persona: string
+      /** The login's vault cookies that reach `url`. */
+      readonly cookies: ReadonlyMap<string, string>
+      readonly login: Parameters<typeof cloneDrawnOn>[1]
+    },
+  ): string | null {
+    const { persona, cookies, login } = presented
+    if (cookies.size === 0) return null
+    const origin = requireCanonicalOrigin(presented.url.origin)
+    const runKey = normalizeRunKey(this.resolveScopeRunKey(req, grant))
+    const storage = this.options.storage ?? grant.storage
+    let owners = this.personaSessionOwnersByRun.get(runKey)
+    if (!owners) this.personaSessionOwnersByRun.set(runKey, (owners = new PersonaSessionOwners()))
+    const reading = owners.note({ origin, persona, cookies }, cloneDrawnOn(req, login))
     for (const share of reading.kind === 'shared' ? reading.shares : []) {
       this.notePersonaScopeMismatch({
-        origin: input.origin,
-        expected: input.persona,
-        observed: share.observed,
-        source: `vault_session:${share.cookie}`,
-        runId: runKey,
-        ...(input.storage ? { storage: input.storage } : {}),
+        ...{ origin, expected: persona, observed: share.observed },
+        ...{ source: `vault_session:${share.cookie}`, runId: runKey },
+        ...(storage ? { storage } : {}),
       })
     }
-    return reading
+    return sessionShareRefusal(reading, persona)
   }
 
   /**
-   * Record a transport-level persona/scope disagreement. Structured event first, then in-memory
-   * diagnostics: the caller must treat the exchange as evidence-invalid (never a confirmation).
+   * Record a transport-level persona/scope disagreement once per run: the caller must treat the exchange as evidence-invalid (never a confirmation).
    */
   private notePersonaScopeMismatch(input: {
     origin: string
@@ -357,155 +356,33 @@ export abstract class BrokerRecordingBase {
       this.personaScopeMismatchKeysByRun.set(runKey, seenKeys)
     }
     if (seenKeys.has(key)) return
-    seenKeys.add(key)
-    let mismatches = this.personaScopeMismatchesByRun.get(runKey)
-    if (!mismatches) {
-      mismatches = []
-      this.personaScopeMismatchesByRun.set(runKey, mismatches)
-    }
-    mismatches.push({
-      origin: input.origin,
-      expected: input.expected,
-      observed: input.observed,
-      source: input.source,
-    })
-    try {
-      const storage = input.storage ?? this.options.storage
-      storage?.event(
-        input.runId && input.runId !== 'default' ? input.runId : null,
-        'broker.persona_scope_mismatch',
-        `Persona "${input.expected}" presented session state belonging to "${input.observed}"; the exchange is evidence-invalid.`,
-        {
-          origin: input.origin,
-          expected: input.expected,
-          observed: input.observed,
-          source: input.source,
-        },
-      )
-    } catch {
-      /* telemetry is best-effort; the exchange is already flagged */
-    }
-  }
-
-  private maxRedactedSecretsPerRun(): number {
-    return this.resolvedMaxRedactedSecretsPerRun
+    const { origin, expected, observed, source } = input
+    const storage = input.storage ?? this.options.storage
+    const recorded = storage
+      ? tryRecordEvent(
+          storage,
+          input.runId && input.runId !== 'default' ? input.runId : null,
+          'broker.persona_scope_mismatch',
+          `Persona "${expected}" presented session state belonging to "${observed}"; the exchange is evidence-invalid.`,
+          { origin, expected, observed, source },
+        )
+      : ok(undefined)
+    // An event that was not stored is tried again on the next exchange that shows the mismatch.
+    if (isOk(recorded)) seenKeys.add(key)
   }
 
   protected isMutatingMethod(method: string, body?: string): boolean {
-    const upper = method.toUpperCase()
-    if (upper === 'GET' || upper === 'HEAD') return false
-    if (upper === 'OPTIONS' && (body === undefined || body === '')) return false
-    return true
+    return isMutatingMethod(method, body)
   }
 
-  private emitRedactionCapacityWarningIfNeeded(
-    runKey: string,
-    activeCount: number,
-    cap: number,
-    label: string,
-    storage?: SecondOrderStore,
-  ): void {
-    if (cap < 5 || this.redactionCapacityWarnedByRun.has(runKey)) return
-    const threshold = Math.ceil(cap * 0.8)
-    if (activeCount < threshold) return
-    this.redactionCapacityWarnedByRun.add(runKey)
-    try {
-      const store = storage ?? this.options.storage
-      store?.event(
-        runKey === 'default' ? null : runKey,
-        'broker.redaction_capacity_warning',
-        `Per-run redaction registry reached ${activeCount}/${cap} active secrets for run "${runKey}".`,
-        {
-          runId: runKey,
-          cap,
-          activeCount,
-          utilizationPct: Math.round((activeCount / cap) * 100),
-          label,
-        },
-      )
-    } catch {
-      /* telemetry is best-effort */
-    }
-  }
-
-  private emitRedactionCapacityExceeded(
-    runKey: string,
-    activeCount: number,
-    cap: number,
-    label: string,
-    phase: 'pre_send' | 'post_send' | 'post_send_mutating_saturated',
-    storage?: SecondOrderStore,
-  ): void {
-    try {
-      const store = storage ?? this.options.storage
-      store?.event(
-        runKey === 'default' ? null : runKey,
-        'broker.redaction_capacity_exceeded',
-        `Per-run redaction registry cap (${cap}) reached for run "${runKey}"; failing closed instead of evicting live secrets.`,
-        {
-          runId: runKey,
-          cap,
-          activeCount,
-          label,
-          phase,
-          degradation: 'redaction_fail_closed',
-        },
-      )
-    } catch {
-      /* telemetry is best-effort; fail-closed error still throws */
-    }
-  }
-
-  /**
-   * R4-H-19: Pre-send fail-closed placement guard.
-   * Rejects before any wire bytes are sent when the run's redaction registry is already saturated
-   * OR when a mutating jar/auth-bound request has zero remaining redaction headroom (preventing
-   * post-send `RedactionCapacityError` throws from discarding evidence of mutations already sent).
-   */
+  /** R4-H-19: pre-send fail-closed placement guard (`RunRedactionRegistry.assertRedactionCapacityBeforeSend`). */
   protected assertRedactionCapacityBeforeSend(
     runKey: string,
     req: BrokerHttpRequest,
     grant: Grant,
     usesRedactionRegistry: boolean,
   ): void {
-    if (!usesRedactionRegistry) return
-    const runSecrets = this.redactedSecretsByRun.get(runKey)
-    const activeCount = runSecrets?.size ?? 0
-    const cap = this.maxRedactedSecretsPerRun()
-    if (activeCount < cap) {
-      this.redactionCapacitySaturatedByRun.delete(runKey)
-      return
-    }
-    const saturated = this.redactionCapacitySaturatedByRun.has(runKey)
-    const mutating = this.isMutatingMethod(req.method, req.body)
-    if (saturated || mutating) {
-      this.emitRedactionCapacityExceeded(
-        runKey,
-        activeCount,
-        cap,
-        `pre_send:${req.method}`,
-        'pre_send',
-        this.options.storage ?? grant.storage,
-      )
-      throw new RedactionCapacityError(runKey, cap, activeCount)
-    }
-  }
-
-  private ensureRunRedactionMaps(runKey: string): {
-    runSecrets: Map<string, NamedSecret>
-    runRefs: Map<string, { jarRefs: number; pinned: boolean }>
-  } {
-    let runSecrets = this.redactedSecretsByRun.get(runKey)
-    if (!runSecrets) {
-      runSecrets = new Map<string, NamedSecret>()
-      this.redactedSecretsByRun.set(runKey, runSecrets)
-    }
-    let runRefs = this.redactedSecretRefsByRun.get(runKey)
-    if (!runRefs) {
-      runRefs = new Map<string, { jarRefs: number; pinned: boolean }>()
-      this.redactedSecretRefsByRun.set(runKey, runRefs)
-    }
-    return { runSecrets, runRefs }
+    this.redaction.assertRedactionCapacityBeforeSend(runKey, req, grant, usesRedactionRegistry)
   }
 
   protected registerSecret(
@@ -514,49 +391,7 @@ export abstract class BrokerRecordingBase {
     value: string | undefined,
     storage?: SecondOrderStore,
   ): void {
-    if (!value || value.length < 4) return
-    const runKey = normalizeRunKey(runId)
-    const { runSecrets, runRefs } = this.ensureRunRedactionMaps(runKey)
-    if (runSecrets.has(value)) {
-      const existingRef = runRefs.get(value)
-      if (existingRef) existingRef.pinned = true
-      else runRefs.set(value, { jarRefs: 0, pinned: true })
-      return
-    }
-    const cap = this.maxRedactedSecretsPerRun()
-    if (runSecrets.size >= cap) {
-      this.emitRedactionCapacityExceeded(runKey, runSecrets.size, cap, label, 'pre_send', storage)
-      throw new RedactionCapacityError(runKey, cap, runSecrets.size)
-    }
-    runSecrets.set(value, { placeholder: `[redacted:${label}]`, value })
-    runRefs.set(value, { jarRefs: 0, pinned: true })
-    this.emitRedactionCapacityWarningIfNeeded(runKey, runSecrets.size, cap, label, storage)
-  }
-
-  private releaseSecretJarRef(runId: string, value: string, retiredSecrets?: NamedSecret[]): void {
-    const runKey = normalizeRunKey(runId)
-    const runSecrets = this.redactedSecretsByRun.get(runKey)
-    const runRefs = this.redactedSecretRefsByRun.get(runKey)
-    if (!runSecrets || !runRefs) return
-    const existing = runSecrets.get(value)
-    if (existing && retiredSecrets) {
-      retiredSecrets.push(existing)
-    }
-    const ref = runRefs.get(value)
-    if (!ref) return
-    ref.jarRefs = Math.max(0, ref.jarRefs - 1)
-    if (ref.jarRefs === 0 && !ref.pinned) {
-      runRefs.delete(value)
-      runSecrets.delete(value)
-      this.retiredCredentials.record(runKey, value, this.options.storage)
-      if (runSecrets.size === 0) {
-        this.redactedSecretsByRun.delete(runKey)
-        this.redactedSecretRefsByRun.delete(runKey)
-      }
-      if (runSecrets.size < this.maxRedactedSecretsPerRun()) {
-        this.redactionCapacitySaturatedByRun.delete(runKey)
-      }
-    }
+    this.redaction.registerSecret(runId, label, value, storage)
   }
 
   protected releaseJarSecretSlot(
@@ -564,95 +399,22 @@ export abstract class BrokerRecordingBase {
     slotId: string,
     retiredSecrets?: NamedSecret[],
   ): void {
-    const prev = jar.secretSlots.get(slotId)
-    if (prev === undefined) return
-    jar.secretSlots.delete(slotId)
-    this.releaseSecretJarRef(jar.runId, prev, retiredSecrets)
+    this.redaction.releaseJarSecretSlot(jar, slotId, retiredSecrets)
   }
 
   protected releaseAllJarSecrets(jar: SessionJar): void {
-    if (jar.secretSlots.size === 0) return
-    for (const value of jar.secretSlots.values()) {
-      this.releaseSecretJarRef(jar.runId, value)
-    }
-    jar.secretSlots.clear()
+    this.redaction.releaseAllJarSecrets(jar)
   }
 
-  /**
-   * Lifecycle-aware binding of a jar cookie / CSRF slot to `redactedSecretsByRun`.
-   * Replacing an active slot releases the superseded value (unless still referenced by another
-   * jar slot or pinned secret) BEFORE checking capacity, so rotating values reuse the active
-   * slot cleanly. Returns `false` only when an already-sent mutating response hits genuine cap
-   * saturation (recording the value in `transientSecrets` for this response's redaction and
-   * tripping `redactionCapacitySaturatedByRun` so the next pre-send fails closed without
-   * discarding evidence of the already-sent mutation).
-   */
+  /** Bind a jar cookie / CSRF slot to the run's redaction registry (`RunRedactionRegistry.bindJarSecretSlot`). */
   protected bindJarSecretSlot(
     jar: SessionJar,
     slotId: string,
     label: string,
     value: string | undefined,
-    opts: {
-      storage?: SecondOrderStore | undefined
-      wasMutating: boolean
-      retiredSecrets: NamedSecret[]
-      transientSecrets: NamedSecret[]
-    },
+    opts: JarSecretBindOptions,
   ): boolean {
-    const prev = jar.secretSlots.get(slotId)
-    if (!value || value.length < 4) {
-      if (prev !== undefined) this.releaseJarSecretSlot(jar, slotId, opts.retiredSecrets)
-      return true
-    }
-    if (prev === value) return true
-
-    const runKey = normalizeRunKey(jar.runId)
-    const cap = this.maxRedactedSecretsPerRun()
-    const existingRunSecrets = this.redactedSecretsByRun.get(runKey)
-    const existingRunRefs = this.redactedSecretRefsByRun.get(runKey)
-
-    if (existingRunSecrets?.has(value)) {
-      if (prev !== undefined) this.releaseJarSecretSlot(jar, slotId, opts.retiredSecrets)
-      const ref = existingRunRefs?.get(value)
-      if (ref) ref.jarRefs += 1
-      else this.ensureRunRedactionMaps(runKey).runRefs.set(value, { jarRefs: 1, pinned: false })
-      jar.secretSlots.set(slotId, value)
-      return true
-    }
-
-    const prevRef = prev !== undefined ? existingRunRefs?.get(prev) : undefined
-    const prevWillFree =
-      prev !== undefined && Boolean(prevRef && prevRef.jarRefs <= 1 && !prevRef.pinned)
-    const currentSize = existingRunSecrets?.size ?? 0
-    const projectedSize = currentSize - (prevWillFree ? 1 : 0)
-
-    if (projectedSize >= cap) {
-      if (opts.wasMutating) {
-        opts.transientSecrets.push({ placeholder: `[redacted:${label}]`, value })
-        this.redactionCapacitySaturatedByRun.add(runKey)
-        this.emitRedactionCapacityExceeded(
-          runKey,
-          currentSize,
-          cap,
-          label,
-          'post_send_mutating_saturated',
-          opts.storage,
-        )
-        return false
-      }
-      this.emitRedactionCapacityExceeded(runKey, currentSize, cap, label, 'post_send', opts.storage)
-      throw new RedactionCapacityError(runKey, cap, currentSize)
-    }
-
-    if (prev !== undefined) {
-      this.releaseJarSecretSlot(jar, slotId, opts.retiredSecrets)
-    }
-    const { runSecrets, runRefs } = this.ensureRunRedactionMaps(runKey)
-    runSecrets.set(value, { placeholder: `[redacted:${label}]`, value })
-    runRefs.set(value, { jarRefs: 1, pinned: false })
-    jar.secretSlots.set(slotId, value)
-    this.emitRedactionCapacityWarningIfNeeded(runKey, runSecrets.size, cap, label, opts.storage)
-    return true
+    return this.redaction.bindJarSecretSlot(jar, slotId, label, value, opts)
   }
 
   /**
@@ -663,26 +425,32 @@ export abstract class BrokerRecordingBase {
     const key = normalizeRunKey(runId)
     this.purgeSessionJars({ kind: 'run', runId: runScopeKey(key) }, this.options.storage)
     this.retiredCredentials.disposeRun(key)
+    this.appShippedValues.disposeRun(key)
     this.latestScopeRevisionByRun.delete(key)
     this.personaSessionOwnersByRun.delete(key)
-    this.personaScopeMismatchesByRun.delete(key)
     this.personaScopeMismatchKeysByRun.delete(key)
     this.ephemeralTokenDigestsByRun.delete(key)
-    this.redactedSecretsByRun.delete(key)
-    this.redactedSecretRefsByRun.delete(key)
-    this.redactionCapacityWarnedByRun.delete(key)
-    this.redactionCapacitySaturatedByRun.delete(key)
+    this.redaction.disposeRun(key)
     this.isolatedSessions.disposeRun(key)
     this.forkSessions.disposeRun(key)
     this.forkLogins.disposeRun(key)
     this.s0Vault.disposeRun(key)
     this.authCustody.disposeRun(key)
+    this.credentialPlaces.disposeRun(key)
     this.wireAuthCustody.disposeRun(key)
     this.wireEventLogs.disposeRun(key, this.options.storage)
-    this.disposeAggregateBuckets(key, this.now())
   }
 
   /** Run custody exclusion digests (`broker-retired-credentials.ts`): registered, principal, generations, retired. */
+  /** Every persona secret the run custodies or custodied: principal custody history and isolated login generations. */
+  protected personaCustodySecrets(runKey: string): NamedSecret[] {
+    return [
+      ...(getPrincipalCustodyStore(runKey)?.scrubDescriptors() ?? []),
+      ...this.isolatedSessions.generationCustody(runKey),
+      ...this.forkSessions.generationCustody(runKey),
+    ]
+  }
+
   protected runCustodyDigests(runKey: string): Set<string> {
     const live = [
       ...this.getRegisteredSecrets(runKey),
@@ -700,6 +468,7 @@ export abstract class BrokerRecordingBase {
     let state = this.origins.get(origin)
     if (!state) {
       state = {
+        answered: false,
         errors5xx: [],
         errors429: [],
         tokens: capacity,
@@ -714,56 +483,11 @@ export abstract class BrokerRecordingBase {
     return state
   }
 
-  protected resolveTargetClassOverride(
-    grant?: Pick<Grant, 'targetClassOverride'>,
-  ): TargetClass | undefined {
-    return grant?.targetClassOverride ?? this.options.targetClassOverride
-  }
-
   protected emitLoadEvent(
     event: Omit<BrokerLoadEvent, 'timestamp'>,
     storage?: SecondOrderStore,
   ): void {
-    const fullEvent: BrokerLoadEvent = {
-      ...event,
-      timestamp: this.now(),
-    }
-    if (fullEvent.runId !== null)
-      brokerLoadEventFeed.publish(normalizeRunKey(fullEvent.runId), fullEvent)
-    try {
-      this.options.onLoadEvent?.(fullEvent)
-    } catch {
-      /* telemetry callback is best-effort */
-    }
-    try {
-      const store = storage ?? this.options.storage
-      const detail: Record<string, unknown> = {
-        origin: fullEvent.origin,
-        targetClass: fullEvent.targetClass,
-        ...(fullEvent.status !== undefined ? { status: fullEvent.status } : {}),
-        ...(fullEvent.statusClass !== undefined ? { statusClass: fullEvent.statusClass } : {}),
-        ...(fullEvent.retryAfterSec !== undefined
-          ? { retryAfterSec: fullEvent.retryAfterSec }
-          : {}),
-        ...(fullEvent.adaptiveRps !== undefined ? { adaptiveRps: fullEvent.adaptiveRps } : {}),
-        ...(fullEvent.configuredRps !== undefined
-          ? { configuredRps: fullEvent.configuredRps }
-          : {}),
-        ...(fullEvent.consecutiveOpens !== undefined
-          ? { consecutiveOpens: fullEvent.consecutiveOpens }
-          : {}),
-        ...(fullEvent.backoffMs !== undefined ? { backoffMs: fullEvent.backoffMs } : {}),
-        ...(fullEvent.routeTemplate !== undefined
-          ? { routeTemplate: fullEvent.routeTemplate }
-          : {}),
-        ...(fullEvent.bucketKind !== undefined ? { bucketKind: fullEvent.bucketKind } : {}),
-        ...(fullEvent.bucketKey !== undefined ? { bucketKey: fullEvent.bucketKey } : {}),
-        ...(fullEvent.waitMs !== undefined ? { waitMs: fullEvent.waitMs } : {}),
-      }
-      store?.event(fullEvent.runId, fullEvent.kind, fullEvent.reason, detail)
-    } catch {
-      /* telemetry persistence is best-effort */
-    }
+    publishBrokerLoadEvent(this.options, { ...event, timestamp: this.now() }, storage)
   }
 
   protected auditDenied(
@@ -774,31 +498,10 @@ export abstract class BrokerRecordingBase {
     runId?: string,
   ): void {
     const scopeRunKey = this.resolveScopeRunKey(runId ? { runId } : undefined, grant)
-    const effectiveSecrets: NamedSecret[] = [
-      ...(extraSecrets ?? []),
-      ...(grant.personas ? personaSecrets(grant.personas) : []),
-      ...(grant.secrets ?? []),
-      ...this.getRegisteredSecrets(scopeRunKey),
-    ]
-    const scrub = (value: string | undefined, maxLen: number): string | undefined => {
-      if (typeof value !== 'string') return undefined
-      const cleaned = redact(value, effectiveSecrets)
-        .replace(/[\r\n\0]+/g, ' ')
-        .trim()
-      if (!cleaned) return undefined
-      return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned
-    }
-    const reason = scrub(meta.reason, 512)
-    const method = scrub(meta.method, 32)
-    const path = scrub(meta.path, 512)
-    const persona = scrub(meta.persona, 128)
-    const cleanMeta: BrokerAuditMeta = {
-      reasonCode: meta.reasonCode,
-      ...(reason !== undefined ? { reason } : {}),
-      ...(method !== undefined ? { method } : {}),
-      ...(path !== undefined ? { path } : {}),
-      ...(persona !== undefined ? { persona } : {}),
-    }
+    const cleanMeta = scrubbedDenialMeta(grant, meta, {
+      request: extraSecrets,
+      registered: this.getRegisteredSecrets(scopeRunKey),
+    })
     grant.audit('denied', origin, undefined, cleanMeta)
   }
 

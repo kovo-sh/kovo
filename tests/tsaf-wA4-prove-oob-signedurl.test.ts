@@ -4,6 +4,7 @@
  * never reads as "nothing there", and every prior-run entry states its host order and wire-auth custody.
  */
 import assert from 'node:assert/strict'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
@@ -24,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   readbackArmIds,
+  type ReadbackReplay,
   sendReadbackBracket,
 } from '../src/server/verify/coding-prove/prove-anti-abuse-readback-control.ts'
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
@@ -31,9 +33,10 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import {
   matchedFact,
   proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { ProveHttpTransportError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { noAnswer } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
@@ -163,7 +166,7 @@ describe('anti-abuse readback bracket', () => {
     const out = await sendReadbackBracket(
       readback,
       custody,
-      async (_src, s) => hop(`arm-${swaps.push(s.length)}`),
+      async (_src, s) => ok(hop(`arm-${swaps.push(s.length)}`)),
       undefined,
     )
     assert.deepEqual(swaps, [1, 0])
@@ -174,14 +177,14 @@ describe('anti-abuse readback bracket', () => {
   })
 
   it('a failed send, a host error and an unswappable readback stay apart, and none yields an exchange id', async () => {
-    const failing = (err: Error) =>
-      sendReadbackBracket(readback, custody, () => Promise.reject(err), undefined)
-    const transport = await failing(new ProveHttpTransportError('reset', 'ECONNRESET'))
+    const failing = (replay: ReadbackReplay) =>
+      sendReadbackBracket(readback, custody, replay, undefined)
+    const transport = await failing(async () => err(noAnswer('reset', 'ECONNRESET')))
     assert.deepEqual(transport, {
       negativeControl: { kind: 'send_failed', cause: 'transport' },
       livenessReplay: { kind: 'unsent', reason: 'negative_control_failed' },
     })
-    const host = await failing(new Error('swap refused'))
+    const host = await failing(() => Promise.reject(new Error('swap refused')))
     assert.deepEqual(host.negativeControl, { kind: 'send_failed', cause: 'error' })
     const bare = await sendReadbackBracket(
       hop('rb-bare'),
@@ -244,7 +247,11 @@ describe('prior-run and exchange views', () => {
       evidence,
       [forged],
       { judged: [forged], verdictControls: [] },
-      { inScopeOrigins: new Set([ORIGIN]), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+      {
+        inScopeOrigins: new Set([ORIGIN]),
+        signInCredit: NO_SIGN_IN_CREDIT,
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      },
     )
     assert.ok(window.kind === 'run_window')
     assert.equal(window.proof.kind, 'unquiesced')
@@ -259,7 +266,7 @@ describe('prior-run and exchange views', () => {
 })
 
 describe('signed-URL mint', () => {
-  it('a response with no URL and one nested past the scan depth reject with different reasons', async () => {
+  it('a response with no URL and one with a deeply nested non-storage URL reject with different reasons', async () => {
     const deep = { a: { b: { c: { d: { e: { f: { g: 'https://bucket.test/k' } } } } } } }
     const server = createServer((req, res) => {
       req.resume()
@@ -284,12 +291,12 @@ describe('signed-URL mint', () => {
       () => rt.dispose(),
     )
     for (const [path, reason] of [
-      ['/deep', /minted_url_depth_exceeded/],
-      ['/none', /minted_url_absent/],
+      ['/deep', /minted_url_absent: none of the response's 1 https URLs is a cloud-storage URL/],
+      ['/none', /minted_url_absent\)/],
     ] as const) {
       const out = await rt.kernel.runProofScript({
         oracle: 'signed_url_upload_policy',
-        script: `await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: {} }) })`,
+        script: `await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }))`,
         args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
       })
       assert.equal(out.confirmed, false)

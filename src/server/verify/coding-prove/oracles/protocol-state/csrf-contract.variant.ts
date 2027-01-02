@@ -7,7 +7,11 @@
  * the host's (`prove-protocol-state-diff-synthesis.ts`).
  */
 import { evidenceFactLog } from '../../prove-host-ports.ts'
-import { CSRF_CARRIER_GAP, csrfTokenStateOf } from '../../prove-csrf-token-carrier.ts'
+import {
+  CSRF_CARRIER_GAP,
+  CSRF_KEPT_VALUE_GAP,
+  csrfTokenStateOf,
+} from '../../prove-csrf-token-carrier.ts'
 import { selectCsrfControl } from '../../prove-csrf-control-selection.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
 import { causalSlotRefusalMessage } from '../../prove-causal-slot-resolver.ts'
@@ -21,8 +25,9 @@ import {
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
   carriedMarkerOf,
-  probeMarkerOf,
+  probeMarkerBesideControlOf,
   severalMarkersFact,
+  type ProbeMarkerRead,
 } from '../../support/prove-probe-marker.ts'
 
 /** The arms resolved as causal role receipts (`control` is operation-matched by `selectCsrfControl`). */
@@ -34,15 +39,6 @@ export const variant: ProtocolVariant = {
     const roles = causalRoleReceipts(state.exchanges, [contract], ROLES)
     if (roles.kind === 'refused') return causalRoleReceiptGap(roles)
     const receipt = roles.receiptOf
-    const read = probeMarkerOf(state.canaries, receipt('probe'))
-    if (read.kind === 'several')
-      return {
-        gap: severalMarkersFact(read),
-        reasonCode: 'missing_protocol_state_custody',
-        subGap: null,
-      }
-    // No carried marker is the kernel's own `weak_canary` refusal.
-    const canary = carriedMarkerOf(read) ?? ''
     const picked = selectCsrfControl(state.exchanges, contract, receipt('probe'))
     if (picked.refusal !== null) {
       const gap = causalSlotRefusalMessage("the probe operation's control slot", picked.refusal)
@@ -56,9 +52,29 @@ export const variant: ProtocolVariant = {
       receipt('beforeRead'),
       receipt('afterRead'),
     ]
+    // The kernel refuses a canary either control carries, so a value a control repeats is never the probe's marker.
+    const controlHandles = [control, unauth].flatMap(c => c?.usedHandles ?? [])
+    const read: ProbeMarkerRead = probe
+      ? probeMarkerBesideControlOf(state.canaries, probe, { usedHandles: controlHandles })
+      : { kind: 'none' }
+    if (read.kind === 'several')
+      return {
+        gap: severalMarkersFact(read),
+        reasonCode: 'missing_protocol_state_custody',
+        subGap: null,
+      }
+    // No carried marker is the kernel's own `weak_canary` refusal.
+    const canary = carriedMarkerOf(read) ?? ''
     const tokenState =
       control && probe
-        ? csrfTokenStateOf({ state, control, probe, canary, resourceData: [before, after] })
+        ? csrfTokenStateOf({
+            state,
+            armOf: ex => csrfArmOf(core, state, ex),
+            control,
+            probe,
+            canary,
+            resourceData: [before, after],
+          })
         : undefined
     if (tokenState === null) {
       const subGap = { gap: 'credential_unbound', persona: control!.actorPersona } as const
@@ -93,6 +109,7 @@ export const variant: ProtocolVariant = {
       request,
       cited,
       vulnClass: 'csrf',
+      tokenGap: CSRF_KEPT_VALUE_GAP,
       ...(picked.mismatch && { targetGap: picked.mismatch }),
     }
   },

@@ -5,7 +5,7 @@
   "description": "R3-05 review near-miss for RBAC-GUARD-ANCHOR-ROUTE-BINDING-FP (intra_tenant_rbac_bfla): the open-route read FP where the below-required-role control is a DIFFERENT concrete request of the probed operation (paginated query), recorded AFTER the probe, under a non-canonical role label (whitespace/case). The lower-role-served veto binds on operationKey (not the concrete path), on normalized role labels, and independent of control ordering, so the claim must keep rejecting with public_operation_veto; the clean twin (the same paged lower-role control denied) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

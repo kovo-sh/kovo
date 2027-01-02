@@ -21,7 +21,7 @@ import { rejectedSettlement } from './prove-terminal-evidence.ts'
 export const MISSING_AUTH_READ_MODE = 'read'
 
 const ANON_READ_RECIPE =
-  "mark the anonymous read as the probe: await kovo.prove({ probe: () => kovo.users.anon.fetch('/<collection>/' + id) })"
+  "mark the anonymous read as the probe: await kovo.probe(() => kovo.users.anon.fetch('/<collection>/' + id))"
 
 /** `missing_authentication --mode read`: the gated anonymous probe -> the `tenancy_canary` read kernel's CWE-306 arm. */
 export async function prepareMissingAuthenticationRead(

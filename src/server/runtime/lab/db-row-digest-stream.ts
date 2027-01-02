@@ -1,6 +1,6 @@
 /**
- * P40 S1: the digest-only whole-lab read (`layer: runtime`) behind `DbSnapshotPort.digestScope`, the warm explore
- * fork's DB read-back (`prove-explore-fork-warm.ts`). It answers ONE question, "is every verified lab database as it
+ * P40 S1: the digest-only whole-lab read (`layer: runtime`) behind `DbSnapshotPort.digestScope`, a VM
+ * template's frozen `S_0` digest (`lab-fork-snapshot.ts`). It answers ONE question, "is every verified lab database as it
  * was: its rows, its key counters, its declared catalog?", so it keeps no row: each table's rows fold straight into one
  * incremental SHA-256 and are dropped, no `DbRowObservation` is built, and nothing it reads is ever sealed into a host
  * fact or a KIS capsule. So the sealed capture's ONE-database rule does not apply (that names the database a sealed row
@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto'
 import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
-import type { CreatePlant } from './db-row-create-scan.ts'
+import type { CreatePlant } from './db-row-snapshot.ts'
 
 /** Why a whole-lab digest attests nothing: one typed reason per failure class, never collapsed into one. */
 export type DbScopeDigestRefusal =

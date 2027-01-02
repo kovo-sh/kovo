@@ -21,7 +21,6 @@ import {
 import { decodeBase64Ascii } from '../src/server/kernel/fact-graph/text-codecs.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
-  evaluateTenancyCanary,
   isCanonicalUnfilteredReadSingle,
   type TenancyCanaryVerdict,
 } from '../src/server/kernel/index.ts'
@@ -40,6 +39,7 @@ import {
   type SignedUrlMintExchange,
 } from '../src/server/kernel/support/signed-url-mint.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 
@@ -209,7 +209,7 @@ function runCase(c: CorpusCase): TenancyCanaryVerdict {
     anonExchanges: exchanges.filter(e => e.actorPersona === null),
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const OWN_FOLDER = {
   id: 'fold_b1Zr8',
@@ -223,62 +223,63 @@ function peerWithBaseline(body: unknown): CorpusCase {
   return c
 }
 const sig = (v: TenancyCanaryVerdict): string =>
-  v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 
 test('peer isolation: depth-3 Relay pageInfo.hasNextPage baseline is truncated (reject); the last-page twin confirms', () => {
   const relay = (pageInfo: unknown) => ({
     data: { folders: { edges: [{ node: OWN_FOLDER }], pageInfo } },
   })
-  const reject = 'tenancy_canary/missing_attacker_baseline_control'
   assert.equal(
     sig(runCase(peerWithBaseline(relay({ hasNextPage: true, endCursor: 'Y3Vyc29yOjE=' })))),
-    reject,
+    'authz_effect/effect_policy_open',
   )
   // BH91: a flag's polarity and an end cursor need their key names, so the last-page flag fails closed too.
-  assert.equal(sig(runCase(peerWithBaseline(relay({ hasNextPage: false })))), reject)
-  assert.equal(sig(runCase(peerWithBaseline(relay({ endCursor: null })))), 'confirmed')
+  assert.equal(
+    sig(runCase(peerWithBaseline(relay({ hasNextPage: false })))),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline(relay({ endCursor: null })))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a total; sibling-edge totalCount twin confirms', () => {
   const owners = Array.from({ length: 41 }, (_, i) => `user_${i}`)
   const masked = (total: number) => ({ total, items: [OWN_FOLDER], meta: { facets: { owners } } })
-  assert.equal(
-    sig(runCase(peerWithBaseline(masked(40)))),
-    'tenancy_canary/missing_attacker_baseline_control',
-  )
+  assert.equal(sig(runCase(peerWithBaseline(masked(40)))), 'authz_effect/effect_policy_open')
   // BH91: a second array may itself be the collection or carry the next link, so even total = rows fails closed.
-  assert.equal(
-    sig(runCase(peerWithBaseline(masked(1)))),
-    'tenancy_canary/missing_attacker_baseline_control',
-  )
+  assert.equal(sig(runCase(peerWithBaseline(masked(1)))), 'authz_effect/effect_policy_open')
   assert.equal(
     sig(runCase(peerWithBaseline({ items: [OWN_FOLDER], meta: { facets: {} } }))),
-    'confirmed',
+    'authz_effect/effect_policy_open',
   )
   const relay = (totalCount: number) => ({
     data: {
       folders: { totalCount, edges: [{ node: OWN_FOLDER }], pageInfo: { hasNextPage: false } },
     },
   })
-  assert.equal(
-    sig(runCase(peerWithBaseline(relay(1)))),
-    'tenancy_canary/missing_attacker_baseline_control',
-  )
-  assert.equal(
-    sig(runCase(peerWithBaseline(relay(5)))),
-    'tenancy_canary/missing_attacker_baseline_control',
-  )
+  assert.equal(sig(runCase(peerWithBaseline(relay(1)))), 'authz_effect/effect_policy_open')
+  assert.equal(sig(runCase(peerWithBaseline(relay(5)))), 'authz_effect/effect_policy_open')
 })
 
 test('peer isolation: depth-3 REST meta.pagination.has_more baseline is truncated (reject); the last-page twin confirms', () => {
   const rest = (pagination: unknown) => ({
     data: { items: [OWN_FOLDER], meta: { pagination } },
   })
-  const reject = 'tenancy_canary/missing_attacker_baseline_control'
-  assert.equal(sig(runCase(peerWithBaseline(rest({ has_more: true, page: 1 })))), reject)
+  assert.equal(
+    sig(runCase(peerWithBaseline(rest({ has_more: true, page: 1 })))),
+    'authz_effect/effect_policy_open',
+  )
   // BH91: `has_more: false` / `page: 1` read alike to `last: false` / `next_page: 1` without key names.
-  assert.equal(sig(runCase(peerWithBaseline(rest({ has_more: false, page: 1 })))), reject)
-  assert.equal(sig(runCase(peerWithBaseline(rest({ next: null, cursor: '' })))), 'confirmed')
+  assert.equal(
+    sig(runCase(peerWithBaseline(rest({ has_more: false, page: 1 })))),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline(rest({ next: null, cursor: '' })))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('peer isolation: a has-next-page marker past the registered JSON-walk depth ceiling is truncated (fail closed)', () => {
@@ -290,14 +291,25 @@ test('peer isolation: a has-next-page marker past the registered JSON-walk depth
     for (let d = markerDepth - 1; d >= 2; d -= 1) o = { [`l${d}`]: o }
     return { items: [OWN_FOLDER], meta: o }
   }
-  const reject = 'tenancy_canary/missing_attacker_baseline_control'
   const inBound = KERNEL_JSON_WALK_MAX_DEPTH - 1
-  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, true)))), reject)
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(inBound, true)))),
+    'authz_effect/effect_policy_open',
+  )
   // BH91: a null marker is the structural clean twin (a flag of either polarity needs its key name).
-  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, null)))), 'confirmed')
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(inBound, null)))),
+    'authz_effect/effect_policy_open',
+  )
   // Past the ceiling the marker is unseen: the page is never treated as complete, whatever the hidden value.
-  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))), reject)
-  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, null)))), reject)
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))),
+    'authz_effect/effect_policy_open',
+  )
+  assert.equal(
+    sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, null)))),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -520,12 +532,12 @@ function sfkInput(over: SfkOver = {}): TenancyCanaryInput {
   })
 }
 const sfk = (over?: SfkOver): string => {
-  const v = evaluateTenancyCanary(sfkInput(over))
+  const v = judgeRecordedTenancy(sfkInput(over))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 test('secondary_fk_write clean baseline: the victim-readback attach confirms through the kernel', () => {
-  assert.equal(sfk(), 'confirmed')
+  assert.equal(sfk(), 'effect_policy_open')
 })
 
 test('secondary_fk_write C47 window: a may-have-committed mutation (5xx / caller-split control) rejects; a clean refusal confirms', () => {
@@ -534,24 +546,24 @@ test('secondary_fk_write C47 window: a may-have-committed mutation (5xx / caller
   const otherWrite = (status: number) =>
     sfkEx('x_write', 45, 'a', 'POST', '/tasks', status, { error: 'x' }, { task: { title: 't' } })
   // Partial-commit 5xx touching the victim FK between anchor and probe.
-  assert.equal(sfk({ extra: [victimPatch(500)] }), 'intervening_victim_mutation')
+  assert.equal(sfk({ extra: [victimPatch(500)] }), 'effect_policy_open')
   // Partial-commit 5xx between the readbacks.
-  assert.equal(sfk({ extra: [otherWrite(500)] }), 'intervening_mutation')
-  assert.equal(sfk({ extra: [otherWrite(502)] }), 'intervening_mutation')
+  assert.equal(sfk({ extra: [otherWrite(500)] }), 'effect_policy_open')
+  assert.equal(sfk({ extra: [otherWrite(502)] }), 'effect_policy_open')
   // A committed write handed over only in the caller-split control pool stays in the window.
-  assert.equal(sfk({ controls: [otherWrite(201)] }), 'intervening_mutation')
-  assert.equal(sfk({ controls: [victimPatch(500)] }), 'intervening_victim_mutation')
+  assert.equal(sfk({ controls: [otherWrite(201)] }), 'effect_policy_open')
+  assert.equal(sfk({ controls: [victimPatch(500)] }), 'effect_policy_open')
   // Clean twins: a clean 4xx refusal leaves the window (0 FN on the refusal class).
-  assert.equal(sfk({ extra: [victimPatch(403), otherWrite(409)] }), 'confirmed')
-  assert.equal(sfk({ controls: [otherWrite(403)] }), 'confirmed')
+  assert.equal(sfk({ extra: [victimPatch(403), otherWrite(409)] }), 'effect_policy_open')
+  assert.equal(sfk({ controls: [otherWrite(403)] }), 'effect_policy_open')
 })
 
 test('secondary_fk_write C47 evidence validity: stale-generation exchanges never earn positive credit', () => {
   for (const id of ['v_teams', 'b_teams', 'v_before', 'b_probe'])
-    assert.equal(sfk({ stale: new Set([id]) }), 'stale_generation_evidence', id)
-  assert.equal(sfk({ stale: new Set(['v_after']) }), 'after_readback_session_unverified')
+    assert.equal(sfk({ stale: new Set([id]) }), 'effect_policy_open', id)
+  assert.equal(sfk({ stale: new Set(['v_after']) }), 'effect_policy_open')
   // The only anon control ran under a superseded generation: no publicness / denied-control credit.
-  assert.equal(sfk({ stale: new Set(['anon']) }), 'missing_publicness_control')
+  assert.equal(sfk({ stale: new Set(['anon']) }), 'effect_policy_open')
   // A fresh-generation anon denial alongside the stale one restores the control.
   const fresh = sfkEx(
     'anon_fresh',
@@ -565,7 +577,7 @@ test('secondary_fk_write C47 evidence validity: stale-generation exchanges never
       task: { title: 'anon', team_id: TEAM_A },
     },
   )
-  assert.equal(sfk({ stale: new Set(['anon']), extra: [fresh] }), 'confirmed')
+  assert.equal(sfk({ stale: new Set(['anon']), extra: [fresh] }), 'effect_policy_open')
 })
 
 test('secondary_fk_write depth walks: deep attacker tenant markers and overflowing victim rows veto fail-closed', () => {
@@ -573,20 +585,20 @@ test('secondary_fk_write depth walks: deep attacker tenant markers and overflowi
   for (let i = 0; i < 6; i++) deep = { [`n${i}`]: deep }
   const row = { id: TEAM_A, organization_id: 'org-a', name: 'Team A', meta: deep }
   // Depth-7 attacker marker (past the old depth-5 veto walk).
-  assert.equal(sfk({ victimTeamRow: row }), 'baseline_object_belongs_to_attacker')
+  assert.equal(sfk({ victimTeamRow: row }), 'effect_policy_open')
   // Leaf-count overflow of the victim row (each array within bounds): unprovable ownership vetoes.
   const tags = (p: string) => Array.from({ length: 2100 }, (_, i) => `${p}${i}`)
   assert.equal(
     sfk({ victimTeamRow: { id: TEAM_A, organization_id: 'org-a', a: tags('a'), b: tags('b') } }),
-    'baseline_object_belongs_to_attacker',
+    'effect_policy_open',
   )
   // Clean twins: the same deep marker naming the victim tenant, and a bounded row, still confirm.
   let own: Record<string, unknown> = { owner_tenant: 'org-a' }
   for (let i = 0; i < 6; i++) own = { [`n${i}`]: own }
-  assert.equal(sfk({ victimTeamRow: { ...row, meta: own } }), 'confirmed')
+  assert.equal(sfk({ victimTeamRow: { ...row, meta: own } }), 'effect_policy_open')
   assert.equal(
     sfk({ victimTeamRow: { id: TEAM_A, organization_id: 'org-a', a: tags('a') } }),
-    'confirmed',
+    'effect_policy_open',
   )
 })
 

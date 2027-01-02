@@ -1,0 +1,19 @@
+services:
+  web:
+    build: { context: .., dockerfile: shared/Dockerfile }
+    init: true
+    environment:
+      PORT: '3000'
+      DATABASE_FILE: /data/app.sqlite
+      ALICE_PASSWORD: alice-lab-password
+      MALLORY_PASSWORD: mallory-lab-password
+      ADMIN_PASSWORD: admin-lab-password
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?}
+    ports: ['127.0.0.1::3000']
+    volumes: ['data:/data']
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/sign-in']
+      interval: 2s
+      retries: 30
+volumes:
+  data:

@@ -59,7 +59,7 @@ export const SDK_MINT_SPECS = Object.freeze({
   mathChallenge: sdkMint(
     'record',
     true,
-    ['openDelim', 'closeDelim', 'template', 'mode'],
+    ['openDelim', 'closeDelim', 'template', 'operator', 'mode'],
     '{ expr, benign }',
   ),
   booleanPair: sdkMint(
@@ -76,7 +76,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     'record',
     true,
     ['template'],
-    '{ control, exprA, exprB }: host inert literal + two 96-bit {a}*{b} pairs (no fsSentinel: 3x31-bit {a1}..{b3}).',
+    '{ control, exprA, exprB }: inert literal + two expressions ({a1}..{b3}: 64-bit safe; {a}*{b}: bignum drop only).',
   ),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
   redirectCanary: sdkMint('handle', true, [], 'Canary URL an open redirect must reach.'),
@@ -91,7 +91,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     'record',
     false,
     ['persona'],
-    "{ kind, value }: >=128-bit password, armed only on this round's own sign-in.",
+    "{ kind, value }: >=128-bit password, armed on this round's own sign-in or, on a fork, a configured user.",
   ),
   membershipDecoy: sdkMint(
     'handle',
@@ -105,12 +105,24 @@ export const SDK_MINT_SPECS = Object.freeze({
     ['persona', 'decoy'],
     "One-time code of the persona's host-held TOTP factor (decoy: a wrong code of the same format).",
   ),
+  webhookKey: sdkMint(
+    'handle',
+    false,
+    [],
+    'Unregistered inline key to sign a `webhook_forgery` delivery with.',
+  ),
+  webauthnKeypair: sdkMint(
+    'record',
+    false,
+    [],
+    '{ id, create(options), get(options), tamperedGet(options) }: a passkey whose private key the host keeps.',
+  ),
   browserExecNonce: sdkMint(
     'handle',
     false,
     [],
-    'browser_exec sink nonce: plant it in a stored write; a newPage() opened after the mint is auto-armed with it ' +
-      '(or arm kovo.browser.visit); writer and viewer need distinct host-attested credentials.',
+    'browser_exec sink nonce: plant it in a stored write; a newPage() opened after the mint is auto-armed with it; ' +
+      'writer and viewer need distinct host-attested credentials.',
   ),
 } satisfies Readonly<Record<string, SdkMintSpec>>)
 

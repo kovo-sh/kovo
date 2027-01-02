@@ -11,7 +11,6 @@ export const TILE_V = 'text-[18px] font-[550] leading-[26px] tracking-[-0.02em] 
 export const BL = 'border-b border-line'
 export const TH_B = `whitespace-nowrap ${BL} px-1 py-1.5 text-[11.5px] font-medium text-fg-subtle`
 export const TD_B = `whitespace-nowrap ${BL} px-1 py-1`
-export const TD_C = `whitespace-nowrap ${BL} px-0.5 py-[3px]`
 export const TD_Y = `${BL} py-[7px] align-top`
 export const TBL = 'w-full border-collapse'
 export const LEG = 'inline-flex items-center gap-1.5'

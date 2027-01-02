@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review near-miss for post-merge P0 pmr-a46767062628 (`tenancy_canary` prior-run refusals judged by `windowMayGrant` via `refusedInert`): as `p2b6-inert-refusal-hands-ref-to-prober-fp`, but the refused lookup is the prober's own host-declared prior-run hop, not an in-round window hop. Its client-rejection body hands on a fresh reference value that the prober then presents on its read, so the prior-run refusal may have relayed a grant handle: the causal effect vetoes it as prior_run_grant (one refusal reading for window and prior-run hops) and the legacy oracle rejects it as an intervening grant; never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

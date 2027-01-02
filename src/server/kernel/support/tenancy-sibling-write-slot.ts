@@ -19,7 +19,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { normStr } from './tenant-identity.ts'
 import { type SlotActor, sameSlotProber } from './tenancy-sibling-read-slot.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { respHdr } from './tenancy-static-media.ts'
 

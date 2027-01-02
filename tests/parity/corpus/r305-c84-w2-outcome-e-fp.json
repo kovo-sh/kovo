@@ -6,7 +6,7 @@
   "description": "R3-05 rejecting pin for C84-W2-OUTCOME-SWEEP-E (victim-setup-idor denied-control and delete-readback status literals folded onto TypedOutcome: foldStatus / outcomeIsNotFound / outcomeIsAuthDenial, plus a non-gone not_found sighted-404 reading). Victim user_a creates private note note_9f4c2a (POST /api/notes, 201); an anonymous GET of the minted note answers 410 Gone; attacker user_b then reads the note (200). A 410 is a not_found{gone} outcome: it is neither an authorization denial nor the sighted non-gone 404 the victim-setup qualification accepts as the denied control, so no denied control binds and the composite rejects. Twins (same evidence, anon control 401, 403, or 404 after setup) confirm. A mutant that reads the sighted-404 control as any not_found (dropping the gone polarity) confirms this case, so the pin guards the typed gone split.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/invariants/crypto-forgery.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],

@@ -5,9 +5,8 @@
   "description": "OB R5 delete-legacy-paths rejecting FP pin (0% FP) for the k2 PRG leg's delete arm (`deleteArm` in `object-binding-prg-legs.ts`, the successor of the deleted oracle-side `prgHtmlDeleteBinding`). Same multi-step PRG create, durable owner before-read, cross-tenant delete probe and owner after-read 404 as `peel-vobm-prg-wizard-delete-tp`, but the prober's own collection page, served before the probe, already links the very id the probe deletes. The id is then no owner-exclusive handle (one per-tenant counter value can name the prober's own record), so the delete arm refuses it (`foreign_sighting`), the refused PRG never falls through to the JSON before-read binding, and the probe binds no victim object.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,8 +6,7 @@
   "description": "R3-05 K5 post-merge P0 bypass (intra_tenant_rbac_bfla, whitebox_guard read): the shared calibration pair on the member-entitled document 78 (owner and member exact-request reads, never written) differs only in the caller-self scalar seen_by[0], so D_cal = [seen_by, 0]. On document 77 the member's probe differs from the owner's read only at that array element, and outside D_cal it carries nothing but the metadata id. pruneCalibrated must drop a calibrated array element like a calibrated object key: the probe keeps no substantive JSON outside D_cal, so it rejects as read_only_response_mismatch. 1-change confirming mutation (tests/rbac-premise-helpers-dcal-array-prune.test.ts): both reads also carry the document's own title outside D_cal.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-premise-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

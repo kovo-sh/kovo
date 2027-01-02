@@ -1,6 +1,6 @@
 /**
- * OpenRouter sign-in over SSH and link visibility: a remote session skips the localhost-bound browser sign-in and
- * leads with the hidden `kovo setup --key-prompt` line; local sign-in envelopes carry the link in both `message` and `action`.
+ * OpenRouter sign-in over SSH and link visibility: a remote session gets a link whose page shows a code, and
+ * the hidden `kovo setup --key-prompt` line as the second way; local sign-in envelopes carry the link in both `message` and `action`.
  * Hermetic: fake env, temp Kovo home, a fake listener spawner.
  */
 import assert from 'node:assert/strict'
@@ -24,53 +24,39 @@ function home(t: TestContext) {
 const ctx = (env: Record<string, string>) =>
   util.createContext({ env, homedir: '/nonexistent', platform: 'linux', now: () => 1_000 })
 
-test('SSH_CONNECTION or SSH_TTY marks a remote session; blank values do not', async t => {
-  const kind = async (env: Record<string, string>) =>
-    (
-      await signin.browserSignIn(ctx(env), home(t), {
-        sink: 'save',
-        conn: null,
-        openUrl: async () => {},
-        forceBrowser: false,
-        spawnListener: () => 2 ** 30,
-      })
-    ).kind
-  assert.equal(await kind({ SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }), 'remote')
-  assert.equal(await kind({ SSH_TTY: '/dev/pts/1' }), 'remote')
-  assert.equal(await kind({ SSH_CONNECTION: '  ' }), 'blocked') // local: the (dead) listener path runs
+test('SSH_CONNECTION or SSH_TTY makes a link whose page shows a code; blank values do not', async t => {
+  const way = async (env: Record<string, string>, more = {}) => {
+    let asked
+    const result = await signin.browserSignIn(ctx(env), home(t), {
+      ...{ sink: 'save', conn: null, forceBrowser: false, forceCode: false, inChat: false },
+      ...more,
+      spawnListener: (_ctx: unknown, config: { way: string }) => ((asked = config.way), 2 ** 30),
+    })
+    assert.equal(result.kind, 'blocked') // The stand-in for the listener is no process.
+    return asked
+  }
+  assert.equal(await way({ SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }), 'code')
+  assert.equal(await way({ SSH_TTY: '/dev/pts/1' }), 'code')
+  assert.equal(await way({ SSH_CONNECTION: '  ' }), 'callback')
+  assert.equal(await way({}, { forceCode: true }), 'code')
+  assert.equal(await way({ SSH_TTY: '/dev/pts/1' }, { forceBrowser: true }), 'callback')
 })
 
-test('a remote session starts no listener and leads with the key route in a remote envelope', async t => {
-  let spawned = 0
-  const result = await signin.browserSignIn(ctx({ SSH_TTY: '/dev/pts/1' }), home(t), {
-    sink: 'save',
-    conn: null,
-    openUrl: async () => assert.fail('must not open a browser'),
-    forceBrowser: false,
-    spawnListener: () => (spawned++, 1),
-  })
-  assert.equal(spawned, 0)
-  assert.equal(result.kind, 'remote')
-  assert.match(result.reason, /https:\/\/openrouter\.ai\/settings\/keys/)
-  assert.ok(
-    result.reason.includes(
-      'then run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
-    ),
-  )
-  assert.match(result.reason, /Tell the agent when it is done/)
-  assert.match(result.reason, /Fallback: add export OPENROUTER_API_KEY=<key>/)
+test('the answer with a code link says why, what to do and the second way, and the agent waits for nothing', () => {
+  const url = 'https://openrouter.ai/auth?code_challenge=x'
+  const result = signin.waitingResult(ctx({ SSH_TTY: '/dev/pts/1' }), { url, way: 'code' }, true)
+  assert.match(result.reason, /^Kovo needs access to an AI model to test your app\./)
+  for (const said of [
+    `Open this link on any device, sign in or sign up, and approve Kovo: ${url} `,
+    'The page then shows a code: copy it and paste it here.',
+    'The code may go into the chat; a key never may.',
+    'type it in your own terminal with `~/.kovo/bin/kovo setup --key-prompt`',
+  ])
+    assert.ok(result.reason.includes(said), said)
   assert.doesNotMatch(result.reason, /localhost/)
-  assert.match(result.action, /kovo setup --json --browser-signin/)
   const outcome = recovery.modelOutcome(result)
-  assert.equal(outcome.kind, 'needs_human')
-  assert.deepEqual(outcome.data, { signInUrl: null, remote: true })
-  assert.equal(outcome.fixes[0].command, '~/.kovo/bin/kovo setup --key-prompt')
-  assert.match(outcome.fixes[0].text, /^The user \(not the agent\) runs this in their own terminal/)
-  assert.ok(
-    outcome.fixes.some(
-      (f: { command: string }) => f.command === 'kovo setup --json --browser-signin',
-    ),
-  )
+  assert.deepEqual(outcome.data, { signInUrl: url })
+  assert.equal(outcome.fixes[0].command, 'kovo setup --json --signin-code <code>')
 })
 
 test('--browser-signin forces the browser flow over SSH and the link is in message and action', async t => {
@@ -79,8 +65,9 @@ test('--browser-signin forces the browser flow over SSH and the link is in messa
   const result = await signin.browserSignIn(ctx({ SSH_TTY: '/dev/pts/1' }), dir, {
     sink: 'save',
     conn: null,
-    openUrl: async () => {},
     forceBrowser: true,
+    forceCode: false,
+    inChat: false,
     spawnListener: () => {
       // Publish the waiting state the real listener would write, owned by this (live) process.
       mkdirSync(signin.runDir(dir), { recursive: true })

@@ -36,6 +36,13 @@ const isAbsentControls = (v: unknown): boolean =>
   isRec(v) &&
   [v.targetId, v.control1ExchangeId, v.absentId1, v.control2ExchangeId, v.absentId2].every(isStr)
 
+/** A run-wide span (`KisFact.runSpan`): both stamps, in order. */
+const isRunSpan = (v: unknown): boolean =>
+  isRec(v) &&
+  typeof v.sentOrder === 'number' &&
+  typeof v.doneOrder === 'number' &&
+  v.sentOrder < v.doneOrder
+
 /** `status: null` is a recorded reading (an upgrade or exchange whose status the host never saw), judged by the kernel. */
 const isFact = (f: unknown): boolean =>
   isRec(f) &&
@@ -50,7 +57,8 @@ const isFact = (f: unknown): boolean =>
   isOptional(f.requestHeaders, isRec) &&
   isOptional(f.responseHeaders, isRec) &&
   isOptional(f.responseBody, isStr) &&
-  isOptional(f.absentAnonControls, isAbsentControls)
+  isOptional(f.absentAnonControls, isAbsentControls) &&
+  isOptional(f.runSpan, isRunSpan)
 
 /** Whether a persisted capsule's `facts` and claim id lists have the shape every reader indexes them by. */
 export const factsAndClaimListsDecode = (

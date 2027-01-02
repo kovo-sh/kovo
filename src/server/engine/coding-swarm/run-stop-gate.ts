@@ -13,7 +13,8 @@
  * fires late (a blocked event loop) spends its grace instead of moving the settle past the hard stop. A run whose fork
  * checkouts wait on slow boots gets a grace as long as its latest measured wait: the gate closes admission that much
  * earlier (`runDeadlineReserveMs`), so the settle still ends at the same instant. Every other
- * trip (operator cancel, failure) aborts the controller at once, also inside that grace.
+ * trip (operator cancel, failure) aborts the controller at once, also inside that grace. An upstream abort that lands at
+ * or after the deadline, before the timer callback ran, still aborts at once but is recorded as the `deadline` it is.
  *
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
  * records no spurious `coding_swarm.stop_gate.*` counter (the retired `run_end` trip).
@@ -28,6 +29,7 @@ import type {
   KovoScanRuntime,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { OpenProofs } from './loop-end-facts.ts'
 import { assertNever, type RunTimeHorizon } from './seam-contracts.ts'
 import {
   STOP_GATE_TRIPPED_COUNTER_PREFIX,
@@ -81,10 +83,22 @@ function tripEffect(trip: RunStopTrip): 'drain' | 'settle' | 'abort' {
   }
 }
 
+/** The reason of the gate's abort signal. */
+export class RunStoppedError extends Error {
+  readonly why: SwarmGateStopReason
+  constructor(why: SwarmGateStopReason) {
+    super(`coding-swarm-coordinator stopped: ${why}`)
+    this.why = why
+  }
+}
+
 export class RunStopGate {
   readonly controller = new AbortController()
   /** The run's first trip (its recorded stop reason); `null` while the gate is open or after a plain `dispose()`. */
   first: RunStopTrip | null = null
+  /** The proof attempts in flight. */
+  readonly proofs = new OpenProofs()
+  private firstTripSeen: (() => void) | null = null
   private readonly rt: KovoScanRuntime
   private readonly cfg: KovoEngineConfig
   private readonly budget: OperatorBudget
@@ -113,12 +127,17 @@ export class RunStopGate {
   }
   /**
    * Trip the gate: the first trip is counted (`coding_swarm.stop_gate.<trip>`) and is the run's stop reason. A later
-   * aborting trip (the deadline behind a spent budget) still cancels what the first one left draining.
+   * aborting trip (the deadline behind a spent budget) still cancels what the first one left draining. An upstream
+   * abort racing the timer of a deadline already reached records `deadline`; what it does to running work is unchanged.
    */
   stop(reason: RunStopTrip): false {
     if (this.first === null) {
-      this.first = reason
-      this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
+      const lateAbort = reason === 'upstream_aborted' && this.deadlineReached()
+      if (lateAbort) this.deadlinePassed = true
+      const trip = lateAbort ? 'deadline' : reason
+      this.first = trip
+      this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${trip}`)
+      this.firstTripSeen?.()
     }
     const effect = tripEffect(reason)
     switch (effect) {
@@ -135,6 +154,11 @@ export class RunStopGate {
     }
     return false
   }
+  /** `seen` runs at the first trip, before the trip cancels anything; now when the gate already tripped. */
+  onFirstTrip(seen: () => void): void {
+    if (this.first === null) this.firstTripSeen = seen
+    else seen()
+  }
   /** `rt` whose real proof and explore rounds the deadline waits for, and which it no longer admits once passed. */
   observe<R extends KovoScanRuntime>(rt: R): R {
     const { kernel: k } = rt
@@ -144,7 +168,7 @@ export class RunStopGate {
       runExploreScript: input => this.trackRound(() => k.runExploreScript(input)),
       runProofScript: async input => {
         if (input.dryRun === true) return k.runProofScript(input) // static preflight, not a round
-        return this.trackRound(() => k.runProofScript(input))
+        return this.trackRound(() => this.proofs.watch(input, () => k.runProofScript(input)))
       },
     }
     return { ...rt, kernel }
@@ -164,8 +188,7 @@ export class RunStopGate {
     }
   }
   private assertRoundAdmitted(): void {
-    const deadline = this.deadlineMs()
-    if (deadline !== null && this.runtime.wallNow() >= deadline) this.stop('deadline')
+    if (this.deadlineReached()) this.stop('deadline')
     if (!this.deadlinePassed) return
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.round_refused')
     throw new Error('the run deadline passed: no new round may start')
@@ -204,8 +227,7 @@ export class RunStopGate {
   }
   private abort(why: SwarmGateStopReason): void {
     this.clearTimer()
-    if (!this.signal.aborted)
-      this.controller.abort(new Error(`coding-swarm-coordinator stopped: ${why}`))
+    if (!this.signal.aborted) this.controller.abort(new RunStoppedError(why))
   }
   /** The run's USD budget remains (a pure read; `open()` trips `usd_budget` when it does not). */
   withinBudget(): boolean {
@@ -230,8 +252,12 @@ export class RunStopGate {
   private refusal(): 'closed' | 'usd_budget' | 'deadline' | null {
     if (this.first !== null || this.signal.aborted) return 'closed'
     if (!this.withinBudget()) return 'usd_budget'
+    return this.deadlineReached() ? 'deadline' : null
+  }
+  /** The live admission deadline is now or past (`false` without one), whether or not its timer fired yet. */
+  private deadlineReached(): boolean {
     const deadline = this.deadlineMs()
-    return deadline !== null && this.runtime.wallNow() >= deadline ? 'deadline' : null
+    return deadline !== null && this.runtime.wallNow() >= deadline
   }
   /** The live admission deadline: the run's own, less what a slow fork boot adds to the reserve; `null` without one. */
   private deadlineMs(): number | null {

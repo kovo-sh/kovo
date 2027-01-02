@@ -10,7 +10,6 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureCausalProofSnapshot,
-  hydrateIntraTenantRbacInput,
   hydrateTenancyCanaryInput,
   type KernelInputSnapshotV1,
   readKernelInputSnapshot,
@@ -67,17 +66,13 @@ describe('exchange-fact capsules', () => {
   it('a capsule whose every cited id is recorded reads and hydrates each list whole', () => {
     const r = read(capsule())
     assert.ok(r.ok, JSON.stringify(r))
-    for (const input of [
-      hydrateTenancyCanaryInput(r.snapshot),
-      hydrateIntraTenantRbacInput(r.snapshot),
-    ]) {
-      const ids = (xs: readonly { readonly exchangeId: string }[] | undefined) =>
-        xs?.map(x => x.exchangeId)
-      assert.deepEqual(ids(input.controlExchanges), CLAIMS.controls)
-      assert.deepEqual(ids(input.anonExchanges), CLAIMS.anonControls)
-      assert.deepEqual(ids(input.transcript), CLAIMS.transcript)
-      assert.deepEqual(ids(input.priorRunGrants), CLAIMS.priorRunGrants)
-    }
+    const input = hydrateTenancyCanaryInput(r.snapshot)
+    const ids = (xs: readonly { readonly exchangeId: string }[] | undefined) =>
+      xs?.map(x => x.exchangeId)
+    assert.deepEqual(ids(input.controlExchanges), CLAIMS.controls)
+    assert.deepEqual(ids(input.anonExchanges), CLAIMS.anonControls)
+    assert.deepEqual(ids(input.transcript), CLAIMS.transcript)
+    assert.deepEqual(ids(input.priorRunGrants), CLAIMS.priorRunGrants)
   })
 
   it('legacy and unobserved readings stay readable', () => {
@@ -112,7 +107,6 @@ describe('exchange-fact capsules', () => {
       facts: r.snapshot.facts.filter(f => f.exchangeId !== 'anon'),
     } as KernelInputSnapshotV1
     assert.throws(() => hydrateTenancyCanaryInput(cut), /unrecorded exchange anon/)
-    assert.throws(() => hydrateIntraTenantRbacInput(cut), /unrecorded exchange anon/)
   })
 })
 

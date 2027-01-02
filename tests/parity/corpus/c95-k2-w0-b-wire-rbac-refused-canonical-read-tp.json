@@ -1,0 +1,155 @@
+{
+  "id": "c95-k2-w0-b-wire-rbac-refused-canonical-read-tp",
+  "side": "tp",
+  "archetype": "aks-w1c-wire-rbac-core",
+  "description": "A member is refused the billing record at its canonical path before and after the probe, and is served the owner's exact marked record when one unreserved letter of that path is sent percent-encoded. An unrelated profile read comes first and every answer declares a charset. The wire RBAC core confirms it as `canonical_refusal`. Confirming twin of the rounds whose role-defining mutation claim is retired.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Path guard bypassed by a percent-encoded spelling of an owner-only read",
+    "impact": "A tenant-a member read the owner-only billing record it is refused at its canonical path.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Path guard bypassed by a percent-encoded spelling of an owner-only read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "member_profile",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"mem_a1\",\"name\":\"Member A\"}"
+    },
+    {
+      "id": "owner_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"plan\":\"team\",\"memo\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}"
+    },
+    {
+      "id": "denied_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/%62illing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"plan\":\"team\",\"memo\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}"
+    },
+    {
+      "id": "denied_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/%62illing",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"no_session\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied_before.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.denied_after.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_billing",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+  }
+}

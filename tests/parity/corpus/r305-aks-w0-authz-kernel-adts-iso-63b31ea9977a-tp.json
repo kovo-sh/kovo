@@ -1,13 +1,14 @@
 {
   "id": "r305-aks-w0-authz-kernel-adts-iso-63b31ea9977a-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "aks-w0-closed-round-noisy-retry",
-  "description": "AuthZ kernel W0 review: the noisy confirming twin of the closed-round boundary, replayed through the live tenancy path because evaluateUniverseIsolation is not routed yet. The tenant-A owner's first create is refused with a 422, the retry mints the record with an RFC 3339 timestamp and a charset content type, and the tenant-B member then reads it with no share in between, so the cross-tenant read confirms.",
+  "description": "AuthZ kernel W0 review: the noisy confirming twin of the closed-round boundary, replayed through the live tenancy path because evaluateUniverseIsolation is not routed yet. The tenant-A owner's first create is refused with a 422, the retry mints the record with an RFC 3339 timestamp and a charset content type, and the tenant-B member then reads it with no share in between, so the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/authz/types.ts",
       "src/server/kernel/authz/universe-isolation.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

@@ -29,10 +29,11 @@ import {
   withDeniedInitiators,
 } from './scoped-browser-hydration-csp.ts'
 import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
+import { answeredExchangeOf } from './wire-tap-delivery.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
 import type { WireTapContext } from './wire-tap.ts'
-import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
+import { bindLabVendorSession, scanFirebaseBrowser } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
@@ -41,7 +42,11 @@ import {
   installScopedBrowserEgressGuards,
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
-import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import {
+  browserWsPrincipalOf,
+  BrowserWsVisitLedger,
+  type BrowserWsFrameTap,
+} from './scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from './ws-connect-permits.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import {
@@ -120,6 +125,8 @@ export interface VisitLoopbackProxyParams {
   getBlockedOrigins: () => Set<string>
   /** The context's vendor custody, served by the proxy's lab vendor relay (`lab-vendor-relay.ts`). */
   labVendor: LabVendorCustody
+  /** The visit's own signal: aborted, nothing more of it goes to a faked vendor host. */
+  signal: AbortSignal
   /** The visit's own request guard: the proxy asks it about every request it forwards (redirect hops). */
   requestGuard: BrowserRequestGuard
   /** The visit's own `wss:` permits: its frame relay takes them and its proxy redeems them. */
@@ -168,7 +175,7 @@ export async function installIsolatedContextGuards(
     assetScope: () => AssetOriginScope | undefined
     requestGuard: BrowserRequestGuard
     /** Host tap every admitted page socket is relayed through (`browser_observed` frames). */
-    wsTap: BrowserWsVisitLedger
+    wsTap: BrowserWsFrameTap
     wsPermits: WsConnectPermits
   },
 ): Promise<void> {
@@ -337,7 +344,16 @@ export async function runIsolatedVisit(
   })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(),
+    session: new LabVendorSession(
+      scanFirebaseBrowser({
+        visit: {
+          ...{ broker: host.broker, grant, persona: req.persona, runId, assignmentId, secrets },
+          ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY },
+          onLeaving: () => undefined,
+        },
+        onHeldBack: reason => subresources.recordHeldBack(reason),
+      }),
+    ),
     secrets: () => secrets.map(s => s.value),
   }
   const onDenied = (origin: string) => {
@@ -397,7 +413,7 @@ export async function runIsolatedVisit(
           allowLocalLab,
           assetScope: host.assetScopeFor(req),
           getBlockedOrigins: () => blockedOrigins,
-          labVendor,
+          ...{ labVendor, signal: deadline },
           requestGuard: req.requestGuard,
           wsPermits,
         }),
@@ -448,10 +464,17 @@ export async function runIsolatedVisit(
       Pick<WireTapContext, 'clearCookies'>
     const tapContext: WireTapContext = {
       route: (url, handler) =>
-        routeEveryHop(context, url, behindSubresourceGate(subresourceGate, handler)),
+        routeEveryHop(
+          context,
+          url,
+          behindSubresourceGate(subresourceGate, handler),
+          wsPermits.markers,
+          () => initialOrigin,
+        ),
       ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
       ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
     }
+    await wsPermits.markers.mark(tapContext, grant)
     const admitHop = req.quiesceOf ?? HOP_LEASE_ONLY
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
@@ -478,6 +501,8 @@ export async function runIsolatedVisit(
           await popups?.instrumented()
           return await admitHop(origin)
         },
+        // A visit takes part in no round: nothing is to be done between a hop's preflight and its send.
+        beforeWireSend: () => Promise.resolve(),
         requestGuard: req.requestGuard,
         secrets,
         timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
@@ -493,30 +518,35 @@ export async function runIsolatedVisit(
           if (deniesOrigin(denied)) onDenied(denied.origin)
         },
         onRecord: (rec, ev, raw) => {
+          // The answer to a write that outlived the visit: a fact of the run, not of the visit's result.
+          const exchange = answeredExchangeOf(ev)
+          if (exchange && ev.hop.admission === null) {
+            req.onExchange?.(exchange, raw)
+            return
+          }
           // Recorded before the document is fulfilled: its references are known before Chromium requests them. They
           // are parsed from the bytes Chromium executes (the redacted projection rewrites `<script src>` URLs).
-          const doc = ev.exchange
           if (
             rec.resourceType === 'document' &&
-            doc &&
+            exchange &&
             !ev.assetHydration &&
-            doc.status >= 200 &&
-            doc.status < 300
+            exchange.status >= 200 &&
+            exchange.status < 300
           ) {
-            const executed = pageResponseOf(doc, raw).body
+            const executed = pageResponseOf(exchange, raw).body
             subresources.observeDocument(ev.url.href, String(executed))
           }
-          if (ev.exchange && !ev.assetHydration) {
-            exchanges.push(ev.exchange)
-            const recordedId = req.onExchange?.(ev.exchange, raw)
+          if (exchange && !ev.assetHydration) {
+            exchanges.push(exchange)
+            const recordedId = req.onExchange?.(exchange, raw)
             if (typeof recordedId === 'string' && recordedId) {
               exchangeIds.push(recordedId)
               // The visit's `documentLoad` hops cite the sealed id of the exchange that served them.
-              bindRecordedExchangeId(ev.exchange, recordedId)
+              bindRecordedExchangeId(exchange, recordedId)
             }
           }
           if (allRequests.length < 150) allRequests.push(rec)
-          if ((!ev.exchange || !ev.assetHydration) && isXhrRecord(rec)) {
+          if ((!exchange || !ev.assetHydration) && isXhrRecord(rec)) {
             xhrRequests.push(rec)
             for (const notify of xhrWaiters) notify(rec)
           }
@@ -538,6 +568,7 @@ export async function runIsolatedVisit(
       context,
       page,
       req.attestationNonce ?? null,
+      labVendor.session.listening,
     )
     // C-8: Register host-minted isolated callback binding on the page before navigation.
     const receipt = await attestor.attachToPage(page)
@@ -553,7 +584,7 @@ export async function runIsolatedVisit(
       )
     // Passive diagnostic only: a nonce-bearing dialog is logged, never attested; no script listener, so host-dismissed.
     attachPassiveDialogObserver(page, {
-      nonces: [attestor.nonce],
+      nonces: () => [attestor.nonce],
       onNonceSeen: seen => recordDialogNonceSeen(secondOrderStorage, req.runId ?? null, seen),
       onListenerError: reportDialogSettleFailure,
     })
@@ -630,6 +661,10 @@ export async function runIsolatedVisit(
     deadline.removeEventListener('abort', onAbort)
     try {
       wsTap.flush()
+      // What the page changed may be made after it is gone, and then nobody would know when.
+      await disposeBounded('isolated visit changes', async () => {
+        await labVendor.session.endChanges(deadline)
+      })
     } finally {
       await forceClose()
     }

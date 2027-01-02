@@ -5,9 +5,9 @@
   "description": "Tenant-A owner creates a doc sending only a title; the non-echoing create response (`docId`, no `id`, so the victim scope is unscoped) carries an unsent top-level caller-relation `role: \"reader\"` AND the same pair nested under a share container (`sharing.role: \"reader\"`). Anon is a credential-free 401 and a tenant-C outsider is 403, so the C26 live-control gate passes. The C26 strip is pair-wide, so the top-level default must not erase the share-container copy: a pair refused at any site (share-stem or public-ish ancestor/key) is never stripped, and the read stays rejected with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-server-defaults.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

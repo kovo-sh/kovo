@@ -5,9 +5,10 @@
   "description": "C60-S6B R3-05 review rejecting FP pin (tenancy_canary read, near-miss of the truncated-walk class): the canary-bearing victim record is clean, but its wrapping container carries a policy sidecar whose open audience (`access: anyone`) sits inside nested arrays and objects past the old depth-6 response-scope share scan. The canary scope keeps the container's wide metadata next to the record, so the audience is in scope; the pre-S6b scan read the cut remainder as 'not shared' and tenant-b's read of an anyone-readable record confirmed. The unpruned scan (a cut scan vetoes) must keep rejecting it: victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

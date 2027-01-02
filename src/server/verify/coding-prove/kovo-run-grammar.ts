@@ -54,7 +54,7 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   prove: {
     arg: '[<oracle>]',
     help:
-      'legacy alias of the proof mode (--prove <o> = --oracle <o>): a script calling kovo.prove({ probe }) already ' +
+      'legacy alias of the proof mode (--prove <o> = --oracle <o>): a script calling kovo.probe(fn) already ' +
       'settles via the kernel through the one oracle its sealed facts admit (fails closed unless exactly one confirms)',
     modes: ['prove'],
   },

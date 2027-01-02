@@ -164,15 +164,15 @@ test('R2-C-3: entryMatchesCorrelation blocks substring, low-entropy, secret-key,
 test('R2-C-8/C-4: deletes *FieldPath selectors, enforces economic/temporal/crypto role binding, exact tokens, and removes hasEconBaselineCtrl', () => {
   const base = signedEntry('ec-base', makeStep({
     id: 'ec-base', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/orders/ord-1',
-    json: { id: 'ord-1', paidAmount: 100, refundedTotal: 0, balance: 500, smallNumber: 1 },
+    json: { id: 'ord-1', paidAmountCents: 100, refundedTotalCents: 0, balance: 500, smallNumber: 1 },
   }), { seq: 1, timestampMs: 1000 })
   const act = signedEntry('ec-act', makeStep({
     id: 'ec-act', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/orders/ord-1/refund',
-    json: { refunded: 40, credited: 100 },
+    json: { refundedCents: 40, creditedCents: 100 },
   }), { seq: 2, timestampMs: 1100 })
   const fin = signedEntry('ec-fin', makeStep({
     id: 'ec-fin', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/orders/ord-1',
-    json: { id: 'ord-1', paidAmount: 100, refundedTotal: 40, balance: 600 },
+    json: { id: 'ord-1', paidAmountCents: 100, refundedTotalCents: 40, balance: 600 },
   }), { seq: 3, timestampMs: 1200 })
   const otherWallet = signedEntry('ec-w2', makeStep({
     id: 'ec-w2', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/orders/ord-2',
@@ -182,7 +182,13 @@ test('R2-C-8/C-4: deletes *FieldPath selectors, enforces economic/temporal/crypt
   const econLog = HostFactLog.fromTranscript({ entries: [base, act, fin, otherWallet] })
 
   // (a) *FieldPath selector pointing paidAmount at smallNumber=1 MUST fail closed
-  const fpRes = defaultTerminalOracleRegistry.evaluate(econLog, {
+  // The wallet balance is steady here: beside one that moves, no refund total is read at all (c60-7638b12f54).
+  const steadyFin = signedEntry('ec-fin', makeStep({
+    id: 'ec-fin', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/orders/ord-1',
+    json: { id: 'ord-1', paidAmountCents: 100, refundedTotalCents: 40, balance: 500, smallNumber: 1 },
+  }), { seq: 3, timestampMs: 1200 })
+  const steadyLog = HostFactLog.fromTranscript({ entries: [base, act, steadyFin] })
+  const fpRes = defaultTerminalOracleRegistry.evaluate(steadyLog, {
     kind: 'v8_family', family: 'economic_conservation',
     rawInput: {
       equation: 'over_refund', baselineReadback: 'ec-base', actions: ['ec-act'], finalReadback: 'ec-fin',
@@ -266,11 +272,11 @@ test('R2-C-8/C-4: deletes *FieldPath selectors, enforces economic/temporal/crypt
   // (g) `hasEconBaselineCtrl` stand-in MUST NOT allow economic_conservation oracleInput to waive bola's denied control
   const overRefAct = signedEntry('ec-over', makeStep({
     id: 'ec-over', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/orders/ord-1/refund',
-    json: { refunded: 160 },
+    json: { refundedCents: 160 },
   }), { seq: 2, timestampMs: 1100 })
   const overRefFin = signedEntry('ec-over-fin', makeStep({
     id: 'ec-over-fin', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/orders/ord-1',
-    json: { id: 'ord-1', paidAmount: 100, refundedTotal: 160 },
+    json: { id: 'ord-1', paidAmountCents: 100, refundedTotalCents: 160 },
   }), { seq: 3, timestampMs: 1200 })
   const standInRes = verifyCompositeReceipt({
     chainId: 'r2-c8-no-econ-standin', terminalVulnClass: 'bola',

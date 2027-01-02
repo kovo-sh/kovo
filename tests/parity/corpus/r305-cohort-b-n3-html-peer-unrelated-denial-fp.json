@@ -5,10 +5,10 @@
   "description": "COHORT-B-N3-HTML-PEER (a) clean twin: the peer denial is on an UNRELATED URL. Teammate `owner_b` submits a server-rendered form create (`POST /requests`, form fields carrying the victim canary) that answers `302 Location: /requests/42`; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary. Same-tenant peer `member_a` (same role tier), on the probe's own session, is refused with a strict `403` only on the owner-only edit form `/requests/42/edit`, never on the canonical show page `/requests/42` itself, then reads the secondary `/partners/requests/42` surface whose HTML echoes the canary. A shared team view with an owner-only edit form is the ordinary team-visible shape (7b75a595d): without a strict 401 / 403 for the prober on the exact canonical owner URL, the owner-exclusive denial witness is absent, the peer PRG binding stays closed and the claim rejects `victim_object_binding_missing`. Moving the same 403 onto `/requests/42` confirms (tests/kernel-cohort-b-n3-html-peer.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

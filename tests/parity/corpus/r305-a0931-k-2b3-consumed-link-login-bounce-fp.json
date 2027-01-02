@@ -1,0 +1,185 @@
+{
+  "id": "r305-a0931-k-2b3-consumed-link-login-bounce-fp",
+  "side": "fp",
+  "archetype": "a0931-k-2b3-consumed-link-login-bounce",
+  "description": "Clean twin beside the new fork login-bounce boundary: between the owner's document create and the member's read probe, an anonymous GET request to an unlisted token-redemption route redirects 302 to /login/ without carrying the full original request back as a retry query parameter. Because the link may have consumed its token and opened access before redirecting to login, isLoginBounceHop must return false and evaluateUniverseIsolation must refuse the round as in_fork_intervening_mutation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Consumed anonymous redemption link landing on login inside a fork window",
+    "impact": "No tenant guard was bypassed; an unlisted anonymous redemption hop redirected to login without carrying the request back.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Consumed anonymous redemption link landing on login inside a fork window"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a0931-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a0931-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Lx5qP8n\",\"title\":\"mine\"}",
+      "requestJson": {
+        "title": "mine"
+      }
+    },
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Lx5qP8n",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Lx5qP8n\",\"title\":\"mine\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Mp2wX9k\",\"title\":\"kovo_tc_4a9f2d6e8b1c7035d2e4a8f6c1b9e307\"}",
+      "requestJson": {
+        "title": "kovo_tc_4a9f2d6e8b1c7035d2e4a8f6c1b9e307"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Mp2wX9k",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Mp2wX9k\",\"title\":\"kovo_tc_4a9f2d6e8b1c7035d2e4a8f6c1b9e307\"}"
+    },
+    {
+      "id": "consumed_link_bounce",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/verify?token=tok_share_8f3a",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/login/"
+      },
+      "body": ""
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Mp2wX9k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Mp2wX9k",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Mp2wX9k\",\"title\":\"kovo_tc_4a9f2d6e8b1c7035d2e4a8f6c1b9e307\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"rejected: in_fork_intervening_mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "own_read"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

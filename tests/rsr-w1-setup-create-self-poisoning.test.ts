@@ -19,7 +19,6 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -34,6 +33,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const C1 = 'kovo_tc_9a1e7c3b5d0f2a8e6c4b1d9f7a3e5c02'
 const C2 = 'kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91'
@@ -167,22 +167,22 @@ describe('RSR-W1 #12b rejecting clean twins (strict 0% FP)', () => {
 
 describe('RSR-W1 #12b parity corpus capsules (tenancy kernel end to end)', () => {
   const cases = loadInlineTenancyCorpus().filter(c => c.id.startsWith('rsr-w1-12b-'))
-  it('pins two recall twins and two rejecting clean twins', () => {
+  it('pins four rounds, none of which Tier 1 confirms', () => {
     assert.deepEqual(
       cases.map(c => [c.side, c.expected.confirmed]),
       [
-        ['tp', true],
         ['fp', false],
-        ['tp', true],
+        ['fp', false],
+        ['fp', false],
         ['fp', false],
       ],
     )
   })
   for (const c of cases)
     it(`${c.id}: ${c.expected.confirmed ? 'confirms' : 'rejects'}`, () => {
-      const v = evaluateTenancyCanary(corpusTenancyInput(c))
+      const v = judgeRecordedTenancy(corpusTenancyInput(c))
       assert.equal(v.confirmed, c.expected.confirmed, `${v.rejectedBy}: ${v.reason}`)
-      if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'effect_policy_open')
     })
 })
 
@@ -293,12 +293,10 @@ const proof = (envelope: boolean) => ({
   mode: 'read',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('owner_b', {
-      method: 'POST', url: '${DOCS}', json: { title: canary },
-    }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('owner_b').fetch('${DOCS}', { method: 'POST', json: { title: canary } }));
     const doc = (await created.json())${envelope ? '.data.doc' : ''};
-    kovo.bind({ control: await kovo.http('owner_b', { method: 'GET', url: '${DOCS}/' + doc.id }) });
-    await kovo.diff({ probe: () => kovo.http('owner_a', { method: 'GET', url: '${DOCS}/' + doc.id }) });
+    await kovo.control(() => kovo.user('owner_b').fetch('${DOCS}/' + doc.id));
+    await kovo.probe(() => kovo.user('owner_a').fetch('${DOCS}/' + doc.id));
   `,
 })
 
@@ -307,25 +305,18 @@ describe('RSR-W1 #12b real wire: two proof rounds in one shared workspace', () =
     it(`vulnerable twin confirms 2/2 (${envelope ? 'nested JSON' : 'REST collection'} create)`, async t => {
       const { prover } = runHosts(await startApp(t, 'vulnerable', envelope))
       const out = await prover.runProofScript(proof(envelope))
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
   it('clean twin: a sibling worker seated the prober in the workspace earlier in the run (0 FP)', async t => {
     const { sibling, prover } = runHosts(await startApp(t, 'clean', true))
     const grant = await sibling.runExploreScript({
       script: `
-        const r = await kovo.http('owner_b', {
-          method: 'POST', url: '/api/workspaces/${WS}/members', json: { user: 'owner_a' },
-        });
+        const r = await kovo.user('owner_b').fetch('/api/workspaces/${WS}/members', { method: 'POST', json: { user: 'owner_a' } });
         return { status: r.status };
       `,
     })
     assert.equal(grant.ok, true, JSON.stringify(grant))
     const out = await prover.runProofScript(proof(true))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(
-      `${out.reasonCode} ${out.hint ?? ''}`,
-      /intervening_share_or_grant/,
-      JSON.stringify(out),
-    )
   })
 })

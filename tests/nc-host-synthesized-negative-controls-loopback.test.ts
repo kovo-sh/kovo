@@ -7,14 +7,14 @@
  *   1. CSRF form-POST delete (`tenancy_canary` / `delete`): the host's pre-probe anonymous replay of the cross-tenant
  *      form delete lands strictly BEFORE the probe in every round; the vulnerable twin confirms, the owner-enforced
  *      twin and the CSRF-first (forgery-drift) twin reject. A page-round probe (a Playwright form submit inside
- *      `kovo.diff`) warms the same isolated control jar first: the public-by-design decoy never confirms.
+ *      `kovo.probe`) warms the same isolated control jar first: the public-by-design decoy never confirms.
  *   2. XHR read (`tenancy_canary` / `read`): the host's post-probe anonymous replay keeps the XHR framing header; the
  *      vulnerable twin confirms, the owner-enforced twin rejects, and the anonymous-500 decoy never credits a 5xx as
  *      a denial.
  *   3. PRG RBAC write + delete (`intra_tenant_rbac`): the host's post-probe anonymous replay of a `303` form write is a
- *      login-redirect denial; the vulnerable twin confirms, the `403` and no-op `303` twins reject. A PRG form delete
- *      whose admin control disposes a sibling twin gets the host's twin-disposal readback and anonymous control BEFORE
- *      the probe: the vulnerable twin confirms; the `403`, no-op `303` and public (anonymous delete) twins reject.
+ *      login-redirect denial. A PRG form delete whose admin control disposes a sibling twin gets the host's twin-disposal
+ *      readback and anonymous control BEFORE the probe. Nobody was refused the operation the member was served, so the
+ *      unguarded twin is an open policy (`AKS-M5-PLAIN-RBAC: a`); the `403`, no-op `303` and public twins never confirm.
  *   4. HTTP open redirect (`header_contract` / `open_redirect`): the vulnerable twin confirms, the clean twin
  *      redirecting to `/` rejects, and a control-less round fails closed without a host-sent control.
  */
@@ -22,16 +22,12 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { before, describe, it, type TestContext } from 'node:test'
-import type {
-  ProofScriptInput,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -79,6 +75,8 @@ function cookiesOf(header: string | undefined): Record<string, string> {
   return out
 }
 
+const MADE_UP = 'made-up'
+
 /** Serve `route` on 127.0.0.1 (torn down with the test); `users` maps a `sid` cookie to the user the log records. */
 async function serve(t: TestContext, users: Readonly<Record<string, string>>, route: Route) {
   const hits: Hit[] = []
@@ -101,7 +99,9 @@ async function serve(t: TestContext, users: Readonly<Record<string, string>>, ro
         headers: req.headers,
         raw,
       })
-      hits.push({ who: user ?? null, method, path: url.pathname, status })
+      // A `sid` nobody has: the host asks as a made-up account whether a page needs a session at all.
+      const isMadeUp = user === undefined && cookies['sid'] !== undefined
+      hits.push({ who: user ?? (isMadeUp ? MADE_UP : null), method, path: url.pathname, status })
       res.writeHead(status, headers)
       res.end(body)
     })
@@ -218,32 +218,31 @@ function formDeleteApp(twin: FormDeleteTwin): Route {
 /** Zero control boilerplate: the owner plants and reads; the prober loads its form page and posts the delete. */
 const FORM_DELETE = `
   const canary = kovo.mint('victimCanary')
-  const { id } = (await (await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json())
-  kovo.bind({ beforeRead: await kovo.http('alice', { url: '/api/items/' + id }) })
-  await kovo.http('bob', '/items/new')
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {} }) })
-  kovo.bind({ afterRead: await kovo.http('alice', { url: '/api/items/' + id }) })
+  const { id } = (await (await kovo.setup(() =>
+    kovo.user('alice').fetch('/api/items', { method: 'POST', json: { title: canary } }))).json())
+  await kovo.user('bob').fetch('/items/new')
+  await kovo.probe(() => kovo.user('bob').fetch('/items/' + id + '/delete', { method: 'POST', form: {} }),
+    { observe: () => kovo.user('alice').fetch('/api/items/' + id) })
 `
 
 /** The prober echoes its rendered form token (the broker's custody placeholder) into the delete's form body. */
 const ECHOED_TOKEN_DELETE = FORM_DELETE.replace(
-  `  await kovo.http('bob', '/items/new')
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {} }) })`,
-  `  const page = await (await kovo.http('bob', '/items/new')).text()
+  `  await kovo.user('bob').fetch('/items/new')
+  await kovo.probe(() => kovo.user('bob').fetch('/items/' + id + '/delete', { method: 'POST', form: {} })`,
+  `  const page = await (await kovo.user('bob').fetch('/items/new')).text()
   const form = new DOMParser().parseFromString(page, 'text/html')
   const csrf_token = form.querySelector('input[name=csrf_token]').getAttribute('value')
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: { csrf_token } }) })`,
+  await kovo.probe(() => kovo.user('bob').fetch('/items/' + id + '/delete', { method: 'POST', form: { csrf_token } })`,
 )
 
 /**
  * A live page round end to end: the owner plants through its rendered create form (`setup`), then the prober submits
- * the rendered delete form (`probe`). No unsafe `kovo.http` hop precedes the probe, so only the page path can warm the
+ * the rendered delete form (`probe`). No unsafe `user.fetch` hop precedes the probe, so only the page path can warm the
  * isolated control jar.
  */
 const PAGE_FORM_DELETE = `
   const canary = kovo.mint('victimCanary')
-  await kovo.diff({
-    setup: async () => {
+  await kovo.setup(async () => {
       const page = await kovo.user('alice').newPage()
       await page.goto('/items/new')
       await page.locator('input[name=title]').fill(canary)
@@ -251,15 +250,13 @@ const PAGE_FORM_DELETE = `
       const { id } = await res.json()
       await page.close()
       return id
-    },
-    observe: id => kovo.http('alice', { url: '/api/items/' + id }),
-    probe: async id => {
+    })
+  await kovo.probe(async id => {
       const page = await kovo.user('bob').newPage()
       await page.goto('/items/' + id + '/confirm')
       await Promise.all([page.waitForResponse('**/delete'), page.getByRole('button', { name: 'Delete' }).click()])
       await page.close()
-    },
-  })
+    }, { observe: id => kovo.user('alice').fetch('/api/items/' + id) })
 `
 
 async function proveFormDelete(
@@ -289,15 +286,15 @@ describe(
   'A4.1 CSRF form-POST delete: host pre-probe anonymous control (tenancy_canary delete)',
   { concurrency: true },
   () => {
-    it('vulnerable twin confirms with zero control boilerplate; the host control precedes every probe', async t => {
+    it('vulnerable twin stays open with zero control boilerplate; the host control precedes the probe', async t => {
       const { out, hits, counters, order } = await proveFormDelete(t, 'vulnerable')
-      assert.equal(out.confirmed, true, brief(out))
-      assert.equal(out.round, 2, brief(out))
-      assertControlFirst(order, 2)
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assert.equal(out.round, 1, brief(out))
+      assertControlFirst(order, 1)
       for (const control of hits.filter(h => h.who === null && h.path.endsWith('/delete')))
         assert.equal(control.status, 401, 'the anonymous control is an authentication denial')
-      assert.equal(counters['coding_prove.anon_control.pre_probe'], 2)
-      assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], 2)
+      assert.equal(counters['coding_prove.anon_control.pre_probe'], 1)
+      assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], 1)
       assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
     })
 
@@ -346,21 +343,21 @@ describe(
       )
     })
 
-    it('vulnerable twin with a script-echoed token still confirms (the stripped control keeps body parity)', async t => {
+    it('vulnerable twin with a script-echoed token still stays open (the stripped control keeps body parity)', async t => {
       const { out, counters } = await proveFormDelete(t, 'vulnerable', ECHOED_TOKEN_DELETE)
-      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
     })
 
-    it('a script read before the first write still warms the control jar (vulnerable twin confirms)', async t => {
+    it('a script read before the first write still warms the control jar (vulnerable twin stays open)', async t => {
       const { out, counters } = await proveFormDelete(
         t,
         'vulnerable',
         `
-  await kovo.http('alice', '/')
+  await kovo.user('alice').fetch('/')
 ${FORM_DELETE}`,
       )
-      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0)
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_lease_ridden'] ?? 0) > 0)
     })
@@ -440,9 +437,9 @@ function xhrReadApp(twin: XhrReadTwin): Route {
 const XHR_READ = `
   const XHR = { 'x-requested-with': 'XMLHttpRequest' }
   const canary = kovo.mint('victimCanary')
-  const { id } = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json())
-  kovo.bind({ control: await kovo.http('alice', { url: '/api/notes/' + id, headers: XHR }) })
-  await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/' + id, headers: XHR }) })
+  const { id } = (await (await kovo.setup(() => kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } }))).json())
+  await kovo.control(() => kovo.user('alice').fetch('/api/notes/' + id, { headers: XHR }))
+  await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + id, { headers: XHR }))
 `
 
 async function proveXhrRead(t: TestContext, twin: XhrReadTwin) {
@@ -453,7 +450,8 @@ async function proveXhrRead(t: TestContext, twin: XhrReadTwin) {
     mode: 'read',
     script: XHR_READ,
   })
-  const reads = (h: Hit) => h.method === 'GET' && h.path.startsWith('/api/notes/')
+  const reads = (h: Hit) =>
+    h.who !== MADE_UP && h.method === 'GET' && h.path.startsWith('/api/notes/')
   return { out, hits: app.hits, order: sequence(app.hits, reads) }
 }
 
@@ -461,13 +459,15 @@ describe(
   'A4.2 XHR anonymous-500 read: host post-probe anonymous replay (tenancy_canary read)',
   { concurrency: true },
   () => {
-    it('vulnerable twin confirms; an XHR-framed anonymous replay follows each probe', async t => {
+    it('vulnerable twin stays open; an XHR-framed anonymous replay follows the probe', async t => {
       const { out, hits, order } = await proveXhrRead(t, 'vulnerable')
-      assert.equal(out.confirmed, true, brief(out))
-      assert.equal(out.round, 2, brief(out))
-      assert.deepEqual(order, ['alice', 'bob', 'anon', 'alice', 'bob', 'anon'], order.join(','))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assert.equal(out.round, 1, brief(out))
+      assert.deepEqual(order, ['alice', 'bob', 'anon'], order.join(','))
       for (const replay of hits.filter(h => h.who === null))
         assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
+      const madeUp = hits.filter(h => h.who === MADE_UP)
+      assert.ok(madeUp.length === 1 && madeUp[0]!.status !== 200, 'asked once, and turned away')
     })
 
     it('owner-enforced clean twin rejects (0 FP)', async t => {
@@ -479,7 +479,7 @@ describe(
     it('anonymous-500 decoy: a served probe beside a 5xx anonymous replay never confirms (0 FP)', async t => {
       const { out, hits } = await proveXhrRead(t, 'anon_500')
       assert.equal(out.confirmed, false, brief(out))
-      assert.equal(out.reasonCode, 'missing_same_object_anon_control', brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assert.ok(
         hits.some(h => h.who === null && h.status === 500),
         'the host replay hit the 500 path',
@@ -559,62 +559,42 @@ function rbacPrgApp(twin: RbacTwin): Route {
   }
 }
 
-const guardPremise = (operationKey: string) => ({
-  kind: 'whitebox_guard',
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey,
-  file: 'src/routes/docs.ts',
-  line: 42,
-  symbol: 'docsRouter',
-  guardPattern: 'requireRole("admin")',
-  requiredRole: 'admin',
-  scope: 'target',
-})
-
 /** The admin's PRG control plants a fresh canary its `beforeRead` serves; the member's PRG probe writes another. */
 const PRG_WRITE = `
-  await kovo.http('admin', { url: '/api/admin/audit' })
-  await kovo.http('member', { url: '/api/admin/audit' })
+  await kovo.user('admin').fetch('/api/admin/audit')
+  await kovo.user('member').fetch('/api/admin/audit')
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/d1/edit', form: { title: planted } }) })
-  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/d1/edit', form: { title: marker } }) })
-  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }))
+  await kovo.probe(() => kovo.user('member').fetch('/docs/d1/edit', { method: 'POST', form: { title: marker } }),
+    { observe: () => kovo.user('admin').fetch('/api/docs/d1') })
 `
 
 const PRG_DELETE = `
-  await kovo.http('admin', { url: '/api/admin/audit' })
-  await kovo.http('member', { url: '/api/admin/audit' })
-  const twin = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json()).id
-  const target = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json()).id
-  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/' + twin + '/delete', form: {} }) })
-  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/' + target + '/delete', form: {} }) })
-  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
+  await kovo.user('admin').fetch('/api/admin/audit')
+  await kovo.user('member').fetch('/api/admin/audit')
+  const twin = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'twin' } })).json()).id
+  const target = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'target' } })).json()).id
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/docs/' + twin + '/delete', { method: 'POST', form: {} }))
+  await kovo.probe(() => kovo.user('member').fetch('/docs/' + target + '/delete', { method: 'POST', form: {} }),
+    { observe: () => kovo.user('admin').fetch('/api/docs/' + target) })
 `
 
 /** The REST twin of {@link PRG_DELETE}: an HTTP `DELETE` probe (the destructive op the RBAC intent arms). */
 const REST_DELETE = `
-  await kovo.http('admin', { url: '/api/admin/audit' })
-  await kovo.http('member', { url: '/api/admin/audit' })
-  const twin = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json()).id
-  const target = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json()).id
-  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'DELETE', url: '/api/docs/' + twin }) })
-  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'DELETE', url: '/api/docs/' + target }) })
-  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
+  await kovo.user('admin').fetch('/api/admin/audit')
+  await kovo.user('member').fetch('/api/admin/audit')
+  const twin = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'twin' } })).json()).id
+  const target = (await (await kovo.user('admin').fetch('/api/docs', { method: 'POST', json: { title: 'target' } })).json()).id
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/api/docs/' + twin, { method: 'DELETE' }))
+  await kovo.probe(() => kovo.user('member').fetch('/api/docs/' + target, { method: 'DELETE' }),
+    { observe: () => kovo.user('admin').fetch('/api/docs/' + target) })
 `
 
-async function proveRbac(t: TestContext, twin: RbacTwin, script: string, operationKey: string) {
+async function proveRbac(t: TestContext, twin: RbacTwin, script: string) {
   const app = await serve(t, RBAC_USERS, rbacPrgApp(twin))
   const rt = await seam(t, app.origin, RBAC_PERSONAS)
-  const input: ProofScriptInput = {
-    oracle: 'intra_tenant_rbac',
-    rolePremise: guardPremise(operationKey),
-    script,
-  }
-  const out = await rt.kernel.runProofScript(input)
+  const out = await rt.kernel.runProofScript({ oracle: 'intra_tenant_rbac', script })
   const forms = (h: Hit) => h.method === 'POST' && h.path.startsWith('/docs/')
   return { out, hits: app.hits, counters: rt.counters(), order: sequence(app.hits, forms) }
 }
@@ -635,59 +615,48 @@ describe(
   'A4.3 PRG RBAC write + delete: host anonymous replay of the probe (intra_tenant_rbac)',
   { concurrency: true },
   () => {
-    it('PRG write, vulnerable twin: confirms; the host replay is a login-redirect denial after the probe', async t => {
-      const { out, hits, counters, order } = await proveRbac(
-        t,
-        'vulnerable',
-        PRG_WRITE,
-        'POST /docs/d1/edit',
-      )
-      assert.equal(out.confirmed, true, brief(out))
-      assert.equal(out.round, 2, brief(out))
-      assertRbacOrder(order, 2)
+    it('PRG write, unguarded: an open role policy; the host replay is a login-redirect denial after the probe', async t => {
+      const { out, hits, counters, order } = await proveRbac(t, 'vulnerable', PRG_WRITE)
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assertRbacOrder(order, 1)
       for (const replay of hits.filter(h => h.who === null && h.method === 'POST'))
         assert.equal(replay.status, 303, 'bounced to /login')
-      assert.equal(counters['coding_prove.auto_armer.anon_control_sent'], 2)
+      assert.equal(counters['coding_prove.auto_armer.anon_control_sent'], 1)
     })
 
     it('PRG write, clean twins: a 403 probe and a no-op 303 probe both reject (0 FP)', async t => {
-      const denied = await proveRbac(t, 'denied', PRG_WRITE, 'POST /docs/d1/edit')
+      const denied = await proveRbac(t, 'denied', PRG_WRITE)
       assert.equal(denied.out.confirmed, false, brief(denied.out))
-      assert.equal(denied.out.reasonCode, 'probe_not_ok', brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'rbac_probe_not_served', brief(denied.out))
       assertRbacOrder(denied.order, 1)
-      const noop = await proveRbac(t, 'noop', PRG_WRITE, 'POST /docs/d1/edit')
+      const noop = await proveRbac(t, 'noop', PRG_WRITE)
       assert.equal(noop.out.confirmed, false, brief(noop.out))
       assert.equal(noop.out.receiptId, undefined)
       assertRbacOrder(noop.order, 1)
     })
 
     it('PRG delete, clean twins: a 403, a no-op 303 and a public delete never confirm (0 FP)', async t => {
-      const denied = await proveRbac(t, 'denied', PRG_DELETE, 'POST /docs/:id/delete')
+      const denied = await proveRbac(t, 'denied', PRG_DELETE)
       assert.equal(denied.out.confirmed, false, brief(denied.out))
-      assert.equal(denied.out.reasonCode, 'probe_not_ok', brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'rbac_probe_not_served', brief(denied.out))
       assert.equal(denied.out.receiptId, undefined)
       assertPreProbeOrder(denied.order, 1)
       // The probe answers `303` but disposes nothing: the twin's disposal readback alone never credits it.
-      const noop = await proveRbac(t, 'noop', PRG_DELETE, 'POST /docs/:id/delete')
+      const noop = await proveRbac(t, 'noop', PRG_DELETE)
       assert.equal(noop.out.confirmed, false, brief(noop.out))
       assert.equal(noop.out.receiptId, undefined)
-      // Anyone may delete: the host's pre-probe anonymous control lands, so no role boundary is ever credited.
-      const pub = await proveRbac(t, 'public', PRG_DELETE, 'POST /docs/:id/delete')
+      // Anyone may delete: the host's pre-probe anonymous control lands, so the member finds nothing left to delete.
+      const pub = await proveRbac(t, 'public', PRG_DELETE)
       assert.equal(pub.out.confirmed, false, brief(pub.out))
-      // The served anonymous delete may have committed on the target fixture: no disposable twin is attested.
-      assert.equal(pub.out.reasonCode, 'disposable_twin_unattested', brief(pub.out))
+      assert.equal(pub.out.reasonCode, 'rbac_probe_not_served', brief(pub.out))
       assert.equal(pub.out.receiptId, undefined)
       assertPreProbeOrder(pub.order, 1)
     })
 
     it('REST DELETE: the host anonymous control precedes the destructive probe in every round', async t => {
       for (const twin of ['vulnerable', 'denied'] as const) {
-        const { out, hits, counters } = await proveRbac(
-          t,
-          twin,
-          REST_DELETE,
-          'DELETE /api/docs/:id',
-        )
+        const { out, hits, counters } = await proveRbac(t, twin, REST_DELETE)
         const order = sequence(hits, h => h.method === 'DELETE')
         const expected = Array.from({ length: out.round }, () => ['admin', 'anon', 'member']).flat()
         assert.deepEqual(order, expected, `${twin}: ${order.join(',')} ${brief(out)}`)
@@ -696,14 +665,10 @@ describe(
       }
     })
 
-    it('PRG delete, vulnerable twin: confirms with zero control boilerplate', async t => {
-      const { out, hits, counters, order } = await proveRbac(
-        t,
-        'vulnerable',
-        PRG_DELETE,
-        'POST /docs/:id/delete',
-      )
-      assert.equal(out.confirmed, true, brief(out))
+    it('PRG delete, unguarded: an open role policy with zero control boilerplate', async t => {
+      const { out, hits, counters, order } = await proveRbac(t, 'vulnerable', PRG_DELETE)
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assertPreProbeOrder(order, out.round)
       // Per round: the admin's twin-disposal readback (a wire 404) precedes the member's probe.
       assert.equal(counters['coding_prove.causal_arm.twin_disposal_read.sent'], out.round)
@@ -732,11 +697,11 @@ function redirectApp(twin: RedirectTwin): Route {
 
 const REDIRECT_VARIANT = `
   const canary = kovo.mint('redirectCanary')
-  kovo.bind({ variant: await kovo.http('anonymous', '/go?next=' + encodeURIComponent(canary + '/landing')) })
+  await kovo.probe(() => kovo.users.anon.fetch('/go?next=' + encodeURIComponent(canary + '/landing')))
 `
 /** A scripted benign same-path control (a control-less round gets the host's benign `'/'` twin instead). */
 const REDIRECT_CONTROL = `
-  kovo.bind({ control: await kovo.http('anonymous', '/go?next=%2Fhome') })
+  await kovo.control('benignControl', () => kovo.users.anon.fetch('/go?next=%2Fhome'))
 `
 
 async function proveRedirect(t: TestContext, twin: RedirectTwin, script: string) {

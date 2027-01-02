@@ -94,6 +94,7 @@ describe('n8: CSRF carriers read every repeated key off the wire', () => {
     const read = ex(3, { responseJson: { notes: [{ text: 'hello' }] } })
     const done = ex(5, { responseJson: { notes: [{ text: 'hello' }, { text: CANARY }] } })
     return csrfTokenStateOf({
+      armOf: ex => ex as never,
       state: { exchanges: [me, control, read, probe, done] } as never,
       control: control as never,
       probe: probe as never,
@@ -341,6 +342,7 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
       'src/server/kernel/fact-graph/oracle-fact-adapter.ts',
       'src/server/verify/coding-prove/prove-prior-run-grants.ts',
       'src/server/verify/coding-prove/prove-csrf-token-carrier.ts',
+      'src/server/verify/coding-prove/prove-csrf-request-view.ts',
     ])
       assert.equal(pending[file], undefined, file)
   })

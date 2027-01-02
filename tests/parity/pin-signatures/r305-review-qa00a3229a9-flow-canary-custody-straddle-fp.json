@@ -1,4 +1,4 @@
 {
   "id": "r305-review-qa00a3229a9-flow-canary-custody-straddle-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/flow_canary:attacker_prior_reflection+canary_custody_taint"
 }

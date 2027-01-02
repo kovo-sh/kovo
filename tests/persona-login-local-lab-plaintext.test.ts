@@ -1,8 +1,8 @@
 /**
- * Kovo's own local lab over plain HTTP: a persona on a local-lab project (lab-enabled server) signs in at its lab
+ * Kovo's own local lab over plain HTTP: a persona on a local-lab project signs in at its lab
  * service origin `http://app:<port>` (a single-label name only the lab network resolves) through the real credential
  * egress, for both the JSON and the form-login adapters. Plaintext stays refused, before any DNS lookup, browser
- * launch, or credential send, for the same origin without the lab grant and for a public `http:` name on a lab
+ * launch, or credential send, for the same origin on a project that is no local lab and for a public `http:` name on a lab
  * project; the sign-in check reports that as a typed `refused` verdict (never a wrong-secret failure).
  */
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
@@ -29,7 +29,8 @@ import {
   viaProxy,
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
-import { withEnv } from './helpers/with-env.ts'
+import { storeAsPublicProject, storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 /** `http://127.0.0.1:<port>` → the lab service origin `http://app:<port>` (resolved by the injected lab DNS). */
 const labOrigin = (loopback: string) => `http://app:${new URL(loopback).port}`
@@ -49,9 +50,9 @@ function labProject(
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
     name: 'Lab plaintext login',
-    seeds: [origin],
-    environment: 'local-lab',
+    seeds: ['http://app:3000'],
   })
+  storeLegacyLabScope(storage, projectId, origin)
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
     projectId,
@@ -79,7 +80,6 @@ function labResolver() {
 }
 
 test('lab project + lab service origin over http: the JSON adapter signs in', async t => {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const fixture = await startAuthStack({ kind: 'dual', bearerSource: 'token' })
   t.after(fixture.close)
   const origin = labOrigin(fixture.origin)
@@ -98,14 +98,15 @@ test('lab project + lab service origin over http: the JSON adapter signs in', as
   const dns = labResolver()
   const manager = new PersonaAuthManager({ timeoutMs: 2_000, resolveHost: dns.resolveHost })
   t.after(() => manager.stopAll())
-  const result = await manager.authenticatePersona(storage, projectId, personaId, t.signal)
+  const result = succeeded(
+    await manager.authenticatePersona(storage, projectId, personaId, t.signal),
+  )
   assert.equal(result.adapterUsed, 'json')
   assert.equal(result.headerType, 'bearer')
   assert.ok(dns.lookups.includes('app'))
 })
 
 test('lab project + lab service origin over http: the form-login proxy admits only the exact lab origin', async t => {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const origin = labOrigin(await loopbackLoginApp(t))
   const { storage, projectId, personaId } = labProject(
     t,
@@ -134,7 +135,10 @@ test('lab project + lab service origin over http: the form-login proxy admits on
     launchBrowser: async () => browser,
     resolveHost: labResolver().resolveHost,
   })
-  await assert.rejects(manager.authenticatePersona(storage, projectId, personaId), /probe-complete/)
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
+    /probe-complete/,
+  )
   assert.deepEqual(observed[0], { target: `${origin}/login`, status: 200, denied: undefined })
   for (const row of observed.slice(1)) {
     assert.equal(row.status, 403, row.target)
@@ -142,20 +146,20 @@ test('lab project + lab service origin over http: the form-login proxy admits on
   }
 })
 
-/** A lab project (created on a lab-enabled server) signing in under the calling test's `KOVO_ALLOW_LOCAL_LAB`. */
+/** A project with a plain-HTTP sign-in, stored as `environment`, whose sign-in must end before anything is sent. */
 const refusedBeforeAnyCredential = async (
   t: TestContext,
   origin: string,
   adapter: PersonaLoginConfig['adapter'],
+  environment: 'public' | 'local-lab' = 'local-lab',
 ) => {
-  const created = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const { storage, projectId, personaId } = labProject(
     t,
     origin,
     { adapter, email: 'alice@lab.test', loginUrl: `${origin}/login` },
     'lab-pass-1',
   )
-  created[Symbol.dispose]()
+  if (environment === 'public') storeAsPublicProject(storage, projectId)
   const dns = labResolver()
   let launched = false
   const manager = new PersonaAuthManager({
@@ -166,7 +170,7 @@ const refusedBeforeAnyCredential = async (
     resolveHost: dns.resolveHost,
   })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, personaId),
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
     (err: unknown) =>
       err instanceof PersonaAuthError &&
       err.code === 'ORIGIN_REFUSED' &&
@@ -180,15 +184,13 @@ const refusedBeforeAnyCredential = async (
   return { storage, projectId, personaId, manager }
 }
 
-test('the lab origin without the lab grant (server not lab-enabled) is refused for both adapters', async t => {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined })
+test('the lab origin on a project that is no local lab is refused for both adapters', async t => {
   for (const adapter of ['browser_session', 'json'] as const) {
-    await refusedBeforeAnyCredential(t, 'http://app:3000', adapter)
+    await refusedBeforeAnyCredential(t, 'http://app:3000', adapter, 'public')
   }
 })
 
 test('a public http origin on a lab project is refused and the check reports a typed refusal', async t => {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   for (const adapter of ['browser_session', 'json'] as const) {
     await refusedBeforeAnyCredential(t, 'http://app-a.example', adapter)
   }
@@ -202,6 +204,9 @@ test('a public http origin on a lab project is refused and the check reports a t
   const check = await testPersonaAuth(storage, broker, { projectId, personaId }, manager)
   assert.equal(check.ok, false)
   assert.equal(check.outcome, 'refused')
-  assert.match(check.authHint, /^Browser login URL must use HTTPS/)
+  assert.match(
+    check.authHint,
+    /only an app on this computer or in a local lab, not http:\/\/app-a\.example\./,
+  )
   assert.doesNotMatch(check.authHint, /testPersonaAuthAction/)
 })

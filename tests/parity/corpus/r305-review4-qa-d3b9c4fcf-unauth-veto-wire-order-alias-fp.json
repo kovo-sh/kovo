@@ -5,8 +5,8 @@
   "description": "Independent R3-05 review 4 pin for FIX-QA-D3B9C4FCF-DECODED-IDENTITY-KEYS across scripts/kernel-manifest.json, tenancy-canary.ts, tenancy-visibility.ts, and capability-lattice.ts. Pins four clean-twin FP bypass classes: (1) unauthenticated GraphQL read where a named non-victim tenant gets a 200 OK via a first-wins duplicate JSON key alias evading unauthControl; (2) bracket-array query third-tenant canary leak (empty bracket vs indexed bracket) evading vetoQueryMayAlias; (3) mixed exact-duplicate and case-colliding JSON body third-tenant canary leak whose true wire-order case-insensitive last-wins reading matches the probe; and (4) double-question-mark query third-tenant canary leak. Paired with capability-lattice capitalized-witness counter-cell, mixed wire-order JSON, and PHP/bracket/double-question-mark readback veto tests in tests/kernel-r305-decoded-identity-keys-review4.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],
     "classes": [

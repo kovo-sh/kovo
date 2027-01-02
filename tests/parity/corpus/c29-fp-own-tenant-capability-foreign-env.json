@@ -5,8 +5,8 @@
   "description": "R3-05 C29 bypass pin (own-tenant capability exemption). The victim (env-a) creates an API key whose `environmentPermissions` array grants `manage` on its own attested environment AND `read` on a FOREIGN environment (`env-b`, the attacker's tenant). The capability array is therefore a cross-tenant grant, so env-b reading the key is entitled access. The C29 exemption only lifts arrays whose EVERY scope id equals an attested victim scope id; one foreign id keeps the array, so the anchor rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

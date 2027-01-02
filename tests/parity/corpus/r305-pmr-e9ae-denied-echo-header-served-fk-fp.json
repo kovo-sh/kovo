@@ -5,8 +5,9 @@
   "description": "PMR-E9AED9593BE3 (R2) custody gate, round 4: the `deniedEcho` exemption covers every served channel of a denial whose request sent the id. After the victim create server-stamps `workspace_id`, the prober's own workspace switch names it, is answered 403, yet the server sets the prober's session cookie to that workspace. A header the server chose to set is custody evidence, not an echo, so the FK never binds and the innermost record id `41` stays bound. Must reject with `probe_target_object_mismatch`; main rejected it (wordlist) and the round-3 tree confirmed it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

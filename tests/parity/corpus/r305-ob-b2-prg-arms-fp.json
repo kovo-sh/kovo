@@ -5,10 +5,8 @@
   "description": "OB-B2 PRG cutover rejecting near-miss for the k2 cross-surface alias arm (`object-binding-prg-arms.ts` `aliasRoute`, bound through `prgObjectLeg` / `prgNodeBinding`). The victim's server-rendered create `POST /records` answers `303 Location: /records/rec_MTAwMQ` (a fresh digit-free id directly below the POST path), the owner reads the show page twice and the anonymous reads are refused; tenant-B reads the record on an alias route that only adds a leading static namespace (`/portal/records/rec_MTAwMQ`) and is served the victim canary. Without the third-tenant page this is the alias-route TP. Here a named third tenant (tenant-c) was served a page linking `/records/rec_MTAwMQ` before the probe: the id is not the owner's exclusive handle (a shared or published record), so the alias arm must refuse (`foreign_sighting`), no PRG binding stands and the canary rejects with `victim_object_binding_missing`. An alias arm that drops the foreign-sighting veto binds the alias route and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-prg-arms.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

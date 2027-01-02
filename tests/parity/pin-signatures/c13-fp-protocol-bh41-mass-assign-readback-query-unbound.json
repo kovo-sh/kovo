@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/authority_twin_mass_assign_readback_mismatch"
 }

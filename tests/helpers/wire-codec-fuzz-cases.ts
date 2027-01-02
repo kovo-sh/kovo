@@ -19,10 +19,10 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
 import type { V9EngineHttpRequest } from '../../src/server/engine/live-egress.ts'
 import type { HostExchangeFact } from '../../src/server/host-fact-log.ts'
 import { SINK_NONCE } from './browser-sink-custody.ts'
+import type { RealPersona } from './real-grant.ts'
 
 /** Every codec route lives under this prefix of the shared loopback fixture server. */
 export const CODEC_ROOT = '/codec'
@@ -516,21 +516,18 @@ function metaRoute(req: IncomingMessage, body: string, res: ServerResponse): boo
   return true
 }
 
-/** The four `app-a` principals as broker vault personas: Bearer header credentials, or session + CSRF cookies. */
+/**
+ * The four `app-a` principals as broker vault personas: Bearer header credentials, or session + CSRF cookies. The viewer
+ * always holds cookies: it only loads the page, and a browser attaches no bearer token to a document.
+ */
 export type AuthCarrier = 'bearer' | 'cookie_csrf'
-export function metaPersonas(origin: string, carrier: AuthCarrier): Map<string, ResolvedPersona> {
-  const persona = (p: Principal): ResolvedPersona => ({
-    ...{ id: `p_${p}`, handle: p, roleLabel: p, tenantRef: 'org-a', originAllowlist: [origin] },
-    ...{ canaryMarkers: [], privilege: p === 'admin' ? 'owner' : null },
-    ...(carrier === 'bearer'
+export function metaPersonas(carrier: AuthCarrier): RealPersona[] {
+  return (['viewer', 'writer', 'reader', 'admin'] as const).map(p => ({
+    ...{ handle: p, tenantRef: 'org-a', privilege: p === 'admin' ? 'owner' : null },
+    ...(carrier === 'bearer' && p !== 'viewer'
       ? { authKind: 'header', headerName: 'Authorization', secret: `Bearer ${bearerOf(p)}` }
-      : {
-          authKind: 'cookie',
-          headerName: null,
-          secret: `sid=${sessionOf(p)}; ${XSRF}=${csrfOf(p)}`,
-        }),
-  })
-  return new Map((['viewer', 'writer', 'reader', 'admin'] as const).map(p => [p, persona(p)]))
+      : { authKind: 'cookie', secret: `sid=${sessionOf(p)}; ${XSRF}=${csrfOf(p)}` }),
+  }))
 }
 
 /** One composed scenario: every transform axis' current choice. */

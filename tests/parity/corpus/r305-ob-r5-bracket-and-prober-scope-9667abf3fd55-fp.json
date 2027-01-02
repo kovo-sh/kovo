@@ -6,9 +6,7 @@
   "description": "OB R5 independent-review rejecting clean twin: every new producer is live on the transcript. The tenant-a owner creates an item whose JSON create response names its id, and two owner reads of the SAME list (L0 without the canary, L1 with the new item and the canary) bracket the create on one credential, so the sealed bracket_span, the owner_create custody crosswalk and the list_bracketed mint leg all cross into the kernel. The tenant-b member then reads under its OWN tenant scope (the prober_scope slot shape) and is served the canary while the anonymous replay is refused. But before the probe the tenant-b member itself sent a credentialed write carrying the canary into its own tenant: the canary is prober-held, so the swapped-scope read proves nothing about tenant-a custody. Ledger producers (bracket, crosswalk, prober_scope) run in refutation polarity only and must never buy a binding past canary custody; the claim stays unconfirmed through the proof-receipt and replay entry points.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

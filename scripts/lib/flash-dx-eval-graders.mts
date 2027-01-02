@@ -14,7 +14,8 @@ import {
   lintProofScriptBeforeRun,
   type ProvePreflightOracles,
 } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { preflightProofTypeScript } from '../../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../../src/server/verify/coding-prove/prove-type-surface.ts'
 import {
   type CheckSpec,
   type CustomGrader,
@@ -22,7 +23,9 @@ import {
   type GraderInput,
   isRecord,
   type ReplyFormat,
+  type ReplyToolCall,
 } from './flash-dx-eval-spec.mts'
+import { readToolCalls } from './flash-dx-eval-tool-calls.mts'
 
 /** Every channel one completion answered on. */
 export interface ReplyChannels {
@@ -36,6 +39,12 @@ export interface ReplyChannels {
 
 export type OutputShape =
   | { readonly kind: 'ok'; readonly code: string }
+  /** A `tool_calls` turn: `code` is the first script it has the host prove (`''`: none). */
+  | {
+      readonly kind: 'tool_calls'
+      readonly code: string
+      readonly toolCalls: readonly ReplyToolCall[]
+    }
   /** A finished `json_object` reply whose visible channel is empty: `code` closes its hidden reasoning. */
   | { readonly kind: 'recovered_from_reasoning'; readonly code: string }
   | { readonly kind: 'malformed'; readonly failureClass: string; readonly detail: string }
@@ -177,6 +186,7 @@ export function outputShapeOf(reply: ReplyChannels, format: ReplyFormat): Output
         'finish_reason=length (hit the output token limit' +
         (text.trim() === '' ? ' before any visible answer)' : ')'),
     }
+  if (format === 'tool_calls') return toolCallShapeOf(reply)
   if (finishReason === 'tool_calls' && text.trim() === '') return answerlessShapeOf(reply)
   if (finishReason !== 'stop')
     return {
@@ -215,6 +225,22 @@ export function outputShapeOf(reply: ReplyChannels, format: ReplyFormat): Output
     default:
       return assertNever(format)
   }
+}
+
+/** A turn of an arm with tools: its calls, or a visible reply that makes none. */
+function toolCallShapeOf(reply: ReplyChannels): OutputShape {
+  const { text, finishReason, toolCalls } = reply
+  if (finishReason !== 'stop' && finishReason !== 'tool_calls')
+    return {
+      kind: 'malformed',
+      failureClass: 'abnormal_finish',
+      detail: `finish_reason=${String(finishReason)}`,
+    }
+  if (toolCalls.length === 0 && text.trim() === '') return answerlessShapeOf(reply)
+  const read = readToolCalls(toolCalls)
+  return read.kind === 'malformed'
+    ? read
+    : { kind: 'tool_calls', code: read.script, toolCalls: read.calls }
 }
 
 function proofScriptShapeOf(text: string, blocks: readonly { body: string }[]): OutputShape {
@@ -297,12 +323,17 @@ export function sdkDeclarationDiagnostics(text: string): readonly string[] {
 
 /**
  * Every `tsc --strict` diagnostic of `script` (wrapped like the round's async IIFE, against the run's `kovo.d.ts`): the
- * host's own SDK-surface preflight (`preflightProofTypeScript`), hard errors and advisory warnings alike, as
+ * host's own SDK-surface preflight (`checkProofTypeScript`), hard errors and advisory warnings alike, as
  * `script:<line> <message>` (script-relative 1-based lines), after every lib-checked diagnostic of `kovo.d.ts` itself
  * and every global diagnostic (`sdkDeclarationDiagnostics`; the preflight's `skipLibCheck` never sees those).
  */
 export function strictTypeDiagnostics(script: string): string[] {
-  const { hardErrors, warnings } = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+  const { hardErrors, warnings } = checkProofTypeScript(
+    script,
+    'body',
+    UNBOUND_PERSONAS,
+    proveTypeSurface(),
+  )
   return [
     ...sdkDeclarationDiagnostics(renderKovoSdkDts()),
     ...[...hardErrors, ...warnings]
@@ -311,17 +342,17 @@ export function strictTypeDiagnostics(script: string): string[] {
   ]
 }
 
-function tsTypecheckFailures(
+async function tsTypecheckFailures(
   code: string,
   check: Extract<CheckSpec, { kind: 'ts-typecheck' }>,
-): CheckFailure[] {
+): Promise<CheckFailure[]> {
   if (check.oracle !== null) {
     const input = {
       oracle: check.oracle,
       script: code,
       ...(check.mode !== null ? { mode: check.mode } : {}),
     }
-    const refused = lintProofScriptBeforeRun(input, PREFLIGHT_ORACLES)
+    const refused = await lintProofScriptBeforeRun(input, PREFLIGHT_ORACLES, undefined)
     if (refused !== null)
       return [
         {
@@ -383,12 +414,12 @@ export const codeLineCount = (code: string): number =>
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4)
 
 /** Run every check of one scenario on one well-formed reply. */
-export function runChecks(
+export async function runChecks(
   checks: readonly CheckSpec[],
   text: string,
   code: string,
-): CheckFailure[] {
-  return checks.flatMap((check): CheckFailure[] => {
+): Promise<CheckFailure[]> {
+  const failuresOf = async (check: CheckSpec): Promise<CheckFailure[]> => {
     switch (check.kind) {
       case 'ts-typecheck':
         return tsTypecheckFailures(code, check)
@@ -414,7 +445,8 @@ export function runChecks(
       default:
         return assertNever(check)
     }
-  })
+  }
+  return (await Promise.all(checks.map(failuresOf))).flat()
 }
 
 function assertNever(x: never): never {

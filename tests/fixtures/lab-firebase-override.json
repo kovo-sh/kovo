@@ -1,0 +1,404 @@
+{
+  "services": {
+    "web": {
+      "networks": {
+        "default": {
+          "aliases": [
+            "app-a-<id>-web"
+          ]
+        }
+      },
+      "depends_on": {
+        "kovo-ext": {
+          "condition": "service_healthy"
+        },
+        "kovo-firebase": {
+          "condition": "service_healthy"
+        },
+        "kovo-firestore": {
+          "condition": "service_healthy"
+        },
+        "kovo-firestore-emulator": {
+          "condition": "service_started"
+        },
+        "kovo-egress": {
+          "condition": "service_healthy"
+        },
+        "kovo-trust": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "kovo-firebase-data",
+          "target": "/etc/kovo-firebase",
+          "read_only": true,
+          "volume": {
+            "subpath": "app",
+            "nocopy": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "kovo-trust",
+          "target": "/etc/kovo",
+          "read_only": true
+        }
+      ],
+      "environment": {
+        "HTTP_PROXY": null,
+        "HTTPS_PROXY": null,
+        "http_proxy": null,
+        "https_proxy": null,
+        "ALL_PROXY": null,
+        "all_proxy": null,
+        "NODE_EXTRA_CA_CERTS": "/etc/kovo/lab-ca.pem",
+        "SSL_CERT_DIR": "/etc/kovo/certs",
+        "REQUESTS_CA_BUNDLE": "/etc/kovo/ca-bundle.pem",
+        "CURL_CA_BUNDLE": "/etc/kovo/ca-bundle.pem",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": "/etc/kovo/ca-bundle.pem",
+        "PHP_INI_SCAN_DIR": ":/etc/kovo/php"
+      },
+      "dns": "\u0000kovo-override:[\"10.0.0.254\"]",
+      "cap_drop": [
+        "NET_RAW"
+      ]
+    },
+    "kovo-ext": {
+      "image": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pull_policy": "never",
+      "init": true,
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "entrypoint": [
+        "node",
+        "/app/scripts/lab-ext.ts"
+      ],
+      "environment": {
+        "KOVO_LAB_EXT": "{\"signIn\":null}"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "kovo-ext-data",
+          "target": "/kovo-ext",
+          "volume": {
+            "subpath": "lab-ext/kovo-lab-app-a-<id>"
+          }
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "process.getBuiltinModule('node:net').connect(8080,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+        ],
+        "interval": "10s",
+        "timeout": "2s",
+        "start_period": "60s",
+        "start_interval": "1s"
+      },
+      "networks": {
+        "default": {
+          "aliases": [
+            "kovo-ext",
+            "mock-idp",
+            "mock-smtp"
+          ]
+        }
+      }
+    },
+    "kovo-firebase": {
+      "init": true,
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "image": "node:22-bookworm-slim@<digest>",
+      "user": "node",
+      "entrypoint": [
+        "node",
+        "/etc/kovo/firebase/lab-firebase/server.mjs",
+        "/etc/kovo/firebase/settings.json"
+      ],
+      "labels": {
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
+        "sh.kovo.lab-firebase-files": "<files>"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "kovo-firebase-data",
+          "target": "/home/node"
+        },
+        {
+          "type": "volume",
+          "source": "kovo-trust-kovo-firebase",
+          "target": "/etc/kovo",
+          "read_only": true
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "process.getBuiltinModule('node:net').connect(9443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+        ],
+        "interval": "10s",
+        "timeout": "2s",
+        "start_period": "60s",
+        "start_interval": "1s"
+      },
+      "networks": {
+        "default": {
+          "aliases": []
+        }
+      },
+      "environment": {
+        "KOVO_COMPAT_TLS": "/etc/kovo/fake-tls.json"
+      },
+      "depends_on": {
+        "kovo-trust": {
+          "condition": "service_completed_successfully"
+        }
+      }
+    },
+    "kovo-firestore": {
+      "init": true,
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "image": "node:22-bookworm-slim@<digest>",
+      "user": "node",
+      "entrypoint": [
+        "node",
+        "/etc/kovo/firestore/lab-firestore/server.mjs",
+        "/etc/kovo/firestore/settings.json"
+      ],
+      "labels": {
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
+        "sh.kovo.lab-firebase-files": "<files>"
+      },
+      "depends_on": {
+        "kovo-firebase": {
+          "condition": "service_healthy"
+        },
+        "kovo-trust": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "kovo-firebase-data",
+          "target": "/kovo-firebase",
+          "read_only": true,
+          "volume": {
+            "subpath": "projects/app-a",
+            "nocopy": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "kovo-trust-kovo-firestore",
+          "target": "/etc/kovo",
+          "read_only": true
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "process.getBuiltinModule('node:net').connect(9443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+        ],
+        "interval": "10s",
+        "timeout": "2s",
+        "start_period": "60s",
+        "start_interval": "1s"
+      },
+      "networks": {
+        "default": {
+          "aliases": [
+            "app-a-<id>-firestore"
+          ]
+        }
+      },
+      "environment": {
+        "KOVO_COMPAT_TLS": "/etc/kovo/fake-tls.json"
+      }
+    },
+    "kovo-firestore-emulator": {
+      "init": true,
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "image": "eclipse-temurin:25.0.5_8-jre-noble@<digest>",
+      "user": "1000:1000",
+      "network_mode": "service:kovo-firestore",
+      "tmpfs": [
+        "/tmp"
+      ],
+      "entrypoint": [
+        "bash",
+        "-c",
+        "<text>",
+        "save.sh",
+        "start",
+        "/home/ubuntu",
+        "app-a",
+        "127.0.0.1",
+        "8082",
+        "java",
+        "-jar",
+        "/emulator/cloud-firestore-emulator-v1.23.0.jar",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8082",
+        "--websocket_port",
+        "8081"
+      ],
+      "labels": {
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
+        "sh.kovo.lab-firebase-files": "<files>",
+        "sh.kovo.lab-firestore-emulator-file": "{\"url\":\"https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar\",\"name\":\"cloud-firestore-emulator-v1.23.0.jar\",\"size\":139904327,\"sha256\":\"05fc86a1b77fd2c2cb145b54a23755a48fdd990699aff2916b8d560bff55867a\"}"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "kovo-firestore-emulator",
+          "target": "/emulator",
+          "read_only": true,
+          "volume": {
+            "nocopy": true
+          }
+        },
+        {
+          "type": "volume",
+          "source": "kovo-firestore-data",
+          "target": "/home/ubuntu"
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/8082"
+        ],
+        "interval": "10s",
+        "timeout": "2s",
+        "start_period": "60s",
+        "start_interval": "1s"
+      }
+    },
+    "kovo-egress": {
+      "image": "node:22-bookworm-slim@<digest>",
+      "init": true,
+      "user": "node",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "sysctls": {
+        "net.ipv4.ip_unprivileged_port_start": "0"
+      },
+      "entrypoint": [
+        "node",
+        "--input-type=module",
+        "-e",
+        "<text>"
+      ],
+      "environment": {
+        "KOVO_EGRESS_GATE": "{\"phase\":\"runtime\",\"port\":3128,\"allow\":[\"kovo-ext\",\"mock-idp\",\"mock-smtp\",\"web\"],\"resolve\":[\"accounts.google.com\",\"app-a.firebaseapp.com\",\"firestore.googleapis.com\",\"iamcredentials.googleapis.com\",\"identitytoolkit.googleapis.com\",\"oauth2.googleapis.com\",\"securetoken.google.com\",\"securetoken.googleapis.com\",\"www.googleapis.com\"],\"dns\":[{\"address\":\"10.0.0.254\",\"port\":53}],\"tls\":{\"port\":443,\"upstreamPort\":443},\"http\":{\"port\":80,\"upstreamPort\":80},\"relays\":[],\"fakes\":[{\"name\":\"identitytoolkit.googleapis.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"securetoken.googleapis.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"securetoken.google.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"iamcredentials.googleapis.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"oauth2.googleapis.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"www.googleapis.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"accounts.google.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"app-a.firebaseapp.com\",\"host\":\"kovo-firebase\",\"port\":9443},{\"name\":\"firestore.googleapis.com\",\"host\":\"kovo-firestore\",\"port\":9443}],\"beyond\":{\"kind\":\"refuse\"}}"
+      },
+      "networks": {
+        "default": {
+          "ipv4_address": "10.0.0.254"
+        },
+        "kovo-egress-out": {}
+      },
+      "ports": [],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "process.getBuiltinModule('node:net').connect(3128,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+        ],
+        "interval": "10s",
+        "timeout": "2s",
+        "start_period": "60s",
+        "start_interval": "1s"
+      }
+    }
+  },
+  "volumes": {
+    "kovo-ext-data": {
+      "external": true,
+      "name": "kovo_kovo_data"
+    },
+    "kovo-firebase-data": {},
+    "kovo-firestore-emulator": {
+      "external": true,
+      "name": "kovo-firestore-emulator"
+    },
+    "kovo-firestore-data": {},
+    "kovo-trust": {},
+    "kovo-trust-kovo-firebase": {},
+    "kovo-trust-kovo-firestore": {}
+  },
+  "networks": {
+    "default": {
+      "internal": true,
+      "ipam": {
+        "config": [
+          {
+            "subnet": "10.0.0.0/24",
+            "ip_range": "10.0.0.0/25",
+            "gateway": "10.0.0.1"
+          }
+        ]
+      },
+      "enable_ipv6": false,
+      "driver_opts": {
+        "com.docker.network.bridge.inhibit_ipv4": "true"
+      }
+    },
+    "kovo-egress-out": {}
+  },
+  "configs": {
+    "kovo-firebase-firebase-settings.json": {
+      "content": "{\"project\":\"app-a\",\"webKey\":\"<web key>\",\"authDomain\":\"app-a.firebaseapp.com\",\"signInMethods\":[\"password\"],\"hideAddresses\":true,\"accounts\":[{\"email\":\"ada@app-a.test\",\"password\":\"lab-ada\",\"emailVerified\":true,\"disabled\":false}],\"dataDir\":\"/home/node/projects/app-a\",\"accountFile\":\"/home/node/app/service-account.json\",\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firebase/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firebase/tls-key.pem\"},\"allowedDomains\":[\"localhost\",\"app-a.firebaseapp.com\",\"app-a.web.app\",\"app-a-<id>-web\"],\"smtp\":{\"host\":\"kovo-ext\",\"port\":2525},\"google\":null,\"googleStandIn\":null}"
+    },
+    "kovo-firestore-firestore-settings.json": {
+      "content": "{\"project\":\"app-a\",\"keysDir\":\"/kovo-firebase\",\"rulesFile\":\"/etc/kovo/firestore/app.rules\",\"rulesName\":\"firestore.rules\",\"emulator\":{\"host\":\"127.0.0.1\",\"port\":8082},\"plain\":{\"host\":\"0.0.0.0\",\"port\":8080},\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firestore/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firestore/tls-key.pem\"}}"
+    },
+    "kovo-firestore-firestore-app.rules": {
+      "content": "rules one"
+    }
+  }
+}

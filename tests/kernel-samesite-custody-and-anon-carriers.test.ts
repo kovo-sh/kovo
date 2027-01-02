@@ -56,7 +56,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 // ===== 1. Live SameSite login custody (EXP-B3A) =====
 
-const ORIGIN = 'https://app.b3a.example'
+const ORIGIN = 'https://app.b3a.localhost'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const LOGIN_URL = new URL(`${ORIGIN}/api/login`)
 
@@ -93,11 +93,17 @@ describe('persona custody attests the issued SameSite', () => {
         {
           name: 'sid',
           value: 'v1',
-          domain: 'app.b3a.example',
+          domain: 'app.b3a.localhost',
           path: '/',
           issuedSameSite: 'omitted',
         },
-        { name: 'pref', value: 'v2', domain: 'app.b3a.example', path: '/', issuedSameSite: 'lax' },
+        {
+          name: 'pref',
+          value: 'v2',
+          domain: 'app.b3a.localhost',
+          path: '/',
+          issuedSameSite: 'lax',
+        },
       ],
     })
     assert.equal(bundle?.cookies?.[0]?.issuedSameSite, 'omitted')
@@ -112,11 +118,11 @@ describe('broker binds the attestation to the transmitted vault value', () => {
     {
       name: 'sid',
       value: 'login-value',
-      domain: 'app.b3a.example',
+      domain: 'app.b3a.localhost',
       path: '/',
       issuedSameSite: 'omitted' as const,
     },
-    { name: 'pref', value: 'p', domain: 'app.b3a.example', path: '/' },
+    { name: 'pref', value: 'p', domain: 'app.b3a.localhost', path: '/' },
   ]
   const attest = (
     vaultCookies: Record<string, string>,
@@ -181,7 +187,7 @@ describe('broker binds the attestation to the transmitted vault value', () => {
       vaultCookies: new Map([['sid', 'login-value']]),
       records: [
         ...records,
-        { ...records[0]!, domain: 'b3a.example', issuedSameSite: 'Strict' as const },
+        { ...records[0]!, domain: 'b3a.localhost', issuedSameSite: 'Strict' as const },
       ],
       jarCookies: [],
       reissued: new Set(),
@@ -212,7 +218,6 @@ function openStore(t: TestContext): { storage: Store; projectId: string } {
     requestId: randomUUID(),
     name: 'B3a',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   return { storage, projectId }
 }

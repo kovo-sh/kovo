@@ -35,6 +35,7 @@ const PRG_COUNTER = 'coding_prove.browser_exec.prg_planting_write_bound'
 const NOT_ATTESTED: ArmedVisitFacts = {
   hydration: QUIESCED_HYDRATION,
   renderedMarkupCarriesNonce: false,
+  renderedMarkupTruncated: false,
   callback: null,
   callbackCount: 0,
   callbacks: [],
@@ -118,7 +119,9 @@ function host(exchanges: RecordedProveExchange[], port: RenderSweepBrowserPort) 
     exchanges,
     personas: ['alice', 'bob'],
     credentialOf: p => p,
+    declaredPrivilegeOf: () => 'low',
     port,
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     attestationNonce: 'prg-nonce-0123456789abcdef',
     emitCounter: name => void counters.push(name),
@@ -130,7 +133,8 @@ function manualNav(url: string, status: number | null): BrowserAttestationRecord
   return {
     ...NOT_ATTESTED,
     navigationId: `s:nav:${url}`,
-    navigatedUrls: [url, url],
+    committedUrls: [url],
+    finalPageUrl: url,
     entry: 'visit',
     stepsCarryNonce: false,
     persona: 'bob',

@@ -24,10 +24,22 @@ import type {
   BrowserVisitResult,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
-import { KOVO_EXECUTION_ATTESTATION_BINDING, buildVerifiedTraceSinks, createHostExecutionAttestor, mintExecutionAttestationNonce } from './scoped-browser-attestor.ts'
-import { NO_PRIOR_NONCES, SettledNonceLedger, type PriorNonceLookup } from './scoped-browser-nonce-ledger.ts'
+import {
+  KOVO_EXECUTION_ATTESTATION_BINDING,
+  buildVerifiedTraceSinks,
+  createHostExecutionAttestor,
+  mintExecutionAttestationNonce,
+} from './scoped-browser-attestor.ts'
+import {
+  NO_PRIOR_NONCES,
+  SettledNonceLedger,
+  type PriorNonceLookup,
+} from './scoped-browser-nonce-ledger.ts'
 import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-launch-guards.ts'
-import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
+import {
+  classifyBrowserHttpRequest,
+  isGrantedLoopbackOrigin,
+} from './scoped-browser-request-policy.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import { createSubresourcePinStore } from './passive-subresource-gate.ts'
 import { ContextSlotSemaphore, PooledChromium } from './scoped-browser-chromium-pool.ts'
@@ -179,7 +191,9 @@ export class ScopedBrowser {
   /** The run's one warm Chromium process, launched on first use; every visit / live page opens a fresh context on it. */
   private readonly chromium: PooledChromium
   /** Global bound on contexts open at once across every visit kind this instance runs. */
-  private readonly contextSlots = new ContextSlotSemaphore(resolveMaxPooledBrowserContexts(availableParallelism()))
+  private readonly contextSlots = new ContextSlotSemaphore(
+    resolveMaxPooledBrowserContexts(availableParallelism()),
+  )
   /** Run-scoped passive subresource pins of this instance's isolated visits (evicted by `releaseRun`). */
   private readonly subresourcePins = createSubresourcePinStore()
 
@@ -205,25 +219,36 @@ export class ScopedBrowser {
     this.subresourcePins.releaseRun(runId)
   }
 
-  private assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined {
+  private assetScopeFor(
+    req: Pick<BrowserVisitRequest, 'assetOrigins'>,
+  ): AssetOriginScope | undefined {
     const origins = [...(this.options.assetOrigins ?? []), ...(req.assetOrigins ?? [])]
     if (origins.length === 0 && !this.options.assetOriginAllowlist) return undefined
     return {
       ...(origins.length > 0 ? { origins } : {}),
-      ...(this.options.assetOriginAllowlist ? { allowlist: this.options.assetOriginAllowlist } : {}),
+      ...(this.options.assetOriginAllowlist
+        ? { allowlist: this.options.assetOriginAllowlist }
+        : {}),
     }
   }
 
-  private async createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy> {
+  private async createVisitLoopbackProxy(
+    params: VisitLoopbackProxyParams,
+  ): Promise<EgressLoopbackProxy> {
     const { grant, getBlockedOrigins } = params
     const denied = (origin: string) => {
       if (origin) getBlockedOrigins().add(origin)
-      try { grant.audit('denied', origin) } catch (err) { reportCustodyFailure('audit_sink')(err) }
+      try {
+        grant.audit('denied', origin)
+      } catch (err) {
+        reportCustodyFailure('audit_sink')(err)
+      }
     }
     // Every connection to a faked vendor host of the lab (redirect hops routing never sees) goes to the lab vendor
     // relay, never DNS; the relay closes with the proxy.
     const relay = await openLabVendorRelay(grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, {
       custody: params.labVendor,
+      signal: params.signal,
       onRefused: url => denied(url.origin),
     })
     try {
@@ -241,20 +266,25 @@ export class ScopedBrowser {
     const { grant, tier, allowLocalLab, assetScope, getBlockedOrigins } = params
     return await EgressGateway.createLoopbackProxy({
       virtualUpstreams: browserRoutesIn(params.universe, labVendorUpstreams),
-      admitForward: hop => admitVisitHop(params.requestGuard, params.wsPermits, hop),
+      admitForward: async hop => {
+        params.wsPermits.markers.admitForward(hop)
+        await admitVisitHop(params.requestGuard, params.wsPermits, hop)
+      },
       allowLocalLab,
       // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
       allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),
       // B5 rebind guard: only granted target origins (never asset/third-party names) may resolve non-public.
       allowLocalLabOrigin: origin => grant.canRead(origin),
+      labTargetOrigin: origin => allowLocalLab && grant.canRead(origin),
       ...(grant.scopePolicy ? { scopePolicy: grant.scopePolicy } : {}),
-      allowConnectPort: (port, hostname) => isBrowserConnectPortAllowed({
-        port,
-        hostname,
-        grant,
-        allowLocalLab,
-        assetScope,
-      }),
+      allowConnectPort: (port, hostname) =>
+        isBrowserConnectPortAllowed({
+          port,
+          hostname,
+          grant,
+          allowLocalLab,
+          assetScope,
+        }),
       allowOrigin: (origin, method, url) => {
         const decision = classifyBrowserHttpRequest({
           method: method === 'CONNECT' ? 'GET' : method,
@@ -278,12 +308,19 @@ export class ScopedBrowser {
           })
           if (httpDecision.allowed) return true
         }
-        return { allowed: false, reason: decision.reason ?? `Browser proxy denied origin "${origin}".` }
+        return {
+          allowed: false,
+          reason: decision.reason ?? `Browser proxy denied origin "${origin}".`,
+        }
       },
       ...(this.options.proxyResolveHost ? { resolveHost: this.options.proxyResolveHost } : {}),
       onDenied: event => {
         if (event.origin) getBlockedOrigins().add(event.origin)
-        try { grant.audit('denied', event.origin || event.url) } catch (err) { reportCustodyFailure('audit_sink')(err) }
+        try {
+          grant.audit('denied', event.origin || event.url)
+        } catch (err) {
+          reportCustodyFailure('audit_sink')(err)
+        }
       },
     })
   }
@@ -310,7 +347,11 @@ export class ScopedBrowser {
   }
 
   /** One-shot isolated visit: a fresh pooled-Chromium context behind a per-visit loopback proxy, torn down after. */
-  async visitPage(req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> {
+  async visitPage(
+    req: BrowserVisitRequest,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<BrowserVisitResult> {
     const run = this.ledgerRunOf(grant)
     const armed = this.nonces.arm(run, req.attestationNonce)
     try {
@@ -331,7 +372,11 @@ export class ScopedBrowser {
     signal: AbortSignal,
   ): Promise<CorsCrossOriginReadOutcome> {
     return this.track(signal, owned =>
-      runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant),
+      runCrossSiteRead(
+        { ...req, signal: AbortSignal.any([req.signal, owned]) },
+        grant,
+        this.broker,
+      ),
     )
   }
 
@@ -362,9 +407,7 @@ export class ScopedBrowser {
     try {
       const opening = AbortSignal.any([req.signal, owner.signal])
       releaseSlot = await this.acquireContextSlot(opening)
-      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant, () =>
-        this.broker.getRegisteredSecrets(),
-      )
+      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant, this.broker)
     } catch (err) {
       untrack()
       throw err
@@ -396,7 +439,11 @@ export class ScopedBrowser {
    * Long-lived persona page lease (own context + loopback proxy + WireTap) under owner teardown: `close()` aborts it and
    * waits for its teardown, exactly like an in-flight visit; it leaves the in-flight set once torn down.
    */
-  async openLivePage(req: LivePageRequest, grant: Grant, signal: AbortSignal): Promise<LivePageSession> {
+  async openLivePage(
+    req: LivePageRequest,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<LivePageSession> {
     if (this.closed) throw new Error('ScopedBrowser was closed; no new live page can open.')
     const owner = new AbortController()
     const host = this.isolatedHost(NO_PRIOR_NONCES)
@@ -447,9 +494,15 @@ export class ScopedBrowser {
     this.closed = true
     const visits = [...this.inFlight]
     this.inFlight.clear()
-    for (const [owner] of visits) owner.abort(new Error('ScopedBrowser was closed during an in-flight visit.'))
+    for (const [owner] of visits)
+      owner.abort(new Error('ScopedBrowser was closed during an in-flight visit.'))
     await Promise.allSettled(visits.map(([, visit]) => visit))
     this.nonces.clear()
     await this.chromium.close()
+  }
+
+  /** After `close()`, settled or not: kills every pooled Chromium that is still running and returns their pids. */
+  async killChromium(): Promise<readonly number[]> {
+    return await this.chromium.killProcesses()
   }
 }

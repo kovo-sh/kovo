@@ -16,8 +16,8 @@ import {
   evaluateProtocolStateOracle,
   evaluateStepUpFactorBypass,
   type CredentialRotationInput,
-  type RotationLoginArm,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { type RotationLoginArm } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'

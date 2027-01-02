@@ -248,7 +248,7 @@ describe('user.fetch(url, init) takes a standard RequestInit', () => {
       let streamErr = 'sent'
       try { await alice.fetch('/stream', { method: 'POST', body: src.body }) } catch (e) { streamErr = e.name }
       let httpErr = 'sent'
-      try { await kovo.http('alice', '/stream', { method: 'POST', body: src.body }) } catch (e) { httpErr = e.message }
+      try { await kovo.user('alice').fetch('/stream', { method: 'POST', body: src.body }) } catch (e) { httpErr = e.message }
       return [manual.status, redirectErr, ok.status, streamErr, httpErr]
     `)
     const [status, redirectErr, okStatus, streamErr, httpErr] = value as string[]

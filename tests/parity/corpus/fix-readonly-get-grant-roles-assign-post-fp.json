@@ -5,8 +5,9 @@
   "description": "FIX-READONLY-GET-GRANT-VETO pin (a). A tenant-b admin POSTs `/api/v1/roles/1/assign` naming the tenant-a admin (a mutating role grant, host fact #4) before the tenant-a admin reads the tenant-b timesheet by id. The read-only short-decimal grant-object read exemption (`inertGrantObjectRead`) covers only inert safe reads, so the mutating grant must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

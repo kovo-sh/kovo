@@ -24,6 +24,14 @@ import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts
 import { classifyReviewError, runPostMergeReview } from '../scripts/lib/post-merge-review.mts'
 import { readOutage } from '../scripts/lib/review-proxy-outage.mts'
 import {
+  QUEUE_MAX_ENTRIES,
+  ReviewQueueFormatError,
+  appendQueue,
+  normalizeReviewQueue,
+  readReviewQueue,
+  updateReviewQueue,
+} from '../scripts/lib/opus-review-queue.mts'
+import {
   applyOverrides,
   mergeShardFindings,
   parseReviewerStdout,
@@ -438,11 +446,15 @@ test('a node without a Claude login fails over on its probe alone, and is used o
   const { repo: repoDir, base, head } = repo(dir)
   const home = join(dir, 'home')
   mkdirSync(join(home, '.claude'), { recursive: true })
+  // A Linux node: a Mac keeps its login in the keychain, so there a missing file proves nothing.
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 })
   const ssh = join(dir, 'ssh')
   // `ssh … -- host script`: the script runs here under the node's own bare env.
   writeFileSync(
     ssh,
-    `#!/bin/bash\necho call >> '${dir}/calls'\nexec env -i PATH="$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
+    `#!/bin/bash\necho call >> '${dir}/calls'\nexec env -i PATH="${bin}:$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
   )
   chmodSync(ssh, 0o755)
   const node = { name: 'n1', host: 'n1', layout: { repo: repoDir } }
@@ -473,4 +485,76 @@ test('a node without a Claude login fails over on its probe alone, and is used o
   assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'call\n', 'one probe, no head shipped')
   writeFileSync(join(home, '.claude', '.credentials.json'), '{}')
   assert.equal(await setup(), null, 'logged in and holding the head: ready')
+})
+
+test('a node reviews on the login its dispatched jobs source, probed once for all shards', async t => {
+  const s = sandbox(t, frame(false, PASS), 0)
+  const { repo: repoDir, base, head } = repo(s.dir)
+  const home = join(s.dir, 'home')
+  mkdirSync(join(home, '.config', 'kovo'), { recursive: true })
+  writeFileSync(
+    join(home, '.config', 'kovo', 'anthropic-env.sh'),
+    'export ANTHROPIC_BASE_URL=http://node-login\nexport ANTHROPIC_AUTH_TOKEN=test-token\n',
+  )
+  const ssh = join(s.dir, 'ssh')
+  const calls = join(s.dir, 'calls')
+  // Each call logs its script's kind and runs it under the node's own bare env (no login of the caller's).
+  writeFileSync(
+    ssh,
+    `#!/bin/bash\ncase "\${@: -1}" in *kovo-review-head*) echo probe;; *) echo review;; esac >> '${calls}'\n` +
+      `exec env -i PATH="$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
+  )
+  chmodSync(ssh, 0o755)
+  const env = { ...s.env, KOVO_SSH_BIN: ssh }
+  const nodes = ['n1', 'n2'].map(name => ({ name, host: name, layout: { repo: repoDir } }))
+  const shared = createReviewRouter(
+    { env, claudeArgs: [], killSwitchEnv: {}, reviewed: { repoDir, base, sha: head } },
+    {
+      loadPool: () => nodes,
+      probe: async () => ({ nodes: nodes.map(n => ({ ...n, online: true, hasClaude: true })) }),
+      select: () => ({ action: 'wait' }),
+      authWarning: () => 'none',
+      proxyCustody: () => ({ ok: false, reason: 'cyber-env-missing', detail: 'test' }),
+    } as unknown as ReviewRouteDeps,
+  )
+  const shard = () =>
+    runReviewer({
+      ...{ cwd: repoDir, prompt: 'p', promptFile: join(s.dir, 'p.md'), base, head, env },
+      ...{ router: shared, stallSec: 10, ceilingSec: 10 },
+    })
+  for (const r of await Promise.all([shard(), shard()])) assert.equal(r.ok, true, r.reason)
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['probe', 'review', 'review'])
+  assert.deepEqual(s.seenRoutes(), ['http://node-login', 'http://node-login'])
+})
+
+/** A not yet written review queue file in its own temp dir. */
+function tempQueue(t: { after: (fn: () => void) => void }): string {
+  const dir = mkdtempSync(join(tmpdir(), 'odr-queue-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return join(dir, 'review-queue.json')
+}
+
+test('review queue: append keeps the legacy waves history and other keys, and bounds entries to the newest', t => {
+  const file = tempQueue(t)
+  assert.deepEqual(readReviewQueue(file), { version: 1, entries: [], waves: [] })
+  writeFileSync(file, JSON.stringify({ waves: ['w'], note: 'kept' }))
+  appendQueue(
+    file,
+    Array.from({ length: QUEUE_MAX_ENTRIES + 1 }, (_, i) => i),
+  )
+  const { entries, ...rest } = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(rest, { version: 1, waves: ['w'], note: 'kept' })
+  assert.equal(entries.length, QUEUE_MAX_ENTRIES)
+  assert.deepEqual([entries[0], entries.at(-1)], [1, QUEUE_MAX_ENTRIES])
+  assert.deepEqual(normalizeReviewQueue(['legacy']), { version: 1, entries: ['legacy'], waves: [] })
+})
+
+test('review queue: a corrupt or mis-shaped queue file is refused and never overwritten', t => {
+  const file = tempQueue(t)
+  for (const bad of ['{not json', 'null', '{"entries":{}}', '{"waves":1}']) {
+    writeFileSync(file, bad)
+    assert.throws(() => updateReviewQueue(file, () => {}), ReviewQueueFormatError)
+    assert.equal(appendQueue(file, ['x']), null)
+    assert.equal(readFileSync(file, 'utf8'), bad)
+  }
 })

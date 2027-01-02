@@ -17,6 +17,7 @@
  * node ahead of `local` whenever `--pool` is not `local`; this module only bounds what still runs locally.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { endJobWait, type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import { leasesDisabled, underTestRunner } from './pool-leases.mjs'
 
 type Env = Record<string, string | undefined>
@@ -36,7 +37,7 @@ export type AgyLocalPick = {
 
 /** The pool-scheduler + pool-leases seam (production: defaultAgyLocalLeasePort; tests inject a mock). */
 export type AgyLocalLeasePort = {
-  readonly pickLocal: () => Promise<AgyLocalPick>
+  readonly pickLocal: (wait: JobWait) => Promise<AgyLocalPick>
   readonly renew: (id: string) => boolean
   readonly release: (id: string) => boolean
   readonly sleep: (ms: number, signal: AbortSignal | undefined) => Promise<void>
@@ -52,7 +53,7 @@ type SchedulerLib = {
   probePool(o: { nodes: object[] }): Promise<{ nodes: object[] }>
   pickWithLeases(
     state: { nodes: object[] },
-    o: { job: string; nodeName: string; leasePid: number },
+    o: { job: string; nodeName: string; leasePid: number; wait: JobWait },
     leaseOpts: { env: Env },
   ): AgyLocalPick
   loadPoolConfig(o: { env: Env }): Array<{ name: string; local?: boolean }>
@@ -102,12 +103,13 @@ export async function defaultAgyLocalLeasePort(env: Env): Promise<AgyLocalLeaseP
     scheduler.loadPoolConfig({ env }).find(n => n.local) ??
     scheduler.DEFAULT_POOL.find(n => n.local)!
   return {
-    pickLocal: async () => {
+    pickLocal: async wait => {
       const state = await scheduler.probePool({ nodes: [{ ...localNode }] })
       const opts = {
         job: AGY_LOCAL_LEASE_JOB_KIND,
         nodeName: localNode.name,
         leasePid: process.pid,
+        wait,
       }
       return scheduler.pickWithLeases(state, opts, { env })
     },
@@ -150,13 +152,33 @@ export async function admitAgyLocal(o: {
     line('AGY_LOCAL_LEASE_OFF', 'reason=ledger-disabled')
     return { admitted: true, leaseId: null, release: noop }
   }
+  const wait = newJobWait(AGY_LOCAL_LEASE_JOB_KIND, true)
+  try {
+    return await admitWaiting(port, wait, { signal: o.signal, say: o.say, line, tag })
+  } finally {
+    endJobWait(wait, { env: o.env })
+  }
+}
+
+/** Pick until `local` admits the process, or its caller aborts. */
+async function admitWaiting(
+  port: AgyLocalLeasePort,
+  wait: JobWait,
+  o: {
+    signal: AbortSignal | undefined
+    say: (line: string) => void
+    line: (code: string, rest: string) => void
+    tag: string
+  },
+): Promise<AgyLocalAdmission> {
+  const { line, tag } = o
   const startedAt = port.now()
   for (let attempt = 1; ; attempt++) {
     if (o.signal?.aborted) {
       line('AGY_LOCAL_LEASE_ABORTED', `attempts=${attempt - 1} waited_ms=${port.now() - startedAt}`)
-      return { admitted: false, release: noop }
+      return { admitted: false, release: () => {} }
     }
-    const { decision, lease } = await port.pickLocal()
+    const { decision, lease } = await port.pickLocal(wait)
     if (decision.action === 'place' && lease) {
       line(
         'AGY_LOCAL_LEASE_ADMIT',

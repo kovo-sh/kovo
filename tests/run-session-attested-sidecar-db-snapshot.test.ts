@@ -23,8 +23,10 @@ import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const APP = 'a'.repeat(64)
 const RELAY = 'b'.repeat(64)
@@ -67,7 +69,8 @@ if (a[0] === 'inspect') {
   const at = a.indexOf('--format')
   ok(a.slice(at + 2).map(id => render(a[at + 1], DOCS.find(d => d.Id === id)) + '\\n').join(''))
 }
-if (a[0] === 'exec' && a[2] === 'find') ok('')
+const argv = a
+${shimListings([])}
 process.stderr.write('unhandled ' + JSON.stringify(a))
 process.exit(1)
 `
@@ -96,7 +99,7 @@ async function scopeRefusal(t: TestContext, peers: ReadonlySet<string> | null): 
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   if (peers !== null) labRunner.attestAttachBridgePeers(runId, peers)
   const graph = composeRun(
     {

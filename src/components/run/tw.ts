@@ -87,39 +87,6 @@ export const runDdItem = cva(
   },
 )
 
-/** Stamp / verdict badge used in queue rows and inspector action bar. */
-export const runStamp = cva(
-  'inline-flex items-center gap-1.5 rounded-[5px] border px-[9px] text-[12px] font-semibold',
-  {
-    variants: {
-      tone: {
-        ok: 'border-ok/35 bg-ok-soft text-ok',
-        no: 'border-line-strong bg-sunk text-fg-muted',
-        fp: 'border-danger/35 bg-danger-soft text-danger',
-        acc: 'border-accent-line bg-accent-soft text-accent',
-      },
-    },
-    defaultVariants: {
-      tone: 'no',
-    },
-  },
-)
-
-/** Decision inline label (`dec ok | fp | acc`). */
-export const runDec = cva('inline-flex items-center gap-[5px] text-[11.5px]', {
-  variants: {
-    tone: {
-      default: 'text-fg-subtle',
-      ok: 'text-ok',
-      fp: 'text-danger',
-      acc: 'text-accent',
-    },
-  },
-  defaultVariants: {
-    tone: 'default',
-  },
-})
-
 /** Standard Run workspace layout & surface classes. */
 export const RW = {
   toolbar: 'flex h-[42px] flex-none min-w-0 items-center gap-1.5 border-b border-line pl-[18px] pr-3',
@@ -175,18 +142,6 @@ export function covTileClass(status: string, opts?: { borderless?: boolean }): s
       )
     default:
       return 'bg-transparent border-transparent text-[#cfcfca] dark:text-[#3a3a3a]'
-  }
-}
-
-/** Coverage cell hover/selected border color when tile uses borderless rest state. */
-export function covHoverBorderClass(status: string): string {
-  switch (status) {
-    case 'reported': return 'group-hover/cell:border-[#f0c3aa] dark:group-hover/cell:border-[#683420]'
-    case 'needs_follow_up': return 'group-hover/cell:border-[#ecd39a] dark:group-hover/cell:border-[#584219]'
-    case 'no_issue_found': return 'group-hover/cell:border-[#c3d5ea] dark:group-hover/cell:border-[#244563]'
-    case 'ruled_out': return 'group-hover/cell:border-[#dadad6] dark:group-hover/cell:border-[#36393d]'
-    case 'not_applicable': return 'group-hover/cell:border-line-2'
-    default: return ''
   }
 }
 

@@ -186,7 +186,7 @@ const overRefund = (baseBody: string) =>
       entries: [
         refundEx('r_base', 1, 'GET', baseBody),
         refundEx('r_a1', 2, 'POST', '{"ok":true}'),
-        refundEx('r_fin', 3, 'GET', '{"id":"1001","paid":100,"refunded_total":150}'),
+        refundEx('r_fin', 3, 'GET', '{"id":"1001","paid_cents":100,"refunded_total_cents":150}'),
       ],
     }),
     OVER_REFUND,
@@ -195,13 +195,15 @@ const overRefund = (baseBody: string) =>
 
 test('@kernel n2: a cumulative refund total confirms only against an observed baseline refund', () => {
   // Clean twin: the baseline observes refunded_total 0, so 150 refunded against a paid 100 is a window over-refund.
-  const twin = overRefund('{"id":"1001","paid":100,"refunded_total":0}')
+  const twin = overRefund('{"id":"1001","paid_cents":100,"refunded_total_cents":0}')
   assert.equal(twin.confirmed, true, twin.reason)
   // The baseline never reads the refund ledger: the 150 may all predate the probe.
-  const unread = overRefund('{"id":"1001","paid":100,"state":"paid"}')
+  const unread = overRefund('{"id":"1001","paid_cents":100,"state":"paid"}')
   assert.equal(unread.confirmed, false, unread.reason)
   // A repeated key: a first-value reader sees 150 already refunded where last-wins JSON.parse sees 0.
-  const dup = overRefund('{"id":"1001","paid":100,"refunded_total":150,"refunded_total":0}')
+  const dup = overRefund(
+    '{"id":"1001","paid_cents":100,"refunded_total_cents":150,"refunded_total_cents":0}',
+  )
   assert.equal(dup.confirmed, false, dup.reason)
   // An undecodable baseline observes nothing at all.
   const opaque = overRefund('<html>order 1001</html>')

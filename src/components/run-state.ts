@@ -1,5 +1,5 @@
 import type { runData } from '../actions.ts'
-import type { ApprovalPolicy, BoardMemberState, CapabilityTier, Phase, RunStatus } from '../domain.ts'
+import type { ApprovalPolicy, CapabilityTier, Phase, RunStatus } from '../domain.ts'
 import { toCanonicalRunStatus } from '../shared/run-status.ts'
 import type { IconName } from './run/icons.tsx'
 
@@ -10,9 +10,9 @@ export const phaseNames: Record<Phase, string> = {
   consent: 'Discovery consent',
   discovery: 'Discovery',
   review: 'Awaiting scope approval',
-  threat_model: 'Threat model',
-  investigation: 'Investigation',
-  verification: 'Verification',
+  threat_model: 'Mapping',
+  investigation: 'Testing',
+  verification: 'Review',
   complete: 'Complete',
 }
 
@@ -33,9 +33,9 @@ export const capabilityTierMeta: Record<CapabilityTier, { name: string; short: s
     summary: 'Includes read-only checks plus signed-in testing with your test accounts on approved hosts for cross-account access, role, and session checks.',
   },
   3: {
-    name: 'Active Testing (Approval-Gated)',
-    short: 'Active (Gated)',
-    summary: 'Includes authenticated testing plus approval-gated state checks and strictly non-destructive proof-of-execution verification.',
+    name: 'Active Testing',
+    short: 'Active',
+    summary: 'Includes authenticated testing plus checks that change data in the local lab, and strictly non-destructive proof-of-execution verification.',
   },
 }
 
@@ -72,7 +72,7 @@ export const runModeMeta: Record<RunMode, {
     label: 'Supervised',
     scanLabel: 'Supervised Scan',
     tone: 'accent',
-    summary: 'Safe active checks automatically; pauses for approval before risky writes.',
+    summary: 'Active checks; writes go only to the local lab.',
   },
   autonomous: {
     label: 'Autonomous',
@@ -156,17 +156,17 @@ export function lifecycleBreakdown(
 
 /** One canonical phase track: consent stepper, header KPI strip and workflow summary all use it. */
 export const RUN_PHASES = [
-  { key: 'scope', label: 'Scope', summary: 'Approve hosts, mode, and budget.' },
-  { key: 'threat_model', label: 'Threat model', summary: 'Rank hosts by attack surface.' },
-  { key: 'investigation', label: 'Investigation', summary: 'Workers test through the safety proxy.' },
-  { key: 'verification', label: 'Verification', summary: 'Automated replay confirms every finding.' },
+  { key: 'scope', label: 'Scope', summary: 'Confirm hosts, mode, and budget.' },
+  { key: 'threat_model', label: 'Mapping', summary: 'List hosts and declared routes.' },
+  { key: 'investigation', label: 'Testing', summary: 'Agents test and prove findings live.' },
+  { key: 'verification', label: 'Review', summary: 'A model reviews unproven leads.' },
   { key: 'report', label: 'Report', summary: 'Findings, coverage, and gaps.' },
 ] as const
 export type RunPhaseKey = typeof RUN_PHASES[number]['key']
 
 const PHASE_STEP: Record<string, RunPhaseKey> = {
   consent: 'scope', discovery: 'scope', review: 'scope', threat_model: 'threat_model',
-  investigation: 'investigation', verification: 'verification', retest: 'verification', complete: 'report', report: 'report',
+  investigation: 'investigation', verification: 'verification', retest: 'verification', patch_trial: 'verification', complete: 'report', report: 'report',
 }
 
 export interface RunPhaseInfo {
@@ -180,39 +180,13 @@ export interface RunPhaseInfo {
   done: boolean
 }
 
-/** Position of a run (or worker) phase on the canonical track: "Phase 2 of 5: Threat model". */
+/** Position of a run (or worker) phase on the canonical track: "Phase 2 of 5: Mapping". */
 export function runPhaseOf(phase: Phase | string | null | undefined): RunPhaseInfo {
   const key = PHASE_STEP[String(phase ?? '')] ?? 'scope'
   const i = RUN_PHASES.findIndex(p => p.key === key)
   const step = RUN_PHASES[i]!
   const total = RUN_PHASES.length
   return { key, index: i + 1, total, label: step.label, ariaLabel: `Phase ${i + 1} of ${total}: ${step.label}`, done: phase === 'complete' }
-}
-
-export const approvalPolicyMeta: Record<ApprovalPolicy, {
-  label: string
-  short: string
-  optionLabel: string
-  summary: string
-}> = {
-  auto_review: {
-    label: 'Auto-Review',
-    short: 'Auto-Review',
-    optionLabel: 'Auto-Review (Recommended)',
-    summary: 'Fast-paths safe read-only checks, reviews write requests with an independent safety checker, and always asks you before deletes, uploads, billing/admin actions, or execution checks.',
-  },
-  yolo: {
-    label: 'Autonomous',
-    short: 'Autonomous',
-    optionLabel: 'Autonomous (Auto-approve in scope)',
-    summary: 'Automatically approves all in-scope active checks with full audit logging. Hard safety guardrails (approved hosts only, private network block, destructive denylist, rate limits, and safety pauses) remain enforced.',
-  },
-  strict: {
-    label: 'Manual Approval',
-    short: 'Manual',
-    optionLabel: 'Manual (Approve every write)',
-    summary: 'Pauses and requires your explicit approval before every state-changing test request.',
-  },
 }
 
 const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -227,19 +201,4 @@ export function formatUsd(amount: number) {
 /** Grouped integer counts for run metadata ("999,999"). Non-finite values read as 0. */
 export function formatCount(n: number) {
   return countFormatter.format(Number.isFinite(n) ? n : 0)
-}
-
-export const boardStateMeta: Record<BoardMemberState, { label: string; symbol: string; className: string }> = {
-  working: { label: 'working', symbol: '●', className: 'state-working' },
-  waiting: { label: 'waiting', symbol: '○', className: 'state-waiting' },
-  paused: { label: 'paused', symbol: '⏸', className: 'state-paused' },
-  retired: { label: 'retired', symbol: '✓', className: 'state-retired' },
-}
-
-export const boardRoleLabels: Record<string, string> = {
-  operator: 'Operator',
-  coordinator: 'Coordinator',
-  specialist: 'Specialist',
-  verifier: 'Verifier',
-  system: 'System',
 }

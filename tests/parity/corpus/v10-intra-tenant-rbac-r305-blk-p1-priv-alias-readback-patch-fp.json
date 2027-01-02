@@ -6,8 +6,7 @@
   "description": "R3-05 review of BLK-P1 structural PATCH parity: the owner afterRead PATCH writes an already-observed privilege-alias string field (not the readback field, not a key or value the probe wrote), echoed by its own response, and that write is what flips the role readback. The member probe was a soft 200 that left the role unchanged. Structural disjointness alone accepted it; the retained privilege key/value floor must reject (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

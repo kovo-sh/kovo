@@ -28,9 +28,7 @@ const dir = mkdtempSync(join(tmpdir(), 'prove-flip-infra-fault-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const plainEnv = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([k]) => !k.startsWith('GIT_') && !/^_?KOVO_/.test(k) && k !== 'CI',
-  ),
+  Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !/^_?KOVO_/.test(k)),
 )
 const gitIn = (cwd: string, args: string[], env: Record<string, string | undefined> = plainEnv) =>
   spawnSync('git', args, { cwd, encoding: 'utf8', env })

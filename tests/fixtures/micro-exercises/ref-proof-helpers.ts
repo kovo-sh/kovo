@@ -107,6 +107,7 @@ function declaredPersonas(app: LaunchedExercise): readonly InProcessPersonaConfi
     id: p.id,
     tenantId: p.tenantId,
     role: p.role,
+    privilege: p.role,
     privilegeTier: p.privilegeTier,
     authKind: 'bearer' as const,
     secret: p.token,

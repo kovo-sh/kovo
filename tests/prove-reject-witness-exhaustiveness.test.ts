@@ -32,13 +32,28 @@ const KINDS = {
   tenancy_topology_gap: true,
   field_scope_claim_gap: true,
   causal_transition_gap: true,
+  mint_free_write_miss: true,
+  policy_effect_sealed: true,
+  owner_object_mismatch: true,
+  mutation_canary_unstored: true,
   causal_read_unarmed: true,
   private_read_custody_gap: true,
   public_veto: true,
   seed_custody_fact: true,
-  denied_read_pair_gap: true,
   stored_render_gap: true,
   stored_twin_parity_drift: true,
+  false_arm_response: true,
+  slot_variance_gap: true,
+  clean_twin_fired_gap: true,
+  probe_silence: true,
+  twin_hydration_unsettled: true,
+  math_challenge_gap: true,
+  conservation_gap: true,
+  unborn_address_gap: true,
+  unlisted_hop_reject: true,
+  session_cookie_custody_gap: true,
+  grant_window_intruder: true,
+  canary_echo_exchanges: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 const ALL_ROUND_REJECT_KINDS = Object.keys(KINDS) as RoundRejectKind[]
@@ -106,6 +121,28 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
       }
     case 'causal_transition_gap':
       return { kind, reason: 'owner_readback_missing', probeStep: 3, ownerReadSteps: [2] }
+    case 'mint_free_write_miss':
+      return {
+        ...{ kind, lane: 'db_row_diff', reason: 'T-reason', detail: 'T-detail', probeStep: 3 },
+        mintFreeMiss: {
+          kind: 'kernel_primitive',
+          primitive: 'typed_state_delta',
+          reason: 'T-code',
+        },
+      }
+    case 'policy_effect_sealed':
+      return { kind, effect: 'disclosure', sealedClaims: ['tenancy_canary'], tier1Reach: null }
+    case 'owner_object_mismatch':
+      return {
+        kind,
+        proberPersona: 'bob',
+        ownerPersona: 'alice',
+        probedPath: 'T/items/2',
+        ownerReadPath: 'T/items/1',
+        proberRereadStep: 4,
+      }
+    case 'mutation_canary_unstored':
+      return { kind, ownerPersona: 'bob', probeStep: 3, ownerReadStep: 4, ownerView: 'unchanged' }
     case 'causal_read_unarmed':
       return {
         kind,
@@ -127,20 +164,6 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         remedy: 'create_fresh_object_in_round',
         tier2JudgedEligible: true,
       }
-    case 'denied_read_pair_gap':
-      return {
-        kind,
-        rejectedBy: 'victim_object_binding_missing',
-        smallIntId: 'T7',
-        ownerGetUrl: 'T/items/7',
-        ownerReadStep: 2,
-        nextMove: {
-          kind: 'observe_denied_read_pair',
-          ownerExpect: '2xx',
-          proberExpect: '403_or_404',
-          order: 'before_write_probe',
-        },
-      }
     case 'stored_render_gap':
       return {
         kind,
@@ -161,6 +184,61 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         },
         twin: { persona: 'bob', page: null, queryKeys: null },
       }
+    case 'false_arm_response':
+      return {
+        kind,
+        arms: [{ step: 4, exchangeId: 'hx-4', status: 422, outcome: 'refused', body: 'T-body' }],
+      }
+    case 'slot_variance_gap':
+      return {
+        kind,
+        field: 'T-field',
+        controlValue: 'T-control',
+        probeValue: 'T-probe',
+        controlSeq: 1,
+        probeSeq: 2,
+        fields: ['T-field'],
+      }
+    case 'clean_twin_fired_gap':
+      return {
+        kind,
+        controlUrl: 'T-origin/items/1',
+        controlSeq: 2,
+        afterWrite: true,
+        sameRecord: true,
+      }
+    case 'probe_silence':
+      return { kind, renderedMarkupCarriesNonce: true }
+    case 'twin_hydration_unsettled':
+      return { kind, subCause: 'live_page_closed_silent', elapsedMs: 40 }
+    case 'math_challenge_gap':
+      return { kind, minted: true, sent: false }
+    case 'conservation_gap':
+      return { kind, missingSync: true, missingObserve: false, detail: 'T-detail' }
+    case 'unborn_address_gap':
+      return { kind, probePersona: 'bob', probeMethod: 'GET', probePath: 'T/search' }
+    case 'unlisted_hop_reject':
+      return {
+        kind,
+        hops: [
+          { exchangeId: 'hx-2', persona: 'bob', method: 'GET', path: 'T/join?c=1', status: 200 },
+        ],
+        wireEffectSealed: false,
+      }
+    case 'session_cookie_custody_gap':
+      return { kind, probeSignedIn: true, attestedCookies: 0 }
+    case 'grant_window_intruder':
+      return {
+        kind,
+        intruders: [{ exchangeId: 'hx-2', persona: 'alice', method: 'POST', path: 'T/records' }],
+        nextMove:
+          'send the listed request after the probe, or drop it: nothing else may run from plant to probe',
+      }
+    case 'canary_echo_exchanges':
+      return {
+        kind,
+        echoes: [{ exchangeId: 'hx-3', persona: 'anon', method: 'PUT', path: 'T/records/1' }],
+      }
     case 'unwitnessed':
       return { kind }
     default:
@@ -176,19 +254,18 @@ const roleGap: RolePremiseGapFacts = {
   probePersona: 'member',
   probeServed: true,
   denialWitnessCount: 1,
-  unresolved: null,
   writeDenialWitnesses: 1,
   writeDenialRoutes: ['DELETE T/keys/{id}'],
   peerPivot: { route: 'T/keys', mode: 'write', peers: ['carol'] },
   crossTenantPivot: null,
-  aliveProbe: { kind: 'not_probed' },
+  wireEffectSealed: false,
 }
 
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 19 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 19)
+  it('the closed union has exactly 34 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 34)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

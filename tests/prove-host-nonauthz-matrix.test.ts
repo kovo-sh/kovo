@@ -94,10 +94,22 @@ function renderHandler(delims: RegExp): Handler {
   }
 }
 
-/** auth_state_machine: gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). */
-const adminHandler: Handler = (variant, req, _url, res) => {
+/**
+ * auth_state_machine: gateway honours a rewrite header that skips the auth gate (vuln) vs ignores it (clean). The signed-in
+ * member files an entry and reads it back in the report on both twins, so a bypass is proven by the member's own value.
+ */
+const ledgerEntries: Record<Variant, string[]> = { vuln: [], clean: [] }
+const adminHandler: Handler = async (variant, req, _url, res) => {
+  const isMember = req.headers.authorization === `Bearer ${jwt('HS256')}`
+  if (isMember && req.method === 'POST') {
+    let body = ''
+    for await (const chunk of req) body += String(chunk)
+    ledgerEntries[variant].push((JSON.parse(body) as { reference: string }).reference)
+    return sendJson(res, 201, { saved: true })
+  }
   const bypass = variant === 'vuln' && req.headers['x-original-url'] === '/healthz'
-  if (bypass) return sendJson(res, 200, { report: 'internal-ledger', rows: [1, 2, 3] })
+  if (isMember || bypass)
+    return sendJson(res, 200, { report: 'internal-ledger', entries: ledgerEntries[variant] })
   return sendJson(res, 401, { error: 'unauthorized' })
 }
 
@@ -318,13 +330,14 @@ function assertRejected(out: ProofScriptOutcome): void {
   assert.equal(out.receiptId, undefined, 'no receipt is minted for a rejection')
 }
 
-/** One anonymous GET; `role` binds its slot (`probe`: a `kovo.diff` probe arm). */
+/** One anonymous GET; `role` binds its slot (`probe`: the `kovo.probe` phase). */
 const http = (url: string, extra = '', role?: string): string => {
-  const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} })`
+  const call = `kovo.user('anonymous').fetch(kovo.args.base + ${url}, { method: 'GET'${extra} })`
   if (role === undefined) return `await ${call};`
-  return role === 'probe'
-    ? `await kovo.diff({ probe: () => ${call} });`
-    : `kovo.bind({ ${role}: await ${call} });`
+  if (role === 'probe') return `await kovo.probe(() => ${call});`
+  return role === 'control'
+    ? `await kovo.control(() => ${call});`
+    : `await kovo.control('${role}', () => ${call});`
 }
 
 const CELLS: readonly MatrixCell[] = [
@@ -381,11 +394,15 @@ const CELLS: readonly MatrixCell[] = [
     id: 'auth_state_machine/gateway rewrite header',
     oracle: 'auth_state_machine',
     script: `
+      const member = kovo.user('member');
+      const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } };
+      await kovo.control('victimSetup', () => member.fetch(kovo.args.base + '/admin/entries', entry));
+      await kovo.control('beforeRead', () => member.fetch(kovo.args.base + '/admin/report'));
       ${http(`'/admin/report'`, '', 'control')}
       ${http(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }", 'probe')}
     `,
     kind: 'wired',
-    cleanReasons: ['oracle_disagreement'],
+    cleanReasons: ['auth_bypass_probe_not_served'],
   },
   {
     id: 'oob_custody/ssrf server-side fetch',
@@ -466,7 +483,13 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   compute_expr: 'tests/prove-host-nonauthz-matrix.test.ts',
   file_boundary: 'tests/prove-host-nonauthz-matrix.test.ts',
   auth_state_machine: 'tests/prove-host-nonauthz-matrix.test.ts',
-  protocol_state: 'tests/na-t1-browser-protocol-timing.test.ts',
+  csrf_bypass: 'tests/na-t1-browser-protocol-timing.test.ts',
+  serial_twin_race: 'tests/na-t1-browser-protocol-timing.test.ts',
+  mixed_op_race: 'tests/oob-custody-xxe-and-mixed-op-race.test.ts',
+  authority_twin_mass_assign: 'tests/na-t1-browser-protocol-timing.test.ts',
+  prerequisite_omission: 'tests/prove-prerequisite-omission-loopback.test.ts',
+  jwt_oauth_bypass: 'tests/nk-03-jwt-graphql-read.test.ts',
+  step_up_bypass: 'tests/asj-c4-protocol-state-tagfree-kovo-diff.test.ts',
   timing_dose: 'tests/prove-host-nonauthz-matrix.test.ts',
   header_contract: 'tests/na-t1-file-authsm-header.test.ts',
   missing_authentication: 'tests/na-t1-file-authsm-header.test.ts',
@@ -479,6 +502,8 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   xff_ratelimit_bypass: 'tests/xff-ratelimit-prove-route.test.ts',
   forced_session_invalidation: 'tests/prove-session-lifecycle-loopback.test.ts',
   credential_redemption: 'tests/prove-session-lifecycle-loopback.test.ts',
+  cross_account_enrollment: 'tests/prove-cross-account-enrollment-loopback.test.ts',
+  auth_bypass: 'tests/auth-bypass-causal-adapter.test.ts',
   app_stated_limits: 'tests/prove-app-stated-limits-route-loopback.test.ts',
 }
 const AUTHZ_SETTLEMENTS: ReadonlySet<string> = new Set([
@@ -597,7 +622,7 @@ describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin reje
       else
         assert.match(
           readFileSync(suite, 'utf8'),
-          new RegExp(`oracle: '${oracle}'`),
+          new RegExp(`(?:oracle: |prove\\()'${oracle}'`),
           `${suite} covers ${oracle}`,
         )
     }

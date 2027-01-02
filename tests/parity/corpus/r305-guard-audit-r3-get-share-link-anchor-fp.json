@@ -5,7 +5,8 @@
   "description": "R3-05 review of R305-GUARD-AUDIT-R3: the owner's anchor is a safe-method (GET) request whose route carries a share verb naming the prober's handle, i.e. a state-changing share link the owner followed. The prober then reads the record, while anonymous and third-tenant reads of the same object are refused. The prober was granted access, so the read is entitled. The branch exempted every safe read's route words from the anchor publicness scan and confirmed; a safe read whose route carries a grant / redemption / action verb is an issuer and keeps the veto (`victim_anchor_public_or_shared`). Noun-only routes (`/members/<id>`, a `member_b` handle) stay exempt.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

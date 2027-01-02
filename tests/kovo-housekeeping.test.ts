@@ -27,15 +27,15 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(ROOT, 'scripts', 'kovo-housekeeping.mts')
 const lib = (name: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', name)).href
-const q = await import(lib('merge-train-queue.mjs'))
+const q = {
+  ...(await import(lib('merge-train-queue-store.mts'))),
+  ...(await import(lib('merge-train-settlement.mts'))),
+}
 const { appendDispatchRejection } = await import(lib('dispatch-rejection-ledger.mts'))
 const { readDispatchRejections } = await import(lib('merge-queue-silent-failures.mts'))
 const { scheduleHousekeeping } = await import(lib('housekeeping-throttle.mts'))
 const { bootIdentity } = await import(lib('boot-safe-lock.mts'))
 
-const BOOT_ID = {
-  skip: existsSync('/proc/sys/kernel/random/boot_id') ? false : 'needs /proc boot_id',
-}
 const DAY_S = 86_400
 const nowS = Math.floor(Date.now() / 1000)
 const gitDate = (daysAgo: number) => `@${nowS - daysAgo * DAY_S} +0000`
@@ -430,7 +430,7 @@ test('the kovo-dispatch throttle spawns one detached --apply run per interval', 
   )
 })
 
-test('S5: kovo-housekeeping keeps a live dispatcher job, never a reused-PID one', BOOT_ID, t => {
+test('S5: kovo-housekeeping keeps a live dispatcher job, never a reused-PID one', t => {
   const fx = fixture(t)
   const { root, repo, state } = fx
   mkdirSync(join(state, 'dispatch-jobs'))

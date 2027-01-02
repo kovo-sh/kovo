@@ -5,10 +5,7 @@
   "description": "C50 R3-05 review rejecting FP (intra_tenant_rbac_bfla): memberAlive is an id-less session read {\"user\":{\"email\",\"name\"},\"expires\"} that carries the member's attested custody email, so differential self-ID anchors it and actorSubject = the custody email; the self set then lacks the member's own user id and member PATCH /api/users/u_member3 (self-mutation) looks like an existing non-self item in owner's GET /api/users list. Must fail closed: the record holding the custody anchor must also carry its own primary/subject id inside the self set.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

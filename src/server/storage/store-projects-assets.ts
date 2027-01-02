@@ -1,18 +1,14 @@
 /**
  * `ProjectsRepository` layer: single project-asset (inventory host) add/scope/edit/clear/delete and
- * the `saveCandidate` upsert used by discovery and DNS import.
+ * the `saveCandidate` upsert used by run candidates.
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
-import { assetOriginForEnvironment, shortText } from '../../domain.ts'
+import { assetOriginForProject, shortText } from '../../domain.ts'
 import type { Candidate, projectAsset } from '../../domain.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
-import {
-  isDiscoveryClassifiedAsset,
-  operatorClassifiedSource,
-} from './store-projects-classification.ts'
 import { ProjectsRepositorySettings } from './store-projects-settings.ts'
 
 export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySettings {
@@ -31,16 +27,8 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
   addProjectAsset(input: z.output<typeof projectAsset>) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const origin = assetOriginForEnvironment(project.environment).parse(input.origin)
-      const includeSubdomains =
-        project.environment === 'public' && !input.thirdParty && Boolean(input.includeSubdomains)
-      const { prepared, ...candidateInput } = input
-      const candidate = this.saveCandidate(project.id, {
-        ...candidateInput,
-        origin,
-        includeSubdomains,
-        prepared: prepared ?? null,
-      })
+      const origin = assetOriginForProject(project).parse(input.origin)
+      const candidate = this.saveCandidate(project.id, { ...input, origin })
       // `addProjectAsset` is the operator's explicit Inventory → Add host action (discovery and
       // DNS import go through `saveCandidate` directly), so a first-party host the operator typed
       // in is approved into the project default scope — matching project seeds (createProject /
@@ -61,7 +49,6 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
             assetId: candidate.id,
             origin: candidate.origin,
             thirdParty: candidate.thirdParty,
-            includeSubdomains: Boolean(candidate.includeSubdomains),
             approvedInDefaultScope: true,
           },
         )
@@ -74,23 +61,11 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
     requestId: string
     projectId: string
     assetId: string
-    includeSubdomains?: boolean
     approveInDefaultScope?: boolean
   }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
       const asset = this.requireProjectAsset(project.id, input.assetId)
-
-      let nextIncludeSubdomains = Boolean(asset.includeSubdomains)
-      if (input.includeSubdomains !== undefined) {
-        nextIncludeSubdomains =
-          project.environment === 'public' && !asset.thirdParty && Boolean(input.includeSubdomains)
-        this.session.db
-          .update(tables.projectAssets)
-          .set({ includeSubdomains: nextIncludeSubdomains })
-          .where(eq(tables.projectAssets.id, asset.id))
-          .run()
-      }
 
       let nextDefaultScope = [...project.defaultScope]
       if (input.approveInDefaultScope !== undefined) {
@@ -115,13 +90,11 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
           assetId: asset.id,
           origin: asset.origin,
           thirdParty: asset.thirdParty,
-          includeSubdomains: nextIncludeSubdomains,
           approvedInDefaultScope: nextDefaultScope.includes(asset.origin),
         },
       )
       return {
         id: asset.id,
-        includeSubdomains: nextIncludeSubdomains,
         approvedInDefaultScope: nextDefaultScope.includes(asset.origin),
       }
     })
@@ -141,7 +114,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
 
       const nextOrigin =
         input.origin !== undefined && input.origin.trim() !== asset.origin
-          ? assetOriginForEnvironment(project.environment).parse(input.origin)
+          ? assetOriginForProject(project).parse(input.origin)
           : asset.origin
       if (nextOrigin !== asset.origin) {
         const collision = this.session.db
@@ -159,20 +132,10 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
         }
       }
 
-      const editedSource =
+      const nextSource =
         input.source !== undefined ? redact(shortText.parse(input.source)) : asset.source
       const nextThirdParty =
         input.thirdParty !== undefined ? Boolean(input.thirdParty) : asset.thirdParty
-      // Only an operator re-classification (a value that differs from the discovered one) pins the
-      // row against discovery reconciliation (`reconcileAssetClassification`); a no-op or label-only
-      // save must keep the automatic third-party → out-of-default-scope guard live.
-      const nextSource =
-        Boolean(nextThirdParty) !== Boolean(asset.thirdParty) &&
-        isDiscoveryClassifiedAsset({ source: editedSource, dnsSource: asset.dnsSource })
-          ? operatorClassifiedSource(editedSource)
-          : editedSource
-      const nextIncludeSubdomains =
-        project.environment === 'public' && !nextThirdParty && Boolean(asset.includeSubdomains)
       const nextAccessPolicy =
         asset.accessPolicy && nextOrigin !== asset.origin
           ? { ...asset.accessPolicy, origin: nextOrigin }
@@ -184,7 +147,6 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
           origin: nextOrigin,
           source: nextSource,
           thirdParty: nextThirdParty,
-          includeSubdomains: nextIncludeSubdomains,
           ...(nextAccessPolicy !== undefined ? { accessPolicy: nextAccessPolicy } : {}),
         })
         .where(eq(tables.projectAssets.id, asset.id))
@@ -217,14 +179,12 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
         origin: nextOrigin,
         source: nextSource,
         thirdParty: nextThirdParty,
-        includeSubdomains: nextIncludeSubdomains,
       })
       return {
         id: asset.id,
         origin: nextOrigin,
         source: nextSource,
         thirdParty: nextThirdParty,
-        includeSubdomains: nextIncludeSubdomains,
       }
     })
   }
@@ -295,9 +255,6 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
       origin: input.origin,
       source: redact(input.source),
       thirdParty: input.thirdParty,
-      includeSubdomains: !input.thirdParty && Boolean(input.includeSubdomains),
-      prepared: input.prepared ?? null,
-      dnsSource: input.dnsSource ?? null,
     }
     const insert = this.session.db.insert(tables.projectAssets).values(candidate)
     if (replace)
@@ -307,11 +264,6 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
           set: {
             source: candidate.source,
             thirdParty: candidate.thirdParty,
-            ...(input.includeSubdomains === undefined
-              ? {}
-              : { includeSubdomains: candidate.includeSubdomains }),
-            ...(input.prepared === undefined ? {} : { prepared: input.prepared }),
-            ...(input.dnsSource === undefined ? {} : { dnsSource: input.dnsSource }),
           },
         })
         .returning()

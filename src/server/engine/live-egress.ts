@@ -2,7 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
-import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
+import { tryStore } from '../core/fx/try-store.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import { feedDisposableObjects } from './live-egress-disposable.ts'
@@ -34,6 +34,8 @@ import {
   responseEgressAttestationOf,
   responseEvidenceInvalidOf,
   responseHeaderCustodyOf,
+  responsePersonaSessionOf,
+  responseSessionDoubtOf,
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
@@ -96,9 +98,10 @@ import { projectExactScrubbedWireView } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import {
-  factRequestHeadersWithRawCookie,
   hostCookieCustodyBrokerFields,
-} from './live-egress-cookie-custody.ts'
+  hostCustodyFactStamps,
+} from '../boundary/transport/broker-host-cookie-custody.ts'
+import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
@@ -151,6 +154,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly disableAutoReauth?: boolean
   /** Prove-host rate-limit probe hop: the broker returns a 429 as-is and never waits out its Retry-After. */
   readonly rawRateLimitProbe?: true
+  /** Prove-host ablation decoy: the session jar absorbs nothing of the response. */
+  readonly discardResponseCookies?: true
   /** DJ-AFL S3b prove-host readback bracket: raw `Cookie` fact custody (+ a frozen-fork cookie stand-in). */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
   readonly forkDial?: RuntimeForkDial // P5C prove-host fork dial: the broker dials the fork, the URL stays canonical
@@ -158,6 +163,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
   readonly roundMints?: readonly string[]
+  /** The vault values the host itself substituted into this hop (`RuntimeHttpRequest.hostVaultSecrets`); absent = none. */
+  readonly hostVaultSecrets?: readonly string[]
   /** The round's evaluation challenges this hop carries (`RuntimeHttpRequest.execMints`); absent = none. */
   readonly execMints?: readonly RuntimeHostExecMint[]
   /** The sending round, whichever of its jars (`session`) the hop rides: one egress judge serves all of them. */
@@ -228,7 +235,8 @@ function graphqlMountIndexOf(
 const hasHeaderCI = (h: Readonly<Record<string, string>>, targetLower: string): boolean =>
   Object.keys(h).some(k => k.toLowerCase() === targetLower)
 
-type RunLimitHost = Pick<V9EgressCtx['host'], 'storage' | 'runtime'> & {
+type RunLimitHost = Pick<V9EgressCtx['host'], 'runtime'> & {
+  readonly storage: Pick<V9EgressCtx['host']['storage'], 'checkBudgetExceeded'>
   readonly signal: AbortSignal
 }
 /**
@@ -261,9 +269,10 @@ export function checkRunLimit(
   if (latched === 'timed_out' || now >= atMs) {
     metrics.terminationReason = 'timed_out' // the run's outcome from its deadline on, settling or not
     const settling = settleGraceMs > 0 && now < atMs + settleGraceMs
-    return settling && !host.storage.checkBudgetExceeded(runId) ? null : 'timed_out'
+    const isSpent = (): boolean => host.storage.checkBudgetExceeded(runId, 'session_ends')
+    return settling && !isSpent() ? null : 'timed_out'
   }
-  return host.storage.checkBudgetExceeded(runId)
+  return host.storage.checkBudgetExceeded(runId, 'session_ends')
     ? (metrics.terminationReason = 'budget_exhausted')
     : null
 }
@@ -296,7 +305,8 @@ export function toBrokerRequest(
     method,
     path: rawPath,
     headers: req.headers,
-    body: req.body ?? null,
+    body: requestBodyTextView(req),
+    multipartParts: req.multipartParts,
     ...(mounts ? { graphqlMountIndex: mounts } : {}),
   })
   if (!wire.ok) throw new SyntheticWireTargetError(wire)
@@ -351,9 +361,11 @@ export function toBrokerRequest(
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
       hopCustody: req.hopCustody,
       ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
+      ...(req.hostVaultSecrets !== undefined ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       egress: {
         plane: 'script_http',
         roundId: brokerRoundIdOf(req.round),
@@ -390,11 +402,12 @@ const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
 const viaHostBreaker = async <T>(
   e: V9EgressCtx,
   rawOrigin: string,
+  forkDial: RuntimeForkDial | null,
   send: () => Promise<T>,
 ): Promise<T> => {
-  const origin = toCanonicalOrigin(rawOrigin)
-  if (origin === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
-  return sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
+  const scope = e.breaker.dialScope(rawOrigin, forkDial)
+  if (scope === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
+  return sendThroughHostBreaker(e.breaker, scope, hostBreakerHooks(e), send)
 }
 
 /** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
@@ -432,7 +445,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         wsConversationCustody(e, actor, exchangeId, forkDial),
         { ...req, originHeader: req.originHeader ?? req.origin },
         sent =>
-          viaHostBreaker(e, sent.origin, () =>
+          viaHostBreaker(e, sent.origin, forkDial, () =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
               ...{ runId: e.run.id, round },
               // The jar key `toBrokerRequest` gives the round's HTTP hops: the held lease's worker, else the caller's.
@@ -536,16 +549,19 @@ function recordV9Exchange(
     },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
-  host.storage.noteEndpointProbe({
-    runId: run.id,
-    scopeRevision: run.scopeRevision,
-    origin: res.origin,
-    method: res.method,
-    pathAndQuery: res.pathAndQuery,
-    testedClass: 'v9_option7',
-    source: 'surface_probe',
-    status: res.status,
-  })
+  // The exchange is on the wire and recorded: a route the inventory refused is logged, never a failed send.
+  tryStore('endpoint_not_stored', `${res.method} ${res.origin}`, () =>
+    host.storage.noteEndpointProbe({
+      runId: run.id,
+      scopeRevision: run.scopeRevision,
+      origin: res.origin,
+      method: res.method,
+      pathAndQuery: res.pathAndQuery,
+      testedClass: 'v9_option7',
+      source: 'surface_probe',
+      status: res.status,
+    }),
+  )
   // A broker-cut body carries the reserved `x-kovo-truncated` mark on every custody plane (fact log, recorded exchange,
   // role-denial ledger) and is never decoded as complete JSON: the seal reads it as a cut capture (fail closed).
   const traceBody = raw?.body ?? res.body,
@@ -593,10 +609,15 @@ function recordV9Exchange(
     pathAndQuery: sent.pathAndQuery,
     status: res.status,
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
-    requestHeaders: factRequestHeadersWithRawCookie(
-      factWireRequestHeaders(req, callerHeaders, plane),
-      raw?.requestCookie,
-      req.hostCookieCustody !== undefined,
+    ...hostCustodyFactStamps(
+      req.hostCookieCustody,
+      factRequestHeadersWithRawCookie(
+        factWireRequestHeaders(req, callerHeaders, plane),
+        raw?.requestCookie,
+        req.hostCookieCustody !== undefined,
+      ),
+      // The answer as the wire spelled it: a binary body's `factBody` masks what looks like a credential.
+      { status: res.status, body: res.bodyTruncated ? '' : traceBody },
     ),
     rawRequestBody: sentBody ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
@@ -612,6 +633,7 @@ function recordV9Exchange(
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,
+    ...responseEgressAttestationOf(res),
     timestampMs: clock.startedAt, // hop start (the recorder path's stamp): rate-limit custody reads it verbatim
   })
   if (fact) {
@@ -689,6 +711,9 @@ function recordV9Exchange(
         exchangeId: saved.id,
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
+        ...((res.redirectPaths?.length ?? 0) > 0 && res.finalPathAndQuery !== undefined
+          ? { landedUrl: `${res.finalOrigin}${res.finalPathAndQuery}` }
+          : {}),
         bodyTruncated: res.bodyTruncated,
         ...responseBinaryCustodyOf(res),
         ...responseTrailersOf(res),
@@ -698,6 +723,8 @@ function recordV9Exchange(
         ...responseWireRequestAttestationOf(req.headers, sent, res),
         ...responseEgressAttestationOf(res),
         ...responseEvidenceInvalidOf(res),
+        ...responseSessionDoubtOf(res),
+        ...responsePersonaSessionOf(res),
         durationMs: res.durationMs,
         stateMutated: isCrudMutationMethod(res.method) && res.status >= 200 && res.status < 300,
       },
@@ -751,7 +778,9 @@ export const createV9BrokerTransport =
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {
-      const res = await viaHostBreaker(e, req.origin, () => sendEgressDispatch(e, brokerReq, slot))
+      const res = await viaHostBreaker(e, req.origin, req.forkDial ?? null, () =>
+        sendEgressDispatch(e, brokerReq, slot),
+      )
       return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sent0, slot.dispatch)
     } finally {
       slot.dispatch?.settle()

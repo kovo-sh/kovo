@@ -1,4 +1,4 @@
 {
   "id": "r305-gen10-w2-temporal-revocation-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:baseline_not_bound_to_revoked_credential+effect_witness_unbound+fresh_login_after_baseline+fresh_login_control_not_applicable+fresh_login_denied_missing+fresh_login_granted_not_minting+fresh_login_not_bound+fresh_login_refusal_precedes_revoke+fresh_login_still_granted+own_read_unserved+probe_not_served+replay_precedes_fresh_login_refusal+revocation_effect_unwitnessed"
 }

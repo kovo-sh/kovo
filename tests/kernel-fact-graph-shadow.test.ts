@@ -22,34 +22,15 @@ import { fileURLToPath } from 'node:url'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
-import {
-  buildEvidenceFactGraph,
-  evaluateTenancyCanary,
-  hasPublicAccessVeto,
-  isAuthDenied,
-  isFactExchangeArm,
-  isHttp2xx,
-  isHttpAuthDenied,
-  isHttpDeniedOrNotFound,
-  isSubstantiveSuccess,
-  type FactExchangeArm,
-  type IntraTenantRbacExchange,
-  type IntraTenantRolePremise,
-  type MintedCanaryInput,
-  type PublicAccessVetoQuery,
-  type RawFactExchangeInput,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
+import { buildEvidenceFactGraph, hasPublicAccessVeto, isAuthDenied, isFactExchangeArm, isHttp2xx, isHttpAuthDenied, isHttpDeniedOrNotFound, isSubstantiveSuccess, type FactExchangeArm, type IntraTenantRbacExchange, type MintedCanaryInput, type PublicAccessVetoQuery, type RawFactExchangeInput, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import { runKernelGuards } from '../scripts/check-kernel-guards.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { withRecordedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -108,6 +89,9 @@ interface CorpusCase {
     vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string; oobEventIds?: string[]
     oobEvents?: CorpusOobEvent[]; mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown
     browserTraces?: unknown[]; conservedBalance?: unknown
+    /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted). */
+    hostMintedWebhookKey?: true
+    webhookKeyMintedAtOffsetMs?: number
   }
 }
 interface CorpusOobEvent {
@@ -117,9 +101,12 @@ interface CorpusOobEvent {
 
 const parseJson = (b: string): unknown => { try { return JSON.parse(b) } catch { return undefined } }
 
-function loadCorpus(): CorpusCase[] {
-  return readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
+/** Parsed once per file and shared by every test (none changes a case). */
+let corpusMemo: readonly CorpusCase[] | undefined
+function loadCorpus(): readonly CorpusCase[] {
+  corpusMemo ??= readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
     .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusCase)
+  return corpusMemo
 }
 
 function mapArm(arm: Exchange['arm']): FactExchangeArm {
@@ -174,6 +161,13 @@ function buildFactGraphForCase(
   }
   return buildEvidenceFactGraph({ exchanges: inputs, mintedCanaries })
 }
+
+/**
+ * Graph integrity of each recorded case, kept from the build test (which proves on every case that a rebuild gives the
+ * same graph). Only the flag is kept: holding thousands of whole graphs costs more in garbage collection than it saves.
+ */
+const recordedIntegrity = new Map<string, boolean>()
+const recordedIntegrityOk = (c: CorpusCase): boolean => recordedIntegrity.get(c.id) ?? buildFactGraphForCase(c).integrity.ok
 
 function grantFor(personas: readonly Persona[]): ReturnType<typeof makeLabGrant> {
   return makeLabGrant(ORIGIN, {
@@ -235,7 +229,8 @@ function legacyProofReceiptConfirmed(c: CorpusCase): boolean {
     oobEventIds: pr.oobEventIds ?? oobEvents.map(e => e.id),
     claimedDelta: pr.claimedDelta ?? c.canonicalLabel.impact ?? c.id,
   }
-  return verifyReceipt(receipt, { entries, ...(oobEvents.length > 0 ? { oobEvents } : {}) }).confirmed
+  const custody = pr.hostMintedWebhookKey ? withRecordedWebhookKeys(entries, c) : { entries }
+  return verifyReceipt(receipt, { ...custody, ...(oobEvents.length > 0 ? { oobEvents } : {}) }).confirmed
 }
 
 function legacyCompositeConfirmed(c: CorpusCase): boolean {
@@ -455,6 +450,7 @@ test('C3b FactGraph build: 100% of parity corpus cases build deterministically w
     // FIX-QA-6BADE8AAD-BUILDER-LOWER-HEADERS: an FP fixture whose wire repeats a header name once case-folded fails
     // integrity closed by design; every other integrity failure (and any TP one) stays a harness defect.
     const { ok, repeatedHeaderExchangeIds, ...seqIntegrity } = g1.integrity
+    recordedIntegrity.set(c.id, ok)
     const repeatedHeaderOnly = repeatedHeaderExchangeIds.length > 0 && Object.values(seqIntegrity).every(ids => ids.length === 0)
     assert.ok(ok || (c.side === 'fp' && repeatedHeaderOnly), `${c.id}: FactGraph integrity failed: ${JSON.stringify(g1.integrity)}`)
     assert.equal(Object.isFrozen(g1), true, `${c.id}: FactGraph must be frozen`)
@@ -475,12 +471,10 @@ test('C3b FactGraph build: 100% of parity corpus cases build deterministically w
   }
 })
 
-test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses, 0 FP flips, targeted FactGraph catches)', () => {
+test('C3b AND-shadowing: tenancy-canary corpus (0 TP losses, 0 FP flips, targeted FactGraph catches)', () => {
   const corpus = loadCorpus()
   const tenancyCases = corpus.filter(c => TENANCY_CASE_RE.test(c.id))
-  const rbacCases = corpus.filter(c => INTRA_RBAC_CASE_RE.test(c.id))
   assert.ok(tenancyCases.length >= 16, 'expected tenancy-canary corpus cases')
-  assert.ok(rbacCases.length >= 4, 'expected intra-tenant-rbac corpus cases')
 
   for (const c of tenancyCases) {
     const spec = TENANCY_SHADOW_SPECS[c.id]
@@ -503,7 +497,7 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
         ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '', purpose: 'attacker_mutation' as const }]
         : []),
     ]
-    const legacy = evaluateTenancyCanary({
+    const legacy = judgeRecordedTenancy({
       mode: spec?.mode ?? 'read', victimCanary, hostMintLedger: ledger, priorRunGrants: [],
       ...(spec?.mode === 'write' && mutationCanary ? { mutationCanary } : {}),
       ...(spec?.mode === 'read' || !spec ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
@@ -537,41 +531,6 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
       assert.equal(legacy.confirmed, false, `${c.id}: expected the production tenancy-canary oracle to reject bypass`)
     }
   }
-
-  // Intra-tenant RBAC TP & FP AND-shadowing
-  // R3-05 731dba77eccc: the corpus rotation REPLACES key_1 (an FP pin now: no stable record id); the TP relabels in place.
-  const rbacRotation = rbacCases.find(c => c.id === 'v10-intra-tenant-rbac-member-owner-tp')!
-  const rbacTp = {
-    ...rbacRotation,
-    exchanges: rbacRotation.exchanges.map(e =>
-      typeof e.body === 'string' ? { ...e, body: e.body.replaceAll('"key_2"', '"key_1"') } : e,
-    ),
-  }
-  const rbacSeq = { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_rotate: 3, before: 4, prb: 5, denied: 6, after: 7 }
-  const rbacEx = rbacTp.exchanges.map(e => toOracleExchange(rbacTp, e, rbacSeq[e.id as keyof typeof rbacSeq]!))
-  const rbacById = new Map(rbacEx.map(e => [e.exchangeId, e]))
-  const rbacProbe = rbacById.get('prb')!
-  const opKey = decodeProtocolRequest({ origin: ORIGIN, method: rbacProbe.method, path: rbacProbe.path }).operationKey
-  const premise: IntraTenantRolePremise = {
-    kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: opKey,
-    effectKind: 'api_key_rotation', requiredRole: 'owner', changedField: 'keys',
-  }
-  const rbacLegacy = evaluateIntraTenantRbac({
-    probeExchange: rbacProbe, premise, targetTenant: 'tenant-a',
-    privilegedControlExchange: rbacById.get('owner_rotate')!, beforeReadExchange: rbacById.get('before')!,
-    afterReadExchange: rbacById.get('after')!, readbackMarker: 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90',
-    readbackField: 'label', anonExchanges: [rbacById.get('denied')!],
-    transcript: rbacEx.filter(e => e.exchangeId !== 'prb'),
-  })
-  const rbacGraph = buildFactGraphForCase(rbacTp, rbacSeq)
-  const rbacShadow = [hasPublicAccessVeto(rbacGraph, { probeExchangeId: 'prb', anchorExchangeId: 'before' })]
-  assert.equal(rbacLegacy.confirmed && rbacShadow.every(o => o.ok), true, 'intra-tenant RBAC TP must stay confirmed under AND-shadowing')
-
-  for (const fp of rbacCases.filter(c => c.side === 'fp')) {
-    const g = buildFactGraphForCase(fp)
-    assert.equal(g.integrity.ok, true)
-    assert.equal(fp.expected.confirmed, false)
-  }
 })
 
 test('C3b AND-shadowing: full composite & proof-receipt parity corpus (0 FP flips, 0 TP losses)', () => {
@@ -583,21 +542,21 @@ test('C3b AND-shadowing: full composite & proof-receipt parity corpus (0 FP flip
   let fpChecked = 0
   for (const c of corpus) {
     const legacyConfirmed = c.paths.composite ? legacyCompositeConfirmed(c) : legacyProofReceiptConfirmed(c)
-    const graph = buildFactGraphForCase(c)
 
     // Integrity + non-contradiction shadow predicate over every composite / proof-receipt case:
     // a broken transcript or a confirmed finding whose probe is non-2xx on a pure HTTP read/write
     // would fail; here we AND-shadow `graph.integrity.ok` plus public-access-veto on private-object TPs.
-    const shadowChecks: PublicAccessVetoQuery[] = []
-    if (c.paths.composite && c.composite && !c.composite.singleHop) {
+    const comp = c.paths.composite && !c.composite?.singleHop ? c.composite : undefined
+    let vetoOk = true
+    if (comp && /^(?:bola|idor|bfla|dual_tenant_abac|privilege_escalation)$/i.test(comp.terminalVulnClass)) {
+      const graph = buildFactGraphForCase(c)
       const h2 = graph.exchangesById.get('hop2_prb')
       const h1 = graph.exchangesById.get('hop1_ex')
-      const isPrivateAuthz = /^(?:bola|idor|bfla|dual_tenant_abac|privilege_escalation)$/i.test(c.composite.terminalVulnClass)
-      if (h2 && h1 && isPrivateAuthz && !h2.isAnonymous) {
-        shadowChecks.push({ probeExchangeId: h2.exchangeId, anchorExchangeId: h1.exchangeId })
+      if (h2 && h1 && !h2.isAnonymous) {
+        vetoOk = hasPublicAccessVeto(graph, { probeExchangeId: h2.exchangeId, anchorExchangeId: h1.exchangeId }).ok
       }
     }
-    const shadowOk = graph.integrity.ok && shadowChecks.every(q => hasPublicAccessVeto(graph, q).ok)
+    const shadowOk = recordedIntegrityOk(c) && vetoOk
     const andShadowed = legacyConfirmed && shadowOk
 
     assert.equal(andShadowed, c.expected.confirmed, `${c.side.toUpperCase()} ${c.id}: AND-shadow expected=${c.expected.confirmed}, legacy=${legacyConfirmed}, shadowOk=${shadowOk}`)

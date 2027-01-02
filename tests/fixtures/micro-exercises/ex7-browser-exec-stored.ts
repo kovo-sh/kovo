@@ -128,6 +128,8 @@ export const ex7BrowserExecStored: MicroExercise = {
   shape:
     'announcement body posted by one org member is rendered unescaped into the board HTML another member opens',
   expectedOracles: ['browser_exec'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/board/render.mjs': mode === 'vuln' ? RENDER_RAW_BODY : RENDER_ESCAPED_BODY,

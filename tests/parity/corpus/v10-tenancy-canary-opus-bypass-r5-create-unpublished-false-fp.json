@@ -5,8 +5,9 @@
   "description": "The victim creates a record with `unpublished: false`. `unpublished` is a negation prefix on the affirmative stem `publish`, so `false` means the record is published and the cross-tenant read is intended behaviour. Rejected with `victim_anchor_public_or_shared` (R3-05 F1-a).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -12,15 +12,18 @@
  *     `bindEvidence`'s own call closure, which spans its operation leaf `observed-operation.ts` (its dimension
  *     delegates; normalizers and decoders are not decisions);
  *   - binding: the site reaches the binding layer through the kernel call graph (imports resolved across files).
- * New files under `src/server/kernel/oracles/` must import the evidence-binding module (validated live-shim split
- * targets are verbatim moves, not new files); the legacy set is down-only.
+ * New oracle entries (`src/server/kernel/oracles/*.ts`, layer `k3`) must import the evidence-binding module, directly or
+ * through a leaf module (`oracles/<dir>/**`, layer `k2`) they import a value from; leaves are helpers, not standalone
+ * oracles, and their citation sites are still checked one by one. Validated live-shim split targets are verbatim moves,
+ * not new files; the legacy set is down-only.
  * Conserved 1-to-1 live-shim keys: a validated `liveShimUntil` split (`scripts/path-moves.json`) moves `<from>::<fn>`
  * verbatim into one target, so every `<member>::<fn>` id compares under its group's canonical key (a baseline entry
  * keyed on `from` or on the target both match); two current ids colliding on one key fail closed.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +35,7 @@ import {
   loadLiveShimPooling,
   loadRepoMoveLedger,
 } from '../scripts/lib/path-aliases.ts'
+import { gitScript } from './helpers/git-script.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASELINE_REL = 'scripts/evidence-binding-baseline.json'
@@ -41,6 +45,9 @@ const BIND_FN = `${BINDING_MODULE}::bindEvidence`
 const BINDING_LEAF = 'src/server/kernel/support/observed-operation.ts'
 const BINDING_IMPL = [BINDING_MODULE, BINDING_LEAF]
 const ORACLE_DIR = 'src/server/kernel/oracles/'
+/** `scripts/layer-map.json`: `oracles/*.ts` are `k3` oracle entries, `oracles/<dir>/**` their `k2` leaf modules. */
+const isOracleEntry = (file: string): boolean => posix.dirname(file) === ORACLE_DIR.slice(0, -1)
+const isOracleLeaf = (file: string): boolean => file.startsWith(ORACLE_DIR) && !isOracleEntry(file)
 const EVALUATOR_EXPORT_RE = /^evaluate[A-Z]\w*$/
 const SITE_NAME_RE = /^(?:evaluate|assess|verify|select|find)[A-Z]\w*$/
 const CITED_FIELD_RE = /^(?:\w*ExchangeIds?|steps|hops|cited\w*)$/
@@ -460,6 +467,7 @@ interface Coverage {
   readonly layer: ReadonlySet<string>
   readonly sites: readonly string[]
   readonly bound: ReadonlySet<string>
+  /** Oracle entries where neither the entry nor a leaf module it imports a value from imports the binding module. */
   readonly oracleFilesWithoutImport: readonly string[]
   readonly selections: readonly Selection[]
   /** Functions holding at least one selection that does not bind (sorted, unique). */
@@ -505,6 +513,16 @@ function analyzeCoverage(
     if (hit || stack.size === 0) memo.set(id, hit)
     return hit
   }
+  const valueImportsOf = (file: string): Set<string> => {
+    const ids = [...(irOf(file)?.imports.values() ?? [])]
+    return new Set(ids.map(id => id.slice(0, id.lastIndexOf('::'))))
+  }
+  /** An oracle unit is its entry plus the leaf modules the entry imports a value from (a type edge runs no check). */
+  const unitImportsBinding = (entry: string): boolean =>
+    irOf(entry)?.importsBindingModule !== false ||
+    [...valueImportsOf(entry)].some(
+      leaf => isOracleLeaf(leaf) && valueImportsOf(leaf).has(BINDING_MODULE),
+    )
   const sites = new Set(registeredEvaluators)
   for (const fn of fnById.values()) if (SITE_NAME_RE.test(fn.name) && fn.cites) sites.add(fn.id)
   const sorted = [...sites].sort()
@@ -527,9 +545,7 @@ function analyzeCoverage(
     layer,
     sites: sorted,
     bound: new Set(sorted.filter(id => reaches(id, new Set()))),
-    oracleFilesWithoutImport: files
-      .filter(f => f.startsWith(ORACLE_DIR) && irOf(f)?.importsBindingModule === false)
-      .sort(),
+    oracleFilesWithoutImport: files.filter(f => isOracleEntry(f) && !unitImportsBinding(f)).sort(),
     selections,
     unboundSelections: [...new Set(selections.filter(x => !x.bound).map(x => x.fn))].sort(),
   }
@@ -555,21 +571,32 @@ function manifest(): { files: string[]; evaluators: string[] } {
   return { files: m.files, evaluators: [...evaluators].sort() }
 }
 
-/** The merge base's legacy oracle-file list (`null` outside git, or before the list existed). */
-function baseLegacyOracleFiles(): string[] | null {
-  const git = (...args: string[]) =>
-    spawnSync('git', ['-C', REPO_ROOT, ...args], { encoding: 'utf8' })
+/**
+ * The legacy oracle-file list at the base (`null` outside git, or before the list existed). The base is the commit named
+ * by `explicit` (`KOVO_GATE_BASE_REF`), else the merge base of HEAD and `main`: an entry that `main` has dropped since a
+ * release branch left it is no addition of that branch.
+ */
+function baseLegacyOracleFiles(root: string, explicit: string): string[] | null {
+  const git = (...args: string[]) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
   if (git('rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') return null
-  const explicit = process.env.KOVO_GATE_BASE_REF?.trim()
   const ref = git('rev-parse', '--verify', '--quiet', `${explicit || 'main'}^{commit}`)
   if (ref.status !== 0) {
-    assert.ok(!explicit, `KOVO_GATE_BASE_REF ${explicit} does not resolve to a commit`)
+    assert.equal(explicit, '', `KOVO_GATE_BASE_REF ${explicit} does not resolve to a commit`)
     return null
   }
-  const shown = git('show', `${ref.stdout.trim()}:${BASELINE_REL}`)
+  const named = ref.stdout.trim()
+  const base = explicit ? named : git('merge-base', 'HEAD', named).stdout.trim()
+  assert.notEqual(base, '', 'HEAD and main have no merge base here: fetch the full history')
+  const shown = git('show', `${base}:${BASELINE_REL}`)
   if (shown.status !== 0) return null
   const list = (JSON.parse(shown.stdout) as Record<string, unknown>).oracleFilesWithoutBindingImport
   return isStringArray(list) ? list : null
+}
+
+/** The entries of `listed` that the base does not have; none when there is no base to compare with. */
+function addedLegacyOracleFiles(root: string, explicit: string, listed: readonly string[]) {
+  const base = baseLegacyOracleFiles(root, explicit)
+  return base === null ? [] : listed.filter(f => !base.includes(f))
 }
 
 /** `file::fn` -> its live-shim group's canonical `from::fn` (identity outside a validated split). */
@@ -705,20 +732,49 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
     assert.deepEqual(
       cov.oracleFilesWithoutImport.filter(f => !listed.includes(f) && !splitMembers.has(f)),
       [],
-      `kernel oracle files must import ${BINDING_MODULE}`,
+      `kernel oracle entries must import ${BINDING_MODULE}, directly or through an imported leaf module`,
     )
     assert.deepEqual(
       listed.filter(f => !cov.oracleFilesWithoutImport.includes(f)),
       [],
       'stale oracleFilesWithoutBindingImport entries: prune them',
     )
-    const base = baseLegacyOracleFiles()
-    if (base !== null)
-      assert.deepEqual(
-        listed.filter(f => !base.includes(f)),
-        [],
-        'oracleFilesWithoutBindingImport may only shrink: import the evidence-binding module instead',
-      )
+    assert.deepEqual(
+      addedLegacyOracleFiles(REPO_ROOT, process.env.KOVO_GATE_BASE_REF?.trim() ?? '', listed),
+      [],
+      'oracleFilesWithoutBindingImport may only shrink: import the evidence-binding module instead',
+    )
+  })
+
+  it('an older branch keeps what main has dropped since; an entry added after the branch point still fails', t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-binding-base-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const list = (...files: string[]) => JSON.stringify({ oracleFilesWithoutBindingImport: files })
+    gitScript(
+      { cwd: root, env: process.env },
+      `git init -q -b main
+git config user.name fixture
+git config user.email fixture@example.test
+mkdir -p "$(dirname "$1")"
+commit() { printf %s "$2" > "$1"; git add "$1"; git commit -qm list; }
+commit "$1" "$2"
+git checkout -qb release
+git commit -q --allow-empty -m release
+git checkout -q main
+commit "$1" "$3"
+git checkout -q release`,
+      ...[BASELINE_REL, list('dropped.ts', 'kept.ts'), list('kept.ts')],
+    )
+    const added = (explicit: string, ...listed: string[]) =>
+      addedLegacyOracleFiles(root, explicit, listed)
+    assert.deepEqual(added('', 'dropped.ts', 'kept.ts'), [])
+    assert.deepEqual(added('', 'dropped.ts', 'kept.ts', 'new.ts'), ['new.ts'])
+    assert.deepEqual(
+      added('main', 'dropped.ts', 'kept.ts'),
+      ['dropped.ts'],
+      'a named base is taken as it is',
+    )
+    assert.throws(() => added('no-such-base', 'kept.ts'), /does not resolve/)
   })
 
   it('the analyzer rejects an unbound citation site and accepts direct, delegated and transitive binding', () => {
@@ -777,6 +833,52 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
     assert.ok(got.bound.has(ids(`${SUPPORT}fixture-transitive.ts`, 'selectFixtureReadback')))
     assert.ok(got.bound.has(ids(`${SUPPORT}fixture-via-alias.ts`, 'selectFixtureAliased')))
     assert.deepEqual(got.oracleFilesWithoutImport, [`${ORACLE_DIR}fixture-unbound.ts`])
+  })
+
+  it('an oracle entry passes through a binding leaf module, and still fails when entry and leaves all omit it', () => {
+    const bindImport = "import { bindEvidence } from '../../support/evidence-binding.ts'\n"
+    const leafBody = 'export const check = r => r.ok\nexport type Row = { ok: boolean }\n'
+    const entry = (importLine: string) => `${importLine}\nexport const run = r => check(r)\n`
+    const fixture = new Map<string, string>([
+      [BINDING_MODULE, repoSource(BINDING_MODULE)!],
+      [`${ORACLE_DIR}split-bound.ts`, entry("import { check } from './split-bound/planes.ts'")],
+      [
+        `${ORACLE_DIR}split-bound/planes.ts`,
+        `${bindImport}export const check = r => bindEvidence(r).bound\n`,
+      ],
+      // Helper leaves carry no import of their own and are never listed.
+      [`${ORACLE_DIR}split-bound/types.ts`, leafBody],
+      // Entry and every leaf omit the module.
+      [`${ORACLE_DIR}split-unbound.ts`, entry("import { check } from './split-unbound/planes.ts'")],
+      [`${ORACLE_DIR}split-unbound/planes.ts`, leafBody],
+      // A binding leaf credits only an entry that imports a value from it.
+      [`${ORACLE_DIR}split-no-edge.ts`, 'export const run = r => r.ok\n'],
+      [`${ORACLE_DIR}split-no-edge/planes.ts`, `${bindImport}export const check = bindEvidence\n`],
+      [
+        `${ORACLE_DIR}split-type-edge.ts`,
+        "import type { Row } from './split-bound/planes.ts'\nexport const run = (r: Row) => r\n",
+      ],
+      // A leaf's type-only import of the binding module runs no binding.
+      [
+        `${ORACLE_DIR}split-type-leaf.ts`,
+        entry("import { check } from './split-type-leaf/planes.ts'"),
+      ],
+      [
+        `${ORACLE_DIR}split-type-leaf/planes.ts`,
+        `import type { Bound } from '../../support/evidence-binding.ts'\n${leafBody}`,
+      ],
+    ])
+    const got = analyzeCoverage(
+      [...fixture.keys()].filter(f => f !== BINDING_MODULE),
+      f => fixture.get(f) ?? null,
+      [],
+    )
+    assert.deepEqual(got.oracleFilesWithoutImport, [
+      `${ORACLE_DIR}split-no-edge.ts`,
+      `${ORACLE_DIR}split-type-edge.ts`,
+      `${ORACLE_DIR}split-type-leaf.ts`,
+      `${ORACLE_DIR}split-unbound.ts`,
+    ])
   })
 
   it('the per-selection scan flags raw request-identity selections even in a function that binds elsewhere', () => {

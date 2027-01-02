@@ -1,7 +1,7 @@
 /**
  * Canonical-route auto-armer: every canonical route's settlement-kind arm, the contract-gated anonymous control (parity
  * with the registry `+anon` mode contracts and the host anon-replay arms, 1-to-1 with the planner's `anon_replay`
- * sends), the exhaustive settlement dispatch, the registered origin-down resend budget and
+ * sends), the settlement dispatch of a real `settleRound`, the registered origin-down resend budget and
  * the post-verdict sub-round's shared causal axis.
  */
 import assert from 'node:assert/strict'
@@ -14,11 +14,16 @@ import {
   type SettlementArm,
 } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  dispatchArmedSettlement,
   postVerdictSubRound,
   sendWithOriginDownResend,
-  type ArmedSettlementTable,
 } from '../src/server/verify/coding-prove/choreography/spine.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { planNegControls } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
 import {
@@ -37,6 +42,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 
 const counters = () => {
   const seen: string[] = []
@@ -106,7 +112,7 @@ test('anon gate 1-to-1: the plan advertises armed iff the planner sends the anon
 })
 
 test('anon gate: script-bound and unrouted controls are never advertised as host-armed', () => {
-  const gate = resolveAutoArmerPlan({ oracle: 'auth_state_machine' }, () => {}).anonControl
+  const gate = resolveAutoArmerPlan({ oracle: 'auth_bypass' }, () => {}).anonControl
   assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' })
   const temporal = resolveAutoArmerPlan({ oracle: 'temporal_revocation' }, () => {})
   assert.equal(temporal.kind, 'unrouted')
@@ -148,6 +154,7 @@ test('RBAC twin broker sends the twin disposal read, then the anon control', () 
 
 test('anon gate: kernels consuming no anonymous control never receive one', () => {
   const nonAnon = [
+    'auth_state_machine',
     'blind_exec_sentinel',
     'egress_exfil',
     'oob_custody',
@@ -168,26 +175,40 @@ test('anon gate: kernels consuming no anonymous control never receive one', () =
   )
 })
 
-test('plan + dispatch: resolved routes reach their arm, unknown oracles the unrouted handler', () => {
-  const c = counters()
-  const arms = [...new Set(describeOracles().map(r => r.settlement))]
-  const table = Object.fromEntries(
-    [...arms, 'unrouted'].map(a => [a, () => a]),
-  ) as unknown as ArmedSettlementTable<string>
-  const squat = resolveAutoArmerPlan({ oracle: 'tenancy_handle_squat' }, c.sink)
-  assert.equal(dispatchArmedSettlement(squat, table, c.sink), 'tenancy')
-  const disclosure = resolveAutoArmerPlan({ oracle: SENSITIVE_DISCLOSURE_ORACLE }, c.sink)
-  assert.equal(dispatchArmedSettlement(disclosure, table, c.sink), 'field_scope_rls')
-  const unknown = resolveAutoArmerPlan({ oracle: 'no_such_oracle_route' }, c.sink)
-  assert.equal(unknown.kind, 'unrouted')
-  assert.equal(dispatchArmedSettlement(unknown, table, c.sink), 'unrouted')
-  const count = (n: string) => c.seen.filter(s => s === n).length
-  assert.equal(count('coding_prove.auto_armer.plan_resolved'), 3)
-  assert.equal(count('coding_prove.auto_armer.settlement_dispatched'), 3)
-  assert.equal(count('coding_prove.auto_armer.settlement_dispatched.unrouted'), 1)
-  assert.equal(count('coding_prove.auto_armer.settlement_dispatched.tenancy'), 1)
-  const typed: readonly SettlementArm[] = arms
-  assert.ok(typed.includes('tenancy'))
+test('plan + dispatch: resolved routes reach their arm, unknown oracles the unrouted settlement', async () => {
+  const PREFIX = 'coding_prove.auto_armer.'
+  const ROUTED = 'coding_prove.route_settlement.dispatched.'
+  const settle = async (oracle: string): Promise<readonly string[]> => {
+    const c = counters()
+    const core = buildProveHostCore({
+      ...proveHostTestPorts(bindRecordedEvidence(new HostFactLog(), assert.fail).evidence),
+      ...{ runId: 'plan-dispatch', targetOrigin: 'http://127.0.0.1:4000', personas: [] },
+      send: assert.fail,
+      onCounter: c.sink,
+    })
+    const input = { oracle, args: {}, script: '' }
+    const used = new Set<string>()
+    const none = new Map()
+    const { state } = openRoundSandbox(core, 1, 1, input, used, none, [], PROOF_ROUND_IO, null)
+    const out = await settleRound(core, state, input, used)
+    assert.equal(out.confirmed, false, oracle)
+    // The anonymous-control gate's own counter is the gate tests' subject.
+    return c.seen.filter(
+      n => !n.startsWith(`${PREFIX}anon_control.`) && /auto_armer|route_settlement/.test(n),
+    )
+  }
+  const dispatched = (arm: string) => [
+    `${PREFIX}plan_resolved`,
+    `${PREFIX}settlement_dispatched`,
+    `${PREFIX}settlement_dispatched.${arm}`,
+  ]
+  const routed = (arm: string) => [...dispatched(arm), `${ROUTED}${arm}`]
+  assert.deepEqual(await settle('tenancy_handle_squat'), routed('tenancy'))
+  assert.deepEqual(await settle(SENSITIVE_DISCLOSURE_ORACLE), routed('field_scope_rls'))
+  assert.equal(resolveAutoArmerPlan({ oracle: 'no_such_oracle_route' }, () => {}).kind, 'unrouted')
+  assert.deepEqual(await settle('no_such_oracle_route'), dispatched('unrouted'))
+  const arms: readonly SettlementArm[] = describeOracles().map(r => r.settlement)
+  assert.ok(arms.includes('tenancy'))
 })
 
 test('origin-down resend: exactly the registered budget, never past it', async () => {
@@ -215,6 +236,7 @@ test('post-verdict sub-round: settled transcript untouched, seq and host order s
     hostClock: newRoundOrderClock(),
     exchanges: [{ exchangeId: 'a' }],
     canaries: [],
+    choreography: newRoundChoreographyState(),
     seq: 1,
   } as unknown as RoundState
   recordHostOrder(parent, 'a', nextHostTick(parent), nextHostTick(parent))

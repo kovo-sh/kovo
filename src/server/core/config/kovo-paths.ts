@@ -15,6 +15,7 @@
  * Pure with respect to env: the env snapshot is injected; host probes (`home`, `cwd`, `exists`) are
  * injectable for tests and default to the live process. Lives under `core/config/` (G5-exempt).
  */
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -70,6 +71,12 @@ const LEGACY_DATA_DIR = '.kovo'
 /** The single derivation of the credential directory for a data dir; every credential caller uses it. */
 export function kovoCredentialsDir(dataDir: string): string {
   return join(dataDir, 'credentials')
+}
+
+/** Where the server of a data dir keeps its kill switch and its start link. */
+export function kovoServeStateDir(stateDir: string, dataDir: string): string {
+  const key = createHash('sha256').update(resolve(dataDir)).digest('hex')
+  return join(stateDir, 'serve', key)
 }
 
 function envValue(env: PathEnv, key: string): string | null {

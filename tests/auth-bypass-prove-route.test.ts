@@ -1,6 +1,6 @@
 /**
- * Rung-1: `auth_bypass` is an advertised, routable single-request prove oracle (terminal settlement through the
- * kernel `auth_bypass` vulnClass) with a universal catalog dialect: an anonymous denied control arm plus a
+ * Rung-1: `auth_bypass` is an advertised, routable single-request prove oracle (settled through the `auth_bypass`
+ * causal adapter and the kernel `auth_bypass` vulnClass) with a universal catalog dialect: an anonymous denied control arm plus a
  * client-supplied identity header/cookie probe arm, no minted canary.
  */
 import assert from 'node:assert/strict'
@@ -21,13 +21,13 @@ describe('auth_bypass prove route', async () => {
   const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
   after(() => rt.dispose())
 
-  it('listOracles() and resolveOracleRoute advertise the canonical terminal auth_bypass route', () => {
+  it('listOracles() and resolveOracleRoute advertise the canonical auth_bypass route on the anonymous-access arm', () => {
     assert.ok(CANONICAL_PROVE_ORACLES.includes('auth_bypass'))
     assert.ok(rt.kernel.listOracles().includes('auth_bypass'))
     const route = resolveOracleRoute(' AUTH_BYPASS ')
     assert.ok(route)
     assert.equal(route.canonical, 'auth_bypass')
-    assert.equal(route.settlement, 'terminal')
+    assert.equal(route.settlement, 'missing_authentication')
     assert.equal(route.kernelVulnClass, 'auth_bypass')
     assert.equal(
       describeOracles().filter(

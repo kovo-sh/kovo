@@ -11,7 +11,6 @@
 import { constants as fsConstants, existsSync } from 'node:fs'
 import { access, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import type { AgentExitCode } from '../../../shared/agent-contract/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -19,6 +18,7 @@ import { readModelEnvBootstrapConfig, runtimeConfigEnv } from '../../core/config
 import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
 import type { ConfigEnv } from '../../core/config/schema.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import { runEngineArgv } from '../../runtime/lab/container-engine-runner.ts'
 import { resolveInMemoryEnvModelProfile } from '../../runtime/llm/env-model-bootstrap.ts'
 import { privateModelProfiles } from '../../runtime/llm/model-settings.ts'
@@ -33,7 +33,6 @@ import {
 
 /** Wall-clock budget for each `kovo doctor` probe (the engine `info` round trip dominates). */
 const DOCTOR_PROBE_TIMEOUT_MS = 15_000
-const AGENT_SKILL_URL = new URL('../../../../docs/agent/SKILL.md', import.meta.url)
 const AGENT_SKILL_REL = 'docs/agent/SKILL.md'
 
 const AGENT_COMMANDS = Object.freeze({
@@ -195,7 +194,7 @@ async function runAgentHelp(argv: readonly string[], io: AgentCliIo, sink: Agent
       sink,
     ).exitCode
   }
-  const markdown = await readFile(fileURLToPath(AGENT_SKILL_URL), 'utf8')
+  const markdown = await readFile(resolveAppAsset(AGENT_SKILL_REL, import.meta.url), 'utf8')
   if (!json) {
     io.stdout.write(markdown.endsWith('\n') ? markdown : `${markdown}\n`)
     return 0

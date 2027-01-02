@@ -6,17 +6,23 @@
  * Sealed after the round settled, so the host's own controls and readbacks count too. Any fact that is missing, or names
  * another universe, refuses: a round is attested whole or not at all.
  */
+import { entropyServes } from '../../core/ports/fork-entropy.ts'
 import type { ForkHopSession, ForkSessionGap } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
+import { forkNeedOf, type ForkNeedRound } from './prove-sensor-clone-reach.ts'
 
 export type ForkIsolationRefusal =
   /** The round's wire is not committed to one proof fork (it ran live, on twins, or its fork is spent). */
   | 'not_on_proof_fork'
-  /** The fork's app process served a round before. */
-  | 'heap_not_clean'
+  /**
+   * The round needs an independent boot ({@link forkNeedOf}) and its fork is a clone, which shares its userspace seeds
+   * with its siblings. A Round 1 that needs fresh state alone is attested on a clone: it decides every claim but a
+   * predicted id or token (`prove-host.ts` `roundOneDecides`).
+   */
+  | 'template_clone_entropy'
   /** The `S_0` the fork was cloned from is unattested. */
   | 's0_epoch_unread'
   /** An exchange dialed the live target or another fork, or its dial was recorded twice. */
@@ -47,9 +53,12 @@ export type ForkIsolationAttestation =
       readonly exchangeId: string | null
     }
 
+/** The seal of a round whose whole wire ran on one clean fork. */
+export type AttestedForkIsolation = Extract<ForkIsolationAttestation, { readonly kind: 'attested' }>
+
 /** The round facts the seal reads. */
-export interface ForkIsolationFacts {
-  readonly fork: Pick<RoundForkLedger, 'universe' | 'scopes'>
+export interface ForkIsolationFacts extends ForkNeedRound {
+  readonly fork: Pick<RoundForkLedger, 'universe' | 'scopes' | 'boot'>
   readonly exchanges: readonly { readonly exchangeId: string }[]
   readonly hostClock: { readonly byId: ReadonlyMap<string, HostOrderFields> }
 }
@@ -87,13 +96,14 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
     return refused('not_on_proof_fork')
   const { fork, dial, installedAt } = universe
   const { forkId } = fork
-  if (fork.heap.kind !== 'clean_s0_heap') return refused('heap_not_clean')
+  if (!entropyServes(fork.entropy, forkNeedOf(round))) return refused('template_clone_entropy')
   if (dial.fork.s0Epoch === null) return refused('s0_epoch_unread')
-  const ids = new Set(round.exchanges.map(e => e.exchangeId))
+  const { exchanges } = round
+  const ids = new Set(exchanges.map(e => e.exchangeId))
   const stray = scopes.find(s => s.forkId !== forkId || !ids.has(s.exchangeId))
   if (stray !== undefined) return refused('exchange_off_fork', stray.exchangeId)
   const custodies = new Set<ForkHopSession['kind']>()
-  for (const { exchangeId } of round.exchanges) {
+  for (const { exchangeId } of exchanges) {
     const [scope, ...again] = scopes.filter(s => s.exchangeId === exchangeId)
     if (scope === undefined || again.length > 0) return refused('exchange_off_fork', exchangeId)
     if (!sentAfterInstall(round.hostClock.byId.get(exchangeId), installedAt))
@@ -115,18 +125,23 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
   })
 }
 
-/** Seal a settled round and count its custody, or why it has none; a round that never took a proof fork counts nothing. */
+/**
+ * Seal a settled round and count its custody, or why it has none; a round that never took a proof fork counts nothing.
+ * Returns the attestation (`null`: refused).
+ */
 export function countForkIsolation(
   round: ForkIsolationFacts,
   onCounter: ((name: string) => void) | undefined,
-): void {
+): AttestedForkIsolation | null {
   const sealed = sealForkIsolationAttestation(round)
   switch (sealed.kind) {
     case 'attested':
-      return onCounter?.(`${FORK_COUNTER}.${sealed.sessionCustody}_bound`)
+      onCounter?.(`${FORK_COUNTER}.${sealed.sessionCustody}_bound`)
+      return sealed
     case 'refused':
-      if (sealed.reason === 'not_on_proof_fork') return
-      return onCounter?.(`${FORK_COUNTER}.isolation_refused.${sealed.reason}`)
+      if (sealed.reason !== 'not_on_proof_fork')
+        onCounter?.(`${FORK_COUNTER}.isolation_refused.${sealed.reason}`)
+      return null
     default:
       return assertNever(sealed, 'ForkIsolationAttestation')
   }

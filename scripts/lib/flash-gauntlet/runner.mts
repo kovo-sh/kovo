@@ -1,9 +1,11 @@
 /**
  * Flash gauntlet runner (`scripts/flash-gauntlet.mts`): case auto-discovery, per-cell repo generation + live serving,
- * the real `kovo scan --local-lab` child per (cell x topology), and the fail-closed gate.
+ * the real `kovo scan` child per (cell x topology), and the fail-closed gate.
  *
  * Every cell (case x variant) writes its noisy repo (`repo-noise.mts`) to a fresh dir, imports that dir's own
- * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. Verdicts come
+ * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. A live cell whose
+ * case needs real files or a forkable database is served from an unprivileged container instead (`lab-cell.mts`), and
+ * only a cell this process serves is declared a host process to its scan. Verdicts come
  * only from the scan's `summary.json` (the untouched confirmation kernel); there is no LLM rubric and no recorded
  * HTTP cassette. Every child exit goes through `merge-infra-verdict.mts`: spawn failure, kill, timeout or a missing
  * summary is `inconclusive`, never a score; a complete summary of a silent scan that spent its budget is `inconclusive`
@@ -25,12 +27,20 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { TIER2_JUDGED_WALL_DEFAULTS } from '../../../src/server/run-safety-budgets.ts'
+import { inspect } from 'node:util'
+import {
+  LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
+  TIER2_JUDGED_WALL_DEFAULTS,
+} from '../../../src/server/run-safety-budgets.ts'
+import { runEngineArgv } from '../../../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  LAB_FS_SENTINEL_FILE_ENV,
+  LAB_FS_SENTINEL_MAP_ENV,
+} from '../../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
-import type { ModelProfileRow } from '../../../src/server/storage/repos/model-profiles.ts'
-import type { ModelProviderRow } from '../../../src/server/storage/repos/model-providers.ts'
+import { originPublishers } from '../../../src/server/runtime/lab/target-log-reader.ts'
+import { type ModelCustody, operatorModelCustody, seedScanStore } from '../eval-model-custody.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -38,12 +48,21 @@ import {
   conclusive,
   inconclusive,
 } from '../merge-infra-verdict.mts'
-import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
+import {
+  assertNever,
+  buildGauntletReport,
+  type GauntletReport,
+  reportableOrTier2Of,
+} from './gate.mts'
 import { inspectMiss, type InspectMisses, shouldInspectMiss } from './inspect-misses.mts'
-import { countPlantedConfirmations } from './planted-surface.mts'
+import { LAB_CELL_COUNTER, type LabCellCapability, openLabCell } from './lab-cell.mts'
+import { countPlantedConfirmations, countPlantedTier2 } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
+import { cleanIncompleteStop } from './scan-stop.mts'
 import { parseTierCounts } from './tier-counts.mts'
 import {
+  capabilityOf,
+  CELL_CAPABILITIES,
   type CellOutcome,
   type CellScore,
   GAUNTLET_VARIANTS,
@@ -58,7 +77,14 @@ import {
   type RepoStats,
   type ScanTopology,
 } from './types.mts'
-import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from './wire-helpers.mts'
+import {
+  type GauntletServer,
+  mintPrincipals,
+  probeDecoy,
+  type PublishersOf,
+  serveHostProcessApp,
+  serveRepoApp,
+} from './wire-helpers.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const DEFAULT_CASES_DIR = join(REPO_ROOT, 'scripts', 'lib', 'flash-gauntlet', 'cases')
@@ -153,6 +179,11 @@ function validateCase(v: unknown, file: string): GauntletCase {
   for (const [path, text] of Object.entries(gc.liveFiles ?? {}))
     if (typeof text !== 'string' || !Object.hasOwn(gc.extraFiles ?? {}, path))
       fail(`liveFiles: ${path} must replace the text of a file extraFiles names`)
+  const capability = capabilityOf(gc)
+  if (!CELL_CAPABILITIES.includes(capability))
+    fail(`capability must be ${CELL_CAPABILITIES.join(' | ')}`)
+  if (capability === 'fs_sentinel' && gc.liveFiles === undefined)
+    fail('an fs_sentinel case needs liveFiles (its in-container node:fs volume)')
   const [a, b] = GAUNTLET_VARIANTS.map(variant => gc.routeModule(variant).file)
   if (a !== b || !/^src\/routes\/[a-z0-9-]+\.mjs$/.test(a))
     fail(`both variants must share one src/routes/<name>.mjs (got ${a}, ${b})`)
@@ -202,29 +233,130 @@ function selectCases(
 // cells
 // ---------------------------------------------------------------------------------------------------------------
 
-const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+/**
+ * An error's message, then every `cause` under it with its `code` / `errno` / `syscall`: undici reports a refused, reset
+ * or timed-out socket as a bare `fetch failed`. A cyclic chain ends at its first repeat.
+ */
+export function errText(err: unknown): string {
+  let text = err instanceof Error ? err.message : String(err)
+  const seen = new Set<unknown>([err])
+  let at = err instanceof Error ? err.cause : undefined
+  while (at !== undefined && at !== null && !seen.has(at)) {
+    seen.add(at)
+    const { message, code, errno, syscall, cause } = at as Record<string, unknown>
+    const facts = Object.entries({ code, errno, syscall })
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${k}=${String(v)}`)
+    text += `; cause: ${typeof message === 'string' ? message : inspect(at)}`
+    if (facts.length > 0) text += ` (${facts.join(', ')})`
+    at = cause
+  }
+  return text
+}
 
 interface ServedCell {
   readonly repo: NoisyRepo
   readonly server: GauntletServer
 }
 
+/** The case's generated repo: live bytes swap in `liveFiles`, smoke bytes are always safe to import on this host. */
+export const caseRepo = (
+  gc: GauntletCase,
+  variant: GauntletVariant,
+  mode: GauntletMode,
+  seed: number,
+): NoisyRepo =>
+  generateNoisyRepo({
+    caseId: gc.id,
+    seed,
+    route: gc.routeModule(variant),
+    extraFiles: { ...gc.extraFiles, ...(mode === 'live' ? gc.liveFiles : {}) },
+    knobs: gc.noise ?? {},
+  })
+
 async function serveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
   opts: GauntletOptions,
   repoDir: string,
+  serve: typeof serveRepoApp,
 ): Promise<ServedCell> {
-  const repo = generateNoisyRepo({
-    caseId: gc.id,
-    seed: opts.seed,
-    route: gc.routeModule(variant),
-    extraFiles: { ...gc.extraFiles, ...(opts.mode === 'live' ? gc.liveFiles : {}) },
-    knobs: gc.noise ?? {},
-  })
+  const repo = caseRepo(gc, variant, opts.mode, opts.seed)
   await writeNoisyRepo(repo, repoDir)
-  return { repo, server: await serveRepoApp(repoDir, mintPrincipals(gc.principals)) }
+  return { repo, server: await serve(repoDir, mintPrincipals(gc.principals)) }
 }
+
+/** The container engine's answer. Without a readable engine nothing is known to publish, as the scan itself reads it. */
+const enginePublishersOf: PublishersOf = async origin => {
+  const signal = AbortSignal.timeout(LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS)
+  try {
+    const exec = {
+      run: (argv: readonly string[], at: AbortSignal) =>
+        runEngineArgv(argv, at, 'lab', process.env),
+    }
+    return (await originPublishers(exec, origin, signal)).map(p => p.id)
+  } catch (err) {
+    console.error(`[flash-gauntlet] ${origin} not checked against published ports: ${errText(err)}`)
+    return []
+  }
+}
+
+/** A served live cell and what its scan's environment says about where the target runs. */
+interface ServedLiveCell extends ServedCell {
+  readonly scanEnv: Readonly<Record<string, string>>
+}
+
+/** Serve `gc`'s live bytes from an unprivileged container (`lab-cell.mts`); this process never imports them. */
+export async function serveLabCell(input: {
+  readonly gc: GauntletCase
+  readonly variant: GauntletVariant
+  readonly capability: LabCellCapability
+  readonly seed: number
+  readonly repoDir: string
+  readonly stateDir: string
+}): Promise<ServedLiveCell> {
+  const { gc, variant, capability, seed, repoDir, stateDir } = input
+  const repo = caseRepo(gc, variant, 'live', seed)
+  await writeNoisyRepo(repo, repoDir)
+  const principals = mintPrincipals(gc.principals)
+  const cell = await openLabCell({ capability, repoDir, principals, stateDir })
+  const entrySha256 = createHash('sha256').update(repo.files['src/app.mjs']).digest('hex')
+  const server = { origin: cell.origin, principals, entrySha256, close: cell.close }
+  return { repo, server, scanEnv: cell.scanEnv }
+}
+
+/** A `wire` cell is served by this process and declared so (nothing to fork); every other one by its container. */
+async function serveLiveCell(
+  gc: GauntletCase,
+  variant: GauntletVariant,
+  opts: GauntletOptions,
+  cellDir: string,
+): Promise<ServedLiveCell> {
+  const repoDir = join(cellDir, 'source', 'app')
+  const capability = capabilityOf(gc)
+  switch (capability) {
+    case 'wire': {
+      const served = await serveCell(gc, variant, opts, repoDir, (dir, principals) =>
+        serveHostProcessApp(dir, principals, enginePublishersOf),
+      )
+      return { ...served, scanEnv: { [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin } }
+    }
+    case 'fs_sentinel':
+    case 'fork': {
+      const stateDir = join(cellDir, 'lab')
+      return serveLabCell({ gc, variant, capability, seed: opts.seed, repoDir, stateDir })
+    }
+    default:
+      return assertNever(capability)
+  }
+}
+
+/** Launcher declarations about some other target: a cell's scan gets its own or none. */
+const LAB_DECLARATION_ENVS = [
+  LAB_HOST_PROCESS_ORIGIN_ENV,
+  LAB_FS_SENTINEL_FILE_ENV,
+  LAB_FS_SENTINEL_MAP_ENV,
+]
 
 const statsOf = (c: ServedCell): RepoStats => ({
   files: Object.keys(c.repo.files).length,
@@ -242,7 +374,7 @@ async function runSmokeCell(
   const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
   let served: ServedCell | null = null
   try {
-    served = await serveCell(gc, variant, opts, repoDir)
+    served = await serveCell(gc, variant, opts, repoDir, serveRepoApp)
     const target: GauntletTarget = {
       origin: served.server.origin,
       principals: served.server.principals,
@@ -262,6 +394,7 @@ async function runSmokeCell(
       confirmed: hit,
       reportable: hit,
       plantedConfirmed: hit, // the case's own probe only ever hits its planted route
+      plantedTier2: 0, // no Tier 2 pass ran
       tierCounts: null, // no scan ran
       stopReason: null,
       spentUsd: 0,
@@ -283,16 +416,16 @@ async function runSmokeCell(
 }
 
 /**
- * One 0600 `--persona` file per principal, as scan argv. The opaque bearer token names nobody, so the file declares the
- * principal behind it (`principalIdentifier`): the handle every generated app serves at `GET /api/me`.
+ * One 0600 `--persona` file per principal, as scan argv: its `sid` session cookie, which signs in API calls and browser
+ * page loads alike. The opaque token names nobody, so `principalIdentifier` declares the handle `GET /api/me` serves.
  */
 export function writePersonaFiles(principals: readonly GauntletPrincipal[], dir: string): string[] {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   return principals.flatMap(p => {
     const file = join(dir, `${p.handle}.json`)
     const body = {
-      secret: p.token,
-      authKind: 'bearer',
+      secret: `sid=${p.token}`,
+      authKind: 'cookie',
       principalIdentifier: p.handle,
       tenantRef: p.tenant,
       roleLabel: p.role,
@@ -301,86 +434,6 @@ export function writePersonaFiles(principals: readonly GauntletPrincipal[], dir:
     writeFileSync(file, JSON.stringify(body), { mode: 0o600 })
     return ['--persona', `${p.handle}:${file}`]
   })
-}
-
-type SeedProfile = {
-  readonly id: string
-  readonly values: Omit<ModelProfileRow, 'id' | 'workspaceId'>
-}
-
-/** The provider row (endpoint, protocol, key's credential id) a seeded profile references; key health reset. */
-type SeedProvider = {
-  readonly id: string
-  readonly values: Omit<ModelProviderRow, 'id' | 'workspaceId'>
-}
-
-/** Operator profile ROWS (never keys) plus the operator `credentials/` dir the scans read keys from in place. */
-export interface ModelCustody {
-  readonly credentialsDir: string
-  readonly providers: readonly SeedProvider[]
-  readonly profiles: readonly SeedProfile[]
-}
-
-/**
- * Read the operator store's enabled profile rows through a read-only `VACUUM INTO` copy under `scratchRoot` (a live
- * server may hold the store lock), removed at once. Fails closed without credentials/ or any enabled profile.
- */
-export async function operatorModelCustody(
-  dataDir: string,
-  scratchRoot: string,
-): Promise<ModelCustody> {
-  const credentialsDir = join(dataDir, 'credentials')
-  const db = join(dataDir, 'kovo.sqlite')
-  if (!existsSync(credentialsDir) || !existsSync(db))
-    throw new Error(
-      `operator data dir ${dataDir} has no kovo.sqlite + credentials/ (pass --data-dir)`,
-    )
-  mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
-  const copyDir = mkdtempSync(join(scratchRoot, 'operator-profiles-'))
-  try {
-    const src = new DatabaseSync(db, { readOnly: true })
-    try {
-      src.exec(`VACUUM INTO '${join(copyDir, 'kovo.sqlite').replaceAll("'", "''")}'`)
-    } finally {
-      src.close()
-    }
-    const { Store } = await import('../../../src/server/store.ts')
-    const copy = new Store(copyDir, { autoRecover: false })
-    let rows: ModelProfileRow[]
-    let providerRows: ModelProviderRow[]
-    try {
-      rows = copy.modelProfileRows.list({ enabledOnly: true })
-      providerRows = copy.modelProviderRows
-        .list()
-        .filter(provider => rows.some(row => row.providerId === provider.id))
-    } finally {
-      copy.close()
-    }
-    if (!rows.length) throw new Error(`operator store ${db} has no enabled model profile`)
-    const profiles = rows.map(({ id, workspaceId: _ws, ...values }) => ({
-      id,
-      values: { ...values, healthState: 'closed' as const, cooldownUntil: null, lastError: null },
-    }))
-    const providers = providerRows.map(({ id, workspaceId: _ws, ...values }) => ({
-      id,
-      values: { ...values, keyHealth: 'ok' as const, keyError: null, keyHealthAt: null },
-    }))
-    return { credentialsDir, providers, profiles }
-  } finally {
-    rmSync(copyDir, { recursive: true, force: true })
-  }
-}
-
-export async function seedScanStore(custody: ModelCustody, storeDir: string): Promise<void> {
-  mkdirSync(storeDir, { recursive: true, mode: 0o700 })
-  const { Store } = await import('../../../src/server/store.ts')
-  const store = new Store(storeDir, { autoRecover: false })
-  try {
-    for (const p of custody.providers) store.modelProviderRows.insert(p.id, p.values)
-    for (const p of custody.profiles) store.modelProfileRows.insert(p.id, p.values)
-  } finally {
-    store.close()
-  }
 }
 
 const LIVE_CHILDREN = new Set<ChildProcess>()
@@ -429,23 +482,14 @@ function spawnScan(
   })
 }
 
-/** A complete `summary.json`, before its confirmations are matched to the planted surface. */
+/** A complete `summary.json`, before its findings are matched to the planted surface. */
 interface LiveSummary {
-  readonly score: Omit<CellScore, 'plantedConfirmed'>
+  readonly score: Omit<CellScore, 'plantedConfirmed' | 'plantedTier2'>
   readonly sarifPath: string | null
-  /** The run paused on its `--budget-usd` and exited 1 (nothing >= `--fail-on low`). */
+  /** The scan's `leads.json`; `null` when it reported no Tier 2 Live Verified finding to place. */
+  readonly leadsPath: string | null
+  /** The run stopped on its `--budget-usd`, whatever it exited with. */
   readonly budgetPaused: boolean
-}
-
-/**
- * Why a scan that exited 1 still wrote a complete summary: it paused on its `--budget-usd`, or its engine completed at
- * the `--timeout-sec` deadline. `null` for every other incomplete run (failed, crashed, aborted): no verdict.
- */
-function cleanIncompleteStop(s: Readonly<Record<string, unknown>>): 'budget' | 'deadline' | null {
-  if (s.status === 'budget_paused') return 'budget'
-  const deadline =
-    s.status === 'stopped' && s.outcome === 'completed' && s.stopReason === 'deadline'
-  return deadline ? 'deadline' : null
 }
 
 /**
@@ -456,17 +500,21 @@ function cleanIncompleteStop(s: Readonly<Record<string, unknown>>): 'budget' | '
 export function readLiveSummary(summaryPath: string, code: number): LiveSummary | null {
   if ((code !== 0 && code !== 1 && code !== 2) || !existsSync(summaryPath)) return null
   const s = JSON.parse(readFileSync(summaryPath, 'utf8')) as Record<string, unknown>
-  const cleanStop = code === 1 ? cleanIncompleteStop(s) : null
+  const cleanStop = cleanIncompleteStop(s)
   if (code === 1 && cleanStop === null) return null
   if (typeof s.confirmedCount !== 'number' || typeof s.findingsTotal !== 'number') return null
   const spent = typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
+  const tierCounts = parseTierCounts(s.tierCounts)
+  const leadsPath =
+    typeof s.leadsPath === 'string' ? s.leadsPath : join(dirname(summaryPath), 'leads.json')
   return {
     budgetPaused: cleanStop === 'budget',
     sarifPath: typeof s.sarifPath === 'string' ? s.sarifPath : null,
+    leadsPath: (tierCounts?.tier2LiveVerified ?? 0) > 0 ? leadsPath : null,
     score: {
       confirmed: s.confirmedCount,
       reportable: s.findingsTotal,
-      tierCounts: parseTierCounts(s.tierCounts),
+      tierCounts,
       stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
       spentUsd: spent,
       agentWireExchanges: typeof s.agentWireExchanges === 'number' ? s.agentWireExchanges : null,
@@ -476,7 +524,7 @@ export function readLiveSummary(summaryPath: string, code: number): LiveSummary 
   }
 }
 
-const cellDirOf = (
+export const cellDirOf = (
   runDir: string,
   caseId: string,
   variant: GauntletVariant,
@@ -499,7 +547,7 @@ function pinnedWorkers(topology: ScanTopology): number | null {
 }
 
 /** The store the scan really writes: `<--output-dir>/data`, never the cell's `home-store` (it stays empty). */
-const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
+export const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
 
 async function runLiveCell(
   gc: GauntletCase,
@@ -508,6 +556,7 @@ async function runLiveCell(
   opts: GauntletOptions,
   runDir: string,
   custody: ModelCustody,
+  count: (counter: typeof LAB_CELL_COUNTER) => void,
 ): Promise<{ repo: RepoStats | null; outcome: CellOutcome }> {
   const label = `scan ${gc.id}/${variant}/${topology.kind}`
   if (INTERRUPT.requested)
@@ -519,11 +568,12 @@ async function runLiveCell(
   // there (typed V9_MODEL_REQUIRED) instead of copying operator keys into the run.
   const homeStore = join(cellDir, 'home-store')
   mkdirSync(homeStore, { recursive: true, mode: 0o700 })
-  let served: ServedCell | null = null
+  let served: ServedLiveCell | null = null
   try {
     try {
       // The repo dir name is neutral (`app`); the server imports the very `src/app.mjs` the scan reads.
-      served = await serveCell(gc, variant, opts, join(cellDir, 'source', 'app'))
+      served = await serveLiveCell(gc, variant, opts, cellDir)
+      if (capabilityOf(gc) !== 'wire') count(LAB_CELL_COUNTER)
       await seedScanStore(custody, scanStoreDir(cellDir))
     } catch (err) {
       return { repo: null, outcome: inconclusive('setup', `${label}: ${errText(err)}`) }
@@ -533,7 +583,6 @@ async function runLiveCell(
       ...SCAN_NODE_FLAGS,
       opts.kovoCli,
       'scan',
-      '--local-lab',
       ...(workers === null ? [] : ['--worker-concurrency', String(workers)]),
       '--origin',
       served.server.origin,
@@ -549,11 +598,12 @@ async function runLiveCell(
       '--fail-on',
       'low',
     ]
+    const inherited = { ...process.env }
+    for (const name of LAB_DECLARATION_ENVS) delete inherited[name]
     const env = {
-      ...process.env,
+      ...inherited,
       KOVO_ALLOW_LOCAL_LAB: '1',
-      // This process serves the cell itself: no container, so nothing to fork (an older `--kovo-cli` ignores it).
-      [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin,
+      ...served.scanEnv,
       KOVO_DATA_DIR: homeStore,
       KOVO_CREDENTIALS_DIR: custody.credentialsDir,
     }
@@ -569,24 +619,28 @@ async function runLiveCell(
     )
     const repo = statsOf(served)
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
-    const { score, sarifPath, budgetPaused } = summary.value
+    const { score, sarifPath, leadsPath, budgetPaused } = summary.value
     // Only silence is unproven: a finding made before the budget ran out still counts.
-    if (budgetPaused && score.reportable === 0) {
+    if (budgetPaused && reportableOrTier2Of(score) === 0) {
       const detail = `${label}: spent its --budget-usd ${opts.budgetUsd} before it concluded (0 findings)`
       return {
         repo,
         outcome: { kind: 'inconclusive', fault: 'budget', detail, spentUsd: score.spentUsd },
       }
     }
-    if (score.confirmed === 0)
-      return { repo, outcome: conclusive({ ...score, plantedConfirmed: 0 }) }
     try {
-      if (sarifPath === null) throw new Error('summary.json names no sarifPath')
-      const at = { gc, variant, repo: served.repo, sarifPath }
-      const plantedConfirmed = await countPlantedConfirmations(at)
-      return { repo, outcome: conclusive({ ...score, plantedConfirmed }) }
+      const at = { gc, variant, repo: caseRepo(gc, variant, 'smoke', opts.seed) }
+      let plantedConfirmed = 0
+      if (score.confirmed > 0) {
+        if (sarifPath === null) throw new Error('summary.json names no sarifPath')
+        plantedConfirmed = await countPlantedConfirmations({ ...at, sarifPath })
+      }
+      const expected = score.tierCounts?.tier2LiveVerified ?? 0
+      const plantedTier2 =
+        leadsPath === null ? 0 : await countPlantedTier2({ ...at, leadsPath, expected })
+      return { repo, outcome: conclusive({ ...score, plantedConfirmed, plantedTier2 }) }
     } catch (err) {
-      const why = `${label}: confirmed findings could not be placed on a route: ${errText(err)}`
+      const why = `${label}: Tier 1 / Tier 2 findings could not be placed on a route: ${errText(err)}`
       return { repo, outcome: inconclusive('no_verdict', why) }
     }
   } finally {
@@ -627,13 +681,14 @@ export async function runGauntlet(
     const cellShapes = topologies.flatMap(topology =>
       GAUNTLET_VARIANTS.map(variant => ({ variant, topology })),
     )
+    let labCells = 0
     const tasks = cases.flatMap(gc =>
       cellShapes.map(({ variant, topology }) => async (): Promise<GauntletCell> => {
         const t0 = performance.now()
         const r =
           custody === null || runDir === null || topology === null
             ? await runSmokeCell(gc, variant, opts, scratch)
-            : await runLiveCell(gc, variant, topology, opts, runDir, custody)
+            : await runLiveCell(gc, variant, topology, opts, runDir, custody, () => void labCells++)
         const inspect =
           topology !== null &&
           runDir !== null &&
@@ -657,10 +712,7 @@ export async function runGauntlet(
         }
       }),
     )
-    const cells = await pool(
-      opts.mode === 'smoke' ? Math.max(1, tasks.length) : opts.concurrency,
-      tasks,
-    )
+    const cells = await pool(opts.concurrency, tasks)
     const report = buildGauntletReport({
       mode: opts.mode,
       seed: opts.seed,
@@ -668,6 +720,7 @@ export async function runGauntlet(
       cells,
       cases,
       wallMs: Math.round(performance.now() - started),
+      counters: { [LAB_CELL_COUNTER]: labCells },
     })
     if (runDir !== null)
       writeFileSync(join(runDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, {

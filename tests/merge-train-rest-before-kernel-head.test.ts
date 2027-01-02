@@ -35,7 +35,11 @@ const QUEUE = resolve(
   'merge-train-queue.mjs',
 )
 // The untyped queue module (its .d.mts declares the public surface only).
-const q = await import(pathToFileURL(QUEUE).href)
+const q = {
+  ...(await import(pathToFileURL(QUEUE).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+}
 const MIN = 60_000
 const NOW = Date.parse('2026-12-22T07:40:00Z')
 const at = (minAgo: number) => new Date(NOW - minAgo * MIN).toISOString()
@@ -198,6 +202,7 @@ test('the real queue + pipeline: a kernel ticket stacks on the first rest head, 
         }
       },
       claimableTickets: () => q.claimableTickets(file),
+      fitsNextBatch: o => q.fitsNextBatch({ ...o, file, env, soloSlots: 4 }),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
@@ -205,6 +210,7 @@ test('the real queue + pipeline: a kernel ticket stacks on the first rest head, 
         q.applyBatchResults(claims, results, { ...o, file }),
     },
     redLockPath: join(dir, 'main-red.lock'),
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),

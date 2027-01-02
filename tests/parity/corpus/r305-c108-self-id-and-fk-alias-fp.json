@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting FP pin for C108-W0-K2 (kernel/causal/role-order-witness.ts equal_tier_peer). Two same-tenant associates read their 'own' records only through a self-id alias (/api/users/me/notes) that the host never attested as a distinct object, and the probe reaches note 101 through the shared org foreign-key alias (/api/orgs/org-a/notes/101) that both principals legitimately share. No own-object pair binds distinct attested objects and no third-object denial exists for either principal, so peer equality is never implied: absence of evidence is not an equal tier, and a shared foreign-key parent is not another principal's object.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/oracle-availability.ts"
     ],
     "classes": [

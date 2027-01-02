@@ -76,12 +76,16 @@ export function parseFields(contentType, body) {
  * @returns {Fix}
  */
 export function credentialGate(spec) {
-  const accepted = new Set(spec.seeded.filter(v => typeof v === 'string' && v !== ''))
-  const passes = value => accepted.has(value) || spec.verify(value)
+  const seeded = new Set(spec.seeded.filter(v => typeof v === 'string' && v !== ''))
+  /** @type {Set<string>} the tokens Emulate issued */
+  const issued = new Set()
+  const passes = value => seeded.has(value) || issued.has(value) || spec.verify(value)
   return {
     id: spec.id,
     probe: spec.probe,
     appliesTo: () => true,
+    // Only what Emulate issued: the lab's own keys come from the seed at every start.
+    kept: { save: () => issued, load: tokens => tokens.forEach(token => issued.add(token)), start() {} },
     async onRequest(req) {
       if (spec.clientAuth(req)) return { kind: 'forward' }
       const presented = await spec.presented(req)
@@ -92,7 +96,7 @@ export function credentialGate(spec) {
       const read = spec.issuer(req)
       if (read === null || res.status < 200 || res.status >= 300) return { kind: 'pass' }
       const fields = parseFields(res.headers.get('content-type'), decodedBody(res.headers, await res.body()))
-      for (const token of fields === null ? [] : read(fields)) if (typeof token === 'string' && token !== '') accepted.add(token)
+      for (const token of fields === null ? [] : read(fields)) if (typeof token === 'string' && token !== '') issued.add(token)
       return { kind: 'pass' }
     },
   }

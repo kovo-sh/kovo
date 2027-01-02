@@ -7,6 +7,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { buildSecretEncodingVariants } from '../../redact.ts'
 import { credentialShape } from '../auth/credential-provenance.ts'
+import { admittedRefreshTuples } from '../auth/observed-custody-manifest.ts'
 import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { isFrameworkRpcPost, isReadOnlyProtocolPost } from './scoped-browser-request-policy.ts'
@@ -22,20 +23,24 @@ interface PageRequest {
 
 /**
  * Whether a page request would replay a refresh token out of its seeded web storage: a script-issued write to an
- * endpoint the persona's sign-in saw mint its credentials. On a REST endpoint the route is the operation, so the route
+ * endpoint the host's own refresher may renew at: one the persona's sign-in saw mint its credentials, or the
+ * `refreshUrl` the operator declared. On a REST endpoint the route is the operation, so the route
  * decides. An RPC endpoint (`POST /graphql`) serves sign-in and the whole app on one route, so there only a
  * non-read operation that carries a stored credential is refused. A read, a page navigation, and a session that keeps
  * nothing in web storage are never refused.
  */
 export function spendsPersonaRefresh(
-  persona: Pick<ResolvedPersona, 'custodyManifest' | 'session'> | undefined,
+  persona: Pick<ResolvedPersona, 'custodyManifest' | 'loginConfig' | 'session'> | undefined,
   request: PageRequest,
 ): boolean {
   const { method, url, resourceType } = request
   if (isBodilessReadMethod(method) || resourceType === 'document') return false
   const session = persona?.session
   if (!session || Object.keys(session.bundle?.storageByOrigin ?? {}).length === 0) return false
-  const mintsCredentials = (persona.custodyManifest?.refreshTuples ?? []).some(
+  const mintsCredentials = admittedRefreshTuples(
+    persona.custodyManifest,
+    persona.loginConfig?.refreshUrl,
+  ).some(
     tuple => tuple.method === method && tuple.origin === url.origin && tuple.path === url.pathname,
   )
   if (!mintsCredentials) return false

@@ -1,6 +1,10 @@
 // What `kovo persona test` answers: accounts with the same outcome and the same advice are one group, said once with all
 // their handles, and each account's entry carries only what the next step needs (the whole account view stays in
 // `kovo persona list`). Leaf module: no I/O.
+import { appSaysReport } from './persona-app-says.mjs'
+import { heldBackLines } from './persona-held-back.mjs'
+import { unopenedPageLines } from './persona-unopened-page.mjs'
+import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
@@ -11,7 +15,10 @@
  *   between two accounts is in the words, so equal words for one handle mean one group
  * @typedef {{ message: string, fixes: Fix[] }} AccountNote what is true of one account only (it repeats another one); an empty
  *   message when there is nothing to add
- * @typedef {{ persona: PersonaView, status: TestStatus, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
+ * @typedef {'yes' | 'no' | 'cannot_tell' | 'page_refused' | 'not_checked'} SignsIn what Kovo knows of the sign-in. `page_refused`: it
+ *   worked, but the check page did not let the account in or is not there; `not_checked`: Kovo or the app did not let the check happen
+ * @typedef {{ persona: PersonaView, status: TestStatus, signsIn: SignsIn, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
+ *   appSays: import('./persona-app-says.mjs').AppSays | null, unopenedPage: import('./persona-unopened-page.mjs').UnopenedPage | null,
  *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
  */
@@ -25,7 +32,7 @@ export const subject = handles => (handles.length === 1 ? `Persona ${handles[0]}
  */
 export function removeEach(handles, projectId, text) {
   return handles.map((handle, i) => ({
-    text: i === 0 ? text : `Do the same for ${handle}`, command: `kovo persona remove ${handle} --project ${projectId}`,
+    text: i === 0 ? text : `Do the same for ${handle}`, command: kovoCommand(['persona', 'remove', handle, '--project', projectId]),
   }))
 }
 
@@ -51,11 +58,29 @@ function groupsOf(tested) {
   })
 }
 
-/** @param {TestedPersona} tested @param {string} projectId @returns {TestReport} */
-function reportOne({ persona, status, check, say, note, duplicateOf }, projectId) {
+/** What the app says of the accounts that sign in. @param {TestedPersona[]} tested @param {string} projectId @param {{ platform: string }} ctx */
+const appSaysOf = (tested, projectId, ctx) =>
+  appSaysReport(tested.flatMap(({ persona, check, appSays, duplicateOf }) =>
+    (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, ...appSays, duplicateOf }])), projectId, ctx)
+
+/** What went wrong in sign-ins that worked. @param {TestedPersona[]} tested @param {'terminal' | 'envelope'} reader */
+function besideSignIns(tested, reader) {
+  const signIns = tested.map(({ persona: { handle }, check: { heldBack }, unopenedPage }) => ({ handle, heldBack, unopenedPage }))
+  return [...unopenedPageLines(signIns), ...heldBackLines(signIns, reader)]
+}
+
+/**
+ * @param {TestedPersona} tested @param {string} projectId @param {'terminal' | 'envelope'} reader @param {{ platform: string }} ctx
+ * @returns {TestReport}
+ */
+function reportOne(tested, projectId, reader, ctx) {
+  const { persona, status, check, say, note, duplicateOf } = tested
   const { message, fixes } = say([persona.handle])
+  const app = appSaysOf([tested], projectId, ctx)
+  const lines = [...app.lines.values()].map(line => ` The app says of ${line}.`)
   return {
-    status, message: message + note.message, fixes: [...fixes, ...note.fixes],
+    status, message: [message, ...besideSignIns([tested], reader).map(text => ` ${text}`), ...lines, ...app.notes.map(text => ` ${text}`), note.message].join(''),
+    fixes: [...fixes, ...app.fixes, ...note.fixes],
     data: { projectId, persona: testedPersona(persona), check, duplicateOf },
   }
 }
@@ -68,33 +93,63 @@ const worstOf = tested =>
   /** @type {const} */ (['error', 'rate_limited', 'inconclusive']).find(status => tested.some(t => t.status === status)) ?? 'ok'
 
 /**
+ * How the first sentence says each kind, in this order. `who`: how many accounts; `one`: that is a bare 1.
+ * @type {[SignsIn, (who: string, one: boolean) => string][]}
+ */
+const COUNTED = [
+  ['yes', (who, one) => `${who} ${one ? 'signs' : 'sign'} in`],
+  ['no', (who, one) => `${who} ${one ? 'does' : 'do'} not sign in`],
+  ['page_refused', who => `${who} signed in, but did not pass the check`],
+  ['cannot_tell', (who, one) => `Kovo cannot tell yet whether ${who} ${one ? 'signs' : 'sign'} in`],
+  ['not_checked', who => `Kovo did not check ${who}`],
+]
+
+/** How many accounts sign in, as far as Kovo knows; with several kinds, whom each is about. @param {TestedPersona[]} tested */
+function countOf(tested) {
+  const kinds = COUNTED.flatMap(([kind, say]) => {
+    const handles = tested.filter(({ signsIn }) => signsIn === kind).map(({ persona }) => persona.handle)
+    return handles.length === 0 ? [] : [{ kind, say, handles }]
+  })
+  if (kinds.length === 1 && kinds[0].kind === 'yes') return `All ${tested.length} personas sign in.`
+  const clauses = kinds.map(({ kind, say, handles }, i) => {
+    const said = i === 0 ? say(`${handles.length} of ${tested.length} personas`, false) : say(String(handles.length), handles.length === 1)
+    // The ones that sign in are named after this sentence, and those of a single kind too.
+    return kinds.length === 1 || kind === 'yes' ? said : `${said} (${handles.join(', ')})`
+  })
+  return `${clauses.join('; ')}.`
+}
+
+/**
  * One account answers `data.check`; several answer `data.checks`, one entry each, with every group's words in the message.
  * @param {TestedPersona[]} tested @param {string} projectId
  * @param {'terminal' | 'envelope'} reader an envelope has each account's note in its entry; a terminal prints it as a line
+ * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {TestReport}
  */
-export function personaTestReport(tested, projectId, reader) {
-  if (tested.length === 1) return reportOne(tested[0], projectId)
+export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER) {
+  if (tested.length === 1) return reportOne(tested[0], projectId, reader, ctx)
+  const app = appSaysOf(tested, projectId, ctx)
   const failed = tested.filter(({ status }) => status !== 'ok')
   const groups = groupsOf(failed)
   const noted = tested.filter(({ note }) => note.message !== '')
-  const working = tested.length - failed.length
   const usedSession = (/** @type {'reused' | 'signed_in'} */ session, /** @type {string} */ lead) => {
     const handles = tested.filter(({ status, check }) => status === 'ok' && check.session === session).map(({ persona }) => persona.handle)
     return handles.length === 0 ? '' : ` ${lead}: ${handles.join(', ')}.`
   }
   const sessions = usedSession('signed_in', 'Kovo signed in for this check')
     + usedSession('reused', 'Kovo reused the session it already held, with no new sign-in')
-  const count = failed.length === 0
-    ? `All ${tested.length} personas sign in.`
-    : `${working} of ${tested.length} personas sign in`
-      + (working === 0 ? '.' : `; not ${failed.map(({ persona }) => persona.handle).join(', ')}.`)
   const same = noted.length === 0
     ? ''
     : ` Same account as another persona: ${noted.map(({ persona }) => persona.handle).join(', ')}.`
       + (reader === 'envelope' ? ' Read their message in data.checks.' : '')
   const notes = noted.map(({ note }) => note.message.trim())
-  const lines = [count + sessions + same, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : [])]
+  const told = app.lines.size === 0
+    ? []
+    : ['Compare what the app says of each account with how you added it' + (reader === 'envelope' ? ' (data.checks[].appSays).' : ':'),
+      ...(reader === 'terminal' ? app.lines.values() : [])]
+  const lines = [
+    countOf(tested) + sessions + same, ...besideSignIns(tested, reader), ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
+  ]
   return {
     status: worstOf(tested),
     message: lines.join(reader === 'terminal' ? '\n' : ' '),
@@ -102,13 +157,14 @@ export function personaTestReport(tested, projectId, reader) {
       projectId,
       checks: tested.map(({ persona, status, check, note, rateLimit, duplicateOf }) => ({
         persona: testedPersona(persona), status, ...(note.message === '' ? {} : { message: note.message.trim() }),
-        check, rateLimit, duplicateOf,
+        ...(app.lines.has(persona.handle) ? { appSays: app.lines.get(persona.handle) } : {}), check, rateLimit, duplicateOf,
       })),
     },
     fixes: [
       // With one group the advice is everyone's; with more, each says whose it is.
       ...groups.flatMap(({ handles, fixes }) =>
         fixes.map(fix => (groups.length === 1 ? fix : { ...fix, text: `${handles.join(', ')}: ${fix.text}` }))),
+      ...app.fixes,
       ...noted.flatMap(({ note }) => note.fixes),
     ],
   }

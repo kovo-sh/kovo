@@ -6,7 +6,7 @@
  *     before both legs are destroyed (never a silent close);
  *   - `LoopbackProxyContextBinding.severAll()` / `unregister()` close only that binding's sockets.
  */
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
@@ -71,7 +71,8 @@ async function openTunnel(
 ): Promise<{ socket: Socket; next: () => Promise<string>; closed: Promise<void> }> {
   const socket = netConnect({ host: '127.0.0.1', port: proxyPort })
   socket.on('error', () => undefined)
-  const closed = once(socket, 'close').then(() => undefined)
+  // Not `once(socket, 'close')`, which rejects on an `error`: a proxy that closes with bytes unread resets the client.
+  const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
   await once(socket, 'connect')
   socket.write(
     `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\nProxy-Authorization: ${authHeader}\r\n\r\n`,
@@ -107,6 +108,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowOrigin: tlsOnly,
@@ -153,6 +155,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       resolveHost: async () => ['127.0.0.1'],
@@ -193,6 +196,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowOrigin: tlsOnly,
@@ -232,12 +236,14 @@ describe('loopback proxy per-binding socket isolation', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: false,
     })
     t.after(() => proxy.close())
     const ctxPolicy = {
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowOrigin: tlsOnly,

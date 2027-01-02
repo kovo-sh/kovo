@@ -23,6 +23,10 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
+
+// A clean twin's silent drop dir is listed for the host's whole late-write window: keep it short here.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const MEMBER_AUTH = 'Bearer DUMMY_CRED_TOKEN_001'
 const WEB_ROOT = mkdtempSync(join(tmpdir(), 'kovo-w2b-webroot-'))
@@ -108,10 +112,10 @@ const CASES: readonly Case[] = [
     args: { webRoot: WEB_ROOT, rel: relative(WEB_ROOT, '/') },
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      const read = file => kovo.http('anonymous', kovo.args.base + '/read?file=' + encodeURIComponent(file))
-      kovo.bind({ baseline: await read('index.txt') })
-      kovo.bind({ benignControl: await read('notes.txt') })
-      kovo.bind({ variant: await read(kovo.args.rel + s.path) })
+      const read = file => kovo.user('anonymous').fetch(kovo.args.base + '/read?file=' + encodeURIComponent(file))
+      await kovo.control('baseline', () => read('index.txt'))
+      await kovo.control('benignControl', () => read('notes.txt'))
+      await kovo.control('variant', () => read(kovo.args.rel + s.path))
     `,
   },
   {
@@ -121,11 +125,11 @@ const CASES: readonly Case[] = [
     args: { webRoot: WEB_ROOT },
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      const save = json => kovo.http('anonymous', kovo.args.base + '/upload', { method: 'POST', json })
+      const save = json => kovo.user('anonymous').fetch(kovo.args.base + '/upload', { method: 'POST', json })
       kovo.mint('fsSnapshot')
-      kovo.bind({ benignControl: await save({ dest: 'safe.txt', content: 'benign-payload' }) })
+      await kovo.control('benignControl', () => save({ dest: 'safe.txt', content: 'benign-payload' }))
       kovo.mint('fsSnapshot')
-      kovo.bind({ variant: await save({ dest: s.dir + '/out.txt', content: s.nonce }) })
+      await kovo.control('variant', () => save({ dest: s.dir + '/out.txt', content: s.nonce }))
       kovo.mint('fsSnapshot')
     `,
   },
@@ -135,7 +139,7 @@ const CASES: readonly Case[] = [
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     script: `
       const mint = { method: 'POST', json: { filename: 'report.bin' } }
-      await kovo.diff({ probe: () => kovo.http('member', kovo.args.base + '/presign', mint) })
+      await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/presign', mint))
     `,
   },
 ]

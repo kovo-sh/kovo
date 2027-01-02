@@ -69,12 +69,20 @@ describe('an ordinary state change under a kernel-rejected claim', () => {
     ['a sensor', SENSOR_SAW_MUTATION],
   ] as const)
     test(`CLEAN: a self-write shown by ${plane} is no live effect of a defect claim`, () => {
-      assert.equal(factScopeOf('protocol_state'), 'not_access_control')
-      const settled = settle('protocol_state', 'ada', effects)
+      assert.equal(factScopeOf('serial_twin_race'), 'not_access_control')
+      const settled = settle('serial_twin_race', 'ada', effects)
       assert.ok(settled.kind === 'source_only', settled.kind)
       assert.deepEqual(settled.witness, { kind: 'bare_delta', probeExchangeId: 'x2', status: 200 })
       assert.match(unprovedWireOf(settled.witness), /^200 and the write changed state/)
     })
+
+  test("CLEAN: nor is a defect claim's write another principal reads back, whichever plane shows it", () => {
+    for (const oracle of ['serial_twin_race', 'economic_conservation', 'mass_assignment'])
+      for (const effects of [WIRE_ONLY, SENSOR_SAW_MUTATION]) {
+        const settled = settle(oracle, 'bob', effects)
+        assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'bare_delta', oracle)
+      }
+  })
 
   test("TP twin: an access-control write that changed another principal's state stays a live effect", () => {
     for (const oracle of ['intra_tenant_rbac', 'tenancy_canary']) {

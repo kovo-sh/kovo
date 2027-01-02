@@ -5,8 +5,7 @@
   "description": "DISTILLED-V8-ENTITY-CREATED-TXCRED independent R3-05 rejecting FP pin (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Cross-domain credential identity: the probe principal's exchanges keep a credential header but carry no host credentialFingerprint, while the outranking pre-existence listing is broker-scrubbed and carries only a fingerprint, which is the probe principal's own, under an alias owner persona label. A header key and a fingerprint are incomparable, so the listing never proves a distinct principal; a later probe-principal create naming the entity keeps it attributed to the attacker. The TP twin (fully scrubbed, distinct owner fingerprint) must confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

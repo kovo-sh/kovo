@@ -7,6 +7,7 @@
 import type { ArgSlot, ProtocolTransport, SemanticOutcome } from '../../protocol/operation-ir.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import type { AttestedActorState } from '../support/attested-actor.ts'
 import type { SealedWireAuthCustody } from '../support/evidence-binding-types.ts'
 
 declare const FACT_ID_BRAND: unique symbol
@@ -47,7 +48,29 @@ export interface FactBinaryCustody {
   readonly truncated: boolean
 }
 
-export interface RawFactExchangeInput {
+/**
+ * The broker's tags of a hop whose session proves nothing about access: `evidenceInvalid` (sent under a superseded
+ * credential generation) and `sessionDoubt` (a fork refused a persona nothing shows was signed in there). A refusal
+ * carrying either is session loss, never an access-control denial. Absent = no tag; a tag only ever vetoes credit.
+ */
+export interface SessionEvidenceTags {
+  readonly evidenceInvalid?: 'stale_generation'
+  readonly sessionDoubt?: true
+}
+/** The tags as any record may carry them (untyped JSON: every value but an absent one is a tag). */
+type RecordedSessionTags = { readonly [K in keyof SessionEvidenceTags]?: unknown }
+const isTagged = (v: unknown): boolean => v !== undefined && v !== null && v !== false
+
+/** The one projection of the session tags onto the next record of a hop (an absent tag adds no key). */
+export const sessionEvidenceTagsOf = (ex: RecordedSessionTags): SessionEvidenceTags => ({
+  ...(isTagged(ex.evidenceInvalid) ? { evidenceInvalid: 'stale_generation' } : {}),
+  ...(isTagged(ex.sessionDoubt) ? { sessionDoubt: true } : {}),
+})
+/** Whether the hop's session is unproven, so its refusal denies nobody. */
+export const isSessionUnattested = (ex: RecordedSessionTags): boolean =>
+  isTagged(ex.evidenceInvalid) || isTagged(ex.sessionDoubt)
+
+export interface RawFactExchangeInput extends SessionEvidenceTags {
   readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly timestampMs?: number | null
@@ -117,12 +140,17 @@ export interface AbsentAnonRefusalPair {
   readonly absentId2: string
 }
 
-/** Why an absent-object differential decided nothing (missing evidence, never a refutation). */
+/**
+ * Why no control decided what an anonymous sighting shows (missing evidence, never a refutation): the absent-object
+ * differential's four gaps, or the exact anonymous replay's two ({@link AnonTwinScope}).
+ */
 export type AbsentRefusalUndecidableReason =
   | 'missing_absent_controls'
   | 'absent_control_custody_invalid'
   | 'anon_refusal_varying_member_unscoped'
   | 'anon_refusal_differs_from_absent'
+  | 'anon_operation_undetermined'
+  | 'intervening_mutation'
 
 /** Verdict of `rest-veto-scope.ts` `absentObjectRefusalScopedOut`; only `scoped_out` lifts a public-access veto. */
 export type SoftErrorVetoDecision =
@@ -132,6 +160,47 @@ export type SoftErrorVetoDecision =
       readonly kind: 'keep_veto'
       readonly reason: 'not_soft_error' | 'canary_present' | 'unreadable_or_truncated'
     }
+
+/**
+ * Verdict of `anon-twin-scope.ts` `scopeByExactAnonRefusal`; only `scoped_out` lifts a public-access veto, and it never
+ * credits a denial. `anon_operation_undetermined`: the replay was refused, but not at a time that speaks for the probe.
+ */
+export type AnonTwinScope =
+  | { readonly kind: 'scoped_out'; readonly anonRefusalExchangeId: FactExchangeId }
+  | {
+      readonly kind: 'undecidable'
+      readonly reason: 'anon_operation_undetermined' | 'intervening_mutation'
+    }
+  | {
+      readonly kind: 'keep_veto'
+      readonly reason:
+        | 'sighting_unreadable'
+        | 'object_id_sighted'
+        | 'same_request_body'
+        | 'no_exact_anon_twin'
+        | 'anon_twin_not_refused'
+        | 'canary_present'
+    }
+
+/** The wire evidence that an anonymous sighting is none of the probe's operation or object. */
+export type PublicVetoWitness =
+  | {
+      readonly kind:
+        | 'distinct_operation'
+        | 'dynamic_sibling'
+        | 'batch_member_refused'
+        | 'absent_object_refused'
+    }
+  | { readonly kind: 'anon_twin_refused'; readonly anonRefusalExchangeId: FactExchangeId }
+
+/** What `public-veto-scope.ts` `evaluatePublicVetoScope` rules on one anonymous sighting. */
+export type PublicVetoScopeDecision =
+  | {
+      readonly kind: 'keep_veto'
+      readonly reason: 'cross_transport_same_path' | 'same_operation' | 'object_id_sighted'
+    }
+  | { readonly kind: 'scoped_out'; readonly witness: PublicVetoWitness }
+  | { readonly kind: 'undecidable'; readonly reason: AbsentRefusalUndecidableReason }
 
 export interface BuildEvidenceFactGraphInput {
   readonly exchanges: readonly RawFactExchangeInput[]
@@ -143,7 +212,7 @@ export interface BuildEvidenceFactGraphInput {
 /** Raw prove-host stamp custody of one exchange (`FactExchange.hostOrderStamp`). */
 export type HostOrderStamp = 'stamped' | 'unstamped' | 'malformed'
 
-export interface FactExchange {
+export interface FactExchange extends SessionEvidenceTags {
   readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly timestampMs: number | null
@@ -182,6 +251,8 @@ export interface FactExchange {
    * (`core/ports/kernel-host-ports.ts`), so a configured `guest` stays a persona.
    */
   readonly canonicalActor: FactActorId | null
+  /** Who host custody attests as the sender: keeps an attested anonymous hop apart from an unattributed one. */
+  readonly attestedActorState: AttestedActorState
   readonly tenant: string | null
   readonly role: string | null
   readonly isAnonymous: boolean

@@ -38,6 +38,7 @@ import {
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { macRun } from './host-counters.mts'
 
 export interface FileLockOptions {
   /** A lock untouched for longer than this is reclaimed even when its holder PID looks alive. */
@@ -74,7 +75,45 @@ const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
 /** `/proc/<pid>/stat` fields after `(comm)` start at field 3 (`state`); `starttime` is field 22. */
 const STAT_STARTTIME_INDEX = 22 - 3
 
-/** One `/proc` read; null when the entry does not exist here (non-Linux, a gone PID). Other errors propagate. */
+/** macOS has no `/proc`: the same two facts come from `sysctl` and `ps`, one process start (about 5 ms) per question. */
+const ON_MAC = process.platform === 'darwin'
+const MAC_BOOT_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** `ps -o lstart=` in the C locale: `Thu Dec 31 09:05:07 2026` (the day is padded with a space). */
+const MAC_LSTART_RE = /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d\d:\d\d:\d\d) (\d{4})$/
+/**
+ * How long a waiter goes by the holder's PID alone before it asks again which process carries that PID
+ * (`pacedHolderAlive`). A `/proc` read costs nothing, so Linux asks at every poll.
+ */
+const HOLDER_RECHECK_MS = ON_MAC ? 100 : 0
+
+/** Facts that cannot change while this process runs; only an answer is kept, so a failed read is asked again. */
+let macBootId: string | null = null
+let macOwnStart: string | null = null
+
+/** A macOS tool's answer, or null (unknown, never "dead") when it cannot be started or fails; ps does for a gone PID. */
+function macAnswer(bin: string, args: readonly string[]): string | null {
+  try {
+    return macRun(bin, args).trim()
+  } catch (err) {
+    void err
+    return null
+  }
+}
+
+/** `kern.bootsessionuuid` in lower case, as `BOOT_ID_SH` (node-boot-identity.mts) prints it. */
+function readMacBootId(): string | null {
+  const id = macAnswer('sysctl', ['-n', 'kern.bootsessionuuid'])?.toLowerCase() ?? ''
+  return MAC_BOOT_ID_RE.test(id) ? id : null
+}
+
+/** `pid`'s start in seconds since the epoch: digits only, as on Linux, so it fits every lock text and file name. */
+function readMacStart(pid: number): string | null {
+  const m = MAC_LSTART_RE.exec(macAnswer('ps', ['-o', 'lstart=', '-p', String(pid)]) ?? '')
+  const ms = m ? Date.parse(`${m[2]} ${m[1]} ${m[4]} ${m[3]} UTC`) : Number.NaN
+  return Number.isFinite(ms) ? String(ms / 1000) : null
+}
+
+/** One `/proc` read; null when the entry does not exist here (a gone PID). Other errors propagate. */
 function readProcText(path: string): string | null {
   try {
     return readFileSync(path, 'utf8')
@@ -85,13 +124,21 @@ function readProcText(path: string): string | null {
   }
 }
 
-/** This boot's `/proc/sys/kernel/random/boot_id`, or null off Linux. */
+/** This boot's id: `/proc/sys/kernel/random/boot_id`, on macOS the boot session's UUID; null when unreadable. */
 export function currentBootId(): string | null {
+  if (ON_MAC) return (macBootId ??= readMacBootId())
   return readProcText(BOOT_ID_PATH)?.trim() || null
 }
 
-/** `pid`'s start time (clock ticks since boot) or null when unreadable. `comm` may hold spaces / parens. */
+/**
+ * `pid`'s start time as digits, or null when unreadable: clock ticks since boot on Linux, whole seconds since the epoch
+ * on macOS (`ps` shows no finer time, so there a PID reused within the same second reads as the same process). Only this
+ * process's own answer is remembered: any other PID may name another process by the next call.
+ */
 export function pidStartTime(pid: number): string | null {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  if (ON_MAC) return pid === process.pid ? (macOwnStart ??= readMacStart(pid)) : readMacStart(pid)
+  // `comm` may hold spaces / parens: the fields start after its last `)`.
   const stat = readProcText(`/proc/${pid}/stat`)
   if (stat === null) return null
   const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[STAT_STARTTIME_INDEX]
@@ -118,8 +165,26 @@ function holderAlive(pid: number, host: string, bootId: string, pidStart: string
   if (host !== HOST) return true
   const boot = currentBootId()
   if (bootId !== '' && boot !== null && bootId !== boot) return false
+  if (pidStart === '') return true
   const start = pidStartTime(pid)
-  return pidStart === '' || start === null || pidStart === start
+  return start === null || pidStart === start
+}
+
+/**
+ * `holderAlive` for one wait loop, which polls as often as every millisecond. For `HOLDER_RECHECK_MS` after a holder was
+ * found alive only its PID is probed: a PID that is gone is seen at once, one that was reused meanwhile at the next full
+ * question. So an old answer can only make the waiter wait that much longer; "dead" is always a fresh answer.
+ */
+function pacedHolderAlive(): typeof holderAlive {
+  let found: { readonly holder: string; readonly at: number } | null = null
+  return (pid, host, bootId, pidStart) => {
+    const holder = [pid, host, bootId, pidStart].join('\t')
+    const at = performance.now()
+    if (found?.holder === holder && at - found.at < HOLDER_RECHECK_MS) return pidSignalable(pid)
+    const alive = holderAlive(pid, host, bootId, pidStart)
+    found = alive ? { holder, at } : null
+    return alive
+  }
 }
 
 /**
@@ -184,12 +249,10 @@ export function createLockFile(lock: string, text: string): boolean {
  * A reclaim guard (`host\tpid\tnonce\tbootId\tpidStart`) is dead only when its holder ran on this host and is proven
  * gone (`holderAlive`: PID gone, another boot, a reused PID). A legacy 3-field guard keeps the PID probe alone.
  */
-function guardHolderDead(view: LockFileView): boolean {
+function guardHolderDead(view: LockFileView, alive = holderAlive): boolean {
   const [host, pidText, , bootId = '', pidStart = ''] = view.text.split('\t')
   const pid = Number(pidText)
-  return (
-    host === HOST && Number.isInteger(pid) && pid > 0 && !holderAlive(pid, host, bootId, pidStart)
-  )
+  return host === HOST && Number.isInteger(pid) && pid > 0 && !alive(pid, host, bootId, pidStart)
 }
 
 /** How long a reclaim-guard wait may last: until the protected lock's wait deadline, or while the holder lives. */
@@ -205,11 +268,13 @@ const WHILE_HOLDER_ALIVE: GuardWait = { kind: 'while_holder_alive' }
 /** Run `fn` while holding `<lock>.reclaim`, the guard every removal/replacement of `lock` is serialized through. */
 function withReclaimGuard<T>(lock: string, fn: () => T, wait: GuardWait): Guarded<T> {
   const guard = `${lock}.reclaim`
-  while (!createLockFile(guard, guardText())) {
+  const mine = guardText()
+  const alive = pacedHolderAlive()
+  while (!createLockFile(guard, mine)) {
     const held = readLockFile(guard)
     if (held === null) continue
-    if (guardHolderDead(held)) {
-      if (removeWithin(guard, guardHolderDead, wait).kind === 'guard_busy')
+    if (guardHolderDead(held, alive)) {
+      if (removeWithin(guard, cur => guardHolderDead(cur), wait).kind === 'guard_busy')
         return { kind: 'guard_busy' }
       continue
     }
@@ -280,10 +345,10 @@ export function replaceLockIf(
  * than `staleMs`. A legacy `pid:nonce` lock keeps the PID probe alone; an empty lock left by a pre-link writer between
  * create and token write is judged by mtime only.
  */
-function staleTokenLock(cur: LockFileView, staleMs: number): boolean {
+function staleTokenLock(cur: LockFileView, staleMs: number, alive = holderAlive): boolean {
   const [pidText = '', , host = HOST, bootId = '', pidStart = ''] = cur.text.split(':')
   const holder = Number.parseInt(pidText, 10)
-  const deadHolder = cur.text !== '' && !(holder > 0 && holderAlive(holder, host, bootId, pidStart))
+  const deadHolder = cur.text !== '' && !(holder > 0 && alive(holder, host, bootId, pidStart))
   return deadHolder || Date.now() - cur.mtimeMs > staleMs
 }
 
@@ -298,14 +363,21 @@ function lockSession(path: string, opts: FileLockOptions) {
       code: opts.busyCode,
     })
   const wait: GuardWait = { kind: 'until', deadline }
+  const alive = pacedHolderAlive()
   return {
     /** `true` once the lock is ours; `false` means sleep `retryMs` and try again. Throws `busyCode` past the deadline. */
     tryAcquire(): boolean {
       for (;;) {
         if (createLockFile(lock, token)) return true
-        const reclaimed = removeWithin(lock, cur => staleTokenLock(cur, opts.staleMs), wait)
-        if (reclaimed.kind === 'guard_busy') throw busy('reclaim guard')
-        if (reclaimed.value !== null) continue
+        const stale = (cur: LockFileView) => staleTokenLock(cur, opts.staleMs)
+        // The guard is only for a removal: a contender that took it to look at a live lock would make its owner's
+        // release find the guard busy and, on a small budget, leave the lock behind.
+        const held = readLockFile(lock)
+        if (held !== null && staleTokenLock(held, opts.staleMs, alive)) {
+          const reclaimed = removeWithin(lock, stale, wait)
+          if (reclaimed.kind === 'guard_busy') throw busy('reclaim guard')
+          if (reclaimed.value !== null) continue
+        }
         if (Date.now() > deadline) throw busy('lock')
         return false
       }

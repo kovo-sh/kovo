@@ -62,10 +62,10 @@ export function extractActionsFromContent(
 /** Canonical `LLM_COUNTERS` / `LLM_FINISH_COUNTERS` deltas of ONE driver turn (provider attempts + driver retries / failovers). */
 export type LlmTurnCounters = Readonly<Record<string, number>>
 
-/** Driver -> turn-source channel: a turn's counters keyed by its outcome object (served / refused actions, or the throw). */
+/** Driver -> turn-source channel: a turn's counters keyed by its outcome object (its result, or what it threw). */
 const TURN_LLM_COUNTERS = new WeakMap<object, LlmTurnCounters>()
 
-/** Turn-source side: the canonical LLM counter deltas of the turn that produced `outcome` (its actions or its error). */
+/** Turn-source side: the canonical LLM counter deltas of the turn that produced `outcome` (its result or its error). */
 export function readTurnLlmCounters(outcome: unknown): LlmTurnCounters | undefined {
   return typeof outcome === 'object' && outcome !== null
     ? TURN_LLM_COUNTERS.get(outcome)
@@ -103,8 +103,10 @@ export function createLlmTurnTally(): LlmTurnTally {
       bump(c.inputTokens, e.inputTokens ?? 0)
       bump(c.cachedInputTokens, e.cachedInputTokens ?? 0)
       bump(c.outputTokens, e.outputTokens ?? 0)
+      bump(c.reasoningTokens, e.reasoningTokens ?? 0)
       bump(c.http429, typeof e.http429 === 'number' ? e.http429 : e.http429 ? 1 : 0)
       bump(c.retryWaitMs, Math.round(e.retryWaitMs ?? 0))
+      bump(c.permitWaitMs, e.permitWaitMs ?? 0)
       if (e.retried) bump(c.retries, Math.max(1, e.retryCount ?? 0))
       if (e.refused) bump(c.refusals)
       if (e.empty) bump(c.emptyResponses)

@@ -5,7 +5,8 @@
  * persona's attested tenant / role), the host-ledger `victimCanary` mint at the claimed field and the anonymous replay of the contract
  * violation (the kernel's public-data veto), which the host records before this builder runs
  * ({@link fieldScopeAnonProbeOf}, `preparations/field-scope-rls.ts`). The script names the `baseline` (privileged canonical
- * read; `kovo.prove`'s `control` names the same arm) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`); the kernel itself derives every `p_low`
+ * read; `kovo.prove`'s `control` names the same arm) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`; an
+ * omitted `fieldPath` is the sole field the privileged read alone pins, {@link canaryPinnedFieldsOf}); the kernel itself derives every `p_low`
  * canonical-read mask from the transcript and binds `objectId` through the privileged read's own `c` at
  * `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.
  *
@@ -17,15 +18,13 @@
  * settles on its own judge (`../disclosure-settlement.ts`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.ts'
-import type { BoundKernel } from '../../../../kernel/index.ts'
 import type {
   MembershipArms,
   MembershipPair,
 } from '../../../../kernel/support/field-scope-membership.ts'
 import { leafVisitor, walkJsonBounded } from '../../../../kernel/support/bounded-json-walk.ts'
-import { boundedContains } from '../../../../kernel/support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../../../kernel/support/bounded-contains.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import type {
@@ -33,6 +32,7 @@ import type {
   ProjectorSettlementContext,
   TranscriptRound,
 } from '../../oracle-module-contract.ts'
+import { deriveSingleLeafClaim, jsonDocumentLeaves } from '../../prove-claim-derivation.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
@@ -59,13 +59,17 @@ import {
 } from '../../prove-terminal-evidence.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { type FieldScopeClaimGapFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
+import { withSettledProbe } from '../../prove-receipt-probe.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { roundMembershipDecoys } from '../../prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from '../../oracle-spec-registry.ts'
+import {
+  captureFieldScopeSnapshot,
+  fieldScopeKernelInputOf,
+  type KisFieldScopeInput,
+} from '../../../replay/kis-field-scope-capsule.ts'
 import { settlePreparedDisclosure, type PreparedDisclosure } from '../disclosure-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
-
-type FieldScopeInput = Parameters<BoundKernel['evaluateFieldScopeRls']>[0]
 
 /**
  * A round's reading before the kernel: already settled (a host gap), or armed on the exchange whose anonymous replay
@@ -94,14 +98,30 @@ function settleFieldScope(ctx: ProjectorSettlementContext): RoundExecutionResult
   return round.kind === 'settled' ? round.result : round.judge()
 }
 
-/** The kernel's verdict on the round's sealed fact graph and claim (no KIS codec: accounted for by the round's probe). */
-function judgeFieldScope(core: ProveHostCore, state: RoundState, input: FieldScopeInput) {
-  const probe = roundProbeOf(state)
+/**
+ * The kernel's verdict on the round's facts and claim, captured whichever way it went under the exchange that verdict is
+ * attributed to: a confirmation's is the arm the kernel judged (`witness`, stamped on its receipt), a rejection's the
+ * round's probe.
+ */
+function judgeFieldScope(
+  core: ProveHostCore,
+  state: RoundState,
+  round: KisFieldScopeInput,
+  witness: RecordedProveExchange,
+) {
+  const probeOf = (confirmed: boolean): RecordedProveExchange =>
+    confirmed ? witness : (roundProbeOf(state) ?? witness)
   return judgeKernelWithKis(core, {
     family: ORACLE,
-    evaluate: () => core.kernel.evaluateFieldScopeRls(input),
+    evaluate: () => core.kernel.evaluateFieldScopeRls(fieldScopeKernelInputOf(round)),
     veto: () => null,
-    capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: snapshots =>
+        snapshots.onProjectorSettled(
+          captureFieldScopeSnapshot(round, verdict, probeOf(verdict.confirmed).exchangeId),
+        ),
+    }),
   }).verdict
 }
 
@@ -192,16 +212,65 @@ type FieldScopeClaimParams =
   | { readonly kind: 'gap'; readonly hint: string }
 
 const CLAIM_SPELLING =
-  "kovo.prove({ params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: the setup thunk's value) or " +
+  "kovo.probe(fn, { params: id => ({ objectId: id, fieldPath: '<field>' }) }) (id: kovo.setup's value) or " +
   `--args '{"objectId":"<id>","fieldPath":"<field>"}'`
 
-function claimParamsOf(args: Readonly<Record<string, unknown>>): FieldScopeClaimParams {
+/** True iff `node` is a record that directly carries `objectId` as a value. */
+function namesObject(node: unknown, objectId: string): node is Readonly<Record<string, unknown>> {
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return false
+  const id = objectId.trim()
+  return Object.values(node).some(
+    v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id,
+  )
+}
+
+/**
+ * The fields an omitted `fieldPath` may mean, read off the privileged `baseline` body alone (the probe is never
+ * consulted: the field it leaked would then pick its own claim). One leaf must show an owner canary; its candidates are
+ * its spellings below each record that names the object. Several canary leaves are all returned, so the claim is refused.
+ */
+function canaryPinnedFieldsOf(
+  baseline: RecordedProveExchange,
+  objectId: ObjectId,
+  owned: readonly HostCanaryMint[],
+): readonly (readonly string[])[] {
+  const pinned = [...jsonDocumentLeaves(baseline.responseJson)]
+    .filter(({ value }) => owned.some(m => boundedContains(String(value), m.value)))
+    .map(leaf => leaf.path())
+  const [path, ...others] = pinned
+  if (path === undefined || others.length > 0) return pinned.map(p => p.map(String))
+  const fields: (readonly string[])[] = []
+  let at: unknown = baseline.responseJson
+  for (const [depth, step] of path.entries()) {
+    if (namesObject(at, objectId)) {
+      const below = path.slice(depth).filter(s => typeof s === 'string')
+      // An array hop has no spelling in a dotted path.
+      if (below.length === path.length - depth) fields.push(below)
+    }
+    at = (at as Readonly<Record<string | number, unknown>>)[step]
+  }
+  return fields
+}
+
+function claimParamsOf(
+  args: Readonly<Record<string, unknown>>,
+  baseline: RecordedProveExchange,
+  owned: readonly HostCanaryMint[],
+): FieldScopeClaimParams {
   const gapOf = (hint: string): FieldScopeClaimParams => ({ kind: 'gap', hint })
   const object = objectIdOf(args['objectId'])
   if (object.kind === 'absent') return gapOf(`Name the object: ${CLAIM_SPELLING}.`)
   if (object.kind === 'unusable')
     return gapOf(`objectId ${unusableIdText(object.got)}: ${CLAIM_SPELLING}.`)
-  const field = dottedFieldPathOf(args['fieldPath'])
+  const claimed = deriveSingleLeafClaim<unknown>(
+    args['fieldPath'] ?? undefined,
+    canaryPinnedFieldsOf(baseline, object.id, owned),
+  )
+  if (claimed.kind === 'ambiguous')
+    return gapOf(
+      `The baseline read shows an owner canary at ${claimed.count} fields. Name the masked field: ${CLAIM_SPELLING}.`,
+    )
+  const field = dottedFieldPathOf(claimed.kind === 'missing' ? undefined : claimed.value)
   switch (field.kind) {
     case 'path':
       return { kind: 'claim', objectId: object.id, fieldPath: field.dotted }
@@ -288,19 +357,16 @@ function membershipRoundOf(
     { ...decoys[1]!.pair, objectId: objectIds[1] },
   ]
   const judge = (): RoundExecutionResult => {
-    const graph = buildEvidenceFactGraph({
+    const round = {
       exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
       mintedCanaries: [m1, m2].map((mint, i) => ({
         ...mint,
         tenant: mint.persona ? personaInfoOf(core, mint.persona).tenant : null,
         objectId: objectIds[i]!,
       })),
-    })
-    const verdict = judgeFieldScope(core, state, {
-      graph,
       claim: {
         witness: {
-          kind: 'membership',
+          kind: 'membership' as const,
           pairs,
           arms: {
             b0: b0.exchangeId,
@@ -312,7 +378,8 @@ function membershipRoundOf(
           },
         },
       },
-    })
+    }
+    const verdict = judgeFieldScope(core, state, round, t1)
     const resolvedPath = normalizePathTemplate(t1.path)
     if (!verdict.confirmed)
       return rejectedSettlement(
@@ -321,7 +388,7 @@ function membershipRoundOf(
         verdict.reason,
         ORACLE,
       )
-    return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+    const settledRound = confirmedSettlement(verdict, resolvedPath, 'confirmed', {
       oracle: verdict.oracleId,
       mechanism: verdict.mechanism,
       vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
@@ -332,6 +399,7 @@ function membershipRoundOf(
         ...[b0, t1, f1, f2, t2, b1].map(ex => ex.exchangeId),
       ],
     })
+    return withSettledProbe(settledRound, t1.exchangeId)
   }
   return { kind: 'armed', anonProbe: t1, judge }
 }
@@ -371,16 +439,12 @@ type OwnerCanarySelection =
  * walk could not see the whole body). The kernel re-proves the record's identity on its own primary-id keys.
  */
 function claimedFieldTexts(body: unknown, objectId: string, fieldPath: string): readonly string[] {
-  const id = objectId.trim()
   const texts: string[] = []
   const walked = walkJsonBounded(
     body,
     leafVisitor(() => undefined, {
       onObjectEnd: record => {
-        const names = Object.values(record).some(
-          v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id,
-        )
-        if (!names) return
+        if (!namesObject(record, objectId)) return
         const value = fieldPath
           .split('.')
           .reduce<unknown>(
@@ -448,9 +512,9 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         gap(
           pathTemplate,
           'missing_witness_role',
-          `Record p_priv's canonical read as the baseline arm (the control of kovo.prove; ${ORACLE_DOC} shows the ` +
-            "runnable round) and mark p_low's alternate op as the probe: await kovo.prove({ probe: () => low.fetch(altUrl, init), " +
-            'control: () => owner.fetch(docUrl) })',
+          `Record p_priv's canonical read as the baseline arm (${ORACLE_DOC} shows the runnable round) and mark ` +
+            "p_low's alternate op as the probe: await kovo.control(() => owner.fetch(docUrl)); " +
+            'await kovo.probe(() => low.fetch(altUrl, init))',
         ),
         roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
           baseline: priv,
@@ -460,13 +524,13 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
     )
   // A binary body's every rejection below carries the `resource_scoped_rbac` pivot (no JSON field to mask).
   const binary = binaryClaimGapOf(state.exchanges, priv, probe)
-  const claim = claimParamsOf(effectiveProveArgs(state.bindings))
+  // Owner mints only: one the acting principal sent is never the owner's.
+  const owned = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
+  const claim = claimParamsOf(effectiveProveArgs(state.bindings), priv, owned)
   if (claim.kind === 'gap')
     return settled(
       withRejectFacts(gap(pathTemplate, 'missing_field_scope_claim', claim.hint), binary),
     )
-  // Owner mints only: one the acting principal sent is never the owner's.
-  const owned = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
   const selection = ownerCanaryOf(owned, priv, claim)
   if (selection.kind !== 'bound')
     return settled(
@@ -475,8 +539,8 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
           pathTemplate,
           'missing_victim_canary',
           `${ownerCanaryGapText(selection)} Mint exactly one owner canary into that field in the owner's setup write: ` +
-            "await kovo.prove({ setup: () => owner.fetch(url, { method: 'POST', json: { field: kovo.mint('victimCanary') } }), " +
-            'probe: () => low.fetch(altUrl, init) })',
+            "await kovo.setup(() => owner.fetch(url, { method: 'POST', json: { field: kovo.mint('victimCanary') } })); " +
+            'await kovo.probe(() => low.fetch(altUrl, init))',
         ),
         binary,
       ),
@@ -484,7 +548,7 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
   const { mint } = selection
 
   const judge = (): RoundExecutionResult => {
-    const graph = buildEvidenceFactGraph({
+    const round = {
       exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
       mintedCanaries: [
         {
@@ -493,9 +557,6 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
           objectId: claim.objectId,
         },
       ],
-    })
-    const verdict = judgeFieldScope(core, state, {
-      graph,
       claim: {
         canary: mint.value,
         objectId: claim.objectId,
@@ -503,7 +564,8 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         privilegedExchangeId: priv.exchangeId,
         witnessExchangeId: probe.exchangeId,
       },
-    })
+    }
+    const verdict = judgeFieldScope(core, state, round, probe)
     const resolvedPath = normalizePathTemplate(probe.path)
     if (!verdict.confirmed)
       return withRejectFacts(

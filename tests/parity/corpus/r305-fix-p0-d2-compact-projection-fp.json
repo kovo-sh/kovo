@@ -5,10 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask, P0 023c0830a9): the member read is a compact projection of the same record that keeps the id and one shared data member (title) but drops another privileged data member (taxId) alongside the withheld internalNote. A whole-view projection is not a field-level mask, so the premise must reject with field_mask_not_field_level. Sibling c32Pins cover a null-valued F beside the same dropped member and a non-boolean per-viewer sibling value (taxId rendered differently). The paired tp twin keeps every privileged member, differs only in the boolean editable role flag, withholds internalNote from the member, and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

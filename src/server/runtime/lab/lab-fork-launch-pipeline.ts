@@ -3,41 +3,51 @@
  * `lab-fork-coordinator.ts`), and the teardown of whatever it built.
  *
  *   - Stages ({@link runLaunchPipeline}): once the fork is admitted, everything that needs nothing of the others runs side
- *     by side: the run's ingress, the fork's bridge with its database servers, its own copy of a SQLite `S_0` and its own
- *     copy of every app mount. A failed one is thrown only once all of them settled, so no teardown races a copy. Then the
- *     live stack is admitted again, right before `docker run`.
+ *     by side: the run's ingress, the fork's bridges with its database servers and siblings, and its own one copy of
+ *     everything the app and its siblings mount, SQLite files included. A failed one is thrown only once all of them
+ *     settled, so no teardown races a copy. Then the live stack is admitted again, right before `docker run`.
+ *   - Databases ({@link forkSqlOf}): the app keeps its env, and finds each database where its live container did. The host
+ *     reads each in the clone of the container that held it.
  *   - Timing: each stage publishes one `lab.fork.phase_ms` record; stages that ran side by side overlap. The launch's end
  *     publishes them all again as one `lab.fork.launch_settled` record, whether it worked or not.
  *   - Teardown ({@link reapForkBuild}) works from the {@link ForkBuild} alone: the app container goes first, and only once
  *     it is gone what it depends on.
  */
-import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import { independentBootOf } from '../../core/ports/fork-entropy.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
+import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
+import { createLabDbExecutor } from './db-plant-read-session.ts'
+import { waitForForkHealthOrExit, type AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
+import { bindForkColdRestart } from './lab-fork-cold-restart.ts'
+import { bindColdDockerWitness } from './lab-fork-cold-witness.ts'
+import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
 import {
-  cloneAttachForkVolume,
-  waitForForkHealthOrExit,
-  type AttachForkVolumeClone,
-  type AttachForkVolumeMount,
-  type StagedForkMount,
-} from './lab-attach-fork-launch.ts'
-import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
-import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
-import { relayImageOf, startForkIsolation, stopForkIsolation } from './lab-fork-cloned-server.ts'
-import type { ClonedServerS0, ForkIsolation, ForkLedger } from './lab-fork-cloned-server.ts'
+  forkVolumeIo,
+  relayImageOf,
+  startForkIsolation,
+  stopForkIsolation,
+} from './lab-fork-cloned-server.ts'
+import type { ForkIo, ForkIsolation, ForkLedger } from './lab-fork-cloned-server.ts'
 import type {
-  ForkDbStaging,
+  BoundForkSql,
+  ForkDbExecutor,
   ForkTarget,
-  LabForkBackend,
   LabForkCoordinatorDeps,
   LaunchedForkUniverse,
 } from './lab-fork-coordinator.ts'
-import { pgClonedServerLaunch } from './lab-fork-db-env.ts'
-import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
+import { rebindForkSql } from './lab-fork-db-rebind.ts'
 import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
-import { forkBoundExecutor, readForkVitality } from './lab-fork-lifetime.ts'
-import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
+import { bindForkStatementJournals } from './lab-fork-journal-binding.ts'
+import { readForkVitality } from './lab-fork-lifetime.ts'
+import { attestForkOobPeers } from './lab-fork-oob-peers.ts'
+import { cloneStackSources } from './lab-fork-opaque-clone.ts'
+import { runOnBridges } from './lab-fork-pg-bridge.ts'
 import { admitIsolatedFork, readmitIsolatedFork } from './lab-fork-pg-route.ts'
 import type { IsolatedForkInput } from './lab-fork-pg-route.ts'
 import type {
@@ -46,42 +56,32 @@ import type {
   PoolLaunchOutcome,
 } from './lab-fork-pool-types.ts'
 import {
+  appOwnMounts,
   forkFsSentinelOf,
   mintForkSentinelWriteDir,
   removeForkSentinelWriteDir,
 } from './lab-fork-shared-mounts.ts'
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
-import type { FrozenSqliteS0 } from './lab-fork-sqlite-s0.ts'
-import { settleForkSteps } from './lab-fork-volume-clone.ts'
-import { CLEAN_S0_HEAP } from './lab-fork-warm-pod.ts'
-import { openForkWarmReset } from './lab-fork-warm-reset.ts'
-import type { ForkResetStores } from './lab-fork-warm-reset.ts'
-import { readForkWriteSurface } from './lab-fork-write-surface.ts'
-import type { ForkMountOwner } from './lab-fork-write-surface.ts'
-import { labDataVolumeName } from './lab-proxy-container-args.ts'
-import type { LabUniverseMembers } from './lab-runner-types.ts'
+import { reapForkClones, settleCloneSteps } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
+import { backendOf } from './lab-fork-run-s0.ts'
+import type { RunS0 } from './lab-fork-run-s0.ts'
+import type { LiveContainerId } from './lab-fork-stack-closure.ts'
+import type { ForkSqlState, LabForkBackend } from './lab-s0-universe.ts'
 import { checkoutFaultOf, forkRefusal } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-
-/** One fork's DB: its own copy of the frozen SQLite file, or whole clones of every frozen live server. */
-export type ForkDb =
-  | { readonly kind: 'sqlite'; readonly s0: FrozenSqliteS0; readonly staging: ForkDbStaging }
-  | {
-      readonly kind: 'cloned_server'
-      readonly live: LabUniverseMembers
-      readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
-    }
+import { attestCleanS0Heap } from './vm/vm-clone-gates.ts'
 
 /** Everything one launch created so far; its teardown works from this alone. */
 export interface ForkBuild {
   readonly runId: string
-  readonly db: ForkDb
+  readonly s0: RunS0
   readonly containerName: string
   /** Whether the app container is claimed and may exist. */
   claimed: boolean
   /** The bridge, cloned servers, sinkhole and bridged endpoints. */
   readonly ledger: ForkLedger
-  /** Every per-fork copy of the primary's volumes and binds, named before it exists. */
+  /** Every per-fork copy of what the stack mounts, named before it exists. */
   readonly clones: AttachForkVolumeClone[]
   sentinelDir: ForkSentinelWriteDir | null
 }
@@ -96,7 +96,6 @@ export interface ForkLaunch {
   readonly signal: AbortSignal
   /** What every admission of this fork reads. */
   readonly admission: IsolatedForkInput
-  readonly mountCache: LabForkMountCache
   /** The proxy that serves the run's `fork.sock`. */
   openIngress(signal: AbortSignal): Promise<ForkIngressBinding>
   /** Measure the healthy fork's `containers` while it lives. */
@@ -107,7 +106,6 @@ export type ForkPhase =
   | 'admit'
   | 'ingress'
   | 'isolation'
-  | 'db_copy'
   | 'mounts'
   | 'readmit'
   | 'app_boot'
@@ -139,8 +137,8 @@ export interface ForkLaunchSettled {
 
 export const FORK_LAUNCH_SETTLED = 'lab.fork.launch_settled'
 const launchSettled = channel(FORK_LAUNCH_SETTLED)
-/** One message per fork copy made of a run's SQLite `S_0`: `{ runId, forkId, from }`. */
-const sqliteS0Cloned = channel('lab.fork.sqlite_s0_cloned')
+/** One message per fork whose databases are named: `{ by, runId, forkId, observers, gaps }`. */
+const dbRebound = channel('lab.fork.db_rebound')
 
 /** A teardown is never aborted: each engine call it makes is bounded by the engine runner. */
 const TEARDOWN_SIGNAL = new AbortController().signal
@@ -165,36 +163,26 @@ function phaseClock(runId: string, forkId: string) {
   return { timed, phases, elapsedMs: () => performance.now() - launchedAt }
 }
 
-/** The env a fork launches with, the connections of its own databases, and how they mount and reset. */
-interface BoundForkDb {
-  readonly rewrite: LabForkDbEnvLaunch
-  readonly connections: LabUniverseMembers
-  readonly volume: AttachForkVolumeMount
-  readonly staged: StagedForkMount
-  readonly stores: ForkResetStores
-}
-
-const backendOf = (db: ForkDb): LabForkBackend =>
-  db.kind === 'sqlite' ? 'sqlite_s0' : 'cloned_server'
-
 export async function runLaunchPipeline(
   deps: LabForkCoordinatorDeps,
   launch: ForkLaunch,
-): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
+): Promise<Result<PoolLaunchOutcome<LaunchedForkUniverse>, VolumeCloneFault>> {
   const { mode, forkId, build, signal } = launch
   const { runId } = build
   const { timed, phases, elapsedMs } = phaseClock(runId, forkId)
   const settled = (outcome: ForkLaunchSettled['outcome']): void => {
     const end = { outcome, launchMs: elapsedMs(), phases }
-    const record: ForkLaunchSettled = { runId, forkId, mode, backend: backendOf(build.db), ...end }
+    const record: ForkLaunchSettled = { runId, forkId, mode, backend: backendOf(build.s0), ...end }
     launchSettled.publish(record)
   }
+  const unfinished = () => (signal.aborted ? 'aborted' : 'failed')
   try {
     const out = await runLaunchStages(deps, launch, timed)
-    settled(out.kind === 'launched' ? 'launched' : 'refused')
+    if (isErr(out)) settled(unfinished())
+    else settled(out.value.kind === 'launched' ? 'launched' : 'refused')
     return out
   } catch (error) {
-    settled(signal.aborted ? 'aborted' : 'failed')
+    settled(unfinished())
     throw error
   }
 }
@@ -203,167 +191,166 @@ async function runLaunchStages(
   deps: LabForkCoordinatorDeps,
   launch: ForkLaunch,
   timed: TimedStage,
-): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
-  const { target, forkId, build, lifetime, signal } = launch
-  const { runId, db, containerName, ledger, clones } = build
-  const { docker, exec, supervisor } = deps
+): Promise<Result<PoolLaunchOutcome<LaunchedForkUniverse>, VolumeCloneFault>> {
+  const { mode, target, forkId, build, lifetime, signal } = launch
+  const { runId, s0, containerName, ledger, clones } = build
+  const { supervisor, pod } = deps
+  const { docker } = pod
   const { primary, originBase, internalPort: port, healthPath, healthTimeoutMs } = target
 
   const admission = await timed('admit', () => admitIsolatedFork(deps, launch.admission))
   if (admission.kind === 'unavailable')
-    return forkRefusal(checkoutFaultOf(admission.reason), admission.detail)
+    return ok(forkRefusal(checkoutFaultOf(admission.reason), admission.detail))
   const { peers } = admission
   const readmit = (s: AbortSignal) =>
     readmitIsolatedFork(deps, { ...launch.admission, signal: s }, peers)
 
   const sentinel = mintForkSentinelWriteDir(deps.fsSentinelFor(runId), target.mounts)
   build.sentinelDir = sentinel.kind === 'private_write_dir' ? sentinel : null
-  const app = {
-    runId,
-    primary,
-    mounts: launch.admission.primaryMounts,
-    forkUser: target.forkUser,
-    bindImage: relayImageOf(deps.relayImage),
-    mountCache: launch.mountCache,
-  }
+  const helperImage = relayImageOf(deps.relayImage)
+  const stack = { runId, sources: s0.sources, helperImage }
+  const copied = timed('mounts', () => cloneStackSources(forkVolumeIo(deps), stack, clones, signal))
   const isolated = {
-    ...{ runId, peers, resolver: target.resolver, signal },
-    servers: db.kind === 'cloned_server' ? db.servers : [],
+    ...{ runId, peers, resolver: target.resolver, signal, sources: copied },
+    ...{ appNetworks: s0.appNetworks, siblings: s0.siblings, helperImage, env: runtimeConfigEnv() },
+    servers: s0.servers,
     readyTimeoutMs: healthTimeoutMs,
   }
-  const [binding, isolation, sqlite, ownMounts] = await settleForkSteps(
+  const started = await settleCloneSteps(
     [
-      timed('ingress', () => launch.openIngress(signal)),
+      timed('ingress', async () => ok(await launch.openIngress(signal))),
       timed('isolation', () => startForkIsolation(deps, isolated, ledger)),
-      db.kind === 'sqlite'
-        ? timed('db_copy', () => copySqliteS0(deps, launch, db))
-        : Promise.resolve(null),
-      timed('mounts', () => cloneForkAppMounts(deps, app, clones, signal)),
+      copied,
     ],
     `lab fork ${forkId} launch`,
     signal,
   )
-  const bound = sqlite ?? bindClonedServers(target, db, isolation)
-  const { rewrite, connections, volume, staged, stores } = bound
+  if (isErr(started)) return started
+  const [binding, isolation, sources] = started.value
+  const ownMounts = appOwnMounts(launch.admission.primaryMounts, s0.app, sources)
   const { sentinelDir } = build
   const argv = target.runArgs({
-    ...{ runId, containerName, rewrite, isolation, volume, staged },
+    ...{ runId, containerName, isolation, forkUser: s0.app.user, rootfs: s0.app.rootfs },
     ownMounts: [...ownMounts, ...(sentinelDir?.own ?? [])],
     addedMounts: sentinelDir?.added ?? [],
+    droppedMounts: [],
     owner: supervisor.ownerExtraLabels(),
   })
   assertSandboxRuleArgv(argv, 'lab')
   const readmission = await timed('readmit', () => readmit(signal))
-  if (readmission.kind === 'unavailable') return readmission
+  if (readmission.kind === 'unavailable') return ok(readmission)
   supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
   build.claimed = true
-  await timed('app_boot', () => docker(argv, signal))
+  const whole = await timed('app_boot', async () => {
+    await runOnBridges(docker, argv, { name: containerName, further: isolation.appBridges }, signal)
+    return isolation.joinPrimary(containerName)
+  })
   const exposed = {
     ...{ runId, forkId, container: containerName, forkNetwork: isolation.network },
-    ...{ peers, binding, port, originBase, signal },
+    ...{ peers, bridges: isolation.bridges, binding, port, originBase, signal },
   }
   const { origin } = await timed('expose', () => exposeFork(deps, exposed, ledger, lifetime))
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
-  const own = [containerName, ...isolation.clones.map(c => c.container)]
-  const writeSurface = await timed('attest', async () => {
-    const clonedTargets = [
-      ...(volume.kind === 'clone' ? [volume.live.dataDir] : []),
-      ...ownMounts.map(m => m.live.target),
-    ]
-    const owners: ForkMountOwner[] = [
-      ...clonedTargets.map(clone => ({ kind: 'app_volume_clone', target: clone }) as const),
-      ...stagedTargetOf(staged).map(db => ({ kind: 'host_staged_db', target: db }) as const),
-    ]
-    if (sentinelDir !== null) owners.push({ kind: 'host_sentinel', target: sentinelDir.writeDir })
-    const launched = { container: containerName, launchArgv: argv, owners }
-    const surface = await readForkWriteSurface(docker, launched, signal)
+  const own = [containerName, ...clonesIn(whole)]
+  const { entropy, oobPeers, coldRestart } = await timed('attest', async () => {
+    const { entropy, containerId } = await readLaunchedForkBoot(pod, containerName, signal)
+    const senders = { mode, peers, containerName, siblings: whole.siblings }
+    const oobPeers = await attestForkOobPeers(pod, senders, signal)
     launch.sampleRss(own)
-    lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
-    return surface
+    const releaseSensors = await deps.watchForkSensors(runId, containerName, signal)
+    const coldRestart = bindForkColdRestart(
+      {
+        ...{ docker, containerId, forkId, isolation, siblings: s0.siblings },
+        ...{ proxyDir: binding.proxyDir, port, health },
+      },
+      lifetime,
+      signal => deps.watchForkSensors(runId, containerId, signal),
+      releaseSensors,
+    )
+    return { entropy, oobPeers, coldRestart }
   })
+  const executor = createLabDbExecutor(runtimeConfigEnv(), lifetime.signal)
+  const witnessed = {
+    ...{ container: containerName, sentinel, image: helperImage },
+    ...{ readyTimeoutMs: healthTimeoutMs, lifetime },
+  }
   const universe: LaunchedForkUniverse = {
-    ...{ forkId, backend: backendOf(db), origin, containerName, connections },
+    ...{ forkId, backend: backendOf(s0), origin, containerName, oobPeers, entropy },
+    coldRestart,
     fsSentinel: forkFsSentinelOf(sentinel),
-    warmReset: openForkWarmReset(forkBoundExecutor(exec, lifetime), stores),
-    ...{ writeSurface, heap: CLEAN_S0_HEAP },
+    heap: attestCleanS0Heap({ kind: 'independent_boot', boot: entropy }),
+    sql: boundSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), () => ({
+      ...executor,
+      endpoint: { kind: 'host' },
+    })),
+    statementJournal: bindForkStatementJournals(journalsOf(whole), executor, lifetime),
+    witness: bindColdDockerWitness(deps, witnessed, ledger),
   }
   // Without its proxy a fork answers nobody, so its proxy counts as part of it.
   const vitality = (s: AbortSignal) => readForkVitality(docker, [...own, binding.proxyContainer], s)
-  return { kind: 'launched', lease: { universe, readmit, vitality, lifetime } }
+  return ok({ kind: 'launched', lease: { universe, readmit, vitality, lifetime } })
 }
 
-/** The fork's own copy of the run's SQLite `S_0`: a clone of its volume, or a host file the fork mounts. */
-async function copySqliteS0(
-  deps: LabForkCoordinatorDeps,
-  { target, forkId, build, signal }: ForkLaunch,
-  { s0, staging }: Extract<ForkDb, { readonly kind: 'sqlite' }>,
-): Promise<BoundForkDb> {
-  const { runId, containerName, clones } = build
-  const cloned = () => sqliteS0Cloned.publish({ runId, forkId, from: s0.copy.kind })
-  switch (staging.kind) {
-    case 'in_place': {
-      if (s0.copy.kind !== 'volume') throw new Error(`lab fork ${forkId}: S_0 is in no volume`)
-      const { rewrite } = staging
-      const { volume: live, liveFile } = rewrite
-      const nonce = randomBytes(4).toString('hex')
-      const into = { ...live, volumeName: labDataVolumeName(runId, 'fork', nonce) }
-      const content = { kind: 'whole' } as const
-      const copy = { runId, imageName: target.image, fromVolume: s0.copy.volume, into, content }
-      await cloneAttachForkVolume(deps, copy, clones, signal)
-      cloned()
-      // The app reads its own clone volume at the live path; the `S_0` file beside it is only what a reset reads.
-      const conn = { engine: 'sqlite', container: containerName, file: liveFile } as const
-      return {
-        rewrite,
-        connections: [conn],
-        volume: { kind: 'clone', live, cloneName: into.volumeName },
-        staged: { kind: 'none' },
-        stores: { kind: 'sqlite', store: { kind: 'in_container', conn, s0File: s0.file } },
-      }
-    }
-    case 'host_staged': {
-      const { mount, connection, store } = await staging.stage(containerName)
-      cloned()
-      return {
-        rewrite: staging.rewrite,
-        connections: [connection],
-        volume: { kind: 'live_mounts' },
-        staged: mount,
-        stores: { kind: 'sqlite', store },
-      }
-    }
-    default:
-      return assertNever(staging)
-  }
+/** The boot of a launched fork's app container, as the host's engine reports it. */
+async function readLaunchedForkBoot(
+  { endpoint, docker }: ForkIo['pod'],
+  container: string,
+  signal: AbortSignal,
+) {
+  if (endpoint.kind !== 'host')
+    throw new Error(
+      `lab fork: ${container} runs on a guest's engine, so its boot is no independent one`,
+    )
+  const argv = ['inspect', '--type', 'container', '--format', LAUNCHED_FORK_FORMAT, container]
+  assertSandboxRuleArgv(argv, 'lab')
+  const [containerId, startedAt] = JSON.parse(await docker(argv, signal)) as unknown[]
+  if (!isFullContainerId(containerId))
+    throw new Error(`lab fork: the engine named no full container ID for ${container}`)
+  const entropy = independentBootOf(
+    { engine: endpoint, containerId, startedAt },
+    'restartable_container',
+  )
+  return { containerId, entropy }
 }
 
-/** The fork's cloned servers, bound in place of the live ones once they answer. */
-function bindClonedServers(target: ForkTarget, db: ForkDb, isolation: ForkIsolation): BoundForkDb {
-  if (db.kind !== 'cloned_server') throw new Error('lab fork: a SQLite fork has no cloned server')
-  const { env, extraEnv, primary: primaryContainer } = target
-  const { live, servers } = db
-  return {
-    ...pgClonedServerLaunch({ env, extraEnv, primaryContainer, live, isolation }),
-    volume: { kind: 'live_mounts' },
-    staged: { kind: 'none' },
-    stores: { kind: 'cloned_servers', servers, isolation },
+export const LAUNCHED_FORK_FORMAT = '[{{json .Id}},{{json .State.StartedAt}}]'
+
+/** The databases of a fork all of whose containers run, each in the one that stands in for its live container. */
+export function forkSqlOf(
+  fork: {
+    readonly runId: string
+    readonly forkId: string
+    readonly s0: Pick<RunS0, 'app' | 'servers' | 'siblings' | 'observers'>
+    readonly containerName: string
+  },
+  { clones, siblings }: Pick<ForkIsolation, 'clones' | 'siblings'>,
+): ForkSqlState {
+  const { runId, forkId, s0, containerName } = fork
+  checkUniverseTupleAligned(s0.servers.length, clones.length)
+  const standIns = new Map<LiveContainerId, string>([[s0.app.id, containerName]])
+  for (const { spec } of s0.servers) {
+    const clone = clones.find(({ live }) => live.container === spec.live.container)
+    if (clone !== undefined) standIns.set(spec.liveId as LiveContainerId, clone.container)
   }
+  for (const { live, container } of siblings) standIns.set(live.id as LiveContainerId, container)
+  const sql = rebindForkSql(s0.observers, standIns)
+  const gaps = sql.kind === 'sql' ? sql.gaps.length : 0
+  dbRebound.publish({ by: 1, runId, forkId, observers: s0.observers.length, gaps })
+  return sql
 }
 
-/** In-container target of a staged SQLite mount. */
-function stagedTargetOf(staged: StagedForkMount): readonly string[] {
-  switch (staged.kind) {
-    case 'none':
-      return []
-    case 'dir':
-      return [ATTACH_SQLITE_FORK_MOUNT]
-    case 'file':
-      return [staged.targetFile]
-    default:
-      return assertNever(staged)
-  }
-}
+/** Every container of an isolation that stands in for a live one. */
+export const clonesIn = ({ clones, siblings }: ForkIsolation): string[] =>
+  [...clones, ...siblings].map(({ container }) => container)
+
+/** The statement journal of every cloned server of an isolation. */
+export const journalsOf = ({ clones }: Pick<ForkIsolation, 'clones'>): ForkStatementJournalSpec[] =>
+  clones.map(({ journal }) => journal)
+
+/** A fork's own databases with the executor that reaches them. */
+export const boundSqlOf = (sql: ForkSqlState, executor: () => ForkDbExecutor): BoundForkSql =>
+  sql.kind === 'none' ? sql : { ...sql, kind: 'bound', dbExecutor: executor() }
 
 // ---- Teardown ----
 
@@ -392,7 +379,7 @@ export async function reapForkBuild(
   label: string,
   build: ForkBuild,
 ): Promise<ForkReapOutcome> {
-  const { runId, containerName, ledger, clones, db } = build
+  const { runId, containerName, ledger, clones } = build
   const { supervisor } = deps
   const held = () => [...heldNames(ledger), ...clones.map(c => c.volume.volumeName)]
   if (build.claimed) {
@@ -416,17 +403,13 @@ export async function reapForkBuild(
     }
   }
   await step(() => stopForkIsolation(deps, ledger))
-  await reapForkClones(deps, runId, clones, step, TEARDOWN_SIGNAL)
+  await reapForkClones(forkVolumeIo(deps), runId, clones, step, TEARDOWN_SIGNAL)
   const { sentinelDir } = build
   if (sentinelDir !== null)
     await step(() => {
       removeForkSentinelWriteDir(sentinelDir)
       build.sentinelDir = null
     })
-  if (db.kind === 'sqlite' && db.staging.kind === 'host_staged') {
-    const { staging } = db
-    await step(() => staging.remove())
-  }
   const remaining = held()
   if (build.sentinelDir !== null) remaining.push(build.sentinelDir.hostDir)
   return remaining.length > 0

@@ -19,17 +19,13 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   createStallCreditedRunTimeHorizon,
   hardStopCappedDeadlineMs,
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  SwarmWorkerPool,
-  type SwarmWorkerReport,
-} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -50,8 +46,12 @@ import {
   noOpenRounds,
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
+import type { SettledWorkerReport } from '../src/server/engine/coding-swarm/root-worker-events.ts'
+import { nextReports } from './helpers/worker-events.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const DRAIN_MS = 8_000
 const T0 = 1_700_000_000_000
@@ -71,6 +71,8 @@ function simulateCliRun(
   timeoutSec: number,
   hardStop: RunHardStop,
   drainMs: number,
+  /** Teardown, graph build and repo pin between the engine's end and the pass's `started`. */
+  closeGapMs = 0,
 ): CliOutcome & { effectiveDeadlineMs: number } {
   const engineDurationMs = timeoutSec * 1000 // the CLI hands the whole timeout through
   const setupMs = 5_000
@@ -96,14 +98,15 @@ function simulateCliRun(
   const effectiveDeadlineMs = horizon.deadlineMs
   const completedAt = effectiveDeadlineMs + drainMs
   const judgedWallMs = 30_000
-  const judgedEndAt = completedAt + judgedWallMs / 2
+  const startedAt = completedAt + closeGapMs
+  const judgedEndAt = startedAt + judgedWallMs / 2
   const events = [
     { id: 1, kind: 'v9.option7.completed', detail: {}, createdAt: completedAt },
     {
       id: 2,
       kind: TIER2_JUDGED_EVENT.started,
-      detail: { deadlineMs: completedAt + judgedWallMs },
-      createdAt: completedAt,
+      detail: { deadlineMs: startedAt + judgedWallMs },
+      createdAt: startedAt,
     },
     { id: 3, kind: TIER2_JUDGED_EVENT.settled, detail: {}, createdAt: judgedEndAt },
   ]
@@ -147,6 +150,18 @@ describe('(a) drain reserve inside the CLI hard stop', () => {
         hardStop.hardStopMs - reserveMs,
         'credited to the ceiling, the deadline keeps exactly one reserve',
       )
+      assert.deepEqual(
+        { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
+        { status: 'complete', exitCode: 0, persistedCompleted: true },
+      )
+    })
+  }
+
+  for (const closeGapMs of [20_000, 57_000]) {
+    it(`a ${closeGapMs / 1000}s close before Tier 2 starts outlasts the reserve and still exits 0`, () => {
+      const hardStop = computeV9RunHardStop(T0, 600_000)
+      assert.ok(closeGapMs > hardStop.wrapReserveMs)
+      const run = simulateCliRun(600, hardStop, DRAIN_MS, closeGapMs)
       assert.deepEqual(
         { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
         { status: 'complete', exitCode: 0, persistedCompleted: true },
@@ -270,21 +285,21 @@ function settlementPool(deadlineMs: () => number | null) {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult() },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: count,
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const run = new AbortController()
   const scratchRoot = mkdtempSync(join(tmpdir(), 'kovo-pulse18-e2-'))
   roots.push(scratchRoot)
@@ -300,20 +315,22 @@ function settlementPool(deadlineMs: () => number | null) {
     admitTurn: () => !run.signal.aborted,
     budgetUsd: 5,
     deadlineMs,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot,
     counter: (n, d = 1) => count(`coding_swarm.${n}`, d),
-    wakeDispatch: () => undefined,
     failRun: err => assert.fail(String(err)),
   })
   board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
   pool.launch({
     workerId: 'w1',
     area: 'items',
-    mode: 'prover',
     brief: 'prove items',
     lead: UNANCHORED_LEAD,
+    duty: 'prover',
+    start: { toolCallId: 'call_1', lead: null },
+    context: { kind: 'fresh' },
   })
   const round: RoundProbe = {
     started: startedRound.promise,
@@ -321,14 +338,12 @@ function settlementPool(deadlineMs: () => number | null) {
     settledWithAbortedCaller: () => settledWithAbortedCaller,
     rejectedOnAbort: () => rejectedOnAbort,
   }
-  const report = async (): Promise<SwarmWorkerReport> => {
+  const report = async (): Promise<SettledWorkerReport> => {
     await pool.drain()
-    const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-      reports: SwarmWorkerReport[]
-    }
+    const [settled] = await nextReports(pool, run.signal)
     pool.dispose()
     board.dispose()
-    return raw.reports[0]!
+    return settled!
   }
   return {
     pool,

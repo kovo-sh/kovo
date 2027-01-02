@@ -21,6 +21,7 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { staticPageUrlOf, storedCookiesOf } from '../../core/http/guest-entry-page.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
@@ -37,6 +38,7 @@ import { cookieCodec, decodeJwtClaims } from './auth-credential-codec.ts'
 import type {
   CustodyTuple,
   ExpRefreshPoint,
+  GuestEntryRoute,
   ObservedCustodyManifest,
 } from '../custody/vault-types.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -194,12 +196,16 @@ export function captureCustodyManifest(params: {
   )
   const loginEntryRoutes = loginEntryRoutesOf(params.exchanges, refreshTuples)
   const loginRoutes = [...refreshTuples, ...loginEntryRoutes]
+  const redirectTargets = redirectTargetsOf(params.exchanges)
+  const guestEntryRoutes = guestEntryRoutesOf(params.exchanges, refreshTuples, nowMs)
   return {
     v: 1,
     capturedAt: nowMs,
     refreshTuples,
     loginEntryRoutes,
     sessionEndRoutes: sessionEndRoutesOf(params.exchanges, authCookies, loginRoutes, nowMs),
+    ...(redirectTargets.length > 0 ? { redirectTargets } : {}),
+    ...(guestEntryRoutes.length > 0 ? { guestEntryRoutes } : {}),
     ...(schedule
       ? {
           expRefresh: {
@@ -234,6 +240,30 @@ function responseHeaderBag(exchange: CapturedExchange): Record<string, string> {
   )
 }
 
+/** The method a client follows a redirect with (Fetch §4.4 step 12, RFC 9110 §15.4: only `307` / `308` keep every method). */
+function followedMethodOf(status: number, method: string): string {
+  const becomesGet =
+    status === 303 ? method !== 'HEAD' : (status === 301 || status === 302) && method === 'POST'
+  return becomesGet ? 'GET' : method
+}
+
+/** Where the capture's `3xx` answers pointed on the origin that gave them: path alone, never the query or fragment. */
+function redirectTargetsOf(exchanges: readonly CapturedExchange[]): CustodyTuple[] {
+  const targets = new Map<string, CustodyTuple>()
+  for (const exchange of exchanges) {
+    const status = exchange.status ?? 0
+    const at = capturedRoute(exchange)
+    const location = firstHeaderValue(exchange.responseHeaders, 'location')
+    if (at === null || !location || status < 300 || status > 399) continue
+    const to = URL.parse(location, at.url)
+    if (to === null || to.origin !== at.url.origin) continue
+    const { origin, method } = at.route
+    const target = { origin, method: followedMethodOf(status, method), path: to.pathname }
+    targets.set(routeKey(target), target)
+  }
+  return [...targets.values()]
+}
+
 /**
  * Login form entry pages: the `Referer` of a request to a captured minter, when the capture holds that page as a
  * `GET` answered `2xx` `text/html` (the document whose form or script issued the sign-in request).
@@ -261,6 +291,37 @@ function loginEntryRoutesOf(
     })
     if (referer !== null && documents.has(routeKey(referer.route)))
       entries.set(routeKey(referer.route), referer.route)
+  }
+  return [...entries.values()]
+}
+
+/**
+ * The static pages that stored a cookie before the capture sent its sign-in (the first write to a captured minter). A
+ * sign-in that wrote to none (a provider's `GET` callback) marks no such point: every page counts then, which is safe,
+ * since the host only ever opens these pages signed out.
+ */
+function guestEntryRoutesOf(
+  exchanges: readonly CapturedExchange[],
+  minters: readonly CustodyTuple[],
+  nowMs: number,
+): GuestEntryRoute[] {
+  const minterKeys = new Set(minters.map(routeKey))
+  const signInAt = exchanges.findIndex(exchange => {
+    const at = capturedRoute(exchange)
+    return (
+      at !== null && !isBodilessReadMethod(at.route.method) && minterKeys.has(routeKey(at.route))
+    )
+  })
+  const entries = new Map<string, GuestEntryRoute>()
+  for (const exchange of signInAt < 0 ? exchanges : exchanges.slice(0, signInAt)) {
+    const at = capturedRoute(exchange)
+    if (at === null || at.route.method !== 'GET' || at.url.search !== '') continue
+    if (staticPageUrlOf(at.url) === null) continue
+    const stored = storedCookiesOf(responseHeaderBag(exchange), at.url, nowMs).map(c => c.domain)
+    if (stored.length === 0) continue
+    const key = routeKey(at.route)
+    const cookieDomains = [...new Set([...(entries.get(key)?.cookieDomains ?? []), ...stored])]
+    entries.set(key, { ...at.route, cookieDomains })
   }
   return [...entries.values()]
 }
@@ -514,6 +575,18 @@ function isResponseShape(value: unknown): value is PlaywrightResponseShape {
 /** Resolution of a read still open when `settle()`'s deadline fires. */
 const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
 
+/** What a capture recorded, in the order the answers began. */
+export interface SettledExchanges {
+  readonly exchanges: CapturedExchange[]
+  readonly truncated: boolean
+  /** The answers that began after the last typed value (all of them when none was); not `whole` when one was not recorded. */
+  readonly sinceTyped: { readonly exchanges: readonly CapturedExchange[]; readonly whole: boolean }
+  /** The answers that began before the network first changed under the browser; all of them when it never did. */
+  readonly beforeNetworkChange: readonly CapturedExchange[]
+  /** The answers that began after the network last changed under the browser; none when it never did. */
+  readonly sinceNetworkChange: readonly CapturedExchange[]
+}
+
 /**
  * Per-capture exchange recorder for Playwright `page.on('response')`. Order is fixed at the synchronous
  * `response` event; header/body reads resolve in `settle()`. Bounded by `CREDENTIAL_PROVENANCE_BUDGET`: reads
@@ -530,11 +603,19 @@ export function createCustodyExchangeRecorder(): {
     request: { readonly method: string; readonly url: string },
     headers: LosslessHeaderList,
   ) => void
-  settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
+  /** What is answered from here on may be the answer to a value just typed. */
+  onTyped: () => void
+  /** What is answered from here on owes nothing to the request that a change of the network cost. */
+  onNetworkChange: () => void
+  settle: () => Promise<SettledExchanges>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
   const refusedLines = new Set<string>()
   let truncated = false
+  let typedAt = 0
+  let networkChangedAt: { readonly first: number; readonly last: number } | null = null
+  /** The recorder was full before an answer that came after the last typed value. */
+  let missedSinceTyped = false
   let cutOff: () => void = () => {}
   const cutoff = new Promise<typeof SETTLE_CUTOFF>(resolve => {
     cutOff = () => resolve(SETTLE_CUTOFF)
@@ -582,9 +663,18 @@ export function createCustodyExchangeRecorder(): {
   const hasRoom = (): boolean => {
     if (pending.length < CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) return true
     truncated = true
+    missedSinceTyped = true
     return false
   }
   return {
+    onTyped() {
+      typedAt = pending.length
+      missedSinceTyped = false
+    },
+    onNetworkChange() {
+      const last = pending.length
+      networkChangedAt = { first: networkChangedAt?.first ?? last, last }
+    },
     onRefused({ method, url }, headers) {
       const origin = URL.parse(url)?.origin ?? url
       const news = headers
@@ -613,10 +703,17 @@ export function createCustodyExchangeRecorder(): {
     async settle() {
       const deadline = setTimeout(cutOff, CREDENTIAL_PROVENANCE_BUDGET.settleDeadlineMs)
       try {
-        const exchanges = (await Promise.all(pending)).filter(
-          (entry): entry is CapturedExchange => entry !== null,
-        )
-        return { exchanges, truncated }
+        const settled = await Promise.all(pending)
+        const read = (entries: readonly (CapturedExchange | null)[]) =>
+          entries.filter((entry): entry is CapturedExchange => entry !== null)
+        const last = settled.slice(typedAt)
+        return {
+          ...{ exchanges: read(settled), truncated },
+          sinceTyped: { exchanges: read(last), whole: !missedSinceTyped && !last.includes(null) },
+          beforeNetworkChange: read(settled.slice(0, networkChangedAt?.first)),
+          sinceNetworkChange:
+            networkChangedAt === null ? [] : read(settled.slice(networkChangedAt.last)),
+        }
       } finally {
         clearTimeout(deadline)
       }

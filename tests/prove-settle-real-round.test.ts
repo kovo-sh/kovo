@@ -83,8 +83,8 @@ function jobTarget(wire: string[]): Send {
 }
 
 const SETTLE_JOB = `
-  await kovo.http('alice', '/jobs', { method: 'POST', json: {} })
-  const s = await kovo.settle(() => kovo.http('alice', '/jobs/j1'), { windowMs: 60000 })
+  await kovo.user('alice').fetch('/jobs', { method: 'POST', json: {} })
+  const s = await kovo.settle(() => kovo.user('alice').fetch('/jobs/j1'), { windowMs: 60000 })
   return JSON.stringify({
     outcome: s.outcome,
     budgetMs: s.budgetMs,
@@ -136,8 +136,8 @@ describe('kovo.settle in a real proof round (fake clock)', () => {
       for (const call of [
         () => kovo.settle(() => 1),
         () => kovo.settle('nope'),
-        () => kovo.settle(() => kovo.http('alice', '/jobs/j1'), { windowMs: -1 }),
-        () => kovo.settle(() => kovo.http('alice', '/jobs/j1'), { every: 5 }),
+        () => kovo.settle(() => kovo.user('alice').fetch('/jobs/j1'), { windowMs: -1 }),
+        () => kovo.settle(() => kovo.user('alice').fetch('/jobs/j1'), { every: 5 }),
       ]) {
         try { await call(); codes.push('ok') } catch (e) { codes.push(e.reasonCode) }
       }
@@ -149,8 +149,8 @@ describe('kovo.settle in a real proof round (fake clock)', () => {
   test('until: a stop-hint re-reads the repeatable Response and ends a queued series; the host seals it', async t => {
     const r = round(t, queuedTarget(), { oracle: 'compute_expr' })
     const out = await r.drive(`
-      await kovo.http('alice', '/jobs', { method: 'POST', json: {} })
-      const s = await kovo.settle(() => kovo.http('alice', '/jobs/j1'), {
+      await kovo.user('alice').fetch('/jobs', { method: 'POST', json: {} })
+      const s = await kovo.settle(() => kovo.user('alice').fetch('/jobs/j1'), {
         windowMs: 60000,
         until: async res => {
           const a = await res.json()
@@ -182,8 +182,8 @@ describe('kovo.settle in a real proof round (fake clock)', () => {
     const r = round(t, queuedTarget(), { oracle: 'compute_expr' })
     const out = await r.drive(`
       const codes = []
-      const read = () => kovo.http('alice', '/jobs/j1')
-      for (const until of [5, () => 'yes', async () => (await kovo.http('alice', '/jobs/j1')).ok]) {
+      const read = () => kovo.user('alice').fetch('/jobs/j1')
+      for (const until of [5, () => 'yes', async () => (await kovo.user('alice').fetch('/jobs/j1')).ok]) {
         try { await kovo.settle(read, { until }); codes.push('ok') } catch (e) { codes.push(e.reasonCode) }
       }
       return JSON.stringify({ codes })

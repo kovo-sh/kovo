@@ -14,7 +14,7 @@
  *   - the queue: `queued` (not operator-held) + `in_flight` tickets of `merge-train-queue.json`;
  *   - the merge lock `<git-common-dir>/kovo-dispatch-merge.lock/owner.json` (a holder on another host, or a dead pid,
  *     is no holder: this host cannot see its process tree);
- *   - the process table (`/proc`) and the parked runs of `merge-train-pressure.mts status`.
+ *   - the process table (`/proc`, `ps` on macOS) and the parked runs of `merge-train-pressure.mts status`.
  *
  * States: `idle_queue` (no live tickets), `no_holder`, `orphaned_queue`, `progressing`, `stall`, `deadlock`.
  *   TRAIN_ORPHANED  live tickets and no live holder on this host (no lock, or a dead / recycled local owner) on two
@@ -43,6 +43,7 @@ import { parseArgs } from 'node:util'
 import { resolveMergeGateHangBudget } from '../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
 import { addItem, defaultBacklogPath, mutateBacklog, validateInput } from './lib/coord-backlog.mts'
 import { appendDispatchRejection } from './lib/dispatch-rejection-ledger.mts'
+import { hostSystem, macWords, readMacCommands } from './lib/host-counters.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { mainLandingPathsIn } from './lib/main-landing-bus.mts'
@@ -50,7 +51,7 @@ import { ownerAlive, type BootIdentity } from './lib/boot-safe-lock.mts'
 import { DISPATCH_SCRIPT_NAME } from './lib/merge-train-dispatch-owners.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { release, status as pressureStatus, type Released } from './lib/merge-train-pressure.mts'
-import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
+import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
 import { mergeLockDir, readMergeLockOwner, type MergeLockOwner } from './lib/merge-train-stall.mts'
 import { readStateRecord, type StateRecordRead } from './lib/state-record-read.mts'
 
@@ -535,8 +536,13 @@ function progressClockMs(env: NodeJS.ProcessEnv): number | null {
 }
 
 const PROC_GONE = new Set(['ENOENT', 'ESRCH', 'EACCES', 'EPERM'])
-/** `{ pid, ppid, argv }` of every process in `/proc` (one exiting mid-scan is skipped). */
+/**
+ * `{ pid, ppid, argv }` of every process in `/proc` (one exiting mid-scan is skipped). macOS shows the arguments joined,
+ * so there argv holds their words: flags, stream names and script names hold no space.
+ */
 function readProcTable(procRoot = '/proc'): ProcRow[] {
+  if (hostSystem() === 'darwin')
+    return [...readMacCommands()].map(([pid, p]) => ({ pid, ppid: p.ppid, argv: macWords(p.args) }))
   const out: ProcRow[] = []
   for (const name of readdirSync(procRoot)) {
     const pid = Number(name)

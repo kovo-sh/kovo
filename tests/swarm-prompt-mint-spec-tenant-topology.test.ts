@@ -33,7 +33,7 @@ describe('structured mint specs derive from the one registry', () => {
 
   test('rendered Root / child prompts list the mint kinds once, rendered from the registry (never hand-typed)', () => {
     const kinds = Object.keys(SDK_MINT_SPECS).sort()
-    for (const kind of ['root', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_prover'] as const) {
       const prompt = render([persona('a', 't1')], kind)
       // The ONE mint-kind list: the Script API `- Mints:` line, rendered from `SDK_SURFACE_SPEC.mints`.
       const lines = prompt.split('\n').filter(l => l.startsWith('- Mints: kovo.mint('))
@@ -58,10 +58,9 @@ const oracleNames = ORACLE_SPEC_REGISTRY.map(spec => spec.canonicalName)
 
 function render(
   personas: readonly SwarmFloorPersona[],
-  kind: 'root' | 'child_verify' = 'child_verify',
+  kind: 'root' | 'child_prover' = 'child_prover',
 ): string {
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: ['http://app.test'],
     personas,
     kernel: { listOracles: () => oracleNames },
@@ -80,9 +79,10 @@ const exceptions = (prompt: string): string[] =>
 
 const CROSS_TENANT =
   'Unwitnessed capability (distinct_tenants): cross_tenant_read, cross_tenant_write, tenancy_handle_squat, ' +
-  'exported_artifact_download, egress_exfil, dual_tenant_abac'
+  'egress_exfil, dual_tenant_abac'
 const RANKED =
   'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure'
+const SAME_TENANT = 'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment'
 
 describe('Run facts: oracle exceptions are the capability manifest verdicts of the persona topology', () => {
   test('one attested tenant: every cross-tenant pairing oracle is unwitnessed distinct_tenants', () => {
@@ -95,14 +95,19 @@ describe('Run facts: oracle exceptions are the capability manifest verdicts of t
       CROSS_TENANT,
       RANKED,
       'Unwitnessed capability (distinct_principal_pair): field_scope_rls, xss_stored, parser_cache_differential',
+      SAME_TENANT,
     ])
   })
 
   test('two tenants witness distinct_tenants; an unresolved tenant witnesses nothing', () => {
-    assert.deepEqual(exceptions(render([persona('a', 't1'), persona('b', 't2')])), [RANKED])
+    assert.deepEqual(exceptions(render([persona('a', 't1'), persona('b', 't2')])), [
+      RANKED,
+      SAME_TENANT,
+    ])
     assert.deepEqual(exceptions(render([persona('a', 't1'), persona('b', null)])), [
       CROSS_TENANT,
       RANKED,
+      SAME_TENANT,
     ])
   })
 

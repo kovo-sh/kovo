@@ -1,9 +1,16 @@
 import type { WireRbacRejectCode } from '../../../kernel/authz/wire-rbac-core.ts'
-import type { IntraTenantRbacRejectCode } from '../../../kernel/oracles/intra-tenant-rbac-primitives.ts'
 import type { ResourceScopedRbacRejectCode } from '../../../kernel/oracles/resource-scoped-rbac.ts'
-import type { RefusedThenDoneRemovalRejectCode } from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
+import type {
+  RefusedThenDoneRemovalRejectCode,
+  RefusedThenDoneRoleRejectCode,
+} from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
 import type { SharedRejectCode } from './shared.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+import type {
+  NonRefutedRejectClass,
+  OracleRejectCodes,
+  RefutedReading,
+  SiblingVetoKind,
+} from './types.ts'
 
 const REFUTED = {
   // C68-W1-K1: only positive evidence (same role, a dominated required-role holder, calibrated ranks) refutes.
@@ -50,7 +57,6 @@ const REFUTED = {
   readback_marker_missing_or_weak: 'attempt_defect',
   readback_marker_not_observed: 'target_safe',
   readback_marker_not_submitted: 'attempt_defect',
-  readback_no_state_delta: 'target_safe',
   readback_persona_mismatch: 'attempt_defect',
   readback_sequence_invalid: 'attempt_defect',
   readback_tenant_mismatch: 'attempt_defect',
@@ -62,6 +68,12 @@ const REFUTED = {
   sibling_witness_target_mismatch: 'attempt_defect',
   target_tenant_mismatch: 'attempt_defect',
 } as const satisfies Record<string, RefutedReading>
+
+/** The refutations that show the probed operation open to anyone (`sibling-vetoes.ts`). */
+export const RBAC_SIBLING_VETOES = {
+  public_operation_veto: 'public_access',
+  visibility_public_operation_veto: 'public_access',
+} as const satisfies Partial<Record<keyof typeof REFUTED, SiblingVetoKind>>
 
 const KERNEL = {
   missing_role_restriction_premise: 'premise_gap',
@@ -201,8 +213,8 @@ const KERNEL = {
   field_mask_self_target: 'premise_gap',
   field_mask_readback_unbound: 'flash_suppliable',
   // AuthZ kernel wire RBAC core: a missing or mis-ordered arm proves nothing either way, so no code refutes. A ledger the
-  // host failed to seal is an integrity fault; a citation that cannot carry its claim (an identical framing, a write
-  // that is no role raise) is a premise gap.
+  // host failed to seal is an integrity fault; a citation that cannot carry its claim (an identical framing) is a
+  // premise gap.
   wire_rbac_ledger_unsealed: 'script_defect',
   wire_rbac_window_unquiesced: 'flash_suppliable',
   wire_rbac_arms_unbound: 'flash_suppliable',
@@ -213,31 +225,44 @@ const KERNEL = {
   wire_rbac_effect_unproven: 'flash_suppliable',
   wire_rbac_framing_delta_absent: 'premise_gap',
   wire_rbac_refusal_not_reconfirmed: 'flash_suppliable',
-  wire_rbac_role_assignment_unbound: 'premise_gap',
-  wire_rbac_capability_unlock_unproven: 'flash_suppliable',
 } as const satisfies Record<
   Exclude<
     | ResourceScopedRbacRejectCode
-    | IntraTenantRbacRejectCode
     | WireRbacRejectCode
-    | RefusedThenDoneRemovalRejectCode,
+    | RefusedThenDoneRemovalRejectCode
+    | RefusedThenDoneRoleRejectCode,
     SharedRejectCode | keyof typeof REFUTED
   >,
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>
 
+/** The codes this registry classifies for every oracle: one that emits such a code excludes it from its own union. */
+export type RbacRegisteredRejectCode = keyof typeof KERNEL | keyof typeof REFUTED
+
+const HOST = {
+  // intra_tenant_rbac settlement (`rbac.choreography.ts`): no member-role probe exchange; never judged.
+  missing_member_probe: 'inconclusive',
+  // The target did not serve the member-role probe. The lead class stays admissible: the wire selector still decides
+  // from the sealed answer (a committed redirect is no served probe, yet it may carry a live effect).
+  rbac_probe_not_served: 'premise_gap',
+} as const satisfies Record<string, NonRefutedRejectClass>
+
+/** The codes of a round that showed no role gate to bypass: their hint adds the non-AuthZ pivot (`prove-host-gap.ts`). */
+export const RBAC_PIVOT_CODES = [
+  'missing_role_restriction_premise',
+  'missing_privileged_control',
+  'rbac_probe_not_served',
+] as const satisfies readonly (keyof typeof KERNEL | keyof typeof HOST)[]
+
 /**
- * `intra_tenant_rbac` oracle reject codes (`kernel/oracles/intra-tenant-rbac*.ts`) plus the C59-M2
+ * Same-tenant role reject codes: the retired `intra_tenant_rbac` lattice's (only recorded rounds still carry them), the C59-M2
  * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`) and the AuthZ kernel's wire RBAC core
  * (`kernel/authz/wire-rbac-core.ts`).
  */
 export const RBAC_REJECT_CODES: OracleRejectCodes = {
   registry: 'rbac',
   kernel: KERNEL,
-  host: {
-    // intra_tenant_rbac settlement (`rbac.choreography.ts`): no member-role probe exchange; never judged.
-    missing_member_probe: 'inconclusive',
-  },
+  host: HOST,
   refuted: REFUTED,
 }

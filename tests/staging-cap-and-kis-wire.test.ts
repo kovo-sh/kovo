@@ -3,16 +3,15 @@
  *
  * 1. Repo staging / repo disk caps default to 1 GiB so real-world monorepos (Twcrm is ~256 MiB + 4 KB) are not
  *    blinded by a 256 MiB micro-cap (`repo_bash session_open_failed`).
- * 2. `liveKernelKisTaps` (the one live KIS wiring of host-brokered RBAC / tenancy verification) persists a redacted,
+ * 2. `liveKernelKisTaps` (the one live KIS wiring of host-brokered tenancy verification) persists a redacted,
  *    hydratable `KernelInputSnapshotV1` per kernel evaluation, best-effort: an absent sink is inert, and a failing store
  *    or callback never throws out of the tap.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  createKernel, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRbacVerdict,
-} from '../src/server/kernel/index.ts'
 import { DEFAULT_MAX_PROJECT_DISK_BYTES, DEFAULT_MAX_REPO_DISK_BYTES } from '../src/server/remediation/github-repo-sync.ts'
 import { isSensitiveCredentialKey } from '../src/server/redact.ts'
 import { DEFAULT_MAX_STAGE_BYTES } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -20,15 +19,19 @@ import {
   liveKernelKisTaps, type V11KisPersistResult, type V11KisSink,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
-  hydrateIntraTenantRbacInput,
+  hydrateTenancyCanaryInput,
   type KernelInputSnapshotV1,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
+import { createKisSaveThread } from '../src/server/verify/replay/kis-save-thread.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
+import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import type { KisReadBackStore } from '../src/server/verify/replay/kis-live-parity.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const GiB = 1024 * 1024 * 1024
 /** Twcrm's observed staged size in Gate B #4 (4 KB over the old 256 MiB default). */
@@ -46,26 +49,21 @@ test('repo staging and repo disk caps default to 1 GiB (real monorepos fit; proj
 // KIS wiring fixtures
 // ------------------------------------------------------------------------------------------------
 
-const ORIGIN = 'http://127.0.0.1:4100'
 const PERSONA_SECRET = 'persona-secret-value-never-persisted-7c1e'
 const BEARER = 'kis-test-bearer-credential-3b9d0f6a2e'
 
 const persona = (handle: string, tenantRef: string, privilege: string): ResolvedPersona =>
   ({ id: handle, handle, roleLabel: privilege, tenantRef, privilege, authKind: 'bearer', secret: PERSONA_SECRET, canaryMarkers: [] }) as unknown as ResolvedPersona
 const PERSONAS = new Map<string, ResolvedPersona>([
-  ['org_a_owner', persona('org_a_owner', 'org_a', 'owner')],
-  ['org_b_owner', persona('org_b_owner', 'org_b', 'owner')],
+  ['owner_a', persona('owner_a', 'tenant-a', 'owner')],
+  ['member_b', persona('member_b', 'tenant-b', 'member')],
 ])
-const authed = { accept: 'application/json', authorization: `Bearer ${BEARER}` }
-const PROBE: IntraTenantRbacExchange = {
-  exchangeId: 'ex_rbac_probe', seq: 1, origin: ORIGIN, method: 'DELETE', path: '/api/members/m_2', requestHeaders: authed,
-  status: 200, responseHeaders: { 'content-type': 'application/json' }, responseBody: '{"ok":true}', responseJson: { ok: true },
-  actorPersona: 'org_a_owner', actorTenant: 'org_a', actorRole: 'owner',
-}
-/** A premise-less RBAC probe: the kernel rejects it (no host role premise binds the operation). */
-function rbacEvaluation(): { readonly input: IntraTenantRbacInput; readonly verdict: IntraTenantRbacVerdict } {
-  const input: IntraTenantRbacInput = { probeExchange: PROBE, premise: null, controlExchanges: [], anonExchanges: [], transcript: [] }
-  return { input, verdict: createKernel().evaluateIntraTenantRbac(input) }
+/** The recorded anonymous read, its probe sent under a live bearer after all: the kernel rejects it. */
+function rejectedEvaluation() {
+  const recorded = tenancyInput()
+  const requestHeaders = { accept: 'application/json', authorization: `Bearer ${BEARER}` }
+  const input = { ...recorded, probeExchange: { ...recorded.probeExchange, requestHeaders } }
+  return { input, verdict: judgeRecordedTenancy(input) }
 }
 
 function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
@@ -79,29 +77,33 @@ function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
     },
   })
 }
-const tapRbac = (sink: V11KisSink | undefined): void => {
-  const { input, verdict } = rbacEvaluation()
-  liveKernelKisTaps(() => sink, PERSONAS).onRbacKernel(input, verdict)
+const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
+const saves = createKisSaveThread(liveHostRuntime)
+/** Taps the evaluation, then waits for its save as every settlement does. */
+const tap = async (sink: V11KisSink | undefined, { input, verdict } = rejectedEvaluation()): Promise<void> => {
+  liveKernelKisTaps({ saves, kisSink: () => sink, personas: PERSONAS, operation: 'captured' })
+    .onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map(), mintEvaluationId())
+  await saves.drain()
 }
 
-test('intra_tenant_rbac_bfla: the live KIS tap persists one redacted, hydratable access_control snapshot', () => {
+test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapshot', async () => {
   const store = memoryStore()
   const results: V11KisPersistResult[] = []
-  const { input, verdict } = rbacEvaluation()
+  const { input, verdict } = rejectedEvaluation()
   assert.equal(verdict.confirmed, false)
-  liveKernelKisTaps(() => ({ store, runId: 'run_rbac', opId: 'DELETE /api/members/:id', onResult: r => results.push(r) }), PERSONAS)
-    .onRbacKernel(input, verdict)
+  await tap({ store, runId: 'run_kis', onResult: r => results.push(r) }, { input, verdict })
 
   assert.equal(store.rows.length, 1)
   const row = store.rows[0]!
-  assert.equal(row.runId, 'run_rbac')
+  assert.equal(row.runId, 'run_kis')
   assert.equal(row.attemptIndex, 0, 'the store allocates the per-run attempt index')
-  assert.equal(row.oracle, 'access_control')
+  assert.equal(row.oracle, 'tenancy_canary')
   assert.equal(row.outcome, 'rejected')
   assert.equal(row.reasonCode, verdict.rejectedBy)
-  assert.equal(row.opId, 'DELETE /api/members/:id')
-  assert.deepEqual(results, [{ saved: true, oracle: 'intra_tenant_rbac_bfla', snapshotId: row.id,
-    readBack: { probe: 'ex_rbac_probe', parity: { kind: 'match' } } }])
+  assert.equal(row.opId, 'GET /api/items/n2048', "the tenancy kernel's own operation key")
+  assert.equal(row.opId, verdict.operationKey)
+  assert.deepEqual(results, [{ saved: true, oracle: 'tenancy_canary', snapshotId: row.id,
+    readBack: { probe: 'prb', parity: { kind: 'match' } } }])
 
   // Secret-free: bearer credential fingerprinted, persona secrets never captured.
   assert.ok(!row.snapshotJson.includes(BEARER), 'bearer credential must not be persisted')
@@ -110,13 +112,13 @@ test('intra_tenant_rbac_bfla: the live KIS tap persists one redacted, hydratable
 
   const snap = parseKernelInputSnapshot(row.snapshotJson)
   assert.ok(snap)
-  assert.equal(snap.claims.probe, 'ex_rbac_probe')
+  assert.equal(snap.claims.probe, 'prb')
   // Offline re-evaluation against the unchanged kernel reproduces the live verdict (kovo-why counterfactual base).
-  assert.equal(createKernel().evaluateIntraTenantRbac(hydrateIntraTenantRbacInput(snap)).rejectedBy, verdict.rejectedBy)
+  assert.equal(judgeRecordedTenancy(hydrateTenancyCanaryInput(snap)).rejectedBy, verdict.rejectedBy)
 })
 
-test('an absent KIS sink makes the live taps inert', () => {
-  assert.doesNotThrow(() => tapRbac(undefined))
+test('an absent KIS sink makes the live taps inert', async () => {
+  await assert.doesNotReject(tap(undefined))
 })
 
 test('KIS persistence is best-effort: a throwing store or callback never throws out of the live tap', async () => {
@@ -124,8 +126,8 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   const broken: KisReadBackStore = {
     insertKernelInputSnapshot() { throw new TypeError('database is locked') }, readKisExchange: () => null,
   }
-  assert.doesNotThrow(() => tapRbac({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
-  assert.deepEqual(results, [{ saved: false, oracle: 'intra_tenant_rbac_bfla', probe: 'ex_rbac_probe',
+  await assert.doesNotReject(tap({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
+  assert.deepEqual(results, [{ saved: false, oracle: 'tenancy_canary', probe: 'prb',
     reason: 'persist_failed', errorName: 'TypeError' }])
 
   // A live sink whose event log is down, or a throwing callback, surfaces as a structured process warning, never a throw.
@@ -134,9 +136,11 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   process.on('warning', onWarning)
   try {
     const eventLogDown = { ...broken, event() { throw new TypeError('database is locked') } }
-    assert.doesNotThrow(() => tapRbac(liveKisSink(eventLogDown, 'run_x')))
+    await assert.doesNotReject(tap(liveKisSink(eventLogDown, 'run_x')))
     const store = memoryStore()
-    assert.doesNotThrow(() => tapRbac({ store, runId: 'run_x', onResult: () => { throw new RangeError('callback bug') } }))
+    await assert.doesNotReject(tap({
+      store, runId: 'run_x', onResult: () => { throw new RangeError('callback bug') },
+    }))
     assert.equal(store.rows.length, 1)
     // emitWarning dispatches on the next tick.
     await new Promise<void>(resolve => setImmediate(resolve))

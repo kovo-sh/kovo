@@ -23,6 +23,9 @@ export interface CvssV31Components {
   readonly A: CvssV31Impact
 }
 
+/** Data class of an effect: sensitive data (secrets, credentials) or plain record metadata. */
+export type EffectDataClass = 'sensitive' | 'metadata'
+
 export type CvssV31Severity = 'critical' | 'high' | 'medium' | 'low' | 'informational'
 
 const AV_WEIGHT: Readonly<Record<CvssV31AttackVector, number>> = {

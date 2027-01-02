@@ -170,7 +170,7 @@ describe('KU-1 mandatory rejecting clean-twin FP bypass pins', () => {
         before: peerRec('100', null, { shared_with: ['signed_int', null] }),
         after: peerRec('200', '3', { shared_with: ['signed_int', null] }),
       }
-      assert.equal(reasonOf(settle(command({ v, p }))), 'db_row_diff_row_owner_unattested')
+      assert.equal(reasonOf(settle(command({ v, p }))), 'db_row_diff_actor_linked')
     })
 
     test('the row is the actor’s own', () => {

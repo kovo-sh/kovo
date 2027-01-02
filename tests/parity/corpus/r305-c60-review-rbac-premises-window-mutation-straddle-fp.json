@@ -5,8 +5,7 @@
   "description": "R3-05 review of C60-1FILE-INTRA-TENANT-RBAC-PREMISES (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity). Every leg of the Tier 2 premise holds (owner 2xx read, member wire 403 on the same read, member 2xx alive read sent after the denial landed, privileged control, anonymous 401, before/after owner readbacks binding the host marker), but an owner membership-grant write completes (seq) before both witnesses while its host order straddles the member denial: it was still in flight (done stamp 4) after the member denial was sent (stamp 3). Completion seq alone (pre-C60 seq-only window, mut.seq <= min witness seq) skipped it and confirmed; the sealed EvidenceView window (mayLieIn over both witness->probe windows) keeps it and rejects with intervening_role_mutation. A one-sided grant stamp or an unsealed (no status) grant also rejects. Twin with the grant host-ordered wholly before both witnesses confirms (c32Pins tp).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -1,11 +1,12 @@
 {
   "id": "r305-c10v15-handle-veto-anon-refused-search-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-handle-veto-anon-refused-get",
-  "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET clean twin. The principal_b owner lists ledgers with a replay-safe GET whose body carries a sequential ledger number beside the document id. A credential-less anonymous exploratory hop (no persona, no credential header or value) searches `/api/lookup?q=<number>` and is refused with 400 (no cookie, no redirect; the error body names the document and nothing fresh). It bound no identity and was not fulfilled, so it redeemed nothing; the principal_a member's read of the document by id confirms. On base it vetoed `intervening_share_or_grant: probe carries a victim-issued handle from owner_list`.",
+  "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET clean twin. The principal_b owner lists ledgers with a replay-safe GET whose body carries a sequential ledger number beside the document id. A credential-less anonymous exploratory hop (no persona, no credential header or value) searches `/api/lookup?q=<number>` and is refused with 400 (no cookie, no redirect; the error body names the document and nothing fresh). It bound no identity and was not fulfilled, so it redeemed nothing; the principal_a member's read of the document by id confirms. On base it vetoed `intervening_share_or_grant: probe carries a victim-issued handle from owner_list`. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -33,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

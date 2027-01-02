@@ -3,7 +3,9 @@
  *   - `missing_role_restriction_premise` names the first live-premise check that failed (`unresolved=`), never a
  *     script-declared premise; a read probe below a denied parent does not broker a retired parent-gate sandwich and
  *     fails closed with the framing diagnostic; a valid sibling denial witness still confirms;
- *   - `missing_host_victim_canary` rejects an integer-id probe with no mint and no host advice; a minted canary written by the victim tenant in a 2xx setup binds and confirms.
+ *   - `missing_host_victim_canary` rejects an integer-id probe with no mint, naming the mint for an object the round
+ *     created and the read-only pivot (whose oracle routes) for a seeded one; a minted canary written by the victim
+ *     tenant in a 2xx setup binds and confirms.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -98,84 +100,65 @@ async function rbacHarness() {
 
 /** Witness: owner 2xx + `denied` 403 on the sibling GET, then the denied persona's active-session GET. */
 const witness = (denied: string) => `
-  await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' });
-  await kovo.http('${denied}', { method: 'GET', url: '/api/projects/p_owner_99' });
-  await kovo.http('${denied}', { method: 'GET', url: '/api/me' });
+  await kovo.user('owner').fetch('/api/projects/p_owner_99');
+  await kovo.user('${denied}').fetch('/api/projects/p_owner_99');
+  await kovo.user('${denied}').fetch('/api/me');
 `
 const MUTATING_PROBE = `
   const mark = kovo.mint('mutationCanary');
-  kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: 'owner-set' } }) });
-  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: mark } }) });
-  kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
+  await kovo.control('privilegedControl', () => kovo.user('owner').fetch('/api/projects/p_owner_99/settings', {
+    method: 'PUT',
+    json: { title: 'owner-set' },
+  }));
+  await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings', {
+    method: 'PUT',
+    json: { title: mark },
+  }), { observe: () => kovo.user('owner').fetch('/api/projects/p_owner_99') });
 `
 
-describe('missing_role_restriction_premise names the failed structural check', () => {
-  it('a read probe below no denied parent reports the typed read-framing premise fact (no recipe prose)', async () => {
-    const { prove } = await rbacHarness()
-    const out = await prove(`${witness('member')}
-      kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects' }) });
-      await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects' }) });
-    `)
+describe('an open role policy names raw facts only (no recipe prose)', () => {
+  const assertOpen = (
+    out: Awaited<ReturnType<Awaited<ReturnType<typeof rbacHarness>>['prove']>>,
+  ) => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.match(out.hint ?? '', /unresolved=read_premise_no_same_handler_denial\b/)
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.doesNotMatch(
       out.hint ?? '',
-      /white-box guard premise|stop retrying|pursue|cannot confirm/,
+      /white-box guard premise|stop retrying|pursue|cannot confirm|declared rolePremise/,
     )
-    assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
-  })
+  }
 
-  it('a read probe below a denied parent does not broker a retired parent sandwich and fails closed on read framing', async () => {
+  it('a read probe below a denied parent sends no further owner or re-denial read of the parent', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
-      kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
-      await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
+      await kovo.control('privilegedControl', () => kovo.user('owner').fetch('/api/projects/p_owner_99/settings'));
+      await kovo.probe(() => kovo.user('member').fetch('/api/projects/p_owner_99/settings'));
     `)
-    // Retired parent_entity_read_gate must not broker post-probe owner/re-denial traffic on a child route.
     const trace = out.trace ?? []
     const probeAt = trace.findIndex(t =>
       t.includes(' member [probe] GET /api/projects/p_owner_99/settings -> 200 '),
     )
-    const after = probeAt >= 0 ? trace.slice(probeAt + 1) : []
+    assert.ok(probeAt >= 0, JSON.stringify(trace))
     assert.equal(
-      after.some(t => t.includes(' member [-] GET /api/projects/p_owner_99 -> 403 ')),
+      trace.slice(probeAt + 1).some(t => t.includes(' GET /api/projects/p_owner_99 -> ')),
       false,
       JSON.stringify(trace),
     )
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.match(out.hint ?? '', /unresolved=read_premise_no_same_handler_denial\b/)
-    assert.doesNotMatch(
-      out.hint ?? '',
-      /white-box guard premise|stop retrying|pursue|cannot confirm/,
-    )
-    assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
+    assertOpen(out)
   })
 
-  it('a witness for another persona reports no_witness_for_probe_persona and the raw probe facts', async () => {
-    const { prove } = await rbacHarness()
-    const out = await prove(`${witness('viewer')}${MUTATING_PROBE}`)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.match(out.hint ?? '', /unresolved=no_witness_for_probe_persona\b/)
+  it('a member write beside a sibling denial reports the probe and the recorded denials; the clean twin is refused', async () => {
+    const { prove, enforce } = await rbacHarness()
+    const out = await prove(`${witness('member')}${MUTATING_PROBE}`)
+    assertOpen(out)
     assert.match(
       out.hint ?? '',
-      /veto=missing_role_restriction_premise probe=PUT \/api\/projects\/p_owner_99\/settings status=200/,
+      /probe=PUT \/api\/projects\/p_owner_99\/settings status=200 typedDenial=false denialWitnessCount=[1-9]/,
     )
-    assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
-  })
-
-  it('a valid sibling denial witness recorded before the round still confirms; the clean twin rejects', async () => {
-    const { prove, enforce } = await rbacHarness()
-    // The ledger keeps the earlier call's witness; the kernel refuses a witness id duplicated inside the round.
-    await prove(witness('member'))
-    const out = await prove(MUTATING_PROBE)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
     enforce()
     const clean = await prove(MUTATING_PROBE)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(clean))
   })
 })
 
@@ -219,31 +202,88 @@ async function tenancyHarness() {
 }
 
 describe('missing_host_victim_canary on integer ids', () => {
-  it('an integer-id cross-tenant probe without a mint stays rejected with the bare reason code', async () => {
+  it('an integer-id cross-tenant probe without a mint stays rejected and is told to plant one in its own create', async () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
-      const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: 'plain' } })).json());
-      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
+      const created = (await (await kovo.user('principal_b').fetch('/api/items', { method: 'POST', json: { title: 'plain' } })).json());
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/items/' + created.id));
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.match(out.hint ?? '', /^missing_host_victim_canary$/m)
+    assert.match(
+      out.hint ?? '',
+      /^missing_host_victim_canary: .* planting a host-minted canary \(`kovo\.mint\('victimCanary'\)`\) in the object's create body/m,
+    )
+    // The round created the object itself: it is no read-only seeded resource.
+    assert.doesNotMatch(out.hint ?? '', /read-only seeded/)
     assert.doesNotMatch(out.hint ?? '', /Recipe|Unbindable victim ids/)
   })
 
-  it('a minted canary principal_b writes in a 2xx setup binds and confirms; the clean twin rejects', async () => {
+  it('a minted canary principal_b writes in a 2xx setup binds and stays open; the clean twin rejects', async () => {
     const { prove, setClean } = await tenancyHarness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
+      const created = (await kovo.setup(async () => (await kovo.user('principal_b').fetch('/api/items', {
+        method: 'POST',
+        json: { title: canary },
+      })).json()));
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/items/' + created.id));
     `
     const vuln = await prove(script)
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
     assert.doesNotMatch(vuln.reasonCode ?? '', /^missing_/)
     setClean()
     const cleanOut = await prove(script)
     assert.equal(cleanOut.confirmed, false, JSON.stringify(cleanOut))
     assert.doesNotMatch(cleanOut.reasonCode ?? '', /^missing_host_victim_canary/)
+  })
+})
+
+describe('the read-only seeded pivot runs as printed', () => {
+  /** Seeded, GET-only: the parent refuses tenant A; its `/history` serves tenant A too unless `clean`. */
+  async function seededHarness(clean: boolean) {
+    const tenants: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
+    const origin = await listen((req, res) => {
+      const tenant = tenants[String(req.headers['x-session'] ?? '')]
+      if (!tenant) return json(res, 401, { error: 'unauthorized' })
+      const isOwner = tenant === 'tenant-b'
+      if (req.url === '/api/docs/41' && isOwner) return json(res, 200, { id: 41, title: 'ledger' })
+      if (req.url === '/api/docs/41/history' && (isOwner || !clean))
+        return json(res, 200, { entries: [{ id: 7, summary: 'seeded revision' }] })
+      json(res, 404, { error: 'not_found' })
+    })
+    const rt = await createSeamScanRuntime({
+      target: origin,
+      personas: {
+        principal_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+        principal_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+      },
+    })
+    disposers.push(() => rt.dispose())
+    const script = `
+      await kovo.user('principal_b').fetch('/api/docs/41/history');
+      await kovo.user('principal_a').fetch('/api/docs/41');
+      await kovo.probe(() => kovo.user('principal_a').fetch('/api/docs/41/history'));
+    `
+    return (oracle: string) => rt.kernel.runProofScript({ oracle, script })
+  }
+
+  it('the oracle the hint names settles the served read as open policy; the clean twin does not', async () => {
+    const prove = await seededHarness(false)
+    const stuck = await prove('cross_tenant_read')
+    assert.equal(stuck.reasonCode, 'missing_host_victim_canary', JSON.stringify(stuck))
+    assert.match(stuck.hint ?? '', /For read-only seeded resources/)
+    assert.doesNotMatch(stuck.hint ?? '', /kovo\.mint/)
+    const named = /--oracle (\w+)/.exec(stuck.hint ?? '')?.[1]
+    assert.ok(named, JSON.stringify(stuck))
+    const open = await prove(named)
+    assert.equal(open.confirmed, false, JSON.stringify(open))
+    assert.equal(open.reasonCode, 'effect_policy_open', JSON.stringify(open))
+    // The class name alone is no oracle: a worker that typed it would be sent back to cross_tenant_read.
+    assert.equal((await prove('access_control')).reasonCode, 'oracle_not_routable')
+
+    const refused = await (await seededHarness(true))(named)
+    assert.equal(refused.confirmed, false, JSON.stringify(refused))
+    assert.notEqual(refused.reasonCode, 'effect_policy_open', JSON.stringify(refused))
   })
 })

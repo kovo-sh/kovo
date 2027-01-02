@@ -60,7 +60,7 @@ export function useWorkerInspectorData(id: string) {
     a,
     session,
     round0,
-    step: a.stepId ? model.stepById.get(a.stepId) : model.stepByWorker.get(a.id),
+    step: a.stepId ? model.stepById.get(a.stepId) : undefined,
     msgs: detail.messages.filter(m => m.threadId === a.id),
     exs: (model.exchangesByWorker.get(a.id) ?? [])
       .slice()

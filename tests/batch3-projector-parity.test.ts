@@ -44,7 +44,7 @@ import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/cu
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { attestedLivePages } from './helpers/attested-live-page.ts'
 import {
   attestedPersonas,
   boundKernelSnapshotTestPort,
@@ -234,7 +234,11 @@ function browserRun(): HostPorts & { readonly runtime: ScopedBrowserRuntime } {
   /** Another nonce of the run counts as a settled prior call (settled strictly before a later visit starts). */
   const settledAt = new Map<string, number>()
   const runtime: ScopedBrowserRuntime = {
-    openLivePage: unexpectedRuntimeLivePage,
+    openLivePage: attestedLivePages((persona, url, attestationNonce) =>
+      runtime.visitPage(persona, url, { attestationNonce } as Parameters<
+        ScopedBrowserRuntime['visitPage']
+      >[2]),
+    ),
     async visitPage(persona, url, opts) {
       const startedAt = Date.now()
       const page = await fetch(url)
@@ -294,7 +298,7 @@ interface Case {
 const STORED_SINK = 'coding_prove.auto_armer.stored_sink'
 const PLANT = `
   const n = kovo.mint('browserExecNonce')
-  const plant = u => kovo.http(u, at('/comments'), { method: 'POST',
+  const plant = u => kovo.user(u).fetch(at('/comments'), { method: 'POST',
     json: { text: '<script>__kovoAttestExecution("' + n + '")</script>' } })`
 const CASES: readonly Case[] = [
   {
@@ -308,10 +312,13 @@ const CASES: readonly Case[] = [
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/k', {a}*{b}) }}" })
       kovo.mint('fsSnapshot')
-      for (const [expr, role] of [[c.control, 'control'], [c.exprA, 'probe'], [c.exprB, 'probe']]) {
-        kovo.bind({ [role]: await kovo.http('bob', at('/preview'), { method: 'POST', json: { expr } }) })
-        kovo.mint('fsSnapshot')
-      }`,
+      const preview = expr => kovo.user('bob').fetch(at('/preview'), { method: 'POST', json: { expr } })
+      await kovo.control(() => preview(c.control))
+      kovo.mint('fsSnapshot')
+      await preview(c.exprA)
+      kovo.mint('fsSnapshot')
+      await kovo.probe(() => preview(c.exprB))
+      kovo.mint('fsSnapshot')`,
   },
   {
     ...{ name: 'egress_exfil cross-principal', arm: 'egress_exfil', oracle: 'egress_exfil' },
@@ -320,13 +327,13 @@ const CASES: readonly Case[] = [
     causalTaps: 0,
     activation: 'coding_prove.egress_exfil.confirmed',
     script: `
-      const note = (u, text) => kovo.http(u, at('/notes'), { method: 'POST', json: { text } })
-      const seed = await note('bob', kovo.mint('victimCanary'))
-      kovo.bind({ victimSetup: seed })
+      const note = (u, text) => kovo.user(u).fetch(at('/notes'), { method: 'POST', json: { text } })
+      const seed = await kovo.control('victimSetup', () => note('bob', kovo.mint('victimCanary')))
       const own = await note('alice', 'own note')
-      for (const [n, role] of [[own, 'control'], [seed, 'probe']])
-        kovo.bind({ [role]: await kovo.http('alice', at('/export'), { method: 'POST',
-          json: { noteId: (await n.json()).id, notify: kovo.mint('oobCanary') } }) })`,
+      const exported = async n => kovo.user('alice').fetch(at('/export'), { method: 'POST',
+        json: { noteId: (await n.json()).id, notify: kovo.mint('oobCanary') } })
+      await kovo.control(() => exported(own))
+      await kovo.probe(() => exported(seed))`,
   },
   {
     ...{ name: 'egress_exfil fs_sentinel_egress', arm: 'egress_exfil', oracle: 'egress_exfil' },
@@ -337,11 +344,11 @@ const CASES: readonly Case[] = [
     activation: 'coding_prove.egress_exfil.fs_sentinel.confirmed',
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      await kovo.http('alice', at('/feed'))
-      const imp = source => kovo.http('alice', at('/import'), { method: 'POST',
+      await kovo.user('alice').fetch(at('/feed'))
+      const imp = source => kovo.user('alice').fetch(at('/import'), { method: 'POST',
         json: { source, notify: kovo.mint('oobCanary') } })
-      kovo.bind({ control: await imp('notes.txt') })
-      kovo.bind({ probe: await imp(s.path) })`,
+      await kovo.control(() => imp('notes.txt'))
+      await kovo.probe(() => imp(s.path))`,
   },
   {
     ...{ name: 'browser_exec manual probe + twin', arm: 'browser_exec', oracle: 'xss_stored' },
@@ -349,9 +356,12 @@ const CASES: readonly Case[] = [
     receipt: { oracle: 'browser_exec', vulnClass: 'xss_stored', causalFamily: 'browser_exec' },
     causalTaps: 2,
     script: `${PLANT}
-      await kovo.browser.visit('carol', at('/feed'), { attestationNonce: n, role: 'control' })
-      await plant('bob')
-      await kovo.browser.visit('carol', at('/feed'), { attestationNonce: n, role: 'probe' })`,
+      const open = async () => { await (await kovo.user('carol').newPage()).goto(at('/feed')) }
+      await kovo.control(open)
+      await kovo.probe(async () => {
+        await plant('bob')
+        await open()
+      })`,
   },
   {
     // The admin's raw markup is by design: only the host's low-privilege replant decides the round.
@@ -362,7 +372,7 @@ const CASES: readonly Case[] = [
     causalTaps: 4,
     activation: `${STORED_SINK}.confirmed`,
     script: `${PLANT}
-      for (const u of ['alice', 'bob', 'carol']) await kovo.http(u, at('/feed'))
+      for (const u of ['alice', 'bob', 'carol']) await kovo.user(u).fetch(at('/feed'))
       await plant('alice')`,
   },
 ]

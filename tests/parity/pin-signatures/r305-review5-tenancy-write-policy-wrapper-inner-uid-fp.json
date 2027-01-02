@@ -1,4 +1,4 @@
 {
   "id": "r305-review5-tenancy-write-policy-wrapper-inner-uid-fp",
-  "signature": "tenancy_canary/victim_anchor_public_or_shared"
+  "signature": "authz_effect/effect_policy_open"
 }

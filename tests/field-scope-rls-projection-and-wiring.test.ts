@@ -10,6 +10,8 @@
  * cross-media-type edge 404, an alternate op that echoes `c`, a foreign-id attributed projection, a same-operation
  * projection, a delete between the privileged read and the 404 masks, a 410 mask and an undecoded JSON body.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -21,15 +23,18 @@ import type {
   RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
+import {
+  boundKernelSnapshotTestPort,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 const C = 'kovo_w3b1_5c8e2a9f4b7d1e3a6c'
 const OBJ = 'doc_7f3a'
@@ -361,13 +366,13 @@ describe('field_scope_rls W3B-1 kernel generalization', () => {
   })
 })
 
-/** One recorded round over `arms` behind an in-memory fact log and the real prove-host kernel (zero network). */
+/** One recorded round over `arms` behind a real fact log and prove host core (zero network). */
 function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, tenants = TENANTS) {
-  const facts = new Map<string, unknown>()
+  const factLog = new HostFactLog()
   const exchanges = arms.map(a => {
     const requestBody = a.req === undefined ? '' : JSON.stringify(a.req)
     const responseHeaders = { 'content-type': a.contentType ?? JSON_CT }
-    facts.set(a.id, {
+    factLog.recordExchange({
       seq: a.seq,
       exchangeId: a.id,
       method: a.method,
@@ -405,39 +410,27 @@ function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, 
       usedHandles: a.id === 'mint' ? ['h-victim'] : [],
     }
   })
-  const persona = (id: string): [string, unknown] => [
-    id,
-    {
-      id,
-      authenticated: true,
-      tenant: tenants[id] ?? null,
-      role: 'member',
-      credentialFingerprint: `fp-${id}`,
-    },
-  ]
-  const core = {
+  const persona = (id: string) => ({
+    ...testProvePersona(id, tenants[id] ?? null),
+    credentialFingerprint: `fp-${id}`,
+  })
+  const core = testProveHostCore({
     runId: 'run-field-scope-w3b1',
     targetOrigin: ORIGIN,
-    kernel: createProveHostKernel(),
     kernelSnapshots: boundKernelSnapshotTestPort({}),
-    evidence: {
-      kind: 'recorded',
-      factLog: { getExchange: (id: string) => facts.get(id) },
-      recordedIds: new Set(facts.keys()),
-    },
-    personaMap: new Map([
-      persona('alice'),
-      persona('bob'),
-      persona('carol'),
-      ['anonymous', { id: 'anonymous', authenticated: false, tenant: null, role: null }] as [
-        string,
-        unknown,
-      ],
-    ]),
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+    evidence: { kind: 'recorded', factLog, recordedIds: new Set(arms.map(a => a.id)) },
+    personas: [
+      ...['alice', 'bob', 'carol'].map(persona),
+      { ...testProvePersona('anonymous', null, null), authenticated: false },
+    ],
+  })
+  // The recorded round has no wire: the host's made-up read of each hop was already asked and refused.
+  const refused = { kind: 'settled', exchangeId: 'made-up' } as const
+  const madeUpTwins = new Map(exchanges.map(e => [e.exchangeId, refused]))
   const state = {
+    choreography: { ...newRoundChoreographyState(), madeUpTwins },
     hostClock: newRoundOrderClock(),
+    fork: newSharedRoundForkLedger(),
     round: 1,
     exchanges,
     seq: 100,
@@ -615,7 +608,14 @@ describe('field_scope_rls claim decoding', () => {
       assert.equal(r.reasonCode, 'missing_field_scope_claim')
       assert.match(r.hint ?? '', /unrepresentable_segment "a\.b"/)
     }
-    assert.match((await settleWith({ objectId: OBJ })).hint ?? '', /Name the masked field/)
+    // An omitted path is derived only from a sole canary field of the baseline; two fields still need the name.
+    const twoFields = tpArms().map(a =>
+      a.id === 'priv' ? { ...a, res: { id: OBJ, title: C, notes: C } } : a,
+    )
+    const open = await settleWith({ objectId: OBJ }, twoFields)
+    assert.equal(open.reasonCode, 'missing_field_scope_claim')
+    assert.match(open.hint ?? '', /Name the masked field/)
+    assert.equal((await settleWith({ objectId: OBJ })).confirmed, true)
     assert.match(
       (await settleWith({ objectId: OBJ, fieldPath: 7 })).hint ?? '',
       /fieldPath: expected/,

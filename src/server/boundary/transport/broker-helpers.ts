@@ -6,7 +6,7 @@
  * Split out of `broker-http.ts` (behavior-preserving, verbatim moves).
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { isIP } from 'node:net'
 import { preparedObservation, referrerPolicies } from '../../../domain.ts'
@@ -90,7 +90,18 @@ function frameMultipartParts(
   return { contentType: `multipart/form-data; boundary=${boundary}`, body: framed.body }
 }
 
-const mintMultipartBoundary = (): string => `----KovoBoundary${randomBytes(12).toString('hex')}`
+/** Keys the boundary, so the target cannot test guesses of a part's content against it. */
+const BOUNDARY_KEY = randomBytes(32)
+
+/**
+ * The boundary of `parts`, the same for the same parts: two arms of a proof that send one structured body put identical
+ * bytes on the wire, as they do with JSON.
+ */
+const multipartBoundaryFor = (parts: readonly BrokerMultipartPart[]): string => {
+  const fields = parts.map(p => [p.name, p.filename, p.contentType, p.content, p.contentBase64])
+  const digest = createHmac('sha256', BOUNDARY_KEY).update(JSON.stringify(fields)).digest('hex')
+  return `----KovoBoundary${digest.slice(0, 24)}`
+}
 
 /** Admit the caller's multipart parts (header fields, one content each, content gates) and frame them for the wire. */
 export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
@@ -102,7 +113,8 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
     if (!part.name || /[\r\n\0"]/.test(part.name) || part.name.length > 128) {
       throw new BrokerDenied('Invalid multipart part name.')
     }
-    if (part.filename && (/[\r\n\0"]/.test(part.filename) || part.filename.length > 256)) {
+    // A `"` is a legal filename character: `encodeWireMultipart` sends it as `%22` (WHATWG form-data escaping).
+    if (part.filename && (/[\r\n\0]/.test(part.filename) || part.filename.length > 256)) {
       throw new BrokerDenied('Invalid multipart filename.')
     }
     if (!part.contentType || /[\r\n\0]/.test(part.contentType) || part.contentType.length > 128) {
@@ -118,20 +130,20 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
       throw new BrokerDenied('Multipart upload blocked by Kovo destructive-payload denylist.')
     }
   }
-  return frameMultipartParts(parts, mintMultipartBoundary())
+  return frameMultipartParts(parts, multipartBoundaryFor(parts))
 }
 
 /**
  * Re-frame a hop's already admitted multipart body with `parts` (the CSRF echo gate's filled carrier, the binder's
  * appended carrier). The hop keeps the boundary its outbound `content-type` declares, so every other part's bytes and
- * the header itself stay as staged; a hop that declares none gets a minted one written into its wire bag.
+ * the header itself stay as staged; a hop that declares none gets the parts' own one written into its wire bag.
  */
 export function reencodeMultipartBody(
   { outboundHeaders }: Pick<CsrfCarrierHop, 'outboundHeaders'>,
   parts: readonly BrokerMultipartPart[],
 ): string | Buffer {
   const declared = multipartBoundaryOf(headerCI(outboundHeaders, 'content-type'), undefined)
-  const framed = frameMultipartParts(parts, declared ?? mintMultipartBoundary())
+  const framed = frameMultipartParts(parts, declared ?? multipartBoundaryFor(parts))
   if (declared === null) {
     for (const key of Object.keys(outboundHeaders))
       if (key.toLowerCase() === 'content-type') delete outboundHeaders[key]

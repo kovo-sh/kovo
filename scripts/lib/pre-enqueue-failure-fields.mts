@@ -1,12 +1,12 @@
 /** The `PRE_ENQUEUE_FAIL` line's failure fields (pre-enqueue-check.mts `formatPreEnqueueLine`). */
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
-import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
+import { preEnqueueContractFailure } from './pre-enqueue-guard-suites.mts'
 
 /** Files named on one `failed=` field before `,+<n>` (the dispatch log line stays one readable line). */
 const FAILED_FILES_SHOWN = 6
 const FIRST_ERROR_CHARS = 160
 
-/** ` failed=<f>[,<f>…][,+<n>] first_error="<line>"`: what failed, readable from the one log line. */
+/** ` failed=<f>[,<f>…][,+<n>] [log=<path>] first_error="<line>"`: what failed, readable from the one log line. */
 export function failureFields(r: PreEnqueueFailure): string {
   const shown = r.failedFiles.slice(0, FAILED_FILES_SHOWN)
   const more = r.failedFiles.length - shown.length
@@ -18,5 +18,6 @@ export function failureFields(r: PreEnqueueFailure): string {
     line.length > FIRST_ERROR_CHARS ? `${line.slice(0, FIRST_ERROR_CHARS - 1)}…` : line
   const contract = preEnqueueContractFailure(r)?.failedContractSuites ?? []
   const suites = contract.length ? ` failed_contract_suites=${contract.join(',')}` : ''
-  return `${failed}${suites}${clipped ? ` first_error="${clipped}"` : ''}`
+  const log = r.log ? ` ${r.log}` : ''
+  return `${failed}${suites}${log}${clipped ? ` first_error="${clipped}"` : ''}`
 }

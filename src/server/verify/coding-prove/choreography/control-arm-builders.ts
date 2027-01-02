@@ -25,6 +25,7 @@
  * sequenced after the round's current `probe` (an earlier one is refused and the arm is sent anew).
  */
 import type { HeaderBag } from '../../../core/http/header-read.ts'
+import { isErr, type Result } from '../../../core/fx/result.ts'
 import type { RawCallerHeaders } from '../../../core/http/header-planes.ts'
 import type { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -38,6 +39,7 @@ import { mapProveWireBodyText } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from '../prove-round-state.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
+import type { ArmSendFailure } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import {
   armPeerForgeryPlane,
@@ -58,6 +60,8 @@ export type CounterSink = (name: string, delta?: number) => void
  *   `owner_baseline_read` (an in-round owner create with no scripted owner read: the owner's `GET` of the probe's own
  *   URL, else of the create's `Location`), the peer's `forgery_plane_render` (a read), `owner_baseline_reread` (an
  *   adopted entity's single owner read replayed), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
+ * - `counterparty_steady_read` (`counterparty-observer.ts`): the observer's `beforeRead` of a same-tenant RBAC write
+ *   repeated right before the probe;
  * - post-probe tenancy arms (`choreography/refuters.ts`): `owner_probe_readback` (the owner's view of the probe's
  *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `after_read_replay`
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
@@ -67,7 +71,7 @@ export type CounterSink = (name: string, delta?: number) => void
  * - `db_insert_bracket_arm` (`prove-db-insert-bracket.ts`, KU-3): a recorded round exchange's replay inside the host's
  *   DB row-insert bracket (each bracket member its own `demandKey`);
  * - `owner_prg_readback` (`pre-probe-spine.ts`, FL-ANCHOR-ID): a tenancy `read` round's bound PRG `302` / `303`
- *   create read back once by its owner at the one `Location` before the probe (the settlement's flash drain re-reads it);
+ *   create read back once by its owner at the one `Location` before the probe;
  * - `missing_auth_witness` (`prove-missing-auth-witness.ts`): a recorded create replayed credential-free (then as its own
  *   persona) after a served anonymous probe, the guard denial its kernel names missing.
  */
@@ -82,6 +86,7 @@ export type ArmDemandCode =
   | 'owner_prg_readback'
   | 'control_first_peer'
   | 'post_control_reread'
+  | 'counterparty_steady_read'
   | 'owner_probe_readback'
   | 'prober_listing'
   | 'prober_source_read'
@@ -174,11 +179,9 @@ export function roundSettlementIntentOf(
 }
 
 /**
- * Residual Heuristic (Debt): host copy of the tenancy kernel's REST parent derivation (`tenancy-canary.ts`, the
- * caller-baseline `restParentPath`): the probe's decoded `pathTemplate` minus its last segment, only when that last
- * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (the kernel accepts no
+ * Residual Heuristic (Debt): the host's REST parent derivation (the caller-baseline read's parent route): the probe's decoded `pathTemplate` minus its last segment, only when that last
+ * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (no
  * parent read). Pinned by the host/decoder parity test in `tests/coding-prove-preprobe-and-multipart.test.ts`.
- * Deletion trigger: the kernel exports its parent derivation, or returns it in a typed rejection (future R3-05).
  */
 export function restParentOf(pathTemplate: string): string | null {
   const segs = pathTemplate.split('/').filter(Boolean)
@@ -231,12 +234,17 @@ export type SandwichArmOutcome<A extends AnyCausalArm = AnyCausalArm> =
   | {
       readonly kind: 'failed'
       readonly arm: A
-      readonly reason: 'send_failed' | 'foreign_round_exchange'
-      readonly error: unknown
+      /** `send_threw`: a refused call shape or a bug of ours, no word of the target. */
+      readonly cause:
+        | ArmSendFailure
+        | { readonly kind: 'send_threw'; readonly error: unknown }
+        | { readonly kind: 'foreign_round_exchange' }
     }
 
 /** The arm's wire send (the round's own dispatch path: persona gate, scope pinning, custody, recording). */
-export type ArmDispatch<A extends AnyCausalArm> = (arm: A) => Promise<RecordedRoundExchange>
+export type ArmDispatch<A extends AnyCausalArm, E extends ArmSendFailure = ArmSendFailure> = (
+  arm: A,
+) => Promise<Result<RecordedRoundExchange, E>>
 
 /** The round an arm is demanded on: its demand ledger, and the transcript an adopted exchange must be on. */
 export type ArmRound = Pick<RoundState, 'exchanges' | 'choreography'>
@@ -284,42 +292,54 @@ export async function runArmSandwich<A extends AnyCausalArm>(
     }
     const sent = dispatch(arm)
     ledger.set(id, sent)
-    try {
-      const exchange = await sent
-      plan.onCounter(`coding_prove.causal_arm.${arm.placement}.brokered`)
-      plan.onCounter(`coding_prove.causal_arm.${arm.code}.sent`)
-      outcomes.push({ kind: 'dispatched', arm, exchange })
-    } catch (error) {
+    const outcome = await settledSend('dispatched', arm, sent)
+    outcomes.push(outcome)
+    if (outcome.kind === 'failed') {
       if (ledger.get(id) === sent) ledger.delete(id)
       plan.onCounter(`coding_prove.causal_arm.${arm.code}.failed`)
-      outcomes.push({ kind: 'failed', arm, reason: 'send_failed', error })
+    } else {
+      plan.onCounter(`coding_prove.causal_arm.${arm.placement}.brokered`)
+      plan.onCounter(`coding_prove.causal_arm.${arm.code}.sent`)
     }
   }
   return outcomes
+}
+
+/** What `sent` left the arm: its exchange, or why there is none. */
+async function settledSend<A extends AnyCausalArm>(
+  kind: 'dispatched' | 'adopted',
+  arm: A,
+  sent: ReturnType<ArmDispatch<A>>,
+): Promise<SandwichArmOutcome<A>> {
+  try {
+    const answer = await sent
+    return isErr(answer)
+      ? { kind: 'failed', arm, cause: answer.error }
+      : { kind, arm, exchange: answer.value }
+  } catch (error) {
+    return { kind: 'failed', arm, cause: { kind: 'send_threw', error } }
+  }
 }
 
 async function adoptedOutcome<A extends AnyCausalArm>(
   round: ArmRound,
   plan: ArmPlan<A>,
   arm: A,
-  prior: Promise<RecordedRoundExchange>,
+  prior: ReturnType<ArmDispatch<A>>,
 ): Promise<SandwichArmOutcome<A> | 'stale_pre_probe'> {
-  let exchange: RecordedRoundExchange
-  try {
-    exchange = await prior
-  } catch (error) {
-    return { kind: 'failed', arm, reason: 'send_failed', error }
-  }
+  const adopted = await settledSend('adopted', arm, prior)
+  if (adopted.kind === 'failed') return adopted
+  const { exchange } = adopted
   if (!round.choreography.transcript.adopt(round, exchange)) {
     plan.onCounter('coding_prove.causal_arm.foreign_round_exchange')
-    return { kind: 'failed', arm, reason: 'foreign_round_exchange', error: null }
+    return { kind: 'failed', arm, cause: { kind: 'foreign_round_exchange' } }
   }
   if (precedesCurrentProbe(round, arm, exchange)) {
     plan.onCounter(`coding_prove.causal_arm.${arm.code}.stale_pre_probe`)
     return 'stale_pre_probe'
   }
   plan.onCounter(`coding_prove.causal_arm.${arm.code}.adopted`)
-  return { kind: 'adopted', arm, exchange }
+  return adopted
 }
 
 /** The resolved (handles substituted, scope pinned) probe hop, before it reaches the wire. */
@@ -344,17 +364,15 @@ export type DecodedHop = ReturnType<typeof decodeProtocolRequest>
 /**
  * The demand key of a probe hop's same-operation controls (anonymous and third-tenant peer). Inside a DB write bracket
  * that superseded an earlier one, the key carries the bracket's generation: the superseded bracket's controls sit
- * outside the new pre-window, so the sandwich must send this bracket's own instead of adopting those. Without a bound
- * lab DB port no bracket exists, and the round's DB ledger is never read.
+ * outside the new pre-window, so the sandwich must send this bracket's own instead of adopting those. The round's ledger
+ * says which bracket is open, whichever universe's port opened it (the live lab's, or the round's own fork's).
  */
 export function controlDemandKeyOf(
-  core: ProveHostCore,
-  state: RoundState,
+  state: Pick<RoundState, 'dbRowSnapshots'>,
   operationKey: string,
   href: string,
 ): string {
-  const bound = core.dbSnapshots.kind === 'bound'
-  const generation = bound ? (state.dbRowSnapshots.scope?.generation ?? 0) : 0
+  const generation = state.dbRowSnapshots.scope?.generation ?? 0
   const base = `${operationKey}\0${href}`
   return generation === 0 ? base : `${base}\0bracket:${generation}`
 }
@@ -415,7 +433,7 @@ export function preProbeAnonArm(
     persona: ANONYMOUS_PERSONA,
     role: 'anon',
     request: { method: hop.method, url: hop.resolvedHref, headers, ...body, role: 'anon' },
-    demandKey: controlDemandKeyOf(core, state, operationKey, hop.resolvedHref),
+    demandKey: controlDemandKeyOf(state, operationKey, hop.resolvedHref),
   }
 }
 

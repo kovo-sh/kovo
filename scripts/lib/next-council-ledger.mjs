@@ -173,9 +173,9 @@ export function markSweep({ ledgerPath, sweep, now }) {
 }
 
 /**
- * Mark one recall hunt delivered: its slug never re-fires and commit drift restarts at `sha` for the audited `subdirs`
- * only. Every other subdir keeps its baseline (`lastFnHuntSha`, seeded by the first hunt, until it is audited itself),
- * so its unaudited drift still counts; a hunt recorded without `subdirs` moves no existing baseline.
+ * Mark one recall hunt delivered: its slug re-fires only for commits after `sha`, and commit drift restarts at `sha` for
+ * the audited `subdirs` only. Every other subdir keeps its baseline (`lastFnHuntSha`, seeded by the first hunt, until it
+ * is audited itself), so its unaudited drift still counts; a hunt recorded without `subdirs` moves no existing baseline.
  */
 export function recordFnHunt({ ledgerPath, slug, sha, subdirs = [], now }) {
   if (!TOPIC_RE.test(slug)) throw fail('--record-fn-hunt: slug must match [A-Za-z0-9_.:/-]{1,120}')

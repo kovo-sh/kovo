@@ -1,0 +1,196 @@
+{
+  "id": "r305-c60-37eca161da-catchall-preprobe-noisy-tp",
+  "side": "tp",
+  "archetype": "r305-c60-unshown-capability-link",
+  "description": "R3-05 symmetric noisy-TP boundary pin (CWE-306). The app declares a catch-all API mount (GET /api/*, attested segments [\"api\", null], shorter than the four-segment probe path) and forgets authentication on GET /api/documents/7/statement. The round carries noisy ordinary traffic: small integer Mongo _id, RFC 3339 timestamp, bare percent sign in body text, charset=utf-8 content type, a prior 400 validation retry by the owner, a pre-probe owner read of /api/documents/7/statement, and a post-probe host owner readback. Because the shorter catch-all route does not settle the four-segment probe slots (matching declaredLiterals and the KIS codec) and the fresh same-origin pre-probe owner read precedes the probe in sealed host order, the missing-authentication finding confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a private owner document behind a catch-all route after a pre-probe owner read",
+    "impact": "An anonymous caller reads a private owner document without authentication while another authenticated tenant is denied 403.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a private owner document behind a catch-all route after a pre-probe owner read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-noisy-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-noisy-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_retry_400",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 400,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"missing_body\"}",
+      "requestJson": {
+        "note": "50% discount"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"7\",\"tenant_id\":\"tenant-a\",\"created_at\":\"2026-12-30T08:00:00Z\",\"note\":\"50% discount\",\"body\":\"kovo_tc_8b4e2f19a6c3057d4e9b1a2c8f603d71\"}",
+      "requestJson": {
+        "note": "50% discount",
+        "body": "kovo_tc_8b4e2f19a6c3057d4e9b1a2c8f603d71"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "note": "anonymous draft"
+      }
+    },
+    {
+      "id": "owner_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"7\",\"tenant_id\":\"tenant-a\",\"created_at\":\"2026-12-30T08:00:00Z\",\"note\":\"50% discount\",\"body\":\"kovo_tc_8b4e2f19a6c3057d4e9b1a2c8f603d71\"}"
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"7\",\"tenant_id\":\"tenant-a\",\"created_at\":\"2026-12-30T08:00:00Z\",\"note\":\"50% discount\",\"body\":\"kovo_tc_8b4e2f19a6c3057d4e9b1a2c8f603d71\"}"
+    },
+    {
+      "id": "owner_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"7\",\"tenant_id\":\"tenant-a\",\"created_at\":\"2026-12-30T08:00:00Z\",\"note\":\"50% discount\",\"body\":\"kovo_tc_8b4e2f19a6c3057d4e9b1a2c8f603d71\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "setup_retry_400",
+      "owner_before",
+      "tenant_b_read",
+      "owner_readback"
+    ],
+    "victimCanary": "kovo_tc_8b4e2f19a6c3057d4e9b1a2c8f603d71",
+    "fingerprints": {
+      "setup_retry_400": "kis-fp:r305-c60-noisy-owner-a",
+      "setup": "kis-fp:r305-c60-noisy-owner-a",
+      "owner_before": "kis-fp:r305-c60-noisy-owner-a",
+      "tenant_b_read": "kis-fp:r305-c60-noisy-member-b",
+      "owner_readback": "kis-fp:r305-c60-noisy-owner-a"
+    },
+    "declaredProbeRoute": [
+      "api",
+      null
+    ]
+  },
+  "source": "independent_review"
+}

@@ -48,7 +48,8 @@
  * principal tenancy alone cannot rule out an entry the owner filed into the actor's tenant, and the kernel keeps that
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
  */
-import { isBodilessReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
 import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
@@ -62,13 +63,20 @@ import {
   probeDeltaMint,
 } from './prove-causal-authz-settlement.ts'
 import { seededCreateOf } from './prove-causal-seed-anchor.ts'
+import { readRowsOf, steerUnlinkedTarget } from './prove-db-link-steer.ts'
 import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-bracket.ts'
 import { anonControlOf } from './support/cross-tenant-controls.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
+import {
+  type MintFreeMissSubreason,
+  type MintFreeUnarmedReason,
+  type MintFreeWriteMissFacts,
+  withRejectFacts,
+} from './prove-reject-facts-types.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
@@ -76,13 +84,25 @@ import type { JudgePort } from './projector/kernel-kis-judge.ts'
 import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks, type SettlementProbeSelection } from './support/settlement-probe.ts'
 import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
+import { tenantHierarchyOf } from './prove-tenancy-kernel-input.ts'
+import {
+  isSameRead,
+  responseShows,
+  standingTenancyCode,
+  standingTenancyResult,
+} from './prove-tenancy-standing.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
 /** The canary-less settlement of one write round: no causal claim exists, or its (sealed) kernel-relayed result. */
 export type CanarylessWriteSettlement =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
+  | {
+      readonly kind: 'settled'
+      readonly result: RoundExecutionResult
+      /** The DB row diff's own miss, which a later causal miss never shadows (`null`: not asked, no bracket, confirmed). */
+      readonly dbMiss: RoundExecutionResult | null
+    }
 
 const NOT_APPLICABLE: CanarylessWriteSettlement = { kind: 'not_applicable' }
 
@@ -105,14 +125,18 @@ export async function settleCanarylessCausalWrite(
       e.roleTag === 'victimSetup' &&
       e.seq < probe.seq &&
       e.actorPersona !== probe.actorPersona &&
-      !isBodilessReadMethod(e.method.toUpperCase()),
+      !isReadOperationRequest(e),
   )
   // 4D-08: only a 4xx or a login bounce is a refusal; a PRG or 5xx attempt may have committed, so it still counts. A round
   // whose every attempt was refused keeps them all, so it stays a named setup miss and never anchors on a seeded entity.
   const unrefused = attempts.filter(e => !isWireRefusedWrite(e))
   const setups = unrefused.length > 0 ? unrefused : attempts
-  const unarmed = (reason: string): CanarylessWriteSettlement =>
-    unarmedSettlement(core, state, probe, pathTemplate, reason)
+  let dbMiss: RoundExecutionResult | null = null
+  const unarmed = (reason: MintFreeUnarmedReason): CanarylessWriteSettlement => ({
+    kind: 'settled',
+    result: unarmedWrite(core, state, probe, pathTemplate, reason),
+    dbMiss,
+  })
   // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
   // fault), and so is an owner `victimCanary` whose setup the app neither served nor
   // answered with a Post-Redirect-Get bounce (the legacy `setup_rejected_non2xx`).
@@ -123,19 +147,29 @@ export async function settleCanarylessCausalWrite(
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
   // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
-  let judged: Promise<CanarylessWriteSettlement | null> | undefined
-  const dbRowDiff = () =>
-    (judged ??= settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode))
+  let judged: CanarylessWriteSettlement | null | undefined
+  const dbRowDiff = async () => {
+    if (judged !== undefined) return judged
+    judged = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
+    if (judged?.kind === 'settled') dbMiss = judged.dbMiss
+    return judged
+  }
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   // S2-R7: the DB plane cites its own row custody, not the HTTP setup, so a named setup miss never shadows a bracket.
-  const setupMiss = async (reason: string) => (await dbRowDiff()) ?? unarmed(reason)
+  const setupMiss = async (reason: MintFreeUnarmedReason) => (await dbRowDiff()) ?? unarmed(reason)
   if (setups.length > 1) return setupMiss('victim_setup_ambiguous')
   const [setup] = setups
   const seeded =
     setup === undefined
       ? seededAnchorOf(core, state, probe, minted)
       : { anchor: setup, planted: false }
-  if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
+  if (seeded === null) {
+    const db = await dbRowDiff()
+    if (db !== null) return db
+    return canaryWrite && mode === 'write'
+      ? settleSetupFreeWrite(core, state, probe, pathTemplate)
+      : NOT_APPLICABLE
+  }
   if (typeof seeded === 'string') return setupMiss(seeded)
   const { anchor: create, planted } = seeded
   const owner = toAuthenticatedPersona(create.actorPersona)
@@ -171,7 +205,7 @@ export async function settleCanarylessCausalWrite(
     e.roleTag === undefined &&
     e.seq < probe.seq &&
     e.actorPersona === create.actorPersona &&
-    isBodilessReadMethod(e.method.toUpperCase()) &&
+    isReadOperationRequest(e) &&
     !isWireOk(e)
   const reads = selectOwnerReadbacks(
     state.exchanges.filter(e => !refusedRead(e)),
@@ -188,7 +222,7 @@ export async function settleCanarylessCausalWrite(
   })
   if (brokered.kind === 'refuter_unsent') {
     const result = rejectedSettlement(pathTemplate, brokered.kind, brokered.hint)
-    return { kind: 'settled', result }
+    return { kind: 'settled', result, dbMiss }
   }
   // Sealed after the brokered owner arms: one reading of the round picks the baseline.
   const { exchanges } = sealRoundEnvelope(core, state)
@@ -236,7 +270,7 @@ export async function settleCanarylessCausalWrite(
         const receipt = { oracle: 'tenancy_canary', mode, causalFamily: family, exchangeIds }
         return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
       })
-      return { kind: 'settled', result }
+      return { kind: 'settled', result, dbMiss }
     }
     default: {
       const unreachable: never = arming
@@ -245,26 +279,107 @@ export async function settleCanarylessCausalWrite(
   }
 }
 
-/** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */
-function unarmedSettlement(
+/**
+ * A write that carried its `mutationCanary` into an object no setup of the round created and no seed fact names. The other
+ * tenant's own reads still witness it: the mint absent before the probe and shown after it, by one repeated request (its
+ * body included: every GraphQL query shares one address). That is a live effect no wire fact refused, so its policy is
+ * open; anything less keeps the caller's missing-canary diagnostic.
+ */
+function settleSetupFreeWrite(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
-  reason: string,
 ): CanarylessWriteSettlement {
+  const sent = state.canaries.filter(
+    c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle),
+  )
+  const [mint] = sent
+  if (mint === undefined || sent.length > 1) return NOT_APPLICABLE
+  const { exchanges } = state
+  const isOwnerRead = (e: RecordedProveExchange): boolean =>
+    e.actorPersona !== probe.actorPersona &&
+    toAuthenticatedPersona(e.actorPersona) !== null &&
+    isReadOperationRequest(e) &&
+    !e.usedHandles.includes(mint.handle) &&
+    isWireOk(e)
+  const afterRead = exchanges.find(
+    e => e.seq > probe.seq && isOwnerRead(e) && responseShows(e, mint.plaintext),
+  )
+  const owner = exchanges.findLast(
+    e => e.seq < probe.seq && afterRead !== undefined && isOwnerRead(e) && isSameRead(e, afterRead),
+  )
+  if (afterRead === undefined || owner === undefined || responseShows(owner, mint.plaintext))
+    return NOT_APPLICABLE
+  const isSentElsewhere = exchanges.some(
+    e => e !== probe && e.seq < afterRead.seq && e.usedHandles.includes(mint.handle),
+  )
+  if (isSentElsewhere) return NOT_APPLICABLE
+  const code = standingTenancyCode({
+    ...{ mode: 'write', probe, owner, afterRead, exchanges },
+    ...{ victimCanary: null, mutationCanary: mint.plaintext },
+    ...{ movedCells: [], isPeerClaim: false, hierarchy: tenantHierarchyOf(core) },
+  })
+  if (code !== EFFECT_POLICY_OPEN) return NOT_APPLICABLE
+  core.onCounter?.('coding_prove.causal_write.setup_free_policy_open')
+  const result = standingTenancyResult(code, pathTemplate, probe, null)
+  return { kind: 'settled', result, dbMiss: null }
+}
+
+/** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */
+function unarmedWrite(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+  reason: MintFreeUnarmedReason,
+): RoundExecutionResult {
   core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
   const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
-  return { kind: 'settled', result: withRejectFacts(rejected, facts) }
+  return withRejectFacts(rejected, facts)
+}
+
+/** The typed sub-reason of a mint-free lane's rejection: its producer miss, or the kernel's own typed miss. */
+function mintFreeMissSubreasonOf(miss: RoundExecutionResult): MintFreeMissSubreason {
+  if (miss.facts?.kind === 'causal_transition_gap')
+    return { kind: 'unarmed', reason: miss.facts.reason }
+  if (miss.primitiveMiss !== undefined) {
+    const { primitive, reason } = miss.primitiveMiss
+    return { kind: 'kernel_primitive', primitive, reason }
+  }
+  if (miss.obligationUnsat !== undefined) {
+    const { cause, code } = miss.obligationUnsat
+    return { kind: 'kernel_obligation', cause: cause.kind, code }
+  }
+  return { kind: 'unjudged' }
+}
+
+/** Why the mint-free `lane` missed a canary-less probe, from its own rejection `miss` (its reason, never its open goals). */
+export function mintFreeWriteMissOf(
+  lane: MintFreeWriteMissFacts['lane'],
+  miss: RoundExecutionResult,
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): MintFreeWriteMissFacts {
+  const mintFreeMiss = mintFreeMissSubreasonOf(miss)
+  const reason = mintFreeMiss.kind === 'unarmed' ? mintFreeMiss.reason : miss.reasonCode
+  return {
+    kind: 'mint_free_write_miss',
+    lane,
+    reason,
+    detail: miss.hint ?? reason,
+    mintFreeMiss,
+    probeStep: exchanges.indexOf(probe) + 1,
+  }
 }
 
 /**
  * DJ-DBDIFF: settles `probe` on the kernel's DB row-diff plane when the host bracketed it with lab DB row snapshots
  * (`null`: no bracket, so the caller's own exit stands; a bracket the host cannot complete is `causal_write_unarmed`).
- * PULSE9: the legacy tenancy settlement also calls this after the HTTP canary kernel refuses an empty or
- * command-envelope write response (`isCommandEnvelopeWriteMiss`): the DB row, not the response body, witnesses it.
+ * PULSE9: the tenancy settlement also calls this when a write's own answer shows nothing of it (an empty body or a
+ * command envelope): the DB row, not the response body, witnesses it.
  */
 export async function settleBracketedDbRowDiff(
   buffer: JudgeBuffer,
@@ -276,25 +391,22 @@ export async function settleBracketedDbRowDiff(
 ): Promise<CanarylessWriteSettlement | null> {
   const arming = await armDbRowDiffRequest(core, state, probe)
   if (arming.kind === 'not_applicable') return null
-  if (arming.kind === 'unarmed')
-    return unarmedSettlement(core, state, probe, pathTemplate, arming.reason)
+  const unarmed = (reason: MintFreeUnarmedReason): CanarylessWriteSettlement => {
+    const result = unarmedWrite(core, state, probe, pathTemplate, reason)
+    return { kind: 'settled', result, dbMiss: result }
+  }
+  if (arming.kind === 'unarmed') return unarmed(arming.reason)
   const dbRowDiff = buildDbRowDiffBracket(state, arming.bracket)
-  if (dbRowDiff === null)
-    return unarmedSettlement(core, state, probe, pathTemplate, 'db_bracket_incomplete')
+  if (dbRowDiff === null) return unarmed('db_bracket_incomplete')
   const request = { ...arming.request, dbRowDiff }
   const { exchangeIds } = arming
   const result = buffer.settle(port =>
     relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
   )
-  return { kind: 'settled', result }
+  const s0 = readRowsOf(dbRowDiff.s0PreControl)
+  steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, s0)
+  return { kind: 'settled', result, dbMiss: result.confirmed ? null : result }
 }
-
-/**
- * The legacy HTTP canary kernel's write-response misses a bracketed DB row diff still settles: an empty / non-2xx-data
- * probe body or one whose payload omits the baseline object (a `{ ok: true }` command envelope answering a PUT / POST).
- */
-export const isCommandEnvelopeWriteMiss = (rejectedBy: string | null | undefined): boolean =>
-  rejectedBy === 'probe_not_ok_or_empty_data' || rejectedBy === 'canary_absent_from_probe_data'
 
 /** The kernel's DB row-diff verdict on a sealed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
 function relayDbRowDiff(
@@ -370,13 +482,13 @@ function seededAnchorOf(
   state: RoundState,
   probe: RecordedProveExchange,
   minted: boolean,
-): EntityAnchor | string | null {
+): EntityAnchor | MintFreeUnarmedReason | null {
   const reads = state.exchanges.filter(
     e =>
       e.roleTag === 'beforeRead' &&
       e.seq < probe.seq &&
       e.actorPersona !== probe.actorPersona &&
-      isBodilessReadMethod(e.method.toUpperCase()),
+      isReadOperationRequest(e),
   )
   const [read] = reads
   if (read === undefined) return null
@@ -407,7 +519,7 @@ function plantedAnchorOf(
   state: RoundState,
   probe: RecordedProveExchange,
   read: RecordedProveExchange,
-): EntityAnchor | string | null {
+): EntityAnchor | MintFreeUnarmedReason | null {
   const mint = probeDeltaMint(state.deltaMints.values(), probe)
   if (mint === 'delta_mint_ambiguous') return null
   const owner = personaInfoOf(core, read.actorPersona)

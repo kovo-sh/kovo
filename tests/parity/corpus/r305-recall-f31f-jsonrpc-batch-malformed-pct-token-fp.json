@@ -9,7 +9,8 @@
       "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/fact-graph/text-codecs.ts",
       "src/server/kernel/fact-graph/typed-error-code.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",

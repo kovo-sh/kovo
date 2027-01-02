@@ -5,15 +5,21 @@
  * runs under the owner-checked `<file>.lock` (file-lock.mts) and publishes with a same-directory temp + rename, so a
  * reader never sees a torn file. A malformed line fails the read loudly (line number + reason), never an empty queue.
  *
- * Pure operations (`addItem`, `claimItems`, `doneItems`, `rankNext`, `compileDag`) take and return item arrays; the
+ * A P0 of track `recall` says which defect it is (`defect`): the release check leaves out the missed findings and blocks on
+ * the wrong confirmations. `addItem` refuses one that does not say it; a row from before the field may lack it.
+ *
+ * Pure operations (`addItem`, `claimItems`, `doneItems`, `defectItems`, `rankNext`, `compileDag`) take and return item arrays; the
  * CLI (scripts/coord-backlog.mts) wraps them in `mutateBacklog`. fleet-snapshot.mts reads `summarizeBacklog`.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
+import { mergeLaneFields } from './coord-backlog-merge-lane.mts'
+import { moveRow, On } from './coord-backlog-row.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
+import type { TicketPriority } from './merge-train-priority.mts'
 import { generatedRawFactsLine, touchesRawFactsScope } from './raw-facts-justification.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './worker-self-check-contract.mts'
 
@@ -21,6 +27,13 @@ export const BACKLOG_FILENAME = 'coord-backlog.jsonl'
 export const PRIORITIES = ['p0', 'p1', 'p2', 'p3'] as const
 export const URGENCIES = ['pull', 'interrupt'] as const
 export const STATUSES = ['open', 'claimed', 'done'] as const
+/** What is wrong, with the words a refusal explains each value by. */
+const DEFECT_MEANING = {
+  missed_finding: 'a real bug was not found or not confirmed',
+  wrong_confirmation: 'something that is no bug was confirmed',
+} as const
+export type Defect = keyof typeof DEFECT_MEANING
+export const DEFECTS = Object.keys(DEFECT_MEANING) as readonly Defect[]
 export type Priority = (typeof PRIORITIES)[number]
 export type Urgency = (typeof URGENCIES)[number]
 export type Status = (typeof STATUSES)[number]
@@ -38,6 +51,8 @@ export interface BacklogInput {
   allowKernel?: boolean
   /** Design-jam room awaiting this item: its last item closing marks the room's sign-off due (pending-signoffs). */
   originRoom?: string
+  /** Which defect the row is about. A P0 of track `recall` must say it (`mustSayDefect`); rows from before may not. */
+  defect?: Defect
 }
 export interface BacklogItem extends Omit<BacklogInput, 'originRoom'> {
   id: string
@@ -70,6 +85,8 @@ export interface DagJob {
   why: string
   allowKernel?: true
   kernelReview?: true
+  /** The merge train's lane for the fix; absent = the dispatcher's default (`mergeLaneFields`). */
+  mergePriority?: TicketPriority
 }
 export interface CompiledDag {
   manifest: { title: string; jobs: DagJob[] }
@@ -91,6 +108,7 @@ const INPUT_KEYS: readonly string[] = [
   'briefPath',
   'allowKernel',
   'originRoom',
+  'defect',
 ]
 const STORED_KEYS: readonly string[] = [
   ...INPUT_KEYS,
@@ -183,6 +201,7 @@ export function validateInput(raw: unknown, cwd: string): BacklogInput {
     ...(brief !== undefined ? { briefPath: resolve(cwd, brief) } : {}),
     ...(raw.allowKernel === true ? { allowKernel: true } : {}),
     ...(originRoom !== undefined ? { originRoom } : {}),
+    ...(raw.defect !== undefined ? { defect: oneOf(raw.defect, 'defect', DEFECTS) } : {}),
   }
 }
 
@@ -260,7 +279,7 @@ export function readBacklog(file: string): BacklogItem[] {
 // Whole-file publishes (store rewrites, DAG manifests, briefs) go through the shared leaf; re-exported for callers.
 export { writeFileAtomic }
 
-/** Read-modify-write under `<file>.lock`; `fn` returning `items: null` leaves the file untouched. */
+/** Read-modify-write under `<file>.lock`. `items: null`, or a row no reader would accept, leaves the file untouched. */
 export function mutateBacklog<T>(
   file: string,
   fn: (items: BacklogItem[]) => { items: BacklogItem[] | null; result: T },
@@ -269,7 +288,12 @@ export function mutateBacklog<T>(
     file,
     () => {
       const { items, result } = fn(readBacklog(file))
-      if (items) writeFileAtomic(file, items.map(i => `${JSON.stringify(i)}\n`).join(''))
+      if (items) {
+        const text = items.map(i => `${JSON.stringify(i)}\n`).join('')
+        // A script outside tsc can hand back something that is no row: one such line stops every reader.
+        parseBacklogJsonl(text, `${file} (not written)`)
+        writeFileAtomic(file, text)
+      }
       return result
     },
     LOCK_OPTS,
@@ -318,8 +342,9 @@ const FRICTION_TAG_RE = /\brecall-friction\b/
 /**
  * Intake routing: a `systemic` row carrying a live-proof friction census signal (`QA friction`/`friction-census`
  * plus `reject:`/`proveResult:`, or an explicit `recall-friction` tag in summary/ref) is Lane-0 recall work, so it
- * is promoted to `track: recall`, `priority: p0`. Every other row (c60, merge-train, slow/flake tests, plain
- * systemic) passes through unchanged; `preserveTrack` opts out.
+ * is promoted to `track: recall`, `priority: p0`, and must say its defect like every such row: its words never say it for
+ * it. Every other row (c60, merge-train, slow/flake tests, plain systemic) passes through unchanged; `preserveTrack` opts
+ * out.
  */
 export function classifyBacklogIntake(
   input: BacklogInput,
@@ -332,7 +357,24 @@ export function classifyBacklogIntake(
   return friction ? { ...input, track: 'recall', priority: 'p0' } : input
 }
 
-/** Add (or idempotently merge into the matching open/claimed row, escalating priority/urgency). */
+/** A P0 of track `recall` that does not say whether it is a missed finding or a wrong confirmation. */
+export const mustSayDefect = (i: Pick<BacklogInput, 'track' | 'priority' | 'defect'>): boolean =>
+  i.track === 'recall' && i.priority === 'p0' && i.defect === undefined
+
+function requireDefect(i: BacklogItem): void {
+  if (!mustSayDefect(i)) return
+  const values = DEFECTS.map(d => `${d} (${DEFECT_MEANING[d]})`).join(' or ')
+  fail(`a p0 of track recall must say which defect it is: --defect ${values}; "defect" in --json`)
+}
+
+/** The statement of two merged rows: a wrong confirmation wins, and a statement fills a missing one. */
+const mergedDefect = (a: Defect | undefined, b: Defect | undefined): Defect | undefined =>
+  a === 'wrong_confirmation' || b === 'wrong_confirmation' ? 'wrong_confirmation' : (a ?? b)
+
+/**
+ * Add (or idempotently merge into the matching open/claimed row, escalating priority/urgency). Refuses a row that would end
+ * as a P0 of track `recall` without its defect.
+ */
 export function addItem(
   items: readonly BacklogItem[],
   rawInput: BacklogInput,
@@ -348,8 +390,10 @@ export function addItem(
     const escalate =
       rank(input.priority) < rank(match.priority) ||
       (input.urgency === 'interrupt' && match.urgency === 'pull')
+    const defect = mergedDefect(match.defect, input.defect)
     const item: BacklogItem = {
       ...match,
+      ...(defect === undefined ? {} : { defect }),
       priority: rank(input.priority) < rank(match.priority) ? input.priority : match.priority,
       urgency: input.urgency === 'interrupt' ? 'interrupt' : match.urgency,
       ...(match.briefPath === undefined && input.briefPath !== undefined
@@ -362,6 +406,7 @@ export function addItem(
       ]),
       updatedAt: now,
     }
+    requireDefect(item)
     return {
       items: items.map(i => (i === match ? item : i)),
       item,
@@ -384,10 +429,12 @@ export function addItem(
     createdAt: now,
     updatedAt: now,
   }
+  requireDefect(item)
   return { items: [...items, item], item, action: 'added' }
 }
 
-function transition(
+/** Applies `step` to the named rows; an unknown id is refused. */
+function changeRows(
   items: readonly BacklogItem[],
   ids: readonly string[],
   step: (item: BacklogItem) => BacklogItem,
@@ -407,40 +454,43 @@ function transition(
   return { items: next, changed }
 }
 
+/** Sends `event` to the named rows, all or none; `wanted` ends the sentence of a refusal. */
+const sendRows = (
+  items: readonly BacklogItem[],
+  ids: readonly string[],
+  event: On,
+  now: string,
+  wanted: string,
+) =>
+  changeRows(items, ids, i => {
+    const moved = moveRow(i, event, now)
+    if (moved.ok) return moved.value
+    if (moved.error === 'already_done')
+      return fail(`${i.id} is already done${i.landedSha ? ` at ${i.landedSha}` : ''}`)
+    return fail(`${i.id} is ${i.status}${i.claimedBy ? ` by ${i.claimedBy}` : ''}, ${wanted}`)
+  })
+
 /** open -> claimed (re-claiming by the same claimer is a no-op; done or someone else's claim is rejected). */
-export function claimItems(
+export const claimItems = (
   items: readonly BacklogItem[],
   ids: readonly string[],
   by: string,
   now: string,
-) {
-  return transition(items, ids, i => {
-    if (i.status === 'claimed' && i.claimedBy === by) return i
-    if (i.status !== 'open')
-      fail(`${i.id} is ${i.status}${i.claimedBy ? ` by ${i.claimedBy}` : ''}, not open`)
-    return { ...i, status: 'claimed', claimedBy: by, updatedAt: now }
-  })
-}
+) => sendRows(items, ids, On.Claim({ by }), now, 'not open')
 
 /**
  * claimed (by `by`; null = whoever holds it) -> open: hand back a claim whose stream never started or was abandoned
  * (any other state is rejected).
  */
-export function releaseItems(
+export const releaseItems = (
   items: readonly BacklogItem[],
   ids: readonly string[],
   by: string | null,
   now: string,
-) {
-  return transition(items, ids, i => {
-    if (i.status !== 'claimed' || (by !== null && i.claimedBy !== by))
-      fail(
-        `${i.id} is ${i.status}${i.claimedBy ? ` by ${i.claimedBy}` : ''}, not claimed${by === null ? '' : ` by ${by}`}`,
-      )
-    const { claimedBy: _, ...rest } = i
-    return { ...rest, status: 'open', updatedAt: now }
-  })
-}
+) =>
+  by === null
+    ? sendRows(items, ids, On.ReleaseAny(), now, 'not claimed')
+    : sendRows(items, ids, On.Release({ by }), now, `not claimed by ${by}`)
 
 /** open|claimed -> done, recording `landedSha` when given (re-marking done with a different sha is rejected). */
 export function doneItems(
@@ -451,13 +501,28 @@ export function doneItems(
 ) {
   if (sha !== null && !SHA_RE.test(sha))
     fail(`--sha ${JSON.stringify(sha)} must be a hex commit sha`)
-  return transition(items, ids, i => {
-    if (i.status === 'done') {
-      if (sha === null || sha === i.landedSha) return i
-      fail(`${i.id} is already done${i.landedSha ? ` at ${i.landedSha}` : ''}`)
-    }
-    return { ...i, status: 'done', ...(sha !== null ? { landedSha: sha } : {}), updatedAt: now }
-  })
+  return sendRows(items, ids, sha === null ? On.Finish() : On.Land({ sha }), now, 'not done')
+}
+
+/** open|claimed -> done without a landing; `why` is kept on the row. */
+export const dropItem = (item: BacklogItem, why: string, now: string): BacklogItem =>
+  sendRows([item], [item.id], On.Drop({ why }), now, 'not open').items[0]!
+
+/** State which defect rows are about, whatever their status. A row that says it already stays as it is. */
+export function defectItems(
+  items: readonly BacklogItem[],
+  ids: readonly string[],
+  defect: Defect,
+  now: string,
+): { items: BacklogItem[] | null; stated: { id: string; was: Defect | null }[] } {
+  const next = changeRows(items, ids, i =>
+    i.defect === defect ? i : { ...i, defect, updatedAt: now },
+  )
+  const was = new Map(items.map(i => [i.id, i.defect ?? null]))
+  return {
+    items: next.changed.every(i => items.includes(i)) ? null : next.items,
+    stated: next.changed.map(({ id }) => ({ id, was: was.get(id) ?? null })),
+  }
 }
 
 /** A row closed before this landing; `landedSha` is null when it was closed without one. */
@@ -548,14 +613,14 @@ export function pruneStaleMergeNoise(
     } else {
       return item
     }
-    const closed: BacklogItem = { ...item, status: 'done', updatedAt: now, resolutionNote }
+    const closed = dropItem(item, resolutionNote, now)
     result.push(closed)
     return closed
   })
   return { items: result.length ? next : null, result }
 }
 
-const filesMeet = (a: string, b: string): boolean =>
+export const filesMeet = (a: string, b: string): boolean =>
   a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
 
 /**
@@ -689,6 +754,7 @@ export function compileDag(
       why: `coord-backlog ${i.id} from ${i.source} (${i.track} ${i.priority}/${i.urgency}${i.ref ? `, ref ${i.ref}` : ''})`,
       ...(kernel || i.allowKernel ? { allowKernel: true as const } : {}),
       ...(kernel ? { kernelReview: true as const } : {}),
+      ...mergeLaneFields(i),
     }
   })
   return { manifest: { title, jobs }, briefs }

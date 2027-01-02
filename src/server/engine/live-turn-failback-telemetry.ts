@@ -1,17 +1,18 @@
 /**
- * Live-turn telemetry for the run-shared circuit's failback demotion stage (`runtime/llm/provider-circuit.ts`).
+ * Live-turn telemetry for the run-shared circuit's failback demotion stage (`runtime/llm/provider-circuit-failback.ts`).
  *
  * The router is the run's ONE failover/backoff state machine and stays pure: `recordFailure` / `recordSuccess` return
  * typed `ProviderFailbackEvent` transitions and `orderCandidates` reports a suppressed failback. This module only
  * turns those transitions into run events and trace counters; it holds no routing state and never touches prompt
  * messages or the KV prefix.
  */
-import type { Run, Store } from '../store.ts'
+import type { Run, StorePart } from '../store.ts'
 import { assertNever } from './coding-swarm/seam-contracts.ts'
 import type {
   ProviderFailbackDemotedLead,
   ProviderFailbackEvent,
   ProviderFailbackRelease,
+  ProviderSaturationShift,
 } from '../runtime/llm/provider-circuit.ts'
 
 /** Live-trace counter: a turn whose leading profile was demoted behind a healthy sibling (failback suppressed). */
@@ -20,6 +21,7 @@ const PROVIDER_FAILBACK_DEMOTED_COUNTER = 'provider.failback_backoff_demoted'
 const BACKOFF_EVENT = 'v9.option7.provider_failback_backoff'
 const RECOVERED_EVENT = 'v9.option7.provider_failback_backoff_recovered'
 const RELEASED_EVENT = 'v9.option7.provider_failback_released'
+const SATURATED_PIN_SHIFT_EVENT = 'v9.option7.provider_saturated_pin_shift'
 
 /** Turn coordinates stamped on telemetry. */
 interface FailbackTurnRef {
@@ -28,7 +30,7 @@ interface FailbackTurnRef {
 }
 
 export interface FailbackTelemetrySink {
-  readonly storage: Pick<Store, 'event'>
+  readonly storage: StorePart<'event'>
   readonly run: Pick<Run, 'id'>
   readonly bumpCounter: (key: string, detail: Readonly<Record<string, unknown>>) => void
 }
@@ -87,6 +89,26 @@ export function noteFailbackPinReleased(
         pinnedMedianMs: release.pinnedMedianMs,
         leadMedianMs: release.leadMedianMs,
       },
+    )
+  } catch {
+    /* telemetry is additive; the shared circuit's routing stays authoritative */
+  }
+}
+
+/** Report a warm conversation the shared circuit moved off its saturated primary at this turn boundary. */
+export function notePinSaturationShift(
+  sink: FailbackTelemetrySink,
+  ref: FailbackTurnRef,
+  shift: ProviderSaturationShift | null,
+): void {
+  if (shift === null) return
+  try {
+    sink.storage.event(
+      sink.run.id,
+      SATURATED_PIN_SHIFT_EVENT,
+      `Option 7 v9 moved ${ref.asset.assetId} turn ${ref.turn} off saturated ${shift.fromProfileId} -> ` +
+        `${shift.toProfileId} (waited ${shift.lastPermitWaitMs}ms, cold prefill ~${shift.estimatedColdPrefillMs}ms).`,
+      { assetId: ref.asset.assetId, turn: ref.turn, ...shift },
     )
   } catch {
     /* telemetry is additive; the shared circuit's routing stays authoritative */

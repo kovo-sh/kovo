@@ -5,8 +5,9 @@
   "description": "R3-05 follow-up to DA2-L06-P1-7: the nested pagination-marker search in isTruncatedPage is bounded by the registered JSON-walk depth ceiling (KERNEL_JSON_WALK_MAX_DEPTH, mirroring VERIFY_PAYLOAD_MAX_LEAF_DEPTH = 16). Two equal-tier members of one tenant. The peer's own unfiltered folder list lists a single own folder at the root, while its connection metadata nests `hasNextPage: true` at object depth 16 (data.connection.meta.l3...l15.pageInfo). The page is truncated, so the victim's fresh folder may sit on a later page. The previous unannotated depth-8 bound skipped the marker and treated the page as complete (confirmed). `peerIsolation` must reject with `missing_attacker_baseline_control`: a walk that hits the depth ceiling is unseen remainder, never a complete page.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -22,6 +22,7 @@ const SENDING_MODULES: ReadonlySet<string> = new Set(
   [
     'prove-host',
     'prove-host-core',
+    'prove-explore-script',
     'prove-round-origin-lease',
     'prove-host-dispatch',
     'prove-control-replay',

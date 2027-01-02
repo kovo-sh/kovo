@@ -19,10 +19,13 @@ import {
   type SiblingRebaseQueue,
 } from '../scripts/lib/merge-train-sibling-rebase.mts'
 import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
-import * as q from '../scripts/lib/merge-train-queue.mjs'
-import type { MergeTrainTicket } from '../scripts/lib/merge-train-queue.mjs'
+import * as claims from '../scripts/lib/merge-train-queue.mjs'
+import * as store from '../scripts/lib/merge-train-queue-store.mts'
+import type { MergeTrainTicket } from '../scripts/lib/merge-train-queue-store.mts'
+import * as settlement from '../scripts/lib/merge-train-settlement.mts'
 import type { BatchRow, Settled } from '../scripts/lib/merge-train-speculative.mts'
 
+const q = { ...claims, ...store, ...settlement }
 const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
 const IDENTITY = {
   GIT_AUTHOR_NAME: 't',

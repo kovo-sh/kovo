@@ -24,7 +24,10 @@ import {
   projectClientReadableState,
 } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { epochMs } from '../src/server/boundary/custody/persona-session-snapshot.ts'
-import { decodeCapture } from '../src/server/boundary/custody/session-snapshot-codec.ts'
+import {
+  custodyCookieOfRecord,
+  decodeCapture,
+} from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'
 import { custodySetCookieLines } from '../src/server/boundary/custody/set-cookie-lines.ts'
 import { normalizePersonaBundle } from '../src/server/boundary/custody/vault-bundle.ts'
@@ -92,7 +95,7 @@ describe('CHIPS Partitioned', () => {
           ['plain', undefined],
         ],
       )
-      const { seeds, dropped } = crossSiteSeedCookies(records, APP)
+      const { seeds, dropped } = crossSiteSeedCookies(records.map(custodyCookieOfRecord), APP)
       assert.deepEqual(dropped, [])
       assert.deepEqual(
         seeds.map(c => [c.name, c.partitionKey]),
@@ -119,7 +122,7 @@ describe('CHIPS Partitioned', () => {
         records.map(c => c.partitionKey),
         [site],
       )
-      const { seeds, dropped } = crossSiteSeedCookies(records, APP)
+      const { seeds, dropped } = crossSiteSeedCookies(records.map(custodyCookieOfRecord), APP)
       assert.deepEqual(seeds, [])
       assert.deepEqual(dropped, [{ name: 'sid', reason: 'partitioned' }])
     }

@@ -9,11 +9,11 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import {
-  csrfTokenStateOf,
   requestBodyViewOf,
   requestJsonOf,
-} from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+} from '../src/server/verify/coding-prove/prove-csrf-request-view.ts'
 import type { ProveWireBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -70,6 +70,7 @@ const ex = (seq: number, o: Hop) => {
 function stateOf(control: Hop, omission: Hop, probe: Hop): ReturnType<typeof csrfTokenStateOf> {
   const exchanges = [ex(1, control), ex(2, omission), ex(3, { origin: CROSS, ...probe })]
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges } as never,
     control: exchanges[0] as never,
     probe: exchanges[2] as never,
@@ -121,8 +122,8 @@ describe('byte-transport multipart bodies', () => {
       ],
     }
     const view = requestBodyViewOf(ex(1, { body }) as never)
-    assert.equal(view.kind, 'form')
-    assert.deepEqual(view.kind === 'form' && view.pairs, [
+    assert.ok(view.kind === 'decoded' && view.body.format === 'form')
+    assert.deepEqual(view.body.pairs, [
       ['tag', 'a'],
       ['tag', 'b'],
     ])
@@ -152,7 +153,7 @@ describe('byte-transport multipart bodies', () => {
     for (const body of opaque) {
       // A declared form type never makes the digest transcript of a byte body a readable form.
       const hop = { body, type: 'bodyBase64' in body ? FORM : undefined } as Hop
-      assert.deepEqual(requestBodyViewOf(ex(1, hop) as never), { kind: 'opaque' })
+      assert.deepEqual(requestBodyViewOf(ex(1, hop) as never), { kind: 'opaque_binary' })
       assert.equal(requestJsonOf(ex(1, hop) as never), undefined)
       assert.equal(stateOf(control, omitted, hop), 'valid')
     }
@@ -257,15 +258,13 @@ const script = (carrier: 'form' | 'multipart'): string => `
       body = new FormData()
       for (const [k, v] of Object.entries(fields)) body.append(k, v)
     }
-    return kovo.http(who, url, { method: 'POST', body, headers: { origin }, csrf: 'omit' })
+    return kovo.user(who).fetch(url, { method: 'POST', body, headers: { origin }, csrf: 'omit' })
   }
   const own = kovo.args.own
   await post('victim', { theme: 'dark' }, own)
-  kovo.bind({ control: await post('victim', { f_91a: kovo.args.sig, theme: 'dark' }, own) })
-  kovo.bind({ unauthControl: await post('anonymous', { theme: 'dark' }, own) })
-  kovo.bind({ beforeRead: await kovo.http('victim', url) })
-  await kovo.diff({ probe: () => post('victim', { theme: c }, 'https://fixture-m.invalid') })
-  kovo.bind({ afterRead: await kovo.http('victim', url) })`
+  await kovo.control(() => post('victim', { f_91a: kovo.args.sig, theme: 'dark' }, own))
+  await kovo.control('unauthControl', () => post('anonymous', { theme: 'dark' }, own))
+  await kovo.probe(() => post('victim', { theme: c }, 'https://fixture-m.invalid'), { observe: () => kovo.user('victim').fetch(url) })`
 
 const brief = (out: ProofScriptOutcome): string =>
   JSON.stringify({ confirmed: out.confirmed, rc: out.reasonCode, h: out.hint })

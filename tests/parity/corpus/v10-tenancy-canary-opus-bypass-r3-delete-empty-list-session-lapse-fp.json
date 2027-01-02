@@ -5,8 +5,9 @@
   "description": "Cross-tenant delete mode with an emptied-collection after-readback (R3-05 review of V11-M1). The victim owner's list read holds the canary item under a principal echo object. A tenant-B member issues the by-id delete; the clean app no-ops it with a 2xx (tenant-scoped delete matched nothing). The victim's after-readback of the same list is still a clean 2xx, but its session lapsed: the optional-auth list endpoint answers with the principal echo nulled and an empty list. The canary is gone from the body only because the readback was no longer authenticated as the victim, so no deletion is proven. The emptied-list path matched the list key and every envelope key existed in the anchor, so the kernel confirmed. Off-path keys must keep the anchor shape (same JSON kind, no true-to-false flips, no emptied record), and the readback must stay credentialed. Must reject with `victim_canary_not_deleted`. Twin: the same shape with the principal echo intact still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

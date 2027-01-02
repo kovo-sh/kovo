@@ -1,19 +1,24 @@
 /**
  * `cryptographic_scope_replay` universal candidate (kernel v8 family; auto-discovered, `oracle-module-contract.ts`
- * `UniversalRoleSlots`): a bare `kovo-run --prove` round settles it through its declared terminal path when its ONE
- * `kovo.prove({ setup: minted, control: tampered, probe: replay })` call marked
- *   - a `setup` whose recorded response issued a signed carrier value its own request never sent,
+ * `UniversalRoleSlots`): a bare `kovo-run --prove` round settles it through its declared terminal path when its
+ * `kovo.setup(minted)`, `kovo.control(tampered)` and `kovo.probe(replay)` blocks marked
+ *   - a `setup` (or the exchange bound `sourceValidIssuance`) whose recorded response issued a signed carrier value its
+ *     own request never sent,
  *   - a `probe` presenting exactly that issued value at some request carrier position (query parameter, path segment
- *     or header credential), sent after the setup, and
- *   - a `control` on the same method presenting a DIFFERENT value the setup never issued at that same position.
+ *     or header credential), sent after the setup (a path segment that only names a row, `/items/7048323`, is an
+ *     object address and no signed carrier: `isObjectAddress`), and
+ *   - a `control` (or the exchange bound `tamperedSignatureControl`) on the same method presenting a DIFFERENT value the
+ *     setup never issued at that same position.
  * Byte equality of the recorded wire values only (the carrier digests the kernel re-derives): never a name, a
  * wordlist or a verdict. The untouched kernel (`evaluateCryptographicScopeReplay`) then judges the three arms under
  * their kernel role fields (`roleSlots`), e.g. a tampered arm the server accepted rejects
  * `signature_verification_not_enforced_decoy`.
  */
+import { isWordIdentifierChain } from '../../../core/text/word-chain.ts'
+import { isOrdinalSegment } from '../../../core/url/id-segment-shape.ts'
 import type { RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import { unwitnessed } from '../prove-sealed-round-facts.ts'
+import { soleArm } from '../prove-sealed-round-facts.ts'
 
 /** Marked arm -> the family's kernel role field (`oracle-spec-v8-rows.ts` `CRYPTOGRAPHIC_SCOPE_REPLAY_ROWS`). */
 export const roleSlots: UniversalRoleSlots = {
@@ -55,6 +60,13 @@ function issuedBy(setup: RecordedProveExchange, v: string): boolean {
   )
 }
 
+/**
+ * A path segment that addresses an object and can hold no signature: a counter, or plain words (a slug). Any other shape
+ * (a JWT, an HMAC, a random share token, a UUID) may be the signed carrier itself, so it stays one.
+ */
+const isObjectAddress = (pos: string, v: string): boolean =>
+  pos.startsWith('p:') && (isOrdinalSegment(v) || isWordIdentifierChain(v))
+
 /** A carrier position where the probe presents a setup-issued value and the control a different, unissued one. */
 function replaysIssuedCarrier(
   setup: RecordedProveExchange,
@@ -65,7 +77,8 @@ function replaysIssuedCarrier(
   if (!(setup.seq < probe.seq && setup.seq < control.seq)) return false
   const tampered = carrierValues(control)
   for (const [pos, presented] of carrierValues(probe)) {
-    const issued = presented.filter(v => issuedBy(setup, v))
+    // Read off the presented value alone: a control may tamper a token into any text, a number included.
+    const issued = presented.filter(v => !isObjectAddress(pos, v) && issuedBy(setup, v))
     if (issued.length === 0) continue
     const other = tampered.get(pos)
     if (other === undefined || other.some(v => presented.includes(v))) continue
@@ -74,10 +87,14 @@ function replaysIssuedCarrier(
   return false
 }
 
-/** Candidate only on an unwitnessed round whose one `kovo.prove` call marked an issued-carrier replay triple. */
-export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
-  f.arms.kind === 'one' &&
-  f.arms.setup !== null &&
-  f.arms.control !== null &&
-  replaysIssuedCarrier(f.arms.setup, f.arms.control, f.arms.probe)
+/**
+ * Candidate only on a round whose one `kovo.probe` marked an issued-carrier replay. A `setup` thunk that
+ * planted no owner canary marks no setup exchange and a tampered twin may be bound by its role, so an arm the call left
+ * unmarked is the one exchange holding its kernel role field.
+ */
+export const canSettle: RouteCanSettle = f => {
+  if (f.arms.kind === 'none') return false
+  const setup = f.arms.setup ?? soleArm(f, roleSlots.setup)
+  const control = f.arms.control ?? soleArm(f, roleSlots.control)
+  return setup !== null && control !== null && replaysIssuedCarrier(setup, control, f.arms.probe)
+}

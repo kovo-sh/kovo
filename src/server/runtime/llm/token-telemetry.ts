@@ -8,6 +8,7 @@
  *
  * Never stores raw prompts, wire bodies, headers, tool arguments, tool bodies, or secrets.
  */
+import type { UsageCostSource } from '../../core/ports/llm-judge.ts'
 import {
   LLM_COUNTERS,
   LLM_FINISH_COUNTERS,
@@ -58,6 +59,15 @@ export interface ProviderUsageTelemetryInput {
    */
   usageProvenance?: LlmUsageProvenance
   costUsd?: number
+  /** Where `costUsd` came from; only `provider_reported` counts as an actual upstream charge. */
+  costSource?: UsageCostSource
+  /** Upstream provider the router (OpenRouter) reports as having served this attempt. */
+  upstreamProvider?: string
+  /**
+   * Set when `upstreamProvider` was learned after its attempt was recorded: that attempt's cost. Only the upstream
+   * breakdown changes; run totals keep what the attempt was billed at.
+   */
+  lateUpstreamCost?: { readonly costUsd: number; readonly reported: boolean }
   /** Outcome classification for this provider call attempt. */
   outcome?: ProviderUsageTelemetryOutcome
   /** Explicit marker that this attempt stalled (first-event, idle, or no-token watchdog timeout). */
@@ -88,8 +98,27 @@ export interface ProviderUsageTelemetryInput {
   http429?: number | boolean
   /** Backoff (`Retry-After` / exponential) ms slept before the retry this attempt triggered. */
   retryWaitMs?: number
+  /** Ms the attempt queued for its profile's AIMD permit; on the attempt's first record only. */
+  permitWaitMs?: number
+  /** The governor's in-flight limit when the attempt asked for its permit. */
+  governorLimit?: number
+  /** Calls already queued on that governor when the attempt asked. */
+  governorQueued?: number
+  /** Innermost error `code` under a failed attempt's `cause` chain (`ECONNRESET`, `UND_ERR_SOCKET`). */
+  errorCauseCode?: string
+  /** Longest event-loop delay of this process during a failed attempt (ms); absent when never sampled. */
+  maxEventLoopDelayMs?: number
   /** `responses` request bodies whose grouped tool replay was interleaved (`responses-grouped-tool-replay.ts`). */
   groupedToolReplayInterleaved?: number
+}
+
+/** Attempts one upstream provider served behind a router profile. */
+export interface UpstreamProviderTelemetryStats {
+  calls: number
+  /** Everything billed to those attempts, token-rate estimates included. */
+  costUsd: number
+  /** The part of `costUsd` the provider itself reported (`usage.cost`). */
+  reportedCostUsd: number
 }
 
 export interface ProviderTelemetryBreakdownEntry {
@@ -101,6 +130,8 @@ export interface ProviderTelemetryBreakdownEntry {
   outputTokens: number
   costUsd: number
   cacheHitRate: number
+  /** Keyed by upstream provider name; empty when no response named one. */
+  upstreamProviders: Record<string, UpstreamProviderTelemetryStats>
 }
 
 interface ProviderBreakdownAccumulator {
@@ -112,6 +143,7 @@ interface ProviderBreakdownAccumulator {
   uncachedInputTokens: number
   outputTokens: number
   costUsd: number
+  upstreamProviders: Map<string, UpstreamProviderTelemetryStats>
 }
 
 /** Per-turn prompt-size quartile buckets (prompt tokens). */
@@ -300,13 +332,22 @@ function nonNegFloat(value: unknown): number {
   return value
 }
 
+/** A bounded single-line label for a provider name read off the wire or a profile; `null` when there is none. */
+export function providerTelemetryLabel(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  return value.replace(CONTROL_CHAR_RE, ' ').trim().slice(0, MAX_PROVIDER_KEY_CHARS) || null
+}
+
+/** `name`, or the shared overflow bucket once `buckets` holds the per-run provider ceiling. */
+function boundedProviderKey(buckets: ReadonlyMap<string, unknown>, name: string): string {
+  return buckets.has(name) || buckets.size < MAX_PROVIDERS_PER_RUN_TELEMETRY ? name : OVERFLOW_PROVIDER_BUCKET
+}
+
 function sanitizeProviderKey(input: Pick<ProviderUsageTelemetryInput, 'providerName' | 'profileId' | 'model'>): string | null {
   const candidate = [input.providerName, input.profileId, input.model].find(
     v => typeof v === 'string' && v.trim().length > 0,
   )
-  if (!candidate) return null
-  const cleaned = candidate.replace(CONTROL_CHAR_RE, ' ').trim().slice(0, MAX_PROVIDER_KEY_CHARS)
-  return cleaned || null
+  return providerTelemetryLabel(candidate)
 }
 
 type RunSignalCounts = Pick<
@@ -407,6 +448,7 @@ function getOrCreateRunState(runId: string): RunTokenTelemetryState {
 export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput): void {
   const runId = normalizeRunId(input.runId)
   if (!runId) return
+  if (input.lateUpstreamCost && !runTelemetryStore.has(runId)) return // the run was disposed meanwhile
 
   const state = getOrCreateRunState(runId)
   if (input.usageProvenance === 'estimated') {
@@ -474,9 +516,7 @@ export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput)
 
   const rawProviderKey = sanitizeProviderKey(input)
   if (rawProviderKey) {
-    const providerKey = state.providerBreakdown.has(rawProviderKey) || state.providerBreakdown.size < MAX_PROVIDERS_PER_RUN_TELEMETRY
-      ? rawProviderKey
-      : OVERFLOW_PROVIDER_BUCKET
+    const providerKey = boundedProviderKey(state.providerBreakdown, rawProviderKey)
     let entry = state.providerBreakdown.get(providerKey)
     if (!entry) {
       entry = {
@@ -488,6 +528,7 @@ export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput)
         uncachedInputTokens: 0,
         outputTokens: 0,
         costUsd: 0,
+        upstreamProviders: new Map(),
       }
       state.providerBreakdown.set(providerKey, entry)
     }
@@ -499,7 +540,26 @@ export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput)
     entry.uncachedInputTokens += addUncached
     entry.outputTokens += addOutput
     entry.costUsd += addCost
+    recordUpstreamProvider(entry, input, addCost)
   }
+}
+
+function recordUpstreamProvider(
+  entry: ProviderBreakdownAccumulator,
+  input: ProviderUsageTelemetryInput,
+  costUsd: number,
+): void {
+  const name = providerTelemetryLabel(input.upstreamProvider)
+  if (name === null) return
+  const key = boundedProviderKey(entry.upstreamProviders, name)
+  const upstream = entry.upstreamProviders.get(key) ?? { calls: 0, costUsd: 0, reportedCostUsd: 0 }
+  const late = input.lateUpstreamCost
+  const charged = late ? nonNegFloat(late.costUsd) : costUsd
+  if (late || input.countCall !== false) upstream.calls += 1
+  upstream.costUsd += charged
+  if (late ? late.reported : input.costSource === 'provider_reported')
+    upstream.reportedCostUsd += charged
+  entry.upstreamProviders.set(key, upstream)
 }
 
 /**
@@ -637,6 +697,9 @@ export function lookupRunTokenTelemetry(runId: string): RunTelemetryLookup {
       outputTokens: stats.outputTokens,
       costUsd: stats.costUsd,
       cacheHitRate: cacheHitRateOf(stats.cachedInputTokens, stats.uncachedInputTokens),
+      upstreamProviders: Object.fromEntries(
+        [...stats.upstreamProviders].map(([name, upstream]) => [name, { ...upstream }]),
+      ),
     })
   }
   const summary: RunTokenTelemetrySummary = {

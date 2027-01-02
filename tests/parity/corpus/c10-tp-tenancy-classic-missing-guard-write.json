@@ -5,9 +5,9 @@
   "description": "Classic missing-guard cross-tenant write: disjoint credential fingerprints, the attacker's own unfiltered note list excludes the victim note (E2 holds without any denied third tenant), the same-object anonymous PATCH is denied (E1), and the tenant-A owner's readback shows the attacker-minted mutation canary bound to the victim note.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

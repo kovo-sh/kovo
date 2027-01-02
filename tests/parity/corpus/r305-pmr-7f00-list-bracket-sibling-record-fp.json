@@ -6,8 +6,8 @@
   "description": "Owner list bracket with sibling records: the owner's create echoes no id, the owner's list goes from empty to showing an unrelated id in one record and the canary in a DIFFERENT record, and a tenant-b member then reads that id and is served a body carrying the canary in a shared feed. A list bracket whose after-read shows the key and the canary anywhere is no host-attested owner provenance of the key (no wire mint, no ONE owner record of key and canary), so the selector stays unbound and the oracle rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

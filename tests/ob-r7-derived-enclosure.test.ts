@@ -11,7 +11,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type {
   BindingLedgerEntry,
   SealedHostBindingLedger,
@@ -20,6 +19,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5d2b8f4a1c7e4093b6d8f0a2c4e61739'
@@ -129,8 +129,6 @@ const ownerCreate = (create: string, owner = OWNER_KEY): BindingLedgerEntry => (
   observation: { kind: 'owner_create', owner, create },
   anchor: { exchangeId: create, sentOrder: 3, doneOrder: 4 },
 })
-/** An anchor sealed only as principal_b's `owner_create` (no containment edge: P_b's create is not in the round). */
-const LEDGER = ledgerOf([ownerCreate('setup')])
 /** OB R5: principal_b's create mints P_b, its id rides the anchor's target, and the ledger seals the containment. */
 const ATTESTED = ledgerOf([
   ownerCreate('mint'),
@@ -170,7 +168,6 @@ function input(
   const s = { ...slotsOf(o.parent ?? PARENT), ...o.over } as Slots
   for (const k of o.drop ?? []) delete s[k]
   const all = [...Object.values(s), ...(o.extra ?? [])]
-  const ledger = o.ledger === undefined ? LEDGER : o.ledger
   return {
     mode: 'derived_copy',
     victimCanary: CANARY,
@@ -191,18 +188,17 @@ function input(
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: [...all].sort((a, b) => a.seq! - b.seq!),
     priorRunGrants: [],
-    ...(ledger === null ? {} : { bindingLedger: ledger }),
   }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('R3-05 P0 db80fca2dc81: an unattested same-response enclosure never binds a parent clone @kernel', () => {
   it('an anchor sealed only as owner_create: the enclosing response alone never binds P_b', () => {
-    assert.equal(verdict(input({ drop: ['mint'] })), 'derivation_source_unbound')
-    assert.equal(verdict(input()), 'derivation_source_unbound')
+    assert.equal(verdict(input({ drop: ['mint'] })), 'effect_policy_open')
+    assert.equal(verdict(input()), 'effect_policy_open')
   })
 
   it("clean twin: P_b is principal_a's own container, its only P_b control a role-gated other route", () => {
@@ -212,26 +208,25 @@ describe('R3-05 P0 db80fca2dc81: an unattested same-response enclosure never bin
     })
     const base = ex('base', 20, PROBER, 'GET', '/api/me', 200, { id: 'usr_a', name: 'a' })
     const i = input({ parent: P, drop: ['mint'], over: { parentRead, base } })
-    assert.equal(verdict(i), 'derivation_source_unbound')
+    assert.equal(verdict(i), 'effect_policy_open')
   })
 })
 
 describe('OB R5 containment stays the one parent binding path @kernel', () => {
-  it("the same round with P_b sealed as principal_b's container confirms", () => {
-    const v = assessDerivedCopy(input({ ledger: ATTESTED }))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+  it("the same round with P_b sealed as principal_b's container confirms (now an open policy, Tier 2)", () => {
+    const v = judgeRecordedTenancy(input({ ledger: ATTESTED }))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('principal_a reading P_b served after the clone rejects (parent control intact)', () => {
     const parentRead = ex('parentRead', 55, PROBER, 'GET', `${I}/${PARENT}`, 200, { id: PARENT })
     const i = input({ ledger: ATTESTED, over: { parentRead } })
-    assert.equal(verdict(i), 'victim_anchor_public_or_shared')
+    assert.equal(verdict(i), 'effect_policy_open')
   })
 
   it('no refused principal_a read of P_b: the parent clone is not shown unauthorized', () => {
     const i = input({ ledger: ATTESTED, drop: ['parentRead'] })
-    assert.equal(verdict(i), 'missing_direct_read_denied_control')
+    assert.equal(verdict(i), 'effect_policy_open')
   })
 
   it('an anonymous replay of the parent clone served rejects', () => {
@@ -246,6 +241,6 @@ describe('OB R5 containment stays the one parent binding path @kernel', () => {
       {},
     )
     const i = input({ ledger: ATTESTED, over: { anonDerive } })
-    assert.equal(verdict(i), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(i), 'effect_policy_open')
   })
 })

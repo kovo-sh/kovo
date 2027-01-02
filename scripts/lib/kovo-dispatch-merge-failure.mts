@@ -18,6 +18,7 @@ import {
   type KernelScope,
 } from './merge-gate-phases.mts'
 import { redMainVerdict, structuredMergeVerdict } from './kovo-dispatch-red-main.mts'
+import { slowTestLines } from './pre-enqueue-slow-tests.mts'
 import { formatPreEnqueueFailure, type PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
   UNKNOWN_BRANCH_FILES,
@@ -63,7 +64,7 @@ export function mergeStatusLine(r: MergeChildOutput, prefix: string): string {
 }
 
 const SIGNAL_RE =
-  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
+  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|^\s*STALE |error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
 const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
 /** worker-gate.sh prints these right after FAILED_PHASES= (merge-gate-phases.mts `parseFailedPhases` reads them). */
 const COLLATERAL_PHASES_RE = /^worker-gate: (?:ABORTED|INFRA)_PHASES=/
@@ -227,6 +228,10 @@ export function preEnqueueMerge(stream: string, pre: Extract<PreEnqueueResult, {
     summary,
     preEnqueueReason: pre.reason,
     preEnqueueFailedFiles: pre.failedFiles,
+    // Beside the summary, never in it: every test file the summary names is read as a failing one.
+    ...(pre.slowTests
+      ? { preEnqueueSlowTests: slowTestLines(`job=${stream}`, pre.slowTests) }
+      : {}),
   }
 }
 export const BLOCKED_RED_MAIN = 'blocked-red-main'

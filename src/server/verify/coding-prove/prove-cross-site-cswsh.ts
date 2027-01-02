@@ -40,6 +40,7 @@ import { isWsSettled } from '../../boundary/browser/browser-ws-witness.ts'
 import type { CrossSiteDiffInput } from './prove-diff.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type {
+  CrossSiteKernelJudge,
   CrossSitePageRecord,
   CrossSiteStateReadback,
 } from './prove-cross-site-round-records.ts'
@@ -48,8 +49,9 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCswsh } from '../../kernel/index.ts'
 
-/** The settlement's host-order readers, passed in (this module never imports the settlement at runtime). */
+/** The settlement's host-order readers and kernel judge, passed in (this module never imports the settlement at runtime). */
 export interface CrossSiteCswshDeps {
+  readonly judge: CrossSiteKernelJudge
   readonly readbackOf: (ex: RecordedProveExchange) => CrossSiteStateReadback | null
   readonly windowBreach: (input: CrossSiteDiffInput) => CrossSiteWindowBreach | null
   /** Every other HTTP exchange of the round on the host clock (`cswshRoundTraffic`). */
@@ -297,14 +299,16 @@ export function judgeCrossSiteCswsh(
   for (const custody of custodiesOf(ownerPage, owner.capture)) {
     for (const candidate of evidence) {
       const [ev, canary] = candidate.build()
-      const verdict = evaluateBrowserCswsh({
-        targetOrigin: ownerPage.targetOrigin,
-        canaryOrigin: ownerPage.origin,
-        custody,
-        principalB: sealedCswshSession(owner.capture, canary),
-        evidence: ev,
-        roundTraffic,
-      })
+      const verdict = deps.judge(() =>
+        evaluateBrowserCswsh({
+          targetOrigin: ownerPage.targetOrigin,
+          canaryOrigin: ownerPage.origin,
+          custody,
+          principalB: sealedCswshSession(owner.capture, canary),
+          evidence: ev,
+          roundTraffic,
+        }),
+      )
       const { oracle, reasonCode, reason } = verdict
       const judgement = {
         oracle,

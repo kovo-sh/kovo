@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
+import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 
 const CASE_ID = 'r305-c60-08da60764a-review-webhook-nonjson-baseline-fk-fp'
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -80,20 +81,26 @@ function stepOf(
 const ABSENT = '{"data":[]}'
 const bound = (steps: ImpactStep[]): boolean => {
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
-/** Two identical pre-probe baselines (bodies `first` at t=0, `second` at t=40), then control, probe, readback. */
+/** The control, two identical baselines (bodies `first` at t=130, `second` at t=160), then probe and readback. */
 const transcript = (
   first: string,
   second: string,
   order: 'time' | 'reversed' = 'time',
 ): ImpactStep[] => {
   const baselines = [
-    stepOf(base, { id: 'b1', body: first, at: 0 }),
-    stepOf(base, { id: 'b2', body: second, at: 40 }),
+    stepOf(base, { id: 'b1', body: first, at: 130 }),
+    stepOf(base, { id: 'b2', body: second, at: 160 }),
   ]
   if (order === 'reversed') baselines.reverse()
-  return [...baselines, stepOf(ctl), stepOf(probe), stepOf(readback)]
+  return [stepOf(ctl), ...baselines, stepOf(probe), stepOf(readback)]
 }
 
 describe('c60-def5d72353: pre-delivery absence holds over every identical pre-probe baseline', () => {

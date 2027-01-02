@@ -9,6 +9,7 @@ import type { Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import { isErr, tryResultAsync } from '../../core/fx/result.ts'
 import { labExtServicesBinding } from './lab-ext-binding.ts'
 import { LabExternalServicesHost } from './lab-external-host.ts'
 import type { LabRunExtServicesBinding } from './lab-run-ext-services.ts'
@@ -26,6 +27,12 @@ export type LabExtLease =
   | { readonly kind: 'none' }
   | { readonly kind: 'stopped' }
   | { readonly kind: 'busy' }
+
+/** Who has the records: this scan, this scan while it gives them back, or the lab's own service again. */
+type Borrowed =
+  | { readonly kind: 'held' }
+  | { readonly kind: 'returning'; readonly ended: Promise<void> }
+  | { readonly kind: 'returned' }
 
 const errnoOf = (err: unknown): string | undefined => (err as NodeJS.ErrnoException).code
 
@@ -125,38 +132,48 @@ export async function leaseLabExtServices(input: {
     socket.destroy()
     return { kind: 'busy' }
   }
-  let host: LabExternalServicesHost | null = null
-  let closing: Promise<void> | null = null
-  // The records are saved and the sockets gone before the lease ends: only then does the service take them back.
-  const close = (): Promise<void> =>
-    (closing ??= (async () => {
-      try {
-        await host?.close()
-      } finally {
-        await handBack(socket, input.timeoutMs)
-      }
-    })())
+  const loaded = await tryResultAsync(
+    () =>
+      LabExternalServicesHost.load({
+        statePath: join(dir, LAB_EXT_STATE_FILE),
+        socketDir: dir,
+        loopback: 'enabled',
+        nowMs: input.nowMs,
+      }),
+    error => error,
+  )
+  if (isErr(loaded)) {
+    await handBack(socket, input.timeoutMs)
+    throw loaded.error
+  }
+  const host = loaded.value
+  let lease: Borrowed = { kind: 'held' }
+  // The records are saved and the sockets gone before the lease ends: only then does the service take them back. From then
+  // on they are the service's, so nothing is saved a second time, even if the first save failed.
+  const close = (): Promise<void> => {
+    if (lease.kind === 'returned') return Promise.resolve()
+    if (lease.kind === 'returning') return lease.ended
+    const ended = host
+      .close()
+      .finally(() => handBack(socket, input.timeoutMs))
+      .finally(() => (lease = { kind: 'returned' }))
+    lease = { kind: 'returning', ended }
+    return ended
+  }
   try {
-    const held = await LabExternalServicesHost.load({
-      statePath: join(dir, LAB_EXT_STATE_FILE),
-      socketDir: dir,
-      loopback: 'enabled',
-      nowMs: input.nowMs,
-    })
-    host = held
     const lost = (): void => {
-      if (closing !== null) return
-      held.disown()
+      if (lease.kind !== 'held') return
+      host.disown()
       input.onFailure(new Error('the lab ended the lease of its mail and sign-in records'))
     }
     if (socket.closed)
       throw new Error('lab external services: the lab stopped while lending its records')
     socket.once('close', lost)
-    const endpoints = await held.start()
-    held.persistOnChange(input.onFailure)
+    const endpoints = await host.start()
+    host.persistOnChange(input.onFailure)
     return {
       kind: 'leased',
-      binding: labExtServicesBinding({ host: held, endpoints, signal: input.signal, close }),
+      binding: labExtServicesBinding({ host, endpoints, signal: input.signal, close }),
     }
   } catch (err) {
     await close()

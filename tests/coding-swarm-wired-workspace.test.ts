@@ -39,12 +39,15 @@ import type {
   EngineHttpResponse,
 } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createWorkerShellPool,
   type WorkerShellSession,
 } from '../src/server/engine/worker-shell-pool.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -109,9 +112,10 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
   const pool = createWorkerShellPool({
     assignmentId: 'a1',
     runId: 'run-c41',
-    reposDir: null,
+    reposDir: SOURCE_REPO_DIR,
     capacity: 1,
     onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id, _signal, options) {
         if (options.scratchDir && failures-- > 0)
@@ -153,7 +157,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     maxDurationMs: 60_000,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
+      factLog: new HostFactLog(),
       personas: new Map([['victim', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: pool,
@@ -180,7 +184,7 @@ const call = (command: string): SwarmLlmResponse => ({
 
 function scriptedLlm(steps: readonly SwarmLlmResponse[]): SwarmLlmPort {
   let i = 0
-  return {
+  return endsByTask({
     model: 'mock',
     calls: () => i,
     spendUsd: () => 0,
@@ -193,7 +197,7 @@ function scriptedLlm(steps: readonly SwarmLlmResponse[]): SwarmLlmPort {
       }
       return steps[i++] ?? done
     },
-  }
+  })
 }
 
 describe('wired workspace over the production seam bridge', () => {
@@ -213,14 +217,14 @@ describe('wired workspace over the production seam bridge', () => {
     const ws = await openProvisioned(rt, 'w1', controller.signal)
     assert.equal(ws.mountedAt, '/kovo-scratch')
     assert.equal(ws.shared.mountedAt, '/kovo-shared')
-    const explore = "kovo-run <<'EOF'\nawait kovo.http('victim', 'GET /big')\nEOF"
+    const explore = "kovo-run <<'EOF'\nawait kovo.user('victim').fetch('/big')\nEOF"
     const transcript: RuntimeTranscriptTurn[] = []
     const runtime: MinimalSwarmRuntime = {
       ...rt,
       transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
     }
     const result = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: runtime,
       llm: scriptedLlm([
         call(explore),
@@ -228,7 +232,7 @@ describe('wired workspace over the production seam bridge', () => {
         call('cat /kovo-scratch/last-run.out | rg body:'),
         call('ls /kovo-scratch/exchanges'),
       ]),
-      board: new SwarmBoard(() => assert.fail('no board truncation expected')),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'api',

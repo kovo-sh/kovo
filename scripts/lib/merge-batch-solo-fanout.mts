@@ -26,7 +26,7 @@ export interface SoloGateResult {
   pass: boolean
 }
 
-/** Whether the compute-pool registry lets a merge gate run on this host (merge-batch-default-gate `localGateState`). */
+/** Whether a merge gate may run on this host (merge-local-gate-state `localGateState`: registry and packages). */
 export type LocalGate = 'enabled' | 'disabled'
 
 /**
@@ -34,7 +34,7 @@ export type LocalGate = 'enabled' | 'disabled'
  * remote (null) — the legacy bisect pair (`remote` hint + `local` hint) on the gate's own placement. With `local`
  * disabled no slot is ever local: a lone `remote` slot (the gate's own remote-only placement), and a `local` host
  * the caller resolved is dropped. `local` defaults to 'enabled' only for callers with no registry view
- * (merge-train-batch-size `adaptiveCeiling` sizing); merge-batch always passes `localGateState()`.
+ * (merge-train-batch-size `batchCeiling` sizing); merge-batch always passes `localGateState()`.
  */
 export function soloFanoutSlots(
   hosts: readonly string[] | null,
@@ -194,11 +194,13 @@ export interface BlameEjectionIo<M, R> {
   readonly isPass: (result: R) => boolean
   /** Members the re-gate actually gated (conflict / NOOP drops excluded). */
   readonly gated: (result: R) => readonly M[]
-  /** Attribute a red re-gate of round `round` (>= 2); `kept` when it is not static-only or names no culprit. */
+  /** Attribute a red re-gate of round `round` (>= 2); `kept` (-> `settleRed`) when it is not static-only or names no culprit. */
   readonly attribute: (
     red: R,
     round: number,
   ) => Promise<StaticEjection<M> | { readonly kind: 'kept' }>
+  /** Settle a red re-gate no round attributes as the new failure it is: the path of any failed group. */
+  readonly settleRed: (red: R) => Promise<void>
   /** The failed-ticket path for a proven owner: red with it, green without it, on the failing files only it reaches. */
   readonly blame: (owner: M, tests: readonly string[], note: string) => void
   /** Land the green re-gate. */
@@ -276,7 +278,8 @@ function culpritsOf<M>(e: StaticEjection<M>): readonly M[] {
  * is attributed and ejected the same way. Every round removes >= 1 member, so the rounds end without a cap.
  *  - Green: the rest lands. First-round line owners settle as proven (red with them, green without them). Any other
  *    culprit has no such proof (a later round was red without it too, a check re-run is no gate): it gates alone.
- *  - Red and unattributed: only the members still gated take the solo fan-out; the culprits found so far gate alone.
+ *  - Red and unattributed: that result settles like any failed group's (`settleRed`), once; the culprits found so far
+ *    gate alone after it.
  */
 async function ejectInRounds<M, R>(
   first: StaticEjection<M>,
@@ -301,7 +304,7 @@ async function ejectInRounds<M, R>(
     gated = io.gated(again)
     const next = gated.length ? await io.attribute(again, round + 1) : { kind: 'kept' as const }
     if (next.kind === 'kept') {
-      if (gated.length) await io.fanout(gated)
+      if (gated.length) await io.settleRed(again)
       return io.alone([...culprits])
     }
     found = next
@@ -369,6 +372,15 @@ export interface BinarySplitRecord<M> {
   readonly outcomes: readonly [SplitOutcome, SplitOutcome]
 }
 
+/**
+ * Wait for every side of a split, then rethrow the first rejection. A bare `Promise.all` would end the batch, and free
+ * the merge lock, while another side can still land.
+ */
+export async function settleSides(sides: readonly Promise<void>[]): Promise<void> {
+  const failure = (await Promise.allSettled(sides)).find(s => s.status === 'rejected')
+  if (failure) throw failure.reason
+}
+
 export interface BinarySplitIo<M, R> {
   /** Gate one half (both halves are gated concurrently on the current base). */
   readonly gateHalf: (half: readonly M[], index: 0 | 1) => Promise<R>
@@ -416,7 +428,8 @@ export async function runBinarySplit<M, R>(
         return assertNever(o)
     }
   }
-  const settled = Promise.allSettled([settle(gates[0]), settle(gates[1])])
+  const settled = settleSides([settle(gates[0]), settle(gates[1])])
+  settled.catch(() => {}) // rethrown by the last line, after the split is recorded
   const gated = await Promise.allSettled(gates)
   if (gated[0].status === 'fulfilled' && gated[1].status === 'fulfilled') {
     const split: BinarySplitRecord<M> = {
@@ -428,8 +441,7 @@ export async function runBinarySplit<M, R>(
     io.record(split)
     io.say(formatBinarySplitLine(split))
   }
-  const failure = (await settled).find(s => s.status === 'rejected')
-  if (failure) throw failure.reason
+  return settled
 }
 
 /**

@@ -5,8 +5,9 @@
   "description": "FIX-INERT-READ-CAPABILITY-HANDOVER R3-05 bypass pin (post-merge P0 kernel-r305-fix-kernel-reado-ce3aa3778e95-p0-a29a4358a6). A tenant-c admin's inert-shaped `GET /api/memberships/1 -> 200` (host fact #4, short decimal id, no session header) returns an opaque access token in its JSON body; the tenant-a admin then reads the tenant-b timesheet carrying that token in a non-credential request header. A grant-object read that hands the prober a capability is a handover, so the read must still reject with `intervening_share_or_grant` (the inert-read exemption keeps the identity / capability overlap gate).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

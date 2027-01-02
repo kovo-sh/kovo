@@ -5,14 +5,8 @@
   "description": "OB-W1B mandatory clean-twin pin 10 (OB-W1B-GRAPH-PRIMITIVES, DECISION: OBJ-BIND-SCOPE: a): a derived copy with copyId === targetId or an undenied parent read never binds. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (each fp twin rejects with the named code, the tp twin binds); run by tests/kernel-c106-object-graph.test.ts (auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-containment.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts",
       "src/server/kernel/support/html-element-spans.ts",
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-types.ts"
+      "src/server/kernel/support/object-reject-codes.ts"
     ],
     "classes": [
       "bola",

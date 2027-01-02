@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { parseAgentEnvelope } from '../src/shared/agent-contract/envelope.ts'
 
 const PKG_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
 const version = await load('src/version.mjs')
 const stack = await load('src/stack.mjs')
+const { cmdUp } = await load('src/stack-up.mjs')
+const { cmdUpgrade } = await load('src/stack-upgrade.mjs')
 const serverPin = await load('src/server-pin.mjs')
 const util = await load('src/util.mjs')
 
@@ -95,8 +98,14 @@ async function up(
   const home = tempHome(t)
   const docker = fakeDocker(labels)
   const { ctx, output } = context(source, docker, env)
-  const code = await stack.cmdUp(ctx, { dir: home, json: true, wait: false })
-  return { code, out: JSON.parse(output()), home, ctx, calls: docker.calls }
+  const code = await cmdUp(ctx, { dir: home, json: true, wait: false })
+  return {
+    code,
+    out: parseAgentEnvelope(JSON.parse(output())) as any,
+    home,
+    ctx,
+    calls: docker.calls,
+  }
 }
 
 test('release pin: npm/release installs and pre-pin install.json files keep v<CLI version>', () => {
@@ -180,7 +189,9 @@ test('exact pin: kovo up runs sha-<7 hex> and accepts a server whose revision is
   )
   assert.equal(r.out.schemaVersion, 'kovo.agent/v1', 'kovo up --json success is one agent envelope')
   assert.equal(r.out.status, 'ok')
-  const inspects = r.calls.filter(c => c.args[0] === 'inspect').map(c => c.args)
+  const inspects = r.calls
+    .filter(c => c.args[0] === 'inspect' && c.args.includes('{{json .Config.Labels}}'))
+    .map(c => c.args)
   assert.deepEqual(inspects, [
     [
       'inspect',
@@ -251,8 +262,10 @@ test('nearest_image pin: matches the ancestor image commit and keeps the warning
   assert.equal(r.code, 0)
   assert.equal(r.out.data.tag, 'sha-bbbbbbb')
   assert.equal(r.out.data.warnings.length, 1)
+  assert.deepEqual(r.out.warnings, r.out.data.warnings)
+  assert.equal(r.out.warnings[0].code, 'server_image_nearest')
   assert.match(
-    r.out.data.warnings[0],
+    r.out.warnings[0].message,
     /no published server image; Kovo runs ghcr\.io\/kovo-sh\/kovo:sha-bbbbbbb/,
   )
   const own = await up(t, NEAREST, { [REVISION]: CLI_COMMIT })
@@ -277,7 +290,7 @@ test('kovo upgrade on a git install refuses and points at the installer, pulling
   stack.materializeStack(home)
   const docker = fakeDocker({ [REVISION]: CLI_COMMIT })
   const { ctx, output } = context(EXACT, docker, { KOVO_OFFLINE: '1' })
-  const code = await stack.cmdUpgrade(ctx, { dir: home, json: true })
+  const code = await cmdUpgrade(ctx, { dir: home, json: true })
   assert.equal(code, 1)
   const out = JSON.parse(output())
   assert.equal(out.command, 'upgrade')
@@ -293,6 +306,38 @@ test('kovo upgrade on a git install refuses and points at the installer, pulling
   assert.deepEqual(docker.calls, [], 'never pulls or restarts a different server alone')
 })
 
+test('kovo upgrade after an installer run for a newer commit names the command that moves the server', async t => {
+  const { home } = await up(t, EXACT, { [REVISION]: CLI_COMMIT })
+  // One commit asks nobody for a newer one, and an install of a branch would ask GitHub.
+  const newer = (ref: string) =>
+    install({
+      ref,
+      commit: OTHER_COMMIT,
+      server: { kind: 'exact', imageTag: `sha-${OTHER_COMMIT}` },
+    })
+  const docker = fakeDocker(null)
+  const upgrade = async (ref: string, flags = {}) => {
+    const { ctx, output } = context(newer(ref), docker, { KOVO_OFFLINE: '1' })
+    const code = await cmdUpgrade(ctx, { dir: home, json: true, ...flags })
+    return { code, out: parseAgentEnvelope(JSON.parse(output())) as any }
+  }
+  for (const ref of [OTHER_COMMIT, 'main']) {
+    const { code, out } = await upgrade(ref)
+    assert.deepEqual([code, out.status], [1, 'error'])
+    assert.match(out.data.message, new RegExp(`server is .*${CLI_COMMIT}.*pins .*${OTHER_COMMIT}`))
+    assert.equal(out.remediation[0].command, `kovo up --dir ${home} --pull --json`)
+  }
+  const { ctx } = context(newer(OTHER_COMMIT), docker)
+  await assert.rejects(cmdUpgrade(ctx, { dir: home }), /Run `kovo up .*--pull --json`/)
+  assert.deepEqual(docker.calls, [])
+
+  const moved = context(newer(OTHER_COMMIT), fakeDocker({ [REVISION]: OTHER_COMMIT }))
+  assert.equal(await cmdUp(moved.ctx, { dir: home, json: true, wait: false }), 0)
+  const { code, out } = await upgrade(OTHER_COMMIT)
+  assert.equal(code, 0)
+  assert.match(out.data.message, /^Nothing to upgrade/)
+})
+
 test('a refused image is never started: no compose up, no pin file, the last verified pair stays in status', async t => {
   const good = await up(t, EXACT, { [REVISION]: CLI_COMMIT, [VERSION]: 'sha-aaaaaaa' })
   assert.equal(good.code, 0)
@@ -302,7 +347,7 @@ test('a refused image is never started: no compose up, no pin file, the last ver
 
   const docker = fakeDocker({ [REVISION]: OTHER_COMMIT, [VERSION]: 'v0.0.6' })
   const { ctx, output } = context(EXACT, docker)
-  const code = await stack.cmdUp(ctx, { dir: good.home, json: true, wait: false, tag: 'v0.0.6' })
+  const code = await cmdUp(ctx, { dir: good.home, json: true, wait: false, tag: 'v0.0.6' })
   assert.equal(code, 1)
   const out = JSON.parse(output())
   assert.equal(out.schemaVersion, 'kovo.agent/v1')

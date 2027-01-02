@@ -11,10 +11,40 @@ import { resolveBrowserRefresherHostInputs } from '../../src/server/boundary/aut
 import { registerBrowserSessionPersonaFromAction } from '../../src/server/boundary/auth/browser-session-auth-persona.ts'
 import { resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
 import { CANONICAL_UNIVERSE } from '../../src/server/core/ids/exchange-universe.ts'
-import { assignments, brokerExchanges, runs } from '../../src/server/storage/schema.ts'
+import { brokerExchanges, runs } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
+import { insertWorker } from './place-worker.ts'
 
 export const APP = 'https://app.northstar.example'
+
+/** Records a write of a run. `forkId`: the universe it ran in, as `broker_exchanges.fork_id` stores it (`null`: unattested). */
+export function recordWrite(
+  store: Store,
+  { runId, origin, pathAndQuery }: { runId: string; origin: string; pathAndQuery: string },
+  status = 200,
+  forkId: string | null = CANONICAL_UNIVERSE,
+): void {
+  const run = store.run(runId)
+  const assignmentId = randomUUID()
+  const common = { runId, scopeRevision: run.scopeRevision, createdAt: Date.now() }
+  insertWorker(store, {
+    ...common,
+    ...{ id: assignmentId, phase: 'investigation', status: 'running' },
+    ...{ goalRevision: run.goalRevision, sessionId: 's', attempt: 1, maxTurns: 1 },
+    ...{ turnsUsed: 1, requestsUsed: 1, parentFactIds: [], sourceOrigins: [origin] },
+    ...{ title: 'write', objective: 'write' },
+  })
+  store.db
+    .insert(brokerExchanges)
+    .values({
+      ...common,
+      ...{ id: randomUUID(), assignmentId, origin, finalOrigin: origin, redirectOrigins: [] },
+      ...{ method: 'POST', pathAndQuery, personaHandle: 'alice', status, forkId },
+      ...{ mediaType: 'application/json', reqHeaders: {}, respHeaders: {}, bodyPreview: '{}' },
+      ...{ bodySha256: '0'.repeat(64), extent: 'whole', secretMatches: [], durationMs: 1 },
+    })
+    .run()
+}
 
 export function refresherInputsStore(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-refresher-inputs-'))
@@ -27,7 +57,6 @@ export function refresherInputsStore(t: TestContext) {
     requestId: randomUUID(),
     name: 'Refresher inputs',
     seeds: [APP],
-    environment: 'public',
   })
   const { id: personaId } = registerBrowserSessionPersonaFromAction(store, {
     requestId: randomUUID(),
@@ -59,37 +88,9 @@ export function refresherInputsStore(t: TestContext) {
     store.db.update(runs).set({ createdAt }).where(eq(runs.id, id)).run()
     return id
   }
-  /** `forkId`: the universe the write ran in, as `broker_exchanges.fork_id` stores it (`null`: unattested). */
   const write = (
-    runId: string,
-    pathAndQuery: string,
-    status = 200,
-    forkId: string | null = CANONICAL_UNIVERSE,
-  ): void => {
-    const run = store.run(runId)
-    const assignmentId = randomUUID()
-    const common = { runId, scopeRevision: run.scopeRevision, createdAt: Date.now() }
-    store.db
-      .insert(assignments)
-      .values({
-        ...common,
-        ...{ id: assignmentId, phase: 'investigation', status: 'running' },
-        ...{ goalRevision: run.goalRevision, sessionId: 's', attempt: 1, maxTurns: 1 },
-        ...{ turnsUsed: 1, requestsUsed: 1, parentFactIds: [], sourceOrigins: [APP] },
-        ...{ title: 'write', objective: 'write' },
-      })
-      .run()
-    store.db
-      .insert(brokerExchanges)
-      .values({
-        ...common,
-        ...{ id: randomUUID(), assignmentId, origin: APP, finalOrigin: APP, redirectOrigins: [] },
-        ...{ method: 'POST', pathAndQuery, personaHandle: 'alice', status, forkId },
-        ...{ mediaType: 'application/json', reqHeaders: {}, respHeaders: {}, bodyPreview: '{}' },
-        ...{ bodySha256: '0'.repeat(64), secretMatches: [], durationMs: 1 },
-      })
-      .run()
-  }
+    ...[runId, pathAndQuery, status, forkId]: [string, string, number?, (string | null)?]
+  ) => recordWrite(store, { runId, origin: APP, pathAndQuery }, status, forkId)
   const persona = resolveRunPersonas(store, project.id, [personaId]).get('alice')
   assert.ok(persona)
   const inputs = (runId?: string) =>

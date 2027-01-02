@@ -11,6 +11,7 @@
  * in-process only and have no HTTP route.
  */
 import { z } from 'zod'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { LabPhysicalSensorJournal, LabSensorPeer } from './physical-sensor-envelope.ts'
 
@@ -31,6 +32,9 @@ export interface ExtHttpReply {
 
 /** Typed recipe drift: a recipe step referenced a capture the bounded ring already evicted. */
 export class SeedRecipeDriftError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'SeedRecipeDriftError')
+  }
   readonly code = 'SEED_RECIPE_DRIFT'
   readonly stage = 'ext_capture_evicted'
   readonly ring: string

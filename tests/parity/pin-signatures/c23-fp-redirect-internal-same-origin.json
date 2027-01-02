@@ -1,4 +1,4 @@
 {
   "id": "c23-fp-redirect-internal-same-origin",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_control_contains_canary+redirect_location_not_canary_origin"
 }

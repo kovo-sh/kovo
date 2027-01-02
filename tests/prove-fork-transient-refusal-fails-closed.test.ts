@@ -38,7 +38,7 @@ import { createCrossSiteLoopbackProxy } from '../src/server/boundary/browser/cro
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { openExactOriginProxy } from './helpers/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -182,7 +182,7 @@ function runTwins(lab: Awaited<ReturnType<typeof labOf>>): Promise<string[]> {
     lab.core,
     lab.round(),
     'usage',
-    ['twin_sibling', 'twin_sibling'],
+    i => (['twin_sibling', 'twin_sibling'] as const)[i] ?? null,
     async (_i, universe) => {
       await fetch(`${lab.live.origin}${NOTE}`, { method: 'POST' })
       return universe.kind
@@ -275,22 +275,16 @@ function writingBrowser(write: string) {
   return { browser, answers, aimAt: (o: string) => void (origin = o) }
 }
 
-/** The three scoped-page transports of a proof round, each as the script that opens its page. */
+/** The scoped-page transports of a proof round, each as the script that opens its page. */
 const SCOPED_PAGES = [
-  ['kovo.browser.visit', 'intra_tenant_rbac', `await kovo.browser.visit('bob', '/profile')`],
-  [
-    'kovo.browser.session',
-    'intra_tenant_rbac',
-    `await kovo.browser.session('bob', '/profile', [{ kind: 'click', selector: '#save' }])`,
-  ],
   ['user.newPage', 'intra_tenant_rbac', `await kovo.user('bob').newPage()`],
   [
     'sealed arm render',
     'header_contract',
     `const canary = kovo.mint('redirectCanary')
-     const at = next => kovo.http('bob', '/login?next=' + encodeURIComponent(next))
-     kovo.bind({ variant: await at(canary + '/landing') })
-     kovo.bind({ control: await at('/home') })`,
+     const at = next => kovo.user('bob').fetch('/login?next=' + encodeURIComponent(next))
+     await kovo.control('variant', () => at(canary + '/landing'))
+     await kovo.control(() => at('/home'))`,
   ],
 ] as const
 
@@ -316,7 +310,13 @@ async function crossSiteRound(t: TestContext, reason: ProveForkRefusal) {
   const browser = browserOver(async req => {
     const wsCookies = { kind: 'unobserved' } as const
     const target = new URL(req.targetOrigin)
-    const opened = await createCrossSiteLoopbackProxy(target, LIVE_ROUTES, wsCookies, req.custody)
+    const opened = await createCrossSiteLoopbackProxy(
+      target,
+      LIVE_ROUTES,
+      wsCookies,
+      req.custody,
+      () => false,
+    )
     proxy = opened
     t.after(() => opened.close())
     return {
@@ -348,7 +348,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
 
     it(`${reason}: a live write to a shared principal is refused before the wire`, async t => {
       const lab = await labOf(t, reason)
-      const script = `await kovo.http('bob', '${BOB}', { method: 'PATCH', json: {} })`
+      const script = `await kovo.user('bob').fetch('${BOB}', { method: 'PATCH', json: {} })`
       const host = createCodingProveHost(lab.opts)
       const out = await host.runProofScript({
         oracle: 'intra_tenant_rbac',
@@ -366,7 +366,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
   for (const reason of UNATTESTED)
     it(`${reason}: no write of a proof round reaches the live target, whatever it addresses`, async t => {
       const lab = await labOf(t, reason)
-      const script = `await kovo.http('bob', '${NOTE}', { method: 'PATCH', json: {} })`
+      const script = `await kovo.user('bob').fetch('${NOTE}', { method: 'PATCH', json: {} })`
       const round = { oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 } as const
       const out = await createCodingProveHost(lab.opts).runProofScript(round)
       assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
@@ -389,7 +389,7 @@ describe('a fork checkout that broke never routes a write to the live target', (
 
 describe('only the attested witness puts a write on the live target', () => {
   const patchBob = async (lab: Awaited<ReturnType<typeof labOf>>) => {
-    const script = `await kovo.http('bob', '${BOB}', { method: 'PATCH', json: {} })`
+    const script = `await kovo.user('bob').fetch('${BOB}', { method: 'PATCH', json: {} })`
     const round = { oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 } as const
     return JSON.stringify(await createCodingProveHost(lab.opts).runProofScript(round))
   }
@@ -484,7 +484,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
       openCrossSiteLiveOrigin(
         { ...req, upstreams: NO_UPSTREAMS },
         grant as unknown as Grant,
-        () => [],
+        new RequestBroker(),
       ),
     )
     const lab = await labOf(t, 'not_started', browser)
@@ -492,7 +492,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
       const xs = await kovo.crossSite({ '/': \`<form method="POST" action="\${kovo.origin}${path}">
         </form><script>document.forms[0].submit()</script>\` })
       const arm = async () => { const page = await xs.newPage(); await page.goto(xs.origin) }
-      await kovo.diff({ observe: () => kovo.http('bob', '/api/me'), control: arm, probe: arm })`
+      await kovo.probe(arm, { observe: () => kovo.user('bob').fetch('/api/me') })`
     const host = createCodingProveHost(lab.opts)
     const run = (path: string) =>
       host.runProofScript({ oracle: 'browser_csrf', script: post(path), timeoutMs: 20_000 })
@@ -532,12 +532,12 @@ describe('every scoped page of a proof round opens behind the live-write seal', 
 describe('a page the script drives never hides what the seal withheld', () => {
   it('user.newPage: a script that catches the refusal still loses the round to it', async t => {
     const script = `await kovo.user('bob').newPage().catch(() => null)
-      await kovo.http('bob', '/api/me')`
+      await kovo.user('bob').fetch('/api/me')`
     const page = [
       'user.newPage',
       'intra_tenant_rbac',
       script,
-    ] as unknown as (typeof SCOPED_PAGES)[2]
+    ] as unknown as (typeof SCOPED_PAGES)[0]
     const run = await runScopedPage(t, 'not_started', BOB, page)
     assert.deepEqual(run.writes, [])
     assert.equal(run.out.confirmed, false)
@@ -606,7 +606,10 @@ async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<b
   }
 }
 
-/** One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. */
+/**
+ * One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. As Chromium
+ * does, the page repeats the write at the target of a 307 / 308 it is handed, through the WireTap again.
+ */
 async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path: string) {
   const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
@@ -618,10 +621,12 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
       return { status: res.status, headers, body, bodyBytes: Buffer.byteLength(body) }
     },
   })
-  const out = { fulfilled: false, aborted: false }
+  let out = { fulfilled: false, aborted: false }
+  let url = `${origin}${path}`
+  let next: string | null = null
   const route: WireTapRoute = {
     request: () => ({
-      url: () => `${origin}${path}`,
+      url: () => url,
       method: () => 'PATCH',
       headers: () => ({ 'content-type': 'text/plain' }),
       postData: () => 'x',
@@ -630,7 +635,11 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
       frame: () => ({ parentFrame: () => null }),
     }),
     abort: async () => void (out.aborted = true),
-    fulfill: async () => void (out.fulfilled = true),
+    fulfill: async ({ status, headers }) => {
+      out.fulfilled = true
+      const location = headers?.location
+      if ((status === 307 || status === 308) && location) next = new URL(location, url).href
+    },
   }
   const site: WireTapSite = {
     ...{ broker, tier: 3, allowLocalLab: true, assetScope: undefined, pageOrigin: origin },
@@ -641,6 +650,7 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
     } as unknown as Grant,
     persona: undefined,
     brokerScope: { runId: RUN },
+    beforeWireSend: async () => undefined,
     ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard, secrets: [], timeoutMs: 2_000 },
     ...{ signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
     ...{ onDenied: () => undefined, onRecord: () => undefined },
@@ -649,6 +659,12 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
   const classify = classifyBrowserHttpRequest
   const deps = { classify, resolvePersona: resolvePersonaForBrowserRequest }
   await interceptBrowserRequest(route, context, deps, site)
+  while (next !== null) {
+    url = next
+    next = null
+    out = { fulfilled: false, aborted: false }
+    await interceptBrowserRequest(route, context, deps, site)
+  }
   return out
 }
 
@@ -685,6 +701,50 @@ describe('the live-write seal judges every way out of a page', () => {
     assert.deepEqual(await openSocket(seal.requestGuard, url, WS_WRITE), passed)
   })
 
+  /** A run that approved a second origin beside its primary one, with the page seal of one of its rounds. */
+  const twoOriginSealOf = async (t: TestContext, reason: ProveForkRefusal) => {
+    const lab = await labOf(t, reason)
+    const second = await serveLive(t)
+    const allowedOrigins = [lab.live.origin, second.origin]
+    const core = buildProveHostCore({ ...lab.opts, allowedOrigins })
+    const state = lab.round()
+    return { core, state, second, seal: openLivePageWriteSeal(core, state) }
+  }
+
+  it('every approved origin of a forkable target is judged, not the primary one alone', async t => {
+    const { core, state, second, seal } = await twoOriginSealOf(t, 'not_started')
+    const url = `${second.origin.replace('http:', 'ws:')}/socket`
+    const ping = await openSocket(seal.requestGuard, url, '{"type":"ping"}')
+    assert.deepEqual(ping, { connected: true, closed: false, sent: ['{"type":"ping"}'] })
+    await seal.requestGuard.admit({ method: 'PATCH', url: `${second.origin}${NOTE}` })
+    assert.equal(seal.refused(), null)
+    const write = await openSocket(seal.requestGuard, url, WS_WRITE)
+    assert.deepEqual(write, { connected: true, closed: true, sent: [] })
+    assert.match(String(seal.refused()), /fork_scope_unsupported/)
+    assert.equal(withheldPageWriteOf(state), seal.refused())
+    const tunnel = openLivePageWriteSeal(core, state)
+    assert.equal(await openTunnel(tunnel.requestGuard, second.origin), false)
+    assert.match(String(tunnel.refused()), /fork_scope_unsupported/)
+    const named = openLivePageWriteSeal(core, state).requestGuard.admit({
+      method: 'PATCH',
+      url: `${second.origin}${BOB}`,
+    })
+    await assert.rejects(named, /fork_scope_unsupported/)
+  })
+
+  it('a second approved origin of a target that cannot fork, and an unapproved host, still send', async t => {
+    const passed = { connected: true, closed: false, sent: [WS_WRITE] }
+    const standing = await twoOriginSealOf(t, 'engine_unforkable')
+    const url = `${standing.second.origin.replace('http:', 'ws:')}/socket`
+    assert.deepEqual(await openSocket(standing.seal.requestGuard, url, WS_WRITE), passed)
+    assert.equal(await openTunnel(standing.seal.requestGuard, standing.second.origin), true)
+    assert.equal(standing.seal.refused(), null)
+    const forkable = await twoOriginSealOf(t, 'not_started')
+    const push = 'wss://push.example/socket'
+    assert.deepEqual(await openSocket(forkable.seal.requestGuard, push, WS_WRITE), passed)
+    assert.equal(forkable.seal.refused(), null)
+  })
+
   it('an unread CONNECT tunnel to a forkable target is refused at the page proxy', async t => {
     const { lab, seal } = await sealOf(t, 'not_started')
     assert.equal(await openTunnel(seal.requestGuard, lab.live.origin), false)
@@ -717,6 +777,7 @@ describe('a read-only cross-site session admits reads alone', () => {
       LIVE_ROUTES,
       { kind: 'unobserved' },
       { kind: 'read_only' },
+      () => false,
     )
     t.after(() => proxy.close())
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])

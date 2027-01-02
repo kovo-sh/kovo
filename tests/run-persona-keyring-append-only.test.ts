@@ -30,7 +30,6 @@ function setup(t: test.TestContext) {
     requestId: randomUUID(),
     name: 'Keyring guard',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const persona = (handle: string) =>
     createProjectPersona(storage, {
@@ -50,7 +49,6 @@ function setup(t: test.TestContext) {
       requestId: randomUUID(),
       projectId,
       goal: 'Keyring guard',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: [personaA],
     }),
@@ -99,7 +97,7 @@ test('an unresolvable ever-approved persona fails the keyring closed', t => {
 test('clean twin: run deletion clears the record and frees the persona; project deletion cascades', t => {
   const { storage, projectId, personaA, runId } = setup(t)
   storage().updateRun(runId, { approvedPersonaIds: [] })
-  assert.deepEqual(storage().deleteRun(runId), { deleted: true, projectId, runId })
+  assert.deepEqual(storage().deleteRun(runId), { deleted: true, projectId, runId, leftOnDisk: [] })
   assert.deepEqual(storage().boundaryRows.runKeyringPersonaIds(runId), [])
   deleteProjectPersona(storage(), { requestId: randomUUID(), projectId, personaId: personaA })
 

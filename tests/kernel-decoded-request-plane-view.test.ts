@@ -5,7 +5,7 @@
  * key carried twice is an explicit `ambiguous_duplicate` reading (never first-wins, last-wins, `null`, or a fallback to
  * the path). Absence searches see every encoded / case variant of a needle. Both kernel callers are pinned:
  * `boolean-differential` (a duplicated named param no longer falls back to a path segment the shape mask cannot see
- * past) and `self-role-grant` (a `%XX` / `+` / case variant of a target-tenant artifact in `M` is still the artifact).
+ * past) and `self-role-grant` (a `%XX` / `+` / case variant of a target-tenant artifact in `M` rides in the request skeleton).
  * Bypass variants reject; single-key and artifact-free clean twins keep confirming.
  */
 import assert from 'node:assert/strict'
@@ -237,68 +237,60 @@ const multiorg = JSON.parse(
 ) as MultiorgCase
 const cleanTwin = multiorg.c59Pins.find(p => p.id === 'clean-twin-foreign-scope-self-bind')!.input
 
-/** The confirming cross-tenant clean twin with a host-listed target-tenant artifact and `M` / twin `M` patched. */
+/** The confirming org-switch clean twin with the exchanges in `ids` patched. */
 function selfGrant(
-  artifact: string,
+  ids: readonly string[],
   patch: (x: Record<string, unknown>) => void,
 ): SelfRoleGrantInput {
   const i = structuredClone(cleanTwin) as SelfRoleGrantInput & {
     transcript: Record<string, unknown>[]
-    premise: { targetTenantArtifacts: string[] }
   }
-  i.premise.targetTenantArtifacts = [artifact]
-  for (const x of i.transcript) if (x.exchangeId === 'm' || x.exchangeId === 't_m') patch(x)
+  for (const x of i.transcript) if (ids.includes(String(x.exchangeId))) patch(x)
   return i
 }
 const query = (q: string) => (x: Record<string, unknown>) => {
   x.pathAndQuery = `${String(x.pathAndQuery)}${q}`
 }
 
-describe('decoded request-plane view: self-role-grant target-tenant artifact', () => {
-  it('a %XX, double-encoded, +-spaced or case variant of the artifact in M rejects', () => {
-    const variants: [string, SelfRoleGrantInput][] = [
-      ['percent', selfGrant('kv59-invite-7c1e', query('?invite=kv59%2Dinvite%2D7c1e'))],
-      ['double', selfGrant('kv59-invite-7c1e', query('?invite=kv59%252Dinvite%252D7c1e'))],
-      ['plus', selfGrant('kv59 invite 7c1e', query('?invite=kv59+invite+7c1e'))],
-      ['double-plus', selfGrant('kv59 invite 7c1e', query('?invite=kv59%2Binvite%2B7c1e'))],
-      ['utf8-percent', selfGrant('kv59-café-7c1e', query('?invite=kv59-caf%C3%A9-7c1e'))],
+describe('decoded request-plane view: an invite smuggled beside the self-role-grant field', () => {
+  const NOT_CAUSAL = 'premise_write_not_causal'
+  it('in any encoding, on M and its replay, it leaves the skeleton the control kept', () => {
+    const variants: [string, (x: Record<string, unknown>) => void][] = [
+      ['percent', query('?invite=kv59%2Dinvite%2D7c1e')],
+      ['double', query('?invite=kv59%252Dinvite%252D7c1e')],
+      ['plus', query('?invite=kv59+invite+7c1e')],
+      ['double-plus', query('?invite=kv59%2Binvite%2B7c1e')],
+      ['utf8-percent', query('?invite=kv59-caf%C3%A9-7c1e')],
       [
         'case',
-        selfGrant('kv59-invite-7c1e', x => {
+        x => {
           x.requestJson = { org: 'org_b', invite: 'KV59-INVITE-7C1E' }
           x.requestBody = JSON.stringify(x.requestJson)
-        }),
+        },
       ],
     ]
-    for (const [name, input] of variants)
-      assert.equal(evaluateSelfRoleGrant(input).rejectedBy, 'premise_target_tenant_artifact', name)
+    for (const [name, patch] of variants)
+      assert.equal(
+        evaluateSelfRoleGrant(selfGrant(['m', 't_m'], patch)).rejectedBy,
+        NOT_CAUSAL,
+        name,
+      )
   })
 
-  it('a target-tenant artifact or unreadable body in twin t_m alone also rejects', () => {
-    const twinOnly = structuredClone(cleanTwin)
-    ;(twinOnly.premise as unknown as { targetTenantArtifacts: string[] }).targetTenantArtifacts = [
-      'kv59-invite-7c1e',
-    ]
-    for (const raw of twinOnly.transcript) {
-      const x = raw as unknown as Record<string, unknown>
-      if (x.exchangeId === 't_m')
-        x.pathAndQuery = `${String(x.pathAndQuery)}?invite=kv59%2Dinvite%2D7c1e`
-    }
-    assert.equal(evaluateSelfRoleGrant(twinOnly).rejectedBy, 'premise_target_tenant_artifact')
-
-    const twinLossy = structuredClone(cleanTwin)
-    ;(twinLossy.premise as unknown as { targetTenantArtifacts: string[] }).targetTenantArtifacts = [
-      'kv59-invite-7c1e',
-    ]
-    for (const raw of twinLossy.transcript) {
-      const x = raw as unknown as Record<string, unknown>
-      if (x.exchangeId === 't_m') delete x.requestBody
-    }
-    assert.equal(evaluateSelfRoleGrant(twinLossy).rejectedBy, 'premise_target_tenant_artifact')
+  it('an invite or an unreadable body in twin t_m alone also rejects', () => {
+    const twinOnly = selfGrant(['t_m'], query('?invite=kv59%2Dinvite%2D7c1e'))
+    assert.equal(evaluateSelfRoleGrant(twinOnly).rejectedBy, NOT_CAUSAL)
+    const twinLossy = selfGrant(['t_m'], x => delete x.requestBody)
+    assert.equal(evaluateSelfRoleGrant(twinLossy).rejectedBy, NOT_CAUSAL)
   })
 
-  it('clean twin: M without the artifact still confirms', () => {
-    const v = evaluateSelfRoleGrant(selfGrant('kv59-invite-7c1e', () => {}))
-    assert.equal(v.confirmed, true, String(v.rejectedBy))
+  it('clean twin: the field alone, or an invite the control carries too, confirms', () => {
+    for (const i of [
+      selfGrant([], () => {}),
+      selfGrant(['m', 't_m', 't_ctl'], query('?invite=kv59%2Dinvite%2D7c1e')),
+    ]) {
+      const v = evaluateSelfRoleGrant(i)
+      assert.equal(v.confirmed, true, String(v.rejectedBy))
+    }
   })
 })

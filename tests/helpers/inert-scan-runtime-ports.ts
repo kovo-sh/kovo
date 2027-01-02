@@ -22,8 +22,10 @@ export const HOST_ONLY_TEST_WORKSPACES: MinimalSwarmRuntime['workspaces'] = {
 
 /** A loop timeline that records nothing. */
 export const UNRECORDED_LOOP: LoopTimeline = {
+  startAgent: () => ({ workspace: open => open(), stopped: () => {} }),
   openAgent: () => UNRECORDED_AGENT,
   hostMessage: () => {},
+  end: { began: () => {}, stopReason: () => {}, results: save => void save() },
 }
 
 export function inertScanRuntimePorts(): Pick<
@@ -33,10 +35,20 @@ export function inertScanRuntimePorts(): Pick<
   | 'hostRuntime'
   | 'surfaceLedger'
   | 'hopTap'
+  | 'forkWaits'
+  | 'relabelVerdicts'
+  | 'recordProofAttempt'
   | 'transcript'
   | 'vaultSecrets'
   | 'hostMemory'
+  | 'labCopy'
   | 'phase0SpecDocuments'
+  | 'labDataStores'
+  | 'labGateway'
+  | 'labNotes'
+  | 'exploreCustody'
+  | 'sinkLandings'
+  | 'hostPassiveIntrospect'
   | 'timeline'
   | 'loopTimeline'
 > {
@@ -46,9 +58,19 @@ export function inertScanRuntimePorts(): Pick<
     hostRuntime: liveHostRuntime,
     surfaceLedger: new RunSurfaceLedger(),
     hopTap: { subscribe: () => () => {} },
+    forkWaits: { bind: () => {} },
+    relabelVerdicts: () => {},
+    recordProofAttempt: () => {},
     vaultSecrets: () => [],
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
+    labCopy: () => ({ kind: 'idle' }),
     phase0SpecDocuments: [],
+    labDataStores: [],
+    labGateway: { kind: 'none' },
+    labNotes: [],
+    exploreCustody: 'shared_recon_readonly',
+    sinkLandings: () => [],
+    hostPassiveIntrospect: { kind: 'unavailable' },
     timeline: UNRECORDED_TURN0,
     loopTimeline: UNRECORDED_LOOP,
     transcript: { recordTurn: () => {}, flush: async () => {} },

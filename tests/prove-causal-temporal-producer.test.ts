@@ -170,6 +170,7 @@ function round(t: Twin = {}) {
     servedBefore: at(2),
     deniedAfter: at(4),
     anonControl: at(6),
+    restartBoundary: null,
     revocationScope: t.strict
       ? {
           kind: 'credential_revoke',
@@ -184,6 +185,8 @@ function round(t: Twin = {}) {
         },
     postRevokeReplay: at(8),
     ownBefore: at(2),
+    credentialAblation: { kind: 'single_atom' },
+    superseded: null,
   }
   return {
     round: { exchanges: xs, ledger: ledgerOf(xs, t.custody !== false), deltaMints: MINTS },

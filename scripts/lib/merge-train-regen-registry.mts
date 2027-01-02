@@ -6,6 +6,8 @@
  * hand-edit them (dispatch-lease-rules.mts `AUTOFIX_OWNED_LEASE_PATHS`). Data only: no git, no spawn.
  */
 import { TIMINGS_SEED_REL } from './fast-test-timings-refresh.mts'
+import type { NodeCapability } from './pool-capabilities.mts'
+import type { JobCost } from './pool-job-cost.mts'
 import { ZERO_CONTENTION_KINDS, type ZeroContentionKind } from './zero-contention-kinds.mts'
 
 export const KERNEL_MANIFEST_PATH = 'scripts/kernel-manifest.json'
@@ -18,12 +20,16 @@ export type ToolSpec = { readonly envKey: string; readonly argv: readonly string
 /**
  * Where a row tool runs: ALWAYS post-job-remote-offload.mts (a pool remote when `local` is disabled for heavy
  * compute, else serialized under this host's `label` lock), `writes` copied back. No row runs inline on the merge
- * host: only the trusted kernel review (`reviewCmd`) does.
+ * host, nor does the kernel review after them (`reviewMerge`).
  */
 export type ToolHost = {
   readonly label: string
   /** pool-profiles job kind the remote pick is billed as. */
   readonly jobKind: string
+  /** What the picked node must have beyond that job kind's own needs; null: nothing. */
+  readonly requiredCap: NodeCapability | null
+  /** What one run costs; null: the job kind's profile. */
+  readonly cost: JobCost | null
   readonly writes: readonly string[]
 }
 export type RowTool = ToolSpec & { readonly host: ToolHost }
@@ -93,7 +99,7 @@ const NODE = [process.execPath, '--experimental-strip-types']
 const NODE_TEST = [process.execPath, '--experimental-strip-types', '--test']
 /** Row tools (generators, firewalls, guard tests) are billed as `merge-train-check` (typecheck-sized, gate class). */
 const rowHost = (label: string, writes: readonly string[] = []): ToolHost =>
-  Object.freeze({ label, jobKind: 'merge-train-check', writes })
+  Object.freeze({ label, jobKind: 'merge-train-check', requiredCap: null, cost: null, writes })
 const envTag = (id: string): string => id.toUpperCase().replaceAll('-', '_')
 /**
  * One `regen` row per generated output of a zero-contention kind (zero-contention-kinds.mts): two lanes that each add

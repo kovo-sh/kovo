@@ -1,4 +1,4 @@
 {
   "id": "r305-c55k2-nested-self-read-item-fails-closed-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "surviving_evaluator/identity_binding:binding_not_identity_flow"
 }

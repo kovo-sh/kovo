@@ -28,6 +28,7 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { UNUSED_LOCATOR_MEMBERS, UNUSED_PAGE_MEMBERS } from './helpers/live-page-test-fakes.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -49,6 +50,7 @@ function fakeResponse(url: string, body: string, method = 'GET'): ScopedLiveResp
     headers: () => ({ 'x-echo': url }),
     text: async () => body,
     json: async () => JSON.parse(body) as unknown,
+    body: async () => Buffer.from(body),
     request: () => ({
       url: () => url,
       method: () => method,
@@ -74,6 +76,7 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
   const locator = (sel: string): ScopedLiveLocator => {
     const self: ScopedLiveLocator = {
       ...factory(sel),
+      ...UNUSED_LOCATOR_MEMBERS,
       first: () => locator(`${sel}>>first`),
       last: () => locator(`${sel}>>last`),
       nth: i => locator(`${sel}>>nth=${i}`),
@@ -117,6 +120,7 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
   })
   const page: ScopedLivePage = {
     ...factory(''),
+    ...UNUSED_PAGE_MEMBERS,
     goto: async target => {
       fake.log.push(`goto ${persona} ${target}`)
       for (const handler of routes) {

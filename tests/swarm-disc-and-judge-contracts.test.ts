@@ -15,15 +15,12 @@ import {
   type ContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { openParsePool, runWorker } from '../src/server/discovery/code-graph/builder.ts'
-import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
-import { buildStage1StructuralIndex } from '../src/server/discovery/stage1-structural-index.ts'
 import { stageCodeGraph } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { stoppedWorkerHoldsNoClaim } from '../src/server/engine/coding-swarm/swarm-contracts.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
@@ -44,6 +41,9 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 const tripsOf = (scope: ContractScope) => scope.trips().map(t => [t.first.id, t.count])
@@ -98,7 +98,6 @@ describe('KV prefix', () => {
 describe('board leads', () => {
   it('a host step naming a lead the board does not hold trips', () => {
     const { board } = factBoundBoard()
-    assertTrips('engine.board.lead_on_board', () => board.leads.bindWireFact(7, 'principal_split'))
     const { seq } = board.postLead('w1', 'src', 'owner check skipped', {
       kind: 'model_authored',
     }).event
@@ -113,10 +112,10 @@ describe('board leads', () => {
       kind: 'model_authored',
     }).event
     board.leads.claim(seq, 'w2', boardLeadHost())
-    const check = () => stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w2')
+    const check = () => stoppedWorkerHoldsNoClaim(board.leads, 'w2')
     const scope = assertTrips('engine.board.lead_claim_conservation', check)
     assert.deepEqual(scope.trips()[0]?.first.facts, { held: 1, first: seq })
-    stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w3')
+    stoppedWorkerHoldsNoClaim(board.leads, 'w3')
     board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     check()
   })
@@ -124,28 +123,34 @@ describe('board leads', () => {
 
 /** A Root over the real board; `state` is what its worker pool reports. */
 function rootHarness(maxChildren: number) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
-  const state = { finders: 0, provers: 0, uncollected: 0, onCounter: (_name: string): void => {} }
+  const board = new SwarmBoard()
+  const state = { active: 0, uncollected: 0, onCounter: (_name: string): void => {} }
   const host: RootOrchestrationHost = {
-    launch: spec => void (spec.mode === 'prover' ? state.provers++ : state.finders++),
+    launch: () => void state.active++,
     isRunning: () => false,
     stopWorker: () => 'not_running',
-    activeChildren: () => state.finders + state.provers,
-    activeModes: () => ({ finder: state.finders, prover: state.provers }),
+    activeChildren: () => state.active,
     uncollectedReports: () => state.uncollected,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 1,
     counter: name => state.onCounter(name),
   }
@@ -156,7 +161,7 @@ function rootHarness(maxChildren: number) {
       deadlineMs: undefined,
     },
     ...{ board, host, rootId: 'root', leadPacket: () => null, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const finish = () => {
     const args = JSON.stringify({ disposition: 'inconclusive', summary: 'done' })
@@ -170,28 +175,16 @@ function rootHarness(maxChildren: number) {
 }
 
 describe('Root orchestration', () => {
-  it('leads waiting behind finders are recorded once per episode, never thrown', () => {
+  it('open leads beside idle slots start nobody and trip nothing', () => {
     const { board, root, state } = rootHarness(2)
     const scope = enforce()
     withContractScope(scope, () => {
-      board.postLead('w9', 'src', 'first', { kind: 'model_authored' })
-      root.dispatchQueued()
-      scope.assertClean()
-      Object.assign(state, { finders: 2, provers: 0 })
-      board.postLead('w9', 'src', 'second', { kind: 'model_authored' })
-      root.dispatchQueued()
-      root.dispatchQueued()
-      assert.deepEqual(tripsOf(scope), [['engine.swarm.prover_starved_with_open_leads', 1]])
-      state.finders = 0
-      root.dispatchQueued()
-      assert.equal(state.provers, 1, 'the freed slot still starts the waiting prover')
-      Object.assign(state, { finders: 2, provers: 0 })
-      board.postLead('w9', 'src', 'third', { kind: 'model_authored' })
-      root.dispatchQueued()
+      for (const text of ['first', 'second'])
+        board.postLead('w9', 'src', text, { kind: 'model_authored' })
+      assert.match(root.hostFacts(), / active_children=0 open_leads=2 .* idle_worker_slots=1 /)
     })
-    const [trip] = scope.trips()
-    assert.deepEqual([trip?.first.severity, trip?.count], ['diagnostic', 2])
-    assert.deepEqual(trip?.first.facts, { queued: 1, finders: 2 })
+    assert.equal(state.active, 0)
+    scope.assertClean()
   })
 
   it('a finish accepted over an undelivered report trips; a drained one is clean', async () => {
@@ -212,16 +205,15 @@ describe('Root orchestration', () => {
     assert.equal(root.disposition, null, 'the finish is not accepted')
   })
 
-  it('a child a queued wake would start never slips under an accepted finish', async () => {
-    const { board, root, state, finish } = rootHarness(2)
+  it('a lead posted while a finish settles starts nobody under it', async () => {
+    const { board, state, finish } = rootHarness(2)
     const scope = enforce()
     const out = await withContractScope(scope, () => {
-      board.postLead('w9', 'src', 'late lead', { kind: 'model_authored' })
-      queueMicrotask(() => root.dispatchQueued())
+      queueMicrotask(() => board.postLead('w9', 'src', 'late lead', { kind: 'model_authored' }))
       return finish()
     })
     assert.equal(out.kind, 'finished')
-    assert.equal(state.provers, 0)
+    assert.equal(state.active, 0)
     scope.assertClean()
   })
 })
@@ -249,18 +241,19 @@ describe('worker sessions', () => {
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       sandbox: { execBash: async () => assert.fail('no shell expected') },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: name => void counters.push(name),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(1, 0),
         elapsedSec: () => 0,
       },
     }
     let turns = 0
-    const command = "kovo-run <<'EOF'\nawait kovo.prove('bola', async () => {})\nEOF"
+    const command = "kovo-run <<'EOF'\nawait kovo.probe(async () => {})\nEOF"
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => turns,
@@ -289,17 +282,22 @@ describe('worker sessions', () => {
       admitTurn: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
       scratchRoot: tmp(),
       counter: () => {},
       failRun: err => void failures.push(err),
-      wakeDispatch: () => {},
     })
-    const lead = { origin: null, route: null, oracle: null }
+    const lead = UNANCHORED_LEAD
     const scope = enforce()
     await withContractScope(scope, async () => {
-      pool.launch({ workerId: 'w1', area: 'src', mode: 'finder', brief: 'b', lead })
+      pool.launch({
+        ...{ workerId: 'w1', area: 'src', brief: 'b', lead },
+        duty: 'prover',
+        start: { toolCallId: 'call_1', lead: null },
+        context: { kind: 'fresh' },
+      })
       await pool.drain()
     })
     assert.equal(turns, 1, 'the session ends on the turn that hit the breach')
@@ -314,37 +312,6 @@ describe('worker sessions', () => {
 const UNBOUND = { kind: 'unavailable', reason: 'test_live' } as const
 
 describe('discovery', () => {
-  const record = (path: string, line: number): RouteGuardIRRecord => ({
-    opKey: `http:GET ${path}`,
-    protocol: 'http',
-    framework: 'openapi',
-    method: 'GET',
-    pathTemplate: routeTemplateOf(path),
-    multiplex: { kind: 'none' },
-    rawPath: path,
-    mounts: [{ kind: 'relative', basePrefix: '' }],
-    sourceFile: 'spec.json',
-    line,
-    mountChain: [],
-    security: { kind: 'undeclared' },
-    paramSlots: [],
-    handler: undefined,
-    provenance: 'proven',
-    confidence: 1,
-  })
-
-  it('a repeated structural-index row trips; one operation declared twice does not', () => {
-    const scope = enforce()
-    withContractScope(scope, () =>
-      buildStage1StructuralIndex({ declaredRoutes: [record('/a', 9), record('/a', 2)] }),
-    )
-    scope.assertClean()
-    const declaredRoutes = [record('/a', 2), record('/b', 5), record('/a', 2)]
-    assertTrips('discovery.structural_index.sorted_unique_bijection', () =>
-      buildStage1StructuralIndex({ declaredRoutes }),
-    )
-  })
-
   it('a trip in a real parser thread reaches the run scope and fails the build of its shard', async () => {
     const scope = enforce()
     // An empty shard settles no file: the builder would restart it forever.

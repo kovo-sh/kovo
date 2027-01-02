@@ -8,6 +8,7 @@
  *   3. the selector persists every admissible lead and every distinct-object alternate witness (no pre-persistence cap);
  *   4. route-ledger settlement is keyed by oracle: one oracle's verdict never retires (nor pre-empts) a `foreign_canary`.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -25,19 +26,16 @@ import {
   evaluateHeaderContract,
   type CausalProofRequest,
   type HeaderContractInput,
-  type IntraTenantRbacInput,
 } from '../src/server/kernel/index.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
   captureCausalProofSnapshot,
   captureHeaderContractSnapshot,
-  captureIntraTenantRbacSnapshot,
   readKernelInputSnapshot,
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -217,12 +215,26 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
       outcome: 'rejected',
       reasonCode: 'causal_write_unarmed',
     } as KernelInputSnapshotV1
-    const { leads, drops } = selectWireLeads({
-      rows: [{ id: 'k', snapshot: rejected }],
-      confirmed: [],
+    const select = (snapshot: KernelInputSnapshotV1) =>
+      selectWireLeads({ rows: [{ id: 'k', snapshot }], confirmed: [] })
+    const unchanged = factById(rejected, 'ex-4')!
+    const { leads, drops } = select({
+      ...rejected,
+      facts: rejected.facts.map(f =>
+        f.exchangeId === 'ex-6'
+          ? { ...f, responseBody: unchanged.responseBody, responseJson: unchanged.responseJson }
+          : f,
+      ),
     })
     assert.equal(leads.length, 0)
     assert.deepEqual(Object.fromEntries(drops), { probe_anonymous_on_access_control: 1 })
+    // As recorded, the owner's private note holds the value the credential-free PATCH sent: a sealed effect, so a lead.
+    const landed = select(rejected)
+    assert.deepEqual(
+      landed.leads.map(l => [l.probeExchangeId, l.admitClass]),
+      [['ex-5', 'structural_block']],
+    )
+    assert.deepEqual([...landed.drops], [])
   })
 
   test('a header_contract capsule reads back its wire arms (path / query split, principal, Location)', () => {
@@ -307,61 +319,6 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
 // 2. RBAC `204`: the persisted `access_control` label reaches the RBAC-scoped Tier 2 ceiling
 // ------------------------------------------------------------------------------------------------
 
-const CACHE = '/api/project/1/cache'
-const rbacEx = (id: string, persona: string | null, status: number, seq: number) => ({
-  exchangeId: id,
-  seq,
-  sentOrder: 10 * seq,
-  doneOrder: 10 * seq + 1,
-  origin: ORIGIN,
-  method: 'DELETE',
-  path: CACHE,
-  status,
-  responseBody: '',
-  actorPersona: persona,
-  actorTenant: persona === null ? null : 'tenant-a',
-  actorRole: persona === null ? null : 'member',
-})
-
-test('a premise-verified bodyless 204 RBAC write captured as `access_control` is a structural_block Tier 2 lead', () => {
-  const probe = rbacEx('rb-probe', 'member_a', 204, 1)
-  const anon = rbacEx('rb-anon', null, 401, 2)
-  const input = {
-    probeExchange: probe,
-    anonExchanges: [anon],
-    transcript: [probe, anon],
-    premise: {
-      kind: 'whitebox_guard',
-      hostVerified: true,
-      operationKey: `DELETE ${CACHE}`,
-      requiredRole: 'admin',
-      file: 'src/routes/project.ts',
-      line: 12,
-      symbol: 'requireAdmin',
-      guardPattern: 'requireAdmin',
-      scope: 'route',
-    },
-  } as unknown as IntraTenantRbacInput
-  // The live kernel's verdict shape, stamped with the readback-gap code a calibrated bodyless 204 write settles on
-  // (the RBAC premise cascade is pinned elsewhere; here only the persisted capsule label is under test).
-  const live = kernel.evaluateIntraTenantRbac(input)
-  assert.equal(live.confirmed, false)
-  const verdict = {
-    ...live,
-    rejectedBy: 'missing_state_readback',
-    reason: 'missing_state_readback',
-  }
-  const snap = captureIntraTenantRbacSnapshot(input, verdict)
-  assert.equal(snap.oracle, 'access_control')
-  const { leads, drops } = selectWireLeads({
-    rows: [{ id: 'kis-rbac', snapshot: snap }],
-    confirmed: [],
-  })
-  assert.deepEqual(Object.fromEntries(drops), {}, `reject ${String(verdict.rejectedBy)}`)
-  assert.equal(leads.length, 1)
-  assert.equal(leads[0]!.admitClass, 'structural_block')
-})
-
 // ------------------------------------------------------------------------------------------------
 // 3. Uncapped lead admission
 // ------------------------------------------------------------------------------------------------
@@ -429,29 +386,6 @@ describe('uncapped Tier 2 lead admission', () => {
       alternates.slice(1).map(r => r.id),
     )
   })
-
-  test('the explore intake persists every qualifying operation', () => {
-    const ex = (id: string, persona: string, status: number, path: string) => ({
-      id,
-      origin: ORIGIN,
-      finalOrigin: null,
-      method: 'GET',
-      pathAndQuery: path,
-      personaHandle: persona,
-      status,
-    })
-    const rows = [
-      ex('s-a', 'member_a', 403, '/api/secret'),
-      ex('s-b', 'member_b', 200, '/api/secret'),
-      ...Array.from({ length: 20 }, (_, n) => [
-        ex(`a${n}`, 'member_a', 200, `/api/r${n}`),
-        ex(`b${n}`, 'member_b', 403, `/api/r${n}`),
-      ]).flat(),
-    ]
-    const { leads, drops } = selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [] })
-    assert.equal(leads.length, 21)
-    assert.equal(drops.size, 0)
-  })
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -474,11 +408,13 @@ const sighting = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
   ...extra,
 })
 const FOREIGN = {
   relation: 'foreign_canary' as const,
+  carrier: 'body' as const,
   source: 'round_mint' as const,
   persona: 'principal_a',
   offset: 0,
@@ -512,8 +448,8 @@ function routeLedger() {
 const settle = (ledger: RunSurfaceAdapter, oracle: string, opId: string, confirmed: boolean) =>
   ledger.settleProve(
     proveDispositionOf(
-      { oracle, opId },
-      confirmed ? { confirmed: true, receiptId: `rcpt-${oracle}` } : { confirmed: false },
+      { oracle },
+      confirmed ? confirmedOn(opId, `rcpt-${oracle}`) : { confirmed: false, ...decisiveOn(opId) },
     ),
   )
 

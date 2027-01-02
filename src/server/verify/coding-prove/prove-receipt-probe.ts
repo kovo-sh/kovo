@@ -7,6 +7,8 @@
  * no exchange names no probe (`null`: the persistence seam attributes to its last cited exchange or fails closed).
  * A settlement that knows the kernel's own probe input stamps it as `receipt.probeExchangeId` ({@link
  * withSettledProbe}); a stamp the receipt cites wins over the round anchor, a stamp outside the receipt is ignored.
+ * A receipt stamped with a `navigatedTarget` (`browser_csrf`) was decided by Chromium's own request: the exchanges it
+ * cites are readbacks, so it names no probe exchange.
  */
 import { unadjudicated, type RoundProbeSource } from './prove-round-probe.ts'
 import { roundProbeOf } from './prove-round-state.ts'
@@ -26,6 +28,7 @@ export function receiptProbeExchangeIdOf<
   round: RoundProbeSource<E>,
   receipt: Readonly<Record<string, unknown>> | null | undefined,
 ): string | null {
+  if (receipt?.['navigatedTarget'] !== undefined) return null
   const cited = receiptExchangeIdsOf(receipt)
   if (cited.size === 0) return null
   const settled = receipt?.['probeExchangeId']

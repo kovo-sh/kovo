@@ -42,7 +42,10 @@ export class OobDrainCoordinator {
   }
 }
 
-/** Thrown by storage when a run row is gone (deleted concurrently); classified by type, never by message text. */
+/**
+ * Thrown by storage to a caller that needs the run and has no answer for a missing one; a caller that has one asks
+ * `findRun`. {@link isDeletedRunRaceError} tells it from other faults for work that a deletion can overtake anywhere.
+ */
 export class RunNotFoundError extends Error {
   static {
     brandAcrossModuleCopies(this, 'RunNotFoundError')

@@ -22,12 +22,9 @@ import {
   type VerifiedEdgeResult,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { collectEntryDigests } from '../src/server/kernel/receipts/composite-receipt-2.ts'
-import {
-  findVictimSetupCandidate,
-  isProtocolSucceedingEntry,
-  type VictimSetupActorHelpers,
-} from '../src/server/kernel/invariants/victim-setup-idor.ts'
+import { evaluateCompositeAuthzTerminal } from '../src/server/kernel/authz/composite-authz-adapter.ts'
+import type { ChainPersonas } from '../src/server/kernel/authz/owner-planted-control.ts'
+import { isDynamicResourceIdSegment } from '../src/server/kernel/receipts/composite-terminal-1.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -67,6 +64,7 @@ function entry(exchangeId: string, o: EntryOpts): HostTranscriptEntry {
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     ...(o.requestBody !== undefined ? { requestBody: o.requestBody } : {}),
     requestHeaders: o.actor ? { authorization: `Bearer tok-${o.actor}` } : {},
@@ -77,6 +75,7 @@ function entry(exchangeId: string, o: EntryOpts): HostTranscriptEntry {
     origin: ORIGIN,
     step,
     timestampMs: o.timestampMs,
+    seq: o.timestampMs,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${o.tenant})` : null,
     ...(o.tenant !== null ? { actorTenant: o.tenant } : {}),
@@ -232,23 +231,19 @@ test('c60-fdef1e36c6 FP pin: a pre-existing id past the depth or node walk ceili
   }
 })
 
-const helpers: VictimSetupActorHelpers = {
+const helpers: ChainPersonas<HostTranscriptEntry> = {
   canonKey: h => h?.trim().toLowerCase() || null,
   tenantOf: e => e.actorTenant ?? null,
   sameAccount: (a, b) => a.actorPersona === b.actorPersona,
-  sameCredIdentity: (a, b) => a.actorPersona === b.actorPersona,
   isLoginCap: () => false,
   isAllowedAttacker: a => a === 'user_b',
   isForbiddenShortcut: () => false,
   roleOf: e => e.step.actor?.role ?? null,
   isElevatedActor: () => false,
-  isSucceedingEntry: e => isProtocolSucceedingEntry(e),
   isCredentialless: e => !e.actorPersona,
-  collectEntryDigests: (e, side) => collectEntryDigests(e, side, undefined, 'exclude'),
-  sha256Hex,
 }
 
-/** Direct candidate selection over a host-verified value-binding edge (the numeric id plane the edge codec skips). */
+/** The object the owner-planted core finds over a host-verified value-binding edge (the numeric id plane the edge codec skips). */
 function candidate(id: string | number, o: TranscriptOpts = {}) {
   const entries = transcript(id, o)
   const entriesById = new Map(entries.map(e => [e.exchangeId, e]))
@@ -264,7 +259,7 @@ function candidate(id: string | number, o: TranscriptOpts = {}) {
       digestPair: { from: 'ex_setup', to: 'ex_probe' },
     },
   }
-  return findVictimSetupCandidate({
+  const verdict = evaluateCompositeAuthzTerminal<HostTranscriptEntry>({
     receipt: receipt(String(id)),
     entriesById,
     verifiedEdges: [edge],
@@ -272,7 +267,10 @@ function candidate(id: string | number, o: TranscriptOpts = {}) {
     contract: 'access_control',
     isPrivEscCls: false,
     helpers,
+    isObjectId: isDynamicResourceIdSegment,
+    movedSinceBaseline: () => false,
   })
+  return verdict.kind === 'qualified' ? verdict : verdict.planted
 }
 
 test('c60-fdef1e36c6 candidate veto: string ids past either walk ceiling are pre-existing', () => {

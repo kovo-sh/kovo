@@ -9,7 +9,6 @@ import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { bodyNamesId, responseBodyPlane } from '../src/server/kernel/support/response-body-names.ts'
-import { ownerViewNamesProber } from '../src/server/kernel/support/tenancy-visibility-defaults.ts'
 
 const ORIGIN = 'http://127.0.0.1:4561'
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
@@ -76,43 +75,5 @@ describe('bodyNamesId: one response-body reading for counter-evidence', () => {
     assert.equal(responseBodyPlane(v, fx('lossyNoJson')).kind, 'none')
     assert.equal(at('htmlClean'), 'absent', 'a complete HTML body that never names the id lifts')
     assert.equal(at('empty'), 'absent')
-  })
-})
-
-describe('ownerViewNamesProber: an undecoded prober read is read raw', () => {
-  const owner = (body: string): RawFactExchangeInput => ({
-    ...raw('owner', 1, body, JSON_HDR),
-    actorPersona: 'principal_b',
-    tenant: 'org-b',
-  })
-  const OWN = JSON.stringify({ id: 'doc_1', sharedWith: 'usr_prober_8f3a2c19d4e7' })
-  const verdict = (prober: RawFactExchangeInput): boolean => {
-    const { v, fx } = sealed([owner(OWN), prober])
-    return ownerViewNamesProber([fx('owner')], [fx(prober.exchangeId)], ['doc_1'], v)
-  }
-  test('clean twin: an HTML profile page naming the prober token vetoes (was lifted)', () => {
-    assert.equal(
-      verdict(raw('me', 2, '<h1>Profile</h1><span>usr_prober_8f3a2c19d4e7</span>')),
-      true,
-    )
-  })
-  test('clean twin: an oversized JSON profile naming the prober token vetoes', () => {
-    assert.equal(verdict(raw('me', 2, oversized({ id: 'usr_prober_8f3a2c19d4e7' }))), true)
-  })
-  test('vulnerable twin: an HTML profile page naming no owner token lifts', () => {
-    assert.equal(
-      verdict(raw('me', 2, '<h1>Profile</h1><span>usr_unrelated_77aa01bc33</span>')),
-      false,
-    )
-  })
-  test('JSON twin keeps the decoded-leaf reading', () => {
-    assert.equal(
-      verdict(raw('me', 2, JSON.stringify({ id: 'usr_prober_8f3a2c19d4e7' }), JSON_HDR)),
-      true,
-    )
-    assert.equal(
-      verdict(raw('me', 2, JSON.stringify({ id: 'usr_unrelated_77aa01bc33' }), JSON_HDR)),
-      false,
-    )
   })
 })

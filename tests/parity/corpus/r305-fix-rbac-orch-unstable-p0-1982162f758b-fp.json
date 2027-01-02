@@ -6,8 +6,7 @@
   "description": "R3-05 independent review (RBAC atLeast coverage, unstable required-role serve): the policy requires admin and the probe actor is wire-ordered below admin. The owner privileged control and the third role are credited at or above admin only through lattice dominance plus positive coverage of every pre-probe request an admin holder was served. Both are served the admin-gated read, and both are cleanly served one GraphQL settings read that the admin holder also issued; the admin holder's own reading of it is an ambiguous 2xx envelope (unstable outcome). An unstable required-role serve may be a capability the admin holds, so it is never provably covered even when every other holder reads that exact request as served: atLeast fails closed, the owner control is not proven privileged, and the case rejects. At the pre-fix base the unstable fact was dropped from the coverage need set and the case confirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

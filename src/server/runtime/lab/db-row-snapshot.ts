@@ -21,6 +21,7 @@
  */
 import type {
   DbFkEdge,
+  DbLinkCatalogFact,
   DbOmittedTable,
   DbRowObservation,
   DbSnapshotCapture,
@@ -29,9 +30,15 @@ import type {
 import { createHash } from 'node:crypto'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
 import type { DrainScope } from './db-plant-read-session.ts'
-import { unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
+import { linkIntegrityOf, projectLinkCatalog, upwardFkEdgesOf } from './db-catalog-facts.ts'
+import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
-import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
+import {
+  classifyLocated,
+  type Classified,
+  type Located,
+  type ReadFocus,
+} from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey, type ObservedRowTarget } from './lab-db-row-frontier.ts'
 import {
   observeRow,
@@ -41,6 +48,13 @@ import {
   type LiveOwnershipResolution,
 } from './lab-db-row-ownership.ts'
 import type { DbScopeDigest } from './db-row-digest-stream.ts'
+
+/** One lab database a whole-lab read covers: its index in the run's resolved databases and its introspected catalog. */
+export interface CreatePlant {
+  readonly plantIndex: number
+  readonly plant: DbPlant
+  readonly graph: DbSchemaGraph
+}
 
 /** One keyed row the host snapshots, with the host persona its sealed custody names as owner (`null`: none / several). */
 export interface DbRowTarget {
@@ -55,14 +69,16 @@ export interface DbSnapshotOwnershipContext {
 }
 
 /**
- * A later read of one bracket: `lastPresent` holds each keyed row as the latest earlier read that found it present saw
- * it, so a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
+ * A read of one bracket: `judged` names its judged row, the probe's actor and what its first read found (`ReadFocus`),
+ * and `lastPresent` holds each keyed row as the latest earlier read that found it present saw it (none on the first), so
+ * a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
  */
 export interface DbBracketReadContext extends DbSnapshotOwnershipContext {
+  readonly judged: Extract<ReadFocus, { readonly kind: 'judged_row' }>
   readonly lastPresent: readonly DbRowObservation[]
 }
 
-/** What a keyed capture is read under: a lone read, or a later read of a bracket. */
+/** What a keyed capture is read under: a lone read, or a read of a bracket. */
 export type DbReadContext = DbSnapshotOwnershipContext | DbBracketReadContext
 
 /**
@@ -76,7 +92,7 @@ export type DbRowRead =
       readonly links: readonly DbRowObservation[]
       /** The tables the read's claims span but it could not cover (sealed host-signed; `[]`: none). */
       readonly omittedTables: readonly DbOmittedTable[]
-      /** The captured tables' declared FK edges (`catalogFkEdgesOf`); `[]`: none, or a read that walks no frontier. */
+      /** The captured tables' declared FK edges upward (`upwardFkEdgesOf`); `[]`: none, or unread. */
       readonly fkEdges: readonly DbFkEdge[]
     }
   | Exclude<DbSnapshotCapture, { readonly kind: 'complete' }>
@@ -90,6 +106,12 @@ export interface DbSnapshotReadOutcome {
   readonly catalogDigest: string
   readonly tables: readonly string[]
   readonly ownershipDigest: string
+  /** Every declared key a value of the read could link rows through (`projectLinkCatalog`; `null`: no whole read). */
+  readonly linkCatalog: DbLinkCatalogFact | null
+  /** Possible undeclared links the bracket's first read did not hold, left out of `links` (`Classified.softLinksBorn`). */
+  readonly softLinksBorn: number
+  /** Rows the bracket's first read left out of `links` as the app's upkeep, host-side only (`Classified.upkeep`). */
+  readonly upkeep: Classified['upkeep']
   readonly capture: DbRowRead
   readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
   /** Handles of the round personas the live plane resolved no identity row for (an actor among them never arms). */
@@ -98,7 +120,7 @@ export interface DbSnapshotReadOutcome {
 
 /**
  * How many of one row's cells may hold a canary for the row to be named: `one` (a read bracket: exactly one cell), or
- * `any_in_one_row` (a write bracket or the owner-create span: ONE fresh row may carry its canary in several cells, e.g.
+ * `any_in_one_row` (a write bracket: ONE fresh row may carry its canary in several cells, e.g.
  * a title and a body). Several rows refuse under either; the kernel re-judges the row.
  */
 export type CanaryCellPolicy = 'one' | 'any_in_one_row'
@@ -123,11 +145,6 @@ export interface DbCanary {
   readonly plaintext: string
 }
 
-/** The owner-create span's post-create canary: plus the create's host-attested response keys (`created_wire_key`). */
-export interface DbCreatePostCanary extends DbCanary {
-  readonly createdWireKeys: readonly string[]
-}
-
 /** Which lab database a keyed read rides: the ONE whose catalog holds its tables, or the one a locate resolved. */
 export type DbPlantChoice =
   | { readonly kind: 'by_tables' }
@@ -136,11 +153,26 @@ export type DbPlantChoice =
 /** A read that names no row: why (a skipped / unreadable database, a ceiling breach, an abort). */
 export type DbLocateFailure = Exclude<DbRowRead, { readonly kind: 'complete' }>
 
-/** Where the ONE row a request's keys address sits across every lab database (`locateAddressedRow`). */
-export type AddressedRowLocation =
-  | { readonly kind: 'row'; readonly plantIndex: number; readonly row: DbRowObservation }
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'ambiguous'; readonly cause: 'multiple_rows' | 'multiple_databases' }
+/** One row a request's keys address: by its whole primary key, or by one component of a composite one. */
+export interface AddressedRow {
+  readonly plantIndex: number
+  readonly match: 'primary_key' | 'key_component'
+  readonly row: DbRowObservation
+}
+
+/** Every row a request's keys address across every lab database (`locateAddressedRowsAll`). */
+export type AddressedRows =
+  | { readonly kind: 'complete'; readonly rows: readonly AddressedRow[] }
+  | DbLocateFailure
+
+/**
+ * Every row of every lab database (`scanGrantRowsOf`). `linkCatalog` types the cells of the home database's tables alone:
+ * a row of another database keeps every cell open, since a key there may be a copy of one here.
+ */
+export type GrantScan =
+  | (Extract<DbRowRead, { readonly kind: 'complete' }> & {
+      readonly linkCatalog: DbLinkCatalogFact
+    })
   | DbLocateFailure
 
 /** The keys of one table's rows a persona's live anchors reach through declared FKs (`locateOwnedRowKeys`). */
@@ -148,10 +180,60 @@ export type OwnedRowKeys =
   | { readonly kind: 'complete'; readonly pks: readonly string[] }
   | DbLocateFailure
 
-/** One whole-scope read of every lab database holding a table, by plant index (`complete`: every one read whole). */
+/**
+ * One whole-scope read of every lab database holding a table, by plant index (`complete`: every keyed table read whole).
+ * `keylessByPlant`: every row of that database's tables declaring no primary key, identical rows each on their own, from
+ * the same transaction as its `byPlant` read; a database whose keyless tables could not be read has no entry.
+ * `uniqueColumnsByPlant`: by table, the columns that database's catalog declares unique on their own (primary keys aside).
+ */
 export type DbScopeRead =
-  | { readonly kind: 'complete'; readonly byPlant: ReadonlyMap<number, DbSnapshotReadOutcome> }
+  | {
+      readonly kind: 'complete'
+      readonly byPlant: ReadonlyMap<number, DbSnapshotReadOutcome>
+      readonly keylessByPlant: ReadonlyMap<number, readonly DbRowObservation[]>
+      readonly uniqueColumnsByPlant: ReadonlyMap<number, ReadonlyMap<string, readonly string[]>>
+    }
   | DbLocateFailure
+
+/** One lab database as of one {@link DbScopeRows}. */
+export interface DbScopeRowsOfPlant {
+  readonly plantIndex: number
+  /** Every row once, in any order and each time the same ones. Identical rows of a table without a primary key each on their own. */
+  readonly rows: () => AsyncIterable<DbRowObservation> | Iterable<DbRowObservation>
+  /** Whether a row of `table` is named by a declared key, and so is there once. */
+  readonly isKeyed: (table: string) => boolean
+  /** Whether a table is missing in `rows`. */
+  readonly hasUnread: boolean
+  readonly uniqueColumns: ReadonlyMap<string, readonly string[]>
+}
+
+/**
+ * The rows of a {@link DbScopeRead}, handed over one by one as often as somebody asks: for a reader that compares two states
+ * and keeps what changed. They can be read for as long as the fork they are of lives.
+ */
+export type DbScopeRows =
+  | { readonly kind: 'complete'; readonly plants: readonly DbScopeRowsOfPlant[] }
+  | DbLocateFailure
+
+/** `read` as its rows one by one. */
+export function scopeRowsOf(read: DbScopeRead): DbScopeRows {
+  if (read.kind !== 'complete') return read
+  const plants: DbScopeRowsOfPlant[] = []
+  for (const [plantIndex, { capture }] of read.byPlant) {
+    if (capture.kind !== 'complete') return capture
+    const keyless = read.keylessByPlant.get(plantIndex)
+    const unkeyed = new Set(capture.omittedTables.map(({ table }) => table))
+    plants.push({
+      ...{ plantIndex, rows: () => [...capture.rows, ...(keyless ?? [])] },
+      isKeyed: table => !unkeyed.has(table),
+      hasUnread: !capture.omittedTables.every(
+        ({ reason }) => reason === 'no_primary_key' && keyless !== undefined,
+      ),
+      uniqueColumns: read.uniqueColumnsByPlant.get(plantIndex) ?? new Map(),
+    })
+  }
+  return { kind: 'complete', plants }
+}
 
 /**
  * The run's lab DB row snapshot reader as the prove host consumes it (`ProveDbSnapshotPort`). `bound`: `capture` and
@@ -171,27 +253,27 @@ export type DbSnapshotPort =
         signal: AbortSignal,
         cells: CanaryCellPolicy,
       ) => Promise<readonly CanaryLocation[]>
-      /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeSnapshot` each). */
+      /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeWithKeyless` each). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbScopeRead>
+      /** What {@link captureScope} reads, for a reader that keeps only what it looks for. */
+      readonly streamScope: (signal: AbortSignal) => Promise<DbScopeRows>
       /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
       /** Ends the port's read sessions in scope, settling once their clients are gone: before its DBs are reset or removed. */
       readonly drainSessions: (scope: DrainScope) => Promise<void>
-      /** D3: the ONE row keyed by any of `pks`, over every table of every lab database (key-scoped, no row ceiling). */
+      /** Every row a key column of which holds any of `pks`, over every lab database (key-scoped, no row ceiling). */
       readonly locateAddressedRows: (
         pks: readonly string[],
         signal: AbortSignal,
-      ) => Promise<AddressedRowLocation>
+      ) => Promise<AddressedRows>
       /** D3: every row of every lab database, host-side only: never sealed whole, so no row ceiling applies. */
-      readonly scanGrantRows: (plantIndex: number, signal: AbortSignal) => Promise<DbRowRead>
+      readonly scanGrantRows: (plantIndex: number, signal: AbortSignal) => Promise<GrantScan>
       /** The rows of `table` the persona `owner` may live-own: candidates only, each re-proved by a `capture`. */
       readonly locateOwnedRows: (
         at: { readonly table: string; readonly owner: string; readonly plant: DbPlantChoice },
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<OwnedRowKeys>
-      /** Settles the run's catalog discovery under the caller's own signal, before any per-read bound starts. */
-      readonly discover: (signal: AbortSignal) => Promise<DbDiscovery>
       /**
        * `capture` on the ONE database a locate named (`plantIndex`). A target whose table only another verified database
        * holds is a row of that database, so it is not read here; a table no database holds still refuses.
@@ -202,18 +284,6 @@ export type DbSnapshotPort =
         ownership: DbReadContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
-      /** DB-BINDING S2: the owner-create span's pre-create read of every lab database (`captureCreatePreSnapshot`). */
-      readonly captureCreatePre: (
-        canary: DbCanary,
-        ownership: DbSnapshotOwnershipContext,
-        signal: AbortSignal,
-      ) => Promise<DbCreatePreRead>
-      /** DB-BINDING S2: the owner-create span's post-create read of the lab databases (`captureCreatePostSnapshot`). */
-      readonly captureCreatePost: (
-        canary: DbCreatePostCanary,
-        ownership: DbSnapshotOwnershipContext,
-        signal: AbortSignal,
-      ) => Promise<DbCreatePostRead>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -234,26 +304,7 @@ function catalogDigestOf(graph: DbSchemaGraph, tables: readonly string[]): strin
   return sha256(JSON.stringify(slice))
 }
 
-/**
- * The declared FK edges `tables` reach upward, sorted and distinct: single-column FKs naming the single primary key of
- * a table of the graph. A composite FK is never flattened into one (its other components would go unsigned).
- */
-function catalogFkEdgesOf(graph: DbSchemaGraph, tables: readonly string[]): DbFkEdge[] {
-  const edges = new Map<string, DbFkEdge>()
-  const reached = new Set(tables)
-  // A `Set` iterates the members added while it is walked: one pass is the whole upward closure (cycles included).
-  for (const table of reached) {
-    const schema = graph.tables.get(table)
-    if (schema === undefined) continue
-    for (const fk of walkableFksOf(graph, schema)) {
-      if (fk.columns.length !== 1) continue
-      const edge = { table, column: fk.key.column, refTable: fk.refTable }
-      edges.set(JSON.stringify([edge.table, edge.column, edge.refTable]), edge)
-      reached.add(fk.refTable)
-    }
-  }
-  return [...edges.entries()].sort(([a], [b]) => byText(a, b)).map(([, e]) => e)
-}
+const EVERY_ROW: ReadFocus = { kind: 'every_row' }
 
 type Read =
   | { readonly kind: 'located'; readonly rows: readonly Located[] }
@@ -358,15 +409,16 @@ export async function captureDbRowSnapshot(
     catalogDigest: string,
     capture: DbRowRead,
     ownershipDigest = '',
-    ownerProofs: ReadonlyMap<string, LiveOwnershipProof> = none,
-    unresolvedParties: readonly string[] = [],
   ): DbSnapshotReadOutcome => ({
     catalogDigest,
     tables,
     ownershipDigest,
+    linkCatalog: null,
+    softLinksBorn: 0,
+    upkeep: [],
     capture,
-    ownerProofs,
-    unresolvedParties,
+    ownerProofs: none,
+    unresolvedParties: [],
   })
   // The owner plane, the target rows and their grant frontier are several statements: one transaction, one instant.
   const readKeyed = async (view: DbPlant): Promise<DbSnapshotReadOutcome> => {
@@ -389,16 +441,30 @@ export async function captureDbRowSnapshot(
       const read = await readTargets(view, graph, keyed, signal)
       if (read.kind === 'failed') return outcome(catalogDigest, read.capture, digest)
       const located = read.rows
-      const c = await classifyLocated(view, located, resolution, signal)
+      const focus = 'judged' in ownershipContext ? ownershipContext.judged : EVERY_ROW
+      const c = await classifyLocated(view, located, resolution, signal, focus)
+      if (c.kind !== 'classified')
+        return outcome(catalogDigest, { kind: 'refused', reason: `${c.kind}:${c.table}` }, digest)
+      // The transaction's last statement: a mismatched FK fails SQLite's check, which ends the client and the
+      // transaction with it, so no row read may be queued beside or behind it.
+      const integrity = await linkIntegrityOf(view, graph, signal)
       const rows = observationsOf(graph, located, c.custody)
+      const catalog = projectLinkCatalog(graph, [...rows, ...c.links], integrity)
       const complete = {
         kind: 'complete',
         rows,
         links: c.links,
         omittedTables: c.omitted,
-        fkEdges: catalogFkEdgesOf(graph, tables),
+        fkEdges: upwardFkEdgesOf(catalog, tables),
       } as const
-      return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
+      return {
+        ...outcome(catalogDigest, complete, digest),
+        linkCatalog: catalog,
+        softLinksBorn: c.softLinksBorn,
+        upkeep: c.upkeep,
+        ownerProofs: c.ownerProofs,
+        unresolvedParties: resolution.unresolvedParties,
+      }
     } catch (err) {
       if (signal.aborted)
         return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)
@@ -418,16 +484,22 @@ export async function captureDbRowSnapshot(
 }
 
 /**
+ * How a table declaring no primary key reads its identical rows: as one observation (`deduplicate`), or each on its own
+ * under the same key (`multiset`), for a reader that must see a second copy appear.
+ */
+type KeylessRowMode = 'deduplicate' | 'multiset'
+
+/**
  * Every row of `tables` in one snapshot, each cell typed by the engine catalog's `DbValueClass` (never a column name),
  * keyed by `readRowKey` and sorted by `(table, pk)`. A table declaring no primary key is keyed by its whole cell tuple:
- * its identical rows are one observation (a copy carries no cell the first does not). A null or repeated declared key is
- * refused. Row custody is not classified (no persona plane is read): every row is `owner_identity_unresolved`.
+ * its identical rows follow `mode` ({@link KeylessRowMode}). A null or repeated declared key is refused. Row custody is not classified (no persona plane is read): every row is `owner_identity_unresolved`.
  * Never throws (a `refused` read naming the error; an aborted read is `truncated`).
  */
 export async function readTableRows(
   plant: DbPlant,
   graph: DbSchemaGraph,
   tables: readonly string[],
+  mode: KeylessRowMode,
   signal: AbortSignal,
 ): Promise<DbRowRead> {
   const unreadable = unreadableTablesOf(graph)
@@ -461,8 +533,8 @@ export async function readTableRows(
       i > 0 && r.table === rows[i - 1]!.table && r.pk === rows[i - 1]!.pk
     if (rows.some((r, i) => repeats(r, i) && graph.tables.get(r.table)!.primaryKey.length !== 0))
       return { kind: 'refused', reason: 'key_not_unique' }
-    const distinct = rows.filter((r, i) => !repeats(r, i))
-    return { kind: 'complete', rows: distinct, links: [], omittedTables: [], fkEdges: [] }
+    const kept = mode === 'multiset' ? rows : rows.filter((r, i) => !repeats(r, i))
+    return { kind: 'complete', rows: kept, links: [], omittedTables: [], fkEdges: [] }
   } catch (err) {
     if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
     return { kind: 'refused', reason: `read_failed: ${errText(err)}` }
@@ -486,74 +558,52 @@ export async function captureDbScopeSnapshot(
   const omittedTables = all
     .filter(t => !keyedTable(t))
     .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' }))
-  const read = await readTableRows(plant, graph, tables, signal)
+  const read = await readTableRows(plant, graph, tables, 'deduplicate', signal)
+  const catalog =
+    read.kind === 'complete' ? projectLinkCatalog(graph, read.rows, { kind: 'unread' }) : null
   return {
     catalogDigest: catalogDigestOf(graph, tables),
     tables,
     ownershipDigest: '',
-    capture: read.kind === 'complete' ? { ...read, omittedTables } : read,
+    linkCatalog: catalog,
+    softLinksBorn: 0,
+    upkeep: [],
+    capture:
+      read.kind === 'complete' && catalog !== null
+        ? { ...read, omittedTables, fkEdges: upwardFkEdgesOf(catalog, tables) }
+        : read,
     ownerProofs: new Map(),
     unresolvedParties: [],
   }
 }
 
+/** {@link captureDbScopeSnapshot}, beside every keyless row of the same transaction (or why those were not read). */
+type DbScopeWithKeyless =
+  | { readonly kind: 'read'; readonly keyed: DbSnapshotReadOutcome; readonly keyless: DbRowRead }
+  | DbLocateFailure
+
 /**
- * DB-BINDING S2: every single-key table's primary keys (`table` -> keys), host-side only: the owner-create span diffs
- * two of them to name the rows a create inserted (never serialized into a sealed fact). `refused`: a read error or a
- * null / repeated key; `truncated`: an aborted or short read. Keys only, so no row ceiling applies (no cell is held).
+ * The whole-scope read plus every row of the tables it names `no_primary_key`, identical rows kept apart, all inside ONE
+ * snapshot transaction (a view's own `readSnapshot` rides the transaction it views). The keyless rows are a second
+ * answer: failing to read them never changes the keyed one. Never throws.
  */
-export type DbKeyScan =
-  | { readonly kind: 'complete'; readonly keys: ReadonlyMap<string, ReadonlySet<string>> }
-  | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'truncated'; readonly cause: 'read_aborted' | 'count_mismatch' }
-
-/** A row-free span read: why it named no key. */
-export type DbKeyScanFailure = Exclude<DbKeyScan, { readonly kind: 'complete' }>
-
-/** Whether the run's lab databases are discovered and introspected (kept for the run once `ready`), or why not. */
-export type DbDiscovery = { readonly kind: 'ready' } | DbKeyScanFailure
-
-/** One lab database before the create: its live owner plane and every single-key table's keys (host-side only). */
-export interface PrePlantRead {
-  readonly ownershipDigest: string
-  readonly partyIdentityRows: readonly DbRowObservation[]
-  readonly unresolvedParties: readonly string[]
-  readonly keys: ReadonlyMap<string, ReadonlySet<string>>
+export async function captureDbScopeWithKeyless(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  signal: AbortSignal,
+): Promise<DbScopeWithKeyless> {
+  const keylessTables = [...graph.tables]
+    .flatMap(([name, t]) => (t.primaryKey.length === 0 ? [name] : []))
+    .sort(byText)
+  try {
+    return await plant.readSnapshot(signal, async (view): Promise<DbScopeWithKeyless> => {
+      const keyed = await captureDbScopeSnapshot(view, graph, signal)
+      if (keyed.capture.kind !== 'complete') return keyed.capture
+      const keyless = await readTableRows(view, graph, keylessTables, 'multiset', signal)
+      return { kind: 'read', keyed, keyless }
+    })
+  } catch (err) {
+    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
+    return { kind: 'refused', reason: `read_failed: ${errText(err)}` }
+  }
 }
-
-/**
- * DB-BINDING S2: the owner-create span's pre-create read, taken right before the owner's create reaches the wire: the
- * proof that the create's canary sits in NO row of ANY lab database holding a table (`row_absent`), and each such
- * database's own pre read by plant index (the create's database is unknown until it lands): the live owner plane
- * (`ownershipDigest`, the party identity rows the post-create read's frontier must hold unmoved, and the unresolved
- * parties) and every single-key table's keys. A database whose own read failed is `dropped` (a create landing there has
- * no pre read, so it voids the span); `complete` holds at least one. Never a whole-DB row capture: the sealed
- * `sCreatePre` is keyed on the rows the create inserted, named only after the create lands. Never throws.
- */
-export type DbCreatePreRead =
-  | {
-      readonly kind: 'complete'
-      readonly byPlant: ReadonlyMap<number, PrePlantRead>
-      readonly dropped: readonly DbKeyScanFailure[]
-    }
-  | DbKeyScanFailure
-
-/**
- * DB-BINDING S2: the owner-create span's post-create read, taken the moment the owner's create lands: where the create's
- * canary sits across the SAME lab databases as its pre read (`any_in_one_row`: one fresh row may hold it in several
- * cells; rows in two databases are ambiguous) and, read in the same transaction of that row's database (`plantIndex`),
- * its table's keys and the row's key in every other single-key table (`scanCreatedRowKeys`, host-side only). Never throws.
- */
-export type DbCreatePostRead =
-  | {
-      readonly kind: 'complete'
-      readonly plantIndex: number
-      readonly location: Extract<CanaryLocation, { readonly kind: 'row' }>
-      readonly keys: ReadonlyMap<string, ReadonlySet<string>>
-    }
-  /** The canary sits in no ONE row: no key read rides (a database naming no row of its own scans none). */
-  | {
-      readonly kind: 'unlocated'
-      readonly location: Exclude<CanaryLocation, { readonly kind: 'row' }>
-    }
-  | DbKeyScanFailure

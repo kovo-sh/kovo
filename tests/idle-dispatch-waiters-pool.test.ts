@@ -1,5 +1,6 @@
 /**
- * Waiting post-job placements ask the pool one at a time (real waiter processes, a stub scheduler on disk):
+ * Waiting post-job placements ask the pool one at a time (real waiter processes, a stub scheduler on disk; the 20 idle
+ * ones go by a clock that the test moves):
  *  - 20 idle waiters run no pick; a release runs exactly ONE, whose refusal answers all of them;
  *  - a freed slot goes to the critical, then oldest waiter, and a SIGKILLed head is passed over;
  *  - a release journaled while a pick runs is probed again, never lost.
@@ -15,6 +16,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,6 +24,7 @@ import { join } from 'node:path'
 import { after, describe, it, type TestContext } from 'node:test'
 import { onReleaseOrAfter, poolReleaseMark, recheckMs } from '../scripts/lib/pool-release-wait.mts'
 import { POST_JOB_KIND } from '../scripts/lib/post-job-placement.mts'
+import { RELEASE_CHECK_MS } from '../scripts/lib/post-job-release-wake.mts'
 import { startForTest } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
@@ -40,17 +43,18 @@ async function until(what: string, ms: number, ok: () => boolean): Promise<numbe
 const RELEASE = `${JSON.stringify({ v: 1, ts: 1, type: 'release', node: 'kovo-worker-1' })}\n`
 
 /**
- * The stub scheduler: every `pick` is logged as `<waiter>`, takes `slow` seconds when that file exists, and takes the
- * one free slot (the `slot` file; `mv` is the atomic claim) or answers `pool_saturated`.
+ * The stub scheduler: every `pick` is logged as `<waiter>`, lasts while the file `slow` exists, and takes the free slot (the
+ * `slot` file; `mv` is the atomic claim), or answers `pool_saturated`.
  */
 const STUB = `#!/bin/sh
 cd "$1" || exit 1
 [ "$3" = pick ] || { echo '{}'; exit 0; }
-won=no
-mv slot "taken.$2" 2>/dev/null && won=yes
-echo "$2" >> picks.log
-[ -e slow ] && sleep "$(cat slow)"
-if [ $won = yes ]; then echo '{"action":"place","node":"kovo-worker-1","leaseId":"L1"}'
+who=$2
+won=
+mv slot "taken.$who" 2>/dev/null && won=kovo-worker-1
+echo "$who" >> picks.log
+while [ -e slow ]; do sleep 0.02; done
+if [ -n "$won" ]; then echo '{"action":"place","node":"'"$won"'","leaseId":"L1"}'
 else echo '{"action":"wait","reason":"pool_saturated"}'; fi
 `
 
@@ -63,29 +67,45 @@ function pool(t: TestContext, name: string) {
   const events = join(dir, 'state', 'pool-events.jsonl')
   writeFileSync(events, '')
   writeFileSync(join(dir, 'picks.log'), '')
-  const nodes = { nodes: [{ name: 'local', disabled: true }, 'kovo-worker-1'] }
+  const nodes = { nodes: [{ name: 'local', disabled: true }, 'kovo-worker-1', 'kovo-worker-2'] }
   writeFileSync(join(dir, 'state', 'compute-pool.json'), JSON.stringify(nodes))
   const waiter = join(dir, 'waiter.mts')
   writeFileSync(
     waiter,
     `import { spawnSync } from 'node:child_process'
-const [stub, dir, name] = process.argv.slice(2)
-const { withPostJobPlacement } = await import(${JSON.stringify(join(LIB, 'post-job-placement.mts'))})
+import { appendFileSync, readFileSync } from 'node:fs'
+const [stub, dir, name, clockFile] = process.argv.slice(2)
+const { wallClock, withPostJobPlacement } = await import(${JSON.stringify(join(LIB, 'post-job-placement.mts'))})
 const repoRoot = ${JSON.stringify(REPO_ROOT)}
-const run = (_cmd, args) => spawnSync(stub, [dir, name, args[1]], { encoding: 'utf8' })
+const run = (cmd, args) => {
+  if (cmd === 'git') return { status: 0, stdout: '0'.repeat(40), stderr: '' }
+  return spawnSync(stub, [dir, name, args[1]], { encoding: 'utf8' })
+}
 const job = { stream: name, branch: 'agents/x', localWorktree: repoRoot }
 const say = line => process.stdout.write(line + '\\n')
-withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', { repoRoot, env: process.env, say, spawnSync: run }, p => say('RAN ' + p.where))
+const byHand = {
+  ...wallClock,
+  now: () => Number(readFileSync(clockFile, 'utf8')),
+  sleep: () => (appendFileSync(clockFile + '.' + name, '.'), wallClock.sleep(20)),
+}
+const clock = clockFile ? byHand : wallClock
+const deps = { repoRoot, env: process.env, say, spawnSync: run, clock }
+withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', deps, p => say('RAN ' + p.where))
 `,
   )
-  const start = (who: string, lane = 'normal') => {
+  const start = (who: string, lane = 'normal', clock: readonly string[] = []) => {
     const env = {
       HOME: dir,
+      // Bytecode only: every waiter otherwise compiles the same modules from source, most of this file's CPU.
+      NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || join(root, 'compile-cache'),
       PATH: process.env.PATH,
       KOVO_STATE_DIR: join(dir, 'state'),
       KOVO_JOB_PRIORITY: lane,
     }
-    const run = startForTest(t, process.execPath, [waiter, stub, dir, who], { cwd: dir, env })
+    const run = startForTest(t, process.execPath, [waiter, stub, dir, who, ...clock], {
+      cwd: dir,
+      env,
+    })
     return {
       ...run,
       who,
@@ -117,18 +137,29 @@ withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', { repoRoot, env: proces
 describe('idle post-job placements', () => {
   it('20 waiters: no pick while idle, exactly one per release, and all of them get its answer', async t => {
     const p = pool(t, 'idle')
-    const waiters = Array.from({ length: 20 }, (_, i) => p.start(`w${i}`))
+    const clock = join(p.dir, 'clock')
+    writeFileSync(clock, '0')
+    const waiters = Array.from({ length: 20 }, (_, i) => p.start(`w${i}`, 'normal', [clock]))
     await until('20 waiting', 60_000, () => waiters.every(w => w.waiting()))
-    await sleep(500)
+    const looks = (who: string) => statSync(`${clock}.${who}`, { throwIfNoEntry: false })?.size ?? 0
+    /** Every waiter has looked at the journal twice from now on, so at least once with all that happened before. */
+    const allLookedAgain = async () => {
+      const before = waiters.map(w => looks(w.who))
+      await until('every waiter looks', 60_000, () =>
+        waiters.every((w, i) => looks(w.who) >= before[i]! + 2),
+      )
+    }
+    await allLookedAgain()
     const picked = p.picks().length
     const answered = waiters.map(w => w.answers())
-    await sleep(2_000)
+    writeFileSync(clock, '2000')
+    await allLookedAgain()
     assert.equal(p.picks().length, picked, 'idle: no pick')
     p.release()
     await until('every waiter has the answer', 5_000, () =>
       waiters.every((w, i) => w.answers() > answered[i]!),
     )
-    await sleep(500)
+    await allLookedAgain()
     assert.equal(p.picks().length, picked + 1, 'one release, one probe')
   })
 
@@ -157,12 +188,13 @@ describe('idle post-job placements', () => {
   it('a release that lands during a pick is probed again', async t => {
     const p = pool(t, 'during')
     const [first, second] = await p.waitingInOrder(['first', 'normal'], ['second', 'normal'])
-    writeFileSync(join(p.dir, 'slow'), '1')
+    writeFileSync(join(p.dir, 'slow'), '')
     const before = p.picks().length
     p.release()
     await until('the pick started', 5_000, () => p.picks().length > before)
     p.freeSlot() // the running pick has already looked: only the next one can take it
     p.release()
+    rmSync(join(p.dir, 'slow'))
     await until('placed', 6_000, first!.placed)
     assert.ok(!second!.placed())
   })
@@ -174,18 +206,20 @@ describe('run-batch release wait', () => {
     writeFileSync(path, '')
     return { path, mark: poolReleaseMark({ KOVO_POOL_EVENTS_PATH: path }) }
   }
-  it('fires once on a release since the mark, else on its timed re-check; a cancelled one never', async () => {
+  it('fires once on a release since the mark, else on its timed re-check; a cancelled one never', t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
     const { path, mark } = at('batch.jsonl')
     const woke: string[] = []
     onReleaseOrAfter(mark, 60_000, () => woke.push('release'))
     const cancel = onReleaseOrAfter(mark, 60_000, () => woke.push('cancelled'))
     onReleaseOrAfter(mark, 50, () => woke.push('timed'))
     cancel()
-    await until('timed', 2_000, () => woke.includes('timed'))
+    t.mock.timers.tick(50)
     assert.deepEqual(woke, ['timed'])
     appendFileSync(path, RELEASE + RELEASE)
-    await until('release', 2_000, () => woke.includes('release'))
-    await sleep(600)
+    t.mock.timers.tick(RELEASE_CHECK_MS)
+    assert.deepEqual(woke, ['timed', 'release'])
+    t.mock.timers.tick(60_000)
     assert.deepEqual(woke, ['timed', 'release'])
   })
   it('only a wait that a release ends slows its re-check down', () => {
@@ -221,7 +255,7 @@ describe('merge lock poll', () => {
       let polls = 0
       const sleepFn = async () => {
         polls++
-        await sleep(10)
+        await sleep(0)
       }
       const waiter = withMergeLock(lock, () => 'mine', { pollMs: 10, sleep: sleepFn })
       await until('20 polls', 5_000, () => polls >= 20)

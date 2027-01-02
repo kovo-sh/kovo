@@ -2,15 +2,18 @@
 // The wire catalog keeps one exemplar per (persona, op) for 500+-op monorepos (0 evictions) up to a 2,048 ceiling;
 // the stored-exchange backfill fans out past the store's page clamp.
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import test from 'node:test'
 import {
   resolveWireCatalogExemplarBudget,
   STORED_EXCHANGE_BACKFILL_BUDGET,
   WIRE_CATALOG_EXEMPLAR_BUDGET,
 } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
-import { hydrateWireCatalogFromStoredExchanges } from '../src/server/engine/run-world-state.ts'
+import {
+  hydrateWireCatalogFromStoredExchanges,
+  type WorldStateStore,
+} from '../src/server/engine/run-world-state.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const LOCAL = 'http://127.0.0.1:4791'
 
@@ -85,56 +88,42 @@ test('wire catalog retains 2,048 exemplars at its hard ceiling and reports the f
   )
 })
 
-test('stored-exchange backfill requests the 600-row budget and fans out per origin past the store page clamp', () => {
+test('stored-exchange backfill requests the 600-row budget and fans out per origin past the store page clamp', t => {
   const origins = [LOCAL, 'http://127.0.0.1:4792']
-  const rows = origins.flatMap((origin, o) =>
-    Array.from({ length: 150 }, (_, i) => ({
-      id: `row-${o}-${i}`,
-      origin,
-      method: 'GET',
-      pathAndQuery: `/api/${tag(o * 1000 + i)}`,
-      personaHandle: 'org-a:owner',
-      status: 200,
-      mediaType: 'application/json',
-      reqHeaders: {},
-      respHeaders: {},
-      bodyPreview: '{}',
-      bodyArtifactId: 'blob-obj',
-      bodySha256: createHash('sha256').update('{}').digest('hex'),
-      createdAt: i * 2 + o,
-    })),
-  )
+  const { store, addRun, events } = realRunStore(close => t.after(close))
+  addRun('r1')
+  const run = store.run('r1')
+  const { id: assignmentId } = store.makeWorker(run, 'investigation', undefined, 'Test', 'Test')
+  for (let i = 0; i < 150; i += 1)
+    for (const [o, origin] of origins.entries())
+      store.recordExchange({
+        ...{ runId: run.id, assignmentId, scopeRevision: run.scopeRevision },
+        ...{ origin, finalOrigin: origin, redirectOrigins: [], method: 'GET' },
+        ...{ pathAndQuery: `/api/${tag(o * 1000 + i)}`, personaHandle: 'org-a:owner', status: 200 },
+        ...{ mediaType: 'application/json', reqHeaders: {}, respHeaders: {} },
+        ...{ body: '{}', extent: 'whole', durationMs: 1 },
+      })
   const limits: number[] = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
-    searchExchanges: (_run: string, _q: string, opts: { limit?: number; origin?: string } = {}) => {
-      limits.push(opts.limit ?? 0)
-      const page = Math.min(opts.limit ?? 30, STORED_EXCHANGE_BACKFILL_BUDGET.storePageRows)
-      return rows
-        .filter(r => !opts.origin || r.origin === opts.origin)
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, page)
+  const searchExchanges = store.searchExchanges.bind(store)
+  const storage: WorldStateStore = {
+    searchExchanges: (runId, query, opts) => {
+      limits.push(opts?.limit ?? 0)
+      return searchExchanges(runId, query, opts)
     },
-    readBlobBytes: () => Buffer.from('{}'),
-    event: (
-      _run: string | null,
-      kind: string,
-      _m: string,
-      detail: Record<string, unknown> = {},
-    ) => {
-      events.push({ kind, detail })
-    },
-  } as never
+    readBlobBytes: store.readBlobBytes.bind(store),
+    event: store.event.bind(store),
+  }
   const catalog = new WireTemplateCatalog()
   const recorded = hydrateWireCatalogFromStoredExchanges(catalog, storage, 'r1', origins, [])
   assert.deepEqual(limits, [600, 600, 600], 'run-wide page, then one page per approved origin')
   assert.ok(recorded > STORED_EXCHANGE_BACKFILL_BUDGET.storePageRows, `recorded=${recorded}`)
   assert.equal(recorded, 200)
+  const reported = events().filter(({ kind }) => kind.startsWith('v9.'))
   assert.deepEqual(
-    events.map(e => e.kind),
+    reported.map(e => e.kind),
     ['v9.worldstate.backfill_truncated', 'v9.worldstate.sealed_blob_hydrated'],
   )
-  assert.deepEqual(events[0]!.detail, {
+  assert.deepEqual(reported[0]!.detail, {
     rows: 200,
     maxRows: 600,
     storePageRows: 100,

@@ -1,12 +1,13 @@
 {
   "id": "r305-dj-rg-s1-guest-jar-deferred-login-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-run-wide-unattributed-grant",
-  "description": "DESIGN-JAM-REDIRECT-GRANT S1 paired TP (R3-05). An anonymous GET of the non-action role page `/acme/manager/roles/editor/` riding ONLY a broker-stamped guest jar (sealed `wireAuthCustody`: `unbound` binding, every cookie atom in `guestAtomHmacs`) is bounced to a deferred login challenge echoing its own path (`/acme/login/?next=<self>`) minting no session: the server asked the anonymous client to log in, it committed nothing, so the hop seats nobody and the tenant-B read of the tenant-A loan confirms. 1-change twin: r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp (action-verb path bouncing to its ancestor).",
+  "description": "DESIGN-JAM-REDIRECT-GRANT S1 paired TP (R3-05). An anonymous GET of the non-action role page `/acme/manager/roles/editor/` riding ONLY a broker-stamped guest jar (sealed `wireAuthCustody`: `unbound` binding, every cookie atom in `guestAtomHmacs`) is bounced to a deferred login challenge echoing its own path (`/acme/login/?next=<self>`) minting no session: the server asked the anonymous client to log in, it committed nothing, so the hop seats nobody and the tenant-B read of the tenant-A loan confirms. 1-change twin: r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp (action-verb path bouncing to its ancestor). Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-grant-seat-bounce.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

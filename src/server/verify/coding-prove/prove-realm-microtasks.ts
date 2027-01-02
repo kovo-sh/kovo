@@ -312,6 +312,8 @@ export const REALM_PROMISE = new Script('Promise', { filename: 'kovo-realm-promi
 interface RealmPump {
   readonly clock: ProveRoundClock
   scheduled: boolean
+  /** The realm's checkpoint is running: a job it enqueues runs in this same drain (or is dropped by its termination). */
+  draining: boolean
 }
 
 const pumps = new WeakMap<Context, RealmPump>()
@@ -328,7 +330,7 @@ export function openProveRealm(clock: ProveRoundClock): {
   readonly drain: () => void
 } {
   const realm = createContext(Object.create(null) as object, PROVE_SANDBOX_CONTEXT_OPTIONS)
-  pumps.set(realm, { clock, scheduled: false })
+  pumps.set(realm, { clock, scheduled: false, draining: false })
   return { realm, drain: () => scheduleRealmDrain(realm) }
 }
 
@@ -364,12 +366,14 @@ export function callInRealm(
 /**
  * Drain `realm`'s own microtask queue on the next macrotask turn (coalesced, so no host<->realm promise ping-pong can
  * starve the host's timers). Call it whenever host code settles a realm promise or enters realm code. A realm not
- * opened by {@link openProveRealm} runs its microtasks on the host queue: there is nothing to drain.
+ * opened by {@link openProveRealm} runs its microtasks on the host queue: there is nothing to drain. A call from inside
+ * a running drain schedules nothing: that checkpoint runs until the queue is empty. Host code that subscribes to a realm
+ * promise later (on the host queue, after the drain) must therefore schedule its own drain, as {@link settleFromRealm} does.
  */
 export function scheduleRealmDrain(realm: Context): void {
   const pump = pumps.get(realm)
-  if (pump === undefined || pump.scheduled) return
-  // Often called from a realm job (membrane settlement) inside a drain: the macrotask is armed from the host queue.
+  if (pump === undefined || pump.scheduled || pump.draining) return
+  // May be called from realm-entered host code (a script's synchronous part): the macrotask is armed from the host queue.
   runOnHostQueue(() => setImmediate(() => drainRealm(realm, pump)))
   pump.scheduled = true
 }
@@ -389,7 +393,13 @@ function drainRealm(realm: Context, pump: RealmPump): void {
   pump.scheduled = false
   const timeout = pump.clock.drainTimeoutMs()
   try {
-    DRAIN.runInContext(realm, timeout === undefined ? {} : { timeout })
+    pump.draining = true
+    try {
+      DRAIN.runInContext(realm, timeout === undefined ? {} : { timeout })
+    } finally {
+      // Reset before the expiry below: its host callbacks may schedule the next phase's drain.
+      pump.draining = false
+    }
   } catch (err) {
     // An empty script can only fail by watchdog termination; anything else is a host bug and is rethrown.
     if ((err as { code?: unknown } | null)?.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err

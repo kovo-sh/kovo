@@ -1,11 +1,12 @@
 /**
- * Shared request-broker types, constants, error classes, and pure helpers (route scope, exchange secret
- * matching, wire credential provenance).
+ * Shared request-broker request, exchange and header types plus constants. Re-exports the secret matching
+ * (`broker-secret-matches.ts`), error classes (`broker-errors.ts`), route scopes (`broker-route-scope.ts`) and health
+ * records (`broker-health-types.ts`) split out of this file; none of those modules imports it.
  * Split out of `broker.ts` (behavior-preserving); `broker.ts` re-exports every public symbol here.
  */
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
@@ -19,7 +20,10 @@ import type {
   ForkHopSession,
   RuntimeForkDial,
   RuntimeHostCookieSlotSwap,
+  RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
+  RuntimeForgedSession,
+  RuntimeMadeUpTwinSource,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
@@ -27,28 +31,13 @@ import type {
   WireCredentialSource,
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
-import {
-  isSafeMetadataPath,
-  type NamedSecret,
-  scanSecretHeaders,
-  scanSecrets,
-  type SecretMatch,
-  sha256Prefix,
-} from '../../redact.ts'
+import type { NamedSecret, SecretMatch } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
-  BROKER_SECRET_BODY_KV_SCAN_MAX_CHARS,
-  BROKER_SECRET_HEADER_VALUE_SCAN_MAX_CHARS,
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
-import {
-  type AggregateBucketKind,
-  type TargetClass,
-  type TargetLoadStatusClass,
-} from '../../target-load-policy.ts'
-import type { ScopeHook } from '../../core/scope/policy.ts'
-import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
+import { type TargetLoadStatusClass } from '../../target-load-policy.ts'
 import type {
   AdmissionDecision,
   AdmissionReasonCode,
@@ -56,15 +45,14 @@ import type {
 } from './request-admission.ts'
 import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { SseCaptureSummary } from '../egress/gateway-sse.ts'
+import type { LoadSource } from './broker-fork-admission.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
-import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
-import type { BrokerRejection } from '../../core/fx/index.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import type { HostOmitCredentialAtom } from './broker-omit-atom.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -120,6 +108,9 @@ export interface BrowserRequestInitiator {
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
 export type HostCookieSlotSwap = RuntimeHostCookieSlotSwap
 
+/** recall-a86a57f88a: the one persona vault credential a hop presents, by carrier and name (`broker-vault-atom.ts`). */
+export type HostOnlyVaultAtom = RuntimeHostOnlyVaultAtom
+
 /**
  * How the live egress judge (`live-egress-judge.ts`) reads one request. `roundId` scopes its refusals and its revert
  * exemption (`null`: a hop outside any round). A page's own request guard is asked, beside the judge, before a followed
@@ -133,6 +124,8 @@ export type HttpEgressAdmission =
   | {
       readonly plane: 'page_http'
       readonly roundId: string | null
+      /** `document`: the browser's own load of a page or frame, which carries no persona header but `Cookie`. */
+      readonly load: 'document' | 'subresource'
       readonly admitRepeatedWrite: (hop: {
         readonly method: string
         readonly url: string
@@ -151,8 +144,13 @@ export interface BrokerHttpRequest {
   bodyBase64?: string
   /** Host-minted evaluation challenges this hop carries (`RuntimeHttpRequest.execMints`); never on the caller plane. */
   readonly execMints?: readonly RuntimeHostExecMint[]
-  /** The sending round's host canary plaintexts: a binary response's secret mask never overwrites one. */
+  /**
+   * The sending round's host canary plaintexts: a binary response's secret mask never overwrites one, and a write whose
+   * body carries one is the round's own data, never a sign-out (`personaRequestOf`).
+   */
   readonly roundMints?: readonly string[]
+  /** Host-only: the vault values the host itself put in this hop (`user.secret`, `user.loginAs`); its headers may carry them. */
+  readonly hostVaultSecrets?: readonly string[]
   persona?: string
   personaHandle?: string
   /** Host-supplied persona fields. The broker stages these separately from caller fields. */
@@ -166,6 +164,29 @@ export interface BrokerHttpRequest {
    * jar cookie is sent with a host-minted stand-in value in its own slot (`bindHopCookies`); never written to the jar.
    */
   hostCookieSlotSwap?: HostCookieSlotSwap
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this persona read presents that one
+   * vault credential alone, with no other vault header, companion header, vault cookie or jar cookie. A vault without
+   * the credential denies the hop, and nothing is sent.
+   */
+  readonly hostOnlyVaultAtom?: HostOnlyVaultAtom
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this read or write is sent without
+   * these credentials and otherwise unchanged (`broker-omit-atom.ts`). It rides a `frozen_jar` session with
+   * `disableAutoReauth` and follows no redirect. A hop that lacks one of them is denied, and nothing is sent.
+   */
+  readonly hostOmitCredentialAtoms?: readonly HostOmitCredentialAtom[]
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read is sent with the
+   * credentials of that persona or signed-in jar, their values made up (`madeUpTwinExchangeOf`). It speaks for nobody.
+   */
+  readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read presents the JWS
+   * the host signed as its one credential (`forgedSessionBindingOf`). A hop that holds any other credential, or a JWS a
+   * persona vault already holds, is denied, and nothing is sent.
+   */
+  readonly hostForgedSession?: Pick<RuntimeForgedSession, 'carrier' | 'jws'>
   /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
@@ -205,6 +226,21 @@ export interface BrokerHttpRequest {
   disableAutoReauth?: boolean
   /** Rate-limit probe hop: never waits out a Retry-After and its own 429 never paces the origin (raw 429 evidence). */
   rawRateLimitProbe?: true
+  /** Host-only: the hop's session jar absorbs no `Set-Cookie` and no anti-forgery token of its response. */
+  readonly discardResponseCookies?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): the exchange carries the persona's token and no cookie, on
+   * every hop and retry (`broker-token-alone.ts`). It rides the login its scope names, and neither reads nor writes a jar.
+   * With no token to send it speaks for nobody.
+   */
+  readonly hostTokenAlone?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): Chromium sends the request from another site, as the
+   * `navigation` of a window that reads, as one that posts a form (`post_navigation`), or as a `subresource`. It carries
+   * only the cookies whose `SameSite` allows that; the answer to a window's navigation sets every cookie, the one to a
+   * subresource only those the like request would carry (`broker-token-alone.ts`).
+   */
+  readonly hostCrossSite?: 'navigation' | 'post_navigation' | 'subresource'
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string
@@ -213,16 +249,29 @@ export interface BrokerHttpRequest {
    * (never self-deadlock); omitted = a short per-hop `PASSIVE_READ` / `EXPLORE_MUTATION` lease.
    */
   leaseToken?: string
-  /** Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire). */
-  onQuiesceAdmitted?: () => void
+  /**
+   * Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire), with the
+   * persona that hop speaks for (`null`: nobody).
+   */
+  onQuiesceAdmitted?: (speaker: string | null) => void
+  /**
+   * Host-only place in a queue of concurrent requests: the first hop asks for its rate slot once `before` settles and
+   * calls `taken` when it holds one, so a paced queue reaches the wire in order. The queue's owner also calls `taken` when
+   * the request settles, whatever its outcome.
+   */
+  slotTurn?: { readonly before: Promise<void>; readonly taken: () => void }
+  /**
+   * Host-only (a page's write, `open-page-writes.ts`): aborts once nobody waits for the answer any more. Up to the wire
+   * that cancels the exchange. A request the app may have received runs to its own end (the caller's signal and
+   * `timeoutMs` still end it): its answer is recorded, nothing more is sent for it, and no quiesce lease's end retires it.
+   */
+  readonly askedBy?: AbortSignal
   runId?: string
   assignmentId?: string
   scopeRevision?: number
   followRedirects?: boolean
   /** Host-stamped egress admission, required: which plane sent the hop, in which round, and who judges its repeats. */
   readonly egress: HttpEgressAdmission
-  /** v6: explicit staging setup/cleanup hook context (scope-policy). */
-  scopeHook?: ScopeHook
   secrets?: readonly NamedSecret[]
   maxBodyBytes?: number
   /**
@@ -274,6 +323,26 @@ export {
   computeWireCredentialFingerprint,
   normalizeHeaders,
 } from './broker-wire-credential-provenance.ts'
+export { collectExchangeSecretMatches } from './broker-secret-matches.ts'
+export {
+  BrokerApprovalRequired,
+  BrokerCircuitOpen,
+  BrokerDenied,
+  brokerThrottleOf,
+  BrokerThrottled,
+  type CircuitOpenWire,
+  RedactionCapacityError,
+  toBrokerDenied,
+} from './broker-errors.ts'
+export {
+  routeCircuitKey,
+  type RouteScope,
+  routeScopeForHop,
+  routeScopeLabel,
+  routeScopeTemplate,
+  routeTemplateForPath,
+} from './broker-route-scope.ts'
+export type { OriginHealth, RouteHealth, RouteThrottleHealth } from './broker-health-types.ts'
 
 /** The broker's serialized capture state. Only an incomplete capture can carry a lossy redaction marker. */
 export type BrokerBodyCaptureState =
@@ -393,6 +462,19 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
   evidenceInvalid?: 'stale_generation'
   /**
+   * `true` only: a fork refused the persona after a write that may have ended its session, or the app refused a request
+   * from another site that left out a cookie of the login; nothing shows the persona was signed in. The answer stands, but
+   * it is session loss, never a role denial (`sessionExpiredOf`).
+   */
+  readonly sessionDoubt?: true
+  /**
+   * Lowercased persona headers a browser document load left out while it carried none of the persona's credentials
+   * (`withheldPersonaHeaders`; names only); absent = none were.
+   */
+  readonly withheldPersonaHeaders?: readonly string[]
+  /** Where the hop stands beside the persona's last unasked session end; absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
+  /**
    * C91 M2: the final hop's bounded `text/event-stream` capture (dispatched events secret-redacted, horizon, host ticks);
    * absent for other media and on exchanges no H1/H2 dispatch projected.
    */
@@ -410,14 +492,16 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
 }
 
 /** Redacted request-body projection: scrubbed BEFORE clipping to the exchange's body ceiling (`maxBodyBytes`). */
-export interface BrokerRequestBodyProjection {
+export type BrokerRequestBodyProjection = {
   /** Secret-scrubbed UTF-8 text, clipped to `min(maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)` bytes. */
   readonly text: string
   /** Byte length of the body actually written on the wire (pre-redaction). */
   readonly wireBytes: number
-  /** True when `text` was clipped at the body ceiling (truncation telemetry). */
-  readonly truncated: boolean
-}
+} & (
+  | { readonly truncated: false }
+  /** `text` lost a part of the body; `wireSha256` (hex) names the whole body written on the wire (pre-redaction). */
+  | { readonly truncated: true; readonly wireSha256: string }
+)
 
 /** Attested quiesce attribution of one exchange (persisted as `broker_exchanges` attribution columns). */
 export interface OriginQuiesceStamp {
@@ -425,103 +509,6 @@ export interface OriginQuiesceStamp {
   readonly leaseMode: 'shared' | 'exclusive'
   readonly originMutationEpoch: number
   readonly lockWaitMs: number
-}
-
-const SAFE_SECRET_KEY_RE = /^[a-zA-Z0-9_.\-$]{1,64}$/ // @syntactic-regex: redaction `SAFE_SECRET_KEY_RE` — secret key grammar
-const SIGNING_KV_KEY_RE = // @syntactic-regex: redaction `SIGNING_KV_KEY_RE` — signing-secret key names
-  /(?:(?:webhook|hmac|sign(?:ing)?|mac)[_-]?(?:salt|secret|key)|private[_-]?key|delegation[_-]?key)/i
-const NON_SECRET_KEY_SUFFIX_RE = // @syntactic-regex: redaction `NON_SECRET_KEY_SUFFIX_RE` — non-secret key suffixes
-  /(?:public|url|uri|id|alg(?:orithm)?|len(?:gth)?|count|mode|type|header|name|format|status|enabled)$/i
-const SECRET_HEADER_NAME_RE = // @syntactic-regex: redaction `SECRET_HEADER_NAME_RE` — secret header names
-  /^(?:x-[a-z0-9-]*(?:delegation|signing|hmac|webhook|secret|api|service|internal)[a-z0-9-]*(?:key|secret|salt|token)|x-(?:api|delegation|signing)-key)$/i
-const TEXT_KV_SECRET_RE = // @syntactic-regex: redaction `TEXT_KV_SECRET_RE` — text key / value secret pairs
-  /(?:"([a-zA-Z0-9_.\-$]{1,64})"|'([a-zA-Z0-9_.\-$]{1,64})'|(?<![a-zA-Z0-9_.\-$])([a-zA-Z0-9_.\-$]{1,64}))\s*[:=]\s*(?:"([^"\\]{6,4096})"|'([^']{6,4096})'|([^\s&,;}"']{6,4096}))/g
-
-/** Signing / secret-header key names (beyond the host credential-key grammar) whose values are secrets. */
-function isSigningSecretKey(key: string): boolean {
-  return (
-    (SIGNING_KV_KEY_RE.test(key) || SECRET_HEADER_NAME_RE.test(key.toLowerCase())) &&
-    !NON_SECRET_KEY_SUFFIX_RE.test(key)
-  )
-}
-
-const isLiteralVal = (v: string): boolean =>
-  // @syntactic-regex: rfc RFC 8259 §3 literal names (plus `undefined`) — never a secret value
-  v === '[redacted]' || /^(?:true|false|null|undefined)$/i.test(v)
-
-function sanitizeSecretKey(rawKey: string, secrets: readonly NamedSecret[]): string | null {
-  const key = rawKey.trim()
-  return SAFE_SECRET_KEY_RE.test(key) && isSafeMetadataPath(key, secrets) ? key : null
-}
-
-/**
- * Scan pre-redaction body + headers for `SecretMatch` fingerprints while preserving sanitized
- * structural key/field/header names (`body.<key>`, `header.<name>`) and never storing raw secrets.
- */
-export function collectExchangeSecretMatches(
-  rawBody: string,
-  rawResponseHeaders: Record<string, string | string[] | undefined>,
-  secrets: readonly NamedSecret[] = [],
-): SecretMatch[] {
-  // The scanner's JSON walk attributes credential- and signing-key leaves to their exact sanitized paths.
-  const bodyMatches = scanSecrets(rawBody, { secrets, secretLeafKey: isSigningSecretKey })
-  const headerMatches = scanSecretHeaders(rawResponseHeaders, { secrets })
-  const needsAttr = new Set(
-    bodyMatches.filter(m => !m.fieldPath || m.fieldPath === 'body').map(m => m.sha256Prefix),
-  )
-  const seenBodyFp = new Set(bodyMatches.map(m => m.sha256Prefix))
-  const fpToPath = new Map<string, string>()
-  const extraBody: SecretMatch[] = []
-  const bounded = rawBody.slice(0, BROKER_SECRET_BODY_KV_SCAN_MAX_CHARS)
-  // Text key-value pass: attributes body-level matches the JSON walk could not place (and non-JSON bodies), and
-  // fingerprints signing keys outside the JSON walk; fingerprints the walk already holds are never re-added.
-  for (const m of bounded.matchAll(TEXT_KV_SECRET_RE)) {
-    const safeKey = sanitizeSecretKey(m[1] ?? m[2] ?? m[3] ?? '', secrets)
-    const rawVal = m[4] ?? m[5] ?? m[6] ?? ''
-    if (!safeKey || rawVal.length < 6) continue
-    const fp = sha256Prefix(rawVal)
-    const fieldPath = `body.${safeKey}`
-    if (needsAttr.has(fp) && !fpToPath.has(fp)) fpToPath.set(fp, fieldPath)
-    else if (
-      !seenBodyFp.has(fp) &&
-      extraBody.length < 32 &&
-      isSigningSecretKey(safeKey) &&
-      !isLiteralVal(rawVal)
-    ) {
-      seenBodyFp.add(fp)
-      extraBody.push({ kind: 'key_value', sha256Prefix: fp, fieldPath, count: 1 })
-    }
-  }
-  const enrichedBody = bodyMatches.map(m =>
-    (!m.fieldPath || m.fieldPath === 'body') && fpToPath.has(m.sha256Prefix)
-      ? { ...m, fieldPath: fpToPath.get(m.sha256Prefix)! }
-      : m,
-  )
-  const seenHdrFp = new Set(headerMatches.map(m => m.sha256Prefix))
-  const seenHdrNames = new Set(
-    headerMatches.map(m => (m.fieldPath ?? '').replace(/^headers?\./i, '').toLowerCase()),
-  )
-  const extraHeaders: SecretMatch[] = []
-  for (const [name, rawVal] of Object.entries(rawResponseHeaders)) {
-    if (rawVal === undefined || extraHeaders.length >= 16) continue
-    const lower = name.trim().toLowerCase()
-    const safeHdr = SECRET_HEADER_NAME_RE.test(lower) ? sanitizeSecretKey(lower, secrets) : null
-    if (!safeHdr || seenHdrNames.has(safeHdr)) continue
-    const joined = Array.isArray(rawVal) ? rawVal.join(', ') : String(rawVal)
-    const val = joined.trim().slice(0, BROKER_SECRET_HEADER_VALUE_SCAN_MAX_CHARS)
-    if (val.length < 6 || isLiteralVal(val)) continue
-    const fp = sha256Prefix(val)
-    if (seenHdrFp.has(fp)) continue
-    seenHdrFp.add(fp)
-    seenHdrNames.add(safeHdr)
-    extraHeaders.push({
-      kind: 'key_value',
-      sha256Prefix: fp,
-      fieldPath: `header.${safeHdr}`,
-      count: 1,
-    })
-  }
-  return [...enrichedBody, ...extraBody, ...headerMatches, ...extraHeaders]
 }
 
 export type RawHttpResponse = {
@@ -565,7 +552,6 @@ export type BrokerLoadEventKind =
   | 'broker.target_throttled'
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
-  | 'broker.aggregate_cap_wait'
   | 'broker.quiesce.race_exclusive_grants'
   | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
@@ -574,7 +560,8 @@ export interface BrokerLoadEvent {
   kind: BrokerLoadEventKind
   runId: string | null
   origin: string
-  targetClass: TargetClass
+  /** The live target, or the lab copy of `origin` this is about: a copy's outage says nothing about the live target. */
+  from: LoadSource
   status?: number
   statusClass?: TargetLoadStatusClass
   retryAfterSec?: number
@@ -583,8 +570,6 @@ export interface BrokerLoadEvent {
   consecutiveOpens?: number
   backoffMs?: number
   routeTemplate?: string
-  bucketKind?: AggregateBucketKind
-  bucketKey?: string
   waitMs?: number
   reason: string
   timestamp: number
@@ -604,26 +589,6 @@ export function normalizeRunKey(runId?: string | null): string {
   return trimmed || 'default'
 }
 
-export class BrokerDenied extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerDenied')
-  }
-
-  /** Closed-enum admission reason (`malformed_path`, `out_of_scope`, ...) when the denial came from admission. */
-  readonly reasonCode: string | undefined
-  /**
-   * Admission `matchedRule` (e.g. `explicit_denylist:path` vs `explicit_denylist:origin:<origin>`): disambiguates the
-   * denial's scope where one `reasonCode` covers both a single path and a whole origin.
-   */
-  readonly matchedRule: string | undefined
-  constructor(message: string, reasonCode?: string, matchedRule?: string) {
-    super(message)
-    this.name = 'BrokerDenied'
-    this.reasonCode = reasonCode
-    this.matchedRule = matchedRule
-  }
-}
-
 /** Admission decision narrowed to an allowed request (normalized origin + parsed URL present). */
 export type AllowedAdmissionDecision = AdmissionDecision & {
   outcome: 'allow'
@@ -634,211 +599,4 @@ export type AllowedAdmissionDecision = AdmissionDecision & {
 export interface GrantScopeCheck {
   readonly scopeRunId: string
   readonly advanceToRevision?: number
-}
-export const toBrokerDenied = (rejection: BrokerRejection): BrokerDenied =>
-  new BrokerDenied(
-    rejection.message,
-    typeof rejection.meta?.reasonCode === 'string' ? rejection.meta.reasonCode : undefined,
-    typeof rejection.meta?.matchedRule === 'string' ? rejection.meta.matchedRule : undefined,
-  )
-
-/**
- * Whether the refused exchange put any bytes on the wire: `unsent` only for an admission refusal before the exchange's
- * first dispatch (re-admitting the same request is then exact); `sent` once any hop of the exchange was dispatched (a
- * response-capture / wire-error trip, or a later redirect / re-auth hop refused) — the target may already have acted.
- */
-export type CircuitOpenWire = 'unsent' | 'sent'
-
-/** `scope: 'route'` = only that (origin, method, route[, Server Action]) is cooling down; siblings stay reachable. */
-export class BrokerCircuitOpen extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerCircuitOpen')
-  }
-
-  readonly origin: string
-  readonly reason: string
-  readonly scope: 'origin' | 'route'
-  readonly routeTemplate?: string
-  #wire: CircuitOpenWire
-  constructor(
-    origin: string,
-    reason: string,
-    wire: CircuitOpenWire,
-    scope: 'origin' | 'route' = 'origin',
-    routeTemplate?: string,
-  ) {
-    super(`Defensive circuit breaker opened for ${origin}: ${reason}`)
-    this.name = 'BrokerCircuitOpen'
-    this.origin = origin
-    this.reason = reason
-    this.#wire = wire
-    this.scope = scope
-    if (routeTemplate !== undefined) this.routeTemplate = routeTemplate
-  }
-
-  get wire(): CircuitOpenWire {
-    return this.#wire
-  }
-
-  /** Monotonic: the exchange that propagates this refusal had already dispatched a hop. */
-  markWireSent(): void {
-    this.#wire = 'sent'
-  }
-}
-
-/**
- * Admission deferred by target rate limiting (Retry-After / queue wait over budget) — never a network timeout, and
- * never a hard circuit: zero wire bytes left, so callers wait out `retryAfterMs` (or surface the typed
- * `BROKER_THROTTLED` fact) instead of failing as circuit-open. It still `instanceof BrokerCircuitOpen` for admission
- * stop/quarantine consumers; seams that must distinguish check `brokerThrottleOf` FIRST.
- */
-export class BrokerThrottled extends BrokerCircuitOpen {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerThrottled')
-  }
-
-  readonly code = 'BROKER_THROTTLED'
-  readonly retryAfterMs: number
-  constructor(origin: string, retryAfterMs: number, detail: string) {
-    const waitMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0
-    super(origin, `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`, 'unsent')
-    this.message = `Rate-limit admission deferral for ${origin}: ${this.reason}`
-    this.retryAfterMs = waitMs
-  }
-}
-
-/** The `BrokerThrottled` pre-wire deferral on `err` or its `cause` chain (cycle-safe), else `null`. */
-export function brokerThrottleOf(err: unknown): BrokerThrottled | null {
-  const seen = new Set<unknown>()
-  for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
-    if (cur instanceof BrokerThrottled) return cur
-    seen.add(cur)
-    cur = (cur as { cause?: unknown }).cause
-  }
-  return null
-}
-
-/** Route-breaker scope: a bare string is a GET template; objects add the method and Next.js Server Action selector. */
-export type RouteScope =
-  | string
-  | { readonly template: string; readonly method: string; readonly selector?: string | null }
-export const routeScopeTemplate = (r: RouteScope): string =>
-  typeof r === 'string' ? r : r.template
-/** `(origin, template, method[, selector])` key so `POST /` Server Actions never trip `GET /` or each other (HEAD shares GET). */
-export function routeCircuitKey(origin: CanonicalOrigin, r: RouteScope): string {
-  const m = typeof r === 'string' ? 'GET' : r.method.toUpperCase(),
-    sel = typeof r === 'string' ? '' : (r.selector ?? '').slice(0, 96)
-  return `${origin}\0${routeScopeTemplate(r)}\0${m === 'HEAD' ? 'GET' : m}${sel ? `\0${sel}` : ''}`
-}
-export const routeScopeLabel = (r: RouteScope): string =>
-  typeof r === 'string'
-    ? r
-    : `${r.method.toUpperCase()} ${r.template}${r.selector ? ' (server action)' : ''}`
-/** Hop route scope from the outbound method + headers (the `Next-Action` selector only on POST). */
-export function routeScopeForHop(method: string, pathname: string, headers: HeaderBag): RouteScope {
-  const sel =
-    method.toUpperCase() === 'POST'
-      ? Object.entries(headers ?? {})
-          .find(([k]) => k.toLowerCase() === 'next-action')?.[1]
-          ?.trim()
-      : undefined
-  return { template: routeTemplateForPath(pathname), method, ...(sel ? { selector: sel } : {}) }
-}
-
-export class BrokerApprovalRequired extends Error {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  constructor(origin: string, method: string, pathAndQuery: string) {
-    super(`Tier 3 operator approval required for ${method} ${origin}${pathAndQuery}`)
-    this.name = 'BrokerApprovalRequired'
-    this.origin = origin
-    this.method = method
-    this.pathAndQuery = pathAndQuery
-  }
-}
-
-export class RedactionCapacityError extends Error {
-  readonly runId: string
-  readonly cap: number
-  readonly activeCount: number
-  constructor(runId: string, cap: number, activeCount: number) {
-    super(
-      `Redaction registry capacity (${cap}) exceeded for run "${runId}" (${activeCount} active secrets); failing closed instead of evicting live secrets.`,
-    )
-    this.name = 'RedactionCapacityError'
-    this.runId = runId
-    this.cap = cap
-    this.activeCount = activeCount
-  }
-}
-
-/**
- * Stable `(origin, routeTemplate)` circuit key: the canonical `normalizeRouteTemplate` (case-folded) with every
- * collapsed dynamic segment rendered as `*`.
- */
-export function routeTemplateForPath(pathname: string): string {
-  return normalizeRouteTemplate(pathname, { preserveCase: false })
-    .split('/')
-    .map(seg => (seg === ':id' ? '*' : seg))
-    .join('/')
-}
-
-export type AggregateRateBucket = {
-  tokens: number
-  lastRefill: number
-  lastUsed: number
-  inFlight: number
-}
-
-export type OriginHealth = {
-  errors5xx: number[]
-  errors429: number[]
-  openReason?: string | undefined
-  openUntil?: number | undefined
-  /** Consecutive trips drive the per-origin exponential backoff. */
-  consecutiveOpens: number
-  /** Last computed backoff (exposed for tests/diagnostics). */
-  backoffMs: number
-  /** 5xx observations attributable to our own active injection/parser probes (never trips). */
-  probeInduced5xx: number[]
-  tokens: number
-  lastRefill: number
-  inFlight: number
-  /** Adaptive rate cap after 429 pressure; recovers toward the configured cap on healthy responses. */
-  adaptiveRps?: number | undefined
-  retryAfterUntil?: number | undefined
-  /** Last AIMD 429 pace step (`stepThrottlePacing`); its echo credits expire with the circuit window. */
-  throttlePacedAt?: number | undefined
-  /** Requests already in flight at that pace step whose responses are echoes (never re-pace nor charge the breaker). */
-  throttleEchoCredit?: number | undefined
-  /** Consecutive origin 429-exhaustion pacing cooldowns (doubles the cooldown); reset by a healthy response. */
-  throttleCooldowns?: number | undefined
-  /** Last AIMD decrease or `+1` recovery step; `stepThrottleRecovery` waits one recovery window after it. */
-  adaptiveStepAt?: number | undefined
-  /** Latest server-declared windowed quota (`parseRateLimitHeaders`); caps AIMD recovery and sets its window. */
-  declaredQuota?: DeclaredQuotaPolicy | undefined
-}
-
-/**
- * Route-scoped `429` cooldown keyed by `routeCircuitKey`: a single throttled route waits out its own Retry-After /
- * backoff while sibling routes keep flowing; only >= 2 distinct throttled templates escalate origin-wide.
- */
-export type RouteThrottleHealth = {
-  readonly origin: string
-  readonly template: string
-  /** Admission deadline for THIS route only (Retry-After, else the doubling circuit backoff). */
-  retryAfterUntil: number
-  /** Last ambient (non-self-induced) 429 on this route; the escalation window reads it. */
-  lastAmbient429At: number
-  /** Consecutive throttles on this route (drives the backoff when no Retry-After is sent). */
-  consecutive: number
-}
-
-export type RouteHealth = {
-  failures: number[]
-  openUntil?: number | undefined
-  cooldownMs: number
-  halfOpen: boolean
-  consecutiveOpens: number
 }

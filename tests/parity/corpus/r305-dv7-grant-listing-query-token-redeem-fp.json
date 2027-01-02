@@ -5,7 +5,8 @@
   "description": "DISTILLED-V7-GRANT-LISTING-QUERY-FILTER rejecting bypass variant. The replay-safe GET filter-listing exemption must not admit query-token redemption. The tenant-B member is first refused on `/api/docs/<id>` (403), then sends a bodyless GET to the share collection carrying an opaque token in the query (`GET /api/v1/shares?token=<tok>`). The 200 answer is a JSON array of share records that each echo the token verbatim under the same key, with no Set-Cookie, so it is shaped exactly like an echoed record filter except that the value is an opaque handle (digits / underscores), not a letters-only filter value. The member then reads the document by id and receives it while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

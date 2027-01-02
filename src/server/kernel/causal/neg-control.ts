@@ -32,9 +32,14 @@
  * IR's `neg_control` leaf.
  */
 import type { Claimed } from '../../../shared/brands.ts'
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
+import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
+import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { canaryByteForms, canaryByteView } from '../support/canary-bytes.ts'
+import { planesWitnessAbsence } from '../support/plane-decode.ts'
+import { credentialHeaderEntries, hasNoCredential } from '../support/request-credentials.ts'
 import {
   assessBoundDenialControl,
   exchangeNamesCreatedLocation,
@@ -49,6 +54,8 @@ import {
   responseMediaType,
 } from '../support/typed-outcome.ts'
 import type { RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
+import { htmlVetoText } from '../wire-html-leaves.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 import {
   isCreditedForbidden,
   verifyPolicyToggle,
@@ -254,17 +261,106 @@ function boundDenial(
   return premiseMiss(assessBoundDenialControl(p, ctrl, probe, null, acceptance))
 }
 
+const isAlnum = (c: string): boolean =>
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+const alnumOf = (text: string): string => [...text].filter(isAlnum).join('')
+
+/** Canary-body characters in a row (32 random bits of a hex draw) that are a piece of the canary, never a coincidence. */
+const CANARY_PIECE_CHARS = 8
+
+/** Every stretch of `body` that holds exactly {@link CANARY_PIECE_CHARS} letters and digits, the separators between them kept. */
+function canaryPieces(body: string): string[] {
+  const at = [...body].flatMap((c, i) => (isAlnum(c) ? [i] : []))
+  return at.slice(CANARY_PIECE_CHARS - 1).map((end, i) => body.slice(at[i], end + 1))
+}
+
+/**
+ * CC0405-D3: none of `planes` carries the host canary or any {@link CANARY_PIECE_CHARS}-character piece of its random body,
+ * in any decoded view (`planesWitnessAbsence`: escapes and nested base64 / hex, so a JWS's claims too), case-folded and
+ * with every separator dropped. R3-05: that decoder skips a base64 / hex run too short for a whole secret, so each piece is
+ * also sought in its own encoded forms (`canaryByteForms`), as drawn, in either case, and with its separators dropped.
+ * A body too short for one side of any single cut to keep a whole piece (so one with no piece at all), and a plane too
+ * deep or too large to decode whole, witness nothing (fail closed).
+ */
+export function canaryAbsent(planes: readonly string[], canary: string): boolean {
+  const body = canary.split('_').slice(2).join('_')
+  const pieces = canaryPieces(body)
+  if (pieces.length < CANARY_PIECE_CHARS) return false
+  const spelled = [...pieces, ...pieces.map(alnumOf)].flatMap(v => [
+    v,
+    v.toLowerCase(),
+    v.toUpperCase(),
+  ])
+  const needles = [...new Set([...new Set(spelled)].flatMap(canaryByteForms).map(alnumOf))]
+  return planesWitnessAbsence(planes, plane => {
+    const text = alnumOf(canaryByteView(plane))
+    return needles.some(n => text.includes(n))
+  })
+}
+
+/**
+ * CC0405-D3: the arm's whole response (its untruncated sealed body, the text a browser shows of it and every header) never
+ * carries the host canary ({@link canaryAbsent}). A cut, opaque or unread body withholds nothing (fail closed).
+ */
+export function withholdsCanary(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  canary: string,
+): boolean {
+  const body = sealedBodyText(p.view, arm.ref, 'response')
+  if (body === null) return false
+  const headers = Object.entries(arm.fact.responseHeaders).flat(2).map(String)
+  return canaryAbsent([body, htmlVetoText(body), ...headers], canary)
+}
+
+/**
+ * A body a caller can read. R3-05: a markup document shows only its rendered text runs: never a script, style, title or
+ * other raw-text element, a comment, or an inert `<template>`. Any other body shows its own text.
+ */
+function showsText(body: string, media: string): boolean {
+  const text = body.trim()
+  if (media !== 'text/html' && !text.startsWith('<')) return text !== ''
+  return htmlDomTokens(text).tokens.some(
+    t => t.kind === 'text' && !t.inTemplate && decodeHtmlWireCharRefs(t.raw).trim() !== '',
+  )
+}
+
+/**
+ * CC0405-D3: an optional-auth route's guest view: a whole, substantive `200` in the probe's own media type (never a partial
+ * answer, an empty or text-free page, or an edge's challenge page) withholding the registered canary.
+ */
+export function guestWithheld(
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  probe: CustodyArm,
+  canary: string | null,
+): boolean {
+  const media = responseMediaType(p, ctrl)
+  return (
+    canary !== null &&
+    isPlainOkStatus(ctrl.fact.status) &&
+    outcomeAdmits(foldSealedOutcome(p.view, ctrl.ref), 'ok', 'credit') &&
+    media !== null &&
+    media === responseMediaType(p, probe) &&
+    showsText(sealedBodyText(p.view, ctrl.ref, 'response') ?? '', media) &&
+    withholdsCanary(p, ctrl, canary)
+  )
+}
+
 function anonDenied(
   p: FactEvidenceProjection,
   ctrl: CustodyArm,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
   slot: RequestSlotCarrier | null,
+  guestCanary: string | null,
 ): Rejected | null {
   if (!p.owns(ctrl)) return no({ reason: 'arm_foreign' })
-  if (credentialHeaderEntries(ctrl.fact).length !== 0)
-    return no({ reason: 'control_not_anonymous' })
+  if (!hasNoCredential(ctrl.fact)) return no({ reason: 'control_not_anonymous' })
   const premise = assessBoundDenialControl(p, ctrl, probe, null, acceptance, null, slot)
+  // `not_denied` is judged only once the control is bound to the probe's own request, so the guest view is too.
+  if (premise.kind !== 'bound_denial' && premise.gap === 'not_denied')
+    return guestWithheld(p, ctrl, probe, guestCanary) ? null : premiseMiss(premise)
   // An authn wall (401 / auth-sink redirect) is exactly the authn control, but only on a wire-credited denial.
   if (premise.kind === 'bound_denial' || premise.gap !== 'login_wall_only')
     return premiseMiss(premise)
@@ -387,17 +483,28 @@ function toggled(
   return r.ok ? null : no({ reason: 'obligation_unsat', unsat: r })
 }
 
+/**
+ * R3-05 (`594099f0ee`): the request was sent as a principal, never the complement of {@link hasNoCredential}: a jar
+ * cookie any signed-out visitor is handed is neither. Beside sealed custody only a persona's vault credential the broker
+ * did not withhold is one: a credential bound to no persona may be an ambient cookie (stamped as a guest's or not) or a
+ * made-up token, on either plane. No header value is read: a replay capsule fingerprints it, so the verdict would
+ * drift. A round recorded without custody has its credential headers alone.
+ */
+function sentByPrincipal({ fact }: CustodyArm): boolean {
+  const c = fact.wireAuthCustody
+  return c === null
+    ? credentialHeaderEntries(fact).length > 0
+    : c.hostPersonaBinding.kind === 'persona' && c.livenessAblatedAtomHmac === null
+}
+
 /** `anon_read_denied`: a credential-free and a credentialed read (their denial of the owner's read: entitlement). */
 function anonReadControl(
   p: FactEvidenceProjection,
   c: AnonReadDeniedControl<CustodyArm>,
 ): Rejected | null {
   if (!p.owns(c.anonRead) || !p.owns(c.outsiderRead)) return no({ reason: 'arm_foreign' })
-  if (credentialHeaderEntries(c.anonRead.fact).length !== 0)
-    return no({ reason: 'control_not_anonymous' })
-  return credentialHeaderEntries(c.outsiderRead.fact).length === 0
-    ? no({ reason: 'control_not_credentialed' })
-    : null
+  if (!hasNoCredential(c.anonRead.fact)) return no({ reason: 'control_not_anonymous' })
+  return sentByPrincipal(c.outsiderRead) ? null : no({ reason: 'control_not_credentialed' })
 }
 
 /** `same_request_withheld`: host tenancy agrees and the served principal is not the probe's (values: entitlement). */
@@ -417,10 +524,11 @@ function contrast(
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
   slot: RequestSlotCarrier | null,
+  guestCanary: string | null,
 ) {
   switch (control.kind) {
     case 'anon_denied':
-      return anonDenied(p, control.ctrl, probe, acceptance, slot)
+      return anonDenied(p, control.ctrl, probe, acceptance, slot, guestCanary)
     case 'anon_read_denied':
       return anonReadControl(p, control)
     case 'peer_denied':
@@ -521,7 +629,8 @@ function probeAccepted(
  * Discharges `control` against `claim` on one fact projection: the control's kind must prove exactly the claim's
  * dimension, the probe must be a sealed, substantive served `ok` (or, only under a minted PRG `acceptance`, an
  * `anon_denied` / `peer_denied` contrast of a PRG write), and the control must pass its own wire checks. `slot` (C-44):
- * the probe's credential is a JWT in that one query / body slot, which an `anon_denied` control must omit.
+ * the probe's credential is a JWT in that one query / body slot, which an `anon_denied` control must omit. `guestCanary`
+ * (CC0405-D3): the registered canary the effect itself witnesses, whose absence lets a served guest view stand as `anon_denied`.
  */
 export function dischargeNegControl<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
@@ -529,6 +638,7 @@ export function dischargeNegControl<D extends BoundaryDimension>(
   control: NegControl<SingleDimension<D>>,
   acceptance: ProbeAcceptanceMode = SERVED_2XX_ONLY,
   slot: RequestSlotCarrier | null = null,
+  guestCanary: string | null = null,
 ): NegControlResult<D> {
   const dimension = claim.dimension
   const c: NegControl<BoundaryDimension> = control
@@ -539,6 +649,6 @@ export function dischargeNegControl<D extends BoundaryDimension>(
   if (!p.owns(claim.probe)) return fail(no({ reason: 'arm_foreign' }))
   if (!probeAccepted(p, claim.probe, c.kind, acceptance))
     return fail(no({ reason: 'probe_not_served' }))
-  const miss = contrast(p, c, claim.probe, acceptance, slot)
+  const miss = contrast(p, c, claim.probe, acceptance, slot, guestCanary)
   return miss === null ? Object.freeze({ ok: true, dimension, control: c.kind }) : fail(miss)
 }

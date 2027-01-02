@@ -38,7 +38,9 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -111,7 +113,6 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
         return JSON.stringify([c.name, c.env, '/srv/app'])
       }
       assert.equal(verb, 'exec')
-      if (argv[2] === 'find') return '' // no SQLite file beyond the env-named one in the container mounts
       if (argv[2] !== 'sqlite3')
         throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
       assert.equal(argv[1], 'ctr-app')
@@ -127,6 +128,10 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
       } finally {
         db.close()
       }
+    },
+    listSqliteFiles: (query, on) => {
+      argvLog.push([...query.argv])
+      return sqliteFiles([CONTAINER_DB_FILE])(query, on)
     },
     readSession: HERMETIC_READS,
   }
@@ -149,6 +154,8 @@ const UNCALLED_PROFILE: ResolvedModelProfile = {
   inputCostPerMtok: 0,
   cachedInputCostPerMtok: 0,
   outputCostPerMtok: 0,
+  retention: 'none',
+  region: 'any',
   healthState: 'closed',
   cooldownUntil: null,
   lastError: null,
@@ -178,7 +185,7 @@ async function seamPersonas(t: TestContext, entries: readonly PersonaBundleEntry
       return { ...base, authKind: 'login' as const, loginConfig: e.loginConfig }
     }),
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
     storage.close()
@@ -300,10 +307,9 @@ describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host plant
       ],
     )
     const { summaries, prove } = await seamPersonas(t, enriched)
-    for (const kind of ['root', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_prover'] as const) {
       const prompt = buildWorkerSystemPrompt(
         {
-          repo: null,
           allowedOrigins: [ORIGIN],
           personas: summaries,
           kernel: { listOracles: () => ['cross_tenant_read'] },
@@ -358,6 +364,8 @@ interface FakeContainer {
   readonly env: readonly string[]
   /** In-container files `cat` can read (secret mounts). */
   readonly files: Readonly<Record<string, string>>
+  /** SQLite files that no client here can open. */
+  readonly unopened?: readonly string[]
   /** `inspect .Mounts` (a `_FILE` secret is read only under a read-only `/run/*` mount). */
   readonly mounts?: readonly { readonly Destination: string; readonly RW: boolean }[]
   /** The in-container SQLite file and the host temp file standing in for it. */
@@ -401,7 +409,6 @@ function containerEngine(
       }
       const c = containers[argv[i]!]!
       const [cmd, ...rest] = argv.slice(i + 1)
-      if (cmd === 'find') return ''
       if (cmd === 'cat') {
         assert.equal(rest[0], '--')
         const body = c.files[rest[1]!]
@@ -433,6 +440,13 @@ function containerEngine(
         return serverCatalog(cmd === 'psql' ? 'postgres' : 'mysql', argv.at(-1)!)
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
+    },
+    listSqliteFiles: (query, on) => {
+      argvLog.push([...query.argv])
+      const at = query.argv.find(arg => arg in containers || arg.includes(':/')) ?? ''
+      const of = containers[at.split(':')[0]!]
+      const files = [...(of?.unopened ?? []), ...(of?.sqlite ? [of.sqlite.path] : [])]
+      return sqliteFiles(files)(query, on)
     },
     readSession: HERMETIC_READS,
   }
@@ -605,6 +619,7 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
         'ctr-worker': {
           env: ['SQLITE_PATH=/data/app.db', 'APP_HOME=/srv/app', 'PATH=/usr/local/bin:/usr/bin'],
           files: {},
+          unopened: ['/data/app.db'],
           sqlite: null,
           server: null,
         },
@@ -623,11 +638,7 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
     })
     const opens = execsOf(argvLog, 'sqlite3').filter(a => a.at(-1) !== '-version')
     const probed = [...new Set(opens.map(a => `${a[1]}:${a.at(-2)}`))].sort()
-    assert.deepEqual(probed, [
-      'ctr-app:/usr/local/etc/php',
-      `ctr-app:${dbPath}`,
-      'ctr-worker:/data/app.db',
-    ])
+    assert.deepEqual(probed, [`ctr-app:${dbPath}`, 'ctr-worker:/data/app.db'])
     const db = new DatabaseSync(dbFile)
     const bodies = db
       .prepare('SELECT body FROM notes ORDER BY id')
@@ -658,6 +669,7 @@ if (argv[0] === 'inspect') {
   process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv/app']))
   process.exit(0)
 }
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

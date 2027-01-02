@@ -9,9 +9,10 @@ import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { labCommand } from '../packages/cli/src/lab-repo.mjs'
 import { keyPromptCommand } from '../packages/cli/src/openrouter-auth.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { identityOf } from '../packages/cli/src/process-identity.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { userShellQuote } from '../packages/cli/src/user-command.mjs'
-import { harness } from './helpers/cli-setup-harness.ts'
+import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const DISTRO_ROOT = '/var/lib/kovo/apps/repo-0123abcd'
 
@@ -24,8 +25,7 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
   const task = {
     kind: 'lab_boot',
     repo: h.repo,
-    labRoot: DISTRO_ROOT,
-    source: 'distro',
+    source: { kind: 'distro', path: DISTRO_ROOT },
     composeFile: '.kovo/lab.compose.yml',
     service: null,
     port: null,
@@ -36,6 +36,9 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
     schema: JOB_SCHEMA,
     kind: 'running',
     pid: process.pid,
+    // As every real record: without it a job counts as alive only if it began after this boot, by the clock of the poll. The
+    // fake clock below runs minutes ahead, which on a computer that just started is before the boot.
+    identity: identityOf(process.pid),
     task,
     startedAt: Date.now(),
     progress,
@@ -52,7 +55,7 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
     assert.deepEqual(out.data.next, {
       kind: 'running',
       step: 'lab_boot',
-      command: 'kovo setup --json',
+      command: 'kovo wait --json',
     })
     assert.deepEqual(out.data.job.progress, progress)
   }
@@ -70,6 +73,8 @@ test('a lab failure the resume window shows stays for the agent: its next `kovo 
     boots += 1
     return { kind: 'error', reason: `the web container exited (boot ${boots})` }
   }
+  // An agent has driven this setup.
+  await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
   const window = await h.cli(['setup', '--skip-model-key', '--app-current'], {
     env: { KOVO_SETUP_WINDOW: '1' },
   })
@@ -100,6 +105,8 @@ test('the agent reads a failure the window showed through `kovo setup --json` to
     boots += 1
     return { kind: 'error', reason: `the web container exited (boot ${boots})` }
   }
+  // An agent has driven this setup.
+  await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
   await h.cli(['setup', '--skip-model-key', '--app-current'], { env: { KOVO_SETUP_WINDOW: '1' } })
   const read = await h.cli(['setup', '--json'])
   assert.equal(read.envelope?.status, 'lab_boot_failed', JSON.stringify(read.data))
@@ -122,25 +129,30 @@ test('`--repo` in lab remediation is quoted for PowerShell on Windows and for PO
     repo: "C:\\Users\\a\\it's app",
     selectedRepo: null,
     platform: 'win32',
+    labFile: null,
   }
   assert.equal(
     labCommand(windows, 'kovo lab boot --json'),
-    "kovo lab boot --repo 'C:\\Users\\a\\it''s app' --json",
+    "kovo lab boot --repo '\"C:\\Users\\a\\it''s app\"' --json",
   )
   const plainWindows = { ...windows, repo: 'C:\\Users\\a\\app' }
   assert.equal(
     labCommand(plainWindows, 'kovo lab down --json'),
     'kovo lab down --repo C:\\Users\\a\\app --json',
   )
-  const posix = { kind: 'cwd', repo: "/home/a/it's app", selectedRepo: null, platform: 'linux' }
+  const posix = { ...windows, repo: "/home/a/it's app", platform: 'linux' }
   assert.equal(
     labCommand(posix, 'kovo lab boot --json'),
     "kovo lab boot --repo '/home/a/it'\\''s app' --json",
   )
+  assert.equal(
+    labCommand({ ...plainWindows, labFile: ".kovo\\it's.yml" }, 'kovo lab boot --json'),
+    "kovo lab boot --repo C:\\Users\\a\\app --compose-file '\".kovo\\it''s.yml\"' --json",
+  )
   // The same shell the key prompt line is shaped for.
   const ctx = { env: {}, homedir: '/nowhere', platform: 'win32', readTextFile: () => '' }
   assert.match(keyPromptCommand(ctx), /^& "\$HOME/)
-  assert.equal(userShellQuote(ctx, "it's"), "'it''s'")
+  assert.equal(userShellQuote(ctx, "it's"), `'"it''s"'`)
 })
 
 test('a Windows `kovo lab boot` for a repo other than the setup app keeps a PowerShell-quoted --repo', async t => {
@@ -154,5 +166,5 @@ test('a Windows `kovo lab boot` for a repo other than the setup app keeps a Powe
   const commands = out.envelope.remediation.map(r => r.command).filter(Boolean)
   assert.ok(commands.length > 0)
   for (const command of commands)
-    assert.ok(command.includes(`--repo '${other.replace(/'/g, "''")}'`), command)
+    assert.ok(command.includes(`--repo '"${other.replace(/'/g, "''")}"'`), command)
 })

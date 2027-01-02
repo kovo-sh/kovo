@@ -1,6 +1,6 @@
 /**
  * Flash scaling W2 worker depth (`<5s`, `$0`, the real worker loop over a scripted LLM):
- *   1. a child's first prose-only reply is warned once, its next one ends its session; the text is the report summary;
+ *   1. a child's prose never ends its session; its first `end_task` does, and that summary is its report;
  *   2. the `[host progress]` line carries the run's spend / elapsed / turns / `explores_since_prove` facts only (the
  *      per-worker activity tail was retired);
  *   3. a checkpoint reset appends the latest `r<N>` to the fresh session and the worker posts no host-authored leads;
@@ -30,6 +30,9 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -71,7 +74,7 @@ async function runWorker(
   const requests: SwarmLlmMessage[][] = []
   const counters = new Map<string, number>()
   const sourceLeads: RuntimeSourceLead[] = []
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'flash',
     calls: () => requests.length,
     spendUsd: () => 0,
@@ -79,7 +82,7 @@ async function runWorker(
       requests.push(JSON.parse(JSON.stringify(req.messages)) as SwarmLlmMessage[])
       return script(requests.length)
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     hostRuntime: liveRuntimeAtWall(() => 0),
@@ -89,7 +92,7 @@ async function runWorker(
     kernel: testKernelPort({ postSourceLead: lead => void sourceLeads.push(lead) }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'ok' }) },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
@@ -97,14 +100,15 @@ async function runWorker(
       recordCounter: (name, delta = 1) =>
         void counters.set(name, (counters.get(name) ?? 0) + delta),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 0,
     },
   }
   const root = mkdtempSync(join(tmpdir(), 'flash-worker-depth-'))
   dirs.push(root)
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,
     llm,
     board,
@@ -129,13 +133,13 @@ const progressTailOf = (m: SwarmLlmMessage | undefined): string => {
   return content
 }
 
-describe('child prose-only reply', () => {
-  test('the second prose reply ends the session; a repeated text is one summary and one lead', async () => {
+describe('child final report', () => {
+  test('end_task ends the session at once; its report is one summary and one lead', async () => {
     const h = await runWorker(() => reply('I think GET /api/docs/7 leaks.'))
     assert.equal(h.result.stopReason, 'finished')
-    assert.equal(h.result.turns, 2)
+    assert.equal(h.result.turns, 1)
     assert.equal(h.result.summary, 'I think GET /api/docs/7 leaks.')
-    assert.equal(h.requests.length, 2)
+    assert.equal(h.requests.length, 1)
     assert.equal(h.sourceLeads.filter(l => l.source === 'final_reply').length, 1)
   })
 })
@@ -145,7 +149,7 @@ describe('[host progress] line', () => {
     const h = await runWorker(n => (n <= 2 ? reply('', [bash(`c${n}`, 'ls')]) : reply('done')), {
       runway: { kind: 'bounded', budgetUsd: 1, deadlineMs: () => null },
     })
-    assert.equal(h.result.turns, 4)
+    assert.equal(h.result.turns, 3)
     for (const n of [1, 2]) {
       const line = progressTailOf(h.requests[n]!.at(-1))
       assert.match(line, / · explores_since_prove 0$/)
@@ -155,26 +159,27 @@ describe('[host progress] line', () => {
 })
 
 describe('checkpoint continuity', () => {
-  test('a fresh wN.rK session appends the latest round; exit posts no host leads', async () => {
-    const overflow = new ProviderFailureError('context too long', { kind: 'context_overflow' })
-    const h = await runWorker(n => {
-      if (n === 1) return reply('', [bash('c1', "kovo-run -e 'console.log(1)'")])
-      if (n === 2) throw overflow
-      return reply('Done.')
+  for (const kind of ['context_overflow', 'request_size_limit'] as const)
+    test(`${kind}: a fresh wN.rK session appends the latest round; exit posts no host leads`, async () => {
+      const overflow = new ProviderFailureError('prompt too large', { kind })
+      const h = await runWorker(n => {
+        if (n === 1) return reply('', [bash('c1', "kovo-run -e 'console.log(1)'")])
+        if (n === 2) throw overflow
+        return reply('Done.')
+      })
+      assert.equal(h.result.checkpointResets, 1)
+      const resume = h.requests[2]!.at(-1)!
+      assert.equal(resume.role, 'user')
+      assert.equal(resume.content, '[host progress] checkpoint 1 · latest_round r1')
+      assert.deepEqual(
+        h.board.readDeltaSince(0).events.filter(e => e.workerId === 'host'),
+        [],
+      )
+      assert.deepEqual(
+        h.sourceLeads.filter(l => l.workerId === 'host'),
+        [],
+      )
     })
-    assert.equal(h.result.checkpointResets, 1)
-    const resume = h.requests[2]!.at(-1)!
-    assert.equal(resume.role, 'user')
-    assert.equal(resume.content, '[host progress] checkpoint 1 · latest_round r1')
-    assert.deepEqual(
-      h.board.readDeltaSince(0).events.filter(e => e.workerId === 'host'),
-      [],
-    )
-    assert.deepEqual(
-      h.sourceLeads.filter(l => l.workerId === 'host'),
-      [],
-    )
-  })
 })
 
 describe('shared admitTurn is the only turn gate', () => {

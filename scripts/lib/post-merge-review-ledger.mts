@@ -21,9 +21,7 @@
  *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
  *   review_replay_stopped { reviewId, signature, errorAt } (two consecutive replay errors of the range shared one
  *                                                     failure signature: auto-replay stops, post-merge-review-replay-stop)
- *   findings_filed { reviewId, base, head, ids }     (terminal settlement of a rejected async kernel review range: its
- *                                                     P0 finding rows persisted in the SAME write; that range never
- *                                                     runs again, `rangeSettled`)
+ *   findings_filed { reviewId, base, head, ids }     (old rows only: a rejected after-landing kernel review)
  *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
@@ -46,7 +44,8 @@
  *                                                     p0_attempt_fault)
  *   p0_needs_owner    { id, stream, reason, files }  (terminal: the attempt supervisor saw its last attempt write a RESULT
  *                                                     but end without commits and no widened retry left (ineligible /
- *                                                     refused / spent);
+ *                                                     refused / spent), or the dispatcher refused the job through the
+ *                                                     repeat-patch tripwire (post-merge-p0-repeat-patch.mts);
  *                                                     `files` = the worker's LEASE_WIDEN paths. Never re-claimed: only
  *                                                     a close or an operator's own claim ends it, post-merge-p0-widen)
  *   p0_deferred       { id, ticket, reason }          (file under a post-merge-p0-defer.json rule: not claimed, the
@@ -59,6 +58,10 @@
  *   p0_coalesced      { id, holder, holderKind, file, reason } (not dispatched: another live owner holds the file,
  *                                                     post-merge-p0-coalesce.mts; once per id + holder; a later own
  *                                                     p0_claimed / p0_grouped / close ends the wait)
+ *   absence_proof     { id, release, closing, files, adaptation, tests, control, review } (`--prove-absent`: a closed P0 is
+ *                                                     absent from one release commit; post-merge-review-absence-proof.mts)
+ *   release_exception { id, release, decision, by, reason } (`--except`: the owner ships one release commit although this
+ *                                                     open P0 is in it; post-merge-review-release-exception.mts)
  * `foldLedger()` folds the events into current state; reviews go through the one state machine
  * (post-merge-review-state.mts: a started attempt without its own outcome is reported `pending`).
  * post-merge-review-writer.mts `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each
@@ -71,9 +74,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
+import type { ProvenAbsence } from './post-merge-review-absence-proof.mts'
+import {
+  type AbsenceProofRecord,
+  parseAbsenceProof,
+} from './post-merge-review-absence-proof-record.mts'
+import type { GrantedException } from './post-merge-review-release-exception.mts'
+import {
+  type ReleaseExceptionRecord,
+  parseReleaseException,
+} from './post-merge-review-release-exception-record.mts'
 import type { ReviewReplayStoppedRecord } from './post-merge-review-replay-stop.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
-import type { KernelReviewerRoute } from './kernel-review-route.mts'
 
 export const LEDGER_FILE = 'post-merge-reviews.jsonl'
 export const P0_LOG_FILE = 'post-merge-p0.log'
@@ -106,11 +118,13 @@ export const isQuarantineFinding = (f: Pick<FindingRecord, 'ruleId'>): boolean =
 /**
  * What a close attests: `fix` = the fix-forward commit of a non-quarantine finding; `quarantine_left_main` =
  * quarantineResolvedOnMain (flaky-quarantine-sweep.mts) held on main `mainSha`, the only close of a quarantine
- * finding. `legacy` = a row written before verdicts (readLedger): it closes, and a fresh filing re-opens it.
+ * finding. `fix_reverted` = a closed finding whose fix was reverted does not hold any more, for `reason`, as of `by`.
+ * `legacy` = a row written before verdicts (readLedger): it closes, and a fresh filing re-opens it.
  */
 export type WrittenCloseVerdict =
   | { readonly kind: 'fix' }
   | { readonly kind: 'quarantine_left_main'; readonly mainSha: string }
+  | { readonly kind: 'fix_reverted'; readonly reason: string }
 export type CloseVerdict = WrittenCloseVerdict | { readonly kind: 'legacy' }
 export interface CloseRecord {
   kind: 'close'
@@ -121,7 +135,7 @@ export interface CloseRecord {
 }
 /** Whether a close row closes `f`: a quarantine finding never closes on a non-quarantine verdict. */
 const closeAttested = (f: Pick<FindingRecord, 'ruleId'>, v: CloseVerdict): boolean =>
-  !isQuarantineFinding(f) || v.kind !== 'fix'
+  !isQuarantineFinding(f) || (v.kind !== 'fix' && v.kind !== 'fix_reverted')
 /**
  * `auth_missing`: the reviewer had no Claude auth (login prompt / pre-spawn probe / no authenticated pool node);
  * `review_orphaned`: the review child vanished without an outcome (recordOrphanedReviews); `transport_failed`: the
@@ -149,8 +163,6 @@ export interface ReviewStartedRecord extends ReviewRangeFields {
   kind: 'review_started'
   /** The review driver's own kill backstop (post-merge-review.mts REVIEW_BACKSTOP_SEC) at spawn time. */
   backstopSec: number
-  /** A kernel review's reviewer route (kernel-review-route.mts); null = the 8-Rule review, a replay or a legacy row. */
-  reviewer: KernelReviewerRoute | null
 }
 /**
  * Backstop for `review_started` rows written before `backstopSec` existed (parse-boundary normalization only):
@@ -174,22 +186,20 @@ export interface ReviewErrorRecord extends ReviewRangeFields, ReviewTierField {
   kind: 'review_error'
   reason: string
   errorClass: ReviewErrorClass
-  /**
-   * The attempt's independent approval-gate failures (kernel review loop `approval_gates`), fed to the next attempt's
-   * reviewer prompt (post-merge-review-state.mts `priorGateFailures`); [] for every other error and legacy rows.
-   */
+  /** Old kernel review rows name the approval gates that failed; [] for every other error and legacy rows. */
   gateFailures: readonly string[]
 }
 export type ReviewEventRecord = ReviewStartedRecord | ReviewDoneRecord | ReviewErrorRecord
 /**
- * Every intentional post-merge review skip path (merge-batch + startPostMergeReview; `range_settled`: a kernel review
- * child whose exact range already holds its one terminal verdict, kernel-post-merge-review.mts).
+ * Every intentional post-merge review skip path (merge-batch + startPostMergeReview). `range_settled` and
+ * `closed_on_main` are on old after-landing kernel review rows only.
  */
 export type ReviewSkipReason =
   | 'premerge_notes'
   | 'opus_disabled'
   | 'no_prod_files'
   | 'range_settled'
+  | 'closed_on_main'
 export interface ReviewSkippedRecord {
   kind: 'review_skipped'
   reviewId: string
@@ -288,9 +298,10 @@ export interface P0ChainRecord {
   ts: string
 }
 /**
- * A P0 folded into another P0's fix-forward stream (post-merge-p0-group.mts: same review, same file or same edge
- * function). `stream` = the lead's `fix-p0-<lead>`; the member's own later `p0_claimed` dissolves the grouping, and
- * so does the lead's `close`: a member never stays grouped under a closed lead (it is folded `released` instead).
+ * A P0 folded into another P0's fix-forward stream (post-merge-p0-group.mts: same file, or same review and same
+ * edge function or kernel branch). `stream` = the lead's `fix-p0-<lead>`; the member's own later `p0_claimed`
+ * dissolves the grouping, and so does the lead's `close`: a member never stays grouped under a closed lead (it is
+ * folded `released` instead).
  */
 export interface P0GroupedRecord {
   kind: 'p0_grouped'
@@ -299,8 +310,8 @@ export interface P0GroupedRecord {
   stream: string
   /**
    * Dispatcher pid of the lead dispatch whose brief named this member, or of the lead's live fix-forward this member
-   * folded behind (same `Revert-of:` landing + file, post-merge-p0-group.mts `foldLeadPid`; released for its own
-   * dispatch once the lead closes without it). The grouping binds only while the lead's folded owner is that dispatch
+   * folded behind (same `Revert-of:` landing + file or kernel branch, post-merge-p0-group.mts `foldLeadPid`; released
+   * for its own dispatch once the lead closes without it). The grouping binds only while the lead's folded owner is that dispatch
    * (`groupBoundToLead`); null = a pre-binding legacy row, never trusted.
    */
   leadPid: number | null
@@ -331,11 +342,8 @@ export interface P0CoalescedRecord {
   ts: string
 }
 /**
- * A rejected async kernel review (kernel-post-merge-review.mts) whose P0 finding rows are durable: appended in the
- * same O_APPEND write as those rows, so a crash before they persist leaves the review retryable. `ids` = every
- * finding id the review produced (content-addressed: re-finds of known ids included). Closing its fix-forwards never
- * re-dispatches it; only a `Closes-post-review:` closer ends its `Post-review: pending` obligation. One settlement per
- * (reviewId, base, head): a legacy row without a range is normalized at the parse boundary (readLedger).
+ * Old rows only: the settlement of a rejected after-landing kernel review, with every finding id it filed. A legacy row
+ * without a range is normalized at the parse boundary (readLedger).
  */
 export interface FindingsFiledRecord {
   kind: 'findings_filed'
@@ -383,31 +391,82 @@ export const reviewIdFor = (baseSha: string, headSha: string): string =>
 const nowIso = (): string => new Date().toISOString()
 
 /** Append records as ONE O_APPEND write (atomic w.r.t. concurrent appenders on a local filesystem). */
-export function appendLedger(file: string, records: readonly LedgerRecord[]): void {
+export function appendLedger(
+  file: string,
+  records: readonly (LedgerRecord | ProvenAbsence | GrantedException)[],
+): void {
   if (!records.length) return
   mkdirSync(dirname(file), { recursive: true })
   appendFileSync(file, records.map(r => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 })
 }
 
+export interface LedgerRead {
+  readonly records: LedgerRecord[]
+  /** Apart from `records`: they change no finding, only what the release check makes of one. */
+  readonly absenceProofs: AbsenceProofRecord[]
+  /** Apart from `records` for the same reason: an excepted finding stays open. */
+  readonly releaseExceptions: ReleaseExceptionRecord[]
+  readonly malformed: number
+}
+
 /**
- * Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). A legacy
+ * Parse the ledger; a missing file is empty (no landing wrote one yet: the writers' view, readRequiredLedger is the
+ * checkers'), an unparsable line is counted (callers fail closed on it). A legacy
  * `review_error` written before `errorClass` existed is normalized to `review_failed`, a legacy
- * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC (without `reviewer` to null), a legacy `findings_filed` without a range
+ * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC, a legacy `findings_filed` without a range
  * to the range of its review's `review_done` (the same write, just before it; none = malformed), a `review_error`
  * without `gateFailures` to [] and a `p0_dispatched` without `logOffset` to null, here at the parse boundary. A
  * `p0_claimed` / `p0_dispatched` owner identity is parsed here too (missing or malformed: null, PID probe only).
  */
-export function readLedger(file: string): { records: LedgerRecord[]; malformed: number } {
-  if (!existsSync(file)) return { records: [], malformed: 0 }
+export function readLedger(file: string): LedgerRead {
+  return parseLedger(existsSync(file) ? readFileSync(file, 'utf8') : '')
+}
+
+/** `readRequiredLedger` found no ledger it can read; the message names the path. */
+export class UnreadableLedgerError extends Error {}
+
+/**
+ * The ledger of a caller that answers "is everything reviewed?": a missing or unreadable file throws, naming its path.
+ * Without the file nothing is known to be reviewed, so it must never read as an empty (clean) ledger.
+ */
+export function readRequiredLedger(file: string): LedgerRead {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException
+    throw new UnreadableLedgerError(
+      `post-merge review ledger ${file} ${code === 'ENOENT' ? 'does not exist' : `cannot be read (${message})`}: ` +
+        "nothing here proves a review ran. Run this on the merge train's host, or name its state with --state-dir / --ledger",
+      { cause: err },
+    )
+  }
+  return parseLedger(text)
+}
+
+function parseLedger(text: string): LedgerRead {
   const records: LedgerRecord[] = []
+  const absenceProofs: AbsenceProofRecord[] = []
+  const releaseExceptions: ReleaseExceptionRecord[] = []
   const doneRange = new Map<string, { base: string; head: string }>()
   let malformed = 0
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
-      const r = JSON.parse(line) as LedgerRecord
+      const r = JSON.parse(line) as
+        | LedgerRecord
+        | { kind: 'absence_proof' }
+        | { kind: 'release_exception' }
       if (!r || typeof r !== 'object' || typeof r.kind !== 'string') malformed += 1
-      else if (
+      else if (r.kind === 'absence_proof') {
+        const proof = parseAbsenceProof(r)
+        if (proof) absenceProofs.push(proof)
+        else malformed += 1
+      } else if (r.kind === 'release_exception') {
+        const exception = parseReleaseException(r)
+        if (exception) releaseExceptions.push(exception)
+        else malformed += 1
+      } else if (
         r.kind === 'findings_filed' &&
         (typeof r.base !== 'string' || typeof r.head !== 'string')
       ) {
@@ -434,7 +493,6 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
           ...r,
           backstopSec:
             typeof r.backstopSec === 'number' ? r.backstopSec : LEGACY_REVIEW_BACKSTOP_SEC,
-          reviewer: r.reviewer ?? null,
         })
       else if (r.kind === 'p0_grouped' && typeof r.leadPid !== 'number')
         records.push({ ...r, leadPid: null })
@@ -446,12 +504,14 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
       malformed += 1
     }
   }
-  return { records, malformed }
+  return { records, absenceProofs, releaseExceptions, malformed }
 }
 
 export interface FoldedFinding extends Omit<FindingRecord, 'status'> {
   status: FindingStatus
   closedBy?: string
+  /** Every commit that closed it, oldest first: a release can hold an earlier one alone. */
+  closings: readonly string[]
   closedAt?: string
 }
 /** Display projection of one review id's state machine (post-merge-review-state.mts `foldReviewStates`). */
@@ -673,11 +733,16 @@ export function foldLedger(records: readonly LedgerRecord[]): {
       // A closed finding stays closed, except a quarantine finding the sweep re-files because its entries are still
       // on main (quarantineResolvedOnMain false): a fresh attempt.
       const prev = findings.get(r.id)
-      if (!prev || prev.status !== 'closed' || isQuarantineFinding(r)) findings.set(r.id, { ...r })
+      if (!prev || prev.status !== 'closed' || isQuarantineFinding(r))
+        findings.set(r.id, { ...r, closings: [] })
     } else if (r.kind === 'close') {
       const f = findings.get(r.id)
       if (f && !closeAttested(f, r.verdict)) continue
-      if (f) Object.assign(f, { status: 'closed', closedBy: r.by, closedAt: r.ts })
+      if (f)
+        Object.assign(f, {
+          ...{ status: 'closed', closedBy: r.by, closedAt: r.ts },
+          closings: [...f.closings, r.by],
+        })
       released.delete(r.id)
       coalesced.delete(r.id)
       // A closed lead releases every member still grouped under it (a member closed by the same landing closes
@@ -790,14 +855,14 @@ export function replayStartedRecord(
   ts: string,
 ): ReviewStartedRecord {
   const { reviewId, base, head, landed } = review
-  return { kind: 'review_started', reviewId, base, head, landed, ts, backstopSec, reviewer: null }
+  return { kind: 'review_started', reviewId, base, head, landed, ts, backstopSec }
 }
 
 export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.severity === 'P0'
 
 /**
  * Close an open finding with its fix-forward commit; throws for an unknown or non-open id, and for a verdict that
- * does not match the finding (a quarantine finding closes only on `quarantine_left_main`, every other on `fix`).
+ * does not match the finding (`fix_reverted` closes a closed one again, by another commit; a quarantine finding closes only on `quarantine_left_main`, every other on `fix`).
  */
 export function closeFinding(
   file: string,
@@ -808,7 +873,11 @@ export function closeFinding(
   const { findings } = foldLedger(readLedger(file).records)
   const f = findings.find(x => x.id === id)
   if (!f) throw new Error(`unknown finding id ${id}`)
-  if (f.status !== 'open') throw new Error(`finding ${id} is already ${f.status}`)
+  if (verdict.kind === 'fix_reverted') {
+    if (f.status !== 'closed')
+      throw new Error(`finding ${id} is ${f.status}: only a closed one takes a reason`)
+    if (f.closings.includes(by)) throw new Error(`finding ${id} is already closed by ${by}`)
+  } else if (f.status !== 'open') throw new Error(`finding ${id} is already ${f.status}`)
   if (isQuarantineFinding(f) !== (verdict.kind === 'quarantine_left_main'))
     throw new Error(
       `finding ${id} (${f.ruleId}) cannot close on a ${verdict.kind} verdict: a quarantine finding closes only ` +
@@ -816,7 +885,7 @@ export function closeFinding(
     )
   const ts = nowIso()
   appendLedger(file, [{ kind: 'close', id, by, verdict, ts }])
-  return { ...f, status: 'closed', closedBy: by, closedAt: ts }
+  return { ...f, status: 'closed', closedBy: by, closedAt: ts, closings: [...f.closings, by] }
 }
 
 /**

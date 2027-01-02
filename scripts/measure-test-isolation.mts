@@ -106,8 +106,8 @@ async function measureTestIsolation(
     files,
     workers,
     heapRecycleBytes: FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
-    fileTimeoutMs,
-    bootTimeoutMs: fileTimeoutMs,
+    // The operator's wall budget is the only limit that can end a measured file.
+    limits: { stuckMs: fileTimeoutMs, wallMs: fileTimeoutMs },
     isolate: f => spawnIsolatedFastTest(f, fileTimeoutMs),
   })
   const timings = pool.outcomes.map(o => {

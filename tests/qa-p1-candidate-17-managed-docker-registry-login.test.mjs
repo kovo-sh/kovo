@@ -65,6 +65,7 @@ test("Kovo's managed docker client pulls a private base image the user signed in
     home: join(home, '.kovo'),
     project: 'app-a',
     plan,
+    files: (await load('lab-client-files.mjs')).FILES_HERE,
   })
 
   // The pull must succeed (the later stubbed `save` is allowed to fail); a pull failure means the login was not seen.

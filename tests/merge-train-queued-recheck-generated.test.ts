@@ -20,8 +20,11 @@ import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
 import { KERNEL_MANIFEST_PATH } from '../scripts/lib/merge-train-regen-registry.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const { enqueueBranch, readQueue } = await import(
-  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+const { enqueueBranch } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+)
+const { readQueue } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
 )
 const { resolveKovoTmpDir } = await import(
   pathToFileURL(join(ROOT, 'scripts', 'lib', 'kovo-tmpdir.mjs')).href

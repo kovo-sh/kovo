@@ -5,7 +5,8 @@
   "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET R3-05 independent review bypass pin. The principal_b owner lists ledgers with a replay-safe GET carrying an account number beside the document id. An unauthenticated login POST mints a session Set-Cookie. A subsequent anonymous GET carries both the listed account number and that minted session cookie value in its query string and receives HTTP 400. Because response Set-Cookie credentials from any hop (including unauthenticated login exchanges) must populate the credential-leakage set checked by `isAnonRefusedRead`, this hop is not credential-less and must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

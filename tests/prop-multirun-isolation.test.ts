@@ -25,6 +25,9 @@ import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -91,7 +94,6 @@ function createLocalLabRun(
     requestId: randomUUID(),
     projectId,
     goal: opts.goal ?? 'Multi-run concurrency isolation property check',
-    sourceMode: 'public',
     capabilityTier: opts.tier ?? 2,
     ...(opts.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: opts.maxRpsPerOrigin } : {}),
   } as Parameters<Store['createRun']>[0])
@@ -107,7 +109,7 @@ function createLocalLabRun(
     consent: true,
     ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
   }))
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return store.run(runId)
 }
 
@@ -127,7 +129,7 @@ function buildWorkerGrant(
   const created = store.makeWorker(run, 'investigation', asset, label, 'Verify isolation invariant', {
     sourceOrigins: [origin],
   })
-  const assignment = store.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(store, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
   const priv = execution as unknown as {
     buildGrant: (
@@ -192,7 +194,6 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
     requestId: randomUUID(),
     name: 'Prop1 MultiRun Scope',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80 })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80 })
@@ -386,7 +387,6 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
     requestId: randomUUID(),
     name: 'Prop2 Live Rotation',
     seeds: [origin],
-    environment: 'local-lab',
   })
 
   // Create three distinct login personas: imported cookie, Bearer token, and browser-login session cookie
@@ -622,7 +622,6 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
     requestId: randomUUID(),
     name: 'Prop3 SingleFlight Reauth',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const personaA = createProjectPersona(store, createPersona.parse({
     requestId: randomUUID(),
@@ -684,7 +683,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
       await Promise.race([allExpiredSeen, new Promise<void>(r => setTimeout(r, 120))])
       await new Promise<void>(r => setTimeout(r, 25))
       commitPersonaSessionSnapshot(resolvedA.sessionPath!, rotatedSession)
-      return rotatedSession
+      return ok(rotatedSession)
     },
   })
   execution.personaAuth.registerSession('stable_runb', {
@@ -769,6 +768,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
       reqHeaders: { ...res.reqHeaders, Authorization: `Bearer ${ROTATED_TOKEN}` },
       respHeaders: { ...res.respHeaders, 'x-echo-credential': ROTATED_TOKEN },
       body: `{"ok":true,"rawEcho":"${ROTATED_TOKEN}","staleEcho":"${EXPIRED_TOKEN}"}`,
+      extent: 'whole',
       durationMs: res.durationMs,
       secrets,
       secretMatches: res.secretMatches,
@@ -840,13 +840,11 @@ test('Prop 4: updating run.maxRpsPerOrigin mid-run changes the live rate observe
     requestId: randomUUID(),
     name: 'Prop4 RunA',
     seeds: [originA],
-    environment: 'local-lab',
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Prop4 RunB',
     seeds: [originB],
-    environment: 'local-lab',
   })
 
   // Start runA throttled at 3 RPS and runB fast at 50 RPS
@@ -968,7 +966,6 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
     requestId: randomUUID(),
     name: 'Prop5 Concurrent Deletion',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run A to be deleted mid-flight' })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run B active writer' })
@@ -977,11 +974,11 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   const assetA = runA.candidates[0]!
   const assetB = runB.candidates[0]!
 
-  const workerA = store.updateWorker(
+  const workerA = placeWorker(store,
     store.makeWorker(runA, 'investigation', assetA, 'worker-A', 'Seed runA', { sourceOrigins: [origin] }).id,
     { status: 'running', lease: randomUUID() },
   )!
-  const workerB = store.updateWorker(
+  const workerB = placeWorker(store,
     store.makeWorker(runB, 'investigation', assetB, 'worker-B', 'Active writer runB', { sourceOrigins: [origin] }).id,
     { status: 'running', lease: randomUUID() },
   )!
@@ -1002,6 +999,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
       reqHeaders: {},
       respHeaders: { 'content-type': 'application/json' },
       body: JSON.stringify({ run: 'A', idx: i }),
+      extent: 'whole',
       durationMs: 3,
     })
     store.addFact(runA, workerA, {
@@ -1069,6 +1067,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
         reqHeaders: httpRes.reqHeaders,
         respHeaders: httpRes.respHeaders,
         body: httpRes.body,
+        extent: 'whole',
         durationMs: httpRes.durationMs,
       })
       expectedExchangeIds.push(ex.id)
@@ -1119,11 +1118,13 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   // Concurrent deletion task deletes runA right in the middle of runB's live write stream
   const deleteTask = (async () => {
     await new Promise<void>(resolve => setTimeout(resolve, 15))
+    // A run at work is stopped before it is deleted, in the same turn of the event loop.
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     deleteResult = store.deleteRun(runA.id)
     deleteTriggered = true
     // Second idempotent delete must also succeed cleanly without disturbing runB
     const secondDelete = store.deleteRun(runA.id)
-    assert.deepEqual(secondDelete, { deleted: false, projectId: '', runId: runA.id })
+    assert.deepEqual(secondDelete, { deleted: false, projectId: '', runId: runA.id, leftOnDisk: [] })
   })()
 
   await Promise.all([writerTask, deleteTask])
@@ -1132,7 +1133,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   await new Promise<void>(resolve => setImmediate(resolve))
 
   assert.equal(deleteTriggered, true)
-  assert.deepEqual(deleteResult, { deleted: true, projectId: project.id, runId: runA.id })
+  assert.deepEqual(deleteResult, { deleted: true, projectId: project.id, runId: runA.id, leftOnDisk: [] })
   assert.equal(unhandled.length, 0, `expected zero unhandled rejections, got: ${unhandled.map(String).join('; ')}`)
 
   // Verify runA is completely purged from SQLite and disk

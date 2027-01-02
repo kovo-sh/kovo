@@ -22,6 +22,30 @@ export interface AuthBrowserCookie {
   expires?: number
 }
 
+/** Playwright `ElementHandle`: one element of one document. What is done to it fails once the browser has left that document. */
+export interface AuthBrowserElement {
+  evaluate<T, A>(fn: (element: Element, arg: A) => T, arg: A): Promise<T>
+  waitForElementState(
+    state: 'visible' | 'enabled' | 'editable',
+    options: { readonly timeout: number },
+  ): Promise<void>
+  /** Focuses the element, then types key by key into whatever holds the focus. */
+  type(text: string, options: { readonly timeout: number }): Promise<void>
+  press(key: string, options: PressOptions): Promise<void>
+  /** Waits, like a click, until the element is there, still and uncovered, also once the mouse is over it. */
+  hover(options: { readonly timeout: number }): Promise<void>
+  click(options: PressOptions): Promise<void>
+}
+
+/**
+ * Unless `noWaitAfter` says otherwise, Playwright's press goes on until the page it opens has begun to arrive, and fails when that
+ * takes longer than its `timeout`. Without that wait, a click does not say either that something took it as the mouse arrived.
+ */
+interface PressOptions {
+  readonly timeout: number
+  readonly noWaitAfter: boolean
+}
+
 export interface AuthBrowserLocator {
   count(): Promise<number>
   first(): AuthBrowserLocator
@@ -35,15 +59,12 @@ export interface AuthBrowserLocator {
     state: 'attached' | 'detached' | 'visible' | 'hidden'
     timeout: number
   }): Promise<void>
-  fill(value: string, options?: { timeout?: number }): Promise<void>
-  /** Playwright `locator.pressSequentially`: focuses the field, then types key by key into whatever holds the focus. */
-  pressSequentially(text: string, options?: { timeout?: number }): Promise<void>
+  /** Playwright `locator.elementHandle`: waits until there is a match on the page, whichever page that is by then. */
+  elementHandle(options: { readonly timeout: number }): Promise<AuthBrowserElement>
   /** Playwright `locator.evaluateAll`: runs in the page over the current matches, without waiting for one. */
   evaluateAll<T>(fn: (elements: Element[]) => T): Promise<T>
   /** Playwright `locator.hover`: waits, like a click, until the control is there, still and uncovered. */
   hover?(options?: { timeout?: number }): Promise<void>
-  click(options?: { timeout?: number }): Promise<void>
-  press(key: string, options?: { timeout?: number }): Promise<void>
 }
 
 export interface AuthBrowserPage {
@@ -56,6 +77,8 @@ export interface AuthBrowserPage {
   locator(selector: string): AuthBrowserLocator
   /** Playwright `page.getByRole`: accessible, non-hidden buttons (the sign-in submit choice). */
   getByRole(role: 'button', options: { disabled: false }): AuthBrowserLocator
+  /** Playwright `page.keyboard`: a key for whatever holds the focus (Escape, for a window over the form). */
+  keyboard?: { press(key: string): Promise<void> }
   frames?(): Array<{ url(): string }>
   mainFrame?(): unknown
   /** Playwright page events: the auth wire observer records `response` custody exchanges through it. */
@@ -75,6 +98,8 @@ export interface AuthBrowserRoute {
     /** Playwright `request.frame()`: throws while the navigating page has no frame yet. */
     frame?(): { parentFrame(): unknown; page?(): unknown }
     allHeaders?(): Promise<Record<string, string>>
+    /** Playwright `request.failure()`: why a request that failed did, or null. */
+    failure?(): { readonly errorText: string } | null
   }
   abort(errorCode?: string): Promise<void>
   continue(): Promise<void>
@@ -114,6 +139,7 @@ export interface AuthBrowserContext {
       listener: (request: ReturnType<AuthBrowserRoute['request']>) => void,
     ): void
     (event: 'response', listener: (response: SignInResponse) => void): void
+    (event: 'console', listener: (message: { text(): string }) => void): void
   }
   cookies(urls?: string | string[]): Promise<AuthBrowserCookie[]>
   storageState(options?: { indexedDB: boolean }): Promise<PlaywrightStorageState>

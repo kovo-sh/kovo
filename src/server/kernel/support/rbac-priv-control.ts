@@ -19,14 +19,12 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { CapabilityLattice } from './capability-lattice.ts'
 import { latticeRoleOrder } from './lattice-role-order.ts'
-import { HOST_MARKER_RE } from './rbac-probe-marker.ts'
-import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { isHostMarkerToken } from './collection-membership.ts'
 import { principalCredParity } from './request-credentials.ts'
 import { requestContainsLiteral } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
-import { exchangeIsPostRedirectGet, readRequestWireBody } from './typed-outcome.ts'
-import { isLossyWireJson } from './wire-collision.ts'
-import { MAX_WIRE_BODY_CHARS, sealedBodyText } from '../wire-leaves.ts'
+import { exchangeIsPostRedirectGet } from './typed-outcome.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 
 /** The oracle exchange fields the control reads (structural: the RBAC oracle's exchange type satisfies it). */
 export interface PrivControlExchange {
@@ -131,7 +129,7 @@ function hostMarkerTokens(text: string): string[] {
   const out = new Set<string>()
   let cur = ''
   const flush = (): void => {
-    if (HOST_MARKER_RE.test(cur)) out.add(cur)
+    if (isHostMarkerToken(cur)) out.add(cur)
     cur = ''
   }
   for (let i = 0; i < text.length; i++) {
@@ -157,42 +155,6 @@ function hostMarkerTokens(text: string): string[] {
 function requestText(view: EvidenceView, f: FactExchange): string | null {
   const ref = view.ref(f.exchangeId)
   return 'kind' in ref ? null : sealedBodyText(view, ref, 'request')
-}
-
-/** Exact JSON equality once every `field`-keyed value is masked (the key's presence still compares). */
-function equalBesides(a: unknown, b: unknown, field: string): boolean {
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
-    return Object.is(a, b)
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  const [ra, rb] = [a as Record<string, unknown>, b as Record<string, unknown>]
-  const ka = Object.keys(ra)
-  if (ka.length !== Object.keys(rb).length || ka.some(k => !Object.hasOwn(rb, k))) return false
-  return ka.every(k => k === field || equalBesides(ra[k], rb[k], field))
-}
-
-/** The losslessly decoded JSON of a sealed request text (`undefined`: empty, cut, non-JSON or lossy). */
-function wireJson(text: string | null): unknown {
-  if (!text || text.length > MAX_WIRE_BODY_CHARS || isLossyWireJson(text)) return undefined
-  const w = readRequestWireBody(text, undefined)
-  return w.kind === 'raw_wire' && w.decoded.ok ? w.decoded.value : undefined
-}
-
-/**
- * Readback-field reset: `f` is the probe's request (same origin, operation and byte-identical URL) whose sealed JSON body
- * differs from the probe's only at `field`-keyed values, so it can rewrite nothing but the probe target's readback field.
- * Unsealed, non-JSON, lossy or field-less bodies are never a reset (fail closed).
- */
-export function isReadbackFieldReset(
-  view: EvidenceView | null,
-  f: FactExchange,
-  pf: FactExchange,
-  field: string,
-): boolean {
-  if (!view || !field) return false
-  if (!(bindEvidence([operationRequirement(f, pf)]).bound && f.pathAndQuery === pf.pathAndQuery))
-    return false
-  const [a, b] = [wireJson(requestText(view, f)), wireJson(requestText(view, pf))]
-  return a !== undefined && b !== undefined && equalBesides(a, b, field)
 }
 
 /** Whole sealed response text of `f` (`''` when it has no body; `null` when unsealed, cut or pre-parsed only). */

@@ -46,6 +46,8 @@ import {
   noOpenRounds,
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -82,6 +84,7 @@ function workspaceOver(
     reposDir: repo,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id: string, _signal: AbortSignal, options: WorkerSessionOptions) {
         const scratchDir = options.scratchDir ?? mkdtempSync(join(dir, 'container-tmp-'))
@@ -106,24 +109,25 @@ function workspaceOver(
 
 /** `swarm-prompt-doctrine.ts` verbatim: the one scoring objective every role opens on. */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
 
-/** The Root's turns: the host starts a prover (`w1`) on the lead it posts, then it spawns a finder (`w2`). */
+/** The Root's turns: it spawns one worker (`w1`) on the lead it posted and a plain one (`w2`). */
 const ROOT_SCRIPT: readonly Call[] = [
-  ['bash', { command: `kovo-board fact alice signs in with ${BOOT_SECRET}` }],
-  ['bash', { command: `kovo-board fact alice now holds ${ROTATED_SECRET}` }],
+  ['bash', { command: `kovo-board fact --basis source_only alice signs in with ${BOOT_SECRET}` }],
+  ['bash', { command: `kovo-board fact --basis source_only alice now holds ${ROTATED_SECRET}` }],
   [
     'bash',
     {
       command: `kovo-board lead --at ${VIEW}:44 --route 'GET /preview' --oracle template_eval renders input`,
     },
   ],
-  ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
-  ['wait_for_workers', {}],
-  ['wait_for_workers', {}],
+  ['spawn_worker', { duty: 'prover', area: 'app', brief: 'settle the lead', lead: 3 }],
+  ['spawn_worker', { duty: 'auditor', area: 'app', brief: 'map the other handlers' }],
   ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
 ]
 
@@ -154,7 +158,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
     usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0.001 },
     model: 'mock',
   })
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => 0,
@@ -174,7 +178,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
       const sweep: Call = ['bash', { command: `grep -c render ${VIEW}` }]
       return reply(`${id}:${turn}`, turn === 0 ? sweep : null)
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     runId: 'run-c3-w2',
@@ -204,6 +208,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
       recordEvent: () => undefined,
       recordCounter: bump,
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: join(dir, 'scratch'),
@@ -230,8 +235,8 @@ describe('the production engine over the W2 wiring', () => {
     assert.match(opened, /alice now holds \[alice:rotated\]/)
     for (const value of [BOOT_SECRET, ROTATED_SECRET]) assert.ok(!opened.includes(value), value)
 
-    // 11 agents of MemAvailable - 4 of standby reserve = 7 agents: the Root and 6 children ($50 affords far more).
-    assert.equal(swarm('root.max_children'), 6)
+    // 11 slots of MemAvailable - 4 of standby reserve = 7 free beside the running Root: 7 children ($50 affords far more).
+    assert.equal(swarm('root.max_children'), 7)
 
     // Both children swept the source over the shared pool.
     assert.equal(swarm('root.spawn'), 2)
@@ -239,28 +244,32 @@ describe('the production engine over the W2 wiring', () => {
     assert.equal(r.counters.get('workspace.container_opened'), undefined)
     assert.equal(r.pool.stats().dedicated, 0)
 
-    // E5: only the lead's prover opens on its source lines.
-    assert.equal(swarm('root.spawn.prover'), 1)
+    // E5: only the worker spawned on the lead opens on its source lines.
+    assert.equal(swarm('root.spawn.lead_followup'), 1)
     const rows = viewLines(32, 56).map((line, i) => `${32 + i}\t${line}`)
     const packet = [
       `[source ${VIEW}:44] /repos/${VIEW} lines 32-56, read by the host:`,
       ...rows,
-      '[board] You hold the claim on lead #',
+      'settle the lead',
     ].join('\n')
-    assert.ok(r.openings.get('w1')?.includes(packet), 'the prover opens on its source lines')
-    assert.ok(!r.openings.get('w2')?.includes('[source '), 'a plain spawn carries no packet')
-    assert.ok(r.transcript.some(text => /spawned w2 area='app'; mode=finder/.test(text)))
+    assert.ok(r.openings.get('w1')?.includes(packet), 'the worker opens on its source lines')
+    assert.ok(!r.openings.get('w2')?.includes(`[source ${VIEW}`), 'a plain spawn carries no packet')
+    assert.ok(r.transcript.some(text => /spawned w2 area='app'; active_children=/.test(text)))
 
-    assert.equal(r.systemPrompts.size, 2, 'one Root prompt, one prompt every child shares')
-    for (const prompt of r.systemPrompts) assert.ok(prompt.includes(SCORING_OBJECTIVE))
+    assert.equal(r.systemPrompts.size, 3, 'one Root prompt, one per duty')
+    const scored = [...r.systemPrompts].filter(p => p.includes(SCORING_OBJECTIVE))
+    assert.equal(
+      scored.length,
+      2,
+      'the Root and the prover prove; the auditor is told nothing of it',
+    )
   })
 
-  it('a finder on the shared pool still spawns once the Root and a prover hold every container slot', async t => {
-    const r = runEngine(t, 6) // 6 - 4 of standby reserve = 2 container slots
+  it('a worker on the shared pool still spawns past the opening width of the container slots', async t => {
+    const r = runEngine(t, 5) // 5 - 4 of standby reserve = 1 free slot, which no reader on the pool uses up
     await r.run
     assert.equal(r.counters.get('coding_swarm.root.max_children'), 1)
-    assert.equal(r.counters.get('coding_swarm.root.spawn.prover'), 1)
-    assert.equal(r.counters.get('coding_swarm.root.spawn.finder'), 1)
+    assert.equal(r.counters.get('coding_swarm.root.spawn'), 2)
     assert.equal(r.counters.get('coding_swarm.root.spawn.refused_full'), undefined)
   })
 })
@@ -323,6 +332,8 @@ describe('seam host facts', () => {
       transcript: { directory: '/none', sessionId: 's', secrets: keyring },
       swarmRuntime: { personas: new Map([['alice', persona]]) },
       v9ForkUniverse: bound,
+      v9LabCopy: { state: () => ({ kind: 'preparing', elapsedSec: 7 }) as const },
+      hostPassiveIntrospect: { kind: 'unavailable' } as const,
     }
     const facts = seamHostFactsOf(seam, 'http://127.0.0.1:8080')
     const values = () => facts.vaultSecrets().map(s => s.value)
@@ -333,5 +344,6 @@ describe('seam host facts', () => {
     const memory = facts.hostMemory()
     assert.ok(memory.memAvailableBytes > 0)
     assert.equal(memory.standbyReserveBytes, LAB_PRIMARY_DEFAULT_MEMORY_BYTES)
+    assert.deepEqual(facts.labCopy(), { kind: 'preparing', elapsedSec: 7 })
   })
 })

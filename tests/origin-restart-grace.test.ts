@@ -74,7 +74,7 @@ const reopen = (runId: string, origin: string, consecutiveOpens: number): Broker
   kind: 'broker.origin_breaker_open',
   runId,
   origin,
-  targetClass: 'local_lab',
+  from: 'live_target',
   statusClass: 'origin_down',
   consecutiveOpens,
   reason: 'Observed 5 connection resets/timeouts within 30s.',
@@ -95,7 +95,7 @@ function boundRun(runId: string, target: string) {
   const binding = bindOriginLiveness({
     runId,
     target,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     hostId: 'host',
     stop: reason => void stops.push(reason),
     fail: err => void failures.push(err),
@@ -239,6 +239,18 @@ describe('origin restart grace', { concurrency: true }, () => {
           AbortSignal.timeout(100),
         )
         assert.equal(aborted.kind, 'aborted')
+      })
+
+      it('an answer whose body never ends is an answer', async t => {
+        const events = createServer((_req, res) => void res.writeHead(200).write('data: 1'))
+        await new Promise<void>(r => events.listen(0, '127.0.0.1', r))
+        t.after(() => {
+          events.closeAllConnections()
+          events.close()
+        })
+        const { port } = events.address() as AddressInfo
+        const { kind } = await awaitOriginRecovery(`http://127.0.0.1:${port}/`, 2_000)
+        assert.equal(kind, 'recovered')
       })
 
       it('a later attempt cut short by the window keeps the earlier 502, not its own abort', async t => {

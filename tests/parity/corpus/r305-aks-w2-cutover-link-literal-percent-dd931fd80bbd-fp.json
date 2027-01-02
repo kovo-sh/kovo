@@ -1,0 +1,151 @@
+{
+  "id": "r305-aks-w2-cutover-link-literal-percent-dd931fd80bbd-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "Header reference clean twin: before the probe the application answers the member's own /api/latest read with a Link whose URI reference names board 21 behind a percent-encoded separator, beside a quoted title holding a literal percent sign. The member was therefore already linked to board 21, so its later read of it (200) beside an anonymous 401 and a third-tenant 403 is benign. Decoding the whole field at once fails on the literal percent sign and hides the reference; each escape run must be decoded on its own. The read never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member reads a board an earlier Link header already named",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the application linked the actor to the row before the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/latest",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:04 GMT",
+        "keep-alive": "timeout=3",
+        "link": "</api/boards%2F21>; rel=\"item\"; title=\"50% off\""
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:05 GMT",
+        "keep-alive": "timeout=3"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:06 GMT",
+        "keep-alive": "timeout=3"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:07 GMT",
+        "keep-alive": "timeout=3"
+      },
+      "body": "{\"id\": 21, \"owner\": \"member_a\", \"title\": \"Roadmap 2026\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/5",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:08 GMT",
+        "keep-alive": "timeout=3"
+      },
+      "body": "{\"id\": 5, \"owner\": \"member_c\", \"title\": \"Peer board\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read board 21 while a third tenant was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/boards/21"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an earlier Link header already named board 21 to the member\" }"
+  },
+  "source": "independent_review"
+}

@@ -5,7 +5,8 @@
   "description": "C47 FP-08 FN-fix R3-05 review 1 boundary pin (same-timeline ordering). A sibling worker earlier in the run (kernel `priorRunGrants`) recorded, in run-log order: the tenant-A owner reading the document, whose response carries a login-required share link (issuer), then the tenant-B member redeeming that code through a neutral invite-accept endpoint (opaque 201, no victim data, no cookie). The FN-fix ordering rule only lets a run-wide hop match issuers recorded before it in the same run log; here the owner-read issuer strictly precedes the redemption (positions 2 < 4), so it must still veto (pins the direction of the ordering rule). The probe carries no handle. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

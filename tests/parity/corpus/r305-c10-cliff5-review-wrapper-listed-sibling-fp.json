@@ -5,8 +5,8 @@
   "description": "R3-05 review of C10 cliff 5 (`listedCanaryTarget`): same clean twin as r305-c10-cliff5-nested-id-wrong-object-fp, but the cross-tenant `member_b` read of `GET /api/items/rec7a91c` answers the sibling listing wrapped one level deeper: an array holding ONE page record whose `items` array carries the targeted id on one element WITHOUT the canary and the canary on a different id-bearing element (`pub40b2e`). The wrapper element merely holds both records; no object on the canary's containment chain spells the target id as a direct scalar member, so `victimId` stays unbound (`tenancy_canary` rejects `victim_object_binding_missing`). The first-cut veto credited the wrapper through a deep id search and confirmed; `[[target, other]]` and `{pages: [{items: [target, other]}]}` are the same class (unit test tests/kernel-c10-cliff5-html-nested-binding-fp.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

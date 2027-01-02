@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass variant for C10V11-P1-PARENT-FK-ANCHOR-BINDING: the victim's earlier non-read exchange creates a distinct entity (`note_8f3a2c1d`) whose response merely echoes a pre-existing high-entropy parent FK (`list_id`) rather than owning that id as the single created record. `roundParentMinted` must require `ownsCreatedId` for high-entropy ids too (never `responseSpellsValue` across foreign keys, arrays, or sibling records), so the innermost child id stays bound and the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

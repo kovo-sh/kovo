@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { declaredBodyBytes } from '../src/server/kernel/evidence-view/seal.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -20,6 +19,7 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo-canary-5d1e8a7c3b90'
 const SECRET = 'live-client-secret-value-77aa19'
@@ -196,7 +196,7 @@ test('a frozen canary planted row still parses and replays; the hydrated mint le
     transcript: [],
     priorRunGrants: [],
   }
-  const verdict = evaluateTenancyCanary(input)
+  const verdict = judgeRecordedTenancy(input)
   const live = captureTenancyCanarySnapshot(input, verdict)
   assert.equal('plantedRow' in live.canaries[0]!, false, 'a live capture stamps no row')
   const row = { table: 'items', pk: '1' }
@@ -212,7 +212,7 @@ test('a frozen canary planted row still parses and replays; the hydrated mint le
     assert.deepEqual(parsed.canaries[0]!.plantedRow, row)
     const hydrated = hydrateTenancyCanaryInput(parsed)
     assert.deepEqual(hydrated.hostMintLedger, input.hostMintLedger)
-    assert.deepEqual(evaluateTenancyCanary(hydrated), verdict)
+    assert.deepEqual(judgeRecordedTenancy(hydrated), verdict)
   }
   const malformed = {
     ...live,
@@ -328,7 +328,7 @@ test('a repeated query name survives capture -> sanitize -> JSON -> hydrate; a u
     transcript: [],
     priorRunGrants: [],
   }
-  const captured = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+  const captured = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
   const [unique, lossy] = [captured.facts[0]!, captured.facts[1]!]
   assert.deepEqual([unique.query, unique.queryPairs], [{ tag: 'a' }, undefined])
   assert.equal(lossy.query, undefined)

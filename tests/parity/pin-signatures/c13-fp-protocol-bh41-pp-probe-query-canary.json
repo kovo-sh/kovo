@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-bh41-pp-probe-query-canary",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "protocol_state/authority_twin_mass_assign_probe_canary_not_isolated+authority_twin_mass_assign_readback_mismatch"
 }

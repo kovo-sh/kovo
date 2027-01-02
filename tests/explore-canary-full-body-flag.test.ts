@@ -6,7 +6,6 @@
  *
  * Defensive QA verification only: every exchange is a benign in-memory fixture (no network, no real credentials).
  */
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -63,7 +62,8 @@ function exchange(overrides: Partial<ExploreRecordedExchange> = {}): ExploreReco
 const scrub = (t: string) => t.split(CANARY).join(HANDLE)
 
 function summarize(ex: ExploreRecordedExchange, canaries = [ALICE]) {
-  return summarizeExploreExchange(ex, scrub, undefined, undefined, new Set(), canaries)
+  const live = { kind: 'canonical' } as const
+  return summarizeExploreExchange(ex, live, scrub, undefined, undefined, new Set(), canaries)
 }
 
 function table(ex: ReturnType<typeof summarize>): string {
@@ -74,7 +74,6 @@ function table(ex: ReturnType<typeof summarize>): string {
     notes: [],
     exchanges: [ex],
     browserExchanges: 0,
-    autoSettle: NO_AUTO_SETTLE,
   })
 }
 
@@ -138,7 +137,7 @@ describe('explore foreign-canary full-body flag', () => {
   test('(d) a body without any foreign canary renders exactly as before', () => {
     const ex = exchange({ responseBody: bodyWith('plain_reference_value') })
     const flagged = summarize(ex)
-    const baseline = summarizeExploreExchange(ex, scrub)
+    const baseline = summarizeExploreExchange(ex, { kind: 'canonical' }, scrub)
     assert.deepEqual(flagged, baseline)
     assert.deepEqual(flagged.foreignCanaryHits, [])
     assert.equal(table(flagged), table(baseline))
@@ -171,8 +170,8 @@ describe('explore foreign-canary full-body flag', () => {
     const out = await host.runExploreScript({
       script: [
         "const c = kovo.mint('victimCanary')",
-        "await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })",
-        "await kovo.http('bob', '/api/items')",
+        "await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } })",
+        "await kovo.user('bob').fetch('/api/items')",
       ].join('\n'),
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

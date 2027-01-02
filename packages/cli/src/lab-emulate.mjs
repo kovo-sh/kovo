@@ -22,9 +22,10 @@ import { locateLine } from './lab-compose-policy.mjs'
 import { EMULATE_CONTEXT, writeEmulateBuildContext } from './lab-emulate-layer.mjs'
 import { entryNetwork } from './lab-entry.mjs'
 import {
-  containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, PROJECT_LABEL, serviceContainer,
+  containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, PROJECT_LABEL, serviceContainer, serviceRunning,
 } from './lab-network.mjs'
 import { ensureLabGitignore } from './lab-repo-config.mjs'
+import { readWrittenJson } from './written-json.mjs'
 
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation
@@ -49,7 +50,9 @@ import { ensureLabGitignore } from './lab-repo-config.mjs'
  *   credential Kovo sent a fake, as the boot result reports it: `tried` says what and where (never the value);
  *   `unproven`: the answer, or no answer, is neither a refusal nor an acceptance
  * @typedef {{ checks: CredentialCheck[] } & ({ kind: 'refuses_bogus' }
- *   | { kind: 'failed', composeService: string, fixBy: 'compose_file' | 'kovo', hint: string })} EmulateProbeResult
+ *   | { kind: 'failed' | 'unanswered', composeService: string, fixBy: 'compose_file' | 'kovo', hint: string })}
+ *   EmulateProbeResult `failed`: a service answered, and not with a refusal; `unanswered`: it gave no HTTP answer, so its
+ *   container may have stopped, and then why it stopped says more than `fixBy` and `hint` (`diagnoseStoppedFake`)
  */
 
 /** Where the lab keeps Emulate's Dockerfile and seed, relative to the repo. */
@@ -166,6 +169,12 @@ function isEmulateSidecar(name, svc, { emulateDir, seedPath }) {
   return emulateImage(svc.image) || runsEmulate(svc.entrypoint) || runsEmulate(svc.command)
 }
 
+/** The lab services that run Emulate ({@link isEmulateSidecar}). @param {any} model @param {string} root the repo as the engine sees it */
+export function emulateServices(model, root) {
+  const paths = { emulateDir: pathApi(root).join(root, ...EMULATE_DIR), seedPath: pathApi(root).join(root, ...SEED_FILE) }
+  return Object.keys(model?.services ?? {}).sort().filter(name => isEmulateSidecar(name, model.services[name] ?? {}, paths))
+}
+
 /**
  * Every Emulate problem in a normalized lab model, and the bogus-credential probe of each Emulate service it runs. A
  * service is an Emulate sidecar by any fact the compose model carries ({@link isEmulateSidecar}), never by its name
@@ -183,11 +192,9 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
   /** @type {Set<string>} */
   const emulated = new Set()
   const services = model?.services && typeof model.services === 'object' ? model.services : {}
-  const emulateDir = pathApi(root).join(root, ...EMULATE_DIR)
   const seedPath = pathApi(root).join(root, ...SEED_FILE)
-  for (const name of Object.keys(services).sort()) {
+  for (const name of emulateServices(model, root)) {
     const svc = services[name] ?? {}
-    if (!isEmulateSidecar(name, svc, { emulateDir, seedPath })) continue
     const add = (key, problem, fix, tokens) =>
       out.push({ service: name, path: `services.${name}.${key}`, problem, fix, line: locateLine(text, ['services', name], tokens) })
     const command = Array.isArray(svc.command) ? svc.command.map(String) : []
@@ -340,9 +347,9 @@ export function readSeed(hostRoot) {
     return { kind: 'problem', problem: `${SEED_SHOWN} does not exist`, fix: 'Write the Emulate seed as JSON there.' }
   let seed
   try {
-    seed = JSON.parse(readFileSync(file, 'utf8'))
+    seed = readWrittenJson(file)
   } catch (error) {
-    const why = String(error?.message ?? error).slice(0, 200)
+    const why = String(error?.message ?? error)
     return { kind: 'problem', problem: `${SEED_SHOWN} is not valid JSON (${why})`, fix: 'Fix the JSON.' }
   }
   if (seed === null || typeof seed !== 'object' || Array.isArray(seed))
@@ -391,7 +398,8 @@ function seedProblems(seed, listed) {
  * Prove, from inside the Kovo server container on the lab network, that every Emulate service refuses a random
  * credential Kovo never seeded. Only a 401/403 (Slack: `invalid_auth`) passes; any 2xx means the service accepts
  * bogus credentials and every cross-account finding against it would be fabricated; any other answer is unproven.
- * Both fail the boot. A probe that gets no HTTP answer is retried until `deadline` (at least one attempt).
+ * Both fail the boot. A probe that gets no HTTP answer is retried until `deadline` (at least one attempt) or until the
+ * service has no running container.
  * The Kovo container must already be on each probe's network.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
  * @param {{ kovoId: string, project: string, probes: EmulateProbe[], deadline: number }} where
@@ -402,10 +410,11 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
   const checks = []
   for (const probe of probes) {
     const { composeService, service, port, method, path } = probe
-    const fail = (fixBy, hint) => ({ kind: 'failed', composeService, fixBy, hint, checks })
+    const fail = (kind, fixBy, hint) => ({ kind, composeService, fixBy, hint, checks })
     const container = await serviceContainer(engine, project, composeService)
     if (container.kind === 'failed') {
       return fail(
+        'unanswered',
         'compose_file',
         `Kovo could not check that Emulate's ${service} refuses bogus credentials: ${container.reason}. ` +
           `Fix ${composeService} using its log tail, then retry.`,
@@ -414,13 +423,14 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
     const ip = (await containerNetworks(engine, container.id))?.[probe.network.name]?.IPAddress
     if (typeof ip !== 'string' || ip === '') {
       const where = `${composeService}'s address on ${probe.network.name}`
-      return fail('kovo', `Kovo could not read ${where}, so it cannot check Emulate's ${service}.`)
+      return fail('unanswered', 'kovo', `Kovo could not read ${where}, so it cannot check Emulate's ${service}.`)
     }
     const url = `http://${ip.includes(':') ? `[${ip}]` : ip}:${port}${path}`
     const asked = `${method} ${path} on port ${port}`
     const verdict = await firstUnrefused(bogusCredentials(probe, url, ctx.now()), async ({ what, headers }) => {
-      const answer = await bogusVerdict(ctx, engine, kovoId, url, method, headers, probe.refusal, deadline)
-      checks.push({ service, tried: `${what}: ${asked}`, result: answer.kind })
+      const running = async () => (await serviceRunning(engine, project, composeService)).kind !== 'gone'
+      const answer = await bogusVerdict(ctx, engine, kovoId, url, method, headers, probe.refusal, deadline, running)
+      checks.push({ service, tried: `${what}: ${asked}`, result: answer.kind === 'unanswered' ? 'unproven' : answer.kind })
       return { ...answer, what }
     })
     switch (verdict.kind) {
@@ -428,6 +438,7 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
         continue
       case 'accepted':
         return fail(
+          'failed',
           'compose_file',
           `Emulate's ${service} (service ${composeService}) answered ${asked} with ${verdict.status} to a request with ` +
             `${verdict.what}, so it treats anyone as a real user and every cross-account finding against it ` +
@@ -435,7 +446,9 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
             'in test mode (listed in .kovo/lab.json) instead, then retry.',
         )
       case 'unproven':
+      case 'unanswered':
         return fail(
+          verdict.kind === 'unproven' ? 'failed' : 'unanswered',
           'compose_file',
           `Kovo could not prove that Emulate's ${service} (service ${composeService}) refuses bogus credentials: ${asked} ` +
             `${verdict.reason}. Make ${composeService} serve ${service} on port ${port} with \`strict_scopes: true\`, then retry.`,
@@ -508,10 +521,10 @@ async function firstUnrefused(attempts, ask) {
 }
 
 /**
- * One service's answer to the bogus credential.
- * @returns {Promise<{ kind: 'refused' } | { kind: 'accepted', status: number } | { kind: 'unproven', reason: string }>}
+ * One service's answer to the bogus credential; `running`: whether it may still give one.
+ * @returns {Promise<{ kind: 'refused' } | { kind: 'accepted', status: number } | { kind: 'unproven' | 'unanswered', reason: string }>}
  */
-async function bogusVerdict(ctx, engine, kovoId, url, method, headers, refusal, deadline) {
+async function bogusVerdict(ctx, engine, kovoId, url, method, headers, refusal, deadline, running) {
   for (let attempt = 0; ; attempt++) {
     const remaining = deadline - ctx.now()
     if (remaining <= 0 && attempt > 0) break
@@ -521,10 +534,11 @@ async function bogusVerdict(ctx, engine, kovoId, url, method, headers, refusal, 
     )
     const answer = res.code === 0 ? parseAnswer(res.stdout) : null
     if (answer !== null) return judge(answer, refusal)
-    if (deadline - ctx.now() <= 0) return { kind: 'unproven', reason: `got no HTTP answer (${lastLine(res)})` }
+    if (deadline - ctx.now() <= 0) return { kind: 'unanswered', reason: `got no HTTP answer (${lastLine(res)})` }
+    if (!(await running())) return { kind: 'unanswered', reason: `got no HTTP answer (${lastLine(res)}) and its container stopped` }
     await ctx.sleep(LAB_PROBE_PAUSE_MS)
   }
-  return { kind: 'unproven', reason: 'got no HTTP answer before the boot deadline' }
+  return { kind: 'unanswered', reason: 'got no HTTP answer before the boot deadline' }
 }
 
 /** @returns {{ status: number, ok: boolean | null, error: string | null } | null} */

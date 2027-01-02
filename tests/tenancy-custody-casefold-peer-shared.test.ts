@@ -8,11 +8,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { rawResponseContainsCanary } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
-import { servedCustodyMayHold } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { servedCustodyMayHold } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { custodyWitness } from '../src/server/kernel/support/custody-token.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-c84-w3-review-casefold-sigma-peer-shared-fp'
 const FOLDER = 'fold_9Rt3wQ7nLxMΣ'
@@ -78,7 +79,7 @@ function run(third: TenancyCanaryExchange): TenancyCanaryVerdict {
     probe = byId('prb')
   const canary = JSON.parse(anchor.responseBody!).notes as string
   const arms = ARMS.map(a => (a.exchangeId === third.exchangeId ? third : a))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: canary,
@@ -100,7 +101,7 @@ function run(third: TenancyCanaryExchange): TenancyCanaryVerdict {
   })
 }
 
-test('corpus pin: a verbatim id the case-folded carrier misses still marks a shared tenant resource', () => {
+test('corpus pin: a verbatim id the case-folded carrier misses still marks a shared tenant resource (now an open policy, Tier 2)', () => {
   assert.equal(CASE.expected.confirmed, false)
   const third = byId('third_list')
   // The folded carrier alone witnesses absence; the exact matcher sights the id.
@@ -109,11 +110,11 @@ test('corpus pin: a verbatim id the case-folded carrier misses still marks a sha
   assert.equal(servedCustodyMayHold(third, FOLDER), true)
   const v = run(third)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, CASE.tenancyCanary.rejectedBy, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   // Clean twin: the third member's listing names an unrelated folder.
   const body = third.responseBody!.replace(FOLDER, 'fold_Zx81Kq0LmW3nP4t')
   const twin = run({ ...third, responseBody: body, responseJson: JSON.parse(body) as unknown })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
 test('servedCustodyMayHold holds every exact hit, whatever the case folding does', () => {

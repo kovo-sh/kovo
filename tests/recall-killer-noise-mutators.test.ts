@@ -282,7 +282,12 @@ describe('noise recall-killer mutators (loopback, untouched kernel)', () => {
     ].map(parseMutation)
     const report = await fuzzRecallKillers(pool, [jsonRead], stacks)
     assert.deepEqual(report.cleanTwinFps, [])
-    assert.deepEqual(report.invalid, [])
+    // A redirect create is an open policy only once the probe shows its value. The clean probe is refused, so that round
+    // keeps naming the unread setup: no kernel verdict to score, and nothing confirmed.
+    assert.deepEqual(
+      report.invalid.map(c => [c.mutation, c.mode, c.verdict.kind, c.confirmedKis]),
+      [[stacks[0]!.id, 'clean', 'vacuous', 0]],
+    )
     for (const m of stacks)
       assert.ok(
         report.cells.some(c => c.mutation === m.id && c.fired > 0),

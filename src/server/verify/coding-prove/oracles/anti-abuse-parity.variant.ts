@@ -52,7 +52,7 @@ import {
   type ReadbackReplay,
 } from '../prove-anti-abuse-readback-control.ts'
 import { projectAntiAbuseWireParityFacts } from '../prove-anti-abuse-wire-custody.ts'
-import { replayExchange } from '../prove-control-replay.ts'
+import { sendReplay } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
@@ -62,7 +62,7 @@ import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
 /**
  * The host preparation of a `missing_authentication` arm routed from `anti_abuse_parity`; `null` for every other
- * route. The readback bracket replays through the host's own broker (`replayExchange`), never the script.
+ * route. The readback bracket replays through the host's own broker (`sendReplay`), never the script.
  */
 export async function prepareAntiAbuseParityVariant(
   ctx: RouteSettlementContext,
@@ -73,7 +73,7 @@ export async function prepareAntiAbuseParityVariant(
     core,
     state,
     input,
-    (src, swaps) => replayExchange(core, state, src, swaps),
+    (src, swaps) => sendReplay(core, state, src, swaps),
     drive => driveFormLoginAntiAbuseRound({ ...drive, core, state }),
   )
 }
@@ -139,16 +139,20 @@ export async function prepareAntiAbuseParity(
   }
   const { factLog, recordedIds } = core.evidence
   const burstIds = state.exchanges.filter(e => e.roleTag === BURST_ROLE).map(e => e.exchangeId)
-  const controlIds = state.exchanges.filter(e => e.roleTag === CONTROL_ROLE).map(e => e.exchangeId)
+  const taggedAs = (role: string): string[] =>
+    state.exchanges.filter(e => e.roleTag === role).map(e => e.exchangeId)
+  // A universal round marks the valid login as its probe; an explicit `validControl` always wins over that synonym.
+  const boundControls = taggedAs(CONTROL_ROLE)
+  const controlIds = boundControls.length > 0 ? boundControls : taggedAs('probe')
   if (burstIds.length === 0)
     return reject(
       'missing_invalid_burst',
-      `Bind every invalid-guess request: kovo.bind({ ${BURST_ROLE}: res }) after each send.`,
+      `Send every invalid guess as its own await kovo.control('${BURST_ROLE}', () => anon.fetch(url, init)) call.`,
     )
   if (controlIds.length !== 1)
     return reject(
       controlIds.length === 0 ? 'missing_valid_control' : 'ambiguous_valid_control',
-      `Send exactly ONE kovo.bind({ ${CONTROL_ROLE}: res }) request (the valid credential) after the burst.`,
+      `Send exactly ONE kovo.control('${CONTROL_ROLE}', fn) request (the valid credential) after the burst.`,
     )
   const readbackIds = state.exchanges
     .filter(e => e.roleTag === READBACK_ROLE)
@@ -156,7 +160,7 @@ export async function prepareAntiAbuseParity(
   if (readbackIds.length > 1)
     return reject(
       'ambiguous_token_readback',
-      `Send at most ONE kovo.bind({ ${READBACK_ROLE}: res }) read (the control-minted body token as its only credential).`,
+      `Send at most ONE kovo.control('${READBACK_ROLE}', fn) read (the control-minted body token as its only credential).`,
     )
   /** Per-arm host placement: event-order stamps and the wall-clock window. */
   const placed = new Map<string, ArmPlacement>()
@@ -178,7 +182,7 @@ export async function prepareAntiAbuseParity(
     if (order.sentOrder === null || order.doneOrder === null)
       return reject(
         'exchange_timing_unstamped',
-        `Exchange ${id} carries no host event order; send every arm through this round's kovo.http / kovo.sync.`,
+        `Exchange ${id} carries no host event order; send every arm through this round's user.fetch.`,
       )
     placed.set(id, {
       sent: order.sentOrder,
@@ -253,12 +257,14 @@ export async function prepareAntiAbuseParity(
     const w = factLog.getExchangeTiming(f.exchangeId)
     return w?.kind !== 'windowed' || (w.startedAtMs <= hi && w.endedAtMs >= lo)
   })
-  if (foreign)
+  if (foreign) {
+    state.choreography.burstIntruder = foreign.exchangeId
     return reject(
       'foreign_exchange_in_burst_window',
       `Exchange ${foreign.exchangeId} hit ${control.origin} inside the burst -> control window; send the ` +
         `${BURST_ROLE} burst and the ${CONTROL_ROLE} back to back with no other request to that origin.`,
     )
+  }
   const custody = factLog.authCustody()
   // R3-05 host liveness bracket: negative control (token slot swapped), then the verbatim liveness replay.
   const readbackSrc = state.exchanges.find(e => e.exchangeId === tokenReadback?.exchangeId)

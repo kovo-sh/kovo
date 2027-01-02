@@ -31,6 +31,7 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ORIGIN = 'https://qa-target.example.invalid'
 
@@ -414,7 +415,7 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
   const publicListBody = '{"items":[{"id":"item-1","title":"Public Doc","owner":"catalog"}]}'
 
   // Negative 1: Control carries host-minted synthetic invalid Bearer (401), anonymous probe adds X-Forwarded-User (200) -> REJECT
-  const synthBearerControl = verifyReceipt(receipt, {
+  const synthBearerControl = verifyWithOwnerEvidence(receipt, {
     entries: [
       {
         exchangeId: 'ctl',
@@ -468,7 +469,7 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
   assert.match(synthBearerControl.reason, /R4-H-7|self-sabotaged|synthetic invalid/i)
 
   // Negative 2: Control carries caller invalid Bearer (no authMutated flag) + anonymous probe adds X-Forwarded-User -> REJECT
-  const plainBearerControl = verifyReceipt(receipt, {
+  const plainBearerControl = verifyWithOwnerEvidence(receipt, {
     entries: [
       {
         exchangeId: 'ctl', origin: ORIGIN,
@@ -493,7 +494,7 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
 
   // Negative 3: Control mutates same header (`x-forwarded-user: wrong` -> 401) vs `x-forwarded-user: admin` -> 200
   // WITHOUT any bare anonymous 401 ablation arm -> REJECT
-  const missingAblation = verifyReceipt(receipt, {
+  const missingAblation = verifyWithOwnerEvidence(receipt, {
     entries: [
       {
         exchangeId: 'ctl', origin: ORIGIN,
@@ -517,7 +518,7 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
   assert.match(missingAblation.reason, /ablation/i)
 
   // Negative 4: Transcript records a bare anonymous 200 on the same route (endpoint is permit-all) -> REJECT
-  const permitAllInTranscript = verifyReceipt(receipt, {
+  const permitAllInTranscript = verifyWithOwnerEvidence(receipt, {
     entries: [
       {
         exchangeId: 'anon-200', origin: ORIGIN,
@@ -574,6 +575,6 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
       }),
     },
   ]
-  const genuineVerdict = verifyReceipt(receipt, { entries: genuineEntries })
+  const genuineVerdict = verifyWithOwnerEvidence(receipt, { entries: genuineEntries })
   assert.equal(genuineVerdict.confirmed, true, genuineVerdict.reason)
 })

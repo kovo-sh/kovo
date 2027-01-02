@@ -21,6 +21,7 @@ import {
   type ParsedTapResult,
 } from '../runtime-profile.ts'
 import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -41,7 +42,7 @@ export type FileRunClass =
 export interface FileRunEvidence {
   file: string
   tapText: string
-  /** How the child ended (`timed_out`: our own per-file wall cap fired the kill). */
+  /** How the child ended (`timed_out`: our own per-file limit fired the kill, and `detail` names that limit). */
   exit: ChildExit
   openHandles: readonly string[]
   timeoutSec: number
@@ -68,6 +69,22 @@ export function parseOpenHandleHang(detail: string): OpenHandleHang {
   return { kind: leaked ? 'leaked_after_exit' : 'killed_at_wall_cap' }
 }
 
+/**
+ * `, while running <case> (<file:line:column>); <case> ...`: the cases a SIGTERM interrupted, as node:test names them in
+ * the file's TAP (innermost case only). Empty without such a line: a synchronous loop never lets node:test write one.
+ * It belongs right after the limit: readers take the rest of a verdict line for the cases that failed before the kill.
+ */
+export function whileRunning(tapText: string, repoRoot: string): string {
+  const cases = [...tapText.matchAll(/^# Interrupted while running: (.*)$/gm)].map(([, line]) => {
+    const text = line!.replace(/\\([\\#])/g, '$1') // the TAP reporter's escapes
+    const at = /^(.*) at (.+:\d+:\d+)$/.exec(text)
+    if (at === null) return text
+    const place = at[2]!
+    return `${at[1]} (${place.startsWith(`${repoRoot}/`) ? place.slice(repoRoot.length + 1) : place})`
+  })
+  return cases.length === 0 ? '' : `, while running ${cases.join('; ')}`
+}
+
 export function classifyFileRun(ev: FileRunEvidence): FileRunOutcome {
   const { file, timeoutSec, openHandles } = ev
   const out = (klass: FileRunClass, why: string) => ({
@@ -82,7 +99,7 @@ export function classifyFileRun(ev: FileRunEvidence): FileRunOutcome {
     const failed = cases.filter(c => c.status === 'fail').map(c => c.name)
     return out('TEST_FAIL', `${s.fail} of ${s.tests} test(s) failed: ${failed.join('; ')}`)
   }
-  // Killed at our own wall cap: a timing verdict, even when a case failed first (a child of a starved test dies by
+  // Killed at our own limit: a timing verdict, even when a case failed first (a child of a starved test dies by
   // signal and its assertion names no timing): only a complete all-pass TAP that then hung is an open-handle hang.
   if (ev.exit.kind === 'timed_out') {
     if (finished && s.fail === 0 && s.cancelled === 0 && s.pass > 0)
@@ -92,10 +109,7 @@ export function classifyFileRun(ev: FileRunEvidence): FileRunOutcome {
       failed.length > 0
         ? `; ${failed.length} case(s) failed before the kill: ${failed.join('; ')}`
         : ''
-    return out(
-      'TEST_TIMEOUT',
-      `suite still running at the ${timeoutSec}s wall cap (killed)${before}`,
-    )
+    return out('TEST_TIMEOUT', `suite still running at the ${ev.exit.detail} (killed)${before}`)
   }
   // Exited on its own with a complete TAP summary -> a verdict; killed / spawn failure / no summary -> INCONCLUSIVE.
   const exited = (code: number): FileRunOutcome | null => {
@@ -117,15 +131,6 @@ const PROBE_SRC =
   "import{writeFileSync as w}from'node:fs';process.on('exit',()=>{const p=process.env.KOVO_FAST_TEST_HANDLE_PROBE;" +
   'if(p)w(p,JSON.stringify(process.getActiveResourcesInfo()))})'
 const PROBE_IMPORT = `data:text/javascript,${encodeURIComponent(PROBE_SRC)}`
-
-function killGroup(pid: number | undefined): void {
-  if (pid === undefined) return
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-  }
-}
 
 const liveGroups = new Set<number>()
 
@@ -154,14 +159,14 @@ export function runScopedFile(file: string, timeoutSec: number): Promise<FileRun
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      killGroup(pid)
+      signalGroupOrThrow(pid, 'SIGKILL')
     }, timeoutSec * 1000)
     let settled = false
     const settle = (exit: ChildExit): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      killGroup(pid)
+      signalGroupOrThrow(pid, 'SIGKILL')
       if (pid !== undefined) liveGroups.delete(pid)
       const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
       const probe = existsSync(probePath) ? readFileSync(probePath, 'utf8') : '[]'
@@ -199,7 +204,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (files.length === 0) throw new Error('scoped mode needs --files a,b or --file f')
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.once(sig, () => {
-      for (const pid of liveGroups) killGroup(pid)
+      for (const pid of liveGroups) signalGroupOrThrow(pid, 'SIGKILL')
       process.exit(130)
     })
   }

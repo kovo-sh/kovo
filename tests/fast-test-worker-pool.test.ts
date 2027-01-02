@@ -17,6 +17,7 @@
  *     run dirs are covered in `test-sandbox-lifetime.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -42,7 +43,12 @@ import {
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
 import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
-import { buildHermeticTestEnv, parseTapOutput, tracerImports } from '../scripts/runtime-profile.ts'
+import {
+  buildHermeticNodeTestArgs,
+  buildHermeticTestEnv,
+  parseTapOutput,
+  tracerImports,
+} from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -125,14 +131,19 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     mkdirSync(sandboxRoot)
     const pool = createWarmRunnerPool({
       heapRecycleBytes: FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
-      bootTimeoutMs: 60_000,
       sandboxRoot,
       repoGuardImports: [pathToFileURL(preload).href],
     })
     t.after(() => pool.close())
     const plain: WarmAffinity = { kind: 'plain' }
     const run = (file: string, affinity: WarmAffinity = plain, timeoutMs = 60_000) =>
-      pool.run({ file, extraEnv: {}, timeoutMs, affinity, gate: { kind: 'untraced' } })
+      pool.run({
+        file,
+        extraEnv: {},
+        limits: { stuckMs: timeoutMs, wallMs: timeoutMs },
+        affinity,
+        gate: { kind: 'untraced' },
+      })
     const probes = () =>
       readFileSync(log, 'utf8')
         .trim()
@@ -259,6 +270,107 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     })
   })
 
+  test('a skipped describe block is one skipped case; todo, empty and parent blocks add none', async t => {
+    const dir = makeTempDir(t, 'kovo-ftp-blocks-')
+    const file = join(dir, 'blocks.test.mjs')
+    const never = `() => { test('never named', () => {}) }`
+    writeFileSync(
+      file,
+      `import { describe, test } from 'node:test'\ntest('ran', () => {})\n` +
+        `describe('by option', { skip: 'no docker' }, ${never})\ndescribe.skip('by method', ${never})\n` +
+        `describe('outer', () => {\n  test('inner', () => {})\n  describe('nested', { skip: true }, ${never})\n})\n` +
+        `describe('only nested', () => { describe('deep', { skip: true }, ${never}) })\n` +
+        `describe('later', { todo: 'tracked' }, () => { test('todo case', () => {}) })\n` +
+        `describe('empty todo', { todo: true }, () => {})\ndescribe('empty', () => {})\n` +
+        `describe('parent', () => { test('leaf', { skip: true }, () => {}) })\n`,
+    )
+    const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
+    const run = await spawnAsync(t, process.execPath, buildHermeticNodeTestArgs(file), {
+      cwd: dir,
+      env,
+      signal: t.signal,
+    })
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`)
+    assert.deepEqual(
+      parseTapOutput(run.stdout).cases.map(c => [c.name, c.status, c.type]),
+      [
+        ['ran', 'pass', 'test'],
+        ['by option', 'skipped', 'suite'],
+        ['by method', 'skipped', 'suite'],
+        ['outer > inner', 'pass', 'test'],
+        ['outer > nested', 'skipped', 'suite'],
+        ['only nested > deep', 'skipped', 'suite'],
+        ['later > todo case', 'todo', 'test'],
+        ['parent > leaf', 'skipped', 'test'],
+      ],
+    )
+  })
+
+  test('runner e2e: a skipped block is in the file row, and never makes a quarantined case inside it stale', async t => {
+    const dir = makeTempDir(t, 'kovo-ftp-skip-')
+    const [root, testsDir] = [join(dir, 'root'), join(dir, 'tests')]
+    mkdirSync(root)
+    mkdirSync(testsDir)
+    for (const sub of ['scripts', 'node_modules']) {
+      symlinkSync(join(REPO_ROOT, sub), join(root, sub), 'dir')
+    }
+    const block = `describe('needs docker', { skip: true }, () => { test('boots', () => {}) })\n`
+    const head = `import { describe, test } from 'node:test'\n`
+    writeFileSync(join(testsDir, 'beside.test.ts'), `${head}test('ran', () => {})\n${block}`)
+    writeFileSync(join(testsDir, 'whole.test.ts'), `${head}${block}`)
+    writeFileSync(
+      join(testsDir, 'pinned.test.ts'),
+      `// ${HDR}: own process\n${head}test('ran', () => {})\n${block}`,
+    )
+    const q = join(dir, 'QUARANTINE.json')
+    const entry = {
+      file: 'tests/whole.test.ts',
+      testName: 'needs docker > boots',
+      ownerStream: 'fix-flaky-whole',
+      reason: 'flaky boot',
+      expires: '2099-01-01',
+    }
+    writeFileSync(q, JSON.stringify({ version: 2, maxQuarantinedCases: 1, entries: [entry] }))
+    const runner = join(root, 'scripts/run-fast-tests.sh')
+    const args = [
+      '--suites-only',
+      '--json',
+      '--jobs',
+      '2',
+      '--tests-dir',
+      testsDir,
+      '--quarantine',
+      q,
+    ]
+    const res = await spawnAsync(t, 'bash', [runner, ...args], {
+      cwd: root,
+      env: {
+        ...process.env,
+        KOVO_FAST_TEST_TIMINGS: '0',
+        KOVO_FAST_TEST_COMPILE_CACHE: '0',
+        KOVO_NO_FLAKE_RETRY: '1',
+        KOVO_CACHE_DIR: join(dir, 'kovo-cache'),
+      },
+      signal: t.signal,
+    })
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+    const p = JSON.parse(res.stdout) as {
+      staleEntries: unknown[]
+      quarantined: number
+      totalSkip: number
+      files: Array<{ file: string; mode: string; tests: number; pass: number; skipped: number }>
+    }
+    assert.deepEqual([p.staleEntries, p.quarantined, p.totalSkip], [[], 1, 3])
+    assert.deepEqual(
+      p.files.map(f => [f.file, f.mode, f.tests, f.pass, f.skipped]),
+      [
+        ['tests/beside.test.ts', 'warm', 2, 1, 1],
+        ['tests/pinned.test.ts', 'isolated', 2, 1, 1],
+        ['tests/whole.test.ts', 'warm', 1, 0, 1],
+      ],
+    )
+  })
+
   test('unit queue: one unit per file, affected first, then longest expected first', () => {
     const ms: Record<string, number> = {
       'tests/a.test.ts': 10,
@@ -346,7 +458,13 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
     const p = JSON.parse(res.stdout) as {
       ok: boolean
-      files: Array<{ file: string; mode: string; ok: boolean }>
+      files: Array<{
+        file: string
+        mode: string
+        ok: boolean
+        limitMs: number
+        loadPerCore: number | null
+      }>
       scheduling: {
         plannedWarmFiles: number
         warmPool: Record<string, number>
@@ -355,6 +473,19 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       }
     }
     assert.equal(p.ok, true)
+    // Each file's report names the wall cap the runner enforces and the load it ended under, warm or isolated.
+    const runner = join(root, 'scripts/run-fast-tests.sh')
+    const printed = await spawnAsync(t, 'bash', [runner, '--print-timeouts'], {
+      cwd: root,
+      env: process.env,
+      signal: t.signal,
+    })
+    const budgets = printed.stdout.split('\n').find(l => l.includes('"fileTimeoutMs"'))
+    const { fileTimeoutMs } = JSON.parse(budgets ?? '{}') as { fileTimeoutMs: number }
+    for (const f of p.files) {
+      assert.equal(f.limitMs, fileTimeoutMs, f.file)
+      assert.ok(typeof f.loadPerCore === 'number' && f.loadPerCore >= 0, JSON.stringify(f))
+    }
     // Host test slots are claimed per lane (--jobs 2) and reused across every warm, isolated and re-queued file.
     assert.ok(
       p.scheduling.testSlots.acquisitions >= p.files.length,
@@ -446,34 +577,37 @@ test('binds', async () => {
     }
   })
 
-  test('the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones', async t => {
-    const dir = makeTempDir(t, 'kovo-reap-')
-    const [bin, tmp] = [join(dir, 'bin'), join(dir, 'tmp')]
-    mkdirSync(bin)
-    const old = new Date(Date.now() - 3 * 3600_000)
-    for (const name of ['kf-stale1', 'kf-fresh1', 'other-1']) {
-      mkdirSync(join(tmp, name, 't'), { recursive: true })
-      if (name !== 'kf-fresh1') utimesSync(join(tmp, name), old, old)
-    }
-    // Host boundary only: `ps` starts one aged and one young runner stand-in (reaped with the script's process group),
-    // `find` searches the fixture dir in place of `/tmp`.
-    const shim = (name: string, body: string) =>
-      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
-    const row = (age: number) =>
-      `sleep 60 >/dev/null 2>&1 &\necho "$! ${age} node --test-reporter-destination=/tmp/kf-abc123/r.tap"`
-    shim('ps', `${row(2000)}\n${row(60)}`)
-    shim('find', `[ "$1" = /tmp ] || exit 9\nshift\nPATH="\${PATH#*:}" exec find '${tmp}' "$@"`)
-    const said: string[] = []
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
-    const run = (script: string) =>
-      spawnAsync(t, '/bin/sh', ['-c', script], { cwd: dir, env, signal: t.signal })
-    await reapLocalOrphans('local', run, line => said.push(line))
-    assert.deepEqual(said, ['[pool-scheduler] ORPHAN_KF_REAPED node=local count=1'])
-    assert.deepEqual(
-      ['kf-stale1', 'kf-fresh1', 'other-1'].map(n => existsSync(join(tmp, n))),
-      [false, true, true],
-    )
-  })
+  for (const os of ['Linux', 'Darwin'] as const)
+    test(`the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones (${os})`, async t => {
+      const dir = makeTempDir(t, 'kovo-reap-')
+      const [bin, tmp] = [join(dir, 'bin'), join(dir, 'tmp')]
+      mkdirSync(bin)
+      const old = new Date(Date.now() - 3 * 3600_000)
+      for (const name of ['kf-stale1', 'kf-fresh1', 'other-1']) {
+        mkdirSync(join(tmp, name, 't'), { recursive: true })
+        if (name !== 'kf-fresh1') utimesSync(join(tmp, name), old, old)
+      }
+      // Host boundary only: `uname` names the system, `ps` answers in the columns it is asked for there. It starts one aged and one young runner stand-in (reaped with
+      // the script's process group); `find` searches the fixture dir in place of `/tmp`.
+      const shim = (name: string, body: string) =>
+        writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+      const row = (age: string) =>
+        `sleep 60 >/dev/null 2>&1 &\necho "$! ${age} node --test-reporter-destination=/tmp/kf-abc123/r.tap"`
+      const [aged, young] = os === 'Linux' ? ['2000', '60'] : ['1 1 S 33:20', '1 1 S 01:00']
+      shim('uname', `echo ${os}`)
+      shim('ps', `${row(aged)}\n${row(young)}`)
+      shim('find', `[ "$1" = /tmp ] || exit 9\nshift\nPATH="\${PATH#*:}" exec find '${tmp}' "$@"`)
+      const said: string[] = []
+      const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+      const run = (script: string) =>
+        spawnAsync(t, '/bin/sh', ['-c', script], { cwd: dir, env, signal: t.signal })
+      await reapLocalOrphans('local', run, line => said.push(line))
+      assert.deepEqual(said, ['[pool-scheduler] ORPHAN_KF_REAPED node=local count=1'])
+      assert.deepEqual(
+        ['kf-stale1', 'kf-fresh1', 'other-1'].map(n => existsSync(join(tmp, n))),
+        [false, true, true],
+      )
+    })
 })
 
 // Moved from the retired tests/cluster-static-runner-and-signal-ledger.test.ts (deleted on main).
@@ -593,6 +727,15 @@ describe('fast-test warm admission', () => {
     assert.equal(S.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
     assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
   })
+})
+
+test('hermetic env: git starts no background maintenance in a test repository', () => {
+  const env = buildHermeticTestEnv(join(tmpdir(), 'kf-hermetic-git'))
+  const read = spawnSync('git', ['config', '--type=bool', 'maintenance.auto'], {
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(read.stdout, 'false\n', read.stderr)
 })
 
 test('hermetic env: a traced parent keeps only its trace preload in NODE_OPTIONS (warm / child handshakes)', () => {

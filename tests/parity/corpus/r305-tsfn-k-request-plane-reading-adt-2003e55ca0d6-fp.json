@@ -5,8 +5,9 @@
   "description": "R3-05 independent review pin for the empty request reading. principal_b listed an invite code, then principal_a sent a recorded zero-length body whose custom header alone carried that code. An empty body must keep the header planes readable, so the handle is seen as redeemed before the proof and the read must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/handle-veto-own-cred.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-own-cred.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

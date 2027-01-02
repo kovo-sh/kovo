@@ -5,7 +5,7 @@
  * in `kovo.fork` and bind values `{ from: 'smtp' | 'db' | 'dom' }`: a guaranteed `fork_unavailable` /
  * `plane_capture_unavailable` rejection in every production run. Until a real lab adapter exists, no round ledger may
  * be a hard-wired `detached` port and the LLM-facing surface may not advertise a member that can only reject.
- * KOVO-NEXT-P5C: `kovo.fork` / `kovo.prove({ twins })` now ride the live `LabRunner.forkPortFor` -> `ProveHostCore.forkUniverse`
+ * KOVO-NEXT-P5C: `kovo.fork` and the host race twins now ride the live `LabRunner.forkPortFor` -> `ProveHostCore.forkUniverse`
  * port; the round only carries its fork ledger (where hops dial), never a port.
  */
 import assert from 'node:assert/strict'
@@ -15,6 +15,7 @@ import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   runForkUniverseBinding,
+  RunLabCopy,
   startRunForkPrewarm,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -26,23 +27,33 @@ const noForkDb = () => NO_FORK_DB
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
   const ledgers = newRoundExecLedgers() as unknown as Record<string, unknown>
   assert.deepEqual(Object.keys(ledgers).sort(), [
+    'asyncFsControlHoldMs',
+    'bracketPeer',
     'browserAttestations',
     'browserExecNonces',
     'chain',
     'choreography',
     'dbRowSnapshots',
     'deltaMints',
+    'earlierRounds',
+    'forgedSessions',
     'fork',
     'hostClock',
     'jarRotationListeners',
+    'nonceEgress',
     'openWsSockets',
+    'phases',
+    'postReads',
     'preProbeObserve',
     'probeAdjudication',
     'proveCalls',
+    'scriptPhase',
     'secretCustody',
     'settleSeries',
     'standingSettlement',
-    'tenancyRearms',
+    'vaultAtomReads',
+    'webauthnMints',
+    'webhookKeys',
     'wsLedger',
   ])
   const detached = (v: unknown): boolean =>
@@ -53,22 +64,43 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     assert.equal(detached(value), false, `${key} is a detached port`)
 })
 
-test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only over the live LabRunner fork port', async () => {
+test('the kovo SDK surface advertises kovo.fork and host twins only over the live LabRunner fork port', async () => {
   const dts = renderKovoSdkDts()
-  // P5C: `kovo.fork` / `kovo.prove({ twins })` ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a
+  // P5C: `kovo.fork` and the twins ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a
   // round port; the retired `kovo.raceFork` member is gone.
   assert.match(dts, /readonly fork: <T>\(fn: \(\) => Promise<T> \| T\) => Promise<T>/)
-  assert.match(dts, /readonly twins\?: "race" \| "race_mutual" \| "prerequisite"/)
+  assert.match(dts, /`kovo\.sync\(\[\.\.\.\]\)` for a race/)
+  assert.match(dts, /A race runs on fresh target copies where the lab can fork/)
+  assert.doesNotMatch(dts, /\btwins\?:/)
   assert.doesNotMatch(dts, /raceFork/)
   const fork = newRoundExecLedgers().fork
   assert.deepEqual(Object.keys(fork).sort(), [
+    'boot',
     'canonicalDemanded',
-    'explore',
+    'coldRestart',
+    'raceTwins',
     'scopes',
+    'send',
     'sentinels',
+    'served',
+    'sibling',
     'universe',
   ])
-  assert.deepEqual(fork.universe, { kind: 'uncommitted' })
+  // One state holds the round's universe, its fork plan, whether it asks for a live replay, and its fork's callbacks.
+  assert.deepEqual(
+    { ...fork.universe },
+    {
+      kind: 'uncommitted',
+      plan: { kind: 'shared_recon_readonly', unforkable: null },
+      asks: 'nothing',
+      peers: { kind: 'none' },
+    },
+  )
+  assert.deepEqual(fork.raceTwins, { kind: 'none' })
+  // Data, never a port: the round's place in a harmless-sibling replay (none until its settlement asks for one).
+  assert.deepEqual(fork.sibling, { kind: 'none' })
+  // Data, never a port: what `kovo.coldRestart()` did to the round's fork.
+  assert.deepEqual(fork.coldRestart, { kind: 'none' })
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
   assert.deepEqual(fork.sentinels, { universe: { kind: 'live' }, planted: [] })
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
@@ -81,7 +113,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
       prewarmed.push(signal)
       throw boom
     },
-    fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
+    fork: async () => ({ kind: 'unavailable', reason: 'engine_unforkable' }),
   }
   const bound = runForkUniverseBinding(
     { forkPortFor: () => port },
@@ -96,6 +128,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   const handle = startRunForkPrewarm({
     runId: 'run-1',
     forkUniverse: bound,
+    labCopy: new RunLabCopy(() => 0),
     sourceKind: 'llm',
     runSignal: run.signal,
     now: () => 0,
@@ -125,6 +158,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   await startRunForkPrewarm({
     runId: 'run-1',
     forkUniverse: boundForkUniverse(unreachable),
+    labCopy: new RunLabCopy(() => 0),
     sourceKind: 'llm',
     runSignal: new AbortController().signal,
     now: () => 0,

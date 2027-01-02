@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goals — Kovo Docs</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>(function(){try{var p=localStorage.getItem('kovo-rfd-theme');document.documentElement.dataset.theme=(p==='light'||p==='dark')?p:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){document.documentElement.dataset.theme='dark';}})();</script>
+<link rel="stylesheet" href="./rfd.css">
+</head>
+<body>
+
+<kovo-topbar active="goals"></kovo-topbar>
+
+<section class="rfd-hero">
+  <div class="container">
+    <div class="rfd-hero-inner">
+      <h1>Goals</h1>
+      <p class="rfd-hero-sub">The engineering tenets and harness design laws that guide how Kovo is built.</p>
+    </div>
+  </div>
+</section>
+
+<div class="rfd-body-wrap">
+  <div class="container">
+    <div class="rfd-body-cols no-toc">
+      <article class="asciidoc-body">
+        <div class="gloss-groups">
+<section class="gloss-section"><h2 class="gloss-cat-heading" id="golden-tenets">Golden Architecture Tenets</h2><dl class="gloss-dl"><div class="gloss-item"><dt><span class="goal-idx">01</span>Mission</dt><dd>Build an automated differential security-contract and authorization verifier with strict 0.0% false positives on wire-proven (Tier 1) findings and high recall on Critical and High flaws. Merged PRs, tests and scaffolding earn no credit while live DeepSeek Flash Critical+High recall at strict 0.0% Tier 1 FP stays flat; never propose switching or A/B-testing away from the locked production model: every recall miss is our harness, primitive, feedback or prompt bug.</dd></div><div class="gloss-item"><dt><span class="goal-idx">02</span>Bitter lesson</dt><dd>Prefer universal host primitives and LLM reasoning over heuristics, wordlists, or framework/language-specific workarounds that do not scale. It applies to architecture too: the model decides what to investigate and when to spawn subagents, and the host never imposes task queues, forced lenses, static worker caps or multi-generation wrappers; when a subsystem fights the model across two live runs, delete that generation instead of patching seams inside it.</dd></div><div class="gloss-item"><dt><span class="goal-idx">03</span>Static type safety &amp; ADTs</dt><dd>Make illegal seam states unrepresentable with discriminated unions, branded handles, and <code>assertNever</code>; eliminate bug classes at compile time.</dd></div><div class="gloss-item"><dt><span class="goal-idx">04</span>Wire proof is first-class proof</dt><dd>Confirm only from host-attested wire facts, causal host order, and negative controls; fail closed on ambiguity or truncation, never trust model claims.</dd></div><div class="gloss-item"><dt><span class="goal-idx">05</span>Host proves, LLM reasons</dt><dd>Host owns auth custody, wire codecs, sealed facts, and the confirmation kernel; the LLM owns source reading, navigation, ID resolution, and differential input synthesis.</dd></div><div class="gloss-item"><dt><span class="goal-idx">06</span>One path, zero cages</dt><dd>Delete dual paths, silent fallbacks, and invented caps; preserve KV cache, verbatim memory, and monotonic compute scaling.</dd></div><div class="gloss-item"><dt><span class="goal-idx">07</span>Pure, replayable kernel</dt><dd>Keep the confirmation kernel pure, deterministic, and acyclic over sealed host facts — zero I/O, zero LLM calls, 100% replayable from recorded snapshots.</dd></div><div class="gloss-item"><dt><span class="goal-idx">08</span>Zero-contention registries</dt><dd>Auto-discover per-item fixtures and pins; registries stay shrink-only or generated (train-time regenerated JSON such as <code>kernel-manifest.json</code> and <code>fast-test-timings.json</code>), never a hand-edited JSON or switch hub that serializes unrelated lanes.</dd></div><div class="gloss-item"><dt><span class="goal-idx">09</span>Agent-native, empirically proven DX</dt><dd>Build every LLM-facing surface (SDK, CLI, rejections, prompts, intake packets, repo views) on training-data-native idioms (Web Platform, Playwright, POSIX, Chrome DevTools), inspect the verbatim context window on real recorded artifacts, and blind-test on the actual target model (DeepSeek Flash) across messy real scenarios before shipping — never judge by armchair prose or toy demos.</dd></div></dl></section>
+<section class="gloss-section"><h2 class="gloss-cat-heading" id="harness-laws">Six Harness Design Laws</h2><dl class="gloss-dl"><div class="gloss-item"><dt><span class="goal-idx">01</span>Preserve KV prefix &amp; verbatim memory</dt><dd>never compact, truncate, rewrite, or reorder prior turns or tool outputs autonomously (prompt caching is a 5–10× multiplier and verbatim history is working memory). Control context growth at call time via tool ergonomics (<code>rg</code>, <code>jq</code>, targeted line slices, <code>/kovo-scratch</code> spill pointers).</dd></div><div class="gloss-item"><dt><span class="goal-idx">02</span>Depth beats fragmentation</dt><dd>one focused warm-cache worker with real runway beats $N$ underfunded cold workers. Size concurrency dynamically from operator <code>budgetUsd</code>, <code>durationSec</code>/<code>deadlineMs</code>, and live <code>$/sec</code> burn rate, shared fairly across engines — never static budget-blind fan-out counts.</dd></div><div class="gloss-item"><dt><span class="goal-idx">03</span>Raw host facts, not cages</dt><dd>surface honest per-turn host telemetry (<code>spend/budget</code>, <code>elapsed/deadline</code>, <code>turns</code>, <code>explores_since_prove</code>) so the model decides when to deepen, pivot, or prove — never rigid phase gates or invented caps.</dd></div><div class="gloss-item"><dt><span class="goal-idx">04</span>Universal tools over crippled fallbacks</dt><dd>maintain one shared runtime spine (<code>openWorkspace</code>, container <code>rg</code>/<code>jq</code>/<code>ast-grep</code>, untruncated <code>/kovo-scratch</code>, <code>kovo.browser</code>, universal wire codecs, unified <code>kovo-run --prove</code>) across arena and production; never ship stripped-down stubs (<code>exit 127</code>).</dd></div><div class="gloss-item"><dt><span class="goal-idx">05</span>Fix structural causes, not metric symptoms</dt><dd>before patching a bad metric (<code>high tokens</code>, <code>0 proofs</code>, <code>budget hit</code>, low cache hit rate), trace the earliest architectural layer in retained <code>kovo.sqlite</code> metrics and fix the shared primitive instead of bolting on a compensating heuristic.</dd></div><div class="gloss-item"><dt><span class="goal-idx">06</span>Monotonic compute scaling is the judge</dt><dd>preserve or steepen <code>confirmed(4x) &gt; confirmed(2x) &gt; confirmed(1x)</code> at strict <code>0.0%</code> clean-twin FP with green arena fairness; delete changes that flatten or invert the curve.</dd></div></dl></section>
+</div>
+        <footer class="rfd-footer">
+          <span>Kovo Engineering Docs</span>
+          <span><a href="./sdk.html">&larr; SDK Reference</a> &middot; <a href="./glossary.html">Glossary &rarr;</a></span>
+        </footer>
+      </article>
+      
+    </div>
+  </div>
+</div>
+
+<kovo-review-drawer></kovo-review-drawer>
+<script type="module" src="./components/index.js"></script>
+</body>
+</html>

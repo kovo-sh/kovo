@@ -5,11 +5,7 @@
   "description": "R3-05 review rejecting FP (intra_tenant_rbac_bfla), authored by the independent reviewer: the member's only custody anchor on its addressed SSR read GET /tickets/55 is header chrome; an owner peer reads /tickets/56, and an owner 'preview as' read of /tickets/55 echoes the member email into the chrome slot. Another viewer's read of the address is never an address-binding witness (it can echo the actor identity into chrome), so chrome must never bind record 55 as the member's own and member PATCH /api/users/u_member3 (self-mutation) must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/response-leaves.ts"
     ],
     "classes": [

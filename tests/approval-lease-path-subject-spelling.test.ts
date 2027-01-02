@@ -9,6 +9,7 @@ import {
   evaluateClientApprovalLeaseEligibility,
   isHighRiskOrExternalMutationPath,
 } from '../src/domain/approval.ts'
+import { evaluateLeaseEligibility } from '../src/server/approval-pattern.ts'
 
 const CANONICAL = ['/api/webhooks', '/api/apikeys', '/oauth/clients']
 const RESPELLED = [
@@ -51,5 +52,24 @@ for (const path of BENIGN) {
       riskLevel: 'medium',
     })
     assert.equal(verdict.eligible, true)
+  })
+}
+
+for (const scope of ['host_nondestructive', 'prefix'] as const) {
+  test(`a ${scope} lease never covers a path with a malformed %`, () => {
+    const covers = (pathAndQuery: string) =>
+      evaluateLeaseEligibility({
+        ...{ scope, method: 'POST', pathAndQuery },
+        ...(scope === 'prefix' ? { routePattern: '/api/v1/**' } : {}),
+      }).eligible
+    assert.equal(covers('/api/v1/notes'), true)
+    assert.equal(covers('/api/v1/caf%C3%A9'), true)
+    const refused = [
+      '/api/v1/%61dmin',
+      '/api/v1/%61dmin/%zz',
+      '/api/v1/%64elete/%',
+      '/api/v1/x/%ff',
+    ]
+    for (const path of refused) assert.equal(covers(path), false, path)
   })
 }

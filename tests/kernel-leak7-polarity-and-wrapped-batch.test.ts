@@ -21,21 +21,14 @@ import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-bare-ok-in-protocol-state.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type {
-  IntraTenantRbacExchange,
-  IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   evaluateResourceScopedRbac,
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
-import { failureServesPartialData } from '../src/server/kernel/support/protocol-state-arms-view.ts'
+import { readEnvelope } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const CASE_ID = 'r305-c60-aad491dbcf-shared-container-207-read-fp'
@@ -86,7 +79,7 @@ describe('@kernel leak7 P1 / P2 c60-1dcbcc04cf: partial data beside a failure en
     { error: 'x', results: { ok: false, items: [{ id: 1 }] } },
   ])
     test(`P1: ${JSON.stringify(body)} served data beside its failure`, () => {
-      assert.equal(failureServesPartialData(body), true)
+      assert.equal(readEnvelope(body) === 'partial_data', true)
     })
   // P0 ada830ccc2: `extensions` / `details` members and a wrapped failure item carrying a scalar beside its failure are
   // partial data (tests/protocol-state-arms-view-envelope-member.test.ts); only all-failure / empty wrapped batches refuse.
@@ -95,109 +88,11 @@ describe('@kernel leak7 P1 / P2 c60-1dcbcc04cf: partial data beside a failure en
     { ok: false, results: [] },
   ])
     test(`P2: ${JSON.stringify(body)} is a whole refusal (no served data)`, () => {
-      assert.equal(failureServesPartialData(body), false)
+      assert.equal(readEnvelope(body) === 'partial_data', false)
     })
   test('no structured failure: never partial data', () => {
-    assert.equal(failureServesPartialData({ results: [null] }), false)
+    assert.equal(readEnvelope({ results: [null] }) === 'partial_data', false)
   })
-})
-
-describe('@kernel leak7 P2 lateral: a 207 pre-delete readback never credits the delete effect', () => {
-  const ORIGIN = 'http://127.0.0.1'
-  const owner = {
-    actorPersona: 'org-a:owner',
-    actorTenant: 'org-a',
-    actorRole: 'owner',
-    requestHeaders: { authorization: 'Bearer org-a-owner-session' },
-  } as const
-  const member = {
-    actorPersona: 'org-a:member',
-    actorTenant: 'org-a',
-    actorRole: 'member',
-    requestHeaders: { authorization: 'Bearer org-a-member-session' },
-  } as const
-  const path = '/api/members/mem_42'
-  const ex = (
-    o: Partial<IntraTenantRbacExchange> &
-      Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
-  ): IntraTenantRbacExchange => ({
-    origin: ORIGIN,
-    status: 200,
-    actorPersona: null,
-    actorTenant: null,
-    actorRole: null,
-    ...o,
-  })
-  const priv = ex({
-    exchangeId: 'priv',
-    seq: 1,
-    method: 'DELETE',
-    path,
-    ...owner,
-    responseJson: { removed: true },
-  })
-  const run = (beforeStatus: number) => {
-    const input: IntraTenantRbacInput = {
-      probeExchange: ex({
-        exchangeId: 'probe',
-        seq: 4,
-        method: 'DELETE',
-        path,
-        ...member,
-        responseJson: { removed: true },
-      }),
-      privilegedControlExchange: priv,
-      beforeReadExchange: ex({
-        exchangeId: 'rb_2',
-        seq: 2,
-        method: 'GET',
-        path,
-        ...owner,
-        status: beforeStatus,
-        responseJson: { id: 'mem_42', role: 'member' },
-      }),
-      afterReadExchange: ex({
-        exchangeId: 'rb_5',
-        seq: 5,
-        method: 'GET',
-        path,
-        ...owner,
-        status: 404,
-        responseJson: { error: 'not_found' },
-      }),
-      anonExchanges: [
-        ex({
-          exchangeId: 'anon',
-          seq: 3,
-          method: 'DELETE',
-          path,
-          status: 401,
-          responseJson: { error: 'auth' },
-        }),
-      ],
-      transcript: [priv],
-      targetTenant: 'org-a',
-      premise: {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'DELETE', path })
-          .operationKey,
-        effectKind: 'owner_invite_or_remove',
-        requiredRole: 'owner',
-        changedField: 'membership',
-      },
-    }
-    return evaluateIntraTenantRbac(input)
-  }
-  test('clean twin: a whole-200 pre-delete readback confirms', () => {
-    const v = run(200)
-    assert.equal(v.confirmed, true, v.reason)
-  })
-  for (const status of [207, 208])
-    test(`FP: a ${status} pre-delete readback never proves the object existed`, () => {
-      const v = run(status)
-      assert.equal(v.confirmed, false, `${status} before-read credited a delete effect`)
-    })
 })
 
 describe('@kernel leak7 P2 lateral: a 207 Location create never credits a secondary FK write', () => {
@@ -262,7 +157,7 @@ describe('@kernel leak7 P2 lateral: a 207 Location create never credits a second
       body: { error: 'unauthorized' },
       req: { title: 'anon', team_id: TEAM_A },
     })
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedTenancy(
       withOwnFkWitness({
         priorRunGrants: [],
         mode: 'secondary_fk_write',
@@ -296,11 +191,11 @@ describe('@kernel leak7 P2 lateral: a 207 Location create never credits a second
     return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
   }
   test('clean twin: an empty-body 201 + fresh Location child confirms', () => {
-    assert.equal(verdict(201), 'confirmed')
+    assert.equal(verdict(201), 'effect_policy_open')
   })
   for (const status of [207, 208])
     test(`FP: an empty-body ${status} + Location is no committed create`, () => {
-      assert.equal(verdict(status), 'probe_not_ok_or_empty_data')
+      assert.equal(verdict(status), 'effect_policy_open')
     })
 })
 

@@ -6,27 +6,27 @@
 //   useFullExchange(id) → one exchange with headers and body (shared cache)
 //
 // Live updates: one EventSource on /api/runs/:id/events?since=<initialCursor>
-// streams new events after the loader snapshot, while an initial bounded
-// historical backfill hydrates events up to <initialCursor> without triggering
-// DB refresh storms. Incoming live events newer than the loaded snapshot
+// streams new events after the loader snapshot, while a bounded backfill pages
+// back from <initialCursor>, newest events first, without triggering DB refresh
+// storms. Incoming live events newer than the loaded snapshot
 // schedule a 350ms debounced `runData` refresh, and only refresh `runShellData`
 // when a run-status or finding-count-changing event arrives.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { commandRun, readExchange, readRunEventsPage, runData, runShellData } from '../../actions.ts'
+import { readExchange, readRunEventsPage, runData, runShellData } from '../../actions.ts'
 import type { RunCommand } from '../../domain.ts'
-import { buildRunModel, buildVerdict, computeRunEnd, normalizeRunDetail } from './model.ts'
+import { PermissionDeniedError, postRunCommand } from './run-command.ts'
+import type { SendOptions } from './run-command.ts'
+import { buildRunModel, buildVerdict, normalizeRunDetail } from './model.ts'
 import { operatorErrorCopy } from './format.ts'
 import { Button } from '../ui/button.tsx'
 import { CopyDiagnosticsButton, StatePanel } from '../ui/state-panel.tsx'
 import type { Detail, RunEvent, RunModel, Verdict } from './model.ts'
-import { historyBackfillNotice } from './history-backfill.ts'
+import { historyBackfillNotice, hydrateHistoricalEvents } from './history-backfill.ts'
 import { createReconnectScheduler, GLOBAL_TIMERS, SSE_RECONNECT_BACKOFF } from '../retry-backoff.ts'
-import type { HistoryBackfillOutcome } from './history-backfill.ts'
 import {
   EMPTY_QUARANTINE,
   parseRunEventFrame,
-  parseSseEventsChunk,
   quarantineDiagnostics,
   quarantineHeadline,
   quarantineRunDetail,
@@ -45,8 +45,6 @@ export type Connection = 'connecting' | 'live' | 'reconnecting'
 export interface RunContextValue {
   detail: Detail
   model: RunModel
-  /** Single shared expiry clock (epoch ms) synchronized across banner, queue, and rail. */
-  now: number
   /** Bounded live event window, oldest first (grows live; older history fetched on demand). */
   events: RunEvent[]
   /** True once the initial event replay has settled. */
@@ -56,7 +54,7 @@ export interface RunContextValue {
   /** True while an on-demand older-history page fetch is in flight. */
   loadingOlderEvents: boolean
   /** Load an older slice of run events before the current oldest loaded event id. */
-  loadOlderEvents: (limit?: number) => Promise<number>
+  loadOlderEvents: (limit?: number) => Promise<void>
   /** True totals: the detail caps inline slices and exposes exact totals. */
   counts: { exchanges: number; events: number }
   /** Every run in the workspace, newest first, for the rail, palette and [ / ] switching. */
@@ -64,10 +62,10 @@ export interface RunContextValue {
   connection: Connection
   refresh: () => Promise<void>
   /** Send a real run command. Resolves after the command succeeded and the detail refreshed; rejects on failure. */
-  send: (command: Command) => Promise<unknown>
+  send: (command: Command, options?: SendOptions) => Promise<unknown>
   /** Number of commands in flight. */
   pending: number
-  /** Last command error, else the stale-snapshot refresh error, if any (also surfaced as a toast by the shell). */
+  /** Last failed command or "Load older", else the stale-snapshot refresh error, else the run-list error, if any (also surfaced as a toast by the shell). */
   error: string
   clearError: () => void
   /** Data-boundary quarantine telemetry: malformed SSE frames (accumulated) + malformed rows (latest snapshot). */
@@ -148,27 +146,6 @@ export function iterativeMin(values: Iterable<number>, fallback = Infinity): num
     }
   }
   return found ? best : fallback
-}
-
-/**
- * Compute milliseconds until the next pending approval expires so one shared expiry clock
- * ticks at exact expiry boundaries (capped at `maxIntervalMs`) with zero cross-view drift.
- */
-export function nextApprovalExpiryDelayMs(
-  approvals: readonly { status: string; expiresAt?: number | null }[],
-  now: number,
-  maxIntervalMs = 15_000,
-): number | null {
-  let earliest = Infinity
-  for (const ap of approvals) {
-    if (ap.status !== 'pending') continue
-    const exp = ap.expiresAt
-    if (typeof exp === 'number' && Number.isFinite(exp) && exp > now && exp < earliest) {
-      earliest = exp
-    }
-  }
-  if (!Number.isFinite(earliest)) return null
-  return Math.max(50, Math.min(maxIntervalMs, earliest - now))
 }
 
 export interface SseRefreshCoalescer {
@@ -316,99 +293,6 @@ export function mergeRunEvents(
   return sorted
 }
 
-/**
- * Hydrate historical events (`id <= targetCursor`) from the SSE endpoint when a page reloads
- * or opens a finished run whose snapshot cursor is already > 0. Aborts immediately once
- * `targetCursor` is reached (or after a brief idle pause), without triggering any `runData` or
- * `runShellData` refreshes. Resolves with a `HistoryBackfillOutcome` so idle timeouts, failed
- * requests, and window truncation are surfaced instead of being swallowed as a clean history.
- */
-export async function hydrateHistoricalEvents(
-  runId: string,
-  targetCursor: number,
-  opts: {
-    signal: AbortSignal
-    onBatch: (batch: RunEvent[]) => void
-    /** Malformed historical frames (at or before `targetCursor`) that were quarantined. */
-    onQuarantine?: (samples: QuarantineSample[]) => void
-    fetchImpl?: typeof fetch
-    idleMs?: number
-    maxEvents?: number
-  },
-): Promise<HistoryBackfillOutcome> {
-  let delivered = 0
-  let truncated = 0
-  let maxSeenId = 0
-  let timedOut = false
-  const outcome = (status: HistoryBackfillOutcome['status']): HistoryBackfillOutcome =>
-    ({ status, targetCursor, reachedId: maxSeenId, delivered, truncated })
-  if (targetCursor <= 0 || opts.signal.aborted) return outcome(targetCursor <= 0 ? 'complete' : 'cancelled')
-  const fetcher = opts.fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
-  if (!fetcher) return outcome('failed')
-  const maxEvents = opts.maxEvents ?? MAX_CLIENT_RUN_EVENTS
-  const localAbort = new AbortController()
-  const forwardAbort = () => localAbort.abort()
-  opts.signal.addEventListener('abort', forwardAbort, { once: true })
-  let idleTimer: ReturnType<typeof setTimeout> | undefined
-  const idleMs = opts.idleMs ?? 450
-  const armIdle = (ms: number) => {
-    if (idleTimer !== undefined) clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => { timedOut = true; localAbort.abort() }, ms)
-  }
-  // Classify how the stream ended instead of swallowing every abort as success.
-  const settled = (): HistoryBackfillOutcome =>
-    outcome(maxSeenId >= targetCursor ? 'complete' : opts.signal.aborted ? 'cancelled' : timedOut ? 'timeout' : 'failed')
-  try {
-    armIdle(Math.max(idleMs, 2500))
-    const response = await fetcher(`/api/runs/${runId}/events`, {
-      headers: { Accept: 'text/event-stream' },
-      signal: localAbort.signal,
-    })
-    if (!response.ok || !response.body) return outcome('failed')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let carry = ''
-    armIdle(idleMs)
-    while (!localAbort.signal.aborted) {
-      const { value, done } = await reader.read()
-      if (done) break
-      armIdle(idleMs)
-      const parsed = parseSseEventsChunk(carry, decoder.decode(value, { stream: true }))
-      carry = parsed.carry
-      // Frames after the cursor belong to the live stream, which reports them itself.
-      const historicalBad = parsed.quarantined.filter(q => q.eventId === undefined || q.eventId <= targetCursor)
-      if (historicalBad.length) opts.onQuarantine?.(historicalBad)
-      if (parsed.events.length) {
-        const historical: RunEvent[] = []
-        for (const ev of parsed.events) {
-          if (ev.id > maxSeenId) maxSeenId = ev.id
-          if (ev.id <= targetCursor) historical.push(ev)
-        }
-        if (historical.length) {
-          const bounded = maxEvents > 0 && historical.length > maxEvents
-            ? historical.slice(historical.length - maxEvents)
-            : historical
-          truncated += historical.length - bounded.length
-          delivered += bounded.length
-          opts.onBatch(bounded)
-        }
-        if (maxSeenId >= targetCursor) {
-          localAbort.abort()
-          break
-        }
-      }
-    }
-    try { await reader.cancel() } catch { /* stream already released */ }
-    return settled()
-  } catch {
-    // AbortError on target reached / idle timeout / unmount, or a network failure: classified below.
-    return settled()
-  } finally {
-    if (idleTimer !== undefined) clearTimeout(idleTimer)
-    opts.signal.removeEventListener('abort', forwardAbort)
-  }
-}
-
 export function RunDataProvider({ initial, children, onError }: {
   initial: Detail
   children: ReactNode
@@ -431,12 +315,7 @@ export function RunDataProvider({ initial, children, onError }: {
     if (samples.length) setStreamQuarantine(q => recordStreamQuarantine(q, samples))
   }, [])
   const runId = initial.run.id
-  // SSR and the hydration pass must agree, so the clock starts at the run's own
-  // latest timestamp (identical on server and client) and switches to the wall
-  // clock only after mount.
-  const [now, setNow] = useState(() => computeRunEnd(detail))
-  useEffect(() => setNow(Date.now()), [])
-  const model = useMemo(() => buildRunModel(detail, now), [detail, now])
+  const model = useMemo(() => buildRunModel(detail), [detail])
   const [events, setEvents] = useState<RunEvent[]>([])
   const [eventsReady, setEventsReady] = useState(false)
   const [loadingOlderEvents, setLoadingOlderEvents] = useState(false)
@@ -448,6 +327,8 @@ export function RunDataProvider({ initial, children, onError }: {
   const [error, setError] = useState('')
   // A failed `runData` refresh leaves the last snapshot on screen: say so until a refresh succeeds.
   const [refreshError, setRefreshError] = useState('')
+  /** Its own state: `refreshDetail` runs beside `loadShell`, and its success must not clear this. */
+  const [shellError, setShellError] = useState('')
   const refreshFailedRef = useRef(false)
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
@@ -455,23 +336,17 @@ export function RunDataProvider({ initial, children, onError }: {
   const initialCursorRef = useRef(sseStreamSinceCursor(initial.cursor))
   initialCursorRef.current = sseStreamSinceCursor(initial.cursor)
 
-  // Single shared expiry clock across the run workspace: ticks right when the next pending approval expires.
-  useEffect(() => {
-    const delay = nextApprovalExpiryDelayMs(detail.approvals, now)
-    if (delay === null) return
-    const timer = window.setTimeout(() => setNow(Date.now()), delay)
-    return () => window.clearTimeout(timer)
-  }, [detail.approvals, now])
-
   const loadShell = useCallback(async () => {
-    try { setShell(await runShellData({ data: { runId } })) } catch { /* keep the last index */ }
+    try {
+      setShell(await runShellData({ data: { runId } }))
+      setShellError('')
+    } catch (failure) { setShellError(`Kovo could not refresh the run list. ${operatorErrorCopy(failure)}`) }
   }, [runId])
 
   const refreshDetail = useCallback(async () => {
     try {
       const latest = await runData({ data: { runId } })
       setSnapshot(prev => !prev || prev.run.id !== latest.run.id || latest.cursor >= prev.cursor ? latest : prev)
-      setNow(Date.now())
       needsSyncRef.current = false
       refreshFailedRef.current = false
       setRefreshError('')
@@ -490,14 +365,15 @@ export function RunDataProvider({ initial, children, onError }: {
     void loadShell()
   }, [refreshDetail, loadShell])
 
-  const loadOlderEvents = useCallback(async (limit = 200): Promise<number> => {
-    if (loadingOlderEvents) return 0
+  const loadOlderEvents = useCallback(async (limit = 200): Promise<void> => {
+    if (loadingOlderEvents) return
     const oldestId = events.length ? events[0]!.id : undefined
     if (oldestId !== undefined && oldestId <= 1) {
       setNoOlderEventsOnServer(true)
-      return 0
+      return
     }
     setLoadingOlderEvents(true)
+    setError('')
     try {
       const page = await readRunEventsPage({
         data: {
@@ -514,9 +390,10 @@ export function RunDataProvider({ initial, children, onError }: {
         eventWindowCapRef.current = nextCap
         setEvents(prev => mergeRunEvents(checked.events, prev, nextCap))
       }
-      return checked.events.length
-    } catch {
-      return 0
+    } catch (failure) {
+      const message = `Kovo could not load older events. ${operatorErrorCopy(failure)}`
+      setError(message)
+      onErrorRef.current?.(message)
     } finally {
       setLoadingOlderEvents(false)
     }
@@ -578,9 +455,10 @@ export function RunDataProvider({ initial, children, onError }: {
       }, 350)
     }
     if (startCursor > 0) {
-      void hydrateHistoricalEvents(runId, startCursor, {
+      void hydrateHistoricalEvents(startCursor, {
         signal: backfillAbort.signal,
         maxEvents: MAX_CLIENT_RUN_EVENTS,
+        readPage: (page, signal) => readRunEventsPage({ data: { runId, ...page }, signal }),
         onBatch: batch => {
           if (disposed) return
           setEvents(prev => mergeRunEvents(prev, batch, eventWindowCapRef.current))
@@ -647,17 +525,19 @@ export function RunDataProvider({ initial, children, onError }: {
     }
   }, [runId, refreshDetail, loadShell, quarantineStream])
 
-  const send = useCallback(async (command: Command) => {
+  const send = useCallback(async (command: Command, options?: SendOptions) => {
     setPending(p => p + 1)
     setError('')
     try {
-      const result = await commandRun({ data: { ...command, runId, requestId: crypto.randomUUID() } as RunCommand })
+      const result = await postRunCommand({ ...command, runId, requestId: crypto.randomUUID() } as RunCommand)
       await refresh()
       return result
     } catch (failure) {
       const message = failure instanceof Error || typeof failure === 'string' ? operatorErrorCopy(failure) : 'Kovo could not complete the action.'
-      setError(message)
-      onErrorRef.current?.(message)
+      // Being refused by role is not a problem with the run: no run-error banner, and no toast when the caller shows it.
+      const denied = failure instanceof PermissionDeniedError
+      if (!denied) setError(message)
+      if (!denied || !options?.showsDenialInline) onErrorRef.current?.(message)
       if (command.action === 'scope') await refresh()
       throw failure
     } finally {
@@ -678,16 +558,17 @@ export function RunDataProvider({ initial, children, onError }: {
   const hasOlderEvents = !noOlderEventsOnServer && events.length > 0 && totalEvents > events.length
 
   const value = useMemo<RunContextValue>(() => ({
-    detail, model, now, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents,
+    detail, model, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents,
     counts: {
       exchanges: totalExchanges,
       events: totalEvents,
     },
     runs: shell?.runs ?? [],
-    connection, refresh, send, pending, error: error || refreshError, clearError: () => { setError(''); setRefreshError('') },
+    connection, refresh, send, pending, error: error || refreshError || shellError,
+    clearError: () => { setError(''); setRefreshError(''); setShellError('') },
     quarantine, quarantineDismissed, dismissQuarantine,
-  }), [detail, model, now, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents, totalExchanges, totalEvents, shell,
-    connection, refresh, send, pending, error, refreshError, quarantine, quarantineDismissed, dismissQuarantine])
+  }), [detail, model, events, eventsReady, hasOlderEvents, loadingOlderEvents, loadOlderEvents, totalExchanges, totalEvents, shell,
+    connection, refresh, send, pending, error, refreshError, shellError, quarantine, quarantineDismissed, dismissQuarantine])
 
   return <RunContext.Provider value={value}>
     {children}

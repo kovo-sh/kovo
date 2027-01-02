@@ -3,13 +3,23 @@ import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
-import { responseDigestText } from './transcript-host-view.ts'
+import { reqPlane, responseDigestText } from './transcript-host-view.ts'
 import {
+  orderedJsonReading,
   parseWireJsonText,
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import { repeatsJsonKey } from './json-leaves.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import {
+  isCents,
+  parseStrictAmount,
+  settledOrderCeiling,
+  type SettledCeilingKeys,
+  type SettledOrderCeiling,
+} from './settled-order-ceiling.ts'
+import { decodePartLenient } from './decoded-request-plane.ts'
+import { canonicalJson, repeatsJsonKey } from './json-leaves.ts'
 import { restReadbackOnTarget } from './evidence-binding.ts'
 import {
   sha256Hex,
@@ -33,7 +43,9 @@ import {
   ownStringField,
   settledOrderOperands,
   uniqueBalance,
+  unitLabelOf,
   type SettledOrderOperands,
+  type UnitLabel,
 } from './v8-family-evidence.ts'
 import {
   isReadMethod,
@@ -122,35 +134,132 @@ import {
   headerLookupCIStrict,
 } from './hydrate-2.ts'
 
-export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined =>
-  settledOrderOperands(root, ECON_KEYS.charged, ECON_KEYS.fulfilled, ECON_KEYS.state)
+/**
+ * R3-05 review of 25409e24bc28: a paid amount may be net of refunds (`{ amount_paid: 40, amount_refunded: 60 }`). For
+ * `underpaid_fulfillment` money that went back was collected first, so every refund is added to the paid side. It is
+ * added on top of the ceiling, never folded into it: a paid key inside a refund says nothing about the record around it,
+ * whose total still counts (`gift_card: { total: 80, refunded: { paid_amount: 0 } }`).
+ * Stated limit (recall): beside a gross paid amount the refund counts twice, which only ever refuses a claim.
+ */
+export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined => {
+  const order = settledOrderOperands(root, ECON_KEYS, SETTLED_CEILING_KEYS)
+  if (order === undefined) return undefined
+  let refunded = 0,
+    readable = true
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (SETTLED_CEILING_KEYS.refunds.includes(k.toLowerCase())) {
+      const back = settledOrderCeiling(v, UNDERPAID_CEILING)
+      if (back === undefined) readable = false
+      else refunded += back.amount
+    }
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  return readable && walk.kind === 'complete'
+    ? { ...order, paid: order.paid + refunded }
+    : undefined
+}
+/** `over_refund`: all that one read shows as paid, in cents; `undefined` when it cannot be read. */
+export const paidCeilingInCents = (root: unknown): SettledOrderCeiling | undefined =>
+  settledOrderCeiling(root, { equation: 'over_refund', keys: SETTLED_CEILING_KEYS })
 
-export function extractBalanceMap(rec: HRec | undefined, ledgers: unknown[] = []) {
+/** A float sum and the most its rounding can have moved it. */
+type NoisySum = { readonly sum: number; readonly noise: number }
+/** Each step rounds the new sum once, and may add a `v` that the cents conversion already rounded. */
+const addNoisy = (was: NoisySum | undefined, v: number, noise = 0): NoisySum => {
+  const sum = (was?.sum ?? 0) + v
+  return {
+    sum,
+    noise: (was?.noise ?? 0) + noise + Number.EPSILON * (Math.abs(sum) + Math.abs(v)),
+  }
+}
+/** One balance read, per account (a ledger: per unit): its currency label, money kind, amount in that kind, amount as listed. */
+type UnitTotals = Map<string, { label: UnitLabel; kind: string; amount: NoisySum; listed: number }>
+/** A `_cents` field holds hundredths of the major unit every other money field holds; `credits` may hold points. */
+const addToUnit = (units: UnitTotals, label: UnitLabel, key: string, v: number, acct?: string) => {
+  const kind = key === 'credits' ? key : 'major',
+    slot = acct ?? canonicalJson([label.own || label.nested, kind]),
+    was = units.get(slot)
+  const amount = addNoisy(was?.amount, isCents(key) ? v / 100 : v)
+  units.set(slot, { label, kind, amount, listed: (was?.listed ?? 0) + v })
+}
+/**
+ * c60-a2ea31a322: two balance sums compare unless one unit's total fell while another's rose (that may be an exchange
+ * that conserves value), or the listed sum rose where no unit did (50 out of `balance`, 5000 into `balance_cents`).
+ * Only a label of its own moves an account to another unit between the reads. One labelled in one read only keeps that
+ * label in both, and a nested label (`last_transfer: { currency }`) that changes names another transfer, so the later
+ * one counts for both reads.
+ */
+function unitsCompare(baseRec: HRec | undefined, finRec: HRec | undefined): boolean {
+  const before: UnitTotals = new Map(),
+    after: UnitTotals = new Map(),
+    moved = new Map<string, NoisySum>()
+  extractBalanceMap(baseRec, [], before)
+  extractBalanceMap(finRec, [], after)
+  let listed = 0
+  for (const [read, other, sign] of [
+    [before, after, -1],
+    [after, before, 1],
+  ] as const)
+    for (const [slot, u] of read) {
+      const own = u.label.own || other.get(slot)?.label.own,
+        nested = after.get(slot)?.label.nested || before.get(slot)?.label.nested,
+        unit = canonicalJson([own || nested || '', u.kind])
+      moved.set(unit, addNoisy(moved.get(unit), sign * u.amount.sum, u.amount.noise))
+      listed += sign * u.listed
+    }
+  // a fall must clear the rounding of its own sum, or untouched large balances read as a fall and hide a minted credit
+  const ds = [...moved.values()],
+    rose = ds.some(d => d.sum > 1e-6)
+  return rose ? !ds.some(d => d.sum < -1e-9 - d.noise) : listed <= 1e-6
+}
+export function extractBalanceMap(
+  rec: HRec | undefined,
+  ledgers: unknown[] = [],
+  units: UnitTotals = new Map(),
+) {
   // qa-05ed: a repeated-key read folds last-wins (one of two balances), so it reads no balance map (fail closed)
   const json = repeatsJsonKey(rec?.body) ? undefined : parseRecJson(rec)
   if (!json || typeof json !== 'object' || mixedUnitRows([json], LEDGER_CURRENCY_KEYS)) return // BH87
   const obj = json as StrRec
   for (const mapKey of ['balances', 'accounts', 'wallets']) {
     const sub = hasOwn(obj, mapKey) ? obj[mapKey] : undefined
-    if (isPlainRec(sub)) return completeBalanceMap(sub) // BH87: a skipped account makes it no read
+    if (isPlainRec(sub)) {
+      const map = completeBalanceMap(sub), // BH87: a skipped account makes it no read
+        label = unitLabelOf(obj, obj, LEDGER_CURRENCY_KEYS)
+      for (const [acct, v] of Object.entries(map ?? {})) addToUnit(units, label, 'balance', v, acct)
+      return map
+    }
     if (Array.isArray(sub)) {
       if (sub.length === 0 || isClippedSnapshot(sub)) return undefined // never sum a row prefix
+      const own = Object.entries(obj).find(([k]) => LEDGER_CURRENCY_KEYS.has(k.toLowerCase())),
+        envelope = own ? String(own[1]).trim().toLowerCase() : '' // a label beside the list covers its rows
       const pairs = new Map<string, number>()
       for (const item of sub) {
         const acct = isPlainRec(item) ? ownStringField(item, ACCT_ID_KEYS) : undefined,
           bal = isPlainRec(item) ? uniqueBalance(item, ITEM_BAL_KEYS) : undefined
         if (!acct || FORBIDDEN_KEYS.has(acct) || bal === undefined || pairs.has(acct))
           return undefined
-        pairs.set(acct, bal)
+        pairs.set(acct, bal.value)
+        const label = envelope
+          ? { own: envelope, nested: '' }
+          : unitLabelOf(item as StrRec, bal.holder, LEDGER_CURRENCY_KEYS)
+        addToUnit(units, label, bal.key, bal.value, acct)
       }
       return Object.fromEntries(pairs)
     }
   }
   const single = uniqueBalance(json, SINGLE_BAL_KEYS)
-  if (single === undefined) return (ledgers.push(json), extractLedgerBalanceMap(json)) // BH87: a ledger read
+  if (single === undefined) return (ledgers.push(json), extractLedgerBalanceMap(json, units)) // BH87: a ledger read
   const rawAcct = findBfsField(json, SINGLE_ACCT_ID_KEYS, acctKeyOf, false)
   if (rawAcct === null) return undefined // n6: an id no key can name never reads as the placeholder account
-  return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single }
+  const acct = rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default',
+    label = unitLabelOf(json, single.holder, LEDGER_CURRENCY_KEYS)
+  addToUnit(units, label, single.key, single.value, acct)
+  return { [acct]: single.value }
 }
 /**
  * n6 (BH87): an account id as its balance-map key: a trimmed string, or a safe integer as `String(v)` (the key a transfer
@@ -332,10 +441,19 @@ function resolveParserCacheMode(raw: StrRec): {
   }
   return hasDiff ? { mode: 'parser_differential' } : hasCache ? { mode: 'cache_primed' } : {}
 }
+const PAID_CENTS = 'paid_cents paid_amount_cents amount_paid_cents total_paid_cents',
+  PAID = 'paid_amount amount_paid total_paid paid',
+  REFUNDED =
+    'refunded_total baseline_refunded refunded_amount refunded total_refunded amount_refunded',
+  inCents = (s: string): string => `${s.split(' ').join('_cents ')}_cents`
 export const ECON_KEYS = {
-  paid: keyVars('paid_amount amount_paid total_paid paid paid_cents'), // settled charge only, never gross order_amount
-  refTotal: keyVars('refunded_total baseline_refunded refunded_amount refunded total_refunded'),
-  actRefund: keyVars('refunded refund_amount refunded_amount refundedcents credited amount'),
+  paid: keyVars(`${PAID} ${PAID_CENTS}`), // settled charge only, never gross order_amount
+  paidUnlabelled: keyVars(PAID), // `paid` without its minor-unit keys
+  paidCents: keyVars(PAID_CENTS),
+  refTotal: keyVars(`${REFUNDED} ${inCents(REFUNDED)}`),
+  refunded: keyVars(REFUNDED), // `refTotal` without its minor-unit keys
+  refundedCents: keyVars(inCents(REFUNDED)),
+  refundRecords: keyVars('refund refunds'), // the members that hold refund records
   // BH46: bare `paid` / `charged` are status flags as often as amounts, so they never read as the charge (fail closed).
   charged: keyVars('paid_amount amount_paid charged_amount'),
   // BH46: settled / charged total only; pre-discount subtotal / price / value never stand in (fail closed).
@@ -346,7 +464,233 @@ export const ECON_KEYS = {
   discount: keyVars('discount_applied discount_amount discount'),
   total: keyVars('final_total_paid total_paid finaltotal total'),
 } as const
+const withCents = (keys: readonly string[]): readonly string[] =>
+  keys.flatMap(k => [k, `${k}cents`, `${k}_cents`])
+const SETTLED_CEILING_KEYS: SettledCeilingKeys = {
+  paid: withCents([...ECON_KEYS.paid, ...ECON_KEYS.charged, 'charged']),
+  paidFlags: ['paid', 'charged'],
+  orderTotals: withCents([...ECON_KEYS.fulfilled, ...ECON_KEYS.subtotal]),
+  refunds: [...ECON_KEYS.refTotal, ...ECON_KEYS.refundRecords],
+}
+const UNDERPAID_CEILING = { equation: 'underpaid_fulfillment', keys: SETTLED_CEILING_KEYS } as const
+/**
+ * R3-05 review: the paid ceiling folds every paid number of both reads, so it is in cents only when each object holding
+ * one shows cents, and an unlabelled amount beside it is that same amount (in cents, or in major units). A tender row or
+ * an invoice without cents, or a cents column that disagrees with its twin, leaves the ceiling's unit unknown.
+ */
+function paidShownInCents(roots: readonly unknown[]): boolean {
+  let shown = false,
+    agrees = true
+  const largest = (o: object, keys: readonly string[]): number =>
+    Math.max(
+      ...Object.entries(o).flatMap(([k, v]) =>
+        typeof v === 'number' && Number.isFinite(v) && keys.includes(k.toLowerCase()) ? [v] : [],
+      ),
+    )
+  const visitor = leafVisitor(() => undefined, {
+    onObjectEnd: o => {
+      const cents = largest(o, ECON_KEYS.paidCents),
+        plain = largest(o, ECON_KEYS.paidUnlabelled)
+      if (cents === -Infinity && plain === -Infinity) return
+      shown = true
+      if (plain !== -Infinity && plain !== cents && Math.round(plain * 100) !== cents)
+        agrees = false
+    },
+  })
+  const complete = roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')
+  return complete && shown && agrees
+}
+export const holdsPaid = (o: object): boolean =>
+  Object.entries(o).some(([k, v]) => Number.isFinite(v) && ECON_KEYS.paid.includes(k.toLowerCase()))
+/** How many objects of `root` hold a paid amount. */
+const paidIn = (root: unknown): number => {
+  let n = 0
+  const onObjectEnd = (o: object): void => void (n += holdsPaid(o) ? 1 : 0)
+  walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onObjectEnd }),
+  )
+  return n
+}
+/**
+ * 4b09d2eeeccb: whether a refund total held in `node` belongs to the record whose paid amount is the ceiling: `node`
+ * holds a paid amount itself, or encloses every paid amount of `root` (tender rows). Where `root` shows no paid amount,
+ * only `root` itself owns a total. An embedded customer's lifetime total is none of these.
+ *
+ * R3-05 review: a record with its own `id` that encloses the paid amounts inside another record with an `id`
+ * (`{ id: '1001', customer: { id: 'c_7', refunded, orders: [{ total_paid }] } }`) is an embedded record, so it owns none.
+ */
+function ownsRefundTotal(root: unknown, node: object): boolean {
+  if (node === root || holdsPaid(node)) return true
+  const enclosed = paidIn(node)
+  if (enclosed === 0 || enclosed !== paidIn(root)) return false
+  const named = (o: object): boolean => Object.keys(o).some(k => k.toLowerCase() === 'id')
+  let ended = false,
+    embedded = false
+  // Post-order: an object ending after `node` that encloses the same paid amounts is an ancestor of `node`.
+  const onObjectEnd = (o: object): void => {
+    if (ended && named(o) && paidIn(o) === enclosed) embedded = true
+    if (o === node) ended = true
+  }
+  walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onObjectEnd }),
+  )
+  return !(named(node) && embedded)
+}
+/** The finite numbers `o` itself holds under `keys`, in key order. */
+const heldUnder = (o: object, keys: readonly string[]): readonly number[] =>
+  keys.flatMap(key =>
+    Object.entries(o).flatMap(([k, v]) =>
+      k.toLowerCase() === key && typeof v === 'number' && Number.isFinite(v) ? [v] : [],
+    ),
+  )
+/** The one amount `o` labels in cents; `undefined` without a label, or when another label or an unlabelled twin disagrees. */
+function labelledCents(
+  o: object,
+  centsKeys: readonly string[],
+  plainKeys: readonly string[],
+): number | undefined {
+  return agreedCents(heldUnder(o, centsKeys), heldUnder(o, plainKeys))
+}
+function agreedCents(
+  [cents, ...others]: readonly number[],
+  plain: readonly number[],
+): number | undefined {
+  const agrees =
+    others.every(n => n === cents) && plain.every(n => n === cents || Math.round(n * 100) === cents)
+  return agrees ? cents : undefined
+}
+/**
+ * Whether a member of `o` under a refund total key states anything but the total `cents`: only that same number, or its
+ * major-unit twin (`140`, `'140.00'`) under a key without a cents label, agrees. Every other value (a money object, a
+ * list, money text, a flag, `null`) states a total nobody can read, so it refutes too (pmr-613d94f63893).
+ */
+const refutesTotal = (o: object, cents: number | undefined): boolean =>
+  Object.entries(o).some(([k, v]) => {
+    if (!ECON_KEYS.refTotal.includes(k.toLowerCase())) return false
+    if (cents === undefined) return true
+    if (v === cents) return false
+    const major = typeof v === 'string' ? parseStrictAmount(v) : v
+    return isCents(k) || typeof major !== 'number' || Math.round(major * 100) !== cents
+  })
+/**
+ * recall-35a8b89733: whether order reads name two currencies, or one that is not text. An unset (`null`) currency names none.
+ * `unit` is as often the measure of a line item (`each`). It is one only in a list row that neither holds nor encloses a
+ * paid amount or a refund total, and never inside a refund member. Any other `unit` names a currency, and then every
+ * `unit` counts.
+ * R3-05 review (0d4f7ef035c1): a refund member may wrap its rows (`refunds.data[]`) or its money (`refunds[].amount`), and
+ * a tender row or an order its money (`payments[].total`) or itself (`{ unit, order }`), so each is read at every depth.
+ * Stated limit (recall): a unit of measure on a refund's own line items, or outside a list, refuses the window too.
+ */
+function namesTwoCurrencies(roots: readonly unknown[]): boolean {
+  const currencies: unknown[] = [],
+    units: unknown[] = [],
+    refunds: unknown[] = [],
+    rows = new Set<unknown>(),
+    ofMoney = new Set<unknown>()
+  let unitIsMoney = false
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (ECON_KEYS.refundRecords.includes(k.toLowerCase())) refunds.push(v)
+    if (Array.isArray(v)) for (const row of v) rows.add(row)
+    return 'descend'
+  }
+  // Post-order: the members of `o` are in `ofMoney` before `o` is.
+  const onObjectEnd = (o: object): void => {
+    for (const [key, v] of Object.entries(o)) {
+      const k = key.toLowerCase()
+      if (ECON_KEYS.paid.includes(k) || ECON_KEYS.refTotal.includes(k)) ofMoney.add(o)
+      if ([v].flat(Infinity).some(x => ofMoney.has(x))) ofMoney.add(o)
+      if (k === 'unit') units.push(v)
+      else if (LEDGER_CURRENCY_KEYS.has(k)) currencies.push(v)
+    }
+  }
+  const visitor = leafVisitor(() => undefined, { onEntry, onObjectEnd })
+  if (!roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')) return true
+  const onUnit = (k: string): 'descend' => {
+    if (k.toLowerCase() === 'unit') unitIsMoney = true
+    return 'descend'
+  }
+  const isMeasuredRow = (o: object): boolean => rows.has(o) && !ofMoney.has(o)
+  const inRefund = leafVisitor(() => undefined, { onEntry: onUnit }),
+    besideMoney = leafVisitor(() => undefined, { onEntry: onUnit, skipObject: isMeasuredRow })
+  if (walkJsonBounded(refunds, inRefund).kind !== 'complete') return true
+  if (!roots.every(root => walkJsonBounded(root, besideMoney).kind === 'complete')) return true
+  const named = [...currencies, ...(unitIsMoney ? units : [])].filter(v => v !== null)
+  return (
+    named.some(v => typeof v !== 'string') ||
+    new Set(named.map(v => String(v).trim().toLowerCase())).size > 1
+  )
+}
+/** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
+export interface RefundReadTotals {
+  readonly baseline: number | undefined
+  readonly final: number | undefined
+}
+/**
+ * c60-23d9a73d48: the refund totals of an `over_refund` window. On the wire `{ paid: 100, refunded: 400 }` is an
+ * over-refund in a one-unit shop and a 4.00 refund in a shop that writes refunds in cents, so no unlabelled number is
+ * ever compared. `undefined` (fail closed) unless every paid amount shows cents (`paidShownInCents`) and each read shows
+ * either no refund total, or one the order owns (`ownsRefundTotal`) that is labelled in cents. An unlabelled total, or
+ * one of another record only, may contradict the echoed refund amounts, so it refuses the window.
+ * Every other total the order owns must agree (`refutesTotal`): one in a record around all that was paid with the order's
+ * total, one in a tender row with the share that row labels in cents.
+ * pmr-c97bd7c0848d: two reads that name more than one currency compare no amounts.
+ */
+export function refundTotalReader(
+  baseJson: unknown,
+  finJson: unknown,
+): RefundReadTotals | undefined {
+  if (!paidShownInCents([baseJson, finJson])) return undefined
+  if (namesTwoCurrencies([baseJson, finJson])) return undefined
+  const isTotal = (v: unknown): boolean =>
+    Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
+  type Total = number | 'ambiguous' | undefined
+  const numberOf = (root: unknown): Total => {
+    const nodeWhere = (accept: (n: object) => boolean) =>
+      findBfsField(
+        root,
+        ECON_KEYS.refTotal,
+        (v, n) => (isTotal(v) && accept(n) ? n : undefined),
+        true,
+      )
+    const own = nodeWhere(n => ownsRefundTotal(root, n))
+    if (own !== undefined)
+      return labelledCents(own, ECON_KEYS.refundedCents, ECON_KEYS.refunded) ?? 'ambiguous'
+    return nodeWhere(() => true) === undefined ? undefined : 'ambiguous'
+  }
+  const totalOf = (root: unknown): Total => {
+    const written = numberOf(root)
+    if (written === 'ambiguous') return written
+    let agrees = true
+    const onObjectEnd = (o: object): void => {
+      if (!ownsRefundTotal(root, o)) return
+      const total =
+        paidIn(o) === paidIn(root)
+          ? written
+          : labelledCents(o, ECON_KEYS.refundedCents, ECON_KEYS.refunded)
+      if (refutesTotal(o, total)) agrees = false
+    }
+    const walk = walkJsonBounded(
+      root,
+      leafVisitor(() => undefined, { onObjectEnd }),
+    )
+    return agrees && walk.kind === 'complete' ? written : 'ambiguous'
+  }
+  const baseline = totalOf(baseJson),
+    final = totalOf(finJson)
+  return baseline === 'ambiguous' || final === 'ambiguous' ? undefined : { baseline, final }
+}
+/** The equation the input names or the reads imply; `balance_minting` only over reads whose units compare. */
 export function resolveEconomicEquation(
+  raw: StrRec,
+  baseRec: HRec | undefined,
+  finRec: HRec | undefined,
+): string | undefined {
+  const eq = namedOrImpliedEquation(raw, baseRec, finRec)
+  return eq === 'balance_minting' && !unitsCompare(baseRec, finRec) ? undefined : eq
+}
+function namedOrImpliedEquation(
   raw: StrRec,
   baseRec: HRec | undefined,
   finRec: HRec | undefined,
@@ -892,6 +1236,111 @@ function withoutReplayedArtifact(e: HEntry, plane: CarrierPlane): HEntry {
     step: { ...e.step, pathAndQuery: kept.length ? `${path}?${kept.join('&')}` : path },
   }
 }
+// @syntactic-regex: wire-grammar RFC 3986 query / fragment, RFC 6265 cookie-pair and RFC 9110 list delimiters
+const CARRIED_VALUE_DELIMS = /[?&#;,\s]+/
+/** One text's nested readings: percent-decoded, and every string of the JSON document it spells (repeated keys kept). */
+function nestedReadings(text: string): string[] {
+  const out = [decodePartLenient(text, 'literal')]
+  const doc = text.trim()
+  if (!doc.startsWith('{') && !doc.startsWith('[') && !doc.startsWith('"')) return out
+  const wj = parseWireJsonText(doc)
+  const stack: unknown[] = wj.kind === 'invalid_or_truncated' ? [] : [orderedJsonReading(wj)]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (typeof n === 'string') out.push(n)
+    else if (n !== null && typeof n === 'object') for (const v of Object.values(n)) stack.push(v)
+  }
+  return out
+}
+/**
+ * Whether one request text carries a value digesting to `digest`: whole, a `k=v` value or a path segment, at any nesting
+ * of percent / form encoding and JSON (c60-2caac25e38: a link inside a form field, a query value or JSON-in-form). Each
+ * reading is split again; only one strictly shorter than its text is read further, so the worklist ends without a cap.
+ */
+function textCarriesDigest(text: string, digest: string): boolean {
+  const seen = new Set([text])
+  const work = [text]
+  while (work.length > 0) {
+    const item = work.pop()!
+    // A form / query value is read whole before the wider split: an unescaped `,` or `?` inside it is its own data.
+    const parts = [...item.split('&'), ...item.split(CARRIED_VALUE_DELIMS)].flatMap(p => {
+      const eq = p.indexOf('=')
+      return eq < 0 ? [p] : [p, p.slice(eq + 1)]
+    })
+    const pieces = [item, ...parts, ...item.split(CARRIED_VALUE_DELIMS).flatMap(p => p.split('/'))]
+    for (const v of new Set(pieces.flatMap(p => [p, p.replaceAll('+', ' ')]))) {
+      if (sha256Hex(v.trim()) === digest) return true
+      for (const next of nestedReadings(v)) {
+        if (next.length >= v.length || seen.has(next)) continue
+        seen.add(next)
+        work.push(next)
+      }
+    }
+  }
+  return false
+}
+/**
+ * qa-lane-d2: the source request itself already carried the artifact (target, any header or body value), so its response
+ * merely echoes a presented link and issues nothing. An ambiguous carrier or unreadable body counts as carried.
+ */
+function requestPresentsArtifact(e: HEntry, plane: CarrierPlane, digest: string): boolean {
+  if (plane.kind === 'ambiguous' || plane.artifact === digest) return true
+  if (rawRequestBodyText(e) === null) return true
+  const stack: unknown[] = [
+    e.step.pathAndQuery ?? e.step.route,
+    e.step.requestHeaders,
+    rawRequestBodyText(e),
+    ...reqPlane(e).readings,
+  ]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (typeof n === 'string') {
+      if (textCarriesDigest(n, digest)) return true
+    } else if (n !== null && typeof n === 'object') for (const v of Object.values(n)) stack.push(v)
+  }
+  return false
+}
+/**
+ * qa-lane-d2: the resource the source exchange ISSUED the replayed artifact for (a response signed URL or a PRG
+ * `Location` carrying that exact artifact). A merely presented link (a workspace-wide share token) names no resource.
+ */
+function issuedArtifactResource(
+  e: HEntry | undefined,
+  plane: CarrierPlane,
+  replayed: string | undefined,
+  issuedResource: string,
+  prg: ReturnType<typeof prgIssuedArtifact>,
+): string {
+  if (!e || !replayed) return ''
+  const resource =
+    (extractIssuedSigDigest(e) === replayed ? issuedResource : '') ||
+    (prg?.digest === replayed ? prg.resource : '')
+  return resource && !requestPresentsArtifact(e, plane, replayed) ? resource : ''
+}
+/**
+ * The source only issued, forwarded or opened the replayed link for the replayed resource itself, and served no tenant or
+ * scope the replay did not: one object, one link, so the opener's own persona tenant is no scope the link crossed from.
+ */
+function linkUsedOnOwnResource(
+  sE: HEntry | undefined,
+  presented: string | undefined,
+  prg: ReturnType<typeof prgIssuedArtifact>,
+  [s, r]: readonly [HostAuthzDimension, HostAuthzDimension],
+  replayed: string | undefined,
+): boolean {
+  if (!replayed || !r.requestSignedResource) return false
+  const named = [
+    { digest: extractIssuedSigDigest(sE), resource: s.issuedSignedResource },
+    { digest: prg?.digest, resource: prg?.resource },
+    { digest: presented, resource: s.requestSignedResource },
+  ]
+  return (
+    named.some(l => l.digest === replayed && l.resource === r.requestSignedResource) &&
+    // A clipped replay may serve the source's tenant unseen: the veto holds.
+    (r.tenantsClipped || [...s.responseTenants].every(t => r.responseTenants.has(t))) &&
+    (!s.responseScope || !r.responseScope || s.responseScope === r.responseScope)
+  )
+}
 export function hydrateCryptoScope(h: HCtx): void {
   const { out, idx } = h
   rolesOf(h, CRYPTO_ROLES)
@@ -902,8 +1351,7 @@ export function hydrateCryptoScope(h: HCtx): void {
     sE = entryOf(h, 'sourceValidIssuance'),
     rE = entryOf(h, 'replayedAcceptance')
   const planes = [carrierPlane(tRec, tE), carrierPlane(sRec, sE), carrierPlane(rRec, rE)] as const
-  const sSig = planes[1].kind === 'ambiguous' ? null : planes[1].artifact,
-    prg = prgIssuedArtifact(sE)
+  const prg = prgIssuedArtifact(sE)
   const capIdx = buildCapOriginIndex(idx.entriesById.values(), ANON_HANDLE_RE),
     sDim = hostAuthzDim(sE, capIdx),
     rDim = hostAuthzDim(rE, capIdx)
@@ -954,8 +1402,11 @@ export function hydrateCryptoScope(h: HCtx): void {
   const linked = same
     ? undefined
     : rE?.cryptoAttestations?.find(a => emitted.has(a.derivedFromCapabilityId))?.artifactDigest
+  const rAtt = linked ?? attDigest(rE),
+    rArt = rAtt ?? (planes[2].kind === 'carried' ? planes[2].artifact : undefined)
   const labels = idx.personaRoleLabels ?? h.econCtx?.personaRoleLabels
-  const artSrcT = sDim.tenant,
+  // A clipped source may serve the replay's tenant unseen: its tenant is unread, never the opener's own persona tenant.
+  const artSrcT = sDim.tenantsClipped ? '' : sDim.tenant,
     artRSelT = selectHostBoundCryptoTargetTenant(rDim.responseTenants, artSrcT, hostKnown),
     artDstT =
       artRSelT ||
@@ -971,7 +1422,7 @@ export function hydrateCryptoScope(h: HCtx): void {
         {
           t: attDigest(tE),
           s: linked ?? attDigest(sE),
-          r: linked ?? attDigest(rE),
+          r: rAtt,
           issued: prg?.digest === null ? null : (extractIssuedSigDigest(sE) ?? prg?.digest),
         },
         bearer => carrierOnlyDelta([tRec, tE], [rRec, rE], bearer),
@@ -988,9 +1439,15 @@ export function hydrateCryptoScope(h: HCtx): void {
   // ORACLE-SHAPE-9: a bearer credential is not bound to a URL resource, so only a host-known tenant pair scopes it.
   const sSigned = bind.bearer
       ? ''
-      : sDim.issuedSignedResource || prg?.resource || (sSig ? sDim.requestSignedResource : ''),
+      : issuedArtifactResource(sE, planes[1], rArt, sDim.issuedSignedResource, prg),
     rSigned = bind.bearer ? '' : rDim.requestSignedResource
-  const srcT = bind.bearer ? sDim.personaTenant : artSrcT,
+  // Veto evidence, never scope credit: a link the source issued, forwarded or presented for the replayed resource itself.
+  const sPresented =
+      planes[1].kind === 'carried' && planes[1].artifact ? sDim.requestSignedResource : '',
+    sVeto =
+      sSigned ||
+      ([sDim.issuedSignedResource, prg?.resource, sPresented].includes(rSigned) ? rSigned : '')
+  const srcT = bind.bearer ? sDim.personaTenant : sDim.tenantsClipped ? artDstT : artSrcT,
     rSelT = bind.bearer
       ? selectHostBoundCryptoTargetTenant(rDim.responseTenants, srcT, hostKnown)
       : artRSelT
@@ -1000,10 +1457,12 @@ export function hydrateCryptoScope(h: HCtx): void {
       srcT ||
       rDim.tenant
     : artDstT
+  const presented = planes[1].kind === 'carried' ? planes[1].artifact : undefined,
+    ownUse = !bind.bearer && linkUsedOnOwnResource(sE, presented, prg, [sDim, rDim], rArt)
   if (postRb) out.persistedImpact = true
-  if (srcT) out.sourceTenant = srcT
+  if (ownUse ? dstT : srcT) out.sourceTenant = ownUse ? dstT : srcT
   if (dstT) out.targetTenant = dstT
-  if (sSigned) out.sourceSignedResource = sSigned
+  if (sVeto) out.sourceSignedResource = sVeto
   if (rSigned) out.targetSignedResource = rSigned
   const bearerAuth =
     bind.bearer && dstT && dstT !== srcT
@@ -1018,13 +1477,15 @@ export function hydrateCryptoScope(h: HCtx): void {
     ? bearerKnown
       ? [`tenant:${srcT}`, `tenant:${dstT}`]
       : ['', '']
-    : sSigned && rSigned && sSigned !== rSigned
-      ? [`resource:${sSigned}`, `resource:${rSigned}`]
-      : sDim.responseScope && rDim.responseScope
-        ? [sDim.responseScope, rDim.responseScope]
-        : sSigned && rSigned
-          ? [`resource:${sSigned}`, `resource:${rSigned}`]
-          : [srcT ? `tenant:${srcT}` : '', dstT ? `tenant:${dstT}` : '']
+    : ownUse
+      ? [`resource:${rSigned}`, `resource:${rSigned}`]
+      : sSigned && rSigned && sSigned !== rSigned
+        ? [`resource:${sSigned}`, `resource:${rSigned}`]
+        : sDim.responseScope && rDim.responseScope
+          ? [sDim.responseScope, rDim.responseScope]
+          : sSigned && rSigned
+            ? [`resource:${sSigned}`, `resource:${rSigned}`]
+            : [srcT ? `tenant:${srcT}` : '', dstT ? `tenant:${dstT}` : '']
   if (srcS) out.sourceScope = srcS
   if (dstS) out.targetScope = dstS
   out.tamperedSignatureDigest = bind.tampered
@@ -1208,7 +1669,10 @@ const LEDGER_DEBIT_RE =
   /^(?:debit|withdrawal|outflow|charge|purchase|payment|spend|fee|payout|transfer_out|refund|chargeback|debit_adjustment|expense)$/i
 const LEDGER_NONFINAL_RE =
   /^(?:failed|fail|pending|processing|queued|reversed|void|voided|declined|cancelled|canceled|rejected|expired|draft|unconfirmed)$/i
-export function extractLedgerBalanceMap(json: unknown): Record<string, number> | undefined {
+export function extractLedgerBalanceMap(
+  json: unknown,
+  units: UnitTotals = new Map(),
+): Record<string, number> | undefined {
   const items = ledgerRows(json, LEDGER_ARRAY_KEYS)
   if (items.length === 0) return undefined
   if (isClippedSnapshot(items) || mixedUnitRows(items, LEDGER_CURRENCY_KEYS)) return undefined // BH87: one unit
@@ -1217,6 +1681,7 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
   for (const item of items) {
     if (!isPlainRec(item)) return undefined // BH87: an unread row makes the ledger no read
     let amt: number | undefined,
+      amtKey = '',
       dir = '',
       group = ''
     for (const [ek, ev] of Object.entries(item)) {
@@ -1224,7 +1689,7 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
         sv = typeof ev === 'string' ? ev.trim() : ''
       if (LEDGER_AMOUNT_KEYS.has(lk)) {
         if (typeof ev !== 'number' || !Number.isFinite(ev)) return undefined
-        amt ??= ev
+        if (amt === undefined) [amt, amtKey] = [ev, lk]
       } else if (!dir && LEDGER_DIR_KEYS.has(lk) && sv) dir = sv
       else if (LEDGER_GROUP_KEYS.has(lk)) {
         // n6: a numeric id keeps its account, an unnamable one is no read. A numeric tenant / org id shares no namespace
@@ -1238,10 +1703,9 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
     if (amt === undefined) return undefined
     if (dir && !LEDGER_DEBIT_RE.test(dir) && !LEDGER_CREDIT_RE.test(dir)) return undefined
     const key = group && !FORBIDDEN_KEYS.has(group) ? group : 'default'
-    totals.set(
-      key,
-      (totals.get(key) ?? 0) + (dir && LEDGER_DEBIT_RE.test(dir) && amt > 0 ? -amt : amt),
-    )
+    const signed = dir && LEDGER_DEBIT_RE.test(dir) && amt > 0 ? -amt : amt
+    totals.set(key, (totals.get(key) ?? 0) + signed)
+    addToUnit(units, unitLabelOf(item, item, LEDGER_CURRENCY_KEYS), amtKey, signed)
   }
   return totals.size > 0 && !(totals.has('default') && totals.size > 1) // BH87: the placeholder never names an account
     ? Object.assign(Object.create(null) as Record<string, number>, Object.fromEntries(totals))

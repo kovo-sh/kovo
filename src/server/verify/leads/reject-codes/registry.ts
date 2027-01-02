@@ -16,6 +16,7 @@ import { CAUSAL_GRANT_REJECT_CODES } from './causal-grant.ts'
 import { CAUSAL_PROOF_REJECT_CODES } from './causal-proof.ts'
 import { CAUSAL_VISIBILITY_REJECT_CODES } from './causal-visibility.ts'
 import { COMPUTE_EXPR_REJECT_CODES } from './compute-expr.ts'
+import { CROSS_ACCOUNT_ENROLLMENT_REJECT_CODES } from './cross-account-enrollment.ts'
 import { CRYPTO_SCOPE_REPLAY_REJECT_CODES } from './crypto-scope-replay.ts'
 import { CONSERVATION_REJECT_CODES } from './conservation.ts'
 import { DB_ROW_DIFF_REJECT_CODES } from './db-row-diff.ts'
@@ -77,6 +78,7 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   CAUSAL_VISIBILITY_REJECT_CODES,
   COMPUTE_EXPR_REJECT_CODES,
   CONSERVATION_REJECT_CODES,
+  CROSS_ACCOUNT_ENROLLMENT_REJECT_CODES,
   CRYPTO_SCOPE_REPLAY_REJECT_CODES,
   DB_ROW_DIFF_REJECT_CODES,
   FILE_BOUNDARY_REJECT_CODES,

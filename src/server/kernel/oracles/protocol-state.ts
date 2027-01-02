@@ -6,6 +6,11 @@
  * (a straddling or half-stamped arm is never ordered), wholly unstamped arms keep the completion-seq fallback, and raw
  * wire bodies win over the host's pre-parsed records (a cut body or a repeated JSON / form key is unobserved).
  */
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { isHostCsrfScrubDigest } from '../support/host-csrf-placeholder.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import {
   decodeReadArm,
@@ -20,13 +25,19 @@ import {
 } from '../support/protocol-state-arms-view.ts'
 import { unauthControlDenied } from '../support/unauth-denial-parity.ts'
 import * as H from './protocol-state-helpers.ts'
+import type { FactorMintGap } from './protocol-state-helpers.ts'
 import {
   assessMassPremise,
   MASS_PREMISE_REJECTS,
   type MassPremiseFields,
   type MassPremiseCode,
 } from './protocol-state-mass-premise.ts'
-import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
+import {
+  bindEvidence,
+  operationBindingSuffix,
+  sameTargetExceptValue,
+} from '../support/evidence-binding.ts'
+import { competingMinter, type MinterReadings } from '../support/session-elevation-readings.ts'
 import {
   evaluatePrerequisiteOmission,
   type PrerequisiteOmissionInput,
@@ -58,9 +69,13 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
+import { protocolStateDeleteHeld, TARGET_OBJECT } from '../support/delete-held.ts'
+import { protocolStateWriteHeld } from '../support/write-held.ts'
+import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-prerequisite.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
   armOperation,
+  armPlanes,
   benignWriteBound,
   canaryReadbackDelta,
   controlArmBound,
@@ -85,6 +100,7 @@ export type ProtocolStateRejectCode =
   | MassPremiseCode
   | MixedCode
   | LoginGap
+  | FactorMintGap
   | RotationGap
   | FsiCode
   | CrCode
@@ -123,8 +139,7 @@ type ArmsView = ArmsViewOf<H.ProtocolExchange>
 /** The family's acceptance readings; the sealed walk's single JSON reading is decoded here (allowlisted bare parse). */
 const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   decodeJson: (text: string): unknown => JSON.parse(text) as unknown,
-  isAccepted: H.isAccepted,
-  isStructuredFailure: H.isStructuredFailure,
+  accepted: H.accepted,
   writeAccepted,
   responseJsonReading: (view, r) => {
     const walk = view.walkPayload(r, 'response', null)
@@ -136,6 +151,7 @@ const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   formFields: H.formFields,
 })
 const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
+const WINDOW_DEPS = { H, sealArms, readbackPayloadOf, armOperation, canaryReadbackDelta }
 
 // ===== 1. CSRF contract violation with principal_b-state readback custody =====
 
@@ -174,11 +190,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   })
   if (H.isReject(arms)) return fail(arms)
   const [valid, unauth] = [input.validCsrfControl!, input.unauthControl!]
-  const [probe, before, after] = [
-    input.crossOriginProbe!,
-    input.beforeReadback!,
-    input.afterReadback!,
-  ]
+  const [before, after] = [input.beforeReadback!, input.afterReadback!]
+  const probe = input.crossOriginProbe!
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
   // c60-8c7ee98750: the unauth control re-sends the probe's body, differing only in the probe's canary slots (it writes
@@ -214,8 +227,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (sealedControlAccepted(unauth, av)) return fail('unauth_route', ev)
   if (!unauthControlDenied(unauth, valid, canary, 'anonymous'))
     return fail('unauth_control_not_denied', ev)
-  if (!sealedWriteAccepted(valid, av)) return fail('valid_control_failed', ev)
-  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(valid, av, 'credit')) return fail('valid_control_failed', ev)
+  if (!sealedWriteAccepted(probe, av, 'credit')) return fail('probe_rejected', ev)
   const probeBody = av.requestPayload(probe)
   if (probeBody === UNOBSERVED) return fail('probe_canary_unobserved', ev)
   const probeCanaryPaths = H.leafPathsEqual(probeBody, canary)
@@ -228,11 +241,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (bRes.kind === 'absent' || aRes.kind === 'absent') return fail('readback_failed', ev)
   if (!sealedAccepted(before, av) || !sealedAccepted(after, av)) return fail('readback_failed', ev)
   // ORACLE-SHAPE-B2: JSON leaf paths, or one whole HTML text node when both readbacks are non-JSON markup.
-  const afterCanaryPaths = canaryReadbackDelta(
-    readArmBody(bRead!, bRes.value),
-    readArmBody(aRead!, aRes.value),
-    canary,
-  )
+  const beforeBody = readArmBody(bRead!, bRes.value)
+  const afterCanaryPaths = canaryReadbackDelta(beforeBody, readArmBody(aRead!, aRes.value), canary)
   if (typeof afterCanaryPaths === 'string') return fail(afterCanaryPaths, ev)
   // R3-05: a readback echoing the canary from its own request is reflection, not persistence.
   if ([before, after].some(r => H.requestCarries(r, canary))) return fail('state_not_persisted', ev)
@@ -243,6 +253,14 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   const asWrite = (x: H.Arm) => (x && H.requestCarries(x, canary) ? [{ ...x, method: 'POST' }] : [])
   const hit = mid ?? H.windowMutation(input.transcript.flatMap(asWrite), all, before, after, true)
   if (hit) return H.midFail(fail, hit)
+  const claim = creditedWriteClaim({
+    arms: [before, probe, after],
+    inert: [unauth],
+    round: [...all, ...input.transcript],
+    deps: WINDOW_DEPS,
+    ...canaryEffect(WINDOW_DEPS, canary, probeBody, beforeBody, after),
+  })
+  if (!protocolStateWriteHeld(claim)) return fail('state_not_persisted', ev)
   // Preflight candidates: transcript arms with a canonical target, custody read by this oracle's own helpers.
   const preflights = input.transcript.flatMap(p => {
     const [tp, credentialed] = [H.targetOf(p), !!p && !!(H.principal(p) || H.fingerprint(p))]
@@ -325,12 +343,7 @@ const MASS_REJECTS = {
 } as const
 type MassCode = keyof typeof MASS_REJECTS
 
-interface MassPaths {
-  readonly wp: H.JsonPath
-  readonly rp: H.JsonPath
-  readonly bp: H.JsonPath
-  readonly brp: H.JsonPath
-}
+type MassPaths = Readonly<Record<'wp' | 'rp' | 'bp' | 'brp', H.JsonPath>>
 
 const pathKey = (p: H.JsonPath): string => p.join('\u0001')
 const hasProto = (p: H.JsonPath): boolean => p.some(H.isPrototypeSegment)
@@ -417,8 +430,8 @@ export function evaluateAuthorityTwinMassAssign(
   if (!H.bodyHolds(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
   if (H.benignCarriesRestricted(benignBody, probeBody, wp, value, ma))
     return fail('benign_carries_restricted', ev)
-  if (!sealedWriteAccepted(benign, av)) return fail('benign_control_failed', ev)
-  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(benign, av, 'credit')) return fail('benign_control_failed', ev)
+  if (!sealedWriteAccepted(probe, av, 'credit')) return fail('probe_rejected', ev)
   const readOk = (r: H.ProtocolExchange, data: unknown) =>
     sealedAccepted(r, av) && H.isSubstantiveObject(data)
   if (!readOk(before, beforeData) || !readOk(twin, twinData) || !readOk(after, afterData))
@@ -430,13 +443,20 @@ export function evaluateAuthorityTwinMassAssign(
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
   if (!group.bound || H.readbackEchoes(after, before, value)) return fail('after_readback_echo', ev)
-  const gate = ma
-    ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
-    : null
+  const gate = ma ? assessMassPremise(input, { wp, rp, value, arms: chain }) : null
   if (gate) return fail(gate, ev)
-  const cited = [before, benign, twin, probe, after]
-  const mid = H.windowMutation(input.transcript, cited, before, after, true)
+  const mid = H.windowMutation(input.transcript, chain, before, after, true)
   if (mid) return H.midFail(fail, mid)
+  const claim = creditedWriteClaim({
+    arms: [before, probe, after],
+    inert: [],
+    round: [...chain, ...input.transcript],
+    shownAt: [rp],
+    sentAt: [wp],
+    deps: WINDOW_DEPS,
+    stillShown: later => readEquals(readbackPayloadOf(later), rp, value),
+  })
+  if (!protocolStateWriteHeld(claim)) return fail('restricted_not_persisted', ev)
   const pk = ma
     ? {
         premiseKind: input.restrictedFieldPremise!.kind,
@@ -467,20 +487,26 @@ const STEP_EFFECTS: ReadonlySet<unknown> = new Set([
   'session_elevation',
 ])
 
+/** A login elevation whose probe sends a second factor that an anonymous answer of the app issued (`H.factorMintGap`). */
+export type FactorMintChainInput = Omit<SessionElevationInput, 'effect'> & {
+  readonly effect: 'factor_mint_chain'
+  readonly factorMint: H.FactorMintChain<StepArm>
+}
+type LoginInput = Omit<SessionElevationInput, 'effect'>
+
 const filled = (v: unknown): v is string | number =>
   (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v)
 /** Effect: flag off; gone; rotation = fresh probe-returned leaf; rebind = probe-sent leaf absent before. */
 function stepUpPersisted(
-  input: StepUpFactorBypassInput,
+  input: StepUpFactorBypassInput | FactorMintChainInput,
   sp: H.JsonPath,
   arms: readonly [StepUpArm, StepUpArm, StepUpArm],
-  data: readonly [unknown, unknown],
+  views: readonly ReadView[],
   prior: readonly StepUpArm[],
   av: ArmsView,
 ) {
   const [before, probe, after] = arms
-  const b = H.readPath(data[0], sp),
-    a = H.readPath(data[1], sp)
+  const [b, a] = [H.readPath(views[0]!.payload, sp), H.readPath(views[1]!.payload, sp)]
   if (!sealedAccepted(before, av)) return 'before_not_active'
   const rot = input.effect === 'secret_rotation'
   if (rot || input.effect === 'identity_rebind') {
@@ -501,7 +527,7 @@ function stepUpPersisted(
     if (sends(after, true)) return 'state_not_persisted'
     const [bRes, pRes] = [av.response(before), av.response(probe)]
     if (!rot) {
-      const fresh = bRes.kind === 'observed' && !H.carries(v, data[0], bRes.value.text)
+      const fresh = bRes.kind === 'observed' && !H.carries(v, views[0]!.payload, bRes.value.text)
       return typeof v === 'string' && sends(probe, false) && fresh ? null : 'state_not_persisted'
     }
     const minted =
@@ -533,7 +559,7 @@ function stepUpPersisted(
 
 /** Login custody: witnesses join the readback twin, enrollment leads, pre-login arms are sessionless. */
 function loginCustody(
-  input: SessionElevationInput,
+  input: LoginInput,
   [before, wrong, unauth, probe, after]: readonly StepUpArm[],
   origin: string,
 ): ReadView[] | H.Reject | LoginGap {
@@ -554,35 +580,22 @@ function loginCustody(
   return [wrong!, wrongRb, before!, probe!].every(sessionless) ? views : 'session_custody'
 }
 
-/**
- * R3-05: a non-arm exchange not provably before the probe (and not provably after the after-readback), or an earlier
- * accepted mutating / credential-less call, may mint. Arm aliases are already `windowMutation`'s `missing_transcript`.
- */
-const competingMinter = (
-  input: SessionElevationInput,
-  arms: readonly StepUpArm[],
-  av: ArmsView,
-): boolean =>
-  input.transcript.some(x => {
-    if (!x || av.precedes(input.afterStateReadback, x)) return false
-    if (arms.some(a => a.exchangeId === x.exchangeId)) return false
-    const t = H.targetOf(x)
-    return (
-      !av.precedes(x, input.factorlessProbe) ||
-      // C-02: an earlier PRG login mints a session just as a `2xx` one does.
-      ((sealedControlAccepted(x, av) || sealedWriteAccepted(x, av)) &&
-        (!t || H.isMutating(t) || !H.fingerprint(x)))
-    )
-  })
+const MINTER_READINGS: MinterReadings<StepUpArm> = {
+  mutates: x => (t => !t || H.isMutating(t))(H.targetOf(x)),
+  signedIn: x => H.fingerprint(x) !== '',
+  repeats: (x, read) =>
+    sameTargetExceptValue(armPlanes(read), armPlanes(x), { kind: 'transition_read' }),
+}
 
 /** Elevation: denied readbacks, enrolled principal re-read with a credential first seen after the probe. */
 function loginElevated(
-  input: SessionElevationInput,
+  input: LoginInput,
   sp: H.JsonPath,
   views: readonly ReadView[],
   prior: readonly StepUpArm[],
   arms: readonly StepUpArm[],
   av: ArmsView,
+  mint: H.Arm,
 ): LoginGap | null {
   const [enroll, wrongRb] = [input.enrollmentWitness!, input.wrongFactorReadback!]
   const [before, after] = [input.beforeStateReadback!, input.afterStateReadback!]
@@ -599,24 +612,72 @@ function loginElevated(
   const fp = H.fingerprint(after)
   if (!fp || !H.fingerprint(enroll) || prior.some(x => H.fingerprint(x) === fp))
     return 'readback_session_custody'
-  if (competingMinter(input, arms, av)) return 'readback_session_custody'
+  // `H.factorMintGap` judged the mint: sessionless, and its answer set no cookie.
+  const probe = input.factorlessProbe!
+  const round = [...arms, ...input.transcript].filter(x => x?.exchangeId !== mint?.exchangeId)
+  if (competingMinter(round, enroll, probe, after, av, MINTER_READINGS))
+    return 'readback_session_custody'
   return enrolled(after, views[3]!) ? null : 'state_not_persisted'
 }
 
 /** The wrong-factor control's attested body factor field(s) as a denied-control body relation (`equal`: none). */
 const NOT_CREDITED: DeniedControlBody = Object.freeze({ kind: 'not_credited' })
+/** The wrong code sits where the probe sends the issued one; `H.factorMintGap` binds that leaf. */
+const FACTOR_REPLACED: DeniedControlBody = Object.freeze({ kind: 'one_leaf_caller_bound' })
 
 const factorAddedBody = (wrong: StepUpArm): DeniedControlBody =>
   wrong.attestedFactorFields && wrong.attestedFactorFields.length > 0
     ? { kind: 'factor_added', fields: wrong.attestedFactorFields }
     : DENIED_BODY_EQUAL
 
+/** A broker CSRF scrub digest under any name, or a field the shared classifier reads as a canonical anti-forgery name. */
+const isAntiForgeryField = (name: string, value: unknown): boolean =>
+  typeof value === 'string' &&
+  (isHostCsrfScrubDigest(value) || classifyAntiForgeryFormField(name, value) === 'canonical')
+
+/**
+ * recall-1a9df84320: the probe as the host's anonymous replay re-sends it. Once the control jar holds its own pair, the
+ * host drops the persona's anti-forgery form fields / top-level JSON keys (`withoutForeignAntiForgery`), so the ones
+ * `unauth` lacks leave the probe body too; every other field stays and still binds by value. Only beside a `401`: any
+ * other refusal of a token-less write may be the anti-forgery check's, which proves no missing credential. A repeated
+ * JSON key, a numeral its double cannot carry, a malformed form or another media type drops nothing.
+ */
+function asStrippedReplay(probe: StepUpArm, unauth: StepUpArm): StepUpArm {
+  const [sent, replayed] = [armPlanes(probe).body, armPlanes(unauth).body]
+  const denied = foldStatus(unauth.status).kind === 'unauthenticated'
+  if (!denied || !sent || replayed === null) return probe
+  const declared = (type: string) =>
+    [probe, unauth].every(x => hasMediaType(x.requestHeaders ?? {}, type))
+  if (declared('application/x-www-form-urlencoded')) {
+    const [all, kept] = [sent, replayed].map(b => parseDecodedFormUrlEncodedPlane(b))
+    if (!all || !kept || 'rawSegment' in all || 'rawSegment' in kept) return probe
+    const names = new Set<string>(kept.entries.map(([k]) => k))
+    const segments = sent.split('&').filter(segment => {
+      const field = parseDecodedFormUrlEncodedPlane(segment)
+      if ('rawSegment' in field) return true
+      return !field.entries.some(([k, v]) => !names.has(k) && isAntiForgeryField(k, v))
+    })
+    return { ...probe, requestBody: segments.join('&') }
+  }
+  const [all, kept] = [parseWireJsonText(sent), parseWireJsonText(replayed)]
+  if (!declared('application/json') || all.kind !== 'unique' || kept.kind !== 'unique') return probe
+  const [from, to] = [all.value, kept.value]
+  if (all.exactNumerals.size > 0 || !isJsonObject(from) || !isJsonObject(to)) return probe
+  const fields = Object.entries(from).filter(
+    ([k, v]) => Object.hasOwn(to, k) || !isAntiForgeryField(k, v),
+  )
+  return { ...probe, requestBody: JSON.stringify(Object.fromEntries(fields)) }
+}
+const isJsonObject = (v: unknown): v is object =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
 export function evaluateStepUpFactorBypass(
-  input: StepUpFactorBypassInput | CredentialRotationInput,
+  input: StepUpFactorBypassInput | CredentialRotationInput | FactorMintChainInput,
 ): H.ProtocolStateVerdict {
   const fail = H.makeFail('step_up_bypass', STEP_REJECTS)
   if (input?.effect === 'credential_rotation') return evaluateCredentialRotation(input)
-  if (!STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
+  const chain = input?.effect === 'factor_mint_chain' ? input : null
+  if (!chain && !STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
   const sp = H.cleanPath(input.statePath)
   if (!sp || sp.some(H.isPrototypeSegment)) return fail('malformed_paths')
   const arms = H.assessArmCustody({
@@ -627,22 +688,22 @@ export function evaluateStepUpFactorBypass(
     afterStateReadback: input.afterStateReadback,
   })
   if (H.isReject(arms)) return fail(arms)
-  const [before, wrong, unauth] = [
-    input.beforeStateReadback!,
-    input.wrongFactorControl!,
-    input.unauthControl!,
-  ]
-  const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
+  const [before, after] = [input.beforeStateReadback!, input.afterStateReadback!]
+  const [wrong, unauth] = [input.wrongFactorControl!, input.unauthControl!]
+  const probe = input.factorlessProbe!
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const login = input.effect === 'session_elevation' ? input : null
+  const login = input.effect === 'session_elevation' ? input : chain
   // c60-8c7ee98750: both denied controls re-send the probe's body, adding only the wrong-factor control's host-attested
-  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay). A login-stage unauth
+  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay, which may also lack the
+  // persona's anti-forgery fields: `asStrippedReplay`). A login-stage unauth
   // control beside a sessionless probe proves no missing credential, so its body is never credited (`not_credited`).
-  const factorBody = factorAddedBody(wrong)
+  const factorBody = chain ? FACTOR_REPLACED : factorAddedBody(wrong)
   const deniedBound =
     controlArmBound(probe, wrong, 'same', factorBody) &&
-    controlArmBound(probe, unauth, 'credential_free', login ? NOT_CREDITED : factorBody)
+    (login
+      ? controlArmBound(probe, unauth, 'credential_free', NOT_CREDITED)
+      : controlArmBound(asStrippedReplay(probe, unauth), unauth, 'credential_free', factorBody))
   const op = controlOp([wrong, unauth], probe, deniedBound)
   if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
@@ -659,7 +720,8 @@ export function evaluateStepUpFactorBypass(
   if (wrong.stepUpFactor !== 'invalid' || probe.stepUpFactor !== 'omitted')
     return fail('factor_tags')
   const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
-  const all = [before, wrong, unauth, probe, after, ...extra]
+  const mint = chain?.factorMint?.mint
+  const all = [before, wrong, unauth, probe, after, ...extra, ...(mint ? [mint] : [])]
   const av = sealArms([...all, ...(Array.isArray(input.transcript) ? input.transcript : [])])
   // C60-S5: a denied control still in flight when `before` read could commit the effect the probe is credited with.
   if (!av || ![wrong, unauth].every(c => H.spanPrecedes(c, before)) || !av.precedes(before, probe))
@@ -668,12 +730,8 @@ export function evaluateStepUpFactorBypass(
   const start = login ? login.enrollmentWitness! : before
   const mid = H.windowMutation(input.transcript, all, start, after, all.some(H.isSpanned))
   if (mid) return H.midFail(fail, mid)
-  const ev = {
-    probe: probe.exchangeId,
-    before: before.exchangeId,
-    after: after.exchangeId,
-    effect: input.effect,
-  }
+  const ids = { probe: probe.exchangeId, before: before.exchangeId, after: after.exchangeId }
+  const ev = { ...ids, effect: input.effect }
   if (sealedControlAccepted(unauth, av)) return fail('unauth_route', ev)
   // R3-05: in `session_elevation`, both `unauth` and `probe` are sessionless, so non-401/403 parity against `probe`
   // would credit an identical un-stripped transient failure; only explicit 401/403 denies login-stage unauth.
@@ -683,18 +741,29 @@ export function evaluateStepUpFactorBypass(
     return fail('unauth_control_not_denied', ev)
   if (sealedControlAccepted(wrong, av)) return fail('wrong_factor_accepted', ev)
   if (!H.isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
-  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(probe, av, 'credit')) return fail('probe_rejected', ev)
   // R3-05 veto set: every exchange not provably after the probe (concurrent, straddling or unsealable included).
   const mayPrecede = (x: H.Arm): x is StepUpArm =>
     !!x && x.exchangeId !== probe.exchangeId && !av.precedes(probe, x)
   const prior = [...all.filter(mayPrecede), ...input.transcript.filter(mayPrecede)]
   if (login) {
-    const gap = loginElevated(login, sp, lv, prior, all, av)
+    const enroll = login.enrollmentWitness!
+    const unminted = chain && H.factorMintGap(chain.factorMint, { enroll, wrong, probe }, prior, av)
+    if (unminted) return H.factorMintFail(unminted, ev)
+    const gap = loginElevated(login, sp, lv, prior, all, av, mint)
     if (gap) return loginFail(gap, ev)
+    const stranger = chain && H.mintedAccountGap(chain.factorMint, enroll, after, av)
+    if (stranger) return H.factorMintFail(stranger, ev)
+    const how = chain
+      ? 'Login with a second factor the app issued to an anonymous caller'
+      : 'Factor-less login'
     return H.confirmVerdict(
       'step_up_bypass',
-      'Factor-less login elevated a factor-enrolled principal; wrong-factor attempt and controls stayed denied.',
-      { ...ev, enrollment: login.enrollmentWitness!.exchangeId, statePath: sp.join('.') },
+      `${how} elevated a factor-enrolled principal; wrong-factor attempt and controls stayed denied.`,
+      {
+        ...{ ...ev, enrollment: enroll.exchangeId, statePath: sp.join('.') },
+        ...(mint ? { factorMint: mint.exchangeId } : {}),
+      },
     )
   }
   // R3-05 P0-2: a step-up completed before the probe may hold a grace window open (a server that verifies a sent code,
@@ -707,19 +776,33 @@ export function evaluateStepUpFactorBypass(
     if (x.stepUpFactor === 'valid') return true
     const own = H.principal(x) === actor || (actorFp !== '' && H.fingerprint(x) === actorFp)
     const t = H.targetOf(x)
-    const accepted = sealedControlAccepted(x, av) || sealedWriteAccepted(x, av)
+    const accepted = sealedWriteAccepted(x, av, 'veto')
     return own && (!t || H.isMutating(t)) && accepted
   })
   if (opener) return fail('grace_window_open', { ...ev, opener: opener.exchangeId })
-  const state = stepUpPersisted(
-    input,
-    sp,
-    [before, probe, after],
-    [views[0]!.payload, views[1]!.payload],
-    prior,
-    av,
-  )
+  const state = stepUpPersisted(input, sp, [before, probe, after], views, prior, av)
   if (state) return fail(state, ev)
+  // c60-ab03efb01b / c60-4a5f456bee: the credited effect must hold on every later read of its object.
+  const value = H.readPath(views[1]!.payload, sp).value as H.Scalar
+  const sent = input.effect === 'identity_rebind' ? av.requestPayload(probe) : null
+  const effect = creditedWriteClaim({
+    arms: [before, probe, after],
+    inert: [wrong, unauth],
+    round: [...all, ...input.transcript],
+    shownAt: [sp],
+    sentAt: H.leafSegmentPathsEqual(sent, value),
+    deps: WINDOW_DEPS,
+    stillShown: later => readEquals(readbackPayloadOf(later), sp, value),
+  })
+  // `writeHeld` alone judges a window end: over just the re-creations, a read showing nothing passes only past one.
+  const endedBefore = (later: StepUpArm, ends: readonly StepUpArm[]) =>
+    protocolStateWriteHeld({ ...effect, transcript: [...ends, later], stillShown: () => false })
+  const sameSession = (x: StepUpArm) => H.fingerprint(x) === H.fingerprint(after)
+  const held =
+    input.effect === 'resource_deletion'
+      ? protocolStateDeleteHeld({ ...effect, scope: TARGET_OBJECT, sameSession, endedBefore })
+      : protocolStateWriteHeld(effect)
+  if (!held) return fail('state_not_persisted', ev)
   return H.confirmVerdict(
     'step_up_bypass',
     'Factor-less call persisted a step-up-protected effect; wrong-factor and unauth controls prove enforcement.',
@@ -736,7 +819,7 @@ export type ProtocolStateOracleRequest =
   | { readonly oracle: 'authority_twin_mass_assign'; readonly input: AuthorityTwinMassAssignInput }
   | {
       readonly oracle: 'step_up_bypass'
-      readonly input: StepUpFactorBypassInput | CredentialRotationInput
+      readonly input: StepUpFactorBypassInput | CredentialRotationInput | FactorMintChainInput
     }
   | {
       readonly oracle: 'forced_session_invalidation'

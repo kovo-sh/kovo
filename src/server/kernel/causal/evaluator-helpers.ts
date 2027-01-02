@@ -6,7 +6,7 @@ import type {
   ObligationUnsat,
   RefutationKind,
 } from '../primitives/obligation-types.ts'
-import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
+import type { ActorLinkWitness, DbRowDiffRejectCode } from './db-row-diff-types.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -186,6 +186,8 @@ export type DimensionBoundedEffect =
       readonly baseline: CustodyArm
       readonly probe: CustodyArm
       readonly withheld: readonly CustodyArm[]
+      /** CC0405-D3: the baseline persona's registered host canary the leaf is (`null`: any private JSON leaf). */
+      readonly canary: string | null
       readonly otherWrites: readonly string[]
     }
 /**
@@ -318,6 +320,8 @@ export interface CausalPrimitiveMiss<C extends CausalRejectCode = CausalRejectCo
     | 'premise_chain'
   readonly reason: string
   readonly nextMove: CausalStageMoveByCode[C]
+  /** Only on `db_row_diff_actor_linked`: the cells that link the judged row to the actor. */
+  readonly actorLink?: ActorLinkWitness
 }
 /** Why a stage failed: the obligation IR's typed UNSAT (its own injective `nextMove`), or a primitive miss. */
 export type CausalUnsat = ObligationUnsat<string> | CausalPrimitiveMiss

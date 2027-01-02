@@ -5,8 +5,9 @@
   "description": "VOBM-A clean twin (R3-05 review d8c47031fc28): every floor holds, but tenant-B's own earlier page on an unrelated route (a new-comment form) offered record 45 as a select option value before the probe. The id never appears on the owner's object path, so the exact-path G6 key would miss it; the in-place object pre-exists the mint, so the bare-id key must veto and the binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

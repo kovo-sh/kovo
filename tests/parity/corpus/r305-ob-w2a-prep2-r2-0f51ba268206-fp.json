@@ -5,9 +5,8 @@
   "description": "R3-05 independent review of the k2 share/grant extraction (scopesAudience moved to support/tenancy-share-grant-primitives.ts with the sealed body equality injected by the oracle). Rejecting FP (tenancy_canary read, collection listing): the only stranger denial that could scope the listing audience (tenant-c member, 403 on GET /api/users) carried a tenant-context request header the probe never sent, on an otherwise identical request plane (same bodiless read, same accept header, no repeated header names). A non-credential header drift is a context denial, not an audience scope, so the moved nonCredHeadersMatch must keep the control unbound, nothing scopes the listing and the kernel refutes. Clean twin (the drifted header dropped) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts",
-      "src/server/kernel/support/tenancy-share-grant-primitives.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 export const MIRROR_ROOT_REL = '.cache/kovo/oss-mirrors'
 export const MIRROR_MARKER = '__KOVO_OSS_MIRROR__='
@@ -109,7 +110,8 @@ export function buildMirrorHydrateScript({ url, sha, slug }) {
     `  git -C "$T" fetch -q --depth 1 --no-tags ${q(url)} ${q(sha)} || exit 1`,
     '  git -C "$T" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD || exit 1',
     `  [ "$(git -C "$T" rev-parse HEAD)" = ${q(sha)} ] || exit 1`,
-    '  chmod -R a-w "$T" && mv "$T" "$D" && : > "$D.ok" || exit 1',
+    // macOS 15 refuses to rename a folder that is read-only itself, so the top folder loses its write bit last.
+    '  chmod -R a-w "$T" && chmod u+w "$T" && mv "$T" "$D" && chmod a-w "$D" && : > "$D.ok" || exit 1',
     'fi',
     `echo "${MIRROR_MARKER}$D"`,
     ')',
@@ -137,11 +139,7 @@ function runBash(script, { env, timeoutMs }) {
     })
     const timer = setTimeout(() => {
       timedOut = true
-      try {
-        process.kill(-child.pid, 'SIGKILL')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') throw err // group already gone
-      }
+      signalGroupOrThrow(child.pid, 'SIGKILL')
     }, timeoutMs)
     timer.unref?.()
     child.stdout.on('data', c => (stdout += c))

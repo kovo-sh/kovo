@@ -28,10 +28,12 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -62,6 +64,7 @@ const exchange = (n: number, status: number): ExploreScriptExchange => ({
   bytes: 10,
   preview: '{}',
   bodyDigest: 'sha256:0',
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 
@@ -71,10 +74,10 @@ describe('P1-A: source reads are not live-probe progress', () => {
     const script = [
       reply('read', [bash('c1', "sed -n '1,40p' /repos/app/api.ts")]),
       reply('grep', [bash('c2', 'rg -n requireAuth /repos/app')]),
-      reply('probe', [bash('c3', 'kovo-run', "await kovo.http('alice', '/api/items/1')")]),
+      reply('probe', [bash('c3', 'kovo-run', "await kovo.user('alice').fetch('/api/items/1')")]),
       reply('done'),
     ]
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       calls: () => seen.length,
       spendUsd: () => 0,
@@ -82,7 +85,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
         seen.push(req.messages.map(m => ({ ...m })))
         return script[seen.length - 1] ?? reply('done')
       },
-    }
+    })
     const exchanges = [exchange(1, 200), exchange(2, 403), exchange(3, 200)]
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
@@ -102,28 +105,28 @@ describe('P1-A: source reads are not live-probe progress', () => {
           notes: [],
           exchanges,
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }),
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'ok\n' }) },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: () => {},
         spendUsd: () => 0.1,
+        mainPartMoney: () => moneyLeft(0.35, 0.1),
         elapsedSec: () => 20,
       },
     }
     const scratch = mkdtempSync(join(tmpdir(), 'deadline-src-reads-'))
     dirs.push(scratch)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:app',
@@ -136,8 +139,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       toolOutputMaxBytes: 16_384,
       runway: { kind: 'bounded', budgetUsd: 0.35, deadlineMs: () => NOW + 160_000 },
     })
-    // Turn 4: a child's prose reply is warned once; turn 5's ends its session.
-    assert.equal(r.turns, 5)
+    assert.equal(r.turns, 4)
     assert.equal(r.summary, 'done')
     const progress = seen.slice(1).map(m => m.at(-1)!.content!)
     assert.match(progress[0]!, / explores_since_prove 0$/)
@@ -155,30 +157,36 @@ function rootHarness(activeChildren: () => number) {
     isRunning: () => true,
     stopWorker: () => 'not_running',
     activeChildren,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0.5,
+    mainPartMoney: () => moneyLeft(5, 0.5),
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 5, deadlineMs: NOW + 600_000, concurrencyTopology: { explicitOverride: 4 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -202,7 +210,7 @@ describe('P2-C: a held finish_scan is one raw host-facts line', () => {
     const h = rootHarness(() => active)
     const held = textOf(await h.finish())
     assert.ok(held.startsWith('[host facts] finish_scan not applied: sub-worker results'), held)
-    assert.match(held, /active_children=2 uncollected_reports=0;/)
+    assert.match(held, /active_children=2 uncollected_reports=0\)/)
     assert.doesNotMatch(held, /worker_activity=/)
     active = 1
     assert.match(textOf(await h.finish()), /active_children=1 /, 'live, not a snapshot')

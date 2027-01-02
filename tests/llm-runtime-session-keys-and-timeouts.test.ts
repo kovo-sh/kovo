@@ -6,7 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { resolveProviderRuntimePolicy } from '../src/server/provider-runtime-policy.ts'
-import { resolveV9TurnTimeouts, v9SessionKey } from '../src/server/engine/live-turn-driver.ts'
+import { v9SessionKey } from '../src/server/engine/live-turn-driver.ts'
+import { resolveV9TurnTimeouts } from '../src/server/engine/live-turn-timeouts.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 test('session keys stay <= 48 chars, collision-free, and short sim keys pass verbatim', () => {
   const runId = randomUUID()

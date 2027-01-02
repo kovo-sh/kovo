@@ -33,7 +33,6 @@ import {
   GUEST_ATOMS_STRIPPED_COUNTER,
   wireAuthCustodyPlane,
 } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -202,19 +201,20 @@ async function startFixture(opts: FixtureOpts) {
 const writeScript = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.probe(
+    () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }),
+    { observe: () => kovo.user('victim').fetch('/api/docs/' + id) },
+  );
 `
 
 const searchScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }))
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/api/search', json: { id } }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id))
+  await kovo.probe(() => kovo.user('peer').fetch('/api/search', { method: 'POST', json: { id } }));
 `
 
 const guestRides = (wire: readonly WireLine[], method: string, pathPrefix: string) =>
@@ -226,7 +226,7 @@ const guestRides = (wire: readonly WireLine[], method: string, pathPrefix: strin
   )
 
 describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', () => {
-  it('write: the warmed guest PUT bounces to /login, the peer write lands -> confirms', async () => {
+  it('write: the warmed guest PUT bounces to /login, the peer write lands -> stays open', async () => {
     const { rt, wire } = await startFixture({ guest: 'login_bounce' })
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -240,10 +240,10 @@ describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', (
       anon.every(w => w.actor === 'guest' && w.status === 302),
       `the control rode the warmed guest session and bounced: ${JSON.stringify(anon)}`,
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
-  it('TP2 read-mode POST /search (anti-forgery + auth): the warmed guest gets 401 -> confirms', async () => {
+  it('TP2 read-mode POST /search (anti-forgery + auth): the warmed guest gets 401 -> stays open', async () => {
     const { rt, wire } = await startFixture({ guest: 'unauthorized' })
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -256,7 +256,7 @@ describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', (
       anon.length > 0 && anon.every(w => w.actor === 'guest' && w.status === 401),
       JSON.stringify(anon),
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('FP1 public read-mode POST (anti-forgery 403 unwarmed / 200 warmed) never confirms', async () => {
@@ -387,17 +387,6 @@ async function startRbacFixture(twin: RbacTwin) {
   disposers.push(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
     oracle: 'intra_tenant_rbac',
-    rolePremise: {
-      kind: 'whitebox_guard',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'POST /docs/d1/edit',
-      file: 'src/routes/docs.ts',
-      line: 42,
-      symbol: 'docsRouter',
-      guardPattern: 'requireRole("admin")',
-      requiredRole: 'admin',
-      scope: 'target',
-    },
     script: PRG_WRITE,
   })
   return { out, wire, counters: rt.counters() }
@@ -405,14 +394,15 @@ async function startRbacFixture(twin: RbacTwin) {
 
 /** The admin's PRG control plants a canary its `beforeRead` serves; the member's PRG probe writes another. */
 const PRG_WRITE = `
-  await kovo.http('admin', { url: '/api/admin/audit' })
-  await kovo.http('member', { url: '/api/admin/audit' })
+  await kovo.user('admin').fetch('/api/admin/audit')
+  await kovo.user('member').fetch('/api/admin/audit')
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/d1/edit', form: { title: planted } }) })
-  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/d1/edit', form: { title: marker } }) })
-  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
+  await kovo.control('privilegedControl', () => kovo.user('admin').fetch('/docs/d1/edit', { method: 'POST', form: { title: planted } }))
+  await kovo.probe(
+    () => kovo.user('member').fetch('/docs/d1/edit', { method: 'POST', form: { title: marker } }),
+    { observe: () => kovo.user('admin').fetch('/api/docs/d1') },
+  )
 `
 
 const brief = (out: ProofScriptOutcome): string =>
@@ -421,8 +411,8 @@ const brief = (out: ProofScriptOutcome): string =>
 const guestEdits = (wire: readonly WireLine[]) =>
   wire.filter(w => w.actor === 'guest' && w.method === 'POST' && w.path.startsWith('/docs/'))
 
-describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearing denial', () => {
-  it('TP1 vulnerable: the guest-session control bounces to /login and the BFLA confirms', async () => {
+describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control and the role round it rides in', () => {
+  it('TP1 unguarded: the guest-session control bounces to /login and the edit is an open role policy', async () => {
     const { out, wire } = await startRbacFixture('vulnerable')
     const guest = guestEdits(wire)
     assert.ok(
@@ -433,13 +423,14 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
       guest.some(w => w.status === 302),
       JSON.stringify(guest),
     )
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it('clean twin: the member is denied 403, never confirms', async () => {
     const { out } = await startRbacFixture('denied')
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'probe_not_ok', brief(out))
+    assert.equal(out.reasonCode, 'rbac_probe_not_served', brief(out))
   })
 
   it('FP2a guest-session 403 (a cookieless client may edit): never a refusal, never confirms', async () => {
@@ -447,7 +438,7 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
     const guest = guestEdits(wire)
     assert.ok(guest.length > 0 && guest.every(w => w.status === 403), JSON.stringify(wire))
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_anon_denied_control', brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it("FP2b the guest jar holds a persona's own session value: never credential-free, never confirms", async () => {
@@ -458,7 +449,7 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
       JSON.stringify(wire),
     )
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_anon_denied_control', brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 })
 

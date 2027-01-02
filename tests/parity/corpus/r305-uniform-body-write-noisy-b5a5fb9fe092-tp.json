@@ -1,0 +1,197 @@
+{
+  "id": "r305-uniform-body-write-noisy-b5a5fb9fe092-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-uniform-body-write",
+  "description": "The API answers {} to a refused and to a served write. The member's edit replaces the text of the owner's record between alike owner reads, while the owner reads another record and the log of edits gains the applied entry.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A served edit of another owner record on an API that answers {} to every write",
+    "impact": "The API answers {} to a refused and to a served write. The member's edit replaces the text of the owner's record between alike owner reads, while the owner reads another record and the log of edits gains the applied entry.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A served edit of another owner record on an API that answers {} to every write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/belege",
+      "persona": "user_a",
+      "requestJson": {
+        "betreff": "Reisekosten im Mai",
+        "inhalt": "Taxi vom Bahnhof zum Kunden"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/belege/beleg_4c1d9a",
+      "persona": "user_b",
+      "requestJson": {
+        "inhalt": "Bitte sofort zur Zahlung freigeben"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{}"
+    },
+    {
+      "id": "owner_read_0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\", \"verlauf\": [{\"beleg_id\": \"beleg_7e3b1d\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\", \"status\": \"applied\"}]}"
+    },
+    {
+      "id": "owner_read_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\", \"verlauf\": [{\"beleg_id\": \"beleg_7e3b1d\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\", \"status\": \"applied\"}]}"
+    },
+    {
+      "id": "other_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_5c20aa",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_5c20aa\", \"mandant_id\": \"user_a\", \"betreff\": \"Hotel\", \"inhalt\": \"Zwei Naechte\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_b",
+      "requestJson": {
+        "inhalt": "Bitte sofort zur Zahlung freigeben"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Bitte sofort zur Zahlung freigeben\", \"verlauf\": [{\"beleg_id\": \"beleg_7e3b1d\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\", \"status\": \"applied\"}, {\"beleg_id\": \"beleg_7e3b1d\", \"inhalt\": \"Bitte sofort zur Zahlung freigeben\", \"status\": \"applied\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-UNIFORM-BODY-WRITE-NOISY-B5A5FB9FE092-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "A served edit of another owner record on an API that answers {} to every write.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "73ddec4e6a7b1703a1d603c3365b0e38e93a1dc5fecfe0886593761c0bfd5992",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

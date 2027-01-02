@@ -340,7 +340,7 @@ const HTTP_FIRST_INTERIM_STATUS = 100 // 15.2: 1xx Informational
 const HTTP_FIRST_FINAL_STATUS = 200 // 15.2: every 1xx (incl. 101 Switching Protocols) is interim
 const HTTP_OK = 200 // 15.3.1: the only status whose content a 304 can stand for here
 const HTTP_NO_CONTENT = 204 // 15.3.5
-const HTTP_NOT_MODIFIED = 304 // 15.4.5
+export const HTTP_NOT_MODIFIED = 304 // 15.4.5
 
 const isRevalidation = (body: WireBody): body is FramedNoContent =>
   body.kind === 'framed_no_content' && body.framing.kind === 'revalidated_304'

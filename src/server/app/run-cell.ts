@@ -3,14 +3,15 @@
  * `createInProcessExecutionSeam` -> `runCodingSwarmOnSeam` (which binds `buildCodingSwarmRuntimeFromSeam`, runs the
  * engine, closes the bridge and emits `v9.option7.completed` / `v9.option7.failed`) -> a typed `RunCellResult`.
  *
- * The stop reason is classified from typed errors (the provider `BudgetExceededError`) and
+ * The stop reason is classified from typed errors (the provider `BudgetExceededError`), the engine's own stop reason and
  * the host's attested `terminationReason` metric, never from error names or messages.
  *
  * Arena races, experiment smoke runs and hosted `Execution` share this ONE spine (Council #43 W0-05): the repo mount
  * and the `ScopedBrowser` are bound by the seam, and the LLM port is the seam's own (`RunLlmBinding`): `live` serves the
  * Store's enabled model profiles; `disabled_no_llm` fails the engine run closed; `cassette` hands
  * the engine that same port through the cassette's record / replay observer (playback cells open their Store on the
- * replay lane's seeded `$0` data dir, so the port IS the replay).
+ * replay lane's seeded `$0` data dir, so the port IS the replay); `split_scripted` puts scripted first turns before that
+ * port; `scripted_offline` serves every turn from a script, over a Store without any model profile.
  *
  * Runner hooks (arena / experiment-smoke parity over the ONE seam bridge runtime):
  *   - `onLiveCountersReady` hands a read-only reader of the cell's REAL live host counters (cell + bridge counters + seam
@@ -28,6 +29,7 @@ import {
 } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { KovoEngine, KovoEngineResult } from '../core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
+import { runEndOf } from '../engine/coding-swarm/run-end.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
 import {
   seamFailureMessage,
@@ -46,6 +48,7 @@ import {
   type RunLlmBinding,
 } from '../engine/coding-swarm/seam-contracts.ts'
 import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../engine/index.ts'
+import type { LiveSeamLlmBinding } from '../engine/live-adapters.ts'
 import { BudgetExceededError } from '../runtime/llm/provider-core-errors.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from '../runtime/llm/token-telemetry.ts'
 import {
@@ -207,7 +210,7 @@ const TERMINAL_EVENTS: Readonly<Record<string, true>> = {
   'v9.option7.failed': true,
 }
 
-/** Typed classification: budget errors by class, then the host's attested termination metric. */
+/** Typed classification: budget errors by class, then how the engine says it ended, else the host's termination metric. */
 function classifyStop(
   err: unknown,
   terminationReason: string | undefined,
@@ -221,7 +224,8 @@ function classifyStop(
   )
     return terminationReason
   if (signal.aborted) return 'aborted'
-  return err === undefined ? 'completed' : 'engine_error'
+  const isEnd = terminationReason === undefined || terminationReason === 'completed'
+  return err === undefined && isEnd ? 'completed' : 'engine_error'
 }
 
 const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -297,7 +301,11 @@ function terminalReport(
   }
 }
 
-/** The runtime handed to the engine: the seam's own, or (cassette) the same runtime over the observed LLM port. */
+/** The seam's own port: only a cell that serves every turn from a script does without a model profile. */
+const seamLlmOf = (binding: RunLlmBinding): LiveSeamLlmBinding =>
+  binding.kind === 'scripted_offline' ? { kind: 'disabled_no_llm' } : { kind: 'live' }
+
+/** The runtime handed to the engine: the seam's own, or the same runtime over the binding's LLM port. */
 function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
   switch (binding.kind) {
     case 'live':
@@ -306,6 +314,11 @@ function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
       return { ...rt, llm: binding.wrap(rt.llm ?? null) }
     case 'disabled_no_llm':
       return { ...rt, llm: null }
+    case 'split_scripted':
+      if (!rt.llm) throw new Error('runCell: a split script needs the seam LLM port, none is bound')
+      return { ...rt, llm: binding.wrap(rt.llm) }
+    case 'scripted_offline':
+      return { ...rt, llm: binding.llm }
     default:
       return assertNever(binding, 'RunLlmBinding')
   }
@@ -329,6 +342,22 @@ function resumeSurfaceOf(snapshot: unknown): RestorableSurface {
   return asPriorRun(read.surface)
 }
 
+/** Names a cell whose turns did not all come from the live pool, so no reader takes it for a live run. */
+function llmBindingCounters(binding: RunLlmBinding): Record<string, number> {
+  switch (binding.kind) {
+    case 'live':
+    case 'disabled_no_llm':
+      return {}
+    case 'cassette':
+      return { [`run_cell.llm_cassette_${binding.mode}`]: 1 }
+    case 'split_scripted':
+    case 'scripted_offline':
+      return { [`run_cell.llm_${binding.kind}`]: 1 }
+    default:
+      return assertNever(binding, 'RunLlmBinding')
+  }
+}
+
 /** Project `/surface/` through the shared projector over the cell's live vault, role denials and repo mount. */
 function projectCellSurface(
   outDir: string,
@@ -336,8 +365,7 @@ function projectCellSurface(
   cell: InProcessExecutionSeam,
   rt: CellRuntime,
 ): Promise<ProjectCodingSurfaceResult> {
-  const repo = resolveCodingSwarmSeamContract(cell.seam, opts.target).repo
-  const repoDir = repo.kind === 'mounted' ? repo.repoRoot : null
+  const { repo } = resolveCodingSwarmSeamContract(cell.seam, opts.target)
   return projectCodingSurface({
     outDir,
     targetUrl: opts.target,
@@ -349,8 +377,8 @@ function projectCellSurface(
       role: p.role,
       headers: { credential: p.secret, ...p.extraHeaders },
     })),
-    repoDir,
-    mode: repoDir !== null ? 'accelerated' : 'minimal',
+    repoDir: repo.repoRoot,
+    mode: 'accelerated',
     capturedWireTemplates: rt.vault.listTemplates(),
     readRoleDenials: () => rt.surface.read()?.roleDenials ?? [],
   })
@@ -370,7 +398,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const startedAt = Date.now()
   // Parsed before any run exists: a malformed resume snapshot fails the cell fast (never a silently fresh ledger).
   const resume = opts.coverageResume === undefined ? null : resumeSurfaceOf(opts.coverageResume)
-  const cell = await createInProcessExecutionSeam(opts)
+  const cell = await createInProcessExecutionSeam(opts, seamLlmOf(opts.llm))
   let engineResult: KovoEngineResult | null = null
   let failure: { err: unknown } | null = null
   let engineCounters: Record<string, number> = {}
@@ -411,6 +439,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
     },
   }
   const base = cell.seam
+  let endReason: string | undefined
   // Tap the terminal event for the bridge's measured counters; every other storage member delegates to the run store.
   const event: V9Option7StorageSeam['event'] = (runId, kind, message, detail) => {
     if (Object.hasOwn(TERMINAL_EVENTS, kind)) {
@@ -423,6 +452,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const seam: V9Option7ExecutionSeam = {
     ...base,
     storage,
+    onComplete: done => {
+      if (done.stopReason !== null) endReason = runEndOf(done.stopReason).reason
+      base.onComplete?.(done)
+    },
     onError: err => {
       failure = { err }
       base.onError?.(err)
@@ -444,7 +477,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   return {
     runId: cell.run.id,
     engineId: engine.id,
-    stopReason: classifyStop(err, measured?.terminationReason, opts.signal),
+    stopReason: classifyStop(err, endReason ?? measured?.terminationReason, opts.signal),
     error: failure ? seamFailureMessage(err) : null,
     engine: result,
     spendUsd: Math.max(measured?.costUsd ?? 0, result?.spendUsd ?? 0),
@@ -456,7 +489,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
       'run_cell.executions': 1,
       [`cell.metrics_${terminalMetrics.kind}`]: 1,
       [`run_cell.terminal_${terminal.kind}`]: 1,
-      ...(opts.llm.kind === 'cassette' ? { [`run_cell.llm_cassette_${opts.llm.mode}`]: 1 } : {}),
+      ...llmBindingCounters(opts.llm),
       ...(resume ? { 'run_cell.coverage_resumed': resume.operations.length } : {}),
       ...surfaceCounters(surface),
     },

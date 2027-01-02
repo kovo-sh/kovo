@@ -3,15 +3,20 @@
  * intake all key on. An operation no single request can name (`* /x`, `ANY /x`, `GET /files/*`) is not exact.
  */
 import { METHODS } from 'node:http'
-import { placeholderName } from './route-template.ts'
+import { placeholderName, routeSegmentOf } from './route-template.ts'
 
-/** `path` with every whole-segment parameter (`placeholderName`) spelled `:name`; other segments stay verbatim. */
+/**
+ * `path` with every whole-segment parameter (`placeholderName`) spelled `:name`, a catch-all `:name+` (one segment or more)
+ * or `:name*` (none or more); other segments stay verbatim.
+ */
 export const canonicalParamsOf = (path: string): string =>
   path
     .split('/')
     .map(segment => {
       const name = placeholderName(segment)
-      return name === undefined ? segment : `:${name}`
+      if (name === undefined) return segment
+      const read = routeSegmentOf(segment)
+      return `:${name}${read.kind !== 'catch_all' ? '' : read.min === 0 ? '*' : '+'}`
     })
     .join('/')
 

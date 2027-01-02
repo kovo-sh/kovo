@@ -15,7 +15,6 @@
  *     none, so no password method admits it). The clone's `initdb` runs as the live bootstrap role (its grants restore
  *     as live), local `trust` only offline.
  *   - Each clone serves `postgres <live settings> -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
- *   - `warmReset`: each database's rows, staged beside the restore, replayed for explore rounds (`lab-fork-pg-warm-reset.ts`).
  *   - A fork whose primary shares a socket dir or mount source with a live server is refused by the caller
  *     (`lab-fork-pg-mounts.ts`).
  */
@@ -37,7 +36,6 @@ import {
 } from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
-import { PG_STAGE_RESET_SCRIPT, PG_STAGE_RESET_STEP, replayPgS0 } from './lab-fork-pg-warm-reset.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
@@ -69,6 +67,8 @@ interface PgEngineFacts {
   readonly restoreArgs: readonly string[]
   /** The clone's statement journal, with the settings the live server has. */
   readonly journalArgs: readonly string[]
+  /** Roles that are, or may `SET ROLE` to, a superuser: each can turn its own statement logging off. */
+  readonly superuserRoles: readonly string[]
 }
 
 /** One live PostgreSQL server as the engine and the server itself attest it. */
@@ -79,6 +79,14 @@ export type PgServerS0 = ClonedServerS0<PgLiveConnection, PgEngineFacts>
 /** Where the restore init container reads the dump and the live client authentication file. */
 const S0_DUMP_TARGET = '/kovo-pg-s0.sql'
 const S0_HBA_TARGET = '/kovo-pg-hba.conf'
+
+/**
+ * The dump's one encoding. Left alone, `pg_dumpall` writes each database in its own encoding, and the engine runner
+ * decodes the whole output as UTF-8, so every other byte would be lost. The live server converts instead, and fails the
+ * dump on a byte it cannot convert (`SQL_ASCII`). By environment, which `pg_dumpall` hands to each `pg_dump`: its
+ * `--encoding` flag does not exist before PostgreSQL 11.
+ */
+const DUMP_ENCODING = ['--env', 'PGCLIENTENCODING=UTF8']
 
 /**
  * The init container's script (paths, port, the live flags and the bootstrap role ride `--env`, never spliced into the script):
@@ -93,7 +101,6 @@ const S0_RESTORE_SCRIPT = [
     '--options="$KOVO_PGOPTIONS -c listen_addresses=\'\' -c unix_socket_directories=/tmp -p $KOVO_PGPORT" start',
   'psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --host=/tmp --port="$KOVO_PGPORT" ' +
     `--username="$KOVO_PGSU" --dbname=postgres --file=${S0_DUMP_TARGET} >/dev/null`,
-  PG_STAGE_RESET_STEP,
   `cp ${S0_HBA_TARGET} "$KOVO_PGDATA/pg_hba.conf"`,
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent --mode=fast stop',
 ].join('\n')
@@ -156,6 +163,11 @@ function s0EpilogueSql(spec: PgServerSpec, identities: readonly PgLiveConnection
   return `\n${statements.join('\n')}\n`
 }
 
+/** One hex-encoded role name per line, so no name can forge a line of the answer. */
+const SUPERUSER_ROLES_SQL =
+  "SELECT encode(convert_to(r.rolname, 'UTF8'), 'hex') FROM pg_catalog.pg_roles r WHERE EXISTS " +
+  "(SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(r.oid, s.oid, 'MEMBER'))"
+
 /** The server's own settings, its `pg_hba.conf`, bootstrap role and `pg_authid` privilege; any odd answer throws. */
 async function inspectPgEngine(input: {
   readonly exec: DbPlantExecutor
@@ -201,6 +213,10 @@ async function inspectPgEngine(input: {
     passthroughArgs: clonePgServerArgs(args),
     restoreArgs: restorePgServerArgs(args),
     journalArgs: pgStatementJournalArgs(await sql(PG_PARAMETER_JOURNAL_SQL, 'read', signal)),
+    superuserRoles: (await sql(SUPERUSER_ROLES_SQL, 'read', signal))
+      .split('\n')
+      .filter(line => line !== '')
+      .map(line => Buffer.from(line, 'hex').toString('utf8')),
   }
   return { port, dataDirectory, socketDirs, facts }
 }
@@ -223,12 +239,13 @@ async function stagePgS0(
   const epilogue = s0EpilogueSql(spec, input.identities)
   const noRolePasswords = spec.rolePasswords.kind === 'attested_identities'
   const argv = [
-    ...['exec', ...passwordEnv(live.auth, 'PGPASSWORD'), live.container, 'pg_dumpall'],
+    ...['exec', ...DUMP_ENCODING, ...passwordEnv(live.auth, 'PGPASSWORD')],
+    ...[live.container, 'pg_dumpall'],
     ...(noRolePasswords ? ['--no-role-passwords'] : []),
     ...['--no-password', `--username=${live.user}`, `--database=${live.database}`],
   ]
   assertSandboxRuleArgv(argv, 'lab')
-  const dump = await io.exec.run(argv, input.signal)
+  const dump = await io.live.exec.run(argv, input.signal)
   const dumpFile = assertPlainPath(join(stagingDir, 'dump.sql'), 'S_0 dump file')
   const hbaFile = assertPlainPath(join(stagingDir, 'pg_hba.conf'), 'S_0 hba file')
   // Readable by the init container's non-root uid whatever the host umask (its `0700` staging dir stays private).
@@ -242,7 +259,6 @@ async function stagePgS0(
       `KOVO_PGPORT=${spec.port}`,
       `KOVO_PGSU=${spec.bootstrapRole}`,
       `KOVO_PGOPTIONS=${pgCtlOptions(spec.restoreArgs)}`,
-      `KOVO_PGRESET=${PG_STAGE_RESET_SCRIPT}`,
     ],
     files: [
       { source: dumpFile, target: S0_DUMP_TARGET },
@@ -279,6 +295,7 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],
   ],
-  // The replay's own superuser session leaves the clone's `csvlog` journal unattested: only the digest judges it.
-  warmReset: { replay: replayPgS0, journalOf: () => ({ kind: 'explore_digest_only' }) },
+  statementJournal: (container, { dataDirectory, superuserRoles }) => ({
+    ...{ kind: 'postgres', container, dataDirectory, superuserRoles },
+  }),
 }

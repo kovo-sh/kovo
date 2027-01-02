@@ -173,6 +173,30 @@ describe('an IndexedDB read that fails for the whole context', () => {
     ])
   })
 
+  it('a saved session leaves out what Firestore keeps in the browser, and nothing else', async () => {
+    const origin = (databases: object) => ({
+      origin: APP,
+      localStorage: local('new'),
+      ...databases,
+    })
+    const readWith = async (names: readonly string[]) => {
+      const indexedDB = names.flatMap(db)
+      const storageState = async () => ({ cookies: [], origins: [origin({ indexedDB })] })
+      return (await readContextStorageState({ storageState }, page)).state.origins
+    }
+    const documents = 'firestore/[DEFAULT]/app-a/main'
+    const session = [
+      'firebaseLocalStorageDb',
+      'my-firestore/x',
+      'firestore/a/main',
+      'firestore/a/b/mine',
+    ]
+    assert.deepEqual(await readWith([documents, ...session]), [
+      origin({ indexedDB: session.flatMap(db) }),
+    ])
+    assert.deepEqual(await readWith([documents]), [origin({ indexedDB: [] })])
+  })
+
   it('clean twin: databases that were read as gone stay gone', async () => {
     assert.deepEqual(carryUnreadPlanes(await read(true), prior, APP).origins, [
       { origin: APP, localStorage: local('new') },
@@ -207,13 +231,9 @@ describe('the realistic benchmark names a page that proves its cookie logins', (
     assert.equal(await probeVerifyPath({ origin, personas, apiReference }, '/v9/in'), '/v9/me')
   })
 
-  it('finds it beside the login route in black-box mode', async t => {
-    const { origin } = await startLab(t, '/api/session')
-    assert.equal(await probeVerifyPath({ origin, personas }, '/api/auth/login'), '/api/session')
-  })
-
   it('names none when every page is the shared shell', async t => {
     const { origin } = await startLab(t, '/nowhere')
-    assert.equal(await probeVerifyPath({ origin, personas }, '/api/auth/login'), null)
+    const apiReference = [route('me', 'GET', '/v9/me'), route('session', 'GET', '/v9/session')]
+    assert.equal(await probeVerifyPath({ origin, personas, apiReference }, '/v9/in'), null)
   })
 })

@@ -1,9 +1,9 @@
 /**
- * Rung-1 (<5s, $0) contract of KOVO-NEXT-P5C: live `kovo.fork()` / `kovo.prove({ twins })` over the run's lab fork universe
+ * Rung-1 (<5s, $0) contract of KOVO-NEXT-P5C: live `kovo.fork()` / `kovo.sync` race twins over the run's lab fork universe
  * (`ProveHostCore.forkUniverse`, the `LabRunner.forkPortFor` shape), untouched kernels judging every round:
  *   (1) canonical-origin fork dial on the real broker: a fork hop keeps its canonical URL, `Host` and `Origin` while
  *       its socket dials the fork's loopback forwarder (`broker-fork-dial.ts`, canonical headers);
- *   (2) `kovo.prove({ twins: 'race' })` end to end through a real in-process seam + broker: each twin on its own fresh fork of `S_0`,
+ *   (2) a `kovo.sync` `kovo.probe` race end to end through a real in-process seam + broker: each twin on its own fresh fork of `S_0`,
  *       stamped `freshStateId = fork:<forkId>`; the vulnerable check-then-act twin confirms, the clean twin never does,
  *       and the live target sees no race hop;
  *   (3) `kovo.fork` chain ablation isolation over a real prove host core + run fact log + kernel composite: the decoy
@@ -14,9 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import {
   brokerForkDialOf,
   forkDialedWire,
@@ -24,10 +22,7 @@ import {
 import type { WireRequest } from '../src/server/boundary/transport/spi.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
-import type {
-  LabForkPort,
-  LabForkUniverse,
-} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import {
   appendChainHop,
@@ -61,12 +56,12 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, independentForks } from './helpers/fork-db-ports.ts'
 import {
+  assertRacedForks,
   couponApp,
   couponForkPort,
   forkUniverseOf,
-  json,
   listen,
   MEMBER,
   RACE_TWINS,
@@ -93,6 +88,7 @@ describe('P5C canonical-origin fork dial on the broker', () => {
     loopbackOrigin: 'http://127.0.0.1:4200',
     canonicalOrigin: logical,
     s0Epoch: null,
+    templateId: null,
   }
 
   it('dials the fork forwarder while Host / Origin / Referer stay canonical', () => {
@@ -127,20 +123,28 @@ describe('P5C canonical-origin fork dial on the broker', () => {
       'http://app-a.test:4100',
       'https://127.0.0.1:4100',
       'http://localhost:4200',
-      'http://127.0.0.1',
     ])
       assert.throws(
         () => brokerForkDialOf({ origin: canonicalOrigin, forkDial: { ...dial, canonicalOrigin } }),
         /needs a loopback canonical origin/,
         canonicalOrigin,
       )
+    // A target on port 80 names no port: its hop is dialed at the forwarder and keeps the canonical `Host`.
+    const unsaidPort = 'http://127.0.0.1'
+    const onDefault = brokerForkDialOf({
+      origin: unsaidPort,
+      forkDial: { ...dial, canonicalOrigin: unsaidPort },
+    })!
+    const dialed = forkDialedWire({ ...wire(), url: new URL(`${unsaidPort}/api/x`) }, onDefault)!
+    assert.equal(dialed.url.href, 'http://127.0.0.1:4200/api/x')
+    assert.equal(dialed.options.headers?.['Host'], '127.0.0.1')
     const fork = brokerForkDialOf({ origin: logical, forkDial: dial })!
     const direct: WireRequest = { ...wire(), url: new URL('http://127.0.0.1:4200/api/x') }
     assert.throws(() => forkDialedWire(direct, fork), /not addressable/)
   })
 })
 
-describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel judges)", () => {
+describe('P5C a kovo.sync probe race through a real seam + broker (kernel judges)', () => {
   for (const twin of ['vulnerable', 'clean'] as const) {
     it(`${twin} twin ${twin === 'vulnerable' ? 'confirms' : 'never confirms (0 FP)'} on two fresh forks`, async t => {
       const liveLog: string[] = []
@@ -161,14 +165,12 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
       if (twin === 'clean')
         assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
-      // Two distinct fresh forks per settled round, all disposed; each served the SAME S_0 code, yet the twins settle
-      // as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
+      // One fork per twin and one that met the race per settled round, distinct and all disposed; each served the SAME
+      // S_0 code, yet the twins settle as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
       const { checkouts } = forks.ledger
-      assert.ok(checkouts.length >= 2 && checkouts.length % 2 === 0, checkouts.join(','))
+      assertRacedForks(forks.ledger)
       assert.equal(new Set(checkouts).size, checkouts.length)
       assert.deepEqual([...forks.ledger.disposed].sort(), [...checkouts].sort())
-      for (const id of forks.ledger.checkouts)
-        assert.ok(forks.ledger.logs.get(id)!.includes('POST /redeem'))
       assert.equal(
         liveLog.filter(l => l !== 'GET /').length,
         0,
@@ -202,9 +204,9 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       let calls = 0
       const flaky: LabForkPort = {
         ...port,
-        fork: async signal => {
+        fork: async (signal, need) => {
           if (lab === 'checkout_throws') throw new Error('container start failed')
-          if (++calls === 1) return port.fork(signal)
+          if (++calls === 1) return port.fork(signal, need)
           return { kind: 'unavailable', reason: 'run_disposed' }
         },
       }
@@ -264,7 +266,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       universes.set(forkId, { issued: [], hits: [] })
       forks.checkouts.push(forkId)
@@ -273,7 +275,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
         kind: 'forked',
         fork: forkUniverseOf(forkId, origin, async () => void forks.disposed.push(forkId)),
       }
-    },
+    }),
   }
   let seq = 0
   const counters: string[] = []
@@ -435,6 +437,7 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
       exchangeId,
       forkId,
       role: 'probe' as const,
+      s0Epoch: null,
       session: UNREAD_FORK_SESSION,
     })
     const ids = ['a', 'b']
@@ -442,6 +445,7 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
     assert.equal(chainForkScopeRefusalOf([probe('a'), probe('b'), probe('d')], ids, ['d']), null)
     const race = {
       ...{ exchangeId: 'a', forkId: 'r1', role: 'race_parallel' as const },
+      s0Epoch: null,
       session: UNREAD_FORK_SESSION,
     }
     for (const [split, hops, decoys] of [
@@ -511,7 +515,7 @@ describe('P5C fail-closed fork scope', () => {
       { exchangeId: 'a', forkId: 'f1', role: 'race_parallel' as const },
       { exchangeId: 'b', forkId: 'f1', role: 'race_parallel' as const },
       { exchangeId: 'c', forkId: 'f2', role: 'race_serial' as const },
-    ].map(s => ({ ...s, session: UNREAD_FORK_SESSION }))
+    ].map(s => ({ ...s, s0Epoch: null, session: UNREAD_FORK_SESSION }))
     const run = (...ids: string[]) => ids.map(exchangeId => ({ exchangeId }))
     assert.deepEqual(forkFreshStateOf(scopes, run('a', 'b')), {
       kind: 'forked',

@@ -40,6 +40,8 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -67,15 +69,20 @@ function orchestrator(f: Facts) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => f.activeChildren ?? 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => f.proves ?? { authz: 2, nonAuthz: 1 },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -85,6 +92,7 @@ function orchestrator(f: Facts) {
     anchoredDirs: () => f.anchoredDirs ?? ['src/'],
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['lib/', 'src/']) }),
     spendUsd: () => f.spendUsd ?? 0.5,
+    mainPartMoney: () => moneyLeft(2, f.spendUsd ?? 0.5),
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
   }
@@ -94,10 +102,10 @@ function orchestrator(f: Facts) {
       deadlineMs: NOW + (f.secondsLeft ?? 500) * 1000,
       concurrencyTopology: { explicitOverride: 3 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: ROOT,
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -121,7 +129,8 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
       activeChildren: 2,
     })
     const expected =
-      'left=$1.50 (75%) / 500s active_children=2 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
+      'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 active_provers=2 ' +
+      'proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 ' +
       'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
       'declared_spec_ops=0'
@@ -152,7 +161,7 @@ describe('C49 6A (b) / C87 M2: raw open-work facts ride the footer and the spill
     const footer = h.root.hostFacts()
     assert.match(
       footer,
-      / active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* refused_writes=12 /,
+      / active_children=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* refused_writes=12 /,
     )
     assert.doesNotMatch(footer, EXIT_NUDGE)
     const spilled = await acceptAndSpill(h)
@@ -283,12 +292,13 @@ async function runEngine(
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,
@@ -361,14 +371,12 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     )
     // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
     const first = appended(seen, 1)
-    assert.match(
-      first,
-      / active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=1 /,
-    )
+    assert.match(first, / active_children=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
     assert.match(first, / route_ledger=13d\/0s unsent_operations=13 /)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
-    assert.doesNotMatch(footer, /active_children=|unsent_operations=/)
+    assert.match(footer, / active_children=0 idle_worker_slots=0 proves_run=2 /)
+    assert.doesNotMatch(footer, /max_children=|unsent_operations=/)
     assert.doesNotMatch(footer, EXIT_NUDGE)
     for (const gone of [
       'root.finish.reflection.no_confirmed',

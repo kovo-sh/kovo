@@ -1,4 +1,4 @@
 {
   "id": "r305-prim-t1a-event-plane-ws-c75598b019d8-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:entitlement_owner_unserved+causal_boundary_uncontrolled:entitlement_principal_unsealed+causal_boundary_uncontrolled:entitlement_read_unsafe+causal_boundary_uncontrolled:entitlement_window_written"
 }

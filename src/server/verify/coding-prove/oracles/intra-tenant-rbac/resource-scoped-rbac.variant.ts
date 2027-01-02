@@ -2,7 +2,7 @@
  * `resource_scoped_rbac` variant of the `intra_tenant_rbac` host preparation (`layer: verify`, selection only; the
  * untouched C59 kernel judges): the wire-only asymmetric scoped order (`settleResourceScopedRbac`), fed the run's
  * prior-run grant epochs (host open order, each citing its grant exchange) and the script-bound privileged control
- * (`privilegedControl`, else `kovo.diff`'s `control` arm). `null` = not applicable: the caller falls through to the
+ * (`privilegedControl`, else the unnamed `kovo.control`). `null` = not applicable: the caller falls through to the
  * tenant-wide settlement.
  *
  * The scoped settlement reads the live denial ledger minus every principal with an open grant epoch
@@ -10,7 +10,7 @@
  */
 import type { RoundForkLedger } from '../../prove-fork-round-ledger.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
-import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-helpers.ts'
+import { isRoleDenialWitness } from '../../../inline/role-denial-witness.ts'
 import {
   boundPrivilegedControlOf,
   epochFilteredRoleWitnesses,
@@ -31,7 +31,7 @@ import {
 } from '../../prove-round-state.ts'
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
-import { probeMarkerOf } from '../../support/prove-probe-marker.ts'
+import { probeMarkerBesideControlOf } from '../../support/prove-probe-marker.ts'
 import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 
 /** Registered lattice code (reused: a host slot gap is never a refutation). */
@@ -63,15 +63,15 @@ export async function settleResourceScopedRound(
   const exchanges = state.exchanges.map(withAttestedCredential)
   const tag = (t: string) => exchanges.find(e => e.roleTag === t)
   const probe = tag('probe')
-  // `kovo.diff`'s control arm binds `control`: the scoped privileged control when no `privilegedControl` is tagged.
+  // The unnamed `kovo.control` binds `control`: the scoped privileged control when no `privilegedControl` is tagged.
   const privControl = boundPrivilegedControlOf(exchanges)
   if (!probe)
     return withRejectFacts(
       rejectedSettlement(
         inferPathTemplate(input, state),
         SLOT_GAP,
-        "resource_scoped_rbac: send principal_a's request on the resource as the kovo.diff probe arm: " +
-          'kovo.diff({ control, probe: () => user.fetch(url, init) })',
+        "resource_scoped_rbac: send principal_a's request on the resource in kovo.probe: " +
+          'await kovo.control(fn), then await kovo.probe(() => user.fetch(url, init))',
         'resource_scoped_rbac.probe_unbound',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
@@ -81,18 +81,18 @@ export async function settleResourceScopedRound(
     )
   if (privControl?.roleTag === 'control')
     core.onCounter?.('coding_prove.resource_rbac.diff_control')
-  await armPlannedAnonReplay(core, state, input, probe)
-  const recorded = [
-    ...exchanges,
-    ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
-  ]
+  // The controls replay the probe as recorded: `probe` carries the member's credential stamp on its header plane.
+  const asSent = state.exchanges.find(e => e.exchangeId === probe.exchangeId) ?? probe
+  await armPlannedAnonReplay(core, state, input, asSent)
+  // Read after the controls: they also rewrite earlier exchanges in place (`absentAnonControls`).
+  const recorded = state.exchanges.map(withAttestedCredential)
   const round = {
     exchanges: recorded,
     probe,
     privControl,
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: probeMarkerOf(state.canaries, probe),
+    mutationMarker: probeMarkerBesideControlOf(state.canaries, probe, privControl),
     tenantGlobalWitnesses: liveWitnessesOf(core, probe, state.fork),
     selfTokensOf: (p: string) => [personaInfoOf(core, p).id],
     quiesce: (window: readonly RecordedProveExchange[]) =>

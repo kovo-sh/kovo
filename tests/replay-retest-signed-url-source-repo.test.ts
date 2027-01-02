@@ -1,8 +1,8 @@
 /**
  * Verify-Fix replay retest of a persisted `signed_url_upload_policy` prove artifact: the retest mounts the project
  * repos mount (`reposDir`) through the same white-box root resolution as the agentic seam, so the handler witness
- * re-attests and the unpatched mint reproduces. With no mounted repo the source witness fails closed (inconclusive,
- * never `fixed`).
+ * re-attests and the unpatched mint reproduces. With no mounted repo the retest sends nothing and is
+ * inconclusive (never `fixed`).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -10,7 +10,6 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -24,7 +23,10 @@ import {
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
 import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TOKEN = 'Bearer upload-member-token-5550001111'
@@ -43,8 +45,10 @@ function presignedUrl(bucket: string): string {
 }
 
 /** The unpatched mint endpoint: every presign returns an unbounded PUT URL on the handler's bucket. */
+let sent = 0
 const broker = {
   executeHttp: async (req: { origin: string; method: string; pathAndQuery: string }) => {
+    sent++
     const body = JSON.stringify({ uploadUrl: presignedUrl('uploads-bucket'), method: 'PUT' })
     return {
       ...req,
@@ -68,20 +72,16 @@ const broker = {
   releaseRoundSessionJar: () => 0,
 }
 
-const grant = {
-  origin: ORIGIN,
-  tier: 2,
-  canRead: (o: string) => o === ORIGIN,
-  audit: () => undefined,
-  personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),
-} as unknown as Grant
-
-test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; no repo fails closed', async t => {
+test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; no repo sends nothing', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-replay-signed-url-'))
   const storage = new Store(join(dir, 'data'))
   t.after(() => {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+  const { grant } = realGrant(t, {
+    ...{ origins: [ORIGIN], capabilityTier: 2 },
+    personas: [{ handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' }],
   })
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN], environment: 'local-lab' })
   const findingId = randomUUID()
@@ -89,7 +89,7 @@ test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; n
     proof: {
       oracle: 'signed_url_upload_policy',
       script:
-        "await kovo.diff({ probe: () => kovo.http('alice', '/presign', { method: 'POST', json: { filename: 'r.bin' } }) })",
+        "await kovo.probe(() => kovo.user('alice').fetch('/presign', { method: 'POST', json: { filename: 'r.bin' } }))",
       args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     },
     targetOrigin: ORIGIN,
@@ -121,12 +121,14 @@ test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; n
   assert.equal(mounted.verdict, 'reproduced', JSON.stringify(mounted.replay.outcome))
   assert.equal(mounted.replay.verdict, 'confirmed')
 
+  assert.ok(sent > 0)
   for (const repos of [undefined, join(dir, 'empty-repos')]) {
+    sent = 0
     const res = await retest(repos)
     assert.equal(res.verdict, 'inconclusive', JSON.stringify(res.replay.outcome))
-    // Same artifact, broker and grant as the mounted run: only the source checkout differs, so the handler
-    // witness is what rejects the round (never a false `fixed`).
+    // Same artifact, broker and grant as the mounted run: only the source checkout differs.
     assert.equal(res.replay.verdict, 'inconclusive')
-    assert.equal(res.replay.evidencePayload.reasonCode, 'retest_rejected_integrity')
+    assert.equal(res.replay.evidencePayload.reasonCode, 'source_missing')
+    assert.equal(sent, 0, 'refused before any request')
   }
 })

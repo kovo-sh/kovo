@@ -1,5 +1,5 @@
 /**
- * R3-05 reviewer exit-42 hop decision (scripts/lib/kovo-dispatch-kernel-review.mjs `runReviewPass`). No policy of its
+ * R3-05 reviewer exit-42 hop decision (kovo-dispatch-kernel-review-pass.mts `runReviewPass`). No policy of its
  * own: the reviewer session's fresh `<worktree>/.kovo-handoff.json` (the reviewer always runs `--mode implement`, a
  * writer mode; only a record written at/after the session start counts) is classified by the shared
  * dispatch-outcome `classifySyntheticHandoff`, and the hop target is the shared Tier-1.5 rule dispatch-cyber-env

@@ -3,13 +3,13 @@
  * arena-race: head-to-head engine arena over the warm-farm cluster (EXPERIMENT-HARNESS-ARCH b).
  *
  *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>] [--run-dir <dir>]
- *        [--budget 4] [--target-urls <app=url,...>] [--repo-dirs <target=dir,...>]
+ *        [--budget 4] [--target-urls <app=url,...>] --repo-dirs <target=dir,...>
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
  *        [--dry-run] [--local] [--out <json>] [--timeout-sec <n>]
  *        [--record-cassettes <dir> | --playback-cassettes <dir>]
  *   node scripts/arena-race.ts merge --out <merged.json> <race.json>...   (cells carry `role`: self-scoring docs)
- * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target or none (a twin
+ * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target (a twin
  * never shares an app's realpath); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
  *
  * Engines: `default` (the production engine via `kovo-bench`; `--no-llm` races `--mode no-llm`, `--budget-usd` always
@@ -137,7 +137,7 @@ export interface ArenaOptions {
   budgetUsd: number
   /** Base URL per arena target for in-process experiment cells (`app=url`). */
   targetUrls: Record<string, string>
-  /** White-box repo per target (`--repo-dirs`): complete or empty (`lib/arena-targets.ts`). */
+  /** Source checkout of every target (`--repo-dirs`, `lib/arena-targets.ts`). */
   repoDirs: Record<string, string>
   /** Race run dir (`--run-dir`, default `~/.cache/kovo/arena/<runId>`). */
   runDir: string | null
@@ -280,11 +280,14 @@ export function loadPersonasForTarget(
 
 /** The ONE persona source resolution for `target` (wire map and declared `runCell` personas alike). */
 function personaSources(opts: ArenaOptions, target: string): ArenaPersonaSources {
+  const twinIndex = opts.twins.indexOf(target)
+  const app = opts.apps[twinIndex] // `--twins[i]` pairs with `--apps[i]`; a twin-only race has no app
+  const pairedApp = app === undefined ? null : { target: app, targetUrl: targetBaseUrl(opts, app) }
   return {
     personasJson: opts.personasJson,
     personasDir: opts.personasDir ?? process.env.KOVO_WARM_FARM_STATE_DIR?.trim() ?? null,
-    isTwin: opts.twins.includes(target),
-    targetUrl: opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null),
+    role: twinIndex === -1 ? { kind: 'app' } : { kind: 'twin', pairedApp },
+    targetUrl: targetBaseUrl(opts, target),
   }
 }
 
@@ -480,17 +483,24 @@ export async function runSmokePreflight(
     writeFileSync(personasPath, JSON.stringify(loadPersonasForTarget(opts, target)), {
       mode: 0o600,
     })
-    // The smoke micro-run binds no LLM port (its runtime has no data dir), so the multi-turn LLM check can only be
-    // evaluated vacuously here; the remaining six plumbing invariants are enforced.
-    const smokeOpts = parseSmokeArgs([
+    // A live race smokes on its own model profiles (the cells' data dir). A playback race is `$0`: it binds no data
+    // dir, so an ambient `KOVO_DATA_DIR` never serves paid calls (the smoke's inert profile then fails closed).
+    const playback = opts.cassette.mode === 'playback'
+    const dataDir = playback ? null : arenaRunDir.resolveArenaSourceDataDir(opts, process.env)
+    const parsed = parseSmokeArgs([
       '--engine',
       arms.resolveArenaEngine(engineId).manifest.id,
       '--target',
       url,
       '--personas-json',
       personasPath,
-      '--no-llm',
+      ...(opts.noLlm ? ['--no-llm'] : []),
+      ...(dataDir !== null ? ['--data-dir', dataDir] : []),
+      ...(dataDir !== null && opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
+      ...['--repo-dir', arenaTargets.targetRepoDir(opts, target)],
     ])
+    // `--budget` caps the smoke's live spend too.
+    const smokeOpts = { ...parsed, budgetUsd: Math.min(parsed.budgetUsd, opts.budgetUsd) }
     const { telemetry, errors } = await runLiveSmoke(smokeOpts)
     const report = evaluateSmokeLiveness(telemetry, { requiresLlm: smokeOpts.requiresLlm })
     return { engineId, target, ok: report.ok, failedChecks: report.failedChecks, errors }
@@ -679,7 +689,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       if (opts.out) atomicWriteJsonSync(opts.out, doc)
       return 0
     }
-    for (const s of plan) if (s.benchCmd === null) experimentTargetUrl(opts, s.target)
+    for (const s of plan) {
+      if (s.benchCmd !== null) continue
+      experimentTargetUrl(opts, s.target)
+      loadPersonasForTarget(opts, s.target) // a persona misconfiguration stops the race before any cell spends
+    }
     const sourceDataDir = arenaRunDir.resolveArenaSourceDataDir(opts, process.env)
     const run = arenaRunDir.prepareArenaRunDir({ ...opts, sourceDataDir, env: process.env })
     opts.llmPool = run.llmPool // one snapshot, one pool: no cell opens a Store on the source data dir

@@ -1,0 +1,9 @@
+[Unit]
+Description=Fetch finished benchmark runs from the workers every 30 minutes
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target

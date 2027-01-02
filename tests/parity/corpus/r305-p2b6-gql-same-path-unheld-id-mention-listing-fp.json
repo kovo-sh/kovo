@@ -5,8 +5,7 @@
   "description": "R3-05 review of the P-2b-6 body-mention revert: a planted REST create mints two seed-free root ids (the record id and an opaque reference). The prober's GraphQL listing is posted to the anchor's own collection path with no query, so it passes as an unfiltered collection read, and it serves several tenants' records to every authenticated caller (a shared audience). Its operation document only mentions the minted reference id, which the seed node does not even hold, inside a GraphQL comment. The anonymous exact replay is answered errors-only. The B10a visibility gate credits that body mention as addressing the minted object and demands no third-tenant denial, so the listing branch of the object-binding gate must veto a listing whose request names a value the anchor minted or served. Without the veto the causal effect confirms this round.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

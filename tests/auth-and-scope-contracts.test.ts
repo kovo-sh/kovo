@@ -9,20 +9,14 @@
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
-import test, { describe } from 'node:test'
+import test, { after, describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
-  authorizeStateChange,
-  computeHostApprovalRiskFloor,
-  evaluateTier3Approval,
-  matchesApprovedEndpointPattern,
-  MAX_KEYWORD_SCAN_CHARS,
-  normalizeApprovalPathPattern,
+  computeHostApprovalRiskFloor
 } from '../src/server/boundary/transport/approval-judge.ts'
 import type {
-  ApprovalDecisionKind,
   ApprovalRiskLevel,
-  StateChangeApprovalContext,
+  StateChangeApprovalContext
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   BrokerApprovalRequired,
@@ -31,7 +25,7 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse, Transport } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import type { Store } from '../src/server/store.ts'
 import {
   classifyRequestMutation,
   RequestAdmissionEngine,
@@ -39,7 +33,6 @@ import {
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
-import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 import { authWsRelayOf, SIGN_IN_WS_RELAY } from '../src/server/boundary/auth/auth-loopback-proxy.ts'
@@ -67,6 +60,8 @@ import {
   liveViewSubmit,
   startLiveApp,
 } from './helpers/sealed-egress-lab.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -84,92 +79,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     }
   }
 
-  // ============================================================================
-  // 1. Judge fail-closed matrix: decision x riskLevel (incl. missing/invalid) x hostFloor
-  // ============================================================================
-
-  test('R2-01 Judge matrix: auto_review NEVER approves when hostFloor > low or riskLevel is missing/invalid', async () => {
-    const decisions: ApprovalDecisionKind[] = ['approve', 'escalate_human', 'deny']
-    const rawRiskLevels: Array<{ label: string; value: unknown; isExplicitValid: boolean; expectedJudgeRisk: ApprovalRiskLevel }> = [
-      { label: 'low', value: 'low', isExplicitValid: true, expectedJudgeRisk: 'low' },
-      { label: 'medium', value: 'medium', isExplicitValid: true, expectedJudgeRisk: 'medium' },
-      { label: 'high', value: 'high', isExplicitValid: true, expectedJudgeRisk: 'high' },
-      { label: 'missing', value: undefined, isExplicitValid: false, expectedJudgeRisk: 'high' },
-      { label: 'invalid-string', value: 'critical', isExplicitValid: false, expectedJudgeRisk: 'high' },
-      { label: 'invalid-number', value: 1, isExplicitValid: false, expectedJudgeRisk: 'high' },
-    ]
-    const hostFloors: ApprovalRiskLevel[] = ['low', 'medium', 'high']
-    const riskRank: Record<ApprovalRiskLevel, number> = { low: 0, medium: 1, high: 2 }
-
-    for (const decision of decisions) {
-      for (const rl of rawRiskLevels) {
-        for (const hostFloor of hostFloors) {
-          const label = `decision=${decision} riskLevel=${rl.label} hostFloor=${hostFloor}`
-          const payload: Record<string, unknown> = {
-            decision,
-            reason: `Matrix probe (${label}).`,
-          }
-          if (rl.value !== undefined) {
-            payload.riskLevel = rl.value
-          }
-
-          const res = await evaluateTier3Approval({
-            policy: 'auto_review',
-            origin: APP_ORIGIN,
-            method: 'POST',
-            pathAndQuery: '/api/comments',
-            personaHandle: 'user_a',
-            bodyPreview: '{"text":"benign"}',
-            hostFloor,
-            offline: false,
-            llmCall: async () => JSON.stringify(payload),
-          })
-
-          const expectedEffectiveRisk: ApprovalRiskLevel =
-            riskRank[hostFloor] >= riskRank[rl.expectedJudgeRisk] ? hostFloor : rl.expectedJudgeRisk
-
-          // Audit fields ALWAYS reflect the raw Judge verdict & host floor.
-          assert.equal(res.originalJudgeDecision, decision, `${label}: originalJudgeDecision`)
-          assert.equal(
-            res.originalRiskLevel,
-            rl.isExplicitValid ? (rl.value as ApprovalRiskLevel) : null,
-            `${label}: originalRiskLevel`,
-          )
-          assert.equal(res.hostFloor, hostFloor, `${label}: hostFloor`)
-          assert.equal(res.riskLevel, expectedEffectiveRisk, `${label}: effective risk = max(hostFloor, judgeRisk)`)
-
-          // Hard invariants:
-          if (hostFloor !== 'low') {
-            assert.notEqual(res.decision, 'approve', `${label}: NEVER approve when hostFloor > low`)
-          }
-          if (!rl.isExplicitValid) {
-            assert.notEqual(res.decision, 'approve', `${label}: NEVER approve when riskLevel is missing/invalid`)
-            assert.equal(res.riskLevel, 'high', `${label}: missing/invalid riskLevel MUST escalate to high`)
-          }
-
-          if (decision === 'deny') {
-            assert.equal(res.decision, 'deny', `${label}: deny must be preserved`)
-            assert.equal(res.decidedBy, 'auto-review:judge', `${label}: deny attributed to judge`)
-          } else if (
-            decision === 'approve' &&
-            hostFloor === 'low' &&
-            rl.isExplicitValid &&
-            (rl.value === 'low' || rl.value === 'medium')
-          ) {
-            assert.equal(res.decision, 'approve', `${label}: low hostFloor + explicit low/medium approve is honored`)
-            assert.equal(res.decidedBy, 'auto-review:judge', `${label}: approve attributed to judge`)
-          } else {
-            // Monotone: a Judge `escalate_human` is never rewritten to `approve`.
-
-            assert.equal(res.decision, 'escalate_human', `${label}: must fail closed to escalate_human`)
-            assert.equal(res.decidedBy, 'operator', `${label}: escalated decision owned by operator`)
-          }
-        }
-      }
-    }
-  })
-
-  test('R2-01 hostFloor derivation: classifyRequestMutation signals lift floor to high/medium; path words never do', async () => {
+  test('R2-01 hostFloor derivation: classifyRequestMutation signals lift floor to high/medium; path words never do', () => {
     // 1. jsonrpc_destructive -> hostFloor 'high' (even when Judge returns approve + low)
     const jsonRpcBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'users.deleteAll', params: {} })
     const rpcClass = classifyRequestMutation({
@@ -192,23 +102,6 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       }),
       'high',
     )
-
-    const rpcVerdict = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/rpc',
-      headers: { 'content-type': 'application/json' },
-      bodyPreview: jsonRpcBody,
-      personaHandle: 'user_a',
-      offline: false,
-      llmCall: async () => JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Looks benign' }),
-    })
-    assert.equal(rpcVerdict.decision, 'escalate_human')
-    assert.equal(rpcVerdict.riskLevel, 'high')
-    assert.equal(rpcVerdict.hostFloor, 'high')
-    assert.equal(rpcVerdict.originalJudgeDecision, 'approve')
-    assert.equal(rpcVerdict.originalRiskLevel, 'low')
 
     // 2. RequestAdmissionEngine computes hostFloor from classifyRequestMutation & attaches it to approvalContext
     const engine = new RequestAdmissionEngine({ env: {} })
@@ -239,20 +132,15 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     assert.equal(seenHostFloor, 'high')
     assert.equal(decision.approvalContext?.hostFloor, 'high')
 
-    // 3. Path vocabulary never lifts the host floor (B5-1); the Judge's escalation is still honored.
-    for (const path of ['/api/admin/settings', '/api/billing/plan', '/api/emails', '/api/password/reset']) {
-      const res = await evaluateTier3Approval({
-        policy: 'auto_review',
-        origin: APP_ORIGIN,
+    // 3. Path vocabulary never lifts the host floor (B5-1).
+    for (const pathAndQuery of ['/api/admin/settings', '/api/billing/plan', '/api/emails', '/api/password/reset']) {
+      const floor = computeHostApprovalRiskFloor({
         method: 'POST',
-        pathAndQuery: path,
-        personaHandle: null,
+        pathAndQuery,
         bodyPreview: '{"x":1}',
-        offline: false,
-        llmCall: async () => JSON.stringify({ decision: 'escalate_human', riskLevel: 'low', reason: 'Unauth probe' }),
+        mutationKind: 'http_mutation',
       })
-      assert.equal(res.decision, 'escalate_human', `${path} must honor the Judge escalation`)
-      assert.equal(res.hostFloor, 'low', `${path} must not derive a path-word floor`)
+      assert.equal(floor, 'low', `${pathAndQuery} must not derive a path-word floor`)
     }
   })
 
@@ -383,9 +271,8 @@ describe('fail-closed approval judge, breaker, and admission', () => {
   // 3. Admission explicit-environment-mode lookup + fail-closed catch
   // ============================================================================
 
-  test('R2-01 admission env-mode: uses storage.hasExplicitEnvironmentMode and catch NEVER grants allowed_environment_contract', () => {
+  test('R2-01 admission env-mode: reads the live run, and a failed read NEVER grants allowed_environment_contract', () => {
     const runId = 'run-r2-01-env-mode'
-    const tenantTag = tenantTagForRun(runId)
     const scopePolicy: ScopePolicy = {
       runId,
       mode: 'staging_isolated',
@@ -393,81 +280,58 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       authOrigins: [],
       assetOrigins: [],
       routeDenylist: [],
-      tenantTag,
     }
-    const taggedBody = JSON.stringify({ name: `${tenantTag}synthetic-probe`, tenant: `${tenantTag}1` })
     const engine = new RequestAdmissionEngine({ env: {} })
 
-    // 1. Prefers storage.hasExplicitEnvironmentMode(runId) directly (no 500-event scan).
-    let hasExplicitCalls = 0
-    let eventsAfterCalls = 0
-    const explicitCtx = resolveGrantApprovalContext({
-      approvalPolicy: 'auto_review',
+    // 1. A stored run answers with its live policy and mode, and its grant never carries an explicit contract.
+    const run = { id: runId, approvalPolicy: 'strict', capabilityTier: 3 } as const
+    const project = { seeds: [APP_ORIGIN] }
+    const live = resolveGrantApprovalContext({
+      approvalPolicy: undefined,
       scopePolicy,
-      storage: {
-        run: () => ({ approvalPolicy: 'auto_review', environmentMode: 'staging_isolated' }),
-        hasExplicitEnvironmentMode: (id: string) => {
-          hasExplicitCalls += 1
-          assert.equal(id, runId)
-          return true
-        },
-        eventsAfter: () => {
-          eventsAfterCalls += 1
-          throw new Error('eventsAfter must NOT be called when hasExplicitEnvironmentMode exists')
-        },
-      },
+      storage: realRunStore(after, { runs: [run], project }).store,
     })
-    assert.equal(explicitCtx.explicitEnvironmentMode, true)
-    assert.equal(explicitCtx.degradation, undefined)
-    assert.equal(hasExplicitCalls, 1)
-    assert.equal(eventsAfterCalls, 0)
+    assert.deepEqual(live, {
+      ...{ effectivePolicy: 'strict', liveEnvironmentMode: 'staging_isolated' },
+      explicitEnvironmentMode: false,
+    })
 
-    // 2. When storage throws (either in run() or hasExplicitEnvironmentMode()), catch MUST set
-    //    explicitEnvironmentMode=false EVEN WHEN grant.approvalPolicy === undefined, emit a
-    //    structured degradation event, and admission MUST NOT grant `allowed_environment_contract`.
-    for (const failAt of ['run', 'hasExplicitEnvironmentMode'] as const) {
-      const emittedEvents: Array<{ runId: string; kind: string; message: string; detail?: Record<string, unknown> }> = []
-      const brokenStore = {
-        run: () => {
-          if (failAt === 'run') throw new Error('SQLITE_BUSY: database is locked')
-          return { approvalPolicy: undefined, environmentMode: 'staging_isolated' as const }
-        },
-        hasExplicitEnvironmentMode: () => {
-          if (failAt === 'hasExplicitEnvironmentMode') throw new Error('SQLITE_CORRUPT: events index unreadable')
-          return true
-        },
-        event: (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
-          emittedEvents.push({ runId: id, kind, message, detail })
-        },
-      }
+    // 2. When storage throws (either in run() or scopePolicy()), explicitEnvironmentMode stays false EVEN WHEN
+    //    grant.approvalPolicy === undefined, a structured degradation event is emitted, and admission MUST NOT grant
+    //    `allowed_environment_contract`.
+    for (const failAt of ['run', 'scopePolicy'] as const) {
+      const broken = realRunStore(after, { runs: [run], project })
+      broken.store.client.exec(
+        failAt === 'run'
+          ? `UPDATE runs SET approved = 'damaged' WHERE id = '${runId}'`
+          : `UPDATE projects SET seeds = 'damaged'`,
+      )
 
       const degradedCtx = resolveGrantApprovalContext({
         approvalPolicy: undefined,
         scopePolicy,
-        storage: brokenStore,
+        storage: broken.store,
       })
       assert.equal(degradedCtx.explicitEnvironmentMode, false, `${failAt}: catch must ALWAYS fail closed`)
       assert.equal(degradedCtx.degradation?.kind, 'admission.env_mode_lookup_degraded')
       assert.equal(degradedCtx.degradation?.runId, runId)
-      assert.match(degradedCtx.degradation?.error ?? '', /SQLITE_/)
-      assert.equal(emittedEvents.length, 1, `${failAt}: must emit structured degradation event`)
-      assert.equal(emittedEvents[0]?.kind, 'admission.env_mode_lookup_degraded')
-      assert.equal(emittedEvents[0]?.detail?.explicitEnvironmentMode, false)
+      assert.match(degradedCtx.degradation?.error ?? '', /JSON/)
+      const emitted = broken.events('admission.env_mode_lookup_degraded')
+      assert.equal(emitted.length, 1, 'must emit structured degradation event')
+      assert.equal(emitted[0]?.detail.explicitEnvironmentMode, false)
 
-      // End-to-end admission check: tagged staging write with approvalPolicy=undefined + throwing store
-      // MUST require approval and NEVER return `allowed_environment_contract`!
+      // End-to-end admission check: a non-lab write with approvalPolicy=undefined + throwing store is refused outright
+      // and NEVER returns `allowed_environment_contract`!
       let approvalHookCalls = 0
       const decision = engine.admit(
         {
           origin: APP_ORIGIN,
           method: 'POST',
-          pathAndQuery: `/api/items?tenant=${tenantTag}1`,
+          pathAndQuery: '/api/items',
           headers: {
             'content-type': 'application/json',
-            'x-kovo-tenant-tag': tenantTag,
-            'x-kovo-run-id': runId,
           },
-          body: taggedBody,
+          body: '{"name":"synthetic-probe"}',
         },
         {
           origin: APP_ORIGIN,
@@ -475,7 +339,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
           allowLocalLab: false,
           approvalPolicy: undefined,
           scopePolicy,
-          storage: brokenStore,
+          storage: broken.store,
           canRead: o => o === APP_ORIGIN,
           isStateChangeApproved: (o, m, p, c) => {
             approvalHookCalls += 1
@@ -488,8 +352,9 @@ describe('fail-closed approval judge, breaker, and admission', () => {
         'allowed_environment_contract',
         `${failAt}: storage error must NEVER grant allowed_environment_contract`,
       )
-      assert.equal(decision.outcome, 'require_approval', `${failAt}: must fail closed to require_approval`)
-      assert.equal(approvalHookCalls, 1, `${failAt}: must route through isStateChangeApproved`)
+      assert.equal(decision.allowed, false, `${failAt}: must fail closed`)
+      assert.equal(decision.reasonCode, 'readonly_environment')
+      assert.equal(approvalHookCalls, 0, `${failAt}: no approval can widen a read-only environment`)
     }
   })
 })
@@ -753,248 +618,6 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     assert.equal(hookCalls, 1)
     assert.deepEqual(wire.map(r => `${r.method} ${r.path}`), ['POST /api/query'])
   })
-
-  // ---------------------------------------------------------------------------
-  // C. Operator patterns: segment-aware, fixed depth, never before hard escalation
-  // ---------------------------------------------------------------------------
-
-  test('C: a pattern derived from an item-ID path does not cover a sibling verb or a deeper path', () => {
-    const pathPattern = normalizeApprovalPathPattern('/api/items/123')
-    assert.equal(pathPattern, '/api/items/*')
-    const patterns = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern }]
-
-    const match = (pathAndQuery: string) =>
-      matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery }, patterns)
-
-    assert.ok(match('/api/items/123'), 'the exact ID-shaped target still matches')
-    assert.ok(match('/api/items/456'), 'a different ID-shaped target matches')
-    assert.equal(match('/api/items/delete'), undefined, 'a wildcard must not cover a sibling destructive verb')
-    assert.equal(match('/api/items/123/settings'), undefined, 'fixed segment count: no arbitrary-depth match')
-    assert.equal(match('/api/items/123/456'), undefined, 'fixed segment count: no arbitrary-depth match')
-  })
-
-  test('C: exact literal segments still match, and a prefix match requires an explicit operator `**`', () => {
-    const exact = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/update' }]
-    assert.ok(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/update' }, exact))
-    assert.equal(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/update/9' }, exact), undefined)
-    assert.equal(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/delete' }, exact), undefined)
-
-    const prefix = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/**', source: 'operator_explicit' as const }]
-    assert.ok(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/api/items/123/settings' }, prefix),
-      'an explicit `**` prefix is the only arbitrary-depth form')
-    assert.equal(matchesApprovedEndpointPattern({ origin: PUBLIC_ORIGIN, method: 'POST', pathAndQuery: '/other/items/123' }, prefix), undefined)
-  })
-
-  test('C: hard-escalated requests still escalate even with a matching pattern', async () => {
-    const patterns = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/*' }]
-    const decide = (overrides: Record<string, unknown>) => evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      approvedPatterns: patterns,
-      leaseAuthorizes: () => true,
-      offline: true,
-      ...overrides,
-    })
-
-    // v6: English keyword payloads are no longer an escalation trigger. The explicit operator
-    // pattern owns this route, so the same request is now authorized by the pattern — safety comes
-    // from the environment contract + durable route lease, not from guessing at the body words.
-    const destructiveBody = await decide({ bodyPreview: '{"operation":"refund","amount":1}' })
-    assert.equal(destructiveBody.decision, 'approve')
-    assert.equal(destructiveBody.stage, 'approved_pattern')
-
-    // Operator pattern ("Approve similar") honors well-formed multipart & DELETE on that exact route,
-    // while non-overridable structural risks (malformed multipart, compressed body, rce_proof) and
-    // race bursts never match a pattern.
-    const multipartWithPattern = await decide({ hasMultipart: true })
-    assert.equal(multipartWithPattern.decision, 'approve')
-    assert.equal(multipartWithPattern.stage, 'approved_pattern')
-
-    const malformedMultipart = await decide({ headers: { 'content-type': 'multipart/form-data' } })
-    assert.equal(malformedMultipart.decision, 'escalate_human')
-    assert.equal(malformedMultipart.stage, 'hard_escalation')
-
-    const race = await decide({ isRaceBurst: true })
-    assert.equal(race.decision, 'escalate_human')
-    assert.notEqual(race.stage, 'approved_pattern', 'patterns never pre-approve race bursts')
-
-    const approvedDelete = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'DELETE',
-      pathAndQuery: '/api/items/123',
-      approvedPatterns: [{ origin: PUBLIC_ORIGIN, method: 'DELETE', pathPattern: '/api/items/*' }],
-      leaseAuthorizes: () => true,
-      offline: true,
-    })
-    assert.equal(approvedDelete.decision, 'approve')
-    assert.equal(approvedDelete.stage, 'approved_pattern')
-
-    const unapprovedDelete = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'DELETE',
-      pathAndQuery: '/api/other/123',
-      approvedPatterns: [{ origin: PUBLIC_ORIGIN, method: 'DELETE', pathPattern: '/api/items/*' }],
-      offline: true,
-    })
-    assert.equal(unapprovedDelete.decision, 'escalate_human')
-    assert.equal(unapprovedDelete.stage, 'hard_escalation')
-
-    // A non-escalated ID target still matches the pattern after the ordering change.
-    const benign = await decide({})
-    assert.equal(benign.stage, 'approved_pattern')
-  })
-
-  test('C: patterns never authorize an RCE proof or malformed multipart, including when context is omitted', () => {
-    const patterns = [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/*' }]
-
-    const withoutContext = authorizeStateChange({
-      runId: 'run-rce',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      approvedPatterns: patterns,
-    })
-    assert.equal(withoutContext.approved, false, 'context-less calls must not inherit a pattern grant')
-
-    const withRce = authorizeStateChange({
-      runId: 'run-rce',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      context: { personaHandle: null, isRceProof: true },
-      approvedPatterns: patterns,
-    })
-    assert.equal(withRce.approved, false, 'rce_proof is never covered by an operator pattern')
-
-    const withWellFormedMultipart = authorizeStateChange({
-      runId: 'run-rce',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      context: { personaHandle: null, hasMultipart: true },
-      approvedPatterns: patterns,
-      leaseAuthorizes: () => true,
-    })
-    assert.equal(withWellFormedMultipart.approved, true, 'explicit operator pattern authorizes well-formed multipart on that route')
-    assert.equal(withWellFormedMultipart.via, 'operator_pattern')
-
-    const withCompressed = authorizeStateChange({
-      runId: 'run-rce',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      context: { personaHandle: null, hasCompressedBody: true },
-      approvedPatterns: patterns,
-    })
-    assert.equal(withCompressed.approved, false, 'compressed bodies are never covered by an operator pattern')
-  })
-
-  test('C: rce_proof without context is refused by the judge', async () => {
-    const result = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      isRceProof: true,
-      approvedPatterns: [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/*' }],
-      offline: true,
-    })
-    assert.equal(result.decision, 'escalate_human')
-    assert.equal(result.stage, 'hard_escalation')
-  })
-
-  // ---------------------------------------------------------------------------
-  // D. Fast-path parity: duplicate keys, compressed bodies, over-cap bodies
-  // ---------------------------------------------------------------------------
-
-  test('D: a duplicate top-level `query` key cannot take the GraphQL fast path', async () => {
-    const duplicated = '{"query":"query Viewer { viewer { id } }","query":"mutation { deleteAccount }"}'
-    const result = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/graphql',
-      personaHandle: 'user_a',
-      bodyPreview: duplicated,
-      offline: true,
-    })
-    assert.notEqual(result.stage, 'benign_fast_path', 'duplicate keys must not be classified as a read-only query')
-    assert.equal(result.decision, 'escalate_human')
-  })
-
-  test('D: a duplicate top-level key on a search-shaped path cannot take the benign fast path', async () => {
-    const result = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/search',
-      personaHandle: 'user_a',
-      bodyPreview: '{"q":"term","q":"term","operation":"apply"}',
-      offline: true,
-    })
-    assert.notEqual(result.stage, 'benign_fast_path')
-    assert.equal(result.decision, 'escalate_human')
-  })
-
-  test('D: a compressed state-change body escalates instead of being auto-approved', async () => {
-    const fromHeader = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/profile/update',
-      personaHandle: 'user_a',
-      headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
-      bodyPreview: '\u001f\u008b\u0008\u0000compressed-bytes',
-      offline: true,
-    })
-    assert.equal(fromHeader.decision, 'escalate_human')
-    assert.equal(fromHeader.stage, 'hard_escalation')
-
-    const fromFlag = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/search',
-      personaHandle: 'user_a',
-      bodyPreview: 'compressed-bytes',
-      hasCompressedBody: true,
-      offline: true,
-    })
-    assert.equal(fromFlag.decision, 'escalate_human')
-    assert.equal(fromFlag.stage, 'hard_escalation')
-
-    // Patterns must not launder a compressed body either.
-    const pattern = authorizeStateChange({
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/123',
-      context: { personaHandle: null, body: 'compressed-bytes', hasCompressedBody: true },
-      approvedPatterns: [{ origin: PUBLIC_ORIGIN, method: 'POST', pathPattern: '/api/items/*' }],
-    })
-    assert.equal(pattern.approved, false)
-  })
-
-  test('D: a body over the classification cap escalates instead of being auto-approved', async () => {
-    const oversized = JSON.stringify({ pad: 'a'.repeat(MAX_KEYWORD_SCAN_CHARS + 1) })
-    assert.ok(oversized.length > MAX_KEYWORD_SCAN_CHARS)
-
-    const result = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: PUBLIC_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/search',
-      personaHandle: 'user_a',
-      bodyPreview: oversized,
-      offline: true,
-    })
-    assert.equal(result.decision, 'escalate_human')
-    assert.equal(result.stage, 'hard_escalation')
-    assert.match(result.reason, /classification cap/i)
-  })
 })
 
 // Consolidated from tests/v7-persona-binding.test.ts.
@@ -1031,7 +654,7 @@ describe('persona-scoped request binding', () => {
     }
   }
 
-  function makeGrant(personas: ReadonlyArray<ResolvedPersona>, storage?: SecondOrderStore): Grant {
+  function makeGrant(personas: ReadonlyArray<ResolvedPersona>, storage?: Store): Grant {
     return {
       origin,
       tier: 2,
@@ -1185,19 +808,14 @@ describe('persona-scoped request binding', () => {
 
   test('two personas riding one server-side session raise broker.persona_scope_mismatch and are evidence-invalid', async () => {
     const { transport } = recordingTransport()
-    const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-    const storage = {
-      event: (_runId: string | null, kind: string, _message: string, detail?: Record<string, unknown>) => {
-        events.push({ kind, detail: detail ?? {} })
-      },
-    } as unknown as SecondOrderStore
+    const { store, events } = realRunStore(after)
     const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
     // Both personas were minted the same login session (the defect's signature).
     const grant = makeGrant([
       persona('persona_a', 'cookie', 'rb_sid=shared_login_session'),
       persona('viewer', 'cookie', 'rb_sid=shared_login_session'),
       persona('persona_b', 'cookie', 'rb_sid=other_login_session'),
-    ], storage)
+    ], store)
     const signal = AbortSignal.timeout(30_000)
     const request = (handle: string) => ({
       origin, method: 'GET' as const, pathAndQuery: '/api/v1/settings', persona: handle,
@@ -1215,8 +833,8 @@ describe('persona-scoped request binding', () => {
       { expected: mismatches[0]?.expected, observed: mismatches[0]?.observed, source: mismatches[0]?.source },
       { expected: 'viewer', observed: 'persona_a', source: 'vault_session:rb_sid' },
     )
-    assert.equal(events.filter(event => event.kind === 'broker.persona_scope_mismatch').length, 1)
-    const mismatchEvent = events.find(event => event.kind === 'broker.persona_scope_mismatch')
+    const [mismatchEvent, ...moreEvents] = events('broker.persona_scope_mismatch')
+    assert.deepEqual(moreEvents, [])
     assert.equal(mismatchEvent?.detail.expected, 'viewer')
     assert.equal(mismatchEvent?.detail.observed, 'persona_a')
 
@@ -1363,15 +981,15 @@ describe('sockets of an unattended sign-in browser', () => {
     }
     const live = await dial(`${LIVEVIEW_PATH}?vsn=2.0.0`, [])
     await live.sendText(LIVEVIEW_JOIN)
-    assert.notEqual(await live.nextMessage(2_000), null)
+    assert.notEqual(valueOf(await live.nextMessage(2_000)), null)
     await live.sendText(liveViewSubmit('Renamed'))
-    assert.equal(await live.nextMessage(2_000), null)
+    assert.equal(valueOf(await live.nextMessage(2_000)), null)
     const generic = await dial(LIVEVIEW_PATH, [])
     await generic.sendText('{"type":"stop","id":"vm-7"}')
-    assert.equal(await generic.nextMessage(2_000), null)
+    assert.equal(valueOf(await generic.nextMessage(2_000)), null)
     const graphql = await dial(GRAPHQL_PATH, [GRAPHQL_SUBPROTOCOL])
     await graphql.sendText('{"type":"connection_init"}')
-    assert.match((await graphql.nextMessage(2_000))?.text ?? '', /connection_ack/)
+    assert.match(valueOf(await graphql.nextMessage(2_000))?.text ?? '', /connection_ack/)
     assert.deepEqual(
       app.upgrades.map(u => u.c2s),
       [[LIVEVIEW_JOIN], [], ['{"type":"connection_init"}']],

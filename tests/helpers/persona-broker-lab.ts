@@ -4,7 +4,7 @@
  * wire answers), and an injectable clock offset for cooldown control. Custody, the session sentinel, liveness
  * probes, death attribution and quarantine all run their production code through `executeHttp`.
  */
-import { liveRuntimeAtWall } from './virtual-host-runtime.ts'
+import { liveRuntimeAtWall, type VirtualHostRuntime } from './virtual-host-runtime.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,6 +20,7 @@ import type { JarIsolationScope } from '../../src/server/boundary/transport/brok
 import type { MintIsolatedSessionHandler } from '../../src/server/broker-session-isolation.ts'
 import { openPrimedStore } from './store-template.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 export const LAB_ORIGIN = 'https://app.persona-lab.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -72,6 +73,8 @@ export function personaBrokerLab(
     readonly reauth?: BrokerReauthHandler
     /** Isolated (`session`-labelled) round logins; absent = the broker has no isolated minter. */
     readonly mintIsolatedSession?: MintIsolatedSessionHandler
+    /** The clock of every wait and of a send's time limit, moved by the sends themselves; absent = real time. */
+    readonly clock?: VirtualHostRuntime
   },
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-broker-lab-'))
@@ -80,19 +83,20 @@ export function personaBrokerLab(
     requestId: randomUUID(),
     name: 'Persona broker lab',
     seeds: [LAB_ORIGIN],
-    environment: 'public',
   })
+  mountSourceRepo(dir, projectId)
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'persona custody', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'persona custody' },
     ...{ capabilityTier: 3, budgetUsd: 1, budgetRequests: 1_000, maxRpsPerOrigin: 50 },
     ...{ workerConcurrency: 1, workerMaxTurns: 1 },
   })
+  const { clock } = opts
   let offsetMs = 0
   const wire: LabWireRequest[] = []
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    runtime: liveRuntimeAtWall(() => Date.now() + offsetMs),
+    runtime: clock ?? liveRuntimeAtWall(() => Date.now() + offsetMs),
     ...(opts.reauth ? { reauth: opts.reauth } : {}),
     ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     transport: async (url, _address, _signal, options) => {
@@ -130,13 +134,14 @@ export function personaBrokerLab(
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const send = (
+  const send = async (
     persona: string,
     method: BrokerHttpRequest['method'],
     pathAndQuery: string,
     extras: LabSendExtras = {},
-  ) =>
-    broker.executeHttp(
+  ) => {
+    let pending = true
+    const answer = broker.executeHttp(
       {
         ...{ origin: LAB_ORIGIN, persona, runId, assignmentId: 'a1', method, pathAndQuery },
         ...{
@@ -146,8 +151,13 @@ export function personaBrokerLab(
         },
       },
       grant,
-      AbortSignal.timeout(5_000),
+      clock ? clock.deadline(5_000).signal : AbortSignal.timeout(5_000),
     )
+    const settled = () => void (pending = false)
+    answer.then(settled, settled)
+    while (clock && pending) await clock.advance(1)
+    return await answer
+  }
   const events = (kind: string) =>
     storage
       .eventsAfter(runId, 0, 10_000)
@@ -155,6 +165,8 @@ export function personaBrokerLab(
       .map(e => ({ kind: e.kind, detail: e.detail as Record<string, unknown> }))
   return {
     broker,
+    storage,
+    projectId,
     runId,
     wire,
     send,
@@ -162,7 +174,7 @@ export function personaBrokerLab(
     count: (kind: string) => events(kind).length,
     find: (kind: string) => events(kind)[0],
     /** Advance the broker clock (custody cooldowns, fence intervals) without waiting. */
-    advance: (ms: number) => void (offsetMs += ms),
+    advance: (ms: number) => (clock ? clock.jumpWall(ms) : void (offsetMs += ms)),
     /** Wire position marker for {@link credentialedSince}. */
     mark: () => wire.length,
     /** Paths the app saw carrying a credential from `mark` on (persona sends + probes, never anonymous controls). */

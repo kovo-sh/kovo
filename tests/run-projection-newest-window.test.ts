@@ -8,18 +8,10 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { buildBoundedRunProjection } from '../src/server/app/rpc/run-projection.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
 const DEPS = {
-  rankScopeAssets,
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
   tables,
   and,
   desc,
@@ -41,13 +33,11 @@ test(
       requestId: randomUUID(),
       name: 'Newest window',
       seeds: ['https://app.example.test'],
-      environment: 'public',
     })
     const run = db.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Pin newest-N projection windows',
-      sourceMode: 'public',
       capabilityTier: 1,
       budgetUsd: 5,
       budgetRequests: 100,

@@ -6,8 +6,9 @@
  *   - G6: the remote preflight starts the detached GC, which removes provably dead `kovo-remote-*` dirs (prior boot,
  *     dead owner, pre-record dirs older than the boot) with their git worktrees and keeps live / young / held /
  *     stranded / in-use ones;
- *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) is recorded and fetched by the next
+ *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) stays there and is fetched by the next
  *     job's preflight on that node;
+ *     re-dispatched stream continues from the recovered commits, and one planned on another base never drops them;
  *   - G8: a result kept by a failed out-bundle step (REMOTE_JOB_KEPT) carries the `out.kept` marker, and the next
  *     preflight GC keeps its dir, worktree and job branch;
  *   - G9: the job trap's stale-ref sweep never prunes the branch a kept dir's marker names (QA 518c92719).
@@ -17,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -25,7 +27,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, uptime } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -33,7 +35,17 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NODE = 'kovo-test-a'
 const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
-const BOOT = readFileSync(BOOT_ID_PATH, 'utf8').trim()
+/** This boot's id as the scripts tell it. */
+const BOOT = spawnSync(
+  process.execPath,
+  ['-p', `require(${JSON.stringify(join(ROOT, 'scripts/lib/file-lock.mts'))}).currentBootId()`],
+  { encoding: 'utf8' },
+).stdout.trim()
+assert.match(
+  BOOT,
+  /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  'this host has a readable boot id',
+)
 const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
 const HOURS = 3600 * 1000
 const BRANCH = 'agents/p1-job'
@@ -140,14 +152,14 @@ function sandbox(t: TestContext) {
     const out = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>
     return { ...r, out }
   }
-  const ledger = () =>
-    existsSync(join(dir, 'state', 'remote-stranded-bundles.jsonl'))
-      ? readFileSync(join(dir, 'state', 'remote-stranded-bundles.jsonl'), 'utf8')
-          .trim()
-          .split('\n')
-          .map(l => JSON.parse(l) as Record<string, string>)
-      : []
-  return { dir, local, remote, kt, ctl, run, ledger }
+  /** What the node holds: every finished result, as its own `out.json` tells it. */
+  const results = () =>
+    globSync(join(kt, 'kovo-remote-??????', 'out.json')).map(f => {
+      const note = JSON.parse(readFileSync(f, 'utf8')) as Record<string, string>
+      return { ...note, remoteTmp: dirname(f) } as Record<string, string>
+    })
+  const ledger = join(dir, 'state', 'remote-stranded-bundles.jsonl')
+  return { dir, local, remote, kt, ctl, run, results, ledger }
 }
 
 test('G1 real process: a node that rebooted under the job reports node_lost exit 75, not a job failure', t => {
@@ -173,7 +185,7 @@ test('G1 real process: a node that rebooted under the job reports node_lost exit
 test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktrees and keeps every live one', async t => {
   const { remote, kt, run } = sandbox(t)
   mkdirSync(kt)
-  const btimeMs = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]) * 1000
+  const bootMs = Date.now() - uptime() * 1000
   const make = (
     name: string,
     owner: string | null,
@@ -191,7 +203,7 @@ test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktr
   const dead = {
     PRIOR1: make('PRIOR1', `${OTHER_BOOT} 4242`),
     DEAD01: make('DEAD01', `${BOOT} ${deadPid()}`),
-    LEGACY: make('LEGACY', null, { mtimeMs: btimeMs - 3 * HOURS }), // written before owner records existed
+    LEGACY: make('LEGACY', null, { mtimeMs: bootMs - 3 * HOURS }), // written before owner records existed
   }
   const kept = {
     LIVE01: make('LIVE01', `${BOOT} ${process.pid}`),
@@ -232,15 +244,16 @@ test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktr
   )
 })
 
-test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on the node's next preflight", t => {
-  const { local, ctl, run, ledger } = sandbox(t)
+test('G7 real process: a REMOTE_BUNDLE_KEPT result stays on the node and is fetched on its next preflight', t => {
+  const { local, ctl, run, results, ledger } = sandbox(t)
   writeFileSync(join(ctl, 'fail-pull'), '')
   const first = run("git -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'job result'")
   assert.equal(first.out.reason, 'pull_bundle_failed', first.stderr)
   assert.equal(first.out.exitCode, 76)
   assert.match(first.stderr, /REMOTE_BUNDLE_KEPT /)
-  const [row] = ledger()
-  assert.equal(row?.kind, 'kept')
+  const [row, ...others] = results()
+  assert.deepEqual(others, [])
+  assert.equal(row?.repoDir, local)
   assert.equal(row?.branch, BRANCH)
   assert.ok(existsSync(join(row?.remoteTmp ?? '', 'out.bundle')), 'the only copy stays on the node')
   assert.equal(
@@ -258,15 +271,43 @@ test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on th
   )
   assert.equal(git(local, 'rev-parse', `refs/heads/${BRANCH}`), row?.sha)
   assert.equal(existsSync(row?.remoteTmp ?? ''), false, 'the remote dir is removed after the fetch')
-  assert.deepEqual(
-    ledger().map(r => [r.kind, r.runId, r.outcome]),
-    [
-      ['kept', row?.runId, undefined],
-      ['resolved', row?.runId, 'fetched'],
-    ],
-  )
+  assert.deepEqual(results(), [])
+  assert.equal(existsSync(ledger), false, 'the host keeps no list')
   // Exactly once: a third visit finds nothing pending.
   assert.doesNotMatch(run('true').stderr, /REMOTE_BUNDLE_RECOVERED/)
+})
+
+const commit = (file: string) =>
+  `echo ${file} > ${file} && git add ${file} && git -c user.name=t -c user.email=t@t commit -qm ${file}`
+const filesOf = (repo: string, ref: string) =>
+  git(repo, 'ls-tree', '--name-only', ref)
+    .split('\n')
+    .filter(f => f.startsWith('run-'))
+
+test('G7 real process: a re-dispatched stream continues from the commits it recovers', t => {
+  const { local, ctl, run } = sandbox(t)
+  writeFileSync(join(ctl, 'fail-pull'), '')
+  assert.equal(run(commit('run-1')).out.reason, 'pull_bundle_failed')
+  rmSync(join(ctl, 'fail-pull'))
+  const second = run(commit('run-2'))
+  assert.equal(second.out.reason, 'pass', second.stderr)
+  assert.match(second.stderr, /REMOTE_JOB_CONTINUES_RECOVERED branch=agents\/p1-job /)
+  assert.deepEqual(filesOf(local, BRANCH), ['run-1', 'run-2'], second.stderr)
+})
+
+test('G7 real process: a re-dispatch planned on another base keeps the recovered commits under a ref', t => {
+  const { local, ctl, run, results } = sandbox(t)
+  writeFileSync(join(ctl, 'fail-pull'), '')
+  assert.equal(run(commit('run-1')).out.reason, 'pull_bundle_failed')
+  const sha = results()[0]?.sha
+  rmSync(join(ctl, 'fail-pull'))
+  git(local, 'commit', '-q', '--allow-empty', '-m', 'main moved on')
+  const second = run(commit('run-2'))
+  assert.equal(second.out.reason, 'pass', second.stderr)
+  assert.deepEqual(filesOf(local, BRANCH), ['run-2'])
+  const kept = /REMOTE_PULL_REPLACES .* kept=(\S+) /.exec(second.stderr)?.[1]
+  assert.ok(kept, second.stderr)
+  assert.equal(git(local, 'rev-parse', kept), sha)
 })
 
 test('G8 real process: a REMOTE_JOB_KEPT dir is marked kept and the next preflight GC never collects it', async t => {
@@ -320,4 +361,24 @@ test("G9 real process: a job's stale-ref sweep keeps the branch of a kept job di
   rmSync(keptDir, { recursive: true })
   assert.match(run('true').stderr, /KOVO_STALE_JOB_REFS_PRUNED 1/)
   assert.equal(has(keptBranch), false)
+})
+
+test('G9 real process: the sweep also removes what a killed run was shipped, never those of a live or kept one', t => {
+  const { remote, kt, run } = sandbox(t)
+  mkdirSync(kt)
+  const old = String(Date.now() - 3 * HOURS)
+  const [killed, live, kept] = [`${old}-11-aa`, `${old}-22-bb`, `${old}-33-cc`]
+  const sent = (id: string) => ['', '-base', '-x0'].map(s => `refs/kovo-transfer/${id}${s}`)
+  const others = [`refs/kovo-transfer/${Date.now()}-44-dd`, 'refs/kovo-transfer/by-hand']
+  for (const ref of [killed, live, kept].flatMap(sent).concat(others))
+    git(remote, 'update-ref', ref, 'HEAD')
+  git(remote, 'worktree', 'add', '-q', '-b', `kovo-job-${live}`, join(kt, 'live-wt'))
+  git(remote, 'branch', `kovo-job-${kept}`, 'HEAD')
+  mkdirSync(join(kt, 'kovo-remote-KEPT01'))
+  writeFileSync(join(kt, 'kovo-remote-KEPT01', 'out.kept'), `refs/heads/kovo-job-${kept}\n`)
+  const r = run('true')
+  assert.equal(r.out.reason, 'pass', r.stderr)
+  assert.match(r.stderr, /KOVO_STALE_JOB_REFS_PRUNED 3/)
+  const left = git(remote, 'for-each-ref', '--format=%(refname)', 'refs/kovo-transfer').split('\n')
+  assert.deepEqual(left.sort(), [...sent(live), ...sent(kept), ...others].sort())
 })

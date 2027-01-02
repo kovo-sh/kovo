@@ -8,9 +8,7 @@
  *   1. `owner_prg_readback` (FL-ANCHOR-ID): the owner's read of its PRG `302` / `303` create's `Location`;
  *   2. `owner_baseline_read`: the owner's read of the probe's exact target when its create returned the probed id but
  *      not the canary;
- *   3. `owner_baseline_reread` (`public-relation-reread.ts`): the owner's single canary read replayed when its JSON
- *      declares a public audience, so the kernel can tell a rotating page notice from a relation of the record;
- *   4. `attacker_baseline`: the prober's REST parent-collection read of a same-tenant peer pair.
+ *   3. `attacker_baseline`: the prober's REST parent-collection read of a same-tenant peer pair.
  *
  * Tenancy `write` / `delete` (`anchor < baseline < controls < stability < probe`, whoever owns each arm):
  *   1. `owner_baseline_read`: an in-round owner create the script never read back;
@@ -20,22 +18,24 @@
  *   4. the anonymous control ({@link PreProbeAnonMode}) on the round's isolated `control` jar;
  *   5. `control_first_peer`: the probe's request as a THIRD-tenant principal on its own forgery plane;
  *   6. `post_control_reread`: the owner's baseline replayed, the witness that the controls left the target as it was.
- *   An owner-canary round gets the read spine's public-audience `owner_baseline_reread` right after arm 1.
  *   Arms 3, 5 and 6 are the CONTROL_FIRST set of a CANARY-LESS round, the one the causal kernel settles alone
- *   (`prove-canaryless-write-settlement.ts`). A round whose owner canary was served keeps its post-probe controls: a
+ *   (`prove-canaryless-write-settlement.ts`): a `write` that carries no mutation canary, or a `delete` whose owner canary
+ *   was not served. A served owner-canary round otherwise (or inside an open DB bracket) keeps its post-probe controls: a
  *   served pre-probe peer write would land the probe's own mutation canary first (`intervening_mutation`) and erase a
  *   true finding. A `delete` arms them only with a third-tenant peer (the settlement's required `outsider`); without one
  *   its anonymous control is sent only when the owner object is held by a typed custody premise (C93 W0-D), since a
  *   premise-less destructive replay could only spend the target of a round that can never confirm.
+ *   A round replayed for its DB bracket's peer (`bracketPeer: 'required'`) sends no CONTROL_FIRST set: the bracket sends the
+ *   anonymous and peer controls itself, and a served owner read inside its window vetoes the DB row diff.
  *
  * Same-tenant RBAC: the destructive probe's anonymous control (a `DELETE`, or a disposable-twin form `POST` after its
- * `twin_disposal_read`), then, last before the probe, the role-restriction and field-mask witness reads. Those run on
- * the round's authenticated jar through `rbacRunScopedDeps`; no write may lie between them and the probe.
+ * `twin_disposal_read`), then, for a write that carries no mutation canary, the observer's second look
+ * `counterparty_steady_read` (`counterparty-observer.ts`). A tenancy write gets its second look from `owner_baseline_reread` / `post_control_reread`.
  *
  * Every other arm rides the shared round-local sandwich (`control-arm-builders.ts`): one dispatch per demand per round.
  * A failed send is counted and never blocks the probe: the kernel judges a missing arm fail-closed.
  *
- * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
+ * The probe hop is a hop a `kovo.diff` probe phase claims (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
 import { withRecordedNegotiation } from '../../../boundary/transport/broker-request-send.ts'
 import { headerCI } from '../../../core/http/header-read.ts'
@@ -85,13 +85,8 @@ import {
   type PreProbeAnonMode,
   type PreProbeHop,
 } from './control-arm-builders.ts'
-import {
-  choreography as rbacWitnesses,
-  probeMutationMarkerOf,
-} from './families/rbac-witnesses.choreography.ts'
-import { memberAliveProbeOf, rbacRunScopedDeps } from './families/rbac.choreography.ts'
+import { steadyReadArm } from './counterparty-observer.ts'
 import { slugSafeParentCollectionOf } from './path-parent.ts'
-import { publicRelationRereadArms } from './public-relation-reread.ts'
 
 /** The spine's arm sends. An anonymous arm rides the round's isolated `control` jar on either lane. */
 export interface PreProbeLanes {
@@ -134,12 +129,26 @@ export async function runPreProbeSpine(
   })
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const spine: Spine = { core, state, hop, decoded, intent, lanes, onCounter }
-  if (intent.kind !== 'tenancy') return runRbacSpine(spine)
+  if (intent.kind !== 'tenancy') {
+    await runRbacSpine(spine)
+    return steadyObserver(spine)
+  }
   if (intent.mode !== 'read') return runTenancyWriteSpine(spine, intent.mode)
-  await readPrgCreatedLocation(core, state, lanes.round, onCounter)
-  await readNonEchoingCreate(core, state, hop, lanes.round, onCounter)
-  await rereadPublicRelation(spine)
+  await readPrgCreatedLocation(state, lanes.round, onCounter)
+  await readNonEchoingCreate(state, hop, lanes.round, onCounter)
   await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
+}
+
+/**
+ * Repeat the observer's read right before an RBAC write (`counterparty-observer.ts`). A write that carries a mutation
+ * canary shows its own effect against one read, and `resource_scoped_rbac`, which confirms only such a write, vetoes any
+ * uncited read of another principal inside its window. An open DB bracket vetoes owner reads too.
+ */
+async function steadyObserver(spine: Spine): Promise<void> {
+  const { core, state, hop, decoded, lanes } = spine
+  if (decoded.isReadOperation || dbBracketWindowOpen(state)) return
+  if (carriesMutationCanary(state.canaries, hop.usedHandles)) return
+  await sendArms(spine, steadyReadArm(core, state.exchanges, hop.persona), lanes.round)
 }
 
 async function sendArms(
@@ -150,13 +159,6 @@ async function sendArms(
   if (arms.length > 0) await runArmSandwich(state, { intent, arms, onCounter }, dispatch)
 }
 
-/** Never inside an open DB write bracket: a served owner read in its window vetoes the DB row diff. */
-async function rereadPublicRelation(spine: Spine): Promise<void> {
-  const { core, state, hop, lanes } = spine
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
-  await sendArms(spine, publicRelationRereadArms(core, state, hop.persona), lanes.round)
-}
-
 const anonArmOf = (
   { core, state, hop, decoded, onCounter }: Spine,
   mode: PreProbeAnonMode,
@@ -165,8 +167,11 @@ const anonArmOf = (
 async function runTenancyWriteSpine(spine: Spine, mode: TenancyWriteMode): Promise<void> {
   const { core, state, hop, decoded, lanes, onCounter } = spine
   // A replay-safe probe (a GET state change) has no CONTROL_FIRST set.
-  const anchor = isReplaySafeReadMethod(hop.method) ? null : await controlFirstAnchorOf(spine)
-  if (anchor === null) await rereadPublicRelation(spine)
+  const isBracketed = state.bracketPeer === 'required' && dbBracketWindowOpen(state)
+  const anchor =
+    isReplaySafeReadMethod(hop.method) || isBracketed
+      ? null
+      : await controlFirstAnchorOf(spine, mode)
   if (mode === 'write')
     await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
   const set = anchor === null ? null : await controlFirstSetOf(spine, mode, anchor)
@@ -202,19 +207,27 @@ type HeldAnchor = Extract<OwnerReadAnchor, { readonly kind: 'held' }>
  * is read here, ahead of every control: always when the owner never read the probe's target, and in a canary-less round
  * also when only an untagged script read of it exists (that round needs a baseline the host itself holds).
  */
-async function controlFirstAnchorOf(spine: Spine): Promise<HeldAnchor | null> {
+async function controlFirstAnchorOf(
+  spine: Spine,
+  mode: TenancyWriteMode,
+): Promise<HeldAnchor | null> {
   const { core, state, hop, lanes, onCounter } = spine
-  const served = ownerCanaryServed(state, hop.persona)
   // A served pre-probe peer control would land the probe's own canary first. A mint the probe never carries is no such
-  // canary (the settlement's own rule).
-  const canaryless = !served && !carriesMutationCanary(state.canaries, hop.usedHandles)
+  // canary (the settlement's own rule), so a `write` carrying none is canary-less whatever the owner's setup served. Two
+  // owner-canary rounds keep their lane all the same: a `delete` (a served pre-probe peer `DELETE` destroys the target),
+  // and a write inside an open DB bracket (it sends its own controls, and an owner reread in its window vetoes the diff).
+  const carries = carriesMutationCanary(state.canaries, hop.usedHandles)
+  const served =
+    ownerCanaryServed(state, hop.persona) &&
+    (mode === 'delete' || carries || dbBracketWindowOpen(state))
+  const canaryless = !served && !carries
   let anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
   if (
     anchor.kind === 'none' &&
     anchor.reason === 'baseline_missing' &&
     (canaryless || !ownerReadTarget(state, hop, anchor.owner))
   ) {
-    const read = await readMissingBaseline(core, state, hop, anchor, lanes.round, onCounter)
+    const read = await readMissingBaseline(state, hop, anchor, lanes.round, onCounter)
     if (canaryless) anchor = read
   }
   const unarmed = served ? 'victim_canary_round' : anchor.kind === 'none' ? anchor.reason : null
@@ -234,7 +247,7 @@ async function controlFirstSetOf(
   mode: TenancyWriteMode,
   { owner, baseline }: HeldAnchor,
 ): Promise<ControlFirstSet | null> {
-  const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
+  const demandKey = controlDemandKeyOf(state, decoded.operationKey, hop.resolvedHref)
   const ownerTenant = liveTenantOf(core.personaMap, owner)
   const proberTenant = liveTenantOf(core.personaMap, hop.persona)
   const peer =
@@ -287,32 +300,15 @@ async function controlFirstSetOf(
 }
 
 async function runRbacSpine(spine: Spine): Promise<void> {
-  const { core, state, hop, decoded, lanes } = spine
+  const { state, hop, decoded, lanes } = spine
   const isDelete = canonicalMethod(hop.method) === 'DELETE'
   // A destructive RBAC probe: the hop's own HTTP `DELETE` (an opaque Server Action is never host-readable), or a form
   // `POST` whose round holds a disposable-twin privileged control (`prove-rbac-twin-arms.ts`).
-  if (decoded.transport !== 'next-action') {
-    const anon = () => anonArmOf(spine, 'delete_anon_control')
-    const arms = isDelete ? [anon()] : rbacTwinProbeArms(state, hop, decoded, anon)
-    await sendArms(spine, arms, lanes.hop)
-  }
-  if (decoded.transport !== 'rest' || decoded.isReadOperation) return
-  const deps = {
-    ...rbacRunScopedDeps(core, state.fork),
-    memberAlive: memberAliveProbeOf(core, state),
-  }
-  const write = {
-    origin: hop.resolvedUrl.origin,
-    pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
-    actorPersona: hop.persona,
-    requestBody: hop.resolvedBody,
-    marker: probeMutationMarkerOf(state.canaries, hop.resolvedBody),
-    destructive: isDelete,
-    roundPairs: state.choreography.rolePairs,
-  }
-  await rbacWitnesses.beforeProbe(deps, write, state.exchanges)
+  if (decoded.transport === 'next-action') return
+  const anon = () => anonArmOf(spine, 'delete_anon_control')
+  const arms = isDelete ? [anon()] : rbacTwinProbeArms(state, hop, decoded, anon)
+  await sendArms(spine, arms, lanes.hop)
 }
-
 /** An owner object held by a typed custody premise: a `victimCanary` mint, an adopted-value binding or a grant seed. */
 function victimCustodyPremise(core: ProveHostCore, state: RoundState): boolean {
   if (state.canaries.some(c => c.kind === 'victimCanary')) return true
@@ -399,7 +395,6 @@ function addressedBeyond(
  * read (`adopt_get_fallback`). The kernel alone decides whether the read binds.
  */
 async function readNonEchoingCreate(
-  core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
   dispatch: ArmDispatch<CausalArm>,
@@ -425,7 +420,7 @@ async function readNonEchoingCreate(
     e => e.actorPersona === owner && isReplaySafeReadMethod(e.method) && isHttp2xx(e.status),
   )
   if (ownerReads.some(e => servesValue(e, probed) !== 'absent')) return
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
+  if (dbBracketWindowOpen(state)) return
   const method = canonicalMethod(hop.method)
   const url = hop.resolvedHref
   const headers = withRecordedNegotiation({}, hop.resolvedHeaders, isProactiveNegotiationHeader)
@@ -450,7 +445,6 @@ async function readNonEchoingCreate(
  *    carries its own controls.
  */
 async function readMissingBaseline(
-  core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
   missing: Extract<OwnerReadAnchor, { readonly reason: 'baseline_missing' }>,
@@ -467,7 +461,7 @@ async function readMissingBaseline(
   )
   const [create] = creates
   if (create === undefined || creates.length > 1) return missing
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return missing
+  if (dbBracketWindowOpen(state)) return missing
   const location = custodiedCreatedLocation(create)?.target.href ?? null
   if (!isHttp2xx(create.status) && location === null) return missing
   const accept = headerCI(create.requestHeaders, 'accept')
@@ -491,7 +485,11 @@ async function readMissingBaseline(
   return missing
 }
 
-/** The round's DB write bracket sits between its `s0PreControl` and `s1PreProbe` reads (this hop's own pre-window). */
+/**
+ * The round's DB write bracket sits between its `s0PreControl` and `s1PreProbe` reads (this hop's own pre-window). Read off
+ * the round's ledger alone: only the port of the round's own universe opens a scope, and on an installed lab that is its
+ * copy's port while the run's canonical one is `unavailable`.
+ */
 const dbBracketWindowOpen = ({ dbRowSnapshots: { scope, snapshots } }: RoundState): boolean =>
   scope !== null && !snapshots.some(s => s.phase === 's1PreProbe')
 
@@ -503,7 +501,6 @@ export const PRG_OWNER_READBACK_COUNTER = 'coding_prove.prg_owner_readback.sent'
  * is counted by the sandwich and never blocks the probe: the kernel judges a missing readback fail-closed.
  */
 async function readPrgCreatedLocation(
-  core: ProveHostCore,
   state: RoundState,
   dispatch: ArmDispatch<CausalArm>,
   onCounter: CounterSink,
@@ -522,7 +519,7 @@ async function readPrgCreatedLocation(
   )
   const url = custodiedCreatedLocation(create)?.target.href ?? null
   if (!seeded || url === null || state.exchanges.some(e => prgCreateLocationRead(create, e))) return
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
+  if (dbBracketWindowOpen(state)) return
   const accept = headerCI(create.requestHeaders, 'accept')
   const arm: CausalArm = {
     code: 'owner_prg_readback',

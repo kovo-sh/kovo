@@ -23,6 +23,7 @@ import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 function session(token: string): MintedPersonaSession {
   return { headers: { Authorization: `Bearer ${token}` } } as unknown as MintedPersonaSession
@@ -55,13 +56,17 @@ test('persona refresh flight: a joined run never inherits another run abort as i
     )
 
   const refreshErrorsB: unknown[] = []
-  pool.register('p1', { session: session('a0'), allowlist: [], refresh: refreshFor(runA) }, runA)
+  pool.register(
+    'p1',
+    { session: session('a0'), allowlist: [], refresh: () => refreshFor(runA)().then(ok) },
+    runA,
+  )
   pool.register(
     'p1',
     {
       session: session('b0'),
       allowlist: [],
-      refresh: refreshFor(runB),
+      refresh: () => refreshFor(runB)().then(ok),
       onRefreshError: err => refreshErrorsB.push(err),
     },
     runB,

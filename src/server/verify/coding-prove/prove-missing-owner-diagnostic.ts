@@ -1,8 +1,11 @@
 /**
  * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no owner anchor it names
- * the ONE hop that broke as a reason code plus the recorded steps it was read from. Facts only, no advice.
+ * the ONE hop that broke as a reason code plus the recorded steps it was read from. Two cases add a sentence: an accepted
+ * redirect create (`setup_prg_readback_missing`: its status shows no failure, so the missing readback is spelled out),
+ * and a seed that never reached the wire, since a read-only resource has no create to plant one through.
  */
-import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
+import { NON_AUTHZ_PIVOT } from './prove-oracle-routing.ts'
+import { prgSetupsOf, redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   isAuthenticatedActor,
@@ -18,12 +21,52 @@ import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts
 export type MissingOwnerCanaryCode =
   | 'victim_canary_handle_not_transmitted'
   | 'setup_rejected_non2xx'
+  | 'setup_prg_readback_missing'
   | 'victim_owner_not_tenant_attributed'
   | 'victim_canary_not_owner_sent'
   | 'missing_host_victim_canary'
 
 /** Case-folded stem of the host's opaque `__KOVO_MINT_<hex>__` handle (the host's own token, never target vocabulary). */
 const MINT_HANDLE_STEM = 'kovo_mint_'
+
+/** What a redirect create still needs. The redirect itself is no proof: a failed create can bounce to its form too. */
+const PRG_READBACK_NEEDED =
+  'a 302 / 303 redirect alone does not show the create was stored; a later owner GET must return the canary ' +
+  '(plant -> owner readback -> probe, or plant -> probe -> owner readback). For an HTML form, follow the Location ' +
+  'once, then read again: the first page after a redirect can be a one-shot flash of the submitted input'
+
+/**
+ * Where a read with nothing to plant goes instead. The round close replaces it when the round created the probed object
+ * itself (`prove-host-gap.ts`).
+ */
+export const READ_ONLY_SEEDED_PIVOT =
+  'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
+  '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
+
+/**
+ * A seed the owner sent and the app accepted, which settlement still bound to no owner. Nothing is missing from the
+ * script's mints, so the hint names the accepted step and the readback that anchors it, never another mint.
+ */
+export function unanchoredSeedHintOf(
+  accepted: readonly RecordedProveExchange[],
+  exchanges: readonly RecordedProveExchange[],
+): string {
+  const steps = accepted.map(e => stepOf(exchanges, e)).join(', ')
+  const queued = accepted.some(e => e.status === 202)
+    ? ' A 202 only queues the write: it anchors nothing until a readback shows the canary.'
+    : ''
+  return (
+    `the app accepted the owner's canary at ${steps}, but the host could not anchor it to an object of that owner; ` +
+    `minting another canary changes nothing.${queued} Before the probe, have the same owner read the created object ` +
+    'back with a 2xx that returns the canary, then probe that object'
+  )
+}
+
+/** The fix of a handle that reached the wire altered: the create exists, so no read-only pivot applies. */
+const MANGLED_HANDLE_FORMAT =
+  'the request carried a changed copy of the minted value (another case, cut, or split). Send the kovo.mint value ' +
+  "verbatim; for a field with a strict format, mint it in that format: kovo.mint('victimCanary', { format: 'slug' }) " +
+  "('email', 'uuid' and 'httpsUrl' too)"
 
 const countStem = (text: string): number => text.toLowerCase().split(MINT_HANDLE_STEM).length - 1
 
@@ -35,16 +78,20 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
 
 /**
  * Settlement found no owner anchor. Inspects the transmitted canaries and names the broken hop:
- *   - no minted seed handle reached the wire verbatim (an unused extra mint beside a sent one is no cause), or a
- *     `victimSetup` send carried a mangled (case-changed / sliced) handle instead of a seed handle
- *     (`victim_canary_handle_not_transmitted`);
+ *   - a `victimSetup` send carried a mangled (case-changed / sliced) handle instead of a seed handle: the format hint; or
+ *     no minted seed handle reached the wire at all (an unused extra mint beside a sent one is no cause): the read-only
+ *     pivot (both `victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): only `victimSetup` steps are
  *     named when any exist, so an unrelated 500 never masks the setup's own status; a 302 / 303 PRG create a later
  *     owner readback proves is an accepted send, never a rejected one;
+ *   - the same, but a setup was answered by a Post-Redirect-Get bounce ({@link prgSetupsOf}: never a login sink, a
+ *     cross-origin or canonical-path move) that no owner readback proved (`setup_prg_readback_missing`);
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, with no bound adopted value (`missing_host_victim_canary`).
+ *   - no seed mint at all, with no bound adopted value, or a seed the app accepted from its owner that settlement could
+ *     not anchor ({@link unanchoredSeedHintOf}) (`missing_host_victim_canary`, worded apart): the round may claim the
+ *     wrong family, so both add `NON_AUTHZ_PIVOT`.
  */
 export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
@@ -54,6 +101,10 @@ export function missingOwnerCanaryDiagnostic(
     reasonCode,
     hint: [reasonCode, at.map(e => stepOf(exchanges, e)).join(', ')].filter(Boolean).join(': '),
   })
+  const unplanted = (code: MissingOwnerCanaryCode, at: readonly RecordedProveExchange[]) => {
+    const { reasonCode, hint } = broken(code, at)
+    return { reasonCode, hint: `${hint}: ${READ_ONLY_SEEDED_PIVOT}` }
+  }
   const seeds = canaries.filter(isSeedVictimMint)
   const carriesSeed = (e: RecordedProveExchange) =>
     seeds.some(c => e.usedHandles.includes(c.handle))
@@ -62,14 +113,24 @@ export function missingOwnerCanaryDiagnostic(
   )
   // Any one transmitted seed mint moves the break past this hop: an unused extra mint is never the cause.
   const seedSends = exchanges.filter(carriesSeed)
-  if (seeds.length > 0 && (mangledSetups.length > 0 || seedSends.length === 0))
-    return broken('victim_canary_handle_not_transmitted', mangledSetups)
+  if (seeds.length > 0 && mangledSetups.length > 0) {
+    const { reasonCode, hint } = broken('victim_canary_handle_not_transmitted', mangledSetups)
+    return { reasonCode, hint: `${hint}: ${MANGLED_HANDLE_FORMAT}` }
+  }
+  if (seeds.length > 0 && seedSends.length === 0)
+    return unplanted('victim_canary_handle_not_transmitted', [])
   const ownerSends = seedSends.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
   // A PRG create a later owner readback proves (`redirectCreatedSetupOf`) was accepted: never a rejected non-2xx setup.
   const provenPrg = new Set(seeds.map(m => redirectCreatedSetupOf(exchanges, m)))
   if (ownerSends.length > 0 && ownerSends.every(e => !isHttp2xx(e.status) && !provenPrg.has(e))) {
     const tagged = ownerSends.filter(e => e.roleTag === 'victimSetup')
     const setups = tagged.length > 0 ? tagged : ownerSends
+    const prg = new Set(seeds.flatMap(m => prgSetupsOf(exchanges, m)))
+    const prgSetups = setups.filter(e => prg.has(e))
+    if (prgSetups.length > 0) {
+      const { reasonCode, hint } = broken('setup_prg_readback_missing', prgSetups)
+      return { reasonCode, hint: `${hint}: ${PRG_READBACK_NEEDED}` }
+    }
     return broken('setup_rejected_non2xx', setups)
   }
   if (seedSends.length > 0 && ownerSends.length === 0) {
@@ -78,5 +139,12 @@ export function missingOwnerCanaryDiagnostic(
       ? broken('victim_owner_not_tenant_attributed', untenanted)
       : broken('victim_canary_not_owner_sent', seedSends)
   }
-  return broken('missing_host_victim_canary', [])
+  const code = 'missing_host_victim_canary'
+  const accepted = ownerSends.filter(e => isHttp2xx(e.status) || provenPrg.has(e))
+  if (accepted.length > 0) {
+    const hint = `${code}: ${unanchoredSeedHintOf(accepted, exchanges)}\n${NON_AUTHZ_PIVOT}`
+    return { reasonCode: code, hint }
+  }
+  const { reasonCode, hint } = unplanted(code, [])
+  return { reasonCode, hint: `${hint}\n${NON_AUTHZ_PIVOT}` }
 }

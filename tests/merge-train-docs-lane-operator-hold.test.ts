@@ -19,7 +19,7 @@ import {
   queuePath,
   readQueue,
   setHold,
-} from '../scripts/lib/merge-train-queue.mjs'
+} from '../scripts/lib/merge-train-queue-store.mts'
 import { activeHold } from '../scripts/lib/merge-train-operator.mts'
 import {
   defaultFastLaneDeps,

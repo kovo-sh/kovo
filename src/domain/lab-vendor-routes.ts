@@ -29,6 +29,12 @@ export function labVendorEndpoint(host: string): LabVendorEndpoint {
     : { scheme: 'https', port: 443 }
 }
 
+/** The web origin of a registered host, where it answers. */
+export function labVendorOrigin(host: string): string {
+  const { scheme, port } = labVendorEndpoint(host)
+  return new URL(`${scheme}://${host}:${port}`).origin
+}
+
 /** One faked vendor host: a bare lowercase DNS name, and the vendor faking it (for messages only). */
 export interface LabVendorHost {
   readonly host: string
@@ -95,13 +101,28 @@ const vendorHost = z.object({
     .refine(h => h === LAB_OIDC_URL.hostname || isBareDnsHost(h), {
       message: 'A faked vendor host is not a bare lowercase DNS host name.',
     }),
-  vendor: z.string().trim().min(1).max(64),
+  /** Taken as it is: the name decides what the host may be sent, so another spelling is no name of a vendor. */
+  vendor: z
+    .string()
+    .min(1)
+    .max(64)
+    .refine(name => name === name.trim(), { message: 'A vendor name has spaces around it.' }),
   label: z.string().trim().min(1).max(64),
 })
 
+/**
+ * What `labDatabase` (`packages/cli/src/lab-database.mjs`) calls a place where a lab keeps its data: `db (postgres:16)`, or
+ * `a SQLite file in web`. The names come from a file in the user's repository and end up in a prompt, so nothing but a
+ * service name (at most one DNS label long) and an image reference (a name of 255 and a tag of 128 characters) fits.
+ */
+// @syntactic-regex: compose service name and OCI image reference characters (structural syntax only)
+const LAB_DATA_STORE = /^(?:[\w.-]{1,63} \([\w./:-]{1,384}\)|a SQLite file in [\w.-]{1,63})$/
+
+export const isLabDataStore = (place: string): boolean => LAB_DATA_STORE.test(place)
+
 const PEM_CERT = '-----BEGIN CERTIFICATE-----'
 
-/** `registerLabVendorRoutes` (called by `kovo lab boot`): replace the project's routes. */
+/** `registerLabVendorRoutes` (called by `kovo lab boot`): replace the project's routes, listed hosts and data stores. */
 export const registerLabVendorRoutesSchema = z.object({
   requestId: id,
   projectId: id,
@@ -124,4 +145,20 @@ export const registerLabVendorRoutesSchema = z.object({
         { message: 'A faked vendor host needs the lab CA certificate.' },
       ),
   ]),
+  /**
+   * The outside hosts the lab file lists (`externalServices`), which the lab's containers reach for real. The sign-in browser
+   * loads page parts from them (`sign-in-listed-hosts.ts`). An older CLI sends none.
+   */
+  listedHosts: z
+    .array(
+      z.string().refine(host => URL.parse(`https://${host}`)?.hostname === host, {
+        message: 'A listed host is not a bare lowercase host name.',
+      }),
+    )
+    .default([]),
+  /**
+   * Where the lab keeps its data. Not checked here: the server leaves out what is not {@link isLabDataStore}, so an odd name
+   * never fails a boot. An older CLI sends none.
+   */
+  dataStores: z.array(z.string()).default([]),
 })

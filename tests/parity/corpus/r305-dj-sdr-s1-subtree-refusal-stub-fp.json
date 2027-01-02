@@ -5,8 +5,7 @@
   "description": "DJ-SDR S1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-6). The calibration pair excuses _embedded.attachments (the owner sees attachments, the member an empty list on its own article), but the probe row renders _embedded as a refusal stub on the hidden record, off the member own-record template: visibility_calibrated_subtree_drift. With the member template kept the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts",
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

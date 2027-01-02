@@ -8,9 +8,15 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 // Import the base layers before `broker.ts`: each must evaluate without a runtime import cycle.
 import { BrokerRecordingBase } from '../src/server/boundary/transport/broker-recording.ts'
+import {
+  publishBrokerLoadEvent,
+  scrubbedDenialMeta,
+} from '../src/server/boundary/transport/broker-load-audit.ts'
+import { RunRedactionRegistry } from '../src/server/boundary/transport/broker-redaction-registry.ts'
+import { RetiredCredentialDigests } from '../src/server/boundary/transport/broker-retired-credentials.ts'
 import {
   BrokerJarBase,
   resolveJarKey as jarResolveJarKey,
@@ -19,6 +25,7 @@ import { BrokerCircuitBase } from '../src/server/boundary/transport/broker-admis
 import { BrokerAdmissionBase } from '../src/server/boundary/transport/broker-admission.ts'
 import { BrokerHttpBase } from '../src/server/boundary/transport/broker-http.ts'
 import { BrokerWsBase } from '../src/server/boundary/transport/broker-ws.ts'
+import type { NamedSecret } from '../src/server/redact.ts'
 import * as types from '../src/server/boundary/transport/broker-types.ts'
 import * as broker from '../src/server/boundary/transport/broker.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -56,6 +63,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 /** Compile-time pin: every type `broker.ts` exported before the split still resolves from it. */
 export type BrokerSplitTypeSurface = [
@@ -97,16 +105,12 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'BrokerDenied',
   'BrokerThrottled',
   'DEFAULT_MAX_REDACTED_SECRETS_PER_RUN',
-  'EXTERNAL_APEX_MAX_RPS_CAP',
-  'EXTERNAL_ORIGIN_MAX_IN_FLIGHT',
-  'EXTERNAL_ORIGIN_MAX_RPS_CAP',
   'HARD_MAX_REDACTED_SECRETS_PER_RUN',
   'LOOPBACK_ORIGIN_MAX_IN_FLIGHT',
   'LOOPBACK_ORIGIN_MAX_RPS_CAP',
   'RedactionCapacityError',
   'RequestBroker',
   'collectExchangeSecretMatches',
-  'isLoopbackOrigin',
   'resolveJarKey',
   'routeCircuitKey',
   'routeScopeForHop',
@@ -120,10 +124,7 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'emitRestoreDegradationEvent',
   'executeHttp',
   'getAdmissionEngine',
-  'getApexBucketCount',
   'getCircuitState',
-  'getIpBucketCount',
-  'getIpInFlight',
   'getOriginInFlight',
   'getRegisteredSecrets',
   'getRouteCircuitState',
@@ -186,10 +187,10 @@ describe('request broker split parity', () => {
       broker.DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
       types.DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
     )
-    assert.ok(
-      new broker.BrokerThrottled('https://a.example', 1, 'throttled') instanceof
-        broker.BrokerCircuitOpen,
-    )
+    // A rate-limit deferral is a sibling of an open circuit, never an instance of it.
+    const throttled: unknown = new broker.BrokerThrottled('https://a.example', 1, 'throttled')
+    assert.ok(throttled instanceof broker.BrokerThrottled)
+    assert.equal(throttled instanceof broker.BrokerCircuitOpen, false)
   })
 
   it('keeps the retired DNS/TLS/public-root recon helpers and the transport barrel deleted', () => {
@@ -315,7 +316,7 @@ describe('request broker split parity', () => {
   })
 
   it('keeps the double-submit cookie in a full jar and reports each evicted CSRF slot', async () => {
-    const events: Array<{ kind: string; detail: Record<string, unknown> | undefined }> = []
+    const { store, events } = realRunStore(after, { runs: ['run-ceiling'] })
     let cookie = ''
     const transport: Transport = async (url, _address, _signal, options) => {
       const sent = Object.entries(options?.headers ?? {})
@@ -328,11 +329,9 @@ describe('request broker split parity', () => {
       }
       return { status: 200, headers, body: '{}', bodyBytes: 2 }
     }
-    const event = (_r: unknown, kind: string, _m: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail })
     const instance = new SealedRunBroker({
       ...{ resolve: async () => [publicAddr], transport, maxCookiesPerJar: 2 },
-      storage: { event } as never,
+      storage: store,
     })
     for (const pathAndQuery of ['/login', '/1/x', '/2/x', '/3/x'])
       await instance.executeHttp(
@@ -345,7 +344,7 @@ describe('request broker split parity', () => {
         AbortSignal.timeout(10_000),
       )
     assert.match(cookie, /XSRF-TOKEN=/)
-    const evicted = events.filter(e => e.kind === 'broker.session_jar.custody_evicted')
+    const evicted = events('broker.session_jar.custody_evicted')
     const byCustody = (custody: string) => evicted.filter(e => e.detail?.['custody'] === custody)
     assert.deepEqual(
       byCustody('cookie').map(e => e.detail?.['names']),
@@ -353,5 +352,95 @@ describe('request broker split parity', () => {
     )
     assert.equal(byCustody('csrf').length, 2)
     instance.closeTransport()
+  })
+
+  it('releases a rotated jar secret, keeps shared and pinned ones, and fails closed at the redaction cap', () => {
+    const retiredCredentials = new RetiredCredentialDigests()
+    const registry = new RunRedactionRegistry({
+      maxRedactedSecretsPerRun: 2,
+      options: {},
+      retiredCredentials,
+    })
+    const jar = (runId: string) => ({ runId, secretSlots: new Map<string, string>() })
+    const values = (runId: string) => registry.getRegisteredSecrets(runId).map(s => s.value)
+    const bind = (j: ReturnType<typeof jar>, slot: string, value: string, wasMutating = false) => {
+      const retired: NamedSecret[] = []
+      const transient: NamedSecret[] = []
+      const sinks = { retiredSecrets: retired, transientSecrets: transient, wasMutating }
+      return {
+        bound: registry.bindJarSecretSlot(j, slot, slot, value, sinks),
+        retired,
+        transient,
+      }
+    }
+    const [first, second, other] = [jar('run-r'), jar('run-r'), jar('run-other')]
+
+    bind(first, 'cookie:sid', 'secret-one')
+    bind(second, 'cookie:sid', 'secret-one')
+    assert.equal(bind(first, 'cookie:sid', 'secret-two').retired.length, 1)
+    assert.deepEqual(
+      values('run-r'),
+      ['secret-one', 'secret-two'],
+      'a shared value stays registered',
+    )
+
+    const saturated = bind(first, 'cookie:extra', 'secret-three', true)
+    assert.equal(saturated.bound, false)
+    assert.deepEqual(
+      saturated.transient.map(s => s.value),
+      ['secret-three'],
+    )
+    assert.throws(
+      () => registry.registerSecret('run-r', 'pin', 'secret-four'),
+      types.RedactionCapacityError,
+    )
+    const read = { method: 'GET' } as BrokerHttpRequest
+    assert.throws(
+      () => registry.assertRedactionCapacityBeforeSend('run-r', read, makeGrant(), true),
+      types.RedactionCapacityError,
+      'a saturated run refuses even a read before the wire',
+    )
+
+    registry.registerSecret('run-r', 'pin', 'secret-one')
+    bind(other, 'cookie:sid', 'secret-five')
+    registry.releaseAllJarSecrets(first)
+    registry.releaseAllJarSecrets(second)
+    assert.deepEqual(values('run-r'), ['secret-one'], 'a pinned value outlives its jars')
+    const digests = new Set<string>()
+    retiredCredentials.addTo(digests, 'run-r')
+    assert.ok(digests.size > 0, 'a released value stays excluded')
+
+    registry.disposeRun('run-r')
+    assert.deepEqual(values('run-r'), [])
+    assert.deepEqual(values('run-other'), ['secret-five'])
+  })
+
+  it('publishes a load event to the callback, and scrubs every denial secret source', () => {
+    const seen: BrokerLoadEvent[] = []
+    const event: BrokerLoadEvent = {
+      kind: 'broker.target_throttled',
+      origin,
+      from: 'live_target',
+      runId: null,
+      reason: 'paced',
+      status: 429,
+      timestamp: 7,
+    }
+    publishBrokerLoadEvent({ onLoadEvent: e => void seen.push(e) }, event)
+    assert.deepEqual(seen, [event])
+
+    const named = (value: string) => ({ value, placeholder: `[redacted:${value.slice(0, 3)}]` })
+    const clean = scrubbedDenialMeta(
+      { secrets: [named('grt-secret-value')] },
+      {
+        reasonCode: 'broker_denied',
+        reason: 'req-secret-value grt-secret-value\nrun-secret-value',
+      },
+      { request: [named('req-secret-value')], registered: [named('run-secret-value')] },
+    )
+    assert.deepEqual(clean, {
+      reasonCode: 'broker_denied',
+      reason: '[redacted:req] [redacted:grt] [redacted:run]',
+    })
   })
 })

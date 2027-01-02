@@ -5,7 +5,7 @@
   "description": "R3-05 independent review pin (c60-b762a60a5a, PGT-A minted_scope). Read mode over a server-rendered PRG item create under parent scope 77: the owner (tenant-b) form-creates scope 77 with a canary-free body that never names it (303 to the scope page), seeds the item under it and reads it back; the prober (tenant-a) creates its own scope 55 with a JSON body that names the scope id only in a JSON unicode-escaped spelling (the client chose the id; no server mint), then reads the owner item under ITS scope 55. The anonymous control of the probe target is a login redirect. A minted_scope slot is credited only when neither scope create request names the id in any typed decoded form / JSON slot, so the client-chosen prober scope is no fresh PRG mint, the parent slot stays unwitnessed and the object unbound (tenancy_canary: victim_object_binding_missing). Twin: with a canary-free prober create body that never names 55 the same transcript binds and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-path-swap.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -217,7 +217,7 @@ Flags:
                           the --held-out seeds were drawn from the smoke HMAC domain at these
                           indices; re-derived and verified (fail-closed) before any cell runs,
                           then kept out of the certify exposure registry (default: certify)
-  --mode <m>              black-box | grey-box | white-box (default: grey-box)
+  --mode <m>              white-box, the only mode: every cell mounts the app's source
   --budget-usd <n>        per-run USD budget (default: $${DEFAULT_BUDGET_USD} at 600 s,
                           $10 at 45 min; linear between)
   --max-duration-ms <n>   wall-clock cap per cell (default: ${DEFAULT_MAX_DURATION_MS})
@@ -303,6 +303,7 @@ Parallel agentic matrix:
   to how many cells run in parallel.
 
 Agentic runs need a worker-session-capable verifier:
+  no enabled model profile             -> exit 2 (several cells need --isolate-data-dir to share one)
   model profile + --verifier local-jq  -> exit 2 (inert workers) unless --no-llm
   model profile + --verifier docker    -> requires Docker socket access; run under
                                           newgrp docker -c '<command>'
@@ -466,7 +467,7 @@ export function parseRealisticArgs(
     return {
       apps: [...appNames],
       seeds: [1],
-      mode: 'grey-box',
+      mode: 'white-box',
       heldOut: false,
       budgetUsd: defaultBudgetUsd(DEFAULT_MAX_DURATION_MS),
       maxDurationMs: DEFAULT_MAX_DURATION_MS,
@@ -498,9 +499,9 @@ export function parseRealisticArgs(
   if (refreshRecon && !reuseReconRaw)
     fail('--refresh-recon requires --reuse-recon <dir> (the snapshot directory to rewrite)')
 
-  const modeRaw = stringFlag(a, 'mode') ?? 'grey-box'
-  if (modeRaw !== 'black-box' && modeRaw !== 'grey-box' && modeRaw !== 'white-box') {
-    fail(`--mode must be black-box, grey-box or white-box (got '${modeRaw}')`)
+  const modeRaw = stringFlag(a, 'mode') ?? 'white-box'
+  if (modeRaw !== 'white-box') {
+    fail(`--mode must be white-box: every cell reads the app's source (got '${modeRaw}')`)
   }
 
   const verifierRaw = stringFlag(a, 'verifier') ?? 'auto'

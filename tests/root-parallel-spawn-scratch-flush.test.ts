@@ -2,7 +2,7 @@
  * Root parallel fan-out + UID-safe scratch flush, Rung 1 (<5s, no Docker, no LLM):
  *
  * - Root `spawn_worker` / `message_worker` calls are `concurrent` (a multi-spawn turn runs as ONE parallel tool batch),
- *   while `wait_for_workers` / `finish_scan` stay `ordered` barriers;
+ *   while `finish_scan` stays an `ordered` barrier;
  * - the Root prompts delegate lease-first: shared plane pointers, multi-spawn fan-out, no solo direct-probing line;
  * - a released sticky workspace widens ONLY entries its own UID owns (real GNU find over a loopback scratch dir):
  *   foreign-UID entries are skipped / pruned without `workspace.scratch_chmod_failed`, symlinks are never followed;
@@ -45,17 +45,16 @@ import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-back
 import { spawnDisposable } from './helpers/disposable.ts'
 
 const ROOT: SwarmSessionRole = { kind: 'root', orchestrator: {} as never, brief: '' }
-const CHILD: SwarmSessionRole = { kind: 'subworker', brief: '' }
+const CHILD: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' }
 const call = (name: string, i: number): SwarmLlmToolCall => ({
   id: `c${i}`,
   type: 'function',
   function: { name, arguments: '{}' },
 })
 
-test('Root spawn_worker / message_worker are concurrent; wait_for_workers / finish_scan stay ordered', () => {
+test('Root spawn_worker / message_worker are concurrent; finish_scan stays ordered', () => {
   assert.equal(sessionCallScheduling(ROOT, call('spawn_worker', 0)), 'concurrent')
   assert.equal(sessionCallScheduling(ROOT, call('message_worker', 0)), 'concurrent')
-  assert.equal(sessionCallScheduling(ROOT, call('wait_for_workers', 0)), 'ordered')
   assert.equal(sessionCallScheduling(ROOT, call('finish_scan', 0)), 'ordered')
   // A child has no control tools: the name is a plain (non-bash) call on its surface.
   assert.equal(sessionCallScheduling(CHILD, call('finish_scan', 0)), 'concurrent')
@@ -80,7 +79,7 @@ async function batchCounters(names: readonly string[]): Promise<{
   return { counts, order }
 }
 
-test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers splits it', async () => {
+test('a multi-spawn Root turn runs as one parallel batch; finish_scan splits it', async () => {
   const fan = await batchCounters([
     'spawn_worker',
     'spawn_worker',
@@ -90,7 +89,7 @@ test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers split
   assert.equal(fan.counts.get('tool_batch.parallel'), 1)
   assert.equal(fan.counts.get('tool_batch.single') ?? 0, 0)
   assert.deepEqual(fan.order, ['c0', 'c1', 'c2', 'c3'], 'results commit in call-index order')
-  const barrier = await batchCounters(['spawn_worker', 'wait_for_workers', 'spawn_worker'])
+  const barrier = await batchCounters(['spawn_worker', 'finish_scan', 'spawn_worker'])
   assert.equal(barrier.counts.get('tool_batch.parallel') ?? 0, 0)
   assert.equal(barrier.counts.get('tool_batch.single'), 3)
 })
@@ -107,10 +106,9 @@ test('a multi-tool turn ending in finish_scan commits its whole fan-out before t
   assert.deepEqual(turn.order, ['c0', 'c1', 'c2', 'c3'])
 })
 
-test('Root prompts own the full loop over the shared plane pointers, with a condition-gated spawn opening', () => {
+test('Root prompts delegate while workers run and own the full loop without any, over the shared plane pointers, with a condition-gated spawn opening', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
-    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -119,8 +117,8 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     false,
     'the spawn order lives once',
   )
-  assert.match(brief, /prove each differential with a kovo\.prove script/)
-  assert.match(brief, /idle worker slots = max_children minus your finders/)
+  assert.match(brief, /prove each differential with a kovo\.probe script/)
+  assert.match(brief, /idle worker slots = max_children minus the running ones;/)
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])
     assert.ok(brief.includes(pointer), pointer)
   assert.equal(brief.includes('/kovo-shared/surface/'), false, 'no phantom plane pointer')
@@ -129,7 +127,6 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     {
       allowedOrigins: ['http://127.0.0.1:9'],
       personas: [],
-      repo: null,
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     },
@@ -141,8 +138,22 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     'no child probe-first workflow line in the Root head',
   )
   assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
-  assert.match(root, /you own the full loop/)
-  assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas and idle_worker_slots > 0/)
+  assert.match(root, /With max_children=0 you own the full loop/)
+  // Fan-out comes before solo work, conditional on the raw host facts and with no worker count.
+  assert.match(
+    root,
+    /spawn deep auditors across every disjoint unvisited area in parallel with spawn_worker/,
+  )
+  assert.match(root, /one cohesive module or directory each/)
+  assert.match(
+    brief,
+    /While max_children > 0, delegate source reading and live probing: spawn_worker delegates/,
+  )
+  assert.match(root, /With every slot taken, send a graver lead to the warm worker closest to it/)
+  assert.match(
+    SESSION_OPENING_TAIL.root,
+    /^If the target has multiple disjoint areas, fan out with parallel spawn_worker calls/,
+  )
   assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
 })
 

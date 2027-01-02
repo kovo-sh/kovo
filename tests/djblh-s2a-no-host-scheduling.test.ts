@@ -5,7 +5,7 @@
  *       Root owns the full read / explore / prove loop: no Turn-0 blind fan-out imperative, no class-balance cue, no
  *       audit-vs-verify lane split in its brief, static head or opening tail;
  *   (b) `spawn_worker` offers no lens; its optional `mode` (C3-M5 sign-off) only frames the brief: a bare
- *       `{ area, brief }` spawn launches a full Script API worker;
+ *       `{ duty, area, brief }` spawn launches a full Script API worker;
  *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
  *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`.
  */
@@ -34,8 +34,11 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+
+const PROVER_LINE = workerDutyLine('prover')
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -50,7 +53,7 @@ const tempDir = (tag: string): string => {
 
 /** Every Turn-0 fan-out / lens / lane-split cue the cutover deleted. */
 // Unconditional host-style fan-out cues. The model-decided, condition-gated spawn opening (multiple disjoint areas
-// AND idle_worker_slots > 0) is asserted separately below: the model still decides, the host schedules nothing.
+// with source mounted) is asserted separately below: the model still decides, the host schedules nothing.
 const SCHEDULING_CUES = [
   /fan (them|it) out/i,
   /balance the first spawn_worker lanes/,
@@ -63,7 +66,6 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
   it('the Root brief, static head and opening tail hand the Root the full loop with no host scheduling cue', () => {
     const brief = renderRootBrief({
       target: `${TARGET}/`,
-      targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
       maxChildren: 6,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -71,7 +73,6 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
       {
         allowedOrigins: [TARGET],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },
@@ -87,7 +88,7 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.doesNotMatch(head, /spawn_worker sub-workers/)
     assert.equal(brief.includes('Action for this turn:'), false)
     assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas/)
-    assert.match(SESSION_OPENING_TAIL.root, /idle_worker_slots > 0/)
+    assert.match(SESSION_OPENING_TAIL.root, /within the remaining budget/)
     assert.match(SESSION_OPENING_TAIL.root, /one disjoint area each/)
     assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
   })
@@ -106,32 +107,38 @@ function orchestrator() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 0,
     counter: () => {},
   }
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const now = 1_000_000
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 20, deadlineMs: now + 1_800_000 },
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => now,
   })
@@ -139,32 +146,39 @@ function orchestrator() {
 }
 
 describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
-  it('the schema offers no lens and no mode: every spawned worker is a finder', () => {
+  it('the schema offers no lens and no mode: only the duty of the worker', () => {
     const params = SPAWN_WORKER_PI_TOOL.parameters as {
       properties: Record<string, unknown>
       required: string[]
     }
-    assert.deepEqual(Object.keys(params.properties).sort(), ['area', 'attempt', 'brief', 'lead'])
-    assert.deepEqual(params.required, ['area', 'brief'])
+    assert.deepEqual(Object.keys(params.properties).sort(), [
+      'area',
+      'attempt',
+      'brief',
+      'duty',
+      'fork_from',
+      'lead',
+    ])
+    assert.deepEqual(params.required, ['area', 'brief', 'duty'])
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
-    for (const token of ['lens', 'audit', 'mode=', 'cross_tenant', 'browser_client'])
+    for (const token of ['lens', 'mode=', 'cross_tenant', 'browser_client'])
       assert.equal(text.includes(token), false, token)
     assert.match(
       SPAWN_WORKER_PI_TOOL.description,
-      /^Launch one parallel finder on an independent area while you investigate another/,
+      /^Launch one parallel sub-worker on an area or a lead \(idle slots = spare wall\)\./,
     )
   })
 
-  it('a bare { area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {
+  it('a bare { duty, area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {
     const { root, launched, board } = orchestrator()
     const out = await root.dispatch(
-      call('spawn_worker', { area: 'src/api', brief: 'check owners' }),
+      call('spawn_worker', { duty: 'prover', area: 'src/api', brief: 'check owners' }),
     )
     assert.equal(out.kind, 'output')
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area, s.brief]),
-      [['w1', 'src/api', `${renderWorkerModeLine('finder')}\ncheck owners`]],
+      [['w1', 'src/api', `${PROVER_LINE}\ncheck owners`]],
     )
     board.dispose()
   })
@@ -174,7 +188,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
   it('appends outcome=rejected lines (held until the plane binds) beside outcome=confirmed rows', t => {
     const hostDir = tempDir('plane')
     const counts: Record<string, number> = {}
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     const capsules = new SharedReceiptCapsules({
       runId: 'run-djblh-s2a',
       secrets: () => [],
@@ -193,6 +207,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       oracle: 'cross_tenant_read',
       reasonCode: 'enforced_control',
       scope: { kind: 'actor', persona: 'bob' },
+      tier1Reach: null,
     } as const
     const input = { oracle: 'cross_tenant_read', targetPath: '/api/orders/7' }
     assert.equal(rejectedProveOf(input, { confirmed: true }, disposition, 'w1'), null)

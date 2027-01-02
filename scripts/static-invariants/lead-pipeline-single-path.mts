@@ -33,22 +33,25 @@ interface PinnedRead {
 const inSrc = (...owners: string[]): PinnedRead => ({ within: 'src', owners })
 
 const READS: Readonly<Record<string, PinnedRead>> = {
-  // A resumed session reads its earlier confirmations when it opens; the taint reader is handed the listing already read.
-  listKernelInputSnapshots: inSrc(
-    EVIDENCE,
-    SESSION_OPEN,
-    `${LEADS}/run-wire-rows.ts#sealedAuthorityTaintsOf`,
-  ),
-  sealedAuthorityTaintsOf: inSrc(EVIDENCE),
+  // A resumed session reads its earlier confirmations when it opens.
+  listKernelInputSnapshots: inSrc(EVIDENCE, SESSION_OPEN),
   listRunBrokerOriginRows: inSrc(`${LEADS}/run-wire-rows.ts#streamRunWireRows`),
   streamRunWireRows: inSrc(`${LEADS}/run-wire-rows.ts#streamRunWireSummaries`),
   streamRunWireSummaries: inSrc(EVIDENCE),
-  hydrateWireFact: inSrc(EVIDENCE, `${LEADS}/run-wire-rows.ts#priorRunGrantsOf`),
+  hydrateWireFact: inSrc(EVIDENCE),
   authorityFlipReader: inSrc(EVIDENCE),
-  readRunEvidence: inSrc(`${ORCHESTRATION}/run-session-close.ts#closeRunSession`),
+  readRunEvidence: inSrc(
+    `${ORCHESTRATION}/run-session-close.ts#closeRunSession`,
+    // The evidence so far, while the scan runs: nothing read there is recorded, and the close reads on from it.
+    `${ORCHESTRATION}/streaming-tier2-coordinator.ts#createStreamingTier2Coordinator`,
+  ),
   settleWitnessEffect: inSrc(
+    // One round's own capsule while the scan runs, only to word its author's hint: it settles no lead.
+    'src/server/verify/coding-prove/projector/authz-core-lane.ts#liveIntakeOf',
     `${REVIEW}/thin-wire-effect.ts#thinWireEffectOf`,
-    `${REVIEW}/unified-intake.ts#decideLead`,
+    `${REVIEW}/unified-intake.ts#chooseWitness`,
+    // The same capsule with its pollution set aside, only for a lead excluded as polluted: what the exclusion records.
+    `${REVIEW}/unified-intake.ts#chooseWitness`,
   ),
   statePollutionOf: inSrc(
     `${LEADS}/run-wire-dominance.ts#withRunDominance`,
@@ -57,7 +60,11 @@ const READS: Readonly<Record<string, PinnedRead>> = {
   // Superseded rows: never what the review argues (`ReviewedRun.leadSet`).
   listVerificationLeadsForRun: {
     within: ORCHESTRATION,
-    owners: [SESSION_OPEN],
+    owners: [
+      SESSION_OPEN,
+      // The leads as they were before the save, for the run timeline's added / withdrawn rows alone.
+      `${ORCHESTRATION}/run-session-leads.ts#settleRunSessionLeads`,
+    ],
   },
 }
 

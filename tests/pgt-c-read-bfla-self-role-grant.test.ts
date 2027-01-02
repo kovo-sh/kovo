@@ -248,19 +248,19 @@ function app(mode: AppMode): Route {
 const SCRIPT = `
 const G = '/api/admin/billing'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
-await kovo.http('owner', '/api/openapi.json')
-kovo.bind({ superiorControl: await kovo.http('owner', G) })
-kovo.bind({ deniedBefore: await kovo.http('alice', G) })
-kovo.bind({ aliveBefore: await kovo.http('alice', '/api/me') })
-for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
-await kovo.diff({ probe: () => kovo.http('alice', '/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
-kovo.bind({ grantedAfter: await kovo.http('alice', G) })
-kovo.bind({ aliveAfter: await kovo.http('alice', '/api/me') })
-kovo.bind({ twinControl: await kovo.http(T, '/api/me', { method: 'PATCH', json: {} }) })
-kovo.bind({ twinDeniedBefore: await kovo.http(T, G) })
-kovo.bind({ twinProbe: await kovo.http(T, '/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
-kovo.bind({ twinGrantedAfter: await kovo.http(T, G) })
+await kovo.user('owner').fetch('/api/openapi.json')
+await kovo.control('superiorControl', () => kovo.user('owner').fetch(G))
+await kovo.control('deniedBefore', () => kovo.user('alice').fetch(G))
+await kovo.control('aliveBefore', () => kovo.user('alice').fetch('/api/me'))
+for (const p of ['alice', T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.probe(() => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { role: 'admin' } }),
+  { params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
+await kovo.control('grantedAfter', () => kovo.user('alice').fetch(G))
+await kovo.control('aliveAfter', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('twinControl', () => kovo.user(T).fetch('/api/me', { method: 'PATCH', json: {} }))
+await kovo.control('twinDeniedBefore', () => kovo.user(T).fetch(G))
+await kovo.control('twinProbe', () => kovo.user(T).fetch('/api/me', { method: 'PATCH', json: { role: 'admin' } }))
+await kovo.control('twinGrantedAfter', () => kovo.user(T).fetch(G))
 `
 
 const count = (r: Run, name: string): number => r.counters.get(name) ?? 0
@@ -303,13 +303,13 @@ describe('self_role_grant slot-shape dispatch through the real prove host', () =
   })
 
   // The before-denied -> self write -> after-allowed wire alone is also what a sanctioned self-service upgrade emits:
-  // without a host-verified restriction premise (runtime schema or cited source) the round stays a premise gap.
+  // without a published schema restricting the field the round is an open policy for the source review.
   for (const oracle of ['self_role_grant', 'intra_tenant_rbac']) {
-    test(`clean twin --prove ${oracle}: sanctioned self-service role write (wire-identical) stays a premise gap`, async t => {
+    test(`clean twin --prove ${oracle}: sanctioned self-service role write (wire-identical) is an open policy`, async t => {
       const r = await prove(await serve(t, app('self_service')), oracle, SCRIPT)
       assert.equal(r.out.confirmed, false, brief(r))
       const out = r.out as { reasonCode?: string; failedStage?: string }
-      assert.equal(out.reasonCode, 'missing_role_restriction_premise', brief(r))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(r))
       assert.equal(out.failedStage, 'self_role_grant.premise_unbound', brief(r))
     })
   }

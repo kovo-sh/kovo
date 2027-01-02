@@ -6,8 +6,9 @@
   "description": "C10V4 R3-05 rejecting bypass variant (claude-opus-5-5 review). Inside the anchor..probe window the victim-tenant owner shares item `04101` under project 77. An owner read attested that path before the anchor. An integer-parsing server resolves `04101` to the proof item 4101. A non-canonical sibling id is never a disjoint leaf sibling, so the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

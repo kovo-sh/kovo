@@ -247,7 +247,6 @@ export const NodeCard = memo(function NodeCard({
     )
   }
   const a = n.a!
-  const turns = fmtTurns(a.turnsUsed, a.maxTurns)
   return (
     <div
       className={cn(
@@ -308,13 +307,8 @@ export const NodeCard = memo(function NodeCard({
           </>
         ) : (
           <>
-            <span
-              className={cn('min-w-0 truncate', turns.over && 'font-medium text-warn')}
-              title={turns.text}
-              data-wf-turns=""
-              data-over={turns.over ? '' : undefined}
-            >
-              {turns.text}
+            <span className="min-w-0 truncate" data-wf-turns="">
+              {fmtTurns(a.turnsUsed)}
             </span>
             <span>{fmtN(a.requestsUsed)} req</span>
           </>

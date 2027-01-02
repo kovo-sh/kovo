@@ -1,12 +1,12 @@
 /**
- * Live KIS wiring (strictly outside the confirmation kernel): `liveKisSink` yields a `kisSink { store, runId, opId }`
+ * Live KIS wiring (strictly outside the confirmation kernel): `liveKisSink` yields a `kisSink { store, runId, onResult }`
  * only for a run store that can insert `kernel_input_snapshots` (the store allocates per-run attempt indices in SQL),
  * and persist failures surface as a structured event.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
-import type { KisSnapshotId } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import type { SnapshotId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 
 test('KIS: liveKisSink needs a store with insertKernelInputSnapshot; persist failures emit a structured event', () => {
   assert.equal(liveKisSink(undefined, 'run_x'), undefined)
@@ -20,13 +20,12 @@ test('KIS: liveKisSink needs a store with insertKernelInputSnapshot; persist fai
       events.push({ kind, ...(detail ? { detail } : {}) })
     },
   }
-  const a = liveKisSink(store, 'run_kis_unit', 'GET /api/x/{id}')!, b = liveKisSink(store, 'run_kis_unit')!
-  assert.equal(a.opId, 'GET /api/x/{id}')
-  assert.equal(b.opId, undefined)
+  const a = liveKisSink(store, 'run_kis_unit')!
+  assert.ok(!('opId' in a), 'a row takes its operation from its own capsule, never from the sink')
   assert.ok(!('attemptIndex' in a), 'attempt indices are allocated by the store insert, never a process-memory counter')
   a.onResult({ saved: false, oracle: 'flow_canary', probe: null, reason: 'persist_failed', errorName: 'Error' })
   const readBack = { probe: null, parity: { kind: 'match' } } as const
-  a.onResult({ saved: true, oracle: 'flow_canary', snapshotId: 's1' as KisSnapshotId, readBack })
+  a.onResult({ saved: true, oracle: 'flow_canary', snapshotId: 's1' as SnapshotId, readBack })
   assert.deepEqual(events, [
     { kind: 'v11.kis.persist_failed', detail: { oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' } },
     { kind: 'v11.kis.telemetry_counter', detail: { counter: 'kis.generic_record.written' } },

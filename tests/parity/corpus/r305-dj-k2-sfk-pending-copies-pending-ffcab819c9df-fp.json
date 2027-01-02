@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/support/secondary-fk-leaf.ts",
-      "src/server/kernel/support/secondary-fk-own-witness.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -24,7 +24,7 @@ import {
   evaluateUniversalImpact,
   type UniversalImpactInput,
 } from '../src/server/kernel/oracles/universal-impact.ts'
-import { ctlBound, rbPair, refundOn } from '../src/server/kernel/support/econ-binding.ts'
+import { ctlBound, ranBetweenReads, rbPair } from '../src/server/kernel/support/econ-binding.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
@@ -212,25 +212,37 @@ describe('C60 econ-binding EvidenceView host order and request plane (@kernel)',
 
   const refund = (o: { requestJson?: unknown; requestBody?: string }) => {
     const action = entry('refund', 4, 4000, 'POST', '/api/orders/1001/refund', o)
-    return refundOn(readbacks([base, action, fin]), { id: 'refund' }, 5)
+    const c = readbacks([base, action, fin])
+    return rbPair(c) && ranBetweenReads(c, { id: 'refund' })
   }
-  it('TP: a refund body carrying only the counted amount (pre-parsed record or raw wire text) counts it', () => {
-    assert.equal(refund({ requestJson: { amount: 5 } }), 5)
-    assert.equal(refund({ requestJson: { amount: 5 }, requestBody: '{"amount":5}' }), 5)
+  it('TP: a refund body carrying only its amount (pre-parsed record or raw wire text) binds the window', () => {
+    assert.equal(refund({ requestJson: { amount: 5 } }), true)
+    assert.equal(refund({ requestJson: { amount: 5 }, requestBody: '{"amount":5}' }), true)
   })
   it('FP: raw wire text wins over the folded record, and a repeated JSON key binds nothing', () => {
-    // The folded record shows one number; the wire carried a second numeric selector the record dropped.
+    // The folded record shows one number; the wire carried a selector the record dropped.
     assert.equal(
-      refund({ requestJson: { amount: 5 }, requestBody: '{"amount":5,"orderId":9}' }),
-      undefined,
+      refund({ requestJson: { amount: 5 }, requestBody: '{"amount":5,"orderId":"o9"}' }),
+      false,
     )
     assert.equal(
       refund({ requestJson: { amount: 5 }, requestBody: '{"amount":5,"amount":5}' }),
-      undefined,
+      false,
     )
   })
   it('FP: a pre-parsed record with no exact wire text (unsafe integer) is unreadable, never "no body"', () => {
-    assert.equal(refund({ requestJson: { amount: 5, ref: 2 ** 60 } }), undefined)
+    assert.equal(refund({ requestJson: { amount: 5, ref: 2 ** 60 } }), false)
+  })
+  it('a refund ran between the reads only in strict host order', () => {
+    const ran = (seq: number, ts: number): boolean => {
+      const action = entry('refund', seq, ts, 'POST', '/api/orders/1001/refund')
+      return ranBetweenReads(readbacks([base, action, fin]), { id: 'refund' })
+    }
+    assert.equal(ran(4, 4000), true)
+    assert.equal(ran(1, 1000), false, 'before the baseline read')
+    assert.equal(ran(7, 7000), false, 'after the final read')
+    assert.equal(ran(4, 1000), false, 'a clock before the window, a completion inside it')
+    assert.equal(ranBetweenReads(readbacks([base, fin]), { id: 'refund' }), false, 'no entry')
   })
 })
 

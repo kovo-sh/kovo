@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { isErr } from '../../src/server/core/fx/result.ts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { resolveRemoteTarget } from './kovo-paths.mts'
 import { resolveExternalMirrorDir } from './pool-remote-worktree.mts'
@@ -30,7 +31,9 @@ import {
   remoteLaunchVerdict,
 } from './remote-job-launch.mts'
 import { buildNodeIdentityProbeScript } from './node-boot-identity.mts'
-import { recordStrandedBundle, recoverStrandedBundles } from './remote-stranded-bundles.mts'
+import { currentOwner } from './boot-safe-lock.mts'
+import { collectResults, holdResult, machineId } from './remote-job-result.mts'
+import { recoverStrandedBundles } from './remote-stranded-bundles.mts'
 import { INFRA_FAULT_EXIT, remoteJobEndExit } from './merge-infra-verdict.mts'
 import { ATTACHMENTS_DIR_ENV, shipAttachments } from './dispatch-attachments.mts'
 import { DEFAULT_SSH_TIMEOUT_MS } from './pool-node-probe.mts'
@@ -155,7 +158,57 @@ export async function runRemoteJob(
   if (rev.code !== 0 || !rev.stdout.trim()) {
     throw new PoolConfigError(`cannot resolve base commit for ${baseRef} in ${repoDir}`)
   }
-  const baseSha = validateSha(rev.stdout.trim(), 'baseSha')
+  const branchRef = `refs/heads/${destBranch}`
+  const say = (l: string) => stderr?.write?.(`${l}\n`)
+  const isAncestor = async (a: string, b: string) =>
+    (await execCmd('git', ['-C', repoDir, 'merge-base', '--is-ancestor', a, b], { env })).code === 0
+  const branchTip = async () => {
+    const r = await execCmd('git', ['-C', repoDir, 'rev-parse', '-q', '--verify', branchRef], {
+      env,
+    })
+    return r.code === 0 ? validateSha(r.stdout.trim(), 'branchTip') : null
+  }
+  /** No job ran: the caller may take another node. */
+  const notRun = (
+    sha: string,
+    reason: string,
+    error: string | undefined,
+    fallbackLocal = true,
+  ) => ({
+    ok: false,
+    exitCode: REMOTE_UNREACHABLE_EXIT_CODE,
+    host,
+    baseSha: sha,
+    remoteRepoDir: targetRepoDir,
+    fallbackLocal,
+    reason,
+    error,
+  })
+  const planned = validateSha(rev.stdout.trim(), 'baseSha')
+  // Bring home what earlier runs left on this node BEFORE the base is fixed: the commits it adds to this job's own
+  // branch are the ones to continue from (remote-job-result.mts). Jobs without a branch of their own share a name by job
+  // name, for example a merge check: those run the commit they were asked for.
+  const plannedTip = await branchTip()
+  const recoveryTmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-remote-recover-'))
+  try {
+    const io = { host, repoDir, localTmp: recoveryTmp, sshTimeoutMs, sshBin, scpBin, execCmd, env }
+    const asked = await collectResults({ ...io, say, sshProbe, layout: target.layout })
+    if (isErr(asked)) return notRun(planned, 'ssh_unreachable', asked.error)
+    await recoverStrandedBundles({ ...io, say })
+  } finally {
+    rmSync(recoveryTmp, { recursive: true, force: true })
+  }
+  const recovered = await branchTip()
+  const continues =
+    Boolean(branch) &&
+    recovered !== null &&
+    recovered !== plannedTip &&
+    (await isAncestor(planned, recovered))
+  const baseSha = continues ? recovered : planned
+  if (baseSha !== planned)
+    say(
+      `[pool-scheduler] REMOTE_JOB_CONTINUES_RECOVERED branch=${destBranch} base=${baseSha.slice(0, 8)} planned=${planned.slice(0, 8)}`,
+    )
   const extra: { ref: string; sha: string }[] = []
   for (const ref of normalizeExtraRefs(extraRefs)) {
     const r = await execCmd('git', ['-C', repoDir, 'rev-parse', '--verify', `${ref}^{commit}`], {
@@ -173,36 +226,15 @@ export async function runRemoteJob(
   })
   const preflightRes = await sshProbe(host, preflightScript, { sshTimeoutMs })
   const preflight = preflightRes.code === 0 ? parseRemotePreflight(preflightRes.stdout) : null
-  if (!preflight) {
-    return {
-      ok: false,
-      exitCode: REMOTE_UNREACHABLE_EXIT_CODE,
-      host,
-      baseSha,
-      remoteRepoDir: targetRepoDir,
-      fallbackLocal: true,
-      reason: 'ssh_unreachable',
-      error: preflightRes.error ?? 'ssh_preflight_failed',
-    }
-  }
-  if (preflight.noRepo) {
-    return {
-      ok: false,
-      exitCode: REMOTE_UNREACHABLE_EXIT_CODE,
-      host,
-      baseSha,
-      remoteRepoDir: targetRepoDir,
-      fallbackLocal: true,
-      reason: 'remote_repo_missing',
-      error: `remote repo not found at ${targetRepoDir}`,
-    }
-  }
+  if (!preflight)
+    return notRun(baseSha, 'ssh_unreachable', preflightRes.error ?? 'ssh_preflight_failed')
+  if (preflight.noRepo)
+    return notRun(baseSha, 'remote_repo_missing', `remote repo not found at ${targetRepoDir}`)
 
   const runId = deps.runId ?? `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`
   const localTmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-remote-job-'))
   let cleanRemoteTmp = true // owned locally until the job script launches; again after a successful pull-back
   const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
-  const say = (l: string) => stderr?.write?.(`${l}\n`)
   const rescue = sshRemoteRescue(REMOTE_RESCUE_KIT, {
     host,
     sshTimeoutMs,
@@ -213,19 +245,8 @@ export async function runRemoteJob(
     graceMs: deps.rescueGraceMs,
   })
   const unlisten = rescue.listen(deps.signalTarget)
+  const letGo = holdResult(runId)
   try {
-    // The node answers again: collect any result an earlier run stranded on it (remote-stranded-bundles.mts).
-    await recoverStrandedBundles({
-      host,
-      repoDir,
-      localTmp,
-      sshTimeoutMs,
-      sshBin,
-      scpBin,
-      execCmd,
-      env,
-      say,
-    })
     const seedIo = {
       host,
       remoteTmp: preflight.remoteTmp,
@@ -252,18 +273,9 @@ export async function runRemoteJob(
       }),
       shipTscSeeds(seedIo),
     ])
-    if (shipped.error) {
-      return {
-        ok: false,
-        exitCode: REMOTE_UNREACHABLE_EXIT_CODE, // every ship error is transport: no job ran
-        host,
-        baseSha,
-        remoteRepoDir: targetRepoDir,
-        fallbackLocal: shipped.error === 'scp_failed',
-        reason: shipped.error,
-        error: shipped.detail,
-      }
-    }
+    if (shipped.error)
+      // every ship error is transport: no job ran
+      return notRun(baseSha, shipped.error, shipped.detail, shipped.error === 'scp_failed')
     stderr?.write?.(bundleCacheLine(host, shipped))
     say(
       `[pool-scheduler] remote job tsc seeds: shipped=[${seeds.shipped}] skipped=[${seeds.notes}]`,
@@ -281,16 +293,7 @@ export async function runRemoteJob(
           execCmd,
         })
       : null
-    if (attached && !attached.ok) {
-      const res = {
-        ok: false,
-        exitCode: REMOTE_UNREACHABLE_EXIT_CODE,
-        host,
-        baseSha,
-        remoteRepoDir: targetRepoDir,
-      }
-      return { ...res, fallbackLocal: true, reason: 'scp_failed', error: attached.detail }
-    }
+    if (attached && !attached.ok) return notRun(baseSha, 'scp_failed', attached.detail)
 
     const poolEnv = {
       KOVO_POOL_NODE: target.nodeName,
@@ -308,6 +311,13 @@ export async function runRemoteJob(
       baseSha,
       branch: branch ?? undefined,
       cmd,
+      result: {
+        pid: process.pid,
+        owner: currentOwner(),
+        machine: machineId(),
+        branch: destBranch,
+        repoDir,
+      },
       hasBundle: shipped.hasBundle,
       extraRefCount: shipped.extraRefCount,
       bundleSrcRef: shipped.bundleSrcRef ?? null,
@@ -436,10 +446,24 @@ export async function runRemoteJob(
         : { ...base, ok: true, exitCode: 0, reason: 'pass' }
 
     // The remote trap already deleted the job's refs: out.bundle is the ONLY copy of its commits. Retry the
-    // pull-back once; if it still fails, KEEP the remote dir and hand back its bundle path for manual recovery.
+    // pull-back once; if it still fails, KEEP the remote dir: the next job on the node collects it (remote-job-result.mts).
     const outBundle = join(localTmp, 'out.bundle')
+    // The pull-back replaces the branch (a worker may rewrite its own commits). A tip somebody else moved it to while
+    // the job ran is not the job's to drop: it keeps a ref.
+    const parkMovedTip = async (): Promise<ExecResult> => {
+      const tip = await branchTip()
+      if (tip === null || tip === plannedTip || tip === baseSha)
+        return { code: 0, stdout: '', stderr: '' }
+      const park = `refs/kovo-stranded/${runId}-replaced`
+      const r = await execCmd('git', ['-C', repoDir, 'update-ref', park, tip], { env })
+      if (r.code === 0)
+        say(
+          `[pool-scheduler] REMOTE_PULL_REPLACES ${branchRef} tip=${tip.slice(0, 8)} kept=${park} (moved while the job ran)`,
+        )
+      return r
+    }
     const remoteBundle = `${host}:${preflight.remoteTmp}/out.bundle`
-    const outRef = `+refs/kovo-out/${runId}:refs/heads/${destBranch}`
+    const outRef = `+refs/kovo-out/${runId}:${branchRef}`
     const scpArgs = [
       '-q',
       '-o',
@@ -454,10 +478,14 @@ export async function runRemoteJob(
     let pull!: { readonly step: 'fetch' | 'scp'; readonly res: ExecResult }
     for (let attempt = 1; attempt <= 2; attempt++) {
       const scp = await execCmd(scpBin, scpArgs, { env })
-      pull =
-        scp.code === 0
-          ? { step: 'fetch', res: await execCmd('git', fetchArgs, { env }) }
-          : { step: 'scp', res: scp }
+      if (scp.code !== 0) pull = { step: 'scp', res: scp }
+      else {
+        const parked = await parkMovedTip()
+        pull = {
+          step: 'fetch',
+          res: parked.code === 0 ? await execCmd('git', fetchArgs, { env }) : parked,
+        }
+      }
       if (pull.res.code === 0) break
       const why = pull.res.stderr || pull.res.error
       say(
@@ -468,15 +496,6 @@ export async function runRemoteJob(
       say(
         `[pool-scheduler] REMOTE_BUNDLE_KEPT ${remoteBundle} (recover: scp it here, then git fetch <bundle> ${outRef})`,
       )
-      // Collected automatically on this host's next successful preflight (remote-stranded-bundles.mts).
-      recordStrandedBundle(env, {
-        runId,
-        host,
-        remoteTmp: preflight.remoteTmp,
-        branch: destBranch,
-        repoDir,
-        sha: outSha,
-      })
       const error = pull.res.stderr || pull.res.error
       return {
         ...base,
@@ -512,6 +531,7 @@ export async function runRemoteJob(
         execCmd,
         env,
       })
+    letGo()
     rmSync(localTmp, { recursive: true, force: true })
   }
 }

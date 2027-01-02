@@ -101,15 +101,13 @@ async function harness(policy: Policy, reply: CreateReply = 'resource_id') {
       mode: 'read',
       script: `
         const canary = kovo.mint('victimCanary');
-        const setup = await kovo.http('org_a', { method: 'POST', url: '/api/resources', json: { externalId: canary } });
-        kovo.bind({ victimSetup: setup });
+        const setup = await kovo.setup(() => kovo.user('org_a').fetch('/api/resources', { method: 'POST', json: { externalId: canary } }));
         const made = await setup.json();
         let id = made.resourceId ?? made.id;
-        ${ownerReads === 'list' ? "id = (await (await kovo.http('org_a', { method: 'GET', url: '/api/resources' })).json()).items.at(-1).id;" : ''}
+        ${ownerReads === 'list' ? "id = (await (await kovo.user('org_a').fetch('/api/resources')).json()).items.at(-1).id;" : ''}
         const url = '/api/resources/' + id;
-        ${ownerReads === 'item' ? "await kovo.http('org_a', { method: 'GET', url });" : ''}
-        await kovo.diff({ probe: () => kovo.http('${prober}', { method: 'GET', url,
-          headers: { accept: 'application/vnd.api+json' } }) });
+        ${ownerReads === 'item' ? "await kovo.user('org_a').fetch(url);" : ''}
+        await kovo.probe(() => kovo.user('${prober}').fetch(url, { headers: { accept: 'application/vnd.api+json' } }));
       `,
     })
   const armsSent = () => rt.counters()['coding_prove.causal_arm.owner_baseline_read.sent'] ?? 0
@@ -125,10 +123,10 @@ const ownerReadsBefore = (seen: readonly Seen[], session: string): Seen[][] =>
   )
 
 describe('P47 pre-probe owner readback of a non-echoing create (loopback)', () => {
-  it('confirms a cross-tenant read: the owner reads the target first, on the probe negotiation', async () => {
+  it('leaves open a cross-tenant read: the owner reads the target first, on the probe negotiation', async () => {
     const { seen, prove, armsSent } = await harness('any_session')
     const out = await prove('org_b')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(armsSent() > 0)
     const reads = ownerReadsBefore(seen, 'tok-b')
     assert.ok(reads.length > 0)
@@ -158,7 +156,7 @@ describe('P47 pre-probe owner readback of a non-echoing create (loopback)', () =
     assert.equal(echoing.armsSent(), 0)
     const scripted = await harness('any_session')
     const out = await scripted.prove('org_b', 'item')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(scripted.armsSent(), 0)
   })
 

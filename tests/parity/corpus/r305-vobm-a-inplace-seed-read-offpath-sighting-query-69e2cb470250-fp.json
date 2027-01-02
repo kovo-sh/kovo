@@ -5,8 +5,9 @@
   "description": "VOBM-A clean twin (R3-05 P0 69e2cb470250): every floor holds, but tenant-B itself read a page naming record 45 in a query value (`/comments?record=45`) before the probe, off the owner's object path. The in-place object pre-exists, so that sighting may be an entitlement and the binding fails closed; an exact-owner-path sighting key would miss it and confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

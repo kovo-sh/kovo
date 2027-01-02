@@ -58,28 +58,29 @@ function countingHost() {
 type Case = readonly [label: string, input: ProofScriptInput]
 
 const STORED_COMPUTE = [
-  "const [a, b] = [kovo.mint('mathChallenge'), kovo.mint('mathChallenge')]",
-  "kovo.bind({ afterRead: await kovo.http('alice', '/n/1') })",
-  'for (const v of [a.benign, a.expr, b.expr]) {',
-  "  await kovo.http('alice', '/n', { method: 'POST', json: { t: v } })",
-  "  kovo.bind({ afterRead: await kovo.http('alice', '/n/1') })",
-  '}',
+  "const m = kovo.mint('mathChallenge')",
+  "const render = () => kovo.user('alice').fetch('/n/1')",
+  "const store = t => kovo.user('alice').fetch('/n', { method: 'POST', json: { t } })",
+  'await kovo.setup(render)',
+  'await kovo.control(() => store(m.benign))',
+  "await kovo.control('afterRead', render)",
+  'await kovo.probe(() => store(m.expr), { after: render })',
 ].join('\n')
 const HELPER_WRAPPED_ABAC = [
   'const as = async (persona, method, url, role, json) =>',
-  '  kovo.bind({ [role]: await kovo.http(persona, { method, url, ...(json ? { json } : {}) }) })',
-  "await as('alice', 'GET', '/fixture-a/items/9', 'singleForeignControlDenied')",
+  '  await kovo.control(role, () => kovo.user(persona).fetch(url, { method, ...(json ? { json } : {}) }))',
+  "await as('alice', 'POST', '/fixture-a/items/batch', 'singleForeignControlDenied', { ids: ['9'] })",
   "await as('alice', 'POST', '/fixture-a/items/batch', 'batchRequest', { ids: ['3', '9'] })",
 ].join('\n')
 const AUTH_HANDSHAKE = [
   "const s = await kovo.users.anon.loginAs({ label: 'ext-1', steps: [{ request: " +
     "{ method: 'GET', url: '/auth/login' }, capture: { kind: 'set_cookie' } }] })",
-  "await kovo.diff({ probe: () => kovo.http(s.id, '/notes/1') })",
+  "await kovo.probe(() => kovo.user(s.id).fetch('/notes/1'))",
 ].join('\n')
-const SINGLE_HOP = "await kovo.diff({ probe: () => kovo.http('bob', '/fixture-a/x') })"
+const SINGLE_HOP = "await kovo.probe(() => kovo.user('bob').fetch('/fixture-a/x'))"
 const DECLARED_CHAIN = [
   'kovo.chain()',
-  "const leak = await kovo.http('anonymous', '/fixture-a/leak')",
+  "const leak = await kovo.user('anonymous').fetch('/fixture-a/leak')",
   'kovo.hop(leak)',
 ].join('\n')
 
@@ -99,7 +100,7 @@ const CONFIRMABLE: readonly Case[] = [
 const REFUSED: ReadonlyArray<readonly [label: string, input: ProofScriptInput, code: string]> = [
   [
     'a syntax error',
-    { oracle: 'tenancy_canary', script: "await kovo.http('bob', '/a'" },
+    { oracle: 'tenancy_canary', script: "await kovo.user('bob').fetch('/a'" },
     'script_error',
   ],
   [
@@ -120,6 +121,7 @@ describe('F-E2: the real --prove preflight never falsely refuses a confirmable s
       const { host, sent } = countingHost()
       const out = await host.runProofScript(input)
       assert.notEqual(out.preflightRefused, true, `${out.reasonCode}: ${out.hint ?? ''}`)
+      assert.notEqual(out.reasonCode, 'sandbox_api_misuse', out.hint ?? '')
       assert.ok(sent.count > 0, `${label}: no request sent (${out.reasonCode})`)
       assert.equal(reachedNoProveRound(out), false, String(out.reasonCode))
     })

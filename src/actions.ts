@@ -5,19 +5,22 @@
  * the client bundle by the TanStack Start compiler.
  */
 import { createServerFn } from '@tanstack/react-start'
+import { getRequestUrl } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import { importAccessPolicy } from './access-policy.ts'
 import {
   createPersona,
   deletePersona,
   id,
-  importDnsInventory,
   importProjectSpec,
   labConfigSchema,
   maxProjectSeeds,
   modelSaveInput,
+  isLabProject,
+  LAB_ORIGIN_HINT,
+  labAssetOrigin,
   newProject,
   newRun,
+  openRouterSignInTarget,
   payPersonaCheckoutSchema,
   personaLoginConfigSchema,
   personaVerifyRequestSchema,
@@ -43,6 +46,7 @@ import { projectsRpc } from './server/app/rpc/projects.ts'
 import { reportsRpc } from './server/app/rpc/reports.ts'
 import { runProjectionRpc } from './server/app/rpc/run-projection.ts'
 import { runsRpc } from './server/app/rpc/runs.ts'
+import { scanWorkerRpc } from './server/app/rpc/scan-worker.ts'
 import { peekKovoUpdateStatus } from './server/app/update-check.ts'
 
 // `updateStatus` is a non-blocking peek at the cached GitHub release check (null while the cache is
@@ -56,6 +60,10 @@ export const listModels = createServerFn({ method: 'GET' }).handler(() => models
 
 export const testModel = createServerFn({ method: 'POST' }).validator(modelSaveInput)
   .handler(({ data }) => modelsRpc.testModel(actionContext(), data))
+
+/** Starts one real scan worker, runs a trivial command in it and removes it (`kovo setup`, `kovo doctor`). */
+export const checkScanWorker = createServerFn({ method: 'POST' })
+  .handler(() => scanWorkerRpc.checkScanWorker(actionContext()))
 
 export const saveModel = createServerFn({ method: 'POST' }).validator(modelSaveInput)
   .handler(({ data }) => modelsRpc.saveModel(actionContext(), data))
@@ -72,6 +80,19 @@ export const rotateProviderKey = createServerFn({ method: 'POST' }).validator(pr
 
 export const removeProvider = createServerFn({ method: 'POST' }).validator(providerRemoveInput)
   .handler(({ data }) => modelsRpc.removeProvider(actionContext(), data))
+
+/** Opens an OpenRouter sign-in that comes back to the address this dashboard was opened under. */
+export const startOpenRouterSignIn = createServerFn({ method: 'POST' }).validator(openRouterSignInTarget)
+  .handler(({ data }) => modelsRpc.startOpenRouterSignIn(getRequestUrl().origin, data))
+
+export const openRouterSignInProgress = createServerFn({ method: 'GET' })
+  .validator(z.object({ signInId: id }))
+  .handler(({ data }) => modelsRpc.openRouterSignInProgress(data))
+
+/** How many hosts each choice of prompt storage and region leaves for a model (`profileId`: with that profile's routing). */
+export const openRouterHostChoices = createServerFn({ method: 'GET' })
+  .validator(z.object({ model: shortText, profileId: id.optional() }))
+  .handler(({ data }) => modelsRpc.openRouterHostChoices(actionContext(), data))
 
 export const toggleModelProfile = createServerFn({ method: 'POST' })
   .validator(z.object({ profileId: id, enabled: z.boolean() }))
@@ -105,7 +126,9 @@ export const updateWorkspaceAction = createServerFn({ method: 'POST' })
   }))
   .handler(({ data }) => projectsRpc.updateWorkspace(actionContext(), data))
 
-export const createProject = createServerFn({ method: 'POST' }).validator(newProject)
+// Kovo scans only an app on this computer or in a local lab, so no site outside one is accepted here.
+export const createProject = createServerFn({ method: 'POST' })
+  .validator(newProject.refine(isLabProject, { path: ['seeds'], error: LAB_ORIGIN_HINT }))
   .handler(({ data }) => projectsRpc.createProject(actionContext(), data))
 
 export const updateProjectAction = createServerFn({ method: 'POST' })
@@ -113,8 +136,7 @@ export const updateProjectAction = createServerFn({ method: 'POST' })
     requestId: id,
     projectId: id,
     name: shortText.optional(),
-    environment: z.enum(['public', 'local-lab']).optional(),
-    seeds: z.array(z.string().trim().min(1).max(253)).min(1).max(maxProjectSeeds).optional(),
+    seeds: z.array(labAssetOrigin).min(1).max(maxProjectSeeds).optional(),
   }))
   .handler(({ data }) => projectsRpc.updateProject(actionContext(), data))
 
@@ -160,7 +182,6 @@ export const updateProjectAssetScope = createServerFn({ method: 'POST' })
     requestId: id,
     projectId: id,
     assetId: id,
-    includeSubdomains: z.boolean().optional(),
     approveInDefaultScope: z.boolean().optional(),
   }))
   .handler(({ data }) => projectsRpc.updateProjectAssetScope(actionContext(), data))
@@ -170,7 +191,6 @@ export const bulkUpdateProjectAssetScopeAction = createServerFn({ method: 'POST'
     requestId: id,
     projectId: id,
     assetIds: z.array(id).min(1).max(2000),
-    includeSubdomains: z.boolean().optional(),
     approveInDefaultScope: z.boolean().optional(),
   }))
   .handler(({ data }) => projectsRpc.bulkUpdateProjectAssetScope(actionContext(), data))
@@ -182,12 +202,6 @@ export const bulkRemoveProjectAssetsAction = createServerFn({ method: 'POST' })
     assetIds: z.array(id).min(1).max(2000),
   }))
   .handler(({ data }) => projectsRpc.bulkRemoveProjectAssets(actionContext(), data))
-
-export const importProjectDns = createServerFn({ method: 'POST' }).validator(importDnsInventory)
-  .handler(({ data }) => projectsRpc.importProjectDns(actionContext(), data))
-
-export const importProjectAccessPolicy = createServerFn({ method: 'POST' }).validator(importAccessPolicy)
-  .handler(({ data }) => projectsRpc.importProjectAccessPolicy(actionContext(), data))
 
 export const importSpec = createServerFn({ method: 'POST' }).validator(importProjectSpec)
   .handler(({ data }) => projectsRpc.importSpec(actionContext(), data))
@@ -257,6 +271,10 @@ export const registerLabVendorRoutes = createServerFn({ method: 'POST' }).valida
 export const registerLabGateway = createServerFn({ method: 'POST' }).validator(registerLabGatewaySchema)
   .handler(({ data }) => personasRpc.registerLabGateway(actionContext(), data))
 
+/** `kovo lab down`, else the next `kovo lab boot`: the sessions of the project's accounts ended with the lab's data. */
+export const forgetLabSignIns = createServerFn({ method: 'POST' }).validator(z.object({ requestId: id, projectId: id }))
+  .handler(({ data }) => personasRpc.forgetLabSignIns(actionContext(), data))
+
 /** `kovo persona subscribe`: the billing state of a lab account it subscribed in the lab's fake Stripe. */
 export const recordPersonaEntitlement = createServerFn({ method: 'POST' }).validator(recordPersonaEntitlementSchema)
   .handler(({ data }) => personasRpc.recordPersonaEntitlement(actionContext(), data))
@@ -277,6 +295,11 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
     fresh: z.boolean().default(false),
   }).refine(v => v.path === undefined || v.request === undefined, 'Name a path or a request to check, not both.'))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
+
+/** How far the sign-in check of a persona is (`testPersonaAuthAction`), while it runs. */
+export const personaCheckProgressAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ personaId: id }))
+  .handler(({ data }) => personasRpc.checkPersonaProgress(actionContext(), data))
 
 export const readWorkerSessionAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, workerId: id }))
@@ -361,6 +384,10 @@ export const exportReportTextAction = createServerFn({ method: 'GET' })
 export const exportSarifAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id.optional() }))
   .handler(({ data }) => reportsRpc.exportSarif(actionContext(), data))
+
+export const findingReproductionsAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ runId: id, findingId: id.optional() }))
+  .handler(({ data }) => reportsRpc.findingReproductions(actionContext(), data))
 
 export const generatePatchAction = createServerFn({ method: 'POST' })
   .validator(z.object({

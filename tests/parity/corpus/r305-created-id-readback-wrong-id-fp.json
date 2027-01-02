@@ -5,8 +5,9 @@
   "description": "JUDGE-C-ANCHOR-TAG-CREATED-ID clean twin. The owner's `POST /api/loanproducts {name: <canary>}` answers a bare non-echoing `{resourceId: 3}` (a generic id key, no collection-named id). The owner then reads `/api/loanproducts/4` on the create's credential lineage and that record holds the canary, and the cross-tenant probe reads the same `/api/loanproducts/4`. The owner-readback binding only admits the ONE root id the create response declared as the probe's created-collection segment, so an id first named by a readback is never the created object (`victim_object_binding_missing`). The twin reading `/api/loanproducts/3` on both the readback and the probe confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

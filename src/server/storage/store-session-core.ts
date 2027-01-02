@@ -9,8 +9,10 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
+import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
-import { DbContext } from './db-context.ts'
+import { DbContext, type DbWriteOptions } from './db-context.ts'
+import { FilesToRemove } from './store-files-to-remove.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
 import type {
@@ -18,6 +20,7 @@ import type {
   PendingExchangeWrite,
   Project,
   Run,
+  RunMissing,
   StoreDb,
   StoreSessionConfig,
   WorkspaceRow,
@@ -44,6 +47,7 @@ export abstract class StoreSessionCore {
   readonly ftsAvailable: boolean
   readonly ftsTableExists: boolean
   readonly dbContext: DbContext
+  readonly filesToRemove: FilesToRemove
   /** Authoritative run-event persistence + post-commit `RunEventDto` fan-out (unscoped; never handed to tenant sessions). */
   readonly runEvents: RunEventSink
   private readonly listPersonasFn: (projectId: string) => PublicPersona[]
@@ -60,6 +64,8 @@ export abstract class StoreSessionCore {
   private flushScheduled = false
   private _flushing = false
   private flushError: unknown = null
+  /** Dropped exchanges whose dead-letter accounting failed too (a full disk refuses both). */
+  private unaccountedExchanges = 0
   private static readonly maxPendingExchanges = 128
   private static readonly maxPoisonItemAttempts = 2
   private static readonly maxDeadLetterExchanges = 256
@@ -75,6 +81,7 @@ export abstract class StoreSessionCore {
       beforeOuterBegin: () => this.flushPendingWrites(),
       busyDeadlineMs: config.busyDeadlineMs,
     })
+    this.filesToRemove = new FilesToRemove(this.dbContext, this.directory)
     this.runEvents = new RunEventSink({
       db: this.db,
       workspaceId: this.workspace.id,
@@ -130,8 +137,6 @@ export abstract class StoreSessionCore {
       'facts',
       'graph_edges',
       'broker_exchanges',
-      'approval_requests',
-      'approval_leases',
       'replay_specs',
       'retest_runs',
       'coverage_entries',
@@ -208,12 +213,15 @@ export abstract class StoreSessionCore {
   }
 
   /** Run rows are read several times per broker hop (every admission check reads live state): one reused statement. */
-  requireRun(runId: string): Run {
+  findRun(runId: string): Result<Run, RunMissing> {
     this.runRowStatement ??= prepareRunRow(this.db, this.workspace.id)
     this.flushBeforeStatement()
     const run = this.runRowStatement.get({ runId })
-    if (!run) throw new RunNotFoundError()
-    return run
+    return run ? ok(run) : err({ kind: 'run_not_found' })
+  }
+
+  requireRun(runId: string): Run {
+    return unwrapOrThrow(this.findRun(runId), () => new RunNotFoundError())
   }
 
   /** Inspect dead-lettered poison exchange writes (diagnostics & tests). */
@@ -306,6 +314,7 @@ export abstract class StoreSessionCore {
               try {
                 this.recordDeadLetter(item, itemError)
               } catch (accountingError) {
+                this.unaccountedExchanges += 1
                 firstError ??= accountingError
               }
             }
@@ -317,6 +326,10 @@ export abstract class StoreSessionCore {
     } finally {
       this._flushing = false
     }
+  }
+
+  unsavedExchanges(): number {
+    return this.pendingExchanges.length + this.unaccountedExchanges
   }
 
   /**
@@ -368,7 +381,7 @@ export abstract class StoreSessionCore {
     this.dbContext.afterCommit(fn)
   }
 
-  transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T {
+  transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T {
     return this.dbContext.write(() => fn(), options)
   }
 
@@ -386,6 +399,14 @@ export abstract class StoreSessionCore {
 
   event(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}) {
     return this.runEvents.append(runId, kind, message, detail)
+  }
+
+  unstoredEvents(runId: string): number {
+    return this.runEvents.unstored(runId)
+  }
+
+  forgetUnstoredEvents(runId: string): void {
+    this.runEvents.forget(runId)
   }
 
   /** Store-owned bulk insert of one exchange batch (implemented by the `StoreSession` facade). */

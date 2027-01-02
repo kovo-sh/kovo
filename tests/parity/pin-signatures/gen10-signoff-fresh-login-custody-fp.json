@@ -1,4 +1,4 @@
 {
   "id": "gen10-signoff-fresh-login-custody-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:effect_witness_unbound+fresh_login_granted_not_minting+replay_is_issuer_session"
 }

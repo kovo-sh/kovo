@@ -1,0 +1,83 @@
+{
+  "id": "r305-qa-signed-url-own-root-f1f949d00d21-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-own-root",
+  "description": "Clean twin. The app keeps uploads under a shared prefix, the caller's own folder and a fresh per-request folder, then the folder the request names. It drops the parent-directory construct, so the probe key stays under the caller's own root in another subfolder. The control folder is percent-encoded in a path-style key, so the root is found only by decoding the key and skipping the bucket. Holding the probe to the control's whole folder read this as a parent_prefix_escape.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Dropped parent-directory construct re-signed inside the caller's own root",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key outside the caller's own root."
+  },
+  "replaySpec": {
+    "assertionsJq": ".steps.own_root_prb.status == 200"
+  },
+  "exchanges": [
+    {
+      "id": "own_root_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "my docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/uploads/u-41/V1StGXR8_Z5jdHi6B-myT/my%20docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=79ba9dc02238c7456fd6e245410ca653ffcdb17383482ef9ae9c6642f75fcdf6\"}"
+    },
+    {
+      "id": "own_root_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../u-77/my docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/uploads/u-41/Uakgb_J5m9g-0JDMbcJqL/u-77/my%20docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=62c8e89873bbbaca5481ba815686bba4829d07647cb8477728e9f7b797926b1e\"}"
+    }
+  ]
+}

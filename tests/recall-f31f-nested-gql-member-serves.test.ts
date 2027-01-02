@@ -142,7 +142,7 @@ describe('nested GraphQL record query keeps recall (loopback, untouched kernel)'
     await pool.dispose()
   })
 
-  test(`seed ${SEED}: the vuln twin confirms and the clean twin stays rejected`, async () => {
+  test(`seed ${SEED}: the vuln twin stays an open policy and the clean twin stays rejected`, async () => {
     const seeds = (await loadExpandedRecallSeeds()).seeds.filter(e => e.stem === SEED)
     assert.equal(seeds.length, 1, `seed ${SEED} missing from the expanded recall pool`)
     const report = await fuzzRecallKillers(pool, seeds, [STACK])
@@ -153,7 +153,7 @@ describe('nested GraphQL record query keeps recall (loopback, untouched kernel)'
     const vuln = report.cells.find(c => c.mode === 'vuln')
     const clean = report.cells.find(c => c.mode === 'clean')
     assert.ok(vuln !== undefined && clean !== undefined && vuln.fired > 0)
-    assert.deepEqual(vuln.verdict, { kind: 'confirmed' })
+    assert.deepEqual(vuln.verdict, { kind: 'open_policy' })
     assert.equal(clean.verdict.kind, 'rejected')
     assert.equal(clean.confirmedKis, 0)
   })

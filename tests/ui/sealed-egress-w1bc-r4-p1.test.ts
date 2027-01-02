@@ -26,6 +26,7 @@ import {
   type FlowAnswer,
   type FlowRoute,
 } from '../helpers/sign-in-flow-app.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 /** The sign-in form, posted by the page's own script instead of the browser. */
 const SCRIPTED = `<script>
@@ -74,7 +75,7 @@ describe('a form login in a page that writes in the background', () => {
       const app = await chattyLoginApp(t, extra)
       const { storage, projectId, personaId } = loopbackLoginProject(t, app.origin)
       const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-      const result = await manager.authenticatePersona(storage, projectId, personaId)
+      const result = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
       assert.match(result.session?.value ?? '', /sid=loopback_session_/)
       // Its scripts' first writes are nobody's. The form that polls into a frame never leaves.
       assert.deepEqual(beyondTyping(app.writes), [`POST ${POLL}`, 'POST /login'])
@@ -87,7 +88,7 @@ describe('a form login in a page that writes in the background', () => {
     const app = await chattyLoginApp(t, BEACON)
     const { storage, projectId, personaId } = loopbackLoginProject(t, app.origin)
     const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-    const result = await manager.authenticatePersona(storage, projectId, personaId)
+    const result = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
     assert.match(result.session?.value ?? '', /sid=loopback_session_/)
     // One write that is not the sign-in leaves in a step: the note that somebody is typing, or this beacon.
     assert.equal(app.writes.at(-1), 'POST /login')
@@ -237,8 +238,8 @@ describe('what an answer gives the page before its sign-in goes out', () => {
     Object.fromEntries(
       Object.entries(routes).map(([path, route]): [string, FlowRoute] => [
         path,
-        req => {
-          const answer = typeof route === 'function' ? route(req) : route
+        async (req, body) => {
+          const answer = typeof route === 'function' ? await route(req, body) : route
           const cookies = [answer.headers?.['set-cookie'] ?? []].flat()
           const lb = `lb=${at(path)}; Path=/`
           return { ...answer, headers: { ...answer.headers, 'set-cookie': [...cookies, lb] } }
@@ -537,10 +538,13 @@ async function signIn(t: TestContext, options: SteppedLoginOptions, timeoutMs = 
   const app = await steppedLoginApp(t, options)
   const { storage, projectId, personaId } = loopbackLoginProject(t, app.origin)
   const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'], timeoutMs })
-  const session = await manager.authenticatePersona(storage, projectId, personaId).then(
-    result => result.session?.value ?? '',
-    (error: unknown) => error,
-  )
+  const session = await manager
+    .authenticatePersona(storage, projectId, personaId)
+    .then(succeeded)
+    .then(
+      result => result.session?.value ?? '',
+      (error: unknown) => error,
+    )
   return { session, writes: app.writes }
 }
 

@@ -6,8 +6,7 @@
   "description": "P38 two-create witness R3-05 FP pin (unminted / flash witness). The shape of the confirming two-create witness (distinct fresh ids `7041` and `7042`, identical `/console/entries/new` nav chrome at the id slot, each page rendering only its own canary), but the second create's canary is absent from the host mint ledger (no owner `victim_seed` record: unminted) AND its only owner read is the second create's PRG landing, a flash slot that may echo one-shot session data. Either defect alone keeps the witness unproven, so the nav link at the id slot still refuses the bind: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

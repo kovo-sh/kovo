@@ -49,8 +49,12 @@ function boot(f, services, { answers = () => ok('200\n'), build, up, flags, egre
     services,
     networks: { default: { name: `${f.project}_default` } },
   }
+  const sleep = async ms => {
+    clock += ms
+  }
   const engine = {
     kovoProject: 'kovo',
+    sandbox: { sleep },
     compose: async args => {
       let rest = args.slice(args.lastIndexOf('-f') + 2)
       while (rest[0] === '--env-file') rest = rest.slice(2)
@@ -90,14 +94,12 @@ function boot(f, services, { answers = () => ok('200\n'), build, up, flags, egre
   const ctx = {
     cwd: f.repo,
     now: () => clock,
-    sleep: async ms => {
-      clock += ms
-    },
+    sleep,
     runner: async () => assert.fail('a plain folder never runs git'),
   }
   return lab.labBoot(ctx, {
     repo: f.repo,
-    labRoot: f.repo,
+    labSource: async () => ({ kind: 'host', path: f.repo }),
     composeFile: lab.LAB_COMPOSE_FILE,
     service: flags?.service ?? null,
     port: flags?.port ?? null,

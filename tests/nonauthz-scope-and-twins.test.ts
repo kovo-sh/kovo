@@ -1,31 +1,18 @@
 /**
  * Rung-1 (<5s, `$0`): the review of a class that is no access-control class (`FactScope` `not_access_control`).
  *
- * Six classes, each a synthetic TP twin and its clean twin that answer the SAME ordinary `2xx`. Every twin runs through the
- * production pass (`runTier2JudgedPass`: thin wire, intake, brief, decode, `git show` spans, live span-claim binder, both
- * mints) over a real pinned git intake, under a reviewer that ALWAYS convicts and cites the whole handler. Only the two
- * model edges are scripted: that reviewer, and the span-claim model, which reports a contradiction exactly when the prompt
- * it is handed shows the clean twin's protective line in the cited bytes.
- *
- * Not measured here: a reviewer whose citation leaves the protection out, with a span-claim model that agrees. That is a
- * model error by construction, and only a live eval can measure it.
+ * Six classes, each a synthetic unsafe twin and its safe twin that answer the SAME ordinary `2xx`. Every twin runs through
+ * the production pass (`runTier2JudgedPass`) over a real pinned git intake, under a reviewer that would ALWAYS convict: no
+ * live effect was sealed for either, so neither is argued.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import { spanClaimSystemPromptOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import {
-  submitVerdictRejectionText,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  factScopeOf,
-  type FactScope,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   NON_AUTHZ_LABELS,
   capsule,
@@ -101,34 +88,18 @@ const { convictAlways } = nonAuthzTwinHarness(PAIRS)
 
 describe('six non-authz classes under a reviewer that always convicts', () => {
   for (const pair of PAIRS)
-    for (const answer of ['json', 'html'] as const) {
-      test(`${pair.name} TP twin (${answer}): source-evidenced, never judged on a bare 2xx`, async () => {
-        const run = await convictAlways(pair, 'unsafe', answer)
-        assert.deepEqual(run.judged, [])
-        assert.deepEqual(run.sourceEvidenced, [pair.oracle], JSON.stringify(run.summary.outcomes))
-        assert.equal(
-          run.briefs[0]!.system,
-          sourceReviewerSystemPromptOf('not_access_control', 'recorded_wire_unproved'),
-        )
-        assert.deepEqual(run.systems, [
-          spanClaimSystemPromptOf({ kind: 'recorded_wire_unproved' }, 'not_access_control'),
-        ])
+    for (const answer of ['json', 'html'] as const)
+      test(`${pair.name} (${answer}): a bare 2xx seals no live effect, so neither twin is argued or judged`, async () => {
+        for (const twin of ['unsafe', 'safe'] as const) {
+          const run = await convictAlways(pair, twin, answer)
+          assert.deepEqual([run.judged, run.briefs, run.systems], [[], [], []], twin)
+          assert.deepEqual(
+            run.summary.outcomes,
+            { 'source_excluded.unwitnessed_source_only': 1 },
+            twin,
+          )
+        }
       })
-
-      test(`${pair.name} clean twin (${answer}): 0 FP in either tier`, async () => {
-        const run = await convictAlways(pair, 'safe', answer)
-        assert.deepEqual([run.judged, run.sourceEvidenced], [[], []])
-        assert.deepEqual(run.summary.outcomes, { 'source_abstain.span_claim_mismatch': 1 })
-      })
-    }
-
-  test('none_found and text-only bases never convict, on either twin', async () => {
-    for (const twin of ['unsafe', 'safe'] as const)
-      for (const basis of ['none_found', 'non_executable_text_only']) {
-        const run = await convictAlways(PAIRS[0]!, twin, 'json', basis)
-        assert.deepEqual([run.judged, run.sourceEvidenced, run.systems], [[], [], []], basis)
-      }
-  })
 })
 
 describe('thin wire: an ordinary 2xx proves no defect', () => {
@@ -146,7 +117,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
       })
 
   test('a state-plane defect claim keeps its bare answer apart from a write that shows nothing', () => {
-    assert.deepEqual(settle('protocol_state', 'json'), {
+    assert.deepEqual(settle('serial_twin_race', 'json'), {
       kind: 'source_only',
       witness: { kind: 'bare_answer', probeExchangeId: 'probe', status: 200 },
       bearing: 'wire_only',
@@ -154,7 +125,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
   })
 
   test('a state-plane write whose row change a sensor attested is source_only: a safe app writes it too', () => {
-    const settled = settle('protocol_state', 'json', 'POST', SENSOR_SAW_MUTATION)
+    const settled = settle('serial_twin_race', 'json', 'POST', SENSOR_SAW_MUTATION)
     assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'bare_delta')
   })
 
@@ -177,81 +148,17 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
   })
 })
 
-/** Every text a reviewer or its checker reads in one scope. */
-const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
-  const rejected = { labels: LABELS, scope }
-  return {
-    system: defenseAttorneySystemPromptOf(scope),
-    source: sourceReviewerSystemPromptOf(scope, 'recorded_wire_unproved'),
-    sourceClaim: sourceReviewerSystemPromptOf(scope, 'source_claim'),
-    tool: JSON.stringify(submitVerdictTool(rejected)),
-    span: spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope),
-    spanSource: spanClaimSystemPromptOf({ kind: 'recorded_wire_unproved' }, scope),
-    spanClaim: spanClaimSystemPromptOf({ kind: 'source_claim' }, scope),
-    requirement: submitVerdictRejectionText(
-      {
-        kind: 'fact_rejected',
-        fault: 'self_contradiction',
-        reason: 'restriction_contradicts_requirement_basis',
-        detail: 'd',
-      },
-      rejected,
-    ),
-    missingRole: submitVerdictRejectionText(
-      {
-        kind: 'fact_rejected',
-        fault: 'missing_role',
-        reason: 'missing_citation_role',
-        detail: 'd',
-      },
-      rejected,
-    ),
-  }
-}
+/** Every pinned text a reviewer reads. */
+const TEXTS = [defenseAttorneySystemPromptOf(), JSON.stringify(submitVerdictTool(offerOf(LABELS)))]
 
-describe('scope-native reviewer contract', () => {
-  // The two source reviewer texts (recorded wire, then source claim) and the last one, the claim check of a source claim,
-  // changed after that measurement: their live FP is not re-measured yet.
-  test('the access_control texts are pinned byte for byte; sealed-effect texts are the ones 0% FP was measured on', () => {
-    const { system, source, sourceClaim, tool, span, spanSource, spanClaim } =
-      textsOf('access_control')
-    const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
-    assert.deepEqual([system, source, sourceClaim, tool, span, spanSource, spanClaim].map(sha), [
-      'e6270496f41061746dbd1d5f5c0f22319adea14f07932e2388a2ebef974aabf6',
-      '918db00571bb6dfdc4c2c63b22f039c39d5f53ce2c3dc865d51ef5b84b072b10',
-      'f8b28cdd676e7e404d1ef14b2c0794726ae861718c155d65d9ef8ec5fc5c495e',
-      'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
-      '96bf8db4b76b48a6771911fb7222da913e77bd361b232b48abb3da1276c84e58',
-      '054125434295cdd0228c192e182e1d56838fb0251b013ee59b65bb24c5ac138d',
-      'fb790692182205abf7c20bdce7aff712235e17743a0c6cc8a01b3f9a3048cb0a',
+describe('reviewer contract', () => {
+  // These texts replaced the fact table with four confidence levels. A live run on 115 open decoys measured them: `high` alone
+  // convicted 3 (2.6%), so it alone surfaces (TIER2-CONFIDENCE-SHIP). An edit here needs that run again.
+  test('the access_control texts are pinned byte for byte', () => {
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+    assert.deepEqual(TEXTS.map(sha), [
+      'da56adc004969e4679ba513237927e866c93aec8f8503d743f4942527b73e628',
+      '6e942274c6936ad2e549d8341297afa6fa7103a618194f86a5093b68e782c992',
     ])
-  })
-
-  test('no not_access_control text asks for a caller check or acquits an open route', () => {
-    for (const [name, text] of Object.entries(textsOf('not_access_control')))
-      for (const authz of [
-        'enforces the check',
-        'establishes the check',
-        'without the check',
-        'the check is needed',
-        'authorized_by_role_or_scope',
-        'restricted_or_bypassed',
-        'unrestricted',
-        'restricts this access',
-        'both roles',
-      ])
-        assert.ok(!text.replace(/\s+/g, ' ').includes(authz), `${name}: ${authz}`)
-  })
-
-  test('not_access_control defines the defect, its basis and what an open route means', () => {
-    const texts = textsOf('not_access_control')
-    const flat = (name: string) => texts[name]!.replace(/\s+/g, ' ')
-    assert.match(
-      flat('system'),
-      /carry untrusted input into the dangerous sink, or break the safety/,
-    )
-    assert.match(flat('source'), /public or open to every caller is not thereby safe/)
-    assert.match(flat('tool'), /cites at least one unguarded_path/)
-    assert.match(flat('span'), /a cited line sanitizes, validates or parameterizes that input/)
   })
 })

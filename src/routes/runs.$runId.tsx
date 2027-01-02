@@ -1,9 +1,9 @@
-import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router'
+import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { runData } from '../actions.ts'
 import { isViewId } from '../components/run/meta.ts'
 import type { ViewId } from '../components/run/meta.ts'
 import { parseSel } from '../components/run/nav.tsx'
-import { landingView, RunShell } from '../components/run/shell.tsx'
+import { RunShell } from '../components/run/shell.tsx'
 
 // `trace` is the previous name of the workflow view; old links still use it.
 type RunSearch = { view?: ViewId | 'trace'; sel?: string }
@@ -32,12 +32,8 @@ function RunPage() {
   const workerId = useRouterState({
     select: state => state.matches.find(match => match.routeId === '/runs/$runId/workers/$workerId')?.params.workerId,
   })
-  const isTimeline = useRouterState({
-    select: state => state.matches.some(match => match.routeId === '/runs/$runId/timeline'),
-  })
-  if (isTimeline) return <Outlet />
   // The worker sub-route maps to the Workflow view with that worker selected.
-  const view: ViewId = workerId ? 'workflow' : search.view === 'trace' ? 'workflow' : search.view ?? landingView(detail)
+  const view: ViewId = workerId ? 'workflow' : search.view === 'trace' ? 'workflow' : search.view ?? 'overview'
   const sel = workerId ? { kind: 'worker', id: workerId } : parseSel(search.sel)
   return <RunShell key={detail.run.id} detail={detail} view={view} sel={sel} />
 }

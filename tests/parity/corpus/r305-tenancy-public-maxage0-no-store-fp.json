@@ -5,8 +5,9 @@
   "description": "R3-05 rejecting bypass variant for FIX-C10V8-PRIOR-GRANTS-PUBLIC-MAXAGE0. Same shape as `r305-tenancy-public-maxage0-private-fp`, but the principal_b script entry declares `Cache-Control: public, max-age=0, no-store`. `public` plus a zero max-age is not enough: `no-store` bars every shared copy, so the server never declared the response identical for every requester. The chunk hop carrying its handle must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

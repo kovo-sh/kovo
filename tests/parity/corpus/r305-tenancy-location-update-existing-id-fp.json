@@ -5,10 +5,11 @@
   "description": "A server-rendered form create posts straight into its collection (`POST /boards/`, form fields carrying the victim canary) and answers `302 Location: /boards/99/?tab=overview`, the id segment sitting directly below the POST path; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary, and a cross-tenant `GET /boards/99/` returns the same HTML. Because the Location is a child of the POST's collection path, first-appearance custody only scans earlier URL targets, so the owner's earlier `GET /boards/` page carrying `<option value=\"99\">`, `width: 99%` and a `content-length: 99` header never vetoes on its own. But that same page also links `/boards/99/` in an `href`: the collection POST updated an existing object (get-or-update), not a server-minted victim object, so the narrowed URL-target custody (`idSeenBefore`) still vetoes the HTML PRG binding and the oracle rejects with `victim_object_binding_missing` (0 FP). The host origin plane (`127.0.0.1:<port>`) is blanked from every plane and never counts as a mention.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

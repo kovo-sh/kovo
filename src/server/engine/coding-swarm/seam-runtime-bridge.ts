@@ -24,7 +24,7 @@
  *                           `workspaces` runs each swarm worker over those leases and, once it needs private state, in ONE
  *                           dedicated container with its scratch at `/kovo-scratch` (`seam-workspace.ts`).
  *   - `repo`             -> jailed `readSlice` / `listFiles` (`seam-repo-port.ts`).
- *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
+ *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
  *                           SAME walker + writer).
  *   - `surfaceLedger`    -> the run's ONE `RunSurfaceLedger`: the engine's `RunSurfaceAdapter` records operations and
@@ -52,15 +52,18 @@ import {
 } from '../../runtime/llm/token-telemetry.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
+import { mainPartMoney } from '../llm-spend-ledger.ts'
 import {
   COUNTERS_CHECKPOINT_EVENT,
   COUNTERS_CHECKPOINT_INTERVAL_MS,
   createCountersCheckpoint,
 } from './seam-counters-checkpoint.ts'
+import { ForkWaitStalls } from './fork-wait-stalls.ts'
 import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, PLANE_PERSONAS_FILE, publishPlanePersonas } from './seam-surface.ts'
+import type { SavedResults } from '../../observability/loop-end.ts'
 import { openLoopTimeline, type LoopTimeline } from '../../observability/loop-timeline.ts'
 import {
   openTurn0Timeline,
@@ -69,7 +72,14 @@ import {
 } from '../../observability/turn0-timeline.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import type { SeamBrokerRefusalCode } from './broker-refusal.ts'
-import { readSurfaceCheckpoint, writeSurfaceCheckpoint } from './seam-surface-checkpoint.ts'
+import {
+  readSurfaceCheckpoint,
+  untestedIn,
+  writeSurfaceCheckpoint,
+} from './seam-surface-checkpoint.ts'
+import { vaultAuthRedirectTargets } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
+import { seedAuthCustodyRoutes } from './mounted-source-spelling.ts'
 import { recordProveVerdict } from './seam-surface-adapter.ts'
 import {
   assertNever,
@@ -77,11 +87,16 @@ import {
   resolveCodingSwarmSeamContract,
   resolveRunWorkspacePort,
   seamContractCounters,
-  targetModeRepoRoot,
   type RunTimeHorizon,
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
-import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
+import { createFindingPlaceReader } from './finding-place.ts'
+import {
+  createSeamKernelPort,
+  type KernelBindings,
+  type RelabelVerdict,
+  type SeamKernelPort,
+} from './seam-kernel-port.ts'
 import { createConfirmedDuplicateTracker } from './seam-confirmed-duplicates.ts'
 import { createConfirmedEscalation } from './seam-confirmed-escalation.ts'
 import {
@@ -99,21 +114,20 @@ import {
 
 export type { SeamBrokerRefusalCode }
 
-export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
+export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts, KernelBindings {
   readonly runId: string
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SeamSwarmPersona[]
   /** Every agent hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
   readonly hopTap: RouteHopTap
+  readonly recordProofAttempt: MinimalSwarmRuntime['recordProofAttempt']
   readonly transcript: RuntimeTranscriptPort
   /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
   readonly llm: SwarmLlmPort | null
   readonly kernel: SeamKernelPort
-  readonly repo:
-    | (NonNullable<KovoScanRuntime['repo']> & {
-        listFiles(prefix?: string): Promise<readonly string[]>
-      })
-    | null
+  readonly repo: NonNullable<KovoScanRuntime['repo']> & {
+    listFiles(prefix?: string): Promise<readonly string[]>
+  }
   /** One workspace per swarm worker (`host_only` iff the `RunWorkspacePort` is `unavailable`). */
   readonly workspaces: MinimalSwarmRuntime['workspaces']
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
@@ -353,12 +367,14 @@ function openSurfaceLedger({ seam, bump }: SeamBridgeState): RunSurfaceLedger {
 }
 
 /** Close-time hand-off: the ledger onto the run's durable store, BEFORE `closeRunSession` reads it. */
-function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): void {
+function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): SavedResults {
   const { frontierStore } = st.seam
-  if (frontierStore.kind === 'unbound') return
+  if (frontierStore.kind === 'unbound') return { kind: 'unbound' }
   try {
-    writeSurfaceCheckpoint(frontierStore.options, ledger.snapshot())
+    const surface = ledger.snapshot()
+    writeSurfaceCheckpoint(frontierStore.options, surface)
     st.bump('surface.checkpoint_saved')
+    return { kind: 'saved', untestedCount: untestedIn(surface).length }
   } catch (err) {
     // Surfaced, never silent: the report then summarizes the run without this session's ledger.
     st.bump('surface.checkpoint_failed')
@@ -368,7 +384,19 @@ function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): v
       `Surface ledger could not be persisted: ${seamFailureMessage(err)}`,
       { errorName: err instanceof Error ? err.name : typeof err },
     )
+    return { kind: 'failed', error: err }
   }
+}
+
+/** The bridge state as the kernel port reads it: a bound fork universe credits its checkout waits to `waits`. */
+function withForkWaits(st: SeamBridgeState, waits: ForkWaitStalls): SeamBridgeState {
+  const universe = st.seam.v9ForkUniverse
+  if (universe?.kind !== 'bound') return st // `?.`: an untyped (cast) seam may omit it
+  // Delegates to the live seam, so its getters (a moving deadline) stay live.
+  const seam: V9Option7ExecutionSeam = Object.create(st.seam, {
+    v9ForkUniverse: { value: waits.metered(universe), enumerable: true },
+  })
+  return { ...st, seam }
 }
 
 /** Build the production `KovoScanRuntime` (+ engine config) for one run over its live execution seam. */
@@ -379,12 +407,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   assertSeamCapabilities(seam, run.id)
   const allowedOrigins = resolveAllowedOrigins(seam, run.id)
   const contract = resolveCodingSwarmSeamContract(seam, allowedOrigins[0]!)
-  const config = resolveEngineConfig(
-    seam,
-    run.id,
-    contract.targetMode.liveBaseUrl,
-    contract.horizon,
-  )
+  const config = resolveEngineConfig(seam, run.id, contract.liveBaseUrl, contract.horizon)
   const counters = new Map<string, number>()
   const refusals = new Map<string, number>()
   const checkpoint = createCountersCheckpoint({
@@ -420,14 +443,22 @@ export function buildCodingSwarmRuntimeFromSeam(
   const surfaceLedger = openSurfaceLedger(st)
   const personaIds = new Set(personas.prove.map(p => p.id))
   const hopTap = createRouteHopTap(st.bump)
-  const { send, proveSend } = createSeamSend(
+  const { send, proveSend, servedIdParamsOf, newCredentialLinks } = createSeamSend(
     st,
     personaIds,
-    hop => hopTap.record(hop),
+    (hop, sent) => hopTap.record(hop, sent),
     seam.v9Transport!,
   )
+  // Read per write: a mount is often sighted only after the run's first requests.
+  const mountsOn = (origin: string) => signInMountsOf(surfaceLedger.observedMounts())(origin)
+  const unlink = hopTap.subscribe(() => {
+    for (const link of newCredentialLinks(mountsOn)) {
+      surfaceLedger.recordCredentialLink(link)
+      st.bump('surface.credential_links')
+    }
+  })
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
-  const repoRoot = targetModeRepoRoot(contract.targetMode)
+  const { repoRoot } = contract.repo
   const vault = createSeamVaultPort(st, allowedOrigins)
   const timeline = openTurn0Timeline(seam.storage, run.id, runScratchDir, seam.hostRuntime)
   const surface = createSeamSurface({
@@ -442,25 +473,37 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
     runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // project spec ops -> openapi-routes.jsonl
   })
+  const hostFacts = seamHostFactsOf(seam, contract.liveBaseUrl)
+  let planeDir: string | null = null
   const workspace = bindSeamWorkspace(
     st,
     resolveRunWorkspacePort(seam.swarmRuntime),
     async (sharedDir, signal) => {
+      planeDir = sharedDir
       // every run: the `kovo.personas` views (sanitized labels)
       timeline.workspace.trace({
         ...PLAIN_STEP,
         atom: { kind: 'persona_list_published' },
-        run: () => publishPlanePersonas(sharedDir, personas.prove),
+        run: () => publishPlanePersonas(sharedDir, personas.prove, hostFacts.exploreCustody),
         succeeded: () => ({
           kind: 'persona_list_published',
           files: timeline.files(sharedDir, [PLANE_PERSONAS_FILE]),
         }),
       })
-      await surface.seedSharedPlane(sharedDir, signal) // white-box: resolves once code-graph.md is on the plane
+      await surface.seedSharedPlane(sharedDir, signal) // resolves once code-graph.md is on the plane
     },
     timeline,
   )
   const factLog = seam.swarmRuntime!.factLog!
+  st.bump(
+    'surface.auth_custody_routes_seeded',
+    seedAuthCustodyRoutes(
+      surfaceLedger,
+      factLog.authCustody(),
+      vaultAuthRedirectTargets(seam.swarmRuntime?.personas ?? new Map()),
+      allowedOrigins,
+    ),
+  )
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
   const duplicates = createConfirmedDuplicateTracker(st.bump)
   // `--parent-receipt` preflight + raw post-confirm escalation facts on every confirmed proof (host reads only).
@@ -470,9 +513,11 @@ export function buildCodingSwarmRuntimeFromSeam(
     operations: () => surfaceLedger.snapshot().operations,
     runway: () => {
       const { deadlineMs } = config
+      const money = runtime.telemetry.mainPartMoney()
       return {
         spendUsd: runtime.telemetry.spendUsd(),
         budgetUsd: Number.isFinite(config.budgetUsd) ? config.budgetUsd : null,
+        leftUsd: money.kind === 'limited' ? money.leftUsd : null,
         elapsedSec: Math.round(runtime.telemetry.elapsedSec()),
         remainingSec:
           deadlineMs === undefined
@@ -482,6 +527,8 @@ export function buildCodingSwarmRuntimeFromSeam(
     },
     responseBodyOf: id => factLog.getExchange(id)?.rawResponseBody ?? null,
   })
+  const forkWaits = new ForkWaitStalls(st.bump)
+  let relabel: RelabelVerdict = verdict => verdict
   const runtime: SeamCodingSwarmRuntime = {
     hostRuntime: seam.hostRuntime,
     runId: run.id,
@@ -489,21 +536,39 @@ export function buildCodingSwarmRuntimeFromSeam(
     personas: personas.summaries,
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
+    forkWaits,
+    relabelVerdicts: by => void (relabel = by),
+    recordProofAttempt: end => seam.storage.recordProofAttempt(run.id, end),
     timeline,
     loopTimeline,
-    kernel: escalation.observeKernel(
-      duplicates.observeKernel(
-        createSeamKernelPort(
-          st,
-          proveSend,
-          allowedOrigins,
-          personas.prove,
-          (outcome, probeExchangeId) =>
-            recordProveVerdict(
-              { ledger: surfaceLedger, factLog, bump: st.bump },
-              outcome,
-              probeExchangeId,
-            ),
+    kernel: forkWaits.observeKernel(
+      escalation.observeKernel(
+        duplicates.observeKernel(
+          createSeamKernelPort(
+            withForkWaits(st, forkWaits),
+            proveSend,
+            allowedOrigins,
+            personas.prove,
+            (outcome, probeExchangeId) =>
+              recordProveVerdict(
+                { ledger: surfaceLedger, factLog, servedIdParamsOf, bump: st.bump },
+                outcome,
+                probeExchangeId,
+              ),
+            createFindingPlaceReader({
+              ledger: surfaceLedger,
+              repoRoot,
+              mountedRepos: seam.swarmRuntime?.mountedRepos ?? [],
+              planeDir: () => planeDir,
+              bump: st.bump,
+            }),
+            {
+              kind: 'bound',
+              held: () => seam.routes ?? [],
+            },
+            (request, formPairs) => surfaceLedger.identityOf(request, formPairs),
+            verdict => relabel(verdict),
+          ),
         ),
       ),
     ),
@@ -512,7 +577,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot),
     ...seamWorkspaceFields(workspace),
-    ...seamHostFactsOf(seam, contract.targetMode.liveBaseUrl),
+    ...hostFacts,
     runScratchDir,
     llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, st.bump) : null,
     transcript: transcript.port,
@@ -526,14 +591,19 @@ export function buildCodingSwarmRuntimeFromSeam(
         }
       },
       spendUsd: () => Math.max(seam.getMetrics().costUsd, seam.storage.run(run.id).spentUsd ?? 0),
+      mainPartMoney: () => {
+        const { budgetUsd = 0, spentUsd = 0, reservedUsd = 0 } = seam.storage.run(run.id)
+        return mainPartMoney(run.id, { budgetUsd, spentUsd, reservedUsd })
+      },
       elapsedSec: () => seam.getMetrics().elapsedMs / 1000,
     },
   }
   const snapshot = (): SeamBridgeSnapshot => {
     const visited = [...st.visited].sort()
     const breaker = seam.swarmRuntime?.hostBreaker ?? null
-    const { operations } = surfaceLedger.snapshot()
-    const unsent = operations.filter(o => o.answers.length === 0 && o.proofs.length === 0).length
+    const surface = surfaceLedger.snapshot()
+    const { operations } = surface
+    const unsent = untestedIn(surface).length
     const transcriptDurability = transcript.durability()
     return {
       turnsExecuted: transcript.turnsExecuted(),
@@ -552,25 +622,28 @@ export function buildCodingSwarmRuntimeFromSeam(
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
       // In-flight proofs settle (FindingSink confirm, verdict + ledger taps) BEFORE the final snapshot / report.
-      await runtime.kernel.drainProofs()
+      // A failed drain (a proof capsule broke a contract) fails the close, but never costs the teardown behind it.
+      const [drained] = await Promise.allSettled([runtime.kernel.drainProofs()])
       checkpoint.dispose() // the terminal event reports the final counters; no timer outlives the bridge
       // Transcript first: pending turns are committed before a slow container shutdown can hit the SIGTERM deadline.
       try {
         await transcript.close()
       } finally {
         // Durable run facts before any teardown join: a slow join (or a SIGTERM during it) never costs them.
-        saveSurfaceCheckpoint(st, surfaceLedger)
+        loopTimeline.end.results(() => saveSurfaceCheckpoint(st, surfaceLedger))
         flushLlmTelemetry(st)
         await surface.drainCodeGraph() // aborts, then joins: no code-graph build writes into a plane being cleaned
         await disposeSeamWorkspace(workspace)
       }
       const final = snapshot()
+      unlink()
       surfaceLedger.dispose()
       duplicates.dispose()
       escalation.dispose()
       counters.clear()
       st.refusals.clear()
       st.visited.clear()
+      if (drained.status === 'rejected') throw drained.reason
       return final
     })())
   return { runtime, config, snapshot, close }

@@ -28,9 +28,10 @@ export function shimReply(reply: ShimReply, attachScript: string): string {
   if ('attach' in reply)
     return `exec ${[process.execPath, attachScript, JSON.stringify(reply.attach)].map(shellQuote).join(' ')}`
   const { code, stdout, stderr } = reply
-  // A shell drops NUL bytes silently: such an answer has to fail instead.
-  if (`${stdout}${stderr}`.includes('\0')) throw new Error('container engine: NUL in a text answer')
-  return `printf %s ${shellQuote(stderr)} >&2; printf %s ${shellQuote(stdout)}; exit ${code}`
+  // A shell drops NUL bytes silently: as an escape in the format of `printf` they arrive.
+  const format = (text: string): string =>
+    shellQuote(text.replaceAll('\\', '\\\\').replaceAll('%', '%%').replaceAll('\0', '\\000'))
+  return `printf -- ${format(stderr)} >&2; printf -- ${format(stdout)}; exit ${code}`
 }
 
 /**

@@ -2,11 +2,11 @@
   "id": "r305-c60-79499b0bb3-browser-sink-nonce-unbound-fp",
   "side": "fp",
   "archetype": "c55-k5-browser-exec-runtime-origin-fp",
-  "description": "QA P1 c60-79499b0bb3 rejecting FP (stored browser_exec, unbound sink custody): the causal adapter confirmed a stored execution whose Playwright witness fired the sink custody nonce although the sealed probe write stored a different host mint and never carried that nonce (the only binding was executedMintId === round.mintId, compared by id). Sibling P2: the silent Playwright clean-twin navigation was never bound to the sealed clean-twin arm the nonce disposition cites. Rejecting clean twins: the probe write lacks the witnessed sink nonce (stored_write_lacks_sink_nonce); the silent twin navigation's document load is another sealed exchange (clean_twin_load_unbound); the probe navigation's document load is not the executing frame load (probe_frame_load_unbound). Confirming clean twin: the probe write stores the sink nonce itself and both navigations load their cited sealed arms. The top-level replay keeps the rejected one-shot shape of its r305-p2-2bpre3k template; sealedControlPins replay through adaptBrowserExec (tests/browser-exec-sink-nonce-write-binding.test.ts).",
+  "description": "QA P1 c60-79499b0bb3 rejecting FP (stored browser_exec, unbound sink custody): the causal adapter confirmed a stored execution whose Playwright witness fired the sink custody nonce although the sealed probe write stored a different host mint and never carried that nonce (the only binding was executedMintId === round.mintId, compared by id). Sibling P2: the silent Playwright clean-twin navigation was never bound to the sealed clean-twin arm the nonce disposition cites. Rejecting clean twins: the probe write lacks the witnessed sink nonce (stored_write_lacks_sink_nonce); the silent twin navigation's document load is another sealed exchange (clean_twin_load_unbound); the probe navigation's document load is not the executing frame load (probe_frame_load_unbound). Confirming clean twin: the probe write stores the sink nonce itself and both navigations load their cited sealed arms. The top-level replay keeps the rejected one-shot shape of its r305-p2-2bpre3k template; sealedControlPins replay through adaptBrowserNavigationExec, the three navigation load pins at the reflected parity gate (tests/browser-exec-sink-nonce-write-binding.test.ts).",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/browser-exec-parity.ts",
-      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+      "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts"
     ],
     "classes": ["browser_exec", "xss_stored"]
   },
@@ -73,12 +73,14 @@
     {
       "id": "tp-probe-write-carries-sink-nonce",
       "side": "tp",
+      "layer": "adapter",
       "route": "tp_bound",
       "expected": { "confirmed": true }
     },
     {
       "id": "fp-probe-write-lacks-sink-nonce",
       "side": "fp",
+      "layer": "adapter",
       "route": "fp_sink_nonce_unbound",
       "expected": {
         "confirmed": false,
@@ -88,6 +90,7 @@
     {
       "id": "fp-twin-navigation-loads-probe-frame",
       "side": "fp",
+      "layer": "parity_gate",
       "route": "fp_twin_load_is_frame",
       "expected": {
         "confirmed": false,
@@ -97,6 +100,7 @@
     {
       "id": "fp-twin-navigation-loads-unsealed",
       "side": "fp",
+      "layer": "parity_gate",
       "route": "fp_twin_load_unsealed",
       "expected": {
         "confirmed": false,
@@ -106,6 +110,7 @@
     {
       "id": "fp-probe-navigation-loads-twin",
       "side": "fp",
+      "layer": "parity_gate",
       "route": "fp_probe_load_is_twin",
       "expected": {
         "confirmed": false,

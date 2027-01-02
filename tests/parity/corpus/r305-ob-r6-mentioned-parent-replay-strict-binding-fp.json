@@ -5,7 +5,7 @@
   "description": "R3-05 review clean twin (the anonymous-replay binding stays on the strictly credited parent set). Same two-hop ledger as r305-ob-r6-mentioned-parent-veto-f65e1c945268-fp, but principal_a's direct read of the enclosing folder is refused, so every per-parent control holds. An extra anonymous replay of the same workspace clone, with a different free-text body that no longer quotes the folder id, is SERVED: the clone route is open to the anonymous class, so the derivation is not shown unauthorized and derived_copy rejects public_route_or_anon_canary_leak. If the embedded-mention parent joins the replay binding ids, the binding demands the probe's exact body, the served replay drops out of the veto pool and the round confirms. Synthetic fill.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

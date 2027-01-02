@@ -1,28 +1,23 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import * as CW from '../support/conserved-balance-window.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import type { ArmProvenance, HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import type { HostCredentialPlacement, WireCredentialProvenance } from '../../host-fact-log.ts'
 import type { ImpactClass, ImpactStep } from '../../oracle-invariants.ts'
-import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
-import { bodyProbeAdditions } from '../../proof-kernel/reflection.ts'
-import { differentialCookiePairs } from '../../proof-kernel/control-legitimacy.ts'
 import { normalizeExchangeOrigin } from '../support/origin-and-body-primitives.ts'
 import { citedOriginGap } from '../support/proof-receipt-origin-binding.ts'
 import type { OracleFailureCode } from '../../core/receipts/receipt-records.ts'
 import type { BinaryUploadCanariesCarried } from '../support/missing-authentication-binary-upload.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
-import { hostInstantOf, hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
-import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
+import { hostInstantOf } from '../support/host-order.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { readStepJson } from '../support/json-leaves.ts'
-import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import type {
   HostMintedExpressionChallenge,
   HostMintedTimingChallenge,
   HostMintedRedirectCanary,
+  HostMintedWebhookKey,
 } from '../../core/receipts/receipt-records.ts'
 import type { HostStampedBooleanPair } from '../support/boolean-parity-core.ts'
 import { HostMintedOracle } from '../support/host-mint-oracle.ts'
@@ -152,6 +147,8 @@ export interface ReceiptTranscriptEntry extends ReceiptTranscriptEntryCore {
   hostRedirectCanaryHost?: string | null
   /** R3-16: Optional full host-minted redirect canary stamp (enables restart re-verification). */
   hostRedirectCanary?: HostMintedRedirectCanary
+  /** Host-minted inline webhook key this exchange sent, stamped for this run, target and exchange. */
+  hostWebhookKey?: HostMintedWebhookKey
   /** R3-16: Provenance of `step.arm` ('host_assigned' vs 'worker_selected'). */
   armProvenance?: ArmProvenance
   /** Host attestation of the binary / ZIP upload bytes this exchange sent (absent: no binary body was sent). */
@@ -262,148 +259,8 @@ export function hostOf(value: string | null, base?: string | null): string | nul
   }
 }
 
-export function webhookAcknowledged(step: ImpactStep): boolean {
-  const visit = (value: unknown, depth: number): boolean => {
-    if (depth > 4 || !value || typeof value !== 'object') return false
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (
-        /^(?:ok|received|processed|accepted|success)$/i.test(key) &&
-        (child === true ||
-          (typeof child === 'string' && /^(?:true|processed|accepted|received)$/i.test(child)))
-      )
-        return true
-      if (visit(child, depth + 1)) return true
-    }
-    return false
-  }
-  return visit(step.json, 0)
-}
-
-/** An id-named key (`id`, `event_id`, `uuid`, ...). */
-const isIdKey = (key: string): boolean => /(?:^|_)(?:id|uuid)$/i.test(key)
-/** QA-B5CBADA71 n1: a delivery identifier distinctive enough to bind a readback (never empty / short / repetitive). */
-const isBindableDeliveryId = (v: string): boolean => v.length >= 8 && new Set(v).size >= 4
-/** `a` completed strictly before `b` was sent, by recorded host spans on BOTH steps (receipt position never orders). */
-function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
-  const [x, y] = [hostSpanOf(a.startedAt, a.endedAt), hostSpanOf(b.startedAt, b.endedAt)]
-  return (
-    typeof x === 'object' &&
-    typeof y === 'object' &&
-    strictlyBeforeByHostOrder({ span: x }, { span: y }, () => true)
-  )
-}
-
-/**
- * QA-B5CBADA71 n1: an identifier-bound readback stands in for a processing acknowledgement only when a 2xx GET on the
- * probe's recorded origin, sent after the probe completed (host spans on both steps; an untimed pair or a receipt
- * position never orders), serves ONE record whose id-named field EQUALS a bindable delivery identifier (>= 8 characters,
- * >= 4 distinct) AND that also carries another delivery string the readback request never sent (the server held the
- * delivery: an echo of the readback's own path / query never binds). An empty / short id, a substring hit inside an
- * unrelated body, a pre-probe or off-origin read never binds. c60-08da60764a: the bound id must also be ABSENT from a
- * pre-delivery baseline (the identical readback, completed before the probe was sent, 2xx with a readable body): a
- * pre-existing id (e.g. a foreign key the server already served) or a missing / unreadable baseline never binds.
- */
-export function webhookReadbackBound(
-  steps: readonly ImpactStep[],
-  probeIndex: number,
-  request: unknown,
-): boolean {
-  const probe = steps[probeIndex]
-  if (probe === undefined) return false
-  if (!request || typeof request !== 'object') return false
-  const [ids, values] = [new Set<string>(), new Set<string>()]
-  // S7-N19: the delivery's ids / strings over the registered kernel walk budget; an unseen remainder never binds.
-  const delivery = walkJsonBounded(
-    request,
-    leafVisitor(
-      v => {
-        if (typeof v === 'string' && v.trim().length >= 3) values.add(v)
-      },
-      {
-        onEntry: (key, child) => {
-          if (typeof child !== 'string' || !isIdKey(key)) return 'descend'
-          if (child.length > 128 || !isBindableDeliveryId(child)) return 'descend'
-          ids.add(child)
-          return 'skip'
-        },
-      },
-    ),
-  )
-  if (delivery.kind === 'budget_exhausted') return false
-  const pOrigin = normalizeExchangeOrigin(probe)
-  const sentOf = (step: ImpactStep): string | null => {
-    const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)
-    return body === null ? null : `${step.pathAndQuery ?? step.route ?? ''}\n${body}`
-  }
-  const boundIds = (step: ImpactStep, sent: string): string[] => {
-    const held = (v: unknown) => typeof v === 'string' && values.has(v) && !sent.includes(v)
-    const hits: string[] = []
-    const reading = readStepJson(step) // c60-6de1f3a4fb: only the one sealed reading binds
-    if (reading.kind !== 'parsed') return hits
-    walkJsonBounded(
-      reading.value,
-      leafVisitor(() => undefined, {
-        onObjectEnd: o => {
-          const kv = Object.entries(o)
-          if (kv.some(([k, v]) => !isIdKey(k) && held(v)))
-            for (const [k, v] of kv)
-              if (isIdKey(k) && typeof v === 'string' && ids.has(v)) hits.push(v)
-        },
-      }),
-    )
-    return hits
-  }
-  const sameOriginGet = (step: ImpactStep, i: number): boolean =>
-    i !== probeIndex &&
-    (step.method ?? '').toUpperCase() === 'GET' &&
-    is2xxStatus(step.status) &&
-    normalizeExchangeOrigin(step) === pOrigin
-  /**
-   * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
-   * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
-   * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
-   * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
-   * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
-   * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
-   */
-  const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
-    const needles = [id, JSON.stringify(id).slice(1, -1)]
-    const baselines = steps
-      .map(b => ({ b, reading: readStepJson(b) }))
-      .filter(
-        ({ b }, i) =>
-          sameOriginGet(b, i) &&
-          b !== readback &&
-          sentOf(b) === sent &&
-          (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
-          stepSpanBefore(b, probe),
-      )
-    // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
-    if (baselines.some(({ reading }) => reading.kind === 'unread')) return false
-    const served = ({ b, reading }: (typeof baselines)[number]): boolean =>
-      [b.body, reading.kind === 'parsed' ? JSON.stringify(reading.value) : undefined].some(
-        t => typeof t === 'string' && needles.some(n => t.includes(n)),
-      )
-    return (
-      baselines.some(
-        ({ reading: r }) => r.kind === 'parsed' && typeof r.value === 'object' && r.value !== null,
-      ) && !baselines.some(served)
-    )
-  }
-  return (
-    pOrigin !== null &&
-    ids.size > 0 &&
-    steps.some((step, i) => {
-      const sent = sentOf(step)
-      return (
-        sameOriginGet(step, i) &&
-        stepSpanBefore(probe, step) &&
-        sent !== null &&
-        boundIds(step, sent).some(id => absentBefore(step, sent, id))
-      )
-    })
-  )
-}
+/** The inline-key webhook effect reading: the webhook causal adapter judges with the same implementation. */
+export { webhookReadbackBound } from '../causal/adapters/webhook-readback-bound.ts'
 
 export const NOSQL_RE = /^(?:nosqli|nosql_injection)$/i
 
@@ -636,9 +493,6 @@ export function hostRequestDebitOf(step: ImpactStep): number | null {
 
 export const { entryHostOrder, entryWindow } = CW
 
-export const AUTH_BYPASS_BOILERPLATE_KEY_RE =
-  /^(?:ok|status|success|message|msg|error|errors|detail|details|code|timestamp|time|date|version|health|healthy|alive|ping|pong|request_?id|trace_?id|correlation_?id|nonce)$/i
-const SEALED_OR_VAULT_MARKER_RE = /(?:\[redacted:(?:cap:)?|cap:hop_[A-Za-z0-9._-]+:|\[persona:)/i
 const ANON_HANDLE_RE = /^(?:anon|anonymous|guest|unauthenticated)$/i
 
 export function normalizedAuthHandle(handle: string | null | undefined): string | null {
@@ -652,114 +506,6 @@ export function queryPartOf(pathAndQuery: string | undefined): string {
   if (!pathAndQuery) return ''
   const idx = pathAndQuery.indexOf('?')
   return idx >= 0 ? pathAndQuery.slice(idx + 1).trim() : ''
-}
-
-function canonicalRequestHeaderMap(
-  headers: Record<string, string> | null | undefined,
-): Record<string, string> {
-  const out = Object.create(null) as Record<string, string>
-  if (!headers) return out
-  for (const [k, v] of Object.entries(headers)) {
-    const lower = k.trim().toLowerCase()
-    if (!lower || !isNonTransportRequestHeader(lower)) continue
-    out[lower] = String(v)
-  }
-  return out
-}
-
-/**
- * QA-61AB3307A n12 (+R3-05 review): group decoded query pairs by exact or trimmed case-folded key (keeping empty keys
- * and every value in wire order so neither an empty-named parameter nor a later empty duplicate hides a control value).
- */
-function groupQueryPairs(
-  pairs: readonly (readonly [string, string])[],
-  fold: boolean,
-): Map<string, string[]> {
-  const out = new Map<string, string[]>()
-  for (const [k, v] of pairs) {
-    const key = fold ? k.trim().toLowerCase() : k
-    out.set(key, [...(out.get(key) ?? []), v])
-  }
-  return out
-}
-
-/**
- * Strict probe additions over `ctl` (`C-4`, structural): `null` once the control carries a non-empty element the probe
- * changes or drops (a resource-ID swap such as `?id=bob` -> `?id=alice`, or a sabotaged control), else whether the probe
- * adds >= 1 non-empty named element. Key names are never consulted. QA-61AB3307A n12: every value of a key counts (wire
- * order); a changed key the probe repeats is ambiguous (servers disagree which copy they read).
- */
-function strictProbeAdditions(
-  ctl: ReadonlyMap<string, readonly string[]>,
-  prb: ReadonlyMap<string, readonly string[]>,
-): boolean | null {
-  let added = false
-  for (const key of new Set([...ctl.keys(), ...prb.keys()])) {
-    const [c, p] = [ctl.get(key) ?? [], prb.get(key) ?? []]
-    if (c.length === p.length && c.every((v, i) => v === p[i])) continue
-    if (c.some(v => v.trim().length > 0) || p.length > 1) return null
-    if (key.trim().length > 0 && (p[0] ?? '').trim().length > 0) added = true
-  }
-  return added
-}
-
-/**
- * QA-61AB3307A n12 (+R3-05 review): strict query-plane probe additions across BOTH `+` readings (`form` and `literal`)
- * and BOTH exact and trimmed case-folded keys through `decodeUrlencodedPlane`. Fails closed (`null`) on a fragment
- * (`#`), a `;` multi-parser delimiter, a doubled leading `?`, or an unreadable plane (never trimming raw values).
- */
-function strictQueryAdditions(
-  controlPathAndQuery: string | undefined,
-  probePathAndQuery: string | undefined,
-): boolean | null {
-  const rawQuery = (pq: string | undefined): string | null => {
-    if (!pq) return ''
-    if (pq.includes('#')) return null
-    const idx = pq.indexOf('?')
-    const q = idx >= 0 ? pq.slice(idx + 1) : ''
-    return q.includes(';') || q.startsWith('?') ? null : q
-  }
-  const ctlRaw = rawQuery(controlPathAndQuery)
-  const prbRaw = rawQuery(probePathAndQuery)
-  if (ctlRaw === null || prbRaw === null) return null
-  let added = true
-  for (const plus of ['form', 'literal'] as const) {
-    const ctlPlane = decodeUrlencodedPlane(ctlRaw, plus)
-    const prbPlane = decodeUrlencodedPlane(prbRaw, plus)
-    if (ctlPlane.kind !== 'pairs' || prbPlane.kind !== 'pairs') return null
-    for (const fold of [false, true] as const) {
-      const res = strictProbeAdditions(
-        groupQueryPairs(ctlPlane.pairs, fold),
-        groupQueryPairs(prbPlane.pairs, fold),
-      )
-      if (res === null) return null
-      added &&= res
-    }
-  }
-  return added
-}
-
-/**
- * `auth_bypass` request differential (`AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT`, no header-name or param-key wordlist):
- * the probe ADDS or MUTATES a non-empty non-cookie non-transport header (`canonicalRequestHeaderMap`; never merely
- * removes one sent on the control), or strictly adds query pairs / top-level body carriers (`bodyProbeAdditions`).
- */
-export function authBypassRequestDifferential(
-  control: ImpactStep,
-  probe: ImpactStep,
-): 'header' | 'query' | 'body' | null {
-  const query = strictQueryAdditions(control.pathAndQuery, probe.pathAndQuery)
-  const body = bodyProbeAdditions(control, probe)
-  if (query === null || body === null) return null
-  const controlHeaders = canonicalRequestHeaderMap(control.requestHeaders)
-  const probeHeaders = canonicalRequestHeaderMap(probe.requestHeaders)
-  const cookieDiff = differentialCookiePairs(controlHeaders.cookie, probeHeaders.cookie) // vetted by control legitimacy
-  for (const [key, raw] of Object.entries(probeHeaders)) {
-    const v = raw.trim()
-    if (key === 'cookie' ? cookieDiff.length > 0 : v && v !== (controlHeaders[key] ?? '').trim())
-      return 'header'
-  }
-  return query ? 'query' : body ? 'body' : null
 }
 
 /** One broker callback re-derived from a signature-verified receipt event (digest-only echoes). */

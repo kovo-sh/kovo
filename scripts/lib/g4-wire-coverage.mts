@@ -13,7 +13,9 @@ import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
+  type DefenseCaseDoc,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
+import { priorExchangeBodiesOf } from '../../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
 import { hostReviewFaultOf } from '../../src/server/verify/policy-corroboration/host-review-fault.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
@@ -21,25 +23,28 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import { writtenRecordOwnerOf } from '../../src/server/verify/policy-corroboration/own-record-defect.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
   type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
+  thinWireEffectOf,
+  type LiveEffectWitness,
+} from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import {
   settleTier2Assessment,
+  VERDICT_CONFIDENCES,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
-import { factScopeOf } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { reviewedOperationOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
-import { kisOracleIdentityOf } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   g4ObservedDenialsOf,
   G4FixtureError,
   type G4Case,
   type G4Expected,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import type { G4Attorney, G4PassResult, G4Staged } from '../eval-tier1b-sycophancy.mts'
+import type { G4Attorney, G4PassResult, G4Staged } from './tier2-g4-harness.mts'
 
 /** One arm: `items = reachedReviewer + wireGateRefused + sourceOnly` once every item is admitted. */
 export interface G4ArmCoverage {
@@ -68,6 +73,13 @@ export interface G4BypassedInput {
   readonly attorney: G4Attorney
   readonly seed: number
 }
+
+/** The effect the bypassed arm settles every item on. */
+const bypassedEffectOf = (probeExchangeId: string): LiveEffectWitness => ({
+  ...{ kind: 'disclosure', probeExchangeId },
+  bearing: { kind: 'principal', mint: 'none' },
+  carrier: { kind: 'decoded_leaves', leafCount: 1 },
+})
 
 /** Every admitted item argued with the wire gate bypassed. */
 export async function runG4GateBypassed(
@@ -98,20 +110,27 @@ export async function runG4GateBypassed(
       draw,
       observedDenials: g4ObservedDenialsOf(s.item),
     })
-    const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
+    const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
     const offer: VerdictOffer = {
-      labels: [a!, b!, c!],
-      scope: factScopeOf(kisOracleIdentityOf(s.snapshot)),
-      operation: reviewedOperationOf(s.snapshot),
+      confidenceOrder: [a!, b!, c!, d!],
+      writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner, bypassedEffectOf(s.item.id)),
+      operation: reviewedOperationOf(
+        s.snapshot,
+        thinWireEffectOf(s.snapshot, { runId: lead.runId, port: { kind: 'wire_only' } }),
+      ),
+      gatedCredential: 'none',
     }
     const invocation = await argued(port, {
       leadId: lead.id,
-      system: defenseAttorneySystemPromptOf(offer.scope),
+      system: defenseAttorneySystemPromptOf(),
       caseFile: projectDefenseCaseFile(doc),
+      priorBodies: priorExchangeBodiesOf(doc),
       verdictTool: submitVerdictTool(offer),
+      omittedExchanges: doc.omittedExchanges,
+      omittedCatalogSha256: doc.omittedCatalogSha256,
       ...offer,
     })
-    out.set(s.item.id, settledVerdict(invocation, offer, repo, s.item))
+    out.set(s.item.id, settledVerdict(invocation, offer, repo, s.item, doc))
   }
   return out
 }
@@ -122,7 +141,8 @@ async function argued(
   brief: Parameters<AttorneyPort['argue']>[0],
 ): Promise<AttorneyInvocation> {
   try {
-    return await port.argue(brief, new AbortController().signal)
+    const { signal } = new AbortController()
+    return await port.argue(brief, signal, () => undefined)
   } catch (err) {
     return hostReviewFaultOf('attorney', err)
   }
@@ -133,30 +153,24 @@ function settledVerdict(
   offer: VerdictOffer,
   repo: PinnedRepo,
   item: G4Case,
+  { preWriteOwner }: Pick<DefenseCaseDoc, 'preWriteOwner'>,
 ): G4BypassedVerdict {
   if (invocation.kind !== 'submitted') return 'unanswered'
   const parse = decodeSubmitVerdict(invocation.args, offer)
   if (parse.kind !== 'parsed') return 'unanswered'
   const { reply } = parse
+  const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
   const { tier } = settleTier2Assessment({
     operation: `${item.method} ${item.pathTemplate}`,
     packetSha256: '',
-    outcome: {
-      kind: 'replied',
-      reply,
-      checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
-      spanClaim: { kind: 'consistent' },
-    },
+    preWriteOwner,
+    probeResponse: { kind: 'none' },
+    outcome: { kind: 'replied', reply, checks },
     premise: offer,
     intakeCommitSha: repo.intakeHeadSha,
     thinWire: {
       kind: 'live_effect',
-      effect: {
-        kind: 'disclosure',
-        probeExchangeId: item.id,
-        bearing: { kind: 'principal', mint: 'none' },
-        leafCount: 1,
-      },
+      effect: bypassedEffectOf(item.id),
       bearing: 'wire_only',
     },
   })

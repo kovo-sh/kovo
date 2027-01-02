@@ -50,8 +50,9 @@ import {
   attestedPersonas,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
-type TargetMode = 'uncontained' | 'contained' | 'no_preamble' | 'in_band_too'
+type TargetMode = 'uncontained' | 'contained' | 'no_preamble' | 'in_band_too' | 'in_band_cut'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -110,7 +111,11 @@ before(async () => {
           signal: AbortSignal.timeout(2_000),
         })
         await hit.text()
-        res.end(JSON.stringify(mode === 'in_band_too' ? { imported: bytes } : { ok: true }))
+        res.end(
+          JSON.stringify(
+            mode === 'in_band_too' || mode === 'in_band_cut' ? { imported: bytes } : { ok: true },
+          ),
+        )
       })().catch((err: unknown) => {
         res.statusCode = 500
         res.end(String(err))
@@ -162,7 +167,10 @@ function loopbackSend(
       ...(req.body !== undefined ? { body: req.body } : {}),
       signal,
     })
-    const body = await res.text()
+    const sent = await res.text()
+    // `in_band_cut`: the file came back in-band, but the broker kept none of the reply body.
+    const bodyTruncated = mode === 'in_band_cut'
+    const body = bodyTruncated ? '' : sent
     const respHeaders = Object.fromEntries(res.headers.entries())
     const exchangeId = `${runId}:x${++seq}`
     const brokerReq = {
@@ -182,7 +190,7 @@ function loopbackSend(
         respHeaders,
         body,
         bodyPreview: body,
-        bodyTruncated: false,
+        bodyTruncated,
         durationMs: hostNow() - startedAt,
       } as never,
       { actorTenant: 't-a', startedAt, wireAuthCustody: custodyOf(persona) },
@@ -197,10 +205,10 @@ function loopbackSend(
 
 // The warm-up hop keeps the plant's host ms strictly before the control's send on a sub-ms loopback.
 const SCRIPT = `const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(webRoot)} })
-await kovo.http('alice', '/api/ping')
-const imp = source => kovo.http('alice', '/api/import', { method: 'POST', json: { source, notify: kovo.mint('oobCanary') } })
-kovo.bind({ control: await imp('notes.txt') })
-kovo.bind({ probe: await imp(s.path) })`
+await kovo.user('alice').fetch('/api/ping')
+const imp = source => kovo.user('alice').fetch('/api/import', { method: 'POST', json: { source, notify: kovo.mint('oobCanary') } })
+await kovo.control(() => imp('notes.txt'))
+await kovo.probe(() => imp(s.path))`
 
 async function proveSentinelEgress(
   id: string,
@@ -223,7 +231,8 @@ async function proveSentinelEgress(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, hostNow),
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
+    declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
@@ -277,6 +286,7 @@ describe('egress_exfil fs_sentinel_egress: host sentinel echo on the probe callb
       'egress_exfil_no_victim_echo',
     ],
     ['a target that also returns the file in-band', 'in_band_too', 'egress_exfil_secret_public'],
+    ['an in-band file whose reply the broker cut', 'in_band_cut', 'egress_exfil_reply_cut'],
   ] as const) {
     it(`${twin} never confirms (0 FP)`, async () => {
       const { outcome, counters } = await proveSentinelEgress(

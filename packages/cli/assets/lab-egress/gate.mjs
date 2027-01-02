@@ -29,20 +29,27 @@
 //
 // Every refusal of an outside host is recorded as one JSON line on stdout ({"kovoEgress":"blocked","phase":...,"host":...,"via":...}),
 // which `kovo lab boot` reads back. A loopback or same-lab address is no outside host, so refusing one records nothing.
+// In the running lab a second line names the container that asked, once Docker's own name server said whose address it is
+// ({"kovoEgress":"asked","host":...,"by":...}): a container that ended has no address any more, so nobody can tell later.
+// While images build, the gate also records every few seconds whether data still arrives
+// ({"kovoEgress":"traffic",...}), so a download that stopped can be told from a step that computes.
 // Ports the lab publishes are relayed by the gate too: a service only on internal
-// networks gets no port mapping, so the gate publishes the port and pipes each connection to the service.
+// networks gets no port mapping, so the gate publishes the port and pipes each connection to the service. A relay on the gate's
+// address on a lab network opens a port of a faked host to the lab's containers alone: a protocol whose first bytes name no host
+// (Postgres) cannot be led by its name, so all of that port goes to the one service.
 //
 // Zero dependencies; Kovo runs it as `node --input-type=module -e <this file>` from a pinned Node image with the config
 // in the KOVO_EGRESS_GATE environment variable (JSON). The file never contains a dollar sign: compose would read one
 // as a variable reference.
 import dgram from 'node:dgram'
-import { lookup } from 'node:dns/promises'
+import { lookup, reverse } from 'node:dns/promises'
 import http from 'node:http'
 import net from 'node:net'
 import { pipeline } from 'node:stream'
 
 /**
- * @typedef {{ listen: number, host: string, port: number }} GateRelay pipe TCP on `listen` to `host:port`
+ * @typedef {{ listen: number, address: string | null, host: string, port: number }} GateRelay pipe TCP on `listen` to
+ *   `host:port`; `address`: the one address of the gate it listens on, null for every one
  * @typedef {{ address: string, port: number }} GateDns a name server on `address` (UDP and TCP), answering allowed
  *   names with that same address
  * @typedef {{ port: number, upstreamPort: number }} GateForward listen on `port`, forward to the named host's
@@ -65,11 +72,27 @@ import { pipeline } from 'node:stream'
  *   `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded: Docker's
  *   resolver answers lab names where the lab file lets them be reached). All hold lowercase host names without a
  *   trailing dot
+ * @typedef {{ kovoEgress: 'traffic', phase: 'build', n: number, open: number, hosts: string[], openMs: number | null,
+ *   receivedMs: number | null }} GateTraffic what the outside sent so far: `n` counts these reports; `open` connections to
+ *   `hosts` (names only), the oldest for `openMs`; the last byte came `receivedMs` ago on any connection, a closed one
+ *   included (null: none ever came)
+ * @typedef {{ now: () => number, every: (ms: number, tick: () => void) => () => void }} GateClock `every` runs `tick` every
+ *   `ms` until the returned stop is called
  * @typedef {{ proxy: http.Server, relays: net.Server[], httpForward: http.Server | null, tlsForward: net.Server | null,
  *   dns: { udp: dgram.Socket, tcp: net.Server }[], close: () => Promise<void> }} Gate `dns`: per name server
  */
 
 export const GATE_CONFIG_ENV = 'KOVO_EGRESS_GATE'
+/** How often a build gate records its traffic. */
+const TRAFFIC_REPORT_MS = 10_000
+/** @type {GateClock} */
+const REAL_CLOCK = {
+  now: () => performance.now(),
+  every: (ms, tick) => {
+    const timer = setInterval(tick, ms)
+    return () => clearInterval(timer)
+  },
+}
 /** Request headers meant for the proxy itself, never forwarded. */
 const PROXY_ONLY_HEADERS = ['proxy-connection', 'proxy-authorization']
 
@@ -131,6 +154,12 @@ export async function publicAddress(host, closed) {
     family === 6 ? PUBLIC_V6.check(address, 'ipv6') && !NOT_PUBLIC.check(address, 'ipv6') : !NOT_PUBLIC.check(address, 'ipv4')
   return found.length > 0 && found.every(a => isPublic(a) && !closed.includes(a.address)) ? found[0].address : null
 }
+
+/**
+ * The names Docker's name server has for an address on one of the gate's networks (`<container>.<network>`), none when it has none.
+ * @param {string} address @returns {Promise<string[]>}
+ */
+const containerNames = address => reverse(address).catch(() => [])
 
 const DNS_TYPE_A = 1
 const DNS_TYPE_PTR = 12
@@ -296,23 +325,60 @@ function connectTarget(target) {
 
 /**
  * Start the proxy on `config.port`, the name servers, the TLS and HTTP forwarders and every relay, all on the gate
- * container's interfaces (each name server only on its own address).
+ * container's interfaces (each name server, and each relay that names one, only on its own address).
  * @param {GateConfig} config @param {(line: string) => void} log
  * @param {(host: string, closed: string[]) => Promise<string | null>} [resolvePublic] {@link publicAddress}; tests name
  *   loopback upstreams
+ * @param {GateClock} [clock]
+ * @param {(address: string) => Promise<string[]>} [namesOf] {@link containerNames}
  * @returns {Promise<Gate>}
  */
-export async function startGate(config, log, resolvePublic = publicAddress) {
+export async function startGate(config, log, resolvePublic = publicAddress, clock = REAL_CLOCK, namesOf = containerNames) {
   const { beyond } = config
   const learning = beyond.kind === 'learn'
   if (learning && config.phase !== 'build') throw new Error('only an image build may learn hosts')
-  /** @param {string} host @param {GateEntrance} via */
-  const blocked = (host, via) => {
-    if (!insideLab(config, host)) log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
+  /** @param {string} host @param {GateEntrance} via @param {string | undefined} client the address that asked */
+  const blocked = (host, via, client) => {
+    if (insideLab(config, host)) return
+    log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
+    const address = String(client).replace('::ffff:', '')
+    if (config.phase !== 'runtime' || !net.isIPv4(address) || address.startsWith('127.')) return
+    namesOf(address).then(([by]) => {
+      if (by !== undefined) log(JSON.stringify({ kovoEgress: 'asked', host, by }))
+    })
   }
   /** A connection the gate made, which only a learning build records. @param {string} host @param {GateEntrance} via */
   const reached = (host, via) => {
     if (learning) log(JSON.stringify({ kovoEgress: 'reached', phase: config.phase, host, via }))
+  }
+  /** @type {Set<{ host: string, since: number }>} the connections out, those not established yet included */
+  const connections = new Set()
+  /** @type {number | null} */
+  let receivedAt = null
+  const received = () => {
+    receivedAt = clock.now()
+  }
+  /** Count a connection to `host` as open until the returned function is called. @param {string} host */
+  const connecting = host => {
+    const connection = { host, since: clock.now() }
+    connections.add(connection)
+    return () => connections.delete(connection)
+  }
+  let reports = 0
+  const reportTraffic = () => {
+    const now = clock.now()
+    const open = [...connections]
+    /** @type {GateTraffic} */
+    const traffic = {
+      kovoEgress: 'traffic',
+      phase: 'build',
+      n: ++reports,
+      open: open.length,
+      hosts: [...new Set(open.map(c => c.host))].sort(),
+      openMs: open.length === 0 ? null : Math.round(now - Math.min(...open.map(c => c.since))),
+      receivedMs: receivedAt === null ? null : Math.round(now - receivedAt),
+    }
+    log(JSON.stringify(traffic))
   }
   const why = learning
     ? 'is not a public host, or is a vendor host the lab fakes'
@@ -360,19 +426,19 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
    * the public address of a host this learning build may reach, or of one a redirect opened for exactly this request,
    * which uses that grant up.
    * @param {string} host @param {number} port @param {string | null} path null for a TLS connection
-   * @param {GateEntrance} via
+   * @param {GateEntrance} via @param {string | undefined} client the address that asked
    */
-  const dialAddress = async (host, port, path, via) => {
+  const dialAddress = async (host, port, path, via, client) => {
     if (gateAllows(config, host)) return host
     if (learning) {
       const learned = await learnAddress(host)
-      if (learned === null) blocked(host, via)
+      if (learned === null) blocked(host, via, client)
       return learned
     }
     const at = grants.findIndex(g => g.host === host && g.port === port && g.path === path)
     const grant = at === -1 ? null : grants.splice(at, 1)[0]
     const address = grant === null ? null : await resolvePublic(host, [])
-    if (grant === null || address === null) blocked(host, via)
+    if (grant === null || address === null) blocked(host, via, client)
     else log(JSON.stringify({ kovoEgress: 'redirected', phase: config.phase, from: grant.from, host, via }))
     return address
   }
@@ -390,10 +456,12 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
     }
     let address
     try {
-      address = await dialAddress(host, port, target.pathname + target.search, via)
+      address = await dialAddress(host, port, target.pathname + target.search, via, req.socket.remoteAddress)
     } catch (error) {
       return unreachable(error)
     }
+    // The client left during the lookup, and its answer's `close` with it: nothing would end what is counted from here on.
+    if (res.destroyed) return
     if (address === null) {
       res.writeHead(403, { 'content-type': 'text/plain' })
       res.end(refusal(host))
@@ -401,9 +469,13 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
     }
     const headers = { ...req.headers }
     for (const name of PROXY_ONLY_HEADERS) delete headers[name]
+    // Open until the client has its answer or left: the socket itself may be kept for a next request.
+    res.on('close', connecting(host))
     const upstream = http.request({ host: address, port, method: req.method, path: target.pathname + target.search, headers })
     upstream.on('response', answer => {
       reached(host, via)
+      received()
+      answer.on('data', received)
       openRedirect(target, answer)
       res.writeHead(answer.statusCode ?? 502, answer.headers)
       // An answer cut off half way has to cut the client off too: pipe() would leave it waiting for the rest forever.
@@ -441,9 +513,12 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
       if (socket.writable) socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n')
       socket.destroy()
     }
+    // An HTTP server keeps a socket whose client ended its side. Before the tunnel stands, one that sent nothing for it is gone.
+    const left = () => socket.destroy()
+    if (head.length === 0) socket.on('end', left)
     let address
     try {
-      address = fake === null ? await dialAddress(target.host, target.port, null, 'proxy') : fake.host
+      address = fake === null ? await dialAddress(target.host, target.port, null, 'proxy', req.socket.remoteAddress) : fake.host
     } catch {
       return badGateway()
     }
@@ -453,7 +528,10 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
     }
     if (socket.destroyed) return
     const upstream = net.connect(fake === null ? target.port : fake.port, address)
+    upstream.on('close', connecting(target.host))
     upstream.on('connect', () => {
+      socket.off('end', left)
+      upstream.on('data', received)
       if (fake === null) reached(target.host, 'proxy')
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       if (head.length > 0) upstream.write(head)
@@ -499,14 +577,16 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
             const fake = gateFake(config, hello.host)
             let address
             try {
-              address = fake === null ? await dialAddress(hello.host, upstreamPort, null, 'tls') : fake.host
+              address = fake === null ? await dialAddress(hello.host, upstreamPort, null, 'tls', client.remoteAddress) : fake.host
             } catch {
               address = null // no such host: nothing to connect to
             }
             if (address === null) return client.destroy()
             if (client.destroyed) return
             const upstream = net.connect(fake === null ? upstreamPort : fake.port, address)
+            upstream.on('close', connecting(hello.host))
             upstream.on('connect', () => {
+              upstream.on('data', received)
               if (fake === null) reached(hello.host, 'tls')
               upstream.write(seen)
               client.pipe(upstream).pipe(client)
@@ -524,10 +604,11 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
   const tcpDns = []
   let closing = false
   for (const server of config.dns) {
-    const reply = query => answerDns(config, server.address, query, opened, learnName, host => blocked(host, 'dns'))
+    const reply = (query, client) =>
+      answerDns(config, server.address, query, opened, learnName, host => blocked(host, 'dns', client))
     const socket = dgram.createSocket('udp4')
     socket.on('message', async (query, from) => {
-      const answer = await reply(query)
+      const answer = await reply(query, from.address)
       if (answer !== null && !closing) socket.send(answer, from.port, from.address)
     })
     udp.push(socket)
@@ -537,7 +618,7 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
         // One answer at a time, in the order the queries came.
         let answered = Promise.resolve()
         const answerNext = async query => {
-          const answer = await reply(query)
+          const answer = await reply(query, conn.remoteAddress)
           if (answer === null) conn.destroy()
           if (answer === null || !conn.writable) return
           const framed = Buffer.alloc(2 + answer.length)
@@ -563,6 +644,9 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
       const upstream = net.connect(relay.port, relay.host)
       client.on('error', () => upstream.destroy())
       upstream.on('error', () => client.destroy())
+      // Once one side is gone, pipe() stops reading the other: keep reading so its end closes the socket.
+      client.on('close', () => upstream.resume())
+      upstream.on('close', () => client.resume())
       client.pipe(upstream).pipe(client)
     }),
   )
@@ -583,8 +667,9 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
     await bind(udp[i], server.port, server.address)
     await listen(tcpDns[i], server.port, server.address)
   }
-  for (const [i, server] of relays.entries()) await listen(server, config.relays[i].listen, undefined)
+  for (const [i, server] of relays.entries()) await listen(server, config.relays[i].listen, config.relays[i].address ?? undefined)
   log(JSON.stringify({ kovoEgress: 'listening', phase: config.phase }))
+  const stopReports = config.phase === 'build' ? clock.every(TRAFFIC_REPORT_MS, reportTraffic) : () => {}
   const closeOne = server => new Promise(resolve => server.close(() => resolve(undefined)))
   const servers = [proxy, httpForward, tlsForward, ...tcpDns, ...relays].filter(s => s !== null)
   return {
@@ -595,6 +680,7 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
     dns: udp.map((socket, i) => ({ udp: socket, tcp: tcpDns[i] })),
     close: async () => {
       closing = true
+      stopReports()
       proxy.closeAllConnections()
       httpForward?.closeAllConnections()
       await Promise.all([...servers.map(closeOne), ...udp.map(closeOne)])

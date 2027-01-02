@@ -5,18 +5,23 @@
  * (`recordHostOrder`); settlement must not confirm a replay the host sent before the revocation completed.
  * Clean twin: the same six arms dispatched strictly sequentially still confirm.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   newRoundOrderClock,
   recordHostOrder,
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
+import { GUEST_ATOMS_STRIPPED_COUNTER } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { recordedFacts, withPromotedGuestCookies } from './helpers/real-prove-host-b.ts'
+import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PRIVATE_BODY =
@@ -38,8 +43,9 @@ interface Arm {
 }
 
 const custodyOf = brokerWireCustody('run-temporal-revocation-straddle')
-function round(arms: readonly Arm[]) {
-  const facts = new Map<string, unknown>()
+function round(arms: readonly Arm[], guestFirst = false) {
+  const counters: string[] = []
+  const facts: HostExchangeFactInput[] = []
   const exchanges = arms.map((a, i) => {
     const seq = i + 1
     const exchangeId = `tr-straddle-ex-${seq}`
@@ -50,7 +56,7 @@ function round(arms: readonly Arm[]) {
       ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
     }
     const responseHeaders = { 'content-type': 'application/json' }
-    facts.set(exchangeId, {
+    facts.push({
       // The broker's wire custody of the hop as live `recordV9Exchange` persists it.
       wireAuthCustody: custodyOf({
         persona: anon ? null : 'alice',
@@ -64,6 +70,7 @@ function round(arms: readonly Arm[]) {
       origin: ORIGIN,
       pathAndQuery: a.path,
       status: a.status,
+      actor: anon ? null : 'alice',
       requestHeaders: headers,
       rawRequestBody: requestBody,
       responseHeaders,
@@ -95,38 +102,24 @@ function round(arms: readonly Arm[]) {
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-temporal-revocation-straddle',
     targetOrigin: ORIGIN,
     kernel,
-    evidence: {
-      kind: 'recorded',
-      factLog: { getExchange: (id: string) => facts.get(id) },
-      recordedIds: new Set(facts.keys()),
-    },
-    personaMap: new Map([
-      [
-        'alice',
-        {
-          id: 'alice',
-          authenticated: true,
-          tenant: 't1',
-          role: 'member',
-          credentialFingerprint: 'fp-alice',
-        },
-      ],
-    ]),
-    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+    evidence: recordedFacts(guestFirst ? facts.map(withPromotedGuestCookies) : facts),
+    onCounter: name => void counters.push(name),
+    personas: [{ ...testProvePersona('alice', 't1'), credentialFingerprint: 'fp-alice' }],
+  })
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   arms.forEach((a, i) => recordHostOrder(state, exchanges[i]!.exchangeId, a.sent, a.done))
-  return { core, state }
+  return { core, state, counters }
 }
 
 /** Six role arms in completion (seq) order; `replay` supplies the replay's host send / completion stamps. */
@@ -199,6 +192,12 @@ describe('temporal_revocation replay must be sent after the revocation completed
     const { core, state } = round(arms({ sent: 13, done: 14 }))
     const r = settleTemporalSameSurface(core, state, INPUT)
     assert.equal(r.confirmed, true, r.hint ?? '')
+  })
+
+  test('a session cookie a guest held first is no guest credential at settlement', () => {
+    const { core, state, counters } = round(arms({ sent: 13, done: 14 }), true)
+    assert.equal(settleTemporalSameSurface(core, state, INPUT).confirmed, true)
+    assert.ok(counters.includes(GUEST_ATOMS_STRIPPED_COUNTER), counters.join('\n'))
   })
 
   test('replay sent concurrently with the logout (before it completed) and landing last -> not confirmed', () => {

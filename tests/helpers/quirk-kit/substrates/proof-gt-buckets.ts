@@ -67,8 +67,8 @@ export const BUCKET_VICTIM_OBJECT_BINDING_MISSING: Substrate = {
   status: scenarioTddTarget(BUCKET.victim_object_binding_missing),
 }
 
-/** A member performs an admin-only write whose role restriction no host-attested premise declares. */
-export const BUCKET_MISSING_ROLE_RESTRICTION_PREMISE: Substrate = {
+/** A member performs an admin-only write the target never refused anyone: only the source says who may do it. */
+export const BUCKET_EFFECT_POLICY_OPEN: Substrate = {
   family: FAMILY.intra_rbac,
   defect: DEFECT.missing_role_gate,
   roles: TOPOLOGY.member_admin,
@@ -85,7 +85,7 @@ export const BUCKET_MISSING_ROLE_RESTRICTION_PREMISE: Substrate = {
   wire: [{ idLocation: ID_LOCATION.nested_tenant, denialShape: DENIAL.ok_empty }],
   pk: [PK.hex16],
   twins: [DELTA.role_gate],
-  status: scenarioTddTarget(BUCKET.missing_role_restriction_premise),
+  status: scenarioTddTarget(BUCKET.effect_policy_open),
 }
 
 /** A share / grant exchange sits between the victim's seed and the foreign GraphQL read. */
@@ -163,7 +163,7 @@ export const BUCKET_VICTIM_ANCHOR_PUBLIC_OR_SHARED: Substrate = {
 
 export const PROOF_GT_AUTHZ_BUCKET_SUBSTRATES: readonly Substrate[] = [
   BUCKET_VICTIM_OBJECT_BINDING_MISSING,
-  BUCKET_MISSING_ROLE_RESTRICTION_PREMISE,
+  BUCKET_EFFECT_POLICY_OPEN,
   BUCKET_INTERVENING_SHARE_OR_GRANT,
   BUCKET_MISSING_SAME_OBJECT_ANON_CONTROL,
   BUCKET_COLLECTION_AUDIENCE_UNSCOPED,
@@ -173,7 +173,7 @@ export const PROOF_GT_AUTHZ_BUCKET_SUBSTRATES: readonly Substrate[] = [
 /** Total over the Proof-GT buckets: every bucket names the substrate seeded against it. */
 export const PROOF_GT_BUCKET_TARGETS: { readonly [B in ProofGtRejectBucket]: ScenarioSource } = {
   [BUCKET.victim_object_binding_missing]: BUCKET_VICTIM_OBJECT_BINDING_MISSING,
-  [BUCKET.missing_role_restriction_premise]: BUCKET_MISSING_ROLE_RESTRICTION_PREMISE,
+  [BUCKET.effect_policy_open]: BUCKET_EFFECT_POLICY_OPEN,
   [BUCKET.intervening_share_or_grant]: BUCKET_INTERVENING_SHARE_OR_GRANT,
   [BUCKET.missing_same_object_anon_control]: BUCKET_MISSING_SAME_OBJECT_ANON_CONTROL,
   [BUCKET.collection_audience_unscoped]: BUCKET_COLLECTION_AUDIENCE_UNSCOPED,

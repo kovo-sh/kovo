@@ -1,7 +1,7 @@
 /**
  * Per-cell Tier 1 / 2 / 3 counts of the flash gauntlet (`scripts/flash-gauntlet.mts`), read from the `tierCounts` a scan
- * writes to its `summary.json`. Tier 2 Live Verified and Tier 3 Source-Evidenced are advisory: they are shown next to
- * Tier 1 Proved and never change recall, the clean-twin FP count or the gate.
+ * writes to its `summary.json`. Tier 2 Live Verified gates like Tier 1 Proved (`gate.mts`); Tier 3 Source-Evidenced is
+ * advisory: it is shown next to them and never changes recall, the clean-twin FP count or the gate.
  */
 import { z } from 'zod'
 import type { CellTierCounts, GauntletCell } from './types.mts'

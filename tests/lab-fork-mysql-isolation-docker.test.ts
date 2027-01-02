@@ -17,6 +17,8 @@
  * is a named skip even when the daemon and images exist (never in merge gates). Every
  * setup container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE);
  * every resource carries the run label and `t.after` reaps whatever is left.
+ *
+ * @landing-docker-images mariadb:11.4 mysql:8.4.2
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -45,7 +47,12 @@ import {
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { labRunLabels } from './helpers/lab-run-labels.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -134,15 +141,18 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   t.after(async () => {
     const containers = await ids('container')
     if (containers.length > 0)
-      await raw(['container', 'rm', '--force', ...containers]).catch(() => '')
+      await raw(['container', 'rm', '--force', '--volumes', ...containers]).catch(() => '')
     const volumes = await ids('volume')
     if (volumes.length > 0) await raw(['volume', 'rm', '--force', ...volumes]).catch(() => '')
     const networks = await ids('network')
     if (networks.length > 0) await raw(['network', 'rm', ...networks]).catch(() => '')
   })
   const signal = AbortSignal.timeout(280_000)
-  const hardened = ['--user', DB_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
-  const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
+  const hardened = [
+    ...['--user', DB_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+    ...['--log-driver', 'json-file'],
+  ]
+  const labels = labRunLabels(runId)
   const liveNet = `kovo-lab-livenet-${runId}`
   await docker(
     ['network', 'create', '--driver', 'bridge', '--internal', ...labels, liveNet],
@@ -225,9 +235,10 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const exec = {
     run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+    listSqliteFiles: listDockerSqliteFiles,
     readSession: HERMETIC_READS,
   }
-  const io: ForkIo = { docker, exec, supervisor }
+  const io: ForkIo = hostForkIo({ docker, exec, supervisor })
   const adapter = flavor.engine === 'mysql' ? MYSQL_ADAPTER : MARIADB_ADAPTER
   const live: MysqlLiveConnection = {
     engine: flavor.engine,
@@ -238,14 +249,14 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   }
   const spec = await inspectClonedServerSpec(adapter, exec, {
     live,
-    networkName: liveNet,
+    networkNames: [liveNet],
     fronts: () => [],
     signal,
   })
   assert.equal(spec.flavor, flavor.engine)
   assert.equal(spec.user, DB_USER)
   assert.equal(spec.dataDirectory, '/var/lib/mysql')
-  assert.ok(spec.aliases.includes('db'))
+  assert.ok(spec.networks[0]?.aliases.includes('db'))
   assert.equal(spec.login.user, 'root', 'the attested root password runs every read and the dump')
   assert.equal(spec.accounts.kind, 'dumped_grants')
   // A primary sharing the live config file: admitted only while both sides are read-only.
@@ -275,19 +286,24 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const socketDir = { kind: 'bind' as const, source: cfgDir, target: '/run/mysqld', readOnly: true }
   assert.equal(await shared([socketDir]), true, 'a packaged socket dir is refused')
 
-  const s0 = await freezeServerS0(adapter, io, { runId, spec, identities: [live], signal })
+  const s0 = clonedOrThrow(
+    await freezeServerS0(adapter, io, { runId, spec, identities: [live], signal }),
+  )
   const ledger: ForkLedger = { runId, created: [] }
-  const iso = await startForkIsolation(
-    io,
-    {
-      runId,
-      servers: [s0],
-      peers: [],
-      resolver: { kind: 'engine_internal' },
-      readyTimeoutMs: 90_000,
-      signal,
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      io,
+      {
+        runId,
+        servers: [s0],
+        peers: [],
+        resolver: { kind: 'engine_internal' },
+        ...noSiblings(liveNet),
+        readyTimeoutMs: 90_000,
+        signal,
+      },
+      ledger,
+    ),
   )
   const clone = iso.clones[0]?.container ?? assert.fail('no clone')
   type Login = { readonly user: string; readonly password: string | null; readonly host?: string }
@@ -403,7 +419,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
         'SET PERSIST validate_password.policy = LOW',
       ].join('; '),
     )
-    const input = { live, networkName: liveNet, fronts: () => [], signal }
+    const input = { live, networkNames: [liveNet], fronts: () => [], signal }
     const withComponent = await inspectClonedServerSpec(adapter, exec, input)
     await assert.rejects(
       freezeServerS0(adapter, io, { runId, spec: withComponent, identities: [live], signal }),
@@ -412,7 +428,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   }
 
   // 5. Teardown leaves nothing the code under test created (the test's own probes leave the bridge first).
-  await docker(['rm', '--force', ...probes.values()], signal)
+  await docker(['rm', '--force', '--volumes', ...probes.values()], signal)
   await stopForkIsolation(io, ledger)
   assert.deepEqual(ledger.created, [])
   await dropServerS0(io, runId, s0)

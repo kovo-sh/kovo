@@ -11,10 +11,10 @@ import {
   replayDifferentialArm,
   replayRequestOf,
 } from '../src/server/verify/coding-prove/prove-control-replay.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -56,7 +56,7 @@ async function prove(origin: string, oracle: string, mode: string, script: strin
 
 const EXPR_ONLY = `
   const m = kovo.mint('mathChallenge');
-  await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr) });
+  await kovo.user('anonymous').fetch('/calc?v=' + encodeURIComponent(m.expr));
 `
 
 describe('compute_expr control replay', () => {
@@ -91,8 +91,8 @@ describe('compute_expr control replay', () => {
 
 const ARMS_ONLY = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+  await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+  await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `
 
 const rows = (filters: boolean) => (_path: string, raw: string) => {
@@ -168,10 +168,7 @@ describe('replay request builder and spine refusals', () => {
 
   const refusalOf = async (srcs: readonly [RecordedProveExchange, RecordedProveExchange]) => {
     const counters: string[] = []
-    const core = { onCounter: (name: string) => counters.push(name) } as Pick<
-      ProveHostCore,
-      'onCounter'
-    > as ProveHostCore
+    const core = testProveHostCore({ onCounter: name => counters.push(name) })
     const family = 'query_differential'
     const [t, f] = srcs
     const out = await replayDifferentialArm(core, {} as RoundState, {

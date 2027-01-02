@@ -117,7 +117,8 @@ const DISCLOSURE_SCRIPT = `
     await page.goto(xs.origin)
     await page.waitForURL(u => u.hash === '#done')
   }
-  await kovo.diff({ control: () => run(anon), probe: () => run(owner) })
+  await kovo.control(() => run(anon))
+  await kovo.probe(() => run(owner))
 `
 
 let chromiumGap: string | null = null
@@ -208,10 +209,12 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
         }),
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: bindLiveSeamCrossSiteOrigin(browser, grant, [origin], new Map()),
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         // A run without a lab: its sockets are judged on a target attested as never forkable.
         v9ForkUniverse: {
           kind: 'no_lab',
@@ -219,7 +222,11 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
           forkability: noLabForkPort().forkability,
         },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,
@@ -279,12 +286,12 @@ describe('a confirmed browser_cswsh frame disclosure persists through the Findin
 })
 
 describe('the websocket_endpoint target fails closed', () => {
-  const ORIGIN = 'https://app-a.example'
+  const ORIGIN = 'https://app-a.localhost'
   const ENDPOINT = {
     socketHandle: 'ctx-1:ws-1',
     origin: ORIGIN,
     path: '/live',
-    wsUrl: 'wss://app-a.example/live?feed=notes',
+    wsUrl: 'wss://app-a.localhost/live?feed=notes',
   }
   const round = (over: Record<string, unknown> = {}) => ({
     exchangeIds: [],
@@ -317,7 +324,7 @@ describe('the websocket_endpoint target fails closed', () => {
       'socketHandles missing': round({ socketHandles: undefined }),
       'endpoint null': round({ websocketEndpoint: null }),
       'foreign origin': endpoint({ origin: 'https://app-b.example' }),
-      'ws origin': endpoint({ origin: 'wss://app-a.example' }),
+      'ws origin': endpoint({ origin: 'wss://app-a.localhost' }),
       'non-canonical origin': endpoint({ origin: `${ORIGIN}/` }),
       'relative path': endpoint({ path: 'live' }),
       "another route's path": endpoint({ path: '/admin' }),

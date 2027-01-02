@@ -5,8 +5,7 @@
   "description": "Clean twin of r305-t1cplanted-credit-html-readback-tp with one changed fact: the owner-FK walk of the planted note reaches another tenant's anchor (owner_fk_foreign), so the row belongs under the prober's own organization and serving it to the prober is correct. The planted key must not bind as owner_a's exclusive object, although every wire fact equals the vulnerable twin's.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -12,18 +12,12 @@
  * Defensive QA verification only: in-memory fact log and fake transport, no network.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { describe, test, type TestContext } from 'node:test'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -49,6 +43,9 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const WIRE_FP = 'c3'.repeat(32)
@@ -267,7 +264,7 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
   }
 
   test('capture and hydrate round-trip the attested lineage; the verdict is unchanged', () => {
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     const snapshot = captureTenancyCanarySnapshot(input, verdict)
     const parsed = parseKernelInputSnapshot(JSON.stringify(snapshot))
     assert.ok(parsed, 'the captured capsule parses')
@@ -276,11 +273,11 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
     const prior = new Map(hydrated.priorRunGrants.map(g => [g.exchangeId, g]))
     assert.deepEqual(lineageOf(prior.get('attested')), LINEAGE)
     assert.equal(lineageOf(prior.get('anon_snapshot')), undefined)
-    assert.equal(evaluateTenancyCanary(hydrated).rejectedBy, verdict.rejectedBy)
+    assert.equal(judgeRecordedTenancy(hydrated).rejectedBy, verdict.rejectedBy)
   })
 
   test('a legacy snapshot with no lineage hydrates it as undefined (never bridged)', () => {
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     const snapshot = captureTenancyCanarySnapshot(input, verdict)
     const legacy = {
       ...snapshot,
@@ -298,20 +295,10 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
 })
 
 describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-Cookie cut', () => {
-  const sendThrough = async (engine: EngineHttpResponse) => {
+  const sendThrough = async (t: TestContext, engine: EngineHttpResponse) => {
     const transport = async (): Promise<EngineHttpResponse> => engine
-    const counters = new Map<string, number>()
-    const st: SeamBridgeState = {
-      runId: 'run-dj-rcp-fix2-seam',
-      seam: {
-        hostRuntime: liveHostRuntime,
-        v9Transport: transport,
-      } as unknown as V9Option7ExecutionSeam,
-      counters,
-      refusals: new Map(),
-      visited: new Set(),
-      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    }
+    const { seam, run } = realScanSeam(t, { origins: [ORIGIN] })
+    const st = createTestSeamBridgeState(run.id, { ...seam, v9Transport: transport })
     const { send } = createSeamSend(st, new Set(), () => {}, transport)
     return send('anonymous', {
       method: 'GET',
@@ -320,8 +307,8 @@ describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-C
     })
   }
 
-  test('an attested lineage and a cut Set-Cookie line survive unchanged', async () => {
-    const res = await sendThrough({
+  test('an attested lineage and a cut Set-Cookie line survive unchanged', async t => {
+    const res = await sendThrough(t, {
       status: 200,
       exchangeId: 'bx-fix2-1',
       headers: { 'content-type': 'application/json' },
@@ -335,8 +322,8 @@ describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-C
     assert.equal(res.responseSetCookieHeaderTruncated, true)
   })
 
-  test('absent stays absent (never synthesized)', async () => {
-    const res = await sendThrough({ status: 200, exchangeId: 'bx-fix2-2', bodyText: '' })
+  test('absent stays absent (never synthesized)', async t => {
+    const res = await sendThrough(t, { status: 200, exchangeId: 'bx-fix2-2', bodyText: '' })
     assert.equal(Object.hasOwn(res, 'jarLineage'), false)
     assert.equal(Object.hasOwn(res, 'responseSetCookieHeaderTruncated'), false)
   })

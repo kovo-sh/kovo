@@ -167,6 +167,7 @@ function warmFarmPersonaConfig(id: string, rec: Record<string, unknown>): InProc
     id,
     tenantId: optString(rec.tenantRef) ?? optString(rec.tenant) ?? `tenant-${id}`,
     role: privilege ?? optString(rec.role) ?? optString(rec.roleLabel) ?? 'member',
+    privilege,
     ...declaredTier(id, rec, privilege),
     authKind: kind,
     ...(headerName !== undefined && kind !== 'basic' ? { headerName } : {}),
@@ -302,7 +303,7 @@ export interface ArenaRunCellInput {
   /** Every framed persona credential value (cassette replay-wire leak detection). */
   readonly secrets: readonly NamedSecret[]
   readonly seedTemplates: readonly RuntimeWireTemplate[]
-  readonly repoDir: string | null
+  readonly repoDir: string
   /** The cell's Store data dir (holds `agent-sessions/`); removed after the cell unless persisted. */
   readonly cellDir: { readonly dir: string; readonly persisted: boolean }
   /** Live / record cells copy this data dir's enabled model profiles; `null` binds no live LLM. */
@@ -338,13 +339,13 @@ function scopedEnv(vars: Readonly<Record<string, string | undefined>>): () => vo
  */
 export function arenaCellHorizonMs(
   raceStop: Pick<ArenaRaceStop, 'cellTimeoutMs'>,
-  cell: { readonly budgetUsd: number; readonly repoDir: string | null },
+  cell: { readonly budgetUsd: number },
 ): number {
   const timeoutMs = raceStop.cellTimeoutMs()
   return resolveRunWallClockBudget({
     budgetUsd: cell.budgetUsd,
     approvedHosts: 1,
-    mountedRepos: cell.repoDir === null ? 0 : 1,
+    mountedRepos: 1,
     ...(timeoutMs === null ? {} : { explicitMs: timeoutMs }),
   }).ms
 }
@@ -470,7 +471,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
     teardown.push(['surface removal', () => removeSurfaceDir(surfaceDir)])
     const ctl = new AbortController()
-    const horizonMs = arenaCellHorizonMs(input.raceStop, { ...step, repoDir: input.repoDir })
+    const horizonMs = arenaCellHorizonMs(input.raceStop, step)
     cellHorizonSec = horizonMs / 1000
     const observe = (rt: CellRuntime): CellRuntime => {
       // `runCell` hands `observe` the seam bridge runtime only (`seamRuntimeOf` fails closed otherwise).
@@ -503,10 +504,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     runResult = await settleOrStrand(
       runCell({
         storage,
-        repo:
-          input.repoDir !== null
-            ? { kind: 'whitebox', repoDir: input.repoDir }
-            : { kind: 'blackbox' },
+        repo: { kind: 'whitebox', repoDir: input.repoDir },
         llm,
         services,
         engine,

@@ -48,6 +48,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'https://app.example.invalid'
@@ -98,7 +99,7 @@ test('Seam 1: auth_bypass & jwt_forgery ProofReceipts confirm valid bypasses and
     exchangeIds: ['ctl', 'prb'],
     claimedDelta: 'Forged unsigned JWT bypassed 401 authentication on /api/v1/admin/settings.',
   })
-  const jwtVerdict = verifyReceipt(jwtReceipt, jwtTranscript)
+  const jwtVerdict = verifyWithOwnerEvidence(jwtReceipt, jwtTranscript)
   assert.equal(jwtVerdict.confirmed, true, jwtVerdict.reason)
   assert.equal(jwtVerdict.rule, 'auth_bypass')
   assert.equal(jwtVerdict.evidence?.differentialKind, 'header')
@@ -124,7 +125,7 @@ test('Seam 1: auth_bypass & jwt_forgery ProofReceipts confirm valid bypasses and
       },
     ],
   }
-  const paramVerdict = verifyReceipt(
+  const paramVerdict = verifyWithOwnerEvidence(
     buildProofReceipt({
       vulnClass: 'auth_bypass',
       target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/admin/settings?bypass=1' },
@@ -137,7 +138,7 @@ test('Seam 1: auth_bypass & jwt_forgery ProofReceipts confirm valid bypasses and
   assert.equal(paramVerdict.evidence?.differentialKind, 'query')
 
   // 1c. Fail-closed NEGATIVE: normal Layer-1 authenticated vault persona crossing anon-401 is normal login, NOT auth bypass
-  const normalLoginVerdict = verifyReceipt(jwtReceipt, {
+  const normalLoginVerdict = verifyWithOwnerEvidence(jwtReceipt, {
     entries: [
       { exchangeId: 'ctl', step: mkStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
       {
@@ -197,7 +198,7 @@ test('Seam 1: auth_bypass & jwt_forgery ProofReceipts confirm valid bypasses and
   assert.equal(emptyBodyVerdict.confirmed, false)
 
   // 1f. Fail-closed NEGATIVE: public endpoint (control returned 200, not 401/403) rejected
-  const publicVerdict = verifyReceipt(jwtReceipt, {
+  const publicVerdict = verifyWithOwnerEvidence(jwtReceipt, {
     entries: [
       { exchangeId: 'ctl', step: mkStep({ id: 'ctl', arm: 'control', status: 200, body: '{"items":[1,2]}' }) },
       {

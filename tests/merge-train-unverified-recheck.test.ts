@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
+import { ORPHAN_REPAIR_STATUSES } from '../scripts/lib/merge-train-orphan-sweep.mts'
 import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {
@@ -22,8 +23,19 @@ import {
   recordPreEnqueueVerdict,
 } from '../scripts/lib/pre-enqueue-deferral.mts'
 
+const GREEN_MAIN = async () => ({ kind: 'green', main: 'f'.repeat(40) }) as const
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
+}
 
 const MAIN = 'f'.repeat(40)
 const PASS: PreEnqueueResult = {
@@ -54,7 +66,13 @@ const NO_FLAKE = (): FlakeRecheckVerdict => ({
   detail: 'not ok 1',
 })
 
-type Entry = { branch: string; sha: string; state: string; preEnqueue?: { kind: string } }
+type Entry = {
+  branch: string
+  sha: string
+  state: string
+  status?: string
+  preEnqueue?: { kind: string }
+}
 const shaOf = (i: number) => i.toString(16).padStart(40, '0')
 
 /** A queue whose tickets (enqueue order) carry the given latest check result each. */
@@ -78,12 +96,13 @@ const factOf = (file: string, branch: string) =>
 const claim = (file: string): string[] =>
   q.dequeueReadyBatch({ file, soloSlots: 16 }).map((e: Entry) => e.branch)
 
-test('(a) three unverified tickets ahead of five verified ones: the claim batches the five', t => {
+test('(a) three unverified tickets ahead of five verified ones: the claim batches the five', async t => {
   const { file, branches } = queueOf(t, [NO_HOST, NO_HOST, NO_HOST, PASS, PASS, PASS, PASS, PASS])
   const lines: string[] = []
   let claimed: string[] = []
-  recheckUnverifiedTickets({
+  await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: l => lines.push(l),
     flake: NO_FLAKE,
@@ -99,11 +118,12 @@ test('(a) three unverified tickets ahead of five verified ones: the claim batche
   assert.match(starts[0]!, /^PRE_ENQUEUE_RECHECK start branch=agents\/t0 sha=000000000000 /)
 })
 
-test('(b) a re-check pass turns a ticket verified and it batches on the next claim', t => {
+test('(b) a re-check pass turns a ticket verified and it batches on the next claim', async t => {
   const { file, branches } = queueOf(t, [NO_HOST, PASS, PASS])
   const lines: string[] = []
-  const tally = recheckUnverifiedTickets({
+  const tally = await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: l => lines.push(l),
     flake: NO_FLAKE,
@@ -117,11 +137,12 @@ test('(b) a re-check pass turns a ticket verified and it batches on the next cla
   assert.deepEqual(claim(file), branches, 'the re-verified lead batches with the verified tickets')
 })
 
-test('(c) a re-check that finds no host leaves it unverified: it gates alone, the rest claim behind it', t => {
+test('(c) a re-check that finds no host leaves it unverified: it gates alone, the rest claim behind it', async t => {
   const { file, branches } = queueOf(t, [NO_HOST, PASS, PASS])
   const lines: string[] = []
-  const tally = recheckUnverifiedTickets({
+  const tally = await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: l => lines.push(l),
     flake: NO_FLAKE,
@@ -138,11 +159,12 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone, th
   )
 })
 
-test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
+test('(d) a re-check FAIL refuses the ticket with a --status ledger row', async t => {
   const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
   const lines: string[] = []
-  const tally = recheckUnverifiedTickets({
+  const tally = await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: l => lines.push(l),
     flake: NO_FLAKE,
@@ -165,12 +187,13 @@ test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
   assert.deepEqual(claim(file), [branches[1]], 'the refused ticket is never claimed')
 })
 
-test('(e) a re-check FAIL of an untouched test whose flake retry recovers on the same head is verified', t => {
+test('(e) a re-check FAIL of an untouched test whose flake retry recovers on the same head is verified', async t => {
   const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
   const lines: string[] = []
   const seen: string[] = []
-  const tally = recheckUnverifiedTickets({
+  const tally = await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: l => lines.push(l),
     check: () => FAIL,
@@ -194,10 +217,11 @@ test('(e) a re-check FAIL of an untouched test whose flake retry recovers on the
   assert.deepEqual(claim(file), branches, 'the recovered ticket batches with the verified one')
 })
 
-test('(f) a load-flake retry defers the FAIL: the ticket stays unverified, never refused', t => {
+test('(f) a load-flake retry defers the FAIL: the ticket stays unverified, never refused', async t => {
   const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
-  const tally = recheckUnverifiedTickets({
+  const tally = await recheckUnverifiedTickets({
     file,
+    mainHealth: GREEN_MAIN,
     mainSha: MAIN,
     say: () => {},
     check: () => FAIL,
@@ -215,7 +239,7 @@ test('(f) a load-flake retry defers the FAIL: the ticket stays unverified, never
   assert.equal(factOf(file, branches[0]!), 'unverified')
 })
 
-test('(g) a recovered retry ledgered on a moved head or a throwing retry leaves the FAIL standing: refused', t => {
+test('(g) a recovered retry ledgered on a moved head or a throwing retry leaves the FAIL standing: refused', async t => {
   const flakes: Array<(dir: string) => FlakeRecheckVerdict> = [
     dir => {
       const verdict = { kind: 'recovered', files: FILES } as const
@@ -231,8 +255,9 @@ test('(g) a recovered retry ledgered on a moved head or a throwing retry leaves 
   for (const [i, flake] of flakes.entries()) {
     const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
     const lines: string[] = []
-    const tally = recheckUnverifiedTickets({
+    const tally = await recheckUnverifiedTickets({
       file,
+      mainHealth: GREEN_MAIN,
       mainSha: MAIN,
       say: l => lines.push(l),
       check: () => FAIL,
@@ -350,3 +375,22 @@ test('a queuedOnly markFailed at the superseded sha never ends the live old-head
   assert.equal(superseded(), null)
   assert.deepEqual(claim(file), [a])
 })
+
+for (const [reason, status] of [
+  ['conflict', 'CONFLICT_DEFERRED'],
+  ['static', 'STATIC_COLLISION'],
+] as const)
+  test(`(h) a refused ticket settles where the orphan repair sweep finds it: ${reason} is ${status}`, async t => {
+    const { file, branches } = queueOf(t, [NO_HOST])
+    await recheckUnverifiedTickets({
+      file,
+      mainHealth: GREEN_MAIN,
+      mainSha: MAIN,
+      say: () => {},
+      flake: NO_FLAKE,
+      check: () => ({ ...FAIL, reason }),
+    })
+    const e = entries(file).find(x => x.branch === branches[0])
+    assert.deepEqual([e?.state, e?.status], ['failed', status])
+    assert.ok(ORPHAN_REPAIR_STATUSES.includes(status))
+  })

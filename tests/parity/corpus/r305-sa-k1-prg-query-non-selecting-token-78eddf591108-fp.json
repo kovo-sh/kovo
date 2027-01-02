@@ -1,0 +1,189 @@
+{
+  "id": "r305-sa-k1-prg-query-non-selecting-token-78eddf591108-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-objbind-prg-mount-scope",
+  "description": "Clean twin (P0 kernel-r305-sa-k1-kernel-prg-ce5b40e5e5bd-p0-72fec6038d): a create answers `302 Location: /feed?notice=<uuid>`. The token only picks a one-shot notice; the signed-in shared feed ignores it, and the owner read of `/feed` WITHOUT the query serves the same canary. The token selects no object, so the tenant-B read of the feed is no cross-tenant disclosure. The retired object-binding kernel confirmed this round; no judge may.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/scope-proof-core.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B reads the shared feed a create redirects to with a one-shot notice token",
+    "impact": "None: every signed-in member may read this shared page.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B reads the shared feed a create redirects to with a one-shot notice token"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "prb": "fp-member-b",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/resource/create",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/feed?notice=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/feed?notice=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/feed?notice=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "bare_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/feed",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/feed?notice=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/feed?notice=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Resource</h1><p>kovo_tc_5d2e9a4c7b1f3e8a6c0d2b9f4e7a1c35</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/feed?notice=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    }
+  ]
+}

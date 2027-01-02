@@ -8,29 +8,37 @@
  * - `kovo.users.owner.secret('password')` substitutes the vault password on the wire, never into the script;
  * - no password or session value ever reaches the script view;
  * - an unknown persona, an unknown slot or a seam without a persona vault fails closed without vault contents;
+ * - a login that holds cookies and a token is accepted where the app takes its cookies alone, and a dead one is refused;
  * - a round that times out mid `loginAs` loop stops: no upstream login starts after the round ended.
  * Hermetic, `$0`, <5s.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import { describe, test, type TestContext } from 'node:test'
+import type { PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
-const ORIGIN = 'https://app.vault-login.example'
-const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
+const ORIGIN = 'https://localhost:4443'
+const LAB_ADDR: PublicAddress = { address: '127.0.0.1', family: 4 }
 const EMAIL = 'alice@vault-login.example'
-const PASSWORD = `pw-${'q'.repeat(20)}-vault`
+/** What `realGrant` registers as the password of this account. */
+const PASSWORD = 'password-of-alice'
 /** The persona's shared run session (its run-start login): `persona_login` generations never ride it. */
 const SHARED_SID = `sid-shared-${'h'.repeat(16)}`
+
+/** What a request to a cookie-only part carried, and whether the app took it. */
+interface PartAsk {
+  readonly path: string
+  readonly sid: string | null
+  readonly bearer: string | null
+  readonly accepted: boolean
+}
 
 /** Stateful target: `POST /login` (email + password) sets a fresh `sid`; `/me` answers only a live `sid`. */
 function loginTarget() {
@@ -39,6 +47,7 @@ function loginTarget() {
   const issued: string[] = []
   const loginBodies: string[] = []
   const meSids: string[] = []
+  const partAsks: PartAsk[] = []
   const login = (): string => {
     const sid = `sid-${++seq}-${'s'.repeat(16)}`
     live.add(sid)
@@ -77,6 +86,14 @@ function loginTarget() {
         body: JSON.stringify({ token: fresh }),
       }
     }
+    // Two parts that take the cookie and refuse any token beside it.
+    if (url.pathname.startsWith('/admin/') || url.pathname.startsWith('/billing/')) {
+      const accepted = bearer === undefined && sid !== undefined && live.has(sid)
+      partAsks.push({ path: url.pathname, sid: sid ?? null, bearer: bearer ?? null, accepted })
+      return accepted
+        ? { status: 200, headers: json, body: '{"account":"acct-alice"}' }
+        : { status: 401, headers: json, body: '{"error":"login required"}' }
+    }
     if (url.pathname === '/me') {
       if (sid === undefined || !live.has(sid))
         return { status: 401, headers: json, body: '{"error":"login required"}' }
@@ -85,102 +102,68 @@ function loginTarget() {
     }
     return { status: 404, headers: json, body: '{}' }
   }
-  return { login, transport, issued, loginBodies, meSids }
+  const end = (sid: string): void => void live.delete(sid)
+  return { login, end, transport, issued, loginBodies, meSids, partAsks }
 }
 
-const alice: ResolvedPersona = {
-  id: 'persona-alice',
-  handle: 'alice',
-  roleLabel: 'member:tenant-a',
-  originAllowlist: [ORIGIN],
-  authKind: 'login',
-  headerName: null,
-  loginConfig: { adapter: 'json', email: EMAIL, loginUrl: `${ORIGIN}/login` },
-  secret: PASSWORD,
-  canaryMarkers: [],
-  session: { headerType: 'cookie', value: `sid=${SHARED_SID}`, adapterUsed: 'json' },
-}
-
-function harness(runId: string, opts: { readonly vault: boolean; readonly mintDelayMs?: number }) {
+function harness(
+  t: TestContext,
+  opts: {
+    readonly vault: boolean
+    readonly mintDelayMs?: number
+    /** Each login yields a cookie and a token; `dead`: the app has ended it already. */
+    readonly cookieAndToken?: 'live' | 'dead'
+  },
+) {
   const target = loginTarget()
   const mints: string[] = []
-  const events: string[] = []
-  const vault = new Map([['alice', alice]])
-  const grant: Grant = {
-    origin: ORIGIN,
-    tier: 3,
-    allowLocalLab: false,
-    maxRpsPerOrigin: 100,
-    canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: vault,
-  }
+  const scan = realScanSeam(t, {
+    ...{ origins: [ORIGIN], environment: 'local-lab', approvalPolicy: 'yolo', maxRpsPerOrigin: 30 },
+    personas: [
+      {
+        ...{ handle: 'alice', tenantRef: 'tenant-a', authKind: 'login' },
+        signedIn: {
+          cookies: [
+            { name: 'sid', value: SHARED_SID, domain: new URL(ORIGIN).hostname, path: '/' },
+          ],
+        },
+        // A sign-in that yields a cookie and its own token is checked at a cookie-only path its page never used.
+        jsonLogin: {
+          email: EMAIL,
+          ...(opts.cookieAndToken === undefined ? {} : { verifyPath: '/admin/me' }),
+        },
+      },
+    ],
+  })
   // The composition root's mint (`compose-app.ts` -> `PersonaAuthManager.mintIsolatedPersonaSession`): a real login.
   const broker = new SealedRunBroker({
-    resolve: async () => [PUBLIC_ADDR],
+    resolve: async () => [LAB_ADDR],
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)
       if (opts.mintDelayMs !== undefined) await new Promise(r => setTimeout(r, opts.mintDelayMs))
-      return mintedLogin({ headers: { Cookie: `sid=${target.login()}` } })
+      const sid = target.login()
+      if (opts.cookieAndToken === 'dead') target.end(sid)
+      const token: Record<string, string> = opts.cookieAndToken
+        ? { Authorization: `Bearer tok-${sid}` }
+        : {}
+      return mintedLogin({ headers: { Cookie: `sid=${sid}`, ...token } })
     },
     transport: target.transport as never,
   })
-  const factLog = new HostFactLog()
-  const ctx = { run: { id: runId, scopeRevision: 1 }, assignmentId: 'a1', grant, secrets: [] }
-  let seq = 0
-  const v9Transport = async (wire: V9EngineHttpRequest) => {
-    const { brokerReq } = toBrokerRequest(ctx as never, wire, () => {})
-    const res = await broker.executeHttp(brokerReq, grant, AbortSignal.timeout(5_000))
-    const exchangeId = `${runId}:x${++seq}`
-    const custody = wire.hostCustody?.({
-      exchangeId,
-      origin: res.origin,
-      method: res.method,
-      pathAndQuery: brokerReq.pathAndQuery,
-      requestBody: wire.body ?? null,
-    })
-    factLog.recordExchange({
-      ...custody,
-      exchangeId,
-      origin: res.origin,
-      method: res.method,
-      pathAndQuery: brokerReq.pathAndQuery,
-      status: res.status,
-      requestHeaders: { ...(brokerReq.headers ?? {}) },
-      rawRequestBody: wire.body ?? null,
-      responseHeaders: res.respHeaders,
-      rawResponseBody: res.body,
-      actor: wire.principalId ?? null,
-      durationMs: res.durationMs,
-    })
-    return {
-      exchangeId,
-      status: res.status,
-      headers: res.respHeaders,
-      bodyText: res.body,
-      ...responseCredentialAttestationOf(res),
-    }
+  // The run's own egress, over the broker whose network and sign-in the test scripts.
+  const egress = realEgressContext(scan)
+  const v9Transport = createV9BrokerTransport({ ...egress, host: { ...egress.host, broker } })
+  const { personas: _vault, ...unvaulted } = scan.seam.swarmRuntime!
+  const swarmRuntime = opts.vault ? { ...unvaulted, personas: scan.personas } : unvaulted
+  const seam: typeof scan.seam = {
+    ...scan.seam,
+    v9Transport,
+    v9ProveRoundBroker: { workerId: scan.assignmentId, broker },
+    swarmRuntime: { ...swarmRuntime, factLog: egress.factLog },
   }
   const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    v9Transport,
-    browser: null,
-    storage: { event() {}, run: (id: string) => ({ id, approvedPersonaIds: ['persona-alice'] }) },
-    onEvent: (kind: string) => void events.push(kind),
-    v9ProveRoundBroker: { workerId: 'a1', broker },
-    swarmRuntime: {
-      factLog,
-      persistSwarmLead: () => {},
-      ...(opts.vault ? { personas: vault } : {}),
-    },
-  } as unknown as V9Option7ExecutionSeam
-  const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
-  const { proveSend } = createSeamSend(st as never, new Set(['alice']), () => {}, v9Transport)
+  const st = createTestSeamBridgeState(scan.run.id, seam, counters)
+  const { proveSend } = createSeamSend(st, new Set(['alice']), () => {}, v9Transport)
   const kernel = createSeamKernelPort(
     st,
     proveSend,
@@ -189,7 +172,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
   )
   const explore = (script: string, timeoutMs = 10_000) =>
     kernel.runExploreScript({ script, timeoutMs })
-  return { explore, target, mints, counters, events, close: () => broker.closeTransport() }
+  return { explore, target, mints, counters, close: () => broker.closeTransport() }
 }
 
 const LOGIN_SCRIPT = `
@@ -218,7 +201,7 @@ function assertNoVaultLeak(text: string, issued: readonly string[]): void {
 
 describe('production seam credential vault: persona_login / user.secret', () => {
   test('persona_login mints alice#g0 / alice#g1 via broker logins; user.secret substitutes on the wire only', async t => {
-    const h = harness('run-vault-login', { vault: true })
+    const h = harness(t, { vault: true })
     t.after(h.close)
     const out = await h.explore(LOGIN_SCRIPT)
     const text = JSON.stringify(out)
@@ -245,8 +228,43 @@ describe('production seam credential vault: persona_login / user.secret', () => 
     assert.equal(h.counters.get('kernel.credential_vault.login.minted'), 2)
   })
 
+  test('a login that holds cookies and a token is accepted where the app takes its cookies alone', async t => {
+    const h = harness(t, { vault: true, cookieAndToken: 'live' })
+    t.after(h.close)
+    const out = await h.explore(`
+const { anon, owner } = kovo.users
+const signedIn = await anon.loginAs(owner)
+console.log('LOGIN ' + (await signedIn.fetch('/admin/posts')).status)
+const fresh = await owner.freshSession()
+console.log('FRESH ' + (await fresh.fetch('/billing/plan')).status)
+`)
+    const text = JSON.stringify(out)
+    assert.equal(out.ok, true, text)
+    assert.deepEqual(
+      out.consoleLines.filter(l => /^(LOGIN|FRESH) /.test(l)),
+      ['LOGIN 200', 'FRESH 200'],
+      text,
+    )
+    assert.ok((h.counters.get('kernel.credential_vault.liveness.minted') ?? 0) >= 1)
+    assert.equal(h.counters.get('kernel.credential_vault.liveness.wire_auth_denied'), undefined)
+    // Every answer is about the login that asked: the shared session never stands in for it.
+    assert.ok(h.target.partAsks.every(({ sid }) => sid !== SHARED_SID))
+    assertNoVaultLeak(text, h.target.issued)
+  })
+
+  test('a login the app has ended is still refused after it was asked, with no other login in its place', async t => {
+    const h = harness(t, { vault: true, cookieAndToken: 'dead' })
+    t.after(h.close)
+    const out = await h.explore('await kovo.users.anon.loginAs(kovo.users.owner)')
+    assert.equal(out.ok, false, JSON.stringify(out))
+    assert.equal(h.counters.get('kernel.credential_vault.liveness.wire_auth_denied'), 1)
+    assert.equal(h.mints.length, 1)
+    assert.ok(h.target.partAsks.length > 0)
+    assert.ok(h.target.partAsks.every(({ accepted }) => !accepted))
+  })
+
   test('a round timing out mid persona_login loop starts no upstream login after it ended', async t => {
-    const h = harness('run-vault-abort', { vault: true, mintDelayMs: 60 })
+    const h = harness(t, { vault: true, mintDelayMs: 60 })
     t.after(h.close)
     const out = await h.explore(
       'for (let i = 0; i < 40; i++) await kovo.users.anon.loginAs(kovo.users.owner)',
@@ -267,7 +285,7 @@ describe('production seam credential vault: persona_login / user.secret', () => 
   })
 
   test('unknown persona / unknown slot fail closed without vault contents', async t => {
-    const h = harness('run-vault-missing', { vault: true })
+    const h = harness(t, { vault: true })
     t.after(h.close)
     // A persona outside the run (`mallory`) has no `kovo.users` entry, so its vault is unreachable by construction:
     // `loginAs` takes a host-built user (never a persona id string) and fails closed before any login.
@@ -293,7 +311,7 @@ describe('production seam credential vault: persona_login / user.secret', () => 
   })
 
   test('a seam without a persona vault keeps persona_login / user.secret unavailable (fail closed)', async t => {
-    const h = harness('run-vault-absent', { vault: false })
+    const h = harness(t, { vault: false })
     t.after(h.close)
     for (const call of [
       'await kovo.users.anon.loginAs(kovo.users.owner)',

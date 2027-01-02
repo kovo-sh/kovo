@@ -5,10 +5,7 @@
   "description": "C106-W0 k2 object-binding graph rejecting FP pin for post-merge finding kernel-r305-fix-p0-kernel-r3-80d3e243771b-p0-d74f816b1a. Outer case: an equal-tier outsider's PATCH sending a second body field as a JSON string is refused while the prober's PATCH sending the same digits as a JSON number lands. `objectGraphPins` replay resolveObjectBindingGraph: a direct write control sends every body value of the probe verbatim, JSON type kept (decodeAddressPlanes keeps a JSON body leaf's type in AddressSlot.exact), so a control varying a field's JSON type (string vs number, either direction) never stands in for the probe's operation: a type-validating server's denial is explained by the varied type, never by entitlement. Equal-type fresh-token twins (number and string) still bind write_lands. Run by tests/object-address-planes-json-type.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-types.ts",
+      "src/server/kernel/support/object-reject-codes.ts",
       "src/server/kernel/support/entity-handle.ts",
       "src/server/kernel/support/object-address.ts",
       "src/server/kernel/support/object-address-planes.ts"

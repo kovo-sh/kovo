@@ -136,8 +136,8 @@ describe('live proof round', () => {
         const fd = new FormData()
         for (const kind of ['zip', 'tar'])
           fd.append(kind, new Blob([archive[kind]([{ name: 'a.txt', data: 'v=' + h + ';' + c }])]), 'a.' + kind)
-        await kovo.http('alice', 'POST /upload', { body: fd })
-        await kovo.http('alice', 'POST /upload', { multipart: [{ name: 'empty', base64: '', filename: '' }] })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', body: fd })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', multipart: [{ name: 'empty', base64: '', filename: '' }] })
       `,
     })
     await Promise.all(pending)

@@ -1,10 +1,10 @@
 /**
  * `kovo.agent/v1` structured JSON envelope (c58 M1): the single machine-readable result shape every agent-facing
  * `kovo` command prints. The envelope is closed (`.strict()` at every level) and its `exitCode` is derived from
- * `status` through the shared exit algebra, so the two can never disagree.
+ * `command` and `status` through the shared exit algebra, so the two can never disagree.
  */
 import { z } from 'zod'
-import { agentExitCodeSchema, agentExitStatusSchema, exitCodeForStatus } from './exit-codes.ts'
+import { agentExitCodeSchema, agentExitStatusSchema, exitCodeFor } from './exit-codes.ts'
 import type { AgentExitStatus } from './exit-codes.ts'
 
 export const AGENT_SCHEMA_VERSION = 'kovo.agent/v1'
@@ -40,12 +40,12 @@ export function agentEnvelopeSchema<TData extends z.ZodType>(data: TData) {
       telemetry: telemetrySchema,
     })
     .superRefine((envelope, ctx) => {
-      const expected = exitCodeForStatus(envelope.status)
+      const expected = exitCodeFor(envelope.command, envelope.status)
       if (envelope.exitCode !== expected) {
         ctx.addIssue({
           code: 'custom',
           path: ['exitCode'],
-          message: `exitCode ${envelope.exitCode} disagrees with status '${envelope.status}' (expected ${expected})`,
+          message: `exitCode ${envelope.exitCode} disagrees with status '${envelope.status}' of ${envelope.command} (expected ${expected})`,
         })
       }
     })
@@ -67,13 +67,13 @@ export interface AgentEnvelopeInput {
   readonly telemetry: AgentTelemetry
 }
 
-/** Build + validate an envelope; `exitCode` is always derived from `status`. Throws on a malformed input. */
+/** Build + validate an envelope; `exitCode` is always derived from `command` and `status`. Throws on a malformed input. */
 export function buildAgentEnvelope(input: AgentEnvelopeInput): AgentEnvelope {
   return jsonEnvelopeSchema.parse({
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: input.command,
     status: input.status,
-    exitCode: exitCodeForStatus(input.status),
+    exitCode: exitCodeFor(input.command, input.status),
     data: input.data,
     warnings: input.warnings,
     remediation: input.remediation,

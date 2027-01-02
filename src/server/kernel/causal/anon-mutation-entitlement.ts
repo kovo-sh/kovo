@@ -33,7 +33,7 @@ import type { ObligationUnsat } from '../primitives/obligation-types.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 import { deleteHeld } from '../support/delete-held.ts'
 import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { credentialHeaderEntries, hasNoCredential } from '../support/request-credentials.ts'
 import {
   assessBoundDenialControl,
   foldSealedOutcome,
@@ -223,7 +223,7 @@ const PROBE_ON_READ_ORIGIN = need(
 )
 
 const miss = (reason: AnonMutationReason): AnonMutationMiss => ({ kind: 'primitive', reason })
-const credentialFree = (arm: CustodyArm): boolean => credentialHeaderEntries(arm.fact).length === 0
+const credentialFree = (arm: CustodyArm): boolean => hasNoCredential(arm.fact)
 
 /** Rule b: a credited `401` / `403` (never a `404`) bound to the owner's exact canonical read request. */
 function readDenied(p: FactEvidenceProjection, ctrl: CustodyArm, ownerRead: CustodyArm): boolean {

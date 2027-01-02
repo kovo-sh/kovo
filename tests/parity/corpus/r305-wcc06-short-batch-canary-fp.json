@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
-      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

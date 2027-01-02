@@ -19,18 +19,18 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import {
+  keepLaneLog,
+  laneLogField,
+  LOAD_DOCKER_LANE_SH,
+  poolSuiteFailures,
+} from './docker-landing-lane.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { registryParked } from './host-parked.mts'
+import { hostPackagesMissing } from './link-worktree-deps.mts'
 import {
   type LandingPriority,
   type MainLandingEvent,
@@ -41,14 +41,11 @@ import {
   streamOfBranch,
 } from './main-landing-bus.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
-import { assertNever } from './merge-infra-verdict.mts'
-import { mergeLogFileName } from './merge-log-clock.mts'
+import { assertNever, exitStatus } from './merge-infra-verdict.mts'
+import { endJobWait, newJobWait, noteWaitAnswer, waitArgs } from './pool-critical-waiter.mts'
+import { runTrainChild } from './merge-train-kernel-review-child.mts'
 import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
-import {
-  isLocalNodeDisabled,
-  type SchedulerSpawn,
-  spawnPoolScheduler,
-} from './post-job-remote-offload.mts'
+import { type SchedulerSpawn, spawnPoolScheduler } from './post-job-remote-offload.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const DEFAULT_GATE_CMD = 'bash scripts/worker-gate.sh'
@@ -84,6 +81,8 @@ export interface LandingCheckRequest {
   integration: boolean
   /** merge-batch state dir; the early Layer-1 run logs under `<stateDir>/merge-logs`. */
   stateDir: string
+  /** The tip can no longer land: end the lanes (null: they run to their end). */
+  stop: AbortSignal | null
 }
 
 /**
@@ -282,21 +281,19 @@ export function fastForward(
 
 const LANDING_SH = `set -u
 ms="$1"; l1="$2"; wt="$3"; base="$4"; tip="$5"; INTEGRATION_PROMOTION="$6"; shift 6
-SCRIPT_DIR="$(cd "$(dirname "$ms")" && pwd)" || { echo "BROKEN cannot resolve the dir of $ms"; exit 3; }
-fidelity="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
-eval "$fidelity"
-declare -F run_docker_fidelity >/dev/null || { echo "BROKEN run_docker_fidelity not found in $ms"; exit 3; }
+${LOAD_DOCKER_LANE_SH}
 # shellcheck source=merge-early-layer1.sh
 source "$l1" && declare -F early_layer1_collect >/dev/null || { echo "BROKEN cannot load $l1"; exit 3; }
 say() { printf '%s\\n' "$*" >&2; }
 WORKTREE_DIR="$wt"
 trap early_layer1_abort EXIT
 for ref in "$@"; do early_layer1_start "$base" "$tip" "$ref"; done
-df_rc=0; run_docker_fidelity "$wt" "$base" "$tip" || df_rc=$?
-l1_rc=0; early_layer1_collect || l1_rc=$?
+df_rc=0; run_docker_fidelity "$wt" "$base" "$tip" landing || df_rc=$?
+# A Docker lane without a pass settles the check: the trap ends Layer 1.
+l1_rc=0; (( df_rc != 0 )) || early_layer1_collect || l1_rc=$?
 (( df_rc != 75 )) || { echo "UNAVAILABLE docker boundary fidelity host fault (no verdict)"; exit 75; }
-(( df_rc == 0 )) || say "FAIL \${DOCKER_FIDELITY_TEST}"
-(( df_rc == 0 )) || { echo "FAILED docker boundary fidelity (\${DOCKER_FIDELITY_TEST}) exited $df_rc"; exit 4; }
+(( df_rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do say "FAIL $suite"; done
+(( df_rc == 0 )) || { echo "FAILED docker landing suites (\${DOCKER_FAILED_SUITES[*]:-none ran}) exited $df_rc"; exit 4; }
 (( l1_rc == 0 )) || [[ "$EARLY_L1_STATUS" != GATE_UNAVAILABLE ]] || { echo "UNAVAILABLE $EARLY_L1_REASON"; exit 75; }
 (( l1_rc == 0 )) || { echo "FAILED \${EARLY_L1_REASON}"; exit 4; }
 echo OK`
@@ -306,14 +303,15 @@ echo OK`
  * boundary fidelity lane (fail-closed on a Docker host with a fresh image; notice-only otherwise) and, for an
  * integration promotion (`integration`, or a `refs` entry matching `agents/c*-cutover`) touching engine/budgets,
  * the early Layer-1 flip gate. Resolves `{ ok, reason }`; any lane failure or a broken lane loader is `ok: false`.
+ * An aborted `stop` ends every process of the lanes, on the pool nodes too (`runTrainChild`), and rejects: a stopped lane
+ * is no verdict, so nothing about it is logged or kept.
  */
 export async function runLandingChecks(req: LandingCheckRequest): Promise<LandingCheckResult> {
-  const { repo, baseSha, tipSha, refs, integration, stateDir } = req
+  const { repo, baseSha, tipSha, refs, integration, stateDir, stop } = req
+  stop?.throwIfAborted()
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-landing-'))
   rmSync(wt, { recursive: true, force: true })
   const added = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
-  const logDir = join(stateDir, 'merge-logs')
-  const logPath = join(logDir, mergeLogFileName(`landing-${tipSha.slice(0, 12)}`, Date.now()))
   if (!added.ok) {
     const reason = `landing checks: cannot check out ${tipSha.slice(0, 8)} (${added.err})`
     return { ok: false, fault: 'infra', reason, logPath: '' }
@@ -324,7 +322,8 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       if (existsSync(src) && existsSync(dirname(join(wt, rel))) && !existsSync(join(wt, rel)))
         symlinkSync(realpathSync(src), join(wt, rel))
     }
-    const args = [
+    const argv = [
+      'bash',
       '-c',
       LANDING_SH,
       'merge-batch-landing',
@@ -336,44 +335,38 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       integration ? '1' : '0',
       ...refs,
     ]
-    const { code, out, log } = await new Promise<{ code: number; out: string; log: string }>(
-      done => {
-        let buf = ''
-        let log = ''
-        const child = spawn('bash', args, {
-          cwd: wt,
-          env: ensureKovoTmpEnv({
-            ...process.env,
-            STATE_DIR: stateDir,
-            LOCAL_GATE_DISABLED: layer1LocalDisabled() ? '1' : '0',
-          }),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-        child.stdout.setEncoding('utf8').on('data', (d: string) => {
-          buf += d
-          log += d
-        })
-        child.stderr.setEncoding('utf8').on('data', (d: string) => {
-          process.stderr.write(d)
-          log += d
-        })
-        child.on('error', err =>
-          done({ code: 127, out: `BROKEN could not start: ${err.message}`, log }),
-        )
-        child.on('close', c => done({ code: c ?? 1, out: buf, log }))
+    let log = ''
+    const { exit, stdout } = await runTrainChild({
+      argv,
+      cwd: wt,
+      env: {
+        ...process.env,
+        STATE_DIR: stateDir,
+        LOCAL_GATE_DISABLED: layer1LocalDisabled(repo) ? '1' : '0',
       },
-    )
-    const last = out.trim().split('\n').pop() || ''
+      say: line => {
+        process.stderr.write(`${line}\n`)
+        log += `${line}\n`
+      },
+      stop,
+    })
+    log += stdout
+    const code = exitStatus(exit)
+    const last =
+      exit.kind === 'spawn_error'
+        ? `BROKEN could not start: ${exit.message}`
+        : stdout.trim().split('\n').pop() || ''
     if (code === 0 && last === 'OK') return { ok: true, reason: '' }
-    mkdirSync(logDir, { recursive: true })
-    writeFileSync(logPath, log)
+    const kept = keepLaneLog(stateDir, `landing-${tipSha.slice(0, 12)}`, log)
+    const lost = kept.kind === 'kept' ? '' : ` (${laneLogField(kept)})`
+    const why = code === 4 ? poolSuiteFailures(log).map(l => `: ${l}`) : []
     // Exit 4 = a lane FAILED on the tip; anything else (BROKEN loader, UNAVAILABLE pool Layer 1, spawn error,
     // signal) produced no verdict.
     return {
       ok: false,
       fault: code === 4 && last.startsWith('FAILED ') ? 'lane' : 'infra',
-      reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}`,
-      logPath,
+      reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}${why.join('')}${lost}`,
+      logPath: kept.kind === 'kept' ? kept.path : '',
     }
   } finally {
     git(repo, ['worktree', 'remove', '--force', wt])
@@ -382,19 +375,16 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
 }
 
 /**
- * Whether the early Layer-1 legs must leave this host: post-job-remote-offload `isLocalNodeDisabled` (the one
- * registry reader). An unreadable / malformed registry fails closed (disabled: no local build or Playwright run).
+ * Whether the early Layer-1 legs must leave this host: host-parked.mts `registryParked`, or `repo` has no node_modules to
+ * build with. An unreadable / malformed registry fails closed (disabled: no local build or Playwright run).
  */
-function layer1LocalDisabled(): boolean {
-  try {
-    return isLocalNodeDisabled()
-  } catch (err) {
-    const msg = String((err as Error)?.message ?? err).split('\n')[0]
+function layer1LocalDisabled(repo: string): boolean {
+  const registry = registryParked(process.env)
+  if (registry.kind === 'unreadable')
     process.stderr.write(
-      `merge-batch: compute-pool registry unreadable (${msg}); no local Layer 1\n`,
+      `merge-batch: compute-pool registry unreadable (${registry.why.split('\n')[0]}); no local Layer 1\n`,
     )
-    return true
-  }
+  return registry.kind !== 'open' || hostPackagesMissing(repo)
 }
 
 /** The remote Layer-1 artifacts (`exit-codes` + layer-1 TAP: all `--rescore` reads) as one base64 tar line. */
@@ -465,6 +455,7 @@ interface PickDecision {
   readonly leaseId: string
   readonly node: string
   readonly reason: string
+  readonly waitSince?: number
 }
 const placementLib = () =>
   import(new URL('./merge-gate-placement.mjs', import.meta.url).href) as Promise<{
@@ -524,9 +515,15 @@ export async function runEarlyLayer1OnPool(
     io.scheduler(args, { cwd: req.repo, env: process.env, timeoutMs: SCHEDULER_TIMEOUT_MS })
   const pickArgs = ['pick', '--job', EARLY_L1_JOB_KIND, '--exclude-node', 'local']
   pickArgs.push('--lease-pid', String(process.pid), '--json')
-  const pick = await lib.pickWithBoundedWait(() => lib.parsePickDecision(sched(pickArgs).stdout), {
-    tag: 'early-layer1',
-  })
+  const wait = newJobWait(EARLY_L1_JOB_KIND, true)
+  const pickOnce = () => {
+    const d = lib.parsePickDecision(sched([...pickArgs, ...waitArgs(wait)]).stdout)
+    noteWaitAnswer(wait, d)
+    return d
+  }
+  const pick = await lib
+    .pickWithBoundedWait(pickOnce, { tag: 'early-layer1' })
+    .finally(() => endJobWait(wait))
   const release = () => {
     if (pick.leaseId && sched(['release', '--lease-id', pick.leaseId, '--json']).status !== 0)
       io.say(`early-layer1: pool lease ${pick.leaseId} release failed (expires by TTL)`)
@@ -740,6 +737,6 @@ async function earlyLayer1PoolCli(argv: readonly string[]): Promise<number> {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   process.exitCode = await earlyLayer1PoolCli(process.argv.slice(2))
 }

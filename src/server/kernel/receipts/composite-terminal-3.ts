@@ -4,7 +4,8 @@ import {
   isHttpDeniedOrNotFound,
 } from '../fact-graph/predicates.ts'
 import { TENANT_SCOPE_PATH_NOUN_RE } from '../invariants/state-witness.ts'
-import { decodeEntryRequest, protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
+import { decodeEntryRequest } from '../support/protocol-entry-codec.ts'
+import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import {
   bindsSignedDownloadEphemeralControl,
   isCredentialIssuanceSegments,
@@ -38,7 +39,7 @@ import {
   splitCleanSegs,
   isDyn,
   type StrSet,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   lookupEx,
   isReadEx,
   isCtrlArm,
@@ -224,7 +225,7 @@ function hasHostVerifiedMixedDualReadback(
       extractHostTargetMarkers(
         e,
         known,
-        x => extractEntryTenantMarkers(x, known),
+        x => scanEntryTenantMarkers(x, known),
         ctx.mintedIds,
         ctx.tenantAliases,
       ),

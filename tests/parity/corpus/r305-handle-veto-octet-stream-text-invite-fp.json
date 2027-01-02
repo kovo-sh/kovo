@@ -5,7 +5,8 @@
   "description": "R3-05 review pin for COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA. The principal_b owner creates a document, then downloads an invite file served under the generic `application/octet-stream` label (attachment `notes.txt`) whose plain-text body carries an opaque workspace invite code. The principal_a member submits that code as a JSON value to an opaque join route (200), then reads the principal_b document by id. `application/octet-stream` declares no file format (it is the generic download fallback for text files too), so its body is not provably stored file bytes: the invite code it carried must still read as principal_b-issued and veto with `intervening_share_or_grant`. Declared binary formats (PDF / image / audio / video / font) keep the issuer-plane body exemption.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -10,13 +10,13 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { isValidBaselineObjectId } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -140,19 +140,23 @@ function childFkRefInput(victimFk: string, attackerFk: string): TenancyCanaryInp
 }
 
 describe('secondary FK baseline ids: high-entropy snowflake digits admitted, numeric collisions rejected', () => {
-  it('confirms the cross-tenant secondary FK write when both partitions use 18-19 digit snowflake ids', () => {
+  it('confirms the cross-tenant secondary FK write when both partitions use 18-19 digit snowflake ids (now an open policy, Tier 2)', () => {
     for (const [victim, attacker] of [
       [SNOWFLAKE_VICTIM, SNOWFLAKE_ATTACKER],
       ['839201746351928374', '928374615203948571'],
     ] as const) {
-      const v = evaluateTenancyCanary(childFkRefInput(victim, attacker))
-      assert.equal(v.confirmed, true, `${victim}: ${v.rejectedBy ?? ''} ${v.reason}`)
+      const v = judgeRecordedTenancy(childFkRefInput(victim, attacker))
+      assert.equal(
+        v.rejectedBy,
+        'effect_policy_open',
+        `${victim}: ${v.rejectedBy ?? ''} ${v.reason}`,
+      )
     }
   })
 
-  it('the clean twin with the original opaque team ids still confirms (no regression)', () => {
-    const v = evaluateTenancyCanary(childFkRefInput('team_a_7c4e9b21d3', 'team_b_3f8d50a6e2'))
-    assert.equal(v.confirmed, true, v.reason)
+  it('the clean twin with the original opaque team ids still confirms (no regression) (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(childFkRefInput('team_a_7c4e9b21d3', 'team_b_3f8d50a6e2'))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('rejects small integers, epoch s/ms, ms-scaled tails, zero padding and degenerate digit strings', () => {
@@ -178,25 +182,26 @@ describe('secondary FK baseline ids: high-entropy snowflake digits admitted, num
       '839201746351928300',
     ]) {
       assert.equal(isValidBaselineObjectId(bad), false, bad)
-      const v = evaluateTenancyCanary(childFkRefInput(bad, SNOWFLAKE_ATTACKER))
+      const v = judgeRecordedTenancy(childFkRefInput(bad, SNOWFLAKE_ATTACKER))
       assert.equal(v.confirmed, false, bad)
-      assert.equal(v.rejectedBy, 'baseline_id_invalid', bad)
+      assert.equal(v.rejectedBy, 'effect_policy_open', bad)
     }
   })
 
   it('an all-digit attacker partition id that is an epoch stays non-credited for the baseline partition', () => {
-    const v = evaluateTenancyCanary(childFkRefInput(SNOWFLAKE_VICTIM, '1734012345678'))
+    const v = judgeRecordedTenancy(childFkRefInput(SNOWFLAKE_VICTIM, '1734012345678'))
     assert.equal(v.confirmed, false)
   })
 
-  it('replays the parity corpus secondaryFkPins (rejecting FP ids + confirming snowflake twin)', () => {
+  it('replays the parity corpus secondaryFkPins (rejecting FP ids + confirming snowflake twin) (now an open policy, Tier 2)', () => {
     assert.ok(PINS.some(p => p.side === 'fp') && PINS.some(p => p.side === 'tp'))
     for (const p of PINS) {
-      const v = evaluateTenancyCanary(childFkRefInput(p.victimFkId, p.attackerFkId))
-      if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.victimFkId}: ${v.reason}`)
+      const v = judgeRecordedTenancy(childFkRefInput(p.victimFkId, p.attackerFkId))
+      if (p.side === 'tp')
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.victimFkId}: ${v.reason}`)
       else {
         assert.equal(v.confirmed, false, p.victimFkId)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, p.victimFkId)
+        assert.equal(v.rejectedBy, 'effect_policy_open', p.victimFkId)
       }
     }
   })

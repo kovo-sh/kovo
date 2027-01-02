@@ -5,9 +5,10 @@
   "description": "C99 M1 R3-05 independent review pin for the planted-row pk binding (plantedRowPk, sibling-pk exclusivity, invariant 4). A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker; the owner reads /articles/4127/. The article template renders a site-wide pinned-article widget carrying that marker. The tenant-B member reads /articles/4127/ (its own per-tenant article id) and the widget shows the marker; the anonymous request gets 401. The owner never reads a sibling page: the only sibling sighting is a THIRD tenant's (tenant-C) member reading its own /articles/5310/, recorded AFTER the probe and the control, whose widget shows the same marker. Template exclusivity must be principal- and order-agnostic: any exchange on the route template that addresses another terminal pk and may carry the marker proves page chrome, not the planted row. With invariant 4 disabled the kernel confirms this case (no time-windowed sighting veto sees a post-probe third-party read); with it the binding refuses (tenancy_canary: victim_object_binding_missing). Clean twin: the same exchanges without the tenant-C sibling read confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

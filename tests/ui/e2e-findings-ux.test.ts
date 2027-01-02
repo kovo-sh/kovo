@@ -24,20 +24,26 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { waitClip } from './_gates.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
 const HOOK_TIMEOUT_MS = 90_000 * CI_MULT
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 
-const UP = 'https://upload-logs.dyad.sh'
-const XF = 'https://api.ratelimit-fux.example'
-const BO = 'https://tools.bola-fux.example'
+const UP = 'https://upload-logs.dyad.localhost'
+const XF = 'https://api.ratelimit-fux.localhost'
+const BO = 'https://tools.bola-fux.localhost'
 /** Exchange ids are validated as UUIDs by `readExchange`. */
 const exId = (prefix: string, i: number) => `${prefix}-0000-4000-8000-00000000000${i}`
 const EX_UP = [exId('fa11fa11', 0), exId('fa11fa11', 1)]
 const EX_XF = Array.from({ length: 6 }, (_, i) => exId('fb22fb22', i))
 const EX_BO = [exId('fc33fc33', 0)]
+/** Finding ids are UUIDs, as a scan makes them: the server functions refuse anything else. */
+const F_BOLA = 'f1d1f1d1-0000-4000-8000-000000000001'
+const F_XFF = 'f1d1f1d1-0000-4000-8000-000000000002'
+const F_UPLOAD = 'f1d1f1d1-0000-4000-8000-000000000003'
 const CHAIN_ID = 'trace_v9_8f3a2c1d9e'
 const MINT_TTL_MS = 15 * 60_000
 
@@ -176,8 +182,8 @@ function seedRun(dataDir: string, runId: string): Seeded {
 
     const insX = db.prepare(
       `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method, path_and_query,
-         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at)
-       VALUES (?, ?, 'w-1', 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?)`,
+         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at, extent)
+       VALUES (?, ?, 'w-1', 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?, 'whole')`,
     )
     const ex = (id: string, origin: string, method: string, path: string, persona: string | null, status: number, req: Record<string, string>, resp: Record<string, string>, body: unknown, ms: number, at: number) =>
       insX.run(id, runId, origin, origin, method, path, persona, status, JSON.stringify(req), JSON.stringify(resp), JSON.stringify(body), `sha256-${id.slice(0, 8)}${'0'.repeat(8)}`, ms, at)
@@ -213,7 +219,8 @@ function seedRun(dataDir: string, runId: string): Seeded {
     const boTitle = 'broken object-level authorization on POST /v1/tools/web-search'
     const defs = [
       {
-        id: 'f-upload', asset: 'cand-1', origin: UP, title: upTitle, category: 'unrestricted_upload', cwe: 'CWE-400', severity: 'high', reason: UPLOAD_REASON,
+        id: F_UPLOAD, asset: 'cand-1', origin: UP, title: upTitle, category: 'unrestricted_upload', cwe: 'CWE-400',
+        severity: 'high', reason: UPLOAD_REASON,
         impact: upTitle, remediation: GENERIC_REMEDIATION, recheck: GENERIC_RECHECK, exchangeIds: EX_UP,
         receipt: {
           receipt: { vulnClass: 'signed_url_upload_policy', target: { origin: UP, method: 'POST', pathAndQuery: '/generate-upload-url' }, exchangeIds: EX_UP, oobEventIds: [], browserTraceIds: [], claimedDelta: upTitle },
@@ -223,7 +230,8 @@ function seedRun(dataDir: string, runId: string): Seeded {
         diff: null,
       },
       {
-        id: 'f-xff', asset: 'cand-2', origin: XF, title: xfTitle, category: 'rate_limit_bypass', cwe: 'CWE-307', severity: 'medium', reason: XFF_REASON,
+        id: F_XFF, asset: 'cand-2', origin: XF, title: xfTitle, category: 'rate_limit_bypass', cwe: 'CWE-307',
+        severity: 'medium', reason: XFF_REASON,
         impact: xfTitle, remediation: GENERIC_REMEDIATION, recheck: GENERIC_RECHECK, exchangeIds: EX_XF,
         receipt: {
           receipt: { vulnClass: 'xff_ratelimit_bypass', target: { origin: XF, method: 'POST', pathAndQuery: '/v1/auth/login' }, exchangeIds: EX_XF, oobEventIds: [], browserTraceIds: [], claimedDelta: xfTitle },
@@ -234,7 +242,8 @@ function seedRun(dataDir: string, runId: string): Seeded {
         diff: { verdict: 'confirmed', controlPassed: true, stepStatuses: [{ id: 'corroborated_control', role: 'control', status: 200, bodyLen: 64 }, { id: 'corroborated_terminal', role: 'probe', status: 200, bodyLen: 64 }] },
       },
       {
-        id: 'f-bola', asset: 'cand-3', origin: BO, title: boTitle, category: 'broken-access-control', cwe: 'CWE-639', severity: 'high', reason: COMPOSITE_REASON,
+        id: F_BOLA, asset: 'cand-3', origin: BO, title: boTitle, category: 'broken-access-control', cwe: 'CWE-639',
+        severity: 'high', reason: COMPOSITE_REASON,
         impact: boTitle, remediation: 'Scope `/v1/tools/web-search` history lookups by the authenticated user id before returning results.', recheck: GENERIC_RECHECK, exchangeIds: EX_BO,
         receipt: {
           compositeReceipt: {
@@ -358,6 +367,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
     await page.getByLabel('Sites').fill([UP, XF, BO].join('\n'))
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
+    mountOpenProjectSource(kovo.dataDir, page)
     await page.getByRole('button', { name: 'New run', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible' })
@@ -419,13 +429,13 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
       if (skip || !seeded) { t.skip(skip ?? 'not seeded'); return }
       const offenders: string[] = []
       {
-        const { page, ctx } = await open(combo, findingPath('f-upload'))
+        const { page, ctx } = await open(combo, findingPath(F_UPLOAD))
         try {
           const aside = inspector(page)
           const card = aside.locator('[data-slot="upload-policy-card"]')
           await card.waitFor({ state: 'visible' })
           const txt = await card.innerText()
-          for (const want of ['storage.googleapis.com/dyad-chat-upload', 'Unauthenticated', 'dyad-sh/dyad-chat-uploader/index.js', 'POST /generate-upload-url', 'upload-logs.dyad.sh', 'GCS v4', 'content-length-range', 'Policies checked: 0', '15 min']) {
+          for (const want of ['storage.googleapis.com/dyad-chat-upload', 'Unauthenticated', 'dyad-sh/dyad-chat-uploader/index.js', 'POST /generate-upload-url', 'upload-logs.dyad.localhost', 'GCS v4', 'content-length-range', 'Policies checked: 0', '15 min']) {
             assert.ok(txt.includes(want), `upload card shows "${want}":\n${txt}`)
           }
           assert.ok(!txt.includes('<anonymous>'))
@@ -438,7 +448,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
         } finally { await ctx.close() }
       }
       {
-        const { page, ctx } = await open(combo, findingPath('f-xff'))
+        const { page, ctx } = await open(combo, findingPath(F_XFF))
         try {
           const aside = inspector(page)
           const card = aside.locator('[data-slot="ratelimit-card"]')
@@ -456,7 +466,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
         } finally { await ctx.close() }
       }
       {
-        const { page, ctx } = await open(combo, findingPath('f-bola'))
+        const { page, ctx } = await open(combo, findingPath(F_BOLA))
         try {
           const aside = inspector(page)
           const card = aside.locator('[data-slot="access-sequence-card"]')
@@ -481,7 +491,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
 
   it('Technical details hold the raw identifiers; Reproduce (cURL) expands, copies and stays redacted', { timeout: 90_000 * CI_MULT }, async t => {
     if (skip || !seeded) { t.skip(skip ?? 'not seeded'); return }
-    const { page, ctx } = await open(COMBOS[2]!, findingPath('f-bola'), { clipboard: true })
+    const { page, ctx } = await open(COMBOS[2]!, findingPath(F_BOLA), { clipboard: true })
     try {
       const aside = inspector(page)
       await aside.locator('[data-slot="access-sequence-card"]').waitFor({ state: 'visible' })
@@ -499,10 +509,11 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
       const curl = repro.locator('[data-slot="repro-curl"]')
       await curl.waitFor({ state: 'visible' })
       const cmd = await curl.innerText()
-      assert.match(cmd, /^curl -i -X 'POST' 'https:\/\/tools\.bola-fux\.example\/v1\/tools\/web-search'/)
+      assert.match(cmd, /^# Step 1\. As `user_b`, send `POST \/v1\/tools\/web-search`\./)
+      assert.match(cmd, /^curl -i -X 'POST' 'https:\/\/tools\.bola-fux\.localhost\/v1\/tools\/web-search'/m)
       assert.ok(!cmd.includes('canary-session-cookie-value'), 'inline cURL is redacted')
       await repro.getByTestId('repro-copy').click()
-      await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith('curl'))
+      await waitClip(page, '# Step 1.')
       assert.ok(!(await page.evaluate(() => navigator.clipboard.readText())).includes('canary-session-cookie-value'))
       const toggleBox = await repro.getByTestId('repro-toggle').evaluate(el => ({ sh: el.scrollHeight, ch: el.clientHeight, ws: getComputedStyle(el).whiteSpace }))
       assert.ok(toggleBox.sh <= toggleBox.ch + 2 && toggleBox.ws === 'normal', `repro toggle is a multi-line-safe button: ${JSON.stringify(toggleBox)}`)
@@ -513,7 +524,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
   it('upload proof: observed JSON string renders as nested keys in the structured receipt tree; XFF repro uses the spoofed request', { timeout: 90_000 * CI_MULT }, async t => {
     if (skip || !seeded) { t.skip(skip ?? 'not seeded'); return }
     {
-      const { page, ctx } = await open(COMBOS[2]!, findingPath('f-upload'))
+      const { page, ctx } = await open(COMBOS[2]!, findingPath(F_UPLOAD))
       try {
         const aside = inspector(page)
         await aside.locator('[data-slot="upload-policy-card"]').waitFor({ state: 'visible' })
@@ -531,7 +542,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
       } finally { await ctx.close() }
     }
     {
-      const { page, ctx } = await open(COMBOS[2]!, findingPath('f-xff'))
+      const { page, ctx } = await open(COMBOS[2]!, findingPath(F_XFF))
       try {
         const aside = inspector(page)
         const repro = aside.locator('[data-slot="repro-block"]')
@@ -549,7 +560,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
     if (skip || !seeded) { t.skip(skip ?? 'not seeded'); return }
     const { page, ctx } = await open(COMBOS[2]!, `/runs/${seeded.runId}?view=findings`)
     try {
-      for (const [id, prefix] of [['f-upload', 'Unbounded gcs_v4'], ['f-xff', 'X-Forwarded-For'], ['f-bola', 'Broken object-level']] as const) {
+      for (const [id, prefix] of [[F_UPLOAD, 'Unbounded gcs_v4'], [F_XFF, 'X-Forwarded-For'], [F_BOLA, 'Broken object-level']] as const) {
         const title = await page.locator(`main [data-id="${id}"] [data-slot="finding-title"]`).innerText()
         assert.ok(title.startsWith(prefix), `${id} title: ${title}`)
       }
@@ -562,7 +573,7 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
   for (const combo of COMBOS) {
     it(`footer: Copy fix prompt (primary) + Verify Fix (secondary) fit above the fold at ${size(combo)} ${combo.theme}`, { timeout: 60_000 * CI_MULT }, async t => {
       if (skip || !seeded) { t.skip(skip ?? 'not seeded'); return }
-      const { page, ctx } = await open(combo, findingPath('f-xff'))
+      const { page, ctx } = await open(combo, findingPath(F_XFF))
       try {
         const aside = inspector(page)
         await aside.locator('[data-slot="ratelimit-card"]').waitFor({ state: 'visible' })
@@ -604,20 +615,20 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
     if (skip || !seeded) { t.skip(skip ?? 'not seeded'); return }
     const readClip = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
     {
-      const { page, ctx } = await open(COMBOS[0]!, findingPath('f-xff'), { clipboard: true })
+      const { page, ctx } = await open(COMBOS[0]!, findingPath(F_XFF), { clipboard: true })
       try {
         const aside = inspector(page)
         await aside.locator('[data-slot="ratelimit-card"]').waitFor({ state: 'visible' })
         await page.evaluate(() => navigator.clipboard.writeText(''))
         const promptBtn = aside.getByTestId('copy-primary')
         await promptBtn.click()
-        await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith('# Fix: '))
+        await waitClip(page, '# Fix: ')
         await aside.locator('[data-testid="copy-primary"] [data-slot="copy-morph"][data-copied]').waitFor({ state: 'attached' })
         assert.match(await promptBtn.innerText(), /Copied/)
         const md = await readClip(page)
         for (const want of [
-          '# Fix: X-Forwarded-For spoofing resets the login rate limit', '| Affected endpoint | `POST /v1/auth/login` |', '| Origin | https://api.ratelimit-fux.example |',
-          '903 → 902 → 901', '986 → 985', '## Reproduction (redacted cURL)', "curl -i -X 'POST' 'https://api.ratelimit-fux.example/v1/auth/login'",
+          '# Fix: X-Forwarded-For spoofing resets the login rate limit', '| Affected endpoint | `POST /v1/auth/login` |', '| Origin | https://api.ratelimit-fux.localhost |',
+          '903 → 902 → 901', '986 → 985', '## Reproduction (redacted cURL)', "curl -i -X 'POST' 'https://api.ratelimit-fux.localhost/v1/auth/login'",
           '198.51.100.77', '## Required fix', 'trusted proxies', '## Acceptance criteria', 'Verify Fix', 'kovo_verify_fix', '| Category | Rate-limit bypass |',
         ]) assert.ok(md.includes(want), `fix prompt includes ${JSON.stringify(want)}:\n${md}`)
         assert.ok(!md.includes('canary-token'), 'authorization bearer token is redacted')
@@ -633,22 +644,24 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
         const mb = await menu.boundingBox()
         assert.ok(mb && mb.y >= 0 && mb.x >= 0 && mb.x + mb.width <= 1280 && mb.y + mb.height <= 720, `menu inside viewport: ${JSON.stringify(mb)}`)
         await menu.getByRole('menuitem', { name: 'Copy MCP config' }).click()
-        await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes('mcpServers'))
+        await waitClip(page, '{\n  "mcpServers"')
         assert.deepEqual(JSON.parse(await readClip(page)), { mcpServers: { kovo: { command: 'npx', args: ['-y', '@kovo-sh/cli', 'mcp'] } } })
 
         await aside.getByTestId('copy-menu').click()
         await aside.getByRole('menuitem', { name: 'Copy as cURL' }).click()
-        await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith('curl'))
+        await waitClip(page, '# Step 1.')
+        assert.match(await readClip(page), /^curl -i -X 'POST' 'https:\/\/api\.ratelimit-fux\.localhost\/v1\/auth\/login'/m)
         assert.ok(!(await readClip(page)).includes('canary-token'), 'cURL clipboard export is redacted')
       } finally { await ctx.close() }
     }
     {
-      const { page, ctx } = await open(COMBOS[2]!, findingPath('f-bola'), { clipboard: true })
+      const { page, ctx } = await open(COMBOS[2]!, findingPath(F_BOLA), { clipboard: true })
       try {
         const aside = inspector(page)
         await aside.locator('[data-slot="access-sequence-card"]').waitFor({ state: 'visible' })
+        await page.evaluate(() => navigator.clipboard.writeText(''))
         await aside.getByTestId('copy-primary').click()
-        await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith('# Fix: '))
+        await waitClip(page, '# Fix: ')
         const md = await readClip(page)
         assert.ok(md.includes('Step 1 · User B: `POST /v1/tools/web-search` → 200 OK'), md)
         assert.ok(!md.includes('canary-session-cookie-value'), 'session cookie is redacted')
@@ -656,12 +669,13 @@ describe('5B findings UX rendered DOM + geometry (Playwright)', () => {
       } finally { await ctx.close() }
     }
     {
-      const { page, ctx } = await open(COMBOS[2]!, findingPath('f-upload'), { clipboard: true })
+      const { page, ctx } = await open(COMBOS[2]!, findingPath(F_UPLOAD), { clipboard: true })
       try {
         const aside = inspector(page)
         await aside.locator('[data-slot="upload-policy-card"]').waitFor({ state: 'visible' })
+        await page.evaluate(() => navigator.clipboard.writeText(''))
         await aside.getByTestId('copy-primary').click()
-        await page.waitForFunction(async () => (await navigator.clipboard.readText()).startsWith('# Fix: '))
+        await waitClip(page, '# Fix: ')
         const md = await readClip(page)
         for (const want of ['`dyad-sh/dyad-chat-uploader/index.js`', '`storage.googleapis.com/dyad-chat-upload`', 'content-length-range', 'Unauthenticated']) assert.ok(md.includes(want), `upload prompt includes ${want}`)
       } finally { await ctx.close() }

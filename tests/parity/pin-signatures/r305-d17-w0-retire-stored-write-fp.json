@@ -1,0 +1,4 @@
+{
+  "id": "r305-d17-w0-retire-stored-write-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:frame_is_writer_self_render+causal_boundary_uncontrolled:xss_stored_privileged_writer"
+}

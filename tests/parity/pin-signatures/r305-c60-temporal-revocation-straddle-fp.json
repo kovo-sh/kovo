@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-temporal-revocation-straddle-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:host_order_partially_stamped+replay_precedes_effect"
 }

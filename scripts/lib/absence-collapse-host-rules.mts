@@ -311,7 +311,7 @@ const unresolvedOriginToPrimary: Rule = n => {
   if (!isNullishFallback(n) || isNullish(n.right) || isEmptyString(n.right)) return null
   const read = unwrapExpression(n.left)
   return ts.isPropertyAccessExpression(read) && read.questionDotToken && read.name.text === 'origin'
-    ? 'turns an origin no route resolved into a definite one; keep the `ambiguous` / `none` arm (`boardOriginOf`)'
+    ? 'turns an origin no route resolved into a definite one; keep the `ambiguous` / `none` arm'
     : null
 }
 const declaredSecurityToEmpty: Rule = n =>

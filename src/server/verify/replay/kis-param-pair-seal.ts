@@ -29,14 +29,18 @@ const isCredentialPair = (name: string): boolean =>
   isKisCredentialKey(new URLSearchParams(name).keys().next().value ?? '')
 
 /** One `&` segment with its credential value sealed under its kept `name=`; `null`: no credential pair to keep. */
-function sealedPair(segment: string, { canaries, sealSlot }: CapsuleValueSeal): string | null {
+function sealedPair(
+  segment: string,
+  { canaries, sealSlot, texts }: CapsuleValueSeal,
+): string | null {
   const eq = segment.indexOf('=')
   if (eq <= 0 || eq === segment.length - 1) return null
   const name = segment.slice(0, eq + 1)
-  const isScrubbed = !redactKeepingCanaries(segment, canaries).startsWith(name)
+  const scrub = (text: string): string => redactKeepingCanaries(text, canaries, [], texts)
+  const isScrubbed = !scrub(segment).startsWith(name)
   if (!isScrubbed && !isCredentialPair(name)) return null
   // A name that is itself secret text has no form to keep.
-  if (redactKeepingCanaries(name, canaries) !== name) return null
+  if (scrub(name) !== name) return null
   const value = segment.slice(eq + 1)
   if (parseDecodedFormUrlEncodedPlane(segment).kind === 'malformed_percent_encoding') {
     if (isScrubbed) return null
@@ -62,12 +66,12 @@ function redactParams(
   })
   // A sealed pair holds no credential byte: shielding it (before the canaries it may embed) keeps it from `redact()`.
   const text = `${shield.sealText(head)}${kept.join('&')}${shield.sealText(tail)}`
-  return shield.redact(sealedCredentialText(text), sealed)
+  return shield.redact(sealedCredentialText(text), sealed, 'cut')
 }
 
 /** A urlencoded body, secret-free and decodable exactly when it was. */
 export const redactFormText = (text: string, shield: CapsuleValueSeal): string =>
-  redactParams('', text, '', shield)
+  shield.rewrite({ kind: 'form' }, text, own => redactParams('', text, '', own))
 
 /** A request target or `Location`, secret-free: its query pairs keep their names, and a path segment that is a
  * credential handle of the capsule carries the fingerprint its issuing body does (`sealText`). */
@@ -76,5 +80,7 @@ export function redactUrlText(url: string, shield: CapsuleValueSeal): string {
   const end = hash < 0 ? url.length : hash
   const mark = url.slice(0, end).indexOf('?')
   if (mark < 0) return shield.redact(shield.sealText(url))
-  return redactParams(url.slice(0, mark + 1), url.slice(mark + 1, end), url.slice(end), shield)
+  return shield.rewrite({ kind: 'url' }, url, own =>
+    redactParams(url.slice(0, mark + 1), url.slice(mark + 1, end), url.slice(end), own),
+  )
 }

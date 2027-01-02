@@ -6,8 +6,8 @@
   "description": "FN-R3-20 FP pin: the probe answers an empty 204 (a commit signal), but the afterRead never carries the mutation canary, so no persisted attach is proved. Must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

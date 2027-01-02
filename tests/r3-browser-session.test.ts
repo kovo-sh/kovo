@@ -1,5 +1,5 @@
 // @kernel @fixes R3-H-3
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserRoute,
@@ -65,6 +65,7 @@ function makeMockBrowser(capture: {
         }
         return {
           async newPage() { return page },
+          browser: idleBrowserCdp,
           async addInitScript(script: string) {
             capture.initScripts ??= []
             capture.initScripts.push(script)
@@ -274,7 +275,8 @@ test('R3-H-3: live createBrowserSessionProxy denies out-of-scope CONNECT and HTT
     allowLocalLab: true,
     allowedOrigins: [allowedOrigin],
     idpOrigins: [idpOrigin],
-    resolveHost: async () => ['93.184.216.34'],
+    // As the real resolver answers: an address is its own answer, every name is public.
+    resolveHost: async host => [host === '127.0.0.1' ? host : '93.184.216.34'],
   })
   t.after(() => proxy.close())
 
@@ -646,6 +648,6 @@ test('R3-H-3 & R3-H-6 static invariant: the auth browser harness has no wildcard
   const src = readFileSync(resolve(REPO_ROOT, 'src/server/boundary/auth/auth-browser-session.ts'), 'utf8')
   assert.equal(/if\s*\(\s*url\.protocol\s*===\s*'https:'\s*\)\s*return\s+true/.test(src), false, 'Must not allow arbitrary public HTTPS origins')
   assert.equal(/if\s*\(\s*method\s*===\s*'CONNECT'\s*\)\s*return\s+true/.test(src), false, 'Must not allow arbitrary CONNECT origins')
-  assert.match(src, /launch\(buildPlaywrightChromiumLaunchOptions\(\{ pinnedHosts: pins \}\)\)/, 'Chromium launches only with the hardened, DNS-pinned options')
+  assert.match(src, /launch\(buildPlaywrightChromiumLaunchOptions\(\{ pinnedHosts: pins, processes: 'per_site' \}\)\)/, 'Chromium launches only with the hardened, DNS-pinned options')
   assert.match(src, /serviceWorkers:\s*'block'/, 'Every auth browser context must block service workers')
 })

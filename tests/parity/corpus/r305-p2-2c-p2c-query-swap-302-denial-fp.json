@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/query-swap-denial-redirect.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

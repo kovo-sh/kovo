@@ -1,5 +1,5 @@
 /**
- * P33 (`<5s`, `$0`): the `S_0` clone of a live volume races the live app, and a cancelled checkout is not a lab failure.
+ * P33 (`<5s`, `$0`): a clone of a volume something still writes is no clone, and a cancelled checkout is not a lab failure.
  *  1. Files vanish from a data dir while the real clone path copies it through the real engine runner; only the
  *     container CLI is a PATH shim, which runs the real `cp`. The shim splits `cp`'s own walk in two (list the source,
  *     then copy what was listed), so a removal lands in the race window on every run.
@@ -22,10 +22,7 @@ import { describe, it, type TestContext } from 'node:test'
 
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
-import {
-  copyIntoLabVolumeClone,
-  LabVolumeCloneError,
-} from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { copyIntoLabVolumeClone } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -34,6 +31,7 @@ import {
   proveHostTestPorts,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { clonedOrThrow, cloneFaultOf } from './helpers/volume-clone-results.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const RUN = 'run-p33'
@@ -59,8 +57,6 @@ while (!fs.existsSync(path.join(dir, 'go'))) Atomics.wait(wait, 0, 0, 5)
 const out = spawnSync('cp', ['-a', '--', ...listed.map(f => vol(src.source) + '/./' + f), vol(dst.source) + '/'],
   { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
 const err = (out.stderr.replaceAll(vol(src.source), src.target).replaceAll(vol(dst.source), dst.target))
-const noise = path.join(dir, 'noise')
-if (fs.existsSync(noise)) fs.writeSync(2, fs.readFileSync(noise))
 fs.writeSync(2, err)
 const forced = path.join(dir, 'exit')
 process.exit(fs.existsSync(forced) ? Number(fs.readFileSync(forced, 'utf8')) : out.status)
@@ -70,7 +66,9 @@ interface Bench {
   readonly dir: string
   readonly live: string
   /** Clone the live volume, running `between` after `cp` listed it and before it copies. */
-  clone(between: (listed: readonly string[]) => Promise<void> | void): Promise<void>
+  clone(
+    between: (listed: readonly string[]) => Promise<void> | void,
+  ): ReturnType<typeof copyIntoLabVolumeClone>
 }
 
 function bench(t: TestContext): Bench {
@@ -112,11 +110,6 @@ function bench(t: TestContext): Bench {
           imageName: 'app-a:latest',
           labels: [],
           context: 'p33 clone',
-          content: {
-            kind: 'sqlite_fork',
-            liveFile: '/app/data/app.sqlite',
-            forkFile: '/app/data/s0.sqlite',
-          },
         },
         signal,
       )
@@ -140,7 +133,7 @@ function bench(t: TestContext): Bench {
 const JOURNAL = 'app.sqlite-wal'
 
 describe('volume clone vs. a live SQLite app', () => {
-  it('a vanished journal of the live file is fine; any other file fails the clone, a host-minted one too', async t => {
+  it('any file that vanishes while it is copied fails the clone, a journal or an older snapshot too', async t => {
     const clones = (names: readonly string[]) => {
       const b = bench(t)
       for (const name of names) writeFileSync(join(b.live, name), 'x')
@@ -148,33 +141,16 @@ describe('volume clone vs. a live SQLite app', () => {
         for (const name of names) rmSync(join(b.live, name))
       })
     }
-    await clones([JOURNAL])
+    clonedOrThrow(await clones([]))
     const minted = `kovo-s0-${'0f'.repeat(8)}.sqlite`
-    for (const names of [['app.key'], ['app.key', JOURNAL], ['notes.sqlite-wal'], [minted]])
-      await assert.rejects(
-        clones(names),
-        (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(names[0]!),
-      )
+    for (const name of [JOURNAL, minted, 'app.key', 'notes.sqlite-wal'])
+      assert.ok((await cloneFaultOf(clones([name]))).detail.includes(name), name)
   })
 
-  it('a cp killed after it named only the vanished journal is a partial copy, never a clone', async t => {
+  it('a killed cp is never a clone', async t => {
     const b = bench(t)
-    writeFileSync(join(b.live, JOURNAL), 'x')
     writeFileSync(join(b.dir, 'exit'), '137')
-    await assert.rejects(
-      b.clone(() => rmSync(join(b.live, JOURNAL))),
-      LabVolumeCloneError,
-    )
-  })
-
-  it('any other stderr line beside the vanished journal fails the clone', async t => {
-    const b = bench(t)
-    writeFileSync(join(b.live, JOURNAL), 'x')
-    writeFileSync(join(b.dir, 'noise'), 'engine: write error\n')
-    await assert.rejects(
-      b.clone(() => rmSync(join(b.live, JOURNAL))),
-      LabVolumeCloneError,
-    )
+    await cloneFaultOf(b.clone(() => {}))
   })
 })
 
@@ -202,7 +178,7 @@ describe('an aborted checkout is recorded as aborted', () => {
       onCounter: name => void counters.push(name),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
-    await host.runExploreScript({ script: `await kovo.http('alice', '/a')` }, cancel)
+    await host.runExploreScript({ script: `await kovo.user('alice').fetch('/a')` }, cancel)
     const prefix = 'coding_prove.fork.explore_unavailable.'
     const tokens = counters.filter(c => c.startsWith(prefix)).map(c => c.slice(prefix.length))
     return { persisted, tokens }

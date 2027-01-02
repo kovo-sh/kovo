@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { startsBuildGate, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const lab = await import(pathToFileURL(join(SRC, 'lab-boot.mjs')).href)
@@ -124,7 +124,7 @@ function boot(f, engine) {
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,
@@ -268,10 +268,12 @@ function labelledSeedEngine(f, { seedRows, upFails }) {
   const base = seedEngine(f, 0)
   let ps = 0
   const compose = base.engine.compose
-  base.engine.compose = async args => {
+  base.engine.compose = async (args, options) => {
+    if (startsBuildGate(args)) return compose(args, options)
     let rest = args.slice(args.lastIndexOf('-f') + 2)
     while (rest[0] === '--env-file') rest = rest.slice(2)
-    if (rest[0] === 'up') {
+    // The gate alone starts no service of the lab file.
+    if (rest[0] === 'up' && rest.at(-1) !== 'kovo-egress') {
       base.ups.push(rest)
       return upFails && base.ups.length === 1
         ? { code: 1, stdout: '', stderr: 'container app-a-seed-1 exited (0)\n' }

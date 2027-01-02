@@ -5,9 +5,7 @@
   "description": "Independent R3-05 review of C68-W2-K2 (h2) rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate). The member's parent denial is a query-gated representation read (GET parent entity with an admin-representation query parameter -> 403, owner 200, re-denied 403), while the probe is an unfiltered child read without that query parameter. Every other leg is present (owner create-mint of E, owner create-mint of child item, post-denial alive, owner read of probe request in window, anonymous 401 on child). A query- or header-gated representation denial on the parent never licenses an unfiltered child read: rejects as parent_read_gate_not_ancestor.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/collection-membership.ts"
     ],
     "classes": [

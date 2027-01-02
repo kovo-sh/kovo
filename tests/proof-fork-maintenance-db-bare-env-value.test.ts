@@ -24,8 +24,6 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
-import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -33,8 +31,9 @@ import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingr
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -99,6 +98,7 @@ async function bootedRun(
       calls.push([...argv])
       return engine.answer(argv) ?? siblings(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
@@ -135,16 +135,14 @@ async function bootedRun(
       networkIdentity: { kind: 'service_aliases' },
     },
     primaryContainer: PRIMARY,
-    primaryData: { kind: 'none' },
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
-    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -180,7 +178,9 @@ for (const user of ['postgres', 'app']) {
         [ENV_BASE, { ...extra }],
       ] as const) {
         const h = await bootedRun(t, { user, env: { ...env }, extraEnv: { ...extraEnv } })
-        const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
+        const outcome = await h.router
+          .portFor('run-pf')
+          .fork(AbortSignal.timeout(4_000), FRESH_STATE)
         assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
         if (outcome.kind !== 'forked') return
         assert.equal(outcome.fork.backend, 'cloned_server')
@@ -206,7 +206,7 @@ for (const user of ['postgres', 'app']) {
         const aliases = flagValues(clone, '--network-alias')
         for (const alias of ['postgres', 'db', 'app-db-1', SERVER])
           assert.ok(aliases.includes(alias), `the clone answers ${alias}`)
-        assert.deepEqual(outcome.fork.connections, [
+        assert.deepEqual(databasesOf(outcome.fork).connections, [
           { ...appConn(user), container: nameOf(clone) },
           { ...appConn(user), database: 'postgres', container: nameOf(clone) },
         ])
@@ -233,7 +233,7 @@ test('an env naming the live server by any other spelling still launches only on
   ]
   for (const extra of spellings) {
     const h = await bootedRun(t, { user: 'app', env: { ...ENV_BASE, ...extra }, extraEnv: {} })
-    const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
+    const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(extra))
     const [run] = h.engine.forkApps
     assert.deepEqual(flagValues(run ?? [], '--network'), h.engine.networks)
@@ -254,7 +254,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     const mountArgs = ['--mount', mount]
     const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
     assert.deepEqual(
-      bareRefusal(await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))),
+      bareRefusal(await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)),
       { kind: 'unavailable', reason },
       JSON.stringify(mountArgs),
     )
@@ -270,12 +270,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     extraEnv: {},
     mountArgs: ['--mount', 'type=volume,source=kovo-lab-data-app-0011,target=/app/uploads'],
   })
-  const outcome = await twin.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
+  const outcome = await twin.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   await twin.router.disposeRun('run-pf')
-})
-
-test('selection: every sibling of one server is ONE tuple (never ambiguous)', async () => {
-  const conns = [appConn('app'), { ...appConn('app'), database: 'postgres' }]
-  assert.deepEqual(selectForkDbConnections(conns), { kind: 'selected', live: conns })
 })

@@ -5,9 +5,8 @@
   "description": "R3-05 P0 3eecb7ba2b rejecting pin (owner-sent capability veto, GraphQL multipart upload). principal_b creates a canary-seeded template with a GraphQL multipart request spec upload (`operations` + `map` + one file part) whose file part carries the owner-chosen clone key only as its Content-Disposition field `name` (and the matching `map` key); no response ever serves it. principal_a clones the template presenting that key in the clone body and reads the copy. The decoded args are the operation variables only, so the part name is no decoded argument name, yet QA-7D42-B dropped every field `name` from the multipart framing plane: derived_copy confirmed. A part name the decoded args do not read as a key is a framing value in owner-sent-capability.ts, so the read must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/protocol/codecs/multipart-envelope.ts"
+      "src/server/protocol/codecs/multipart-envelope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

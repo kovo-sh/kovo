@@ -1,0 +1,4 @@
+{
+  "id": "k3-cae-fp-04-self-enrollment-misattributed",
+  "signature": "cross_account_enrollment/canary_absent_in_enrolled_read+identity_path_array_segment+self_enrollment_actor_retained+self_identity_not_caller_varying"
+}

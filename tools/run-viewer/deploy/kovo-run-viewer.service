@@ -1,0 +1,18 @@
+# Written by tools/run-viewer/deploy/install.sh, which fills in the names between @ signs.
+[Unit]
+Description=Kovo run viewer
+
+[Service]
+WorkingDirectory=@REPO@
+# Holds KOVO_RUN_VIEWER_TOKEN, readable by its owner only. Without it the service does not start.
+EnvironmentFile=@TOKEN_FILE@
+ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --host "@BIND_HOST@"
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5
+# 2 is wrong usage, such as pages that were never built: starting again would not help.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target

@@ -14,6 +14,10 @@
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - no verdict again (no host) leaves it `unverified`: it gates alone when it leads, as before;
+ *        - a host fault (`host-deps`, `node-runtime`) is no verdict on the branch either: it stays `unverified`, so the
+ *          orphan repair sweep never spends the ticket's repair on a clean head;
+ *        - a FAIL of a whole-tree check (the typecheck, a static ratchet) that main ALONE does not provably pass is no
+ *          verdict on the branch either (`mainHealth`, the primitive every red-main path asks): it stays `unverified`;
  *        - a FAIL first gets the job-done path's ONE flake retry (kovo-dispatch-auto-merge `retryPreEnqueueFlake`:
  *          an isolated merged-tree re-run of failed test files the branch did not touch), which ledgers its final
  *          outcome on the head in this queue dir: a recovered retry is a pass (the ticket is `verified`), a load
@@ -21,7 +25,8 @@
  *        - an unreadable verdict row (an I/O fault, no verdict) leaves it `unverified`, never ejected;
  *        - a FAIL that stands against the current main refuses it as enqueue does
  *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
- *          on the `--status` dispatch-rejection ledger.
+ *          on the `--status` dispatch-rejection ledger. No dispatcher waits on such a ticket, so it settles under a
+ *          status the orphan repair sweep owns (`refusedStatus`).
  * No timer and no cap: the re-check's own outcome decides; the next landing (or a new unverified head) re-runs it.
  * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
  */
@@ -29,10 +34,12 @@ import { dirname } from 'node:path'
 import { bootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
+import { hostFaultPreEnqueueReason, wholeTreePreEnqueueReason } from './kovo-dispatch-red-main.mts'
+import type { MainHealth } from './main-health-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { awaitsRecheck } from './merge-train-batch-size.mts'
-import * as queueLib from './merge-train-queue.mjs'
+import { markFailed } from './merge-train-settlement.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
   deferredResult,
@@ -68,11 +75,10 @@ export interface RecheckTally {
   readonly skipped: number
 }
 
-// `withQueue` is a queue internal outside the typed `.d.mts` surface: typed at a dynamic import (as in
-// merge-train-orphan-sweep.mts), never an escape cast.
-const { markFailed } = queueLib
+// `withQueue` typed at a dynamic import (as in merge-train-orphan-sweep.mts) over the raw stored ticket fields this
+// module reads, never an escape cast.
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { withQueue } = (await import(sibling('./merge-train-queue.mjs'))) as {
+const { withQueue } = (await import(sibling('./merge-train-queue-store.mts'))) as {
   withQueue<T>(file: string, mutate: (q: { entries: QueueEntry[] }) => T): T
 }
 
@@ -120,14 +126,32 @@ function settleFact(file: string, head: RecheckHead, fact: PreEnqueueFact): bool
   })
 }
 
-function runCheck(check: RecheckCheck, head: RecheckHead): PreEnqueueResult {
+async function runCheck(
+  check: RecheckCheck,
+  mainHealth: MainHealth,
+  head: RecheckHead,
+): Promise<PreEnqueueResult> {
   try {
-    return check(head)
+    const result = check(head)
+    // A host fault says nothing about the head: ledgered as no verdict, never as a FAIL that ejects the ticket.
+    if (!result.ok && hostFaultPreEnqueueReason(result.reason))
+      return deferredResult('setup', `${result.reason}: ${result.firstError}`, result.elapsedMs)
+    if (result.ok || !wholeTreePreEnqueueReason(result.reason)) return result
+    const main = await mainHealth()
+    if (main.kind === 'green') return result
+    const why = `${result.reason} failed, but main alone is ${main.kind}: ${main.why}`
+    return deferredResult('setup', why, result.elapsedMs)
   } catch (err) {
     // A check that could not run (refs unresolved, spawn error) reached no verdict on the head: it stays unverified.
     return deferredResult('setup', `re-check threw: ${(err as Error).message}`, 0)
   }
 }
+
+/** The repairable status of a refused head, as the queued-ticket re-check settles it (merge-train-queued-recheck.mts). */
+const refusedStatus = (failed: PreEnqueueResult) =>
+  !failed.ok && failed.reason === 'conflict'
+    ? MERGE_STATUS.CONFLICT_DEFERRED
+    : MERGE_STATUS.STATIC_COLLISION
 
 /** A failed re-check's flake retry; a retry that threw leaves the FAIL standing, with one line naming why. */
 function retryFlake(
@@ -148,22 +172,24 @@ function retryFlake(
  * main the re-check runs against (recorded on a refused ticket's failure). Returns the tally; `say` gets one line per
  * transition.
  */
-export function recheckUnverifiedTickets(o: {
+export async function recheckUnverifiedTickets(o: {
   readonly file: string
   readonly mainSha: string
   readonly check: RecheckCheck
+  /** Main alone on the whole-tree checks, asked only about a head that fails one of them. */
+  readonly mainHealth: MainHealth
   readonly flake: RecheckFlake
   readonly say: (line: string) => void
   readonly pid?: number
   readonly now?: () => Date
-}): RecheckTally {
+}): Promise<RecheckTally> {
   const now = o.now ?? (() => new Date())
   const queueDir = dirname(o.file)
   const heads = startRechecks(o.file, o.pid ?? process.pid, now().toISOString())
   const tally = { started: heads.length, verified: 0, refused: 0, stillUnverified: 0, skipped: 0 }
   for (const head of heads) o.say(`${TAG} start ${at(head)} was=${JSON.stringify(head.diagnostic)}`)
   for (const head of heads) {
-    const result = runCheck(o.check, head)
+    const result = await runCheck(o.check, o.mainHealth, head)
     recordPreEnqueueVerdict(queueDir, { branch: head.branch, sha: head.sha, result }, now)
     if (!result.ok) retryFlake(o.flake, head, result, o.say)
     const outcome = recheckOutcome(preEnqueueStanding(queueDir, head.branch, head.sha), head)
@@ -171,7 +197,7 @@ export function recheckUnverifiedTickets(o: {
       case 'refused': {
         const settled = markFailed(head.branch, head.sha, {
           file: o.file,
-          status: MERGE_STATUS.FAIL,
+          status: refusedStatus(result),
           reason: outcome.line,
           mainSha: o.mainSha,
           queuedOnly: true,

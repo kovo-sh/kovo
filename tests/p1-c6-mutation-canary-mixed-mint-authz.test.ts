@@ -14,6 +14,9 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import {
   exclusiveNonAuthzMintOf,
   hasExclusiveNonAuthzMint,
+  NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
+  NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { recordedProbeIntentOf } from '../src/server/verify/coding-prove/prove-universal-intent.ts'
@@ -48,6 +51,7 @@ function writeRoundOf(kinds: readonly string[]) {
     mints: new Map(kinds.map((kind, i) => [`h${i}`, { handle: `h${i}`, kind, plaintext: kind }])),
     oobMints: [],
     browserExecNonces: [],
+    webauthnMints: [],
     settleSeries: [],
     exchanges: [hop(1, 'POST', 'alice', 'admin'), probe],
     proveCalls: [
@@ -68,6 +72,9 @@ function writeRoundOf(kinds: readonly string[]) {
     ]),
     [],
     NON_AUTHZ_PREMISE_MINTS,
+    NO_CROSS_SITE_SURFACE,
+    NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
   const intent = recordedProbeIntentOf(
     state as unknown as Parameters<typeof recordedProbeIntentOf>[0],

@@ -2,21 +2,21 @@
 // snapshot (memoised in `useRunModel()`). Views read from here instead of
 // re-deriving. Everything is real data; no links are invented.
 import type { RunDetail } from '../run-state.ts'
-import { isCurrentGoalRevisionFinding, normalizeFindingSeverity, projectRunFindings, runFindingsScopeContext } from '../../findings-view.ts'
+import { isCurrentGoalRevisionFinding, projectRunFindings, runFindingsScopeContext } from '../../findings-view.ts'
 import type { CanonicalSeverity, FindingsView } from '../../findings-view.ts'
 import { groupLeadsByCustody, projectRunLeads, reviewedLeadCounts } from '../../report-summary.ts'
 import type { LeadsByCustody, ReviewedLeadCounts, RunLead } from '../../report-summary.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
-import { capF, firstSentence, host, sharedApex, words } from './format.ts'
+import { capF, fmtN, host, plural, sharedApex, words } from './format.ts'
 import { covCat, FSTAT_ORDER, PHASE_ORDER, SEV, SEV_ORDER } from './meta.ts'
-import type { RiskTier, Severity } from './meta.ts'
+import type { RiskTier } from './meta.ts'
+import { recordedRoutes } from './route-reading.ts'
 
 export type Detail = RunDetail
 export type Run = RunDetail['run']
 export type FindingRow = RunDetail['findings'][number]
 export type Assignment = RunDetail['assignments'][number]
 export type Exchange = RunDetail['exchangesSummary'][number]
-export type Approval = RunDetail['approvals'][number]
 export type Coverage = RunDetail['coverageEntries'][number]
 export type Message = RunDetail['messages'][number]
 export type Fact = RunDetail['facts'][number]
@@ -35,17 +35,28 @@ export interface RunEvent {
   createdAt: number
 }
 
+/**
+ * The note every host gets when a run ends without a finding on it (`v9_sweep_no_candidate_formed`). Failed proof attempts
+ * are not counted there, so it calls a well-tested host a gap; no view shows it.
+ */
+export const isSweepCloseGap = (x: { proofGapReason?: string | null }): boolean =>
+  x.proofGapReason?.startsWith('v9_sweep_') === true
+
+/** New runs save one entry per host without any tag: that is a list of hosts, not a ranking. Older runs ranked theirs. */
+export const isThreatRanking = (entries: readonly { surfaceTags?: readonly string[] }[]): boolean =>
+  entries.some(e => (e.surfaceTags?.length ?? 0) > 0)
+
 // ---------------------------------------------------------------- verdict
 
 export interface Verdict {
   /** One-line headline (B): "Two medium-severity weaknesses confirmed across 30 hosts; nothing high or critical." */
   hed: string
-  /** Second line, used while paused ("Six Tier 3 requests are waiting…"). */
+  /** Second line, used while paused. */
   dek: string | null
   /** The most serious finding (confirmed when complete; worst drafted while paused). */
   worst: FindingRow | null
   conf: {
-    /** High / Moderate / Limited / Provisional / Not yet assessed */
+    /** How much was requested ("32 of 40 routes requested"), or Provisional / Not yet assessed / Coverage not recorded. */
     word: string
     text: string
     /** [count, colour, label] segments for the confidence meter. */
@@ -68,7 +79,6 @@ export interface Verdict {
   reportable: number
   suppressed: number
   followups: number
-  pendingApprovals: Approval[]
 }
 
 export function buildVerdict(d: Detail, findings: readonly FindingRow[], interrupted: boolean): Verdict {
@@ -94,8 +104,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   }
   const confirmed = view.confirmed
   const hosts = r.approved.length || new Set(d.coverageEntries.map(x => x.origin)).size
-  const pendingApprovals = d.approvals.filter(a => a.status === 'pending')
-  const followups = d.coverageEntries.filter(x => x.status === 'needs_follow_up').length
+  const followups = d.coverageEntries.filter(x => x.status === 'needs_follow_up' && !isSweepCloseGap(x)).length
   const hostsW = words(hosts) + ' host' + (hosts === 1 ? '' : 's')
   let hed: string
   let dek: string | null = null
@@ -105,15 +114,13 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   if (r.status === 'waiting') {
     hed = 'Awaiting your consent to begin. Nothing has been sent.'
   } else if (live && confirmed.length === 0) {
-    const p = pendingApprovals.length
     const state = r.status === 'running' ? 'the investigation is running' : r.status === 'budget_paused' ? 'the run is paused at its budget' : 'the investigation is paused'
     hed = c.total
       ? 'None confirmed yet' + (openReviewed ? ' (' + wp(openReviewed, 'reviewed lead') + ')' : '') + '; ' + state + '.'
       : 'No findings drafted yet; ' + state + '.'
     const dekParts: string[] = []
     if (interrupted) dekParts.push('The application restarted mid-round.')
-    if (p) dekParts.push(wp(p, 'approval-gated write request') + ' waiting on your decision before work can resume.')
-    else if (r.status !== 'running') dekParts.push('Resume to continue from saved evidence.')
+    if (r.status !== 'running') dekParts.push('Resume to continue from saved evidence.')
     dek = dekParts.length ? dekParts.join(' ') : null
     // Only reportable rows can headline; unverified leads never stand in as the "worst" finding.
     worst = [...view.advisories]
@@ -138,34 +145,32 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   }
   let conf: Verdict['conf']
   if (r.status === 'waiting') {
-    conf = { word: 'Not yet assessed', text: 'Confidence is earned by automated replay once work begins. Nothing has been observed.', seg: [] }
+    conf = { word: 'Not yet assessed', text: 'Nothing has been requested yet.', seg: [] }
   } else {
-    // Confidence is earned only by reportable findings (runtime-confirmed vs static advisory);
-    // reviewed leads are disclosed beside it but never enter the ratio.
-    const reportable = c.reportable
+    // Only confirmed findings are stored, so their share says nothing: what a reader can go by is how much was requested.
+    const latest = d.reports.reduce<Report | null>((best, x) => (best && best.version >= x.version ? best : x), null)
+    const routes = recordedRoutes(latest?.body)
+    const word = live ? 'Provisional'
+      : routes ? fmtN(routes.requested) + ' of ' + plural(routes.found, 'route') + ' requested' : 'Coverage not recorded'
     const k = confirmed.length
-    const ratio = reportable ? k / reportable : 0
-    const word = live ? 'Provisional' : !reportable ? 'Limited' : ratio >= 0.6 ? 'High' : ratio >= 0.3 ? 'Moderate' : 'Limited'
-    const parts = [reportable
-      ? k + ' of ' + reportable + ' reportable findings confirmed by automated replay'
-      : 'No findings confirmed by automated replay']
-    if (n.static_verified) parts.push(n.static_verified + ' static ' + (n.static_verified === 1 ? 'advisory' : 'advisories'))
+    const parts = [k ? plural(k, 'finding') + ' confirmed by automated replay' : 'No findings confirmed by automated replay']
+    if (n.static_verified) parts.push(plural(n.static_verified, 'static advisory', 'static advisories') + ' from an older version of Kovo')
     if (n.dismissed) parts.push(n.dismissed + ' dismissed on replay')
     if (openReviewed) parts.push(openReviewed + ' reviewed ' + (openReviewed === 1 ? 'lead' : 'leads') + ' not counted')
     let text = parts.join('; ') + '.'
     if (followups) text += ' ' + wp(followups, 'coverage area needs', 'coverage areas need') + ' follow-up.'
     conf = {
       word, text,
-      seg: [
-        [k, 'var(--fg-2)', 'Confirmed'],
-        [n.static_verified, 'var(--fg-3)', 'Static advisory'],
-      ],
+      seg: routes ? [
+        [routes.requested, 'var(--fg-2)', 'Requested'],
+        [routes.found - routes.requested, 'var(--line-2)', 'Not requested'],
+      ] : [],
     }
   }
   return {
     hed, dek, worst, conf, n, confirmedBySeverity: c.byConfirmedSeverity, leads,
     leadsByCustody: groupLeadsByCustody(leads), reviewed, openReviewed, hosts,
-    confirmed: c.confirmed, reportable: c.reportable, suppressed: c.suppressed, followups, pendingApprovals,
+    confirmed: c.confirmed, reportable: c.reportable, suppressed: c.suppressed, followups,
   }
 }
 
@@ -183,75 +188,7 @@ export function buildRunLeads(d: Detail, view: FindingsView<FindingRow>): RunLea
   })
 }
 
-// ---------------------------------------------------------------- queue (E's triage)
-
-export type QueueSection = 'decide' | 'review' | 'follow' | 'done'
-export type QueueItem =
-  | { key: string; kind: 'consent'; title: string; t: number }
-  | { key: string; kind: 'approval'; ap: Approval; title: string; t: number }
-  | {
-    key: string; kind: 'finding'; bundle: boolean; list: FindingRow[]; finding: FindingRow
-    sev: Severity; status: string; origins: string[]; title: string; t: number
-  }
-  | { key: string; kind: 'follow'; cov: Coverage; title: string; origins: string[]; t: number; risk: number }
-
-export type QueueBase = Record<QueueSection, QueueItem[]>
-
-/**
- * Queue key of the consent item. Discovery consent and the later scope approval are two
- * separate decisions, so the key carries the phase: approving discovery must not mark the
- * scope review (same run, phase `review`) as already decided.
- */
-export const consentKey = (run: Pick<Run, 'phase'>) => 'consent:' + run.phase
-
-/** True when a still-pending approval has passed its client-side expiry timestamp. */
-export function isApprovalExpired(a: Pick<Approval, 'status' | 'expiresAt'>, now = Date.now()): boolean {
-  return a.status === 'pending' && Number.isFinite(a.expiresAt) && a.expiresAt > 0 && now >= a.expiresAt
-}
-
-export const QSEC: [QueueSection, string, string][] = [
-  ['decide', 'Decide', 'Needs your decision before work continues'],
-  ['review', 'Review', 'Unreviewed investigation drafts; none confirmed by replay'],
-  ['follow', 'Follow up', 'Coverage the coordinator flagged'],
-  ['done', 'Done', 'Server-side decisions and approval audit log'],
-]
-
-function buildQueue(
-  d: Detail, findings: readonly FindingRow[], risk: Map<string, ThreatEntry>, _evidenceById: Map<string, Evidence>, now = Date.now(),
-): QueueBase {
-  const run = d.run
-  const riskRank = (o: string) => ({ critical: 0, high: 1, medium: 2, low: 3 } as Record<string, number>)[risk.get(o)?.riskTier ?? ''] ?? 4
-  const base: QueueBase = { decide: [], review: [], follow: [], done: [] }
-  if (run.status === 'waiting' && (run.phase === 'consent' || run.phase === 'review')) {
-    base.decide.push({ key: consentKey(run), kind: 'consent', title: run.phase === 'review' ? 'Approve scope to start the run' : 'Approve discovery to start the run', t: run.createdAt })
-  }
-  for (const a of d.approvals.slice().sort((x, y) => x.createdAt - y.createdAt)) {
-    const it: QueueItem = { key: 'ap:' + a.id, kind: 'approval', ap: a, title: a.method + ' ' + host(a.origin) + a.pathAndQuery, t: a.createdAt }
-    ;(a.status === 'pending' && !isApprovalExpired(a, now) ? base.decide : base.done).push(it)
-  }
-  // Open unverified leads backed by a finding row land in Review (same projection as every count).
-  const findingById = new Map(findings.map(f => [f.id, f]))
-  for (const lead of buildRunLeads(d, projectRunFindings(findings, runFindingsScopeContext(d.run, d)))) {
-    const f = lead.state === 'open' && lead.findingId ? findingById.get(lead.findingId) : undefined
-    if (!f) continue
-    base.review.push({
-      key: 'lead:' + f.id, kind: 'finding', bundle: false, list: [f], finding: f, sev: normalizeFindingSeverity(f.severity),
-      status: f.status, origins: [f.origin], title: f.title, t: lead.createdAt ?? run.createdAt,
-    })
-  }
-  // Follow-ups send a real `inject_hint` command only while the run can still plan.
-  const canScheduleFollowUp = run.phase !== 'complete' && !isTerminalRunStatus(d.activity?.lifecycle ?? run.status)
-  if (canScheduleFollowUp) {
-    for (const x of d.coverageEntries.filter(c => c.status === 'needs_follow_up')) {
-      base.follow.push({ key: 'cv:' + x.id, kind: 'follow', cov: x, title: firstSentence(x.summary), origins: [x.origin], t: x.updatedAt || run.createdAt, risk: riskRank(x.origin) })
-    }
-    base.follow.sort((a, b) => a.kind === 'follow' && b.kind === 'follow' ? a.risk - b.risk || host(a.cov.origin).localeCompare(host(b.cov.origin)) : 0)
-  }
-  base.done.sort((a, b) => b.t - a.t)
-  return base
-}
-
-// ---------------------------------------------------------------- surface (D's matrix)
+// ---------------------------------------------------------------- surface
 
 export interface SurfaceOrigin {
   origin: string
@@ -276,12 +213,10 @@ export interface SurfaceModel {
   findingsByOrigin: Record<string, FindingRow[]>
   findingsByCell: Record<string, FindingRow[]>
   workersByOrigin: Record<string, Set<string>>
-  approvalsByOrigin: Record<string, Approval[]>
   maxExchanges: number
 }
 
 export const cellKey = (origin: string, category: string) => origin + '|' + category
-export const cellStatus = (m: SurfaceModel, origin: string, category: string) => m.cov[origin]?.[category]?.status ?? 'untested'
 
 function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunModel, 'findingById' | 'workerById' | 'exchangesByOrigin' | 'risk'>): SurfaceModel {
   const set = new Map<string, true>()
@@ -294,7 +229,7 @@ function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunMo
   if (!set.size) { d.project.seeds.forEach(s => add(/^https?:\/\//.test(s) ? s : 'https://' + s)); ghost = true }
   const apex = sharedApex([...set.keys()].map(host))
   const cov: SurfaceModel['cov'] = {}
-  d.coverageEntries.forEach(x => { (cov[x.origin] ??= {})[x.category] = x })
+  d.coverageEntries.forEach(x => { if (!isSweepCloseGap(x)) (cov[x.origin] ??= {})[x.category] = x })
   const fBy: Record<string, FindingRow[]> = {}
   const fCell: Record<string, FindingRow[]> = {}
   for (const f of findings) {
@@ -316,8 +251,6 @@ function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunMo
   d.assignments.forEach(a => { if (a.sourceOrigins.length <= 3) a.sourceOrigins.forEach(o => addW(o, a.id)) })
   d.exchangesSummary.forEach(e => addW(e.origin, e.assignmentId))
   d.coverageEntries.forEach(x => addW(x.origin, x.assignmentId))
-  const apprBy: Record<string, Approval[]> = {}
-  d.approvals.forEach(a => (apprBy[a.origin] ??= []).push(a))
   const origins: SurfaceOrigin[] = [...set.keys()].map(o => {
     const t = ix.risk.get(o)
     return {
@@ -325,7 +258,10 @@ function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunMo
       nf: (fBy[o] ?? []).length, nx: (ix.exchangesByOrigin.get(o) ?? []).length, ncov: Object.keys(cov[o] ?? {}).length,
     }
   })
-  return { origins, ghost, apex, cov, findingsByOrigin: fBy, findingsByCell: fCell, workersByOrigin: wBy, approvalsByOrigin: apprBy, maxExchanges: Math.max(1, ...origins.map(o => o.nx)) }
+  return {
+    origins, ghost, apex, cov, findingsByOrigin: fBy, findingsByCell: fCell, workersByOrigin: wBy,
+    maxExchanges: Math.max(1, ...origins.map(o => o.nx)),
+  }
 }
 
 // ---------------------------------------------------------------- workflow inputs
@@ -361,7 +297,6 @@ function buildWorkflow(d: Detail, ix: Pick<RunModel, 'workerById' | 'factById' |
     for (const fid of a.parentFactIds) push(ix.factById.get(fid)?.assignmentId, a.id, 'causal')
     const step = a.stepId ? ix.stepById.get(a.stepId) : undefined
     if (step) {
-      for (const sid of step.dependsOnStepIds) push(ix.stepById.get(sid)?.assignedWorkerId, a.id, 'causal')
       for (const fid of step.dependsOnFactIds) push(ix.factById.get(fid)?.assignmentId, a.id, 'causal')
     }
   }
@@ -388,11 +323,9 @@ export interface RunModel {
   findingById: Map<string, FindingRow>
   workerById: Map<string, Assignment>
   stepById: Map<string, ChainStep>
-  stepByWorker: Map<string, ChainStep>
   exchangeById: Map<string, Exchange>
   evidenceById: Map<string, Evidence>
   factById: Map<string, Fact>
-  approvalById: Map<string, Approval>
   factsByWorker: Map<string, Fact[]>
   evidenceByWorker: Map<string, Evidence[]>
   exchangesByWorker: Map<string, Exchange[]>
@@ -406,9 +339,6 @@ export interface RunModel {
   risk: Map<string, ThreatEntry>
   /** Approved scope origins (falls back to project seeds before consent). */
   scopeOrigins: string[]
-  queue: QueueBase
-  /** queue item lookup by key, across all sections */
-  queueItem: Map<string, QueueItem>
   surface: SurfaceModel
   workflow: WorkflowModel
   /** Latest report, if any. */
@@ -448,7 +378,6 @@ export function computeRunEnd(d: Detail): number {
     for (const x of list) { p(x.createdAt); p(x.updatedAt) }
   }
   for (const c of d.coverageEntries) p(c.updatedAt)
-  for (const a of d.approvals) { p(a.createdAt); p(a.decidedAt) }
   for (const list of [d.boardMessages, d.facts, d.evidence, d.messages, d.reports, d.retestRuns]) {
     for (const x of list) p(x.createdAt)
   }
@@ -495,7 +424,6 @@ export function normalizeRunDetail(detail: Detail): Detail {
     findings: rows(d.findings, ['evidenceIds', 'exchangeIds'], { title: '', origin: '', category: '', id: '' }),
     chainSteps: rows(d.chainSteps, ['dependsOnStepIds', 'dependsOnFactIds'], { id: '' }),
     exchangesSummary: rows(d.exchangesSummary, [], { origin: '', id: '' }),
-    approvals: rows(d.approvals, [], { origin: '', method: 'GET', pathAndQuery: '', id: '' }),
     coverageEntries: rows(d.coverageEntries, [], { origin: '', category: '', id: '' }),
     evidence: rows(d.evidence, [], { id: '' }),
     facts: rows(d.facts, [], { id: '' }),
@@ -510,7 +438,7 @@ export function normalizeRunDetail(detail: Detail): Detail {
   return out as unknown as Detail
 }
 
-export function buildRunModel(d: Detail, now = Date.now()): RunModel {
+export function buildRunModel(d: Detail): RunModel {
   const byId = <T extends { id: string }>(xs: readonly T[]) => new Map(xs.map(x => [x.id, x]))
   const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]) }
   const allFindings = d.findings
@@ -518,11 +446,9 @@ export function buildRunModel(d: Detail, now = Date.now()): RunModel {
   const findingById = byId(allFindings)
   const workerById = byId(d.assignments)
   const stepById = byId(d.chainSteps)
-  const stepByWorker = new Map(d.chainSteps.filter(s => s.assignedWorkerId).map(s => [s.assignedWorkerId!, s]))
   const exchangeById = byId(d.exchangesSummary)
   const evidenceById = byId(d.evidence)
   const factById = byId(d.facts)
-  const approvalById = byId(d.approvals)
   const factsByWorker = group(d.facts, f => f.assignmentId)
   const evidenceByWorker = group(d.evidence, e => e.assignmentId)
   const exchangesByWorker = group(d.exchangesSummary, e => e.assignmentId)
@@ -556,10 +482,6 @@ export function buildRunModel(d: Detail, now = Date.now()): RunModel {
   const scopeFromCandidates = d.run.candidates.filter(c => approved.has(c.id)).map(c => c.origin)
   const scopeOrigins = scopeFromCandidates.length ? scopeFromCandidates : d.project.seeds
 
-  const queue = buildQueue(d, findings, risk, evidenceById, now)
-  const queueItem = new Map<string, QueueItem>()
-  for (const list of Object.values(queue)) for (const it of list) queueItem.set(it.key, it)
-
   const partial = { findingById, workerById, exchangesByOrigin, risk, factById, stepById }
   const surface = buildSurface(d, findings, partial)
   const workflow = buildWorkflow(d, partial)
@@ -571,10 +493,10 @@ export function buildRunModel(d: Detail, now = Date.now()): RunModel {
 
   return {
     detail: d, run: d.run, base: d.run.createdAt, end,
-    findings, allFindings, findingById, workerById, stepById, stepByWorker, exchangeById, evidenceById, factById, approvalById,
+    findings, allFindings, findingById, workerById, stepById, exchangeById, evidenceById, factById,
     factsByWorker, evidenceByWorker, exchangesByWorker, exchangesByOrigin,
     findingWorkers, workerFindings, exchangeFindings, evidenceFindings,
-    risk, scopeOrigins, queue, queueItem, surface, workflow, report, coordinatorMessages, workerMessages, needsModel,
+    risk, scopeOrigins, surface, workflow, report, coordinatorMessages, workerMessages, needsModel,
   }
 }
 

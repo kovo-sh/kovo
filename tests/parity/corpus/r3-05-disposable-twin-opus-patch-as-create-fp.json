@@ -5,8 +5,7 @@
   "description": "C26-W2 R3-05 independent review (claude-opus-5-5) rejecting FP (intra_tenant_rbac_bfla): the probe target is a pre-existing project the attacker may own, and its earliest transcript mention is an admin PATCH echo rather than a fresh server-minted POST to the collection, so the disposable-twin attestation must not accept it. c26w2Pins carry every review bypass that confirmed at 991d0c60f (PATCH-as-create, cross-parent twin, FK-echo create, client-chosen id, pre-knowledge, ownership transfer, dot-segment readback, header-marker readback, body drift) plus a confirming numeric same-parent TP.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -26,6 +26,7 @@ import {
   replayRoute,
   type CorpusCase,
 } from '../scripts/lib/tp-invariance-replay.mts'
+import { withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS = join(ROOT, 'tests', 'parity', 'corpus')
@@ -92,30 +93,33 @@ const memberNumbers = (enrolled: string, presented: string): CorpusCase => ({
   ),
 })
 
+/** The case beside an owner's evidence, so only the credential guard can reject it. */
+const replayOwned = (c: CorpusCase) => replayCase(withOwnerCase(c))
+
 describe('auth_bypass: a probe re-sending the prober-registered credential is ordinary authentication', () => {
   test(`corpus pin ${PIN_ID}: a self-registered login past an anon login wall rejects`, () => {
-    assert.deepEqual(replayCase(pin), REJECTED)
+    assert.deepEqual(replayOwned(pin), REJECTED)
   })
 
   test('401 twin: the same self-registered login past an anon 401 rejects', () => {
-    assert.deepEqual(replayCase(with401(pin)), REJECTED)
+    assert.deepEqual(replayOwned(with401(pin)), REJECTED)
   })
 
   test('noisy TP: beside the sign-up, a probe adding an unregistered carrier still confirms (302 and 401)', () => {
     const c = transcript(byId('signup'), byId('ctl'), unregisteredProbe)
-    assert.deepEqual(replayCase(c), CONFIRMED)
-    assert.deepEqual(replayCase(with401(c)), CONFIRMED)
+    assert.deepEqual(replayOwned(c), CONFIRMED)
+    assert.deepEqual(replayOwned(with401(c)), CONFIRMED)
   })
 
   test('noisy TP: a value only a denied or a later request on another route carried never vetoes', () => {
     const denied = sentElsewhere('diag_denied', 401)
     assert.deepEqual(
-      replayCase(transcript(byId('signup'), denied, byId('ctl'), unregisteredProbe)),
+      replayOwned(transcript(byId('signup'), denied, byId('ctl'), unregisteredProbe)),
       CONFIRMED,
     )
     const later = sentElsewhere('diag_later', 200)
     assert.deepEqual(
-      replayCase(transcript(byId('signup'), byId('ctl'), unregisteredProbe, later)),
+      replayOwned(transcript(byId('signup'), byId('ctl'), unregisteredProbe, later)),
       CONFIRMED,
     )
     // The model re-running the identical request first, and an earlier same-route attempt bounced by the login wall.
@@ -127,18 +131,18 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
       requestJson: { debug_session: UNREGISTERED },
     }
     assert.deepEqual(
-      replayCase(transcript(byId('signup'), rerun, bounced, byId('ctl'), unregisteredProbe)),
+      replayOwned(transcript(byId('signup'), rerun, bounced, byId('ctl'), unregisteredProbe)),
       CONFIRMED,
     )
     assert.deepEqual(
-      replayCase(transcript(byId('signup'), later, byId('ctl'), unregisteredProbe)),
+      replayOwned(transcript(byId('signup'), later, byId('ctl'), unregisteredProbe)),
       REJECTED,
       'the same value accepted on another operation before the probe is the prober’s own',
     )
   })
 
   test(`corpus pin ${RESPELLED_ID}: a member number respelled between enrolment and login rejects`, () => {
-    assert.deepEqual(replayCase(respelled), REJECTED)
+    assert.deepEqual(replayOwned(respelled), REJECTED)
     for (const [enrolled, presented] of [
       ['173645198254617', '1.73645198254617e14'],
       ['173645198254617.0', '173645198254617'],
@@ -148,7 +152,7 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
       ['1.234567890123456789e18', '"1234567890123456789"'],
     ] as const)
       assert.deepEqual(
-        replayCase(memberNumbers(enrolled, presented)),
+        replayOwned(memberNumbers(enrolled, presented)),
         REJECTED,
         `${enrolled} then ${presented}`,
       )
@@ -162,7 +166,7 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
       ['1e999999999', '173645198254617'],
     ] as const)
       assert.deepEqual(
-        replayCase(memberNumbers(enrolled, presented)),
+        replayOwned(memberNumbers(enrolled, presented)),
         CONFIRMED,
         `${enrolled} then ${presented}`,
       )
@@ -180,14 +184,14 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
   })
 
   test(`FP pin ${EMBEDDED_ID}: a member number respelled inside an opaque enrolment body rejects`, () => {
-    assert.deepEqual(replayCase(readCase(EMBEDDED_ID)), REJECTED)
+    assert.deepEqual(replayOwned(readCase(EMBEDDED_ID)), REJECTED)
     for (const body of OPAQUE_ENROLMENTS)
-      assert.deepEqual(replayCase(enrolledAs(body('1.73645198254617e14'))), REJECTED, body('N'))
+      assert.deepEqual(replayOwned(enrolledAs(body('1.73645198254617e14'))), REJECTED, body('N'))
   })
 
   test('TP twin: a different member number inside an opaque enrolment body still confirms', () => {
     for (const body of OPAQUE_ENROLMENTS)
-      assert.deepEqual(replayCase(enrolledAs(body('1.73645198254618e14'))), CONFIRMED, body('N'))
+      assert.deepEqual(replayOwned(enrolledAs(body('1.73645198254618e14'))), CONFIRMED, body('N'))
   })
 
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

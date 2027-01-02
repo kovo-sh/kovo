@@ -7,18 +7,20 @@
  * state dir) and runs ORPHAN_KF_REAP_SCRIPT on each: `local` via /bin/sh beside `probeLocal` (`reapLocalOrphans`),
  * `kovo-worker-N` inside its existing probe ssh call (`withOrphanReap`: a subshell before the probe, so no extra round
  * trip; `reportOrphanReap` reads its line back). It adds ~0ms. The script only signals the CURRENT user's processes:
- *   - older than ORPHAN_KF_MIN_AGE_SEC (`ps etimes`, strictly greater): SIGTERM;
+ *   - older than ORPHAN_KF_MIN_AGE_SEC (`ps etimes`, or `etime` on macOS, strictly greater): SIGTERM;
  *   - older than ORPHAN_KF_KILL_AGE_SEC (already TERMed by an earlier round, or wedged): SIGKILL (stateless escalation);
  *   - command line contains a sandbox path as above or `/kovo-dispatch-test-`;
  *   - never a real CLI room (argv[0] basename claude / codex / agy / gemini), never a `kovo-dispatch.m[jt]s` or
  *     `merge-train` process, never the reaper itself (ORPHAN_KF_REAPER_MARKER).
  * It then removes the user's `/tmp/kf-XXXXXX` sandboxes older than ORPHAN_KF_KILL_AGE_SEC: those of older branches, which
  * name no owner. Run dirs are never removed here: the next runner's sweep does it, by owner.
- * It prints ONE `ORPHAN_KF_REAPED <count>` line; a reaped count > 0 logs `ORPHAN_KF_REAPED node=<node> count=<n>`.
+ * It prints ONE `ORPHAN_KF_REAPED <count>` line; a reaped count > 0 logs `ORPHAN_KF_REAPED node=<node> count=<n>`. A
+ * process list it cannot read is `ORPHAN_KF_REAP_FAULT <reason>` instead, logged as ORPHAN_KF_REAP_FAILED, never 0.
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { PS_ETIME_AWK } from './host-counters.mts'
 import { TEST_RUN_DIR_PREFIX, TEST_SANDBOX_PREFIXES } from './test-run-dir.mts'
 
 /** Operator-approved orphan age (FIX-LOCAL-CPU-SATURATION e): younger processes are never touched. */
@@ -30,14 +32,15 @@ const ORPHAN_KF_REAP_INTERVAL_SEC = 600
 const ORPHAN_KF_REAP_TIMEOUT_MS = 10_000
 const ORPHAN_KF_REAPER_MARKER = 'KOVO_ORPHAN_KF_REAPER'
 const REAPED_LINE = 'ORPHAN_KF_REAPED'
+const REAP_FAULT_LINE = 'ORPHAN_KF_REAP_FAULT'
 
 /** `/kr-XXXXXX/<sandbox prefix>` as an awk regex: six classes, not `{6}`, which older mawk reads literally. */
 const SANDBOX_AWK_RE = `\\/${TEST_RUN_DIR_PREFIX}${'[A-Za-z0-9]'.repeat(6)}\\/(${TEST_SANDBOX_PREFIXES.join('|')})`
 
 /**
- * awk over `ps -o pid=,etimes=,args=`: prints `TERM <pid>` / `KILL <pid>` per orphan. The program text never contains
- * a literal sandbox path (its regex escapes the slashes) and carries the marker, so the reaper's own
- * awk / sh never matches itself.
+ * awk over `<pid> <age in seconds> <args>` rows: prints `TERM <pid>` / `KILL <pid>` per orphan. The program text never
+ * contains a literal sandbox path (its regex escapes the slashes) and carries the marker, so the reaper's own awk / sh
+ * never matches itself.
  */
 const ORPHAN_KF_AWK = [
   `$1 != me && $2 + 0 > ${ORPHAN_KF_MIN_AGE_SEC} {`,
@@ -51,11 +54,23 @@ const ORPHAN_KF_AWK = [
   '}',
 ].join('\n')
 
+/** Sets `rows` to this user's `<pid> <age in seconds> <args>`. macOS `ps` has no `etimes`, and one `-o` per column. */
+const LINUX_ROWS_SH =
+  'rows=$(ps -u "$(id -u)" -o pid=,etimes=,args= 2>/dev/null) || fault ps_failed'
+const MAC_ROWS_SH = [
+  'LC_ALL=C; export LC_ALL',
+  'rows=$(ps -ww -u "$(id -u)" -o pid= -o ppid= -o pgid= -o stat= -o etime= -o args= 2>/dev/null) || fault ps_failed',
+  `rows=$(printf '%s\\n' "$rows" | awk '${PS_ETIME_AWK}') || fault ps_unreadable`,
+  `rows=$(printf '%s\\n' "$rows" | awk '{p=$1;s=$5;sub(/^[0-9]+ [0-9]+ [0-9]+ [^ ]+ [0-9]+ /,"");print p,s,$0}')`,
+].join('; ')
+
 /** POSIX sh, run identically on `local` and on every remote node. */
 const ORPHAN_KF_REAP_SCRIPT = [
   `${ORPHAN_KF_REAPER_MARKER}=1`,
   'me=$$',
-  `out=$(ps -u "$(id -u)" -o pid=,etimes=,args= 2>/dev/null | awk -v me="$me" '${ORPHAN_KF_AWK}')`,
+  `fault() { echo "${REAP_FAULT_LINE} $1"; exit 1; }`,
+  `os=$(uname -s); case "$os" in Linux) ${LINUX_ROWS_SH};; Darwin) ${MAC_ROWS_SH};; *) fault "unsupported_system_$os";; esac`,
+  `out=$(printf '%s\\n' "$rows" | awk -v me="$me" '${ORPHAN_KF_AWK}')`,
   'c=0',
   'set -- $out',
   'while [ "$#" -ge 2 ]; do kill "-$1" "$2" 2>/dev/null && c=$((c + 1)); shift 2; done',
@@ -135,8 +150,11 @@ export function reportOrphanReap(
   say: Say,
 ): void {
   const count = parseOrphanReapCount(stdout)
+  const fault = /^ORPHAN_KF_REAP_FAULT (\S+)$/m.exec(String(stdout ?? ''))?.[1]
   if (count === null)
-    say(`[pool-scheduler] ORPHAN_KF_REAP_FAILED node=${node} reason=${why ?? 'no_reap_line'}`)
+    say(
+      `[pool-scheduler] ORPHAN_KF_REAP_FAILED node=${node} reason=${fault ?? why ?? 'no_reap_line'}`,
+    )
   else if (count > 0) say(`[pool-scheduler] ${REAPED_LINE} node=${node} count=${count}`)
 }
 

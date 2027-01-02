@@ -1,13 +1,14 @@
 /**
- * Flash W1 (`flash-w1-leads-and-wire-loop`): the D1–D7 lead pipeline and the closed wire-anomaly -> board-lead loop.
+ * Flash W1 (`flash-w1-leads-and-wire-loop`): the D1–D7 lead pipeline and the closed wire-anomaly loop.
  *   1. D1–D7: a child's final reply persists once and never enters the live board, a label area falls
  *      back to the poster's spawn area, leads reach only overlapping workers, identical leads dedupe, a
  *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
  *   2. `RunSurfaceAdapter` folds `authentication_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
  *      `redirect_canary` and browser `unexplored_template` anomalies;
- *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
- *      `wire_fact` lead + durable source lead), and `proveDispositionOf` verdicts retire them run-wide.
+ *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones are handed off once with their round, and
+ *      `proveDispositionOf` verdicts retire them run-wide.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { operationKey } from './helpers/branded-seams.ts'
@@ -17,18 +18,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import type {
-  ExploreScriptExchange,
-  RuntimeSourceLead,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { FINISHED, boardLeadHost } from './helpers/swarm-board-test-factory.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
-import {
-  postWireFactLead,
-  SourceLeadEmitter,
-} from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import {
   renderSwarmBoardEvent,
@@ -38,7 +33,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
@@ -55,7 +50,7 @@ const tmp = (): string => {
 
 const newBoard = (): { board: SwarmBoard; counters: string[] } => {
   const counters: string[] = []
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   board.bindFactPlane({
     scrubber: { exactValues: 0, scrub: t => t },
     count: n => void counters.push(n),
@@ -79,24 +74,23 @@ const leadsOf = (events: readonly SwarmBoardEvent[]) =>
   events.filter(e => e.kind === 'note' && e.audience === 'lead')
 
 describe('D1–D7 lead pipeline', () => {
-  it("D1: a child's final reply persists exactly once and never becomes a live board lead", () => {
+  it("D1: a child's final reply persists exactly once and never becomes a live board lead", async t => {
     const { board } = newBoard()
-    const durable: RuntimeSourceLead[] = []
-    const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
+    const { rt, leads } = await realSwarmRuntime(t)
     board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'src/web' })
     const emitter = new SourceLeadEmitter({
-      rt: rt as unknown as MinimalSwarmRuntime,
+      rt,
       board,
       workerId: 'w2',
       area: 'src/web',
-      role: { kind: 'subworker', brief: 'verify' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'verify' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     emitter.finalReply('orders handler skips the owner check')
-    assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 0)
+    assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 2)
     assert.deepEqual(
-      durable.map(l => [l.source, l.mode]),
+      leads().map(l => [l.source, l.mode]),
       [['final_reply', 'child']],
     )
     assert.equal(leadsOf(board.readDeltaSince(0).events).length, 0)
@@ -194,7 +188,7 @@ describe('D1–D7 lead pipeline', () => {
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
-    assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [
+    assert.deepEqual(boardLeadRows(board.leads.rows()), [
       {
         seq: 1,
         workerId: 'w9',
@@ -224,6 +218,7 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
   ...extra,
 })
@@ -280,6 +275,7 @@ describe('RunSurfaceAdapter wire-anomaly index', () => {
     const { fold, posted } = ledgerHarness()
     const hit = {
       relation: 'foreign_canary' as const,
+      carrier: 'body' as const,
       source: 'round_mint' as const,
       persona: 'principal_a',
       offset: 3,
@@ -331,92 +327,52 @@ describe('RunSurfaceAdapter wire-anomaly index', () => {
   })
 })
 
-describe('wire leads: bind, post once, retire', () => {
-  it('unbound facts fail closed; a bound one posts a host wire_fact lead with --from w<N>:r<M>', () => {
-    const { board } = newBoard()
-    const durable: RuntimeSourceLead[] = []
-    const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
-    const sink = {
-      rt: rt as unknown as MinimalSwarmRuntime,
-      board,
-      workerId: 'host',
-      area: 'whole-target',
-      sources: new SourceRouteSink(),
-    }
-    const counters: Record<string, number> = {}
-    const ledger = new RunSurfaceAdapter({
-      ledger: new RunSurfaceLedger(),
-      target: TARGET,
-      counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
-      personas: [{ id: 'principal_b', authenticated: true }],
-      onAnomaly: a => postWireFactLead(sink, a),
-    })
-    const plane = tmp()
+describe('wire anomalies: bind, hand off once, retire', () => {
+  it('unbound facts fail closed; a bound one is handed off once with its replayable round', () => {
+    const { fold, posted, counters } = ledgerHarness()
     const hit = {
       relation: 'foreign_canary' as const,
+      carrier: 'body' as const,
       source: 'round_mint' as const,
       persona: 'principal_a',
       offset: 0,
       snippet: '',
     }
-    ledger.foldExplore({
-      workerId: 'w1',
-      roundId: 'r4',
-      personaCount: 2,
-      plane,
-      exchanges: [
-        ex('principal_b', 'GET', '/api/a/1', 200, { exchangeId: ' ', foreignCanaryHits: [hit] }),
-      ],
-    })
+    const unbound = { exchangeId: ' ', foreignCanaryHits: [hit] }
+    fold([ex('principal_b', 'GET', '/api/a/1', 200, unbound)], 'r4')
     assert.equal(counters['wire_lead.unbound'], 1)
-    assert.equal(board.head, 0)
+    assert.equal(posted.length, 0)
     for (const round of ['r5', 'r6'])
-      ledger.foldExplore({
-        workerId: 'w1',
-        roundId: round,
-        personaCount: 2,
-        plane,
-        exchanges: [ex('principal_b', 'GET', '/api/a/2', 200, { foreignCanaryHits: [hit] })],
-      })
+      fold([ex('principal_b', 'GET', '/api/a/2', 200, { foreignCanaryHits: [hit] })], round)
     assert.equal(counters['wire_lead.posted'], 1)
-    const [lead] = leadsOf(board.readDeltaSince(0).events)
-    assert.ok(lead?.kind === 'note' && lead.audience === 'lead')
-    assert.equal(lead.workerId, 'host')
-    assert.equal(lead.route, 'GET /api/a/:id')
-    assert.match(
-      lead.text,
-      /^\[wire_fact foreign_canary\] GET \/api\/a\/:id .* exchanges=e\d+ .*--from w1:r5$/,
-    )
     assert.deepEqual(
-      durable.map(l => [l.workerId, l.source, l.origin, l.route]),
-      [['host', 'wire_fact', new URL(TARGET).origin, 'GET /api/a/:id']],
+      posted.map(a => [a.kind, a.servedBy.origin, a.route, a.origin]),
+      [
+        [
+          'foreign_canary',
+          new URL(TARGET).origin,
+          'GET /api/a/:id',
+          { kind: 'round', workerId: 'w1', roundId: 'r5' },
+        ],
+      ],
     )
+    assert.match(posted[0]!.exchangeIds.join(), /^e\d+$/)
   })
 
   it('proveDispositionOf retires run-wide settledOps (method-exact); a settled op never posts', () => {
     const { ledger, fold, posted, counters } = ledgerHarness()
     fold([ex('principal_b', 'PUT', '/api/x/1', 200), ex('principal_a', 'PUT', '/api/x/2', 200)])
     assert.equal(posted.length, 1)
+    ledger.settleProve(proveDispositionOf({ oracle: 'bola' }, confirmedOn('GET /api/x/1', 'r')))
     ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola', opId: 'GET /api/x/1' },
-        { confirmed: true, receiptId: 'r' },
-      ),
-    )
-    ledger.settleProve(
-      proveDispositionOf({ oracle: 'bola', opId: 'PUT /api/x/1' }, { confirmed: false }),
+      proveDispositionOf({ oracle: 'bola' }, { confirmed: false, ...decisiveOn('PUT /api/x/1') }),
     )
     assert.equal(
       counters['wire_lead.retired.multi_persona_write'],
       undefined,
       'GET / transient never retire PUT',
     )
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola', opId: 'PUT /api/x/3' },
-        { confirmed: true, receiptId: 'r9' },
-      ),
-    )
+    ledger.settleProve(proveDispositionOf({ oracle: 'bola' }, confirmedOn('PUT /api/x/3', 'r9')))
     assert.equal(counters['wire_lead.retired.multi_persona_write'], 1)
     fold([ex('principal_b', 'PUT', '/api/x/4', 500)], 'r2')
     assert.equal(posted.length, 1, 'a status split on the settled PUT operation is never posted')

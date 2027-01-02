@@ -90,7 +90,13 @@ function assertForkLedgerTruth(s: SimScan, forks: SimForks): void {
     .map(name => counters[`coding_prove.fork.${name}`] ?? 0)
     .reduce((a, b) => a + b, 0)
   const checkedOut = forks.events.filter(e => e.kind === 'checked_out').map(e => e.forkId)
-  assert.equal(counted, checkedOut.length, 'inv:fork_ledger_truth: every checkout is counted')
+  // The first fork is the host's own, compared with the live target; the rounds counted every other.
+  const compared = s.persisted.events
+    .filter(e => e.kind === 'lab.fork.state_parity')
+    .map(e => e.detail['forkId'])
+  assert.deepEqual(compared, checkedOut.slice(0, 1), 'inv:fork_ledger_truth: one fork is compared')
+  const ofRounds = checkedOut.slice(compared.length)
+  assert.equal(counted, ofRounds.length, 'inv:fork_ledger_truth: every checkout is counted')
   const dialed = new Set(
     forks.target.deliveries.map(d => d.universe).filter(u => u !== 'canonical'),
   )
@@ -113,14 +119,8 @@ export function assertForksTrue(s: SimScan): SimForks {
 
 export const inFork = (script: string): string => `await kovo.fork(async () => {\n${script}\n})`
 
-/** The whole tenancy proof on one fork, its anonymous control included. */
-export const forkedProofOf = (collection: string): string =>
-  inFork(
-    [
-      tenancyScriptOf(collection),
-      `await kovo.http('anonymous', { method: 'GET', url: '${collection}/' + rec.id })`,
-    ].join('\n'),
-  )
+/** The whole tenancy proof on one fork, its signed-out probe included. */
+export const forkedProofOf = (collection: string): string => inFork(tenancyScriptOf(collection))
 
 // ---- chaos schedules ----------------------------------------------------------------------------------------------
 

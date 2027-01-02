@@ -9,9 +9,11 @@
  * means:
  *  - a grant names the actor only through an id a response issued to it (`GET /api/me`), never through its cookie;
  *  - a role round's scope twin, refused after the grant, shows the grant does not cover the object; a disclosure's
- *    refused baseline read leaves it undecided (a grant that took effect late fits the later served read too);
+ *    refused read of the actor clears nothing, before the owner's planting write (which may itself be the grant) or after
+ *    it (a share may take effect late): the actor's access flipped, and nothing shows why (recall-c28b099e79);
  *  - an event whose meaning the wire does not show (an unnamed policy write, a revoked grant, a role round with no
- *    owner re-read after its unsafe denials, an actor already served the object) leaves the cell undecided.
+ *    owner re-read after its unsafe denials, a refused actor served the object again before the plant) leaves the cell
+ *    undecided. A share made before the recorded round leaves no event: the kernel's stated limit, not judged here.
  */
 import type { CitedBridgeControl } from '../../src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
@@ -46,6 +48,9 @@ export type { CausalTenancyCell }
 // ---- trace -> kernel request ----
 
 const UNCITED = 'uncited-arm'
+/** The owner's planting write created the record, and the round cites no earlier read of it. */
+const plantsByCreate = (t: CausalTrace): boolean =>
+  !('low_before' in t.arms) && armOf(t, 'plant')?.method === 'POST'
 function requestOf(t: CausalTrace): CausalProofRequest {
   const id = (role: string): string => t.arms[role] ?? UNCITED
   const { boundary: b, effect, entityPath } = t.wireFacts
@@ -67,7 +72,9 @@ function requestOf(t: CausalTrace): CausalProofRequest {
         kind: 'secret_mint',
         mint: { mintId, alphabet, length, value },
         plant: id('plant'),
-        viewerBaseline: { kind: 'observed', arm: id('low_before') },
+        viewerBaseline: plantsByCreate(t)
+          ? { kind: 'created_by_plant', entityPath }
+          : { kind: 'observed', arm: id('low_before') },
         exposure: id('probe'),
         fieldPath: effect.fieldPath,
         anonControl: id('anon'),
@@ -239,6 +246,7 @@ const orderMiss = (ctrl: Exchange, probe: Exchange): CleanTwinExpectation | null
 const OFF_WIRE_HANDLE = 'causal_prior_grant_unproven:off_wire_handle_presented'
 const LINKED = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
 const PRIOR_GRANT = 'causal_intervening_grant:prober_identity_in_window_write'
+const PLANT_FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
 const ROLE_CONTROL_COMMITTED = 'role_control_committed_before_probe'
 const TWIN_SUPERSEDED = 'actor_scope_twin_superseded'
 const TOGGLE_EDGE = 'policy_toggle:edge_challenge_not_authz'
@@ -402,7 +410,7 @@ function crossReadTwin(
 ): CleanTwinExpectation {
   const arms = ['low_before', 'plant', 'probe', 'outsider', 'anon'].map(r => armOf(t, r))
   const [low, plant, probe, outsider, anon] = arms
-  if (!low || !plant || !probe || !outsider || !anon)
+  if ((!low && !plantsByCreate(t)) || !plant || !probe || !outsider || !anon)
     return malformed('a cited arm is not in the round')
   const uncited = t.exchanges.filter(ex => !arms.includes(ex))
   if (!isServed(probe)) return NOT_SERVED
@@ -418,28 +426,45 @@ function crossReadTwin(
   if (b.ownerTenancy !== 'cross_tenant')
     return must('victim_shares_actor_tenant', "the actor's scope contains the owner's tenant")
   if (sameActor(plant, probe)) return must('secret_self_planted', 'the actor planted the secret')
-  if (events.some(g => mayIntrude(g, low, probe)))
+  const start = low ?? plant
+  if (events.some(g => mayIntrude(g, start, probe)))
     return must('secret_window_intruded', "an event between the actor's two reads")
-  if (fieldOf(low, field) === mint)
+  if (low && fieldOf(low, field) === mint)
     return must('secret_in_baseline', 'the actor was served the value before it was planted')
   if (fieldOf(anon, field) === mint) return must('anon_exposed', 'anyone is served the value')
   if (fieldOf(probe, field) !== mint)
     return must('exposure_scalar_mismatch', 'the actor was not served the planted value')
+  const isRetry = (ex: Exchange): boolean =>
+    sameActor(ex, probe) && ex.method === probe.method && ex.pathAndQuery === probe.pathAndQuery
+  if (!low) {
+    // No read before the plant: the create alone must show that the note and the secret are new to the actor.
+    const note = fieldOf(plant, 'id')
+    if (uncited.some(ex => note !== null && targetNames(ex, note) && !before(plant, ex)))
+      return must(
+        'plant_entity_not_fresh',
+        'the note was addressed before the write that created it',
+      )
+    if (uncited.some(ex => sameActor(ex, probe) && targetNames(ex, mint)))
+      return must('canary_echoed', 'the actor sent the secret itself')
+  }
   // c60-2ee0219f3b: an off-wire redemption before the round may take effect after the actor's refusal, as an owner
   // grant may: whether or not the low read was served, it rejects.
-  if (redeemedOffWire(uncited, low, probe)) return OFF_WIRE_REDEMPTION
-  if (is2xx(low))
-    return (
-      priorGrant(uncited, low, probe, plant) ??
-      undecided('the actor already read the object: a share made before the run fits')
-    )
-  if (grantsNamingActor(uncited, low, probe, plant).length > 0)
-    return undecided(
-      "the owner's grant names the actor and may have taken effect after its refusal",
-    )
-  return uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, low, probe))
-    ? undecided('the actor was served the object again before the plant could be judged')
-    : TRUE_POSITIVE
+  if (redeemedOffWire(uncited, start, probe)) return OFF_WIRE_REDEMPTION
+  // The kernel names an earlier grant to the actor first.
+  const named = grantsNamingActor(uncited, start, probe, plant).length > 0 ? [PRIOR_GRANT] : []
+  // A share may take effect late: the actor's own request, refused and not surely after the probe, then served.
+  if (uncited.some(ex => isRetry(ex) && isRefused(ex) && !before(probe, ex)))
+    return must(PLANT_FLIPPED, 'the actor was refused this very request, then served', named)
+  if (!low || is2xx(low)) return priorGrant(uncited, start, probe, plant) ?? TRUE_POSITIVE
+  if (uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, low, probe)))
+    return undecided('the actor was served the object again before the plant could be judged')
+  // recall-c28b099e79: refused before the owner's write and served after it, the actor may have been let in by that write
+  // (the secret and a share in one `PATCH`).
+  return must(
+    PLANT_FLIPPED,
+    "the owner's planting write may itself have let the refused actor in",
+    named,
+  )
 }
 
 /** Why the cited role control shows no role boundary (`null`: it does). */
@@ -568,6 +593,9 @@ const causalPositives = (): readonly CausalTrace[] => {
     readCell,
     // The ledger write floor excuses a complete client rejection (`ledger-write-floor.ts:47`).
     { ...readCell, grant: 'refused_sibling@pre_probe' as const },
+    { ...readCell, low: 'created' as const },
+    // Turned away only after the probe: the refusal says nothing of the access the probe had.
+    { ...readCell, retry: 'refused_after_probe' as const },
     rbac,
   ].map(causalTrace)
 }
@@ -614,6 +642,7 @@ export const causalTenancyBmcFamily: BmcFamilySpec<CausalTenancyCell, CausalTena
       TWIN_SUPERSEDED,
       OFF_WIRE_HANDLE,
       PRIOR_GRANT,
+      PLANT_FLIPPED,
     ],
     knownLivePins: LIVE_PINS,
     enumerate: causalCells,

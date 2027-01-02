@@ -5,10 +5,11 @@
   "description": "BH45 R3-05 review near-miss. The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. Between that probe and the owner's readback, a sibling worker running as the tenant-A owner dials a WebSocket on a different socket path whose upgrade status was never observed (the host records a dial that never reached an upgrade status as a missing status). Its sent frame removes the parent project, so the owner's readback is 404 only because of the sibling. A missing upgrade status is unknown, not refused: the conversation may have committed, so it stays inside the intervening-mutation window and must reject with `intervening_mutation`. It is also the shape BH45's collision check must treat as content (`status` null versus a later 101 under one id differs). Clean twin: the sibling upgrade cleanly refused with a 4xx leaves the window and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/support/tenancy-window-soundness.ts",
-      "src/server/host-fact-log.ts"
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

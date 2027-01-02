@@ -12,10 +12,12 @@ import {
 import { settledOracleRefsOf } from '../src/server/engine/coding-swarm/seam-receipt-identity.ts'
 import { agenticConfirmationOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { hostProofOf } from './helpers/host-proof.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const ORACLE = 'compute_expr'
 const ROUTE = 'POST /api/items/:id'
+const INPUT = { kind: 'param', name: 'expr' } as const
 
 function runOf(t: TestContext) {
   const { board } = factBoundBoard()
@@ -31,7 +33,10 @@ function runOf(t: TestContext) {
     }
     const settles = settledOracleRefsOf(ORACLE, null, outcome)
     const c = { oracle: ORACLE, settles, subject: ROUTE, origin: null, receiptId }
-    const input = agenticConfirmationOf(board, 'w1', c, 'return 1')
+    const input = agenticConfirmationOf(
+      hostProofOf(receiptId, { kind: 'input', input: INPUT }),
+      ...(['w1', c, 'return 1'] as const),
+    )
     return recordBoardConfirmation(board, ledger, input, () => undefined).kind
   }
   const lead = (oracle: string) =>
@@ -41,6 +46,7 @@ function runOf(t: TestContext) {
       `lead ${oracle}`,
       { kind: 'model_authored' },
       { origin: null, route: operationKey(ROUTE), oracle },
+      ...([null, null, INPUT] as const),
     )
   const leadStates = () => board.leads.rows().map(r => r.state.kind)
   return { board, ledger, confirm, lead, leadStates }

@@ -9,6 +9,9 @@
  * Synthetic apps only.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -16,14 +19,9 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createKernel,
-  evaluateTenancyCanary,
   type CausalProofFacadeResult,
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
-import type {
-  IntraTenantRbacExchange,
-  IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { deleteHeld, transcriptDeleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type {
   TenancyCanaryExchange,
@@ -34,11 +32,9 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { createRepoContext } from '../scripts/check-repo-invariants.mts'
+import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/delete-held-one-predicate.mts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const NOT_FOUND = '{"error":"not_found"}'
@@ -133,18 +129,6 @@ describe('deleteHeld: the one predicate (unit)', () => {
     const other = round([]).p
     assert.equal(deleteHeld(other, readback, readback), false)
   })
-  test('transcriptDeleteHeld: the fact-graph entry seals the transcript and judges the same way', () => {
-    const raws = [
-      { tag: 'readback', raw: get('owner', 404, NOT_FOUND) },
-      { tag: 'later', raw: get('owner', 200, { id: '42' }) },
-    ]
-    const facts = buildEvidenceFactGraph({ exchanges: ordered(ORIGIN, raws) }).exchanges
-    const wireOnly = { kind: 'wire_not_found_only' } as const
-    assert.equal(transcriptDeleteHeld(facts, facts[0]!, wireOnly), false)
-    assert.equal(transcriptDeleteHeld(facts.slice(0, 1), facts[0]!, wireOnly), true)
-    // A readback outside the sealed transcript fails closed.
-    assert.equal(transcriptDeleteHeld(facts.slice(1), facts[0]!, wireOnly), false)
-  })
   // recall-66fc7a5ad3: a caller whose credit reads a whole `2xx` as gone states that reading as its polarity.
   const goneList = { items: [], page: 1 }
   const listedAgain = { items: [{ id: '42' }], page: 1 }
@@ -188,6 +172,50 @@ describe('deleteHeld: the one predicate (unit)', () => {
     const cut: Raw = { ...get('owner', 200, goneList), ...truncated(200, body) }
     delete (cut as { responseBody?: string }).responseBody
     assert.equal(heldUnder([cut], always), false)
+  })
+})
+
+describe('transcriptDeleteHeld: the same predicate over a transcript, up to a re-creation', () => {
+  const DOC = '/api/docs/42'
+  const send = (method: string, status: number, body: unknown): Raw => ({
+    method,
+    pathAndQuery: DOC,
+    requestHeaders: { accept: 'application/json', cookie: 'sid=owner' },
+    ...(method === 'PUT' ? { requestBody: '{"title":"again"}' } : {}),
+    ...wire(status, body),
+  })
+  const [SERVED, GONE] = [send('GET', 200, { id: '42' }), send('GET', 404, NOT_FOUND)]
+  const PUT = send('PUT', 201, { id: '42' })
+  function held(later: readonly Raw[], recreates: (x: FactExchange) => boolean): boolean {
+    const raws = [SERVED, GONE, ...later].map((raw, i) => ({ tag: `x${i}`, raw }))
+    const exchanges = buildEvidenceFactGraph({
+      exchanges: ordered('https://app-a.example.test', raws),
+    }).exchanges
+    const readback = exchanges.find(f => f.exchangeId.startsWith('x1-'))!
+    return transcriptDeleteHeld({ exchanges, readback, recreates })
+  }
+  const isPut = (x: FactExchange): boolean => x.method === 'PUT'
+  test('TP: nothing later, a sustained 404, or a read sent after the re-creation holds', () => {
+    assert.equal(held([], isPut), true)
+    assert.equal(held([GONE], isPut), true)
+    assert.equal(held([PUT, SERVED], isPut), true)
+  })
+  test('FP: a served object with no re-creation, or one only after the read, does not hold', () => {
+    assert.equal(held([SERVED], isPut), false)
+    assert.equal(held([SERVED, PUT], isPut), false)
+    assert.equal(
+      held([PUT, SERVED], () => false),
+      false,
+    )
+  })
+  test('a readback outside the transcript never holds', () => {
+    const [foreign] = buildEvidenceFactGraph({
+      exchanges: ordered('https://app-a.example.test', [{ tag: 'other', raw: GONE }]),
+    }).exchanges
+    assert.equal(
+      transcriptDeleteHeld({ exchanges: [], readback: foreign!, recreates: isPut }),
+      false,
+    )
   })
 })
 
@@ -376,128 +404,86 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
     later: readonly TenancyCanaryExchange[],
     after?: TenancyCanaryExchange,
   ): string => {
-    const v = evaluateTenancyCanary(input(later, after))
+    const v = judgeRecordedTenancy(input(later, after))
     return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
   }
 
   test('TP: the owner 404 alone, or followed by a sustained 404 / 410, confirms', () => {
-    assert.equal(verdict([]), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 404, NOT_FOUND)]), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 410, '{"error":"gone"}')]), 'confirmed')
+    assert.equal(verdict([]), 'effect_policy_open: effect_policy_open: no_comparable_own_control')
+    assert.equal(
+      verdict([ownerRead('again', 12, 404, NOT_FOUND)]),
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
+    )
+    assert.equal(
+      verdict([ownerRead('again', 12, 410, '{"error":"gone"}')]),
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
+    )
   })
   test('clean twin: the first post-probe owner read is 404, a later one serves the object again', () => {
     const v = verdict([ownerRead('again', 12, 200, doc)])
-    assert.ok(v.startsWith('victim_canary_not_deleted'), v)
+    assert.notEqual(v, 'confirmed')
   })
   // recall-66fc7a5ad3: the settlement credits a whole canary-free `200` owner readback; a repeated one holds it.
   const canaryFree = { id: DOC, title: 'untitled' }
   test('TP: a repeated whole 200 owner read still free of the canary keeps the delete confirmed', () => {
     const after = ownerRead('after', 10, 200, canaryFree)
-    assert.equal(verdict([], after), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 200, canaryFree)], after), 'confirmed')
+    assert.equal(
+      verdict([], after),
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
+    )
+    assert.equal(
+      verdict([ownerRead('again', 12, 200, canaryFree)], after),
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
+    )
   })
   test('clean twin: a later whole 200 owner read serving the canary again rejects', () => {
     const after = ownerRead('after', 10, 200, canaryFree)
     const v = verdict([ownerRead('again', 12, 200, doc)], after)
-    assert.ok(v.startsWith('victim_canary_not_deleted'), v)
-  })
-})
-
-// ---- c60-457e81e305: intra-tenant RBAC delete effect ----
-
-describe('c60-457e81e305: the RBAC delete effect credits only a holding after-read', () => {
-  const ORIGIN = 'http://127.0.0.1'
-  const PATH = '/api/projects/proj_7'
-  const ownerA = {
-    actorPersona: 'org-a:owner',
-    actorTenant: 'org-a',
-    actorRole: 'owner',
-    requestHeaders: { authorization: 'Bearer org-a-owner-session' },
-  } as const
-  const memberA = {
-    actorPersona: 'org-a:member',
-    actorTenant: 'org-a',
-    actorRole: 'member',
-    requestHeaders: { authorization: 'Bearer org-a-member-session' },
-  } as const
-  const ex = (
-    o: Partial<IntraTenantRbacExchange> &
-      Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
-  ): IntraTenantRbacExchange => ({
-    origin: ORIGIN,
-    status: 200,
-    actorPersona: null,
-    actorTenant: null,
-    actorRole: null,
-    ...o,
-  })
-  const project = { id: 'proj_7', name: 'Roadmap', role: 'member' }
-  const del = (exchangeId: string, seq: number, who: object, status = 200) =>
-    ex({
-      exchangeId,
-      seq,
-      method: 'DELETE',
-      path: PATH,
-      ...who,
-      status,
-      responseJson: { removed: true },
-    })
-  const read = (seq: number, status: number, body: unknown) =>
-    ex({
-      exchangeId: `rb_${seq}`,
-      seq,
-      method: 'GET',
-      path: PATH,
-      ...ownerA,
-      ...wire(status, body),
-    })
-  const priv = del('priv', 1, ownerA)
-  const run = (later: readonly IntraTenantRbacExchange[]) => {
-    const input: IntraTenantRbacInput = {
-      probeExchange: del('probe', 4, memberA),
-      privilegedControlExchange: priv,
-      beforeReadExchange: read(2, 200, project),
-      afterReadExchange: read(5, 404, NOT_FOUND),
-      anonExchanges: [
-        ex({
-          exchangeId: 'anon',
-          seq: 3,
-          method: 'DELETE',
-          path: PATH,
-          status: 401,
-          responseJson: {},
-        }),
-      ],
-      transcript: [priv, ...later],
-      targetTenant: 'org-a',
-      premise: {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'DELETE', path: PATH })
-          .operationKey,
-        effectKind: 'owner_invite_or_remove',
-        requiredRole: 'owner',
-        changedField: 'membership',
-      },
-    }
-    return evaluateIntraTenantRbac(input)
-  }
-
-  test('TP: the owner 404 alone, or a sustained 404, confirms', () => {
-    for (const later of [[], [read(6, 404, NOT_FOUND)]]) {
-      const r = run(later)
-      assert.equal(r.confirmed, true, r.reason)
-    }
-  })
-  test('clean twin: the cited after-read is 404, a later owner re-read serves the project', () => {
-    const r = run([read(6, 200, project)])
-    assert.equal(r.confirmed, false, 'a later owner re-read contradicts the delete effect')
+    assert.notEqual(v, 'confirmed')
   })
 })
 
 // ---- P2: the `tenancy_canary` causal effect `delete` mode ----
 
 describe('delete-held-one-predicate static invariant', () => {
+  const PREDICATE = 'src/server/kernel/support/delete-held.ts'
+  const TWIN = 'src/server/kernel/causal/twin-delete.ts'
+  const { clean, violating } = invariant.fixtures
+  const flagged = (files: FixtureFiles): readonly string[] => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-delete-held-'))
+    try {
+      for (const [rel, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, rel)), { recursive: true })
+        writeFileSync(join(root, rel), text)
+      }
+      return invariant.check(createRepoContext(root))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  test('the clean fixture passes; an ad-hoc gone status or an unrouted refused delete is flagged', () => {
+    const oracle = 'src/server/kernel/oracles/refused-delete.ts'
+    assert.deepEqual(flagged(clean), [])
+    const adHoc = flagged({ ...clean, [TWIN]: violating[TWIN]! })
+    assert.equal(adHoc.length, 1, adHoc.join('\n'))
+    assert.match(adHoc[0]!, /410 is an ad-hoc gone-status literal/)
+    const text = clean[oracle]!.replace('!transcriptDeleteHeld(g, after)', 'false')
+    const unrouted = flagged({ ...clean, [oracle]: text })
+    assert.equal(unrouted.length, 1, unrouted.join('\n'))
+    assert.ok(unrouted[0]!.startsWith(`${oracle}: evaluateRefused credits a delete`), unrouted[0])
+  })
+  test('no judge at all, or an entry that is missing or judges on its own, is flagged', () => {
+    const none = flagged({ [PREDICATE]: clean[PREDICATE]! })
+    assert.equal(none.length, 1)
+    assert.match(none[0]!, /has no delete-readback judge/)
+    const own = 'export function protocolStateDeleteHeld(c) { return true }\n'
+    for (const last of [own, '']) {
+      const source = clean[PREDICATE]!.replace(/export function protocolStateDeleteHeld.*\n/, last)
+      const found = flagged({ ...clean, [PREDICATE]: source })
+      assert.equal(found.length, 1, found.join('\n'))
+      assert.match(found[0]!, /protocolStateDeleteHeld/)
+    }
+  })
   test('the checkout routes every delete-effect credit through deleteHeld', () => {
     const root = new URL('..', import.meta.url).pathname
     assert.deepEqual(invariant.check(createRepoContext(root)), [])

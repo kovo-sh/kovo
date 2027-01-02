@@ -8,6 +8,12 @@
  * `${stage}_rejected` template. Pure types + one frozen table; zero imports.
  */
 /**
+ * An authorization round whose effect is real and whose wire shows no refusal of it: no kernel can judge the policy, so
+ * the round is a Tier 2 lead (`projector/authz-core-lane.ts`).
+ */
+export const EFFECT_POLICY_OPEN = 'effect_policy_open'
+
+/**
  * Keyed table (exact-match tokens, never a word list): the keys ARE the closed union. Each group documents where
  * the codes come from.
  */
@@ -56,6 +62,8 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   rate_limited: true,
   verify_backend_unavailable: true,
   script_verifier_unavailable: true,
+  // The engine's relabel of a round settled while the target was down (`OriginLivenessMonitor.classifyProve`).
+  infra_unavailable: true,
   // Coding-prove host settle / fallback codes (worker-fixable or non-rejections: they never settle an obligation).
   kernel_confirmed: true,
   evidence_not_in_fact_log: true,
@@ -63,14 +71,19 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   terminal_oracle_rejected: true,
   tenancy_canary_rejected: true,
   intra_tenant_rbac_rejected: true,
+  // The target did not serve the lower-role probe: no allow was observed, and no role premise was judged.
+  rbac_probe_not_served: true,
   custody_oracle_rejected: true,
-  // Universal `kovo-run --prove` set settlement (no declared oracle): >= 2 oracle ids confirmed / no candidate oracle.
-  ambiguous_multi_oracle: true,
+  // Universal `kovo-run --prove` set settlement (no declared oracle): two confirmations contradict each other, the two
+  // rounds confirmed no claim in common, or no candidate oracle.
+  premise_conflict: true,
+  round2_divergence: true,
   universal_no_candidate: true,
   // Pre-kernel host glue (`verify/leads/reject-codes/host.ts`): the owner setup / canary plumbing, the settlement
   // transport, the quiet window or a throttle broke the round before a kernel could judge its claim.
   victim_canary_handle_not_transmitted: true,
   setup_rejected_non2xx: true,
+  setup_prg_readback_missing: true,
   victim_owner_not_tenant_attributed: true,
   victim_canary_not_owner_sent: true,
   missing_host_victim_canary: true,
@@ -122,7 +135,8 @@ export function isRejectReasonCode(v: string): v is RejectReasonCode {
  *   - `anchor_candidate_rejected`  a white-box guard-anchor candidate was offered and rejected (`guard_anchor_*`)
  *   - `slot_unbound`               a premise-bearing slot the round does not carry (re-tag / re-supply it): retryable
  *   - `citation_unresolved`        the cited premise failed host resolution (re-cite it, re-mint the twin): retryable
- *   - `writer_elevated`            the host-attested writer already holds an elevated role: nothing to grant (settled)
+ *   - `writer_elevated`            the host-attested writer already holds an elevated role, so it has nothing to grant itself:
+ *                                  the obligation stays open for a lower-privileged writer, the route is never retired
  */
 export type HostRolePremiseGapKind = 'slot_unbound' | 'citation_unresolved' | 'writer_elevated'
 

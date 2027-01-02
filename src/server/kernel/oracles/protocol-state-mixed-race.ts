@@ -2,7 +2,8 @@
  * Pure R3-05 `protocol-state` race oracles (sync, zero-I/O, fail-closed; no clock, randomness or regexes):
  * `serial_twin_race` (conserved-counter twin) and `mixed_op_race` (C56 M8: host-witnessed effect counts and 2-op
  * mutual exclusion). Effects count ONLY through a host-minted witness: a canary observed persisted in a GET readback,
- * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused.
+ * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused. A persisted canary
+ * must hold on every later answer to that readback until the state is taken over (`confirmReadbackEffect`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -25,13 +26,23 @@ import {
 } from '../support/protocol-state-fresh-state.ts'
 import {
   decodeReadArm,
+  envelopeReadingAdmits,
+  readEnvelope,
   readWriteOutcome,
+  witnessedBodyAdmits,
   writeOutcomeCredits,
   type WriteOutcomeReadings,
 } from '../support/protocol-state-arms-view.ts'
 import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
 import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 import { extractWireLeafSet, sealedBodyText, type WireLeafExtraction } from '../wire-leaves.ts'
+import {
+  canaryRowIdsOf,
+  confirmReadbackEffect,
+  recordedFact,
+  type EffectWindow,
+  writesCreditedTarget,
+} from '../support/write-held.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -97,10 +108,12 @@ export function evaluateSerialTwinRace(input: SerialTwinRaceInput): H.ProtocolSt
   if (H.twinSignature(pxs) !== H.twinSignature(sxs)) return fail('twin_request_mismatch')
   const timing = H.timingViolation(pxs, sxs)
   if (timing) return fail(timing)
-  const parallelSuccesses = pxs.filter(H.isAccepted).length
-  const serialSuccesses = sxs.filter(H.isAccepted).length
+  // The measured state delta witnesses the extra effects, so a row an answer lists with its own `error` stays data.
+  const parallelSuccesses = pxs.filter(H.witnessedAccepted).length
+  // Veto polarity: a serial arm any reading may have accepted counts toward the limit; only a credited one proves it works.
+  const serialSuccesses = sxs.filter(x => H.accepted(x, 'veto')).length
   const ev = { parallel: par.batchId, serial: ser.batchId, parallelSuccesses, serialSuccesses }
-  if (serialSuccesses === 0) return fail('serial_never_succeeded', ev)
+  if (!sxs.some(x => H.accepted(x, 'credit'))) return fail('serial_never_succeeded', ev)
   if (!sxs.every(H.isSemanticRefusal)) return fail('serial_refusal_not_semantic', ev)
   if (serialSuccesses > limit) return fail('serial_also_exceeds_limit', ev)
   if (parallelSuccesses <= limit) return fail('parallel_within_limit', ev)
@@ -279,10 +292,11 @@ function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
       const [op, res] = [view.decodedOperation(ref), view.responseJson(ref)]
       if (!op.ok) return false
       const json = 'kind' in res ? undefined : view.read(res)
-      // c60-ebbb1d7765: a mixed / partial batch (data beside the failure envelope) never certifies a refusal.
+      // c60-ebbb1d7765: a JSON body that is no exact data-free refusal (a partial batch, two readings) never certifies one;
+      // a non-JSON refusal envelope (XML, CSV) rests on the sealed fold.
       return (
         !multiplexedEnvelopeHasPartialData(op.value.transport, json) &&
-        !H.failureServesPartialData(json)
+        (json === undefined || !envelopeReadingAdmits(readEnvelope(json), 'veto'))
       )
     }
     default:
@@ -328,19 +342,26 @@ const sealedResponseJson = (ex: H.ProtocolExchange) => responseJsonIn(soloArmVie
 
 /**
  * D6 credit-side sealed acceptance: the sealed raw-wire fold is a whole `ok` (no partial multiplexed data beside an
- * error) and the sealed response JSON carries no structured failure envelope; an unsealed fold never credits.
- * D6 only narrows the base `H.isAccepted`: the host-codec record (an XML / CSV refusal envelope the raw JSON
- * decode cannot read) still vetoes, as on the `responseLists` veto side.
+ * error) and the sealed response JSON states no exact failure; an unsealed fold never credits. Its callers witness the
+ * effect apart from this body (a canary, a minted token); {@link redemptionCredited} is the reading of one that is not.
+ * D6 only narrows the record's `H.witnessedAccepted(ex)`: the host-codec record (an XML / CSV refusal envelope the raw
+ * JSON decode cannot read) still vetoes, as on the `responseLists` veto side.
  */
 function sealedAccepted(ex: H.ProtocolExchange): boolean {
-  if (!H.isAccepted(ex)) return false
+  if (!H.witnessedAccepted(ex)) return false
   const s = soloArmView(ex)
   if (s === null) return false
   const o = foldSealedOutcome(s.view, s.ref)
   if (o.kind !== 'ok' || o.payload === 'partial') return false
   const r = responseJsonIn(s)
-  return r !== null && !H.isStructuredFailure(r.json)
+  return r !== null && witnessedBodyAdmits(r.json)
 }
+
+/** A redemption's own body is the only proof it took effect, so it must read clean under every reading. */
+const redemptionCredited = (ex: H.ProtocolExchange): boolean =>
+  sealedAccepted(ex) &&
+  H.accepted(ex, 'credit') &&
+  envelopeReadingAdmits(readEnvelope(sealedResponseJson(ex)?.json), 'credit')
 
 /**
  * C-03: one arm's write outcome. A refusal is a semantic one no reading may have accepted, so a serial arm whose record
@@ -348,7 +369,7 @@ function sealedAccepted(ex: H.ProtocolExchange): boolean {
  */
 const WRITE_READINGS = Object.freeze<WriteOutcomeReadings<H.ProtocolExchange>>({
   sealedAccepted,
-  writeAccepted,
+  writeAccepted: ex => writeAccepted(ex, 'credit'),
   refused: ex => H.isSemanticRefusal(ex) && !H.accepted(ex, 'veto'),
 })
 const writeOutcome = (ex: H.ProtocolExchange) => readWriteOutcome(ex, WRITE_READINGS)
@@ -398,14 +419,16 @@ const armEx = (a: MixedRaceArm): H.ProtocolExchange => a.exchange
  * C60-S6F (n8): `v` rides a request header. `requestCarries` scans body, target and every header line of the record
  * (case variants included); with no body and an empty target only the headers remain.
  */
-const headerCarries = (x: H.ProtocolExchange, v: string): boolean =>
-  H.requestCarries({ ...x, requestJson: undefined, pathAndQuery: '' }, v)
+const headerCarries = (x: H.ProtocolExchange, v: string): boolean => {
+  const headersOnly = { ...x, requestJson: undefined, requestBody: undefined, pathAndQuery: '' }
+  return H.requestCarries(headersOnly, v)
+}
 /** The family's readings the fresh-state custody (`../support/protocol-state-fresh-state.ts`) folds over. */
 const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Target>>({
   cleanStr: H.cleanStr,
   targetOf: H.targetOf,
   isMutating: H.isMutating,
-  isAccepted: sealedWriteOk,
+  writeCredited: sealedWriteOk,
   // C60-8E96 (D6): credit reads only the decoded sealed raw wire; the veto also reads the pre-parsed record.
   responseMints,
   responseLists,
@@ -413,6 +436,56 @@ const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Ta
   headerCarries,
   requestText: H.requestText,
 })
+
+/** The runs share one readback request and take the state it reads in turn. */
+const takesState = (r: MixedRaceRun): readonly H.Arm[] => [
+  r.freshSetup?.exchange,
+  ...r.arms.map(armEx),
+]
+
+/**
+ * c60-b6c7994e25: the round around the canary `value` that `probe` wrote and the after-readback `read` shows. Another run's
+ * own accepted setup or arm ends the window: a read after it shows that run's state. Any other accepted write must provably
+ * name the readback's object.
+ */
+function racedCanaryWindow(
+  read: H.ProtocolExchange,
+  views: readonly RunView[],
+  transcript: readonly H.Arm[],
+  { probe, value }: { readonly probe: H.ProtocolExchange; readonly value: string },
+): EffectWindow<H.ProtocolExchange> {
+  const runs = views.map(v => v.run)
+  const cited = runs.flatMap(r => [r.afterReadback, ...takesState(r)])
+  const byId = new Map<string, H.ProtocolExchange>()
+  for (const x of [read, ...cited, ...transcript])
+    if (x && H.targetOf(x) && !byId.has(x.exchangeId)) byId.set(x.exchangeId, x)
+  const others = runs.filter(r => r.afterReadback !== read)
+  const resets = new Set(others.flatMap(takesState).map(x => x?.exchangeId))
+  /** `null`: the exchange has no one reading, so it explains nothing. */
+  const factOf = (x: H.ProtocolExchange) => {
+    const answer = sealedResponseJson(x)
+    return answer && recordedFact({ ...x, ...answer })
+  }
+  const [sent, shown] = [factOf(probe), factOf(read)]
+  const rows = shown ? canaryRowIdsOf(shown, value, null) : null
+  const leakedRowId = rows?.length === 1 ? rows[0]! : null
+  const target = sent &&
+    shown && { probe: sent, before: null, readback: shown, targetId: null, leakedRowId }
+  /** One persona's request, apart from its headers and credential: it may read again on another session. */
+  const requestOf = (x: H.ProtocolExchange) =>
+    H.requestText({ ...x, requestHeaders: {}, credentialFingerprint: '' })
+  return {
+    round: [...byId.values()],
+    precedes: H.spanPrecedes,
+    mayReread: x => requestOf(x) === requestOf(read),
+    readable: x => sealedAccepted(x) && readbackPayloadOf(x) !== undefined,
+    explains: w => {
+      if (resets.has(w.exchangeId)) return sealedWriteOk(w)
+      const fact = factOf(w)
+      return target !== null && fact !== null && writesCreditedTarget(fact, target)
+    },
+  }
+}
 
 /** Run custody: timed mutating arms; witness exchanges per the witness kind, strictly after every arm. */
 function assessRun(name: string, run: MixedRaceRun, canary: boolean): RunView | MixedCode {
@@ -443,11 +516,15 @@ function assessRun(name: string, run: MixedRaceRun, canary: boolean): RunView | 
   return { name, run, arms: run.arms, cited: [...arms, ...witnesses] }
 }
 
+/** Veto polarity: neither the record nor the sealed wire proves the redemption was refused. */
+const mayHaveRedeemed = (ex: H.ProtocolExchange): boolean =>
+  H.accepted(ex, 'veto') && !sealedBodyRefusal(ex)
+
 /** Per-arm effect: canary persisted in the run readback, or artifact redeemed under a refused forged twin. */
 function armEffects(
   view: EvidenceView,
   views: readonly RunView[],
-  w: EffectWitness,
+  { witness: w, transcript }: MixedOpRaceInput,
 ): Map<MixedRaceArm, string | null> | MixedCode {
   const all = views.flatMap(v => v.arms)
   const out = new Map<MixedRaceArm, string | null>()
@@ -464,7 +541,8 @@ function armEffects(
         return 'probe_canary_not_isolated'
     }
     const rb0 = views[0]!.run.afterReadback!
-    for (const v of views) {
+    const round = Array.isArray(transcript) ? transcript : []
+    for (const [i, v] of views.entries()) {
       const rb = v.run.afterReadback!
       const [t, t0r] = [H.targetOf(rb)!, H.targetOf(rb0)!]
       // C-04: a decoded GraphQL / tRPC query reads like a GET; a REST `POST` or a mutation is no readback.
@@ -478,11 +556,21 @@ function armEffects(
       if (payload === undefined) return 'readback_failed'
       for (const a of v.arms) {
         const c = H.cleanStr(a.witnessValue)
-        out.set(a, H.leafPathsEqual(payload, c).length > 0 ? c : null)
+        const written = { probe: a.exchange, value: c }
+        const held = confirmReadbackEffect({
+          read: rb,
+          shows: x => H.leafPathsEqual(readbackPayloadOf(x), c).length > 0,
+          window: racedCanaryWindow(rb, views, round, written),
+        })
+        // A serial effect also vetoes, so one that was dropped is never read as "no effect".
+        if (held === null && i > 0 && H.leafPathsEqual(payload, c).length > 0)
+          return 'serial_effect_unattested'
+        out.set(a, held && c)
       }
     }
     return out
   }
+  const serial = new Set(views.slice(1).flatMap(v => v.arms))
   const forged = Array.isArray(w.forgedControls) ? w.forgedControls : []
   const twins = new Set<string>()
   for (const f of forged) {
@@ -491,12 +579,10 @@ function armEffects(
     if (!H.targetOf(f.exchange)) return 'missing_arm'
     const leaked = all.some(a => responseLists(a.exchange, fa))
     if (leaked || carriedByArm(fa)) return 'forged_artifact_issued'
-    if (H.isAccepted(f.exchange)) return 'forged_redemption_accepted'
-    // c60-7ae2b573b2: a per-item `207` may have redeemed the artifact in any item, so it never reads as a refusal.
-    const ok = H.okReading(f.exchange.status)
-    if (ok === 'multi_status') return 'forged_redemption_accepted'
+    // Veto polarity: a per-item `207` (c60-7ae2b573b2), partial data or a two-reading body may have redeemed the artifact.
+    if (H.accepted(f.exchange, 'veto')) return 'forged_redemption_accepted'
     const refused =
-      ok === 'whole_ok'
+      H.okReading(f.exchange.status) === 'whole_ok'
         ? sealedBodyRefusal(f.exchange)
         : FORGED_DENIALS.has(foldStatus(f.exchange.status).kind)
     if (!refused) return 'forged_redemption_accepted'
@@ -528,7 +614,11 @@ function armEffects(
     }
     const red = H.requestTextModulo(a.redemption, v)
     if (red === null || !twins.has(red)) return 'redemption_unbound'
-    out.set(a, sealedAccepted(a.redemption) ? v : null)
+    const redeemed = redemptionCredited(a.redemption)
+    // A serial effect also vetoes: a serial redemption any reading may have accepted is never read as "no effect".
+    if (!redeemed && serial.has(a) && mayHaveRedeemed(a.redemption))
+      return 'serial_effect_unattested'
+    out.set(a, redeemed ? v : null)
   }
   // R3-05: each forged refusal shares the fresh state of an accepted twin redemption: after that run's arms (state
   // provisioned) and before the redemption (no consumed limit), so out-of-state 401/404s never certify a redeemer.
@@ -668,7 +758,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
   if (!forgedEx.every(x => H.targetOf(x))) return fail('missing_arm')
   const view = crossRun(views, forgedEx)
   if (typeof view === 'string') return fail(view)
-  const effects = armEffects(view, views, input.witness)
+  const effects = armEffects(view, views, input)
   if (typeof effects === 'string') return fail(effects)
   const fx = (a: MixedRaceArm) => effects.get(a) ?? null
   if (!parallelOverlaps(views[0]!, fx)) return fail('parallel_not_overlapping')
@@ -769,7 +859,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     const sev = { ...ev, run: s.name }
     if (!sealedWriteOk(win.exchange) || !fx(win)) return fail('serial_never_succeeded', sev)
     // Veto polarity: a loser any reading may have accepted (a `207`, partial data, a PRG bounce) was not excluded.
-    if (H.accepted(lose.exchange, 'veto') || writeAccepted(lose.exchange) || fx(lose))
+    if (H.accepted(lose.exchange, 'veto') || writeAccepted(lose.exchange, 'veto') || fx(lose))
       return fail('serial_loser_effective', sev)
     if (!H.isSemanticRefusal(lose.exchange)) return fail('serial_refusal_not_semantic', sev)
   }

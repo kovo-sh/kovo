@@ -11,21 +11,24 @@ import { describe, it, type TestContext } from 'node:test'
 import type { SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { PrefixMonitor } from '../scripts/lib/synth-llm/world-tracker.ts'
 import type { ProveOutcomeEvidence } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   leadWireAnswerOf,
   type LeadWireRow,
-} from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+} from '../src/server/engine/coding-swarm/lead-wire-answer.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import type { ObservedProof } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { WireAnomalyKind } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { operationKey } from './helpers/branded-seams.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { discoveredRoutes } from './helpers/route-coverage.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app-a.test'
 const ORIGIN = toCanonicalOrigin(TARGET)!
@@ -72,7 +75,7 @@ async function runEngine(o: {
     runId: o.runId,
     target: TARGET,
     ...(o.kernel ? { kernel: o.kernel } : {}),
-    llm: {
+    llm: endsByTask({
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async req => {
         const { id, turn } = req.conversation!
@@ -89,7 +92,7 @@ async function runEngine(o: {
         const step = (child ? o.child : o.root)?.[turn]
         return step ? step() : child ? reply() : reply(FINISH)
       },
-    },
+    }),
   })
   await codingSwarmEngine.run(rt, {
     target: TARGET,
@@ -102,29 +105,29 @@ async function runEngine(o: {
 }
 
 describe('Root [host progress] raw facts', () => {
-  it('renders active_provers=0 and the finder coming and going, append-only', async () => {
-    const finderHeld = Promise.withResolvers<void>()
+  it('renders the area worker coming and going, append-only', async () => {
+    const workerHeld = Promise.withResolvers<void>()
     const { rootText, kvPrefixDriftCount } = await runEngine({
       runId: 'p46-root-facts',
       agents: 2,
       root: [
-        () => reply(['spawn_worker', { area: 'src', brief: 'sweep' }]),
-        () => reply(bash('kovo-board note one')),
+        () => reply(['spawn_worker', { duty: 'prover', area: 'src', brief: 'sweep' }]),
+        () => reply(bash('kovo-board fact --basis source_only one')),
         () => {
-          finderHeld.resolve()
-          return reply(['wait_for_workers', {}])
+          workerHeld.resolve()
+          return reply()
         },
       ],
-      child: [() => finderHeld.promise.then(() => reply()), () => reply()],
+      child: [() => workerHeld.promise.then(() => reply()), () => reply()],
     })
     const lines = rootText.split('\n').filter(l => l.startsWith('[host progress]'))
     assert.match(
       lines[0] ?? '',
-      / active_provers=0 .* anchored_dirs=0\/\S+ .* unsent_operations=0 /,
+      / active_children=1 .* anchored_dirs=0\/\S+ .* unsent_operations=0 /,
     )
-    const withFinder = lines.findIndex(l => l.includes(' active_finders=1 '))
-    const finderGone = lines.findLastIndex(l => l.includes(' active_finders=0'))
-    assert.ok(withFinder >= 0 && finderGone > withFinder, lines.join('\n'))
+    const withWorker = lines.findIndex(l => l.includes(' active_children=1 '))
+    const workerGone = lines.findLastIndex(l => l.includes(' active_children=0'))
+    assert.ok(withWorker >= 0 && workerGone > withWorker, lines.join('\n'))
     assert.equal(kvPrefixDriftCount, 0)
   })
 })
@@ -135,7 +138,7 @@ const OPEN_REJECT = {
 } as const satisfies ProveOutcomeEvidence
 
 describe('a wire acquittal of a round the kernel left open (real kovo-run --prove --from)', () => {
-  it('is refused; a fresh 200 [] negative control acquits', async () => {
+  it('is refused, and so is a served 200 []; a fresh 403 to another org acquits', async () => {
     let exchange = 0
     const wire = (round: string) =>
       bash(`kovo-board acquit 1 --basis wire --round ${round} the other org reads an empty list`)
@@ -152,6 +155,8 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
         () => reply(wire('p1')),
         () => reply(explore),
         () => reply(wire('r2')),
+        () => reply(explore),
+        () => reply(wire('r3')),
       ],
       kernel: {
         runProofScript: async i => ({ ...OPEN_REJECT, oracle: i.oracle, round: 1 }),
@@ -161,17 +166,17 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
           consoleLines: [],
           notes: [],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
           exchanges: [
             {
               exchangeId: `e${++exchange}`,
-              persona: 'bob',
+              persona: exchange === 3 ? 'carol' : 'bob',
               method: 'GET',
               path: '/api/bills/7',
-              status: 200,
+              status: exchange === 3 ? 403 : 200,
               bytes: 2,
               preview: '[]',
               bodyDigest: 'sha256:empty',
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             },
           ],
@@ -187,7 +192,8 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
       rootText.includes(`acquitted #1 for [${ROUTE} cross_tenant_read] on wire evidence`),
       rootText,
     )
-    assert.equal(c('board.wire_acquit_refused'), 2)
+    assert.match(rootText, /round r2 drew bob 200 served on .*, which rules nothing out/)
+    assert.equal(c('board.wire_acquit_refused'), 3)
     assert.equal(c('board.lead_acquitted_wire'), 1)
   })
 })
@@ -211,22 +217,24 @@ describe('board acquittals', () => {
     sources.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
     const rows: LeadWireRow[] = []
     const host = boardLeadHost({
-      repoRoot: () => repoRoot,
       readWire: cursor => ({ rows: rows.slice(cursor), cursor: rows.length }),
     })
     const run = (workerId: string, ...argv: string[]) =>
       runKovoBoardCommand(board, workerId, argv, undefined, sources, host)
     const post = (text: string) =>
       run('w1', 'lead', 'src', '--route', ROUTE, '--oracle', 'cross_tenant_read', text)
-    const answer = (workerId: string, roundId: string, status = 200) =>
+    const answer = (workerId: string, roundId: string, status = 403) =>
       rows.push({
-        ...{ origin: ORIGIN, workerId, roundId, op: ROUTE, persona: 'bob' },
-        ...{ universe: { kind: 'canonical' }, answer: leadWireAnswerOf(status) },
+        ...{ origin: ORIGIN, workerId, roundId, op: ROUTE, path: null, persona: 'bob' },
+        ...{
+          universe: { kind: 'canonical' },
+          answer: leadWireAnswerOf(status),
+          attestedOwners: [],
+        },
       })
     const wire = (workerId: string, seq: string, round: string) =>
       run(workerId, 'acquit', seq, '--basis', 'wire', '--round', round, 'empty list').exitCode
-    const source = (seq: string) =>
-      run('w2', 'acquit', seq, '--basis', 'source', '--at', `${FILE}:1`, 'org check')
+    const source = (seq: string) => run('w2', 'acquit', seq, '--basis', 'source', 'org check')
     const states = () => board.leads.rows().map(r => r.state.kind)
     return { board, run, post, answer, wire, source, states }
   }
@@ -235,17 +243,18 @@ describe('board acquittals', () => {
     const h = harness(t)
     for (const text of ['read by id', 'read through the export job']) h.post(text)
     h.run('w2', 'claim', '1')
-    assert.equal(h.source('1').exitCode, 0)
+    h.answer('w2', 'r1')
+    assert.equal(h.wire('w2', '1', 'r1'), 0)
     assert.deepEqual(h.states(), ['acquitted', 'open'])
     h.run('w2', 'claim', '2')
-    h.answer('w2', 'r1')
-    assert.equal(h.wire('w2', '2', 'r1'), 0)
+    h.answer('w2', 'r2')
+    assert.equal(h.wire('w2', '2', 'r2'), 0)
     assert.deepEqual(h.states(), ['acquitted', 'acquitted'])
   })
 
   it('on wire: only a claim the kernel left open bars the round, whoever proved it', t => {
     const h = harness(t)
-    const verdicts: readonly (readonly [string, ProveOutcomeEvidence, 0 | 2])[] = [
+    const verdicts: readonly (readonly [string, ObservedProof, 0 | 2])[] = [
       ['r1', OPEN_REJECT, 2],
       ['r2', { confirmed: false, reasonCode: 'probe_empty_data' }, 0],
       ['r3', { confirmed: false, reasonCode: 'probe_not_2xx' }, 0],
@@ -266,19 +275,42 @@ describe('board acquittals', () => {
     assert.equal(h.wire('w2', '1', 'r9'), 0)
   })
 
-  it('on source: a rejected proof does not block it, a standing wire anomaly does', t => {
+  it('on source: refused, whatever the wire said', t => {
     const h = harness(t)
     h.post('thin check')
     h.run('w2', 'claim', '1')
-    h.board.leads.observeProof('w2', ['r1'], OPEN_REJECT)
-    assert.equal(h.source('1').exitCode, 0)
-    h.post('second hypothesis')
-    h.run('w2', 'claim', '2')
-    h.post('host fact')
-    h.board.leads.bindWireFact(3, 'principal_split')
-    const blocked = h.source('2')
+    const out = h.source('1')
+    assert.equal(out.exitCode, 2)
+    assert.match(out.text, /acquit_source_disabled/)
+    assert.deepEqual(h.states(), ['claimed'])
+  })
+
+  it('on wire, for a lead naming no oracle: only an anomaly that served the claim contests a denial', t => {
+    const h = harness(t)
+    const postBare = (text: string) => h.run('w1', 'lead', 'src', '--route', ROUTE, text)
+    const anomaly = (kind: WireAnomalyKind) =>
+      h.board.leads.observeAnomaly({
+        ...{ kind, route: operationKey(ROUTE), detail: 'split', exchangeIds: ['x1'] },
+        servedBy: { origin: ORIGIN, target: true },
+        origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
+      })
+    // A denial is what a status split shows, and an unexplored template is a coverage fact.
+    for (const kind of ['principal_split', 'authentication_split', 'unexplored_template'] as const)
+      anomaly(kind)
+    postBare('no owner check')
+    h.run('w2', 'claim', '1')
+    h.answer('w2', 'r1')
+    assert.equal(h.wire('w2', '1', 'r1'), 0)
+    anomaly('foreign_canary')
+    postBare('second hypothesis')
+    h.post('one that names its oracle')
+    for (const seq of ['2', '3']) h.run('w2', 'claim', seq)
+    h.answer('w2', 'r2')
+    const blocked = h.run('w2', ...['acquit', '2', '--basis', 'wire', '--round', 'r2', 'refused'])
     assert.equal(blocked.exitCode, 2)
-    assert.match(blocked.text, /already answered anomalously on .* \(lead #3\)/)
+    assert.match(blocked.text, /already answered anomalously on .* \(foreign_canary exchanges=x1\)/)
+    assert.equal(h.wire('w2', '3', 'r2'), 0)
+    assert.deepEqual(h.states(), ['acquitted', 'claimed', 'acquitted'])
   })
 })
 
@@ -313,6 +345,7 @@ describe('declareSource beside a served base path', () => {
         exchanges: [
           {
             ...{ exchangeId: stem, persona: 'alice', method: 'GET', path: '/openapi.json' },
+            universe: { kind: 'canonical' as const },
             ...{ status: 200, bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
             archive: {
               ...{

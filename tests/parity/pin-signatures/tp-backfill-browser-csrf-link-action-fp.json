@@ -1,4 +1,4 @@
 {
   "id": "tp-backfill-browser-csrf-link-action-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/csrf_bypass_probe_rejected"
 }

@@ -5,9 +5,8 @@
   "description": "R3-05 independent-review rejecting FP pin (0% FP) for the k2 PRG leg's shared source veto (`prgSource` in `object-binding-prg-legs.ts`) on the READ arm (the author's pin covers delete only). A non-JSON create `POST /tenant-b/boards/` answers `302` to `/tenant-b/boards/public/`: the digit-free terminal segment spells a public / anonymous tenant label (`PUBLIC_TENANTS`). The owner reads that page back rendering the canary, a cross-tenant member reads the same page under a tenant_ref-swapped prefix and is served the canary, and an anonymous replay after the probe is denied. Clean-twin reading: the app's members-wide public board, readable by every signed-in member of any tenant but not by anonymous visitors. A public-label id is never a principal-private handle, so the PRG leg yields no source for any arm and the probe binds no victim object. Without the veto in `prgSource` this case confirms through the read arm.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

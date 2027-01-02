@@ -5,7 +5,7 @@
   "description": "BH42 R3-05 rejecting FP (intra_tenant_rbac_bfla): a role_defining_mutation premise (role_change, changedField role) with the member probe writing the host marker into a member-editable field (nickname). The marker readback must land inside the premise changedField. bh42Pins carry the oracle-level FP variant (rejects with readback_field_not_premise_effect) plus confirming clean twins (marker in role; marker in a new entry of a keys collection changedField).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

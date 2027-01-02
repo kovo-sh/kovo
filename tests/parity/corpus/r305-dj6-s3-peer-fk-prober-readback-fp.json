@@ -6,11 +6,9 @@
   "description": "DJ6-S3 / DJ6-G16 rejecting twin of r305-dj6-s3-peer-fk-owner-readback-tp. Same two equal-tier members of tenant A, same private team, same refused direct read and anonymous link replay; the only difference is WHO reads the link back: member_b reads its own task list before / after the link instead of member_a reading the team. A same-tenant peer attach credits only owner-side (tenancy-secondary-fk-readback.ts), so the prober readback rejects peer_attach_not_owner_side; its cross-tenant twin is a legitimate attacker-side readback (tests/dj6-s3-peer-boundary-relation.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/support/tenant-boundary-relation.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -2,11 +2,14 @@
  * c111 Tier 2 **Live Verified** SARIF rows (`tierSection: 'policy_corroborated'`): one `kind: 'review'`, `level: 'none'`
  * row per stored `policy_corroborated_assessments` row, under the disjoint `KOVO-JUDGED-policy-corroborated` rule. A Tier 2 row
  * is advisory corroboration, never a Tier 1 Proven finding: it never enters `confirmedCount`, never becomes a `fail`
- * row, and never changes a CI exit code (`ciExitPolicy: 0`).
+ * row, and never changes a CI exit code (`ciExitPolicy: 0`). Its CVSS grade is a `properties.kovo` field only: no rule
+ * `security-severity`, which code-scanning gates read.
  */
 import { exportedTierSpec, LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import { redact } from '../../redact.ts'
-import type { StoredPolicyCorroboratedAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
+import { cweOfJudgedClass } from '../../verify/judged-lead-class.ts'
+import type { AttributedAssessment } from './judged-actor-persona.ts'
+import { judgedGradeFieldsOf } from './leads-export.ts'
 import type { SarifResult } from './sarif-export-types.ts'
 import type { SarifResultContext } from './sarif-export-results.ts'
 
@@ -17,7 +20,7 @@ const DISPLAY = `${SPEC.displayTier} ${SPEC.label}`
 
 export function buildPolicyCorroboratedSarifResult(
   ctx: Pick<SarifResultContext, 'secrets' | 'ensureRule'>,
-  assessment: StoredPolicyCorroboratedAssessment,
+  assessment: AttributedAssessment,
 ): SarifResult {
   const { secrets } = ctx
   const ruleIndex = ctx.ensureRule(JUDGED_RULE_ID, () => ({
@@ -69,8 +72,12 @@ export function buildPolicyCorroboratedSarifResult(
         method: assessment.method,
         pathTemplate: assessment.pathTemplate,
         operationKey: assessment.operationKey,
+        actorPersona: assessment.actorPersona,
         label: assessment.label,
-        steelmanDefense: redact(assessment.steelmanDefense, secrets),
+        cwe: cweOfJudgedClass(assessment.verifiedCitedDefectClass ?? assessment.standing.vulnClass),
+        confidence: assessment.confidence,
+        reasoning: redact(assessment.reasoning, secrets),
+        ...judgedGradeFieldsOf(assessment),
         packetSha256: assessment.packetSha256,
         citedSpans: assessment.citedSpans,
       },

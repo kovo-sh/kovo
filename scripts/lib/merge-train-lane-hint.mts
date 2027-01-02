@@ -10,6 +10,9 @@
  * NON_KERNEL_SWEEP_LIMIT consecutive claims that passed over a ready FULL ticket, the FULL tickets lead
  * (`consecutiveFullSweeps` on the queue file). A ticket without a hint (enqueued before the hint, by a path that does
  * not classify, or unclassifiable) behaves as today: it rides either class and never forces a split.
+ *
+ * A ticket whose landing runs a live-Docker suite rides with the others: the suite runs in the landing step of its batch,
+ * and when it gives no pass merge-batch settles such members first, then the rest together (merge-batch-settle-red.mts).
  */
 
 /** A ticket's gate lane hint: `full` = the full fast suite, `scoped` = a scoped (or skipped) fast suite. */
@@ -49,11 +52,20 @@ export function gateLaneOrder<T extends GateHinted>(
   return lead.filter((_, i) => hints[i] !== passedOver)
 }
 
-/** `tickets` without the ones hinted other than the first hinted ticket's class (unhinted tickets always stay). */
+/** Admits, ticket by ticket, the ones that may share a claim: the first admitted one with a gate lane sets the claim's. */
+export function claimMates(): (e: GateHinted) => boolean {
+  let lane: GateLaneHint | null = null
+  return e => {
+    const l = ticketGateLane(e)
+    if (l !== null && lane !== null && l !== lane) return false
+    lane ??= l
+    return true
+  }
+}
+
+/** The `tickets` one claim may hold together: one gate lane, the first hinted ticket's (the first ticket always stays). */
 export function sameGateLane<T extends GateHinted>(tickets: readonly T[]): readonly T[] {
-  const hints = tickets.map(ticketGateLane)
-  const lane = hints.find(h => h !== null) ?? null
-  return lane === null ? tickets : tickets.filter((_, i) => hints[i] === null || hints[i] === lane)
+  return tickets.filter(claimMates())
 }
 
 /** Counter after claiming `claimed` (non-empty) from the lane's `picked`: 0 on a FULL claim, +1 when one waited. */

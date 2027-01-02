@@ -3,10 +3,8 @@
  * (split from `request-admission.ts`).
  */
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
-import { evaluateLeaseEligibility } from '../../approval-pattern.ts'
-import type { LeaseEligibilityScope, LeaseMatchContext } from '../../approval-pattern.ts'
 import { canonicalPathAndQuery, originRoleFor } from '../../core/scope/policy.ts'
-import type { EnvironmentMode, ScopePolicy } from '../../core/scope/policy.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { grantAllowsLocalLab, resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -14,7 +12,6 @@ import type {
   AdmissionTier,
   GrantApprovalContext,
   GrantApprovalDegradation,
-  RequestMutationClassification,
 } from './request-admission-types.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 
@@ -141,15 +138,14 @@ export function resolveGrantApprovalContext(
   grant: Pick<AdmissionGrant, 'approvalPolicy' | 'scopePolicy' | 'storage'>,
 ): GrantApprovalContext {
   let effectivePolicy = grant.approvalPolicy
-  let liveEnvironmentMode: EnvironmentMode | undefined
+  let liveEnvironmentMode: ScopePolicy['mode'] | undefined
   let explicitEnvironmentMode = false
   let degradation: GrantApprovalDegradation | undefined
   const runId = grant.scopePolicy?.runId
   const store = grant.storage as
     | {
-        run?: (id: string) => { approvalPolicy?: ApprovalPolicy; environmentMode?: EnvironmentMode }
-        hasExplicitEnvironmentMode?: (id: string) => boolean
-        eventsAfter?: (id: string, after: number, limit?: number) => Array<{ kind: string }>
+        run?: (id: string) => { approvalPolicy?: ApprovalPolicy }
+        scopePolicy: (id: string) => Pick<ScopePolicy, 'mode'>
         event?: (
           runId: string,
           kind: string,
@@ -162,19 +158,10 @@ export function resolveGrantApprovalContext(
     try {
       const liveRun = store.run(runId)
       if (liveRun.approvalPolicy) effectivePolicy = liveRun.approvalPolicy
-      if (liveRun.environmentMode) liveEnvironmentMode = liveRun.environmentMode
-      if (typeof store.hasExplicitEnvironmentMode === 'function') {
-        explicitEnvironmentMode = Boolean(store.hasExplicitEnvironmentMode(runId))
-      } else if (typeof store.eventsAfter === 'function') {
-        // Transitional fallback when `store` has not yet forwarded `hasExplicitEnvironmentMode`.
-        explicitEnvironmentMode = store
-          .eventsAfter(runId, 0, 500)
-          .some(e => e.kind === 'scope.environment_mode')
-      }
+      liveEnvironmentMode = store.scopePolicy(runId).mode
     } catch (err) {
-      // Fail closed (`R2-01`): a storage lookup failure MUST NEVER set `explicitEnvironmentMode = true`
-      // or widen approval onto `allowed_environment_contract`, even if `grant.approvalPolicy` is undefined.
-      explicitEnvironmentMode = false
+      // Fail closed (`R2-01`): a storage lookup failure never widens approval onto `allowed_environment_contract`,
+      // even if `grant.approvalPolicy` is undefined.
       const message = err instanceof Error ? err.message : String(err)
       degradation = {
         kind: 'admission.env_mode_lookup_degraded',
@@ -186,7 +173,7 @@ export function resolveGrantApprovalContext(
           store.event(
             runId,
             'admission.env_mode_lookup_degraded',
-            `Failed to resolve explicit environment mode for run ${runId}; failing closed (explicitEnvironmentMode=false).`,
+            `Failed to resolve the live scope mode for run ${runId}; failing closed (explicitEnvironmentMode=false).`,
             { runId, explicitEnvironmentMode: false, error: message },
           )
         } catch {
@@ -260,61 +247,4 @@ export function matchesSandboxWriteAllowlist(
     }
   }
   return false
-}
-
-/**
- * Single authoritative durable-route-lease eligibility wrapper (`R3-H-1(b)` / `R2-09` / `R4-H-1`).
- *
- * Delegates directly to `evaluateLeaseEligibility` so broker admission and store lease matching
- * share one authoritative predicate.
- */
-export function isDurableRouteLeaseEligible(
-  classification: Pick<
-    RequestMutationClassification,
-    | 'hasCompressedBody'
-    | 'hasMethodOverride'
-    | 'hasOverCapBody'
-    | 'overrideScanIncomplete'
-    | 'hasOverrideRisk'
-  > &
-    Partial<
-      Pick<
-        RequestMutationClassification,
-        'kind' | 'isStructuralMutation' | 'hasMultipart' | 'effectiveMethod'
-      >
-    >,
-  options: {
-    isRaceBurst?: boolean
-    scope?: LeaseEligibilityScope
-    pathAndQuery?: string
-    context?: LeaseMatchContext
-  } = {},
-): boolean {
-  // The classification is authoritative for these facts: drop the context's copies so an absent fact stays absent.
-  const {
-    hasMultipart: _contextMultipart,
-    isStructuralMutation: _contextStructural,
-    mutationKind: _contextMutationKind,
-    ...context
-  } = options.context ?? {}
-  return evaluateLeaseEligibility({
-    ...context,
-    scope: options.scope ?? 'route',
-    method: classification.effectiveMethod ?? 'POST',
-    effectiveMethod: classification.effectiveMethod ?? 'POST',
-    pathAndQuery: options.pathAndQuery ?? '/_lease/check',
-    hasCompressedBody: classification.hasCompressedBody,
-    hasMethodOverride: classification.hasMethodOverride,
-    hasOverCapBody: classification.hasOverCapBody,
-    overrideScanIncomplete: classification.overrideScanIncomplete,
-    hasOverrideRisk: classification.hasOverrideRisk,
-    ...(classification.hasMultipart !== undefined
-      ? { hasMultipart: classification.hasMultipart }
-      : {}),
-    ...(classification.isStructuralMutation !== undefined
-      ? { isStructuralMutation: classification.isStructuralMutation }
-      : {}),
-    ...(classification.kind !== undefined ? { mutationKind: classification.kind } : {}),
-    isRaceBurst: options.isRaceBurst === true,
-  }).eligible
 }

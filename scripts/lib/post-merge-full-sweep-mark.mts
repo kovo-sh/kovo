@@ -1,28 +1,30 @@
 /**
- * The tip mark that makes a landing owe the post-merge full sweep (`post-merge-full-sweep.mts`), one notes ref for
- * every lane that gated a tip on less than the full fast suite:
+ * The tip mark that makes a landing owe the post-merge full sweep (`post-merge-full-sweep.mts`), one record
+ * dir for every lane that gated a tip on less than the full fast suite:
  *   - `FAST_IMPACT_P0`: an all-p0 batch admitted to its bounded closure (`admitFastImpactGate`, marked BEFORE it gates);
  *   - `SCOPED_GATE`: any other merge gate whose PASS ran a non-full fast lane (graph / scripts / docs / coordinator
  *     shard list), or skipped >= 1 test unit on an enforced gate unit cache hit (`unit_cache_hit`, even on `full`).
  * Skipped test units (gate-unit-cache.mts `enforce`, one `GATE_UNIT test:<file> outcome=hit` line each) are recorded
- * per tip in `refs/notes/gate-unit-skips` (`recordGateUnitSkips`, either lane), so a post-merge full sweep that fails
- * one of them is a cache disagreement (`skippedUnitDisagreement`: the sweep latches every consult off). Only the local
- * sweep compares files; a red GitHub Verify run latches the consult off as a whole until a green one covers main.
+ * per tip (`recordGateUnitSkips`, either lane), so a post-merge full sweep that fails one of them is a cache
+ * disagreement (`skippedUnitDisagreement`: the sweep latches every consult off). Only the local sweep compares files;
+ * a red GitHub Verify run latches the consult off as a whole until a green one covers main.
  * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers the sweep (GitHub Verify on main settles it); an
  * unmarked tip
  * (its gate ran the full suite) owes nothing. A mark that cannot be written leaves the PASS unusable (the caller
  * reports the gate unavailable), so a scoped landing can never lose its sweep.
+ *
+ * Custody: both records are host files under the `gate` state dir (`KOVO_GATE_STATE_DIR`, else `~/.config/kovo`),
+ * `full-sweep-marks/<sha>.json` and `gate-unit-skips/<sha>.json` (dirs 0o700, files 0o600, tmp + rename), refused inside
+ * the repo. Never git notes: every agent worktree shares the repo's `.git` and could forge or delete one.
  */
-import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { latchConsult } from './gate-unit-cache-latch.mts'
-import { childVerdict, spawnSyncExit } from './merge-infra-verdict.mts'
+import { custodyOutsideRepo, writeAtomic } from './gate-unit-cache-store.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const FAST_IMPACT_P0_LANE = 'FAST_IMPACT_P0'
 export const SCOPED_GATE_LANE = 'SCOPED_GATE'
-
-export const NOTES_REF = 'refs/notes/fast-impact-p0'
 
 /** The tip mark the landing reads back: where to ledger the sweep, what the gate ran. */
 export type SweepMark = { readonly stateDir: string; readonly baseSha: string } &
@@ -33,62 +35,96 @@ export type SweepMark = { readonly stateDir: string; readonly baseSha: string } 
     | { readonly lane: typeof SCOPED_GATE_LANE; readonly fastLane: string }
   )
 
-/** The mark is a private notes ref: one fixed committer, so a host without a git identity can still write it. */
-const NOTE_ID = {
-  GIT_AUTHOR_NAME: 'kovo-merge-batch',
-  GIT_AUTHOR_EMAIL: 'merge-batch@kovo.local',
-  GIT_COMMITTER_NAME: 'kovo-merge-batch',
-  GIT_COMMITTER_EMAIL: 'merge-batch@kovo.local',
+/** The two per-tip record dirs under the `gate` state dir. */
+type RecordDir = 'full-sweep-marks' | 'gate-unit-skips'
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/
+const errorLine = (err: unknown): string =>
+  (err instanceof Error ? err.message : String(err)).split('\n')[0]!
+
+/** `<gate state>/<dir>/<sha>.json`. Throws on a non-sha (no path is ever built from one) or a dir inside `repo`. */
+function recordPath(repo: string, dir: RecordDir, sha: string, env: NodeJS.ProcessEnv): string {
+  if (!COMMIT_SHA_RE.test(sha)) throw new Error(`not a commit sha: ${JSON.stringify(sha)}`)
+  return join(custodyOutsideRepo(resolveKovoStatePath('gate', env), repo), dir, `${sha}.json`)
 }
 
-const gitNotes = (repo: string, args: readonly string[], ref: string = NOTES_REF) =>
-  spawnSync('git', ['notes', `--ref=${ref}`, ...args], {
-    cwd: repo,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...process.env, ...NOTE_ID }),
-  })
+type RecordWrite = { readonly ok: true } | { readonly ok: false; readonly detail: string }
 
-/** Write `mark` on `tipSha`; `{ ok: false, detail }` names the git failure (callers fail closed). */
+function writeRecord(
+  repo: string,
+  dir: RecordDir,
+  sha: string,
+  record: SweepMark | UnitSkips,
+  env: NodeJS.ProcessEnv,
+): RecordWrite {
+  try {
+    const path = recordPath(repo, dir, sha, env)
+    mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 })
+    writeAtomic(path, JSON.stringify(record), 0o600)
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, detail: errorLine(err) }
+  }
+}
+
+/** `none` only when the file does not exist (ENOENT); any other fault, or text that is not JSON, is an `error`. */
+function readRecord(
+  repo: string,
+  dir: RecordDir,
+  sha: string,
+  env: NodeJS.ProcessEnv,
+):
+  | { readonly kind: 'none' }
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'error'; readonly detail: string } {
+  try {
+    return {
+      kind: 'json',
+      value: JSON.parse(readFileSync(recordPath(repo, dir, sha, env), 'utf8')),
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'none' }
+    return { kind: 'error', detail: errorLine(err) }
+  }
+}
+
+/** Write `mark` for `tipSha`; `{ ok: false, detail }` names the fault (callers fail closed). */
 export function writeSweepMark(
   repo: string,
   tipSha: string,
   mark: SweepMark,
-): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
-  const r = gitNotes(repo, ['add', '-f', '-m', JSON.stringify(mark), tipSha])
-  const v = childVerdict(spawnSyncExit(r), 'sweep mark note', code => (code === 0 ? true : null))
-  return v.kind === 'inconclusive' ? { ok: false, detail: v.detail } : { ok: true }
+  env: NodeJS.ProcessEnv = process.env,
+): RecordWrite {
+  return writeRecord(repo, 'full-sweep-marks', tipSha, mark, env)
 }
 
 /**
- * The mark on `sha`. `none`: git notes exited 1 (no note on the object: an unmarked, full-gate tip owes nothing).
- * `invalid`: an off-contract note (reported, never swept silently). `error`: the read named no answer (spawn
- * failure, kill / timeout, or any other git exit): callers fail closed and treat the sweep as owed.
+ * The mark on `sha`. `none`: no mark file (an unmarked, full-gate tip owes nothing). `error`: the read named no answer
+ * (an I/O fault, corrupt JSON, an off-contract record): callers fail closed and treat the sweep as owed.
  */
 export type SweepMarkRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'mark'; readonly mark: SweepMark }
-  | { readonly kind: 'invalid'; readonly detail: string }
   | { readonly kind: 'error'; readonly detail: string }
 
-export function readSweepMark(repo: string, sha: string): SweepMarkRead {
-  const r = gitNotes(repo, ['show', sha])
-  const v = childVerdict(spawnSyncExit(r), 'sweep mark read', code =>
-    code === 0 || code === 1 ? code : null,
-  )
-  if (v.kind === 'inconclusive') {
-    const stderr = (r.stderr ?? '').trim().split('\n')[0] ?? ''
-    return { kind: 'error', detail: stderr ? `${v.detail}: ${stderr}` : v.detail }
-  }
-  if (v.value === 1) return { kind: 'none' }
-  try {
-    const mark = JSON.parse(r.stdout) as SweepMark
-    const laneOk = mark.lane === FAST_IMPACT_P0_LANE || mark.lane === SCOPED_GATE_LANE
-    if (!laneOk || typeof mark.stateDir !== 'string' || !mark.stateDir)
-      throw new Error('off-contract mark')
-    return { kind: 'mark', mark }
-  } catch (err) {
-    return { kind: 'invalid', detail: (err as Error).message }
-  }
+function isSweepMark(x: unknown): x is SweepMark {
+  const m = x as Record<string, unknown> | null
+  if (typeof m !== 'object' || m === null) return false
+  if (typeof m.stateDir !== 'string' || !m.stateDir || typeof m.baseSha !== 'string') return false
+  return m.lane === FAST_IMPACT_P0_LANE
+    ? typeof m.suites === 'number'
+    : m.lane === SCOPED_GATE_LANE && typeof m.fastLane === 'string'
+}
+
+export function readSweepMark(
+  repo: string,
+  sha: string,
+  env: NodeJS.ProcessEnv = process.env,
+): SweepMarkRead {
+  const r = readRecord(repo, 'full-sweep-marks', sha, env)
+  if (r.kind !== 'json') return r
+  return isSweepMark(r.value)
+    ? { kind: 'mark', mark: r.value }
+    : { kind: 'error', detail: 'off-contract sweep mark' }
 }
 
 /**
@@ -103,9 +139,6 @@ export function gateLogFastLanes(log: string): readonly string[] {
   const named = [...new Set(sharded.length > 0 ? sharded : single)]
   return named.length > 0 ? named : ['unknown']
 }
-
-/** Skipped (enforced cache-hit) test units per gated tip: one JSON note per tip object. */
-const UNIT_SKIPS_REF = 'refs/notes/gate-unit-skips'
 
 /** `GATE_UNIT <unit> outcome=hit …`: an enforced gate unit cache hit (the unit did not run). */
 export function enforcedHitLine(
@@ -123,20 +156,21 @@ function skippedTestUnits(log: string): readonly string[] {
   return [...new Set(files)].sort()
 }
 
-/** A tip's skip note: the files skipped, or why they are unknown (an unreadable gate log: fail closed). */
+/** A tip's skip record: the files skipped, or why they are unknown (an unreadable gate log: fail closed). */
 type UnitSkips =
   | { readonly kind: 'skipped'; readonly files: readonly string[] }
   | { readonly kind: 'unknown'; readonly detail: string }
 
 /**
  * After a merge-gate PASS: record the test units its log (`logPath`) skipped on an enforced cache hit on `tipSha`. No
- * skip, no note. An unreadable log records `unknown` (a failing sweep then latches). `ok: false`: the note could not be
+ * skip, no record. An unreadable log records `unknown` (a failing sweep then latches). `ok: false`: it could not be
  * written (the caller fails closed: the PASS is unusable).
  */
 export function recordGateUnitSkips(o: {
   readonly repo: string
   readonly tipSha: string
   readonly logPath: string
+  readonly env: NodeJS.ProcessEnv
 }):
   | { readonly ok: true; readonly skipped: readonly string[] | null; readonly line: string }
   | {
@@ -152,55 +186,48 @@ export function recordGateUnitSkips(o: {
   const tip = o.tipSha.slice(0, 12)
   if (skips.kind === 'skipped' && skips.files.length === 0)
     return { ok: true, skipped: [], line: '' }
-  const r = gitNotes(o.repo, ['add', '-f', '-m', JSON.stringify(skips), o.tipSha], UNIT_SKIPS_REF)
-  const v = childVerdict(spawnSyncExit(r), 'unit skips note', code => (code === 0 ? true : null))
+  const w = writeRecord(o.repo, 'gate-unit-skips', o.tipSha, skips, o.env)
   const what =
     skips.kind === 'skipped'
       ? `skipped=${skips.files.length}`
       : `unknown=${JSON.stringify(skips.detail)}`
-  if (v.kind === 'inconclusive')
-    return { ok: false, line: `GATE_UNIT_SKIPS record_failed tip=${tip} ${what} (${v.detail})` }
+  if (!w.ok)
+    return { ok: false, line: `GATE_UNIT_SKIPS record_failed tip=${tip} ${what} (${w.detail})` }
   const line = `GATE_UNIT_SKIPS recorded tip=${tip} ${what} (post-merge full sweep falsifies them)`
   return { ok: true, skipped: skips.kind === 'skipped' ? skips.files : null, line }
 }
 
-/** One tip's skip note: none (nothing skipped), the skips, or a read fault. */
+/** One tip's skip record: none (nothing skipped), the skips, or a read fault. */
 function readGateUnitSkips(
   repo: string,
   sha: string,
+  env: NodeJS.ProcessEnv,
 ): { readonly kind: 'none' } | UnitSkips | { readonly kind: 'error'; readonly detail: string } {
-  const r = gitNotes(repo, ['show', sha], UNIT_SKIPS_REF)
-  const v = childVerdict(spawnSyncExit(r), 'unit skips read', code =>
-    code === 0 || code === 1 ? code : null,
-  )
-  if (v.kind === 'inconclusive') return { kind: 'error', detail: v.detail }
-  if (v.value === 1) return { kind: 'none' }
-  try {
-    const n = JSON.parse(r.stdout) as Partial<{ kind: unknown; files: unknown; detail: unknown }>
-    if (n.kind === 'skipped' && Array.isArray(n.files) && n.files.every(f => typeof f === 'string'))
-      return { kind: 'skipped', files: n.files as string[] }
-    if (n.kind === 'unknown' && typeof n.detail === 'string')
-      return { kind: 'unknown', detail: n.detail }
-    return { kind: 'error', detail: 'off-contract unit skips note' }
-  } catch (err) {
-    return { kind: 'error', detail: (err as Error).message }
-  }
+  const r = readRecord(repo, 'gate-unit-skips', sha, env)
+  if (r.kind !== 'json') return r
+  const n = r.value as { kind?: unknown; files?: unknown; detail?: unknown } | null
+  if (n?.kind === 'skipped' && Array.isArray(n.files) && n.files.every(f => typeof f === 'string'))
+    return { kind: 'skipped', files: n.files as string[] }
+  if (n?.kind === 'unknown' && typeof n.detail === 'string')
+    return { kind: 'unknown', detail: n.detail }
+  return { kind: 'error', detail: 'off-contract unit skips record' }
 }
 
 /**
  * A failing post-merge full sweep against the test units the swept `tips` skipped: `agree` when no failing file was
  * skipped, else `disagree` naming each skipped failing file (with its tip) or why the skips are unknown (an unreadable
- * gate log or note: fail closed).
+ * gate log or record: fail closed).
  */
 function skippedUnitDisagreement(
   repo: string,
   tips: readonly string[],
   failing: readonly string[],
+  env: NodeJS.ProcessEnv,
 ): { readonly kind: 'agree' } | { readonly kind: 'disagree'; readonly units: readonly string[] } {
   const fail = new Set(failing)
   const units: string[] = []
   for (const tip of tips) {
-    const n = readGateUnitSkips(repo, tip)
+    const n = readGateUnitSkips(repo, tip, env)
     const at = tip.slice(0, 12)
     if (n.kind === 'skipped') units.push(...n.files.filter(f => fail.has(f)).map(f => `${f}@${at}`))
     else if (n.kind === 'unknown' || n.kind === 'error') units.push(`unknown@${at}:${n.detail}`)
@@ -225,7 +252,8 @@ export function latchOnSkippedUnitDisagreement(o: {
 }): boolean {
   let units: readonly string[]
   try {
-    const d = skippedUnitDisagreement(o.repo, [...new Set([o.sha, ...o.tips()])], o.failing)
+    const tips = [...new Set([o.sha, ...o.tips()])]
+    const d = skippedUnitDisagreement(o.repo, tips, o.failing, o.env)
     if (d.kind === 'agree') return false
     units = d.units
   } catch (err) {
@@ -239,7 +267,7 @@ export function latchOnSkippedUnitDisagreement(o: {
 /**
  * merge-batch default-gate / merge-stream hook after a PASS (`logPath`): record its skipped test units
  * (`recordGateUnitSkips`), then mark the tip SCOPED_GATE unless its log proves the full fast lane AND it skipped no
- * test unit. `ok: false`: the skips note or the mark could not be written (fail closed).
+ * test unit. `ok: false`: the skips record or the mark could not be written (fail closed).
  */
 export function markScopedGatePass(o: {
   readonly repo: string
@@ -247,6 +275,7 @@ export function markScopedGatePass(o: {
   readonly baseSha: string
   readonly stateDir: string
   readonly logPath: string
+  readonly env: NodeJS.ProcessEnv
 }): { readonly ok: boolean; readonly line: string } {
   const skips = recordGateUnitSkips(o)
   if (!skips.ok) return skips
@@ -261,12 +290,13 @@ export function markScopedGatePass(o: {
   const pre = skips.line ? `${skips.line}; ` : ''
   if (lanes.length === 1 && lanes[0] === 'full') return { ok: true, line: '' }
   const fastLane = lanes.join(',')
-  const w = writeSweepMark(o.repo, o.tipSha, {
+  const mark = {
     lane: SCOPED_GATE_LANE,
     stateDir: o.stateDir,
     baseSha: o.baseSha,
     fastLane,
-  })
+  } as const
+  const w = writeSweepMark(o.repo, o.tipSha, mark, o.env)
   return w.ok
     ? {
         ok: true,

@@ -3,7 +3,7 @@
   "moves": [
     {
       "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "to": "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+      "to": "src/server/kernel/support/tenancy-secondary-fk-primitives.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split",
@@ -20,50 +20,15 @@
         "TenancyOrderObligation",
         "sealedBefore",
         "seqOrder",
-        "seqOrderValid",
         "withOrderUnsat",
-        "seqWindowPlacement",
         "targetsExactObject",
-        "addressesObjectForCredit",
-        "emptyEvidence",
-        "mediaEssence",
-        "hasUnambiguousBody",
-        "CustodyOrder",
-        "custodyOrder",
-        "SecondaryFkStageRejected",
-        "SecondaryFkFail",
-        "secondaryFkFail",
-        "secondaryFkRejected",
-        "secondaryFkStageFail"
+        "emptyEvidence"
       ],
       "liveShimUntil": "c95-s4"
     },
     {
       "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "to": "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
-      "wave": "W5",
-      "shimExpiresWave": "W5",
-      "kind": "split",
-      "symbols": [
-        "CanonicalReadChecks",
-        "AdmittedSecondaryFkFacts",
-        "AdmittedSecondaryFkClaim",
-        "admitSecondaryFkClaim"
-      ],
-      "liveShimUntil": "c95-s4"
-    },
-    {
-      "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "to": "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "wave": "W5",
-      "shimExpiresWave": "W5",
-      "kind": "split",
-      "symbols": ["VerifiedSecondaryFkReadback", "verifySecondaryFkReadback", "smallIntFkResponseShown"],
-      "liveShimUntil": "c95-s4"
-    },
-    {
-      "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "to": "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
+      "to": "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split",
@@ -72,22 +37,9 @@
         "anyPublicVeto",
         "AnonRefused",
         "NEVER_INERT",
-        "anonStateRefusal",
         "hasEmptyReqBody",
-        "dataPayloadMayContainCanary",
-        "isBetweenSeq",
-        "creditsBetweenSeq",
-        "settleSecondaryFkControls"
+        "dataPayloadMayContainCanary"
       ],
-      "liveShimUntil": "c95-s4"
-    },
-    {
-      "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "to": "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts",
-      "wave": "W5",
-      "shimExpiresWave": "W5",
-      "kind": "split",
-      "symbols": ["evaluateSecondaryFkWrite"],
       "liveShimUntil": "c95-s4"
     }
   ]

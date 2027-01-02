@@ -5,8 +5,8 @@
   "description": "Clean twin: a login-gated template gallery. principal_b creates a template carrying the host-minted canary; principal_a clones it (POST /api/v1/templates/{id}/clone) and reads its copy back with the canary, anonymous reads / clones are refused with 401, but principal_a's own direct GET of the source template is served (the gallery is shared with every authenticated user). A served authenticated direct read means O_b was readable, not derived across a boundary: derived_copy must reject (victim_anchor_public_or_shared), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -9,18 +9,20 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readLabRunRecord } from '../src/server/lab-runner.ts'
 import {
   ATTACH_RUN,
   attachedStack,
   DATA_MOUNT,
   isForkRun,
+  isOwnCopy,
   isStateCopy,
   isVolumeCreate,
   nameOfRun,
 } from './helpers/attach-fork-primary-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 type Stack = Awaited<ReturnType<typeof attachedStack>>
 
@@ -54,7 +56,7 @@ for (const [label, prefix] of [
         throw caller.signal.reason
       },
     })
-    await assert.rejects(h.port.fork(caller.signal), /caller gone/)
+    await assert.rejects(h.port.fork(caller.signal, FRESH_STATE), /caller gone/)
     assert.ok(aborted !== '' && h.pg.volumes.includes(aborted), 'the engine did create it')
     await t.waitFor(() => assert.ok(h.pg.removedVolumes.includes(aborted)), REAPED)
     await assertNothingLeaks(h)
@@ -71,12 +73,19 @@ test('an S_0 volume the engine created before its CLI failed is removed with the
       throw new Error('engine: connection lost')
     },
   })
-  await assert.rejects(h.port.fork(signal()), /connection lost/)
+  assert.deepEqual(await h.port.fork(signal(), FRESH_STATE), {
+    ...{ kind: 'unavailable', reason: 'fork_volume_clone_failed' },
+    detail: `lab volume clone create ${made} failed: engine: connection lost`,
+  })
   assert.ok(made !== '' && h.pg.removedVolumes.includes(made))
   await assertNothingLeaks(h)
 })
 
-for (const cutBy of ['timeout', 'caller'] as const)
+// The run's `S_0` copy belongs to every fork, so only its own bound ends it; a caller ends the copy of its own fork.
+for (const [cutBy, isCut] of [
+  ['timeout', isStateCopy],
+  ['caller', isOwnCopy],
+] as const)
   test(`a clone helper cut off by its ${cutBy} is force-removed by name before its volume`, async t => {
     t.mock.method(console, 'warn', () => undefined)
     // Only the helper's own two-minute bound is shortened; every other timeout keeps its real length.
@@ -85,22 +94,29 @@ for (const cutBy of ['timeout', 'caller'] as const)
       realTimeout(cutBy === 'timeout' && ms === 120_000 ? 20 : ms),
     )
     const caller = new AbortController()
+    const gone = Promise.withResolvers<void>()
     const h = await attachedStack(t, {
       user: '0:0',
       around: async (argv, answer, bound) => {
-        if (!isStateCopy(argv)) return answer()
+        if (argv[0] === 'container' && argv[1] === 'rm') gone.resolve()
+        if (!isCut(argv)) return answer()
         assert.ok(bound, 'the copy is bounded')
         if (cutBy === 'caller') setImmediate(() => caller.abort(new Error('caller gone')))
-        return new Promise((_, reject) =>
-          bound.addEventListener('abort', () => reject(bound.reason), { once: true }),
-        )
+        // As the real CLI: it ends once its container is gone, or when it is cut off itself.
+        return new Promise((_, reject) => {
+          bound.addEventListener('abort', () => reject(bound.reason), { once: true })
+          void gone.promise.then(() => reject(new Error('the helper was removed')))
+        })
       },
     })
-    const forked = h.port.fork(caller.signal)
+    const forked = h.port.fork(caller.signal, FRESH_STATE)
     if (cutBy === 'timeout')
-      assert.deepEqual(await forked, { kind: 'unavailable', reason: 'fork_volume_clone_failed' })
+      assert.deepEqual(bareRefusal(await forked), {
+        kind: 'unavailable',
+        reason: 'fork_volume_clone_failed',
+      })
     else await assert.rejects(forked, /caller gone/)
-    const helper = nameOfRun(h.calls.find(isStateCopy) ?? [])
+    const helper = nameOfRun(h.calls.find(isCut) ?? [])
     const volume = helper.slice('kovo-lab-volclone-'.length)
     assert.ok(h.pg.volumes.includes(volume), `${helper} is named after its volume`)
     await t.waitFor(() => assert.ok(h.pg.removedVolumes.includes(volume)), REAPED)
@@ -115,18 +131,19 @@ for (const cutBy of ['timeout', 'caller'] as const)
 
 test('a cold attach fork whose stack changed while it booted is refused once healthy and reaped', async t => {
   t.mock.method(console, 'warn', () => undefined)
-  const stopped: PgForkEngineHost[] = []
+  const others: PgForkEngineHost[] = []
   const h = await attachedStack(t, {
     user: '0:0',
-    stopped,
+    others,
     onHealth: () => {
-      if (stopped.length === 0)
-        stopped.push({ container: 'app-a-sidecar-1', aliases: [], mounts: [DATA_MOUNT] })
+      // A running service that shares the app's volume, and that `S_0` was frozen without.
+      if (others.length === 0)
+        others.push({ container: 'app-a-sidecar-1', aliases: [], mounts: [DATA_MOUNT] })
     },
   })
-  assert.deepEqual(bareRefusal(await h.port.fork(signal())), {
+  assert.deepEqual(bareRefusal(await h.port.fork(signal(), FRESH_STATE)), {
     kind: 'unavailable',
-    reason: 'fork_mounts_unattested',
+    reason: 'fork_peers_unattested',
   })
   const launched = nameOfRun(h.calls.find(isForkRun) ?? [])
   assert.ok(

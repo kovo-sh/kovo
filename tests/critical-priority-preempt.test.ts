@@ -10,6 +10,8 @@
  *    live merge-gate lease reserves (`gate_cores_reserved` for normal), and still waits on the RAM ceiling.
  *  - pool-scheduler `pickWithLeases`: a waiting critical pick posts itself on the admission board, a non-critical
  *    pre-enqueue-check yields its node (`priority_yield`), and the critical pick takes itself down once placed.
+ *    A pre-queue Docker suite (`low`) yields to a landing's that waits, and to nobody else.
+ *    So does a speculative merge gate; the landing gate yields to nobody.
  *  - pool-scheduler-priority `withPlacementLane`: the job-done pre-enqueue env carries a critical lane to its picks.
  * Pure in-process (temp state dir, in-memory lease store + board); no child processes.
  */
@@ -20,8 +22,12 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { namedCriticalReason, pressureReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
 import { admit } from '../scripts/lib/merge-train-pressure.mts'
+import { inflightWeight, leaseInflight } from '../scripts/lib/pool-headroom-cost.mts'
+import { LAUNCH_CPU_DECAY_MS } from '../scripts/lib/pool-headroom-limits.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
+import { mergeGateLaneCmd, type GatePriorityLane } from '../scripts/lib/gate-priority-lane.mts'
 import {
+  gatePickPriority,
   memoryBoard,
   placementLane,
   preEnqueueCpuLane,
@@ -35,9 +41,6 @@ const { nodeTicketFacts } = (await import(
   '../scripts/lib/kovo-dispatch-dag-lease.mjs' as string
 )) as {
   nodeTicketFacts: (job: Row) => { priority?: string; criticalReason: string | null }
-}
-const { leaseInflight } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
-  leaseInflight: (leases: Row[], now: number) => Row
 }
 const { pickWithLeases, selectNode } = (await import(
   '../scripts/pool-scheduler.mjs' as string
@@ -96,6 +99,35 @@ const quiet = <T>(fn: () => T): T => {
   }
 }
 
+describe('lease fold behind the gate-core reservation (pool-headroom-cost)', () => {
+  it('launch CPU decays to 0, RAM to its residual, gate cores fold apart from leased cores', () => {
+    const now = 1_000_000_000
+    const halfMs = LAUNCH_CPU_DECAY_MS / 2
+    const { a, b, ...rest } = leaseInflight(
+      [
+        { node: 'a', jobKind: 'merge-gate', cores: 8, ramGb: 10, startedAt: now - halfMs },
+        { node: 'a', jobKind: 'coding-worker', cores: 4, ramGb: 8, startedAt: now },
+        { node: 'b', jobKind: 'worker-gate', cores: '6', ramGb: 8, startedAt: now - 60 * MIN },
+        { jobKind: 'merge-gate', cores: 99 },
+      ],
+      now,
+    )
+    assert.deepEqual(rest, {}, 'a lease without a node folds nowhere')
+    assert.deepEqual(a, {
+      cores: 4.5,
+      ramGb: 10 * inflightWeight(halfMs) + 2,
+      jobs: 2,
+      gates: 1,
+      leasedCores: 0.5,
+      gateCoresLeased: 8,
+      gateCoresLaunch: 4,
+      cpuFloorJobs: 0,
+      mergeGates: 1,
+    })
+    assert.deepEqual([b?.cores, b?.leasedCores, b?.ramGb, b?.gates], [0, 6, 4, 1])
+  })
+})
+
 describe('critical reason defaults (kovo-dispatch)', () => {
   it('a critical merge or fleet lane defaults to p0; explicit reasons win; non-critical fabricates none', () => {
     assert.equal(pressureReason({ mergePriority: 'critical' }, {}), 'p0')
@@ -153,7 +185,8 @@ describe('merge-train-pressure admits critical priority far over target', () => 
       `${JSON.stringify({ ...event, mergedAt })}\n`,
     )
     const env = { HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: join(root, 'gate') }
-    const req = { mode: 'implement', criticalReason: null, lease: [], repair: null } as const
+    const run = { mode: 'implement', criticalReason: null, lease: [], repair: null } as const
+    const req = { ...run, held: false }
     const p0 = await admit({ ...req, stream: 'p0-fix', priority: 'critical' }, env, process.pid)
     assert.deepEqual(p0, {
       kind: 'admit',
@@ -186,7 +219,7 @@ describe('pool-scheduler P0 placement', () => {
   })
 
   it('a critical coding-worker / pre-enqueue-check / kernel-review is placed past gate_cores_reserved; normal waits', () => {
-    const inflight = gateInflight(20)
+    const inflight = gateInflight(27) // all but 0.2 of the usable cores: no room for even a 0.5-core job
     for (const job of ['coding-worker', 'pre-enqueue-check', 'kernel-review']) {
       const normal = selectNode([node()], job, inflight, { priority: 'normal' }) as Decision
       const p0 = selectNode([node()], job, inflight, { priority: 'critical' }) as Decision
@@ -234,5 +267,95 @@ describe('pool-scheduler P0 placement', () => {
     assert.deepEqual([p0Placed.action, board.list().length], ['place', 0])
     const after = pick([node()], { priority: 'normal', leasePid: process.ppid, noLease: true })
     assert.equal(after.action, 'place')
+  })
+
+  describe('Docker suites of a landing and of a pre-queue check (both `merge-train-check`)', () => {
+    const W2 = 'kovo-worker-2'
+    const setup = () => {
+      const board = memoryBoard()
+      const store = createMemoryLeaseStore()
+      const pick = (rows: Row[], o: Row) =>
+        quiet(
+          () =>
+            pickWithLeases(
+              rows,
+              { job: 'merge-train-check', noLease: true, leasePid: process.ppid, ...o },
+              { store, board, env: {} },
+            ).decision,
+        )
+      const landing = (rows: Row[], o: Row = {}) =>
+        pick(rows, { priority: 'critical', leasePid: process.pid, ...o })
+      return { board, pick, landing }
+    }
+
+    it('a pre-queue suite yields to a landing that waits, and is placed once none does', () => {
+      const { board, pick, landing } = setup()
+      assert.equal(pick([node()], { priority: 'low' }).action, 'place')
+      assert.equal(landing([node(2)]).action, 'wait')
+      const held = pick([node()], { priority: 'low' })
+      assert.deepEqual(
+        [held.action, held.reason, held.behind],
+        ['wait', 'priority_yield', 'merge-train-check:critical'],
+      )
+      // The merge train's own row tools ask in `normal`: they wait for no suite.
+      assert.equal(pick([node()], { priority: 'normal' }).action, 'place')
+      assert.deepEqual([landing([node()]).action, board.list().length], ['place', 0])
+      assert.equal(pick([node()], { priority: 'low' }).action, 'place')
+    })
+
+    it("a speculative merge gate yields to a landing's suite that waits; the landing gate never does", () => {
+      const { pick, landing } = setup()
+      const gate = (lane: GatePriorityLane) =>
+        pick([node()], { job: 'merge-gate', priority: gatePickPriority(lane) })
+      assert.equal(gate('speculative').action, 'place', 'nothing waits')
+      assert.equal(landing([node(2)]).action, 'wait')
+      const held = gate('speculative')
+      assert.deepEqual(
+        [held.action, held.reason, held.behind],
+        ['wait', 'priority_yield', 'merge-train-check:critical'],
+      )
+      assert.equal(gate('landing').action, 'place')
+      assert.equal(gate('speculative_critical').action, 'place', "a critical ticket's gate")
+      assert.equal(landing([node()]).action, 'place')
+      assert.equal(gate('speculative').action, 'place', 'the suite has its worker')
+    })
+
+    it("a critical ticket's speculative gate still runs in the speculative CPU lane", () => {
+      const cmd = 'bash scripts/worker-gate.sh'
+      const speculative = mergeGateLaneCmd('speculative', cmd)
+      assert.match(speculative, /KOVO_GATE_PRIORITY_LANE=speculative;/)
+      assert.equal(mergeGateLaneCmd('speculative_critical', cmd), speculative)
+    })
+
+    it('a speculative merge gate does not wait for a critical job of another kind', () => {
+      const { pick, landing } = setup()
+      assert.equal(landing([node(2)], { job: 'coding-worker' }).action, 'wait')
+      const priority = gatePickPriority('speculative')
+      assert.equal(pick([node()], { job: 'merge-gate', priority }).action, 'place')
+    })
+
+    it('a pre-queue suite does not wait for a critical job that is no landing', () => {
+      const { pick, landing } = setup()
+      assert.equal(landing([node(2)], { job: 'coding-worker' }).action, 'wait')
+      assert.equal(pick([node()], { priority: 'low' }).action, 'place')
+    })
+
+    it('a landing that needs Podman holds only the nodes that have it', () => {
+      const { board, pick, landing } = setup()
+      const other = { ...node(), name: W2, host: W2 }
+      const podman = { ...node(2), hasPodman: true }
+      assert.equal(landing([podman, other], { requiredCap: 'podman' }).action, 'wait')
+      assert.deepEqual(
+        board.list().map(w => w.nodes),
+        [[W1]],
+      )
+      const beside = pick([{ ...podman, ...node() }, other], { priority: 'low' })
+      assert.deepEqual([beside.action, beside.node], ['place', W2])
+    })
+
+    it('a landing suite still meets the memory refusal', () => {
+      const got = setup().landing([node(2)])
+      assert.deepEqual([got.action, got.reason], ['wait', 'pool_saturated'])
+    })
   })
 })

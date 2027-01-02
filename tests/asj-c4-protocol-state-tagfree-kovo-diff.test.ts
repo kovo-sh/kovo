@@ -1,7 +1,7 @@
 /**
- * Rung-1 (<5s, `$0`) real-host loopback guards for ASJ R4 Stream 1: zero-tag `kovo.diff` scripts across the
+ * Rung-1 (<5s, `$0`) real-host loopback guards for ASJ R4 Stream 1: zero-tag `kovo.control` / `kovo.probe` scripts across the
  * `protocol_state` modes, on a REAL in-process seam (`createSeamScanRuntime` -> `CodingProveHost` -> broker ->
- * 127.0.0.1 target -> untouched kernel). No script below calls `kovo.bind` for a slot: each `kovo.diff` phase binds its
+ * 127.0.0.1 target -> untouched kernel). No script below calls `kovo.bind` for a slot: each phase block binds its
  * generic slot, the sub-oracle's registry role synonyms read it as its own role, and the host sends the legs the round
  * leaves to it (`prove-protocol-state-diff-synthesis.ts`):
  *
@@ -45,7 +45,7 @@ const brief = (out: ProofScriptOutcome): string =>
 
 /** Zero slot tags: the only `kovo.bind` a script below may call names settlement params. */
 const assertTagFree = (script: string): void =>
-  assert.doesNotMatch(script.replace(/kovo\.bind\(\{ params: [^\n]*\n/g, ''), /kovo\.bind|role:/)
+  assert.doesNotMatch(script, /kovo\.bind|kovo\.control\('|role:/)
 
 type Route = (req: IncomingMessage, url: URL, body: string, res: ServerResponse) => void
 
@@ -130,14 +130,15 @@ function csrfTarget(hits: Hit[]): Route {
 const CSRF_SCRIPT = `
 const c = kovo.mint('mutationCanary')
 const url = kovo.args.base + '/profile'
-const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
-await kovo.diff({
-  control: () => kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }),
-  observe: () => kovo.http('victim', url),
-  probe: () => kovo.http('victim', url, { method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }),
-})`
+const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf')).json()).token
+await kovo.control(() =>
+  kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }))
+await kovo.probe(() =>
+  kovo.user('victim').fetch(url, {
+  method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+  observe: () => kovo.user('victim').fetch(url) })`
 
-describe('ASJ-R4 csrf_bypass: zero-tag kovo.diff + Hook 2 unauthControl on a real loopback host', () => {
+describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a real loopback host', () => {
   const csrf = async (t: TestContext, twin: Twin, script = CSRF_SCRIPT) => {
     const hits: Hit[] = []
     const prove = await runtimeOver(t, csrfTarget(hits), {
@@ -160,9 +161,15 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.diff + Hook 2 unauthControl on a rea
     assert.equal(out.confirmed, false, brief(out))
   })
 
-  it('csrf_tagfree_conflicting_controls: two bound probe-operation controls refuse as ambiguous_csrf_control', async t => {
-    const second = `kovo.bind({ control: await kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }) })\n`
-    const script = CSRF_SCRIPT.replace('await kovo.diff({', `${second}await kovo.diff({`)
+  it('csrf_tagfree_conflicting_controls: a second write in the control refuses before settlement', async t => {
+    const second = `await kovo.user('victim').fetch(url, {
+      method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } })\n`
+    const script = CSRF_SCRIPT.replace(
+      /await kovo\.control\(\(\) =>\n(.*)\)\n/,
+      (_all, call: string) =>
+        `await kovo.control(async () => {\n${second}return ${call.trim()}\n})\n`,
+    )
+    assert.notEqual(script, CSRF_SCRIPT)
     const hits: Hit[] = []
     const app = csrfTarget(hits)
     const rt = await createSeamScanRuntime({
@@ -182,8 +189,13 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.diff + Hook 2 unauthControl on a rea
       args: { base: '/vuln' },
     })
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
-    assert.match(JSON.stringify(out.rejectionFacts), /ambiguous_csrf_control/, brief(out))
+    // The settlement's own `ambiguous_csrf_control` refusal is pinned in `asj-c3-protocol-state-causal-fp.test.ts`.
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
+    assert.match(
+      String(out.hint),
+      /control returned a response but sent 2 state-changing request\(s\)/,
+      brief(out),
+    )
   })
 })
 
@@ -215,13 +227,11 @@ function jwtTarget(hits: Hit[]): Route {
 
 const JWT_SCRIPT = `
 const me = kovo.args.base + '/me'
-await kovo.diff({
-  observe: () => kovo.http('member', me),
-  control: () => kovo.http('anonymous', me, { headers: { 'x-auth-token': 'junk' } }),
-  probe: () => kovo.http('anonymous', me, { headers: { 'x-auth-token': kovo.args.forged } }),
-})`
+await kovo.control(() => kovo.users.anon.fetch(me, { headers: { 'x-auth-token': 'junk' } }))
+await kovo.probe(() => kovo.users.anon.fetch(me, { headers: { 'x-auth-token': kovo.args.forged } }), {
+  observe: () => kovo.user('member').fetch(me) })`
 
-describe('ASJ-R4 jwt_oauth_bypass: zero-tag kovo.diff + Hook 2 unauthControl on a real loopback host', () => {
+describe('ASJ-R4 jwt_oauth_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a real loopback host', () => {
   const jwt = async (t: TestContext, twin: Twin) => {
     const hits: Hit[] = []
     const prove = await runtimeOver(t, jwtTarget(hits), {
@@ -285,16 +295,14 @@ function stepUpTarget(hits: Hit[]): Route {
 }
 
 const STEP_UP_SCRIPT = `
-kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
 const base = kovo.args.base
-afterEach(() => kovo.http('fay', base + '/2fa/enroll', { method: 'POST', json: {} }))
-await kovo.diff({
-  control: () => kovo.http('fay', base + '/2fa/remove', { method: 'POST', json: { totp: '000000' } }),
-  observe: () => kovo.http('fay', base + '/me'),
-  probe: () => kovo.http('fay', base + '/2fa/remove', { method: 'POST', json: {} }),
-})`
+afterEach(() => kovo.user('fay').fetch(base + '/2fa/enroll', { method: 'POST', json: {} }))
+await kovo.control(() => kovo.user('fay').fetch(base + '/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
+await kovo.probe(() => kovo.user('fay').fetch(base + '/2fa/remove', { method: 'POST', json: {} }), {
+  observe: () => kovo.user('fay').fetch(base + '/me'),
+    params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`
 
-describe('ASJ-R4 step_up_bypass: zero-tag kovo.diff + Hook 1 unauthControl on a real loopback host', () => {
+describe('ASJ-R4 step_up_bypass: zero-tag kovo.probe + Hook 1 unauthControl on a real loopback host', () => {
   const stepUp = async (t: TestContext, twin: Twin) => {
     const hits: Hit[] = []
     const prove = await runtimeOver(t, stepUpTarget(hits), {
@@ -302,7 +310,7 @@ describe('ASJ-R4 step_up_bypass: zero-tag kovo.diff + Hook 1 unauthControl on a 
     })
     const args = { base: `/${twin}` }
     const out = await prove({
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       script: STEP_UP_SCRIPT,
       args,
@@ -379,11 +387,9 @@ function fsiTarget(effect: LogoutEffect, hits: Hit[]) {
 }
 
 const FSI_SCRIPT = `
-await kovo.diff({
-  control: () => kovo.http('carol', '/me'),
-  observe: () => kovo.http('victor', '/me'),
-  probe: () => kovo.http('bob', '/rp/hint', { query: { hint: 'victor' } }),
-})`
+await kovo.control(() => kovo.user('carol').fetch('/me'))
+await kovo.probe(() => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }), {
+  observe: () => kovo.user('victor').fetch('/me') })`
 
 const bearerPersonas = Object.fromEntries(
   Object.entries(FSI_TOKENS).map(([id, tok]) => [
@@ -392,7 +398,7 @@ const bearerPersonas = Object.fromEntries(
   ]),
 )
 
-describe('ASJ-R4 forced_session_invalidation: zero-tag kovo.diff + ordered Hook 2 controlAfter', () => {
+describe('ASJ-R4 forced_session_invalidation: zero-tag kovo.probe + ordered Hook 2 controlAfter', () => {
   const fsi = async (t: TestContext, effect: LogoutEffect, remint: boolean) => {
     const hits: Hit[] = []
     const target = fsiTarget(effect, hits)
@@ -485,24 +491,21 @@ function crTarget(ownReaches: boolean, hits: Hit[]): Route {
 /**
  * Zero slot tags: the leak write and both redemptions are untagged; the host derives them off the wire from the own
  * probe (`redemptionLineageOf`), and every control / probe slot is the host's / diff's. `secretLeafPath` is
- * wire-derived (also for the host's wrong-secret twin); `credentialPath` stays a declared settlement param because the
+ * wire-derived (also for the host's wrong-secret twin); `credentialPath` stays a declared settlement param (`--args`) because the
  * broker admits a redeemed bearer only off its declared leaf (`prove-redeemed-token-custody.ts`).
  */
 const CR_SCRIPT = `
-kovo.bind({ params: { credentialPath: '/access_token' } })
-const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })
+const w = await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })
 const items = (await w.json().catch(() => undefined))?.items ?? []
-const tok = (id, secret) => kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: String(secret) } })
+const tok = (id, secret) => kovo.users.anon.fetch('/token', { method: 'POST', form: { client_id: id, client_secret: String(secret) } })
 const r = await tok('app:owner', items[0]?.secret)
 const o = await tok('app:kovo-own-client-41', items[1]?.secret)
 const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
 const [own, leaked] = [await bearer(o), await bearer(r)]
-await kovo.diff({
-  control: () => kovo.http('anonymous', '/clients', { headers: own }),
-  probe: () => kovo.http('anonymous', '/clients', { headers: leaked }),
-})`
+await kovo.control(() => kovo.users.anon.fetch('/clients', { headers: own }))
+await kovo.probe(() => kovo.users.anon.fetch('/clients', { headers: leaked }))`
 
-describe('ASJ-R5 credential_redemption: zero-tag kovo.diff lineage + Hook 1 pre-probe controls', () => {
+describe('ASJ-R5 credential_redemption: zero-tag kovo.probe lineage + Hook 1 pre-probe controls', () => {
   const cr = async (t: TestContext, ownReaches: boolean, script = CR_SCRIPT) => {
     const hits: Hit[] = []
     const route = crTarget(ownReaches, hits)
@@ -522,6 +525,7 @@ describe('ASJ-R5 credential_redemption: zero-tag kovo.diff lineage + Hook 1 pre-
     const out = await rt.kernel.runProofScript({
       oracle: 'credential_redemption',
       mode: 'leaked_secret',
+      args: { credentialPath: '/access_token' },
       script,
     })
     return { out, hits }
@@ -555,7 +559,7 @@ describe('ASJ-R5 credential_redemption: zero-tag kovo.diff lineage + Hook 1 pre-
     [
       'leakWrite',
       'const r = ',
-      "await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })\n",
+      "await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })\n",
     ],
     ['redeem', 'const bearer =', "await tok('app:owner', items[0]?.secret)\n"],
   ] as const) {

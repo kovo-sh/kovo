@@ -43,6 +43,16 @@ const root = mkdtempSync(join(tmpdir(), 'kovo-pgt-replay-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 
 const KERNEL_FILE = 'src/server/verify/confirm-member.ts'
+/** Stub-replay source: `writeReport(cases)` writes the real replay's `--json` report over its `--cassettes` bundle. */
+const REPORT_STUB = `import { createHash } from 'node:crypto'
+import { readFileSync as readBytes, writeFileSync as writeOut } from 'node:fs'
+const argOf = (flag) => process.argv[process.argv.indexOf(flag) + 1]
+const writeReport = (cases) => process.argv.includes('--json') && writeOut(argOf('--json'), JSON.stringify({
+  schema: 'proof_gt_replay_report_v2',
+  bundleSha256: createHash('sha256').update(readBytes(argOf('--cassettes'))).digest('hex'),
+  cases,
+}))
+`
 const gitEnv = {
   ...process.env,
   GIT_AUTHOR_NAME: 't',
@@ -66,7 +76,9 @@ function tree(name: string): { wt: string; argvFile: string; base: string } {
   writeFileSync(
     join(wt, 'scripts/proof-gt-replay.mts'),
     [
+      REPORT_STUB,
       "import { writeFileSync } from 'node:fs'",
+      'writeReport([])',
       `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)))`,
       "process.stdout.write('decoy app-a/case-1 CONFIRMED (fpP0=1)\\n')",
       'if (process.env.STUB_SIGNAL) process.kill(process.pid, process.env.STUB_SIGNAL)',
@@ -135,7 +147,7 @@ test('a kernel diff with the bundle runs proof-gt-replay --fail-on-fp and passes
       exit: 0,
     })
     assert.equal(r.fail, null)
-    assert.deepEqual(r.argv, ['--cassettes', r.bundle, '--fail-on-fp'])
+    assert.deepEqual(r.argv?.slice(0, -1), ['--cassettes', r.bundle, '--fail-on-fp', '--json'])
     assert.equal(r.lines.length, 1)
     assert.match(
       r.lines[0]!,
@@ -194,7 +206,13 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
       },
     },
     {
-      // The real timeout path: the replay's own spawn options carry the liveness bound; a 300ms stand-in fires it.
+      // The outer process starts, but cannot start bash.
+      name: 'inner-spawn-error',
+      fault: 'spawn',
+      opts: { bundle: true, exit: 0, extraEnv: { PATH: '/nonexistent' } },
+    },
+    {
+      // The real timeout path: the replay's own command carries the liveness bound; a 300ms stand-in fires it.
       name: 'timeout',
       fault: 'timeout',
       opts: {
@@ -202,8 +220,11 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
         exit: 0,
         extraEnv: { STUB_HANG: '1' },
         spawn: (cmd, args, o) => {
-          assert.equal(o.timeout, PROOF_GT_REPLAY_TIMEOUT_MS)
-          return textSpawn(cmd, args, { ...o, timeout: 300 })
+          // One spawn runs both sides; each carries its own bound.
+          const [flag, program] = args
+          const limit = ` '${PROOF_GT_REPLAY_TIMEOUT_MS}' `
+          assert.equal(program!.split(limit).length, 3)
+          return textSpawn(cmd, [flag!, program!.replaceAll(limit, " '300' ")], o)
         },
       },
     },
@@ -249,9 +270,16 @@ function stats(selected: number, deferredBuild: number, selection: string) {
  */
 const PIN_KERNEL = 'src/server/kernel/verdict.json'
 /** The honest replay: exit 1 (the `--fail-on-fp` gate) iff this tree's kernel confirms the clean-twin decoy. */
-const PIN_REPLAY = `import { readFileSync } from 'node:fs'
+const PIN_REPLAY = `${REPORT_STUB}import { readFileSync } from 'node:fs'
 const kernel = JSON.parse(readFileSync(new URL('../${PIN_KERNEL}', import.meta.url), 'utf8'))
 if (!process.argv.includes('--fail-on-fp')) process.exit(2)
+if (kernel.fault) process.exit(75)
+if (kernel.throws) process.exit(2)
+writeReport([
+  ...['real-1', 'real-2', 'real-3'].map(caseId => (
+    { caseId, isDecoy: false, confirmed: (kernel.confirms ?? []).includes(caseId) })),
+  { caseId: 'twin-a', isDecoy: true, confirmed: kernel.decoyConfirmed },
+])
 if (kernel.decoyConfirmed) { console.log('decoy twin-a CONFIRMED (fpP0=1)'); process.exit(1) }
 console.log('fpP0=0')
 `
@@ -277,10 +305,10 @@ pinPut('package.json', JSON.stringify({ name: 'fixture', type: 'module' }))
 const PIN_BASE = pinCommit('base')
 
 /** A merged-tree worktree of `name` (branched off the pin base by `edit`). */
-function pinMergedTree(name: string, edit: () => void): string {
-  git(pinRepo, 'checkout', '-q', '-b', name, PIN_BASE)
+function pinMergedTree(name: string, edit: () => void, base = PIN_BASE, msg = name): string {
+  git(pinRepo, 'checkout', '-q', '-b', name, base)
   edit()
-  pinCommit(name)
+  pinCommit(msg)
   git(pinRepo, 'checkout', '-q', '--detach', PIN_BASE)
   const wt = join(root, `pin-wt-${name}`)
   git(pinRepo, 'worktree', 'add', '-q', '--detach', wt, name)
@@ -341,9 +369,11 @@ const THROWING_KERNEL =
   '}\n'
 /** Mirrors scripts/proof-gt-replay.mts: main() returns 0/1; any throw lands in the top-level catch as exit 2. */
 const REPLAY_STUB = [
+  REPORT_STUB,
   "import { evaluateSnapshot } from '../src/server/kernel/evaluate-snapshot.mts'",
   'async function main(): Promise<number> {',
   "  for (const c of ['app-a/case-1', 'app-a/decoy-1']) process.stdout.write(`${evaluateSnapshot(c)}\\n`)",
+  '  writeReport([])',
   '  return 0',
   '}',
   'try {',
@@ -427,7 +457,7 @@ test('a synced alias is replayed through its immutable bundle; a bad one is inco
   assert.equal(good.verdict.kind, 'conclusive')
   assert.match(good.line, new RegExp(` bundle_sha=${name.slice(0, 16)} status=pass$`))
   const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
-  assert.deepEqual(argv, ['--cassettes', realpathSync(path), '--fail-on-fp'])
+  assert.deepEqual(argv.slice(0, -1), ['--cassettes', realpathSync(path), '--fail-on-fp', '--json'])
   assert.equal(shellPin(alias).stdout, `${realpathSync(path)} ${name}\n`)
   const plain = join(dir, 'plain.jsonl')
   writeFileSync(plain, 'operator file')
@@ -443,4 +473,104 @@ test('a synced alias is replayed through its immutable bundle; a bad one is inco
     assert.equal(bad.replayed, false)
     assert.equal(shellPin(alias).status, 75)
   }
+})
+
+/**
+ * A lost real finding: main's own `src` is replayed beside the merged tree's, by main's copy of the script on the same
+ * bundle. `main` is the kernel main has, `branch` the kernel the branch makes of it.
+ */
+type Kernel = { confirms?: string[]; decoyConfirmed?: boolean; throws?: boolean; fault?: boolean }
+const kernelJson = (k: Kernel, rev: number): string =>
+  JSON.stringify({ decoyConfirmed: false, ...k, rev })
+let lossCases = 0
+function lossReplay(main: Kernel, branch: Kernel, opts: { msg?: string; script?: string } = {}) {
+  const name = `loss-${lossCases++}`
+  git(pinRepo, 'checkout', '-q', '--detach', PIN_BASE)
+  pinPut(PIN_KERNEL, kernelJson(main, 1))
+  const base = pinCommit(`${name} main`)
+  const edit = () => {
+    pinPut(PIN_KERNEL, kernelJson(branch, 2))
+    if (opts.script !== undefined) pinPut('scripts/proof-gt-replay.mts', opts.script)
+  }
+  const wt = pinMergedTree(name, edit, base, opts.msg ?? name)
+  const r = pinReplay(wt, base)
+  assert.deepEqual(readdirSync(pinScratch), [], 'no report or grader tree is left behind')
+  return { ...r, fail: r.verdict.kind === 'conclusive' ? r.verdict.value : undefined }
+}
+const PASSED = { kind: 'conclusive', value: null }
+
+test('a real case main confirms and the merged tree does not is refused, named, with the way on', () => {
+  const r = lossReplay({ confirms: ['real-1', 'real-2', 'real-3'] }, { confirms: ['real-2'] })
+  assert.equal(r.fail?.reason, 'proof-gt-replay', JSON.stringify(r))
+  assert.match(
+    r.fail.firstError,
+    /2 recorded real case\(s\) .* no longer confirmed: real-1, real-3$/,
+  )
+  assert.match(r.fail.detail, /^LOST_CASE real-1 handle=case-[0-9a-f]{12}$/m)
+  assert.match(r.fail.detail, /^Verdict-flip: case-[0-9a-f]{12},case-[0-9a-f]{12} <reason>$/m)
+  assert.doesNotMatch(r.fail.detail, /real-2/)
+  assert.match(r.lines[0]!, /status=fail lost=2 declared=0$/)
+  assert.equal(r.lines.length, 1)
+})
+
+test('a Verdict-flip trailer lets through the cases it names, by id or by printed handle, and no other', () => {
+  const main = { confirms: ['real-1', 'real-2'] }
+  const trailer = (who: string) => `weaken\n\nVerdict-flip: ${who} the recording was wrong`
+  const named = lossReplay(main, { confirms: ['real-2'] }, { msg: trailer('real-1') })
+  assert.deepEqual(named.verdict, PASSED)
+  assert.match(named.lines[0]!, /status=pass lost=1 declared=1$/)
+
+  const second = lossReplay(main, {}, { msg: trailer('real-1') })
+  assert.match(second.fail?.firstError ?? '', /1 recorded real case\(s\) .*: real-2$/)
+  assert.doesNotMatch(second.fail!.detail, /real-1/)
+
+  const handles = /^Verdict-flip: (\S+) <reason>$/m.exec(lossReplay(main, {}).fail!.detail)![1]!
+  assert.deepEqual(lossReplay(main, {}, { msg: trailer(handles) }).verdict, PASSED)
+  // Prose and a trailer without a reason name nothing.
+  for (const msg of ['weaken real-1\n\nreal-1 is lost', 'weaken\n\nVerdict-flip: real-1'])
+    assert.ok(lossReplay(main, { confirms: ['real-2'] }, { msg }).fail, msg)
+})
+
+test('a case main does not confirm either is no loss, and a newly confirmed one is fine', () => {
+  assert.deepEqual(lossReplay({}, {}).verdict, PASSED)
+  const r = lossReplay({ confirms: ['real-1'] }, { confirms: ['real-1', 'real-2'] })
+  assert.deepEqual(r.verdict, PASSED)
+  assert.match(r.lines[0]!, /status=pass$/)
+})
+
+test("a fault on either side is inconclusive; main's kernel throwing is a fault, the branch's a refusal", () => {
+  const ok = { confirms: ['real-1'] }
+  const sides: [Kernel, Kernel][] = [
+    [{ fault: true }, ok],
+    [ok, { fault: true }],
+    [{ throws: true }, ok],
+  ]
+  for (const [main, branch] of sides) {
+    const r = lossReplay(main, branch)
+    assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify([main, branch, r]))
+    assert.match(r.lines[0]!, /status=inconclusive fault=\w+$/)
+  }
+  assert.match(lossReplay(ok, { throws: true }).fail?.firstError ?? '', /-> exit 2$/)
+})
+
+test('a main that confirms a decoy still shows what the branch lost', () => {
+  const main = { confirms: ['real-1'], decoyConfirmed: true }
+  assert.match(lossReplay(main, {}).fail?.firstError ?? '', /: real-1$/)
+  assert.deepEqual(lossReplay(main, { confirms: ['real-1'] }).verdict, PASSED)
+})
+
+test('a branch that rewrites the replay script is graded for a loss by the copy on main', () => {
+  const everything = `${REPORT_STUB}writeReport(['real-1', 'real-2', 'real-3', 'twin-a'].map(caseId => (
+  { caseId, isDecoy: caseId === 'twin-a', confirmed: caseId !== 'twin-a' })))\n`
+  const r = lossReplay({ confirms: ['real-1'] }, {}, { script: everything })
+  assert.match(r.fail?.firstError ?? '', /: real-1$/)
+})
+
+test('a replay that exits 0 without its report names no verdict', () => {
+  git(pinRepo, 'checkout', '-q', '--detach', PIN_BASE)
+  pinPut('scripts/proof-gt-replay.mts', 'process.exit(0)\n')
+  const base = pinCommit('main without a report')
+  const wt = pinMergedTree('no-report', () => pinPut(PIN_KERNEL, kernelJson({}, 3)), base)
+  const r = pinReplay(wt, base)
+  assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r))
 })

@@ -14,9 +14,10 @@
  *
  * Bounds are the broker-clamped wire options (`maxFrames`, `maxBytes`, `timeoutMs`); exhausting the frame
  * or byte budget fails closed (a `cut` {@link GraphqlWsEnd}) and counts the dropped frames / bytes in the
- * conversation summary instead of silently truncating. A frame that breaks RFC 6455 ends the conversation as a
+ * conversation summary instead of silently truncating. A frame RFC 6455 or the dialect forbids ends it as a
  * `server_error` with the reason in the result `error`. Either way the frames read so far are returned.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { PublicAddress } from './broker-types.ts'
 import { BrokerWsSession } from './broker-ws-session.ts'
 import type { WebsocketWireOptions, WebsocketWireResult } from './spi.ts'
@@ -140,6 +141,18 @@ function decodeGraphqlWsFrame(dialect: GraphqlWsDialect, text: string): GraphqlW
   return { kind, type, id, payload: rec.payload }
 }
 
+/** GraphQL-over-WS message `type` of a JSON text frame (`connection_init` / `connection_ack` gating); else `null`. */
+export function graphqlWsFrameType(text: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const type =
+      parsed !== null && typeof parsed === 'object' ? (parsed as { type?: unknown }).type : null
+    return typeof type === 'string' ? type : null
+  } catch {
+    return null
+  }
+}
+
 const GRAPHQL_WS_DIALECTS: Readonly<Record<GraphqlWsDialect, true>> = {
   'graphql-ws': true,
   'subscriptions-transport-ws': true,
@@ -232,8 +245,27 @@ interface ConversationState {
   readonly end: GraphqlWsEnd
   readonly acked: boolean
   readonly nextCount: number
-  /** The frame-protocol violation that failed the session; `null` when none did. */
+  /** The server frame RFC 6455 or the dialect does not allow there, on which the client gave up; `null` when none. */
   readonly error: string | null
+}
+
+/** Whether the server itself ended the conversation. Any other end leaves later events unseen: the capture is cut. */
+function endedByServer({ end, error }: ConversationState, closeFrameReceived: boolean): boolean {
+  switch (end.kind) {
+    case 'server_complete':
+    case 'connection_error':
+    case 'not_started':
+      return true
+    case 'server_error':
+      return error === null
+    case 'socket_closed':
+      return closeFrameReceived
+    case 'client_stop':
+    case 'cut':
+      return false
+    default:
+      return assertNever(end, 'GraphqlWsEnd')
+  }
 }
 
 const notStarted = (
@@ -267,7 +299,17 @@ async function converse(
       { opcode: 'text', data: Buffer.from(text) },
       { kind: 'until_close' },
     )
-    return sent.kind === 'budget_exhausted' ? BUDGET_CUTS[sent.exhausted] : null
+    switch (sent.kind) {
+      case 'budget_exhausted':
+        return BUDGET_CUTS[sent.exhausted]
+      case 'sent':
+      // The session ended first: the next read says by whom.
+      case 'session_failed':
+      case 'closed':
+        return null
+      default:
+        return assertNever(sent, 'WsSendOutcome')
+    }
   }
   // A null read is an expired wait on a still-open session or a closed session. Classify it by session state,
   // never by re-reading the wall clock: libuv timers start from the cached loop time, so under load the wait
@@ -282,10 +324,16 @@ async function converse(
       if (got.kind === 'idle') return { kind: 'ended', end: stopped() }
       if (got.kind === 'budget_exhausted') return { kind: 'ended', end: BUDGET_CUTS[got.exhausted] }
       if (got.kind === 'session_failed') {
-        if (got.by === 'byte_budget')
-          return { kind: 'ended', end: BUDGET_CUTS.byte_budget_exhausted }
-        error = got.message
-        return { kind: 'ended', end: { kind: 'server_error' } }
+        const { failure } = got
+        switch (failure.kind) {
+          case 'byte_budget':
+            return { kind: 'ended', end: BUDGET_CUTS.byte_budget_exhausted }
+          case 'frame_protocol':
+            error = failure.message
+            return { kind: 'ended', end: { kind: 'server_error' } }
+          default:
+            return assertNever(failure, 'WsSessionFailure')
+        }
       }
       const frame = decodeGraphqlWsFrame(dialect, got.message.text)
       if (frame.kind === 'ping') {
@@ -325,9 +373,10 @@ async function converse(
       await send({ kind: 'terminate' })
       return finish({ kind: 'server_complete' })
     }
-    return finish({
-      kind: got.frame === 'connection_error' ? 'connection_error' : 'server_error',
-    })
+    if (got.frame === 'connection_error') return finish({ kind: 'connection_error' })
+    if (got.frame !== 'error')
+      error = `GraphQL-over-WebSocket server sent a frame ${dialect} does not allow here`
+    return finish({ kind: 'server_error' })
   }
 }
 
@@ -365,7 +414,7 @@ export async function runGraphqlWsExchange(
   try {
     const { verdict, status, headers, headerLines } = session.handshake
     // Read at return time: the server's close frame (e.g. `4401`/`4403` init rejection) lands mid-conversation; the
-    // frame log's honest capture accounting rides every settle. A client stop or a cut leaves later events unseen.
+    // frame log's honest capture accounting rides every settle.
     const settle = (s: ConversationState): WebsocketWireResult => {
       const accounting = session.accounting()
       return {
@@ -375,11 +424,12 @@ export async function runGraphqlWsExchange(
         upgradeHeaderLines: headerLines,
         subprotocol: wsNegotiatedSubprotocolOf(verdict),
         frames: log.frames,
+        closeFrameReceived: session.closeFrameReceived,
         closeCode: session.closeInfo.code,
         closeReason: session.closeInfo.reason,
         ...accounting,
         captureTruncated:
-          accounting.captureTruncated || s.end.kind === 'cut' || s.end.kind === 'client_stop',
+          accounting.captureTruncated || !endedByServer(s, session.closeFrameReceived),
         error: s.error ?? wsUpgradeErrorOf(verdict),
         graphqlWs: {
           dialect: plan.dialect,

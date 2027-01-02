@@ -1,87 +1,196 @@
 /**
- * Attach fork (hermetic, < 5s, scripted engine edge) of a primary whose writable volume its own image cannot clone: a
- * root primary (its volume is root-owned, the fork runs as `65534:65534`) and a distroless one (no `cp`). Both fork on
- * a clone the fork user owns, copied by the relay image under a volume subpath. A copy the engine refuses (content the
- * fork user may not read) is the typed `fork_volume_clone_failed`, from `fork` and `prewarm`, and leaks nothing; once a
- * cold fork clones again, the standby refills.
+ * Attach fork (hermetic, < 5s, scripted engine edge + real `ContainerSupervisor`): a ROOT primary on Postgres with a
+ * writable named app volume (`/app/uploads`) must still fork.
+ *
+ * Its fork and every copy helper run as an unprivileged user (`65532:65532`) with `--cap-drop ALL`. A fresh engine volume
+ * takes its owner from the path it is first mounted at, so such a helper can only fill one mounted where its image is
+ * writable for it. The scripted engine below enforces that rule on every copy helper (live Docker 29 answers `cp:
+ * preserving times for '<target>/.': Operation not permitted`, exit 1): a clone mounted at the app's own path fails here.
  */
 import assert from 'node:assert/strict'
-import { setTimeout as delay } from 'node:timers/promises'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
-import { readLabRunRecord } from '../src/server/lab-runner.ts'
+import type { TestContext } from 'node:test'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import {
-  ATTACH_RUN,
-  attachedStack,
-  isForkRun,
-  isStateCopy,
-} from './helpers/attach-fork-primary-engine.ts'
-import { flagValues } from './helpers/pg-fork-server-engine.ts'
+import { fromTest, listenDisposable } from './helpers/disposable.ts'
+import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
+import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
-const signal = (): AbortSignal => AbortSignal.timeout(4_000)
-const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const
+const ORIGIN = 'http://127.0.0.1:18080'
+const PRIMARY_ID = 'a'.repeat(64)
+const DB_ID = 'b'.repeat(64)
+const IMAGE = `sha256:${'c'.repeat(64)}`
+/** Who a uid 0 primary's fork, and each copy made for it, runs as. */
+const FORK_USER = '65532:65532'
+const LIVE_PG: DbConnection = {
+  engine: 'postgres',
+  container: DB_ID,
+  user: 'app',
+  database: 'appdb',
+  auth: { kind: 'container_local' },
+}
 
-for (const { label, user, forkUser } of [
-  { label: 'root', user: '0:0', forkUser: '65534:65534' },
-  { label: 'distroless non-root', user: '1000:1000', forkUser: '1000:1000' },
-])
-  test(`a ${label} primary's writable volume clones on the relay image, owned by the fork user`, async t => {
-    const h = await attachedStack(t, { user })
-    const outcome = await h.port.fork(signal())
-    assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
-    if (outcome.kind !== 'forked') return
-    const copies = h.calls.filter(isStateCopy)
-    assert.equal(copies.length, 1)
-    const [copy = []] = copies
-    assertSandboxRuleArgv(copy, 'lab')
-    assert.ok(copy.includes(LAB_PROXY_IMAGE_DEFAULT))
-    assert.deepEqual(flagValues(copy, '--user'), [forkUser])
-    const [source, into = ''] = flagValues(copy, '--mount')
-    assert.equal(source, 'type=volume,source=app-a_state,target=/kovo-baseline,readonly')
-    const clone = into.split(',')[1]?.slice('source='.length) ?? ''
-    const run = h.calls.find(isForkRun) ?? []
-    assertSandboxRuleArgv(run, 'lab')
-    assert.deepEqual(flagValues(run, '--user'), [forkUser])
-    assert.deepEqual(flagValues(run, '--mount'), [
-      `type=volume,source=${clone},target=/data,volume-subpath=kovo-clone`,
-    ])
-    await outcome.fork.dispose()
-    assert.ok(h.pg.removedVolumes.includes(clone))
+const nameOf = (argv: readonly string[]): string | undefined =>
+  argv.includes('--name') ? argv[argv.indexOf('--name') + 1] : undefined
+
+/** Where a fresh volume is seeded writable for a helper's user: any image's `/tmp`, the Postgres image's data dir. */
+const WRITABLE_SEEDS = new Set(['/tmp', '/var/lib/postgresql/data'])
+const fieldOf = (mount: string, key: string): string | undefined =>
+  mount
+    .split(',')
+    .find(field => field.startsWith(`${key}=`))
+    ?.slice(key.length + 1)
+const isCopyHelper = (argv: readonly string[]): boolean =>
+  argv[0] === 'run' && (nameOf(argv) ?? '').startsWith('kovo-lab-volclone-')
+
+/** Engine rule: an unprivileged helper may not fill a fresh volume mounted where its image's path is root-owned. */
+function cloneHelperDenied(args: readonly string[], created: ReadonlySet<string>): boolean {
+  if (!isCopyHelper(args)) return false
+  const user = flagValues(args, '--user')[0] ?? '0:0'
+  const capless = flagValues(args, '--cap-drop').includes('ALL')
+  const fillsRootOwned = flagValues(args, '--mount').some(
+    m =>
+      !m.endsWith(',readonly') &&
+      created.has(fieldOf(m, 'source') ?? '') &&
+      !WRITABLE_SEEDS.has(fieldOf(m, 'target') ?? ''),
+  )
+  return !user.startsWith('0:') && capless && fillsRootOwned
+}
+
+function fakeEngine(t: TestContext, forkHostPort: number) {
+  const calls: string[][] = []
+  const created = new Set<string>()
+  const pg = pgForkEngine({
+    network: 'app-a_backend',
+    servers: [{ container: DB_ID, aliases: ['db'] }],
+    peers: [],
   })
+  const engineCli: DockerRunner = async args => {
+    calls.push([...args])
+    if (args[0] === 'volume' && args[1] === 'create') created.add(args.at(-1) ?? '')
+    if (cloneHelperDenied(args, created))
+      throw new Error("cp: preserving times for '/app/uploads/.': Operation not permitted")
+    const answered = pg.answer(args)
+    if (answered !== undefined) return answered
+    const [verb] = args
+    const target = args.at(-1) ?? ''
+    if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
+      const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
+      const labels = { 'com.docker.compose.project': 'app-a' }
+      return [
+        JSON.stringify([PRIMARY_ID, ports, labels]),
+        JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),
+      ].join('\n')
+    }
+    if (verb === 'inspect' && args[4] === '{{json .}}')
+      return JSON.stringify({
+        Id: PRIMARY_ID,
+        Name: '/app-a-web-1',
+        State: { Status: 'running', Running: true },
+        Image: IMAGE,
+        Config: {
+          Env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],
+          Cmd: ['app-server'],
+          Entrypoint: [],
+          User: '0:0',
+          WorkingDir: '/app',
+        },
+        HostConfig: {},
+        Mounts: [{ Type: 'volume', Name: 'app-a_uploads', Destination: '/app/uploads', RW: true }],
+        NetworkSettings: {
+          Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] },
+          Networks: { 'app-a_backend': {} },
+        },
+      })
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
+      return JSON.stringify({ 'app-a_backend': {} })
+    if (
+      verb === 'inspect' &&
+      args.includes('{{json .State}}') &&
+      target.startsWith('kovo-lab-fork-')
+    )
+      return JSON.stringify({ Running: true, Status: 'running', ExitCode: 0, OOMKilled: false })
+    if (verb === 'inspect' && args.includes('{{json .Config.Env}}'))
+      return JSON.stringify(['DATABASE_URL=postgres://app:pw@db:5432/appdb'])
+    return ''
+  }
+  const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(forkHostPort))
+  return { calls, docker, pg }
+}
 
-test('a refused volume clone is a typed unavailable on fork and prewarm, leaks nothing, and refill recovers', async t => {
-  const warnings = t.mock.method(console, 'warn', () => undefined)
-  let denied = true
-  const h = await attachedStack(t, {
-    user: '0:0',
-    around: async (argv, answer) => {
-      if (denied && isStateCopy(argv))
-        throw new Error("cp: cannot open '/kovo-baseline/key.pem' for reading: Permission denied")
-      return answer()
+test('a root Postgres primary with a writable named app volume still forks', async t => {
+  const healthPort = (
+    await listenDisposable(t, (_req, res) => {
+      res.statusCode = 200
+      res.end()
+    })
+  ).port
+  const engine = fakeEngine(t, healthPort)
+  const stateDir = mkdtempSync(join(tmpdir(), 'krr-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const supervisor = new ContainerSupervisor({
+    docker: engine.docker,
+    stateDir,
+    ownerPid: process.pid,
+  })
+  const router = hostAttachForks({
+    watchForkSensors: async () => async () => undefined,
+    s0: new S0Ledger(),
+    docker: engine.docker,
+    exec: {
+      run: (argv, signal) => engine.docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
     },
+    discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
+    supervisor,
+    healthTimeoutMs: 3_000,
+    fsSentinelFor: () => undefined,
+    relayImage: { kind: 'lab_proxy_default' },
+    env: {},
   })
-  const standby = new AbortController()
-  t.after(() => standby.abort())
-  assert.deepEqual(await h.port.prewarm(standby.signal), CLONE_FAILED)
-  assert.deepEqual(await h.port.fork(signal()), CLONE_FAILED)
-  assert.ok(!h.calls.some(isForkRun), 'no fork launched without its own volume')
-  const kept = h.pg.volumes.filter(v => !h.pg.removedVolumes.includes(v))
-  assert.ok(
-    kept.every(v => v.startsWith('kovo-lab-pgs0-')),
-    `only the run's S_0 is left: ${kept.join(' ')}`,
-  )
-  assert.deepEqual(h.pg.removedNetworks, h.pg.networks)
-  assert.ok(
-    warnings.mock.calls.some(c => String(c.arguments[0]).includes('key.pem')),
-    'the engine error is surfaced',
-  )
+  t.after(() => router.disposeRun('run-root'))
 
-  denied = false
-  assert.equal((await h.port.fork(signal())).kind, 'forked')
-  while (h.calls.filter(isForkRun).length < 2) await delay(5, undefined, { signal: t.signal })
-  assert.deepEqual(await h.port.prewarm(standby.signal), { kind: 'ready' }, 'the standby refilled')
-  await h.router.disposeRun(ATTACH_RUN)
-  assert.deepEqual([...h.pg.removedVolumes].sort(), [...h.pg.volumes].sort())
-  assert.equal(readLabRunRecord(h.stateDir, ATTACH_RUN), null)
+  const outcome = await router
+    .portFor('run-root', ORIGIN)
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+
+  /** The unprivileged helper that copied `source`, and the volume it filled. */
+  const copyOf = (source: string) => {
+    const helper = engine.calls.find(
+      a =>
+        isCopyHelper(a) &&
+        flagValues(a, '--mount').includes(`${source},target=/kovo-baseline,readonly`),
+    )
+    assert.ok(helper, `a clone helper copied ${source}`)
+    assertSandboxRuleArgv(helper, 'lab')
+    assert.deepEqual(flagValues(helper, '--user'), [FORK_USER])
+    return fieldOf(flagValues(helper, '--mount')[1] ?? '', 'source') ?? ''
+  }
+  const s0 = copyOf('type=volume,source=app-a_uploads')
+  const own = copyOf(`type=volume,source=${s0},volume-subpath=kovo-clone`)
+  const run = engine.calls.find(
+    a => a[0] === 'run' && (nameOf(a) ?? '').startsWith('kovo-lab-fork-'),
+  )
+  assert.ok(run, 'the fork container was launched')
+  assertSandboxRuleArgv(run, 'lab')
+  assert.deepEqual(flagValues(run, '--user'), [FORK_USER])
+  assert.deepEqual(flagValues(run, '--mount'), [
+    `type=volume,source=${own},target=/app/uploads,volume-subpath=kovo-clone`,
+  ])
+
+  await outcome.fork.dispose()
+  await router.disposeRun('run-root')
+  assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
 })

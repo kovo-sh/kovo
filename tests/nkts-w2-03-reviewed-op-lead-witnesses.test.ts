@@ -1,25 +1,22 @@
 /**
  * Rung 1 (<5s): what a review was opened on and which witnesses it may argue, through the production intake, verdict
  * decode and review pass.
- *   - A board lead records no request, so its method alone never refutes a write restriction; a decoded read still does.
+ *   - A capsule that records no probe never refutes a write restriction; a decoded read still does.
  *   - A lead with a lost alternate witness is never argued: a readable veto still refuses it, else it stays unresolved.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import {
-  decodeSubmitVerdict,
-  selfContradictionOf,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   selectUnifiedReviewCandidates,
   type LeadWitnesses,
@@ -27,9 +24,10 @@ import {
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type { ReviewPremise } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
+  VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -38,16 +36,15 @@ import {
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { bothRoles, NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
-
-const ORIGIN = 'http://app-a.test'
 
 const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
   selectUnifiedReviewCandidates(
     {
       leads: [],
       witnessesOf: () => ({ kind: 'unreadable' }),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
@@ -59,38 +56,14 @@ const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
   )
 
 const convictionOn = (restrictionBasis: string) => ({
-  violationCase: 'A sibling write of the item requires an admin; this one checks nothing.',
-  steelmanDefense: 'Members may be meant to do this.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis,
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/items.js', startLine: 1, endLine: 2 }),
+  reasoning: 'A sibling write of the item requires an admin; this one checks nothing.',
+  confidence: 'high',
+  citations: [{ path: 'src/items.js', startLine: 1, endLine: 2 }],
 })
 const WRITE_BASIS = 'same_entity_same_operation_restricted'
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
+const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
   decodeSubmitVerdict(convictionOn(basis), offerOf(LABELS, premise))
-
-/** The premise the intake opens the one access-control review of a board post on `route` under. */
-function boardPremiseOf(route: string): ReviewPremise {
-  const [entry] = intakeOf({
-    source: {
-      ...NO_SOURCE_FACTS,
-      approvedOrigins: [ORIGIN],
-      boardLeads: [
-        {
-          ...{ id: 'post-1', area: 'src/items', route, origin: null, routePath: null },
-          ...{ oracle: 'intra_tenant_rbac', text: 'The handler checks no role.' },
-        },
-      ],
-    },
-  })
-  assert.ok(entry?.kind === 'source_review')
-  return entry.case.premise
-}
 
 const ITEM = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
 const LIVE = g4SnapshotOf(ITEM)
@@ -99,47 +72,27 @@ const LEAD = storedLeadOf(
   selectWireLeads({ rows: [{ id: ITEM.id, snapshot: LIVE }], confirmed: [] }).leads[0]!,
 )
 
+const operationOf = (snapshot: KernelInputSnapshotV1) =>
+  reviewedOperationOf(snapshot, thinWireEffectOf(snapshot, WIRE_ONLY))
+
 describe('ReviewedOperation', () => {
-  test('TP: a state-changing GET board lead may rest on a write restriction, with nothing sticky', () => {
-    const premise = boardPremiseOf('GET /items/:id/delete')
-    assert.deepEqual(premise.operation, { kind: 'method_only', method: 'GET' })
-    const decoded = decodeOn(premise)
-    assert.equal(decoded.kind, 'parsed')
-    assert.equal(selfContradictionOf(decoded), null)
-    assert.deepEqual(boardPremiseOf('POST /items/:id').operation, {
-      kind: 'method_only',
-      method: 'POST',
-    })
-  })
-
-  test('clean twin: a method-only claim still never convicts on a basis that restricts nothing', () => {
-    const premise = boardPremiseOf('GET /items/:id/delete')
-    for (const basis of ['explicit_read_grant_or_write_only', 'different_entity_only', 'none']) {
-      const decoded = decodeOn(premise, basis)
-      assert.ok(decoded.kind === 'fact_rejected', basis)
-      assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis')
-    }
-  })
-
-  test('clean twin: a read the host decoded from the wire still vetoes a write restriction', () => {
-    const operation = reviewedOperationOf(LIVE)
-    assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
-    const decoded = decodeOn({ scope: 'access_control', operation })
-    assert.ok(decoded.kind === 'fact_rejected')
-    assert.equal(decoded.reason, 'restriction_basis_operation_mismatch')
-    assert.equal(
-      decoded.detail,
-      `EXPLICIT_RESTRICTION_VIOLATED with restrictionBasis ${WRITE_BASIS} on a read operation`,
-    )
-    assert.notEqual(selfContradictionOf(decoded), null)
+  test('a read the host decoded from the wire owes the data it disclosed', () => {
+    assert.deepEqual(operationOf(LIVE), { kind: 'decoded', effect: 'read' })
   })
 
   test('a decoded write and a capsule with no probe both leave a write restriction open', () => {
     const missing = { ...LIVE, claims: { ...LIVE.claims, probe: 'absent' } }
-    assert.deepEqual(reviewedOperationOf(missing), { kind: 'unstated' })
-    const operations = [reviewedOperationOf(missing), { kind: 'decoded', effect: 'write' }] as const
+    assert.deepEqual(operationOf(missing), { kind: 'unstated' })
+    const operations = [operationOf(missing), { kind: 'decoded', effect: 'write' }] as const
     for (const operation of operations)
-      assert.equal(decodeOn({ scope: 'access_control', operation }).kind, 'parsed', operation.kind)
+      assert.equal(
+        decodeOn({
+          operation,
+          gatedCredential: 'none',
+        }).kind,
+        'parsed',
+        operation.kind,
+      )
   })
 })
 
@@ -172,9 +125,9 @@ describe('LeadWitnesses', () => {
       unreadable,
     )
 
-  test('TP: a complete witness set is argued, on the wire or from source', () => {
+  test('TP: a complete witness set is argued on its live effect; one that shows none is excluded', () => {
     assert.equal(decide(setOf([LIVE], [])), 'review')
-    assert.equal(decide(setOf([servedOnlyCapsule(LIVE)], [])), 'source_review')
+    assert.equal(decide(setOf([servedOnlyCapsule(LIVE)], [])), 'excluded')
   })
 
   test('clean twin: a partial set with no veto is unresolved, whatever its readable witnesses show', () => {
@@ -183,7 +136,7 @@ describe('LeadWitnesses', () => {
     assert.equal(decide({ kind: 'unreadable' }), 'snapshot_unresolved')
   })
 
-  test('a readable veto still refuses a partial set, and still answers the board post on that object', () => {
+  test('a readable veto still refuses a partial set, and the board post on that object gets no decision', () => {
     assert.equal(decide(setOf([LIVE, publicObject])), 'anonymous_public_object')
     const boardOn = (witnesses: LeadWitnesses) =>
       intakeOf({
@@ -191,7 +144,6 @@ describe('LeadWitnesses', () => {
         witnessesOf: () => witnesses,
         source: {
           ...NO_SOURCE_FACTS,
-          approvedOrigins: [LEAD.origin],
           boardLeads: [
             {
               ...{
@@ -206,9 +158,8 @@ describe('LeadWitnesses', () => {
           ],
         },
       }).map(e => (e.kind === 'excluded' ? e.reason : e.kind))
-    assert.deepEqual(boardOn(setOf([LIVE, publicObject])), ['refused', 'refuted_on_wire'])
-    // A lost alternate refutes nothing: the post keeps its own source review.
-    assert.deepEqual(boardOn(setOf([LIVE])), ['snapshot_unresolved', 'source_review'])
+    assert.deepEqual(boardOn(setOf([LIVE, publicObject])), ['refused'])
+    assert.deepEqual(boardOn(setOf([LIVE])), ['snapshot_unresolved'])
   })
 
   test('the production pass opens no conversation on a live effect whose alternate cannot be read back', async t => {
@@ -217,11 +168,13 @@ describe('LeadWitnesses', () => {
     const repo = await stageAppRepo(ITEM.app, dir)
     const passOf = async (alternate: KernelInputSnapshotV1 | null) => {
       const summary = await runTier2JudgedPass({
+        timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         source: NO_SOURCE_FACTS,
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         lanes: 1,
+        onProviderStrain: () => () => undefined,
         repo,
         leads: [
           {
@@ -232,15 +185,15 @@ describe('LeadWitnesses', () => {
         ],
         snapshotOf: (_, w) =>
           w.kind === 'sealed' && w.kisSnapshotId === 'alternate' ? alternate : LIVE,
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         record: () => undefined,
         attorney: {
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async () => ({
             kind: 'submitted',
             args: {
               ...convictionOn('same_entity_read_restricted'),
-              citations: ITEM.truthCitations.flatMap(bothRoles),
+              citations: ITEM.truthCitations,
             },
           }),
         },

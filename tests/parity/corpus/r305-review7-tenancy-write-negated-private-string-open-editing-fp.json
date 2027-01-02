@@ -5,9 +5,10 @@
   "description": "R3-05 seventh review of the withdrawn JUDGE-C-PUBLIC write-mode strip. The tenant-A doc readback returns the doc record itself and states its read audience only through a negated private flag carried as a mixed-case string boolean (`is_private: \"False\"`), next to an event time (`published_at`, an ISO timestamp, which fix 1 reads as a time and never as a flag) and an open-write marker (`open_editing: true`) that never vetoes on its own. The tenant-B member updates the doc with an attacker-minted mutation canary and the owner readback shows it; the anonymous update is denied (login required). Any signed-in user may legitimately edit this public doc, so the overwrite is open collaboration, not a cross-tenant write. The only veto is the negated read pair: a lexical write-mode read-audience strip (aux + stem key on a one-token boolean-like value) removes it, the event-time carve-out leaves nothing else, and the write would confirm. Case-insensitive PRIVATE reading (fix 2) must not read `False` as private. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

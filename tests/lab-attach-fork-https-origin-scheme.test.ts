@@ -17,13 +17,13 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 /** Each attached origin, the only name its certificate holds, and the address its fork listens on. */
 const ATTACHED = [
@@ -104,11 +104,15 @@ async function forksOverTls(
     port: forkPort,
   })
   const { docker } = ingress
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, signal) => docker([...argv], signal), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, signal) => docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({
       kind: 'discovered',
       conns: [
@@ -131,7 +135,7 @@ async function forksOverTls(
   try {
     const outcome = await router
       .portFor(RUN, `https://${host}:8443`)
-      .fork(AbortSignal.timeout(4_000))
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     if (outcome.kind === 'forked') {
       forkOrigin = outcome.fork.origin
       await outcome.fork.dispose()

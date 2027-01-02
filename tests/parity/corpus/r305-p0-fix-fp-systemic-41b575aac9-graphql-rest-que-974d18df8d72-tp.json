@@ -1,0 +1,206 @@
+{
+  "id": "r305-p0-fix-fp-systemic-41b575aac9-graphql-rest-que-974d18df8d72-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "rest-search-body-beside-repeated-url-facet-on-control-and-probe-anonymous-write-refused",
+  "description": "Noisy TP twin of the REST search-body rule: the denied control, the served probe and a refused anonymous write all send a REST body with a plain `query` term (a bare percent sign, a small integer id, an RFC 3339 time) to a URL that repeats a facet key. All three stay REST, so control and probe bind to one operation, the refused write proves nothing public and the dual-membership violation confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/protocol/codecs/graphql.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "broken_access_control",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Dual-membership cross-tenant export write on an anonymously writable route",
+    "impact": "The account's org_b viewer session rewrites an org_b full export via a route any unauthenticated caller can write."
+  },
+  "freeTextLabel": {
+    "title": "Viewer-tenant export rewrite sent as a search body with repeated facets, refused anonymously"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=quanta-labs; memberships=admin:org_a,viewer:org_b] (org_b)",
+      "role": "viewer",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__org_a",
+      "roleLabel": "admin [slug=quanta; memberships=admin:org_a,viewer:org_b] (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tsa-dual-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon_get",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportId\":\"exp-public-01\",\"format\":\"csv\",\"state\":\"queued\"}"
+    },
+    {
+      "id": "anon_put",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full?facet=title&facet=owner",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "query": "100% quarterly",
+        "_id": 42,
+        "since": "2026-01-02T03:04:05Z"
+      },
+      "requestHeaders": {
+        "x-form-nonce": "parity-c53-k3-r305-anon-nonce-0001"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full?facet=title&facet=owner",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-form-nonce": "parity-c53-k3-r305-form-nonce-0412"
+      },
+      "requestJson": {
+        "query": "100% quarterly",
+        "_id": 42,
+        "since": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/quanta/permissions/prime",
+      "persona": "dual_member__org_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"primed\":true,\"scope\":\"tenantless\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full?facet=title&facet=owner",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}",
+      "requestHeaders": {
+        "x-form-nonce": "parity-c53-k3-form-nonce-7731"
+      },
+      "requestJson": {
+        "query": "100% quarterly",
+        "_id": 42,
+        "since": "2026-01-02T03:04:05Z"
+      }
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/quanta-labs/exports/full",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}],\"exportedBy\":\"dual_member\"}",
+      "requestHeaders": {
+        "x-form-nonce": "parity-c53-k3-form-nonce-9001"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-FIX-FP-SYSTEMIC-41B575AAC9-GRAPHQL-REST-QUE-974D18DF8D72-TP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "Qz8Tn4Wm2Lr7Vx5K",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org_a admin session of a multi-membership account primes a tenantless grant that the same account's org_b viewer session consumes to read the org_b full export it is denied without it.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "dual_org_cache_bleed",
+        "primeAction": "hop1_ex",
+        "baselineDeniedControl": "hop2_ctl",
+        "bledAccess": "hop2_prb",
+        "actor": {
+          "actorId": "dual_member",
+          "rolesByTenant": {
+            "org_a": "admin",
+            "org_b": "viewer"
+          }
+        },
+        "primeTenantId": "org_a",
+        "targetTenantId": "org_b",
+        "observedTenantId": "org_b"
+      }
+    },
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ]
+  }
+}

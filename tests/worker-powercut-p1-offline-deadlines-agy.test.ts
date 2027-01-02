@@ -5,7 +5,7 @@
  *    instead of waiting forever. Real scripts/run-batch.mjs process; only the ssh probe is shimmed. Clean twin: a node
  *    that is up but busy (containers_saturated) keeps waiting past the same deadline, then runs the job.
  *  - G3: agy job start live-probes the placed nodes before any pin is written, refreshes the registry at once when one
- *    is offline, never pins an offline node, and kovo-dispatch re-places a remote agy row lost to its node once.
+ *    is offline, pins only the node that takes the job, and kovo-dispatch re-places a remote agy row lost to its node once.
  *  - G4: a codex spill caused by offline nodes logs `codex_nodes_offline`, never `codex_nodes_saturated`.
  */
 import assert from 'node:assert/strict'
@@ -54,13 +54,9 @@ import {
   nodesOfflineRefusal,
   poolNodesOfflineDeadlineMs,
 } from '../scripts/lib/pool-offline-deadline.mts'
+import { offlineEligibleNodes } from '../scripts/lib/pool-headroom-limits.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { spawnDisposable } from './helpers/disposable.ts'
-
-type Decision = { action: string; reason: string; rejected: { node: string; reason: string }[] }
-const { offlineEligibleNodes } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
-  offlineEligibleNodes: (decision: Decision) => string[] | null
-}
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const RUN_BATCH = join(REPO_ROOT, 'scripts', 'run-batch.mjs')
@@ -163,7 +159,6 @@ function batchFixture(blocked: 'offline' | 'saturated') {
     KOVO_POOL_EVENTS_PATH: join(dir, 'pool-events.jsonl'),
     KOVO_COMPUTE_POOL: JSON.stringify([{ name: NODE, host: NODE }]),
     KOVO_POOL_OFF: '',
-    CI: '',
     MARK: mark,
     [POOL_NODES_OFFLINE_DEADLINE_ENV]: '1500',
   })
@@ -281,7 +276,7 @@ function remotePlacement(nodes: string[], pinned = false): AgyPlacement {
     key: 'stream-a',
     pinned,
     movedFrom: null,
-    candidates: nodes.map(node => ({ node, account: `acct-${node}` })),
+    candidates: nodes.map((node, spendRank) => ({ node, account: `acct-${node}`, spendRank })),
     quotaPct: 50,
     reason: 'test',
   }
@@ -315,18 +310,21 @@ function harness(liveRoom: Record<string, number>) {
       events.push(`refresh:${nodes.join(',')}`)
     },
     say: (l: string) => lines.push(l),
+    registry: () => Object.keys(liveRoom).map(name => ({ name })),
   }
   return { events, pins, lines, opts }
 }
 
-test('G3 startAgySession: live probe before writePin; an offline candidate refreshes at once and is never pinned', async () => {
+test('G3 startAgySession: live probe before writePin; an offline candidate refreshes at once, and only the node that takes the job is pinned', async () => {
   // w0 sorts first by name and the cached registry says online, but the live probe finds it down.
   const h = harness({ w0: -1, w1: 0.2 })
-  const node = await startAgySession(
+  const s = await startAgySession(
     { stream: 'stream-a', placement: { agy: remotePlacement(['w0', 'w1']) } },
     h.opts,
   )
-  assert.equal(node, 'w1')
+  assert.deepEqual(h.events, ['probe:w0,w1', 'refresh:w0'], 'no pin before a node takes the job')
+  assert.ok(s.kind === 'remote')
+  s.take('w1')
   assert.deepEqual(h.events, ['probe:w0,w1', 'refresh:w0', 'pin:w1'])
   assert.ok(
     h.lines.some(l =>
@@ -335,13 +333,18 @@ test('G3 startAgySession: live probe before writePin; an offline candidate refre
   )
 })
 
-test('G3 startAgySession clean twin: every candidate live -> no refresh, best live headroom wins', async () => {
+test('G3 startAgySession clean twin: every candidate live -> no refresh, all of them wait for the job in spend order', async () => {
   const h = harness({ w0: 0.1, w1: 0.6 })
-  const node = await startAgySession(
+  const s = await startAgySession(
     { stream: 'stream-a', placement: { agy: remotePlacement(['w0', 'w1']) } },
     h.opts,
   )
-  assert.equal(node, 'w1')
+  assert.ok(s.kind === 'remote')
+  assert.deepEqual(s.nodes, [
+    { name: 'w0', spendRank: 0 },
+    { name: 'w1', spendRank: 1 },
+  ])
+  s.take('w1')
   assert.deepEqual(h.events, ['probe:w0,w1', 'pin:w1'])
 })
 

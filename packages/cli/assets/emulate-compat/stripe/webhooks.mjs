@@ -12,19 +12,24 @@
 // what the app answered, and can be sent again (`resend`), as Stripe's dashboard and `stripe events resend` do.
 import { createHmac, randomBytes } from 'node:crypto'
 import { API_VERSION } from './shapes.mjs'
-import { StripeError, newId, newestFirst } from './params.mjs'
+import { StripeError, newId, newestFirst, replaceEntries } from './params.mjs'
 
 /**
  * @typedef {{ url: string, events: string[], secret: string }} SeedEndpoint an endpoint the lab configured
  * @typedef {{ object: Record<string, any>, previous_attributes?: Record<string, unknown> }} EventData
  * @typedef {{ id: string, object: 'event', api_version: string, created: number, data: EventData, livemode: false,
  *   pending_webhooks: number, request: { id: null, idempotency_key: null }, type: string }} StripeEvent
- * @typedef {{ endpoint: Record<string, any>, secret: string, queue: Promise<void> }} Registered
+ * @typedef {{ endpoint: Record<string, any>, secret: string, seeded: number | null, queue: Promise<void> }} Registered
+ *   `seeded`: its place in the seed's `webhooks`, null for one the app created
+ * @typedef {{ endpoints: { endpoint: Record<string, any>, seeded: number | null, secret: string | null }[],
+ *   events: Map<string, StripeEvent>, sent: { record: Delivery, payload: StripeEvent }[] }} SavedWebhooks `secret`: only of
+ *   an endpoint the app created; a seeded one's comes from the seed and the environment again
  * @typedef {{ retryDelaysMs: readonly number[], timeoutMs: number }} DeliveryPolicy `retryDelaysMs`: the wait before
  *   each retry after a failed attempt (one entry per retry); `timeoutMs`: how long an attempt waits for an answer
  * @typedef {{ kind: 'none' } | { kind: 'http', status: number, body: string, bodyChars: number }
- *   | { kind: 'error', reason: string }} DeliveryAnswer the endpoint's answer to the last attempt: `body` is its start
- *   (the signing secret removed) and `bodyChars` the whole length; `error` when no HTTP answer came
+ *   | { kind: 'error', reason: string }} DeliveryAnswer the endpoint's answer to the last attempt: `body` is its start, or
+ *   the title of an HTML page (`answerExcerpt`; the signing secret removed), and `bodyChars` the whole length; `error` when
+ *   no HTTP answer came
  * @typedef {{ event: string, type: string, customer: string | null, endpoint: string, url: string,
  *   state: 'pending' | 'delivered' | 'failed', attempts: number, answer: DeliveryAnswer }} Delivery one event to one
  *   endpoint: `pending` while an attempt or a retry is still to come, `failed` once the retries ran out
@@ -41,6 +46,16 @@ export const DELIVERY = { retryDelaysMs: [1_000, 5_000, 25_000], timeoutMs: 10_0
 
 /** How much of an endpoint's answer a delivery keeps (`DeliveryAnswer.bodyChars` says how long it was). */
 const ANSWER_EXCERPT_CHARS = 600
+
+/**
+ * What a delivery keeps of an endpoint's answer: its start, and of an HTML page only the title, because a page starts with
+ * markup that says nothing of the error. @param {string} text
+ */
+export function answerExcerpt(text) {
+  if (!/^\s*<(?:!doctype\s+html|html)\b/i.test(text)) return text.slice(0, ANSWER_EXCERPT_CHARS)
+  const title = /<title\b[^>]*>([^<]*)/i.exec(text)?.[1].replace(/\s+/g, ' ').trim() ?? ''
+  return title === '' ? '[HTML page without a title]' : `[HTML page: ${title.slice(0, ANSWER_EXCERPT_CHARS)}]`
+}
 
 /** A signing secret as Stripe makes one. */
 const newSecret = () => `whsec_${randomBytes(24).toString('hex')}`
@@ -101,14 +116,17 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
   let busy = 0
   /** @type {(() => void)[]} */
   const waiters = []
+  /** A delivery changed something no request made (`onSettled`). */
+  let settled = () => {}
   const settle = () => {
     busy -= 1
+    settled()
     if (busy === 0) for (const wake of waiters.splice(0)) wake()
   }
 
-  /** @param {Record<string, any>} endpoint @param {string} secret */
-  const register = (endpoint, secret) =>
-    endpoints.set(endpoint.id, { endpoint, secret, queue: Promise.resolve() })
+  /** @param {Record<string, any>} endpoint @param {string} secret @param {number | null} place */
+  const register = (endpoint, secret, place) =>
+    endpoints.set(endpoint.id, { endpoint, secret, seeded: place, queue: Promise.resolve() })
   const endpointObject = (url, enabled, at, extra = {}) => ({
     id: newId('we'),
     object: 'webhook_endpoint',
@@ -123,7 +141,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
     url,
     ...extra,
   })
-  for (const hook of seeded) register(endpointObject(hook.url, hook.events, now()), hook.secret)
+  for (const [i, hook] of seeded.entries()) register(endpointObject(hook.url, hook.events, now()), hook.secret, i)
 
   /**
    * One delivery attempt; whether the endpoint answered 2xx.
@@ -150,7 +168,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
       record.answer = {
         kind: 'http',
         status: res.status,
-        body: text.slice(0, ANSWER_EXCERPT_CHARS),
+        body: answerExcerpt(text),
         bodyChars: text.length,
       }
       log(`kovo-compat service=stripe ${where} status=${res.status}`)
@@ -199,6 +217,40 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
   }
 
   return {
+    /** @returns {SavedWebhooks} */
+    save: () => ({
+      endpoints: [...endpoints.values()].map(({ endpoint, seeded: place, secret }) => ({
+        endpoint,
+        seeded: place,
+        secret: place === null ? secret : null,
+      })),
+      events,
+      sent: sent.map(({ record, payload }) => ({ record, payload })),
+    }),
+    /** @param {SavedWebhooks} saved */
+    load(saved) {
+      endpoints.clear()
+      for (const { endpoint, seeded: place, secret } of saved.endpoints) {
+        const signs = place === null ? secret : seeded[place]?.secret
+        if (typeof signs !== 'string') throw new Error(`the webhook endpoint ${endpoint.id} has no signing secret`)
+        register(endpoint, signs, place)
+      }
+      replaceEntries(events, saved.events)
+      for (const { record, payload } of saved.sent) {
+        // A delivery to an endpoint deleted since keeps its record and is never sent.
+        const gone = { endpoint: { id: record.endpoint, url: record.url }, secret: '', seeded: null, queue: Promise.resolve() }
+        sent.push({ record, payload, target: endpoints.get(record.endpoint) ?? gone })
+      }
+    },
+    /** Send what a stop of the lab left undelivered, and tell `changed` of every delivery from now on. */
+    start(changed) {
+      settled = changed
+      for (const item of sent) {
+        if (item.record.state !== 'pending') continue
+        if (endpoints.get(item.target.endpoint.id) === item.target) enqueue(item)
+        else item.record.state = 'failed'
+      }
+    },
     /**
      * Publish one event: log it and queue its delivery to every matching endpoint.
      * @param {string} type @param {Record<string, any>} object a snapshot @param {Record<string, unknown> | null} previous
@@ -286,7 +338,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
         description: p.description,
         metadata: p.metadata,
       })
-      register(endpoint, secret)
+      register(endpoint, secret, null)
       return { ...endpoint, secret }
     },
     /** @param {string} id */

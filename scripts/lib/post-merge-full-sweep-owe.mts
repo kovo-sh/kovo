@@ -20,11 +20,6 @@ export function scheduleFullSweepAfterLanding(repo: string, base: string, landed
   switch (read.kind) {
     case 'none':
       return
-    case 'invalid':
-      process.stderr.write(
-        `POST_MERGE_FULL_SWEEP_UNSCHEDULED sha=${landedSha} reason=${JSON.stringify(read.detail)}\n`,
-      )
-      return
     case 'error': {
       // The mark could not be read: fail closed, the sweep is owed, ledgered in the ONE merge-train state dir.
       const stateDir = resolveKovoStatePath('gate')

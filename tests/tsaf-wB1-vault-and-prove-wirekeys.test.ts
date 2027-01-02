@@ -5,6 +5,8 @@
  * to a 127.0.0.1 target; each is judged by the request the prove host handed the broker and by the raw header lines the
  * target received. `$0`, <5s.
  */
+import { noAnswerError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
@@ -14,11 +16,9 @@ import {
   resolvePostLoginHeaders,
 } from '../src/server/boundary/custody/vault-login-headers.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault-bundle.ts'
-import { framingHeadersOf } from '../src/server/core/http/framing-headers.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import type { RoundlessHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { memberAliveProbeOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import {
   type AuthHandshakePort,
   kovoSecretPlaceholder,
@@ -32,10 +32,6 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { hostPersonaSessionSend } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
-import {
-  brokeredReadRequest,
-  sendWithinBudget,
-} from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { normalizeProveHttpCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -179,12 +175,21 @@ test('kovo.http call and handle resolution keep prototype-named headers', () => 
   assert.deepEqual(ownProtoFields(call.req.headers), EXPECTED)
   const clean = normalizeProveHttpCall('member', { url: '/x', headers: { 'x-a': '1' } })
   assert.deepEqual(Object.entries(clean.req.headers ?? {}), [['x-a', '1']])
-  const wire = resolveProveWire('http://127.0.0.1:1', new Map(), {
-    url: '/x',
-    headers: asRawCallerHeaders(protoHeaders()),
-    wireBody: undefined,
-    body: undefined,
-  })
+  const wire = unwrapOrThrow(
+    resolveProveWire(
+      'http://127.0.0.1:1',
+      new Map(),
+      { kind: 'anonymous' },
+      {
+        method: 'GET',
+        url: '/x',
+        headers: asRawCallerHeaders(protoHeaders()),
+        wireBody: undefined,
+        body: undefined,
+      },
+    ),
+    noAnswerError,
+  )
   assert.deepEqual(ownProtoFields(wire.resolvedHeaders), EXPECTED)
 })
 
@@ -211,24 +216,6 @@ test('a dispatched prove hop sends prototype-named headers and defaults only the
   }
 })
 
-test('an RBAC witness replay re-sends prototype-named framing headers', async t => {
-  const { core, state, origin, assertCarried } = await loopbackRound(t)
-  const port = memberAliveProbeOf(core, state)
-  if (port.kind !== 'bound') return assert.fail(port.kind)
-  const read = await sendWithinBudget(
-    port.send,
-    brokeredReadRequest({
-      origin,
-      pathAndQuery: '/witness',
-      framingHeaders: framingHeadersOf(protoHeaders(), () => false),
-      credKey: 'member',
-      timeoutMs: 5_000,
-    }),
-  )
-  assert.equal(read.kind, 'sent')
-  assertCarried('/witness')
-})
-
 test('a host persona ride carries script and captured prototype-named headers', async t => {
   const { state, origin, send, assertCarried } = await loopbackRound(t)
   const ride = hostPersonaSessionSend(
@@ -244,6 +231,7 @@ test('a host persona ride carries script and captured prototype-named headers', 
             fingerprint: null,
             creationSeq: 0,
             previous: null,
+            mintedBearer: { kind: 'none' as const },
           },
           rides: { kind: 'anonymous_jar' },
           jarKey: 'ns:auth-handshake:wb1',

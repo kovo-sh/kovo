@@ -6,9 +6,12 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { whenCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isRedirectStatus } from '../egress/gateway-headers.ts'
 import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
+import { corsFulfillHeaders } from './cors-fulfill-parity.ts'
 import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
 import {
   isUnscopedSubresourceOrigin,
@@ -21,7 +24,7 @@ import {
 import type { AssetOriginScope } from './scoped-browser-types.ts'
 import type { WireTapRoute, WireTapSite } from './wire-tap.ts'
 
-/** Read-through pin of one document-referenced subresource: the first fetched 2xx bytes every later visit sees. */
+/** Read-through pin of one document-referenced subresource: the first fetched 2xx (or redirect) every later visit sees. */
 interface PinnedSubresource {
   readonly status: number
   readonly headers: Record<string, string> | undefined
@@ -36,21 +39,29 @@ const PASSIVE_SUBRESOURCE_PIN_ENTRIES = 512
 const PASSIVE_SUBRESOURCE_PIN_BYTES = 33_554_432
 
 export interface SubresourcePins {
+  /** By {@link pinKeyOf}. */
   readonly entries: Map<string, PinnedSubresource>
   bytes: number
 }
 
 /**
  * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
- * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
- * re-fetches it (offline / no-egress benches stay deterministic). One store per `ScopedBrowser`, evicted per run by
- * `ScopedBrowser.releaseRun`.
+ * the exact subresource URL and `Origin` it was asked with: both arms execute byte-identical (SHA-256 pinned) third-party
+ * code, and a re-visit never re-fetches it (offline / no-egress benches stay deterministic). One store per
+ * `ScopedBrowser`, evicted per run by `ScopedBrowser.releaseRun`.
  */
 export type SubresourcePinStore = RunScopedGrantCache<SubresourcePins>
 
 export function createSubresourcePinStore(): SubresourcePinStore {
   return new RunScopedGrantCache<SubresourcePins>(() => ({ entries: new Map(), bytes: 0 }))
 }
+
+/**
+ * Which answer of the asset host a request is given: that to its own URL and `Origin` (none on a load in no CORS mode). A
+ * host may permit a read, or choose its bytes, by that header alone, so one kind's answer never stands in for another's.
+ */
+const pinKeyOf = (request: ReturnType<WireTapRoute['request']>, href: string): string =>
+  `${headerCI(request.headers(), 'origin')} ${href}`
 
 type WireTapHandler = (route: WireTapRoute) => Promise<void> | void
 
@@ -70,6 +81,17 @@ type SubresourceAdmission =
 
 type Admitted = Exclude<SubresourceAdmission, { kind: 'refused' }>
 
+function resourceTypeOf(admission: Admitted): string {
+  switch (admission.kind) {
+    case 'document_referenced':
+      return admission.ref.kind
+    case 'imported_by_pinned_origin':
+      return admission.resourceType
+    default:
+      return assertNever(admission, 'SubresourceAdmission')
+  }
+}
+
 /** Why the gate refused one subresource request. */
 export type SubresourceRefusal =
   | Extract<SubresourceAdmission, { kind: 'refused' }>['reason']
@@ -87,8 +109,9 @@ export type SubresourceGatePolicy =
  * and so does every hop to a faked vendor host of the grant's lab (`wire-tap-lab-vendor.ts` answers it, whatever its type).
  * An admitted request is a credential-free `GET` through the WireTap / broker as passive asset hydration (no persona,
  * session jar, cookie / `Authorization` / `x-*` header). The first 2xx bytes are SRI-checked when the document declares an
- * `integrity` (a mismatch or unparseable value refuses fail-closed) and SHA-256 pinned per URL; later pages of the grant
- * are served the pinned bytes, so probe and clean twin run identical third-party code. Everything else is refused.
+ * `integrity` (a mismatch or unparseable value refuses fail-closed) and SHA-256 pinned per URL and `Origin`; later pages
+ * of the grant are served the pinned bytes, so probe and clean twin run identical third-party code. A redirect is pinned
+ * too, and Chromium follows it: its target on the same origin is the same subresource. Everything else is refused.
  */
 export class PassiveSubresourceGate {
   readonly #deps: {
@@ -102,6 +125,8 @@ export class PassiveSubresourceGate {
   readonly #owns: (origin: string) => boolean
   /** Origins a document-referenced script of this page was served from. */
   readonly #scriptOrigins = new Set<string>()
+  /** Targets (on the same origin) of the redirects admitted subresources of this page were answered with. */
+  readonly #redirectTargets = new Map<string, Admitted>()
   /** Asset origin of the admitted hop whose WireTap site is resolving right now (set only synchronously around it). */
   #admittedOrigin: string | null = null
 
@@ -147,11 +172,11 @@ export class PassiveSubresourceGate {
       !this.#owns(url.origin)
     )
       return next(route)
+    url.hash = ''
     const admission = this.#admissionOf(url, request.method(), request.resourceType())
     if (admission.kind === 'refused') return this.#deny(route, admission.reason)
-    url.hash = ''
     const { href, origin } = url
-    const pinned = this.#deps.pins.entries.get(href)
+    const pinned = this.#deps.pins.entries.get(pinKeyOf(request, href))
     if (pinned !== undefined) return this.#serve(route, admission, href, pinned)
     // The WireTap resolves its site synchronously inside `next`: only this hop sees the widened passive asset grant.
     this.#admittedOrigin = origin
@@ -168,6 +193,8 @@ export class PassiveSubresourceGate {
     if (method.toUpperCase() !== 'GET') return { kind: 'refused', reason: 'disallowed_method' }
     const ref = this.#deps.ledger.referenceFor(url)
     if (ref !== undefined && resourceType === ref.kind) return { kind: 'document_referenced', ref }
+    const redirected = this.#redirectTargets.get(url.href)
+    if (redirected !== undefined && resourceType === resourceTypeOf(redirected)) return redirected
     if (resourceType !== 'script') return { kind: 'refused', reason: 'disallowed_resource_type' }
     return this.#scriptOrigins.has(url.origin)
       ? { kind: 'imported_by_pinned_origin', origin: url.origin as CanonicalOrigin, resourceType }
@@ -199,33 +226,48 @@ export class PassiveSubresourceGate {
     href: string,
     pin: PinnedSubresource,
   ): Promise<void> {
-    if (!this.#integrityHolds(admission, pin.bytes))
+    if (isRedirectStatus(pin.status)) this.#admitTarget(admission, href, pin.headers)
+    else if (!this.#integrityHolds(admission, pin.bytes))
       return this.#deny(route, 'integrity_unverified')
-    this.#deps.ledger.recordPinned(href, pin.sha256)
-    if (admission.kind === 'document_referenced' && admission.ref.kind === 'script')
-      this.#scriptOrigins.add(new URL(href).origin)
+    else {
+      // Reported by the URL the document names, wherever its redirects ended.
+      const declared = admission.kind === 'document_referenced' ? admission.ref.href : href
+      this.#deps.ledger.recordPinned(declared, pin.sha256)
+      if (admission.kind === 'document_referenced' && admission.ref.kind === 'script')
+        this.#scriptOrigins.add(new URL(href).origin)
+    }
     await route
       .fulfill({
         status: pin.status,
-        ...(pin.headers ? { headers: pin.headers } : {}),
+        headers: corsFulfillHeaders(route.request(), new URL(href), pin.headers ?? {}),
         ...(pin.contentType ? { contentType: pin.contentType } : {}),
         body: pin.bytes,
       })
       .catch(reportCustodyFailure('route_fulfill'))
   }
 
+  /** The declared integrity is of the bytes the redirect ends at: the target keeps the admission. */
+  #admitTarget(admission: Admitted, href: string, headers: PinnedSubresource['headers']): void {
+    const target = URL.parse(headerCI(headers, 'location'), href)
+    if (target === null || target.origin !== new URL(href).origin) return
+    target.hash = ''
+    this.#redirectTargets.set(target.href, admission)
+  }
+
   /** The brokered response pins (SRI-checked) before Chromium sees it; a concurrent earlier pin wins. */
   #pinning(route: WireTapRoute, admission: Admitted, href: string): WireTapRoute {
     const { pins } = this.#deps
+    const key = pinKeyOf(route.request(), href)
     return {
       request: () => route.request(),
       abort: code => route.abort(code),
       fulfill: async response => {
         const status = response.status ?? 200
-        if (status < 200 || status >= 300) return route.fulfill(response)
+        if (!isRedirectStatus(status) && (status < 200 || status >= 300))
+          return route.fulfill(response)
         const body = response.body ?? ''
         const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
-        const existing = pins.entries.get(href)
+        const existing = pins.entries.get(key)
         if (existing !== undefined) return this.#serve(route, admission, href, existing)
         // A subresource the host can no longer pin would differ between arms: refused fail-closed, never unpinned.
         if (
@@ -233,7 +275,7 @@ export class PassiveSubresourceGate {
           pins.bytes + bytes.length > PASSIVE_SUBRESOURCE_PIN_BYTES
         )
           return this.#deny(route, 'pin_ceiling')
-        if (!this.#integrityHolds(admission, bytes))
+        if (!isRedirectStatus(status) && !this.#integrityHolds(admission, bytes))
           return this.#deny(route, 'integrity_unverified')
         const pin: PinnedSubresource = {
           status,
@@ -242,7 +284,7 @@ export class PassiveSubresourceGate {
           bytes,
           sha256: createHash('sha256').update(bytes).digest('hex'),
         }
-        pins.entries.set(href, pin)
+        pins.entries.set(key, pin)
         pins.bytes += bytes.length
         return this.#serve(route, admission, href, pin)
       },

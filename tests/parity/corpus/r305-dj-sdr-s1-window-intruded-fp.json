@@ -5,8 +5,7 @@
   "description": "DJ-SDR S1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-4). The GET /api/articles?ids=art_m2k calibration pair is read before the owner bracket and a possibly-committed POST /api/flags (never naming either record) lands between it and the owner item read: the caller rendering may have changed in between, visibility_calibration_window_intruded. Without the write the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-calibration.ts",
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

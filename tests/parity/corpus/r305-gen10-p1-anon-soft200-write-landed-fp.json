@@ -5,9 +5,10 @@
   "description": "GEN10 P1 anon-refused veto (`hasPublicVeto` / `findDeniedControl` / the probe window honor the GEN10-W1 state witness). Bypass variant of the TP twin: the post-anon owner readback serves the anonymous token V, so the anonymous 200 write landed and the route is unauthenticated. The state witness must not refuse it: reject public_route_or_anon_canary_leak.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/support/anon-refusal-witness.ts"
+      "src/server/kernel/support/anon-refusal-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

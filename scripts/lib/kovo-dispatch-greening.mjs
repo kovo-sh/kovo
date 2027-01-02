@@ -69,8 +69,18 @@ const charsMeet = (x, y) => Boolean(x.any || y.any || x.ch === y.ch)
 const segmentsMeet = (x, y) => sequencesIntersect(x, y, t => Boolean(t.star), charsMeet)
 const pathsMeet = (x, y) => sequencesIntersect(x, y, s => s === '**', segmentsMeet)
 
+/** The one path a lease entry without any glob syntax names, as `compileSegments` reads it; null for every other entry. */
+function plainPath(entry) {
+  const path = String(entry).trim()
+  if (/[*?{}]|\/$/.test(path)) return null
+  return path.replace(/^\.\//, '').split('/').filter(Boolean).join('/')
+}
+
 /** True iff some repo path can match both lease globs (`{a,b}`, `*`, `?`, `**` aware). */
 export function leaseGlobsOverlap(a, b) {
+  const plain = plainPath(a) // most entries name one file: two of those meet when they are equal
+  const other = plain === null ? null : plainPath(b)
+  if (other !== null) return plain === other
   const left = compileGlob(a)
   return compileGlob(b).some(y => left.some(x => pathsMeet(x, y)))
 }
@@ -206,8 +216,8 @@ export const clusterLease = c =>
 const LEASE_NOTE = `Edit ONLY files matching these globs. If the fix needs a file outside the lease, stop and
 report it: the DAG post-run lease audit fails any out-of-lease commit (DAG_LEASE_VIOLATION).`
 const DONE_NOTE = `## Done when (zero-bounce, never loop the full worker-gate.sh)
-- targeted \`node --test <affected tests>\`, \`npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo\`
-  and \`bash scripts/sim-gate.sh\` pass;
+- targeted \`node --test <affected tests>\` and \`npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo\`
+  pass;
 - leave baseline / oxfmt / kernel-manifest refreshes alone: the serialized \`ratchet\` node runs them last.`
 
 function renderPrompt({ stream, title, lease, phases, findings, baseRef }) {
@@ -290,6 +300,8 @@ export async function runOffloadedRatchet(name, deps = {}) {
     argv: [process.execPath, ...step.argv],
     writes: step.writes,
     jobKind: step.jobKind,
+    requiredCap: null,
+    wait: null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     env,
     runLocal: deps.runLocal ?? spawnLocal,

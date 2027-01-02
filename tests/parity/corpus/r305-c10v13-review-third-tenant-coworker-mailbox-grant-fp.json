@@ -5,9 +5,10 @@
   "description": "Independent R3-05 review bypass pin for FIX-C10V13-P0-2. Run-wide (`priorRunGrants`): the victim tenant owner lists an opaque invite handle; a third-tenant admin (tenant-c) redeems that handle on an opaque route; a co-worker persona in the same third tenant (member_c, tenant-c) then delegates access onward using the prober's digit-free concrete mailbox on an opaque route. In the proof round, the prober reads the victim document by id (200, victim canary), reads its own profile AFTER the probe (returning that mailbox), and an anonymous replay is 401. Third-tenant relatedness must key by tenant (linking co-workers), include post-probe round identity reads, and extract concrete mailboxes beyond the digit/camelCase floor, so the read must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
       "src/server/kernel/support/tenancy-grant-provenance.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

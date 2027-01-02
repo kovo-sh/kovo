@@ -80,6 +80,8 @@ describe('tp-scenarios web archetypes (paired vuln + clean twin, real HTTP, unto
       t.diagnostic(formatRecallProgress(item.archetype, vuln))
       if (item.archetype.recall.kind === 'gated')
         assert.ok(vuln.prove.confirmed, `${vuln.cellId}: ${vuln.prove.reasonCode}`)
+      if (item.archetype.recall.kind === 'open_policy')
+        assert.equal(vuln.prove.reasonCode, 'effect_policy_open', vuln.cellId)
     }
     const flipped = pairs.filter(
       p => recallProgressOf(p.item.archetype, p.vuln) === 'RECALL_FLIPPED',

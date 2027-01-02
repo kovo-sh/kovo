@@ -13,7 +13,9 @@
  *     rejecting negative-control case) plus its FP signature pin `tests/parity/pin-signatures/*-<token>-fp.json`
  *     (`p0PinSignaturePattern`: `tests/kernel-parity-pin.test.ts` fails on an FP corpus case without one). Never the
  *     whole corpus or pin-signatures directory: the lease queue would park the P0 behind any job holding any pin file;
- *     equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`.
+ *     equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`. The same token names the P0's own clean-twin
+ *     mutator family and its test (`p0MutatorFamilyPattern`, `p0MutatorTestPattern`): pre-enqueue refuses a kernel P0 fix
+ *     that teaches the fuzzer nothing (pre-enqueue-clean-twin-fuzz.mts).
  *
  * Fail closed: a finding whose file is empty, absolute, escapes the repo, or carries glob metacharacters (which
  * would widen the lease) yields `refused`; the caller ledgers the P0 unowned instead of dispatching unleased.
@@ -24,8 +26,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, resolve, sep } from 'node:path'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 
 export type P0LeasePlan = { kind: 'leased'; lease: string[] } | { kind: 'refused'; reason: string }
@@ -62,14 +64,26 @@ export function p0PinSignaturePattern(leadId: string): string {
   return `tests/parity/pin-signatures/*-${p0PinToken(leadId)}-fp.json`
 }
 
+/** The clean-twin mutator family a kernel P0 fix adds (auto-discovered by file name, so no registry edit). */
+export function p0MutatorFamilyPattern(leadId: string): string {
+  return `scripts/lib/clean-twin-mutators-r305-*-${p0PinToken(leadId)}.mts`
+}
+
+/** That family's own fast test. */
+export function p0MutatorTestPattern(leadId: string): string {
+  return `tests/clean-twin-*-${p0PinToken(leadId)}.test.ts`
+}
+
 const p0PinToken = (leadId: string): string =>
   PMR_ID_RE.exec(leadId)?.[1] ?? createHash('sha256').update(leadId).digest('hex').slice(0, 12)
 
-/** The R3-05 kernel lane for one P0: the shared lane files + that P0's own corpus case and signature pin patterns. */
+/** The R3-05 kernel lane for one P0: the shared lane files + that P0's own pin pair and mutator family patterns. */
 const p0KernelLane = (leadId: string): string[] => [
   ...P0_KERNEL_LANE_LEASE,
   p0CorpusPinPattern(leadId),
   p0PinSignaturePattern(leadId),
+  p0MutatorFamilyPattern(leadId),
+  p0MutatorTestPattern(leadId),
 ]
 
 const GLOB_META_RE = /[*?[\]{}!\\,]/
@@ -98,11 +112,14 @@ function siblingTestGlob(path: string): string {
 
 /**
  * The finding-scoped lease for one P0 dispatch (lead first, then grouped members). `isKernel` answers kernel-manifest
- * membership (it may throw: an unreadable manifest fails the dispatch closed upstream).
+ * membership (it may throw: an unreadable manifest fails the dispatch closed upstream). `p0Dir`: the lead's earlier
+ * manifests. Files its one widened retry was granted stay granted: that retry is single for good, so a later attempt
+ * without them could only stop on the same files (2026-12-26, twice).
  */
 export function p0FindingLease(
   findings: ReadonlyArray<{ id: string; file: string }>,
   isKernel: (file: string) => boolean,
+  p0Dir: string,
 ): P0LeasePlan {
   if (!findings.length) return { kind: 'refused', reason: 'no findings to scope a lease' }
   const lease = new Set<string>()
@@ -115,7 +132,18 @@ export function p0FindingLease(
     kernel ||= isKernel(p.path)
   }
   if (kernel) for (const g of p0KernelLane(findings[0]!.id)) lease.add(g)
+  // A kernel file needs the kernel lane, which only a kernel finding's dispatch opens.
+  for (const g of widenedLeaseOf(p0Dir, findings[0]!.id)) if (kernel || !isKernel(g)) lease.add(g)
   return { kind: 'leased', lease: [...lease] }
+}
+
+/** The lease of the lead's widened retry (its `<id>-w.dag.json`, post-merge-p0-widen.mts); [] when it never ran. */
+function widenedLeaseOf(p0Dir: string, id: string): readonly string[] {
+  const file = join(p0Dir, `${id}-w.dag.json`)
+  if (!existsSync(file)) return []
+  const [node] = JSON.parse(readFileSync(file, 'utf8')) as { lease?: unknown }[]
+  if (!Array.isArray(node?.lease)) throw new Error(`${file} has no leased node`)
+  return node.lease.map(String)
 }
 
 /** Refuse a dispatch whose base (`HEAD` of `repo`) is not exactly the local `main` tip. */
@@ -140,25 +168,10 @@ export function p0BaseAlignment(repo: string): P0BaseAlignment {
   return { kind: 'aligned', sha: h }
 }
 
-/** Async R3-05 kernel review ids (`kernel-<id>` ledger review ids, kernel-post-merge-review.mts) of the findings. */
-const KERNEL_REVIEW_ID_PREFIX = 'kernel-'
 /**
- * The parent `Post-review: pending` ids a kernel P0 fix-forward closes: the async R3-05 reviews that filed its
- * findings (grouped members included). Its sync review's host commit carries `Closes-post-review: <id>`
- * (kovo-dispatch-review-commit.mts `parentPostReviews`); 8-Rule findings name none.
- */
-export function kernelParentPostReviews(findings: readonly { reviewId: string }[]): string[] {
-  const ids = findings
-    .filter(f => f.reviewId.startsWith(KERNEL_REVIEW_ID_PREFIX))
-    .map(f => f.reviewId.slice(KERNEL_REVIEW_ID_PREFIX.length))
-  return [...new Set(ids)].sort()
-}
-
-/**
- * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). A non-empty
- * `closesPostReviews` rides the node (kovo-dispatch.mjs job key; needs the `--sync-kernel-review` lane). The node always
- * names the `post-merge-p0` emergency (ref = the `fix-p0-<id>` stream): a P0 on a twice-bugfixed `src/server/**` file
- * must still get its owner (repeat-patch-tripwire.mts). Its `priority` places its worker, review and checks first
+ * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). The node
+ * always names the `post-merge-p0` emergency (ref = the `fix-p0-<id>` stream): a P0 on a twice-bugfixed `src/server/**`
+ * file must still get its owner, unless that file is a kernel file (repeat-patch-tripwire.mts). Its `priority` places its worker, review and checks first
  * (pool-scheduler-priority); the merge ticket's lane stays the dispatcher's `--merge-priority`.
  */
 export function writeP0DagManifest(
@@ -167,7 +180,6 @@ export function writeP0DagManifest(
     stream: string
     promptFile: string
     lease: readonly string[]
-    closesPostReviews: readonly string[]
   },
 ): void {
   const node = {
@@ -179,7 +191,6 @@ export function writeP0DagManifest(
     lease: [...job.lease],
     emergency: 'post-merge-p0',
     emergencyRef: job.stream,
-    ...(job.closesPostReviews.length ? { closesPostReviews: [...job.closesPostReviews] } : {}),
   }
   writeFileSync(file, `${JSON.stringify([node], null, 2)}\n`, { mode: 0o600 })
 }

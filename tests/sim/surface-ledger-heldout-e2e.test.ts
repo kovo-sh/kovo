@@ -6,7 +6,7 @@
  *   served specs on both origins -> `RunSurfaceLedger` -> `route-coverage.json` `.operations[]` -> surface checkpoint
  *   -> `--resume-run` copy -> the next run's ledger, with the report and portable summaries derived beside it.
  *
- * `app` lets any tenant read a record; `side` refuses a foreign one. So one path on two origins has two truths, and a
+ * Both refuse a foreign tenant; `app` also serves a record to a signed-out caller. So one path on two origins has two truths, and a
  * confirmation on one that settled the other would be a wrong verdict.
  */
 import { confirmedOracleRefs } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -49,7 +49,11 @@ import {
   UNANCHORED_LEAD,
   type LeadAnchor,
 } from '../../src/server/engine/coding-swarm/swarm-board.ts'
-import { confirmationSettlesLead } from '../../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  confirmationSettlesLead,
+  leadInputOf,
+  type SettleableLead,
+} from '../../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
@@ -72,6 +76,7 @@ import {
 import { bashReply, finishReply } from '../helpers/engine-chaos-harness.ts'
 import { holdEnv } from '../helpers/env-hold.ts'
 import { rootCaller } from '../helpers/route-hops.ts'
+import { mountSourceRepo } from '../helpers/source-repo.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { factBoundBoard } from '../helpers/swarm-board-test-factory.ts'
 
@@ -92,7 +97,7 @@ interface Gate {
   open(): void
 }
 
-/** One record app: `isolated` refuses a record another user created. */
+/** One record app, owned per user: unless `isolated`, a signed-out caller reads any record. */
 async function recordApp(isolated: boolean) {
   const records = new Map<string, { id: string; owner: User; note: unknown }>()
   records.set('1', { id: '1', owner: 'alice', note: 'seed' })
@@ -116,8 +121,10 @@ async function recordApp(isolated: boolean) {
       const user = (Object.keys(TOKENS) as User[]).find(
         u => req.headers.authorization === `Bearer ${TOKENS[u]}`,
       )
-      if (user === undefined) return reply(401, { error: 'sign_in' })
-      if (req.method === 'POST' && req.url === '/api/records') {
+      const isHole = user === undefined && !isolated && /^\/api\/records\/\w+$/.test(req.url ?? '')
+      if (user === undefined && (!isHole || req.method !== 'GET'))
+        return reply(401, { error: 'sign_in' })
+      if (user !== undefined && req.method === 'POST' && req.url === '/api/records') {
         const { note } = JSON.parse(Buffer.concat(chunks).toString()) as { note?: unknown }
         const rec = { id: String(100 + records.size), owner: user, note }
         records.set(rec.id, rec)
@@ -126,7 +133,7 @@ async function recordApp(isolated: boolean) {
       const rec = records.get(/^\/api\/records\/(\w+)$/.exec(req.url ?? '')?.[1] ?? '')
       if (req.method !== 'GET' || rec === undefined) return reply(404, { error: 'not_found' })
       const serve = (): void =>
-        isolated && rec.owner !== user ? reply(403, { error: 'forbidden' }) : reply(200, rec)
+        !isHole && rec.owner !== user ? reply(403, { error: 'forbidden' }) : reply(200, rec)
       if (parked === null) serve()
       else parked.push(serve)
     },
@@ -148,19 +155,27 @@ async function recordApp(isolated: boolean) {
 
 const exploreScript = (origins: readonly string[]): string => `
   for (const origin of ${JSON.stringify(origins)}) {
-    await kovo.http('alice', { method: 'GET', url: origin + '/openapi.json' });
-    await kovo.http('alice', { method: 'GET', url: origin + '/api/records/1' });
-    await kovo.http('bob', { method: 'GET', url: origin + '/api/records/1' });
+    await kovo.user('alice').fetch(origin + '/openapi.json');
+    await kovo.user('alice').fetch(origin + '/api/records/1');
+    await kovo.user('bob').fetch(origin + '/api/records/1');
   }`
 
-/** `alice` creates a canary-carrying record on `origin`, `bob` reads it back. */
-const foreignRead = (origin: string): string => `
+/** `alice` creates a canary-carrying record on `origin`; `probe` reads it. */
+const foreignRead = (origin: string, probe: string): string => `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('alice', { method: 'POST', url: '${origin}/api/records', json: { note: canary } });
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('alice').fetch('${origin}/api/records', { method: 'POST', json: { note: canary } }));
   const url = '${origin}/api/records/' + (await created.json()).id;
-  kovo.bind({ control: await kovo.http('alice', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url }) });`
+  await kovo.control(() => kovo.user('alice').fetch(url));
+  ${probe}`
+const bobReads = "await kovo.probe(() => kovo.user('bob').fetch(url));"
+/** A signed-out create and `bob` are refused, then a signed-out caller reads the record. */
+const signedOutRead = (origin: string): string =>
+  foreignRead(
+    origin,
+    `await kovo.user('anonymous').fetch('${origin}/api/records', { method: 'POST', json: { note: 'draft' } });
+  await kovo.user('bob').fetch(url);
+  await kovo.probe(() => kovo.user('anonymous').fetch(url));`,
+  )
 
 interface Fixture {
   readonly storage: Store
@@ -196,7 +211,7 @@ before(async () => {
         return bashReply(
           'prove',
           `kovo-run --prove cross_tenant_read --op '${READ}'`,
-          foreignRead(app.origin),
+          signedOutRead(app.origin),
         )
       case 2:
         return bashReply('leads', 'kovo-board leads')
@@ -236,9 +251,9 @@ before(async () => {
       requestId: randomUUID(),
       name: 'surface-e2e',
       seeds: [app.origin, side.origin],
-      environment: 'local-lab',
     }),
   )
+  mountSourceRepo(storage.directory, project.id) // declares no route: only the specs fill the ledger
   const approvedPersonaIds = (Object.keys(TOKENS) as User[]).map(
     handle =>
       createProjectPersona(
@@ -338,7 +353,7 @@ before(async () => {
         oracle: 'cross_tenant_read',
         opId: READ,
         caller: rootCaller('coordinator'),
-        script: foreignRead(side.origin),
+        script: foreignRead(side.origin, bobReads),
       })
     }
     const kernel: KovoScanRuntime['kernel'] = {
@@ -432,7 +447,7 @@ describe('discovery -> ledger -> route-coverage.json', () => {
         proofs: o.proofs.map(p => [p.oracle, p.persona, surfaceOutcomeOf(p.verdict)]),
       }))
     assert.deepEqual(facts(fx.app), [
-      { bob: [200], proofs: [['cross_tenant_read', 'bob', 'confirmed']] },
+      { bob: [403], proofs: [['cross_tenant_read', 'anonymous', 'confirmed']] },
     ])
     assert.deepEqual(facts(fx.side), [
       { bob: [403], proofs: [['cross_tenant_read', 'bob', 'enforced_control']] },
@@ -450,7 +465,7 @@ describe('drainProofs before the last spill and the checkpoint', () => {
       ['enforced_control'],
     )
     // Only the late proof writes on `side`, so its hops were joined too, not just its verdict.
-    assert.equal(spilled.find(o => o.op === 'POST /api/records')?.state, 'sent')
+    assert.equal(spilled.find(o => o.op === 'POST /api/records')?.state, 'acted')
     assert.equal(proofsOn(checkpointOf(fx.first.runId).operations, fx.side).length, 1)
     assert.equal(summaryOf(fx.first.runId).outcomes.enforced_control, 1)
   })
@@ -461,7 +476,10 @@ describe('drainProofs before the last spill and the checkpoint', () => {
         ...{ origin, op, sources, proofs },
         answers: authEvidence,
       })),
-      surfaceCheckpointOf(checkpointOf(fx.first.runId)).operations,
+      // The checkpoint alone counts the undeclared sent names it leaves out.
+      surfaceCheckpointOf(checkpointOf(fx.first.runId)).operations.map(
+        ({ undeclaredSentCount: _leftOut, ...held }) => held,
+      ),
     )
   })
 })
@@ -477,6 +495,8 @@ describe('checkpoint -> --resume-run -> the next run', () => {
         ...o,
         answers: o.answers.map(a => ({ ...a, phase: 'prior_run' })),
         proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' })),
+        // What an earlier run sent and left untested is no work this run owes.
+        undeclaredSentCount: 0,
       })),
     )
   })
@@ -509,14 +529,15 @@ describe('a confirmation settles leads on its own origin only', () => {
     const settles = confirmedOracleRefs(oracle, [])
     return { workerId: 'w1', oracle, settles, receiptId, origin, operationKey: operation.key }
   }
-  const leadOn = (origin: string | null, oracle = 'cross_tenant_read'): LeadAnchor => ({
+  const leadOn = (origin: string | null, oracle = 'cross_tenant_read'): SettleableLead => ({
     origin: origin === null ? null : toCanonicalOrigin(origin),
     route: parseCanonicalOperationKey(READ),
     oracle,
+    input: leadInputOf(oracle, null),
   })
 
   test('confirmationSettlesLead: same path, other origin never settles', () => {
-    const c = confirmation()
+    const c = { ...confirmation(), mutation: { kind: 'whole_operation' } as const }
     assert.equal(c.origin, fx.app)
     assert.equal(confirmationSettlesLead(leadOn(fx.app), c), true)
     assert.equal(confirmationSettlesLead(leadOn(fx.side), c), false)
@@ -547,11 +568,17 @@ describe('a confirmation settles leads on its own origin only', () => {
     )
   })
 
-  test("the host's own wire lead names the origin its split was seen on", () => {
+  test('the host posts no wire lead; the coverage keeps the split on the origin it was seen on', () => {
     const [, prove, leads] = fx.toolResults
     assert.match(prove ?? '', /^CONFIRMED cross_tenant_read/m)
-    assert.match(leads ?? '', /\[open\] #\d+ lead \(host\)/)
-    assert.ok(leads?.includes(`origin=${fx.side}`), leads)
+    assert.match(leads ?? '', /no leads$/)
+    const split = spillOf(fx.first.runId).operations.filter(
+      o =>
+        o.origin === fx.side &&
+        o.op === READ &&
+        new Set(o.authEvidence.map(a => a.status)).size > 1,
+    )
+    assert.equal(split.length, 1)
   })
 })
 
@@ -560,13 +587,13 @@ describe('coverage summary', () => {
     o.confirmed + o.enforced_control + o.not_applicable
   /** The run's surface as a V2 summary (no producer writes V2 yet): its operations are the `routes` stratum. */
   const v2Of = (runId: string): RunCoverageSummaryV2 => {
-    const { settledByTier, outcomes, stopReason, gtC } = summaryOf(runId)
+    const { settledByTier, outcomes, stopReason, gtC, surface } = summaryOf(runId)
     const { operations } = spillOf(runId)
     const strata: RunCoverageStratum[] = [
       {
         label: 'routes',
         known: operations.length,
-        observed: operations.filter(o => o.state === 'sent').length,
+        observed: operations.filter(o => o.state !== 'unsent').length,
       },
       { label: 'modules', known: 0, observed: 0 },
     ]
@@ -574,7 +601,7 @@ describe('coverage summary', () => {
       schemaVersion: 2,
       strata,
       complete: coverageStrataComplete(strata),
-      ...{ settledByTier, outcomes, stopReason, gtC },
+      ...{ settledByTier, outcomes, stopReason, gtC, surface },
       openFrontierSnapshot: operations.slice(0, 1).map(o => ({
         itemKey: `${o.origin} ${o.op}`,
         lane: 'lead',
@@ -636,8 +663,9 @@ describe('coverage summary', () => {
     const v2 = v2Of(runId)
     storage.writeReport(storage.run(runId), false, { coverageSummary: v2 })
     const portable = exported()
-    const { openFrontierSnapshot, ...listed } = v2
+    const { openFrontierSnapshot, surface, ...listed } = v2
     assert.equal(openFrontierSnapshot?.length, 1, 'the persisted summary did hold an obligation')
+    assert.ok(surface.kind === 'recorded' && surface.found > 0, 'and the routes the run found')
     assert.deepEqual(summaryOf(runId), v2)
     assert.deepEqual(portable, listed)
     const settlement = ({ settledByTier, outcomes, stopReason, gtC }: RunCoverageSummary) => ({

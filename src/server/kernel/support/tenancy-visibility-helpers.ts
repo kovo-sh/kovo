@@ -1,7 +1,6 @@
 /**
  * C111-W1 freeze-preserving extraction (budget in `scripts/legacy-oracle-freeze.json`): pure, k2-safe helpers
- * moved verbatim out of the frozen `oracles/tenancy-visibility.ts` monolith, which re-exports them until the
- * c111 cutover. Shrink-only: new behavior belongs on the causal replacement, never here.
+ * of the retired tenancy canary kernel. Shrink-only: new behavior belongs on the causal replacement, never here.
  */
 import {
   type DecodedParamPlaneParse,
@@ -567,11 +566,6 @@ export function nonEmptyGrantValue(v: unknown): boolean {
   if (Array.isArray(v)) return v.length > 0
   return Boolean(v && typeof v === 'object' && Object.keys(v as Record<string, unknown>).length > 0)
 }
-/** Key carries a whole-token `public(ly)` head (`allowPublic`, `publicAccess`, `isPublic`). */
-export const hasPublicVisibilityHead = keyHasPublicHead
-/** Key carries any lexical visibility polarity (`pos`, `neg`, `ambig`) or public-ish token (`x-public-view`). */
-export const hasVisibilityPolarity = (k: string): boolean =>
-  visibilityKeyPolarity(k, undefined) !== null || publicishScalar(k)
 /** A strippable audience scalar: string, boolean, or safe integer (C69-SIGNOFF-H1). */
 export type AudienceScalar = string | boolean | number
 /** DRV-002: a string list (option menu); only the live-outsider witness credits one, keyed by its exact JSON. */

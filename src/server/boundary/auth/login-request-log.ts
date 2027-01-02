@@ -29,7 +29,12 @@ export class LoginRequestLog {
   }
 
   /** `deps` with every credential request and sign-in browser listened to; what they do and return is unchanged. */
-  observing(deps: PersonaAuthStrategyDeps): PersonaAuthStrategyDeps {
+  observing<
+    Deps extends Pick<
+      PersonaAuthStrategyDeps,
+      'credentialFetch' | 'launchBrowser' | 'launchBrowserSession'
+    >,
+  >(deps: Deps): Deps {
     const launchSession =
       deps.launchBrowserSession ?? (opts => launchPlaywrightChromium<AuthBrowserDriver>(opts))
     return {
@@ -91,7 +96,7 @@ export class LoginRequestLog {
   }
 
   #watch(context: AuthBrowserContext): void {
-    const entries = new Map<object, RequestEntry | null>()
+    const entries = new WeakMap<object, RequestEntry | null>()
     context.on?.('request', request => {
       const method = request.method?.() ?? 'GET'
       entries.set(request, this.#sent(method, request.url(), 'browser_sign_in'))

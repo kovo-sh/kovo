@@ -19,7 +19,6 @@ import {
   runDeadlineReserveMs,
   runSettleGraceMs,
 } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   KovoEngineConfig,
   ProofScriptOutcome,
@@ -38,6 +37,7 @@ import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -45,6 +45,7 @@ import {
 } from './helpers/kernel-port-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const T0 = 1_700_000_000_000
@@ -141,17 +142,17 @@ function proofRuntime() {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult() },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,
@@ -351,7 +352,8 @@ process.exitCode = n > 0 ? 2 : scan.status ? 1 : 0
       ...['--mode', 'live', '--json', '--cases', GAUNTLET_CASE, '--kovo-cli', cli],
       ...['--data-dir', dataDir, '--out-dir', outDir, ...flags],
     ],
-    { encoding: 'utf8' },
+    // A stubbed live run never marks this node busy for the real merge scheduler.
+    { encoding: 'utf8', env: { ...process.env, KOVO_NODE_LOCKS_DIR: join(dir, 'node-locks') } },
   )
   assert.notEqual(r.stdout, '', r.stderr)
   return { status: r.status, report: JSON.parse(r.stdout) as GauntletReport }

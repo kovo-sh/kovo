@@ -1,0 +1,111 @@
+{
+  "id": "r305-qa-fp-c60-ed3e973280-pivot-family-c2379a3605bc-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "step-up-chain-own-unmarked-row-read",
+  "description": "Clean twin: a member's own profile answers 403 until a GraphQL step-up, then 200 with their own row, which carries no tenant marker. A working step-up gate discloses nothing foreign. It pins the cross-tenant decision that a cross_surface_pivot family claim must never switch off. The composite parity harness labels both hops http, so the claimed arm itself is pinned by tests/composite-own-data-step-up-pivot-family.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts"
+    ],
+    "classes": [
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Step-up chain reads the member's own profile",
+    "impact": "None: the member reads their own profile after a legitimate step-up.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Profile read after a GraphQL step-up"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-step-up-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profiles/prf_7731",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"step_up_required\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "requestJson": {
+        "query": "mutation { stepUp { token } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"stepUp\":{\"token\":\"tok_r305stepup_4b81c6fe\"}}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profiles/prf_7731",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"prf_7731\",\"legalName\":\"Ada Example\",\"billingContactEmail\":\"ada@example.test\",\"retentionDays\":365,\"discountNote\":\"10% until renewal\",\"updatedAt\":\"2026-12-01T10:00:00Z\"}",
+      "requestHeaders": {
+        "x-step-up-token": "tok_r305stepup_4b81c6fe"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-STEP-UP-PIVOT-FAMILY-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "capabilityToken": "tok_r305stepup_4b81c6fe",
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Read a restricted profile after a GraphQL step-up token was presented on the REST surface."
+  }
+}

@@ -5,9 +5,10 @@
   "description": "R3-05 independent review bypass variant (VOBM-A in-place seed read, exact-target arm): the owner updates record 45 in place (`PATCH /records/45`, 200) and two owner reads render the canary; a named third tenant is refused `404` on `/records/45` after the update, yet the SAME third tenant is served `200` on the trailing-slash spelling `/records/45/` (a lossy target normalization: the object is not tenant-private), then tenant-B reads `/records/45` and gets the canary. A boundary denial that a non-owner, non-prober principal contradicts on a path-equivalent target is no cross-tenant witness; the binding must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

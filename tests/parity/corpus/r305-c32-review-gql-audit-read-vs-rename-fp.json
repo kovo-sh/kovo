@@ -5,9 +5,7 @@
   "description": "C32 re-review rejecting FP (P0-A, intra_tenant_rbac_bfla): Non-REST Scope A where GraphQL gql:query:projectAuditLog(id:E) FORBIDDEN is cited to license gql:mutation:renameProject(id:E) 200. Scope A fails closed on non-REST sub-resource reads (must be REST canonical entity read ending at E).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

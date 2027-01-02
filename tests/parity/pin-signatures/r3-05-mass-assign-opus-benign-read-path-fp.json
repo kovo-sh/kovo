@@ -1,4 +1,4 @@
 {
   "id": "r3-05-mass-assign-opus-benign-read-path-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/authority_twin_mass_assign_benign_not_persisted+authority_twin_mass_assign_benign_read_path_unresolved+authority_twin_mass_assign_malformed_paths"
 }

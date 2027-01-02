@@ -43,21 +43,3 @@ export function withReviewHostUnit<E extends NodeJS.ProcessEnv>(
   const path = String(env.PATH ?? process.env.PATH)
   return { ...env, PATH: `${reviewHostUnitShim(t, { unitPath: path })}${delimiter}${path}` }
 }
-
-/**
- * A provisioned reviewer host: one dir holding the unit's `systemctl` shim and a stub reviewer CLI (`claude`, exit 0)
- * is on the unit PATH itself (as `/usr/bin/systemctl` and `~/.local/bin/claude` are on the real unit's), so a kernel
- * post-review dispatch passes its preflight, and so does a drain re-dispatch from inside the review child.
- */
-export function withKernelReviewerHost<E extends NodeJS.ProcessEnv>(
-  t: Pick<TestContext, 'after'>,
-  env: E,
-): E & { PATH: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-reviewer-host-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const unitPath = `${dir}${delimiter}${String(env.PATH ?? process.env.PATH)}`
-  writeUnitShim(dir, { unitPath })
-  writeFileSync(join(dir, 'claude'), '#!/bin/sh\nexit 0\n')
-  chmodSync(join(dir, 'claude'), 0o755)
-  return { ...env, PATH: unitPath }
-}

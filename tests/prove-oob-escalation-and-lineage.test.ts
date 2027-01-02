@@ -4,7 +4,7 @@
  *   - Lineage (real assembly + the causal `oob_custody` kernel, synthetic host clocks): a stored create -> trigger
  *     probe whose callback lands past the create window binds only once re-anchored to its `204` trigger hop, behind
  *     a control that ran its own trigger and stayed silent through `controlTriggerEnd + grace` (its blind internal
- *     sentinel then settles as the pinned stored-trigger `oob_internal_control_overlap` causal delta); a create-time
+ *     sentinel then confirms once the trigger hop's sender is attested unprivileged); a create-time
  *     prefetcher draining late, a callback past the trigger's grace, a control without a trigger, and an unobserved
  *     control silence all fail closed with the create-anchored kernel input.
  *   - Escalator (fake port): the Tier-A `live -> json` rung, then the broker-attested `redirect -> imds -> internal`
@@ -43,7 +43,7 @@ import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-
 import {
   attestOobRoundWithHostArms,
   type OobHostArmPort,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/host-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
@@ -181,10 +181,15 @@ describe('stored-trigger lineage (C94 M3): forward the trigger hops to the kerne
       controlTrigger: bound.lineage.controlTrigger,
     })
     assert.equal(bound.lineage.probeTrigger.origin, TARGET)
-    // The stored blind internal sentinel lands inside the control-first twin's watch: the causal tier never
-    // attributes it to the probe alone (a pinned recall gap, never an FP).
-    assert.equal(verdict.reasonCode, 'oob_internal_control_overlap')
+    // The host-bound watch gives the stored control its full silence, so the sentinel is the probe's alone; the
+    // forwarded hop carries no sender role on this replay path, so the writer gate decides.
+    assert.equal(verdict.reasonCode, 'oob_internal_writer_unattested')
     assert.equal(oobBoundaryPinCode(bound.input), oobBoundaryPinCausalDelta(bound.input))
+    const t = bound.input.trigger
+    if (t?.kind !== 'stored_trigger') assert.fail('stored lineage')
+    const probeTrigger = { ...t.probeTrigger, actorPrivilege: 'member' }
+    const attested = { ...bound.input, trigger: { ...t, probeTrigger } }
+    assert.equal(causalOobVerdict(attested).reasonCode, 'confirmed')
   })
 
   it('a callback inside the create window stays first_order (input untouched)', () => {
@@ -671,18 +676,18 @@ async function prove(runId: string, targetMode: Mode, script: string) {
 const PAIRED = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
+  await kovo.control(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: live } }))
 `
 /** A stored (create -> trigger) probe with no control: the host brokers the inert create + trigger, then re-runs. */
 const STORED_PROBE_ONLY = `
   const live = kovo.mint('oobCanary')
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/save', json: { url: live } }) })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/run', json: {} }) })
+  await kovo.probe(() => kovo.user('alice').fetch('/save', { method: 'POST', json: { url: live } }))
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/run', { method: 'POST', json: {} }))
 `
 const PROBE_ONLY = `
   const live = kovo.mint('oobCanary')
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
+  await kovo.probe(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: live } }))
 `
 
 describe('host OOB arms over the real broker (loopback)', () => {

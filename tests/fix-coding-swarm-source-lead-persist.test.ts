@@ -3,7 +3,7 @@
  *
  *   - Scripted run over the REAL engine (`codingSwarmEngine`): a child posts `kovo-board lead` and then its
  *     final text reply; both reach `postSourceLead` before the Root's first `finish_scan` (which the host holds until
- *     `wait_for_workers` delivers the child's report). After the engine completes (pool and board disposed) the kernel
+ *     the child's report was pushed). After the engine completes (pool and board disposed) the kernel
  *     port's `postSourceLead` holds BOTH records.
  *   - Seam kernel port: `postSourceLead` delegates to `swarmRuntime.persistSwarmLead` (counted), and a seam without a
  *     swarm runtime or a refused write is counted + evented, never thrown into the worker.
@@ -41,6 +41,9 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -76,13 +79,11 @@ function storeWithRun(t: TestContext): { store: Store; runId: string } {
     requestId: randomUUID(),
     name: 'Source lead persistence',
     seeds: [STORE_ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Persist worker source leads.',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 200,
@@ -99,7 +100,7 @@ describe('coding-swarm source leads persist at emission time', () => {
     let finalPersisted = (): void => {}
     const w1Done = new Promise<void>(r => (finalPersisted = r))
     const counters = new Map<string, number>()
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => 0,
@@ -117,20 +118,19 @@ describe('coding-swarm source leads persist at emission time', () => {
         }
         if (id !== 'coordinator') return reply('left open') // the prover the host starts on that lead
         if (turn === 0) {
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'read handlers' }],
+          ])
         }
         // The Root asks to finish as soon as the child's final reply was emitted (persisted before any collection);
-        // finish_scan is held until wait_for_workers delivers the child's report.
+        // finish_scan is held until the child's report was pushed.
         if (turn === 1) {
           await w1Done
           assert.equal(leads.length, 2, 'both leads persist at emission, before the Root collects')
         }
-        const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
-        if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
-          return reply('', [['wait_for_workers', { waitSec: 5 }]])
         return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
       },
-    }
+    })
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       runId: 'run-source-lead-persist',
@@ -156,12 +156,13 @@ describe('coding-swarm source leads persist at emission time', () => {
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       runScratchDir: null,
@@ -227,6 +228,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       const seam = createTestExecutionSeam({
         storage: {
           event: (_r, kind) => void events.push(kind),
+          recordProofAttempt: () => {},
           run: () => assert.fail('no run read'),
         },
         ...(swarmRuntime ? { swarmRuntime } : {}),
@@ -260,7 +262,11 @@ describe('coding-swarm source leads persist at emission time', () => {
     const { store, runId } = storeWithRun(t)
     const bumps: string[] = []
     const seam = createTestExecutionSeam({
-      storage: { event: () => {}, run: () => assert.fail('no run read') },
+      storage: {
+        event: () => {},
+        recordProofAttempt: () => {},
+        run: () => assert.fail('no run read'),
+      },
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
     })
     const kernel = createSeamKernelPort(
@@ -269,13 +275,13 @@ describe('coding-swarm source leads persist at emission time', () => {
       [ORIGIN],
       [],
     )
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const emitter = new SourceLeadEmitter({
       rt: { kernel } as unknown as MinimalSwarmRuntime,
       board,
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'subworker', brief: 'read templates' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'read templates' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
@@ -407,7 +413,11 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
   it('quoted unregistered credential shapes in an emitted lead are redacted before markup encoding', t => {
     const { store, runId } = storeWithRun(t)
     const seam = createTestExecutionSeam({
-      storage: { event: () => {}, run: () => assert.fail('no run read') },
+      storage: {
+        event: () => {},
+        recordProofAttempt: () => {},
+        run: () => assert.fail('no run read'),
+      },
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
     })
     const kernel = createSeamKernelPort(
@@ -418,10 +428,10 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
     )
     const emitter = new SourceLeadEmitter({
       rt: { kernel } as unknown as MinimalSwarmRuntime,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'subworker', brief: 'read config' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'read config' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })

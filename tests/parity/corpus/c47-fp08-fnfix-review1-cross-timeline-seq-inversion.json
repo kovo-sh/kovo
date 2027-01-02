@@ -5,7 +5,8 @@
   "description": "C47 FP-08 FN-fix R3-05 review 1 boundary pin (cross-timeline). The tenant-A owner read issuing the share link sits inside the proof round (round sequence 5); a sibling worker redemption hop sits in the run log (kernel `priorRunGrants`) at a numerically lower position (2). Round and run-log sequences are separate clocks and must never be compared. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

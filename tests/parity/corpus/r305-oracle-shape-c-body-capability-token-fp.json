@@ -5,7 +5,7 @@
   "description": "ORACLE-SHAPE-C: an authenticated author creates a private post (anonymous create 401); the create response also issues an opaque per-post share token (a capability-link secret). The 'anonymous' probe is a body-addressed read (POST lookup, JSON body carrying the victim post id plus the issued share token) with no header, no query and no broker fingerprint, and a named non-victim tenant is denied on the same target. Possession of the issued share token authorizes the read (a by-design capability link), so the CWE-306 `unauthenticated_private_canary` path must reject with `invalid_tenant_attribution` through unissued-capability provenance: a probe token any non-probe exchange was served never rides on an anonymous claim. Clean twin (both the probe and the tenant control send only the victim id) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts"
     ],
     "classes": [

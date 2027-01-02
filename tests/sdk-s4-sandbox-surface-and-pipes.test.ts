@@ -47,9 +47,10 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -88,7 +89,7 @@ async function runSteps(
   const outputs: string[] = []
   const lastRun: string[] = []
   let turn = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => turn,
@@ -110,7 +111,7 @@ async function runSteps(
       }
       return { text: 'go', toolCalls: [call], finishReason: 'tool_calls', usage, model: 'mock' }
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
@@ -128,22 +129,23 @@ async function runSteps(
       ...kernel,
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: bashSandbox,
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
   }
   await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',
@@ -170,7 +172,6 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
       consoleLines: [],
       notes: [],
       browserExchanges: 2,
-      autoSettle: NO_AUTO_SETTLE,
       exchanges: [
         {
           exchangeId: 'x1',
@@ -181,6 +182,7 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
           bytes: 3,
           preview: 'nope',
           bodyDigest: 'sha256:0',
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
         },
       ],
@@ -188,10 +190,10 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
     }
     const { outputs, lastRun } = await runSteps(
       [
-        { command: 'kovo-run --json', stdin: "await kovo.http('a', '/v/1')" },
+        { command: 'kovo-run --json', stdin: "await kovo.user('a').fetch('/v/1')" },
         { command: "kovo-run --json | jq -r '.exchanges[0].status'", stdin: 'return 1' },
         { command: 'kovo-run', stdin: 'return 2' },
-        { command: 'kovo-run --prove bola', stdin: "await kovo.http('a', '/v/1')" },
+        { command: 'kovo-run --prove bola', stdin: "await kovo.user('a').fetch('/v/1')" },
         { command: 'kovo-run --prove bola --bogus' },
       ],
       {

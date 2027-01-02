@@ -30,6 +30,7 @@ import { all, evaluateObligationTree, need, quiet } from '../../primitives/oblig
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { isContentNegotiationHeader } from '../../../core/http/header-read.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../../core/http/stream-horizon.ts'
 import { isDecimalIntKey } from '../../support/carries-token.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import { searchDecodedPlane } from '../../support/plane-decode.ts'
@@ -44,6 +45,7 @@ import {
   outcomeAdmits,
   outcomeHttpStatus,
   readRequestWireBody,
+  statusAdmitsOk,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -72,7 +74,15 @@ import {
   type WireNeedle,
 } from './private-read-custody.ts'
 import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
-import { boundedContains } from '../../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../support/bounded-contains.ts'
+import {
+  archiveFormat,
+  base64NeedleForms,
+  strictArchiveSurfaces,
+  textReadingUncertain,
+  withoutAsciiWhitespace,
+  xmlConcatenatedText,
+} from '../../wire-archive-leaves.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import { writeAck } from '../../support/write-ack.ts'
@@ -295,24 +305,26 @@ export function documentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDoc
   return 'kind' in json ? { kind: 'unobserved' } : { kind: 'json', root: p.view.read(json) }
 }
 
-/** Whether any key or scalar of a decoded JSON tree spells `needle` (a JSON `\u` escape is decoded here). */
-function jsonCarries(root: unknown, needle: string): boolean {
+/** Whether `hit` holds for any key or scalar text of a decoded JSON tree (a JSON `\u` escape is decoded here). */
+function jsonSome(root: unknown, hit: (text: string) => boolean): boolean {
   const stack: unknown[] = [root]
   while (stack.length > 0) {
     const node = stack.pop()
     if (typeof node === 'string' || typeof node === 'number') {
-      if (String(node).includes(needle)) return true
+      if (hit(String(node))) return true
     } else if (Array.isArray(node)) {
       stack.push(...node)
     } else if (typeof node === 'object' && node !== null) {
       for (const [k, v] of Object.entries(node)) {
-        if (k.includes(needle)) return true
+        if (hit(k)) return true
         stack.push(v)
       }
     }
   }
   return false
 }
+const jsonCarries = (root: unknown, needle: string): boolean =>
+  jsonSome(root, text => text.includes(needle))
 
 const hexValue = (c: number): number =>
   c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1
@@ -354,18 +366,168 @@ function escapedTextShows(text: string, needle: string): boolean {
   return [text, html, once].some(r => textCarriesPercentDecoded(r, needle) !== false)
 }
 
+/** `text` with every quoted-printable `=XX` escape decoded as UTF-8 and every soft line break removed (RFC 2045). */
+function quotedPrintableText(text: string): string {
+  if (!text.includes('=')) return text
+  const bytes = Buffer.from(text, 'utf8')
+  const at = (k: number): number => bytes[k] ?? 0
+  const out = Buffer.alloc(bytes.length)
+  let n = 0
+  for (let k = 0; k < bytes.length; k += 1) {
+    if (at(k) === 0x3d) {
+      const high = hexValue(at(k + 1)),
+        low = hexValue(at(k + 2))
+      if (high >= 0 && low >= 0) {
+        out[n++] = high * 16 + low
+        k += 2
+        continue
+      }
+      let end = k + 1
+      while (at(end) === 0x20 || at(end) === 0x09) end += 1
+      if (at(end) === 0x0d && at(end + 1) === 0x0a) end += 1
+      if (at(end) === 0x0d || at(end) === 0x0a) {
+        k = end
+        continue
+      }
+    }
+    out[n++] = at(k)
+  }
+  return out.toString('utf8', 0, n)
+}
+
+/** `text` with every folded content line joined: a line break and the ONE blank after it removed (RFC 5545 3.1). */
+const contentLinesUnfolded = (text: string): string =>
+  ['\r\n', '\n', '\r']
+    .flatMap(eol => [`${eol} `, `${eol}\t`])
+    .reduce((t, fold) => t.replaceAll(fold, ''), text)
+
 /**
- * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar, or a
- * non-JSON body spelling it under its escapes ({@link escapedTextShows}). Only a `false` rules it out.
+ * `text` and every other text its format's own line folding may make of it: a calendar or contact card unfolded, a mail
+ * part's quoted-printable decoded, or both in either order (a card may fold inside an `=XX` escape). The format is never
+ * guessed: a reader must rule a value out of each.
+ */
+function lineFoldReadings(text: string): readonly string[] {
+  const decoded = quotedPrintableText(text)
+  const unfolded = contentLinesUnfolded(text)
+  return [
+    ...new Set([
+      text,
+      decoded,
+      unfolded,
+      contentLinesUnfolded(decoded),
+      quotedPrintableText(unfolded),
+    ]),
+  ]
+}
+/** Whether a text a JSON string holds shows `needle` under its own line folding (a text of one line has none). */
+const foldedScalarShows = (text: string, needle: string): boolean =>
+  text.includes('\n') || text.includes('\r')
+    ? lineFoldReadings(text).some(r => r.includes(needle))
+    : text.includes(needle)
+
+/**
+ * Whether a mail header may continue one value over adjacent encoded words (RFC 2047) or numbered parameters (RFC
+ * 2231). Neither is joined here, so a text holding one never rules a value out.
+ */
+function mailHeaderValueSplit(surface: string): boolean {
+  const run = withoutAsciiWhitespace(surface)
+  return run.includes('?==?') || run.includes('*1=') || run.includes('*1*=')
+}
+
+/**
+ * Whether a text holds a base64 mail part (RFC 2045). The part is a document of its own (a folded calendar, markup, an
+ * archive) that is not decoded here, so a text holding one never rules a value out.
+ */
+const holdsEncodedMailPart = (surface: string): boolean =>
+  withoutAsciiWhitespace(surface).toLowerCase().includes('content-transfer-encoding:base64')
+
+/** `text` with the line break and tab escapes of a quoted string decoded (JSON Lines, a script, a database dump). */
+const breakEscapesDecoded = (text: string): string =>
+  text.replaceAll('\\r', '\r').replaceAll('\\n', '\n').replaceAll('\\t', '\t')
+
+/** What a text without whitespace spells `needle` as: itself, or a base64 run holding it at any byte alignment. */
+const spellings = (needle: string): readonly string[] => [
+  withoutAsciiWhitespace(needle),
+  ...base64NeedleForms(needle),
+]
+
+/** Whether a text quoted inside another may hold one of the {@link spellings} under any line folding. */
+const quotedTextShows = (text: string, spelled: readonly string[]): boolean =>
+  mailHeaderValueSplit(text) ||
+  lineFoldReadings(text).some(reading => {
+    const run = withoutAsciiWhitespace(reading)
+    return spelled.some(s => run.includes(s))
+  })
+
+/** P71-1: whether one archive text surface may spell `needle`: an uncertain text, or any reading of it that shows it. */
+const surfaceShows = (surface: string, needle: string): boolean =>
+  textReadingUncertain(surface) ||
+  mailHeaderValueSplit(surface) ||
+  holdsEncodedMailPart(surface) ||
+  lineFoldReadings(surface).some(reading => readingShows(reading, needle)) ||
+  quotedTextShows(breakEscapesDecoded(surface), spellings(needle))
+
+/**
+ * Whether one reading of an archive text may spell `needle`: the raw or percent-decoded text, a decoded JSON key or
+ * scalar, the text under its escapes, the text or the character data of its markup (joined across tags, comments and
+ * CDATA: an OOXML string split over rich-text runs) without whitespace, or a base64 run holding it at any alignment.
+ */
+function readingShows(reading: string, needle: string): boolean {
+  if (textCarriesPercentDecoded(reading, needle) !== false) return true
+  const json = parseWireJsonText(reading)
+  if (json.kind === 'unique' ? jsonCarries(json.value, needle) : escapedTextShows(reading, needle))
+    return true
+  const concat = reading.includes('<') ? xmlConcatenatedText(reading) : reading
+  if (concat === null || (concat !== reading && escapedTextShows(concat, needle))) return true
+  // Neither indentation between two runs nor a hard line wrap is character data to a reader.
+  const joined = withoutAsciiWhitespace(decodeHtmlCharRefs(concat, 'text'))
+  const wrapped = withoutAsciiWhitespace(reading)
+  const spelled = spellings(needle)
+  if (spelled.some(s => joined.includes(s) || wrapped.includes(s))) return true
+  return json.kind === 'unique' && jsonSome(json.value, text => quotedTextShows(text, spelled))
+}
+
+/**
+ * P71-1: whether a response held as bytes, not text, may show `needle`. Only a WHOLE archive (uncut byte custody, a
+ * whole-body `2xx`, no cut mark, range or content coding, the declared length) whose every byte the strict
+ * container rules account for can rule it out, and only when no surface of it shows the needle.
+ */
+function heldBytesShow(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
+  const held = arm.fact.responseBinary
+  if (held === null || held === undefined || held.truncated !== false) return true
+  const bytes = Buffer.from(held.bodyBase64, 'base64')
+  if (bytes.length === 0 || bytes.toString('base64') !== held.bodyBase64) return true
+  // A `206` is a whole outcome over part of the body, so the outcome reading alone would admit it.
+  if (p.view.read(p.view.status(arm.ref)) === 206) return true
+  if (!statusAdmitsOk(p.view.read(p.view.status(arm.ref)), 'credit')) return true
+  for (const name of [BROKER_CUT_MARK_HEADER, 'content-range'])
+    if (responseHeaders(p, arm, name)?.length !== 0) return true
+  const codings = responseHeaders(p, arm, 'content-encoding')?.flatMap(v => v.split(','))
+  const encodes = (c: string): boolean => c !== '' && c.toLowerCase() !== 'identity'
+  if (codings === undefined || codings.some(c => encodes(c.trim()))) return true
+  const lengths = responseHeaders(p, arm, 'content-length')
+  if (lengths === null || lengths.length > 1) return true
+  if (lengths.length === 1 && lengths[0]!.trim() !== String(bytes.length)) return true
+  const format = archiveFormat(bytes)
+  if (format === null) return true
+  const read = strictArchiveSurfaces(bytes, format)
+  return read.kind === 'opaque' || read.surfaces.some(s => surfaceShows(s, needle))
+}
+
+/**
+ * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar (its line
+ * folding joined: {@link foldedScalarShows}), or a non-JSON body spelling it under its escapes
+ * ({@link escapedTextShows}) or its line folding ({@link lineFoldReadings}). A body cut from text because only its
+ * bytes are held is read as a whole archive ({@link heldBytesShow}). Only a `false` rules it out.
  */
 export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
   const body = p.view.rawBodyText(arm.ref, 'response')
-  if ('kind' in body) return true
+  if ('kind' in body) return body.suffix !== 'envelope_truncated' || heldBytesShow(p, arm, needle)
   const text = p.view.read(body)
   if (textCarriesPercentDecoded(text, needle) !== false) return true
   const doc = documentOf(p, arm)
-  if (doc.kind === 'json') return jsonCarries(doc.root, needle)
-  return escapedTextShows(text, needle)
+  if (doc.kind === 'json') return jsonSome(doc.root, scalar => foldedScalarShows(scalar, needle))
+  return escapedTextShows(text, needle) || lineFoldReadings(text).some(r => r.includes(needle))
 }
 
 /** Whether the request sent `needle` (path, query, a header value, or the body); `null`: never ruled out. */
@@ -486,7 +648,7 @@ export const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
 export const wireDenied = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'denied', 'credit')
 /** A wire denial of a signed-in caller (`forbidden`), never an expired session (`unauthenticated`). */
-function wireForbidden(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+export function wireForbidden(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const sealed = foldSealedOutcome(p.view, arm.ref)
   return wireDenied(p, arm) && sealed.kind === 'denied' && sealed.outcome.kind === 'forbidden'
 }
@@ -543,7 +705,7 @@ function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
 }
 
 /** The secret's honest entropy: `floor(log2(|alphabet|^length))` when the value is a draw of that domain, else `null`. */
-function secretBits(mint: HostSecretMint): number | null {
+export function secretBits(mint: HostSecretMint): number | null {
   const points = [...mint.alphabet]
   const sorted = [...points].sort()
   if (points.length < 2 || sorted.some((c, i) => i > 0 && sorted[i - 1] === c)) return null
@@ -556,28 +718,46 @@ function secretBits(mint: HostSecretMint): number | null {
 export type CanaryCustodyMiss =
   | 'canary_custody_unsealed'
   | 'canary_echoed'
+  | 'canary_request_unread'
   | 'canary_seen_before_plant'
+/** Whether a request carries a needle: `unread` (a cut, binary or undecidable plane) neither shows nor rules it out. */
+type RequestCarryReading = 'present' | 'absent' | 'unread'
+const carryReading = (hit: boolean | null): RequestCarryReading => {
+  if (hit === null) return 'unread'
+  return hit ? 'present' : 'absent'
+}
+const CARRY_MISS = {
+  present: 'canary_echoed',
+  unread: 'canary_request_unread',
+  absent: null,
+} as const satisfies Record<RequestCarryReading, CanaryCustodyMiss | null>
 /**
- * No sealed exchange but the plant (and the `replays` of it, refused elsewhere) sends the canary; none not sealed
- * strictly after the plant shows it.
+ * No sealed exchange but the plant (and the `replays` of it, refused elsewhere) sends the canary or may have; none not
+ * sealed strictly after the plant shows it. Every miss in ledger order (empty: held).
  */
-export function canaryCustody(
+export function canaryCustodyMisses(
   p: FactEvidenceProjection,
   plant: CustodyArm,
   replays: readonly CustodyArm[],
   canary: string,
-): CanaryCustodyMiss | null {
+): readonly CanaryCustodyMiss[] {
+  const misses: CanaryCustodyMiss[] = []
   const exempt = new Set(replays.map(a => a.fact.exchangeId))
   for (const fact of p.facts) {
     const arm = p.arm(fact)
-    if (arm === null) return 'canary_custody_unsealed'
+    if (arm === null) {
+      misses.push('canary_custody_unsealed')
+      continue
+    }
     if (fact.exchangeId === plant.fact.exchangeId) continue
-    if (!exempt.has(fact.exchangeId) && requestCarries(p, arm, canary) !== false)
-      return 'canary_echoed'
+    const sent = exempt.has(fact.exchangeId)
+      ? null
+      : CARRY_MISS[carryReading(requestCarries(p, arm, canary))]
+    if (sent !== null) misses.push(sent)
     if (p.view.order(plant.ref, arm.ref) !== 'before' && responseShows(p, arm, canary))
-      return 'canary_seen_before_plant'
+      misses.push('canary_seen_before_plant')
   }
-  return null
+  return misses
 }
 
 type SecretMintEffect = Extract<ReadDisclosureEffect, { readonly kind: 'secret_mint' }>
@@ -721,13 +901,37 @@ function shownValues(
 }
 
 /**
- * The create's request mentions `value` (target, body, or a header that is no credential or negotiation). The host's own
- * random secret names nobody: a digit run inside it is no account id.
+ * The request's own headers declare content (RFC 9110 / RFC 9112 / HTTP/2), whatever the record kept of it: framing
+ * headers, a non-identity content coding, a partial-upload range, a `multipart/*` media type, or an `Expect` header.
+ */
+const framesRequestBody = (arm: CustodyArm): boolean =>
+  Object.entries(arm.fact.requestHeaders).some(([k, v]) => {
+    const name = k.trim().toLowerCase()
+    const val = v.trim()
+    if (name === 'transfer-encoding') return true
+    if (name === 'content-length') return val !== '0'
+    if (name === 'content-range' || name === 'expect') return val !== ''
+    if (name === 'content-encoding')
+      return val.split(',').some(c => {
+        const coding = c.trim().toLowerCase()
+        return coding !== '' && coding !== 'identity'
+      })
+    if (name === 'content-type')
+      return (val.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')
+    return false
+  })
+
+/**
+ * The create's request mentions `value` (target, decoded query pairs, body, or a header that is no credential or
+ * negotiation). The host's own random secret names nobody: a digit run inside it is no account id.
  */
 function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: string): boolean {
   const { plant, mint } = e
-  const body = p.view.rawBodyText(plant.ref, 'request')
-  if ('kind' in body) return true
+  // No body sent reads as `''` and names nobody; one not shown whole, or only framed by its headers, may name anyone.
+  const body = sealedBodyText(p.view, plant.ref, 'request')
+  if (body === null || (body === '' && framesRequestBody(plant))) return true
+  const query = p.view.queryPairs(plant.ref)
+  if (!query.ok) return true
   const credentials = new Set(
     credentialHeaderEntries(plant.fact).map(([k]) => k.trim().toLowerCase()),
   )
@@ -740,8 +944,9 @@ function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: s
     )
   })
   const [text = '', ...planes] = [
-    p.view.read(body),
+    body,
     plant.fact.pathAndQuery,
+    ...query.value.flat(),
     ...headers.map(([, v]) => v),
   ].map(t => t.replaceAll(mint.value, ' '))
   if (isDecimalIntKey(value))
@@ -808,7 +1013,7 @@ function viewerBaselineMiss(
     case 'created_by_plant':
       return (
         plantedEntityMiss(p, e, b.entityPath) ??
-        canaryCustody(p, e.plant, [], e.mint.value) ??
+        canaryCustodyMisses(p, e.plant, [], e.mint.value)[0] ??
         (plantNamesViewer(p, e, b.entityPath) ? 'plant_names_viewer' : null)
       )
     default:
@@ -878,7 +1083,7 @@ function viewerMayOwn(p: FactEvidenceProjection, exposure: CustodyArm, arm: Cust
   return !('kind' in who && who.fact.kind === 'contradicted' && who.dimension === 'principal')
 }
 
-/** Invariant (3): a served baseline shows the secret. A record the plant created has none (`canaryCustody` ruled). */
+/** Invariant (3): a served baseline shows the secret. A record the plant created has none (`canaryCustodyMisses` ruled). */
 function baselineShows(p: FactEvidenceProjection, b: ViewerBaseline, secret: string): boolean {
   switch (b.kind) {
     case 'observed':

@@ -3,11 +3,12 @@
  *
  * `kovo.users` — `const { owner, outsider, peer, admin, anon, all } = kovo.users`. Every entry is the round's full
  * `SandboxPersonaView` (`id`, `rank`, `tenant`, `role`, `authenticated`, `label`) plus `fetch(url, init?)` (the round's
- * brokered `kovo.http` as that persona, Web-`fetch`-shaped, no `role` tag: `kovo.diff` attributes arms) and
+ * brokered send as that persona, Web-`fetch`-shaped, no `role` tag: the phase blocks attribute arms) and
  * `secret(slot)` (the host-custodied vault-value placeholder, substituted only on its allowed login hops). Slots
  * are chosen from the configured topology alone (tenant + declared role rank, never names or vocabulary), in
  * `kovo.personas` order:
- *   - `owner`    — the first authenticated persona;
+ *   - `owner`    — the first authenticated persona below `ADMIN_RANK` that shares its tenant with an `admin`, else the
+ *                  first below it with a `peer`, else the first below it, else the first authenticated persona;
  *   - `outsider` — the first authenticated persona in a different (configured) tenant than `owner`;
  *   - `peer`     — another authenticated persona of `owner`'s tenant with the same declared rank;
  *   - `admin`    — an authenticated persona of `owner`'s tenant whose declared rank outranks `owner`'s AND sits at the
@@ -21,7 +22,8 @@
 (a closed-registration target's operator pre-provisioned `round_owned_disposable` persona, vault-custodied like every
 persona): a full `kovo.users` entry no other round ever holds (round 2 rotates to the next pool user, a rate-limit proof
 keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when the pool is empty or none is configured.
- * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name); an
+ * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name), as is
+ * `kovo.users.<id>` for an id no member or built-in name takes (`bindsAsUsersKey`); an
  * unknown id fails fast with the known ids, and a roster id an explore round reserves for prove rounds fails fast as
  * `persona_reserved_for_prove`. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
@@ -32,8 +34,11 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * magic-link steps (persona `auth-handshake:<label>`). The sign-in rides its own fresh jar, never the caller's; a
  * failed sign-in rejects with its closed `code` (`login_rejected`, `capture_missing`, ...); its message lists the masked hops.
  *
+ * `user.freshSession()` — `user.loginAs(user)` whose session the host never re-mints: once the target ends it, its requests
+ * return the target's own 401, and the persona's shared session is untouched.
+ *
  * `kovo.sync([() => req1, () => req2, ...])` — the explicit, host-attested release barrier. Each thunk runs in its own
- * capture slot and must issue exactly ONE request (`user.fetch` / `kovo.http` / a verb) synchronously-or-after
+ * capture slot and must issue exactly ONE request (`user.fetch`) synchronously-or-after
  * non-network awaits; that request is captured (normalized, not sent). Only when EVERY arm is captured does the host
  * prepare them, require the round's exclusive `round_lease` quiesce admission (`burst_not_quiesced` otherwise), and
  * release all sends on one host order tick (`BurstRelease`). A thunk that returns or throws without a request fails
@@ -41,7 +46,7 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * (`burst_over_ceiling`); a `5xx` / `429` arm voids the barrier (`burst_arm_unstable`). After a release, replaying one
  * of its state-changing arms serially in the same round (a post-burst serial twin on the mutated object) fails closed
  * (`burst_serial_twin_after_release`): run the serial twin BEFORE `kovo.sync`, or on an independently seeded object.
- * Inside a `kovo.prove({ twins })` serial twin (host-only {@link SyncTwinMode}, never script-set) the same barrier
+ * Inside the serial twin of a raced `kovo.probe` (host-only {@link SyncTwinMode}, never script-set) the same barrier
  * awaits its arms one by one, in thunk order or reversed, on that twin's own fresh fork of `S_0`.
  * `Promise.all` stays the untouched language intrinsic.
  */
@@ -58,7 +63,11 @@ import { normalizeFetchInit, refuseRedirectResponse } from './prove-fetch-init.t
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
-import { registerUsersSlotMap } from './prove-users-slot-guard.ts'
+import {
+  bindsAsUsersKey,
+  registerUsersSlotMap,
+  type UsersMember,
+} from './prove-users-slot-guard.ts'
 import { isPageRequestReplayInput } from './prove-page-request-replay.ts'
 import type { DisposableAccount } from './prove-disposable-pool.ts'
 
@@ -82,6 +91,8 @@ export interface SandboxUser extends SandboxPersonaView, SandboxJar {
   readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
   /** A fresh host sign-in (`target`'s vault login or a script-built external flow) as a new user. */
   readonly loginAs: (target: unknown) => Promise<SandboxUser>
+  /** This persona's own vault login again, as a new user the host never signs in a second time. */
+  readonly freshSession: () => Promise<SandboxUser>
   /** A standard `EventSource` constructor over this persona's brokered `fetch` (a realm class at the membrane). */
   readonly EventSource: RealmEventSourceSpec
 }
@@ -109,7 +120,7 @@ export interface KovoUsers {
 export interface KovoUsersDeps {
   /** The round's persona views, in `kovo.personas` order. */
   readonly personas: readonly SandboxPersonaView[]
-  /** The round's own `kovo.http`. */
+  /** The round's own brokered send. */
   readonly http: (...args: unknown[]) => Promise<unknown>
   /** The target origin a relative `user.EventSource` URL resolves against. */
   readonly origin: string
@@ -119,6 +130,8 @@ export interface KovoUsersDeps {
   readonly pages: UserPagesPort
   /** The round's host sign-in: resolves with the view of the persona it registered (round-scoped). */
   readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
+  /** `loginAs` of `persona`'s own vault login, with broker re-auth off for the new persona (`roundPlanHopAutoReauth`). */
+  readonly freshSession: (persona: string) => Promise<SandboxPersonaView>
   /** The round's live disposable lease (`kovo.users.disposable()`). */
   readonly disposable: () => DisposableAccount
   /** The vault pool persona view (`kovo.users.disposableUser`), allocated on first call; `undefined`: none held. */
@@ -136,6 +149,19 @@ const outranks = (a: SandboxPersonaView, b: SandboxPersonaView): boolean =>
 const adminOver = (a: SandboxPersonaView, owner: SandboxPersonaView): boolean =>
   outranks(a, owner) && a.rank !== null && a.rank >= ADMIN_RANK
 
+/** The `owner` slot: a sub-admin persona whose own tenant fills the most telling slots, whatever the roster order. */
+function ownerOf<P extends SandboxPersonaView>(authed: readonly P[]): P | undefined {
+  const members = authed.filter(p => p.rank === null || p.rank < ADMIN_RANK)
+  const hasMate = (p: P, fits: (mate: P, owner: P) => boolean): boolean =>
+    p.tenant !== null && authed.some(m => m.id !== p.id && m.tenant === p.tenant && fits(m, p))
+  return (
+    members.find(p => hasMate(p, adminOver)) ??
+    members.find(p => hasMate(p, sameRank)) ??
+    members[0] ??
+    authed[0]
+  )
+}
+
 /** The structural slot assignment over `kovo.personas` (see the module doc). */
 export function userSlotsOf<P extends SandboxPersonaView>(
   personas: readonly P[],
@@ -148,7 +174,7 @@ export function userSlotsOf<P extends SandboxPersonaView>(
     )
   }
   const authed = personas.filter(p => p.authenticated)
-  const owner = authed[0]
+  const owner = ownerOf(authed)
   const tenant = owner?.tenant ?? null
   const tenantMates =
     owner === undefined || tenant === null
@@ -167,13 +193,13 @@ export function userSlotsOf<P extends SandboxPersonaView>(
 const USER_FETCH_USAGE =
   "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...] | Headers, body?, redirect?: 'manual' | " +
   "'error' | 'follow', " +
-  'json? | form? | multipart?, query?, cookies?, csrf? }); attribute control / probe arms with kovo.diff (or kovo.bind)'
+  'json? | form? | multipart?, query?, cookies?, csrf?, raw429? }); mark control / probe arms with kovo.control / kovo.probe'
 
 const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
 
 /**
- * `user.fetch` as `persona`: one `kovo.http` send. The init is normalized at the call (a misuse throws synchronously,
+ * `user.fetch` as `persona`: one brokered send. The init is normalized at the call (a misuse throws synchronously,
  * so `kovo.sync` captures stay one request per thunk). A request a live page captured (`page.waitForRequest`) replays
  * its host custody as `persona` (`prove-page-request-replay.ts`).
  */
@@ -185,7 +211,7 @@ function userFetch(
 ): Promise<unknown> {
   if (isPageRequestReplayInput(url)) {
     const redirect = (init as { readonly redirect?: unknown } | undefined)?.redirect
-    const replay = { ...deps.pages.replayRequest(url, init), redirect }
+    const replay = { ...deps.pages.replayRequest(persona, url, init), redirect }
     return deps.http(persona, normalizeFetchInit(replay, userFetchMisuse))
   }
   if (init === undefined) return deps.http(persona, url)
@@ -253,6 +279,14 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
         return deps.pages.waitForPage(view.id, options)
       },
       loginAs: async (target: unknown) => userOf(await deps.loginAs(loginTargetOf(target))),
+      freshSession: async () => {
+        if (!view.authenticated)
+          throw new ProveSandboxApiMisuseError(
+            `user.freshSession: ${view.id} has no login to repeat`,
+            'const victim = await owner.freshSession()',
+          )
+        return userOf(await deps.freshSession(view.id))
+      },
       EventSource: new RealmEventSourceSpec(
         (url, init) => deps.http(view.id, url, init),
         deps.origin,
@@ -267,8 +301,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
   // A lazy getter: only a script that reads it claims a pool slot (`prove-disposable-pool.ts`).
   let disposableUser: { readonly user: SandboxUser | undefined } | null = null
-  // The realm copy fails fast on a non-member read (`kovo.users.find`, `kovo.users.<personaId>`).
-  const map: KovoUsers = Object.freeze({
+  const members: Pick<KovoUsers, UsersMember> = {
     ...slots,
     all: Object.freeze(users),
     disposable: () => deps.disposable(),
@@ -279,7 +312,12 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       }
       return disposableUser.user
     },
-  })
+  }
+  // `kovo.users.<personaId>`: the same user `kovo.user(id)` returns, hidden so the map still enumerates its members only.
+  for (const user of users)
+    if (bindsAsUsersKey(user.id)) Object.defineProperty(members, user.id, { value: user })
+  // The realm copy fails fast on a read of any other name (`kovo.users.find`, an unknown id).
+  const map: KovoUsers = Object.freeze(members)
   return registerUsersSlotMap(
     map,
     users.map(u => u.id),
@@ -308,7 +346,7 @@ const RESERVED_PERSONA_REFUSED_COUNTER = 'coding_prove.explore.reserved_persona_
  * the same spelling; a slot the topology left unfilled fails fast). A `reserved` id (a configured roster persona this
  * explore round withholds for prove rounds; empty in a proof round) fails fast as `persona_reserved_for_prove` naming
  * the sendable ids (counted as `RESERVED_PERSONA_REFUSED_COUNTER`, exactly like the dispatch gate's refusal); any other
- * unknown id fails fast with the known ids.
+ * unknown id fails fast with the known ids, the filled slots and a `kovo.user(<real id>)` example.
  */
 export function kovoUserApi(
   users: KovoUsers,
@@ -316,6 +354,20 @@ export function kovoUserApi(
   counter: (name: string) => void,
 ): (id: unknown) => SandboxUser {
   const byId = new Map(users.all.map(u => [u.id, u]))
+  const knownIds = [...byId.keys()].join(', ') || '(none)'
+  const [exampleId] = byId.keys()
+  const usage =
+    exampleId === undefined
+      ? USER_USAGE
+      : `const user = kovo.user(${JSON.stringify(exampleId)}); ${USER_USAGE}`
+  const filledSlots = (): string =>
+    Object.keys(USER_SLOTS)
+      .filter(isUserSlot)
+      .flatMap(slot => {
+        const filler = users[slot]
+        return filler === undefined ? [] : [`${slot} = ${JSON.stringify(filler.id)}`]
+      })
+      .join(', ') || '(none)'
   return id => {
     const user = typeof id === 'string' ? byId.get(id) : undefined
     if (user !== undefined) return user
@@ -323,26 +375,25 @@ export function kovoUserApi(
       counter(RESERVED_PERSONA_REFUSED_COUNTER)
       throw new ProveSandboxApiMisuseError(
         `kovo.user: persona ${id} is reserved for prove rounds (excluded in explore); use a sendable explore ` +
-          `persona: ${[...byId.keys()].join(', ')}`,
-        `${USER_USAGE}; or wrap the ${JSON.stringify(id)} send in kovo.prove({ probe: () => ... }): kovo-run ` +
-          'runs a kovo.prove(...) script as a proof round (no --prove flag needed)',
+          `persona: ${knownIds}`,
+        `${USER_USAGE}; or wrap the ${JSON.stringify(id)} send in kovo.probe(() => ...): kovo-run ` +
+          'runs a kovo.probe(...) script as a proof round (no --prove flag needed)',
         'persona_reserved_for_prove',
       )
     }
     if (isUserSlot(id)) {
       const slotUser = users[id]
       if (slotUser !== undefined) return slotUser
-      const filled = Object.keys(USER_SLOTS).filter(s => isUserSlot(s) && users[s] !== undefined)
       throw new ProveSandboxApiMisuseError(
-        `kovo.user: no persona of this run fills slot ${id} (filled: ${filled.join(', ')}; ids: ` +
-          `${[...byId.keys()].join(', ')})`,
-        USER_USAGE,
+        `kovo.user: no persona of this run fills slot ${id} (got ${JSON.stringify(id)}); known ids: ${knownIds}; ` +
+          `filled slots: ${filledSlots()}`,
+        usage,
       )
     }
     throw new ProveSandboxApiMisuseError(
-      `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
-        [...byId.keys()].join(', '),
-      USER_USAGE,
+      `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; ` +
+        `known ids: ${knownIds}; filled slots: ${filledSlots()}`,
+      usage,
     )
   }
 }
@@ -365,7 +416,7 @@ interface SyncSlot {
 const syncSlotStore = new AsyncLocalStorage<SyncSlot>()
 
 /**
- * The `kovo.http` capture seam: inside a capturing `kovo.sync` thunk, the request is normalized and captured (its
+ * The `user.fetch` capture seam: inside a capturing `kovo.sync` thunk, the request is normalized and captured (its
  * response promise resolves at the barrier release); anywhere else `null` (the caller sends live).
  */
 export function captureSyncArm(arm: () => ProveBurstArm): Promise<unknown> | null {
@@ -376,7 +427,10 @@ export function captureSyncArm(arm: () => ProveBurstArm): Promise<unknown> | nul
   }
   const captured = arm()
   if (captured.redirect === 'follow')
-    throw syncMisuse(`thunk ${slot.index}: redirect: 'follow' is not allowed in a barrier arm`)
+    throw syncMisuse(
+      `thunk ${slot.index}: redirect: 'follow' is not allowed in a barrier arm (an arm is exactly one request); ` +
+        "pass redirect: 'manual' and send any follow-up hop from res.headers.get('location') after kovo.sync resolves",
+    )
   slot.arm = captured
   slot.phase = 'captured'
   slot.captured.resolve()
@@ -417,7 +471,7 @@ export function assertNoPostSyncSerialTwin(state: RoundState, arm: ProveBurstArm
 }
 
 /**
- * How `kovo.sync` releases its arms inside one `kovo.prove({ twins })` twin: `barrier` (one host release, the burst
+ * How `kovo.sync` releases its arms inside one race twin of a `kovo.probe`: `barrier` (one host release, the burst
  * twin) or `serial` (each arm awaited before the next, in thunk order or reversed: the sequential twins).
  */
 export type SyncTwinMode =
@@ -426,7 +480,7 @@ export type SyncTwinMode =
 
 /**
  * What precedes a twin's first race arm on the wire: nothing, or the host's own `before` readback of the target that arm
- * names (`prove-race-probe.ts`), sent once the arm is known and still unsent; `read` resolves to its exchange id.
+ * names (`prove-twin-race.ts`), sent once the arm is known and still unsent; `read` resolves to its exchange id.
  */
 export type RaceFirstArm =
   | { readonly kind: 'none' }

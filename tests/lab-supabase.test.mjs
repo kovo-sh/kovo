@@ -4,6 +4,7 @@
  * The refusal checks are in `lab-supabase-checks.test.mjs`; the real images run in `lab-supabase-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,8 +40,16 @@ import {
   URL_,
 } from './helpers/lab-supabase-repo.mjs'
 
+/** The install the update advice is for. */
+const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
+
 const ENV = {
   secret: 'KOVO_SUPABASE_JWT_SECRET',
+  secretEncoded: 'KOVO_SUPABASE_JWT_SECRET_BASE64URL',
+  keyId: 'KOVO_SUPABASE_SIGNING_KEY_ID',
+  keyX: 'KOVO_SUPABASE_SIGNING_KEY_X',
+  keyY: 'KOVO_SUPABASE_SIGNING_KEY_Y',
+  keyPrivate: 'KOVO_SUPABASE_SIGNING_KEY_PRIVATE',
   anon: 'KOVO_SUPABASE_ANON_KEY',
   serviceRole: 'KOVO_SUPABASE_SERVICE_ROLE_KEY',
   publishable: 'KOVO_SUPABASE_PUBLISHABLE_KEY',
@@ -99,14 +108,17 @@ describe('minted secrets', () => {
     assert.equal(verifiedClaims(after[ENV.anon], changed).role, 'anon')
     assert.equal(verifiedClaims(after[ENV.serviceRole], changed).role, 'service_role')
     assert.equal(after[ENV.publishable], before[ENV.publishable])
+    assert.equal(Buffer.from(after[ENV.secretEncoded], 'base64url').toString(), changed)
+    assert.equal(after[ENV.keyPrivate], before[ENV.keyPrivate], 'the key pair is no part of it')
   })
 
   test("the Supabase CLI's public defaults are never kept", t => {
-    const { jwtSecret, publishableKey, secretKey, dbPassword } = PUBLIC_CLI_DEFAULTS
+    const { jwtSecret, publishableKey, secretKey, signingKey, dbPassword } = PUBLIC_CLI_DEFAULTS
     const pasted = {
       [ENV.secret]: jwtSecret,
       [ENV.anon]: signJwt(jwtSecret, { role: 'anon', exp: 1983812996 }),
       [ENV.serviceRole]: signJwt(jwtSecret, { role: 'service_role', exp: 1983812996 }),
+      [ENV.keyPrivate]: signingKey,
       [ENV.publishable]: publishableKey,
       [ENV.secretKey]: secretKey,
       [ENV.password]: dbPassword,
@@ -121,6 +133,106 @@ describe('minted secrets', () => {
     mintLabSupabase(world.repo, world.read(), NOW)
     for (const [name, value] of Object.entries(pasted))
       assert.notEqual(world.secrets()[name], value, name)
+  })
+})
+
+describe('the key pair Auth signs with', () => {
+  /** What the variables of the three servers say once compose has filled them in. */
+  const servers = (t, auth, files) => {
+    const world = lab(t, block({ auth }), files)
+    const { doc, supabase } = override(world)
+    const secrets = world.secrets()
+    const env = service =>
+      Object.fromEntries(
+        Object.entries(doc.services[service].environment).map(([name, value]) => [
+          name,
+          String(value).replaceAll(/\$\{(\w+)\}/g, (_, v) => secrets[v]),
+        ]),
+      )
+    const read = [env('supabase-auth'), env('supabase-rest'), env('supabase-storage')]
+    return { secrets, supabase, auth: read[0], rest: read[1], storage: read[2] }
+  }
+  const setting = supabase =>
+    supabaseReports(supabase)[0].settings.find(s => s.name === 'auth.legacyJwtSecret')
+
+  test('Auth alone gets the private key; the others get the public one; all still trust the old secret', t => {
+    const { secrets, supabase, auth, rest, storage } = servers(t, {})
+    const keys = JSON.parse(auth.GOTRUE_JWT_KEYS)
+    const [own, legacy] = keys
+    assert.equal(keys.length, 2)
+    assert.deepEqual(
+      [own.kty, own.crv, own.alg, own.key_ops],
+      ['EC', 'P-256', 'ES256', ['sign', 'verify']],
+    )
+    assert.deepEqual([legacy.kty, legacy.alg, legacy.key_ops], ['oct', 'HS256', ['verify']])
+    assert.equal(Buffer.from(legacy.k, 'base64url').toString(), secrets[ENV.secret])
+    assert.equal(own.d, secrets[ENV.keyPrivate])
+    const { d: _, key_ops: __, ...open } = own
+    // The two halves belong together, and a token signed with one passes with the other.
+    const data = Buffer.from('a token')
+    const signature = sign('sha256', data, createPrivateKey({ key: own, format: 'jwk' }))
+    assert.ok(verify('sha256', data, createPublicKey({ key: open, format: 'jwk' }), signature))
+    const { key_ops: ___, ...secret } = legacy
+    assert.deepEqual(JSON.parse(rest.PGRST_JWT_SECRET), { keys: [open, secret] })
+    assert.deepEqual(JSON.parse(storage.JWT_JWKS), { keys: [open] })
+    assert.equal(storage.AUTH_JWT_SECRET, secrets[ENV.secret])
+    assert.ok(!JSON.stringify([rest, storage]).includes(own.d))
+    assert.deepEqual(setting(supabase), {
+      name: 'auth.legacyJwtSecret',
+      value: false,
+      from: 'hosted-default',
+    })
+  })
+
+  test('with `auth.legacyJwtSecret` the shared secret is the only key, as in an older project', t => {
+    const { secrets, supabase, auth, rest, storage } = servers(t, { legacyJwtSecret: true })
+    assert.equal(auth.GOTRUE_JWT_KEYS, undefined)
+    assert.equal(storage.JWT_JWKS, undefined)
+    for (const value of [auth.GOTRUE_JWT_SECRET, rest.PGRST_JWT_SECRET, storage.AUTH_JWT_SECRET])
+      assert.equal(value, secrets[ENV.secret])
+    assert.deepEqual(setting(supabase), {
+      name: 'auth.legacyJwtSecret',
+      value: true,
+      from: 'lab.json',
+    })
+    const wrong = lab(t, block({ auth: { legacyJwtSecret: 'yes' } })).read()
+    assert.match(wrong.reason, /auth\.legacyJwtSecret must be true or false/)
+  })
+
+  test('a lab from before gets a key pair and keeps every secret it has', t => {
+    const world = lab(t, block())
+    mintLabSupabase(world.repo, world.read(), NOW)
+    const file = join(world.repo, '.kovo/.env')
+    const made = world.secrets()
+    const added = new RegExp(`^(${ENV.secretEncoded}|KOVO_SUPABASE_SIGNING_KEY_\\w+)=.*\n`, 'gm')
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(added, ''))
+    const before = world.secrets()
+    assert.equal(Object.keys(before).length, Object.keys(ENV).length - 5)
+    mintLabSupabase(world.repo, world.read(), NOW)
+    const after = world.secrets()
+    assert.deepEqual({ ...after, ...before }, after)
+    assert.equal(after[ENV.secretEncoded], made[ENV.secretEncoded])
+    assert.notEqual(after[ENV.keyPrivate], made[ENV.keyPrivate])
+  })
+
+  test('the public part always follows the private one', t => {
+    const world = lab(t, block())
+    mintLabSupabase(world.repo, world.read(), NOW)
+    const made = world.secrets()
+    const file = join(world.repo, '.kovo/.env')
+    const edit = (from, to) => writeFileSync(file, readFileSync(file, 'utf8').replace(from, to))
+    edit(made[ENV.keyX], made[ENV.keyY])
+    mintLabSupabase(world.repo, world.read(), NOW)
+    assert.deepEqual(world.secrets(), made)
+    // No number a P-256 key can be: a new pair, never a stack that cannot start.
+    for (const broken of ['A'.repeat(43), '_'.repeat(42) + '8', 'short']) {
+      edit(world.secrets()[ENV.keyPrivate], broken)
+      mintLabSupabase(world.repo, world.read(), NOW)
+      const fresh = world.secrets()
+      for (const name of [ENV.keyId, ENV.keyX, ENV.keyY, ENV.keyPrivate])
+        assert.notEqual(fresh[name], made[name], name)
+      assert.equal(fresh[ENV.keyPrivate].length, 43)
+    }
   })
 })
 
@@ -251,6 +363,50 @@ describe('the compose override', () => {
     )
   })
 
+  test('the gateway refuses the list of tables to public keys, and a secret key to a browser', t => {
+    const { services } = kongConfig()
+    const refusals = Object.fromEntries(
+      services.map(s => [
+        s.name,
+        s.plugins
+          .filter(p => p.name === 'pre-function')
+          .flatMap(p => p.config.access)
+          .map(lua => /message = '([^']*)'/.exec(lua)[1]),
+      ]),
+    )
+    const browser = 'Forbidden use of secret API key in browser'
+    assert.deepEqual(refusals, {
+      'auth-v1-open': [],
+      'auth-v1-open-callback': [],
+      'auth-v1-open-authorize': [],
+      'auth-v1': [browser],
+      'rest-v1': [browser, 'Secret API key required'],
+      'graphql-v1': [browser],
+      'storage-v1-s3': [],
+      'storage-v1': [browser],
+    })
+    const { environment } = override(lab(t, block())).doc.services['supabase-kong']
+    const used = new Set(services.flatMap(s => s.plugins.map(p => p.name)))
+    assert.deepEqual(new Set(environment.KONG_PLUGINS.split(',')), used)
+  })
+
+  test('a new address has to be confirmed, unless the lab file says that production does not ask', t => {
+    for (const [email, autoconfirm, setting] of [
+      [undefined, 'false', { value: true, from: 'hosted-default' }],
+      [{ confirm: true }, 'false', { value: true, from: 'lab.json' }],
+      [{ confirm: false }, 'true', { value: false, from: 'lab.json' }],
+    ]) {
+      const { doc, supabase } = override(lab(t, block({ auth: email ? { email } : {} })))
+      assert.equal(doc.services['supabase-auth'].environment.GOTRUE_MAILER_AUTOCONFIRM, autoconfirm)
+      const name = 'auth.email.confirm'
+      const [{ settings }] = supabaseReports(supabase)
+      assert.deepEqual(
+        settings.find(s => s.name === name),
+        { name, ...setting },
+      )
+    }
+  })
+
   test("Auth mails Kovo's catcher without a login and sends people back to the app only", t => {
     const auth = {
       redirectPaths: ['/auth/callback'],
@@ -265,11 +421,7 @@ describe('the compose override', () => {
     assert.equal(env.API_EXTERNAL_URL, `${URL_}/auth/v1`)
     assert.equal(env.GOTRUE_MAILER_URLPATHS_CONFIRMATION, `${URL_}/auth/v1/verify`)
     assert.deepEqual([env.GOTRUE_MAILER_AUTOCONFIRM, env.GOTRUE_DISABLE_SIGNUP], ['false', 'true'])
-    assert.ok(
-      !Object.keys(env).some(
-        k => k === 'GOTRUE_JWT_KEYS' || k.startsWith('GOTRUE_EXTERNAL_GOOGLE'),
-      ),
-    )
+    assert.ok(!Object.keys(env).some(k => k.startsWith('GOTRUE_EXTERNAL_GOOGLE')))
   })
 })
 
@@ -374,20 +526,64 @@ describe('the lab file', () => {
       lab(t, block({ api, unmapped: ['auth.sms.twilio'] }), MIGRATIONS).read(),
     )
     const from = Object.fromEntries(report.settings.map(s => [s.name, [s.from, s.value]]))
-    assert.deepEqual(from['api.schemas'], ['app', ['public', 'app']])
-    assert.deepEqual(from['auth.email.confirm'], ['cli-default', false])
+    assert.deepEqual(from['api.schemas'], ['lab.json', ['public', 'app']])
+    assert.deepEqual(from['auth.email.confirm'], ['hosted-default', true])
     assert.deepEqual(from['postgres'], ['cli-default', 17])
     assert.equal(report.url, URL_)
-    for (const left of ['storage-image-transformation', 'realtime', 'auth.sms.twilio']) {
-      assert.ok(report.untested.includes(left), left)
-      assert.ok(report.note.includes(left), left)
+    assert.deepEqual(report.untested, ['auth.sms.twilio'])
+    assert.match(
+      report.note,
+      /Not in the lab, so untested: auth\.sms\.twilio\. `kovo guide supabase`/,
+    )
+  })
+
+  test('names a part that no lab has only for an app whose supabase folder or schema files show it', t => {
+    const of = (files, more) => supabaseReports(lab(t, block(more), files).read())[0]
+    const sql = text => ({ ...MIGRATIONS, 'supabase/migrations/003_c.sql': text })
+    // The dump of any hosted project has the publication, and a comment uses nothing.
+    const dump =
+      'create publication supabase_realtime;\nalter publication "supabase_realtime" owner to "postgres";'
+    const own = 'create table realtime (id int); select realtime.id from realtime;'
+    const without = {
+      'supabase/functions/_shared/cors.ts': '',
+      'supabase/functions/deno.json': '{}',
+      ...sql(`${dump}\n${own}\n-- alter publication supabase_realtime add table notes;`),
     }
+    for (const files of [{}, MIGRATIONS, without]) {
+      const report = of(files)
+      assert.deepEqual(report.untested, [])
+      assert.doesNotMatch(report.note, /untested|realtime|edge|image/i)
+      assert.match(report.note, /\. `kovo guide supabase` lists what no lab has of Supabase$/)
+    }
+
+    for (const text of [
+      'alter publication supabase_realtime add table public.notes;',
+      'ALTER PUBLICATION "supabase_realtime" ADD TABLE ONLY "public"."notes";',
+      "do $$ begin execute 'x'; alter publication supabase_realtime add table notes; end $$;",
+      'create policy "in" on realtime.messages for select using (true);',
+      'create function f() returns trigger as $$ begin perform realtime.send(null, 1, 2); end $$;',
+    ]) {
+      const report = of(sql(text))
+      assert.deepEqual(report.untested, ['realtime'], text)
+      assert.match(report.note, /Not in the lab, so untested: realtime\. /)
+    }
+    // Also in a migration that the lab leaves out, and in a schema file.
+    const adds = 'alter publication supabase_realtime add table notes;'
+    const skipped = of(sql(adds), { skipMigrations: ['003'] })
+    assert.deepEqual(skipped.untested, ['realtime', 'skipped migration 003_c.sql'])
+    const file = of({ 'db/schema.sql': adds }, { schemaFiles: ['../db/schema.sql'] })
+    assert.deepEqual(file.untested, ['realtime'])
+    const calls = of({ ...MIGRATIONS, 'supabase/functions/send-mail/index.ts': '' })
+    assert.deepEqual(calls.untested, ['edge-functions'])
   })
 
   test('refuses what the lab cannot run, naming the fix', t => {
     const auth = more => block({ auth: more })
     for (const [manifest, why, files] of [
-      [block({ accounts: [] }), /\.accounts must list at least one test account/],
+      [
+        block({ accounts: undefined }),
+        /\.accounts must list the test accounts .*, or be \[\] when/,
+      ],
       [
         block({ accounts: [ADA, { ...ADA, email: 'ADA@app-a.test' }] }),
         /lists ada@app-a\.test twice/,
@@ -401,6 +597,7 @@ describe('the lab file', () => {
       ],
       [auth({ jwtExpiry: '1h' }), /auth\.jwtExpiry must be a whole number/],
       [auth({ redirectPaths: ['http://localhost:3000/x'] }), /must list paths of the app/],
+      [auth({ redirectPaths: ['/x/${KOVO_APP_URL}'] }), /redirectPaths must .* without a variable/],
       [auth({ external: ['gitlab'] }), /"gitlab", which the lab cannot serve yet/],
       [auth({ external: ['google'] }), /without `signIn\.google`/],
       [auth({ hooks: { customAccessToken: 'http://host/fn' } }), /cannot run in the lab/],
@@ -409,9 +606,9 @@ describe('the lab file', () => {
       [block({ dir: 'db' }), /which does not exist/],
       [block({ seed: ['*.sql'] }), /not a \.sql file in the supabase folder/, MIGRATIONS],
       [
-        block({ seed: ['../.kovo/x.sql'] }),
-        /not a \.sql file in the supabase folder/,
-        { ...MIGRATIONS, '.kovo/x.sql': '' },
+        block({ seed: ['../db/x.sql'] }),
+        /not a \.sql file in the supabase folder or the repo's \.kovo folder/,
+        { ...MIGRATIONS, 'db/x.sql': '' },
       ],
       [block({ seed: ['seed.sql'] }), /\.seed needs migrations/, { 'supabase/seed.sql': '' }],
       [block({ skipMigrations: ['009'] }), /no migration has that version/, MIGRATIONS],
@@ -465,6 +662,7 @@ describe('the lab file', () => {
 })
 
 test('images are pulled before the lab starts, only when missing', async () => {
+  const sandbox = { sleep: async () => {} }
   const run = async (has, pull) => {
     const calls = []
     const docker = async args => {
@@ -473,7 +671,7 @@ test('images are pulled before the lab starts, only when missing', async () => {
       return pull
     }
     return {
-      result: await pullSupabaseImages({ docker }, { postgres: 17 }),
+      result: await pullSupabaseImages({ docker, sandbox }, { postgres: 17 }, () => {}),
       pulled: calls.filter(c => c[0] === 'pull').map(c => c[1]),
     }
   }
@@ -505,9 +703,10 @@ test('a stack that does not start is explained by its first broken service', asy
   ]
   const diagnose = (states, tail = []) =>
     diagnoseSupabaseStart(
+      INSTALL,
       states,
       async () => tail,
-      () => [],
+      () => ({ skipped: [], realtime: [] }),
     )
   const migration = await diagnose(
     [...begun, done('supabase-migrate', 1)],

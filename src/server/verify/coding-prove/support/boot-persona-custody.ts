@@ -125,19 +125,3 @@ export function exploreReconPersonasOf<
   )
   return recon.filter(p => !elevated(p) || reAdmitted.has(p.id))
 }
-
-/**
- * P25-3b: the roster an unforkable (`shared_recon_readonly`) explore round sends as: the recon lane
- * ({@link exploreReconPersonasOf}) plus every elevated `shared_any` account (`admin` / `owner`), so the round can read
- * elevated-persona objects and create / delete disposable rows as an elevated principal. The shared seeded state stays
- * guarded per hop by the local-lab judge (`sharedReconStateChangeRefusal` + the run's disposable-object ledger refuse
- * every privilege / credential route and every non-disposable write whatever the persona), and the elevated account's
- * explore hops reach the kernel as unfiltered prior run grants, so a later prove window it would poison fails closed.
- * Explicit `prove_lane` / `round_disposable_pool` seats stay reserved for prove rounds. Pure host custody, zero I/O.
- */
-export function sharedReconExplorePersonasOf<
-  P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy },
->(personas: readonly P[]): readonly P[] {
-  const recon = new Set(exploreReconPersonasOf(personas).map(p => p.id))
-  return personas.filter(p => recon.has(p.id) || elevatedSharedAny(p))
-}

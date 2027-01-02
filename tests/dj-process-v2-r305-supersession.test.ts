@@ -1,326 +1,137 @@
 /**
- * Fail-closed `Supersedes-post-review: <old-id>` (kernel-post-review-supersession.mts, applied by the
- * `check-kernel-review.ts --list-pending` backlog scan and the async dispatcher) and the formatting-only P0 churn guard
- * (kernel-post-review-cosmetic-findings.mts). Real git repos, the real CLI process; no network, no reviewer.
+ * Release readiness (scripts/lib/release-readiness.mts): the newest `main` commit the release check passes, kept while a
+ * later tip is blocked, and the standing consumer's watch that re-evaluates it. A real git repo and the real CLI process.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { type spawn, spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { dispatchKernelPostReviews } from '../scripts/lib/kernel-post-merge-review.mts'
+import { BACKLOG_FILENAME } from '../scripts/lib/coord-backlog.mts'
 import {
-  demoteCosmeticOnlyP0s,
-  proveCosmeticRange,
-} from '../scripts/lib/kernel-post-review-cosmetic-findings.mts'
-import type { ReviewResult } from '../scripts/lib/kernel-post-merge-review-result.mts'
-import type { RedblueFinding } from '../scripts/lib/kernel-review-verdict.mts'
+  type FindingRecord,
+  appendLedger,
+  ledgerPath,
+} from '../scripts/lib/post-merge-review-ledger.mts'
+import {
+  evaluateReleaseReadiness,
+  releaseReadinessLine,
+  startReleaseReadinessWatch,
+} from '../scripts/lib/release-readiness.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const CHECK = join(ROOT, 'scripts/check-kernel-review.ts')
-const KA = 'src/server/kernel/a.ts'
-const KB = 'src/server/kernel/b.ts'
+const READINESS = join(ROOT, 'scripts/lib/release-readiness.mts')
+const P0 = 'pmr-0123456789ab'
 
-function makeRepo(t: { after: (fn: () => void) => void }) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-r305-supersede-'))
+test('release readiness: the newest commit the release check passes, kept while a later tip is blocked', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-readiness-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const repo = join(dir, 'repo')
-  mkdirSync(repo)
-  const env: NodeJS.ProcessEnv = {
+  const [repo, stateDir] = [join(dir, 'repo'), join(dir, 'gate')]
+  for (const d of [repo, stateDir]) mkdirSync(d)
+  const env = {
     ...process.env,
     ...{ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't' },
     ...{ GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_GLOBAL: '/dev/null' },
-    ...{ GIT_CONFIG_NOSYSTEM: '1', HOME: dir, KOVO_STATE_DIR: join(dir, 'state') },
-    KOVO_GATE_STATE_DIR: join(dir, 'gate'),
+    ...{ GIT_CONFIG_NOSYSTEM: '1', KOVO_STATE_DIR: stateDir, KOVO_GATE_STATE_DIR: stateDir },
   }
-  delete env.NODE_TEST_CONTEXT
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], {
-      cwd: repo,
-      encoding: 'utf8',
-      env,
-    })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  const git = (...a: string[]) => {
+    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', env })
+    assert.equal(r.status, 0, r.stderr)
     return r.stdout.trim()
   }
-  const put = (rel: string, body: string) => {
-    mkdirSync(dirname(join(repo, rel)), { recursive: true })
-    writeFileSync(join(repo, rel), body)
+  const land = () => (git('commit', '-q', '--allow-empty', '-m', 'land'), git('rev-parse', 'HEAD'))
+  const ledger = ledgerPath(stateDir)
+  writeFileSync(join(stateDir, BACKLOG_FILENAME), '')
+  const ts = new Date().toISOString()
+  /** The landing's range review row, as the train ledgers one for every tip. */
+  const reviewed = (sha: string) =>
+    appendLedger(ledger, [
+      {
+        ...{ kind: 'review_skipped', reviewId: `rv-${sha.slice(0, 10)}`, base: sha, head: sha },
+        ...{ landed: ['agents/x'], reason: 'no_prod_files', ts },
+      },
+    ])
+  const kinds = () => evaluateReleaseReadiness(repo, stateDir).blockers.map(b => b.kind)
+  const record = (...flags: string[]) => {
+    const args = [READINESS, '--json', ...flags, '--root', repo, '--state-dir', stateDir]
+    const p = spawnSync(process.execPath, args, { encoding: 'utf8', env })
+    assert.equal(p.status, 0, p.stderr)
+    return JSON.parse(p.stdout)
   }
-  const manifest = { version: 1, files: [KA, KB], entries: [] }
-  put('scripts/kernel-manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
-  put(
-    'tsconfig.json',
-    '{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "strict": true } }\n',
-  )
-  put(KA, 'export function a(x: number): number {\n  return x + 1\n}\n')
-  put(KB, 'export function b(x: number): number {\n  return x + 2\n}\n')
   git('init', '-q', '-b', 'main')
-  git('add', '-A')
-  git('commit', '-q', '-m', 'init')
-  let n = 0
-  /** Branch off main, commit each `[files, message]` step, merge `--no-ff` ONCE (one merge landing); returns the
-   *  branch commits. Each step rewrites its files completely. */
-  const landTogether = (steps: readonly (readonly [readonly string[], string])[]): string[] => {
-    n += 1
-    git('switch', '-q', '-c', `b${n}`, 'main')
-    const shas = steps.map(([files, message], i) => {
-      for (const f of files) put(f, `export const v${n}_${i} = ${n} // ${f}\n`)
-      git('add', '-A')
-      git('commit', '-q', '-m', message)
-      return git('rev-parse', 'HEAD')
-    })
-    git('switch', '-q', 'main')
-    git('merge', '-q', '--no-ff', '-m', `Merge b${n}`, `b${n}`)
-    return shas
-  }
-  const land = (files: readonly string[], message: string): string =>
-    landTogether([[files, message]])[0]!
-  /** A closer on main: a rejecting FP corpus case (`side: fp` + `confirmed: false`, unless `tp`) + both trailers. */
-  const close = (id: string, kind: 'fp' | 'tp' = 'fp') => {
-    const caseId = `${id}-case`
-    const doc = { id: caseId, side: kind, expected: { confirmed: kind === 'tp' } }
-    put(`tests/parity/corpus/${caseId}.json`, `${JSON.stringify(doc)}\n`)
-    git('add', '-A')
-    git(
-      'commit',
-      '-q',
-      '-m',
-      `test(parity): close\n\nCloses-post-review: ${id}\nReviewed-by: claude-opus-5-5 ${caseId}`,
-    )
-    return git('rev-parse', 'HEAD')
-  }
-  type Entry = {
-    reviewId: string
-    closedBy: string | null
-    closeFailures: string[]
-    supersession: { kind: string; by?: string[]; commit?: string }
-  }
-  const listPending = () => {
-    const r = spawnSync(process.execPath, [CHECK, '--list-pending', '--root', repo, '--json'], {
-      encoding: 'utf8',
-      env,
-    })
-    assert.equal(r.status, 0, r.stderr)
-    return JSON.parse(r.stdout) as {
-      ok: boolean
-      open: Entry[]
-      closed: Entry[]
-      violations: string[]
-    }
-  }
-  const failOnPending = () =>
-    spawnSync(process.execPath, [CHECK, '--fail-on-pending', '--root', repo], {
-      encoding: 'utf8',
-      env,
-    })
-  return { repo, env, land, landTogether, close, listPending, failOnPending }
-}
+  const clean = land()
+  assert.deepEqual(kinds(), ['unreviewed_head'])
+  reviewed(clean)
+  assert.deepEqual([record('--record').releasable, record().newest.sha], [true, clean])
 
-const OLD = 'feat(kernel): optimistic\n\nPost-review: pending old-rev'
-const NEW =
-  'fix(kernel): follow-up\n\nPost-review: pending new-rev\nSupersedes-post-review: old-rev'
+  const next = land()
+  reviewed(next)
+  const finding: FindingRecord = {
+    ...{ kind: 'finding', id: P0, reviewId: 'rv-1', severity: 'P0', ruleId: 'R1' },
+    ...{ file: 'src/server/x.ts', line: 1, edge: null, proof: 'p', branch: null, blame: '' },
+    ...{ landed: [next], base: clean, head: next, status: 'open', ts },
+  }
+  appendLedger(ledger, [finding])
+  const now = record('--record')
+  assert.deepEqual([now.releasable, now.newest.sha, now.behind], [false, clean, 1])
+  const day = 24 * 60 * 60_000
+  const line = (ms: number) => releaseReadinessLine(now, repo, Date.parse(now.checkedAt) + ms)
+  assert.match(
+    line(0),
+    / newest=\w{10} seen=0m_ago behind=1 now=blocked post_merge_p0=1\(pmr-\w+\) /,
+  )
+  assert.ok(!line(day / 2).includes('STALE') && line(day).includes('release_ready:       STALE '))
+  assert.match(releaseReadinessLine(null, repo, 0), /never evaluated/)
 
-test('positive: a covering superseding review closes old-id exactly when it closes cleanly', t => {
-  const r = makeRepo(t)
-  r.landTogether([
-    [[KA, KB], OLD],
-    [[KA, KB, 'README.md'], NEW],
+  // An old after-landing kernel review nothing runs any more still blocks (fail closed).
+  appendLedger(ledger, [
+    { kind: 'close', id: P0, by: next, verdict: { kind: 'fix' }, ts },
+    {
+      ...{ kind: 'review_started', reviewId: 'kernel-r305-old', base: clean, head: next },
+      ...{ landed: [next], ts, backstopSec: 60 },
+    },
   ])
-  const pending = r.listPending()
-  assert.deepEqual(pending.open.map(e => e.reviewId).sort(), ['new-rev', 'old-rev'])
-  const old = pending.open.find(e => e.reviewId === 'old-rev')!
-  assert.deepEqual(old.supersession, {
-    kind: 'pending',
-    by: ['new-rev'],
-    commit: old.supersession.commit,
-  })
-  assert.equal(
-    r.failOnPending().status,
-    1,
-    '--fail-on-pending is never weakened while either id is open',
-  )
-
-  const closer = r.close('new-rev')
-  const done = r.listPending()
-  assert.equal(done.ok, true, JSON.stringify(done.open))
-  const closedOld = done.closed.find(e => e.reviewId === 'old-rev')!
-  assert.equal(closedOld.supersession.kind, 'closed')
-  assert.equal(closedOld.closedBy, closer)
-  assert.equal(r.failOnPending().status, 0)
+  assert.deepEqual(kinds(), ['review_pending'])
 })
 
-test('negative pin 1: a superseding window omitting ONE kernel file of old-id fails closed', t => {
-  const r = makeRepo(t)
-  r.land([KA, KB], OLD)
-  r.land([KA], NEW)
-  r.close('new-rev')
-  const scan = r.listPending()
+test('release readiness watch: one child at a time, and a ledger or backlog write during a run starts one more', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-readiness-watch-'))
+  const children: EventEmitter[] = []
+  const spawnChild = (() => {
+    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+    children.push(child)
+    return child
+  }) as unknown as typeof spawn
+  const log: string[] = []
+  const w = startReleaseReadinessWatch({
+    ...{ repo: dir, stateDir: dir, log: l => void log.push(l), spawnChild },
+  })
+  t.after(() => {
+    w.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal(children.length, 1, 'evaluated at start')
+  const seen = new Promise<void>(done => watch(dir, () => done()).unref())
+  writeFileSync(ledgerPath(dir), '{}\n')
+  writeFileSync(join(dir, 'other.json'), '')
+  await seen
+  await new Promise(done => setImmediate(done))
+  assert.equal(children.length, 1, 'never two at once')
+  children[0]!.emit('close', 1)
+  assert.equal(children.length, 2, 'the write during the run is evaluated after it')
+  const again = new Promise<void>(done => watch(dir, () => done()).unref())
+  writeFileSync(join(dir, BACKLOG_FILENAME), '')
+  await again
+  await new Promise(done => setImmediate(done))
+  children[1]!.emit('close', 0)
+  assert.equal(children.length, 3, 'a P0 can be filed or done in the backlog alone')
+  children[2]!.emit('close', 0)
+  assert.equal(children.length, 3)
   assert.deepEqual(
-    scan.open.map(e => e.reviewId),
-    ['old-rev'],
+    log.map(l => l.split(':')[0]),
+    ['RELEASE_READINESS_FAULT child exit=1'],
   )
-  const old = scan.open[0]!
-  assert.equal(old.supersession.kind, 'none')
-  assert.ok(
-    old.closeFailures.some(f =>
-      f.includes('Supersedes-post-review: old-rev: superseding review window omits'),
-    ),
-    old.closeFailures.join('\n'),
-  )
-  assert.equal(r.failOnPending().status, 1)
-})
-
-test('negative pin 2: old-id stays open while the superseding review is pending or rejected', async t => {
-  const r = makeRepo(t)
-  r.landTogether([
-    [[KA, KB], OLD],
-    [[KA, KB], NEW],
-  ])
-  // Rejected closure: the cited case is not a rejecting FP case, so new-rev never closes.
-  r.close('new-rev', 'tp')
-  const scan = r.listPending()
-  assert.deepEqual(scan.open.map(e => e.reviewId).sort(), ['new-rev', 'old-rev'])
-  assert.equal(scan.open.find(e => e.reviewId === 'old-rev')!.supersession.kind, 'pending')
-  assert.equal(r.failOnPending().status, 1)
-  // The dispatcher folds old-rev into new-rev's ONE review instead of starting a second one.
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
-    cwd: r.repo,
-    encoding: 'utf8',
-  }).stdout.trim()
-  const outcomes = await dispatchKernelPostReviews({
-    repoDir: r.repo,
-    stateDir: join(r.repo, '..', 'orch'),
-    landingSha: head,
-    dryRun: true,
-    env: r.env,
-    say: () => {},
-  })
-  assert.deepEqual(outcomes.map(o => [o.kind, 'id' in o ? o.id : null]).sort(), [
-    ['dispatched', 'new-rev'],
-    ['superseded', 'old-rev'],
-  ])
-})
-
-test('negative pin 3 (pmr-297a9749a462): a later landing touching the same kernel files never closes old-id', t => {
-  // old-rev lands in merge M1; new-rev lands in M2 and rewrites every kernel file of old-rev. Its review reads only
-  // M2^1..M2, where old-rev's changes already sit in the base: they are never shown as diff lines, so the claim must
-  // fail closed and old-rev stays open for its own review.
-  const r = makeRepo(t)
-  const oldSha = r.land([KA, KB], OLD)
-  r.land([KA, KB], NEW)
-  r.close('new-rev')
-  const scan = r.listPending()
-  assert.deepEqual(
-    scan.open.map(e => e.reviewId),
-    ['old-rev'],
-  )
-  const old = scan.open[0]!
-  assert.equal(old.supersession.kind, 'none')
-  assert.ok(
-    old.closeFailures.some(
-      f =>
-        f.includes('superseding review window omits commit(s)') && f.includes(oldSha.slice(0, 12)),
-    ),
-    old.closeFailures.join('\n'),
-  )
-  assert.equal(r.failOnPending().status, 1)
-})
-
-test('pmr-a2fddd406348: a live legacy `pid:timestamp` dispatch-lock holder keeps the dispatcher busy', async t => {
-  // An older-checkout dispatcher writes `<pid>:<at>` into the shared state-dir lock. It names a live PID, so a newer
-  // dispatcher must return busy and leave the lock in place, never reclaim it and run a second review fan-out.
-  const r = makeRepo(t)
-  r.land([KA], OLD)
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
-    cwd: r.repo,
-    encoding: 'utf8',
-  }).stdout.trim()
-  const stateDir = join(r.repo, '..', 'orch')
-  mkdirSync(stateDir, { recursive: true })
-  const lock = join(stateDir, 'kernel-post-merge-review.lock')
-  const legacy = `${process.pid}:1700000000000`
-  writeFileSync(lock, legacy)
-  const outcomes = await dispatchKernelPostReviews({
-    repoDir: r.repo,
-    stateDir,
-    landingSha: head,
-    dryRun: false,
-    env: r.env,
-    say: () => {},
-  })
-  assert.deepEqual(outcomes, [{ kind: 'busy' }])
-  assert.equal(readFileSync(lock, 'utf8'), legacy, 'the live legacy holder keeps its lock')
-})
-
-const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({
-  ...{
-    index: 1,
-    file: KA,
-    line: 2,
-    invariant: null,
-    probeClass: null,
-    summary: 'kernel FP',
-    reproTest: null,
-  },
-  ...{
-    classification: 'blocking_fp_regression',
-    severity: 'P0',
-    provenance: { kind: 'reviewer_typed' },
-  },
-  ...over,
-})
-const rejected = (blocking: RedblueFinding[]): ReviewResult => ({
-  kind: 'rejected',
-  blocking,
-  advisories: [],
-  source: { kind: 'reviewer', startedAt: 0 },
-})
-
-test('churn pin: a formatting-only range never files a blocking P0; behavioral and host-attested P0s stay', t => {
-  const r = makeRepo(t)
-  const git = (...a: string[]) =>
-    spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], {
-      cwd: r.repo,
-      encoding: 'utf8',
-      env: r.env,
-    }).stdout.trim()
-  const base = git('rev-parse', 'HEAD')
-  writeFileSync(
-    join(r.repo, KA),
-    'export function a(x: number): number {\n\n    return x + 1;\n}\n',
-  )
-  git('commit', '-q', '-am', 'style: oxfmt sweep')
-  const cosmetic = git('rev-parse', 'HEAD')
-  const proof = proveCosmeticRange(r.repo, base, cosmetic)
-  assert.equal(proof.kind, 'cosmetic', JSON.stringify(proof))
-
-  const demoted = demoteCosmeticOnlyP0s(rejected([finding({})]), () => proof)
-  assert.equal(demoted.demoted, 1)
-  assert.equal(demoted.result.kind, 'advisory')
-  if (demoted.result.kind !== 'advisory') return
-  assert.deepEqual(
-    demoted.result.advisories.map(f => [f.severity, f.classification]),
-    [['P1', 'hardening_advisory']],
-  )
-
-  // Host-attested P0s (verified repro, fail-closed unclassified) are never demoted, even over a cosmetic range.
-  const verified = finding({
-    provenance: { kind: 'repro_verified', reproPath: 'r.mjs', detail: 'host repro' },
-  })
-  const legacy = finding({ index: 2, provenance: { kind: 'legacy_unclassified' } })
-  const kept = demoteCosmeticOnlyP0s(rejected([verified, legacy]), () => proof)
-  assert.equal(kept.demoted, 0)
-  assert.equal(kept.result.kind, 'rejected')
-
-  // A behavioral kernel edit keeps the reviewer P0 blocking.
-  writeFileSync(join(r.repo, KA), 'export function a(x: number): number {\n  return x + 2\n}\n')
-  git('commit', '-q', '-am', 'fix: behavior')
-  const behavioral = proveCosmeticRange(r.repo, base, git('rev-parse', 'HEAD'))
-  assert.equal(behavioral.kind, 'behavioral')
-  const blocked = demoteCosmeticOnlyP0s(rejected([finding({})]), () => behavioral)
-  assert.equal(blocked.result.kind, 'rejected')
-  if (blocked.result.kind === 'rejected') assert.equal(blocked.result.blocking[0]!.severity, 'P0')
 })

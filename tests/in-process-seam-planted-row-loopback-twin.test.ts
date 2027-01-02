@@ -27,7 +27,6 @@ import { readPersonaPlantedRowsFile } from '../src/server/boundary/custody/perso
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
@@ -45,6 +44,8 @@ import {
   type PlantedRowSeamFixture,
   type PlantedRowTwin,
 } from './helpers/seam-planted-row-factory.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -103,7 +104,7 @@ function cellOptions(
 ): InProcessExecutionSeamOptions {
   return {
     storage,
-    repo: { kind: 'blackbox' },
+    repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
     services,
     target,
     environment: 'local-lab',
@@ -148,8 +149,8 @@ async function proveTwin(t: Listen, twin: PlantedRowTwin) {
   const { storage, services } = await cellStore()
   const sink: { outcome: ProofScriptOutcome | null } = { outcome: null }
   const script = [
-    `kovo.bind({ victimSetup: await kovo.http('${fx.owner.id}', { url: '${fx.ownerPath}' }) })`,
-    `await kovo.diff({ probe: () => kovo.http('${fx.prober.id}', { url: '${fx.probePath}' }) })`,
+    `await kovo.control('victimSetup', () => kovo.user('${fx.owner.id}').fetch('${fx.ownerPath}'))`,
+    `await kovo.probe(() => kovo.user('${fx.prober.id}').fetch('${fx.probePath}'))`,
   ].join('\n')
   const result = await runCell({
     ...cellOptions(storage, services, fx, target),
@@ -277,7 +278,7 @@ describe('the vault-read planted row never binds in a fresh createKernel()', () 
     const probe = await wireRead(origin, 'probe', 2, fx.prober, fx.probePath)
     const anon = await wireRead(origin, 'anon', 3, null, fx.probePath)
     const judge = (mint: HostCanaryMintRecord) =>
-      createKernel().evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: handle.plaintext,
@@ -296,6 +297,6 @@ describe('the vault-read planted row never binds in a fresh createKernel()', () 
     }
     const unbound = judge(mint)
     assert.equal(unbound.confirmed, false)
-    assert.equal(unbound.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(unbound.rejectedBy, 'effect_policy_open')
   })
 })

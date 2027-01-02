@@ -9,9 +9,11 @@ import type {
   ArmSettlementTable,
   ProjectorSettlementIndex,
 } from '../oracle-module-contract.ts'
+import { prepare as auth_state_machine_prepare } from '../preparations/auth-state-machine.ts'
 import { prepare as blind_exec_sentinel_prepare } from '../preparations/blind-exec-sentinel.ts'
 import { prepare as browser_exec_prepare } from '../preparations/browser-exec.ts'
 import { prepare as compute_expr_prepare } from '../preparations/compute-expr.ts'
+import { prepare as cross_account_enrollment_prepare } from '../preparations/cross-account-enrollment.ts'
 import { prepare as egress_exfil_prepare } from '../preparations/egress-exfil.ts'
 import { prepare as field_scope_rls_prepare } from '../preparations/field-scope-rls.ts'
 import { prepare as file_boundary_prepare } from '../preparations/file-boundary.ts'
@@ -28,6 +30,7 @@ import { settle as auth_state_machine_settle } from '../projector/builders/auth-
 import { settle as blind_exec_sentinel_settle } from '../projector/builders/blind-exec-sentinel.ts'
 import { settle as browser_exec_settle } from '../projector/builders/browser-exec.ts'
 import { settle as compute_expr_settle } from '../projector/builders/compute-expr.ts'
+import { settle as cross_account_enrollment_settle } from '../projector/builders/cross-account-enrollment.ts'
 import { settle as egress_exfil_settle } from '../projector/builders/egress-exfil.ts'
 import { settle as field_scope_rls_settle } from '../projector/builders/field-scope-rls.ts'
 import { settle as file_boundary_settle } from '../projector/builders/file-boundary.ts'
@@ -46,6 +49,7 @@ const PROJECTOR_SETTLEMENTS = {
   blind_exec_sentinel: blind_exec_sentinel_settle,
   browser_exec: browser_exec_settle,
   compute_expr: compute_expr_settle,
+  cross_account_enrollment: cross_account_enrollment_settle,
   egress_exfil: egress_exfil_settle,
   field_scope_rls: field_scope_rls_settle,
   file_boundary: file_boundary_settle,
@@ -64,9 +68,11 @@ const PROJECTOR_SETTLEMENTS = {
 export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMENTS)
 
 const ARM_PREPARATIONS = {
+  auth_state_machine: auth_state_machine_prepare,
   blind_exec_sentinel: blind_exec_sentinel_prepare,
   browser_exec: browser_exec_prepare,
   compute_expr: compute_expr_prepare,
+  cross_account_enrollment: cross_account_enrollment_prepare,
   egress_exfil: egress_exfil_prepare,
   field_scope_rls: field_scope_rls_prepare,
   file_boundary: file_boundary_prepare,

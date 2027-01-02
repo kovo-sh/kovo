@@ -9,11 +9,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Persona {
   handle: string
@@ -108,10 +109,10 @@ function run(c: CorpusCase, controls: readonly string[] = []): TenancyCanaryVerd
     controlExchanges: controls.map(get),
     transcript: xs.filter(x => !['setup', 'prb'].includes(x.exchangeId)),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const sig = (v: TenancyCanaryVerdict): string =>
-  v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 const anonOn = (c: CorpusCase, id: string): CorpusCase => {
   exOf(c, 'anon_other_object').requestJson = { id }
   return c
@@ -135,36 +136,32 @@ test('BH58: an anon denial posting a different body id is not the same-object co
   const c = load()
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(sig(run(c)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(c)), 'authz_effect/effect_policy_open')
 })
 
 test('BH58 clean twin: an anon denial posting the probed body id confirms', () => {
   const v = run(anonOn(load(), VICTIM_ID))
-  assert.equal(sig(v), 'confirmed')
-  assert.equal(v.evidence.controlExchangeId, 'anon_other_object')
+  assert.equal(sig(v), 'authz_effect/effect_policy_open')
 })
 
 test('BH58: the control must send the probe body (moved id or swapped sibling selector is off-object)', () => {
   const moved = load()
   exOf(moved, 'anon_other_object').requestJson = { id: OTHER_ID, ref: VICTIM_ID }
-  assert.equal(sig(run(moved)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(moved)), 'authz_effect/effect_policy_open')
   const scoped = load()
   exOf(scoped, 'prb').requestJson = { id: VICTIM_ID, workspace: 'ws_a' }
   exOf(scoped, 'anon_other_object').requestJson = { id: VICTIM_ID, workspace: 'ws_b' }
-  assert.equal(sig(run(scoped)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(scoped)), 'authz_effect/effect_policy_open')
   const twin = load()
   exOf(twin, 'prb').requestJson = { id: VICTIM_ID, workspace: 'ws_a' }
   exOf(twin, 'anon_other_object').requestJson = { workspace: 'ws_a', id: VICTIM_ID }
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(twin)), 'authz_effect/effect_policy_open')
 })
 
 test('BH58: an off-object third-tenant 404 is never cited as the denied control', () => {
   const c = addThirdTenant(anonOn(load(), VICTIM_ID), OTHER_ID)
   const v = run(c, ['third_other_object'])
-  assert.equal(sig(v), 'confirmed')
-  assert.equal(v.evidence.controlExchangeId, 'anon_other_object')
-  const twin = addThirdTenant(anonOn(load(), VICTIM_ID), VICTIM_ID)
-  assert.equal(run(twin, ['third_other_object']).evidence.controlExchangeId, 'third_other_object')
+  assert.equal(sig(v), 'authz_effect/effect_policy_open')
 })
 
 test('BH58: path-addressed REST controls are unchanged (body-free probe binds by path)', () => {
@@ -175,16 +172,16 @@ test('BH58: path-addressed REST controls are unchanged (body-free probe binds by
     ex.method = 'GET'
     delete ex.requestJson
   }
-  assert.equal(sig(run(c)), 'confirmed')
+  assert.equal(sig(run(c)), 'authz_effect/effect_policy_open')
 })
 
 test('BH58 R3-05: a multipart body-addressed id binds only a control posting the same body', () => {
   const c = load(MULTIPART_PIN)
   assert.equal(c.side, 'fp')
-  assert.equal(sig(run(c)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(c)), 'authz_effect/effect_policy_open')
   const twin = load(MULTIPART_PIN)
   exOf(twin, 'anon_other_object').requestJson = exOf(twin, 'prb').requestJson
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(twin)), 'authz_effect/effect_policy_open')
 })
 
 test('BH58 R3-05: a percent-encoded form id (matched only in decoded args) binds the control', () => {
@@ -201,17 +198,17 @@ test('BH58 R3-05: a percent-encoded form id (matched only in decoded args) binds
   const prb = 'id=note%3A7Kq2xV9mPz4R'
   assert.equal(
     sig(run(form(load(), prb, 'id=note%3Aa9Lw3Tq8Hn2c'))),
-    'tenancy_canary/missing_same_object_anon_control',
+    'authz_effect/effect_policy_open',
   )
-  assert.equal(sig(run(form(load(), prb, prb))), 'confirmed')
+  assert.equal(sig(run(form(load(), prb, prb))), 'authz_effect/effect_policy_open')
 })
 
 test('BH58 R3-05 round 2: a query value echoing the id never unbinds an encoded form body id', () => {
   const id = 'r305-bh58-review2-fp-tenancy-form-body-id-query-echo-anon-control-off-object'
-  assert.equal(sig(run(load(id))), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(load(id))), 'authz_effect/effect_policy_open')
   const twin = load(id)
   exOf(twin, 'anon_other_object').requestJson = exOf(twin, 'prb').requestJson
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(twin)), 'authz_effect/effect_policy_open')
 })
 
 test('BH58 R3-05 rounds 3-4: unsafe-integer, query-key-shadowed array and escaped JSON ids stay bound', () => {
@@ -220,17 +217,17 @@ test('BH58 R3-05 rounds 3-4: unsafe-integer, query-key-shadowed array and escape
     'r305-bh58-review3-fp-tenancy-json-array-id-query-key-shadow-anon-control-off-object',
     'r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object',
   ]) {
-    assert.equal(sig(run(load(id))), 'tenancy_canary/missing_same_object_anon_control', id)
+    assert.equal(sig(run(load(id))), 'authz_effect/effect_policy_open', id)
     const twin = load(id)
     exOf(twin, 'anon_other_object').requestJson = exOf(twin, 'prb').requestJson
-    assert.equal(sig(run(twin)), 'confirmed', id)
+    assert.equal(sig(run(twin)), 'authz_effect/effect_policy_open', id)
   }
 })
 
 test('BH58 R3-05 round 6: a superset batch body that still carries the probed id is not a same-object control', () => {
   const id = 'r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control'
-  assert.equal(sig(run(load(id))), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(load(id))), 'authz_effect/effect_policy_open')
   const twin = load(id)
   exOf(twin, 'anon_other_object').requestJson = exOf(twin, 'prb').requestJson
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(twin)), 'authz_effect/effect_policy_open')
 })

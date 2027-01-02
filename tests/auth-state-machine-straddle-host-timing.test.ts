@@ -6,11 +6,11 @@
  * the round's host event-order stamps, and the kernel's window vetoes (foreign activity, confounding transition,
  * consent, hand-off) and custody chronology compare them. A foreign write wholly after R still confirms (clean TP positive).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
 import {
   newRoundOrderClock,
@@ -18,7 +18,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
-import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
+import {
+  boundKernelSnapshotTestPort,
+  sealedRoundEvidence,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4183'
 const MEMBER = { authorization: 'Bearer member-strong-session-token-83' }
@@ -90,23 +94,10 @@ const approve = (span: readonly [number, number] | null): Hop => ({
 })
 
 function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState } {
-  const facts = new Map<string, unknown>()
   const exchanges = hops.map((h, i) => {
     const seq = i + 1
     const exchangeId = `asm-ex-${seq}`
     const headers = h.persona === 'member' ? MEMBER : ADMIN
-    facts.set(exchangeId, {
-      seq,
-      exchangeId,
-      method: h.method,
-      origin: ORIGIN,
-      pathAndQuery: h.path,
-      status: h.status,
-      requestHeaders: headers,
-      rawRequestBody: h.body,
-      responseHeaders: JSON_HDRS,
-      rawResponseBody: h.response,
-    })
     return {
       exchangeId,
       seq,
@@ -133,22 +124,16 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-bh83-auth-state-machine',
     targetOrigin: ORIGIN,
-    kernel: createProveHostKernel(),
     kernelSnapshots: boundKernelSnapshotTestPort({}),
-    evidence: {
-      kind: 'recorded',
-      factLog: { getExchange: (id: string) => facts.get(id) },
-      recordedIds: new Set(facts.keys()),
-    },
-    personaMap: new Map(),
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+    evidence: sealedRoundEvidence(exchanges),
+  })
   const bindings = newProveRoundBindings({})
   bindings.params.set('flawedParameter', 'grantAdmin')
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,
@@ -163,6 +148,7 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
 const settle = (hops: readonly Hop[]) => {
   const { core, state } = round(hops)
   const r = settleAuthStateMachine({
+    prepared: { kind: 'transcript' },
     envelope: sealRoundEnvelope(core, state),
     core,
     state,

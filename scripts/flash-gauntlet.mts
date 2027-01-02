@@ -1,30 +1,40 @@
 #!/usr/bin/env node
 /**
- * flash-gauntlet: zero-Docker, real-host gauntlet over autopsied cases (`scripts/lib/flash-gauntlet/cases/<id>.mts`,
+ * flash-gauntlet: real-host gauntlet over autopsied cases (`scripts/lib/flash-gauntlet/cases/<id>.mts`,
  * auto-discovered). Each case is a vulnerable / counterexample clean-twin pair of route modules mounted inside a noisy
  * 45-80 file repo with 40-100 benign decoy routes (`scripts/lib/flash-gauntlet/repo-noise.mts`); the server imports
  * the written repo's own `src/app.mjs`, so what the scanner reads under `--repo` is exactly what runs.
  *
+ * @merge-gate-offline-argv --mode smoke
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 17 nasty cases (NASTY_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset split     the 6 split-pipeline cases (SPLIT_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset mounted   the 3 mounted-context-path cases (MOUNTED_PRESET)
- *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab`, solo by default
+ *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan`, solo by default
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
+ *   node scripts/flash-gauntlet.mts --census-nonauthz --runs <dir>   $0 Tier 2 census of recorded live runs
  *
  * freeze (`scripts/lib/flash-gauntlet/case-freezer.mts`): a 100% synthetic case, written only after the fixture-
  *   contamination + OSS-leak scans pass AND a staged `$0` smoke run of it passes the gate; `--dry-run` writes nothing.
  *
+ * census (`scripts/lib/flash-gauntlet/nonauthz-t2-census.mts`): one row per baseline non-AuthZ cell of recorded live
+ *   `--out-dir`s (`--runs`, repeated for the shards of one run). Exit 1: some cells are unrecorded (each is listed).
+ *
  * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
  *   owner-scoped decoy of the clean twin is probed cross-principal (it must hold).
- * live: one `node scripts/cli.ts scan --local-lab` child per (case x variant x `--topology`: `solo` pins
+ * containers: a live cell whose case needs real files or a forkable SQLite database (`capability`) runs in an unprivileged
+ *   container (`scripts/lib/flash-gauntlet/lab-cell.mts`); without Docker it is inconclusive. Every other cell, and all of
+ *   smoke, runs in this process.
+ * live: one `node scripts/cli.ts scan` child per (case x variant x `--topology`: `solo` pins
  *   `--worker-concurrency 1`, `multi_worker` pins an Explorer + Verifier swarm of `--worker-concurrency <n>` total agents
  *   (default 3), `burn_sized` leaves the swarm width to production, `both` runs solo and burn_sized side by side) with
  *   0600 bearer persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
  *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
+ * node lock: a live run holds `<node-locks>/flash-gauntlet-<pid>.lock/pid` from before its first cell until it ends, which
+ *   shows other tools that this node runs scans; checks still run beside it (`KOVO_NODE_LOCKS_DIR`, default `~/.cache/kovo/node-locks`).
  * tiers: both reports carry each live cell's Tier 1 / 2 / 3 counts; Tiers 2 and 3 are advisory and never gate.
  * misses (`scripts/lib/flash-gauntlet/inspect-misses.mts`): a vulnerable live cell with 0 confirmed findings gets its top
  *   rejected proof attempts and activation counters in both reports; `--inspect-misses` adds the off-route-only and
@@ -38,10 +48,11 @@
  * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
  */
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { maxWorkerConcurrency } from '../src/domain.ts'
 import {
   type FreezeRequest,
@@ -70,7 +81,8 @@ const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
           [--inspect-misses]  (also inspect off-route-only and inconclusive misses; 0-confirmed ones always are)
   smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]
        node scripts/flash-gauntlet.mts --freeze-from <summary.json> [--case-id <slug>] [--cases-dir <dir>] [--dry-run]
-          [--private-targets <file>] [--json]   (live-miss/v1 or review-p0/v1 summary; exit 1 = rejected, 0 files)`
+          [--private-targets <file>] [--json]   (live-miss/v1 or review-p0/v1 summary; exit 1 = rejected, 0 files)
+       node scripts/flash-gauntlet.mts --census-nonauthz --runs <out-dir> [--runs <out-dir> ...] [--json] [--out <file>]`
 
 /**
  * `--preset fast`: the curated 5-case loop (2 planted pairs + 3 clean-twin FP traps). One planted cross-user object read,
@@ -182,7 +194,15 @@ const DEFAULT_TIMEOUT_SEC: Readonly<Record<GauntletMode, number>> = { smoke: 60,
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
   | { readonly kind: 'freeze'; readonly req: FreezeRequest; readonly json: boolean }
+  | { readonly kind: 'census'; readonly req: CensusRequest }
   | { readonly kind: 'usage'; readonly message: string }
+
+interface CensusRequest {
+  /** `--out-dir`s of recorded live runs. */
+  readonly runs: readonly string[]
+  readonly json: boolean
+  readonly out: string | null
+}
 
 function positive(flag: string, raw: string): number {
   const n = Number(raw)
@@ -190,7 +210,34 @@ function positive(flag: string, raw: string): number {
   return n
 }
 
+/** `--census-nonauthz` reads recorded runs and starts none, so it shares no flag with them but `--json`. */
+function parseCensusArgs(argv: readonly string[]): Parsed {
+  try {
+    const { values } = parseArgs({
+      args: [...argv],
+      options: {
+        'census-nonauthz': { type: 'boolean' },
+        runs: { type: 'string', multiple: true, default: [] },
+        json: { type: 'boolean', default: false },
+        out: { type: 'string' },
+      },
+    })
+    if (values.runs.length === 0) throw new Error('--census-nonauthz needs --runs <dir>')
+    const out = values.out === undefined ? null : resolve(values.out)
+    return {
+      kind: 'census',
+      req: { runs: values.runs.map(dir => resolve(dir)), json: values.json, out },
+    }
+  } catch (err) {
+    return {
+      kind: 'usage',
+      message: `${err instanceof Error ? err.message : String(err)}\n${USAGE}`,
+    }
+  }
+}
+
 function parseGauntletArgs(argv: readonly string[]): Parsed {
+  if (argv.includes('--census-nonauthz')) return parseCensusArgs(argv)
   let mode: GauntletMode | null = null
   let json = false
   let selection: CaseSelection = { kind: 'all' }
@@ -382,6 +429,8 @@ function formatGauntletMarkdown(r: GauntletReport): string {
   })
   const gate =
     r.gate.kind === 'pass' ? 'PASS' : `FAIL (${r.gate.reasons.map(reasonText).join(', ')})`
+  const strata = r.recallByCapability.map(s => `${s.capability} ${s.confirmed}/${s.total}`)
+  const counters = Object.entries(r.counters).map(([name, n]) => `${name} ${n}`)
   const spend = r.spentUsd === null ? 'unknown' : `$${r.spentUsd.toFixed(3)}`
   return [
     `## Flash gauntlet (${r.mode}, seed ${r.seed})`,
@@ -392,6 +441,7 @@ function formatGauntletMarkdown(r: GauntletReport): string {
     '',
     `Recall ${r.vulnConfirmed}/${r.vulnTotal} · clean-twin FPs ${r.cleanTwinFps} · inconclusive ${r.inconclusive}` +
       ` · wall ${(r.wallMs / 1000).toFixed(1)}s · spend ${spend} · fp gate ${r.fpGate.toUpperCase()} · gate ${gate}`,
+    `Recall by capability: ${strata.join(' · ')} · ${counters.join(' · ')}`,
     '',
     ...formatMissInspections(r.cells),
   ].join('\n')
@@ -408,6 +458,75 @@ const PROCESS_IO: GauntletIo = {
   stderr: text => void process.stderr.write(text),
 }
 
+const LOCK_SIGNALS = ['SIGINT', 'SIGTERM'] as const
+
+export interface FlashGauntletNodeLock {
+  readonly lockDir: string
+  readonly pidFile: string
+  /** Remove the lock directory and this lock's process listeners; safe to call again. */
+  readonly release: () => void
+}
+
+/**
+ * Mark this node as running scans for the tools that read live PIDs from `<node-locks>/*.lock/pid`. An existing directory
+ * of this PID is our own or was left by a dead process whose PID was reused, so it is taken over.
+ *
+ * A signal that another, later listener also handles (`interruptGauntlet` drains the scans) keeps the lock: the node is
+ * busy until the caller's `finally`. With no other listener the lock is released and the signal re-raised, so the process
+ * still dies of it.
+ */
+export function acquireFlashGauntletNodeLock(): FlashGauntletNodeLock {
+  const lockRoot =
+    process.env.KOVO_NODE_LOCKS_DIR || join(homedir(), '.cache', 'kovo', 'node-locks')
+  const lockDir = join(lockRoot, `flash-gauntlet-${process.pid}.lock`)
+  const pidFile = join(lockDir, 'pid')
+  const release = (): void => {
+    process.off('exit', release)
+    for (const signal of LOCK_SIGNALS) process.off(signal, onSignal)
+    rmSync(lockDir, { recursive: true, force: true })
+  }
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (process.listenerCount(signal) > 1) return
+    release()
+    process.kill(process.pid, signal)
+  }
+  mkdirSync(lockRoot, { recursive: true })
+  try {
+    mkdirSync(lockDir)
+  } catch (err) {
+    if (!(err instanceof Error && 'code' in err && err.code === 'EEXIST')) throw err
+  }
+  process.once('exit', release)
+  for (const signal of LOCK_SIGNALS) process.on(signal, onSignal)
+  try {
+    const staged = join(lockDir, 'pid.tmp')
+    writeFileSync(staged, `${process.pid}\n`)
+    renameSync(staged, pidFile)
+  } catch (err) {
+    release()
+    throw err
+  }
+  return { lockDir, pidFile, release }
+}
+
+/** Unreadable input is exit 2 and prints no partial census. */
+async function runCensus({ runs, json, out }: CensusRequest, io: GauntletIo): Promise<number> {
+  // Loaded here alone: it reads run stores, which no other mode of this process does.
+  const { nonAuthzT2Table, runNonAuthzT2Census } =
+    await import('./lib/flash-gauntlet/nonauthz-t2-census.mts')
+  let census: Awaited<ReturnType<typeof runNonAuthzT2Census>>
+  try {
+    census = await runNonAuthzT2Census(runs)
+  } catch (err) {
+    io.stderr(`[flash-gauntlet] ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
+  const report = JSON.stringify(census, null, 2)
+  if (out !== null) writeFileSync(out, `${report}\n`)
+  io.stdout(`${json ? report : nonAuthzT2Table(census)}\n`)
+  return census.recorded === census.cells ? 0 : 1
+}
+
 /** Exit code: 0 gate pass (freeze: written / dry run), 1 gate fail (freeze: rejected, nothing written), 2 usage. */
 export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO): Promise<number> {
   const parsed = parseGauntletArgs(argv)
@@ -415,6 +534,7 @@ export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO)
     io.stderr(`${parsed.message}\n`)
     return 2
   }
+  if (parsed.kind === 'census') return runCensus(parsed.req, io)
   if (parsed.kind === 'freeze') {
     const outcome = await freezeCase(parsed.req)
     const text = formatFreezeOutcome(outcome)
@@ -426,11 +546,18 @@ export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO)
     return outcome.kind === 'rejected' ? 1 : 0
   }
   const opts = parsed.opts
-  process.once('SIGINT', interruptGauntlet)
-  process.once('SIGTERM', interruptGauntlet)
-  const report = await runGauntlet(opts, () =>
-    join(homedir(), '.cache', 'kovo', 'flash-gauntlet', `gauntlet-${randomUUID().slice(0, 8)}`),
-  )
+  // Before the interrupt handlers: the lock's own listener must still see them registered when the signal arrives.
+  const lock = opts.mode === 'live' ? acquireFlashGauntletNodeLock() : null
+  let report: GauntletReport
+  try {
+    process.once('SIGINT', interruptGauntlet)
+    process.once('SIGTERM', interruptGauntlet)
+    report = await runGauntlet(opts, () =>
+      join(homedir(), '.cache', 'kovo', 'flash-gauntlet', `gauntlet-${randomUUID().slice(0, 8)}`),
+    )
+  } finally {
+    lock?.release()
+  }
   const md = formatGauntletMarkdown(report)
   if (report.runDir !== null) writeFileSync(join(report.runDir, 'report.md'), md, { mode: 0o600 })
   if (opts.json) {

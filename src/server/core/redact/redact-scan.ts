@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { findPemPrivateKeySpans } from '../../../secret-redaction.ts'
 import { REDACT_SCAN_BUDGETS } from '../budgets/run-safety-budgets-redact.ts'
+import { decodeRefs } from './redact-char-refs.ts'
 import { redactHost } from './redact-host.ts'
 import { compileSecretMatcher, type SecretMatcher } from './redact-matcher.ts'
 import {
@@ -210,6 +211,8 @@ function scanRegion(
   if (!text) return
   const safeFieldPath = safeMetadataPathOrGeneric(fieldPath, namedSecrets)
   for (const span of findPemPrivateKeySpans(text)) {
+    // A cut-off key is redacted but not fingerprinted: its digest depends on where the text was cut, not on the key.
+    if (!span.closed) continue
     const raw = text.slice(span.start, span.end)
     const fingerprint = sha256Prefix(raw)
     if (skipFingerprints?.has(fingerprint)) continue
@@ -222,14 +225,14 @@ function scanRegion(
   if (!scanCtx) return
   const matchedIndices = scanCtx.matcher.findMatchedSecretIndices(text)
   if (matchedIndices.size === 0) return
+  const views = [text, decodeRefs(text)?.text ?? '']
   for (const si of matchedIndices) {
     const fingerprint = scanCtx.fingerprints[si]!
     if (skipFingerprints?.has(fingerprint)) continue
-    let occurrences = 0
-    for (const form of scanCtx.variantsBySecret[si]!) {
-      occurrences += countOccurrences(text, form, acc.countCap())
-      if (occurrences >= acc.countCap()) break
-    }
+    // The decoded text holds each plain occurrence again, so the larger count is the number of occurrences.
+    const occurrences = Math.max(
+      ...views.map(view => countForms(view, scanCtx.variantsBySecret[si]!, acc.countCap())),
+    )
     if (occurrences === 0) continue
     acc.add('named_secret', fingerprint, safeFieldPath, occurrences)
   }
@@ -282,6 +285,15 @@ function looksHighEntropy(segment: string): boolean {
   const digits = segment.match(/\d/g)?.length ?? 0
   const letters = segment.match(/[A-Za-z]/g)?.length ?? 0
   return digits >= 6 && letters >= 6
+}
+
+function countForms(text: string, forms: readonly string[], cap: number): number {
+  let count = 0
+  for (const form of forms) {
+    count += countOccurrences(text, form, cap)
+    if (count >= cap) break
+  }
+  return count
 }
 
 function countOccurrences(haystack: string, needle: string, cap: number): number {

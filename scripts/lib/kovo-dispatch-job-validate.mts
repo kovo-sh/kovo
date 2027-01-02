@@ -4,29 +4,24 @@
  * job check can never again run at launch but not on `--append`:
  *
  *   1. agent-docs leases stay Neon-only (`AGENT_DOCS_NEON_ONLY`);
- *   2. a `--sync-kernel-review` / `"syncKernelReview": true` request carries a reason
- *      (`SYNC_KERNEL_REVIEW_REQUIRES_REASON`, exit 2) and every sync-lane job prints its `SYNC_KERNEL_REVIEW_OPT_IN`
- *      audit line;
- *   3. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
+ *   2. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
  *      inherits the live run's single pair instead.
- *   4. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
+ *   3. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
  *      (`REPEAT_PATCH_TRIPWIRE_TRIGGERED`, repeat-patch-tripwire.mts).
+ *   4. an `implement` job whose lease names a kernel file literally carries a kernel flag (`KERNEL_LEASE_NEEDS_FLAG`,
+ *      kovo-dispatch-kernel-launch.mts): its own, else the run-wide one (an appended job runs under the live run's).
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
  * else under `scripts/`.
  */
 import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
 import { isGeminiAgentDocsAuthor } from './dispatch-agy.mts'
+import { assertKernelLeaseFlags, type RunKernelFlags } from './kovo-dispatch-kernel-launch.mts'
 import {
   admitAppendSignoffOrigin,
   assertJamSignoffOrigin,
   type LiveSignoffOrigin,
 } from './kovo-dispatch-signoff.mts'
-import {
-  SYNC_KERNEL_REVIEW_REQUIRES_REASON,
-  syncKernelReviewOptInLines,
-  syncKernelReviewReasonProblem,
-} from './kovo-dispatch-sync-kernel-review.mts'
 import {
   assertRepeatPatchTripwire,
   type RepeatPatchExemptionFields,
@@ -45,23 +40,18 @@ export interface ValidatedJob extends RepeatPatchExemptionFields {
   readonly model: string
   readonly allowKernel?: boolean
   readonly kernelReview?: boolean
-  readonly syncKernelReview?: boolean
-  readonly syncKernelReviewReason?: string
   readonly originRoom?: string
   readonly milestoneId?: string
 }
 
 /**
- * Where the jobs enter: a launch carries the CLI-wide sync-review flag + reason; an append carries the live run's nodes
- * (their sign-off origin pairs) and only its jobs' own sync-review keys.
+ * Where the jobs enter: a launch, or an append carrying the live run's nodes (their sign-off origin pairs). Both name
+ * the kernel flags of the run the jobs execute under.
  */
-export type DispatchJobOrigin =
-  | {
-      readonly kind: 'launch'
-      readonly syncKernelReview: boolean | undefined
-      readonly syncKernelReviewReason: string | undefined
-    }
+export type DispatchJobOrigin = { readonly runFlags: RunKernelFlags } & (
+  | { readonly kind: 'launch' }
   | { readonly kind: 'append'; readonly live: readonly LiveSignoffOrigin[] }
+)
 
 /**
  * Run every per-job check on `nodes` (DAG nodes, or `{ job }` wrappers for a single job). Throws the first problem
@@ -74,6 +64,8 @@ export function validateDispatchJobs<J extends ValidatedJob>(
     readonly origin: DispatchJobOrigin
     /** The checkout whose HEAD history the repeat-patch tripwire reads. */
     readonly repoDir: string
+    /** `repoDir` is another repo than this one: no kernel lane. */
+    readonly externalRepo: boolean
     readonly env: Readonly<Record<string, string | undefined>>
     readonly readFile: (path: string) => string
     readonly UsageError: UsageErrorCtor
@@ -85,15 +77,8 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   const leased = nodes.flatMap(n => (n.job ? [{ job: n.job, ...lease(n) }] : []))
   assertAgentDocsDispatchLeases(leased, leaseGlobsOverlap, UsageError, isGeminiAgentDocsAuthor)
   const jobs = nodes.flatMap(n => (n.job ? [n.job] : []))
-  const sync =
-    origin.kind === 'launch'
-      ? { ...origin, jobs }
-      : { syncKernelReview: undefined, syncKernelReviewReason: undefined, jobs }
-  const problem = syncKernelReviewReasonProblem(sync) // ENCODE-ASYNC-R305-DEFAULT: the sync lane needs a reason
-  if (problem)
-    throw Object.assign(new UsageError(problem), { code: SYNC_KERNEL_REVIEW_REQUIRES_REASON })
-  for (const line of syncKernelReviewOptInLines(sync)) o.notice(line)
   assertRepeatPatchTripwire(leased, o)
+  assertKernelLeaseFlags(leased, { ...o, runFlags: origin.runFlags })
   switch (origin.kind) {
     case 'launch':
       assertJamSignoffOrigin(jobs, { readFile, UsageError }) // SIGNOFF_ORIGIN_MISSING, pre-spawn

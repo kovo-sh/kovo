@@ -17,6 +17,8 @@ import {
   webhookReadbackBound,
 } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citedSteps, withBaselinesAfterControl } from './helpers/webhook-delivery-readback.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const CASE_ID = 'r305-p0-338977a7a1-review-latest-bom-array-unread-baseline-fp'
 const ORIGIN = 'http://127.0.0.1:4412'
@@ -72,8 +74,8 @@ function stepOf(ex: CorpusExchange, body: string): ImpactStep {
 }
 
 function entriesOf(latestBaselineBody: string): ReceiptTranscriptEntry[] {
-  return corpus.exchanges.map((ex, idx) => {
-    const step = stepOf(ex, ex === unread ? latestBaselineBody : ex.body)
+  return withBaselinesAfterControl(corpus.exchanges).map((ex, idx) => {
+    const step = stepOf(ex, ex.id === unread.id ? latestBaselineBody : ex.body)
     return {
       exchangeId: ex.id,
       seq: idx + 1,
@@ -89,7 +91,13 @@ function entriesOf(latestBaselineBody: string): ReceiptTranscriptEntry[] {
 const bound = (entries: ReceiptTranscriptEntry[]): boolean => {
   const steps = entries.map(e => e.step)
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
 const verdict = (entries: ReceiptTranscriptEntry[]) =>
   verifyReceipt(
@@ -101,7 +109,7 @@ const verdict = (entries: ReceiptTranscriptEntry[]) =>
       oobEventIds: [],
       claimedDelta: corpus.proofReceipt.claimedDelta,
     },
-    { entries },
+    withHostMintedWebhookKeys(entries),
   )
 
 describe('P0 338977a7a1 review: the latest unread baseline vetoes even after a readable id-free one', () => {
@@ -118,7 +126,10 @@ describe('P0 338977a7a1 review: the latest unread baseline vetoes even after a r
     assert.equal(bound(entries), false)
     const v = verdict(entries)
     assert.equal(v.confirmed, false, v.reason)
-    assert.match(v.reason, /neither a processing acknowledgement nor an identifier-bound readback/)
+    assert.match(
+      v.reason,
+      /No identifier-bound readback shows that the accepted delivery took effect/,
+    )
   })
 
   it('clean twin: a readable id-free latest baseline still binds and confirms', () => {

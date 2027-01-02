@@ -15,36 +15,44 @@ import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/s
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   AttemptGroupForks,
+  confirmationSettlesLead,
   forkBranchFactor,
   forkWorkerPrefix,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 
 function rootHarness() {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const counters: string[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(4, 1),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }
@@ -53,7 +61,7 @@ function rootHarness() {
     board,
     host,
     rootId: 'coordinator',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -68,13 +76,18 @@ function rootHarness() {
 
 describe('byte-identical KV-prefix attempt_group fork', () => {
   const SYSTEM = 'run-constant worker system prompt'
-  const LEAD = { origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' }
+  const WHOLE = { kind: 'whole_operation' } as const
+  const LEAD = {
+    ...{ origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' },
+    input: WHOLE,
+  }
   const settles = (workerId: string) => ({
     workerId,
     oracle: 'bola',
     settles: confirmedOracleRefs('bola', []),
     operationKey: LEAD.route,
     origin: null,
+    mutation: WHOLE,
   })
 
   const PRELUDE = 'frozen app prelude'
@@ -87,7 +100,8 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   it('verifies every sibling request over one frozen head (same bytes, same kvPrefixHash); drift fails closed', () => {
     const counters: string[] = []
     const forks = new AttemptGroupForks(name => void counters.push(name))
-    for (const id of ['w1', 'w2', 'w3']) forks.join('g1', id, { lead: LEAD, cancel: () => {} })
+    for (const id of ['w1', 'w2', 'w3'])
+      forks.join('g1', id, { isSettledBy: c => confirmationSettlesLead(LEAD, c), cancel: () => {} })
     const a = forks.observeRequest('w1', req(SYSTEM, 'opening turn of w1'))!
     const b = forks.observeRequest('w2', req(SYSTEM, 'opening turn of w2, a different brief'))!
     const c = forks.observeRequest('w3', [
@@ -135,11 +149,11 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
     const controllers = new Map(['w1', 'w2', 'w3', 'x1'].map(id => [id, new AbortController()]))
     for (const id of ['w1', 'w2', 'w3'])
       forks.join('g1', id, {
-        lead: LEAD,
+        isSettledBy: c => confirmationSettlesLead(LEAD, c),
         cancel: reason => controllers.get(id)!.abort(new Error(reason)),
       })
     forks.join('other', 'x1', {
-      lead: LEAD,
+      isSettledBy: c => confirmationSettlesLead(LEAD, c),
       cancel: reason => controllers.get('x1')!.abort(new Error(reason)),
     })
     assert.deepEqual(forks.onConfirmed(settles('w2')), ['w1', 'w3'])
@@ -168,7 +182,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
       null,
       'a settled member leaves its group',
     )
-    forks.join('g1', 'w9', { lead: LEAD, cancel: () => {} })
+    forks.join('g1', 'w9', { isSettledBy: c => confirmationSettlesLead(LEAD, c), cancel: () => {} })
     assert.deepEqual(
       forks.onConfirmed(settles('w9')),
       [],
@@ -185,6 +199,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   it('the board names a worker attempt group and tallies confirmations by calibrated severity', async () => {
     const { board, call } = rootHarness()
     const out = await call('spawn_worker', {
+      duty: 'prover',
       area: 'src/items',
       brief: 'b',
       attempt: { group: 'g7', k: 3 },

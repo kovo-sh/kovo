@@ -4,7 +4,6 @@
  * - the ready envelope carries a fresh sign-in link when the browser did not open; over SSH it opens nothing and
  *   points at the first scan, keeping the port forward in data.forwardCommand;
  * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/key-prompt route and never a localhost link;
- * - `--app-url` is checked from this computer, registered as a project, and never silently ignored later.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,7 +15,6 @@ import { harness, pairing } from './helpers/cli-setup-harness.ts'
 
 const PKG_DIR = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
-const auth = await load('src/openrouter-auth.mjs')
 const recovery = await load('src/setup-recovery.mjs')
 const util = await load('src/util.mjs')
 const SSH = { SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }
@@ -101,42 +99,6 @@ function signInHome(t: TestContext) {
   return dir
 }
 
-test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the key-prompt line', async () => {
-  const ctx = util.createContext({
-    env: { ...SSH, OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
-    homedir: '/nonexistent',
-    platform: 'linux',
-    request: async () => ({ status: 401, headers: {}, text: '{}' }),
-  })
-  const result = await auth.prepareOpenRouter(ctx, {
-    openUrl: async () => assert.fail('no browser'),
-  })
-  assert.equal(result.kind, 'remote')
-  assert.match(result.reason, /rejected the key in OPENROUTER_API_KEY/)
-  assert.ok(result.reason.includes(auth.OPENROUTER_KEYS_URL))
-  assert.ok(
-    result.reason.includes(
-      'run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
-    ),
-  )
-  assert.equal(result.command, '~/.kovo/bin/kovo setup --key-prompt')
-  assert.ok(!result.reason.includes('sk-or-v1-rejected-key'))
-  const outcome = recovery.modelOutcome(result, null)
-  assert.deepEqual(outcome.data, { signInUrl: null, remote: true })
-  assert.ok(!outcome.fixes.some((f: { command: string }) => f.command.includes('--key-stdin')))
-})
-
-test('a rejected OPENROUTER_API_KEY on the desktop keeps the unset-and-retry route', async () => {
-  const ctx = util.createContext({
-    env: { OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
-    homedir: '/nonexistent',
-    request: async () => ({ status: 401, headers: {}, text: '{}' }),
-  })
-  const result = await auth.prepareOpenRouter(ctx, { openUrl: async () => {} })
-  assert.equal(result.kind, 'needs_human')
-  assert.match(result.action, /Unset OPENROUTER_API_KEY/)
-})
-
 test('over SSH a still-waiting localhost sign-in link is never offered unless --browser-signin', async t => {
   const home = signInHome(t)
   mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
@@ -178,7 +140,7 @@ test('--app-url that does not answer from this computer is not recorded', async 
   assert.match(result.data.message, /ECONNREFUSED/)
 })
 
-test('--app-url registers a project, and a different --app-url after setup is refused, not ignored', async t => {
+test('--app-url registers a project, and a different --app-url after setup changes the app', async t => {
   const h = harness(t)
   const registered: string[] = []
   Object.assign(h.setup, {
@@ -204,7 +166,10 @@ test('--app-url registers a project, and a different --app-url after setup is re
   const same = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:4000'])
   assert.equal(same.code, 0, JSON.stringify(same.data))
   const other = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:5000'])
-  assert.equal(other.envelope?.status, 'usage')
-  assert.match(other.data.message, /already tests http:\/\/127\.0\.0\.1:4000/)
-  assert.ok(other.envelope?.remediation.some(f => f.command === 'kovo setup --reset --json'))
+  assert.equal(other.code, 0, JSON.stringify(other.data))
+  assert.match(
+    other.data.message,
+    /now tests http:\/\/127\.0\.0\.1:5000 instead of http:\/\/127\.0\.0\.1:4000/,
+  )
+  assert.deepEqual(registered, ['http://127.0.0.1:4000', 'http://127.0.0.1:5000'])
 })

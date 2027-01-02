@@ -7,7 +7,7 @@
  * the cross-site origin server runs on loopback only).
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 
 import {
@@ -17,13 +17,16 @@ import {
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { BROWSER_TEARDOWN_STEP_DEADLINE_MS } from '../src/server/run-safety-budgets.ts'
 import {
   kovoCrossSiteApi,
   type KovoCrossSiteDeps,
 } from '../src/server/verify/coding-prove/prove-cross-site.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -113,14 +116,10 @@ describe('disposeBounded', () => {
   })
 })
 
-const GRANT = {
-  canRead: () => true,
-  audit: () => undefined,
-  tier: 3,
-} as unknown as Grant
+const GRANT = (t: TestContext) => realGrant(t, { origins: [TARGET] }).grant
 
 describe('cross-site origin sites (addendum b91d56d4b)', () => {
-  test('openCrossSiteLiveOrigin: a browser that launches after the abort is closed, never returned', async () => {
+  test('openCrossSiteLiveOrigin: a browser that launches after the abort is closed, never returned', async t => {
     const controller = new AbortController()
     let browserCloses = 0
     const browser = { close: async () => void browserCloses++ } as unknown as PlaywrightBrowser
@@ -129,12 +128,13 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
         {
           targetOrigin: TARGET,
           universe: CANONICAL_LOGIN,
+          cookieSource: { kind: 'persona_baseline' },
           upstreams: new Map(),
           custody: { kind: 'read_only' },
           signal: controller.signal,
         },
-        GRANT,
-        () => [],
+        GRANT(t),
+        new RequestBroker(),
         async () => {
           controller.abort(new Error('origin aborted'))
           for (let i = 0; i < 5; i++) await tick()
@@ -146,7 +146,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
     assert.equal(browserCloses, 1, 'the late browser is closed exactly once')
   })
 
-  test('ScopedBrowser.openCrossSiteOrigin: close() during the open aborts it and settles', async () => {
+  test('ScopedBrowser.openCrossSiteOrigin: close() during the open aborts it and settles', async t => {
     const scoped = new ScopedBrowser({} as RequestBroker, {
       launchBrowser: async () => {
         throw new Error('the pooled Chromium is never launched')
@@ -156,11 +156,12 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       {
         targetOrigin: TARGET,
         universe: CANONICAL_LOGIN,
+        cookieSource: { kind: 'persona_baseline' },
         upstreams: new Map(),
         custody: { kind: 'read_only' },
         signal: new AbortController().signal,
       },
-      GRANT,
+      GRANT(t),
     )
     await scoped.close()
     await assert.rejects(opening, /ScopedBrowser was closed/)
@@ -189,7 +190,11 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       targetOrigin: TARGET,
       allowedOrigins: [],
       hasPersona: () => false,
-      custody: { resolveUrl: (u: string) => u, resolveText: (t: string) => t },
+      custody: {
+        resolveUrl: (u: string) => u,
+        resolveText: (t: string) => t,
+        resolveMatcher: (t: string) => ({ hostMatcher: t }),
+      },
       mask: (t: string) => t,
       secrets: {},
       signal: new AbortController().signal,

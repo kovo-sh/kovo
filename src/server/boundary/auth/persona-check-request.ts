@@ -3,10 +3,11 @@
  * out Kovo sends the identical method, body and headers, so the two answers differ by the session alone.
  */
 import { createHash } from 'node:crypto'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { CapturedResponseBody } from '../transport/broker-response-custody.ts'
-import { namedValues, readRecord } from '../transport/persona-self-principal.ts'
+import { namedValues, namesRecord, readRecord } from '../transport/persona-self-principal.ts'
 import { normalizeVerifyPath } from './session-liveness.ts'
 
 /** What the caller named: a path to open, or a request to send; `undefined` when it named neither. */
@@ -19,6 +20,20 @@ export function namedCheckRequest(input: {
   return input.path === undefined
     ? undefined
     : { method: 'GET', path: normalizeVerifyPath(input.path) }
+}
+
+/** Where a redirect of `origin` leads on `origin` itself; null when it leaves it. */
+export function resolveSameOriginRedirectPath(
+  origin: CanonicalOrigin,
+  location: string,
+): string | null {
+  try {
+    const resolved = new URL(location, origin)
+    if (resolved.origin !== origin) return null
+    return `${resolved.pathname}${resolved.search}`
+  } catch {
+    return null
+  }
 }
 
 /** The broker's method, path, headers and body of a check on `app`; a `POST` carries what a page's own `fetch` would. */
@@ -65,7 +80,7 @@ export function accountKeysOf(
   const asked = request.method === 'GET' ? page : `POST ${page}\0${request.body}`
   return [
     ...(credential !== undefined && credential !== 'anon' ? [`credential:${credential}`] : []),
-    ...(record !== null && !named.has(record.id)
+    ...(record !== null && !namesRecord(named, record)
       ? [`user:${createHash('sha256').update(`${asked}\0${record.id}`).digest('hex')}`]
       : []),
   ]

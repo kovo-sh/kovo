@@ -13,8 +13,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_5d1c9e3a7b2f4d6e8a0c1b3d5f7e9a2c'
@@ -187,7 +187,7 @@ function exportRead(bytes: Buffer, proberTenant = 'tenant-b', upload = false): s
     : []
   const probe = ex('prb', 3, p, 'GET', EXPORT, 200, { bytes })
   const anon = ex('anon', 4, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -212,7 +212,7 @@ describe('word-delimited requester-tenant refusal in binary export leaves (TP ke
   it('a short prober tenant named only by namespaces / part names / sheet names no longer vetoes', () => {
     const bytes = xlsx(['id', 'title', ITEM, CANARY])
     for (const tenant of ['org', 'doc', 't1', 'ORG'])
-      assert.equal(exportRead(bytes, tenant), 'confirmed', tenant)
+      assert.equal(exportRead(bytes, tenant), 'effect_policy_open', tenant)
   })
 })
 
@@ -245,13 +245,13 @@ describe('clean twins still reject (0 FP)', () => {
   it('a truncated ZIP (EOCD missing) never credits and keeps the unobserved envelope code', () => {
     const whole = xlsx(['id', 'title', ITEM, CANARY])
     const cut = whole.subarray(0, whole.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])))
-    assert.equal(exportRead(cut), 'canary_only_in_error_envelope')
+    assert.equal(exportRead(cut), 'canary_absence_unobservable')
     const cutClean = xlsx(['id', 'title', 'own00b1e', 'mine'])
     const cutClean2 = cutClean.subarray(
       0,
       cutClean.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])),
     )
-    assert.equal(exportRead(cutClean2), 'canary_only_in_error_envelope')
+    assert.equal(exportRead(cutClean2), 'canary_absence_unobservable')
   })
   it('a prober-uploaded canary reflected back in its own export never credits', () => {
     assert.notEqual(exportRead(xlsx(['id', 'title', ITEM, CANARY]), 'tenant-b', true), 'confirmed')
@@ -263,11 +263,11 @@ describe('clean twins still reject (0 FP)', () => {
     }
     assert.equal(
       exportRead(xlsx(['id', 'title', ITEM, CANARY], [png])),
-      'canary_only_in_error_envelope',
+      'canary_absence_unobservable',
     )
     assert.equal(
       exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'], [png])),
-      'canary_only_in_error_envelope',
+      'canary_absence_unobservable',
     )
   })
 })

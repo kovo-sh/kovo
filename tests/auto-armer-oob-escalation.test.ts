@@ -24,7 +24,7 @@ import '../src/server/storage/oob-relay.ts'
 import {
   escalateOobArms,
   type OobArmMint,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/host-arms.ts'
 import { planOobEscalation } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -356,6 +356,7 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
     }
     factLog.recordBrokerExchange(exchangeId, brokerReq as never, brokerRes as never, {
       actorTenant: persona === 'anonymous' ? null : 't-a',
+      actorPrivilege: persona === 'anonymous' ? null : 'member',
       startedAt,
     })
     return {
@@ -369,8 +370,8 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
 const PAIRED = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
+  await kovo.control(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
 `
 
 async function prove(runId: string, targetMode: Mode) {

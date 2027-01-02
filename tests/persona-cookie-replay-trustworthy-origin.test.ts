@@ -17,6 +17,7 @@ import {
   frameForSessionOrigin,
   isTrustworthyCookieOrigin,
 } from '../src/server/boundary/custody/vault-bundle.ts'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { fetchProbe } from './helpers/cookie-login-probe.ts'
 
@@ -54,6 +55,11 @@ async function loopbackLogin(): Promise<{ origin: string; session: MintedPersona
   }
 }
 
+const seededNames = (session: MintedPersonaSession, origin: string): string[] =>
+  filterCookiesForOrigin((session.bundle?.cookies ?? []).map(custodyCookieOfRecord), origin).map(
+    c => c.name,
+  )
+
 test('loopback Secure login cookie is replayed by the HTTP frame, matching the browser seed', async () => {
   const { origin, session } = await loopbackLogin()
   assert.equal(isTrustworthyCookieOrigin(new URL(origin)), true)
@@ -64,7 +70,7 @@ test('loopback Secure login cookie is replayed by the HTTP frame, matching the b
     ['sid'],
   )
   assert.match(frame.headers.Cookie ?? '', new RegExp(`(^|; )sid=${SESSION}($|;)`))
-  const seeded = filterCookiesForOrigin(session.bundle?.cookies ?? [], origin).map(c => c.name)
+  const seeded = seededNames(session, origin)
   assert.deepEqual(
     frame.cookies.map(c => c.name),
     seeded,
@@ -93,7 +99,7 @@ test('off-loopback plain http drops the Secure cookie in both HTTP replay and br
       origin,
     )
     assert.ok(!/sid=/.test(frame?.headers.Cookie ?? ''), origin)
-    const seeded = filterCookiesForOrigin(session.bundle?.cookies ?? [], origin).map(c => c.name)
+    const seeded = seededNames(session, origin)
     assert.deepEqual(seeded, ['pref'], origin)
   }
 })

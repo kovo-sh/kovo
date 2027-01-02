@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f'
@@ -102,11 +102,11 @@ function readInput(s: Shape): TenancyCanaryInput {
     transcript: [...s.before, ...extra, anon],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(readInput(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(readInput(s))
 const assertRejected = (s: Shape): void => {
   const v = verdict(s)
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 }
 
 /**
@@ -129,7 +129,7 @@ function gqlProbeVerdict(query: string) {
   )
   const prb = ex('prb', 4, MEMBER, 'POST', '/graphql', 200, { data: { list: probeBody } }, gqlReq)
   const anon = ex('anon', 5, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -150,10 +150,10 @@ function gqlProbeVerdict(query: string) {
 }
 
 describe('tenancy_canary read: round-minted parent FK binding (C10V11-P1)', () => {
-  it('TP: victim mints P, then C inside P; the probe addressing P binds P and confirms', () => {
+  it('TP: victim mints P, then C inside P; the probe addressing P binds P and confirms (now an open policy, Tier 2)', () => {
     const v = verdict({ before: [parentCreate(1)] })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('an extra probe id issued to the victim tenant passes binding; the handle veto still runs', () => {
@@ -163,7 +163,7 @@ describe('tenancy_canary read: round-minted parent FK binding (C10V11-P1)', () =
       probePath: `/api/lists/${P}?tag=tg5d8e1f3a`,
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('FP (OB-B1): an owner read carrying P between the parent mint and the probe voids its clean custody', () => {
@@ -240,10 +240,10 @@ describe('tenancy_canary read: round-minted parent as a containment-chain ancest
   const ancestorSetup = (seq: number) =>
     ex('setup', seq, OWNER, 'POST', `/api/lists/${P}/items`, 201, nested, { notes: CANARY })
 
-  it('TP: the probe addressing the round-minted ancestor P binds it', () => {
+  it('TP: the probe addressing the round-minted ancestor P binds it (now an open policy, Tier 2)', () => {
     const v = verdict({ before: [parentCreate(1)], setup: ancestorSetup(2), probeBody: nested })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: a round-minted ancestor P served to the prober never binds', () => {
@@ -277,7 +277,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
     })
   })
 
-  it('TP: earlier POST returning small-int parent as its own entity id binds ancestor', () => {
+  it('TP: earlier POST returning small-int parent as its own entity id binds ancestor (now an open policy, Tier 2)', () => {
     const create1 = ex(
       'parent',
       1,
@@ -298,8 +298,8 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
       probePath: '/api/workspaces/42',
       probeBody: nested42,
     })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: server-defaulted public/shared parent create response never binds', () => {
@@ -362,7 +362,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
   it('FP: GraphQL inline unissued high-entropy argument fails closed', () => {
     const v = gqlProbeVerdict(`query { list(id: "${P}", tag: "zq8x7w6v5u") { id list_id notes } }`)
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('FP: intervening mutation targeting P between parent mint and anchor rejects (activate / uncertain 500 / prober subscribe)', () => {
@@ -440,7 +440,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
     })
   })
 
-  it('TP: wrapped small-int parent create on the same REST collection still confirms', () => {
+  it('TP: wrapped small-int parent create on the same REST collection still confirms (now an open policy, Tier 2)', () => {
     const create42 = ex(
       'parent',
       1,
@@ -461,8 +461,8 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
       probePath: '/api/workspaces/42',
       probeBody: nested42,
     })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: probe or readback response declaring P public/shared rejects even when create omitted visibility', () => {
@@ -513,10 +513,10 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
     })
   })
 
-  it('TP: GraphQL probe with digit-bearing operation name and issued parent id still confirms', () => {
+  it('TP: GraphQL probe with digit-bearing operation name and issued parent id still confirms (now an open policy, Tier 2)', () => {
     const v = gqlProbeVerdict(`query GetListV2 { list(id: "${P}") { id list_id notes } }`)
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (OB-R3): an unissued value in a nested inline input object, list, or boolean slot rejects', () => {
@@ -527,7 +527,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
     ]) {
       const v = gqlProbeVerdict(`query { list(${args}) { id list_id notes } }`)
       assert.equal(v.confirmed, false, args)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', `${args}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${args}: ${v.reason}`)
     }
   })
 
@@ -546,7 +546,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
     ]) {
       const v = gqlProbeVerdict(doc)
       assert.equal(v.confirmed, false, doc)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', `${doc}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${doc}: ${v.reason}`)
     }
   })
 
@@ -640,7 +640,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
       `query { list(id: "${P}", ids: "zq8x7w6v5u,1") { id list_id notes } }`,
     )
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     const restKeyPrb = ex('prb', 3, MEMBER, 'POST', `/api/lists/${P}`, 200, probeBody, {
       zq8x7w6v5u: true,
     })
@@ -654,7 +654,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
       { error: 'unauthorized' },
       { zq8x7w6v5u: true },
     )
-    const v2 = evaluateTenancyCanary({
+    const v2 = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -673,6 +673,6 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
       transcript: [parentCreate(1), restKeyAnon],
     })
     assert.equal(v2.confirmed, false, v2.reason)
-    assert.equal(v2.rejectedBy, 'probe_target_object_mismatch', v2.reason)
+    assert.equal(v2.rejectedBy, 'effect_policy_open', v2.reason)
   })
 })

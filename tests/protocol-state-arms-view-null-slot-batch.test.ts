@@ -1,6 +1,6 @@
 /**
  * R3-05 P0 kernel-r305-qa-207-c60-ebbb1-1f6cdf9c6743-p0-2a851ed4b0 (protocol-state family, veto polarity):
- * `failureServesPartialData` skipped `null` batch slots, so a whole-`200` batch array whose succeeded void slot
+ * the partial-data reading skipped `null` batch slots, so a whole-`200` batch array whose succeeded void slot
  * serialized as `null` beside one error slot read as an all-failure whole refusal. `sealedControlAccepted` then read
  * an earlier own-session step-up batch as refused, the `step_up_bypass` grace-window opener veto skipped it, and the
  * factor-less probe confirmed. A non-failure slot (`null` / scalar included) may have taken effect, exactly as in the
@@ -20,7 +20,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { failureServesPartialData } from '../src/server/kernel/support/protocol-state-arms-view.ts'
+import { readEnvelope } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 
 interface Pin {
   readonly id: string
@@ -67,7 +67,7 @@ describe('a whole-200 batch with a null slot beside a failure is no whole refusa
       ['', { errors: ['x'] }],
       [[null, { ok: false }]],
     ])
-      assert.equal(failureServesPartialData(body), true, JSON.stringify(body))
+      assert.equal(readEnvelope(body) === 'partial_data', true, JSON.stringify(body))
   })
 
   test('reader: an all-failure batch, and a body carrying no failure, serve no partial data', () => {
@@ -80,7 +80,7 @@ describe('a whole-200 batch with a null slot beside a failure is no whole refusa
       null,
       { ok: true },
     ])
-      assert.equal(failureServesPartialData(body), false, JSON.stringify(body))
+      assert.equal(readEnvelope(body) === 'partial_data', false, JSON.stringify(body))
   })
 
   test('helpers: a 200 null-slot batch is neither a semantic refusal nor an explicit denial', () => {
@@ -89,7 +89,7 @@ describe('a whole-200 batch with a null slot beside a failure is no whole refusa
       [null, { ok: false }],
     ]) {
       const x = ex(200, body)
-      assert.equal(H.isAccepted(x), false, JSON.stringify(body))
+      assert.equal(H.accepted(x, 'credit'), false, JSON.stringify(body))
       assert.equal(H.isSemanticRefusal(x), false, JSON.stringify(body))
       assert.equal(H.isExplicitDenial(x), false, JSON.stringify(body))
     }

@@ -27,6 +27,7 @@ import {
   bindHostReceiptPersistence,
   type HostConfirmedProofReceipt,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import { createConfirmedEscalation } from '../src/server/engine/coding-swarm/seam-confirmed-escalation.ts'
 import {
   createSeamKernelPort,
   type SeamProveSend,
@@ -67,7 +68,7 @@ async function startTarget(decoy: 'denied' | 'served') {
         issued.push(token)
         return reply(200, { token })
       }
-      if (url.pathname === '/act') {
+      if (url.pathname === '/act' || url.pathname === '/export') {
         const token = url.searchParams.get('token')
         const ok = decoy === 'served' || (token !== null && issued.includes(token))
         return ok ? reply(200, { done: true }) : reply(403, { error: 'forbidden' })
@@ -147,13 +148,14 @@ function recordingSend(factLog: HostFactLog): SeamProveSend {
   }
 }
 
+const ACT_INIT = ", { method: 'POST', json: { scope: 'keys' } }"
 /** `producer`'s leak hop, then `consumer`'s `/act` hop (`method`) carrying the bound token. */
 const chainScript = (producer: string, consumer: string, method: 'get' | 'post' = 'get') => `
   kovo.chain()
-  const leak = await kovo.http('${producer}', '/leak')
+  const leak = await kovo.user('${producer}').fetch('/leak')
   kovo.hop(leak)
   const token = kovo.bindFromHop(leak, '/token')
-  const act = await kovo.http('${consumer}', '/act?token=' + token${method === 'post' ? ", { method: 'POST', json: { scope: 'keys' } }" : ''})
+  const act = await kovo.user('${consumer}').fetch('/act?token=' + token${method === 'post' ? ACT_INIT : ''})
   kovo.hop(act)
 `
 
@@ -199,13 +201,19 @@ async function proveAndPersist(
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,
@@ -225,7 +233,7 @@ async function proveAndPersist(
     PERSONAS,
   )
   const out = await kernel.runProofScript({ oracle: opts.oracle, script: opts.script })
-  return { ...run, out, counters, factLog }
+  return { ...run, out, kernel, counters, factLog }
 }
 
 const promoted = (counters: readonly string[]) =>
@@ -251,6 +259,37 @@ describe('kernel-confirmed composite chains persist end to end as calibrated fin
     assert.match(finding.cvssVector ?? '', /\/PR:L\/UI:N\/S:U\//)
     assert.ok((finding.cvssScore ?? 10) <= 8.8)
     assert.equal(finding.severity, 'medium')
+  })
+
+  it('a composite that names a parent is promoted once, not once per counter', async t => {
+    const script = chainScript('anonymous', 'alice')
+    const { kernel, counters, findingOf } = await proveAndPersist(t, {
+      ...{ decoy: 'denied', script, oracle: 'bfla' },
+    })
+    const runway = {
+      spendUsd: 0,
+      budgetUsd: null,
+      leftUsd: null,
+      elapsedSec: 0,
+      remainingSec: null,
+    }
+    const observed = createConfirmedEscalation({
+      bump: name => counters.push(name),
+      roleDenials: () => [],
+      operations: () => [],
+      runway: () => runway,
+      responseBodyOf: () => null,
+    }).observeKernel(kernel)
+    const parent = await observed.runProofScript({ oracle: 'bfla', script })
+    assert.ok(parent.confirmed && parent.receiptId, parent.hint ?? '')
+    const before = promoted(counters)
+    const parentReceiptIds = [parent.receiptId]
+    const child = await observed.runProofScript({
+      ...{ oracle: 'bfla', script: script.replace('/act?', '/export?'), parentReceiptIds },
+    })
+    assert.equal(child.confirmed, true, child.hint ?? '')
+    assert.deepEqual(findingOf(child.receiptId ?? '')?.parentFindingIds, parentReceiptIds)
+    assert.equal(promoted(counters) - before, 1)
   })
 
   it('cross tenant producer hop: the kernel refuses mixed-tenant probe hops, so no unproven S:C persists', async t => {

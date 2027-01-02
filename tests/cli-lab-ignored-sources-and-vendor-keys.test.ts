@@ -1,7 +1,7 @@
 /**
  * `kovo lab boot` repo hygiene (hermetic, real `git` on temp repos, fake engine): a `.kovo/` mount or build source
  * holding a git-ignored file is refused (Kovo copies only what git would commit) unless a negation un-ignores it, and a
- * committable env file holding a live-vendor-shaped key becomes a `data.warnings` entry naming file:line and the
+ * committable env file holding a live-vendor-shaped key becomes one of the envelope's `warnings`, naming file:line and the
  * variable, never the value.
  */
 import assert from 'node:assert/strict'
@@ -82,6 +82,7 @@ function fakeEngine(m: unknown) {
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (['network', 'cp', 'exec', 'volume'].includes(args[0])) return ok()
+      if (cmd.startsWith('ps -aq --filter label=com.docker.compose.project=')) return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
@@ -97,7 +98,7 @@ function boot(f: { repo: string; home: string }, m: unknown) {
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: null,
       port: null,
@@ -189,7 +190,7 @@ test('labModelSources lists repo-relative bind, build, Dockerfile, additional-co
   ])
 })
 
-test('a committed live-vendor-shaped key becomes a data.warnings entry with file:line and the variable, never the value', async t => {
+test('a committed live-vendor-shaped key becomes a warning with file:line and the variable, never the value', async t => {
   const clerk = (host: string) => `pk_${'test'}_${Buffer.from(`${host}$`).toString('base64')}`
   const stripeLive = `sk_${'live'}_${'A1b2C3d4'.repeat(4)}`
   const githubToken = `ghp_${'Z9y8X7w6'.repeat(5)}`
@@ -205,7 +206,8 @@ test('a committed live-vendor-shaped key becomes a data.warnings entry with file
     '.env': `${env}\n`,
     'apps/api/.env.production': `GITHUB_TOKEN=${githubToken}\n`,
     'src/keys.txt': `${stripeLive}\n`,
-    '.kovo/.env': `STRIPE_SECRET_KEY=${stripeLive}\n`,
+    // The override is a test key: a live one there stops the boot (`lab-clerk-persona-live-secret-key.test.mjs`).
+    '.kovo/.env': `STRIPE_SECRET_KEY=${stripeLive.replace('live', 'test')}\n`,
   })
   const result = await boot(f, model(f.repo, f.project))
   assert.equal(result.kind, 'ready', JSON.stringify(result))
@@ -225,8 +227,8 @@ test('a committed live-vendor-shaped key becomes a data.warnings entry with file
   )
 
   const data = jobs.labData({ ...result, hostPorts: { kind: 'ports', ports: [] } })
-  assert.deepEqual(data.warnings, result.warnings)
-  const wire = JSON.stringify(data)
+  assert.ok(!('warnings' in data), 'the envelope has a place for them')
+  const wire = JSON.stringify([data, result.warnings])
   for (const value of [realClerk, stripeLive, githubToken])
     assert.ok(!wire.includes(value), 'no key value in the envelope')
 })

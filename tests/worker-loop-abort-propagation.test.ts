@@ -15,7 +15,7 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
-import { absorbRootProviderOutages } from '../src/server/engine/coding-swarm/root-provider-outage.ts'
+import { absorbProviderOutages } from '../src/server/engine/coding-swarm/root-provider-outage.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { codingSwarmCallScheduling } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -32,7 +32,11 @@ import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-er
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -66,7 +70,7 @@ function workerRuntime(executed: string[], onExec: (command: string) => void): M
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         executed.push(command)
@@ -79,6 +83,7 @@ function workerRuntime(executed: string[], onExec: (command: string) => void): M
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 0,
     },
   }
@@ -89,10 +94,10 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
   const root = mkdtempSync(join(tmpdir(), 'worker-abort-'))
   dirs.push(root)
   const r = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt: workerRuntime(executed, onExec),
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',
@@ -109,7 +114,7 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
 
 function scriptedLlm(complete: (req: SwarmLlmRequest, n: number) => Promise<SwarmLlmResponse>) {
   const seen: SwarmLlmRequest[] = []
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     calls: () => seen.length,
     spendUsd: () => 0,
@@ -117,7 +122,7 @@ function scriptedLlm(complete: (req: SwarmLlmRequest, n: number) => Promise<Swar
       seen.push(req)
       return complete(req, seen.length)
     },
-  }
+  })
   return { llm, seen }
 }
 
@@ -130,8 +135,7 @@ describe('minimal worker abort propagation', () => {
     const { r, executed } = await runWorker(llm, ac)
     assert.equal(r.stopReason, 'finished')
     assert.deepEqual(executed, ['ls a'])
-    // The child's first prose reply is warned once; its next one ends its session.
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 2)
     for (const req of seen) assert.equal(req.signal, ac.signal)
   })
 
@@ -171,7 +175,7 @@ describe('signal forwarding through the LLM ports', () => {
         contextWindow: 128_000,
         turnDriver: async req => {
           got.push(req)
-          return [] // a refused (aborted) turn
+          return err({ kind: 'stopped' })
         },
       },
       () => {},
@@ -191,10 +195,11 @@ describe('signal forwarding through the LLM ports', () => {
       throw drop
     })
     const counters: string[] = []
-    const wrapped = absorbRootProviderOutages(llm, {
+    const wrapped = absorbProviderOutages(llm, {
+      ...UNMETERED_OUTAGE,
+      owner: 'root',
       signal: new AbortController().signal, // the run itself is still live
       deadlineMs: () => Date.now() + 3_600_000,
-      withinBudget: () => true,
       runtime: liveHostRuntime,
       counter: name => void counters.push(name),
     })

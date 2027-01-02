@@ -5,8 +5,8 @@
   "description": "Independent R3-05 review pin for c60-01c1ec334f (a login / IdP bounce never credits a named-principal authorization denial control). A clone-by-link template feature: principal_a clones principal_b's template and reads the seed back off its own copy. principal_a's only direct read of the source object is answered by a temporary redirect to the sign-in page with a return-to query (a broken or expired session bounce, an untyped refusal), never an attested authorization denial or not-found of the source object; the anonymous direct read and the anonymous clone replay (sent after the victim anchor) are refused 401. Before the fix the legacy denied-or-not-found reading credited the bounce as the prober's direct-read denial control and derived_copy confirmed; the canonical attested-refusal reading reads it as served/unattested and rejects. The 401 / 403 / 404 twins of the same direct read keep confirming.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

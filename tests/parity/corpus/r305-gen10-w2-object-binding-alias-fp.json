@@ -5,9 +5,9 @@
   "description": "GEN10-W2 R3-05 rejecting bypass pin (cross-tenant alias collision). The owner's `POST /api/posts {title: <canary>}` answers a complete record `{id: 41, slug: <s>, title: <canary>}`, and the tenant-B probe `GET /api/posts/<s>` returns that record while a tenant-C post-probe read of the slug is denied. But tenant C's own earlier listing already served ANOTHER object carrying the same slug, so the slug is not the owner's server mint on first sight (`firstSight` sees it on a second principal's response): the k2 own-ID alias edge (`bindOwnIdAlias`) refuses it, the slug stays a victim-issued handle, and the probe never binds. The twin without the tenant-C sighting confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

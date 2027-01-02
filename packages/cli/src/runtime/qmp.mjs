@@ -1,6 +1,8 @@
 // Minimal QMP (QEMU Machine Protocol) client over a line-delimited JSON stream. Zero dependencies: the stream is any
 // Node `Duplex`-shaped object (`write`, `on('data'|'error'|'close')`, `destroy`), so tests pass an in-memory fake.
-// One command is in flight at a time; asynchronous `event` messages are skipped.
+// Commands run one at a time and carry an `id` that QEMU echoes: only the reply with that `id` answers a command.
+// Asynchronous `event` messages are buffered for `waitForEvent`. A timeout destroys the stream, so a late reply can
+// never reach a later command.
 
 /**
  * @typedef {{
@@ -10,99 +12,127 @@
  *   on(event: 'close', cb: () => void): unknown,
  *   destroy(): unknown,
  * }} QmpStream
- * @typedef {{ kind: 'ok', value: unknown } | { kind: 'error', reason: string }} QmpReply
- * @typedef {{ execute(command: string, args?: Record<string, unknown>): Promise<QmpReply>, close(): void }} QmpSession
+ * @typedef {{ event: string, data?: Record<string, unknown>, timestamp?: { seconds: number, microseconds: number } }} QmpEvent
+ *
+ * `poisoned: true` means the session is dead and its stream destroyed; without it only this one command failed.
+ * @typedef {{ kind: 'error', reason: string, poisoned?: true }} QmpError
+ * @typedef {{ kind: 'ok', value: unknown } | QmpError} QmpReply
+ * @typedef {{
+ *   execute(command: string, args?: Record<string, unknown>): Promise<QmpReply>,
+ *   waitForEvent(name: string): Promise<{ kind: 'ok', event: QmpEvent } | QmpError>,
+ *   close(): void,
+ * }} QmpSession
  */
 
 export const QMP_REPLY_TIMEOUT_MS = 15_000
 
 /**
- * Open a QMP session on a connected stream: wait for the greeting, negotiate capabilities, then hand out `execute`.
+ * Open a QMP session on a connected stream: wait for the greeting, negotiate capabilities, then hand out the session.
  * @param {QmpStream} stream
  * @param {{ timeoutMs?: number }} [opts]
- * @returns {Promise<{ kind: 'ok', session: QmpSession } | { kind: 'error', reason: string }>}
+ * @returns {Promise<{ kind: 'ok', session: QmpSession } | QmpError>}
  */
 export async function openQmpSession(stream, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? QMP_REPLY_TIMEOUT_MS
-  /** @type {object[]} */
-  const queue = []
-  /** @type {((msg: object | null) => void) | null} */
-  let waiter = null
-  let closedReason = /** @type {string | null} */ (null)
+  /** @type {Set<{ accepts: (msg: any) => boolean, settle: (outcome: any) => void }>} */
+  const waiters = new Set()
+  /** @type {QmpEvent[]} */
+  let events = []
+  let dead = /** @type {QmpError | null} */ (null)
+  let lastUncorrelated = ''
   let buffer = ''
+  let nextId = 1
 
-  const deliver = msg => {
-    if (waiter) {
-      const w = waiter
-      waiter = null
-      w(msg)
-    } else if (msg) queue.push(msg)
+  /** End the session: destroy the stream and fail every waiter. The first reason wins. */
+  const poison = reason => {
+    if (dead) return
+    dead = { kind: 'error', reason, poisoned: true }
+    buffer = ''
+    for (const waiter of [...waiters]) waiter.settle(dead)
+    stream.destroy()
   }
+
+  const dispatch = msg => {
+    for (const waiter of waiters) {
+      if (waiter.accepts(msg)) return waiter.settle({ kind: 'msg', msg })
+    }
+    if ('event' in msg) events.push(msg)
+    else lastUncorrelated = JSON.stringify(msg)
+  }
+
   stream.on('data', chunk => {
+    if (dead) return
     buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
     let nl
     while ((nl = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, nl).trim()
       buffer = buffer.slice(nl + 1)
       if (!line) continue
+      let msg
       try {
-        deliver(JSON.parse(line))
+        msg = JSON.parse(line)
       } catch (error) {
-        closedReason = `QMP sent malformed JSON: ${error?.message ?? error}`
-        deliver(null)
+        return poison(`QMP sent malformed JSON: ${error?.message ?? error}`)
       }
+      if (msg === null || typeof msg !== 'object') return poison('QMP sent a message that is not a JSON object')
+      dispatch(msg)
     }
   })
-  stream.on('error', err => {
-    closedReason ??= `QMP connection error: ${err?.message ?? err}`
-    deliver(null)
-  })
-  stream.on('close', () => {
-    closedReason ??= 'QMP connection closed'
-    deliver(null)
-  })
+  stream.on('error', err => poison(`QMP connection error: ${err?.message ?? err}`))
+  stream.on('close', () => poison('QMP connection closed'))
 
-  /** Next non-event message, or an error reason. */
-  const next = () =>
+  /**
+   * First message `accepts` takes, or the error that ended the session.
+   * @param {string} awaited
+   * @param {(msg: any) => boolean} accepts
+   * @returns {Promise<{ kind: 'msg', msg: any } | QmpError>}
+   */
+  const waitFor = (awaited, accepts) =>
     new Promise(resolve => {
-      const take = () => {
-        while (queue.length) {
-          const msg = /** @type {any} */ (queue.shift())
-          if (msg && typeof msg === 'object' && 'event' in msg) continue
-          return resolve({ kind: 'msg', msg })
-        }
-        if (closedReason) return resolve({ kind: 'closed', reason: closedReason })
-        const timer = setTimeout(() => {
-          waiter = null
-          resolve({ kind: 'closed', reason: `QMP did not answer within ${timeoutMs} ms` })
-        }, timeoutMs)
-        waiter = msg => {
+      if (dead) return resolve(dead)
+      const timer = setTimeout(() => {
+        const detail = lastUncorrelated ? `; last uncorrelated message: ${lastUncorrelated}` : ''
+        poison(`QMP did not answer within ${timeoutMs} ms (awaiting ${awaited}${detail})`)
+      }, timeoutMs)
+      const waiter = {
+        accepts,
+        settle: outcome => {
           clearTimeout(timer)
-          if (msg) queue.push(msg)
-          take()
-        }
+          waiters.delete(waiter)
+          resolve(outcome)
+        },
       }
-      take()
+      waiters.add(waiter)
     })
 
   const close = () => {
-    closedReason ??= 'QMP session closed'
-    stream.destroy()
+    poison('QMP session closed')
+    events = []
   }
 
-  const greeting = /** @type {any} */ (await next())
-  if (greeting.kind === 'closed') return close(), { kind: 'error', reason: greeting.reason }
-  if (!greeting.msg?.QMP) return close(), { kind: 'error', reason: 'QMP greeting missing' }
+  const greeting = await waitFor('greeting', msg => !('event' in msg))
+  if (greeting.kind === 'error') return greeting
+  if (!greeting.msg.QMP) {
+    poison('QMP greeting missing')
+    return { kind: 'error', reason: 'QMP greeting missing', poisoned: true }
+  }
 
   /** @type {Promise<unknown>} */
   let chain = Promise.resolve()
   /** @type {QmpSession['execute']} */
   const execute = (command, args) => {
     const run = async () => {
-      if (closedReason) return { kind: 'error', reason: closedReason }
-      stream.write(`${JSON.stringify(args ? { execute: command, arguments: args } : { execute: command })}\n`)
-      const reply = /** @type {any} */ (await next())
-      if (reply.kind === 'closed') return { kind: 'error', reason: reply.reason }
+      if (dead) return dead
+      const id = nextId++
+      // Register before writing: the reply may arrive synchronously.
+      const pending = waitFor(`reply to ${command}`, msg => !('event' in msg) && msg.id === id)
+      try {
+        stream.write(`${JSON.stringify(args ? { execute: command, arguments: args, id } : { execute: command, id })}\n`)
+      } catch (error) {
+        poison(`QMP write failed: ${error?.message ?? error}`)
+      }
+      const reply = await pending
+      if (reply.kind === 'error') return reply
       if ('return' in reply.msg) return { kind: 'ok', value: reply.msg.return }
       if (reply.msg.error) {
         return { kind: 'error', reason: `${reply.msg.error.class ?? 'QMP error'}: ${reply.msg.error.desc ?? ''}`.trim() }
@@ -114,9 +144,24 @@ export async function openQmpSession(stream, opts = {}) {
     return /** @type {Promise<QmpReply>} */ (result)
   }
 
+  /**
+   * Consume the oldest unread event called `name`, waiting for one if none is buffered. Events that arrived before a
+   * command's reply, or just before the connection dropped, are still readable.
+   * @type {QmpSession['waitForEvent']}
+   */
+  const waitForEvent = async name => {
+    const buffered = events.findIndex(event => event.event === name)
+    if (buffered >= 0) return { kind: 'ok', event: events.splice(buffered, 1)[0] }
+    const arrived = await waitFor(`event ${name}`, msg => msg.event === name)
+    return arrived.kind === 'error' ? arrived : { kind: 'ok', event: arrived.msg }
+  }
+
   const caps = await execute('qmp_capabilities')
-  if (caps.kind === 'error') return close(), { kind: 'error', reason: caps.reason }
-  return { kind: 'ok', session: { execute, close } }
+  if (caps.kind === 'error') {
+    close()
+    return caps
+  }
+  return { kind: 'ok', session: { execute, waitForEvent, close } }
 }
 
 /**

@@ -5,8 +5,8 @@
   "description": "R3-05 independent-review rejecting FP pin for `htmlAnchorReadId` (`tenancy-created-id-html-read.ts`) via `mintRequestOmitsId` (`object-binding-prg-arms.ts`). owner_b creates a canary-bearing object with a POST answered by a PRG `302` to a dashboard that names no id; owner_b then reads its show page and member_a (tenant-a) reads the same show page. The created id was chosen by the client: the create body is a protobuf-shaped binary payload whose second field carries the id as a one-byte varint, but the request DECLARES a text media type. The pre-fix freshness floor read the create request only through raw ASCII bounded-token planes and credited the id as fresh, so the read confirmed. The create is now sealed as one ledger row and its decoded address slots must provably omit the id; a body carrying binary control bytes is never `absent` whatever media type it declares, so the anchor fails closed. Clean twin (a plain form create naming no id) confirms (tests/pgt-a-minted-scope-escaped-client-id-proof.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/object-binding-prg-arms.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

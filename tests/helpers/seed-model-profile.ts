@@ -20,27 +20,35 @@ export const INERT_MODEL_ENDPOINT = 'http://127.0.0.1:9/v1'
 
 export async function seedEnabledModelProfile(
   target: string | Store,
-  overrides: { name?: string; endpoint?: string; enabled?: boolean } = {},
+  overrides: {
+    name?: string
+    endpoint?: string
+    enabled?: boolean
+    model?: string
+    maxTokens?: number
+    /** Dollars per million input, cached input and output tokens; `null`: saved without a price. */
+    prices?: readonly [number, number, number] | null
+  } = {},
 ): Promise<string> {
   const storage = typeof target === 'string' ? new Store(target) : target
   const previousAllowLocal = process.env.KOVO_ALLOW_LOCAL_MODEL
   process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
   try {
+    const { prices = [0, 0, 0] } = overrides
+    const [inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok] = prices ?? []
     const saved = await saveModelProfile({
       name: overrides.name ?? 'Test fixture model',
       endpoint: overrides.endpoint ?? INERT_MODEL_ENDPOINT,
-      model: 'kovo-test-fixture',
+      model: overrides.model ?? 'kovo-test-fixture',
       protocol: 'responses',
       key: `sk-fixture-${randomUUID().replace(/-/g, '')}`,
       priority: 100,
       enabled: overrides.enabled ?? true,
       contextWindow: 128_000,
-      maxTokens: 4096,
+      maxTokens: overrides.maxTokens ?? 4096,
       thinkingLevel: 'medium',
       roleAffinity: 'any',
-      inputCostPerMtok: 0,
-      cachedInputCostPerMtok: 0,
-      outputCostPerMtok: 0,
+      ...(prices === null ? {} : { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok }),
     }, storage, { skipConnectionCheck: true })
     return saved.id
   } finally {

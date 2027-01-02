@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/support/typed-outcome.ts",
       "src/server/kernel/support/canonical-path-redirect.ts",
-      "src/server/kernel/support/object-binding-containment.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

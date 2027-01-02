@@ -18,6 +18,7 @@ const LFH_HEADER_BYTES = 30
 const SIG_LFH = 0x04034b50
 const SIG_CD = 0x02014b50
 const SIG_EOCD = 0x06054b50
+const SIG_DESCRIPTOR = 0x08074b50
 const SIG_Z64_EOCD = 0x06064b50
 const SIG_Z64_LOC = 0x07064b50
 const U16_SATURATED = 0xffff
@@ -247,6 +248,86 @@ function parseEntries(buf: Buffer, dir: Directory): ZipDirectoryParse & { ok: tr
   for (let k = 1; k < spans.length; k++)
     if (spans[k]![0] < spans[k - 1]![1]) malformed('entry_spans_overlap')
   return { ok: true, zip64, entries: Object.freeze(entries) }
+}
+/** The little-endian `u32` run at `from` spells exactly `values`. */
+const u32sAt = (buf: Buffer, from: number, values: readonly number[]): boolean =>
+  values.every((v, k) => buf.readUInt32LE(from + 4 * k) === v)
+
+/**
+ * A standard extra field whose bytes are all fixed-structure numbers (an extractor reads no text from them): extended
+ * timestamp, Info-ZIP Unix ids and times, NTFS times. The Unicode Path is text already proven equal to the entry name.
+ */
+function isStructuralExtra(id: number, f: Buffer): boolean {
+  switch (id) {
+    case UNICODE_PATH_EXTRA:
+      return true
+    case 0x5455: // flags, then up to three 4-byte times (the CD copy keeps only the first)
+      return f.length >= 1 && f.length <= 13 && f.length % 4 === 1 && f[0]! <= 7
+    case 0x7875: {
+      // version 1, then a sized uid and a sized gid that tile the field
+      if (f.length < 3 || f.length > 15 || f[0] !== 1) return false
+      const gidAt = 2 + f[1]!
+      return gidAt < f.length && gidAt + 1 + f[gidAt]! === f.length
+    }
+    case 0x5855: // access and modification times, then an optional 16-bit uid and gid
+      return f.length === 8 || f.length === 12
+    case 0x000a: // reserved, then attribute 1 with three 8-byte times
+      return f.length === 32 && u32sAt(f, 0, [0, 0x00180001])
+    default:
+      return false
+  }
+}
+
+/**
+ * P71-1: every text the container of a ZIP itself carries (entry names, entry comments, the archive comment), or `null`
+ * when any byte outside the member data is not accounted for: a gap other than an exact data descriptor, an unknown
+ * extra field, a name or comment that is not UTF-8, local header sizes that disagree with the directory, or ZIP64.
+ */
+export function zipContainerTexts(bytes: Uint8Array): readonly string[] | null {
+  const parsed = parseZipDirectory(bytes)
+  if (!parsed.ok || parsed.zip64) return null
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const dir = locateDirectory(buf),
+    texts: string[] = [],
+    spans: { readonly start: number; readonly entry: ZipDirectoryEntry }[] = []
+  const addText = (raw: Buffer): boolean => {
+    const text = strictUtf8(raw)
+    if (text !== null) texts.push(text)
+    return text !== null
+  }
+  const structural = (extra: Buffer): boolean =>
+    [...extraFields(extra)].every(([id, f]) => isStructuralExtra(id, f))
+  let at = dir.cdOffset
+  for (const entry of parsed.entries) {
+    const nameEnd = at + CD_HEADER_BYTES + buf.readUInt16LE(at + 28),
+      extraEnd = nameEnd + buf.readUInt16LE(at + 30),
+      end = extraEnd + buf.readUInt16LE(at + 32),
+      start = buf.readUInt32LE(at + 42)
+    const { crc, csize, usize, dataStart } = entry
+    if (!addText(buf.subarray(at + CD_HEADER_BYTES, nameEnd))) return null
+    if (!addText(buf.subarray(extraEnd, end))) return null
+    const localExtra = buf.subarray(dataStart - buf.readUInt16LE(start + 28), dataStart)
+    if (!structural(buf.subarray(nameEnd, extraEnd)) || !structural(localExtra)) return null
+    // A streamed entry may leave its local CRC and sizes zero: its data descriptor or the directory holds them.
+    const streamedZeros = (entry.flags & 0x08) !== 0 && u32sAt(buf, start + 14, [0, 0, 0])
+    if (!streamedZeros && !u32sAt(buf, start + 14, [crc, csize, usize])) return null
+    spans.push({ start, entry })
+    at = end
+  }
+  if (!addText(buf.subarray(dir.cdEnd + 22))) return null
+  // The local entries tile `[0, cdOffset)`: no byte belongs to no entry.
+  spans.sort((x, y) => x.start - y.start)
+  if (spans[0]?.start !== 0) return null
+  for (const [k, { entry }] of spans.entries()) {
+    const { crc, csize, usize, dataEnd } = entry
+    const gap = (spans[k + 1]?.start ?? dir.cdOffset) - dataEnd
+    if (gap === 0) continue
+    const sizes = [crc, csize, usize]
+    const descriptor = gap === 12 ? sizes : gap === 16 ? [SIG_DESCRIPTOR, ...sizes] : null
+    if (!(entry.flags & 0x08) || descriptor === null || !u32sAt(buf, dataEnd, descriptor))
+      return null
+  }
+  return Object.freeze(texts)
 }
 /** Parse a whole ZIP archive's directory; any structural doubt rejects the archive. */
 export function parseZipDirectory(bytes: Uint8Array): ZipDirectoryParse {

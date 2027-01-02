@@ -62,6 +62,7 @@ function harness(round: 0 | 1) {
         truncatedFrames: 0,
         truncatedBytes: 0,
         captureTruncated: false,
+        closeFrameReceived: false,
         closeCode: null,
         closeReason: null,
         error: null,
@@ -86,6 +87,7 @@ function harness(round: 0 | 1) {
       release: leaseToken => broker.releaseQuiesceLease(RUN, leaseToken),
       snapshot: leaseToken => broker.snapshotQuiesceLease(RUN, leaseToken),
       holdDeadline: leaseToken => broker.quiesceHoldDeadline(RUN, leaseToken),
+      renewHold: leaseToken => broker.renewQuiesceHold(RUN, leaseToken),
       assignmentOf: () => ROUND_WORKER,
     },
     sendWebsocket: {

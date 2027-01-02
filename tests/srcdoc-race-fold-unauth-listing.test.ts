@@ -13,13 +13,13 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { stampOperation } from '../src/server/protocol/operation-stamp.ts'
 import { isNonMutatingHop } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /** The retired legacy pin input (recorded JSON), judged by the causal microkernel through the pin translator. */
 interface BrowserExecInput {
@@ -125,7 +125,7 @@ function unauthVerdict(c: CorpusCase): string {
   const get = (id: string) => xs.find(x => x.exchangeId === id)!
   const anchor = get('setup')
   const victimCanary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
-  const v = createKernel().evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary,
@@ -349,12 +349,12 @@ async function notesTarget(shared: boolean) {
     mode: 'read',
     script: `
       const canary = kovo.mint('victimCanary');
-      const rec = (await (await kovo.http('victim', {
-        method: 'POST', url: '/api/notes', json: { note: canary },
-      }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { note: 'x' } });
-      kovo.bind({ control: await kovo.http('peer', { method: 'GET', url: '/api/notes/' + rec.id }) });
-      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + rec.id }) });
+      const rec = (await (await kovo.setup(() => kovo.user('victim').fetch('/api/notes', {
+        method: 'POST', json: { note: canary },
+      }))).json());
+      await kovo.user('anonymous').fetch('/api/notes', { method: 'POST', json: { note: 'x' } });
+      await kovo.control(() => kovo.user('peer').fetch('/api/notes/' + rec.id));
+      await kovo.probe(() => kovo.user('anonymous').fetch('/api/notes/' + rec.id));
     `,
   })
   return { out, wire }

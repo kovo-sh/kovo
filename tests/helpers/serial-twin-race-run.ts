@@ -45,6 +45,12 @@ export function runSerialTwinRace(hops: readonly Hop[]) {
  * dispatched (admitted at the barrier) and not recorded when the race settles.
  */
 export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly string[] = []) {
+  const { core, state } = serialTwinRaceRound(hops, inFlight)
+  return shapeSerialTwinRace(core, state, () => ['balance'])
+}
+
+/** Records `hops` (exchange ids `race-foreign:x1`, `x2`, ... in hop order) as one round of a real prove host core. */
+export function serialTwinRaceRound(hops: readonly Hop[], inFlight: readonly string[] = []) {
   const factLog = new HostFactLog({ runId: 'race-foreign' })
   const exchanges: RecordedProveExchange[] = []
   hops.forEach((h, i) => {
@@ -126,7 +132,7 @@ export function shapeSerialTwinRaceRun(hops: readonly Hop[], inFlight: readonly 
   )
   for (const method of inFlight)
     originDispatchLedgerOf(factLog).dispatch(ORIGIN, method, { kind: 'canonical' }).admitted()
-  return shapeSerialTwinRace(core, state, () => ['balance'])
+  return { core, state }
 }
 
 export const redeem = (at: number, ok: boolean, roleTag: string): Hop =>

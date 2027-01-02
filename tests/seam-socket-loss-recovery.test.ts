@@ -23,8 +23,12 @@ import {
   resendScopeOf,
   sendThroughOriginRecovery,
   type ResendScope,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
-import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
+import {
+  ProveHttpTransportError,
+  settlementTransportRejection,
+  transportReasonCodeOf,
+} from '../src/server/verify/coding-prove/prove-transport-error.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const policy = { graceMs: 1_000, pollMs: 5, now: Date.now }
@@ -83,6 +87,23 @@ describe('socket-loss classification', () => {
     assert.equal(reachedNoProveRound(verdict('ECONNRESET', 'script_error')), false)
     assert.equal(reachedNoProveRound(verdict('transport_error', 'http_error')), false)
     assert.equal(reachedNoProveRound(verdict('ETIMEDOUT', 'http_error')), false)
+  })
+
+  it('a host settlement send lost the same way reached no prove round either', () => {
+    const settled = (code: string) =>
+      settlementTransportRejection(new ProveHttpTransportError('x', code), '/a', undefined)
+    const sends = [
+      ...['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'],
+      ...['BROKER_CIRCUIT_OPEN', 'HOST_QUARANTINED', 'ERR_SQLITE_ERROR'],
+    ]
+    for (const code of sends.flatMap(c => [c, `ws_${c}`])) {
+      const rejection = settled(code)
+      assert.equal(rejection.reasonCode, 'settlement_transport_error')
+      assert.equal('sendCode' in rejection && rejection.sendCode, code)
+      assert.equal(reachedNoProveRound(rejection), true, code)
+    }
+    for (const code of ['transport_error', 'ETIMEDOUT', 'BROKER_THROTTLED', 'off_scope_origin'])
+      assert.equal(reachedNoProveRound(settled(code)), false, code)
   })
 
   it('the resend scope follows the request shape', () => {

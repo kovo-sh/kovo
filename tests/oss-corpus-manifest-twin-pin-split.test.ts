@@ -103,3 +103,47 @@ test('a graduated_eval repo pinned straight from train is sealed too, with its t
     assert.equal(run(path, '--check-audit', 'acme/app-a-fixed').status, 1)
   })
 })
+
+const twinGroup = {
+  ...trainPair,
+  'acme/app-a-fixed-2': { ...trainPair['acme/app-a-fixed'] },
+}
+
+/** Re-assigning an existing repo is a no-op that reports the `isHeldOutRepo` verdict. */
+function heldOutVerdict(path: string, slug: string): boolean {
+  const assign = run(path, '--assign', slug)
+  assert.equal(assign.status, 0, assign.stderr)
+  return JSON.parse(assign.stdout).heldOut
+}
+
+for (const [label, seal] of [
+  ['held_out_sealed', { cohort: 'held_out_sealed' }],
+  ['graduated_eval', { cohort: 'graduated_eval' }],
+  ['wasHeldOut provenance', { wasHeldOut: true }],
+] as const)
+  test(`one sealed clean twin (${label}) holds out its member and its unsealed sibling twin`, () => {
+    const sealedTwin = { ...twinGroup['acme/app-a-fixed-2'], ...seal }
+    const unrelated = { cohort: 'train', assignedAt: '2026-01-01T00:00:00.000Z' }
+    withManifest(
+      { ...twinGroup, 'acme/app-a-fixed-2': sealedTwin, 'acme/app-b': unrelated },
+      path => {
+        for (const slug of Object.keys(twinGroup)) {
+          assert.equal(heldOutVerdict(path, slug), true, slug)
+          const audit = run(path, '--check-audit', slug)
+          assert.equal(audit.status, 1, `${slug}: ${audit.stdout}`)
+          assert.match(audit.stderr, /cohort firewall: offline audit refused/)
+        }
+        assert.equal(heldOutVerdict(path, 'acme/app-b'), false)
+      },
+    )
+  })
+
+test('clean twins stay auditable when their member and every sibling twin are unsealed', () => {
+  withManifest(twinGroup, path => {
+    for (const slug of Object.keys(twinGroup)) {
+      assert.equal(heldOutVerdict(path, slug), false, slug)
+      const audit = run(path, '--check-audit', slug)
+      assert.equal(audit.status, 0, audit.stderr)
+    }
+  })
+})

@@ -7,8 +7,8 @@
     "files": [
       "src/server/kernel/causal/adapters/authz-wire-helpers.ts",
       "src/server/kernel/causal/adapters/grant-window-hops.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

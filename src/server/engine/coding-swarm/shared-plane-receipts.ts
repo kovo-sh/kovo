@@ -20,6 +20,7 @@
  */
 import { appendFileSync, chmodSync, statSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
+import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { Finding } from '../../../domain.ts'
 import { RunKeyedFeed } from '../../boundary/transport/run-keyed-feed.ts'
@@ -74,6 +75,8 @@ export interface HostConfirmedProof {
   readonly receiptId: string
   readonly artifact: PersistedProveArtifact
   readonly calibration: HostReceiptCalibration
+  /** What its confirming rounds mutated, as the persisted finding is keyed. */
+  readonly mutation: MutationIdentity
 }
 
 /** Seam -> engine: every host-persisted agentic confirmation of a run (the capsule plane subscribes by run id). */
@@ -87,9 +90,11 @@ export function publishHostConfirmedProof(
   runId: string,
   ref: HostReceiptRef,
   artifact: PersistedProveArtifact | null,
+  mutation: MutationIdentity,
 ): void {
   if (artifact === null || !('calibration' in ref)) return
-  const proof = { receiptId: ref.findingId, artifact, calibration: ref.calibration }
+  const { findingId: receiptId, calibration } = ref
+  const proof = { receiptId, artifact, calibration, mutation }
   hostConfirmedProofFeed.publish(normalizeRunKey(runId), proof)
 }
 
@@ -150,7 +155,7 @@ export interface SwarmRejectedProve {
   readonly targetPath: string | null
   /**
    * Whom the reject settles the operation for (`proveDispositionOf`): `actor` = one persona's refusal (a `403`), so a
-   * peer reading it still owes the operation under every other persona.
+   * peer reading it still owes the operation under every other persona; `claim` = one actor, owner and oracle.
    */
   readonly scope: ProveDispositionScope
 }
@@ -167,6 +172,7 @@ export function rejectedProveOf(
   switch (kind) {
     case 'confirmed':
       return null
+    case 'policy_sealed':
     case 'not_applicable':
     case 'no_round':
     case 'host_unarmed':
@@ -202,6 +208,8 @@ export type ConfirmedCapsule =
       readonly path: string
       /** `[high 8.1 · sqli_error]`-style calibration label. */
       readonly label: string
+      /** The calibrated severity `label` spells (`null`: uncalibrated). */
+      readonly severity: Finding['severity'] | null
     }
   | { readonly kind: 'withheld'; readonly reason: CapsuleWithheldReason }
 
@@ -242,6 +250,20 @@ export function provedOracleRefsOf(input: SwarmConfirmationInput): readonly Orac
       return confirmedOracleRefs(input.oracle, [])
     case 'agentic':
       return input.settles
+    default:
+      return assertNever(input, 'SwarmConfirmationInput')
+  }
+}
+
+/** What the host attests a confirmation mutated; the floor and an unpublished proof attest nothing. */
+export function provedMutationOf(input: SwarmConfirmationInput): MutationIdentity {
+  switch (input.kind) {
+    case 'floor':
+      return { kind: 'unrecorded' }
+    case 'agentic':
+      return input.proof.kind === 'host_published'
+        ? input.proof.proof.mutation
+        : { kind: 'unrecorded' }
     default:
       return assertNever(input, 'SwarmConfirmationInput')
   }
@@ -416,7 +438,8 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     }
     const { capsule, label } = prepared
     if (!this.submit(capsule)) return { kind: 'withheld', reason: 'write_failed' }
-    return { kind: 'written', path: `${KOVO_SHARED_DIR}/${capsule.file}`, label }
+    const severity = confirmationSeverityOf(row.input)
+    return { kind: 'written', path: `${KOVO_SHARED_DIR}/${capsule.file}`, label, severity }
   }
 
   /**
@@ -494,6 +517,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       severity: calibration.severity,
       cvssScore: calibration.cvssScore,
       primitive: calibration.primitive,
+      mutation: provedMutationOf(input),
     }
     // A sibling reading this capsule sees which confirmed primitives are still footholds below Critical.
     const footholds = unescalatedFootholds(this.confirmed)

@@ -6,8 +6,7 @@
   "description": "P38 two-create witness R3-05 FP pin (shared canary leak). Two owner creates on `POST /console/entries/new` redirect to distinct fresh ids `7041` and `7042` with identical nav chrome (`/console/entries/new` at the id slot), but after the second create every page renders a shared \"recent entries\" aside carrying BOTH host-minted canaries. The read of `7041` shows the witness canary and the read of `7042` the victim canary, so page content is no function of the id (no mutual isolation) and the id never binds: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

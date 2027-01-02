@@ -5,9 +5,10 @@
   "description": "R3-05 review of post-merge P0 178fad32d8 (rejecting clean-twin pin). Run-wide (`priorRunGrants`): the tenant-b owner creates a share-path member seat with a flat plain account-name body (`POST /api/v1/members {\"user\":\"bob\"} -> 201 {\"id\":7}`); nothing else on wire references the minted id or the name, and under bearer auth the reader login never appears on wire. The tenant-a member then reads the tenant-b document by id (200, victim canary) while an anonymous read is 401. The seat may be the reader, so the read must reject with `intervening_share_or_grant`; the deleted `inertEmptyRoleCreate` exemption cleared it as an unreferenced role shell.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/support/tenancy-inert-role-shell.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

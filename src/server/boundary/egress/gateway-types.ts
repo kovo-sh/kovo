@@ -27,10 +27,17 @@ export type EgressDenyCode =
   | 'userinfo_blocked'
   | 'host_denied'
   | 'scope_denied'
+  /** The host has no address. */
   | 'dns_empty'
+  /** The lookup itself failed, so nobody knows whether the host has an address. */
+  | 'dns_failed'
   | 'metadata_blocked'
   | 'private_ip_blocked'
+  /** A local lab's scan target (`EgressPolicy.labTargetOrigin`) leads to a public address. */
+  | 'public_ip_blocked'
   | 'loopback_blocked'
+  /** A lab's name leads out of the lab, to this computer or anywhere else: its service is stopped. */
+  | 'lab_not_running'
   | 'redirect_blocked'
   | 'redirect_limit'
   | 'response_too_large'

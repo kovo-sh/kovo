@@ -39,6 +39,7 @@ import {
   type RecordedProveExchange,
   type RejectedRoundResult,
 } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundProbeSource } from './prove-round-probe.ts'
 import { citedIdsOf } from './prove-rejection-facts.ts'
 import { isDigitCode, markupTextOf, someCode } from './prove-rejection-trace.ts'
@@ -224,8 +225,6 @@ const V8_CONTROL_TAGS: ReadonlySet<string> = new Set(
 const isControlTag = (roleTag: string): boolean =>
   roleTag === 'control' || V8_CONTROL_TAGS.has(roleTag)
 
-const isHttp2xx = (status: number): boolean => status >= 200 && status < 300
-
 /** `#step METHOD masked-path -> status` (path only: never the query, body or headers). */
 const armOf = (ex: RecordedProveExchange, step: number): string =>
   `#${step} ${ex.method} ${maskedPathOf(ex.path)} -> ${ex.status}`
@@ -304,7 +303,7 @@ function controlArmLines(round: RoundProbeSource<RecordedProveExchange>): string
   return lines.length > 0
     ? lines
     : [
-        "control arm: none recorded in a denied-control slot (the kovo.diff control arm or the family's control slot)",
+        "control arm: none recorded in a denied-control slot (the kovo.control arm or the family's control slot)",
       ]
 }
 

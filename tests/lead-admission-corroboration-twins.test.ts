@@ -5,24 +5,19 @@
  *   redirects     a sealed readback delta alone proves a redirected write, an acknowledgement alone does not;
  *   reachability  a sink claim answered `502` is argued from source, an unreached handler or an access claim never is;
  *   literals      a query inside a call is shown to the claim check, a docstring never is;
- *   siblings      a route serving an object its actor may not read is a Tier 3 lead, through a real close and store.
+ *   old stores    the source-evidence table widens without losing a row.
  * The two reviews of an untyped claim are pinned in `tsfn-review-question-adt.test.ts` and the board intake tests.
  */
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
-import { ownWitnessRefOf } from '../src/lead.ts'
 import { SOURCE_EVIDENCED_FINDINGS_DDL } from '../src/server/storage/schema-source-evidence.ts'
 import { widenSourceEvidenceIntake } from '../src/server/storage/store-facade-migrations-source-evidence.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import type {
-  AttorneyInvocation,
-  AttorneyPort,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { wireReachabilityOf } from '../src/server/verify/policy-corroboration/probe-reachability.ts'
@@ -30,18 +25,16 @@ import {
   MASKED_SOURCE_MARK,
   STRING_LITERAL_MARK,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { spanClaimUserMessageOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { policyDisclaimerPromptOf } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
-import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://app-a.test'
 const ITEM = '/api/items/7'
@@ -90,11 +83,12 @@ const reviewOf = (snapshot: KernelInputSnapshotV1) => {
     {
       leads: [storedLeadOf('run', lead)],
       witnessesOf: stored => leadWitnessesOf([leadWitness(stored, snapshot)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
+      source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
@@ -229,12 +223,21 @@ describe('a redirected write with no anonymous control', () => {
     assert.equal(select(round(LANDED, LIST)).leads.length, 1)
     // An anonymous bounce elsewhere changes nothing.
     assert.equal(select(round(LANDED, LIST, anonRedirected('/welcome'))).leads.length, 1)
+    // Nor does one to the same place: the readback already proves that the write landed.
+    assert.equal(select(round(LANDED, LIST, anonRedirected(LIST))).leads.length, 1)
   })
 
   for (const [name, snapshot] of [
     ['the readback did not change', round('draft', LIST)],
     ['a login redirect', round(LANDED, '/login')],
-    ['the anonymous caller is sent to the same place', round(LANDED, LIST, anonRedirected(LIST))],
+    [
+      'nothing landed and the anonymous caller is sent to the same place',
+      round('draft', LIST, anonRedirected(LIST)),
+    ],
+    [
+      'nothing landed and only the query of the two redirects differs',
+      round('draft', `${LIST}?saved=1`, anonRedirected(`${LIST}?denied=1`)),
+    ],
   ] as const)
     test(`CLEAN: ${name}`, () => {
       const { leads, drops } = select(snapshot)
@@ -247,13 +250,12 @@ describe('reachability of a sink claim', () => {
   const imported = (status: number, over: Partial<KisFact> = {}): KisFact =>
     write({ method: 'POST', path: '/api/imports', status, responseBody: '{}', ...over })
 
-  test('TP: a handler that reached its sink and failed is argued from source (Tier 3)', () => {
+  test('TP: a handler that reached its sink and failed opens a lead, which no review is asked about', () => {
     const MOVED = { responseHeaders: { location: '/imports/done' } }
     for (const probe of [imported(502), imported(500), imported(302, MOVED)]) {
       const decided = reviewOf(capsule('oob_custody', HIT, [probe]))
-      assert.ok(decided.kind === 'source_review', `${probe.status}: ${decided.kind}`)
-      assert.equal(decided.case.origin.kind, 'kernel_reject')
-      assert.equal(decided.case.premise.scope, 'not_access_control')
+      assert.ok(decided.kind === 'excluded', `${probe.status}: ${decided.kind}`)
+      assert.equal(decided.reason, 'unwitnessed_source_only')
     }
   })
 
@@ -291,8 +293,18 @@ describe('reachability of a sink claim', () => {
   })
 
   test('CLEAN: a served attempt that refutes the claim still vetoes a failed one', () => {
-    const refuted = attempts(attempt(502), attempt(200, {}, 'oob_no_connection_hit'))
+    const file = (status: number, code: string) =>
+      capsule('file_boundary', code, [imported(status)])
+    const open = file(502, 'missing_role_restriction_premise')
+    assert.deepEqual(attempts(open).witnesses, [['kis-0']])
+    const refuted = attempts(open, file(200, 'sentinel_absent_from_variant'))
     assert.deepEqual(refuted.witnesses, [])
+    assert.equal(refuted.wireVetoes.length, 1)
+  })
+
+  test('TP: a served attempt with no callback drops alone, and the attempt beside it keeps its lead', () => {
+    const silent = attempts(attempt(502), attempt(200, {}, 'oob_no_connection_hit'))
+    assert.deepEqual([silent.witnesses, silent.wireVetoes], [[['kis-0']], []])
   })
 
   test('CLEAN: an unreached handler carries no lead', () => {
@@ -376,166 +388,16 @@ describe('triple-quoted strings', () => {
 
   test('the claim check is told how to read a tagged line, and only then', () => {
     const message = (text: string) =>
-      spanClaimUserMessageOf({
-        ...{ review: { kind: 'source_claim', operation: 'GET /x' }, scope: 'not_access_control' },
-        ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'not_applicable' },
-        ...{ executedBranchData: 'not_applicable', executedBranchPolicy: 'not_applicable' },
-        ...{ restrictionBasis: 'not_applicable', requirementBasis: 'executable_production_code' },
-        citedSpans: [{ path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text }],
-      })
+      policyDisclaimerPromptOf(
+        disclaimerInputOf({
+          citedSpans: [{ path: 'app/db.py', startLine: 1, endLine: 1, text }],
+        }),
+        'standard',
+      ).user
     const tagged = shown('run("""SELECT %s""", (q,))').join('\n')
     assert.match(message(tagged), /holds text of a string the code uses/)
     assert.ok(message(tagged).includes('run("""SELECT %s""", (q,))'), 'the bound parameter is seen')
     assert.doesNotMatch(message('run(q)'), /holds text of a string/)
-  })
-})
-
-const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
-  ...{ handle, roleLabel: privilege, privilege, tenantRef: 'tenant-a' },
-  ...{ authKind: 'bearer', secret: `synthetic-credential-of-${handle}` },
-})
-const PERSONAS = [persona('member_a', 'member'), persona('admin', 'admin')]
-const hit = (who: string | null, status: number, path: string, method = 'GET'): RecordedHit => ({
-  ...{ who, status, path, method },
-  response: status < 300 ? '{"id":7,"title":"Quarterly plan"}' : '{"error":"forbidden"}',
-})
-const EXPORT = `${ITEM}/export`
-const EXPORT_KEY = 'GET /api/items/:id/export'
-/** The member may not read the item, the admin may, and the export route serves it to the member. */
-const VULNERABLE = [
-  hit('admin', 200, ITEM),
-  hit('member_a', 403, ITEM),
-  hit('member_a', 200, EXPORT),
-]
-
-const cite = (line: number, role: string) => ({
-  ...{ path: 'src/keys.js', startLine: line, endLine: line, role },
-})
-const CONVICTION: AttorneyInvocation = {
-  kind: 'submitted',
-  args: {
-    violationCase: 'The handler serves any caller, and its sibling restricts the same entity.',
-    steelmanDefense: 'The route could be open to every member.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
-  },
-}
-
-const CONSISTENT: AttorneyPort['spanClaims'] = { verify: async () => ({ kind: 'consistent' }) }
-
-describe('an object served on a sibling of the route that refuses it', () => {
-  const exploreLeads = (hits: readonly RecordedHit[]) =>
-    selectUnprovedExploreLeads({
-      rows: hits.map((h, i) => ({
-        ...{ id: `x${i}`, origin: ORIGIN, finalOrigin: null, method: h.method },
-        ...{ pathAndQuery: h.path, personaHandle: h.who, status: h.status },
-        ...{ requestHeaders: {}, requestBody: null },
-        ...{ responseHeaders: { 'content-type': 'application/json' }, responseBody: h.response },
-      })),
-      ...{ attempted: [], confirmed: [] },
-    }).leads
-
-  test('TP: the lead rests on the refusal, tagged as a sibling one', () => {
-    const [lead, ...rest] = exploreLeads(VULNERABLE)
-    assert.equal(rest.length, 0)
-    assert.equal(lead?.operationKey, EXPORT_KEY)
-    assert.deepEqual(lead.denial, {
-      ...{ kind: 'same_object_sibling', siblingDenialExchangeIds: ['x1'] },
-    })
-  })
-
-  for (const [name, hits] of [
-    [
-      'another object was refused',
-      [
-        ...VULNERABLE.slice(0, 1),
-        hit('admin', 200, '/api/items/8'),
-        hit('member_a', 403, '/api/items/8'),
-        hit('member_a', 200, EXPORT),
-      ],
-    ],
-    [
-      'a 404 is no refusal',
-      [hit('admin', 200, ITEM), hit('member_a', 404, ITEM), hit('member_a', 200, EXPORT)],
-    ],
-    ['nobody was served the refused object', VULNERABLE.slice(1)],
-    ['the route is public', [...VULNERABLE, hit(null, 200, EXPORT)]],
-    [
-      'a collection names no object',
-      [
-        hit('admin', 200, '/api/items'),
-        hit('member_a', 403, '/api/items'),
-        hit('member_a', 200, '/api/items/recent'),
-      ],
-    ],
-    [
-      'only a part of the object was refused',
-      [
-        hit('admin', 200, `${ITEM}/audit`),
-        hit('member_a', 403, `${ITEM}/audit`),
-        hit('member_a', 200, ITEM),
-      ],
-    ],
-    [
-      'only deleting the object was refused',
-      [
-        hit('admin', 200, ITEM, 'DELETE'),
-        hit('member_a', 403, ITEM, 'DELETE'),
-        hit('member_a', 200, EXPORT),
-      ],
-    ],
-    [
-      'a raw served write shows no effect',
-      [...VULNERABLE.slice(0, 2), hit('member_a', 200, `${ITEM}/star`, 'POST')],
-    ],
-  ] as const)
-    test(`CLEAN: ${name}`, () => assert.deepEqual(exploreLeads(hits), []))
-
-  test('a real close argues it from source alone and stores it with no kernel snapshot', async t => {
-    const s = await closeScan(t, { personas: PERSONAS })
-    const [, denied, probe] = s.record(VULNERABLE)
-    const briefs: string[] = []
-    const { argued } = await s.close(
-      s.open(),
-      'complete',
-      async brief => {
-        briefs.push(brief.system)
-        return CONVICTION
-      },
-      CONSISTENT,
-    )
-    const lead = s.leads().find(l => l.operationKey === EXPORT_KEY)
-    assert.ok(lead)
-    assert.deepEqual(argued, [lead.id])
-    assert.match(briefs[0]!, /WITHOUT A PROVEN EFFECT/)
-    assert.deepEqual(ownWitnessRefOf(lead), {
-      ...{ kind: 'explore', probeExchangeId: probe },
-      denial: { kind: 'same_object_sibling', siblingDenialExchangeIds: [denied] },
-    })
-    assert.deepEqual(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId), [], 'never Tier 2')
-    const [row, ...rest] = s.storage.listSourceEvidencedFindingsForRun(s.runId)
-    assert.equal(rest.length, 0)
-    assert.deepEqual(
-      [row?.intakeSource, row?.wireWitness, row?.sourceLeadRef, row?.vulnClass, row?.ciExitPolicy],
-      ['explore_wire', null, lead.id, 'broken_access_control', 0],
-    )
-    assert.ok(row!.missingRuntimeProofReason.endsWith(`probe ${probe}; refused ${denied}.`))
-    // A resumed close never argues a stored question again.
-    assert.deepEqual((await s.close(s.open(), 'complete')).argued, [])
-  })
-
-  test('CLEAN: a serve that a grant of the run explains is argued by nobody', async t => {
-    const s = await closeScan(t, { personas: PERSONAS })
-    const share = { ...hit('admin', 200, `${ITEM}/share`, 'POST'), request: '{"to":"member_a"}' }
-    s.record([...VULNERABLE.slice(0, 2), share, VULNERABLE[2]!])
-    const { argued } = await s.close(s.open(), 'complete', async () => CONVICTION, CONSISTENT)
-    assert.deepEqual(argued, [])
-    assert.deepEqual(s.storage.listSourceEvidencedFindingsForRun(s.runId), [])
   })
 })
 

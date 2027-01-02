@@ -14,6 +14,7 @@ import {
   outcomeIsMalformedRefusal,
   outcomeIsRefusalControl,
 } from '../support/typed-outcome.ts'
+import { wireHeaderValues } from '../wire-leaves.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { impactHostOrder, probeRecord } from './readback-record-binding.ts'
 import {
@@ -140,7 +141,7 @@ export function matchReaderBoundReadbackPair(
   const freshCollectionRow =
     sameTarget &&
     probe.method.toUpperCase() === 'POST' &&
-    stepMutatesState(probe) && // c60-dcb4c49ebf: credit polarity (an `unknown` POST adds no fresh row)
+    stepMayMutate(probe) && // R3-05: `fresh` only refuses a baseline, so an `unknown` POST may have added the row
     sameReadTarget(after, probe) &&
     collectionPostAddedRow(probe, before.json, after.json)
   return { fresh: !sameTarget || Boolean(rec?.fresh) || freshCollectionRow }
@@ -466,6 +467,8 @@ export function verifyRepeatedTransitionControl(input: {
         return false
       const outcome = foldStatus(control.status)
       if (outcome.kind === 'throttled') return false
+      // c60-b7ea1300c1: `Retry-After` marks a passing lock or throttle at any status, as in `conservation.ts` `settlement`.
+      if (wireHeaderValues(control.responseHeaders).values.has('retry-after')) return false
       if (
         !outcomeIsRefusalControl(outcome) &&
         !(outcomeIsMalformedRefusal(outcome) && sameRequestBody(control, first))

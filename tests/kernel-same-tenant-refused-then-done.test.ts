@@ -21,7 +21,6 @@ import {
   type RefusedThenDoneInput,
 } from '../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import type { ProveQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
-import { type ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
@@ -30,6 +29,7 @@ import {
   NO_WIRE_AUTH_CUSTODY,
 } from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
+import type { ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 
 const ORIGIN = 'http://127.0.0.1:4520'
 const CANARY = 'kovo-mut-7f3a9c2e51d4b8a6'
@@ -912,14 +912,11 @@ async function settle(
       kernel: createKernel(),
       personas: PERSONAS,
       personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -958,7 +955,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     round[3] = { ...round[3]!, seq: 4 }
     const { out } = await settle(round)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'rbac_probe_not_served')
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
     assert.ok(
@@ -988,7 +985,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     round[3] = { ...round[3]!, seq: 4 }
     const { out } = await settle(round)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'rbac_probe_not_served')
     assert.ok(out.hint?.endsWith(' refused_then_done=foreign_activity_in_window'), String(out.hint))
   })
   test('no bound run fact log (single-worker transcript) fails closed before the kernel', async () => {
@@ -1015,7 +1012,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     ] as const) {
       const { out, counters } = await settle([...round], QUIET, marker)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+      assert.equal(out.reasonCode, 'rbac_probe_not_served')
       assert.ok(!out.hint?.includes('refused_then_done'), String(out.hint))
       assert.ok(!counters.some(c => c.includes('refused_then_done')), counters.join('\n'))
     }

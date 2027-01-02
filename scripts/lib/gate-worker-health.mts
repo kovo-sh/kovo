@@ -23,10 +23,11 @@
  * faults without passes. Merge-batch `gate_run` rows add only their host-specific failures. Over a sliding BREAKER_WINDOW_MS, a host with >= 3 failing gate events (infra rows or
  * host-specific gate runs) that are either its trailing streak or >= 50% of its events is quarantined from every
  * gate-class pick (POOL_HOST_QUARANTINED) until they age out; if every live headless remote trips, the healthiest one
- * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a gate at all.
+ * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a merge gate at all.
  *
  * The ledger is read from its tail only (GATE_HEALTH_LEDGER_READ_BYTES, a physical read ceiling; a truncated read
- * prints GATE_WORKER_HEALTH_TRUNCATED) and compacted to that tail on append, under the shared state-file lock.
+ * prints GATE_WORKER_HEALTH_TRUNCATED). An append that would pass the ceiling first compacts the ledger, under the shared
+ * state-file lock, to what its readers can still count (`compactHealthRows`), so an append never outgrows a read.
  *
  *   node scripts/lib/gate-worker-health.mts --status [--json]
  *   node scripts/lib/gate-worker-health.mts --probe --repo <dir> --sha <base sha>
@@ -43,6 +44,7 @@ import {
   openSync,
   readSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -105,6 +107,15 @@ export type HealthRow =
       readonly real: readonly string[]
     }
   | {
+      /** The sum of a host's compacted `gate_run` rows since its last passing probe (`compactHealthRows`). */
+      readonly kind: 'gate_run_total'
+      readonly at: string
+      readonly node: string
+      readonly runs: number
+      readonly hostSpecific: number
+      readonly lastFile: string
+    }
+  | {
       readonly kind: 'probe'
       readonly at: string
       readonly node: string
@@ -118,12 +129,16 @@ const isRow = (v: unknown): v is HealthRow => {
   if (r.kind === 'probe') return typeof r.file === 'string' && typeof r.pass === 'boolean'
   if (r.kind === 'gate_infra') return isHostInfraReason(r.reason)
   if (r.kind === 'gate_pass') return true
+  if (r.kind === 'gate_run_total')
+    return (
+      Number.isInteger(r.runs) && Number.isInteger(r.hostSpecific) && typeof r.lastFile === 'string'
+    )
   return r.kind === 'gate_run' && Array.isArray(r.hostSpecific) && Array.isArray(r.real)
 }
 
 /** The ledger tail (at most GATE_HEALTH_LEDGER_READ_BYTES), cut at a line boundary. */
-function readTail(file: string, say: Say): { text: string; truncated: boolean } {
-  if (!existsSync(file)) return { text: '', truncated: false }
+function readTail(file: string, say: Say): string {
+  if (!existsSync(file)) return ''
   const fd = openSync(file, 'r')
   try {
     const size = fstatSync(fd).size
@@ -131,21 +146,25 @@ function readTail(file: string, say: Say): { text: string; truncated: boolean } 
     const buf = Buffer.alloc(len)
     readSync(fd, buf, 0, len, size - len)
     const raw = buf.toString('utf8')
-    if (size <= len) return { text: raw, truncated: false }
+    if (size <= len) return raw
     say(
       `GATE_WORKER_HEALTH_TRUNCATED: read the last ${len} of ${size} bytes of ${file} ` +
         '(GATE_HEALTH_LEDGER_READ_BYTES); older rows ignored',
     )
-    return { text: raw.slice(raw.indexOf('\n') + 1), truncated: true }
+    return raw.slice(raw.indexOf('\n') + 1)
   } finally {
     closeSync(fd)
   }
 }
 
 export function readHealthRows(stateDir: string, say: Say = stderrSay): HealthRow[] {
+  return parseRows(readTail(gateWorkerHealthPath(stateDir), say), say)
+}
+
+function parseRows(text: string, say: Say): HealthRow[] {
   const rows: HealthRow[] = []
   let malformed = 0
-  for (const line of readTail(gateWorkerHealthPath(stateDir), say).text.split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue
     let v: unknown
     try {
@@ -162,26 +181,50 @@ export function readHealthRows(stateDir: string, say: Say = stderrSay): HealthRo
 }
 
 /**
- * Append rows under the shared state-file lock (pool-registry-write `withStateFileLockSync`); a ledger grown past the
- * read ceiling is first compacted to its tail (tmp + rename) under the same lock, so a concurrent append can never land
- * in the file a compaction is about to replace.
+ * The rows `computeHealth` and `computeBreaker` still count at `now`, with the same results. The breaker reads only its
+ * window, so everything before the first row inside it is summed: one `gate_run_total` per host since its last passing
+ * probe, and no `gate_pass` / `gate_infra` row, which only the breaker reads. Later rows stay as they are. Pure.
+ */
+export function compactHealthRows(rows: readonly HealthRow[], now: number): HealthRow[] {
+  const firstRecent = rows.findIndex(r => inBreakerWindow(Date.parse(r.at), now))
+  const cut = firstRecent < 0 ? rows.length : firstRecent
+  const at = rows[cut - 1]?.at ?? ''
+  const totals = [...healthWindows(rows.slice(0, cut))].map(([node, w]): HealthRow => ({
+    kind: 'gate_run_total',
+    at,
+    node,
+    runs: w.runs,
+    hostSpecific: w.hit,
+    lastFile: w.lastFile,
+  }))
+  return [...totals, ...rows.slice(cut)]
+}
+
+const jsonLines = (rows: readonly HealthRow[]) => rows.map(r => `${JSON.stringify(r)}\n`).join('')
+
+/**
+ * Append rows under the shared state-file lock (pool-registry-write `withStateFileLockSync`); a ledger they would push
+ * past the read ceiling is first compacted (`compactHealthRows`, tmp + rename) under the same lock, so a concurrent
+ * append can never land in the file a compaction is about to replace.
  */
 export function appendHealthRows(
   stateDir: string,
   rows: readonly HealthRow[],
   say: Say = stderrSay,
+  now: number = Date.now(),
 ): void {
   if (!rows.length) return
   const file = gateWorkerHealthPath(stateDir)
   mkdirSync(stateDir, { recursive: true })
   withStateFileLockSync(file, 'gate-worker-health', () => {
-    const tail = readTail(file, say)
-    if (tail.truncated) {
+    const added = jsonLines(rows)
+    const size = existsSync(file) ? statSync(file).size : 0
+    if (size + Buffer.byteLength(added) > GATE_HEALTH_LEDGER_READ_BYTES) {
       const tmp = `${file}.tmp.${process.pid}`
-      writeFileSync(tmp, tail.text)
+      writeFileSync(tmp, jsonLines(compactHealthRows(parseRows(readTail(file, say), say), now)))
       renameSync(tmp, file)
     }
-    appendFileSync(file, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+    appendFileSync(file, added)
   })
 }
 
@@ -208,8 +251,10 @@ export interface NodeHealth {
   readonly unhealthy: boolean
 }
 
-/** Per-host health from ledger rows (windows reset by a passing probe). Pure. */
-export function computeHealth(rows: readonly HealthRow[]): NodeHealth[] {
+/** Per host, its gate runs since its last passing probe. Pure. */
+function healthWindows(
+  rows: readonly HealthRow[],
+): Map<string, { runs: number; hit: number; lastFile: string }> {
   const win = new Map<string, { runs: number; hit: number; lastFile: string }>()
   for (const r of rows) {
     const w = win.get(r.node) ?? { runs: 0, hit: 0, lastFile: '' }
@@ -228,11 +273,23 @@ export function computeHealth(rows: readonly HealthRow[]): NodeHealth[] {
           lastFile: r.hostSpecific.at(-1) ?? w.lastFile,
         })
         break
+      case 'gate_run_total':
+        win.set(r.node, {
+          runs: w.runs + r.runs,
+          hit: w.hit + r.hostSpecific,
+          lastFile: r.lastFile || w.lastFile,
+        })
+        break
       default:
         return assertNever(r)
     }
   }
-  const all = [...win]
+  return win
+}
+
+/** Per-host health from ledger rows (windows reset by a passing probe). Pure. */
+export function computeHealth(rows: readonly HealthRow[]): NodeHealth[] {
+  const all = [...healthWindows(rows)]
   return all
     .map(([node, w]) => {
       const rest = all.filter(([n]) => n !== node)
@@ -264,7 +321,7 @@ export interface GateNodeLike {
   readonly local?: boolean
   readonly interactive?: boolean
   readonly online?: boolean
-  /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a gate-class job. */
+  /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a merge gate or merge-train check. */
   readonly gateDisabled?: boolean
 }
 
@@ -302,7 +359,8 @@ const drainLine = (h: NodeHealth) =>
  * Host circuit breaker (DEVEX-FRICTION-FIX a): a sliding window over the same ledger. A gate event is a `gate_pass`
  * row (passing), a `gate_infra` row (failing) or a `gate_run` row with host-specific files (failing). A `gate_run`
  * without them is no event: the same remote run already wrote its `gate_pass` (or no verdict), so counting it again
- * would weigh merge-batch passes double. Passing probes are no event.
+ * would weigh merge-batch passes double. One merge gate runs in many parts and writes a `gate_run` row per part, all with
+ * the gate's `at`: a host's failing parts of one gate are one event, never a streak. Passing probes are no event.
  * A host trips when its window holds >= BREAKER_TRIP_FAILURES failing events AND either its trailing failure streak
  * is that long or they are >= BREAKER_TRIP_RATE of its events. The cooldown is the window itself: a quarantined host
  * returns at the latest BREAKER_WINDOW_MS after its last failing event.
@@ -311,6 +369,9 @@ export const BREAKER_WINDOW_MS = 30 * 60_000
 /** Trip floor: three failures (one or two can be a single bad landing retried); also the consecutive-streak trip. */
 const BREAKER_TRIP_FAILURES = 3
 const BREAKER_TRIP_RATE = 0.5
+
+const inBreakerWindow = (at: number, now: number) =>
+  Number.isFinite(at) && now - at <= BREAKER_WINDOW_MS
 
 export interface BreakerHealth {
   readonly node: string
@@ -327,12 +388,14 @@ export interface BreakerHealth {
 /** Per-host breaker state over rows within BREAKER_WINDOW_MS of `now` (rows with an unparseable `at` skipped). Pure. */
 export function computeBreaker(rows: readonly HealthRow[], now: number): BreakerHealth[] {
   const events = new Map<string, { at: number; failed: boolean }[]>()
+  const failedGates = new Set<string>()
   for (const r of rows) {
     const at = Date.parse(r.at)
-    if (!Number.isFinite(at) || now - at > BREAKER_WINDOW_MS) continue
+    if (!inBreakerWindow(at, now)) continue
     let failed: boolean
     switch (r.kind) {
       case 'probe':
+      case 'gate_run_total': // compacted: every run in it is older than the window
         continue
       case 'gate_infra':
         failed = true
@@ -341,7 +404,8 @@ export function computeBreaker(rows: readonly HealthRow[], now: number): Breaker
         failed = false
         break
       case 'gate_run':
-        if (!r.hostSpecific.length) continue
+        if (!r.hostSpecific.length || failedGates.has(`${r.node} ${r.at}`)) continue
+        failedGates.add(`${r.node} ${r.at}`)
         failed = true
         break
       default:
@@ -409,21 +473,32 @@ const failOpenLine = (node: string, b: BreakerHealth) =>
   `POOL_HOST_QUARANTINE_FAIL_OPEN ${breakerFields(node, b)} reason=every_gate_host_tripped kept=healthiest`
 
 /**
- * The ONE gate-class placement filter (merge gates, static checks: pool-scheduler `pickWithLeases` /
- * `roleAdmittedNodes`, merge-batch rescue + sharded placement), in order: `gateDisabled` nodes dropped, circuit-breaker
- * quarantined hosts dropped (one POOL_HOST_QUARANTINED line each; never every live headless remote), then drained hosts
- * (selectDrained, one GATE_HEALTH_DRAIN line each). Apply to the full probed list, before any pin / exclude filter.
+ * The ONE merge-gate placement filter (pool-scheduler `pickWithLeases` / `roleAdmittedNodes`, merge-batch rescue +
+ * sharded placement): `gateDisabled` nodes dropped, then `dropUnhealthyNodes`. Apply to the full probed list, before any
+ * pin / exclude filter.
  */
 export function drainUnhealthyGateNodes<N extends GateNodeLike>(
   nodes: readonly N[],
-  {
-    env = process.env,
-    say = stderrSay,
-    now = Date.now(),
-  }: { env?: Env; say?: Say; now?: number } = {},
+  opts: HealthFilterOpts = {},
+): N[] {
+  return dropUnhealthyNodes(
+    nodes.filter(n => n.gateDisabled !== true),
+    opts,
+  )
+}
+
+type HealthFilterOpts = { env?: Env; say?: Say; now?: number }
+
+/**
+ * `eligible` without the circuit-breaker quarantined hosts (one POOL_HOST_QUARANTINED line each; never every live headless
+ * remote), then without the drained hosts (selectDrained, one GATE_HEALTH_DRAIN line each). The filter of a static check
+ * (pre-enqueue check, worker gate), which a `gateDisabled` node may take while it is healthy.
+ */
+export function dropUnhealthyNodes<N extends GateNodeLike>(
+  eligible: readonly N[],
+  { env = process.env, say = stderrSay, now = Date.now() }: HealthFilterOpts = {},
 ): N[] {
   const rows = readHealthRows(gateStateDir(env), say)
-  const eligible = nodes.filter(n => n.gateDisabled !== true)
   const breaker = selectQuarantined(eligible, computeBreaker(rows, now))
   for (const q of breaker.quarantined) say(quarantineLine(q.node, q.health))
   if (breaker.failOpen) say(failOpenLine(breaker.failOpen.node, breaker.failOpen.health))
@@ -454,7 +529,7 @@ export function recordGateHostOutcome(
   else if (res.fallbackLocal && isHostInfraReason(res.reason))
     row = { kind: 'gate_infra', at, node, reason: res.reason }
   else return false
-  appendHealthRows(gateStateDir(env), [row], say)
+  appendHealthRows(gateStateDir(env), [row], say, now)
   return true
 }
 
@@ -499,7 +574,7 @@ export async function probeDrainedHosts(opts: {
       pass,
     })
   }
-  appendHealthRows(opts.stateDir, rows, opts.say)
+  appendHealthRows(opts.stateDir, rows, opts.say, opts.now())
   return rows
 }
 

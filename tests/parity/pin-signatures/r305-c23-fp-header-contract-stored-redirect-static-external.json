@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-fp-header-contract-stored-redirect-static-external",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_canary_not_supplied_by_variant+redirect_control_also_reaches_canary+redirect_location_not_canary_origin+redirect_stored_same_session+redirect_stored_write_out_of_order"
 }

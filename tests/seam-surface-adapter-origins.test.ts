@@ -3,6 +3,7 @@
  *   (a) an operation is its origin AND its route: the same path on two origins is two rows, two leads and two settlements;
  *   (b) a round still open when the workers settle is drained before the last coverage spill and the host summary.
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,10 +17,7 @@ import {
   ROUTE_LEDGER_FILE,
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  renderWireAnomaly,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { readLedgerRows } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { operationMatchesLeadRoute } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -68,6 +66,7 @@ describe('(a) an operation is its origin and its route', () => {
           bytes: 2,
           preview: '{}',
           bodyDigest: `sha256:${i}`,
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
         }
       }),
@@ -77,8 +76,8 @@ describe('(a) an operation is its origin and its route', () => {
     assert.deepEqual(
       adapter.coverage().operations.map(o => [o.origin, o.op, o.state, o.authEvidence.length]),
       [
-        [TARGET, OP, 'sent', 2],
-        [OTHER, OP, 'sent', 2],
+        [TARGET, OP, 'acted', 2],
+        [OTHER, OP, 'acted', 2],
       ],
     )
     assert.deepEqual(
@@ -88,7 +87,7 @@ describe('(a) an operation is its origin and its route', () => {
         [OTHER, false, OP],
       ],
     )
-    assert.match(renderWireAnomaly(posted[1]!), / · origin=http:\/\/svc-b\.test · /)
+    assert.equal(posted[1]!.servedBy.origin, 'http://svc-b.test')
 
     const { rows } = readLedgerRows(plane, 0, () => assert.fail(ROUTE_LEDGER_FILE))
     assert.deepEqual(
@@ -100,15 +99,12 @@ describe('(a) an operation is its origin and its route', () => {
       'a tapped hop attests its universe',
     )
 
-    const confirmedOn = (probeOrigin: string) =>
-      proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: OP },
-        { confirmed: true, receiptId: 'rc-1', probeOrigin },
-      )
+    const confirmedAt = (probeOrigin: string) =>
+      proveDispositionOf({ oracle: 'cross_tenant_read' }, { ...confirmedOn(OP), probeOrigin })
     const retired = () => counters.filter(c => c === 'wire_lead.retired.principal_split').length
-    adapter.settleProve(confirmedOn(OTHER))
+    adapter.settleProve(confirmedAt(OTHER))
     assert.equal(retired(), 1, "the target's own split stands")
-    adapter.settleProve(confirmedOn(TARGET))
+    adapter.settleProve(confirmedAt(TARGET))
     assert.equal(retired(), 2)
   })
 

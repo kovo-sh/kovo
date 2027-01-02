@@ -6,6 +6,8 @@
  *    `hostExpressionChallenge` stamps keyed by the exchange that sent the challenge. The stamps are the operands' only
  *    custody: a `host_minted` challenge whose sending exchange has no `expression` stamp of this run, bound to that
  *    exchange, with the same operands and operator reaches the kernel as `model_supplied` (which it refuses);
+ *    A pin recorded before the outcome ADT spells its outcome as a bare `ok` / `auth_denied` / `refused` string and has
+ *    no `locations`: {@link upcastArm} reads it as that kind with no recorded `Location`;
  *  - `blind_exec`: the recorded `BlindExecCausalRequest` verbatim (host ledger, spans, observations and watch end),
  *    through `kernel.evaluateCausalProof`.
  * `expected.rejectedBy` is `<rejectCode>:<typed reason>`. An FP case's signature is
@@ -16,6 +18,10 @@ import type {
   AlgebraicEvalRound,
   CitedAlgebraicChallenge,
 } from '../../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
+import type {
+  EvalArm,
+  EvalOutcome,
+} from '../../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import {
   createKernel,
   settleAlgebraicEvalRound,
@@ -61,6 +67,22 @@ export const hasCausalEvalExecPins = (c: CausalEvalExecPinCase): boolean =>
 const kernel = createKernel()
 const OP_OF = { '*': 'mul', '+': 'add' } as const
 
+/** The outcome spelling of a pin recorded before the outcome ADT. */
+type LegacyOutcome = 'ok' | 'auth_denied' | 'refused'
+const LEGACY_OUTCOME: Readonly<Record<LegacyOutcome, EvalOutcome>> = {
+  ok: { kind: 'ok' },
+  auth_denied: { kind: 'auth_denied' },
+  refused: { kind: 'refused', status: 0 },
+}
+/** A recorded arm in the current response shape (module doc). */
+function upcastArm(a: EvalArm): EvalArm {
+  if (a.response.kind !== 'whole') return a
+  const recorded = a.response.outcome as EvalOutcome | LegacyOutcome
+  if (typeof recorded !== 'string') return a
+  const outcome = LEGACY_OUTCOME[recorded]
+  return { ...a, response: { kind: 'whole', outcome, text: a.response.text, locations: [] } }
+}
+
 /** The challenge with operands credited only through its sending exchange's stamp (module doc). */
 function custodied(pin: AlgebraicPin, ch: CitedAlgebraicChallenge): CitedAlgebraicChallenge {
   if (ch.operands.kind !== 'host_minted') return ch
@@ -85,7 +107,11 @@ function settle(pin: CausalEvalExecPin): ReplayedPinVariant['got'] {
   switch (pin.effect) {
     case 'algebraic_eval': {
       const challenges = pin.round.challenges.map(ch => custodied(pin, ch))
-      const r = settleAlgebraicEvalRound({ ...pin.round, challenges })
+      const r = settleAlgebraicEvalRound({
+        ...pin.round,
+        ledger: pin.round.ledger.map(upcastArm),
+        challenges,
+      })
       return r.ok
         ? { confirmed: r.verdict.confirmed, rejectedBy: null }
         : { confirmed: false, rejectedBy: `${r.rejectCode}:${r.unsat.reason}` }
@@ -144,7 +170,12 @@ function algebraicSamplePins(): CausalEvalExecPin[] {
   for (const [i, ch] of inert.challenges.entries()) {
     const sent = ch.delivery.kind === 'stored' ? ch.delivery.render : ch.delivery.arm
     const text = `<p>{{${minted[i]!.expressionSyntax}}}</p>`
-    inert.ledger.find(a => a.exchangeId === sent)!.response = { kind: 'whole', outcome: 'ok', text }
+    inert.ledger.find(a => a.exchangeId === sent)!.response = {
+      kind: 'whole',
+      outcome: { kind: 'ok' },
+      text,
+      locations: [],
+    }
   }
   const unminted = rejects('causal_spec_malformed:operands_not_host_minted')
   return [

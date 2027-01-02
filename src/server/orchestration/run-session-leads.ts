@@ -2,10 +2,11 @@
  * Tier 2 pre-close lead settlement, identical for BOTH turn sources.
  *
  *   during the run's `FindingSink` reports every committed Tier 1 confirmation into the session's
- *          `ConfirmedOperationLedger` (`run-session.ts`); nothing else about leads happens mid-run.
+ *          `ConfirmedOperationLedger` (`run-session.ts`), and the streaming review saves the leads admitted so far
+ *          (`reconcileOpenLeads`), which the close reconciles again.
  *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
  *          report is written) takes what the run's recorded evidence selects (`run-evidence.ts`: the pure wire selector
- *          `verify/leads/lead-admission.ts` over the sealed capsules, uncapped, and the explore intake) and reconciles the finding-free `verification_leads`
+ *          `verify/leads/lead-admission.ts` over the sealed capsules, uncapped) and reconciles the finding-free `verification_leads`
  *          store with the selection (`reconcileRunLeads`): a lead newer evidence refuted is retracted, and the
  *          reconciled rows are what the post-loop review argues.
  * One secret-free `v9.lead.settled` event closes the funnel (`evaluated -> admitted -> persisted` + drop reasons), so
@@ -15,13 +16,17 @@
 import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf, type VerificationLead } from '../../lead.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
+import {
+  UNRECORDED_SETTLEMENT,
+  type LeadSettlementTimeline,
+} from '../observability/post-loop-timeline.ts'
 import type { Run } from '../store.ts'
 import type {
   ReconciledRunLeads,
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
-import { leadOrigin } from '../verify/leads/explore-lead-admission.ts'
+import { leadOrigin } from '../verify/leads/confirmed-operation.ts'
 import { committedOperationsOf } from '../verify/leads/committed-confirmations.ts'
 import { confirmedProbeOfCapsule, type LedgerOperation } from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
@@ -89,8 +94,6 @@ export interface RunSessionLeadSettlement {
   readonly evaluated: number
   /** Selected leads handed to persistence (sealed kernel-rejected attempts). */
   readonly admitted: number
-  /** Unproved live authenticated 2xx explore hits handed to persistence (`selectUnprovedExploreLeads`). */
-  readonly exploreAdmitted: number
   /** Rejected attempts dropped because a Tier 1 confirmed operation covers them. */
   readonly suppressedByConfirmed: number
   /** Persisted KIS rows that failed to decode (any one fails the whole selection closed). */
@@ -153,29 +156,49 @@ export function priorConfirmedOperationsOf(
 }
 
 /**
+ * The leads the run's evidence admits so far, saved like the close saves them (the same rows, so an early review and the
+ * close name one lead). It only reads the funnel: the settlement's event and counters belong to the close. An unreadable
+ * capsule admits none.
+ */
+export function reconcileOpenLeads(
+  { storage }: Pick<LiveRunGraph, 'storage'>,
+  run: Pick<Run, 'id'>,
+  evidence: RunEvidence,
+): readonly StoredVerificationLead[] {
+  const { leads } = evidence.sealed().selection
+  if (leads.length === 0) return []
+  return storage.reconcileRunLeads(
+    run.id,
+    leads.map(lead => leadRowInput(run.id, lead)),
+  ).leads
+}
+
+/**
  * Pre-close settlement: reconcile `verification_leads` with what `evidence` selects. A persistence
  * failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or an anonymous
  * 2xx on an operation, so it fails the selection closed: `selection_unreadable` (counted on the settled event). It refutes
- * nothing either, so the stored rows are left as they are.
+ * nothing either, so the stored rows are left as they are. `timeline` only observes.
  */
 export function settleRunSessionLeads(
   graph: Pick<LiveRunGraph, 'storage' | 'trace'>,
   run: Pick<Run, 'id'>,
   evidence: RunEvidence,
+  timeline: LeadSettlementTimeline = UNRECORDED_SETTLEMENT,
 ): RunSessionLeadSettlement {
-  const { selection, evaluated, unreadable, hostGaps } = evidence.sealed()
-  const explore = evidence.explore()
+  const { selection, evaluated, unreadable, hostGaps } = timeline.attempts(() => evidence.sealed())
+  const recordSaved = timeline.savingLeads()
   if (unreadable > 0) graph.trace.count('seam.lead.unreadable', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
   graph.trace.count('seam.lead.host_gap_evaluated', hostGaps)
   graph.trace.count('seam.lead.admitted', selection.leads.length)
   graph.trace.count('seam.lead.refuted', selection.refutingCapsules)
-  graph.trace.count('seam.lead.explore_admitted', explore.leads.length)
-  const admitted = [...selection.leads, ...explore.leads].map(lead => leadRowInput(run.id, lead))
+  const admitted = selection.leads.map(lead => leadRowInput(run.id, lead))
   let leadSet: ReviewLeadSet
   let retracted = 0
   let malformedExisting: ReconciledRunLeads['malformedExisting'] = []
   let failed = 0
+  let fault: unknown = null
+  const before = timeline.peek(() => graph.storage.listVerificationLeadsForRun(run.id))
   if (unreadable > 0) {
     leadSet = { kind: 'selection_unreadable', unreadableSnapshots: unreadable }
   } else {
@@ -185,6 +208,7 @@ export function settleRunSessionLeads(
       malformedExisting = reconciled.malformedExisting
       leadSet = { kind: 'reconciled', leads: reconciled.leads }
     } catch (err) {
+      fault = err
       failed = admitted.length
       const errorName = err instanceof Error ? err.name : typeof err
       leadSet = { kind: 'persist_failed', admitted: failed, errorName }
@@ -194,13 +218,13 @@ export function settleRunSessionLeads(
       })
     }
   }
+  recordSaved(leadSet, before, fault)
   const persisted = admitted.length - failed
   graph.trace.count('seam.lead.persisted', persisted)
   graph.trace.count('seam.lead.retracted', retracted)
   const counts: Omit<RunSessionLeadSettlement, 'leadSet'> = {
     evaluated,
     admitted: selection.leads.length,
-    exploreAdmitted: explore.leads.length,
     suppressedByConfirmed: selection.drops.get('operation_already_confirmed') ?? 0,
     unreadableSnapshots: unreadable,
     persisted,
@@ -220,7 +244,6 @@ export function settleRunSessionLeads(
       refutingCapsules: selection.refutingCapsules,
       dropReasons: sortedCounts(selection.drops),
       unregisteredRejectCodes: sortedCounts(selection.unregisteredRejectCodes),
-      exploreDropReasons: sortedCounts(explore.drops),
     },
   )
   return { ...counts, leadSet }

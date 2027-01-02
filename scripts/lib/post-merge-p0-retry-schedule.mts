@@ -23,24 +23,9 @@
  *
  * A P0 past MAX_RECLAIMS is not parked while its streak is in bounds: it is re-dispatched whenever due
  * (post-merge-p0-dispatch.mts `dispatchOne`).
- *
- * Kernel-lane infra stall (`isKernelLaneInfraStall`): a stalled P0 whose dispatcher verdict is the kernel post-review
- * lane's `KERNEL_LANE_INFRA_FAULT_TOKEN` line (no review verdict after the lane's one retry: killed checker, unplaced,
- * worktree off the job branch) says nothing about the fix. `dispatchOne` paces its continuation by this schedule but
- * never counts it as an attempt: the reclaim it takes is not a spent reclaim and no failure joins the streak.
  */
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
 import { type LedgerRecord } from './post-merge-review-ledger.mts'
-
-/**
- * The dispatcher-log token kernel-async-post-review.mts prints when the lane ended without a review verdict. It has the
- * `*FAILED` shape post-merge-p0-stall.mts `readP0Stall` picks, so a stalled P0's verdict names it.
- */
-export const KERNEL_LANE_INFRA_FAULT_TOKEN = 'KERNEL_POST_REVIEW_INFRA_FAILED'
-const LANE_INFRA_LINE = `[kovo-dispatch] ${KERNEL_LANE_INFRA_FAULT_TOKEN} `
-/** A stall verdict (`readP0Stall`) whose last failure line is the lane's infra fault: paced, never a counted attempt. */
-export const isKernelLaneInfraStall = (verdict: string): boolean =>
-  verdict.includes(LANE_INFRA_LINE)
 
 export interface P0RetryBudgets {
   periodMs: number

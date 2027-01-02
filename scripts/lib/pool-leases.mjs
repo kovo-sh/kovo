@@ -23,7 +23,7 @@
  * reclaimed by atomic rename (only one reclaimer wins; a lock re-created meanwhile is put back), and
  * release only unlinks a lock still holding our own token. Writes go through temp-file + rename.
  * Liveness (pruned on every read, `leaseOwnerTreeAlive` in scripts/lib/lease-hang-policy.mts): `expiresAt > now`
- * (decided first: no probe keeps an expired lease) AND the owner tree is alive: the owner PID with a matching /proc
+ * (decided first: no probe keeps an expired lease) AND the owner tree is alive: the owner PID with a matching
  * start time (PID reuse cannot resurrect a lease; a lease without one trusts its live PID until TTL), or any live member
  * of the lease's process group `pgid` (detached job trees outlive the wrapper that placed them). Long jobs renew via
  * `renewPlacementLease` (heartbeat), so a >15m job never expires while its owner still heartbeats.
@@ -44,7 +44,7 @@ import {
   parseBootIdentity,
   processGroupAlive,
 } from './boot-safe-lock.mts'
-import { withFileLockSync } from './file-lock.mts'
+import { pidStartTime, withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import {
@@ -77,7 +77,7 @@ export function isLedgerUnavailable(err) {
   return typeof err?.code === 'string'
 }
 
-function leasesPath(env = process.env) {
+export function leasesPath(env = process.env) {
   if (env.KOVO_POOL_LEASES_PATH) return env.KOVO_POOL_LEASES_PATH
   return join(resolveLocalPath('state', { node: null, env }), 'pool-leases.json')
 }
@@ -129,18 +129,6 @@ function leaseOwnerProbes(lease) {
   return { signalable: t => (t > 0 ? ownerAlive(t, owner) : processGroupAlive(-t)), pidStartTime }
 }
 
-/** Linux /proc start time (clock ticks since boot) of `pid`, or null when unavailable. */
-function pidStartTime(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return null
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-    return fields[19] ?? null // field 22 overall; fields[0] is field 3 (state)
-  } catch {
-    return null // no /proc (macOS) or the PID just exited: the kill(0) probe decides
-  }
-}
-
 /** Keep only `{ [node]: finite epochMs }` entries so a hand-edited ledger cannot poison LRP ordering. */
 function parseLastPlacedAt(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -173,16 +161,19 @@ function upgradeLease(l) {
   }
 }
 
+function ledgerOf(raw) {
+  if (!raw || typeof raw !== 'object') return emptyLedger()
+  return {
+    version: LEASES_VERSION,
+    leases: Array.isArray(raw.leases) ? raw.leases.map(upgradeLease).filter(Boolean) : [],
+    lastPlacedAt: parseLastPlacedAt(raw.lastPlacedAt),
+    gateDemand: parseGateDemand(raw.gateDemand),
+  }
+}
+
 function parseLedger(text) {
   try {
-    const raw = JSON.parse(text)
-    if (!raw || typeof raw !== 'object') return emptyLedger()
-    return {
-      version: LEASES_VERSION,
-      leases: Array.isArray(raw.leases) ? raw.leases.map(upgradeLease).filter(Boolean) : [],
-      lastPlacedAt: parseLastPlacedAt(raw.lastPlacedAt),
-      gateDemand: parseGateDemand(raw.gateDemand),
-    }
+    return ledgerOf(JSON.parse(text))
   } catch (err) {
     // Corrupt / partial legacy file: start a fresh ledger (leases are advisory, TTL-bounded), but
     // never silently: surface the reset so a recurring writer bug stays visible.
@@ -194,9 +185,9 @@ function parseLedger(text) {
   }
 }
 
-function readLedgerFile(path) {
+function readLedgerFile(path, parse = parseLedger) {
   try {
-    return parseLedger(readFileSync(path, 'utf8'))
+    return parse(readFileSync(path, 'utf8'))
   } catch (err) {
     if (err?.code === 'ENOENT') return emptyLedger()
     throw err
@@ -264,6 +255,18 @@ export function readLeaseSnapshot(opts = {}) {
 }
 
 /**
+ * One mark per node of `nodes` without a live lease; the node's next placement (a later millisecond) changes it. For a waiter that looks on
+ * every change of the ledger (tests-only-wake.mts): it takes no lock and writes nothing, and the file is always whole
+ * (written by rename). It decides no placement. Throws when the file cannot be read or is damaged.
+ */
+export function freeNodeMarks(nodes, { env = process.env, now = Date.now() } = {}) {
+  const ledger = readLedgerFile(leasesPath(env), text => ledgerOf(JSON.parse(text)))
+  const theirs = ledger.leases.filter(l => nodes.includes(l.node))
+  const leased = new Set(pruneLeases(theirs, now).map(l => l.node))
+  return nodes.filter(n => !leased.has(n)).map(n => `${n}@${ledger.lastPlacedAt[n] ?? 0}`)
+}
+
+/**
  * Fold leases into pool-scheduler's inflightByNode shape ({ [node]: { cores, ramGb, jobs, gates } }; `gates` = live
  * GATE_JOB_KINDS leases, read by the per-node gate cap) with THE shared
  * turbo model (pool-headroom `leaseInflight`: 45s decay-only CPU launch reservation, RAM ramp residual, I/O-bound
@@ -323,6 +326,7 @@ function newLease(ledger, decision, spec, now, callerKind) {
     cores: num(spec.cores),
     ramGb: num(spec.ramGb),
     containers: num(spec.containers, JOB_PROFILES[jobKind]?.containers ?? 0),
+    ...(spec.alone === true ? { alone: true } : {}),
     startedAt: now,
     renewedAt: now,
     ttlMs,
@@ -348,12 +352,6 @@ export function releasePlacementLease(id, opts = {}) {
   return true
 }
 
-/**
- * First `wait` decision per job kind in THIS process, cleared on that kind's next placement: the queue
- * wait a polling placer (oss-fleet-split, warm-farm placement) paid. Bounded by the job-kind catalog.
- */
-const waitingSince = new Map()
-
 /** Every lease and `place` event names a known job kind: a missing / unknown kind is a hard error, never `generic`. */
 function requireJobKind(kind) {
   if (typeof kind === 'string' && Object.hasOwn(JOB_PROFILES, kind)) return kind
@@ -361,30 +359,37 @@ function requireJobKind(kind) {
     `pool-leases: placement needs a known jobKind (got ${JSON.stringify(kind ?? null)})`,
   )
 }
-const MAX_WAITING_KINDS = 64
 
-function journalPlacement({ decision, rec, jobKind, now, env }) {
+/**
+ * Journal one refusal of a job. `wait` is that job's own wait (pool-critical-waiter `JobWait`; null: a pick nobody
+ * retries): its first refusal is kept there, where the job's next pick finds it, in this process or another. `jobId`: the
+ * id all picks of that job share, when its caller has one.
+ */
+export function journalWait({ jobKind, wait = null, jobId, now = Date.now(), env = process.env }) {
+  if (wait) wait.since ??= now
+  const ev = { type: 'wait', ts: now, jobKind, waitId: wait?.id, asks: wait?.asks, jobId }
+  appendPoolEvent(ev, { env })
+}
+
+function journalPlacement({ decision, rec, jobKind, wait, jobId, now, env }) {
   const kind = rec?.jobKind ?? jobKind
-  const key = kind ?? 'generic'
-  if (decision?.action === 'wait') {
-    if (!waitingSince.has(key) && waitingSince.size < MAX_WAITING_KINDS) waitingSince.set(key, now)
-    appendPoolEvent({ type: 'wait', ts: now, jobKind: kind }, { env })
-    return
-  }
+  if (decision?.action === 'wait') return journalWait({ jobKind: kind, wait, jobId, now, env })
   if (decision?.action !== 'place') return
   requireJobKind(kind)
-  const since = waitingSince.get(key) ?? now
-  waitingSince.delete(key)
+  const queueWaitMs = Math.max(0, now - (wait?.since ?? now))
+  if (wait) wait.since = null // over: a later refusal of the same job starts anew
   const ev = { type: 'place', ts: now, node: decision.node, jobKind: kind, leased: !!rec }
-  appendPoolEvent({ ...ev, leaseId: rec?.id, queueWaitMs: Math.max(0, now - since) }, { env })
+  const asked = { waitId: wait?.id, asks: wait?.asks, jobId }
+  appendPoolEvent({ ...ev, leaseId: rec?.id, queueWaitMs, ...asked }, { env })
 }
 
 /**
  * Heartbeat: extend a live lease to `now + ttlMs` (default: its recorded ttlMs) and optionally bind
- * the process group `pgid` of the job it covers. Returns the renewed lease, or null when it is gone
- * (expired / owner dead / released): the caller must then re-place, never run lease-less.
+ * the process group `pgid` of the job it covers, or book other `cores` for what it runs from now on.
+ * Returns the renewed lease, or null when it is gone (expired / owner dead / released): the caller must then re-place,
+ * never run lease-less.
  */
-export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
+export function renewPlacementLease(id, { ttlMs, pgid, cores, ...opts } = {}) {
   const o = resolveOpts(opts)
   if (o.off || !id) return null
   return transact(o, ledger => {
@@ -395,6 +400,7 @@ export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
       lease.ttlMs = Number(ttlMs)
     }
     if (Number.isInteger(pgid) && pgid > 1) lease.pgid = pgid
+    if (cores !== undefined) lease.cores = num(cores)
     lease.renewedAt = o.now
     lease.expiresAt = o.now + lease.ttlMs
     return { dirty: true, value: { ...lease } }
@@ -410,6 +416,7 @@ export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
  * `trackGateDemand`: this merge-gate pick may record a gate demand (pool-gate-demand `nextGateDemand`); any
  * merge-gate placed on a remote node clears it. The decision is journaled (`place` with `leased`/`queueWaitMs`, or
  * `wait`) unless `journal: false` (a dry run that places nothing); `jobKind` labels `wait` events, which record no lease.
+ * `wait`: the job's wait across its picks (`journalWait`); absent, the pick is the job's only one. `jobId`: `journalWait`.
  * `inflightByNode` is always the shared turbo fold (`leaseInflight`); a legacy `weight` option is ignored.
  */
 export function transactPlacement({
@@ -418,6 +425,8 @@ export function transactPlacement({
   jobKind,
   journal = true,
   trackGateDemand = false,
+  wait = null,
+  jobId,
   ...opts
 }) {
   const o = resolveOpts(opts)
@@ -438,6 +447,8 @@ export function transactPlacement({
       decision: res.decision,
       rec: res.lease,
       jobKind: kind,
+      wait,
+      jobId,
       now: o.now,
       env: o.env,
     })

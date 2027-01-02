@@ -5,8 +5,8 @@
   "description": "OB-R7-1 P0 R3-05 independent-review near-miss for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-prg-mention.ts` `declaresFormBody`). The victim's create `POST /notes/add/` sends a `multipart/mixed` envelope (a multipart media type that is NOT `multipart/form-data`) whose second part declares a binary record type and names `77` as a one-byte varint (`M`); it answers `302 Location: /notes/77/`, the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B is served the victim canary. The slot decoder does not model the envelope (undecidable), and before the fix its whole-token body reading saw no ASCII `77` token (`absent`), so the client-supplied id bound as a fresh owner mint and the canary confirmed. Only an exactly declared form media type (`multipart/form-data`, `application/x-www-form-urlencoded`) is token-read now: a multipart lookalike stays `unreadable` and the canary rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-controls.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

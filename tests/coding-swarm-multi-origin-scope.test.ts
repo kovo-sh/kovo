@@ -21,6 +21,7 @@ import { assertV9BrokerAdmissible } from '../src/server/engine/live-seam-helpers
 import { attachAssistantOutput } from '../src/server/engine/live-transcript-writer.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const APP = 'http://app.scope.test:8080'
 const API = 'http://api.scope.test:8080'
@@ -54,6 +55,7 @@ function scopedSeam(): { seam: V9Option7ExecutionSeam; wire: EngineHttpRequest[]
   const seam = createTestExecutionSeam({
     storage: {
       event: () => undefined,
+      recordProofAttempt: () => {},
       run: id => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
     },
     v9Transport: async req => {
@@ -140,10 +142,12 @@ describe('seam LLM port reasoning', () => {
       model: 'm',
       contextWindow: 8000,
       turnDriver: async () =>
-        attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }], {
-          thinking: 'control first, then variant',
-          text: 'probing',
-        }),
+        ok(
+          attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }], {
+            thinking: 'control first, then variant',
+            text: 'probing',
+          }),
+        ),
     }
     const port = createSeamLlmPort(llm, () => undefined)
     const res = await port.complete({

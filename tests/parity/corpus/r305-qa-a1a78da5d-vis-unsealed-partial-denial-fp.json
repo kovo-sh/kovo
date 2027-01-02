@@ -5,7 +5,8 @@
   "description": "R3-05 independent review rejecting FP on tenancy-visibility-wire-control.ts wireDeniedVisibilityPairs. Tenant-a creates a thread with an unlisted lexical audience enum; tenant-b reads it via GraphQL after pre-probe anonymous 401 and self 403 controls. Between the controls and the probe, a third tenant's GraphQL read of the same operation carries a duplicate JSON key in its request body and receives HTTP 200 serving the full thread and canary beside a typed field-level FORBIDDEN error. Fact-graph decoding folded the exchange to semanticOutcome=denied (passing isDeniedOrNotFoundFact), while foldSealedOutcome returned unsealed (operation_undecoded) because of the duplicate request JSON key; sealedPartialOkVeto only vetoed response-side json_duplicate_key, header_repeated, or truncated envelopes and returned false, letting the third-tenant read escape the veto and confirming a false positive. Fixed in wireDeniedVisibilityPairs so any unsealed, ok, non-denial, or non-multiplexed 2xx envelope keeps the veto (victim_anchor_public_or_shared). Replayed in tests/kernel-grant-debit-visibility-soundness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

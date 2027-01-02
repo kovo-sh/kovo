@@ -5,10 +5,7 @@
   "description": "Independent R3-05 review of FIX-QA-D4B5D17C7-LOSSLESS-ADAPTER-FIREWALL (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). The member's memberAlive read repeats one static query pair with the same value (the host passes the ordered wire query on path, a last-value query record beside it); the owner's same-endpoint read (single pair) shows the member's custody anchor too, so the anchor is not principal-specific. On main the fact target collapsed the repeat, the owner read was an exact-endpoint differential peer and memberAlive was unanchored (anchor_not_injective). With the lossless fact target the byte-exact endpoint peer selection dropped the owner read, memberAlive anchored custody-only and the kernel confirmed. A peer that may share the alive read's address under any reading of a repeated key leaves the differential unproven: sibling_entity_not_bound_by_probe.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts"
     ],
     "classes": [

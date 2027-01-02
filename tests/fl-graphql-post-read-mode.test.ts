@@ -124,11 +124,12 @@ async function prove(t: TestContext, twin: Twin, call: Call, proof: string) {
   t.after(() => rt.dispose())
   const script = `
     const documents = ${JSON.stringify(DOCUMENTS)}
-    const gql = (who, operationName, variables) => kovo.http(who, 'POST /graphql',
-      { json: { operationName, query: documents[operationName], variables } })
+    const gql = (who, operationName, variables) => kovo.user(who).fetch('/graphql', {
+      method: 'POST', json: { operationName, query: documents[operationName], variables },
+    })
     const own = (await (await gql('bob', 'CreateWorkspace', {})).json()).data.createWorkspace.id
     const w = (await (await gql('alice', 'CreateWorkspace', {})).json()).data.createWorkspace.id
-    const setup = await gql('alice', 'CreateRecord', { w, body: kovo.mint('victimCanary') })
+    const setup = await kovo.setup(() => gql('alice', 'CreateRecord', { w, body: kovo.mint('victimCanary') }))
     const r = (await setup.json()).data.createRecord.id
     const observe = () => gql('alice', 'WorkspaceRecord', { w, r })
     ${proof}`
@@ -136,16 +137,11 @@ async function prove(t: TestContext, twin: Twin, call: Call, proof: string) {
   return { out, wire, dump: JSON.stringify([out, wire, rt.counters()], null, 1) }
 }
 
-const READ = `await kovo.prove({ setup, probe: () => gql('bob', 'WorkspaceRecord', { w: own, r }) })`
+const READ = `await kovo.probe(() => gql('bob', 'WorkspaceRecord', { w: own, r }))`
 const WRITE = `const body = kovo.mint('mutationCanary')
-    await kovo.prove({ setup, observe, probe: () => gql('bob', 'UpdateRecord', { r, body }) })`
+    await kovo.probe(() => gql('bob', 'UpdateRecord', { r, body }), { observe })`
 const WRITE_NO_CANARY = `
-    await kovo.prove({ setup, observe, probe: () => gql('bob', 'UpdateRecord', { r, body: 'x' }) })`
-/** The claim mode each of the proof's two rounds confirmed under. */
-const confirmedModes = (receipt: unknown): readonly unknown[] => {
-  const rounds = receipt as Record<'round1' | 'round2', { readonly mode?: unknown }>
-  return [rounds.round1.mode, rounds.round2.mode]
-}
+    await kovo.probe(() => gql('bob', 'UpdateRecord', { r, body: 'x' }), { observe })`
 /** Every spelling of an absent mutation canary: the kernel's reject code and the host gap it maps to. */
 const MUTATION_CANARY_GAP = /mutation_canary_missing_or_weak|missing_mutation_canary/
 
@@ -157,10 +153,9 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
   ]
   for (const call of readCalls) {
     const name = `${call.oracle} (mode ${call.mode ?? 'inferred'})`
-    it(`${name}: a vulnerable nested query confirms as a read`, async t => {
+    it(`${name}: a vulnerable nested query stays open as a read`, async t => {
       const r = await prove(t, 'vulnerable', call, READ)
-      assert.equal(r.out.confirmed, true, r.dump)
-      assert.deepEqual(confirmedModes(r.out.receipt), ['read', 'read'], r.dump)
+      assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
       if (call.oracle === UNIVERSAL_PROVE_ORACLE)
         assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
       assert.doesNotMatch(r.dump, MUTATION_CANARY_GAP)
@@ -175,15 +170,15 @@ describe('POST /graphql settlement mode', { concurrency: true }, () => {
   }
 
   const universal: Call = { oracle: UNIVERSAL_PROVE_ORACLE }
-  it('a vulnerable mutation carrying a mutation canary confirms as a write', async t => {
+  it('a vulnerable mutation carrying a mutation canary stays open as a write', async t => {
     const r = await prove(t, 'vulnerable', universal, WRITE)
-    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_write', r.dump)
-    assert.deepEqual(confirmedModes(r.out.receipt), ['write', 'write'], r.dump)
   })
   it('the clean twin mutation never confirms', async t => {
     const r = await prove(t, 'clean', universal, WRITE)
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object')
     assert.ok(r.wire.includes('bob UpdateRecord'), r.dump)
   })
   it('a mutation without a mutation canary is still refused for the missing canary', async t => {

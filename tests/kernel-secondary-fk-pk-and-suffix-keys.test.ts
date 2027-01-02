@@ -10,12 +10,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -139,11 +139,11 @@ function input(s: Shape): TenancyCanaryInput {
 }
 
 const confirms = (s: Shape): void => {
-  const v = evaluateTenancyCanary(input(s))
-  assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+  const v = judgeRecordedTenancy(input(s))
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
 }
 const rejects = (s: Shape, code?: string): void => {
-  const v = evaluateTenancyCanary(input(s))
+  const v = judgeRecordedTenancy(input(s))
   assert.equal(v.confirmed, false, JSON.stringify(s.victimRows))
   if (code) assert.equal(v.rejectedBy, code, v.reason)
 }
@@ -194,7 +194,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
         attackerRows: [{ category_id: 'cat_b_9f2c61', title: 'Heat' }],
         vid: 'cat_shared_4e7a19',
       },
-      'victim_anchor_unverified',
+      'effect_policy_open',
     )
   })
 
@@ -204,7 +204,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
       [{ category_id: 'cat_shared_4e7a19', title: 'Dune' }],
       [{ category_id: 'cat_shared_4e7a19', title: 'Dune' }, { title: 'Arrival' }],
     ]) {
-      rejects({ victimRows, attackerRows, vid: 'cat_shared_4e7a19' }, 'victim_anchor_unverified')
+      rejects({ victimRows, attackerRows, vid: 'cat_shared_4e7a19' }, 'effect_policy_open')
     }
   })
 
@@ -212,7 +212,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
     for (const key of ['workspace_id', 'tenant_id', 'org_id', 'organizationId', 'account_id']) {
       rejects(
         { victimRows: [{ [key]: 'scope_a_7d21c8e4' }], attackerRows: [], vid: 'scope_a_7d21c8e4' },
-        'victim_anchor_unverified',
+        'effect_policy_open',
       )
     }
   })
@@ -225,7 +225,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
           attackerRows: [{ media_id: B1, user_id: 'user_b_2c84e7a5', title: 'Heat' }],
           vid,
         },
-        'victim_anchor_unverified',
+        'effect_policy_open',
       )
     }
   })
@@ -242,7 +242,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
         vid: V1,
         fkField: 'media',
       },
-      'missing_attacker_baseline_control',
+      'effect_policy_open',
     )
   })
 
@@ -256,7 +256,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
         attackerRows: [{ media_id: B1, title: 'Heat' }],
         vid: V1,
       },
-      'victim_anchor_unverified',
+      'effect_policy_open',
     )
   })
 
@@ -273,7 +273,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
         ],
         vid: V1,
       },
-      'baseline_object_in_attacker_collection',
+      'effect_policy_open',
     )
   })
 
@@ -312,7 +312,7 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
         attackerRows: rows('attacker_media'),
         vid: String(victimRows[0]!['category_id']),
       },
-      'victim_anchor_unverified',
+      'effect_policy_open',
     )
   })
 })
@@ -328,7 +328,6 @@ describe('c60-94843e8634: the baseline before-read credits only a whole-request 
   }
   it('a whole-200 before-read confirms; a per-item 207 / 208 before-read rejects', () => {
     confirms(shape)
-    for (const beforeStatus of [207, 208])
-      rejects({ ...shape, beforeStatus }, 'before_readback_not_ok')
+    for (const beforeStatus of [207, 208]) rejects({ ...shape, beforeStatus }, 'effect_policy_open')
   })
 })

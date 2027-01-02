@@ -5,9 +5,10 @@
   "description": "R3-05 review rejecting pin for C10V4 short-id plane scoping. Write mode over a server-rendered PRG create. The owner (tenant-b) submits a form create carrying the victim canary to `/savingsaccounts`, which answers `302 Location: /savingsaccounts/8`, and reads that page back twice and then once more as the before-read; every read echoes the victim canary. Before the probe, the prober (tenant-a) reads a transfer form whose account picker offers the short id as a form control value (`<option value=\"8\">`) under a key that is not id-named. A form control naming object 8 to the prober is a real prior exposure (a grant or a per-tenant id counter can make 8 the prober's own entitled object), unlike a free-text count. The prober then posts its mutation canary to `/savingsaccounts/8`, and the owner's later read echoes it. Before the review fix the narrowed short-id scan only read path segments and id-named keys, so the sighting was dropped and the write confirmed; the markup attribute value position counts, so it rejects (`victim_object_binding_missing`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

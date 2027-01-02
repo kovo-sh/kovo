@@ -1,4 +1,8 @@
-import { isHttp2xx as is2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import {
+  isHttp2xx as is2xx,
+  isHttpAuthDenied,
+  isHttpDeniedOrNotFound,
+} from '../fact-graph/predicates.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { isAuthBoundaryTerminalLabel } from '../../oracle-spec.ts'
 import {
@@ -7,9 +11,7 @@ import {
   evaluateMixedDualMutationReadbackGuard,
   evaluateRoleMutationProtectedEffectGuard,
   isCleanDeniedExactTextTerminalControl,
-  isDynamicResourceIdSegment,
   matchesBoundTerminalControl,
-  matchesNormalizedCtrlPath,
   normalizeCompositeTerminalEndpoint as normRouteFam,
   parsePersonaPrivilegeProfile as parsePrivProf,
   summarizeCtrlRejectReasons,
@@ -17,7 +19,7 @@ import {
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import * as HO from '../support/host-order.ts'
-import { extractNextActionFlightData, nextActionHeadersAgree } from '../../core/http/next-flight.ts'
+import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import {
   CROSS_TENANT_DISCLOSURE_UNPROVEN_REASON,
   ZERO_DELTA_READBACK_REASON,
@@ -25,42 +27,36 @@ import {
   evaluateBaselineDisclosureInvariant,
   evaluateKernelInvariants,
   evaluateStateWitnessInvariant,
-  hasBracketingBaselineDelta,
   isCommittedNonSuccessShape,
   isCredentiallessEntry,
   isDagMintedCredential,
   isSinglePrincipalChain,
-  isReadOnlyDirectoryOrMetadataImpact,
-  isRefusedMutationReadbackUnattributed,
   isSyntheticSentinelCredentiallessEntry,
-  isZeroDeltaPostMutationReadback,
   mintsNewId,
   isAnonEquivalentEntry,
   SAME_PERSONA_SELF_FLOW_REASON as SPSF,
 } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
-  evaluateVictimSetupIdorQualification,
   isBoundProtocolSemanticDenial,
   isEntryReadOperation,
+  isMutationPossiblyLanded,
   isProtocolSucceedingEntry as isSuccProbe,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
 import {
   evaluateOwnScopeTerminalGuard,
   holdsOwnTenantOnlyVeto,
   isCapabilityMintReadback,
-  isMaskedReadPayload,
-  originsAgree,
+  isJobOrHandleStub,
   readbackStateFingerprint,
   scanTenantMarkers,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
-import {
-  canonicalNonAuthQuery,
-  cleanExactPath,
-  isPreCreationNonexistenceControl,
-} from '../../v8-oracle-hydrate.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { jsonReadingsOf, wireBodyOf } from '../../protocol/wire-payload.ts'
+import { declaredBodyBytes } from '../evidence-view/wire-completeness.ts'
+import { canonicalNonAuthQuery, cleanExactPath } from '../../v8-oracle-hydrate.ts'
 import {
   no,
   exRoute,
@@ -94,7 +90,95 @@ import {
   verifyEmbeddedProofs,
   selectTerminalControl,
   dispatchDefaultV8Oracle,
+  hostSpanFollows,
 } from './composite-receipt-5.ts'
+
+/**
+ * Veto polarity of `readbackStateFingerprint`: whether some reading of the two responses is one representation. A side
+ * with no single reading (`null`: a broker cut, a repeated key, a refused JSON-shaped body) may hold anything, so it
+ * may equal the other, except a whole empty body, or an opening `<` (no JSON document starts so) beside decoded JSON.
+ * Whole and empty means observed so: an unrecorded body, a cut mark or a contradicting `Content-Length` proves neither.
+ */
+function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
+  const aFp = readbackStateFingerprint(a),
+    bFp = readbackStateFingerprint(b)
+  if (aFp === bFp) return true
+  if (aFp !== null && bFp !== null) return false
+  const unread = aFp === null ? a : b
+  if (unread.json !== undefined) return true
+  if (typeof unread.body !== 'string') return true
+  const text = unread.body.trimStart()
+  if (text === '') {
+    const declared = declaredBodyBytes(Object.entries(unread.responseHeaders ?? {}))
+    return (
+      carriesBrokerCutMark(unread.responseHeaders) ||
+      (declared !== null && declared !== unread.body.length)
+    )
+  }
+  return !(text.startsWith('<') && (aFp ?? bFp)?.startsWith('json:'))
+}
+
+/**
+ * Whether a declared control shows `read`'s own session refused the same request on the state `read` was served from:
+ * sent after every write that may have landed before `read`, and done before `read` was sent. A refusal that predates
+ * such a write proves nothing: the write may be what entitled the reader, whoever sent it (a grant by a colleague, or
+ * the reader accepting one). A `GET` may write too (an emailed accept link), so any answered read counts, except one of
+ * this same listing. A `401` refuses the credential, not the principal; a refusal of another session of the reader's
+ * account (another tenant, a narrower key) says nothing about the session that read.
+ */
+function refusedSinceEveryWrite(
+  c: ReceiptCtx,
+  attackerTenants: ReadonlySet<string>,
+  read: Ex,
+): boolean {
+  const follows = hostSpanFollows(c),
+    ctx = {
+      hasExplicitVerifiedTermEdge: false,
+      entriesById: c.exMap,
+      attackerTenants,
+      ...(c.alias.tenantAliases ? { tenantAliases: c.alias.tenantAliases } : {}),
+    }
+  const refusals = [...c.preIds, ...c.termHop.exchangeIds]
+    .map(c.exOf)
+    .filter(
+      (e): e is Ex =>
+        e !== undefined &&
+        e.step.arm === 'control' &&
+        e.step.status !== 401 &&
+        isHttpDeniedOrNotFound(e.step.status) &&
+        c.sameCredAl(e, read) &&
+        follows(read, e) &&
+        matchesBoundTerminalControl(e, read, ctx),
+    )
+  if (refusals.length === 0) return false
+  const mayHaveWritten = (e: Ex): boolean =>
+    isMutationPossiblyLanded(e) ||
+    (isEntryReadOperation(e) &&
+      !isHttpDeniedOrNotFound(e.step.status) &&
+      !matchesBoundTerminalControl(e, read, ctx))
+  const writes = [...c.exMap.values()].filter(
+    e => e !== read && !follows(e, read) && mayHaveWritten(e),
+  )
+  return refusals.some(ctl => writes.every(w => follows(ctl, w)))
+}
+
+/**
+ * Veto only: whether the answer is a job / handle stub in every reading it has. A text that repeats a key has two
+ * (first-wins, last-wins) and `isStubResp` types neither, so each is tested on its own. When they disagree the veto is
+ * silent: a deleted record that writes an empty placeholder before the real value (`"title":"","title":"Plan"`) is a
+ * stub only in its first-wins reading.
+ */
+function isStubAnswer(e: Ex, payload: unknown, strict?: boolean): boolean {
+  if (isStubResp(e, payload, strict)) return true
+  const wire = wireBodyOf(e.step.body),
+    { status, method } = e.step
+  return (
+    wire.kind === 'json_duplicate_key' &&
+    jsonReadingsOf(wire).every(json =>
+      isJobOrHandleStub(json, undefined, status, method, exRoute(e), undefined, strict),
+    )
+  )
+}
 
 export function verifyTerminalImpactGate(
   c: ReceiptCtx,
@@ -115,7 +199,7 @@ export function verifyTerminalImpactGate(
       missingEvidence?: string[]
       terminalVerification?: ReceiptVerification
     } {
-  const { attackerTenants, victimSetup, victimSetupHelpers } = prov,
+  const { attackerTenants, owned } = prov,
     { termEx, termHop, contract, cls } = c
   const effSummary = c.ti.summary !== undefined ? c.ti.summary : c.ti.claimedImpact
   if (effSummary.replace(/\s+/g, '').length < 12)
@@ -167,11 +251,12 @@ export function verifyTerminalImpactGate(
   )
     return failUnproven(MA_PROOF_REQUIRED)
   const citedSteps = c.chainExs.map(e => e.step),
-    isMintReadback = (e: Ex): boolean => isCapabilityMintReadback(e.step, citedSteps)
+    isMintReadback = (e: Ex): boolean =>
+      isCapabilityMintReadback(e.step, citedSteps, refusedSinceEveryWrite(c, attackerTenants, e))
   const stubPayloadOf = (e: Ex): unknown =>
     e.step.json ?? extractNextActionFlightData(e.step.responseHeaders, e.step.body, e.origin)
   const isStubEntry = (e: Ex): boolean =>
-    hasEntryBody(e) && (isStubResp(e, stubPayloadOf(e)) || isMintReadback(e))
+    hasEntryBody(e) && (isStubAnswer(e, stubPayloadOf(e)) || isMintReadback(e))
   const { kt: termKnownTenants, target: tgtTenant } = c.targetFor(c.opt.personaRoleLabels)
   const isOwnTenantOnly = (e: Ex): boolean =>
     attackerTenants.size > 0 &&
@@ -306,6 +391,11 @@ export function verifyTerminalImpactGate(
   const hasTermCrypto = c.ves.some(
     e => e.toHopId === termHop.hopId && e.kind === 'derived_crypto_binding' && e.verified,
   )
+  const recordedReads = {
+    entries: [...c.exMap.values()],
+    sameCred: c.sameCredAl,
+    follows: hostSpanFollows(c),
+  }
   const disclose = (stub: boolean, cleanDeniedCtrl = false, up = c.upExs) =>
     evaluateBaselineDisclosureInvariant({
       termEx,
@@ -318,6 +408,7 @@ export function verifyTerminalImpactGate(
       ...(c.alias.tenantAliases ? { tenantAliases: c.alias.tenantAliases } : {}),
       hasCleanDeniedTerminalControl: cleanDeniedCtrl,
       textExportCorroborationEntries: c.corrobExs,
+      recordedReads,
     })
   let {
     ownTenantOnly,
@@ -374,46 +465,13 @@ export function verifyTerminalImpactGate(
     isBoundSemDenial,
     { termRawActor, termAuthd, termMintedCred, termAblationIds, hasExpEdge, foreignData },
   )
-  const withExMap =
-    <T>(fn: (rb: Ex, t: T, m: ReadonlyMap<string, Ex>) => boolean) =>
-    (rb: Ex, t: T) =>
-      fn(rb, t, c.exMap)
-  const vsi = victimSetup
-    ? evaluateVictimSetupIdorQualification({
-        receipt: c.r,
-        entriesById: c.exMap,
-        verifiedEdges: c.ves,
-        termEx,
-        contract,
-        isPrivEscCls: c.isPrivEsc,
-        ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
-        helpers: victimSetupHelpers,
-        preChainControlExchangeIds: c.preIds,
-        postChainReadbackExchangeIds: c.rbIds,
-        nonTermExSet: c.nonTermSet,
-        hasEntryBody,
-        isStubEntry,
-        isReadOnlyDirectory: e => isReadOnlyDirectoryOrMetadataImpact(e, false),
-        isMaskedRead: isMaskedReadPayload,
-        originsAgree,
-        nextActionHeadersAgree,
-        isBoundNextActionDenial: isBoundSemDenial,
-        cleanExactPath,
-        canonicalNonAuthQuery,
-        matchesNormalizedCtrlPath,
-        isPreCreation404: (ctrl, eid, reqSight) =>
-          isPreCreationNonexistenceControl(ctrl, eid, c.exMap.values(), reqSight),
-        isZeroDeltaReadback: withExMap(isZeroDeltaPostMutationReadback),
-        hasBracketingBaselineDelta: withExMap(hasBracketingBaselineDelta),
-        isRefusedMutationUnattributed: withExMap(isRefusedMutationReadbackUnattributed),
-        readbackStateFingerprint,
-        isDynamicResourceIdSegment,
-      })
-    : null
-  if (vsi && !vsi.qualified) return failUnproven(vsi.reason)
-  const vsiOk = Boolean(vsi?.qualified),
-    effTCtl = terminalCtrl ?? (vsiOk ? vsi?.deniedControl : undefined)
-  const effPostMutRb = postMutRb ?? (vsiOk ? vsi?.postMutationReadback : undefined)
+  // pmr-6ec249b20d39: the owner-planted core's refusal is final: no later arm may qualify the chain.
+  if (owned.kind === 'refused' || (owned.kind === 'not_claimed' && owned.planted !== null))
+    return failUnproven(owned.reason)
+  const vsi = owned.kind === 'qualified' ? owned : null,
+    vsiOk = vsi !== null,
+    effTCtl = terminalCtrl ?? vsi?.deniedControl
+  const effPostMutRb = postMutRb ?? vsi?.postMutationReadback
   const effPostMut = Boolean(effPostMutRb),
     effCleanCtrl = Boolean(effTCtl)
   // BH-61ab3307a n8: the decoded protocol status overrides the raw one ONLY for a control bound as a semantic denial
@@ -434,9 +492,14 @@ export function verifyTerminalImpactGate(
     termEx &&
     matchesBoundTerminalControl(effCtrlView, termEx, ctrlCtx) &&
     !c.ti.proofReceipt &&
-    !isStubResp(termEx, stubPayloadOf(termEx), true) &&
+    !isStubAnswer(termEx, stubPayloadOf(termEx), true) &&
     !isMintReadback(termEx)
   ) {
+    isStub = false
+    redisclose(false)
+  }
+  // The owner-planted core already read what the owner wrote in the terminal's answer, so that answer is no stub.
+  if (isStub && vsiOk && termEx && isEntryReadOperation(termEx)) {
     isStub = false
     redisclose(false)
   }
@@ -545,13 +608,11 @@ export function verifyTerminalImpactGate(
           'economic_conservation requires verified host-derived conservation oracle input.',
         )
   }
-  const hasDerivedProof =
-    contract === 'auth_or_logic' && hasTermCrypto && (effPostMut || foreignData)
   const ctrlHint =
     contract === 'auth_or_logic' || (!isEntryReadOperation(termEx) && !stepReadsState(termEx.step))
       ? MUT_CTRL_HINT
       : UNPROVEN_HINT
-  if (!shProofOk && !customOk && !effCleanCtrl && !hasDerivedProof) {
+  if (!shProofOk && !customOk && !effCleanCtrl) {
     const rejTxt =
       ctrlRejectReasons.length > 0 ? ` (${summarizeCtrlRejectReasons(ctrlRejectReasons)})` : ''
     return failUnproven(
@@ -575,7 +636,6 @@ export function verifyTerminalImpactGate(
         .split('&')
         .filter(q => !q.startsWith('_rsc='))
         .join(),
-      readbackStateFingerprint(e.step),
     ])
   const bac = contract === 'access_control'
   if (
@@ -583,7 +643,11 @@ export function verifyTerminalImpactGate(
     termAuthd &&
     [...c.exMap.values()].some(
       e =>
-        e !== termEx && is2xx(e.step.status) && isAnonEquivalentEntry(e) && key(e) === key(termEx),
+        e !== termEx &&
+        is2xx(e.step.status) &&
+        isAnonEquivalentEntry(e) &&
+        key(e) === key(termEx) &&
+        mayServeSameState(e.step, termEx.step),
     )
   ) {
     return failUnproven(

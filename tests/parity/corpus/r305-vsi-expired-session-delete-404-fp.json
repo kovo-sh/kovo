@@ -6,7 +6,7 @@
   "description": "C69-W1-K1-FLOORS-AND-VSI (G4) rejecting pin: victim user_a creates a note, reads it 200, the attacker DELETE returns 200 and the victim exact-path readback returns 404 - but the victim session is already expired (the very next victim exchange is a 401). A 404 on a dead session proves nothing about the delete: post-readback liveness is required.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/session-boundary.ts"
     ],
     "classes": [

@@ -11,7 +11,8 @@ import {
   HOST_MARKER_RE,
   type SeedMintRef,
   type SeedRecipe,
-  SeedRecipeDriftError,
+  type SeedRecipeResult,
+  seedDrift,
 } from '../../../domain/seed-recipe.ts'
 
 const MINT_DOMAIN = 'kovo-seed-param/v1'
@@ -32,7 +33,7 @@ function mintDigest(input: SeedMintInput, ref: SeedMintRef): Buffer {
     .digest()
 }
 
-function mintValue(input: SeedMintInput, ref: SeedMintRef, path: string): string {
+function mintValue(input: SeedMintInput, ref: SeedMintRef): string {
   const digest = mintDigest(input, ref)
   switch (ref.kind) {
     case 'secret':
@@ -43,12 +44,7 @@ function mintValue(input: SeedMintInput, ref: SeedMintRef, path: string): string
     case 'canary': {
       const canary = `kovo_tc_${digest.toString('hex').slice(0, 32)}`
       if (!HOST_MARKER_RE.test(canary))
-        throw new SeedRecipeDriftError(
-          'canary_partition',
-          'MINT_MARKER_SHAPE_INVALID',
-          path,
-          'minted canary fails the host marker shape',
-        )
+        throw new Error('seed mint: the minted canary fails the host marker shape')
       return canary
     }
   }
@@ -61,25 +57,20 @@ function mintValue(input: SeedMintInput, ref: SeedMintRef, path: string): string
 export function mintRecipeParams(
   recipe: SeedRecipe,
   input: SeedMintInput,
-): ReadonlyMap<string, string> {
+): SeedRecipeResult<ReadonlyMap<string, string>> {
   if (input.applyKey.length === 0)
-    throw new SeedRecipeDriftError(
-      'pin',
-      'MINT_INPUT_INVALID',
-      '$',
-      'applyKey must be a non-empty per-apply key',
-    )
+    return seedDrift('pin', 'MINT_INPUT_INVALID', '$', 'applyKey must be a non-empty per-apply key')
   if (!RECIPE_SHA256_RE.test(input.recipeSha256))
-    throw new SeedRecipeDriftError(
+    return seedDrift(
       'pin',
       'MINT_INPUT_INVALID',
       '$',
       'recipeSha256 must be 64 lowercase hex chars',
     )
   const minted = new Map<string, string>()
-  for (const { path, ref } of collectRecipeRefs(recipe)) {
+  for (const { ref } of collectRecipeRefs(recipe)) {
     if (ref.kind !== 'mint' || minted.has(ref.raw)) continue
-    minted.set(ref.raw, mintValue(input, ref.mint, path))
+    minted.set(ref.raw, mintValue(input, ref.mint))
   }
-  return minted
+  return { ok: true, value: minted }
 }

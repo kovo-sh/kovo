@@ -5,7 +5,8 @@
   "description": "R3-05 review (DJ-WIRE-ANCHOR S3 fix-forward): clean twin of r305-vobm-a-inplace-seed-read-exact-tp in a JSON write shape. The owner in-place update of record 45 (PATCH /records/45, application/json, 200) carries the canary and, nested in an array under a neutral (non share-shaped) handled_by field, the prober persona handle in a different letter case: the write hands the row to the tenant-B member, an audience change. Two owner reads render the canary, a named third tenant is refused the exact page after the write, tenant-B reads it. A JSON-nested, case-shifted persona handle must veto the VOBM-A in-place leg exactly like the form-encoded tenant ref (writeNamesProber): victim_object_binding_missing.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

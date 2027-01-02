@@ -21,7 +21,11 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
-import { ENTRY_VERSION, unitIndexDigest } from '../scripts/lib/gate-unit-cache-store.mts'
+import {
+  ENTRY_VERSION,
+  HOST_SYSTEM,
+  unitIndexDigest,
+} from '../scripts/lib/gate-unit-cache-store.mts'
 import {
   openGateUnitSession,
   type GateUnitSpec,
@@ -46,6 +50,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
 const repo = join(scratch, 'repo')
 const { sha } = commitCheckout(repo, { 'README.md': 'app-a\n' })
+/** The host-owned sweep mark / unit skips dir of every gate in this file (never the real `~/.config/kovo`). */
+const GATE_ENV = { KOVO_GATE_STATE_DIR: join(scratch, 'host-gate-state') }
 const FILE = 'tests/u.test.ts'
 const UNIT = `test:${FILE}`
 const spec: GateUnitSpec = {
@@ -69,7 +75,7 @@ function storeWith(where: 'replica' | 'own') {
   const harness = harnessKey(worktreeReader(root), 'test', env)
   const inputs = sha256('')
   const key = sha256(
-    JSON.stringify([ENTRY_VERSION, UNIT, 'u.mjs', toolchain, inputs, harness.digest]),
+    JSON.stringify([ENTRY_VERSION, HOST_SYSTEM, UNIT, 'u.mjs', toolchain, inputs, harness.digest]),
   )
   const index = unitIndexDigest(UNIT, 'u.mjs', inputs)
   const read = { kind: 'untracked', path: 'src.ts', digest: `100644:${sha256('export {}\n')}` }
@@ -148,11 +154,18 @@ test('enforce: a seeded hit skips the test file (outcome=hit); retry / shadow / 
   const stateDir = join(scratch, 'gate-state')
   const log = join(scratch, 'gate.log')
   writeFileSync(log, `worker-gate: FAST_LANE=full\n${line}\nworker-gate: PASS (9s)\n`)
-  const mark = markScopedGatePass({ repo, tipSha: sha, baseSha: sha, stateDir, logPath: log })
+  const mark = markScopedGatePass({
+    repo,
+    tipSha: sha,
+    baseSha: sha,
+    stateDir,
+    logPath: log,
+    env: GATE_ENV,
+  })
   assert.equal(mark.ok, true, mark.line)
   assert.match(mark.line, /GATE_UNIT_SKIPS recorded tip=\w{12} skipped=1 /)
   assert.match(mark.line, /SCOPED_GATE marked tip=\w{12} fast_lane=full,unit_cache_hit /)
-  assert.deepEqual(readSweepMark(repo, sha), {
+  assert.deepEqual(readSweepMark(repo, sha, GATE_ENV), {
     kind: 'mark',
     mark: { lane: SCOPED_GATE_LANE, stateDir, baseSha: sha, fastLane: 'full,unit_cache_hit' },
   })
@@ -160,13 +173,20 @@ test('enforce: a seeded hit skips the test file (outcome=hit); retry / shadow / 
   const full = commitCheckout(fullRepo, { 'README.md': 'app-b\n' })
   const fullLog = join(scratch, 'full.log')
   writeFileSync(fullLog, 'worker-gate: FAST_LANE=full\nworker-gate: PASS (9s)\n')
-  const at = { repo: fullRepo, tipSha: full.sha, baseSha: full.sha, stateDir, logPath: fullLog }
+  const at = {
+    repo: fullRepo,
+    tipSha: full.sha,
+    baseSha: full.sha,
+    stateDir,
+    logPath: fullLog,
+    env: GATE_ENV,
+  }
   assert.deepEqual(
     markScopedGatePass(at),
     { ok: true, line: '' },
     'a full lane with no skip owes nothing',
   )
-  assert.deepEqual(readSweepMark(fullRepo, full.sha), { kind: 'none' })
+  assert.deepEqual(readSweepMark(fullRepo, full.sha, GATE_ENV), { kind: 'none' })
 })
 
 test('sweep backstop: failing a skipped unit latches consults off until an operator clears it', () => {
@@ -179,11 +199,18 @@ test('sweep backstop: failing a skipped unit latches consults off until an opera
   )
   const stateDir = join(scratch, 'sweep-state')
   assert.equal(
-    markScopedGatePass({ repo: tipRepo, tipSha: tip, baseSha: tip, stateDir, logPath: log }).ok,
+    markScopedGatePass({
+      repo: tipRepo,
+      tipSha: tip,
+      baseSha: tip,
+      stateDir,
+      logPath: log,
+      env: GATE_ENV,
+    }).ok,
     true,
   )
 
-  const env = { KOVO_DATA_DIR: join(scratch, 'sweep-data') }
+  const env = { ...GATE_ENV, KOVO_DATA_DIR: join(scratch, 'sweep-data') }
   const lines: string[] = []
   const sweep = (failing: string[], tips: () => readonly string[] = () => [tip]) =>
     latchOnSkippedUnitDisagreement({
@@ -216,7 +243,7 @@ test('sweep backstop: failing a skipped unit latches consults off until an opera
     'run',
   )
 
-  const faultEnv = { KOVO_DATA_DIR: join(scratch, 'fault-data') }
+  const faultEnv = { ...GATE_ENV, KOVO_DATA_DIR: join(scratch, 'fault-data') }
   const faulted = latchOnSkippedUnitDisagreement({
     repo: tipRepo,
     sha: tip,

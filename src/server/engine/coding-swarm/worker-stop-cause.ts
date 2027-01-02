@@ -1,15 +1,28 @@
 // @closed-union
 /**
- * Why a sub-worker stopped, as the board's `stopped` lifecycle event carries it. The lead lifecycle reads the cause: a
- * Prover lost to its infrastructure (`infra_outage`) never judged its lead, so that lead waits for one more Prover; a
- * Prover that threw on its own (`worker_error`) may throw on the same lead every time, so it is never started again.
+ * Why a sub-worker stopped, as the board's `stopped` lifecycle event carries it. Whatever the cause, the leads it still
+ * claimed reopen, for any session to take.
  */
 import { assertNever } from './seam-contracts.ts'
 import type { MinimalWorkerStopReason } from './worker-loop.ts'
 
+/** Who asked for one worker's stop: the Root's `stop_worker`, or the host when an attempt sibling proved its lead. */
+export type RequestedStopKind = 'stopped_by_root' | 'sibling_confirmed'
+
+/** A stop asked of one worker: the reason its own signal aborts with, so every reader names the same asker. */
+export class WorkerStopRequest extends Error {
+  readonly kind: RequestedStopKind
+  readonly why: string
+  constructor(kind: RequestedStopKind, why: string) {
+    super(`${kind}: ${why}`)
+    this.kind = kind
+    this.why = why
+  }
+}
+
 export type WorkerStopCause =
   | { readonly kind: 'session_ended'; readonly status: 'finished' | 'empty_response' }
-  | { readonly kind: 'stopped_by_root' }
+  | { readonly kind: RequestedStopKind }
   | { readonly kind: 'run_stopped'; readonly status: 'budget' | 'aborted' }
   | { readonly kind: 'infra_outage'; readonly status: 'provider_outage' | 'isolated_sandbox' }
   | { readonly kind: 'worker_error'; readonly status: 'unexpected' | 'failed' | 'launch_failed' }
@@ -17,7 +30,7 @@ export type WorkerStopCause =
 /** A stopped worker's raw status; `failed_isolated`: it retired alone, on an outage or its own unexpected throw. */
 type StoppedWorkerStatus =
   | MinimalWorkerStopReason
-  | 'stopped_by_root'
+  | RequestedStopKind
   | 'failed_isolated'
   | 'failed'
   | 'launch_failed'
@@ -31,7 +44,8 @@ export function workerStatusOf(cause: WorkerStopCause): StoppedWorkerStatus {
     case 'run_stopped':
       return cause.status
     case 'stopped_by_root':
-      return 'stopped_by_root'
+    case 'sibling_confirmed':
+      return cause.kind
     case 'infra_outage':
       return 'failed_isolated'
     case 'worker_error':
@@ -59,8 +73,8 @@ export function sessionStopCause(
   }
 }
 
-/** The report summary of a Root-stopped child: the Root's reason, then whatever the child left. */
-export function stoppedByRootSummary(reason: string, summary: string): string {
-  const head = `stopped_by_root (reason: ${reason})`
+/** The report summary of a child stopped on request: who asked and why, then whatever the child left. */
+export function requestedStopSummary({ kind, why }: WorkerStopRequest, summary: string): string {
+  const head = `${kind} (reason: ${why})`
   return summary === '' ? head : `${head}\n${summary}`
 }

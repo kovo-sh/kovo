@@ -7,7 +7,13 @@
 // emitting `checkout.session.async_payment_succeeded`. The portal lists the customer's subscriptions and can cancel
 // one at period end or resume it, then links back to `return_url`.
 import { StripeError, mergeMetadata } from './params.mjs'
-import { TEST_CARDS, TEST_CARD_NUMBERS, bankPaymentMethod, cardPaymentMethod } from './shapes.mjs'
+import {
+  TEST_CARDS,
+  TEST_CARD_NUMBERS,
+  bankPaymentMethod,
+  cardPaymentMethod,
+  lineAmount,
+} from './shapes.mjs'
 
 /** @typedef {import('./ledger.mjs').StripeObject} StripeObject @typedef {import('./ledger.mjs').EmulatePort} EmulatePort */
 
@@ -20,8 +26,18 @@ const esc = value =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;')
 
-const money = (amount, currency) =>
-  `${(amount / 100).toFixed(2)} ${String(currency ?? '').toUpperCase()}`
+/** How many decimals Stripe reads in an amount of these currencies; every other one has 2 (docs.stripe.com/currencies). */
+const DECIMALS = new Map([
+  ...['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'].map(
+    code => /** @type {const} */ ([code, 0]),
+  ),
+  ...['BHD', 'JOD', 'KWD', 'OMR', 'TND'].map(code => /** @type {const} */ ([code, 3])),
+])
+const money = (amount, currency) => {
+  const code = String(currency ?? '').toUpperCase()
+  const decimals = DECIMALS.get(code) ?? 2
+  return `${(amount / 10 ** decimals).toFixed(decimals)} ${code}`
+}
 
 /** @param {number} status @param {string} title @param {string} body */
 function page(status, title, body) {
@@ -57,8 +73,9 @@ export function billingPages({ ledger, subs, portals, now }) {
       const every = price?.recurring
         ? ` every ${price.recurring.interval_count > 1 ? `${price.recurring.interval_count} ` : ''}${price.recurring.interval}`
         : ''
-      const name = price?.nickname ?? price?.product ?? li.price
-      const amount = money((price?.unit_amount ?? 0) * li.quantity, price?.currency)
+      const product = price === null ? null : await io.product(price.product)
+      const name = price?.nickname ?? product?.name ?? li.price
+      const amount = money(price === null ? 0 : lineAmount(price, li.quantity), price?.currency)
       rows.push(`<li>${esc(li.quantity)} × ${esc(name)}: ${esc(amount)}${esc(every)}</li>`)
     }
     const trial = extra?.subscription_data?.trial_period_days
@@ -136,8 +153,12 @@ export function billingPages({ ledger, subs, portals, now }) {
     if (extra.mode === 'subscription') {
       const sd = extra.subscription_data
       const items = []
-      for (const li of extra.line_items)
-        items.push({ price: await io.price(li.price), quantity: li.quantity, metadata: {} })
+      const once = []
+      for (const li of extra.line_items) {
+        const price = await io.price(li.price)
+        const into = price.recurring === null ? once : items
+        into.push({ price, quantity: li.quantity, metadata: {} })
+      }
       const days = Number(sd.trial_period_days ?? 0)
       const trialEnd =
         sd.trial_end !== undefined ? Number(sd.trial_end) : days > 0 ? at + days * 86_400 : null
@@ -145,6 +166,7 @@ export function billingPages({ ledger, subs, portals, now }) {
         const sub = await subs.createFrom(io, {
           customer: customer.id,
           items,
+          once,
           trialEnd,
           paymentMethod: pm.id,
           collection: 'charge_automatically',

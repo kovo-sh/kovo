@@ -60,6 +60,9 @@ import {
   type DeniedRequest,
   type RootNavAttempt,
 } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
+import { brokerFailureDetailOf } from '../src/server/boundary/transport/broker-denial.ts'
+import { BrowserResponseTruncated } from '../src/server/boundary/browser/wire-tap-page-response.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
@@ -67,7 +70,7 @@ import type {
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -140,6 +143,7 @@ function ledgerSite(reply: (path: string) => BrokerReply, tier: 1 | 2 = 2) {
     pageOrigin: APP,
     persona: undefined,
     brokerScope: { runId: `run-${randomUUID()}` },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: UNGUARDED_REQUESTS,
     secrets: [],
@@ -263,8 +267,18 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     assert.deepEqual(
       denied.filter(d => d.reason.kind === 'broker_failed').map(d => d.reason),
       [
-        { kind: 'broker_failed', code: 'network_error' },
-        { kind: 'broker_failed', code: 'response_body_ceiling' },
+        {
+          kind: 'broker_failed',
+          code: 'network_error',
+          detail: 'Error: upstream timed out',
+        },
+        {
+          kind: 'broker_failed',
+          code: 'response_body_ceiling',
+          detail: brokerFailureDetailOf(
+            new BrowserResponseTruncated('script', APP, BROKER_RESPONSE_BODY_HARD_MAX_BYTES + 1),
+          ),
+        },
       ],
     )
     assert.deepEqual(
@@ -370,6 +384,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       () => undefined,
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     ).custody
     const port = createBrowserPort({
       openBrowser: async () => ({
@@ -378,7 +393,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
             seen.push(req)
             return { page, navCustody, closed: new Promise<void>(() => undefined) }
           },
-          visitPage: unexpectedHandleLivePage as never,
+          visitPage: async () => assert.fail('no page is visited'),
         },
         close: async () => undefined,
       }),
@@ -396,9 +411,10 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: [],
+      dialogNonces: () => [],
       entry,
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
     await live.close()
     assert.equal(seen.length, 1)
@@ -453,6 +469,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       () => notes++,
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     )
     const doc = { url: `${APP}/continue?next=x`, resourceType: 'document' }
     // A subresource, a child-frame document and a POST to the URL never are the entry.
@@ -484,6 +501,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       () => assert.fail('no entry'),
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     )
     const out = await routeThrough(lease, {
       url: `${APP}/continue?next=x`,
@@ -502,6 +520,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       () => undefined,
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     )
     const custody: LiveNavCustody = lease.custody
     // The live page's own `onDenied` order: stamp into custody first, then count the denial on the ledger.

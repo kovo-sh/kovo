@@ -5,10 +5,11 @@
   "description": "BH49 R3-05 review variant: the tenant context is selected by Host. The before-read and afterRead carry the same tenant-context header but different Host values, so the afterRead's 404 comes from another virtual tenant, not from the probe. Host is a transport header for BH39 parity, so the request-plane binding compares origin and Host separately and rejects with `readback_operation_mismatch`. Clean twin: the same Host on both readbacks confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/signed-url-exchange.ts"
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

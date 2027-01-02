@@ -27,6 +27,13 @@ export const INFRA_FAULT_EXIT = 75
 export const RESULT_STRANDED_EXIT = 76
 
 /**
+ * A Docker landing suite was started and ran out of its own time (merge-docker-suite.mts). Its own code, never 124: that
+ * also reads from a wait that ended before the suite began. No gate lists it as a verdict: only merge-stream.sh
+ * `run_docker_suite`, which knows whether the diff changes the suite, makes it a failure (1) or no verdict (75).
+ */
+export const SUITE_TIMED_OUT_EXIT = 79
+
+/**
  * How a remote job ended, as its exit (pool-scheduler remote-exec / remote-gate). The ONE producer vocabulary that
  * gateVerdict classifies: `not_run` (launch / node lost: retry elsewhere), `stranded` (ran, commits kept on the node),
  * `status` (the job's own read-back status, which may be 0).
@@ -51,7 +58,8 @@ export function remoteJobEndExit(end: RemoteJobEnd): number {
 
 /**
  * Why an observation produced no usable verdict (`remote`: origin refused / could not be reached for a landing push;
- * `stranded`: the job ran but its result never came back, RESULT_STRANDED_EXIT).
+ * `stranded`: the job ran but its result never came back, RESULT_STRANDED_EXIT; `unplaced`: no node took a remote-only
+ * gate, so nothing ran on any head).
  */
 export type InfraFault =
   | 'setup'
@@ -61,6 +69,7 @@ export type InfraFault =
   | 'no_verdict'
   | 'remote'
   | 'stranded'
+  | 'unplaced'
 
 export type InfraVerdict<T> =
   | { readonly kind: 'conclusive'; readonly value: T }
@@ -382,19 +391,26 @@ export function reviewOutcome(r: KernelReviewResult): MergeOutcome {
     case 'violation':
       return { kind: 'violation', note: r.note }
     case 'infra_fault':
-      return faultOutcome('no_verdict', r.note)
+      return faultOutcome(r.fault, r.note)
     default:
       return assertNever(r)
   }
 }
 
+/** `host` of a remote-only gate whose placement was attempted and that no headless node took: no gate process started. */
+export const NO_HEADLESS_NODE = 'no-headless-node'
+
 /**
  * A gate's wire result (`deps.gate` / makeDefaultGate / the speculative wrapper: `{ ok, unavailable?, fault? }`) ->
- * outcome. `unavailable` (exit 75, a kill, an unreachable host: gateOutcome) is an infra fault whatever `ok` says.
+ * outcome. `unavailable` (exit 75, a kill, an unreachable host: gateOutcome) is an infra fault whatever `ok` says;
+ * on NO_HEADLESS_NODE it is `unplaced`, the pool's fault and no head's.
  */
 export function gateResultOutcome(g: Readonly<Record<string, unknown>>): MergeOutcome {
   if (g.unavailable === true)
-    return faultOutcome('setup', typeof g.fault === 'string' ? g.fault : '')
+    return faultOutcome(
+      g.host === NO_HEADLESS_NODE ? 'unplaced' : 'setup',
+      typeof g.fault === 'string' ? g.fault : '',
+    )
   return g.ok === true ? { kind: 'pass' } : { kind: 'violation', note: '' }
 }
 
@@ -408,8 +424,8 @@ export type FaultKind = InfraFault | 'push_protection'
  * What a fault means to every consumer (queue verdictPatch, recall sweeper patchFor, landing publisher, kernel-review
  * CLI). `content`: a rejection of the change itself -> violation (spends attempts, never re-queued for free).
  * `head`: retriable infra fault observed on the ticket's own head run -> re-queued free but charged to the head's
- * RETRY_BUDGET. `environment`: retriable fault of the shared environment (origin outage) -> re-queued, never charged
- * to one head (landings halt on the ledgered incident until origin recovers).
+ * RETRY_BUDGET. `environment`: retriable fault of the shared environment (origin outage: landings halt on the ledgered
+ * incident until it recovers; a pool that placed no gate) -> re-queued, never charged to one head.
  */
 export type FaultClass = 'content' | 'head' | 'environment'
 
@@ -419,6 +435,7 @@ export function faultClass(kind: FaultKind): FaultClass {
     case 'push_protection':
       return 'content'
     case 'remote':
+    case 'unplaced':
       return 'environment'
     case 'setup':
     case 'spawn':
@@ -440,13 +457,14 @@ const FAULT_KINDS: ReadonlySet<string> = new Set<FaultKind>([
   'no_verdict',
   'stranded',
   'remote',
+  'unplaced',
   'push_protection',
 ])
 const isFaultKind = (v: unknown): v is FaultKind => typeof v === 'string' && FAULT_KINDS.has(v)
 
 /**
  * The ONE bounded retry budget of the merge train: re-queues a ticket may spend on RETRY_STATUSES (merge-status.mts;
- * merge-train-queue MAX_ATTEMPTS) and, separately counted, `head`-class infra faults one head may be re-queued for
+ * merge-train-settlement.mts MAX_ATTEMPTS) and, separately counted, `head`-class infra faults one head may be re-queued for
  * free (`infraFaults`). A persistent head fault (a gate the branch hangs, a review that never names a verdict) ends
  * terminal after RETRY_BUDGET claims instead of re-queueing forever.
  */
@@ -543,6 +561,7 @@ export function infraFaultLine(o: {
     | 'preflight_review'
     | 'landing_review'
     | 'landing_push'
+    | 'landing_ref'
     | 'landing_check'
     | 'claim_reread'
   readonly branches: readonly string[]

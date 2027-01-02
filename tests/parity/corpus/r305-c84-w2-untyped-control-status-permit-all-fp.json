@@ -6,7 +6,7 @@
   "description": "C84-W2 (R3-05 independent review) rejecting pin for the TypedOutcome migration of the control-legitimacy denied-control gate: the anonymous control on a permit-all route is served under an out-of-band wire status (600) the fold types as ambiguous/unknown, the probe adds one routing-header carrier and is served 2xx, and a bare anonymous sibling with neither element is also served 2xx (permit-all witness). An untyped control status is no denial, so this must never confirm as auth_bypass; the widened gate additionally runs the anonymous-ablation / credential-escalation checks on it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/proof-kernel/boolean-differential.ts",
       "src/server/proof-kernel/control-legitimacy.ts",
       "src/server/proof-kernel/publicness.ts"

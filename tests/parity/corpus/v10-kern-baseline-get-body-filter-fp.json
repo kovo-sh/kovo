@@ -6,7 +6,8 @@
   "description": "Opus R3-05 R3 B-N2a FP bypass pin: org_b_owner's collection GET baseline carries a JSON filter body ({\"filter\":{\"name\":\"zzz\"},\"limit\":1}) on GET /api/projects so shared projects appear absent despite an empty query string. Strict empty-request-body check fails closed with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

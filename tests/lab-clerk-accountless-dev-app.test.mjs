@@ -261,8 +261,16 @@ test('a boot gives compose both keys as process env only: never argv, never the 
   const compose = []
   const engine = {
     kovoProject: 'kovo',
-    docker: async args => assert.fail(`no docker call: ${args.join(' ')}`),
+    // Only the question a failed boot asks: is the engine alive?
+    docker: async args =>
+      args[0] === 'version'
+        ? { code: 0, stdout: '29.1.3\n', stderr: '' }
+        : assert.fail(`no docker call: ${args.join(' ')}`),
     compose: async (args, options) => {
+      if (args[0] === 'version') {
+        assert.ok(!JSON.stringify([args, options]).includes(SK), 'the version check gets no key')
+        return { code: 0, stdout: '5.8.1\n', stderr: '' }
+      }
       compose.push({ args, env: options?.env })
       // Compose echoing an interpolated value into its error: the boot result must not carry it.
       return {
@@ -280,7 +288,7 @@ test('a boot gives compose both keys as process env only: never argv, never the 
   }
   const result = await lab.labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: join('.kovo', 'lab.compose.yml'),
     service: null,
     port: null,
@@ -620,6 +628,24 @@ test('kovo persona add --create-in-clerk removes the persona again when Clerk re
   const usage = await cli(repo, home, argv('ada@app-a.test'), { personaIo: refusing })
   assert.equal(usage.code, 8)
   assert.match(JSON.parse(usage.stdout).data.message, /Clerk refuses ada@app-a\.test.*example\.com/)
+
+  // A live key put into `.kovo/.env` while the lab ran: the same words as a boot, and no call to Clerk or Kovo's server.
+  const live = `sk_${'live'}_${'A1b2'.repeat(6)}`
+  writeFileSync(join(repo, '.kovo', '.env'), `CLERK_SECRET_KEY=${live}\n`)
+  const before = fake.calls.length
+  const refused = await cli(repo, home, argv('ada@example.com'), {
+    personaIo: { ...refusing, fetch: async () => assert.fail('Clerk is not asked') },
+  })
+  assert.equal(refused.code, 1)
+  assert.match(
+    JSON.parse(refused.stdout).data.message,
+    /^\.kovo\/\.env:1 sets CLERK_SECRET_KEY to a live key\. A scan changes data/,
+  )
+  assert.ok(!(refused.stdout + refused.stderr).includes(live))
+  assert.deepEqual(
+    fake.calls.slice(before).filter(c => c.name !== 'projectData'),
+    [],
+  )
 })
 
 test('kovo lab down --purge deletes the stored Clerk keys; a plain down keeps them for the next boot', async t => {

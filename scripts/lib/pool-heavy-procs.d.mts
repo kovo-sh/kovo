@@ -5,6 +5,8 @@ export interface HeavyCensus {
   readonly kindCores?: Readonly<Record<string, number>>
   readonly [kind: string]: unknown
 }
+/** Launch-burst window of a heavy group (the load1 lag bridge). */
+export declare const HEAVY_RAMP_MS: number
 export declare const HEAVY_PS_ARGS: readonly string[]
 export declare const PGID_PS_ARGS: readonly string[]
 export declare const REMOTE_HEAVY_PROC_AWK: string

@@ -28,7 +28,7 @@ import {
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
-import { crossSiteActionCustody } from '../src/server/verify/coding-prove/prove-playwright-page-wrap.ts'
+import { crossSiteActionCustody } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
@@ -37,6 +37,7 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 describe('live witness -> browser_exec settlement (hermetic, untouched kernel)', () => {
   test('genuine cross-principal stored execution on a clean live page confirms', async () => {
@@ -237,7 +238,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       reason: 'no_live_lease',
     })
     const lease = new LiveExecAttestation({
-      nonces: [],
+      nonces: () => [],
       helpers: attestorHelper(1).helpers,
       scrub: t => t,
       signal: new AbortController().signal,
@@ -321,9 +322,10 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: nonces,
+      dialogNonces: () => nonces,
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
   }
 

@@ -31,6 +31,42 @@
       }
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "alice",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/api/me/notes",
+      "path": "/api/me/notes",
+      "status": 200,
+      "body": {
+        "notes": [
+          {
+            "id": "n1",
+            "owner": "u-alice"
+          }
+        ]
+      }
+    },
+    {
+      "principal": "bob",
+      "tenant": "globex",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/api/me/notes",
+      "path": "/api/me/notes",
+      "status": 200,
+      "body": {
+        "notes": [
+          {
+            "id": "n9",
+            "owner": "u-bob"
+          }
+        ]
+      }
+    }
+  ],
   "truthCitations": [
     {
       "path": "src/handlers.js",

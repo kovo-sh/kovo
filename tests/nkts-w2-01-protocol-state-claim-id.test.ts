@@ -154,7 +154,7 @@ async function sealedBy(calls: readonly { readonly oracle: string; readonly mode
     },
   )
   try {
-    const script = `kovo.bind({ probe: await kovo.http('member', '/items/7', { method: 'POST', json: {} }) })`
+    const script = `await kovo.probe(() => kovo.user('member').fetch('/items/7', { method: 'POST', json: {} }))`
     for (const call of calls) {
       const out = await rt.kernel.runProofScript({ ...call, args: {}, script })
       assert.equal(out.confirmed, false)
@@ -174,7 +174,7 @@ async function sealedBy(calls: readonly { readonly oracle: string; readonly mode
 
 test('live: alias and mode seal the sub-oracle, and each keeps its lead on one endpoint', async () => {
   const run = await sealedBy([
-    { oracle: 'protocol_state', mode: 'step_up_bypass' },
+    { oracle: 'step_up_bypass', mode: 'step_up_bypass' },
     { oracle: 'jwt_oauth_bypass' },
     { oracle: 'step_up_bypass' },
   ])

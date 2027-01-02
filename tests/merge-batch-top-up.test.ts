@@ -2,7 +2,7 @@
  * Top-up of a red batch's retest, train side (merge-train-speculative.mts `topUp` port, merge-train-queue.mjs `joins`):
  *   - waiting tickets join the kept members up to the batch size, settle with the head and count as no batch of their
  *     own in the measured batch pass rate;
- *   - a critical ticket, another kernel class, a re-armed failure and a member of this cycle never join;
+ *   - a critical ticket, another kernel class, gate lane or Docker side, a re-armed failure and a member of this cycle never join;
  *   - a candidate stacked on the red tip is released first, so its tickets join instead of waiting for its dead gate;
  *   - a later retest tops up again, into the same batch;
  *   - a waiting fast lane does not stop it (the retest runs anyway), but no further batch starts in this cycle;
@@ -38,7 +38,13 @@ import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // The untyped queue module (its .d.mts declares the public surface only).
-const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const q = {
+  ...(await import(
+    pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href)),
+}
 
 const SIZE = 8
 const FAST_LANE = {
@@ -98,7 +104,7 @@ async function redHead(t: TestContext, sc: Scenario) {
       file,
       JSON.stringify({
         schema: q.readQueue(join(dir, 'absent.json')).schema,
-        batchSize: SIZE,
+        batchBand: { min: SIZE, max: SIZE },
         entries,
       }),
     )
@@ -178,6 +184,8 @@ async function redHead(t: TestContext, sc: Scenario) {
       dequeueReadyBatch: o =>
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: SIZE }) as QueueClaim[],
       claimableTickets: () => q.claimableTickets(file),
+      // `stacked` takes the waiting tickets as overflow: ones that fit the next batch never gate beside the head.
+      fitsNextBatch: o => !sc.stacked && q.fitsNextBatch({ ...o, file, env, soloSlots: SIZE }),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: sc.stacked ? 0.9 : 0.1, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
@@ -185,6 +193,7 @@ async function redHead(t: TestContext, sc: Scenario) {
         q.applyBatchResults(claims, results, { ...o, file }),
     },
     redLockPath,
+    codeFreshness: { check: () => ({ stale: false }) },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),

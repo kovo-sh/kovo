@@ -4,12 +4,13 @@
  *
  *   - `premise`: `--premise '<METHOD> <path>'` (the zero-send RBAC premise query);
  *   - `prove_oracle`: a named oracle (`--oracle <o>`, or the legacy `--prove <o>` alias) settles two isolated rounds;
- *   - `prove_inline`: a bare `--prove`, or a script that calls `kovo.prove(...)`, settles through the universal witness-gated set settlement (no CLI mode switch
+ *   - `prove_inline`: a bare `--prove`, or a script that calls a proof primitive (`kovo.probe`, `kovo.control`,
+ *     `kovo.crossSite` or `kovo.chain`), settles through the universal witness-gated set settlement (no CLI mode switch
  *     needed: the script's own proof mark selects it);
  *   - `explore`: everything else runs one zero-custody recon round that never settles.
  *
  * `scriptCallsKovoProve` reads the TypeScript AST (`typescript-v6`, the parser every script preflight shares), so a
- * `kovo.prove` inside a comment, a string or a template literal never routes a script into a proof round.
+ * proof mark inside a comment, a string or a template literal never routes a script into a proof round.
  */
 import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
@@ -28,10 +29,11 @@ interface KovoRunRouteArgs {
 }
 
 const KOVO_GLOBAL = 'kovo'
-/** The `kovo` member that marks a probe. */
-const PROVE_MEMBER = 'prove'
+/** The `kovo` members only a proof round settles. `kovo.setup` alone claims nothing. */
+const isProofMember = (name: string): boolean =>
+  name === 'probe' || name === 'control' || name === 'crossSite' || name === 'chain'
 
-/** `kovo.prove` / `kovo?.prove` / `kovo['prove']`: the callee names the `kovo` probe-marking member. */
+/** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names a `kovo` proof member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
   const ts = compiler()
   const target = ts.isParenthesizedExpression(callee) ? callee.expression : callee
@@ -39,24 +41,24 @@ function isKovoProveCallee(callee: ts.Expression): boolean {
     return (
       ts.isIdentifier(target.expression) &&
       target.expression.text === KOVO_GLOBAL &&
-      target.name.text === PROVE_MEMBER
+      isProofMember(target.name.text)
     )
   if (ts.isElementAccessExpression(target))
     return (
       ts.isIdentifier(target.expression) &&
       target.expression.text === KOVO_GLOBAL &&
       ts.isStringLiteralLike(target.argumentExpression) &&
-      target.argumentExpression.text === PROVE_MEMBER
+      isProofMember(target.argumentExpression.text)
     )
   return false
 }
 
-/** True when the script's syntax tree holds a `kovo.prove(...)` call (never in comments / strings). */
+/** True when the script's syntax tree holds a proof primitive's call (never in comments / strings). */
 export function scriptCallsKovoProve(scriptSource: string): boolean {
   const ts = compiler()
   if (scriptSource.length === 0) return false
   // A script is the BODY of an async function (the round realm's compile shape): parse it as one, so a top-level
-  // `await (kovo.prove)(...)` or `return` reads exactly as the host runs it (never `await` as an identifier).
+  // `await (kovo.probe)(...)` or `return` reads exactly as the host runs it (never `await` as an identifier).
   const sf = ts.createSourceFile(
     '/kovo-run-script.ts',
     `(async () => {\n${scriptSource}\n})`,

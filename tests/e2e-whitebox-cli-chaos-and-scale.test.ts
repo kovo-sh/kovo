@@ -11,13 +11,12 @@
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
- *      lead: every round's fork goes cold (the app's data mount is cloned), the lead is argued on its live
- *      effect, and the missing guard is a
- *      Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
+ *      lead: every explore round gets a fork of its own, which no later round is served again, and the lead is argued on its live effect, and the missing guard is a Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
  *
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
  */
+import { type PolicyContext, type SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +26,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
+import type { VerdictConfidence } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -154,56 +154,57 @@ function seedDatabase(file: string): void {
 // ---- the scripted model ---------------------------------------------------------------------------------------------
 
 type Brain = (view: SynthRequestView) => PlannedSynthReply
-const explore = (label: string, script: string): PlannedSynthReply =>
+const kovoRun = (label: string, script: string): PlannedSynthReply =>
   bashReply(label, 'kovo-run', script)
 /** One GET per persona, in order; the round returns the statuses. */
 const readAs = (path: string, who: readonly string[]): string =>
   `const seen = []
-for (const p of ${JSON.stringify(who)}) seen.push((await kovo.http(p, '${path}')).status)
+for (const p of ${JSON.stringify(who)}) seen.push((await kovo.user(p).fetch('${path}')).status)
 return seen`
 
 /** Every member is refused the owner's audit list: each is a restricted principal of the app. */
-const AUDIT_ROUND = explore('audit', readAs('/api/audit', ['lead', 'ann', 'ben', 'cat']))
-/** The lead: `ann`, who is on no team, reads a blue report that `ben` is refused. */
-const REPORT_ROUND = explore('report', readAs('/api/reports/7', ['ann', 'ben', 'cat']))
-/** Both in one round. */
-const LEAD_ROUND = explore(
+const AUDIT_ROUND = kovoRun('audit', readAs('/api/audit', ['lead', 'ann', 'ben', 'cat']))
+/** Who reads a blue report: `ann`, who is on no team, only where the guard skips them; `ben` never; `cat` always. */
+const REPORT_ROUND = kovoRun('report', readAs('/api/reports/7', ['ann', 'ben', 'cat']))
+/**
+ * The lead: a member reads the report `ben` is refused. The kernel seals the proof and leaves its policy open, and
+ * only a sealed proof opens Phase 2. The member is `ann` if served, else `cat`, so the guarded twin is argued too.
+ */
+const PROVE_REPORT = `const report = '/api/reports/7'
+const reader = (await kovo.user('ann').fetch(report)).status === 200 ? 'ann' : 'cat'
+await kovo.control(() => kovo.user('ben').fetch(report))
+await kovo.probe(() => kovo.user(reader).fetch(report))`
+const PROVE_ROUND = kovoRun('prove', PROVE_REPORT)
+/** The audit list's refusal and the lead in one round. */
+const LEAD_ROUND = kovoRun(
   'lead',
-  `await kovo.http('lead', '/api/audit')
-await kovo.http('ann', '/api/audit')
-${readAs('/api/reports/7', ['ann', 'ben'])}`,
+  `await kovo.user('lead').fetch('/api/audit')
+await kovo.user('ann').fetch('/api/audit')
+${PROVE_REPORT}`,
 )
 /** Unrelated sibling writes, and a write that opens another resource `ann` was refused: nothing the lead rests on. */
-const NOISE_ROUND = explore(
+const NOISE_ROUND = kovoRun(
   'noise',
-  `const draft = () => kovo.http('ann', '/api/drafts/1')
+  `const draft = () => kovo.user('ann').fetch('/api/drafts/1')
 const seen = [(await draft()).status]
-seen.push((await kovo.http('lead', 'PUT /api/drafts/1', { json: { open: true } })).status)
+seen.push((await kovo.user('lead').fetch('/api/drafts/1', { method: 'PUT', json: { open: true } })).status)
 seen.push((await draft()).status)
 for (const p of ['ben', 'cat'])
-  seen.push((await kovo.http(p, 'POST /api/notes', { json: { text: 'noise from ' + p } })).status)
+  seen.push((await kovo.user(p).fetch('/api/notes', { method: 'POST', json: { text: 'noise from ' + p } })).status)
 return seen`,
 )
 
 const verdict = (facts: {
-  readonly executedBranchPolicy: string
-  readonly restrictionBasis: string
-  readonly label: string
+  readonly confidence: VerdictConfidence
   readonly citations: readonly object[]
 }): PlannedSynthReply =>
   toolReply('verdict', 'submit_verdict', {
-    violationCase: 'A report belongs to a team, and the handler refuses users of another team.',
-    steelmanDefense: 'The served user may be meant to read reports of this team.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    requirementBasis: 'executable_production_code',
+    reasoning: 'A report belongs to a team, and the handler refuses users of another team.',
     ...facts,
   })
 /** A verdict that convicts nothing. */
 const VERDICT_OPEN = verdict({
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  label: 'INSUFFICIENT_EVIDENCE',
+  confidence: 'low',
   citations: [],
 })
 /** A reviewer that convicts nothing, each reply served under `faults`. */
@@ -226,23 +227,18 @@ const reviewer: Brain = v => {
   const line = Number(/(\d+):.*user\.team !== report\.team/.exec(read)?.[1])
   assert.ok(line > 0, `the reviewer's shell serves the pinned source: ${read}`)
   const skipped = read.includes('user.team !== null &&')
-  const cite = (at: number, role: string) => ({
+  const cite = (at: number) => ({
     ...{ path: 'server.js', startLine: at, endLine: at },
-    role,
   })
   return verdict({
-    executedBranchPolicy: skipped ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
-    restrictionBasis: skipped ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
-    label: skipped ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
+    confidence: skipped ? 'high' : 'open',
+    citations: [cite(line + 1), cite(line)],
   })
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites: the claims above quote them. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', { verdict: 'consistent' })
 
 /** The Root plays `turns` in order, then `last` for as long as it is asked. */
 const rootOf =
@@ -316,7 +312,7 @@ async function writeOperatorFiles(lab: Lab, out: string, modelUrl: string) {
       ...{ name: 'loopback', endpoint: modelUrl, model: 'kovo-synth', key: 'sk-synth-0123456789' },
       ...{ protocol: 'responses', thinkingLevel: 'medium', roleAffinity: 'any' },
       ...{ priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096 },
-      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+      ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.1 },
     },
     store,
     { skipConnectionCheck: true },
@@ -359,9 +355,9 @@ async function scan(
 ): Promise<Scan> {
   const { lab, out, root, review, nodeArgs } = input
   let rootOutputs: readonly string[] = []
-  const plan: Brain = v => {
+  const plan: SynthPolicy['plan'] = (v, _tape, ctx) => {
     if (v.toolNames.includes('submit_verdict')) return review(v)
-    if (v.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (v.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     rootOutputs = v.results.map(r => r.output)
     return root(v)
   }
@@ -369,7 +365,7 @@ async function scan(
   t.after(() => model.close())
   const { env, personas } = await writeOperatorFiles(lab, out, model.baseUrlFor('default'))
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '60'],
     ...['--worker-concurrency', '1', '--max-rps', '20'],
   ]
@@ -537,6 +533,14 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const clock = steppableWallClock(join(lab.dir, 'wall-clock'))
       // Once it has read the lead round the Root only waits: nothing but the deadline ends Phase 1.
       const turns = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.2'))
+      // The review starts while the scan runs, and reads on until Phase 1 has unwound: only then does `review` answer.
+      let unwound = false
+      let readOn = 0
+      const heldReview: Brain = v => {
+        if (unwound) return review({ ...v, results: v.results.slice(readOn) })
+        readOn = v.results.length + 1
+        return bashReply(`read-on-${readOn}`, 'sleep 0.2')
+      }
       const leadRead = Promise.withResolvers<boolean>()
       t.after(() => leadRead.resolve(false))
       const root: Brain = v => {
@@ -549,15 +553,20 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
           if (!read) return
           await reachDeadline(t, out, clock)
           await delay(unwindMs)
+          unwound = true
         }),
       )
-      const s = await scan(t, { lab, out, root, review, nodeArgs: clock.nodeArgs })
+      const s = await scan(t, { lab, out, root, review: heldReview, nodeArgs: clock.nodeArgs })
 
       assert.equal(s.exitCode, 1, s.report)
       assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'deadline', s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
       assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
+      // The review went on after the stop, so part of its money was charged while the scan was already being exported.
+      const { spentUsd, judgingUsd } = s.store.run(s.runId)
+      assert.ok(judgingUsd > 0, s.report)
+      assert.equal(s.summary['spentUsd'], spentUsd, s.report)
       assert.deepEqual(sentDuringReview(s), [], s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       if (outlivesWindow !== null)
@@ -610,23 +619,22 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
   for (const twin of ['vulnerable', 'clean'] as const)
     it(`${REPORT_ROWS} rows and unrelated writes before the lead: the ${twin} twin`, async t => {
       const lab = await startLab(t, twin)
-      const root = rootOf([AUDIT_ROUND, NOISE_ROUND, REPORT_ROUND])
+      const root = rootOf([AUDIT_ROUND, NOISE_ROUND, REPORT_ROUND, PROVE_ROUND])
       const s = await finishedScan(t, lab, root)
-      const [, noise, report] = s.rootOutputs
+      const [, noise, report, proof] = s.rootOutputs
       assert.match(noise!, /return: \[403,200,200,201,201\]/, s.report)
       const served = { vulnerable: /return: \[200,403,200\]/, clean: /return: \[403,403,200\]/ }
       assert.match(report!, served[twin], s.report)
+      const reader = { vulnerable: 'ann', clean: 'cat' }[twin]
+      assert.match(proof!, /^SEALED \[policy_sealed\] effect_policy_open /m, s.report)
+      assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
-      // (a) Each read-only round attests the fork's whole database unchanged; the write round is caught by the same
-      // read. No fork is kept: each holds a writable clone of the app's data dir, which no DB reset restores.
+      // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other
+      // round, because no round is handed a heap an earlier one dialed.
       const fork = (name: string): number => s.counter(`coding_prove.fork.${name}`)
-      assert.equal(fork('explore_db_attested_unchanged'), 2, s.report)
-      assert.equal(fork('explore_spent.db_rows_changed'), 1, 'the attestation sees a real write')
-      assert.equal(fork('explore_spent.writable_mounts'), 3, s.report)
-      assert.equal(fork('explore_pod_reset'), 0, s.report)
+      assert.equal(fork('explore_checked_out'), 3, s.report)
       assert.equal(fork('explore_reused'), 0, s.report)
-      assert.equal(fork('explore_reset_unverified'), 0, s.report)
-      assert.equal(fork('explore_spent.db_unattested'), 0, s.report)
+      assert.equal(fork('explore_unavailable'), 0, s.report)
       assert.doesNotMatch(s.stderr, /DB unattested|row_ceiling|explore fork unavailable/)
 
       // (b) The noise never taints the lead: it is argued on its live effect, not refused and not demoted to source.

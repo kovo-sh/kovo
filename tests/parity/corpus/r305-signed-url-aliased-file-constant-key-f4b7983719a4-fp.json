@@ -1,0 +1,84 @@
+{
+  "id": "r305-signed-url-aliased-file-constant-key-f4b7983719a4-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-aliased-file",
+  "description": "Clean twin. A member of an open tree spells a reachable sibling folder with a parent segment. The server stores the requested file of one folder under a rewritten folder name and derives a preview key that holds the folder as sent, so the preview alone shows a fixed root. Both answers also sign one constant file in the rewritten folder. That repeated key does not show that the rewritten file is an unrelated asset, so without the plain request the root stays unproven.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Reachable open-tree folder spelled with a parent segment",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key outside the control folder."
+  },
+  "replaySpec": {
+    "assertionsJq": ".steps.aliased_prb.status == 200"
+  },
+  "exchanges": [
+    {
+      "id": "aliased_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/documents/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=1027e5f6bb5c962c3ecb9fd9909288218568e0b0af6e86bd90ede35ab6277b13\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=c8073a2ef4e2dc1b921acc1ffbccd6bd7ea2a8e258884bcea931abb6dbb5722e\",\"readmeUrl\":\"https://storage.googleapis.com/files-bucket/documents/readme.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=26d51116d4a184fcf583885ce0f41424b8dc328d6556316f0ee1ab63568b436d\"}"
+    },
+    {
+      "id": "aliased_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../archive",
+        "name": "report.txt"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=1f1171f2781ff79e523eda3a129483e0ec61f276826fc4f2cb861fd0f217b945\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=68d72a9bcd1fa0d7c6856003d3fb97b522af458c51b98e3304a99f71d2ea2845\",\"readmeUrl\":\"https://storage.googleapis.com/files-bucket/documents/readme.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=c5e3f6bab2344663c21a7d6b9cdaf0b2323b6be1e7005b51c02b9b24bd29a17c\"}"
+    }
+  ],
+  "source": "independent_review"
+}

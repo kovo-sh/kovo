@@ -1,12 +1,11 @@
 {
   "id": "r305-sa-k1-prg-query-id-minted-token-read-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-objbind-prg-mount-scope",
-  "description": "Object-binding (F-18 PRG query id site): a server-rendered create `POST /resource/create` (body carries only the canary) answers `302 Location: /resource/view?id=<uuid>`, ONE escape-free query pair whose value clears the server-minted identifier floor and was never sent or seen before. The owner reads that exact page back rendering the canary; tenant-B replays the same query selector and is served the victim canary (query_selector arm).",
+  "description": "Object-binding (F-18 PRG query id site): a server-rendered create `POST /resource/create` (body carries only the canary) answers `302 Location: /resource/view?id=<uuid>`, ONE escape-free query pair whose value clears the server-minted identifier floor and was never sent or seen before. The owner reads that exact page back rendering the canary; tenant-B replays the same query selector and is served the victim canary (query_selector arm). Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-arms.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

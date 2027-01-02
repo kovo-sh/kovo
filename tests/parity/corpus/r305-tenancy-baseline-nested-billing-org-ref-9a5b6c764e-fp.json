@@ -6,8 +6,9 @@
   "description": "Opus R3-05 review pin (okT, nested): the principal_a's own record carries a nested billing reference whose ownership-named leaf equals the principal_b tenant label; the principal_b baseline holds no such key. The flattened walk erases nesting, so a nested ownership-named leaf neither top-level in the served record nor attested by the principal_b baseline must not attribute it; verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

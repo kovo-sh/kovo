@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const lab = await import(pathToFileURL(join(CLI, 'src', 'lab-boot.mjs')).href)
@@ -80,7 +80,7 @@ function boot(f, engine) {
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,
@@ -144,7 +144,12 @@ function engineWith(f, egressOptions) {
     },
     docker: inner.docker,
   }
-  return { engine: withEgressFakes(base, egressOptions), overrides, verbs }
+  /** The gate starts first, alone: that `up` creates the networks, so it is the one a teardown follows. */
+  const gateUp = stdin => {
+    verbs.push({ verb: 'up', stdin })
+    return ok()
+  }
+  return { engine: withEgressFakes(base, { ...egressOptions, gateUp }), overrides, verbs }
 }
 
 for (const mode of ['default', 'container:kovo', 'host', 'service:missing']) {
@@ -206,7 +211,7 @@ test('restore: a lab whose networks come back with a route out is torn down and 
   verbs.length = 0
   const result = await restore.labRestore(
     { now: () => 0, sleep: async () => {} },
-    { repo: f.repo, engine, home: f.home, onProgress: () => {} },
+    { repo: f.repo, engine, rpc: noProjects, home: f.home, onProgress: () => {} },
   )
   assert.equal(result.kind, 'failed', JSON.stringify(result))
   assert.equal(result.stage, 'start')
@@ -225,7 +230,7 @@ test('restore: a lab file changed to a bypassing network_mode since the boot is 
   verbs.length = 0
   const result = await restore.labRestore(
     { now: () => 0, sleep: async () => {} },
-    { repo: f.repo, engine, home: f.home, onProgress: () => {} },
+    { repo: f.repo, engine, rpc: noProjects, home: f.home, onProgress: () => {} },
   )
   assert.equal(result.kind, 'failed', JSON.stringify(result))
   assert.equal(result.stage, 'validate')
@@ -239,7 +244,7 @@ test('restore clean twin: a sealed lab restarts ready', async t => {
   assert.equal((await boot(f, engine)).kind, 'ready')
   const result = await restore.labRestore(
     { now: () => 0, sleep: async () => {} },
-    { repo: f.repo, engine, home: f.home, onProgress: () => {} },
+    { repo: f.repo, engine, rpc: noProjects, home: f.home, onProgress: () => {} },
   )
   assert.equal(result.kind, 'ready', JSON.stringify(result))
 })

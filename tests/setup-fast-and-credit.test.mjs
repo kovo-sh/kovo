@@ -11,8 +11,9 @@ import test from 'node:test'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { JOB_SCHEMA, JOB_WAIT_MS, publishJob } from '../packages/cli/src/background-job.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
-import { encodePayload } from '../packages/cli/src/wire.mjs'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
+import { encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const LAB_ORIGIN = 'http://web:3000'
@@ -89,6 +90,7 @@ async function finished(t) {
   const projectId = '11111111-1111-4111-8111-111111111111'
   const record = { projectId, origin: LAB_ORIGIN, restore: null, hostPorts: [] }
   writeFileSync(join(h.home, 'labs', `${labProjectName(h.repo)}.json`), JSON.stringify(record))
+  recordStart(h.home, labProjectName(h.repo), h.repo, null)
   const host = fakeHost()
   const call = async (args, overrides = {}) => {
     const result = await h.cli([...args, '--json'], {
@@ -181,6 +183,7 @@ const creditHttp = balance => async url => {
   if (url.endsWith('/api/v1/key')) return json({ data: { limit_remaining: null } })
   if (url.endsWith('/api/v1/credits'))
     return json({ data: { total_credits: balance, total_usage: 0 } })
+  if (url.includes(serverFnId('listModels'))) return json(encodePayload({ result: [] }).t)
   if (url.includes('/_serverFn/')) return json(encodePayload({ result: { id: 'profile' } }).t)
   return assert.fail(`Unexpected network request ${url}`)
 }
@@ -199,7 +202,8 @@ for (const [balance, code] of [
       request: creditHttp(balance),
       setup: {
         promptKey: async () => ({ kind: 'key', key: KEY }),
-        connectOpenRouter: undefined,
+        prepareOpenRouter: undefined,
+        saveOpenRouter: undefined,
       },
     })
     assert.equal(typed.code, 0, typed.stderr)

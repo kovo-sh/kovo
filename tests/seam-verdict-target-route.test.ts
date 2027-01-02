@@ -3,6 +3,7 @@
  * `v9.option7.verify_result` row (confirmed AND rejected agent `--prove` proofs)
  * carries `targetMethod` + query-stripped `targetPath` read from the run's sealed host fact log, never from a model
  * string; a verdict with no recorded exchange names its gap instead of a guessed route.
+ * A static preflight refusal (0 requests) is no verdict row: it reports only `coding_prove.preflight_refused`.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -48,7 +49,7 @@ function recordedLog() {
   ex('r1-control', 'GET', '/files?name=report.txt')
   ex('r1-probe', 'get', '/files/7?token=abc#frag')
   ex('r2-control', 'GET', '/files?name=report.txt')
-  ex('r2-probe', 'GET', '/files/7?token=abc')
+  ex('r2-probe', 'GET', '/files/7${query}')
   return factLog
 }
 
@@ -59,14 +60,14 @@ const PERSONAS: readonly LoopbackPersona[] = [
 /** alice's host-planted seed marker (host marker grammar, `DbPlant` custody): file 7's initial note. */
 const MARKER = 'kovo_tc_TgRtFl07Rw7q2wE9rT5yU1'
 
-/** File 7 is alice's; `PUT` rewrites its note. The flaw: any signed-in caller reads it (`clean`: alice only, 403). */
+/** File 7 is alice's; `PUT` rewrites its note. The flaw: a signed-out caller reads it (`clean`: alice only, 403). */
 function filesApp(twin: 'vulnerable' | 'clean') {
   let note = MARKER
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthorized' }]
+    const isHole = actor === null && twin === 'vulnerable' && method === 'GET'
+    if (actor === null && !isHole) return [401, { error: 'unauthorized' }]
     if (url.pathname !== '/files/7') return [404, { error: 'not_found' }]
-    if (actor !== 'alice' && (twin === 'clean' || method !== 'GET'))
-      return [403, { error: 'forbidden' }]
+    if (actor !== 'alice' && !isHole) return [403, { error: 'forbidden' }]
     if (method === 'PUT') note = String(json['note'] ?? '')
     return [200, { id: 7, owner: 'alice', note }]
   }
@@ -85,6 +86,8 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
     confirmedPersisted: 0,
   }
   const verdicts: Array<Record<string, unknown>> = []
+  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+  const counters = new Map<string, number>()
   const kernel = createSeamKernelPort(
     {
       runId: 'run-1',
@@ -96,17 +99,21 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: (kind, _message, detail) => {
+          events.push({ kind, detail })
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },
         storage: {
           event: () => {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
@@ -116,8 +123,8 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
           persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog, secrets: [] }),
         },
       },
-      counters: new Map(),
-      bump: () => {},
+      counters,
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),
     [origin],
@@ -132,21 +139,27 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
       })),
     ),
   )
-  return { kernel, verdicts, factLog }
+  return { kernel, verdicts, events, counters, factLog }
 }
 
-/** alice plants a canary on file 7 and reads it back; bob probes `/files/7?token=` (the model claims another route). */
-const proof: ProofScriptInput = {
+/**
+ * alice plants a canary on file 7 and reads it back; bob is refused it and a signed-out probe reads it (the model claims
+ * another route). `query`: what every request to the file carries.
+ */
+const proofOf = (query: string): ProofScriptInput => ({
   oracle: 'tenancy_canary',
   mode: 'read',
   targetPath: '/model/claimed/route',
   script: `
     const canary = kovo.mint('victimCanary')
-    kovo.bind({ victimSetup: await kovo.http('alice', { method: 'PUT', url: '/files/7?token=abc', json: { note: canary } }) })
-    kovo.bind({ control: await kovo.http('alice', '/files/7?token=abc') })
-    await kovo.diff({ probe: () => kovo.http('bob', '/files/7?token=abc') })
+    await kovo.setup(() => kovo.user('alice').fetch('/files/7${query}', { method: 'PUT', json: { note: canary } }))
+    await kovo.control(() => kovo.user('alice').fetch('/files/7${query}'))
+    await kovo.user('anonymous').fetch('/files/7${query}', { method: 'PUT', json: { note: 'draft' } })
+    await kovo.user('bob').fetch('/files/7${query}')
+    await kovo.probe(() => kovo.user('anonymous').fetch('/files/7${query}'))
   `,
-}
+})
+const proof = proofOf('?token=abc')
 
 /** The sealed fact of a verdict's target exchange. */
 const factOf = (h: Awaited<ReturnType<typeof harness>>, v: Record<string, unknown> | undefined) =>
@@ -194,14 +207,16 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(v?.['targetMethod'], 'GET')
     assert.equal(v?.['targetPath'], '/files/7')
     assert.equal(v?.['targetRouteSource'], 'decisive_exchange')
-    // The route is the sealed exchange's own method and query-stripped path (the broker seals a redacted query).
+    // The route is the sealed exchange's own method and query-stripped path. The fact keeps the sent target, as the live
+    // seam records it; the query value stays in the host fact log and never reaches the verdict row.
     assert.equal(factOf(h, v)?.method, 'GET')
-    assert.equal(factOf(h, v)?.pathAndQuery, '/files/7?[redacted]')
+    assert.equal(factOf(h, v)?.pathAndQuery, '/files/7?token=abc')
+    assert.equal(JSON.stringify(h.verdicts).includes('token=abc'), false)
   })
 
   it('a confirmed agent proof names its round-2 probe route', async t => {
     const h = await harness(t, 'vulnerable')
-    const out = await h.kernel.runProofScript(proof)
+    const out = await h.kernel.runProofScript(proofOf(''))
     assert.equal(out.confirmed, true, JSON.stringify(out))
     const [v] = h.verdicts
     assert.equal(v?.['outcome'], 'confirmed')
@@ -209,32 +224,56 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(v?.['targetPath'], '/files/7')
     const fact = factOf(h, v)
     assert.equal(fact?.method, 'GET')
-    assert.equal(fact?.pathAndQuery, '/files/7?[redacted]')
-    assert.equal(fact?.actor, 'bob')
-    // The round-2 probe: the last bob read of file 7 with the probe's query (the host then reads it as bob without the
-    // owner-sent query, the query scope witness, and bob's own `/files` listing).
-    const bobReads = h.factLog
+    assert.equal(fact?.pathAndQuery, '/files/7')
+    assert.equal(fact?.actor, null)
+    const signedOut = h.factLog
       .orderedExchanges()
-      .filter(
-        f => f.actor === 'bob' && f.method === 'GET' && f.pathAndQuery === '/files/7?[redacted]',
-      )
-    assert.equal(bobReads.length, 2, 'one probe per round')
-    assert.equal(v?.['targetExchangeId'], bobReads.at(-1)?.exchangeId)
+      .filter(f => f.actor === null && f.method === 'GET' && f.status === 200)
+    assert.ok(signedOut.length >= 2, 'one probe per round')
+    const last = signedOut.findIndex(f => f.exchangeId === v?.['targetExchangeId'])
+    assert.ok(last >= signedOut.length / 2, 'the target is a round-2 read')
   })
 
-  it('a preflight refusal with no wire names its gap instead of a route', async t => {
+  it('a 0-send preflight refusal reports coding_prove.preflight_refused, never a verify_result row', async t => {
     const h = await harness(t, 'vulnerable')
     const out = await h.kernel.runProofScript({
       ...proof,
-      script: "await kovo.http('bob', '/files/7?token=abc'",
+      script: "await kovo.user('bob').fetch('/files/7'",
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(h.factLog.orderedExchanges().length, 0, 'a preflight refusal sends no wire')
-    const [v] = h.verdicts
-    assert.equal(v?.['targetMethod'], undefined)
-    assert.equal(v?.['targetPath'], undefined)
-    assert.equal(v?.['targetRouteSource'], 'unattributed')
-    assert.equal(v?.['targetRouteGap'], 'no_recorded_exchange')
+    // The refusal is its own event + counter: no verdict row, linkage record or verdict tally counts it.
+    assert.deepEqual(h.events, [
+      {
+        kind: 'coding_prove.preflight_refused',
+        detail: {
+          source: 'agent_prove',
+          oracleId: 'tenancy_canary',
+          failedStage: out.failedStage,
+          reasonCode: out.reasonCode,
+        },
+      },
+    ])
+    assert.equal(h.counters.get('coding_prove.preflight_refused'), 1)
+    assert.deepEqual(
+      [...h.counters.keys()].filter(k => /verify_result/.test(k)),
+      [],
+    )
+  })
+
+  it('an sdk misuse refused before the wire never counts as a live round beside a real rejected proof', async t => {
+    const h = await harness(t, 'clean')
+    const misuse = await h.kernel.runProofScript({ ...proof, script: "kovo.log('observed')" })
+    assert.equal(misuse.preflightRefused, true, JSON.stringify(misuse))
+    assert.equal(misuse.reasonCode, 'sandbox_api_misuse')
+    assert.equal(h.verdicts.length, 0)
+    const live = await h.kernel.runProofScript(proof)
+    assert.equal(live.preflightRefused, undefined, JSON.stringify(live))
+    assert.deepEqual(
+      h.verdicts.map(v => v['rejectedBy']),
+      [live.reasonCode],
+    )
+    assert.equal(h.counters.get('coding_prove.preflight_refused'), 1)
   })
 })

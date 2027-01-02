@@ -36,6 +36,7 @@ import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -110,6 +111,7 @@ const dialOf = (forkId: string, fork: string, live: string): RuntimeForkDial => 
   loopbackOrigin: fork,
   canonicalOrigin: live,
   s0Epoch: null,
+  templateId: null,
 })
 const forkOf = (dial: RuntimeForkDial): LoginUniverse => ({ kind: 'fork', dial })
 
@@ -279,6 +281,9 @@ describe('a live persona page inside a lab fork (real Chromium)', () => {
       commit: () => null,
       beforeSend: async () => undefined,
       onUnrecorded: () => undefined,
+      onUnsent: () => undefined,
+      onStaticHop: () => undefined,
+      onExposedSocketFrame: () => undefined,
       onJarRotated: listener => {
         rotated.add(listener)
         return () => void rotated.delete(listener)
@@ -288,9 +293,10 @@ describe('a live persona page inside a lab fork (real Chromium)', () => {
       browser.openLivePage(
         {
           ...{ persona: 'viewer', runId, universe, quiesceOf: HOP_LEASE_ONLY },
-          ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [], onExchange: null },
+          ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: () => [], onExchange: null },
           ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
           jar: { jar: 'round', tap },
+          ...PLAIN_LIVE_PAGE,
         },
         grant,
         AbortSignal.timeout(20_000),
@@ -385,9 +391,10 @@ describe('the one CDP session of a page (real Chromium)', () => {
     const { page, navCustody } = await browser.openLivePage(
       {
         ...{ persona: null, runId: null, universe: CANONICAL_LOGIN, quiesceOf: HOP_LEASE_ONLY },
-        ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [nonce], onExchange: null },
+        ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: () => [nonce], onExchange: null },
         ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
         jar: { jar: 'lease' },
+        ...PLAIN_LIVE_PAGE,
       },
       grant,
       AbortSignal.timeout(20_000),
@@ -427,6 +434,7 @@ describe('a cross-site session inside a lab fork', () => {
         {
           ...{ scheme: 'http:', universe, extraUpstreams: new Map() },
           ...{ wsCookies: { kind: 'unobserved' }, custody: { kind: 'read_only' } },
+          isLabOrigin: () => false,
         },
         crossSiteCanaryHandler,
         AbortSignal.timeout(5_000),
@@ -460,6 +468,7 @@ describe('a cross-site session inside a lab fork', () => {
             judged.push(hop.kind === 'request' ? `${hop.method} ${hop.url.href}` : hop.kind)
           },
         },
+        () => false,
       )
       t.after(() => proxy.close())
       assert.match(await send(proxy, 'POST', `${live.origin}/api`), /^200 /)

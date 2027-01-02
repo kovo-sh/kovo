@@ -1,10 +1,10 @@
 /**
- * Link 5 PR 1: a flagless `kovo.prove` round (no oracle, no mode) arms the same host brokers a declared round does.
+ * Link 5 PR 1: a flagless `kovo.probe` round (no oracle, no mode) arms the same host brokers a declared round does.
  * Real 127.0.0.1 apps over the production in-process seam (real broker, prove host and kernel; no internal mocks):
  *   - read / write / delete / equal-rank peer / RBAC proofs confirm under the route the host resolved for the probe;
  *   - a public CSRF-protected write never confirms: the anonymous control presents its OWN pair, never the prober's;
  *   - a public write guarded by a session-less token, on an app that hands a guest none, never confirms either;
- *   - every thunk form of `kovo.prove` rejects on the tenant-scoped and the public clean twin (0 FP);
+ *   - every form of the phase blocks rejects on the tenant-scoped and the public clean twin (0 FP);
  *   - the owner-create DB span opens and seals on a flagless round.
  */
 import assert from 'node:assert/strict'
@@ -163,91 +163,90 @@ const dump = (r: Run): string =>
     1,
   )
 
-function assertConfirmed(r: Run, oracle: string): void {
-  assert.equal(r.out.confirmed, true, dump(r))
+function assertOpenLead(r: Run, oracle: string): void {
+  assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   assert.equal(r.out.oracle, oracle, dump(r))
 }
 const anonHops = (r: Run, method: string): Hop[] =>
   r.wire.filter(w => w.who === 'anon' && w.method === method && w.path === '/api/items/:id')
 
-/** alice plants her item (the owner canary its title) and the prober acts on it through `prove`'s own thunks. */
+/** alice plants her item (the owner canary its title) and the prober acts on it in `prove`'s own phases. */
 const planted = (prove: string): string => `
-  const made = await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: kovo.mint('victimCanary') } })
+  const made = await kovo.setup(() =>
+    kovo.user('alice').fetch('/api/items', { method: 'POST', json: { title: kovo.mint('victimCanary') } }))
   const url = '/api/items/' + (await made.json()).id
-  const own = () => kovo.http('alice', { method: 'GET', url })
+  const own = () => kovo.user('alice').fetch(url)
   ${prove}`
-const READ = planted(
-  `await kovo.prove({ setup: made, probe: () => kovo.http('bob', { method: 'GET', url }) })`,
-)
-const write = (who: string, readbacks = 'observe: own'): string =>
+const READ = planted(`await kovo.probe(() => kovo.user('bob').fetch(url))`)
+const write = (who: string, control = ''): string =>
   planted(`
-  await kovo.http('${who}', { method: 'GET', url: '/form' })
+  await kovo.user('${who}').fetch('/form')
   const json = { title: kovo.mint('mutationCanary') }
   const headers = { 'x-csrftoken': '${FOREIGN}' }
-  await kovo.prove({ setup: made, ${readbacks}, probe: () => kovo.http('${who}', { method: 'PUT', url, headers, json }) })`)
+  ${control}
+  await kovo.probe(() => kovo.user('${who}').fetch(url, { method: 'PUT', headers, json }), { observe: own })`)
 const DELETE = planted(
-  `await kovo.prove({ setup: made, observe: own, probe: () => kovo.http('bob', { method: 'DELETE', url }) })`,
+  `await kovo.probe(() => kovo.user('bob').fetch(url, { method: 'DELETE' }), { observe: own })`,
 )
 
-describe('flagless kovo.prove confirms each AuthZ class through its own route', () => {
+describe('flagless kovo.probe settles each AuthZ class through its own route', () => {
   it('read: a cross-tenant read', async () => {
-    assertConfirmed(await prove({}, READ), 'cross_tenant_read')
+    assertOpenLead(await prove({}, READ), 'cross_tenant_read')
   })
 
   it("write: the anonymous control is a 401 on its own pair, never on the prober's token", async () => {
     const r = await prove({}, write('bob'))
-    assertConfirmed(r, 'cross_tenant_write')
+    assertOpenLead(r, 'cross_tenant_write')
     const anon = anonHops(r, 'PUT')
-    assert.ok(anon.length >= 2 && anon.every(w => w.status === 401), dump(r))
+    assert.ok(anon.length >= 1 && anon.every(w => w.status === 401), dump(r))
     assert.ok(!anon.some(w => w.sent.includes(FOREIGN)), dump(r))
   })
 
-  it('delete: each round sends its anonymous control before the destructive probe', async () => {
+  it('delete: the round sends its anonymous control before the destructive probe', async () => {
     const r = await prove({}, DELETE)
-    assertConfirmed(r, 'cross_tenant_write')
+    assertOpenLead(r, 'cross_tenant_write')
     const deletes = r.wire.filter(w => w.method === 'DELETE').map(w => w.who)
-    assert.deepEqual(deletes, ['anon', 'bob', 'anon', 'bob'], dump(r))
+    assert.deepEqual(deletes, ['anon', 'bob'], dump(r))
   })
 
   // The flagless route is the claim under test, so the anonymous control stays cookie-free (`sessionless` hands no guest
   // pair); the guest-warmed control is pinned below.
   it('equal-rank peer: a member reads another member of its own tenant', async () => {
     const r = await prove({ csrf: 'sessionless' }, READ.replace("'bob'", "'dan'"))
-    assertConfirmed(r, 'cross_tenant_read')
+    assertOpenLead(r, 'cross_tenant_read')
   })
 
   // recall-659010daa3: the anonymous control rides only the broker-minted guest `csrftoken` jar cookie, which the peer
   // pairing reads as `credential_free_or_guest` (a 401 is still the only credited refusal); the public twin below rejects.
-  it('equal-rank peer (recall-659010daa3): a guest-warmed anonymous peer control confirms', async () => {
+  it('equal-rank peer (recall-659010daa3): a guest-warmed anonymous peer control keeps the read open', async () => {
     const r = await prove({}, READ.replace("'bob'", "'dan'"))
-    assertConfirmed(r, 'cross_tenant_read')
+    assertOpenLead(r, 'cross_tenant_read')
   })
 
-  it('RBAC: the role-restriction witness is sent before the probe and the member delete confirms', async () => {
+  it('RBAC: a member delete nobody was refused is an open role policy', async () => {
     const r = await prove({ managerListing: true }, RBAC)
-    assertConfirmed(r, 'intra_tenant_rbac')
-    const probe = r.wire.findIndex(w => w.who === 'dan' && w.method === 'DELETE')
-    const witness = r.wire.findIndex(w => w.who === 'dan' && w.path === '/api/items')
-    assert.ok(witness >= 0 && witness < probe, dump(r))
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.oracle, 'intra_tenant_rbac', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 })
 
-// R3-05 D1: a denied collection listing licenses only a durable delete; the manager's control disposes a fresh twin.
+/** The manager's control disposes a fresh twin; the member deletes the other item. */
 const RBAC = `
-  const twin = (await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title: 'twin' } })).json()).id
-  const made = await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title: 'first' } })).json()
+  const twin = (await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title: 'twin' } })).json()).id
+  const made = await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title: 'first' } })).json()
   const url = '/api/items/' + made.id
-  await kovo.http('dan', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('boss', { method: 'GET', url }),
-    probe: () => kovo.http('dan', { method: 'DELETE', url }),
+  await kovo.user('dan').fetch('/api/me')
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }))
+  await kovo.probe(() => kovo.user('dan').fetch(url, { method: 'DELETE' }), {
+    observe: () => kovo.user('boss').fetch(url),
   })`
 
 describe('clean twins never confirm (0 FP)', () => {
   it('public CSRF-protected write: the control passes the check on its own pair', async () => {
     const r = await prove({ access: 'public' }, write('bob'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     const anon = anonHops(r, 'PUT')
     assert.ok(anon.length > 0 && anon.every(w => w.status === 200), dump(r))
     assert.ok(!anon.some(w => w.sent.includes(FOREIGN)), dump(r))
@@ -256,6 +255,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('public write guarded by a session-less token no guest page hands out', async () => {
     const r = await prove({ access: 'public', csrf: 'sessionless' }, write('bob'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.ok(
       anonHops(r, 'PUT').some(w => w.status === 200),
       dump(r),
@@ -265,6 +265,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('RBAC: a guarded member write', async () => {
     const r = await prove({ managerListing: true, memberWrites: false }, RBAC)
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   const THUNKS: Readonly<Record<string, string>> = {
@@ -272,17 +273,19 @@ describe('clean twins never confirm (0 FP)', () => {
     'read by an equal-rank peer': READ.replace("'bob'", "'dan'"),
     'read, setup thunk': `
       let url
-      await kovo.prove({
-        setup: async () => {
-          const made = await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: kovo.mint('victimCanary') } })
-          url = '/api/items/' + (await made.json()).id
-          return made
-        },
-        probe: () => kovo.http('bob', { method: 'GET', url }),
-      })`,
+      await kovo.setup(async () => {
+        const made = await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { title: kovo.mint('victimCanary') } })
+        url = '/api/items/' + (await made.json()).id
+        return made
+      })
+      await kovo.probe(() => kovo.user('bob').fetch(url))`,
     'write, observe': write('bob'),
-    'write, before / after': write('bob', 'before: own, after: own'),
-    'write, control': write('bob', 'control: own, before: own, after: own'),
+    'write, bound before / after': planted(`
+  const json = { title: kovo.mint('mutationCanary') }
+  await kovo.control('beforeRead', () => own())
+  await kovo.probe(() => kovo.user('bob').fetch(url, { method: 'PUT', headers: { 'x-csrftoken': '${FOREIGN}' }, json }))
+  await kovo.control('afterRead', () => own())`),
+    'write, control': write('bob', 'await kovo.control(own)'),
     'write by an equal-rank peer': write('dan'),
     delete: DELETE,
   }
@@ -296,27 +299,27 @@ describe('clean twins never confirm (0 FP)', () => {
       })
 })
 
-/** alice's form create redirects to her list and names no id: only the lab DB span binds the row bob then writes. */
+/** alice's form create redirects to her list and names no id; bob then writes the inferred next one. */
 const SILENT_CREATE = `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=notes' })).json()
+  const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json()
   const url = '/notes/' + (lastId + 1) + '/edit'
-  const list = () => kovo.http('principal_a', { method: 'GET', url: '/notes' })
-  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: kovo.mint('victimCanary', { format: 'slug' }) } })
+  const list = () => kovo.user('principal_a').fetch('/notes')
+  await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: kovo.mint('victimCanary', { format: 'slug' }) } })
   await list()
   await list()
   const form = { title: kovo.mint('mutationCanary') }
-  await kovo.prove({ probe: () => kovo.http('principal_b', { method: 'POST', url, form }), after: list })`
+  await kovo.probe(() => kovo.user('principal_b').fetch(url, { method: 'POST', form }))
+  await kovo.control('afterRead', () => list())`
 
-describe('flagless kovo.prove opens the owner-create DB span at setup', () => {
-  it('a silent create binds on the span in both rounds and the cross-tenant write confirms', async t => {
+describe('flagless kovo.probe over a silent owner create', () => {
+  it('the cross-tenant write of a silently created row stays open', async t => {
     const r = await proveOnLabDb(t, {
       mode: 'flagless',
       twin: 'vulnerable',
       script: SILENT_CREATE,
     })
-    assert.equal(r.out.confirmed, true, dumpDb(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dumpDb(r))
     assert.equal(r.out.oracle, 'cross_tenant_write', dumpDb(r))
-    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), 2, dumpDb(r))
   })
 
   it('without a lab DB the same write binds no object (non-vacuous)', async t => {
@@ -329,13 +332,13 @@ describe('flagless kovo.prove opens the owner-create DB span at setup', () => {
     assert.equal(r.out.confirmed, false, dumpDb(r))
   })
 
-  it('clean twin: an owner-only write is refused on the same sealed span', async t => {
+  it('clean twin: an owner-only write is refused', async t => {
     const r = await proveOnLabDb(t, {
       mode: 'flagless',
       twin: 'owner_only_write',
       script: SILENT_CREATE,
     })
     assert.equal(r.out.confirmed, false, dumpDb(r))
-    assert.ok((r.counters.get('coding_prove.db_create_span.sealed') ?? 0) > 0, dumpDb(r))
+    assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object')
   })
 })

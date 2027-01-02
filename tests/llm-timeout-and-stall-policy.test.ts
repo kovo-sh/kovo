@@ -3,8 +3,7 @@
  * KV-warm session. The real turn driver, provider pool and run circuit run on simulated time; only the model is scripted.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
 import type { FaultPlan } from '../scripts/lib/synth-llm/types.ts'
 import {
@@ -26,12 +25,13 @@ import {
 } from '../src/server/runtime/llm/model-settings.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy as servedTurn } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -45,7 +45,7 @@ const firstTokenPause = (ms: number): FaultPlan => ({ http: { kind: 'ttfb_stall'
 const midStreamPause = (ms: number): FaultPlan => ({ sse: { kind: 'idle_stall', ms } })
 
 function scratchStore(t: TestContext) {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-stall-policy-'))
+  const dir = storeScratchDir('kovo-stall-policy-')
   const store = openPrimedStore(dir)
   t.after(() => {
     store.close()
@@ -122,8 +122,7 @@ async function rig(t: TestContext, faults: Readonly<Record<string, FaultScript>>
     permits: (profileId: string) => llmConcurrencyGovernorFor(profileId, runtime).snapshot(),
     /** Serve one turn; the profiles that received a request, in order. */
     async servedBy(): Promise<readonly string[]> {
-      const actions = await runtime.run(() => driver(request))
-      assert.ok(actions.length > 0)
+      await servedTurn(runtime.run(() => driver(request)))
       return provider.requests.map(r => r.profileId)
     },
   }
@@ -165,16 +164,23 @@ describe('live turn windows', () => {
 })
 
 describe('one provider attempt per hop', () => {
-  const rateLimited: FaultPlan = { http: { kind: 'http_429', retryAfter: 'numeric', seconds: 1 } }
-
-  test('a faulted lead costs one request, shrinks its own limit, and hands over', async t => {
-    const { hopCauses, permits, servedBy } = await rig(t, { p1: rateLimited, p2: undefined })
-    assert.deepEqual(await servedBy(), ['p1', 'p2'])
-    assert.deepEqual(hopCauses, ['provider_fault'])
-    const [lead, backup] = [permits('p1'), permits('p2')]
-    assert.deepEqual([lead.permitsGranted, lead.inFlight, lead.decreases], [1, 0, 1])
-    assert.deepEqual([backup.permitsGranted, backup.inFlight, backup.decreases], [1, 0, 0])
+  const limitedFor = (seconds: number): FaultPlan => ({
+    http: { kind: 'http_429', retryAfter: 'numeric', seconds },
   })
+  const rateLimited = limitedFor(1)
+
+  for (const [name, fault, sends] of [
+    ['costs one request', limitedFor(30), 1],
+    ['with a short Retry-After costs one retry', rateLimited, 2],
+  ] as const)
+    test(`a faulted lead ${name}, shrinks its own limit, and hands over`, async t => {
+      const { hopCauses, permits, servedBy } = await rig(t, { p1: fault, p2: undefined })
+      assert.deepEqual(await servedBy(), [...Array<string>(sends).fill('p1'), 'p2'])
+      assert.deepEqual(hopCauses, ['provider_fault'])
+      const [lead, backup] = [permits('p1'), permits('p2')]
+      assert.deepEqual([lead.permitsGranted, lead.inFlight, lead.decreases], [sends, 0, sends])
+      assert.deepEqual([backup.permitsGranted, backup.inFlight, backup.decreases], [1, 0, 0])
+    })
 
   test('a lone profile is re-sent as a retry, releasing its permit between attempts', async t => {
     const { hopCauses, permits, servedBy } = await rig(t, {

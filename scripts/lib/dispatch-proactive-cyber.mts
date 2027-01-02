@@ -42,7 +42,6 @@ type SeatJob = BatchJob & {
   readonly mode: string
   readonly allowKernel?: boolean
   readonly kernelReview?: boolean
-  readonly syncKernelReview?: boolean
 }
 /** The dispatch-wide flags a seat job inherits (`--allow-proactive-cyber`, `--allow-kernel`, `--kernel-review`). */
 export type SeatCli = {
@@ -55,7 +54,7 @@ export type SeatCli = {
 function seatProblem(job: SeatJob, cli: SeatCli): string | null {
   if (job.mode !== OPUS_CYBER_56_MODE) return `mode=${job.mode} (only --mode ${OPUS_CYBER_56_MODE})`
   if (cli.allowKernel || job.allowKernel === true) return 'allowKernel (never a kernel lane)'
-  if (cli.kernelReview || job.kernelReview === true || job.syncKernelReview === true)
+  if (cli.kernelReview || job.kernelReview === true)
     return 'kernelReview (never an R3-05 review lane)'
   if (!cli.allowProactiveCyber && job.allowProactiveCyber !== true)
     return `missing ${ALLOW_PROACTIVE_CYBER_FLAG} / "${ALLOW_PROACTIVE_CYBER_KEY}": true`

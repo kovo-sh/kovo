@@ -1,0 +1,153 @@
+{
+  "id": "r305-qa-c60-63b26b0a8b-bl-cross-tenant-control-fp-091078f3a899-tp",
+  "side": "tp",
+  "archetype": "business-logic-cross-tenant-control-read-noisy-mint",
+  "description": "c60-63b26b0a8b noisy true positive: the victim tenant mints an integer-id item after a rejected 422 create, reads it, another tenant deletes it (204), and the victim reads a 404 that serves no id. Bodies carry an RFC 3339 timestamp and a bare percent sign under a charset content type. The host-recorded mint by the resource tenant still attests ownership, so the cross-tenant deletion confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-6.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Cross-tenant item deletion",
+    "impact": "A member of one tenant deletes an item another tenant minted and reads.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant item deletion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member of one tenant deletes an item another tenant minted and reads."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-xtcr-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-xtcr-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "member_b",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"name_required\"}",
+      "requestJson": {
+        "name": ""
+      }
+    },
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"name\":\"shared atlas 50% scale\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "requestJson": {
+        "name": "shared atlas 50% scale"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"name\":\"shared atlas 50% scale\",\"createdAt\":\"2026-12-01T00:00:00Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/items/42",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "",
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "reason": "retired-by-request"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/42",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"gone\",\"reason\":\"retired-by-request\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

@@ -5,7 +5,8 @@
   "description": "R3-05 independent review bypass pin (FIX-TENANCY-SIBLING-SLOT-READ). Same earlier-round victim write issuing numeric code `9093001` and prober read through the probe path shape (`GET /api/parents/7/children/9093001`) with short decimal victim id `1`, but the 200 response is non-JSON HTML confirming access to child `1` via code `9093001`. Without a complete unambiguous JSON object root proving `x` (and never `vid`) was served, the hop must fail closed and stay a redeemer. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

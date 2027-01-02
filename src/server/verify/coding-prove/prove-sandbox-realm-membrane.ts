@@ -20,12 +20,17 @@ import {
   type ProveFetchWebRealm,
 } from './prove-realm-fetch-web.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
-import { materializeRealmArgument, realmArgumentIdentity } from './vm-rejection-scope.ts'
+import { installProveTimerRealm, type ProveTimerPort } from './prove-realm-timers.ts'
+import {
+  materializeRealmArgument,
+  realmArgumentIdentity,
+  unboxRealmValue,
+} from './vm-rejection-scope.ts'
 import { registerRealmShimPrototype } from './prove-realm-snapshot.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { installProveResponseRealm } from './prove-sandbox-response.ts'
 import { noteRealmCopy } from './prove-realm-copy-identity.ts'
-import { type UsersSlotMiss, usersSlotMapMiss } from './prove-users-slot-guard.ts'
+import { isUsersSlotMap, type UsersSlotMiss, usersSlotMapMiss } from './prove-users-slot-guard.ts'
 import {
   HOST_ERROR_OF_MIRROR,
   isPrimitive,
@@ -34,7 +39,7 @@ import {
 } from './prove-sandbox-misuse.ts'
 
 const KOVO_FETCH_USAGE =
-  'await owner.fetch(url, init) (const { owner } = kovo.users) or kovo.http(persona, url, { method?, json?, form?, query?, headers? })'
+  'await owner.fetch(url, { method?, json?, form?, query?, headers? }) (const { owner } = kovo.users, or kovo.user(id))'
 
 /** Sandbox-realm toolkit, compiled inside each context. Everything the script can reach is built from the
  *  realm's OWN intrinsics, so `x.constructor.constructor` always lands on the realm `Function`, which
@@ -258,7 +263,9 @@ function createRealmMembrane(
       : arg !== null && typeof arg === 'object'
         ? materializeRealmArgument(arg, argIdentity)
         : arg
-  function toRealm(v: unknown): unknown {
+  function toRealm(raw: unknown): unknown {
+    // A callback result a bridge hands back (`kovo.setup`, `kovo.fork`) stays boxed across every host promise until here.
+    const v = unboxRealmValue(raw)
     if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return v
     const promise = isPromise(v)
     if (!promise && !isHostRealmValue(v, tk)) return v
@@ -272,19 +279,24 @@ function createRealmMembrane(
       out = new tk.Promise((resolve, reject) => {
         const onValue = (r: unknown) => (resolve(toRealm(r)), drainRealm())
         const onError = (e: unknown) => (reject(toRealmError(e)), drainRealm())
-        if (host) hostThen.call(v, onValue, onError)
-        else
-          realmThen.call(
-            v,
-            tk.wrapHost(a => onValue(a[0])),
-            tk.wrapHost(a => onError(a[0])),
-          )
+        // Settling reads the value's `then` (script code for a realm value): a realm job, bounded by the drain.
+        const then = host ? hostThen : realmThen
+        then.call(
+          v,
+          tk.wrapHost(a => onValue(a[0])),
+          tk.wrapHost(a => onError(a[0])),
+        )
+        // A host promise settles outside any drain, so its queued realm job needs one.
+        if (host) hostThen.call(v, drainRealm, drainRealm)
       })
     } else if (v instanceof Error || isNativeError(v)) {
       return toRealmError(v)
     } else if (typeof v === 'function') {
       const fn = wrapFn(v as (...a: unknown[]) => unknown)
       hostMethods.add(fn)
+      // A callable host namespace (`kovo.crossSite.submitForm`): its enumerable members cross like a record's.
+      for (const [key, member] of Object.entries(v))
+        Object.defineProperty(fn, key, { value: toRealm(member), enumerable: true })
       out = fn
     } else if (isUint8Array(v)) {
       out = tk.newBytes(v)
@@ -323,12 +335,13 @@ function createRealmMembrane(
       }
       // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`, a `KovoUser`'s `fetch` and its
       // `EventSource` class) cross as non-enumerable wrapped realm values, so key enumeration of the copy still lists
-      // only the record's data.
+      // only the record's data. So do the users `kovo.users` holds under their persona ids.
+      const hiddenUsers = isUsersSlotMap(v)
       for (const key of Object.getOwnPropertyNames(v)) {
         const desc = Object.getOwnPropertyDescriptor(v, key)
         const method =
           typeof desc?.value === 'function' || desc?.value instanceof RealmEventSourceSpec
-        if (method && !desc.enumerable)
+        if ((method || hiddenUsers) && desc?.enumerable === false)
           Object.defineProperty(copy, key, { value: toRealm(desc.value) })
       }
       const view = isProveResponseView(v)
@@ -339,6 +352,8 @@ function createRealmMembrane(
         const misuse = (key: unknown) => new ProveSandboxApiMisuseError(...miss(String(key)))
         const guarded = tk.guardView(out as object, wrapFn(misuse))
         unguarded.set(guarded, out as object)
+        // A guarded view handed back as an argument (`kovo.jar({ from: res })`) is copied off this plain copy.
+        noteRealmCopy(out as object, v)
         out = guarded
       }
       noteRealmCopy(out as object, v)
@@ -353,14 +368,14 @@ function createRealmMembrane(
 function responseViewMiss(v: object): UsersSlotMiss {
   const shape = responseViewShapeOf(v)
   return key => [
-    `kovo.http response has no member "${key}" (test presence with '${key}' in r)`,
+    `user.fetch response has no member "${key}" (test presence with '${key}' in r)`,
     shape,
   ]
 }
 
 function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
   return new ProveSandboxApiMisuseError(
-    `${name} is not available in proof scripts; send through kovo.users (owner.fetch) / kovo.http, sockets via kovo.ws`,
+    `${name} is not available in proof scripts; send through kovo.users (owner.fetch), sockets via kovo.ws`,
     KOVO_FETCH_USAGE,
   )
 }
@@ -369,14 +384,16 @@ function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
 export interface ProveScriptGlobals {
   /** `afterEach(fn)`: a LIFO post-settlement cleanup whose failures become `cleanup_warnings` (`prove-host-sandbox.ts`). */
   readonly afterEach: (fn: unknown) => void
+  /** The host half of the standard `setTimeout` / `clearTimeout` (`prove-realm-timers.ts`). */
+  readonly timers: ProveTimerPort
 }
 
 /** Proof-script sandbox: a contextified global (`openProveRealm`: strict options, own microtask queue drained under `clock`;
  *  a later `createContext` returns it unchanged) with a membrane-wrapped `kovo`, buffered `console`, realm shims (`URL`, `URLSearchParams`,
  *  `TextEncoder` / `TextDecoder`, `btoa` / `atob`), `Buffer` / `Blob` / `File`, read-only `DOMParser` + form-aware `FormData`
  *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), per-user `EventSource`
- *  (`installProveEventSourceRealm`), poisoned `fetch` / `WebSocket`;
- *  no `require` / timers / I/O / `process`, realm-own intrinsics. */
+ *  (`installProveEventSourceRealm`), standard `setTimeout` / `clearTimeout` (`installProveTimerRealm`), poisoned
+ *  `fetch` / `WebSocket`; no `require` / I/O / `process`, realm-own intrinsics. */
 export function buildProveSandboxGlobals(
   kovo: object,
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
@@ -404,6 +421,7 @@ export function buildProveSandboxGlobals(
     ...classes,
     ...installProveResponseRealm(sandbox, membrane, classes),
     ...web.bind(membrane, classes),
+    ...installProveTimerRealm(sandbox, membrane, scriptGlobals.timers),
   }))
     sandbox[name] = value
   const protos = Object.values(sandbox).flatMap(g =>

@@ -5,11 +5,15 @@
  * One structured model, two serializations: {@link buildProveJsonV2} is the `--json` v2 document and
  * {@link renderProveRunPlainText} is a pure projection of that same document, so the two never drift.
  *   - line 1 is the single-line header grammar ({@link formatProveHeader} / {@link parseProveHeader}, exact round trip):
- *     `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>` or `CONFIRMED <oracle>[/<mode>] r<round>`;
+ *     `CONFIRMED <oracle>[/<mode>] r<round>`, `SEALED [policy_sealed] <reasonCode> <oracle>[/<mode>] r<round>` (handed to the
+ *     Tier 2 policy review, no failure) or `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>`;
  *     the bracketed kind is the `proveDispositionOf` kind verbatim (never a second classifier);
  *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
  *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
  *     front-loaded from line 2 (ahead of every evidence block) so a `head` preview carries the diagnosis;
+ *   - `diagnosis:` that typed fact in plain English (`plainRejectHintOf`, keyed on `fact.kind`; no line without a fact it
+ *     reads) and `example:` its worked script, printed whole on its first hit in the conversation, else `example: <id> is
+ *     shown in p<N> above`; both precede every evidence block;
  *   - `kernel:` the kernel's typed miss: an obligation's fields (`code`, `cause.kind` + its `cause.<operand>=` fields,
  *     `unmet`) or a causal primitive and its `cause.reason=`; one `candidate:` line per non-first universal candidate's own rejection facts;
  *   - `timeline:` one row per recorded exchange (`#<step> <exchangeId> <status> <METHOD> <path>`), the Round-2 diverged
@@ -23,7 +27,10 @@
  * `afterEach` cleanup failures ride directly under the diagnosis (line 1 stays the header grammar).
  * Every script- or target-derived string crosses the one `diagTextSanitizerOf` privacy boundary.
  */
-import type { ProofConfirmEscalation } from '../../core/ports/prove-confirm-escalation.ts'
+import type {
+  PolicySealedEscalation,
+  ProofConfirmEscalation,
+} from '../../core/ports/prove-confirm-escalation.ts'
 import type {
   ProofScriptExpectedRoles,
   ProofScriptOutcome,
@@ -33,7 +40,14 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { MOUNTS } from '../../runtime/sandbox/mount-manifest.ts'
 import type { KovoRunProveOutput } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import type { RejectRepeatCount } from '../../verify/coding-prove/prove-rejection-facts.ts'
+import {
+  type PlainRejectHint,
+  plainRejectHintOf,
+} from '../../verify/coding-prove/prove-reject-plain-text.ts'
+import type {
+  ProveRejectionFacts,
+  RejectRepeatCount,
+} from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { scriptCodeFrameOf } from '../../verify/coding-prove/prove-ts-typecheck.ts'
 import {
   diagTextSanitizerOf,
@@ -41,12 +55,14 @@ import {
   type TruncationState,
 } from '../../verify/coding-prove/unsat-diagnostic-ir.ts'
 import { renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
+import type { ProveExampleCard } from './kovo-run-prove-render.ts'
 import {
   dispositionKeyOf,
   type ProveDisposition,
   type ProveDispositionKind,
   type ProveDispositionScope,
 } from './prove-rejection-disposition.ts'
+import { assertNever } from './seam-contracts.ts'
 import {
   renderProveWireTimelineLines,
   type ProveTimelineRow,
@@ -63,6 +79,7 @@ export const proveReasonTokenOf = (reasonCode: string | null): string => reasonC
 /** Every `ProveDispositionKind` the header grammar parses (a kind missing here fails the round trip closed). */
 const DISPOSITION_KINDS = [
   'confirmed',
+  'policy_sealed',
   'not_applicable',
   'no_round',
   'host_unarmed',
@@ -94,11 +111,15 @@ const routeOf = (h: ProveHeader): string => (h.mode === null ? h.oracle : `${h.o
 export const isProveHeaderToken = (s: string): boolean =>
   s !== '' && [...s].every(c => c.trim() !== '')
 
+/** The verdict word of an unconfirmed header: a sealed round is handed to the policy review, never a failed prove. */
+const unconfirmedWordOf = (kind: Exclude<ProveDispositionKind, 'confirmed'>) =>
+  kind === 'policy_sealed' ? 'SEALED' : 'REJECTED'
+
 /** The header line, a pure function of the header grammar (total: callers validate with the round trip). */
 function headerLineOf(h: ProveHeader): string {
   const tail = `${routeOf(h)} r${h.round}`
   if (h.kind === 'confirmed') return `CONFIRMED ${tail}`
-  return `REJECTED [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
+  return `${unconfirmedWordOf(h.kind)} [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
 }
 
 /** Parse one header line; `null` for anything outside the grammar (fail closed, never a guessed field). */
@@ -119,7 +140,8 @@ export function parseProveHeader(line: string): ProveHeader | null {
   const kind = bracket.startsWith('[') && bracket.endsWith(']') ? bracket.slice(1, -1) : ''
   if (!isProveHeaderToken(reason)) return null
   const reasonCode = reason === NO_REASON ? null : reason
-  if (verdict !== 'REJECTED' || !isDispositionKind(kind) || kind === 'confirmed') return null
+  if (!isDispositionKind(kind) || kind === 'confirmed') return null
+  if (verdict !== unconfirmedWordOf(kind)) return null
   return { kind, reasonCode, oracle, mode, round }
 }
 
@@ -173,6 +195,8 @@ export interface ProveTextView {
   readonly savedSeq: number
   /** The session's first-miss one-line registry recipe (`KovoRunRecipeCards.firstMiss`); `null`: none. */
   readonly recipe: string | null
+  /** The worked example of the rejection's plain hint (`KovoRunRecipeCards.exampleFor`); `null`: none. */
+  readonly example: ProveExampleCard | null
   /** The run's identical-rejection counts of this rejection (`ProveRejectRepeatCounter`); `null` on a confirmation. */
   readonly repeatCount: RejectRepeatCount | null
 }
@@ -222,16 +246,23 @@ export interface ProveJsonV2 {
   readonly version: 2
   readonly header: string
   readonly disposition: ProveDispositionKind
-  /** Whom the verdict settles its operation for (`actor`: one refused persona; the route stays open for the rest). */
+  /** Whom the verdict settles its operation for (`actor`, `claim`: the route stays open for the rest). */
   readonly scope: ProveDispositionScope
+  /** Why no Tier 1 claim accepts this shape (`null`: none ruled out); the plain text says it in `diagnosis:`. */
+  readonly tier1Reach: ProveDisposition['tier1Reach']
   readonly reasonCode: string | null
   readonly operationKey: string | null
   readonly receiptId: string | null
+  /** Every other claim the same rounds confirmed, each a finding with its own receipt (`[]`: one claim). */
+  readonly alsoConfirmed: readonly { readonly oracle: string; readonly receiptId: string | null }[]
   readonly kernel: ProveKernelFields | null
   readonly timeline: readonly ProveTimelineRow[]
   readonly codeFrame: readonly string[]
   readonly why: readonly string[]
   readonly fix: readonly string[]
+  /** The rejection's typed fact in plain English (`null`: no typed fact, or one its own hint already explains). */
+  readonly diagnosis: string | null
+  readonly example: ProveExampleCard | null
   readonly diagnostics: ProveDiagnostics
   /** `afterEach` cleanup failures of every round, one line each (`renderCleanupWarningLine`). */
   readonly cleanup: readonly string[]
@@ -239,7 +270,7 @@ export interface ProveJsonV2 {
   readonly hint: readonly string[]
   /** The rejecting rounds' buffered `console.*` lines, `r<N>> `-prefixed. */
   readonly console: readonly string[]
-  readonly escalation: ProofConfirmEscalation | null
+  readonly escalation: ProofConfirmEscalation | PolicySealedEscalation | null
   readonly repeatCount: RejectRepeatCount | null
   readonly recipe: string | null
   readonly saved: string
@@ -303,6 +334,17 @@ function factLinesOf(facts: ProveRejectionFactsWire | undefined): string[] {
   return [[`fact ${fact['kind']}`, ...operandsOf(fact)].join(' ')]
 }
 
+/**
+ * The plain-English hint of a rejection's typed fact (`null`: a confirmation, no typed fact, or none for its kind).
+ * `core` erases the witness to its discriminant; the outcome still carries the verify-owned union.
+ */
+export function rejectHintOf(o: ProofScriptOutcome): PlainRejectHint | null {
+  if (o.confirmed) return null
+  const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
+  if (witness === null || witness.kind === 'contract_slot') return null
+  return witness.fact ? plainRejectHintOf(witness.fact) : null
+}
+
 function timelineOf(view: ProveTextView, s: DiagTextSanitizer): ProveTimelineRow[] {
   const diff = view.outcome.roundDiff
   return view.exchanges.map((ex, i) => ({
@@ -332,9 +374,20 @@ function codeFrameOf(view: ProveTextView, s: DiagTextSanitizer): readonly string
   return at === null ? [] : scriptCodeFrameOf(view.script, at, s.text)
 }
 
-/** ` scope=actor persona=<p|->` on an actor-scoped verdict (one refused persona settles nothing for the rest). */
-const scopeTokenOf = (scope: ProveDispositionScope): string =>
-  scope.kind === 'actor' ? ` scope=actor persona=${scope.persona ?? '-'}` : ''
+/** Whom a verdict narrower than its operation speaks for: ` scope=actor persona=<p|->`, a claim's ` owners=<o,..|->` too. */
+function scopeTokenOf(scope: ProveDispositionScope): string {
+  switch (scope.kind) {
+    case 'actor':
+      return ` scope=actor persona=${scope.persona ?? '-'}`
+    case 'claim':
+      return ` scope=claim persona=${scope.persona ?? '-'} owners=${scope.attestedOwners.join(',') || '-'}`
+    case 'operation':
+    case 'no_round':
+      return ''
+    default:
+      return assertNever(scope, 'ProveDispositionScope')
+  }
+}
 
 function whyOf(view: ProveTextView, factWhy: readonly string[]): string[] {
   const o = view.outcome
@@ -366,25 +419,33 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
       : { kind: d.kind, reasonCode: d.reasonCode, ...route }
   const timeline = timelineOf(view, s)
   const codeFrame = codeFrameOf(view, s)
+  const diagnosis = rejectHintOf(o)?.diagnosis ?? null
   return {
     version: 2,
     header: formatProveHeader(header),
     disposition: d.kind,
     scope: d.scope,
+    tier1Reach: d.tier1Reach,
     reasonCode: d.reasonCode,
     operationKey: dispositionKeyOf(d),
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,
+    alsoConfirmed: (o.additionalConfirmations ?? []).map(({ oracle, receiptId = null }) => ({
+      oracle,
+      receiptId,
+    })),
     kernel: d.kind === 'confirmed' ? null : kernelFieldsOf(o.rejectionFacts, s.text),
     timeline,
     codeFrame,
     why: whyOf(view, factLinesOf(o.rejectionFacts).map(s.text)),
     fix: d.kind === 'confirmed' ? [] : [...(o.typeError?.next ?? [])],
+    diagnosis: diagnosis === null ? null : s.text(diagnosis),
+    example: view.example,
     diagnostics: proveDiagnosticsOf(o, s.text),
     cleanup: (o.cleanupWarnings ?? []).map(w => s.text(renderCleanupWarningLine(w))),
     // A type error's own headline / frame / next lines already are its preflight hint.
     hint: o.hint === undefined || o.typeError !== undefined ? [] : o.hint.split('\n').map(s.text),
     console: consoleLinesOf(o).map(s.text),
-    escalation: o.escalation ?? null,
+    escalation: o.escalation ?? o.sealedEscalation ?? null,
     repeatCount: d.kind === 'confirmed' ? null : view.repeatCount,
     recipe: view.recipe,
     saved: `${MOUNTS.scratch.target}/exchanges/p${view.savedSeq}.{js,out,json}`,
@@ -418,6 +479,12 @@ function candidateLineOf(c: ProveCandidateRejectWire, text: (raw: string) => str
 const repeatLine = (r: RejectRepeatCount): string =>
   `repeat: sameRoute=${r.sameRoute ?? '-'} crossRoute=${r.crossRoute} distinctRoutes=${r.distinctRoutes}`
 
+/** `example:` and the indented script on its first hit in the conversation, else one line pointing back to it. */
+const exampleLinesOf = (e: ProveExampleCard): readonly string[] =>
+  e.kind === 'full'
+    ? [`example: ${e.id}`, ...e.script.split('\n').map(l => `  ${l}`)]
+    : [`example: ${e.id} is shown in p${e.savedSeq} above`]
+
 /** The compact plain-text verdict: a line-for-line projection of {@link buildProveJsonV2}. */
 export function renderProveRunPlainText(view: ProveTextView): string {
   const doc = buildProveJsonV2(view)
@@ -427,9 +494,12 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     // Front-loaded diagnosis: `why:` / `fix:` start on line 2 and `hint:` precedes every evidence block (`head` previews).
     ...doc.why.map(l => `why: ${l}`),
     ...doc.fix.map(l => `fix: ${l}`),
+    ...(doc.diagnosis === null ? [] : [`diagnosis: ${doc.diagnosis}`]),
     ...diagnosticLinesOf(doc.diagnostics),
     ...(doc.receiptId === null ? [] : [`receipt: ${doc.receiptId}`]),
+    ...doc.alsoConfirmed.map(c => `also confirmed: ${c.oracle} receipt: ${c.receiptId ?? 'none'}`),
     ...doc.hint.map(l => `hint: ${l}`),
+    ...(doc.example === null ? [] : exampleLinesOf(doc.example)),
     ...doc.cleanup,
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
     ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),

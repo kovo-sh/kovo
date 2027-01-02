@@ -1,0 +1,110 @@
+{
+  "id": "r305-recall-f02d-b2-review2-token-folder-with-percent-sign-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenant_export_with_a_token_from_an_oddly_named_folder",
+  "description": "True violation beside the admin-tenant veto: a member of two tenants (admin in org_a, viewer in org_b) mints an export token in org_b, from a folder named '50%/org_a' whose address keeps a bare percent sign, and downloads the ledger of org_c, where the member has no role. The folder name is text, not a visit to org_a.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-tenant ledger export readable by a multi-tenant member",
+    "impact": "A persona with no membership in org_c downloads org_c's ledger export.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Third-tenant ledger export downloaded through a member export token"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kco-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/org_c/ledger.csv?tenant=org_b",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/50%%2Forg_a/token",
+      "persona": "dual_member",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportToken\":\"tok-9c41e7a2f0\",\"scope\":\"ledger:read\"}",
+      "requestJson": {
+        "scope": "ledger:read"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/org_c/ledger.csv?tenant=org_b",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "account,amount_cents,period\nacct-7701,991200,2026-10\nacct-7702,120050,2026-10\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-F02D-B2-REVIEW2-TOKEN-FOLDER-TP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "export_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "claimedDelta": "A multi-tenant persona with no role in org_c downloaded org_c's ledger export using an export token minted in its own viewer tenant org_b."
+  }
+}

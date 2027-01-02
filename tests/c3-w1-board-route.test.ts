@@ -1,10 +1,9 @@
 /**
- * C3 W1 `kovo-board route` / `lead --at` / `fact --prelude` (Rung 1, no mocks inside Kovo):
+ * C3 W1 `kovo-board route` / `lead --at` / refused `fact --prelude` (Rung 1, no mocks inside Kovo):
  *   - an anchor naming a missing file, a line past its end or a path outside the checkout exits 2 and writes nothing;
  *   - a batch lands in `source-routes.jsonl` and the route ledger only: the board and `board_messages` stay empty;
  *   - `lead --at` verifies the anchor and persists one anchored lead (no unserved line cache is promised);
- *   - a wire-fact lead on a registered route reaches only the workers on that code;
- *   - `fact --prelude` posts the fact and freezes it into the app prelude once;
+ *   - `fact --prelude` is refused: no worker's words reach the app prelude;
  *   - the production engine binds the sink: a scripted Root registers routes end to end.
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -21,10 +20,7 @@ import {
   renderSharedPlaneReadme,
   SOURCE_ROUTES_FILE,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import {
-  postWireFactLead,
-  SourceLeadEmitter,
-} from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type {
@@ -45,6 +41,7 @@ import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -71,7 +68,7 @@ function checkout(dir: string): string {
   return root
 }
 
-function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
+function harness(t: TestContext) {
   const dir = tempDir(t)
   const store = new Store(dir)
   t.after(() => store.close())
@@ -79,13 +76,11 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     requestId: randomUUID(),
     name: 'Board routes',
     seeds: ['https://board-route.example'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Register source routes.',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 200,
@@ -93,7 +88,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     workerConcurrency: 2,
     workerMaxTurns: 20,
   })
-  const repoRoot = mode === 'whitebox' ? checkout(dir) : null
+  const repoRoot = checkout(dir)
   const hostDir = join(dir, 'shared')
   const counters = new Map<string, number>()
   const routeLedger = new RunSurfaceAdapter({
@@ -118,7 +113,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     board,
     workerId: 'w1',
     area: 'app',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
@@ -148,26 +143,29 @@ const unverifiable: readonly (readonly [string, RegExp])[] = [
 
 describe('file:line anchors fail closed', () => {
   for (const [at, reason] of unverifiable) {
-    it(`${at} exits 2 and writes nothing`, t => {
+    it(`${at} is refused by name and never written`, t => {
       const h = harness(t)
+      const alone = h.run(['route', '-'], `GET\t/ok\t${at}\n`)
+      assert.equal(alone.exitCode, 2)
+      assert.match(alone.text, reason)
+      assert.equal(existsSync(h.routesFile), false, 'no valid row, nothing written')
       const route = h.run(['route', '-'], `${BATCH}GET\t/ok\t${at}\n`)
-      assert.equal(route.exitCode, 2)
+      assert.equal(route.exitCode, 0)
       assert.match(route.text, reason)
       assert.match(route.text, /row 3: /, 'the refused row is named')
       const lead = h.run(['lead', 'app', '--at', at, '--route', 'GET /ok', 'flaw'])
       assert.equal(lead.exitCode, 2)
       assert.match(lead.text, reason)
-      assert.equal(existsSync(h.routesFile), false, 'the valid rows of the batch are not written')
-      assert.equal(h.routeLedger.tally().discovered, 0)
+      const written = readFileSync(h.routesFile, 'utf8').trim().split('\n')
+      assert.equal(written.length, 2, 'the valid rows of the batch alone')
+      assert.equal(h.routeLedger.tally().discovered, 2)
+      assert.ok(!h.routeLedger.coverage().operations.some(o => o.op === 'GET /ok'))
       assert.equal(h.board.head, 0)
       assert.deepEqual(h.boardMessages(), [])
     })
   }
 
-  it('a black-box run, an empty batch and a row that is not one method + path are refused', t => {
-    const black = harness(t, 'blackbox').run(['route', '-'], BATCH)
-    assert.equal(black.exitCode, 2)
-    assert.match(black.text, /no \/repos checkout/)
+  it('an empty batch and a row that is not one method + path are refused', t => {
     const h = harness(t)
     for (const batch of ['', '\n', `ANY /x ${VIEW}:1`, `GET x ${VIEW}:1`, 'GET /x'])
       assert.equal(h.run(['route', '-'], batch).exitCode, 2, JSON.stringify(batch))
@@ -194,6 +192,7 @@ describe('kovo-board route', () => {
           method: 'POST',
           pathTemplate: '/templates/preview',
           at: `${VIEW}:44`,
+          inputs: [],
           note: 'auth',
         },
         {
@@ -201,6 +200,7 @@ describe('kovo-board route', () => {
           method: 'DELETE',
           pathTemplate: '/orders/:slug',
           at: 'app/orders.py:2',
+          inputs: [],
           note: 'csrf + session',
         },
       ],
@@ -239,10 +239,7 @@ describe('kovo-board lead --at', () => {
     const argv = ['lead', '--at', `${VIEW}:44`, '--route', 'POST /templates/preview']
     const out = h.run([...argv, '--oracle', 'template_eval', 'renders', 'user', 'input'])
     assert.equal(out.exitCode, 0, out.text)
-    assert.equal(
-      out.text,
-      `posted lead #1 for area ${VIEW} (${VIEW}:44 verified); reviewed_as=not_access_control`,
-    )
+    assert.equal(out.text, `posted lead #1 for area ${VIEW} (${VIEW}:44 verified)`)
     assert.deepEqual(h.sourceRoutes.readAnchor(`/repos/${VIEW}:44`), {
       kind: 'verified',
       packet: { path: VIEW, line: 44 },
@@ -262,12 +259,7 @@ describe('kovo-board lead --at', () => {
     for (const line of [1, 60]) {
       const out = h.run(['lead', '--at', `${VIEW}:${line}`, '--route', 'GET /ok', `x${line}`])
       assert.equal(out.exitCode, 0, out.text)
-      assert.match(
-        out.text,
-        new RegExp(
-          `\\(${VIEW}:${line} verified\\); reviewed_as=access_control and not_access_control \\(no --oracle\\)$`,
-        ),
-      )
+      assert.match(out.text, new RegExp(`\\(${VIEW}:${line} verified\\)$`))
       assert.doesNotMatch(out.text, /cached/)
     }
   })
@@ -277,77 +269,30 @@ describe('kovo-board lead --at', () => {
     assert.equal(h.run(['lead', '--route', 'GET /ok', 'x']).exitCode, 2)
     const out = h.run(['lead', 'app', '--route', 'GET /ok', 'x'])
     assert.equal(out.exitCode, 0)
-    const both = 'access_control and not_access_control'
-    assert.equal(out.text, `posted lead #1 for area app; reviewed_as=${both} (no --oracle)`)
-  })
-
-  it('a wire fact on a registered route reaches only the workers on its handler', t => {
-    const h = harness(t)
-    assert.equal(h.run(['route', '-'], BATCH).exitCode, 0)
-    h.board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'app/orders.py' })
-    h.board.recordWorkerLifecycle('w3', { phase: 'spawned', area: 'web' })
-    const sink = {
-      rt: h.rt,
-      board: h.board,
-      workerId: 'host',
-      area: 'whole-target',
-      sources: h.sourceRoutes,
-    }
-    const servedBy = { origin: toCanonicalOrigin('http://app-a.test')!, target: true }
-    const post = (path: string, from = servedBy) =>
-      postWireFactLead(sink, {
-        kind: 'principal_split',
-        servedBy: from,
-        route: operationKey(`DELETE ${path}`),
-        exchangeIds: ['x1'],
-        origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
-        detail: 'split',
-      })
-    post('/orders/:id')
-    post('/unmapped')
-    // The registered handler serves the target only: the same path on another origin is nobody's in this checkout.
-    post('/orders/:id', { origin: toCanonicalOrigin('http://svc-b.test')!, target: false })
-    const areas = h.board
-      .readDeltaSince(0)
-      .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e.targetArea] : []))
-    assert.deepEqual(areas, ['app/orders.py', 'whole-target', 'whole-target'])
-    const seen = (id: string) =>
-      h.board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
-    assert.equal(seen('w2'), 3)
-    assert.equal(seen('w3'), 2)
+    assert.equal(out.text, `posted lead #1 for area app`)
   })
 })
 
 describe('kovo-board fact --prelude', () => {
-  it('posts the fact and freezes it into the prelude; a later one is a plain fact', t => {
+  it('is refused with the plain form to use, posts nothing and freezes nothing', t => {
     const h = harness(t)
-    const prelude = () => readFileSync(join(h.hostDir, APP_PRELUDE_FILE), 'utf8')
-    const first = h.run(['fact', '--prelude', 'CSRF token in meta[name=csrf]'])
-    assert.equal(first.exitCode, 0)
-    assert.match(
-      first.text,
-      /^posted fact #1 .*froze it into \/kovo-shared\/app-prelude\.md \(sha256=/,
-    )
-    assert.ok(prelude().endsWith('CSRF token in meta[name=csrf]'))
-    const frozen = prelude()
-    const later = h.run(['fact', '--prelude', '-'], 'JWT in X-Auth')
-    assert.equal(later.exitCode, 0)
-    assert.match(later.text, /already frozen/)
-    assert.equal(prelude(), frozen)
-    assert.deepEqual(
-      h.mirrored.map(f => f.text),
-      ['CSRF token in meta[name=csrf]', 'JWT in X-Auth'],
-    )
-    assert.equal(h.run(['fact', '--prelude'], undefined).exitCode, 2)
+    for (const text of ['CSRF token in meta[name=csrf]', 'global 403 on /admin/*']) {
+      const out = h.run(['fact', '--prelude', text])
+      assert.equal(out.exitCode, 2)
+      assert.match(out.text, /holds host facts only; nothing was posted.*kovo-board fact <text>/)
+    }
+    assert.equal(existsSync(join(h.hostDir, APP_PRELUDE_FILE)), false)
+    assert.deepEqual(h.mirrored, [])
     assert.deepEqual(h.boardMessages(), [])
   })
 })
 
 describe('production wiring', () => {
-  it('the README documents all three forms', () => {
+  it('the README documents both forms, and no refused one', () => {
     const readme = renderSharedPlaneReadme()
-    for (const form of ['kovo-board route -', 'kovo-board fact --prelude', 'kovo-board lead --at'])
+    for (const form of ['kovo-board route -', 'kovo-board lead --at'])
       assert.ok(readme.includes(form), form)
+    assert.ok(!readme.includes('fact --prelude'))
   })
 
   it('a scripted Root registers a heredoc batch through the real engine and reads it back', async t => {
@@ -411,6 +356,7 @@ describe('production wiring', () => {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       runScratchDir: null,

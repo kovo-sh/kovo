@@ -104,10 +104,11 @@ export const EGRESS_CALL_ALLOWLIST: Readonly<Record<string, number>> = Object.fr
   'src/server/boundary/egress/spi.ts': Number.POSITIVE_INFINITY,
   'src/server/broker.ts': 1,
   'src/server/runtime/llm/provider.ts': 1,
-  'src/server/runtime/llm/provider-fetch-transport.ts': 1,
+  'src/server/runtime/llm/provider-wire-fetch.ts': 1,
   'src/server/verify-rpc.ts': 0,
   'src/server/app/update-check.ts': 1,
   'src/server/app/rpc/lab.ts': 1,
+  'src/server/boundary/transport/origin-recovery-probe.ts': 1,
   'src/server/orchestration/telemetry/telemetry.ts': 1,
 })
 

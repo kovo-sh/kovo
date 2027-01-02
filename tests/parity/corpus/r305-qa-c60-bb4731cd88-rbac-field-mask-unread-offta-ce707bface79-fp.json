@@ -5,7 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin (c60-bb4731cd88, intra_tenant_rbac_bfla, write_field_mask) over the unparsed off-target prober read veto in rbac-dynamic-premise-eval.ts actorSeesField/textCarriesPrior. The owner and the member read one ticket; the member JSON read on the target route withholds internalNote, and the member PATCHes it with the host marker, which the owner reads back. A second member 2xx read on another route (an HTML detail page, no JSON reading) renders the privileged prior in clear, but only behind HTML character references, a different letter case and collapsed whitespace runs at once, so F is open to the actor and no field-level mask holds: the premise must reject with field_mask_actor_exposed on every enabled entry point. Dropping mem_page (or blanking its note) is the confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -19,7 +19,7 @@ import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
-  extractBearerTokenDigest,
+  authorizationCredentialOf,
   isSyntheticInvalidBearerHeader,
   validateCallerHeaders,
 } from '../src/server/boundary/transport/request-admission-headers.ts'
@@ -98,12 +98,15 @@ test('vault-exclusion digest covers the bare credential of ANY scheme (fail-clos
 })
 
 test('Bearer-only admission primitives stay RFC 6750 Bearer-only', () => {
-  assert.equal(extractBearerTokenDigest('Authorization', `Token ${GH_TOKEN}`), null)
-  assert.equal(extractBearerTokenDigest('Authorization', `Basic ${GH_TOKEN}`), null)
-  assert.equal(
-    extractBearerTokenDigest('Authorization', `Bearer ${GH_TOKEN}`)?.sha256,
-    sha256Hex(GH_TOKEN),
-  )
+  const observed = (value: string) =>
+    validateCallerHeaders(
+      { Authorization: value },
+      { isAuthorizedEphemeralBearer: digest => digest === sha256Hex(GH_TOKEN) },
+    ).ok
+  assert.equal(observed(`Token ${GH_TOKEN}`), false)
+  assert.equal(observed(`Basic ${GH_TOKEN}`), false)
+  assert.equal(observed(`Bearer ${GH_TOKEN}`), true)
+  assert.equal(authorizationCredentialOf(`Bearer ${GH_TOKEN}`)?.sha256, sha256Hex(GH_TOKEN))
   const hdr = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')
   const body = Buffer.from(JSON.stringify({ sub: 'x' })).toString('base64url')
   const admits = (value: string) => validateCallerHeaders({ Authorization: value }).ok

@@ -35,10 +35,11 @@ import type {
 import type { CvssActorTier, EffectDataClass } from '../cvss-v31.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { AUTH_HANDSHAKE_PERSONA_PREFIX, canonicalPersonaId } from './persona-aliases.ts'
-import type {
-  BuildableChainEdge,
-  ChainActorAdmission,
-  ResolvedBrowserPivot,
+import {
+  hopIdOf,
+  type BuildableChainEdge,
+  type ChainActorAdmission,
+  type ResolvedBrowserPivot,
 } from './prove-chain-types.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -92,19 +93,14 @@ export function chainCallerClassesOf(
       ? ({ kind: 'unresolved', why: 'the universal round named no candidate oracle' } as const)
       : ({ kind: 'universal', callers: [...byClass.values()], candidates } as const)
   }
-  switch (witness?.kind) {
-    case 'settled':
-      return universal([witness.oracle], witness.candidates)
-    case 'unconfirmed':
-      return universal(witness.candidates, witness.candidates)
-    case 'ambiguous':
-      return { kind: 'unresolved', why: 'the universal single-hop settlement was ambiguous' }
-    case 'no_candidate':
-    case undefined:
-      return { kind: 'unresolved', why: 'the universal round named no candidate oracle' }
-    default:
-      return assertNever(witness, 'universal settlement witness')
-  }
+  if (witness?.kind === 'settled')
+    return universal(
+      [witness.oracle, ...witness.alsoConfirmed.map(c => c.oracle)],
+      witness.candidates,
+    )
+  if (witness?.kind === 'unconfirmed') return universal(witness.candidates, witness.candidates)
+  // No candidate, or confirmations the settlement withheld: the round stands on no oracle's class.
+  return { kind: 'unresolved', why: 'the universal round settled under no one oracle' }
 }
 
 /**
@@ -171,8 +167,6 @@ function chainActorTierOf(
       return assertNever(privilege, 'chain persona privilege')
   }
 }
-
-const hopIdOf = (step: number): string => `hop${step}`
 
 /** An accepted (2xx) non-GET exchange: a session-mutating write. */
 export const isAcceptedWrite = (ex: RecordedProveExchange): boolean =>

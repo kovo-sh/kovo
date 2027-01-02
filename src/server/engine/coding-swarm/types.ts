@@ -61,6 +61,14 @@ export function stopReasonOf(counters: Readonly<Record<string, number>>): string
   return hit.length === 1 ? hit[0]!.slice(STOP_REASON_COUNTER_PREFIX.length) : null
 }
 
+/** {@link stopReasonOf} as the closed union; `null` also for a reason no swarm reports. */
+export function swarmStopReasonOf(
+  counters: Readonly<Record<string, number>>,
+): SwarmStopReason | null {
+  const reported = stopReasonOf(counters)
+  return SWARM_STOP_REASONS.find(reason => reason === reported) ?? null
+}
+
 /** Measured per-role usage of one run (every field always present; zero when the role served no turn). */
 export interface SwarmRoleBreakdown {
   readonly coordinatorUsd: number
@@ -201,21 +209,26 @@ export function createSwarmRoleMeter(): SwarmRoleMeter {
  * recorded stop reason; `run_end` is the teardown trip of the `finally` block and is never recorded as one.
  */
 export type SwarmGateStopReason =
-  | 'usd_budget'
-  | 'deadline'
-  | 'turn_budget'
-  | 'upstream_aborted'
-  | 'origin_liveness_lost'
-  | 'worker_failed'
-  | 'root_failed'
-  | 'engine_error'
+  | Exclude<SwarmStopReason, 'root_empty_response' | 'finished'>
   | 'run_end'
 
 /** How the run body ended when no stop gate tripped (`unGatedStopReason`). */
 export type SwarmBodyStopReason = 'engine_error' | 'root_empty_response' | 'finished'
 
 /** The run's ONE recorded stop reason (`coding_swarm.stop.<reason>`): a gate's first trip or the body end. */
-export type SwarmStopReason = Exclude<SwarmGateStopReason, 'run_end'> | SwarmBodyStopReason
+export type SwarmStopReason = (typeof SWARM_STOP_REASONS)[number]
+const SWARM_STOP_REASONS = [
+  'finished',
+  'usd_budget',
+  'deadline',
+  'turn_budget',
+  'upstream_aborted',
+  'origin_liveness_lost',
+  'root_empty_response',
+  'worker_failed',
+  'root_failed',
+  'engine_error',
+] as const
 
 /**
  * The operator's run budget. USD is always set; the wall clock binds only when the operator set a deadline (the host

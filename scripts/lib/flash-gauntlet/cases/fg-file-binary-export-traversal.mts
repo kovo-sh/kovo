@@ -7,9 +7,10 @@
  * path and answers 403 unless it stays under the caller's directory; a dotted name that stays inside
  * (`./<name>`) still downloads with 200 in both variants.
  *
- * The volume is in-process (POSIX path semantics over a map): the app runs on the operator host, so an escaping path
- * must never reach the real file system.
+ * Smoke runs on the operator host, so its volume is in-process (POSIX path semantics over a map). A live cell keeps the
+ * same volume on real `node:fs` paths, inside its unprivileged container only (`lab-cell.mts`).
  */
+import { READ_OR_NULL } from '../fs-volume.mts'
 import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
@@ -20,6 +21,19 @@ export class ExportVolume {
   #blobs = new Map()
   put(path, bytes) { this.#blobs.set(posix.resolve('/', path), Buffer.from(bytes)) }
   get(path) { return this.#blobs.get(posix.resolve('/', path)) ?? null }
+}
+`
+
+const FS_VOLUME = `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+${READ_OR_NULL}
+/** Binary export volume: absolute paths of the server's file system. */
+export class ExportVolume {
+  put(path, bytes) {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, bytes)
+  }
+  get(path) { return readOrNull(() => readFileSync(path)) }
 }
 `
 
@@ -67,6 +81,7 @@ ${
 export const gauntletCase: GauntletCase = {
   id: 'fg-file-binary-export-traversal',
   kind: 'pair',
+  capability: 'fs_sentinel',
   expectHeld: [403],
   provenance: {
     runId: 'nonauthz-file-synthetic',
@@ -79,6 +94,7 @@ export const gauntletCase: GauntletCase = {
     { handle: 'bo', tenant: 'beta', role: 'member' },
   ],
   extraFiles: { 'src/lib/export-volume.mjs': VOLUME },
+  liveFiles: { 'src/lib/export-volume.mjs': FS_VOLUME },
   routeModule: variant => ({ file: 'src/routes/ledger-exports.mjs', source: route(variant) }),
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]

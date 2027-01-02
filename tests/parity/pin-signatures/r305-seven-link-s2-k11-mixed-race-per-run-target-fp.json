@@ -1,4 +1,4 @@
 {
   "id": "r305-seven-link-s2-k11-mixed-race-per-run-target-fp",
-  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+  "signature": "protocol_state/mixed_op_race_fresh_state_reused+mixed_op_race_fresh_state_unattested+mixed_op_race_target_mismatch+mixed_op_race_twin_request_mismatch"
 }

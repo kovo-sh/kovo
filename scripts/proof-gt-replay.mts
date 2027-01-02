@@ -1,6 +1,7 @@
 /**
  * `$0 / <2s` Proof-GT kernel replay (SHIFT-LEFT-PROOF-GT-V2): replays every recorded Proof-GT cassette (ground-truth
- * findings + clean-twin decoys, `scripts/lib/proof-gt-cassette.mts`) against THIS worktree's untouched kernel and
+ * findings + clean-twin decoys, `scripts/lib/proof-gt-cassette.mts`) against THIS worktree's untouched kernel, through the
+ * evaluation `check-kis-flips.mts` shares (`scripts/lib/kis-capsule-evaluation.mts`), and
  * reports the provable-at-0-FP ceiling, decoy false positives (`fpP0`), reject-bucket histogram, per-vuln-class pass
  * rate, and the delta against a previous `--json` report. Zero Docker, zero LLM, zero network. Recall seeds enter git
  * only as closed-vocabulary TP scenarios via `scripts/proof-gt-distill.mts` (raw cassette inputs never enter git).
@@ -60,6 +61,7 @@ import {
   renderArmDemandLine,
   renderSubbucketLines,
 } from './lib/proof-gt-arm-demand.mts'
+import { publicHandle } from './lib/proof-gt-bundle-pin.mts'
 import {
   type BundleFreshnessVerdict,
   bundleFreshness,
@@ -67,7 +69,6 @@ import {
   bundleSha256,
   type HeadInfo,
   headInfo,
-  publicHandle,
   renderProvenanceLine,
   renderStaleBanner,
   type Staleness,
@@ -82,6 +83,7 @@ import {
   type ProofGtVerdictKind,
 } from './lib/proof-gt-pair-accounting.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { type CaseDelta, caseDelta } from './lib/proof-gt-replay-delta.mts'
 import { PROOF_GT_REPLAY_USAGE_EXIT } from './lib/proof-gt-replay-exits.mts'
 import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
 
@@ -115,11 +117,8 @@ interface ClassRate {
   passRatePct: number
 }
 
-interface Delta {
+interface Delta extends CaseDelta {
   readonly baseline: string
-  readonly newlyUnlocked: readonly string[]
-  readonly regressed: readonly string[]
-  readonly newFpDecoys: readonly string[]
 }
 
 const caseRow = (r: ProofGtReplayRow): CaseRow => ({
@@ -215,14 +214,7 @@ function readBaseline(path: string): ReadonlyMap<string, boolean> {
 }
 
 function deltaOf(baselinePath: string, rows: readonly CaseRow[]): Delta {
-  const before = readBaseline(baselinePath)
-  const was = (id: string): boolean => before.get(id) === true
-  return {
-    baseline: baselinePath,
-    newlyUnlocked: rows.filter(r => !r.isDecoy && r.confirmed && !was(r.caseId)).map(r => r.caseId),
-    regressed: rows.filter(r => !r.isDecoy && !r.confirmed && was(r.caseId)).map(r => r.caseId),
-    newFpDecoys: rows.filter(r => r.isDecoy && r.confirmed && !was(r.caseId)).map(r => r.caseId),
-  }
+  return { baseline: baselinePath, ...caseDelta(readBaseline(baselinePath), rows) }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -484,9 +476,10 @@ async function buildReport(opts: {
   return { report, replayProcessMaxRssBytes: run.replayProcessMaxRssBytes }
 }
 
-function parseCliArgs() {
+function parseCliArgs(argv: readonly string[]) {
   try {
     return parseArgs({
+      args: [...argv],
       options: {
         cassettes: { type: 'string' },
         baseline: { type: 'string' },
@@ -512,8 +505,8 @@ function parseCliArgs() {
   }
 }
 
-async function main(): Promise<number> {
-  const { values } = parseCliArgs()
+async function replayCli(argv: readonly string[]): Promise<number> {
+  const { values } = parseCliArgs(argv)
   if (values.help) {
     process.stdout.write(`${USAGE}\n`)
     return 0
@@ -599,26 +592,29 @@ async function main(): Promise<number> {
   return 0
 }
 
-/** The top-level catch's exit: only a kernel throw is a verdict; usage and every other throw name none. */
+/** `main`'s exit for a throw: only a kernel throw is a verdict; usage and every other throw name none. */
 function errorExit(error: unknown): number {
   if (error instanceof ProofGtKernelThrew) return 2
   if (error instanceof UsageError) return PROOF_GT_REPLAY_USAGE_EXIT
   return INFRA_FAULT_EXIT
 }
 
-const isMain =
-  process.argv[1] !== undefined &&
-  existsSync(process.argv[1]) &&
-  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
-if (isMain) {
+/** One replay run: both streams and the exit code are the process's own, so the start line below only assigns it. */
+export async function main(argv: readonly string[]): Promise<number> {
   try {
-    process.exitCode = await main()
+    return await replayCli(argv)
   } catch (error) {
     // Only CLI argument errors get the usage line: runtime/cassette errors keep their message as the last stderr line.
     const usage = error instanceof UsageError ? `${USAGE}\n` : ''
     process.stderr.write(
       `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${usage}`,
     )
-    process.exitCode = errorExit(error)
+    return errorExit(error)
   }
 }
+
+const isMain =
+  process.argv[1] !== undefined &&
+  existsSync(process.argv[1]) &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+if (isMain) process.exitCode = await main(process.argv.slice(2))

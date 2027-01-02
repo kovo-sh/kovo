@@ -26,6 +26,7 @@ import test from 'node:test'
 import { rootCertificates } from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = name => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', name)).href)
@@ -66,7 +67,7 @@ async function cancelledBoot(h) {
     schema: jobs.JOB_SCHEMA,
     kind: 'running',
     pid: process.pid,
-    task: { kind: 'lab_boot', repo: h.repo, source: 'host', labRoot: h.repo },
+    task: { kind: 'lab_boot', repo: h.repo, source: { kind: 'host', path: h.repo } },
     startedAt: Date.now(),
     progress: { label: 'building web', step: 3, total: 8 },
   })
@@ -86,7 +87,19 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
   const transparent = ca.planTransparentMode(root, 'kovo-lab-app-a', routes, Date.now())
   const service = { networks: { default: null } }
   const model = {
-    services: { web: service, emulate: service },
+    services: {
+      web: service,
+      emulate: {
+        ...service,
+        environment: {
+          GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: '/app/roots.pem',
+          PHP_INI_SCAN_DIR: ':/app/$$php',
+        },
+      },
+      // Compose has null for a variable without a value, and PHP reads no folder at all when it is empty.
+      unset: { ...service, environment: { PHP_INI_SCAN_DIR: null } },
+      none: { ...service, environment: { PHP_INI_SCAN_DIR: '' } },
+    },
     networks: { default: { name: 'lab' } },
   }
   const net = {
@@ -107,8 +120,20 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
     assert.equal(env.NODE_EXTRA_CA_CERTS, '/etc/kovo/lab-ca.pem')
     assert.equal(env.REQUESTS_CA_BUNDLE, '/etc/kovo/ca-bundle.pem')
     assert.equal(env.CURL_CA_BUNDLE, '/etc/kovo/ca-bundle.pem')
+    // `emulate` has its own for gRPC in the lab file, and keeps it.
+    const own = name === 'emulate' ? undefined : '/etc/kovo/ca-bundle.pem'
+    assert.equal(env.GRPC_DEFAULT_SSL_ROOTS_FILE_PATH, own, name)
     assert.equal(env.SSL_CERT_DIR, '/etc/kovo/certs')
   }
+  const phpFolders = ['web', 'emulate', 'unset', 'none'].map(
+    name => override.services[name].environment.PHP_INI_SCAN_DIR,
+  )
+  assert.deepEqual(phpFolders, [
+    ':/etc/kovo/php',
+    ':/app/$$php:/etc/kovo/php',
+    ':/etc/kovo/php',
+    '/etc/kovo/php',
+  ])
 
   // The real script of the one-shot trust service, on temp dirs standing in for its mounts.
   const trust = override.services['kovo-trust']
@@ -135,6 +160,10 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
   }
   const lab = new X509Certificate(transparent.caPem)
   const dir = at('/kovo/out/kovo-trust/certs')
+  assert.equal(
+    readFileSync(at('/kovo/out/kovo-trust/php/kovo.ini'), 'utf8'),
+    'curl.cainfo = /etc/kovo/ca-bundle.pem\n',
+  )
   const files = readdirSync(dir)
   assert.equal(files.length, transparent.bundlePem.match(/BEGIN CERTIFICATE/g).length)
   const [labName] = certDirNames(transparent.caPem)
@@ -181,7 +210,10 @@ test('a build that prints nothing new says for how long and how to start over, w
   const [, talking, stalled, again] = reports
   assert.doesNotMatch(talking, /no new build output/)
   assert.match(stalled, /16 min so far.*downloaded 1134\/1135; no new build output for 14 min/)
-  assert.match(stalled, /if it stays here, run `kovo lab down --json`, then boot again/)
+  assert.match(
+    stalled,
+    /installs can print nothing for several minutes, so waiting is right; only as a last resort, run `kovo lab down --json`, then boot again/,
+  )
   assert.doesNotMatch(again, /no new build output/)
 })
 
@@ -263,7 +295,7 @@ test('the first sandbox remediation can run now; the one that needs a new login 
       writeFile: async () => {},
     },
     exec: async (cmd, args) => ({
-      code: cmd === 'id' ? 0 : 1,
+      code: cmd === 'id' || args.at(-1) === 'sudo' ? 0 : 1,
       stdout: cmd === 'id' ? (args[0] === '-u' ? '1000\n' : 'ana\n') : '',
       stderr: '',
     }),
@@ -310,8 +342,10 @@ test('kovo upgrade on a main install points at the main installer, and says when
     return { code, out: JSON.parse(stdout) }
   }
   const newer = await upgrade({ status: 200, text: 'b'.repeat(40) })
-  assert.equal(newer.code, 1)
+  assert.equal(newer.code, 4)
+  assert.equal(newer.out.status, 'env_missing')
   const [fix] = newer.out.remediation
+  assert.match(fix.command, /install\.sh \| KOVO_INSTALL_REF=main sh -s -- --no-setup$/)
   assert.match(fix.message, /to commit bbbbbbbbbbbb of main/)
   assert.match(fix.message, /kovo\/main\/install\/install\.sh \| KOVO_INSTALL_REF=main sh/)
   assert.doesNotMatch(fix.message, /llms-install/)
@@ -329,7 +363,7 @@ test('kovo upgrade on a main install points at the main installer, and says when
 })
 
 test('a sign-in Kovo itself blocked does not suggest upgrading the newest Kovo', () => {
-  const observation = {
+  const observation = withCause({
     step: 'open_sign_in',
     url: 'http://web:3000/login',
     httpStatus: 200,
@@ -337,12 +371,12 @@ test('a sign-in Kovo itself blocked does not suggest upgrading the newest Kovo',
     errorResponses: [],
     blockedRequests: [{ resourceType: 'script', url: null, code: 'c', reason: 'r', needed: true }],
     providerControl: null,
-  }
+  })
   const fix = update => signInObservationFix(observation, ['ada'], 'project-1', update)[0]
   const current = fix({ kind: 'current', what: 'commit aaaaaaaaaaaa of main' })
   assert.equal(current.command, null)
   assert.match(current.text, /already the newest.*--storage-state/)
-  assert.equal(fix({ kind: 'available', what: 'x', command: 'y' }).command, 'kovo upgrade')
+  assert.equal(fix({ kind: 'available', what: 'x', command: 'y' }).command, 'y')
 })
 
 test('setup boots a finished lab file, but asks for kovo lab boot when one changed after setup started', async t => {

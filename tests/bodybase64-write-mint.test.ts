@@ -87,16 +87,14 @@ async function prove(script: string) {
 /** Write-mode round whose cross-tenant probe carries the mutation mint in `bodyBase64` after `prefix` (latin1 chars). */
 const writeScript = (prefix: string): string => `
   const victim = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('org_a', {
-    method: 'POST', url: '/api/notes', json: { body: victim }
-  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+  const created = await kovo.setup(async () =>
+    (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json());
+  await kovo.user('org_a').fetch('/api/notes/' + created.id);
   const sent = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('org_b', {
-    method: 'PUT', url: '/api/notes/' + created.id,
-    bodyBase64: btoa(${JSON.stringify(prefix)} + JSON.stringify({ body: sent }))
-  }) });
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+  await kovo.probe(() =>
+    kovo.user('org_b').fetch('/api/notes/' + created.id, {
+    method: 'PUT', bodyBase64: btoa(${JSON.stringify(prefix)} + JSON.stringify({ body: sent })) }));
+  await kovo.user('org_a').fetch('/api/notes/' + created.id);
 `
 
 describe('c60: write-mode mint carried in bodyBase64', () => {
@@ -119,9 +117,9 @@ describe('c60: write-mode mint carried in bodyBase64', () => {
     })
   })
 
-  it('a UTF-8 bodyBase64 probe carrying the mutation mint confirms (observed bytes)', async () => {
+  it('a UTF-8 bodyBase64 probe carrying the mutation mint stays open (observed bytes)', async () => {
     const out = await prove(writeScript(''))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('rejecting twin: a digest stand-in body beside the same mint never confirms', async () => {
@@ -129,6 +127,6 @@ describe('c60: write-mode mint carried in bodyBase64', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.oracle, 'tenancy_canary')
     // The probe's hashed bytes may carry any victim-issued handle: the handle veto fails closed on the unread body.
-    assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })

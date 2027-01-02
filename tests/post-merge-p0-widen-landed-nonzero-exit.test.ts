@@ -21,9 +21,10 @@ import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-
 const { RESULT_MARKER } = (await import(
   new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
 )) as { RESULT_MARKER: string }
-const { enqueueBranch, markLanded, queuePath } = (await import(
-  new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href
-)) as {
+const { enqueueBranch, markLanded, queuePath } = {
+  ...(await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)),
+  ...(await import(new URL('../scripts/lib/merge-train-settlement.mts', import.meta.url).href)),
+} as {
   enqueueBranch(t: { branch: string; sha: string }, o: { file: string }): unknown
   markLanded(branch: string, sha: string, o: { file: string }): unknown
   queuePath(env: NodeJS.ProcessEnv): string

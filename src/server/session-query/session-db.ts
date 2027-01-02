@@ -6,10 +6,11 @@
  * Returns every assistant turn UNCLIPPED (thinking / text / tool-call arguments / tool-result content verbatim, plus
  * timing, model, usage and cost). Opening never writes: see {@link openReadOnlySqlite}.
  */
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '../../shared/brands.ts'
+import { err, mapResult, ok, type Result } from '../core/fx/result.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
 import { type Option7TurnUsage, readTurnUsage } from '../core/usage/turn-usage.ts'
 import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
@@ -21,14 +22,13 @@ import type {
   SessionUsage,
 } from './types.ts'
 
-/** The session DB failed mid-read (locked / corrupt). Carries the cause and the turns read before it failed. */
-export class SessionDbUnreadableError extends Error {
+/** The session DB is there, or may be, and cannot be read: locked, corrupt, or in a folder that may not be opened. */
+export interface SessionDbUnreadable {
+  readonly kind: 'session_db_unreadable'
+  /** What the file system or SQLite threw. */
+  readonly cause: Error
+  /** The turns read before it failed. */
   readonly turnsRead: number
-  constructor(cause: unknown, turnsRead: number) {
-    super('Worker session DB is unreadable.', { cause })
-    this.name = 'SessionDbUnreadableError'
-    this.turnsRead = turnsRead
-  }
 }
 
 /** Host path of a session's durable DB. */
@@ -80,9 +80,11 @@ function rowUsageOf(u: Option7TurnUsage): SessionUsage {
     outputTokens: u.outputTokens,
     cacheReadTokens: u.cachedInputTokens,
     cacheWriteTokens: 0,
-    reasoningTokens: null,
+    reasoningTokens: u.reasoningTokens ?? null,
     totalTokens: Math.max(u.inputTokens, u.cachedInputTokens) + u.outputTokens,
     costUsd: u.costUsd,
+    ...(u.costSource ? { costSource: u.costSource } : {}),
+    ...(u.upstreamProvider ? { upstreamProvider: u.upstreamProvider } : {}),
   }
 }
 
@@ -146,85 +148,150 @@ export interface SessionTurnRef {
   readonly branchTurn: number
 }
 
-/**
- * Read one session DB (or, with `only`, the rows of one turn) in commit order. `absent` when the file does not exist;
- * throws {@link SessionDbUnreadableError} when SQLite fails mid-read (never a partial transcript).
- */
-export function readSessionDb(
-  dataDir: string,
-  sessionId: SessionId,
-  only: SessionTurnRef | null = null,
-): SessionRead {
-  const path = sessionDbPath(dataDir, sessionId)
-  if (!existsSync(path)) return { kind: 'absent', path }
-  const built: Array<ReturnType<typeof assistantTurn>> = []
-  const calls = new Map<string, CallSlot>()
-  let unreadableRows = 0
-  let orphanToolResults = 0
-  let db: DatabaseSync | undefined
-  try {
-    db = openReadOnlySqlite(path)
-    const rows =
-      only === null
-        ? db.prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC').iterate()
-        : db
-            .prepare(
-              `SELECT id, commit_seq, record FROM entries
-               WHERE CASE WHEN json_valid(record) THEN json_extract(record, '$.data.branchId') = ?
-                 AND json_extract(record, '$.data.turn') = ? END
-               ORDER BY commit_seq ASC`,
-            )
-            .iterate(only.branchId, only.branchTurn)
-    for (const row of rows) {
-      const record =
-        typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
-      if (!isRec(record) || ('model' in record && !Array.isArray(record.model))) {
-        unreadableRows += 1
-        continue
-      }
-      const entryId = String(row.id)
-      const commitSeq = Number(row.commit_seq)
-      // v9 coding-swarm rows carry the served turn's branch, turn and usage on the entry (`data`), one assistant
-      // message per row.
-      const rowData = isRec(record.data) ? record.data : {}
-      let rowUsage = readTurnUsage(isRec(record.data) ? record.data : undefined)
-      for (const msg of Array.isArray(record.model) ? record.model : []) {
-        if (!isRec(msg)) continue
-        if (msg.role === 'assistant') {
-          built.push(
-            assistantTurn(msg, built.length + 1, entryId, commitSeq, rowData, calls, rowUsage),
-          )
-          rowUsage = undefined
-        } else if (msg.role === 'toolResult') {
-          const slot = calls.get(typeof msg.toolCallId === 'string' ? msg.toolCallId : '')
-          if (slot === undefined) {
-            orphanToolResults += 1
-            continue
-          }
-          slot.result = {
-            kind: 'returned',
-            text: joinResultContent(msg.content),
-            content: msg.content,
-            isError: Boolean(msg.isError),
-            durationMs: num(msg.durationMs),
-            timestamp: num(msg.timestamp),
-          }
+/** Names one turn; the same for every row of it. */
+const turnKey = (branchId: unknown, branchTurn: unknown): string =>
+  JSON.stringify([branchId, branchTurn])
+
+/** Builds turns from rows given in commit order. */
+class TurnBuilder {
+  private readonly built: Array<ReturnType<typeof assistantTurn>> = []
+  private readonly calls = new Map<string, CallSlot>()
+  private unreadableRows = 0
+  private orphanToolResults = 0
+
+  get turnsRead(): number {
+    return this.built.length
+  }
+
+  add(row: Rec, record: unknown): void {
+    if (!isRec(record) || ('model' in record && !Array.isArray(record.model))) {
+      this.unreadableRows += 1
+      return
+    }
+    const entryId = String(row.id)
+    const commitSeq = Number(row.commit_seq)
+    // v9 coding-swarm rows carry the served turn's branch, turn and usage on the entry (`data`), one assistant
+    // message per row.
+    const rowData = isRec(record.data) ? record.data : {}
+    let rowUsage = readTurnUsage(isRec(record.data) ? record.data : undefined)
+    const { built, calls } = this
+    for (const msg of Array.isArray(record.model) ? record.model : []) {
+      if (!isRec(msg)) continue
+      if (msg.role === 'assistant') {
+        built.push(
+          assistantTurn(msg, built.length + 1, entryId, commitSeq, rowData, calls, rowUsage),
+        )
+        rowUsage = undefined
+      } else if (msg.role === 'toolResult') {
+        const slot = calls.get(typeof msg.toolCallId === 'string' ? msg.toolCallId : '')
+        if (slot === undefined) {
+          this.orphanToolResults += 1
+          continue
+        }
+        slot.result = {
+          kind: 'returned',
+          text: joinResultContent(msg.content),
+          content: msg.content,
+          isError: Boolean(msg.isError),
+          durationMs: num(msg.durationMs),
+          timestamp: num(msg.timestamp),
         }
       }
     }
-  } catch (err) {
-    throw new SessionDbUnreadableError(err, built.length)
+  }
+
+  read(path: string): Extract<SessionRead, { kind: 'read' }> {
+    const turns = this.built.map(({ slots, ...t }): SessionTurn => ({
+      ...t,
+      toolCalls: slots.map((s): SessionToolCall => ({
+        id: s.id,
+        name: s.name,
+        arguments: s.arguments,
+        result: s.result,
+      })),
+    }))
+    const { unreadableRows, orphanToolResults } = this
+    return { kind: 'read', path, turns, unreadableRows, orphanToolResults }
+  }
+}
+
+const recordOf = (row: Rec): unknown =>
+  typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
+
+/**
+ * Opens the file for one `scan` and answers whether there is such a file; `turnsRead` says how far the scan came when it
+ * failed. Node, SQLite and the file system give each of their errors a `code`; one without is a bug of ours and is thrown.
+ */
+function scanEntries(
+  path: string,
+  turnsRead: () => number,
+  scan: (db: DatabaseSync) => void,
+): Result<boolean, SessionDbUnreadable> {
+  let db: DatabaseSync | undefined
+  try {
+    if (statSync(path, { throwIfNoEntry: false }) === undefined) return ok(false)
+    db = openReadOnlySqlite(path)
+    scan(db)
+    return ok(true)
+  } catch (cause) {
+    if (!(cause instanceof Error && 'code' in cause)) throw cause
+    return err({ kind: 'session_db_unreadable', cause, turnsRead: turnsRead() })
   } finally {
     db?.close()
   }
-  const turns = built.map(({ slots, ...t }): SessionTurn => ({
-    ...t,
-    toolCalls: slots.map((s): SessionToolCall => ({
-      id: s.id,
-      name: s.name,
-      arguments: s.arguments,
-      result: s.result,
-    })),
-  }))
-  return { kind: 'read', path, turns, unreadableRows, orphanToolResults }
+}
+
+/** Read one session DB in commit order: `absent` when there is no such file, and never a partial transcript. */
+export function readSessionDb(
+  dataDir: string,
+  sessionId: SessionId,
+): Result<SessionRead, SessionDbUnreadable> {
+  const path = sessionDbPath(dataDir, sessionId)
+  const builder = new TurnBuilder()
+  const scanned = scanEntries(
+    path,
+    () => builder.turnsRead,
+    db => {
+      for (const row of db
+        .prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC')
+        .iterate())
+        builder.add(row, recordOf(row))
+    },
+  )
+  return mapResult(scanned, found => (found ? builder.read(path) : { kind: 'absent', path }))
+}
+
+/**
+ * The rows of each of `refs`, one result per ref in the same order, from one pass over the file. Each turn is read as if
+ * alone: a call ID that two turns share never mixes their results.
+ */
+export function readSessionTurns(
+  dataDir: string,
+  sessionId: SessionId,
+  refs: readonly SessionTurnRef[],
+): Result<SessionRead[], SessionDbUnreadable> {
+  const path = sessionDbPath(dataDir, sessionId)
+  const keys = refs.map(({ branchId, branchTurn }) => turnKey(branchId, branchTurn))
+  const builders = new Map(keys.map(key => [key, new TurnBuilder()]))
+  const scanned = scanEntries(
+    path,
+    () => [...builders.values()].reduce((sum, { turnsRead }) => sum + turnsRead, 0),
+    db => {
+      const rows = db.prepare(
+        `SELECT id, commit_seq, record FROM entries
+         WHERE CASE WHEN json_valid(record) THEN
+           (json_extract(record, '$.data.branchId'), json_extract(record, '$.data.turn'))
+             IN (SELECT value ->> 0, value ->> 1 FROM json_each(?)) END
+         ORDER BY commit_seq ASC`,
+      )
+      for (const row of rows.iterate(`[${[...builders.keys()].join(',')}]`)) {
+        const record = recordOf(row)
+        const data = isRec(record) && isRec(record.data) ? record.data : {}
+        builders.get(turnKey(data.branchId, data.turn))?.add(row, record)
+      }
+    },
+  )
+  return mapResult(scanned, found =>
+    keys.map(key => (found ? builders.get(key)!.read(path) : { kind: 'absent', path })),
+  )
 }

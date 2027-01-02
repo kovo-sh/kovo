@@ -7,7 +7,7 @@
  *    when a check passes on the base and fails with that member.
  * Fails closed (`kept`): an inconclusive run, a member that does not compose on the base, a check red on the base too,
  * no culprit (an interaction of several members), every member a culprit, a carried culprit. The first round then
- * attributes the failing tests as before; a later round sends the unattributed members to the fan-out.
+ * attributes the failing tests as before; a later round settles that red re-gate like any failed group.
  * An attribution only decides who is re-gated with whom: a member settles on a gate, never on a check re-run.
  *
  * Telemetry: one `STATIC_ATTRIBUTED` line + ledger row per attributed round, one `STATIC_KEPT` line per kept one.
@@ -166,6 +166,7 @@ export function createStaticAttribution<B extends OwnedBranch>(io: StaticAttribu
         )
         return { kind: 'line', own, note }
       }
+      case 'all_own':
       case 'unnamed': {
         const found = await rerunCulprits(red, line.phases, io)
         if (found.kind === 'none') return kept(`${line.reason}; check re-run: ${found.reason}`)

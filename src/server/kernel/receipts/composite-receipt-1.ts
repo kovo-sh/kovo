@@ -12,7 +12,7 @@ import { isHtmlDocumentEntry as ht } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
   effectiveProtocolControlStatus as effProtoStatus,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
 import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
 import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../../proof-receipt.ts'
@@ -351,7 +351,9 @@ export function buildCanonicalAliasResolver(
       const nxt = raw.get(cur)!
       if (nxt === cur) break
       if (seen.has(nxt)) {
-        cur = [...seen].sort()[0]!
+        // Only loop members name the loop: an alias that merely leads in must not pick its own key.
+        const walked = [...seen]
+        cur = walked.slice(walked.indexOf(nxt)).sort()[0]!
         break
       }
       seen.add(nxt)

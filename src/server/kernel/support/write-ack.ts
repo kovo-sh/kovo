@@ -47,14 +47,6 @@ const frameOf = (x: AckFrame, status: number): ResponseFrame => ({
   responseHeaders: Object.entries(x.responseHeaders),
 })
 
-/** RFC 9110 frames `x`'s response with no content (`204`, final-hop `HEAD`, `304`), whatever its capture holds. */
-export function framesNoContent(x: AckFrame): boolean {
-  if (x.status === null) return false
-  return (
-    frameResponseWireBody('', undefined, frameOf(x, x.status), false).kind === 'framed_no_content'
-  )
-}
-
 /** A write exchange's settlement planes (status, decoded outcome, typed denial, mask, job stub) beside its frame. */
 export type AckedWrite = AckFrame &
   Pick<FactExchange, 'semanticOutcome' | 'hasTypedDenialError' | 'isMasked' | 'isJobStub'>

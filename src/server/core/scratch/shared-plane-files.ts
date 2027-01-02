@@ -11,6 +11,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmod, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 /** Host-created shared dirs: traversable by the container uid, writable only by the host. */
@@ -27,6 +28,23 @@ export function writeFileAtomic(path: string, data: string | Buffer, mode: numbe
     renameSync(tmp, path)
   } catch (err) {
     rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+/** {@link writeFileAtomic} without blocking the event loop. */
+export async function writeFileAtomicAsync(
+  path: string,
+  data: string | Buffer,
+  mode: number,
+): Promise<void> {
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await writeFile(tmp, data, { mode, flag: 'wx' })
+    await chmod(tmp, mode)
+    await rename(tmp, path)
+  } catch (err) {
+    await rm(tmp, { force: true })
     throw err
   }
 }

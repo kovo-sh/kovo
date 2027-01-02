@@ -148,7 +148,7 @@ describe('a dial commits the round to one universe before its response lands', (
       twins.core,
       twins.state,
       'usage',
-      ['race_parallel', 'race_serial'],
+      i => (['race_parallel', 'race_serial'] as const)[i] ?? null,
       async () => {
         opened.push(await openPageDialOf(twins.core, twins.state))
         const [first, latest] = [opened[0]!, opened.at(-1)!]
@@ -182,7 +182,8 @@ describe('host control sends inherit the universe of the hop they belong to', ()
       settlementIntent: { kind: 'intra_tenant_rbac' },
     })
     let probe: Promise<unknown> = Promise.resolve()
-    await runTwinForks(h.core, h.state, 'usage', ['race_parallel', 'race_serial'], async i => {
+    const roleAt = (i: number) => (['race_parallel', 'race_serial'] as const)[i] ?? null
+    await runTwinForks(h.core, h.state, 'usage', roleAt, async i => {
       if (i === 0) {
         const req = { url: '/items/1', method: 'DELETE', role: 'probe' }
         probe = dispatchExchange(h.core, h.state, 'alice', req)

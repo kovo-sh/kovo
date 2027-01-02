@@ -17,6 +17,7 @@ import {
   emitHydrationTelemetry,
 } from '../src/server/boundary/browser/scoped-browser-hydration-csp.ts'
 import type { BrowserHydrationReport } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 
 const NONCE = 'kovo-nonce-4f1c2a9e'
 const APP = 'https://app.fixture.test'
@@ -107,7 +108,7 @@ describe('structural hydration quiescence', () => {
       { revealed: 0, mutations: 0, complete: false },
       { revealed: 0, mutations: 0, complete: true },
     ])
-    const probe = await attachHydrationCspProbe(cdp.context, page, null)
+    const probe = await attachHydrationCspProbe(cdp.context, page, null, LISTENS_NOWHERE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.equal(report.quiescence.kind, 'quiesced')
     assert.ok(report.quiescence.kind === 'quiesced')
@@ -127,17 +128,42 @@ describe('structural hydration quiescence', () => {
       if (cycle === 1) {
         cdp.emit('Network.requestWillBeSent', { requestId: 'r1', type: 'Fetch' })
         cdp.emit('Network.requestWillBeSent', { requestId: 's1', type: 'EventSource' })
+        const url =
+          'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel?SID=a&RID=rpc'
+        const request = { method: 'GET', url }
+        cdp.emit('Network.requestWillBeSent', { requestId: 's2', type: 'XHR', request })
       }
       if (cycle === 3) cdp.emit('Network.loadingFinished', { requestId: 'r1' })
     })
-    const probe = await attachHydrationCspProbe(cdp.context, page, null)
+    const probe = await attachHydrationCspProbe(cdp.context, page, null, LISTENS_NOWHERE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.ok(report.quiescence.kind === 'quiesced')
     assert.equal(
       report.quiescence.cycles,
       3,
-      'cycles 1-2 saw r1 in flight; the EventSource never counted',
+      'cycles 1-2 saw r1 in flight; the EventSource and the wait for Firestore never counted',
     )
+  })
+
+  test('a wait for Firestore holds it while the first answer to what the page asked is not there', async () => {
+    const cdp = fakeCdp()
+    let awaited = [{ target: 2 }]
+    let cycle = 0
+    const { page } = fakePage([], () => {
+      cycle += 1
+      if (cycle === 1) {
+        const request = { method: 'GET', url: 'https://firestore.googleapis.com/a-wait' }
+        cdp.emit('Network.requestWillBeSent', { requestId: 'w1', type: 'XHR', request })
+      }
+      // The same request stays open.
+      if (cycle === 3) awaited = []
+    })
+    const onlyListens = () => awaited.length === 0
+    const listening = { awaitedBy: () => awaited, awaited: () => awaited, onlyListens }
+    const probe = await attachHydrationCspProbe(cdp.context, page, null, listening)
+    const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
+    assert.ok(report.quiescence.kind === 'quiesced')
+    assert.equal(report.quiescence.cycles, 3)
   })
 
   test('a request that never settles exhausts the visit budget (no invented window)', async () => {
@@ -145,7 +171,7 @@ describe('structural hydration quiescence', () => {
     const { page } = fakePage([], () =>
       cdp.emit('Network.requestWillBeSent', { requestId: 'long-poll', type: 'XHR' }),
     )
-    const probe = await attachHydrationCspProbe(cdp.context, page, null)
+    const probe = await attachHydrationCspProbe(cdp.context, page, null, LISTENS_NOWHERE)
     // Visit budget = 1 s snapshot reserve + 40 ms of quiescence.
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(1_040))
     assert.ok(report.quiescence.kind === 'budget_exhausted')
@@ -157,7 +183,7 @@ describe('structural hydration quiescence', () => {
     const cdp = fakeCdp()
     const deadline = new AbortController()
     const { page } = fakePage([], () => deadline.abort(new Error('caller gave up')))
-    const probe = await attachHydrationCspProbe(cdp.context, page, null)
+    const probe = await attachHydrationCspProbe(cdp.context, page, null, LISTENS_NOWHERE)
     cdp.emit('Network.requestWillBeSent', { requestId: 'r', type: 'Document' })
     const report = await awaitHydrationQuiesceAndCsp(page, probe, {
       ...budget(30_000),
@@ -168,7 +194,7 @@ describe('structural hydration quiescence', () => {
 
   test('an unreadable cycle on the same document fails closed as unreadable', async () => {
     const { page } = fakePage([new Error('page closed')])
-    const probe = await attachHydrationCspProbe(fakeCdp().context, page, null)
+    const probe = await attachHydrationCspProbe(fakeCdp().context, page, null, LISTENS_NOWHERE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.deepEqual(
       {
@@ -181,7 +207,7 @@ describe('structural hydration quiescence', () => {
 
   test('a malformed cycle result is unreadable, never quiesced', async () => {
     const { page } = fakePage([{ revealed: 0, mutations: 0 } as unknown as Cycle])
-    const probe = await attachHydrationCspProbe(fakeCdp().context, page, null)
+    const probe = await attachHydrationCspProbe(fakeCdp().context, page, null, LISTENS_NOWHERE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.ok(report.quiescence.kind === 'unreadable')
     assert.equal(report.quiescence.reason, 'hydration_cycle_result_malformed')
@@ -193,7 +219,7 @@ describe('structural hydration quiescence', () => {
       { navigate: `${APP}/next` },
       { revealed: 3, mutations: 0, complete: true },
     ])
-    const probe = await attachHydrationCspProbe(fakeCdp().context, page, null)
+    const probe = await attachHydrationCspProbe(fakeCdp().context, page, null, LISTENS_NOWHERE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.ok(report.quiescence.kind === 'quiesced')
     assert.equal(report.quiescence.revealedDetails, 4)
@@ -202,7 +228,7 @@ describe('structural hydration quiescence', () => {
 
   test('no CDP channel: DOM idle with the network unobserved, never quiesced; CSP unavailable', async () => {
     const { page } = fakePage([{ revealed: 0, mutations: 0, complete: true }])
-    const probe = await attachHydrationCspProbe({}, page, NONCE)
+    const probe = await attachHydrationCspProbe({}, page, NONCE, LISTENS_NOWHERE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.ok(report.quiescence.kind === 'dom_idle_network_unobserved')
     assert.equal(report.quiescence.reason, 'cdp_session_unavailable')
@@ -215,6 +241,7 @@ describe('structural hydration quiescence', () => {
       fakeCdp(new Map(), 'Network.enable').context,
       page,
       null,
+      LISTENS_NOWHERE,
     )
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.ok(report.quiescence.kind === 'dom_idle_network_unobserved')
@@ -228,7 +255,7 @@ describe('structural hydration quiescence', () => {
     test(`a refused Audits.enable keeps the request tracking: ${name}`, async () => {
       const cdp = fakeCdp(new Map(), 'Audits.enable')
       const { page } = fakePage([])
-      const probe = await attachHydrationCspProbe(cdp.context, page, NONCE)
+      const probe = await attachHydrationCspProbe(cdp.context, page, NONCE, LISTENS_NOWHERE)
       cdp.emit('Network.requestWillBeSent', { requestId: 'xhr', type: 'XHR' })
       if (settles) cdp.emit('Network.loadingFinished', { requestId: 'xhr' })
       const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(1_040))
@@ -274,7 +301,7 @@ describe('node-bound CDP CSP telemetry', () => {
   ): Promise<{ report: BrowserHydrationReport; sent: string[] }> {
     const cdp = fakeCdp(nodes)
     const { page } = fakePage([{ revealed: 0, mutations: 0, complete: true }])
-    const probe = await attachHydrationCspProbe(cdp.context, page, NONCE)
+    const probe = await attachHydrationCspProbe(cdp.context, page, NONCE, LISTENS_NOWHERE)
     for (const issue of issues) cdp.emit('Audits.issueAdded', issue)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     return { report, sent: cdp.sent }

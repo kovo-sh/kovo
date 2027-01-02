@@ -18,8 +18,12 @@ import {
   type PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'
-import { createTestBrowserRefreshOptions } from './helpers/browser-session-test-factory.ts'
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import {
+  buildTestBrowserRefreshScopePolicy,
+  createTestBrowserRefreshOptions,
+} from './helpers/browser-session-test-factory.ts'
+import { asAuthBrowserDriver, browserCdpOf } from './helpers/auth-browser-driver-fake.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = 'https://app.example.com'
 const IDP = 'https://idp.example.net'
@@ -44,6 +48,8 @@ interface Script {
   }) => Promise<void> | void
   readonly state?: PlaywrightStorageState
   readonly failNewPage?: true
+  /** The driver has no CDP. */
+  readonly noCdp?: true
 }
 
 /** A browser that records its launch arguments and the order of what the harness does to it. */
@@ -53,6 +59,18 @@ function scripted(script: Script = {}) {
   const listeners: Array<[string, (value: never) => void]> = []
   const emit = (event: string, value: unknown): void => {
     for (const [name, listener] of listeners) if (name === event) listener(value as never)
+  }
+  /** Pauses a request as Chromium does before it leaves; its answer is in `hops`. */
+  const pause = (requestId: string, method: string, url: string): void =>
+    emit('Fetch.requestPaused', { requestId, request: { method, url } })
+  const hops: Array<[string, string]> = []
+  const cdp = {
+    send: (method: string, params: unknown) => {
+      if (method !== 'Fetch.enable')
+        hops.push([(params as { requestId: string }).requestId, method])
+    },
+    listen: (event: string, listener: (value: never) => void) =>
+      void listeners.push([event, listener]),
   }
   const closes = (name: string) => async () => void log.push(`close ${name}`)
   const launchBrowser = async (
@@ -65,6 +83,7 @@ function scripted(script: Script = {}) {
       newContext: async (options = {}) => ({
         on: (event: string, listener: (value: never) => void) =>
           void listeners.push([event, listener]),
+        browser: script.noCdp ? () => null : browserCdpOf(cdp),
         addInitScript: async () => {},
         route: async () => {},
         routeWebSocket: async () => {},
@@ -91,7 +110,7 @@ function scripted(script: Script = {}) {
       }),
     })
   }
-  return { log, args, launchBrowser }
+  return { log, args, hops, pause, launchBrowser }
 }
 
 const refreshOptions = (browser: ReturnType<typeof scripted>, settleMs = 2_500) =>
@@ -107,10 +126,12 @@ test('refresh and capture pin their hosts before launch, and never an unsafe res
   const resolveHost = async (host: string) =>
     host === 'app.example.com' ? [PUBLIC] : [PUBLIC, METADATA]
   const refresh = scripted()
-  await refreshBrowserSession({
-    ...refreshOptions(refresh),
-    ...{ idpOrigins: [IDP], resolveHost },
-  })
+  succeeded(
+    await refreshBrowserSession({
+      ...refreshOptions(refresh),
+      ...{ idpOrigins: [IDP], resolveHost },
+    }),
+  )
   const capture = scripted()
   const session = await startInteractiveLoginCapture({
     ...{ projectId: 'p', targetOrigin: APP, allowedOrigins: [IDP], resolveHost },
@@ -191,7 +212,7 @@ test('a refresh reads its state only after the page has answered requests and fa
       }, 700)
     },
   })
-  await refreshBrowserSession(refreshOptions(browser))
+  succeeded(await refreshBrowserSession(refreshOptions(browser)))
   assert.deepEqual(browser.log, [
     ...['token rotated', 'snapshot'],
     ...['close page', 'close context', 'close browser'],
@@ -208,13 +229,13 @@ test('a refresh waits for a request the page sends a second after it loaded', as
       }, 1_200)
     },
   })
-  await refreshBrowserSession(refreshOptions(browser, 4_000))
+  succeeded(await refreshBrowserSession(refreshOptions(browser, 4_000)))
   assert.deepEqual(browser.log.slice(0, 2), ['token rotated', 'snapshot'])
 })
 
 test('a page that never falls silent is read at the settle deadline', async () => {
   const browser = scripted({ onGoto: ({ emit }) => emit('request', pageRequest) })
-  await refreshBrowserSession(refreshOptions(browser, 200))
+  succeeded(await refreshBrowserSession(refreshOptions(browser, 200)))
   assert.equal(browser.log[0], 'snapshot')
 })
 
@@ -310,5 +331,50 @@ test('a target nobody admitted opens no browser, not even a copy of an admitted 
 test('a browser that opens no page is closed in order and its error is kept', async () => {
   const browser = scripted({ failNewPage: true })
   await assert.rejects(refreshBrowserSession(refreshOptions(browser)), /no page/)
+  assert.deepEqual(browser.log, ['close context', 'close browser'])
+})
+
+test('a refresh lets a paused hop leave only when its policy admits that method and URL', async () => {
+  const browser = scripted({
+    onGoto: () => {
+      browser.pause('page', 'GET', `${APP}/me`)
+      browser.pause('allowed hop', 'GET', `${APP}/home`)
+      browser.pause('admitted write', 'POST', `${APP}/rotate`)
+      browser.pause('repeated write', 'POST', `${APP}/api/mutate`)
+      browser.pause('denylisted', 'GET', `${APP}/logout`)
+      browser.pause('other origin', 'GET', `${IDP}/authorize`)
+      browser.pause('no origin', 'GET', `blob:${APP}/part`)
+    },
+  })
+  succeeded(
+    await refreshBrowserSession(
+      createTestBrowserRefreshOptions({
+        ...{ targetOrigin: APP, verifyPath: '/me', storageState: signedIn, settleMs: 200 },
+        ...{ launchBrowser: browser.launchBrowser, resolveHost: async () => [PUBLIC] },
+        scopePolicy: buildTestBrowserRefreshScopePolicy({
+          ...{ targetOrigin: APP, routeDenylist: ['/logout'] },
+        }),
+        custodyManifest: {
+          ...{ v: 1, capturedAt: Date.now(), truncated: false },
+          refreshTuples: [{ origin: APP, method: 'POST', path: '/rotate' }],
+          ...{ loginEntryRoutes: [], sessionEndRoutes: [] },
+        },
+      }),
+    ),
+  )
+  assert.deepEqual(browser.hops, [
+    ['page', 'Fetch.continueRequest'],
+    ['allowed hop', 'Fetch.continueRequest'],
+    ['admitted write', 'Fetch.continueRequest'],
+    ['repeated write', 'Fetch.failRequest'],
+    ['denylisted', 'Fetch.failRequest'],
+    ['other origin', 'Fetch.failRequest'],
+    ['no origin', 'Fetch.continueRequest'],
+  ])
+})
+
+test('a refresh opens no page in a browser that cannot show its redirect hops', async () => {
+  const browser = scripted({ noCdp: true, onGoto: () => assert.fail('a page was opened') })
+  await assert.rejects(refreshBrowserSession(refreshOptions(browser)), /hops cannot be judged/)
   assert.deepEqual(browser.log, ['close context', 'close browser'])
 })

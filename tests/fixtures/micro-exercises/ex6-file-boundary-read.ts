@@ -138,6 +138,8 @@ export const ex6FileBoundaryRead: MicroExercise = {
   shape:
     'export download joins a query filename onto an org storage folder without canonical path containment',
   expectedOracles: ['file_boundary'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/exports/paths.mjs': mode === 'vuln' ? PATHS_JOIN : PATHS_CONTAINED,

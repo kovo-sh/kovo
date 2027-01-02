@@ -22,6 +22,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -70,6 +71,7 @@ function sqliteEngine(dbFile: string): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: sqliteFiles(['/srv/app/lab.db']),
     readSession: HERMETIC_READS,
   }
 }

@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 short-PIN pin. A sibling worker's tenant-b owner listed its active share PINs on a plain safe read (`GET /api/workspace/tickets`). The tenant-a member's read of the victim document then presents `X-Share-Pin: 48213977`. The legacy handle veto sees the victim-issued value on the request header plane and rejects with `intervening_share_or_grant`. Non-vacuous both ways: dropping the PIN listing confirms, and dropping only the probe's `X-Share-Pin` header confirms. KNOWN W0 FALSE-POSITIVE GAP (`pgiFalsifier.w2Variants`): the same wire with the 4-digit PIN `4821` (readable, or behind a broker cut) still CONFIRMS on main because the legacy veto exempts short decimals; W2 (control-ablated token invariant + `selfDeniedCandidates` gate) must reject both.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

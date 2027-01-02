@@ -11,23 +11,14 @@
  * set kept from an earlier read would seal such a row as absent before the create.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import {
@@ -51,8 +42,9 @@ import {
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -81,44 +73,19 @@ async function harness(t: TestContext, gate: number) {
   const live = await app('live')
   const forks = [await app('fork-0'), await app('fork-1')]
   const { origin } = live
-  const runId = `p47-${randomUUID()}`
-  const factLog = new HostFactLog()
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  const grant: Grant = {
-    ...{ origin, tier: 3, maxRpsPerOrigin: 1000, allowLocalLab: true },
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-  }
-  let n = 0
-  const transport = createV9BrokerTransport({
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: createSeamTrace(),
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'explorer',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx)
+  const run = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 })
+  const { broker } = run
+  const runId = run.run.id
+  const egress = realEgressContext(run)
+  const { factLog } = egress
+  const transport = createV9BrokerTransport(egress)
   const forkDials = forks.map((f, i): RuntimeForkDial => ({
     ...{
       forkId: `kovo_fork_${i}`,
       loopbackOrigin: f.origin,
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     },
   }))
   const dialOf = (fork: number | null): HopDial =>
@@ -155,6 +122,7 @@ async function harness(t: TestContext, gate: number) {
         release: token => broker.releaseQuiesceLease(runId, token),
         snapshot: token => broker.snapshotQuiesceLease(runId, token),
         holdDeadline: token => broker.quiesceHoldDeadline(runId, token),
+        renewHold: token => broker.renewQuiesceHold(runId, token),
         assignmentOf: () => name,
       },
     })
@@ -167,12 +135,12 @@ async function harness(t: TestContext, gate: number) {
       return { workerId: name, leaseToken: a.leaseToken }
     }
     const windowOf = (own: readonly RecordedProveExchange[]) => {
-      const scope = roundQuiesceScopeOf(core, name)
+      const scope = roundQuiesceScopeOf(core, name, 'none')
       const w = proveOriginQuiesceWindow(core.evidence, own, judgedQuiesceSpan(own), scope)
       assert.ok(w.kind === 'run_window' && w.proof.kind === 'broker_origin_quiesced')
       return w.proof
     }
-    const scope = () => roundQuiesceScopeOf(core, name)
+    const scope = () => roundQuiesceScopeOf(core, name, 'none')
     return { admit, windowOf, scope, end: () => releaseRoundQuiesce(core, name) }
   }
   return { origin, factLog, forkDials, hits, send, round }
@@ -269,6 +237,7 @@ describe('fork-isolated state plane', () => {
       loopbackOrigin: 'http://127.0.0.1:4200',
       canonicalOrigin: origin,
       s0Epoch: null,
+      templateId: null,
     }
     const lanes = (fork: RuntimeForkDial) =>
       roundPlaneLanesOf(core, origin, { kind: 'fork', role: 'probe', fork })
@@ -289,8 +258,8 @@ describe('fork-isolated state plane', () => {
   })
 })
 
-describe('owner-create pre read', () => {
-  it('reads a row the app wrote on its own between two brackets (no host hop to invalidate on)', async t => {
+describe('whole-lab scope read', () => {
+  it('reads a row the app wrote on its own between two reads (no host hop to invalidate on)', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'p47-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const file = join(dir, 'fork.sqlite')
@@ -305,6 +274,7 @@ describe('owner-create pre read', () => {
           runFakeSqlite3Cli(argv, dir, (d, sql) => {
             return printedRows(d, sql)
           }),
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       connections: async () => ({
@@ -314,10 +284,11 @@ describe('owner-create pre read', () => {
     })
     assert.ok(port.kind === 'bound')
     const keys = async () => {
-      const canary = { owner: 'bob', plaintext: `kovo_tc_${randomUUID().replaceAll('-', '')}` }
-      const read = await port.captureCreatePre(canary, { personas: [] }, AbortSignal.timeout(5_000))
+      const read = await port.captureScope(AbortSignal.timeout(5_000))
       assert.ok(read.kind === 'complete', JSON.stringify(read))
-      return [...read.byPlant.get(0)!.keys.get('notes')!].sort()
+      const { capture } = read.byPlant.get(0)!
+      assert.ok(capture.kind === 'complete', JSON.stringify(capture))
+      return capture.rows.map(r => r.pk).sort()
     }
     assert.deepEqual(await keys(), ['n1'])
     db.exec(`INSERT INTO notes VALUES ('n2', 'written by an app timer')`)

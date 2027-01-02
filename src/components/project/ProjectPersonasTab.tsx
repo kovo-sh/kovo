@@ -335,11 +335,6 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
                         </Badge>
                       )}
                       <Badge variant="neutral" className="bg-sunk">{formatPersonaAuthBadge(persona)}</Badge>
-                      {access?.crawlSelected && (
-                        <Badge variant="neutral" className="bg-sunk" title="Picked for the signed-in discovery crawl">
-                          Crawl
-                        </Badge>
-                      )}
                       {test && (
                         <Badge
                           variant={testVariant}

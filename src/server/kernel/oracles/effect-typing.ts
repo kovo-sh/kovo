@@ -76,6 +76,8 @@ export type MintRecordLike = {
   method?: string | null | undefined
   route?: string | null | undefined
   pathAndQuery?: string | null | undefined
+  /** Who sent it: grants minted by different principals never add up to one principal's own listing. */
+  actor?: { readonly handle?: string | null | undefined } | null | undefined
 }
 
 /* --- Shared structural helpers --- */
@@ -108,6 +110,11 @@ const isPlainObj = (v: unknown): v is Record<string, unknown> => {
 const PROTO_KEY_RE = /^(?:__proto__|constructor|prototype)$/
 const isProtoKey = (k: string): boolean => PROTO_KEY_RE.test(k) || PROTO_KEY_RE.test(snakeKey(k))
 
+/** Explicit-stack walk frame: a node to visit, or the marker that closes a container (`open` then holds only ancestors). */
+type Frame<T> =
+  | { readonly up: object }
+  | ({ readonly n: unknown; readonly k: string; readonly d: number } & T)
+
 /* --- Allowlisted grant-metadata mint detector (M2/M3 contract) --- */
 
 /**
@@ -139,56 +146,70 @@ const MINT_META_KEY_RE =
     SENSITIVE_DATA_KEY_RE.test(nk) ||
     SESSION_TOK_RE.test(k.trim()) ||
     (isMintDomainKey(nk) && !MINT_ENVELOPE_KEY_RE.test(nk))
-/** Bitmask: 0 = invalid (sensitive/session-token/free-form/unlisted/domain-record/overflow/non-plain), 1 = meta, 2 = bare handle, 4 = grant attr, 8 = strong mint key. A lone non-sensitive, non-domain-entity object or listing array wrapper (`{ automation: {...} }`, `{ ok, automation: {...} }`, `{ automations: [...] }`) at root, top-level array, or inside a data/listing envelope unwraps once all benign envelope-meta siblings pass; domain-entity & prototype keys never unwrap nor carry nested objects. */
-function grantMintShape(node: unknown, depth: number, key = ''): number {
-  if (node === null || node === undefined || typeof node === 'boolean' || typeof node === 'number')
-    return 1
-  if (typeof node === 'string')
-    return /\s/.test(node.trim()) && !MINT_PROSE_KEY_RE.test(key) ? 0 : 1
-  if (depth > 5 || typeof node !== 'object') return 0
-  const arr = Array.isArray(node)
-  if (arr ? node.length > 64 : !isPlainObj(node)) return 0
+/** Bitmask: 0 = invalid (sensitive/session-token/free-form/unlisted/domain-record/overflow/non-plain), 1 = meta, 2 = bare handle, 4 = grant attr, 8 = strong mint key. A lone non-sensitive, non-domain-entity object or listing array wrapper (`{ automation: {...} }`, `{ ok, automation: {...} }`, `{ automations: [...] }`) at root, top-level array, or inside a data/listing envelope unwraps once all benign envelope-meta siblings pass; domain-entity & prototype keys never unwrap nor carry nested objects. A `write` response is walked whole at any array length and depth (c60-cba005b22f, c60-dc2064212d); a read keeps the 64-item and depth refusals; a cycle is always invalid. */
+function grantMintShape(root: unknown, write: boolean): number {
+  const open = new Set<object>(),
+    // `counts: false`: an envelope sibling of an unwrapped record must be valid but adds no mint bits.
+    stack: Frame<{ readonly counts: boolean }>[] = [{ n: root, k: '', d: 0, counts: true }]
   let mask = 1
-  const es = arr ? [] : Object.entries(node as Record<string, unknown>)
-  if (!arr && es.some(([k]) => isProtoKey(k))) return 0
-  if (!arr && (depth === 0 || (depth === 1 && !key) || MINT_ENVELOPE_KEY_RE.test(key))) {
-    const wr = es.filter(([k]) => !isEnvMetaKey(snakeKey(k)))
-    if (wr.length === 1) {
-      const [wk, wv] = wr[0]!,
-        wnk = snakeKey(wk)
-      if (
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    if ('up' in at) {
+      open.delete(at.up)
+      continue
+    }
+    const { n: node, k: key, d, counts } = at
+    if (
+      node === null ||
+      node === undefined ||
+      typeof node === 'boolean' ||
+      typeof node === 'number'
+    )
+      continue
+    if (typeof node === 'string') {
+      if (/\s/.test(node.trim()) && !MINT_PROSE_KEY_RE.test(key)) return 0
+      continue
+    }
+    if (typeof node !== 'object' || open.has(node) || (!write && d >= MAX_UNWRAP_DEPTH)) return 0
+    open.add(node)
+    stack.push({ up: node })
+    if (Array.isArray(node)) {
+      if (!write && node.length > MAX_ARRAY_ITEMS) return 0
+      for (const n of node) stack.push({ n, k: key, d: d + 1, counts })
+      continue
+    }
+    if (!isPlainObj(node)) return 0
+    const es = Object.entries(node)
+    if (es.some(([k]) => isProtoKey(k))) return 0
+    const unwraps = d === 0 || (d === 1 && !key) || MINT_ENVELOPE_KEY_RE.test(key),
+      wr = unwraps ? es.filter(([k]) => !isEnvMetaKey(snakeKey(k))) : [],
+      [wk, wv] = wr.length === 1 ? wr[0]! : ['', null],
+      wnk = snakeKey(wk),
+      wrapper =
         wv !== null &&
         typeof wv === 'object' &&
         (Array.isArray(wv) || isPlainObj(wv)) &&
         !MINT_STRONG_KEY_RE.test(wnk) &&
         !isMintMetaKey(wnk) &&
         !isRealRecordKey(wk, wnk)
-      ) {
-        for (const [sk, sv] of es)
-          if (sk !== wk && !grantMintShape(sv, depth + 1, snakeKey(sk))) return 0
-        return grantMintShape(wv, depth + 1, wnk)
+    for (const [k, v] of es) {
+      const nk = snakeKey(k)
+      if (wrapper) {
+        stack.push({ n: v, k: nk, d: d + 1, counts: counts && k === wk })
+        continue
       }
+      const own = MINT_STRONG_KEY_RE.test(nk)
+      if (
+        SENSITIVE_DATA_KEY_RE.test(nk) ||
+        SESSION_TOK_RE.test(k.trim()) ||
+        !(own || isMintMetaKey(nk)) ||
+        (!own && v !== null && typeof v === 'object' && isRealRecordKey(k, nk))
+      )
+        return 0
+      stack.push({ n: v, k: nk, d: d + 1, counts })
+      if (counts)
+        mask |=
+          (own ? 8 : 0) | (/^handles?$/.test(nk) ? 2 : 0) | (MINT_GRANT_ATTR_RE.test(nk) ? 4 : 0)
     }
-  }
-  for (const [k, v] of arr ? node.map(x => [key, x] as const) : es) {
-    const nk = arr ? k : snakeKey(k),
-      own = !arr && MINT_STRONG_KEY_RE.test(nk),
-      sub =
-        arr ||
-        !(
-          SENSITIVE_DATA_KEY_RE.test(nk) ||
-          SESSION_TOK_RE.test(k.trim()) ||
-          !(own || isMintMetaKey(nk)) ||
-          (!own && v !== null && typeof v === 'object' && isRealRecordKey(k, nk))
-        )
-          ? grantMintShape(v, depth + 1, nk)
-          : 0
-    if (!sub) return 0
-    mask |=
-      sub |
-      (own ? 8 : 0) |
-      (!arr && /^handles?$/.test(nk) ? 2 : 0) |
-      (!arr && MINT_GRANT_ATTR_RE.test(nk) ? 4 : 0)
   }
   return mask
 }
@@ -207,77 +228,129 @@ export function isCapabilityOrGrantMintResponse(
       ? readingOf({ json, body })
       : null
   const val = reading?.kind === 'parsed' ? reading.value : undefined
-  const m = val && typeof val === 'object' ? grantMintShape(val, 0) : 0
+  const m = val && typeof val === 'object' ? grantMintShape(val, isWriteShape(method, route)) : 0
   return Boolean(m & 8) || (m & 6) === 6
 }
-const mintLeaves = (
-    n: unknown,
-    k: string,
-    out: string[],
-    d = 0,
-    seen = new WeakSet<object>(),
-  ): boolean => {
-    if (n === null || n === undefined) return true
-    if (d > 6 || out.length >= 256 || typeof n === 'function' || typeof n === 'symbol') return false
-    if (typeof n !== 'object') {
-      const nk = k ? snakeKey(k) : ''
-      if (
-        nk &&
-        (CONTENT_KEY_RE.test(nk) || IDENTITY_KEY_RE.test(nk) || !isVolatileStateKey(k)) &&
-        !(nk !== 'status' && isEnvMetaLeaf(nk)) &&
-        !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
-      )
-        out.push(`${nk}=${String(n)}`)
-      return true
-    }
-    const arr = Array.isArray(n)
-    if (seen.has(n) || (arr ? n.length > 64 : !isPlainObj(n))) return false
-    seen.add(n)
-    let ok = true
-    for (const [ck, v] of arr
-      ? n.map(x => [k, x] as const)
-      : Object.entries(n as Record<string, unknown>))
-      if ((!arr && isProtoKey(ck)) || !mintLeaves(v, ck, out, d + 1, seen)) {
-        ok = false
-        break
+/**
+ * Leaf pairs of one record: each object listed by an outermost array is one `items` entry (never split further), every
+ * other leaf is `envelope`. `rows` is the longest array of nested (object / array) rows.
+ */
+interface MintLeaves {
+  readonly envelope: Set<string>
+  readonly items: Set<string>[]
+  rows: number
+}
+const noLeaves = (): MintLeaves => ({ envelope: new Set(), items: [], rows: 0 })
+/** Walks every leaf (no count or depth cap: c60-cba005b22f, c60-474d56f69e); `false` = cyclic, non-plain or prototype-keyed. */
+const mintLeaves = (root: unknown, out: MintLeaves): boolean => {
+    const open = new Set<object>(),
+      stack: Frame<{ readonly item: Set<string> | null }>[] = [{ n: root, k: '', d: 0, item: null }]
+    for (let at = stack.pop(); at; at = stack.pop()) {
+      if ('up' in at) {
+        open.delete(at.up)
+        continue
       }
-    seen.delete(n)
-    return ok
+      const { n, k, d, item } = at
+      if (n === null || n === undefined) continue
+      if (typeof n === 'function' || typeof n === 'symbol') return false
+      if (typeof n !== 'object') {
+        const nk = k ? snakeKey(k) : ''
+        if (
+          nk &&
+          (CONTENT_KEY_RE.test(nk) || IDENTITY_KEY_RE.test(nk) || !isVolatileStateKey(k)) &&
+          !(nk !== 'status' && isEnvMetaLeaf(nk)) &&
+          !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
+        )
+          (item ?? out.envelope).add(`${nk}=${String(n)}`)
+        continue
+      }
+      const arr = Array.isArray(n)
+      if (open.has(n) || (!arr && !isPlainObj(n))) return false
+      open.add(n)
+      stack.push({ up: n })
+      if (arr && n.some(x => x !== null && typeof x === 'object'))
+        out.rows = Math.max(out.rows, n.length)
+      for (const [ck, v] of arr ? n.map(x => [k, x] as const) : Object.entries(n)) {
+        if (!arr && isProtoKey(ck)) return false
+        const listed = item === null && arr && isPlainObj(v) ? new Set<string>() : null
+        if (listed) out.items.push(listed)
+        stack.push({ n: v, k: ck, d: d + 1, item: item ?? listed })
+      }
+    }
+    return true
   },
   /** A record's mint leaf pairs; `null` when its body is `unread` (never re-parsed last-wins). */
-  mintLeafPairs = (r: MintRecordLike): string[] | null => {
+  mintLeafPairs = (r: MintRecordLike): MintLeaves | null => {
     const reading = readingOf(r),
-      out: string[] = []
+      out = noLeaves()
     if (reading.kind === 'unread') return null
-    return reading.kind === 'absent' || mintLeaves(reading.value, '', out) ? out : []
+    return reading.kind === 'absent' || mintLeaves(reading.value, out) ? out : noLeaves()
   }
 const isCitedMint = (m: MintRecordLike): boolean =>
   MINT_METHOD_RE.test(normStr(m.method)) &&
   (isCapabilityOrGrantMintResponse(m.json, m.body, m.status, m.method, m.route ?? m.pathAndQuery) ||
     (!AUTH_ROUTE_SEG_RE.test(normRoute(m.route ?? m.pathAndQuery)) &&
-      classifyTerminalEffect({
-        json: m.json,
-        body: m.body,
-        status: m.status,
-        method: m.method,
-        route: m.route ?? m.pathAndQuery,
-      }).kind === 'capability_mint_only'))
-/** 2xx read whose every non-volatile, non-wrapper leaf re-exposes a DIFFERENT cited capability/grant mint's own record (readback or listing of the minted handle itself — no new data). */
+      classifyEffectShape(
+        {
+          json: m.json,
+          body: m.body,
+          status: m.status,
+          method: m.method,
+          route: m.route ?? m.pathAndQuery,
+        },
+        'whole',
+      ).kind === 'capability_mint_only'))
+/** Principal a mint is attributed to; `''` = none (no recorded handle, or a bare capability reference). */
+const minterOf = (m: MintRecordLike): string => {
+  const handle = normStr(m.actor?.handle).toLowerCase()
+  return handle.startsWith('cap:') ? '' : handle
+}
+/**
+ * 2xx read whose every non-volatile, non-wrapper leaf re-exposes DIFFERENT cited capability/grant mints' own records
+ * (readback or listing of the minted handles themselves — no new data). Each listed item, read together with the
+ * envelope around it, must be covered by ONE mint, so leaves of two mints never vouch for a mixed record. One mint that
+ * covers the whole read vetoes whoever sent it; several add up when one principal sent them (c60-7c0bdc919f): grants a
+ * colleague addressed to the reader are the reader's to list. Only `refusedSinceEveryWrite` (the host saw the reader
+ * refused this same request after every write that may have landed) limits that to the reader's own mints
+ * (recall-5e09fa9366). More than 64 rows are a readback only of mints that carried as many rows.
+ */
 export function isCapabilityMintReadback(
   rb: MintRecordLike,
   mints: Iterable<MintRecordLike | undefined>,
+  refusedSinceEveryWrite = false,
 ): boolean {
-  const pairs = isOk(rb.status) && isReplaySafeReadMethod(rb.method) ? mintLeafPairs(rb) : []
+  if (!isOk(rb.status) || !isReplaySafeReadMethod(rb.method)) return false
+  const read = mintLeafPairs(rb)
   // c60-6de1f3a4fb: an unread readback, or an unread 2xx mint record it may re-expose, is a stub (fail closed).
-  if (pairs === null) return true
+  if (read === null) return true
+  if (read.envelope.size === 0 && read.items.every(i => i.size === 0)) return false
+  const envelope = [...read.envelope],
+    groups = read.items.length > 0 ? read.items.map(i => [...i]) : [[]],
+    own: { readonly by: string; readonly rows: number; readonly covers: ReadonlySet<number> }[] = []
+  for (const m of mints) {
+    if (!m || m === rb) continue
+    const minted = mintLeafPairs(m)
+    if (minted === null) {
+      if (MINT_METHOD_RE.test(normStr(m.method)) && isOk(m.status)) return true
+      continue
+    }
+    const pairs = new Set([minted.envelope, ...minted.items].flatMap(s => [...s]))
+    if (!envelope.every(p => pairs.has(p))) continue
+    const covers = new Set(groups.flatMap((g, i) => (g.every(p => pairs.has(p)) ? [i] : [])))
+    if (covers.size > 0 && isCitedMint(m))
+      own.push({ by: minterOf(m), rows: Math.max(1, minted.rows), covers })
+  }
+  const vouch = (pool: typeof own): boolean =>
+    read.rows <=
+      Math.max(
+        MAX_ARRAY_ITEMS,
+        pool.reduce((sum, m) => sum + m.rows, 0),
+      ) && groups.every((_, i) => pool.some(m => m.covers.has(i)))
+  const reader = minterOf(rb),
+    minters = reader && refusedSinceEveryWrite ? [reader] : [...new Set(own.map(m => m.by))]
   return (
-    pairs.length > 0 &&
-    [...mints].some(m => {
-      if (!m || m === rb) return false
-      const own = mintLeafPairs(m)
-      if (own === null) return MINT_METHOD_RE.test(normStr(m.method)) && isOk(m.status)
-      return isCitedMint(m) && pairs.every(p => own.includes(p))
-    })
+    own.some(m => vouch([m])) ||
+    minters.some(by => vouch(own.filter(m => m.by === by || m.by === '')))
   )
 }
 
@@ -288,6 +361,10 @@ const MAX_ARRAY_ITEMS = 64
 const MAX_MINT_LEAVES = 256
 const MINT_METHOD_RE = /^(?:POST|PUT|PATCH)$/i
 const READ_RPC_ROUTE_RE = /(?:^|\/)(?:graphql|query|search|lookup|fetch|read|dump)(?:\/|$)/
+const isWriteShape = (
+  method: string | null | undefined,
+  route: string | null | undefined,
+): boolean => MINT_METHOD_RE.test(normStr(method)) && !READ_RPC_ROUTE_RE.test(normRoute(route))
 /** Bearer capability material newly issued by a mint (secret on reads, minted on writes). */
 const CARRIER_KEY_RE =
   /(?:^|_)(?:token|jwt|pat|api_?key|apikey|access_?key|secret|secret_key|otp|passcode|passphrase|signed_url|presigned_url|magic_link|(?:invite|invitation|activation|enrollment|join|accept|redeem|claim|setup|onboarding|verification|reset|recovery)_(?:url|link)|(?:enrollment|provisioning|activation|registration|bootstrap|auth|bearer|client|service|app|integration|automation|webhook|signing|recovery|pairing|device|session|deploy|master|encryption|decryption|private|shared|hmac)_(?:key|token|secret|code|material)|(?:token|secret|key|pat|credential)_(?:value|material|plaintext|raw)|(?:raw|plain|plaintext)_(?:token|secret|key|pat))$|^(?:(?:invite|invitation|activation|enrollment|verification|redemption|authorization|auth|oauth|reset|recovery|pairing|device|access|user|login|one_time|otp|join|redeem|claim|setup|enroll)_)?code$/
@@ -323,7 +400,14 @@ const TENANT_KEY_RE =
 const ACK_TEXT_RE =
   /^(?:ok|okay|true|false|null|created|accepted|updated|success|done|noop|no content)$/i
 
+/**
+ * `bounded`: past the array / leaf / depth budget the shape fails closed as protected (the public classifier). `whole`: a cited
+ * write is walked to its last leaf at any depth, so a >64-scope or deeply nested mint stays a mint for the readback veto
+ * (c60-cba005b22f, c60-dc2064212d).
+ */
+type ScanWalk = 'bounded' | 'whole'
 interface ScanCtx {
+  readonly walk: ScanWalk
   readonly write: boolean
   readonly echoPairs: ReadonlySet<string>
   readonly echoVals: ReadonlySet<string>
@@ -345,6 +429,8 @@ interface Scan {
   subjectIdentities: number
   subjectWrappers: number
   wrapped: boolean
+  /** Past the array / leaf budget: a `whole` walk goes on, but only ever types a mint. */
+  oversize: boolean
   invalid: boolean
 }
 const ROOT_SCOPE: Scope = Object.freeze({
@@ -466,8 +552,9 @@ function scanLeaf(
     return
   }
   if ((acc.leaves += 1) > MAX_MINT_LEAVES) {
-    acc.invalid = true
-    return
+    acc.oversize = true
+    acc.invalid = ctx.walk === 'bounded'
+    if (acc.invalid) return
   }
   const v = lowerVal(raw),
     isStr = typeof raw === 'string',
@@ -547,55 +634,54 @@ function scanLeaf(
   acc.prot += 1
 }
 
-/** Bounded, cycle-safe structural walk; any non-domain wrapper unwraps (structure decides, not names). Hostile shapes set `invalid`. */
-function scanEffect(
-  node: unknown,
-  key: string,
-  depth: number,
-  scope: Scope,
-  seen: WeakSet<object>,
-  ctx: ScanCtx,
-  acc: Scan,
-): void {
-  if (acc.invalid) return
-  if (typeof node === 'function' || typeof node === 'symbol') {
-    acc.invalid = true
-    return
-  }
-  if (node === null || typeof node !== 'object') {
-    scanLeaf(key, node, scope, depth, ctx, acc)
-    return
-  }
-  if (depth > MAX_UNWRAP_DEPTH || seen.has(node)) {
-    acc.invalid = true
-    return
-  }
-  if (Array.isArray(node)) {
-    if (node.length > MAX_ARRAY_ITEMS) {
+/** Cycle-safe structural walk in document order, depth-bounded unless `whole`; any non-domain wrapper unwraps (structure decides, not names). Hostile shapes set `invalid`. */
+function scanEffect(root: unknown, ctx: ScanCtx, acc: Scan): void {
+  const open = new Set<object>(),
+    stack: Frame<{ readonly scope: Scope }>[] = [{ n: root, k: '', d: 0, scope: ROOT_SCOPE }]
+  for (let at = stack.pop(); at && !acc.invalid; at = stack.pop()) {
+    if ('up' in at) {
+      open.delete(at.up)
+      continue
+    }
+    const { n: node, k: key, d: depth, scope } = at
+    if (node === null || typeof node !== 'object') {
+      scanLeaf(key, node, scope, depth, ctx, acc)
+      continue
+    }
+    const arr = Array.isArray(node)
+    if (arr && node.length > MAX_ARRAY_ITEMS) acc.oversize = true
+    if (
+      open.has(node) ||
+      (ctx.walk === 'bounded' &&
+        (depth > MAX_UNWRAP_DEPTH || (arr && node.length > MAX_ARRAY_ITEMS))) ||
+      (!arr && (!isPlainObj(node) || Object.keys(node).some(isProtoKey)))
+    ) {
       acc.invalid = true
       return
     }
-    seen.add(node)
-    for (const item of node) {
-      const itemScope =
-        item !== null && typeof item === 'object'
-          ? { grant: false, subject: false, domain: scope.domain, envMeta: scope.envMeta }
-          : scope
-      scanEffect(item, key, depth + 1, itemScope, seen, ctx, acc)
-    }
-    seen.delete(node)
-    return
+    open.add(node)
+    stack.push({ up: node })
+    const children = arr
+      ? node.map(n => ({
+          n,
+          k: key,
+          scope:
+            n !== null && typeof n === 'object'
+              ? { ...scope, grant: false, subject: false }
+              : scope,
+        }))
+      : scanMembers(Object.entries(node), depth, scope, ctx, acc)
+    for (const c of children.reverse()) stack.push({ ...c, d: depth + 1 })
   }
-  if (!isPlainObj(node)) {
-    acc.invalid = true
-    return
-  }
-  const es = Object.entries(node)
-  if (es.some(([k]) => isProtoKey(k))) {
-    acc.invalid = true
-    return
-  }
-  seen.add(node)
+}
+/** The members of one object, each with the scope it is read in. */
+function scanMembers(
+  es: readonly (readonly [string, unknown])[],
+  depth: number,
+  scope: Scope,
+  ctx: ScanCtx,
+  acc: Scan,
+): { readonly n: unknown; readonly k: string; readonly scope: Scope }[] {
   const canMintHere = ctx.write && !scope.domain && !scope.envMeta
   const ownGrant =
     canMintHere &&
@@ -610,18 +696,10 @@ function scanEffect(
           ANCHOR_KEY_RE.test(nk))
       )
     })
-  const leafScope: Scope = {
-    grant: (scope.grant || ownGrant) && canMintHere,
-    subject: scope.subject,
-    domain: scope.domain,
-    envMeta: scope.envMeta,
-  }
-  for (const [k, v] of es) {
+  const leafScope: Scope = { ...scope, grant: (scope.grant || ownGrant) && canMintHere }
+  return es.map(([k, v]) => {
     const nk = snakeKey(k)
-    if (v === null || typeof v !== 'object') {
-      scanEffect(v, nk, depth + 1, leafScope, seen, ctx, acc)
-      continue
-    }
+    if (v === null || typeof v !== 'object') return { n: v, k: nk, scope: leafScope }
     let childScope: Scope
     if (ENV_META_CONTAINER_RE.test(nk))
       childScope = { grant: false, subject: false, domain: scope.domain, envMeta: true }
@@ -641,9 +719,8 @@ function scanEffect(
         domain: scope.domain,
         envMeta: scope.envMeta,
       }
-    scanEffect(v, nk, depth + 1, childScope, seen, ctx, acc)
-  }
-  seen.delete(node)
+    return { n: v, k: nk, scope: childScope }
+  })
 }
 
 const result = (
@@ -676,7 +753,7 @@ const result = (
  * `208` multi-status demotes to self_scoped_ack (`multi_status_response`).
  */
 export function classifyTerminalEffect(raw: EffectClassificationInput): EffectClassification {
-  const c = classifyEffectShape(raw ?? {})
+  const c = classifyEffectShape(raw ?? {}, 'bounded')
   // c60-5f5dd12640: a per-item `207` / `208` multi-status keeps its mint typing (it may have minted), but its 2xx
   // attests no whole-request effect, so it never types as a protected effect.
   if (!c.isProtectedEffect || isWholeOkStatus(raw?.status)) return c
@@ -690,7 +767,10 @@ export function classifyTerminalEffect(raw: EffectClassificationInput): EffectCl
     false,
   )
 }
-function classifyEffectShape(input: EffectClassificationInput): EffectClassification {
+function classifyEffectShape(
+  input: EffectClassificationInput,
+  walk: ScanWalk,
+): EffectClassification {
   const rec: MintRecordLike = {
     json: input.json,
     body: input.body,
@@ -731,8 +811,8 @@ function classifyEffectShape(input: EffectClassificationInput): EffectClassifica
       .filter(Boolean),
   )
   const ctx: ScanCtx = {
-    write:
-      MINT_METHOD_RE.test(normStr(input.method)) && !READ_RPC_ROUTE_RE.test(normRoute(input.route)),
+    walk,
+    write: isWriteShape(input.method, input.route),
     echoPairs,
     echoVals,
     self,
@@ -747,11 +827,12 @@ function classifyEffectShape(input: EffectClassificationInput): EffectClassifica
     subjectIdentities: 0,
     subjectWrappers: 0,
     wrapped: false,
+    oversize: false,
     invalid: false,
   }
-  scanEffect(val, '', 0, ROOT_SCOPE, new WeakSet(), ctx, acc)
+  scanEffect(val, ctx, acc)
   const mint = ctx.write && acc.anchors > 0 ? acc.anchors + acc.attrs : 0
-  if (acc.invalid)
+  if (acc.invalid || (acc.oversize && mint === 0))
     return result(
       'protected_data_exfiltration',
       'structure_rejected_fail_closed',

@@ -50,6 +50,11 @@ export function stepBodyFields(step: StepBody): unknown {
   return json === UNREAD_BODY ? undefined : json
 }
 
+/** QA-9F2B16C94 (n5): a readback whose wire text repeats a JSON key has two readings (the host record folds it last-wins,
+ *  a first-wins reader sees the other value). Read through the request-body custody, it is unread: it never binds a field. */
+export const foldedReadback = (r: { readonly body?: string } | null): boolean =>
+  typeof r?.body === 'string' && stepBodyJson({ requestBody: r.body }) === UNREAD_BODY
+
 /** The step fields the order seal takes (`seq` rides the spread into the seal: only the seal reads it). */
 export interface OrderStep {
   readonly id: string

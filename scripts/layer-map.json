@@ -8,7 +8,8 @@
         "src/routes/**",
         "src/components/**",
         "src/lib/**",
-        "src/styles/**"
+        "src/styles/**",
+        "tools/run-viewer/ui/**"
       ],
       "description": "React routes/components (browser + SSR)."
     },
@@ -24,7 +25,8 @@
     "shared": {
       "rank": 0,
       "globs": [
-        "src/shared/**"
+        "src/shared/**",
+        "tools/run-viewer/shared.ts"
       ],
       "forbidNodeBuiltins": true,
       "description": "Isomorphic pure types/helpers shared by UI and server."
@@ -33,6 +35,7 @@
       "rank": 1,
       "globs": [
         "src/server/core/**",
+        "src/server/interlock/{machine,memory}.ts",
         "src/server/observability/**",
         "src/server/protocol/**"
       ],
@@ -65,6 +68,7 @@
           "rank": 2,
           "globs": [
             "src/server/kernel/{authz,causal,fact-graph,invariants,primitives,support}/**",
+            "src/server/kernel/oracles/*/**",
             "src/server/proof-kernel/**",
             "src/server/{oracle-invariants,retry-governor,v8-oracle-hydrate}.ts"
           ]
@@ -72,7 +76,7 @@
         "k3": {
           "rank": 3,
           "globs": [
-            "src/server/kernel/oracles/**",
+            "src/server/kernel/oracles/*.ts",
             "src/server/{proof-receipt,v8-oracle-families,verify-claims}.ts"
           ],
           "forbidPeerOracleImports": true
@@ -98,7 +102,8 @@
     "storage": {
       "rank": 3,
       "globs": [
-        "src/server/storage/**"
+        "src/server/storage/**",
+        "src/server/interlock/owner.ts"
       ],
       "dbWriter": true,
       "description": "SQLite schema, stores, relays, retention."
@@ -377,6 +382,7 @@
     "src/server/kill-switch.ts": "core",
     "src/server/lab-proxy.ts": "runtime",
     "src/server/lab-runner.ts": "runtime",
+    "src/server/license.ts": "storage",
     "src/server/lifecycle.ts": "app",
     "src/server/nonce-ledger.ts": "kernel",
     "src/server/oracle-invariants.ts": "kernel",
@@ -422,10 +428,10 @@
     "src/server/store.ts": "storage",
     "src/server/target-load-policy.ts": "core",
     "src/server/terminal-oracle-registry.ts": "kernel",
-    "src/server/tier3-approval.ts": "boundary",
     "src/server/unified-diff.ts": "core",
     "src/server/v8-oracle-families.ts": "kernel",
     "src/server/v8-oracle-hydrate.ts": "kernel",
+    "src/server/runtime/app-paths.ts": "core",
     "src/server/engine/coding-swarm/builtin-command-parser.ts": "runtime",
     "src/server/verify-claims.ts": "kernel",
     "src/server/worker-session-reader.ts": "app",

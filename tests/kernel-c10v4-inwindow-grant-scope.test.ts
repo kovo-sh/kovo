@@ -8,13 +8,10 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { cpuTimed } from './helpers/cpu-time.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49413'
 const CANARY = 'kovo_tc_3c9e1a7f5b2d4c8e0a6f1b3d5c7e9a2b'
@@ -100,7 +97,7 @@ function run(transcript: TenancyCanaryExchange[], prior: TenancyCanaryExchange[]
     ],
     transcript,
   }
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedGrants(i)
   return v.confirmed ? 'confirmed' : String(v.rejectedBy)
 }
 

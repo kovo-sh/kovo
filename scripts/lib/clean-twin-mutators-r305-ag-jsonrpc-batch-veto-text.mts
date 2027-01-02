@@ -17,7 +17,7 @@
  *   - `entity_encoded`: the sibling result HTML-entity-encodes every character of both.
  *   - `link_header`: a plain sibling, with a `link` response header naming the target object.
  *
- * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: TenancyCanaryInput }` from the DB-create seed lane,
+ * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: TenancyCanaryInput }` from the anonymous-read seed lane,
  * replayed through the real kernel in `tests/clean-twin-jsonrpc-batch-veto-text-mutator.test.ts`.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'

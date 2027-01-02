@@ -6,7 +6,7 @@
   "description": "R3-05 independent review bypass variant (intra_tenant_rbac_bfla, WRU-K4): the full confirming wire proof of the WRU-K2b global-dominance TP (sealed global_capability_dominance witness, privileged control served, anonymous control denied, probe served the guarded history) is re-pinned with the retired operator-declared role policy premise (kind declared_policy: well-formed 64-hex digest, concrete rule id, a path pattern that matches the probe route, read effect matching the read probe) instead of a host-verified route guard. Only the premise source differs from the confirming twin, so the case pins that an operator-declared rule can never again stand in for the authorization premise: it fails closed at the premise with unknown_premise_kind.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/declared-policy-binding.ts"
     ],
     "classes": [

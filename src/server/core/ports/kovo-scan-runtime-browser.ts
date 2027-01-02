@@ -160,6 +160,11 @@ export interface RuntimeBrowserDocumentHop {
    * cites); absent when the visit had no run recorder. Never fabricated: only a recorded exchange carries one.
    */
   readonly exchangeId?: string
+  /**
+   * Lowercased names of the persona headers the broker left out of this hop, which carried none of the persona's
+   * credentials: a browser sends only cookies when it loads a document. Absent = none were left out.
+   */
+  readonly withheldPersonaHeaders?: readonly string[]
 }
 
 /**
@@ -171,6 +176,8 @@ export interface RuntimeBrowserSubresources {
   readonly documentBytes: number | null
   readonly denied: readonly { readonly origin: string; readonly count: number }[]
   readonly pinned: readonly { readonly href: string; readonly sha256: string }[]
+  /** Changes of data that the page wanted to make in the lab's Firestore and that did not leave: why, and how often. */
+  readonly heldBack: readonly { readonly reason: string; readonly count: number }[]
   /**
    * Best-effort CDP `Network.requestWillBeSent` initiator split (`parser` / `script` / `other`) of the requests Chromium
    * issued to each refused origin; measurement only (gates nothing), absent when the page exposed no CDP channel.
@@ -221,6 +228,26 @@ export type RuntimeBrowserHydration =
     }
   | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
 
+/**
+ * Node-bound CDP CSP telemetry (`Audits.issueAdded`): `nonceNodeBlocked` counts ONLY enforced violations whose
+ * violating DOM node itself (attributes / own text) carries the visit's minted attestation nonce; `unresolved` counts
+ * node reads that failed or were still pending when the visit budget closed. Telemetry only: never proof.
+ */
+export type BrowserCspTelemetry =
+  | { readonly kind: 'unarmed' }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+  | {
+      readonly kind: 'observed'
+      readonly issues: number
+      readonly nonceNodeBlocked: number
+      readonly unresolved: number
+    }
+
+/** Whether the whole rendered DOM holds the visit's armed nonce, and the redacted markup around it (`<nonce>` for it). */
+export type RuntimeBrowserNonceDom =
+  | { readonly kind: 'found'; readonly excerpt: string }
+  | { readonly kind: 'not_found' }
+
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
 export interface RuntimeBrowserVisitResult {
   readonly status: number | null
@@ -231,6 +258,10 @@ export interface RuntimeBrowserVisitResult {
   readonly domHtml: string
   /** True when the registered DOM snapshot ceiling clipped `domHtml` (the rendered page is longer). */
   readonly domHtmlTruncated: boolean
+  /** The armed nonce in the WHOLE rendered DOM, read before `domHtml` was clipped; absent = the host did not look. */
+  readonly nonceDom?: RuntimeBrowserNonceDom
+  /** CSP violations of the armed visit; absent = no armed isolated visit watched them. Never proof. */
+  readonly csp?: BrowserCspTelemetry
   /** XHR records the script does not see: report-window overflow plus records outside the approved origins. */
   readonly exchangesOmitted: number
   readonly exchanges: readonly RuntimeBrowserExchange[]
@@ -287,8 +318,6 @@ export type LeadAuthorship =
   | { readonly kind: 'model_authored' }
   /** A shared-explore write the host refused before the wire (`[refused_write]`). */
   | { readonly kind: 'host_refused_write' }
-  /** A bound wire anomaly of the run's route ledger (`[wire_fact]`). */
-  | { readonly kind: 'host_wire_anomaly' }
 
 /**
  * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's

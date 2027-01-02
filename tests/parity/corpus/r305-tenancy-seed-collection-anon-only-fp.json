@@ -5,7 +5,8 @@
   "description": "Clean twin: an authenticated-shared template listing. principal_b creates a template carrying the host-minted canary; principal_a lists GET /api/v1/templates (unaddressed collection, secret blanked) and sees it, and the only denied control is an anonymous 401. An anon denial cannot rule out an all-authenticated audience (B10a), so with no named third-tenant denial on the same operation the listing must reject (collection_audience_unscoped), never confirm cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

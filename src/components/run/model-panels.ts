@@ -290,7 +290,6 @@ const workersWord = (n: number) => `${grouped(n)} ${n === 1 ? 'worker' : 'worker
 export function deriveRunHero(input: {
   status: string
   phase: string
-  roundNo: number
   spentUsd: number
   budgetUsd: number
   spentRequests: number
@@ -339,7 +338,7 @@ export function deriveRunHero(input: {
         ...base,
         title: `Running — ${phase}`,
         detail: ctx([
-          input.liveSummary || `Round ${grouped(input.roundNo)}`,
+          input.liveSummary,
           failed.length > 0 && `${workersWord(failed.length)} failed`,
         ]),
         primary: null,
@@ -348,7 +347,8 @@ export function deriveRunHero(input: {
     case 'paused': {
       if (input.status === 'budget_paused') {
         const reqHit = input.budgetRequests > 0 && input.spentRequests >= input.budgetRequests
-        const usdHit = input.budgetUsd > 0 && input.spentUsd >= input.budgetUsd
+        // A run also stops at its spend budget when the rest of it cannot pay for another model call.
+        const usdHit = input.budgetUsd > 0 && !reqHit
         const title = reqHit
           ? `Paused at request budget — ${grouped(input.spentRequests)} / ${grouped(input.budgetRequests)}`
           : usdHit
@@ -365,10 +365,7 @@ export function deriveRunHero(input: {
       return {
         ...base,
         title: 'Paused — ready to resume',
-        detail: ctx([
-          parked > 0 && `${workersWord(parked)} parked`,
-          `Round ${grouped(input.roundNo)}`,
-        ]),
+        detail: ctx([parked > 0 && `${workersWord(parked)} parked`]),
         primary: input.phase === 'complete' ? null : { id: 'resume', label: 'Resume' },
         secondary: showFailed,
       }
@@ -420,7 +417,7 @@ const stripFailurePrefix = (outcome: string | null | undefined) =>
 /** Active-now rows shown before the "Show all {n}" toggle. */
 export const ACTIVE_NOW_CAP = 6
 
-export type AttentionKind = 'failed' | 'approval' | 'stalled'
+export type AttentionKind = 'failed' | 'stalled'
 
 export interface AttentionGroup {
   key: string
@@ -453,8 +450,8 @@ export function failureSignature(outcome: string | null | undefined): string {
 }
 
 /**
- * Failure-first triage lane: failed workers grouped by signature, workers waiting on an approval,
- * and stalled workers (paused while the run itself is running). Returns the member ids so the
+ * Failure-first triage lane: failed workers grouped by signature, and stalled workers
+ * (paused while the run itself is running). Returns the member ids so the
  * phase groups below can exclude them (each worker is listed exactly once).
  */
 export function buildAttentionLane(
@@ -462,7 +459,6 @@ export function buildAttentionLane(
   runStatus: string,
 ): { groups: AttentionGroup[]; ids: Set<string> } {
   const runLive = runLifecycleOf(runStatus) === 'running'
-  const terminal = !runLifecycleMeta[runLifecycleOf(runStatus)].live
   const by = new Map<string, AttentionGroup>()
   const add = (kind: AttentionKind, signature: string, reason: string, a: Assignment) => {
     const key = kind + ':' + signature
@@ -474,13 +470,11 @@ export function buildAttentionLane(
     if (a.status === 'failed') {
       const sig = failureSignature(a.outcome)
       add('failed', sig, sig, a)
-    } else if (!terminal && a.status === 'waiting_approval') {
-      add('approval', 'approval', 'Waiting for an operator approval decision', a)
     } else if (runLive && a.status === 'paused') {
       add('stalled', 'stalled', 'Paused while the run is still running', a)
     }
   }
-  const rank: Record<AttentionKind, number> = { failed: 0, approval: 1, stalled: 2 }
+  const rank: Record<AttentionKind, number> = { failed: 0, stalled: 1 }
   const groups = [...by.values()].sort(
     (x, y) =>
       rank[x.kind] - rank[y.kind] ||

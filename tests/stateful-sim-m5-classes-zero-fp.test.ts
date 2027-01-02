@@ -418,6 +418,7 @@ function judgeCsrf(w: PWorld, probe: Rx, canary: string): void {
   )) {
     const resourceData = [before, after].map(recorded) as never
     const tokenState = csrfTokenStateOf({
+      armOf: ex => ex as never,
       state,
       control: recorded(control) as never,
       probe: recorded(probe) as never,

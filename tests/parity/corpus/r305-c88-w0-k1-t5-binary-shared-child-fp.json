@@ -5,8 +5,7 @@
   "description": "C88-W0-K1 T5-binary rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate, binary exact-byte arm). The owner uploads an org-level template PDF (POST /api/templates, raw application/pdf body) and attaches it to document E. The member is denied GET /api/documents/E (403, replayed after the probe), alive in between, and is served GET /api/documents/E/template with bytes identical to the owner read; the child route is anonymous-denied. The bytes are a shared child asset: they were uploaded outside E and are not custody of E, so the exact-byte parity never licenses the parent gate: rejects as parent_read_gate_no_custody_leaf.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

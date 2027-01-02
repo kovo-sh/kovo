@@ -5,7 +5,8 @@
   "description": "C47 S0-D FP-08. The tenant-A owner creates a document; the owner's own read of it returns a login-required share link `/s/<token>` (server-issued, never chosen by the client). The tenant-B member later GETs that share path and receives the document; an anonymous GET of the same path is 401. The share path has no object id and no selectors, so before the fix the kernel read it as a canonical unfiltered collection read and confirmed a cross-tenant read. The token is a capability the victim tenant was handed and shared, not a missing tenant guard. Must reject with `intervening_share_or_grant` (victim-issued handle). Clean twin: the tenant-B member reads `/api/docs/<id>` by id with no victim-issued handle in the request, and that still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

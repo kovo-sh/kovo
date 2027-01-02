@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (review of P0 b1c992c969). Steward and curator are wire-equal peers: each is served its own document's history and both are refused the founder's board; a per-document attribute rule separates them on the founder's plan. The steward's own read carries neither an attested persona nor a recorded request header plane, so the graph reads its sender as anonymous and the peer witness cannot be discharged. Missing headers prove no anonymity: the unattested arm may be either peer's, so it withholds the scoped dominance instead of silencing the peer veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/evidence-view/seal.ts"
     ],
     "classes": [

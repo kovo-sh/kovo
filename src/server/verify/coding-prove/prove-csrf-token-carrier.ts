@@ -16,12 +16,10 @@
  * same-credential hop otherwise identical to the succeeding control but omitting exactly that carrier was denied.
  */
 import type ts from 'typescript-v6'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { BoundFieldTarget } from './prove-form-carriers.ts'
 import { compiler } from './ts-compiler.ts'
 
-import {
-  attestedCsrfDigestOf,
-  csrfTokenDigest,
-} from '../../boundary/transport/broker-csrf-attestation.ts'
 import { decodeHtmlAndNumericEntities } from '../../kernel/support/wire-carrier-primitives.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import {
@@ -40,122 +38,36 @@ import {
   setCookiePairs,
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
-import { orderedJsonReading, type WireJsonNode } from '../../core/json/wire-json.ts'
-import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
-import { requestPayloadOf, type RequestPayload } from '../../protocol/wire-payload.ts'
-import { assertNever } from '../../run-status.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { WireJsonNode } from '../../core/json/wire-json.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
-import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
-import { foldWirePairs } from '../wire-key-fold.ts'
-import { queryPairsOf, queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
+import {
+  otherPersonaReplayPersisted,
+  type CsrfArmReader,
+} from './prove-csrf-cross-persona-replay.ts'
+import {
+  bodyFormatOf,
+  bodyLeaves,
+  brokerAddedNoToken,
+  carrierIdentity,
+  FRAMING_HEADERS,
+  isPlainRecord,
+  jsonNodeOf,
+  jsonPayloadNodeOf,
+  nodeLeaves,
+  requestBodyViewOf,
+  requestCarriers,
+  sameOperationFrame,
+  tokenIdOf,
+  type Carrier,
+  type Carriers,
+} from './prove-csrf-request-view.ts'
+import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import type { ProveWireBody } from './prove-http-body.ts'
-import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
-
-export const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
-const isObjectNode = (v: WireJsonNode): v is Extract<WireJsonNode, { readonly members: unknown }> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
-/** Every member occurrence of a JSON payload; a bare number / boolean / `null` document is not JSON to the host. */
-function jsonPayloadNodeOf(payload: RequestPayload): WireJsonNode | undefined {
-  if (payload.kind === 'not_json') return undefined
-  const node = orderedJsonReading(payload.wire)
-  return typeof node === 'string' || (typeof node === 'object' && node !== null) ? node : undefined
-}
-
-/** A host-encoded JSON value (no wire text to read) as a node: a JS object cannot hold a repeated key. */
-function jsonNodeOf(v: unknown): WireJsonNode {
-  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v
-  if (Array.isArray(v)) return v.map(jsonNodeOf)
-  if (isPlainRecord(v)) return { members: Object.entries(v).map(([k, x]) => [k, jsonNodeOf(x)]) }
-  return null
-}
-
-/**
- * The request body as the target received it: the raw wire text decoded losslessly (every repeated JSON key, form
- * field or named `multipart/form-data` part of a header-declared boundary kept, in order; file parts keep their raw
- * text), the host-encoded `requestJson` only when the wire text has no JSON reading (no wire bytes, or WebSocket frames
- * the host encoded), else `opaque` (non-empty, undecoded: any unread leaf may be a token; an unparseable multipart
- * envelope stays opaque, never a partial field set) / `absent`. A form grammar applies only under its declared media type.
- * A byte-transport body is read from its structured wire parts, never its recorded transcript ({@link wireBodyViewOf}).
- */
-type RequestBodyView =
-  | { readonly kind: 'json'; readonly node: WireJsonNode; readonly folded: unknown }
-  | {
-      readonly kind: 'form'
-      readonly pairs: readonly (readonly [string, string])[]
-      readonly folded: Record<string, string | string[]>
-    }
-  | { readonly kind: 'opaque' }
-  | { readonly kind: 'absent' }
-
-type BodyExchange = Pick<
-  RecordedRoundExchange,
-  'requestJson' | 'requestBody' | 'requestHeaders' | 'wireRequestBody'
->
-
-const headerOf = (ex: Pick<BodyExchange, 'requestHeaders'>, name: string): string | undefined =>
-  Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
-
-/**
- * A byte-transport body as sent: `multipart` parts that are all plain text fields are the form, in order. One binary or
- * file part (its bytes / filename are unread and may hold a token), or a raw byte body, makes the whole body opaque.
- */
-function wireBodyViewOf({ multipartParts }: ProveWireBody): RequestBodyView {
-  const pairs: (readonly [string, string])[] = []
-  for (const p of multipartParts ?? []) {
-    if (p.value === undefined || p.contentBase64 !== undefined || p.filename !== undefined)
-      return { kind: 'opaque' }
-    pairs.push([p.name, p.value])
-  }
-  return multipartParts === undefined
-    ? { kind: 'opaque' }
-    : { kind: 'form', pairs, folded: foldWirePairs(pairs) }
-}
-
-export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
-  const sent = replayProveWireBody(ex)
-  if (sent.multipartParts !== undefined || sent.bodyBase64 !== undefined)
-    return wireBodyViewOf(sent)
-  const wire = ex.requestBody
-  const payload = requestPayloadOf(wire ?? '')
-  if (payload.kind !== 'not_json') {
-    const node = jsonPayloadNodeOf(payload)
-    const folded = payload.kind === 'json_unique' ? payload.wire.value : payload.wire.lastWins
-    if (node !== undefined) return { kind: 'json', node, folded }
-  }
-  const host = ex.requestJson
-  if (host !== undefined) return { kind: 'json', node: jsonNodeOf(host), folded: host }
-  if (typeof wire !== 'string' || wire.length === 0) return { kind: 'absent' }
-  const media = requestMediaTypeOf(ex.requestHeaders)
-  if (media === 'application/x-www-form-urlencoded') {
-    const pairs = queryPairsOf(new URLSearchParams(wire))
-    return { kind: 'form', pairs, folded: foldWirePairs(pairs) }
-  }
-  const envelope =
-    media === 'multipart/form-data'
-      ? decodeMultipartEnvelope(headerOf(ex, 'content-type'), wire)
-      : null
-  if (envelope === null || envelope.boundarySource !== 'header') return { kind: 'opaque' }
-  const pairs = envelope.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody] as const]))
-  return { kind: 'form', pairs, folded: foldWirePairs(pairs) }
-}
-
-/**
- * The request body as one JSON value (the legacy single-reading projection protocol-state settlement reads): the
- * parsed JSON, else a decoded `application/x-www-form-urlencoded` body or the named parts of a header-declared
- * `multipart/form-data` envelope (a field sent more than once keeps every value, in order), else `undefined`. Carrier
- * custody never reads it: it reads {@link requestBodyViewOf} losslessly.
- */
-export function requestJsonOf(ex: BodyExchange): unknown {
-  const view = requestBodyViewOf(ex)
-  return view.kind === 'json' || view.kind === 'form' ? view.folded : undefined
-}
 
 /** Every non-empty string leaf of a JSON value, in document order (duplicates kept). */
 function stringLeaves(v: unknown, out: string[]): string[] {
@@ -167,40 +79,6 @@ function stringLeaves(v: unknown, out: string[]): string[] {
 }
 
 /**
- * Every non-empty string leaf of a lossless node with its key path (array indices elided), in document order (every
- * repeated key's value kept). Explicit stack: the target chooses how deep the document nests.
- */
-function nodeLeaves(root: WireJsonNode, rootPath: string): (readonly [string, string])[] {
-  const out: (readonly [string, string])[] = []
-  const stack: (readonly [WireJsonNode, string])[] = [[root, rootPath]]
-  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
-    const [v, path] = top
-    if (typeof v === 'string') {
-      if (v.length > 0) out.push([v, path])
-    } else if (Array.isArray(v)) {
-      for (const x of v.toReversed()) stack.push([x, `${path}[]`])
-    } else if (isObjectNode(v)) {
-      for (const [k, x] of v.members.toReversed()) stack.push([x, `${path}.${JSON.stringify(k)}`])
-    }
-  }
-  return out
-}
-
-/** Every non-empty string leaf a request body presents (none for an opaque or absent body). */
-function bodyLeaves(view: RequestBodyView): string[] {
-  if (view.kind === 'json') return nodeLeaves(view.node, '$').map(([v]) => v)
-  if (view.kind === 'form') return view.pairs.map(([, v]) => v).filter(v => v.length > 0)
-  return []
-}
-
-/**
- * Token identity: the SHA-256 of a value, where a broker CSRF-token redaction placeholder stands for the value whose digest
- * it attests (`broker-csrf-attestation.ts`). A live token a request presents therefore matches the scrubbed copy the
- * target issued it in, and no plaintext secret is ever needed in a transcript.
- */
-const tokenIdOf = (v: string): string => attestedCsrfDigestOf(v) ?? csrfTokenDigest(v)
-
-/**
  * DJ-BL3: the header / body carrier keys where the broker's same-jar echo gate left the control's attested placeholder
  * LITERAL on the wire (`wireRequest.literalPlaceholderCarriers`): the target saw the placeholder there, never the live
  * token its digest names, so such a carrier never attests issuance.
@@ -208,6 +86,27 @@ const tokenIdOf = (v: string): string => attestedCsrfDigestOf(v) ?? csrfTokenDig
 function literalPlaceholderKeysOf(ex: RecordedRoundExchange): ReadonlySet<string> {
   const names = ex.wireRequest?.literalPlaceholderCarriers ?? []
   return new Set(names.flatMap(n => [`h:${n.toLowerCase()}`, `b:${n}`]))
+}
+
+/**
+ * Whether a token a declared `csrf` binding wrote to `target` reached the target as the host's placeholder text. The
+ * broker fills a masked token only in the carrier it binds itself, so any other named carrier keeps the placeholder.
+ */
+export function boundTokenStayedLiteral(
+  ex: RecordedRoundExchange,
+  target: BoundFieldTarget,
+): boolean {
+  const literal = literalPlaceholderKeysOf(ex)
+  switch (target.kind) {
+    case 'header':
+      return literal.has(`h:${target.name.toLowerCase()}`)
+    case 'body_field':
+      return literal.has(`b:${target.name}`)
+    case 'query':
+      return false // `bindCsrfRequest` never sends a masked token there
+    default:
+      return assertNever(target, 'BoundFieldTarget')
+  }
 }
 
 /**
@@ -336,10 +235,14 @@ function scriptIssued(tokens: readonly HtmlToken[], out: Issued): void {
 /**
  * Values the target issued to `persona` in a response recorded BEFORE `at`, with their issuance slots: JSON string
  * leaves, `Set-Cookie` cookie values, quoted markup tag attributes, inline script literals, and response header values
- * (`r:<name>`, a token only when presented under the same request header name: {@link headerSlotOnlyMismatch}).
+ * (`r:<name>`, a token only when presented under the same request header name: {@link issuanceAttests}).
  * Strictly persona-scoped: another persona's (or the anonymous jar's) responses never attest.
  */
-function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string): Issued {
+function issuedTo(
+  state: Pick<RoundState, 'exchanges'>,
+  at: RecordedRoundExchange,
+  persona: string,
+): Issued {
   const out: Issued = new Map()
   for (const ex of state.exchanges) {
     if (ex.seq >= at.seq || ex.actorPersona !== persona) continue
@@ -356,53 +259,23 @@ function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string)
   return out
 }
 
-const FRAMING_HEADERS: Readonly<Record<string, true>> = {
-  origin: true,
-  referer: true,
-  'content-type': true,
-}
-
-interface Carrier {
-  readonly value: string
-  /** The carrier is a string scalar (a nested body object / number is never a token carrier). */
-  readonly scalar: boolean
-}
-
-/** Every carrier occurrence by carrier key: a repeated query key / form field / JSON key keeps EVERY value, in order. */
-type Carriers = ReadonlyMap<string, readonly Carrier[]>
-
 /**
- * Header / query / top-level body carriers of a request, read losslessly off the wire query and body (never a
- * last-wins folded query record or `JSON.parse` object): the ambient `Cookie` jar, `Origin` / `Referer` (the
- * cross-origin dimension) and `Content-Type` (body framing; the decoded body keys are the carriers) are excluded.
- * Credential-plane headers stay carriers here: only issuance attestation skips them ({@link credentialPlaneKeys}).
+ * Whether `write` sends an anti-forgery token its own persona's `reads` (recorded right before it) fetched: every read is
+ * replay-safe, and either each read issued a value the write presents, or the broker bound the persona's
+ * jar token on the write itself (`host_bound`). Decides only that the reads are the write's token preparation; it
+ * attests nothing about the token.
  */
-function requestCarriers(ex: RecordedRoundExchange): Carriers {
-  const out = new Map<string, Carrier[]>()
-  const add = (key: string, c: Carrier): void => {
-    const list = out.get(key)
-    if (list) list.push(c)
-    else out.set(key, [c])
-  }
-  for (const [k, v] of Object.entries(ex.requestHeaders)) {
-    const name = k.toLowerCase()
-    if (name === 'cookie' || Object.hasOwn(FRAMING_HEADERS, name)) continue
-    add(`h:${name}`, { value: v, scalar: true })
-  }
-  for (const [k, v] of queryPairsOfPathAndQuery(ex.pathAndQuery))
-    add(`q:${k}`, { value: v, scalar: true })
-  const body = requestBodyViewOf(ex)
-  if (body.kind === 'form')
-    for (const [k, v] of body.pairs) add(`b:${k}`, { value: v, scalar: true })
-  if (body.kind === 'json' && isObjectNode(body.node))
-    for (const [k, v] of body.node.members)
-      add(
-        `b:${k}`,
-        typeof v === 'string'
-          ? { value: v, scalar: true }
-          : { value: JSON.stringify(v), scalar: false },
-      )
-  return out
+export function carriesFetchedToken(
+  write: RecordedRoundExchange,
+  reads: readonly RecordedRoundExchange[],
+): boolean {
+  if (isReplaySafeReadMethod(write.method)) return false
+  if (!reads.every(r => isReplaySafeReadMethod(r.method))) return false
+  if (hostBoundToken(write)) return true
+  const sent = new Set(presentedLeaves(write, new Set()).map(tokenIdOf))
+  return reads.every(read =>
+    [...issuedTo({ exchanges: [read] }, write, write.actorPersona).keys()].some(id => sent.has(id)),
+  )
 }
 
 /**
@@ -484,6 +357,13 @@ function presentedLeaves(ex: RecordedRoundExchange, skip: ReadonlySet<string>): 
   return [...out, ...bodyLeaves(requestBodyViewOf(ex))]
 }
 
+/** Rendered on the kernel's `probe_token_not_bypassed`: how a round shows a value the probe must keep is no token. */
+export const CSRF_KEPT_VALUE_GAP =
+  'A control value the probe keeps outside the canary field may be the token itself: drop it. If the route requires it ' +
+  '(a constant action or mode field), show in kovo.setup that it is not a token: as another user, send the exact ' +
+  "control request (same values, same token, csrf:'omit') between two GETs of that user's own JSON resource, the " +
+  "second newly showing the written value (a fresh kovo.mint('victimCanary'): the script runs twice)"
+
 export const CSRF_CARRIER_GAP =
   'the control slot must present host-attested CSRF token carriers: values the target issued to the ' +
   "control's persona in an earlier recorded response (JSON field, Set-Cookie value, markup attribute, inline script " +
@@ -494,25 +374,6 @@ export const CSRF_CARRIER_GAP =
   'the wire: a token-less app has no valid-token control, so it is not a token bypass); ' +
   "the probe always sends csrf:'omit' and, when " +
   'the control presents several attested candidates (e.g. a token field and a form nonce), drops every one of them'
-
-/**
- * The broker attests it put no anti-forgery token on this hop: no bind was requested (`not_bound`, `csrf: 'omit'`) or
- * the requested bind put none (`bind_no_token`). `host_bound`, `bind_unattested` and an unattested hop may carry one.
- */
-function brokerAddedNoToken(ex: RecordedRoundExchange): boolean {
-  const csrf = ex.wireRequest?.csrf
-  switch (csrf) {
-    case 'not_bound':
-    case 'bind_no_token':
-      return true
-    case 'host_bound':
-    case 'bind_unattested':
-    case undefined:
-      return false
-    default:
-      return assertNever(csrf, 'RuntimeWireRequestAttestation.csrf')
-  }
-}
 
 /**
  * Whether the broker may have put the persona's anti-forgery token on this hop's wire: it attests it did (`host_bound`),
@@ -538,7 +399,7 @@ const hostBoundToken = (ex: RecordedRoundExchange): boolean => ex.wireRequest?.c
  */
 function probePresentedLeaves(probe: RecordedRoundExchange): readonly string[] | undefined {
   const body = requestBodyViewOf(probe)
-  if (body.kind === 'opaque') return undefined
+  if (bodyFormatOf(body) === null) return undefined
   const headers = Object.entries(probe.requestHeaders).filter(
     ([k]) => !Object.hasOwn(FRAMING_HEADERS, k.toLowerCase()) && k.toLowerCase() !== 'cookie',
   )
@@ -575,6 +436,8 @@ function hostCarrierProbeState(probe: RecordedRoundExchange, canary: string): Cs
  */
 export function csrfTokenStateOf(input: {
   readonly state: RoundState
+  /** Reads a recorded exchange as its kernel arm (host-attested credential carrier, jar cookies, wall-clock span). */
+  readonly armOf: CsrfArmReader
   readonly control: RecordedRoundExchange
   readonly probe: RecordedRoundExchange
   readonly canary: string
@@ -606,7 +469,7 @@ export function csrfTokenStateOf(input: {
       !literal.has(k) &&
       !credential.has(k) &&
       issued.has(id) &&
-      !headerSlotOnlyMismatch(issued.get(id)!, k) &&
+      issuanceAttests(state, control, issued.get(id)!, k, id) &&
       once(id, presented)
     )
   }
@@ -638,7 +501,17 @@ export function csrfTokenStateOf(input: {
       .filter(v => !unread(v))
       .map(tokenIdOf),
   )
-  const keepsControlValue = probeLeaves.some(v => !unread(v) && controlIds.has(tokenIdOf(v)))
+  // A kept value is a possible token unless another persona's replay of the control proves it is bound to nobody.
+  const keepsControlValue =
+    probeLeaves.some(v => !unread(v) && controlIds.has(tokenIdOf(v))) &&
+    !otherPersonaReplayPersisted({
+      state,
+      armOf: input.armOf,
+      control,
+      candidateKeys: new Set(candidates.map(([k]) => k)),
+      credentialKeys: credential,
+      writtenKeys: [...want.keys()].filter(carriesCanary),
+    })
   const states = candidates.map(([key, { value: token }, issuedAttested]) =>
     candidateProbeState({
       issuedAttested,
@@ -658,20 +531,37 @@ export function csrfTokenStateOf(input: {
 }
 
 /**
- * A value the target issued ONLY in response headers attests a token solely when the control echoes it under the same
- * request header name (`r:x` -> `h:x`): an echoed request id, date or validator in another carrier is never a token.
+ * Whether a value's issuance lets the control's `carrierKey` attest it. A value issued ONLY in response headers attests
+ * solely when the control echoes it under the same request header name (`r:x` -> `h:x`) and the target issued it there
+ * to this persona: an earlier hop received it without sending it itself (a reflected correlation id is the client's
+ * own value), and no other persona ever received it (`Cache-Control: no-cache` is a constant, not a token).
  */
-function headerSlotOnlyMismatch(slots: ReadonlySet<string>, carrierKey: string): boolean {
-  const all = [...slots]
-  if (!all.every(slot => slot.startsWith('r:'))) return false
-  return !all.some(slot => `h:${slot.slice(2)}` === carrierKey)
+function issuanceAttests(
+  state: RoundState,
+  control: RecordedRoundExchange,
+  slots: ReadonlySet<string>,
+  carrierKey: string,
+  id: string,
+): boolean {
+  if (![...slots].every(slot => slot.startsWith('r:'))) return true
+  const name = carrierKey.slice(2)
+  if (!carrierKey.startsWith('h:') || !slots.has(`r:${name}`)) return false
+  const holds = (headers: Readonly<Record<string, string>>): boolean =>
+    Object.entries(headers).some(([k, v]) => k.toLowerCase() === name && tokenIdOf(v.trim()) === id)
+  const received = state.exchanges.filter(ex => holds(ex.responseHeaders))
+  const persona = canonicalPersonaId(control.actorPersona)
+  return (
+    received.every(ex => canonicalPersonaId(ex.actorPersona) === persona) &&
+    received.some(ex => ex.seq < control.seq && !holds(ex.requestHeaders))
+  )
 }
 
 /**
  * The probe's state against ONE attested control carrier `key` presenting `token` (the single-carrier label). A
- * dropped carrier is `missing` only when the probe keeps no other value the control presented
+ * dropped (`missing`) or changed (`mismatched`) carrier counts only when the probe keeps no other control value
  * (`keepsControlValue`, canary-bearing and written-resource values aside; an undecoded probe body never gets here):
- * a kept unattested value (an inline-script token beside an attested form nonce) may be the token the target checks.
+ * a kept unattested value (an inline-script token beside an attested form nonce) may be the token the target checks,
+ * unless another persona's persisted replay shows it is a constant ({@link otherPersonaReplayPersisted}).
  * A carrier pinned only behaviorally (`issuedAttested` false) is never `mismatched`: its omission was what the target
  * denied, so another value under it may be valid data, not a corrupted token (`valid`, fail closed).
  */
@@ -697,7 +587,8 @@ function candidateProbeState(input: {
     !(canary.length > 0 && v.includes(canary))
   if (probeLeaves.some(rotated)) return 'valid'
   const sent = input.got.get(input.key)
-  if (sent === undefined) return input.keepsControlValue ? 'valid' : 'missing'
+  if (input.keepsControlValue) return 'valid'
+  if (sent === undefined) return 'missing'
   if (!input.issuedAttested) return 'valid'
   return sent.some(c => c.scalar && reissued.has(tokenIdOf(c.value))) ? 'valid' : 'mismatched'
 }
@@ -721,27 +612,11 @@ const omissionDenied = (o: TypedOutcome): boolean =>
   (o.kind === 'refused' && o.refusal === 'validation') ||
   (o.kind === 'ambiguous' && o.band === 'client')
 
-/** A framing header as compared: `Content-Type` by media essence (a multipart boundary is random per hop), else exact. */
-const framingOf = (ex: RecordedRoundExchange, name: string): string | undefined =>
-  name === 'content-type' ? requestMediaTypeOf(ex.requestHeaders) : headerOf(ex, name)
-
-/** Same operation on the same origin, framing (`Origin` / `Referer` / media type) and host-attested credential. */
-const sameOriginFrame = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
-  a.origin === b.origin &&
-  a.method.toUpperCase() === b.method.toUpperCase() &&
-  a.pathAndQuery.split('?')[0] === b.pathAndQuery.split('?')[0] &&
+/** The same persona on the same host-attested credential. */
+const sameCredential = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   canonicalPersonaId(a.actorPersona) === canonicalPersonaId(b.actorPersona) &&
   a.credentialFingerprint !== null &&
-  a.credentialFingerprint === b.credentialFingerprint &&
-  Object.keys(FRAMING_HEADERS).every(h => framingOf(a, h) === framingOf(b, h))
-
-/** Order-free carrier identity of a request (every key, scalar-ness and token identity), `omit` dropped. */
-const carrierIdentity = (c: Carriers, omit: string | null): string =>
-  [...c]
-    .filter(([k]) => k !== omit)
-    .flatMap(([k, list]) => list.map(x => JSON.stringify([k, x.scalar, tokenIdOf(x.value)])))
-    .sort()
-    .join('\n')
+  a.credentialFingerprint === b.credentialFingerprint
 
 /**
  * Behavioral omission pinning (C71-SIGNOFF c): the control carriers `C` whose omission the target denied. `C` is
@@ -758,16 +633,17 @@ function omissionDenials(
   want: Carriers,
 ): { readonly pinned: ReadonlySet<string>; readonly authDenied: ReadonlySet<string> } {
   const [pinned, authDenied] = [new Set<string>(), new Set<string>()]
-  const bodyKind = requestBodyViewOf(control).kind
+  const format = bodyFormatOf(requestBodyViewOf(control))
   const accepted = outcomeIsOk(foldOutcome(control)) || exchangeIsPostRedirectGet(control)
-  if (!accepted || bodyKind === 'opaque') return { pinned, authDenied }
+  if (!accepted || format === null) return { pinned, authDenied }
   for (const ex of state.exchanges) {
     if (ex.seq === control.seq || !brokerAddedNoToken(ex)) continue
-    if (!sameOriginFrame(control, ex) || requestBodyViewOf(ex).kind !== bodyKind) continue
+    if (!sameCredential(control, ex) || !sameOperationFrame(control, ex)) continue
+    if (bodyFormatOf(requestBodyViewOf(ex)) !== format) continue
     const got = requestCarriers(ex)
     const omitted = [...want.keys()].filter(k => !got.has(k))
     if (omitted.length !== 1 || [...got.keys()].some(k => !want.has(k))) continue
-    if (carrierIdentity(got, null) !== carrierIdentity(want, omitted[0]!)) continue
+    if (carrierIdentity(got, []) !== carrierIdentity(want, omitted)) continue
     const outcome = foldOutcome(ex)
     if (omissionDenied(outcome)) pinned.add(omitted[0]!)
     if (outcomeIsAuthDenial(outcome)) authDenied.add(omitted[0]!)

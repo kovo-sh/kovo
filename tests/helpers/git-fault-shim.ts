@@ -5,10 +5,11 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { fakeTool } from './fake-tool.ts'
 
 export const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], {
   encoding: 'utf8',
@@ -54,13 +55,8 @@ export function gitFaultRepo(t: TestContext, opts: { readonly conflict: boolean 
     const bin = join(dir, 'bin')
     mkdirSync(bin, { recursive: true })
     const act = fault === 'kill' ? 'kill -9 $$' : `exit ${fault}`
-    const body = [
-      '#!/bin/sh',
-      `for a in "$@"; do [ "$a" = ${sub} ] && ${act}; done`,
-      `exec ${REAL_GIT} "$@"`,
-    ]
-    writeFileSync(join(bin, 'git'), `${body.join('\n')}\n`)
-    chmodSync(join(bin, 'git'), 0o755)
+    const body = [`for a in "$@"; do [ "$a" = ${sub} ] && ${act}; done`, `exec ${REAL_GIT} "$@"`]
+    fakeTool(join(bin, 'git'), `${body.join('\n')}\n`)
     process.env.PATH = `${bin}:${saved.PATH ?? ''}`
   }
   return { dir, repo, sha, git, shim }

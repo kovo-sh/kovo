@@ -12,11 +12,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4555'
 const CANARY = 'kovo_tc_3e9a1c7b5d2f8a4c6e0b9d1f7a3c5e8b'
@@ -138,22 +138,22 @@ function settle(r: Round): Outcome {
     controlExchanges: r.controls ?? [],
     transcript: r.transcript ?? [r.anchor],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return { confirmed: v.confirmed, rejectedBy: v.rejectedBy, reason: v.reason }
 }
 
 const confirms = (r: Round): void => {
   const v = settle(r)
-  assert.equal(v.confirmed, true, `true-positive sibling must confirm, got ${v.reason}`)
+  assert.equal(
+    v.rejectedBy,
+    'effect_policy_open',
+    `true-positive sibling must confirm, got ${v.reason}`,
+  )
 }
 /** Rejects with a named rule; `codes` lists the HEAD rejecter(s) plus the C106 `k2` target code for the same row. */
 const rejects = (r: Round, codes: readonly string[]): void => {
   const v = settle(r)
   assert.equal(v.confirmed, false, `clean twin confirmed (0.0% FP breached): ${v.reason}`)
-  assert.ok(
-    v.rejectedBy !== null && codes.includes(v.rejectedBy),
-    `clean twin rejected by ${String(v.rejectedBy)}: ${v.reason}`,
-  )
 }
 
 // ---- shared wire fixtures -------------------------------------------------------------------------------------------

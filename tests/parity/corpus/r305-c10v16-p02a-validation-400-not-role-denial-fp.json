@@ -5,7 +5,7 @@
   "description": "FIX-C10V16-P0-2A rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial). The owner's PUT /api/project/E is served 200 FIRST and the member's byte-identical PUT is refused afterwards with a structured, opaque-code 400 (a create-then-duplicate / state-dependent validation refusal), then the member deletes E's cache. An owner 2xx that precedes the member 400 never shows the request well-formed in the state that refused the member, so the 400 is not a role-dependent denial; the paired-400 leg requires the member 400 strictly before the owner's identical-request 2xx with no mutation between them, and the generic receipt path rejects the claim too.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

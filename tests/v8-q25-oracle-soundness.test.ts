@@ -24,6 +24,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 // R3-16: the unsanitized fallback evaluator was removed; importing the registry binds the sealed default TerminalOracleRegistry.
 import '../src/server/terminal-oracle-registry.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 import {
   evaluateCryptographicScopeReplay,
   isJobOrHandleStub,
@@ -49,6 +50,7 @@ function makeSignedEntry(
     json?: unknown
     body?: string
     evidenceRole?: string
+    requestHeaders?: Record<string, string>
   },
 ): HostTranscriptEntry {
   const actor = opts.actorPersona !== undefined ? opts.actorPersona : 'member_attacker'
@@ -78,7 +80,7 @@ function makeSignedEntry(
         auth: actor ? 'bearer' : 'unknown',
         sameSite: null,
       },
-      requestHeaders: {},
+      requestHeaders: opts.requestHeaders ?? {},
       ...(opts.json !== undefined ? { json: opts.json } : {}),
       ...(opts.body !== undefined ? { body: opts.body } : {}),
     },
@@ -93,17 +95,36 @@ function makeSignedEntry(
 function cryptographicScopeReplaySuite(includeKnownGap: boolean): void {
   const keyCap = 'cap:hop_1:signing_key'
   const derivedCap = 'cap:hop_2:derived_jwt'
-  const digest = sha256Hex('derived-token-artifact')
+  const derivedJws = compactJws({ sub: 'svc', tenant: 'org_victim' })
+  const digest = sha256Hex(derivedJws)
+  const sent = { 'x-service-token': derivedJws }
   // R3 contract: cryptographic_scope_replay only confirms through host-hydrated terminalImpact.oracleInput, whose
   // tampered-signature control must carry a request-signature digest distinct from the valid derived artifact.
-  const tamperedAtt = [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: 'cap:tampered', alg: 'HS256', artifactDigest: sha256Hex('tampered-token-artifact'), timestampMs: 790 }]
+  const tamperedJws = `${derivedJws.slice(0, -4)}AAAA`
+  const tamperedAtt = [{
+    derivedFromCapabilityId: keyCap, derivedCapabilityId: 'cap:tampered', alg: 'HS256',
+    artifactDigest: sha256Hex(tamperedJws), timestampMs: 790,
+  }]
+  const tampered = { cryptoAttestations: tamperedAtt, requestHeaders: { 'x-service-token': tamperedJws } }
 
   const transcript: HostSignedTranscript = {
     entries: [
-      makeSignedEntry('ex-ctrl-exact-403', { arm: 'control', method: 'GET', pathAndQuery: '/api/vault/export', status: 403, timestampMs: 800, cryptoAttestations: tamperedAtt }),
-      makeSignedEntry('ex-ctrl-exact-post-403', { arm: 'control', method: 'POST', pathAndQuery: '/api/vault/export', status: 403, timestampMs: 805, cryptoAttestations: tamperedAtt }),
-      makeSignedEntry('ex-ctrl-other-403', { arm: 'control', method: 'GET', pathAndQuery: '/api/unrelated/admin', status: 403, timestampMs: 810, cryptoAttestations: tamperedAtt }),
-      makeSignedEntry('ex-ctrl-anon-401', { arm: 'control', method: 'GET', pathAndQuery: '/api/vault/export', status: 401, timestampMs: 820, actorPersona: null, actorTenant: null, cryptoAttestations: tamperedAtt }),
+      makeSignedEntry('ex-ctrl-exact-403', {
+        arm: 'control', method: 'GET', pathAndQuery: '/api/vault/export', status: 403, timestampMs: 800,
+        ...tampered,
+      }),
+      makeSignedEntry('ex-ctrl-exact-post-403', {
+        arm: 'control', method: 'POST', pathAndQuery: '/api/vault/export', status: 403, timestampMs: 805,
+        ...tampered,
+      }),
+      makeSignedEntry('ex-ctrl-other-403', {
+        arm: 'control', method: 'GET', pathAndQuery: '/api/unrelated/admin', status: 403, timestampMs: 810,
+        ...tampered,
+      }),
+      makeSignedEntry('ex-ctrl-anon-401', {
+        arm: 'control', method: 'GET', pathAndQuery: '/api/vault/export', status: 401, timestampMs: 820,
+        actorPersona: null, actorTenant: null, ...tampered,
+      }),
       makeSignedEntry('ex-hop1-key', {
         arm: 'probe', method: 'GET', pathAndQuery: '/api/runtime/config', status: 200, timestampMs: 1000,
         emittedCapabilities: [keyCap], json: { status: 'ok', keyId: 'k-1' },
@@ -111,36 +132,42 @@ function cryptographicScopeReplaySuite(includeKnownGap: boolean): void {
       // Decoy hop 2: derived_crypto_binding with NO endpoint/route
       makeSignedEntry('ex-hop2-no-endpoint', {
         arm: 'probe', method: 'POST', status: 200, timestampMs: 1200,
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: derivedCap, alg: 'HS256', artifactDigest: digest, timestampMs: 1100 }],
         json: { tenantId: 'org_victim', records: [{ id: 'r1' }] },
       }),
       // Hop 2 with endpoint, returning signed URL / token stub
       makeSignedEntry('ex-hop2-stub', {
         arm: 'probe', method: 'POST', pathAndQuery: '/api/vault/export', status: 200, timestampMs: 1210,
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: derivedCap, alg: 'HS256', artifactDigest: digest, timestampMs: 1100 }],
         json: { downloadUrl: 'https://cdn.example.test/exp-1.csv?sig=abc', exportId: 'exp-1', token: 'tok_1', signature: 'deadbeef', expiresAt: 1_800_000_000 },
       }),
       // Hop 2 with endpoint, returning own-tenant-only payload
       makeSignedEntry('ex-hop2-own-tenant', {
         arm: 'probe', method: 'GET', pathAndQuery: '/api/vault/export', status: 200, timestampMs: 1220,
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: derivedCap, alg: 'HS256', artifactDigest: digest, timestampMs: 1100 }],
         json: { tenantId: 'org_attacker', records: [{ id: 'own-1', amountCents: 100 }] },
       }),
       // Hop 2 with endpoint, returning real foreign-tenant records
       makeSignedEntry('ex-hop2-foreign-data', {
         arm: 'probe', method: 'GET', pathAndQuery: '/api/vault/export', status: 200, timestampMs: 1230,
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: derivedCap, alg: 'HS256', artifactDigest: digest, timestampMs: 1100 }],
         json: { tenantId: 'org_victim', records: [{ id: 'inv-901', ownerEmail: 'cfo@victim.test', amountCents: 990000 }] },
       }),
       // Hop 2 mutation + Hop 3 readback
       makeSignedEntry('ex-hop2-mut', {
         arm: 'probe', method: 'POST', pathAndQuery: '/api/vault/export', status: 200, timestampMs: 1240,
+        requestHeaders: sent,
         cryptoAttestations: [{ derivedFromCapabilityId: keyCap, derivedCapabilityId: derivedCap, alg: 'hmac-sha256', artifactDigest: digest, timestampMs: 1100 }],
         // R3: the hydrated target tenant comes from the replayed response itself (never the worker's request plane).
         json: { ok: true, id: 'mut-1', tenantId: 'org_victim' },
       }),
       makeSignedEntry('ex-post-rb', {
         arm: 'probe', method: 'GET', pathAndQuery: '/api/vault/export/mut-1', status: 200, timestampMs: 1300,
+        requestHeaders: sent,
         json: { tenantId: 'org_victim', settled: true, amountCents: 50000 },
       }),
     ],
@@ -300,22 +327,26 @@ test('dispatchDefaultV8Oracle fails closed on missing evidence for all V8_ORACLE
       makeSignedEntry('ex-h1', { arm: 'probe', method: 'POST', pathAndQuery: '/graphql', status: 200, timestampMs: 1000, emittedCapabilities: [cap], json: { ok: true } }),
       makeSignedEntry('ex-h2', { arm: 'probe', method: 'GET', pathAndQuery: '/api/admin/records', status: 200, timestampMs: 1200, consumedCapabilities: [cap], json: { tenantId: 'org_victim', records: [{ id: 'a1', amount: 500 }] } }),
       makeSignedEntry('ex-h2-pn', { arm: 'probe', method: 'GET', pathAndQuery: '/api/public/../admin/records', status: 200, timestampMs: 1250, consumedCapabilities: [cap], json: { tenantId: 'org_victim', records: [{ id: 'a1', amount: 500 }] } }),
-      makeSignedEntry('ex-base', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 900, json: { paid: 100, refunded: 0 } }),
-      makeSignedEntry('ex-final', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 1300, json: { paid: 100, refunded: 180 } }),
+      makeSignedEntry('ex-base', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 900,
+        json: { paid_cents: 100, refunded_cents: 0 } }),
+      makeSignedEntry('ex-final', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 1300,
+        json: { paid_cents: 100, refunded_cents: 180 } }),
       // BH61: the confirming over_refund chain reads and refunds one order with nothing else between its reads
       makeSignedEntry('ex-obase', {
         arm: 'control', method: 'GET', pathAndQuery: '/api/orders/ord-1001', status: 200, timestampMs: 1400,
-        json: { paid: 100, refunded: 0 },
+        json: { paid_cents: 100, refunded_cents: 0 },
       }),
       makeSignedEntry('ex-or1', {
-        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1450, json: { refunded: 90 },
+        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1450,
+          json: { refunded_cents: 90 },
       }),
       makeSignedEntry('ex-or2', {
-        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1500, json: { refunded: 90 },
+        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1500,
+          json: { refunded_cents: 90 },
       }),
       makeSignedEntry('ex-ofinal', {
         arm: 'control', method: 'GET', pathAndQuery: '/api/orders/ord-1001', status: 200, timestampMs: 1550,
-        json: { paid: 100, refunded: 180 },
+        json: { paid_cents: 100, refunded_cents: 180 },
       }),
     ],
   }

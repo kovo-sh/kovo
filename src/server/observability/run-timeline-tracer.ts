@@ -1,5 +1,5 @@
 /**
- * Run timeline, Turn-0 (the continuous loop is `loop-timeline.ts`): records when each atomic host step started, how it ended and what it did, and reads those
+ * Run timeline, Turn-0 (the continuous loop is `loop-timeline.ts`, the review after it `post-loop-timeline.ts`): records when each atomic host step started, how it ended and what it did, and reads those
  * records back as the timeline tree.
  *
  * Records are ordinary run events (`storage.event`), so they are redacted, streamed and deleted with the run. The
@@ -12,7 +12,15 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { liveHostRuntime, type HostRuntime } from '../core/fx/host-runtime.ts'
-import { buildLoopPhase, LOOP_EVENT_KINDS, type LoopPhase } from './loop-timeline.ts'
+import { redact } from '../redact.ts'
+import { LoopReader, type LoopPhase } from './loop-timeline-reader.ts'
+import { LOOP_EVENT_KINDS } from './loop-timeline.ts'
+import { NO_TRANSCRIPTS, type ReviewTurnKindOf } from './post-loop-review-pieces.ts'
+import {
+  buildPostLoopPhase,
+  POST_LOOP_EVENT_KINDS,
+  type PostLoopPhase,
+} from './post-loop-timeline.ts'
 import {
   describeError,
   NOT_RECORDED,
@@ -31,6 +39,7 @@ export const RUN_TIMELINE_EVENT_KINDS: readonly string[] = [
   STARTED_EVENT,
   ENDED_EVENT,
   ...LOOP_EVENT_KINDS,
+  ...POST_LOOP_EVENT_KINDS,
 ]
 
 /** Turn-0's steps, in the order used for steps without a recorded start time. */
@@ -88,7 +97,13 @@ const loginRequest = sentRequest.extend({
 })
 export type LoginRequest = z.infer<typeof loginRequest>
 /** Why a probe ended early; it says nothing about whether the origin is alive. */
-const probeStopReason = z.enum(['aborted', 'circuit_open', 'broker_denied', 'request_ceiling'])
+const probeStopReason = z.enum([
+  'aborted',
+  'circuit_open',
+  'throttled',
+  'broker_denied',
+  'request_ceiling',
+])
 /** A surface-mapping step either ran, with its counts and warning text, or was skipped for a stated reason. */
 const surfaceStep = <K extends string, Counts extends z.ZodRawShape>(kind: K, counts: Counts) =>
   z.strictObject({
@@ -130,6 +145,7 @@ const stepDetailSchema = z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('not_recorded') }),
     ]),
   }),
+  /** No longer recorded: runs from before subdomain discovery was removed still carry it. */
   surfaceStep('subdomains_found', {
     queriedDomainCount: count,
     discoveredCount: count,
@@ -425,12 +441,7 @@ type PhaseRow =
       readonly steps: readonly StepRow[]
     }
   | LoopPhase
-  | {
-      readonly kind: 'not_built'
-      readonly key: 'post_loop_review'
-      readonly name: string
-      readonly label: 'not built'
-    }
+  | PostLoopPhase
 
 export interface RunTimeline {
   readonly phases: readonly PhaseRow[]
@@ -534,13 +545,19 @@ function stepState(children: readonly AtomicRow[], blocked: boolean): StepRow['s
   return spanOf(children)
 }
 
-/** The three-phase tree. `runIsExecuting` is false for a paused or finished run. */
+/**
+ * The three-phase tree. `runIsExecuting` is false for a paused or finished run. `clean` redacts post-loop texts once
+ * more before they are served; `kindOf` reads what a saved turn of a post-loop reviewer did.
+ */
 export function buildRunTimeline(
   events: readonly RunTimelineEvent[],
   runIsExecuting: boolean,
+  clean: (text: string) => string = text => redact(text),
+  kindOf: ReviewTurnKindOf = NO_TRANSCRIPTS,
 ): RunTimeline {
   const { steps: stored, lostWrites, unreadableRecords } = readRecords(events)
-  const loop = buildLoopPhase(events, runIsExecuting)
+  const loop = new LoopReader(events, runIsExecuting)
+  const postLoop = buildPostLoopPhase(events, clean, runIsExecuting, kindOf)
   const rows = atomicRows(stored, runIsExecuting)
   const rowsOf = (key: Turn0StepKey) => rows.filter(row => ATOMIC_STEPS[row.kind].step === key)
   const blocked = signInNeverPassed(rowsOf('persona_auth'))
@@ -563,11 +580,11 @@ export function buildRunTimeline(
   return {
     phases: [
       { kind: 'built', key: 'turn0', name: 'Turn-0', state, steps },
-      loop.phase,
-      { kind: 'not_built', key: 'post_loop_review', name: 'Post-loop review', label: 'not built' },
+      loop.phase(clean),
+      postLoop.phase,
     ],
-    lostWrites: lostWrites + loop.lostWrites,
-    unreadableRecords: unreadableRecords + loop.unreadableRecords,
+    lostWrites: lostWrites + loop.lostWrites + postLoop.lostWrites,
+    unreadableRecords: unreadableRecords + loop.unreadableRecords + postLoop.unreadableRecords,
   }
 }
 

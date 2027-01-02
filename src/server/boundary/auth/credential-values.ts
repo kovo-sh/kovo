@@ -23,7 +23,7 @@ export const bearerCredentialValue = (value: string): BearerCredentialValue | nu
   BEARER_CREDENTIAL_RE.test(value) ? (value as BearerCredentialValue) : null
 
 /** The text a cookie value encodes: percent-encoding is no randomness of its own (`theme%3Ddark` holds no digit). */
-function percentDecoded(value: string): string {
+export function percentDecoded(value: string): string {
   try {
     return decodeURIComponent(value)
   } catch {

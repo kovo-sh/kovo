@@ -208,7 +208,7 @@ describe('C93 M1 per-worker assignment identity', () => {
         { status: 200, headers: {}, body: '{}' }
       ),
     })
-    const script = `await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })`
+    const script = `await kovo.users.anon.fetch('/api/items', { method: 'POST', json: {} })`
     await prove.runProofScript({
       // An origin-bound claim (C100 M3): its hops hold the origin, so the lease acquisition is attributed too.
       oracle: 'query_differential',

@@ -9,19 +9,25 @@
  *   - {@link brokerSiblingGuard} (an anonymous create persisted, no guarded sibling): a create an authenticated persona
  *     was already served on a same-verb direct sibling route of the probe ({@link isDirectSiblingRoute}, the kernel's own
  *     relation), replayed credential-free and then (only once refused) as that same persona, so the kernel reads the
- *     refusal as auth-dependent. Only a recorded create that minted an object id is ever replayed: a sign-out, a toggle
- *     or a bulk action mints none. No route is ever guessed; none observed sends nothing.
+ *     refusal as auth-dependent. Only a recorded create is ever replayed ({@link statesCreate}): a sign-out, a toggle or
+ *     a bulk action states none. No route is ever guessed; none observed sends nothing.
  *
  * Every replay blanks the round's minted secrets, and one that would present another principal's anti-forgery token is
  * never sent (its refusal could be the token's, not a missing principal's).
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
+import { exchangeNamesCreatedLocation } from '../../kernel/support/typed-outcome.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
 import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { type ForeignPeerReplayPort, isPeerDenialStatus } from './choreography/neg-controls.ts'
+import {
+  type ForeignPeerReplayPort,
+  isPeerDenialStatus,
+  peerReplayFailureText,
+} from './choreography/neg-controls.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
@@ -80,30 +86,57 @@ export async function brokerUnauthPrivateWitness(
   // The anonymous prober holds no tenant, so the owner's is the only one to exclude.
   const peer = thirdTenantPeerOf(personaMap, ownerTenant, ownerTenant, probe.actorPersona)
   if (peer === null) return 'no_foreign_tenant_persona'
-  const denied = await ports.peerReplay.replayAsPersona(peer, probe)
+  const replayed = await ports.peerReplay.replayAsPersona(peer, probe)
+  // No answer ends the broker's whole step list (`dischargers.ts` `hostSends`).
+  const denied = unwrapOrThrow(replayed, failure => new Error(peerReplayFailureText(failure)))
   if (!isPeerDenialStatus(denied.status)) return 'foreign_tenant_not_denied'
   const anon = await ports.replayAs(ANONYMOUS_PERSONA, setup)
   if (anon.kind === 'refused') return anon.reason
   return wireAuthDenialOf(anon.exchange).kind === 'denied' ? null : 'owner_setup_not_guarded'
 }
 
-/** The latest served create per same-verb direct sibling route of `probe`, by a live tenant persona. */
+const segmentsOf = (path: string): readonly string[] =>
+  pathOf(path)
+    .split('/')
+    .filter(s => s !== '')
+
+/**
+ * The accepted write `e` states that it created an object: `201 Created`, an object id in its JSON body, or a
+ * Post-Redirect-Get bounce to a direct child of the collection it posted to (`POST .../items` -> `.../items/42`, the
+ * only redirect the kernel's sibling guard credits). A bounce anywhere else may be a sign-out or a bulk action.
+ */
+function statesCreate(e: RecordedRequestExchange): boolean {
+  if (!isServedOrPrg(e)) return false
+  if (e.status === 201) return true
+  if (extractBaselineObjectIds(e.responseJson ?? tryParseJson(e.responseBody)).length > 0)
+    return true
+  const created = exchangeNamesCreatedLocation(e)
+  return (
+    created !== null &&
+    segmentsOf(created.target.pathname).at(-2) === segmentsOf(e.pathAndQuery).at(-1)
+  )
+}
+
+/**
+ * The latest accepted create per same-verb direct sibling route of `probe`, by a live tenant persona. The `2xx` ones come
+ * first: the kernel credits a served twin outright, a redirected one only on further reads.
+ */
 function observedSiblingCreates(
   ports: MissingAuthWitnessPorts,
   probe: RecordedProveExchange,
   exchanges: readonly RecordedRequestExchange[],
 ): readonly { readonly persona: string; readonly source: WitnessReplay }[] {
   const route = pathOf(probe.pathAndQuery)
-  const byRoute = new Map<string, { readonly persona: string; readonly source: WitnessReplay }>()
+  const served = new Map<string, { readonly persona: string; readonly source: WitnessReplay }>()
+  const redirected: typeof served = new Map()
   for (const e of exchanges) {
     const { persona } = e
     if (
       persona === undefined ||
       liveTenantOf(ports.peerReplay.personaMap, persona) === null ||
       canonicalMethod(e.method) !== canonicalMethod(probe.method) ||
-      !isServedOk(e) ||
       !isDirectSiblingRoute(route, pathOf(e.pathAndQuery)) ||
-      extractBaselineObjectIds(e.responseJson ?? tryParseJson(e.responseBody)).length === 0
+      !statesCreate(e)
     )
       continue
     const source: WitnessReplay = {
@@ -114,12 +147,13 @@ function observedSiblingCreates(
       requestHeaders: e.requestHeaders ?? {},
       requestBody: e.requestBody,
     }
+    const byRoute = isServedOk(e) ? served : redirected
     byRoute.set(pathOf(e.pathAndQuery), { persona, source })
   }
-  return [...byRoute.values()]
+  return [...served.values(), ...redirected.values()]
 }
 
-/** The guarded same-verb sibling of an anonymous create, refused anonymously and served to its own persona (module doc). */
+/** The guarded same-verb sibling of an anonymous create, refused anonymously and accepted from its own persona (module doc). */
 export async function brokerSiblingGuard(
   ports: MissingAuthWitnessPorts,
   probe: RecordedProveExchange,
@@ -137,7 +171,7 @@ export async function brokerSiblingGuard(
     const denial = wireAuthDenialOf(anon.exchange)
     if (denial.kind === 'not_denied') continue
     const authed = await ports.replayAs(persona, source)
-    if (authed.kind === 'sent' && isServedOk(authed.exchange)) {
+    if (authed.kind === 'sent' && isServedOrPrg(authed.exchange)) {
       ports.onCounter(`coding_prove.missing_auth.guard.${denial.basis}`)
       return null
     }

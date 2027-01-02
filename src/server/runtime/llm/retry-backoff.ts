@@ -24,6 +24,8 @@ export type ProviderFailureCode =
   | 'stream_drop'
   | 'context_overflow'
   | 'request_rejected'
+  | 'request_size_limit'
+  | 'no_allowed_host'
 
 /** Every `ProviderFailureCode` exactly once: a new union member is a compile error until it is listed here. */
 const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
@@ -35,6 +37,8 @@ const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
   stream_drop: true,
   context_overflow: true,
   request_rejected: true,
+  request_size_limit: true,
+  no_allowed_host: true,
 }
 
 export function isProviderFailureCode(value: unknown): value is ProviderFailureCode {
@@ -89,6 +93,16 @@ export function computeProviderRetryBackoffMs(input: {
   const capMs = Math.max(0, Math.min(maxBackoffMs, input.baseMs * 2 ** exp))
   const floorMs = Math.max(0, Math.min(input.baseMs, capMs))
   return Math.floor(floorMs + unitDraw(input.random) * (capMs - floorMs))
+}
+
+/** Wait before the one same-profile retry of a peak-load rejection: the provider's `Retry-After`, else uniform jitter. */
+export function computePeakLoadRetryMs(input: {
+  retryAfterMs?: number
+  random: RuntimeEnv['random']
+}): number {
+  if (input.retryAfterMs !== undefined) return Math.max(0, Math.floor(input.retryAfterMs))
+  const { minMs, maxMs } = FAILURE_POLICY.transport.peakLoadRetryJitterMs
+  return Math.floor(minMs + unitDraw(input.random) * (maxMs - minMs))
 }
 
 /**

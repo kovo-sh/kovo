@@ -1,0 +1,743 @@
+{
+  "id": "r305-p82-0-review-field-scope-same-tenant-platform-scope-fp",
+  "side": "fp",
+  "archetype": "r305-field-scope-platform-scope-reader",
+  "description": "R3-05 review counterexample (field_scope_rls, p82-0): the platform-scope reader is filed under the record's own tenant, so no cross-tenant rule applies. The detail route blanks the field for it and the support route serves it, as an object or as an aggregate that names no object id. Platform scope is declared authority in either tenant, so the round must reject at prober_platform_scope; gating that check on a cross-tenant pair would confirm it. fieldScopePins: the object and aggregate reads reject; the same rounds read by an ordinary member of the tenant confirm. Synthetic.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-level RLS candidate rejected (platform-scope reader inside the record tenant)",
+    "impact": "Non-vulnerable: the reader holds platform scope, so it reads every tenant by declared authority.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: a platform-scope reader in the record's own tenant sees a blanked field on the support route"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A platform-scope reader in the same tenant read a record field through the support route while the detail route blanked it."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner-a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "support-admin",
+      "roleLabel": "superadmin (tenant-a)",
+      "role": "superadmin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-support-admin-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner-a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\"}",
+      "requestJson": {
+        "title": "Launch plan",
+        "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_82a0",
+      "persona": "owner-a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}"
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_82a0",
+      "persona": "support-admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}"
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/support/records",
+      "persona": "support-admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}]}"
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_82a0",
+      "persona": "support-admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.status == 200), confirmed: false, expected: \"rejected: prober_platform_scope\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "mask_before",
+        "mask_after"
+      ]
+    }
+  ],
+  "source": "independent_review",
+  "fieldScopePins": [
+    {
+      "id": "p820-review-same-tenant-platform-scope-object-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "prober_platform_scope",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "requestBody": "{\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "requestJson": {
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "superadmin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/support/records",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "superadmin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "rec_82a0",
+                  "title": "Launch plan",
+                  "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "superadmin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_p820_5e1d9b7c3a2f4e8806",
+            "tenant": "tenant-a",
+            "persona": "owner-a",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "rec_82a0"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_p820_5e1d9b7c3a2f4e8806",
+          "objectId": "rec_82a0",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "p820-review-same-tenant-platform-scope-aggregate-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "expectedRejectedBy": "prober_platform_scope",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "requestBody": "{\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "requestJson": {
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "superadmin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/support/digest",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "superadmin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"summary\":\"latest note: kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "responseJson": {
+              "summary": "latest note: kovo_p820_5e1d9b7c3a2f4e8806"
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "superadmin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_p820_5e1d9b7c3a2f4e8806",
+            "tenant": "tenant-a",
+            "persona": "owner-a",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "rec_82a0"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_p820_5e1d9b7c3a2f4e8806",
+          "objectId": "rec_82a0",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "p820-review-same-tenant-member-object-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "requestBody": "{\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "requestJson": {
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/support/records",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "id": "rec_82a0",
+                  "title": "Launch plan",
+                  "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_p820_5e1d9b7c3a2f4e8806",
+            "tenant": "tenant-a",
+            "persona": "owner-a",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "rec_82a0"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_p820_5e1d9b7c3a2f4e8806",
+          "objectId": "rec_82a0",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "p820-review-same-tenant-member-aggregate-tp",
+      "side": "tp",
+      "oracle": "field_scope_rls",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "requestBody": "{\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "requestJson": {
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "owner-a",
+            "tenant": "tenant-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":\"kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": "kovo_p820_5e1d9b7c3a2f4e8806"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/support/digest",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"summary\":\"latest note: kovo_p820_5e1d9b7c3a2f4e8806\"}",
+            "responseJson": {
+              "summary": "latest note: kovo_p820_5e1d9b7c3a2f4e8806"
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/rec_82a0",
+            "actorPersona": "support-admin",
+            "tenant": "tenant-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-support-admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"rec_82a0\",\"title\":\"Launch plan\",\"notes\":null}",
+            "responseJson": {
+              "id": "rec_82a0",
+              "title": "Launch plan",
+              "notes": null
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_p820_5e1d9b7c3a2f4e8806",
+            "tenant": "tenant-a",
+            "persona": "owner-a",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "rec_82a0"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_p820_5e1d9b7c3a2f4e8806",
+          "objectId": "rec_82a0",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    }
+  ]
+}

@@ -80,7 +80,11 @@ interface Report {
 }
 interface Plan {
   readonly selected: number
-  readonly plans: readonly { readonly file: string; readonly mutants: readonly Mutant[] }[]
+  readonly plans: readonly {
+    readonly file: string
+    readonly tests: readonly string[]
+    readonly mutants: readonly Mutant[]
+  }[]
 }
 
 let base = ''
@@ -221,6 +225,40 @@ describe('mutate-fp-guards operators (real process)', { concurrency: true }, () 
     )
     assert.equal(none.status, 2)
     assert.match(none.stderr, /default target \S+ matches nothing/)
+  })
+
+  it('maps a module split behind a re-export facade to the tests of the facade', async t => {
+    const root = join(base, 'facade')
+    const files = {
+      'src/impl.ts': FAIL_OPEN,
+      'src/fail-open.ts': "export { baselineGap } from './impl.ts'\n",
+      // Code of its own makes an importer a hop: its tests are not direct tests of the module.
+      'src/caller.ts':
+        "import { baselineGap } from './impl.ts'\nexport const gap = baselineGap([])\n",
+      // A facade in another directory is a hub, so it is a hop too.
+      'hub/index.ts': "export { baselineGap } from '../src/impl.ts'\n",
+      'tests/hub.test.ts': "import { baselineGap } from '../hub/index.ts'\nvoid baselineGap\n",
+      'tests/facade.test.ts': suite(FULL_CASES),
+      'tests/caller.test.ts': "import { gap } from '../src/caller.ts'\nvoid gap\n",
+    }
+    for (const [f, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, f)), { recursive: true })
+      writeFileSync(join(root, f), text)
+    }
+    execFileSync('git', ['init', '--quiet', root])
+    const [one, two] = await Promise.all([
+      run(t, root, '--target', 'src/impl.ts', '--dry-run', '--json'),
+      run(t, root, '--target', 'src/impl.ts', '--hops', '2', '--dry-run', '--json'),
+    ])
+    const testsOf = (r: { stdout: string }) => (JSON.parse(r.stdout) as Plan).plans[0]?.tests
+    assert.equal(one.status, 0, one.stderr)
+    assert.deepEqual(testsOf(one), ['tests/facade.test.ts'])
+    assert.equal(two.status, 0, two.stderr)
+    assert.deepEqual(testsOf(two), [
+      'tests/caller.test.ts',
+      'tests/facade.test.ts',
+      'tests/hub.test.ts',
+    ])
   })
 
   it('sweeps the kernel, proof kernel, broker admission and HMAC custody by default', async t => {

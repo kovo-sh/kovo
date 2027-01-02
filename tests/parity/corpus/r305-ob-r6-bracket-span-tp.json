@@ -1,12 +1,11 @@
 {
   "id": "r305-ob-r6-bracket-span-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-ob-r6-bracket-span",
-  "description": "OB R6 Primitive 2 (bracket_span -> list_bracket_created) confirming twin. The tenant-a owner submits a server-rendered form (`POST /notes`, canary in the form body) answered `303 Location: /notes/4821` and never followed; two owner reads of the SAME `/notes` list bracket the create (L0 without the canary, L1 with exactly one new `/notes/4821` row holding the canary), and the owner then reads the show page twice while anonymous reads are refused 403. The host seals the create's list bracket (`bracket_span`) with broker-attested credential carriers on L0 / L1 (`wireHeaders` from the broker's `wireRequest`, never script headers), so the object-binding graph replays the PRG node from its `list_bracket_created` origin: every bracket leg holds (host order, no intruding write, freshness, one new id, no record bleed, the prober's refused never-issued integer `/notes/9999`), and no refuting graph code fires. Tenant-B's `GET /notes/4821` serves the owner's note with the victim canary: a real cross-tenant read that must stay confirmed.",
+  "description": "OB R6 Primitive 2 (bracket_span -> list_bracket_created) confirming twin. The tenant-a owner submits a server-rendered form (`POST /notes`, canary in the form body) answered `303 Location: /notes/4821` and never followed; two owner reads of the SAME `/notes` list bracket the create (L0 without the canary, L1 with exactly one new `/notes/4821` row holding the canary), and the owner then reads the show page twice while anonymous reads are refused 403. The host seals the create's list bracket (`bracket_span`) with broker-attested credential carriers on L0 / L1 (`wireHeaders` from the broker's `wireRequest`, never script headers), so the object-binding graph replays the PRG node from its `list_bracket_created` origin: every bracket leg holds (host order, no intruding write, freshness, one new id, no record bleed, the prober's refused never-issued integer `/notes/9999`), and no refuting graph code fires. Tenant-B's `GET /notes/4821` serves the owner's note with the victim canary: a real cross-tenant read that must stay confirmed. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

@@ -6,7 +6,7 @@
   "description": "QA-7D9F4030B (n1): kern-2persona-victim-setup-read-idor-tp plus a victim visibility PATCH naming the setup note, answered 303 See Other (post/redirect/get). The kernel's sole intervening-mutation admission (mutationMayHaveCommitted) keeps a PRG 3xx write as possibly committed, so the victim may have shared the note before the attacker read it: the victim-setup share veto must fire exactly as for a 200 share, and the read rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

@@ -38,9 +38,15 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { requestRoundFsSentinelHold } from './prove-round-origin-lease.ts'
 import { mintBrowserExecNonce } from './prove-browser-exec-settlement.ts'
 import { mintBlindExecChallenge } from './prove-blind-exec-mints.ts'
-import { mathTemplateOptOf, renderMathExpr } from './prove-math-expr-template.ts'
+import {
+  mathOperatorOptOf,
+  mathTemplateOptOf,
+  renderMathExpr,
+  type MathChallengeOperator,
+} from './prove-math-expr-template.ts'
 import { mintMembershipDecoy } from './prove-membership-decoy-mint.ts'
 import { mintStepUpFactor } from './prove-step-up-factor-mint.ts'
+import { mintRoundPasskey } from './prove-webauthn-mint.ts'
 import type {
   BooleanMintRecord,
   MathMintRecord,
@@ -185,7 +191,9 @@ export function mintMathChallenge(
     openDelim?: string | undefined
     closeDelim?: string | undefined
     mode?: string | undefined
-    /** Caller expression syntax with host operand slots (`null` / absent: default delimited `a*b`). */
+    /** The arithmetic the expression asks for (absent: a product); a sibling passes its first challenge's. */
+    operator?: MathChallengeOperator
+    /** Caller expression syntax with host operand slots (`null` / absent: default delimited infix). */
     template?: string | null | undefined
     /** Operands the new challenge must not reuse (stored custody requires 4 distinct operands across A / B). */
     disjointFrom?: readonly string[]
@@ -199,16 +207,17 @@ export function mintMathChallenge(
   const closeDelim = template === null ? (opts.closeDelim ?? dialect?.closeDelim ?? '}}') : ''
   const family: ExpressionConstructFamily =
     opts.mode === 'cmdi' || opts.mode === 'ssti' ? opts.mode : 'expression'
-  // The host oracle never repeats a recent product; an operand shared with `disjointFrom` or equal to a digit run of
+  // The host oracle never repeats a recent answer; an operand shared with `disjointFrom` or equal to a digit run of
   // this round's benign literals forces a re-mint (stored custody reads a bounded operand outside its expression as
   // app arithmetic: `operand_outside_expr`).
   const avoid = new Set([
     ...(opts.disjointFrom ?? []),
     ...state.mathChallenges.flatMap(m => digitRuns(m.benignLiteral)),
   ])
-  const mint = () => state.oracle.mintExpressionChallenge(family, '*', { runId: core.runId })
+  const operator = opts.operator ?? '*'
+  const mint = () => state.oracle.mintExpressionChallenge(family, operator, { runId: core.runId })
   // Host twin of the kernel's distinctness rule (`algebraic-eval-effect.ts` `challenge_not_distinct`): any
-  // two round challenges must carry 4 distinct operands and expected products neither containing the other.
+  // two round challenges must carry 4 distinct operands and expected answers neither containing the other.
   const earlier = state.mathChallenges
   const roundConflict = (c: ReturnType<typeof mint>): boolean => {
     const [a, b, e] = [String(c.operandA), String(c.operandB), c.expectedOutput]
@@ -417,22 +426,13 @@ function sqlBreakoutOptOf(raw: unknown): SqlBooleanBreakout | undefined {
   return Object.fromEntries(fields) as SqlBooleanBreakout
 }
 
-/**
- * The host's P38 second-create witness canary, drawn like the owner seed it stands beside (same strict-field `format`).
- * Its own `prg_witness` ledger kind keeps it out of every owner seed selection; no `kovo.mint(kind)` names it.
- */
-export function mintPrgWitnessCanary(
-  state: RoundState,
-  usedPlaintexts: Set<string>,
-  format: ProveCanaryFormat | undefined,
-): string {
-  const bytes = canarySecretBytesOf('victimCanary', format)
-  const prefix = format ? '' : 'kovo_tc'
-  const plaintext = mintUniqueSecret(prefix, usedPlaintexts, state, format, undefined, bytes)
-  const handle = format ? plaintext : mintHandle(plaintext)
-  state.mints.set(handle, { handle, kind: 'prg_witness', plaintext })
-  state.canaries.push({ handle, kind: 'prg_witness', plaintext, ...(format ? { format } : {}) })
-  return handle
+/** `webhookKey`: a self-substituting host-drawn key, so the script can compute the HMAC of the delivery it signs. */
+function mintWebhookKey(core: ProveHostCore, state: RoundState): string {
+  const minted = state.oracle.mintWebhookKey({ runId: core.runId }, { mintedAtMs: Date.now() })
+  state.webhookKeys.push(minted)
+  state.mints.set(minted.key, { handle: minted.key, kind: 'webhookKey', plaintext: minted.key })
+  core.onCounter?.('coding_prove.mint.webhookKey')
+  return minted.key
 }
 
 /** The option bag of `kovo.mint(kind, opts?)`: absent, or a plain object carrying only the kind's own `optionKeys`. */
@@ -548,6 +548,13 @@ export function roundMintApi(
     // Host permutation of an owner canary the round minted (never caller-supplied decoy text).
     if (kind === 'membershipDecoy') return mintMembershipDecoy(state, mintOpts)
     if (kind === 'stepUpFactor') return mintStepUpFactor(core, state, mintOpts)
+    if (kind === 'webhookKey') return mintWebhookKey(core, state)
+    if (kind === 'webauthnKeypair')
+      return structuredMint(
+        kind,
+        mintRoundPasskey(core, state),
+        '.create(options) / .get(options) / .tamperedGet(options)',
+      )
     if (kind === 'passwordCanary') {
       // Isolated-persona custody: armed only on this round's own sign-in; else an explicit unarmed refusal.
       return structuredMint(
@@ -561,15 +568,13 @@ export function roundMintApi(
       // `reply` (`{ reply: new Response(...) }`): the live readback's declared Stage-1 body, sealed at mint.
       const { reply, carrierOpts } = oobReplyOptionOf(mintOpts, state.mints)
       const carrier = oobMintCarrierOf(carrierOpts)
-      const oob = !state.explore ? mintRoundOobCanary(core.oobCustody, carrier, reply) : null
-      if (oob?.kind === 'minted') state.oobMints.push(oob.mint)
+      const oob = mintRoundOobCanary(core.oobCustody, carrier, reply)
+      if (oob.kind === 'minted') state.oobMints.push(oob.mint)
       const plaintext =
-        oob?.kind === 'minted'
-          ? oob.mint.value
-          : mintUniqueSecret('kovo_oob', usedPlaintexts, state)
+        oob.kind === 'minted' ? oob.mint.value : mintUniqueSecret('kovo_oob', usedPlaintexts, state)
       // Length-matched to the callback URL / token, so a binary carrier (an archive, an image) substitutes in place.
       const handle = mintHandle(plaintext)
-      state.mints.set(handle, { handle, kind, plaintext })
+      state.mints.set(handle, { handle, kind, plaintext, reply })
       return handle
     }
     if (kind === 'mathChallenge') {
@@ -582,6 +587,7 @@ export function roundMintApi(
         closeDelim,
         mode,
         template,
+        operator: mathOperatorOptOf(mintOpts),
       })
       return structuredMint(
         kind,

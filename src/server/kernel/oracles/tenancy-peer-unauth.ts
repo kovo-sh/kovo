@@ -6,12 +6,7 @@
  * `unauthenticated_private_canary` claim + private-object witness `missing_authentication --mode read` settles through),
  * and `tenancy-peer-isolation.ts` (same-tenant peer isolation). Callers keep importing this path until `wru-gap1-s2`.
  */
-export {
-  assessPeerIsolation,
-  assessPeerTier,
-  sameRequestPlane,
-  type PeerIsolationInput,
-} from './tenancy-peer-isolation.ts'
+export { assessPeerTier, sameRequestPlane } from './tenancy-peer-isolation.ts'
 export {
   assessUnauthClaim,
   assessUnauthPrivateWitness,

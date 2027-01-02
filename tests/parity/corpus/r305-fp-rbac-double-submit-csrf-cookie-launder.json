@@ -5,7 +5,7 @@
   "description": "R3-05 review (H-P0-2): double-submit near-miss of the anti-forgery principal exclusion. The member's denied and unlocked sibling reads share one anti-forgery header value that a same-valued anti-forgery cookie echoes, but the after read rides a different session cookie. Dropping the echoed anti-forgery cookie and header from identity must never drop the session cookie: the readback pair still splits on the real session and the kernel must reject capability_unlock_credential_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts",
       "src/server/core/http/credential-headers.ts"
     ],

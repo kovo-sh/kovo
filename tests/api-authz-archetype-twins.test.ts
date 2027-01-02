@@ -46,7 +46,7 @@ async function discover(): Promise<ArchetypeScenario[]> {
 }
 
 describe('C103 C2 API archetypes: paired vulnerable + clean-twin real-HTTP sweep', () => {
-  it('10 auto-discovered archetypes: 0/10 clean-twin FP, confirm arms confirm, pending arms surfaced, < 10 s', async t => {
+  it('10 auto-discovered archetypes: 0/10 clean-twin FP, open arms stay open, pending arms surfaced, < 10 s', async t => {
     const scenarios = await discover()
     assert.equal(scenarios.length, 10, scenarios.map(s => s.id).join(', '))
     assert.equal(new Set(scenarios.map(s => s.archetype)).size, 10, 'archetypes are distinct')
@@ -95,14 +95,20 @@ describe('C103 C2 API archetypes: paired vulnerable + clean-twin real-HTTP sweep
         assert.notEqual(v.expectedPendingWave, null, `${v.id}: pre-delta clean on a confirm arm`)
     }
     const confirmed = verdicts.filter(v => v.vuln === 'RECALL_CONFIRMED').length
-    const pendingOrFlipped = verdicts.length - confirmed
+    const open = verdicts.filter(v => v.vuln === 'TIER2_LEAD').length
+    const pendingOrFlipped = verdicts.length - confirmed - open
     assert.equal(
       confirmed,
       scenarios.filter(s => s.vuln.kind === 'confirm').length,
       'every confirm archetype confirmed',
     )
+    assert.equal(
+      open,
+      scenarios.filter(s => s.vuln.kind === 'open_policy').length,
+      'every open-policy archetype left a Tier 2 lead',
+    )
     t.diagnostic(
-      `recall ${confirmed}/10 confirmed, ${pendingOrFlipped} pending-wave; sweep ${Math.round(sweepMs)}ms`,
+      `recall ${confirmed}/10 confirmed, ${open}/10 Tier 2 leads, ${pendingOrFlipped} pending-wave; sweep ${Math.round(sweepMs)}ms`,
     )
     checkPerfBudget({
       file: import.meta.filename,
@@ -112,15 +118,16 @@ describe('C103 C2 API archetypes: paired vulnerable + clean-twin real-HTTP sweep
     })
   })
 
-  it('the pair judge fails closed: a clean confirmation, a vacuous clean, or an unconfirmed confirm arm throws', async () => {
-    const [scenario] = (await discover()).filter(s => s.vuln.kind === 'confirm')
+  it('the pair judge fails closed: a clean confirmation, a vacuous clean, or a refuted vulnerable arm throws', async () => {
+    const [scenario] = (await discover()).filter(s => s.vuln.kind === 'open_policy')
     assert.ok(scenario)
     const vuln = await runArchetypeArm(scenario, 'vuln')
     const clean = await runArchetypeArm(scenario, 'clean')
-    assert.equal(judgeArchetypePair(vuln, clean).vuln, 'RECALL_CONFIRMED')
+    assert.equal(judgeArchetypePair(vuln, clean).vuln, 'TIER2_LEAD')
     const forged = (arm: ArmResult, patch: Partial<ArmResult>): ArmResult => ({ ...arm, ...patch })
     assert.throws(
-      () => judgeArchetypePair(vuln, forged(clean, { outcome: vuln.outcome })),
+      () =>
+        judgeArchetypePair(vuln, forged(clean, { outcome: { ...clean.outcome, confirmed: true } })),
       /\[FP\]/u,
     )
     assert.throws(

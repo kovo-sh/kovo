@@ -5,8 +5,7 @@
   "description": "OB R6 Primitive 2 rejecting clean twin (specific code). Same silent form create and sealed owner list bracket as r305-ob-r6-bracket-span-tp, but the app numbers notes per tenant: after the probe, tenant-b's own `/notes` list shows tenant-b's OWN note `/notes/4821` ('grocery list'). Tenant-B's probe `GET /notes/4821` renders its own note, and the victim canary appears only in a site-wide 'recent activity' aside, so no tenant-a object was read by id. Before OB R6 the graph replayed the 303 PRG mint only as `wire_created` (unjudged: a 303 is no 2xx create) and the read confirmed. With the host-sealed `bracket_span` (broker-attested `wireHeaders` on L0 / L1) the graph replays the node from its `list_bracket_created` origin and its small-integer leg refutes: the prober's tenant was served the same integer id. It must reject with `baseline_object_in_attacker_collection`, never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

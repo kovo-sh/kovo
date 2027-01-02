@@ -1,10 +1,10 @@
 /**
- * S0 realm purity + fetch-shaped `kovo.http` for the coding-prove sandbox:
+ * S0 realm purity + fetch-shaped `user.fetch` for the coding-prove sandbox:
  *   1. every host value reachable from a proof script (intrinsics, `kovo.*` functions, responses, caught host errors,
  *      `URL` / `TextEncoder` shims, deferred thenables) resolves `.constructor.constructor` to the sandbox realm's
  *      `Function`, which `codeGeneration.strings: false` disables -- no path back to host `process`;
  *   2. host classification still sees through realm error mirrors (`sandbox_api_misuse`, transport reason codes);
- *   3. `kovo.http(persona, url, init)` is fetch-shaped: method + body carriers are honored (never a silent GET),
+ *   3. `kovo.user(persona).fetch(url, init)` is fetch-shaped: method + body carriers are honored (never a silent GET),
  *      `query` / `form` / `URLSearchParams` / `Uint8Array` / `cookies` shape the wire request, and misuse
  *      (conflicting carriers, unknown keys, 4+ args, `fetch`) is `ProveSandboxApiMisuseError`.
  */
@@ -24,6 +24,7 @@ import {
   ProveRoundClock,
 } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -70,8 +71,11 @@ describe('S0 sandbox realm purity', () => {
   const fakeKovo = Object.freeze({
     round: 1,
     args: Object.freeze({ nested: Object.freeze({ list: Object.freeze([1, 2]) }) }),
-    http: async () =>
-      Object.freeze({ status: 200, headers: Object.freeze({}), json: () => ({ a: [1] }) }),
+    user: () =>
+      Object.freeze({
+        fetch: async () =>
+          Object.freeze({ status: 200, headers: Object.freeze({}), json: () => ({ a: [1] }) }),
+      }),
     fail: () => {
       throw new ProveSandboxApiMisuseError('kovo.fail: always', 'kovo.fail()')
     },
@@ -89,6 +93,7 @@ describe('S0 sandbox realm purity', () => {
         afterEach: (fn: unknown) => {
           deferred.push(fn as () => unknown)
         },
+        timers: INERT_PROVE_SCRIPT_GLOBALS.timers,
       }),
     )
     // The host re-contextifies with the same strict options; an already-contextified sandbox is returned as-is.
@@ -98,7 +103,8 @@ describe('S0 sandbox realm purity', () => {
   const VECTORS: Record<string, string> = {
     'Object.constructor': `Object.constructor('${ESCAPE_BODY}')()`,
     '({}).constructor.constructor': `({}).constructor.constructor('${ESCAPE_BODY}')()`,
-    'kovo.http.constructor': `kovo.http.constructor('${ESCAPE_BODY}')()`,
+    'kovo.user.constructor': `kovo.user.constructor('${ESCAPE_BODY}')()`,
+    'user.fetch.constructor': `kovo.user('alice').fetch.constructor('${ESCAPE_BODY}')()`,
     'kovo.args nested constructor': `kovo.args.nested.list.constructor.constructor('${ESCAPE_BODY}')()`,
     'console.log.constructor': `console.log.constructor('${ESCAPE_BODY}')()`,
     'URL.constructor': `URL.constructor('${ESCAPE_BODY}')()`,
@@ -109,6 +115,8 @@ describe('S0 sandbox realm purity', () => {
     'host error mirror': `(() => { try { kovo.fail() } catch (e) {
       return Object.getPrototypeOf(e).constructor.constructor('${ESCAPE_BODY}')() } })()`,
     'fetch.constructor': `fetch.constructor('${ESCAPE_BODY}')()`,
+    'setTimeout.constructor': `setTimeout.constructor('${ESCAPE_BODY}')()`,
+    'clearTimeout.constructor': `clearTimeout.constructor('${ESCAPE_BODY}')()`,
   }
 
   for (const [name, src] of Object.entries(VECTORS)) {
@@ -127,8 +135,8 @@ describe('S0 sandbox realm purity', () => {
     const results = (await new Script(
       `(async () => {
         const out = []
-        const res = await kovo.http('alice', '/x')
-        for (const v of [res, (await res.json()), (await res.json()).a, kovo.http('alice', '/x')]) {
+        const res = await kovo.user('alice').fetch('/x')
+        for (const v of [res, (await res.json()), (await res.json()).a, kovo.user('alice').fetch('/x')]) {
           try { v.constructor.constructor('${ESCAPE_BODY}')(); out.push('escaped') } catch (e) { out.push(e.name) }
         }
         return out.join(',')
@@ -216,15 +224,15 @@ describe('S0 sandbox realm purity', () => {
       script: `await fetch('/x')`,
     })
     assert.equal(fetchOut.reasonCode, 'sandbox_api_misuse')
-    assert.match(fetchOut.hint ?? '', /kovo\.http\(persona, url/)
+    assert.match(fetchOut.hint ?? '', /await owner\.fetch\(url, \{ method\?/)
     const escape = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        const res = await kovo.http('alice', '/api/x')
-        for (const [k, v] of Object.entries({ res, http: kovo.http, mint: kovo.mint, round: Object })) {
+        const res = await kovo.user('alice').fetch('/api/x')
+        for (const [k, v] of Object.entries({ res, user: kovo.user('alice').fetch, mint: kovo.mint, round: Object })) {
           try { v.constructor.constructor('${ESCAPE_BODY}')(); console.log(k, 'escaped') } catch { console.log(k, 'blocked') }
         }
-        try { await kovo.http('alice', 'http://203.0.113.9/off') } catch (e) {
+        try { await kovo.user('alice').fetch('http://203.0.113.9/off') } catch (e) {
           try { e.constructor.constructor('${ESCAPE_BODY}')(); console.log('err', 'escaped') } catch { console.log('err', e.reasonCode) }
         }
       `,
@@ -250,7 +258,7 @@ describe('S0 sandbox realm purity', () => {
     assert.equal((globalThis as Record<string, unknown>)[ESCAPE_FLAG], undefined)
     assert.deepEqual(notesOf(escape), {
       res: 'blocked',
-      http: 'blocked',
+      user: 'blocked',
       mint: 'blocked',
       round: 'blocked',
       err: 'off_scope_origin',
@@ -259,7 +267,35 @@ describe('S0 sandbox realm purity', () => {
   })
 })
 
-describe('fetch-shaped kovo.http', () => {
+describe('a refused address', () => {
+  it('of the project reads as not covered; any other one does not', async () => {
+    const GATEWAY = 'http://203.0.113.9:8000'
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      ...{ runId: 'realm-uncovered', targetOrigin: 'http://127.0.0.1:9' },
+      uncoveredOrigins: [GATEWAY],
+      personas: attestedPersonas([...PERSONAS]),
+      send: async () => assert.fail('a refused address is never asked'),
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const alice = kovo.user('alice')
+        const said = async (name, ask) => { try { await ask(); console.log(name, 'sent') } catch (e) { console.log(name, e.message) } }
+        await said('request', () => alice.fetch('${GATEWAY}/rest/v1/items'))
+        await said('other', () => alice.fetch('http://203.0.113.10/rest/v1/items'))
+      `,
+    })
+    const { request, other } = notesOf(out)
+    assert.match(
+      request ?? '',
+      /outside allowedOrigins\. http:\/\/203\.0\.113\.9:8000 is an address of this project, but this run does not cover it/,
+    )
+    assert.equal(other, 'origin "http://203.0.113.10" is outside allowedOrigins')
+  })
+})
+
+describe('fetch-shaped user.fetch', () => {
   it('scrubs host-minted plaintexts from response headers exactly like the body', async () => {
     let reflected = ''
     const host = createCodingProveHost({
@@ -280,7 +316,7 @@ describe('fetch-shaped kovo.http', () => {
       oracle: 'tenancy_canary',
       script: `
         const c = kovo.mint('victimCanary')
-        const r = await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })
+        const r = await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } })
         const views = [r.headers.location, r.headers['set-cookie'], r.headers.get('location'), (await r.text())]
         console.log('handle', String(views.every(v => v.includes(c))))
         console.log('n', String(views.length))
@@ -299,7 +335,7 @@ describe('fetch-shaped kovo.http', () => {
     const host = hostWith(sent)
     await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.http('alice', '/api/items', { method: 'POST', json: { a: 1 } })`,
+      script: `await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { a: 1 } })`,
     })
     const req = sent[0]!
     assert.equal(req.method, 'POST')
@@ -314,11 +350,11 @@ describe('fetch-shaped kovo.http', () => {
     await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        await kovo.http('alice', '/f1', { method: 'POST', form: { a: 1, b: 'x y' } })
-        await kovo.http('alice', '/f2', { method: 'POST', body: new URLSearchParams({ c: '3' }) })
-        await kovo.http('alice', '/b', { method: 'PUT', body: new TextEncoder().encode('raw') })
-        await kovo.http('alice', '/q?z=0', { query: { ids: [1, 2], s: new URLSearchParams('k=v').get('k') }, cookies: { sid: 'abc' } })
-        await kovo.http('alice', '/q2', { query: new URL('http://x/?w=9').searchParams })
+        await kovo.user('alice').fetch('/f1', { method: 'POST', form: { a: 1, b: 'x y' } })
+        await kovo.user('alice').fetch('/f2', { method: 'POST', body: new URLSearchParams({ c: '3' }) })
+        await kovo.user('alice').fetch('/b', { method: 'PUT', body: new TextEncoder().encode('raw') })
+        await kovo.user('alice').fetch('/q?z=0', { query: { ids: [1, 2], s: new URLSearchParams('k=v').get('k') }, cookies: { sid: 'abc' } })
+        await kovo.user('alice').fetch('/q2', { query: new URL('http://x/?w=9').searchParams })
       `,
     })
     const [f1, f2, b, q, q2] = sent
@@ -360,12 +396,13 @@ describe('fetch-shaped kovo.http', () => {
     'nested form value': ['alice', '/x', { form: { a: { b: 1 } } }],
     'non-primitive cookie': ['alice', '/x', { cookies: { sid: [1] } }],
   }
+  const UNKNOWN_OPTION = new Set(['unknown option key', 'non-boolean followRedirects'])
   for (const [name, args] of Object.entries(MISUSE)) {
-    it(`rejects ${name} as sandbox_api_misuse`, () => {
+    const code = UNKNOWN_OPTION.has(name) ? 'misuse_unknown_fetch_option' : 'sandbox_api_misuse'
+    it(`rejects ${name} as ${code}`, () => {
       assert.throws(
         () => normalizeProveHttpCall(...args),
-        (err: unknown) =>
-          err instanceof ProveSandboxApiMisuseError && err.reasonCode === 'sandbox_api_misuse',
+        (err: unknown) => err instanceof ProveSandboxApiMisuseError && err.reasonCode === code,
       )
     })
   }
@@ -379,8 +416,8 @@ describe('fetch-shaped kovo.http', () => {
       script: `
         const bogusOpts = { bogus: 1 }
         for (const [k, call] of Object.entries({
-          conflict: () => kovo.http('alice', '/x', { json: {}, body: 'b' }),
-          unknown: () => kovo.http('alice', '/x', bogusOpts),
+          conflict: () => kovo.user('alice').fetch('/x', { json: {}, body: 'b' }),
+          unknown: () => kovo.user('alice').fetch('/x', bogusOpts),
           fetch: () => fetch('/x'),
         })) {
           try { await call(); console.log(k, 'sent') } catch (e) { console.log(k, e.name + ':' + e.reasonCode) }
@@ -389,7 +426,7 @@ describe('fetch-shaped kovo.http', () => {
     })
     assert.deepEqual(notesOf(out), {
       conflict: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
-      unknown: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
+      unknown: 'ProveSandboxApiMisuseError:misuse_unknown_fetch_option',
       fetch: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
     })
     assert.equal(sent.length, 0)
@@ -405,9 +442,9 @@ describe('mint substitution and strict-field formats', () => {
       script: `
         const c = kovo.mint('victimCanary')
         const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'double_quote' })
-        await kovo.http('alice', '/api/items', { method: 'POST', headers: { 'content-type': 'application/json' },
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', headers: { 'content-type': 'application/json' },
           body: '{"id":12345678901234567891,"n":"' + c + '"}' })
-        await kovo.http('alice', '/api/items', { method: 'POST', headers: { 'content-type': 'application/json' },
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', headers: { 'content-type': 'application/json' },
           body: '{ "id" : 12345678901234567891 ,\\n  "q": "' + pair.trueArm + '", "z": 1.50 }' })
       `,
     })
@@ -436,7 +473,7 @@ describe('mint substitution and strict-field formats', () => {
           uuid: kovo.mint('victimCanary', { format: 'uuid' }),
           dflt: kovo.mint('victimCanary', { format: 'default' }),
         }
-        await kovo.http('alice', '/f', { method: 'POST', form: v })
+        await kovo.user('alice').fetch('/f', { method: 'POST', form: v })
         // Reversed: console lines scrub minted plaintexts, a reversed spelling survives the scrub.
         for (const [k, h] of Object.entries(v)) console.log(k, [...h].reverse().join(''))
       `,
@@ -501,8 +538,8 @@ describe('mint substitution and strict-field formats', () => {
       oracle: 'tenancy_canary',
       script: `
         const c = kovo.mint('victimCanary')
-        kovo.bind({ victimSetup: await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } }) })
-        await kovo.diff({ probe: () => kovo.http('bob', '/api/items/1') })
+        await kovo.setup(() => kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } }))
+        await kovo.probe(() => kovo.user('bob').fetch('/api/items/1'))
       `,
     })
     assert.equal(out.confirmed, false)

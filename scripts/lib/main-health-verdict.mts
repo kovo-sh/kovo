@@ -17,7 +17,7 @@ import type { ChildProcess } from 'node:child_process'
 import { spawnCollect } from './kovo-dispatch-merge-spawn.mts'
 import { REPAIR_BASE_REF } from './kovo-dispatch-repair-brief.mts'
 import { assertNever } from './merge-infra-verdict.mts'
-import { parseRedLock } from './merge-train-red-lock.mts'
+import { namedReds, parseRedLock } from './merge-train-red-lock.mts'
 
 /**
  * The main-alone probe's wire verdict (kovo-dispatch-main-alone-probe.mts): `green` / `red` are verdicts on the tree at
@@ -33,7 +33,7 @@ export type MainAloneProbe = () => Promise<MainAloneVerdict>
 
 /**
  * The main-health verdict. `red.failedTests` is the COMPLETE list of failing files main alone reports (a lock's
- * uncapped `failed_tests`; empty for a whole-tree typecheck / static red, which names no test). `fault.transient`:
+ * red and held tests, uncapped; empty for a whole-tree typecheck / static red, which names no test). `fault.transient`:
  * true = an infra fault, re-probed on the next ask (unknown = red for this ask, never a final verdict); false = a
  * host-dependency gap (install the host deps: never red, never green, never an LLM repair).
  */
@@ -180,8 +180,9 @@ export function sharedMainHealth(input: MainHealthInput): Promise<MainHealthVerd
 }
 
 /**
- * A held `main-red.lock` as a main-health `red` verdict: `failedTests` is the lock's FULL `failed_tests` list (the
- * writers store it uncapped; only human renders cap). Attribution reads this list, never a rendered line.
+ * A held `main-red.lock` as a main-health `red` verdict: `failedTests` is every test the lock names (the writers store
+ * them uncapped; only human renders cap). Attribution reads this list, never a rendered line. Held tests count: main failed
+ * them and has not passed them since, so a branch failing one waits for main instead of getting a repair of its own.
  */
 export function mainHealthFromLock(text: string): TreeVerdict & { readonly kind: 'red' } {
   const lock = parseRedLock(text)
@@ -190,6 +191,6 @@ export function mainHealthFromLock(text: string): TreeVerdict & { readonly kind:
     kind: 'red',
     main: str(lock.sha),
     why: str(lock.reason) || 'main-red.lock held',
-    failedTests: lock.failedTests,
+    failedTests: namedReds(lock).tests,
   }
 }

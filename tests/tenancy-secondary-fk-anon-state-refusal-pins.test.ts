@@ -6,7 +6,7 @@
  *
  * Each `side: "fp"` corpus pin runs through the real `tests/kernel-parity-pin.test.ts` harness prefix (the module that
  * `scripts/add-parity-pin.mts` builds), so the verdict and signature asserted here are the ones the C0 pin test computes.
- * Each pin is paired with a 1-change twin that CONFIRMS, so the changed element is what rejects it.
+ * Each pin's 1-change twins stay open policies too: no anonymous answer ever confirms a write nobody refused.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -71,20 +71,19 @@ function withExchange(
   return { ...copy, id }
 }
 
-/** Variant id -> [base pin, changed exchange, change, expected confirmed]. */
-const VARIANTS: Record<string, readonly [string, string, (ex: Exchange) => Exchange, boolean]> = {
+/** Variant id -> [base pin, changed exchange, change]. */
+const VARIANTS: Record<string, readonly [string, string, (ex: Exchange) => Exchange]> = {
   // The listing is refused to the anonymous caller: no public sighting remains, the soft-200 DELETE stays inert.
   'listing~401': [
     LISTING,
     'anon_list',
     ex => ({ ...ex, status: 401, body: '{"error":"authentication_required"}' }),
-    true,
   ],
   // The anonymous DELETE serves a sign-in page instead of accepting the deletion: a soft refusal.
-  'accepted~sign-in': [ACCEPTED, 'anon_same_object', ex => ({ ...ex, ...SIGN_IN }), true],
+  'accepted~sign-in': [ACCEPTED, 'anon_same_object', ex => ({ ...ex, ...SIGN_IN })],
   // A bodiless 204 / 200 is a plain success, never a refusal page: the veto stays.
-  'accepted~204-empty': [ACCEPTED, 'anon_same_object', ex => ({ ...ex, status: 204 }), false],
-  'accepted~200-empty': [ACCEPTED, 'anon_same_object', ex => ({ ...ex, status: 200 }), false],
+  'accepted~204-empty': [ACCEPTED, 'anon_same_object', ex => ({ ...ex, status: 204 })],
+  'accepted~200-empty': [ACCEPTED, 'anon_same_object', ex => ({ ...ex, status: 200 })],
 }
 
 /** One spawn of the live kernel-parity-pin harness prefix over every case (one kernel load). */
@@ -148,11 +147,11 @@ describe('GEN10 P1 anon state refusal: only a refused replay of the probe is wai
     })
   }
 
-  for (const [id, [, , , want]] of Object.entries(VARIANTS)) {
-    it(`${id} ${want ? 'confirms' : 'keeps the public veto'}`, () => {
+  // H2-strict writes: whatever the anonymous arm answered, no arm refused the prober, so Tier 2 judges the policy.
+  for (const id of Object.keys(VARIANTS))
+    it(`${id} stays an open policy`, () => {
       const v = verdict(id)
-      assert.equal(v.confirmed, want, `${id}: ${v.signature} ${v.reason}`)
-      if (!want) assert.equal(v.signature, 'tenancy_canary/public_route_or_anon_canary_leak')
+      assert.equal(v.confirmed, false, `${id}: ${v.reason}`)
+      assert.equal(v.signature, 'authz_effect/effect_policy_open')
     })
-  }
 })

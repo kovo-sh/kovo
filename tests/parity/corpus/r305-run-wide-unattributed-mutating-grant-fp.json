@@ -5,7 +5,8 @@
   "description": "SWEEP2-RUN-WIDE-UNATTRIBUTED-GRANT rejecting FP (R3-05). Canary-10 sweep 2 lost every auto_matrix confirmation of a run to one unattributed GET of an add route answered by a session-less 302: the run-wide grant veto read any unattributed hop as an always-vetoing third-tenant grant. The prior-grant scope now exempts only a hop with no attested seat, no credential header or fingerprint, no body and no query, no opaque non-numeric path segment, answered by a single-Location 3xx minting no Set-Cookie. Here an unattributed mutating POST of the member-add route (302, no Set-Cookie) precedes the tenant-B read of the tenant-A annotation and must still reject with intervening_share_or_grant; the credentialed (owner / prober), third-tenant, cookie-minting, query-carrying and 2xx variants also veto, while the session-less GET twin does not. scopePins run in tests/kernel-run-wide-unattributed-grant-fp.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,9 +1,11 @@
 /** RPC handlers for workspace/project settings, scope assets, imports, and specs (`src/actions.ts`). */
 import type { z } from 'zod'
-import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../../domain.ts'
+import { assetOriginForProject, isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { importProjectSpec } from '../../../domain.ts'
 import { listProjectPersonas } from '../../boundary/custody/vault.ts'
 import { personaAccessMatrix } from '../../persona-privilege.ts'
+import { leastScanBudget } from '../../orchestration/judging-money.ts'
+import { labRunAttachScope } from '../../runtime/lab/lab-fork-adapter-attach.ts'
 import { listModelProfiles, modelReady } from '../../runtime/llm/model-settings.ts'
 import { toClientProject } from '../../storage/store-projects-core.ts'
 import { deleteProjectWithActiveGuard } from '../../store.ts'
@@ -12,10 +14,11 @@ import type { ActionContext } from '../action-context.ts'
 
 type ProjectsRepo = Store['projectsRepo']
 
-function workspaceData({ store, vcs }: ActionContext) {
+function workspaceData({ store, execution, vcs }: ActionContext) {
   const db = store()
   const githubPatStatus = vcs.authStatus(db.directory)
   const summary = db.workspaceSummary()
+  const exec = execution()
 
   const profiles = listModelProfiles(db)
   const hasModel = modelReady(db)
@@ -29,6 +32,7 @@ function workspaceData({ store, vcs }: ActionContext) {
   return {
     ...summary,
     projects: summary.projects.map(toClientProject),
+    openRuns: db.projectsRepo.openRuns(runId => exec.isRunTrackedActive(runId)),
     hasModel,
     poolHealth,
     hasGithubPat: githubPatStatus.configured,
@@ -44,11 +48,18 @@ function projectData({ store, vcs }: ActionContext, data: { projectId: string })
     ...detail,
     project: toClientProject(detail.project),
     hasModel: modelReady(db),
+    /** The new-run form names it beside a smaller budget. */
+    leastBudget: leastScanBudget(db, data.projectId),
     hasGithubPat: githubPatStatus.configured,
     githubPatStatus,
     localLabEnvEnabled: isLocalLabEnvEnabled(),
     // Typed N-persona access matrix from the crawler's own selector (non-secret metadata only).
     personaAccess: personaAccessMatrix(listProjectPersonas(db, data.projectId)),
+    // Origins whose runs bind no lab, by the rule a run itself opens with: no proof there gets a copy of the app or its data.
+    // `kovo lab boot` tells the user (`packages/cli/src/lab-database.mjs`).
+    neverForkedOrigins: detail.assets
+      .map(asset => asset.origin)
+      .filter(origin => labRunAttachScope(false, origin).kind === 'no_lab'),
   }
 }
 
@@ -109,22 +120,11 @@ function bulkRemoveProjectAssets(
   return store().projectsRepo.bulkRemoveProjectAssets(data)
 }
 
-function importProjectDns({ store }: ActionContext, data: Parameters<Store['importProjectDns']>[0]) {
-  return store().importProjectDns(data)
-}
-
-function importProjectAccessPolicy(
-  { store }: ActionContext,
-  data: Parameters<Store['importProjectAccessPolicy']>[0],
-) {
-  return store().importProjectAccessPolicy(data)
-}
-
 function importSpec({ store }: ActionContext, data: z.output<typeof importProjectSpec>) {
   const db = store()
   if (data.origin) {
     const project = db.project(data.projectId)
-    const origin = assetOriginForEnvironment(project.environment).parse(data.origin)
+    const origin = assetOriginForProject(project).parse(data.origin)
     return db.importProjectSpec({ ...data, origin })
   }
   return db.importProjectSpec(data)
@@ -164,8 +164,6 @@ export const projectsRpc = Object.freeze({
   updateProjectAssetScope,
   bulkUpdateProjectAssetScope,
   bulkRemoveProjectAssets,
-  importProjectDns,
-  importProjectAccessPolicy,
   importSpec,
   readProjectSpec,
   removeProjectSpec,

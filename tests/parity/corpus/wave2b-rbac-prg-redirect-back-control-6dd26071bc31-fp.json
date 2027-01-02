@@ -6,7 +6,7 @@
   "description": "R3-05 bypass pin for post-merge P0 6dd26071bc31 (intra_tenant_rbac privileged control). The app redirects refused and committed form writes to the same show page, so the admin control and the member probe both answer host-ok 303 with the same Location. The member write was refused, but the board page renders an activity entry carrying the submitted value, so the marker appears at the cited DOM leaf of the admin after page and nowhere on the before page. Matching the probe response is no independent control witness: the kernel must reject with invalid_privileged_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/control-redirect-outcome.ts"
     ],
     "classes": [

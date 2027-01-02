@@ -28,7 +28,7 @@ import { balanceShards, gateTimingsPath, readGateTimings } from './gate-shard-ba
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
-import { listFastTests } from './test-impact.ts'
+import { listFastTests } from './fast-test-inventory.mts'
 
 /** `phase_summary` row: `  <STATUS> <secs>s  <label>`. */
 const PHASE_ROW_RE = /^ {2}(PASS|FAIL|SKIPPED|ABORTED|KILLED) +([\d.]+|-)s {2}(.+)$/gm

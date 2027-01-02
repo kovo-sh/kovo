@@ -42,6 +42,7 @@ import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.t
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { waitForContainerPort } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   MYSQL_FORK_ENGINE_HOSTNAME,
   MYSQL_SHA2_HEX,
@@ -55,7 +56,9 @@ import type {
   MysqlForkWriteRefusals,
 } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const NET = 'app-a_default'
 const DB = 'app-a-db-1'
@@ -84,10 +87,11 @@ function harness(t: TestContext, engine: ReturnType<typeof mysqlForkEngine>) {
   }
   const exec = {
     run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io: ForkIo = { docker, exec, supervisor }
+  const io: ForkIo = hostForkIo({ docker, exec, supervisor })
   return { io, exec, calls, stateDir }
 }
 
@@ -109,17 +113,20 @@ async function freeze(
   })
   const h = harness(t, engine)
   const staged = new Map<string, string>()
-  const docker = h.io.docker
+  const { docker } = h.io.pod
   // Read every staged file while the init container "runs" (the core removes the staging dir afterwards).
   const io: ForkIo = {
     ...h.io,
-    docker: async (args, signal, role) => {
-      if (args[0] === 'run' && nameOf(args).startsWith('kovo-lab-mys0init-'))
-        for (const bind of flagValues(args, '--mount').filter(m => m.startsWith('type=bind'))) {
-          const fields = Object.fromEntries(bind.split(',').map(f => f.split('=')))
-          staged.set(String(fields.target), readFileSync(String(fields.source), 'utf8'))
-        }
-      return docker(args, signal, role)
+    pod: {
+      ...h.io.pod,
+      docker: async (args, signal, role) => {
+        if (args[0] === 'run' && nameOf(args).startsWith('kovo-lab-mys0init-'))
+          for (const bind of flagValues(args, '--mount').filter(m => m.startsWith('type=bind'))) {
+            const fields = Object.fromEntries(bind.split(',').map(f => f.split('=')))
+            staged.set(String(fields.target), readFileSync(String(fields.source), 'utf8'))
+          }
+        return docker(args, signal, role)
+      },
     },
   }
   const [live] = identities
@@ -128,11 +135,13 @@ async function freeze(
   const adapter = adapterOf(flavor)
   const spec = await inspectClonedServerSpec(adapter, h.exec, {
     live,
-    networkName: NET,
+    networkNames: [NET],
     fronts: () => [],
     signal,
   })
-  const s0 = await freezeServerS0(adapter, io, { runId: 'run-my', spec, identities, signal })
+  const s0 = clonedOrThrow(
+    await freezeServerS0(adapter, io, { runId: 'run-my', spec, identities, signal }),
+  )
   return { engine, h: { ...h, io }, spec, s0, staged, signal, adapter }
 }
 
@@ -600,10 +609,9 @@ test('S_0 init container: hardened, offline, env-only values, read-only staged f
   assert.match(script, /--initialize-insecure/)
   assert.match(script, /--skip-networking \$X/)
   assert.match(script, /kill -TERM "\$PID"\nwait "\$PID"\nprintf /)
-  assert.match(script, /"\$KOVO_MYRUNNING" > "\$KOVO_MYDATA\/kovo-running\.sql"\ncp /)
   assert.ok(
-    script.endsWith('\ncp /kovo-my-dump.sql "$KOVO_MYDATA/kovo-s0-reset.sql"'),
-    'the dump a warm reset replays is staged offline',
+    script.endsWith('"$KOVO_MYRUNNING" > "$KOVO_MYDATA/kovo-running.sql"'),
+    "S_0 stages no warm reset: a baseline is the clone's own",
   )
   assert.doesNotMatch(script, /SHUTDOWN/i, 'no SQL shutdown privilege involved')
 })
@@ -669,17 +677,20 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
 test('isolation: clones only on the fork bridge answering live names; stop --time 0 teardown is idempotent', async t => {
   const { engine, h, s0, signal } = await freeze(t, 'mariadb')
   const ledger: ForkLedger = { runId: 'run-my', created: [] }
-  const iso = await startForkIsolation(
-    h.io,
-    {
-      runId: 'run-my',
-      servers: [s0],
-      peers: [],
-      resolver: ENGINE_INTERNAL,
-      readyTimeoutMs: 1_000,
-      signal,
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      h.io,
+      {
+        runId: 'run-my',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE_INTERNAL,
+        ...noSiblings(NET),
+        readyTimeoutMs: 1_000,
+        signal,
+      },
+      ledger,
+    ),
   )
   const [clone] = engine.mysqlClones
   assert.ok(clone && engine.mysqlClones.length === 1)

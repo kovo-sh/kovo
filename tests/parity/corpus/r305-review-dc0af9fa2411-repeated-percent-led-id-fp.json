@@ -6,7 +6,7 @@
   "description": "Independent R3-05 review of the P0 dc0af9fa2411 fix, rejecting twin. The original's id 252542 opens with two of the percent octet's hex pairs, and member_b's own canary-free gallery links it inside a return URL, so the contains filter is percent-encoded twice (`%2525252542%2525` spells `%252542%`). A reading that collapses the whole percent run, or that keeps only one leading `25` pair, names another number or nothing and lifts the veto. member_b was shown the template inside the tenant, so the clone is authorized use and must reject victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

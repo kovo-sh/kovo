@@ -10,10 +10,7 @@ import {
   attachCrossSiteWireRecorder,
   type CrossSiteWireRecorder,
 } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
-import type {
-  PlaywrightBrowserContext,
-  PlaywrightLivePage,
-} from '../src/server/boundary/browser/launch.ts'
+import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
 import {
   BrowserWsVisitLedger,
   relayTappedWebSocket,
@@ -169,7 +166,7 @@ async function crossSiteSocket() {
     on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
   }
   const recorder = await attachCrossSiteWireRecorder(
-    { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext,
+    { newCDPSession: async () => cdp },
     {} as unknown as PlaywrightLivePage,
     'ctx-1',
     Buffer.alloc(32, 1),
@@ -223,6 +220,7 @@ function judged(recorder: CrossSiteWireRecorder) {
     victimAfter: null,
   } as unknown as CrossSiteDiffInput
   const deps: CrossSiteCswshDeps = {
+    judge: evaluate => evaluate(),
     readbackOf: () => null,
     windowBreach: () => null,
     roundTraffic: () => ({ kind: 'lossless', requests: [] }),

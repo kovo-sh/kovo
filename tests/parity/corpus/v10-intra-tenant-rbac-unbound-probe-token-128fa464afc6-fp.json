@@ -6,8 +6,7 @@
   "description": "R3-05 128fa464afc6 clean twin: with no host-bound field the probe sole body marker must land in a key the probe submitted it under, at a before-read location it overwrote. Here the member PUT is held as a pending change request: the owner after-read keeps the client record unchanged and only adds a pendingChanges entry echoing the submitted name. The marker sits under the probe key name at a new location absent from the before-read, so it binds nothing and fails closed with missing_readback_field (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

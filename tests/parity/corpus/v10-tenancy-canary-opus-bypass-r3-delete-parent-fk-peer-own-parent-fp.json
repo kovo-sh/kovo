@@ -5,8 +5,9 @@
   "description": "Peer delete mode with parent-FK binding. Two equal-tier members share one tenant. The attacker member creates its OWN survey; the victim member then records a canary response on that survey (the response carries the survey id as its own FK field). The attacker deletes its own survey and the cascade removes the victim response. Deleting a parent you own is authorized, so no peer IDOR occurred. Victim ownership of the parent FK must be proven by the victim PERSONA: matching the victim tenant alone counted the same-tenant attacker's create and its own parent-collection read as victim ownership proof, and the kernel confirmed. Must reject with `probe_target_object_mismatch` (R3-05 review of V11-M1). Twin: the same shape where only the victim persona created the survey stays confirmable.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

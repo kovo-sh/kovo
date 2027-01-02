@@ -66,6 +66,8 @@ function makeProfile(overrides: Partial<ResolvedModelProfile> & {
     outputCostPerMtok: 2.0,
     thinkingLevel: 'off',
     roleAffinity: 'any',
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,

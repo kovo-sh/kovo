@@ -12,11 +12,21 @@ import type { JarLifecycle } from './broker-jar-policy.ts'
 
 /**
  * DJ-RCP S2: the process-wide principal lineage registry (jar incarnations, per-persona hop / channel intervals). The
- * browser channels (`scoped-browser-ws-tap.ts`, `cross-site-browser-session.ts`) share it with every broker; each broker
+ * browser channels (`scoped-browser-ws-tap.ts`, `cross-site-chromium-session.ts`) share it with every broker; each broker
  * releases a run's counters in `disposeRun` (later values restart above the released ones). A leaf module: the browser
  * layer reads it without importing the broker class chain.
  */
 export const principalLineage: PrincipalLineageRegistry = createPrincipalLineageRegistry()
+
+/**
+ * What the `Set-Cookie` that wrote a jar cookie did to the vault cookie of its name. `none`: the vault held none.
+ * `renewed`: the request presented the persona's login, so the cookie is the persona's. `unproven`: the browser holds this
+ * cookie instead of the vault's, but the request left the login out (`SameSite`) or sent another unproven cookie, so it
+ * may be a visitor's: it rides, and no hop that sends it is attested as the persona's.
+ */
+export type JarVaultWrite =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'renewed' | 'unproven'; readonly vaultValue: string }
 
 export interface JarCookieEntry {
   key: string
@@ -28,14 +38,19 @@ export interface JarCookieEntry {
   /** Epoch ms of the most recent Set-Cookie write for this jar entry. */
   setAt: number
   /**
+   * Epoch ms since when the cookie holds its value, as RFC 6265bis counts its creation: a write that repeats the value
+   * keeps the time. `null`: it repeats the value of a vault cookie, which is older than the jar.
+   */
+  heldSince: number | null
+  /**
    * Q4: True when this cookie entry was explicitly issued by a server `Set-Cookie` response.
-   * Paired with `vaultValueAtWrite` and timestamp checks so the very first server-issued
+   * Paired with `vaultWrite` and timestamp checks so the very first server-issued
    * rotation supersedes a stale Persona Vault cookie immediately while untouched Vault seed
    * cookies and fresher post-reauth Vault refreshes win cleanly.
    */
   rotatedFromResponse: boolean
-  /** Vault cookie value observed on the request that received this `Set-Cookie`, if any. */
-  vaultValueAtWrite?: string | undefined
+  /** The vault cookie this write replaced, and whether the new one is known to be the persona's. */
+  vaultWrite: JarVaultWrite
   /** Number of Set-Cookie writes observed for this entry inside the current jar. */
   writeCount: number
 }
@@ -59,6 +74,12 @@ export interface ClearedCookieSlot {
   readonly path: string
 }
 
+/** A cleared slot, and the vault cookie the clearing answer took away: one of a later login was never cleared. */
+export interface ClearedCookie {
+  readonly slot: ClearedCookieSlot
+  readonly vaultWrite: JarVaultWrite
+}
+
 /** What a page open on the jar's session must change to observe the jar: slots to clear, then cookies to set. */
 export interface JarRotationDelta {
   readonly cleared: readonly ClearedCookieSlot[]
@@ -78,7 +99,7 @@ export interface SessionJar {
   scopeRevision: number
   cookies: Map<string, JarCookieEntry>
   /** Slots the server cleared, by jar key (a vault cookie the jar never held included); a page mirrors them. */
-  readonly cleared: Map<string, ClearedCookieSlot>
+  readonly cleared: Map<string, ClearedCookie>
   /** CSRF tokens this jar handle writes (a run-scoped jar handle's own per-worker sub-map). */
   csrfTokens: Map<string, StoredCsrfToken>
   /**
@@ -109,7 +130,7 @@ export interface SessionJar {
    * `bumpJarIncarnation` (`broker-jar-incarnation.ts`).
    */
   readonly lineage: JarLineageCell
-  /** Epoch ms when broker auto-reauth refreshed the owning persona's Vault credential. */
-  vaultRefreshedAt?: number
+  /** Names the login the jar pairs with: epoch ms when it replaced the one before (`0`: the jar saw no other). */
+  vaultRefreshedAt: number
   lastUsedAt: number
 }

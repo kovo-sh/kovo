@@ -23,6 +23,8 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
+import { citedSteps, withBaselinesAfterControl } from './helpers/webhook-delivery-readback.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { RECEIPT_TRANSCRIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-ae-webhook-unread-baseline.mts'
 
 const PINS = [
@@ -95,7 +97,7 @@ function seedOf(id: string): Transcript {
   const pin = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
   ) as PinCase
-  const entries = pin.exchanges
+  const entries = withBaselinesAfterControl(pin.exchanges)
     .filter(ex => !ex.id.endsWith('_base_unread'))
     .map((ex, i) => entryOf(ex, i + 1))
   const receipt: ProofReceipt = {
@@ -117,9 +119,16 @@ const subjectOf = (t: Transcript): FuzzSubject => ({
 const bound = ({ entries }: Transcript): boolean => {
   const steps = entries.map(e => e.step)
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
-const verdict = ({ receipt, entries }: Transcript) => verifyReceipt(receipt, { entries })
+const verdict = ({ receipt, entries }: Transcript) =>
+  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
 const unreadOf = (t: Transcript): ReceiptTranscriptEntry => {
   const hit = t.entries.find(e => e.exchangeId.endsWith('__r305_ae_unread'))
   assert.ok(hit, 'mutant carries no unread baseline')
@@ -169,7 +178,7 @@ describe('family r305_ae_webhook_unread_baseline (P0 338977a7a1 closed loop)', (
         assert.equal(v.confirmed, false, `${p.name}/${p.variant} on ${id}: ${v.reason}`)
         assert.match(
           v.reason,
-          /neither a processing acknowledgement nor an identifier-bound readback/,
+          /No identifier-bound readback shows that the accepted delivery took effect/,
         )
         // Noisy TP beside the boundary: the same slot read as an id-free record still binds and confirms.
         const readable: Transcript = {

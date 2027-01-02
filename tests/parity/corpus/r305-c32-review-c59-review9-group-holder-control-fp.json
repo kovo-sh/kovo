@@ -5,10 +5,7 @@
   "description": "C59 R3-05 review 9 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the in-window privileged-control exemption must not rest on 'names no actor identity' alone. A same-target REST owner control (body free) that adds an extra leaf naming a group / ACL holder the actor belongs to (never the actor's own ids) can be the authorization change that explains the member success. The unfixed branch kernel confirmed all three variants (main rejected the share- and ACL-shaped keys only via the retired wordlist). The exempt control must be the probe's own request modulo the host-marker leaf; otherwise intervening_role_mutation. The clean twin (control differs only at the marker leaf) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

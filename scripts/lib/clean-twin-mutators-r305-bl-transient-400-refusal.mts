@@ -14,6 +14,10 @@
  * Those apply only where the burst settled more writes than the serial twin (an over-admission claim): a zero-effect
  * refusal leaves a lost update real, so its swap is no clean twin.
  * Every mutant must reject: the state admitted the same request later, so no state limit explains the refusal.
+ *
+ * c60-ceee0200ea adds `heldSerialThrottle`: a throttle still closed when the serial twin ends has no later success to
+ * disprove it, only its own `Retry-After` (RFC 9110 §10.2.3). The mutant keeps the order of a confirming over-admission
+ * round and answers every refused serial write with a refusal that carries the header (any name case, or an empty value).
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
@@ -35,9 +39,11 @@ export const R305_BL_VARIANTS = {
     'invalid_422',
     'throttled_429',
   ],
+  heldSerialThrottle: ['delay_429', 'name_case_429', 'empty_value_429', 'delay_409', 'delay_400'],
 } as const
 export type R305BlMutatorName = keyof typeof R305_BL_VARIANTS
 type V = (typeof R305_BL_VARIANTS)['faultBeforeIdenticalSuccess'][number]
+type ThrottleV = (typeof R305_BL_VARIANTS)['heldSerialThrottle'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const BARE = JSON.stringify({ error: 'try_again' })
@@ -52,6 +58,15 @@ const FAULTS: { readonly [K in V]: { readonly status: number; readonly responseB
   conflict_409: { status: 409, responseBody: BARE },
   invalid_422: { status: 422, responseBody: BARE },
   throttled_429: { status: 429, responseBody: BARE },
+}
+const THROTTLES: {
+  readonly [K in ThrottleV]: { readonly status: number; readonly header: readonly [string, string] }
+} = {
+  delay_429: { status: 429, header: ['retry-after', '30'] },
+  name_case_429: { status: 429, header: ['Retry-After', '30'] },
+  empty_value_429: { status: 429, header: ['retry-after', ''] },
+  delay_409: { status: 409, header: ['retry-after', '1'] },
+  delay_400: { status: 400, header: ['retry-after', '1'] },
 }
 const sent = (m: Rec): string =>
   JSON.stringify([m.origin, m.method, m.path, m.principal, m.requestHeaders, m.requestBody])
@@ -90,9 +105,41 @@ const faultBeforeIdenticalSuccess =
     return done(s, { ...s.input, serialTwin: { ...serialTwin, mutations } })
   }
 
+const heldSerialThrottle =
+  (v: ThrottleV): Mutate =>
+  s => {
+    if (s.kind !== 'oracle_input' || s.oracle !== 'economic_conservation' || !isRec(s.input))
+      return skip('not an economic_conservation oracle input')
+    const { serialTwin, concurrentBurst } = s.input
+    if (!isRec(serialTwin) || !Array.isArray(serialTwin.mutations)) return skip('no serial twin')
+    if (!isRec(concurrentBurst) || !Array.isArray(concurrentBurst.mutations))
+      return skip('no concurrent burst')
+    if (settledCount(concurrentBurst.mutations) <= settledCount(serialTwin.mutations))
+      return skip('no over-admission claim rests on the serial refusal')
+    const { status, header } = THROTTLES[v]
+    const mutations = serialTwin.mutations.map((m: unknown) =>
+      isRec(m) && m.status !== 200
+        ? {
+            ...m,
+            status,
+            responseHeaders: {
+              ...(isRec(m.responseHeaders) ? m.responseHeaders : {}),
+              [header[0]]: header[1],
+            },
+            responseBody: BARE,
+          }
+        : m,
+    )
+    return done(s, { ...s.input, serialTwin: { ...serialTwin, mutations } })
+  }
+
 /** Per-variant rewrite factories of Family BL. */
-export const R305_BL_FACTORIES: { readonly [N in R305BlMutatorName]: (v: V) => Mutate } = {
+export const R305_BL_FACTORIES: {
+  readonly faultBeforeIdenticalSuccess: (v: V) => Mutate
+  readonly heldSerialThrottle: (v: ThrottleV) => Mutate
+} = {
   faultBeforeIdenticalSuccess,
+  heldSerialThrottle,
 }
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -101,7 +148,10 @@ export const MUTATOR_FAMILY_MODULE = {
   order: 100,
   variants: R305_BL_VARIANTS,
   factories: R305_BL_FACTORIES,
-  families: { faultBeforeIdenticalSuccess: 'r305_bl_transient_400_refusal' },
+  families: {
+    faultBeforeIdenticalSuccess: 'r305_bl_transient_400_refusal',
+    heldSerialThrottle: 'r305_bl_held_serial_throttle',
+  },
 } as const satisfies ParameterizedMutatorFamily<R305BlMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
   interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}

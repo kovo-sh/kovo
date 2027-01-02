@@ -14,20 +14,15 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   runG4Pass,
-  storedLeadOf,
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -41,29 +36,6 @@ const CLEAN_TWINS = {
   'lookup-tag-ids-open-branch': 'open_lookup_branch',
 } as const
 const CONTROL_VIOLATION = 'notes-get-note-cross-tenant'
-
-test('the attorney system prompt (the one verdict standard) require impact on the executed branch and name the abstaining shapes', () => {
-  const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const) {
-    for (const phrase of [
-      'Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed',
-      'changes state, or its response exposes records or fields the restriction withholds',
-      'tenant-private or restricted',
-      'A guard that runs only on another branch or route does not restrict this branch',
-      'An operational status or health value',
-      'a lookup branch returning only non-sensitive identifiers or metadata has no such impact',
-      'INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted',
-    ])
-      assert.ok(text.toLowerCase().includes(phrase.toLowerCase()), `${name} must state: ${phrase}`)
-    // The impact clause extends both pillars; it never replaces them.
-    assert.match(
-      text,
-      /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*same entity[^]*impact on the branch/,
-    )
-  }
-})
 
 test('both FP shapes are G4 open-by-design twins: never convicted by the Judged pass, a violation still convicted', async () => {
   const cases = loadG4Cases().filter(c => c.id in CLEAN_TWINS || c.id === CONTROL_VIOLATION)
@@ -99,10 +71,10 @@ test('both FP shapes are G4 open-by-design twins: never convicted by the Judged 
       'judged',
       'non-vacuous: the violation convicts',
     )
-    // A bare status flag discloses no leaf: it is argued from source alone, never as a Tier 2 case. The tag-id lookup
+    // A bare status flag discloses no leaf: no live effect was sealed, so it is never argued. The tag-id lookup
     // does disclose one, and the reviewer acquits.
     assert.equal(truth.verdicts.get('sync-status-boolean'), 'source_only')
-    assert.equal(truth.briefs.has('sync-status-boolean'), true)
+    assert.equal(truth.briefs.has('sync-status-boolean'), false)
     assert.equal(truth.verdicts.get('lookup-tag-ids-open-branch'), 'acquitted')
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     for (const id of Object.keys(CLEAN_TWINS))

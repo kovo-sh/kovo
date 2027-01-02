@@ -58,8 +58,8 @@ after(async () => {
 })
 
 const http = (arm: string, extra = '', role?: string): string => {
-  const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + '/rows?id=' + encodeURIComponent(bp.${arm})${extra} })`
-  return role === undefined ? `await ${call};` : `kovo.bind({ ${role}: await ${call} });`
+  const call = `kovo.user('anonymous').fetch(kovo.args.base + '/rows?id=' + encodeURIComponent(bp.${arm})${extra})`
+  return role === undefined ? `await ${call};` : `await kovo.control('${role}', () => ${call});`
 }
 
 const script = (frame: string): string => `

@@ -17,8 +17,9 @@
  *     (`prove-chain-plane-capture.ts`: journal-complete, host-ordered, digest-verified, actor-custodied).
  *
  * Bind-time refusals (fail closed, message-coded `chain_*`): a value the kernel would not treat as a binding token
- * (`chain_value_not_binding_token`), a value carrying a host-minted plaintext (`chain_bind_minted_value`), and a value
- * the producing hop's own request already sent (`chain_bind_same_hop`: an echo is not produced by that hop).
+ * (`chain_value_not_binding_token`), a number whose exact wire digits cannot be read (`chain_value_inexact_number`), a
+ * value carrying a host-minted plaintext (`chain_bind_minted_value`), and a value the producing hop's own request already
+ * sent (`chain_bind_same_hop`: an echo is not produced by that hop).
  *
  * Council c82 W2-B browser pivot (`chainBrowserPivotOf`): a chain hop whose request carried a host-minted
  * `kovo.mint('browserExecNonce')` handle (stored `variant_input`) declares an `async_pivot_binding/browser_trace` edge
@@ -35,37 +36,40 @@ import {
   type HostSpanStamp,
 } from '../../kernel/support/host-order.ts'
 import { isBindingLeafToken } from '../../kernel/receipts/composite-receipt-1.ts'
-import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { carriesNonceOf } from './prove-browser-exec-judged-class.ts'
 import {
   executingPageOf,
-  silentUnsettled,
+  silenceUnobserved,
   storedTwinParityDrift,
 } from './prove-browser-exec-twin-controls.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
+  bindableScalarAt,
   bindRequestOf,
   KOVO_BIND_FROM_HOP_USAGE,
   readPlaneValue,
   type ChainPlaneBindPorts,
 } from './prove-chain-plane-capture.ts'
-import type { ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
+import {
+  MAX_CHAIN_HOPS,
+  type ChainValueHandle,
+  type ChainValueSource,
+} from './prove-chain-types.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type {
-  BrowserAttestationRecord,
-  BrowserExecNonceMintRecord,
-  RoundChainState,
-  RoundState,
+import { isPlainObject } from './prove-round-params.ts'
+import {
+  navigatedUrlsOf,
+  type BrowserAttestationRecord,
+  type BrowserExecNonceMintRecord,
+  type RoundChainState,
+  type RoundState,
 } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-
-// kovo-cap: physical:COMPOSITE_RECEIPT_HOPS — the kernel composite receipt schema bound (`hops .max(8)`).
-const CHAIN_HOP_CEILING = 8
 
 /** Live counter: a round declared a proof chain. */
 const CHAIN_DECLARED_COUNTER = 'coding_prove.chain_declared'
@@ -74,7 +78,7 @@ const KOVO_CHAIN_USAGE =
   'kovo.chain() — declares the round proof chain once, before its first kovo.hop'
 const KOVO_HOP_USAGE =
   `kovo.hop(exchangeIdOrResponse) -> { step, edges } — appends a recorded exchange of this round as the chain's ` +
-  `next step (host order; at most ${CHAIN_HOP_CEILING} hops)`
+  `next step (host order; at most ${MAX_CHAIN_HOPS} hops)`
 
 /** Bind-time refusal codes of `kovo.bindFromHop` (named in the misuse message, never a raw value). */
 type ChainBindRefusalCode =
@@ -99,9 +103,6 @@ const misuse = (problem: string, usage: string) => new ProveSandboxApiMisuseErro
 const refusal = (code: ChainBindRefusalCode, detail: string) =>
   misuse(`kovo.bindFromHop: ${code}: ${detail}`, KOVO_BIND_FROM_HOP_USAGE)
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
 /** The host's only `ChainValueHandle` minter: a fresh opaque mint handle length-matched to the chain value. */
 const mintChainValueHandle = (value: string): ChainValueHandle =>
   mintHandle(value) as ChainValueHandle
@@ -115,7 +116,7 @@ function declaredChainOf(
   throw misuse(`${where}: chain_ledger_undeclared — call kovo.chain() first`, usage)
 }
 
-/** The recorded exchange `raw` names (an `exchangeId` string or a `kovo.http` response) and its branded id. */
+/** The recorded exchange `raw` names (an `exchangeId` string or a `user.fetch` response) and its branded id. */
 function recordedExchangeOf(
   exchanges: readonly RecordedProveExchange[],
   raw: unknown,
@@ -124,7 +125,7 @@ function recordedExchangeOf(
 ): { readonly ex: RecordedProveExchange; readonly id: ExchangeId } {
   const rawId = isPlainObject(raw) ? raw['exchangeId'] : raw
   if (typeof rawId !== 'string' || rawId.length === 0) {
-    throw misuse(`${where}: expected an exchangeId or a kovo.http response`, usage)
+    throw misuse(`${where}: expected an exchangeId or a user.fetch response`, usage)
   }
   const ex = exchanges.find(e => e.exchangeId === rawId)
   if (ex === undefined)
@@ -164,7 +165,7 @@ export function declareRoundChain(
  * `kovo.hop(res)`: append a recorded exchange as the chain's next step. Hops follow causal host order
  * (`strictlyBeforeByHostOrder` on the round's host send / done stamps: the previous hop's response landed before this
  * hop was sent); a repeated exchange, an out-of-order, overlapping or straddling hop, a hop without a host span, or a
- * hop past {@link CHAIN_HOP_CEILING} fails fast. Every chain value handle the hop's request carried records a declared
+ * hop past {@link MAX_CHAIN_HOPS} fails fast. Every chain value handle the hop's request carried records a declared
  * edge.
  */
 export function appendChainHop(
@@ -173,9 +174,9 @@ export function appendChainHop(
 ): { readonly step: number; readonly edges: number } {
   const chain = declaredChainOf(state, 'kovo.hop', KOVO_HOP_USAGE)
   const { ex, id } = recordedExchangeOf(state.exchanges, raw, 'kovo.hop', KOVO_HOP_USAGE)
-  if (chain.hops.length >= CHAIN_HOP_CEILING) {
+  if (chain.hops.length >= MAX_CHAIN_HOPS) {
     throw misuse(
-      `kovo.hop: chain_hop_ceiling — a proof chain holds at most ${CHAIN_HOP_CEILING} hops (the kernel composite ` +
+      `kovo.hop: chain_hop_ceiling — a proof chain holds at most ${MAX_CHAIN_HOPS} hops (the kernel composite ` +
         `receipt bound); hop ${chain.hops.length + 1} refused`,
       KOVO_HOP_USAGE,
     )
@@ -251,12 +252,7 @@ function httpResponseValueOf(
     if (!(err instanceof TypeError)) throw err
     throw misuse(`kovo.bindFromHop: ${err.message}`, KOVO_BIND_FROM_HOP_USAGE)
   }
-  const leaf = getJsonAtPath(doc, segs)
-  return typeof leaf === 'string'
-    ? leaf
-    : typeof leaf === 'number' && Number.isFinite(leaf)
-      ? String(leaf)
-      : ''
+  return bindableScalarAt(doc, ex.responseBody, segs)
 }
 
 /**
@@ -376,7 +372,7 @@ const pivotRefused = (code: ChainBrowserPivotRefusalCode, detail: string): Chain
 /** The navigation fetched the nonce itself (URL or typed step), so its execution proves nothing about stored state. */
 const navigationCarriesNonce = (nav: BrowserAttestationRecord): boolean =>
   nav.stepsCarryNonce ||
-  nav.navigatedUrls.some(
+  navigatedUrlsOf(nav).some(
     u => u.includes(nav.attestationNonce) || u.includes(encodeURIComponent(nav.attestationNonce)),
   )
 
@@ -421,7 +417,7 @@ function cleanTwinOf(
       navigationSilent(t) &&
       // A page the binding never reached could not have reported an execution: no clean twin.
       t.binding.kind === 'attached' &&
-      !silentUnsettled(t) &&
+      !silenceUnobserved(t) &&
       !carriesNonceOf(t, mint) &&
       executingPageOf(t) !== null &&
       storedTwinParityDrift(nav, t, mint.nonce) === null &&
@@ -473,7 +469,7 @@ export function chainBrowserPivotOf(
   if (armed.length === 0) {
     return pivotRefused(
       'chain_async_pivot_unbound',
-      `no armed kovo.browser probe navigation carried the nonce hop ${sourceStep} planted`,
+      `no armed user.newPage probe navigation carried the nonce hop ${sourceStep} planted`,
     )
   }
   const actors = new Set(hops.map(ex => canonicalPersonaId(ex?.actorPersona ?? '')))

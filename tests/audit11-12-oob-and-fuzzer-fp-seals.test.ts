@@ -268,8 +268,8 @@ describe('Audit 11 #6 DB-row: an ancestor ACL joined to the actor through a grou
 
   it('FP: the actor-held membership carries the token the owner ACL grants (read and write)', () => {
     const frontier = [...FRONTIER, acl, membership(GROUP)]
-    assert.equal(reasonOf(settle({ frontier })), 'db_row_diff_row_owner_unattested')
-    assert.equal(reasonOf(settle({ mode: 'write', frontier })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ frontier })), 'db_row_diff_actor_linked')
+    assert.equal(reasonOf(settle({ mode: 'write', frontier })), 'db_row_diff_actor_linked')
   })
 })
 

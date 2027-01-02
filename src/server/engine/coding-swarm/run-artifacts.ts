@@ -51,9 +51,9 @@ import { proveDiagnosticsOf, type ProveDiagnostics } from './kovo-run-prove-text
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import {
   usageError,
-  type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
   type KovoRunOrigin,
+  type RelayedToolHandlers,
 } from './tool-surface.ts'
 
 /** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
@@ -79,7 +79,7 @@ export interface SwarmWorkspace {
    * same builtin table as a direct `bash` call); until bound and after unbinding they are refused (exit 2). One session
    * at a time: a second bind throws. Returns the idempotent unbind.
    */
-  bindBuiltinRelayDispatcher(handlers: CodingSwarmToolHandlers): () => void
+  bindBuiltinRelayDispatcher(handlers: RelayedToolHandlers): () => void
   /** Dispose the container and remove the scratch dir (idempotent). */
   release(): Promise<void>
 }
@@ -96,10 +96,10 @@ export type SwarmWorkspaceProvider =
       readonly kind: 'provisioned'
       /** Open one worker's dedicated container + `/kovo-scratch` mount. */
       readonly open: (workerId: string, signal: AbortSignal) => Promise<SwarmWorkspace>
-      /** The mode a new workspace opens in. */
-      readonly opensIn: WorkspaceLeaseMode
-      /** The mode a worker's workspace is in now (`opensIn` until it is promoted). */
+      /** The mode a worker's workspace is in now. */
       readonly leaseModeOf: (workerId: string) => WorkspaceLeaseMode
+      /** Whether a worker's own container is open now (a sticky one opens at its first command, not at the spawn). */
+      readonly containerOpen: (workerId: string) => boolean
     }
   | { readonly kind: 'host_only'; readonly reason: string }
 
@@ -119,24 +119,30 @@ export async function openSwarmWorkspace(
   }
 }
 
-/** The running finders that own no container, and the mode the next finder opens in. */
-export interface FinderLeases {
+/** Container leases of the running agents. */
+export interface WorkerLeases {
+  /** Sub-workers that own no container. */
   readonly containerless: number
-  readonly opensIn: WorkspaceLeaseMode
+  /** Agents, the Root included, charged a container that is not open yet. */
+  readonly unopened: number
 }
 
-/** Finder leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge. */
-export function finderLeasesOf(
+/** Leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge: none ever opens. */
+export function workerLeasesOf(
   provider: SwarmWorkspaceProvider,
-  finderIds: readonly string[],
-): FinderLeases {
+  rootId: string,
+  workerIds: readonly string[],
+): WorkerLeases {
   switch (provider.kind) {
     case 'provisioned': {
-      const lazy = finderIds.filter(id => provider.leaseModeOf(id) === 'lazy_shared_pool')
-      return { containerless: lazy.length, opensIn: provider.opensIn }
+      const isLazy = (id: string) => provider.leaseModeOf(id) === 'lazy_shared_pool'
+      const unopened = [rootId, ...workerIds].filter(
+        id => !isLazy(id) && !provider.containerOpen(id),
+      )
+      return { containerless: workerIds.filter(isLazy).length, unopened: unopened.length }
     }
     case 'host_only':
-      return { containerless: 0, opensIn: 'sticky_workspace' }
+      return { containerless: 0, unopened: 1 + workerIds.length }
     default:
       return assertNever(provider, 'SwarmWorkspaceProvider')
   }
@@ -217,7 +223,7 @@ interface ProveRunRecord {
 }
 
 /** One `--prove` execution to stage: its script, rendered stdout and the host outcome it rendered. */
-interface ProveRunStage {
+export interface ProveRunStage {
   readonly script: string
   readonly output: string
   readonly exitCode: number
@@ -238,7 +244,7 @@ function proveDispositionOf(run: ProveRunStage): ProveRunDisposition {
 }
 
 /** The `p<N>.json` record of one staged `--prove` run (before redaction). */
-function proveRunRecordOf(id: string, run: ProveRunStage): ProveRunRecord {
+export function proveRunRecordOf(id: string, run: ProveRunStage): ProveRunRecord {
   const o = run.outcome
   const receiptless = o.confirmed && !run.confirmed
   return {

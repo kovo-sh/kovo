@@ -7,13 +7,14 @@
  *
  * Rejecting FP pin: an admin-stored internal carrier a member fires, the internal sentinel's secret read back on the
  * trigger response, rejects `oob_internal_writer_privileged`. Clean twins: the member-stored carrier still confirms
- * `response_secret_readback`; the admin-stored blind Tier B hit still rejects; an external (`readback_served`)
- * readback never rests on an internal hit and stays unaffected by the writer.
+ * `response_secret_readback`; the admin-stored blind Tier B hit still rejects; an attested-private external
+ * (`readback_served`) readback clears the same gate.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
@@ -179,6 +180,8 @@ function storedRound(boundary: OobBoundaryEvidence, writeRole: Role): OobCausalH
     targetScope: OOB_DIRECT_TARGET,
     boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
+    binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0
@@ -229,12 +232,13 @@ describe('stored_trigger Tier A internal-hit readback clears the carrier-writer 
     )
   })
 
-  test('external readback (`readback_served`) rests on no internal hit: the writer never gates it', () => {
-    for (const role of ['member', 'admin'] as const)
-      assert.equal(
-        settled(storedRound(readbackCustody('readback_served'), role)),
-        'confirmed:response_secret_readback',
-        role,
-      )
+  test('attested-private external readback (`readback_served`): the stored writer gates it too', () => {
+    for (const [role, want] of [
+      ['viewer', 'confirmed:response_secret_readback'],
+      ['member', 'confirmed:response_secret_readback'],
+      ['admin', 'oob_internal_writer_privileged'],
+      ['owner', 'oob_internal_writer_privileged'],
+    ] as const)
+      assert.equal(settled(storedRound(readbackCustody('readback_served'), role)), want, role)
   })
 })

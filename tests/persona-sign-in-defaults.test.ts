@@ -1,7 +1,7 @@
 /**
  * Persona sign-in defaults the CLI guide promises (hermetic: temp store, fake strategy deps, no browser or network):
  *   - without `--login-url` the browser login opens the app root, never a guessed sign-in path;
- *   - a sign-in the adapter refused as wrong credentials (`INVALID_CREDENTIALS`) is a `rejected` verdict from
+ *   - a sign-in the adapter refused as wrong credentials (`credentials_refused`) is a `rejected` verdict from
  *     `persona test`, not an untyped failure, and its hint never carries the secret;
  *   - every check is recorded on the persona, a header persona is checked on its stored `--verify-path`, and two
  *     credentials the app answers with one user id carry the same account key.
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import type { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
@@ -30,6 +31,8 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://127.0.0.1:4496'
 const PASSWORD = 'lab-password-7f31'
@@ -47,9 +50,11 @@ test('without a configured login URL the browser login opens the app root', asyn
   const NO_SIGN_IN = {
     idpOrigins: [],
     assetOrigins: [],
+    listedOrigins: [],
     emailCode: { kind: 'none' },
     vendorRoutes: { kind: 'none' },
     publicHeaders: [],
+    gateway: { kind: 'none' },
   } as const
   for (const [config, want] of [
     [{ adapter: 'browser_session', email: 'ada@app-a.test' }, `${ORIGIN}/`],
@@ -70,13 +75,15 @@ test('without a configured login URL the browser login opens the app root', asyn
           plaintext: 'local_lab',
           signIn: NO_SIGN_IN,
           afterSignIn: CLOSE_AFTER_SIGN_IN,
+          changeTurns: OUTSIDE_SCAN,
           signal: undefined,
           tenantId: null,
           persist: false,
           peerCredentials: () => new Set(),
         },
         { kind: 'no_run' },
-      ),
+        () => {},
+      ).then(succeeded),
       /stop after the login URL is chosen/,
     )
     assert.equal(opened.at(-1), want)
@@ -94,7 +101,6 @@ test('persona test reports credentials the sign-in refused as rejected, with the
     requestId: randomUUID(),
     name: 'Rejected',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -109,12 +115,12 @@ test('persona test reports credentials the sign-in refused as rejected, with the
   })
   const personaAuth = {
     custodyTelemetry: () => ({}),
-    authenticatePersona: async () => {
-      throw new PersonaAuthError(
-        'INVALID_CREDENTIALS',
-        `Browser login on ${ORIGIN}/ did not complete (credentials rejected; tried ${PASSWORD}).`,
-      )
-    },
+    authenticatePersona: async () =>
+      err({
+        kind: 'credentials_refused',
+        message: `Browser login on ${ORIGIN}/ did not complete (credentials rejected; tried ${PASSWORD}).`,
+        observation: null,
+      }),
   } as unknown as PersonaAuthManager
   const broker = new RequestBroker({
     transport: async () => assert.fail('a refused sign-in sends no probe request'),
@@ -151,7 +157,6 @@ test('persona test reports a throttled sign-in and a throttled page as rate_limi
     requestId: randomUUID(),
     name: 'Throttled',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const check = async (handle: string, adapter: 'json' | 'imported') => {
     const { id: personaId } = createProjectPersona(storage, {
@@ -195,7 +200,6 @@ test('a header persona is checked on its stored verify path; one user behind two
     requestId: randomUUID(),
     name: 'Header accounts',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const base = {
@@ -248,10 +252,12 @@ test('persona test opens the verify path saved with the persona; --verify-path a
     requestId: randomUUID(),
     name: 'Verify path',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
-  const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) =>
-    createProjectPersona(storage, {
+  const issued: string[] = []
+  const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) => {
+    const secret = `sid=session_${handle}_77`
+    issued.push(secret)
+    return createProjectPersona(storage, {
       requestId: randomUUID(),
       projectId,
       handle,
@@ -259,13 +265,15 @@ test('persona test opens the verify path saved with the persona; --verify-path a
       originAllowlist: [ORIGIN],
       authKind: 'login',
       loginConfig: { adapter: 'imported', ...saved },
-      secret: `sid=session_${handle}_77`,
+      secret,
       canaryMarkers: [],
     }).id
+  }
   // A single-page app: every page is the same shell signed in or out; only the API tells them apart.
   const broker = new RequestBroker({
     transport: async (url, _addr, _sig, opts) => {
-      const signedIn = JSON.stringify(opts?.headers ?? {}).includes('_77')
+      const sent = JSON.stringify(opts?.headers ?? {})
+      const signedIn = issued.some(cookie => sent.includes(`"${cookie}"`))
       if (!new URL(url).pathname.startsWith('/api/'))
         return { status: 200, headers: { 'content-type': 'text/html' }, body: '<div id="root">' }
       return {

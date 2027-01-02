@@ -5,7 +5,8 @@
   "description": "R3-05 pin for COHORT-B-N1-CLIPPED-JSON-KEYS. The principal_b owner creates a document, then reads a paged account list whose recorded JSON body was clipped at 8,192 B (the full list is larger, so it does not parse and the cut lands inside an object key). One list row carries an opaque share token as a string VALUE. The principal_a member submits that token as a JSON value to an opaque route (200), then reads the principal_b document by id. Reading the clipped body as a strict JSON prefix drops only object KEYS (schema, as in a parsed body); a string value inside the clipped list is still principal_b-issued and must veto with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

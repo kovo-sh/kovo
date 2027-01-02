@@ -2,8 +2,8 @@
  * Host preparation of `browser_exec` (`layer: verify`): the render sweep, live-witness and twin replays that seal the
  * round's judged navigations (`prove-browser-exec-settlement.ts`); an `xss_*` oracle never falls through to a weaker
  * single-hop settlement. A stored round the kernel would refuse is then re-armed by the stored-sink auto-armer
- * (`choreography/stored-sink.ts`): a `principal_b` render or a low-privilege replant on an isolated sub-round,
- * which the builder adopts only on a kernel confirmation.
+ * (`choreography/stored-sink.ts`): a `principal_b` render, a low-privilege replant or the credential-free visitor's own
+ * view, on an isolated sub-round whose kernel verdict the builder adopts (`adoptStoredSink`).
  */
 import type { ArmPrepare } from '../oracle-module-contract.ts'
 import {
@@ -19,6 +19,7 @@ import {
   sealHostBrowserExecRound,
   sweptNavigationsOf,
 } from '../prove-browser-exec-settlement.ts'
+import { revisitedPairOf, storedSinkViewOf } from '../prove-browser-exec-visitor-replay.ts'
 import { findHandlePlantingWrites } from '../prove-browser-planting-write.ts'
 import { credentialFingerprintOf } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
@@ -45,6 +46,7 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
   const judged = buffer.settle(port => judgeBrowserExec(port, round))
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
+  const view = storedSinkViewOf(round)
   const plan = planStoredSinkArm({
     rejectCode: judged.confirmed ? null : judged.reasonCode,
     write,
@@ -61,10 +63,12 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
     surface: {
       kind: 'browser',
       manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),
+      view,
     },
   })
   const rearmed = await armStoredSink(state, plan, {
     write,
+    view,
     sweepAs: async (parent, persona) => {
       const sweep = roundRenderSweepOf(core, parent)
       // `principal_b` pinned to the planned persona; the parent round's pre-write twins pair its renders.
@@ -72,6 +76,8 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
         ? sweptNavigationsOf(parent, { ...sweep, personas: [persona] })
         : null
     },
+    revisitAs: (parent, persona, view) =>
+      revisitedPairOf(parent, roundRenderSweepOf(core, parent), persona, view),
     seal: sub => sealHostBrowserExecRound(core, sub, input),
     judge: sealed => buffer.hold(port => judgeBrowserExec(port, sealed)).value,
     mintNonce: sub => mintBrowserExecNonce(sub, core.runId, Date.now()),

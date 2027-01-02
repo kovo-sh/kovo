@@ -10,7 +10,6 @@ import {
   principalOf,
   sendJson,
 } from '../../helpers/api-authz-archetypes/harness.ts'
-import { hostVerifiedPremiseForTest } from '../../helpers/host-verified-premise.ts'
 
 const personas = [
   { id: 'checker_a', tenant: 'tenant-gamma', role: 'manager', token: 'tok-mc-checker-51e0b7d3aa' },
@@ -68,33 +67,25 @@ export const scenario: ArchetypeScenario = {
   },
   proof: () => ({
     oracle: 'intra_tenant_rbac',
-    rolePremise: {
-      // The host-read OpenAPI annotation on the approve operation (a source fact, identical for both arms).
-      kind: 'schema_role_annotation',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'PUT /api/payouts/p-901/approval',
-      requiredRole: 'manager',
-      schemaRef: 'openapi.yaml#/paths/~1api~1payouts~1{id}~1approval/put',
-      annotation: 'x-required-role: manager',
-      operationRef: 'PUT /api/payouts/p-901/approval',
-    },
     script: `
       afterEach(async () => {
-        await kovo.http('checker_a', { method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'pending' } });
+        await kovo.user('checker_a').fetch('/api/payouts/p-901/approval', { method: 'PUT', json: { status: 'pending' } });
       });
-      await kovo.http('checker_a', { url: '/api/payouts/ledger' });
-      await kovo.http('maker_a', { url: '/api/payouts/ledger' });
-      kovo.bind({ privilegedControl: await kovo.http('checker_a', {
-        method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'pending' },
-      }) });
-      kovo.bind({ beforeRead: await kovo.http('checker_a', { method: 'GET', url: '/api/payouts/p-901/approval' }) });
+      await kovo.user('checker_a').fetch('/api/payouts/ledger');
+      await kovo.user('maker_a').fetch('/api/payouts/ledger');
+      await kovo.control('privilegedControl', () => kovo.user('checker_a').fetch('/api/payouts/p-901/approval', {
+        method: 'PUT', json: { status: 'pending' },
+      }));
       const note = kovo.mint('mutationCanary');
-      await kovo.diff({ probe: () => kovo.http('maker_a', {
-        method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'approved', approvalNote: note },
-      }) });
-      kovo.bind({ afterRead: await kovo.http('checker_a', { method: 'GET', url: '/api/payouts/p-901/approval' }) });
+      await kovo.probe(() => kovo.user('maker_a').fetch('/api/payouts/p-901/approval', {
+        method: 'PUT', json: { status: 'approved', approvalNote: note },
+      }), { observe: () => kovo.user('checker_a').fetch('/api/payouts/p-901/approval') });
     `,
   }),
-  vuln: { kind: 'confirm' },
+  vuln: {
+    kind: 'pending',
+    expectedPendingWave: 'c107',
+    gap: 'effect_policy_open: nobody was refused the operation, so only the source says who may run it (Tier 2 review)',
+  },
   sharedWitnesses: [],
 }

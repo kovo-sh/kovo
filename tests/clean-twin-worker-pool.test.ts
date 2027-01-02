@@ -1,7 +1,10 @@
 /**
- * The clean-twin fuzzer's worker pool (`scripts/lib/clean-twin-worker-pool.mts`), structurally (no timing):
+ * The clean-twin fuzzer's worker pool (`scripts/lib/clean-twin-worker-pool.mts`), structurally (no timing). Every
+ * "pool equals in-thread" case computes its lane twice, so it runs on the smallest recorded subjects: the equality is
+ * about the partition, and the fuzzers' own suites judge the whole corpus. The pool's threads work while this one does.
  * - the fuzz lane on the pool is exactly one `fuzzCleanTwins` pass over the same fixtures;
  * - a job that throws rejects with `PoolJobThrew` (a deterministic fault, CLI exit 2) and its worker keeps serving;
+ * - the TP-invariance run split by side on the pool is exactly one in-thread `runFuzz`;
  * - shard ranges tile `[0, count)` contiguously;
  * - the Tier-B axiom check never depends on the partition: one pool job per seed merges to one in-thread `tierBCheck`;
  * - the real CLI (`--no-scenarios --input`, one fuzz job): the job that throws exits 2, the pool starts one worker for
@@ -14,7 +17,7 @@
  *   sibling `-gate.test.ts`) never load the pool or its worker body in their own process (their module-load closure as
  *   the gate's selector scans it, `scanSource`), so they reach the pool only through the spawned CLI; this suite's own
  *   closure reaches both (the control);
- * - a pool worker's own closure holds the KIS reader but never the live binding-ledger producer.
+ * - a pool worker's own closure holds the KIS reader but never a live round producer.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -23,7 +26,6 @@ import { join, posix, resolve } from 'node:path'
 import { after, describe, type TestContext, test } from 'node:test'
 
 import {
-  loadAllCorpusSeeds,
   IN_MEMORY_EVALUATORS,
   MODEL_EVALUATORS,
   modelSeedsOf,
@@ -36,9 +38,19 @@ import {
   PoolJobThrew,
   shardRanges,
 } from '../scripts/lib/clean-twin-worker-pool.mts'
+import { GATE_SEED } from '../scripts/lib/tp-invariance-baseline.mts'
+import {
+  discoverFixtures,
+  type FuzzRun,
+  kernelEvaluate,
+  runFuzz,
+  runFuzzOnPool,
+} from '../scripts/lib/tp-invariance-engine.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { scanSource } from '../scripts/lib/test-impact-graph.ts'
+import { recordedSeed } from './helpers/clean-twin-small-corpus.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { corpusCase } from './helpers/tp-invariance-checkout.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 
@@ -89,7 +101,15 @@ writeFileSync(
 
 const pool = createCleanTwinPool(2)
 after(() => pool.close())
-const { causal } = loadAllCorpusSeeds()
+/** The five smallest relational causal seeds of the corpus, then the smallest whose proof shape is another Tier-B seed. */
+const causal = [
+  'fn6-k5-causal-effects-spine-fp.json#c26-created-record-tp',
+  'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp.json#sealer-sensitive-disclosure-tp',
+  'r305-cc-r3-k4-read-owner-victim-field-update-fp.json#sealer-sensitive-disclosure-tp',
+  'r305-p3-w0-causal-request-sealer-fp.json#sealer-sensitive-disclosure-tp',
+  'r305-created-record-addressee-83b8502479cf-fp.json#message-to-somebody-else-tp',
+  'r305-gap4a-count-dose-control-after-probe-fp.json#gap4a-count-dose-role-denial-control-first-tp',
+].map(pin => recordedSeed(`tests/parity/corpus/${pin}`))
 const SAMPLED = { kind: 'sampled', seed: 1 } as const
 /** The fixtures of a one-fixture fuzz job: 1 while the pool still serves. */
 const servesOne = async (): Promise<number> =>
@@ -103,10 +123,9 @@ test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same
   const again = { fixture: 'again', subject: first.subject }
   const copy = { fixture: 'copy', subject: structuredClone(first.subject) }
   const fixtures = [first, again, ...rest, copy]
-  assert.deepEqual(
-    (await runFuzzShards(pool, fixtures, SAMPLED)).fuzz,
-    fuzzCleanTwins(fixtures, evaluateFuzzSubject),
-  )
+  const pooled = runFuzzShards(pool, fixtures, SAMPLED)
+  const whole = fuzzCleanTwins(fixtures, evaluateFuzzSubject)
+  assert.deepEqual((await pooled).fuzz, whole)
   // A baseline that does not confirm keeps its own name under both fixtures too.
   const refused = { kind: 'kis', snapshot: { facts: [], claims: {} } } as const
   const misses = [
@@ -138,16 +157,42 @@ test('a job that throws rejects PoolJobThrew and its worker keeps serving', asyn
 })
 
 test('the Tier-B check on the pool, one job per seed, equals one in-thread tierBCheck over the same seeds', async () => {
-  const seeds = modelSeedsOf(causal).slice(0, 2)
-  const report = await runTierBShards(pool, seeds, 'sampled')
-  assert.deepEqual(report, tierBCheck(seeds, IN_MEMORY_EVALUATORS))
+  const seeds = [causal[0]!, causal.at(-1)!].flatMap(s => modelSeedsOf([s]))
+  const pooled = runTierBShards(pool, seeds, 'sampled')
+  const whole = tierBCheck(seeds, IN_MEMORY_EVALUATORS)
+  const report = await pooled
+  assert.deepEqual(report, whole)
   assert.ok(report.seeds === 2 && report.checked > 0)
+  assert.deepEqual(report.unrealizedAxioms, [])
   // A full plan also judges the stored bytes.
-  assert.deepEqual(
-    await runTierBShards(pool, seeds.slice(0, 1), 'full'),
-    tierBCheck(seeds.slice(0, 1), MODEL_EVALUATORS),
-  )
+  const pooledFull = runTierBShards(pool, seeds.slice(0, 1), 'full')
+  const wholeFull = tierBCheck(seeds.slice(0, 1), MODEL_EVALUATORS)
+  assert.deepEqual(await pooledFull, wholeFull)
   assert.deepEqual(await runTierBShards(pool, [], 'full'), tierBCheck([], MODEL_EVALUATORS))
+})
+
+test('the TP-invariance run on the pool, one job per side, equals one in-thread runFuzz over the same fixtures', async () => {
+  // Two fixtures a side; a clean twin is a fixture only beside a true positive of its archetype.
+  const cases = [
+    'abn-missing-auth-prg-formatted-email-mint-tp',
+    'account-alias-sibling-session-tp',
+    'abn-r5-rule8-anon-session-mirror-ad61a249de17-fp',
+    'abn-w1-missing-auth-prg-pending-signup-new-cookie-served-fp',
+    'r305-abn-r7-wire-csrf-binding-tp',
+  ].map(corpusCase)
+  const fixtures = discoverFixtures(cases).slice(0, 4)
+  const opts = { combos: true, exhaustive: false, seed: GATE_SEED }
+  const pooling = runFuzzOnPool(pool, fixtures, opts)
+  const whole = runFuzz(fixtures, kernelEvaluate, opts)
+  const pooled = await pooling
+  /** The run with its rows in one fixed order: the pool lists one side after the other. */
+  const ordered = (run: FuzzRun) => ({
+    ...run,
+    cells: run.cells.toSorted((a, b) => (a.cell < b.cell ? -1 : 1)),
+    inapplicablePairs: run.inapplicablePairs.toSorted(),
+  })
+  assert.deepEqual(ordered(pooled), ordered(whole))
+  assert.ok(whole.inapplicablePairs.length > 0 && whole.cells.some(c => c.side === 'fp'))
 })
 
 test('shard ranges tile [0, count) contiguously', () => {
@@ -248,10 +293,14 @@ test('the pre-enqueue clean-twin fuzz suites never load the pool or its worker b
   )
 })
 
-test('a replay worker loads the KIS reader without the live binding-ledger producer (about 470 more modules)', () => {
+test('a replay worker loads the KIS reader without a live round producer (each brings the prove host: 470+ modules)', () => {
   const worker = moduleClosure('scripts/lib/clean-twin-property-worker.mts')
-  const producer = 'src/server/verify/coding-prove/prove-binding-ledger.ts'
+  const producers = ['src/server/verify/coding-prove/prove-causal-temporal-producer.ts']
   assert.ok(worker.has('src/server/verify/replay/kernel-input-snapshot.ts'))
   assert.ok(worker.has('src/server/verify/coding-prove/binding-ledger-canonical.ts'))
-  assert.equal(worker.has(producer), false, `${producer} is back in every replay worker's graph`)
+  assert.ok(worker.has('src/server/verify/coding-prove/temporal-revocation-scope.ts'))
+  for (const producer of producers) {
+    assert.ok(isFile(producer), producer)
+    assert.equal(worker.has(producer), false, `${producer} is back in every replay worker's graph`)
+  }
 })

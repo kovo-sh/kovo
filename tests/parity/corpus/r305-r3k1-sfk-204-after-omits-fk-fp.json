@@ -6,8 +6,8 @@
   "description": "FN-R3-20 FP pin: the probe answers an empty 204 and the afterRead carries the mutation canary, but the server re-homed the row onto the prober's own team, so the victim FK never persisted. Must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -33,6 +33,7 @@ function cli(argv: readonly string[]): number {
         baseSha: need('base'),
         stateDir: need('state-dir'),
         logPath: need('log'),
+        env: process.env,
       })
       if (m.line) process.stderr.write(`[merge-stream] ${m.line}\n`)
       return m.ok ? 0 : INFRA_FAULT_EXIT

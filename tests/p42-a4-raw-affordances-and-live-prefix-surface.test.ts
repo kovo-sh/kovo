@@ -1,5 +1,5 @@
 /**
- * P42 A4 (Rung 1, hermetic, `$0`, < 5s): one real engine run delivers the raw host summary through `wait_for_workers`
+ * P42 A4 (Rung 1, hermetic, `$0`, < 5s): one real engine run delivers the live route count on `[host progress]`
  * and the concrete live paths through the `route-coverage.json` it points at. The KV prefix is pinned by
  * `swarm-prompt-kv-prefix.test.ts`; none of these facts is rendered into a prompt.
  */
@@ -37,11 +37,10 @@ test('one engine run delivers the live route count and the file holding the path
   })
   t.after(() => rt.dispose())
   const stdin = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/7', '/ctx/api/users']
-    .map(path => `await kovo.http('bob', '${path}')`)
+    .map(path => `await kovo.user('bob').fetch('${path}')`)
     .join('\n')
   const calls: readonly (readonly [string, object])[] = [
     ['bash', { command: 'kovo-run', stdin }],
-    ['wait_for_workers', { waitSec: 1 }],
     ['bash', { command: 'cat /kovo-shared/route-coverage.json' }],
     ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
   ]
@@ -71,14 +70,26 @@ test('one engine run delivers the live route count and the file holding the path
     signal: undefined,
   })
   const texts = transcript.map(m => String(m.content ?? ''))
-  const waited = texts.find(c => c.includes('"hostSummary"'))
-  assert.ok(waited, 'wait_for_workers answered')
+  const progress = texts.find(c => c.startsWith('[host progress]')) ?? ''
+  const [footer, ...facts] = progress.split('\n')
   assert.match(
-    waited,
-    /"queuedFinders": 0,\s*"queuedProvers": 0,\s*"liveRoutes": 4,\s*"getOnlyPaths": \d+,\s*"unsentAllowedPaths": \d+,\s*"routeCoverageFile": "[^"]*route-coverage\.json"/,
+    footer!,
+    / max_children=0 .* live_routes=4 .* route_coverage=\S*route-coverage\.json$/,
   )
+  const served = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/:id', '/ctx/api/users']
+    .map(
+      path =>
+        `GET ${path} (authz,input_execution,header_contract) ` +
+        'coverage=single_persona_2xx served=bob untested=anonymous proves=0',
+    )
+    .join('; ')
+  assert.deepEqual(facts, [
+    `[host facts] unproved_served_claims=4 [${served}]`,
+    '[host facts] unsent_mutating_ops=1 [POST /ctx/api/items/:id/share]',
+    '[host facts] unvisited_source_dirs=1 [src/]',
+  ])
   const coverage = texts.find(c => c.includes('"operations": ['))
-  assert.ok(coverage, 'the file the summary names reads back')
+  assert.ok(coverage, 'the file the footer names reads back')
   assert.match(coverage, /"liveExemplar": "\/ctx\/api\/items\/7"/)
   assert.match(
     coverage,

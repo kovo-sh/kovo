@@ -252,7 +252,7 @@ export function forbiddenReason(argv: string[], git: () => GitContext): string |
     if (rest.includes('--preflight') || rest.includes('--print-static-checks')) return null
     return (
       'full `worker-gate.sh` is merge-gate only (it runs once on the merged tree). Run ' +
-      `\`${WORKER_SELF_CHECK_COMMAND}\` + \`bash scripts/sim-gate.sh\` instead (coding sessions never run the unsharded ` +
+      `\`${WORKER_SELF_CHECK_COMMAND}\` instead (coding sessions never run the unsharded ` +
       '`--preflight` either; the sharded pre-enqueue check runs it after you exit).'
     )
   }

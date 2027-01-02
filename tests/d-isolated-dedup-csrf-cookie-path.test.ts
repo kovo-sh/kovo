@@ -9,6 +9,7 @@
  * 3. A8-08: a name held at several paths sends the longest path that reaches the request, from the vault, an isolated
  *    login and the jar alike.
  */
+import { ASKED_BY_HOST } from '../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -28,6 +29,7 @@ import {
   isolatedSessionToPersonaHeaders,
   mintedSessionToIsolatedResult,
 } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import type { IsolatedMintResult } from '../src/server/boundary/auth/isolated-mint-target.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -239,9 +241,10 @@ test('A8-06: login times are strictly ordered, and a login ended by a sibling ex
   const cache = new IsolatedSessionCache()
   let n = 0
   const mint = async () => mintedLogin({ headers: { Cookie: `sid=${(n += 1)}-abcdefgh` } })
+  const login = loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST)
   const key = { runId: 'r', sessionKey: 'k', personaHandle: HANDLE, origin }
   const at = async (served: { mintedAt: number; deadSince: number | null } | null) => {
-    const out = served ? await cache.remint(key, served, mint) : await cache.getOrMint(key, mint)
+    const out = served ? await cache.remint(key, served, login) : await cache.getOrMint(key, login)
     assert.ok(out.kind === 'session')
     return out.lookup
   }
@@ -319,7 +322,7 @@ const pathSession = (): MintedPersonaSession => {
 for (const plane of ['shared', 'isolated'] as const) {
   test(`A8-08: the ${plane} vault sends the longest path reaching the request, each name once`, async t => {
     const h = harness(t, plane === 'shared' ? pathSession() : cookieSession('sid=x'), async at => {
-      const session = mintedSessionToIsolatedResult(pathSession(), [at], at)
+      const session = mintedSessionToIsolatedResult(pathSession(), [at], at, { kind: 'none' })
       assert.ok(session)
       return mintedLogin(session)
     })
@@ -356,7 +359,7 @@ test('A8-08: codec: first pair of a repeated name wins; an unscoped pair always 
       ['a', '1'],
     ],
   )
-  const scoped = [{ name: 'sid', value: 'NEW', path: '/app' }]
+  const scoped = [{ name: 'sid', value: 'NEW', path: '/app', domain: null }]
   const at = (path: string) => [
     ...selectVaultHopCookies('sid=NEW; flat=1', scoped, new URL(path, origin)).cookies.keys(),
   ]

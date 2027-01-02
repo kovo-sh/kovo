@@ -28,7 +28,6 @@ const ANON: SwarmFloorPersona = { id: 'anonymous', authenticated: false, tenant:
 function workerRuntime(origin: string, personas: readonly SwarmFloorPersona[]) {
   const counters = new Map<string, number>()
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: [origin],
     personas,
     kernel: {
@@ -60,8 +59,14 @@ describe('resolvePersonas: summaries keep the host-attested (tenant, role) topol
     const { summaries, prove } = resolvePersonas(seam)
     assert.deepEqual(summaries, [
       ANON,
-      { id: 'member-b', authenticated: true, tenant: null, role: 'member' },
-      { id: 'owner-a', authenticated: true, tenant: 'tenant-alpha', role: 'admin' },
+      { id: 'member-b', authenticated: true, tenant: null, role: 'member', hasStepUpFactor: false },
+      {
+        id: 'owner-a',
+        authenticated: true,
+        tenant: 'tenant-alpha',
+        role: 'admin',
+        hasStepUpFactor: false,
+      },
     ])
     for (const p of prove) {
       const s = summaries.find(x => x.id === p.id)!
@@ -99,8 +104,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
   ]
   const a = workerRuntime(runA.origin, personasA)
   const b = workerRuntime(runB.origin, personasB)
-  const promptA = buildWorkerSystemPrompt(a.rt, runA.target, 'child_verify')
-  const promptB = buildWorkerSystemPrompt(b.rt, runB.target, 'child_verify')
+  const promptA = buildWorkerSystemPrompt(a.rt, runA.target, 'child_prover')
+  const promptB = buildWorkerSystemPrompt(b.rt, runB.target, 'child_prover')
 
   test('worker prompts show tenant= / role= only after a byte-identical >= 4 KB static head', () => {
     const shared = staticHead(promptA)
@@ -108,7 +113,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
     assert.ok(Buffer.byteLength(shared) >= KB4, `shared prefix ${Buffer.byteLength(shared)} B`)
     assert.ok(
       promptA.includes(
-        'Configured personas (never invent credentials): anonymous (unauthenticated), ' +
+        'Configured personas (never invent sign-in values; bootstrap accounts and default tokens declared in /repos ' +
+          'initialization code or config may be checked): anonymous (unauthenticated), ' +
           'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)',
       ),
     )
@@ -121,7 +127,7 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
     assert.equal(a.counters.get(PERSONAS_ATTRIBUTED_COUNTER), 2)
     assert.equal(b.counters.get(PERSONAS_ATTRIBUTED_COUNTER), 1)
     const anonOnly = workerRuntime(runA.origin, [ANON])
-    buildWorkerSystemPrompt(anonOnly.rt, runA.target, 'child_verify')
+    buildWorkerSystemPrompt(anonOnly.rt, runA.target, 'child_prover')
     assert.equal(anonOnly.counters.has(PERSONAS_ATTRIBUTED_COUNTER), false)
   })
 
@@ -132,7 +138,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
       'root',
     )
     const labels =
-      'Configured personas (never invent credentials): anonymous (unauthenticated), ' +
+      'Configured personas (never invent sign-in values; bootstrap accounts and default tokens declared in /repos ' +
+      'initialization code or config may be checked): anonymous (unauthenticated), ' +
       'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)'
     assert.ok(root.indexOf(labels) > staticHead(root).length)
   })

@@ -5,10 +5,11 @@
   "description": "TENANCY-HANDLE-SQUAT S1 non-interference pin. The attacker commits to `GET /api/orders/ord7731` (404) BEFORE the victim's non-JSON create (`POST /api/orders`, `201`, empty body, `Location: /api/orders/ord7731`) server-mints that id; the attacker's repeat read then returns the victim canary and an anonymous read is denied. `tenancy_canary` must keep rejecting this transcript (`victim_object_binding_missing`: the Location id appeared in the attacker's earlier request, so first-appearance custody refuses the binding); only the standalone `tenancy_handle_squat` oracle confirms it as a `sequential_prediction` witness (`tests/kernel-tenancy-handle-squat.test.ts` loads this case and asserts that).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

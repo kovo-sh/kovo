@@ -14,7 +14,7 @@ import {
   isEffectiveGrant,
   isShareOrGrantFact,
   objectHasPublicShareIntent,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 
 const JSON_CT = 'application/json'
 const FORM_CT = 'application/x-www-form-urlencoded'

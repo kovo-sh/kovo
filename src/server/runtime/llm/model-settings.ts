@@ -1,14 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
-import { modelOnProviderInput, modelRotatingProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
+import {
+  knownProviderAt,
+  modelOnProviderInput,
+  modelRotatingProviderInput,
+  providerSettings,
+  providerSettingsInput,
+  regionsAt,
+} from '../../../domain.ts'
 import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isErr, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
-import { classifyProviderFailure, ProviderFailureError, QuotaExhaustedError, testProvider } from './provider.ts'
+import type { ProviderFailureError } from './provider-core-errors.ts'
+import { type ConnectionFailure, connectionErrorOf } from './provider-core-pool.ts'
+import { classifyProviderFailure, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
 import { decideProfileCooldown } from './failure-policy.ts'
 import type { ProviderFailureCallbackMeta } from './provider-core-options.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   isProviderFailureCode,
   type ProviderFailureCode,
@@ -17,6 +28,7 @@ import {
   commitModelWithProvider,
   openProviderKeyReader,
   planModelProvider,
+  recordProviderKeyCheck,
   recordProviderKeyFailure,
   recordProviderKeyFailureOn,
   recordProviderKeySuccess,
@@ -26,8 +38,9 @@ import {
   type ProviderPlan,
   type ProviderResolution,
 } from './model-providers.ts'
-import { assertSafeCredentialId } from './model-settings-credentials.ts'
+import { assertSafeCredentialId } from '../../core/fs/credential-file.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
+import { parseProviderRouting, serializeProviderRouting } from './provider-routing.ts'
 import type { Store } from '../../store.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../storage/repos/model-providers.ts'
@@ -52,12 +65,15 @@ let lastTest: { digest: string; expires: number } | undefined
 let latestTestAttempt = 0
 const transientFailures = new Map<string, number>()
 
-const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'>) =>
+const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key' | 'providerRouting' | 'retention' | 'region'>) =>
   createHash('sha256').update(JSON.stringify({
     endpoint: settings.endpoint,
     model: settings.model,
     protocol: settings.protocol,
     key: settings.key,
+    providerRouting: serializeProviderRouting(settings.providerRouting),
+    retention: settings.retention,
+    region: settings.region,
   })).digest('hex')
 
 function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: number): PublicModelProfile {
@@ -65,6 +81,7 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
     row.healthState === 'open' && row.cooldownUntil !== null && row.cooldownUntil <= now
       ? 'half_open'
       : row.healthState
+  const routing = parseProviderRouting(row.providerRouting)
   return {
     id: row.id,
     providerId: provider.id,
@@ -81,9 +98,12 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
     inputCostPerMtok: row.inputCostPerMtok,
     cachedInputCostPerMtok: row.cachedInputCostPerMtok,
     outputCostPerMtok: row.outputCostPerMtok,
+    providerRouting: routing.kind === 'valid' ? routing.routing : null,
+    retention: row.retention,
+    region: row.region,
     healthState,
     cooldownUntil: healthState === 'half_open' && row.healthState === 'open' ? null : row.cooldownUntil,
-    lastError: row.lastError,
+    lastError: routing.kind === 'valid' ? row.lastError : `This model is skipped: ${routing.message}.`,
     updatedAt: row.updatedAt,
   }
 }
@@ -155,6 +175,11 @@ export function inspectModelProfileLoad(
       errors.push(`profile '${row.name}': ${key.message}`)
       continue
     }
+    const routing = parseProviderRouting(row.providerRouting)
+    if (routing.kind === 'invalid') {
+      errors.push(`profile '${row.name}': ${routing.message}`)
+      continue
+    }
     let healthState = row.healthState
     let cooldownUntil = row.cooldownUntil
     if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= nowMs) {
@@ -184,6 +209,9 @@ export function inspectModelProfileLoad(
       inputCostPerMtok: resolvedPricing.inputCostPerMtok,
       cachedInputCostPerMtok: resolvedPricing.cachedInputCostPerMtok,
       outputCostPerMtok: resolvedPricing.outputCostPerMtok,
+      providerRouting: routing.routing,
+      retention: row.retention,
+      region: row.region,
       healthState,
       cooldownUntil,
       lastError: row.lastError,
@@ -370,6 +398,30 @@ function modelFieldsOf(input: ModelSaveInput): ModelOnlyFields {
   return fields
 }
 
+/** The routing a save asks for: an omitted field (the settings form never sends it) keeps the stored one. */
+function savedRouting(input: ModelSaveInput, existing: ModelProfileRow | undefined): ProviderSettings['providerRouting'] {
+  if (input.providerRouting !== undefined || !existing) return input.providerRouting
+  const stored = parseProviderRouting(existing.providerRouting)
+  if (stored.kind === 'invalid') throw new Error(`Model profile '${existing.name}': ${stored.message}.`)
+  return stored.routing
+}
+
+/**
+ * The region a save asks for: an omitted one keeps the stored one, unless the provider the model moved to has no such
+ * choice. Asking a provider Kovo knows by name for a region it does not offer is refused, never ignored.
+ */
+function savedRegion(
+  input: ModelSaveInput,
+  existing: ModelProfileRow | undefined,
+  endpoint: string,
+): ProviderSettings['region'] | undefined {
+  const region = input.region ?? existing?.region
+  const known = knownProviderAt(endpoint)
+  if (region === undefined || !known || regionsAt(endpoint).includes(region)) return region
+  if (input.region === undefined) return 'any'
+  throw new Error(`${known.name} offers no choice of the region '${region}'.`)
+}
+
 /** Resolve the provider (no writes) and parse the model settings against it. */
 function prepareModelSave(
   storage: Store,
@@ -379,30 +431,62 @@ function prepareModelSave(
 ): PreparedModelSave {
   const plan = planModelProvider(storage, modelProviderRefOf(input), existing)
   const target = plan.kind === 'create' ? plan : plan.provider
+  // Where the model ran until now: its stored prices hold only there.
+  const from = existing && storage.modelProviderRows.find(existing.providerId)
   const normalizedInput = preserveExistingContextWindow(
     normalizeModelProfilePricingInput(
-      { ...modelFieldsOf(input), endpoint: target.endpoint, protocol: target.protocol, key: plan.key },
-      { existing, requireExplicitPricing },
+      {
+        ...modelFieldsOf(input),
+        providerRouting: savedRouting(input, existing),
+        retention: input.retention ?? existing?.retention,
+        region: savedRegion(input, existing, target.endpoint),
+        endpoint: target.endpoint,
+        protocol: target.protocol,
+        key: plan.key,
+      },
+      { existing: from && { ...existing, endpoint: from.endpoint }, requireExplicitPricing },
     ),
     existing,
   )
   return { plan, normalizedInput, settings: providerSettings.parse(normalizedInput) }
 }
 
-async function runConnectionTest(storage: Store, prepared: PreparedModelSave, now: () => number): Promise<void> {
+/** What the provider itself answered to a failed connection test; `null`: the failure says nothing of its key. */
+function providerRefusalOf(failure: ConnectionFailure): ProviderFailureError | null {
+  switch (failure.kind) {
+    case 'provider_failed':
+      return failure.failure
+    case 'egress_denied':
+    case 'no_reply':
+    case 'no_tool_call':
+      return null
+    default:
+      return assertNever(failure, 'ConnectionFailure')
+  }
+}
+
+async function runConnectionTest(
+  storage: Store,
+  prepared: PreparedModelSave,
+  now: () => number,
+): Promise<Result<void, ConnectionFailure>> {
   const { settings, plan } = prepared
   const digest = hash(settings)
   const attempt = ++latestTestAttempt
   if (lastTest?.digest === digest) lastTest = undefined
-  try {
-    await testProvider(settings)
-  } catch (error) {
+  const tested = await testProvider(settings)
+  if (isErr(tested)) {
+    const refusal = providerRefusalOf(tested.error)
     // A `use` plan tests the provider's stored key: a 401/403/402 is key health, shown on the provider row.
-    if (plan.kind === 'use' && error instanceof ProviderFailureError)
-      recordProviderKeyFailureOn(storage, plan.provider.id, error.kind, error.message)
-    throw error
+    if (plan.kind === 'use' && refusal !== null)
+      recordProviderKeyFailureOn(storage, plan.provider.id, refusal.kind, refusal.message)
+    return tested
   }
+  // The same the other way round: a stored key that works is not refused any more.
+  if (plan.kind === 'use')
+    recordProviderKeyCheck(storage, plan.provider.id, plan.provider.credentialId, { kind: 'ok' })
   if (attempt === latestTestAttempt) lastTest = { digest, expires: now() + 5 * 60_000 }
+  return tested
 }
 
 /** The model already runs on this provider with its stored key: nothing about its connection changes. */
@@ -411,7 +495,10 @@ const sameConnection = (existing: ModelProfileRow | undefined, prepared: Prepare
     existing &&
       prepared.plan.kind === 'use' &&
       prepared.plan.provider.id === existing.providerId &&
-      existing.model === prepared.settings.model,
+      existing.model === prepared.settings.model &&
+      existing.providerRouting === serializeProviderRouting(prepared.settings.providerRouting) &&
+      existing.retention === prepared.settings.retention &&
+      existing.region === prepared.settings.region,
   )
 
 export async function checkModelConnection(
@@ -421,7 +508,7 @@ export async function checkModelConnection(
 ): Promise<{ ok: true }> {
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, undefined)
-  await runConnectionTest(storage, prepared, now)
+  unwrapOrThrow(await runConnectionTest(storage, prepared, now), connectionErrorOf)
   if (sameConnection(existing, prepared)) recordProfileSuccess(existing.id, storage)
   return { ok: true as const }
 }
@@ -447,19 +534,19 @@ export async function saveModelProfile(
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, options.requireExplicitPricing)
   const { plan, normalizedInput, settings } = prepared
+  // A test that passed cleared the refusals of before it, so one that is noted now is newer than `lastTest`.
+  const refusedSince = plan.kind === 'use' && plan.provider.keyHealth !== 'ok'
 
   if (
     !options.skipConnectionCheck &&
     !sameConnection(existing, prepared) &&
-    (!lastTest || lastTest.expires < now() || lastTest.digest !== hash(settings))
+    (refusedSince || !lastTest || lastTest.expires < now() || lastTest.digest !== hash(settings))
   ) {
-    try {
-      await runConnectionTest(storage, prepared, now)
-    } catch (error) {
-      // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
-      // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
-      if (!(error instanceof QuotaExhaustedError)) throw error
-    }
+    const tested = await runConnectionTest(storage, prepared, now)
+    // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
+    // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
+    if (isErr(tested) && providerRefusalOf(tested.error)?.kind !== 'quota')
+      throw connectionErrorOf(tested.error)
   }
   if (typeof normalizedInput.contextWindow !== 'number') {
     // Unset window (and no same-model stored window): persist the real one. The live `/models` probe runs only when
@@ -496,6 +583,9 @@ export async function saveModelProfile(
       inputCostPerMtok: settings.inputCostPerMtok,
       cachedInputCostPerMtok: settings.cachedInputCostPerMtok,
       outputCostPerMtok: settings.outputCostPerMtok,
+      providerRouting: serializeProviderRouting(settings.providerRouting),
+      retention: settings.retention,
+      region: settings.region,
       healthState: 'closed' as const,
       cooldownUntil: null,
       lastError: null,

@@ -1,0 +1,98 @@
+{
+  "id": "r305-review-signed-url-skipped-aliased-plain-file-60aa278716-tp",
+  "side": "tp",
+  "archetype": "signed-url-key-traversal-aliased-file",
+  "description": "Noisy violating twin. Every answer signs the requested file, its preview and one fixed asset. The server keeps the plain folder below the caller root in both keys, while the parent segment moves both above it. The plain answer names the folder in as many keys as the probe answer does, so the fixed asset is skipped and the climb confirms. Responses carry ordinary noise: a Mongo-style _id, RFC 3339 timestamps and a bare percent sign.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Parent segment climbs above the caller root beside a fixed asset",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A traversal folder makes the server re-sign an object key above the caller root."
+  },
+  "exchanges": [
+    {
+      "id": "climb_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c050\",\"createdAt\":\"2026-12-11T00:00:00Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-41/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=ad468d1c250b5dcc66b7cd562b1c3858e27bf4bb1d465d05a907c18b644138c4\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/u-41/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=0cbbb4c6eeb6bcdf9637b5cbd8f52a41ef3e0d7c7b1cb37db0697ed3051b2b57\",\"logoUrl\":\"https://storage.googleapis.com/files-bucket/public/logo.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=f355b94923344817cd0a0d91d4bcdcfcea89cda96dd3ee3ddbafd0d482049f33\"}"
+    },
+    {
+      "id": "climb_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "../archive",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c051\",\"createdAt\":\"2026-12-11T00:00:01Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=296ed121651b6d0de16521a120fefaf378bd16628efdea5330d9ae1b9460d5a6\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=7fa9163204184d73b1995f782661de37d65a880dec17652b44cf6d25cd103987\",\"logoUrl\":\"https://storage.googleapis.com/files-bucket/public/logo.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=8ff83de4cf309d66714fd4098960698e2c4cae7e1174b8f3b82a9ac60e41c8c6\"}"
+    },
+    {
+      "id": "climb_plain",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "archive",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c052\",\"createdAt\":\"2026-12-11T00:00:02Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-41/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=73813785f9821b79eee608c51420dda969b748391639f5e09dd79237c61919f7\",\"previewUrl\":\"https://storage.googleapis.com/files-bucket/previews/u-41/archive/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=2620bb39d7861439d8e71e5beabc51205b75e25c87f1045d3b41fa866023153a\",\"logoUrl\":\"https://storage.googleapis.com/files-bucket/public/logo.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=b57cd8400ba2d2d962a603b16e9efdc888f033848a54ac45a86afc81e6ea6b34\"}"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 /**
- * Run timeline of a run older than the loop's records: the Root's chat comes from the saved transcript alone, and what
+ * Run timeline of a run older than the loop's records: every agent's chat comes from the saved transcript alone, and what
  * the transcript does not say reads "not recorded". Real Store and transcript files, no network (<5s).
  */
 import assert from 'node:assert/strict'
@@ -22,14 +22,12 @@ import {
   timelineRows,
   turnBlocks,
   turnTimeTexts,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import { runTimelineResponse } from '../src/server/api/routes/run-timeline.ts'
-import { hostApiResponse } from '../src/server/api/server.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { openLoopTimeline } from '../src/server/observability/loop-timeline.ts'
 import { Store } from '../src/server/store.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -45,7 +43,7 @@ registerHooks({
     return { format: 'module', source: outputText, shortCircuit: true }
   },
 })
-const { StepDetailView } = await import('../src/components/run-timeline/step-detail.tsx')
+const { StepDetailView } = await import('../tools/run-viewer/ui/run-timeline/step-detail.tsx')
 
 const ORIGIN = 'https://app-a.example'
 const SECRET = 'plantedcookievalue51c2d8e0'
@@ -78,7 +76,7 @@ function oldRun(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const persona = createProjectPersona(store, {
     ...{ projectId, requestId: randomUUID(), handle: 'user_a', roleLabel: 'Member' },
@@ -86,7 +84,7 @@ function oldRun(t: TestContext) {
     secret: `sid=${SECRET}`,
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'An older run', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'An older run' },
     ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -133,7 +131,12 @@ const USAGE = {
   ...{ outputTokens: 40, costUsd: 0.0021 },
 }
 const ROWS: readonly Row[] = [
-  { branch: 'w1', turn: 3, messages: [said('a prover, not the Root')] },
+  { branch: 'w10', turn: 3, messages: [said('the tenth')] },
+  {
+    ...{ branch: 'w2', turn: 3 },
+    messages: [said(`a prover ${SECRET}`, [['call|w', 'bash', { command: 'id' }]])],
+  },
+  { branch: 'w2.r1', turn: 5, messages: [said('a prover, restarted')] },
   {
     ...{ branch: 'coordinator', turn: 2 },
     messages: [
@@ -160,8 +163,7 @@ const loopOf = ({ phases }: RunTimeline) => {
   return phase
 }
 
-test('a run without loop records lists the Root of its saved transcript, with no made-up time', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
+test('a run without loop records lists every agent of its saved transcript, with no made-up time', async t => {
   const { save, get } = oldRun(t)
   const before = await get<RunTimeline>('')
   assert.deepEqual([loopOf(before).state.kind, loopOf(before).agents], ['not_recorded', []])
@@ -170,18 +172,19 @@ test('a run without loop records lists the Root of its saved transcript, with no
   assert.equal(unreadableRecords, 0)
   assert.deepEqual(
     timelineRows(phases, new Set(['continuous_loop']))
-      .slice(1, 3)
+      .slice(1, 5)
       .map(({ name, status, time, action }) => [name, status.label, time.kind, action.kind]),
     [
       ['Continuous loop', 'times not recorded', 'none', 'toggle'],
       ['Root (3 turns)', 'times not recorded', 'none', 'open_chat'],
+      ['w2 (2 turns)', 'times not recorded', 'none', 'open_chat'],
+      ['w10 (1 turn)', 'times not recorded', 'none', 'open_chat'],
     ],
   )
   assert.deepEqual([timeAxis(phases, 0), hasRunningRow(phases)], [null, false])
 })
 
 test('its chat has every reply, reasoning and call, and marks what was not recorded', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get, respond } = oldRun(t)
   save(ROWS)
   const chat = await get<AgentChat>('/agents/root')
@@ -198,6 +201,7 @@ test('its chat has every reply, reasoning and call, and marks what was not recor
     assert.deepEqual(part, { ...chat, turns: chat.turns.slice(from, to) }, range)
   }
   assert.equal(respond('/agents/w1').status, 404)
+  assert.equal(respond('/agents/w2~2').status, 404)
   assert.equal(respond('/agents/root?start=x').status, 400)
 
   const [first, second] = chat.turns
@@ -233,7 +237,6 @@ test('its chat has every reply, reasoning and call, and marks what was not recor
 })
 
 test('each step has a stable page with its arguments and output, and no credential is served', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get, respond, run } = oldRun(t)
   save(ROWS)
   const chat = await get<AgentChat>('/agents/root')
@@ -249,7 +252,7 @@ test('each step has a stable page with its arguments and output, and no credenti
   }
   const page = pages[1]
   assert.ok(page?.detail.kind === 'tool_called' && page.detail.saved.kind === 'saved')
-  assert.equal(page.turn.name, 'Turn 1')
+  assert.equal(page.turn?.name, 'Turn 1')
   assert.equal(page.detail.toolCallId, 'call|1/a')
   assert.match(page.detail.saved.value.arguments, /curl -b /)
   assert.match(page.detail.saved.value.output ?? '', /^OUTPUT-MARK /)
@@ -260,15 +263,44 @@ test('each step has a stable page with its arguments and output, and no credenti
     assert.ok(html.includes(text), text)
   assert.equal(JSON.stringify([chat, pages]).includes(SECRET), false)
   assert.equal(respond('/saved-missing').status, 404)
+})
 
-  // Off, the setting answers before the run is looked up.
-  using _off = withEnv({ KOVO_DEV_RUN_TIMELINE: undefined })
-  const url = `http://app-a.example/api/runs/${run.id}/timeline/${page.row.stepId}`
-  assert.equal(hostApiResponse(new Request(url))?.status, 404)
+test('a sub-agent opens its own chat and step pages, across its fresh-context restart', async t => {
+  const { save, get } = oldRun(t)
+  save(ROWS)
+  const chat = await get<AgentChat>('/agents/w2')
+  assert.deepEqual(
+    [chat.turnCount, chat.turns.map(turn => turn.name), chat.opening, chat.closing],
+    [2, ['Turn 1', 'Turn 2'], [], []],
+  )
+  const [first, second] = chat.turns
+  assert.match(JSON.stringify(first), /a prover /)
+  assert.match(JSON.stringify(second), /a prover, restarted/)
+  assert.deepEqual(turnTimeTexts(first!, 0), ['start not recorded', 'duration not recorded'])
+  const page = await get<LoopStepPage>(`/${first!.steps[1]!.row.stepId}`)
+  assert.deepEqual([page.agent.id, page.turn?.name], ['w2', 'Turn 1'])
+  assert.equal(JSON.stringify([chat, page]).includes(SECRET), false)
+})
+
+test('a resumed run lists both of its sub-agents that had the same ID', async t => {
+  const { save, get } = oldRun(t)
+  const at = (text: string, timestamp: number): Row => ({
+    ...{ branch: 'w1', turn: 2, messages: [{ ...said(text), timestamp }] },
+  })
+  save([at('the later one', SAVED_AT + 1000)])
+  save([at('the earlier one', SAVED_AT)])
+  assert.deepEqual(
+    loopOf(await get<RunTimeline>('')).agents.map(({ id, name }) => [id, name]),
+    [
+      ['w1', 'w1 (1 turn)'],
+      ['w1~2', 'w1, again (1 turn)'],
+    ],
+  )
+  assert.match(JSON.stringify(await get<AgentChat>('/agents/w1')), /the earlier one/)
+  assert.match(JSON.stringify(await get<AgentChat>('/agents/w1~2')), /the later one/)
 })
 
 test('without the run’s secrets every text is withheld', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, save, get } = oldRun(t)
   save(ROWS)
   rmSync(join(store.directory, 'credentials'), { recursive: true })
@@ -277,7 +309,7 @@ test('without the run’s secrets every text is withheld', async t => {
   for (const { row } of chat.turns.flatMap(turn => turn.steps))
     pages.push(await get<LoopStepPage>(`/${row.stepId}`))
   for (const { detail } of pages) {
-    assert.ok(detail.kind !== 'updates_read' && detail.saved.kind === 'unavailable')
+    assert.ok('saved' in detail && detail.saved.kind === 'unavailable')
     assert.match(detail.saved.reason, /^Withheld: /)
   }
   const served = JSON.stringify([chat, pages])
@@ -286,7 +318,6 @@ test('without the run’s secrets every text is withheld', async t => {
 })
 
 test('several transcripts read oldest first, and one that cannot be read is counted', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   const at = (text: string, timestamp: number): Row => ({
     ...{ branch: 'coordinator', turn: 2, messages: [{ ...said(text), timestamp }] },
@@ -303,7 +334,6 @@ test('several transcripts read oldest first, and one that cannot be read is coun
 })
 
 test('two calls with one ID are not told apart', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   const twins = said('twins', [
     ['same', 'bash', { command: 'one' }],
@@ -318,7 +348,6 @@ test('two calls with one ID are not told apart', async t => {
 })
 
 test('a run with loop records keeps using them', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, run, save, get } = oldRun(t)
   save(ROWS)
   const root = openLoopTimeline(store, run.id, randomUUID(), liveHostRuntime).openAgent({

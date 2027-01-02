@@ -29,8 +29,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { hostname } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { join } from 'node:path'
 import {
   bootIdentity,
   ownerAlive,
@@ -267,7 +266,7 @@ export function withoutMergeLockLease(env) {
 }
 
 /**
- * The merge-train queue lock (`<state>/merge-queue.lock` flock + `.owner` record, merge-train-queue.mjs
+ * The merge-train queue lock (`<state>/merge-queue.lock` flock + `.owner` record, merge-train-queue-store.mts
  * `acquireQueueLock`) is handed off the same way: its holder passes the acquisition's `{ lockPath, pid, nonce }`
  * lease to exactly one child in QUEUE_LOCK_TOKEN_ENV; process ancestry never confers ownership.
  */
@@ -338,6 +337,6 @@ function runCli([command, lockDir, ownerPid, nonce]) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   runCli(process.argv.slice(2))
 }

@@ -7,13 +7,14 @@
     "files": [
       "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/invariants/state-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
       "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
       "src/server/kernel/receipts/composite-receipt-3.ts",
       "src/server/kernel/support/host-order.ts",
       "src/server/kernel/support/stale-privilege-guard.ts",
-      "src/server/kernel/support/transcript-host-view.ts"
+      "src/server/kernel/support/transcript-host-view.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,7 +1,7 @@
 /**
- * @kernel P0s kernel-r305-aks-w1c-wire-rba-6fd74fa19af9-p0-824b38fa42 and -p0-ca9eaeab6b: Family BI
- * (`scripts/lib/clean-twin-mutators-r305-bi-wire-rbac-binding.mts`) refuses the member on a non-canonical spelling, or
- * moves the role write to a self-scoped route (R3-05 rule 8). Every mutant of a confirming round must reject.
+ * @kernel P0 kernel-r305-aks-w1c-wire-rba-6fd74fa19af9-p0-824b38fa42: Family BI
+ * (`scripts/lib/clean-twin-mutators-r305-bi-wire-rbac-binding.mts`) refuses the member on a non-canonical spelling
+ * (R3-05 rule 8). Every mutant of a confirming round must reject.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -17,7 +17,6 @@ const FAMILY = CLEAN_TWIN_MUTATORS.filter(
 )
 const REJECTED_BY = {
   respellRefusedRead: 'missing_canonical_wire_403',
-  unbindRoleSubject: 'wire_rbac_role_assignment_unbound',
 } as const
 
 test('@kernel every variant applies to a confirming round and is rejected by the binding it breaks', () => {
@@ -34,7 +33,7 @@ test('@kernel every variant applies to a confirming round and is rejected by the
   }
 })
 
-test('@kernel every seed is a confirming round of either claim', () => {
+test('@kernel every seed is a confirming round', () => {
   for (const { fixture, subject } of corpus.wireRbac)
     assert.equal(evaluateFuzzSubject(subject).confirmed, true, fixture)
 })

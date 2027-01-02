@@ -23,13 +23,12 @@
 import { lstatSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CanaryHostResolution } from '../../src/server/core/config/canary-host.ts'
+import { unixSocketPathOverflow } from '../../src/server/core/config/unix-socket-path.ts'
 import { probeAndCleanupStaleUnixSocket } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
 /** The relay container's fixed socket name inside its bind-mounted `/run/oob` directory. */
 export const FARM_OOB_RELAY_SOCKET = 'canary.sock'
-/** Linux `sockaddr_un.sun_path` capacity (108 bytes including the terminating NUL). */
-const MAX_UNIX_SOCKET_PATH_BYTES = 107
 /** Env keys an operator may pin; any one of them set disables the relay (mirrors `wof_scan_oob_relay_spec`). */
 export const OOB_RELAY_ENV_KEYS = [
   'KOVO_CANARY_HOST',
@@ -82,7 +81,7 @@ export function resolveFarmOobRelay(
   const dir = join(stateDir, 'target', service)
   if (!isDir(dir)) return null
   const socketPath = join(dir, FARM_OOB_RELAY_SOCKET)
-  if (Buffer.byteLength(socketPath) > MAX_UNIX_SOCKET_PATH_BYTES) return null
+  if (unixSocketPathOverflow(socketPath)) return null
   return { socketPath, publicUrl }
 }
 

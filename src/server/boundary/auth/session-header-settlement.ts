@@ -4,6 +4,7 @@
  * redact. Whether the cookies are a session is decided here too, on the wire: a harmless cookie never stands in for one.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { cookieSlotReaches } from '../../core/http/cookie-scope.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
@@ -21,7 +22,7 @@ import {
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import { allowlistOrigins } from './persona-auth-cookies.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { SignInObservation } from './sign-in-observation.ts'
+import type { Throttled } from './sign-in-failure.ts'
 
 type ProofInput = Parameters<typeof proveIssuedSessionHeaders>[0]
 interface HeldCookies {
@@ -50,8 +51,8 @@ export class UnprovenSessionHeadersError extends PersonaAuthError {
     brandAcrossModuleCopies(this, 'UnprovenSessionHeadersError')
   }
 
-  constructor(message: string, observation: SignInObservation | null = null) {
-    super('AUTH_FAILED', message, observation)
+  constructor(message: string) {
+    super('AUTH_FAILED', message)
   }
 }
 
@@ -194,17 +195,19 @@ export async function settleSessionHeaders(
       /** Operator-declared headers (`loginConfig.headers`): each keeps its declared value on every allowed origin. */
       readonly declared: Readonly<Record<string, string>>
     },
-): Promise<SettledSessionHeaders> {
+): Promise<Result<SettledSessionHeaders, Throttled>> {
   const { persona, cookies, declared, ...proofInput } = input
   const issued = candidateHeaders(input.candidates)
   const headersByOrigin = new Map<string, Record<string, string>>()
   if (Object.keys(declared).length > 0)
     for (const origin of allowlistOrigins(input.scope.allowlist))
       headersByOrigin.set(origin, { ...declared })
-  const proofs = await proveIssuedSessionHeaders({
+  const proved = await proveIssuedSessionHeaders({
     ...proofInput,
     cookieFor: url => cookieHeaderFor(cookies, url),
   })
+  if (isErr(proved)) return proved
+  const proofs = proved.value
   const { pass } = input
   const scrub = [
     ...new Set([
@@ -225,11 +228,11 @@ export async function settleSessionHeaders(
           retired: scrub,
         }
   if (proofs.kind === 'needs_second_sign_in')
-    return {
-      ...{ headersByOrigin, provenOrigins: new Set(), provenValues: [], scrub },
+    return ok({
+      ...{ headersByOrigin, provenOrigins: new Set<string>(), provenValues: [], scrub },
       ...{ custody: custodyOf(new Map(), new Map()), unproven: [] },
       ...{ cookies: proofs.cookies, needsSecondSignIn: true },
-    }
+    })
 
   const declaredNames = new Set(Object.keys(declared).map(name => name.toLowerCase()))
   const undeclared = (headers: Iterable<readonly [string, string]>) =>
@@ -256,7 +259,7 @@ export async function settleSessionHeaders(
   }
   const settled = [...proofs.byOrigin.values()]
   const unproven = [...new Set(settled.flatMap(p => (p.kind === 'unproven' ? [p.reason] : [])))]
-  return {
+  return ok({
     headersByOrigin,
     provenOrigins,
     provenValues,
@@ -265,5 +268,5 @@ export async function settleSessionHeaders(
     unproven,
     cookies: cookieEvidence(input, settled),
     needsSecondSignIn: false,
-  }
+  })
 }

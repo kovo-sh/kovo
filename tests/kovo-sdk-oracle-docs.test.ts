@@ -20,7 +20,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import {
   KOVO_SDK_DOCS,
   renderKovoRunDiscoveryLine,
@@ -52,6 +52,7 @@ import {
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
 
 /** Every LLM-facing text the run renders: SDK docs, topic docs, plane README, tool schemas, preamble, help. */
 function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
@@ -72,30 +73,20 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
   ]
 }
 
-const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const TARGET = 'http://127.0.0.1:9'
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 
-/** A minimal prompt runtime (white-box when `repo`): enough for `buildWorkerSystemPrompt` to render every section. */
-const promptRuntime = (repo: boolean) => ({
-  repo: repo ? { root: '/repo', readFile: async () => '', listFiles: async () => [] } : null,
-  allowedOrigins: [TARGET],
-  personas: [
-    { id: 'owner', authenticated: true, tenant: 't1', role: null },
-    { id: 'outsider', authenticated: true, tenant: 't2', role: null },
-  ],
-  telemetry: { recordCounter: () => {} },
-  kernel: { listOracles: () => ['bola', 'tenancy_canary', 'query_differential'] },
+/** The runtime of a real run: what `buildWorkerSystemPrompt` renders every section from. */
+const RUNTIME = await promptRuntime(after, TARGET, {
+  owner: { tenant: 't1', headers: { authorization: 'Bearer promptOwnerToken42' } },
+  outsider: { tenant: 't2', headers: { authorization: 'Bearer promptOutsiderToken42' } },
 })
 
 /** {@link llmFacingTexts} plus every session prompt surface: system prompts, Root / coordinator tools, briefs, focus lines. */
 function liveRenders(): ReadonlyArray<readonly [string, string]> {
   const out: Array<readonly [string, string]> = [...llmFacingTexts()]
-  for (const repo of [true, false])
-    for (const kind of SESSION_KINDS)
-      out.push([
-        `system:${kind}:repo=${repo}`,
-        buildWorkerSystemPrompt(promptRuntime(repo) as never, TARGET, kind),
-      ])
+  for (const kind of SESSION_KINDS)
+    out.push([`system:${kind}`, buildWorkerSystemPrompt(RUNTIME, TARGET, kind)])
   for (const t of ROOT_SESSION_TOOLS)
     out.push([
       `root tool:${t.function.name}`,
@@ -103,19 +94,14 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
     ])
   for (const t of COORDINATOR_SWARM_TOOLS)
     out.push([`coordinator tool:${t.name}`, JSON.stringify(t)])
-  for (const targetMode of [
-    { kind: 'blackbox', liveBaseUrl: TARGET } as const,
-    { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TARGET } as const,
+  out.push([
+    'root brief',
+    renderRootBrief({
+      target: TARGET,
+      maxChildren: 4,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    }),
   ])
-    out.push([
-      `root brief:${targetMode.kind}`,
-      renderRootBrief({
-        target: TARGET,
-        targetMode,
-        maxChildren: 4,
-        wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-      }),
-    ])
   out.push(['worker brief', renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })])
   out.push([
     'focus',
@@ -321,7 +307,7 @@ describe('pure SDK v2 live renders', () => {
       'system:',
       'root tool:',
       'coordinator tool:',
-      'root brief:',
+      'root brief',
       'worker brief',
       'focus',
     ])
@@ -427,12 +413,12 @@ describe('pure SDK v2 live renders', () => {
     ]
     for (const [text, names] of v1) assert.deepEqual(caught(text), names, text)
     for (const v2 of [
-      "kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'",
-      "await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' } }) })",
-      "kovo.bind({ twinProbe: await kovo.http(t.id, url, { json: { role: 'admin' }, headers: { 'x-role': 'a' } }) })",
+      "await kovo.probe(() => owner.fetch(url))\n  role?: 'probe' | 'control'",
+      "await kovo.probe(() => kovo.user(b.id).fetch(me, { method: 'PATCH', json: { role: 'admin' } }))",
+      "await kovo.control('twinProbe', () => kovo.user(t.id).fetch(url, { json: { role: 'admin' }, headers: { 'x-role': 'a' } }))",
       "await kovo.browser.visit(b.id, '/comments', { attestationNonce: n, role: 'probe' })",
-      "kovo.bind({ probe: await kovo.ws(a.id, { url: '/ws', untilFirstNext: true }) })",
-      'Send the attack request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
+      "await kovo.ws(a.id, { url: '/ws', untilFirstNext: true })",
+      'Send the attack request inside kovo.probe (every other slot is a named kovo.control).',
       "await owner.fetch('/fixture-a/members/' + p.id, { method: 'PATCH', json: { role: 'member' } })",
     ])
       assert.deepEqual(caught(v2), [], v2)
@@ -562,16 +548,16 @@ describe('kovo.d.ts structure', () => {
       assert.equal(dts.includes(retired), false, retired)
     assert.match(dts, /^type KovoCanonicalOracle = "/m)
     assert.match(dts, /^type KovoExchangeRole = "/m)
-    const bindKeys =
-      /^interface KovoBindSlots extends KovoBindParamKeys, [^{\n]+\{\n([\s\S]*?)^\}/m.exec(dts)?.[1]
-    assert.ok(bindKeys !== undefined, 'KovoBindSlots extends the one KovoBindParamKeys list')
+    // One param list: `KovoBindParams` only opens it, and no slot table restates its keys.
     const paramKeys = /^interface KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(dts)?.[1] ?? ''
-    const keysOf = (body: string) => [...body.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)
-    assert.ok(keysOf(paramKeys).length > 0)
-    assert.deepEqual(
-      keysOf(bindKeys).filter(k => keysOf(paramKeys).includes(k)),
-      [],
-      'KovoBindSlots restates KovoBindParamKeys keys',
+    const keys = [...paramKeys.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)
+    assert.ok(keys.length > 0)
+    assert.match(
+      dts,
+      /^interface KovoBindParams extends KovoBindParamKeys \{ \[key: string\]: unknown \}$/m,
     )
+    assert.equal(dts.includes('KovoBindSlots'), false, 'the kovo.bind slot table is back')
+    for (const key of ['fkLeafPath', 'statePath'])
+      assert.equal(dts.match(new RegExp(`^ {2}${key}\\?:`, 'gm'))?.length, 1, `${key} is restated`)
   })
 })

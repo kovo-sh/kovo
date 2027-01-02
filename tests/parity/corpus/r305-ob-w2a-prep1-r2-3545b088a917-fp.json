@@ -6,8 +6,9 @@
   "description": "R3-05 independent review pin for the k2 tenancy-wire-primitives extraction (ob-w2a-prep1-r2). A server-rendered sibling create (`POST /boards/open -> 302 Location: /boards/99/?tab=overview`, digit-free static leaf beside the collection, so PRG custody is `sibling_create` on `boards`) with owner readbacks and a cross-tenant probe echoing the victim canary. The only earlier mention of the id is a whole id token in the owner's own earlier client-sent query, spelled under one percent-escape layer; no earlier page links or names a `/boards/<id>` member, so only the client-sent plane veto (the `clientSentPlanes` helper this refactor introduced, read with escape decoding and own-authority blanking from the moved primitives) can reject. A client that already knew the id names an existing object, never a create, so the binding must fail closed. Without the earlier query the same transcript binds the PRG id.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/tenancy-wire-primitives.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/tenancy-wire-primitives.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

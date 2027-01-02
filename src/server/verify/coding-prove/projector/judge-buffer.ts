@@ -72,7 +72,6 @@ function heldPortOf(live: JudgePort, effects: Effects): JudgePort {
       ? port
       : {
           kind: 'bound',
-          onRbacKernel: queued(port.onRbacKernel),
           onTenancyCanaryEvaluated: queued(port.onTenancyCanaryEvaluated),
           onProjectorSettled: queued(port.onProjectorSettled),
           onCausalProofEvaluated: queued(port.onCausalProofEvaluated),

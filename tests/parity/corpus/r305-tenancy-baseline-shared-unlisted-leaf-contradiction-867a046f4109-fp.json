@@ -6,8 +6,9 @@
   "description": "Opus R3-05 P0 fix-forward pin (okP, pmr-867a046f4109 / pmr-d577577a98b8): the principal_a's own same-numbered record shares a high-entropy seed_batch leaf with the principal_b baseline record, a key no metadata wordlist lists, while its private secretNote leaf differs. The served record contradicts the baseline record at that leaf address, so it is never the principal_b object: verifyBaselineAttribution fails closed with baseline_victim_marker_absent, with no key-name reading.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

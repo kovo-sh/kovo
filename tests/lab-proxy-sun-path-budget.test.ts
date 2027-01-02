@@ -3,7 +3,7 @@
  * workers nest test temp dirs under a long cache path), and stays removable by the recorded-path cleanup.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -37,7 +37,7 @@ function baseOfBytes(t: TestContext, bytes: number): string {
 }
 
 function proxyDir(t: TestContext, base: string): string {
-  const dir = createLabProxyDir(RUN_ID, USER, base)
+  const dir = createLabProxyDir(RUN_ID, () => {}, USER, base)
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -58,7 +58,10 @@ test('a 75+ byte TMPDIR still yields a proxy dir whose run and fork sockets bind
   await bind(t, join(dir, SINKHOLE_SOCKET_FILE))
   await bind(t, join(mkdtempSync(join(dir, 'f')), SINKHOLE_SOCKET_FILE))
   // The recorded-path cleanup removes it, live sockets and fork subdirs included, though it left `baseDir`.
-  assert.equal(safeRemoveLabTempDir(dir, [LAB_PATHS.proxyPrefix]), true)
+  assert.deepEqual(safeRemoveLabTempDir(dir, [LAB_PATHS.proxyPrefix]), {
+    ok: true,
+    value: 'removed',
+  })
   assert.equal(existsSync(dir), false)
 })
 
@@ -99,4 +102,21 @@ test('the sinkhole names an over-long sensor dir instead of a bare EINVAL, befor
     }),
     /kovo-net-sinkhole socket path .* is 120 bytes; AF_UNIX sun_path allows/,
   )
+})
+
+test('a root that may not give the dir to the container user fails at once and leaves no dir', t => {
+  if (uid === 0) return t.skip('a real root may give a dir to anybody')
+  const base = mkdtempSync(join(tmpdir(), 'kb-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  // Like the root of a restricted user namespace: uid 0 by name, and the kernel refuses the `chown`.
+  const { getuid } = process
+  t.after(() => void (process.getuid = getuid))
+  process.getuid = () => 0
+  assert.throws(() => createLabProxyDir(RUN_ID, () => {}, `${uid + 1}:${uid + 1}`, base), {
+    code: 'EPERM',
+    syscall: 'chown',
+  })
+  assert.deepEqual(readdirSync(base), [])
+  const dir = createLabProxyDir(RUN_ID, () => {}, USER, base)
+  assert.equal(statSync(dir).uid, uid)
 })

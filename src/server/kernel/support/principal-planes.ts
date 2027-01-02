@@ -50,6 +50,8 @@ export type PrincipalRequestPlanes =
       readonly decoded: DecodedArgPlanes | null
       /** Multipart planes no decoded argument carries (`[]`: not multipart; the raw body when not one framed envelope). */
       readonly framing: readonly string[]
+      /** The body text the sender chose, without fixed MIME part-framing names ({@link senderBodyOf}); no other plane. */
+      readonly senderBody: readonly string[]
     }
 
 /**
@@ -114,6 +116,49 @@ function framingOf(f: FactExchange, text: string): string[] {
   return [env.preamble, ...env.parts.flatMap(p => [...p.headerValues, ...unread(p)]), env.epilogue]
 }
 
+/** The RFC 2045 / 7578 header names that frame a multipart part. */
+// @syntactic-regex: rfc RFC 2045 §5 / §6, RFC 7578 §4.2 — MIME part-framing header field names
+const MIME_FRAMING_NAMES: ReadonlySet<string> = new Set([
+  'content-disposition',
+  'content-type',
+  'content-transfer-encoding',
+])
+
+/** `entry` without a well-formed MIME framing header name, its value kept; any other or malformed line stays verbatim. */
+function withoutFramingName(entry: string): string {
+  const colon = entry.indexOf(':')
+  const rawName = entry.slice(0, Math.max(colon, 0))
+  return rawName === rawName.trim() && MIME_FRAMING_NAMES.has(rawName.toLowerCase())
+    ? entry.slice(colon + 1).trim()
+    : entry
+}
+
+/**
+ * pmr-9c9abd4a8814: `f`'s body text as its sender chose it. The header names every multipart part must spell
+ * (`Content-Disposition`, `Content-Type`, `Content-Transfer-Encoding`) are RFC 2045 / 7578 grammar, never a value a
+ * principal was handed, yet they are id-shaped and ordinary responses name them too (a CORS header list, an HTML
+ * `http-equiv` meta tag). Only those names go: the boundary, preamble, epilogue, field names, every header value, every
+ * other header line and every part body stay (header lines both raw and as the decoder reads them: it drops a parameter
+ * with an empty key and unescapes the field name). A body not framed by its ONE declared `multipart/*` boundary stays raw and
+ * whole (fail closed).
+ */
+function senderBodyOf(f: FactExchange, text: string): readonly string[] {
+  const declared = Object.entries(f.requestHeaders).filter(
+    ([k]) => k.trim().toLowerCase() === 'content-type',
+  )
+  const ct = declared.length === 1 ? declared[0]![1] : ''
+  if (ct.includes('\r') || ct.includes('\n')) return [text]
+  if (!(ct.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')) return [text]
+  const env = decodeMultipartEnvelope(ct, text)
+  if (env === null || env.boundarySource !== 'header') return [text]
+  const parts = env.parts.flatMap(p => [
+    ...(p.name === null ? [] : [p.name]),
+    ...[...p.rawHeaders.split('\n'), ...p.headerValues].map(withoutFramingName),
+    p.rawBody,
+  ])
+  return [env.boundary, env.preamble, ...parts, env.epilogue]
+}
+
 function requestPlanes(f: FactExchange, text: string, json: unknown): PrincipalRequestPlanes {
   const target = f.pathAndQuery
   const beforeFragment = target.split('#', 1)[0] ?? ''
@@ -128,6 +173,7 @@ function requestPlanes(f: FactExchange, text: string, json: unknown): PrincipalR
     bodyJson: serializedJson(json),
     decoded: extractSelectorPlanes(f.args, f.decodeSucceeded),
     framing: framingOf(f, text),
+    senderBody: senderBodyOf(f, text),
   })
 }
 

@@ -27,6 +27,7 @@ import {
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { createSynthTurnDriver } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -295,13 +296,13 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
       Array.from({ length: WORKERS }, async (_, worker) => {
         const out: string[] = []
         for (let turn = 1; turn <= TURNS; turn++) {
-          const actions = await driver(turnReq(worker, turn))
+          const actions = await servedBy(driver(turnReq(worker, turn)))
           out.push(`${actions[0]?.tool}:${String(actions[0]?.summary)}`)
         }
         return out
       }),
     )
-    const of = (kind: string) => events.filter(e => e.kind === kind)
+    const of = (kind: string) => events(kind)
     const failovers = of('v9.option7.provider_failover')
     const diag = JSON.stringify({
       ms: Date.now() - started,
@@ -311,7 +312,7 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
         e.detail?.failureKind,
         e.detail?.fromProfileId,
       ]),
-      kinds: [...new Set(events.map(e => e.kind))],
+      kinds: [...new Set(events().map(e => e.kind))],
       circuit: runProviderCircuit(runId).getSnapshot(),
     })
 

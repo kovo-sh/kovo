@@ -375,10 +375,10 @@ describe('A5#4 host-randomized stored window through the real prove host (loopba
   }
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    const store = v => kovo.http('anonymous', { method: 'POST', url: '/prefs', json: { rule: v } });
-    const read = () => kovo.http('anonymous', { method: 'GET', url: '/report' });
+    const store = v => kovo.user('anonymous').fetch('/prefs', { method: 'POST', json: { rule: v } });
+    const read = () => kovo.user('anonymous').fetch('/report');
     await store(bp.base);
-    kovo.bind({ baseline: await store(bp.base) });
+    await kovo.control('baseline', () => store(bp.base));
     await store(bp.trueArm);
     await read();
     await store(bp.falseArm);

@@ -148,6 +148,80 @@ export const LLM_TURN_TIMEOUT_BOUNDS = {
   maxTotalTimeoutMs: 600_000,
 } as const
 
+/** The largest model request the provider transport sends by default; past it the call fails `request_size_limit`. */
+// kovo-cap: physical:LLM_REQUEST_DEFAULT_MAX_BYTES
+export const LLM_REQUEST_DEFAULT_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * What a span-claim check's own text (system prompt, tool, claims, spans, probe) may take of that request, as the
+ * transport counts it (`policy-corroboration/span-claim-probe-fit.ts`). The other half stays free for the provider
+ * envelope, which that layer never sees. Past it recorded bodies are cut, and the prompt says so.
+ */
+export const SPAN_CLAIM_REQUEST_MAX_BYTES = LLM_REQUEST_DEFAULT_MAX_BYTES / 2
+
+/**
+ * How much of one recorded body the span-claim check reads inline: a shorter body is whole, a longer one shows this prefix
+ * and the excerpts around what the claims quote or the host planted. The check pays for every page in reasoning, and
+ * whole pages exhausted its output before it reported. Nothing is cut silently: each cut body counts what is not shown.
+ */
+// kovo-cap: physical:SPAN_CLAIM_INLINE_BODY_CHARS (counted per body as `hostOmittedCharacters`)
+export const SPAN_CLAIM_INLINE_BODY_CHARS = 4_096
+
+/** What an excerpt of a cut body shows on each side of the quote, and all a check re-asked after `length` reads inline. */
+// kovo-cap: physical:SPAN_CLAIM_EXCERPT_CONTEXT_CHARS (counted per body as `hostOmittedCharacters`)
+export const SPAN_CLAIM_EXCERPT_CONTEXT_CHARS = 256
+
+/**
+ * The least output room a span-claim check asks the provider for (reasoning and its one `report_span_check` call share
+ * it), whatever lower `maxTokens` its profile row stores. At a stored 16,384, half of one recorded run's checks were cut
+ * mid-reasoning at exactly that count and reported nothing, while served ones already took up to 14,034. It is a floor:
+ * a profile that allows more keeps its own ceiling. `SPAN_CLAIM_OUTPUT_WINDOW_SHARE` bounds it on a small window.
+ */
+// kovo-cap: physical:SPAN_CLAIM_OUTPUT_FLOOR_TOKENS
+export const SPAN_CLAIM_OUTPUT_FLOOR_TOKENS = 65_536
+
+/** The most of a profile's context window that floor may take, so the prompt still fits a small local model. */
+export const SPAN_CLAIM_OUTPUT_WINDOW_SHARE = 0.25
+
+/** What one conversation of a judging used in all, and its longest single reply. */
+export interface RecordedUse {
+  readonly uncachedInputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly longestReplyTokens: number
+}
+
+/**
+ * What judging one case uses, until the run has judged one itself. It only sizes the money the main part leaves; what a call
+ * is set aside at is a true bound of its own, so an estimate too low never overspends.
+ * Source: the 1,532 judgings and 863 checks of 184 recorded runs (2026-12-25 to 2026-12-30), the mean over runs of each
+ * run's mean. A judging cost $0.006 on small targets and $0.033 on real applications.
+ */
+export const RECORDED_JUDGING_USE = Object.freeze({
+  judge: {
+    uncachedInputTokens: 70_072,
+    cachedInputTokens: 716_225,
+    outputTokens: 11_034,
+    longestReplyTokens: 2_314,
+  },
+  check: {
+    uncachedInputTokens: 19_963,
+    cachedInputTokens: 3_218,
+    outputTokens: 7_475,
+    longestReplyTokens: 6_847,
+  },
+  /** Only a conviction has its claims checked. */
+  checksPerJudging: 0.5,
+} as const satisfies {
+  readonly judge: RecordedUse
+  readonly check: RecordedUse
+  readonly checksPerJudging: number
+})
+
+/** Longest wait for OpenRouter's record of a finished generation; past it the turn keeps no upstream name. */
+// kovo-cap: physical:OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS
+export const OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS = 3_000
+
 /**
  * Physical read ceiling for ONE committed blob a Tier 2 Judged citation resolves (`git show <intakeHeadSha>:<path>`,
  * `policy-corroboration/span-attestor.ts`): a larger blob fails the citation closed as `blob_over_ceiling`.
@@ -161,7 +235,8 @@ export const TIER2_CITED_BLOB_MAX_BYTES = 8 * 1024 * 1024
  * transient fault episode demotes the profile behind its healthy siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), so turns
  * stop failing back to it every time its circuit cools down. At `stickyConsecutiveStalls` consecutive episodes (a
  * flapping profile) the demotion becomes the bounded sticky window `stickyCooldownMs`, so turns route straight to the
- * healthy sibling instead of re-stalling on it every turn; once the window expires the profile may be probed again.
+ * healthy sibling instead of re-stalling on it every turn (sessions pinned to it too, when the episodes were stream drops
+ * or stalls inside one circuit window and the sibling serves the same model); once the window expires the profile may be probed again.
  * A demoted profile is still a last-resort hop (all-demoted pools lead with the earliest-expiring demotion), so routing
  * never loses a profile. The counter resets once a post-cooldown recovery runs stall-free for one full cooldown.
  */
@@ -175,13 +250,45 @@ export const PROVIDER_FAILBACK_BACKOFF_BOUNDS = Object.freeze({
 /**
  * Turn-boundary failback of a fallback sticky pin (`runtime/llm/provider-circuit.ts` `orderCandidates`). A session
  * pinned to a lower-priority fallback after a transient primary fault stays KV-pinned to it while it serves well. Once
- * the higher-priority lead is `CLOSED` and undemoted again, the pin is released at the next turn boundary (never
- * mid-turn) only when the fallback's rolling median served latency is at least `slowFallbackLatencyRatio` times the
- * lead's. Pin age never releases a pin: bouncing a healthy KV-warm session costs a full cold prefill for nothing.
+ * the higher-priority lead is routable (or `HALF_OPEN` with a free probe slot) and undemoted again, the pin is released
+ * at the next turn boundary (never mid-turn) only when the fallback's recent median served latency is at least
+ * `slowFallbackLatencyRatio` times the lead's, or when the lead has no latency sample yet (one session at a time measures
+ * it). Behind such a slow fallback a demotion holds the lead back for at most `slowFallbackProbeCooldownMs`, not the
+ * whole sticky window. Pin age never releases a pin: bouncing a healthy KV-warm session costs a cold prefill for nothing.
  */
 export const PROVIDER_FALLBACK_PIN_BOUNDS = Object.freeze({
   slowFallbackLatencyRatio: 2,
+  slowFallbackProbeCooldownMs: 60_000,
 } as const)
+
+/**
+ * Assumed uncached prefill throughput (tokens per second) that extends first-event timeouts (`provider-runtime-policy.ts`).
+ * Calibration: a deliberate worst case, not a measured mean. Providers usually prefill faster, so the estimate errs
+ * towards a longer timeout. Recalibrate from first-token latency of uncached turns.
+ */
+const COLD_PREFILL_TOKENS_PER_SECOND = 2_500
+
+/**
+ * Expected uncached prefill throughput (tokens per second) that prices moving a warm conversation off a saturated primary
+ * (`runtime/llm/provider-circuit-spillover.ts`). A break-even estimate, never a timeout.
+ * Calibration: 76 cold prompts from 24 recorded scans: median 16,756 tok/s, slowest quarter 10,495 tok/s, secondary
+ * provider alone 7,468 tok/s (10 samples). Set near the slowest provider, so a move rarely costs more than the wait.
+ */
+export const SATURATED_PIN_SHIFT_PREFILL_TOKENS_PER_SECOND = 8_000
+
+/** Estimated time (ms) a provider with a cold cache spends reading `promptTokens`; the worst case unless given a rate. */
+export function estimatedColdPrefillMs(
+  promptTokens: number,
+  tokensPerSecond: number = COLD_PREFILL_TOKENS_PER_SECOND,
+): number {
+  return Math.ceil((promptTokens / tokensPerSecond) * 1_000)
+}
+
+/**
+ * Newest served-turn latency samples behind a recent median (`runtime/llm/provider-latency.ts`), so a provider that slows
+ * down mid-run is seen within a few turns. Every sample is still kept for the rolling p99.
+ */
+export const PROVIDER_RECENT_LATENCY_SAMPLES = 16
 
 /**
  * Active-streaming provider deadline (`runtime/llm/provider-stream-deadline.ts`, the `live-turn-driver.ts` hard guard).
@@ -212,7 +319,7 @@ export interface ProviderFailoverWindow {
 }
 
 /**
- * HA-W0-3: per-tier failover switch windows (`provider-runtime-policy.ts` `resolveTurnTimeouts`, `live-turn-driver.ts`
+ * HA-W0-3: per-tier failover switch windows (`provider-runtime-policy.ts` `resolveTurnTimeouts`, `live-turn-timeouts.ts`
  * `resolveV9TurnTimeouts`). Fast models fail over at 10s because a stall there is almost always a dead provider. Medium
  * and reasoning tiers think silently before the first substantive token, so the same window would abandon healthy
  * reasoning turns whenever a backup exists. Every window is a base: the profile's rolling served-latency p99 floors it

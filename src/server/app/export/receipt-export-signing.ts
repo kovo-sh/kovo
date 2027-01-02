@@ -1,11 +1,25 @@
 /**
  * Portable ProofReceipt export — workspace Ed25519 signing-key custody and bundle signing bytes.
  */
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomUUID,
+} from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+} from 'node:fs'
 import { join } from 'node:path'
-import { canonicalJson } from '../../core/scope/policy.ts'
+import { canonicalJson } from '../../core/json/canonical-json.ts'
 import type { Store } from '../../store.ts'
 import type {
   ProofReceiptExportPayload,
@@ -13,6 +27,8 @@ import type {
   ReceiptSigningKeyPair,
 } from './receipt-export-types.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+import { createFileDurable, writeFileDurable } from '../../core/fs/durable-file.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 
 const RECEIPT_SIGNING_KEY_FILE = 'receipt-signing.ed25519.pem'
 const RECEIPT_SIGNING_PUB_FILE = 'receipt-signing.ed25519.pub.pem'
@@ -22,10 +38,13 @@ export function ed25519KeyId(publicKey: KeyObject): string {
   return `ed25519:${createHash('sha256').update(der).digest('hex').slice(0, 16)}`
 }
 
+const PUBLIC_KEY_MODE = 0o644
+
+/** `not_a_key`: a power cut damaged the file, or it needs a passphrase. Receipts signed with its key carry their own public key. */
 function readValidatedReceiptSigningKey(
   privateKeyPath: string,
   publicKeyPath: string,
-): ReceiptSigningKeyPair {
+): Result<ReceiptSigningKeyPair, { kind: 'not_a_key'; cause: unknown }> {
   const st = lstatSync(privateKeyPath)
   if (st.isSymbolicLink() || !st.isFile()) {
     throw new Error('Receipt signing private key must be a regular file.')
@@ -34,26 +53,31 @@ function readValidatedReceiptSigningKey(
     throw new Error('Receipt signing private key must have owner-only (0600) permissions.')
   }
   const pem = readFileSync(privateKeyPath, 'utf8')
-  const privateKey = createPrivateKey(pem)
+  let privateKey: KeyObject
+  try {
+    privateKey = createPrivateKey(pem)
+  } catch (cause) {
+    return err({ kind: 'not_a_key', cause })
+  }
   if (privateKey.asymmetricKeyType !== 'ed25519') {
     throw new Error('Receipt signing private key must be an Ed25519 key.')
   }
   const publicKey = createPublicKey(privateKey)
-  if (!existsSync(publicKeyPath)) {
+  if (!statSync(publicKeyPath, { throwIfNoEntry: false })?.size) {
     try {
       const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
-      writeFileSync(publicKeyPath, publicPem, { mode: 0o644 })
+      writeFileDurable(publicKeyPath, publicPem, PUBLIC_KEY_MODE)
     } catch {
       /* best-effort convenience export */
     }
   }
-  return {
+  return ok({
     privateKey,
     publicKey,
     keyId: ed25519KeyId(publicKey),
     privateKeyPath,
     publicKeyPath,
-  }
+  })
 }
 
 /**
@@ -68,27 +92,34 @@ export function loadOrCreateReceiptSigningKeyPair(storage: Store): ReceiptSignin
   const privateKeyPath = join(credDir, RECEIPT_SIGNING_KEY_FILE)
   const publicKeyPath = join(credDir, RECEIPT_SIGNING_PUB_FILE)
 
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const keyId = ed25519KeyId(publicKey)
   if (existsSync(privateKeyPath)) {
-    return readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+    const kept = readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+    if (kept.ok) return kept.value
+    const movedTo = `${privateKeyPath}.unreadable-${randomUUID()}`
+    renameSync(privateKeyPath, movedTo)
+    const { code } = kept.error.cause as NodeJS.ErrnoException
+    console.warn(
+      JSON.stringify({ type: 'receipt.signing_key.replaced', code, movedTo, newKeyId: keyId }),
+    )
   }
 
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
   const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
   try {
-    writeFileSync(privateKeyPath, privatePem, { mode: 0o600, flag: 'wx' })
-    chmodSync(privateKeyPath, 0o600)
-  } catch (err) {
-    if ((err as { code?: string }).code === 'EEXIST') {
-      return readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
-    }
-    throw err
+    createFileDurable(privateKeyPath, privatePem)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    const other = readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+    if (other.ok) return other.value
+    throw error
   }
-  writeFileSync(publicKeyPath, publicPem, { mode: 0o644 })
+  writeFileDurable(publicKeyPath, publicPem, PUBLIC_KEY_MODE)
   return {
     privateKey,
     publicKey,
-    keyId: ed25519KeyId(publicKey),
+    keyId,
     privateKeyPath,
     publicKeyPath,
   }

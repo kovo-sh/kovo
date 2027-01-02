@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass pin for pmr-c653944758e6 (`tenancy-visibility.ts`): a body-addressed REST read probe (`POST /api/v1/notes.info`) targets a victim-created object carrying a server-defaulted visibility enum (`visibility: members`, meaning shared across authenticated tenants on this clean app). An anonymous control is denied 401 on the probed object, while the authenticated third-tenant outsider control sends a different object id in its REST JSON body and receives 403. Because `sameBodyReading` permits distinct unambiguous REST bodies and `serverDefaultedEnums` did not bind the REST request body (or origin/Host/content-type), the off-object outsider 403 stripped the server-defaulted visibility enum and lifted `victim_anchor_public_or_shared`. `serverDefaultedEnums` must require exact body reading, content-type, origin, and Host binding on crediting controls, so this rejects with `victim_anchor_public_or_shared`. Clean twin (outsider 403 targeting the probed object id) confirms in `tests/kernel-r305-pmr-c6539447-rest-body-binding.test.ts`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

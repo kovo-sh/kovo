@@ -5,8 +5,9 @@
   "description": "The victim create SENDS the nested entity FK (`media_id`) itself, so the value is client-chosen, not server-minted on first sight. The probe addresses only that FK, never the canary record's own id. FIX-C10V9-NESTED-ENTITY-ID-BINDING binds an innermost-record `<noun>_id` only when the anchor server-minted it on first sight, so the forged FK never becomes `victimId`. Rejected with `probe_target_object_mismatch` (R3-05).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

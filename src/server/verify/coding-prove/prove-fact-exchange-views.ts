@@ -6,14 +6,22 @@
  */
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import {
+  sessionEvidenceTagsOf,
+  type MintedCanaryInput,
+  type RawFactExchangeInput,
+} from '../../kernel/fact-graph/types.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import { kernelBodySourceOf, kernelOrderOf, kernelWireCoreOf } from './prove-exchange-views.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
+import { armIdentityInSession, custodyInSession } from './prove-session-gap.ts'
 import type { RoundState } from './prove-round-state.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
+import { projectKernelExchange } from './prove-prior-run-grants.ts'
+import type { AbsentAnonControls } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 
 /** Live counter: round fact inputs that carried projected broker wire-auth custody (delta = exchanges per call). */
 const WIRE_AUTH_CUSTODY_PLUMBED_COUNTER = 'coding_prove.wire_auth_custody.plumbed'
@@ -37,13 +45,16 @@ export const recordedArmIdentityOf = (
   fact: { readonly armIdentity?: Readonly<HostArmIdentity> } | undefined,
 ): Readonly<HostArmIdentity> => liveFactArmIdentityOf(fact ?? {})
 
-/** The run fact log's sealed arm identity of one recorded exchange ({@link recordedArmIdentityOf}). */
-export function factLogArmIdentity(
-  core: ProveHostCore,
-  exchangeId: string,
-): Readonly<HostArmIdentity> {
-  return recordedArmIdentityOf(evidenceFactLog(core.evidence)?.getExchange(exchangeId))
-}
+/**
+ * A page load the host itself opened (a render sweep's or a settled visit's), which no round exchange records: its run
+ * fact as a kernel fact input, with the same sealed broker arm identity a round exchange carries.
+ */
+export const hostVisitFactExchange = (
+  fact: Readonly<HostExchangeFact>,
+): Omit<RawFactExchangeInput, 'seq'> & { readonly armIdentity: Readonly<HostArmIdentity> } => ({
+  ...projectKernelExchange(fact).raw,
+  armIdentity: recordedArmIdentityOf(fact),
+})
 
 /**
  * The round's recorded exchanges as kernel fact inputs (raw wire bytes from the fact log when bound). C104a W1: each
@@ -59,6 +70,7 @@ export function roundFactExchanges(
   HostOrderFields & {
     readonly wireAuthCustody: WireAuthCustodyPlane
     readonly armIdentity: Readonly<HostArmIdentity>
+    readonly absentAnonControls?: AbsentAnonControls
   })[] {
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
@@ -73,8 +85,11 @@ export function roundFactExchanges(
       attestedAuthHeaders: attestedAuthHeadersOf(fact),
       requestBody: wire.requestBody ?? null,
       ...kernelOrderOf({ kind: 'round_tick', state }, ex.exchangeId),
-      wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
-      armIdentity: recordedArmIdentityOf(fact),
+      wireAuthCustody: custodyInSession(ex, wireAuthCustodyPlane(factLog, fact, core.onCounter)),
+      armIdentity: armIdentityInSession(ex, recordedArmIdentityOf(fact)),
+      ...(ex.absentAnonControls ? { absentAnonControls: ex.absentAnonControls } : {}),
+      // A refusal the broker tagged as session loss must reach the kernel tagged: it denies nobody.
+      ...sessionEvidenceTagsOf(ex),
     }
   })
   const plumbed = out.filter(f => f.wireAuthCustody.kind === 'projected').length

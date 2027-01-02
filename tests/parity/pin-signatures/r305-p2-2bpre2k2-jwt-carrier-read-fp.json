@@ -1,4 +1,4 @@
 {
   "id": "r305-p2-2bpre2k2-jwt-carrier-read-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:control_not_denied:not_denied+causal_boundary_uncontrolled:invalid_control_not_auth_denied+causal_boundary_uncontrolled:invalid_control_not_withheld+causal_boundary_uncontrolled:probe_token_target_served+causal_boundary_uncontrolled:token_custody_unobserved+causal_effect_unwitnessed:private_leaf_unwitnessed+causal_effect_unwitnessed:probe_shape_diverged+causal_spec_malformed:ledger_unsealed+causal_spec_malformed:private_leaf_read_unforged"
 }

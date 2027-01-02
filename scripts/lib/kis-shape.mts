@@ -16,6 +16,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { isAnonymousKisFact } from '../../src/server/verify/policy-corroboration/wire-request.ts'
 import { kisPayloadOf, kisQueryPairsOf } from '../../src/server/verify/replay/kis-capsule-arms.ts'
 import type { KisCausalProofInput } from '../../src/server/verify/replay/kis-causal-capsule.ts'
 import type { KisScenarioCapsule } from '../../src/server/verify/replay/kis-extended-capsules.ts'
@@ -145,7 +146,10 @@ function causalFlawShapeOf(c: KisCausalProofInput): FlawShape {
 
 function scenarioFlawShapeOf(c: KisScenarioCapsule): FlawShape {
   switch (c.family) {
+    case 'cross_account_enrollment':
+      return unmapped('defect')
     case 'same_tenant_refused_then_done':
+    case 'self_role_grant':
       return ROLE_SHAPE
     case 'economic_conservation':
       return {
@@ -154,6 +158,7 @@ function scenarioFlawShapeOf(c: KisScenarioCapsule): FlawShape {
         twins: ['atomic-transaction'],
       }
     case 'query_differential':
+    case 'field_scope_rls':
       return unmapped('defect')
     default:
       return assertNever(c)
@@ -216,6 +221,9 @@ function rolesOf(
   probe: KisFact,
   victim: KisFact,
 ): RoleTopology {
+  // A signed-out probe of an owned object: nobody inside the owner's tenant sent it.
+  if (family === 'tenancy_canary' && isAnonymousKisFact(s, probe) && !isAnonymousKisFact(s, victim))
+    return 'owner-outsider'
   const p = actorOf(s, probe)
   const v = actorOf(s, victim)
   if (p.tenant === null || v.tenant === null || probe.actorPersona === victim.actorPersona)

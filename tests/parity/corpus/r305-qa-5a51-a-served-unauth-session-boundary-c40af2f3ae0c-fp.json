@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/support/typed-outcome.ts",
       "src/server/kernel/support/session-boundary.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

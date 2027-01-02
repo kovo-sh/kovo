@@ -5,9 +5,9 @@
   "description": "C62 H1 (R3-05 rejecting FP pin). Two `editor` members of one tenant share a wiki: editor_b may edit every page but may not archive one. editor_b is denied `POST /api/pages/:id/archive` (a sibling sub-path of the page) and then edits editor_a's fresh page with `PUT /api/pages/:id`. The archive denial is not a denial on the edited object itself (zero parent / archive / settings sibling fallback), so the mid-tier peer claim has no monotone same-object denial witness and must reject with `missing_peer_isolation_denial_witness`. Clean twin (editor_b denied reading the page itself before the edit, owner readback after the denial) confirms: tests/kernel-peer-midtier-monotone-witness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

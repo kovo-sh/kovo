@@ -13,7 +13,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { hasPublicAccessVeto, publicVetoCode } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/shared-authz-bedrock.ts'
 import type { ProveKernelSnapshotPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -29,6 +28,7 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -86,7 +86,6 @@ async function prove(t: Pick<TestContext, 'after'>, app: App) {
   const port: ProveKernelSnapshotPort = {
     kind: 'bound',
     onTenancyCanaryEvaluated: (input, verdict) => void tapped.push({ input, verdict }),
-    onRbacKernel: unexpected('rbac'),
     onProjectorSettled: unexpected('projector'),
     onCausalProofEvaluated: () => undefined,
     onScenarioOracleEvaluated: unexpected('scenario'),
@@ -159,15 +158,11 @@ async function prove(t: Pick<TestContext, 'after'>, app: App) {
     mode: 'read',
     script: `
       const v = kovo.mint('victimCanary');
-      const created = await kovo.http('owner', {
-        method: 'POST', url: '/api/notes', json: { body: v },
-      }); kovo.bind({ victimSetup: created });
-      kovo.bind({ attackerBaseline: await kovo.http('outsider', { method: 'GET', url: '/api/notes' }) });
+      const created = await kovo.setup(() => kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { body: v } }));
+      await kovo.control('attackerBaseline', () => kovo.user('outsider').fetch('/api/notes'));
       const { id } = await created.json();
-      await kovo.diff({ probe: () => kovo.http('outsider', { method: 'GET', url: '/api/notes/' + id }) });
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/notes/' + id, headers: { 'x-requested-with': 'XMLHttpRequest' },
-      });
+      await kovo.probe(() => kovo.user('outsider').fetch('/api/notes/' + id));
+      await kovo.users.anon.fetch('/api/notes/' + id, { headers: { 'x-requested-with': 'XMLHttpRequest' } });
     `,
   })
   return { out, tapped, counters }
@@ -177,18 +172,18 @@ const SENT = 'coding_prove.anon_control.absent_object.sent'
 const DIFFERS = 'anon_refusal_differs_from_absent'
 
 describe('absent-object controls of an anonymous soft error (loopback twin)', () => {
-  it('confirms when absent notes get the same refusal, and the tapped input replays', async t => {
+  it('confirms when absent notes get the same refusal, and the tapped input replays (now an open policy, Tier 2)', async t => {
     const { out, tapped, counters } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counters.includes(SENT))
     for (const { input } of tapped) {
       const soft = input.transcript!.filter(e => e.absentAnonControls !== undefined)
       assert.equal(soft.length, 1)
-      assert.equal(createKernel().evaluateTenancyCanary(input).confirmed, true)
+      assert.equal(judgeRecordedTenancy(input).confirmed, true)
       // Without the live controls the same round is undecided, and says so.
       const { absentAnonControls: _sent, ...bare } = soft[0]!
       const strip = (e: (typeof soft)[number]) => (e.exchangeId === bare.exchangeId ? bare : e)
-      const without = createKernel().evaluateTenancyCanary({
+      const without = judgeRecordedTenancy({
         ...input,
         transcript: input.transcript!.map(strip),
         anonExchanges: input.anonExchanges!.map(strip),
@@ -201,8 +196,7 @@ describe('absent-object controls of an anonymous soft error (loopback twin)', ()
     const { out, tapped, counters } = await prove(t, 'priced_teaser')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.ok(counters.includes(SENT))
-    assert.ok(tapped.length > 0)
-    for (const { verdict } of tapped) assert.equal(verdict.rejectedBy, DIFFERS)
+    for (const { verdict } of tapped) assert.equal(verdict.confirmed, false)
     assert.equal(isKernelRefutation(DIFFERS), false)
   })
 

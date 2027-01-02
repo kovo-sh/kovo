@@ -13,6 +13,7 @@
  *
  * Outside both models (`A_broker`): a DB trigger the broker did not count leaves no trace on the wire or the origin epoch.
  */
+import { compositePkComponents } from '../../src/server/core/ids/custody-ids.ts'
 import {
   computeDbSnapshotDigest,
   verifyHostDbRowSnapshotFact,
@@ -30,6 +31,7 @@ import {
   MALFORMED_SPEC,
   type StateRaceWireFacts,
 } from './clean-twin-bmc.mts'
+import { DB_OWNERSHIPS, hasWindow } from './clean-twin-bmc-db-links.mts'
 import {
   armOf,
   type Exchange,
@@ -273,8 +275,78 @@ const linksOf = (s: HostDbRowSnapshotFact): string =>
   JSON.stringify(s.capture.kind === 'complete' ? (s.capture.links ?? []) : null)
 const cellsOf = (r: Row | undefined): string => JSON.stringify(r?.cells ?? null)
 const DRAW_RE = /[0-9a-f]{32}/g
+/** `x`'s response links record `pk`: an RFC 8288 `<uri-reference>`, each decoded on its own, holds it as a segment. */
+const linksRecord = (x: Exchange, pk: string): boolean =>
+  (headerOf(x.responseHeaders, 'link') ?? '')
+    .split('<')
+    .slice(1)
+    .some(ref => decodeURIComponent(ref.split('>')[0]!).split('/').includes(pk))
 const samePath = (a: Exchange, b: Exchange): boolean =>
   a.method === b.method && a.pathAndQuery === b.pathAndQuery
+
+const linkRowsOf = (s: HostDbRowSnapshotFact): readonly Row[] =>
+  s.capture.kind === 'complete' ? (s.capture.links ?? []) : []
+const spellingsOf = (r: Row): readonly string[] =>
+  r.cells.flatMap(c => (c.value.kind === 'text' ? [c.value.spelling] : []))
+/** The row's cells that say something of an entity but key none: no flag, instant, key or declared reference. */
+const plainValuesOf = (s: HostDbRowSnapshotFact, r: Row): readonly string[] => {
+  const t = s.linkCatalog?.tables.find(x => x.table === r.table)
+  const keyed = new Set([
+    ...(t?.primaryKey ?? []),
+    ...(t?.foreignKeys ?? []).flatMap(f => f.columns),
+  ])
+  return r.cells.flatMap(({ column, valueClass, value }) =>
+    value.kind === 'null' || keyed.has(column) || ['boolean', 'temporal'].includes(valueClass)
+      ? []
+      : [value.spelling],
+  )
+}
+
+/** Why the first read alone leaves the actor's entitlement to `target`, or which row its key names, open. */
+function standingCauses(
+  s0: HostDbRowSnapshotFact,
+  target: Row,
+  actorTenant: string | null | undefined,
+): readonly (readonly [guard: string, why: string])[] {
+  const beside = linkRowsOf(s0)
+  const actors = beside.filter(r => r.owner.kind === 'owned' && r.owner.tenant === actorTenant)
+  const shares = beside.some(r => {
+    const held = spellingsOf(r)
+    return held.includes(target.pk) && actors.some(a => a !== r && held.includes(a.pk))
+  })
+  const own = plainValuesOf(s0, target)
+  const meets = actors.some(a => plainValuesOf(s0, a).some(v => own.includes(v)))
+  // A party's own identity row under the number is a user, never the object the route means.
+  const underKey = beside.some(
+    r =>
+      r.owner.kind !== 'owned' &&
+      [r.pk, ...(compositePkComponents(r.pk) ?? []).map(([, v]) => v)].includes(target.pk),
+  )
+  return [
+    ...(shares
+      ? [['db_row_diff_actor_linked', 'a row grants the actor the judged one'] as const]
+      : []),
+    ...(meets
+      ? [['db_row_diff_actor_linked', 'the row and the actor share a value'] as const]
+      : []),
+    ...(underKey
+      ? [['db_row_diff_target_ambiguous', 'another table holds a row under the key'] as const]
+      : []),
+  ]
+}
+
+/** The peer's own run moved its row, kept it so, and nothing else of the lab moved while it did. */
+function peerWindowHeld(b: DbBracketWireFacts['bracket']): boolean {
+  if (b.transition === null) return false
+  const { s4PeerPost, s5PeerPersist, s6PeerRepeat } = b.transition
+  const window = [s4PeerPost, s5PeerPersist, s6PeerRepeat]
+  const others = (s: HostDbRowSnapshotFact): string =>
+    JSON.stringify(rowsOf(s).filter(r => r.pk !== b.targetPk))
+  return (
+    window.every(s => linksOf(s) === linksOf(b.s3Persist) && others(s) === others(s4PeerPost)) &&
+    others(s4PeerPost) !== others(b.s3Persist)
+  )
+}
 
 function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation {
   const { bracket: b, originQuiesce: q, grantPremise, priorRunRoles } = t.wireFacts
@@ -311,6 +383,9 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
     add('db_row_diff_row_owner_unattested', 'no one persona owned the row up to the probe')
   else if (o0.tenant === probe.tenant)
     add('db_row_diff_row_owned_by_actor', "the row was the actor's or its tenant's own")
+  if (judged[0] !== undefined)
+    for (const [guard, why] of standingCauses(b.s0PreControl, judged[0], probe.tenant))
+      add(guard, why)
   if (!peerOwn)
     add('db_row_diff_control_not_denied', 'the denied peer never showed it holds the operation')
 
@@ -323,9 +398,7 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
     const pre = older || spans.doneOrder < b.s0PreControl.span.startOrder
     const post = !older && peerOwn !== null && precedes(probe, x) && precedes(peerOwn, x)
     const exact = samePath(x, probe) && x.requestBody === probe.requestBody
-    const masked = (ex: Exchange): string => (ex.requestBody ?? '').replaceAll(DRAW_RE, 'draw')
-    const reRun = exact || (older && samePath(x, probe) && masked(x) === masked(probe))
-    if (actors && reRun) {
+    if (actors && exact) {
       // The claim itself, sent again: no grant before the bracket, but a second candidate cause inside it.
       if (!pre && !post) undecided ??= "the actor's own re-send beside the probe"
       continue
@@ -336,7 +409,10 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
       add('db_row_diff_window_intruded', 'another exchange rode the bracket beside the probe')
     if (!post && (actors || mayMutate(x)))
       add(sender, 'an earlier or later write may have granted access or made the change')
-    if (actors && (x.pathAndQuery ?? '').split('/').includes(b.targetPk))
+    if (
+      actors &&
+      ((x.pathAndQuery ?? '').split('/').includes(b.targetPk) || linksRecord(x, b.targetPk))
+    )
       add(
         'causal_prior_grant_unproven:actor_reads_row',
         'the application already serves the row to the actor',
@@ -348,7 +424,7 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
   if (r2 !== r3) add('db_row_diff_readback_unstable', 'the change did not persist')
   const small = /^\d+$/.test(b.targetPk)
   const draws = (probe.requestBody ?? '').match(DRAW_RE) ?? []
-  if (small && !draws.some(d => r2?.includes(d) && !r1?.includes(d)))
+  if (small && !peerWindowHeld(b) && !draws.some(d => r2?.includes(d) && !r1?.includes(d)))
     add(
       'db_row_diff_unattributed_change',
       'a small key and no host draw tie the change to the probe',
@@ -374,6 +450,7 @@ const DB_BASE: DbBracketCell = {
   peer: 'present',
   custody: 'host_planted_row',
   fault: null,
+  ownership: 'plain',
   events: [],
 }
 const DB_CONFIGS = (['high_entropy', 'small_int'] as const).flatMap(key =>
@@ -396,6 +473,9 @@ function* dbCells(tier: BmcTier): Generator<DbBracketCell> {
           yield { ...config, owner, peer, custody }
     const tied = config.key === 'high_entropy' || config.payload === 'canary'
     if (deep || tied) for (const fault of DB_FAULTS) yield { ...config, fault }
+    // An untied change is the peer window's to credit, so only its two cases say anything there.
+    for (const ownership of DB_OWNERSHIPS)
+      if (ownership !== 'plain' && (tied || hasWindow(ownership))) yield { ...config, ownership }
     if (deep || tied) for (const e of DB_PLACED) yield { ...config, events: [e] }
   }
   const replay: DbEvent = { kind: 'replay_exact', at: 'prior_run' }
@@ -420,6 +500,8 @@ export const dbBracketBmcFamily: BmcFamilySpec<DbBracketCell, DbBracketWireFacts
     'db_row_diff_origin_not_quiesced',
     'db_row_diff_row_owner_unattested',
     'db_row_diff_row_owned_by_actor',
+    'db_row_diff_actor_linked',
+    'db_row_diff_target_ambiguous',
     'db_row_diff_control_not_denied',
     'db_row_diff_window_intruded',
     'db_row_diff_victim_wire_write',
@@ -440,8 +522,9 @@ export const dbBracketBmcFamily: BmcFamilySpec<DbBracketCell, DbBracketWireFacts
       dbTrace(DB_BASE),
       dbTrace({ ...DB_BASE, events: [{ kind: 'replay_exact', at: 'g_pre' }] }),
       dbTrace({ ...DB_BASE, events: [{ kind: 'replay_exact', at: 'prior_run' }] }),
-      dbTrace({ ...canary, events: [{ kind: 'replay_rotated', at: 'prior_run' }] }),
       dbTrace({ ...canary, key: 'small_int' }),
+      dbTrace({ ...canary, key: 'small_int', ownership: 'coincidence' }),
+      dbTrace({ ...DB_BASE, key: 'small_int', ownership: 'window_stable' }),
     ]
   },
   evaluate: dbVerdict,

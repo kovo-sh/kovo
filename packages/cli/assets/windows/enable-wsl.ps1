@@ -1,10 +1,11 @@
-# Kovo: the ONLY script that runs elevated. Turns on the two Windows features WSL2 needs and installs the
+# Kovo: the ONLY script that runs elevated. Turns on the Windows features WSL2 still needs and installs the
 # pinned WSL MSI (re-verifying its SHA-256 in the elevated context). Never restarts the machine itself.
+# -Features: their names, separated by commas (`-File` passes no arrays); empty when WSL2 has all it needs.
 # Exit codes: 0 done, 3010 restart required, 2 MSI hash mismatch, anything else = the failing tool's code.
 # -BusyFile: written while the MSI waits behind Windows Installer / Windows Update, so setup can say so (message only:
 # nothing here times out or gives up).
 param(
-  [switch]$EnableFeatures,
+  [string]$Features = '',
   [string]$MsiPath = '',
   [string]$MsiSha256 = '',
   [string]$BusyFile = ''
@@ -28,8 +29,8 @@ function Set-BusyMarker {
   Set-Content -LiteralPath $BusyFile -Value 'busy' -Encoding ascii -ErrorAction SilentlyContinue
   $script:busyMarked = $true
 }
-if ($EnableFeatures) {
-  foreach ($feature in @('Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform')) {
+if ($Features -ne '') {
+  foreach ($feature in $Features.Split(',')) {
     $p = Start-Process -FilePath "$env:SystemRoot\System32\dism.exe" -Wait -PassThru -WindowStyle Hidden `
       -ArgumentList @('/online', '/enable-feature', "/featurename:$feature", '/all', '/norestart')
     if ($p.ExitCode -eq 3010) { $restart = $true } elseif ($p.ExitCode -ne 0) { exit $p.ExitCode }

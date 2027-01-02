@@ -13,7 +13,7 @@
  * by the CLI's real lab CA code) for the Emulate sidecar's front, and the proxy's DNS resolver for the real vendor's
  * public address: every name it is asked for is recorded, so a direct connection attempt to a vendor host is seen.
  */
-import { admitAnyForward } from '../helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from '../helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import https from 'node:https'
@@ -28,8 +28,8 @@ import { CANONICAL_TARGET_DIAL } from '../../src/server/core/ports/universe-dial
 import { EgressGateway } from '../../src/server/boundary/egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
+import { answerLabVendorHop } from '../../src/server/boundary/egress/lab-vendor-hop.ts'
 import {
-  answerLabVendorHop,
   LabVendorSession,
   matchLabVendorHost,
 } from '../../src/server/boundary/egress/lab-vendor-route.ts'
@@ -281,6 +281,7 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     const proxy: EgressLoopbackProxy = await EgressGateway.createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLoopbackOrigin: o => o === app.origin,
       allowLocalLabOrigin: o => o === app.origin,
@@ -314,6 +315,7 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     const refusals: Array<{ url: string; code: LabVendorRefusal }> = []
     const relay = await openLabVendorRelay(lab.routes, {
       custody: { session, secrets: () => [PERSONA_PASSWORD, PERSONA_TOKEN, PERSONA_COOKIE] },
+      signal: new AbortController().signal,
       onRefused: (url, code) => refusals.push({ url: url.href, code }),
     })
     const { proxy, context } = await labContext(app, relay.upstreams)

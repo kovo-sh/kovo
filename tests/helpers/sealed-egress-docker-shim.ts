@@ -33,6 +33,8 @@ export interface ShimContainer {
    * as running between two starts, publishing nothing and answering no name.
    */
   readonly state: 'running' | 'created' | 'exited' | 'restarting'
+  /** Whether its processes are paused (`docker pause`; it is still `Running`, as Docker reports it). */
+  readonly paused?: boolean
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
   /** Its command line (none configured when omitted). */
@@ -51,6 +53,8 @@ export interface ShimContainer {
   }[]
   /** The one network it is on instead of the topology's (another project's own). */
   readonly ownNetwork?: string
+  /** `HostConfig.NetworkMode` in place of the topology's: `container:<id>` runs it in the network of that container. */
+  readonly networkMode?: string
   /** When its current start began; another value is another start. */
   readonly startedAt?: string
   /** What it exited with (0 when omitted). */
@@ -81,6 +85,8 @@ export interface ShimState {
   readonly engine: { readonly host: string; readonly rootDir: string }
   readonly topology: ShimTopology
   readonly fault: ShimFault
+  /** The containers a `pause` of a caller holds, by id. */
+  readonly held: Set<string>
 }
 
 type Doc = Readonly<Record<string, unknown>>
@@ -112,7 +118,15 @@ const networkIdOf = (network: string): string =>
   Buffer.from(network).toString('hex').padEnd(64, '0').slice(0, 64)
 const addressOf = (at: number): string => `172.28.0.${at + 2}`
 
-function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc {
+/** Whether it runs in the network of another container: it is on no network, and its `ports` are that container's. */
+const joinsContainer = (c: ShimContainer): boolean =>
+  c.networkMode?.startsWith('container:') ?? false
+
+function containerDoc(
+  c: ShimContainer,
+  at: number,
+  { topology, held }: Pick<ShimState, 'topology' | 'held'>,
+): Doc {
   const running = c.state === 'running'
   const restarting = c.state === 'restarting'
   const { network } = topology
@@ -125,10 +139,12 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
         .map(p => ({ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) })),
     ]),
   )
-  const joined = [
-    c.ownNetwork ?? network,
-    ...topology.moreNetworks.flatMap(n => (n.members.includes(c.id) ? [n.name] : [])),
-  ]
+  const joined = joinsContainer(c)
+    ? []
+    : [
+        c.ownNetwork ?? network,
+        ...topology.moreNetworks.flatMap(n => (n.members.includes(c.id) ? [n.name] : [])),
+      ]
   return {
     Id: c.id,
     Name: `/${c.name}`,
@@ -136,16 +152,19 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
+      Paused: c.paused === true || held.has(c.id),
       ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
+      FinishedAt: running ? '0001-01-01T00:00:00Z' : '2026-01-01T00:00:05Z',
     },
     Config: {
       ...{ Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
+      Hostname: c.id.slice(0, 12),
       ...{ Entrypoint: c.entrypoint ?? null, Cmd: c.cmd ?? null, WorkingDir: '/app' },
     },
     HostConfig: {
-      NetworkMode: network,
+      NetworkMode: c.networkMode ?? network,
       AutoRemove: c.lifecycle.kind === 'one_off',
-      PortBindings: bindings,
+      PortBindings: joinsContainer(c) ? {} : bindings,
       IpcMode: 'private',
       Tmpfs: c.tmpfs ?? null,
       ReadonlyRootfs: c.readonlyRootfs ?? false,
@@ -176,7 +195,10 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
 function networkDoc(ref: string, topology: ShimTopology): Doc | undefined {
   const { network, containers, moreNetworks } = topology
   const networks = [
-    { name: network, members: containers.flatMap(c => (c.ownNetwork ? [] : [c.id])) },
+    {
+      name: network,
+      members: containers.flatMap(c => (c.ownNetwork || joinsContainer(c) ? [] : [c.id])),
+    },
     ...moreNetworks,
   ]
   const found = networks.find(({ name }) => ref === name || ref === networkIdOf(name))
@@ -312,12 +334,20 @@ function answer(argv: readonly string[], state: ShimState, print: (line: string)
           c => c.name === ref || (ref.length >= 12 && c.id.startsWith(ref)),
         )
         const c = containers[at]
-        return c === undefined ? undefined : containerDoc(c, at, topology)
+        return c === undefined ? undefined : containerDoc(c, at, state)
       }
       const missing = (ref: string) => `Error response from daemon: No such container: ${ref}`
       inspect(positionals, values.format, find, missing, print)
       return
     }
+    case 'pause':
+    case 'unpause': {
+      for (const id of rest) verb === 'pause' ? state.held.add(id) : state.held.delete(id)
+      return
+    }
+    // No container of it ever wrote to its rootfs.
+    case 'diff':
+      return
     case 'network':
     case 'volume': {
       const [sub, ...args] = rest

@@ -5,8 +5,9 @@
   "description": "PMR-E9AED9593BE3 (R2) custody gate, round 3: the victim create server-stamps a `workspace_id` FK on first sight; after the create the prober's own invite-accept answers `409 already_member` and echoes that workspace id, i.e. the prober is already entitled to the container. A non-victim response that carries the FK is custody evidence whatever its status band (409 / 422 / 5xx / 1xx / non-integer), so the FK never binds and the innermost record id `41` stays bound. Must reject with `probe_target_object_mismatch`; main rejected it (wordlist) and the round-2 working tree confirmed it (only 2xx/3xx counted).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

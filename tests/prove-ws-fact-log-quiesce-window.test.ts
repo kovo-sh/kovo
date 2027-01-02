@@ -23,6 +23,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -197,6 +198,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         judgedQuiesceSpan([first, second]),
         {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({
             kind: 'hop_lease',
           }),
@@ -239,6 +241,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         judgedQuiesceSpan(state.exchanges),
         {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({
             kind: 'hop_lease',
           }),
@@ -255,6 +258,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         judgedQuiesceSpan([forged]),
         {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({
             kind: 'hop_lease',
           }),
@@ -262,6 +266,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
       )
       assert.deepEqual(unrecorded, {
         kind: 'run_window',
+        race: 'none',
         proof: { kind: 'unquiesced', reason: 'intervening_mutations_not_excluded' },
       })
 
@@ -273,7 +278,11 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
           unbound.core.evidence,
           unbound.state.exchanges,
           judgedQuiesceSpan(unbound.state.exchanges),
-          { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+          {
+            inScopeOrigins: new Set(),
+            signInCredit: NO_SIGN_IN_CREDIT,
+            leaseWindowOf: () => ({ kind: 'hop_lease' }),
+          },
         ).kind,
         'single_worker_transcript',
       )

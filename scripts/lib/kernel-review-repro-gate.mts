@@ -1,13 +1,16 @@
 /**
- * Host-executed base-vs-HEAD FP repro gate of the kernel review loop (`scripts/kernel-review-loop.mjs`).
+ * Host-executed base-vs-HEAD repro gate of a kernel review: the pre-landing chain runs it through
+ * kernel-review-repro-gate-cli.mts. Only a P0 finding whose script this host
+ * saw answer differently with and without the change may block; every other finding is a non-blocking note.
  *
- * A reviewer-typed P0 finding (`blocking_fp_regression` / `new_oracle_fp`) must carry an inline `reproScript` (the
+ * A P0 claim (`blocking_fp_regression` / `new_oracle_fp` / `lost_real_catch` / unclassified) must carry an inline `reproScript` (the
  * verdict file is the only artifact that crosses a pool-placed reviewer session). The host materializes it as
  * `<logDir>/repro-r<round>-<n>.mjs` and runs `node --permission <script> <repo-root>` (read-only filesystem limited to
  * the tree, the script and the shared node_modules; no child processes, network, workers or writes; REPRO_TIMEOUT_MS
  * wall clock). The last stdout line must be JSON `{ "confirmed": boolean }` with exit 0.
  *   - no script / non-zero exit / malformed / `confirmed !== true` at HEAD -> `hardening_advisory` P1,
- *     `repro_unverified` with the host diagnostic (nothing is dropped);
+ *     `repro_unverified` with the host diagnostic (nothing is dropped); a non-zero exit in a worktree that lacks an
+ *     installed package throws instead (`uninstalledPackages`: the import may have failed, not the claim);
  *   - a HEAD run with no exit of its own (timeout, spawn failure, signal: no answer from the repro) -> no host
  *     attestation, so `hardening_advisory` P1 with the distinct `repro_inconclusive` no-verdict diagnostic (a
  *     reviewer-authored repro that hangs or self-signals can never turn an unattested finding into a blocking P0);
@@ -15,9 +18,11 @@
  *   - HEAD confirms and a detached `base` worktree also confirms -> `pre_existing_monotone` P1 (verified, $0 LLM);
  *   - HEAD confirms and base refutes, crashes, or cannot be checked out -> stays P0 verified (fail closed), with the
  *     repro path for the author.
- * Legacy unclassified findings stay fail-closed P0 and are never run (kernel-review-verdict.mts).
+ * `lost_real_catch` is the mirror image (its script replays a real violation): HEAD refutes and base confirms -> P0
+ * verified; HEAD still confirms -> a note; base refutes too -> `pre_existing_monotone` (the base never had it); base fails,
+ * faults or cannot be checked out -> stays P0 verified (fail closed).
  */
-import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
@@ -43,7 +48,10 @@ export const MAX_REPRO_BYTES = 64 * 1024
 export type GateRunResult = {
   /** Shell convention (kernel-review-dispatch-process.mts runProcess): a signal kill is 128 + n. */
   readonly code: number
+  /** stdout and stderr joined: text for messages only. */
   readonly output: string
+  /** stdout alone: the only place a repro can answer. */
+  readonly stdout: string
   readonly timedOut?: boolean
   /** How the run ended (runProcess `ended`): `spawn_error` means the child never ran. */
   readonly ended?: RunEnded
@@ -115,7 +123,7 @@ export async function runRepro(
         ? { kind: 'spawn_error', message: tail(res.output) }
         : shellExit(res.code)
   return foldInfraVerdict(
-    childVerdict(exit, 'repro', code => (code === 0 ? parseRepro(res.output) : null)),
+    childVerdict(exit, 'repro', code => (code === 0 ? parseRepro(res.stdout) : null)),
     {
       conclusive: r => r,
       inconclusive: (fault, detail): ReproRun =>
@@ -127,12 +135,8 @@ export async function runRepro(
 }
 
 /** The repro's last stdout line must be `{"confirmed": boolean}`; anything else is a failed run. */
-function parseRepro(output: string): ReproRun {
-  const last =
-    String(output ?? '')
-      .trim()
-      .split('\n')
-      .at(-1) ?? ''
+function parseRepro(stdout: string): ReproRun {
+  const last = stdout.trim().split('\n').at(-1) ?? ''
   let doc: unknown
   try {
     doc = JSON.parse(last)
@@ -146,10 +150,26 @@ function parseRepro(output: string): ReproRun {
   return { kind: 'failed', detail: `last stdout line is not {"confirmed": boolean}: ${tail(last)}` }
 }
 
+/**
+ * The packages `root`'s lockfile requires that are not on disk. A script's own output cannot tell a failed import from a
+ * failure of its own, this can: with none missing, a specifier that does not resolve is the script's mistake.
+ */
+function uninstalledPackages(root: string): readonly string[] {
+  const lock = join(root, 'package-lock.json')
+  if (!existsSync(lock)) return []
+  const { packages = {} } = JSON.parse(readFileSync(lock, 'utf8')) as {
+    packages?: Record<string, { optional?: boolean; devOptional?: boolean }>
+  }
+  return Object.entries(packages)
+    .filter(([at, p]) => at.startsWith('node_modules/') && !p.optional && !p.devOptional)
+    .map(([at]) => at)
+    .filter(at => !existsSync(join(root, at)))
+}
+
 const reproText = (r: ReproRun): string =>
   r.kind === 'failed' || r.kind === 'inconclusive' ? `${r.kind} (${r.detail})` : r.kind
 
-/** Gate every reviewer-typed P0 finding of `verdict`; returns the re-derived verdict (kernel-review-verdict.mts `withFindings`). */
+/** Gate every P0 finding of `verdict`; returns the re-derived verdict (kernel-review-verdict.mts `withFindings`). */
 export async function gateRepros(
   verdict: ParsedVerdict,
   input: ReproGateInput,
@@ -185,7 +205,8 @@ export async function gateRepros(
 
   let runs = 0
   const gateOne = async (f: RedblueFinding): Promise<RedblueFinding> => {
-    if (f.severity !== 'P0' || f.provenance.kind !== 'reviewer_typed') return f
+    if (f.severity !== 'P0') return f
+    const lostCatch = f.classification === 'lost_real_catch'
     const src = verdict.repros.get(f.index)
     const unverified = (detail: string) =>
       reclassify(f, 'hardening_advisory', { kind: 'repro_unverified', detail })
@@ -196,6 +217,11 @@ export async function gateRepros(
     writeFileSync(reproPath, src)
     runs++
     const head = await runRepro(run, reproPath, worktree, env)
+    const uninstalled = head.kind === 'failed' ? uninstalledPackages(worktree) : []
+    if (uninstalled.length > 0)
+      throw new Error(
+        `repro ${head.kind} where ${uninstalled.join(', ')} is not installed: no answer`,
+      )
     // A fault is no answer from the repro: never a host attestation, so never a blocking P0 (G1). The finding stays
     // visible as a P1 with the fault surfaced as its own no-verdict diagnostic.
     if (head.kind === 'inconclusive')
@@ -204,14 +230,16 @@ export async function gateRepros(
         reproPath,
         detail: `HEAD: ${reproText(head)}`,
       })
-    if (head.kind !== 'confirmed') return unverified(`HEAD: ${reproText(head)}`)
+    // An FP repro must confirm at HEAD; a lost-catch repro must be refuted there (a failed run lost nothing provable).
+    if (head.kind !== (lostCatch ? 'refuted' : 'confirmed'))
+      return unverified(`HEAD: ${reproText(head)}`)
     const verified = (detail: string) =>
       reclassify(f, f.classification, {
         kind: 'repro_verified',
         reproPath,
-        detail: `HEAD: confirmed; ${detail}`,
+        detail: `HEAD: ${head.kind}; ${detail}`,
       })
-    if (f.file !== null && existsAtBase(f.file) === false) {
+    if (!lostCatch && f.file !== null && existsAtBase(f.file) === false) {
       return reclassify(f, 'new_oracle_fp', {
         kind: 'repro_verified',
         reproPath,
@@ -222,11 +250,13 @@ export async function gateRepros(
     if (bt.kind === 'unavailable') return verified(`base unavailable (${bt.detail})`)
     runs++
     const atBase = await runRepro(run, reproPath, bt.root, env)
-    if (atBase.kind === 'confirmed') {
+    // HEAD answered `confirmed` or `refuted`. Only the same answer at base proves the change did not cause it: a base
+    // run that failed or faulted answered nothing, so it never downgrades the P0 (either direction).
+    if (atBase.kind === head.kind) {
       return reclassify(f, 'pre_existing_monotone', {
         kind: 'repro_pre_existing',
         reproPath,
-        detail: `HEAD: confirmed; base ${base}: confirmed`,
+        detail: `HEAD: ${head.kind}; base ${base}: ${reproText(atBase)}`,
       })
     }
     return verified(`base ${base}: ${reproText(atBase)}`)

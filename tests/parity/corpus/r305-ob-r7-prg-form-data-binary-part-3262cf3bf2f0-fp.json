@@ -5,8 +5,8 @@
   "description": "OB-R7-1 P0 3262cf3bf2f0 R3-05 counterexample for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-prg-mention.ts` `declaresFormText`). The victim's create `POST /notes/add/` declares an outer `multipart/form-data` envelope, but its second part is a file part declaring a binary record type (`application/x-protobuf`) that names `77` as a one-byte varint (`M`); it answers `302 Location: /notes/77/`, the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B is served the victim canary. The slot decoder does not model the file part (undecidable), and before the fix the outer form media type alone admitted the whole body to the ASCII whole-token reading, which sees no `77` token (`absent`), so the client-supplied id bound as a fresh owner mint and the canary confirmed. Only a body whose every part is declared text (untyped or `text/plain` in an ASCII-compatible charset, no other part header) is token-read now: this one stays `unreadable` and the canary rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-controls.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

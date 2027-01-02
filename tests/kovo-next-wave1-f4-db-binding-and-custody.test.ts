@@ -28,7 +28,7 @@ import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/p
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -69,6 +69,7 @@ describe('lab DB locate: per-database isolation and named failures', () => {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   })
   const conn = (file: string, container: string): DbConnection => ({
@@ -168,8 +169,7 @@ describe('explore persona_reserved_for_prove refusal', () => {
     canaryMarkers: [],
   })
   /**
-   * Two members and a lead explore; the `prove_lane` admin is left to proof rounds (an elevated `shared_any` admin is
-   * explore-sendable on an unforkable target, P25-3b).
+   * Two members and a lead explore; the `prove_lane` admin is left to proof rounds.
    */
   const GRANT = [
     grantPersona('member_a', 'shared_any', 'member'),
@@ -208,14 +208,14 @@ describe('explore persona_reserved_for_prove refusal', () => {
       timeoutMs: 4_000,
       script: `
         const sendable = kovo.personas.filter(p => p.exploreSendable).map(p => p.id)
-        try { await kovo.http('admin', '/api/me'); return { sendable, code: 'sent', message: '' } }
+        try { await kovo.ws('admin', { url: '/api/me' }); return { sendable, code: 'sent', message: '' } }
         catch (e) { return { sendable, code: e.reasonCode, message: e.message } }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     return out.returnValue as { sendable: string[]; code: string; message: string }
   }
   const assertClear = (r: { sendable: string[]; code: string; message: string }) => {
-    assert.equal(r.code, 'persona_reserved_for_prove', r.message)
+    assert.equal(r.code, 'ws_persona_reserved_for_prove', r.message)
     assert.doesNotMatch(r.message, /shared_any/)
     assert.match(
       r.message,

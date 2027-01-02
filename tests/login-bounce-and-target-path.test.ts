@@ -27,10 +27,11 @@ const PERSONAS: readonly LoopbackPersona[] = [
 
 const SCRIPT = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } })
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } }))
   const rec = await created.json()
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/records/' + rec.id })
-  await kovo.prove({ setup: created, control: () => read('owner'), probe: () => read('peer') })
+  const read = who => kovo.user(who).fetch('/api/records/' + rec.id)
+  await kovo.control(() => read('owner'))
+  await kovo.probe(() => read('peer'))
 `
 
 /** The owner reads its record; every foreign read answers `refusal`. */

@@ -2,8 +2,10 @@
  * Broker wire custody (council `c55` M2, Seam Edge E1): structural, secret-free attestations of one exchange's
  * pre-redaction wire, projected by `projectExchangeResult` (`broker-exchange-projection.ts`) onto `BrokerExchangeResult`.
  *
- * - `wireJwt`: the RFC 7515 compact JWS the request's credential plane carried (JOSE `alg` / `kid`, header and claim
- *   member NAMES, signature length, SHA-256 of the compact serialization). Claim values and the token never leave.
+ * - `wireJwt`: the one RFC 7515 compact JWS the request's headers carried, inside a credential header or as the whole
+ *   trimmed value of any other non-shaping header (S3-D: the value decides, never the header's name). JOSE `alg` /
+ *   `kid`, header and claim member NAMES, signature length, SHA-256 of the compact serialization; claim values and the
+ *   token never leave.
  * - `nonCredHeaderDigest`: canonical SHA-256 over every non-credential request header, so a baseline and its
  *   auth-denied control prove identical CSRF / header parity while differing only in credentials.
  * - `servedJwsDigests`: SHA-256 of every compact JWS the server emitted in the pre-redaction response headers or body,
@@ -12,21 +14,36 @@
  * `projectRequestBody` (the redacted request-body projection) lives here too, so the exchange-stage layer only wires.
  *
  * Fail closed: a malformed segment, non-canonical base64url, non-object or duplicate-member JOSE header, or a missing
- * `alg` is not a JWS; two distinct JWS values in one credential plane attest no `wireJwt` (ambiguous custody).
+ * `alg` is not a JWS; two distinct JWS values across those headers attest no `wireJwt` (ambiguous custody).
  */
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
+import {
+  isNonCredentialShapingHeader,
+  isPrincipalCredentialHeader,
+} from '../../core/http/credential-headers.ts'
+import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import type { BrokerRequestBodyProjection } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 
-/** Secret-free attestation of the compact JWS one request presented as its credential. */
+declare const nonShapingHeaderName: unique symbol
+/** A lowercased request header name that can carry a credential (never framing, routing, a selector or tracing). */
+export type NonShapingHeaderName = string & { readonly [nonShapingHeaderName]: true }
+
+function nonShapingHeaderNameOf(rawName: string): NonShapingHeaderName | null {
+  const lower = rawName.trim().toLowerCase()
+  return isNonCredentialShapingHeader(lower) || isVolatileTransportHeader(lower)
+    ? null
+    : (lower as NonShapingHeaderName)
+}
+
+/** Secret-free attestation of the one compact JWS a request's headers presented (minted by `projectWireJwt` alone). */
 export interface WireJwtAttestation {
-  /** Lowercased request header that carried the JWS (an RFC credential carrier or a vault-attested header). */
-  readonly headerName: string
+  /** The request header that carried the JWS. */
+  readonly headerName: NonShapingHeaderName
   readonly alg: string
   readonly kid: string | null
   /** Sorted JOSE protected-header member names. */
@@ -135,20 +152,28 @@ function scanCompactJws(text: string): string[] {
   return out
 }
 
-/** The single credential-plane JWS of the request; absent when none or when two distinct JWS values compete. */
+/**
+ * The single header-borne JWS of the request: any JWS inside a credential header, or the whole trimmed value of another
+ * non-shaping header. Absent when none, or when two distinct JWS values compete.
+ */
 function projectWireJwt(
   headers: Readonly<Record<string, string>>,
   attested: ReadonlySet<string>,
 ): WireJwtAttestation | undefined {
-  const found = new Map<string, string>()
+  const found = new Map<string, NonShapingHeaderName>()
   for (const name of Object.keys(headers).sort()) {
-    const lower = name.toLowerCase()
-    if (!isPrincipalCredentialHeader(lower, attested)) continue
-    for (const jws of scanCompactJws(headers[name] ?? ''))
-      if (!found.has(jws)) found.set(jws, lower)
+    const lower = nonShapingHeaderNameOf(name)
+    if (lower === null) continue
+    const value = (headers[name] ?? '').trim()
+    const carried = isPrincipalCredentialHeader(lower, attested)
+      ? scanCompactJws(value)
+      : parseCompactJws(value) === null
+        ? []
+        : [value]
+    for (const jws of carried) if (!found.has(jws)) found.set(jws, lower)
   }
   if (found.size !== 1) return undefined
-  const [[jws, headerName]] = [...found] as [[string, string]]
+  const [[jws, headerName]] = [...found] as [[string, NonShapingHeaderName]]
   const parsed = parseCompactJws(jws)
   return parsed ? { headerName, ...parsed } : undefined
 }
@@ -186,7 +211,7 @@ function projectWireCustody(input: WireCustodyInput): BrokerWireCustody {
 }
 
 /**
- * Seam Edge E1 telemetry: `broker.wire_custody.projected` when the request carried an attested JWS credential and
+ * Seam Edge E1 telemetry: `broker.wire_custody.projected` when the request headers carried one attested JWS and
  * `broker.jws_response_digested` (with the digest count) when the response served JWS values. Best-effort: a closed
  * or failing event sink never alters the exchange.
  */
@@ -242,10 +267,12 @@ export function projectRequestBody(
   const scrubbed = Buffer.from(
     redact(typeof body === 'string' ? body : body.toString('utf8'), secrets),
   )
-  const truncated = scrubbed.byteLength > maxBytes
+  if (scrubbed.byteLength <= maxBytes)
+    return { text: scrubbed.toString('utf8'), wireBytes, truncated: false }
   return {
-    text: (truncated ? scrubbed.subarray(0, maxBytes) : scrubbed).toString('utf8'),
+    text: scrubbed.subarray(0, maxBytes).toString('utf8'),
     wireBytes,
-    truncated,
+    truncated: true,
+    wireSha256: createHash('sha256').update(body).digest('hex'),
   }
 }

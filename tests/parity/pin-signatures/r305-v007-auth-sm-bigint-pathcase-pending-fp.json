@@ -1,0 +1,4 @@
+{
+  "id": "r305-v007-auth-sm-bigint-pathcase-pending-fp",
+  "signature": "surviving_evaluator/auth_state_machine:control_not_paired+denied_commit_intervening_mutation"
+}

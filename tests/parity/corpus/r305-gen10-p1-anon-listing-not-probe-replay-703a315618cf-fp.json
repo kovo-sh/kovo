@@ -5,8 +5,9 @@
   "description": "GEN10 P1 anon-refused veto, R3-05 bypass variant of the delete TP twin: besides the soft-200 anonymous DELETE, a credential-free anonymous 200 listing GET on the parent collection names the tenant-A note id (no canary), sealed after the anchor and before the owner's anchor repeat and the probe. A listing is no replay of the probe: its public sighting stays in the public-access veto. Reject public_route_or_anon_canary_leak.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

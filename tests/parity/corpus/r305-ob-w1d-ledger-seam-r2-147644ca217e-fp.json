@@ -5,8 +5,9 @@
   "description": "OB-W1D seam (TenancyCanaryInput.bindingLedger), R3-05 review bypass variant. The clean twin of ob-w1c-tp-tenancy-graph-bound-victim-create-read: the tenant-A owner creates a canary record whose JSON 201 response first shows its opaque id, and the tenant-B member reads that id and gets the canary, so the host binding ledger now riding on the live kernel input seals a fully bound owner create, id lineage and owner custody for the victim object. But the anonymous replay of the same GET also serves the canary: the object is public, not a cross-tenant read. A well-formed sealed ledger on the input is binding provenance only and must never waive the public veto or stand in for the denied control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/binding-ledger-types.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/binding-ledger-types.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

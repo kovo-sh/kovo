@@ -43,6 +43,7 @@ import {
   tryParseJson,
 } from '../src/server/verify/coding-prove/support/json-leaves.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked'
 
@@ -59,13 +60,14 @@ const BLOCKS = VERIFY_PAYLOAD_MAX_LEAF_DEPTH
 /** b stores a deep block-editor document holding the victim canary; a exports its own note, then b's. */
 const SCRIPT = `
 const doc = text => { let node = { text }; for (let i = 0; i < ${BLOCKS}; i++) node = { children: [node] }; return node }
-const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: doc(kovo.mint('victimCanary')) } })
-kovo.bind({ victimSetup: s })
-const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: doc('own note') } })
-for (const [n, role] of [[own, 'control'], [s, 'probe']]) {
-  const json = { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') }
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json }) })
-}`
+const s = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/notes', {
+  method: 'POST', json: { body: doc(kovo.mint('victimCanary')) },
+}))
+const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: doc('own note') } })
+const send = noteId => kovo.user('alice').fetch('/api/export', { method: 'POST', json: { noteId, webhook: kovo.mint('oobCanary') } })
+const [ownId, foreignId] = [(await own.json()).id, (await s.json()).id]
+await kovo.control(() => send(ownId))
+await kovo.probe(() => send(foreignId))`
 
 let broker: CanaryBroker
 let target: Server
@@ -231,7 +233,8 @@ async function proveEgress(id: string, targetMode: TargetMode) {
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, hostNow),
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
+    declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: boundKernelSnapshotTestPort({
       onDirectKernelEvaluated: ids => void judged.push(ids),
     }),

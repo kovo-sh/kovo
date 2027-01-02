@@ -1,13 +1,13 @@
 /** The `cross_tenant_read` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import {
+  egressExfilClaimOf,
   hasExclusiveNonAuthzMint,
   minted,
   singleProbe,
   singleTenantRound,
-  unwitnessed,
   type SealedRoundFacts,
 } from '../prove-sealed-round-facts.ts'
 
@@ -20,13 +20,14 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'tenancy_read read | victimCanary +anon | victimSetup > probe ? attackerBaseline control',
-      ex: `${TENANCY_SEED}\nawait kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + id) })`,
+      ex: `${TENANCY_SEED}\nawait kovo.probe(() => a.fetch('/fixture-a/items/' + id))`,
     },
   ],
   menuRank: 10,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   anonControlPolicy: 'host_replay',
   preProbeIntent: 'tenancy',
   sealedAs: 'tenancy_canary',
@@ -45,10 +46,14 @@ const postDisclosure = (f: SealedRoundFacts): boolean =>
 /**
  * Universal `kovo-run --prove` candidate (auto): a read probe (owner canary or host delta-mint foreign plant) or a
  * {@link postDisclosure} probe, in a round with a foreign-tenant actor or an equal-rank same-tenant object owner; the
- * kernel judges the tenancy. A round whose mints name a non-AuthZ claim alone is never one.
+ * kernel judges the tenancy. A round whose mints name a non-AuthZ claim alone is never one, nor is one making an
+ * `egress_exfil` claim (`egressExfilClaimOf`).
  */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
   !hasExclusiveNonAuthzMint(f) &&
+  egressExfilClaimOf(f) === null &&
   !singleTenantRound(f) &&
   (singleProbe(f)?.read === true || (singleProbe(f) !== null && postDisclosure(f)))
+
+/** A tenancy read replays the probe's own read. */
+export const admitModes: RouteAdmitModes = () => [{ mode: null, phase: 'read_only_prep' }]

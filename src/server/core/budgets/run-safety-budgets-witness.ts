@@ -12,7 +12,8 @@
  * the JSON nesting walked to canonicalize a request body (`maxCanonicalBodyDepth`; deeper bodies key verbatim), and the
  * run's same-origin soft-denial veto transcript (`maxTranscriptExchanges`, `live-role-denial-transcript.ts`; a dropped
  * hop reads its origin `truncated`: no soft-200 verdict rests on it).
- * Hitting any drops the new record and emits `rbac.live_denial_ledger.truncated` — never a silent clip.
+ * Hitting any drops the new record and emits `rbac.live_denial_ledger.truncated` — never a silent clip. At `maxPairs` the
+ * oldest superseded re-witness window is dropped instead while there is one, so repeats never keep a new pair out.
  */
 export const LIVE_ROLE_DENIAL_LEDGER_BUDGETS = Object.freeze({
   maxPairs: 512,
@@ -47,6 +48,16 @@ export const HOST_EXECUTION_ATTESTATION_BUDGETS = Object.freeze({
  */
 // kovo-cap: physical:LIVE_PAGE_SEAL_DEADLINE (wedged-page seal window; a missed seal fails closed, teardown proceeds)
 export const LIVE_PAGE_SEAL_DEADLINE_MS = 10_000
+
+/**
+ * Longest a live page's planting write is held back while the host renders the viewers' pre-write clean twins
+ * (`verify/coding-prove/prove-playwright-round-recorder.ts`): half of Playwright's 30s default action timeout, so the
+ * script's own click or wait still has the other half for the write itself. Past it the write is sent with the twins
+ * captured so far; each dropped render is counted (`prewrite_twin_dropped.<reason>`) and a missing twin fails closed. A
+ * script hop's write waits no longer than this, or half its round if shorter, for pages that never settle.
+ */
+// kovo-cap: physical:PAUSED_PAGE_WRITE_CAPTURE (browser-slot wait of a held page write; counted, fails closed)
+export const PAUSED_PAGE_WRITE_CAPTURE_MS = 15_000
 
 /**
  * Mode 2 cross-site witness (`boundary/browser/witness-retention.ts`) OOM ceiling: bytes one recorder of a page keeps (its

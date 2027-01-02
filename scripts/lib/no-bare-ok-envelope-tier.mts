@@ -5,11 +5,11 @@
  * under an explicit polarity (`envelopeReadingAdmits(r, 'credit' | 'veto')`, the helpers' `accepted(ex, polarity)`).
  *
  * Two AST rules (comments and strings ignored), each auto-discovered (no file list):
- *   - adoption: a kernel file that reads the sealed reading (`readEnvelope` / `envelopeReadingAdmits`) never also reads
- *     the deprecated polarity-free booleans (`isStructuredFailure`, `failureServesPartialData`, `isAccepted`), except
- *     inside a deprecated reader's own declaration (its body is the Hop 2 compatibility wrapper) and the reading's home;
+ *   - retired readers: the polarity-free booleans `isStructuredFailure`, `failureServesPartialData` and `isAccepted` are
+ *     deleted. No protocol-state file, and no other kernel file that reads the sealed reading (`readEnvelope` /
+ *     `envelopeReadingAdmits`), may name one again: declared, imported, exported, called or as a policy member;
  *   - explicit polarity: every polarity-typed reader call (`envelopeReadingAdmits`, `servesSubstantive`,
- *     `statusAdmitsOk`, `statusReadingAdmits`) passes its polarity as a `'credit'` / `'veto'` literal, or forwards a
+ *     `sealedWriteAccepted`, `statusAdmitsOk`, `statusReadingAdmits`) passes its polarity as a `'credit'` / `'veto'` literal, or forwards a
  *     parameter of the enclosing function (a polarity-typed wrapper), never a computed or captured value.
  */
 import ts from 'typescript-v6'
@@ -18,8 +18,8 @@ import { unwrapExpression } from './ts-unwrap-expression.mts'
 export const ENVELOPE_READING_HOME = 'src/server/kernel/support/protocol-state-arms-view.ts'
 /** The sealed envelope reading: a file reading one of these has adopted it. */
 const SEALED_READERS: ReadonlySet<string> = new Set(['readEnvelope', 'envelopeReadingAdmits'])
-/** Deprecated polarity-free booleans (kept for Hop 2's unmigrated callers only). */
-const DEPRECATED_READERS: ReadonlySet<string> = new Set([
+/** Deleted polarity-free booleans: no name for them may come back. */
+const RETIRED_READERS: ReadonlySet<string> = new Set([
   'isStructuredFailure',
   'failureServesPartialData',
   'isAccepted',
@@ -27,14 +27,15 @@ const DEPRECATED_READERS: ReadonlySet<string> = new Set([
 /** Polarity-typed readers whose polarity is their last argument. */
 export const POLARITY_TYPED_READERS: ReadonlySet<string> = new Set([
   'envelopeReadingAdmits',
+  'sealedWriteAccepted',
   'servesSubstantive',
   'statusAdmitsOk',
   'statusReadingAdmits',
 ])
 const POLARITIES: ReadonlySet<string> = new Set(['credit', 'veto'])
 
-export const ADOPTION_MESSAGE =
-  'deprecated polarity-free envelope boolean beside the sealed envelope reading: a case-variant, errors-map or ' +
+export const RETIRED_MESSAGE =
+  'retired polarity-free envelope boolean: a case-variant, errors-map or ' +
   "object-wrapped batch body reads two ways; ask readEnvelope through envelopeReadingAdmits(r, 'credit' | 'veto') " +
   `(${ENVELOPE_READING_HOME}) or the helpers' accepted(ex, polarity)`
 export const POLARITY_MESSAGE =
@@ -51,50 +52,22 @@ function nameOf(raw: ts.Expression): string | null {
   return null
 }
 
-/** A value read of `id`: not a declaration / specifier name, a property key, or a member name being accessed. */
-function isValueRead(id: ts.Identifier): boolean {
-  const p = id.parent
-  if (ts.isImportSpecifier(p) || ts.isExportSpecifier(p) || ts.isImportClause(p)) return false
-  if (ts.isNamespaceImport(p) || ts.isTypeReferenceNode(p) || ts.isQualifiedName(p)) return false
-  if (ts.isPropertyAccessExpression(p) && p.name === id) return true
-  if ((ts.isPropertyAssignment(p) || ts.isPropertySignature(p)) && p.name === id) return false
-  if (
-    (ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p) || ts.isParameter(p)) &&
-    p.name === id
-  )
-    return false
-  return !(ts.isBindingElement(p) && (p.name === id || p.propertyName === id))
-}
-
-/** Inside the declaration of a deprecated reader (its own compatibility body). */
-function insideDeprecatedDeclaration(n: ts.Node): boolean {
-  for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
-    if (
-      (ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p)) &&
-      p.name &&
-      ts.isIdentifier(p.name)
-    )
-      if (DEPRECATED_READERS.has(p.name.text)) return true
-  }
-  return false
-}
-
 const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
   sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
 
-/** Adoption rule: deprecated-boolean reads in a file that reads the sealed envelope reading. */
-export function deprecatedEnvelopeReads(sf: ts.SourceFile, rel: string): number[] {
-  if (rel === ENVELOPE_READING_HOME) return []
-  const reads: { id: ts.Identifier; name: string }[] = []
+/** Retired-reader rule: every line naming a retired boolean, in a `family` file or one that names the sealed reading. */
+export function retiredEnvelopeReaders(sf: ts.SourceFile, family: boolean): number[] {
+  let adopted = family
+  const lines = new Set<number>()
   const visit = (n: ts.Node): void => {
-    if (ts.isIdentifier(n) && isValueRead(n)) reads.push({ id: n, name: n.text })
+    const member = ts.isElementAccessExpression(n) ? nameOf(n) : null
+    const name = ts.isIdentifier(n) ? n.text : member
+    if (name !== null && SEALED_READERS.has(name)) adopted = true
+    if (name !== null && RETIRED_READERS.has(name)) lines.add(lineOf(sf, n))
     ts.forEachChild(n, visit)
   }
   visit(sf)
-  if (!reads.some(r => SEALED_READERS.has(r.name))) return []
-  return reads
-    .filter(r => DEPRECATED_READERS.has(r.name) && !insideDeprecatedDeclaration(r.id))
-    .map(r => lineOf(sf, r.id))
+  return adopted ? [...lines] : []
 }
 
 /** The nearest enclosing function-like node's own parameter names. */
@@ -124,21 +97,26 @@ export function computedPolarityCalls(sf: ts.SourceFile): number[] {
   return out
 }
 
-/** Clean: an adopter reading the sealed reading by literal polarity, a forwarding wrapper and a deprecated body. */
+/** Clean: an adopter reading the sealed reading by literal polarity and through a forwarding wrapper. */
 export const CLEAN_ENVELOPE = [
-  "import { envelopeReadingAdmits, isStructuredFailure, readEnvelope } from '../support/protocol-state-arms-view.ts'",
+  "import { envelopeReadingAdmits, readEnvelope } from '../support/protocol-state-arms-view.ts'",
   "import { statusReadingAdmits } from '../support/typed-outcome.ts'",
-  '/** @deprecated Hop 2: isStructuredFailure(json) stays legal inside the wrapper itself. */',
-  'export const isAccepted = ex => ex.status === 200 && !isStructuredFailure(ex.responseJson)',
+  '/** Docs may name isStructuredFailure(json) and isAccepted(ex). */',
   'export function accepted(ex, polarity) {',
   '  return statusReadingAdmits(ex.reading, polarity) && envelopeReadingAdmits(readEnvelope(ex.json), polarity)',
   '}',
   "export const credited = ex => accepted(ex, 'credit')",
   "export const vetoes = ex => envelopeReadingAdmits(readEnvelope(ex.json), 'veto')",
-  'export { isStructuredFailure }',
+  "export const label = 'isAccepted'",
   '',
 ].join('\n')
-/** Violating: an adopter reading a deprecated boolean, and polarity-typed reads asked a computed polarity. */
+/** Clean: a kernel file outside the family that never names the sealed reading keeps its own local `isAccepted`. */
+export const CLEAN_UNRELATED = [
+  'const isAccepted = hop => hop.answered',
+  'export const served = hops => hops.filter(isAccepted)',
+  '',
+].join('\n')
+/** Violating: an adopter naming a retired boolean, and polarity-typed reads asked a computed polarity. */
 export const VIOLATING_ENVELOPE = [
   "import { envelopeReadingAdmits, readEnvelope } from '../support/protocol-state-arms-view.ts'",
   "export const sealed = ex => envelopeReadingAdmits(readEnvelope(ex.json), 'credit')",
@@ -147,9 +125,19 @@ export const VIOLATING_ENVELOPE = [
   'export const legacy = xs => xs.filter(H.isAccepted) // bare',
   "const mode = globalThis.side ? 'credit' : 'veto'",
   'export const computed = ex => envelopeReadingAdmits(readEnvelope(ex.json), mode) // bare',
+  'export const write = (ex, av) => sealedWriteAccepted(ex, av, mode) // bare',
   'export function captured(ex) {',
   "  const p = ex.side === 'probe' ? 'credit' : 'veto'",
   '  return servesSubstantive(ex, p) // bare',
   '}',
+  '',
+].join('\n')
+/** Violating: a protocol-state file bringing a retired boolean back, whether or not it reads the sealed reading. */
+export const VIOLATING_RETIRED = [
+  "import { isStructuredFailure } from './elsewhere.ts' // bare",
+  'export const isAccepted = ex => ex.answered // bare',
+  'export const policy = { isAccepted: ex => ex.answered } // bare',
+  "export const member = (av, ex) => av.policy['isStructuredFailure'](ex.json) // bare",
+  'export { failureServesPartialData } // bare',
   '',
 ].join('\n')

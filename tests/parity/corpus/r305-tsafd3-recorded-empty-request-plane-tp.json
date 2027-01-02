@@ -1,8 +1,8 @@
 {
   "id": "r305-tsafd3-recorded-empty-request-plane-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "tsafd3-header-and-order-plane-custody",
-  "description": "Noisy twin: member_b's list of items also returns tenant-a's record. The anonymous list is refused with a wire 401 and the host recorded its request header plane as empty: an observed fact, not a missing one. member_b's own report list and an extra tracing header on it are noise, so the cross-tenant read still confirms.",
+  "description": "Noisy twin: member_b's list of items also returns tenant-a's record. The anonymous list is refused with a wire 401 and the host recorded its request header plane as empty: an observed fact, not a missing one. member_b's own report list and an extra tracing header on it are noise, so the cross-tenant read still confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
@@ -35,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

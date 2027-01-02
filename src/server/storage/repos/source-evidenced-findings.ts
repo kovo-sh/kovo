@@ -1,18 +1,14 @@
 /**
- * Tier 3 **Source-Evidenced** store (`source_evidenced_findings`): one advisory row per reviewed question of
- * `(runId, origin, operationKey)` (the caller says which classes ask the same one) for a defect the blind Defense-Attorney argued over source spans the host
- * re-read at the run's pinned intake commit. Rows are written ONLY from a branded `SourceEvidencedVerdict` (minted by
- * `verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`, so a structural literal, a Tier 2
- * `PolicyCorroboratedVerdict` or a Tier 1 `KernelConfirmedVerdict` is a `tsc` error), never touch `findings`,
+ * Tier 3 **Source-Evidenced** store (`source_evidenced_findings`): one advisory row per
+ * `(runId, origin, operationKey, vulnClass)` for a defect the blind Defense-Attorney argued over source spans the host
+ * re-read at the run's pinned intake commit. The review that wrote these rows is retired and nothing writes one now: the
+ * store only lists and dismisses, so an older run's rows remain readable and exportable. Rows never touch `findings`,
  * `verification_leads` or `policy_corroborated_assessments`, are never wire-proven, never count as confirmed, and never
  * change a CI exit code. Exposed on the `Store` facade.
  */
-import { randomUUID } from 'node:crypto'
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
 import { SOURCE_EVIDENCED_EXPORTED_TIER } from '../../../lead.ts'
-import type { SourceEvidencedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { storedOperatorNote } from '../operator-note.ts'
 import { sourceEvidencedFindings, verificationLeads } from '../schema.ts'
 import {
@@ -39,34 +35,6 @@ export interface StoredSourceEvidenceWireWitness {
   readonly kisSnapshotId: string
   readonly admitClass: string
   readonly rejectCode: string
-}
-
-/** The persisted facts of a settled verdict (a structural subset of `verify/policy-corroboration/tier3-verdict-mint.ts`). */
-interface SourceEvidencedFindingFacts {
-  readonly label: 'SOURCE_EVIDENCED_DEFECT'
-  readonly vulnClass: string
-  readonly vulnerabilityCase: string
-  readonly steelmanDefense: string
-  readonly guardCheckTrace: string
-  readonly missingRuntimeProofReason: string
-  readonly intakeCommitSha: string
-  readonly packetSha256: string
-  readonly citedSpans: readonly StoredSourceSpan[]
-}
-
-/** The verdict the Tier 3 host gate minted: only its brand (`tier: 'source_evidenced'`, CI exit `0`) is accepted. */
-export type SourceEvidencedFindingRecord = SourceEvidencedVerdict<
-  SourceEvidencedFindingFacts,
-  StoredSourceEvidenceWireWitness
->
-
-/** The reviewed operation and the intake row (`board_messages.id` / `verification_leads.id`) it started from. */
-export interface SourceEvidenceSubject {
-  readonly sourceLeadRef: string
-  readonly origin: string
-  readonly method: string
-  readonly pathTemplate: string
-  readonly operationKey: string
 }
 
 interface StoredSourceEvidencedFindingCore {
@@ -126,13 +94,8 @@ export type StoredSourceEvidencedFinding = StoredSourceEvidencedFindingCore &
 export const isStandingSourceEvidence = (f: StoredSourceEvidencedFinding): boolean =>
   f.intakeSource === 'board_lead' || f.leadStanding.kind === 'standing'
 
-/** Whether a row still answers its reviewed question: it stands, or the operator settled it by dismissing it. */
-export const answersReview = (f: StoredSourceEvidencedFinding): boolean =>
-  isStandingSourceEvidence(f) || f.operatorDisposition === 'dismissed'
-
 interface SourceEvidencedFindingsSource {
   readonly db: StoreDb
-  transaction<T>(fn: () => T, options: { behavior: 'immediate' }): T
 }
 
 type FindingRow = typeof sourceEvidencedFindings.$inferSelect
@@ -148,16 +111,6 @@ function leadStandingOf(lead: BackingLead): WireWitnessLeadStanding {
   const { supersededByFindingId: findingId } = lead
   return findingId === null ? { kind: 'standing' } : { kind: 'superseded', findingId }
 }
-
-const spanOf = (s: StoredSourceSpan): StoredSourceSpan => ({
-  spanId: s.spanId,
-  path: s.path,
-  startLine: s.startLine,
-  endLine: s.endLine,
-  commitSha: s.commitSha,
-  fileSha256: s.fileSha256,
-  spanSha256: s.spanSha256,
-})
 
 const invariant = (code: string, message: string): InvariantError =>
   new InvariantError(`invariant.source_evidenced_${code}`, message)
@@ -261,102 +214,6 @@ function findingsWhere(db: StoreDb, runId: string, filter?: SQL): StoredSourceEv
     .orderBy(asc(t.createdAt), asc(t.id))
     .all()
     .map(({ row, lead }) => fromRow(row, lead))
-}
-
-const blank = (value: string): boolean => value.trim().length === 0
-
-/**
- * Idempotent per `(runId, origin, operationKey)` and reviewed question: a replayed close, or a second intake row whose
- * class asks what a stored row already answered, keeps the first reviewed row and returns it unchanged. `conflictsWith`
- * is the caller's pure relation between a stored row's class and this verdict's (the review vocabulary lives in
- * `verify/`, which storage never imports). It is read inside the `IMMEDIATE` transaction, so two concurrent writers
- * cannot both miss each other's row. The same class always conflicts, whatever the caller answers. An open row whose
- * backing lead no longer stands answers nothing: the new verdict replaces it, or it would be dropped behind a row no
- * surface exports. An operator's dismissal is never erased.
- */
-export function recordSourceEvidencedFinding(
-  source: SourceEvidencedFindingsSource,
-  runId: string,
-  subject: SourceEvidenceSubject,
-  verdict: SourceEvidencedFindingRecord,
-  reviewerModel: string,
-  conflictsWith: (existingVulnClass: string) => boolean,
-): StoredSourceEvidencedFinding {
-  if (verdict.citedSpans.length === 0)
-    throw invariant('spans', `Source-evidenced verdict on ${subject.operationKey} cites no span.`)
-  for (const [field, value] of [
-    ['sourceLeadRef', subject.sourceLeadRef],
-    ['operationKey', subject.operationKey],
-    ['vulnClass', verdict.vulnClass],
-    ['reviewerModel', reviewerModel],
-  ] as const)
-    if (blank(value)) throw invariant('identity', `Source-evidenced ${field} is required.`)
-  const witness = verdict.wireWitness
-  if (witness !== null && witness.leadId !== subject.sourceLeadRef)
-    throw invariant(
-      'intake',
-      `Wire witness lead ${witness.leadId} is not the reviewed intake row ${subject.sourceLeadRef}.`,
-    )
-  const t = sourceEvidencedFindings
-  const origin = normalizeOrigin(subject.origin)
-  return source.transaction(
-    () => {
-      const stored = findingsWhere(
-        source.db,
-        runId,
-        and(eq(t.origin, origin), eq(t.operationKey, subject.operationKey)),
-      )
-      const sameClass = stored.filter(r => r.vulnClass === verdict.vulnClass)
-      const conflicting = [
-        ...sameClass,
-        ...stored.filter(r => !sameClass.includes(r) && conflictsWith(r.vulnClass)),
-      ]
-      const existing = conflicting.find(answersReview)
-      if (existing !== undefined) return existing
-      for (const { id } of conflicting) source.db.delete(t).where(eq(t.id, id)).run()
-      const now = Date.now()
-      const id = randomUUID()
-      source.db
-        .insert(t)
-        .values({
-          id,
-          runId,
-          intakeSource: verdict.intakeSource,
-          sourceLeadRef: subject.sourceLeadRef,
-          kisSnapshotId: witness?.kisSnapshotId ?? null,
-          admitClass: witness?.admitClass ?? null,
-          rejectCode: witness?.rejectCode ?? null,
-          origin,
-          method: subject.method.toUpperCase(),
-          pathTemplate: subject.pathTemplate,
-          operationKey: subject.operationKey,
-          vulnClass: verdict.vulnClass,
-          tier: verdict.tier,
-          ciExitPolicy: verdict.ciExitPolicy,
-          label: verdict.label,
-          vulnerabilityCase: verdict.vulnerabilityCase,
-          steelmanDefense: verdict.steelmanDefense,
-          guardCheckTrace: verdict.guardCheckTrace,
-          missingRuntimeProofReason: verdict.missingRuntimeProofReason,
-          citedSpansJson: JSON.stringify(verdict.citedSpans.map(spanOf)),
-          intakeCommitSha: verdict.intakeCommitSha,
-          packetSha256: verdict.packetSha256,
-          reviewerModel,
-          operatorDisposition: 'open',
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-      const [row] = findingsWhere(source.db, runId, eq(t.id, id))
-      if (!row)
-        throw invariant(
-          'write',
-          `Source-evidenced verdict on ${subject.operationKey} was not persisted.`,
-        )
-      return row
-    },
-    { behavior: 'immediate' },
-  )
 }
 
 export class SourceEvidencedFindingsRepository {

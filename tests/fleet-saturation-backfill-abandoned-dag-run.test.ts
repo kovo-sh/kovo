@@ -48,8 +48,9 @@ function fixture(t: TestContext): { repo: string; state: string; runs: string } 
 }
 
 function backfill(f: { repo: string; state: string }) {
-  const env = { ...process.env }
-  delete env.KOVO_STATE_DIR
+  // A registry whose `local` is open: the counts are made here, whatever registry the test host has.
+  const env = { ...process.env, KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }) }
+  delete (env as NodeJS.ProcessEnv).KOVO_STATE_DIR
   const argv = [SCRIPT, '--dry-run', '--json', '--state-dir', f.state, '--repo-dir', f.repo]
   return spawnSync(process.execPath, argv, { encoding: 'utf8', env })
 }

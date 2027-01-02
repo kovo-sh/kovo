@@ -1,10 +1,7 @@
 /**
  * The canonical form of a sealed host binding ledger (`layer: verify`, pure): the deterministic host order of its
- * entries and principals, and the deep freeze. The live producer (`prove-binding-ledger.ts`) seals into it and the KIS
- * reader (`kernel-input-snapshot.ts`) re-seals a recorded ledger into it, so live and replay carry the identical value.
- *
- * A type-only-import leaf: every replay process and worker thread loads the KIS reader, and the producer's own graph
- * (request decoding, the TypeScript compiler, the broker) is about 470 modules no replay runs.
+ * entries and principals, and the deep freeze. The KIS reader (`kernel-input-snapshot.ts`) re-seals a recorded capsule's
+ * ledger into it; no live round seals one any more. A type-only-import leaf.
  */
 import type {
   BindingLedgerEntry,

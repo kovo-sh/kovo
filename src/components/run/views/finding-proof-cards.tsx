@@ -21,13 +21,13 @@ import type { ReactNode } from 'react'
 import { formatExchangeAsCurl } from '../../curl-parser.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { Tag } from '../display.tsx'
-import { fmtN } from '../format.ts'
+import { fmtN, operatorErrorCopy } from '../format.ts'
 import { CopyMorphIcon, useCopyFlash } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import type { Exchange } from '../model.ts'
 import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, RW } from '../tw.ts'
-import { redactedCurlFor } from './queue-read.tsx'
+import { reproScriptFor } from './finding-evidence.tsx'
 import { arrow, endpointLabel, fmtTtl, fmtUtc, humanActor, statusText, uploadSchemeLabel } from './finding-proof-model.ts'
 import type { RateLimitProof, ReproTarget, UploadPolicyProof } from './finding-proof-model.ts'
 
@@ -215,44 +215,45 @@ export function AccessSequenceCard({ steps, confirmed, claimedImpact, children }
 // ---------------------------------------------------------------- Reproduce (cURL)
 
 /**
- * Collapsible inline "Reproduce (cURL)" block: redacted command from the primary cited proof exchange, or the
- * receipt target (labeled "receipt target, not replayed") when nothing was cited; 1-click copy.
+ * Collapsible inline "Reproduce (cURL)" block: every step the report prints, else the primary cited proof exchange, or the
+ * receipt target (labeled "receipt target, not replayed") when nothing was cited; 1-click copy. A cited exchange that cannot be
+ * read is an error the block shows, never the receipt target.
  */
-export function ReproduceBlock({ exchangeId, fallback }: { exchangeId?: string; fallback?: ReproTarget | null }) {
+export function ReproduceBlock({ findingId, exchangeId, fallback }: {
+  findingId: string
+  exchangeId?: string
+  fallback?: ReproTarget | null
+}) {
   const { detail } = useRun()
   const model = useRunModel()
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [cmd, setCmd] = useState<string | null>(null)
-  const [fromReceipt, setFromReceipt] = useState(!exchangeId)
-  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'none'>('idle')
+  const [failure, setFailure] = useState('')
+  const fromReceipt = !exchangeId
   const [copied, flash] = useCopyFlash()
   const summary: Exchange | undefined = exchangeId ? model.exchangeById.get(exchangeId) : undefined
   const receiptCmd = receiptTargetCurl(fallback)
   if (!exchangeId && !receiptCmd) return null
 
-  const build = async (): Promise<string | null> => {
-    if (exchangeId) {
-      try {
-        const out = await redactedCurlFor(detail.run.id, exchangeId, summary)
-        if (out) { setFromReceipt(false); return out }
-      } catch { /* fall back to the (labeled) receipt target below */ }
-    }
-    setFromReceipt(true)
-    return receiptCmd
-  }
   const ensure = async () => {
-    if (state === 'ready' || state === 'loading') return cmd
-    setState('loading')
-    const out = await build()
-    setCmd(out)
-    setState(out ? 'ready' : 'none')
-    return out
+    if (cmd) return cmd
+    setFailure('')
+    try {
+      const out = exchangeId ? await reproScriptFor(detail.run.id, findingId, exchangeId, summary) : receiptCmd
+      setCmd(out)
+      return out
+    } catch (e) {
+      const reason = operatorErrorCopy(e)
+      setFailure(reason)
+      toast.show('Kovo could not build the command.', { tone: 'error', sub: reason })
+      return null
+    }
   }
   const toggle = () => { setOpen(o => !o); if (!open) void ensure() }
   const copy = async () => {
-    const out = cmd ?? await ensure()
-    if (!out) { toast.show('Request details were not recorded for this finding.', { tone: 'error' }); return }
+    const out = await ensure()
+    if (!out) return
     try {
       await writeClipboard(out)
       flash()
@@ -276,9 +277,9 @@ export function ReproduceBlock({ exchangeId, fallback }: { exchangeId?: string; 
       </button>
     </div>
     {open && <div className="min-w-0 border-t border-line px-2.5 pb-2.5 pt-2">
-      {state === 'ready' && cmd
+      {cmd
         ? <pre data-slot="repro-curl" className={cn(RW.pre, 'mb-1.5 max-h-[200px] text-[11.5px]')}>{cmd}</pre>
-        : <p className="m-0! text-[12px]! text-fg-subtle!">{state === 'none' ? 'Request details were not recorded for this finding.' : 'Building the command…'}</p>}
+        : <p className="m-0! text-[12px]! text-fg-subtle!">{failure || 'Building the command…'}</p>}
       <p className="m-0! text-[11.5px]! leading-[16px]! text-fg-subtle!">
         {fromReceipt ? 'Built from the proof receipt target — Kovo did not record this exact request. ' : ''}Credentials and session cookies are redacted — supply your own test account before running it.
       </p>

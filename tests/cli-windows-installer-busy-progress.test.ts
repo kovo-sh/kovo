@@ -18,6 +18,8 @@ const windows = (await import('../packages/cli/src/runtime/windows.mjs' as strin
 }
 const jobs = (await import('../packages/cli/src/setup-jobs.mjs' as string)) as {
   runJobTask: (...args: unknown[]) => Promise<void>
+}
+const report = (await import('../packages/cli/src/setup-job-report.mjs' as string)) as {
   stepJobStatus: (
     home: string,
     state: unknown,
@@ -126,7 +128,11 @@ test('the WSL install waiting behind Windows Update raises a windows_busy notice
   assert.equal(windows.WINDOWS_BUSY, 'Windows is installing updates first; this can take a while')
   const args = host.elevated[0]
   assert.ok(args.includes('-BusyFile'))
-  assert.equal(host.files.size, 0, 'the approval and busy markers are removed when the step ends')
+  // The approval and busy markers are removed when the step ends; what stays is the note that Kovo turned WSL on.
+  assert.deepEqual(
+    [...host.files.keys()].map(path => path.split('/').slice(-2)),
+    [['.kovo', 'wsl-turned-on']],
+  )
 })
 
 test('without the busy marker the install never claims Windows is installing updates', async t => {
@@ -144,7 +150,7 @@ test(
   { timeout: 10_000 },
   async t => {
     const home = tempHome(t)
-    const status = () => jobs.stepJobStatus(home, {}, 'runtime', Date.now())?.message
+    const status = () => report.stepJobStatus(home, {}, 'runtime', Date.now())?.message
     const seen: string[] = []
     /** Real file-system polls take real I/O turns: wait on the published label (bounded by the test timeout). */
     const published = async (label: string) => {
@@ -167,6 +173,7 @@ test(
       platform: 'win32',
       env: {},
       homedir: home,
+      now: Date.now,
       runner: (cmd: string, args: string[]) => exec(cmd, args),
       err: () => {},
       sleep: () => new Promise(resolve => setTimeout(resolve, 1)),
@@ -176,7 +183,7 @@ test(
       home,
       'runtime',
       { kind: 'runtime' },
-      { runtime: runtime.runtimeFor },
+      { runtime: runtime.runtimeFor, bootId: async () => 'boot-1' },
       Date.now(),
     )
     assert.equal(elevated.length, 1)
@@ -203,7 +210,7 @@ test('the elevated scripts carry the busy marker from the launcher to the WSL st
 })
 
 test('the install guide tells the agent to relay the Windows-updates label once', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   assert.ok(guide.includes(`"${windows.WINDOWS_BUSY}"`))
   assert.match(guide, /tell the user once, in plain words/i)
   assert.match(guide, /do not repeat it on every check/)

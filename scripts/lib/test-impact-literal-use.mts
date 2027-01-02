@@ -5,15 +5,21 @@
  * changed file (hop 0: the referrer may observe the named file's bytes or name) AND transitively (hop > 0: the
  * referrer may run the named file, or read it and walk its imports). `nameOnlyLiterals` proves, per literal, that its
  * VALUE is only ever compared: no value derived from it reaches a call argument, a spread, a template, a return, an
- * export, a property value, or any other expression the proof does not model. Such an edge keeps hop 0 and drops
- * hop > 0 (`ImportGraph.nameOnly`).
+ * export, a property value, or any other expression the proof does not model. What the proof is worth per literal:
+ *   - a file name that is compared keeps hop 0 and drops hop > 0 (`ImportGraph.nameOnly`);
+ *   - a file or folder name that is only ever the KEY of a lookup table names an entry: no edge while the file exists
+ *     (`ImportGraph.named` / `namedDirRefs`). A deleted one keeps hop 0: its entry is now stale;
+ *   - a bare relative prefix (`'../'`, `'./'`) that is compared asks where a path points: it reads no folder
+ *     (`namedDirRefs`). A compared folder that has a name (`f.startsWith('src/x/')`) keeps its folder edge.
  *
- * The graph proves non-test referrers only (`tests/**` path literals are spawn / read arguments: kept unparsed).
+ * The graph proves a `tests/**` referrer's bare relative prefixes only (its other path literals are spawn / read
+ * arguments: kept unparsed).
  *
  * Positive polarity: a literal is name-only iff EVERY use is one of these shapes, all else is unknown (keep the edge):
  *   - a type position (`type T = 'scripts/x.ts'`);
  *   - an operand of `===` / `!==` / `==` / `!=`, a `case` label, or the receiver of a pure String predicate
- *     (`startsWith` / `endsWith` / `includes` / `indexOf` / `lastIndexOf` / `localeCompare`, `.length`);
+ *     (`startsWith` / `endsWith` / `includes` / `indexOf` / `lastIndexOf` / `localeCompare`, `.length`), or the text
+ *     one searches for (`rel.startsWith('../')`, its first argument): proof for a bare prefix only, never for a file;
  *   - an element of an array literal, `new Set([...])`, or a `new Map([[key, value]])` KEY, whose collection is only
  *     queried (`includes` / `indexOf` / `lastIndexOf` / `has` / `get` / `size` / `length`), or iterated by `for-of` /
  *     `some` / `every` / `findIndex` / `forEach` with a plain identifier binding whose own uses are name-only;
@@ -73,16 +79,19 @@ function valueOf(n: ts.Node): ts.Node {
   return x
 }
 
+/** Why a literal is name-only: it is compared, some use searches for it, or it is the key of a lookup table. */
+type NameUse = 'compared' | 'searched' | 'key'
+
 /**
- * The opening-quote offsets among `offsets` whose literal is name-only in `src` (see the module doc). `src` is the
- * exact text the offsets index (the graph reads files as latin1; the parser only needs consistent offsets).
+ * The opening-quote offsets among `offsets` whose literal is name-only in `src`, and why (see the module doc). `src` is
+ * the exact text the offsets index (the graph reads files as latin1; the parser only needs consistent offsets).
  */
-export function nameOnlyLiterals(
+function nameOnlyLiterals(
   file: string,
   src: string,
   offsets: ReadonlySet<number>,
-): Set<number> {
-  const out = new Set<number>()
+): Map<number, NameUse> {
+  const out = new Map<number, NameUse>()
   if (offsets.size === 0) return out
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, scriptKind(file))
   const literals = new Map<number, ts.Node>()
@@ -139,6 +148,7 @@ export function nameOnlyLiterals(
   const element = (name: ts.BindingName, scope: ts.Node): boolean =>
     ts.isIdentifier(name) && refs(name.text, name, scope).every(str)
 
+  let searched = false
   /** A string value `n`: see the module doc's String rules. */
   function str(n: ts.Node): boolean {
     const x = valueOf(n)
@@ -148,6 +158,12 @@ export function nameOnlyLiterals(
     if (ts.isPropertyAccessExpression(p) && p.expression === x) {
       const called = ts.isCallExpression(p.parent) && p.parent.expression === p
       return called ? STRING_PREDICATES.has(p.name.text) : p.name.text === 'length'
+    }
+    if (ts.isCallExpression(p) && p.arguments[0] === x) {
+      searched = true
+      return (
+        ts.isPropertyAccessExpression(p.expression) && STRING_PREDICATES.has(p.expression.name.text)
+      )
     }
     if (ts.isArrayLiteralExpression(p)) return member(p, x)
     return binding(x, str)
@@ -212,12 +228,11 @@ export function nameOnlyLiterals(
 
   for (const [at, lit] of literals) {
     const p = lit.parent
-    const ok = ts.isLiteralTypeNode(p)
-      ? true
-      : ts.isPropertyAssignment(p) && p.name === lit
-        ? ts.isObjectLiteralExpression(p.parent) && coll(p.parent, 'object-keys')
-        : str(lit)
-    if (ok) out.add(at)
+    searched = false
+    if (ts.isPropertyAssignment(p) && p.name === lit) {
+      if (ts.isObjectLiteralExpression(p.parent) && coll(p.parent, 'object-keys'))
+        out.set(at, 'key')
+    } else if (ts.isLiteralTypeNode(p) || str(lit)) out.set(at, searched ? 'searched' : 'compared')
   }
   return out
 }
@@ -247,25 +262,55 @@ const isObjectHasOwn = (e: ts.Expression): boolean =>
   e.expression.text === 'Object' &&
   e.name.text === 'hasOwn'
 
+/** `'./'`, `'../'`, `'../../'`: a direction, never the name of a folder. */
+const BARE_RELATIVE_RE = /^(?:\.\.?\/)+$/
+
+type PathKind = 'file' | 'dir'
+
 /**
- * One file's `path` sites: target → the literal offsets naming it, null once any site has none (a repo-guard read or
- * spawn, a `new URL(…, import.meta.url)`, a non-literal spec): such a target is never name-only.
+ * One file's `path` sites: target (a repo file or folder) → the literal offsets naming it, null once any site has none
+ * (a repo-guard read or spawn, a `new URL(…, import.meta.url)`, a non-literal spec): such a target is never name-only.
  */
 export class PathLiteralSites {
-  readonly #sites = new Map<string, number[] | null>()
+  readonly #sites = new Map<string, { readonly kind: PathKind; at: number[] | null }>()
 
-  add(target: string, at: readonly number[]): void {
-    const prev = this.#sites.get(target)
-    this.#sites.set(target, prev === null || at.length === 0 ? null : [...(prev ?? []), ...at])
+  add(target: string, kind: PathKind, at: readonly number[]): void {
+    const site = this.#sites.get(target)
+    if (!site) this.#sites.set(target, { kind, at: at.length === 0 ? null : [...at] })
+    else site.at = site.at === null || at.length === 0 ? null : [...site.at, ...at]
   }
 
-  /** The `eligible` targets whose every literal `nameOnlyLiterals` proves name-only (parses `src` only if any). */
-  nameOnly(file: string, src: string, eligible: (target: string) => boolean): Set<string> {
-    const candidates = [...this.#sites].filter(
-      (e): e is [string, number[]] => e[1] !== null && eligible(e[0]),
+  /** Every folder with a site. */
+  dirs(): string[] {
+    return [...this.#sites].filter(([, s]) => s.kind === 'dir').map(([t]) => t)
+  }
+
+  /**
+   * The targets whose every literal is name-only (parses `src` only if one may be): `keys` are named as table keys or,
+   * for a folder, by bare relative prefixes; `compared` are the other files. `fileMayBe` picks the files to prove.
+   */
+  nameOnly(
+    file: string,
+    src: string,
+    fileMayBe: (target: string) => boolean,
+  ): { readonly compared: Set<string>; readonly keys: Set<string> } {
+    const out = { compared: new Set<string>(), keys: new Set<string>() }
+    const end = (at: number): number => src.indexOf(src[at]!, at + 1)
+    const bare = (at: number): boolean => BARE_RELATIVE_RE.test(src.slice(at + 1, end(at)))
+    const keyShaped = (at: number): boolean => /^\s*:/.test(src.slice(end(at) + 1, end(at) + 9))
+    const candidates = [...this.#sites].flatMap(([target, { kind, at }]) =>
+      at !== null && (kind === 'file' ? fileMayBe(target) : at.every(o => bare(o) || keyShaped(o)))
+        ? [{ target, kind, at }]
+        : [],
     )
-    if (candidates.length === 0) return new Set()
-    const proven = nameOnlyLiterals(file, src, new Set(candidates.flatMap(([, at]) => at)))
-    return new Set(candidates.filter(([, at]) => at.every(o => proven.has(o))).map(([t]) => t))
+    if (candidates.length === 0) return out
+    const proven = nameOnlyLiterals(file, src, new Set(candidates.flatMap(c => c.at)))
+    for (const { target, kind, at } of candidates) {
+      if (at.every(o => proven.get(o) === 'key' || (kind === 'dir' && proven.has(o) && bare(o))))
+        out.keys.add(target)
+      else if (kind === 'file' && at.every(o => proven.has(o) && proven.get(o) !== 'searched'))
+        out.compared.add(target)
+    }
+    return out
   }
 }

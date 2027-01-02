@@ -137,39 +137,16 @@ test('--tp-twins-only and the full gate report the same TP-twin violations for a
     ...PIN_TEST,
   })
   same(2)
-  commit('review\n\nPost-review: pending veto-review', {})
-  same(2)
   commit('test(parity): twin', corpus('tp', KERNEL))
   same(1)
   commit('test: twin', TWIN_TEST)
   same(0)
 })
 
-test('an operator-signed Expedited-kernel-fix warns and passes; an unsigned one fails', t => {
-  const { wt, git, commit, step } = repo(t)
-  const operator = 'operator@example.invalid'
-  const key = join(wt, '.git', 'operator-key')
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', operator, '-f', key])
-  writeFileSync(`${key}.allowed`, `${operator} ${readFileSync(`${key}.pub`, 'utf8')}`)
-  git('config', 'gpg.format', 'ssh')
-  git('config', 'user.signingkey', key)
-  git('config', 'gpg.ssh.allowedSignersFile', `${key}.allowed`)
-  commit(`fix: hotfix\n\nExpedited-kernel-fix: ${operator} critical bypass hotfix`, {
-    [MONITORED]: source(2),
-    ...corpus('fp', MONITORED),
-  })
-  const unsigned = step()
-  assert.equal(unsigned.status, 1, unsigned.out)
-  git('commit', '--amend', '--no-edit', '-q', '-S')
-  const signed = step()
-  assert.equal(signed.status, 0, signed.out)
-  assert.match(signed.out, /WARN Rejecting FP pin "veto-fp"/)
-})
-
 test('--tp-twins-only gives no pass on an unreadable base, a broken manifest or a mixed mode', t => {
   const { commit, review } = repo(t)
   assert.equal(review('--tp-twins-only', '--base', 'no-such-ref').status, 3)
-  assert.equal(review('--tp-twins-only', '--fail-on-pending').status, 2)
+  assert.equal(review('--tp-twins-only', '--delta-session', '{}').status, 2)
   commit('chore: break', { 'scripts/kernel-manifest.json': '{' })
   const broken = review('--tp-twins-only')
   assert.equal(broken.status, 1, broken.out)

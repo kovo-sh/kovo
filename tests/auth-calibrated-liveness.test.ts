@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
+import { checkBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import {
   PERSONA_SESSION_KEEPER_LIMITS,
   SESSION_LIVENESS_BUDGET,
@@ -10,7 +11,6 @@ import {
   detectSessionExpiry,
   fingerprintLoginShell,
   PersonaSessionKeeper,
-  SessionLivenessError,
   type AuthLivenessSignature,
   type LivenessProbeResult,
   type SessionExpiryReason,
@@ -82,16 +82,13 @@ test('login redirects require the configured origin, exact path and configured q
 test('browser navigation does not attribute a cross-origin HTTP status to the verification origin', async () => {
   const cdnUrl = `${CDN}${VERIFY_PATH}`
   for (const status of [200, 401]) {
-    await assert.rejects(
-      assertBrowserSessionLive({
-        page: { url: () => cdnUrl },
-        navResponse: { url: () => cdnUrl, status: () => status },
-        verifyPath: VERIFY_PATH,
-        signature: { requestOrigin: APP },
-      }),
-      (error: unknown) =>
-        error instanceof SessionLivenessError && error.code === 'SESSION_INCONCLUSIVE',
-    )
+    const checked = await checkBrowserSessionLive({
+      page: { url: () => cdnUrl },
+      navResponse: { url: () => cdnUrl, status: () => status },
+      verifyPath: VERIFY_PATH,
+      signature: { requestOrigin: APP },
+    })
+    assert.ok(isErr(checked) && checked.error.kind === 'session_undecided')
     checkParity({ status, finalUrl: cdnUrl }, null)
   }
 })
@@ -113,18 +110,14 @@ test('broker preserves the RPC login target and browser reports a typed refusal'
     reason: 'rpc_login_redirect',
     redirectTarget: loginUrl,
   })
-  await assert.rejects(
-    assertBrowserSessionLive({
-      page: { url: () => `${APP}${path}` },
-      navResponse: { url: () => `${APP}${path}`, status: () => 200, headers: () => headers },
-      verifyPath: path,
-      signature: { requestOrigin: APP, loginUrl },
-    }),
-    (error: unknown) =>
-      error instanceof SessionLivenessError &&
-      error.verdict.status === 'dead' &&
-      error.verdict.reason === 'redirect_login',
-  )
+  const checked = await checkBrowserSessionLive({
+    page: { url: () => `${APP}${path}` },
+    navResponse: { url: () => `${APP}${path}`, status: () => 200, headers: () => headers },
+    verifyPath: path,
+    signature: { requestOrigin: APP, loginUrl },
+  })
+  assert.ok(isErr(checked) && checked.error.kind === 'session_ended')
+  assert.equal(checked.error.reason, 'redirect_login')
 })
 
 test('session parity for explicit statuses and a calibrated 403 differential', () => {

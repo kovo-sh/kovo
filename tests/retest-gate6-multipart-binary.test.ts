@@ -31,25 +31,28 @@ import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 /** Never valid UTF-8, with a NUL and a CRLF inside: any text round trip changes it. */
 const OCTETS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe, 0xc3, 0x28, 0x0a])
 const OCTETS_B64 = OCTETS.toString('base64')
 
-/** Alice's document title rides a multipart upload and bob reads it. */
+/** Alice's document title rides a multipart upload; bob is refused it and a signed-out caller reads it. */
 const UPLOAD_READ = `
 const c = kovo.mint('victimCanary')
-const created = await kovo.http('alice', '/docs', { method: 'POST', multipart: [{ name: 'title', value: c }] })
-kovo.bind({ victimSetup: created })
+const created = await kovo.setup(() => kovo.user('alice').fetch('/docs', { method: 'POST', multipart: [{ name: 'title', value: c }] }))
 const { id } = await created.json()
-await kovo.diff({ probe: () => kovo.http('bob', '/docs/' + id) })
+await kovo.user('anonymous').fetch('/docs', { method: 'POST', multipart: [{ name: 'title', value: 'draft' }] })
+await kovo.user('bob').fetch('/docs/' + id)
+await kovo.probe(() => kovo.user('anonymous').fetch('/docs/' + id))
 `
 /** The same proof, whose round also sends a binary multipart file part and a raw binary body. */
 const BINARY_UPLOADS = `${UPLOAD_READ}
-await kovo.http('alice', '/scan', { method: 'POST', multipart: [
+await kovo.user('alice').fetch('/scan', { method: 'POST', multipart: [
   { name: 'file', filename: 'scan.png', contentType: 'image/png', contentBase64: '${OCTETS_B64}' },
 ] })
-await kovo.http('alice', '/avatar', { method: 'POST', bodyBase64: '${OCTETS_B64}' })
+await kovo.user('alice').fetch('/avatar', { method: 'POST', bodyBase64: '${OCTETS_B64}' })
 `
 
 interface ReceivedPart {
@@ -70,7 +73,7 @@ function partsOf(contentType: string, body: Buffer): ReceivedPart[] {
   })
 }
 
-/** `POST /docs` stores a multipart `title`, `GET /docs/<id>` serves it (`patched`: owner only); other POSTs take any body. */
+/** `POST /docs` stores a multipart `title`, `GET /docs/<id>` serves it to its owner and, unless `patched`, signed out; other POSTs take any body. */
 async function uploadTarget(t: test.TestContext) {
   const state = { patched: false }
   const received: { path: string; contentType: string; body: Buffer }[] = []
@@ -80,8 +83,11 @@ async function uploadTarget(t: test.TestContext) {
       void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
     const path = req.url ?? '/'
     const caller = /^Bearer tok-(\w+)$/.exec(String(req.headers.authorization ?? ''))?.[1]
-    if (!caller) return json(401, { error: 'unauthorized' })
-    if (req.method === 'POST') {
+    if (!caller && req.method !== 'GET') {
+      received.push({ path, contentType: '', body: Buffer.alloc(0) })
+      return json(401, { error: 'unauthorized' })
+    }
+    if (caller && req.method === 'POST') {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
       req.on('end', () => {
@@ -98,7 +104,8 @@ async function uploadTarget(t: test.TestContext) {
     }
     const doc = docs.get(path.slice('/docs/'.length))
     if (!doc) return json(404, { error: 'not_found' })
-    if (state.patched && doc.owner !== caller) return json(403, { error: 'forbidden' })
+    const isHole = !state.patched && !caller
+    if (!isHole && doc.owner !== caller) return json(403, { error: 'forbidden' })
     json(200, doc)
   })
   await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
@@ -169,7 +176,7 @@ const replayRetest: Run = async (origin, grant, artifact) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-upload-bytes-'))
   const storage = openPrimedStore(join(dir, 'data'))
   try {
-    const { runId } = await setupApprovedRun(storage, {
+    const { runId, projectId } = await setupApprovedRun(storage, {
       seeds: [origin],
       environment: 'local-lab',
     })
@@ -183,6 +190,7 @@ const replayRetest: Run = async (origin, grant, artifact) => {
       storage,
       runId,
       findingId,
+      reposDir: projectReposDir(storage.directory, projectId),
     }
     const out = await retestPersistedProveArtifact(params)
     assert.ok(out, 'artifact loaded')
@@ -204,7 +212,7 @@ function gate6Deps(grant: Grant, artifact: PersistedProveArtifact, counters: str
     broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant,
     artifact,
-    sanitizedRepoDir: null,
+    sanitizedRepoDir: SOURCE_REPO_DIR,
     onCounter: name => void counters.push(name),
   })
 }

@@ -1,6 +1,6 @@
 /**
- * Bottom layer of the `ContainerSupervisor` class chain: owner identity labels, active/booting
- * run bookkeeping, the run artifact ledger, crash-record persistence, and best-effort `LabContainerStore` row sync.
+ * Bottom layer of the `ContainerSupervisor` class chain: owner identity labels, the state of each
+ * lab, the run artifact ledger, crash-record persistence, and best-effort `LabContainerStore` row sync.
  * No Docker calls happen in this layer.
  *
  * Run artifact ledger: `claimArtifact` names a resource in memory and in the run's crash record before it is created,
@@ -8,10 +8,26 @@
  * unions the ledger's claims, so no rewrite (patch swap, residual, settle) can lose a live fork's resources.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
-import { LAB_PATHS, safeRemoveLabTempDir, validateLabRunId } from '../../lab-proxy.ts'
+import { isErr, isOk } from '../../core/fx/result.ts'
+import { removeLabTempDirs, validateLabRunId } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import { keep } from '../../interlock/memory.ts'
+import { Lab, lab, isBootingIn, isStoppingIn, On, servingIn, stackIn } from '../lab/lab-machine.ts'
+import type { LabTools } from '../lab/lab-machine.ts'
+import {
+  emptyResources,
+  isDisowned,
+  isSameArtifact,
+  ledgerClaim,
+  resourcesEmpty,
+  resourcesOf,
+  stateNames,
+  withArtifact,
+  withoutArtifact,
+} from './container-supervisor-artifact-helpers.ts'
+import type { LabRunResources } from './container-supervisor-artifact-helpers.ts'
 import {
   LAB_OWNER_PID_LABEL,
   LAB_OWNER_PID_NS_LABEL,
@@ -26,23 +42,21 @@ import type {
   LabResidualCounts,
   LabRunRecord,
   LabRunResidual,
+  LedgerClaim,
   RunArtifact,
   SupervisedTargetState,
+  VmProcessTable,
 } from './container-supervisor-contract.ts'
 import {
-  labRunRecordPath,
-  readTrustedLabRunRecordText,
+  readLabRunRecord,
   removeLabRunRecord,
   writeLabRunRecord,
 } from './container-supervisor-records.ts'
 
 const SUPERVISOR_SESSION_ID = randomUUID()
 
-/** Owned-resource body of a crash-recovery record (owner identity is stamped by the writer). */
-type LabRunResources = Omit<
-  LabRunRecord,
-  'version' | 'runId' | 'updatedAt' | 'pid' | 'pidNs' | 'pidStartTime' | 'sessionId'
->
+const vmCloneClaimed = channel('lab.supervisor.vm_clone_claimed')
+const pausedContainerClaim = channel('lab.supervisor.paused_container_claim')
 
 /** Resources a `cleanupDockerArtifacts` pass left behind (its `cleanup_pending` body). */
 type LabArtifactResidual = Omit<LabArtifactCleanup, 'status'>
@@ -55,6 +69,7 @@ export interface ContainerSupervisorRegistryInit {
   ownerPid: number
   ownerPidNs: string | null
   ownerStartTime: string | null
+  vmProcesses: VmProcessTable
 }
 
 export abstract class ContainerSupervisorRegistry {
@@ -64,10 +79,26 @@ export abstract class ContainerSupervisorRegistry {
   readonly ownerPid: number
   readonly ownerPidNs: string | null
   readonly ownerStartTime: string | null
-  protected readonly active = new Map<string, SupervisedTargetState>()
-  protected readonly inFlightBootIds = new Set<string>()
+  protected readonly vmProcesses: VmProcessTable
+  /** The one state of each run's lab. */
+  readonly labs = keep(lab, {
+    born: Lab.NotRunning(),
+    together: (runId, from, to) => {
+      if (to.kind === 'Booting' && from.kind !== 'Booting') this.writeAheadBoot(runId)
+    },
+    tools: {
+      settleBoot: runId => {
+        this.settleBoot(runId)
+      },
+      removeContainers: (runId, left) =>
+        this.removeContainers(runId, left.kind === 'lab' ? left.stack : undefined),
+    } satisfies LabTools,
+    crashed: (runId, error) => {
+      console.error(`[lab] run ${runId}: a bug in the work of its lab: ${errorText(error)}`)
+    },
+  })
   /** Claimed artifacts per run (no entry = none); a run's entry goes with its last release. */
-  private readonly ledger = new Map<string, readonly RunArtifact[]>()
+  private readonly ledger = new Map<string, readonly LedgerClaim[]>()
 
   constructor(init: ContainerSupervisorRegistryInit) {
     this.docker = init.docker
@@ -76,6 +107,7 @@ export abstract class ContainerSupervisorRegistry {
     this.ownerPid = init.ownerPid
     this.ownerPidNs = init.ownerPidNs
     this.ownerStartTime = init.ownerStartTime
+    this.vmProcesses = init.vmProcesses
   }
 
   ownerExtraLabels(): Record<string, string> {
@@ -87,6 +119,12 @@ export abstract class ContainerSupervisorRegistry {
     }
   }
 
+  /** Removes what the run still has in Docker and on disk: a whole lab, or only a record that names nothing. */
+  protected abstract removeContainers(
+    runId: string,
+    stack: SupervisedTargetState | undefined,
+  ): Promise<void>
+
   /** Called after every claim; the reaper layer arms the process-exit reaper (an attach-only run registers no lab). */
   protected abstract onArtifactClaimed(): void
 
@@ -94,24 +132,27 @@ export abstract class ContainerSupervisorRegistry {
    * Name `artifact` in the run's ledger and crash record BEFORE creating it (idempotent). Refuses (claiming nothing) a
    * record that is unreadable or owned by another process, and a second live proxy dir. A disowned (pid 0) residual is
    * adopted: its resources are carried forward under this owner, and disowned again with the run's last release.
+   * An artifact recovery could not later identify, delete or resume (malformed VM token or dir, unknown pid namespace,
+   * short container id) is refused.
    */
   claimArtifact(runId: string, artifact: RunArtifact): void {
+    const claim = ledgerClaim(artifact, this.ownerPidNs)
     const prior = this.readClaimableRecord(runId)
     if (prior && !isDisowned(prior) && !this.isOwnRecord(prior))
       throw new Error(`run ${runId} write-ahead record is owned by pid ${prior.pid}`)
     const held = this.ownedArtifacts(runId)
-    const claims = [...held.filter(h => !isSameArtifact(h, artifact)), artifact]
+    const claims = [...held.filter(h => !isSameArtifact(h, artifact)), claim]
     const base = prior ? resourcesOf(prior) : emptyResources()
     if (artifact.kind === 'proxy_dir') {
       const live = [
-        this.active.get(runId)?.proxyDir,
+        stackIn(this.labs.read(runId))?.proxyDir,
         ...held.map(h => (h.kind === 'proxy_dir' ? h.path : undefined)),
       ]
       if (live.some(path => path && path !== artifact.path))
         throw new Error(`run ${runId} already owns a proxy dir`)
       // The record's single slot may still name a crashed owner's dir (carried forward): nothing dials it any more.
       if (base.proxyDir !== artifact.path)
-        safeRemoveLabTempDir(base.proxyDir, [LAB_PATHS.proxyPrefix])
+        base.leftDirs = [...(base.leftDirs ?? []), ...removeLabTempDirs([base.proxyDir]).left]
     }
     this.setClaims(runId, claims)
     try {
@@ -121,6 +162,10 @@ export abstract class ContainerSupervisorRegistry {
       throw err
     }
     this.onArtifactClaimed()
+    if (held.some(h => isSameArtifact(h, claim))) return
+    if (claim.kind === 'vm_clone') vmCloneClaimed.publish({ runId, scope: claim.scope })
+    if (claim.kind === 'paused_container')
+      pausedContainerClaim.publish({ runId, scope: claim.scope })
   }
 
   /**
@@ -131,11 +176,11 @@ export abstract class ContainerSupervisorRegistry {
   releaseArtifact(runId: string, artifact: RunArtifact, outcome: DockerRemovalOutcome): void {
     if (outcome === 'retained') return
     this.dropClaims(runId, [artifact])
-    const record = readLabRunRecord(this.stateDir, runId)
-    if (!record || !this.isOwnRecord(record)) return
+    const record = this.readOwnRecord(runId)
+    if (!record) return
     const rest = withoutArtifact(resourcesOf(record), artifact)
     if (resourcesEmpty(rest) && !this.ownsRun(runId)) removeLabRunRecord(this.stateDir, runId)
-    else this.writeSettledRecord(runId, rest)
+    else this.writeSettledRecord(runId, rest, this.ownsRun(runId))
   }
 
   /** Whether the run's ledger holds a claim (an attach-only run is live exactly while it does). */
@@ -143,7 +188,7 @@ export abstract class ContainerSupervisorRegistry {
     return this.ledger.has(runId)
   }
 
-  protected ownedArtifacts(runId: string): readonly RunArtifact[] {
+  protected ownedArtifacts(runId: string): readonly LedgerClaim[] {
     return this.ledger.get(runId) ?? []
   }
 
@@ -159,14 +204,19 @@ export abstract class ContainerSupervisorRegistry {
     )
   }
 
-  private setClaims(runId: string, claims: readonly RunArtifact[]): void {
+  private setClaims(runId: string, claims: readonly LedgerClaim[]): void {
     if (claims.length === 0) this.ledger.delete(runId)
     else this.ledger.set(runId, claims)
   }
 
   /** Whether this process still holds the run, so its record must carry this owner's identity. */
-  private ownsRun(runId: string): boolean {
-    return this.active.has(runId) || this.inFlightBootIds.has(runId) || this.ledger.has(runId)
+  protected ownsRun(runId: string): boolean {
+    return this.keepsRun(runId) || isStoppingIn(this.labs.read(runId))
+  }
+  /** Whether it still will once the stop that is under way has ended. */
+  private keepsRun(runId: string): boolean {
+    const { kind } = this.labs.read(runId)
+    return this.ledger.has(runId) || kind === 'Booting' || kind === 'Running'
   }
 
   /** Same pid in the same pid namespace (a record without a namespace is matched on pid alone). */
@@ -179,47 +229,65 @@ export abstract class ContainerSupervisorRegistry {
   private readClaimableRecord(runId: string): LabRunRecord | null {
     validateLabRunId(runId)
     const prior = readLabRunRecord(this.stateDir, runId)
-    if (!prior && existsSync(labRunRecordPath(this.stateDir, runId))) {
-      throw new Error(
-        `Lab run ${runId} has an unreadable or untrusted recovery record; refusing to overwrite it.`,
-      )
+    if (isOk(prior)) return prior.value
+    switch (prior.error) {
+      case 'missing':
+        return null
+      case 'refused':
+        throw new Error(
+          `Lab run ${runId} has an unreadable or untrusted recovery record; refusing to overwrite it.`,
+        )
+      default:
+        return assertNever(prior.error)
     }
-    return prior
+  }
+
+  /** The run's record if this process may settle it, else `null`; an unreadable one is reported and left as it is. */
+  private readOwnRecord(runId: string): LabRunRecord | null {
+    const record = readLabRunRecord(this.stateDir, runId)
+    if (isOk(record)) return this.isOwnRecord(record.value) ? record.value : null
+    switch (record.error) {
+      case 'missing':
+        return null
+      case 'refused':
+        console.warn(
+          `[container-supervisor] lab run ${runId}: unreadable recovery record kept as-is`,
+        )
+        return null
+      default:
+        return assertNever(record.error)
+    }
   }
 
   hasActiveRun(runId: string): boolean {
-    return this.active.has(runId)
+    return this.getActiveRun(runId) !== undefined
   }
 
   /**
-   * Claim a boot AND write ahead its crash-recovery record BEFORE any staging, network, or image
-   * build side effect, so a crash mid-boot always leaves a record naming the run (recovery then reaps
-   * the union of that record, SQLite rows, and `dev.kovo.run` labels). A prior record's resources are
-   * carried forward (folded into the live state by `absorbBootRecord`); an existing but unreadable
-   * record refuses the boot rather than being clobbered.
+   * Write ahead the crash-recovery record of a boot BEFORE any staging, network, or image build side effect, so a crash
+   * mid-boot always leaves a record naming the run (recovery then reaps the union of that record, SQLite rows, and
+   * `dev.kovo.run` labels). A prior record's resources are carried forward (folded into the live state by
+   * `absorbBootRecord`); an existing but unreadable record refuses the boot rather than being clobbered.
    */
-  markBooting(runId: string): void {
+  private writeAheadBoot(runId: string): void {
     const prior = this.readClaimableRecord(runId)
     this.writeOwnedRecord(runId, prior ? resourcesOf(prior) : emptyResources())
-    this.inFlightBootIds.add(runId)
   }
 
   /**
-   * Release the boot claim. A failed boot's still-empty write-ahead record is dropped; one still
-   * naming resources (carried-forward or a cleanup residual) is disowned (pid 0) so `recoverAll()`
-   * reclaims it instead of skipping it as live-owned.
+   * Let go of a boot that is over. Its still-empty write-ahead record is dropped; one still naming resources
+   * (carried-forward or a cleanup residual) is disowned (pid 0) so `recoverAll()` reclaims it instead of skipping it
+   * as live-owned.
    */
-  clearBooting(runId: string): void {
-    this.inFlightBootIds.delete(runId)
-    if (this.active.has(runId)) return
+  private settleBoot(runId: string): void {
     this.dropClaims(
       runId,
       this.ownedArtifacts(runId).filter(a => a.scope === 'base'),
     )
-    const record = readLabRunRecord(this.stateDir, runId)
-    if (!record || !this.isOwnRecord(record)) return
+    const record = this.readOwnRecord(runId)
+    if (!record) return
     if (resourcesEmpty(record)) removeLabRunRecord(this.stateDir, runId)
-    else this.writeSettledRecord(runId, resourcesOf(record))
+    else this.writeSettledRecord(runId, resourcesOf(record), this.keepsRun(runId))
   }
 
   /**
@@ -230,22 +298,22 @@ export abstract class ContainerSupervisorRegistry {
   retainArtifactResidual(runId: string, residual: LabArtifactResidual): void {
     const { volumes, images, networkName } = residual
     if (volumes.length === 0 && images.length === 0 && networkName === '') return
-    const state = this.active.get(runId)
+    const state = stackIn(this.labs.read(runId))
     if (state) {
       state.volumes = [...new Set([...state.volumes, ...volumes])]
       state.builtImages = [...new Set([...state.builtImages, ...images])]
-      this.persistState(runId)
+      this.persistStack(runId, state)
       return
     }
     const prior = readLabRunRecord(this.stateDir, runId)
-    if (!prior && existsSync(labRunRecordPath(this.stateDir, runId))) {
+    if (!isOk(prior) && prior.error === 'refused') {
       console.warn(
         `[container-supervisor] lab run ${runId}: unreadable recovery record kept as-is; residual ` +
           `${volumes.length} volume(s), ${images.length} image(s) not merged into it`,
       )
       return
     }
-    const base = prior ? resourcesOf(prior) : emptyResources()
+    const base = isOk(prior) ? resourcesOf(prior.value) : emptyResources()
     const merged: LabRunResources = {
       // One network slot: a prior record's network wins; the residual's is `dev.kovo.run`-labelled for recovery.
       ...base,
@@ -254,7 +322,7 @@ export abstract class ContainerSupervisorRegistry {
       images: [...new Set([...(base.images ?? []), ...images])],
     }
     try {
-      this.writeSettledRecord(runId, merged)
+      this.writeSettledRecord(runId, merged, this.ownsRun(runId))
     } catch (err) {
       console.warn(
         `[container-supervisor] could not persist artifact residual for lab run ${runId}: ${errorText(err)}`,
@@ -263,38 +331,43 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   isBooting(runId: string): boolean {
-    return this.inFlightBootIds.has(runId)
+    return isBootingIn(this.labs.read(runId))
   }
 
   getActiveRun(runId: string): SupervisedTargetState | undefined {
-    return this.active.get(runId)
+    return servingIn(this.labs.read(runId))
   }
 
   listActiveRuns(): SupervisedTargetState[] {
-    return [...this.active.values()]
+    return this.labs.known().flatMap(runId => this.getActiveRun(runId) ?? [])
   }
 
-  deleteActiveRun(runId: string): SupervisedTargetState | undefined {
-    const state = this.active.get(runId)
-    this.active.delete(runId)
-    return state
+  /** The booted lab answers: from here on it is listed, and only a stop ends it. */
+  registerActiveRun(runId: string, state: SupervisedTargetState): void {
+    this.absorbBootRecord(runId, state)
+    const up = this.labs.send(runId, On.Up({ stack: state }))
+    if (isErr(up)) throw new Error(`Lab run ${runId} ${up.error}`)
+    this.persistState(runId)
   }
 
   /**
    * Fold the run's write-ahead record into the state about to go live, BEFORE `persistState` rewrites
    * that record from the state alone. A relaunch's stop of the previous stack (or a prior record
-   * carried by `markBooting`) may have left residual images/volumes there; once folded into the state,
+   * carried by `writeAheadBoot`) may have left residual images/volumes there; once folded into the state,
    * every later path (record, `stopRun`, exit reap) keeps draining them. Images carry no
-   * `dev.kovo.run` label, so the record is their only recovery handle. Fork bridges stay claimed, so the
-   * exit reaper sees them. Containers and the run network are not folded: they stay label-discoverable, and
-   * `containerNames`/`containerIds` are index-paired.
+   * `dev.kovo.run` label, so the record is their only recovery handle. Fork bridges, paused containers and VM
+   * custody stay claimed, so the exit reaper sees them (the state has no slot for them; the last two carry no run label). Containers and the run network are not folded: they stay label-discoverable, and
+   * `containerNames`/`containerIds` are index-paired. An unreadable record throws: going live would overwrite it.
    */
-  protected absorbBootRecord(runId: string, state: SupervisedTargetState): void {
-    const record = readLabRunRecord(this.stateDir, runId)
+  private absorbBootRecord(runId: string, state: SupervisedTargetState): void {
+    const record = this.readClaimableRecord(runId)
     if (!record) return
-    state.builtImages = [...new Set([...state.builtImages, ...(record.images ?? [])])]
-    // A volume a fork claimed stays the fork's: only unclaimed residuals move into the state.
+    // A volume or image a fork claimed stays the fork's: only unclaimed residuals move into the state.
     const claims = this.ownedArtifacts(runId)
+    const unclaimedImages = (record.images ?? []).filter(
+      image => !claims.some(a => a.kind === 'image' && a.name === image),
+    )
+    state.builtImages = [...new Set([...state.builtImages, ...unclaimedImages])]
     const unclaimed = record.volumes.filter(
       v => !claims.some(a => a.kind === 'volume' && a.name === v),
     )
@@ -302,7 +375,21 @@ export abstract class ContainerSupervisorRegistry {
     const bridges = (record.forkNetworks ?? []).map(
       name => ({ kind: 'fork_network', name, scope: 'base' }) as const,
     )
-    const residual = bridges.filter(b => !claims.some(h => isSameArtifact(h, b)))
+    const templates = (record.vmTemplates ?? []).map(
+      vm => ({ kind: 'vm_template', ...vm, scope: 'base' }) as const,
+    )
+    const clones = (record.vmClones ?? []).map(
+      vm => ({ kind: 'vm_clone', ...vm, scope: 'base' }) as const,
+    )
+    const paused = (record.pausedContainers ?? []).map(
+      containerId => ({ kind: 'paused_container', containerId, scope: 'base' }) as const,
+    )
+    const dirs = (record.leftDirs ?? []).map(
+      path => ({ kind: 'left_dir', path, scope: 'base' }) as const,
+    )
+    const residual = [...bridges, ...paused, ...templates, ...clones, ...dirs].filter(
+      b => !claims.some(h => isSameArtifact(h, b)),
+    )
     this.setClaims(runId, [...claims, ...residual])
   }
 
@@ -326,8 +413,11 @@ export abstract class ContainerSupervisorRegistry {
    * (rows never name networks, volumes, images, or scratch dirs). A claim the state now names is the state's.
    */
   persistState(runId: string): void {
-    const state = this.active.get(runId)
-    if (!state) return
+    const state = this.getActiveRun(runId)
+    if (state) this.persistStack(runId, state)
+  }
+
+  private persistStack(runId: string, state: SupervisedTargetState): void {
     this.dropClaims(
       runId,
       this.ownedArtifacts(runId).filter(a => stateNames(state, a)),
@@ -357,17 +447,22 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   /** `writeOwnedRecord` while this process holds the run, else a disowned (pid 0) record `recoverAll()` reclaims. */
-  private writeSettledRecord(runId: string, resources: LabRunResources): void {
-    if (this.ownsRun(runId)) return this.writeOwnedRecord(runId, resources)
-    writeLabRunRecord(this.stateDir, {
-      ...resources,
-      version: 1,
-      runId,
-      updatedAt: Date.now(),
-      pid: 0,
-      pidNs: null,
-      pidStartTime: null,
-    })
+  private writeSettledRecord(runId: string, resources: LabRunResources, owned: boolean): void {
+    if (owned) return this.writeOwnedRecord(runId, resources)
+    const writer = { pid: this.ownerPid, pidNs: this.ownerPidNs, pidStartTime: this.ownerStartTime }
+    writeLabRunRecord(
+      this.stateDir,
+      {
+        ...resources,
+        version: 1,
+        runId,
+        updatedAt: Date.now(),
+        pid: 0,
+        pidNs: null,
+        pidStartTime: null,
+      },
+      writer,
+    )
   }
 
   recordContainerRow(
@@ -426,12 +521,14 @@ export abstract class ContainerSupervisorRegistry {
   settleRunRecord(
     runId: string,
     residual: LabRunResidual,
-    base: Pick<LabRunRecord, 'sanitizedRepoDir' | 'proxyDir' | 'startedAt'> | null,
+    startedAt: number,
   ): LabResidualCounts | null {
     const containers = [...new Set(residual.containerNames)]
     const volumes = [...new Set(residual.volumes)]
     const images = [...new Set(residual.images)]
     const forkNetworks = [...new Set(residual.forkNetworks)]
+    const { vmTemplates, vmClones, leftDirs } = residual
+    const pausedContainers = [...new Set(residual.pausedContainers)]
     const networks = (residual.networkName ? 1 : 0) + forkNetworks.length
     const resources: LabRunResources = {
       networkName: residual.networkName,
@@ -440,22 +537,29 @@ export abstract class ContainerSupervisorRegistry {
       containerIds: [],
       volumes,
       images,
-      ...(base?.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
-      ...(base?.proxyDir ? { proxyDir: base.proxyDir } : {}),
-      startedAt: base?.startedAt ?? Date.now(),
+      ...(pausedContainers.length > 0 ? { pausedContainers } : {}),
+      ...(vmTemplates.length > 0 ? { vmTemplates } : {}),
+      ...(vmClones.length > 0 ? { vmClones } : {}),
+      ...(leftDirs.length > 0 ? { leftDirs } : {}),
+      startedAt,
     }
     const complete =
       containers.length === 0 &&
       volumes.length === 0 &&
       images.length === 0 &&
       networks === 0 &&
+      pausedContainers.length === 0 &&
+      vmTemplates.length === 0 &&
+      vmClones.length === 0 &&
+      leftDirs.length === 0 &&
       !residual.listingIncomplete
-    if (complete && !this.ownsRun(runId)) {
+    const kept = this.keepsRun(runId)
+    if (complete && !kept) {
       removeLabRunRecord(this.stateDir, runId)
       return null
     }
     try {
-      this.writeSettledRecord(runId, complete ? emptyResources() : resources)
+      this.writeSettledRecord(runId, complete ? emptyResources() : resources, kept)
     } catch (err) {
       console.warn(
         `[container-supervisor] could not persist residual record for lab run ${runId}: ${errorText(err)}`,
@@ -468,160 +572,25 @@ export abstract class ContainerSupervisorRegistry {
       networks,
       volumes: volumes.length,
       images: images.length,
+      ...(pausedContainers.length > 0 ? { pausedContainers: pausedContainers.length } : {}),
+      ...(vmTemplates.length > 0 ? { vmTemplates: vmTemplates.length } : {}),
+      ...(vmClones.length > 0 ? { vmClones: vmClones.length } : {}),
+      ...(leftDirs.length > 0 ? { leftDirs: leftDirs.length } : {}),
     }
     console.warn(
       `[container-supervisor] lab run ${runId} cleanup incomplete; retaining recovery record with ` +
         `${counts.containers} container(s), ${counts.networks} network(s), ${counts.volumes} volume(s), ` +
         `${counts.images} image(s) (cleanup_pending)` +
+        (vmTemplates.length + vmClones.length > 0
+          ? ` (${vmClones.length} VM clone(s), ${vmTemplates.length} VM template(s))`
+          : '') +
+        (pausedContainers.length > 0
+          ? ` (${pausedContainers.length} live container(s) still paused)`
+          : '') +
+        (leftDirs.length > 0 ? ` (${leftDirs.length} scratch folder(s))` : '') +
         (residual.listingIncomplete ? ' (label listing incomplete)' : ''),
     )
     return counts
-  }
-}
-
-function emptyResources(): LabRunResources {
-  return {
-    networkName: '',
-    containerNames: [],
-    containerIds: [],
-    volumes: [],
-    images: [],
-    startedAt: Date.now(),
-  }
-}
-
-/** A record's owned resources without its owner identity. */
-function resourcesOf(record: LabRunRecord): LabRunResources {
-  const {
-    version: _version,
-    runId: _runId,
-    updatedAt: _updatedAt,
-    pid: _pid,
-    pidNs: _pidNs,
-    pidStartTime: _pidStartTime,
-    sessionId: _sessionId,
-    ...resources
-  } = record
-  return resources
-}
-
-/** Whether no process owns the record (pid 0, as `writeSettledRecord` stamps a residual); `recoverAll()` agrees. */
-function isDisowned(record: LabRunRecord): boolean {
-  return record.pid <= 0
-}
-
-function isSameArtifact(a: RunArtifact, b: RunArtifact): boolean {
-  if (a.kind === 'proxy_dir') return b.kind === 'proxy_dir' && a.path === b.path
-  return b.kind === a.kind && a.name === b.name
-}
-
-/** Whether the live stack state itself names `artifact` (its teardown then owns it). */
-function stateNames(state: SupervisedTargetState, artifact: RunArtifact): boolean {
-  switch (artifact.kind) {
-    case 'container':
-      return [state.proxyContainerName, ...state.containerNames].includes(artifact.name)
-    case 'volume':
-      return state.volumes.includes(artifact.name)
-    case 'fork_network':
-      return state.handle.networkName === artifact.name
-    case 'proxy_dir':
-      return state.proxyDir === artifact.path
-    default:
-      return assertNever(artifact)
-  }
-}
-
-function withArtifact(resources: LabRunResources, artifact: RunArtifact): LabRunResources {
-  const adding = (names: readonly string[], name: string) => [...new Set([...names, name])]
-  switch (artifact.kind) {
-    case 'container':
-      return { ...resources, containerNames: adding(resources.containerNames, artifact.name) }
-    case 'volume':
-      return { ...resources, volumes: adding(resources.volumes, artifact.name) }
-    case 'fork_network':
-      return { ...resources, forkNetworks: adding(resources.forkNetworks ?? [], artifact.name) }
-    case 'proxy_dir':
-      return { ...resources, proxyDir: artifact.path }
-    default:
-      return assertNever(artifact)
-  }
-}
-
-function withoutArtifact(resources: LabRunResources, artifact: RunArtifact): LabRunResources {
-  const { proxyDir, forkNetworks = [], ...rest } = resources
-  const without = (names: readonly string[], name: string) => names.filter(n => n !== name)
-  switch (artifact.kind) {
-    case 'container':
-      return { ...resources, containerNames: without(resources.containerNames, artifact.name) }
-    case 'volume':
-      return { ...resources, volumes: without(resources.volumes, artifact.name) }
-    case 'fork_network':
-      return { ...resources, forkNetworks: without(forkNetworks, artifact.name) }
-    case 'proxy_dir':
-      return proxyDir === artifact.path ? { ...rest, forkNetworks } : resources
-    default:
-      return assertNever(artifact)
-  }
-}
-
-/** True when a record names no Docker object or scratch dir (a pure write-ahead claim). */
-function resourcesEmpty(record: LabRunResources): boolean {
-  return (
-    record.networkName === '' &&
-    (record.forkNetworks ?? []).length === 0 &&
-    record.containerNames.length === 0 &&
-    record.containerIds.length === 0 &&
-    !record.proxyContainerName &&
-    record.volumes.length === 0 &&
-    (record.images ?? []).length === 0 &&
-    !record.sanitizedRepoDir &&
-    !record.proxyDir
-  )
-}
-
-/**
- * Parse a crash-recovery record WITHOUT truncating its owned-resource arrays: the only ceiling is the
- * physical record-byte guard in `-records`, which refuses oversize files fail-closed (`null`). The owner identity
- * (`pid`, `pidNs`, `pidStartTime`, `sessionId`) round-trips as written.
- */
-export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord | null {
-  const read = readTrustedLabRunRecordText(labRunRecordPath(stateDir, runId))
-  if (!read.ok) return null
-  let parsed: Partial<LabRunRecord>
-  try {
-    parsed = JSON.parse(read.text) as Partial<LabRunRecord>
-  } catch {
-    return null
-  }
-  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
-  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
-  const strings = (raw: unknown): string[] =>
-    Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
-  const images = strings(parsed.images)
-  const forkNetworks = strings(parsed.forkNetworks)
-  const isTextOrNull = (v: unknown): v is string | null => typeof v === 'string' || v === null
-  return {
-    version: 1,
-    runId,
-    networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
-    ...(forkNetworks.length > 0 ? { forkNetworks } : {}),
-    containerNames: strings(parsed.containerNames),
-    containerIds: strings(parsed.containerIds),
-    ...(typeof parsed.proxyContainerName === 'string'
-      ? { proxyContainerName: parsed.proxyContainerName }
-      : {}),
-    volumes: strings(parsed.volumes),
-    ...(images.length > 0 ? { images } : {}),
-    ...(typeof parsed.sanitizedRepoDir === 'string'
-      ? { sanitizedRepoDir: parsed.sanitizedRepoDir }
-      : {}),
-    ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
-    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
-    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
-    ...(isTextOrNull(parsed.pidNs) ? { pidNs: parsed.pidNs } : {}),
-    ...(isTextOrNull(parsed.pidStartTime) ? { pidStartTime: parsed.pidStartTime } : {}),
-    ...(typeof parsed.sessionId === 'string' ? { sessionId: parsed.sessionId } : {}),
   }
 }
 

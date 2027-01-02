@@ -11,6 +11,7 @@
  */
 
 import type {
+  DeclaredParamRead,
   DeclaredSecurity,
   DeclaredSpecReadGaps,
   OpenApiServerMount,
@@ -80,6 +81,8 @@ export interface RouteGuardIRRecord {
   readonly mountChain: readonly string[]
   readonly security: DeclaredSecurity
   readonly paramSlots: readonly RouteIRParamSlot[]
+  /** Whether `paramSlots` holds every input the operation declares. */
+  readonly paramRead: DeclaredParamRead
   /**
    * Handler body location when it lives apart from the declaration (a Rails `routes.rb` verb -> the resolved
    * `controller#action` method); absent when the record's own `sourceFile:line` declares the handler.

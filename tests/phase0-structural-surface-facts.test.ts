@@ -6,12 +6,13 @@
  *      identifiers or anti-forgery tokens); a declared path slot is the structural identifier fact.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import type { ParamLocation } from '../src/domain.ts'
-import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { storedSurfaceParam } from './helpers/stored-surface-param.ts'
 
 /** OpenAPI YAML with `n` paths, 3 lines each (header adds 4). */
 function bigOpenApiYaml(n: number): string {
@@ -51,20 +52,12 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
   })
 })
 
+const surface = realRunStore(after, { runs: ['r'] })
+
 /** Facts the shared param write persists for one (name, location) slot. */
-function persistedFacts(
-  name: string,
-  location: ParamLocation,
-): { isCsrf?: boolean; isObjectId?: boolean } | null {
-  let row: { isCsrf?: boolean; isObjectId?: boolean } | null = null
-  const storage = {
-    upsertEndpointParam: ({ isCsrf, isObjectId }: { isCsrf?: boolean; isObjectId?: boolean }) => {
-      row = { isCsrf, isObjectId }
-      return undefined as never
-    },
-  }
-  upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
-  return row
+function persistedFacts(name: string, location: ParamLocation) {
+  const row = storedSurfaceParam(surface, 'r', name, location)
+  return row === undefined ? null : { isCsrf: row.isCsrf, isObjectId: row.isObjectId }
 }
 
 describe('the shared surface param write stores structural facts only', () => {

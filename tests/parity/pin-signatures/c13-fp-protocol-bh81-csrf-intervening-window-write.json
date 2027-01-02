@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-bh81-csrf-intervening-window-write",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/csrf_bypass_intervening_mutation"
 }

@@ -32,9 +32,18 @@ import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 import { RETRY_STATUSES } from '../scripts/lib/merge-status.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const q = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
-)
+const q = {
+  ...(await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+  ...(await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)),
+  ...(await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-settlement.mts')).href
+  )),
+  ...(await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
+  )),
+}
 
 const MIN = 60_000
 const NOW = Date.parse('2026-12-17T10:00:00Z')
@@ -51,6 +60,22 @@ const READY = [
   { branch: 'agents/n4', sha: sha(5), priority: 'normal', enqueuedAt: at(0) },
 ]
 const names = (xs: readonly { branch: string }[]) => xs.map(e => e.branch)
+
+test('a low ticket lands after every other one, however long it waited', () => {
+  const low = { branch: 'agents/low', sha: sha(6), priority: 'low', enqueuedAt: at(120) }
+  const normal = { branch: 'agents/normal', sha: sha(7), priority: 'normal', enqueuedAt: at(5) }
+  for (const lastLane of [null, 'critical', 'high', 'normal', 'low'] as const) {
+    const pick = (max: number) => selectPriorityBatch([low, normal], lastLane, max, AGING, null)
+    assert.deepEqual(names(pick(1).picked), ['agents/normal'], `one slot after ${lastLane}`)
+    assert.deepEqual(names(pick(2).picked), ['agents/normal', 'agents/low'], 'takes a spare slot')
+    // A high ticket leads, and the one spare slot goes to the normal one.
+    const high = { branch: 'agents/high', sha: sha(8), priority: 'high', enqueuedAt: at(1) }
+    const two = selectPriorityBatch([low, normal, high], lastLane, 2, AGING, null).picked
+    assert.ok(!names(two).includes('agents/low'), `two slots after ${lastLane}`)
+  }
+  const alone = selectPriorityBatch([low], 'normal', 2, AGING, null)
+  assert.deepEqual(names(alone.picked), ['agents/low'], 'leads when nothing else waits')
+})
 
 test('an age-boosted ticket alone in its lane leads a full batch; the oldest normals piggyback', () => {
   const sel = selectPriorityBatch(READY, null, 3, AGING, null)
@@ -120,7 +145,7 @@ test('the rotation turn never passes a ticket that waited longer and ranks highe
   assert.deepEqual(names(rotated.picked), ['agents/norm'])
 })
 
-test('a low burst never takes the rotation turn from a higher lane; it rides, leads alone or age-boosts', () => {
+test('a low burst never takes the rotation turn from a higher lane; it rides or leads alone, however old it is', () => {
   const low = (n: string, minAgo: number) => ({
     branch: `agents/${n}`,
     priority: 'low',
@@ -136,10 +161,9 @@ test('a low burst never takes the rotation turn from a higher lane; it rides, le
   const alone = selectPriorityBatch([low('l1', 9), low('l2', 8)], 'high', 2, AGING, null)
   assert.equal(alone.lane, 'low')
   assert.deepEqual(names(alone.picked), ['agents/l1', 'agents/l2'])
-  // Past the age boost it ranks `normal` and takes the rotation turn, so low never starves.
-  const aged = selectPriorityBatch([low('l1', 25), high], 'high', 1, AGING, null)
-  assert.equal(aged.lane, 'normal')
-  assert.deepEqual(names(aged.picked), ['agents/l1'])
+  const aged = selectPriorityBatch([low('l1', 120), high], 'high', 1, AGING, null)
+  assert.equal(aged.lane, 'high')
+  assert.deepEqual(names(aged.picked), ['agents/high'])
 })
 
 test('a drum batch fills its spare slots down to low instead of leaving a low burst waiting', () => {
@@ -165,7 +189,7 @@ test('a drum batch fills its spare slots down to low instead of leaving a low bu
   )
 })
 
-test('real queue claim: the boosted ticket leads an adaptive-size batch instead of a one-branch batch', (t: TestContext) => {
+test('real queue claim: the boosted ticket leads a full batch instead of a one-branch batch', (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-mtq-spare-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const env = { ...process.env, KOVO_STATE_DIR: seedThisHostTrainRecord(dir) }
@@ -362,4 +386,19 @@ test('a legacy ticket (no requeues, no firstEnqueuedAt) counts from enqueuedAt',
   assert.equal(queueAgeStart(legacy), stamp(0))
   assert.equal(ticketLane(legacy, { boostMs: 20 * MIN, nowMs: T0 + 21 * MIN }), 'high')
   assert.equal(ticketLane({ priority: 'normal' }, { boostMs: 20 * MIN, nowMs: T0 }), 'normal')
+})
+
+test('real queue claim: a low ticket waits until a flood of higher ones ends, however long that takes', t => {
+  // Two flood tickets arrive every 5 minutes, one claim of two each time: the flood alone fills every batch.
+  for (const floodLane of ['high', 'normal'] as const) {
+    const f = ageQueue(t, 20 * 60)
+    f.enqueue(X, 1, 0, { priority: 'low' })
+    for (let claims = 0; claims < 30; claims++) {
+      for (const n of [0, 1])
+        f.enqueue(`agents/f${claims}-${n}`, 2 * claims + n + 2, claims * 5, { priority: floodLane })
+      const got = names(f.claim(2))
+      assert.ok(!got.includes(X) && got.length === 2, `behind ${floodLane}, claim ${claims}`)
+    }
+    assert.deepEqual(names(f.claim(2)), [X], `it lands as soon as no ${floodLane} ticket waits`)
+  }
 })

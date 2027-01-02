@@ -6,29 +6,26 @@
  * `store-findings.ts`). Backward-compatible facade over the `store-projects-*.ts` class chain
  * (core -> settings -> assets -> inventory -> `ProjectsRepository`).
  */
-import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
-import { deletePersonaCredentialFiles } from '../core/ports/storage-upward.ts'
+import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
+import type { FileToRemove } from '../core/ports/files-to-remove.ts'
 import * as tables from './schema.ts'
 import {
   TenantIsolationError,
+  filesOfRun,
   isSafePathSegment,
+  removeBlobFiles,
   resolvePageLimit,
+  type OpenRun,
   type Run,
   type WorkspaceProjectLatestRun,
   type WorkspaceRecentRunSummary,
   type WorkspaceSummary,
 } from './store-session.ts'
+import { isActivelyExecutingRunStatus, isTerminalRunStatus } from '../../shared/run-status.ts'
 import { ProjectsRepositoryInventory } from './store-projects-inventory.ts'
-
-export {
-  OPERATOR_CLASSIFIED_SOURCE_PREFIX,
-  isDiscoveryClassifiedAsset,
-  type AssetClassificationInput,
-  type AssetReclassificationResult,
-} from './store-projects-classification.ts'
 
 /** Live run state re-read inside the project-delete transaction. */
 export interface ProjectDeleteLiveRun {
@@ -36,6 +33,8 @@ export interface ProjectDeleteLiveRun {
   readonly status: Run['status']
   readonly runningAssignments: number
 }
+
+type RunWorkRow = Omit<OpenRun, 'sendsRequests'> & { tenant: string; hasWorker: number }
 
 /** In-transaction project-delete precondition: throws to abort (roll back) the delete. */
 export type ProjectDeletePrecondition = (liveRuns: readonly ProjectDeleteLiveRun[]) => void
@@ -128,6 +127,34 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
   }
 
   /**
+   * Every open run, from all runs: whoever decides something by what runs now asks this, never the lists of
+   * {@link workspaceSummary}, which leave out an older run. A queued retest counts as work, because it starts whatever
+   * the status of its run is; other queued work waits for a run that is `running`.
+   * @param hasTasks whether the execution has work of the run under way
+   */
+  openRuns(hasTasks: (runId: string) => boolean): OpenRun[] {
+    const { client, workspace, tenantId } = this.session
+    const rows = client.prepare(`
+      select r.id as id, r.project_id as projectId, p.name as projectName, r.status as status,
+        COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') as tenant,
+        exists (
+          select 1 from assignments a
+          where a.run_id = r.id and (a.status = 'running' or (a.phase = 'retest' and a.status = 'queued'))
+        ) as hasWorker
+      from runs r
+      join projects p on p.id = r.project_id
+      where r.workspace_id = ?
+      order by r.created_at desc, r.rowid desc
+    `).all(workspace.id)
+    return rows.flatMap(row => {
+      const { tenant, hasWorker, ...run } = row as RunWorkRow
+      if (tenantId && tenant !== tenantId) return []
+      const sendsRequests = isActivelyExecutingRunStatus(run.status) || hasWorker === 1 || hasTasks(run.id)
+      return sendsRequests || !isTerminalRunStatus(run.status) ? [{ ...run, sendsRequests }] : []
+    })
+  }
+
+  /**
    * Tenant-checked project row (the delete guard's pre-read and the in-tx delete share it): `null`
    * when the project is absent; throws `TenantIsolationError` for a foreign project or for a run
    * reassigned to a foreign tenant (fail closed before any dispose, row, or file deletion).
@@ -174,12 +201,13 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
   /**
    * Delete a project, cascading all runs (and their child rows), specs, personas, assets,
    * on-disk run artifacts/sessions, local 0600 persona credentials, and synced repo cache dir.
+   * `leftOnDisk` names the paths that could not be removed; the storage upkeep tries them again.
    * `inTxPrecondition` re-reads live run state under the IMMEDIATE write lock and throws to roll back.
    */
   deleteProject(
     projectId: string,
     inTxPrecondition: ProjectDeletePrecondition | null = null,
-  ): { deleted: boolean; projectId: string; deletedRuns: number } {
+  ): { deleted: boolean; projectId: string; deletedRuns: number; leftOnDisk: string[] } {
     this.session.flushNow()
     const committed = this.session.transaction(() => {
       const existing = this.deletableProjectRow(projectId)
@@ -227,25 +255,23 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
         projectName: existing.name,
         deletedRuns: runRows.length,
       })
-      return {
-        runCleanups,
-        credentialIds: personaRows.map(p => p.credentialId),
-        deletedRuns: runRows.length,
-      }
+      const { directory } = this.session
+      const files: FileToRemove[] = [
+        ...runCleanups.flatMap(run => filesOfRun(directory, run.runId, run.sessionIds, run.flatArtifactIds)),
+        ...personaRows.filter(p => isSafePathSegment(p.credentialId))
+          .map(p => ({ kind: 'credential' as const, path: join(kovoCredentialsDir(directory), p.credentialId) })),
+        ...(isSafePathSegment(projectId) ? [{ kind: 'path' as const, path: join(directory, 'repos', projectId) }] : []),
+      ]
+      this.session.filesToRemove.add(files)
+      return { files, runCleanups, deletedRuns: runRows.length }
     }, { behavior: 'immediate' })
-    if (!committed) return { deleted: false, projectId, deletedRuns: 0 }
+    if (!committed) return { deleted: false, projectId, deletedRuns: 0, leftOnDisk: [] }
 
-    for (const cleanup of committed.runCleanups) {
-      this.session.cleanupRunFilesOnDisk(cleanup.runId, cleanup.sessionIds, cleanup.flatArtifactIds, cleanup.tenantBlobFiles)
-    }
-    deletePersonaCredentialFiles(this.session.directory, committed.credentialIds)
-    if (isSafePathSegment(projectId)) {
-      try {
-        rmSync(join(this.session.directory, 'repos', projectId), { recursive: true, force: true })
-      } catch {
-        // Best-effort repo cache cleanup.
-      }
-    }
-    return { deleted: true, projectId, deletedRuns: committed.deletedRuns }
+    for (const { runId } of committed.runCleanups) this.session.forgetFilesToForce(runId)
+    const leftOnDisk = [
+      ...this.session.filesToRemove.remove(committed.files),
+      ...removeBlobFiles(committed.runCleanups.flatMap(run => run.tenantBlobFiles)),
+    ]
+    return { deleted: true, projectId, deletedRuns: committed.deletedRuns, leftOnDisk }
   }
 }

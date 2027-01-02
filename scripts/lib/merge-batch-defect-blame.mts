@@ -11,7 +11,7 @@ export type DefectBlame<B extends BatchMember> =
   | { kind: 'carry_only' }
 
 export function blameBranchDefect<B extends BatchMember>(
-  included: B[],
+  included: readonly B[],
   culprits: readonly string[],
 ): DefectBlame<B> {
   const named = new Set(culprits)

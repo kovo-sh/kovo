@@ -8,13 +8,15 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4472'
 const CANARY = 'kovo_tc_9c2e7a4b1d8f3e6a0b5c2d9f4e1a7b38'
@@ -111,7 +113,7 @@ function input(transcript: readonly TenancyCanaryExchange[]) {
   }
 }
 const verdict = (transcript: readonly TenancyCanaryExchange[]) =>
-  evaluateTenancyCanary(input(transcript))
+  judgeRecordedGrants(input(transcript))
 
 describe('P0 fix-forward: file-media issuer widening never exempts a redeemer hop', () => {
   it('a server-made file body sharing a token with the redeem response still vetoes the redeemed invite', () => {
@@ -133,16 +135,17 @@ describe('P0 fix-forward: file-media issuer widening never exempts a redeemer ho
     assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 
-  it('clean-twin mutator `injectPreWindowOwnerWriteWithOpaqueToken(file_media_echoed_redeem_reply)` rejects on a tenancy seed', () => {
+  it('clean-twin mutator `injectPreWindowOwnerWriteWithOpaqueToken(file_media_echoed_redeem_reply)` vetoes on a tenancy seed', () => {
     const seed: FuzzSubject = { kind: 'oracle_input', oracle: 'tenancy_canary', input: input([]) }
-    assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
+    assert.equal(judgeRecordedGrants(input([])).confirmed, true, 'no grant explains the seed')
     const point = PARAMETERIZED_MUTATOR_VARIANTS.find(
       v => v.variant === 'file_media_echoed_redeem_reply',
     )
     assert.ok(point, 'variant registered')
     const r = point.mutate(seed)
     assert.ok(r.applied, r.applied ? '' : r.reason)
-    const v = evaluateFuzzSubject(r.mutated)
+    assert.equal(r.mutated.kind, 'oracle_input')
+    const v = judgeRecordedGrants((r.mutated as { input: TenancyCanaryInput }).input)
     assert.equal(v.confirmed, false, 'mutant confirmed')
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
   })

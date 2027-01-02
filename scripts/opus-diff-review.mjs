@@ -19,7 +19,7 @@
  * Review queue: `{ version: 1, entries: [...], waves: [...] }` (`waves` is the legacy history written by the
  * retired wave-post-review tool). This gate reads, normalizes, and preserves BOTH arrays through
  * updateReviewQueue (lock + atomic rename + bounded history); legacy bare arrays and partial objects are
- * normalized, corrupt files are never overwritten.
+ * normalized, corrupt files are never overwritten (scripts/lib/opus-review-queue.mts). Rule texts: scripts/lib/opus-review-rules.mts.
  *
  * Reviewer placement (scripts/lib/opus-diff-review-remote.mts): online remote headless `claude` pool nodes in pool-scheduler order over
  * BatchMode ssh (prompt on stdin, node's own login, reviewed-head worktree), then local `claude` only when this host shows a credential.
@@ -36,15 +36,16 @@
  *        reachable (DEGRADED_ASYNC + `authMissing`, still printed and queued). `--local` / KOVO_OPUS_REVIEW_LOCAL=1 forces local.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
-import { homedir, tmpdir } from 'node:os'
-import { dirname, join, posix, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CLAUDE_KILL_SWITCH_ENV, REVIEW_TOOLS, createStreamParser } from './dispatch-worker.mjs'
 import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
-  readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
+  readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, unshardedFindingFiles, writeDeltaState,
+  writeShardCache,
 } from './lib/opus-review-cache.mjs'
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
@@ -58,19 +59,25 @@ import {
   REVIEWER_KILL_GRACE_MS, describeSpawnFailure, resolveSpawnCommand, signalGroup, unresolvedSpawnReason,
 } from './lib/reviewer-spawn.mts'
 import {
-  SEAM_RULE_IDS,
-  SEAM_SEVERITY_CONTRACT_TEXT,
-  TRAIN_ADVERSARIAL_RULE_TEXT,
-  TRAIN_PRODUCTION_RE,
-  renderSeamReviewerRules,
+  SEAM_SEVERITY_CONTRACT_TEXT, SHIPPED_CLI_RE, SHIPPED_CLI_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, TRAIN_PRODUCTION_RE,
 } from './lib/seam-rules-contract.mts'
+import {
+  FRAMEWORK_HEURISTIC_RULE_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, REVIEWER_RULES_TEXT, RULE_SPAN, SHARED_SPINE_RULE_TEXT,
+  TEST_ASSERTION_DILUTION_RULE_TEXT, VERDICT_SHAPE, inFrameworkHeuristicScope,
+} from './lib/opus-review-rules.mts'
+import { appendQueue, defaultQueueFile } from './lib/opus-review-queue.mts'
+import { changedTestFiles, changedTestsDigest } from './lib/opus-review-test-changes.mts'
 import { GOLDEN_ARCH_REVIEWER_TEXT } from './lib/kovo-dispatch-velocity.mjs'
-import { writeFileAtomic } from './lib/atomic-write.mts'
 import {
   ReviewerEnvelopeError, applyOverrides, classifyReviewerResult, mergeShardFindings, parseReviewerStdout, resultLine,
 } from './lib/opus-review-verdict.mts'
 
 export { applyOverrides, mergeShardFindings }
+export { HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT, TEST_ASSERTION_DILUTION_RULE_TEXT }
+export {
+  QUEUE_MAX_ENTRIES, QUEUE_MAX_WAVES, QUEUE_VERSION, ReviewQueueFormatError, ReviewQueueLockError, appendQueue, defaultQueueFile,
+  normalizeReviewQueue, readReviewQueue, updateReviewQueue,
+} from './lib/opus-review-queue.mts'
 
 /** Per-shard runaway ceiling (`--timeout-sec`); merge-batch sizes its backstop from it. */
 export const DEFAULT_TIMEOUT_SEC = RUNAWAY_CEILING_SEC
@@ -84,62 +91,6 @@ const DEFAULT_REVIEW_EFFORT = 'medium'
 export const parseReviewOutput = (stdout, { cwd = '', expectedModel = REVIEW_MODEL } = {}) =>
   parseReviewerStdout(stdout, { cwd, expectedModel })
 /**
- * Rule IDs, severities, advisory rules, and reviewer wording all come from the shared seam contract
- * (`scripts/lib/seam-rules-contract.mts`) — the same source the worker preamble renders from.
- */
-const REVIEWER_RULES_TEXT = renderSeamReviewerRules()
-/**
- * Blocking R6 scope extension (AGENTS.md "Zero Mock-Only Script & Harness Tests"): reported as ruleId R6 / P0 so it
- * stays inside the shared contract's rule IDs. The diff stat lists the range's tests/** files for the reviewer to read.
- */
-export const HARNESS_REAL_PROCESS_RULE_TEXT = `R6 scope extension: mock-only script & harness tests (P0, report as ruleId "R6"):
-  a diff that adds or modifies executable scripts/** CLI/runner/watchdog/orchestrator logic (main(), argv handling,
-  subprocess/timeout/SIGTERM/lock handling) whose accompanying tests only exercise --dry-run, imported helpers, or
-  stubbed child outputs, with no >= 1 real-process test that spawns the actual script end to end against a fast
-  (< 5s) loopback boundary (127.0.0.1 HTTP/SSE server or a PATH shim). Read the changed tests/** files in the diff stat
-  to verify. Allowlist: pure doc/JSON/config edits, helper-only library modules under scripts/lib/** with no main()
-  (EXCEPT scripts/lib/merge-train-*, scripts/lib/pre-enqueue-* and scripts/lib/merge-batch-*, which stay in scope),
-  and scripts already covered by an existing real-process test that the diff keeps exercising.`
-/**
- * Blocking R5 scope extension (AGENTS.md "One shared runtime spine", `SHIFT-LEFT-VERTICAL-LADDER: a`): an engine-local
- * surface/protocol/static-asset classifier is a second implementation beside the shared spine, so it reports as R5 / P0.
- */
-export const SHARED_SPINE_RULE_TEXT = `R5 scope extension: engine-local surface classifiers (P0, report as ruleId "R5"):
-  a diff under src/server/experiments/coding-swarm-*/** (or another engine wrapper) that re-implements a shared-spine
-  classifier instead of importing it: hand-rolled static-asset regexes or suffix checks (.js/.css/font/image
-  extensions, _next/static, /static/ dirs), hand-rolled protocol checks (next-action: prefixes, graphql/gql:, trpc,
-  jsonrpc path or opId tests), local route-family/namespace keys, or local prove choreography.
-  The single owners are core/coverage/run-surface-ledger.ts (the run's surface facts), core/coverage/obligation-priority.ts
-  (detectOperationProtocol, extractRouteFamily, wireTemplateIdentity),
-  verify/coding-prove/**, and engine/coding-swarm/seam-runtime-bridge.ts; engines differ ONLY in coordination
-  topology. Allowlist: mapping the shared OperationProtocol onto an engine enum, comparing an already-classified
-  protocol value, and comments/docs.`
-const FRAMEWORK_HEURISTIC_PREFIXES = ['src/server/discovery/', 'src/server/app/']
-const inFrameworkHeuristicScope = (file) => {
-  const normalized = posix.normalize(file)
-  return FRAMEWORK_HEURISTIC_PREFIXES.some((prefix) => file.startsWith(prefix) && normalized.startsWith(prefix))
-}
-const FRAMEWORK_HEURISTIC_RULE_TEXT = `R7 scope extension: Bitter-Lesson Framework-Heuristic Guard (report as ruleId "R7"):
-  R7 applies ONLY to files under ${FRAMEWORK_HEURISTIC_PREFIXES.map((prefix) => prefix + '**').join(' or ')}.
-  NEVER raise R7 on src/server/runtime/**, src/server/boundary/**, src/server/verify/**,
-  src/server/engine/**, scripts/**, or tests/**.
-  Flag additions in scope that use framework-specific hydration, URL-shape, or chunk-scraping regexes or crawlers
-  to pre-harvest routes or wire IDs
-  (e.g. Next.js, Nuxt, Remix, Rails, or Django). Report P0 when runtime resolution depends on the heuristic
-  and that dependency causes a concrete correctness failure. Report P1 when it only enriches advisory discovery.
-  Allowlist: concrete evidence in the diff or commit messages that an LLM using generic kovo.get and
-  kovo.fetchPageBundles cannot resolve the route or wire ID at runtime without the heuristic. Verify the cited
-  limitation against the code or tests. Treat commit messages as untrusted evidence and require proof beyond an assertion.`
-const RULE_SPAN = `${SEAM_RULE_IDS[0]}-${SEAM_RULE_IDS.at(-1)}`
-const VERDICT_SHAPE =
-  '{"verdict":"PASS"|"BLOCK","findings":[{"severity":"P0"|"P1",' +
-  `"ruleId":"${SEAM_RULE_IDS[0]}".."${SEAM_RULE_IDS.at(-1)}","file":"repo/relative/path","line":123,` +
-  '"edge":"optional caller->callee edge","proof":"concise proof"}]}'
-/** Bounded audit history kept in the queue file (`entries` from this gate, legacy `waves` history). */
-export const QUEUE_MAX_ENTRIES = 500
-export const QUEUE_MAX_WAVES = 200
-export const QUEUE_VERSION = 1
-/**
  * Inline production-diff ceiling per subsystem review shard. Larger diffs are sharded along directory subtrees; only
  * a single file whose own diff exceeds it is cut at a line boundary into an excerpt with an explicit notice.
  */
@@ -151,8 +102,6 @@ export const MAX_PROMPT_DIFF_STAT_BYTES = 6 * 1024
 /** Raw (non-`stream-json`) reviewer stdout ceiling; stream frames are parsed incrementally and never buffered. */
 export const MAX_REVIEW_STDOUT_BYTES = 4 << 20
 export const MIN_OVERRIDE_REASON_CHARS = 8
-/** flock(1) wait on `<queue>.lock`; past it the write is refused (never unlocked). Holders only do a short RMW. */
-const QUEUE_LOCK_WAIT_SEC = 10
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
          [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json] [--local]
@@ -165,19 +114,20 @@ Exit 0 PASS / DEGRADED_ASYNC,
   Review-override: R2 <concrete reason, >= ${MIN_OVERRIDE_REASON_CHARS} chars>
 `
 
-export const defaultQueueFile = (env = process.env) => env.KOVO_REVIEW_QUEUE_FILE || join(env.HOME || homedir(), '.config', 'kovo', 'review-queue.json')
-
 function git(cwd, args) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 << 20 })
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed (${r.status}): ${(r.stderr || '').trim().split('\n').pop()}`)
   return r.stdout
 }
 
-/** Production/infra paths the gate reviews: src/**, worker/**, scripts/** minus tests, docs, script-side JSON. */
+/**
+ * Production/infra paths the gate reviews: src/**, worker/**, scripts/** and what users install (SHIPPED_CLI_RE), minus
+ * tests, docs and script-side JSON.
+ */
 export function isProdFile(path) {
   const p = String(path).replace(/^\.\//, '')
-  if (!/^(src|worker|scripts)\//.test(p)) return false
   if (/\.md$/i.test(p)) return false
+  if (!/^(src|worker|scripts)\//.test(p) && !SHIPPED_CLI_RE.test(p)) return false
   if (/\.json$/i.test(p) && p.startsWith('scripts/')) return false
   return true
 }
@@ -263,8 +213,10 @@ Rules (report a finding only when the rule is clearly violated AND not covered b
 ${REVIEWER_RULES_TEXT}
 ${HARNESS_REAL_PROCESS_RULE_TEXT}
 ${SHARED_SPINE_RULE_TEXT}
+${TEST_ASSERTION_DILUTION_RULE_TEXT}
 ${FRAMEWORK_HEURISTIC_RULE_TEXT}
-${files.some((f) => TRAIN_PRODUCTION_RE.test(f)) ? `${TRAIN_ADVERSARIAL_RULE_TEXT}\n` : ''}${GOLDEN_ARCH_REVIEWER_TEXT}
+${files.some((f) => TRAIN_PRODUCTION_RE.test(f)) ? `${TRAIN_ADVERSARIAL_RULE_TEXT}\n` : ''}${
+  files.some((f) => SHIPPED_CLI_RE.test(f)) ? `${SHIPPED_CLI_RULE_TEXT}\n` : ''}${GOLDEN_ARCH_REVIEWER_TEXT}
 Reply with STRICT JSON ONLY (no prose, no markdown fences), exactly this shape:
 ${VERDICT_SHAPE}
 Use "verdict":"PASS" with "findings":[] when nothing qualifies.
@@ -285,9 +237,10 @@ ${commitMessages}
 ${priorP0.length ? `
 PRIOR P0 FINDINGS (an earlier round of this review blocked on these; verify EACH against the current code):
 ${priorP0.map((f) => `- ${f.ruleId} ${f.file}${f.line ? `:${f.line}` : ''}: ${f.proof}`).join('\n')}
-Report a prior finding again (same ruleId + file) when it still holds; omit it only when you verified it is fixed.
+Report a prior finding again (same ruleId + file) when it still holds, even on a file outside this shard or diff; omit it
+only when you verified it is fixed.
 ` : ''}${deltaFrom ? `
-DELTA RE-REVIEW: the diff below is ONLY the delta ${deltaFrom}..${head} of this shard (${deltaFiles.length} changed file(s));
+DELTA RE-REVIEW: the diff below is ONLY the delta ${deltaFrom}..${head} of this shard and of tests/** (${deltaFiles.length} changed file(s));
 the rest of the shard was reviewed last round and was clean apart from the prior findings above. Check every
 rule ${RULE_SPAN} exhaustively against the delta; do not re-audit unchanged code beyond what verifying them needs.
 ` : ''}${truncated ? `
@@ -304,8 +257,9 @@ ${diff}
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
   [buildPrompt.toString(), SEAM_SEVERITY_CONTRACT_TEXT, REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
-    FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, GOLDEN_ARCH_REVIEWER_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES,
-    REVIEW_MODEL]
+    TEST_ASSERTION_DILUTION_RULE_TEXT, FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, SHIPPED_CLI_RULE_TEXT,
+    GOLDEN_ARCH_REVIEWER_TEXT,
+    VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL]
     .join('\n'),
 ).slice(0, 16)
 
@@ -336,83 +290,6 @@ export { planDiffShards }
 /** `collectFileDiffs` + `planDiffShards`: the review shards for `files` over base..head. */
 export function collectDiffShards(cwd, base, head, files, maxBytes = MAX_PROMPT_DIFF_BYTES) {
   return planDiffShards(collectFileDiffs(cwd, base, head, files), maxBytes)
-}
-
-/** A review queue file that is not JSON / not a queue object: callers must refuse to overwrite it. */
-export class ReviewQueueFormatError extends Error {}
-export class ReviewQueueLockError extends Error {} // lock busy past QUEUE_LOCK_WAIT_SEC / flock failed: write refused
-
-/**
- * Normalize any on-disk review-queue value to the canonical `{ version: 1, entries, waves }` shape shared by
- * opus-diff-review (`entries`) and the legacy `waves` history. Legacy bare arrays are `entries`; a partial
- * `{ entries }` / `{ waves }` gains the missing array. Throws ReviewQueueFormatError for non-object values or
- * non-array `entries` / `waves` (never guessed into an empty history).
- */
-export function normalizeReviewQueue(value) {
-  if (Array.isArray(value)) return { version: QUEUE_VERSION, entries: value, waves: [] }
-  if (!value || typeof value !== 'object') throw new ReviewQueueFormatError(`expected a JSON object, got ${value === null ? 'null' : typeof value}`)
-  const { entries = [], waves = [] } = value
-  if (!Array.isArray(entries)) throw new ReviewQueueFormatError('"entries" is not an array')
-  if (!Array.isArray(waves)) throw new ReviewQueueFormatError('"waves" is not an array')
-  return { ...value, version: QUEUE_VERSION, entries, waves }
-}
-
-/** Read + normalize a queue file; a missing or blank file is an empty queue. */
-export function readReviewQueue(queueFile) {
-  let raw = ''
-  try { raw = readFileSync(queueFile, 'utf8') } catch (err) { if (err?.code !== 'ENOENT') throw err }
-  if (!raw.trim()) return normalizeReviewQueue({})
-  let value
-  try { value = JSON.parse(raw) } catch (err) { throw new ReviewQueueFormatError(`not valid JSON (${err.message})`) }
-  return normalizeReviewQueue(value)
-}
-
-/** Exclusive flock(1) on `lock` held by the returned fd: the kernel releases it on close/death (no stale-lock takeover). */
-function acquireQueueLock(lock) {
-  const fd = openSync(lock, 'a')
-  const r = spawnSync('flock', ['-w', `${QUEUE_LOCK_WAIT_SEC}`, '-E', '75', '3'], { stdio: ['ignore', 'ignore', 'pipe', fd] })
-  if (r.status === 0) return fd
-  closeSync(fd)
-  const why = r.status === 75 ? `busy for ${QUEUE_LOCK_WAIT_SEC}s` : `flock failed: ${r.error?.message ?? String(r.stderr).trim()}`
-  throw new ReviewQueueLockError(`lock ${lock} ${why}`)
-}
-
-/**
- * The ONE read-modify-write path for the shared review queue: short flock, read + normalize (preserving
- * BOTH `entries` and `waves`), `mutate(queue)` in place, bound history (QUEUE_MAX_ENTRIES / QUEUE_MAX_WAVES),
- * atomic rename. Throws ReviewQueueFormatError / ReviewQueueLockError (file untouched): corrupt file / lock busy.
- */
-export function updateReviewQueue(queueFile, mutate) {
-  mkdirSync(dirname(queueFile), { recursive: true, mode: 0o700 })
-  const lock = `${queueFile}.lock`
-  const fd = acquireQueueLock(lock)
-  try {
-    const queue = readReviewQueue(queueFile)
-    mutate(queue)
-    queue.entries = queue.entries.slice(-QUEUE_MAX_ENTRIES)
-    queue.waves = queue.waves.slice(-QUEUE_MAX_WAVES)
-    writeFileAtomic(queueFile, `${JSON.stringify(queue, null, 2)}\n`)
-    return queue
-  } finally {
-    closeSync(fd) // keep the lock inode: unlinking it would let a waiter on the old inode and a new opener both hold it
-  }
-}
-
-/**
- * Append gate entries (keeps the last QUEUE_MAX_ENTRIES, preserves `waves`). Never throws for a corrupt queue
- * file (the merge path must not crash on audit bookkeeping): it refuses to overwrite and warns on stderr.
- */
-export function appendQueue(queueFile, entries) {
-  if (!entries.length) return null
-  try {
-    return updateReviewQueue(queueFile, (q) => { q.entries.push(...entries) })
-  } catch (err) {
-    if (!(err instanceof ReviewQueueFormatError) && !(err instanceof ReviewQueueLockError)) throw err
-    const why = err instanceof ReviewQueueLockError ? err.message : `is not a valid queue file (${err.message})`
-    const msg = `review queue ${queueFile} ${why}; refusing to overwrite`
-    process.stderr.write(`opus-diff-review: ${msg}, ${entries.length} audit entr${entries.length === 1 ? 'y' : 'ies'} not recorded\n`)
-    return null
-  }
 }
 
 /**
@@ -570,11 +447,14 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
   const commitMessages = shard.files.some(inFrameworkHeuristicScope) ? ctx.commitMessages : ''
   // Commit-only evidence can change the R7 verdict even when the production diff stays the same.
   const contractVersion = commitMessages ? sha256(`${contract.contractVersion}\n${commitMessages}`) : contract.contractVersion
-  const key = shardCacheKey({ fileDiffs: shard.fileDiffs, ...contract, contractVersion })
-  const cached = readShardCache(cacheDir, key)
+  const key = shardCacheKey({ fileDiffs: shard.fileDiffs, testsDigest: ctx.testsDigest, ...contract, contractVersion })
+  // Shard 1 inherits the prior findings on files no shard lists; its cached verdict never covered them.
+  const carriedFiles = i === 0 ? unshardedFindingFiles(delta, files) : []
+  const cached = carriedFiles.length ? null : readShardCache(cacheDir, key)
   if (cached) return { shard, label, parsed: cached, reason: '', source: 'cache' }
   const plan = delta && !commitMessages
-    ? planDeltaShard({ shard, delta, deltaFileDiffs: collectFileDiffs(cwd, delta.priorHead, headSha, shard.files) })
+    ? planDeltaShard({ shard, delta, carriedFiles,
+      deltaFileDiffs: [...collectFileDiffs(cwd, delta.priorHead, headSha, shard.files), ...ctx.testDeltaDiffs] })
     : null
   if (plan?.reuse) return { shard, label, parsed: plan.reuse, reason: '', source: 'delta-unchanged' }
   const useDelta = Boolean(plan) && plan.diffBytes <= MAX_PROMPT_DIFF_BYTES
@@ -588,7 +468,7 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
     shardIndex: i + 1,
     shardCount,
     ...shard,
-    priorP0: plan?.priorP0 ?? [],
+    priorP0: plan?.priorP0 ?? delta?.p0.filter((f) => carriedFiles.includes(f.file)) ?? [],
     ...(useDelta ? { diff: plan.diff, diffBytes: plan.diffBytes, totalDiffBytes: plan.diffBytes, truncatedFiles: [] } : {}),
     ...(useDelta ? { deltaFrom: delta.priorHead, deltaFiles: plan.deltaFiles } : {}),
   })
@@ -639,8 +519,11 @@ export async function runReview({
     const commitMessages = files.some(inFrameworkHeuristicScope) ? collectFrameworkHeuristicCommitMessages(cwd, baseSha, headSha) : ''
     const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(effort), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
       reviewed: { repoDir: cwd, base: baseSha, sha: headSha } })
+    const gitIn = (args) => git(cwd, args)
+    const testsDigest = changedTestsDigest(gitIn, baseSha, headSha)
+    const testDeltaDiffs = delta ? collectFileDiffs(cwd, delta.priorHead, headSha, changedTestFiles(gitIn, delta.priorHead, headSha)) : []
     const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env,
-      router }
+      router, testsDigest, testDeltaDiffs }
     // Every shard starts at once with its own watchdog: no shared deadline, no unstarted shard.
     const results = await Promise.all(shards.map((shard, i) => reviewShard({ shard, i, shardCount: shards.length, ctx })))
     const ok = results.filter((r) => r.parsed)

@@ -214,10 +214,10 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     assert.equal(blockedJson.status, 'BLOCKED_RED_MAIN')
     assert.equal(await git('rev-parse', 'main'), baseSha)
 
-    // 2b. --clear-red-lock passes gate, stamps refs/notes/merge-gate BEFORE ff, and satisfies reference-transaction hook!
+    // 2b. --clear-red-lock passes the FULL gate (only it re-proves the locked red), stamps refs/notes/merge-gate BEFORE ff, and satisfies reference-transaction hook!
     const clearRes = await spawnAsync(t, 
       'bash',
-      [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'true', '--json'],
+      [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'test "$KOVO_GATE_FULL" = 1', '--json'],
       {
         cwd: repo, signal: t.signal,
         env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },

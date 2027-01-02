@@ -6,13 +6,16 @@
  *   (b) a round queued behind another worker's exclusive origin quiesce hold is not charged for the queue wait: its
  *       clock pauses (credit bounded by `ORIGIN_QUIESCE_WAIT_MAX_MS`), so it never fails as `sandbox_timeout`;
  *   (c) a hop in flight to the target pauses the clock the same way from its own `http_wait` bucket (credit bounded by
- *       `ORIGIN_QUIESCE_HOLD_MAX_MS`): a slow target completes, a stalled one still ends the round at that ceiling.
+ *       `ORIGIN_QUIESCE_HOLD_MAX_MS`): a slow target completes, a stalled one still ends the round at that ceiling;
+ *   (d) a settlement inside a running drain schedules no second (empty) drain, and every host-queue settlement,
+ *       late subscription and expiry callback still gets its own.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { describe, it, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { Script } from 'node:vm'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { BrokerThrottled } from '../src/server/boundary/transport/broker-types.ts'
 import {
@@ -25,7 +28,13 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
-import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import {
+  callInRealm,
+  openProveRealm,
+  ProveRoundClock,
+  scheduleRealmDrain,
+  settleFromRealm,
+} from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   attestedPersonas,
@@ -44,16 +53,19 @@ const urlOf = (rel: string) => pathToFileURL(new URL(rel, import.meta.url).pathn
 
 /** Post-await host-freezing loops (plus the bare microtask spin, bounded by the evaluation's own drain). */
 const RUNAWAY_SCRIPTS = [
-  `await kovo.http('alice', '/a'); const re = /a/; while (re.exec('a')) {}`,
-  `await kovo.http('alice', '/a'); for (;;) await 0`,
+  `await kovo.user('alice').fetch('/a'); const re = /a/; while (re.exec('a')) {}`,
+  `await kovo.user('alice').fetch('/a'); for (;;) await 0`,
   `for (;;) await 0`,
 ]
 
 const CHILD = `
 const { createCodingProveHost } = await import(${JSON.stringify(urlOf('../src/server/verify/coding-prove/index.ts'))})
 const { attestedPersonas, proveHostTestPorts } = await import(${JSON.stringify(urlOf('./helpers/prove-host-test-ports.ts'))})
-let beats = 0, maxGap = 0, last = Date.now()
-const hb = setInterval(() => { const now = Date.now(); maxGap = Math.max(maxGap, now - last); last = now; beats++ }, 20)
+// Stalls are read in this thread's CPU time: a runaway loop burns it, waiting for a core does not.
+const cpuMs = () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000 }
+let beats = 0, maxGapCpuMs = 0, last = cpuMs()
+const readGap = () => { const now = cpuMs(); maxGapCpuMs = Math.max(maxGapCpuMs, now - last); last = now }
+const hb = setInterval(() => { readGap(); beats++ }, 20)
 const counters = {}
 const host = createCodingProveHost({
   ...proveHostTestPorts(),
@@ -69,20 +81,35 @@ for (const script of ${JSON.stringify(RUNAWAY_SCRIPTS)}) {
   out.push(r.reasonCode)
 }
 clearInterval(hb)
-process.stdout.write(JSON.stringify({ out, beats, maxGap, counters }))
+readGap()
+process.stdout.write(JSON.stringify({ out, beats, maxGapCpuMs, counters }))
 `
+
+/**
+ * CPU seconds (all threads, `ulimit -t`) the child may burn before the kernel kills it. Start-up, loading the TypeScript
+ * modules and the three 200ms rounds measured 1.9-2.1s on a quiet 19-core host and at most 2.9s with three busy loops
+ * per core, where the same child took up to 10.3s of wall time. A frozen loop reaches the limit; waiting for a core
+ * costs nothing. A child that hangs without using the processor is ended by the gate's own limit for this file.
+ */
+const CHILD_CPU_LIMIT_S = 10
 
 describe('proof realm microtask custody', () => {
   it('post-await runaway loops end as sandbox_timeout; the host process keeps turning and exits', () => {
     const env = { ...process.env }
     delete env['NODE_TEST_CONTEXT']
-    // A frozen host event loop never exits on its own: the 4s budget SIGKILLs it (status null).
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', CHILD], {
-      env,
-      encoding: 'utf8',
-      timeout: 4_000,
-      killSignal: 'SIGKILL',
-    })
+    // A frozen host event loop never exits on its own: the kernel kills it at CHILD_CPU_LIMIT_S of CPU (status null).
+    const child = spawnSync(
+      'sh',
+      [
+        '-c',
+        `ulimit -t ${CHILD_CPU_LIMIT_S} && exec "$0" "$@"`,
+        process.execPath,
+        '--input-type=module',
+        '-e',
+        CHILD,
+      ],
+      { env, encoding: 'utf8' },
+    )
     assert.equal(
       child.status,
       0,
@@ -92,12 +119,15 @@ describe('proof realm microtask custody', () => {
     const report = JSON.parse(stdout) as {
       out: string[]
       beats: number
-      maxGap: number
+      maxGapCpuMs: number
       counters: Record<string, number>
     }
     assert.deepEqual(report.out, ['sandbox_timeout', 'sandbox_timeout', 'sandbox_timeout'])
     assert.ok(report.beats > 0, 'host heartbeat never fired')
-    assert.ok(report.maxGap < 1_500, `host event loop stalled ${report.maxGap}ms`)
+    assert.ok(
+      report.maxGapCpuMs < 1_500,
+      `host event loop stalled for ${report.maxGapCpuMs}ms of CPU`,
+    )
     assert.ok((report.counters['coding_prove.realm_microtasks_timeout'] ?? 0) >= 2)
   })
 
@@ -115,6 +145,152 @@ describe('proof realm microtask custody', () => {
     assert.deepEqual(expired, ['realm_microtasks', 'deadline'])
     assert.equal(clock.drainTimeoutMs(), 1, 'a past deadline bounds straggler drains to 1ms')
   })
+})
+
+/** A proof host whose target answers every request at once; `sent` lists the request paths. */
+function instantHost(sent: string[]) {
+  return createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'esa-nested-drain',
+    targetOrigin: ORIGIN,
+    personas: attestedPersonas(PERSONAS),
+    send: async (_persona, req) => {
+      sent.push(new URL(req.url).pathname)
+      return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'a' }
+    },
+  })
+}
+
+/** Counts realm drains (one `drainTimeoutMs()` read each) at the `node:vm` edge: every drain runs ONE shared `Script`. */
+async function countRealmDrains(t: TestContext): Promise<() => number> {
+  const run = t.mock.method(Script.prototype, 'runInContext')
+  scheduleRealmDrain(openProveRealm(new ProveRoundClock(liveHostRuntime)).realm)
+  while (run.mock.callCount() === 0) await sleep(1)
+  const drain = run.mock.calls[0]!.this
+  run.mock.resetCalls()
+  return () => run.mock.calls.filter(c => c.this === drain).length
+}
+
+describe('a running realm drain schedules no second drain', () => {
+  it('a round of four user.fetch calls makes 5 drains (9 when an in-drain settlement scheduled another)', async t => {
+    const sent: string[] = []
+    const host = instantHost(sent)
+    const drains = await countRealmDrains(t)
+    await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.user('alice').fetch('/a'); await kovo.user('alice').fetch('/b')
+        await kovo.user('alice').fetch('/c'); await kovo.user('alice').fetch('/d')`,
+      timeoutMs: 5_000,
+    })
+    assert.deepEqual(sent.slice(0, 4), ['/a', '/b', '/c', '/d'])
+    // n + 1 for n calls: the script start and one per call (it was 2n + 1).
+    assert.equal(drains(), 5)
+  })
+
+  it('a params function runs, and afterEach still runs after a terminated drain', async () => {
+    const sent: string[] = []
+    const host = instantHost(sent)
+    const params = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.setup(() => kovo.user('alice').fetch('/setup'))
+      await kovo.probe(
+        () => kovo.user('alice').fetch('/probe'),
+        { params: async () => { await kovo.user('alice').fetch('/params'); return { objectId: '1' } } },
+      )`,
+      timeoutMs: 5_000,
+    })
+    assert.notEqual(params.reasonCode, 'sandbox_timeout')
+    assert.ok(sent.includes('/params') && sent.includes('/probe'), sent.join())
+    sent.length = 0
+    const spun = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `afterEach(async () => { await kovo.user('alice').fetch('/cleanup-1'); await kovo.user('alice').fetch('/cleanup-2') })
+        await kovo.user('alice').fetch('/a'); for (;;) {}`,
+      timeoutMs: 200,
+    })
+    assert.equal(spun.reasonCode, 'sandbox_timeout')
+    assert.deepEqual(sent, ['/a', '/cleanup-1', '/cleanup-2'])
+  })
+
+  it('a job spinning inside a drain is cut at the round clock; the next round of the process works', async () => {
+    const sent: string[] = []
+    const host = instantHost(sent)
+    const started = performance.now()
+    const spun = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.user('alice').fetch('/a'); await kovo.user('alice').fetch('/b'); for (;;) await 0`,
+      timeoutMs: 200,
+    })
+    assert.equal(spun.reasonCode, 'sandbox_timeout')
+    assert.ok(performance.now() - started >= 190, 'cut before the round clock')
+    sent.length = 0
+    const next = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.user('alice').fetch('/c'); await kovo.user('alice').fetch('/d')`,
+      timeoutMs: 5_000,
+    })
+    assert.notEqual(next.reasonCode, 'sandbox_timeout')
+    assert.deepEqual(sent.slice(0, 2), ['/c', '/d'])
+  })
+
+  /** A live realm whose `release()` settles a host promise from inside the drain that calls it. */
+  function releasingRealm(
+    t: TestContext,
+    budgetMs: number,
+    onExpired: (clock: ProveRoundClock) => void,
+  ) {
+    const clock = new ProveRoundClock(liveHostRuntime)
+    const { realm, drain } = openProveRealm(clock)
+    clock.arm(budgetMs, () => onExpired(clock))
+    t.after(() => clock.end())
+    const gate = Promise.withResolvers<void>()
+    realm['release'] = () => {
+      drain() // the membrane's in-drain settlement: this checkpoint already runs its continuation
+      gate.resolve()
+    }
+    const evaluate = (source: string): unknown => new Script(source).runInContext(realm)
+    return { realm, drain, evaluate, released: gate.promise }
+  }
+
+  it('a host capability settling on the host queue while a drain runs still gets its own drain', async t => {
+    const r = releasingRealm(t, 5_000, () => assert.fail('the continuation was never drained'))
+    const resolveCapability = r.evaluate(
+      'var resolveCap; const cap = new Promise(r => { resolveCap = r }); () => resolveCap(7)',
+    ) as () => void
+    const settledByHost = r.released.then(() => {
+      resolveCapability()
+      r.drain()
+    })
+    const script = r.evaluate('(async () => { await 0; release(); return (await cap) + 1 })')
+    const value = await callInRealm(r.realm, script as () => unknown, [])
+    await settledByHost
+    assert.equal(value, 8)
+  })
+
+  it('a host subscription made after the settling drain schedules its own (settleFromRealm)', async t => {
+    const r = releasingRealm(t, 5_000, () => assert.fail('the late subscription was never drained'))
+    const settled = r.evaluate('const done = Promise.resolve(9); done')
+    const late = r.released.then(() => settleFromRealm(r.realm, settled))
+    await callInRealm(r.realm, r.evaluate('() => release()') as () => unknown, [])
+    assert.equal(await late, 9)
+  })
+
+  // The callback arms the next phase first, as the host does: on an ended clock the drain gets 1ms, and one that takes
+  // longer is terminated with its job dropped. A suppressed drain leaves `again` pending until that phase expires.
+  it(
+    'an expiry callback of a terminated drain can enter the realm again at once',
+    { timeout: 10_000 },
+    async t => {
+      const again = Promise.withResolvers<unknown>()
+      const r = releasingRealm(t, 50, clock => {
+        clock.arm(5_000, () => again.reject(new Error("the next phase's drain never ran")))
+        callInRealm(r.realm, answer, []).then(again.resolve, again.reject)
+      })
+      const answer = r.evaluate('() => 5') as () => unknown
+      void callInRealm(r.realm, r.evaluate('() => { for (;;) {} }') as () => unknown, [])
+      assert.equal(await again.promise, 5)
+    },
+  )
 })
 
 describe('origin quiesce queue wait', () => {
@@ -146,14 +322,14 @@ describe('origin quiesce queue wait', () => {
         })
       const holder = hostOf('worker-a', 600).runProofScript({
         oracle,
-        script: `await kovo.http('alice', '/api/items/1')`,
+        script: `await kovo.user('alice').fetch('/api/items/1')`,
         timeoutMs: 3_000,
       })
       await sleep(30)
       const started = Date.now()
       const queued = await hostOf('worker-b', 0).runProofScript({
         oracle,
-        script: `await kovo.http('alice', '/api/items/1')`,
+        script: `await kovo.user('alice').fetch('/api/items/1')`,
         timeoutMs: 400,
       })
       assert.notEqual(queued.reasonCode, 'sandbox_timeout', JSON.stringify(queued))
@@ -227,7 +403,7 @@ async function loopbackHost(
 describe('in-flight target HTTP wait', () => {
   it('a target slower than the whole round budget never times the round out', async t => {
     const { host, counters } = await loopbackHost(t, 800)
-    const script = `return (await kovo.http('alice', '/slow')).status`
+    const script = `return (await kovo.user('alice').fetch('/slow')).status`
     const explored = await host.runExploreScript({ script, timeoutMs: 400 })
     assert.equal(explored.ok, true, JSON.stringify(explored.error))
     assert.equal(explored.returnValue, 200)
@@ -239,7 +415,7 @@ describe('in-flight target HTTP wait', () => {
 
   it('a script hanging after its answered hop still times out on the round budget', async t => {
     const { host } = await loopbackHost(t, 0)
-    const script = `await kovo.http('alice', '/ok'); await new Promise(() => {})`
+    const script = `await kovo.user('alice').fetch('/ok'); await new Promise(() => {})`
     const out = await host.runProofScript({ oracle: 'tenancy_canary', script, timeoutMs: 200 })
     assert.equal(out.reasonCode, 'sandbox_timeout')
   })
@@ -251,7 +427,7 @@ describe('in-flight target HTTP wait', () => {
     const round = host
       .runProofScript({
         oracle: 'tenancy_canary',
-        script: `await kovo.http('alice', '/stall')`,
+        script: `await kovo.user('alice').fetch('/stall')`,
         timeoutMs: 80,
       })
       .finally(() => (settled = true))
@@ -306,6 +482,7 @@ describe('in-flight target HTTP wait', () => {
       testProveHostCore({ runtime }),
       clock,
       signal,
+      'GET',
       async () => {
         await runtime.sleep(10_000, signal)
         if (++sends === 1) throw new BrokerThrottled(ORIGIN, 2_000, 'test cooldown')

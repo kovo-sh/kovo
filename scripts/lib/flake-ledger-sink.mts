@@ -11,9 +11,12 @@
  *              harvests from the gate log and appends to its own ledger (`recordShardFlakeRows`), keeping the
  *              shard's own `host` block.
  *
- * Every row carries one required `host` block (`FlakeRowHost`): the host, its load when the failure was seen, and the
+ * Every row carries one required `host` block (`FlakeRowHost`): the host and its pool node, its load when the failure was seen, and the
  * failing test child's host test-slot accounting, so contention can be proven per row. Rows written before the block
  * existed are skipped explicitly by `readFlakeRowHost` (null), never crashed on.
+ *
+ * A FLAKY_PASS row also carries `cause` (`FlakeCause`): why the file's failing runs failed, read from node:test's own
+ * `failureType` of every failing case and the runner's wall-cap / process verdicts, never from an error text.
  */
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { availableParallelism, hostname, loadavg } from 'node:os'
@@ -29,6 +32,67 @@ const ROW_RE = /^FLAKE_LEDGER_ROW (.*)$/gm
  *  timed out or thrown: each reader decides what else it needs to call the row a timeout. */
 export const CANCELLED_BY_PARENT_RE = /\btest did not finish before its parent\b/
 
+/**
+ * Why a flaky file's failing runs failed: `timeout` = every one ended at a time limit, `failure` = at least one failed
+ * an assertion or crashed, `unknown` = the evidence cannot tell (a row from before the field, an unreadable log).
+ */
+export type FlakeCause = 'timeout' | 'failure' | 'unknown'
+
+/** A row's `cause` field at the parse boundary: absent or malformed is `unknown`. */
+export const readFlakeCause = (v: unknown): FlakeCause =>
+  v === 'timeout' || v === 'failure' ? v : 'unknown'
+
+/** The cause of several failing runs together: any `failure` wins, all `timeout` (>= 1) is `timeout`, else `unknown`. */
+export function foldFlakeCauses(causes: readonly FlakeCause[]): FlakeCause {
+  if (causes.includes('failure')) return 'failure'
+  return causes.length > 0 && causes.every(c => c === 'timeout') ? 'timeout' : 'unknown'
+}
+
+/** `failureType`s of a time limit: the runner's kill at a file limit (`<timeout>`) and node:test's `--test-timeout`. */
+const TIME_LIMIT_TYPES: ReadonlySet<string> = new Set(['timeout', 'testTimeoutFailure'])
+
+/**
+ * One failing run's cause from its failing cases (run-fast-tests.sh `unlistedFailures`). A case cancelled because its
+ * parent ended first is a cascade: it never decides. A case that failed on its own before a wall-cap kill is a `failure`.
+ */
+export function failingRunCause(
+  failures: readonly { readonly failureType: string }[] | undefined,
+): FlakeCause {
+  const own = (failures ?? []).map(f => f.failureType).filter(t => t !== 'cancelledByParent')
+  return foldFlakeCauses(own.map(t => (TIME_LIMIT_TYPES.has(t) ? 'timeout' : 'failure')))
+}
+
+const FAIL_CAUSE_RE = /^GATE_FILE_FAIL_CAUSE (.*)$/gm
+/**
+ * `GATE_FILE_FAIL_CAUSE {"file":...,"cause":...}`: why a file that stayed failed did, over all of its failing runs (warm,
+ * first, isolated and contended re-runs; one that threw has no cases). One line per failing file of a fast-test run.
+ */
+export function formatFailCause(
+  file: string,
+  runs: readonly (readonly { readonly failureType: string }[] | undefined)[],
+): string {
+  return `GATE_FILE_FAIL_CAUSE ${JSON.stringify({ file, cause: foldFlakeCauses(runs.map(failingRunCause)) })}`
+}
+
+/** Whether a gate log says why its files failed: a runner from before `GATE_FILE_FAIL_CAUSE` printed no such line. */
+export const namesFailCauses = (log: string): boolean => log.search(FAIL_CAUSE_RE) >= 0
+
+/** The files of a gate log whose every `GATE_FILE_FAIL_CAUSE` line says `timeout`. A malformed line voids them all. */
+export function timeoutCausedFiles(log: string): ReadonlySet<string> {
+  const causes = new Map<string, FlakeCause[]>()
+  for (const m of log.matchAll(FAIL_CAUSE_RE)) {
+    let v: { readonly file?: unknown; readonly cause?: unknown } | null
+    try {
+      v = JSON.parse(m[1])
+    } catch {
+      return new Set()
+    }
+    if (typeof v?.file !== 'string') return new Set()
+    causes.set(v.file, [...(causes.get(v.file) ?? []), readFlakeCause(v.cause)])
+  }
+  return new Set([...causes].filter(([, c]) => foldFlakeCauses(c) === 'timeout').map(([f]) => f))
+}
+
 type Env = Readonly<Record<string, string | undefined>>
 /** One test child's host test-slot accounting at spawn (run-fast-tests.mjs createTestSlotPool lease). */
 export interface ChildSlotSample {
@@ -41,8 +105,10 @@ export interface ChildSlotSample {
 }
 /** The host a flake was seen on and how loaded it was then. */
 export interface FlakeRowHost extends ChildSlotSample {
-  /** `os.hostname()`. */
+  /** `os.hostname()`: the same on every pool worker, so read `node` to tell them apart. */
   readonly name: string
+  /** `poolNodeOf`: the pool node the run was placed on. */
+  readonly node: string
   /** `os.availableParallelism()`. */
   readonly cores: number
   /** `os.loadavg()[0]` when the failing child finished. */
@@ -53,10 +119,16 @@ export interface FlakeRow {
   readonly host: FlakeRowHost
 }
 
+/** A row's pool node when nothing named one (a run no pool placed, or a row from before the field). */
+const UNKNOWN_NODE = 'unknown'
+/** The pool node of a placed run: `KOVO_POOL_NODE`, exported by every remote prelude (kovo-paths.mts `remotePrelude`). */
+export const poolNodeOf = (env: Env): string => env.KOVO_POOL_NODE?.trim() || UNKNOWN_NODE
+
 /** This host's block for a test child that just finished, from its slot sample. */
 export function sampleFlakeRowHost(slot: ChildSlotSample): FlakeRowHost {
   return {
     name: hostname(),
+    node: poolNodeOf(process.env),
     cores: availableParallelism(),
     load1: loadavg()[0] ?? 0,
     slotWaitMs: slot.slotWaitMs,
@@ -72,7 +144,10 @@ export function readFlakeRowHost(row: unknown): FlakeRowHost | null {
   if (row === null || typeof row !== 'object' || Array.isArray(row)) return null
   const h = (row as { host?: unknown }).host
   if (h === null || typeof h !== 'object' || Array.isArray(h)) return null
-  const { name, cores, load1, slotWaitMs, slotsHeld, slotsTotal } = h as Record<string, unknown>
+  const { name, node, cores, load1, slotWaitMs, slotsHeld, slotsTotal } = h as Record<
+    string,
+    unknown
+  >
   if (typeof name !== 'string' || name === '') return null
   if (
     !isCount(cores) ||
@@ -82,7 +157,8 @@ export function readFlakeRowHost(row: unknown): FlakeRowHost | null {
     !isCount(slotsTotal)
   )
     return null
-  return { name, cores, load1, slotWaitMs, slotsHeld, slotsTotal }
+  const at = typeof node === 'string' && node !== '' ? node : UNKNOWN_NODE
+  return { name, node: at, cores, load1, slotWaitMs, slotsHeld, slotsTotal }
 }
 export type FlakeLedgerSink =
   | { readonly kind: 'file'; readonly path: string }

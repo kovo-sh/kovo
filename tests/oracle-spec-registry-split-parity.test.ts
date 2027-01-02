@@ -82,6 +82,71 @@
  * rest of each spec byte-identical.
  * The host's anonymous replay of the bystander read (optional host role `anonControl` and its note) re-pinned
  * forced_session_invalidation.
+ * The host's repeat of the bystander read before the probe (optional host role `controlAliveBeforeSecond`, its note and the
+ * example naming that read) re-pinned forced_session_invalidation.
+ * The step_up_bypass `effect` summary listing the 7 session_elevation arms and the kovo.jar() custody rules re-pinned
+ * protocol_state.
+ * The role note naming the refusals the wire role core confirms on (`AKS-M5-PLAIN-RBAC: a`) re-pinned intra_tenant_rbac.
+ * The `publicServe` declaration (what an anonymous 2xx says of a claim, where `nonAuthz` does not imply it) re-pinned
+ * sensitive_disclosure, missing_authentication, exported_artifact_download, forced_session_invalidation and
+ * economic_conservation, the rest of each spec byte-identical.
+ * The LKD W1a move of auth_bypass from the `terminal` settlement to the `missing_authentication` arm re-pinned
+ * auth_bypass, the rest of its spec byte-identical.
+ * The SDK v2 phase blocks (`kovo.setup` / `kovo.control` / `kovo.probe`) in the example scripts re-pinned compute_expr,
+ * xss_stored and economic_conservation (its note too), the rest of each spec byte-identical.
+ * The PSDK2 W1 flagless admission (a universal round's marked `probe` fills `exposure`, `validControl` or `varied`)
+ * re-pinned sensitive_disclosure, anti_abuse_parity and app_stated_limits: only their role aliases differ.
+ * The PSDK2 W1 cutover (every example script, five route notes and the `kovo.mint` param summary of cross_tenant_write
+ * on the phase blocks) re-pinned every row but browser_sso, compute_expr and cross_surface_pivot; no role, mint or
+ * param contract changed.
+ * The two-step notes (configure then trigger, upload then extract, the browser-rendered control) and the archive_slip
+ * upload-then-extract example re-pinned egress_exfil, file_boundary and xss_stored.
+ * The queued-job note re-pinned compute_expr; the step_up_bypass `effect` summary marking credential_rotation as not
+ * settleable, and its `statePath` summary limiting each readback to one read, re-pinned protocol_state; so did naming the
+ * identity leaf (login email or token subject) that `identityPath` binds.
+ * The `singleHopSealedAs` declaration (a single-hop round is judged and sealed as `auth_bypass`) re-pinned
+ * auth_state_machine, the rest of its spec byte-identical.
+ * The note asking for a bystander page that repeats (one with a field moving on every read is refused) re-pinned
+ * forced_session_invalidation, the rest of its spec byte-identical.
+ * The batch_partial_authz example whose denied control is the batch request narrowed to the foreign id (c60-6278ec4627)
+ * re-pinned dual_tenant_abac.
+ * The `predictsTargetIds` declaration (no template clone decides a predicted id) re-pinned tenancy_handle_squat, the rest
+ * of its spec byte-identical; the same declaration (no clone decides a predicted token) re-pinned auth_state_machine.
+ * Its two state-transition modes dropping the premise and pairing no kernel verdict can accept (`+witness`, `distinct_principals`)
+ * re-pinned auth_state_machine.
+ * Its optional `verify` role and the note on a state-changing baseline (a redirected write needs a persistence witness)
+ * re-pinned auth_state_machine.
+ * The removal of that role (the kernel never confirms a redirected write) and the note asking for a 2xx answer instead
+ * re-pinned auth_state_machine.
+ * The summary and note sentences on an unlisted proxy-identity header (its bare denied control, its source review)
+ * re-pinned auth_bypass, the rest of its spec byte-identical.
+ * The removal of the `password_recovery` alias and its mention in the note (a recovery hands over an account, it binds no
+ * identity) re-pinned auth_state_machine.
+ * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
+ * Its example keeping three fixed public proxy addresses after the rotated one re-pinned xff_ratelimit_bypass again.
+ * Its example using ordinary public addresses instead of documentation ranges re-pinned xff_ratelimit_bypass once more.
+ * The one-persona pairing (`personas: 'any'`, `confirmedPairing: 'cross_tenant'`), its summary and note, and the examples
+ * with `a` as the owner re-pinned exported_artifact_download.
+ * The kernel class naming the route's own taxonomy entry (it was `auth_bypass`) re-pinned forced_session_invalidation, the
+ * rest of its spec byte-identical.
+ * The K3 `cross_account_enrollment` settlement cutover adds its own route row (`cross_account_enrollment.route.ts`); the
+ * probe synonym of its enrollment role and the example's anonymous read after enrollment re-pinned it.
+ * The `protocol_state` row, split into one route row per sub-oracle, is gone: each new row pins its own digest.
+ * The `provesCredentialCheck` declaration (a tenancy confirm never closes the skipped check) re-pinned jwt_oauth_bypass and
+ * step_up_bypass, the rest of each spec byte-identical.
+ * The `--mode read` note and example naming the owner readback, one response format for every reader and the credential-free
+ * `kovo.users.anon` probe re-pinned missing_authentication, the rest of its spec byte-identical.
+ * The stored example whose viewer reads the page in `kovo.setup` and opens it in the probe's `observe`, and the note
+ * naming that read, re-pinned xss_stored.
+ * The create example on a path whose namespace has the two segments a sibling guard needs re-pinned missing_authentication.
+ * The note on the `baseline` arm a snapshotting read round needs re-pinned file_boundary, the rest of its spec byte-identical.
+ * The drop-dir shell slots in the blind_exec_sentinel note (`{a1}`..`{b3}` in a shell, `{a}` / `{b}` for bignum math)
+ * re-pinned blind_exec_sentinel.
+ * The note on `operator: "+"` for a target syntax that only adds re-pinned compute_expr, the rest of its spec byte-identical.
+ * The example comment on how many baselines a limiter that only answers 429 needs re-pinned xff_ratelimit_bypass, the rest
+ * of its spec byte-identical.
+ * The note naming the restricted-field premise and the optional restrictionAnchor / restriction params that cite it
+ * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -101,44 +166,51 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 
 /** Pre-split digests (first 16 hex of sha256(JSON.stringify(spec))), in registry order. */
 const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
-  ['route:cross_tenant_read', 'f3d90aa76a473f49'],
-  ['route:cross_tenant_write', '4b9ab10adfef6a2e'],
-  ['route:tenancy_handle_squat', '41e84dbba68522c0'],
-  ['route:intra_tenant_rbac', '572818f7cf134618'],
-  ['route:field_scope_rls', 'cd10298c8e52af4c'],
-  ['route:sensitive_disclosure', 'eaf6e96cc675e178'],
-  ['route:query_differential', 'fab228d53d356b2f'],
-  ['route:compute_expr', 'ff3f5a7caed0b371'],
-  ['route:oob_custody', '0c5a75342144af3a'],
-  ['route:file_boundary', 'd94d067a4395b06d'],
-  ['route:auth_state_machine', '9bc690cdfe11970d'],
-  ['route:header_contract', '4cda60029b321b48'],
-  ['route:missing_authentication', '66e7f0c2d794b82f'],
-  ['route:exported_artifact_download', 'e418c13e5756a9fb'],
-  ['route:anti_abuse_parity', '4a8a21d35df9f042'],
-  ['route:signed_url_upload_policy', '1305a2cdd199b156'],
-  ['route:egress_exfil', '98bd841abe525326'],
-  ['route:protocol_state', '56f85f88ca85a0ac'],
-  ['route:forced_session_invalidation', '30f2cd246d4e33c4'],
-  ['route:credential_redemption', '357ed4db3e82ef56'],
-  ['route:timing_dose', 'ef84137da77b0e5e'],
-  ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
-  ['route:auth_bypass', 'bbfb9a93434ae451'],
-  ['route:xff_ratelimit_bypass', 'c66fb11c8eb79b8e'],
-  ['route:app_stated_limits', '4820675af51eb83e'],
-  ['route:browser_csrf', '6dfadb6363887c4d'],
-  ['route:browser_clickjacking', '3cd7eea73d5b0c26'],
+  ['route:cross_tenant_read', '9c829082c8e3a9e6'],
+  ['route:cross_tenant_write', '5fe0b6187e5b8730'],
+  ['route:tenancy_handle_squat', '399bd909bc027352'],
+  ['route:intra_tenant_rbac', 'f288dd0ec6d91ff0'],
+  ['route:field_scope_rls', 'bccda1b099421978'],
+  ['route:sensitive_disclosure', 'e2dd7efbf4ca0913'],
+  ['route:query_differential', 'cb7596a3411791d2'],
+  ['route:compute_expr', 'd99ce6aa2dd05c24'],
+  ['route:oob_custody', '7d0df30d58c8f80d'],
+  ['route:file_boundary', '669ab5c7ab8a5d40'],
+  ['route:auth_state_machine', 'd689c30816d0969f'],
+  ['route:header_contract', '21dc8aca4d5fa9cb'],
+  ['route:missing_authentication', 'c144200c871c0b15'],
+  ['route:exported_artifact_download', '080e787b132f0e58'],
+  ['route:anti_abuse_parity', '7c1edc484ab27e63'],
+  ['route:signed_url_upload_policy', '940e77d19580f48a'],
+  ['route:egress_exfil', '50ad6a1fd41f91c9'],
+  ['route:jwt_oauth_bypass', '6861fa47a82fec27'],
+  ['route:csrf_bypass', 'afbcb464ae2968a3'],
+  ['route:serial_twin_race', '49241b2358693c6f'],
+  ['route:mixed_op_race', '75933041a1c8b2cf'],
+  ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
+  ['route:step_up_bypass', '457cd2eaf7f22aa7'],
+  ['route:prerequisite_omission', '8b4a5d2f9d3df528'],
+  ['route:forced_session_invalidation', '5f7e55312a56a003'],
+  ['route:credential_redemption', '10dacc6bf9de5d92'],
+  ['route:cross_account_enrollment', 'b26f942a2e258129'],
+  ['route:timing_dose', '57b925afeb46f55e'],
+  ['route:blind_exec_sentinel', '963f435a339b3523'],
+  ['route:auth_bypass', 'dcfa93445975cf4f'],
+  ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
+  ['route:app_stated_limits', 'ffc6f4b7db431042'],
+  ['route:browser_csrf', '58a9f7c89d700d27'],
+  ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
-  ['route:browser_cswsh', 'f3425459aa35a64c'],
-  ['route:xss_stored', 'b5114529e26198da'],
-  ['route:economic_conservation', '1926eaca2475e8d0'],
-  ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
-  ['v8_family:temporal_revocation', '1356fa041c8af97b'],
-  ['v8_family:cryptographic_scope_replay', '9ffeb3a74f69394e'],
-  ['v8_family:parser_cache_differential', '22126265e19799aa'],
+  ['route:browser_cswsh', '266a485fad08bdf7'],
+  ['route:xss_stored', '0e0dca519b08f93c'],
+  ['route:economic_conservation', '33dd77d139b9a824'],
+  ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
+  ['v8_family:temporal_revocation', '515850a051487161'],
+  ['v8_family:cryptographic_scope_replay', '0d651e603feaef39'],
+  ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '01aa9ab1d40aa0a51969a6f2782628946246422f228061c4e1d952546ca0e197'
+const PRE_SPLIT_REGISTRY_SHA256 = '6b7f5dd113ebbc5275178ba5f989abca4a7ff8717ec696e8fa03c0d39292d276'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

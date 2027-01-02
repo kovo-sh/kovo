@@ -21,6 +21,9 @@ export class SwarmTurnRefusedError extends Error {
   override readonly name = 'SwarmTurnRefusedError'
 }
 
+/** The refusal of a turn whose most no longer fits the run's budget, in the ledger's own words. */
+export class TurnOverBudgetError extends SwarmTurnRefusedError {}
+
 /** `true` when `err` is a run-level turn refusal (a graceful stop), never a worker failure; typed, never by name. */
 export function isRunRefusal(err: unknown): boolean {
   return err instanceof SwarmTurnRefusedError
@@ -107,7 +110,11 @@ export function createTurnProgress(input: TurnProgressInput): TurnProgress {
     },
     line(turns) {
       const budget = input.budgetUsd
-      const cap = budget !== undefined && Number.isFinite(budget) ? usd(budget) : 'unbounded'
+      const spent = usd(input.spendUsd())
+      const money =
+        budget !== undefined && Number.isFinite(budget)
+          ? `spent ${spent} of budget ${usd(budget)}`
+          : `spend ${spent}/unbounded`
       const elapsed = Math.round(input.elapsedSec())
       const deadlineMs = input.deadlineMs?.() ?? null
       const deadline =
@@ -115,7 +122,7 @@ export function createTurnProgress(input: TurnProgressInput): TurnProgress {
           ? 'none'
           : `${elapsed + Math.max(0, Math.round((deadlineMs - input.now()) / 1000))}s`
       return [
-        `[host progress] spend ${usd(input.spendUsd())}/${cap}`,
+        `[host progress] ${money}`,
         `elapsed ${elapsed}s/${deadline}`,
         `turns ${turns}`,
         `explores_since_prove ${exploresSinceProve}`,

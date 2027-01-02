@@ -411,7 +411,7 @@ const xffEx = (
   actor: 'anon',
   credentialFingerprint: 'a'.repeat(64),
   requestBodyHash: '1'.repeat(32),
-  egressIp: '203.0.113.10',
+  egressIp: '93.184.216.10',
   requestHeaders: { 'content-type': 'application/json' },
   responseHeaders: { RateLimit: `limit=100, remaining=${remaining}, reset=60` },
   ...o,

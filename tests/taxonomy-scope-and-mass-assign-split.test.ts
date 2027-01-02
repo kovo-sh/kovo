@@ -8,6 +8,7 @@ import { describe, test } from 'node:test'
 import type { BoardLeadHost } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { routeEffectPlaneOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { resolveTerminalContractKind } from '../src/server/oracle-spec.ts'
 import {
   factScopeOf,
@@ -23,7 +24,7 @@ const ACCESS_CONTROL_ENTRIES = [
   ...['bola', 'dual_tenant_abac', 'cross_tenant_data_access', 'bfla', 'cross_surface_pivot'],
   ...['webhook_forgery', 'jwt_forgery', 'cryptographic_scope_replay', 'auth_bypass'],
   ...['missing_authentication', 'password_recovery', 'temporal_revocation', 'info_disclosure'],
-  ...['xff_ratelimit_bypass', 'signed_url_upload_policy', 'sso_credential_leak', 'sso_login_csrf'],
+  ...['xff_ratelimit_bypass', 'signed_url_upload_policy', 'sso_credential_leak'],
 ]
 const namesOf = (id: string): readonly string[] => {
   const entry = VULN_TAXONOMY.find(e => e.id === id)
@@ -45,6 +46,16 @@ describe('review scope of a class label', () => {
       pinned(name, 'access_control', 'access_control')
       pinned(name.replaceAll('_', '-'), 'access_control', 'access_control')
     }
+  })
+
+  test('a route that settles two scopes: the defect alias is its own contract, the rest stay access control', () => {
+    for (const name of ['sso_login_csrf', 'sso-login-csrf'])
+      pinned(name, 'not_access_control', 'sso_login_csrf')
+    for (const name of ['browser_sso', 'sso_credential_leak'])
+      pinned(name, 'access_control', 'access_control')
+    // The plane is another axis: neither scope of the route has a live effect of its own.
+    for (const name of ['browser_sso', 'sso_login_csrf', 'sso_credential_leak'])
+      assert.equal(routeEffectPlaneOf(name), 'cross_site_boundary', name)
   })
 
   test('an unknown or unnamed class fails closed', () => {
@@ -131,36 +142,41 @@ const { convictAlways } = nonAuthzTwinHarness(PAIRS)
 
 describe('field-allowlist and request-token twins under a reviewer that always convicts', () => {
   for (const pair of PAIRS)
-    for (const answer of ['json', 'html'] as const) {
-      test(`${pair.oracle} TP twin (${answer}): source-evidenced`, async () => {
-        const run = await convictAlways(pair, 'unsafe', answer)
-        assert.deepEqual([run.judged, run.sourceEvidenced], [[], [pair.oracle]])
+    for (const answer of ['json', 'html'] as const)
+      test(`${pair.oracle} (${answer}): a bare 2xx seals no live effect, so neither twin is argued or judged`, async () => {
+        for (const twin of ['unsafe', 'safe'] as const) {
+          const run = await convictAlways(pair, twin, answer)
+          assert.deepEqual([run.judged, run.briefs], [[], []], twin)
+          assert.deepEqual(
+            run.summary.outcomes,
+            { 'source_excluded.unwitnessed_source_only': 1 },
+            twin,
+          )
+        }
       })
-
-      test(`${pair.oracle} clean twin (${answer}): 0 FP in either tier`, async () => {
-        const run = await convictAlways(pair, 'safe', answer)
-        assert.deepEqual([run.judged, run.sourceEvidenced], [[], []])
-        assert.deepEqual(run.summary.outcomes, { 'source_abstain.span_claim_mismatch': 1 })
-      })
-    }
 })
 
-test('kovo-board lead echoes the resolved scope and refuses no oracle', () => {
+test('kovo-board lead takes an oracle that routes, or none, and claims no review scope for it', () => {
   const { board } = factBoundBoard()
   const host: BoardLeadHost = {
-    repoRoot: () => null,
     readWire: cursor => ({ rows: [], cursor }),
     recordAcquittal: () => assert.fail('nothing is acquitted'),
   }
-  const lead = (...oracle: string[]) => {
+  const run = (...oracle: string[]) => {
     const argv = ['lead', 'src', '--route', 'PATCH /items/:id', ...oracle, `claim ${oracle[1]}`]
-    const out = runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
-    assert.equal(out.exitCode, 0, out.text)
-    return /; reviewed_as=(.*)$/.exec(out.text)?.[1]
+    return runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
   }
-  assert.equal(lead(), 'access_control and not_access_control (no --oracle)')
-  assert.equal(lead('--oracle', 'nonsense'), 'access_control and not_access_control')
-  assert.equal(lead('--oracle', 'bola'), 'access_control')
-  assert.equal(lead('--oracle', 'mass_assignment'), 'not_access_control')
-  assert.equal(lead('--oracle', 'deserialization'), 'not_access_control')
+  const ids = ['bola', 'authority_twin_mass_assign'].map(id => ['--oracle', id])
+  for (const [i, oracle] of [[], ...ids].entries())
+    assert.deepEqual(run(...oracle), { exitCode: 0, text: `posted lead #${i + 1} for area src` })
+  // `mass_assignment` is a class: the refusal names the route that settles it.
+  for (const [id, fix] of [
+    ['nonsense', /not a routable oracle/],
+    ['mass_assignment', /authority_twin_mass_assign/],
+  ] as const) {
+    const out = run('--oracle', id)
+    assert.equal(out.exitCode, 2, id)
+    assert.match(out.text, fix)
+  }
+  assert.equal(board.leads.rows().length, 3)
 })

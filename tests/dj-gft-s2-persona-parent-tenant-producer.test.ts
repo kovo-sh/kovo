@@ -43,7 +43,6 @@ function withStore(fn: (storage: ReturnType<typeof openPrimedStore>, projectId: 
       requestId: randomUUID(),
       name: 'Parent tenant producer',
       seeds: [ORIGIN],
-      environment: 'public',
     })
     fn(storage, projectId)
   } finally {

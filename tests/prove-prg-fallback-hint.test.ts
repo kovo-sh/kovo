@@ -1,6 +1,6 @@
 /**
- * Rung-1 guard (<5s): a 3xx owner setup with no qualifying readback settles as the bare `setup_rejected_non2xx` reason
- * code (no host-authored redirect recipe), and the redirect-create binder accepts a PRG only on a later 2xx owner read
+ * Rung-1 guard (<5s): a 3xx owner setup with no qualifying readback settles `setup_prg_readback_missing` for a
+ * 302 / 303 and the bare `setup_rejected_non2xx` for a 301 / 307 / 308, and the redirect-create binder accepts a PRG only on a later 2xx owner read
  * echoing the canary: a lone first read, a foreign read, or a canonical-path move never binds.
  */
 import assert from 'node:assert/strict'
@@ -52,11 +52,13 @@ const setupOf = (status: number) =>
     usedHandles: ['h1'],
   })
 
-describe('3xx owner setup with no readback: bare reason code, PRG binder', () => {
-  it('every 3xx setup with no readback settles setup_rejected_non2xx', () => {
+describe('3xx owner setup with no readback: reason code, PRG binder', () => {
+  it('a 302 / 303 setup with no readback names the missing readback; any other 3xx is rejected', () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const out = missingOwnerCanaryDiagnostic(seed, [setupOf(status)])
-      assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${status}`)
+      const prg = status === 302 || status === 303
+      const code = prg ? 'setup_prg_readback_missing' : 'setup_rejected_non2xx'
+      assert.equal(out.reasonCode, code, `${status}`)
     }
   })
 

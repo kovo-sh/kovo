@@ -14,7 +14,8 @@ import type {
   LabExtHostPlaneCaptures,
   LabRunExtServicesBinding,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
@@ -49,6 +50,7 @@ function binding(): { binding: LabRunExtServicesBinding; closes: () => number } 
   const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
   return {
     binding: {
+      host: NO_CLONE_HOST,
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,
@@ -63,7 +65,11 @@ function binding(): { binding: LabRunExtServicesBinding; closes: () => number } 
 
 function runner(t: TestContext, docker: DockerRunner): LabRunner {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-bind-ext-bound-'))
-  const lab = new LabRunner({ docker, stateDir: join(dir, 'state') })
+  const lab = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker,
+    stateDir: join(dir, 'state'),
+  })
   t.after(async () => {
     await lab.stopAll()
     rmSync(dir, { recursive: true, force: true })

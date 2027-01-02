@@ -6,11 +6,8 @@
   "description": "OB-W2A prep 8 PRG leg (R3-05 independent review): a server-rendered create `POST /records` is answered `303` with a digit-free opaque child id directly below the POST path in `Location` only (empty body); the owner reads the show page twice, both anonymous reads are refused, and the cross-tenant member reads the same page and is served the owner's canary. But the very same `Location` id was first issued to the PROBER: the member's own earlier `POST /records` redirected (header plane only, no body) to it. A redirect to an id the prober was handed first is a get-or-join of a pre-existing object, not the owner's fresh mint: PRG first-appearance custody (header-plane handle reading) refuses it, the k2 PRG leg vetoes the node (`prg_unbound`), and the graph replay at the legacy mint never turns that veto into a binding or drops its refutation. Rejected. Clean twin (no prober create before the owner's; the pinned `objbind-prg-opaque-digit-free-id-read-tp` shape) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -22,9 +22,7 @@ import { bindRootDocumentPage } from '../src/server/boundary/browser/browser-ses
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
-import { authBypassRequestDifferential } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { canonicalJson } from '../src/server/kernel/support/json-leaves.ts'
-import { serializedState } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { mergeEditedLoginConfig } from '../src/server/boundary/custody/vault-login-config-merge.ts'
 import { loginRequestHeaders } from '../src/server/boundary/custody/vault-login-headers.ts'
 import { factRequestHeadersWithDeclaredRouting } from '../src/server/boundary/transport/broker-request-send.ts'
@@ -36,6 +34,7 @@ import {
   type RbacPremiseQueryDeps,
 } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { parsePathAndQuery } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import { kernelDifferential } from './helpers/auth-bypass-owner-evidence.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-plain-object-wire-keys.mts')
@@ -71,6 +70,7 @@ describe('fulfillHeaders round-trips Object.prototype-named wire headers', () =>
       () => undefined,
       () => [],
       () => NO_LIVE_LEASE,
+      () => false,
     )
     let headers: Record<string, string> | undefined
     const route: WireTapRoute = {
@@ -202,20 +202,6 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
   })
 
-  test('canonicalPayload (serializedState): an own key is part of the serialized state', () => {
-    const fact = (responseJson: unknown) =>
-      buildEvidenceFactGraph({
-        exchanges: [
-          { exchangeId: 'x', seq: 0, method: 'GET', pathAndQuery: '/s', status: 200, responseJson },
-        ],
-      }).exchanges[0]!
-    for (const k of PROTO_NAMES) {
-      const state = serializedState(fact(JSON.parse(`{"a":1,"${k}":{"role":"admin"}}`)))
-      assert.ok(state.includes(`"${k}":{"role":"admin"}`), `${k}: ${state}`)
-      assert.notEqual(state, serializedState(fact({ a: 1 })), k)
-    }
-  })
-
   test('lowerHeaders (fact graph): own header names stay own, byte-exact, repeats still fail closed', () => {
     const graph = (requestHeaders: Record<string, string>) =>
       buildEvidenceFactGraph({
@@ -246,7 +232,7 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
     assert.deepEqual(twice.integrity.repeatedHeaderExchangeIds, ['x'])
   })
 
-  test('canonicalRequestHeaderMap (auth_bypass differential): a probe-added own header counts', () => {
+  test('auth_bypass differential: a probe-added own header counts', () => {
     const step = (
       arm: 'control' | 'probe',
       requestHeaders: Record<string, string>,
@@ -262,20 +248,17 @@ describe('kernel key folds keep own Object.prototype-named keys', () => {
     for (const k of PROTO_NAMES) {
       const added = withOwn(k, '1', { accept: 'a' })
       assert.equal(
-        authBypassRequestDifferential(step('control', { accept: 'a' }), step('probe', added)),
+        kernelDifferential(step('control', { accept: 'a' }), step('probe', added)),
         'header',
         k,
       )
       assert.equal(
-        authBypassRequestDifferential(
-          step('control', added),
-          step('probe', withOwn(k, '1', { accept: 'a' })),
-        ),
+        kernelDifferential(step('control', added), step('probe', withOwn(k, '1', { accept: 'a' }))),
         null,
         k,
       )
       assert.equal(
-        authBypassRequestDifferential(step('control', added), step('probe', { accept: 'a' })),
+        kernelDifferential(step('control', added), step('probe', { accept: 'a' })),
         null,
         k,
       )
@@ -316,15 +299,13 @@ describe('non-kernel query / form decoders keep Object.prototype-named keys', ()
     const deps: RbacPremiseQueryDeps = {
       personas: [member],
       personaInfoOf: () => member,
-      credentialFingerprintOf: () => 'fp-member',
       roleWitnesses: { kind: 'unavailable', reason: 'no ledger in this test' },
       onCounter: () => undefined,
-      factLogSeqOf: () => null,
     }
     const ask = (target: string) =>
       queryRbacPremise(
         deps,
-        { targetOrigin: origin, allowedOrigins: new Set([origin]) },
+        { targetOrigin: origin, allowedOrigins: new Set([origin]), uncoveredOrigins: new Set() },
         { kind: 'operation', method: 'GET', target, persona: 'member' },
       )
     for (const k of PROTO_NAMES) {

@@ -86,6 +86,7 @@ function lab(leaseMode: WorkspaceLeaseMode, capacity: number) {
     reposDir: repo,
     capacity,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id, _signal, options) {
         opened.push(options)
@@ -199,11 +200,12 @@ describe('swarm agent ceiling from live memory headroom', () => {
     const ceiling = (available: number, reserve: number) =>
       resolveSwarmAgentHostCeiling(
         { memAvailableBytes: available * agent, standbyReserveBytes: reserve * agent },
-        { containerized: 1, containerless: 0, nextAgent: 'containerized' },
+        { containerized: 1, containerless: 0, unopened: 0 },
       )
-    assert.equal(ceiling(20, 0), 20)
-    assert.equal(ceiling(20, 8), 12)
-    assert.equal(ceiling(20.9, 8), 12)
+    // The running Root already left MemAvailable: it comes on top of the free slots.
+    assert.equal(ceiling(20, 0), 21)
+    assert.equal(ceiling(20, 8), 13)
+    assert.equal(ceiling(20.9, 8), 13)
     assert.equal(ceiling(4, 8), 1)
     assert.equal(ceiling(Number.NaN, 0), 1)
   })

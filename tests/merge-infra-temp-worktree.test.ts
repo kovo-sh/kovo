@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { hostname } from 'node:os'
@@ -30,17 +31,8 @@ import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 const PREFIX = 'kovo-merge-manifest-'
 const OWNER_TAG = 'kovo-temp-worktree owner pid='
 
-/** A pid with no live process (searched down from the kernel's pid_max). */
-function deadPid(): number {
-  for (let pid = Number(readFileSync('/proc/sys/kernel/pid_max', 'utf8')) - 1; pid > 1; pid--) {
-    try {
-      process.kill(pid, 0)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return pid
-    }
-  }
-  throw new Error('no free pid')
-}
+/** No process ever has this pid: it is above the highest one of Linux (2^22) and of macOS (99999). */
+const DEAD_PID = 0x3fffffff
 
 /** Rewrite the worktree's git lock reason (`$GIT_DIR/worktrees/<id>/locked`) as a killed process would leave it. */
 function setLock(wt: string, reason: string): void {
@@ -55,8 +47,8 @@ function setLock(wt: string, reason: string): void {
   writeFileSync(join(admin, 'locked'), reason)
 }
 
-/** A PATH dir whose `git` fails `worktree list` (exit 128) and runs the real git (first on PATH) otherwise. */
-function listFailingGit(dir: string): string {
+/** A PATH dir whose `git` fails `worktree <verb>` (exit 128) and runs the real git (first on PATH) otherwise. */
+function failingGit(dir: string, verb: 'list' | 'remove'): string {
   const realGit = (process.env.PATH ?? '')
     .split(delimiter)
     .map(d => join(d, 'git'))
@@ -69,13 +61,24 @@ function listFailingGit(dir: string): string {
     shim,
     [
       '#!/bin/sh',
-      'if [ "$1" = worktree ] && [ "$2" = list ]; then echo "fatal: injected list fault" >&2; exit 128; fi',
+      'if [ "$1" = worktree ] && [ "$2" = ' +
+        `${verb} ]; then echo "fatal: injected ${verb} fault" >&2; exit 128; fi`,
       `exec ${JSON.stringify(realGit)} "$@"`,
       '',
     ].join('\n'),
   )
   chmodSync(shim, 0o755)
   return bin
+}
+
+function captureStderr(): { readonly writes: string[]; readonly restore: () => void } {
+  const writes: string[] = []
+  const orig = process.stderr.write
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    writes.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  return { writes, restore: () => void (process.stderr.write = orig) }
 }
 
 function open(repo: string, env: NodeJS.ProcessEnv): string {
@@ -91,7 +94,7 @@ test('a dead owner is swept, an "initializing" orphan is removed, a live owner i
     const env = { ...process.env, KOVO_TMPDIR: join(root, 'tmp') }
 
     const [killed, orphan, live] = [open(repo, env), open(repo, env), open(repo, env)]
-    setLock(killed, `${OWNER_TAG}${deadPid()}`)
+    setLock(killed, `${OWNER_TAG}${DEAD_PID}`)
     setLock(orphan, 'initializing') // `live` keeps this (live) test process as owner
     assert.ok([killed, orphan, live].every(existsSync))
 
@@ -127,6 +130,34 @@ test('an owner PID recorded on another boot is swept even while that PID is live
   }
 })
 
+test('a temp folder behind a link: orphans are swept, and a registration left behind is reported', () => {
+  const root = mkdtempSync(join(resolveKovoTmpDir(), 'temp-wt-link-'))
+  try {
+    const { repo } = makeFixtureRepo('initial-commit', { repo: join(root, 'repo') })
+    mkdirSync(join(root, 'real'))
+    symlinkSync(join(root, 'real'), join(root, 'tmp')) // as /tmp is on macOS: git lists the real path
+    const env = { ...process.env, KOVO_TMPDIR: join(root, 'tmp') }
+    const [killed, orphan] = [open(repo, env), open(repo, env)]
+    setLock(killed, `${OWNER_TAG}${DEAD_PID}`)
+    setLock(orphan, 'initializing')
+    const next = open(repo, env)
+    assert.deepEqual([killed, orphan, next].map(existsSync), [false, false, true])
+
+    // The folder goes, but git keeps the locked registration: prune skips it.
+    const PATH = `${failingGit(root, 'remove')}:${process.env.PATH ?? ''}`
+    const { writes, restore } = captureStderr()
+    try {
+      closeTempWorktree(repo, next, { ...env, PATH })
+    } finally {
+      restore()
+    }
+    assert.ok(!existsSync(next))
+    assert.match(writes.join(''), /failed to remove .*injected remove fault/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a failing `git worktree list` gives a setup fault (sweep skipped), never a throw', () => {
   const root = mkdtempSync(join(resolveKovoTmpDir(), 'temp-wt-list-fault-'))
   try {
@@ -135,7 +166,7 @@ test('a failing `git worktree list` gives a setup fault (sweep skipped), never a
     const env = {
       ...process.env,
       KOVO_TMPDIR: tmp,
-      PATH: `${listFailingGit(root)}:${process.env.PATH ?? ''}`,
+      PATH: `${failingGit(root, 'list')}:${process.env.PATH ?? ''}`,
     }
 
     const o = openTempWorktree(repo, 'HEAD', PREFIX, env)
@@ -159,16 +190,11 @@ test('a failing `git worktree list` gives a setup fault (sweep skipped), never a
     // close with an unreadable listing: removes what it can, reports, never throws
     const good = openTempWorktree(repo, 'HEAD', PREFIX, { ...process.env, KOVO_TMPDIR: tmp })
     assert.ok(good.ok, good.ok ? '' : good.err)
-    const writes: string[] = []
-    const orig = process.stderr.write.bind(process.stderr)
-    process.stderr.write = ((chunk: string | Uint8Array) => {
-      writes.push(String(chunk))
-      return true
-    }) as typeof process.stderr.write
+    const { writes, restore } = captureStderr()
     try {
       closeTempWorktree(repo, good.wt, env)
     } finally {
-      process.stderr.write = orig
+      restore()
     }
     assert.ok(!existsSync(good.wt), 'worktree removed')
     assert.match(writes.join(''), /git worktree list failed/)

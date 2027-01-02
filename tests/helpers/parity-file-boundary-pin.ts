@@ -51,12 +51,16 @@ function hydrate(v: unknown): unknown {
   return Object.fromEntries(Object.entries(r).map(([k, x]) => [k, hydrate(x)]))
 }
 
+/** One recorded `fileBoundaryPins` input, hydrated and judged by the kernel facade. */
+export const fileBoundaryPinSettlement = (input: Readonly<Record<string, unknown>>) =>
+  evaluateFileBoundaryOracle(hydrate(input) as FileBoundaryInput)
+
 /** The case verdict over its replayed pins (module doc); throws on any per-variant drift. */
 export function fileBoundaryPinVerdict(c: FileBoundaryPinCase): PinCaseVerdict {
   const pins = c.fileBoundaryPins ?? []
   assert.ok(pins.length > 0, `${c.id}: paths.fileBoundary needs inline fileBoundaryPins`)
   const variants = pins.map(({ id, side, input, expected }): ReplayedPinVariant => {
-    const v = evaluateFileBoundaryOracle(hydrate(input) as FileBoundaryInput)
+    const v = fileBoundaryPinSettlement(input)
     return { id, side, expected, got: { confirmed: v.confirmed, rejectedBy: v.rejectedBy } }
   })
   return foldPinVariants(c, 'file-boundary', 'file_boundary/', variants)

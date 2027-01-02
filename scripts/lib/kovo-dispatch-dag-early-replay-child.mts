@@ -27,7 +27,13 @@ export async function replayOwnChangeInChild(
   env: ReplayInput['env'],
   say: (line: string) => void,
 ): Promise<Replay> {
-  const end = await runTrainChild({ args: [SELF, JSON.stringify(at)], env, say })
+  const end = await runTrainChild({
+    argv: [process.execPath, SELF, JSON.stringify(at)],
+    cwd: process.cwd(),
+    env,
+    say,
+    stop: null,
+  })
   const read = (code: number): Replay | null => {
     if (code !== 0) return null
     try {

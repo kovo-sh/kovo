@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const lab = await import(pathToFileURL(join(CLI, 'src', 'lab-boot.mjs')).href)
@@ -77,7 +77,7 @@ function boot(f, engine) {
     { cwd: f.repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,
@@ -119,6 +119,7 @@ for (const [label, edit] of Object.entries(EDITS)) {
     verbs.length = 0
     const result = await restore.labRestore(clock, {
       repo: f.repo,
+      rpc: noProjects,
       engine,
       home: f.home,
       onProgress: () => {},
@@ -138,6 +139,7 @@ test('restore clean twin: an unchanged sealed lab restarts ready', async t => {
   assert.equal((await boot(f, engine)).kind, 'ready')
   const result = await restore.labRestore(clock, {
     repo: f.repo,
+    rpc: noProjects,
     engine,
     home: f.home,
     onProgress: () => {},
@@ -174,6 +176,7 @@ for (const [label, edit] of Object.entries(MODEL_EDITS)) {
     verbs.length = 0
     const result = await restore.labRestore(clock, {
       repo: f.repo,
+      rpc: noProjects,
       engine,
       home: f.home,
       onProgress: () => {},

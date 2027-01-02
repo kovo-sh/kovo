@@ -1,5 +1,6 @@
 /** Model provider defaults, context-window policy, provider endpoint validation, and public profiles. */
 import { z } from 'zod'
+import { isPrivacySwitchOn } from './env-switch.ts'
 import { id, shortText } from './primitives.ts'
 import {
   type RoleAffinity,
@@ -8,8 +9,11 @@ import {
   thinkingLevels,
 } from './swarm-board.ts'
 
+/** What the default model is called in the name of a new profile. */
+export const DEFAULT_MODEL_LABEL = 'DeepSeek V4.1 Flash'
+
 export const DEFAULT_PROVIDER = {
-  name: 'OpenRouter DeepSeek V4.1 Flash',
+  name: `OpenRouter ${DEFAULT_MODEL_LABEL}`,
   endpoint: 'https://openrouter.ai/api/v1',
   model: 'deepseek/deepseek-v4.1-flash-1017',
   protocol: 'responses' as const,
@@ -34,16 +38,26 @@ export const MIN_EXPLICIT_CONTEXT_WINDOW = 8_192
 
 /**
  * DeepSeek V4.1 Flash served under any provider's model alias, case-insensitive: vendor-prefixed or bare, any date
- * suffix (`deepseek/deepseek-v4.1-flash-1017`, `DeepSeek-V4.1-Flash-1017`, `deepseek-v4.1-flash`, `<vendor>-dsv41flash-1017`).
+ * suffix (`deepseek/deepseek-v4.1-flash-1017`, `DeepSeek-V4.1-Flash-1017`, `deepseek-v4.1-flash`, `<vendor>-dsv41flash-1017`),
+ * or with a `p` for the point (`accounts/<vendor>/models/deepseek-v4p1-flash-1017`).
  */
 const FLASH_FAMILY_MODEL_RE =
-  /(?:^|[/:_-])(?:deepseek[-_.]?v4[-_.]?1|dsv4[-_.]?1)[-_.]?flash(?:$|[-_.:@])/i
+  /(?:^|[/:_-])(?:deepseek[-_.]?v4[-_.p]?1|dsv4[-_.p]?1)[-_.]?flash(?:$|[-_.:@])/i
 export function isFlashFamilyModelId(model: string | undefined | null): boolean {
   if (typeof model !== 'string') return false
   const trimmed = model.trim()
   return (
     trimmed.toLowerCase() === DEFAULT_PROVIDER.model.toLowerCase() ||
     FLASH_FAMILY_MODEL_RE.test(trimmed)
+  )
+}
+
+/** Whether two profiles serve the same model: equal ids, or two providers' spellings of Flash. An unknown id never matches. */
+export function sameModelFamily(a?: string, b?: string): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    (a === b || (isFlashFamilyModelId(a) && isFlashFamilyModelId(b)))
   )
 }
 
@@ -60,7 +74,7 @@ export function defaultContextWindowForModel(model: string | undefined | null): 
 export function isLocalModelEnvEnabled(): boolean {
   return (
     typeof process !== 'undefined' &&
-    (process.env?.KOVO_OFFLINE === '1' || process.env?.KOVO_ALLOW_LOCAL_MODEL === '1')
+    (isPrivacySwitchOn(process.env?.KOVO_OFFLINE) || process.env?.KOVO_ALLOW_LOCAL_MODEL === '1')
   )
 }
 
@@ -150,6 +164,44 @@ const providerUrl = /* @__PURE__ */ z
 export const providerProtocols = ['responses', 'messages', 'chat-completions'] as const
 export type ProviderProtocol = (typeof providerProtocols)[number]
 
+const providerSlugs = /* @__PURE__ */ z
+  .array(
+    /* @__PURE__ */ z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,127}$/, 'Enter an OpenRouter provider slug.'),
+  )
+  .min(1)
+
+/** OpenRouter's `provider` request field (https://openrouter.ai/docs/features/provider-routing), names unchanged. */
+export const providerRoutingSchema = /* @__PURE__ */ z.strictObject({
+  order: /* @__PURE__ */ providerSlugs.optional(),
+  only: /* @__PURE__ */ providerSlugs.optional(),
+  ignore: /* @__PURE__ */ providerSlugs.optional(),
+  allow_fallbacks: /* @__PURE__ */ z.boolean().optional(),
+  sort: /* @__PURE__ */ z.enum(['price', 'throughput', 'latency']).optional(),
+})
+export type ProviderRouting = z.output<typeof providerRoutingSchema>
+
+/**
+ * Prompt storage of a model on OpenRouter. `none`: only hosts that store no prompts and do not collect them may serve it.
+ * `allowed`, which only the user chooses: any host.
+ */
+export const promptRetentions = ['none', 'allowed'] as const
+export type PromptRetention = (typeof promptRetentions)[number]
+
+/** Where the hosts that serve a model must be: OpenRouter's, or those of a provider with its own US hosts (`regionsAt`). */
+export const hostRegions = ['any', 'us', 'eu'] as const
+export type HostRegion = (typeof hostRegions)[number]
+
+/**
+ * OpenRouter itself, or one of its in-region hosts (`eu.openrouter.ai`); never another port or a look-alike name.
+ * Prompt storage and region apply to these origins only.
+ */
+export const isOpenRouterOrigin = (origin: string): boolean =>
+  origin === 'https://openrouter.ai' ||
+  (origin.startsWith('https://') && origin.endsWith('.openrouter.ai'))
+
 const providerSettingsFields = /* @__PURE__ */ z.object({
   id: /* @__PURE__ */ id.optional(),
   name: /* @__PURE__ */ shortText.default(DEFAULT_PROVIDER.name),
@@ -179,6 +231,12 @@ const providerSettingsFields = /* @__PURE__ */ z.object({
   inputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
   cachedInputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
   outputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
+  /** Sent to OpenRouter only. On a save, absent keeps the stored routing and `null` clears it. */
+  providerRouting: /* @__PURE__ */ providerRoutingSchema.nullable().optional(),
+  /** On a save, absent keeps the stored value; a new profile gets `none`. */
+  retention: /* @__PURE__ */ z.enum(promptRetentions).optional(),
+  /** On a save, absent keeps the stored value; a new profile gets `any`. */
+  region: /* @__PURE__ */ z.enum(hostRegions).optional(),
 })
 
 function requireProviderKey(
@@ -230,6 +288,8 @@ export const providerSettings = /* @__PURE__ */ providerSettingsFields
       .min(0)
       .max(500)
       .default(DEFAULT_PROVIDER.outputCostPerMtok),
+    retention: /* @__PURE__ */ z.enum(promptRetentions).default('none'),
+    region: /* @__PURE__ */ z.enum(hostRegions).default('any'),
   })
   .superRefine(requireProviderKey)
   .transform(val => ({
@@ -256,6 +316,10 @@ export interface PublicModelProfile {
   inputCostPerMtok: number
   cachedInputCostPerMtok: number
   outputCostPerMtok: number
+  /** OpenRouter provider routing; `null` or absent = OpenRouter's own default routing. */
+  providerRouting?: ProviderRouting | null
+  retention: PromptRetention
+  region: HostRegion
   healthState: 'closed' | 'open' | 'half_open'
   cooldownUntil: number | null
   lastError: string | null
@@ -318,9 +382,13 @@ export const providerSaveInput = /* @__PURE__ */ z
 export const providerRotateKeyInput = /* @__PURE__ */ z.object({ providerId: id, key: providerKey })
 export const providerRemoveInput = /* @__PURE__ */ z.object({ providerId: id })
 
-/** Health of a provider's API key: `rejected` = HTTP 401/403, `no_credit` = HTTP 402. Shared by all its models. */
+/**
+ * Health of a provider's API key: `rejected` = HTTP 401/403, `no_credit` = HTTP 402, `unreadable` = Kovo cannot use its saved copy, and
+ * `error` says why. Shared by all its models.
+ */
 export type ProviderKeyHealth =
   | { readonly state: 'ok' }
+  | { readonly state: 'unreadable'; readonly error: string }
   | { readonly state: 'rejected' | 'no_credit'; readonly error: string; readonly at: number }
 
 /** Result of checking a key when a provider is saved or rotated; `unchecked` (network failure) proves nothing. */

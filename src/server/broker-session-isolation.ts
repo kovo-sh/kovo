@@ -1,17 +1,21 @@
 import { toCanonicalOrigin } from './core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
+import type { LabGateway } from '../domain.ts'
+import { accountOfSession, frameForGateway } from './boundary/custody/lab-gateway.ts'
 import { frameForSessionOrigin } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
-import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
+import { cookieHeaderPairs, vaultCookieScopeOf, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
+import { attachRefCountedWaiter, type RefCountedFlight } from './core/async/ref-counted-flight.ts'
 import { assertNever } from '../shared/run-status.ts'
-import type { ForkLoginLatches, SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import { noteForkLogin, onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import { forkSessionKey, resolveIsolatedSessionKey } from './boundary/auth/broker-session-keys.ts'
 import type { IsolatedMintResult, UnisolatableReason } from './boundary/auth/isolated-mint-target.ts'
+import { ASKED_BY_HOST, type SignInAsker } from './boundary/auth/sign-in-marks.ts'
 import type { S0SessionVault } from './boundary/auth/s0-session-vault.ts'
-import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
 import type { RuntimeForkDial } from './core/ports/kovo-scan-runtime-http.ts'
-import { classifyPrincipalBinding, samePrincipal, sessionScopeKey, sessionScopeOf } from './core/auth/principal-binding.ts'
+import { classifyPrincipalBinding, samePrincipal } from './core/auth/principal-binding.ts'
 import type { PrincipalBinding } from './core/auth/principal-binding.ts'
 import {
   mintSessionGeneration,
@@ -24,6 +28,22 @@ export {
   mergeJarAndVaultCookieMaps,
   selectEligibleJarCookies,
 } from './boundary/transport/broker-hop-cookies.ts'
+export {
+  brokerRoundIdOf,
+  brokerSessionHandle,
+  forkSessionKey,
+  isRoundEphemeralJarSession,
+  isUpstreamLoginSessionKey,
+  personaSessionKeeperKey,
+  resolveIsolatedSessionKey,
+  ROUND_EPHEMERAL_JAR_CLASSES,
+  type RoundEphemeralJarClass,
+  roundEphemeralJarSessionKey,
+  roundJarSessionHandle,
+  roundReadbackJarSessionKey,
+  roundSessionBrokerHandle,
+  upstreamLoginSessionKey,
+} from './boundary/auth/broker-session-keys.ts'
 
 export interface IsolatedPersonaSession {
   headers: Record<string, string>
@@ -47,6 +67,9 @@ export interface MintIsolatedSessionInput {
   sessionKey: string
   origin?: string
   readonly universe: LoginUniverse
+  readonly askedBy: SignInAsker
+  /** Aborts once nobody waits for the login any more. */
+  readonly waiting: AbortSignal
 }
 
 export type MintIsolatedSessionHandler = (
@@ -67,13 +90,20 @@ export interface ServedIsolatedLogin {
   readonly deadSince: number | null
 }
 
-/** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe (`loginIn`). */
-type IsolatedLogin = (key: IsolatedMintKey) => Promise<IsolatedMintResult>
+/** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe and to who asked (`loginIn`). */
+interface IsolatedLogin {
+  readonly universe: LoginUniverse
+  readonly run: (key: IsolatedMintKey, waiting: AbortSignal) => Promise<IsolatedMintResult>
+}
 
-export const loginIn =
-  (mint: MintIsolatedSessionHandler, universe: LoginUniverse): IsolatedLogin =>
-  key =>
-    mint({ ...key, universe })
+export const loginIn = (
+  mint: MintIsolatedSessionHandler,
+  universe: LoginUniverse,
+  askedBy: SignInAsker,
+): IsolatedLogin => ({
+  universe,
+  run: (key, waiting) => mint({ ...key, universe, askedBy, waiting }),
+})
 
 interface IsolatedMintKey {
   readonly runId: string
@@ -105,6 +135,8 @@ export type IsolatedSessionMintOutcome =
 type StoredIsolatedSession = CachedIsolatedSession & {
   readonly principal: Extract<PrincipalBinding, { readonly kind: 'authenticated' }>
   readonly generation: SessionGeneration
+  /** The copy of the target it signed in to. */
+  readonly universe: LoginUniverse
 }
 
 /** Settled single-flight mint (cached on `session` only). */
@@ -131,206 +163,21 @@ export interface IsolatedFreshMint {
   readonly headers: Record<string, string>
 }
 
+async function waitFor(
+  flight: RefCountedFlight<SettledIsolatedMint>,
+  signal: AbortSignal | undefined,
+): Promise<SettledIsolatedMint> {
+  const settled = await attachRefCountedWaiter<SettledIsolatedMint>(flight, signal, {
+    canAbort: () => true,
+    abortReason: ({ reason }) => reason,
+  })
+  // A login that is given up because its last caller left did not fail: that caller hears its own reason.
+  if (settled.kind === 'mint_failed') signal?.throwIfAborted()
+  return settled
+}
+
 const DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN = 64
 const DEFAULT_MAX_ISOLATED_SESSION_RUNS = 64
-
-/**
- * Run-scoped `PersonaSessionKeeper` key of ONE persona session: the shared run-wide session and every distinct isolated
- * session (`resolveIsolatedSessionKey`) get disjoint health + single-flight state, so a shared re-auth and an isolated
- * re-mint (or two isolated re-mints) never coalesce and hand one arm's refreshed credential to another. The `runKey\0`
- * prefix is kept so `PersonaSessionKeeper.disposeRun` still releases every session of the run.
- */
-export function personaSessionKeeperKey(runKey: string, personaHandle: string, isolatedKey: string | null): string {
-  return isolatedKey ? `${runKey}\0${personaHandle}\0isolated\0${isolatedKey}` : `${runKey}\0${personaHandle}\0shared`
-}
-
-/**
- * Round-scoped jar handle of a caller round key (`explore:3`, `r1:7`): a `round_jar` `SessionScope` (`jar-<28 hex>`,
- * within `/^[a-z0-9_-]{1,32}$/`). The jar is a clone of its persona's baseline jar, so Set-Cookie / CSRF state stays
- * inside the round, but it rides the persona's EXISTING upstream session: it never replays the target's login. A fresh
- * login per round exhausted target login rate limits (HTTP 429 -> `isolated_session_mint_failed`) and could evict the
- * shared single-session login.
- */
-export function roundJarSessionHandle(roundKey: string): string {
-  return sessionScopeKey({ kind: 'round_jar', jarId: roundJarIdOf(roundKey) })
-}
-
-function roundJarIdOf(roundKey: string): string {
-  if (roundKey.trim().length === 0) throw new TypeError('round session key must be a non-empty string.')
-  return createHash('shake256', { outputLength: 14 }).update(roundKey).digest('hex')
-}
-
-/**
- * Class of a round's ephemeral anonymous jar: `control` (the anonymous control's anti-forgery surface, warmed before the
- * round's window opens), `unarmed` (the anonymous control's jar once its origin's warm-up armed no anti-forgery pair:
- * no warm-up hop ever rode it, so none of the cookies that warm-up collected ride the control) and `closure` (a
- * credential-free redirect closure: only the cookies its `Location` hop sets).
- */
-export type RoundEphemeralJarClass = 'control' | 'unarmed' | 'closure'
-
-export const ROUND_EPHEMERAL_JAR_CLASSES: readonly RoundEphemeralJarClass[] = ['control', 'unarmed', 'closure']
-
-/**
- * The round session key of `roundKey`'s ephemeral `jarClass` jar (distinct per class, derived only from the round). The
- * class leads the key, so even an `upstream_login` round's control jar resolves as a plain round jar (never a login).
- */
-export function roundEphemeralJarSessionKey(roundKey: string, jarClass: RoundEphemeralJarClass): string {
-  if (roundKey.trim().length === 0) throw new TypeError('round session key must be a non-empty string.')
-  return `jar:${jarClass}\0${roundKey}`
-}
-
-/** The class of a raw {@link roundEphemeralJarSessionKey} key (`null`: any other session key). */
-function ephemeralJarClassOfKey(sessionKey: string): RoundEphemeralJarClass | null {
-  for (const c of ROUND_EPHEMERAL_JAR_CLASSES) {
-    const prefix = `jar:${c}\0`
-    if (sessionKey.startsWith(prefix) && sessionKey.slice(prefix.length).trim().length > 0) return c
-  }
-  return null
-}
-
-/**
- * DJ-7 S2: the broker handle of a round-ephemeral jar key, a `round_jar` scope whose jar id leads with its class
- * (`jar-control-<20 hex>` / `jar-unarmed-<20 hex>` / `jar-closure-<20 hex>`, within `/^[a-z0-9_-]{1,32}$/`). A hashed round jar id is pure hex,
- * so the class prefix never collides with one: the broker reads a host-minted ephemeral jar off the handle alone.
- */
-function ephemeralJarBrokerHandle(sessionKey: string, jarClass: RoundEphemeralJarClass): string {
-  const digest = createHash('shake256', { outputLength: 10 }).update(sessionKey).digest('hex')
-  return sessionScopeKey({ kind: 'round_jar', jarId: `${jarClass}-${digest}` })
-}
-
-/**
- * DJ-7 S2: whether `session` names a host-minted round-ephemeral `control` / `closure` jar, as its raw round key
- * ({@link roundEphemeralJarSessionKey}) or as the broker handle {@link roundSessionBrokerHandle} maps it to.
- */
-export function isRoundEphemeralJarSession(session: string | undefined): boolean {
-  if (session === undefined) return false
-  if (ephemeralJarClassOfKey(session) !== null) return true
-  const scope = sessionScopeOf(session)
-  if (scope?.kind !== 'round_jar') return false
-  return ROUND_EPHEMERAL_JAR_CLASSES.some(c => {
-    const digest = scope.jarId.startsWith(`${c}-`) ? scope.jarId.slice(c.length + 1) : ''
-    return digest.length === 20 && [...digest].every(ch => '0123456789abcdef'.includes(ch))
-  })
-}
-
-/**
- * The round's frozen readback jar key (a `frozen_jar` `SessionScope`, `frz-<28 hex>`, its own broker handle): per
- * persona, a clone of that persona's baseline jar on first use (riding its existing upstream session, like a round jar)
- * that never absorbs a response's `Set-Cookie` / anti-forgery carrier. Repeated reads of one persona on it present ONE
- * credential snapshot, however the server rotates its cookies; the round's own writes never touch it. Released with the
- * round (`roundEphemeralJarSessionKeys`).
- */
-export function roundReadbackJarSessionKey(roundKey: string): string {
-  return sessionScopeKey({ kind: 'frozen_jar', jarId: roundJarIdOf(roundKey) })
-}
-
-/**
- * An `upstream_login` `SessionScope` key of a round that needs its OWN upstream login (it ends / revokes a session as
- * evidence, so the shared persona session must survive it). Its broker handle is an explicit isolated session.
- */
-export function upstreamLoginSessionKey(roundKey: string): string {
-  if (roundKey.trim().length === 0) throw new TypeError('round session key must be a non-empty string.')
-  return sessionScopeKey({ kind: 'upstream_login', origin: roundKey })
-}
-
-export function isUpstreamLoginSessionKey(sessionKey: string): boolean {
-  return sessionScopeOf(sessionKey)?.kind === 'upstream_login'
-}
-
-/**
- * Broker handle of an explicit isolated session key: a deterministic 32-hex digest, so any key maps onto the broker's
- * handle alphabet and distinct keys never share a session. Resolves as an isolated upstream login (never `jar-`).
- */
-export function brokerSessionHandle(session: string): string {
-  if (session.trim().length === 0) throw new TypeError('session key must be a non-empty string.')
-  return createHash('shake256', { outputLength: 16 }).update(session).digest('hex')
-}
-
-/**
- * THE broker session handle of a prove-host round key, shared by every prove transport (live seam, Verify-Fix replay
- * retest, Gate-6 retest) so a retest re-settles under the same session semantics as confirmation: a round-scoped
- * cookie/CSRF jar riding the persona's existing session (`explore:3`, `r1:7`; zero upstream logins), a round's frozen
- * readback jar key as is, or, for an `upstreamLoginSessionKey`, an explicit isolated session that mints its own login.
- * Round-end jar release resolves it too.
- */
-export function roundSessionBrokerHandle(sessionKey: string): string {
-  if (isUpstreamLoginSessionKey(sessionKey)) return brokerSessionHandle(sessionKey)
-  const ephemeral = ephemeralJarClassOfKey(sessionKey)
-  if (ephemeral !== null) return ephemeralJarBrokerHandle(sessionKey, ephemeral)
-  // A frozen readback jar key already is a broker handle (`roundReadbackJarSessionKey`).
-  return sessionScopeOf(sessionKey)?.kind === 'frozen_jar' ? sessionKey : roundJarSessionHandle(sessionKey)
-}
-
-/** The broker's `roundId` of a hop's host-stamped round: the handle its round end releases (`null`: no round sent it). */
-export function brokerRoundIdOf(round: RuntimeHopRound): string | null {
-  switch (round.kind) {
-    case 'round':
-      return roundSessionBrokerHandle(round.session)
-    case 'no_round':
-      return null
-    default:
-      return assertNever(round, 'RuntimeHopRound')
-  }
-}
-
-/**
- * Determine whether a brokered request should use an isolated per-`(runId, sessionKey, personaHandle)`
- * credential instead of the shared run-wide persona session.
- *
- * Triggers for:
- *  - any `sessionGroupRole === 'control'` request (isolated from both shared run state and probe arms),
- *  - an `upstream_login` `SessionScope` key (`upstreamLoginSessionKey`) on any non-cleanup role, or
- *  - an explicit distinct named `session` without `sessionGroupRole` (structural only: the label text is never read).
- *
- * Skips anonymous requests, explicit `authMutation` probes, `cleanup` requests, synchronized race bursts,
- * round-scoped jar handles (`roundJarSessionHandle`) and round-jar forks (`forkFromRound`, a `kovo.diff` control /
- * probe page): those isolate only the jar, never the upstream login. An
- * `authMutation` probe thus rides the shared persona session, which the session shield keeps closed to every
- * session-destructive route (`sessionGuardOutcome`: a mutated credential is never a shield opt-in).
- */
-export function resolveIsolatedSessionKey(
-  req: {
-    sessionGroupRole?: string
-    session?: string
-    forkFromRound?: string
-    assignmentId?: string
-    authMutation?: unknown
-  },
-  options: { raceBurst?: boolean; personaHandle?: string } = {},
-): string | null {
-  if (!options.personaHandle || req.authMutation || options.raceBurst) return null
-  if (req.forkFromRound !== undefined) return null
-  const assignment = isolatedKeyAssignment(
-    typeof req.assignmentId === 'string' && req.assignmentId.trim() ? req.assignmentId.trim() : 'default',
-  )
-  const rawSession = typeof req.session === 'string' ? req.session.trim() : ''
-  if (req.sessionGroupRole === 'control') {
-    return `control:${assignment}:${rawSession || 'default'}`
-  }
-  const scope = sessionScopeOf(rawSession)
-  const named = scope === null && req.sessionGroupRole === undefined
-  if (req.sessionGroupRole !== 'cleanup' && (scope?.kind === 'upstream_login' || named)) {
-    return `session:${assignment}:${rawSession}`
-  }
-  return null
-}
-
-/**
- * The session key of one persona login inside lab fork `forkId`: `ownKey`'s isolated session, or the fork's copy of the
- * shared one (`null`). No live session key starts with `fork:`, so a fork login never resolves for a live hop.
- */
-export function forkSessionKey(forkId: string, ownKey: string | null): string {
-  return `fork:${encodeURIComponent(forkId)}:${ownKey ?? 'shared'}`
-}
-
-/**
- * The assignment component of an isolated session key, percent-encoded so it never holds the `:` delimiter. Assignment
- * ids nest (a swarm worker's `${sessionAssignmentId}::w:${workerId}` extends its run session's id), so a raw component
- * would let one assignment's key prefix-match a sibling's; the encoded form makes ownership an exact component match.
- */
-function isolatedKeyAssignment(assignmentId: string): string {
-  return encodeURIComponent(assignmentId)
-}
 
 /** Normalize an `IsolatedPersonaSession` into canonical persona headers preserving Cookie pairs. */
 export function isolatedSessionToPersonaHeaders(session: IsolatedPersonaSession | null | undefined): Record<string, string> | null {
@@ -353,22 +200,27 @@ export function isolatedSessionToPersonaHeaders(session: IsolatedPersonaSession 
   return out.size > 0 ? Object.fromEntries(out) : null
 }
 
-/** Project a newly minted `MintedPersonaSession` to `{ headers, cookies? }` for `origin` without persisting. */
+/**
+ * Project a newly minted `MintedPersonaSession` to `{ headers, cookies? }` for `origin` without persisting. Its headers leave as they are, so
+ * the lab's `gateway` has its say here, as in `buildPersonaHeader`.
+ */
 export function mintedSessionToIsolatedResult(
   session: MintedPersonaSession,
   allowlist: readonly string[],
   origin: string,
+  gateway: LabGateway,
   headerName?: string | null,
 ): IsolatedPersonaSession | null {
   const target = toCanonicalOrigin(origin)
-  const frame = target && frameForSessionOrigin(session, allowlist, target, headerName)
+  const own = target && frameForSessionOrigin(session, allowlist, target, headerName)
+  const frame = own && frameForGateway(own, gateway, target, accountOfSession(session))
   if (!frame || Object.keys(frame.headers).length === 0) return null
   const cookies = new Map<string, string>()
   // Most specific path first: the first record of a name is the one a server reads.
   for (const c of frame.cookies) {
     if (c.name && c.value && !cookies.has(c.name)) cookies.set(c.name, c.value)
   }
-  const cookieScopes = frame.cookies.map(({ name, value, path }) => ({ name, value, path }))
+  const cookieScopes = frame.cookies.map(vaultCookieScopeOf)
   const loginResponseValues = session.scrubTokens ?? []
   return {
     headers: { ...frame.headers },
@@ -408,13 +260,21 @@ export function injectPersonaHeadersOntoOutbound(params: {
  */
 export class IsolatedSessionCache {
   private readonly entriesByRun = new Map<string, Map<string, StoredIsolatedSession>>()
-  private readonly inFlightByRun = new Map<string, Map<string, Promise<SettledIsolatedMint>>>()
+  private readonly inFlightByRun = new Map<string, Map<string, RefCountedFlight<SettledIsolatedMint>>>()
   /** Logins minted per key + the latest one's `mintedAt` (survives `evictEntry`: a re-mint is the next generation). */
   private readonly loginsByRun = new Map<string, Map<string, { readonly count: number; readonly mintedAt: number }>>()
   private readonly maxPerRun: number
   private readonly maxRuns: number
 
-  constructor(maxPerRun = DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN, maxRuns = DEFAULT_MAX_ISOLATED_SESSION_RUNS) {
+  /** Told once per login whose credential equals a sibling clone's. */
+  private readonly onSiblingCollision: (runId: string) => void
+
+  constructor(
+    onSiblingCollision: (runId: string) => void = () => {},
+    maxPerRun = DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN,
+    maxRuns = DEFAULT_MAX_ISOLATED_SESSION_RUNS,
+  ) {
+    this.onSiblingCollision = onSiblingCollision
     this.maxPerRun = Math.max(1, maxPerRun)
     this.maxRuns = Math.max(1, maxRuns)
   }
@@ -425,13 +285,22 @@ export class IsolatedSessionCache {
 
   /**
    * Cached / joined / freshly minted isolated session; `fresh` only for the caller whose call ran the mint. A mint that
-   * throws or faults settles `mint_failed` with its error class (never cached, never erased into `unisolatable`).
+   * throws or faults settles `mint_failed` with its error class (never cached, never erased into `unisolatable`). A caller
+   * whose `signal` aborts leaves alone; the login hears of it (`waiting`) once all have left.
    */
   async getOrMint(
     input: IsolatedMintKey,
     mint: IsolatedLogin,
+    signal?: AbortSignal,
   ): Promise<IsolatedSessionMintOutcome> {
+    signal?.throwIfAborted()
     const key = this.cacheKey(input.sessionKey, input.personaHandle, input.origin)
+    // A login that everybody left is no longer waited for: it may have been given up.
+    for (;;) {
+      const left = this.inFlightByRun.get(input.runId)?.get(key)
+      if (!left?.controller.signal.aborted) break
+      await left.promise
+    }
     const runMap = this.entriesByRun.get(input.runId)
     const hit = runMap?.get(key)
     if (hit) {
@@ -442,21 +311,22 @@ export class IsolatedSessionCache {
 
     let runInFlight = this.inFlightByRun.get(input.runId)
     const pending = runInFlight?.get(key)
-    if (pending) return lookupOutcome(await pending, false)
+    if (pending) return lookupOutcome(await waitFor(pending, signal), false)
     if (!runInFlight) {
       runInFlight = new Map()
       this.inFlightByRun.set(input.runId, runInFlight)
     }
 
-    let task!: Promise<SettledIsolatedMint>
-    task = (async (): Promise<SettledIsolatedMint> => {
+    const controller = new AbortController()
+    let flight!: RefCountedFlight<SettledIsolatedMint>
+    const run = async (): Promise<SettledIsolatedMint> => {
       try {
-        const minted: IsolatedMintResult = await mint({
+        const minted: IsolatedMintResult = await mint.run({
           runId: input.runId,
           personaHandle: input.personaHandle,
           sessionKey: input.sessionKey,
           origin: input.origin,
-        })
+        }, controller.signal)
         switch (minted.kind) {
           case 'unisolatable':
             return { kind: 'unisolatable', why: minted.why }
@@ -474,7 +344,7 @@ export class IsolatedSessionCache {
           const reason = `isolated login of ${input.personaHandle} yielded no authenticated principal`
           return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
         }
-        const sharedWith = this.principalSharingCredential(input.runId, key, principal)
+        const sharedWith = this.principalSharingCredential(input.runId, key, principal, mint.universe)
         if (sharedWith !== null) {
           const reason = `isolated session of ${input.personaHandle} reuses the credential of ${sharedWith}`
           return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
@@ -484,11 +354,11 @@ export class IsolatedSessionCache {
         const prior = logins.get(key) ?? { count: 0, mintedAt: 0 }
         const ordinal = prior.count, mintedAt = Math.max(Date.now(), prior.mintedAt + 1)
         logins.set(key, { count: ordinal + 1, mintedAt })
-        const { personaHandle } = input, loginObserved = raw.loginResponseValues ?? []
+        const { personaHandle } = input, { loginResponseValues: loginObserved = [], cookieScopes = [] } = raw
         const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt, headers, loginObserved })
-        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes: raw.cookieScopes ?? [], principal, generation }
+        const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes, principal, generation, universe: mint.universe }
         // Guard against race with `disposeRun` while mint was in flight.
-        if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
+        if (this.inFlightByRun.get(input.runId)?.get(key) === flight) {
           this.storeEntry(input.runId, key, entry)
           getPrincipalCustodyStore(input.runId)?.registerIsolatedSession({
             sessionKey: input.sessionKey,
@@ -503,15 +373,16 @@ export class IsolatedSessionCache {
         return { kind: 'mint_failed', error: mintErrorClass(error) }
       } finally {
         const cur = this.inFlightByRun.get(input.runId)
-        if (cur?.get(key) === task) {
+        if (cur?.get(key) === flight) {
           cur.delete(key)
           if (cur.size === 0) this.inFlightByRun.delete(input.runId)
         }
       }
-    })()
+    }
+    flight = { promise: run(), controller, waiters: 0 }
 
-    runInFlight.set(key, task)
-    return lookupOutcome(await task, true)
+    runInFlight.set(key, flight)
+    return lookupOutcome(await waitFor(flight, signal), true)
   }
 
   /**
@@ -519,11 +390,16 @@ export class IsolatedSessionCache {
    * (evicting it would log in again and end a healthy session on a single-session app); otherwise the served login is
    * evicted and minted anew. A mint in flight is joined: it began after the served login left the cache.
    */
-  async remint(input: IsolatedMintKey, served: ServedIsolatedLogin, mint: IsolatedLogin): Promise<IsolatedSessionMintOutcome> {
+  async remint(
+    input: IsolatedMintKey,
+    served: ServedIsolatedLogin,
+    mint: IsolatedLogin,
+    signal?: AbortSignal,
+  ): Promise<IsolatedSessionMintOutcome> {
     const cached = this.entriesByRun.get(input.runId)?.get(this.cacheKey(input.sessionKey, input.personaHandle, input.origin))
     const reusable = cached !== undefined && cached.mintedAt > Math.max(served.mintedAt, served.deadSince ?? 0)
     if (cached !== undefined && !reusable) this.evictEntry(input.runId, input.sessionKey, input.personaHandle, input.origin)
-    return this.getOrMint(input, mint)
+    return this.getOrMint(input, mint, signal)
   }
 
   /** The cached login of `input`, without minting one (`null`: none). */
@@ -542,12 +418,17 @@ export class IsolatedSessionCache {
   /**
    * Persona handle of another cached isolated session of the run whose principal is `undecidable` against `principal`
    * (a different persona label behind the SAME wire credential digest), or `null`: one login never isolates two personas.
+   * Exempt: an equal credential drawn on another clone of the login's own VM template ({@link onSiblingClones}).
    */
-  private principalSharingCredential(runId: string, key: string, principal: PrincipalBinding): string | null {
+  private principalSharingCredential(runId: string, key: string, principal: PrincipalBinding, universe: LoginUniverse): string | null {
+    let exempted = false
     for (const [otherKey, other] of this.entriesByRun.get(runId) ?? []) {
       if (otherKey === key || samePrincipal(other.principal, principal) !== 'undecidable') continue
-      return other.principal.principalId
+      const on = other.universe
+      if (universe.kind !== 'fork' || on.kind !== 'fork' || !onSiblingClones(universe.dial, on.dial)) return other.principal.principalId
+      exempted = true
     }
+    if (exempted) this.onSiblingCollision(runId)
     return null
   }
 
@@ -676,6 +557,8 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   s0Vault: S0SessionVault
   mintIsolatedSession?: MintIsolatedSessionHandler
   raceBurst?: boolean
+  /** The exchange's own: it stops waiting for a login with it. */
+  signal: AbortSignal
 }): Promise<EffectiveBrokerPersonaHeaders> {
   const { req, runId, initialOrigin, personaHandle, fallbackHeaders, refreshedHeaders, extraSecrets, isolatedSessions, mintIsolatedSession, raceBurst } = params
   const ownKey = resolveIsolatedSessionKey(req, {
@@ -721,14 +604,14 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   // A fork hop of the shared session rides the clone's copy of it until its own expiry minted the fork a login, or a
   // sibling fork of its `S_0` proved that the clones hold no copy. An auth mutation keeps the credential it mutated.
   const held = ownKey === null ? isolatedSessions.cached(mintKey) : null
-  const latchKey = { runId, s0Epoch: req.forkDial?.s0Epoch ?? null, personaHandle }
-  const latched = ownKey === null && held === null && params.forkLogins.requiresLogin(latchKey, req)
+  const latched = ownKey === null && held === null && req.forkDial !== undefined &&
+    params.forkLogins.requiresLogin({ runId, s0Epoch: req.forkDial.s0Epoch, personaHandle, forkId: req.forkDial.forkId }, req)
   const leftVault = ownKey === null && held === null && frozen === null && vaultKey !== null && req.forkDial !== undefined &&
     params.s0Vault.requiresForkLogin(vaultKey, req.forkDial, req) ? { key: vaultKey, dial: req.forkDial } : null
   if (ownKey === null && ((held === null && !latched && leftVault === null) || req.authMutation)) return shared
   const outcome: IsolatedSessionMintOutcome =
     held === null
-      ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe))
+      ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe, ASKED_BY_HOST), params.signal)
       : { kind: 'session', lookup: held }
   switch (outcome.kind) {
     case 'unisolatable':
@@ -741,7 +624,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
       return shared
     case 'mint_failed':
       if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.error)
-      if (latched) params.forkLogins.releaseFailed(latchKey, outcome.error)
+      if (latched) noteForkLogin({ healed: false, latched, status: null, error: outcome.error })
       if (latched || leftVault) return shared
       return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error: outcome.error }
     case 'session': {
@@ -776,10 +659,12 @@ export async function mintRoundPersonaLogin(
   cache: IsolatedSessionCache,
   mint: MintIsolatedSessionHandler | undefined,
   universe: LoginUniverse,
-  input: { runId: string; sessionKey: string; personaHandle: string; origin: string },
+  input: IsolatedMintKey & { readonly askedBy: SignInAsker & { readonly kind: 'round' } },
+  signal: AbortSignal,
 ): Promise<RoundPersonaLoginOutcome> {
   if (mint === undefined) return { kind: 'mint_unbound' }
-  const outcome = await cache.getOrMint(input, loginIn(mint, universe))
+  const { askedBy, ...key } = input
+  const outcome = await cache.getOrMint(key, loginIn(mint, universe, askedBy), signal)
   if (outcome.kind !== 'session') return outcome
   return { kind: 'minted', headers: outcome.lookup.headers }
 }

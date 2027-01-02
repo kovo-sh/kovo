@@ -10,6 +10,8 @@
  * The replay's one-locate-per-round dedup is pinned end to end in `dj-dbop-g5b-bind-probe-and-subview-e2e.test.ts`.
  * Synthetic names only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -35,11 +37,11 @@ import {
   filterCanariesInResponse,
   locatedTargetsOf,
 } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-dbop-g7-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -57,6 +59,7 @@ const exec: DbPlantExecutor = {
       db.close()
     }
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 
@@ -260,15 +263,13 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
       kind: 'bound',
       capture: () => Promise.reject(new Error('unused')),
       captureScope: () => Promise.reject(new Error('unused')),
+      streamScope: () => Promise.reject(new Error('unused')),
       digestScope: () => Promise.reject(new Error('unused')),
       drainSessions: () => Promise.reject(new Error('unused')),
       locateAddressedRows: () => Promise.reject(new Error('unused')),
       scanGrantRows: () => Promise.reject(new Error('unused')),
       locateOwnedRows: () => Promise.reject(new Error('unused')),
-      discover: () => Promise.reject(new Error('unused')),
       capturePlant: () => Promise.reject(new Error('unused')),
-      captureCreatePre: () => Promise.reject(new Error('unused')),
-      captureCreatePost: () => Promise.reject(new Error('unused')),
       locate: async canaries => {
         located.push(canaries.map(c => c.plaintext))
         return canaries.map((c): CanaryLocation => {
@@ -277,27 +278,21 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
         })
       },
     }
-    const personaMap = new Map([
-      [
-        'bob',
-        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
-      ],
-      [
-        'carol',
-        { id: 'carol', authenticated: true, tenant: 'tenant_c', seedRows: [planted('3', carolC)] },
-      ],
-    ])
-    const core = {
+    const core = testProveHostCore({
       dbSnapshots: port,
-      personaMap,
+      personas: [
+        { ...testProvePersona('bob', 'tenant_b'), seedRows: [planted('1', bobC)] },
+        { ...testProvePersona('carol', 'tenant_c'), seedRows: [planted('3', carolC)] },
+      ],
       evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
-      onCounter: (name: string) => void counters.push(name),
-    } as unknown as ProveHostCore
+      onCounter: name => void counters.push(name),
+    })
     const state = {
       exchanges: [],
       canaries: [],
       notes: [],
       fork: newSharedRoundForkLedger(),
+      clock: new ProveRoundClock(liveHostRuntime),
     } as unknown as RoundState
     return { core, state, located, counters }
   }

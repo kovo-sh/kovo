@@ -8,7 +8,7 @@ import {
   type RoleName,
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied, isHttpDeniedOrNotFound } from '../fact-graph/index.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { sameEntryOperation } from '../support/observed-operation.ts'
 import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
 import type { CustodyOf } from '../support/session-custody.ts'
@@ -77,6 +77,7 @@ import {
   GUARD_ANON_RE,
   reqJsonOf,
 } from './family-3.ts'
+import type { ControlIdempotencyKey } from '../support/batch-control-binding.ts'
 
 export {
   entryRefsEntity,
@@ -297,6 +298,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     sh = scanPayloadShape(guardJson(term))
   // c60-f7910c6032: veto polarity, an `unread` terminal (`{"projects":[..],"projects":null}`) may be the own
   // collection, so it holds the own-collection veto; never the last-wins `null` that reads as no array.
+  // A walk cut by its ceiling is also only partly read: a large id-keyed map or a deep list may be the own collection.
   const termUnread = readBodyJson(term.step).kind === 'unread'
   if (
     reads &&
@@ -565,6 +567,8 @@ export interface DualTenantBatchPartialAuthzInput extends WithVerifier {
   foreignMutationPersisted?: boolean
   /** BH46: host-resolved issuer per capability-handle record id (the actor who minted the handle). */
   capabilityIssuers?: Readonly<Record<string, string>>
+  /** recall-c8f4727227: host transcript scan of the control's own `Idempotency-Key`; absent never binds a differing key. */
+  controlIdempotencyKey?: ControlIdempotencyKey
 }
 export type DualTenantAbacInput =
   | DualTenantCrossOrgTransferInput

@@ -6,8 +6,7 @@
   "description": "BH53 R3-05 review round 3: GraphQL member-removal probe deletes member 1042, but the owner before/after readbacks query a DIFFERENT entity type (project) that shares the autoincrement id 1042 (non-null -> null). The read names the id and returns it as the root subject, yet says nothing about the probed member (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

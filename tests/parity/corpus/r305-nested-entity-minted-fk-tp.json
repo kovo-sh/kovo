@@ -1,12 +1,13 @@
 {
   "id": "r305-nested-entity-minted-fk-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "r305-nested-entity-id-binding",
-  "description": "Nested `media_id` clean-twin TP: the victim create mints both the record id (`41`) and its own entity FK `media_id` server-side (never sent, never sighted before). The tenant-B probe addresses the item by `media_id` (`/api/media/manual/movie/<media_id>`), not the record id, and reads the victim canary. FIX-C10V9-NESTED-ENTITY-ID-BINDING binds the unique first-sight minted FK the probe addresses.",
+  "description": "Nested `media_id` clean-twin TP: the victim create mints both the record id (`41`) and its own entity FK `media_id` server-side (never sent, never sighted before). The tenant-B probe addresses the item by `media_id` (`/api/media/manual/movie/<media_id>`), not the record id, and reads the victim canary. FIX-C10V9-NESTED-ENTITY-ID-BINDING binds the unique first-sight minted FK the probe addresses. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

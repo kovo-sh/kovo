@@ -8,10 +8,8 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
-import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +19,6 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { renderProveTimelineLines } from '../src/server/core/text/prove-timeline-text.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
@@ -51,9 +48,11 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ROTATE_TEMPLATE = '/api/orgs/{id}/api-keys/rotate'
 const KEYS_JS = [
@@ -103,21 +102,14 @@ const verdictOf = (repo: PinnedRepo, cite: SpanCitation): string => {
 
 /** A stub attorney that submits a violation citing `citations` (the live port runs an LLM in a sandbox). */
 const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): AttorneyPort => ({
-  spanClaims: SCRIPTED_SPAN_CLAIMS,
   argue: async brief => {
     seen.push(brief.caseFile)
     return {
       kind: 'submitted',
       args: {
-        violationCase: 'Key rotation may be admin-only.',
-        steelmanDefense: 'Members may be intended to rotate keys.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: citations.flatMap(bothRoles),
+        reasoning: 'Key rotation may be admin-only.',
+        confidence: 'high',
+        citations: citations,
       },
     }
   },
@@ -179,7 +171,7 @@ const countFindings = (storage: Store, runId: string): number =>
 function judgedSession(
   storage: Store,
   runId: string,
-  repo: string | null,
+  repo: string,
   events: string[] = [],
 ): JudgedPassSession {
   return {
@@ -219,7 +211,7 @@ describe('1. close ordering', () => {
       tier: 2,
       budgetRequests: 10,
     })
-    storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+    placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
     t.after(() => {
       disposeRunScope(runId)
       storage.close()
@@ -236,13 +228,8 @@ describe('1. close ordering', () => {
     const graph = composeRun(
       {
         storage,
-        broker: {
-          runtime: liveHostRuntime,
-          bindRunEgressSeal: () => undefined,
-          executeHttp: async () => Promise.reject(new Error('no network')),
-        } as never,
+        ...brokerOver(storage, NO_NETWORK),
         personaAuth,
-        canaryBroker: new CanaryBroker({ storage }),
         profiles: [],
         signal: new AbortController().signal,
         maxDurationMs: 60_000,
@@ -329,7 +316,7 @@ describe('2. blind case file', () => {
     assert.match(text, /^contract: access_control\/unspecified$/m)
     assert.match(
       text,
-      new RegExp(`^operation: POST ${ROTATE_TEMPLATE.replace(/[{}]/g, '\\$&')}#`, 'm'),
+      new RegExp(`^operation: POST ${ROTATE_TEMPLATE.replace(/[{}]/g, '\\$&')}$`, 'm'),
     )
     assert.match(text, /^actor: persona=P\d config_tenant=T1$/m)
     assert.match(text, /^counterparty: none$/m)
@@ -522,18 +509,18 @@ describe('4. Judged persists only advisory corroboration', () => {
     const [stored] = storage.listPolicyCorroboratedAssessmentsForRun(runId)
     assert.equal(stored!.ciExitPolicy, 0)
     assert.equal(stored!.label, 'EXPLICIT_RESTRICTION_VIOLATED')
-    // One line cited for both roles: each citation is resolved and stored.
+    // Graded from the sealed attempt: a signed-in member's write inside its own tenant.
+    assert.deepEqual(stored!.grade, {
+      effectDataClass: 'metadata',
+      cvssScore: 4.3,
+      cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N',
+      calibratedSeverity: 'medium',
+    })
     const span = ['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]
     assert.deepEqual(
       stored!.citedSpans.map(s => [s.path, s.startLine, s.commitSha]),
-      [span, span],
+      [span],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
-    const skipped: string[] = []
-    assert.equal(
-      runJudgedPass(judgedSession(storage, runId, null, skipped), boundBinder(stubPort([]))),
-      null,
-    )
-    assert.deepEqual(skipped, ['policy.tier2_judged.skipped'])
   })
 })

@@ -5,8 +5,9 @@
   "description": "R3-05 independent review pin (post-review r305-fix-kernel-readonly-get-grant-vetoes-af59d741859d). An ANONYMOUS inert-shaped `GET /api/memberships/1 -> 200` (host fact #4, short decimal id, no session header) returns a digit-free 15-char opaque access token in its JSON body; the tenant-a admin then reads the tenant-b timesheet carrying that token in a non-credential request header. The token clears the shared issued-capability floor but carries no digit / `@` and is under 16 chars, so the identity-run floor alone missed it and the inert-read exemption confirmed. Before FIX-READONLY-GET-GRANT-VETO an anonymous grant hop always vetoed (`not_third_tenant`); the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

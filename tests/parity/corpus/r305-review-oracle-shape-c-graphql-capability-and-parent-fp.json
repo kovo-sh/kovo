@@ -5,7 +5,7 @@
   "description": "ORACLE-SHAPE-C independent R3-05 review: an authenticated author creates a post via a GraphQL mutation (anonymous mutation 401) and a bare GET on the GraphQL endpoint returns 401. An anonymous POST GraphQL query reads the post carrying an out-of-band capability variable alongside the victim id. Both gaps fail closed: non-REST probe bodies must still pass `unissuedCapabilityGap` over their unambiguous wire JSON and decoded operation arguments (rejecting `invalid_tenant_attribution`), and multiplexed non-REST transports never yield a REST `addressedParent` (so a bare GET 401 on the endpoint never substitutes for a named non-victim tenant denial). Clean twin (GraphQL query carrying only the victim id, plus a named non-victim tenant denial on the same query) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts"
     ],
     "classes": [

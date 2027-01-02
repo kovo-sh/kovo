@@ -5,9 +5,7 @@
   "description": "C32 review rejecting FP (intra_tenant_rbac_bfla): Tier 2 same_owner_entity where owner-only POST /projects/E/visibility (rank 1, 403 for member) is cited to license a member-allowed PATCH /projects/E title rename (rank 1). Equal effect rank across heterogeneous writes on E is not dominance; must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

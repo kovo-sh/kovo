@@ -6,8 +6,9 @@
   "description": "V10-W7 secondary_fk_write FP bypass pin: afterReadExchange returns two separate task objects where object A carries mutationCanary with attacker's own team_id and unrelated object B carries victimFkId without mutationCanary. Must fail closed with secondary_fk_not_persisted_in_object (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

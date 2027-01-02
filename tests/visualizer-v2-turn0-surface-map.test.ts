@@ -1,7 +1,7 @@
 /** Run timeline, Turn-0: the planner records every surface-mapping step and behaves the same (no network, <5s). */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import {
@@ -25,10 +25,8 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const APP = 'http://127.0.0.1:9'
 const API = 'http://127.0.0.1:10'
 const ADMIN = 'http://127.0.0.1:11'
-const PUBLIC = 'https://app-a.example'
 const SECRET = 'planted-bearer-value-4b1f77c2'
 const FIXED_STEPS = [
-  'find subdomains',
   'read the mounted repositories',
   'load declared API specs and GraphQL routes',
   'save the endpoint map',
@@ -75,7 +73,7 @@ function exchange(origin: string, path: string, status: number): BrokerExchangeR
 async function plannerFor(
   t: TestContext,
   sites: Readonly<Record<string, Answer>>,
-  options: { readonly budgetRequests?: number; readonly environment?: 'public' } = {},
+  options: { readonly budgetRequests?: number; readonly sourceRepo?: string } = {},
 ) {
   const env = withEnv({ KOVO_PHASE0_ORIGIN_CONCURRENCY: '1' })
   t.after(() => env[Symbol.dispose]())
@@ -123,10 +121,9 @@ async function plannerFor(
 
 const rootOnly = (path: string) => (path === '/' ? 200 : 404)
 
-test('a surface map records its six kinds of step in order, with counts and timed requests', async t => {
-  const map = await plannerFor(t, { [APP]: rootOnly })
+test('a surface map records its five kinds of step in order, with counts and timed requests', async t => {
+  const map = await plannerFor(t, { [APP]: rootOnly }, { sourceRepo: 'org-a/app-a' })
   const repo = join(map.storage.directory, 'repos', map.projectId, 'org-a', 'app-a')
-  mkdirSync(repo, { recursive: true })
   writeFileSync(join(repo, 'schema.graphql'), 'type Query { items: [String] }\n')
   map.storage.upsertProjectSpecRaw(map.projectId, {
     name: 'api.json',
@@ -142,16 +139,12 @@ test('a surface map records its six kinds of step in order, with counts and time
   const step = map.step()
   assert.ok(step.state.kind === 'recorded' && step.state.outcome === 'succeeded')
   const names = step.steps.map(row => row.name)
-  assert.deepEqual(names, [...FIXED_STEPS.slice(0, 3), `probe ${APP}`, ...FIXED_STEPS.slice(3)])
+  assert.deepEqual(names, [...FIXED_STEPS.slice(0, 2), `probe ${APP}`, ...FIXED_STEPS.slice(2)])
   assert.deepEqual(map.detail(FIXED_STEPS[0]!), {
-    kind: 'subdomains_found',
-    result: { kind: 'skipped', reason: 'not_public_target' },
-  })
-  assert.deepEqual(map.detail(FIXED_STEPS[1]!), {
     kind: 'mounted_repos_read',
-    result: { kind: 'ran', repoCount: 1, fileCount: 1, warnings: [] },
+    result: { kind: 'ran', repoCount: 1, fileCount: 3, warnings: [] },
   })
-  const declared = map.detail(FIXED_STEPS[2]!)
+  const declared = map.detail(FIXED_STEPS[1]!)
   assert.ok(declared?.kind === 'declared_surface_loaded' && declared.result.kind === 'ran')
   const { specCount, endpointCount, parameterCount, graphqlRouteCount } = declared.result
   assert.deepEqual([specCount, endpointCount, parameterCount], [1, 1, 1])
@@ -163,7 +156,7 @@ test('a surface map records its six kinds of step in order, with counts and time
     probe.requests.map(({ method, path, status }) => ({ method, path, status })),
     [{ method: 'GET', path: '/', status: 200 }],
   )
-  const served = map.detail(FIXED_STEPS[4]!)
+  const served = map.detail(FIXED_STEPS[3]!)
   assert.ok(served?.kind === 'served_specs_checked' && served.result.kind === 'ran')
   assert.equal(served.result.originCount, 1)
   assert.ok(served.result.requestCount > 0)
@@ -203,7 +196,7 @@ test('an unreachable or broker-denied origin fails its probe, and mapping still 
     requests: [],
     result: { kind: 'stopped', reason: 'broker_denied' },
   })
-  assert.equal(map.row(FIXED_STEPS[3]!)?.state.kind, 'succeeded')
+  assert.equal(map.row(FIXED_STEPS[2]!)?.state.kind, 'succeeded')
 })
 
 test('a spent request budget and an abort each say which one stopped a probe', async t => {
@@ -231,7 +224,7 @@ test('a spent request budget and an abort each say which one stopped a probe', a
       assert.deepEqual(detail.result, { kind: 'stopped', reason: 'aborted' })
       assert.equal(detail.requests.length, origin === API ? 1 : 0)
     }
-    assert.equal(map.row(FIXED_STEPS[3]!), undefined, 'an aborted map is never saved')
+    assert.equal(map.row(FIXED_STEPS[2]!), undefined, 'an aborted map is never saved')
   })
 })
 
@@ -243,38 +236,11 @@ test('a swallowed mapping failure is recorded and the run continues', async t =>
   assert.equal((await map.prepare()).phase0CompletedAt ?? null, null)
   const step = map.step()
   assert.ok(step.state.kind === 'recorded' && step.state.outcome === 'failed')
-  const failed = map.row(FIXED_STEPS[2]!)
+  const failed = map.row(FIXED_STEPS[1]!)
   assert.ok(failed?.state.kind === 'failed')
   assert.match(failed.state.error.message, /^specs unreadable with /)
   const warnings = map.storage.eventsOfKinds(map.runId, ['planner.lifecycle_warning'])
   assert.equal(warnings.length, 1, 'the existing warning is still the one the run logs')
-})
-
-test('a swallowed subdomain failure is recorded and mapping still completes', async t => {
-  const map = await plannerFor(t, { [PUBLIC]: rootOnly }, { environment: 'public' })
-  const { storage } = map
-  const readRun = storage.run.bind(storage)
-  storage.run = id => {
-    const run = readRun(id)
-    for (const candidate of run.candidates)
-      Object.defineProperty(candidate, 'thirdParty', {
-        get: () => {
-          if (inSubdomainStep()) throw new Error(`discovery failed ${SECRET}`)
-          return false
-        },
-      })
-    return run
-  }
-  /** True between the subdomain row's start and end records. */
-  const inSubdomainStep = () => {
-    const last = storage.eventsOfKinds(map.runId, RUN_TIMELINE_EVENT_KINDS).at(-1)
-    return last?.kind === 'timeline.step_started'
-  }
-  assert.ok((await map.prepare()).phase0CompletedAt)
-  const failed = map.row(FIXED_STEPS[0]!)
-  assert.ok(failed?.state.kind === 'failed')
-  assert.match(failed.state.error.message, /^discovery failed /)
-  assert.equal(map.row(`probe ${PUBLIC}`)?.state.kind, 'succeeded')
 })
 
 test('a resumed run and a covered target say why mapping was skipped', async t => {

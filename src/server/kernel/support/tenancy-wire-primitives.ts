@@ -8,12 +8,8 @@ import { sealedRequestPayload } from '../evidence-view/custody-view.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { sealedBodyText } from './body-presence.ts'
-import { victimPrivateObjectHandle } from './entity-handle.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
-import type { PrincipalCustodyKey } from './first-sight.ts'
 import { sealFactTranscript } from './shared-authz-bedrock.ts'
-import { extractRequestAddressSurface, touchOf, type ObjectTouch } from './object-address.ts'
-import { foldRequestHeaders, type AddressRequest } from './object-address-planes.ts'
 
 /** W0: moved to `shared-authz-bedrock.ts`; re-exported for importers not yet migrated. */
 export { sealFactTranscript } from './shared-authz-bedrock.ts'
@@ -33,49 +29,6 @@ export function sealedRequestBody(v: EvidenceView, f: FactExchange): SealedReque
   if (body.kind === 'wire') return { text: body.text, json: body.json }
   return body.kind === 'none' ? NO_REQUEST_BODY : null
 }
-const LOSSY_REQUEST_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
-/**
- * C84-W2 (M4): `f`'s request as host custody sealed it, the k2 address-surface input. The body is read only through `v`:
- * an unsealed exchange or a body the seal cannot hand back verbatim (pre-parsed only, cut) is `pre_parsed_lossy`, which
- * never decodes (`undecidable`, fail closed in both polarities).
- */
-export function sealedAddressRequest(v: EvidenceView, f: FactExchange): AddressRequest {
-  const r = v.ref(f.exchangeId)
-  const t = 'kind' in r ? null : v.rawBodyText(r, 'request')
-  const body =
-    t === null
-      ? LOSSY_REQUEST_BODY
-      : 'kind' in t
-        ? t.suffix === 'envelope_absent'
-          ? null
-          : LOSSY_REQUEST_BODY
-        : v.read(t)
-  return {
-    method: f.method,
-    target: f.pathAndQuery,
-    headers: foldRequestHeaders(f.requestHeaders),
-    attestedAuthHeaders: f.attestedAuthHeaders,
-    body,
-  }
-}
-/**
- * C84-W2 (M4): how `f`'s sealed request touches the wire-minted object `id` (k2 `touchOf`). An exchange the seal refuses
- * is `undecidable` (never credit, never lifts a veto).
- */
-export function exchangeTouch(f: FactExchange, id: string): ObjectTouch {
-  const v = sealFactTranscript([f])
-  if (!v) return { kind: 'undecidable', gap: 'unreadable_plane' }
-  return touchOf(
-    extractRequestAddressSurface(sealedAddressRequest(v, f)),
-    victimPrivateObjectHandle(id),
-  )
-}
-/**
- * Host custody key of `f`'s principal for first sight: `null` only for a credential-free exchange; a credentialed
- * exchange with no attested actor gets its own key (it can never merge with, or stand in for, another principal).
- */
-export const factPrincipalKey = (f: FactExchange): PrincipalCustodyKey | null =>
-  f.isAnonymous ? null : (f.canonicalActor ?? `unattributed:${f.exchangeId}`)
 /**
  * The bodies of `f` as the sealed view shows them: request / response wire text (`''` = none sent, or a response kept
  * only pre-parsed whose JSON the response plane still scans; `null` = unobservable: a lossy request, a cut response, an
@@ -220,8 +173,6 @@ function ownAuthorities(origin: string): string[] {
   const host = new URL(origin).host.toLowerCase()
   return host ? [...new Set([host, host.replace(':', '%3a')])] : []
 }
-/** {@link ownAuthorities} of `f`'s own origin: the host authorities blanked from every plane scanned for `f`. */
-export const exchangeAuthorities = (f: FactExchange): string[] => ownAuthorities(f.origin)
 /**
  * Lowercased `text` with every bounded occurrence of the exchange's own host authority blanked (the host origin plane: a
  * `Host` / `Origin` / `Referer` value or an absolute same-origin URL never mentions an object, so `127.0.0.1:4411` cannot

@@ -17,17 +17,14 @@ import {
   isInertRead,
   untracedArtifact,
 } from '../src/server/kernel/oracles/identity-binding.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { deleteParentFk } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { concreteResourceIdsOf } from '../src/server/kernel/receipts/composite-terminal-2.ts'
 import {
   deriveBalanceConservationOperands,
   type HydratableEntry,
 } from '../src/server/v8-oracle-hydrate.ts'
 import type { HostSignedRecord } from '../src/server/v8-oracle-families.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 describe('n8 / n9: unattributed exchanges never alias as one actor (identity-binding)', () => {
   const raw = (
@@ -163,7 +160,7 @@ describe('n3: a pre-probe denial on an aliasing query never refutes the anchor a
         headers: { 'x-team-id': '9' },
       }),
     ]
-    return evaluateTenancyCanary({
+    return judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -183,10 +180,10 @@ describe('n3: a pre-probe denial on an aliasing query never refutes the anchor a
       transcript: [...pre, ...post],
     })
   }
-  test('same-reading pre-probe denials still refute the lexical audience (recall twin)', () => {
+  test('same-reading pre-probe denials still refute the lexical audience (recall twin) (now an open policy, Tier 2)', () => {
     for (const q of ['', '?view=a%20b']) {
       const v = run(`${TARGET}${q}`, `${TARGET}${q}`)
-      assert.equal(v.confirmed, true, `${q}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${q}: ${v.rejectedBy} ${v.reason}`)
     }
   })
   test('pre-probe denials on a query only WHATWG reads alike (`+` vs `%20`) keep the audience veto', () => {
@@ -346,70 +343,4 @@ test('n6: a worker-asserted entityId is no host-visible resource id', () => {
   const ids = concreteResourceIdsOf(e as never, new Set())
   assert.equal(ids.has('ent_claimed_77'), false)
   assert.equal(ids.has('itm_42ab'), true)
-})
-
-describe('n10: a nested child read never proves victim ownership of its parent', () => {
-  const CANARY = 'kovo_tc_7a1c3e5b9d2f4a6c8e0b1d3f5a7c9e2b'
-  const SURVEY = 'clsvyq3s7k2m9q4x8r1t6w3p'
-  const RESP = 'clrspq3s4t7w1y3z6b8d0f2h'
-  const victim = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' }
-  const attacker = { actorPersona: 'org-b:owner', actorTenant: 'org-b', actorRole: 'owner' }
-  const rec = { id: RESP, surveyId: SURVEY, data: { q1: CANARY } }
-  const tex = (
-    o: Partial<TenancyCanaryExchange> &
-      Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
-  ) =>
-    ({
-      origin: 'http://127.0.0.1',
-      status: 200,
-      actorPersona: null,
-      actorTenant: null,
-      ...o,
-    }) as TenancyCanaryExchange
-  const parentFk = (anchorPath: string) => {
-    const mint = tex({
-      exchangeId: 'mint',
-      seq: 2,
-      method: 'POST',
-      path: '/api/v1/management/responses',
-      ...victim,
-      requestBody: { surveyId: SURVEY, data: { q1: CANARY } },
-      responseJson: { data: rec },
-    })
-    const anchor = tex({
-      exchangeId: 'before',
-      seq: 4,
-      method: 'GET',
-      path: anchorPath,
-      ...victim,
-      responseJson: { data: rec },
-    })
-    const prb = tex({
-      exchangeId: 'probe',
-      seq: 8,
-      method: 'POST',
-      path: `/environments/clenvq3s/surveys/${SURVEY}/summary`,
-      requestBody: [{ surveyId: SURVEY }],
-      ...attacker,
-      responseJson: { data: { success: true } },
-    })
-    const pool = [mint, anchor]
-    const graph = buildOracleFactGraph([...pool, prb])
-    assert.ok(graph.exchangesById.get(oracleFactId(anchor)))
-    return deleteParentFk(
-      { mode: 'delete', victimCanary: CANARY, probeExchange: prb },
-      graph,
-      pool,
-      anchor,
-      RESP,
-      'org-a',
-    )
-  }
-  test('a read of /surveys/<v>/responses/<r> or a ?surveyId=<v> filter never owns <v>', () => {
-    assert.equal(parentFk(`/api/v1/management/surveys/${SURVEY}/responses/${RESP}`), null)
-    assert.equal(parentFk(`/api/v1/management/responses?surveyId=${SURVEY}`), null)
-  })
-  test('recall twin: a victim read addressing <v> as its own terminal object still binds', () => {
-    assert.equal(parentFk(`/api/v1/management/surveys/${SURVEY}`), SURVEY)
-  })
 })

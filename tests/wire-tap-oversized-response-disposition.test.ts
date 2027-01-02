@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import {
   classifyBrowserHttpRequest,
@@ -20,6 +20,7 @@ import {
 } from '../src/server/discovery/providers/index.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const APP = 'https://app.example'
 const grant: Grant = {
@@ -64,6 +65,7 @@ async function tapExport(answer: (maxBodyBytes: number) => RawHttpResponse) {
       pageOrigin: APP,
       persona: undefined,
       brokerScope: { runId },
+      beforeWireSend: async () => undefined,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       secrets: [],
@@ -74,19 +76,14 @@ async function tapExport(answer: (maxBodyBytes: number) => RawHttpResponse) {
       onRecord: () => undefined,
     },
   )
-  const endpoints: string[] = []
-  const params: string[] = []
+  const { store } = realRunStore(after, { runs: [runId] })
   foldOperationLedgerIntoSurface({
     runId,
     grant,
-    storage: {
-      upsertEndpoint: (e: { method: string; pathTemplate: string }) => {
-        endpoints.push(`${e.method} ${e.pathTemplate}`)
-        return { id: 'ep-1' }
-      },
-      upsertEndpointParam: (p: { name: string }) => void params.push(p.name),
-    },
+    storage: store,
   } as unknown as Phase0SurfaceFinalizeInput)
+  const endpoints = store.listEndpoints(runId).map(e => `${e.method} ${e.pathTemplate}`)
+  const params = store.listEndpointParams(runId).map(p => p.name)
   const rows = operationLedgerForRun(runId).snapshot().rows
   assert.equal(rows.length, 1)
   const { disposition, delivery, denyReason } = rows[0]!
@@ -111,7 +108,13 @@ describe('WireTap records an answered over-ceiling response as sent', () => {
       denyReason: undefined,
     })
     assert.deepEqual(got.settled, ['abort'], 'never fulfilled in part')
-    assert.deepEqual(got.codes, [{ kind: 'broker_failed', code: 'response_body_ceiling' }])
+    const [{ detail, ...refusal } = { detail: '' }, ...others] = got.codes.map(r => {
+      assert.ok(r.kind === 'broker_failed')
+      return r
+    })
+    assert.deepEqual(refusal, { kind: 'broker_failed', code: 'response_body_ceiling' })
+    assert.deepEqual(others, [])
+    assert.match(detail, /^BrowserResponseTruncated KOVO_BROWSER_RESPONSE_TRUNCATED: /)
     assert.deepEqual(got.endpoints, ['GET /api/export'])
     assert.deepEqual(got.params, ['format'])
   })

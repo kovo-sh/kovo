@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const CLI = resolve(import.meta.dirname, '..', 'packages', 'cli')
@@ -31,6 +31,7 @@ const macos = await load('runtime/macos.mjs')
 const linux = await load('runtime/linux.mjs')
 const windows = await load('runtime/windows.mjs')
 const userns = await load('runtime/chromium-userns.mjs')
+const wall = await load('runtime/lab-wall.mjs')
 const stack = await load('stack.mjs')
 const labBoot = await load('lab-boot.mjs')
 const { createContext } = await load('util.mjs')
@@ -211,7 +212,9 @@ test('native Linux keeps the host sysctl as the cause: it fails a probe that can
 
 // ---- macOS: the scoped profile inside Kovo's own Colima VM ----
 
-const HOME = '/Users/tester'
+// Only the lock of a VM start is a real file.
+const HOME = mkdtempSync(join(tmpdir(), 'kovo-mac-home-'))
+after(() => rmSync(HOME, { recursive: true, force: true }))
 
 /** A fake Mac: `present` paths exist; `colima ssh` answers `repair` (the VM's state after Kovo's root script). */
 function fakeMac({ present = [], repair = ok('kovo-chromium-userns: written\n') } = {}) {
@@ -248,7 +251,11 @@ function fakeMac({ present = [], repair = ok('kovo-chromium-userns: written\n') 
     },
   }
   const paths = macos.macPaths(ctx)
-  const ssh = () => calls.filter(c => c[0] === paths.colima && c[1] === 'ssh')
+  // Kovo runs one other root script there: the wall of `lab-cannot-reach-host-vm.test.mjs`.
+  const ssh = () =>
+    calls.filter(
+      c => c[0] === paths.colima && c[1] === 'ssh' && c.at(-1) !== wall.guestWallCommand(),
+    )
   return { ctx, paths, calls, ssh }
 }
 
@@ -488,6 +495,8 @@ test('Windows: compose runs inside the kovo WSL distro and the Windows DOCKER_CO
   await stack.runCompose(ctx, config, ['build'])
   const [call] = calls
   assert.equal(call.command, 'wsl')
-  assert.deepEqual(call.args.slice(0, 5), ['-d', 'kovo', '--exec', 'docker', 'compose'])
+  assert.deepEqual(call.args, [
+    ...['-d', 'kovo', '--cd', config.home, '--exec', 'docker', 'compose', 'build'],
+  ])
   assert.equal(call.options.env.WSLENV, 'FOO')
 })

@@ -15,7 +15,8 @@ import { lockWaveItems } from '../scripts/lib/coord-backlog-drainer-subsystem-lo
 import { writeFileAtomic, type BacklogItem } from '../scripts/lib/coord-backlog.mts'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
 import { acquireSubsystemLock } from '../scripts/lib/subsystem-bot-lock.mts'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { compileCacheEnv } from './helpers/drainer-fixture.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -33,9 +34,15 @@ const item = (id: string, files = [`notes/${id}.md`]): BacklogItem => ({
   createdAt: STAMP,
   updatedAt: STAMP,
 })
-function tempDir(t: TestContext) {
+/** `t.after` hooks run in registration order; a LIFO scope reaps the drainer before the directory it writes to goes. */
+function testScope(t: TestContext): RunScope {
+  const scope = new RunScope()
+  t.after(() => scope.dispose())
+  return scope
+}
+function tempDir(t: TestContext, scope = testScope(t)) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-drainer-node-lock-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  scope.defer(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
 /** The post-merge P0 bot asking for `file`. */
@@ -143,20 +150,23 @@ test('every terminal node status finishes its stream; active, pending and unknow
 
 /** Preloaded into the drainer's children: `kovo-dispatch.mjs --dag` runs the real DAG runner over file-gated workers. */
 const dispatchStandIn = (dir: string) => `
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeSync } from 'node:fs'
 if (process.argv[1]?.endsWith('/kovo-dispatch.mjs')) {
-  const { runDag } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib/kovo-dispatch-dag.mjs')).href)})
+  const { runDag, formatDagSummary } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib/kovo-dispatch-dag.mjs')).href)})
   const { openDagRun } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib/kovo-dispatch-dag-inbox.mts')).href)})
   const { jobs } = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--dag') + 1], 'utf8'))
   const nodes = jobs.map(job => ({ id: 'node-' + job.stream, kind: 'job', job, lease: job.lease, dependsOn: [] }))
   const { env } = process
-  const live = openDagRun({ env, repo: ${JSON.stringify(ROOT)}, baseRef: 'main', waveTitle: 'w', appendWindowSec: 0, say() {} })
+  const live = openDagRun({ env, repo: ${JSON.stringify(ROOT)}, baseRef: 'main', waveTitle: 'w', kernelFlags: { allowKernel: false, kernelReview: false }, appendWindowSec: 0, say() {} })
   const runNode = async ({ job }) => {
     while (!existsSync(${JSON.stringify(dir)} + '/done-' + job.stream)) await new Promise(r => setTimeout(r, 20))
     return { exit: 0 }
   }
-  await runDag(nodes, { runNode, live, env })
+  const results = await runDag(nodes, { runNode, live, env })
   live.close()
+  // The real dispatcher's summary, where a job's id is its stream.
+  const byStream = new Map(nodes.map(n => [n.job.stream, results.get(n.id)]))
+  writeSync(1, formatDagSummary(nodes.map(n => ({ ...n, id: n.job.stream })), byStream, 0))
   process.exit(0)
 }
 `
@@ -164,7 +174,8 @@ if (process.argv[1]?.endsWith('/kovo-dispatch.mjs')) {
 describe('real drainer process', { concurrency: 2 }, () => {
   for (const mode of [['--daemon', '--interval', '600'], ['--once']])
     test(`${mode[0]}: a done node frees its files while its sibling runs`, { timeout }, async t => {
-      const dir = tempDir(t)
+      const scope = testScope(t)
+      const dir = tempDir(t, scope)
       const bin = join(dir, 'bin')
       mkdirSync(bin)
       const GB_KB = 1024 * 1024
@@ -178,7 +189,7 @@ describe('real drainer process', { concurrency: 2 }, () => {
         [item('item-a'), item('item-b')].map(row => `${JSON.stringify(row)}\n`).join(''),
       )
       const { child } = spawnDisposable(
-        t,
+        scope,
         process.execPath,
         [join(ROOT, 'scripts/coord-backlog-drainer.mts'), ...mode, '--json'],
         {

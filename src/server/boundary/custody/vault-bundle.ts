@@ -5,7 +5,11 @@ import {
 } from '../../core/http/cookie-scope.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  isLoopbackLiteral,
+  secureLabAppOf,
+  type CanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
@@ -14,15 +18,17 @@ import type { ObservedCustodyManifest, PlaywrightIndexedDb } from './vault-types
 
 /**
  * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
- * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`), where Chromium stores `Secure`
- * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
- * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
+ * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`) or a lab's secure name
+ * (`secureLabAppOf`), where Chromium stores `Secure` cookies and attaches `SameSite=None; Secure` cookies to cross-site
+ * requests. Any other `http:` (RFC1918, another `*.localhost` name, DNS names that merely resolve to loopback) is never
+ * trustworthy. The ONE predicate shared by cookie capture
  * (`cookieCodec.readSetCookie`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
  * `pageCookieOf`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
  */
 export function isTrustworthyCookieOrigin(url: URL): boolean {
   if (url.protocol === 'https:') return true
-  return url.protocol === 'http:' && isLoopbackLiteral(url.hostname)
+  if (url.protocol !== 'http:') return false
+  return isLoopbackLiteral(url.hostname) || secureLabAppOf(url.hostname) !== null
 }
 
 /** A single cookie captured for a persona session (including `HttpOnly` cookies). */
@@ -108,6 +114,12 @@ export interface PersonaCredentialFrame {
   storage: PersonaStorageSnapshot | null
 }
 
+/** A user of a sign-in service, as the claims of its tokens name them (RFC 7519 §4.1.1 and §4.1.2). */
+export interface TokenHolder {
+  readonly issuer: string
+  readonly subject: string
+}
+
 export interface MintedPersonaSession {
   headerType: 'cookie' | 'bearer' | 'header'
   headerName?: string | undefined
@@ -128,6 +140,11 @@ export interface MintedPersonaSession {
   custodyManifest?: ObservedCustodyManifest
   /** The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only. */
   headerCustody?: SignInHeaderCustody
+  /**
+   * Who the sign-in named, for a lab whose gateway takes the tokens of one user alone (`lab-gateway.ts`). Absent: nobody, or it
+   * cannot be told, and then no token goes there.
+   */
+  signedInAs?: TokenHolder | undefined
   updatedAt?: number
   /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
   generation?: number
@@ -351,8 +368,10 @@ function sanitizeOriginPattern(raw: unknown): string | null {
   }
 }
 
+/** Throws when rules were given but none is readable: a bundle without rules is sent to every allowlisted origin. */
 function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
-  if (!Array.isArray(input)) return []
+  if (input === undefined || input === null) return []
+  if (!Array.isArray(input)) throw new Error('Persona session origin rules are not a list.')
   const out: PersonaOriginAttachment[] = []
   const seen = new Set<string>()
   for (const entry of input) {
@@ -361,19 +380,15 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
     const origin = sanitizeOriginPattern(rec.origin)
     if (!origin || seen.has(origin)) continue
     seen.add(origin)
-    const cookies = Array.isArray(rec.cookies)
-      ? [
-          ...new Set(
-            rec.cookies.filter(
-              (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
-            ),
-          ),
-        ]
-      : undefined
+    // A declared limit stays one: without a usable name it admits no cookie.
+    const named: unknown[] = Array.isArray(rec.cookies) ? rec.cookies : []
+    const cookies = named.filter(
+      (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
+    )
     const headers = sanitizeHeaders(rec.headers)
     out.push({
       origin,
-      ...(cookies && cookies.length ? { cookies } : {}),
+      ...(rec.cookies === undefined ? {} : { cookies: [...new Set(cookies)] }),
       ...(Object.keys(headers).length ? { headers } : {}),
       ...(rec.storage === 'local' ||
       rec.storage === 'session' ||
@@ -383,6 +398,8 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
         : {}),
     })
   }
+  if (input.length > 0 && out.length === 0)
+    throw new Error('Persona session origin rules name no readable origin.')
   return out
 }
 

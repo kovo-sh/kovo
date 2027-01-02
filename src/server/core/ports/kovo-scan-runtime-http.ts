@@ -1,4 +1,5 @@
 /** KovoScanRuntime port shapes: HTTP wire request/response, prove I/O, and surface snapshot types (re-exported by `kovo-scan-runtime.ts`). */
+import type { PersonaSessionStamp } from './persona-session-stamp.ts'
 import type { JarLineage } from './kernel-host-ports.ts'
 
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
@@ -74,6 +75,11 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
    */
   readonly rawRateLimitProbe?: true
   /**
+   * Host-only (a chain ablation decoy): the session jar absorbs no cookie and no anti-forgery token of the response, so
+   * the next hop on the same session starts from the cookies this one started from. The seam forwards it on prove hops only.
+   */
+  readonly discardResponseCookies?: true
+  /**
    * C47-MWPI W1-S3a: the proof round's held `EXCLUSIVE_PROVE` origin quiesce lease (the prove host's quiesce port
    * minted it on this hop's origin); the transport re-enters that hold instead of opening a per-hop lease. Absent =>
    * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).
@@ -87,6 +93,11 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
    * the bytes as a digest only). Absent => no prove round sent the hop (only `kovo_*` seed canaries are attested).
    */
   readonly roundMints?: readonly string[]
+  /**
+   * Host-only: the vault values the host itself substituted into this hop (`user.secret` on a `kovo.jar()` hop, a
+   * `user.loginAs` step). The broker refuses any other vault value in an anonymous hop's headers. Absent => none.
+   */
+  readonly hostVaultSecrets?: readonly string[]
   /**
    * Host-only: the round's evaluation challenges this hop carries. The broker admits server-side code in an upload part
    * only beside one of them (`admitUploadBody`). Absent => the hop carries none, so such an upload is refused.
@@ -133,6 +144,8 @@ export interface RuntimeForkDial {
   readonly canonicalOrigin: string
   /** The attested `S_0` the fork was cloned from, shared by its sibling forks; `null`: its attestation was not read. */
   readonly s0Epoch: string | null
+  /** The VM template the fork was resumed from: its sibling clones may draw equal session ids (`null`: its own boot). */
+  readonly templateId: string | null
 }
 
 /** Why the broker cannot say that a fork hop's session owes nothing to the live run. */
@@ -166,6 +179,18 @@ export interface RuntimeHostCookieSlotSwap {
   readonly value: string
 }
 
+/** One credential of a persona's vault, by its wire slot: a lowercased header name or a verbatim cookie name. */
+export interface RuntimeHostOnlyVaultAtom {
+  readonly carrier: 'cookie' | 'header'
+  readonly name: string
+}
+
+/** One credential a hop leaves out, by its wire slot: a header, cookie or query parameter name. */
+export interface RuntimeHostOmitCredentialAtom {
+  readonly carrier: 'cookie' | 'header' | 'query'
+  readonly name: string
+}
+
 declare const JAR_SNAPSHOT: unique symbol
 /**
  * The broker's opaque handle on the jar entries one persona read presented (`broker-jar-snapshot.ts`): an empty object
@@ -176,10 +201,33 @@ export interface RuntimeJarSnapshotHandle {
 }
 
 /**
+ * Whose credentials a made-up twin has the form of. `persona`: those of a persona the grant holds. `session_jar`: those of
+ * an account a script signed in on an anonymous jar, i.e. the cookies the jar `sourceJarId` sends to the page and the
+ * credential headers the sign-in captured (`sourceHeaders`); `label` names it in the made-up account's own handle.
+ */
+export type RuntimeMadeUpTwinSource =
+  | { readonly kind: 'persona'; readonly personaHandle: string }
+  | {
+      readonly kind: 'session_jar'
+      readonly label: string
+      readonly sourceJarId: string
+      readonly sourceHeaders: ReadonlyMap<string, string>
+    }
+
+/**
  * DJ-AFL S3b host cookie custody of one prove hop: `raw_cookie` records the hop's raw outbound `Cookie` on its fact;
  * `slot_swap` does too, and sends `swap` in place of that jar cookie on a frozen fork of the `frozenForkFromJarId`
  * round session key's jar (the hop's own session is the round's frozen readback jar). `jar_snapshot` (recall-074ad9ed52)
  * records no raw `Cookie`: the hop presents the jar entries `snapshot` holds instead of its session jar's.
+ * `vault_atom` (recall-a86a57f88a) records none either: the persona read presents that one vault credential alone.
+ * `omit_atoms` records none either: the hop leaves the `omit` credentials out, on a frozen fork of the
+ * `frozenForkFromJarId` round session key's jar and with that session's own login.
+ * `made_up_twin` records none either: an anonymous read carries the credentials `source` names with made-up values, on a
+ * jar of its own. Whatever it is served, anyone who sends any credential is served.
+ * `capability_readback` records none either: the host re-sends a read that served `secret`, and the fact emits
+ * `capabilityId` only when this answer serves it again.
+ * `forged_session` records the forged credential line: an anonymous hop on an empty jar presents the JWS the host signed,
+ * and nothing else. Its fact attests the derivation only on the arm `attestation` marks.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -189,6 +237,39 @@ export type RuntimeHostCookieCustody =
       readonly frozenForkFromJarId: string
     }
   | { readonly kind: 'jar_snapshot'; readonly snapshot: RuntimeJarSnapshotHandle }
+  | { readonly kind: 'vault_atom'; readonly atom: RuntimeHostOnlyVaultAtom }
+  | {
+      readonly kind: 'omit_atoms'
+      readonly omit: readonly RuntimeHostOmitCredentialAtom[]
+      readonly frozenForkFromJarId: string
+    }
+  | { readonly kind: 'made_up_twin'; readonly source: RuntimeMadeUpTwinSource }
+  | {
+      readonly kind: 'capability_readback'
+      readonly capabilityId: string
+      readonly secret: string
+    }
+  | ({ readonly kind: 'forged_session' } & RuntimeForgedSession)
+
+/** Where a forged session token rides. */
+export type ForgedSessionCarrier =
+  | { readonly kind: 'cookie'; readonly name: string }
+  | { readonly kind: 'authorization_bearer' }
+
+/** One token the host signed, the slot it rides, and what its fact says of the derivation. */
+export interface RuntimeForgedSession {
+  readonly carrier: ForgedSessionCarrier
+  readonly jws: string
+  readonly attestation:
+    | { readonly kind: 'control' }
+    | {
+        readonly kind: 'derived'
+        readonly derivedFromCapabilityId: string
+        readonly derivedCapabilityId: string
+        readonly alg: string
+        readonly timestampMs: number
+      }
+}
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof
@@ -339,6 +420,10 @@ export interface RuntimeHttpResponse {
   readonly egressIp?: string
   /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag. */
   readonly evidenceInvalid?: 'stale_generation'
+  /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
+  readonly sessionDoubt?: true
+  /** The broker's session stamp (`responsePersonaSessionOf`); absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
 }
 
 /**
@@ -378,6 +463,6 @@ export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
+  /** The `$0` repo topology digest (`repo-tree.md`); `null`: this port serves none. */
   readonly repoTree: string | null
 }

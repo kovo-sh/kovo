@@ -10,24 +10,12 @@
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { decodeNextFlightPayload, isFlightMediaType } from '../../core/http/next-flight.ts'
-import type {
-  CausalProofFacadeResult, CausalProofRequest, IntraTenantRbacInput,
-  IntraTenantRbacVerdict, TenancyCanaryInput,
-  TenancyCanaryVerdict,
-} from '../../kernel/index.ts'
-import {
-  captureCausalProofSnapshot, captureIntraTenantRbacSnapshot,
-  captureTenancyCanarySnapshot, saveKernelInputSnapshot,
-  type KernelInputSnapshotV1, type KisCaptureMeta, type KisOracle, type KisPersona,
-} from '../replay/kernel-input-snapshot.ts'
-import { ContractViolationError } from '../../core/contracts/index.ts'
-import {
-  checkKisParity, readBackPersistedKis, type KisReadBack, type KisReadBackStore,
-} from '../replay/kis-live-parity.ts'
-import type { KernelInputSnapshotRow } from '../../store.ts'
-import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
-import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
-import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import { captureCausalProofSnapshot, captureTenancyCanarySnapshot, type KernelInputSnapshotV1, type KisOracle, type KisPersona } from '../replay/kernel-input-snapshot.ts'
+import type { KisReadBack, KisReadBackStore } from '../replay/kis-live-parity.ts'
+import type { KisOperation, KisSaveThread } from '../replay/kis-save-thread.ts'
+import { captureScenarioSnapshot } from '../replay/kis-extended-capsules.ts'
+import type { EvaluationId, SnapshotId } from '../coding-prove/prove-evaluation-identity.ts'
+import type { IdentifiedEvaluationTaps } from '../coding-prove/prove-host-port-seams.ts'
 
 /** Persona roster a KIS capture records (handle -> vault persona; secrets are never read). */
 type KisPersonas = ReadonlyMap<string, ResolvedPersona>
@@ -35,7 +23,7 @@ type KisPersonas = ReadonlyMap<string, ResolvedPersona>
 /** Structured result of one best-effort KIS persist (secret-free: codes and sizes only). */
 export type V11KisPersistResult =
   | {
-    readonly saved: true; readonly oracle: KisOracle; readonly snapshotId: KisSnapshotId
+    readonly saved: true; readonly oracle: KisOracle; readonly snapshotId: SnapshotId
     /** The stored row, read back out of the store and replayed. */
     readonly readBack: KisReadBack
   }
@@ -47,117 +35,89 @@ export type V11KisPersistResult =
     readonly bytes?: number; readonly errorName?: string
   }
 
-/** A `kernel_input_snapshots` row id minted by the run store's insert (never a caller- or model-supplied string). */
-export type KisSnapshotId = string & { readonly __brand: 'KisSnapshotId' }
-/** Brand the id of a row the run store itself just inserted. */
-const kisSnapshotIdOf = (row: KernelInputSnapshotRow): KisSnapshotId =>
-  row.id as KisSnapshotId
 /** Seam settlements that never reached a kernel evaluation (the round was refused before any oracle ran). */
 export type PreKernelStage =
   | 'oracle_unroutable' | 'seam_fact_log_absent'
 /** Why a kernel-evaluated settlement has no persisted KIS capsule (replay counts it as `unreplayableNewRun`). */
-export type KisUncapturedReason = 'no_decisive_probe' | 'no_snapshot_for_probe' | 'storage_ceiling_clipped'
+export type KisUncapturedReason =
+  | 'no_decisive_probe' | 'no_snapshot_for_probe' | 'storage_ceiling_clipped'
+  /** Snapshots of the probe exist, but none holds the confirmation the verdict claims. */
+  | 'snapshot_verdict_mismatch'
 /**
  * Emit-time linkage of one final verdict (`v9.option7.verify_result_linkage`) to the KIS capsule its decisive kernel
  * evaluation persisted. FP firewall: a `pre_kernel_reject` NEVER carries a confirmed verdict (enforced at emit time
- * and by `scripts/lib/replay-gate2-transcripts.mts`).
+ * and by `scripts/check-kis-flips.mts`).
  */
 export type VerifyResultLinkage =
-  | { readonly kind: 'linked'; readonly kisId: KisSnapshotId }
+  | { readonly kind: 'linked'; readonly kisId: SnapshotId }
   | { readonly kind: 'pre_kernel_reject'; readonly stage: PreKernelStage }
   | { readonly kind: 'uncaptured'; readonly reason: KisUncapturedReason }
 /** The linkage variants a kernel-evaluated settlement may carry (a pre-kernel reject is never one of them). */
 export type KernelVerdictLinkage = Exclude<VerifyResultLinkage, { readonly kind: 'pre_kernel_reject' }>
 
-/** Where live `tenancy_canary` / `intra_tenant_rbac_bfla` kernel inputs land (`kernel_input_snapshots` in `kovo.sqlite`). */
+/** Where live `tenancy_canary` kernel inputs land (`kernel_input_snapshots` in `kovo.sqlite`). */
 export interface V11KisSink {
   readonly store: KisReadBackStore
   readonly runId: string
-  readonly opId?: string | null
   /** Structured persist outcome, saved or not; a callback that throws surfaces as a secret-free `process.emitWarning`. */
   readonly onResult: (result: V11KisPersistResult) => void
 }
 
-/** `err`'s name, for a structured report; a `soundness` breach is no diagnostic failure and rethrows. */
-function reportableErrorName(err: unknown): string {
-  if (err instanceof ContractViolationError && err.violation.severity === 'soundness') throw err
-  return err instanceof Error ? err.name : typeof err
+/** Where the capsules of one run go, and on which thread they are made. */
+export interface KisSaveContext {
+  readonly saves: KisSaveThread
+  /**
+   * The sink of one evaluation's save. Read when that save's turn comes, so it sees what every earlier save of the run
+   * stored; `undefined`: none is bound.
+   */
+  readonly kisSink: (evaluationId: EvaluationId) => V11KisSink | undefined
+  readonly personas: KisPersonas
+  /** Which operation the row is stored under. */
+  readonly operation: KisOperation
 }
 
 /**
- * Best-effort diagnostic capture: a capture / sanitize / persist failure is reported structurally (never swallowed,
- * never thrown) so diagnostic persistence can never fail an adjudication. The one exception is a `soundness` contract:
- * a live rejection whose saved copy confirms (`kis-live-parity.ts`) throws, after the row was reported. Returns the
- * reported result; `null`: no sink is bound.
+ * Best-effort diagnostic capture: taken now, saved in its turn off the event loop (`kis-save-thread.ts`). A capture /
+ * sanitize / persist failure is reported structurally (never swallowed, never thrown) so diagnostic persistence can never
+ * fail an adjudication. The one exception is a `soundness` contract: a live rejection whose saved copy confirms
+ * (`kis-live-parity.ts`) rejects, after the row was reported, here and at `KisSaveThread.drain`. Resolves to the reported
+ * result; `null`: no sink is bound.
  */
 export function persistV11Kis(
-  ctx: { readonly kisSink: V11KisSink | undefined; readonly personas: KisPersonas }, oracle: KisOracle,
+  ctx: KisSaveContext, evaluationId: EvaluationId, oracle: KisOracle,
   capture: (personas: readonly KisPersona[]) => KernelInputSnapshotV1,
-): V11KisPersistResult | null {
-  const sink = ctx.kisSink
-  if (!sink) return null
-  let result: V11KisPersistResult
-  let live: KernelInputSnapshotV1 | null = null
-  try {
-    const personas: KisPersona[] = [...ctx.personas].map(([handle, p]) => ({
-      handle, tenantRef: p.tenantRef ?? null, role: typeof p.privilege === 'string' && p.privilege.trim() ? p.privilege : null,
-    }))
-    live = capture(personas)
-    const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId })
-    result = saved.saved
-      ? { saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row), readBack: readBackPersistedKis(sink.store, saved.row, live) }
-      : { saved: false, oracle, probe: live.claims.probe, reason: saved.reason, bytes: saved.bytes }
-  } catch (err) {
-    result = {
-      saved: false, oracle, probe: live?.claims.probe ?? null, reason: 'persist_failed', errorName: reportableErrorName(err),
-    }
-  }
-  try {
-    sink.onResult(result)
-  } catch (err) {
-    process.emitWarning(`KIS onResult callback threw (${reportableErrorName(err)})`, { code: 'KOVO_KIS_PERSIST' })
-  }
-  if (live !== null && result.saved) checkKisParity(live, result.readBack.parity)
-  return result
+): Promise<V11KisPersistResult | null> {
+  const personas = (): KisPersona[] => [...ctx.personas].map(([handle, p]) => ({
+    handle, tenantRef: p.tenantRef ?? null, role: typeof p.privilege === 'string' && p.privilege.trim() ? p.privilege : null,
+  }))
+  const { operation } = ctx
+  const sink = () => ctx.kisSink(evaluationId)
+  return ctx.saves.save({ oracle, operation, sink, capture: () => capture(personas()) })
 }
 
-/** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */
-export interface LiveKernelKisTaps {
-  readonly onRbacKernel: (i: IntraTenantRbacInput, v: IntraTenantRbacVerdict) => void
-  readonly onTenancyCanaryEvaluated: (
-    i: TenancyCanaryInput, v: TenancyCanaryVerdict, b: SealedHostBindingLedger, c: RunGrantIsolationCustody,
-  ) => void
-  readonly onProjectorSettled: (s: KernelInputSnapshotV1) => void
-  readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
-  readonly onScenarioOracleEvaluated: (e: KisScenarioEvaluation) => void
-}
-
-/** A projector-captured capsule under the run's opId and persona roster (a rostered handle wins over a wire-derived one). */
-function withRunContext(s: KernelInputSnapshotV1, opId: string | null, roster: readonly KisPersona[]): KernelInputSnapshotV1 {
+/** A projector-captured capsule under the run's persona roster (a rostered handle wins over a wire-derived one). */
+function withRoster(s: KernelInputSnapshotV1, roster: readonly KisPersona[]): KernelInputSnapshotV1 {
   const known = new Set(roster.map(p => p.handle))
-  return { ...s, opId: opId ?? s.opId, personas: [...roster, ...s.personas.filter(p => !known.has(p.handle))] }
+  return { ...s, personas: [...roster, ...s.personas.filter(p => !known.has(p.handle))] }
 }
 
 /**
  * The ONE live KIS wiring for host-brokered tenancy / RBAC verification: every kernel evaluation (confirmed AND
- * rejected) persists a secret-free capsule through `persistV11Kis`. `getSink` is read per evaluation so a lazily
- * minted run sink (`verify_finding`) is honoured; an absent sink makes both taps inert.
+ * rejected) persists a secret-free capsule through `persistV11Kis`. A tap only starts its save: whoever settles on the
+ * evaluation awaits `ctx.saves.drain()` first, which is also where a save's `soundness` breach is thrown.
  */
-export function liveKernelKisTaps(
-  getSink: () => V11KisSink | undefined, personas: KisPersonas,
-): LiveKernelKisTaps {
-  // `opId: null` falls back to the kernel's protocol-aware `operationKey` inside the capture.
-  const tap = (oracle: KisOracle, capture: (opId: string | null, ps: readonly KisPersona[]) => KernelInputSnapshotV1): void => {
-    const kisSink = getSink()
-    persistV11Kis({ kisSink, personas }, oracle, ps => capture(kisSink?.opId ?? null, ps))
-  }
+export function liveKernelKisTaps(ctx: KisSaveContext): IdentifiedEvaluationTaps {
+  // Every capture leaves `opId` to the kernel's protocol-aware `operationKey`, or `null`.
+  const tap = (
+    evaluationId: EvaluationId, oracle: KisOracle, capture: (ps: readonly KisPersona[]) => KernelInputSnapshotV1,
+  ): void => void persistV11Kis(ctx, evaluationId, oracle, capture)
   return {
-    onRbacKernel: (i, v) => tap('intra_tenant_rbac_bfla', (opId, ps) => captureIntraTenantRbacSnapshot(i, v, { opId, personas: ps })),
-    onTenancyCanaryEvaluated: (i, v, bindingLedger, runGrantCustody) =>
-      tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, bindingLedger, runGrantCustody })),
-    onProjectorSettled: s => tap(s.oracle, (opId, ps) => withRunContext(s, opId, ps)),
-    onCausalProofEvaluated: (r, v) => tap('causal_authz', (opId, ps) => captureCausalProofSnapshot(r, v, { opId, personas: ps })),
-    onScenarioOracleEvaluated: e => tap(e.family, (opId, ps) => captureScenarioSnapshot(e, { opId, personas: ps })),
+    onTenancyCanaryEvaluated: (i, v, runGrantCustody, personaIdentities, id) =>
+      tap(id, 'tenancy_canary', personas => captureTenancyCanarySnapshot(i, v, { personas, runGrantCustody, personaIdentities })),
+    onProjectorSettled: (s, id) => tap(id, s.oracle, ps => withRoster(s, ps)),
+    onCausalProofEvaluated: (r, v, nonceReflection, id) =>
+      tap(id, 'causal_authz', personas => captureCausalProofSnapshot(r, v, { personas, nonceReflection })),
+    onScenarioOracleEvaluated: (e, id) => tap(id, e.family, personas => captureScenarioSnapshot(e, { personas })),
   }
 }
 

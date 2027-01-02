@@ -8,8 +8,8 @@
       "src/server/core/http/body-observation.ts",
       "src/server/kernel/support/body-presence.ts",
       "src/server/kernel/support/object-address-planes.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-controls.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -2,28 +2,25 @@
  * DJ-WIRE-REPLAY-MATRIX S3: ONE `kovo-run` command routed by script shape (`<5s`, `$0`, real production entrypoints
  * over a scripted kernel / loopback provider):
  *
- *   1. `scriptCallsKovoProve` reads the TypeScript AST: a `kovo.prove(...)` call routes, a comment / string /
- *      template / foreign `.prove` never does; `kovoRunRouteOf` over the real argv parser.
- *   2. Worker loop (`runMinimalCodingWorker`): a plain `kovo-run` whose script calls `kovo.prove` runs the universal
+ *   1. `scriptCallsKovoProve` reads the TypeScript AST: a `kovo.probe(...)` call routes, a comment / string /
+ *      template / foreign `.probe` never does; `kovoRunRouteOf` over the real argv parser.
+ *   2. Worker loop (`runMinimalCodingWorker`): a plain `kovo-run` whose script calls `kovo.probe` runs the universal
  *      proof rounds (never an explore round); a comment-only mention explores; an explore round's auto-matrix receipt
  *      boards under the method-exact `GET <path>` subject, so a later `--oracle ... --op 'GET <path>'` re-proof of the
  *      same (oracle, method, route) collapses as `confirmed.duplicate` (board == ledger).
  *   3. `kovo.user` on a reserved persona counts `coding_prove.explore.reserved_persona_refused` and its hint points at
- *      wrapping the send in `kovo.prove(...)`.
- *   4. The batch scheduler runs an inline-prove call alone (`ordered`), exactly like `--oracle` / `--prove`.
+ *      wrapping the send in `kovo.probe(...)`.
+ *   4. The batch scheduler runs an inline-probe call alone (`ordered`), exactly like `--oracle` / `--prove`.
  *   5. `scripts/flash-dx-evals/decision-points.mts` through the real `flash-dx-eval.mts` CLI over a loopback provider: a
  *      prover reply written as the `kovo-run` heredoc a worker sends passes, one that only explores or mentions
- *      `kovo.prove` in a comment is flagged, and the production router reads each script the same way.
+ *      `kovo.probe` in a comment is flagged, and the production router reads each script the same way.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   ExploreScriptInput,
@@ -53,13 +50,17 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { endTask, proveCall, startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
 const PROVE_SCRIPT =
-  "const alice = kovo.user('a')\nawait kovo.prove({ probe: () => kovo.user('b').fetch('/api/notes/5') })"
+  "const alice = kovo.user('a')\nawait kovo.probe(() => kovo.user('b').fetch('/api/notes/5'))"
 const dirs: string[] = []
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -69,20 +70,23 @@ describe('1. script-shape routing reads the AST, never text', () => {
   test('scriptCallsKovoProve: calls route; comments, strings, templates and foreign members never do', () => {
     for (const script of [
       PROVE_SCRIPT,
-      "kovo?.prove({ probe: () => kovo.users.anon.fetch('/x') })",
-      "await kovo['prove']({ probe: r })",
-      'const r = (await (kovo.prove)({ probe: x })).probe',
-      'const fn = async () => { await kovo.prove({ probe: x }) }\nawait fn()',
+      "kovo?.probe(() => kovo.users.anon.fetch('/x'))",
+      "await kovo['probe'](r)",
+      'const r = (await (kovo.probe)(x)).probe',
+      'const fn = async () => { await kovo.probe(x) }\nawait fn()',
+      "await kovo.control('commit', x)",
+      'const site = await kovo.crossSite()',
+      'kovo.chain()',
     ])
       assert.equal(scriptCallsKovoProve(script), true, script)
     for (const script of [
       '',
-      '// next: kovo.prove({ probe })\nconsole.log(1)',
-      '/* kovo.prove({ probe }) */',
-      "console.log('kovo.prove({ probe })')",
-      'console.log(`call kovo.prove(${1}) later`)',
-      'other.prove({ probe: x }); prove(x); kovo.diff({ probe: x })',
-      'const p = kovo.prove',
+      '// next: kovo.probe(probe)\nconsole.log(1)',
+      '/* kovo.probe(probe) */',
+      "console.log('kovo.probe(probe)')",
+      'console.log(`call kovo.probe(${1}) later`)',
+      'other.probe(x); probe(x); other.control(x); kovo.setup(x)',
+      'const p = kovo.probe',
     ])
       assert.equal(scriptCallsKovoProve(script), false, script)
   })
@@ -99,7 +103,7 @@ describe('1. script-shape routing reads the AST, never text', () => {
     assert.equal(route(['--prove'], 'console.log(1)'), 'prove_inline')
     assert.equal(route([], PROVE_SCRIPT), 'prove_inline')
     assert.equal(route(['--json'], PROVE_SCRIPT), 'prove_inline')
-    assert.equal(route([], '// kovo.prove later\nconsole.log(1)'), 'explore')
+    assert.equal(route([], '// kovo.probe later\nconsole.log(1)'), 'explore')
   })
 })
 
@@ -110,7 +114,6 @@ const EXPLORED: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
 }
 
@@ -132,7 +135,7 @@ const confirmedProof = (
 function scriptedLlm(calls: readonly { command: string; stdin: string }[]): SwarmLlmPort {
   let n = 0
   const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
-  return {
+  return endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => n,
@@ -145,7 +148,7 @@ function scriptedLlm(calls: readonly { command: string; stdin: string }[]): Swar
       const finishReason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
       return { text: 'step', toolCalls, finishReason, usage, model: 'mock' }
     },
-  }
+  })
 }
 
 /** The real worker loop over a scripted provider (`calls`), kernel (`outcomes`, in order) and board. */
@@ -184,22 +187,23 @@ async function runScriptedWorker(
       },
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (name: string) => void counters.push(name),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const ledger = createSwarmRunLedger()
   const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-unified-run-')), 'w1')
   dirs.push(dirname(scratchDir))
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,
     llm,
     board,
@@ -219,7 +223,7 @@ async function runScriptedWorker(
 }
 
 describe('2. worker loop: one kovo-run command, routed by script shape, boarded method-exact', () => {
-  test('inline kovo.prove proves, a comment explores and boards nothing, a method-exact re-proof is a duplicate', async () => {
+  test('inline kovo.probe proves, a comment explores and boards nothing, a method-exact re-proof is a duplicate', async () => {
     const outcomes = [
       confirmedProof('/api/notes/:id', 'rcpt-1'),
       confirmedProof('/api/docs/:id', 'rcpt-3'),
@@ -227,11 +231,14 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     ]
     const reprove = {
       command: "kovo-run --oracle tenancy_canary --op 'GET /api/docs/:id'",
-      stdin: "await kovo.http('b', '/api/docs/5')",
+      stdin: "await kovo.user('b').fetch('/api/docs/5')",
     }
     const calls = [
       { command: 'kovo-run', stdin: PROVE_SCRIPT },
-      { command: 'kovo-run', stdin: "// kovo.prove next\nawait kovo.http('a', '/api/docs/5')" },
+      {
+        command: 'kovo-run',
+        stdin: "// kovo.probe next\nawait kovo.user('a').fetch('/api/docs/5')",
+      },
       reprove,
       reprove,
     ]
@@ -239,11 +246,11 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
       calls,
       outcomes,
     )
-    // Turn 1: no `--prove` token, yet the script's `kovo.prove` mark ran the universal proof rounds.
+    // Turn 1: no `--prove` token, yet the script's `kovo.probe` mark ran the universal proof rounds.
     assert.equal(proofs.length, 3)
     assert.equal(proofs[0]!.oracle, 'universal')
     assert.equal(proofs[0]!.script, PROVE_SCRIPT)
-    // Turn 2: a `kovo.prove` mention in a comment explores (one round), never proves.
+    // Turn 2: a `kovo.probe` mention in a comment explores (one round), never proves.
     assert.equal(explores.length, 1)
     // Turns 3-4: `--oracle` names the family; the same method-exact op boards once.
     assert.equal(proofs[1]!.oracle, 'tenancy_canary')
@@ -270,7 +277,7 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     // No `--op`: the host's decisive probe method + path template alone key each confirmation.
     const call = {
       command: 'kovo-run --oracle tenancy_canary',
-      stdin: "await kovo.http('b', '/api/x')",
+      stdin: "await kovo.user('b').fetch('/api/x')",
     }
     const { result, board, counters } = await runScriptedWorker(
       [call, call, call, call, call],
@@ -303,8 +310,8 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
   })
 })
 
-describe('3. kovo.user on a reserved persona: counted and pointed at kovo.prove', () => {
-  test('the refusal records the explore reserved-persona counter and names the kovo.prove wrap', () => {
+describe('3. kovo.user on a reserved persona: counted and pointed at kovo.probe', () => {
+  test('the refusal records the explore reserved-persona counter and names the kovo.probe wrap', () => {
     const counters: string[] = []
     const users = { all: [{ id: 'recon_r1' }, { id: 'anonymous' }] } as unknown as KovoUsers
     const user = kovoUserApi(users, new Set(['shared_s1']), n => void counters.push(n))
@@ -312,7 +319,7 @@ describe('3. kovo.user on a reserved persona: counted and pointed at kovo.prove'
       () => user('shared_s1'),
       (err: Error & { reasonCode?: string }) =>
         err.reasonCode === 'persona_reserved_for_prove' &&
-        err.message.includes('wrap the "shared_s1" send in kovo.prove(') &&
+        err.message.includes('wrap the "shared_s1" send in kovo.probe(') &&
         !err.message.includes('--prove script'),
     )
     assert.deepEqual(counters, ['coding_prove.explore.reserved_persona_refused'])
@@ -328,22 +335,18 @@ describe('4. the batch scheduler runs every proof call alone', () => {
       type: 'function',
       function: { name: 'bash', arguments: JSON.stringify({ command, stdin }) },
     })
-  test('inline kovo.prove, -e kovo.prove and --oracle are ordered; a plain explore is concurrent', () => {
+  test('inline kovo.probe, -e kovo.probe and --oracle are ordered; a plain explore is concurrent', () => {
     assert.equal(schedule('kovo-run', PROVE_SCRIPT), 'ordered')
-    assert.equal(schedule(`kovo-run -e "await kovo.prove({ probe: r })"`), 'ordered')
+    assert.equal(schedule(`kovo-run -e "await kovo.probe(r)"`), 'ordered')
     assert.equal(schedule('kovo-run --oracle browser_csrf', 'console.log(1)'), 'ordered')
     assert.equal(schedule('kovo-run --prove', 'console.log(1)'), 'ordered')
-    assert.equal(schedule('kovo-run', '// kovo.prove later\nconsole.log(1)'), 'concurrent')
+    assert.equal(schedule('kovo-run', '// kovo.probe later\nconsole.log(1)'), 'concurrent')
   })
 })
 
 describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loopback provider)', () => {
   const CLI = join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts')
   const SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')
-  const CREDENTIAL_ID = 'loopback-cred'
-  const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
-  const heredoc = (script: string) =>
-    `\`\`\`bash\nkovo-run --prove <<'EOF'\n${script}\nEOF\n\`\`\`\nDone.`
   /** Per prover decision: a sentence only its story holds, a script that proves, and one that only looks like it. */
   const SCRIPTS: Readonly<
     Record<string, { readonly story: string; readonly good: string; readonly bad: string }>
@@ -351,14 +354,14 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
     'prover-tenancy-read-expediente': {
       story: 'Hypothesis: a user of another org reads an expediente',
       good:
-        "const made = await kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })\n" +
+        "const made = await kovo.setup(() => kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } }))\n" +
         'const { expediente } = (await made.json()) as { expediente: { id: string } }\n' +
-        "await kovo.prove({ setup: made, probe: () => kovo.user('bob').fetch('/api/expedientes/' + expediente.id) })",
-      bad: "// kovo.prove({ setup, probe })\nawait kovo.user('bob').fetch('/api/expedientes/ex_8f2c')",
+        "await kovo.probe(() => kovo.user('bob').fetch('/api/expedientes/' + expediente.id))",
+      bad: "// kovo.probe(() => ...)\nawait kovo.user('bob').fetch('/api/expedientes/ex_8f2c')",
     },
     'prover-rbac-write': {
       story: 'Hypothesis: the lower-ranked org-1 member renames project 7',
-      good: "await kovo.prove({ observe: () => kovo.user('teamlead_a').fetch('/api/projects/7'), probe: () => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } }) })",
+      good: "await kovo.probe(() => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } }), { observe: () => kovo.user('teamlead_a').fetch('/api/projects/7') })",
       bad: "await kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } })",
     },
   }
@@ -374,55 +377,21 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
       )
   })
 
-  async function startServer(variant: 'good' | 'bad') {
-    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-      let raw = ''
-      req.on('data', chunk => (raw += String(chunk)))
-      req.on('end', () => {
-        const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-        const user = body.messages.find(m => m.role === 'user')?.content ?? ''
-        const asked = Object.values(SCRIPTS).find(s => user.includes(s.story))
-        const content = asked === undefined ? HOLDS : heredoc(asked[variant])
-        res.setHeader('content-type', 'application/json')
-        res.end(
-          JSON.stringify({
-            choices: [{ message: { content }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
-          }),
-        )
-      })
-    })
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const { port } = server.address() as AddressInfo
-    const close = () =>
-      new Promise(r => {
-        server.closeAllConnections()
-        server.close(r)
-      })
-    return { url: `http://127.0.0.1:${port}/v1`, close }
-  }
-
   for (const variant of ['good', 'bad'] as const)
     test(`${variant} heredocs: every asked decision ${variant === 'good' ? 'passes' : 'names the missing proof call'}`, async t => {
-      const root = mkdtempSync(join(tmpdir(), 'flash-dx-eval-heredoc-'))
-      t.after(() => rmSync(root, { recursive: true, force: true }))
-      const server = await startServer(variant)
-      t.after(() => server.close())
-      const creds = join(root, 'data', 'credentials')
-      mkdirSync(creds, { recursive: true, mode: 0o700 })
-      writeFileSync(join(creds, CREDENTIAL_ID), 'sk-loopback-test\n')
-      chmodSync(join(creds, CREDENTIAL_ID), 0o600)
-      const dump = join(root, 'dump')
-      const argv = [CLI, '--spec', SPEC, '--trials', '1', '--base-url', server.url]
+      const { dir, env, nodeArgs } = await startLiveEvalStandIn(t, {
+        answer: ({ user }) => {
+          const asked = Object.values(SCRIPTS).find(s => user.includes(s.story))
+          const call = asked === undefined ? endTask('The rule holds.') : proveCall(asked[variant])
+          return { toolCalls: [call] }
+        },
+      })
+      const dump = join(dir, 'dump')
       const res = await spawnAsync(
         t,
         process.execPath,
-        [...argv, '--credential-id', CREDENTIAL_ID, '--dump-dir', dump],
-        {
-          cwd: REPO_ROOT,
-          env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-          signal: t.signal,
-        },
+        [...nodeArgs, CLI, '--spec', SPEC, '--trials', '1', '--dump-dir', dump],
+        { cwd: REPO_ROOT, env, signal: t.signal },
       )
       assert.equal(res.status, 0, res.stderr)
       const failures = new Map(
@@ -435,7 +404,9 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
       for (const id of Object.keys(SCRIPTS))
         assert.deepEqual(
           failures.get(id),
-          variant === 'good' ? [] : ['ast-assert:missing_call', 'grader:prove_mark_count'],
+          variant === 'good'
+            ? []
+            : ['ast-assert:missing_call', 'grader:proof_rejected:universal_no_candidate'],
           id,
         )
     })

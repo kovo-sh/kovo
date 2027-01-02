@@ -22,7 +22,6 @@ import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-run
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -33,6 +32,7 @@ import { sendablePersonasOf } from '../src/server/verify/coding-prove/prove-host
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CANARY = 'kovo_tc_9a4e2c7f1b3d8e6a0c5f2b9d4e1a7c38'
 const DOC_ID = 'ln_7Qx2mV9t'
@@ -199,9 +199,9 @@ async function interactiveExplore(grant: readonly ResolvedPersona[], direct = 'p
     timeoutMs: 4_000,
     script: `
       const listed = kovo.personas.map(p => p.id)
-      for (const p of kovo.personas.filter(p => p.authenticated)) await kovo.http(p.id, '${ROLE_PATH}')
+      for (const p of kovo.personas.filter(p => p.authenticated)) await p.fetch('${ROLE_PATH}')
       let direct = 'sent'
-      try { await kovo.http('${direct}', '${ROLE_PATH}') } catch (e) { direct = e.reasonCode ?? e.message }
+      try { await kovo.user('${direct}').fetch('${ROLE_PATH}') } catch (e) { direct = e.reasonCode ?? e.message }
       return { listed, direct }`,
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -214,7 +214,7 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
   const probe = await hop('probe', 'prove_p1', 'GET', DOC_PATH)
   const anon = await hop('anon', null, 'GET', DOC_PATH)
   assert.equal(probe.status, 200)
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -271,34 +271,30 @@ describe('clean twin: the prober own explore read or a real in-lane grant still 
   })
 })
 
-// P25-3b: on an unforkable target (`shared_recon_readonly`) the elevated `shared_any` admin explores beside the recon
-// seats; the shared recon judge guards its writes and its reads reach the kernel as unfiltered prior run grants.
-describe('P25-3b: an unforkable explore round admits shared_any admins beside dedicated recon_only seats', () => {
-  it('explore lists and sends as the recon_only seats and the shared_any admin; a prove_lane send is refused', async () => {
+// One recon lane on every shared target: an elevated `shared_any` admin explores only when the two-account
+// differential floor needs it, so its reads never become prior run grants of its own prove window.
+describe('an unforkable explore round reserves shared_any admins beside a full recon pair', () => {
+  it('explore lists and sends as the recon_only seats alone; the shared_any admin and a prove_lane send are refused', async () => {
     const { listed, direct, sent } = await interactiveExplore(RECON, 'admin_c')
-    assert.deepEqual([...listed].sort(), ['admin_c', 'anonymous', 'recon_r1', 'recon_r2'])
-    assert.equal(direct, 'sent')
-    assert.deepEqual([...new Set(sent.map(e => e.actorPersona))].sort(), [
-      'admin_c',
-      'recon_r1',
-      'recon_r2',
-    ])
+    assert.deepEqual([...listed].sort(), ['anonymous', 'recon_r1', 'recon_r2'])
+    assert.equal(direct, 'persona_reserved_for_prove')
+    assert.deepEqual([...new Set(sent.map(e => e.actorPersona))].sort(), ['recon_r1', 'recon_r2'])
     const reserved = await interactiveExplore(RECON, 'prove_p1')
     assert.equal(reserved.direct, 'persona_reserved_for_prove')
     const v = await settle(sent)
     assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 
-  it('with no recon_only seat the shared_any admins stay sendable in explore', async () => {
+  it('with no other recon actor the differential floor keeps the shared_any admins sendable in explore', async () => {
     const { listed, direct } = await interactiveExplore(GRANT, 'admin_c')
     assert.ok(listed.includes('admin_c') && listed.includes('admin_d'))
     assert.equal(direct, 'sent')
   })
 
-  it('a sidecar-less roster explores as the admin beside two non-elevated members', async () => {
+  it('a sidecar-less roster explores as its two non-elevated members; the admin is reserved', async () => {
     const { listed, direct } = await interactiveExplore(SIDECARLESS, 'admin_c')
-    assert.deepEqual([...listed].sort(), ['admin_c', 'anonymous', 'member_e', 'member_f'])
-    assert.equal(direct, 'sent')
+    assert.deepEqual([...listed].sort(), ['anonymous', 'member_e', 'member_f'])
+    assert.equal(direct, 'persona_reserved_for_prove')
   })
 
   for (const [label, roster] of [

@@ -73,14 +73,11 @@ const settleProbe = (status: number) =>
       kernel: createKernel(),
       personas: PERSONAS,
       personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: () => {},
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -103,7 +100,8 @@ describe('a role-premise miss settles only over a served probe and checked evide
     test(`a probe answered ${status} attaches probeServed=false and stays open`, async () => {
       const out = await settleProbe(status)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, GAP)
+      assert.equal(out.reasonCode, 'rbac_probe_not_served')
+      assert.equal(classifyProveOutcome(out), 'open')
       const gap = out.facts?.kind === 'role_premise_gap' ? out.facts : null
       assert.equal(gap?.probeServed, false, JSON.stringify(out))
       assert.deepEqual([gap?.peerPivot, gap?.crossTenantPivot], [null, null])

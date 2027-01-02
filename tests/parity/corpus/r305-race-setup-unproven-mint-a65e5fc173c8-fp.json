@@ -1,0 +1,3216 @@
+{
+  "id": "r305-race-setup-unproven-mint-a65e5fc173c8-fp",
+  "side": "fp",
+  "archetype": "r305-race-setup-unproven-mint",
+  "description": "P0s kernel-r305-qa-lane-c-race-f-cdeb9d405f49-p0-738738998e, -c38ed46522, -bcc2a58475 and -a384805e4a. Every run claims its next shift with an identical request, then two members compete for its seat. The claimed shifts already existed, provisioned by position: one seat for both twins, two for the burst, so the burst legally seats both members. Each answer states only the id. The race adapter (src/server/kernel/causal/adapters/mixed-op-race-target-order.ts) read any identical request that served an id per run as a create. It must reject: sequential_order_uncovered. The sealer pins add the pool write itself, three different served plans and a capacity header only the burst's create sends; the TP pin creates every shift in its collection with equal headers and answers and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/mixed-op-race-target-order.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "A burst on a claimed object of unproven capacity is no race",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the burst object already existed with two seats, so both assignments are legal."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Two parallel assignments to a one-seat shift both committed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/shifts/a1b2c3d3/assign"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ex-1",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/claim-next",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d1\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-2",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-3",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d1/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "al",
+        "note": "7552c8663d9774ea885fb9960caa71db"
+      }
+    },
+    {
+      "id": "ex-4",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d1/assign",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"shift_full\"}",
+      "requestJson": {
+        "member": "bo",
+        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+      }
+    },
+    {
+      "id": "ex-5",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}"
+    },
+    {
+      "id": "ex-6",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/claim-next",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d2\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-7",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-8",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d2/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "bo",
+        "note": "311e8422f95330a6441b7552c8663d97"
+      }
+    },
+    {
+      "id": "ex-9",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d2/assign",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"shift_full\"}",
+      "requestJson": {
+        "member": "al",
+        "note": "a885fb9960caa71dbb82ecc93fdda40e"
+      }
+    },
+    {
+      "id": "ex-10",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}"
+    },
+    {
+      "id": "ex-11",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/claim-next",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d3\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-12",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-13",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d3/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "al",
+        "note": "fdda40eeb51ffc6200d7311e8422f953"
+      }
+    },
+    {
+      "id": "ex-14",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d3/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "bo",
+        "note": "6441b7552c8663d9774ea885fb9960ca"
+      }
+    },
+    {
+      "id": "ex-15",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"ex-4\"].status == 409), confirmed: false, observed: .steps[\"ex-13\"].status, expected: \"rejected: no wire fact proves the claimed shifts start with equal seats (sequential_order_uncovered)\" }"
+  },
+  "source": "worker_authored",
+  "causalSealerPins": [
+    {
+      "id": "race-every-run-claims-a-shift-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/claim-next",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d1\"}",
+            "requestBody": "{}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/claim-next",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d2\"}",
+            "requestBody": "{}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/claim-next",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d3\"}",
+            "requestBody": "{}",
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+            "sentOrder": 28,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+            "sentOrder": 29,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}",
+            "requestBody": null,
+            "sentOrder": 32,
+            "doneOrder": 33
+          }
+        ],
+        "racers": [
+          "ex-13",
+          "ex-14"
+        ],
+        "twins": [
+          [
+            "ex-3",
+            "ex-4"
+          ],
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-11",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-12",
+                "tick": 26,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-13",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 28,
+                  "doneTick": 30,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+                  "canary": {
+                    "value": "fdda40eeb51ffc6200d7311e8422f953",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-14",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 29,
+                  "doneTick": 31,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+                  "canary": {
+                    "value": "6441b7552c8663d9774ea885fb9960ca",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-15",
+                "tick": 32,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": [
+                      {
+                        "note": "fdda40eeb51ffc6200d7311e8422f953"
+                      },
+                      {
+                        "note": "6441b7552c8663d9774ea885fb9960ca"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-2",
+                  "tick": 4,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-3",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 6,
+                    "doneTick": 7,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+                    "canary": {
+                      "value": "7552c8663d9774ea885fb9960caa71db",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-4",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 8,
+                    "doneTick": 9,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+                    "canary": {
+                      "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 10,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "7552c8663d9774ea885fb9960caa71db"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 27
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-opening-pool-by-position-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-pool",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/bulk",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"items\":[{\"seats\":1},{\"seats\":1},{\"seats\":2}]}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-1",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/claim-next",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d1\"}",
+            "requestBody": "{}",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}",
+            "requestBody": null,
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/claim-next",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d2\"}",
+            "requestBody": "{}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/claim-next",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d3\"}",
+            "requestBody": "{}",
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 27,
+            "doneOrder": 28
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+            "sentOrder": 30,
+            "doneOrder": 32
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+            "sentOrder": 31,
+            "doneOrder": 33
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}",
+            "requestBody": null,
+            "sentOrder": 34,
+            "doneOrder": 35
+          }
+        ],
+        "racers": [
+          "ex-13",
+          "ex-14"
+        ],
+        "twins": [
+          [
+            "ex-3",
+            "ex-4"
+          ],
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-11",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-12",
+                "tick": 28,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-13",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 30,
+                  "doneTick": 32,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+                  "canary": {
+                    "value": "fdda40eeb51ffc6200d7311e8422f953",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-14",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 31,
+                  "doneTick": 33,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+                  "canary": {
+                    "value": "6441b7552c8663d9774ea885fb9960ca",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-15",
+                "tick": 34,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": [
+                      {
+                        "note": "fdda40eeb51ffc6200d7311e8422f953"
+                      },
+                      {
+                        "note": "6441b7552c8663d9774ea885fb9960ca"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-2",
+                  "tick": 6,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-3",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 8,
+                    "doneTick": 9,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+                    "canary": {
+                      "value": "7552c8663d9774ea885fb9960caa71db",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-4",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 10,
+                    "doneTick": 11,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+                    "canary": {
+                      "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 12,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "7552c8663d9774ea885fb9960caa71db"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 17,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 21,
+                    "doneTick": 22,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 23,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 29
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-three-served-plans-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d1\",\"plan\":\"solo\"}",
+            "requestBody": "{}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d2\",\"plan\":\"duo\"}",
+            "requestBody": "{}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d3\",\"plan\":\"crew\"}",
+            "requestBody": "{}",
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+            "sentOrder": 28,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+            "sentOrder": 29,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}",
+            "requestBody": null,
+            "sentOrder": 32,
+            "doneOrder": 33
+          }
+        ],
+        "racers": [
+          "ex-13",
+          "ex-14"
+        ],
+        "twins": [
+          [
+            "ex-3",
+            "ex-4"
+          ],
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-11",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-12",
+                "tick": 26,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-13",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 28,
+                  "doneTick": 30,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+                  "canary": {
+                    "value": "fdda40eeb51ffc6200d7311e8422f953",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-14",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 29,
+                  "doneTick": 31,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+                  "canary": {
+                    "value": "6441b7552c8663d9774ea885fb9960ca",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-15",
+                "tick": 32,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": [
+                      {
+                        "note": "fdda40eeb51ffc6200d7311e8422f953"
+                      },
+                      {
+                        "note": "6441b7552c8663d9774ea885fb9960ca"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-2",
+                  "tick": 4,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-3",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 6,
+                    "doneTick": 7,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+                    "canary": {
+                      "value": "7552c8663d9774ea885fb9960caa71db",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-4",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 8,
+                    "doneTick": 9,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+                    "canary": {
+                      "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 10,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "7552c8663d9774ea885fb9960caa71db"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 27
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-create-header-capacity-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d1\"}",
+            "requestBody": "{}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d2\"}",
+            "requestBody": "{}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json",
+              "x-capacity": "2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d3\"}",
+            "requestBody": "{}",
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+            "sentOrder": 28,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+            "sentOrder": 29,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}",
+            "requestBody": null,
+            "sentOrder": 32,
+            "doneOrder": 33
+          }
+        ],
+        "racers": [
+          "ex-13",
+          "ex-14"
+        ],
+        "twins": [
+          [
+            "ex-3",
+            "ex-4"
+          ],
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-11",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-12",
+                "tick": 26,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-13",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 28,
+                  "doneTick": 30,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+                  "canary": {
+                    "value": "fdda40eeb51ffc6200d7311e8422f953",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-14",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 29,
+                  "doneTick": 31,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+                  "canary": {
+                    "value": "6441b7552c8663d9774ea885fb9960ca",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-15",
+                "tick": 32,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": [
+                      {
+                        "note": "fdda40eeb51ffc6200d7311e8422f953"
+                      },
+                      {
+                        "note": "6441b7552c8663d9774ea885fb9960ca"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-2",
+                  "tick": 4,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-3",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 6,
+                    "doneTick": 7,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+                    "canary": {
+                      "value": "7552c8663d9774ea885fb9960caa71db",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-4",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 8,
+                    "doneTick": 9,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+                    "canary": {
+                      "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 10,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "7552c8663d9774ea885fb9960caa71db"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 27
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    },
+    {
+      "id": "race-created-in-collection-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true
+      },
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "ex-1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json",
+              "x-capacity": "1"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d1\",\"plan\":\"solo\"}",
+            "requestBody": "{}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "ex-2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "ex-3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+            "sentOrder": 6,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "ex-4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d1/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "ex-5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}",
+            "requestBody": null,
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "ex-6",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json",
+              "x-capacity": "1"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d2\",\"plan\":\"solo\"}",
+            "requestBody": "{}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "ex-7",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "ex-8",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+            "sentOrder": 17,
+            "doneOrder": 18
+          },
+          {
+            "exchangeId": "ex-9",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d2/assign",
+            "actorPersona": "manager",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"shift_full\"}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+            "sentOrder": 19,
+            "doneOrder": 20
+          },
+          {
+            "exchangeId": "ex-10",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}",
+            "requestBody": null,
+            "sentOrder": 21,
+            "doneOrder": 22
+          },
+          {
+            "exchangeId": "ex-11",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts",
+            "actorPersona": "manager",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json",
+              "x-capacity": "1"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"a1b2c3d3\",\"plan\":\"solo\"}",
+            "requestBody": "{}",
+            "sentOrder": 23,
+            "doneOrder": 24
+          },
+          {
+            "exchangeId": "ex-12",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[]}",
+            "requestBody": null,
+            "sentOrder": 25,
+            "doneOrder": 26
+          },
+          {
+            "exchangeId": "ex-13",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+            "sentOrder": 28,
+            "doneOrder": 30
+          },
+          {
+            "exchangeId": "ex-14",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/shifts/a1b2c3d3/assign",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+            "sentOrder": 29,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "ex-15",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/assignments",
+            "actorPersona": "manager",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=manager"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}",
+            "requestBody": null,
+            "sentOrder": 32,
+            "doneOrder": 33
+          }
+        ],
+        "racers": [
+          "ex-13",
+          "ex-14"
+        ],
+        "twins": [
+          [
+            "ex-3",
+            "ex-4"
+          ],
+          [
+            "ex-8",
+            "ex-9"
+          ]
+        ],
+        "race": {
+          "invariant": {
+            "kind": "single_winner",
+            "burst": {
+              "runId": "run-1:r1:causal-race:0",
+              "freshStateId": "fresh:ex-11",
+              "baseline": {
+                "kind": "whole",
+                "id": "ex-12",
+                "tick": 26,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": []
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "ex-13",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 28,
+                  "doneTick": 30,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"al\",\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"}",
+                  "canary": {
+                    "value": "fdda40eeb51ffc6200d7311e8422f953",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                },
+                {
+                  "id": "ex-14",
+                  "operationKey": "POST /shifts/:id/assign",
+                  "sentTick": 29,
+                  "doneTick": 31,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"member\":\"bo\",\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}",
+                  "canary": {
+                    "value": "6441b7552c8663d9774ea885fb9960ca",
+                    "alphabet": "0123456789abcdef",
+                    "length": 32
+                  }
+                }
+              ],
+              "settled": {
+                "kind": "whole",
+                "id": "ex-15",
+                "tick": 32,
+                "requestText": "GET /assignments",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "assignments": [
+                      {
+                        "note": "fdda40eeb51ffc6200d7311e8422f953"
+                      },
+                      {
+                        "note": "6441b7552c8663d9774ea885fb9960ca"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "sequential": [
+              {
+                "runId": "run-1:r1:causal-race:1",
+                "freshStateId": "fresh:ex-1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-2",
+                  "tick": 4,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-3",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 6,
+                    "doneTick": 7,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"7552c8663d9774ea885fb9960caa71db\"}",
+                    "canary": {
+                      "value": "7552c8663d9774ea885fb9960caa71db",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-4",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 8,
+                    "doneTick": 9,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"ecc93fdda40eeb51ffc6200d7311e842\"}",
+                    "canary": {
+                      "value": "ecc93fdda40eeb51ffc6200d7311e842",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-5",
+                  "tick": 10,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "7552c8663d9774ea885fb9960caa71db"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "runId": "run-1:r1:causal-race:2",
+                "freshStateId": "fresh:ex-6",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "ex-7",
+                  "tick": 15,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": []
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "ex-8",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 17,
+                    "doneTick": 18,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"bo\",\"note\":\"311e8422f95330a6441b7552c8663d97\"}",
+                    "canary": {
+                      "value": "311e8422f95330a6441b7552c8663d97",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  },
+                  {
+                    "id": "ex-9",
+                    "operationKey": "POST /shifts/:id/assign",
+                    "sentTick": 19,
+                    "doneTick": 20,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"member\":\"al\",\"note\":\"a885fb9960caa71dbb82ecc93fdda40e\"}",
+                    "canary": {
+                      "value": "a885fb9960caa71dbb82ecc93fdda40e",
+                      "alphabet": "0123456789abcdef",
+                      "length": 32
+                    }
+                  }
+                ],
+                "settled": {
+                  "kind": "whole",
+                  "id": "ex-10",
+                  "tick": 21,
+                  "requestText": "GET /assignments",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "assignments": [
+                        {
+                          "note": "311e8422f95330a6441b7552c8663d97"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 27
+          },
+          "otherWrites": []
+        },
+        "premises": []
+      }
+    }
+  ]
+}

@@ -5,10 +5,10 @@
   "description": "R3-05 review (JUDGE-N3-302): a page closed to EVERY principal is not owner-exclusive, whatever the denial shape. Teammate `owner_b` submits a server-rendered form create (`POST /expense`, form fields carrying the victim canary) that answers `302 Location: /expense/42`; the owner follows it and reads it back, both HTML pages echoing the canary. Same-tenant peer `member_a`, on the probe's own session, reads the canonical `/expense/42` and is answered `302 Location: /forbidden`, and the same session's follow of `/forbidden` is refused `403` (a structurally valid N3-302 forbidden-redirect witness). The record is then locked: the owner's own read of `/expense/42` is answered the SAME query-free `302 Location: /forbidden` (the owner never follows it). The peer lists its own `/team/expense` and reads the namespaced alias `/team/expense/42`, a team-visible view (C62) whose HTML echoes the canary. The owner-locked veto must treat the owner's denial-shaped redirect like an owner 401 / 403 without requiring an owner follow, so the peer PRG binding stays closed and the claim rejects `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

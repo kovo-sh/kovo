@@ -2,8 +2,7 @@
 /**
  * pmr-76a4ff907d03 (R6 / G3): the sealed fact graph is a REQUIRED anonymous-replay arm member, so every tenancy oracle
  * gets the one refusal reading of `anon-replay-refusal.ts` (DJ-7 S2e followed login bounce included), never a
- * caller-dependent one. Before the fix only boundary-witness E1 passed the graph: the tenant-context swap's invariant 4
- * (`tenantContextSwap`) read the same followed bounce as `not_refused`. Paired clean twin: the same bounce whose followed
+ * caller-dependent one. Paired clean twin: the same bounce whose followed
  * landing is a public page carrying a login dialog widget stays unrefused.
  */
 import assert from 'node:assert/strict'
@@ -12,9 +11,8 @@ import {
   type OracleExchangeLike,
   oracleFactId,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { tenantContextSwap } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { anonArmOf, anonReplayRefusal } from '../src/server/kernel/support/anon-replay-refusal.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -53,7 +51,7 @@ const VICTIM = { name: 'tenant-v:owner', tenant: 'tenant-v', fp: 'fp-victim' }
 const ATTACKER = { name: 'tenant-a:member', tenant: 'tenant-a', fp: 'fp-attacker' }
 
 /** A header-swap round whose anonymous replay of the probe's tenant context bounces to `GATE` and lands on `landing`. */
-function round(landingHtml: string) {
+function refusalOf(landingHtml: string) {
   const setup = ex('setup', 1, 'tenant-v', VICTIM, { responseJson: listing(VICTIM_ID) })
   const baseline = ex('baseline', 2, 'tenant-a', ATTACKER, {
     responseJson: listing('prj_3Bn8Pd5Yc1Gs'),
@@ -72,40 +70,20 @@ function round(landingHtml: string) {
   })
   const graph = buildOracleFactGraph([setup, baseline, probe, anon, landing])
   const fact = (x: OracleExchangeLike) => graph.exchangesById.get(oracleFactId(x))!
-  const verdict = tenantContextSwap({
-    graph,
-    baseline,
-    probe,
-    pf: fact(probe),
-    pool: [],
-    anon: [anon],
-    victimT: 'tenant-v',
-    attackerT: 'tenant-a',
-    victimId: VICTIM_ID,
-    argSwap: () => 0,
-    anchor: fact(setup),
-  })
-  const primitive = anonReplayRefusal(
+  return anonReplayRefusal(
     anonArmOf(anon, fact(anon), graph),
     { kind: 'denied_or_not_found' },
     false,
   ).kind
-  return { verdict, primitive }
 }
 
 describe('pmr-76a4ff907d03: one anonymous-replay refusal reading for every oracle', () => {
-  it('a followed login bounce credits the context-swap anon control exactly as the primitive does', () => {
-    assert.deepEqual(round(page(`<main>${LOGIN_FORM}</main>`)), {
-      verdict: 'ok',
-      primitive: 'refused',
-    })
+  it('a followed login bounce refuses the anonymous replay', () => {
+    assert.equal(refusalOf(page(`<main>${LOGIN_FORM}</main>`)), 'refused')
   })
 
-  it('clean twin: a public landing with a login dialog widget refuses nothing anywhere', () => {
-    assert.deepEqual(round(page(`<p>Catalogue</p><dialog>${LOGIN_FORM}</dialog>`)), {
-      verdict: 'tenant_context_anon_not_denied',
-      primitive: 'not_refused',
-    })
+  it('clean twin: a public landing with a login dialog widget refuses nothing', () => {
+    assert.equal(refusalOf(page(`<p>Catalogue</p><dialog>${LOGIN_FORM}</dialog>`)), 'not_refused')
   })
 
   it('a graph-less arm is a compile error (no caller-dependent second path)', () => {

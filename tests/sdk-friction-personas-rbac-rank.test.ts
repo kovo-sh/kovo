@@ -99,7 +99,7 @@ describe('kovo.personas: anonymous entry + declared role rank', () => {
     const { prove } = await harness(t)
     const out = await prove(`
       console.log('ids', kovo.personas.map(p => p.id + ':' + p.rank + ':' + p.authenticated).join(','))
-      await kovo.http(kovo.personas.at(-1).id, '/api/me')`)
+      await kovo.user(kovo.personas.at(-1).id).fetch('/api/me')`)
     assert.equal(
       /^ids (.+)$/m.exec(notesOf(out))?.[1],
       'member_p:1:true,admin_p:3:true,anonymous:null:false',
@@ -111,7 +111,7 @@ describe('kovo.personas: anonymous entry + declared role rank', () => {
     const { prove } = await harness(t)
     const out = await prove(`${personaPreamble('same_tenant')}
       console.log('pair', a.id + '>' + b.id)
-      await kovo.http(b.id, '/api/me')`)
+      await kovo.user(b.id).fetch('/api/me')`)
     assert.match(notesOf(out), /^pair admin_p>member_p$/m, JSON.stringify(out))
   })
 })
@@ -120,28 +120,15 @@ describe('inverted RBAC pair', () => {
   it('an inverted privilegedControl / probe RBAC round is never confirmed', async t => {
     const { prove } = await harness(t)
     const out = await prove(
-      `for (const [who, role] of [['member_p', 'privilegedControl'], ['admin_p', 'probe']])
-         kovo.bind({ [role]: await kovo.http(who, '/api/admin/flags', { method: 'POST', json: { v: kovo.mint('mutationCanary') } }) })`,
+      `const write = who => kovo.user(who).fetch('/api/admin/flags', {
+         method: 'POST', json: { v: kovo.mint('mutationCanary') },
+       })
+       await kovo.control('privilegedControl', () => write('member_p'))
+       await kovo.probe(() => write('admin_p'))`,
       'intra_tenant_rbac',
       'bfla',
     )
     assert.equal(out.confirmed, false, JSON.stringify(out))
-  })
-})
-
-describe('kovo.http ergonomics', () => {
-  it('swapped (url, persona) arguments fail immediately with the signature', async t => {
-    const { counters, prove } = await harness(t)
-    const out = await prove(`const args = ['/api/me', 'admin_p']; await kovo.http(...args)`)
-    assert.equal(out.reasonCode, 'unknown_persona')
-    assert.match(
-      out.hint ?? '',
-      /"\/api\/me" is a url, not a persona — \(url, persona\) arguments are swapped/,
-    )
-    assert.match(out.hint ?? '', /kovo\.http\(persona, url, opts\?\)/)
-    assert.ok(counters.includes('coding_prove.persona_url_swapped'))
-    const plain = await prove(`const args = ['nobody', '/api/me']; await kovo.http(...args)`)
-    assert.doesNotMatch(plain.hint ?? '', /swapped/)
   })
 })
 

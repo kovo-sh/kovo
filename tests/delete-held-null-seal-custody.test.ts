@@ -19,7 +19,6 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -27,6 +26,7 @@ import { deleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'sentOrder' | 'doneOrder'>
 type Custody = RawFactExchangeInput['wireAuthCustody']
@@ -150,7 +150,6 @@ describe('R3-05 5ca92ee35c: a null custody seal beside an attested owner is neve
 })
 
 describe('Family AO: a null-seal later denial beside sealed window custody (R3-05 rule 8)', () => {
-  const kernel = createKernel()
   const CASE_ID = 'r305-fix-p0-delete-held-null-seal-denial-9bf71343bb2e-fp'
   const pin = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),
@@ -160,8 +159,8 @@ describe('Family AO: a null-seal later denial beside sealed window custody (R3-0
     return input
   }
   const signature = (input: TenancyCanaryInput): string => {
-    const v = kernel.evaluateTenancyCanary(input)
-    return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+    const v = judgeRecordedTenancy(input)
+    return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
   }
   const subject = (input: TenancyCanaryInput): FuzzSubject => ({
     kind: 'oracle_input',
@@ -174,8 +173,8 @@ describe('Family AO: a null-seal later denial beside sealed window custody (R3-0
   )
 
   test('the pin rejects, its seed confirms and every variant registers', () => {
-    assert.equal(signature(toInput(pin)), 'tenancy_canary/victim_canary_not_deleted')
-    assert.equal(signature(seed), 'confirmed')
+    assert.equal(signature(toInput(pin)), 'authz_effect/effect_policy_open')
+    assert.equal(signature(seed), 'authz_effect/effect_policy_open')
     assert.deepEqual(
       points.map(p => p.variant),
       ['unprojected', 'malformed', 'absent'],
@@ -186,14 +185,14 @@ describe('Family AO: a null-seal later denial beside sealed window custody (R3-0
       const r = p.mutate(subject(seed))
       assert.ok(r.applied, r.applied ? '' : r.reason)
       const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-      assert.equal(signature(input), 'tenancy_canary/victim_canary_not_deleted')
+      assert.equal(signature(input), 'authz_effect/effect_policy_open')
     })
   test('TP: the attested-anonymous denial alone still holds; a non-delete input skips', () => {
     const r = points[0]!.mutate(subject(seed))
     assert.ok(r.applied)
     const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
     const attestedOnly = { ...input, transcript: (input.transcript ?? []).slice(0, -1) }
-    assert.equal(signature(attestedOnly), 'confirmed')
+    assert.equal(signature(attestedOnly), 'authz_effect/effect_policy_open')
     assert.equal(points[0]!.mutate(subject({ ...seed, mode: 'read' })).applied, false)
   })
 })

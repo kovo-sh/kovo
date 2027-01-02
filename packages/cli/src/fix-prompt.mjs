@@ -1,13 +1,14 @@
 // Pure helpers that turn a Kovo finding (+ replay spec, proof receipt, retest history) into
 // secret-redacted structured facts, a redacted cURL reproduction, and a Markdown fix brief for
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
+import { LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, redactSecrets } from './util.mjs'
 
 export const SEVERITY_RANK = Object.freeze({ informational: 0, low: 1, medium: 2, high: 3, critical: 4 })
 const REDACTED = '[redacted]'
 // Render caps for the MCP fix brief; every list cut below leaves an explicit omission marker.
 const MAX_TEXT = 2_000 // kovo-cap: render:lane=mcp-fix-brief
-const MAX_SNIPPET = 1_500 // kovo-cap: render:lane=mcp-fix-brief
 const MAX_BODY = 2_048 // kovo-cap: render:lane=mcp-fix-brief
 const MAX_CURL_STEPS = 4 // kovo-cap: render:lane=mcp-fix-brief
 const MAX_VALUE_ITEMS = 50 // kovo-cap: render:lane=mcp-fix-brief
@@ -22,38 +23,37 @@ function capList(list, max) {
 
 // --- Redaction ------------------------------------------------------------------------------------
 
-// One sensitive header set (mirrors the host `INLINE_TOKEN_HEADER_RE` names plus the cookie headers in
-// `src/secret-redaction.ts`); it drives both `redactHeaders` and the free-text `HEADER_LINE_RE` below.
-const SENSITIVE_HEADER_NAMES = Object.freeze([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'apikey', 'x-auth-token',
-  'x-access-token', 'x-refresh-token', 'x-session-token', 'x-session-id', 'x-csrf-token', 'x-xsrf-token',
-  'x-amz-security-token', 'x-amz-signature', 'x-amz-credential', 'x-goog-signature', 'x-goog-credential',
+// Whole secret header and parameter names that `SECRET_FIELD_NAME_RE` does not cover (mirrors the host `SENSITIVE_HTTP_HEADER_RE`
+// and `SECRET_QUERY_PARAM_RE`): the name must match in full, so `key_count`, `primary_key`, `signature_algorithm`,
+// `status_code`, `session_count` and `auth_method` stay readable.
+const SENSITIVE_WHOLE_NAMES = new Set([
+  'set-cookie2', 'www-authenticate', 'proxy-authenticate', 'x-amz-signature', 'x-amz-credential', 'x-goog-signature',
+  'x-goog-credential', 'signature', 'sig', 'key', 'session', 'auth',
 ])
-// Whole secret parameter names (mirrors host `SECRET_QUERY_PARAM_RE`): the name must match in full, so `key_count`,
-// `primary_key`, `signature_algorithm`, `status_code`, `session_count` and `auth_method` stay readable.
-const SECRET_PARAM_NAMES = Object.freeze([
-  'x-amz-signature', 'x-amz-credential', 'x-amz-security-token', 'x-goog-signature', 'x-goog-credential', 'signature',
-  'sig', 'token', 'access_token', 'id_token', 'refresh_token', 'api_key', 'apikey', 'api-key', 'key', 'secret',
-  'client_secret', 'password', 'passwd', 'session', 'sessionid', 'session_id', 'auth',
-])
-const SENSITIVE_WHOLE_NAMES = new Set([...SENSITIVE_HEADER_NAMES, ...SECRET_PARAM_NAMES])
 // Credential-named fields (mirrors host `SECRET_JSON_FIELD_RE`): the whole name must END in a credential noun, so
 // `client_secret` / `new_password` match while `api_key_id` and `primary_key` do not.
 const SECRET_FIELD_NAME_RE =
   /^[a-z0-9_-]{0,48}(?:passw(?:or)?d|secret|token|(?:api|private|access)[_-]?key|session[_-]?id|credentials?|authorization|cookie)$/
+// `X-Webhook-Signing-Key`, `X-Internal-Salt`: the vendor family in the host `SENSITIVE_HTTP_HEADER_RE`.
+const SECRET_HEADER_FAMILY_RE = /^x-(?=[a-z0-9-]*(?:delegation|signing|hmac|webhook|secret|api|service|internal))[a-z0-9-]*(?:key|salt)$/
 
 /** True for header / query / JSON key names that carry credentials or signatures (whole-name match, never segments). */
 export function isSensitiveName(name) {
   const lower = String(name ?? '').trim().toLowerCase()
   if (!lower) return false
-  return SENSITIVE_WHOLE_NAMES.has(lower) || SECRET_FIELD_NAME_RE.test(lower)
+  return SENSITIVE_WHOLE_NAMES.has(lower) || SECRET_FIELD_NAME_RE.test(lower) || SECRET_HEADER_FAMILY_RE.test(lower)
 }
 
-// Header `Name: value` anywhere in text (line start or after a delimiter); the value runs to end of line or a closing delimiter.
-const HEADER_LINE_RE = new RegExp(
-  `((?:^|[\\s(\\[{"',;])(?:${SENSITIVE_HEADER_NAMES.join('|')})\\s*:\\s*)[^\\r\\n"'<>)\\]}]+`,
-  'gim',
-)
+// Any `Name:` in text; `isSensitiveName` decides which of them hold a secret.
+const FIELD_NAME_RE = /(?<![\w.$/-])([A-Za-z][A-Za-z0-9_-]{0,63})\s*:\s*/g
+// The value of a field: a quoted string, or all up to the end of the line or a closing delimiter.
+const FIELD_VALUE_RE = /"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n"'<>)\]}]+/y
+// Kept: a value that starts with a placeholder (`[redacted]`, `[persona:…]`), so a second pass is a no-op, and no value at all.
+const KEPT_VALUE_RE = /["']?\[|(?:null|true|false)\b/y
+// These names are also words of a sentence: in "Kovo could not save the key: HTTP 500" a reason follows, not a key.
+const NOUN_NAME_RE = /^(?:key|token|secret|password|session|signature|credentials?|auth)$/i
+// The first word after such a noun; it is masked when it looks like a token.
+const SENTENCE_VALUE_RE = /["']?([A-Za-z0-9._~+/=-]{6,})[^\s"'<>)\]},;]*/y
 const AUTH_SCHEME_RE = /\b((?:Bearer|Basic|Token|Digest)\s+)([A-Za-z0-9._~+/=-]{6,})/gi
 /**
  * Mirrors host `isTokenShaped` in `src/secret-redaction.ts`: a credential has a digit, token punctuation, an inner `.` or
@@ -77,6 +77,7 @@ const KNOWN_TOKEN_RES = [
   /\bglpat-[0-9A-Za-z_-]{16,}/g, // GitLab PAT
   /\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}/g, // Stripe secret / restricted keys
   /\bwhsec_[0-9A-Za-z]{16,}/g, // Stripe webhook signing secret
+  /\bsk-svcacct-[A-Za-z0-9_-]+/g, // OpenAI service-account keys
   /\bsk-[A-Za-z0-9_-]{20,}/g, // OpenAI / Anthropic / OpenRouter API keys
   /\bAIza[0-9A-Za-z_-]{35}/g, // Google API key
   /\bxox[baprs]-[A-Za-z0-9-]{10,}/g, // Slack tokens
@@ -87,6 +88,12 @@ const KNOWN_TOKEN_RES = [
 const PEM_BEGIN = '-----BEGIN '
 const PEM_END = '-----END '
 const PEM_SUFFIX = 'PRIVATE KEY-----'
+// Mirror the host cut-off key grammar: encapsulated headers, base64 body with raw or escaped line breaks, decorated lines.
+const PEM_ENCAPSULATED_HEADER_RE = /(?:\s|\\+[nrt])*(?:Proc-Type|DEK-Info):[^\n\\"'<]*/y
+const PEM_BODY_RE = /[A-Za-z0-9+/=\s\\]*/y
+const PEM_BODY_JOINT_RE = /&#(?:[xX]0*[aAdD]|0*1[03]);|[^A-Za-z0-9]+[A-Za-z0-9+/=]{40}/y
+// Mirrors host `URL_PASSWORD_RE`: the password of `scheme://user:PASS@host` (any scheme, optional user).
+const URL_PASSWORD_RE = /(:(?:\/\/|\\\/\\\/)(?:\[[^\]\s/@]*\])?[^\s/?#:@"'<>`[\]]*:)([^\s/?#"'<>`]+)(?=@)/g
 
 /** Linear `indexOf` scan for `-----BEGIN|END … PRIVATE KEY-----` (no regex backtracking on unclosed markers). */
 function pemMarker(text, prefix, from) {
@@ -103,34 +110,119 @@ function pemMarker(text, prefix, from) {
   }
 }
 
-/** Replace every complete PEM private-key block with `[redacted]` (public certificates are kept). */
-export function redactPemBlocks(text) {
-  if (!text.includes(PEM_BEGIN) || !text.includes(PEM_END)) return text
+function stickyEnd(re, text, pos) {
+  re.lastIndex = pos
+  return re.test(text) ? re.lastIndex : pos
+}
+
+/** End of the key body after a `BEGIN` marker without `END`, or `from` when no body follows (mirrors the host). */
+function unclosedPemBodyEnd(text, from) {
+  let pos = from
+  for (let next = stickyEnd(PEM_ENCAPSULATED_HEADER_RE, text, pos); next > pos;) {
+    pos = next
+    next = stickyEnd(PEM_ENCAPSULATED_HEADER_RE, text, pos)
+  }
+  for (let joint = pos; ; pos = joint) {
+    pos = stickyEnd(PEM_BODY_RE, text, joint)
+    joint = stickyEnd(PEM_BODY_JOINT_RE, text, pos)
+    if (joint === pos) break
+  }
+  while (pos > from && /[\s\\]/.test(text[pos - 1])) pos -= 1
+  return pos
+}
+
+/**
+ * Replace every PEM private-key block, cut-off ones included, with `[redacted]` (public certificates are kept).
+ * @param {string} text @param {(body: string) => boolean} isKey whether what stands after the `BEGIN` marker is a key
+ */
+export function redactPemBlocks(text, isKey = () => true) {
+  if (!text.includes(PEM_BEGIN)) return text
   let out = ''
   let pos = 0
-  for (;;) {
-    const begin = pemMarker(text, PEM_BEGIN, pos)
-    const end = begin ? pemMarker(text, PEM_END, begin.end) : null
-    if (!begin || !end) break
-    out += text.slice(pos, begin.start) + REDACTED
-    pos = end.end
+  let endsExhausted = !text.includes(PEM_END)
+  for (let begin = pemMarker(text, PEM_BEGIN, 0); begin; begin = pemMarker(text, PEM_BEGIN, pos)) {
+    const close = endsExhausted ? null : pemMarker(text, PEM_END, begin.end)
+    if (!close) endsExhausted = true
+    const end = close ? close.end : unclosedPemBodyEnd(text, begin.end)
+    const masked = end > begin.end && isKey(text.slice(begin.end, end))
+    out += text.slice(pos, begin.start) + (masked ? REDACTED : text.slice(begin.start, end))
+    pos = end
   }
   return out + text.slice(pos)
 }
 
-/** Redact credentials from free text: header lines, auth schemes, JWTs, secret query params / JSON keys, known token shapes. */
+/** Does a word, or the end of a quote, stand before it on the line? A log's time, `|` or `[info]` does not make a sentence. */
+function inSentence(text, start) {
+  let before = start - 1
+  while (text[before] === ' ' || text[before] === '\t') before -= 1
+  return before < start - 1 && /[\p{L}_'"`)]/u.test(text[before] ?? '')
+}
+
+/** End of the secret value of `name` that starts at `from`, or `from` when nothing there is to be masked. */
+function secretValueEnd(text, name, start, from) {
+  // The quote that opened `'Name: '` closes it here: the value is empty.
+  if (/["']/.test(text[from] ?? '') && text[start - 1] === text[from]) return from
+  if (stickyEnd(KEPT_VALUE_RE, text, from) > from) return from
+  const sentence = NOUN_NAME_RE.test(name) && inSentence(text, start)
+  const re = sentence ? SENTENCE_VALUE_RE : FIELD_VALUE_RE
+  re.lastIndex = from
+  const found = re.exec(text)
+  if (!found) return from
+  return sentence && !isTokenShaped(found[1]) ? from : re.lastIndex
+}
+
+/** Mask the value of every `Name: value` in text whose name is a secret one. */
+function redactFields(text) {
+  let out = ''
+  let pos = 0
+  for (const field of text.matchAll(FIELD_NAME_RE)) {
+    if (field.index < pos || !isSensitiveName(field[1])) continue
+    const from = field.index + field[0].length
+    const end = secretValueEnd(text, field[1], field.index, from)
+    if (end === from) continue
+    out += `${text.slice(pos, from)}${REDACTED}`
+    pos = end
+  }
+  return out + text.slice(pos)
+}
+
+const isPlaceholder = password => /^\[[^\]]*\]$/.test(password)
+
+const redactKnownTokens = text => KNOWN_TOKEN_RES.reduce((out, re) => out.replace(re, REDACTED), text)
+
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… [truncated]` : text)
+
+// Code that strips or builds a PEM block names both markers with no key between them; a key has a line of base64.
+const PEM_KEY_LINE_RE = /[A-Za-z0-9+/=]{40}/
+// `postgres://${user}:${password}@host`: the code puts the password in, so none is written there.
+const INTERPOLATION_RE = /^(?:[$#]?\{[^{}]*\}|\$\w+|%\w)$/
+
+/**
+ * Redact source code that somebody applies: a diff, the inserted text of a patch. They must get the code that was verified, so
+ * only what is a secret by its own shape goes: private keys, URL passwords, JWTs, known tokens. A name before a value
+ * (`key: user.id`, `token=next()`) proves nothing in code. The caller knows from the place in the document that it is code.
+ */
+export function redactCode(value) {
+  const text = redactPemBlocks(String(value ?? ''), body => PEM_KEY_LINE_RE.test(body))
+    .replace(URL_PASSWORD_RE, (all, lead, password) =>
+      (isPlaceholder(password) || INTERPOLATION_RE.test(password) ? all : `${lead}${REDACTED}`))
+    .replace(JWT_RE, REDACTED)
+  return redactKnownTokens(text)
+}
+
+/**
+ * Redact credentials from free text (source code: `redactCode`): header lines, auth schemes, JWTs, secret query params / JSON keys,
+ * known token shapes.
+ */
 export function redactText(value, { max = MAX_TEXT } = {}) {
   if (value === undefined || value === null) return ''
-  let text = redactSecrets(String(value))
-    // Values that already start with a placeholder (`[redacted]`, `[persona:…]`) are kept so a second pass is a no-op.
-    .replace(HEADER_LINE_RE, (all, prefix) => (all.slice(prefix.length).startsWith('[') ? all : `${prefix}${REDACTED}`))
+  const text = redactFields(redactPemBlocks(redactSecrets(String(value)))
+    .replace(URL_PASSWORD_RE, (all, lead, password) => (isPlaceholder(password) ? all : `${lead}${REDACTED}`)))
     .replace(AUTH_SCHEME_RE, (all, scheme, val) => (isTokenShaped(val) ? `${scheme}${REDACTED}` : all))
     .replace(JWT_RE, REDACTED)
     .replace(QUERY_PARAM_RE, (all, sep, name, eq, val) => (isSensitiveName(name) && val && !val.startsWith('[') ? `${sep}${name}${eq}${REDACTED}` : all))
     .replace(JSON_SECRET_RE, (all, prefix, name, val) => (isSensitiveName(name) && val ? `${prefix}${REDACTED}"` : all))
-  for (const re of KNOWN_TOKEN_RES) text = text.replace(re, REDACTED)
-  text = redactPemBlocks(text)
-  return text.length > max ? `${text.slice(0, max)}… [truncated]` : text
+  return cut(redactKnownTokens(text), max)
 }
 
 /** Redact secret-bearing query parameters in a path+query or absolute URL. */
@@ -374,8 +466,8 @@ export function proofFacts(finding, spec) {
 
 // --- cURL reproduction ----------------------------------------------------------------------------
 
-/** POSIX single-quote a shell argument. */
-export function shellQuote(value) {
+/** Single-quote an argument of the cURL command, which the prompt shows as a `bash` block on every OS. */
+function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`
 }
 
@@ -404,15 +496,23 @@ export function curlForRequest(req, { fallbackOrigin } = {}) {
   return parts.join(' \\\n  ')
 }
 
-/** Redacted cURL reproduction (control + probe steps first), or `null` when no replayable request is known. */
+/**
+ * Redacted cURL of the requests a replay spec names, each once, or `null` when no replayable request is known. The spec of a
+ * proof names the request that shows the finding twice (probe and control): that is one command, not a comparison.
+ */
 export function redactedCurl(finding, spec, runData) {
   const steps = replaySteps(spec?.spec)
   if (steps.length) {
-    const runnable = steps.filter(s => s.role !== 'cleanup')
-    const blocks = runnable.slice(0, MAX_CURL_STEPS).map(s => {
+    const byCommand = new Map()
+    for (const s of steps.filter(s => s.role !== 'cleanup')) {
+      const command = curlForRequest(s.request, { fallbackOrigin: finding?.origin })
+      if (!byCommand.has(command)) byCommand.set(command, s)
+    }
+    const runnable = [...byCommand]
+    const blocks = runnable.slice(0, MAX_CURL_STEPS).map(([command, s]) => {
       const label = [s.role, s.id].filter(Boolean).join(' ')
       const desc = s.description ? ` — ${redactText(s.description, { max: 160 }).replace(/\s+/g, ' ')}` : ''
-      return `# ${label || 'step'}${desc}\n${curlForRequest(s.request, { fallbackOrigin: finding?.origin })}`
+      return `# ${label || 'step'}${desc}\n${command}`
     })
     const omitted = runnable.length - MAX_CURL_STEPS
     if (omitted > 0) blocks.push(`# … ${omitted} more step(s) omitted; the full chain is in the replay spec (kovo_verify_fix replays all of it).`)
@@ -449,13 +549,26 @@ export function summarizeFinding(finding, runData, runId) {
   }
 }
 
-/** Full structured, redacted finding detail for `kovo_get_finding`. */
-export function findingDetail(finding, runData, runId) {
+/** The steps as one script, `null` when the server says one is missing; else what the replay spec names. */
+function wholeWay(found, named) {
+  const steps = found?.reproduction
+  if (steps?.kind === 'steps') return redactText(steps.script, { max: Number.POSITIVE_INFINITY })
+  return steps?.kind === 'incomplete' ? null : named()
+}
+
+/**
+ * Full structured, redacted finding detail for `kovo_get_finding` and `findings.json`. `found`: the server's plain title and
+ * steps for it (`report-steps.mjs`); `null` when the server gave none.
+ * @param {any} finding @param {any} runData @param {string} runId
+ * @param {import('./report-steps.mjs').FindingReproduction | null} found
+ */
+export function findingDetail(finding, runData, runId, found = null) {
   const spec = findReplaySpec(runData, finding)
   const retests = retestHistory(runData, finding.id)
   const codeLocations = Array.isArray(finding.codeLocations) ? finding.codeLocations : []
   return {
     ...summarizeFinding(finding, runData, runId),
+    ...(found === null ? {} : { title: redactText(found.title), category: found.className ?? finding.category ?? null }),
     verificationStatus: finding.verificationStatus ?? null,
     disposition: findingDisposition(finding),
     project: runData?.project?.name ?? null,
@@ -480,7 +593,6 @@ export function findingDetail(finding, runData, runId) {
       startLine: loc.startLine,
       endLine: loc.endLine,
       ...(loc.label ? { label: redactText(loc.label, { max: 200 }) } : {}),
-      ...(loc.snippet ? { snippet: redactText(loc.snippet, { max: MAX_SNIPPET }) } : {}),
     })),
     proof: proofFacts(finding, spec),
     retests: retests.slice(0, MAX_RETESTS).map(r => ({
@@ -493,7 +605,8 @@ export function findingDetail(finding, runData, runId) {
       codeLocations: Math.max(0, codeLocations.length - MAX_CODE_LOCATIONS),
       retests: Math.max(0, retests.length - MAX_RETESTS),
     },
-    curl: redactedCurl(finding, spec, runData),
+    curl: wholeWay(found, () => redactedCurl(finding, spec, runData)),
+    reproduction: found?.reproduction ?? null,
   }
 }
 
@@ -514,6 +627,11 @@ function replayLine(replay) {
   return `Last replay verdict: ${replay.verdict}; control ${controlLabel(replay.controlPassed)}${steps}`
 }
 
+/** What a finding says when its list of places is cut, as a list item; `null` when it has them all. @returns {string | null} */
+export function omittedPlacesLine(detail) {
+  return detail.omitted?.codeLocations ? `- … ${detail.omitted.codeLocations} more source location(s) omitted` : null
+}
+
 function bullet(lines) {
   return lines.filter(Boolean).map(line => `- ${line}`).join('\n')
 }
@@ -522,34 +640,47 @@ function code(text) {
   return `\`${String(text).replace(/`/g, "'")}\``
 }
 
-/** Markdown fix brief for a coding agent. `detail` is the output of `findingDetail`. */
+/**
+ * Markdown fix brief for a coding agent. `detail` is the output of `findingDetail`, or a finding seen live and judged
+ * (`LiveVerifiedFinding` in `live-verified.mjs`): that one has no severity, no replay and no triage, and is never called proven.
+ */
 export function formatFixPrompt(detail) {
+  // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again.
   const sections = []
-  sections.push(`# Fix: ${detail.title}`)
-  sections.push(bullet([
-    `**Severity:** ${String(detail.severity).toUpperCase()}${detail.reportedSeverity ? ` (reported ${detail.reportedSeverity}, operator override)` : ''}`,
+  const addProse = text => sections.push(redactText(text, { max: Number.POSITIVE_INFINITY }))
+  const disposition = detail.disposition ?? findingDisposition(detail)
+  const seenLive = disposition === 'live_verified'
+  addProse(`# Fix: ${detail.title}`)
+  addProse(bullet([
+    seenLive
+      ? `**Level:** ${LIVE_VERIFIED} (not proven, no severity)`
+      : `**Severity:** ${String(detail.severity).toUpperCase()}${detail.reportedSeverity ? ` (reported ${detail.reportedSeverity}, operator override)` : ''}`,
     detail.cwe ? `**CWE:** ${detail.cwe}` : null,
     detail.category ? `**Category:** ${detail.category}` : null,
-    `**Status:** ${detail.status}${detail.verificationTier ? ` · tier ${detail.verificationTier}` : ''} · triage ${detail.triageStatus}`,
+    seenLive
+      ? null
+      : `**Status:** ${detail.status}${detail.verificationTier ? ` · tier ${detail.verificationTier}` : ''} · triage ${detail.triageStatus}`,
     detail.endpoint ? `**Endpoint:** ${code(detail.endpoint)}` : detail.origin ? `**Origin:** ${code(detail.origin)}` : null,
     `**Kovo finding:** ${code(detail.id)} in run ${code(detail.runId)}`,
   ]))
 
   const observed = [detail.reason, detail.impact ? `**Impact:** ${detail.impact}` : null, detail.verification ? `**How it was verified:** ${detail.verification}` : null]
   // Only runtime-confirmed rows may claim confirmation; leads and static advisories say what they are.
-  const disposition = detail.disposition ?? findingDisposition(detail)
-  const observedHeading = disposition === 'confirmed'
-    ? '## What Kovo confirmed'
-    : disposition === 'advisory'
-      ? '## What Kovo verified statically (not runtime-confirmed)'
-      : '## Unverified lead (not confirmed by Kovo)\n\nKovo did not confirm this observation; reproduce it before changing code.'
-  sections.push(`${observedHeading}\n\n${observed.filter(Boolean).join('\n\n')}`)
+  const observedHeading = seenLive
+    ? `## What Kovo saw (not proven)\n\n${LIVE_VERIFIED_MEANS}`
+    : disposition === 'confirmed'
+      ? '## What Kovo confirmed'
+      : disposition === 'advisory'
+        ? '## What Kovo verified statically (not runtime-confirmed)'
+        : '## Unverified lead (not confirmed by Kovo)\n\nKovo did not confirm this observation; reproduce it before changing code.'
+  addProse(`${observedHeading}\n\n${observed.filter(Boolean).join('\n\n')}`)
 
   if (detail.codeLocations?.length) {
-    sections.push(`## Source locations\n\n${detail.codeLocations.map(loc => {
-      const head = `- ${code(`${loc.file}:${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`)} (${loc.repo})${loc.label ? ` — ${loc.label}` : ''}`
-      return loc.snippet ? `${head}\n\n\`\`\`\n${loc.snippet.replace(/```/g, "'''")}\n\`\`\`` : head
-    }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
+    const omitted = omittedPlacesLine(detail)
+    addProse(`## Source locations\n\nOpen these lines in the source; this brief does not quote them.\n\n${detail.codeLocations.map(loc => {
+      const lines = `${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`
+      return `- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`
+    }).join('\n')}${omitted === null ? '' : `\n${omitted}`}`)
   }
 
   const proof = detail.proof ?? {}
@@ -568,23 +699,27 @@ export function formatFixPrompt(detail) {
     proof.composite ? `Composite chain (${proof.composite.hopCount} hop(s)) → ${proof.composite.terminalVulnClass ?? 'terminal impact'}: ${proof.composite.hops.map(h => `${h.hopId ?? '?'}${h.target ? ` ${h.target}` : ''}`).join(' → ')}` : null,
     detail.counterevidence ? `Counterevidence considered: ${detail.counterevidence}` : null,
   ]
-  if (proofLines.some(Boolean)) sections.push(`## Proof\n\n${bullet(proofLines)}`)
+  if (proofLines.some(Boolean)) addProse(`## ${seenLive ? 'What speaks against it' : 'Proof'}\n\n${bullet(proofLines)}`)
 
   if (detail.curl) {
-    sections.push(`## Reproduce (secrets redacted)\n\nRun only against the environment you are authorized to test. Replace \`[redacted]\` / \`<session …>\` placeholders with a test account's credentials.\n\n\`\`\`bash\n${detail.curl}\n\`\`\``)
+    addProse(`## Reproduce (secrets redacted)\n\nRun only against the environment you are authorized to test. Replace \`[redacted]\` / \`<session …>\` placeholders with a test account's credentials.\n\n\`\`\`bash\n${detail.curl}\n\`\`\``)
   }
 
   const checklist = [
+    ...(seenLive ? ['Check that this is a fault and not intended, before you change any code.'] : []),
     ...(detail.remediation ? detail.remediation.split(/\n+|(?<=\.)\s+(?=[A-Z])/).map(s => s.trim().replace(/^[-*]\s*/, '')).filter(Boolean) : []),
     'Add a regression test that replays the request above and asserts the fixed (denied/sanitized) behavior.',
   ]
-  sections.push(`## Remediation checklist\n\n${checklist.map(item => `- [ ] ${item}`).join('\n')}`)
+  addProse(`## Remediation checklist\n\n${checklist.map(item => `- [ ] ${item}`).join('\n')}`)
 
+  const rescan = kovoCommand(['scan', '--origin', detail.origin ?? '<origin>'])
   const verifyArgs = JSON.stringify({ findingId: detail.id, runId: detail.runId })
-  sections.push(detail.replayable
+  addProse(detail.replayable
     ? `## Verify the fix\n\nDeploy the fix to the scanned environment, then call the \`kovo_verify_fix\` tool with ${code(verifyArgs)}. Kovo re-runs its recorded replay spec server-side and reports \`fixed: true\` when the issue no longer reproduces. If it is fixed, mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`
-    : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`kovo scan --origin ${detail.origin ?? '<origin>'}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
+    : seenLive
+      ? '## Verify the fix\n\nKovo has no replay of this finding, so `kovo_verify_fix` cannot check it. '
+        + `Deploy the fix, repeat the steps above, and scan again (\`${rescan}\`).`
+      : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`${rescan}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
 
-  // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again.
-  return `${redactText(sections.join('\n\n'), { max: Number.POSITIVE_INFINITY })}\n`
+  return `${sections.join('\n\n')}\n`
 }

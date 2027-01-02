@@ -49,6 +49,7 @@ import {
   planOf,
   type RecordRecipe,
   recipeOf,
+  settledVulnOf,
   type ScenarioEntry,
   type TwinMode,
 } from './record-cell.ts'
@@ -697,6 +698,8 @@ export function mutationVariant(m: RecallMutation): {
 
 export type MutantVerdict =
   | { readonly kind: 'confirmed' }
+  /** An {@link settledVulnOf} `effect_policy_open` seed settled exactly there: its Tier 2 lead survived the mutation. */
+  | { readonly kind: 'open_policy' }
   | {
       readonly kind: 'rejected'
       readonly rejectCode: string
@@ -760,14 +763,19 @@ export function verdictOf(ex: ExecutedTwinCell): MutantVerdict {
   if (prove.confirmed) return { kind: 'confirmed' }
   if (reachedNoProveRound(prove))
     return { kind: 'invalid', reason: `no kernel round: ${prove.failedStage}/${prove.reasonCode}` }
+  const { entry, mode } = ex.result
   const rejectCode = prove.reasonCode ?? prove.failedStage ?? 'unknown'
+  if (rejectCode === settledVulnOf(entry.scenario))
+    return mode === 'vuln'
+      ? { kind: 'open_policy' }
+      : { kind: 'vacuous', rejectCode, failedStage: prove.failedStage ?? null }
   const host = SCRIPT_HOP_CODES.has(rejectCode) || prove.preflightRefused === true
   const failedStage = prove.failedStage ?? null
   return { kind: 'rejected', rejectCode, failedStage, hop: host ? 'host' : 'kernel' }
 }
 
 /**
- * Group recall-killer discoveries: every fired vuln cell that no longer confirms, keyed by `(mutation, rejectCode, hop)`.
+ * Group recall-killer discoveries: every fired vuln cell that lost its settled verdict, keyed by `(mutation, rejectCode, hop)`.
  * A clean cell is never a discovery; a clean cell that confirms (or persisted a confirmed KIS) is a clean-twin FP.
  */
 export function summarize(
@@ -821,9 +829,9 @@ export function summarize(
   }
 }
 
-/** Passing seeds: `active`, runnable registry scenarios (the caller filters by stem). */
+/** Passing seeds: settled ({@link settledVulnOf}), runnable registry scenarios (the caller filters by stem). */
 export const passingCandidates = (catalog: readonly ScenarioEntry[]): ScenarioEntry[] =>
-  catalog.filter(e => e.scenario.status.kind === 'active' && recipeOf(e).kind === 'runnable')
+  catalog.filter(e => settledVulnOf(e.scenario) !== null && recipeOf(e).kind === 'runnable')
 
 /** Default fail-closed per-cell wall: a pathological combo is scored `invalid`, never left hanging the sweep. */
 export const DEFAULT_CELL_TIMEOUT_MS = 15_000

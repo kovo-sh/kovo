@@ -52,6 +52,8 @@ export interface SessionHeaderCandidates {
   readonly witnesses: readonly string[]
   /** Whether the sign-in's own answer issued one of them; else only later answers did, as they do a workspace id. */
   readonly issuedBySignIn: boolean
+  /** URLs of the origin's own `GET`s whose answer gave one of the values: replayed, they tell who may read it. */
+  readonly issuers: ReadonlySet<string>
 }
 
 const headerKey = (name: string, value: string): string => `${name.toLowerCase()}\0${value}`
@@ -75,21 +77,42 @@ export function jsonLeaves(body: string | undefined): string[] {
   return out
 }
 
+/** A credential value whole, and without its auth scheme when it has one: the forms that hold all of its secret. */
+const wholeForms = (value: string): string[] => {
+  const remainder = credentialRemainder(value)
+  return remainder === null ? [value] : [value, remainder]
+}
+
 /**
- * Add every response header value and scalar JSON body leaf of a response to `issued`, each also without its auth
- * scheme: an app that answers `"Bearer abc"` may read `abc` from a header of its own.
+ * Every response header value and scalar JSON body leaf of an answer, each also without its auth scheme: an app that
+ * answers `"Bearer abc"` may read `abc` from a header of its own.
  */
-function recordIssued(issued: Set<string>, exchange: CapturedExchange): void {
+function issuedValues(
+  answer: Pick<CapturedExchange, 'responseHeaders' | 'responseBody'>,
+): Set<string> {
+  const issued = new Set<string>()
   const issue = (value: string): void => {
-    issued.add(value)
-    const remainder = credentialRemainder(value)
-    if (remainder !== null) issued.add(remainder)
+    for (const form of wholeForms(value)) issued.add(form)
   }
-  for (const [name, raw] of Object.entries(exchange.responseHeaders)) {
+  for (const [name, raw] of Object.entries(answer.responseHeaders)) {
     if (name.toLowerCase() === 'set-cookie') continue
     for (const value of typeof raw === 'string' ? raw.split('\n') : raw) issue(value.trim())
   }
-  for (const value of jsonLeaves(exchange.responseBody)) issue(value)
+  for (const value of jsonLeaves(answer.responseBody)) issue(value)
+  return issued
+}
+
+/** The names of `headers` whose whole value an answer gave (a part of one, as an account name is, says nothing). */
+export function headersGivenBy(
+  answer: Pick<CapturedExchange, 'responseHeaders' | 'responseBody'>,
+  headers: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  const issued = issuedValues(answer)
+  return new Set(
+    [...headers].flatMap(([name, value]) =>
+      wholeForms(value).some(form => issued.has(form)) ? [name] : [],
+    ),
+  )
 }
 
 /** What RFC 7617 packs into one `token68`: the user-id before the first `:` and the password after it; or nothing. */
@@ -122,7 +145,7 @@ function isCandidate(name: string, value: string): boolean {
 /** The headers of one signed-in request whose values an earlier answer issued. */
 function sessionHeadersOf(
   exchange: CapturedExchange,
-  issued: ReadonlySet<string>,
+  issued: Pick<ReadonlySet<string>, 'has'>,
   pageOwn: ReadonlySet<string>,
   typed: ReadonlySet<string>,
 ): Array<[string, string]> {
@@ -155,13 +178,15 @@ export function issuedSessionHeaders(input: {
   readonly receivesCredentials: (origin: string) => boolean
 }): Map<string, SessionHeaderCandidates> {
   const typed = new Set(typedValues(input.signIn).filter(value => value.length > 0))
-  const issued = new Set<string>()
+  /** Every value an answer gave, with the URLs of the `GET`s that gave it. */
+  const issued = new Map<string, Set<string>>()
   const signInIssued = new Set<string>()
   /** Header lines the page sent signed out, or before any answer gave their value: its own, whoever repeats them. */
   const pageOwn = new Set<string>()
   const byOrigin = new Map<string, SessionHeaderCandidates>()
   let signInSent = input.signIn.kind === 'interactive_capture'
   for (const exchange of input.exchanges) {
+    const isGet = exchange.method.toUpperCase() === 'GET'
     if (!URL.canParse(exchange.url)) continue
     const { origin } = new URL(exchange.url)
     const isSignIn = requestBodySlots(exchange).some(([, value]) => typed.has(value))
@@ -169,14 +194,18 @@ export function issuedSessionHeaders(input: {
       const headers = sessionHeadersOf(exchange, issued, pageOwn, typed)
       if (headers.length > 0) {
         const seen = byOrigin.get(origin)
-        const isWitness =
-          exchange.method.toUpperCase() === 'GET' && isHttp2xxStatus(exchange.status ?? null)
+        const isWitness = isGet && isHttp2xxStatus(exchange.status ?? null)
+        const givenAt = headers
+          .flatMap(([, value]) => wholeForms(value))
+          .flatMap(form => [...(issued.get(form) ?? [])])
+          .filter(url => new URL(url).origin === origin)
         byOrigin.set(origin, {
           headers: new Map([...(seen?.headers ?? []), ...headers]),
           witnesses: [...(seen?.witnesses ?? []), ...(isWitness ? [exchange.url] : [])],
           issuedBySignIn:
             seen?.issuedBySignIn === true ||
             sessionHeadersOf(exchange, signInIssued, pageOwn, typed).length > 0,
+          issuers: new Set([...(seen?.issuers ?? []), ...givenAt]),
         })
       }
     }
@@ -186,8 +215,11 @@ export function issuedSessionHeaders(input: {
     }
     signInSent ||= isSignIn
     if (signInSent && (exchange.status ?? 0) < 400 && input.issuesSessions(origin)) {
-      recordIssued(issued, exchange)
-      if (isSignIn) recordIssued(signInIssued, exchange)
+      for (const value of issuedValues(exchange)) {
+        const urls = issued.get(value) ?? new Set<string>()
+        issued.set(value, isGet ? urls.add(exchange.url) : urls)
+        if (isSignIn) signInIssued.add(value)
+      }
     }
   }
   return byOrigin

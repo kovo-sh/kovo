@@ -3,11 +3,16 @@
  * (custom CSRF header minted in a JSON body), JWT `exp` refresh scheduling, and the observed custody manifest's
  * exact-tuple allow/deny for a self-hosted IdP refresh endpoint. Pure loopback, no browser binary.
  */
-import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
+import {
+  asAuthBrowserDriver,
+  idleBrowserCdp,
+  inFormField,
+} from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { egressVerdict, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
@@ -51,6 +56,7 @@ import affordanceCatalog from '../src/server/boundary/auth/login-affordances.dat
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -700,6 +706,7 @@ function cookieOnlyBrowser(freshState: PlaywrightStorageState) {
           async newPage() {
             return page
           },
+          browser: idleBrowserCdp,
           async addInitScript() {},
           async route() {},
           async routeWebSocket() {},
@@ -888,6 +895,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     resolveHost: async () => ['127.0.0.1'],
     launchBrowser: async () => browser,
     launchBrowserSession: undefined,
+    beginWrites: () => () => undefined,
     mfaAbortMessage: (email: string) => `MFA required for ${email}`,
     async assertCredentialTarget(rawUrl: string) {
       return { url: new URL(rawUrl), addresses: ['127.0.0.1'], exactAllowlisted: true }
@@ -897,7 +905,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     },
     finishSession: (_path: string | undefined, session: unknown) => session,
     async browserHostSafety() {
-      return { safe: true, addresses: ['127.0.0.1'] }
+      return { ok: true, value: { safe: true, addresses: ['127.0.0.1'] } }
     },
     async createFormLoopbackProxy() {
       return {
@@ -918,33 +926,39 @@ test('browser login on a single-page identifier+password form sends exactly one 
   } as unknown as ResolvedPersona
 
   const started = performance.now()
-  const result = await runSignInPair(
-    deps,
-    {
-      persona,
-      config: {
-        adapter: 'browser_session',
+  const result = succeeded(
+    await runSignInPair(
+      deps,
+      {
+        persona,
+        config: {
+          adapter: 'browser_session',
+          email: 'alice@corp.local',
+          loginUrl: `${origin}/login`,
+        },
         email: 'alice@corp.local',
-        loginUrl: `${origin}/login`,
+        password: 'correct-horse-canary',
+        targetOrigin: origin,
+        plaintext: 'https_only',
+        signIn: {
+          idpOrigins: [],
+          assetOrigins: [],
+          listedOrigins: [],
+          emailCode: { kind: 'none' },
+          vendorRoutes: { kind: 'none' },
+          publicHeaders: [],
+          gateway: { kind: 'none' },
+        },
+        afterSignIn: CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signal: undefined,
+        tenantId: null,
+        persist: false,
+        peerCredentials: () => new Set(),
       },
-      email: 'alice@corp.local',
-      password: 'correct-horse-canary',
-      targetOrigin: origin,
-      plaintext: 'https_only',
-      signIn: {
-        idpOrigins: [],
-        assetOrigins: [],
-        emailCode: { kind: 'none' },
-        vendorRoutes: { kind: 'none' },
-        publicHeaders: [],
-      },
-      afterSignIn: CLOSE_AFTER_SIGN_IN,
-      signal: undefined,
-      tenantId: null,
-      persist: false,
-      peerCredentials: () => new Set(),
-    },
-    { kind: 'no_run' },
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
   checkPerfBudget({
     file: import.meta.filename,

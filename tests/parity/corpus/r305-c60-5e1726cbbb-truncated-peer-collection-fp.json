@@ -5,9 +5,10 @@
   "description": "C60 peer-isolation baseline completeness. Two equal-tier members of tenant A. The victim creates task 88213 with a fresh canary in project 4410. The peer's baseline reads the probe's own concrete parent collection /api/projects/4410/tasks, which answers a bare JSON array of one row with `X-Total-Count: 50`: the server served only the first page, so the omission of 88213 says nothing about the peer's whole view. A bare JSON array was always read as the whole collection, so the truncated page satisfied `collection_absence` and the anonymous 401 confirmed a horizontal peer IDOR. Any wire slice signal (206, Content-Range, Link, broker cut mark, or an X-Total-Count other than the row count) now marks the baseline partial, so this rejects with `missing_attacker_baseline_control`. Clean twin: the same 200 bare array without the X-Total-Count header (or with `X-Total-Count: 1`) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-isolation.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

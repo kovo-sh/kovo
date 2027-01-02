@@ -25,10 +25,13 @@
  * live session. principal_b's read is served before the probe and the byte-identical replay on the same credential is
  * auth-denied after it; an older bystander session of a third principal is served before principal_b's reads and again
  * after principal_b's denial (a global expiry, restart or key rotation would end it too), on a read the target denies
- * `401` / `403` without credentials (data it serves to anyone shows no live session); the probe never presents the
+ * `401` / `403` without its one credential (data it serves to anyone shows no live session); the probe never presents the
  * principal_b's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
  * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
+ * A second bystander read before principal_b's is one more answer the bystander's replay must repeat. The ended session
+ * is credited only while it holds (`protocolStateDeleteHeld`): a later exchange of it, on any page of the origin, that is
+ * no whole `401` rejects, bar a page or redirect the round proves public.
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -39,8 +42,10 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { isBatchOperation } from '../../protocol/operation-ir.ts'
+import { isObservedOperation } from '../support/observed-operation.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
-import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import { percentDecoded, unauthControlDenied } from '../support/unauth-denial-parity.ts'
 import {
   REDEMPTION_REJECTS,
@@ -51,12 +56,24 @@ import {
 import {
   decodeReadArm,
   envelopeReadingAdmits,
+  NOT_JSON,
   readArmServes,
   readEnvelope,
   readWriteOutcome,
+  wireResponseContinuedFrom,
   writeOutcomeCredits,
+  type EnvelopeScope,
   type ReadArmDecode,
+  type WireLivenessBaseline,
+  type WireResponse,
 } from '../support/protocol-state-arms-view.ts'
+import { protocolStateDeleteHeld } from '../support/delete-held.ts'
+import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
+import {
+  credentialHeaderEntries,
+  isMaskedWireValue,
+  isVolatileTransportHeader,
+} from '../support/request-credentials.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -261,7 +278,16 @@ interface RoundView {
   readonly responseText: (x: StepArm) => string | null
   /** Credit: a whole `2xx` whose observed raw response (none sent included) carries no failure under any reading. */
   readonly sealedAccepted: (x: StepUpArm) => boolean
+  /** {@link sealedAccepted} of a read arm: a single non-batch read's array slots are rows ({@link EnvelopeScope}). */
+  readonly sealedReadAccepted: (x: StepUpArm) => boolean
 }
+
+/** The request may carry several operations: a decoded batch, or one no codec read whole (fail closed). */
+function mayBatch(view: EvidenceView, r: AttestedExchangeRef): boolean {
+  const op = view.decodedOperation(r)
+  return !op.ok || !isObservedOperation(op.value) || isBatchOperation(op.value)
+}
+const envelopeScope = (isBatch: boolean): EnvelopeScope => (isBatch ? 'operation' : 'single_read')
 
 /** Urlencoded fields of a single-`Content-Type` form request as own properties; a repeated key is two readings. */
 function sealedForm(view: EvidenceView, r: AttestedExchangeRef, text: string): unknown {
@@ -324,15 +350,31 @@ function sealRound(xs: readonly StepArm[]): RoundView | null {
   }
   const requestText = (x: StepArm) => rawText(x, 'request')
   const responseText = (x: StepArm) => rawText(x, 'response')
-  const sealedAccepted = (x: StepUpArm): boolean => {
-    const r = ref(x)
-    if (!H.accepted(x, 'credit') || !r || responseText(x) === null) return false
+  const acceptedIn = (x: StepUpArm, r: AttestedExchangeRef, scope: EnvelopeScope): boolean => {
+    const clean = (json: unknown) => envelopeReadingAdmits(readEnvelope(json, scope), 'credit')
+    if (H.okReading(x.status) !== 'whole_ok' || !clean(x.responseJson)) return false
+    if (responseText(x) === null) return false
     const walk = view.walkPayload(r, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
     const json = view.responseJson(r)
-    return 'kind' in json || envelopeReadingAdmits(readEnvelope(view.read(json)), 'credit')
+    return 'kind' in json || clean(view.read(json))
   }
-  return Object.freeze({ precedes, requestPayload, requestText, responseText, sealedAccepted })
+  const sealedAccepted = (x: StepUpArm): boolean => {
+    const r = ref(x)
+    return r !== null && acceptedIn(x, r, 'operation')
+  }
+  const sealedReadAccepted = (x: StepUpArm): boolean => {
+    const r = ref(x)
+    return r !== null && acceptedIn(x, r, envelopeScope(mayBatch(view, r)))
+  }
+  return Object.freeze({
+    precedes,
+    requestPayload,
+    requestText,
+    responseText,
+    sealedAccepted,
+    sealedReadAccepted,
+  })
 }
 
 /** The one arm every other arm of `xs` provably follows (`first`) or precedes; `null` = not totally ordered. */
@@ -411,7 +453,7 @@ const writeCredited = (rv: RoundView, x: StepUpArm): boolean =>
   writeOutcomeCredits(
     readWriteOutcome(x, {
       sealedAccepted: rv.sealedAccepted,
-      writeAccepted,
+      writeAccepted: y => writeAccepted(y, 'credit'),
       refused: H.isExplicitDenial,
     }),
   )
@@ -435,7 +477,7 @@ function rotatedLogins(
   if (!writeCredited(rv, neu) || !mintedTo(neu, p)) return 'new_session_unattested'
   const fp = mintedFp(neu)
   if (credentialSeenBefore(rv, fp, neu, seen)) return 'new_session_unattested'
-  const served = rv.sealedAccepted(rb) && readArmServes(read)
+  const served = rv.sealedReadAccepted(rb) && readArmServes(read)
   const fresh = served && H.principal(rb) === p && H.fingerprint(rb) === fp
   return fresh ? null : 'new_session_unattested'
 }
@@ -544,15 +586,14 @@ export const MIN_REDEEMED_SECRET_CHARS = 12
 // ===== Sealed per-arm wire planes =====
 
 const LIFECYCLE_SEAL_EPOCH = Object.freeze({ id: 'protocol-state-session-lifecycle' })
-const NOT_JSON: unique symbol = Symbol('not-json')
 
-interface ArmPlanes {
+interface ArmPlanes extends WireResponse {
   /** Decoded request wire body: raw JSON, else a single-reading urlencoded form; `undefined` = no body sent. */
   readonly request: unknown
   /** Raw request wire body (`''` = no body sent). */
   readonly requestText: string
-  /** Decoded response JSON; `NOT_JSON` = observed non-JSON text. */
-  readonly response: unknown
+  /** The request may carry several operations ({@link mayBatch}). */
+  readonly isBatch: boolean
 }
 
 /** `x` sealed alone (order custody is irrelevant to its planes) with its ref; `null` when the seal refuses. */
@@ -585,22 +626,23 @@ function planesOf(x: ProtocolReadArm): ArmPlanes | null {
     return null
   const json = view.responseJson(r)
   const response = 'kind' in json ? NOT_JSON : view.read(json)
+  const served = { response, responseText: view.read(res), isBatch: mayBatch(view, r) }
   const req = view.rawBodyText(r, 'request')
   if ('kind' in req)
     return req.suffix === 'envelope_absent'
-      ? { request: undefined, requestText: '', response }
+      ? { request: undefined, requestText: '', ...served }
       : null
   const text = view.read(req)
-  if (text.trim() === '') return { request: undefined, requestText: '', response }
+  if (text.trim() === '') return { request: undefined, requestText: '', ...served }
   const reqWalk = view.walkPayload(r, 'request', null)
   // A walked body holds no repeated key, so the reviewed decode leaf's single reading is the wire's; a scalar is none.
   if (reqWalk.kind !== 'unwalked') {
     const request = H.asJson(text)
-    return request === undefined ? null : { request, requestText: text, response }
+    return request === undefined ? null : { request, requestText: text, ...served }
   }
   if (reqWalk.fact.suffix !== 'json_malformed') return null
   const form = sealedForm(view, r, text)
-  return form === UNOBSERVED ? null : { request: form, requestText: text, response }
+  return form === UNOBSERVED ? null : { request: form, requestText: text, ...served }
 }
 
 /** Credit-side service: a whole `2xx` (never a per-item `207`) and an observed raw response with no failure envelope. */
@@ -608,6 +650,17 @@ function servedOnWire(x: ProtocolReadArm): boolean {
   const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
   const json = p === null || p.response === NOT_JSON ? undefined : p.response
   return p !== null && envelopeReadingAdmits(readEnvelope(json), 'credit')
+}
+
+/**
+ * recall-3a5777b548: a liveness read was served: {@link servedOnWire} under the read's own {@link EnvelopeScope}, and the
+ * decoded read served everything it selected. Its sealed planes, or `null` when it was not served.
+ */
+function servedReadPlanes(x: ProtocolReadArm, read: ReadArmDecode): ArmPlanes | null {
+  const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
+  if (p === null || !readArmServes(read)) return null
+  const json = p.response === NOT_JSON ? undefined : p.response
+  return envelopeReadingAdmits(readEnvelope(json, envelopeScope(p.isBatch)), 'credit') ? p : null
 }
 
 /** Explicit 401 / 403 on the wire (a redirect, throttle, 5xx or 404 never reads as an ended session or a denial). */
@@ -622,20 +675,54 @@ const outsideWindow = (x: H.ProtocolExchange, open: LifecycleArm, close: Lifecyc
 
 /**
  * C-BIND-2 / c60-fce987ea7f G3: `ctrl` is a bound control arm of the probe (`controlArmBound`) running its decoded
- * operation. c60-8c7ee98750: a redemption twin keeps its anchor's body keys and shape; its client / secret leaf values
- * and its principal differ by construction and the oracle binds each itself (`requestTextModulo`, `requestCarries`,
- * the actor / anonymous / registered-principal custody checks), so the arm relation is `caller_bound`.
+ * operation. Its principal differs by construction and the oracle binds it itself (the actor / anonymous /
+ * registered-principal custody checks), so the arm relation is `caller_bound`. Its body relates by `body`:
+ * c60-ff122bee44: a denied control of the probe sends the probe's own body (`DENIED_BODY_EQUAL`), for a refusal of
+ * another body value says nothing about the probe's ({@link deniedControlGap}). c60-8c7ee98750: a redemption twin keeps only its anchor's keys and
+ * shape (`CALLER_BOUND_SHAPE`), for the oracle binds its client / secret leaves (`requestTextModulo`, `requestCarries`).
  */
 function boundOperation(
   ctrl: ProtocolReadArm,
   probe: ProtocolReadArm,
+  body: DeniedControlBody,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
   if (
-    controlArmBound(probe, ctrl, 'caller_bound', CALLER_BOUND_SHAPE) &&
+    controlArmBound(probe, ctrl, 'caller_bound', body) &&
     bindEvidence([armOperation(probe, ctrl)]).bound
   )
     return null
   return operationBindingSuffix(bindEvidence([armOperation(probe, ctrl)])) ?? 'target_mismatch'
+}
+
+/** `credential` as a JSON leaf carries it, then as an urlencoded pair does. */
+const wireSpellings = (credential: string): readonly string[] => [
+  credential,
+  new URLSearchParams([['', credential]]).toString().slice(1),
+]
+
+/**
+ * {@link boundOperation} of a denied redemption control: the probe's own body, apart from the one slot where the probe
+ * carries its `minted` credential in the body (RFC 6750 §2.2), for a denied control holds another one or none. The slot
+ * frees nothing {@link CALLER_BOUND_SHAPE} refuses (a control in another body encoding never binds).
+ */
+function deniedControlGap(
+  ctrl: ProtocolReadArm,
+  probe: ProtocolReadArm,
+  minted: string | null,
+): ReturnType<typeof boundOperation> {
+  const gap = boundOperation(ctrl, probe, DENIED_BODY_EQUAL)
+  if (gap === null || minted === null || boundOperation(ctrl, probe, CALLER_BOUND_SHAPE)) return gap
+  const slotOnly = wireSpellings(minted).some(
+    canary => !boundOperation(ctrl, probe, { kind: 'canary_leaves', canary, replayOf: null }),
+  )
+  return slotOnly ? null : gap
+}
+
+/** `x`'s request with its own `credential` folded, whatever fingerprint the host gave it; `null` = not carried. */
+function textModuloCredential(x: ProtocolReadArm, credential: string): string | null {
+  const bare = { ...x, credentialFingerprint: null }
+  const texts = wireSpellings(credential).map(v => H.requestTextModulo(bare, v))
+  return texts.find(t => t !== null) ?? null
 }
 
 // ===== forced_session_invalidation =====
@@ -650,6 +737,33 @@ const isAnonymousReplay = (read: ProtocolReadArm, x: ProtocolReadArm): boolean =
   credentialFree(x) &&
   controlArmBound(read, x, 'credential_free') &&
   bindEvidence([armOperation(read, x)]).bound
+
+/**
+ * P0 c75c8bbae5: whether the credential-free replay of `read` drops only its session. The replay sends none of the read's
+ * wire atoms, so beside any second one (an edge-check cookie) its denial may come from a gate that is not the session,
+ * and the read may still be public. Exactly one attested atom, from the persona's vault, isolates the session (a lone jar
+ * or caller cookie may be the gate's own). A pre-W1 record carries no atoms and reads legacy, as in every arm pairing; an
+ * unattested identity never binds a replay at all.
+ */
+function replayDropsOnlySession(read: ProtocolReadArm): boolean {
+  const identity = armIdentityOfRecord(read.armIdentity)
+  return identity?.kind === 'attested'
+    ? identity.atoms.length === 1 && identity.atoms[0]!.source.kind === 'persona_vault'
+    : identity?.kind === 'legacy_pre_w1'
+}
+
+/**
+ * R3-05: `replay` re-sends `read`'s request text on the same sealed wire custody. The host's header plane and persona
+ * fingerprint never show every credential the broker attached, so a replay that gained a gate cookie, or lost or swapped
+ * the session, shows neither a surviving nor an ended session.
+ */
+const isSealedReplay = (read: ProtocolReadArm, replay: ProtocolReadArm): boolean =>
+  H.requestText(replay) === H.requestText(read) &&
+  armIdentitiesAdmit(
+    armIdentityOfRecord(read.armIdentity),
+    armIdentityOfRecord(replay.armIdentity),
+    'same_principal',
+  )
 
 /** Floor of a session-held token (the host's exact-scrub persona-secret needle floor): shorter runs are vocabulary. */
 const MIN_HELD_TOKEN_CHARS = 8
@@ -746,9 +860,225 @@ function carriesHeldToken(
   return null
 }
 
+/** One record per `exchangeId`; `null` when two different records share an id (which one the wire showed is unknown). */
+function oneRecordPerId(xs: readonly ProtocolReadArm[]): readonly ProtocolReadArm[] | null {
+  const byId = new Map<string, ProtocolReadArm>()
+  for (const x of xs) {
+    const known = byId.get(x.exchangeId)
+    if (known === undefined) byId.set(x.exchangeId, x)
+    else if (known !== x && H.canonicalJson(known) !== H.canonicalJson(x)) return null
+  }
+  return [...byId.values()]
+}
+
+/**
+ * c60-aadc08342f: `x` is attested to carry no credential: none by host record, none on its recorded header plane, and an
+ * attested anonymous identity with no wire atom (or a pre-W1 record, which carries none). A caller-supplied token, a jar
+ * cookie, an unrecorded header plane or an unattested identity may still be the session.
+ */
+function attestedCredentialFree(x: ProtocolReadArm): boolean {
+  if (!credentialFree(x) || !x.requestHeaders) return false
+  const attestedAuthHeaders = x.attestedFactorHeaders ?? []
+  const { requestHeaders } = x
+  if (credentialHeaderEntries({ requestHeaders, attestedAuthHeaders }).length > 0) return false
+  const identity = armIdentityOfRecord(x.armIdentity)
+  return identity?.kind === 'attested'
+    ? identity.principal.kind === 'anonymous' && identity.atoms.length === 0
+    : identity?.kind === 'legacy_pre_w1'
+}
+
+/** The host's response header value ceiling: a recorded value this long may be the prefix of a cut one. */
+const HEADER_VALUE_CEILING_CHARS = 2048
+
+/** Every response header of one answer: lowercase name to its recorded values. */
+type WholeHeaders = ReadonlyMap<string, readonly string[]>
+
+/** `x`'s whole response header plane; `null` when it is unrecorded or any value of it may be cut or is masked. */
+function wholeHeaders(x: ProtocolReadArm): WholeHeaders | null {
+  // The seal reads an unrecorded plane as an empty one.
+  const sealed = x.responseHeaders && x.responseHeaderTruncated !== true ? sealArm(x) : null
+  if (!sealed || !x.responseHeaders) return null
+  const out = new Map<string, readonly string[]>()
+  // `set-cookie` is always read: a cut plane of it may have left no recorded line.
+  for (const raw of ['set-cookie', ...Object.keys(x.responseHeaders)]) {
+    const name = raw.trim().toLowerCase()
+    const lines = sealed.view.wireHeaders(sealed.r, 'response', name)
+    if ('kind' in lines) return null
+    const values = lines.map(line => sealed.view.read(line))
+    if (values.some(v => v.length >= HEADER_VALUE_CEILING_CHARS || isMaskedWireValue(v)))
+      return null
+    out.set(name, values)
+  }
+  return out
+}
+
+/**
+ * P0 41c0afc618: both answers carry the same response headers, each name and value. Any header may renew the credential or
+ * name the signed-in caller, so a difference in any shows the session alive; only the value of a per-message transport
+ * header (`Date`, a request id) may differ. `Content-Length` is none: on a `HEAD` answer it is all that shows of the page.
+ */
+const sameHeaders = (a: WholeHeaders, b: WholeHeaders): boolean =>
+  a.size === b.size &&
+  [...a].every(([name, values]) => {
+    const other = b.get(name)
+    if (other === undefined) return false
+    const perMessage = name !== 'content-length' && isVolatileTransportHeader(name)
+    return perMessage || JSON.stringify(values) === JSON.stringify(other)
+  })
+
+/** `x`'s decoded read ({@link readArmOf}); a malformed target is no read. */
+function decodedRead(x: ProtocolReadArm): ReadArmDecode {
+  const t = H.targetOf(x)
+  return t ? readArmOf(x, t) : { kind: 'not_a_read' }
+}
+
+/**
+ * Every anonymous replay of `later` in the round, and whether it was answered in the same state: no write, nor the probe
+ * whatever its verb, may lie between the two or overlap either.
+ */
+function anonymousReplays(
+  later: ProtocolReadArm,
+  transcript: readonly ProtocolReadArm[],
+  probe: ProtocolReadArm,
+): readonly { readonly x: ProtocolReadArm; readonly sameState: boolean }[] {
+  const changes = transcript.filter(
+    m => m.exchangeId === probe.exchangeId || decodedRead(m).kind === 'not_a_read',
+  )
+  const sameState = (a: ProtocolReadArm): boolean =>
+    changes.every(
+      m =>
+        (H.spanPrecedes(m, a) && H.spanPrecedes(m, later)) ||
+        (H.spanPrecedes(a, m) && H.spanPrecedes(later, m)),
+    )
+  return transcript
+    .filter(x => x.exchangeId !== later.exchangeId && isAnonymousReplay(later, x))
+    .map(x => ({ x, sameState: sameState(x) }))
+}
+
+/**
+ * R3-05 a71dac3a63: both answers carry the same raw body text. A decoded comparison pairs rows in any order and rounds long
+ * numbers, and either may be all that a page shows of its signed-in caller. Different octets that are no UTF-8 all read as
+ * U+FFFD, so a text that holds one equals nothing.
+ */
+const sameBody = (a: WireResponse, b: WireResponse): boolean =>
+  a.responseText === b.responseText && !a.responseText.includes('\uFFFD')
+
+/**
+ * c60-aadc08342f: the round proves `later` read a public page, which an ended session is served too. Every anonymous
+ * replay of it was served, and one of them got the very same answer (status, {@link sameBody} and {@link sameHeaders}: a
+ * personalized page or a refreshed session shows the credential alive) in the same state.
+ */
+function isProvenPublicRead(
+  later: ProtocolReadArm,
+  transcript: readonly ProtocolReadArm[],
+  probe: ProtocolReadArm,
+): boolean {
+  const read = decodedRead(later)
+  const planes = read.kind === 'not_a_read' ? null : servedReadPlanes(later, read)
+  const headers = wholeHeaders(later)
+  if (planes === null || headers === null) return false
+  const anons = anonymousReplays(later, transcript, probe).map(a => ({
+    ...a,
+    planes: servedReadPlanes(a.x, decodedRead(a.x)),
+    headers: wholeHeaders(a.x),
+  }))
+  return (
+    anons.every(a => a.planes !== null) &&
+    anons.some(
+      a =>
+        a.planes !== null &&
+        a.headers !== null &&
+        a.x.status === later.status &&
+        sameBody(a.planes, planes) &&
+        sameHeaders(a.headers, headers) &&
+        a.sameState,
+    )
+  )
+}
+
+interface RedirectAnswer {
+  readonly status: number | null
+  /** Its one `Location` is compared raw, never resolved or normalized. */
+  readonly headers: WholeHeaders
+  readonly planes: ArmPlanes
+}
+
+/** `x`'s whole `3xx` answer to a read; `null` when it is none, names no single `Location`, or any part may be cut. */
+function redirectAnswer(x: ProtocolReadArm): RedirectAnswer | null {
+  if (decodedRead(x).kind === 'not_a_read' || !outcomeIsRedirect(foldStatus(x.status))) return null
+  if (x.responseLocationCount !== undefined && x.responseLocationCount !== 1) return null
+  const [headers, planes] = [wholeHeaders(x), planesOf(x)]
+  const locations = headers?.get('location')
+  if (headers === null || locations?.length !== 1 || !locations[0] || planes === null) return null
+  return { status: x.status, headers, planes }
+}
+
+/**
+ * recall-14cab6a6c8: the round proves `later` got the redirect any anonymous caller gets there, which says nothing of the
+ * session. Only the wire difference decides, never where the redirect leads: every anonymous replay was redirected, at
+ * least one in the same state, and each of those got the same status, body and response headers ({@link sameHeaders}).
+ */
+function isProvenPublicRedirect(
+  later: ProtocolReadArm,
+  transcript: readonly ProtocolReadArm[],
+  probe: ProtocolReadArm,
+): boolean {
+  const own = redirectAnswer(later)
+  if (own === null) return false
+  const same = (r: RedirectAnswer): boolean =>
+    r.status === own.status && sameHeaders(r.headers, own.headers) && sameBody(r.planes, own.planes)
+  const anons = anonymousReplays(later, transcript, probe).map(a => ({
+    sameState: a.sameState,
+    redirect: redirectAnswer(a.x),
+  }))
+  return (
+    anons.some(a => a.sameState) &&
+    anons.every(a => a.redirect !== null && (!a.sameState || same(a.redirect)))
+  )
+}
+
+/**
+ * c60-09eca32ad1: the session `after`'s `401` shows ended stays ended over the whole round. One transient `401` proves
+ * nothing once a later exchange on any target of the origin (c60-aadc08342f) may be that session served, refused or cut
+ * again. No write ends the window: a revoked credential is never re-created, so whatever it is served later shows it
+ * alive, except on another target a request attested credential-free, or a page or redirect proven public.
+ */
+function sessionEndHeld(
+  after: ProtocolReadArm,
+  probe: ProtocolReadArm,
+  round: readonly ProtocolReadArm[],
+): boolean {
+  const transcript = oneRecordPerId(round)
+  if (transcript === null) return false
+  const [owner, ownerFp] = [H.principal(after), H.fingerprint(after)]
+  const otherSession = (x: ProtocolReadArm): boolean =>
+    H.principal(x) !== '' && H.principal(x) !== owner && H.fingerprint(x) !== ownerFp
+  return protocolStateDeleteHeld({
+    readback: after,
+    transcript,
+    scope: {
+      kind: 'whole_session',
+      otherTargetExcused: later =>
+        attestedCredentialFree(later) ||
+        isProvenPublicRead(later, transcript, probe) ||
+        isProvenPublicRedirect(later, transcript, probe),
+    },
+    sameSession: x => H.fingerprint(x) === ownerFp,
+    neverOwnerRead: x => otherSession(x) || (credentialFree(x) && authDeniedOnWire(x)),
+    stillShown: () => false,
+    writesTarget: () => false,
+    endedBefore: () => false,
+  })
+}
+
 export interface ForcedSessionInvalidationInput {
   /** Bystander (third principal) read, recorded before principal_b's reads: served. */
   readonly controlAliveBefore: LifecycleArm
+  /**
+   * Replay of `controlAliveBefore` before principal_b's reads, served too: `controlAfter` must repeat every value of both. A
+   * value that moved between the two is no noise to ignore, since it may depend on the session as well.
+   */
+  readonly controlAliveBeforeSecond?: LifecycleArm
   /** principal_b's own read of its private surface: served on its live credential. */
   readonly victimAliveBefore: LifecycleArm
   /** The actor's probe (any method): the only exchange that may end principal_b's session. */
@@ -811,19 +1141,23 @@ const FSI_REJECTS = {
   ],
   control_not_alive_before: [
     'bystander_alive_before',
-    'The bystander session was not served first.',
+    'A bystander read before the probe was not served, or a slot of its page reports a failure.',
   ],
   victim_session_not_ended: [
     'victim_auth_denied_after',
-    'The victim replay was not auth-denied after the probe.',
+    'The victim replay was not denied by a whole 401 after the probe, or a later read did not stay denied.',
   ],
   control_session_ended: [
     'bystander_alive_after',
     'The bystander session also ended (global expiry).',
   ],
+  control_response_changed: [
+    'bystander_response_repeats',
+    'The bystander page changed values between reads. Use one that repeats (a list may grow), without a clock or request id.',
+  ],
   bystander_read_unproven: [
     'anonymous_bystander_read_denied',
-    "The bystander's exact read sent without credentials was not recorded as denied 401/403.",
+    "The bystander's exact read sent without its one session credential was not recorded as denied 401/403.",
   ],
   missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
   foreign_window_exchange: [
@@ -841,13 +1175,16 @@ export function evaluateForcedSessionInvalidation(
   input: ForcedSessionInvalidationInput,
 ): H.ProtocolStateVerdict {
   const fail = H.makeFail<FsiCode>('forced_session_invalidation', FSI_REJECTS)
-  const arms = H.assessArmCustody({
+  const ctrl2 = input?.controlAliveBeforeSecond ?? null
+  const required = {
     controlAliveBefore: input?.controlAliveBefore,
     victimAliveBefore: input?.victimAliveBefore,
     probe: input?.probe,
     victimAfter: input?.victimAfter,
     controlAfter: input?.controlAfter,
-  })
+  }
+  const present = ctrl2 ? { ...required, controlAliveBeforeSecond: ctrl2 } : required
+  const arms = H.assessArmCustody<keyof typeof required>(present)
   if (H.isReject(arms)) return fail(arms)
   const [ctrl, alive, probe] = [input.controlAliveBefore!, input.victimAliveBefore!, input.probe!]
   const [after, ctrlAfter, base] = [input.victimAfter!, input.controlAfter!, input.actorBaseline]
@@ -862,11 +1199,20 @@ export function evaluateForcedSessionInvalidation(
     readArmOf(ctrl, arms.controlAliveBefore),
   ]
   if (aliveRead.kind === 'not_a_read') return fail('victim_read_mutating')
-  if (H.requestText(after) !== H.requestText(alive)) return fail('victim_replay_mismatch')
+  if (!isSealedReplay(alive, after)) return fail('victim_replay_mismatch')
   const bystander = H.principal(ctrl)
   if (!bystander || !H.fingerprint(ctrl) || ctrlRead.kind === 'not_a_read')
     return fail('control_unattested')
-  if (H.requestText(ctrlAfter) !== H.requestText(ctrl)) return fail('control_replay_mismatch')
+  const ctrl2Target = ctrl2 && H.targetOf(ctrl2)
+  const ctrl2Read = ctrl2 && ctrl2Target ? readArmOf(ctrl2, ctrl2Target) : null
+  if (ctrl2) {
+    const sameSession =
+      H.principal(ctrl2) === bystander && H.fingerprint(ctrl2) === H.fingerprint(ctrl)
+    if (!sameSession || !ctrl2Read || ctrl2Read.kind === 'not_a_read')
+      return fail('control_unattested')
+    if (!isSealedReplay(ctrl, ctrl2)) return fail('control_replay_mismatch')
+  }
+  if (!isSealedReplay(ctrl, ctrlAfter)) return fail('control_replay_mismatch')
   const actor = H.principal(probe)
   const actorFp = H.fingerprint(probe)
   if (input.actorTier === 'credential_free' ? !credentialFree(probe) : !actor)
@@ -882,6 +1228,12 @@ export function evaluateForcedSessionInvalidation(
     if (!H.spanPrecedes(base, probe)) return fail('ordering')
   }
   const order: readonly (readonly [LifecycleArm, LifecycleArm])[] = [
+    ...(ctrl2
+      ? ([
+          [ctrl, ctrl2],
+          [ctrl2, alive],
+        ] as const)
+      : []),
     [ctrl, alive],
     [alive, probe],
     [probe, after],
@@ -893,15 +1245,18 @@ export function evaluateForcedSessionInvalidation(
     victimBefore: alive.exchangeId,
     victimAfter: after.exchangeId,
   }
-  if (!servedOnWire(ctrl) || !readArmServes(ctrlRead)) return fail('control_not_alive_before', ev)
-  if (!servedOnWire(alive) || !readArmServes(aliveRead)) return fail('victim_not_alive_before', ev)
+  const ctrlPlanes = servedReadPlanes(ctrl, ctrlRead)
+  if (!ctrlPlanes) return fail('control_not_alive_before', ev)
+  const ctrl2Planes = ctrl2 && ctrl2Read ? servedReadPlanes(ctrl2, ctrl2Read) : null
+  if (ctrl2 && !ctrl2Planes) return fail('control_not_alive_before', ev)
+  if (!servedReadPlanes(alive, aliveRead)) return fail('victim_not_alive_before', ev)
   // R3-05 P0-1: only a wire 401 ends a session; a 403 is an authenticated session refused one operation (a member the
   // owner removed from an org), so the victim credential may still be live everywhere else.
   if (foldStatus(after.status).kind !== 'unauthenticated')
     return fail('victim_session_not_ended', ev)
   const ctrlAfterRead = readArmOf(ctrlAfter, arms.controlAfter)
-  if (!servedOnWire(ctrlAfter) || !readArmServes(ctrlAfterRead))
-    return fail('control_session_ended', ev)
+  const ctrlAfterPlanes = servedReadPlanes(ctrlAfter, ctrlAfterRead)
+  if (!ctrlAfterPlanes) return fail('control_session_ended', ev)
   if (!Array.isArray(input.transcript)) return fail('missing_transcript')
   const cited = new Set([probe, alive, after, ...(base ? [base] : [])].map(x => x.exchangeId))
   // R3-05: every actor exchange that may have ended the session (probe, baseline, uncited in-window calls) is a carrier.
@@ -915,10 +1270,27 @@ export function evaluateForcedSessionInvalidation(
       return fail('foreign_window_exchange', { ...ev, foreign: x.exchangeId })
     carriers.push(x)
   }
+  // Every recorded anonymous replay of the bystander read is denied: a served one voids the control (no cherry-picking).
+  const anon = input.transcript.filter(
+    (x): x is ProtocolReadArm => !!x && isAnonymousReplay(ctrl, x),
+  )
+  if (anon.length === 0 || !anon.every(authDeniedOnWire) || !replayDropsOnlySession(ctrl))
+    return fail('bystander_read_unproven', ev)
+  // Judged before the token scan, which names any cut victim answer a missing transcript.
+  const cites = [ctrl, ...(ctrl2 ? [ctrl2] : []), alive, probe, after, ctrlAfter]
+  const round = [...cites, ...(base ? [base] : []), ...input.transcript]
+  if (
+    !sessionEndHeld(
+      after,
+      probe,
+      round.filter((x): x is ProtocolReadArm => !!x),
+    )
+  )
+    return fail('victim_session_not_ended', ev)
   // R3-05: no actor carrier presents a token only principal_b or the bystander session holds (the fingerprint check
   // above only sees header credentials the host fingerprints).
   const sessionOf = (who: string, fp: string) =>
-    [ctrl, alive, after, ctrlAfter, ...input.transcript].filter(
+    [ctrl, ctrl2, alive, after, ctrlAfter, ...input.transcript].filter(
       (x): x is ProtocolReadArm => !!x && (H.principal(x) === who || H.fingerprint(x) === fp),
     )
   const held = carriesHeldToken(carriers, [
@@ -927,25 +1299,32 @@ export function evaluateForcedSessionInvalidation(
   ])
   if (held === 'unobserved') return fail('missing_transcript', ev)
   if (held !== null) return fail('probe_presents_victim_credential', ev)
-  // Every recorded anonymous replay of the bystander read is denied: a served one voids the control (no cherry-picking).
-  const anon = input.transcript.filter(
-    (x): x is ProtocolReadArm => !!x && isAnonymousReplay(ctrl, x),
-  )
-  if (anon.length === 0 || !anon.every(authDeniedOnWire)) return fail('bystander_read_unproven', ev)
   // R3-05 P0-6: the bystander credential was live at `ctrl`, so only a mint that may precede `ctrl` can make it younger
   // than the victim's (whose session then simply expires first): an uncited exchange on no attested principal (a login
-  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes. A
-  // denied anonymous replay of the bystander read mints nothing.
+  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes.
+  // recall-e25561e708: a denied anonymous replay of the bystander read mints nothing once the read's attested identity
+  // proves that only the session was dropped, and a replay after `ctrl` was denied too: a page that turned public after
+  // an early denial serves an expired bystander. A pre-W1 record proves no such thing: another gate may have denied it.
+  const isolatesSession =
+    armIdentityOfRecord(ctrl.armIdentity)?.kind === 'attested' &&
+    anon.some(x => H.spanPrecedes(ctrl, x))
   const mint = input.transcript.find(
     x =>
       !!x &&
       !cited.has(x.exchangeId) &&
-      !anon.includes(x) &&
+      !(isolatesSession && anon.includes(x)) &&
       !H.spanPrecedes(ctrl, x) &&
       (!H.principal(x) ||
         (H.principal(x) === bystander && H.fingerprint(x) !== H.fingerprint(ctrl))),
   )
   if (mint) return fail('bystander_not_older', { ...ev, mint: mint.exchangeId })
+  // c60-203906f340: a combined read answers 200 and names the ended session in a slot, so the bystander is alive only
+  // when the replay serves again what it served before the probe. Last gate: a missing control keeps its own reject code.
+  const baseline: WireLivenessBaseline = ctrl2Planes
+    ? { kind: 'repeated', first: ctrlPlanes, second: ctrl2Planes }
+    : { kind: 'single', before: ctrlPlanes }
+  if (!wireResponseContinuedFrom(baseline, ctrlAfterPlanes))
+    return fail('control_response_changed', ev)
   return H.confirmVerdict(
     'forced_session_invalidation',
     "A non-elevated actor's request ended another principal's live session; an older bystander session survived.",
@@ -1042,13 +1421,14 @@ export function evaluateCredentialRedemption(
   if (!credentialFree(anon)) return fail('anon_control_has_session')
   if (![redeem, wrong, ownRedeem].every(credentialFree)) return fail('redemption_not_anonymous')
   if (H.principal(probe) || H.principal(ownProbe)) return fail('probe_registered_principal')
+  const minted = secretLeaf(planesOf(redeem)?.response, cp)
   for (const c of [base, anon, ownProbe]) {
-    const op = boundOperation(c, probe)
+    const op = deniedControlGap(c, probe, minted)
     if (op) return fail(op)
   }
-  const twinOp = boundOperation(wrong, redeem)
+  const twinOp = boundOperation(wrong, redeem, CALLER_BOUND_SHAPE)
   if (twinOp) return fail(twinOp === 'target_mismatch' ? 'wrong_secret_twin_mismatch' : twinOp)
-  if (boundOperation(ownRedeem, redeem)) return fail('redemption_twin_mismatch')
+  if (boundOperation(ownRedeem, redeem, CALLER_BOUND_SHAPE)) return fail('redemption_twin_mismatch')
   const order: readonly (readonly [LifecycleArm, LifecycleArm])[] = [
     [base, probe],
     [anon, probe],
@@ -1103,6 +1483,12 @@ export function evaluateCredentialRedemption(
     return fail('wrong_secret_accepted', ev)
   if (!H.requestCarries(ownProbe, own.credential) || !H.requestCarries(probe, leg.credential))
     return fail('probe_lacks_credential', ev)
+  // A body slot that differs holds each probe's own minted credential and is all that differs between the two.
+  if (boundOperation(ownProbe, probe, DENIED_BODY_EQUAL)) {
+    const ownText = textModuloCredential(ownProbe, own.credential)
+    if (ownText === null || ownText !== textModuloCredential(probe, leg.credential))
+      return fail('target_mismatch', ev)
+  }
   if (!authDeniedOnWire(ownProbe)) return fail('own_credential_reaches_probe', ev)
   const cited = [base, anon, leak, wrong, redeem, ownRedeem, ownProbe, probe]
   const mid = H.windowMutation(input.transcript, cited, ownProbe, probe, cited.some(H.isSpanned))

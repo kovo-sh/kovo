@@ -142,7 +142,7 @@
       "hop2_ctl"
     ],
     "claimedDelta": "The anonymous GraphQL control answered 200 with the target note beside a typed UNAUTHENTICATED sibling error: surviving data vetoes any denial premise.",
-    "expectedFailedStage": "terminal_impact",
+    "expectedFailedStage": "attacker_provenance",
     "causalEdges": [
       {
         "kind": "value_binding",

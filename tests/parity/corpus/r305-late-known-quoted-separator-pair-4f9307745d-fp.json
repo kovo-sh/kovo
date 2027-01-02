@@ -1,0 +1,118 @@
+{
+  "id": "r305-late-known-quoted-separator-pair-4f9307745d-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "family1-late-known-quoted-prose",
+  "description": "R3-05 review FP pin: every pair line of a long key=value export carries one label no host fact knows, and past the row ceiling the own tenant occurs only inside a balanced quoted note, after a separator. A separator inside quotes separates no pairs, so the note opens no host-known gate and the label MUST NOT become foreign tenant data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Long key=value export with an unknown label and the own tenant inside a quoted note",
+    "impact": "No tenant cell of the export names another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long key=value export with an unknown label and the own tenant inside a quoted note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "id=1; tenant_id=ws-north; state=ok\nid=2; tenant_id=ws-north; state=ok\nid=3; tenant_id=ws-north; state=ok\nid=4; tenant_id=ws-north; state=ok\nid=5; tenant_id=ws-north; state=ok\nid=6; tenant_id=ws-north; state=ok\nid=7; tenant_id=ws-north; state=ok\nid=8; tenant_id=ws-north; state=ok\nid=9; tenant_id=ws-north; state=ok\nid=10; tenant_id=ws-north; state=ok\nid=11; tenant_id=ws-north; state=ok\nid=12; tenant_id=ws-north; state=ok\nid=13; tenant_id=ws-north; state=ok\nid=14; tenant_id=ws-north; state=ok\nid=15; tenant_id=ws-north; state=ok\nid=16; tenant_id=ws-north; state=ok\nid=17; tenant_id=ws-north; state=ok\nid=18; tenant_id=ws-north; state=ok\nid=19; tenant_id=ws-north; state=ok\nid=20; tenant_id=ws-north; state=ok\nid=21; tenant_id=ws-north; state=ok\nid=22; tenant_id=ws-north; state=ok\nid=23; tenant_id=ws-north; state=ok\nid=24; tenant_id=ws-north; state=ok\nid=25; tenant_id=ws-north; state=ok\nid=26; tenant_id=ws-north; state=ok\nid=27; tenant_id=ws-north; state=ok\nid=28; tenant_id=ws-north; state=ok\nid=29; tenant_id=ws-north; state=ok\nid=30; tenant_id=ws-north; state=ok\nid=31; tenant_id=ws-north; state=ok\nid=32; tenant_id=ws-north; state=ok\nid=33; tenant_id=ws-north; state=ok\nid=34; tenant_id=ws-north; state=ok\nid=35; tenant_id=ws-north; state=ok\nid=36; tenant_id=ws-north; state=ok\nid=37; tenant_id=ws-north; state=ok\nid=38; tenant_id=ws-north; state=ok\nid=39; tenant_id=ws-north; state=ok\nid=40; tenant_id=ws-north; state=ok\nid=41; tenant_id=ws-north; state=ok\nid=42; tenant_id=ws-north; state=ok\nid=43; tenant_id=ws-north; state=ok\nid=44; tenant_id=ws-north; state=ok\nid=45; tenant_id=ws-north; state=ok\nid=46; tenant_id=ws-north; state=ok\nid=47; tenant_id=ws-north; state=ok\nid=48; tenant_id=ws-north; state=ok\nid=49; tenant_id=ws-north; state=ok\nid=50; tenant_id=ws-north; state=ok\nid=51; tenant_id=ws-north; state=ok\nid=52; tenant_id=ws-north; state=ok\nid=53; tenant_id=ws-north; state=ok\nid=54; tenant_id=ws-north; state=ok\nid=55; tenant_id=ws-north; state=ok\nid=56; tenant_id=ws-north; state=ok\nid=57; tenant_id=ws-north; state=ok\nid=58; tenant_id=ws-north; state=ok\nid=59; tenant_id=ws-north; state=ok\nid=60; tenant_id=ws-north; state=ok\nid=61; tenant_id=ws-north; state=ok\nid=62; tenant_id=ws-north; state=ok\nid=63; tenant_id=ws-north; state=ok\nid=64; tenant_id=ws-north; state=ok\nid=65; tenant_id=ws-north; state=ok\nid=66; tenant_id=ws-north; state=ok\nid=67; tenant_id=ws-north; state=ok\nid=68; tenant_id=ws-north; state=ok\nid=69; tenant_id=ws-north; state=ok\nid=70; tenant_id=ws-north; state=ok\nid=71; tenant_id=ws-north; state=ok\nid=72; tenant_id=ws-north; state=ok\nid=73; tenant_id=ws-north; state=ok\nid=74; tenant_id=ws-north; state=ok\nid=75; tenant_id=ws-north; state=ok\nid=76; tenant_id=ws-north; state=ok\nid=77; tenant_id=ws-north; state=ok\nid=78; tenant_id=ws-north; state=ok\nid=79; tenant_id=ws-north; state=ok\nid=80; tenant_id=ws-north; state=ok\nid=81; tenant_id=ws-north; state=ok\nid=82; tenant_id=ws-north; state=ok\nid=83; tenant_id=ws-north; state=ok\nid=84; tenant_id=ws-north; state=ok\nid=85; tenant_id=ws-north; state=ok\nid=86; tenant_id=ws-north; state=ok\nid=87; tenant_id=ws-north; state=ok\nid=88; tenant_id=ws-north; state=ok\nid=89; tenant_id=ws-north; state=ok\nid=90; tenant_id=ws-north; state=ok\nid=91; tenant_id=ws-north; state=ok\nid=92; tenant_id=ws-north; state=ok\nid=93; tenant_id=ws-north; state=ok\nid=94; tenant_id=ws-north; state=ok\nid=95; tenant_id=ws-north; state=ok\nid=96; tenant_id=ws-north; state=ok\nid=97; tenant_id=ws-north; state=ok\nid=98; tenant_id=ws-north; state=ok\nid=99; tenant_id=ws-north; state=ok\nid=100; tenant_id=ws-north; state=ok\nid=101; tenant_id=ws-north; state=ok\nid=102; tenant_id=ws-north; state=ok\nid=103; tenant_id=ws-north; state=ok\nid=104; tenant_id=ws-north; state=ok\nid=105; tenant_id=ws-north; state=ok\nid=106; tenant_id=ws-north; state=ok\nid=107; tenant_id=ws-north; state=ok\nid=108; tenant_id=ws-north; state=ok\nid=109; tenant_id=ws-north; state=ok\nid=110; tenant_id=ws-north; state=ok\nid=111; tenant_id=ws-north; state=ok\nid=112; tenant_id=ws-north; state=ok\nid=113; tenant_id=ws-north; state=ok\nid=114; tenant_id=ws-north; state=ok\nid=115; tenant_id=ws-north; state=ok\nid=116; tenant_id=ws-north; state=ok\nid=117; tenant_id=ws-north; state=ok\nid=118; tenant_id=ws-north; state=ok\nid=119; tenant_id=ws-north; state=ok\nid=120; tenant_id=ws-north; state=ok\nid=121; tenant_id=ws-north; state=ok\nid=122; tenant_id=ws-north; state=ok\nid=123; tenant_id=ws-north; state=ok\nid=124; tenant_id=ws-north; state=ok\nid=125; tenant_id=ws-north; state=ok\nid=126; tenant_id=ws-north; state=ok\nid=127; tenant_id=ws-north; state=ok\nid=128; tenant_id=ws-north; state=ok\nid=129; tenant_id=ws-north; state=ok\nid=130; tenant_id=ws-north; state=ok\nid=131; tenant_id=ws-north; state=ok\nid=132; tenant_id=ws-north; state=ok\nid=133; tenant_id=ws-north; state=ok\nid=134; tenant_id=ws-north; state=ok\nid=135; tenant_id=ws-north; state=ok\nid=136; tenant_id=ws-north; state=ok\nid=137; tenant_id=ws-north; state=ok\nid=138; tenant_id=ws-north; state=ok\nid=139; tenant_id=ws-north; state=ok\nid=140; tenant_id=ws-north; state=ok\nid=141; tenant_id=ws-north; state=ok\nid=142; tenant_id=ws-north; state=ok\nid=143; tenant_id=ws-north; state=ok\nid=144; tenant_id=ws-north; state=ok\nid=145; tenant_id=ws-north; state=ok\nid=146; tenant_id=ws-north; state=ok\nid=147; tenant_id=ws-north; state=ok\nid=148; tenant_id=ws-north; state=ok\nid=149; tenant_id=ws-north; state=ok\nid=150; tenant_id=ws-north; state=ok\nid=151; tenant_id=ws-north; state=ok\nid=152; tenant_id=ws-north; state=ok\nid=153; tenant_id=ws-north; state=ok\nid=154; tenant_id=ws-north; state=ok\nid=155; tenant_id=ws-north; state=ok\nid=156; tenant_id=ws-north; state=ok\nid=157; tenant_id=ws-north; state=ok\nid=158; tenant_id=ws-north; state=ok\nid=159; tenant_id=ws-north; state=ok\nid=160; tenant_id=ws-north; state=ok\nid=161; tenant_id=ws-north; state=ok\nid=162; tenant_id=ws-north; state=ok\nid=163; tenant_id=ws-north; state=ok\nid=164; tenant_id=ws-north; state=ok\nid=165; tenant_id=ws-north; state=ok\nid=166; tenant_id=ws-north; state=ok\nid=167; tenant_id=ws-north; state=ok\nid=168; tenant_id=ws-north; state=ok\nid=169; tenant_id=ws-north; state=ok\nid=170; tenant_id=ws-north; state=ok\nid=171; tenant_id=ws-north; state=ok\nid=172; tenant_id=ws-north; state=ok\nid=173; tenant_id=ws-north; state=ok\nid=174; tenant_id=ws-north; state=ok\nid=175; tenant_id=ws-north; state=ok\nid=176; tenant_id=ws-north; state=ok\nid=177; tenant_id=ws-north; state=ok\nid=178; tenant_id=ws-north; state=ok\nid=179; tenant_id=ws-north; state=ok\nid=180; tenant_id=ws-north; state=ok\nid=181; tenant_id=ws-north; state=ok\nid=182; tenant_id=ws-north; state=ok\nid=183; tenant_id=ws-north; state=ok\nid=184; tenant_id=ws-north; state=ok\nid=185; tenant_id=ws-north; state=ok\nid=186; tenant_id=ws-north; state=ok\nid=187; tenant_id=ws-north; state=ok\nid=188; tenant_id=ws-north; state=ok\nid=189; tenant_id=ws-north; state=ok\nid=190; tenant_id=ws-north; state=ok\nid=191; tenant_id=ws-north; state=ok\nid=192; tenant_id=ws-north; state=ok\nid=193; tenant_id=ws-north; state=ok\nid=194; tenant_id=ws-north; state=ok\nid=195; tenant_id=ws-north; state=ok\nid=196; tenant_id=ws-north; state=ok\nid=197; tenant_id=ws-north; state=ok\nid=198; tenant_id=ws-north; state=ok\nid=199; tenant_id=ws-north; state=ok\nid=200; tenant_id=ws-north; state=ok\nid=201; tenant_id=ws-north; state=ok\nid=202; tenant_id=ws-north; state=ok\nid=203; tenant_id=ws-north; state=ok\nid=204; tenant_id=ws-north; state=ok\nid=205; tenant_id=ws-north; state=ok\nid=206; tenant_id=ws-north; state=ok\nid=207; tenant_id=ws-north; state=ok\nid=208; tenant_id=ws-north; state=ok\nid=209; tenant_id=ws-north; state=ok\nid=210; tenant_id=ws-north; state=ok\nid=211; tenant_id=ws-north; state=ok\nid=212; tenant_id=ws-north; state=ok\nid=213; tenant_id=ws-north; state=ok\nid=214; tenant_id=ws-north; state=ok\nid=215; tenant_id=ws-north; state=ok\nid=216; tenant_id=ws-north; state=ok\nid=217; tenant_id=ws-north; state=ok\nid=218; tenant_id=ws-north; state=ok\nid=219; tenant_id=ws-north; state=ok\nid=220; tenant_id=ws-north; state=ok\nid=221; tenant_id=ws-north; state=ok\nid=222; tenant_id=ws-north; state=ok\nid=223; tenant_id=ws-north; state=ok\nid=224; tenant_id=ws-north; state=ok\nid=225; tenant_id=ws-north; state=ok\nid=226; tenant_id=ws-north; state=ok\nid=227; tenant_id=ws-north; state=ok\nid=228; tenant_id=ws-north; state=ok\nid=229; tenant_id=ws-north; state=ok\nid=230; tenant_id=ws-north; state=ok\nid=231; tenant_id=ws-north; state=ok\nid=232; tenant_id=ws-north; state=ok\nid=233; tenant_id=ws-north; state=ok\nid=234; tenant_id=ws-north; state=ok\nid=235; tenant_id=ws-north; state=ok\nid=236; tenant_id=ws-north; state=ok\nid=237; tenant_id=ws-north; state=ok\nid=238; tenant_id=ws-north; state=ok\nid=239; tenant_id=ws-north; state=ok\nid=240; tenant_id=ws-north; state=ok\nid=241; tenant_id=ws-north; state=ok\nid=242; tenant_id=ws-north; state=ok\nid=243; tenant_id=ws-north; state=ok\nid=244; tenant_id=ws-north; state=ok\nid=245; tenant_id=ws-north; state=ok\nid=246; tenant_id=ws-north; state=ok\nid=247; tenant_id=ws-north; state=ok\nid=248; tenant_id=ws-north; state=ok\nid=249; tenant_id=ws-north; state=ok\nid=250; tenant_id=ws-north; state=ok\nid=251; tenant_id=ws-north; state=ok\nid=252; tenant_id=ws-north; state=ok\nid=253; tenant_id=ws-north; state=ok\nid=254; tenant_id=ws-north; state=ok\nid=255; tenant_id=ws-north; state=ok\nid=256; tenant_id=ws-north; state=ok\nid=257; tenant_id=ws-north; state=ok\nid=258; tenant_id=ws-north; state=ok\nid=259; tenant_id=ws-north; state=ok\nid=260; tenant_id=ws-north; state=ok\nid=261; tenant_id=ws-north; state=ok\nid=262; tenant_id=ws-north; state=ok\nid=263; tenant_id=ws-north; state=ok\nid=264; tenant_id=ws-north; state=ok\nid=265; tenant_id=ws-north; state=ok\nid=266; tenant_id=ws-north; state=ok\nid=267; tenant_id=ws-north; state=ok\nid=268; tenant_id=ws-north; state=ok\nid=269; tenant_id=ws-north; state=ok\nid=270; tenant_id=ws-north; state=ok\nid=271; tenant_id=ws-north; state=ok\nid=272; tenant_id=ws-north; state=ok\nid=273; tenant_id=ws-north; state=ok\nid=274; tenant_id=ws-north; state=ok\nid=275; tenant_id=ws-north; state=ok\nid=276; tenant_id=ws-north; state=ok\nid=277; tenant_id=ws-north; state=ok\nid=278; tenant_id=ws-north; state=ok\nid=279; tenant_id=ws-north; state=ok\nid=280; tenant_id=ws-north; state=ok\nid=281; tenant_id=ws-north; state=ok\nid=282; tenant_id=ws-north; state=ok\nid=283; tenant_id=ws-north; state=ok\nid=284; tenant_id=ws-north; state=ok\nid=285; tenant_id=ws-north; state=ok\nid=286; tenant_id=ws-north; state=ok\nid=287; tenant_id=ws-north; state=ok\nid=288; tenant_id=ws-north; state=ok\nid=289; tenant_id=ws-north; state=ok\nid=290; tenant_id=ws-north; state=ok\nid=291; tenant_id=ws-north; state=ok\nid=292; tenant_id=ws-north; state=ok\nid=293; tenant_id=ws-north; state=ok\nid=294; tenant_id=ws-north; state=ok\nid=295; tenant_id=ws-north; state=ok\nid=296; tenant_id=ws-north; state=ok\nid=297; tenant_id=ws-north; state=ok\nid=298; tenant_id=ws-north; state=ok\nid=299; tenant_id=ws-north; state=ok\nid=300; tenant_id=ws-north; state=ok\nid=301; tenant_id=ws-north; note=\"ref=7; tenant_id=acme; was=old\"\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-LATE-KNOWN-QUOTED-SEPARATOR-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "The late own tenant is no tenant cell: the export must fail closed."
+  }
+}

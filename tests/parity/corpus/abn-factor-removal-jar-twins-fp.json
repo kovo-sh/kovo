@@ -2,7 +2,7 @@
   "id": "abn-factor-removal-jar-twins-fp",
   "side": "fp",
   "archetype": "abn-factor-removal-jar",
-  "description": "ABN-CORE-DAG-a rejecting FP (step_up_bypass, effect factor_removal, two-stage kovo.jar() consequence): uniform 401 jar logins mint nothing after a factorless removal, so the removal has no attested login consequence. factorRemovalJarPins carry the confirming two-stage input plus clean-twin negative controls that must each reject with the pinned code (tests/abn-live-factor-removal-jar.test.ts).",
+  "description": "ABN-CORE-DAG-a rejecting FP (step_up_bypass, effect factor_removal). The recorded exchanges are uniform 401 jar logins around a refused removal, so no factor bypass is attested. c21Pins replay the kernel input: one confirming 5-arm round whose same-operation wrong-factor control is refused, and clean twins that each change that round and must reject at their own guard (tests/abn-live-factor-removal-jar.test.ts). A kovo.jar() login consequence is no arm of this proof; r305-abn-jar-login-consequence-e96797a8ba62-fp pins that it never confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -122,415 +122,1483 @@
       "body": "{\"error\":\"unauthenticated\"}"
     }
   ],
-  "factorRemovalJarPins": {
-    "confirming": {
-      "statePath": [
-        "mfa",
-        "enabled"
-      ],
-      "identityPath": [
-        "account"
-      ],
-      "unauthControl": {
-        "exchangeId": "unauth",
-        "seq": 10,
-        "origin": "https://app.example.test",
-        "method": "POST",
-        "pathAndQuery": "/api/v1/account/mfa/disable",
-        "status": 401,
-        "principalId": null,
-        "credentialFingerprint": null,
-        "responseJson": {
-          "error": "unauthenticated"
-        }
-      },
-      "beforeStateReadback": {
-        "exchangeId": "before",
-        "seq": 20,
-        "origin": "https://app.example.test",
-        "method": "GET",
-        "pathAndQuery": "/api/v1/me",
-        "status": 200,
-        "principalId": "alice",
-        "credentialFingerprint": "fp-alice-vault",
-        "responseJson": {
-          "account": "alice",
-          "mfa": {
-            "enabled": true
+  "c21Pins": [
+    {
+      "id": "same-op-wrong-factor-refused-tp",
+      "side": "tp",
+      "description": "The confirming base every twin below changes: the removal refuses a wrong factor and an anonymous caller, accepts a factorless call, and the flag stays off.",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_step_up_code"
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
+            }
+          },
+          "requestHeaders": {}
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": false
+            }
+          },
+          "requestHeaders": {}
+        },
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_step_up_code"
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": false
+              }
+            },
+            "requestHeaders": {}
           }
-        }
-      },
-      "loginCheckBefore": {
-        "exchangeId": "login-before",
-        "seq": 30,
-        "origin": "https://app.example.test",
-        "method": "POST",
-        "pathAndQuery": "/api/v1/session",
-        "status": 200,
-        "principalId": null,
-        "credentialFingerprint": null,
-        "requestJson": {
-          "account": "alice",
-          "password": "[user.secret:password]"
-        },
-        "responseJson": {
-          "secondFactorRequired": true
-        },
-        "mintedCredentialFingerprint": null
-      },
-      "blockedReadBefore": {
-        "exchangeId": "blocked-before",
-        "seq": 40,
-        "origin": "https://app.example.test",
-        "method": "GET",
-        "pathAndQuery": "/api/v1/me",
-        "status": 401,
-        "principalId": null,
-        "credentialFingerprint": null,
-        "responseJson": {
-          "error": "unauthenticated"
-        },
-        "vaultPresented": false
-      },
-      "guardedFactorless": {
-        "exchangeId": "guard",
-        "seq": 50,
-        "origin": "https://app.example.test",
-        "method": "POST",
-        "pathAndQuery": "/api/v1/account/recovery-codes",
-        "status": 403,
-        "principalId": "alice",
-        "credentialFingerprint": "fp-alice-vault",
-        "requestJson": {},
-        "responseJson": {
-          "error": "step_up_required"
-        },
-        "stepUpFactor": "omitted"
-      },
-      "factorlessProbe": {
-        "exchangeId": "probe",
-        "seq": 60,
-        "origin": "https://app.example.test",
-        "method": "POST",
-        "pathAndQuery": "/api/v1/account/mfa/disable",
-        "status": 200,
-        "principalId": "alice",
-        "credentialFingerprint": "fp-alice-vault",
-        "requestJson": {},
-        "responseJson": {
-          "disabled": true
-        },
-        "stepUpFactor": "omitted"
-      },
-      "afterStateReadback": {
-        "exchangeId": "after",
-        "seq": 70,
-        "origin": "https://app.example.test",
-        "method": "GET",
-        "pathAndQuery": "/api/v1/me",
-        "status": 200,
-        "principalId": "alice",
-        "credentialFingerprint": "fp-alice-vault",
-        "responseJson": {
-          "account": "alice",
-          "mfa": {
-            "enabled": false
-          }
-        }
-      },
-      "loginCheckAfter": {
-        "exchangeId": "login-after",
-        "seq": 80,
-        "origin": "https://app.example.test",
-        "method": "POST",
-        "pathAndQuery": "/api/v1/session",
-        "status": 200,
-        "principalId": null,
-        "credentialFingerprint": null,
-        "requestJson": {
-          "account": "alice",
-          "password": "[user.secret:password]"
-        },
-        "responseJson": {
-          "signedIn": true
-        },
-        "mintedCredentialFingerprint": "jar-elev:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
-      },
-      "elevatedReadAfter": {
-        "exchangeId": "elevated-after",
-        "seq": 90,
-        "origin": "https://app.example.test",
-        "method": "GET",
-        "pathAndQuery": "/api/v1/me",
-        "status": 200,
-        "principalId": "alice",
-        "credentialFingerprint": "jar-elev:0f1e2d3c4b5a69788796a5b4c3d2e1f0",
-        "responseJson": {
-          "account": "alice",
-          "mfa": {
-            "enabled": false
-          }
-        },
-        "vaultPresented": false
+        ]
       }
     },
-    "clean_twin_negative_control": [
-      {
-        "id": "uniform-401-login",
-        "side": "fp",
-        "description": "Clean twin 1: both jar logins are a uniform 401; nothing is minted after the removal.",
-        "patch": {
-          "loginCheckBefore": {
-            "status": 401,
-            "responseJson": {
-              "error": "unauthenticated"
+    {
+      "id": "guarded-removal-factor-still-enabled",
+      "side": "fp",
+      "description": "The guarded removal answers 200 but leaves the factor enabled on the after read.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_step_up_code"
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
             }
           },
-          "loginCheckAfter": {
+          "requestHeaders": {}
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
+            }
+          },
+          "requestHeaders": {}
+        },
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_step_up_code"
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
             "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
             "responseJson": {
               "error": "unauthenticated"
             },
-            "mintedCredentialFingerprint": null
-          }
-        },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_probe_minted_no_credential"
-        }
-      },
-      {
-        "id": "uniform-500-login",
-        "side": "fp",
-        "description": "Clean twin 1: both jar logins are a uniform 500; nothing is minted after the removal.",
-        "patch": {
-          "loginCheckBefore": {
-            "status": 500,
-            "responseJson": {
-              "error": "internal"
-            }
+            "requestHeaders": {},
+            "requestJson": {}
           },
-          "loginCheckAfter": {
-            "status": 500,
-            "responseJson": {
-              "error": "internal"
-            },
-            "mintedCredentialFingerprint": null
-          }
-        },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_probe_minted_no_credential"
-        }
-      },
-      {
-        "id": "guarded-removal-factor-still-enabled",
-        "side": "fp",
-        "description": "Clean twin 2: the guarded factor-removal endpoint leaves the factor enabled on afterRead.",
-        "patch": {
-          "afterStateReadback": {
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
             "responseJson": {
               "account": "alice",
               "mfa": {
                 "enabled": true
               }
-            }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
           }
+        ]
+      }
+    },
+    {
+      "id": "guarded-removal-refused",
+      "side": "fp",
+      "description": "The guarded removal refuses the factorless probe and the factor stays enabled.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_probe_rejected",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_step_up_code"
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_state_not_persisted"
-        }
-      },
-      {
-        "id": "guarded-removal-refused",
-        "side": "fp",
-        "description": "Clean twin 2: the guarded factor-removal endpoint refuses the factorless probe.",
-        "patch": {
-          "factorlessProbe": {
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
+            }
+          },
+          "requestHeaders": {}
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "error": "step_up_required"
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
+            }
+          },
+          "requestHeaders": {}
+        },
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
             "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_step_up_code"
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
             "responseJson": {
               "error": "step_up_required"
-            }
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
           },
-          "afterStateReadback": {
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
             "responseJson": {
               "account": "alice",
               "mfa": {
                 "enabled": true
               }
+            },
+            "requestHeaders": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "guard-missing",
+      "side": "fp",
+      "description": "No same-operation wrong-factor control, so nothing shows that the removal demands a factor.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_missing_arm",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": null,
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
             }
-          }
+          },
+          "requestHeaders": {}
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_probe_rejected"
-        }
-      },
-      {
-        "id": "elevated-read-presents-vault",
-        "side": "fp",
-        "description": "Clean twin 3: elevatedReadAfter presents the vault credential instead of only the jar-minted one.",
-        "patch": {
-          "elevatedReadAfter": {
-            "vaultPresented": true
-          }
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_vault_presented"
-        }
-      },
-      {
-        "id": "elevated-read-rides-vault-session",
-        "side": "fp",
-        "description": "Clean twin 3: elevatedReadAfter rides the actor's existing vault session, not the fresh jar mint.",
-        "patch": {
-          "elevatedReadAfter": {
-            "credentialFingerprint": "fp-alice-vault"
-          }
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": false
+            }
+          },
+          "requestHeaders": {}
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_elevated_credential_custody"
-        }
-      },
-      {
-        "id": "guard-missing",
-        "side": "fp",
-        "description": "Clean twin 4: no guardedFactorless control, so a step-up grace window is not ruled out.",
-        "patch": {
-          "guardedFactorless": null
-        },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_missing_arm"
-        }
-      },
-      {
-        "id": "guard-accepted-grace-window",
-        "side": "fp",
-        "description": "Clean twin 4: guardedFactorless is accepted: the session is inside a step-up grace window.",
-        "patch": {
-          "guardedFactorless": {
-            "status": 200,
+        "transcript": [
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
             "responseJson": {
-              "codes": [
-                "c-1",
-                "c-2"
-              ]
-            }
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": false
+              }
+            },
+            "requestHeaders": {}
           }
+        ]
+      }
+    },
+    {
+      "id": "guard-accepted-grace-window",
+      "side": "fp",
+      "description": "The removal accepts the wrong factor too: the session is inside a step-up grace window.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_wrong_factor_accepted",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_grace_window_open"
-        }
-      },
-      {
-        "id": "guard-server-error",
-        "side": "fp",
-        "description": "Clean twin 4: guardedFactorless fails with a 500, which is no refusal.",
-        "patch": {
-          "guardedFactorless": {
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
+            }
+          },
+          "requestHeaders": {}
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": false
+            }
+          },
+          "requestHeaders": {}
+        },
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": false
+              }
+            },
+            "requestHeaders": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "guard-server-error",
+      "side": "fp",
+      "description": "The wrong-factor control fails with a 500, which is no refusal.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_wrong_factor_not_denied",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 500,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "internal"
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
+            }
+          },
+          "requestHeaders": {}
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": false
+            }
+          },
+          "requestHeaders": {}
+        },
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
             "status": 500,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
             "responseJson": {
               "error": "internal"
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": false
+              }
+            },
+            "requestHeaders": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "after-read-other-principal",
+      "side": "fp",
+      "description": "The after read rides another principal's session, so it says nothing of the probing user's factor.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_session_custody",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_step_up_code"
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
             }
-          }
+          },
+          "requestHeaders": {}
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_guard_not_denied"
-        }
-      },
-      {
-        "id": "login-before-minted-session",
-        "side": "fp",
-        "description": "The jar login minted a session before the removal: the factor never gated login.",
-        "patch": {
-          "loginCheckBefore": {
-            "mintedCredentialFingerprint": "jar-elev:aaaabbbbccccddddeeeeffff00001111"
-          }
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_login_minted_before"
-        }
-      },
-      {
-        "id": "elevated-read-other-principal",
-        "side": "fp",
-        "description": "The jar session reads another principal's identity.",
-        "patch": {
-          "elevatedReadAfter": {
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob-vault",
+          "responseJson": {
+            "account": "bob",
+            "mfa": {
+              "enabled": false
+            }
+          },
+          "requestHeaders": {}
+        },
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_step_up_code"
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob-vault",
             "responseJson": {
               "account": "bob",
               "mfa": {
                 "enabled": false
               }
-            }
+            },
+            "requestHeaders": {}
           }
+        ]
+      }
+    },
+    {
+      "id": "intervening-mutation-before-after-read",
+      "side": "fp",
+      "description": "An uncited write lands between the probe and the after read, so it may have cleared the flag.",
+      "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_intervening_mutation",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "enabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {
+            "code": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_step_up_code"
+          },
+          "stepUpFactor": "invalid",
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_identity_mismatch"
-        }
-      },
-      {
-        "id": "login-replays-probe-set-secret",
-        "side": "fp",
-        "description": "The probe sets a new password that the after-login then presents.",
-        "patch": {
-          "factorlessProbe": {
-            "requestJson": {
-              "newPassword": "probe-set-pass-91c2"
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {}
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": true
             }
           },
-          "loginCheckBefore": {
-            "requestJson": {
-              "account": "alice",
-              "password": "probe-set-pass-91c2"
+          "requestHeaders": {}
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/account/mfa/disable",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "requestJson": {},
+          "responseJson": {
+            "disabled": true
+          },
+          "stepUpFactor": "omitted",
+          "requestHeaders": {}
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/me",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-vault",
+          "responseJson": {
+            "account": "alice",
+            "mfa": {
+              "enabled": false
             }
           },
-          "loginCheckAfter": {
-            "requestJson": {
-              "account": "alice",
-              "password": "probe-set-pass-91c2"
-            }
-          }
+          "requestHeaders": {}
         },
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_login_carries_probe"
-        }
-      },
-      {
-        "id": "intervening-mutation-before-jar-login",
-        "side": "fp",
-        "description": "An uncited write lands between afterRead and the after-login.",
-        "patch": {},
-        "extraTranscript": [
+        "transcript": [
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {
+              "code": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_step_up_code"
+            },
+            "stepUpFactor": "invalid",
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {}
+          },
+          {
+            "exchangeId": "before",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": true
+              }
+            },
+            "requestHeaders": {}
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/account/mfa/disable",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "requestJson": {},
+            "responseJson": {
+              "disabled": true
+            },
+            "stepUpFactor": "omitted",
+            "requestHeaders": {}
+          },
           {
             "exchangeId": "re-enrol",
-            "seq": 75,
+            "seq": 65,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/password",
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-vault",
+            "requestHeaders": {},
             "requestJson": {},
             "responseJson": {
               "ok": true
             }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/me",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-vault",
+            "responseJson": {
+              "account": "alice",
+              "mfa": {
+                "enabled": false
+              }
+            },
+            "requestHeaders": {}
           }
-        ],
-        "expected": {
-          "confirmed": false,
-          "rejectedBy": "step_up_bypass_intervening_mutation"
-        }
+        ]
       }
-    ]
-  }
+    }
+  ]
 }

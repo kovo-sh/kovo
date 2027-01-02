@@ -5,8 +5,7 @@
   "description": "R3-05 independent-review rejecting negative control for the KU-2 wire_role_dominance rpc_batch_item scope (batched JSON-RPC 2.0), strengthening the author pin: the actor's refused single call is re-sent alone and served with its envelope members permuted and a string JSON-RPC id (raw request bytes differ beyond the id; the (method, params) call identity is unchanged). The admin mirrors the same permuted call so global dominance still covers every member request. Every other arm matches the confirming round. Envelope member order and id type are serialization/correlation, never call identity: the actor-denial-never-flips veto must key the repeat by (method, params); the denial flipped, so confirming would be a false positive.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/protocol/codecs/jsonrpc-reply-ids.ts"
     ],
     "classes": [

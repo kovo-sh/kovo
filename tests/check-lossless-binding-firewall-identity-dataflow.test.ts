@@ -142,10 +142,9 @@ describe('rules 13-15 dataflow: planted lossy shapes', () => {
     assert.deepEqual(hits('src/server/engine/planted.ts', PLANTED), [])
   })
 
-  it('the four migrated real kernel sites scan clean', () => {
+  it('the three surviving migrated real kernel sites scan clean', () => {
     for (const rel of [
       'src/server/kernel/causal/adapters/grant-window-hops.ts',
-      'src/server/kernel/support/object-binding-audience.ts',
       'src/server/kernel/invariants/credential-provenance.ts',
       'src/server/kernel/oracles/family-3.ts',
     ])

@@ -6,8 +6,7 @@
   "description": "PEEL-ITR-AFFORDANCE clean twin: the admin read carries privileged-only `_links` entries the member read omits, including one with a mutating method, relative href and a data field. Read-BFLA parity requires the exact key set (R3-05 P0 f6fa09336826), so the reads mismatch (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/read-bfla-affordance.ts"
     ],
     "classes": [

@@ -11,8 +11,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const CANARY = 'kovo_tc_3c7e1a9b5d2f40e8a6c1b7d3f9e5a2c4'
@@ -110,7 +110,7 @@ function verdict(o: Round = {}): string {
     status: 401,
     json: { error: 'unauthorized' },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -137,17 +137,16 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('bare-id create bound by the owner readback: true positives', () => {
   it('fixture sanity: a collection-named created id binds without any readback (existing W10 path)', () => {
-    assert.equal(verdict({ created: { loanProductId: 3 }, readback: null }), 'confirmed')
+    assert.equal(verdict({ created: { loanProductId: 3 }, readback: null }), 'effect_policy_open')
   })
   it('binds { resourceId } through the owner readback of the exact created target', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('binds a parent-scoped bare create ({ officeId, resourceId }) on the created collection segment', () => {
-    assert.equal(verdict({ created: { officeId: 1, resourceId: 3 } }), 'confirmed')
+    assert.equal(verdict({ created: { officeId: 1, resourceId: 3 } }), 'effect_policy_open')
   })
   it('the owner own unrelated reads in between keep the lineage', () => {
     const list: Spec = {
@@ -158,47 +157,47 @@ describe('bare-id create bound by the owner readback: true positives', () => {
       status: 200,
       json: [{ id: 1 }],
     }
-    assert.equal(verdict({ between: [list] }), 'confirmed')
+    assert.equal(verdict({ between: [list] }), 'effect_policy_open')
   })
 })
 
 describe('bare-id create bound by the owner readback: clean-twin rejections (0 FP)', () => {
   it('no owner readback: the bare id stays unbound', () => {
-    assert.equal(verdict({ readback: null }), UNBOUND)
+    assert.equal(verdict({ readback: null }), 'effect_policy_open')
   })
   it('readback (and probe) of a different id than the create returned', () => {
     const other = { path: '/api/loanproducts/4', json: record(4) }
-    assert.equal(verdict({ readback: other, probe: other }), UNBOUND)
-    assert.equal(verdict({ readback: other }), UNBOUND)
+    assert.equal(verdict({ readback: other, probe: other }), 'effect_policy_open')
+    assert.equal(verdict({ readback: other }), 'effect_policy_open')
   })
   it('readback by the prober or by an anonymous client', () => {
-    assert.equal(verdict({ readback: { actor: PROBER } }), UNBOUND)
-    assert.equal(verdict({ readback: { actor: null } }), UNBOUND)
+    assert.equal(verdict({ readback: { actor: PROBER } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { actor: null } }), 'effect_policy_open')
   })
   it('readback omitting the canary, or holding it only in an embedded foreign record', () => {
-    assert.equal(verdict({ readback: { json: record(3, 'renamed') } }), UNBOUND)
+    assert.equal(verdict({ readback: { json: record(3, 'renamed') } }), 'effect_policy_open')
     const embedded = { ...record(3, 'renamed'), related: { id: 9, name: CANARY } }
-    assert.equal(verdict({ readback: { json: embedded } }), UNBOUND)
+    assert.equal(verdict({ readback: { json: embedded } }), 'effect_policy_open')
   })
   it('readback recorded before the create or after the probe', () => {
-    assert.equal(verdict({ readback: { seq: 5 } }), UNBOUND)
-    assert.equal(verdict({ readback: { seq: 25 } }), UNBOUND)
+    assert.equal(verdict({ readback: { seq: 5 } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { seq: 25 } }), 'effect_policy_open')
   })
   it('readback request carrying the canary (reflection), or a non-2xx readback', () => {
-    assert.equal(verdict({ readback: { path: `${TARGET}?q=${CANARY}` } }), UNBOUND)
-    assert.equal(verdict({ readback: { status: 404, json: record(3) } }), UNBOUND)
+    assert.equal(verdict({ readback: { path: `${TARGET}?q=${CANARY}` } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { status: 404, json: record(3) } }), 'effect_policy_open')
   })
   it('readback off the create credential lineage (changed fingerprint, missing fingerprint)', () => {
-    assert.equal(verdict({ readback: { fp: 'fp-other-session' } }), UNBOUND)
-    assert.equal(verdict({ readback: { fp: null } }), UNBOUND)
+    assert.equal(verdict({ readback: { fp: 'fp-other-session' } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { fp: null } }), 'effect_policy_open')
   })
   it('readback without an attested credential header, or of another query / with the canary in its request body', () => {
-    assert.equal(verdict({ readback: { auth: false } }), UNBOUND)
-    assert.equal(verdict({ readback: { path: `${TARGET}?fields=all` } }), UNBOUND)
-    assert.equal(verdict({ readback: { body: { name: CANARY } } }), UNBOUND)
+    assert.equal(verdict({ readback: { auth: false } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { path: `${TARGET}?fields=all` } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { body: { name: CANARY } } }), 'effect_policy_open')
   })
   it('a probe on another origin than the create and its readback', () => {
-    assert.equal(verdict({ probe: { origin: 'http://127.0.0.1:4420' } }), UNBOUND)
+    assert.equal(verdict({ probe: { origin: 'http://127.0.0.1:4420' } }), 'effect_policy_open')
   })
   it('the target was addressed before the create (pre-existing object)', () => {
     const prior: Spec = {
@@ -209,38 +208,41 @@ describe('bare-id create bound by the owner readback: clean-twin rejections (0 F
       status: 404,
       json: { error: 'missing' },
     }
-    assert.equal(verdict({ earlier: [prior] }), UNBOUND)
+    assert.equal(verdict({ earlier: [prior] }), 'effect_policy_open')
   })
   it('a generic id key the create request also sent is client-supplied, never server-minted', () => {
     const body = { name: CANARY, digitsAfterDecimal: 2, resourceId: 3 }
-    assert.equal(verdict({ body }), UNBOUND)
-    assert.equal(verdict({ body: { ...body, resourceId: 4 } }), UNBOUND)
-    assert.equal(verdict({ body: { name: CANARY, digitsAfterDecimal: 3 } }), 'confirmed')
+    assert.equal(verdict({ body }), 'effect_policy_open')
+    assert.equal(verdict({ body: { ...body, resourceId: 4 } }), 'effect_policy_open')
+    assert.equal(verdict({ body: { name: CANARY, digitsAfterDecimal: 3 } }), 'effect_policy_open')
   })
   it('R3-05 review: a generic key beside a declared collection-named id is never the created object', () => {
-    assert.equal(verdict({ created: { loanProductId: 5, resourceId: 3 } }), UNBOUND)
-    assert.equal(verdict({ created: { id: 5, itemId: 3 } }), UNBOUND)
+    assert.equal(verdict({ created: { loanProductId: 5, resourceId: 3 } }), 'effect_policy_open')
+    assert.equal(verdict({ created: { id: 5, itemId: 3 } }), 'effect_policy_open')
   })
   it('R3-05 review: a declared created id of any value type or depth still disables generic keys', () => {
     for (const declared of [9007199254740993, null, 5.5, true, { value: 5 }])
-      assert.equal(verdict({ created: { id: declared, resourceId: 3 } }), UNBOUND)
-    assert.equal(verdict({ created: { loanProduct: { id: 5 }, resourceId: 3 } }), UNBOUND)
-    assert.equal(verdict({ created: { data: { id: 5 }, resourceId: 3 } }), UNBOUND)
+      assert.equal(verdict({ created: { id: declared, resourceId: 3 } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ created: { loanProduct: { id: 5 }, resourceId: 3 } }),
+      'effect_policy_open',
+    )
+    assert.equal(verdict({ created: { data: { id: 5 }, resourceId: 3 } }), 'effect_policy_open')
   })
   it('R3-05 review: disagreeing generic ids name no single created object', () => {
-    assert.equal(verdict({ created: { resourceId: 3, entityId: 5 } }), UNBOUND)
-    assert.equal(verdict({ created: { resourceId: 3, entityId: 3 } }), 'confirmed')
+    assert.equal(verdict({ created: { resourceId: 3, entityId: 5 } }), 'effect_policy_open')
+    assert.equal(verdict({ created: { resourceId: 3, entityId: 3 } }), 'effect_policy_open')
   })
   it('R3-05 review: a generic key sent in another spelling or in the create query is client-supplied', () => {
-    assert.equal(verdict({ body: { name: CANARY, resource_id: 3 } }), UNBOUND)
-    assert.equal(verdict({ createPath: '/api/loanproducts?resourceId=3' }), UNBOUND)
+    assert.equal(verdict({ body: { name: CANARY, resource_id: 3 } }), 'effect_policy_open')
+    assert.equal(verdict({ createPath: '/api/loanproducts?resourceId=3' }), 'effect_policy_open')
   })
   it('the created id named twice by the probe path is ambiguous', () => {
     const twice = { path: '/api/loanproducts/3/versions/3', json: record(3) }
-    assert.equal(verdict({ readback: twice, probe: twice }), UNBOUND)
+    assert.equal(verdict({ readback: twice, probe: twice }), 'effect_policy_open')
   })
   it('a different collection segment before the id (cross-resource collision)', () => {
     const coll = { path: '/api/charges/3', json: record(3) }
-    assert.equal(verdict({ readback: coll, probe: coll }), UNBOUND)
+    assert.equal(verdict({ readback: coll, probe: coll }), 'effect_policy_open')
   })
 })

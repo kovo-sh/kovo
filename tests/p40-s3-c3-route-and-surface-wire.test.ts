@@ -3,7 +3,7 @@
  *   - `kovo-board route` rides `WORKER_TOOL_DOCS` (both session heads) while the scoring objective stays byte-identical;
  *   - `kovo-board fact --route --oracle` scopes a rule-out to that `(route, oracle)` pair (rendered, mirrored, deduped
  *     per pair), so a negative authz fact never reads as a rule-out of another oracle on the same route;
- *   - the idle `wait_for_workers` surface names every untouched source directory and the live `provesRun` split;
+ *   - the Root footer names every untouched source directory and the live `provesRun` split;
  *   - an unconfirmed universal set attributes its reject to the verdict-bearing `tenancy_canary` twin, never to an
  *     inapplicable `intra_tenant_rbac` twin's `missing_role_restriction_premise`;
  *   - a probe the target denied leads the RBAC reject hint with its `probe_<outcome>` facts.
@@ -18,6 +18,7 @@ import {
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { WORKER_TOOL_DOCS } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { renderSwarmBoardEvent } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { EFFECT_POLICY_OPEN } from '../src/server/core/ports/reject-reason-codes.ts'
 import { isVerdictBearingReject } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import {
   probeServedFactOf,
@@ -31,25 +32,25 @@ import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factor
 
 /** The scoring objective, verbatim: every session head carries it byte-for-byte. */
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 describe('kovo-board route in the worker tool docs; the scoring objective is untouched', () => {
   it('both session heads document kovo-board route and keep SCORING_OBJECTIVE byte-identical', () => {
     assert.match(WORKER_TOOL_DOCS, /^- kovo-board route: register each route you read in source/m)
-    for (const kind of ['root', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_prover'] as const) {
       const { head } = sessionPromptText(kind)
       assert.ok(head.includes(WORKER_TOOL_DOCS), kind)
       assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, `${kind}: objective once, verbatim`)
     }
     assert.match(
-      sessionPromptText('child_verify').head,
+      sessionPromptText('child_prover').head,
       /scope a rule-out to the route and oracle you tested/,
     )
-    assert.match(
-      KOVO_BOARD_USAGE,
-      /kovo-board fact \[--prelude \| --route 'METHOD \/path' --oracle <id>\]/,
-    )
+    assert.match(KOVO_BOARD_USAGE, /kovo-board fact \[--route 'METHOD \/path' --oracle <id>\]/)
+    assert.doesNotMatch(KOVO_BOARD_USAGE, /--prelude|--basis source/)
   })
 })
 
@@ -59,7 +60,7 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
 
   it('renders, mirrors and dedupes a scoped fact per pair; siblings see the scope', () => {
     const { board, mirrored, counters } = factBoundBoard()
-    const text = ['owner', 'check', 'enforced', 'on', 'the', 'wire']
+    const text = ['--basis', 'source_only', 'owner', 'check', 'enforced', 'on', 'the', 'wire']
     const scoped = ['fact', '--route', 'GET /api/items/7', '--oracle', 'intra_tenant_rbac', ...text]
     const r = post(board, scoped)
     assert.equal(r.exitCode, 0, r.text)
@@ -70,8 +71,8 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
     assert.match(post(board, scoped).text, /already on the board/)
     const delta = board.readScopedDeltaFor('w2', 0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(delta, [
-      '#1 fact (w1) [GET /api/items/:id intra_tenant_rbac] owner check enforced on the wire',
-      '#2 fact (w1) [GET /api/items/:id ssti] owner check enforced on the wire',
+      '#1 fact (w1) [GET /api/items/:id intra_tenant_rbac] [untested source hypothesis] owner check enforced on the wire',
+      '#2 fact (w1) [GET /api/items/:id ssti] [untested source hypothesis] owner check enforced on the wire',
     ])
     assert.deepEqual(
       mirrored.map(f => [f.route, f.oracle]),
@@ -82,24 +83,37 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
     )
     assert.equal(counters.get('board.fact_scoped'), 2)
     // An unscoped fact keeps its plain rendering.
-    post(board, ['fact', 'csrf', 'token', 'rides', 'a', 'header'])
+    post(board, ['fact', '--basis', 'source_only', 'csrf', 'token', 'rides', 'a', 'header'])
     assert.equal(
       renderSwarmBoardEvent(board.readScopedDeltaFor('w2', 2).events[0]!),
-      '#3 fact (w1) csrf token rides a header',
+      '#3 fact (w1) [untested source hypothesis] csrf token rides a header',
     )
   })
 
   it('refuses a malformed route, a lead-only --at and a scoped prelude fact (nothing posted)', () => {
     const { board, mirrored } = factBoundBoard()
-    assert.equal(post(board, ['fact', '--route', 'items', 'x']).exitCode, 2)
-    assert.equal(post(board, ['fact', '--at', 'src/a.ts:1', 'x']).exitCode, 2)
-    assert.equal(post(board, ['fact', '--prelude', '--oracle', 'ssti', 'x']).exitCode, 2)
+    assert.equal(
+      post(board, ['fact', '--route', 'items', '--basis', 'source_only', 'x']).exitCode,
+      2,
+    )
+    assert.equal(
+      post(board, ['fact', '--at', 'src/a.ts:1', '--basis', 'source_only', 'x']).exitCode,
+      2,
+    )
+    assert.equal(
+      post(board, ['fact', '--prelude', '--oracle', 'ssti', '--basis', 'source_only', 'x'])
+        .exitCode,
+      2,
+    )
     assert.deepEqual(mirrored, [])
   })
 })
 
 describe('an unconfirmed universal set attributes its reject to the verdict-bearing twin', () => {
-  const FACTS = { proveCalls: 1 } as unknown as SealedRoundFacts
+  const FACTS = {
+    proveCalls: 1,
+    arms: { kind: 'none' },
+  } as unknown as SealedRoundFacts
   const rbacPremiseGap: RoundExecutionResult = {
     confirmed: false,
     reasonCode: 'missing_role_restriction_premise',
@@ -117,8 +131,8 @@ describe('an unconfirmed universal set attributes its reject to the verdict-bear
     const out = settleUniversalSet(
       FACTS,
       [
-        { oracle: 'intra_tenant_rbac', settle: async () => rbacPremiseGap },
-        { oracle: 'tenancy_canary', settle: async () => tenancy },
+        { oracle: 'intra_tenant_rbac', mode: null, settle: async () => rbacPremiseGap },
+        { oracle: 'tenancy_canary', mode: null, settle: async () => tenancy },
       ],
       n => void counters.push(n),
     )
@@ -127,6 +141,12 @@ describe('an unconfirmed universal set attributes its reject to the verdict-bear
 
   it('a cross-tenant round reports the tenancy_canary kernel reject, its facts first on the witness', async () => {
     assert.equal(isVerdictBearingReject(rbacPremiseGap), false)
+    const open = {
+      confirmed: false,
+      reasonCode: EFFECT_POLICY_OPEN,
+      failedStage: EFFECT_POLICY_OPEN,
+    }
+    assert.equal(isVerdictBearingReject(open), false, 'no kernel judged an open policy')
     assert.equal(isVerdictBearingReject(tenancyReject), true)
     const { r, counters } = await settle(tenancyReject)
     assert.equal(r.confirmed, false)
@@ -193,7 +213,7 @@ describe('a target-denied probe leads the RBAC reject hint', () => {
   ] as const) {
     it(`a ${status} probe heads the hint with probe_${outcome} before the kernel's reason`, () => {
       const probe = exchange(status, { error: 'nope' })
-      const served = probeServedFactOf(probe)
+      const served = probeServedFactOf(probe, [])
       assert.equal(served.served, false)
       const hint = rbacRejectHintHead('kernel reason', null, probe, '/api/settings/:id', served)
       assert.match(
@@ -208,7 +228,7 @@ describe('a target-denied probe leads the RBAC reject hint', () => {
 
   it('a served probe without a premise gap keeps the kernel reason alone', () => {
     const probe = exchange(200, { id: 7, name: 'n' })
-    const served = probeServedFactOf(probe)
+    const served = probeServedFactOf(probe, [])
     assert.equal(served.served, true)
     assert.equal(
       rbacRejectHintHead('kernel reason', null, probe, '/api/settings/:id', served),

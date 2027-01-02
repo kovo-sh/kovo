@@ -35,6 +35,7 @@ import { EvidencePinsRepository } from '../src/server/storage/repos/evidence-pin
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://c8-stage.example.test'
 const HOUR_MS = 60 * 60_000
@@ -54,7 +55,6 @@ function setupRun(store: Store, name: string, approvedPersonaIds?: string[], pro
   const pid = projectId ?? store.createProject(newProject.parse({
     requestId: randomUUID(),
     name,
-    environment: 'public',
     seeds: [ORIGIN],
   })).id
   const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: pid, goal: `Assess ${name}`, capabilityTier: 2 }))
@@ -81,7 +81,7 @@ function seedGcCandidates(dir: string, store: Store, now: number) {
   const setup = setupRun(store, `GC ${randomUUID().slice(0, 6)}`)
   const art = store.addArtifact(setup.run, setup.worker, 'observation', 'aged artifact', 'aged-content')
   store.flushNow()
-  store.updateRun(setup.runId, { status: 'complete' })
+  placeRun(store, setup.runId, { status: 'complete' })
   store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(now - 3 * DAY_MS, art.id)
   const orphanDir = join(dir, 'scratch', `orphan-${randomUUID().slice(0, 8)}`)
   mkdirSync(orphanDir, { recursive: true })
@@ -199,7 +199,7 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
   const active = setupRun(store, 'Active pinned run')
   const activeArt = store.addArtifact(active.run, active.worker, 'observation', 'active artifact', 'active-content')
   store.flushNow()
-  store.updateRun(active.runId, { status: 'running' })
+  placeRun(store, active.runId, { status: 'running' })
   const pins = new EvidencePinsRepository(store.client)
   pins.pin({ evidenceId: seeded.evidenceId, runId: seeded.runId, reason: 'report_export', now })
 
@@ -211,7 +211,7 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
   assert.ok(pins.listPinnedEvidenceIds(now).has(activeArt.id))
 
   // Run finishes -> its active_run pins are released on the next snapshot; explicit pin released too.
-  store.updateRun(active.runId, { status: 'complete' })
+  placeRun(store, active.runId, { status: 'complete' })
   assert.equal(pins.unpin(seeded.evidenceId, 'report_export'), 1)
   const second = maint.runMaintenanceCycle({ now })
   assert.ok(second.pins.released >= 1)
@@ -226,7 +226,7 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
 
 test('C8-S5 redaction: keyring load fault throws RedactionUnavailableError; empty keyring exports', (t) => {
   const { dir, store } = makeTempStore(t)
-  const project = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Keyring', environment: 'public', seeds: [ORIGIN] }))
+  const project = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Keyring', seeds: [ORIGIN] }))
   const persona = createProjectPersona(store, createPersona.parse({
     requestId: randomUUID(),
     projectId: project.id,

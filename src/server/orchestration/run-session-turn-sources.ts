@@ -55,9 +55,9 @@ export function createLlmTurnSource(
   return {
     kind: 'llm',
     worker: {
-      title: 'Option 7 v9 Engine',
+      title: 'Root agent and provers',
       objective:
-        'Execute the v9 Option 7 dynamic asset triage, proxy grid, and confirmation-kernel verification sweep.',
+        'Read the source, request the routes and prove each finding with recorded requests.',
     },
     prepare(graph, run) {
       assertV9ModelConfigured(graph.storage, run, graph.profiles)

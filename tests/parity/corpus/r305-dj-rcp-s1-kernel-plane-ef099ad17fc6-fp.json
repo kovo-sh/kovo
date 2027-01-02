@@ -6,9 +6,7 @@
   "description": "DJ-RCP S1 R3-05 independent-review negative control (r305-dj-rcp-s1-kernel-plane). principal_a (member_a, tenant-a) rides a session cookie the app rewrites on every response, and its jar counters stay quiet across the whole bracket (no prober write, no epoch / incarnation move, contiguous jar starts). Its exact read of principal_b's team is refused (403) and its same-operation write naming a never-issued team id is refused (422), but between those refusals and the probe an ANONYMOUS actor (no custody principal, no jar lineage) lands a 2xx shared-state write. The seal's other-principal branch must read a principal-less mutation inside the overlap-inclusive window as a foreign mutation, so the pre-write refusals never stand in for the probe's session. Without a sealed lineage the rotated cookies never pair the refusals with the probe; with one (`lineageReplay`) the window write still vetoes. Must reject with `baseline_id_invalid` (small-int FK lacks the prober-denied / victim-served exact read pair); dropping only the anonymous write (1-change twin) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-lineage-seal.ts",
-      "src/server/kernel/support/object-binding-minted-int-legs.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

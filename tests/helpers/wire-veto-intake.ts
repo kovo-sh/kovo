@@ -1,6 +1,6 @@
 /**
- * Board posts beside a wire refutation, decided by the real board, emitter, store, selector and intake: one synthetic
- * public object, the vetoes it leaves, and what the intake does with every post.
+ * One synthetic public object, the vetoes the real selector leaves on it, and board posts through the real board, emitter
+ * and store.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,32 +12,42 @@ import { SourceLeadEmitter } from '../../src/server/engine/coding-swarm/source-l
 import { SourceRouteSink } from '../../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/worker-loop.ts'
-import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../../src/server/store.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
-import { hostDrawOf } from '../../src/server/verify/policy-corroboration/host-draw.ts'
-import type { SealedEffectSource } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  canonicalLeadOperationKey,
-  splitLeadOperationKey,
-} from '../../src/server/core/url/lead-operation-key.ts'
-import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
-import {
-  selectUnifiedReviewCandidates,
-  type BoardLeadPost,
-  type SourceReviewFactsOfRun,
-} from '../../src/server/verify/policy-corroboration/unified-intake.ts'
+import type { BoardLeadPost } from '../../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { hostOnlyPlaneOf } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
-import { leadWitness, leadWitnessesOf } from './lead-witness.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 
-export const ORIGIN = 'http://app-a.test'
+export const ORIGIN = 'http://app-a.localhost'
 const RBAC = 'intra_tenant_rbac'
+
+/** The reject code that shows the target safe only on the object the owner was seen to hold ({@link ownerSighted}). */
+export const CANARY_ABSENT = 'canary_absent_from_probe_data'
+const OWNER_CANARY = 'kovo-owner-canary-4f9a1c7e'
+
+/** SYNTHETIC: `round`, before whose probe the object's owner sent the very same request and was served their canary. */
+export function ownerSighted<R extends Pick<KernelInputSnapshotV1, 'facts' | 'claims'>>(
+  round: R,
+): R {
+  const probe = round.facts.find(f => f.exchangeId === round.claims.probe)
+  assert.ok(probe)
+  const seq = probe.seq ?? 1
+  const { responseJson: _json, isAnonymous: _anon, ...request } = probe
+  const owner: KisFact = {
+    ...{ ...request, exchangeId: `${probe.exchangeId}-owner`, seq: seq - 1, status: 200 },
+    ...{ actorPersona: 'owner_b', actorTenant: 'team-b' },
+    responseBody: JSON.stringify({ id: 7, note: OWNER_CANARY }),
+  }
+  return {
+    ...round,
+    facts: [...round.facts.map(f => (f === probe ? { ...f, seq } : f)), owner],
+    claims: { ...round.claims, victimCanary: OWNER_CANARY },
+  }
+}
 
 /** SYNTHETIC: a rejected round on `path`, whose object an anonymous caller was served too. */
 export function publicObject(path: string, over: Partial<KisFact> = {}): KernelInputSnapshotV1 {
@@ -84,41 +94,6 @@ export const post = (route: string, routePath: string | null, id = 'post-1'): Bo
   ...{ oracle: RBAC, text: `No role check (${id}).` },
 })
 
-/** The decision on every board post: an exclusion reason, or the claims its one source review argues. */
-export function boardOf(
-  source: Partial<SourceReviewFactsOfRun>,
-  refusedLead: readonly KernelInputSnapshotV1[] = [],
-  effects: SealedEffectSource = WIRE_ONLY,
-): readonly (string | readonly string[])[] {
-  const { method, path } = refusedLead[0]?.facts[0] ?? { method: 'GET', path: '/api/docs/:id' }
-  const operationKey = canonicalLeadOperationKey(method, path)
-  const pathTemplate = splitLeadOperationKey(operationKey).path
-  const lead = {
-    ...{ id: 'lead-1', origin: ORIGIN, method, pathTemplate },
-    ...{ operationKey, vulnClass: RBAC, kisSnapshotId: 'kis-0' },
-    ...{ rejectCode: 'missing_role_restriction_premise', admitClass: 'premise_gap' },
-  } as Partial<StoredVerificationLead> as StoredVerificationLead
-  return selectUnifiedReviewCandidates(
-    {
-      leads: refusedLead.length === 0 ? [] : [lead],
-      witnessesOf: () =>
-        leadWitnessesOf(refusedLead.map((snapshot, i) => leadWitness(lead, snapshot, `kis-${i}`))),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects,
-      secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], ...source },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 1 }),
-  ).flatMap(e => {
-    if (e.kind === 'excluded') return [e.reason]
-    if (e.kind === 'source_review' && e.case.origin.kind === 'board_lead')
-      return [e.case.origin.claims]
-    assert.equal(e.kind, 'refused')
-    return []
-  })
-}
-
 /** `kovo-board lead` through the real board, emitter and store; the posts the intake reads back. */
 export async function postedLeads(t: TestContext, routes: readonly string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-object-veto-'))
@@ -131,10 +106,10 @@ export async function postedLeads(t: TestContext, routes: readonly string[]) {
   const postSourceLead = bindSwarmLeadPersistence(store, store.run(runId), [])
   const emitter = new SourceLeadEmitter({
     rt: { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime,
-    board: new SwarmBoard(() => assert.fail('nothing is cut')),
+    board: new SwarmBoard(),
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(dir),
     ledger: { sourceRoutes: new SourceRouteSink() },
   })

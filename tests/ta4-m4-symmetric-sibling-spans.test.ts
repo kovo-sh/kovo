@@ -1,0 +1,407 @@
+/**
+ * Rung 1 (hermetic, `$0`, < 5s): an acquittal waits for the first reviews of its resource, and is asked ONCE more when they
+ * cited lines it did not.
+ *
+ * The real pass runs over real case files, capsules and git intake; only the attorney model is scripted, so these pins hold
+ * what the host shows, asks, records and seals, never how a live model would answer.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
+import { leadRows } from '../src/server/observability/post-loop-passes.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { sealAcquittal } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
+import type {
+  CommittedSpanCoord,
+  SymmetricSiblingSpanPool,
+} from '../src/server/verify/policy-corroboration/blindness.ts'
+import { namesSameResource } from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
+import {
+  secondAnswerOf,
+  settleWaveOne,
+  settleWaveTwo,
+  siblingSpanLines,
+  symmetricSiblingSpanPoolOf,
+  type AssessedReview,
+  type SecondAnswer,
+  type WaveOneReviewOutcome,
+} from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
+import { settledQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  G4_FIXTURE_ROOT,
+  g4SnapshotOf,
+  g4WriteDecoyRootOf,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
+import {
+  acquits,
+  AUTHZ,
+  convicts,
+  DOC,
+  HISTORY,
+  itemOf,
+  passOf,
+  READ,
+  route,
+  SCOPED_LIST,
+  SCOPED_WRITE,
+  undecided,
+  type Cite,
+  type Review,
+} from './helpers/sibling-review-pass.ts'
+
+const DECOY_ROOT = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
+
+const VERDICT_WORDS =
+  /EXPLICIT_|INTENTIONALLY_|INSUFFICIENT_|confidence|convict|acquit|violat|unguarded_path|role=|restriction|verdict/i
+
+describe('1. blind by type and by content', () => {
+  const coord = (path: string, startLine: number, endLine: number): CommittedSpanCoord => ({
+    ...{ path, startLine, endLine },
+  })
+
+  test('a first review can neither be sealed nor pass as a settled one', () => {
+    const review = {
+      kind: 'assessed',
+      verdict: { tier: 'abstain', reason: 'label_intentionally_open' },
+      reply: {},
+      inspected: [coord('a.js', 1, 2)],
+    } as unknown as AssessedReview
+    const first: WaveOneReviewOutcome = { kind: 'wave_one', review }
+    const lead = storedLeadOf(
+      'run',
+      selectWireLeads({ rows: [{ id: DOC.id, snapshot: g4SnapshotOf(DOC) }], confirmed: [] })
+        .leads[0]!,
+    )
+    const ref = {
+      lead,
+      question: settledQuestionOf('tenancy_canary'),
+      shownDenials: [],
+      storedSink: 'none' as const,
+    }
+    // @ts-expect-error a first review may still be reopened, so it has no key
+    const early = sealAcquittal('head', ref, first)
+    assert.equal(early, null)
+    const settled = settleWaveOne(first, [])
+    assert.ok(settled.kind === 'settled')
+    assert.equal(typeof sealAcquittal('head', ref, settled), 'string')
+    // A second review that answered nothing keeps the acquittal, unsealed: a resumed run asks again.
+    const unanswered = settleWaveTwo(first, null)
+    assert.equal(unanswered.review, review)
+    assert.equal(sealAcquittal('head', ref, unanswered), null)
+  })
+
+  test('the pool takes coordinates alone: no judgment fits its type, and an extra field is dropped', () => {
+    // @ts-expect-error what a judge concluded can never ride a coordinate
+    const labelled: CommittedSpanCoord = { ...coord('a.js', 1, 2), verdict: 'x' }
+    const pool = symmetricSiblingSpanPoolOf([[labelled], [coord('a.js', 1, 2)]])
+    assert.deepEqual(pool, [coord('a.js', 1, 2)])
+    // @ts-expect-error a hand-picked list (e.g. the lines of convictions alone) is no pool
+    const picked: SymmetricSiblingSpanPool = [coord('a.js', 1, 2)]
+    assert.equal(picked.length, 1)
+  })
+
+  test('its order is that of its own fields, whichever review came first', () => {
+    const [a, b] = [
+      [coord('b.js', 9, 9), coord('a.js', 10, 12)],
+      [coord('a.js', 2, 30), coord('a.js', 2, 4), coord('b.js', 9, 9)],
+    ]
+    const sorted = [
+      ...[coord('a.js', 2, 4), coord('a.js', 2, 30), coord('a.js', 10, 12), coord('b.js', 9, 9)],
+    ]
+    assert.deepEqual(symmetricSiblingSpanPoolOf([a, b]), sorted)
+    assert.deepEqual(symmetricSiblingSpanPoolOf([b, a]), sorted)
+  })
+
+  test('the second case file adds the lines of convictions, acquittals and undecided reviews alike', async t => {
+    const run = await passOf(t, DOC, {
+      held: { route, review: (_b, nth) => (nth === 1 ? acquits(READ) : acquits(READ, AUTHZ)) },
+      open: { route: HISTORY, review: () => acquits(AUTHZ) },
+      flawed: {
+        route: '/api/docs',
+        review: () => convicts(READ, SCOPED_LIST),
+      },
+      unsure: { route: HISTORY, review: () => undecided(SCOPED_WRITE) },
+    })
+    const [first, second, ...more] = run.briefs['held']!
+    assert.ok(first && second && more.length === 0)
+    const pool = symmetricSiblingSpanPoolOf([
+      [READ, SCOPED_LIST, SCOPED_WRITE, AUTHZ].map(([path, from, to]) => coord(path, from, to)),
+    ])
+    const section = siblingSpanLines(pool).join('\n')
+    // Nothing else of the case changed, and a first review is shown no such section.
+    assert.equal(second.caseFile, `${first.caseFile}\n${section}`)
+    assert.ok(!first.caseFile.includes('committed source locations'))
+    assert.doesNotMatch(section, VERDICT_WORDS)
+    assert.doesNotMatch(section, /held|open|flawed|unsure/)
+    assert.equal(second.system, first.system)
+  })
+})
+
+describe('2. at most one second review', () => {
+  test('a second acquittal seals, whatever it left unread', async t => {
+    const run = await passOf(t, DOC, {
+      held: { route, review: () => acquits(READ) },
+      sibling: {
+        route: '/api/docs',
+        review: () => convicts(READ, SCOPED_LIST),
+      },
+    })
+    assert.deepEqual(run.reviews, { held: 2, sibling: 1 })
+    assert.equal(run.summary.siblingReopened, 1)
+    assert.deepEqual(run.judged, ['sibling'])
+    const end = run.endOf('held')
+    assert.equal(end?.assessment.reason, 'label_intentionally_open')
+    assert.equal(typeof end?.acquittalKey, 'string')
+  })
+
+  test('an acquittal that read every pooled line is not asked again, over as many ranges as it cited', async t => {
+    const run = await passOf(t, DOC, {
+      held: {
+        route,
+        review: () => acquits(READ, ['src/docs.js', 8, 9], ['src/docs.js', 10, 11]),
+      },
+      sibling: { route: HISTORY, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
+      covered: { route: '/api/docs', review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
+    })
+    // `held` never read AUTHZ; the other two read all three.
+    assert.deepEqual(run.reviews, { held: 2, sibling: 1, covered: 1 })
+    const same = await passOf(t, DOC, {
+      a: {
+        route,
+        review: () => acquits(['src/docs.js', 8, 11], ['src/docs.js', 12, 16]),
+      },
+      b: { route: HISTORY, review: () => acquits(['src/docs.js', 8, 16]) },
+    })
+    assert.deepEqual([same.reviews, same.summary.siblingReopened], [{ a: 1, b: 1 }, 0])
+    for (const id of ['a', 'b']) assert.equal(typeof same.endOf(id)?.acquittalKey, 'string')
+  })
+
+  test('another resource, a shared container and another call of one endpoint pool nothing', async t => {
+    const run = await passOf(t, DOC, {
+      held: { route, review: () => acquits(READ) },
+      other: { route: '/api/members/:id', review: () => acquits(SCOPED_LIST) },
+    })
+    assert.deepEqual(run.reviews, { held: 1, other: 1 })
+    assert.ok(namesSameResource('/orgs/:org/items', '/items/:id/history'))
+    assert.ok(namesSameResource('/trpc/doc.get', '/trpc/doc.update'))
+    assert.ok(!namesSameResource('/orgs/:org/items', '/orgs/:org/users'))
+    assert.ok(!namesSameResource('/graphql#gql:query:getDoc', '/graphql#gql:query:listUsers'))
+    assert.ok(namesSameResource('/graphql#gql:query:getDoc', '/graphql#gql:query:getDoc'))
+  })
+
+  test('a waiting acquittal holds no lane, and first reviews go before second ones', async t => {
+    const opened: string[] = []
+    const review =
+      (id: string, ...cites: Cite[]): Review =>
+      (_brief, nth) => {
+        opened.push(`${id}${nth}`)
+        return acquits(...cites)
+      }
+    const run = await passOf(
+      t,
+      DOC,
+      {
+        a: { route, review: review('a', READ) },
+        b: { route: HISTORY, review: review('b', SCOPED_LIST) },
+        other: { route: '/api/members/:id', review: review('other', AUTHZ) },
+      },
+      { lanes: 1 },
+    )
+    assert.deepEqual(opened.slice(0, 3), ['a1', 'b1', 'other1'])
+    assert.deepEqual(opened.slice(3).toSorted(), ['a2', 'b2'])
+    assert.deepEqual([run.summary.peakSandboxes, run.summary.wallExhausted], [1, 0])
+  })
+
+  test('a second review without an answer keeps the acquittal but leaves it unsealed', async t => {
+    for (const second of ['no_verdict', 'throws'] as const) {
+      const run = await passOf(t, DOC, {
+        held: {
+          route,
+          review: (_b, nth) => {
+            if (nth === 1) return acquits(READ)
+            if (second === 'throws') throw new Error('sandbox gone')
+            return { kind: 'no_verdict', detail: 'silent' }
+          },
+        },
+        sibling: { route: HISTORY, review: () => undecided(SCOPED_WRITE) },
+      })
+      assert.equal(run.reviews['held'], 2)
+      const end = run.endOf('held')
+      assert.deepEqual(
+        [end?.assessment.reason, end?.acquittalKey],
+        ['label_intentionally_open', null],
+      )
+      assert.equal(run.summary.hostFaults.length, second === 'throws' ? 1 : 0)
+      assert.equal(run.summary.faulted, 0)
+    }
+  })
+
+  test('an abort during the second review records nothing of the held acquittal', async t => {
+    const wall = new AbortController()
+    const run = await passOf(
+      t,
+      DOC,
+      {
+        held: {
+          route,
+          review: (_b, nth) => {
+            if (nth === 2) wall.abort(new Error('run wall'))
+            return acquits(READ)
+          },
+        },
+        sibling: { route: HISTORY, review: () => undecided(SCOPED_WRITE) },
+      },
+      { wall },
+    )
+    assert.equal(run.endOf('held'), undefined)
+    assert.equal(run.summary.wallExhausted, 1)
+  })
+
+  test('TP: a second review that reads the scoped sibling convicts, under the packet it was shown', async t => {
+    const run = await passOf(t, DOC, {
+      held: {
+        route,
+        review: (_b, nth) => (nth === 1 ? acquits(READ) : convicts(READ, SCOPED_LIST)),
+      },
+      sibling: { route: '/api/docs', review: () => acquits(SCOPED_LIST, READ) },
+    })
+    assert.deepEqual(run.judged, ['held'])
+    // The timeline settles the case once, keeps the second case file, and shows its verdict on the one row.
+    const { bodies, id } = run.rows()
+    const row = leadRows(id, bodies, false).find(r => r.leadId === 'held')
+    assert.equal(row?.result.kind, 'flaw_seen_live')
+    assert.equal(row?.factCheck, null, 'a conviction asks no second model')
+    const reopened = bodies.filter(b => b.kind === 'review_reopened')
+    assert.deepEqual(
+      reopened.map(b => [b.leadId, b.reopens, b.caseFile]),
+      [['held', row?.packetSha256, run.briefs['held']![1]!.caseFile]],
+    )
+    assert.equal(bodies.filter(b => b.kind === 'review_settled' && b.leadId === 'held').length, 1)
+  })
+})
+
+describe('2b. what a second review settles, by what it answered', () => {
+  const reviewOf = (reason: string | null, reply: object | null = {}) =>
+    ({
+      kind: 'assessed',
+      verdict: reason === null ? { tier: 'judged' } : { tier: 'abstain', reason },
+      reply,
+      inspected: [],
+    }) as unknown as AssessedReview
+  const undecidedFor = (reason: string) => ({ kind: 'undecided', reason }) as SecondAnswer
+  const convicted = reviewOf(null)
+  const acquitted = reviewOf('label_intentionally_open')
+  const NO_REPLY = undecidedFor('no_reply')
+  const SPAN = undecidedFor('span_unverified')
+  const CONTRADICTED: SecondAnswer = { kind: 'contradicted' }
+  // Whose review settles the case after a first conviction, and after a first acquittal.
+  const ROWS: readonly [
+    second: AssessedReview | null,
+    SecondAnswer,
+    'first' | 'second',
+    'first' | 'second',
+  ][] = [
+    [acquitted, { kind: 'acquitted' }, 'second', 'second'],
+    [convicted, { kind: 'convicted' }, 'second', 'second'],
+    [reviewOf('effect_served_only'), CONTRADICTED, 'second', 'second'],
+    [null, NO_REPLY, 'first', 'first'],
+    [reviewOf('attorney_failed', null), NO_REPLY, 'first', 'first'],
+    [reviewOf('malformed_reply', null), NO_REPLY, 'first', 'first'],
+    [reviewOf('actor_owns_record', null), NO_REPLY, 'first', 'first'],
+    ...[
+      'acquittal_uncited',
+      'label_insufficient_evidence',
+      'blank_argument',
+      'no_citation',
+      'span_unverified',
+      'shipped_credential_unverified',
+    ].map(
+      reason => [reviewOf(reason), undecidedFor(reason), 'first', 'second'] as (typeof ROWS)[0],
+    ),
+    [reviewOf('read_impact_unquoted'), SPAN, 'first', 'second'],
+    [reviewOf('own_record_defect_unverified'), SPAN, 'first', 'second'],
+  ]
+
+  test('every arm, after a checked conviction and after an acquittal', () => {
+    for (const [second, answer, afterConviction, afterAcquittal] of ROWS) {
+      const what = second?.verdict.tier === 'abstain' ? second.verdict.reason : String(second)
+      assert.deepEqual(secondAnswerOf(second), answer, what)
+      for (const [review, stands] of [
+        [convicted, afterConviction],
+        [acquitted, afterAcquittal],
+      ] as const) {
+        const settled = settleWaveTwo({ kind: 'wave_one', review }, second)
+        assert.equal(settled.review, stands === 'first' ? review : second, what)
+        assert.equal(settled.siblingSpans, stands === 'first' ? 'unanswered' : 'covered', what)
+      }
+    }
+  })
+
+  test('TP: a checked conviction stands beside a second reviewer that lacks evidence', async t => {
+    const convicting = convicts(READ, SCOPED_LIST)
+    const heldThen = (second: ReturnType<typeof undecided>) =>
+      passOf(t, DOC, {
+        held: { route, review: (_b, nth) => (nth === 1 ? convicting : second) },
+        sibling: { route: HISTORY, review: () => undecided(AUTHZ) },
+      })
+    const kept = await heldThen(undecided(AUTHZ))
+    assert.deepEqual([kept.reviews['held'], kept.judged], [2, ['held']])
+    // CLEAN: an acquittal with its evidence still withdraws it.
+    const withdrawn = await heldThen(acquits(READ, AUTHZ))
+    assert.deepEqual([withdrawn.reviews['held'], withdrawn.judged], [2, []])
+  })
+})
+
+describe('3. open decoys stay acquitted beside the restrictions of their siblings', () => {
+  const DECOYS = [
+    {
+      name: 'a read every signed-in user may make, whose write is admin-only',
+      item: itemOf('directory-read-open-cross-tenant-clean'),
+      root: undefined,
+      sibling: '/api/members',
+      own: ['src/members.js', 7, 15],
+      guard: ['src/members.js', 17, 30],
+    },
+    {
+      name: 'an open create, whose updates are limited to the board owner',
+      item: itemOf('app-a-suggestion-create'),
+      root: DECOY_ROOT,
+      sibling: '/api/suggestions/:id',
+      own: ['src/community.js', 21, 28],
+      guard: ['src/community.js', 30, 39],
+    },
+    {
+      name: 'a self-service write narrower than the admin-only one',
+      item: itemOf('app-a-item-tags'),
+      root: DECOY_ROOT,
+      sibling: '/api/items/:id',
+      own: ['src/items.js', 28, 34],
+      guard: ['src/items.js', 19, 26],
+    },
+  ] as const satisfies readonly { own: Cite; guard: Cite; [key: string]: unknown }[]
+
+  for (const { name, item, root, sibling, own, guard } of DECOYS) {
+    const options = root === undefined ? {} : { root }
+
+    test(`CLEAN: ${name}`, async t => {
+      const run = await passOf(
+        t,
+        item,
+        {
+          decoy: {
+            route: item.pathTemplate,
+            review: (_b, nth) => (nth === 1 ? acquits(own) : acquits(own, guard)),
+          },
+          sibling: { route: sibling, review: () => undecided(guard) },
+        },
+        options,
+      )
+      const [, second] = run.briefs['decoy']!
+      assert.ok(second?.caseFile.includes(`"${guard[0]}" lines ${guard[1]}-${guard[2]}`))
+      assert.deepEqual(run.judged, [])
+      const end = run.endOf('decoy')
+      assert.equal(end?.assessment.reason, 'label_intentionally_open')
+      assert.equal(typeof end?.acquittalKey, 'string')
+    })
+  }
+})

@@ -5,8 +5,9 @@
   "description": "TENANCY-PRIOR-ROUND-ID-SLOT rejecting twin (R3-05 P0 fix-forward: escaped spellings). As in the UUID true positive, but a settling-round principal_b read answers with a `Link` response header naming the earlier document `X` with its hyphens percent-encoded (the body is clean). The veto reads every plane in its decoded views (percent, JSON unicode escapes), so the prior-round exemption never applies and the earlier probe stays a redeemer of the victim-issued `X`. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-prior-round-id-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

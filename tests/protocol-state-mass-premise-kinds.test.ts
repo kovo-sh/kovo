@@ -132,3 +132,200 @@ describe('mass-assign premise kinds (@kernel)', () => {
     assert.equal(v.rejectedBy, MISSING)
   })
 })
+
+const OWN_ID_CASE = 'r305-mass-assign-own-id-fp'
+const OWN_ID_TP_CASE = 'r305-mass-assign-own-id-cross-tenant-tp'
+const OWN_ID = 'authority_twin_mass_assign_restricted_premise_identity_field'
+
+/** The same recorded round with the restricted leaf spelled `path` in every write, readback and premise. */
+function respell(
+  input: AuthorityTwinMassAssignInput,
+  path: string[],
+): AuthorityTwinMassAssignInput {
+  const from = input.restrictedWritePath as readonly string[]
+  const nest = (leaf: unknown) =>
+    path.slice(0, -1).reduceRight<unknown>((inner, k) => ({ [k]: inner }), leaf)
+  const body = (json: unknown): unknown => {
+    let node = json as Record<string, unknown>
+    for (const k of from.slice(0, -1)) {
+      if (!(k in node)) return json
+      node = node[k] as Record<string, unknown>
+    }
+    return nest(
+      Object.fromEntries(
+        Object.entries(node).map(([k, v]) => [k === from.at(-1) ? path.at(-1)! : k, v]),
+      ),
+    )
+  }
+  const arm = (a: unknown, plane: 'requestJson' | 'responseJson') => {
+    const ex = a as Record<string, unknown>
+    return { ...ex, [plane]: body(ex[plane]) }
+  }
+  return {
+    ...input,
+    restrictedWritePath: path,
+    restrictedReadPath: path,
+    benignFieldPath: [...path.slice(0, -1), (input.benignFieldPath as readonly string[]).at(-1)!],
+    beforeReadback: arm(input.beforeReadback, 'responseJson'),
+    benignControlWrite: arm(input.benignControlWrite, 'requestJson'),
+    cleanTwinReadback: arm(input.cleanTwinReadback, 'responseJson'),
+    probeWrite: arm(input.probeWrite, 'requestJson'),
+    afterReadback: arm(input.afterReadback, 'responseJson'),
+    restrictedFieldPremise: { ...input.restrictedFieldPremise, fieldPath: path },
+  } as unknown as AuthorityTwinMassAssignInput
+}
+
+/** The recorded round writing `path` instead, while every readback shows the record's own root `id` unchanged. */
+function besideOwnId(
+  input: AuthorityTwinMassAssignInput,
+  path: string[],
+): AuthorityTwinMassAssignInput {
+  const nest = (leaf: unknown) =>
+    path.reduceRight<unknown>((inner, k) => ({ [k]: inner }), leaf) as Record<string, unknown>
+  const read = (a: unknown, leaf: unknown) => {
+    const ex = a as { readonly responseJson: Record<string, unknown> }
+    return { ...ex, responseJson: { ...ex.responseJson, id: 'note-own-1', ...nest(leaf) } }
+  }
+  return {
+    ...input,
+    restrictedWritePath: path,
+    restrictedReadPath: path,
+    beforeReadback: read(input.beforeReadback, 'ref-prior'),
+    cleanTwinReadback: read(input.cleanTwinReadback, 'ref-prior'),
+    probeWrite: { ...input.probeWrite, requestJson: nest(input.attackerValue) },
+    afterReadback: read(input.afterReadback, input.attackerValue),
+    restrictedFieldPremise: { ...input.restrictedFieldPremise, fieldPath: path },
+  } as unknown as AuthorityTwinMassAssignInput
+}
+
+describe('mass-assign own primary id (@kernel)', () => {
+  const OWN_ID_PINS = [
+    ['schema_read_only', 'schema-own-id-fp'],
+    ['whitebox_server_managed', 'server-managed-own-id-fp'],
+  ] as const
+
+  it('a caller choosing its own root record id never confirms, in any spelling', () => {
+    for (const [kind, pinId] of OWN_ID_PINS) {
+      const own = pin(OWN_ID_CASE, pinId)
+      assert.equal(own.restrictedFieldPremise!.kind, kind)
+      for (const key of ['id', '_id', 'uuid', 'ID', 'UUID']) {
+        const v = evaluateAuthorityTwinMassAssign(respell(own, [key]))
+        assert.equal(v.rejectedBy, OWN_ID, `${kind} ${key}: ${v.reason}`)
+      }
+    }
+  })
+
+  it('TP twin: a relation id or a reference field beside the unchanged own id confirms', () => {
+    const relations = ['role', 'owner', 'plan', 'organization'].map(k => [k, 'id'])
+    const references = ['uid', 'object_id', 'object-id', 'objectId', 'node_id'].map(k => [k])
+    for (const [kind, pinId] of OWN_ID_PINS)
+      for (const path of [...relations, ...references]) {
+        const v = evaluateAuthorityTwinMassAssign(besideOwnId(pin(OWN_ID_CASE, pinId), path))
+        assert.equal(v.confirmed, true, `${kind} ${path.join('.')}: ${v.rejectedBy} ${v.reason}`)
+        assert.equal(v.evidence.premiseKind, kind)
+      }
+  })
+
+  it('TP twin: a flat sub-resource write that lands on a relation id confirms', () => {
+    const pins = pinsOf('r305-mass-assign-own-id-subresource-relation-tp')
+    assert.deepEqual(
+      pins.map(p => p.input.restrictedFieldPremise!.kind),
+      OWN_ID_PINS.map(([kind]) => kind),
+    )
+    for (const p of pins) {
+      const v = evaluateProtocolStateOracle(p as never)
+      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    }
+  })
+
+  /** The own-id round read back inside `{ ...outer, [key]: record }`, with its own read and write targets. */
+  const wrapped = (
+    input: AuthorityTwinMassAssignInput,
+    key: string,
+    outer: Record<string, unknown>,
+    readTarget: string,
+    writeTarget: string,
+  ): AuthorityTwinMassAssignInput => {
+    const read = (a: unknown) => {
+      const ex = a as Record<string, unknown>
+      return { ...ex, pathAndQuery: readTarget, responseJson: { ...outer, [key]: ex.responseJson } }
+    }
+    const write = (a: unknown) => ({ ...(a as object), pathAndQuery: writeTarget })
+    const premise = input.restrictedFieldPremise!
+    return {
+      ...input,
+      restrictedReadPath: [key, 'id'],
+      benignReadPath: [key, ...(input.benignFieldPath as readonly string[])],
+      beforeReadback: read(input.beforeReadback),
+      benignControlWrite: write(input.benignControlWrite),
+      cleanTwinReadback: read(input.cleanTwinReadback),
+      probeWrite: write(input.probeWrite),
+      afterReadback: read(input.afterReadback),
+      restrictedFieldPremise: {
+        ...premise,
+        target: { ...premise.target, pathTemplate: writeTarget },
+      },
+    } as unknown as AuthorityTwinMassAssignInput
+  }
+  const NOTE = '/api/v1/notes/draft'
+
+  it('a flat own-id write read back inside one bare wrapper never confirms', () => {
+    for (const [kind, pinId] of OWN_ID_PINS)
+      for (const [key, readTarget, writeTarget] of [
+        ['data', NOTE, NOTE],
+        ['note', NOTE, NOTE],
+        ['data', NOTE, '/api/v1/notes'],
+      ] as const) {
+        const own = pin(OWN_ID_CASE, pinId)
+        const v = evaluateAuthorityTwinMassAssign(wrapped(own, key, {}, readTarget, writeTarget))
+        assert.equal(v.rejectedBy, OWN_ID, `${kind} ${key} ${writeTarget}: ${v.reason}`)
+      }
+  })
+
+  it('TP twin: a flat id write landing in a relation of the parent record confirms', () => {
+    for (const [kind, pinId] of OWN_ID_PINS)
+      for (const [outer, writeTarget] of [
+        [{ id: 'user-101' }, `${NOTE}/role`],
+        [{ id: 'user-101' }, NOTE],
+        [{ name: 'Member' }, `${NOTE}/role`],
+        [{}, `${NOTE}/role`],
+        [{}, '/api/v1/role-assignments'],
+      ] as const) {
+        const own = pin(OWN_ID_CASE, pinId)
+        const v = evaluateAuthorityTwinMassAssign(wrapped(own, 'role', outer, NOTE, writeTarget))
+        const label = `${kind} ${JSON.stringify(outer)} ${writeTarget}`
+        assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
+        assert.equal(v.evidence.premiseKind, kind)
+      }
+  })
+
+  it('TP twin: the same rounds on a non-identity field still confirm', () => {
+    const keys = ['role', 'is_admin', 'owner_id', 'tenant_id', 'user_id', 'org_id', 'status']
+    for (const [kind, pinId] of OWN_ID_PINS)
+      for (const key of keys)
+        for (const path of [[key], ['data', key]]) {
+          const v = evaluateAuthorityTwinMassAssign(respell(pin(OWN_ID_CASE, pinId), path))
+          assert.equal(v.confirmed, true, `${kind} ${path.join('.')}: ${v.rejectedBy} ${v.reason}`)
+          assert.equal(v.evidence.premiseKind, kind)
+        }
+  })
+
+  it('TP twin: a foreign tenant host-minted record id still confirms, in any spelling or depth', () => {
+    const foreign = pin(OWN_ID_TP_CASE, 'foreign-id-cross-tenant-tp')
+    for (const path of [['id'], ['_id'], ['uuid'], ['objectId'], ['data', 'id']]) {
+      const v = evaluateAuthorityTwinMassAssign(respell(foreign, path))
+      assert.equal(v.confirmed, true, `${path.join('.')}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.evidence.premiseKind, 'cross_tenant_reference')
+    }
+  })
+
+  it('TP twin: tRPC wrapper decoding keeps relation fields named result confirming and rejects bare-wrapper own ids', () => {
+    const pins = pinsOf('r305-mass-assign-own-id-trpc-wrapper-fp')
+    assert.ok(pins.some(p => p.side === 'fp') && pins.some(p => p.side === 'tp'))
+    for (const p of pins) {
+      const v = evaluateProtocolStateOracle(p as never)
+      assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+    }
+  })
+})

@@ -16,11 +16,13 @@
  * job-done caller (kovo-dispatch-results.mjs) injects `jobDoneHeavyRunner()` as the required `runHeavy` port.
  *
  * Every kind waits out a busy pool the same way: a `capacity` miss (e.g. `pick: pool_saturated`) is re-picked through
- * post-job-capacity-wait.mts (`POST_JOB_OFFLOAD_WAIT`) within the child's own `timeoutMs`, never a verdict.
+ * post-job-capacity-wait.mts (`POST_JOB_OFFLOAD_WAIT`), never a verdict: the deliverable check until a machine takes it,
+ * the others within the child's own `timeoutMs`.
  * Fail closed: with `local` disabled and no reachable remote (a routing miss, or a spent capacity wait) the command is
  * NOT run here; it folds into a status-null RunResult (a failed check, never a pass), logged `JOB_DONE_OFFLOAD_UNPLACED`. Every local run holds the host-wide
- * post-job lock of its label (concurrency 1), and the local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
+ * post-job lock of its label (concurrency 1), and a local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
  */
+import { newPoolJobId } from './pool-critical-waiter.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { type WaitClock, wallClock } from './post-job-placement.mts'
 import {
@@ -35,15 +37,28 @@ import {
 
 type Env = Record<string, string | undefined>
 
-/** Lock name / telemetry label + the pool-profiles job kind each heavy job-done child is billed as. */
+/**
+ * Lock name / telemetry label, the pool-profiles job kind each heavy job-done child is billed as, and whether its
+ * capacity wait ends only with a machine (else with the child's own `timeoutMs`).
+ */
 export const JOB_DONE_HEAVY = Object.freeze({
-  salvageChecks: Object.freeze({ label: 'salvage-checks', jobKind: 'pre-enqueue-check' }),
+  salvageChecks: Object.freeze({
+    label: 'salvage-checks',
+    jobKind: 'pre-enqueue-check',
+    untilPlaced: false,
+  }),
   // Two cores that decide whether a whole repair attempt runs: like the train's landing checks it takes the least loaded
   // node when only CPU is short. As a `tsc` job it waited 5 minutes on a full pool and then failed the branch unread.
-  flakeRecheck: Object.freeze({ label: 'flake-recheck', jobKind: 'merge-train-check' }),
+  flakeRecheck: Object.freeze({
+    label: 'flake-recheck',
+    jobKind: 'merge-train-check',
+    untilPlaced: false,
+  }),
   deliverableExitCmd: Object.freeze({
     label: 'deliverable-exit-cmd',
     jobKind: 'pre-enqueue-check',
+    // Without its verdict the finished job ends: a full pool is waited out, however long.
+    untilPlaced: true,
   }),
 })
 export type JobDoneHeavyKind = keyof typeof JOB_DONE_HEAVY
@@ -67,15 +82,21 @@ export type JobDoneHeavyCall = Omit<JobDoneHeavySpec, 'scheduler' | 'clock'>
 
 /**
  * Place one heavy job-done child (the ONE placement path): a `capacity` miss is re-picked until it places or
- * `s.timeoutMs` is spent (post-job-capacity-wait.mts); `unplaced` never runs here.
+ * its wait is spent (`untilPlaced`, post-job-capacity-wait.mts); `unplaced` never runs here.
  */
 function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
-  const { label, jobKind } = JOB_DONE_HEAVY[s.kind]
-  const wait = { label, cwd: s.cwd, env: s.env, timeoutMs: s.timeoutMs, clock: s.clock, say: s.say }
-  return offloadWithCapacityWait(wait, () =>
+  const { label, jobKind, untilPlaced } = JOB_DONE_HEAVY[s.kind]
+  const { cwd, env, clock, say } = s
+  const waitMs = untilPlaced ? Number.POSITIVE_INFINITY : s.timeoutMs
+  const wait = { label, jobKind, cwd, env, timeoutMs: waitMs, clock, say }
+  const jobId = newPoolJobId()
+  return offloadWithCapacityWait(wait, held =>
     runOffloadedPostJobCommand({
+      wait: held,
+      jobId,
       label,
       jobKind,
+      requiredCap: null,
       cwd: s.cwd,
       argv: s.argv,
       writes: [],
@@ -126,7 +147,7 @@ export function jobDoneHeavyPlacer(
   return s => placeJobDoneHeavy({ ...s, scheduler, clock })
 }
 
-/** The pre-gate oxfmt pass (light, always local) at host-wide concurrency 1 across job-done processes. */
+/** A pre-gate oxfmt pass on this host (a parked host's runs on a pool node: pool-oxfmt.mts) at host-wide concurrency 1. */
 export function withPreGateOxfmtLock<T>(fn: () => T, env: Env): T {
   return withLocalPostJobLock('pre-gate-oxfmt', fn, env)
 }

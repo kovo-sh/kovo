@@ -6,18 +6,19 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ROW_PIN = 'r305-p50dib-directory-row-binds-assignee-02a1fd0e5132-fp'
 const KEYED_PIN = 'r305-p50dib-directory-id-keyed-map-02a1fd0e5132-fp'
@@ -62,7 +63,7 @@ const inputOf = (pin: string, s: Shape = {}) => {
     }),
   )
 }
-const verdict = (pin: string, s: Shape = {}) => evaluateTenancyCanary(inputOf(pin, s))
+const verdict = (pin: string, s: Shape = {}) => judgeRecordedGrants(inputOf(pin, s))
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant')
@@ -73,10 +74,10 @@ const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirm
 describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {
     for (const pin of [ROW_PIN, KEYED_PIN, NAME_KEYED_PIN]) {
-      assert.equal(
-        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
-        pinSignature(pin).signature,
-      )
+      {
+        assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
+        assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
+      }
       vetoes(verdict(pin))
     }
   })

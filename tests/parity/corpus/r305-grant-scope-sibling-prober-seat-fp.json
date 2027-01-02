@@ -5,9 +5,10 @@
   "description": "R305-GRANT-03 R3-05 review rejecting FP (tenancy_canary, write mode): a sibling worker's tenant-a owner seats tenant-b's member on throwaway sibling team 4 (2xx member add whose recipient id is the prober's own account id, carried by the prober's identity read), and the prober then reads team 4. Nothing in the proof links team 4 to team 20, so the R305-GRANT-03 proof-scoped linkage alone would exempt the grant, yet it made the prober an owner-tenant member and the team-20 write is not a cross-tenant breach. A sibling grant whose recipient is prober-linked must always veto with intervening_share_or_grant; clean twin: the owner self-seat on team 4 (prober-unlinked recipient) still confirms (tests/tenancy-prior-grant-scope-sibling.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

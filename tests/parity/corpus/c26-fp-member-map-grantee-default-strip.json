@@ -5,9 +5,9 @@
   "description": "Tenant-A owner creates a doc sending only a title; the non-echoing create response (`docId`, no `id`, so the victim scope is unscoped) carries an unsent grantee map `members: { partners: \"reader\" }` (a named principal granted reader on the object, e.g. inherited from a container default). Anon is a credential-free 401 and a tenant-C outsider is 403, so the C26 live-control gate passes, but the gate cannot exclude a grant to tenant-B. A grantee entry under a member/grantee-list container is never a server-defaulted caller relation: the C26 strip must not erase it, and the read stays rejected with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-server-defaults.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

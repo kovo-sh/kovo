@@ -10,10 +10,23 @@ import type { Finding, PublicPersona } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { FindingProvenance, FindingVerificationClass } from '../../report-summary.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
+import type { Result } from '../core/fx/result.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { DbContext } from './db-context.ts'
+import type { FilesToRemove } from './store-files-to-remove.ts'
+import type { DbContext, DbWriteOptions } from './db-context.ts'
 import type { ReplayProofReceiptRow } from './schema.ts'
 import type * as tables from './schema.ts'
+
+/** No such run is stored (any more). A run that is there and cannot be read throws the database's own error. */
+export type RunMissing = { readonly kind: 'run_not_found' }
+
+/**
+ * Why a stored blob has no bytes. `blob_missing`: it was never stored, was removed, or its file is damaged.
+ * `blob_unreadable`: the file system refuses to read it now, which does not say that it is gone.
+ */
+export type BlobLost =
+  | { readonly kind: 'blob_missing' }
+  | { readonly kind: 'blob_unreadable'; readonly code: string; readonly cause: Error }
 
 /** Where a runtime_confirmed finding's persisted proof currently lives. */
 export interface ConfirmationEvidence {
@@ -130,8 +143,6 @@ export type ChainStep = typeof tables.chainSteps.$inferSelect
 export type Fact = typeof tables.facts.$inferSelect
 export type GraphEdge = typeof tables.graphEdges.$inferSelect
 export type BrokerExchange = typeof tables.brokerExchanges.$inferSelect
-export type ApprovalRequest = typeof tables.approvalRequests.$inferSelect
-export type ApprovalLeaseRow = typeof tables.approvalLeases.$inferSelect
 export type ReplaySpecRow = typeof tables.replaySpecs.$inferSelect
 
 /**
@@ -256,6 +267,16 @@ export interface WorkspaceRecentRunSummary {
   findings: number
 }
 
+/** A run that has not ended, or that has ended and still has work under way (a retest, a proof). */
+export interface OpenRun {
+  id: string
+  projectId: string
+  projectName: string
+  status: string
+  /** Whether it can still send a request as it is: it runs, or a worker or task of it does or is about to. */
+  sendsRequests: boolean
+}
+
 export interface WorkspaceSummary {
   workspace: { id: string; name: string }
   projects: WorkspaceProjectSummary[]
@@ -304,8 +325,8 @@ export interface RunDetailOptions extends PaginationOptions {
 export interface RecoveryReport {
   pausedRuns: number
   requeuedAssignments: number
+  canceledAssignments: number
   resetBoardMembers: number
-  expiredApprovals: number
   reclaimedContainers: Array<{ runId: string; containerName: string }>
   changed: boolean
 }
@@ -393,30 +414,40 @@ export interface DbSession {
   readonly txDepth: number
   /** Authoritative transaction context (BEGIN/SAVEPOINT/COMMIT + post-commit hooks). */
   readonly dbContext: DbContext
+  readonly filesToRemove: FilesToRemove
   /** Optional tenant boundary enforced on every project/run/blob read and write when set. */
   readonly tenantId?: string
-  transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T
+  transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T
   /**
    * Register a post-commit side-effect (such as disk file deletion) that runs strictly AFTER
    * the outermost SQLite `COMMIT` succeeds. Discarded automatically if the transaction or
    * enclosing savepoint rolls back. When called outside a transaction, executes immediately.
    */
   afterCommit(fn: () => void): void
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result
+  operate<Result extends { id: string }>(
+    input: { requestId: string },
+    apply: () => Result,
+    options?: Pick<DbWriteOptions, 'durable'>,
+  ): Result
   ensureHighConcurrencyPragmas(minBusyTimeoutMs?: number): {
     journalMode: string
     busyTimeoutMs: number
   }
   flushNow(): void
+  /** Exchanges sent but in no row: still queued, or given up on without being charged to the run. */
+  unsavedExchanges(): number
   /** Ordering flush of queued writes only (never rethrows a stale background error from an empty queue). */
   flushPendingWrites(): void
   flushBeforeStatement(): void
   enqueueExchange(item: PendingExchangeWrite): void
+  /** Counts one request that has left and will have no record: nothing else would count it. */
+  chargeRequest(runId: string, assignmentId: string): void
   tableExists(table: string): boolean
   hasCascadeSchema(): boolean
   countRunRows(table: string, runId: string): number
   effectiveRunTenant(runId: string): string | null
   requireProject(projectId: string): Project
+  findRun(runId: string): Result<Run, RunMissing>
   requireRun(runId: string): Run
   listProjectPersonas(projectId: string): PublicPersona[]
   event(
@@ -425,6 +456,10 @@ export interface DbSession {
     message: string,
     detail?: Record<string, unknown>,
   ): typeof tables.events.$inferSelect
+  /** How often an event of the run could not be stored since this store was opened. */
+  unstoredEvents(runId: string): number
+  /** The run was deleted: nobody asks for its count again. */
+  forgetUnstoredEvents(runId: string): void
   message(
     runId: string,
     threadId: string,
@@ -437,13 +472,7 @@ export interface DbSession {
   onRunEvent(runId: string, fn: (event: RunEventDto) => void): () => void
   onWake(fn: () => void): () => void
   emitWake(): void
-  writeArtifactFile(
-    runId: string,
-    id: string,
-    content: string,
-    group?: string,
-    durable?: boolean,
-  ): void
+  writeArtifactFile(runId: string, id: string, content: string, group?: string): void
   readArtifactFile(runId: string, id: string, group?: string): string | null
   writeBlob(
     content: string,
@@ -453,7 +482,16 @@ export interface DbSession {
     tenantId?: string,
   ): { id: string; sha256: string }
   writeBinaryBlob(bytes: Uint8Array, runId: string): { id: string; sha256: string }
+  forceBlobs(runId: string): Promise<void> | null
+  forceBlobsAtCommit(runId: string): void
+  endBeforeForcing<T>(runId: string, end: () => T): T
+  forceEndedRun(runId: string): Promise<void>
+  areAnswersKnown(runId: string): boolean
+  noteAnswersKnown(runId: string): void
+  unsettledEnds(): string[]
+  clearUnsettledEnd(runId: string): { readonly error: unknown } | null
   readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer
+  findBlobBytes(blobId: string, runId?: string, tenantId?: string): Result<Buffer, BlobLost>
   readBlob(blobId: string, runId?: string, tenantId?: string): string
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> }
   filterUnreferencedFlatArtifacts(artifactIds: ReadonlySet<string>): string[]
@@ -466,12 +504,8 @@ export interface DbSession {
     flatArtifactIds: string[]
     tenantBlobFiles: string[]
   }
-  cleanupRunFilesOnDisk(
-    runId: string,
-    sessionIds: readonly string[],
-    flatArtifactIds: readonly string[],
-    tenantBlobFiles?: readonly string[],
-  ): void
+  /** The run was deleted: its files need not last any more. */
+  forgetFilesToForce(runId: string): void
 }
 
 export interface StoreSessionConfig {

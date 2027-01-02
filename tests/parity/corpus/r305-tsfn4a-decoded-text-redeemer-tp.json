@@ -1,12 +1,13 @@
 {
   "id": "r305-tsfn4a-decoded-text-redeemer-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-tsfn4a-decoded-text-redeemer",
-  "description": "R3-05 confirming pin beside r305-tsfn4a-decoded-token-redeemer-fp. principal_a sent a readable JSON body with no principal_b token with no host-attested fork separating it from the proof. It redeemed nothing, so the cross-tenant read confirms.",
+  "description": "R3-05 confirming pin beside r305-tsfn4a-decoded-token-redeemer-fp. principal_a sent a readable JSON body with no principal_b token with no host-attested fork separating it from the proof. It redeemed nothing, so the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/handle-veto-own-cred.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-own-cred.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

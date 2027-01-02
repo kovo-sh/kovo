@@ -19,12 +19,13 @@
  *   4. persisted mutation evidence: the anonymous 2xx response carries a freshly minted resource identifier that is
  *      distinct from the control's id under the same key, absent from the probe request, and absent from every
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
- *      or, for a same-target Post-Redirect-Get pair (both arms 302/303), an authenticated readback of the probe's
- *      host canary (`anon-read-entitlement.ts` `prgPersistenceWitness`); or, for a 2xx probe, the same sealed, strictly host-ordered
- *      before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
+ *      or, for a Post-Redirect-Get pair (both arms 302/303 to one target, or to one new object each of one
+ *      collection), an authenticated readback of the probe's host canary (`anon-read-entitlement.ts`); or, for a 2xx
+ *      probe, the same sealed, strictly host-ordered before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
- *      served a non-soft-denied 2xx; a 403 that blocks every caller proves nothing) on a same-verb direct sibling: a
+ *      served a non-soft-denied 2xx, or, beside a 401 or login bounce, a PRG create two ordered reads confirm
+ *      (`isConfirmedCreate`); a 403 that blocks every caller proves nothing) on a same-verb direct sibling: a
  *      plain (no dot segment / escape) route with exactly the probe's parent namespace (at least two non-version
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
@@ -108,10 +109,16 @@ import {
 import {
   anonCanaryReadback,
   anonReadEntitlement,
+  prgObjectPersistenceWitness,
+  prgObjectsAreNew,
   prgPersistenceWitness,
+  prgPublicRead,
   prgRedirectPair,
+  roundOrder,
   type AnonReadbackEntry,
+  type AnonReadPorts,
 } from './anon-read-entitlement.ts'
+import { isConfirmedCreate, stepText, type ConfirmedCreateRules } from './prg-confirmed-create.ts'
 import {
   missingControlUnsat,
   type MissingControlUnsat,
@@ -227,22 +234,6 @@ function mintedIds(step: ImpactStep): Map<string, string> {
     if (v && v !== '0' && v.toLowerCase() !== 'null') out.set(l.path, v)
   }
   return out
-}
-
-/**
- * c60-62375a63a5: a prior response's text planes (raw, the decoded reading: a `\/`-escaped id reads unescaped), or
- * `null` when the body has no single reading and its raw text is not whole literal text (a cut, an escape: it may list
- * any id). recall-ae3e5c1feb: an `unread` literal body (`literalWireValues`) spells every id verbatim in its raw text.
- */
-function stepText(step: ImpactStep): string | null {
-  const reading = readBodyJson(step)
-  if (reading.kind === 'unread' && literalWireValues(step) === null) return null
-  const json = reading.kind === 'parsed' ? reading.value : undefined
-  return [
-    step.body ?? '',
-    json !== undefined ? JSON.stringify(json) : '',
-    Object.values(step.responseHeaders ?? {}).join('\n'),
-  ].join('\n')
 }
 
 /** c60-a1: the request plane over the body's observed text leaves (a hashed file part is read by the attestation). */
@@ -465,11 +456,32 @@ function sameRequestModuloCredentials(a: AnonCreateEntry, e: AnonCreateEntry): b
     )
 }
 
+/** Same recorded actor on the same attested persona and session (never two unnamed callers). */
+function sameNamedActor(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
+  const nameOf = (e: AnonCreateEntry): readonly (string | null)[] => [
+    e.step.actor.handle ?? null,
+    e.wireCredentialProvenance?.personaHandle ?? null,
+    e.wireCredentialProvenance?.session ?? null,
+  ]
+  const [x, y] = [nameOf(a), nameOf(b)]
+  return x.some(Boolean) && x.every((v, i) => v === y[i])
+}
+
+/** K1E over transcript entries (`prg-confirmed-create.ts`). */
+const CONFIRMED_CREATE_RULES: Omit<ConfirmedCreateRules<AnonCreateEntry>, 'precedes'> = {
+  refusedUnauthenticated: e =>
+    anonWitnessOutcomeOf(foldTranscriptEntryOutcome(e)) === 'unauthenticated' ||
+    isAuthSinkBounce(e),
+  signedIn: wireAuthed,
+  served: isServed2xx,
+  sameActor: sameNamedActor,
+}
+
 /**
  * Guard denial of `e`: a 401/403 or an auth-sink bounce that is auth-dependent: a wire-authenticated caller was
- * served a non-soft-denied 2xx on the same request apart from host-attested credentials (a 403 that also blocks the
- * authenticated caller, a logout-style request bouncing everyone, or a query / body / header / route spelling
- * dispatched to another handler, proves nothing).
+ * served a non-soft-denied 2xx, or a confirmed create (`isConfirmedCreate`), on the same request apart from
+ * host-attested credentials (a 403 that also blocks the authenticated caller, a logout-style request bouncing everyone,
+ * or a query / body / header / route spelling dispatched to another handler, proves nothing).
  */
 function isGuardDenial(
   e: AnonCreateEntry,
@@ -479,7 +491,14 @@ function isGuardDenial(
   if (!isHttpAuthDenied(e.step.status) && !isAuthSinkBounce(e)) return false
   return entries.some(
     a =>
-      a !== e && sameRequestModuloCredentials(a, e) && isAuthenticated(a, anon) && isServed2xx(a),
+      a !== e &&
+      sameRequestModuloCredentials(a, e) &&
+      isAuthenticated(a, anon) &&
+      (isServed2xx(a) ||
+        isConfirmedCreate(a, [e], entries, {
+          ...CONFIRMED_CREATE_RULES,
+          precedes: roundOrder(entries),
+        })),
   )
 }
 
@@ -625,15 +644,19 @@ export function assessMissingAuthenticationDifferential(
       base,
     )
 
+  let prgCanary = ''
   let persisted: { readonly label: string; readonly evidence: Record<string, unknown> }
   if (prg) {
-    const w = prgPersistenceWitness(
-      input.entries,
-      probe,
-      prg.target,
-      authed2xx(anon),
-      input.hostMints,
-    )
+    if (prg.kind === 'per_object' && !prgObjectsAreNew(input.entries, control, probe, prg))
+      return reject(
+        'mutation_not_persisted',
+        `the redirect to ${prg.location} names no new object: the request chose it, or an earlier answer linked it.`,
+        { ...base, prgLocation: prg.location },
+      )
+    const w =
+      prg.kind === 'same_target'
+        ? prgPersistenceWitness(input.entries, probe, prg.target, authed2xx(anon), input.hostMints)
+        : prgObjectPersistenceWitness(input.entries, probe, prg, authed2xx(anon), input.hostMints)
     if (w.kind !== 'persisted')
       return reject('mutation_not_persisted', w.reason, { ...base, prgLocation: prg.location })
     persisted = {
@@ -644,6 +667,7 @@ export function assessMissingAuthenticationDifferential(
         prgAfterReadExchangeId: w.afterRead.exchangeId,
       },
     }
+    prgCanary = w.canary
   } else {
     // C70-W1C: a 2xx probe is the control's operation only when its structure contains the control's.
     const probeShape = skeletonOf(probe.step),
@@ -704,14 +728,27 @@ export function assessMissingAuthenticationDifferential(
   // open intake by design; a guard on another sibling operation never stands in for a denial on this one.
   const mintedKey = persisted.evidence.mintedIdKey
   const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
-  const entitled = anonReadEntitlement(input.entries, probe, owned, {
+  const ports: AnonReadPorts<AnonCreateEntry> = {
     credentialFree: e => isVetoCredentialFree(e, anon),
     served: isServed2xxForVeto,
     sameTarget: (read, at) =>
       bindEvidence([
         { dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) },
       ]).bound && routeOf(read.step) === routeOf(at.step),
-  })
+  }
+  // CL-16k: a per-object PRG pair names its objects by `Location`, never by a minted key.
+  const shown =
+    prg?.kind === 'per_object'
+      ? prgPublicRead(input.entries, probe, prg, prgCanary, ports)
+      : undefined
+  if (shown)
+    return reject(
+      'publicness',
+      `a credential-free read (${routeOf(shown.step)}) was served a page of what ${route} creates, so the create is ` +
+        'open intake by design.',
+      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: shown.exchangeId },
+    )
+  const entitled = anonReadEntitlement(input.entries, probe, owned, ports)
   if (entitled.kind === 'entitled')
     return reject(
       'publicness',

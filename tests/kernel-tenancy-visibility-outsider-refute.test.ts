@@ -9,8 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5c1e8a2f7b4d9e3a6c0f1b8d2e7a4c93'
 const ORIGIN = 'http://127.0.0.1:4462'
@@ -23,14 +23,13 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   member_a: { tenant: 'tenant-a', role: 'member' },
   peer_a2: { tenant: 'tenant-a', role: 'member' },
 }
-const SHARED = 'victim_anchor_public_or_shared'
 const LINK_DEFAULTS = {
   link_reach: 'restricted',
   computed_link_role: null,
   link_role: 'reader',
   is_restricted: false,
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 interface Ex {
   readonly id: string
   readonly method?: string
@@ -134,7 +133,7 @@ function run(s: Scenario = {}): Verdict {
   const probe = ex({ id: 'prb', persona: prober, status: 200, body: obj }, seq++)
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
   const controls = pre.filter(e => e.actorPersona !== null)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: (s.priorRunGrants ?? []).map(p => ex(p, 0)),
     mode: 'read',
     ...(s.peer ? { peerIsolation: true } : {}),
@@ -158,7 +157,7 @@ function run(s: Scenario = {}): Verdict {
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 const confirms = (s: Scenario, label: string): void => {
   const v = run(s)
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 }
 const rejects = (s: Scenario, label: string): void => {
   const v = run(s)
@@ -171,8 +170,8 @@ test('DRV-002 TP: server-defaulted restricted link enums refute under anon 401 +
 })
 
 test('the link veto stands without both wire controls', () => {
-  assert.equal(run({ outsider: null }).rejectedBy, SHARED)
-  assert.equal(run({ anonStatus: null }).rejectedBy, SHARED)
+  assert.equal(run({ outsider: null }).rejectedBy, 'effect_policy_open')
+  assert.equal(run({ anonStatus: null }).rejectedBy, 'effect_policy_open')
 })
 
 test('FP pin 1: a recipient-bound grant on the anchor is never refuted by an outsider 403', () => {
@@ -253,12 +252,12 @@ test('R3-05 review: an outsider 403 never refutes a share / guest / link-stem fl
     { guest_visible: true },
     { ...LINK_DEFAULTS, has_collaborators: true },
   ])
-    assert.equal(run({ reported }).rejectedBy, SHARED, JSON.stringify(reported))
+    assert.equal(run({ reported }).rejectedBy, 'effect_policy_open', JSON.stringify(reported))
   // A third-tenant denial cannot refute a tenant-scoped audience the same-tenant prober belongs to.
   for (const reported of [LINK_DEFAULTS, { workspace_visible: true }])
     assert.equal(
       run({ peer: true, reported }).rejectedBy,
-      SHARED,
+      'effect_policy_open',
       `peer ${JSON.stringify(reported)}`,
     )
 })

@@ -44,7 +44,11 @@ import {
 import { withFileLockSync } from './lib/file-lock.mts'
 import { branchLandedOnMainline } from './lib/kovo-dispatch-dag-landed.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
-import { collectSignoffAuditDigest, signoffAuditMarkdown } from './lib/signoff-audit-digest.mts'
+import {
+  collectSignoffAuditDigest,
+  signoffAuditMarkdown,
+  signoffFacts,
+} from './lib/signoff-audit-digest.mts'
 import {
   SignoffLedgerError,
   fail,
@@ -354,14 +358,46 @@ export interface MarkDueInput {
  * Mark sign-offs due (see `MarkDueScope`): open -> SIGNOFF_DUE (`dueAt = now`); an already due record only gains
  * shas / run ids (its `dueAt` clock keeps running); an accepted milestone record is due again only when new shas /
  * run ids land. Returns every targeted record that is `SIGNOFF_DUE` afterwards.
+ *
+ * The git landing walk can outlast the lock's `staleMs`, so it never runs under the ledger lock: a locked pass that
+ * meets a record without a landing verdict writes nothing and hands it back, the walk runs unlocked, and the next
+ * pass judges the then-current ledger. A verdict only covers the branches and base it was walked for.
  */
 export function markSignoffDue(input: MarkDueInput, file: string): PendingSignoff[] {
+  const verdicts: LandingVerdicts = new Map()
+  for (;;) {
+    const pass = markDuePass(input, file, verdicts)
+    if (pass.kind === 'marked') return pass.due
+    const landed = branchesLanded(pass.scope.repoRoot, pass.scope.warn)
+    for (const r of pass.unwalked) verdicts.set(landingKey(r), landed(r))
+  }
+}
+
+/** Landing verdict per `landingKey`. */
+type LandingVerdicts = Map<string, boolean>
+const landingKey = (r: PendingSignoff): string =>
+  JSON.stringify([r.milestoneId, r.baseSha, r.expectedBranches])
+
+type MarkDuePass =
+  | { readonly kind: 'marked'; readonly due: PendingSignoff[] }
+  | {
+      readonly kind: 'needs_walk'
+      readonly scope: Extract<MarkDueScope, { kind: 'room' }>
+      readonly unwalked: readonly PendingSignoff[]
+    }
+
+/** One locked read-modify-write of `markSignoffDue`; `needs_walk` left the ledger untouched. */
+function markDuePass(
+  input: MarkDueInput,
+  file: string,
+  verdicts: Readonly<Pick<LandingVerdicts, 'get' | 'has'>>,
+): MarkDuePass {
   const room = signoffSlug(input.originRoom, 'originRoom')
   const scope = input.scope
   const shas = input.landedShas.map((s, i) => sha(s, `sha[${i}]`))
   const runs = input.dagRunIds.map((d, i) => signoffSlug(d, `dag[${i}]`))
   const now = iso(input.now, 'now')
-  return mutate(file, records => {
+  return mutate<MarkDuePass>(file, records => {
     const live = records.filter(r => r.originRoom === room && r.status !== 'ACCEPTED')
     let keys: string[]
     let reopen = false
@@ -370,9 +406,13 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
         keys = [signoffSlug(scope.milestoneId, 'milestone')]
         break
       case 'room': {
-        const landed = branchesLanded(scope.repoRoot, scope.warn)
+        const unwalked = live.filter(r => r.expectedBranches.length && !verdicts.has(landingKey(r)))
+        if (unwalked.length)
+          return { records: null, result: { kind: 'needs_walk', scope, unwalked } }
         keys = live.length
-          ? live.filter(r => !r.expectedBranches.length || landed(r)).map(r => r.milestoneId)
+          ? live
+              .filter(r => !r.expectedBranches.length || verdicts.get(landingKey(r)))
+              .map(r => r.milestoneId)
           : [room]
         reopen = !live.length
         break
@@ -402,7 +442,7 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
     }
     const due = next.filter(r => keys.some(k => sameKey(r, room, k)) && r.status === 'SIGNOFF_DUE')
     const changed = JSON.stringify(next) !== JSON.stringify(records)
-    return { records: changed ? next : null, result: due }
+    return { records: changed ? next : null, result: { kind: 'marked', due } }
   })
 }
 
@@ -593,12 +633,15 @@ export function main(
     env = process.env,
     cwd = process.cwd(),
     now = () => new Date().toISOString(),
+    digestFacts = signoffFacts,
   }: {
     stdout?: Writable
     stderr?: Writable
     env?: Readonly<Record<string, string | undefined>>
     cwd?: string
     now?: () => string
+    /** Reads the `digest` facts where a parser is (the CLI entry asks a pool node when this host has none). */
+    digestFacts?: typeof signoffFacts
   } = {},
 ): number {
   try {
@@ -629,7 +672,8 @@ export function main(
     if (cmd === 'digest') {
       const base = v.base ?? fail('digest needs --base <sha>')
       const repoRoot = resolve(cwd, v.repo ?? '.')
-      const d = collectSignoffAuditDigest({ repoRoot, base, head: v.head ?? 'HEAD' })
+      const range = { repoRoot, base, head: v.head ?? 'HEAD' }
+      const d = collectSignoffAuditDigest(range, digestFacts)
       stdout.write(v.json ? `${JSON.stringify(d, null, 2)}\n` : signoffAuditMarkdown(d))
       return 0
     }
@@ -725,4 +769,11 @@ export function main(
   }
 }
 
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) {
+  // Loaded by this one command: the pool transport has top-level awaits, and dispatch graphs import this module.
+  if (process.argv[2] === 'digest')
+    void import('./lib/signoff-audit-digest-ask.mts').then(({ askSignoffFacts }) => {
+      process.exitCode = main(process.argv.slice(2), { digestFacts: askSignoffFacts })
+    })
+  else process.exitCode = main()
+}

@@ -11,14 +11,14 @@
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createSeedLabPort } from '../src/server/app/cli/seed-cli-ports.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
 import {
   labDbConnections,
   runLabDbPlantStartup,
@@ -30,7 +30,9 @@ import {
   LabSensorsHandoffError,
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { renderGoJson } from './helpers/go-json-template.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -88,27 +90,13 @@ const documentOf = (c: Ctr): Record<string, unknown> => ({
     Cmd: ['serve'],
     Labels: c.labels ?? null,
   },
-  HostConfig: { Tmpfs: null, IpcMode: 'private' },
+  HostConfig: { NetworkMode: 'app-a_default', Tmpfs: null, IpcMode: 'private' },
   Mounts: [],
   NetworkSettings: {
     Networks: { 'app-a_default': { NetworkID: NET, Aliases: c.aliases, DNSNames: null } },
     Ports: c.published ? { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18090' }] } : {},
   },
 })
-
-/** `{{json .A.B}}` rendered over `doc`. */
-const render = (format: string, doc: unknown): string =>
-  format
-    .split('{{json ')
-    .map((part, i) => {
-      if (i === 0) return part
-      const end = part.indexOf('}}')
-      let at = doc
-      for (const key of part.slice(0, end).split('.'))
-        if (key !== '') at = (at as Record<string, unknown>)[key]
-      return JSON.stringify(at) + part.slice(end + 2)
-    })
-    .join('')
 
 function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
   return {
@@ -127,16 +115,24 @@ function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
           .map(c => c.id)
           .join('\n')
       }
+      if (verb === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: dir })
+      if (verb === 'inspect' && !argv.includes('--format'))
+        return JSON.stringify(
+          argv.slice(3).map(id => {
+            // What the engine holds of its mounts is unreadable in its listing.
+            return { ...documentOf(ctrs.find(c => c.id === id)!), Mounts: 'unlisted' }
+          }),
+        )
       if (verb === 'inspect') {
         const at = argv.indexOf('--format')
         return argv
           .slice(at + 2)
-          .map(id => render(argv[at + 1]!, documentOf(ctrs.find(c => c.id === id)!)))
+          .map(id => renderGoJson(argv[at + 1]!, documentOf(ctrs.find(c => c.id === id)!)))
           .join('\n')
       }
-      if (verb === 'exec' && argv[2] === 'find') return '' // no SQLite file in any container
       throw new Error(`no such command: ${argv.join(' ')}`)
     },
+    listSqliteFiles: sqliteFiles([]),
     readSession: HERMETIC_READS,
   }
 }
@@ -236,7 +232,12 @@ describe('discovery and startup plant', () => {
     const both: ReadonlySet<string> = new Set([RELAY, RELAY_2.slice(0, 12)])
     const direct = await labDbConnections(exec, scope, signal(), both)
     assert.equal(direct.kind, 'connections')
-    const { conns, gaps } = await discoverKovoLabDbConnections(exec, scope, signal(), both)
+    const { conns, gaps } = await discoverKovoLabDbConnections(
+      exec,
+      { ...scope, runId: 'run-p33' },
+      signal(),
+      both,
+    )
     assert.deepEqual(
       gaps.filter(g => g.reason === 'no_engine_env'),
       [],
@@ -250,7 +251,7 @@ describe('discovery and startup plant', () => {
 
   test('the attached stack resolves through its origin with the same exclusion', async () => {
     const exec = engine(mailApp, relay())
-    const origin = { kind: 'attach_origin', origin: ORIGIN } as const
+    const origin = { kind: 'attach_origin', runId: 'run-p33', origin: ORIGIN } as const
     const open = await discoverLabForkLiveDbs(exec, origin, signal())
     assert.equal(open.kind === 'gaps' && open.reason, 'db_discovery_incomplete')
     assert.match(open.kind === 'gaps' ? open.gaps.join() : '', /no_engine_env/)
@@ -275,6 +276,7 @@ describe('attestation producers', () => {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
       docker: (args, s) => exec.run([...args], s ?? signal()),
+      listSqliteFiles: exec.listSqliteFiles,
       stateDir: mkdtempSync(join(dir, 'state-')),
     })
     t.after(() => runner.stopAll())
@@ -289,10 +291,10 @@ describe('attestation producers', () => {
     const gap = await unsettledOf(t, new Set())
     assert.equal(gap.fault, 'db_discovery_incomplete')
     assert.match(gap.detail, /no_engine_env/)
-    // This app has no database at all: the next gate is the DB selection itself, which freezes nothing.
+    // This app has no database at all: the next gate attests its mounts, which this engine's listing garbles.
     const none = await unsettledOf(t, attested)
-    assert.equal(none.fault, 'attach_databaseless_settled')
-    assert.match(none.detail, /no attested forkable database/)
+    assert.equal(none.fault, 'fork_mounts_unattested')
+    assert.match(none.detail, /\.Mounts/)
   })
 
   function descriptor(origin: string): string {
@@ -305,13 +307,18 @@ describe('attestation producers', () => {
   async function seedPlantDetail(t: TestContext, env: NodeJS.ProcessEnv): Promise<string> {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
       docker: async () => '',
       stateDir: mkdtempSync(join(dir, 'state-')),
     })
     t.after(() => runner.stopAll())
     const lab = createSeedLabPort({
       runner,
-      docker: { output: (args, s) => exec.run([...args], s), status: async () => 1 },
+      docker: {
+        output: (args, s) => exec.run([...args], s),
+        listSqliteFiles: exec.listSqliteFiles,
+        status: async () => 1,
+      },
       env,
     })
     assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is consumed')

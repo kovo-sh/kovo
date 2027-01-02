@@ -1,12 +1,14 @@
 /**
  * First-enqueue-to-land (feat-first-enqueue-to-land): a branch's time from its FIRST enqueue to landing, across every
- * re-queue. A re-enqueue replaces the branch's one ticket (merge-train-queue.mjs `enqueueBranch`, the one enqueue
+ * re-queue. A re-enqueue replaces the branch's one ticket (merge-train-queue-store.mts `enqueueBranch`, the one enqueue
  * path) and resets its `enqueuedAt`, so time lost to failed gates, flakes, conflicts, pre-enqueue refusals and repairs
  * used to vanish. The ticket now carries:
  *
  *   firstEnqueuedAt  the earliest enqueue of the branch since its last landing (a landed ticket starts fresh)
  *   requeues         one row per re-enqueue of a not-landed ticket: `{ sha, at, prevSha, prevState, prevStatus, cause,
  *                    prevClaimedAt, prevSettledAt }` (the two stamps place the replaced attempt's claim and verdict)
+ *   checkAskedAt     when the pre-enqueue check behind `firstEnqueuedAt` was asked for, before any wait for a machine
+ *                    (null = that enqueue ran no check); a requeue row carries the same fact of its own enqueue
  *   refusedHead      the last head refused at the pre-enqueue check while this ticket was live (`{ sha, at }` | null)
  *
  * Readers (merge-train-critpath.mts "first enqueue to land", merge-queue-daemon.mjs `--status` `first_e2l_24h`) split
@@ -17,7 +19,9 @@
  * The settle stamp is the ticket's `updatedAt` while it is `failed` / `superseded`.
  *
  * Claim order: `queueAgeStart` reads the same rows for the time a ticket's place and age boost count from, so a
- * conflict repair or a train-side release keeps the branch's place in the queue and its own failure does not.
+ * conflict repair or a train-side release keeps the branch's place in the queue and its own failure does not. The place
+ * counts from `checkAskedAt` where it is known, so a check that waited long for a machine costs no place. The landing
+ * time numbers above never read it: they count from the enqueue.
  */
 
 /** Why a not-landed ticket was enqueued again, read off the previous ticket and the new enqueue request. */
@@ -52,6 +56,8 @@ export interface RequeueRow {
   readonly prevClaimedAt: string | null
   /** The replaced attempt's verdict (failed / superseded); null = still live when replaced. */
   readonly prevSettledAt: string | null
+  /** When this enqueue's pre-enqueue check was asked for; null / absent (an older row) = not known. */
+  readonly checkAskedAt?: string | null
 }
 
 export interface RefusedHead {
@@ -68,6 +74,7 @@ interface PrevTicket {
   readonly claimedAt?: string | null
   readonly updatedAt?: string
   readonly firstEnqueuedAt?: string
+  readonly checkAskedAt?: string | null
   readonly requeues?: readonly RequeueRow[]
   readonly refusedHead?: RefusedHead | null
 }
@@ -78,10 +85,18 @@ export interface RequeueRequest {
   readonly at: string
   readonly flake: boolean
   readonly repair: boolean
+  /** When the caller asked for the head's pre-enqueue check, as it states it; null = it ran none. */
+  readonly checkAskedAt: string | null
 }
 
 const CONFLICT_STATUSES: readonly string[] = ['CONFLICT', 'CONFLICT_DEFERRED', 'STATIC_COLLISION']
 const SETTLED_STATES: readonly string[] = ['failed', 'superseded']
+
+/** `asked` when it is an ISO stamp as `toISOString` writes it (stamps sort as text) no later than `at`; else null. */
+function askedBy(asked: string | null, at: string): string | null {
+  const t = Date.parse(asked ?? '')
+  return t <= Date.parse(at) && new Date(t).toISOString() === asked ? asked : null
+}
 
 function causeOf(prev: PrevTicket, req: RequeueRequest): RequeueCause {
   if (req.flake) return { kind: 'flake' }
@@ -95,13 +110,19 @@ function causeOf(prev: PrevTicket, req: RequeueRequest): RequeueCause {
 
 /**
  * The first-enqueue facts of a ticket enqueued over `prev`: a fresh branch or a landed ticket starts fresh; any other
- * ticket keeps its earliest enqueue and gains one requeue row. Callers write both fields plus `refusedHead: null`.
+ * ticket keeps its earliest enqueue and gains one requeue row. Callers write every field plus `refusedHead: null`.
  */
 export function carryFirstEnqueue(
   prev: PrevTicket | undefined,
   req: RequeueRequest,
-): { readonly firstEnqueuedAt: string; readonly requeues: readonly RequeueRow[] } {
-  if (!prev || prev.state === 'landed') return { firstEnqueuedAt: req.at, requeues: [] }
+): {
+  readonly firstEnqueuedAt: string
+  readonly checkAskedAt: string | null
+  readonly requeues: readonly RequeueRow[]
+} {
+  const checkAskedAt = askedBy(req.checkAskedAt, req.at)
+  if (!prev || prev.state === 'landed')
+    return { firstEnqueuedAt: req.at, checkAskedAt, requeues: [] }
   const row: RequeueRow = {
     sha: req.sha,
     at: req.at,
@@ -111,9 +132,11 @@ export function carryFirstEnqueue(
     cause: causeOf(prev, req),
     prevClaimedAt: typeof prev.claimedAt === 'string' ? prev.claimedAt : null,
     prevSettledAt: SETTLED_STATES.includes(prev.state) ? (prev.updatedAt ?? null) : null,
+    checkAskedAt,
   }
   return {
     firstEnqueuedAt: prev.firstEnqueuedAt ?? prev.enqueuedAt ?? req.at, // legacy ticket: its enqueuedAt
+    checkAskedAt: prev.checkAskedAt ?? null,
     requeues: [...(prev.requeues ?? []), row],
   }
 }
@@ -172,6 +195,7 @@ export function noteRefusedHead(
 export interface QueueAged {
   readonly enqueuedAt?: unknown
   readonly firstEnqueuedAt?: unknown
+  readonly checkAskedAt?: unknown
   readonly requeues?: unknown
 }
 
@@ -204,14 +228,52 @@ function carriesQueueAge(row: RequeueRow): boolean {
 }
 
 /**
- * When a ticket's queue age starts (ISO): the `at` of its newest re-queue that does not carry the age through
- * (`carriesQueueAge`), else its first enqueue (legacy ticket: `enqueuedAt`). Claim order (merge-train-queue.mjs
- * `dequeueReadyBatch`) and the age boost (merge-train-priority.mts `ticketLane`) both read it: one queue order.
+ * When a ticket's queue age starts (ISO): the newest re-queue that does not carry the age through (`carriesQueueAge`),
+ * else its first enqueue (legacy ticket: `enqueuedAt`), each counted from when its pre-enqueue check was asked for when
+ * that is known. Claim order (merge-train-queue.mjs `dequeueReadyBatch`) and the age boost (merge-train-priority.mts
+ * `ticketLane`) both read it: one queue order.
  */
 export function queueAgeStart(e: QueueAged): string {
   const rows = Array.isArray(e.requeues) ? (e.requeues as readonly RequeueRow[]) : []
-  const stop = rows.findLast(r => !carriesQueueAge(r))
-  return String(stop ? stop.at : (e.firstEnqueuedAt ?? e.enqueuedAt))
+  const stops = rows.filter(r => !carriesQueueAge(r))
+  return stops.length > 0
+    ? restartedAge(stops)
+    : String(e.checkAskedAt ?? e.firstEnqueuedAt ?? e.enqueuedAt)
+}
+
+/**
+ * The age start of the newest of `stops`: when its check was asked for, but never before the branch's last failure was
+ * settled. The same head's check from before that failure belongs to the failed attempt: the re-queue itself counts.
+ */
+function restartedAge(stops: readonly RequeueRow[]): string {
+  const row = stops[stops.length - 1]
+  const asked = row.checkAskedAt ?? null
+  const requeued = String(row.at) // a row without the stamp must not stop the claim of every other ticket
+  if (asked === null) return requeued
+  const settled = stops.findLast(r => typeof r.prevSettledAt === 'string')?.prevSettledAt ?? null
+  if (settled === null || Date.parse(asked) >= Date.parse(settled)) return asked
+  return row.sha !== row.prevSha && Date.parse(settled) <= Date.parse(requeued) ? settled : requeued
+}
+
+/**
+ * The queued head of `e` is enqueued again at `at`, its check asked for at `asked`: the ticket counts from the earlier
+ * request. A request that would make the ticket younger, or one that cannot be read, changes nothing.
+ */
+export function keepEarliestAsk(
+  e: QueueAged & { checkAskedAt?: string | null; requeues?: readonly RequeueRow[] },
+  asked: string | null,
+  at: string,
+): void {
+  const checkAskedAt = askedBy(asked, at)
+  if (checkAskedAt === null) return
+  const rows = e.requeues ?? []
+  const stop = rows.findLastIndex(r => !carriesQueueAge(r))
+  const earlier =
+    stop < 0
+      ? { checkAskedAt }
+      : { requeues: rows.map((r, i) => (i === stop ? { ...r, checkAskedAt } : r)) }
+  if (Date.parse(queueAgeStart({ ...e, ...earlier })) < Date.parse(queueAgeStart(e)))
+    Object.assign(e, earlier)
 }
 
 // ---------------------------------------------------------------------------------------------------------------

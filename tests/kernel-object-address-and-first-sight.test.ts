@@ -15,11 +15,7 @@ import test from 'node:test'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { EvidenceView, SealInput, WireBody } from '../src/server/kernel/evidence-view/types.ts'
-import {
-  publicLiteralObjectHandle,
-  victimPrivateObjectHandle,
-  workerClaimObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
+import { victimPrivateObjectHandle } from '../src/server/kernel/support/entity-handle.ts'
 import {
   firstSight,
   type SightingExchange,
@@ -135,7 +131,10 @@ test('exact terminal path leaf credits; the same leaf under a worker claim or pu
   const leaf = touch(read)
   assert.equal(leaf.kind, 'exact_leaf')
   assert.equal(credits(leaf), true)
-  for (const h of [workerClaimObjectHandle(VICTIM_NOTE), publicLiteralObjectHandle(VICTIM_NOTE)]) {
+  for (const h of [
+    { kind: 'worker_claim', claim: VICTIM_NOTE },
+    { kind: 'public_literal', literal: VICTIM_NOTE },
+  ] as const) {
     const t = touch(read, h)
     assert.deepEqual(t, { kind: 'undecidable', gap: 'handle_not_attested' })
     assert.equal(credits(t), false)

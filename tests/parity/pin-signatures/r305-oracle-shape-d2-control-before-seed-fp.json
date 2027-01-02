@@ -1,4 +1,4 @@
 {
   "id": "r305-oracle-shape-d2-control-before-seed-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "surviving_evaluator/egress_exfil:egress_exfil_control_unbound+egress_exfil_control_unfired+egress_exfil_malformed_input+egress_exfil_out_of_order+egress_exfil_victim_secret_unseeded"
 }

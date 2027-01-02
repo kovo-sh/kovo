@@ -5,7 +5,8 @@
   "description": "FIX-C10V17-P0-4A-HANDLE-VETO-ENTROPY-AND-KIS rejecting pin. Run-wide (`priorRunGrants`), the principal_b owner listed workspace invites (a plain read issuing a high-entropy invite code), and earlier the principal_a member opened a capability URL carrying that code as an empty-value query KEY, answered 200 with a listing and no cookie, no redirect and no tie to the settling probe (an untied run-wide safe read that no run-wide grant classifier flags). The member then reads the principal_b document by id with no handle at all. The fix stops an untied run-wide safe read from redeeming a bare identifier-shaped key a victim read displayed, but a handle-grade key (digit-bearing / baseline-object-id grade) is a capability URL: the member may have joined the workspace through it, so the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

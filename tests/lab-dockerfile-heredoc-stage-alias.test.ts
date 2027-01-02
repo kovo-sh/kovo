@@ -40,6 +40,7 @@ async function plan(t: TestContext, dockerfile: string, onbuildRef: string, insp
   const contextDir = stageSanitizedRepo(
     repo,
     'kovo-heredoc-alias-ctx-',
+    () => {},
     scratch(t, 'kovo-heredoc-alias-scratch-'),
   ).dir
   return planLabImageBuild({

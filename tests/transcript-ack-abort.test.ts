@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
@@ -21,10 +20,9 @@ import {
   readTranscriptToolCalls,
   UNANSWERED_TOOL_CALL_RESULT,
 } from '../src/server/engine/coding-swarm/transcript-tool-calls.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/live-transcript-writer.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -79,36 +77,19 @@ describe('durable transcript commit acknowledgments', () => {
     assert.equal(errors.length, 1, 'onError still fires once')
   })
 
-  it('flags transcriptInvariantOk=false when a later turn is refused after an earlier committed row', async () => {
-    const directory = tempDir('kovo-seam-ack-')
-    const events: { kind: string; detail: Record<string, unknown> }[] = []
+  it('flags transcriptInvariantOk=false when a later turn is refused after an earlier committed row', async t => {
     const turns: number[] = []
-    const seam = {
-      hostRuntime: liveHostRuntime,
-      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-      storage: {
-        event: (
-          _r: string | null,
-          kind: string,
-          _m: string,
-          detail: Record<string, unknown> = {},
-        ) => void events.push({ kind, detail }),
-        listEndpoints: () => [],
-        run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 1, spentUsd: 0 }),
+    const scan = realScanSeam(t, {
+      ...{ origins: ['http://app.test:8080'], budgetUsd: 1 },
+    })
+    const { directory, sessionId } = scan.seam.transcript!
+    const seam: typeof scan.seam = {
+      ...scan.seam,
+      onTurn: r => {
+        turns.push(r.turnsExecuted)
+        scan.seam.onTurn?.(r)
       },
-      frontierStore: NO_FRONTIER_STORE,
-      getMetrics: ZERO_SEAM_METRICS,
-      v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
-      allowedOrigins: ['http://app.test:8080'],
-      principals: [],
-      swarmRuntime: {
-        persistSwarmLead: () => {}, // no durable run board in this harness
-        factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
-        personas: new Map(),
-      },
-      transcript: { directory, sessionId: 'seam-ack' },
-      onTurn: (r: { turnsExecuted: number }) => void turns.push(r.turnsExecuted),
-    } as unknown as V9Option7ExecutionSeam
+    }
     const say = (rt: KovoScanRuntime, turnIndex: number) =>
       rt.transcript!.recordTurn({
         sessionId: 'w1',
@@ -121,7 +102,7 @@ describe('durable transcript commit acknowledgments', () => {
       async run(rt, cfg) {
         await say(rt, 0)
         await rt.transcript!.flush() // turn 0 commits durably
-        refuseInserts(join(directory, 'agent-sessions', 'seam-ack.sqlite'))
+        refuseInserts(join(directory, 'agent-sessions', `${sessionId}.sqlite`))
         await say(rt, 1)
         await rt.transcript!.flush() // turn 0 row is committed by now; turn 1 batch is refused
         return {
@@ -138,8 +119,9 @@ describe('durable transcript commit acknowledgments', () => {
         }
       },
     }
-    assert.equal(await runCodingSwarmOnSeam(seam, { id: 'run-ack' }, engine), true)
+    assert.equal(await runCodingSwarmOnSeam(seam, scan.run, engine), true)
     assert.deepEqual(turns, [1, 2])
+    const events = scan.stored.events()
     const completed = events.find(e => e.kind === 'v9.option7.completed')
     assert.ok(completed, JSON.stringify(events.map(e => e.kind)))
     const swarm = completed.detail['swarm'] as Record<string, unknown>

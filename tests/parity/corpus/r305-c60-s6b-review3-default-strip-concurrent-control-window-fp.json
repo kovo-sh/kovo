@@ -5,9 +5,10 @@
   "description": "C60-S6B R3-05 review 3 rejecting FP pin (tenancy_canary read, C26 server-default strip): the tenant-a owner creates a board whose MEMBERS audience is server-defaulted (never sent). The tenant-c outsider's 403 control is sent before tenant-b's probe and completes after it (host order: concurrent with the probe), and an owner workspace write of unknown effect completes while that control is in flight, before the probe is sent. The control may have read the pre-write state, so it cannot witness the probe's state (BH111: no committed-or-uncertain mutation between control and probe). The S6B window opened at the probe's send instead of spanning both arms, so the write was spared, the outsider denial credited the default strip, and the MEMBERS audience no longer vetoed. The window now spans both arms (sealed mayLieIn), no strip is credited, and the anchor stays public: victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

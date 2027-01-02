@@ -203,7 +203,7 @@ export function createGitMergeChecker(opts: {
   fetch?: boolean
   /** ISO-8601 instant the wait was registered: the landing freshness anchor (see header). */
   registeredAt: string
-  /** Merge-train MERGED records; default: the train queue file (merge-train-queue.mjs queuePath()). */
+  /** Merge-train MERGED records; default: the train queue file (merge-train-queue-store.mts queuePath()). */
   landingRecords?: () => Promise<readonly LandingRecord[]>
   log: (line: string) => void
 }): CheckMerged {

@@ -13,41 +13,42 @@ import {
 } from '../src/server/boundary/transport/approval-judge-stages.ts'
 import { isPrivateOrInternalHost } from '../src/server/boundary/transport/canary-broker-listeners.ts'
 import { httpProxyTunnel, socks5Tunnel } from '../src/server/boundary/egress/wire-stream.ts'
-import { classifyTargetClass } from '../src/server/target-load-policy.ts'
 
-// host | auto-approval | redirect containment | canary address class | target class (allowLocalLab)
-// Byte-identical to the pre-migration table except `fd00:ec2::254` (AWS IPv6 IMDS): redirect `true` -> `false`.
+// host | auto-approval | redirect containment | canary address class
+// A private-LAN (RFC1918) address is never a lab: it may be a company's own staging or production server.
 const TRUTH_TABLE = `
-localhost	true	true	true	loopback
-127.0.0.1	true	true	true	loopback
-10.1.2.3	true	true	true	local_lab
-172.16.0.1	true	true	true	local_lab
-172.32.0.1	false	false	false	external
-192.168.1.1	true	true	true	local_lab
-169.254.169.254	false	false	true	external
-100.64.0.1	false	false	null	external
-100.100.100.200	false	false	null	external
-0.0.0.0	false	false	null	external
-224.0.0.1	false	false	null	external
-198.18.0.1	false	false	false	external
-8.8.8.8	false	false	false	external
-[::1]	true	true	true	loopback
-[fd00:ec2::254]	false	false	true	external
-[fd12::1]	false	true	true	external
-[fc00::1]	false	false	true	external
-[fe80::1]	false	false	true	external
-[::ffff:127.0.0.1]	false	false	true	loopback
-[::ffff:169.254.169.254]	false	false	true	external
-[2001:db8::1]	false	false	false	external
-[::]	false	false	null	external
-app	true	true	null	local_lab
-host.docker.internal	false	true	true	external
+localhost	true	true	true
+127.0.0.1	true	true	true
+10.1.2.3	false	false	true
+172.16.0.1	false	false	true
+172.32.0.1	false	false	false
+192.168.1.1	false	false	true
+web.shop-0123abcd.localhost	true	true	null
+evil.localhost	false	true	null
+169.254.169.254	false	false	true
+100.64.0.1	false	false	null
+100.100.100.200	false	false	null
+0.0.0.0	false	false	null
+224.0.0.1	false	false	null
+198.18.0.1	false	false	false
+8.8.8.8	false	false	false
+[::1]	true	true	true
+[fd00:ec2::254]	false	false	true
+[fd12::1]	false	true	true
+[fc00::1]	false	false	true
+[fe80::1]	false	false	true
+[::ffff:127.0.0.1]	false	false	true
+[::ffff:169.254.169.254]	false	false	true
+[2001:db8::1]	false	false	false
+[::]	false	false	null
+app	true	true	null
+host.docker.internal	false	true	true
 `
   .trim()
   .split('\n')
 
 test('host-literal decision table stays exact across callers (AWS IPv6 IMDS redirect closed)', () => {
-  assert.equal(TRUTH_TABLE.length, 24)
+  assert.equal(TRUTH_TABLE.length, 26)
   for (const row of TRUTH_TABLE) {
     const [host = '', ...expected] = row.split('\t')
     const origin = requireCanonicalOrigin(`http://${host}:8080`)
@@ -55,7 +56,6 @@ test('host-literal decision table stays exact across callers (AWS IPv6 IMDS redi
       isLocalLabAutoApprovalOrigin(origin),
       isLocalLabRedirectTargetOrigin(origin),
       isPrivateOrInternalHost(new URL(origin).hostname),
-      classifyTargetClass(origin, { allowLocalLab: true }),
     ].map(String)
     assert.deepEqual(actual, expected, host)
   }

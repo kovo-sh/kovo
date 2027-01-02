@@ -14,6 +14,12 @@
  *    another process is posted on (the run-batch admission board, `<ledger dir>/pool-admission-waiters/`, shared with
  *    run-batch-admission.mjs), so freed capacity goes to the P0 first; all candidates contested -> a `priority_yield`
  *    wait. A `critical` pick that waits posts itself there (pool-scheduler `postCriticalWait`) and takes itself down once placed.
+ *    A `low` pick of a LOW_YIELD_JOB_KINDS kind (a pre-queue Docker suite, merge-docker-suite.mts) yields only to a
+ *    `critical` waiter of its own kind: the landing's suite, or a kernel check of a `critical` job, which asks as the same
+ *    kind. The merge train's row tools, which ask as that kind in `normal`, yield to nobody.
+ *    A speculative merge gate (`gatePickPriority`: `low`) yields to the same waiters: the landing holds the merge lock,
+ *    and its suites once lost every worker to the next batch's gate (2026-12-30). A landing gate asks in `normal`,
+ *    and so does the speculative gate of a batch with a `critical` ticket (`speculative_critical`).
  *    A waiter whose pid is gone is pruned by readers, so a crashed P0 never holds the pool.
  */
 import {
@@ -27,7 +33,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
-import type { GatePriorityLane } from './gate-priority-lane.mts'
+import type { GateCpuLane, GatePriorityLane } from './gate-priority-lane.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
@@ -50,6 +56,11 @@ const PREEMPT_JOB_KINDS: readonly string[] = Object.freeze([
 ])
 /** Non-critical kinds that yield to a waiting `critical` job. */
 const YIELD_JOB_KINDS: readonly string[] = Object.freeze(['coding-worker', 'pre-enqueue-check'])
+/** Kinds that yield in the `low` lane only, and the one kind whose `critical` waiter each yields to. */
+const LOW_YIELDS_TO: ReadonlyMap<string, string> = new Map([
+  ['merge-train-check', 'merge-train-check'],
+  ['merge-gate', 'merge-train-check'],
+])
 const WAITERS_DIR = 'pool-admission-waiters'
 
 /** One admission-board entry (run-batch-admission.mjs writes the same shape). */
@@ -59,6 +70,7 @@ export interface BoardWaiter {
   readonly job: string
   readonly priority: string
   readonly since: number
+  /** The nodes it holds others back from; []: it waits, and nobody yields to it (pool-critical-waiter.mts `JobWait`). */
   readonly nodes: readonly string[]
 }
 /** The board operations a pick needs (`fileBoard`, or an in-memory board in tests). */
@@ -124,8 +136,15 @@ export function withPlacementLane<E extends Readonly<Record<string, string | und
  * node stretched the re-check of a repaired branch from 4 to 25 minutes. A `critical` job (`repairLanes`, an urgent fix)
  * runs in the speculative gates' lane instead: ahead of workers, behind the landing gate.
  */
-export const preEnqueueCpuLane = (env: NodeJS.ProcessEnv): GatePriorityLane =>
+export const preEnqueueCpuLane = (env: NodeJS.ProcessEnv): GateCpuLane =>
   placementLane(undefined, env) === 'critical' ? 'speculative' : 'advisory'
+
+/**
+ * The fleet lane of a merge gate's picks, stated so an inherited `KOVO_JOB_PRIORITY` never decides it: a speculative gate
+ * yields to a landing's waiting suite; the landing gate and a critical ticket's speculative gate yield to nobody.
+ */
+export const gatePickPriority = (lane: GatePriorityLane): TicketPriority =>
+  lane === 'speculative' ? 'low' : 'normal'
 
 /** Whether a pick of `jobKind` at `lane` takes the P0 preemption path. */
 export function criticalPlacement(jobKind: unknown, lane: TicketPriority): boolean {
@@ -154,7 +173,7 @@ export type CriticalYield =
 
 /**
  * The nodes of `candidates` a live `critical` waiter of ANOTHER pid (`selfPid`) is posted on, for a non-critical
- * YIELD_JOB_KINDS pick; `clear` for every other pick.
+ * YIELD_JOB_KINDS pick, or a waiter of the LOW_YIELDS_TO kind for a `low` pick of such a kind; `clear` for every other pick.
  */
 export function yieldToCritical(
   jobKind: unknown,
@@ -163,13 +182,15 @@ export function yieldToCritical(
   waiters: readonly BoardWaiter[],
   selfPid: number,
 ): CriticalYield {
-  if (lane === 'critical' || typeof jobKind !== 'string' || !YIELD_JOB_KINDS.includes(jobKind))
-    return { kind: 'clear' }
+  if (lane === 'critical' || typeof jobKind !== 'string') return { kind: 'clear' }
+  const onlyTo = lane === 'low' ? LOW_YIELDS_TO.get(jobKind) : undefined
+  if (onlyTo === undefined && !YIELD_JOB_KINDS.includes(jobKind)) return { kind: 'clear' }
   const names = new Set(candidates)
   const nodes = new Set<string>()
   let by: BoardWaiter | null = null
   for (const w of waiters) {
     if (w.priority !== 'critical' || w.pid === selfPid) continue
+    if (onlyTo !== undefined && w.job !== onlyTo) continue
     const hit = (Array.isArray(w.nodes) ? w.nodes : []).filter(n => names.has(n))
     for (const n of hit) nodes.add(n)
     if (hit.length > 0 && (by === null || w.since < by.since)) by = w

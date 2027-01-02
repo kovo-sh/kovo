@@ -19,6 +19,9 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -73,16 +76,18 @@ function runtimeOf(brain: Brain | null, runScratchDir: string | null) {
     }),
   })
   let calls = 0
-  const llm: SwarmLlmPort | null = brain && {
-    model: 'scripted',
-    contextWindow: 200_000,
-    calls: () => calls,
-    spendUsd: () => 0,
-    complete: async req => {
-      calls += 1
-      return brain(req.conversation!.id, req.conversation!.turn, req)
-    },
-  }
+  const llm: SwarmLlmPort | null =
+    brain &&
+    endsByTask({
+      model: 'scripted',
+      contextWindow: 200_000,
+      calls: () => calls,
+      spendUsd: () => 0,
+      complete: async req => {
+        calls += 1
+        return brain(req.conversation!.id, req.conversation!.turn, req)
+      },
+    })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     runId: 'l2-pr4',
@@ -97,11 +102,12 @@ function runtimeOf(brain: Brain | null, runScratchDir: string | null) {
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
     runScratchDir,
@@ -117,11 +123,11 @@ const filesUnder = (dir: string): string[] =>
 const lastTool = (req: SwarmLlmRequest): string =>
   req.messages.findLast(m => m.role === 'tool')?.content ?? ''
 
-const EXPLORE = "await kovo.http('alice', { url: '/api/items/1' })"
+const EXPLORE = "await kovo.user('alice').fetch('/api/items/1')"
 /** The kernel rejects it (`kernel_open`): the owner plants a host canary the target never shows the other tenant. */
 const PROVE = `const json = { name: kovo.mint('victimCanary') }
-kovo.bind({ victimSetup: await kovo.http('bob', { method: 'POST', url: '/api/items', json }) })
-await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/items/1' }) })`
+await kovo.setup(() => kovo.user('bob').fetch('/api/items', { method: 'POST', json }))
+await kovo.probe(() => kovo.user('alice').fetch('/api/items/1'))`
 const PROVE_COMMAND = "kovo-run --prove cross_tenant_read --op 'GET /api/items/:id'"
 
 /** Root explores, a child reads the Root's plane at its host path and proves twice, then the run is aborted. */
@@ -139,10 +145,14 @@ async function runToAbort(runScratchDir: string | null) {
     if (turn === 1) {
       coverageFile = /route_coverage=(\S+)/.exec(JSON.stringify(req.messages))?.[1] ?? ''
       coverageFile = coverageFile.replace(/["\\].*$/, '')
-      return reply('', 'spawn_worker', { area: 'items', brief: 'prove the item read' })
+      return reply('', 'spawn_worker', {
+        duty: 'prover',
+        area: 'items',
+        brief: 'prove the item read',
+      })
     }
-    if (lastTool(req).includes('"status": "finished"')) stop.abort()
-    return reply('', 'wait_for_workers', { waitSec: 0.05 })
+    if (req.messages.some(m => m.content?.includes('"status":"finished"'))) stop.abort()
+    return reply('Waiting for the worker.')
   }, runScratchDir)
   await codingSwarmEngine.run(rt, {
     target: `${ORIGIN}/`,
@@ -160,7 +170,7 @@ async function runToAbort(runScratchDir: string | null) {
 const coverageOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as RouteCoverageFacts
 
 const sentItems = (file: string): boolean =>
-  coverageOf(file).operations.some(o => o.op === 'GET /api/items/:id' && o.state === 'sent')
+  coverageOf(file).operations.some(o => o.op === 'GET /api/items/:id' && o.state !== 'unsent')
 
 describe('no-workspace runs', () => {
   test('no persistent scratch: only route-coverage.json survives, with every send', async () => {

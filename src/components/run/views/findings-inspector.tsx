@@ -13,7 +13,7 @@ import type { OperatorSeverityOverride, OperatorTriageStatus } from '../../../ac
 import { indexFindingFixStates, normalizeFindingSeverity, normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import type { FindingFixInfo, FindingFixState } from '../../../findings-view.ts'
 import { useRun, useRunModel } from '../data.tsx'
-import { Disclosure, EmptyState, FindingTitle, HostLabel, LinkRow, Props, Section, Tag } from '../display.tsx'
+import { Disclosure, EmptyState, FindingTitle, HostLabel, LinkRow, Props, ProseWithCode, Section, Tag } from '../display.tsx'
 import { cap, fmtDate, host, plural } from '../format.ts'
 import { FIX_STATE_LABEL, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
@@ -27,9 +27,9 @@ import { useToast } from '../toast.tsx'
 import { cn, runBtn, RW } from '../tw.ts'
 import { RateLimitBucketCard, ReproduceBlock, UploadPolicyCard } from './finding-proof-cards.tsx'
 import {
-  classifyProofFamily, decideControlVariant, extractRateLimitProof, extractUploadPolicyProof, hopStatus, humanizeCategory, presentFinding,
-  reproExchangeIdFor, reproTargetOf,
+  decideControlVariant, humanizeCategory,
 } from './finding-proof-model.ts'
+import { findingProofOf } from './finding-fix-prompt.ts'
 import { redactSecretText } from './finding-redaction.ts'
 import type {
   FindingPresentation, ProofFamily, ProofPairDecision, RateLimitProof, ReproTarget, UploadPolicyProof,
@@ -37,14 +37,13 @@ import type {
 import { useServerDraft } from '../../settings/useServerDraft.ts'
 import { getTriageStatusMeta, savedTriageDraft, TRIAGE_STATUS_OPTIONS, triageDraftEquals } from './triage-draft.ts'
 import type { FindingWithTriage, TriageDraft } from './triage-draft.ts'
-import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, ReplayFailureCallout } from './queue-read.tsx'
+import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, ReplayFailureCallout } from './finding-evidence.tsx'
 import {
-  canGeneratePatch, CompositeProofDagCard, EVIDENCE_PAGE_SIZE, EXCHANGES_PAGE_SIZE, extractCompositeProofSummary,
-  TIER_L,
+  canGeneratePatch, CompositeProofDagCard, EVIDENCE_PAGE_SIZE, EXCHANGES_PAGE_SIZE, TIER_L,
 } from './finding-verify-dag.tsx'
 import type { CompositeDagSummary } from './finding-verify-dag.tsx'
 import { FindingFooter, FixHistory, loadProof, useDismiss } from './finding-footer-actions.tsx'
-import type { FixPromptContext, ReplayRow } from './finding-footer-actions.tsx'
+import type { ReplayRow } from './finding-footer-actions.tsx'
 
 // Public surface (ReportView, proof viewers): verification gates, composite DAG, and the shared patch proposal card.
 export { canGeneratePatch, canVerifyFix, CompositeProofDagCard, EDGE_KIND_LABEL, extractCompositeProofSummary } from './finding-verify-dag.tsx'
@@ -60,14 +59,6 @@ function ObservedValue({ value }: { value: unknown }) {
   return <pre data-slot="observed-receipt" className={cn(RW.pre, 'm-0 max-h-40 rounded-none border-0 bg-transparent p-0 text-fg')}>
     {redactSecretText(pretty)}
   </pre>
-}
-
-/** Prose with paired backticks rendered as inline code spans (plain React text nodes, no HTML injection). */
-function ProseWithCode({ children }: { children: string }) {
-  const parts = children.split(/`([^`]+)`/)
-  return <>{parts.map((part, i) => i % 2 === 1
-    ? <code key={i} className="rounded-[4px] bg-sunk px-1 font-mono text-[11.5px] text-fg">{part}</code>
-    : part)}</>
 }
 
 const SEVERITY_OVERRIDE_OPTIONS: readonly { value: OperatorSeverityOverride; label: string }[] = [
@@ -328,7 +319,7 @@ function ProofBeat({ f, st, replay, dag, exIds, view, cards }: {
         {dag && <CompositeProofDagCard summary={dag} variant="plain"><LazyDagRail summary={dag} /></CompositeProofDagCard>}
         {replay && cards.cv.show && <ReceiptView diff={replay.lastVerificationDiff} proofReceipt={replay.proofReceipt} exchangeIds={exIds} pair={cards.cv.pair} />}
       </Suspense>
-      {hasRepro && <ReproduceBlock key={f.id} exchangeId={cards.reproId} fallback={cards.reproFallback} />}
+      {hasRepro && <ReproduceBlock key={f.id} findingId={f.id} exchangeId={cards.reproId} fallback={cards.reproFallback} />}
       {exIds.length > 0 && <div data-slot="proof-exchanges" className="mb-1">
         {exIds.slice(0, 3).map(id => <ExchangeLink key={id} id={id} showHost={model.exchangeById.get(id)?.origin !== f.origin} />)}
         {exIds.length > 3 && <p className="mt-1! text-[12px]! text-fg-subtle!">{plural(exIds.length - 3, 'more exchange')} under Technical details.</p>}
@@ -356,9 +347,9 @@ export function FindingInspector({ sel }: InspectorProps) {
   const st = normFStatus(f.status)
   const cat = covCat(f.category)
   const chain = f.findingKind === 'multi_step_chain'
-  const replay = model.detail.replaySpecs.find(r => (f.replaySpecId && r.id === f.replaySpecId) || r.findingId === f.id)
-  const retests = model.detail.retestRuns.filter(r => r.findingId === f.id).slice().sort((a, b) => b.createdAt - a.createdAt)
-  const compositeDag = extractCompositeProofSummary(replay, retests)
+  // Oracle-aware proof: the proof family and its parsed evidence; `cv` decides whether a genuine control vs. variant pair
+  // exists (policy inspections and multi-phase bursts never get one).
+  const { replay, retests, compositeDag, family, upload, rateLimit, view, reproId, reproFallback } = findingProofOf(f, model)
   const spans = replay?.sourceOrigins ?? []
   const exIds = f.exchangeIds ?? []
   const evs = f.evidenceIds.map(id => model.evidenceById.get(id)).filter(Boolean)
@@ -376,25 +367,11 @@ export function FindingInspector({ sel }: InspectorProps) {
   const fixLabel = fix.state === 'none' ? null : FIX_STATE_LABEL[fix.state]
   const hasPatches = (model.detail.patchProposals ?? []).some(p => p.findingId === f.id)
 
-  // Oracle-aware proof: classify the proof family, parse its evidence, and decide whether a genuine
-  // control vs. variant pair exists (policy inspections and multi-phase bursts never get one).
-  const family = classifyProofFamily(f, replay?.proofReceipt, Boolean(compositeDag))
-  const upload = family === 'upload_policy' ? extractUploadPolicyProof(f, replay?.proofReceipt) : null
-  const rateLimit = family === 'xff_ratelimit' ? extractRateLimitProof(f, replay?.proofReceipt) : null
   const cv = decideControlVariant({ family, diff: replay?.lastVerificationDiff, proofReceipt: replay?.proofReceipt, exchangeIds: exIds, statusOf: id => model.exchangeById.get(id)?.status })
-  const view = presentFinding(f, family, { upload, rateLimit, steps: compositeDag?.hops.length, claimedImpact: compositeDag?.claimedImpact, proofReceipt: replay?.proofReceipt })
-  const reproId = reproExchangeIdFor(family, { upload, rateLimit }, exIds, id => model.exchangeById.has(id))
-  const prompt: FixPromptContext = {
-    family, view, upload, rateLimit, claimedImpact: compositeDag?.claimedImpact ?? null, reproFallback: reproTargetOf(replay?.proofReceipt),
-    steps: compositeDag ? compositeDag.hops.map(h => ({
-      actor: h.actor, method: h.method, origin: h.origin, path: h.pathAndQuery, claim: h.claimedDelta,
-      status: hopStatus(h.exchangeIds, id => model.exchangeById.get(id)?.status),
-    })) : null,
-  }
   const cards: ProofCards = {
     family, upload, rateLimit, cv, reproId,
     mintedAtMs: upload?.signedExchangeId ? model.exchangeById.get(upload.signedExchangeId)?.createdAt ?? null : null,
-    reproFallback: prompt.reproFallback,
+    reproFallback,
   }
   const oracleRule = replay?.proofReceipt && typeof replay.proofReceipt === 'object'
     ? (replay.proofReceipt as { verification?: { rule?: unknown } }).verification?.rule
@@ -507,6 +484,6 @@ export function FindingInspector({ sel }: InspectorProps) {
         </Section>}
       </Disclosure>}
     </div></PaneBody>
-    <FindingFooter f={f} replay={replay} primaryExchangeId={reproId} fix={fix} fixLabel={fixLabel} prompt={prompt} />
+    <FindingFooter f={f} replay={replay} primaryExchangeId={reproId} fix={fix} fixLabel={fixLabel} reproFallback={reproFallback} />
   </>
 }

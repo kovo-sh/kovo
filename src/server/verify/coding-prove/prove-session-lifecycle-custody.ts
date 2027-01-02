@@ -24,6 +24,7 @@ import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { wasServed } from './prove-sealed-round-facts.ts'
 
 /**
  * Registry role whose recorded arm proves a session END, by the oracle contract that declares it, and the role of the
@@ -98,6 +99,11 @@ function sessionEndCauseRecorded(
   return firstRead !== undefined && untagged.some(w => w.seq > firstRead.seq && write(w))
 }
 
+/** Whether the broker may re-log a hop's persona in; `counter` names the host telemetry of a disabled hop. */
+export type HopAutoReauth =
+  | { readonly kind: 'broker' }
+  | { readonly kind: 'disabled'; readonly counter: string }
+
 /**
  * Auto re-auth of a session-ending round's next hop: `disabled` once the round recorded the arm that CAUSES the
  * session end ({@link sessionEndCauseRecorded}: `revocationEvent`, or the `forced_session_invalidation` actor's `probe`,
@@ -110,7 +116,7 @@ function sessionEndCauseRecorded(
 export function sessionEndingAutoReauth(
   lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
   exchanges: readonly RecordedProveExchange[],
-): { readonly kind: 'broker' } | { readonly kind: 'disabled'; readonly counter: string } {
+): HopAutoReauth {
   if (!sessionEndCauseRecorded(lifecycle, exchanges)) return { kind: 'broker' }
   switch (lifecycle.endingRole) {
     case 'revocationEvent':
@@ -123,6 +129,51 @@ export function sessionEndingAutoReauth(
     default:
       return assertNever(lifecycle.endingRole, 'SessionEndingRole')
   }
+}
+
+/** What {@link roundHopAutoReauth} reads of the round a hop belongs to. */
+export interface RoundReauthFacts {
+  readonly exchanges: readonly RecordedProveExchange[]
+  /** The recorded exchanges that ran on a fork of the target. */
+  readonly forkedIds: ReadonlySet<string>
+  /** The personas `user.freshSession()` signed in this round. */
+  readonly freshSessions: ReadonlySet<string>
+  /** The host restarted the round's fork, or tried to (`kovo.coldRestart()`). */
+  readonly coldRestarted: boolean
+}
+
+/**
+ * Auto re-auth of the next hop of a round whose oracle ends no session by contract (a universal round declares none), from
+ * runtime facts alone: `disabled` when a re-minted login would mask a session end the round's own probe caused.
+ *   - A `user.freshSession()` persona is never re-logged in: its one login is what the script watches.
+ *   - On a fork, a persona the fork served before the round's session end is not re-logged in after it: the arm the script
+ *     named `revocationEvent`, else its probe. The fork dies with the round, so the shared session is safe; a persona first
+ *     heard from after it still signs in on that fork.
+ * On the live target every other persona keeps broker re-auth: its session is the run's, and may simply have expired.
+ */
+export function roundHopAutoReauth(
+  hop: { readonly persona: string; readonly onFork: boolean },
+  round: RoundReauthFacts,
+): HopAutoReauth {
+  if (round.freshSessions.has(hop.persona))
+    return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
+  if (!hop.onFork) return { kind: 'broker' }
+  // Before that arm is recorded nothing it caused can be masked; a round with several rejects as ambiguous anyway.
+  const slot = probeSlotOf(round.exchanges)
+  const cause =
+    round.exchanges.find(e => e.roleTag === 'revocationEvent') ??
+    (slot.kind === 'one' ? slot.probe : undefined)
+  if (cause === undefined) return { kind: 'broker' }
+  const wasAlive = round.exchanges.some(
+    e =>
+      e.seq < cause.seq &&
+      e.actorPersona === hop.persona &&
+      round.forkedIds.has(e.exchangeId) &&
+      wasServed(e),
+  )
+  return wasAlive
+    ? { kind: 'disabled', counter: 'coding_prove.fork_post_probe.auto_reauth_disabled' }
+    : { kind: 'broker' }
 }
 
 /** Host-attested provenance of one persona: a run-shared account, or a principal provisioned for the round. */
@@ -219,6 +270,30 @@ export type RoundSessionPlan =
       readonly roundJar: string
       readonly lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>
     }
+
+/**
+ * Auto re-auth of the next hop of any round, whatever its {@link RoundSessionPlan}. A `user.freshSession()` persona is never
+ * re-logged in under either plan: a silent re-mint would hide that its one login had already ended before the probe. After
+ * a cold restart nobody is: the round asks which of the credentials it already holds the restarted app still accepts.
+ */
+export function roundPlanHopAutoReauth(
+  plan: RoundSessionPlan,
+  hop: { readonly persona: string; readonly onFork: boolean },
+  round: RoundReauthFacts,
+): HopAutoReauth {
+  if (round.coldRestarted)
+    return { kind: 'disabled', counter: 'coding_prove.cold_restart.auto_reauth_disabled' }
+  if (round.freshSessions.has(hop.persona))
+    return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
+  switch (plan.kind) {
+    case 'round_jar':
+      return roundHopAutoReauth(hop, round)
+    case 'session_ending':
+      return sessionEndingAutoReauth(plan.lifecycle, round.exchanges)
+    default:
+      return assertNever(plan, 'RoundSessionPlan')
+  }
+}
 
 /**
  * The round's ONE per-persona transport session resolver (`RoundState.personaSessionOf`): every send of the round
@@ -384,7 +459,7 @@ export function unsealedRedemptionGap(
     case 'cross_run':
       return (
         `credential_redemption arm '${role}' is not recorded in run ${seal.runId}'s host fact log: send every ` +
-        'redemption step through user.fetch / kovo.http in this run'
+        'redemption step through user.fetch in this run'
       )
     case 'cross_round':
       return (

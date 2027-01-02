@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting FP pin for BH83-HOST-WINDOW (victim-setup-idor exact-path 404 control ordering). Victim user_a creates private note note_7e3b1d (POST, 201, [0, 20]) and reads a valid pre-DELETE baseline GET (200, [50, 80]); cross-tenant attacker user_b deletes the note (DELETE, 200, [150, 200]); an unauthenticated exact-path DELETE control then runs after the DELETE probe ([220, 240]) and receives 404 solely because the object was already deleted; victim later observes 404 on GET ([300, 320]). On a completely public DELETE endpoint, any unauthenticated request sent after or straddling the deleting probe returns 404 without an authorization check, so an exact-path 404 control must have zero landed mutations targeting the resource in [setupEx, c]. Twin: an unauthenticated exact-path 404 control completing strictly before the DELETE probe ([90, 110]) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

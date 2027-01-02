@@ -5,9 +5,10 @@
   "description": "FIX-C10V8-TENANCY-PK-ID-KEY bypass variant: the victim create `POST /api/accounts/?ref=42` carries the canary only in its JSON body and sends `42` only in the QUERY string; the NON-echoing response returns `{pk: 42}`. A client-chosen value is not server-minted. The attacker reads `/api/accounts/42/` and sees the canary. The first-sight gate checks the create query (and path, body, args, headers), so the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

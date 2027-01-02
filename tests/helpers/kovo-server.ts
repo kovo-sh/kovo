@@ -27,6 +27,9 @@ export const HARDENED_NODE_FLAGS = [
   '--regexp-backtracks-before-fallback=10000',
 ] as const
 
+/** A test server never reaches openrouter.ai: `KOVO_TEST_OPENROUTER_PORT` names the stand-in that answers for it. */
+const OPENROUTER_STAND_IN = new URL('./openrouter-stand-in-preload.mjs', import.meta.url).href
+
 const DEFAULT_PORT_ATTEMPTS = 5
 const DEFAULT_READY_TIMEOUT_MS = 30_000
 const STOP_GRACE_MS = 3_000
@@ -157,7 +160,12 @@ export async function spawnKovoServer(options: SpawnKovoServerOptions): Promise<
     const { child, killGroup } = spawnDisposable(
       options.teardown ?? CALLER_OWNED_TEARDOWN,
       process.execPath,
-      [...(options.nodeArgs ?? HARDENED_NODE_FLAGS), options.entry ?? 'scripts/serve.ts'],
+      [
+        ...(options.nodeArgs ?? HARDENED_NODE_FLAGS),
+        '--import',
+        OPENROUTER_STAND_IN,
+        options.entry ?? 'scripts/serve.ts',
+      ],
       {
         cwd: options.cwd ?? process.cwd(),
         env: { ...process.env, ...options.env, PORT: String(port), KOVO_DATA_DIR: options.dataDir },

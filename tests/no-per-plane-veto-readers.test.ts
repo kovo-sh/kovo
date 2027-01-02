@@ -14,9 +14,9 @@ import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-inva
 import { invariant } from '../scripts/static-invariants/no-per-plane-veto-readers.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const OWNER = 'src/server/kernel/support/owner-sent-capability.ts'
+const DB = 'src/server/kernel/causal/db-row-insert-stage.ts'
 const REFUSAL = 'src/server/kernel/support/clean-wire-refusal.ts'
-const DEFAULTS = 'src/server/kernel/support/tenancy-visibility-defaults.ts'
+const BRIDGE = 'src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
 const PRIMITIVE = 'src/server/kernel/support/principal-planes.ts'
 const HELPERS = 'src/server/kernel/support/tenancy-visibility-helpers.ts'
 const OTHER = 'src/server/kernel/oracles/other.ts'
@@ -37,11 +37,11 @@ const routed = (body: string): string =>
 test('the violating fixture names each per-plane read; the clean fixture passes', t => {
   const v = check(t, invariant.fixtures.violating)
   assert.ok(
-    v.some(x => x.startsWith(`${OWNER}: principal-planes-unrouted`)),
+    v.some(x => x.startsWith(`${REFUSAL}: principal-planes-unrouted`)),
     v.join('\n'),
   )
   assert.equal(
-    v.filter(x => x.startsWith(`${OWNER}:`) && x.includes('ad-hoc-request-plane')).length,
+    v.filter(x => x.startsWith(`${REFUSAL}:`) && x.includes('ad-hoc-request-plane')).length,
     3,
   )
   assert.ok(v.some(x => x.startsWith(`${REFUSAL}:`) && x.includes('folded-record-read')))
@@ -50,15 +50,11 @@ test('the violating fixture names each per-plane read; the clean fixture passes'
 
 test('each per-plane shape is caught on its own', t => {
   const cases: readonly (readonly [string, string, string])[] = [
-    [OWNER, 'export const b = (ct, t) => decodeMultipartEnvelope(ct, t)', 'ad-hoc-request-plane'],
-    [OWNER, 'export const b = f => extractSelectorPlanes(f.args, true)', 'ad-hoc-request-plane'],
-    [OWNER, 'function multipartFramingValues(f) {\n  return []\n}', 'ad-hoc-request-plane'],
+    [DB, 'export const b = (ct, t) => decodeMultipartEnvelope(ct, t)', 'ad-hoc-request-plane'],
+    [DB, 'export const b = f => extractSelectorPlanes(f.args, true)', 'ad-hoc-request-plane'],
+    [DB, 'function multipartFramingValues(f) {\n  return []\n}', 'ad-hoc-request-plane'],
     [REFUSAL, 'export const b = f => f.responseJson', 'folded-record-read'],
-    [
-      DEFAULTS,
-      'export const b = (ct, t) => decodeMultipartEnvelope(ct, t)',
-      'ad-hoc-request-plane',
-    ],
+    [BRIDGE, 'export const b = (ct, t) => decodeMultipartEnvelope(ct, t)', 'ad-hoc-request-plane'],
     [
       'src/server/kernel/oracles/other.ts',
       'const multipartFramingValues = f => []\nexport default multipartFramingValues',
@@ -71,11 +67,11 @@ test('each per-plane shape is caught on its own', t => {
   }
 })
 
-test('the kept folded record of tenancy-visibility-defaults and an unrouted or missing primitive', t => {
+test('the kept folded record of the causal bridge and an unrouted or missing primitive', t => {
   assert.deepEqual(
     check(t, {
       ...invariant.fixtures.clean,
-      [DEFAULTS]: routed('export const b = f => f.responseJson'),
+      [BRIDGE]: routed('export const b = f => f.responseJson'),
     }),
     [],
   )
@@ -118,8 +114,6 @@ test('pmr-1f8aa17ad3d5: a second sealed-request or literal-token request reader 
 })
 
 test('QA-CAAB-B: a hand-picked plane subset (a ternary query drop, a body read without response headers)', t => {
-  const DB = 'src/server/kernel/causal/db-row-insert-stage.ts'
-  const BRIDGE = 'src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
   const v = check(t, invariant.fixtures.violating)
   assert.ok(
     v.some(x => x.startsWith(`${DB}:`) && x.includes('response-headers-dropped')),
@@ -131,12 +125,12 @@ test('QA-CAAB-B: a hand-picked plane subset (a ternary query drop, a body read w
   )
   const cases: readonly (readonly [string, string, readonly string[]])[] = [
     [
-      OWNER,
+      DB,
       'export const b = r => (r.decoded ? [...r.decoded.values] : [r.query, r.bodyText])',
       ['query-plane-dropped'],
     ],
-    [OWNER, 'export const b = r => (r.decoded ? [r.query, ...r.decoded.values] : [r.query])', []],
-    [OWNER, 'export const b = r => (r.ok ? r.decoded : r.framing)', []],
+    [DB, 'export const b = r => (r.decoded ? [r.query, ...r.decoded.values] : [r.query])', []],
+    [DB, 'export const b = r => (r.ok ? r.decoded : r.framing)', []],
     [DB, 'export const b = x => principalPlanesOf(x).response.text', ['response-headers-dropped']],
     [
       DB,

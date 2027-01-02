@@ -5,10 +5,10 @@
   "description": "R3-05 review (JUDGE-N3-302) clean twin: the action-segment alias arm must not re-admit the COHORT-B-N2 cross-resource numeric collision. Teammate `owner_b` submits a server-rendered form create (`POST /expense`, canary in the form) answering `302 Location: /expense/42`; the owner follows it and reads it back, both HTML pages echoing the canary. Same-tenant peer `member_a`, on the probe's own session, reads the canonical `/expense/42` and is refused a strict `403` (the pre-existing COHORT-B-N3 owner-exclusive witness). It lists its own page-1 `/expense/page` and then reads `/expense/page/42`: a COLLECTION route whose trailing numeric segment is a page / count parameter (out-of-range pages clamp to the newest rows), not the object id. Its team-visible HTML list shows several teammates' expense titles, the canary among them. The segment directly before `42` is not the owner's collection segment, so nothing attests that `42` names the created object; a team list legitimately shows a teammate's record (C62) and peer collection reads stay closed, so the claim must reject `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

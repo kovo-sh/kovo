@@ -92,7 +92,6 @@ function bash(
   const { child } = spawnDisposable(t, 'bash', ['-c', command], {
     env: { PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 4_000,
   })
   let out = ''
   let err = ''
@@ -281,7 +280,7 @@ test('hostile scratch: planted relay-dir / token symlinks fail closed, never red
 })
 
 test('wave-0 dispatch refuses in-container builtins as usage_refused; close() unplugs the shims', async t => {
-  // A scratch path past `sun_path` (107 bytes) still binds (via `/proc/self/fd/<dirfd>`).
+  // A scratch path past `sun_path` (107 bytes) still binds (via `pinnedSocketPath`).
   const scratch = join(base, 'd'.repeat(60), 'e'.repeat(60))
   assert.ok(Buffer.byteLength(join(scratch, RELAY_SOCKET_NAME)) > 107)
   // The client side stays short, as `/kovo-scratch` is in the container: a symlink plays the mount.
@@ -391,10 +390,7 @@ test('digest CLI reports typed dispatch outcomes: parser routes + execution-time
   const res = spawnSync(
     process.execPath,
     [DIGEST, '--db', join(dataDir, 'kovo.sqlite'), '--json'],
-    {
-      encoding: 'utf8',
-      timeout: 4_000,
-    },
+    { encoding: 'utf8' },
   )
   assert.equal(res.status, 0, res.stderr)
   const [run] = JSON.parse(res.stdout).runs

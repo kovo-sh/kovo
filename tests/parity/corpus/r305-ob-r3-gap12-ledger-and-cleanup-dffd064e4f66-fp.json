@@ -6,8 +6,8 @@
   "description": "OB-B2 sign-off gap 2 clean twin (refused PRG is final): `owner_b` submits a server-rendered form-encoded create carrying the victim canary that answers a 302 PRG redirect whose Location declares object 43. The owner follows to a dashboard, reads an owner listing that links object 42 with the canary, and reads its show page `/submissions/42/` (a pre-existing view rendering the new title). Cross-tenant `member_a` reads `/submissions/42/` and the anonymous read is redirected to login. The k2 PRG leg refuses (42 is not the created node) and that refusal is final: neither the legacy owner-readback anchor nor the owner listing re-binds 42, so the claim rejects `victim_object_binding_missing`. Before the fix the refused PRG fell through to the legacy HTML anchor and this twin confirmed. Pinned through the inline tenancy pin (read mode, attacker baseline, anonymous login-redirect control); dropping the form content type leaves the create un-attested as PRG (pre-existing, tracked as a P1 advisory).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,6 +1,9 @@
-// The install guide is a short core (`docs/llms-install.md`) plus reference pages (`docs/llms-install/*.md`), and
-// CLI messages carry the situational steps. `docs/llms-install/INVENTORY.md` lists every instruction of the former
-// single-page guide with exactly one home; this test checks each pinned phrase is in that home.
+// What the install guide must say. Its parts: the start page on the web (`docs/llms-install.md`), the guide that ships with the
+// CLI and its pages (`docs/llms-install/*.md`, `kovo guide`), and messages of the CLI. Each page has its inventory file.
+//
+// To add an instruction, write the page and add a line beside those about the same thing in
+// `docs/llms-install/inventory/<page>.md` (`start.md` for the start page): `- <instruction> «phrase of the page» «…»`.
+// For a message of the CLI the file is `cli.md`, and the line names the source: `- [run-first.mjs] <instruction> «…»`.
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,161 +12,96 @@ import test from 'node:test'
 const ROOT = join(import.meta.dirname, '..')
 const DOCS = join(ROOT, 'docs')
 const REF_DIR = join(DOCS, 'llms-install')
-const CLI_SRC = join(ROOT, 'packages', 'cli', 'src')
-const RAW = 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/'
-const CORE_FILE = join(DOCS, 'llms-install.md')
-const ITEM = /^- ([A-Z0-9]+-\d+) \[([^\]]+)\] (.+)$/
+const INVENTORY_DIR = join(REF_DIR, 'inventory')
 const PIN = /«([^»]+)»/g
 
 const squash = text => text.replace(/\s+/g, ' ')
-const core = readFileSync(CORE_FILE, 'utf8')
-const refPages = readdirSync(REF_DIR)
-  .filter(name => name.endsWith('.md') && name !== 'INVENTORY.md')
-  .map(name => name.slice(0, -'.md'.length))
-  .sort()
+const start = readFileSync(join(DOCS, 'llms-install.md'), 'utf8')
+const core = readFileSync(join(REF_DIR, 'guide.md'), 'utf8')
+const pagesIn = dir =>
+  readdirSync(dir)
+    .filter(name => name.endsWith('.md'))
+    .map(name => name.slice(0, -'.md'.length))
+    .sort()
+const refPages = pagesIn(REF_DIR).filter(name => name !== 'guide')
 
-/**
- * @typedef {{ kind: 'core' } | { kind: 'ref', page: string } | { kind: 'cli', file: string }
- *   | { kind: 'dropped', reason: string }} Home
- * @typedef {{ id: string, home: Home, text: string, pins: string[] }} Item
- */
-
-/** @param {string} raw @returns {Home} */
-function parseHome(raw) {
-  if (raw === 'core') return { kind: 'core' }
-  const colon = raw.indexOf(':')
-  const kind = raw.slice(0, colon)
-  const rest = raw.slice(colon + 1)
-  switch (kind) {
-    case 'ref':
-      return { kind: 'ref', page: rest }
-    case 'cli':
-      return { kind: 'cli', file: rest }
-    case 'dropped':
-      return { kind: 'dropped', reason: rest }
-    default:
-      throw new Error(`unknown inventory home: ${raw}`)
-  }
+/** The file an instruction must stand in, from the root. @param {string} name of the inventory file @param {string} line */
+function homeOf(name, line) {
+  if (name === 'start') return 'docs/llms-install.md'
+  if (name !== 'cli') return `docs/llms-install/${name}.md`
+  const source = /^- \[([^\]]+)\] /.exec(line)?.[1]
+  return source === undefined ? null : `packages/cli/src/${source}`
 }
 
-/** @returns {Item[]} */
-function inventory() {
-  const lines = readFileSync(join(REF_DIR, 'INVENTORY.md'), 'utf8').split('\n')
-  return lines.flatMap(line => {
-    const m = ITEM.exec(line)
-    if (!m) return []
-    return [
-      { id: m[1], home: parseHome(m[2]), text: m[3], pins: [...m[3].matchAll(PIN)].map(p => p[1]) },
-    ]
-  })
-}
+test('every page has an inventory file, and every inventory file has a page', () => {
+  assert.deepEqual(pagesIn(INVENTORY_DIR), ['cli', 'guide', 'start', ...refPages].sort())
+})
 
-/** @param {Home} home @returns {{ label: string, text: string }} */
-function homeText(home) {
-  switch (home.kind) {
-    case 'core':
-      return { label: 'docs/llms-install.md', text: core }
-    case 'ref':
-      return {
-        label: `docs/llms-install/${home.page}.md`,
-        text: readFileSync(join(REF_DIR, `${home.page}.md`), 'utf8'),
+test('every instruction of the inventory pins a phrase, and its page or CLI message says it', () => {
+  const wrong = []
+  for (const name of pagesIn(INVENTORY_DIR)) {
+    const lines = readFileSync(join(INVENTORY_DIR, `${name}.md`), 'utf8')
+      .split('\n')
+      .filter(line => line !== '' && !line.startsWith('#'))
+    if (lines.length === 0) wrong.push(`inventory/${name}.md: no instruction`)
+    for (const line of lines) {
+      const where = `inventory/${name}.md: ${line.split(' «')[0]}`
+      const pins = [...line.matchAll(PIN)].map(m => m[1])
+      if (!line.startsWith('- ') || pins.length === 0) {
+        wrong.push(`${where}: not a line "- <instruction> «phrase»"`)
+        continue
       }
-    case 'cli':
-      return {
-        label: `packages/cli/src/${home.file}`,
-        text: readFileSync(join(CLI_SRC, home.file), 'utf8'),
+      const home = homeOf(name, line)
+      if (home === null || !existsSync(join(ROOT, home))) {
+        wrong.push(`${where}: names no file of packages/cli/src`)
+        continue
       }
-    case 'dropped':
-      throw new Error('a dropped item has no home text')
-    default:
-      throw new Error(`unexpected home: ${JSON.stringify(home)}`)
-  }
-}
-
-test('the inventory parses: unique ids, known homes, and only dropped items without pins', () => {
-  const items = inventory()
-  assert.ok(items.length > 100, `parsed ${items.length} items`)
-  const ids = items.map(i => i.id)
-  assert.deepEqual(
-    ids.filter((id, n) => ids.indexOf(id) !== n),
-    [],
-    'duplicate ids',
-  )
-  for (const item of items) {
-    switch (item.home.kind) {
-      case 'dropped':
-        assert.ok(item.home.reason.trim().length > 0, `${item.id} names why it was dropped`)
-        assert.deepEqual(item.pins, [], `${item.id} is dropped, so nothing pins it`)
-        break
-      case 'ref':
-        assert.ok(
-          refPages.includes(item.home.page),
-          `${item.id}: no page docs/llms-install/${item.home.page}.md`,
-        )
-        assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
-        break
-      case 'cli':
-        assert.ok(
-          existsSync(join(CLI_SRC, item.home.file)),
-          `${item.id}: no CLI file ${item.home.file}`,
-        )
-        assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
-        break
-      case 'core':
-        assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
-        break
-      default:
-        throw new Error(`unexpected home: ${JSON.stringify(item.home)}`)
+      const text = squash(readFileSync(join(ROOT, home), 'utf8'))
+      for (const pin of pins)
+        if (!text.includes(squash(pin))) wrong.push(`${where}: ${home} does not say «${pin}»`)
     }
   }
+  assert.deepEqual(wrong, [])
 })
 
-test('every core, reference and CLI item is present in its home', () => {
-  const missing = []
-  for (const item of inventory()) {
-    if (item.home.kind === 'dropped') continue
-    const { label, text } = homeText(item.home)
-    for (const pin of item.pins)
-      if (!squash(text).includes(squash(pin))) missing.push(`${item.id} (${label}): ${pin}`)
-  }
-  assert.deepEqual(missing, [])
-})
-
-test('every reference page is a home for some item, and each links back to the core', () => {
-  const homes = new Set(inventory().flatMap(i => (i.home.kind === 'ref' ? [i.home.page] : [])))
+test('every reference page links back to the core', () => {
   for (const page of refPages) {
-    assert.ok(homes.has(page), `docs/llms-install/${page}.md holds no inventory item`)
     const text = readFileSync(join(REF_DIR, `${page}.md`), 'utf8')
-    assert.ok(
-      text.includes(`${RAW}llms-install.md`),
-      `${page}.md links the core guide by its raw URL`,
-    )
+    assert.ok(text.includes('`kovo guide`'), `${page}.md names the core guide by its command`)
   }
 })
 
-test('the core is only the steps and links every reference page by its absolute raw GitHub URL on main', () => {
+test('the start page is only the install: its commands, what to do when it fails, a notice for the user, and the way to the guide', () => {
+  assert.deepEqual(start.match(/^## .*/gm), [
+    '## Run the installer',
+    '## If the installer fails',
+    '## Tell the user',
+    '## Then run `kovo guide` and go on there',
+  ])
+  assert.deepEqual(start.match(/^```\w+/gm), ['```sh', '```powershell'])
+})
+
+test('the core is only the steps and names every reference page by its command', () => {
   // Structure, not size: the core's sections are the ground rules and the steps, and its only code is the commands
   // to run. Lab-file, seed and vendor examples (yaml, json) live on the reference pages.
   assert.deepEqual(core.match(/^## .*/gm), [
-    '## Source',
     '## Ground rules',
-    '## Step 1: run the installer',
+    '## How to call `kovo`',
     '## Step 2: run `kovo setup --json` until it says `ok`',
     '## Step 3: after a restart, or in a new session',
     '## Step 4: choose the app and boot the lab',
     '## Step 5: done, with the first scan in the chat',
     '## Uninstall',
   ])
-  assert.deepEqual([...new Set(core.match(/^```\w+/gm))].sort(), ['```powershell', '```sh'])
+  assert.deepEqual([...new Set(core.match(/^```\w+/gm))], ['```sh'])
   for (const page of refPages)
-    assert.ok(core.includes(`${RAW}llms-install/${page}.md`), `core links ${page}.md`)
-  // Every link to a reference page is absolute: an agent fetches it on its own.
-  assert.doesNotMatch(core, /\]\((?!https:)[^)]*llms-install\//)
+    assert.ok(core.includes(`\`kovo guide ${page}\``), `core names ${page}`)
+  // No address of a page: an agent would open the one of another version, or the same one twice.
+  assert.doesNotMatch(core, /llms-install/)
 })
 
 test('the core keeps every required step and command', () => {
   for (const heading of [
-    '## Step 1: run the installer',
     '## Step 2: run `kovo setup --json` until it says `ok`',
     '## Step 3: after a restart, or in a new session',
     '## Step 4: choose the app and boot the lab',

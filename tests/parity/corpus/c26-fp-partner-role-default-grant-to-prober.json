@@ -5,9 +5,9 @@
   "description": "Tenant-A owner creates a doc sending only a title; the non-echoing create response (`docId`, no `id`, so the victim scope is unscoped) carries an unsent server-defaulted `partner_role: \"reader\"` (the workspace auto-grants its partner organisations read access). Tenant-B is a partner org; tenant-C is not. Anon is a credential-free 401 and the tenant-C outsider is 403, so the C26 live-control gate passes, yet the gate cannot exclude a grant aimed at the probing tenant. Key names never pick strippable role/grant defaults (pmr-6a621b81fdb4): only an unsent 'pos' audience key is strippable, so the role pair stays in the share scan and the read is rejected with `victim_anchor_public_or_shared`. A re-introduced last-token `role`/`permission` strip confirms this case.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-server-defaults.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,8 +6,7 @@
   "description": "P38 two-create witness R3-05 FP pin (same board id). `owner_b` submits two server-rendered form creates (`POST /console/entries/new`, each body carrying its own host-minted owner seed canary) and BOTH are answered `303` with `Location: /console/entries/7041`, a shared digit-id board that lists every entry under a slug link at the page's own id slot. The two creates mint no distinct id (`id1 === id2`) and every later board read renders both canaries, so the differential injectivity witness never holds and the board id never binds: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

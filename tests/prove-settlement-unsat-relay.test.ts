@@ -8,6 +8,7 @@
  *     unmet `Before` leg carries the diff with its typed `not_before` cause and cited arms;
  *     confirmations and rejects no obligation decided carry no `obligationUnsat` key, with unchanged codes.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -22,7 +23,6 @@ import {
 import { evaluateFileBoundaryOracle } from '../src/server/kernel/index.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -32,6 +32,7 @@ import {
   withObligationUnsat,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -126,10 +127,11 @@ interface RedirectArm {
   readonly target: (canary: string) => string
 }
 
-async function settleRedirect(arms: readonly RedirectArm[]) {
+async function settleRedirect(arms: readonly RedirectArm[], counters: string[] = []) {
   const origin = 'https://qa-host.invalid'
   const headers = { 'content-type': 'text/plain', origin: 'null' }
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],
@@ -167,13 +169,11 @@ async function settleRedirect(arms: readonly RedirectArm[]) {
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-settlement-unsat-relay',
     targetOrigin: origin,
-    evidence: { kind: 'unbound', reason: 'test' },
-    kernelSnapshots: { kind: 'unbound', reason: 'test' },
-    onCounter: () => {},
-  } as unknown as ProveHostCore
+    onCounter: name => void counters.push(name),
+  })
   return settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
@@ -213,5 +213,13 @@ describe('header_contract relays the round Before ObligationUnsat onto the round
     assert.equal(unordered.confirmed, false)
     assert.notEqual(unordered.reasonCode, 'redirect_control_before_variant')
     assert.equal(Object.hasOwn(unordered, 'obligationUnsat'), false)
+  })
+  it('a redirect the wire already decides asks for no live browser', async () => {
+    const counters: string[] = []
+    assert.equal((await settleRedirect([variant, control(2)], counters)).confirmed, true)
+    assert.deepEqual(
+      counters.filter(c => c.startsWith('coding_prove.live_nav_witness.')),
+      [],
+    )
   })
 })

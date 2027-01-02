@@ -2,7 +2,7 @@
  * Standing merge-train consumer liveness (`merge-queue-daemon.mjs --daemon`, merge-queue-consumer.mts).
  *
  * The standing consumer registers `{ pid, owner, host, at }` in `<queue state dir>/merge-queue-standing-consumer.json`
- * (merge-train-queue.mjs queueStandingConsumerPath: beside the queue file it drains, not the gate dir)
+ * (merge-train-dag-train.mts queueStandingConsumerPath: beside the queue file it drains, not the gate dir)
  * for its whole lifetime and removes it on exit. Ticket waiters (merge-train-dag-wait.mts via
  * createDagMergeTrain: kovo-dispatch DAG waits and merge-train-land) read it: while a consumer is live it wakes
  * on every queue-file change and drains claimable tickets, so a waiter only re-reads its ticket and never kicks a
@@ -16,18 +16,17 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
   type BootIdentity,
   bootIdentity,
   ownerAlive,
   parseBootIdentity,
 } from './boot-safe-lock.mts'
-import { type ExitSettledResult, spawnExitSettled } from './exit-settled-spawn.mts'
-import { childVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
 import { readProcCmdline } from './merge-train-stall.mts'
 import { awaitsRecheck } from './merge-train-batch-size.mts'
+import { createRecheckPass } from './merge-train-recheck-pass.mts'
+import type { ScopedSpawnSeams } from './post-merge-review-spawn.mts'
+import { recheckPendingFact } from './pre-enqueue-deferral.mts'
 
 export const STANDING_CONSUMER_FILE = 'merge-queue-standing-consumer.json'
 
@@ -46,7 +45,7 @@ export interface StandingProbe {
   readonly cmdline: (pid: number) => string[] | null
 }
 
-/** Record path inside a queue state dir (production callers: merge-train-queue.mjs queueStandingConsumerPath). */
+/** Record path inside a queue state dir (production callers: merge-train-dag-train.mts queueStandingConsumerPath). */
 export function standingConsumerPath(stateDir: string): string {
   return join(stateDir, STANDING_CONSUMER_FILE)
 }
@@ -114,14 +113,6 @@ export function registerStandingConsumer(file: string, pid = process.pid): () =>
   }
 }
 
-const QUEUED_RECHECK_SCRIPT = join(
-  dirname(fileURLToPath(import.meta.url)),
-  'merge-train-queued-recheck.mts',
-)
-
-/** A queued-recheck pass (merge-train-queued-recheck.mts): `all` queued tickets, or the `unverified` re-check only. */
-type RecheckPass = 'all' | 'unverified'
-
 /**
  * Background queued rechecks of the standing consumer, each in a background child so the next gate never waits on it:
  *   - `afterCycle`: after a consume cycle that landed (`landings > 0`), recheck every still-queued ticket against the
@@ -132,67 +123,24 @@ type RecheckPass = 'all' | 'unverified'
  *     leaves it to gate solo when it leads; the next landing's `all` pass re-checks it again).
  * Each pass is single-flight: a request during its run schedules exactly one more run (on the newest tip). The two
  * passes may overlap: a re-check marks its tickets `recheck_pending` under the queue lock, so the other skips them.
- * Child output and exit status go to `log`; a failure never touches the train.
+ * A pass outlives this daemon, and the next one takes it over (merge-train-recheck-pass.mts). Child output and exit
+ * status go to `log`; a failure never touches the train.
  */
-export function createPostLandingRecheck(o: {
-  readonly repo: string
-  readonly base: string
-  readonly file: string
-  readonly log: (msg: string) => void
-}) {
-  /** Settles on the recheck child's own exit (exit-settled-spawn.mts): a descendant holding its output (a
-   *  pool-scheduler ssh ControlPersist master) never wedges the single-flight chain. Never rejects. */
-  const runOnce = async (pass: RecheckPass): Promise<void> => {
-    const args = [QUEUED_RECHECK_SCRIPT, '--repo', o.repo, '--base', o.base, '--queue', o.file]
-    if (pass === 'unverified') args.push('--only', 'unverified')
-    let r: ExitSettledResult
-    try {
-      const { child, settled } = spawnExitSettled(process.execPath, args, {
-        cwd: o.repo,
-        env: ensureKovoTmpEnv(process.env),
-        detached: false,
-        stderr: 'capture',
-      })
-      child.unref() // background work: a stopping daemon exits without waiting on it
-      r = await settled
-    } catch (err) {
-      o.log(
-        `QUEUED_RECHECK_FAILED fault=spawn ${(err as Error).message} (queued tickets left for the gate)`,
-      )
-      return
-    }
-    for (const line of r.output.split('\n')) if (line) o.log(line)
-    // The child's exit goes through the shared fault union: a crash / signal / non-zero exit only logs.
-    foldInfraVerdict(
-      childVerdict(r.exit, 'queued recheck', c => (c === 0 ? c : null)),
-      {
-        conclusive: () => {},
-        inconclusive: (fault, detail) =>
-          o.log(
-            `QUEUED_RECHECK_FAILED fault=${fault} ${detail} (queued tickets left for the gate)`,
-          ),
-      },
-    )
-  }
-  const singleFlight = (pass: RecheckPass) => {
-    let running = false
-    let again = false
-    const start = (): void => {
-      running = true
-      void runOnce(pass).then(() => {
-        running = false
-        if (!again) return
-        again = false
-        start()
-      })
-    }
-    return () => {
-      if (running) again = true
-      else start()
-    }
-  }
-  const all = singleFlight('all')
-  const unverified = singleFlight('unverified')
+export function createPostLandingRecheck(
+  o: {
+    readonly repo: string
+    readonly base: string
+    readonly file: string
+    readonly log: (msg: string) => void
+  },
+  seams: ScopedSpawnSeams = {},
+) {
+  /** `branch@sha` of the heads seen while a live pass re-checked them, whichever daemon started it: what it leaves
+   *  `unverified` was checked. A pass that died checked nothing, so its heads count as new again. */
+  const rechecking = new Set<string>()
+  const passDeps = { ...o, seams, onDied: () => rechecking.clear() }
+  const all = createRecheckPass('all', passDeps)
+  const unverified = createRecheckPass('unverified', passDeps)
   /** `branch@sha` of the unverified heads a pass was started for, pruned to the queued heads (`recheck_pending`
    *  included: a re-check that leaves its head `unverified` never starts another pass for it). */
   const started = new Set<string>()
@@ -205,11 +153,18 @@ export function createPostLandingRecheck(o: {
     /** Feed the queue's entries; starts (or schedules) the unverified re-check for a head no pass was started for. */
     onQueue(entries: readonly UnverifiedCandidate[]): void {
       const queued = new Set(entries.filter(e => e.state === 'queued').map(keyOf))
-      for (const key of started) if (!queued.has(key)) started.delete(key)
+      for (const keys of [started, rechecking])
+        for (const key of keys) if (!queued.has(key)) keys.delete(key)
+      for (const e of entries) {
+        const fact = e.state === 'queued' ? recheckPendingFact(e) : null
+        if (fact === null) continue
+        if (ownerAlive(fact.pid, fact.owner)) rechecking.add(keyOf(e))
+        else rechecking.delete(keyOf(e))
+      }
       const fresh = entries
         .filter(awaitsRecheck)
         .map(keyOf)
-        .filter(key => !started.has(key))
+        .filter(key => !started.has(key) && !rechecking.has(key))
       if (fresh.length === 0) return
       for (const key of fresh) started.add(key)
       unverified()

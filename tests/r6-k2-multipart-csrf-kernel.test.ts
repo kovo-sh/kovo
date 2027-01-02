@@ -90,8 +90,7 @@ function payload(requestHeaders: Record<string, string>, requestBody: string): u
   const ex = { ...arm, pathAndQuery: '/p', status: 200, requestHeaders, requestBody }
   const av = sealArms([ex as never], {
     decodeJson: t => JSON.parse(t) as unknown,
-    isAccepted: () => true,
-    isStructuredFailure: () => false,
+    accepted: () => true,
     writeAccepted: () => true,
     responseJsonReading: () => ({ kind: 'observed', value: undefined }),
     formFields: () => assert.fail('urlencoded reader'),
@@ -246,15 +245,13 @@ const script = (unauth: 'script' | 'host'): string => `
   const post = (who, fields, origin) => {
     const body = new FormData()
     for (const [k, v] of Object.entries(fields)) body.append(k, v)
-    return kovo.http(who, url, { method: 'POST', body, headers: { origin }, csrf: 'omit' })
+    return kovo.user(who).fetch(url, { method: 'POST', body, headers: { origin }, csrf: 'omit' })
   }
   const own = kovo.args.own
   await post('victim', { theme: 'dark' }, own)
-  kovo.bind({ control: await post('victim', { f_91a: kovo.args.sig, theme: 'dark' }, own) })
-  ${unauth === 'script' ? "kovo.bind({ unauthControl: await post('anonymous', { theme: 'dark' }, own) })" : ''}
-  kovo.bind({ beforeRead: await kovo.http('victim', url) })
-  await kovo.diff({ probe: () => post('victim', { theme: c }, 'https://fixture-m.invalid') })
-  kovo.bind({ afterRead: await kovo.http('victim', url) })`
+  await kovo.control(() => post('victim', { f_91a: kovo.args.sig, theme: 'dark' }, own))
+  ${unauth === 'script' ? "await kovo.control('unauthControl', () => post('anonymous', { theme: 'dark' }, own))" : ''}
+  await kovo.probe(() => post('victim', { theme: c }, 'https://fixture-m.invalid'), { observe: () => kovo.user('victim').fetch(url) })`
 
 const brief = (o: ProofScriptOutcome): string => JSON.stringify([o.reasonCode, o.hint])
 

@@ -11,16 +11,45 @@ import type { TestContext } from 'node:test'
 import { labEgressPreambleHeaderLine } from '../../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import type { ProtocolRequestInput } from '../../src/server/protocol/operation-types.ts'
 import { listenDisposable } from './disposable.ts'
-import { LOOPBACK_RUN_ID, type LoopbackPersona } from './universal-prove-loopback.ts'
+import {
+  FIXTURE_SESSION_COOKIE,
+  LOOPBACK_RUN_ID,
+  type LoopbackPersona,
+} from './universal-prove-loopback.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
-/** alice owns / writes / fetches; bob is the foreign tenant; carol a same-tenant viewer; admin the privileged role. */
+/** alice owns / writes / fetches; bob is the foreign tenant; carol a same-tenant page viewer; admin the privileged role. */
 export const MATRIX_PERSONAS: readonly LoopbackPersona[] = [
-  { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-4b7e1c90d2' },
-  { handle: 'bob', tenant: 'tenant-b', role: 'member', token: 'sess-bob-e81f30a6c5' },
-  { handle: 'carol', tenant: 'tenant-a', role: 'member', token: 'sess-carol-27d9b4f018' },
-  { handle: 'admin', tenant: 'tenant-a', role: 'admin', token: 'sess-admin-c3a05e7b91' },
+  {
+    handle: 'alice',
+    tenant: 'tenant-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-alice-4b7e1c90d2',
+  },
+  {
+    handle: 'bob',
+    tenant: 'tenant-b',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-bob-e81f30a6c5',
+  },
+  {
+    handle: 'carol',
+    tenant: 'tenant-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-carol-27d9b4f018',
+    signIn: 'cookie',
+  },
+  {
+    handle: 'admin',
+    tenant: 'tenant-a',
+    role: 'admin',
+    privilege: 'admin',
+    token: 'sess-admin-c3a05e7b91',
+  },
 ]
 
 export type Twin = 'vulnerable' | 'clean'
@@ -228,7 +257,7 @@ const routedPrelude = (table: RouteTable, body: 'json' | 'form', headers: Data) 
     const [method, template] = ROUTES[op]
     const { id, ...rest } = args
     const url = template.replace('{id}', id)
-    return kovo.http(who, method === 'GET' ? { method, url, headers } : { method, url, headers, ${body}: rest })
+    return kovo.user(who).fetch(url, method === 'GET' ? { headers } : { method, headers, ${body}: rest })
   }
   const idOf = async r => (await r.json()).id
 `
@@ -355,7 +384,7 @@ const GRAPHQL: WireProtocol = {
   const OPS = ${JSON.stringify(GQL_OPS)}
   const call = (who, op, variables) => {
     const [operationName, , query] = OPS[op]
-    return kovo.http(who, { method: 'POST', url: '/graphql', json: { operationName, query, variables } })
+    return kovo.user(who).fetch('/graphql', { method: 'POST', json: { operationName, query, variables } })
   }
   const idOf = async r => Object.values((await r.json()).data)[0].id
 `,
@@ -403,8 +432,8 @@ const TRPC_BATCH: WireProtocol = {
   const call = (who, op, args) => {
     const input = { 0: { json: args } }
     return QUERIES.includes(op)
-      ? kovo.http(who, { method: 'GET', url: '/trpc/' + op + '?batch=1&input=' + encodeURIComponent(JSON.stringify(input)) })
-      : kovo.http(who, { method: 'POST', url: '/trpc/' + op + '?batch=1', json: input })
+      ? kovo.user(who).fetch('/trpc/' + op + '?batch=1&input=' + encodeURIComponent(JSON.stringify(input)))
+      : kovo.user(who).fetch('/trpc/' + op + '?batch=1', { method: 'POST', json: input })
   }
   const idOf = async r => (await r.json())[0].result.data.json.id
 `,
@@ -450,7 +479,7 @@ const JSON_RPC: WireProtocol = {
   prelude: `
   let rpcId = 0
   const call = (who, method, params) =>
-    kovo.http(who, { method: 'POST', url: '/rpc', json: { jsonrpc: '2.0', id: ++rpcId, method, params } })
+    kovo.user(who).fetch('/rpc', { method: 'POST', json: { jsonrpc: '2.0', id: ++rpcId, method, params } })
   const idOf = async r => (await r.json()).result.id
 `,
   decodeHttp: req => {
@@ -534,11 +563,15 @@ function takeClientFrames(state: { buf: Buffer }): Array<{ opcode: number; text:
 }
 
 const actorOf = (headers: IncomingMessage['headers']): string | null =>
-  MATRIX_PERSONAS.find(p => p.token === headers['x-fixture-session'])?.handle ?? null
+  MATRIX_PERSONAS.find(p =>
+    p.signIn === 'cookie'
+      ? headers.cookie === `${FIXTURE_SESSION_COOKIE}=${p.token}`
+      : p.token === headers['x-fixture-session'],
+  )?.handle ?? null
 
 /** Serve `twin` of the app over `protocol` on a disposable 127.0.0.1 listener; returns its origin. */
 export async function serveTarget(
-  t: TestContext,
+  t: Pick<TestContext, 'after'>,
   protocol: WireProtocol,
   twin: Twin,
 ): Promise<string> {

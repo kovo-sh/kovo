@@ -16,7 +16,8 @@ import type {
   StartedUniverse,
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
-import { pooledLaunch, testForkSizing } from './fork-db-ports.ts'
+import { pooledLaunch, testForkSizing, FRESH_STATE } from './fork-db-ports.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 export const GIB = 1024 ** 3
 export const POOL_RUN = 'run-pool-a'
@@ -82,7 +83,7 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
     running.add(forkId)
     return pooledLaunch(
       {
-        ...{ forkId, backend: 'cloned_server', connections: [] as never },
+        ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
         ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
         fsSentinel: { kind: 'not_armed' },
       },
@@ -95,22 +96,26 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
   const pool = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
-    primaryIdOf: () => undefined,
     label: 'lab fork',
     now: () => sim.clock,
     start: async () => ({ kind: 'ready' }),
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
-    survey: async () => ({ kind: 'forkable' }),
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
+    survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
     keyOf: () => (sim.template === null ? undefined : { id: sim.template }),
+    gradeOf: () => 'independent_boot',
     sizing: (...args) => testForkSizing(sim.forkBytes, free, hostCpus)(...args),
-    launch: (_runId, _started, _key, signal) => launch(signal),
+    launch: (_runId, _started, _key, _grade, signal) => launch(signal),
     dropStarted: async () => void droppedWith.push([...running]),
   })
   t.after(() => pool.disposeAll())
   return {
     ...{ sim, pool, booting, running, cancelled, droppedWith },
     launched: () => boots.length,
-    fork: (signal: AbortSignal = AbortSignal.timeout(4_000)) => pool.fork(POOL_RUN, signal),
+    fork: (signal: AbortSignal = AbortSignal.timeout(4_000)) =>
+      pool.fork(POOL_RUN, signal, FRESH_STATE),
     /** Boot the `at`-th launch (1-based) after `ms` more on the engine clock. */
     async boot(at: number, ms: number): Promise<void> {
       sim.clock += ms

@@ -232,6 +232,19 @@ describe('RSR-W0 kovo.users.disposable(): round-owned disposable leases', () => 
     assert.notEqual(a2.email, a1.email, 'the pool leases the next identity')
     r.teardown()
   })
+
+  it('a 429 on a url-encoded form carrying only the lease email excludes it too', async () => {
+    const { sent, counters, openRound } = harness({ limited: true })
+    const r = openRound()
+    const headers = { 'content-type': 'application/x-www-form-urlencoded' }
+    const body = `email=${r.api.disposable().email}`
+    const steps = [{ request: { method: 'POST', url: '/signup', headers, body } }]
+    const flow = { kind: 'external_flow', flow: { label: 'form', steps } } as const
+    await assert.rejects(r.api.loginAs(flow, r.state.signal))
+    assert.match(String(sent[0]?.body), /^email=kovo-d\d+-[0-9a-f]{16}%40kovo-mint\.invalid$/)
+    assert.ok(counters.includes(DISPOSABLE_RATE_LIMITED_COUNTER))
+    r.teardown()
+  })
 })
 
 describe('RSR-W0 round-end tombstones keep tenant / fingerprint / creationSeq', () => {
@@ -264,6 +277,7 @@ describe('RSR-W0 round-end tombstones keep tenant / fingerprint / creationSeq', 
         fingerprint: g0.credentialFingerprint,
         creationSeq: 0,
         previous: undefined,
+        mintedBearer: { kind: 'none' },
       },
     )
     assert.ok(slot.incarnation.creationSeq < fact.seq)
@@ -277,10 +291,24 @@ describe('RSR-W0 round-end tombstones keep tenant / fingerprint / creationSeq', 
 
   it('a re-occupied id resolves each fact to the incarnation that rode it (fingerprint first)', () => {
     const ended: HostPersonaIncarnation = {
-      ...{ tenant: 'idp:x', role: null, fingerprint: 'fp-x', creationSeq: 3, previous: null },
+      ...{
+        tenant: 'idp:x',
+        role: null,
+        fingerprint: 'fp-x',
+        creationSeq: 3,
+        previous: null,
+        mintedBearer: { kind: 'none' as const },
+      },
     }
     const live: HostPersonaIncarnation = {
-      ...{ tenant: 'idp:y', role: null, fingerprint: 'fp-y', creationSeq: 9, previous: ended },
+      ...{
+        tenant: 'idp:y',
+        role: null,
+        fingerprint: 'fp-y',
+        creationSeq: 9,
+        previous: ended,
+        mintedBearer: { kind: 'none' as const },
+      },
     }
     const sessions: HostPersonaSessions = new Map([
       ['auth-handshake:sso', { kind: 'tombstone', incarnation: live }],

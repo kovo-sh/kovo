@@ -1,6 +1,6 @@
 /**
  * Response / request shape readers route through the canonical codecs instead of ad-hoc sniffers:
- *   - `kovo.browser` live-markup fact reads the serialized DOM through the shared WHATWG tokenizer (a quoted `<`
+ *   - the armed page's live-markup fact reads the serialized DOM through the shared WHATWG tokenizer (a quoted `<`
  *     inside an attribute value never opens a tag);
  *   - the arm request document frames a body as a form only via its declared `Content-Type` (or, header-less, when
  *     it is the WHATWG urlencoded serializer's exact output): XML / base64 bodies holding `=` stay text;
@@ -12,11 +12,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { armRequestDocumentOf } from '../src/server/verify/inline/arm-request-document.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { liveNavigation, sweptNavigation } from './helpers/armed-navigation-record.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -34,31 +34,25 @@ function visitResult(url: string, domHtml: string): RuntimeBrowserVisitResult {
     exchanges: [],
     console: [],
     steps: [],
+    documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200 }] },
     c8Attested: false,
     hydration: QUIESCED_HYDRATION,
     c8Attestation: null,
   }
 }
 
+/** The live-markup fact of one render, read off a script's live page and off the host's isolated visit alike. */
 async function liveMarkupFact(domHtml: string): Promise<boolean> {
-  const custody = testBrowserCustody()
-  const api = createProveBrowserApi({
-    browserPort: {
-      visitPage: async (_persona, url) => visitResult(url, domHtml),
-      runSession: async (_persona, url) => visitResult(url, domHtml),
-    },
-    emitCounter: () => {},
-    onCapturedExchange: () => {},
-    allowedOrigins: [ORIGIN],
-    personas: ['alice'],
-    custody,
-  })
-  await api.visit('alice', '/page', { attestationNonce: NONCE })
-  assert.equal(custody.navigations.length, 1)
-  return custody.navigations[0]!.renderedMarkupCarriesNonce
+  const render = async (_persona: string, url: string) => visitResult(url, domHtml)
+  const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+  const nav = { persona: 'alice', url: `${ORIGIN}/page`, nonce: NONCE, role: 'probe' } as const
+  const live = await liveNavigation(runtime, nav)
+  const swept = await sweptNavigation(runtime, nav)
+  assert.equal(live.renderedMarkupCarriesNonce, swept.renderedMarkupCarriesNonce)
+  return swept.renderedMarkupCarriesNonce
 }
 
-describe('kovo.browser live-markup fact reads the WHATWG tokenizer', () => {
+describe('armed page live-markup fact reads the WHATWG tokenizer', () => {
   test('a quoted < inside an attribute value is not live markup', async () => {
     assert.equal(await liveMarkupFact(`<p><a title="<script x">ok</a>${NONCE}</p>`), false)
     assert.equal(await liveMarkupFact(`<p title="a<b">${NONCE}</p>`), false)

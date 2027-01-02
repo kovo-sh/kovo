@@ -16,7 +16,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { spawnExitSettled } from '../scripts/lib/exit-settled-spawn.mts'
 import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
-import { acquireQueueLock, enqueueBranch, readQueue } from '../scripts/lib/merge-train-queue.mjs'
+import {
+  acquireQueueLock,
+  enqueueBranch,
+  readQueue,
+} from '../scripts/lib/merge-train-queue-store.mts'
 
 const DAEMON = fileURLToPath(new URL('../scripts/merge-queue-daemon.mjs', import.meta.url))
 const BRANCH = 'agents/normal-head'

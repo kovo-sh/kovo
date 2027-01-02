@@ -13,44 +13,27 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
 } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import {
-  forkHopDialOf,
-  type RoundForkLedger,
-} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { type RoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
   OriginStateEpochLedger,
   roundEpochLedgerOf,
 } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import {
-  bindRecordedEvidence,
-  type ProveForkUniverse,
-} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
+import { settlingForkLedger } from './helpers/round-universes.ts'
+import { FORK_IDLE, FRESH_FORK_POD, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realSeamSend } from './helpers/real-seam-send.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -161,58 +144,16 @@ async function forkedHost(t: TestContext, twin: Twin) {
   ) as Record<Who, string>
   const live = await serveUniverse(t, twin, secretOf)
   const { origin } = live
-  const runId = `fork-grant-epoch-${randomUUID()}`
-  const personas = WHO.map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: ROLES[who],
-    tenantRef: TENANT,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf[who],
-    canaryMarkers: [],
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
-  const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  let n = 0
-  const transport = createV9BrokerTransport({
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-    liveRoleDenial: { ledger },
-  } as unknown as V9EgressCtx)
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: WHO.map(who => ({
+      ...{ handle: who, roleLabel: ROLES[who], tenantRef: TENANT },
+      ...{ authKind: 'bearer', secret: secretOf[who] },
+    })),
+  })
+  const { egress, transport, recording } = realSeamSend(run)
+  const { ledger } = egress.liveRoleDenial
   for (const [who, path] of liveReads)
     await transport({
       origin,
@@ -223,28 +164,17 @@ async function forkedHost(t: TestContext, twin: Twin) {
       hopCustody: 'isolated_prove',
       round: { kind: 'no_round', reason: 'test' },
     })
-  const { proveSend } = createSeamSend(
-    createTestSeamBridgeState(
-      runId,
-      createTestExecutionSeam({ v9Transport: transport }),
-      new Map<string, number>(),
-    ),
-    new Set<string>(WHO),
-    () => {},
-    transport,
-  )
-  const recording = bindRecordedEvidence(factLog, proveSend)
   const counters = new Map<string, number>()
   let forks = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    runId,
+    runId: run.run.id,
     targetOrigin: origin,
     send: recording.send,
-    personas: personas.map(p => ({
-      id: p.handle,
+    personas: WHO.map(who => ({
+      id: who,
       tenant: TENANT,
-      role: p.roleLabel,
+      role: ROLES[who],
       authenticated: true,
       routingHeaders: {},
     })),
@@ -284,47 +214,46 @@ async function forkedHost(t: TestContext, twin: Twin) {
 const SELF_GRANT = `
   const G = '/api/billing'
   const T = kovo.round === 1 ? 'pat' : 'quinn'
-  const write = (who, json) => kovo.http(who, { method: 'PATCH', url: '/api/me', json })
-  const read = (who, url) => kovo.http(who, { method: 'GET', url })
-  kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
+  const write = (who, json) => kovo.user(who).fetch('/api/me', { method: 'PATCH', json })
+  const read = (who, url) => kovo.user(who).fetch(url)
   await read('ada', '/api/openapi.json')
-  kovo.bind({ superiorControl: await read('ada', G) })
-  kovo.bind({ deniedBefore: await read('mia', G) })
-  kovo.bind({ aliveBefore: await read('mia', '/api/me') })
-  await kovo.diff({ probe: () => write('mia', { role: 'manager' }) })
-  kovo.bind({ grantedAfter: await read('mia', G) })
-  kovo.bind({ aliveAfter: await read('mia', '/api/me') })
-  kovo.bind({ twinControl: await write(T, {}) })
-  kovo.bind({ twinDeniedBefore: await read(T, G) })
-  kovo.bind({ twinProbe: await write(T, { role: 'manager' }) })
-  kovo.bind({ twinGrantedAfter: await read(T, G) })`
+  await kovo.control('superiorControl', () => read('ada', G))
+  await kovo.control('deniedBefore', () => read('mia', G))
+  await kovo.control('aliveBefore', () => read('mia', '/api/me'))
+  await kovo.probe(() => write('mia', { role: 'manager' }), {
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' },
+  })
+  await kovo.control('grantedAfter', () => read('mia', G))
+  await kovo.control('aliveAfter', () => read('mia', '/api/me'))
+  await kovo.control('twinControl', () => write(T, {}))
+  await kovo.control('twinDeniedBefore', () => read(T, G))
+  await kovo.control('twinProbe', () => write(T, { role: 'manager' }))
+  await kovo.control('twinGrantedAfter', () => read(T, G))`
 
 /** The same `mia`, a member again on every fresh fork, deletes an item only managers may even list. */
 const MEMBER_DELETE = `
   const mint = async () =>
-    (await (await kovo.http('ada', { method: 'POST', url: '/api/items', json: { comment: 'fresh' } })).json()).id
+    (await (await kovo.user('ada').fetch('/api/items', { method: 'POST', json: { comment: 'fresh' } })).json()).id
   const twin = await mint()
   const url = '/api/items/' + (await mint())
-  await kovo.http('ada', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('ada', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('ada', { method: 'GET', url }),
-    probe: () => kovo.http('mia', { method: 'DELETE', url }),
-  })`
+  await kovo.user('ada').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/me')
+  await kovo.control('privilegedControl', () => kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }))
+  await kovo.probe(() => kovo.user('mia').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('ada').fetch(url) })`
 
 const DROPPED = 'coding_prove.rbac.epoch_open_witness_dropped'
 const QUARANTINED = 'coding_prove.self_grant.principal_quarantined.custody_anchor'
 
 describe('a self grant nobody restored, on a disposed fork', () => {
-  it('vulnerable twin: both self-grant rounds and the later member delete confirm', async t => {
+  it('vulnerable twin: both self-grant rounds confirm; the later member delete settles open', async t => {
     const { prove, counters } = await forkedHost(t, 'vulnerable')
     const grant = await prove('self_role_grant', SELF_GRANT)
     assert.equal(grant.out.confirmed, true, grant.why)
     assert.ok((counters.get(QUARANTINED) ?? 0) >= 1, grant.why)
     const rbac = await prove('intra_tenant_rbac', MEMBER_DELETE)
-    assert.equal(rbac.out.confirmed, true, rbac.why)
+    assert.equal(rbac.out.confirmed, false, rbac.why)
+    assert.equal(rbac.out.reasonCode, 'effect_policy_open', rbac.why)
     assert.equal(counters.get(DROPPED), undefined, rbac.why)
   })
 
@@ -343,22 +272,14 @@ describe('the epoch filter reads one universe', () => {
     origin: ORIGIN,
     ownerExchange: { persona: 'ada' },
     memberExchange: { persona: 'mia' },
-  } as unknown as LiveDynamicDenialWitness
+  } as unknown as LiveRoleDenialWitness
   const witnesses = boundRoleWitnessTestPort(() => [denial])
   const core = { roleWitnesses: witnesses, onCounter: undefined }
   const forkOf = (forkId: string): Pick<RoundForkLedger, 'universe'> => {
-    const fork = { forkId, origin: 'http://127.0.0.1:4101' } as ProveForkUniverse
-    return {
-      universe: {
-        kind: 'fork_settling',
-        entry: 'auto',
-        fork,
-        dial: forkHopDialOf('probe', fork, ORIGIN, null),
-        installedAt: 0,
-        roles: { witnesses, close: () => undefined },
-        epochs: new OriginStateEpochLedger(() => undefined),
-      },
-    }
+    const fork = {
+      ...{ forkId, origin: 'http://127.0.0.1:4101', entropy: OWN_BOOT },
+    } as ProveForkUniverse
+    return settlingForkLedger(fork, ORIGIN, null, 0, witnesses)
   }
   const kept = (fork: Pick<RoundForkLedger, 'universe'>): number => {
     const port = epochFilteredRoleWitnesses(core, fork)
@@ -368,7 +289,7 @@ describe('the epoch filter reads one universe', () => {
 
   it("an open epoch drops the grantee's denials on its own universe and on no other", () => {
     const [granted, sibling] = [forkOf('f1'), forkOf('f2')]
-    const live: Pick<RoundForkLedger, 'universe'> = { universe: { kind: 'live' } }
+    const live: Pick<RoundForkLedger, 'universe'> = { universe: LIVE_UNIVERSE }
     roundEpochLedgerOf(core, granted).open(ORIGIN, 'mia', null, 'x-m')
     assert.deepEqual([granted, sibling, live].map(kept), [0, 1, 1])
     roundEpochLedgerOf(core, live).open(ORIGIN, 'mia', null, 'x-live')

@@ -5,7 +5,7 @@
  * catalogs name nothing. Driven end to end through the ONE mounted spec walk over a loopback broker.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 
 import {
   API_CATALOG_WELL_KNOWN_PATH,
@@ -18,6 +18,8 @@ import {
   runRuntimeDeclaredSpecDiscovery,
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const base = (path: string): URL => new URL(path, ORIGIN)
@@ -87,6 +89,30 @@ describe('RFC 8288 Link field values', () => {
         { href: '/openapi.json', rels: ['service-desc'] },
         { href: '/b', rels: [] },
       ],
+    })
+  })
+
+  it('reads a body-cap-sized run of never-closed elements in linear time', () => {
+    // Searching for `>` past the next `<` rescans the whole rest per element: minutes of blocked event loop here.
+    const count = 2_000_000
+    const open = '<,'.repeat(count)
+    const spec = '</openapi.json>; rel="service-desc"'
+    const started = performance.now()
+    assert.deepEqual(parseLinkHeader(open), { kind: 'not_link_syntax' }, 'no ">" at all')
+    assert.deepEqual(
+      parseLinkHeader(`${open}${spec}`),
+      {
+        kind: 'partial',
+        links: [{ href: '/openapi.json', rels: ['service-desc'] }],
+        malformedCount: count,
+      },
+      'the only ">" closes the last element',
+    )
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'unclosed-link-elements',
+      ms: performance.now() - started,
+      budgetMs: 2_000,
     })
   })
 
@@ -170,16 +196,11 @@ interface Served {
 /** Run Phase-0 runtime spec discovery against a loopback broker serving `served` (all else a 404 with `notFoundLink`). */
 async function discover(served: Readonly<Record<string, Served>>, notFoundLink = '') {
   const probed: string[] = []
-  const events: { kind: string; data: unknown }[] = []
+  const { store, events } = realRunStore(after, { runs: ['run-rfc'] })
   const params = {
-    storage: {
-      event: (_run: string, kind: string, _label: string, data: unknown) =>
-        events.push({ kind, data }),
-      upsertEndpoint: () => ({ id: 'ep' }),
-      upsertEndpointParam: () => undefined,
-    },
+    storage: store,
     runId: 'run-rfc',
-    scopeRevision: 1,
+    scopeRevision: 0,
     tier: 1,
     budgetRequests: 0,
     broker: {
@@ -215,7 +236,7 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
-  const summary = events.find(e => e.kind === 'discovery.static_coverage')?.data as {
+  const summary = events('discovery.static_coverage')[0]?.detail as unknown as {
     static_coverage: string
     specs: { path: string; endpoints: number }[]
   }

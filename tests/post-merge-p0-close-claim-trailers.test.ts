@@ -1,7 +1,7 @@
 /**
- * The landing close reads the same P0 claim trailers as the critical lane (`claimedP0IdsOfMessage`): a kernel P0 fix
- * carrying only `Closes-post-review: <id>`, landed on a relaunched branch (not `fix-p0-<id>`), closes that P0 by its
- * trailer. A `Closes-post-review:` id with no open P0 finding closes nothing and does not throw.
+ * The landing close reads the same P0 claim trailers as the critical lane (`claimedP0IdsOfMessage`): a P0 fix
+ * landed on a relaunched branch (not `fix-p0-<id>`) closes that P0 by its `Fixes-post-merge: <id>` line. An id with no
+ * open P0 finding closes nothing and does not throw.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -81,21 +81,19 @@ function setup(t: TestContext) {
   return { commit, status, close }
 }
 
-test('a Closes-post-review trailer on a relaunched branch closes its open P0 via=trailer', t => {
+test('a Fixes-post-merge line on a relaunched branch closes its open P0 via=trailer', t => {
   const { commit, status, close } = setup(t)
-  const fix = commit(
-    `fix(kernel): restore readonly gate\n\nbody\n\nCloses-post-review: ${P0}\n${CO}`,
-  )
+  const fix = commit(`fix(kernel): restore readonly gate\n\nbody\n\nFixes-post-merge: ${P0}\n${CO}`)
   const { closed, lines } = close(fix)
   assert.deepEqual(closed, [{ id: P0, by: fix }])
   assert.equal(status(P0), 'closed')
   assert.ok(lines.includes(`POST_MERGE_P0_CLOSED id=${P0} by=${fix} via=trailer`), lines.join('\n'))
 })
 
-test('a Closes-post-review id with no open P0 finding closes nothing and does not throw', t => {
+test('a Fixes-post-merge id with no open P0 finding closes nothing and does not throw', t => {
   const { commit, status, close } = setup(t)
-  const other = 'r305-some-kernel-review-0a1b2c3d4e5f'
-  const fix = commit(`fix(kernel): unrelated\n\nbody\n\nCloses-post-review: ${other}\n${CO}`)
+  const other = 'pmr-0a1b2c3d4e5f'
+  const fix = commit(`fix(kernel): unrelated\n\nbody\n\nFixes-post-merge: ${other}\n${CO}`)
   const { closed, lines } = close(fix)
   assert.deepEqual(closed, [])
   assert.equal(status(P0), 'open')
@@ -105,8 +103,8 @@ test('a Closes-post-review id with no open P0 finding closes nothing and does no
   )
 })
 
-test('claimedP0IdsOfMessage dedupes both trailer kinds and claims nothing from a trailer-free message', () => {
-  const msg = `fix: a\n\nbody\n\nFixes-post-merge: ${P0}\nCloses-post-review: ${P0}\nCloses-post-review: r305-b\n${CO}`
-  assert.deepEqual(claimedP0IdsOfMessage(msg), [P0, 'r305-b'])
+test('claimedP0IdsOfMessage dedupes, and claims nothing from a trailer-free message or an old closing trailer', () => {
+  const msg = `fix: a\n\nbody\n\nFixes-post-merge: ${P0}\nFixes-post-merge: ${P0}\nCloses-post-review: r305-b\n${CO}`
+  assert.deepEqual(claimedP0IdsOfMessage(msg), [P0])
   assert.ok(!claimedP0IdsOfMessage('fix: none\n\nbody mentions no claim').length)
 })

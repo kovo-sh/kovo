@@ -5,7 +5,10 @@
  * post-job-placement.mts imports it through `RemoteSessionPort`, never the reverse.
  */
 import { randomBytes } from 'node:crypto'
-import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { cappedRunSh } from './child-mem-cap.mts'
+import { KOVO_TMPDIR_SHELL_PRELUDE, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { casDeleteBranch, type GitRun } from './git-branch-cas.mts'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
@@ -14,12 +17,16 @@ export interface SpawnResult {
   readonly status: number | null
   readonly stdout?: unknown
   readonly stderr?: unknown
+  /** The session itself exited 0, but its commits could not be put on the branch: why, and the ref that keeps them. */
+  readonly pullBackFault?: string
 }
 /**
  * Sourced by remote Claude sessions on a pool node (kovo-dispatch buildJobCommand shares it). A shell word expanded on
  * the executing node, so it is the canonical state layout with `~` as `$HOME` (never this host's resolved state dir).
  */
 export const ANTHROPIC_ENV_FILE = `${CANONICAL_LAYOUT.state.replace(/^~(?=\/)/, '$HOME')}/anthropic-env.sh`
+/** Loads that login into a session's shell on the node; a node without the file keeps its own `/login`. */
+export const ANTHROPIC_ENV_SH = `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`
 /** Shell words bound on the executing node (never re-quoted): its worktree and the materialized prompt. */
 const REMOTE_WORKTREE = '"$PWD"'
 const REMOTE_PROMPT = '"$KOVO_POST_JOB_PROMPT"'
@@ -57,19 +64,23 @@ interface RemoteSessionSource {
   readonly argv: (at: { worktree: string; promptFile: string }) => string[]
 }
 
-/** The `bash -c` command a pool node runs: prompt materialized under its KOVO_TMPDIR, worker in its worktree. */
+/**
+ * The `bash -c` command a pool node runs: prompt materialized under its KOVO_TMPDIR, worker in its worktree. The
+ * worktree is the job's own commit, whose launcher may cap nothing: the memory cap is part of this command instead.
+ */
 function remoteSessionCommand(spec: RemoteSessionSource): string {
   const argv = spec.argv({ worktree: REMOTE_WORKTREE, promptFile: REMOTE_PROMPT })
   const words = argv.map(a => (a === REMOTE_WORKTREE || a === REMOTE_PROMPT ? a : shellQuote(a)))
   const b64 = Buffer.from(spec.prompt, 'utf8').toString('base64')
   return [
     KOVO_TMPDIR_SHELL_PRELUDE,
-    `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`,
+    ANTHROPIC_ENV_SH,
     'KOVO_POST_JOB_PROMPT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-XXXXXX")"',
     'KOVO_POST_JOB_OUT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-out-XXXXXX")"',
     `trap 'rm -f "$KOVO_POST_JOB_PROMPT" "$KOVO_POST_JOB_OUT"' EXIT`,
     `printf '%s' ${shellQuote(b64)} | base64 -d > "$KOVO_POST_JOB_PROMPT"`,
-    `node ${words.join(' ')} > "$KOVO_POST_JOB_OUT"`,
+    cappedRunSh(),
+    `kovo_mem_capped post-job node ${words.join(' ')} > "$KOVO_POST_JOB_OUT"`,
     'kovo_post_job_rc=$?',
     `printf '${REMOTE_STDOUT_FRAME}%s\\n' "$(base64 < "$KOVO_POST_JOB_OUT" | tr -d '\\n')" >&2`,
     'exit "$kovo_post_job_rc"',
@@ -120,7 +131,37 @@ interface SessionJob {
 type RemoteSession = { readonly fellBack: string } | { readonly result: SpawnResult }
 
 /**
- * Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done. The run's own
+ * Put the local worktree on the job's branch; null = it is. A resume detaches the worktree for its remote run, and the
+ * re-attach can be refused. A detached one is only moved when that loses nothing: no edits, and a HEAD the branch holds.
+ */
+function attachWorktree(job: SessionJob, port: RemoteSessionPort): string | null {
+  const git = (...args: string[]) => port.git(job.localWorktree, args)
+  const ref = `refs/heads/${job.branch}`
+  const on = git('symbolic-ref', '-q', 'HEAD')
+  if (outOf(on) === ref) return null
+  const notOn = `worktree ${job.localWorktree} is not on ${job.branch}`
+  // Exit 1 is git's answer for a detached HEAD; another branch or a fault is left alone.
+  if (on.kind !== 'exited' || on.code !== 1) return notOn
+  const status = git('status', '--porcelain')
+  if (status.kind !== 'exited' || status.code !== 0) return `${notOn}: git status failed`
+  if (status.stdout.trim()) return `${notOn}: detached with uncommitted edits`
+  const held = git('merge-base', '--is-ancestor', 'HEAD', ref)
+  if (held.kind !== 'exited' || held.code !== 0)
+    return `${notOn}: detached at a commit the branch does not hold`
+  const co = git('checkout', '-q', job.branch)
+  return co.kind === 'exited' && co.code === 0 ? null : `${notOn}: git checkout: ${whyOf(co)}`
+}
+
+/** What a failed git run said on stderr, without its hints (git ends a refusal with a bare `Aborting`), or its fault. */
+const whyOf = (r: GitRun): string => {
+  if (r.kind !== 'exited') return r.detail
+  const lines = r.stderr.split('\n').map(l => l.trim())
+  return lines.filter(l => l && !l.startsWith('hint:')).join(' | ') || `exit ${r.code}`
+}
+
+/**
+ * Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done, also when the
+ * branch already holds that sha. The run's own
  * scratch ref is removed only while it still points at the fetched `sha` (compare-and-swap): a moved ref or a faulted
  * delete keeps it and logs one line, and a failed fast-forward keeps it as the recovery ref the error names.
  */
@@ -130,13 +171,14 @@ function fastForwardPulled(
   scratch: string,
   port: RemoteSessionPort,
 ): string | null {
-  const on = port.git(job.localWorktree, ['symbolic-ref', '-q', 'HEAD'])
-  if (outOf(on) !== `refs/heads/${job.branch}`)
-    return `worktree ${job.localWorktree} is not on ${job.branch} (kept on ${scratch})`
-  const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
-  if (ff.kind !== 'exited' || ff.code !== 0) {
-    const why = ff.kind === 'exited' ? ff.stderr.trim().split('\n').pop() : ff.detail
-    return `git merge --ff-only ${sha.slice(0, 12)}: ${why} (kept on ${scratch})`
+  const ref = `refs/heads/${job.branch}`
+  const has = port.git(port.repoRoot, ['merge-base', '--is-ancestor', sha, ref])
+  if (has.kind !== 'exited' || has.code !== 0) {
+    const off = attachWorktree(job, port)
+    if (off !== null) return `${off} (kept on ${scratch})`
+    const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
+    if (ff.kind !== 'exited' || ff.code !== 0)
+      return `git merge --ff-only ${sha.slice(0, 12)}: ${whyOf(ff)} (kept on ${scratch})`
   }
   const del = casDeleteBranch(args => port.git(port.repoRoot, args), scratch, sha)
   if (del.kind === 'moved')
@@ -174,8 +216,17 @@ export function runRemoteSession(
   const scratch = scratchRef(job.stream)
   const args = ['remote-exec', '--host', p.host, '--node-name', p.node, '--repo', port.repoRoot]
   args.push('--base-ref', head, '--job-name', `post-job-${job.stream}`, '--job-kind', port.jobKind)
-  args.push('--branch', scratch, '--cmd', remoteSessionCommand(spec), '--json')
-  const r = port.scheduler(args)
+  // The command is a 0600 file (remote-exec ships it on ssh stdin), never an argv string: it inlines the prompt, and a
+  // long repair prompt would fail execve with E2BIG (Linux MAX_ARG_STRLEN, 128 KiB) before the session starts.
+  const cmdDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-post-job-cmd-'))
+  const cmdFile = join(cmdDir, 'cmd.sh')
+  let r: SpawnResult
+  try {
+    writeFileSync(cmdFile, remoteSessionCommand(spec), { mode: 0o600 })
+    r = port.scheduler([...args, '--branch', scratch, '--cmd-file', cmdFile, '--json'])
+  } finally {
+    rmSync(cmdDir, { recursive: true, force: true })
+  }
   const fellBack = remoteFallbackReason(r)
   if (fellBack !== null) return { fellBack }
   const res = lastJsonLine(r.stdout)
@@ -186,5 +237,7 @@ export function runRemoteSession(
   const session = remoteSessionResult(r)
   if (ffError === null) return { result: session }
   const stderr = `${text(session.stderr)}\npull-back: ${ffError}`
-  return { result: { status: 1, stdout: session.stdout, stderr } }
+  const failed = { status: 1, stdout: session.stdout, stderr }
+  // Only a clean session is a pull-back failure; one that failed by itself stays a failed session.
+  return { result: session.status === 0 ? { ...failed, pullBackFault: ffError } : failed }
 }

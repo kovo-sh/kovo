@@ -4,8 +4,9 @@
  */
 import type { OperationBoundaryOutcome } from '../../core/discovery/operation-ledger-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { classifyBrokerFailure } from '../transport/broker-denial.ts'
+import { brokerFailureDetailOf, classifyBrokerFailure } from '../transport/broker-denial.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
+import { CookiesUnknown, CorsPreflightRefused } from './cors-fulfill-parity.ts'
 import { BrowserResponseTruncated } from './wire-tap-page-response.ts'
 
 interface HopFailure {
@@ -13,12 +14,22 @@ interface HopFailure {
   readonly code: string
 }
 
+/** A settled failure with the concrete error behind its code. */
+interface DetailedHopFailure extends HopFailure {
+  readonly detail: string
+}
+
 const unsent = (
   disposition: Exclude<OperationBoundaryOutcome['disposition'], 'sent'>,
   code: string,
 ): HopFailure => ({ outcome: { disposition, denyReason: code }, code })
 
-export function hopFailureOf(err: unknown): HopFailure {
+export const hopFailureOf = (err: unknown): DetailedHopFailure => ({
+  ...codedFailureOf(err),
+  detail: brokerFailureDetailOf(err),
+})
+
+function codedFailureOf(err: unknown): HopFailure {
   // The target answered: only the page was refused the body, so the endpoint stays an observed `sent` one.
   if (err instanceof BrowserResponseTruncated) {
     return {
@@ -26,10 +37,14 @@ export function hopFailureOf(err: unknown): HopFailure {
       code: 'response_body_ceiling',
     }
   }
+  if (err instanceof CorsPreflightRefused) return unsent('denied_policy', 'cors_preflight_refused')
+  if (err instanceof CookiesUnknown) return unsent('denied_policy', 'cookies_unknown')
   const failure = classifyBrokerFailure(err)
   switch (failure.kind) {
     case 'circuit_open':
       return unsent('quarantined', 'circuit_open')
+    case 'throttled':
+      return unsent('budget_exhausted', 'broker_throttled')
     case 'other':
       return unsent('failed_network', 'network_error')
     case 'denied':

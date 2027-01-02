@@ -69,10 +69,12 @@ function newState(): RoundState {
 function silentVisit(state: RoundState, roleTag: string, nonce: string, path: string): void {
   const startedAtMs = Date.now()
   recordBrowserAttestation(state, {
-    navigatedUrls: [`${ORIGIN}${path}`],
+    committedUrls: [`${ORIGIN}${path}`],
+    finalPageUrl: null,
     documentLoad: sealedLoad(`${ORIGIN}${path}`, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona: 'bob',
     roleTag,
@@ -101,16 +103,27 @@ describe('browser_exec recipe names the executing attestation call', () => {
     r => r.canonicalName === resolveOracleRoute('xss_stored')?.canonical,
   )
 
-  it('the registry example plants the executing call with the minted handle and arms both visits with it', () => {
+  it('the registry example plants the executing call with the minted handle and opens the viewer page in observe', () => {
     assert.ok(route, 'xss route registered')
     const ex = route.modes[0]!.exampleScript
     assert.match(ex, /const n = kovo\.mint\('browserExecNonce'\)/)
     assert.ok(ex.includes(`"${KOVO_EXECUTION_ATTESTATION_BINDING}('" + n + "')"`), ex)
-    assert.equal(
-      ex.match(/attestationNonce: n/g)?.length,
-      2,
-      'probe + clean twin armed with the same handle',
-    )
+    assert.ok(ex.includes('await (await b.newPage()).goto('), ex)
+    const [setup, control, probe, write, observe, page] = [
+      ex.indexOf('await kovo.setup(() => b.fetch(url))'),
+      ex.indexOf('await kovo.control(() => b.fetch(url))'),
+      ex.indexOf('await kovo.probe('),
+      ex.indexOf('a.fetch(url, '),
+      ex.indexOf('{ observe: '),
+      ex.indexOf('b.newPage()'),
+    ]
+    assert.ok(setup >= 0 && setup < control, 'the viewer reads the clean page first')
+    assert.ok(control < probe, 'the control read comes before the write')
+    assert.ok(probe < write && write < observe, 'the write is the probe thunk')
+    assert.ok(observe < page, "the viewer's page opens in observe, never in the writer's arm")
+    assert.ok(ex.indexOf('+ call +') > probe, 'only the probe block sends the payload')
+    assert.equal(ex.match(/b\.newPage\(/g)?.length, 1, 'one page of the viewer')
+    assert.equal(ex.match(/kovo\.control\(/g)?.length, 1, 'the one control is that plain read')
   })
 
   it('the route note covers execution, multi-view rendering, parse context and length ceilings', () => {

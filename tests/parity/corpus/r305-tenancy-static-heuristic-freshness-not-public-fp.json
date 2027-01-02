@@ -5,8 +5,9 @@
   "description": "TENANCY-STATIC-HEURISTIC-FRESHNESS rejecting bypass variant. Same heuristically fresh font fetch as the TP, but no unauthenticated response showed the stylesheet token before principal_b's page did. A static hop may only take tokens public before any issuer acted (or a static issuer's), so the fetch keeps redeeming a principal_b-issued token and the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-static-media.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-static-media.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

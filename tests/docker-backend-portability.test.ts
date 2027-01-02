@@ -16,6 +16,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
 import * as facade from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   applyWorkerGroupMode,
@@ -166,6 +167,68 @@ describe('3. create-abort orphan cleanup', () => {
       name: 'kovo-x',
       error: 'rm failed; listing failed: daemon timeout',
     })
+  })
+
+  const IN_PROGRESS =
+    'Error response from daemon: removal of container 7f37324af8d7 is already in progress'
+  const TIMED_OUT = 'The operation was aborted due to timeout'
+
+  /** An engine whose `rm`s fail with `failures` in turn, then succeed; `listing` answers `container ls`. */
+  const scripted = (failures: readonly string[], listing: string) => {
+    const calls: string[] = []
+    const runner: DockerRunner = async args => {
+      calls.push(args[1]!)
+      if (args[1] === 'ls') return listing
+      const failure = failures[calls.length - 1]
+      if (failure !== undefined) throw new Error(failure)
+      return ''
+    }
+    return { calls, runner }
+  }
+
+  it('waits for a removal Docker already has under way', async () => {
+    const underWay = [TIMED_OUT, IN_PROGRESS, IN_PROGRESS]
+    const removed = scripted(underWay, 'kovo-x\n')
+    assert.deepEqual(await removeContainerConfirmed(removed.runner, 'kovo-x', 1), {
+      kind: 'gone',
+      how: 'removed',
+    })
+    assert.deepEqual(removed.calls, ['rm', 'rm', 'rm', 'rm'])
+
+    const absent = scripted([...underWay, 'No such container: kovo-x'], '')
+    assert.deepEqual(await removeContainerConfirmed(absent.runner, 'kovo-x', 1), {
+      kind: 'gone',
+      how: 'absent',
+    })
+    assert.deepEqual(absent.calls, ['rm', 'rm', 'rm', 'rm', 'ls'])
+  })
+
+  it('retries any other failure exactly once', async () => {
+    const engine = scripted([TIMED_OUT, TIMED_OUT, TIMED_OUT], 'kovo-x\n')
+    assert.deepEqual(await removeContainerConfirmed(engine.runner, 'kovo-x', 1), {
+      kind: 'retained',
+      name: 'kovo-x',
+      error: TIMED_OUT,
+    })
+    assert.deepEqual(engine.calls, ['rm', 'rm', 'ls'])
+  })
+
+  it('retains a container whose removal under way outlives the limit', async t => {
+    // The engine moves the clock: every refused `rm` finds the removal a sixth of the limit further on.
+    t.mock.timers.enable({ apis: ['Date'], now: 0 })
+    const calls: string[] = []
+    const removal = await removeContainerConfirmed(
+      async args => {
+        calls.push(args[1]!)
+        if (args[1] === 'ls') return 'kovo-x\n'
+        t.mock.timers.tick(LAB_CONTAINER_RM_TIMEOUT_MS / 6)
+        throw new Error(IN_PROGRESS)
+      },
+      'kovo-x',
+      1,
+    )
+    assert.deepEqual(removal, { kind: 'retained', name: 'kovo-x', error: IN_PROGRESS })
+    assert.deepEqual(calls, [...Array<string>(6).fill('rm'), 'ls'])
   })
 
   it('an aborted one-shot create retries the removal of the possibly-materialized container', async () => {

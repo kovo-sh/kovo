@@ -6,7 +6,7 @@
   "description": "R3-05 independent-review rejecting FP pin beside pmr-a3ca59f3b06e: an earlier same-account attacker request already SENT the victim's values inside a JSON-shaped query parameter that the sealed codec refuses for a reason other than a repeated key (a trailing comma a lenient server parser still reads). Its members are unproven unsent, so the request-value walk is exhausted (fail closed); main reads only the raw parameter text as a complete walk and counts the echoed values as victim-unique served data.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

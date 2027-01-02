@@ -13,6 +13,9 @@ import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 
 const MARKDOWN_RE = /\.md$/i
+/** A Markdown file the pass may format. */
+export const isFormattedMarkdown = (path: string): boolean =>
+  MARKDOWN_RE.test(path) && !isAgentDocPath(path)
 const OXFMT_BIN = 'node_modules/.bin/oxfmt'
 
 type Env = Record<string, string | undefined>
@@ -53,7 +56,7 @@ export function planMarkdownFix(
   const { git } = deps
   const diff = git(wt, ['diff', '--name-only', '--no-renames', '--diff-filter=d', `${base}...HEAD`])
   if (diff.code !== 0) return { ok: false, error: 'diff-failed' }
-  const files = diff.stdout.split('\n').filter(f => MARKDOWN_RE.test(f) && !isAgentDocPath(f))
+  const files = diff.stdout.split('\n').filter(isFormattedMarkdown)
   if (files.length === 0) return { ok: true, drifted: [] }
   const r = oxfmt(wt, '--list-different', files, deps)
   if (r.code === 0) return { ok: true, drifted: [] }

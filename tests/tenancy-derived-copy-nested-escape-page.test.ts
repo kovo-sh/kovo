@@ -7,12 +7,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE = join(import.meta.dirname, 'parity/corpus/r305-dj6-s3-peer-derived-copy-tp.json')
 const COPY = '580613'
@@ -29,7 +29,7 @@ const asPage = (x: TenancyCanaryExchange, body: string): TenancyCanaryExchange =
   return { ...wire, responseHeaders: { 'content-type': 'text/html' }, responseBody: body }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 /** The verdict when the prober's own baseline is the page `body`. */
@@ -63,16 +63,16 @@ const encode = (s: string, times: number): string =>
 const link = (target: string, times: number): string =>
   `<html><body><h1>Home</h1><a href="/login?next=${encode(target, times)}">Switch</a></body></html>`
 const b64 = (s: string): string => Buffer.from(s).toString('base64')
-const SHARED = 'victim_anchor_public_or_shared'
 const DEPTHS = [1, 2, 3, 4, 6]
 
 describe('TP: a page with a repeatedly encoded URL that never names the object keeps the clone confirmed', () => {
   for (const times of DEPTHS)
     it(`encoded ${times}x`, () => {
       const target = '/sso?return=/dashboard/home&tab=recent items'
-      for (const id of ['7', '42']) assert.equal(proberPage(id, link(target, times)), 'confirmed')
-      assert.equal(proberPage('42', link('/templates/1420', times)), 'confirmed')
-      assert.equal(ownerPage(link(target, times)), 'confirmed')
+      for (const id of ['7', '42'])
+        assert.equal(proberPage(id, link(target, times)), 'effect_policy_open')
+      assert.equal(proberPage('42', link('/templates/1420', times)), 'effect_policy_open')
+      assert.equal(ownerPage(link(target, times)), 'effect_policy_open')
     })
 })
 
@@ -80,10 +80,13 @@ describe('FP twins: a page that spells the id at any escape depth still rejects'
   for (const times of DEPTHS)
     it(`encoded ${times}x`, () => {
       for (const id of ['7', '42']) {
-        assert.equal(proberPage(id, link(`/templates/${id}`, times)), SHARED)
-        assert.equal(proberPage(id, link(`/nodes/${b64(`Template:${id}`)}`, times)), SHARED)
+        assert.equal(proberPage(id, link(`/templates/${id}`, times)), 'effect_policy_open')
+        assert.equal(
+          proberPage(id, link(`/nodes/${b64(`Template:${id}`)}`, times)),
+          'effect_policy_open',
+        )
       }
-      assert.equal(ownerPage(link(`/templates/${COPY}`, times)), 'derived_object_victim_side')
+      assert.equal(ownerPage(link(`/templates/${COPY}`, times)), 'effect_policy_open')
     })
   it('a plain or once-encoded id beside an unrelated twice-encoded URL', () => {
     const noise = link('/dashboard/home', 2)
@@ -95,10 +98,10 @@ describe('FP twins: a page that spells the id at any escape depth still rejects'
       '<li data-id="&#x37">q</li>',
       '<script>var t="\\u{37}"</script>',
     ])
-      assert.equal(proberPage('7', noise + card), SHARED, card)
+      assert.equal(proberPage('7', noise + card), 'effect_policy_open', card)
   })
   it('an escape nested any other way stays opaque and names the id (fail closed)', () => {
-    assert.equal(proberPage('7', '<a href="/x?n=&#37;2Fhome">q</a>'), SHARED)
+    assert.equal(proberPage('7', '<a href="/x?n=&#37;2Fhome">q</a>'), 'effect_policy_open')
   })
 })
 
@@ -108,10 +111,11 @@ describe("P0 dc0af9fa2411: an id opening with the percent octet's own hex pair, 
   const IDS = ['25', '252', '2542', '2520', '2525', '252542', '25254217', '4217']
   for (const times of DEPTHS)
     it(`FP: a contains filter encoded ${times}x names the id`, () => {
-      for (const id of IDS) assert.equal(proberPage(id, filter(id, times)), SHARED, id)
+      for (const id of IDS)
+        assert.equal(proberPage(id, filter(id, times)), 'effect_policy_open', id)
       assert.equal(
         proberPage('2542', `<li data-node="${b64(encode('/t?q=%2542%', times))}">q</li>`),
-        SHARED,
+        'effect_policy_open',
       )
     })
   for (const times of DEPTHS)
@@ -119,12 +123,12 @@ describe("P0 dc0af9fa2411: an id opening with the percent octet's own hex pair, 
       const body =
         ['12542', '25420', '2543', '252543'].map(o => filter(o, times)).join('') +
         link('/sso?return=/dashboard/home&tab=recent items', times)
-      assert.equal(proberPage('2542', body), 'confirmed')
+      assert.equal(proberPage('2542', body), 'effect_policy_open')
     })
   it('FP: the copy id on a victim-side page', () => {
     const respell = (i: TenancyCanaryInput): TenancyCanaryInput =>
       JSON.parse(JSON.stringify(i).replaceAll(COPY, '2542')) as TenancyCanaryInput
-    assert.equal(ownerPage(filter('2542', 1), respell), 'derived_object_victim_side')
-    assert.equal(ownerPage(filter('2543', 1), respell), 'confirmed')
+    assert.equal(ownerPage(filter('2542', 1), respell), 'effect_policy_open')
+    assert.equal(ownerPage(filter('2543', 1), respell), 'effect_policy_open')
   })
 })

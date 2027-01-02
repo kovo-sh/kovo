@@ -15,6 +15,8 @@
  *     A pass on another tree (the base re-run, a bisect half or solo gate without
  *     the culprit) says nothing about X: the failing tree differs;
  *   - neither otherwise.
+ * A tests-only machine's share of a gate (tests-only-gate.mts) is no run here: a file that fails there and passes on a pool
+ * node is expected, so the gate log holds none of its output and gives it no section.
  * `flush()` appends one `gate_run` row per per-host gate run and returns the hosts left drained.
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -150,7 +152,7 @@ export function createGateHealthRecorder(opts: {
         opts.say(
           `GATE_HOST_SPECIFIC node=${e.node} files=${e.hostSpecific.join(',')} (passed on another host)`,
         )
-      appendHealthRows(opts.stateDir, rows, opts.say)
+      appendHealthRows(opts.stateDir, rows, opts.say, Date.parse(at))
       runs.length = 0
       return selectDrained(nodes, computeHealth(readHealthRows(opts.stateDir, opts.say)))
     },

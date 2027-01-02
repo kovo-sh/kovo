@@ -53,10 +53,14 @@ import {
   writeLabProxyTarget,
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const MIB = 1024 * 1024
@@ -168,9 +172,9 @@ test('4 MiB Connection: close bodies survive both hops, live and concurrent fork
   writeLabForkTarget(dir, 'kovo_fork_a', '127.0.0.1', forkA)
   writeLabForkTarget(dir, 'kovo_fork_b', '127.0.0.1', forkB)
   const forwarders = await Promise.all([
-    createLoopbackSocketForwarder(join(dir, 'proxy.sock')),
-    createForkLoopbackForwarder(dir, 'kovo_fork_a', '127.0.0.1'),
-    createForkLoopbackForwarder(dir, 'kovo_fork_b', '127.0.0.1'),
+    createLoopbackSocketForwarder(join(dir, 'proxy.sock'), t.signal),
+    createForkLoopbackForwarder(dir, 'kovo_fork_a', '127.0.0.1', t.signal),
+    createForkLoopbackForwarder(dir, 'kovo_fork_b', '127.0.0.1', t.signal),
   ])
   for (const { server } of forwarders) t.after(() => void server.close())
   const request = patterned(MIB, 9)
@@ -206,9 +210,7 @@ test('an attach proxy serves fork.sock alone: no live listener, no egress port, 
   assert.ok(!argv.some(a => /^KOVO_PROXY_(TARGET|EGRESS)_/.test(a)))
 
   // Even a stray egress port in its env opens no TCP listener.
-  const probe = await listenDisposableStream(fromTest(t), s => s.destroy(), { host: '127.0.0.1' })
-  const egressPort = probe.kind === 'tcp' ? probe.port : assert.fail('tcp listener expected')
-  await probe.close()
+  const egressPort = await claimPort(t)
   spawnProxy(t, dir, { KOVO_PROXY_FORK_ONLY: '1', KOVO_PROXY_EGRESS_PORT: String(egressPort) })
   await waitForLabProxySocket(dir, ['fork.sock'], 5_000)
   assert.equal(existsSync(join(dir, 'proxy.sock')), false)
@@ -220,7 +222,12 @@ test('an attach proxy serves fork.sock alone: no live listener, no egress port, 
 
   const body = patterned(MIB, 5)
   writeLabForkTarget(dir, 'kovo_fork_c', '127.0.0.1', await eofUpstream(t, body))
-  const { server, port } = await createForkLoopbackForwarder(dir, 'kovo_fork_c', '127.0.0.1')
+  const { server, port } = await createForkLoopbackForwarder(
+    dir,
+    'kovo_fork_c',
+    '127.0.0.1',
+    t.signal,
+  )
   t.after(() => void server.close())
   await assertIntact(port, Buffer.from('GET / HTTP/1.0\r\nConnection: close\r\n\r\n'), body)
 })
@@ -275,7 +282,11 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
     stateDir: scratchDir(t),
     ownerPid: process.pid,
   })
-  const io = { docker, exec: { run: async () => '', readSession: HERMETIC_READS }, supervisor }
+  const io = hostForkIo({
+    docker,
+    exec: { run: async () => '', listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
+    supervisor,
+  })
   const ledger: ForkLedger = { runId: 'run-abort', created: [] }
   await assert.rejects(
     startForkIsolation(
@@ -285,6 +296,7 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
         servers: [],
         peers: [],
         resolver: { kind: 'engine_internal' },
+        ...noSiblings('app-a_default'),
         readyTimeoutMs: 1_000,
         signal: cancel.signal,
       },
@@ -402,12 +414,17 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   }
   const docker: DockerRunner = async (args, signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
-    return (await execFileAsync('docker', [...args], { signal })).stdout
+    return (await execFileAsync('docker', [...args], { signal, maxBuffer: Infinity })).stdout
   }
   const uid = process.getuid?.() || 1000
   const user = `${uid}:${process.getgid?.() || 1000}`
   const id = `${process.pid}-${Date.now().toString(36)}`
-  const proxyDir = createLabProxyDir(id, user, scratchDir(t, join(homedir(), '.cache/kovo/tmp')))
+  const proxyDir = createLabProxyDir(
+    id,
+    () => {},
+    user,
+    scratchDir(t, join(homedir(), '.cache/kovo/tmp')),
+  )
   const [holder, fork] = [`kovo-lab-hold-${id}`, `kovo-lab-forknet-${id}`]
   const [proxy, app] = [`kovo-lab-attachproxy-${id}`, `kovo-lab-app-${id}`]
   t.after(async () => {
@@ -424,7 +441,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
       runId: id,
       networkName,
       serviceCount: 1,
-      extraLabelArgs: [],
+      extraLabelArgs: kovoOwned,
       signal,
     })
   const appJs =
@@ -433,8 +450,9 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only']
   await docker(
     [
-      ...['run', '-d', '--pull=never', '--name', app, '--network', fork, '--user', user],
-      ...[...hardened, '--label', `dev.kovo.run=${id}`],
+      ...['run', '-d', ...kovoOwned, '--pull=never', '--name', app],
+      ...['--network', fork, '--user', user],
+      ...[...hardened, '--log-driver', 'none', '--label', `dev.kovo.run=${id}`],
       ...['--', LAB_PROXY_IMAGE_DEFAULT, 'node', '-e', appJs],
     ],
     signal,
@@ -450,7 +468,12 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   const format = `{{(index .NetworkSettings.Networks "${fork}").IPAddress}}`
   const { stdout } = await execFileAsync('docker', ['inspect', '--format', format, app])
   writeLabForkTarget(proxyDir, 'kovo_fork_f3', stdout.trim(), 8080)
-  const { server, port } = await createForkLoopbackForwarder(proxyDir, 'kovo_fork_f3', '127.0.0.1')
+  const { server, port } = await createForkLoopbackForwarder(
+    proxyDir,
+    'kovo_fork_f3',
+    '127.0.0.1',
+    t.signal,
+  )
   t.after(() => void server.close())
   const response = await fetch(`http://127.0.0.1:${port}/`, { signal })
   assert.equal((await response.arrayBuffer()).byteLength, MIB)

@@ -3,12 +3,14 @@
  * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
  * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
  *   inconclusive), and a non-kernel diff runs nothing;
- * - the R3-05 closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:` kernel P0 id)
+ * - the R3-05 closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:` P0 id)
  *   passes with a registered `Mutator-family:` / `Bmc-family:` trailer or a mutator / BMC family diff and fails closed
  *   without (or with an unknown name, or a single-case pin); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
- * - the gate's own grader (`cleanTwinFuzzGrader`) materialized from this checkout's HEAD runs the real `--fast` fuzzer
- *   over this checkout's `src` (0 FP, non-vacuous): the base paths it materializes hold everything the fuzzer reads.
- * Selection: HEAD is read from the git dir (`headSha`), never by a git process over the repo, so the graph selector
+ * - the gate's own grader (`cleanTwinFuzzGrader`), its argv unchanged, materialized from this checkout's HEAD runs the
+ *   real fuzzer over this checkout's `src` (0 FP, no lane vacuous): the base paths it materializes hold everything the
+ *   fuzzer reads. Its base is HEAD with a small corpus (`tests/helpers/clean-twin-small-corpus.ts`): the kernel against
+ *   the whole corpus is `tests/pre-enqueue-clean-twin-fuzz.test.ts`.
+ * Selection: HEAD is read from the git dir (`headOf`), never by a git process over the repo, so the graph selector
  * runs this file only for a diff in its import closure (the kernel, the base-pinned materializer, the gate's fuzzer
  * inputs; pinned by `tests/pre-enqueue-clean-twin-fuzz-selection.test.ts`). A materialization break outside that
  * closure is caught by the live pre-enqueue gate itself.
@@ -29,13 +31,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { basePinnedGraderCmd, runBasePinnedGrader } from '../scripts/lib/base-pinned-grader.mts'
+import { CORPUS_REL } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { cleanTwinFuzzGrader } from '../scripts/lib/clean-twin-fuzz-grader.mts'
 import {
   CLEAN_TWIN_FUZZ_TAG,
   cleanTwinFuzzFailure,
 } from '../scripts/lib/pre-enqueue-clean-twin-fuzz.mts'
 import { PROOF_GT_REPLAY_TIMEOUT_MS } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
-import { kernelP0Id } from '../scripts/lib/post-merge-p0-id.mts'
+import { SMALL_CORPUS } from './helpers/clean-twin-small-corpus.ts'
+import { smallPoolEnv } from './helpers/small-fuzz-run.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
@@ -94,7 +98,8 @@ interface CaseSpec {
   readonly ref?: string
 }
 const FIX = 'Fixes-kernel-review: review-abc'
-const KERNEL_P0 = kernelP0Id('review-sample-01', { file: 'f.ts', line: 1, edge: 'e', proof: 'p' })
+const KERNEL_P0 = 'kernel-review-sample-01-p0-0123456789'
+const PMR_FIX = 'Fixes-post-merge: pmr-0123456789ab'
 const CASES: readonly CaseSpec[] = [
   { name: 'extra', message: 'plain kernel change' },
   { name: 'exits', message: 'kernel change, no R3-05 fix' },
@@ -113,7 +118,15 @@ const CASES: readonly CaseSpec[] = [
     name: 'by-pmr',
     message: `fix\n\nFixes-post-merge: ${KERNEL_P0}`,
   },
-  { name: 'by-pmr-8rule', message: 'fix\n\nFixes-post-merge: pmr-0123456789ab' },
+  { name: 'by-pmr-8rule', message: `fix\n\n${PMR_FIX}` },
+  { name: 'pmr-unknown', message: `fix\n\n${PMR_FIX}\nMutator-family: notARealMutator` },
+  { name: 'pmr-mutator', message: `fix\n\n${PMR_FIX}\nMutator-family: markBodyCut` },
+  { name: 'pmr-bmc', message: `fix\n\n${PMR_FIX}\nBmc-family: state_race` },
+  {
+    name: 'pmr-diff',
+    message: `fix\n\n${PMR_FIX}`,
+    extra: ['scripts/lib/clean-twin-mutators-r305-z.mts'],
+  },
   { name: 'linked', message: `fix\n\n${FIX}\nMutator-family: markBodyCut` },
   {
     name: 'diff',
@@ -306,14 +319,37 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
     pmr.verdict.kind === 'conclusive' ? (pmr.verdict.value?.firstError ?? '') : '',
     new RegExp(`kernel P0 fix \\(Fixes-post-merge: ${KERNEL_P0}\\).*\\(none given\\)`),
   )
-  const nonKernel = gate(mergedTree('by-pmr-8rule'), 0)
-  assert.deepEqual(nonKernel.verdict, { kind: 'conclusive', value: null })
-
   const linked = gate(mergedTree('linked'), 0)
   assert.deepEqual(linked.verdict, { kind: 'conclusive', value: null })
   assert.match(linked.runs, /kernel=v2-linked$/)
   const diff = gate(mergedTree('diff'), 0)
   assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
+})
+
+test('R3-05 closed loop: a kernel-lane `Fixes-post-merge: pmr-…` fix must link a mutator or BMC family', () => {
+  for (const [name, why] of [
+    ['by-pmr-8rule', '\\(none given\\)'],
+    ['pmr-unknown', '\\(unknown: notARealMutator\\)'],
+  ] as const) {
+    const r = gate(mergedTree(name), 0)
+    const failure = r.verdict.kind === 'conclusive' ? r.verdict.value : null
+    assert.equal(failure?.reason, 'static', name)
+    assert.match(
+      failure?.firstError ?? '',
+      new RegExp(`kernel P0 fix \\(${PMR_FIX}\\).*${why}`),
+      name,
+    )
+    assert.match(r.lines[0]!, /status=mutator_link_missing$/)
+    assert.equal(r.runs, '', `${name}: the fuzzer never runs for an unlinked fix`)
+  }
+  for (const name of ['pmr-mutator', 'pmr-bmc', 'pmr-diff']) {
+    const r = gate(mergedTree(name), 0)
+    assert.deepEqual(r.verdict, { kind: 'conclusive', value: null }, name)
+    assert.match(r.runs, new RegExp(`kernel=v2-${name}$`))
+  }
+  // The same unlinked trailer on a non-kernel diff: nothing runs, nothing is refused.
+  const nonKernel = gate({ wt: mergedTree('by-pmr-8rule').wt, changedFiles: ['docs/x.md'] }, 1)
+  assert.deepEqual(nonKernel, { verdict: { kind: 'conclusive', value: null }, lines: [], runs: '' })
 })
 
 test('R3-05 closed loop: a BMC family trailer or diff links the fix; a pin, the engine or an unknown id never does', () => {
@@ -339,10 +375,11 @@ test('R3-05 closed loop: a BMC family trailer or diff links the fix; a pin, the 
 })
 
 /**
- * This checkout's HEAD commit, read from its git dir alone (a linked worktree's `.git` pointer file, `commondir`, loose
- * or packed refs): no git process runs over the repo, so this suite stays a graph-selected one (module doc).
+ * This checkout's HEAD commit and object store, read from its git dir alone (a linked worktree's `.git` pointer file,
+ * `commondir`, loose or packed refs): no git process runs over the repo, so this suite stays a graph-selected one
+ * (module doc).
  */
-function headSha(repo: string): string {
+function headOf(repo: string): { readonly sha: string; readonly objects: string } {
   const dotGit = join(repo, '.git')
   const pointer = statSync(dotGit).isFile() && /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'))
   const gitDir = pointer ? resolve(repo, pointer[1]!.trim()) : dotGit
@@ -350,11 +387,12 @@ function headSha(repo: string): string {
   const common = existsSync(commonFile)
     ? resolve(gitDir, readFileSync(commonFile, 'utf8').trim())
     : gitDir
+  const objects = join(common, 'objects')
   const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim()
-  if (!head.startsWith('ref: ')) return head
+  if (!head.startsWith('ref: ')) return { sha: head, objects }
   const ref = head.slice('ref: '.length)
   const loose = [gitDir, common].map(d => join(d, ref)).find(f => existsSync(f))
-  if (loose) return readFileSync(loose, 'utf8').trim()
+  if (loose) return { sha: readFileSync(loose, 'utf8').trim(), objects }
   const packed = join(common, 'packed-refs')
   const line = existsSync(packed)
     ? readFileSync(packed, 'utf8')
@@ -362,15 +400,48 @@ function headSha(repo: string): string {
         .find(l => l.endsWith(` ${ref}`))
     : undefined
   assert.ok(line, `HEAD names ${ref}, which has no loose or packed ref under ${common}`)
-  return line.slice(0, line.indexOf(' '))
+  return { sha: line.slice(0, line.indexOf(' ')), objects }
 }
 
-test("the gate's grader, materialized from HEAD, runs the real --fast fuzzer over this checkout's src", () => {
-  const head = headSha(REPO)
-  assert.match(head, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'HEAD is a full commit sha')
-  const r = runBasePinnedGrader(cleanTwinFuzzGrader(head), {
+/** A commit in `store` whose tree is `head`'s with the parity corpus cut to `keep`. */
+function withCorpus(
+  store: string,
+  head: { readonly sha: string; readonly objects: string },
+  keep: readonly string[],
+): string {
+  const env = { ...gitEnv, GIT_ALTERNATE_OBJECT_DIRECTORIES: head.objects }
+  const run = (args: string[], input = ''): string => {
+    const r = spawnSync('git', ['-C', store, ...args], {
+      env,
+      encoding: 'utf8',
+      input,
+      maxBuffer: 64 << 20,
+    })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout
+  }
+  run(['init', '-q'])
+  run(['read-tree', head.sha])
+  const kept = new Set(keep)
+  const corpus = run(['ls-files', '-z', '--', CORPUS_REL]).split('\0').filter(Boolean)
+  const cut = corpus.filter(f => !kept.has(f))
+  run(['update-index', '-z', '--force-remove', '--stdin'], cut.join('\0'))
+  return run(['commit-tree', run(['write-tree']).trim(), '-m', 'small corpus']).trim()
+}
+
+test("the gate's grader, materialized from HEAD, runs the real fuzzer over this checkout's src", () => {
+  const head = headOf(REPO)
+  assert.match(head.sha, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'HEAD is a full commit sha')
+  const store = join(root, 'small-corpus')
+  mkdirSync(store)
+  const keep = SMALL_CORPUS.map(name => `${CORPUS_REL}/${name}`)
+  const base = withCorpus(store, head, keep)
+  const r = runBasePinnedGrader(cleanTwinFuzzGrader(base), {
     cwd: REPO,
-    env: gitEnv,
+    env: {
+      ...smallPoolEnv(gitEnv),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: join(store, '.git', 'objects'),
+    },
     timeoutMs: PROOF_GT_REPLAY_TIMEOUT_MS,
     maxBufferBytes: 64 << 20,
   })

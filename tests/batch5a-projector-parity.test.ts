@@ -3,7 +3,7 @@
  * live through host preparation (`preparations/<name>.ts`, every send) -> custody builder (`projector/builders/<name>.ts`,
  * synchronous, zero sends) -> untouched kernel.
  *   - live (prove host -> broker -> 127.0.0.1 target): every vulnerable target confirms in both rounds and every clean
- *     twin rejects with its pinned kernel code. The `protocol_state` cases cover both host hooks a tag-free `kovo.diff`
+ *     twin rejects with its pinned kernel code. The `protocol_state` cases cover both host hooks a tag-free `kovo.probe`
  *     round leaves to the preparation: the anonymous control sent before the first `observe` (step-up) and the one sent
  *     after the script's last hop (csrf);
  *   - sealed (recorded race rounds, no wire): the shaped `protocol_state` request confirms on the kernel and its clean twin rejects.
@@ -122,7 +122,9 @@ const target = createServer((req, res) => {
     const [status, value] = await answer(twin === 'vuln' ? 'vuln' : 'clean', req, url, raw, res)
     const { authorization, cookie } = req.headers
     const caller = authorization === undefined && cookie === undefined ? 'anon' : 'user'
-    hits.push(`${caller} ${req.method} ${url.pathname} ${status}`)
+    // The host may ask one page as a made-up account, whose login is nobody's: that is no leg of the round.
+    const isMadeUp = caller === 'user' && authorization !== MEMBER && !cookie?.includes(VICTIM_SID)
+    if (!isMadeUp) hits.push(`${caller} ${req.method} ${url.pathname} ${status}`)
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(value))
   })().catch((err: unknown) => {
@@ -175,11 +177,11 @@ const CASES: readonly Case[] = [
     cleanReason: 'probe_denied',
     script: `
       const headers = { Origin: kovo.args.origin, Referer: kovo.args.origin + '/' }
-      const post = (who, path, json, h) => kovo.http(who, at(path), { method: 'POST', json, ...(h ? { headers: h } : {}) })
+      const post = (who, path, json, h) => kovo.user(who).fetch(at(path), { method: 'POST', json, ...(h ? { headers: h } : {}) })
       await post('anonymous', '/admin/audit', { ping: true }, headers)
       await post('member', '/admin/audit', { ping: true })
-      kovo.bind({ control: await post('member', '/admin/records', { title: 'owner-item' }) })
-      await kovo.diff({ probe: () => post('anonymous', '/admin/records', { title: 'anon-item' }) })`,
+      await kovo.control(() => post('member', '/admin/records', { title: 'owner-item' }))
+      await kovo.probe(() => post('anonymous', '/admin/records', { title: 'anon-item' }))`,
   },
   {
     ...{ name: 'terminal oob_custody', arm: 'terminal', oracle: 'oob_custody' },
@@ -187,40 +189,35 @@ const CASES: readonly Case[] = [
     script: `
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-      const get = u => kovo.http('anonymous', at('/preview?url=') + encodeURIComponent(u))
-      kovo.bind({ control: await get(inert) })
-      kovo.bind({ probe: await get(live) })`,
+      const get = u => kovo.users.anon.fetch(at('/preview?url=') + encodeURIComponent(u))
+      await kovo.control(() => get(inert))
+      await kovo.probe(() => get(live))`,
   },
   {
-    ...{ name: 'protocol_state step_up_bypass', arm: 'protocol_state' },
-    ...{ oracle: 'protocol_state', mode: 'step_up_bypass' },
+    ...{ name: 'step_up_bypass', arm: 'protocol_state' },
+    ...{ oracle: 'step_up_bypass', mode: 'step_up_bypass' },
     cleanReason: 'step_up_bypass_probe_rejected',
     // Wrong factor, then the host's anonymous replay of it, then the first state read.
     hostLeg: ['user POST /2fa/remove 403', 'anon POST /2fa/remove 401', 'user GET /me 200'],
     script: `
-      kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
-      afterEach(() => kovo.http('member', at('/2fa/enroll'), { method: 'POST', json: {} }))
-      const remove = json => kovo.http('member', at('/2fa/remove'), { method: 'POST', json })
-      await kovo.diff({
-        control: () => remove({ totp: '000000' }),
-        observe: () => kovo.http('member', at('/me')),
-        probe: () => remove({}),
-      })`,
+      afterEach(() => kovo.user('member').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
+      const remove = json => kovo.user('member').fetch(at('/2fa/remove'), { method: 'POST', json })
+      await kovo.control(() => remove({ totp: '000000' }))
+      await kovo.probe(() => remove({}), { observe: () => kovo.user('member').fetch(at('/me')),
+    params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
-    ...{ name: 'protocol_state csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
+    ...{ name: 'csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
     cleanReason: 'csrf_bypass_state_not_persisted',
     // The write, its last readback, then the host's anonymous replay of the valid-token control.
     hostLeg: ['user POST /profile 200', 'user GET /profile 200', 'anon POST /profile 401'],
     script: `
       const c = kovo.mint('mutationCanary')
-      const token = (await (await kovo.http('victim', at('/form'))).json()).token
-      const write = init => kovo.http('victim', at('/profile'), { method: 'POST', ...init })
-      await kovo.diff({
-        control: () => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }),
-        observe: () => kovo.http('victim', at('/profile')),
-        probe: () => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }),
-      })`,
+      const token = (await (await kovo.user('victim').fetch(at('/form'))).json()).token
+      const write = init => kovo.user('victim').fetch(at('/profile'), { method: 'POST', ...init })
+      await kovo.control(() => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }))
+      await kovo.probe(() => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), {
+        observe: () => kovo.user('victim').fetch(at('/profile')) })`,
   },
 ]
 

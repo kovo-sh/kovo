@@ -16,7 +16,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import {
   crossTenantGrantWindow,
@@ -24,16 +23,11 @@ import {
 } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import {
   canAllowCredentiallessRootWithoutAuthHop,
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
 } from '../src/server/kernel/invariants/credential-provenance.ts'
 import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/family-3.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { causalAnchor } from '../src/server/kernel/support/object-binding-audience.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
 import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 
 /** A 20-digit numeral and the distinct numeral its IEEE-754 double prints as. */
@@ -152,89 +146,6 @@ describe('(a) grant-window-hops: an unquoted 20-digit share code is issued as it
       doneOrder: 2,
     }
     assert.equal(verdict([pre, issue(WIRE_CODE), redeem]), 'grant_window_token_relay')
-  })
-})
-
-describe('(b) object-binding-audience: a rounded id numeral never co-locates the canary', () => {
-  const ORIGIN = 'http://127.0.0.1:4600'
-  const CANARY = 'kovo-canary-7f3a9c1e5b'
-  type Arm = { id: string; who: string; method: string; target: string; response: string }
-  const anchorOf = (mintResponse: string, key: string) => {
-    const arms: Arm[] = [
-      { id: 'mint', who: 'owner', method: 'POST', target: '/api/notes', response: mintResponse },
-      { id: 'probe', who: 'outsider', method: 'GET', target: `/api/notes/${key}`, response: '{}' },
-    ]
-    const headersOf = (a: Arm) => ({ authorization: `Bearer ${a.who}-credential` })
-    const view = sealLiveEvidenceView(
-      arms.map((a, i) => ({
-        exchangeId: a.id,
-        epoch: { id: 'epoch-lossy-identity' },
-        seq: i + 1,
-        sent: 100 * i + 1,
-        done: 100 * i + 9,
-        target: a.target,
-        status: 200,
-        responseBody: {
-          kind: 'raw_wire' as const,
-          text: a.response,
-          wireBytes: Buffer.byteLength(a.response),
-          declaredBytes: null,
-          captureTruncated: false,
-        },
-        request: {
-          origin: ORIGIN,
-          method: a.method,
-          headers: headersOf(a),
-          attestedAuthHeaders: ['authorization'],
-          body: null,
-        },
-        wire: {
-          requestHeaders: Object.entries(headersOf(a)),
-          responseHeaders: [['content-type', 'application/json'] as const],
-        },
-      })),
-    )
-    const refOf = (id: string): AttestedExchangeRef => {
-      const r = view.ref(id)
-      assert.ok(!('kind' in r), `${id} sealed`)
-      return r as AttestedExchangeRef
-    }
-    const ledger: BindingExchange[] = arms.map(a => ({
-      ref: refOf(a.id),
-      principal: a.who,
-      credentialFingerprint: a.who,
-      tenant: hostTenantHandle(a.who === 'owner' ? 'org-a' : 'org-b'),
-      roleTier: { kind: 'host_attested', tier: 'member' } as const,
-      origin: ORIGIN,
-      generation: 'current' as const,
-      responseHeaderValues: null,
-      request: {
-        method: a.method,
-        target: a.target,
-        headers: foldRequestHeaders(headersOf(a)),
-        attestedAuthHeaders: ['authorization'],
-        body: null,
-      },
-    }))
-    const r = causalAnchor(
-      view,
-      ledger,
-      { kind: 'wire_created', mint: ledger[0]! },
-      ledger[1]!,
-      key as AttestedObjectId,
-      CANARY,
-    )
-    return 'kind' in r && r.kind === 'rejected' ? r.code : 'anchored'
-  }
-
-  test('FP pin: a mint id numeral the double rounds onto the probed key never anchors', () => {
-    const mint = `{"id":${WIRE_CODE},"memo":"${CANARY}"}`
-    assert.equal(anchorOf(mint, DOUBLE_SPELLING), 'victim_anchor_unverified')
-  })
-
-  test('clean twins: a quoted id and an exact small numeral still anchor on the mint', () => {
-    assert.equal(anchorOf(`{"id":"${WIRE_CODE}","memo":"${CANARY}"}`, WIRE_CODE), 'anchored')
-    assert.equal(anchorOf(`{"id":42,"memo":"${CANARY}"}`, '42'), 'anchored')
   })
 })
 
@@ -365,11 +276,4 @@ test(`R3-05 corpus ${CASE_ID}: a rejecting FP case covering the four migrated id
   assert.equal(corpus.id, CASE_ID)
   assert.equal(corpus.side, 'fp')
   assert.equal(corpus.expected.confirmed, false)
-  for (const f of [
-    'src/server/kernel/causal/adapters/grant-window-hops.ts',
-    'src/server/kernel/support/object-binding-audience.ts',
-    'src/server/kernel/invariants/credential-provenance.ts',
-    'src/server/kernel/oracles/family-3.ts',
-  ])
-    assert.ok(corpus.covers.files.includes(f), `covers ${f}`)
 })

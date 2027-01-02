@@ -5,7 +5,8 @@
   "description": "R3-05 P0 rejecting pin. principal_a created a share inbox earlier in the run and was shown its own share address; the principal_b create then addresses the record to that address, so the read is authorized. Capsules record no fork stamps, so tests/tenancy-prior-grant-scope-foreign-fork-causal.test.ts replays this case with the share write on fork A and the round on fork B, where dropping the write from the causal scan confirmed it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

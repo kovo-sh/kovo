@@ -3,6 +3,7 @@
  * page's own background writes, and a write to a target origin the run's seal did not name. What reached a target is
  * read off the target. The same sign-in in real Chromium: `tests/ui/sealed-egress-w1bc-r4-p1.test.ts`.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserPage,
@@ -14,10 +15,7 @@ import type { LabVendorRoutes } from '../src/domain.ts'
 import { resolveAuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
-import {
-  blockedSignInReason,
-  createSignInBlockRecorder,
-} from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { LabVendorSession } from '../src/server/boundary/egress/lab-vendor-route.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
@@ -28,6 +26,7 @@ import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { chattyLoginApp, POLL, PRESENCE, serveWriteLedger } from './helpers/chatty-login-app.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
+import { blockedSignInReason } from './helpers/sign-in-cause.ts'
 
 // ---- the sign-in proxy -----------------------------------------------------------------------------
 
@@ -115,13 +114,14 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     cookies: async () => [{ name: 'sid', value: 'held-1' }],
   } as unknown as AuthBrowserContext
   const guard = await installFormLoginRouteGuard(
-    { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+    { timeoutMs: 5_000, browserHostSafety: async () => ok({ safe: true, addresses: [] }) },
     context,
     {
       ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onRefusedWrite },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
-      onRefusedHop: blocks.onRefusedHop,
-      vendor: { routes, session: new LabVendorSession(), secrets: [] },
+      ...{ onRefusedHop: blocks.onRefusedHop, listedOrigins: new Set<string>() },
+      hidden: () => [],
+      vendor: { routes, session: new LabVendorSession(), secrets: () => [] },
     },
   )
   await guard.attachPage({} as AuthBrowserPage)
@@ -272,7 +272,7 @@ describe('a form login in a page that writes in the background', () => {
     const [blocked] = blocks.blockedRequests([])
     assert.equal(blocked?.code, 'redirect_blocked')
     assert.match(
-      blockedSignInReason(blocks.blockedRequests([]), []) ?? '',
+      blockedSignInReason(blocks.blockedRequests([])) ?? '',
       /^Kovo blocked a request .*\/login \(a 307 would have repeated the write at .*\/api\/mutate\)/,
     )
   })
@@ -334,7 +334,7 @@ describe('a form login in a page that writes in the background', () => {
     let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
     const denied: string[] = []
     await installFormLoginRouteGuard(
-      { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+      { timeoutMs: 5_000, browserHostSafety: async () => ok({ safe: true, addresses: [] }) },
       {
         route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
       } as unknown as AuthBrowserContext,
@@ -342,14 +342,19 @@ describe('a form login in a page that writes in the background', () => {
         ...{ policy, pinnedHosts: new Map() },
         declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
         onRefusedHop: () => assert.fail('no hop is refused'),
-        onRefusedWrite: ({ reason }) => void denied.push(reason),
+        hidden: () => [],
+        listedOrigins: new Set(),
+        onRefusedWrite: ({ kind, reason }) => {
+          assert.notEqual(kind, 'redirect', 'no redirect is refused')
+          denied.push(reason)
+        },
         observer: createAuthWireObserver({
           ...{ policy, exactOriginHeadersOnly: false, recordCustody: false },
           onNavigationOrigin: undefined,
           publicHeaders: [],
           provenHeaderNames: new Set(),
         }),
-        vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: [] },
+        vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: () => [] },
       },
     )
     const told: string[] = []
@@ -366,6 +371,40 @@ describe('a form login in a page that writes in the background', () => {
     assert.deepEqual(told, ['abort:blockedbyclient', 'continue'])
     assert.match(denied.join(), /nobody judge its writes/)
     void t
+  })
+
+  test("a renewal the lab's Firebase refuses cost the sign-in nothing once what Kovo typed left after it", async t => {
+    const app = 'http://127.0.0.1:9'
+    const host = 'securetoken.googleapis.com'
+    const routes = { ...VENDOR, hosts: [{ host, vendor: 'firebase', label: 'Firebase' }] }
+    const url = `https://${host}/v1/token`
+    const neededAfter = async (...steps: readonly ('typed' | 'renewal')[]) => {
+      const { writes, blocks, ask, route } = await guardedSignIn(t, app, routes)
+      blocks.attach({
+        on: (_event: string, listener: (request: unknown) => void) =>
+          listener({ url: () => url, resourceType: () => 'fetch' }),
+      })
+      const renews = async () =>
+        assert.deepEqual(
+          await route({
+            ...{ url: () => url, method: () => 'POST', headers: () => ({ origin: app }) },
+            postDataBuffer: () => Buffer.from('grant_type=refresh_token&refresh_token=stale'),
+          }),
+          ['abort:blockedbyclient'],
+        )
+      await writes.withSubmit(SIGN_IN, 5, async () => {
+        for (const step of steps)
+          if (step === 'renewal') await renews()
+          else await ask({ url: `${app}/login`, body: '{"password":"p-1"}' })
+      })
+      const [refused, ...more] = blocks.blockedRequests([])
+      assert.deepEqual([refused?.url, more.length], [url, 0])
+      return refused?.needed
+    }
+    assert.equal(await neededAfter('renewal', 'typed'), false)
+    assert.equal(await neededAfter('typed', 'renewal'), true)
+    assert.equal(await neededAfter('renewal', 'typed', 'renewal'), true)
+    assert.equal(await neededAfter('renewal'), true)
   })
 
   test('a faked vendor page nobody could reach still leaves the app its hand-off', async t => {
@@ -394,7 +433,7 @@ describe('a form login in a page that writes in the background', () => {
     blocks.attach({
       on: (_event: string, listener: (request: unknown) => void) => paths.forEach(listener),
     } as unknown as Parameters<typeof blocks.attach>[0])
-    const reason = () => blockedSignInReason(blocks.blockedRequests([]), [])
+    const reason = () => blockedSignInReason(blocks.blockedRequests([]))
     await ask({ url: `${app}/ingest` })
     assert.equal(reason(), null, 'a background write before any step took nothing away')
     const [listed] = blocks.blockedRequests([])

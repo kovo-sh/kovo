@@ -5,9 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla): a Tier 2 dynamic_sibling_denial cites a member HTTP 200 empty-collection view as a soft-200 denial. On two operation-distinct reads the member receives the same value-free JSON shape (a zero-element collection, no content atoms) while the exact-input owner replay receives the same collection populated plus an extra key the app omits when the collection is empty. The collapsed shapes differ, so equality alone passed, and the owner never receives the empty template elsewhere in the run. The member shape is contained in the owner shape: it is the owner resource with less data (a scoped or filtered view), never a refusal template, so the kernel must fail closed with sibling_witness_not_authz_denied. Clean twin: a member error envelope whose key paths the owner response never carries confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

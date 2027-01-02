@@ -14,15 +14,21 @@ import { describe, test } from 'node:test'
 import { runCommand } from '../src/domain.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { composeRun } from '../src/server/app/compose/compose-run.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { permitted } from '../src/server/orchestration/execution-grants.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
-type Ctx = { after(fn: () => void): void }
+type Ctx = { after(fn: () => unknown): void }
 
 function makeBroker(): RequestBroker {
   return new RequestBroker({
@@ -53,14 +59,12 @@ function seedRun(
     requestId: randomUUID(),
     name: `Readonly gap ${randomUUID().slice(0, 6)}`,
     seeds: [APP_ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Coverage-honesty contract for prod_readonly refusals',
-    sourceMode: 'public',
-    capabilityTier: 2,
+    capabilityTier: mode === 'prod_readonly' ? 2 : 3,
   } as Parameters<Store['createRun']>[0])
   storage.command(
     runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }),
@@ -76,8 +80,8 @@ function seedRun(
       consent: true,
     }),
   )
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
-  storage.setEnvironmentMode(storage.run(runId), mode)
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
+  assert.equal(storage.scopePolicy(runId).mode, mode)
   return { storage, runId }
 }
 
@@ -93,7 +97,7 @@ function workerFor(storage: Store, runId: string) {
       sourceOrigins: [APP_ORIGIN],
     },
   )
-  return storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  return placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
 }
 
 type Sink = {
@@ -120,17 +124,24 @@ const SINKS: readonly Sink[] = [
   },
   {
     name: 'v9 live-seam grant audit',
-    build(_t, storage, runId) {
+    build(t, storage, runId) {
       const assignment = workerFor(storage, runId)
-      const host = {
-        storage,
-        canaryBroker: {},
-        signal: new AbortController().signal,
-        permitted: () => true,
-      } as unknown as LiveRunGraph
+      const broker = makeBroker()
+      const canaryBroker = new CanaryBroker({ storage })
+      t.after(() => {
+        canaryBroker.closeOob()
+        return disposeRunScope(runId)
+      })
+      const graph = composeRun(
+        {
+          ...{ storage, broker, canaryBroker, personaAuth: new PersonaAuthManager(), profiles: [] },
+          ...{ signal: new AbortController().signal, maxDurationMs: 60_000, permitted },
+        },
+        storage.run(runId),
+      )
       return {
         grant: buildV9Grant(
-          host,
+          graph,
           storage.run(runId),
           assignment.id,
           new Map(),
@@ -138,7 +149,7 @@ const SINKS: readonly Sink[] = [
           'prove_only',
           UNTRACKED_DISPOSABLE_OBJECTS,
         ),
-        broker: makeBroker(),
+        broker,
       }
     },
   },
@@ -221,6 +232,14 @@ describe('coverage gaps come from host events, never from exchange statuses', ()
     assert.equal(skipped?.origin, APP_ORIGIN)
     assert.match(skipped?.summary ?? '', /Tarpit quarantine: wire timeouts/)
   })
+
+  test('a quarantined lab fork skipped nothing on the live origin: no host_skipped gap', t => {
+    const { storage, runId } = seedRun(t, 'staging_isolated')
+    storage.event(runId, 'broker.origin_quarantined', 'Tarpit quarantine for a fork lane.', {
+      ...{ origin: APP_ORIGIN, forkLane: 'http://127.0.0.1:4101' },
+    })
+    assert.equal(buildCoverageGapReport(storage, runId).countsByKind.host_skipped, 0)
+  })
 })
 
 test('a declared GraphQL operation with no known transport is covered by its decoded call on any path', t => {
@@ -249,6 +268,7 @@ test('a declared GraphQL operation with no known transport is covered by its dec
     reqHeaders: { 'content-type': 'application/json' },
     respHeaders: {},
     body: '{}',
+    extent: 'whole',
     durationMs: 1,
   })
   storage.recordExchangeRequestBody(runId, id, JSON.stringify({ query: '{ me { id } }' }))

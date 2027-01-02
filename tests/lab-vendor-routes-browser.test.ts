@@ -17,8 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import net from 'node:net'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
@@ -30,7 +29,8 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 after(() => rmSync(DATA, { recursive: true, force: true }))
 
 const { registerLabVendorRoutesSchema } = await import('../src/domain.ts')
-const { LabVendorSession, matchLabVendorHost, answerLabVendorHop } =
+const { answerLabVendorHop } = await import('../src/server/boundary/egress/lab-vendor-hop.ts')
+const { LabVendorSession, matchLabVendorHost } =
   await import('../src/server/boundary/egress/lab-vendor-route.ts')
 const { registerLabVendorRoutes, projectLabVendorRoutes } =
   await import('../src/server/boundary/custody/lab-vendor-routes.ts')
@@ -360,6 +360,7 @@ function labSite(routes: LabVendorRoutes) {
     pageOrigin: APP,
     persona: 'admin',
     brokerScope: { runId: 'run-lab-vendor' },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [{ value: PERSONA_SESSION, placeholder: '[redacted:session]' }],
@@ -559,9 +560,15 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
         provenHeaderNames: new Set(),
       }),
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
-      vendor: { routes: lab.routes, session: new LabVendorSession(), secrets: [PERSONA_PASSWORD] },
-      onRefusedWrite: () => assert.fail('no write is refused'),
+      vendor: {
+        routes: lab.routes,
+        session: new LabVendorSession(),
+        secrets: () => [PERSONA_PASSWORD],
+      },
+      onRefusedWrite: () => assert.fail('no write or redirect is refused'),
       onRefusedHop: () => assert.fail('no hop is refused'),
+      hidden: () => [],
+      listedOrigins: new Set(),
     },
   )
   const out: { fulfilled: { status?: number; body?: unknown } | null; aborted: string | null } = {
@@ -614,7 +621,6 @@ test('only a local-lab project registers routes, the CLI request is the server c
     requestId: randomUUID(),
     name: 'Lab · app-a',
     seeds: [APP],
-    environment: 'local-lab',
   })
   const request = registerLabVendorRoutesSchema.parse(
     vendorRoutesCli.vendorRoutesRequest(lab.id, transparent, '172.30.7.254', []),
@@ -642,7 +648,6 @@ test('only a local-lab project registers routes, the CLI request is the server c
     requestId: randomUUID(),
     projectId: lab.id,
     goal: 'lab vendor scope',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 0,
@@ -688,7 +693,6 @@ test('only a local-lab project registers routes, the CLI request is the server c
     requestId: randomUUID(),
     name: 'Public',
     seeds: ['https://app.example.test'],
-    environment: 'public',
   })
   assert.throws(
     () =>

@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 4 bypass. Same victim-issued login-required share link `/s/<token>` as c47-fp08-principal_b-share-token, but the anonymous login redirect stores the return path server-side (302, `Location: /login`, session cookie) and the anonymous follow-up GET /login (session cookie only) renders the stored return path `/s/<token>` in a hidden form field. The round-3 echo exclusion only drops tokens present in the same anonymous exchange's request, so the cross-hop reflection was treated as an anon-visible global value and the share redemption confirmed again. A token any anonymous request supplied is not anon-visible. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

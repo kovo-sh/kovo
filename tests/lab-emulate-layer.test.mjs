@@ -27,6 +27,9 @@ const ASSETS = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
 const emulate = await import(
   pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-emulate.mjs')).href
 )
+const { GATE_IMAGE } = await import(
+  pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-egress.mjs')).href
+)
 const windows = await import(
   pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'setup-windows.mjs')).href
 )
@@ -85,11 +88,13 @@ test('a seeded lab gets the pinned Dockerfile and a byte-identical copy of the c
   )
   const lines = dockerfile.split('\n').filter(line => line !== '' && !line.startsWith('#'))
   assert.deepEqual(lines, [
-    'FROM node:22-bookworm-slim',
+    `FROM ${GATE_IMAGE}`,
     'COPY emulate-install/ /opt/emulate/',
     'RUN cd /opt/emulate && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=http && npm cache clean --force',
     'ENV PATH=/opt/emulate/node_modules/.bin:$PATH',
     'COPY --chmod=0755 kovo-compat/ /opt/kovo-compat/',
+    // The folder a new volume takes over: only the layer's user may read the stand-ins' data.
+    'RUN mkdir -m 0700 /var/lib/kovo-compat && chown node:node /var/lib/kovo-compat',
     'USER node',
     'WORKDIR /cfg',
     'ENTRYPOINT ["node", "/opt/kovo-compat/layer.mjs"]',
@@ -163,13 +168,15 @@ test('a current copy is left untouched, so a boot poll never rewrites files a bu
 
 test('labSource writes the build context before handing out the repo path, and blocks when it cannot', async t => {
   const ctx = { platform: 'darwin', env: {} }
+  // The user's own Docker, which reads the repo itself.
+  const runtime = { ensureRunning: async () => ({ kind: 'ready', engine: 'Docker Desktop' }) }
   const { repo, context } = repoFixture(t, { seed: true })
-  assert.deepEqual(await windows.labSource(ctx, {}, {}, repo), { kind: 'host', path: repo })
+  assert.deepEqual(await windows.labSource(ctx, {}, runtime, repo), { kind: 'host', path: repo })
   assert.ok(existsSync(join(context, 'kovo-compat', 'layer.mjs')))
 
   const blocked = repoFixture(t, { seed: true })
   writeFileSync(blocked.context, 'not a folder\n')
-  const source = await windows.labSource(ctx, {}, {}, blocked.repo)
+  const source = await windows.labSource(ctx, {}, runtime, blocked.repo)
   assert.equal(source.kind, 'blocked')
   assert.match(source.reason, /^Kovo could not write its Emulate build files to /)
   assert.deepEqual(source.remediation, [

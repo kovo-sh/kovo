@@ -6,7 +6,8 @@
   "description": "Opus R3-05 R2 N2 FP bypass pin: org_b_owner's collection GET baseline uses JSON:API filter/pagination parameters (/api/projects?page[size]=1&filter[name]=zzz) so a shared project appears absent. Strict empty-query allowlist rejects with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

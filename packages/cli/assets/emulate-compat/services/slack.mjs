@@ -28,6 +28,7 @@ export const vendor = {
   accountless: false,
   webhookSecret: null,
   fakeKeys: [],
+  dataPages: 'the ones that read channels or messages, and those of users who signed in with Slack',
   features: [
     { id: 'chat', fake: 'works' },
     { id: 'conversations', fake: 'works' },

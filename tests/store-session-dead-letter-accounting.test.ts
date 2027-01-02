@@ -12,6 +12,7 @@ import test from 'node:test'
 import { runCommand } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 type RawClient = {
   exec: (sql: string) => void
@@ -35,13 +36,11 @@ test('repeated poison exchange is dead-lettered with a budget charge and a run e
     requestId: randomUUID(),
     name: 'Dead-letter accounting',
     seeds: ['http://127.0.0.1:9999'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Dead-letter accounting',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
   store.command(
@@ -58,7 +57,7 @@ test('repeated poison exchange is dead-lettered with a budget charge and a run e
       consent: true,
     }),
   )
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   const run = store.run(runId)
   const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'worker-dl', 'Work')
 
@@ -86,6 +85,7 @@ test('repeated poison exchange is dead-lettered with a budget charge and a run e
       reqHeaders: {},
       respHeaders: {},
       body: 'ok',
+      extent: 'whole',
       durationMs: 1,
     })
   const spentBefore = store.run(runId).spentRequests

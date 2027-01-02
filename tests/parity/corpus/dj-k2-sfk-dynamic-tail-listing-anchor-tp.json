@@ -1,14 +1,14 @@
 {
   "id": "dj-k2-sfk-dynamic-tail-listing-anchor-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "independent_review",
   "archetype": "dj-k2-sfk-dynamic-tail-listing",
-  "description": "DJ-K2 G1c: the victim's team listing is served at a dynamic-tail route (GET /api/team-lists/<workspace>) and the attacker's paired listing of its own workspace shows its own team only. The parent-collection cage (anchor path template ending in a dynamic segment) is lifted: the FK id binds as a total, pairwise-distinct row column of a >= 2-row listing, the attacker baseline is a listing holding its own analog id, and the attacker's task stores the victim team at the probe's fkLeafPath. Confirms.",
+  "description": "DJ-K2 G1c: the victim's team listing is served at a dynamic-tail route (GET /api/team-lists/<workspace>) and the attacker's paired listing of its own workspace shows its own team only. The parent-collection cage (anchor path template ending in a dynamic segment) is lifted: the FK id binds as a total, pairwise-distinct row column of a >= 2-row listing, the attacker baseline is a listing holding its own analog id, and the attacker's task stores the victim team at the probe's fkLeafPath. Confirms. Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/support/secondary-fk-leaf.ts",
-      "src/server/kernel/support/same-parent-collection.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -36,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

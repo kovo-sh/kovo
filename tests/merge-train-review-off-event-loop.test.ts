@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
-import { createTipChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
+import type { ReviewedTree } from '../scripts/lib/kernel-check-offload.mts'
+import { createTipChecks, passedRanges } from '../scripts/lib/merge-batch-spec-checks.mts'
 import { buildTipInChild } from '../scripts/lib/merge-train-compose-child.mts'
 import type { TrainKernelReview } from '../scripts/lib/merge-train-kernel-review.mts'
 import {
@@ -22,18 +23,22 @@ import { gitFaultRepo } from './helpers/git-fault-shim.ts'
 const lib = (name: string) => new URL(`../scripts/lib/${name}`, import.meta.url).href
 const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
   defaultKernelReview: (
-    o: { worktree: string; base: string },
+    o: ReviewedTree & { base: string },
     cli?: string,
   ) => Promise<TrainKernelReview>
   runMergeBatch: (
     o: object,
     deps: object,
-  ) => Promise<{ results: { branch: string; status: string; note: string }[] }>
+  ) => Promise<{ results: { branch: string; status: string; sha: string; note: string }[] }>
 }
 
 const PASS = { kind: 'pass', ok: true, note: '' }
 const VIOLATION = { kind: 'violation', ok: false, note: 'needs an independent review' }
-const FAULT = { kind: 'infra_fault', ok: false, note: 'not offloaded (pick: pool_saturated)' }
+const UNPLACED = {
+  ...{ kind: 'infra_fault', ok: false, fault: 'unplaced' },
+  note: 'not offloaded (pick: pool_saturated)',
+}
+const FAULT = { ...UNPLACED, fault: 'no_verdict' }
 const print = (v: object) => `console.log(${JSON.stringify(JSON.stringify(v))})\n`
 /** Blocks the child's own thread, as the capacity wait does. */
 const block = (ms: number) =>
@@ -49,7 +54,8 @@ function stubCli(t: TestContext, body: string) {
   writeFileSync(cli, body)
   return cli
 }
-const review = (cli: string) => reviewRangeInChild({ worktree: '/wt', base: 'base', cli })
+const review = (cli: string) =>
+  reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'base', cli, stop: null })
 
 function captureStderr(t: TestContext) {
   const lines: string[] = []
@@ -62,15 +68,11 @@ function captureStderr(t: TestContext) {
 }
 
 const alive = (pid: number) => {
-  // A zombie awaiting its reaper is dead: signal 0 alone would call it alive.
-  try {
-    return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'))
-  } catch (e) {
-    // No such entry, or the process was reaped between the open and the read: both mean it is gone.
-    const { code } = e as NodeJS.ErrnoException
-    if (code === 'ENOENT' || code === 'ESRCH') return false
-    throw e
-  }
+  // A zombie awaiting its reaper is dead: signal 0 alone would call it alive. ps exits 1 when there is no such process.
+  const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' })
+  const stat = ps.stdout?.trim()
+  assert.ok(stat ? ps.status === 0 : ps.status === 1 && !ps.stderr, `ps: ${ps.error ?? ps.stderr}`)
+  return !!stat && !stat.startsWith('Z')
 }
 async function until(what: string, ok: () => boolean) {
   for (let i = 0; i < 200; i++) {
@@ -102,6 +104,7 @@ test('pass, violation and infra fault map unchanged', async t => {
     [PASS, 0],
     [VIOLATION, 1],
     [FAULT, 75],
+    [UNPLACED, 75],
   ] as const)
     assert.deepEqual(await review(stubCli(t, `${print(v)}process.exitCode = ${code}`)), v)
 })
@@ -117,6 +120,7 @@ test('a killed child, no verdict, or a verdict its exit code disagrees with is a
     [`${print(VIOLATION)}process.exitCode = 0`, /exited 0 without a verdict/],
     [print({ kind: 'pass', ok: false, note: '' }), /without a verdict/],
     [print({ kind: 'violation', ok: true, note: 'x' }), /without a verdict/],
+    [`${print({ ...FAULT, fault: 'remote' })}process.exitCode = 75`, /exited 75/],
   ]
   for (const [body, note] of cases) {
     const r = await review(stubCli(t, body))
@@ -141,7 +145,7 @@ test('the existing checker timeout ends the review as an infra fault and kills t
   const cli = stubCli(
     t,
     `import { reviewCandidateRange } from ${JSON.stringify(lib('merge-train-kernel-review.mts'))}\n` +
-      `const v = reviewCandidateRange({ worktree: ${JSON.stringify(f.repo)}, base: 'HEAD', ` +
+      `const v = reviewCandidateRange({ kind: 'worktree', worktree: ${JSON.stringify(f.repo)}, base: 'HEAD', ` +
       `isSpecial: () => false, script: ${JSON.stringify(checker)} })\n` +
       `console.log(JSON.stringify(v))\nprocess.exitCode = 75\n`,
   )
@@ -162,7 +166,7 @@ test('a stopped consumer leaves no review child, even when it is SIGKILLed', asy
   )
   const src =
     `import { reviewRangeInChild } from ${JSON.stringify(lib('merge-train-kernel-review-child.mts'))}\n` +
-    `await reviewRangeInChild({ worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
+    `await reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
   const owners = new ProcessGroupSet()
   t.after(() => owners.reapAll())
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
@@ -185,7 +189,11 @@ test('the default review runs the real range CLI', async t => {
   captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
   // An unreadable range is the CLI's own infra fault (exit 75): its note crosses the child boundary intact.
-  const r = await mb.defaultKernelReview({ worktree: f.repo, base: 'no-such-rev' })
+  const r = await mb.defaultKernelReview({
+    kind: 'worktree',
+    worktree: f.repo,
+    base: 'no-such-rev',
+  })
   assert.equal(r.kind, 'infra_fault')
   assert.match(r.note, /^could not read the candidate diff for R3-05/)
   const cli = spawnSync(
@@ -214,19 +222,28 @@ test('a landing-tip review awaits the child on its own worktree, never one share
     stateDir: f.dir,
     landingChecks: async () => ({ ok: true, reason: '' }) as never,
     kernelReview: r => mb.defaultKernelReview(r, cli),
+    passed: passedRanges(),
   })
   const tip = f.sha('main')
   const [a, b] = await Promise.all(
-    ['x', 'y'].map(ref => run(tip, tip, [ref], (_phase, go) => go())),
+    ['x', 'y'].map(ref => run(tip, tip, [ref], (_phase, go) => go(), null)),
   )
   assert.deepEqual([a!.kr, b!.kr], [PASS, PASS])
   assert.equal(spawnSync('ls', [seen], { encoding: 'utf8' }).stdout.trim().split('\n').length, 2)
 })
 
 /** A landing batch of `feature`; `kernelReview` undefined leaves merge-batch's own default in place. */
-async function batch(t: TestContext, kernelReview?: () => object) {
+async function batch(
+  t: TestContext,
+  kernelReview?: (r: ReviewedTree & { base: string }) => object,
+  onMain = false,
+) {
   const lines = captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
+  if (onMain) {
+    f.git('rebase', '-q', 'main', 'feature')
+    f.git('checkout', '-q', 'main')
+  }
   const s = await mb.runMergeBatch(
     {
       repo: f.repo,
@@ -254,6 +271,28 @@ test('an injected deps.kernelReview still overrides the child at preflight and a
   const refused = await batch(t, () => VIOLATION)
   assert.equal(refused.row.status, 'BLOCKED_KERNEL_REVIEW')
   assert.equal(refused.row.note, VIOLATION.note)
+})
+
+test('a branch already on top of main lands on its one preflight review: the tip is the very range it passed', async t => {
+  const ranges: string[] = []
+  const { row, lines } = await batch(
+    t,
+    r => {
+      const head =
+        r.kind === 'commit'
+          ? r.commit
+          : spawnSync('git', ['rev-parse', 'HEAD'], {
+              cwd: r.worktree,
+              encoding: 'utf8',
+            }).stdout.trim()
+      ranges.push(`${r.base}..${head}`)
+      return PASS
+    },
+    true,
+  )
+  assert.equal(row.status, 'MERGED', lines.join(''))
+  assert.equal(ranges.length, 1)
+  assert.equal(ranges[0]!.split('..')[1], row.sha, 'the reviewed head is the landed tip')
 })
 
 test('without an injected review the preflight verdict comes from the child', async t => {

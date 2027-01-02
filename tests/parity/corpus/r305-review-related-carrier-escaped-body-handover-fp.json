@@ -5,8 +5,9 @@
   "description": "Independent R3-05 review pin for `handsOverValue` (support/tenancy-third-party-reach.ts). A tenant-d admin's inert-shaped `GET /api/roles/1 -> 200` (host fact #4) displays an 8+ char share code; the same tenant-d admin names the probed timesheet (`GET /api/timesheets/<id>/notes -> 403`, host fact #6), which the full-run relatedness ties to the prober, and later POSTs a JSON body whose raw wire text spells the displayed share code with a JSON `\\u` escape on its first character (host fact #7), so the raw request text never contains the code verbatim while every JSON reading decodes to it. The carrier's parsed body planes count like its raw spelling: the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/support/tenancy-third-party-reach.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

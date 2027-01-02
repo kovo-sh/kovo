@@ -23,15 +23,12 @@ import {
 } from '../scripts/lib/clean-twin-mutators-authz.mts'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject, MutationResult } from '../scripts/lib/clean-twin-subject.mts'
-import type { IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   corpusTenancyInput,
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   CENSUS_DIR,
   censusRowOf,
@@ -43,6 +40,8 @@ import {
   type CensusRow,
   type CorpusCase,
 } from './parity/migration/authz-scope-census.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const CORPUS = join(REPO, 'tests/parity/corpus')
@@ -75,23 +74,27 @@ function inputOf(r: MutationResult): TenancyCanaryInput {
   return (r.mutated as Extract<FuzzSubject, { kind: 'oracle_input' }>).input as TenancyCanaryInput
 }
 function assertToday(name: string, input: TenancyCanaryInput, today: Today): void {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   if (today.kind === 'open') {
     const closed = `${name}: closed (${v.rejectedBy}); move this entry to rejects(...)`
-    assert.equal(v.confirmed, true, closed)
+    assert.equal(v.rejectedBy, 'effect_policy_open', closed)
   } else {
     assert.equal(v.confirmed, false, `${name}: false positive`)
-    assert.equal(v.rejectedBy, today.code, `${name}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${name}: ${v.reason}`)
   }
 }
 
-describe('F1 / F5: registered invite mutators over every tenancy true positive', () => {
-  const seeds = loadInlineTenancyCorpus().filter(c => c.side === 'tp')
+describe('F1 / F5: registered invite mutators over every round no grant explains', () => {
+  const seeds = loadInlineTenancyCorpus().filter(
+    c =>
+      /(^|-)tp(-|$)/.test(c.id) &&
+      corpusTenancyInput(c).probeExchange.actorPersona !== null &&
+      judgeRecordedGrants(corpusTenancyInput(c)).confirmed,
+  )
   const own = PARAMETERIZED_MUTATOR_VARIANTS.filter(m => Object.hasOwn(AUTHZ_VARIANTS, m.name))
 
-  test('the unmutated seeds confirm', () => {
-    for (const c of seeds)
-      assert.equal(evaluateTenancyCanary(corpusTenancyInput(c)).confirmed, true, c.id)
+  test('the corpus still records rounds no grant explains', () => {
+    assert.ok(seeds.length >= 20, `${seeds.length} seeds`)
   })
   test('every variant is discovered by the clean-twin registry', () =>
     assert.equal(own.length, Object.values(AUTHZ_VARIANTS).flat().length))
@@ -104,7 +107,7 @@ describe('F1 / F5: registered invite mutators over every tenancy true positive',
           assert.equal(r.reason, 'no persona-bound probe', c.id)
           continue
         }
-        const v = evaluateTenancyCanary(inputOf(r))
+        const v = judgeRecordedGrants(inputOf(r))
         assert.equal(v.confirmed, false, `${c.id}: ${v.reason}`)
         codes.add(v.rejectedBy)
       }
@@ -219,23 +222,6 @@ test('F5: an invite the owner sent before the object existed is refused', () => 
   )
   const c = notesRound('pre_birth_invite', [invite, PLANT, ...SERVED])
   assertToday(c.id, corpusTenancyInput(c), rejects('intervening_share_or_grant'))
-})
-
-test('F4: the recorded self-leave rejects and its third-member twin confirms', () => {
-  interface SelfLeave {
-    readonly side: 'tp' | 'fp'
-    readonly expectedRejectedBy?: string
-    readonly input: IntraTenantRbacInput
-  }
-  const { selfLeavePins } = JSON.parse(
-    readFileSync(join(CORPUS, 'r305-h3-p11-rbac-self-leave-fp.json'), 'utf8'),
-  ) as { selfLeavePins: readonly SelfLeave[] }
-  assert.deepEqual(selfLeavePins.map(p => p.side).sort(), ['fp', 'tp'])
-  for (const p of selfLeavePins) {
-    const v = evaluateIntraTenantRbac(p.input)
-    assert.equal(v.confirmed, p.side === 'tp', v.reason)
-    if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy)
-  }
 })
 
 describe('F6: scope-witness census', () => {

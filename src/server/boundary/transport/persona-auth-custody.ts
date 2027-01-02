@@ -2,7 +2,9 @@
  * Always-on shared-persona auth custody (Council #46 S1): the run-scoped liveness sentinel, in-band rotation escrow,
  * self-brick quarantine and `[auth_degraded]` health the broker keeps for every shared persona session, re-auth or not.
  *
- * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Death is CONFIRMED only when the
+ * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Every recovery of a shared session, the
+ *   broker-wide re-auth included, first asks the page the account's sign-in is checked on ({@link sessionLives},
+ *   `persona-session-standing.ts`). Without such an answer death is CONFIRMED only when the
  *   persona's known-2xx liveness template (its first `2xx` GET) now answers 401 / 419 / 440. A GET template that answered
  *   `2xx` earlier in the run and now answers 401 / 419 / 440 is promoted to the liveness template. Every witness must
  *   answer non-`2xx` to ONE anonymous GET first (`persona-liveness-gate.ts`): a public route never proves a session.
@@ -12,14 +14,15 @@
  *   confirmed death the first candidate alive on the liveness template is adopted atomically (persona + pool clones).
  * - Quarantine / evidence (`persona-death-attribution.ts`): a confirmed death first blames the persona's last exchange
  *   of ANY method whose response cleared / rewrote its session cookie; only credential-dependent `2xx` proves alive.
- * - Health (`persona-auth-lifecycle.ts`): ONE `authenticated | degraded` state per persona; an unrecoverable death
+ * - Health (`persona-auth-lifecycle.ts`): ONE state per login; an unrecoverable death
  *   publishes ONE `degraded` per (persona, generation) on {@link personaAuthHealthFeed}; every heal publishes `healed`.
  * - Attribution: a death after a mutation naming the persona's own attested principal (another persona's role /
  *   credential change) is attributed to that exchange and flags the persona's declared privileges stale.
  * - Generation check: an expiry SENT before the persona's latest heal is `evidenceInvalid: 'stale_generation'`: retried
  *   once with the current credential, it never confirms death, promotes a template or quarantines a mutation.
- * - Blame: else the newest accepted mutation on the dead persona's origin (any persona, `host.now()` clock) after its
- *   last success is quarantined; a death a single-session sibling re-mint explains is never self-brick.
+ * - Blame (`persona-death-blame.ts`): else the newest accepted mutation on the dead persona's origin (any persona,
+ *   `host.now()` clock) after its last success is quarantined; a death a single-session sibling re-mint explains is
+ *   never self-brick.
  * - Carrier: an exchange with a caller-set credential header is never session evidence (`persona-caller-carrier.ts`).
  */
 import type { CredentialGeneration } from '../auth/persona-auth-types.ts'
@@ -29,18 +32,13 @@ import {
   type SessionExpirySignal,
 } from '../auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { ResolvedPersona } from '../custody/vault-types.ts'
-import type { BrokerHttpRequest } from './broker-types.ts'
 import { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import {
   type AdoptablePersonaCarrier,
   adoptableCarrier,
   adoptedSession,
   carrierRotationCandidates,
-  type PersonaCredentialCarrier,
   personaCredentialCarrier,
-  remintDegradedReason,
   withCarrierCredential,
 } from './persona-credential-carrier.ts'
 import {
@@ -61,20 +59,23 @@ import {
   type RunPersonaCustodyBinding,
   type SiblingMintEscrow,
 } from './persona-auth-custody-types.ts'
-import {
-  type CustodySuspect,
-  type PersonaDeathCause,
-  PersonaAuthLifecycle,
-  PersonaPrincipalTargets,
-  type PersonaDegradeSource,
-  wireCarrierSignature,
-} from './persona-auth-lifecycle.ts'
+import { type PersonaDeathCause, PersonaAuthLifecycle } from './persona-auth-lifecycle.ts'
+import { EndedBy, loginIn, On, type Suspect, suspectOf } from './login-machine.ts'
+import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
+import { PersonaSessionStanding } from './persona-session-standing.ts'
+import { PersonaSessionWindows } from './persona-session-window.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
-  type WireSessionCookies,
 } from './persona-death-attribution.ts'
+import { quarantineSuspect } from './persona-death-blame.ts'
+import {
+  corroborateDeath,
+  livenessOf,
+  promoteLiveness,
+  type SuspectedDeath,
+} from './persona-death-corroboration.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   NOT_RECOVERED,
@@ -90,8 +91,11 @@ import {
   PERSONA_LIVENESS_PROBE_CLASS,
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
-import { sameLivenessRequest } from './persona-liveness-request.ts'
+import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
+import { PersonaWitnessStore } from './persona-ok-gets.ts'
+import { PersonaServedAddresses } from './persona-served-addresses.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import { settleUnattributedRedirect } from './persona-redirect-attribution.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
@@ -119,56 +123,51 @@ export {
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
 
-const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
-  origin: x.origin,
-  pathAndQuery: x.pathAndQuery,
-  template: x.template,
-})
-/** The exchange's wire credential-carrier signature (death-witness carrier parity). */
-const carrierOf = (x: CustodyExchange) =>
-  wireCarrierSignature(personaCredentialCarrier(x.persona), x.wireCookies)
-const SHARED_DEATH: PersonaDegradeSource = 'shared_session'
-
 /**
  * Run-scoped shared-persona auth custody, keyed by `personaSessionKeeperKey` (`runKey\0` prefix): the persona's
- * known-2xx liveness template, the newest rotation-escrow candidates, the last accepted mutation per persona and per
- * origin (self-brick / cross-persona suspects), quarantined `(persona, method, template)` keys, the custody generation
- * with its heal time (stale-generation check), the single-session concurrency mode and the degraded mark.
+ * known-2xx liveness template, the newest rotation-escrow candidates, the last accepted mutation per
+ * origin, quarantined `(persona, method, template)` keys and the single-session concurrency mode. What the login itself is,
+ * and who may have ended it, is one state (`login-machine.ts`).
  */
 export class PersonaAuthCustody {
   readonly bindings = new Map<string, RunPersonaCustodyBinding>()
   /** Differentially attested own principal ids of each shared persona (self-credential rotation shield). */
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
+  /** What identity paths answer each persona on an attested session (`broker-renewal-proof.ts`). */
+  readonly identityReads = new PersonaIdentityReads()
   /** Own principal ids attested on round-isolated login generations, never mixed into the shared ledger. */
   readonly isolatedPrincipals = new IsolatedSelfPrincipalLedger()
   /** The run's live egress judges: which hop may reach its live target (`live-egress-judge.ts`). */
   readonly liveEgress = new LiveEgressJudges(this.selfPrincipals)
   /** Per-round persona leases + the run's isolation tier (`persona-round-lease.ts`). */
   readonly leases = createPersonaLeaseRegistry(runKey => this.liveEgress.hasEnded(runKey))
-  /** Per-persona `authenticated | degraded` state machine (generation, credential clock, pre-wire fence). */
-  private readonly lifecycle = new PersonaAuthLifecycle()
+  /** The one state of each login. */
+  readonly lifecycle = new PersonaAuthLifecycle()
   private readonly attribution = new PersonaDeathAttribution()
   private readonly liveness = new Map<string, LivenessTemplate>()
   private readonly escrow = new Map<string, readonly string[]>()
-  private readonly suspects = new Map<string, CustodySuspect>()
   /** `runKey\0origin` -> newest accepted mutation on that origin by ANY persona of the run. */
-  private readonly originSuspects = new Map<string, CustodySuspect>()
-  /** Accepted mutations naming a shared persona's own attested principal (H-P1-1 death attribution). */
-  private readonly principalTargets = new PersonaPrincipalTargets()
+  private readonly originSuspects = new Map<string, Suspect>()
+  /** Accepted mutations so far: each has its own number. */
+  private mutations = 0
   /** Send time (`startedAt`) of the persona's newest `2xx` exchange. */
   private readonly lastOkSentAt = new Map<string, number>()
   private readonly quarantined = new Set<string>()
   readonly lastAliveProbeAt = new Map<string, number>()
   private readonly lastRemintAt = new Map<string, number>()
-  /** `personaKey\0template` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
-  readonly okGets = new Map<string, LivenessTemplate & { readonly carrier: string }>()
-  /** `personaKey\0template` of liveness templates a promotion superseded (never death-corroboration witnesses). */
-  private readonly demotedLiveness = new Set<string>()
+  /** Every GET that answered `2xx`, its wire carrier and its latest answer (promotion + corroboration). */
+  readonly witnesses = new PersonaWitnessStore()
+  /** Every address that served an account, on whichever login (`broker-refused-session.ts`). */
+  readonly servedAddresses = new PersonaServedAddresses()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
-  /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
-  private readonly lastDegradedProbeAt = new Map<string, number>()
-  private okGetsOmitted = 0
+  /** When each session was last named by its check page, and whether that page found it over. */
+  readonly sessionWindows = new PersonaSessionWindows(
+    x => this.lifecycle.beganAt(x),
+    x => this.lifecycle.isSharedLoginDead(x),
+  )
+  readonly standing = new PersonaSessionStanding(this.gate, this.sessionWindows)
+  private witnessesOmitted = 0
   /** Shared persona key -> classified single-session concurrency (absent = unknown). */
   private readonly concurrency = new Map<string, SessionConcurrencyMode>()
   /** Shared persona key -> `host.now()` an isolated sibling session of the persona last re-minted. */
@@ -201,6 +200,11 @@ export class PersonaAuthCustody {
     return custodyDenialOf(this, this.attribution, hop, req, degraded)
   }
 
+  /** What refuses `hop` for its address alone. The account's fence is not asked: its one try is for the call that leaves. */
+  addressDenial(hop: CustodyPreWireHop, req: CustodyPreWireRequest): CustodyDenial | null {
+    return custodyDenialOf(this, this.attribution, hop, req, () => null)
+  }
+
   /**
    * An isolated login of the account threw (no clean credential to send): it spends a degraded account's half-open
    * slot (the fence re-arms, as a failed half-open send would) and returns the account's typed fence, if any.
@@ -213,7 +217,7 @@ export class PersonaAuthCustody {
   ): string | null {
     const shared = personaSessionKeeperKey(runKey, handle, null)
     if (!this.degradedDenial(runKey, handle, req, now))
-      this.lifecycle.fence(shared, { kind: 'rearm_fence', at: now })
+      this.lifecycle.send(shared, On.FenceRaised({ at: now }))
     return this.degradedDenial(runKey, handle, req, now)
   }
 
@@ -229,7 +233,7 @@ export class PersonaAuthCustody {
     const decision = degradedFenceDecision(this.lifecycle.state(shared), handle, now)
     // The half-open slot is CLAIMED before the send (re-armed now): concurrent sends stay fenced, ONE probe goes out.
     if (decision.kind === 'half_open_probe')
-      this.lifecycle.fence(shared, { kind: 'rearm_fence', at: now })
+      this.lifecycle.send(shared, On.FenceRaised({ at: now }))
     return decision.kind === 'fenced' ? decision.message : null
   }
 
@@ -241,18 +245,22 @@ export class PersonaAuthCustody {
   ): void {
     if (!vaultCarried(x)) return
     const ok = x.status >= 200 && x.status < 300
+    if (ok) this.servedAddresses.note(x)
     if (ok && credentialDependentResponse(response.headers)) {
       this.lifecycle.noteAuthenticated(x)
-      this.healIsolatedDegrade(x, 'liveness_success', host)
+      this.accountServed(x, 'liveness_success', host)
     }
     this.isolatedPrincipals.observe(x, response, host)
   }
 
   /**
    * An isolated session's re-login settled. Success lifts the account's fence and heals a degrade a failed isolated
-   * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it.
+   * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it. A
+   * throttled one, one the living session made needless, or one still running judged nothing: it changes no state.
    */
   isolatedRelogin(x: CustodyExchange, result: PersonaRecoveryOutcome, host: CustodyHost): void {
+    const { kind } = result
+    if (kind === 'throttled' || kind === 'session_lives' || kind === 'aborted') return
     const shared = { ...x, personaKey: personaSessionKeeperKey(x.runKey, x.handle, null) }
     const error = result.kind === 'failed' ? result.errorClass : null
     if (error !== null)
@@ -262,25 +270,24 @@ export class PersonaAuthCustody {
         { persona: x.handle, method: x.method, template: x.template, error },
       )
     if (result.kind === 'recovered') {
-      this.lifecycle.fence(shared.personaKey, { kind: 'lift_fence' })
-      this.healIsolatedDegrade(x, 'isolated_relogin', host)
+      this.lifecycle.send(shared.personaKey, On.FenceLifted())
+      this.accountServed(x, 'isolated_relogin', host)
     } else if (this.lifecycle.previouslyAuthenticated(x)) {
-      const source: PersonaDegradeSource = 'isolated_relogin'
+      const source = EndedBy.isolated_relogin
       this.markDegraded(shared, { source, reason: 'isolated_relogin_failed' }, host, null)
     }
   }
 
   /** The account authenticated on an isolated session: heal a degrade only an isolated re-login minted. */
-  private healIsolatedDegrade(x: CustodyExchange, via: PersonaHealVia, host: CustodyHost): void {
+  private accountServed(x: CustodyExchange, via: PersonaHealVia, host: CustodyHost): void {
     const shared = { ...x, personaKey: personaSessionKeeperKey(x.runKey, x.handle, null) }
-    // The shared credential did not change: the generation advances, the stale-generation clock does not.
-    this.lifecycle.heal(shared, via, { kind: 'isolated_healed' }, host)
+    this.lifecycle.heal(shared, via, On.AccountServed(), host)
   }
 
   /** An expired exchange of a degraded account (its half-open send failed) re-arms the account's fence. */
   rearmDegradedFence(x: CustodyExchange, host: CustodyHost): void {
     const shared = personaSessionKeeperKey(x.runKey, x.handle, null)
-    this.lifecycle.fence(shared, { kind: 'rearm_fence', at: host.now() })
+    this.lifecycle.send(shared, On.FenceRaised({ at: host.now() }))
   }
 
   /** Non-expired exchange: liveness template, liveness-heal, self-brick suspicion and rotation escrow. */
@@ -291,39 +298,48 @@ export class PersonaAuthCustody {
   ): void {
     const pk = x.personaKey
     const ok = x.status >= 200 && x.status < 300 && vaultCarried(x)
-    const evidence = this.attribution.observe(x, response.headers, host) && ok
+    const read = this.attribution.observe(x, response.headers, host)
+    const evidence = read.isEvidence && ok
+    this.lifecycle.send(pk, On.Seen())
+    // A page that took another credential still shows that the cookie it was sent works.
+    if (read.isEvidence)
+      this.lifecycle.send(
+        pk,
+        On.Served({
+          sentAt: x.startedAt,
+          of: evidence ? ['cookie', 'write', 'principal'] : ['cookie'],
+        }),
+      )
+    for (const kill of read.cookieKill)
+      this.lifecycle.send(pk, On.Suspected({ suspect: { ...kill, by: 'cookie' } }))
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
-    this.principalTargets.noteObserved(x)
+    if (evidence) this.witnesses.clearWalk(pk)
+    if (ok) this.servedAddresses.note(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
-      if (evidence && !this.liveness.has(pk) && !this.gate.isPublic(pk, x.template))
+      if (evidence && !this.liveness.has(pk) && !this.gate.isPublic(pk, x))
         this.liveness.set(pk, livenessOf(x))
       if (evidence) this.noteOkGet(x, host)
     }
     if (ok) this.selfPrincipals.observe(x, response, host)
-    const degraded = this.lifecycle.state(pk).kind === 'degraded'
-    if (ok && degraded && sameLivenessRequest(this.liveness.get(pk), x))
-      this.healed(x, 'liveness_success', null, host)
-    if (!x.mutating) {
-      const suspect = this.suspects.get(pk)
-      if (evidence && suspect && x.startedAt > suspect.at) this.suspects.delete(pk)
-      return
-    }
+    const login = this.lifecycle.state(pk)
+    // An answer still under way from before the session was last found dead says nothing of it now.
+    if (ok && login.kind === 'Ended' && x.startedAt >= login.askedAt)
+      if (sameLivenessRequest(this.liveness.get(pk), x))
+        this.pageServed(x, evidence ? x.origin : null, host)
+    if (!x.mutating) return
     if (x.status < 400) {
       const pathname = x.pathAndQuery.split('?')[0] ?? x.pathAndQuery
-      const suspect: CustodySuspect = {
+      const exchangeSeq = (this.mutations += 1)
+      const suspect = {
         ...{ personaKey: pk, handle: x.handle, method: x.method.toUpperCase() },
-        ...{
-          template: x.template,
-          at: host.now(),
-          pathname,
-          exchangeSeq: this.principalTargets.nextSeq(),
-        },
+        ...{ template: x.template, at: host.now(), pathname, exchangeSeq },
+        by: 'write' as const,
       }
-      this.suspects.set(pk, suspect)
+      this.lifecycle.send(pk, On.Suspected({ suspect }))
       this.originSuspects.set(`${x.runKey}\0${x.origin}`, suspect)
-      this.principalTargets.noteMutation(x.runKey, suspect, this.selfPrincipals)
+      this.lifecycle.suspectOfPrincipals(x.runKey, suspect, this.selfPrincipals)
     }
     const carrier = personaCredentialCarrier(x.persona)
     if (!ok || !carrier) return
@@ -331,14 +347,21 @@ export class PersonaAuthCustody {
     if (candidates.length > 0) this.escrow.set(pk, candidates)
   }
 
+  /** The account's check page still serves the session `x` rode: its refusal is the address's own (a degraded one is over). */
+  async sessionLives(x: CustodyExchange, host: CustodyHost): Promise<boolean> {
+    const login = this.lifecycle.state(x.personaKey)
+    return login.kind !== 'Ended' && (await this.standing.lives(x, loginIn(login).generation, host))
+  }
+
   /**
    * Expired-session signal (`expiry`: its classified reason, so the exchange's own verdict is dead, never `alive`)
    * with no successful refresh: a stale-generation expiry retries with the current credential;
    * otherwise confirm death on the liveness template (paced after an `alive` verdict by the keeper's soft-refresh
-   * interval) corroborated on another known-good GET, fall back to a still-live vault cookie the session jar had
+   * interval) corroborated on every other witnessed GET, fall back to a still-live vault cookie the session jar had
    * superseded (`clearJar` drops the dead rotation), quarantine the blamed mutation, adopt an escrowed credential or
    * re-mint, else publish ONE degraded event for the current generation (a degraded persona that cannot re-mint is
-   * re-probed, cooled). A `403` liveness verdict is reported privilege drift, never death.
+   * re-probed, cooled). A template that has no say (`as_signed_out`) lets the other witnessed pages decide
+   * (`corroborateDeath`). A `403` liveness verdict is reported privilege drift, never death.
    */
   async recover(
     x: CustodyExchange,
@@ -352,7 +375,7 @@ export class PersonaAuthCustody {
     const pk = x.personaKey
     const stale = this.retryStaleGeneration(x, personaHeaders, host)
     if (stale) return stale
-    if (this.lifecycle.state(pk).kind === 'degraded')
+    if (this.lifecycle.state(pk).kind === 'Ended')
       return reauth?.kind === 'remint' &&
         adoptableCarrier(personaCredentialCarrier(x.persona)) &&
         personaHeaders
@@ -360,16 +383,17 @@ export class PersonaAuthCustody {
         : this.reprobeDegraded(x, host)
     const ownVerdict = livenessProbeOutcome(x.status, false, expiry)
     const isGet = x.method.toUpperCase() === 'GET'
-    const knownOk = this.okGets.get(`${pk}\0${x.template}`)
-    if (isGet && ownVerdict === 'dead' && sameLivenessRequest(knownOk, x))
-      this.promoteLiveness(x, host)
-    const liveness = await this.gatedLiveness(x, host)
-    if (!liveness)
+    // A refused page is marked at once; only one that was `ok` until now becomes the template.
+    if (isGet && ownVerdict === 'dead' && this.witnesses.markRefused(livenessKey(pk, x)))
+      promoteLiveness(this.liveness, x, host)
+    const template = await this.gatedLiveness(x, host)
+    if (!template) {
       return ownVerdict === 'dead'
         ? this.pacedRemint(x, personaHeaders, reauth, host)
         : NOT_RECOVERED
+    }
     let verdict: LivenessProbeOutcome
-    if (isGet && sameLivenessRequest(liveness, x)) verdict = ownVerdict
+    if (isGet && sameLivenessRequest(template, x)) verdict = ownVerdict
     else {
       const last = this.lastAliveProbeAt.get(pk)
       if (
@@ -377,25 +401,41 @@ export class PersonaAuthCustody {
         host.now() - last < PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
       )
         return NOT_RECOVERED
-      verdict = await this.gate.probe(x, liveness, null, host)
+      verdict = await this.gate.probe(x, template, null, host)
     }
-    if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
-    if (verdict === 'drifted') this.reportPrivilegeDrift(x, liveness, host)
-    if (verdict !== 'dead') return NOT_RECOVERED
-    // A persona that cannot re-mint is about to die permanently: corroborate on another known-good GET first.
-    if (reauth?.kind !== 'remint' && !(await this.corroborateDeath(x, liveness, host)))
-      return NOT_RECOVERED
+    // The session lives: what an unfinished corroboration walk learned before is out of date.
+    if (verdict === 'alive' || verdict === 'drifted') this.witnesses.clearWalk(pk)
+    switch (verdict) {
+      case 'alive':
+        this.lastAliveProbeAt.set(pk, host.now())
+        return NOT_RECOVERED
+      case 'drifted':
+        this.reportPrivilegeDrift(x, template, host)
+        return NOT_RECOVERED
+      case 'inconclusive':
+        return NOT_RECOVERED
+      case 'dead':
+      case 'as_signed_out':
+        break
+      default:
+        return assertNever(verdict, 'LivenessProbeOutcome')
+    }
+    const decision = await this.decideDeath(x, { liveness: template, verdict }, reauth, host)
+    if (decision.kind === 'kept') return NOT_RECOVERED
+    // No page can tell: the exchange's own refusal decides, as for a persona without a liveness template.
+    if (decision.kind === 'no_say') return this.pacedRemint(x, personaHeaders, reauth, host)
+    const { liveness } = decision
     // Only the jar's rotation died so far: the vault's own cookie is judged on the wire before the persona is.
     if (personaHeaders && jarSupersededVaultCookie(x.wireCookies.sent, personaHeaders)) {
       clearJar(personaHeaders)
       if ((await this.gate.probe(x, liveness, null, host)) === 'alive') {
-        this.healed(x, 'liveness_success', null, host)
+        // Another login than the one the jar held: what that one was served stays unverified.
+        this.newLogin(x, 'liveness_success', 0, host)
         return recoveredWith({ ...personaHeaders })
       }
     }
     this.quarantineSuspect(x, liveness, host)
-    const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
-    const cause = this.principalTargets.take(x, lastOk, this.generation(pk), host)
+    const cause = this.lifecycle.takeCause(x, host)
     const carrier = personaCredentialCarrier(x.persona)
     const adoptable = adoptableCarrier(carrier)
     const escrowed = this.escrow.get(pk) ?? []
@@ -420,7 +460,7 @@ export class PersonaAuthCustody {
       if (minted) return recoveredWith(withCarrierCredential(personaHeaders, adoptable, minted))
     }
     const reason = degradedReason(reauth, refreshFailed, carrier)
-    this.markDegraded(x, { source: SHARED_DEATH, reason }, host, cause)
+    this.markDegraded(x, { source: EndedBy.shared_session, reason }, host, cause)
     return NOT_RECOVERED
   }
 
@@ -430,19 +470,24 @@ export class PersonaAuthCustody {
   }
 
   /**
-   * The shared login of `x` was renewed, whoever asked (an expiry, a detached caller's re-login, the periodic timer):
-   * advance its generation (heals a degraded mark). A cookie kill observed since the last success is the death the
-   * refresh silently healed: its route is quarantined for every shared persona.
+   * The shared login of `x` was renewed, whoever asked (an expiry, a detached caller's re-login, the periodic timer). A
+   * cookie kill observed since the last success is the death the refresh silently healed: its route is quarantined for
+   * every shared persona.
    */
   noteRotated(
     x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
     poolGeneration: CredentialGeneration | null,
     host: Pick<CustodyHost, 'event' | 'now'>,
   ): void {
-    const lastOk = this.lastOkSentAt.get(x.personaKey) ?? Number.NEGATIVE_INFINITY
-    const killer = this.attribution.takeCookieKill(x.personaKey, lastOk)
+    const killer = suspectOf(this.lifecycle.login(x.personaKey), 'cookie')
     if (killer) this.attribution.quarantineSharedRoute(x.runKey, x.handle, killer, host)
-    this.healed(x, 'refresh', poolGeneration, host)
+    this.newLogin(x, 'refresh', poolGeneration ?? 0, host)
+  }
+
+  /** An isolated login was replaced: it is for one origin, and the shared login of the account goes on. */
+  noteIsolatedRotated(loginKey: string, now: number): void {
+    const began = this.sessionWindows.tick()
+    this.lifecycle.send(loginKey, On.NewLogin({ began, at: now, generation: 0 }))
   }
 
   /** The bound pool holding `x`'s persona under its run (`null` = none). */
@@ -464,7 +509,7 @@ export class PersonaAuthCustody {
     x: Pick<CustodyExchange, 'runKey' | 'handle' | 'persona'>,
     mintStartedAt: number,
     host: CustodyHost,
-    sibling: SiblingMintEscrow | null,
+    sibling: SiblingMintEscrow,
   ): Promise<void> {
     const shared = personaSessionKeeperKey(x.runKey, x.handle, null)
     this.siblingMintAt.set(shared, mintStartedAt)
@@ -473,7 +518,7 @@ export class PersonaAuthCustody {
     if (known === 'single_session') return this.adoptSiblingEscrow(sx, sibling, host)
     if (known) return
     const lastOk = this.lastOkSentAt.get(shared)
-    if (lastOk === undefined || this.lifecycle.state(shared).kind === 'degraded') return
+    if (lastOk === undefined || this.lifecycle.state(shared).kind === 'Ended') return
     const liveness = await this.gatedLiveness(sx, host)
     if (!liveness) return
     const verdict = await this.gate.probe(sx, liveness, null, host)
@@ -493,11 +538,11 @@ export class PersonaAuthCustody {
   /** Adopt a single-session persona's sibling-minted credential once alive (kind kept for the quiesce tally). */
   private async adoptSiblingEscrow(
     x: Pick<CustodyExchange, 'runKey' | 'handle' | 'persona' | 'personaKey'>,
-    sibling: SiblingMintEscrow | null,
+    sibling: SiblingMintEscrow,
     host: CustodyHost,
   ): Promise<void> {
     const carrier = adoptableCarrier(personaCredentialCarrier(x.persona))
-    if (!carrier || !sibling?.sharedHeaders) return
+    if (!carrier || !sibling.sharedHeaders) return
     const minted = siblingMintedCredential(carrier, { ...sibling.mintedHeaders })
     const liveness = minted && minted !== carrier.current ? await this.gatedLiveness(x, host) : null
     if (!minted || !liveness) return
@@ -513,8 +558,8 @@ export class PersonaAuthCustody {
 
   /** Generation that superseded `x`'s credential (sent before the persona's latest heal); `null` when current. */
   supersedingGeneration(x: Pick<CustodyExchange, 'personaKey' | 'startedAt'>): number | null {
-    const { credentialAt, generation } = this.lifecycle.state(x.personaKey)
-    return credentialAt === null || x.startedAt >= credentialAt ? null : generation
+    const { since, generation } = this.lifecycle.login(x.personaKey)
+    return x.startedAt >= since ? null : generation
   }
 
   /** An expiry of a request sent before the persona's latest heal: retry once with the current credential. */
@@ -538,7 +583,7 @@ export class PersonaAuthCustody {
 
   /** ONE privilege-drift report per (persona, generation): the liveness template answered `403`. */
   private reportPrivilegeDrift(x: CustodyExchange, liveness: LivenessTemplate, host: CustodyHost) {
-    const generation = this.generation(x.personaKey)
+    const generation = this.lifecycle.login(x.personaKey).generation
     if (this.driftReported.get(x.personaKey) === generation) return
     this.driftReported.set(x.personaKey, generation)
     host.event(
@@ -582,56 +627,37 @@ export class PersonaAuthCustody {
     host: CustodyHost,
   ): Promise<PersonaRecoveryOutcome> {
     const pk = x.personaKey
-    const last = this.lastDegradedProbeAt.get(pk)
+    const login = this.lifecycle.state(pk)
     const interval = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
-    if (last !== undefined && host.now() - last < interval) return NOT_RECOVERED
+    if (login.kind !== 'Ended' || host.now() - login.askedAt < interval) return NOT_RECOVERED
     const liveness = await this.gatedLiveness(x, host)
     if (!liveness) return NOT_RECOVERED
-    this.lastDegradedProbeAt.set(pk, host.now())
+    this.lifecycle.send(pk, On.Asked({ at: host.now() }))
     if ((await this.gate.probe(x, liveness, null, host)) !== 'alive') return NOT_RECOVERED
     this.lastAliveProbeAt.set(pk, host.now())
-    this.healed(x, 'liveness_success', null, host)
+    // The template's death marked it refused; it answers `2xx` again (on its own carrier, never the one of `x`).
+    this.witnesses.markOk(livenessKey(pk, liveness))
+    this.pageServed(x, liveness.origin, host)
     return NOT_RECOVERED
   }
 
-  /**
-   * Structural death corroboration before a permanent death: the dead liveness verdict stands only when the persona's
-   * newest OTHER anonymously-gated `2xx` GET (when one exists; never a superseded liveness template or public route)
-   * answers dead too. Any other answer keeps the session (one restricted endpoint never bricks the persona). Carrier
-   * parity: the witness's `2xx` rode the SAME wire credential carrier as the failed exchange, so a revoked API
-   * bearer is never kept alive by an HTML route a jar cookie session authenticates.
-   */
-  private async corroborateDeath(
+  /** Whether the session is dead; a persona that cannot re-mint would die permanently, so every page is asked. */
+  private decideDeath(
     x: CustodyExchange,
-    liveness: LivenessTemplate,
+    suspected: SuspectedDeath,
+    reauth: PersonaReauth | undefined,
     host: CustodyHost,
   ) {
-    const pk = x.personaKey
-    const carrier = carrierOf(x)
-    const candidates = [...this.okGets].filter(
-      ([key, t]) =>
-        key.startsWith(`${pk}\0`) &&
-        ![liveness.template, x.template].includes(t.template) &&
-        t.carrier === carrier &&
-        !this.demotedLiveness.has(key),
-    )
-    const witness = await this.gate.firstGated(x, candidates.map(([, t]) => t).reverse(), host)
-    if (!witness) return (this.attribution.noteWitnessMissing(x, liveness, host), true)
-    const verdict = await this.gate.probe(x, witness, null, host)
-    if (verdict === 'dead') return true
-    if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
-    host.event(
-      'broker.persona_auth.death_uncorroborated',
-      `Persona "${x.handle}" liveness ${liveness.template} answered dead but ${witness.template} answered ${verdict}.`,
-      { persona: x.handle, template: liveness.template, corroboration: witness.template, verdict },
-    )
-    return false
+    const { liveness, witnesses, lastAliveProbeAt, gate, attribution } = this
+    const stores = { liveness, witnesses, lastAliveProbeAt, gate, attribution }
+    const quorum = reauth?.kind === 'remint' ? 'one_page' : 'every_page'
+    return corroborateDeath(stores, x, suspected, quorum, host)
   }
 
-  /** The persona's anonymously-gated liveness template (a public one yields to the newest gated `2xx` GET). */
+  /** The persona's anonymously-gated liveness template (a public one yields to the newest gated witnessed GET). */
   private gatedLiveness(x: Pick<CustodyExchange, 'personaKey' | 'handle'>, host: CustodyHost) {
-    const stores = { liveness: this.liveness, demoted: this.demotedLiveness, okGets: this.okGets }
-    return this.gate.liveness(x, stores, host)
+    const { liveness, witnesses } = this
+    return this.gate.liveness(x, { liveness, witnesses }, host)
   }
 
   /** `signal` once a redirect no login page explains was compared with the anonymous first hop of its template. */
@@ -639,32 +665,14 @@ export class PersonaAuthCustody {
     return settleUnattributedRedirect(this, x, signal, host)
   }
 
-  /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's template budget with telemetry. */
+  /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's budget (shared fairly between routes) with telemetry. */
   private noteOkGet(x: CustodyExchange, host: CustodyHost): void {
-    const key = `${x.personaKey}\0${x.template}`
-    if (this.okGets.has(key)) return
-    if (this.okGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates) {
-      this.okGetsOmitted += 1
-      host.event(
-        'broker.persona_liveness_candidates_truncated',
-        'Persona liveness-template candidate budget reached.',
-        { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.okGetsOmitted },
-      )
-      return
-    }
-    this.okGets.set(key, { ...livenessOf(x), carrier: carrierOf(x) })
-  }
-
-  /** A previously-`2xx` GET now answering 401 / 419 / 440 becomes the persona's liveness template. */
-  private promoteLiveness(x: CustodyExchange, host: CustodyHost): void {
-    const prev = this.liveness.get(x.personaKey)
-    if (prev?.template === x.template) return
-    if (prev) this.demotedLiveness.add(`${x.personaKey}\0${prev.template}`)
-    this.liveness.set(x.personaKey, livenessOf(x))
+    if (this.witnesses.recordOk(x)) return
+    this.witnessesOmitted += 1
     host.event(
-      'broker.persona_liveness_template_promoted',
-      `Persona "${x.handle}" liveness template promoted to ${x.template}.`,
-      { persona: x.handle, template: x.template, previous: prev?.template ?? null },
+      'broker.persona_liveness_candidates_truncated',
+      'Persona liveness-template candidate budget reached.',
+      { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.witnessesOmitted },
     )
   }
 
@@ -710,27 +718,38 @@ export class PersonaAuthCustody {
     const prev = held?.pool.session(x.handle, held.runId)
     const rotated =
       held && prev ? held.pool.rotate(x.handle, adoptedSession(prev, token), held.runId) : null
-    return this.healed(x, via, rotated, host)
+    return this.newLogin(x, via, rotated ?? 0, host)
   }
 
-  private healed(
+  /** `poolGeneration`: what the session pool calls it, or `0`. Returns the login's own generation. */
+  private newLogin(
     x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
     via: PersonaHealVia,
-    poolGeneration: number | null,
+    poolGeneration: number,
     host: Pick<CustodyHost, 'event' | 'now'>,
   ): number {
-    const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
-    return this.lifecycle.heal(x, via, t, host)
+    this.witnesses.clearWalk(x.personaKey)
+    const start = { began: this.sessionWindows.tick(), at: host.now() }
+    return this.lifecycle.heal(x, via, On.NewLogin({ ...start, generation: poolGeneration }), host)
+  }
+
+  /**
+   * The liveness page serves the login again. When that page had refused it, the login lives on `provenOn` (`null`: a page
+   * that proves nothing); no page refused an account that only an isolated login ended, so serving it shows nothing.
+   */
+  private pageServed(x: CustodyExchange, provenOn: string | null, host: CustodyHost): void {
+    if (provenOn !== null && this.lifecycle.isSharedLoginDead(x))
+      this.sessionWindows.reopened({ personaKey: x.personaKey, origin: provenOn })
+    this.witnesses.clearWalk(x.personaKey)
+    this.lifecycle.heal(x, 'liveness_success', On.PageServed({ at: host.now() }), host)
   }
 
   private markDegraded(
     x: CustodyExchange,
-    d: { readonly source: PersonaDegradeSource; readonly reason: string },
+    d: { readonly source: EndedBy; readonly reason: string },
     host: CustodyHost,
     cause: PersonaDeathCause | null,
   ): void {
-    if (this.lifecycle.state(x.personaKey).kind !== 'degraded')
-      this.lastDegradedProbeAt.set(x.personaKey, host.now())
     const pk = x.personaKey
     const evidence = { status: x.status, method: x.method, template: x.template }
     const livenessTemplate = this.liveness.get(pk)?.template ?? null
@@ -738,76 +757,34 @@ export class PersonaAuthCustody {
     this.lifecycle.degrade(x, d, cause, { ...evidence, livenessTemplate, lastOkSentAt }, host)
   }
 
-  /**
-   * Blame the confirmed death of `x`'s persona on the newest accepted mutation after its last success: its own, or
-   * one by any persona on the same origin. A single-session persona whose sibling re-minted after that mutation was
-   * evicted by the re-mint, not bricked by the mutation (no quarantine). A header-carried credential (no cookie kill)
-   * also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
-   */
-  private quarantineSuspect(
-    x: CustodyExchange,
-    liveness: LivenessTemplate,
-    host: CustodyHost,
-  ): void {
-    const pk = x.personaKey
-    const own = this.suspects.get(pk)
-    const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
-    const onOrigin = this.originSuspects.get(`${x.runKey}\0${x.origin}`)
-    const cross = onOrigin && onOrigin.personaKey !== pk && onOrigin.at > lastOk ? onOrigin : null
-    const killer = this.attribution.takeCookieKill(pk, lastOk)
-    const revoker = killer ? null : this.attribution.takeCredentialKill(x, lastOk)
-    const suspect = killer ?? (own && (!cross || own.at >= cross.at) ? own : cross) ?? revoker
-    if (!suspect) return
-    if (this.suspects.get(suspect.personaKey) === suspect) this.suspects.delete(suspect.personaKey)
-    if (onOrigin === suspect) this.originSuspects.delete(`${x.runKey}\0${x.origin}`)
-    const siblingMint = this.siblingMintAt.get(pk) ?? -1
-    const evicted = (at: number) =>
-      this.concurrency.get(pk)?.kind === 'single_session' && siblingMint >= at
-    if (evicted(suspect.at)) {
-      host.event(
-        'broker.persona_session_evicted_by_sibling_mint',
-        `Persona "${x.handle}" single-session login was evicted by a sibling re-mint; no mutation quarantined.`,
-        { persona: x.handle, method: suspect.method, template: suspect.template },
-      )
-      return
-    }
-    this.quarantined.add(`${suspect.personaKey}\0${suspect.method}\0${suspect.template}`)
-    if (killer) this.attribution.quarantineSharedRoute(x.runKey, x.handle, killer, host)
-    const dead = { handle: x.handle, livenessTemplate: liveness.template }
-    if (revoker && !evicted(revoker.at))
-      this.attribution.credentialDied(x.runKey, dead, revoker, host)
-    host.event(
-      'broker.session_self_brick_quarantined',
-      `Persona "${x.handle}" session died after ${suspect.method} ${suspect.template}; quarantined for this run.`,
-      {
-        persona: x.handle,
-        blamedPersona: suspect.handle,
-        method: suspect.method,
-        template: suspect.template,
-        cause: killer ? `session_cookie_${killer.effect}` : 'mutation',
-      },
-    )
-  }
-
-  private generation(personaKey: string): number {
-    return this.lifecycle.generation(personaKey)
+  /** Quarantine the mutation a confirmed death is blamed on (`persona-death-blame.ts`). */
+  private quarantineSuspect(x: CustodyExchange, liveness: LivenessTemplate, host: CustodyHost) {
+    const { originSuspects, lastOkSentAt, siblingMintAt, concurrency, quarantined, attribution } =
+      this
+    const clocks = { lastOkSentAt, siblingMintAt, concurrency }
+    const login = this.lifecycle.login(x.personaKey)
+    const heard = (suspect: Suspect) => this.lifecycle.blamed(suspect)
+    const stores = { login, heard, originSuspects, ...clocks, quarantined, attribution }
+    quarantineSuspect(stores, x, liveness, host)
   }
 
   disposeRun(runKey: string): void {
     this.bindings.delete(runKey)
     this.selfPrincipals.disposeRun(runKey)
+    this.identityReads.disposeRun(runKey)
     this.isolatedPrincipals.disposeRun(runKey)
     this.leases.disposeRun(runKey)
     this.liveEgress.disposeRun(runKey)
     this.lifecycle.disposeRun(runKey)
-    this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
+    this.sessionWindows.disposeRun(runKey)
+    this.witnesses.disposeRun(runKey)
+    this.servedAddresses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [
       this.liveness,
       this.escrow,
-      this.suspects,
       this.originSuspects,
       this.lastOkSentAt,
       this.lastAliveProbeAt,
@@ -815,11 +792,9 @@ export class PersonaAuthCustody {
       this.concurrency,
       this.siblingMintAt,
       this.driftReported,
-      this.okGets,
-      this.lastDegradedProbeAt,
     ])
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
-    for (const store of [this.quarantined, this.demotedLiveness])
-      for (const key of [...store]) if (key.startsWith(prefix)) store.delete(key)
+    for (const key of [...this.quarantined])
+      if (key.startsWith(prefix)) this.quarantined.delete(key)
   }
 }

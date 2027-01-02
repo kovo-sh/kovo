@@ -6,7 +6,9 @@
  * `ps` answers the next listed set). `ps` lists stopped containers too: one can start (and serve its socket) any time.
  *
  * `admitIsolatedFork` over the same wire boundary: this run's own fork helpers (all six roles) never refuse a sibling
- * fork, and a `no such volume` is tolerated only for an unprotected container `ps` no longer lists.
+ * fork, and a `no such volume` is tolerated only for an unprotected container `ps` no longer lists. A volume of another
+ * container that lies in memory alone stops no fork; one that can reach the lab's data does, and is named. One question
+ * settles every volume of a survey.
  */
 import assert from 'node:assert/strict'
 import { hostname, tmpdir } from 'node:os'
@@ -16,11 +18,14 @@ import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cach
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import type { ClonedServerS0 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const idOf = (name: string): string =>
@@ -41,6 +46,7 @@ const siblingDoc = {
 const siblingMounts = [
   {
     containerId: SIBLING,
+    containerName: 'app-b-web-1',
     service: null,
     owner: 'unprotected',
     mount: { kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false },
@@ -68,6 +74,7 @@ function engine(
       if (missing !== undefined) throw new Error(fail(missing))
       return JSON.stringify(ids.map(id => docs.get(id)))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, calls }
@@ -87,7 +94,7 @@ const run = (exec: DbPlantExecutor, liveDbs: readonly string[] = []) =>
 const detailOf = (got: Awaited<ReturnType<typeof run>>): string =>
   got.kind === 'unattested' ? got.detail : ''
 const psCount = (calls: readonly (readonly string[])[]): number =>
-  calls.filter(argv => argv[0] === 'ps').length
+  calls.filter(argv => argv[0] === 'ps' && argv.includes('--all')).length
 
 test('an unrelated container removed between ps and inspect is skipped, the live sibling still attested', async () => {
   const { exec, calls } = engine(
@@ -137,6 +144,7 @@ test('a failing fallback ps is unattested; an unattested sibling mount in the fa
       }
       throw new Error(`Error: No such container: ${VANISHED}`)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   assert.equal((await run(psFails)).kind, 'unattested')
@@ -161,6 +169,7 @@ test('an aborted caller still rejects from the fallback', async () => {
       ac.abort()
       throw new Error('aborted')
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   await assert.rejects(
@@ -245,7 +254,7 @@ test('a daemon error, timeout or bare `not found` on the batch inspect fails clo
   }
 })
 
-test('a daemon error on a fallback per-id inspect fails closed even when ps drops the id', async () => {
+test('a daemon error on a fallback inspect fails closed even when ps drops the id', async () => {
   let inspects = 0
   const { exec } = engine(
     [
@@ -258,7 +267,10 @@ test('a daemon error on a fallback per-id inspect fails closed even when ps drop
   )
   const got = await run(exec)
   assert.equal(got.kind, 'unattested')
-  assert.match(detailOf(got), new RegExp(`container ${VANISHED}: Error: request timed out`))
+  assert.match(
+    detailOf(got),
+    new RegExp(`container ${VANISHED} and 1 more: Error: request timed out`),
+  )
 })
 
 const UPLOADS = {
@@ -267,12 +279,15 @@ const UPLOADS = {
   target: '/uploads',
   readOnly: false,
 } as const
+const mountpointOf = (name: string): string => `/var/lib/docker/volumes/${name}/_data`
 const NO_VOLUME = (name: string): string =>
   `Error response from daemon: get ${name}: no such volume`
 
 /** A frozen live server (`LIVE_DB`) with no mounts of its own spec: the engine's `inspect` still answers its volume. */
 const LIVE_SERVER: ClonedServerS0 = {
   volume: 'kovo-lab-pgs0-1',
+  layout: 'volume_root',
+  digest: sha256OfParts(['kovo-lab-pgs0-1']),
   adapter: PG_ADAPTER,
   spec: {
     live: {
@@ -290,7 +305,7 @@ const LIVE_SERVER: ClonedServerS0 = {
     dataMount: '/data',
     socketDirs: [],
     mounts: [],
-    aliases: [],
+    networks: [],
   },
 }
 
@@ -301,6 +316,8 @@ const LIVE_SERVER: ClonedServerS0 = {
 async function admit(input: {
   readonly others: readonly Record<string, unknown>[]
   readonly missing?: Readonly<Record<string, string>>
+  /** Volumes that are no plain local one: what the engine says of them beside their name and mountpoint. */
+  readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
   readonly leaves?: readonly string[]
   readonly servers?: readonly ClonedServerS0[]
 }) {
@@ -313,23 +330,26 @@ async function admit(input: {
     if (argv[0] === 'ps')
       return [PRIMARY.id, ...ids.filter(id => !missed || !input.leaves?.includes(id))].join('\n')
     if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
-    if (argv[0] === 'network') return '{}'
-    if (argv[0] === 'inspect' && argv.at(-1) === PRIMARY.id)
-      return JSON.stringify({
-        ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}` },
-        State: { Status: 'running', Running: true },
-        Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
-      })
-    if (argv[0] === 'inspect')
-      return JSON.stringify(argv.slice(3).map(id => input.others.find(doc => doc.Id === id)))
-    assert.deepEqual(argv.slice(0, 2), ['volume', 'inspect'])
-    const name = argv.at(-1) ?? ''
-    const stderr = input.missing?.[name]
-    if (stderr !== undefined) {
-      missed = true
-      throw new Error(stderr)
+    const primary = {
+      ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, ...ON_NETWORK },
+      Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
     }
-    return JSON.stringify({ Driver: 'local', Mountpoint: `/var/lib/docker/volumes/${name}/_data` })
+    if (argv[0] === 'inspect') {
+      const isOne = argv.includes('--format')
+      const docs = argv
+        .slice(isOne ? 5 : 3)
+        .map(id => wholeInspect([primary, ...input.others].find(doc => doc.Id === id)))
+      return JSON.stringify(isOne ? docs[0] : docs)
+    }
+    assert.deepEqual(argv.slice(0, 2), ['volume', 'inspect'])
+    const names = argv.slice(argv.indexOf('--') + 1)
+    const absent = names.flatMap(name => input.missing?.[name] ?? [])
+    if (absent.length > 0) {
+      missed = true
+      throw new Error(absent.join('\n'))
+    }
+    const plain = (Name: string) => ({ Name, Driver: 'local', Mountpoint: mountpointOf(Name) })
+    return names.map(n => JSON.stringify({ ...plain(n), ...input.volumes?.[n] })).join('\n')
   }
   const supervisor = new ContainerSupervisor({
     docker: answer,
@@ -337,15 +357,18 @@ async function admit(input: {
     ownerPid: process.pid,
   })
   const admission = await admitIsolatedFork(
-    { docker: answer, exec: { run: answer, readSession: HERMETIC_READS }, supervisor },
+    hostForkIo({
+      docker: answer,
+      exec: { run: answer, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
+      supervisor,
+    }),
     {
       runId: 'run-a',
-      networkName: 'app-a_default',
-      otherNetworks: [],
       primary: PRIMARY,
       primaryMounts: [UPLOADS],
-      replacedMounts: [],
+      ...{ hostOwnedMounts: [] },
       servers: input.servers ?? [],
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
       mountCache: new LabForkMountCache(),
       signal: AbortSignal.timeout(5_000),
@@ -353,32 +376,42 @@ async function admit(input: {
   )
   return { admission, calls }
 }
+/** On the network of the primary, as a server its fork clones is. */
+const ON_NETWORK = { NetworkSettings: { Networks: { 'app-a_default': {} } } }
 const ADMITTED = { kind: 'admitted', peers: [] }
 const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' }
 
-test('every own-run fork helper role is skipped; another run, role or an unstamped container still refuses', async () => {
-  // Each shares the primary's writable volume, so only the skip can admit the fork.
-  const helper = (labels: Record<string, string>) => ({
+test("a Kovo container that only reads the primary's volume is no part of its stack; one that writes it refuses", async () => {
+  const helper = (labels: Record<string, string>, RW: boolean) => ({
     ...{ Id: SIBLING, Name: '/helper-1', Config: { Labels: labels } },
-    Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: '/from', RW: true }],
+    Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: '/from', RW }],
   })
+  const admits = async (labels: Record<string, string>, RW: boolean) =>
+    bareRefusal((await admit({ others: [helper(labels, RW)] })).admission)
   const own = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-a' }
-  for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'attach-proxy']) {
-    const labels = { ...own, 'dev.kovo.role': role }
-    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, ADMITTED, role)
-    // Neither another run's helper nor an unstamped one is a service of the primary's compose project.
-    for (const foreign of [
-      { ...labels, 'dev.kovo.run': 'run-b' },
-      { 'dev.kovo.run': 'run-a', 'dev.kovo.role': role },
-    ])
-      assert.deepEqual(
-        bareRefusal((await admit({ others: [helper(foreign)] })).admission),
-        UNATTESTED,
-        JSON.stringify(foreign),
-      )
-  }
-  for (const labels of [own, { ...own, 'dev.kovo.role': 'db-tap' }, {}])
-    assert.deepEqual(bareRefusal((await admit({ others: [helper(labels)] })).admission), UNATTESTED)
+  // A helper copying a live volume, of this run or another, only ever reads it. No label excuses a writer: any may be forged.
+  for (const role of [
+    'fork',
+    'fork-pg',
+    'fork-mysql',
+    'pg-s0',
+    'mysql-s0',
+    'attach-proxy',
+    'db-tap',
+  ])
+    for (const run of ['run-a', 'run-b']) {
+      const labels = { ...own, 'dev.kovo.run': run, 'dev.kovo.role': role }
+      assert.deepEqual(await admits(labels, false), ADMITTED, `${role} of ${run}`)
+      assert.deepEqual(await admits(labels, true), UNATTESTED, `${role} of ${run}, writing`)
+    }
+  // One Kovo did not stamp is a sibling, which this `S_0` holds no copy of.
+  const unheld = { kind: 'unavailable', reason: 'fork_peers_unattested' }
+  const unstamped: Record<string, string>[] = [
+    { 'dev.kovo.run': 'run-a', 'dev.kovo.role': 'fork' },
+    {},
+  ]
+  for (const labels of unstamped)
+    for (const RW of [false, true]) assert.deepEqual(await admits(labels, RW), unheld)
 })
 
 test('a vanished unprotected container takes its removed volume along: the fork is admitted', async () => {
@@ -389,7 +422,8 @@ test('a vanished unprotected container takes its removed volume along: the fork 
       leaves: [SIBLING],
     })
     assert.deepEqual(admission, ADMITTED)
-    assert.equal(psCount(calls), 2, 'the vanish is confirmed by a fresh ps')
+    // The stack is closed over one listing, the mounts are read over another.
+    assert.equal(psCount(calls), 3, 'the vanish is confirmed by a fresh ps')
   }
 })
 
@@ -425,7 +459,8 @@ test('a missing volume of the primary or of a protected live server fails closed
     /get app-a_uploads: no such volume/,
   )
   const pgdata = { Type: 'volume', Name: 'app-a_pgdata', Destination: '/data', RW: true }
-  const liveDoc = { Id: LIVE_DB, Name: '/app-a-pg-1', Mounts: [pgdata] }
+  const strayDoc = { Id: LIVE_DB, Name: '/app-a-pg-1', Mounts: [pgdata] }
+  const liveDoc = { ...strayDoc, ...ON_NETWORK }
   const missing = { 'app-a_pgdata': NO_VOLUME('app-a_pgdata') }
   const gone = { others: [liveDoc], missing, leaves: [LIVE_DB] }
   // Attested through the engine's `inspect` of every other container.
@@ -444,6 +479,115 @@ test('a missing volume of the primary or of a protected live server fails closed
     () => admit({ others: [], missing, servers: [frozen] }),
     /get app-a_pgdata: no such volume/,
   )
-  // The same container unprotected (no frozen server names it) is the tolerated case.
-  assert.deepEqual((await admit(gone)).admission, ADMITTED)
+  // The same container unprotected (no frozen server names it, on no network of the stack) is the tolerated case.
+  assert.deepEqual((await admit({ ...gone, others: [strayDoc] })).admission, ADMITTED)
+})
+
+/** `lea-cache-1`, a container of no project, with `mounts` as the engine lists them. */
+const leaCache = (...mounts: readonly Record<string, unknown>[]) => ({
+  ...{ Id: SIBLING, Name: '/lea-cache-1' },
+  Mounts: mounts.map(mount => ({ RW: true, ...mount })),
+})
+const CACHE = { Type: 'volume', Name: 'lea_cache', Destination: '/cache' }
+const IN_MEMORY = { Options: { type: 'tmpfs', device: 'tmpfs', o: 'size=64m,uid=1000,mode=0700' } }
+
+test('a volume of another container that is only in memory stops no fork', async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  for (const Options of [
+    IN_MEMORY.Options,
+    { type: 'tmpfs', device: 'tmpfs' },
+    // Podman lists what it read out of `o` once more.
+    { ...IN_MEMORY.Options, SIZE: '64m', UID: '1000' },
+    // The kernel never reads the device of a tmpfs that is not bound.
+    { type: 'tmpfs', device: '/srv/data', o: 'noexec,nosuid' },
+  ]) {
+    const { admission } = await admit({
+      others: [leaCache(CACHE)],
+      volumes: { lea_cache: { Options } },
+    })
+    assert.deepEqual(admission, ADMITTED, JSON.stringify(Options))
+  }
+})
+
+test("a container that could write the lab's data stops the fork, and the refusal names it with its mount", async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  const data = mountpointOf(UPLOADS.name)
+  const bind = (Source: string) => ({ Type: 'bind', Source, Destination: '/peek' })
+  const refusalOf = async (
+    other: ReturnType<typeof leaCache>,
+    volumes: Readonly<Record<string, Record<string, unknown>>>,
+  ) => {
+    const { admission } = await admit({ others: [other], volumes })
+    assert.ok(admission.kind === 'unavailable', JSON.stringify([other, volumes]))
+    return admission
+  }
+  const optioned = (Options: Record<string, unknown>) => ({ lea_cache: { Options } })
+  const bound = (device: string) => optioned({ type: 'none', o: 'bind', device })
+  // The same data: at, above and below it, and beside a harmless volume in memory.
+  for (const [mounts, volumes] of [
+    ...[data, `${data}/sub`, '/var/lib/docker/volumes'].map(at => [[CACHE], bound(at)] as const),
+    ...[data, `${data}/sub`, '/var/lib/docker/volumes'].map(at => [[bind(at)], {}] as const),
+    [[CACHE], optioned({ type: 'tmpfs', o: 'size=1m,bind', device: data })],
+    [[CACHE, bind(data)], { lea_cache: IN_MEMORY }],
+  ] as const) {
+    const refused = await refusalOf(leaCache(...mounts), volumes)
+    assert.equal(refused.reason, 'fork_mounts_unattested')
+    assert.match(refused.detail, /shares a socket dir or a writable mount/)
+  }
+  // The same volume makes the container a member of the stack, of which this `S_0` holds no copy.
+  const member = await refusalOf(leaCache({ ...CACHE, Name: UPLOADS.name }), {})
+  assert.deepEqual(member, {
+    ...{ kind: 'unavailable', reason: 'fork_peers_unattested' },
+    detail: 'S_0 holds no copy of lea-cache-1',
+  })
+  // Where the data lies nobody can say.
+  const named = /container lea-cache-1 holds volume lea_cache at \/cache, which has no attestable/
+  for (const volume of [
+    { Driver: 'rexray' },
+    { ...IN_MEMORY, Driver: 'rexray' },
+    { Options: { type: 'nfs', o: 'addr=10.0.0.1', device: ':/x' } },
+    { Options: { type: 'overlay', o: 'lowerdir=/a,upperdir=/b', device: 'overlay' } },
+    // A disk with flags a tmpfs takes too.
+    { Options: { type: 'ext4', o: 'rw,noatime', device: '/dev/sdb1' } },
+    // The kernel binds the device, whatever the type says.
+    { Options: { type: 'tmpfs', o: 'rbind', device: data } },
+    { Options: { type: 'tmpfs', o: 'size=1m,unheard-of', device: 'tmpfs' } },
+    { Options: { type: 'tmpfs', device: 'tmpfs', unheard: 'of' } },
+  ]) {
+    const refused = await refusalOf(leaCache(CACHE), { lea_cache: volume })
+    assert.equal(refused.reason, 'fork_mounts_unattested')
+    assert.match(refused.detail, named, JSON.stringify(volume))
+  }
+  const two = leaCache({ ...CACHE, Name: 'lea_mem', Destination: '/mem' }, CACHE)
+  const both = await refusalOf(two, { lea_mem: IN_MEMORY, lea_cache: { Driver: 'rexray' } })
+  assert.match(both.detail, named)
+})
+
+test('one question answers every volume of a survey; one that is gone is asked for alone', async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  const id = (at: number): string => at.toString(16).padStart(64, 'c')
+  const others = Array.from({ length: 100 }, (_, at) => ({
+    ...{ Id: id(at), Name: `/other-${at}` },
+    Mounts: [0, 1].map(nth => ({
+      ...{ Type: 'volume', Name: `v-${2 * at + nth}-data`, Destination: `/d${nth}`, RW: true },
+    })),
+  }))
+  const asked = ({ calls }: Awaited<ReturnType<typeof admit>>) =>
+    calls.filter(argv => argv[0] === 'volume').map(argv => argv.slice(argv.indexOf('--') + 1))
+  const whole = await admit({ others })
+  assert.deepEqual(whole.admission, ADMITTED)
+  const [names = [], ...more] = asked(whole)
+  assert.deepEqual([names.length, new Set(names).size, more.length], [201, 201, 0])
+  t.diagnostic(`100 containers, 200 volumes: ${whole.calls.length} calls to the engine`)
+
+  const gone = 'v-7-data'
+  const missing = { [gone]: NO_VOLUME(gone) }
+  const vanished = await admit({ others, missing, leaves: [id(3)] })
+  assert.deepEqual(vanished.admission, ADMITTED)
+  assert.deepEqual(
+    asked(vanished).map(batch => batch.length),
+    [201, 200, 1],
+  )
+  const held = await admit({ others, missing })
+  assert.deepEqual(bareRefusal(held.admission), UNATTESTED)
 })

@@ -9,6 +9,8 @@
  *   - (d) no capture introspects the catalog, and the batched capture issues far fewer engine selects.
  * Synthetic names only (`projects`, `docs`, `alice` / `bob`).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,7 +24,6 @@ import type {
   HostDbRowSnapshotFact,
   RowOwnerCustody,
 } from '../src/server/host-db-snapshot-log.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { frameStable, type FrameRead } from '../src/server/kernel/causal/frame-stable.ts'
 import {
   createDbPlant,
@@ -41,11 +42,15 @@ import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-fr
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { locatedTargetsOf } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import {
+  sealedRoundEvidence,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'w2-s3-db-bracket-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -60,6 +65,7 @@ const exec: DbPlantExecutor = {
       db.close()
     }
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 
@@ -268,7 +274,11 @@ describe('W2-3 (b): every mid-bracket ownership-plane move still trips frameStab
       const capture = () => captureDbRowSnapshot(plant, TARGETS, CTX, signal(), graph)
       const s0 = await capture()
       const s1 = await capture()
-      assert.equal(frameStable([frameOf(s0), frameOf(s1)]), null, 'an unmoved bracket is stable')
+      assert.deepEqual(
+        frameStable([frameOf(s0), frameOf(s1)]),
+        { kind: 'stable' },
+        'an unmoved bracket is stable',
+      )
       write(file, c.sql)
       const s2 = await capture()
       const fresh = await resolveLiveRowOwnership(plant, PERSONAS, signal())
@@ -276,7 +286,8 @@ describe('W2-3 (b): every mid-bracket ownership-plane move still trips frameStab
       assert.equal(s2.ownershipDigest, fresh.ownershipDigest)
       if (c.digestMoves) assert.notEqual(s2.ownershipDigest, s0.ownershipDigest)
       const s2Frame = s2.capture.kind === 'complete' ? frameOf(s2) : null
-      if (s2Frame !== null) assert.notEqual(frameStable([frameOf(s0), frameOf(s1), s2Frame]), null)
+      if (s2Frame !== null)
+        assert.equal(frameStable([frameOf(s0), frameOf(s1), s2Frame]).kind, 'moved')
       assert.equal(calls.introspect, 1, 'only the reference re-resolution introspected')
     })
   }
@@ -302,15 +313,13 @@ describe('W2-3 (c): canary locate gating', () => {
       kind: 'bound',
       capture: () => Promise.reject(new Error('unused')),
       captureScope: () => Promise.reject(new Error('unused')),
+      streamScope: () => Promise.reject(new Error('unused')),
       digestScope: () => Promise.reject(new Error('unused')),
       drainSessions: () => Promise.reject(new Error('unused')),
       locateAddressedRows: () => Promise.reject(new Error('unused')),
       scanGrantRows: () => Promise.reject(new Error('unused')),
       locateOwnedRows: () => Promise.reject(new Error('unused')),
-      discover: () => Promise.reject(new Error('unused')),
       capturePlant: () => Promise.reject(new Error('unused')),
-      captureCreatePre: () => Promise.reject(new Error('unused')),
-      captureCreatePost: () => Promise.reject(new Error('unused')),
       locate: async canaries => {
         located.push(canaries.map(c => c.plaintext))
         return canaries.map((c): CanaryLocation => {
@@ -319,22 +328,15 @@ describe('W2-3 (c): canary locate gating', () => {
         })
       },
     }
-    const personaMap = new Map([
-      [
-        'bob',
-        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
-      ],
-      [
-        'alice',
-        { id: 'alice', authenticated: true, tenant: 'tenant_a', seedRows: [planted('3', aliceC)] },
-      ],
-    ])
-    const core = {
+    const core = testProveHostCore({
       dbSnapshots: port,
-      personaMap,
-      evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
-      onCounter: (name: string) => void counters.push(name),
-    } as unknown as ProveHostCore
+      personas: [
+        { ...testProvePersona('bob', 'tenant_b'), seedRows: [planted('1', bobC)] },
+        { ...testProvePersona('alice', 'tenant_a'), seedRows: [planted('3', aliceC)] },
+      ],
+      evidence: sealedRoundEvidence([]),
+      onCounter: name => void counters.push(name),
+    })
     const state = {
       exchanges: withFresh
         ? [{ pathAndQuery: '/docs', requestBody: `{"title":"${freshC}"}`, actorPersona: 'bob' }]
@@ -342,6 +344,7 @@ describe('W2-3 (c): canary locate gating', () => {
       canaries: withFresh ? [{ kind: 'victimCanary', plaintext: freshC }] : [],
       notes: [],
       fork: newSharedRoundForkLedger(),
+      clock: new ProveRoundClock(liveHostRuntime),
     } as unknown as RoundState
     return { core, state, located, counters }
   }

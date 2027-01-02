@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { attemptRedRevert, type RedRevertDeps } from '../scripts/lib/merge-train-red-revert.mts'
 import {
+  RED_REVERT_RECORD_SCHEMA,
   failedRecord,
   type RecordBase,
   readRedRevertRecord,
@@ -32,12 +33,14 @@ const IDENTITY = {
   GIT_CONFIG_NOSYSTEM: '1',
 }
 const BASE: RecordBase = {
-  schema: 'kovo.merge-train.red-revert/v1',
+  schema: RED_REVERT_RECORD_SCHEMA,
   lockKey: 'k1',
+  lockId: 'rl-1',
   source: 'merge_batch_main_red',
   redSha: 'a'.repeat(40),
   tests: ['tests/x.test.ts'],
   at: '2026-01-01T00:00:00.000Z',
+  ...{ head: '', searched: [], settled: [] },
 }
 
 test('failedRecord: a repeated identical git_exit stays a transient INFRA_RETRY with a growing backoff', () => {
@@ -135,6 +138,7 @@ test('attemptRedRevert: a git exit 128 that repeats past the backoff keeps retry
     runMergeBatch: async () => {
       throw new Error('never lands')
     },
+    clearProvenLock: async () => false, // main is still red
     landingWait: {
       budgetMs: 0,
       pollMs: 1,

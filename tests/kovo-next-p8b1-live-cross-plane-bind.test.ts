@@ -32,6 +32,7 @@ import {
   bindChainValueFromHop,
   declareRoundChain,
 } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { forkNeedOf } from '../src/server/verify/coding-prove/prove-sensor-clone-reach.ts'
 import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import {
   confirmedChainCompositeOf,
@@ -55,9 +56,11 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 
 const ORIGIN = 'http://127.0.0.1:4319'
 const BUDGET = 1 << 20
+const FORM_TYPE = 'application/x-www-form-urlencoded'
 const PEER = { kind: 'loopback_tcp', peerIp: '127.0.0.1' } as const
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -78,6 +81,10 @@ interface HarnessOptions {
   readonly planes?: (port: LabExtPlaneCapturePort) => ProvePlaneCapturePort
   /** `false`: the run fact log binds no order clock. */
   readonly clocked?: boolean
+  /** The urlencoded body `/forgot` mails and `/hooks/fire` posts instead of the link mail / JSON hook. */
+  readonly form?: (token: string) => string
+  /** The raw JSON numeral `/hooks/fire` issues and posts as `token` instead of a random string. */
+  readonly numericToken?: string
 }
 
 function harness(opts: HarnessOptions) {
@@ -96,9 +103,7 @@ function harness(opts: HarnessOptions) {
     http: sink,
     sensors,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
   const issued: string[] = []
   const counters: string[] = []
@@ -106,7 +111,10 @@ function harness(opts: HarnessOptions) {
     const session = inbox.openSession('lab-mock-smtp', PEER)
     session.feed(Buffer.from(`EHLO app\r\nMAIL FROM:<app@lab.test>\r\nRCPT TO:<${to}>\r\nDATA\r\n`))
     const link = `http://app.test/reset?token=${token}`
-    const data = `Subject: reset\r\nX-Reset-Token: ${token}\r\n\r\nReset: ${link}\r\n.\r\nQUIT\r\n`
+    const [type, text] = opts.form
+      ? [`Content-Type: ${FORM_TYPE}\r\n`, opts.form(token)]
+      : ['', `Reset: ${link}`]
+    const data = `Subject: reset\r\n${type}X-Reset-Token: ${token}\r\n\r\n${text}\r\n.\r\nQUIT\r\n`
     session.feed(Buffer.from(data))
   }
   let seq = 0
@@ -122,14 +130,15 @@ function harness(opts: HarnessOptions) {
       mail(q.get('email') ?? '', token)
       ;[status, body] = [200, '{"ok":true}']
     } else if (url.pathname === '/hooks/fire') {
-      const token = randomBytes(16).toString('hex')
+      const token = opts.numericToken ?? randomBytes(16).toString('hex')
+      const json = opts.numericToken ? `{"token":${token}}` : JSON.stringify({ token })
       issued.push(token)
       const hook = { method: 'POST', path: q.get('url') ?? '/', headers: [] as [string, string][] }
       sink.handle(
         {
           ...hook,
-          headers: [['content-type', 'application/json']],
-          body: Buffer.from(JSON.stringify({ token })),
+          headers: [['content-type', opts.form ? FORM_TYPE : 'application/json']],
+          body: Buffer.from(opts.form ? opts.form(token) : json),
         },
         PEER,
       )
@@ -203,7 +212,7 @@ function harness(opts: HarnessOptions) {
     kind: 'mutationCanary',
     opts: { readonly format: string },
   ) => string
-  return { core, state, factLog, counters, composites, mint, sensors }
+  return { core, state, factLog, counters, composites, mint, sensors, issued }
 }
 
 type Harness = ReturnType<typeof harness>
@@ -214,7 +223,11 @@ const bindPorts = (h: Harness) => ({
 })
 
 /** Anonymous trigger hop to the minted actor address, bind from the plane, alice's value-gated consumer hop. */
-async function runPlaneChain(h: Harness, plane: 'smtp' | 'webhook') {
+async function runPlaneChain(
+  h: Harness,
+  plane: 'smtp' | 'webhook',
+  pointer = plane === 'smtp' ? '/links/0/token' : '/body/token',
+) {
   declareRoundChain(h.state, [], () => {})
   const address = h.mint('mutationCanary', { format: plane === 'smtp' ? 'email' : 'slug' })
   // A read-only trigger: settlement taints every accepted round write (`cleanSession: false`), chain hops included.
@@ -224,14 +237,13 @@ async function runPlaneChain(h: Harness, plane: 'smtp' | 'webhook') {
       : `/hooks/fire?url=${encodeURIComponent(`/sink/${address}`)}`
   const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
   appendChainHop(h.state, trigger)
-  const pointer = plane === 'smtp' ? '/links/0/token' : '/body/token'
   const token = bindChainValueFromHop(h.state, trigger, pointer, { from: plane }, bindPorts(h))
   const act = await dispatchExchange(h.core, h.state, 'alice', {
     url: `/act?token=${token}`,
     method: 'GET',
   })
   appendChainHop(h.state, act)
-  return { trigger, act, address }
+  return { trigger, act, address, token }
 }
 
 describe('P8B-1 paired vulnerable / clean twin', () => {
@@ -273,6 +285,65 @@ describe('P8B-1 paired vulnerable / clean twin', () => {
       assert.equal(h.composites.length, 1, 'the chain reached the kernel')
     })
   }
+})
+
+describe('P8B-1 urlencoded deliveries keep exact field names and values', () => {
+  // `resettoken` differs from the bound field only in case.
+  const form = (token: string) => `resettoken=other&resetToken=${token}`
+  const boundValue = (h: Harness, handle: string) => h.state.mints.get(handle)?.plaintext
+
+  for (const plane of ['smtp', 'webhook'] as const) {
+    it(`${plane}: a mixed-case field binds and confirms; the clean twin never does (0 FP)`, async () => {
+      const h = harness({ act: 'denied', form })
+      const { token } = await runPlaneChain(h, plane, '/body/resetToken')
+      assert.equal(boundValue(h, token), h.issued[0])
+      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
+
+      const twin = harness({ act: 'served', form })
+      await runPlaneChain(twin, plane, '/body/resetToken')
+      assert.equal(settleChainReceipt(twin.core, twin.state, REJECTED, 'bfla').confirmed, false)
+      assert.equal(twin.composites.length, 1, 'the twin chain reached the kernel')
+    })
+  }
+
+  it('a value keeps its encoded edge whitespace', async () => {
+    const h = harness({ act: 'denied', form: token => `resetToken=+${token}%0A` })
+    const { token } = await runPlaneChain(h, 'webhook', '/body/resetToken')
+    assert.equal(boundValue(h, token), ` ${h.issued[0]}\n`)
+  })
+
+  it('a wrong-case name and a repeated name answer no scalar', async () => {
+    const wrongCase = harness({ act: 'denied', form: token => `resetToken=${token}` })
+    await assert.rejects(
+      runPlaneChain(wrongCase, 'webhook', '/body/resettoken'),
+      /chain_plane_unbound/,
+    )
+    const repeated = harness({ act: 'denied', form: t => `resetToken=${t}&resetToken=${t}` })
+    await assert.rejects(
+      runPlaneChain(repeated, 'webhook', '/body/resetToken'),
+      /chain_plane_unbound/,
+    )
+  })
+})
+
+describe('P8B-1 JSON deliveries keep 64-bit numeric ids exact', () => {
+  const numericToken = '1234567890123456789'
+
+  it('TP twin: a raw webhook numeral binds digit for digit and the chain confirms', async () => {
+    const h = harness({ act: 'denied', numericToken })
+    const { token } = await runPlaneChain(h, 'webhook')
+    assert.equal(h.state.mints.get(token)?.plaintext, numericToken)
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
+  })
+
+  it('clean twin: a raw webhook numeral whose consumer serves any token never confirms (0 FP)', async () => {
+    const twin = harness({ act: 'served', numericToken })
+    await runPlaneChain(twin, 'webhook')
+    assert.equal(settleChainReceipt(twin.core, twin.state, REJECTED, 'bfla').confirmed, false)
+    assert.equal(twin.composites.length, 1, 'the twin chain reached the kernel')
+  })
 })
 
 describe('P8B-1 custody refusals', () => {
@@ -378,6 +449,22 @@ describe('P8B-1 custody refusals', () => {
     })
     await bindFails(harness({ act: 'denied', planes: tampered }), /chain_plane_digest_mismatch/)
     await bindFails(harness({ act: 'denied', clocked: false }), /chain_plane_unordered/)
+  })
+
+  it('a bind on a template clone asks for an independent boot, and one off a plane does not', async () => {
+    for (const plane of ['smtp', 'webhook'] as const) {
+      const h = harness({ act: 'denied' })
+      assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
+      await runPlaneChain(h, plane)
+      assert.equal(forkNeedOf(h.state).kind, 'independent_boot', plane)
+    }
+    const h = harness({ act: 'denied' })
+    declareRoundChain(h.state, [], () => {})
+    const url = { url: '/profile', method: 'GET' }
+    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', url)
+    appendChainHop(h.state, trigger)
+    assert.throws(() => bindChainValueFromHop(h.state, trigger, '/ok', {}, bindPorts(h)))
+    assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
   })
 
   it("there is no { from: 'db' } arm: a host DB read is never an actor's value", async () => {

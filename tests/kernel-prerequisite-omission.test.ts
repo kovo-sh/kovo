@@ -90,6 +90,29 @@ describe('prerequisite_omission protocol_state sub-oracle (@kernel)', () => {
     assert.equal(verdict.evidence.boundary, 'restricted_transition_premise')
   })
 
+  // The minted token witnesses the setup: a row its answer lists with an `error` is data, an exact failure is not.
+  const setupsAnswer = (extra: Fields) => {
+    const input = inputOf('restricted_transition_premise')
+    for (const run of [input.control, input.refusal, input.omission]) {
+      const x = run.setup.exchange as unknown as Fields
+      const was = typeof x.responseBody === 'string' ? JSON.parse(x.responseBody) : x.responseJson
+      const body = { ...was, ...extra }
+      const answer = { responseJson: body, responseBody: JSON.stringify(body) }
+      Object.assign(x, answer)
+      for (const t of input.transcript as unknown as Fields[])
+        if (t.exchangeId === x.exchangeId) Object.assign(t, answer)
+    }
+    return evaluate(input)
+  }
+  it('TP twin: setups whose answers list a failed row still confirm', () => {
+    const v = setupsAnswer({ jobs: [{ id: 'j1' }, { id: 'j2', error: 'printer offline' }] })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+  it('clean twin: setups answered by an exact failure attest no fresh state', () => {
+    const v = setupsAnswer({ ok: false })
+    assert.equal(v.rejectedBy, 'prerequisite_omission_fresh_state_unattested', v.reason)
+  })
+
   // R3-05 P0 kernel-r305-dj-cw-s1b-kernel-fe4a4f8c03ac-p0-b98d8fec7f: these bases clear every other check (so each
   // negative control below still isolates its own guard), but a write-side flag any write sets reproduces the same leaf.
   for (const base of ['cross_actor_gate', 'cost_bypass']) {

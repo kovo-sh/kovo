@@ -97,45 +97,6 @@ const MAX_IR_ARG_DEPTH = 6 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
 const MAX_IR_ARG_LEAVES = 256 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
 const MAX_IR_ARG_ARRAY_ITEMS = 64 // kovo-cap: physical:IR_ARG_WALK_DOS_GUARD
 const isActionKey = (k: string): boolean => k.trim().toLowerCase().startsWith('$action_id_')
-
-export function graphqlCollectionSelectionMatches(
-  vReq: ProtocolRequestInput,
-  aReq: ProtocolRequestInput,
-): boolean {
-  const vv = toRequestView(vReq),
-    av = toRequestView(aReq)
-  const vs = inspectGraphqlRequestView(vv),
-    as = inspectGraphqlRequestView(av),
-    ve = rawGqlEnvs(vv),
-    ae = rawGqlEnvs(av)
-  if (
-    !vs?.length ||
-    !as ||
-    !ve ||
-    !ae ||
-    vs.length !== as.length ||
-    ve.length !== vs.length ||
-    ae.length !== as.length
-  )
-    return false
-  if (vs.some(s => s.truncated) || as.some(s => s.truncated)) return false
-  const strOf = (x: unknown, k: string): string | undefined =>
-    isRecord(x) && typeof x[k] === 'string' ? (x[k] as string) : undefined
-  for (let i = 0; i < vs.length; i += 1) {
-    const v = vs[i]!,
-      a = as[i]!,
-      vq = strOf(ve[i], 'query'),
-      aq = strOf(ae[i], 'query')
-    if (vq === undefined || aq === undefined) {
-      if (vq !== aq || !v.persistedHash || v.persistedHash !== a.persistedHash) return false
-      continue
-    }
-    const vp = parseGraphqlOperationSelection(vq, strOf(ve[i], 'operationName'))
-    const ap = parseGraphqlOperationSelection(aq, strOf(ae[i], 'operationName'))
-    if (!vp?.hasDirectId || !ap?.hasDirectId || vp.sig !== ap.sig) return false
-  }
-  return true
-}
 function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
   if (queryIsAmbiguous(v.query)) return null
   const query = lastQueryCopies(v.query)

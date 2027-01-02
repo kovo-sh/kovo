@@ -1,0 +1,6 @@
+{
+  "name": "reset",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node app/main.ts" }
+}

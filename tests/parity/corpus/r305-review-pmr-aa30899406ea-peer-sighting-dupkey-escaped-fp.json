@@ -5,7 +5,7 @@
   "description": "Independent R3-05 review rejecting FP (intra_tenant_rbac_bfla, markup custody peer sighting). Owner submits a host-minted readback marker on a template write, then a same-tenant non-owner principal whose role ranks above the probe receives a JSON response carrying a duplicate key whose shadowed entry holds the Unicode-escaped marker. Both owner and probe read the identical HTML template page and anonymous is denied (401). Every non-owner principal sighting vetoes markup custody regardless of role-name ranking, and duplicate-key or encoded JSON sightings fail closed: rejects as read_only_response_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

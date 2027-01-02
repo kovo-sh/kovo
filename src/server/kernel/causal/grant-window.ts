@@ -68,7 +68,7 @@
  * candidate could only lift a veto.
  *
  * c111 W2-A: the cross-tenant causal authz bridge consults it conjunctively beside `poisons()` (sealed hops built by
- * `adapters/grant-window-hops.ts`). Every existing cross-tenant and plain-200 safe-read veto in `tenancy-visibility.ts` /
+ * `adapters/grant-window-hops.ts`). Every existing cross-tenant and plain-200 safe-read veto in `share-grant-visibility.ts` /
  * `tenancy-handle-veto.ts` stays authoritative (the H1 cutover is held for sign-off).
  * Imports only `shared/brands.ts` and the `primitives/obligation-types.ts` port, so it adds no member to the kernel
  * file SCC.

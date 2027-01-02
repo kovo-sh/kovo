@@ -5,7 +5,8 @@
   "description": "Clean twin of objbind-prg-opaque-digit-free-id-read-tp: tenant-B's own earlier form submit was redirected to the same digit-free `/records/thanks` the victim create redirects to, so the segment is a shared landing page every create reaches, never a per-create object id; the digit-free PRG id rule must keep single-mint custody and the read stays rejected.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

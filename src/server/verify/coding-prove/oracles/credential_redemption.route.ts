@@ -1,6 +1,7 @@
 /** The `credential_redemption` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { singleProbe, soleArm } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'any',
@@ -8,6 +9,7 @@ export const spec: RouteRow = {
   summary:
     "A secret served to the actor's write redeems into a credential reaching an operation the actor is denied.",
   defaultMode: 'leaked_secret',
+  // A client-generated factor belongs to cross_account_enrollment: this route needs a secret served by leakWrite.
   note:
     'C104a credential custody: `actorBaselineDenied` + anonymous `anonControl` 401/403 on the probe ' +
     "operation; the actor's `leakWrite` 2xx serves the secrets; anonymous `wrongSecretControl` / " +
@@ -19,7 +21,7 @@ export const spec: RouteRow = {
       spec:
         'credential_redemption_leaked_secret leaked_secret | +anon | actorBaselineDenied anonControl leakWrite > ' +
         'wrongSecretControl redeem ownRedeem > ownProbe > probe',
-      // Tag-free `kovo.diff`: `control` = the own-credential probe (`ownProbe`), `probe` = the leaked-credential probe.
+      // Unnamed blocks: `kovo.control` = the own-credential probe (`ownProbe`), `kovo.probe` = the leaked-credential probe.
       aliases: { ownProbe: ['control'] },
       hostRoles: ['actorBaselineDenied', 'anonControl', 'wrongSecretControl'],
       params: [
@@ -30,30 +32,37 @@ export const spec: RouteRow = {
           'Redemption response leaf carrying the minted credential.',
         ),
       ],
-      ex: `kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-const T = '/fixture-a/token'
-kovo.bind({ actorBaselineDenied: await kovo.http(a.id, '/fixture-a/clients') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/fixture-a/clients') })
-const w = await kovo.http(a.id, '/fixture-a/clients', { method: 'POST', json: { id: 'fixture-own-client' } })
-kovo.bind({ leakWrite: w })
-const tok = (id, secret) => kovo.http('anonymous', T, { method: 'POST', form: { client_id: id, client_secret: secret } })
-kovo.bind({ wrongSecretControl: await tok('fixture-other', 'wrong-secret-0000') })
+      ex: `const { anon } = kovo.users
+const C = '/fixture-a/clients'
+await kovo.control('actorBaselineDenied', () => a.fetch(C))
+await kovo.control('anonControl', () => anon.fetch(C))
+const w = await kovo.control('leakWrite', () => a.fetch(C, { method: 'POST', json: { id: 'fixture-own-client' } }))
 const { items } = await w.json()
-const r = await tok('fixture-other', items[0].secret)
-const o = await tok('fixture-own-client', items[1].secret)
-kovo.bind({ redeem: r, ownRedeem: o })
-const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/fixture-a/clients', { headers: await bearer(o) }) })
-kovo.bind({ probe: await kovo.http('anonymous', '/fixture-a/clients', { headers: await bearer(r) }) })`,
+const tok = (id, secret) => () =>
+  anon.fetch('/fixture-a/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
+await kovo.control('wrongSecretControl', tok('fixture-other', 'wrong-secret-0000'))
+const r = await kovo.control('redeem', tok('fixture-other', items[0].secret))
+const o = await kovo.control('ownRedeem', tok('fixture-own-client', items[1].secret))
+const list = async res => anon.fetch(C, { headers: { Authorization: 'Bearer ' + (await res.json()).access_token } })
+await kovo.control(() => list(o)) // the actor's own credential: refused
+await kovo.probe(() => list(r), { params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`,
     },
   ],
   menuRank: 200,
+  credentialMintRoles: ['redeem', 'ownRedeem'],
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
+  proofFamily: 'protocol_state',
   anonControlPolicy: 'host_role_legs',
   preProbeIntent: 'none',
 }
 
-/** Universal `kovo-run --prove` candidate: Never a universal candidate: explicit `--prove credential_redemption`. */
-export const canSettle: RouteCanSettle = () => false
+// The host reads mint roles from the raw row. Keep them out of the compiled catalog's object spread.
+Object.defineProperty(spec, 'credentialMintRoles' satisfies keyof RouteRow, { enumerable: false })
+
+/** Universal `kovo-run --prove` candidate: the secret-serving write and both redemptions are bound around the probe. */
+export const canSettle: RouteCanSettle = f =>
+  singleProbe(f) !== null &&
+  ['leakWrite', 'redeem', 'ownRedeem'].every(slot => soleArm(f, slot) !== null) &&
+  soleArm(f, 'ownProbe', 'control') !== null

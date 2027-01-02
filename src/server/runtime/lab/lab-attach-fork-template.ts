@@ -1,6 +1,6 @@
 /**
  * The fork template of an attached stack's running primary (`layer: runtime`), read once from the engine's own `inspect`:
- * image, env, entrypoint / cmd, workdir, mounts, networks, cgroup limits, the container port behind the attached origin and
+ * image, env, entrypoint / cmd, workdir, mounts, cgroup limits, the container port behind the attached origin and
  * the numeric user its forks run as. A document that does not answer one of them throws; a mount of a type no fork can
  * own a copy of is answered as `unsupported_mounts`, so no template without it ever launches.
  */
@@ -9,12 +9,16 @@ import type { DbPlantExecutor } from './db-plant.ts'
 import { attachTmpfsMounts } from './lab-attach-fork-launch.ts'
 import type {
   AttachForkTemplate,
-  AttachMount,
   InspectedAttachMount,
+  LaunchedMount,
   PrimaryEntrypoint,
   PrimaryUser,
   UnsupportedAttachMount,
 } from './lab-attach-fork-launch.ts'
+import { classifyContainerUser, withoutRootGroup } from './lab-container-user.ts'
+import type { ContainerIds } from './lab-container-user.ts'
+import { engineItems, readEngineList } from './lab-engine-list.ts'
+import { volumeSubpath } from './lab-fork-host-paths.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import type { ContainerQuota, ContainerQuotas } from './lab-runner-boot.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -41,8 +45,11 @@ function primaryEntrypoint(config: Record<string, unknown>): PrimaryEntrypoint {
   throw new Error('lab attach fork: Config.Entrypoint has arguments but no executable')
 }
 
-/** One `.Mounts` entry; one without a type, target, access or (volume, bind) source throws. */
-function inspectedMount(raw: unknown): InspectedAttachMount {
+/**
+ * One `.Mounts` entry, a volume's with the subpath `requested` names for it; one without a type, target, access or
+ * (volume, bind) source throws, and so does a subpath that leaves its volume.
+ */
+function inspectedMount(raw: unknown, requested: readonly unknown[]): InspectedAttachMount {
   const { Type: type, Destination: target, RW, Name, Source } = asRecord(raw)
   if (typeof type !== 'string' || type === '' || typeof target !== 'string' || target === '')
     throw new Error('lab attach fork: a .Mounts entry has no Type / Destination')
@@ -55,7 +62,10 @@ function inspectedMount(raw: unknown): InspectedAttachMount {
   }
   switch (type) {
     case 'volume':
-      return { kind: 'volume', name: source(Name), target, readOnly }
+      return {
+        ...{ kind: 'volume', name: source(Name), target, readOnly },
+        subpath: volumeSubpath(requested, target),
+      }
     case 'bind':
       return { kind: 'bind', source: source(Source), target, readOnly }
     case 'tmpfs':
@@ -66,10 +76,11 @@ function inspectedMount(raw: unknown): InspectedAttachMount {
 }
 
 /** The document's `.Mounts`, each entry decoded (none when null or absent); any other shape throws. */
-function inspectedMounts(value: unknown): InspectedAttachMount[] {
+function inspectedMounts(value: unknown, host: Record<string, unknown>): InspectedAttachMount[] {
   const mounts = value ?? []
   if (!Array.isArray(mounts)) throw new Error('lab attach fork: .Mounts is not an array')
-  return (mounts as unknown[]).map(inspectedMount)
+  const requested = engineItems(readEngineList(host.Mounts, 'HostConfig.Mounts'))
+  return (mounts as unknown[]).map(raw => inspectedMount(raw, requested))
 }
 
 /** A numeric `uid:gid` string, or null (names, a bare uid, or anything else). */
@@ -114,9 +125,68 @@ function primaryQuotas(host: Record<string, unknown>): ContainerQuotas {
 /** The unprivileged group a fork runs in when its non-root primary runs in group 0 (the sandbox rule refuses gid 0). */
 const NON_ROOT_GID = 65532
 
+/** The user a clone of a container running as non-root `uid:gid` runs as: its own uid, never the root group. */
+export const forkUserOf = (ids: ContainerIds): string => withoutRootGroup(ids, NON_ROOT_GID)
+
 function run(exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promise<string> {
   assertSandboxRuleArgv(argv, 'lab')
   return exec.run(argv, signal)
+}
+
+/** What a container was launched with, as far as a clone of it needs: read alike off a primary and off its siblings. */
+export type ContainerLaunchSpec = Pick<
+  AttachForkTemplate,
+  'image' | 'env' | 'entrypoint' | 'cmd' | 'workdir' | 'quotas' | 'mounts' | 'tmpfs'
+>
+
+/** A container's launch spec, or its mounts of a type no clone can own a copy of. */
+export type ContainerLaunchRead =
+  | { readonly kind: 'launch'; readonly launch: ContainerLaunchSpec }
+  | {
+      readonly kind: 'unsupported_mounts'
+      readonly mounts: readonly [UnsupportedAttachMount, ...UnsupportedAttachMount[]]
+    }
+
+/** The launch spec an `inspect` document declares; one that does not answer a field throws. */
+export function containerLaunchSpec(doc: Record<string, unknown>): ContainerLaunchRead {
+  const config = asRecord(doc.Config)
+  const host = asRecord(doc.HostConfig)
+  const envEntries = new Map<string, string>()
+  for (const entry of configStrings(config, 'Env')) {
+    const eq = entry.indexOf('=')
+    if (eq > 0) envEntries.set(entry.slice(0, eq), entry.slice(eq + 1))
+  }
+  const env = Object.fromEntries(envEntries)
+  const mounts: LaunchedMount[] = []
+  const unsupported: UnsupportedAttachMount[] = []
+  const inspected = inspectedMounts(doc.Mounts, host)
+  for (const m of inspected)
+    switch (m.kind) {
+      case 'volume':
+      case 'bind':
+        mounts.push(m)
+        break
+      case 'tmpfs':
+        break // the fork's own fresh one, below
+      case 'unsupported':
+        unsupported.push(m)
+        break
+      default:
+        return assertNever(m)
+    }
+  const [head, ...rest] = unsupported
+  if (head !== undefined) return { kind: 'unsupported_mounts', mounts: [head, ...rest] }
+  const launch = {
+    image: asString(doc.Image),
+    env,
+    entrypoint: primaryEntrypoint(config),
+    cmd: configStrings(config, 'Cmd'),
+    workdir: asString(config.WorkingDir),
+    quotas: primaryQuotas(host),
+    mounts,
+    tmpfs: attachTmpfsMounts(inspected, host.Tmpfs),
+  }
+  return { kind: 'launch', launch }
 }
 
 /** The primary's template, or its mounts no fork can own a copy of (a standing fact: its fork is refused). */
@@ -148,49 +218,15 @@ export async function readAttachForkTemplate(
     throw new Error(
       `lab attach fork: ${id} publishes no tcp container port behind every address of host port ${attachOriginPort(origin)}`,
     )
-  const envEntries = new Map<string, string>()
-  for (const entry of configStrings(config, 'Env')) {
-    const eq = entry.indexOf('=')
-    if (eq > 0) envEntries.set(entry.slice(0, eq), entry.slice(eq + 1))
-  }
-  const env = Object.fromEntries(envEntries)
-  const mounts: AttachMount[] = []
-  const unsupported: UnsupportedAttachMount[] = []
-  const inspected = inspectedMounts(doc.Mounts)
-  for (const m of inspected)
-    switch (m.kind) {
-      case 'volume':
-      case 'bind':
-        mounts.push(m)
-        break
-      case 'tmpfs':
-        break // the fork's own fresh one, below
-      case 'unsupported':
-        unsupported.push(m)
-        break
-      default:
-        return assertNever(m)
-    }
+  const read = containerLaunchSpec(doc)
   const fullId = asString(doc.Id)
   const name = asString(doc.Name)
   const primaryContainer = { name: name.startsWith('/') ? name.slice(1) : name, id: fullId }
-  const [head, ...rest] = unsupported
-  if (head !== undefined)
-    return { kind: 'unsupported_mounts', primaryContainer, mounts: [head, ...rest] }
-  const host = asRecord(doc.HostConfig)
-  const tmpfs = attachTmpfsMounts(inspected, host.Tmpfs)
+  if (read.kind === 'unsupported_mounts') return { ...read, primaryContainer }
   const template: AttachForkTemplate = {
-    image: asString(doc.Image),
+    ...read.launch,
     primaryContainer,
-    env,
-    entrypoint: primaryEntrypoint(config),
-    cmd: configStrings(config, 'Cmd'),
-    workdir: asString(config.WorkingDir),
     user: await primaryUser(exec, fullId, asString(config.User), signal),
-    quotas: primaryQuotas(host),
-    mounts,
-    tmpfs,
-    networks: Object.keys(asRecord(settings.Networks)),
     internalPort: publication.containerPort,
     originBase: forkOriginBase(origin),
   }
@@ -210,7 +246,5 @@ async function primaryUser(
     ids = numericUidGid(`${uid}:${gid}`)
     if (ids === null) throw new Error(`lab attach fork: ${id} reported a non-numeric uid:gid`)
   }
-  if (ids.uid === 0) return { kind: 'root' }
-  // A non-root uid in group 0 keeps its owner uid (and so its file access); only the root group is replaced.
-  return { kind: 'non_root', user: `${ids.uid}:${ids.gid === 0 ? NON_ROOT_GID : ids.gid}` }
+  return classifyContainerUser(ids, NON_ROOT_GID)
 }

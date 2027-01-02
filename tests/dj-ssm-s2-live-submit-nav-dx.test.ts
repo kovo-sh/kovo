@@ -7,22 +7,23 @@
  *    `location = next` confirms; same-origin, external non-canary and failed (401) submit clean twins reject.
  *  - Reject lattice: the live-nav and script-page codes are `flash_suppliable` (never refuted, never a lead).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { assertNoPageRendered, unenteredPage } from './helpers/real-prove-host-a.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
@@ -70,15 +71,16 @@ const exchangeOf = (
 }
 
 /** A script page lease whose entry never commits (no pairing, but the round's pages still navigated). */
-const uncommitted = { brokeredEntry: () => null } as unknown as LiveNavCustody
+const uncommitted = unenteredPage()
 
-/** One `kovo.http`-arm round on a fake core; `control: null` leaves the control to the host planner. */
+/** One `user.fetch`-arm round on a core with no wire; `control: null` leaves the control to the host planner. */
 async function settleHttpRound(opts: {
   readonly sidePages: number
   readonly variant: (canary: string) => ArmShape
   readonly control: ArmShape | null
 }) {
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],
@@ -97,18 +99,18 @@ async function settleHttpRound(opts: {
   if (opts.control) exchanges.push(exchangeOf('redir-control', 'control', 2, '/home', opts.control))
   ;(state as unknown as { exchanges: unknown[] }).exchanges = exchanges
   // No send ports: a planner HTTP twin armed in this round would throw before it ever reached the kernel.
-  const core = {
+  const counters: string[] = []
+  const core = testProveHostCore({
     runId: 'run-dj-ssm-s2',
     targetOrigin: ORIGIN,
-    evidence: { kind: 'unbound', reason: 'test' },
-    kernelSnapshots: { kind: 'unbound', reason: 'test' },
-    onCounter: () => undefined,
-  } as unknown as ProveHostCore
+    onCounter: c => void counters.push(c),
+  })
   const out = await settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',
   })
+  assertNoPageRendered(counters)
   return { out, sent: state.exchanges.length - exchanges.length }
 }
 
@@ -119,7 +121,7 @@ const REDIRECT_302 = (canary: string): ArmShape => ({
 })
 
 describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
-  it('TP: kovo.http arms with no script page still confirm', async () => {
+  it('TP: user.fetch arms with no script page still confirm', async () => {
     const { out } = await settleHttpRound({
       sidePages: 0,
       variant: REDIRECT_302,
@@ -128,7 +130,7 @@ describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
-  it('clean twin: a scripted round with a lone kovo.http variant never arms the planner twin', async () => {
+  it('clean twin: a scripted round with a lone user.fetch variant never arms the planner twin', async () => {
     const { out, sent } = await settleHttpRound({
       sidePages: 1,
       variant: REDIRECT_302,

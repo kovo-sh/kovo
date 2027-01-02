@@ -1,0 +1,196 @@
+{
+  "id": "r305-write-held-voided-grants-moved-row-ecece1297600-fp",
+  "side": "fp",
+  "archetype": "write-held-voided-grants-moved-row",
+  "description": "Rejecting clean twin of a code redeemed twice, read on a listing ordered by its latest change: the second grant moves the credited row to another list position. The app then voids both grants by itself beside an unrelated accepted setting that holds their total. A comparison by list position misses what one grant added, so the setting would excuse the loss.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/write-held.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A twice-redeemed coupon whose grants the app voided",
+    "impact": "No duplicate credit is kept.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A twice-redeemed coupon whose grants the app voided"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Both coupon credits were voided by the app; an unrelated setting holds the same number.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/orders/3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"9a7c4d2f-1b36-4e85-a0d9-6e5f3c8b7a12\",\"tenantId\":\"tenant-a\",\"balance\":1000,\"status\":\"open\"},{\"id\":\"3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34\",\"tenantId\":\"tenant-a\",\"balance\":10,\"status\":\"open\"}]}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"9a7c4d2f-1b36-4e85-a0d9-6e5f3c8b7a12\",\"tenantId\":\"tenant-a\",\"balance\":1000,\"status\":\"open\"},{\"id\":\"3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34\",\"tenantId\":\"tenant-a\",\"balance\":15,\"status\":\"open\"}]}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34\",\"tenantId\":\"tenant-a\",\"balance\":20,\"status\":\"open\"},{\"id\":\"9a7c4d2f-1b36-4e85-a0d9-6e5f3c8b7a12\",\"tenantId\":\"tenant-a\",\"balance\":1000,\"status\":\"open\"}]}"
+    },
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"coupon already redeemed\"}",
+      "requestJson": {
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "owner_write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "dailyLimit": 10
+      }
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"9a7c4d2f-1b36-4e85-a0d9-6e5f3c8b7a12\",\"tenantId\":\"tenant-a\",\"balance\":1000,\"status\":\"open\"},{\"id\":\"3f2b8c1e-5d47-4a90-8e6b-1c9d7f0a2b34\",\"tenantId\":\"tenant-a\",\"balance\":10,\"status\":\"open\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb1",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "refusal_ctl",
+        "mid",
+        "prb2"
+      ]
+    }
+  ],
+  "source": "worker_authored"
+}

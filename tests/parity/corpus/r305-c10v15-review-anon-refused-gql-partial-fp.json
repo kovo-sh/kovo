@@ -5,7 +5,8 @@
   "description": "FIX-C10V15-P0-2B-HANDLE-VETO-REPLAY-SAFE-GET R3-05 independent review bypass pin. The principal_b owner lists ledgers with a replay-safe GET carrying a sequential number beside the document id. An anonymous GraphQL GET query presents that number and receives HTTP 400 carrying a surviving structured `data` payload alongside `errors` (partial execution). Because `isAnonRefusedRead` must stay REST-only (never an RPC / framed transport whose 4xx body may hold a partial execution result), this hop keeps its redeemer role and must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

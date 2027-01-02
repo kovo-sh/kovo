@@ -6,9 +6,15 @@
  * input exhaustion is `truncated`; output past `limit` (the caller's remaining decoded-byte budget) is `over_limit`.
  */
 import { crc32, inflateRaw, type InflateFailure } from './inflate.ts'
+import { strictUtf8 } from './zip-directory.ts'
 
 export type GzipDecode =
-  | { readonly ok: true; readonly out: Uint8Array }
+  | {
+      readonly ok: true
+      readonly out: Uint8Array
+      /** Every member's `FNAME` / `FCOMMENT`; `null`: a header carries `FEXTRA` bytes or a non-UTF-8 text. */
+      readonly headerTexts: readonly string[] | null
+    }
   | { readonly ok: false; readonly reason: InflateFailure }
 
 const FHCRC = 0x02
@@ -26,7 +32,9 @@ export const isGzipMagic = (b: Uint8Array): boolean => MAGIC.every((c, k) => b[k
 const u32le = (b: Uint8Array, at: number): number =>
   (b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24)) >>> 0
 
-type Step = { readonly next: number } | { readonly reason: InflateFailure }
+type Step =
+  | { readonly next: number; readonly texts: readonly string[] | null }
+  | { readonly reason: InflateFailure }
 /** Offset of the first DEFLATE byte of the member at `at`. */
 function memberHeader(b: Uint8Array, at: number): Step {
   // Bytes that cannot open a member (trailing garbage or zero padding) are malformed, a cut member header truncated.
@@ -35,6 +43,7 @@ function memberHeader(b: Uint8Array, at: number): Step {
   if (b[at + 3]! & FRESERVED) return { reason: 'malformed' }
   const flg = b[at + 3]!
   let pos = at + HEADER_BYTES
+  const texts: (string | null)[] = flg & FEXTRA ? [null] : []
   if (flg & FEXTRA) {
     if (pos + 2 > b.length) return { reason: 'truncated' }
     pos += 2 + (b[pos]! | (b[pos + 1]! << 8))
@@ -43,6 +52,7 @@ function memberHeader(b: Uint8Array, at: number): Step {
     if (!(flg & bit)) continue
     const nul = b.indexOf(0, pos)
     if (nul < 0) return { reason: 'truncated' }
+    texts.push(strictUtf8(b.subarray(pos, nul)))
     pos = nul + 1
   }
   if (flg & FHCRC) {
@@ -51,17 +61,22 @@ function memberHeader(b: Uint8Array, at: number): Step {
     if ((crc32(b.subarray(at, pos)) & 0xffff) !== want) return { reason: 'malformed' }
     pos += 2
   }
-  return pos > b.length ? { reason: 'truncated' } : { next: pos }
+  if (pos > b.length) return { reason: 'truncated' }
+  const known = texts.filter(t => t !== null)
+  return { next: pos, texts: known.length === texts.length ? known : null }
 }
 
 /** Decode a whole gzip stream into at most `limit` bytes; any doubt fails closed. */
 export function gunzip(b: Uint8Array, limit: number): GzipDecode {
   const parts: Uint8Array[] = []
   let at = 0,
-    total = 0
+    total = 0,
+    headerTexts: readonly string[] | null = []
   do {
     const head = memberHeader(b, at)
     if ('reason' in head) return { ok: false, reason: head.reason }
+    headerTexts =
+      headerTexts === null || head.texts === null ? null : [...headerTexts, ...head.texts]
     const body = inflateRaw(b, head.next, b.length, limit - total)
     if (!body.ok) return body
     if (body.next + TRAILER_BYTES > b.length) return { ok: false, reason: 'truncated' }
@@ -77,5 +92,5 @@ export function gunzip(b: Uint8Array, limit: number): GzipDecode {
     out.set(p, o)
     o += p.length
   }
-  return { ok: true, out }
+  return { ok: true, out, headerTexts }
 }

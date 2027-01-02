@@ -26,6 +26,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import { answeredExchangeOf } from '../src/server/boundary/browser/wire-tap-delivery.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
@@ -106,10 +107,11 @@ async function visitHarness(
   const factLog = new HostFactLog()
   const persisted: BrokerExchangeResult[] = []
   const ledger: LiveRoleDenialExchange[] = []
-  const denials = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const denials = new LiveRoleDenialLedger({})
   denials.recordExchange = ex => void ledger.push(ex)
   const records: WireTapRecord[] = []
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: { personas: new Map() },
     count: () => undefined,
     factLog,
@@ -129,6 +131,7 @@ async function visitHarness(
     pageOrigin: origin,
     persona: undefined,
     brokerScope: { session: 'r1-alice', runId: `run-${randomUUID()}` },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
@@ -139,7 +142,8 @@ async function visitHarness(
     // Mirrors `runIsolatedVisit`: every non-asset exchange reaches the run's `onExchange` (the live recorder).
     onRecord: (rec, ev, raw) => {
       records.push(rec)
-      if (ev.exchange && !ev.assetHydration) exchangeIds.push(recorder.record(ev.exchange, raw))
+      const exchange = answeredExchangeOf(ev)
+      if (exchange && !ev.assetHydration) exchangeIds.push(recorder.record(exchange, raw))
     },
   }
   const route: WireTapRoute = {
@@ -202,11 +206,12 @@ describe('rendered-visit host facts keep the wire body length', () => {
     const { persisted, recorder } = await visitHarness(t, formPage(TOKEN))
     const factLog = new HostFactLog()
     const again = createBrowserVisitRecorder({
+      chargeUnrecorded: () => undefined,
       grant: { personas: new Map() },
       count: () => undefined,
       factLog,
       persist: () => 'ex_again',
-      liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+      liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
     })
     again.record(persisted[0]!, null)
     assert.ok(!factLog.getExchange('ex_again')?.rawResponseBody?.includes(TOKEN))

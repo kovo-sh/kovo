@@ -1,0 +1,159 @@
+{
+  "id": "r305-c60-81b2cc5c18-deep-echoed-credit-tp",
+  "side": "tp",
+  "source": "adversarial_regression",
+  "archetype": "c60-81b2cc5c18-deep-echoed-credit",
+  "description": "Two race-batched top-ups name only a voucher code; each response echoes the wallet record id and its credit of 10 at depth 5 of a connection ({data:{topUp:{edges:[{node:{amount}}]}}}). The balance moves 0 -> 30, ten more than the 20 the server credited: the deep echo is counted and balance_minting still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-4.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Concurrent voucher top-ups mint balance beyond the credited amount",
+    "impact": "Two concurrent top-ups of 10 raise the balance by 30.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent voucher top-ups mint balance beyond the credited amount"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-81b2cc5c18-tp"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-81B2CC5C18-DEEP-ECHOED-CREDIT-TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent top-ups minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":0}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/top-up",
+      "persona": "member_a",
+      "requestJson": {
+        "code": "ten"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"data\":{\"topUp\":{\"edges\":[{\"node\":{\"amount\":10}}]}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "raceBatchId": "batch-c60-81b2cc5c18"
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/top-up",
+      "persona": "member_a",
+      "requestJson": {
+        "code": "ten"
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 225,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"data\":{\"topUp\":{\"edges\":[{\"node\":{\"amount\":10}}]}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "raceBatchId": "batch-c60-81b2cc5c18"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":30}"
+    }
+  ]
+}

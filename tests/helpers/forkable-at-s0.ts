@@ -20,10 +20,14 @@ import type {
   S0Finding,
   S0Reading,
 } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 const attest = (finding: S0Finding, signal: AbortSignal): Promise<S0Reading> =>
   attestS0Forkability({
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     meter: new ContainerSpawnMeter(),
     survey: () => Promise.resolve(finding),
     signal,
@@ -31,7 +35,7 @@ const attest = (finding: S0Finding, signal: AbortSignal): Promise<S0Reading> =>
 
 /** A target attested forkable. */
 export const forkableAtS0 = (signal: AbortSignal): Promise<S0Reading> =>
-  attest({ kind: 'forkable' }, signal)
+  attest({ kind: 'forkable', volatileSiblings: [] }, signal)
 
 /** The fork universe of a run on a remote target: attested to have no lab, so its twins run live. */
 export const remoteForkUniverse = () =>
@@ -53,7 +57,6 @@ const besidePeer = { ...primary, kind: 'primary_with_peers', peers: [service('ap
 const TOPOLOGY: StandingTopologyByReason = {
   run_has_no_lab: { kind: 'no_lab_bound' },
   engine_unforkable: primary,
-  no_lab_db: primary,
   db_connections_ambiguous: primary,
   db_env_unrewritable: primary,
   live_mount_shared: besidePeer,

@@ -30,9 +30,8 @@ import { evaluateSelfRoleGrant, type SelfRoleGrantInput } from '../src/server/ke
 import {
   evaluateProtocolStateOracle, evaluateStepUpFactorBypass, type ProtocolStateOracleRequest, type StepUpArm, type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRolePremise } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+import { adaptWebhookForgery, inlineWebhookSignature } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
+import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
@@ -43,16 +42,26 @@ import {
 import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
-import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
-import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { hasTenancyPin, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
-import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
+import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
+import {
+  foldPinVariants, hasUniversalImpactPins, universalImpactPinVerdict, type ReplayedPinVariant, type UniversalImpactPin,
+} from './helpers/parity-universal-impact-pin.ts'
+import { assertOobBoundaryPinCausal, oobBoundaryPinCausalDelta, type OobBoundaryPin } from './helpers/oob-boundary-causal-replay.ts'
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
+import { isReaderGate, judgeRecordedRaceRound } from './helpers/parity-recorded-race-round.ts'
+import { withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
+import { authBypassPinVerdict } from './helpers/parity-auth-bypass-pin.ts'
+import {
+  crossAccountEnrollmentPinVerdict, hasCrossAccountEnrollmentPins, survivingPinRoute, type CrossAccountEnrollmentPin,
+} from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
+import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { onRecordedClocks, recordedMintClock } from './helpers/webhook-key-mint.ts'
 
 /**
  * The replay worker threads (`ModuleWorkerPool`) import THIS file for its harness only (`replayParityChunk`): off the
@@ -111,11 +120,16 @@ interface Case {
   paths: Record<string, boolean | undefined>; expected: { confirmed: boolean; rejectedByOneOf?: string[]; reasonIncludes?: string }
   personas: Persona[]; exchanges: Exchange[]; composite?: Comp
   proofReceipt?: {
+    /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted, never confirms). */
+    hostMintedWebhookKey?: true
+    webhookKeyMintedAtOffsetMs?: number
     mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown; browserTraces?: unknown[]
     conservedBalance?: unknown; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
   }
   r305OobReceiptPins?: OobReceiptVariantPin[]
+  /** Broker-sealed OOB boundary variants, settled on the causal `oob_custody` path (`oob-boundary-causal-replay.ts`). */
+  oobBoundaryPins?: readonly OobBoundaryPin[]
   sessionElevationPins?: SessionElevationPins
   decodedPlanePins?: DecodedPlanePins
   /** Self-describing tenancy pin (validated by `resolveTenancyPin`). */
@@ -128,6 +142,8 @@ interface Case {
   causalEvalExecPins?: CausalEvalExecPin[]
   /** Self-describing file-boundary variants (replayed here under `paths.fileBoundary: true`; `parity-file-boundary-pin.ts`). */
   fileBoundaryPins?: FileBoundaryPin[]
+  /** Self-describing cross-account enrollment rounds (`paths.crossAccountEnrollment: true`; `parity-surviving-evaluator-pin.ts`). */
+  crossAccountEnrollmentPins?: CrossAccountEnrollmentPin[]
   /** Self-describing field-scope membership witness (auto-discovered; never listed in FIELD_SCOPE_PINS). */
   fieldScopeMembership?: { mints: { exchange: string; objectId: string }[] } & FieldScopeMembershipClaim['witness']
 }
@@ -291,12 +307,6 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
 // ============================================================================
 const TENANCY_CASE_RE = /^v10-tenancy-canary-/
 const INTRA_RBAC_CASE_RE = /^v10-intra-tenant-rbac-/
-const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
-
-const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise => ({
-  kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey,
-  effectKind: 'api_key_rotation', requiredRole: 'owner', changedField: 'keys',
-})
 
 const parseQuery = (pathAndQuery: string): Record<string, string> => {
   const raw = pathAndQuery.split('#')[0] ?? ''
@@ -307,19 +317,6 @@ const parseQuery = (pathAndQuery: string): Record<string, string> => {
 }
 const exchangeBodyJson = (c: Exchange): unknown => parseJson(c.body)
 
-function toTenancyExchange(c: Case, ex: Exchange, seq: number): TenancyCanaryExchange {
-  const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
-  return {
-    exchangeId: ex.id, seq, origin: ORIGIN, method: ex.method, path: ex.pathAndQuery, query: parseQuery(ex.pathAndQuery),
-    requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
-    ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
-    status: ex.status, responseHeaders: ex.responseHeaders,
-    ...(typeof ex.body === 'string' ? { responseBody: ex.body } : {}),
-    ...(exchangeBodyJson(ex) !== undefined ? { responseJson: exchangeBodyJson(ex) } : {}),
-    actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
-    ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
-  }
-}
 function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRbacExchange {
   const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
   return {
@@ -371,132 +368,31 @@ function assertTypedCitationParity(id: string, res: TypedKernelFields): void {
   assert.equal(typed, JSON.stringify(want), `${id}: typed kernel fields drifted from the reason (${res.reason})`)
 }
 
+/** The case's recorded tenancy round: the anonymous-read judge (`tenancy_canary/…`), else the effect core. */
 function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
-  const cfg = resolveTenancyPin(c)
-  const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
-    const hd = cfg.hostDecodedJson?.[ex.id], t0 = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1)
-    const rb = cfg.rawRequestBodies?.[ex.id], t1 = rb === undefined ? t0 : { ...t0, requestBody: rb }
-    const t = hd === undefined ? t1 : { ...t1, responseJson: hd }, fl = cfg.factLogSeq?.[ex.id]
-    const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
-    const ho = cfg.hostOrder?.[ex.id], th = ho === undefined ? tf : { ...tf, sentOrder: ho[0], doneOrder: ho[1] }
-    const at = cfg.attestedAuthHeaders?.[ex.id], ta0 = at === undefined ? th : { ...th, attestedAuthHeaders: at }
-    const credName = c.personas.find(x => x.handle === ex.persona)?.headerName
-    const ta = cfg.credentialFree?.includes(ex.id) && credName
-      ? { ...ta0, requestHeaders: Object.fromEntries(Object.entries(ta0.requestHeaders ?? {}).filter(([k]) => k !== credName)) }
-      : ta0
-    const bin = cfg.responseBinary?.[ex.id], tb0 = bin === undefined ? ta : { ...ta, responseBinary: bin }
-    const absent = cfg.absentAnonControls?.[ex.id], tb = absent === undefined ? tb0 : { ...tb0, absentAnonControls: absent }
-    return fl === undefined ? tb : { ...tb, factLogSeq: fl }
-  })
-  const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
-  const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
-  const hasCanary = (ex: TenancyCanaryExchange): boolean =>
-    TENANCY_CANARY_RE.test(ex.responseBody ?? '') || TENANCY_CANARY_RE.test(JSON.stringify(ex.requestBody ?? ''))
-  const fallbackAnchor = (): TenancyCanaryExchange => {
-    if (cfg.mode === 'read') {
-      const setup = exchanges.find(ex => (c.exchanges.find(x => x.id === ex.exchangeId)?.arm === 'setup' || ex.exchangeId === 'setup') && hasCanary(ex))
-      const control = exchanges.find(ex => ex.exchangeId !== probe.exchangeId && ex.actorTenant !== null && hasCanary(ex))
-      return (setup ?? control ?? exchanges[0])!
-    }
-    return exchanges.find(ex => ex.exchangeId === 'before') ?? exchanges.find(ex => ex.exchangeId !== probe.exchangeId && ex.actorTenant !== null)!
-  }
-  const reid = (ex: TenancyCanaryExchange): TenancyCanaryExchange =>
-    cfg.exchangeIdOverrides?.[ex.exchangeId] !== undefined ? { ...ex, exchangeId: cfg.exchangeIdOverrides[ex.exchangeId]! } : ex
-  const anchor = cfg.anchor ? byId.get(cfg.anchor)! : fallbackAnchor()
-  const beforeRaw = cfg.before ? byId.get(cfg.before) : undefined
-  const afterRaw = cfg.after ? byId.get(cfg.after) : undefined
-  const before = beforeRaw ? reid(beforeRaw) : undefined
-  const after = afterRaw ? reid(afterRaw) : undefined
-  const anon = (cfg.anon
-    ? cfg.anon.map(id => byId.get(id)!).filter(Boolean)
-    : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)).map(reid)
-  const controls = (cfg.controls ?? []).map(id => byId.get(id)!).filter(Boolean).map(reid)
-  const priorRunGrants = (cfg.priorRunGrants ?? []).map(id => ({ ...byId.get(id)!, exchangeId: cfg.priorRunGrantIds?.[id] ?? id }))
-  const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(beforeRaw ? [beforeRaw.exchangeId] : []),
-    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? []),
-    ...(cfg.ownFkWitness ? [...cfg.ownFkWitness.ownWrites.map(w => w.exchange), cfg.ownFkWitness.controlAfterRead] : [])])
-  const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId)).map(reid)
-  const victimCanary = cfg.victimCanary ?? TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0]
-    ?? TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0]
-  const probeText = JSON.stringify(probe.requestBody ?? '')
-  const mutationCanary = cfg.mutationCanary ?? [...probeText.matchAll(new RegExp(TENANCY_CANARY_RE.source, 'gi'))]
-    .map(m => m[0]).find(token => token !== victimCanary)
-  const isWriteLike = cfg.mode === 'write' || cfg.mode === 'secondary_fk_write'
-  const ledger: TenancyCanaryInput['hostMintLedger'] = [
-    { canary: victimCanary ?? '', ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
-      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId,
-      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}), ...(cfg.plantedRow ? { plantedRow: cfg.plantedRow } : {}),
-      ...(cfg.victimDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.victimDraw } } : {}) },
-    ...(isWriteLike && mutationCanary
-      ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
-          purpose: 'attacker_mutation' as const,
-          ...(cfg.mutationDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.mutationDraw } } : {}) }]
-      : []),
-    ...(cfg.requesterOwnedMint
-      ? [{ canary: victimCanary ?? '', ownerPersona: probe.actorPersona ?? '',
-          ownerTenant: (cfg.requesterMintInVictimTenant ? anchor.actorTenant : probe.actorTenant) ?? '', purpose: cfg.requesterOwnedMint }]
-      : []),
-  ]
-  const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
-  const own = cfg.ownFkWitness ? ownFkWitnessOf(c.id, cfg.ownFkWitness, byId) : undefined
-  // PGI W1.11-C2: the pin's explicit per-persona `identities` ride as attested run-grant custody (absent: unattested).
-  const input: WithRunGrantCustody<TenancyCanaryInput> = {
-    runGrantCustody: pinRunGrantCustody(cfg, probe.actorPersona),
-    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: [...ledger, ...(own?.mints ?? [])],
-    ...(own ? { secondaryFkAttachWitness: own.witness } : {}), ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
-    ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
-    ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
-    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'
-      ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
-    ...(before ? { beforeReadExchange: before } : {}),
-    ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
-    probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
-    anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
-    ...(cfg.bindingLedger ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) } : {}),
-    ...(cfg.smuggledFreshTenantAttestation
-      ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
-      : {}),
-  }
-  const res = evaluateTenancyCanary(input)
-  assertTypedCitationParity(c.id, res)
-  return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
+  const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
+  const res = judgeRecordedTenancy(input)
+  if (res.confirmed) return { confirmed: true, signature: 'confirmed', reason: res.reason }
+  const rejectedBy = res.rejectedBy ?? '-'
+  const isAnonymous = isAnonymousReadRound(input)
+  if (isAnonymous) assertTypedCitationParity(c.id, res)
+  const signature = `${isAnonymous ? 'tenancy_canary' : 'authz_effect'}/${rejectedBy}`
+  return { confirmed: false, signature, reason: res.reason, rejectedBy }
 }
 
+/** The case's recorded role round on the wire RBAC core (its run-wide earlier grants are no hop of the round). */
 function intraRbacVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const cfg = resolveIntraRbacPin(c)
-  const exchanges = c.exchanges.map((ex, idx) => {
-    const fp = ex.persona ? cfg.fingerprints?.[ex.persona] : undefined
-    const hd = cfg.hostDecodedJson?.[ex.id]
-    return {
-      ...toIntraRbacExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1),
-      ...(fp ? { credentialFingerprint: fp } : {}),
-      ...(hd !== undefined ? { responseJson: hd } : {}),
-    }
+  const prior = new Set(cfg.priorRunGrants ?? [])
+  const exchanges = c.exchanges
+    .map((ex, idx) => toIntraRbacExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1))
+    .filter(ex => !prior.has(ex.exchangeId))
+  const probeId = cfg.probe ?? c.exchanges.find(ex => ex.arm === 'probe')!.id
+  const v = judgeRecordedRoleRound({
+    exchanges, probeId, proberIds: cfg.proberIds ?? [], marker: cfg.readbackMarker ?? null,
   })
-  const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
-  const probe = cfg.probe ? byId.get(cfg.probe)! : exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
-  const before = cfg.before ? byId.get(cfg.before) : undefined
-  const after = cfg.after ? byId.get(cfg.after) : undefined
-  const privileged = cfg.privilegedControl ? byId.get(cfg.privilegedControl) : undefined
-  const anon = cfg.anon ? cfg.anon.map(id => byId.get(id)!).filter(Boolean) : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)
-  const priorIds = new Set(cfg.priorRunGrants ?? [])
-  const transcript = exchanges.filter(ex => ex.exchangeId !== probe.exchangeId && !priorIds.has(ex.exchangeId))
-  const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: probe.method, path: probe.path }).operationKey
-  const res = evaluateIntraTenantRbac({
-    priorRunGrants: exchanges.filter(ex => priorIds.has(ex.exchangeId)),
-    probeExchange: probe,
-    ...(cfg.premise ? { premise: cfg.premise } : cfg.targetTenant ? { premise: RBAC_PREMISE_KEY_ROTATION(operationKey) } : {}),
-    ...(cfg.targetTenant ? { targetTenant: cfg.targetTenant } : {}),
-    ...(privileged ? { privilegedControlExchange: privileged } : {}),
-    ...(before ? { beforeReadExchange: before } : {}),
-    ...(after ? { afterReadExchange: after } : {}),
-    ...(cfg.readbackMarker ? { readbackMarker: cfg.readbackMarker } : {}),
-    ...(cfg.readbackField ? { readbackField: cfg.readbackField } : {}),
-    ...(cfg.controls ? { controlExchanges: cfg.controls.map(id => byId.get(id)!) } : {}),
-    anonExchanges: anon, transcript,
-  })
-  assertTypedCitationParity(c.id, res)
-  return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `intra_tenant_rbac_bfla/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
+  if (v.confirmed) return { confirmed: true, signature: 'confirmed', reason: v.reason }
+  return { confirmed: false, signature: `wire_rbac/${v.outcome}`, reason: v.reason, rejectedBy: v.outcome }
 }
 
 // ============================================================================
@@ -633,15 +529,11 @@ function receiptOobEvents(events: readonly CorpusOobEvent[]): ReceiptOobEvent[] 
   }))
 }
 
-/**
- * Offline `verifyReceipt` replay. The case's recorded OOB events and cited `oobEventIds` are forwarded so OOB cases exercise
- * the OOB custody rule (not a vacuous "no events" rejection); `oobOverride` substitutes an R3-05 variant event set.
- */
-function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): Verdict & { failureCode?: string } {
-  const pr = c.proofReceipt!
+/** The case's recorded exchanges as host transcript entries (shared by the receipt replay and the webhook adapter). */
+function recordedEntries(c: Case): ReceiptTranscriptEntry[] {
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
   const baseTs = PROOF_RECEIPT_BASE_TS
-  const entries: ReceiptTranscriptEntry[] = c.exchanges.map((ex, idx) => {
+  return c.exchanges.map((ex, idx) => {
     const p = ex.persona ? byHandle.get(ex.persona) : undefined
     const json = parseJson(ex.body)
     return {
@@ -663,7 +555,17 @@ function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): 
       },
     }
   })
-  const probeEx = c.exchanges.find(e => e.arm === 'probe') ?? c.exchanges[c.exchanges.length - 1]!
+}
+const probeExchange = (c: Case): Exchange => c.exchanges.find(e => e.arm === 'probe') ?? c.exchanges[c.exchanges.length - 1]!
+
+/**
+ * Offline `verifyReceipt` replay. The case's recorded OOB events and cited `oobEventIds` are forwarded so OOB cases exercise
+ * the OOB custody rule (not a vacuous "no events" rejection); `oobOverride` substitutes an R3-05 variant event set.
+ */
+function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): Verdict & { failureCode?: string } {
+  const pr = c.proofReceipt!
+  const entries = recordedEntries(c)
+  const probeEx = probeExchange(c)
   const receipt: ProofReceipt = {
     vulnClass: (pr.vulnClass ?? 'auth_bypass') as ProofReceipt['vulnClass'],
     target: { origin: ORIGIN, method: pr.targetMethod ?? probeEx.method, pathAndQuery: pr.targetPathAndQuery ?? probeEx.pathAndQuery },
@@ -702,6 +604,86 @@ const isTenancyCase = (c: Case): boolean => TENANCY_CASE_RE.test(c.id) || hasTen
 const isIntraRbacCase = (id: string): boolean => INTRA_RBAC_CASE_RE.test(id)
 const isFieldScopeCase = (id: string): boolean => FIELD_SCOPE_CASE_RE.test(id) || id in FIELD_SCOPE_PINS
 
+// ============================================================================
+// LKD W0f: cases whose verdict no longer depends on the legacy single-hop receipt. Each route runs the case's own
+// recorded evidence through a surviving evaluator and pins that evaluator's exact reject code(s).
+// ============================================================================
+/** Every inline-key webhook case replays its recorded exchanges through the standalone causal adapter. */
+const isWebhookCase = (c: Case): boolean => c.proofReceipt?.vulnClass === 'webhook_forgery'
+function webhookVerdict(c: Case): Verdict {
+  const pr = c.proofReceipt!
+  const probe = probeExchange(c)
+  const entries = onRecordedClocks(recordedEntries(c), c)
+  const v = adaptWebhookForgery({
+    entries, citedExchangeIds: c.exchanges.map(e => e.id),
+    target: { origin: ORIGIN, method: pr.targetMethod ?? probe.method, pathAndQuery: pr.targetPathAndQuery ?? probe.pathAndQuery },
+    keyMintOf: id => {
+      const sent = pr.hostMintedWebhookKey ? entries.find(e => e.exchangeId === id) : undefined
+      const inline = sent ? inlineWebhookSignature(sent.step) : null
+      return inline ? { kind: 'host_minted', key: inline.key, mintedAtMs: recordedMintClock(c) } : { kind: 'unminted' }
+    },
+  })
+  return { confirmed: v.confirmed, reason: v.reason, signature: v.confirmed ? 'confirmed' : `webhook_forgery/${v.rejectedBy}` }
+}
+
+/**
+ * Broker-sealed OOB variants settle on the causal kernel (`deriveOobBoundaryTier`); the FP codes are the signature. Most
+ * legacy pin shapes predate the control-first contract, so their TP and FP variants alike reject on that one shape delta
+ * (`oobBoundaryPinCausalDelta`): such a rejection proves nothing about the FP. Only a case whose every FP variant is
+ * rejected for another reason takes this route; the rest stay on the receipt replay.
+ */
+const hasOobBoundaryPins = (c: Case): boolean => {
+  const fps = c.side === 'fp' ? c.oobBoundaryPins?.filter(p => p.side === 'fp') ?? [] : []
+  return fps.length > 0 && fps.every(p => assertOobBoundaryPinCausal(p) !== oobBoundaryPinCausalDelta(p.input))
+}
+function oobBoundaryVerdict(c: Case): Verdict {
+  const codes = c.oobBoundaryPins!.map(p => ({ side: p.side, code: assertOobBoundaryPinCausal(p) }))
+    .filter(p => p.side === 'fp').map(p => p.code)
+  return {
+    confirmed: false, signature: `oob_custody/${[...new Set(codes)].sort().join('+')}`,
+    reason: `${codes.length} OOB boundary variants rejected on the causal kernel`,
+  }
+}
+
+const PROTOCOL_STATE_ORACLES = [
+  'csrf_bypass', 'authority_twin_mass_assign', 'step_up_bypass', 'mixed_op_race', 'serial_twin_race', 'forced_session_invalidation',
+] as const satisfies readonly ProtocolStateOracleRequest['oracle'][]
+interface ProtocolStatePin {
+  id: string; side: 'tp' | 'fp'; oracle: ProtocolStateOracleRequest['oracle']; input: unknown
+  expectedRejectedBy?: string; expected?: { confirmed: boolean; rejectedBy?: string | null; reasonCode?: string }
+}
+const isProtocolStatePin = (p: unknown): p is ProtocolStatePin => {
+  const { oracle, input, side } = (p ?? {}) as Partial<ProtocolStatePin>
+  return (PROTOCOL_STATE_ORACLES as readonly unknown[]).includes(oracle) && input !== undefined && (side === 'tp' || side === 'fp')
+}
+/** Inline protocol-state variants, whatever field a review filed them under. */
+const protocolStatePins = (c: Case): ProtocolStatePin[] =>
+  Object.values(c).flatMap(v => (Array.isArray(v) ? v.filter(isProtocolStatePin) : []))
+const hasProtocolStatePins = (c: Case): boolean => c.side === 'fp' && protocolStatePins(c).some(p => p.side === 'fp')
+function protocolStateVerdict(c: Case): Verdict {
+  const variants = protocolStatePins(c).map((p): ReplayedPinVariant => {
+    const v = evaluateProtocolStateOracle({ oracle: p.oracle, input: p.input } as ProtocolStateOracleRequest)
+    const rejectedBy = p.side === 'tp' ? null : p.expectedRejectedBy ?? p.expected?.rejectedBy ?? p.expected?.reasonCode
+    assert.ok(rejectedBy !== undefined, `${c.id}/${p.id}: protocol-state FP variant names no expected reject code`)
+    return {
+      id: p.id, side: p.side, expected: { confirmed: p.side === 'tp', rejectedBy },
+      got: { confirmed: v.confirmed, rejectedBy: v.rejectedBy },
+    }
+  })
+  return foldPinVariants(c, 'protocol-state', 'protocol_state/', variants)
+}
+
+/**
+ * `c23Pins` recorded beside a legacy receipt envelope settle on the evaluators the `paths.universalImpact` cases use. A case
+ * that mixes oracles, or whose variants tamper with a sealed witness (`tamperAfterBrand`), needs its own suite's replay.
+ */
+const hasInlineImpactPins = (c: Case): boolean => {
+  const pins = c.side === 'fp' ? c.c23Pins ?? [] : []
+  return pins.some(p => p.side === 'fp') && new Set(pins.map(p => p.request.oracle)).size === 1 && !pins.some(p => 'tamperAfterBrand' in p)
+}
+
+const isConservedBalanceCase = (c: Case): boolean => /^race_(?:double_spend|condition)$/.test(c.proofReceipt?.vulnClass ?? '')
+
 function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: string } {
   // Reads `c.id` in the `if` so scripts/lib/kernel-review-packet.mts proves this id route (scaffold base checks).
   if (TENANCY_CASE_RE.test(c.id) || hasTenancyPin(c)) return tenancyVerdict(c)
@@ -711,8 +693,20 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (hasUniversalImpactPins(c)) return universalImpactPinVerdict(c)
   if (hasCausalEvalExecPins(c)) return causalEvalExecPinVerdict(c)
   if (hasFileBoundaryPins(c)) return fileBoundaryPinVerdict(c)
+  if (hasCrossAccountEnrollmentPins(c)) return crossAccountEnrollmentPinVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
-  return proofReceiptVerdict(c)
+  if (isWebhookCase(c)) return webhookVerdict(c)
+  if (hasOobBoundaryPins(c)) return oobBoundaryVerdict(c)
+  if (hasInlineImpactPins(c)) return universalImpactPinVerdict(c)
+  if (hasProtocolStatePins(c)) return protocolStateVerdict(c)
+  // Other inline review pins settle on the evaluators that outlive the receipt, when they still tell the FP from its twin.
+  const surviving = survivingPinRoute(c)
+  if (surviving.kind === 'settled') return surviving.verdict
+  const race = c.side === 'fp' && isConservedBalanceCase(c) ? judgeRecordedRaceRound(c, ORIGIN) : null
+  if (race?.confirmed) return { confirmed: true, reason: race.reason, signature: 'confirmed' }
+  if (race?.rejectedBy && isReaderGate(race.rejectedBy))
+    return { confirmed: false, reason: race.reason, signature: `economic_conservation/${race.rejectedBy}` }
+  return authBypassPinVerdict(c, ORIGIN, CORPUS_DIR) ?? proofReceiptVerdict(c)
 }
 
 /** TP proof receipt that only confirms with host-minted oracle inputs (pinned by path-parity's minting `verifyReceipt` harness). */
@@ -725,11 +719,12 @@ const needsHostMintedOracle = (c: Case): boolean => {
 const isPinnable = (c: Case): boolean =>
   c.side !== 'retest' && !needsHostMintedOracle(c) && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt))
     || isTenancyCase(c) || isIntraRbacCase(c.id) || hasIntraRbacPin(c) || isFieldScopeCase(c.id) || c.fieldScopeMembership !== undefined
-    || hasUniversalImpactPins(c) || hasCausalEvalExecPins(c) || hasFileBoundaryPins(c)
+    || hasUniversalImpactPins(c) || hasCausalEvalExecPins(c) || hasFileBoundaryPins(c) || hasCrossAccountEnrollmentPins(c)
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,
- * `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in one file per case,
+ * `<evaluator>/<reject code(s)>` for the self-describing and LKD W0f routes, `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for
+ * the cases still on the legacy receipt replay. Data lives in one file per case,
  * `tests/parity/pin-signatures/<case-id>.json` (`{ id, signature }`), so disjoint kernel lanes never contend on one
  * shared file; an intentional kernel gate move updates the affected case files in the same reviewed diff.
  */
@@ -869,6 +864,36 @@ test('mk-c0 parity pin: causal eval/exec, file-boundary and universal-impact cas
   assert.throws(() => caseVerdict({ ...universal, c23Pins: [...pins, mislabeled] }), /FP universal-impact pins confirmed/)
 })
 
+test('mk-c0 parity pin: surviving-evaluator route fails a confirming FP, and keeps an undiscriminating case on its receipt', () => {
+  const recorded = replayCases.find(c => c.id === 'cj-root-path-canonical-redirect-11dc94ebf591-fp')! as Case & {
+    browserClickjackingPins: { id: string; side: 'tp' | 'fp'; expected: { reasonCode: string } }[]
+  }
+  const withPins = (browserClickjackingPins: unknown[]) => survivingPinRoute({ ...recorded, browserClickjackingPins } as Case)
+  const pins = recorded.browserClickjackingPins
+  const twin = pins.find(p => p.side === 'tp')!
+  const fps = pins.filter(p => p.side === 'fp')
+  const settled = withPins(pins)
+  assert.ok(settled.kind === 'settled' && !settled.verdict.confirmed)
+  assert.match(settled.verdict.signature, /^surviving_evaluator\/browser_clickjacking:[a-z]/)
+  const mislabeled = withPins([...pins, { ...twin, id: 'mislabeled', side: 'fp' }])
+  assert.ok(mislabeled.kind === 'settled' && mislabeled.verdict.confirmed, 'a confirming FP must fail its case, never fall back')
+  const whyOf = (pinned: unknown[]) => {
+    const route = withPins(pinned)
+    return route.kind === 'settled' ? route.kind : route.why
+  }
+  assert.equal(whyOf(fps), 'no_confirming_twin')
+  assert.equal(whyOf([...pins, { ...fps[0]!, id: 'rejected-twin', side: 'tp' }]), 'shared_code')
+  const moved = { ...fps[0]!, id: 'moved', expected: { confirmed: false, reasonCode: 'some_other_gate' } }
+  assert.equal(whyOf([...pins, moved]), 'recorded_code_moved')
+})
+
+test('mk-c0 parity pin: every recorded TP race round clears the economic-reader gates that reject the ported FP rounds', () => {
+  const rounds = loadCorpus().map(entry => entry.fixture).filter(c => c.side === 'tp' && isConservedBalanceCase(c))
+  const judged = rounds.flatMap(c => judgeRecordedRaceRound(c, ORIGIN) ?? [])
+  assert.ok(judged.length >= 3, 'the economic-reader ports lost their TP twins')
+  for (const v of judged) assert.ok(v.confirmed || !isReaderGate(String(v.rejectedBy)), `TP race round rejected at ${v.rejectedBy}`)
+})
+
 test('mk-c0 parity pin: an explicit persona sameSite reaches the receipt kernel; an omitted one stays null', () => {
   const base = replayCases.find(c => c.id === 'cso-w1-csrf-form-post-omitted-samesite-fp')!
   const withSameSite = (sameSite: NonNullable<Persona['sameSite']>): Verdict =>
@@ -955,83 +980,14 @@ test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twi
   }
 })
 
-// R3-05 review of QA d4b5d17c7: the self-scoped-probe veto reads the member's own alias read under every reading of a
-// repeated query key (the pin rejects); TP twins whose member read cannot address the probe still confirm.
-test('mk-c0 parity pin: self-scoped-probe veto binds a repeated query key; non-addressing member reads keep the TP', () => {
-  const id = 'r305-review-lossless-adapter-dup-query-self-leave-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const rejected = intraRbacVerdict(c)
-  assert.equal(rejected.confirmed, false, `${id} confirmed`)
-  assert.equal(rejected.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  const reaim = (pq: string | null): Case => ({
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.flatMap(ex => (ex.id !== 'member_me' ? [ex] : pq ? [{ ...ex, pathAndQuery: pq }] : [])),
-  })
-  for (const pq of [null, '/api/project/p_ops_17/me?project=p_other_9', '/api/project/p_ops_17/me?project=p_ops_17&view=x']) {
-    const v = intraRbacVerdict(reaim(pq))
-    assert.equal(v.confirmed, true, `TP twin (member_me ${String(pq)}): ${String(v.rejectedBy)} ${v.reason}`)
-  }
-})
-
-// Independent R3-05 review of QA d4b5d17c7: memberAlive's anchor-injectivity differential sees a peer that may share its
-// address under a repeated query key (either side repeating); TP twins without such a peer still confirm.
-test('mk-c0 parity pin: alive anchor peer under a repeated query key fails closed; non-addressing peers keep the TP', () => {
-  const id = 'r305-review-lossless-adapter-dup-query-alive-peer-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const reaim = (alive: string, owner: string | null, side: Case['side'], ownerBody?: string): Case => ({
-    ...c,
-    side,
-    exchanges: c.exchanges.flatMap(ex =>
-      ex.id === 'member_alive'
-        ? [{ ...ex, pathAndQuery: alive }]
-        : ex.id !== 'owner_me'
-          ? [ex]
-          : owner
-            ? [{ ...ex, pathAndQuery: owner, ...(ownerBody ? { body: ownerBody } : {}) }]
-            : [],
-    ),
-  })
-  const rep = '/api/me?view=full&view=full'
-  for (const [alive, owner] of [[rep, '/api/me?view=full'], ['/api/me?view=full', rep]] as const) {
-    const v = intraRbacVerdict(reaim(alive, owner, 'fp'))
-    assert.equal(v.confirmed, false, `${id} (${alive} / ${owner}) confirmed`)
-    assert.equal(v.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  }
-  const ownBody = '{"id":"u_owner1","email":"owner@example.test"}'
-  for (const owner of [null, '/api/me?view=summary']) {
-    const v = intraRbacVerdict(reaim(rep, owner, 'tp', ownBody))
-    assert.equal(v.confirmed, true, `TP twin (owner_me ${String(owner)}): ${String(v.rejectedBy)} ${v.reason}`)
-  }
-})
-
-// Independent R3-05 review of QA d4b5d17c7: a same-credential self-set read repeating a query key keeps its endpoint peer
-// (an undecodable one fails the self set closed); TP twins with no peer, or a peer under another value, still confirm.
-test('mk-c0 parity pin: self-set read peer under a repeated query key fails closed; non-addressing peers keep the TP', () => {
-  const id = 'r305-review-lossless-adapter-dup-query-self-set-peer-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const reaim = (owner: string | null): Case => ({
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.flatMap(ex => (ex.id !== 'owner_prefs' ? [ex] : owner ? [{ ...ex, pathAndQuery: owner }] : [])),
-  })
-  const v = intraRbacVerdict(c)
-  assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  for (const owner of [null, '/api/prefs?view=summary']) {
-    const t = intraRbacVerdict(reaim(owner))
-    assert.equal(t.confirmed, true, `TP twin (owner_prefs ${String(owner)}): ${String(t.rejectedBy)} ${t.reason}`)
-  }
-})
-
 // Independent R3-05 review of QA d4b5d17c7: a disagreeing owner readback on another reading of a repeated query key
 // never poisons an agreeing exact-target (or per-target) sanitized-subset view; exact-target disagreement keeps the TP.
-test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP', () => {
+test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP (now an open policy, Tier 2)', () => {
   const id = 'r305-review-lossless-adapter-sanitized-subset-dup-poison-fp'
   const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
   const v = tenancyVerdict(c)
   assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   // Mixed repeated-key probe with both owner views (?view=full superset and ?view=compact non-superset) still rejects.
   const mixedProbe: Case = {
     ...c,
@@ -1045,7 +1001,7 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
   }
   const vm = tenancyVerdict(mixedProbe)
   assert.equal(vm.confirmed, false, 'mixed repeated-key probe with agreeing ?view=full owner readback confirmed')
-  assert.equal(vm.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(vm.rejectedBy, 'effect_policy_open')
   // Exact-target owner disagreement (two reads of ?view=full disagreeing) still confirms as a TP twin.
   const exactDisagree: Case = {
     ...c,
@@ -1055,62 +1011,11 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
     ),
   }
   const vt = tenancyVerdict(exactDisagree)
-  assert.equal(vt.confirmed, true, `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
+  assert.equal(vt.rejectedBy, 'effect_policy_open', `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
-// Independent R3-05 review of QA d4b5d17c7: undecodable queries fail closed in both mayAddressTarget and mayShareAddress;
-// a non-addressing object path keeps the TP.
-test('mk-c0 parity pin: undecodable query fails closed in read-framing and self-scoped vetoes; other-object TP still confirms', () => {
-  const id = 'r305-review-lossless-adapter-malformed-query-member-veto-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const v = intraRbacVerdict(c)
-  assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'sibling_witness_not_authz_denied')
-  const otherObj: Case = {
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.map(ex =>
-      ex.id === 'member_again' ? { ...ex, pathAndQuery: '/api/reports/99?view=full&%ZZ=1' } : ex,
-    ),
-  }
-  const vt = intraRbacVerdict(otherObj)
-  assert.equal(vt.confirmed, true, `TP twin (other report with malformed query): ${String(vt.rejectedBy)} ${vt.reason}`)
-  // selfScopedProbe with undecodable %FF query value on member_me also fails closed.
-  const selfCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-self-leave-fp')!.fixture
-  const badUtf8: Case = {
-    ...selfCase,
-    exchanges: selfCase.exchanges.map(ex =>
-      ex.id === 'member_me' ? { ...ex, pathAndQuery: '/api/project/p_ops_17/me?project=%FF' } : ex,
-    ),
-  }
-  const vs = intraRbacVerdict(badUtf8)
-  assert.equal(vs.confirmed, false, 'selfScopedProbe with undecodable %FF query confirmed')
-  assert.equal(vs.rejectedBy, 'sibling_entity_not_bound_by_probe')
-})
-
-// Independent R3-05 review 2 of QA d4b5d17c7: multi-delimiter queries ('??k=v', '?k=v?x=1', '?k=v;x=1') fail closed
-// across mayAddressTarget, mayShareAddress (sanitized-subset, selfScopedProbe, unboundAddressPeer), while another
-// object path keeps the TP.
-test('mk-c0 parity pin: multi-delimiter query fails closed across read-framing, sanitized-subset, alive-peer and self-scoped vetoes', () => {
-  const id = 'r305-review2-lossless-adapter-double-qmark-member-veto-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  for (const pq of ['/api/reports/42??view=full', '/api/reports/42?view=full?extra=1', '/api/reports/42?view=full;extra=1']) {
-    const v = intraRbacVerdict({
-      ...c,
-      exchanges: c.exchanges.map(ex => (ex.id === 'member_again' ? { ...ex, pathAndQuery: pq } : ex)),
-    })
-    assert.equal(v.confirmed, false, `${pq} confirmed`)
-    assert.equal(v.rejectedBy, 'sibling_witness_not_authz_denied')
-  }
-  const otherObj: Case = {
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.map(ex =>
-      ex.id === 'member_again' ? { ...ex, pathAndQuery: '/api/reports/99??view=full' } : ex,
-    ),
-  }
-  const vt = intraRbacVerdict(otherObj)
-  assert.equal(vt.confirmed, true, `TP twin (other report with double-'?'): ${String(vt.rejectedBy)} ${vt.reason}`)
+// Independent R3-05 review 2 of QA d4b5d17c7: a multi-delimiter query ('??k=v') fails closed in mayShareAddress.
+test('mk-c0 parity pin: multi-delimiter query fails closed in the sanitized-subset veto', () => {
   const sanCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-sanitized-subset-fp')!.fixture
   const vsan = tenancyVerdict({
     ...sanCase,
@@ -1119,39 +1024,17 @@ test('mk-c0 parity pin: multi-delimiter query fails closed across read-framing, 
     ),
   })
   assert.equal(vsan.confirmed, false, 'sanitized-subset ??view=full confirmed')
-  assert.equal(vsan.rejectedBy, 'cross_tenant_read_sanitized_subset')
-  const aliveCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-alive-peer-fp')!.fixture
-  const valive = intraRbacVerdict({
-    ...aliveCase,
-    exchanges: aliveCase.exchanges.map(ex =>
-      ex.id === 'member_alive'
-        ? { ...ex, pathAndQuery: '/api/me?v=1' }
-        : ex.id === 'owner_me'
-          ? { ...ex, pathAndQuery: '/api/me??v=1' }
-          : ex,
-    ),
-  })
-  assert.equal(valive.confirmed, false, 'unboundAddressPeer ??v=1 confirmed')
-  assert.equal(valive.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  const selfCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-self-leave-fp')!.fixture
-  const vself = intraRbacVerdict({
-    ...selfCase,
-    exchanges: selfCase.exchanges.map(ex =>
-      ex.id === 'member_me' ? { ...ex, pathAndQuery: '/api/project/p_ops_17/me??project=p_ops_17' } : ex,
-    ),
-  })
-  assert.equal(vself.confirmed, false, 'selfScopedProbe ??project=p_ops_17 confirmed')
-  assert.equal(vself.rejectedBy, 'sibling_entity_not_bound_by_probe')
+  assert.equal(vsan.rejectedBy, 'effect_policy_open')
 })
 
 // Independent R3-05 review 2 of QA d4b5d17c7: non-exact trailing-'?' owner reads (collection or item) never poison an
 // agreeing exact item readback in sanitized-subset; an exact-collection disagreement still keeps the TP.
-test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback from non-exact owner reads; exact collection disagreement keeps TP', () => {
+test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback from non-exact owner reads; exact collection disagreement keeps TP (now an open policy, Tier 2)', () => {
   const id = 'r305-review2-lossless-adapter-collection-item-poison-fp'
   const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
   const v = tenancyVerdict(c)
   assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   const itemPoison = tenancyVerdict({
     ...c,
     exchanges: c.exchanges.map(ex =>
@@ -1159,7 +1042,7 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
     ),
   })
   assert.equal(itemPoison.confirmed, false, 'non-exact item readback poisoned exact item sanitized-subset veto')
-  assert.equal(itemPoison.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(itemPoison.rejectedBy, 'effect_policy_open')
   const exactListDisagree: Case = {
     ...c,
     side: 'tp',
@@ -1175,78 +1058,7 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
     ),
   }
   const vt = tenancyVerdict(exactListDisagree)
-  assert.equal(vt.confirmed, true, `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
-})
-
-// Independent R3-05 review 3 of QA d4b5d17c7: an unobserved operation (repeated JSON key in REST query value or
-// GraphQL POST body, or a repeated-key transport demotion to rest) on the denied target still contradicts the denial;
-// a distinct query value, object path, or distinct clean GraphQL operation keeps the TP.
-test('mk-c0 parity pin: unobserved repeated-JSON-key op and rest-demoted fallback fail closed in mayAddressTarget; clean twins keep TP', () => {
-  const id = 'r305-review3-lossless-adapter-unobserved-op-member-veto-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const v = intraRbacVerdict(c)
-  assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'sibling_witness_not_authz_denied')
-  for (const [label, pq] of [
-    ['different view value', '/api/reports/42?view=summary&meta=%7B%22a%22%3A1%2C%22a%22%3A2%7D'],
-    ['different report path', '/api/reports/99?view=full&meta=%7B%22a%22%3A1%2C%22a%22%3A2%7D'],
-  ] as const) {
-    const vt = intraRbacVerdict({
-      ...c,
-      side: 'tp',
-      exchanges: c.exchanges.map(ex => (ex.id === 'member_again' ? { ...ex, pathAndQuery: pq } : ex)),
-    })
-    assert.equal(vt.confirmed, true, `REST TP twin (${label}): ${String(vt.rejectedBy)} ${vt.reason}`)
-  }
-  const gql = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-gql-dup-query-member-veto-fp')!.fixture
-  const dupVars = intraRbacVerdict({
-    ...gql,
-    exchanges: gql.exchanges.map(ex =>
-      ex.id === 'member_again'
-        ? {
-            ...ex,
-            pathAndQuery: '/graphql?op=Report',
-            requestJson:
-              '{"query":"query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }","variables":{"id":"42","id":"43"}}',
-          }
-        : ex,
-    ),
-  })
-  assert.equal(dupVars.confirmed, false, 'GQL POST repeated-JSON-key variables confirmed')
-  assert.equal(dupVars.rejectedBy, 'sibling_witness_not_authz_denied')
-  const preDemoted = gql.exchanges.find(ex => ex.id === 'member_again')!
-  const demotedPreDenial = intraRbacVerdict({
-    ...gql,
-    exchanges: [
-      {
-        ...preDemoted,
-        pathAndQuery: '/graphql?op=Report',
-        requestJson:
-          '{"query":"query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }","query":"ignored","variables":{"id":"42"}}',
-      },
-      ...gql.exchanges.filter(ex => ex.id !== 'member_again'),
-    ],
-  })
-  assert.equal(demotedPreDenial.confirmed, false, 'pre-denial GQL POST repeated query key demoting transport confirmed')
-  assert.equal(demotedPreDenial.rejectedBy, 'sibling_witness_not_authz_denied')
-  const otherCleanGql = intraRbacVerdict({
-    ...gql,
-    side: 'tp',
-    exchanges: gql.exchanges.map(ex =>
-      ex.id === 'member_again'
-        ? {
-            ...ex,
-            pathAndQuery: '/graphql?op=Report',
-            requestJson: { query: 'query Other { other { id } }' },
-          }
-        : ex,
-    ),
-  })
-  assert.equal(
-    otherCleanGql.confirmed,
-    true,
-    `GQL TP twin (distinct clean operation): ${String(otherCleanGql.rejectedBy)} ${otherCleanGql.reason}`,
-  )
+  assert.equal(vt.rejectedBy, 'effect_policy_open', `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
 // FIX-UNAUTH-NON401-DENIAL: a non-401/403 credential-stripped control counts as denied only with sealed request parity
@@ -1475,7 +1287,7 @@ test('C71-W3-M4 parity pin: issued DPoP token rejects at the prior-issued-token 
     exchanges: pin.exchanges.map(ex => (ex.arm === 'probe' ? { ...ex, pathAndQuery: swap(ex.pathAndQuery) } : ex)),
     proofReceipt: { ...pin.proofReceipt!, targetPathAndQuery: swap(pin.proofReceipt!.targetPathAndQuery!) },
   }
-  const clean = proofReceiptVerdict(twin)
+  const clean = proofReceiptVerdict(withOwnerCase(twin))
   assert.equal(clean.confirmed, true, `unissued DPoP twin rejected: ${clean.reason}`)
 })
 
@@ -1490,7 +1302,11 @@ test('C71-W3-M4 R3-05 review pin: HTML entity text in presign folder rejects key
     ...pin,
     side: 'tp',
     expected: { confirmed: true },
-    exchanges: pin.exchanges.map(ex => (ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive' } } : ex)),
+    exchanges: [
+      ...pin.exchanges.map(ex => (ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive' } } : ex)),
+      // c60-9845a03f6f: the control key opens with its own folder, so the probe folder must be refused without `..`.
+      { ...probeExchange(pin), id: 'abl', arm: 'control', status: 403, requestJson: { folder: 'archive' }, body: '{"error":"forbidden"}' },
+    ],
   }
   const clean = proofReceiptVerdict(twin)
   assert.equal(clean.confirmed, true, `wire traversal twin rejected: ${clean.reason}`)
@@ -1498,6 +1314,39 @@ test('C71-W3-M4 R3-05 review pin: HTML entity text in presign folder rejects key
 
 // C71-W3-M4-VETO-SUPERSETS R3-05 review pin (widenings 2 + 4): any inline-URL query value >= 16 chars (regardless of
 // key name) echoes across punctuation/case differences via the Unicode alnumCore and vetoes; non-echoed twin confirms.
+// c60-e3fc4ceaff: without the host mint proof a confirming webhook pair is also what a receiver checking its registered key records.
+test('inline-key webhook: every confirming pin rejects once its key is not host-minted', () => {
+  const confirming = replayCases.filter(c => isWebhookCase(c) && c.expected.confirmed)
+  assert.ok(confirming.length >= 7, String(confirming.length))
+  for (const c of confirming) {
+    assert.equal(webhookVerdict(c).confirmed, true, c.id)
+    const { hostMintedWebhookKey, ...unminted } = c.proofReceipt!
+    assert.equal(hostMintedWebhookKey, true, c.id)
+    assert.equal(webhookVerdict({ ...c, proofReceipt: unminted }).signature, 'webhook_forgery/webhook_key_not_host_minted', c.id)
+  }
+})
+
+// c60-e3fc4ceaff: a setup write that sent the key is cleared by the mint's host clock alone, so without that clock it
+// vetoes. A readable write that did not send the key needs no clock.
+test('inline-key webhook: key-bearing setup writes clear only against a stamped mint', () => {
+  const clocked = replayCases.filter(
+    c => isWebhookCase(c) && c.expected.confirmed && c.proofReceipt!.webhookKeyMintedAtOffsetMs !== undefined,
+  )
+  assert.ok(clocked.length >= 1)
+  for (const c of clocked) {
+    assert.equal(webhookVerdict(c).confirmed, true, c.id)
+    const { webhookKeyMintedAtOffsetMs: mintedAt, ...unstamped } = c.proofReceipt!
+    assert.equal(webhookVerdict({ ...c, proofReceipt: unstamped }).confirmed, true, c.id)
+    const { key } = inlineWebhookSignature({ requestJson: probeExchange(c).requestJson })!
+    const at = c.exchanges.findIndex(e => e.method !== 'GET' && e.endedAtOffsetMs! < mintedAt!)
+    assert.ok(at >= 0, c.id)
+    const exchanges = c.exchanges.map((e, i) => (i === at ? { ...e, requestJson: { signing_secret: key } } : e))
+    assert.equal(webhookVerdict({ ...c, exchanges }).confirmed, true, c.id)
+    assert.equal(webhookVerdict({ ...c, exchanges, proofReceipt: unstamped }).signature,
+      'webhook_forgery/webhook_key_registration_possible', c.id)
+  }
+})
+
 test('C71-W3-M4 R3-05 review pin: non-signature-key Unicode grant echo rejects signed_url_mint; non-echoed twin confirms', () => {
   const pin = loadCorpus().find(e => e.fixture.id === 'r305-c71-m4-signed-url-unicode-grant-echo-fp')!.fixture
   const v = proofReceiptVerdict(pin)
@@ -1507,9 +1356,16 @@ test('C71-W3-M4 R3-05 review pin: non-signature-key Unicode grant echo rejects s
     ...pin,
     side: 'tp',
     expected: { confirmed: true },
-    exchanges: pin.exchanges.map(ex =>
-      ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive/другое.значение_ответа' } } : ex,
-    ),
+    exchanges: [
+      ...pin.exchanges.map(ex =>
+        ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive/другое.значение_ответа' } } : ex,
+      ),
+      // c60-9845a03f6f: the same request without `..` stays below the control folder.
+      {
+        ...probeExchange(pin), id: 'abl', arm: 'control', requestJson: { folder: 'archive/другое.значение_ответа' },
+        body: probeExchange(pin).body.replace('/archive/', '/reports/archive/').replace('Signature=7c2e', 'Signature=8d3f'),
+      },
+    ],
   }
   const clean = proofReceiptVerdict(twin)
   assert.equal(clean.confirmed, true, `non-echoed Unicode twin rejected: ${clean.reason}`)

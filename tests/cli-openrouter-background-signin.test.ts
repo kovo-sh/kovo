@@ -98,21 +98,23 @@ test('background sign-in: a detached listener returns a live URL at once, then s
   })
   const saved: unknown[] = []
   const kovo = await listen(t, (req, body, res) => {
-    if (req.url !== `/_serverFn/${wire.serverFnId('saveModel')}`) return json(res, 404, {})
+    const { pathname } = new URL(req.url ?? '/', 'http://x')
+    const isList = pathname === `/_serverFn/${wire.serverFnId('listModels')}`
+    if (!isList && pathname !== `/_serverFn/${wire.serverFnId('saveModel')}`)
+      return json(res, 404, {})
     if (req.headers.cookie !== `kovo_local=${TOKEN}`) return json(res, 401, {})
+    if (isList) return json(res, 200, wire.encodePayload({ result: [] }).t)
     saved.push(wire.decodePayload(JSON.parse(body)).data)
     json(res, 200, wire.encodePayload({ result: { ok: true, id: PROFILE_ID } }).t)
   })
   const dir = home(t)
   rpc.writeSession(dir, { url: kovo, origin: kovo, token: TOKEN })
-  const opened: string[] = []
   const options = {
     sink: 'save',
     conn: { url: kovo, origin: kovo },
     openRouterOrigin: openRouter,
-    openUrl: async (href: string) => {
-      opened.push(href)
-    },
+    forceBrowser: false,
+    inChat: false,
   }
   const started = Date.now()
   const first = await signin.browserSignIn(ctx(), dir, options)
@@ -126,13 +128,11 @@ test('background sign-in: a detached listener returns a live URL at once, then s
   assert.equal(first.kind, 'needs_human')
   assert.ok(first.url.startsWith(`${openRouter}/auth?`))
   assert.ok(first.reason.includes(first.url), 'the message carries the live URL')
-  assert.deepEqual(opened, [first.url], 'the browser is opened once')
 
   const again = await signin.browserSignIn(ctx(), dir, options)
   assert.equal(again.kind, 'needs_human')
   assert.equal(again.url, first.url, 'a re-run reports the same live listener')
   assert.match(again.reason, /Waiting for the OpenRouter sign-in/)
-  assert.equal(opened.length, 1)
 
   // The user approves in the browser: the callback reaches the detached process, not this one.
   const auth = new URL(first.url)
@@ -179,9 +179,8 @@ test('background sign-in: the progress file never holds the key, and a prior fai
   const result = await signin.browserSignIn(ctx(), dir, {
     sink: 'save',
     conn: { url: 'http://127.0.0.1:1', origin: 'http://127.0.0.1:1' },
-    openUrl: async () => {
-      throw new Error('no display')
-    },
+    forceBrowser: false,
+    inChat: false,
     spawnListener: (_ctx: unknown, config: { sink: string; timeoutMs: number }) => {
       spawned.push(config)
       writeState(dir, {
@@ -200,7 +199,7 @@ test('background sign-in: the progress file never holds the key, and a prior fai
     15 * 60_000,
     'the listener lives 15 minutes',
   )
-  assert.equal(result.kind, 'retry', 'a browser that cannot open still yields the URL')
+  assert.equal(result.kind, 'retry', 'the failure leads, with a fresh URL')
   assert.deepEqual(result.failure, {
     stage: 'callback',
     reason: 'The OpenRouter sign-in was cancelled.',
@@ -216,7 +215,8 @@ test('background sign-in: a listener that dies before publishing a URL fails fas
   const result = await signin.browserSignIn(ctx(), dir, {
     sink: 'save',
     conn: null,
-    openUrl: async () => assert.fail('nothing to open'),
+    forceBrowser: false,
+    inChat: false,
     spawnListener: () => DEAD_PID,
   })
   checkPerfBudget({
@@ -237,7 +237,8 @@ test('background sign-in: an expired waiting record is replaced, and a staged Wi
   const options = {
     sink: 'stage',
     conn: null,
-    openUrl: async () => {},
+    forceBrowser: false,
+    inChat: false,
     spawnListener: () => {
       spawns++
       writeState(dir, { kind: 'staged', pid, sink: 'stage' })
@@ -250,6 +251,11 @@ test('background sign-in: an expired waiting record is replaced, and a staged Wi
     spawnListener: () => (spawns++, DEAD_PID),
   })
   assert.equal(first.kind, 'blocked')
+  await signin.stageModel({ ...ctx(), platform: 'linux' }, dir, {
+    key: KEY,
+    source: 'openrouter',
+    credit: null,
+  })
   writeState(dir, { kind: 'staged', pid: DEAD_PID, sink: 'stage' })
   assert.deepEqual(await signin.browserSignIn(ctx(), dir, options), { kind: 'staged' })
   assert.equal(spawns, 1)

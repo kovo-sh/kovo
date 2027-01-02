@@ -5,7 +5,8 @@
   "description": "R3-05 near-miss for the JSON member-name filter. principal_a's upload shows its own user id as a value; the principal_b create answers with an id-keyed slots map that names the same user. A member name is schema only when neither side holds it as a value. tests/tenancy-foreign-fork-grant-schema-key-tp.test.ts replays it with fork stamps, which capsules do not record.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

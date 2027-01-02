@@ -6,9 +6,7 @@
   "description": "R3-05 independent review pin for P0 pmr-1accfb5fee7e (intra_tenant_rbac_bfla, generic whitebox_guard read path, scalar-leaf variant of the _links key-set pin): the owner read of export 42 carries a privileged-only scalar (card_last4) that the member read renders as null; every other leaf, key set and array length is identical. The transcript shows the same leaf-level caller redaction on the never-written sibling export 43 at the identical JSON path, so an empirical caller calibration D_cal would contain exactly that leaf path and excuse the redaction (main confirms). The generic confirm has no validated read-framing premise, so it stays uncalibrated (exact JSON equality) and rejects read_only_response_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-premise-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

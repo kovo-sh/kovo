@@ -5,12 +5,7 @@
   "description": "R3-05 independent review of OB-W1A primitives r2 (rejecting clean-twin pin): a contained_in hop whose owner edge answered a redirect instead of a 2xx JSON body. The edge binds the child only when it is a Post-Redirect-Get (same-origin 302 / 303) whose sole Location nests the child as the terminal path slot under the claimed container AND the child first-sights as the owner's fresh server mint at exactly that edge. FP twins: the redirect lands on a container the owner was already shown before the edge (a redirect to an existing record, not a create), a Location whose dot segments normalise the container away, a Location nesting the child under a different container, and a permanent (301) redirect; the tp twin is the same chain with a genuine 303 create. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (run by tests/kernel-c106-object-graph.test.ts, auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-audience.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/object-binding-containment.ts",
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-graph.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

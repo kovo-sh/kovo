@@ -6,6 +6,7 @@
  * `intentional_cms_public_publish`, plus the fail-closed guard, order and custody variants.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
   settleCausalProofRequest,
@@ -151,12 +152,17 @@ function request(
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
     ...o,
   }
 }
@@ -366,7 +372,9 @@ describe('KU-4 exported_artifact_read: fail-closed guards', () => {
       pathAndQuery: '/api/notes',
       requestBody: JSON.stringify({ notes: CANARY }),
     })
-    rejects(settleCausalProofRequest(request({}, {}, [echo])), 'canary_echoed')
+    // Inside the grant window the undeclared write already intrudes; past the probe only the echo itself rejects.
+    rejects(settleCausalProofRequest(request({}, {}, [echo])), 'artifact_grant_window_intruded')
+    rejects(settleCausalProofRequest(request({}, {}, [{ ...echo, at: 520 }])), 'canary_echoed')
     const short = { mintId: 'm1', alphabet: HEX, length: 16, value: CANARY.slice(0, 16) }
     rejects(settleCausalProofRequest(request({}, { canary: short })), 'canary_entropy_below_bar')
     const seen = anon({ exchangeId: 'seen', at: 50, pathAndQuery: '/feed', responseBody: CANARY })
@@ -556,5 +564,52 @@ describe('KU-4 exported_artifact_read: transformed header capabilities (R3-05 re
       }),
     )
     assert.equal(r.ok, true, reason(r))
+  })
+})
+
+interface ArtifactPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly expected: { readonly confirmed: boolean; readonly reason: string }
+  readonly request: Request
+}
+for (const [id, side] of [
+  ['r305-k1-unfloored-grant-and-csrf-403-fp', 'fp'],
+  ['r305-k1-hardened-refusals-noisy-tp', 'tp'],
+  ['r305-2b2-single-tenant-scope-unattested-fp', 'fp'],
+  ['r305-w1k1r3-undeclared-prg-grant-fp', 'fp'],
+  ['r305-w1k1r3-earlier-chosen-file-name-fp', 'fp'],
+  ['r305-w1k1r3-earlier-request-noise-tp', 'tp'],
+] as const) {
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as { readonly side: string; readonly exportedArtifactPins: readonly ArtifactPin[] }
+  describe(`${id} corpus pins (@kernel)`, () => {
+    it('the case carries both a rejecting and a confirming kernel pin', () => {
+      assert.equal(corpus.side, side)
+      const sides = new Set(corpus.exportedArtifactPins.map(p => p.side))
+      assert.deepEqual([...sides].sort(), ['fp', 'tp'])
+    })
+    for (const pin of corpus.exportedArtifactPins)
+      it(`${pin.side} pin ${pin.id}`, () => {
+        assert.equal(pin.expected.confirmed, pin.side === 'tp')
+        const r = settleCausalProofRequest(pin.request)
+        assert.equal(r.ok && r.confirmed, pin.expected.confirmed, reason(r))
+        assert.equal(reason(r), pin.expected.reason)
+      })
+  })
+}
+
+describe('KU-4 exported_artifact_read: the grant-window reject names its intruder', () => {
+  const grant = (at: number) =>
+    owner({ exchangeId: 'grant', at, method: 'POST', pathAndQuery: '/api/records/42/share' })
+  it('an undeclared write before the plant, and one inside the window', () => {
+    const before = settleCausalProofRequest(request({}, {}, [grant(50)]))
+    rejects(before, 'artifact_grant_window_intruded')
+    assert.equal(before.ok || !('intruder' in before.unsat) ? null : before.unsat.intruder, 'grant')
+    const inside = settleCausalProofRequest(request({}, {}, [grant(320)]))
+    rejects(inside, 'artifact_grant_window_intruded')
+    const cause = before.ok || inside.ok || !('cause' in inside.unsat) ? null : inside.unsat.cause
+    assert.equal(cause?.kind === 'intruder' ? cause.member : null, 'grant')
   })
 })

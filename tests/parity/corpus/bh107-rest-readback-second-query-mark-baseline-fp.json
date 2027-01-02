@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/invariants/crypto-forgery.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

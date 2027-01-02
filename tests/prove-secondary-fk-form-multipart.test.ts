@@ -11,7 +11,6 @@ import {
   type SecondaryFkBindingRejection,
   type SecondaryFkSettlementPlan,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: 'x',
@@ -57,18 +56,32 @@ const multipartBody = (
 
 const isPlan = (
   r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection,
-): r is SecondaryFkSettlementPlan => 'kernelInput' in r
+): r is SecondaryFkSettlementPlan => 'probe' in r
 
-const outcomeOf = (r: SecondaryFkSettlementPlan | SecondaryFkBindingRejection): string =>
-  isPlan(r)
-    ? `plan:${r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' }).victimCanary}`
-    : r.reasonCode
+const OWNER_IDS = {
+  org: 'org_9f2c41a7',
+  location: 'loc_7b3e95d2',
+  contact: 'ct_4a8f1e63',
+  blob: 'blob_2c9d7a51',
+} as const
+
+/** `plan:<id>` for the owner id the plan anchors on (the one id whose owner anchor alone still plans), else the code. */
+function outcomeOf(over: Partial<RecordedProveExchange>, fkLeafPath: readonly string[]): string {
+  const r = planFor(over, fkLeafPath, Object.values(OWNER_IDS))
+  if (!isPlan(r)) return r.reasonCode
+  const bound = Object.values(OWNER_IDS).filter(id => isPlan(planFor(over, fkLeafPath, [id])))
+  return `plan:${bound.join()}`
+}
 
 /**
  * Victim setup (tenant b) returning opaque ids (the kernel's baseline-id gate refuses small integers, and the planner
  * pre-checks it); the tenant-a probe sends `probeOver`.
  */
-function planFor(probeOver: Partial<RecordedProveExchange>, fkLeafPath: readonly string[]) {
+function planFor(
+  probeOver: Partial<RecordedProveExchange>,
+  fkLeafPath: readonly string[],
+  returned: readonly string[],
+) {
   const setup = ex({
     exchangeId: 'setup',
     seq: 1,
@@ -78,12 +91,7 @@ function planFor(probeOver: Partial<RecordedProveExchange>, fkLeafPath: readonly
     actorPersona: 'owner-b',
     actorTenant: 'tenant-b',
     credentialFingerprint: 'fp-b',
-    responseJson: {
-      org: { id: 'org_9f2c41a7' },
-      location: { id: 'loc_7b3e95d2' },
-      contact: { id: 'ct_4a8f1e63' },
-      blob: { id: 'blob_2c9d7a51' },
-    },
+    responseJson: { records: returned.map(id => ({ id })) },
   })
   const probe = ex({
     exchangeId: 'probe',
@@ -98,9 +106,7 @@ function planFor(probeOver: Partial<RecordedProveExchange>, fkLeafPath: readonly
     ...probeOver,
   })
   return planSecondaryFkSettlement({
-    credentialCustodyOf: hopCustody,
     exchanges: [setup, probe],
-    canaries: [],
     adopted: [],
     fkLeafPath,
   })
@@ -114,14 +120,11 @@ const form = (body: string): Partial<RecordedProveExchange> => ({
 describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
   it('resolves flat and verbatim bracketed url-encoded keys', () => {
     const body = 'organization_id=org_9f2c41a7&request%5Bstorage_location_id%5D=loc_7b3e95d2&note=x'
-    assert.equal(outcomeOf(planFor(form(body), ['organization_id'])), 'plan:org_9f2c41a7')
-    assert.equal(
-      outcomeOf(planFor(form(body), ['request[storage_location_id]'])),
-      'plan:loc_7b3e95d2',
-    )
+    assert.equal(outcomeOf(form(body), ['organization_id']), 'plan:org_9f2c41a7')
+    assert.equal(outcomeOf(form(body), ['request[storage_location_id]']), 'plan:loc_7b3e95d2')
     // Keys are never split on brackets: a host-invented nesting resolves nothing.
     assert.equal(
-      outcomeOf(planFor(form(body), ['request', 'storage_location_id'])),
+      outcomeOf(form(body), ['request', 'storage_location_id']),
       'fk_leaf_path_unresolved',
     )
   })
@@ -132,13 +135,13 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
       { name: 'attachment', value: 'blob_2c9d7a51', filename: 'a.bin' },
     ])
     const mp = { requestHeaders: { 'content-type': MULTIPART }, requestBody: body }
-    assert.equal(outcomeOf(planFor(mp, ['contact_id'])), 'plan:ct_4a8f1e63')
-    assert.equal(outcomeOf(planFor(mp, ['attachment'])), 'fk_leaf_path_unresolved')
+    assert.equal(outcomeOf(mp, ['contact_id']), 'plan:ct_4a8f1e63')
+    assert.equal(outcomeOf(mp, ['attachment']), 'fk_leaf_path_unresolved')
   })
 
   it('keeps JSON body extraction unchanged (requestJson wins over the raw text)', () => {
     const json = { item: { partner_id: 'org_9f2c41a7' } }
-    const r = planFor(
+    const r = outcomeOf(
       {
         requestHeaders: { 'content-type': 'application/json' },
         requestBody: JSON.stringify(json),
@@ -146,7 +149,7 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
       },
       ['item', 'partner_id'],
     )
-    assert.equal(outcomeOf(r), 'plan:org_9f2c41a7')
+    assert.equal(r, 'plan:org_9f2c41a7')
   })
 
   it('fails closed without throwing on empty or malformed bodies', () => {
@@ -160,10 +163,6 @@ describe('secondary_fk_write fkLeafPath in form-encoded probe bodies', () => {
       { requestHeaders: {}, requestBody: 'contact_id=19' },
     ]
     for (const c of cases)
-      assert.equal(
-        outcomeOf(planFor(c, ['contact_id'])),
-        'fk_leaf_path_unresolved',
-        String(c.requestBody),
-      )
+      assert.equal(outcomeOf(c, ['contact_id']), 'fk_leaf_path_unresolved', String(c.requestBody))
   })
 })

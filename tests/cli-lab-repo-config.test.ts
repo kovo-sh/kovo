@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { givenInput } from './helpers/given-input.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -75,8 +76,9 @@ function fakeEngine(
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
-    docker: async (args: string[], options?: { input?: Buffer }) => {
-      if (options?.input) tars.push(options.input)
+    docker: async (args: string[], options?: Parameters<typeof givenInput>[0]) => {
+      const input = givenInput(options)
+      if (input) tars.push(input)
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
@@ -87,6 +89,7 @@ function fakeEngine(
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (args[0] === 'network' || args[0] === 'cp' || args[0] === 'exec' || args[0] === 'volume')
         return ok()
+      if (cmd.startsWith('ps -aq --filter label=com.docker.compose.project=')) return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
@@ -97,6 +100,7 @@ function boot(
   f: ReturnType<typeof fixture>,
   engine: unknown,
   git: (args: string[]) => Promise<Res> = noGit,
+  onRpc: (name: string, data: any) => void = () => undefined,
 ) {
   return lab.labBoot(
     {
@@ -107,19 +111,21 @@ function boot(
     },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: null,
       port: null,
       engine,
-      rpc: async (name: string) =>
-        name === 'createProject'
+      rpc: async (name: string, data: unknown) => {
+        onRpc(name, data)
+        return name === 'createProject'
           ? { id: PROJECT_ID }
           : name === 'registerLabVendorRoutes'
             ? { hosts: [] }
             : name === 'workspaceData'
               ? { projects: [] }
-              : assert.fail(name),
+              : assert.fail(name)
+      },
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -412,13 +418,18 @@ test('lab boot refuses a permissive Emulate seed before building anything', asyn
   assert.ok(calls.every(c => !c.includes('build') && !c.includes('up')))
 })
 
-test('.kovo/lab.json external services reach the ready result; a non-test mode or a URL host is refused', async t => {
+test('.kovo/lab.json external services reach the ready result and the server; a non-test mode or a URL host is refused', async t => {
   const services = [{ name: 'Maps', host: 'Maps.Example.com', mode: 'test' }]
   const f = fixture(t, { '.kovo/lab.json': JSON.stringify({ externalServices: services }) })
-  const ready = await boot(f, fakeEngine(model(f.repo, f.project)).engine)
+  const listed: string[][] = []
+  const { engine } = fakeEngine(model(f.repo, f.project))
+  const ready = await boot(f, engine, noGit, (name, data) => {
+    if (name === 'registerLabVendorRoutes') listed.push(data.listedHosts)
+  })
   assert.deepEqual(ready.externalServices, [
     { name: 'Maps', host: 'maps.example.com', mode: 'test' },
   ])
+  assert.deepEqual(listed, [['maps.example.com']], 'its sign-in browser loads page parts there')
 
   for (const bad of [
     { ...services[0], mode: 'live' },
@@ -433,15 +444,16 @@ test('.kovo/lab.json external services reach the ready result; a non-test mode o
     kind: 'manifest',
     externalServices: [],
     buildHosts: { kind: 'unrecorded' },
+    notCovered: [],
   })
 })
 
 test('install guide: secrets only in .kovo/.env, the external-services ladder, Emulate strict scopes, ask before committing', () => {
-  // The core guide links reference pages under docs/llms-install/; each pin lives on the page that teaches it.
+  // The guide names reference pages beside it; each pin lives on the page that teaches it.
   const page = (name: string) =>
     readFileSync(join(ROOT, 'docs', ...name.split('/')), 'utf8').replace(/\s+/g, ' ')
   const pins: Record<string, string[]> = {
-    'llms-install.md': ['Secrets go only in `.kovo/.env`', 'never commit for them'],
+    'llms-install/guide.md': ['Secrets go only in `.kovo/.env`'],
     'llms-install/lab-file.md': [
       '## The lab lives in the repo',
       'Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`',
@@ -475,9 +487,9 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     ],
     'llms-install/test-accounts.md': [
       'mark the accounts verified',
-      '`kovo persona add --kind cookie`',
       'also pass `--repo <path>` to `kovo lab boot`',
     ],
+    'llms-install/test-accounts-more.md': ['`kovo persona add --kind cookie`'],
   }
   for (const [name, list] of Object.entries(pins))
     for (const pin of list) assert.ok(page(name).includes(pin), `${name} pins: ${pin}`)

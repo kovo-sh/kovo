@@ -109,7 +109,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000100
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -122,7 +123,8 @@
           "startedAtMs": 1796199997000,
           "endedAtMs": 1796199997100,
           "observedUntilMs": 1796200001000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/x-www-form-urlencoded\n\norg=org-a&previewUrl=<internal sentinel url>/admin",
@@ -201,7 +203,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000100
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -214,7 +217,8 @@
           "startedAtMs": 1796199997000,
           "endedAtMs": 1796199997100,
           "observedUntilMs": 1796200001000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/x-www-form-urlencoded\n\norg=org-a&previewUrl=<internal sentinel url>/admin",
@@ -293,7 +297,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000100
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -306,7 +311,8 @@
           "startedAtMs": 1796199997000,
           "endedAtMs": 1796199997100,
           "observedUntilMs": 1796200001000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: multipart/form-data; boundary=kovo-pmr-9b6a-boundary\n\n--kovo-pmr-9b6a-boundary\r\nContent-Disposition: form-data; name=\"org\"\r\n\r\norg-a\r\n--kovo-pmr-9b6a-boundary\r\nContent-Disposition: form-data; name=\"previewUrl\"\r\n\r\n<internal sentinel url>/admin\r\n--kovo-pmr-9b6a-boundary--\r\n",
@@ -385,7 +391,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000100
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -398,7 +405,8 @@
           "startedAtMs": 1796199997000,
           "endedAtMs": 1796199997100,
           "observedUntilMs": 1796200001000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: multipart/form-data; boundary=kovo-pmr-9b6a-boundary\n\n--kovo-pmr-9b6a-boundary\r\nContent-Disposition: form-data; name=\"org\"\r\n\r\norg-a\r\n--kovo-pmr-9b6a-boundary\r\nContent-Disposition: form-data; name=\"previewUrl\"\r\n\r\n<internal sentinel url>/admin\r\n--kovo-pmr-9b6a-boundary--\r\n",
@@ -477,7 +485,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000100
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -490,7 +499,8 @@
           "startedAtMs": 1796199997000,
           "endedAtMs": 1796199997100,
           "observedUntilMs": 1796200001000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/xml\n\n<q org=\"org-a\" url=\"<internal sentinel url>/admin\"/>",
@@ -569,7 +579,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000100
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -582,7 +593,8 @@
           "startedAtMs": 1796199997000,
           "endedAtMs": 1796199997100,
           "observedUntilMs": 1796200001000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: text/plain\n\norg=org-a;previewUrl=<internal sentinel url>/admin",

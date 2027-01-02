@@ -26,6 +26,8 @@ import { NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
+import { slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { suiteCasesField } from './tests-only-failures.mts'
 import { FAST_TEST_EXITS, preEnqueueOutputTail, suitesFailure } from './pre-enqueue-tree-check.mts'
 import { RESULT_MARKER } from './pre-enqueue-tree-result.mts'
 
@@ -38,6 +40,8 @@ interface StreamedHead {
   readonly main: string
   readonly head: readonly string[]
   readonly token: string
+  /** One receipt line per finished list as well (fast-test-batch-receipts.mts). */
+  readonly batchReceipts: boolean
 }
 
 export const INCONCLUSIVE_TAG = 'PRE_ENQUEUE_INCONCLUSIVE '
@@ -77,8 +81,8 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
       : childVerdict<never>(exit, label, () => null)
   if (verdict.kind === 'inconclusive') return faultLine(verdict, io)
   const status = verdict.value === 'pass' ? 0 : 1
-  const failed = (output: string, selected: number, code = status) =>
-    settle(suitesFailure({ status: code, output }, stats(selected, 'stream')))
+  const failed = (output: string, selected: number, code = status, fields = {}) =>
+    settle({ ...suitesFailure({ status: code, output }, stats(selected, 'stream')), ...fields })
   if (verdict.value === 'node-runtime')
     return failed(`${stdout}\n${diagnostics}`, 0, NODE_RUNTIME_MISMATCH_EXIT)
   const suites = judgeStreamedSuites(mode.head, status, stdout, diagnostics)
@@ -92,12 +96,14 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
       return failed(suites.output, mode.head.length)
     case 'ran': {
       const { files } = suites
-      if (!suites.ok) return failed(suites.output, files.length)
+      const fields = { ...slowTestsField(suites.slowTests), ...suiteCasesField(suites.suites) }
+      if (!suites.ok) return failed(suites.output, files.length, status, fields)
       return settle({
         ok: true,
         tsc: 'skipped:shard',
         ran: files,
         ...stats(files.length, `stream: ${files.length} file(s)`),
+        ...fields,
       })
     }
     default:
@@ -107,12 +113,12 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
 
 /** The one runner child. It stays in this shard's process group, so a cancelled remote gate takes it down too. */
 async function runStreamedRunner(
-  { main, head, token }: StreamedHead,
+  { main, head, token, batchReceipts }: StreamedHead,
   io: ShardIo,
 ): Promise<{ readonly exit: ChildExit; readonly stdout: string; readonly diagnostics: string }> {
   // A parent `node --test` context would make the suites report into it (exit 0) instead of failing.
   const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(io.env)
-  const child = spawn('bash', streamRunnerArgs(io.cwd, head, token), {
+  const child = spawn('bash', streamRunnerArgs(io.cwd, head, token, batchReceipts), {
     cwd: io.cwd,
     env: { ...env, KOVO_AFFECTED_BASE: main },
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -5,8 +5,8 @@
   "description": "Clean twin (R3-05 review round 3 bypass of derived_copy): a GraphQL template app whose ordinary template(id) query serves principal_b's private tpl_b1 to principal_a (shared by design inside the app's catalogue), so cloneTemplate(tpl_b1) and the afterRead template(tpl_a9) carry the canary legitimately. The only principal_a refusal of tpl_b1 is a role-gated adminTemplate(id) query over the same /graphql URL and POST method; it is another operation, never the afterRead's own refusal. The twin read at tpl_a9's address must decode to the afterRead's operation (the binding the anonymous-derivation check uses), so derived_copy rejects missing_direct_read_denied_control, never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

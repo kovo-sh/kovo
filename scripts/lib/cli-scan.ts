@@ -3,7 +3,7 @@
  * `scripts/cli.ts` once the process is hardened.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,11 +12,7 @@ import {
   defaultWorkerMaxTurns,
   type CapabilityTier,
 } from '../../src/domain.ts'
-import {
-  buildReviewedLeadsDocument,
-  formatReviewedLeadsJson,
-  loadRunReviewedLeads,
-} from '../../src/server/app/export/leads-export.ts'
+import { defaultScanGoal } from './cli-scan-goal.ts'
 import { getAppRuntime } from '../../src/server/app-runtime.ts'
 import {
   autoCertifyAdvisoriesForRun,
@@ -41,7 +37,6 @@ import {
   loadKnownAdvisoriesFile,
   type KnownAdvisoryRecord,
 } from '../../src/server/app/export/advisory-export.ts'
-import { loadExportRedactionPolicy } from '../../src/server/app/export/export-redaction-policy.ts'
 import {
   inspectExternalReport,
   stampExternalReportIntake,
@@ -51,20 +46,16 @@ import { stampFocusEndpointsIntake } from '../../src/server/discovery/focus-endp
 import { Execution, productionTurnTimeouts } from '../../src/server/execution.ts'
 import { computeV9RunHardStop } from '../../src/server/engine/live-adapters.ts'
 import { projectReposDir } from '../../src/server/remediation/github-connector.ts'
-import {
-  assertLocalLabAllowed,
-  getSharedLabRunner,
-  LabRunner,
-} from '../../src/server/lab-runner.ts'
+import { getSharedLabRunner, LabRunner } from '../../src/server/lab-runner.ts'
 import { labRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
   acquireScanFsSentinel,
   type ScanFsSentinel,
 } from '../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import { listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { LabSensorsHandoff } from '../../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
-import { exportReportMarkdown } from '../../src/server/report-export.ts'
-import { exportReportSarif } from '../../src/server/sarif-export.ts'
+import { isErr } from '../../src/server/core/fx/result.ts'
 import { store as operatorStore, Store } from '../../src/server/store.ts'
 import {
   LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
@@ -76,13 +67,11 @@ import {
   armRunCodeAuditorBackend,
   disarmRunCodeAuditorBackend,
 } from '../../src/server/engine/code-auditor-backend.ts'
-import { cliAgentWireExchanges, cliScanVerdict } from './cli-scan-termination.ts'
 import { admitCliHostProcessOrigin, openCliLabSensorsHandoff } from './cli-lab-sensors.ts'
 import {
   CLI_DEFAULT_BUDGET_REQUESTS,
   CLI_DEFAULT_LAB_HEALTH_PATH,
   CLI_DEFAULT_LAB_PORT,
-  CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
   formatCliHelp,
   parseCliArgs,
   validateOriginForCli,
@@ -103,12 +92,8 @@ import {
   type CliModelProfileSource,
 } from './cli-lab-seed.ts'
 import { admitCliSeedPersonas } from '../../src/server/app/cli/seed-persona-admit.ts'
-import {
-  buildCliTierSummary,
-  determineExitCodeFromSarif,
-  sarifReportableFindings,
-} from './cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './cli-repo-mount.ts'
+import { finishCliScan } from './cli-scan-finish.ts'
 import { assertCliObjectPrototypeIntegrity } from './cli-process-hardening.ts'
 import { installCliSignalReport, type CliDiagnosticState } from './cli-signal-report.ts'
 
@@ -148,32 +133,11 @@ export function cliExecutionConcurrencyOptions(
 }
 
 /**
- * Capability tier when `--tier` is omitted: `--local-lab` runs Tier 3 (lab state changes), a `--persona` or
- * `--seed-manifest` scan Tier 2
- * (authenticated HTTP / WS), an unauthenticated live-target scan Tier 1, and a source-only scan Tier 0.
+ * Capability tier when `--tier` is omitted: a scan is always of a lab, whose state it may change.
  */
-export function cliDefaultCapabilityTier(
-  opts: Pick<CliOptions, 'tier' | 'localLab' | 'personas' | 'seedManifestDir'>,
-  hasLiveTarget: boolean,
-): CapabilityTier {
-  if (opts.tier !== undefined) return opts.tier
-  if (opts.localLab) return 3
-  if (opts.personas.length > 0 || opts.seedManifestDir) return 2
-  return hasLiveTarget ? 1 : 0
-}
+const CLI_DEFAULT_TIER: CapabilityTier = 3
 
-/**
- * The run's brokered-request budget: the operator's `--budget-requests` verbatim (the parser already bounds it to
- * `CLI_MAX_BUDGET_REQUESTS`), else the public / local-lab default. Never clamped silently below the accepted value.
- */
-export function cliBudgetRequests(opts: Pick<CliOptions, 'budgetRequests' | 'localLab'>): number {
-  return (
-    opts.budgetRequests ??
-    (opts.localLab ? CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS : CLI_DEFAULT_BUDGET_REQUESTS)
-  )
-}
-
-/** Best-effort startup recovery: a failure must not abort the scan, but it is reported (leaked lab containers). */
+/** Best-effort container and fixture clean-up: a failure must not abort the scan, but it is reported. */
 function warnRecoveryFailure(step: string): (err: unknown) => void {
   return err =>
     console.error(
@@ -181,14 +145,12 @@ function warnRecoveryFailure(step: string): (err: unknown) => void {
     )
 }
 
-/** `summary.json` spend: the run row's `spentUsd` when numeric and finite, else `null` (unknown, never a fake 0). */
-export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
-  return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : null
-}
-
 /** The shared lab runner's Docker CLI (same DooD host as every lab boot). */
 function cliLabDocker(labRunner: LabRunner): SeedDockerCli {
-  return createSeedDockerCli((args, signal) => labRunner.supervisor.docker(args, signal))
+  return createSeedDockerCli(
+    (args, signal) => labRunner.supervisor.docker(args, signal),
+    listDockerSqliteFiles,
+  )
 }
 
 /** `kovo seed ...`: dispatched ahead of `parseCliArgs`, with SIGINT / SIGTERM aborting the seed run. */
@@ -252,15 +214,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     return 0
   }
 
-  if (opts.localLab) {
-    try {
-      assertLocalLabAllowed('local-lab')
-    } catch (err) {
-      console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
-      return 1
-    }
-  }
-
   if (opts.origins.length === 0 && opts.repos.length === 0) {
     console.error(
       '[kovo] Provide at least one --origin <url> or --repo <path>. Run "kovo scan --help".',
@@ -270,7 +223,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
 
   let validatedOrigins: string[]
   try {
-    validatedOrigins = opts.origins.map(o => validateOriginForCli(o, opts.localLab))
+    validatedOrigins = opts.origins.map(o => validateOriginForCli(o, true))
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1
@@ -299,9 +252,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   // Validate personas upfront (strict 0600 check before touching SQLite).
   let parsedPersonas: ParsedPersonaConfig[]
   try {
-    parsedPersonas = opts.personas.flatMap(p =>
-      loadPersonaSpecs(p, validatedOrigins, opts.localLab),
-    )
+    parsedPersonas = opts.personas.flatMap(p => loadPersonaSpecs(p, validatedOrigins, true))
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1
@@ -329,17 +280,20 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     return 1
   }
 
-  // Boot multi-service --internal LabRunner stack when --local-lab + --repo is used without an external --origin
-  // (or when --compose / --iast explicitly requests managed container launch).
-  const shouldBootLab =
-    opts.localLab &&
-    opts.repos.length > 0 &&
-    (validatedOrigins.length === 0 || Boolean(opts.composeFile) || opts.iast)
+  // The server starts no run without readable source: refuse before anything boots.
+  if (opts.repos.length === 0) {
+    console.error('[kovo] A scan needs the source code of the app: pass --repo <path>.')
+    return 1
+  }
+
+  // Boot multi-service --internal LabRunner stack without an external --origin (or when --compose / --iast
+  // explicitly requests managed container launch).
+  const shouldBootLab = validatedOrigins.length === 0 || Boolean(opts.composeFile) || opts.iast
   // A lab this scan boots is fresh: no published generation can be bound to it (seed the running lab instead).
   if (opts.seedManifestDir && shouldBootLab) {
     console.error(
       '[kovo] SEED_MANIFEST_FRESH_LAB_BOOT: --seed-manifest needs the running lab it was seeded on; ' +
-        'pass that lab as --origin (kovo seed apply --origin <url>) instead of booting a fresh --local-lab stack.',
+        'pass that lab as --origin (kovo seed apply --origin <url>) instead of booting a fresh lab.',
     )
     return 1
   }
@@ -349,7 +303,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   let labSeed: CliLabSeed | null = null
   try {
     // External blind firewall: lab-lane repo identities are admitted before any Docker / LLM startup.
-    if (opts.localLab && opts.repos.length > 0) assertCliReposNotFrozenBlind(opts.repos)
+    assertCliReposNotFrozenBlind(opts.repos)
     const seedDocker = cliLabDocker(getSharedLabRunner())
     labSeed = opts.seedManifestDir
       ? await openCliLabSeed({
@@ -364,7 +318,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
               )
             ).bootGenerationId,
           origins: validatedOrigins,
-          localLab: opts.localLab,
+          localLab: true,
           token: randomUUID().slice(0, 12),
           signal: AbortSignal.timeout(discoveryMs),
         })
@@ -406,10 +360,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     maintenance: false,
     autoStartMaintenance: false,
   })
-  await cliRuntime.startupRecover({ labRunner }).catch(warnRecoveryFailure('Startup recovery'))
-  if (opts.localLab) {
-    await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
-  }
   const engine = new Execution(storage, {
     labRunner,
     runtime: cliRuntime,
@@ -426,8 +376,12 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   const uninstallSignalReport = installCliSignalReport(diag)
 
   try {
-    const environment: 'public' | 'local-lab' = opts.localLab ? 'local-lab' : 'public'
-    const budgetRequests = cliBudgetRequests(opts)
+    // A store that cannot be recovered ends the scan here: the engine would go on with every run left `running`.
+    const { labResults } = await cliRuntime.startupRecover({ labRunner })
+    if (isErr(labResults)) warnRecoveryFailure('Startup lab recovery')(labResults.error.cause)
+    await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
+    // The operator's `--budget-requests` verbatim: the parser already bounds it.
+    const budgetRequests = opts.budgetRequests ?? CLI_DEFAULT_BUDGET_REQUESTS
     const resume = opts.resumeRunId ? loadCliResumeRun(storage, opts.resumeRunId) : null // fail fast, before any boot
 
     // `ctx.prove.fileBoundary` sentinels: minted for a lab this CLI boots, else a matching 0600 descriptor hand-off.
@@ -440,19 +394,19 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     })
     if (scanSentinel.refused)
       console.error(`[kovo] FS sentinel hand-off refused (${scanSentinel.refused}).`)
-    // External `--local-lab --origin` stack: its SMTP / webhook sinks bind host-side from a 0600 descriptor hand-off.
+    // External `--origin` stack: its SMTP / webhook sinks bind host-side from a 0600 descriptor hand-off.
     sensorsHandoff = await openCliLabSensorsHandoff({
-      attachOrigin:
-        opts.localLab && validatedOrigins.length > 0 && !shouldBootLab && !opts.seedManifestDir,
+      attachOrigin: !shouldBootLab && !opts.seedManifestDir,
       origins: validatedOrigins,
       env: process.env,
       workBaseDir: dataDir,
       signal: AbortSignal.timeout(discoveryMs),
     })
-    if (opts.localLab && !shouldBootLab && validatedOrigins[0] !== undefined)
+    if (!shouldBootLab && validatedOrigins[0] !== undefined)
       await admitCliHostProcessOrigin(
         {
           run: (argv, signal) => labRunner.supervisor.docker([...argv], signal),
+          listSqliteFiles: listDockerSqliteFiles,
           readSession: { kind: 'startup_one_shot' },
         },
         labRunner.supervisor.env,
@@ -471,35 +425,26 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     }
     let labHandle: Awaited<ReturnType<LabRunner['startLabTarget']>> | undefined
     if (shouldBootLab) {
+      // No `storage`: this boot id is never a `runs` row, so its events and container rows would fail their foreign key.
       labHandle = await labRunner.startLabTarget({
         runId: randomUUID(),
         environment: 'local-lab',
         repoDir: opts.repos[0],
-        storage,
         labConfig: { enabled: true, ...labConfig },
         signal: AbortSignal.timeout(labBoot.bootTimeoutMs),
         ...(scanSentinel.mount ? { fsSentinelMount: scanSentinel.mount } : {}),
       })
     }
 
-    const effectiveOrigins =
-      validatedOrigins.length > 0
-        ? labHandle
-          ? [...new Set([labHandle.origin, ...validatedOrigins])]
-          : validatedOrigins
-        : labHandle
-          ? [labHandle.origin]
-          : opts.localLab
-            ? [`http://127.0.0.1:${labPort}`]
-            : ['https://static-audit.invalid']
-
-    const tier = cliDefaultCapabilityTier(opts, validatedOrigins.length > 0 || Boolean(labHandle))
+    const effectiveOrigins = [
+      ...new Set([...(labHandle ? [labHandle.origin] : []), ...validatedOrigins]),
+    ]
+    const tier = opts.tier ?? CLI_DEFAULT_TIER
 
     const { id: projectId } = storage.createProject({
       requestId: randomUUID(),
       name: `CLI Scan (${basename(opts.outputDir)})`,
       seeds: effectiveOrigins,
-      environment,
       // CLI already booted this stack via shared labRunner; enabled: false so Execution does not boot a duplicate (M-20).
       ...(labHandle ? { labConfig: { enabled: false, ...labConfig } } : {}),
     })
@@ -538,26 +483,24 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       : []
     approvedPersonaIds.push(...seededPersonas.flatMap(p => (p.personaId ? [p.personaId] : [])))
 
-    const defaultGoalParts = [
-      `Perform a Tier ${tier} defensive security assessment`,
-      validatedOrigins.length
-        ? `of ${validatedOrigins.join(', ')}`
-        : 'over mounted source repositories',
-      mountedRepos.length ? `with mounted repos: ${mountedRepos.join(', ')}.` : '.',
-      diffScopes.length
-        ? `PR-diff mode (${opts.diffBase}...HEAD): prioritize changed files and their callers: ${diffScopes
-            .flatMap(d => d.changedFiles)
-            .slice(0, 40)
-            .join(', ')}.`
-        : '',
-    ]
-    const goal = opts.goal || defaultGoalParts.filter(Boolean).join(' ')
+    const goal =
+      opts.goal ||
+      defaultScanGoal({
+        tier,
+        origins: validatedOrigins,
+        mountedRepos,
+        diff: diffScopes[0]
+          ? {
+              base: diffScopes[0].diffBase,
+              changedFiles: diffScopes.flatMap(d => d.changedFiles),
+            }
+          : null,
+      })
 
     const { id: runId } = storage.createRun({
       requestId: randomUUID(),
       projectId,
       goal,
-      sourceMode: 'public',
       capabilityTier: tier,
       budgetUsd: opts.budgetUsd,
       budgetRequests,
@@ -647,93 +590,30 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     }
 
     diag.stage = 'export'
-    let finalRun = storage.run(runId)
-    if (finalRun.status === 'running') {
-      storage.command({ requestId: randomUUID(), runId, action: 'stop' })
-      finalRun = storage.run(runId)
+    if (storage.run(runId).status === 'running') {
+      storage.lostAnswers.endBeforeForcing(runId, () =>
+        storage.command({ requestId: randomUUID(), runId, action: 'stop' }),
+      )
+      await storage.lostAnswers.settleEnd(runId)
     }
 
-    // Gate-6 auto-certification runs before engine.stop() so the patch workflow still has its backend + lab.
-    const advisory = opts.advisoryOut
-      ? await autoCertifyAdvisoriesForRun({
-          engine,
-          storage,
-          runId,
-          outDir: opts.advisoryOut,
-          ...(knownAdvisories ? { knownAdvisories } : {}),
-        })
-      : null
-
-    await engine.stop()
-    const fixtureSnapshot = await closeLabSeed() // run boundary: restore + verify the generation, close its ext host
-
-    const detail = storage.runDetail(runId)
-    const latestReport = detail.reports[0]
-    if (latestReport) {
-      const md = exportReportMarkdown(storage, runId, latestReport.id)
-      writeFileSync(join(opts.outputDir, md.filename), md.content, { mode: 0o600 })
-    }
-
-    const sarif = exportReportSarif(storage, runId, latestReport?.id)
-    const sarifOut = opts.sarifPath ?? join(opts.outputDir, sarif.filename)
-    mkdirSync(resolve(sarifOut, '..'), { recursive: true })
-    writeFileSync(sarifOut, sarif.content, { mode: 0o600 })
-
-    // Same scope SARIF uses; an empty approval set (never expected) falls back to unscoped so CI fails closed.
-    const scopedOrigins = finalRun.candidates
-      .filter(c => finalRun.approved.includes(c.id))
-      .map(c => c.origin)
-    const approvedOrigins = scopedOrigins.length ? scopedOrigins : undefined
-    const findingsExit = determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status)
-    const verdict = cliScanVerdict(storage, runId, findingsExit, finalRun.status)
-    if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
-    const sarifReportable = sarifReportableFindings(sarif.log)
-    // The reviewed advisory tiers, scoped like SARIF, feed `leads.json` and the `summary.json` tier counts.
-    const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
-    const leadsDoc = buildReviewedLeadsDocument(
-      runId,
-      loadRunReviewedLeads(storage, runId, inScope),
-    )
-    // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
-    const leadsPath = join(opts.outputDir, 'leads.json')
-    // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
-    const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, {
-      zdr: undefined,
-      extraSecrets: [],
-      context: 'leads.json export',
+    return await finishCliScan({
+      ...{ storage, runId, opts, diffScopes, modelProfiles },
+      emit: (kind, message, detail) => engine.safeEvent(runId, kind, message, detail),
+      certifyAdvisories: async () =>
+        opts.advisoryOut
+          ? await autoCertifyAdvisoriesForRun({
+              engine,
+              storage,
+              runId,
+              outDir: opts.advisoryOut,
+              fix: opts.fix,
+              ...(knownAdvisories ? { knownAdvisories } : {}),
+            })
+          : null,
+      stopEngine: () => engine.stop(),
+      labSeed: seedGeneration ? { kind: 'open', close: closeLabSeed } : { kind: 'none' },
     })
-    writeFileSync(leadsPath, formatReviewedLeadsJson(leadsDoc, leadsPolicy), { mode: 0o600 })
-    const tierSummary = buildCliTierSummary({
-      sarifReportable,
-      reviewedTierCounts: leadsDoc.tierCounts,
-    })
-    const summary = {
-      runId,
-      status: finalRun.status,
-      phase: finalRun.phase,
-      // How the engine ended (explicit `null`s, never omitted): a failed / unreported engine never exits 0.
-      outcome: verdict.outcome,
-      stopReason: verdict.stopReason,
-      settlement: verdict.settlement,
-      failOn: opts.failOn,
-      exitCode: verdict.exitCode,
-      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Live Verified,
-      // Tier 3 Source-Evidenced and internal leads are counted separately (`tierCounts`) and never change the exit code.
-      ...tierSummary,
-      leadsPath,
-      spentUsd: cliSummarySpentUsd(finalRun),
-      agentWireExchanges: cliAgentWireExchanges(storage, runId),
-      sarifPath: sarifOut,
-      diffScopes,
-      fixtureSnapshot,
-      modelProfiles,
-      ...(advisory ? { advisory } : {}),
-    }
-    writeFileSync(join(opts.outputDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', {
-      mode: 0o600,
-    })
-    console.log(JSON.stringify(summary))
-    return verdict.exitCode
   } catch (err) {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
     return 1
@@ -749,11 +629,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     await labRunner.stopAll().catch(() => undefined)
     scanSentinel?.release()
     // Closes the OOB relay + canary broker (listen socket, oob-relay.sqlite FD) and the owned store.
-    await cliRuntime.dispose().catch(() => undefined)
-    try {
-      storage.close()
-    } finally {
-      uninstallSignalReport()
-    }
+    const { errors } = await cliRuntime.dispose()
+    for (const error of errors) console.error(`[kovo] Shutdown: ${error}`)
+    uninstallSignalReport()
   }
 }

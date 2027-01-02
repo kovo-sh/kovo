@@ -7,7 +7,8 @@
     "files": [
       "src/server/kernel/fact-graph/bounded-json-walk.ts",
       "src/server/kernel/fact-graph/predicates.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",

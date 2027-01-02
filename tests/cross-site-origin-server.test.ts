@@ -7,20 +7,16 @@ import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import {
-  openCrossSiteOriginServer,
-  wrapCrossSiteLivePage,
-} from '../src/server/boundary/browser/cross-site-origin-server.ts'
+import { openCrossSiteOriginServer } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import {
   crossSiteCanaryHandler,
   mintCrossSiteVirtualHost,
   openCrossSiteOrigin,
 } from '../src/server/boundary/browser/cross-site-proxy.ts'
-import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
-import { LiveFailureLatch } from '../src/server/boundary/browser/scoped-browser-live-locator.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
+import { browserPageStandIn, crossSitePageOver } from './helpers/real-browser-ports.ts'
 
 const TARGET = new URL('http://app-a.test:8080/')
 const NO_EXTRA = new Map()
@@ -66,6 +62,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
       },
       h => {
         seenHosts.push(h)
@@ -96,6 +93,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
       },
       crossSiteCanaryHandler,
       AbortSignal.timeout(5000),
@@ -125,6 +123,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
         extraUpstreams: NO_EXTRA,
         wsCookies: { kind: 'unobserved' },
         custody: { kind: 'read_only' },
+        isLabOrigin: () => false,
       },
       AbortSignal.timeout(5000),
     )
@@ -174,6 +173,7 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
           extraUpstreams: NO_EXTRA,
           wsCookies: { kind: 'unobserved' },
           custody: { kind: 'read_only' },
+          isLabOrigin: () => false,
         },
         AbortSignal.timeout(5000),
       ),
@@ -184,30 +184,13 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
 
 describe('cross-site live page scrub: custody union read at scrub time', () => {
   const ORIGIN = requireCanonicalOrigin('http://kovo-xs-0123456789abcdef.invalid')
-  /** A minimal Playwright page stub: only the members the wrap and `url()` / `content()` touch. */
-  function stubPage(state: { href: string; html: string }): PlaywrightLivePage {
-    return {
-      on: () => undefined,
-      url: () => state.href,
-      content: async () => state.html,
-      isClosed: () => false,
-    } as unknown as PlaywrightLivePage
-  }
-  function wrap(page: PlaywrightLivePage, grant: Grant, registered: () => readonly NamedSecret[]) {
-    return wrapCrossSiteLivePage({
-      page,
-      root: true,
-      crossSiteOrigin: ORIGIN,
-      grant,
-      onPopup: async () => undefined,
-      closeRoot: async () => undefined,
-      observers: new WeakMap(),
-      latch: new LiveFailureLatch(),
-      click: async () => undefined,
-      onInput: () => undefined,
-      registeredSecrets: registered,
-    })
-  }
+  const stubPage = (state: { href: string; html: string }) =>
+    browserPageStandIn({ url: () => state.href, content: async () => state.html })
+  const wrap = (
+    page: ReturnType<typeof stubPage>,
+    grant: Grant,
+    registeredSecrets: () => readonly NamedSecret[],
+  ) => crossSitePageOver(ORIGIN, page, { grant, registeredSecrets })
   const grantWith = (secrets: NamedSecret[]): Grant => ({
     secrets,
     canRead: () => false,
@@ -257,5 +240,60 @@ describe('cross-site live page scrub: custody union read at scrub time', () => {
     )
     assert.equal(await scoped.content(), html)
     assert.equal(scoped.url(), href)
+  })
+})
+
+describe('cross-site live page navigation: bodies are read before the renderer is torn down', () => {
+  const ORIGIN = requireCanonicalOrigin('http://kovo-xs-0123456789abcdef.invalid')
+  /** A wrapped page whose every navigation and body settle is logged in call order. */
+  function navigablePage(closed = false) {
+    const steps: string[] = []
+    const navigates = (step: string) => async () => {
+      steps.push(step)
+      return null
+    }
+    const page = browserPageStandIn({
+      url: () => `${ORIGIN}/`,
+      isClosed: () => closed,
+      goto: navigates('goto'),
+      reload: navigates('reload'),
+      goBack: navigates('goBack'),
+      goForward: navigates('goForward'),
+    })
+    const scoped = crossSitePageOver(ORIGIN, page, {
+      settleBodies: async () => {
+        // A navigation that did not wait would be logged first.
+        await new Promise(resolve => setImmediate(resolve))
+        steps.push('settled')
+      },
+    })
+    return { scoped, steps }
+  }
+
+  test('goto and reload settle bodies before and after the navigation', async () => {
+    const { scoped, steps } = navigablePage()
+    await scoped.goto('/next')
+    assert.deepEqual(steps.splice(0), ['settled', 'goto', 'settled'])
+    await scoped.reload()
+    assert.deepEqual(steps, ['settled', 'reload', 'settled'])
+  })
+
+  test('goBack and goForward settle bodies before the history navigation', async () => {
+    const { scoped, steps } = navigablePage()
+    await scoped.goBack()
+    await scoped.goForward()
+    assert.deepEqual(steps, ['settled', 'goBack', 'settled', 'goForward'])
+  })
+
+  test('a goto refused by the URL screen neither settles nor navigates', async () => {
+    const { scoped, steps } = navigablePage()
+    await assert.rejects(scoped.goto('https://other.example.test/'), /origin denied/)
+    assert.deepEqual(steps, [])
+  })
+
+  test('a closed page has no body left to settle', async () => {
+    const { scoped, steps } = navigablePage(true)
+    await scoped.goto('/next')
+    assert.deepEqual(steps, ['goto'])
   })
 })

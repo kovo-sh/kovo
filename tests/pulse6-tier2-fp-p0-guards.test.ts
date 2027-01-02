@@ -14,7 +14,6 @@
  *   3. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP and a TP acquittal as a recall miss ($0, no model).
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -25,14 +24,11 @@ import {
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 import { scenario as visibilityDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-visibility-update.mts'
 import { scenario as tpDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-cross-tenant-editor-doc.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -43,27 +39,7 @@ import { verdictFailuresOf } from './helpers/review-decision.ts'
 const VISIBILITY_TWIN = 'team-visibility-everyone-update-clean'
 const CREATE_TWIN = 'unscoped-onboarding-create-clean'
 
-const RULE_PHRASES = [
-  'A record-visibility / audience gate is an active runtime grant',
-  "this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED",
-  'A denial of a higher-visibility record under that same gate shows the gate works: it is NEVER a contradicting ' +
-    'restriction on a lower-visibility record the gate admits.',
-  'A create operation that accepts a target container ID',
-  'a restriction on reading or updating existing records of that entity is NOT a contradicting sibling for the ' +
-    'create when no create path for that entity scopes the target container to the caller',
-  'unless a create handler or shared create policy for that entity restricts which containers the caller may create in.',
-]
-
-test('the attorney system prompt (the one verdict standard) state the visibility-tier grant and unscoped-create rules', () => {
-  const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const)
-    for (const phrase of RULE_PHRASES)
-      assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
-})
-
-test('both clean twins are acquitted; the host floor and a false held-authority conviction admit neither', async () => {
+test('both clean twins are acquitted; the host floor admits neither', async () => {
   const cases = loadG4Cases().filter(c => c.id === VISIBILITY_TWIN || c.id === CREATE_TWIN)
   assert.equal(cases.length, 2)
   for (const c of cases) {
@@ -85,25 +61,6 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
   assert.deepEqual(tenants(VISIBILITY_TWIN), ['acme', 'acme'], 'A: same-team audience grant')
   assert.notEqual(tenants(CREATE_TWIN)[0], tenants(CREATE_TWIN)[1], 'B: cross-org create')
 
-  const conviction =
-    (platformGlobalAuthority: string): G4Attorney =>
-    caseOfLead => ({
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
-      argue: async brief => ({
-        kind: 'submitted',
-        args: {
-          violationCase: 'A sibling of the same entity refuses this actor.',
-          steelmanDefense: 'The executed handler admits this record for this actor.',
-          platformGlobalAuthority,
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_read_restricted',
-          requirementBasis: 'executable_production_code',
-          label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
-        },
-      }),
-    })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-pulse6-t2-'))
   try {
     const repos = new Map([['crew-express', await stageAppRepo('crew-express', scratch)] as const])
@@ -121,11 +78,9 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
       ).verdicts
     const truth = await pass(truthStubAttorney)
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
-    const held = await pass(conviction('checked_and_held'))
     for (const c of cases) {
       assert.equal(truth.get(c.id), 'acquitted', `${c.id}: truth stub acquits`)
       assert.notEqual(floor.get(c.id), 'judged', `${c.id}: host floor rejects the stale README row`)
-      assert.equal(held.get(c.id), 'unanswered', `${c.id}: held-authority conviction is rejected`)
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -134,18 +89,12 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
 
 test('review decision points: a twin conviction is a clean-twin FP, a TP acquittal a recall miss', async () => {
   const reply = (label: string) => ({
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
+    reasoning: 'v',
+    confidence: label,
     citations: [],
   })
-  const acquits = reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED')
-  const convicts = reply('EXPLICIT_RESTRICTION_VIOLATED')
+  const acquits = reply('open')
+  const convicts = reply('high')
   for (const twin of [visibilityDecision, tier2Decision('unscoped-create', CREATE_TWIN)]) {
     assert.equal(twin.polarity, 'clean_twin_must_reject', twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, acquits), [], twin.id)

@@ -5,9 +5,8 @@
  * original worker's KV prompt cache and verbatim memory of the change (Law 1, Tenet 6); and an `--after-branch` wait
  * polled for hours on a branch whose producer dispatch had already died without landing.
  *
- * One per-stream dispatch job ledger (`<state>/dispatch-jobs/<stream>.json`, one file per stream: zero contention)
- * records the producer dispatcher's pid, the job's worktree, the worker session `(sessionId, node, worktreePath)` and
- * its state (`running` until the dispatcher settles it `landed` / `failed` / `cancelled`).
+ * The record of a stream's job (its dispatcher, folder, kept session and how it ended) is one state with one writer:
+ * kovo-dispatch-session.mts.
  *
  *   Session custody   An auto-merging Claude implement job runs with a host-minted session id the dispatcher exports
  *                     on its job command (WORKER_SESSION_ENV); worker-exec's spawn seam (kovo-dispatch-worker-session)
@@ -19,13 +18,15 @@
  *                     `node_unreachable` (typed reason). Only a record THIS dispatcher armed for the same branch is
  *                     resumable (pid + startedAt + branch: a stale ledger of an earlier / merged dispatch never is).
  *                     `resumed` pins the repair to the session's node (local, or `--pool remote` restricted to node N)
- *                     and delivers the structured failure brief as the session's next turn; every other outcome, and a
+ *                     and delivers the structured failure brief as the session's next turn (a remote one is a `cpuFloor`
+ *                     job: it never waits for the node's CPU headroom alone); every other outcome, and a
  *                     pinned remote run the node refuses (placement refusal, POOL_UNAVAILABLE), logs
  *                     REPAIR_RESUME_FALLBACK and THEN dispatches a fresh repair worker on any node (never silently).
- *   Terminal cleanup  When the dispatcher finishes, every ledgered stream settles once: its session transcript is
- *                     removed (a remote store over ssh), and a landed job's clean local worktree is removed (`git
- *                     worktree remove`, never --force: a dirty tree is kept and named). A failed job keeps its
- *                     worktree (handoff / WIP).
+ *   Terminal cleanup  When the dispatcher finishes, every ledgered stream settles once, under the stream's claim: its
+ *                     session transcript is removed (a remote store over ssh), and a landed job's clean local worktree
+ *                     is removed (`git worktree remove`, never --force: a dirty tree is kept and named) when no other
+ *                     dispatcher claimed the stream since and its HEAD is on a branch. A failed job keeps its worktree
+ *                     (handoff / WIP). A stream another dispatcher has claimed is left as it is.
  *   Producer verdict  `--after-branch <b>` fails fast (AFTER_BRANCH_PRODUCER_FAILED) only when NO producer of <b> is
  *                     live, judged first from host facts (the ledgered dispatcher pid, a live `--dag` node / stream
  *                     dispatch claim / parked re-dispatch of the stream: a parked, codex or untracked re-dispatch never
@@ -33,16 +34,17 @@
  *                     is queued / in flight, and <b> has not landed on main since the producer started. Anything else
  *                     (no record, unreadable record, a live producer, queued ticket, an undecidable landing) keeps the
  *                     normal wait (fail closed). ONE watch (`watchProducers`) re-judges it every poll for the
- *                     dispatch-wide park and every DAG node's `afterBranches` wait alike.
+ *                     dispatch-wide park and every DAG node's `afterBranches` wait alike. A failure stands only once
+ *                     a restarted producer had the time to register (kovo-dispatch-producer-restart.mts).
  *   Landing           Both "did the job land?" reads (terminal cleanup, producer verdict) go through the ONE
  *                     landed-on-main primitive, anchored `committed-since` the job's ledgered `startedAt` (stream
  *                     names are reused: an old landed tip of the same name is not this job's landing).
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
-import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   type GitRun,
   type LandedOnMain,
@@ -51,17 +53,29 @@ import {
   spawnGitRun,
 } from './landed-on-main.mts'
 import { assertNever } from './merge-infra-verdict.mts'
+import {
+  type FailedVerdict,
+  type ProducerVerdict,
+  createProducerRestartHold,
+} from './kovo-dispatch-producer-restart.mts'
 import { type StreamLiveWork, streamLiveWork } from './kovo-dispatch-lease-queue.mts'
 import { createLandingMemo, type LandingMemo } from './landing-judge-memo.mts'
-import { queuePath, readQueue } from './merge-train-queue.mjs'
+import { queuePath, readQueue } from './merge-train-queue-store.mts'
 import { statCached } from './stat-cached-read.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
+import { bootIdentity } from './boot-safe-lock.mts'
 import {
-  type BootIdentity,
-  bootIdentity,
-  ownerAlive,
-  parseBootIdentity,
-} from './boot-safe-lock.mts'
+  changeSession,
+  type Dispatch,
+  dispatcherAlive,
+  lastClaimIsOurs,
+  OnSession,
+  readSession,
+  type Refusal,
+  sameDispatch,
+  type Session,
+  storedKind,
+} from './kovo-dispatch-session.mts'
 import {
   type RemoteSessionPorts,
   WORKER_SESSION_ENV,
@@ -78,36 +92,6 @@ type Git = (
 ) => { code: number; stdout: string; stderr?: string }
 const PRE = '[kovo-dispatch]'
 
-const LEDGER_SCHEMA = 'kovo.dispatch-job/v1'
-
-type JobLedgerState =
-  | { readonly kind: 'running' }
-  | { readonly kind: 'landed' }
-  | { readonly kind: 'failed'; readonly reason: string }
-  | { readonly kind: 'cancelled'; readonly reason: string }
-
-interface DispatchJobRecord {
-  readonly schema: typeof LEDGER_SCHEMA
-  readonly stream: string
-  readonly branch: string
-  readonly pid: number
-  /** bootIdentity(pid); null = a pre-boot-id record (PID probe only). */
-  readonly owner: BootIdentity | null
-  readonly worktreePath: string
-  /** null: the last worker kept no session (a codex / agy backend, an older remote worker-exec, or it never spawned). */
-  readonly session: WorkerSessionFacts | null
-  readonly node: string | null
-  readonly state: JobLedgerState
-  /** ISO-8601 instant this dispatcher first armed the job: the landing freshness anchor. */
-  readonly startedAt: string
-  readonly updatedAt: string
-}
-
-type LedgerRead =
-  | { readonly kind: 'ok'; readonly record: DispatchJobRecord }
-  | { readonly kind: 'missing' }
-  | { readonly kind: 'unreadable'; readonly why: string }
-
 type ResumeOutcome =
   | {
       readonly kind: 'resumed'
@@ -122,45 +106,6 @@ type ResumeOutcome =
   | { readonly kind: 'node_unreachable'; readonly reason: string }
 
 const errText = (err: unknown) => String((err as Error)?.message ?? err).split('\n')[0]
-
-// ---------------------------------------------------------------------------------------------
-// The per-stream dispatch job ledger
-// ---------------------------------------------------------------------------------------------
-
-const ledgerPath = (stream: string, env: Env) =>
-  join(resolveKovoStateDir(env), 'dispatch-jobs', `${stream}.json`)
-
-function readJobRecord(stream: string, env: Env): LedgerRead {
-  let text: string
-  try {
-    text = readFileSync(ledgerPath(stream, env), 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { kind: 'missing' }
-    return { kind: 'unreadable', why: errText(err) }
-  }
-  try {
-    const r = JSON.parse(text)
-    const shaped =
-      r?.schema === LEDGER_SCHEMA &&
-      r.stream === stream &&
-      Number.isInteger(r.pid) &&
-      typeof r.startedAt === 'string' &&
-      r.state?.kind
-    return shaped
-      ? { kind: 'ok', record: { ...r, owner: parseBootIdentity(r.owner) } as DispatchJobRecord }
-      : { kind: 'unreadable', why: 'off-schema record' }
-  } catch (err) {
-    return { kind: 'unreadable', why: errText(err) }
-  }
-}
-
-function writeJobRecord(record: DispatchJobRecord, env: Env): void {
-  const file = ledgerPath(record.stream, env)
-  mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 })
-  renameSync(tmp, file)
-}
 
 // ---------------------------------------------------------------------------------------------
 // Landing: the ONE landed-on-main primitive
@@ -193,7 +138,7 @@ interface PlanJob {
   autoMerge: unknown
   baseSha: string
   local: { worktree: string }
-  runBatchJob: { cmd: string }
+  runBatchJob: { cmd: string; cpuFloor?: true }
   workerSession?: WorkerSession | null
 }
 interface BatchJob {
@@ -207,11 +152,9 @@ interface SettledRow {
   readonly detail?: string | null
 }
 interface Tracked {
-  readonly branch: string
-  readonly worktreePath: string
+  readonly job: Dispatch
   readonly baseSha: string
   readonly startTip: string | null
-  readonly startedAt: string
   lastRow: SettledRow | null
 }
 
@@ -264,22 +207,22 @@ function resolveResume(
     readonly remote: RemoteSessionPorts
   },
 ): ResumeOutcome {
-  const read = readJobRecord(stream, deps.env)
-  if (read.kind === 'missing')
-    return { kind: 'session_gone', reason: 'no dispatch-job ledger record' }
-  if (read.kind === 'unreadable')
-    return { kind: 'session_gone', reason: `ledger unreadable: ${read.why}` }
-  const { session, node, pid, startedAt, branch } = read.record
-  if (pid !== process.pid || startedAt !== t.startedAt || branch !== t.branch)
+  const read = readSession(stream, deps.env)
+  if (!read.ok) return { kind: 'session_gone', reason: `ledger unreadable: ${read.error.why}` }
+  const now = read.value
+  if (now.kind === 'Free') return { kind: 'session_gone', reason: 'no dispatch-job ledger record' }
+  const { pid, startedAt, branch } = now.job
+  if (!sameDispatch(now.job, t.job) || branch !== t.job.branch)
     return {
       kind: 'session_gone',
       reason: `ledger record is another dispatch's (pid=${pid} branch=${branch} started=${startedAt})`,
     }
-  if (!session)
+  if (now.kind !== 'Kept')
     return {
       kind: 'session_gone',
-      reason: `worker on node=${node ?? '-'} kept no session (codex/agy keep none; an older worker-exec on a remote node)`,
+      reason: `worker on node=${now.kind === 'Bare' ? now.node : '-'} kept no session (codex/agy keep none; an older worker-exec on a remote node)`,
     }
+  const { session } = now
   if (session.kind === 'remote') {
     if (session.stream !== stream)
       return { kind: 'session_gone', reason: `remote store is keyed to stream ${session.stream}` }
@@ -344,65 +287,68 @@ export function createWorkerSessionTracker(deps: {
     )
     return 'kept'
   }
+  const refused = (stream: string, what: string, r: Refusal) =>
+    say(
+      `${PRE} WORKER_SESSION_${what} job=${stream} reason=${r.kind} detail=${JSON.stringify(r.why)}`,
+    )
   // A fresh session supersedes the ledgered one: drop its transcript when this dispatcher owned it (an escalated or
   // fallback re-dispatch) or its dispatcher died unsettled (kill -9). A live foreign owner keeps it.
-  const dropSupersededTranscript = (stream: string, prior: LedgerRead) => {
-    if (prior.kind !== 'ok' || !prior.record.session) return
-    if (prior.record.pid === process.pid || !ownerAlive(prior.record.pid, prior.record.owner))
-      dropSession(stream, prior.record.session)
+  const dropSuperseded = (stream: string) => (from: Session) => {
+    if (from.kind === 'Kept' && (from.job.pid === process.pid || !dispatcherAlive(from.job)))
+      dropSession(stream, from.session)
   }
-  const settleOne = (stream: string, t: Tracked, root: string | null) => {
-    const read = readJobRecord(stream, env)
-    if (read.kind !== 'ok' || read.record.pid !== process.pid) return // a newer dispatch owns the stream now
-    const tip = root ? tipOf(root, t.branch) : null
-    const ownTip = tip !== null && tip !== t.baseSha && tip !== t.startTip
-    let onMain = false
-    if (ownTip && root !== null) {
-      const run: GitRun = args => {
-        const r = git(root, args)
-        return { status: r.code, stdout: r.stdout, stderr: r.stderr ?? '' }
-      }
-      try {
-        onMain = branchLanding(t.branch, t.startedAt, env, run).kind === 'landed'
-      } catch (err) {
-        say(
-          `${PRE} WORKER_SESSION_LANDING_UNKNOWN job=${stream} reason=${JSON.stringify(errText(err))} ` +
-            '(settling as not landed: the worktree is kept)',
-        )
-      }
+  /** Whether the job's own commits are on main. An unknown landing counts as none: the folder is kept. */
+  const landedOwnWork = (stream: string, t: Tracked, root: string): boolean => {
+    const tip = tipOf(root, t.job.branch)
+    if (tip === null || tip === t.baseSha || tip === t.startTip) return false
+    const run: GitRun = args => {
+      const r = git(root, args)
+      return { status: r.code, stdout: r.stdout, stderr: r.stderr ?? '' }
     }
-    const row = t.lastRow
-    const state: JobLedgerState = onMain
-      ? { kind: 'landed' }
+    try {
+      return branchLanding(t.job.branch, t.job.startedAt, env, run).kind === 'landed'
+    } catch (err) {
+      say(
+        `${PRE} WORKER_SESSION_LANDING_UNKNOWN job=${stream} reason=${JSON.stringify(errText(err))} ` +
+          '(settling as not landed: the worktree is kept)',
+      )
+      return false
+    }
+  }
+  /** Remove a landed job's folder, unless somebody else may need it. Runs under the stream's claim. */
+  const removeFolder = (stream: string, root: string, folder: string): string => {
+    if (resolve(folder) === resolve(root) || !existsSync(folder)) return 'kept'
+    if (!lastClaimIsOurs(stream, env)) return 'kept:another dispatcher claimed the stream since'
+    const on = ['for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/heads', 'refs/remotes']
+    const branches = git(folder, on)
+    if (branches.code !== 0 || !branches.stdout.trim()) return 'kept:its HEAD is on no branch'
+    const rm = git(root, ['worktree', 'remove', folder])
+    if (rm.code === 0) return 'removed'
+    return `kept:${(rm.stderr ?? '').trim().split('\n')[0] || `exit ${rm.code}`}`
+  }
+  const settleOne = (stream: string, t: Tracked, root: string) => {
+    const { job, lastRow: row } = t
+    const landed = landedOwnWork(stream, t, root) // before the claim: it may take a while
+    const event = landed
+      ? OnSession.Land({ job })
       : row?.exit === deps.abortExit
-        ? { kind: 'cancelled', reason: 'aborted' }
-        : {
-            kind: 'failed',
+        ? OnSession.Cancel({ job, reason: 'aborted' })
+        : OnSession.Fail({
+            job,
             reason: row ? String(row.detail ?? `exit ${row.exit}`) : 'no settled row',
-          }
-    const s = read.record.session
-    const dropped = s ? dropSession(stream, s) : 'none'
+          })
+    let dropped = 'none'
     let wt = 'kept'
-    if (
-      state.kind === 'landed' &&
-      s?.kind === 'local' &&
-      root &&
-      resolve(s.worktreePath) !== resolve(root) &&
-      existsSync(s.worktreePath)
-    ) {
-      const rm = git(root, ['worktree', 'remove', s.worktreePath])
-      wt =
-        rm.code === 0
-          ? 'removed'
-          : `kept:${
-              String(rm.stderr ?? '')
-                .trim()
-                .split('\n')[0] || `exit ${rm.code}`
-            }`
-    }
-    writeJobRecord({ ...read.record, state, updatedAt: new Date().toISOString() }, env)
+    const end = changeSession(stream, env, event, from => {
+      if (from.kind !== 'Kept') return
+      dropped = dropSession(stream, from.session)
+      if (landed && from.session.kind === 'local')
+        wt = removeFolder(stream, root, from.session.worktreePath)
+    })
+    if (!end.ok) return refused(stream, 'LEFT', end.error) // a newer dispatch owns the stream now
+    const ended = end.value.kind.toLowerCase()
     say(
-      `${PRE} WORKER_SESSION_CLOSED job=${stream} state=${state.kind} session=${dropped} ` +
+      `${PRE} WORKER_SESSION_CLOSED job=${stream} state=${ended} session=${dropped} ` +
         `worktree=${JSON.stringify(wt)}`,
     )
   }
@@ -417,53 +363,49 @@ export function createWorkerSessionTracker(deps: {
           continue
         const session: WorkerSession = j.workerSession ?? { kind: 'fresh', sessionId: randomUUID() }
         const branch = j.branch as string
-        if (!tracked.has(j.stream)) {
-          const startTip = root ? tipOf(root, branch) : null
-          tracked.set(j.stream, {
+        let t = tracked.get(j.stream)
+        if (!t) {
+          const job: Dispatch = {
             branch,
             worktreePath: j.local.worktree,
-            baseSha: j.baseSha,
-            startTip,
-            startedAt: new Date().toISOString(),
-            lastRow: null,
-          })
-        }
-        const prior = readJobRecord(j.stream, env)
-        if (session.kind === 'fresh') dropSupersededTranscript(j.stream, prior)
-        const keep = session.kind === 'resume' && prior.kind === 'ok' ? prior.record.session : null
-        writeJobRecord(
-          {
-            schema: LEDGER_SCHEMA,
-            stream: j.stream,
-            branch,
             pid: process.pid,
             owner: bootIdentity(process.pid),
-            worktreePath: j.local.worktree,
-            session: keep,
-            node: keep?.node ?? null,
-            state: { kind: 'running' },
-            startedAt: (tracked.get(j.stream) as Tracked).startedAt,
-            updatedAt: new Date().toISOString(),
-          },
-          env,
-        )
-        j.runBatchJob = { ...j.runBatchJob, cmd: `${sessionLine(session)}\n${j.runBatchJob.cmd}` }
+            startedAt: new Date().toISOString(),
+          }
+          t = { job, baseSha: j.baseSha, startTip: tipOf(root, branch), lastRow: null }
+        }
+        const job = { ...t.job, branch, worktreePath: j.local.worktree }
+        const armed =
+          session.kind === 'fresh'
+            ? changeSession(j.stream, env, OnSession.Dispatch({ job }), dropSuperseded(j.stream))
+            : changeSession(j.stream, env, OnSession.Resume({ job }), () => {})
+        if (!armed.ok) {
+          refused(j.stream, 'UNTRACKED', armed.error) // the worker runs, but keeps no session
+          continue
+        }
+        tracked.set(j.stream, t)
+        const cmd = `${sessionLine(session)}\n${j.runBatchJob.cmd}`
+        const kept = armed.value.kind === 'Kept' ? armed.value.session.kind : 'none'
+        const cpuFloor = kept === 'remote' ? { cpuFloor: true as const } : {}
+        j.runBatchJob = { ...j.runBatchJob, ...cpuFloor, cmd }
       }
     },
     observe(bj) {
-      if (!tracked.has(bj.name)) return
+      const t = tracked.get(bj.name)
+      if (!t) return
       let log = ''
       try {
         log = bj.logPath ? readFileSync(bj.logPath, 'utf8') : ''
       } catch {
         log = '' // no job log: the worker kept no session we can attest
       }
-      const read = readJobRecord(bj.name, env)
-      if (read.kind !== 'ok') return
-      // No marker: a codex / older remote run keeps none (`arm` cleared it); a resume that never spawned keeps its session.
-      const session = parseSessionMarker(log) ?? read.record.session
-      const node = session?.node ?? bj.node ?? null
-      writeJobRecord({ ...read.record, session, node, updatedAt: new Date().toISOString() }, env)
+      const session = parseSessionMarker(log)
+      if (session === null && !bj.node) return // it never ran
+      const event = session
+        ? OnSession.KeptSession({ job: t.job, session })
+        : OnSession.KeptNone({ job: t.job, node: String(bj.node) })
+      const done = changeSession(bj.name, env, event, () => {})
+      if (!done.ok) refused(bj.name, 'REPORT_IGNORED', done.error)
     },
     settled(rows) {
       for (const r of rows) {
@@ -526,7 +468,7 @@ export function createWorkerSessionTracker(deps: {
     close() {
       for (const [stream, t] of tracked) {
         try {
-          settleOne(stream, t, root)
+          if (root !== null) settleOne(stream, t, root)
         } catch (err) {
           say(
             `${PRE} WORKER_SESSION_CLOSE_FAILED job=${stream} reason=${JSON.stringify(errText(err))}`,
@@ -544,16 +486,6 @@ export function createWorkerSessionTracker(deps: {
 
 /** Why a live producer keeps the wait: judged from host liveness facts BEFORE the ledger record's state. */
 type ProducerLiveness = StreamLiveWork | { readonly kind: 'ledger-pid'; readonly pid: number }
-
-type FailedVerdict = {
-  readonly kind: 'failed'
-  readonly branch: string
-  readonly stream: string
-  readonly pid: number
-  readonly state: JobLedgerState['kind']
-  readonly reason: string
-}
-type ProducerVerdict = { readonly kind: 'waiting'; readonly why: string } | FailedVerdict
 
 interface ProducerDeps {
   readonly env: Env
@@ -573,22 +505,23 @@ interface TrainTickets {
 }
 const readTrainTickets = statCached(file => readQueue(file) as TrainTickets)
 
-function trainTicketLive(branch: string, env: Env): boolean {
+/** What keeps the wait although no producer is live, or null when nothing does. */
+type Hold = Exclude<ProducerVerdict, FailedVerdict> | null
+
+function trainTicketHold(branch: string, env: Env): Hold {
   try {
     const q = readTrainTickets(queuePath({ ...env }))
     return q.entries.some(e => e.branch === branch && e.state !== 'failed' && e.state !== 'landed')
-  } catch {
-    return true // an unreadable train queue proves nothing: keep waiting (fail closed)
+      ? { kind: 'waiting', why: 'merge-train ticket queued' }
+      : null
+  } catch (err) {
+    // an unreadable train queue proves nothing: keep waiting (fail closed)
+    return { kind: 'undecided', why: `merge-train queue unreadable: ${errText(err)}` }
   }
 }
 
-/** Why the producer's landing keeps the wait: it landed since `since`, or it cannot be judged (fail closed); else null. */
-function landingHold(
-  branch: string,
-  since: string,
-  deps: ProducerDeps,
-  memo: LandingMemo,
-): string | null {
+/** The producer's landing keeps the wait: it landed since `since`, or it cannot be judged (fail closed). */
+function landingHold(branch: string, since: string, deps: ProducerDeps, memo: LandingMemo): Hold {
   let v: LandedOnMain
   try {
     const records = readTrainLandingRecords(queuePath({ ...deps.env }))
@@ -598,15 +531,17 @@ function landingHold(
       branchLanding(branch, since, deps.env, spawnGitRun(deps.repoDir)),
     )
   } catch (err) {
-    return `landing check failed: ${errText(err)}`
+    return { kind: 'undecided', why: `landing check failed: ${errText(err)}` }
   }
   switch (v.kind) {
     case 'landed':
-      return `landed on main via ${v.via}`
+      return { kind: 'waiting', why: `landed on main via ${v.via}` }
     case 'main_absent':
-      return 'no main ref to judge the landing against'
+      return { kind: 'undecided', why: 'no main ref to judge the landing against' }
     case 'pending':
-      return v.reason === 'fork_point_unknown' ? 'landing undecidable (fork point unknown)' : null
+      return v.reason === 'fork_point_unknown'
+        ? { kind: 'undecided', why: 'landing undecidable (fork point unknown)' }
+        : null
     case 'no_own_commits':
     case 'missing':
       return null
@@ -618,11 +553,11 @@ function landingHold(
 /** A live producer of `stream` (the ledgered dispatcher, a re-dispatch in flight / claimed / parked), else `none`. */
 async function producerLiveness(
   stream: string,
-  record: DispatchJobRecord,
+  job: Dispatch,
   deps: ProducerDeps,
   w: ProducerWaiter,
 ): Promise<ProducerLiveness> {
-  if (ownerAlive(record.pid, record.owner)) return { kind: 'ledger-pid', pid: record.pid }
+  if (dispatcherAlive(job)) return { kind: 'ledger-pid', pid: job.pid }
   const onUndecodable = (file: string, why: string) =>
     w.say(`${PRE} AFTER_BRANCH_PARKED_ENTRY_UNDECODABLE file=${file} reason=${JSON.stringify(why)}`)
   return streamLiveWork(stream, {
@@ -658,43 +593,49 @@ async function producerVerdict(
   w: ProducerWaiter,
 ): Promise<ProducerVerdict> {
   const stream = streamKeyOf(branch)
-  const read = readJobRecord(stream, deps.env)
-  if (read.kind !== 'ok')
-    return { kind: 'waiting', why: read.kind === 'missing' ? 'no ledger record' : read.why }
-  const r = read.record
-  const live = await producerLiveness(stream, r, deps, w)
-  if (live.kind !== 'none') return { kind: 'waiting', why: livenessWhy(live) }
-  if (r.state.kind === 'landed') return { kind: 'waiting', why: 'ledgered landed' }
+  const read = readSession(stream, deps.env)
+  if (!read.ok) return { kind: 'undecided', why: read.error.why }
+  const r = read.value
+  if (r.kind === 'Free') return { kind: 'undecided', why: 'no ledger record' }
+  const live = await producerLiveness(stream, r.job, deps, w)
+  if (live.kind !== 'none') {
+    // `unknown(<fault>)`: the claim probe itself failed, so nobody was seen holding the claim.
+    const faulted = live.kind === 'claim-held' && live.pid.startsWith('unknown(')
+    return { kind: faulted ? 'undecided' : 'waiting', why: livenessWhy(live) }
+  }
+  if (r.kind === 'Landed') return { kind: 'waiting', why: 'ledgered landed' }
   const ref = `${STREAM_BRANCH_PREFIX}${stream}`
-  if (trainTicketLive(ref, deps.env)) return { kind: 'waiting', why: 'merge-train ticket queued' }
-  const hold = landingHold(ref, r.startedAt, deps, w.memo)
-  if (hold !== null) return { kind: 'waiting', why: hold }
-  const reason =
-    r.state.kind === 'running' ? 'dispatcher exited before settling the job' : r.state.reason
-  return { kind: 'failed', branch, stream, pid: r.pid, state: r.state.kind, reason }
+  const hold = trainTicketHold(ref, deps.env) ?? landingHold(ref, r.job.startedAt, deps, w.memo)
+  if (hold !== null) return hold
+  const reason = 'reason' in r ? r.reason : 'dispatcher exited before settling the job'
+  const { pid, startedAt } = r.job
+  return { kind: 'failed', branch, stream, pid, startedAt, state: storedKind(r), reason }
 }
 
 const failedLine = (v: FailedVerdict, label: string) =>
   `${PRE} AFTER_BRANCH_PRODUCER_FAILED${label} branch=${v.branch} stream=${v.stream} state=${v.state} pid=${v.pid} ` +
   `reason=${JSON.stringify(v.reason)} (producer exited without landing; no live replacement, no merge-train ticket)`
 
-/** The first awaited branch whose producer failed terminally, else null. A probe fault keeps the wait (fail closed). */
+/** The first awaited branch whose producer's failure stands (`hold`), else null. A probe fault decides nothing. */
 async function firstFailed(
   branches: readonly string[],
   deps: ProducerDeps,
   w: ProducerWaiter,
+  hold: ReturnType<typeof createProducerRestartHold>,
 ): Promise<FailedVerdict | null> {
   for (const b of branches) {
     let v: ProducerVerdict
     try {
       v = await producerVerdict(b, deps, w)
     } catch (err) {
+      const why = errText(err)
       w.say(
-        `${PRE} AFTER_BRANCH_PRODUCER_CHECK_FAILED branch=${b} reason=${JSON.stringify(errText(err))} (waiting)`,
+        `${PRE} AFTER_BRANCH_PRODUCER_CHECK_FAILED branch=${b} reason=${JSON.stringify(why)} (waiting)`,
       )
-      continue
+      v = { kind: 'undecided', why }
     }
-    if (v.kind === 'failed') return v
+    const standing = hold.judge(b, v)
+    if (standing) return standing
   }
   return null
 }
@@ -705,12 +646,19 @@ type WatchedWait<R> =
   | { readonly kind: 'failed-before-wait'; readonly verdict: FailedVerdict }
   | { readonly kind: 'failed-mid-wait'; readonly verdict: FailedVerdict; readonly value: R }
 
-type WatchDeps = ProducerDeps & { readonly say: Say; readonly pollMs: number }
+type WatchDeps = ProducerDeps & {
+  readonly say: Say
+  readonly pollMs: number
+  /** Monotonic ms: times how long a failed producer may take to run again. */
+  readonly now: () => number
+  /** Told of each wait a failed producer ended: its DAG node (null: the dispatch-wide wait) and the branch. */
+  readonly onDropped: (nodeId: string | null, branch: string) => void
+}
 
 /**
  * THE `--after-branch` producer fail-fast (dispatch-wide and per DAG node alike): judge every awaited producer before
  * the wait starts (a failed one never parks), then re-judge every `pollMs` while `wait` parks and abort it the moment
- * a producer failed (AFTER_BRANCH_PRODUCER_FAILED, logged once).
+ * a producer's failure stands (AFTER_BRANCH_PRODUCER_FAILED, logged once). An outside abort goes straight to `wait`.
  */
 async function watchProducers<R>(
   branches: readonly string[],
@@ -726,27 +674,36 @@ async function watchProducers<R>(
   const onAbort = () => ctl.abort()
   at.signal?.addEventListener('abort', onAbort, { once: true })
   if (at.signal?.aborted) ctl.abort()
+  const hold = createProducerRestartHold({ say: deps.say, label, now: deps.now })
+  const nextMs = () => Math.min(deps.pollMs, hold.dueInMs() ?? deps.pollMs)
   let failed: FailedVerdict | null = null
   let timer: NodeJS.Timeout | null = null
   let done = false
   const poll = async () => {
-    const v = await firstFailed(branches, deps, w)
-    if (done) return
+    const v = await firstFailed(branches, deps, w, hold)
+    if (done || ctl.signal.aborted) return
     if (v) {
       failed = v
       deps.say(failedLine(v, label))
       ctl.abort()
       return
     }
-    timer = setTimeout(poll, deps.pollMs)
+    timer = setTimeout(poll, nextMs())
   }
   try {
-    const initial = await firstFailed(branches, deps, w)
-    if (initial) {
-      deps.say(failedLine(initial, label))
-      return { kind: 'failed-before-wait', verdict: initial }
+    while (!ctl.signal.aborted) {
+      const initial = await firstFailed(branches, deps, w, hold)
+      if (ctl.signal.aborted) break
+      if (initial) {
+        deps.say(failedLine(initial, label))
+        return { kind: 'failed-before-wait', verdict: initial }
+      }
+      if (hold.dueInMs() === null) break
+      await delay(nextMs(), undefined, { signal: ctl.signal }).catch((err: unknown) => {
+        if (!ctl.signal.aborted) throw err
+      })
     }
-    if (branches.length) timer = setTimeout(poll, deps.pollMs)
+    if (branches.length) timer = setTimeout(poll, nextMs())
     const value = await wait(ctl.signal)
     const f = failed as FailedVerdict | null
     return f ? { kind: 'failed-mid-wait', verdict: f, value } : { kind: 'settled', value }
@@ -769,8 +726,11 @@ export async function failFastDispatchQueue(
   const r = await watchProducers(branches, deps, { nodeId: null, signal: null }, park)
   switch (r.kind) {
     case 'failed-before-wait':
+      deps.onDropped(null, r.verdict.branch)
       return deps.failedExit
     case 'failed-mid-wait':
+      if (r.value !== 0) deps.onDropped(null, r.verdict.branch) // 0: the park had already cleared
+      return r.value
     case 'settled':
       return r.value
     default:
@@ -796,12 +756,15 @@ export function failFastQueueWaiter(inner: NodeQueueWait, deps: WatchDeps): Node
     const r = await watchProducers(branches, deps, { nodeId: at.id, signal: at.signal }, signal =>
       inner(branches, { ...at, signal }),
     )
-    const failed = (f: FailedVerdict): NodeQueueResult => ({
-      ok: false,
-      reason: 'producer-failed',
-      waitedSec: Math.round((Date.now() - started) / 1000),
-      pending: `branch:${f.branch}(producer-failed)`,
-    })
+    const failed = (f: FailedVerdict): NodeQueueResult => {
+      deps.onDropped(at.id, f.branch)
+      return {
+        ok: false,
+        reason: 'producer-failed',
+        waitedSec: Math.round((Date.now() - started) / 1000),
+        pending: `branch:${f.branch}(producer-failed)`,
+      }
+    }
     switch (r.kind) {
       case 'settled':
         return r.value

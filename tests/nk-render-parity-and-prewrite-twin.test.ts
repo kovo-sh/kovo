@@ -99,6 +99,7 @@ function factsOf(r: Render, atMs: number): ArmedVisitFacts {
   return {
     hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: first !== undefined,
+    renderedMarkupTruncated: false,
     callback:
       first === undefined
         ? null
@@ -125,7 +126,8 @@ function visit(
   const startedAtMs = Date.now()
   return recordBrowserAttestation(state, {
     ...factsOf(r, startedAtMs + 1),
-    navigatedUrls: [`${ORIGIN}${r.start}`, clientUrlOf(r)],
+    committedUrls: [`${ORIGIN}${r.start}`],
+    finalPageUrl: clientUrlOf(r),
     entry: 'visit',
     stepsCarryNonce: false,
     persona: 'bob',
@@ -195,6 +197,8 @@ function browserOf(render: (path: string) => Render) {
     },
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,
     emitCounter: name => void counters.push(name),
@@ -225,7 +229,7 @@ const settleStored = (state: RoundState) =>
   settleBrowserExecRound(state, { oracle: 'xss_stored', script: '' }, HOST, () => 'low')
 
 describe('B3 stored twin parity reads the wire document, never the client-rewritable URL', () => {
-  it('a replaceState route on the silent twin is no drift: the stored execution confirms', () => {
+  it('TP twin: a replaceState route on the silent twin is no drift: the stored execution confirms', () => {
     const { state, mint, control, probed } = storedRound(
       { start: '/app', client: '/app/home' },
       SPA_PROBE,
@@ -256,10 +260,10 @@ describe('B3 stored twin parity reads the wire document, never the client-rewrit
       { start: '/notes/6', frames: ['/notes/6'] },
     ],
   ] as const) {
-    it(`clean twin: ${label} fails closed as parity drift (0 FP)`, () => {
+    it(`clean twin: ${label} is sealed and rejected by the kernel as another page (0 FP)`, () => {
       const out = settleStored(storedRound(twin, probe).state)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
+      assert.equal(out.reasonCode, 'clean_twin_not_same_page')
       assert.match(out.hint ?? '', /differ in route_template/)
     })
   }

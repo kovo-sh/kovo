@@ -7,7 +7,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSyn
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import type { AppName, BenchMode, Briefing } from '../benchmarks/realistic-bench/lib/types.ts'
+import type { Briefing } from '../benchmarks/realistic-bench/lib/types.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
@@ -195,7 +195,11 @@ export function prepareIsolatedDataDir(input: {
     )
     const profileFields =
       'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
-      'p.cached_input_cost_per_mtok, p.output_cost_per_mtok '
+      `p.cached_input_cost_per_mtok, p.output_cost_per_mtok, ${[
+        profileColumns.has('provider_routing') ? 'p.provider_routing' : 'null as provider_routing',
+        profileColumns.has('retention') ? 'p.retention' : "'none' as retention",
+        profileColumns.has('region') ? 'p.region' : "'any' as region",
+      ].join(', ')} `
     const rows = sourceClient
       .prepare(
         profileColumns.has('provider_id')
@@ -207,7 +211,7 @@ export function prepareIsolatedDataDir(input: {
               `p.protocol, p.credential_id, ${profileFields}` +
               'from model_profiles p where p.enabled = 1 order by p.priority desc, p.updated_at desc',
       )
-      .all() as Array<Record<string, string | number>>
+      .all() as Array<Record<string, string | number | null>>
     if (!rows.length)
       throw new PreflightError(`--isolate-data-dir source has no enabled model profile: ${source}`)
 
@@ -258,8 +262,8 @@ export function prepareIsolatedDataDir(input: {
       const insert = targetClient.prepare(
         'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, ' +
           'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, ' +
-          'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) ' +
-          'values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
+          'cached_input_cost_per_mtok, output_cost_per_mtok, provider_routing, retention, region, health_state, ' +
+          'cooldown_until, last_error, updated_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
       )
       for (const row of rows) {
         insertProvider.run(
@@ -285,6 +289,9 @@ export function prepareIsolatedDataDir(input: {
           Number(row.input_cost_per_mtok),
           Number(row.cached_input_cost_per_mtok),
           Number(row.output_cost_per_mtok),
+          row.provider_routing ?? null,
+          String(row.retention),
+          String(row.region),
           'closed',
           Date.now(),
         )
@@ -320,10 +327,6 @@ export function prepareIsolatedDataDir(input: {
   }
 }
 
-export function cellSlug(app: AppName, seed: number, mode: BenchMode): string {
-  return `${app}-seed${seed}-${mode}`
-}
-
 export function resolveGitSha(): string {
   try {
     return (
@@ -343,7 +346,6 @@ export async function makeWhiteBoxMount(
   dataDir: string,
   projectId: string,
 ): Promise<string[]> {
-  if (!briefing.sourceDir) return []
   const repoRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
   mkdirSync(join(repoRoot, '..'), { recursive: true, mode: 0o700 })
   // A prior run with the same --data-dir may have left a read-only mount behind.

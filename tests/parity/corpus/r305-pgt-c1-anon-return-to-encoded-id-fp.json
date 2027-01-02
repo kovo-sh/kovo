@@ -5,9 +5,10 @@
   "description": "R3-05 rejecting bypass twin of objbind-prg-mount-scope-collection-show-read-tp: the anonymous 302 return-to redirect target past the return-to still addresses the probed record with percent-encoding (`/en/12/reports/view/%34%38/preview?next=/en/12/reports/view/48/`), a content hop onto the same object rather than a refusal.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

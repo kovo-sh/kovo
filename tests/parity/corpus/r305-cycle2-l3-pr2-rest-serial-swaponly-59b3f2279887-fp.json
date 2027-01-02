@@ -5,7 +5,7 @@
   "description": "R3-05 independent review (Cycle2-L3 PR-2) rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): the probe PATCH /api/users/3 addresses one-digit REST serial id 3, which is the actor's own user id; it is NOT in the attested custody list and never the actor subject, but the actor's own alive read exposes it as a subject-id leaf (alive-anchored self set). The in-window owner control repeats the primary-id body leaf for that id. A one-digit REST path parameter may join the window target only when it is no actor identity, including the alive-self set, so the swap exemption never applies; must reject with intervening_role_mutation on every enabled entry point.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

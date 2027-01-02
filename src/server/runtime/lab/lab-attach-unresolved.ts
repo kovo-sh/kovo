@@ -10,10 +10,10 @@
 import { connectTcp } from '../../boundary/egress/wire-stream.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { engineItems, readEngineList } from './lab-engine-list.ts'
+import { engineItems, inspectEngineContainers, readEngineList } from './lab-engine-list.ts'
+import { portClaimantsAmong } from './lab-netns-owner.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
-import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { attachOriginPort, bindReachesOrigin } from './target-log-reader.ts'
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -41,28 +41,26 @@ function bindsOrigin(portMap: unknown, origin: string): boolean {
     )
 }
 
-/** The name of every listed container, in any state, that publishes `origin`, is configured to, or is on the host's own network. */
+/**
+ * The name of every listed container, in any state, that publishes `origin`, is configured to, or is on the host's own
+ * network; one that only runs in the network of another of them is not named beside it.
+ */
 async function originClaims(
   exec: DbPlantExecutor,
   origin: string,
   signal: AbortSignal,
 ): Promise<readonly string[]> {
-  const list = ['ps', '--all', '--quiet', '--no-trunc']
-  assertSandboxRuleArgv(list, 'lab')
-  const ids = (await exec.run(list, signal)).split('\n').flatMap(id => id.trim() || [])
-  if (ids.length === 0) return []
-  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', ...ids]
-  assertSandboxRuleArgv(argv, 'lab')
-  return (await exec.run(argv, signal)).split('\n').flatMap(line => {
-    if (line.trim() === '') return []
+  const lines = await inspectEngineContainers(exec, 'any', '{{json .}}', signal)
+  const listed = lines.map(line => {
     const doc = asRecord(JSON.parse(line) as unknown)
-    const { PortBindings, NetworkMode } = asRecord(doc.HostConfig)
+    const { PortBindings, NetworkMode: networkMode } = asRecord(doc.HostConfig)
     const claims =
-      NetworkMode === 'host' ||
+      networkMode === 'host' ||
       bindsOrigin(PortBindings, origin) ||
       bindsOrigin(asRecord(doc.NetworkSettings).Ports, origin)
-    return claims ? [String(doc.Name)] : []
+    return { id: String(doc.Id), name: String(doc.Name), networkMode, claims }
   })
+  return portClaimantsAmong(listed, c => c.claims).map(({ container }) => container.name)
 }
 
 /** Whether something accepts a TCP connection on `origin` now; any failure but a refused connect rejects. */

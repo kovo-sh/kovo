@@ -2,9 +2,8 @@
  * `SwarmBoard` (C43 W0): the regex-free, append-only shared facts board of the Coordinator + Dynamic Workers spine.
  *
  * Three raw event kinds, each frozen and sequence-numbered once appended (never rewritten, reordered or bucketed):
- *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience` (bounded at the
- *                   registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling; every cut is reported to the truncation
- *                   sink and marked inline);
+ *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience`, kept verbatim
+ *                   (outer whitespace trimmed, never cut);
  *   - `lifecycle` — a worker was `spawned` on an area or `stopped` with its raw stop reason;
  *   - `confirmed` — a kernel-settled confirmation, deduplicated STRICTLY by its host-minted receipt id and, when the
  *                   caller has one, by `oracle` + kernel `operationKey`. No route families, path regexes or text
@@ -33,54 +32,54 @@
  * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
 import type { Finding } from '../../../domain.ts'
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { MutatedInput, MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { LeadAuthorship } from '../../core/ports/kovo-scan-runtime.ts'
-import { matchesTemplate } from '../../core/url/route-shape.ts'
+import { takesSentDispatch } from '../../core/coverage/operation-identity.ts'
 import {
   operationPartsOf,
-  parseCanonicalOperationKey,
+  parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { confirmationDedupKey } from './board-confirmation-key.ts'
 import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
-import { leadDedupKey } from './board-lead-key.ts'
+import { anchorRoutesOf, leadDedupKey, leadRoutesOf } from './board-lead-key.ts'
+import type { FactPlaneState, FactPost, SwarmBoardFactPlane } from './board-fact-plane.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
+import { isOnExactTemplate } from './exact-template-match.ts'
+import {
+  checkFactBasis,
+  factBasisTag,
+  type FactEvidenceBasis,
+  type RecordedExchangeOf,
+} from './fact-evidence-basis.ts'
 import { assertNever } from './seam-contracts.ts'
 import { workerStatusOf, type WorkerStopCause } from './worker-stop-cause.ts'
 import {
   confirmationSeverityOf,
   type ConfirmedCapsule,
   type HostConfirmedProof,
+  provedMutationOf,
   provedOracleRefsOf,
   type SwarmBoardReceiptPlane,
   type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
-
-/**
- * Trim and bound one board text at the registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling (shared by every swarm
- * board): a cut is reported to `onTruncated` with the omitted byte count and marked inline.
- */
-export function boundBoardEntryText(
-  text: string,
-  onTruncated: (omittedBytes: number) => void,
-): string {
-  const buf = Buffer.from(text.trim(), 'utf8')
-  if (buf.byteLength <= SWARM_BOARD_ENTRY_TEXT_MAX_BYTES) return buf.toString('utf8')
-  const omitted = buf.byteLength - SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
-  onTruncated(omitted)
-  const head = buf.subarray(0, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES).toString('utf8')
-  return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
-}
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
+import {
+  leadInputOf,
+  mutatedInputLabel,
+  type LeadInput,
+  type SettleableLead,
+} from './worker-prefix-fork.ts'
 
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
- *   - `board`       — an untargeted note (`kovo-board note`, floor summaries): full-board readers (the Root) only;
+ *   - `board`       — an untargeted note (a released lead, floor summaries): full-board readers (the Root) only;
  *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area),
  *                     optionally scoped to one exact `route` / `oracle` ({@link LeadAnchor}): a scoped rule-out holds
- *                     for that `(route, oracle)` pair only, never for another oracle on the same route;
+ *                     for that `(route, oracle)` pair only, never for another oracle on the same route. Its `basis` says
+ *                     whether recorded exchanges show it or it is an untested source hypothesis;
  *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
  *   - `lead`        — a `kovo-board lead` hand-off for the canonical `targetArea` (optionally anchored to one exact
  *                     `route` / `oracle`, {@link LeadAnchor}): delivered ONLY to other workers whose own
@@ -91,7 +90,7 @@ export function boundBoardEntryText(
  */
 export type SwarmNoteAudience =
   | { readonly audience: 'board' }
-  | ({ readonly audience: 'fact' } & LeadAnchor)
+  | ({ readonly audience: 'fact'; readonly basis: FactEvidenceBasis } & LeadAnchor)
   | { readonly audience: 'worker'; readonly toWorkerId: string }
   | ({
       readonly audience: 'lead'
@@ -99,6 +98,8 @@ export type SwarmNoteAudience =
       readonly authorship: LeadAuthorship
       /** The path as the poster wrote it, ids unfolded (`route` folds them); `null`: posted by its `route` alone. */
       readonly routePath: string | null
+      /** The input it says is flawed (`leadInputOf`). */
+      readonly input: LeadInput
     } & LeadAnchor)
   | { readonly audience: 'all_workers' }
   | {
@@ -116,11 +117,20 @@ export interface LeadAnchor {
   /** The origin serving `route`; `null`: the poster named none (a bare `METHOD /path`), so the route alone decides. */
   readonly origin: CanonicalOrigin | null
   readonly route: CanonicalOperationKey | null
+  /** Every route of a lead that names several, `route` first; absent for one or none (read them with `leadRoutesOf`). */
+  readonly routes?: readonly CanonicalOperationKey[]
   readonly oracle: string | null
 }
 
+export { buildBoardVaultScrubber } from './board-fact-plane.ts'
+export type { SwarmBoardFactPlane, SwarmSharedFact } from './board-fact-plane.ts'
+export type { FactEvidenceBasis } from './fact-evidence-basis.ts'
+
 /** A lead naming no exact operation (a free-text hand-off): never settled by a confirmation. */
-export const UNANCHORED_LEAD: LeadAnchor = { origin: null, route: null, oracle: null }
+export const UNANCHORED_LEAD: SettleableLead = {
+  ...{ origin: null, route: null, oracle: null },
+  input: { kind: 'unstated' },
+}
 
 /** `postLead` result: the appended lead, or the earlier identical lead (same author kind, area, route, posted path, text hash). */
 export type LeadPost =
@@ -128,27 +138,28 @@ export type LeadPost =
   | { readonly kind: 'duplicate'; readonly event: SwarmBoardEvent }
 
 /**
- * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
- * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation;
- * one naming the bare URL takes any operation on it. A key that is not `METHOD /path` (an oracle name, a bare path, an
- * absolute URL) never matches: an unrelated confirmation never settles a lead. A lead that names its origin takes only
- * an operation attested on that origin (one attesting none, `null`, is no proof about it).
+ * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template
+ * (`isOnExactTemplate`: `/path/:id` is never `/path/batch`). A lead naming a dispatch query or protocol op takes
+ * only that operation, so one query variant of a script never stands for a sibling; one naming the bare URL takes any operation on it. A page
+ * filter nobody declared is left out of the lead first (`leadRouteFor`). A key that is not
+ * `METHOD /path` (an oracle name, a bare path, an absolute URL) never matches: an unrelated confirmation never settles a
+ * lead. A lead that names its origin takes only an operation attested on that origin (one attesting none, `null`, is no
+ * proof about it).
  */
 export function operationMatchesLeadRoute(
   anchor: { readonly origin: string | null; readonly route: string },
   operation: { readonly origin: string | null; readonly operationKey: string },
 ): boolean {
   if (anchor.origin !== null && anchor.origin !== operation.origin) return false
-  const lead = parseCanonicalOperationKey(anchor.route)
-  const confirmed = parseCanonicalOperationKey(operation.operationKey)
+  const lead = parseVariantOperationKey(anchor.route)
+  const confirmed = parseVariantOperationKey(operation.operationKey)
   if (lead === null || confirmed === null) return false
   const a = operationPartsOf(lead)
   const b = operationPartsOf(confirmed)
   if (a.method !== b.method) return false
   if (a.opId !== '' && a.opId !== b.opId) return false
-  if (a.dispatch !== '' && a.dispatch !== b.dispatch) return false
-  const [x, y] = [a.template, b.template]
-  return x === y || matchesTemplate(x, y) || matchesTemplate(y, x)
+  if (!takesSentDispatch(a, b.dispatch)) return false
+  return isOnExactTemplate(a.template, b.template)
 }
 
 export type SwarmBoardEvent =
@@ -184,6 +195,8 @@ export type SwarmBoardEvent =
       readonly operationKey: CanonicalOperationKey | null
       /** The origin the host recorded its probe on (`null`: none attested). */
       readonly origin: CanonicalOrigin | null
+      /** What the host attests its proof mutated. */
+      readonly mutation: MutationIdentity
       /** The row's scrubbed receipt capsule (`withheld` names why none was written). */
       readonly capsule: ConfirmedCapsule
     }
@@ -204,44 +217,9 @@ type EventInput = SwarmBoardEvent extends infer E
     : never
   : never
 
-/** One posted shared fact as the durable mirror receives it (already exact-scrubbed and bounded by the board). */
-export interface SwarmSharedFact extends LeadAnchor {
-  readonly seq: number
-  readonly workerId: string
-  readonly text: string
-}
-
-/** Exact-value scrubber over Kovo-held values (vault, persona credentials, operator keys, minted values). */
-export interface BoardVaultScrubber {
-  /** Distinct exact values held when the scrubber was built (reported as `board.vault_scrubber_exact_values`). */
-  readonly exactValues: number
-  readonly scrub: (text: string) => string
-}
-
-/** `redactExactValues` over the given Kovo-held values: exact matches only, never a secret-name regex. Values are read per scrub. */
-export function buildBoardVaultScrubber(secrets: () => readonly NamedSecret[]): BoardVaultScrubber {
-  return {
-    exactValues: new Set(secrets().map(s => s.value)).size,
-    scrub: text => redactExactValues(text, secrets()),
-  }
-}
-
-/** The REQUIRED fact plane of a run's board: in-memory vault scrub, run counters and the durable fact mirror. */
-export interface SwarmBoardFactPlane {
-  readonly scrubber: BoardVaultScrubber
-  /** Run counter sink (`coding_swarm.board.fact_*`, `coding_swarm.board.vault_scrubber_*`). */
-  readonly count: (name: string, delta?: number) => void
-  /** Durable mirror of one posted fact (`/kovo-shared/shared-facts.jsonl`, full `redact()` applied there). */
-  readonly mirror: (fact: SwarmSharedFact) => void
-}
-
 type ReceiptPlaneState =
   | { readonly kind: 'unbound' }
   | { readonly kind: 'bound'; readonly plane: SwarmBoardReceiptPlane }
-
-type FactPlaneState =
-  | { readonly kind: 'unbound' }
-  | { readonly kind: 'bound'; readonly plane: SwarmBoardFactPlane }
 
 /**
  * Canonical worker area: trimmed, `\` folded to `/`, empty and `.` segments dropped (`./src//api/` -> `src/api`).
@@ -257,11 +235,8 @@ export function canonicalLeaseArea(raw: string): string | null {
   return segments.join('/')
 }
 
-/** W5-5: the whole-target wildcard area (the Root's own and its host wire-fact leads'): it overlaps every area. */
+/** W5-5: the whole-target wildcard area (the Root's own): it overlaps every area. */
 export const WHOLE_TARGET_LEASE_AREA = 'whole-target'
-
-/** The area of a host lead no worker's delta carries: only the Root (a full-board reader) sees it. */
-export const ROOT_ONLY_LEAD_AREA = 'root-only'
 
 /** Is `area` the whole-target wildcard (canonical or trimmed legacy text)? */
 export const isWholeTargetArea = (area: string): boolean =>
@@ -281,22 +256,24 @@ export function leaseAreasOverlap(a: string, b: string): boolean {
   return true
 }
 
-/** ` [METHOD /path oracle]`: the exact operation a lead / scoped fact names (`''` when it names none). */
-function anchorTagOf(a: LeadAnchor): string {
-  const anchor = [a.route, a.oracle].filter(v => v !== null).join(' ')
+/** ` [METHOD /path oracle input=name]`: the operation (or `A + B`) a lead / scoped fact names (`''` when it names none). */
+function anchorTagOf(a: LeadAnchor, input: LeadInput = UNANCHORED_LEAD.input): string {
+  const named = input.kind === 'named' ? `input=${mutatedInputLabel(input.input)}` : null
+  const at = leadRoutesOf(a).map(route => anchoredRouteOf({ origin: a.origin, route }))
+  const anchor = [at.join(' + ') || null, a.oracle, named].filter(v => v !== null).join(' ')
   return anchor === '' ? '' : ` [${anchor}]`
 }
 
 /** A {@link LeadAnchor} with its free-text oracle trimmed (blank: `null`); its route was parsed when it was minted. */
-const trimmedAnchorOf = ({ origin, route, oracle }: LeadAnchor): LeadAnchor => ({
-  origin,
-  route,
-  oracle: oracle?.trim() || null,
+const trimmedAnchorOf = (a: LeadAnchor): LeadAnchor => ({
+  origin: a.origin,
+  ...anchorRoutesOf(leadRoutesOf(a)),
+  oracle: a.oracle?.trim() || null,
 })
 
 /**
  * One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). The lines a
- * worker can post name the `kovo-board` verb that posts them (`#N note`, `#N fact`, `#N lead`; `KOVO_BOARD_USAGE`).
+ * worker can post name the `kovo-board` verb that posts them (`#N fact`, `#N lead`; `KOVO_BOARD_USAGE`).
  */
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   switch (e.kind) {
@@ -305,11 +282,11 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
         case 'board':
           return `#${e.seq} note (${e.workerId}) ${e.text}`
         case 'fact':
-          return `#${e.seq} fact (${e.workerId})${anchorTagOf(e)} ${e.text}`
+          return `#${e.seq} fact (${e.workerId})${anchorTagOf(e)} ${factBasisTag(e.basis)} ${e.text}`
         case 'worker':
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead': {
-          const at = anchorTagOf(e)
+          const at = anchorTagOf(e, e.input)
           return `#${e.seq} lead (${e.workerId}) -> ${e.targetArea}${at}: ${e.text}`
         }
         case 'all_workers':
@@ -382,7 +359,7 @@ export type AttemptClaim =
 /** `<group>#<slot>/<k>`: one attempt slot on host fact lines. */
 export const attemptSlotLabel = (l: AttemptLease): string => `${l.group}#${l.slot}/${l.k}`
 
-/** Board poster id of host-authored attempt-group facts (never the Root's own id: it wakes `wait_for_workers`). */
+/** Board poster id of host-authored attempt-group facts (no session's id): the confirmation, not the fact, wakes a parked Root. */
 const ATTEMPT_GROUP_HOST_ID = 'host'
 
 /** Board confirmations by calibrated severity (`uncalibrated`: a floor / unpublished receipt). */
@@ -423,22 +400,14 @@ export class SwarmBoard {
   private readonly spawnAreas = new Map<string, string>()
   /** Lead dedup keys ({@link leadDedupKey}) -> the first such lead: a repeat post appends nothing. */
   private readonly leadKeys = new Map<string, SwarmBoardEvent>()
-  /** Lead seq -> its uncut text, for the leads the display ceiling clipped ({@link uncutTextOf}). */
-  private readonly uncutLeads = new Map<number, string>()
-  /** Anchor + exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
+  /** Anchor, kind of basis and exact (scrubbed) text of every fact on the board: a repeat post is a no-op. */
   private readonly factTexts = new Set<string>()
   private factPlane: FactPlaneState = { kind: 'unbound' }
   private receiptPlane: ReceiptPlaneState = { kind: 'unbound' }
-  private readonly onTruncated: (omittedBytes: number) => void
   private listener: SwarmBoardListener | null = null
   /** Worker id -> its session's lead persistence ({@link observeOwnLeads}). */
   private readonly ownLeadObservers = new Map<string, OwnLeadObserver>()
   private disposed = false
-
-  /** `onTruncated` reports every note cut at the registered ceiling (wired to run telemetry by the engine). */
-  constructor(onTruncated: (omittedBytes: number) => void) {
-    this.onTruncated = onTruncated
-  }
 
   /** Current head sequence number (0 = empty board). */
   get head(): number {
@@ -466,7 +435,7 @@ export class SwarmBoard {
     this.listener = listener
   }
 
-  /** `observer` sees each lead `workerId` appends inside its `postLead` call, whoever triggered it (a refused write too). */
+  /** `observer` sees each lead `workerId` appends inside its `postLead` call. */
   observeOwnLeads(workerId: string, observer: OwnLeadObserver): void {
     this.assertLive()
     this.ownLeadObservers.set(workerId, observer)
@@ -537,7 +506,7 @@ export class SwarmBoard {
    * canonicalized to a whole-segment path prefix ({@link canonicalLeaseArea}, no whitespace inside a segment); any
    * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no area can
    * overlap (`board.lead_area_fallback`). An identical lead (same author kind, area, route, posted path and
-   * whitespace-folded uncut text hash) is not re-appended (`board.lead_duplicate`).
+   * whitespace-folded text hash) is not re-appended (`board.lead_duplicate`).
    */
   postLead(
     workerId: string,
@@ -547,15 +516,17 @@ export class SwarmBoard {
     anchor: LeadAnchor = UNANCHORED_LEAD,
     routePath: string | null = null,
     attachedFrom: number | null = null,
+    named: MutatedInput | null = null,
   ): LeadPost {
     this.assertLive()
     const raw = targetArea.trim()
     if (raw.length === 0) throw new Error('SwarmBoard.postLead: target area is required')
     const lead = trimmedAnchorOf(anchor)
     const area = this.leadAreaOf(workerId, raw)
-    const body = boundBoardEntryText(text, this.onTruncated)
+    const body = text.trim()
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
-    const key = leadDedupKey({ authorship, area, routePath, ...lead }, text)
+    const input = leadInputOf(lead.oracle, named)
+    const key = leadDedupKey({ authorship, area, routePath, input, ...lead }, text)
     const prior = this.leadKeys.get(key)
     if (prior !== undefined) {
       this.count('board.lead_duplicate')
@@ -569,20 +540,13 @@ export class SwarmBoard {
       targetArea: area,
       authorship,
       routePath,
+      input,
       ...lead,
     })
     this.leadKeys.set(key, event)
-    const uncut = text.trim()
-    if (uncut !== body) this.uncutLeads.set(event.seq, uncut)
     if (event.kind === 'note' && event.audience === 'lead')
       this.ownLeadObservers.get(workerId)?.(event, attachedFrom)
     return { kind: 'posted', event }
-  }
-
-  /** A posted lead's raw text before the display ceiling clipped it: what its durable record persists (redacted there). */
-  uncutTextOf(lead: { readonly seq: number; readonly text: string }): string {
-    this.assertLive()
-    return this.uncutLeads.get(lead.seq) ?? lead.text
   }
 
   /** A canonical whitespace-free path prefix as given, else the poster's spawn area, else the trimmed raw area. */
@@ -612,28 +576,52 @@ export class SwarmBoard {
   /**
    * A cross-worker shared fact: vault-scrubbed (exact values) before it lands in memory, delivered to every sibling
    * worker, mirrored to the durable plane. A `(route, oracle)` anchor scopes it to that exact pair (a rule-out of one
-   * oracle on a route never reads as one for the route's other oracles). `null` when the identical (scrubbed) text is
-   * already on the board under the same anchor.
+   * oracle on a route never reads as one for the route's other oracles). A `wire` basis is checked against the host's
+   * recorded exchanges first. `duplicate` when the identical (scrubbed) text is already on the board under the same anchor
+   * and kind of basis, so a hypothesis can be posted again once the wire shows it.
    */
-  postFact(workerId: string, text: string, anchor: LeadAnchor): SwarmBoardEvent | null {
+  postFact(
+    workerId: string,
+    text: string,
+    anchor: LeadAnchor,
+    offered: FactEvidenceBasis,
+    recordedExchangeOf: RecordedExchangeOf,
+  ): FactPost {
     this.assertLive()
     if (this.factPlane.kind === 'unbound')
       throw new Error('SwarmBoard.postFact: no vault scrubber bound (fail closed)')
     const { plane } = this.factPlane
     const scope = trimmedAnchorOf(anchor)
-    const body = boundBoardEntryText(plane.scrubber.scrub(text), this.onTruncated)
+    const body = plane.scrubber.scrub(text).trim()
     if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
-    const key = `${scope.origin ?? ''}\u0000${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`
+    const checked = checkFactBasis(
+      offered,
+      recordedExchangeOf,
+      ex => scope.route === null || this.leads.rowsOnRoute([ex], scope).length > 0,
+    )
+    if (checked.kind === 'refused') {
+      plane.count('board.fact_basis_refused')
+      return checked
+    }
+    const { basis } = checked
+    const key = JSON.stringify([scope.origin, scope.route, scope.oracle, basis.kind, body])
     if (this.factTexts.has(key)) {
       plane.count('board.fact_duplicate')
-      return null
+      return { kind: 'duplicate' }
     }
     this.factTexts.add(key)
-    const event = this.append({ kind: 'note', workerId, text: body, audience: 'fact', ...scope })
+    const event = this.append({
+      kind: 'note',
+      workerId,
+      text: body,
+      audience: 'fact',
+      basis,
+      ...scope,
+    })
     plane.count('board.fact_posted')
     if (scope.route !== null || scope.oracle !== null) plane.count('board.fact_scoped')
-    plane.mirror({ seq: event.seq, workerId, text: body, ...scope })
-    return event
+    plane.mirror({ seq: event.seq, workerId, basis, text: body, ...scope })
+    return { kind: 'posted', event }
   }
 
   /** A host system alert (e.g. `[auth_degraded]`): `readScopedDeltaFor` delivers it to every worker. */
@@ -663,9 +651,12 @@ export class SwarmBoard {
     this.assertLive()
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
-    const operationKey = c.operationKey === null ? null : parseCanonicalOperationKey(c.operationKey)
+    const spelled = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
+    const operationKey = spelled === null ? null : this.leads.confirmedRoute(spelled)
     const settles = provedOracleRefsOf(c)
-    const op = operationKey === null ? null : confirmationDedupKey(c, operationKey, settles)
+    const mutation = provedMutationOf(c)
+    const op =
+      operationKey === null ? null : confirmationDedupKey(c, operationKey, settles, mutation)
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
     const capsule: ConfirmedCapsule =
       this.receiptPlane.kind === 'bound'
@@ -683,6 +674,7 @@ export class SwarmBoard {
       receiptId,
       operationKey,
       origin,
+      mutation,
       capsule,
     })
     this.postAttemptGroupConfirmed(event)
@@ -739,10 +731,8 @@ export class SwarmBoard {
     const own = this.spawnAreas.get(workerId)
     const overlapsOwn = (area: string | undefined): boolean =>
       area !== undefined && own !== undefined && leaseAreasOverlap(own, area)
-    const leadReaches = (targetArea: string): boolean =>
-      targetArea !== ROOT_ONLY_LEAD_AREA && overlapsOwn(targetArea)
     const relevant = (e: SwarmBoardEvent): boolean => {
-      if (e.kind === 'note') return noteReaches(e, workerId, leadReaches)
+      if (e.kind === 'note') return noteReaches(e, workerId, overlapsOwn)
       if (e.workerId === workerId) return false
       if (e.kind === 'confirmed') return true
       return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))
@@ -766,7 +756,6 @@ export class SwarmBoard {
     this.operations.clear()
     this.spawnAreas.clear()
     this.leadKeys.clear()
-    this.uncutLeads.clear()
     this.factTexts.clear()
     this.factPlane = { kind: 'unbound' }
     this.receiptPlane = { kind: 'unbound' }
@@ -780,7 +769,7 @@ export class SwarmBoard {
     text: string,
     audience: SwarmNoteAudience,
   ): SwarmBoardEvent {
-    const body = boundBoardEntryText(text, this.onTruncated)
+    const body = text.trim()
     if (body.length === 0) throw new Error(`SwarmBoard.${method}: text must be non-empty`)
     return this.append({ kind: 'note', workerId, text: body, ...audience })
   }

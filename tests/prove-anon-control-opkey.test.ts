@@ -86,10 +86,11 @@ async function harness() {
 }
 
 const gql = (persona: string, query: string, variables: string, role?: string): string => {
-  const http = `kovo.http('${persona}', { method: 'POST', url: '/graphql', json: { query: '${query}', variables: ${variables} } })`
+  const http = `kovo.user('${persona}').fetch('/graphql', { method: 'POST', json: { query: '${query}', variables: ${variables} } })`
   if (role === undefined) return `(await (await ${http}).json())`
-  if (role === 'probe') return `(await (await kovo.diff({ probe: () => ${http} })).probe.json())`
-  return `(await (await ${http}.then(res => (kovo.bind({ ${role}: res }), res))).json())`
+  if (role === 'probe') return `(await (await kovo.probe(() => ${http})).probe.json())`
+  if (role === 'victimSetup') return `(await (await kovo.setup(() => ${http})).json())`
+  return `(await (await kovo.control('${role}', () => ${http})).json())`
 }
 
 const LOGIN = gql('anonymous', 'mutation Login { login(user: \\"x\\") { ok } }', '{}')
@@ -128,7 +129,7 @@ test('read: an anonymous login AFTER the probe on POST /graphql never stands in 
     rounds(h.seen, 'note'),
     'host replayed the probed `note` query anonymously',
   )
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
 test('write: an anonymous login BEFORE the probe never stands in for the probed mutation control', async () => {
@@ -157,7 +158,7 @@ test('write: an anonymous login BEFORE the probe never stands in for the probed 
     rounds(h.seen, 'updateNote'),
     'host replayed the probed mutation anonymously',
   )
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
 test('a script-authored anonymous call of the SAME operation still satisfies the control (no duplicate replay)', async () => {

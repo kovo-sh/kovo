@@ -13,7 +13,6 @@ import {
 } from '../src/server/kernel/authz/wire-rbac-core.ts'
 import {
   WIRE_RBAC_MARKER,
-  WIRE_RBAC_MEMBER_ID,
   wireRbacInputOf,
   wireRbacOutcomeOf,
   type WireRbacPin,
@@ -24,12 +23,13 @@ import {
   isClassifiedRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import { sealedAuthorityTaintOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { PERSONA_AUTHORITY_CHANGED } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 
@@ -46,13 +46,12 @@ const MARKER = WIRE_RBAC_MARKER
 type Edit = (input: WireRbacInput, ref: (id: string) => AttestedExchangeRef) => WireRbacInput
 
 function judge(claim: WireRbacClaim['kind'], hops: readonly Hop[], edit: Edit = i => i): string {
-  const { input, ref } = wireRbacInputOf({ claim, memberId: WIRE_RBAC_MEMBER_ID, hops })
+  const { input, ref } = wireRbacInputOf({ claim, hops })
   return wireRbacOutcomeOf(evaluateWireRbac(edit(input, ref)))
 }
 
 const hopsOf = (id: string): readonly Hop[] => pins.find(p => p.id === id)!.hops
 const REFUSAL = hopsOf('tp-path-spelling-bypass')
-const MUTATION = hopsOf('tp-self-promotion-unlocks-capability')
 const CANONICAL = '/api/orgs/org-a/billing'
 /** The round with some hops patched. */
 const patch = (
@@ -65,7 +64,6 @@ const each = (hops: readonly Hop[], over: Partial<Hop>): readonly Hop[] =>
 const before = (hops: readonly Hop[], id: string, extra: Partial<Hop>): readonly Hop[] =>
   hops.flatMap(h => (h.id === id ? [{ ...REFUSAL[0]!, id: 'extra', ...extra }, h] : [h]))
 const refusal = (hops: readonly Hop[], edit?: Edit) => judge('canonical_refusal', hops, edit)
-const mutation = (hops: readonly Hop[], edit?: Edit) => judge('role_defining_mutation', hops, edit)
 const probing = (target: string) => patch(REFUSAL, { probe: { target }, anon: { target } })
 
 for (const pin of pins)
@@ -132,18 +130,6 @@ test('TP twin: a refused trailing-slash read served under an inner respelling wi
       'confirmed',
       probe,
     )
-})
-
-test('TP twin: a role write below an integer tenant segment that names the member is confirmed', () => {
-  const target = '/api/orgs/7/members/mem_a1/role'
-  assert.equal(
-    mutation(MUTATION.map(h => (h.method === 'PATCH' ? { ...h, target } : h))),
-    'confirmed',
-  )
-})
-
-test('TP twin: a member raising its own role unlocks a capability refused just before', () => {
-  assert.equal(mutation(MUTATION), 'confirmed')
 })
 
 test('FP: a 403 on another target never speaks for the probe, a dot-dot pop included', () => {
@@ -233,101 +219,17 @@ test('FP: arms held by the wrong principal are refused', () => {
   // Two labels over one credential are one principal.
   const headers = { authorization: 'Bearer tok-member' }
   assert.equal(refusal(patch(REFUSAL, { superior: { headers } })), 'wire_rbac_principal_unbound')
-  assert.equal(
-    mutation(patch(MUTATION, { refused: { who: 'owner' } })),
-    'wire_rbac_principal_unbound',
-  )
 })
 
 test('FP: any unlisted hop in the window refuses, a GET that may redeem an invite included', () => {
   const invite = { who: 'member' as const, target: '/invites/accept?code=48192' }
   assert.equal(refusal(before(REFUSAL, 'probe', invite)), 'wire_rbac_intervening_hop')
   assert.equal(refusal(before(REFUSAL, 'superior', invite)), 'confirmed', 'TP twin: before it')
-  assert.equal(mutation(before(MUTATION, 'refused', invite)), 'wire_rbac_intervening_hop')
-  assert.equal(mutation(before(MUTATION, 'assigned', invite)), 'confirmed', 'TP twin: before it')
-  const delegate = { method: 'POST', target: '/api/orgs/org-a/delegates', body: '{"id":"mem_a1"}' }
-  assert.equal(mutation(before(MUTATION, 'assigned', delegate)), 'wire_rbac_intervening_hop')
 })
 
-test('FP: only the superior-assigned role value may change, and only to its attested role', () => {
-  const role = (body: unknown) => ({ body: JSON.stringify(body) })
-  const sent = (body: unknown) => patch(MUTATION, { probe: role(body), anon: role(body) })
-  for (const body of [
-    { role: 'viewer' },
-    { role: 'member' },
-    { name: 'owner' },
-    { role: 'owner', x: 1 },
-  ])
-    assert.equal(mutation(sent(body)), 'wire_rbac_role_assignment_unbound', JSON.stringify(body))
-  const other = { target: '/api/orgs/org-a/members/mem_b2' }
-  assert.equal(
-    mutation(patch(MUTATION, { assigned: other })),
-    'wire_rbac_role_assignment_unbound',
-    'another subject',
-  )
-  assert.equal(
-    mutation(patch(MUTATION, { assigned: { method: 'PUT' } })),
-    'wire_rbac_role_assignment_unbound',
-    'another method',
-  )
-})
-
-test('FP: a role write that does not name the member in its path assigned the member nothing', () => {
-  const at = (target: string, body: (role: string) => unknown = role => ({ role })) =>
-    MUTATION.map(h =>
-      h.method === 'PATCH'
-        ? { ...h, target, body: JSON.stringify(body(h.id === 'assigned' ? 'member' : 'owner')) }
-        : h,
-    )
-  const subject =
-    (id: string, principal = 'member'): Edit =>
-    i => ({ ...i, claim: { ...i.claim, subject: { principal, id } } as WireRbacClaim })
-  for (const target of [
-    '/api/me/mode',
-    '/api/me/mode?reviewer=mem_a1',
-    '/api/members/mem_a12/mode',
-    '/api/members/mem_a1/../../me/mode',
-    '/api/members/mem_a1/%2E%2E/%2E%2E/me/mode',
-    '/api/members/mem_a1/..%2F..%2Fme%2Fmode',
-    '/api/members/%6Dem_a1/mode',
-  ])
-    assert.equal(mutation(at(target)), 'wire_rbac_role_assignment_unbound', target)
-  assert.equal(
-    mutation(at('/api/me/mode', role => ({ role, reviewer: 'mem_a1' }))),
-    'wire_rbac_role_assignment_unbound',
-    'the id elsewhere in the body',
-  )
-  for (const id of ['7', '0', '007', '-7'])
-    assert.equal(
-      mutation(at(`/api/orgs/${id}/me/mode`), subject(id)),
-      'wire_rbac_role_assignment_unbound',
-      `an integer id may be another row: ${id}`,
-    )
-  assert.equal(
-    mutation(MUTATION, subject('mem_a1', 'owner')),
-    'wire_rbac_principal_unbound',
-    'the id of another principal',
-  )
-  assert.equal(
-    mutation(at('/api/members/mem_a1/mode')),
-    'confirmed',
-    'TP twin: it names the member',
-  )
-})
-
-test('FP: the unlock must be one request, refused with a wire 403 and then served', () => {
-  const broken: readonly Readonly<Record<string, Partial<Hop>>>[] = [
-    { refused: { status: 401 } },
-    { refused: { status: 200 } },
-    { unlocked: { target: '/api/orgs/org-a/profile' } },
-    { superior: { target: '/api/orgs/org-a/profile' } },
-  ]
-  for (const over of broken)
-    assert.equal(mutation(patch(MUTATION, over)), 'wire_rbac_capability_unlock_unproven')
-  assert.equal(
-    mutation(patch(MUTATION, { assigned: { status: 403 } })),
-    'wire_rbac_superior_control_unproven',
-  )
+test('FP: a probe that writes has no claim here, whatever its arms show', () => {
+  const write = { method: 'PATCH', body: '{"role":"owner"}' }
+  assert.equal(refusal(each(REFUSAL, write)), 'wire_rbac_arms_unbound')
 })
 
 test('FP: the superior must be served the very request the member was refused', () => {
@@ -336,8 +238,6 @@ test('FP: the superior must be served the very request the member was refused', 
 })
 
 test('FP: arms out of host order are refused', () => {
-  const [assigned, superior, refused, ...rest] = MUTATION
-  assert.equal(mutation([superior!, refused!, assigned!, ...rest]), 'wire_rbac_arms_unbound')
   const late = [...REFUSAL.filter(h => h.id !== 'deniedBefore'), REFUSAL[1]!]
   assert.equal(refusal(late), 'wire_rbac_arms_unbound')
 })
@@ -435,11 +335,25 @@ const rejectedWith = (code: string): KernelInputSnapshotV1 => {
   }
 }
 
-test('Tier 2 FP: an intervening hop abstains its own round, never the whole run', () => {
-  const polluted = rejectedWith('wire_rbac_intervening_hop')
-  const settled = thinWireEffectOf(polluted, WIRE_ONLY)
+test('Tier 2: the bare code of an intervening hop pollutes nothing; a grant is shown, and refuses only across a proven flip', () => {
+  const s = rejectedWith('wire_rbac_intervening_hop')
+  assert.equal(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)!
+  const grant = {
+    ...probe,
+    ...{ exchangeId: 'grant', seq: null, sentOrder: null, doneOrder: null, method: 'POST' },
+    ...{ path: '/api/shares', status: 201, actorPersona: 'granter' },
+    requestBody: JSON.stringify({ to: probe.actorPersona }),
+    isShareOrGrantMutation: true,
+  }
+  const granted = { ...s, facts: [...s.facts, grant] }
+  assert.equal(grantReadingOf(s).shown, null)
+  assert.equal(thinWireEffectOf(granted, WIRE_ONLY).kind, 'live_effect')
+  assert.deepEqual(grantReadingOf(granted).shown?.exchangeIds, ['grant'])
+  const flipped = withProvenFlip(granted, 'grant')
+  assert.equal(grantReadingOf(flipped).refused?.code, PERSONA_AUTHORITY_CHANGED)
+  const settled = thinWireEffectOf(flipped, WIRE_ONLY)
   assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
-  assert.equal(sealedAuthorityTaintOf(polluted), null)
 })
 
 test('Tier 2 TP twin: a round refused for its framing or an unproven control stays live', () => {

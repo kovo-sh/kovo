@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/protocol/codecs/graphql.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",

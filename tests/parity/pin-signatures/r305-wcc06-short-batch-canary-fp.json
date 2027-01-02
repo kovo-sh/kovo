@@ -1,4 +1,4 @@
 {
   "id": "r305-wcc06-short-batch-canary-fp",
-  "signature": "tenancy_canary/probe_not_ok_canary_present"
+  "signature": "authz_effect/effect_policy_open"
 }

@@ -11,7 +11,7 @@ import type { BrokerHttpRequest, Grant, RequestBroker } from '../boundary/transp
 import type { LabRunner } from '../lab-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
-import type { UsageCallback } from '../runtime/llm/provider.ts'
+import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../store.ts'
 
@@ -65,7 +65,7 @@ export function hostParsedRepoRelPath(path: string): RepoRelPath {
 /** `export_blocked`: the verified diff carries exact credential material, so it can never ship byte-identical. */
 export type PatchStatus = 'draft' | 'approved' | 'rejected' | 'withheld' | 'export_blocked'
 export type CallerCompatibility = 'attacker_only' | 'needs_operator_step' | 'breaks_callers'
-export type DynamicRetestVerdict = 'fixed' | 'reproduced' | 'skipped'
+export type DynamicRetestVerdict = 'fixed' | 'reproduced' | 'inconclusive' | 'skipped'
 
 export interface PatchCodeLocation {
   repo: string
@@ -162,12 +162,15 @@ export type PatchLlmCall = (prompt: { systemPrompt: string; userPrompt: string }
 export interface PatchLabRetestContext {
   labRunner: LabRunner
   runId: string
-  sanitizedRepoDir?: string
+  /** The lab's sanitized source workspace. */
+  sanitizedRepoDir: string
   replaySpec: DeclarativeReplaySpec
   replaySpecId?: string
   envelopeTrust?: 'host_persisted' | 'untrusted'
   broker: RequestBroker
   grant: Grant
+  /** Aborts when the retest's own job ends early (its run was stopped or cleaned up). */
+  signal: AbortSignal
   storage?: Store
   assignmentId?: string
   baselineCaller?: BrokerHttpRequest
@@ -185,7 +188,8 @@ export interface PatchWorkflowParams {
   labRetest?: PatchLabRetestContext
   signal?: AbortSignal
   secrets?: readonly NamedSecret[]
-  onUsage?: UsageCallback
+  /** The money meter of the run (required whenever `modelProfiles` author the patch). */
+  spend?: LlmSpendMeter
   /** Run-scoped telemetry counter sink (e.g. `remediation.repo_exec.runs`). */
   onCounter?: (name: string) => void
   /** `kovo.repoExec` Tier-2 public-registry dependency install policy (required at every hop; never defaulted). */

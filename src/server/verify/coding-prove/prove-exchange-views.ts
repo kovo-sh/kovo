@@ -4,6 +4,7 @@
  * compute-expr / query-differential view), plus the causal receipt view of a round's role bindings
  * ({@link causalRoleReceipts}).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
@@ -16,6 +17,7 @@ import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import {
   causalSlotRefusalMessage,
   resolveCausalSlot,
+  type CausalSlotExchange,
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
 import { afterPreRound, roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
@@ -98,6 +100,17 @@ export const kernelBodySourceOf = (
   fact: Readonly<HostExchangeFact> | undefined,
 ): KernelBodySource => (fact === undefined ? RECORDED_MASKED : { kind: 'fact_raw', fact })
 
+/**
+ * The response headers the target sent: the recorded ones without the host's own id stamp. That stamp differs on every
+ * hop, so a kernel that compares two replies would read it as target data that varies per request.
+ */
+export function targetResponseHeadersOf(
+  ex: RecordedRoundExchange,
+): RecordedRoundExchange['responseHeaders'] {
+  const { [EXCHANGE_ID_HEADER]: stamp, ...sent } = ex.responseHeaders
+  return stamp === ex.exchangeId ? sent : ex.responseHeaders
+}
+
 /** The header and body planes of `ex` read off `source`. */
 function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
   switch (source.kind) {
@@ -105,7 +118,7 @@ function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
       return {
         requestHeaders: ex.requestHeaders,
         requestBody: ex.requestBody,
-        responseHeaders: ex.responseHeaders,
+        responseHeaders: targetResponseHeadersOf(ex),
         responseBody: ex.responseBody,
       }
     case 'fact_raw':
@@ -120,7 +133,11 @@ function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
   }
 }
 
-/** The one wire core every kernel exchange view of a recorded hop spreads; each view adds only its own fields. */
+/**
+ * The one wire core every kernel exchange view of a recorded hop spreads; each view adds only its own fields. The
+ * broker's binary custody rides it from either source (a run fact holds body text only), so a non-UTF-8 reply is judged
+ * on its bytes in every view.
+ */
 export const kernelWireCoreOf = (ex: RecordedRoundExchange, source: KernelBodySource) => ({
   exchangeId: ex.exchangeId,
   seq: ex.seq,
@@ -128,6 +145,7 @@ export const kernelWireCoreOf = (ex: RecordedRoundExchange, source: KernelBodySo
   method: ex.method,
   status: ex.status,
   ...wirePlanesOf(ex, source),
+  ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
 })
 
 /**
@@ -210,17 +228,6 @@ export const withAttestedCredential = (ex: RecordedRoundExchange): RecordedRound
   stampAttestedCredential(ex, credentialStamp('authz', ex.credentialFingerprint ?? ''))
 
 /**
- * The response headers minus the run transport's stamp of this hop's id (a header holding any other value stays). The
- * stamp is no target header: it differs on every hop, so the absent-object differential would read each reply as varying.
- */
-const withoutHostExchangeId = (ex: RecordedRoundExchange): Readonly<Record<string, string>> =>
-  Object.fromEntries(
-    Object.entries(ex.responseHeaders).filter(
-      ([name, value]) => name !== 'x-kovo-exchange-id' || value !== ex.exchangeId,
-    ),
-  )
-
-/**
  * Tenancy kernel view: the credential plane carries the hop's host-attested credential custody
  * ({@link RoundCredentialCustody}, read off its immutable run fact by the caller), and `attestedAuthHeaders` names the
  * custody headers the broker attested, so the fact builder's `hasAuthHeaders` holds iff the wire really carried a
@@ -237,7 +244,6 @@ export function toTenancyExchange(
   const ex = stamp === null ? raw : stampAttestedCredential(raw, stamp)
   return {
     ...toRbacExchange(ex),
-    ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
     ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
     ...(raw.jarLineage ? { jarLineage: raw.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
   }
@@ -252,7 +258,6 @@ export function toRbacExchange(
 ): IntraTenantRbacExchange & Pick<OracleExchangeLike, 'absentAnonControls'> {
   return {
     ...kernelWireCoreOf(ex, RECORDED_MASKED),
-    responseHeaders: withoutHostExchangeId(ex),
     path: kernelPathOf(ex),
     query: ex.query,
     requestBody: wireRequestBodyOf(ex),
@@ -286,15 +291,15 @@ export function toOutcomeOracleExchange(ex: RecordedRoundExchange): ComputeExprE
   }
 }
 
-/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, method and jar. */
-type RoleBoundExchange = Pick<RecordedRoundExchange, 'seq' | 'method' | 'actorPersona' | 'roleTag'>
+/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, request and jar. */
+type RoleBoundExchange = CausalSlotExchange & Pick<RecordedRoundExchange, 'seq' | 'roleTag'>
 
 /**
  * The causal receipt of each role of a round, or the first role whose bindings do not resolve to one receipt. A role
  * binds the exchanges tagged with it, else (in synonym order) the first registry synonym that tags any; those bindings,
  * in host commit order, resolve through the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): one jar,
- * its one state-changing request as its last request, else its one request. A second write, a second jar, a request
- * after the write or two reads bound to one role refuse instead of citing a guess (never "the first tagged wins").
+ * its one state-changing request, else its one request. A second write, a second jar or two reads bound to one role
+ * refuse instead of citing a guess (never "the first tagged wins").
  */
 export type CausalRoleReceipts<E extends RoleBoundExchange> =
   | { readonly kind: 'resolved'; readonly receiptOf: (role: string) => E | undefined }

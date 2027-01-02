@@ -34,11 +34,15 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
   const at = (method: string, path: string) => ({ origin: 'http://app-a.test', method, path })
   const verdictFacts = { oracle: 'bola', persona: 'bob', reasonCode: null }
   ledger.recordProve({
+    attestedOwners: [],
+    wireObservedServedIdParams: [],
     ...at('GET', '/v1/items/77'),
     ...verdictFacts,
     verdict: judgedVerdictOf('confirmed'),
   })
   ledger.recordProve({
+    attestedOwners: [],
+    wireObservedServedIdParams: [],
     ...at('DELETE', '/v1/projects/12'),
     ...verdictFacts,
     verdict: judgedVerdictOf('enforced_control'),
@@ -51,6 +55,8 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
     ['/rpc/deleteUserByIdV2', 'open', undefined],
   ] as const)
     ledger.recordProve({
+      attestedOwners: [],
+      wireObservedServedIdParams: [],
       ...at('GET', path),
       ...verdictFacts,
       verdict: judgedVerdictOf(outcome, receiptId),
@@ -67,7 +73,13 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
       { method: 'GET', path: '/rpc/deleteUserByIdV2' },
     ],
     operations: () => ledger.snapshot().operations,
-    runway: () => ({ spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 }),
+    runway: () => ({
+      spendUsd: 1.25,
+      budgetUsd: 10,
+      leftUsd: 8.5,
+      elapsedSec: 300,
+      remainingSec: 900,
+    }),
     responseBodyOf: id => BODIES[id] ?? null,
   })
   const kernel = port.observeKernel({
@@ -98,7 +110,8 @@ test('a Medium confirm renders the escalation block: calibration, counts, runway
     unconfirmedRoleDenials: 3,
     unsentOperations: 2,
     siblingReceipts: 1,
-    runway: { spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 },
+    footholdRoundIds: [],
+    runway: { spendUsd: 1.25, budgetUsd: 10, leftUsd: 8.5, elapsedSec: 300, remainingSec: 900 },
     bindingLeafPaths: ['ex_r1#/data/id', 'ex_r1#/data/a~1b', 'ex_r2#/0/token'],
     confirmedFindings: '/kovo-shared/confirmed-findings.jsonl',
     receiptsDir: '/kovo-shared/receipts',

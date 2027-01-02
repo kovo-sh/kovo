@@ -5,9 +5,8 @@
   "description": "Same PRG create and owner readback as the shared-directory twin, with a clean empty swap `id 999999`, but the only prober refusal is the owner-only delete surface /en/123/records/item/3/delete/, never the show page itself. A refused management surface only shows the prober cannot delete the record, never that it cannot read it, so the PRG query selector stays unbound.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

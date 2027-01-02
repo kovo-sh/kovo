@@ -3,10 +3,15 @@
  * `pick --lease-pid "$$"` call and reads the parsed decision through `pick-fields`:
  *
  *   - Bounded placement wait: a transient capacity wait from `pool-scheduler.mjs pick --job merge-gate`
- *     (pool-headroom.mjs CAPACITY_WAIT_REASONS, the one list every pool caller shares) re-polls every
+ *     (pool-headroom.mjs CAPACITY_WAIT_REASONS, the one list every pool caller shares), or a speculative gate's
+ *     `priority_yield` to a landing's waiting Docker suite, re-polls every
  *     KOVO_MERGE_GATE_PLACE_POLL_SEC (default 15) until KOVO_MERGE_GATE_PLACE_WAIT_SEC (default 120);
  *     a non-transient wait (`no_eligible_node`, unparsable pick output) gives up at once. The caller
- *     then falls back to its local gate. One stderr line per wait decision.
+ *     then falls back to its local gate. A remote-only gate has no fallback (`fallback: 'none'`): every wait
+ *     re-polls to the bound, which also paces its uncharged re-queues. One stderr line per wait decision.
+ *   - One wait per gate: every pick of a placement carries the gate's wait (pool-critical-waiter.mts `JobWait`), so its
+ *     first refusal reaches the pick that places it. merge-batch keeps it in its process; the shell passes `--wait-id`
+ *     and the `waitSince` a refusal answered (the last `pick-fields` field), and ends a wait it gives up (`end-wait`).
  *   - Lease heartbeat: while a remote gate runs, renew its merge-gate placement lease every
  *     KOVO_MERGE_GATE_LEASE_RENEW_SEC (default 60). The lease TTL is 5 min but a remote merged-tree
  *     gate runs 10-20 min, so an unrenewed lease expires mid-gate and the node gets double-booked.
@@ -21,11 +26,11 @@
  * ./pool-gate-capacity.mts.
  */
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { CAPACITY_WAIT_REASONS } from './pool-headroom.mjs'
 import { renewPlacementLease } from './pool-leases.mjs'
 import { probeConfiguredGatePoolCapacity } from './pool-gate-capacity.mts'
+import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 
 export {
   computeConfiguredGatePoolCapacity,
@@ -51,7 +56,7 @@ const scoresOf = raw =>
  * Pure: parse `pool-scheduler.mjs pick --json` stdout (last line) into
  * `{ action: 'place'|'wait', host, leaseId, node, reason, bestNode, bestHeadroom, scores }`. `host` is '' unless a
  * remote (headless) node was placed. `scores` are the pick's per-node coordinator-reserve scores (the gate log
- * GATE_PLACEMENT header; [] when absent). Unparsable output is a non-transient wait (`unparsable_pick_output`).
+ * GATE_PLACEMENT header; [] when absent). `waitSince`: a refused pick's first refusal, when it carried a wait. Unparsable output is a non-transient wait (`unparsable_pick_output`).
  */
 export function parsePickDecision(stdout) {
   const line =
@@ -76,11 +81,14 @@ export function parsePickDecision(stdout) {
     bestNode: field(d.bestNode, NODE_RE),
     bestHeadroom: Number.isFinite(d.bestHeadroom) ? d.bestHeadroom : null,
     scores: scoresOf(d.scores),
+    ...(Number.isSafeInteger(d.waitSince) ? { waitSince: d.waitSince } : {}),
   }
 }
 
-/** Pure: is this pick decision a transient capacity wait worth re-polling? */
-export const isTransientWait = d => d?.action === 'wait' && CAPACITY_WAIT_REASONS.includes(d.reason)
+/** Pure: is this pick decision a transient wait (capacity, or a yield to a critical waiter) worth re-polling? */
+export const isTransientWait = d =>
+  d?.action === 'wait' &&
+  (CAPACITY_WAIT_REASONS.includes(d.reason) || d.reason === PRIORITY_YIELD_REASON)
 
 /** Pure: placement tunables in seconds (missing / invalid values -> defaults; poll and renew >= 1). */
 export function placementTunables(env = process.env) {
@@ -108,26 +116,35 @@ export function formatPlacementWait(tag, d, elapsedSec, maxSec) {
 /**
  * Bounded placement wait. `pickOnce()` (sync or async) returns a parsePickDecision() decision; transient
  * waits re-poll every `pollSec` while `elapsed + pollSec <= maxSec`. Resolves the final decision: a
- * placement, or the wait the caller falls back from. `sleep(ms)` / `now()` are injectable for tests.
+ * placement, or the wait the caller falls back from (`fallback: 'none'`: it has nothing to fall back to, so any wait
+ * re-polls). An aborted `dropped` signal ends the wait at once with the last decision. `sleep(ms)` / `now()` are
+ * injectable for tests.
  */
 export async function pickWithBoundedWait(pickOnce, opts = {}) {
   const t = placementTunables()
   const maxSec = opts.maxSec ?? t.maxSec
   const pollSec = opts.pollSec ?? t.pollSec
   const now = opts.now || Date.now
-  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)))
+  const { dropped } = opts
+  const wait = ms =>
+    delay(ms, undefined, { signal: dropped ?? undefined }).catch(err => {
+      if (!dropped?.aborted) throw err
+    })
+  const sleep = opts.sleep || wait
   const log = opts.log || (m => process.stderr.write(`${m}\n`))
   const tag = opts.tag || 'merge-gate'
+  const canWait = opts.fallback === 'none' ? () => true : isTransientWait
   const t0 = now()
   for (;;) {
     const d = await pickOnce()
     if (d.action === 'place') return d
     const elapsed = Math.round((now() - t0) / 1000)
-    const retry = isTransientWait(d) && elapsed + pollSec <= maxSec
+    const retry = canWait(d) && elapsed + pollSec <= maxSec
     const next = retry ? `re-polling in ${pollSec}s` : 'no remote placement'
     log(`${formatPlacementWait(tag, d, elapsed, maxSec)}; ${next}`)
     if (!retry) return d
     await sleep(pollSec * 1000)
+    if (dropped?.aborted) return d
   }
 }
 
@@ -168,14 +185,24 @@ export function startLeaseHeartbeat(leaseId, opts = {}) {
 
 const USAGE =
   'usage: node scripts/lib/merge-gate-placement.mjs pick-fields < pick-output\n' +
+  '       node scripts/lib/merge-gate-placement.mjs end-wait <wait id> <pid>\n' +
   '       node scripts/lib/merge-gate-placement.mjs gate-capacity\n'
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   const cmd = process.argv[2]
   if (cmd === 'pick-fields') {
     const d = parsePickDecision(readFileSync(0, 'utf8'))
     process.stdout.write(
-      [d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)].join('\x1f'),
+      [
+        ...[d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)],
+        ...(d.waitSince === undefined ? [] : [d.waitSince]),
+      ].join('\x1f'),
+    )
+  } else if (cmd === 'end-wait') {
+    const { endJobWait, receivedJobWait } = await import('./pool-critical-waiter.mts')
+    const [id, pid] = process.argv.slice(3)
+    endJobWait(
+      receivedJobWait({ id, since: null, job: 'merge-gate', pid: Number(pid), stands: true }),
     )
   } else if (cmd === 'gate-capacity') {
     process.stdout.write(`${JSON.stringify(await probeConfiguredGatePoolCapacity())}\n`)

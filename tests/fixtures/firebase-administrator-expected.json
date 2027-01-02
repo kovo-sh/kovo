@@ -1,0 +1,1294 @@
+{
+  "about": "How the real Firebase sign-in service and Google's token addresses answer an administrator. Names and kinds of fields only: no value comes from the project. <project> stands for the project's name. The service behind signBlob was switched off in the project, so its answer to a good request is not recorded. Before the list was asked, there were 28 accounts.",
+  "source": {
+    "recorded": "2026-12-30",
+    "from": "the real service, an empty test project"
+  },
+  "checks": {
+    "Listing accounts": [
+      {
+        "question": "list: no accounts at all",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string"
+        },
+        "facts": {
+          "hasNextPage": false
+        }
+      },
+      {
+        "question": "list: 1000 a page",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ]
+        },
+        "facts": {
+          "inOrderOfId": true,
+          "all": true,
+          "hasNextPage": false,
+          "fieldsOfTheFullOne": [
+            "createdAt",
+            "disabled",
+            "displayName",
+            "email",
+            "emailVerified",
+            "lastLoginAt",
+            "lastRefreshAt",
+            "localId",
+            "passwordHash",
+            "passwordUpdatedAt",
+            "providerUserInfo",
+            "salt",
+            "validSince",
+            "version"
+          ]
+        }
+      },
+      {
+        "question": "list: 2 a page, first page",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ],
+          "nextPageToken": "string"
+        }
+      },
+      {
+        "question": "list: 2 a page, second page",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ],
+          "nextPageToken": "string"
+        }
+      },
+      {
+        "question": "list: do the two pages follow the order without a gap",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": null,
+        "code": null,
+        "facts": {
+          "follow": true
+        }
+      },
+      {
+        "question": "list: a page that holds exactly all",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ],
+          "nextPageToken": "string"
+        },
+        "facts": {
+          "hasNextPage": true,
+          "thenComes": ["kind"]
+        }
+      },
+      {
+        "question": "list: no number of accounts named (more than 20 are there)",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ],
+          "nextPageToken": "string"
+        },
+        "facts": {
+          "howMany": 20
+        }
+      },
+      {
+        "question": "list: 0 a page",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string"
+        }
+      },
+      {
+        "question": "list: 1001 a page",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ]
+        }
+      },
+      {
+        "question": "list: -1 a page",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 503,
+        "code": "Error code: 99"
+      },
+      {
+        "question": "list: a word as number",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 400,
+        "code": "Invalid value at 'max_results' (TYPE_INT32), \"kovo\""
+      },
+      {
+        "question": "list: a made-up page mark",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ],
+          "nextPageToken": "string"
+        }
+      },
+      {
+        "question": "list: no credential",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 401,
+        "code": "Request is missing required authentication credential. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+      },
+      {
+        "question": "list: with a user's ID token",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 401,
+        "code": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+      },
+      {
+        "question": "list: with a token only for the sign-in service",
+        "call": "projects/<project>/accounts:batchGet",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "users": [
+            {
+              "localId": "string",
+              "validSince": "string of digits",
+              "disabled": "boolean",
+              "createdAt": "string of digits"
+            }
+          ],
+          "nextPageToken": "string"
+        }
+      }
+    ],
+    "Creating an account": [
+      {
+        "question": "create: address, password, name, confirmed",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "what the account then holds",
+        "call": "projects/<project>/accounts",
+        "status": null,
+        "code": null,
+        "facts": {
+          "fields": [
+            "createdAt",
+            "disabled",
+            "displayName",
+            "email",
+            "emailVerified",
+            "localId",
+            "passwordHash",
+            "passwordUpdatedAt",
+            "providerUserInfo",
+            "validSince"
+          ],
+          "emailVerified": true,
+          "disabled": false,
+          "providers": ["password"],
+          "idLength": 28
+        }
+      },
+      {
+        "question": "create: nothing but an empty message",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "what that account holds",
+        "call": "projects/<project>/accounts",
+        "status": null,
+        "code": null,
+        "facts": {
+          "fields": ["createdAt", "disabled", "localId", "validSince"]
+        }
+      },
+      {
+        "question": "create: only an address",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "what that account holds, with only an address",
+        "call": "projects/<project>/accounts",
+        "status": null,
+        "code": null,
+        "facts": {
+          "fields": ["createdAt", "disabled", "email", "emailVerified", "localId", "validSince"]
+        }
+      },
+      {
+        "question": "create: with an id of its own",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "is it the id asked for",
+        "call": "projects/<project>/accounts",
+        "status": null,
+        "code": null,
+        "facts": {
+          "same": true
+        }
+      },
+      {
+        "question": "create: an id that is taken",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "DUPLICATE_LOCAL_ID"
+      },
+      {
+        "question": "create: an address that is taken",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "EMAIL_EXISTS"
+      },
+      {
+        "question": "create: that address in capitals",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "EMAIL_EXISTS"
+      },
+      {
+        "question": "create: an id and an address that are both taken",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "DUPLICATE_LOCAL_ID"
+      },
+      {
+        "question": "create: an address that is taken, and a weak password",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters"
+      },
+      {
+        "question": "create: weak password",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters"
+      },
+      {
+        "question": "create: empty password",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "WEAK_PASSWORD",
+        "detail": "Password should be at least 6 characters"
+      },
+      {
+        "question": "create: password without an address",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: not an address",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "INVALID_EMAIL"
+      },
+      {
+        "question": "create: empty address",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "INVALID_EMAIL"
+      },
+      {
+        "question": "create: an id of 128 characters",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: an id of 129 characters",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: an empty id",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: an id with a space and a slash",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: disabled from the start",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "is it disabled",
+        "call": "projects/<project>/accounts",
+        "status": null,
+        "code": null,
+        "facts": {
+          "disabled": true
+        }
+      },
+      {
+        "question": "create: with the address of a picture",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: an empty name",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: \"disabled\" is a text",
+        "call": "projects/<project>/accounts",
+        "status": 400,
+        "code": "Invalid value at 'disabled' (TYPE_BOOL), \"kovo\""
+      },
+      {
+        "question": "create: a field that does not exist",
+        "call": "projects/<project>/accounts",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "email": "string",
+          "localId": "string"
+        }
+      },
+      {
+        "question": "create: no credential",
+        "call": "projects/<project>/accounts",
+        "status": 403,
+        "code": "Permission denied on the service."
+      },
+      {
+        "question": "create: \"owner\"",
+        "call": "projects/<project>/accounts",
+        "status": 401,
+        "code": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+      },
+      {
+        "question": "create: with a user's ID token",
+        "call": "projects/<project>/accounts",
+        "status": 401,
+        "code": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+      },
+      {
+        "question": "create: in a project that is not ours",
+        "call": "projects/<another>/accounts",
+        "status": 400,
+        "code": "PROJECT_NOT_FOUND"
+      }
+    ],
+    "Changing an account": [
+      {
+        "question": "change: another name",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        }
+      },
+      {
+        "question": "is the name in the next ID token",
+        "call": "projects/<project>/accounts:update",
+        "status": null,
+        "code": null,
+        "facts": {
+          "name": true
+        }
+      },
+      {
+        "question": "change: an empty name",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "nameThen": ""
+        }
+      },
+      {
+        "question": "change: take the name away",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "nameThen": "left out"
+        }
+      },
+      {
+        "question": "change: take away a picture that is not there",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        }
+      },
+      {
+        "question": "change: take away something that does not exist",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "Invalid value at 'delete_attribute[0]' (type.googleapis.com/google.cloud.identitytoolkit.v1.SetAccountInfoRequest.UserAttributeName), \"KOVO\""
+      },
+      {
+        "question": "change: the address counts as not confirmed",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "then": false
+        }
+      },
+      {
+        "question": "change: the address counts as confirmed",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "then": true
+        }
+      },
+      {
+        "question": "change: the address of a picture",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "then": true
+        }
+      },
+      {
+        "question": "change: another address",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "confirmedThen": true
+        }
+      },
+      {
+        "question": "change: an address that is taken",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "EMAIL_EXISTS"
+      },
+      {
+        "question": "change: not an address",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "INVALID_EMAIL"
+      },
+      {
+        "question": "change: weak password",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        }
+      },
+      {
+        "question": "change: \"validSince\" an hour back",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "goesBack": true
+        }
+      },
+      {
+        "question": "change: disabled and a name in one call",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "then": true
+        }
+      },
+      {
+        "question": "change: enabled again",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        },
+        "facts": {
+          "then": false
+        }
+      },
+      {
+        "question": "change: password of an account without an address",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "passwordHash": "string"
+        }
+      },
+      {
+        "question": "change: nothing",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        }
+      },
+      {
+        "question": "change: an id that does not exist",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "USER_NOT_FOUND"
+      },
+      {
+        "question": "change: no id",
+        "call": "projects/<project>/accounts:update",
+        "status": 400,
+        "code": "MISSING_LOCAL_ID"
+      },
+      {
+        "question": "change: a field that does not exist",
+        "call": "projects/<project>/accounts:update",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "kind": "string",
+          "localId": "string",
+          "email": "string",
+          "displayName": "string",
+          "providerUserInfo": [
+            {
+              "providerId": "string",
+              "displayName": "string",
+              "photoUrl": "string",
+              "federatedId": "string",
+              "email": "string",
+              "rawId": "string"
+            }
+          ],
+          "photoUrl": "string",
+          "passwordHash": "string",
+          "emailVerified": "boolean"
+        }
+      }
+    ],
+    "signBlob": [
+      {
+        "question": "signBlob: a short text",
+        "call": "iamcredentials signBlob",
+        "status": 403,
+        "code": "IAM Service Account Credentials API has not been used in project <number> before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/iamcredentials.googleapis.com/overview?project=<number> then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry."
+      },
+      {
+        "question": "signBlob: not base64",
+        "call": "iamcredentials signBlob",
+        "status": 400,
+        "code": "Invalid value at 'payload' (TYPE_BYTES), Base64 decoding failed for \"%%%\""
+      },
+      {
+        "question": "signBlob: empty",
+        "call": "iamcredentials signBlob",
+        "status": 403,
+        "code": "IAM Service Account Credentials API has not been used in project <number> before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/iamcredentials.googleapis.com/overview?project=<number> then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry."
+      },
+      {
+        "question": "signBlob: nothing to sign named",
+        "call": "iamcredentials signBlob",
+        "status": 403,
+        "code": "IAM Service Account Credentials API has not been used in project <number> before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/iamcredentials.googleapis.com/overview?project=<number> then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry."
+      },
+      {
+        "question": "signBlob: a field that does not exist",
+        "call": "iamcredentials signBlob",
+        "status": 400,
+        "code": "Invalid JSON payload received. Unknown name \"kovo\": Cannot find field."
+      },
+      {
+        "question": "signBlob: another account of this project",
+        "call": "iamcredentials signBlob",
+        "status": 404,
+        "code": "Not found; Gaia id not found for email kovo-check-nobody@<project>.iam.gserviceaccount.com"
+      },
+      {
+        "question": "signBlob: no credential",
+        "call": "iamcredentials signBlob",
+        "status": 401,
+        "code": "Request is missing required authentication credential. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+      },
+      {
+        "question": "signBlob: \"owner\"",
+        "call": "iamcredentials signBlob",
+        "status": 401,
+        "code": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
+      },
+      {
+        "question": "signBlob: with a token only for the sign-in service",
+        "call": "iamcredentials signBlob",
+        "status": 403,
+        "code": "Request had insufficient authentication scopes."
+      }
+    ],
+    "Access tokens": [
+      {
+        "question": "oauth2.googleapis.com/token: right assertion",
+        "call": "oauth2.googleapis.com/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      },
+      {
+        "question": "oauth2.googleapis.com/token: made for another of the three addresses",
+        "call": "oauth2.googleapis.com/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      },
+      {
+        "question": "oauth2.googleapis.com/token: made for an address that is not Google's",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Failed audience check."
+      },
+      {
+        "question": "oauth2.googleapis.com/token: signed with another key",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT Signature."
+      },
+      {
+        "question": "oauth2.googleapis.com/token: run out",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "oauth2.googleapis.com/token: for two hours",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "oauth2.googleapis.com/token: starts in 10 minutes",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "oauth2.googleapis.com/token: no scope",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_scope",
+        "detail": "Invalid OAuth scope or ID token audience provided."
+      },
+      {
+        "question": "oauth2.googleapis.com/token: another grant type",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "unsupported_grant_type",
+        "detail": "Invalid grant_type: password"
+      },
+      {
+        "question": "oauth2.googleapis.com/token: no assertion",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_request",
+        "detail": "Bad Request"
+      },
+      {
+        "question": "oauth2.googleapis.com/token: not a token",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_request",
+        "detail": "Bad Request"
+      },
+      {
+        "question": "oauth2.googleapis.com/token: an account that does not exist",
+        "call": "oauth2.googleapis.com/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid grant: account not found"
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: right assertion",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: made for another of the three addresses",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: made for an address that is not Google's",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Failed audience check."
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: signed with another key",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT Signature."
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: run out",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: for two hours",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: starts in 10 minutes",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: no scope",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_scope",
+        "detail": "Invalid OAuth scope or ID token audience provided."
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: another grant type",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "unsupported_grant_type",
+        "detail": "Invalid grant_type: password"
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: no assertion",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_request",
+        "detail": "Bad Request"
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: not a token",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_request",
+        "detail": "Bad Request"
+      },
+      {
+        "question": "accounts.google.com/o/oauth2/token: an account that does not exist",
+        "call": "accounts.google.com/o/oauth2/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid grant: account not found"
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: right assertion",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: made for another of the three addresses",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: made for an address that is not Google's",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Failed audience check."
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: signed with another key",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT Signature."
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: run out",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: for two hours",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: starts in 10 minutes",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: no scope",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_scope",
+        "detail": "Invalid OAuth scope or ID token audience provided."
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: another grant type",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "unsupported_grant_type",
+        "detail": "Invalid grant_type: password"
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: no assertion",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_request",
+        "detail": "Bad Request"
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: not a token",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_request",
+        "detail": "Bad Request"
+      },
+      {
+        "question": "www.googleapis.com/oauth2/v4/token: an account that does not exist",
+        "call": "www.googleapis.com/oauth2/v4/token",
+        "status": 400,
+        "code": "invalid_grant",
+        "detail": "Invalid grant: account not found"
+      },
+      {
+        "question": "oauth2.googleapis.com/token: right assertion, only for the sign-in service",
+        "call": "oauth2.googleapis.com/token",
+        "status": 200,
+        "code": null,
+        "fields": {
+          "access_token": "string",
+          "expires_in": "number",
+          "token_type": "string"
+        },
+        "facts": {
+          "seconds": 3599
+        }
+      }
+    ]
+  }
+}

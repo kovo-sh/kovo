@@ -30,7 +30,7 @@ function browserTraceOf(rec: BrowserAttestationRecord): HostBrowserTrace {
   return {
     id: rec.navigationId,
     // The executing frame's host-read origin when it attested; otherwise the origin-checked start URL's.
-    origin: executed === null ? originOf(rec.navigatedUrls[0]) : executed.frameOrigin,
+    origin: executed === null ? originOf(rec.committedUrls[0]) : executed.frameOrigin,
     sinks: executed === null ? [] : [BROWSER_EXEC_TRACE_SINK],
     correlationIds: [rec.navigationId, browserNonceDigestOf(rec.attestationNonce)],
     actorPersona: rec.persona,

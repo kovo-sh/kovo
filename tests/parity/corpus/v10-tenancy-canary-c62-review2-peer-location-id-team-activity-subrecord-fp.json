@@ -5,10 +5,11 @@
   "description": "C62 R3-05 review round 2 bypass variant (peer createdObjectBinding, Location-named id). The victim member's create returns 201 with an empty body and a `Location` naming the new folder id, so the kernel binds the id through the C54 M3 `Location` path of W10 `createdObjectBinding`, which C62 newly runs for same-tenant peer claims. The peer's probe of that folder is a soft-denied 200 record that withholds the folder (restricted) and shows the victim canary only inside a team-activity array element, a by-design team feed served to every member. A `Location`-named id binds only when the probe record owns the canary itself (`objectBoundCanary`), never via an array sub-record, so the binding fails closed and `peerIsolation` must reject with `victim_object_binding_missing`. Clean twin (the probe record carries the canary on the folder itself) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

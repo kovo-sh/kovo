@@ -125,14 +125,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
 }> = Object.freeze([
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
-  // V10-P2: pure host-minted tenancy-canary and intra-tenant RBAC verdict oracles, bound on the `createKernel()`
-  // facade (not dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot discover them).
-  // C95-S4 strangler: `tenancy-canary.ts` and `intra-tenant-rbac.ts` are `liveShimUntil` re-export shims; each
-  // entry lives in its orchestrator.
-  { file: 'src/server/kernel/oracles/tenancy-canary-orchestrator.ts', symbols: ['evaluateTenancyCanary'] },
-  { file: 'src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts', symbols: ['evaluateIntraTenantRbac'] },
-  // C95-S4 strangler: the secondary-FK write oracle `canaryCore` relays to; `tenancy-secondary-fk.ts` is its live shim.
-  { file: 'src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts', symbols: ['evaluateSecondaryFkWrite'] },
+  // The pure judge of an anonymous private read (CWE-306), bound on the `createKernel()` facade only (not dispatched
+  // through `authzFamily`).
+  { file: 'src/server/kernel/oracles/missing-authentication-unauth-read.ts', symbols: ['evaluateAnonymousPrivateRead'] },
   // TENANCY-HANDLE-SQUAT S1: pure standalone predictable-handle / key-squat tenancy oracle; S2 binds it on the
   // `createKernel()` facade (never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find it).
   { file: 'src/server/kernel/oracles/tenancy-handle-squat.ts', symbols: ['evaluateTenancyHandleSquat'] },
@@ -164,9 +159,12 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/fact-graph/predicates.ts', symbols: ['hasPublicAccessVeto'] },
   // BH61: economic_conservation readback object binding, called from `hydrateV8OracleInput` (the registry stores
   // `defaultV8FamilyHandler` as a value, so the call-graph walk never descends into v8 hydration).
-  { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['refundOn', 'rbPair', 'ctlRead', 'ctlBound'] },
+  { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['ranBetweenReads', 'rbPair', 'ctlRead', 'ctlBound'] },
   // QA-6BADE8AAD: the underpaid_fulfillment observed baseline, also called from `hydrateV8OracleInput`.
   { file: 'src/server/kernel/support/observed-baseline.ts', symbols: ['baselineSettlement', 'observedShortfall'] },
+  // D17 M1: the sink nonce codec the stored browser-exec gate reads page URLs with (that gate is reached through the
+  // causal effect table, a value, so the call-graph walk never descends into it).
+  { file: 'src/server/core/http/sink-nonce-plane.ts', symbols: ['sinkNoncePlaneMayCarry'] },
 ])
 
 /**

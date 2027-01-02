@@ -6,8 +6,8 @@
  * (merge-queue-daemon.mjs `--daemon`) runs one auto-replay pass:
  *   1. orphaned starts are ledgered `review_orphaned` (recordOrphanedReviews, like every ledger reader);
  *   2. the work list is `planReplay` (the `--replay-errors` selection) narrowed to infra error classes
- *      (INFRA_ERROR_CLASS) of 8-Rule ranges (`reviewIdFor(base, head)` ids: the R3-05 kernel lane re-dispatches its
- *      own `kernel-*` reviews on landing, so they are never double-dispatched here);
+ *      (INFRA_ERROR_CLASS) of 8-Rule ranges (`reviewIdFor(base, head)` ids: a `kernel-*` id is an old after-landing
+ *      kernel review nothing runs any more);
  *   3. the reviewer preflight must pass (consumer-unit PATH resolves the reviewer CLI + a Claude auth source is
  *      visible). A failing preflight replays nothing and prints ONE `REVIEW_BLIND` line per trigger;
  *   3b. a recorded reviewer outage (review-proxy-outage.mts lane `reviewer`: a typed HTTP 429 / 503 on a reviewer
@@ -28,7 +28,6 @@
 import type { spawn } from 'node:child_process'
 import { type ReplayPlan, planReplay, readReplayQueue } from '../check-post-merge-review.mts'
 import { claudeAuthWarning } from './dispatch-claude-auth.mts'
-import { kernelReviewerPreflight } from './kernel-post-review-preflight.mts'
 import {
   type FoldedReview,
   type LedgerRecord,
@@ -51,6 +50,7 @@ import {
   replayClaimRecord,
 } from './post-merge-review-replay-child.mts'
 import { commitTerminalRows, recordOrphanedReviews } from './post-merge-review-writer.mts'
+import { consumerUnitEnv, resolveSpawnCommand } from './reviewer-spawn.mts'
 import { claimOutageProbe, outageGate, readOutage } from './review-proxy-outage.mts'
 
 /** Error classes whose cause is reviewer infra (re-dispatched once the preflight passes) vs. a review outcome. */
@@ -72,11 +72,18 @@ export type AutoReplayPreflight =
       readonly detail: string
     }
 
-/** Consumer-unit PATH resolves the reviewer CLI (kernel lane's preflight) and a Claude auth source is visible. */
+/**
+ * The standing consumer unit's PATH (never the caller's: a plain non-login shell has no `~/.local/bin`, and on
+ * 2026-12-16 every review it started died without its CLI) resolves the reviewer CLI, and a Claude auth source is visible.
+ */
 export function reviewerPreflight(base: NodeJS.ProcessEnv, cwd: string): AutoReplayPreflight {
-  const cli = kernelReviewerPreflight(base, cwd)
-  if (cli.kind === 'fault') return cli
-  const authWarning = claudeAuthWarning(cli.env)
+  const host = consumerUnitEnv(base)
+  if (host.kind === 'unresolved')
+    return { kind: 'fault', fault: 'env_unresolved', detail: host.reason }
+  const cmd = host.env.KOVO_DISPATCH_CLAUDE_BIN?.trim() || 'claude'
+  const cli = resolveSpawnCommand(cmd, host.env, cwd)
+  if (!cli.ok) return { kind: 'fault', fault: 'cli_missing', detail: `reviewer CLI: ${cli.reason}` }
+  const authWarning = claudeAuthWarning(host.env)
   if (authWarning) return { kind: 'fault', fault: 'auth_missing', detail: authWarning }
   return { kind: 'ready' }
 }
@@ -186,16 +193,11 @@ export async function autoReplayErroredReviews(
     )
   }
   const ts = new Date(deps.nowMs).toISOString()
-  // The one replay child command per lane; a deferred one is never claimed (it stays errored).
   const t = { root: target.repo, stateDir: target.stateDir }
+  // `isAutoReplayable` kept only range reviews, so none is `retired`.
   const ready = plans.flatMap(p => {
-    const cmd = replayChildCommand(t, p, deps.env, {
-      rangeBackstopSec: deps.backstopSec,
-      say: deps.say,
-    })
-    if (cmd.kind !== 'deferred') return [{ p, cmd }]
-    deps.say(`POST_MERGE_REVIEW_AUTO_REPLAY_DEFERRED id=${p.review.reviewId} ${cmd.reason}`)
-    return []
+    const cmd = replayChildCommand(t, p, deps.env, { rangeBackstopSec: deps.backstopSec })
+    return cmd.kind === 'range' ? [{ p, cmd }] : []
   })
   appendLedger(
     ledger,

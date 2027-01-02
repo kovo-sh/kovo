@@ -1,3 +1,4 @@
+import { decodeRefs } from './redact-char-refs.ts'
 import { redactHost } from './redact-host.ts'
 import type { NamedSecret } from './redact-types.ts'
 import { getCachedEncodingVariants } from './redact-variants.ts'
@@ -234,6 +235,11 @@ export class SecretMatcher {
     return applySpans(text, this.collectSpans(text))
   }
 
+  /** The places {@link redact} replaces, in order. */
+  spans(text: string): readonly MatchSpan[] {
+    return acceptedSpans(text, this.collectSpans(text))
+  }
+
   /**
    * Redaction entry for previews. `clipped` says whether `text` was cut from a longer source: a secret straddling
    * that cut never matches as a whole needle, so on clipped text any non-empty tail that is a prefix of a needle is
@@ -290,8 +296,17 @@ export class SecretMatcher {
     return parts.join('')
   }
 
-  /** Earliest start of a tail of `text` that is a prefix of some needle (the longest such tail), else null. */
+  /** Earliest start of a tail of `text`, as written or decoded, that is a prefix of some needle, else null. */
   private clippedNeedleTail(text: string): { start: number; needle: number } | null {
+    const written = this.needleTail(text)
+    const decoded = decodeRefs(text, true)
+    const read = decoded && this.needleTail(decoded.text)
+    if (!decoded || !read) return written
+    const start = decoded.at[read.start]!
+    return written && written.start <= start ? written : { start, needle: read.needle }
+  }
+
+  private needleTail(text: string): { start: number; needle: number } | null {
     for (let p = Math.max(0, text.length - this.maxNeedleLength); p < text.length; p += 1) {
       const needle = this.needleExtendingTail(text, p)
       if (needle !== -1) return { start: p, needle }
@@ -326,40 +341,8 @@ export class SecretMatcher {
     return -1
   }
 
-  /** Every full exact / encoded needle occurrence in `text` as a candidate span (overlaps unresolved). */
-  private collectSpans(text: string): MatchSpan[] {
-    const candidates: MatchSpan[] = []
-    let state = 0
-    for (let i = 0; i < text.length; i += 1) {
-      state = this.step(state, text.charCodeAt(i))
-      let d = this.bucket[state] ? state : this.dict[state]!
-      while (d !== -1) {
-        const b = this.bucket[d]!
-        const nodeDepth = this.depth[d]!
-        const start = i - nodeDepth + 1
-        for (let bi = 0; bi < b.length; bi += 1) {
-          const ni = b[bi]!
-          const needle = this.needles[ni]!
-          const end = start + needle.length
-          if (
-            end <= text.length &&
-            (needle.length === nodeDepth || text.startsWith(needle, start))
-          ) {
-            // Oversized secrets match on a bounded prefix; the span still covers the full secret (fail closed).
-            const spanEnd = Math.min(text.length, start + this.spanLengths[ni]!)
-            candidates.push({ start, end: spanEnd, placeholder: this.placeholders[ni]! })
-          }
-        }
-        d = this.dict[d]!
-      }
-    }
-    return candidates
-  }
-
-  /** Returns indices into `this.dedupedSecrets` for any secret whose variant occurs in `text`. */
-  findMatchedSecretIndices(text: string): Set<number> {
-    const matched = new Set<number>()
-    if (!text || this.needleCount === 0 || text.length < this.minNeedleLength) return matched
+  /** Calls `visit` for every full exact / encoded needle occurrence in `text`. */
+  private forEachNeedle(text: string, visit: (needle: number, start: number) => void): void {
     let state = 0
     for (let i = 0; i < text.length; i += 1) {
       state = this.step(state, text.charCodeAt(i))
@@ -374,17 +357,43 @@ export class SecretMatcher {
           if (
             start + needle.length <= text.length &&
             (needle.length === nodeDepth || text.startsWith(needle, start))
-          ) {
-            matched.add(this.primarySecretIdx[ni]!)
-            const extra = this.sharedSecretIndices.get(ni)
-            if (extra) {
-              for (const si of extra) matched.add(si)
-            }
-          }
+          )
+            visit(ni, start)
         }
         d = this.dict[d]!
       }
     }
+  }
+
+  /** Every occurrence in `text`, as written or behind HTML character references, as a candidate span (overlaps unresolved). */
+  private collectSpans(text: string): MatchSpan[] {
+    const candidates: MatchSpan[] = []
+    const collect = (view: string, at: Int32Array | null): void =>
+      this.forEachNeedle(view, (ni, from) => {
+        // Oversized secrets match on a bounded prefix; the span still covers the full secret (fail closed).
+        const to = Math.min(view.length, from + this.spanLengths[ni]!)
+        const [start, end] = at ? [at[from]!, at[to]!] : [from, to]
+        // A span of the decoded text that holds no reference was found as written.
+        if (!at || end - start > to - from)
+          candidates.push({ start, end, placeholder: this.placeholders[ni]! })
+      })
+    collect(text, null)
+    const decoded = decodeRefs(text)
+    if (decoded) collect(decoded.text, decoded.at)
+    return candidates
+  }
+
+  /** Returns indices into `this.dedupedSecrets` for any secret whose variant occurs in `text`, as written or decoded. */
+  findMatchedSecretIndices(text: string): Set<number> {
+    const matched = new Set<number>()
+    if (!text || this.needleCount === 0 || text.length < this.minNeedleLength) return matched
+    const note = (ni: number): void => {
+      matched.add(this.primarySecretIdx[ni]!)
+      for (const si of this.sharedSecretIndices.get(ni) ?? []) matched.add(si)
+    }
+    this.forEachNeedle(text, note)
+    const decoded = decodeRefs(text)
+    if (decoded) this.forEachNeedle(decoded.text, note)
     return matched
   }
 }
@@ -392,20 +401,21 @@ export class SecretMatcher {
 /** Replaces the longest non-overlapping candidate spans of `text` with their placeholders. */
 function applySpans(text: string, candidates: MatchSpan[]): string {
   if (candidates.length === 0) return text
-  if (candidates.length === 1) {
-    const c = candidates[0]!
-    return text.slice(0, c.start) + c.placeholder + text.slice(c.end)
-  }
-  candidates.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start)
-  const accepted = selectNonOverlappingSpans(candidates, text.length)
   const parts: string[] = []
   let cursor = 0
-  for (const span of accepted) {
+  for (const span of acceptedSpans(text, candidates)) {
     parts.push(text.slice(cursor, span.start), span.placeholder)
     cursor = span.end
   }
   parts.push(text.slice(cursor))
   return parts.join('')
+}
+
+/** The longest non-overlapping candidates, in the order of the text. */
+function acceptedSpans(text: string, candidates: MatchSpan[]): MatchSpan[] {
+  if (candidates.length < 2) return candidates
+  candidates.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start)
+  return selectNonOverlappingSpans(candidates, text.length)
 }
 
 function selectNonOverlappingSpans(

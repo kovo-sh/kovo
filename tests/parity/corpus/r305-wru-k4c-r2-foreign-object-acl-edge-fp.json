@@ -6,7 +6,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (wru-k4c r2). Two opaque-role personas share tenant-a. The only capability differential is a per-user inbox read: the r_8a2f persona reads /api/users/usr_vw_a/inbox (its answer names the addressed object) while the r_1d4e persona is denied that same object. The probe writes another object (itm_a1) under a guard naming r_8a2f. An object the probe never addresses may be served by its own ACL, so that edge never ranks r_1d4e below r_8a2f: the pair stays order-silent (uncalibrated_opaque_capability).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/lattice-role-order.ts",
       "src/server/kernel/support/capability-lattice.ts"
     ],

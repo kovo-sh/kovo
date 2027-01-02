@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 
 const SCRIPT =
-  "const r = await kovo.http('alice', { url: '/api/a' }) // it's a probe; x | y && z\nkovo.log(r.status)"
+  "const r = await kovo.user('alice').fetch('/api/a') // it's a probe; x | y && z\nkovo.log(r.status)"
 const BODY = `${SCRIPT}\n`
 const PROVE = 'kovo-run --prove tenancy_canary --op "GET /api/a"'
 const ARGV = ['--prove', 'tenancy_canary', '--op', 'GET /api/a']

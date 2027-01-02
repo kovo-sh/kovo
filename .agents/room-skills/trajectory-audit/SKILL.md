@@ -10,19 +10,20 @@ description: >-
 
 # Trajectory Audit Skill
 
-North star: live warm-farm `confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP** (both `--no-llm` floor and `agentic`).
+North star: live warm-farm `confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP**.
 
 > Raw-facts brief contents, strategic question, 5-seat dispatch, triangulation template & ledger commands: **[`reference.md`](reference.md)**.
 
 ## When It Runs
 
-| Trigger                                                                           | Condition                                                                                                                  |
-| :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `recall_plateau_across_councils`                   | last `--plateau-councils` (default `2`) completed councils recorded pairwise non-increasing `recallPct`                    |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_flat_recall`                | `netLocDelta > 0` or `ARCH_DEBT_TRIPWIRE` while live `recallPct <=` window baseline                                        |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_zero_non_authz`             | rising LOC / arch debt while every core non-AuthZ class stays at `0` live confirmations across the window and latest sweep |
-| Reflex #23 ([proactive-reflexes.md](../room-manager/rules/proactive-reflexes.md)) | 2 consecutive pulses with flat recall plus net positive LOC or > 30% pre-kernel `setupGap` attrition                       |
-| On demand                                                                         | operator says `"run trajectory-audit"`                                                                                     |
+- **`RECOMMEND_TRAJECTORY_AUDIT`**, for any of these reasons:
+  - `recall_plateau_across_councils`: last `--plateau-councils` (default `2`) completed councils recorded pairwise non-increasing `recallPct`;
+  - `complexity_divergence_flat_recall`: `netLocDelta > 0` or `ARCH_DEBT_TRIPWIRE` while live `recallPct <=` window baseline;
+  - `complexity_divergence_zero_non_authz`: rising LOC / arch debt while every core non-AuthZ class stays at `0` live confirmations across the window and latest sweep.
+- **Reflex #23** ([proactive-reflexes.md](../room-manager/rules/proactive-reflexes.md)): 2 consecutive pulses with flat recall plus net positive LOC or > 30% pre-kernel `setupGap` attrition, or `ANTI_ACCRETION_TRIPWIRE=TRIGGERED`.
+- **On demand:** operator says `"run trajectory-audit"`.
+
+Precedence:
 
 - Every `YIELD` guard except `no_triggers_fired`, and `REFRESH_DATA_FIRST`, outrank this audit (code order in [`next-council` Step 2](../next-council/SKILL.md#step-2--branch-strictly-on-action)).
 - When `RECOMMEND_TRAJECTORY_AUDIT` fires, hold incremental `next-council` candidates until this audit card is answered. A completed audit resets the plateau window.
@@ -35,9 +36,12 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md`: uncensored no
 
 All 5 seats across 4 model families (`Opus + Fable + Astra + Carbon + Neon`) receive the **byte-identical** Step 1 raw-facts brief, inspect `HEAD` + git history directly, and answer the single open strategic question in [`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch) (seats may challenge any assumption).
 
-## Step 3 — Triangulate & ONE data-driven human-gated card
+## Step 3 — Triangulate & ONE data-driven card
 
-Write `<artifactDir>/trajectory-audit-<slug>.md`, record `TA<N>` as `deliberating`, and emit ONE [human-only](../room-manager/rules/human-only-decisions.md) `TRAJECTORY-AUDIT-<N>` card (pivot options never carry `recommended`; `Stay the course / snooze 24h` does when it is the `lean=take` option, per that doc) built from what the seats actually converged or split on, plus `Stay the course / snooze 24h`, per [`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card).
+Write `<artifactDir>/trajectory-audit-<slug>.md`, record `TA<N>` as `deliberating`, and emit ONE `TRAJECTORY-AUDIT-<N>` card built from what the seats actually converged or split on, plus `Stay the course / snooze 24h`, per [`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card). Whether the `lean=take` option carries `recommended` follows [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md):
+
+- **May carry it:** `Stay the course`, or a pure-deletion or bugfix track that the seats converged on across model families, that keeps strict `0.0%` clean-twin FP and triggers none of items 1–5.
+- **Never carries it:** a clean-slate challenger, a major swarm or kernel architecture pivot, or anything else that triggers items 1–5. Give it a `Lean:` line that cites the exact item. When unsure whether a track is pure deletion or a pivot, treat it as a pivot.
 
 ## E2E Chain Mode (recall audit across the 7 links)
 
@@ -47,7 +51,7 @@ Use when live recall drops and the broken link is unknown. Walk one missed findi
 2. **Prompt / SDK:** whether the prompt and SDK surface let it express the probe.
 3. **Swarm route ledger:** whether the route was found, assigned and kept.
 4. **Fork / sandbox universe:** whether the forked sandbox held the right state and personas.
-5. **`kovo.prove` auto-choreography:** whether the host ran the differential arms it needed.
+5. **`kovo.probe` auto-choreography:** whether the host ran the differential arms it needed.
 6. **Rejection cards:** whether a rejection told the agent how to recover.
 7. **Over-strict kernel vetoes:** whether a sound claim died in the kernel.
 

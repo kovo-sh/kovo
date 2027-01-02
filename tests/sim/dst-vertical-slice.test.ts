@@ -7,12 +7,14 @@
  * over whole scans.
  */
 import assert from 'node:assert/strict'
+import { open, stat } from 'node:fs/promises'
 import { describe, test, type TestContext } from 'node:test'
 import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
+import OpenAI from 'openai'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
 import { runSettleGraceMs } from '../../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import type { SimProfile } from './sim-provider.ts'
-import type { SimRuntime } from './sim-runtime.ts'
+import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
 import {
   assertSound,
   COLLECTIONS,
@@ -43,10 +45,10 @@ const RETRY_AFTER_MS = 7_000
 const RATE_LIMITED: FaultPlan = {
   http: { kind: 'http_429', retryAfter: 'numeric', seconds: RETRY_AFTER_MS / 1000 },
 }
-/** Rate limited on its first request only. */
-const limitedOnce = (id: string): SimProfile => ({
+/** Rate limited on its first `times` requests only. */
+const limited = (id: string, times: number): SimProfile => ({
   id,
-  fault: n => (n === 1 ? RATE_LIMITED : undefined),
+  fault: n => (n <= times ? RATE_LIMITED : undefined),
 })
 
 /** An unhurried run of the vulnerable twin on one steady profile. */
@@ -75,7 +77,7 @@ const sharedScan = (options: SimScanOptions): (() => Promise<SimScan>) => {
 }
 
 /** The first profile is rate limited once and the second is steady. */
-const FAILOVER: SimScanOptions = { ...UNHURRIED, profiles: [limitedOnce('p1'), steady('p2')] }
+const FAILOVER: SimScanOptions = { ...UNHURRIED, profiles: [limited('p1', 2), steady('p2')] }
 const failoverScan = sharedScan(FAILOVER)
 
 /** Everything a seed decides; ids minted by the store and the kernel are random by design and absent here. */
@@ -103,61 +105,59 @@ const tripOf = (s: SimScan): number =>
     'stop-gate trip',
   ).atMs
 
-describe('TP-1: the stop gate trips while three workers prove', () => {
-  /** At this seed the budget runs out while a worker waits on the last response of its second round. */
-  const spent: SimScanOptions = { ...UNHURRIED, seed: 23, budgetUsd: 0.17 }
+describe('the budget or the deadline ends a scan while three workers prove', () => {
+  /**
+   * The first reply needs its whole output ceiling set aside ($0.256). Later ones get the ceiling that what is left pays for,
+   * down to the length of a reply ($0.02): the thirteenth is the last that fits.
+   */
+  const spent: SimScanOptions = { ...UNHURRIED, seed: 17, budgetUsd: 0.27 }
   const spentScan = sharedScan(spent)
-  /** At this seed it runs out one hop earlier: the host's prober listing, a possible veto, is still unsent. */
-  const vetoUnsentScan = sharedScan({ ...spent, seed: 22 })
-  const UNSENT = 'coding_prove.causal_arm.tenancy.refuter_unsent'
+  const otherScan = sharedScan({ ...spent, seed: 1 })
 
   test('a spent budget lets the round on the wire settle, and its finding is durable', async () => {
     const s = await spentScan()
     assert.equal(s.stopReason, 'usd_budget')
     const trip = tripOf(s)
+    const lastReplyAsked = Math.max(...s.modelRequests.map(r => r.atMs))
     const landed = at(s, 'finding.verified')
-    assert.equal(landed.length, 2)
-    assert.ok(landed[0]! < trip && trip < landed[1]!, `one finding lands after the trip: ${landed}`)
-    assert.equal(s.confirmedRows.length, 2)
-    assert.equal(s.counters[UNSENT], undefined)
-    // The late finding's proof was already on the wire: it began (its first create) and sent its decisive read before
-    // the trip, and nothing was admitted to the target afterwards.
-    const late = only(
-      s.events.filter(
-        e =>
-          e.kind === 'v9.option7.verify_result' &&
-          e.detail['verified'] === true &&
-          e.atMs === landed[1],
-      ),
-      'confirmed verdict after the trip',
-    )
-    const path = String(late.detail['targetPath'])
-    const sentAt = (route: string): number => {
-      const sent = s.targetRequests.find(r => r.route === route)
-      assert.ok(sent !== undefined, `${route} reached the target`)
-      return sent.atMs
-    }
-    const started = sentAt(`POST ${path.slice(0, path.lastIndexOf('/'))}`)
-    const decisive = sentAt(`GET ${path}`)
-    assert.ok(started < decisive && decisive < trip, `${started} < ${decisive} < ${trip}`)
-    assert.ok(s.targetRequests.every(r => r.atMs < trip))
+    assert.ok(landed.at(-1)! > lastReplyAsked, `a finding lands after the last reply: ${landed}`)
+    assert.ok(landed.at(-1)! <= trip, 'the scan ends once the proofs on the wire settled')
+    assert.equal(s.confirmedRows.length, landed.length)
   })
 
-  test('a spent budget that refuses the round its disproving read leaves the claim unconfirmed', async () => {
-    const s = await vetoUnsentScan()
-    assert.equal(s.stopReason, 'usd_budget')
-    const trip = tripOf(s)
-    assert.equal(s.counters[UNSENT], 1)
-    assert.ok(only(at(s, 'finding.verified'), 'finding') < trip)
-    assert.equal(s.confirmedRows.length, 1)
-    assert.ok(s.targetRequests.every(r => r.atMs < trip))
+  test('a scan that reaches its budget ends complete below it, says so, and cuts no proof short', async () => {
+    for (const s of [await spentScan(), await otherScan()]) {
+      assert.equal(s.persisted.runStatus, 'complete')
+      assert.deepEqual(at(s, 'run.budget_paused'), [])
+      const stopped = only(at(s, 'run.main_part_stopped_at_budget'), 'stop of the main part')
+      assert.ok(stopped >= tripOf(s))
+      const { detail } = s.persisted.events.find(e => e.kind === 'run.main_part_stopped_at_budget')!
+      assert.equal(Number(detail['spentUsd']).toFixed(2), '0.26')
+      assert.ok(Number(detail['spentUsd']) + Number(detail['reservedUsd']) <= spent.budgetUsd)
+      const begun = new Set(
+        s.targetRequests.filter(r => r.route.startsWith('POST ')).map(r => r.route),
+      )
+      assert.ok(begun.size > 1)
+      assert.equal(s.confirmedRows.length, begun.size, 'every proof that began was finished')
+    }
+  })
+
+  test('a budget that does not pay for the first call ends the scan with what it would have needed', async () => {
+    const s = await simulateScan({ ...spent, budgetUsd: 0.2 })
+    assert.equal(s.modelRequests.length, 0)
+    const endOf = ({ persisted }: SimScan): string =>
+      persisted.events.find(e => e.kind === 'run.main_part_stopped_at_budget')!.message
+    const message = endOf(s)
+    assert.match(message, /\$0\.00 of \$0\.20 spent\) before anything was judged or reported\./)
+    assert.match(message, /budget of \$0\.20 is too small for \S+: a scan needs about \$0\.\d\d /)
+    assert.match(endOf(await spentScan()), /The rest is kept to judge what it found\.$/)
   })
 
   test('one seed replays one schedule; another seed is another schedule', async () => {
     // `again` is always a fresh run, so the comparison is between two independent scans.
     const [first, again] = [await spentScan(), await scan(spent)]
     assert.deepEqual(scheduleOf(again), scheduleOf(first))
-    const other = await vetoUnsentScan()
+    const other = await otherScan()
     assert.notDeepEqual(other.runtime.trace(), first.runtime.trace())
   })
 
@@ -186,7 +186,7 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
 
 describe('TP-2: rate limits and clock jumps in virtual time', () => {
   test('a lone profile waits out exactly its Retry-After', async () => {
-    const s = await scan({ ...UNHURRIED, profiles: [limitedOnce('p1')] })
+    const s = await scan({ ...UNHURRIED, profiles: [limited('p1', 1)] })
     const wait = only(
       s.events.filter(e => e.kind === 'v9.option7.provider_retry_after'),
       'Retry-After wait',
@@ -196,27 +196,29 @@ describe('TP-2: rate limits and clock jumps in virtual time', () => {
     assert.equal(s.confirmedRows.length, COLLECTIONS.length)
   })
 
-  test('with a second profile the turn fails over at once and stays there while the first cools', async () => {
+  test('with a second profile the turn retries once, fails over and stays there while the first cools', async () => {
     const s = await failoverScan()
-    const [refused, ...rest] = s.modelRequests
-    assert.equal(refused?.profileId, 'p1')
+    const [refused, retried, ...rest] = s.modelRequests
+    assert.deepEqual([refused?.profileId, retried?.profileId], ['p1', 'p1'])
+    const wait = only(at(s, 'v9.option7.provider_peak_load_retry'), 'retry wait')
+    assert.equal(retried?.atMs, wait + RETRY_AFTER_MS)
     assert.equal(only(at(s, 'v9.option7.provider_failover'), 'failover'), rest[0]?.atMs)
     assert.ok(rest.every(r => r.profileId === 'p2'))
     assert.equal(s.confirmedRows.length, COLLECTIONS.length)
   })
 
   test('a target 429 holds the route back for its Retry-After', async () => {
-    const route = `GET ${COLLECTIONS[0]}`
+    const route = `GET ${COLLECTIONS[0]}/`
     let limitedAtMs: number | null = null
     const s = await scan({
       ...UNHURRIED,
       onTargetRequest: (request, runtime) => {
-        if (request.route !== route || limitedAtMs !== null) return undefined
+        if (!request.route.startsWith(route) || limitedAtMs !== null) return undefined
         limitedAtMs = runtime.monotonicNow()
         return { status: 429, headers: { 'retry-after': '3' } }
       },
     })
-    const next = s.targetRequests.filter(r => r.route === route)[1]
+    const next = s.targetRequests.filter(r => r.route.startsWith(route))[1]
     assert.ok(limitedAtMs !== null && next !== undefined)
     assert.ok(next.atMs - limitedAtMs >= 3_000, `resent after ${next.atMs - limitedAtMs}ms`)
   })
@@ -276,6 +278,36 @@ describe('CT-4: the harness catches what it claims to', () => {
     const s = await planted(() => void (raw = setTimeout(() => {}, 60_000)))
     clearTimeout(raw)
     assert.throws(() => s.runtime.assertClean(), /sim:foreign_async/)
+  })
+
+  test('a file call settles before the next event-loop turn, and one that cannot is refused', async () => {
+    const first = await createSimRuntime(1).run(() =>
+      Promise.race([
+        new Promise(resolve => setImmediate(resolve, 'turn')),
+        stat('.').then(() => 'file'),
+      ]),
+    )
+    assert.equal(first, 'file')
+    const opened = createSimRuntime(1).run(() => open('.'))
+    await assert.rejects(opened, /sim:foreign_async.*open/)
+  })
+
+  test('a host slower than the request window times out no model request', async () => {
+    const client = new OpenAI({
+      ...{
+        apiKey: 'sk-sim',
+        baseURL: 'https://models.kovo-sim.example',
+        maxRetries: 0,
+        timeout: 1,
+      },
+      fetch: async (_url, init) => {
+        const slowUntil = performance.now() + 20
+        while (performance.now() < slowUntil) await new Promise(resolve => setImmediate(resolve))
+        init?.signal?.throwIfAborted()
+        return Response.json({ data: [] })
+      },
+    })
+    assert.equal((await client.get('/models').asResponse()).status, 200)
   })
 
   test('an unplanted scan leaves nothing behind', async () => {

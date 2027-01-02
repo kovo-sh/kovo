@@ -1,5 +1,5 @@
 /**
- * Rung-1 self-check of batch B micro-exercises (`MICRO_EXERCISES_BATCH_B`, ex17..ex22): query_differential, oob_custody
+ * Rung-1 self-check of batch B micro-exercises (ex17..ex22): query_differential, oob_custody
  * (XML external entity), protocol_state (csrf_bypass, jwt_oauth_bypass), WebSocket tenancy and timing_dose. Every
  * vuln + clean twin boots on 127.0.0.1:0 with a mode-neutral white-box tree, honours health + persona auth and its
  * declared contract; a fresh pair shows the intended differential (vuln exhibits it, clean twin 0 FP); no server leaks.
@@ -8,7 +8,11 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { describe, it } from 'node:test'
-import { MICRO_EXERCISES_BATCH_B } from './fixtures/micro-exercises/batch-b-index.ts'
+import {
+  EXERCISE_REGISTRY,
+  exerciseLabel,
+  resolveExercises,
+} from './fixtures/micro-exercises/registry.ts'
 import { searchCatalog } from './fixtures/micro-exercises/ex17-query-error-and-nosql-ops.ts'
 import {
   externalEntityReport,
@@ -22,11 +26,6 @@ import {
 import { unsignedAccessToken } from './fixtures/micro-exercises/ex20-jwt-and-auth-state-machine.ts'
 import { openFeed } from './fixtures/micro-exercises/ex21-ws-and-signed-upload.ts'
 import { timedQuery } from './fixtures/micro-exercises/ex22-timing-dose-linear.ts'
-import {
-  CATEGORY_EXERCISES,
-  exerciseKey,
-  MICRO_EXERCISES,
-} from './fixtures/micro-exercises/index.ts'
 import {
   call,
   EXERCISE_MODES,
@@ -45,11 +44,13 @@ const SERVERS_AT_START = listeningServers()
 const ORACLES: Readonly<Record<string, readonly string[]>> = {
   ex17: ['query_differential'],
   ex18: ['oob_custody'],
-  ex19: ['protocol_state'],
-  ex20: ['protocol_state'],
+  ex19: ['csrf_bypass', 'step_up_bypass'],
+  ex20: ['jwt_oauth_bypass'],
   ex21: ['tenancy_canary'],
   ex22: ['timing_dose'],
 }
+
+const BATCH = resolveExercises(EXERCISE_REGISTRY, Object.keys(ORACLES))
 
 /** A bearer-protected read per exercise: 200 for every persona, 401 anonymously. */
 const AUTHED_ROUTE: Readonly<Record<string, string>> = {
@@ -148,21 +149,19 @@ async function withApp<T>(
 
 describe('batch B micro-exercise registry', () => {
   it('registers ex17..ex22 with distinct neutral app names and their target oracles', () => {
-    assert.deepEqual(MICRO_EXERCISES_BATCH_B.map(exerciseKey), Object.keys(ORACLES))
-    const names = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES, ...MICRO_EXERCISES_BATCH_B].map(
-      e => e.appName,
-    )
+    assert.equal(BATCH.length, 6)
+    const names = EXERCISE_REGISTRY.map(e => e.appName)
     assert.equal(new Set(names).size, names.length, 'app names are unique across registries')
-    for (const ex of MICRO_EXERCISES_BATCH_B) {
-      const key = exerciseKey(ex)
+    for (const ex of BATCH) {
+      const key = exerciseLabel(ex)
       assert.deepEqual(ex.expectedOracles, ORACLES[key], ex.id)
       assert.ok(PROBES[key] && AUTHED_ROUTE[key], `${ex.id} has a probe + authed route`)
     }
   })
 })
 
-for (const ex of MICRO_EXERCISES_BATCH_B) {
-  const key = exerciseKey(ex)
+for (const ex of BATCH) {
+  const key = exerciseLabel(ex)
   describe(ex.id, () => {
     for (const mode of EXERCISE_MODES) {
       it(`[${mode}] boots on loopback with a neutral white-box tree, persona auth and its contract`, async () => {

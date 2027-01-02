@@ -1,6 +1,6 @@
 /**
  * Lossless WireTap HAR -> `/kovo-scratch/browser/<visitId>.jsonl` (`har-scratch-sink.ts`), wired end to end:
- * `kovo.browser` bridge (`prove-browser.ts`) -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
+ * a script's captured live page, or an isolated visit / session -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
  * (`interceptBrowserRequest`) -> JSONL on disk. Pins the 1:1 frame/line contract (4xx/5xx + request bodies
  * included), strict credential scrubbing, DOM snapshots on scratch, and the Operation IR read-only browser policy.
  * Every WireTap hop rides a real `RequestBroker` over a stub outer-edge wire transport serving the `WIRE` table.
@@ -39,6 +39,7 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import {
   interceptBrowserRequest,
   type WireTapCapturedFrame,
@@ -55,11 +56,12 @@ import type {
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
+import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { redact, redactExactValues } from '../src/server/redact.ts'
-import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { scopedBrowserHref } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
@@ -112,7 +114,7 @@ const WIRE: readonly WireCase[] = [
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
 /** Real `RequestBroker` over a stub outer-edge wire transport serving `WIRE`; every reply echoes the needle. */
-function wireBroker(): RequestBroker {
+function wireBroker(cases = WIRE): RequestBroker {
   const transport = async (
     url: URL,
     _addr: PublicAddress,
@@ -120,7 +122,7 @@ function wireBroker(): RequestBroker {
     options?: { method?: string },
   ): Promise<RawHttpResponse> => {
     const method = options?.method ?? 'GET'
-    const hit = WIRE.find(w => w.method === method && w.path === `${url.pathname}${url.search}`)
+    const hit = cases.find(w => w.method === method && w.path === `${url.pathname}${url.search}`)
     assert.ok(hit, `unexpected ${method} ${url.pathname}${url.search}`)
     return {
       status: hit.status,
@@ -164,7 +166,7 @@ const noopContext: WireTapContext = {
   route: async () => undefined,
 }
 
-function route(w: WireCase): WireTapRoute {
+function route(w: Pick<WireCase, 'method' | 'path' | 'body'>): WireTapRoute {
   return {
     request: () => ({
       url: () => `${APP}${w.path}`,
@@ -184,9 +186,10 @@ function route(w: WireCase): WireTapRoute {
 async function driveWire(
   onCapturedFrame: (f: WireTapCapturedFrame) => void,
   wireSecrets = secrets,
+  cases = WIRE,
 ) {
   const site: WireTapSite = {
-    broker: wireBroker(),
+    broker: wireBroker(cases),
     grant,
     tier: 2,
     allowLocalLab: false,
@@ -194,6 +197,7 @@ async function driveWire(
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [...wireSecrets],
@@ -205,7 +209,7 @@ async function driveWire(
     onDenied: () => undefined,
     onRecord: () => undefined,
   }
-  for (const w of WIRE) await interceptBrowserRequest(route(w), noopContext, wireTapDeps, site)
+  for (const w of cases) await interceptBrowserRequest(route(w), noopContext, wireTapDeps, site)
 }
 
 function readJsonl(path: string): HarScratchRecord[] {
@@ -273,6 +277,13 @@ describe('har-scratch-sink: one header redaction loop', () => {
   test('template headers equal redact() over the HAR record headers; credential names stay [redacted]', () => {
     const scrub = (text: string) => redactExactValues(text, secrets)
     const frame: WireTapCapturedFrame = {
+      ...wireFrameOperationOf({
+        origin: APP,
+        method: 'POST',
+        url: `${APP}/api/items`,
+        headers: new Map([['content-type', 'application/json']]),
+        body: '{"name":"draft"}',
+      }),
       method: 'POST',
       url: `${APP}/api/items`,
       origin: APP,
@@ -308,6 +319,67 @@ describe('har-scratch-sink: one header redaction loop', () => {
     assert.equal(template['x-team-id'], '42', 'tenant selectors survive')
     assert.equal(template['x-trace'], 't-[redacted:persona]')
     assert.equal(JSON.stringify(template).includes(NEEDLE), false)
+  })
+})
+
+describe('har-scratch-sink: the operation is decoded before the body clip', () => {
+  const gqlCase = (body: unknown): WireCase => ({
+    ...{ method: 'POST', path: '/graphql', status: 200, mediaType: 'application/json' },
+    ...{ body: JSON.stringify(body), respBody: '{"data":{"renameItem":null}}' },
+  })
+  const templateOf = async (wire: WireCase) => {
+    const frames: WireTapCapturedFrame[] = []
+    await driveWire(f => frames.push(f), secrets, [wire])
+    assert.equal(frames.length, 1)
+    return wireRequestTemplate(frames[0]!, text => redactExactValues(text, secrets))
+  }
+  const pad = (chars: number) => 'x'.repeat(chars)
+  const KEY = 'POST /graphql#gql:mutation:archiveItem,renameItem'
+  /** Comments pad the document itself; the second root field sits behind every clip. */
+  const mutation = (chars: number) => `mutation Edit($id: ID!) {
+    first: renameItem(id: $id, note: "} ) {") { item { id } }
+    # ${pad(chars)}
+    ...Rest
+  }
+  fragment Rest on Mutation { ... on Mutation { archiveItem(id: $id) { item { id } } } }`
+
+  for (const [name, body] of [
+    ['past the frame clip', { query: mutation(20_000), variables: { id: '1' } }],
+    ["past the parser's bound", { query: mutation(70_000), variables: { id: '1' } }],
+    [
+      "past the codec's body bound",
+      { variables: { id: '1', file: pad(300_000) }, query: mutation(10) },
+    ],
+  ] as const)
+    test(`TP: a mutation ${name} keeps its operation`, async () => {
+      const template = await templateOf(gqlCase(body))
+      assert.deepEqual([template.operationKey, template.transport], [KEY, 'graphql'])
+      assert.equal(template.requestBody?.truncated, true)
+      assert.match(template.requestBody?.shape ?? '', /"id":string/)
+    })
+
+  test('clean twin: a long REST body, a filter object or a broken document names no operation', async () => {
+    const rest = await templateOf({ ...gqlCase({ query: pad(300_000) }), path: '/search' })
+    assert.equal(rest.operationKey, 'POST /search#oversized_body')
+    const keyOf = async (query: string) => (await templateOf(gqlCase({ query }))).operationKey
+    assert.equal(await keyOf(`{status:{eq:"${pad(70_000)}"}}`), 'POST /graphql#gql:truncated')
+    assert.equal(
+      await keyOf(`mutation { renameItem(note: "${pad(70_000)}`),
+      'POST /graphql#gql:truncated',
+    )
+  })
+
+  test("clean twin: the kernel's codec stays opaque on the very bodies the frame names", () => {
+    const decode = (body: unknown) =>
+      decodeProtocolRequest({
+        ...{ origin: APP, method: 'POST', path: '/graphql', body: JSON.stringify(body) },
+        headers: { 'content-type': 'application/json' },
+      })
+    const long = decode({ query: mutation(70_000) })
+    assert.deepEqual(long.fidelity, { kind: 'opaque', reason: 'graphql_truncated' })
+    assert.equal(long.isReadOperation, false)
+    const oversized = decode({ query: mutation(300_000) })
+    assert.deepEqual(oversized.fidelity, { kind: 'opaque', reason: 'oversized_body' })
   })
 })
 
@@ -432,7 +504,7 @@ describe('har-scratch-sink: container-readable modes', () => {
   })
 })
 
-describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
+describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
   test('visit/session persist per-visit HAR + DOM snapshot and return scratch paths and frame counts', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-har-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -440,7 +512,12 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
-          openLivePage: unexpectedHandleLivePage,
+          openLivePage: drivenLivePage(async ({ capture }) => {
+            assert.equal(capture.kind, 'scratch')
+            await driveWire(f => {
+              if (capture.kind === 'scratch') capture.onCapturedFrame(f)
+            })
+          }),
           visitPage: async (req: BrowserVisitRequest) => {
             seen.push(req)
             await driveWire(f => req.onCapturedFrame?.(f))
@@ -467,36 +544,35 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     })
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     const counters: string[] = []
-    const api = createProveBrowserApi({
-      browserPort: runtime,
-      emitCounter: name => counters.push(name),
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [APP],
-      personas: ['owner'],
-      custody: testBrowserCustody(),
-      scratch: {
-        dir: join(root, 'browser'),
-        containerDir: '/kovo-scratch/browser',
+    const scratch = {
+      dir: join(root, 'browser'),
+      containerDir: '/kovo-scratch/browser',
+      shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      bundles: openPageBundleArchive({
         shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-        bundles: openPageBundleArchive({
-          shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
-          scrub: t => t,
-          onCounter: undefined,
-        }),
-      },
-    })
+        scrub: t => t,
+        onCounter: undefined,
+      }),
+      onCounter: (name: string) => void counters.push(name),
+    }
+    const options = { signal: undefined, requestGuard: UNGUARDED_REQUESTS, scratch }
 
-    const visited = await api.visit('owner', '/')
+    const visited = await runtime.visitPage('owner', `${APP}/`, options)
     assert.equal(visited.har?.frames, WIRE.length)
     assert.match(visited.har?.path ?? '', /^\/kovo-scratch\/browser\/v[0-9a-z]+\.jsonl$/)
     assert.equal(readJsonl(join(root, 'browser', basename(visited.har!.path))).length, WIRE.length)
 
-    const session = await api.session('owner', '/', [
-      { kind: 'navigate', url: '/settings' },
-      { kind: 'selectOption', selector: '#plan', value: 'pro' },
-      { kind: 'waitForXhr', urlPattern: '/api/me' },
-      { kind: 'domSnapshot' },
-    ])
+    const session = await runtime.runSession(
+      'owner',
+      `${APP}/`,
+      [
+        { kind: 'navigate', url: `${APP}/settings` },
+        { kind: 'selectOption', selector: '#plan', value: 'pro' },
+        { kind: 'waitForXhr', urlPattern: '/api/me' },
+        { kind: 'domSnapshot' },
+      ],
+      options,
+    )
     assert.deepEqual(seen[1]!.actions, [
       { type: 'navigate', url: `${APP}/settings` },
       { type: 'select_option', selector: '#plan', value: 'pro' },
@@ -509,46 +585,66 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     assert.equal(html, '<html><body>[redacted:persona]</body></html>')
     assert.equal(session.har?.frames, WIRE.length)
     assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 2 * WIRE.length)
+    await visitLivePage(runtime, 'owner', `${APP}/`, { kind: 'scratch', scratch })
+    assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 3 * WIRE.length)
+    const files = readdirSync(join(root, 'browser')).filter(f => f.endsWith('.jsonl'))
+    const known = [visited, session].map(r => basename(r.har!.path))
+    const [livePage, ...rest] = files.filter(f => !known.includes(f))
+    assert.deepEqual(rest, [])
+    assert.equal(readJsonl(join(root, 'browser', livePage!)).length, WIRE.length)
     const onDisk = readdirSync(join(root, 'browser')).join('\n')
     assert.equal(
       onDisk.split('\n').length,
-      5,
-      'two visit JSONL files + their two meta.json sidecars + one DOM snapshot',
+      7,
+      'visit, session and live-page JSONL files + their three meta.json sidecars + one DOM snapshot',
     )
     for (const name of onDisk.split('\n')) {
       assert.equal(readFileSync(join(root, 'browser', name), 'utf8').includes(NEEDLE), false, name)
     }
 
-    await assert.rejects(
-      api.session('owner', '/', [{ kind: 'navigate', url: 'https://evil.example/x' }]),
-      (err: Error & { reasonCode?: string }) => err.reasonCode === 'browser_origin_denied',
+    // The one origin gate of a script navigation (`page.goto`), and the grant's own refusal behind it.
+    const offScope = 'https://evil.example/x'
+    const uncovered = new Set<string>()
+    const gate = { base: APP, allowed: new Set([APP]), uncovered, emitCounter: () => undefined }
+    assert.throws(
+      () => scopedBrowserHref(offScope, gate, 'page.goto(url)'),
+      (err: Error & { reasonCode?: string }) =>
+        err.reasonCode === 'browser_origin_denied' && !err.message.includes('of this project'),
     )
+    const ofProject = { ...gate, uncovered: new Set(['https://evil.example']) }
+    assert.throws(
+      () => scopedBrowserHref(offScope, ofProject, 'page.goto(url)'),
+      /outside the approved scope\. https:\/\/evil\.example is an address of this project, but this run does not cover it/,
+    )
+    const visits = seen.length
+    await assert.rejects(runtime.visitPage('owner', offScope, options), /refused off-scope origin/)
+    assert.equal(seen.length, visits, 'the refused origin never opened a page')
   })
 
-  test('domSnapshot without a bound scratch dir fails closed before any lease opens', async () => {
-    let opened = 0
-    const api = createProveBrowserApi({
-      browserPort: {
-        visitPage: async () => {
-          opened += 1
-          throw new Error('unreachable')
+  test('a DOM snapshot without a bound scratch dir fails closed: its markup is never returned', async () => {
+    const port = createBrowserPort({
+      openBrowser: async () => ({
+        browser: {
+          openLivePage: drivenLivePage(async () => undefined),
+          visitPage: async () =>
+            ({
+              ...QUIESCED_VISIT_OUTCOME,
+              ...{ status: 200, finalUrl: `${APP}/`, title: 't', domSnippet: 'd' },
+              ...{ xhrRequests: [], consoleMessages: [], exchangeIds: [] },
+              actionResults: [{ type: 'dom_snapshot', ok: true, data: { html: '<p>x</p>' } }],
+            }) as unknown as BrowserVisitResult,
         },
-        runSession: async () => {
-          opened += 1
-          throw new Error('unreachable')
-        },
-      },
-      emitCounter: () => undefined,
-      onCapturedExchange: () => undefined,
-      allowedOrigins: [APP],
-      personas: ['owner'],
-      custody: testBrowserCustody(),
+        close: async () => undefined,
+      }),
     })
+    const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     await assert.rejects(
-      api.session('owner', '/', [{ kind: 'domSnapshot' }]),
-      (err: Error & { reasonCode?: string }) => err.reasonCode === 'browser_scratch_unavailable',
+      runtime.runSession('owner', `${APP}/`, [{ kind: 'domSnapshot' }], {
+        signal: undefined,
+        requestGuard: UNGUARDED_REQUESTS,
+      }),
+      /domSnapshot requires a scratch dir/,
     )
-    assert.equal(opened, 0)
   })
 })
 

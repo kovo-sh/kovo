@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { unissuedCapabilityGap } from '../src/server/kernel/oracles/missing-authentication-unauth-tokens.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 
 interface Hop {
@@ -57,7 +57,11 @@ function gap(probe: string, others: readonly Hop[]): boolean {
   )
   const probeFact = buildOracleFactGraph([probeEx]).exchangesById.get(oracleFactId(probeEx))
   assert.ok(probeFact)
-  return unissuedCapabilityGap(probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a')
+  const found = unissuedCapabilityGap(
+    ...([probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a'] as const),
+    { kind: 'unattested' },
+  )
+  return found !== null
 }
 
 const pinned = JSON.parse(

@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import type { SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
+import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { UNRECORDED_TURN0 } from '../../src/server/observability/turn0-timeline.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
@@ -41,7 +41,7 @@ import {
   chaosRuntime,
   finishReply,
   proveReply,
-  type RootBrain,
+  readingRoot,
   seamLlm,
   synthPool,
   textReply,
@@ -79,6 +79,7 @@ function lab(fault: Fault, leaseMode: WorkspaceLeaseMode = 'lazy_shared_pool') {
     reposDir: repo,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id, _signal, options) {
         const scratchDir = options.scratchDir ?? mkdtempSync(join(base, 'tmp-'))
@@ -142,7 +143,7 @@ function sessionShell(scratchDir: string) {
     toolOutputMaxBytes: 32_768,
     health: new WorkerShellHealth(tally, 'w1'),
     signal: new AbortController().signal,
-    deadlineMs: undefined,
+    deadlineMs: () => undefined,
     now: () => 0,
     counter: () => undefined,
   })
@@ -268,21 +269,27 @@ const TARGET = 'http://app.test'
 const isRoot = (v: SynthRequestView): boolean => v.toolNames.includes('spawn_worker')
 const outputs = (v: SynthRequestView): string => v.results.map(r => r.output).join('\n')
 const workerOf = (v: SynthRequestView): string => v.sessionKey.split(':').at(-1) ?? ''
-const spawn = (area: string) => toolReply(`spawn-${area}`, 'spawn_worker', { area, brief: area })
-const waitTurn = () => toolReply('wait', 'wait_for_workers', { waitSec: 0.05 })
+const spawn = (area: string) =>
+  toolReply(`spawn-${area}`, 'spawn_worker', { duty: 'prover', area, brief: area })
+/** Sleeps until a worker has something for the Root. */
+const waitTurn = () => textReply('wait', 'Waiting for the workers.')
 
-async function runSwarm(label: string, brain: RootBrain, fault: Fault) {
+type SwarmBrain = (view: SynthRequestView, rootText: string) => PlannedSynthReply
+
+async function runSwarm(label: string, brain: SwarmBrain, fault: Fault) {
   const l = lab(fault)
+  let rootText = (): string => ''
   const server = await createSynthLlmServer()
   try {
-    const { pool } = synthPool(server, brain, [() => undefined])
+    const { pool } = synthPool(server, v => brain(v, rootText()), [() => undefined])
     const runId = chaosRunId(label)
-    const { llm } = seamLlm(runId, pool)
+    const read = readingRoot(seamLlm(runId, pool).llm)
+    rootText = read.rootText
     let receipts = 0
     const { rt, c } = chaosRuntime({
       runId,
       target: TARGET,
-      llm,
+      llm: read.llm,
       kernel: {
         runProofScript: async i => ({
           confirmed: true,
@@ -337,10 +344,11 @@ describe('a shell that stays dead through its replacements', () => {
     let retired = false
     const { run, c } = await runSwarm(
       'one-dead-worker',
-      v => {
+      (v, rootText) => {
         if (!isRoot(v)) {
           if (workerOf(v) === 'w1') return bashReply('doomed', 'ls src # doomed')
-          if (outputs(v).includes('CONFIRMED')) return textReply('done', 'area covered')
+          if (outputs(v).includes('CONFIRMED'))
+            return toolReply('done', 'end_task', { summary: 'area covered' })
           return retired
             ? proveReply('sibling-prove', 'GET /api/items/{id}')
             : bashReply('sibling', 'sleep 0.02; ls src')
@@ -349,8 +357,8 @@ describe('a shell that stays dead through its replacements', () => {
         if (n === 0) return bashReply('root', 'ls src')
         if (n === 1) return spawn('svc/doomed')
         if (n === 2) return spawn('svc/healthy')
-        retired ||= outputs(v).includes('"status": "failed_isolated"')
-        return retired && siblingReported(v) ? finishReply('finish') : waitTurn()
+        retired ||= rootText.includes('"status":"failed_isolated"')
+        return retired ? finishReply('finish') : waitTurn()
       },
       command => (command.includes('doomed') ? 'before' : null),
     )
@@ -393,9 +401,4 @@ describe('a shell that stays dead through its replacements', () => {
 
 function ls() {
   return bashReply('ls', 'ls src')
-}
-
-/** The Root collected the healthy sibling's report. */
-function siblingReported(v: SynthRequestView): boolean {
-  return outputs(v).includes('area covered')
 }

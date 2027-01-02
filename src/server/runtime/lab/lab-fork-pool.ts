@@ -18,11 +18,13 @@
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { currentContractScope } from '../../core/contracts/index.ts'
+import { entropyServes } from '../../core/ports/fork-entropy.ts'
+import type { ForkNeed, ForkServing } from '../../core/ports/fork-entropy.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { checkLeasesReaped } from './lab-fork-contracts.ts'
 import { asThrown, forksIn, LabForkLaunchQueue, standbyLive } from './lab-fork-launch-queue.ts'
-import { hold } from './lab-fork-lifetime.ts'
+import { errDetail, hold } from './lab-fork-lifetime.ts'
 import type {
   BootedFork,
   BootFault,
@@ -63,8 +65,6 @@ const PRIMARY_DRIFTED = { kind: 'unavailable', reason: 'fork_primary_drifted' } 
 
 /** One message per fork delivered after its containers were read alive: `{ runId, forkId }`. */
 const handoverAlive = channel('lab.fork.handover_alive')
-
-const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const throwAll = (failures: readonly unknown[], message: string): void => {
   if (failures.length === 1) throw failures[0]
@@ -174,12 +174,17 @@ export class LabForkPool<
     }
   }
 
-  async fork(runId: string, signal: AbortSignal): Promise<PoolForkOutcome<F>> {
+  /** One fork that serves `need`: a template clone never answers a caller that needs an independent boot. */
+  async fork<N extends ForkNeed>(
+    runId: string,
+    signal: AbortSignal,
+    need: N,
+  ): Promise<PoolForkOutcome<F, N>> {
     const refusal = this.#refusal(runId)
     if (refusal !== null) return refusal
     const phase = this.#enter(runId)
     if (phase.kind === 'retiring' || phase.kind === 'disposing') return phase.refusal
-    const call = this.#forkIn(runId, phase, signal)
+    const call = this.#forkIn(runId, phase, signal, need)
     hold(phase.life.callers, call)
     return call
   }
@@ -248,23 +253,10 @@ export class LabForkPool<
     return frozen === undefined ? null : refusalOf(frozen)
   }
 
-  /** The reading frozen for the run's current target, if any; one a patch swap superseded is released. */
+  /** The reading frozen for the run's current target, if any. */
   #frozen(runId: string): S0Reading | undefined {
     const origin = this.#originOf(runId)
-    if (origin === undefined) return undefined
-    const frozen = this.#engine.s0.get({ runId, origin })
-    if (frozen === undefined || !this.#superseded(runId, frozen)) return frozen
-    this.#engine.s0.release({ runId, origin })
-    return undefined
-  }
-
-  /** Whether `reading` is a "no database" of a primary the run has since replaced (away for a moment replaces nothing). */
-  #superseded(runId: string, reading: S0Reading): boolean {
-    if (reading.kind !== 'attested' || reading.value.kind !== 'permanently_unforkable') return false
-    const { standingReason, topology } = reading.value
-    if (standingReason !== 'no_lab_db') return false
-    const current = this.#engine.primaryIdOf(runId)
-    return current !== undefined && current !== topology.primary.containerId
+    return origin === undefined ? undefined : this.#engine.s0.get({ runId, origin })
   }
 
   /** Survey the run's target once and freeze what is attested of the origin the run started for. */
@@ -288,8 +280,6 @@ export class LabForkPool<
     }
     if (reading.kind === 'unsettled') return reading
     if (this.#originOf(runId) !== origin) return moved()
-    if (this.#superseded(runId, reading))
-      return unsettled('fork_primary_drifted', `the primary of run ${runId} was replaced`)
     return this.#engine.s0.freeze({ runId, origin }, reading)
   }
 
@@ -396,7 +386,7 @@ export class LabForkPool<
     try {
       started = await engine.start(runId, life.lifetime.signal, life.meter)
     } catch (error) {
-      const dropped = await Promise.allSettled([engine.dropStarted(runId, null)])
+      const dropped = await Promise.allSettled([engine.dropStarted(runId)])
       vacate()
       const message = `${engine.label}: start of run ${runId} and its drop both failed`
       return Promise.reject(asThrown([error, ...rejectionsOf(dropped)], message))
@@ -404,7 +394,7 @@ export class LabForkPool<
     if (started.kind === 'standing' || started.kind === 'unsettled') {
       const finding = started
       try {
-        await engine.dropStarted(runId, null)
+        await engine.dropStarted(runId)
         const reading =
           finding.kind === 'unsettled'
             ? finding
@@ -419,14 +409,14 @@ export class LabForkPool<
     const { origin } = life
     if (origin === undefined) {
       life.ended = TEMPLATE_RETARGETING
-      await this.#endRetired(runId, TEMPLATE_RETARGETING, () => engine.dropStarted(runId, universe))
+      await this.#endRetired(runId, TEMPLATE_RETARGETING, () => engine.dropStarted(runId))
       const reading = unsettled('template_retargeting', `run ${runId} started without a target`)
       return { kind: 'refused', reading }
     }
     const run: ReadyRun<S, K, F> = {
       ...{ kind: 'ready', life, origin, started: universe },
       ...{ supply: new Map(), waiters: [], work: new Set(), failures: [] },
-      ...{ attesting: null, boot: { kind: 'unmeasured' }, arrivals: [], delivered: 0 },
+      ...{ attesting: null, finishedBootMs: new Map(), arrivals: [], delivered: 0 },
       ...{ arm: { kind: 'unarmed' }, gate: { kind: 'open' } },
       changed: Promise.withResolvers(),
     }
@@ -463,7 +453,7 @@ export class LabForkPool<
   ): Promise<void> {
     if (!this.#holds(runId, run.life)) return
     this.#queue.release(run)
-    if (run.waiters.length + forksIn(run, 'checking', 'active', 'idle_explore') > 0) return
+    if (run.waiters.length + forksIn(run, 'checking', 'active') > 0) return
     run.life.ended = refusal
     // The attestation that retires the run is one of its callers, so the teardown never waits for them.
     await this.#endRetired(runId, refusal, () => this.#teardown(runId, run, new Set()))
@@ -498,7 +488,7 @@ export class LabForkPool<
     const settled = await opened.catch(() => null) // its callers read the failure; the drop below covers what it left
     while (life.callers.size > 0) await Promise.all([...life.callers])
     const failures = await this.#closeAll(runId, null, [])
-    await this.#drop(runId, settled?.kind === 'orphaned' ? settled.started : null, failures)
+    await this.#drop(runId, failures)
   }
 
   async #teardown(
@@ -518,12 +508,12 @@ export class LabForkPool<
     } catch (error) {
       failures.push(error) // recorded already: the universe is dropped all the same, then the teardown rejects
     }
-    await this.#drop(runId, run.started, [...run.failures, ...failures])
+    await this.#drop(runId, [...run.failures, ...failures])
   }
 
   /** Drop what the run's start left, then throw its failure with the `earlier` ones. */
-  async #drop(runId: string, started: S | null, earlier: readonly unknown[]): Promise<void> {
-    const dropped = await Promise.allSettled([this.#engine.dropStarted(runId, started)])
+  async #drop(runId: string, earlier: readonly unknown[]): Promise<void> {
+    const dropped = await Promise.allSettled([this.#engine.dropStarted(runId)])
     const failures = [...this.#takeRetireFaults(runId), ...earlier, ...rejectionsOf(dropped)]
     throwAll(failures, this.#teardownMessage(runId))
   }
@@ -540,7 +530,10 @@ export class LabForkPool<
     const slot = [...(run?.supply ?? [])].find(
       ([, fork]) => fork.kind !== 'launching' && fork.lease === lease,
     )
-    if (slot !== undefined) run?.supply.set(slot[0], { kind: 'reaping', key: slot[1].key, lease })
+    if (slot !== undefined) {
+      const { key, grade } = slot[1]
+      run?.supply.set(slot[0], { kind: 'reaping', key, grade, lease })
+    }
     const outcome = await lease.lifetime.close()
     if (slot !== undefined) run?.supply.delete(slot[0])
     const retained = this.#retained.get(runId) ?? new Map<string, ForkLease<F>>()
@@ -577,33 +570,38 @@ export class LabForkPool<
     runId: string,
     run: ReadyRun<S, K, F>,
     id: number,
-    { key, lease }: BootedFork<K, F>,
+    { key, grade, lease }: BootedFork<K, F>,
     servedFrom: ForkServedFrom,
     signal: AbortSignal,
   ): Promise<ForkHandOver<F>> {
     const { life } = run
     if (!this.#holds(runId, life)) return { kind: 'refused', refusal: life.ended }
     const bound = AbortSignal.any([signal, life.lifetime.signal])
+    const timed = async <T>(check: () => Promise<T>) => {
+      const startedAt = this.#engine.now()
+      const value = await check()
+      return { value, ms: this.#engine.now() - startedAt }
+    }
     // Both settle before anyone may close the fork they read.
     const [admission, vitality] = await Promise.allSettled([
-      lease.readmit(bound),
-      lease.vitality(bound),
+      timed(() => lease.readmit(bound)),
+      timed(() => lease.vitality(bound)),
     ])
     if (admission.status === 'rejected') throw admission.reason
     if (vitality.status === 'rejected') throw vitality.reason
     if (!this.#holds(runId, life)) return { kind: 'refused', refusal: life.ended }
-    if (admission.value.kind === 'unavailable') return { kind: 'refused', refusal: admission.value }
-    if (vitality.value.kind === 'dead') return vitality.value
+    const { value: admitted, ms: readmitMs } = admission.value
+    const { value: vital, ms: vitalityMs } = vitality.value
+    if (admitted.kind === 'unavailable') return { kind: 'refused', refusal: admitted }
+    if (vital.kind === 'dead') return vital
     const { universe, lifetime } = lease
     const { forkId } = universe
-    run.supply.set(id, { kind: 'active', key, lease })
+    run.supply.set(id, { kind: 'active', key, grade, lease })
     handoverAlive.publish({ runId, forkId })
     const fork: PooledFork<F> = {
       ...universe,
-      servedFrom,
+      ...{ servedFrom, vitalityMs, readmitMs },
       lifetime,
-      isAlive: lease.vitality,
-      markReclaimable: evict => this.#queue.offer(run, id, evict),
       dispose: async () =>
         throwAll(
           reapFailures(await this.#close(runId, run, lease)),
@@ -615,17 +613,20 @@ export class LabForkPool<
 
   // ---- Checkout ----
 
-  async #forkIn(
+  async #forkIn<N extends ForkNeed>(
     runId: string,
     phase: StartingRun<S, K, F> | ReadyRun<S, K, F>,
     signal: AbortSignal,
-  ): Promise<PoolForkOutcome<F>> {
+    need: N,
+  ): Promise<PoolForkOutcome<F, N>> {
     const usable = await untilAborted(this.#usable(runId, phase), signal)
     if (usable.kind === 'unavailable') return usable
     if (!this.#holds(runId, phase.life)) return phase.life.ended
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
     const key = this.#engine.keyOf(runId)
-    return key === undefined ? TEMPLATE_RETARGETING : this.#queue.take(runId, usable, key, signal)
+    if (key === undefined) return TEMPLATE_RETARGETING
+    const taken = await this.#queue.take(runId, usable, key, need, signal)
+    return taken.kind === 'forked' ? { kind: 'forked', fork: servedAs(taken.fork, need) } : taken
   }
 
   #faultOutcome(runId: string, cause: BootFault): PoolPrewarmOutcome {
@@ -633,13 +634,24 @@ export class LabForkPool<
       case 'unavailable':
         return cause
       case 'failed':
-        throw new Error(`${this.#engine.label}: standby launch for run ${runId} failed`, {
-          cause: cause.error,
-        })
+        throw new Error(
+          `${this.#engine.label}: standby launch for run ${runId} failed: ${errDetail(cause.error)}`,
+          { cause: cause.error },
+        )
       default:
         return assertNever(cause)
     }
   }
+}
+
+/** `fork` typed as what `need` asked for; the queue already matched its grade, so anything else is a host defect. */
+function servedAs<N extends ForkNeed, F extends PooledUniverse>(
+  fork: PooledFork<F>,
+  need: N,
+): ForkServing<N, PooledFork<F>> {
+  if (!entropyServes(fork.entropy, need))
+    throw new Error(`lab fork ${fork.forkId}: a ${fork.entropy.kind} never serves ${need.kind}`)
+  return fork as ForkServing<N, PooledFork<F>>
 }
 
 /** The refusal a reading answers every fork with, or null when the target can be forked. */

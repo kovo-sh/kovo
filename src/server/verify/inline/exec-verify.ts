@@ -18,11 +18,10 @@ import type { InlineVerificationVerdictPost } from '../../core/ports/remediation
 import {
   createExchangeRecorder,
   findFindingRow,
-  type ExecActiveJob,
+  type ExecAdmittedJob,
   type ExecCapture,
   type ExecCoreServices,
   type ExecReviewInput,
-  type ExecTier3ApprovalInput,
 } from './exec-verify-exchange.ts'
 import { proofReceiptMode } from '../../kernel/support/replay-envelope-guard.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
@@ -37,7 +36,6 @@ import {
 } from '../../store.ts'
 import {
   bindConfirmedFindingIdentity,
-  buildTier3VerifyGateReq,
   deriveReplayOutcomeStatus,
   isLiveRuntimeVerificationRun,
   replayUnclassifiedConfirmationNote,
@@ -45,13 +43,12 @@ import {
 import {
   addReplayReceiptArtifact,
   demoteFindingAndRestoreDependents,
-  restoreSupersededFindings,
   selectBaselineFindingRow,
   upsertBaselineFinding,
 } from './exec-verify-finding-store.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 type Capture = ExecCapture
 type ReviewInput = ExecReviewInput
 
@@ -67,11 +64,6 @@ export interface ExecVerifyHost extends ExecCoreServices {
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
   isCanaryDnsConfigured: () => boolean
   isCanaryListenerConfigured: () => boolean
-  waitForTier3Approval: (
-    job: Active,
-    input: ExecTier3ApprovalInput,
-    signal: AbortSignal,
-  ) => Promise<{ approved: boolean; deniedReason?: string }>
   postVerificationVerdict: (run: Run, opts: InlineVerificationVerdictPost) => BoardMessageRow | null
   completeWorker: (
     worker: Assignment,
@@ -180,6 +172,7 @@ function buildReplayFindingPatch(
 export class ExecVerifier extends ExecVerifierReplay {
   // --- Phase 3: Zero-LLM Verification (Replay Specs + Baseline Checks) ---
 
+  /** No run schedules this any more: `verifyReplaySpec` retires every declarative spec. It goes with the finding-identity binder. */
   async verifyReplaySpecJob(job: Active, replaySpecId: string) {
     const run = this.host.check(job)
     const specRow = this.storage.getReplaySpec(run.id, replaySpecId)
@@ -191,7 +184,7 @@ export class ExecVerifier extends ExecVerifierReplay {
 
     const permittedAtAdmission = this.host.approvedOriginsSet(run)
     const { grant, secrets, currentSecrets } = this.host.buildGrant(job, run, permittedAtAdmission)
-    const { reposDir } = this.host.projectReposMount(run.projectId)
+    const reposDir = this.requireSourceDir(run)
 
     if (
       specRow.spec.kind === 'static_ast_proof' &&
@@ -223,47 +216,6 @@ export class ExecVerifier extends ExecVerifierReplay {
     }
 
     await this.ensureCanaryListenerForSpec(specRow.spec)
-
-    // Tier 3 HITL gate for rce_proof specs on non-local-lab targets (upload_probe is retired).
-    if (specRow.spec.kind === 'rce_proof') {
-      const gateReq = buildTier3VerifyGateReq(
-        specRow.spec,
-        'Zero-LLM non-destructive PoE verification',
-      )
-      const approval = await this.host.waitForTier3Approval(
-        job,
-        { ...gateReq, secrets },
-        job.controller.signal,
-      )
-      if (!approval.approved) {
-        const current = this.host.check(job)
-        const updatedFinding: Finding = {
-          ...findingRow.finding,
-          status: 'inconclusive',
-          reason: approval.deniedReason
-            ? `Tier 3 Safety Judge denied ${specRow.spec.kind} verification: ${approval.deniedReason}`
-            : `Tier 3 approval for ${specRow.spec.kind} verification was denied or expired.`,
-          confidence: 'low',
-        }
-        this.storage.upsertChainFinding(
-          current,
-          findingRow.assetId,
-          updatedFinding,
-          specRow.id,
-          specRow.sourceOrigins,
-        )
-        restoreSupersededFindings(this.storage, current, findingRow.id)
-        this.host.completeWorker(
-          job.assignment,
-          current,
-          'Inconclusive: Tier 3 approval denied.',
-          [],
-          undefined,
-          secrets,
-        )
-        return
-      }
-    }
 
     const verifyParams = {
       ...this.baseReplayRunnerParams(
@@ -459,7 +411,7 @@ export class ExecVerifier extends ExecVerifierReplay {
       access?.reviews.flatMap(r => (r.comparison ? [r.comparison] : [])) ?? []
     const comparisons = [...responseComparisons, ...accessComparisons]
     const payload = { response: responseComparisons, access: access?.policy ?? null }
-    const { reposDir } = this.host.projectReposMount(run.projectId)
+    const reposDir = this.requireSourceDir(run)
     const result = comparisons.length
       ? await this.backend.run(
           {
@@ -469,7 +421,7 @@ export class ExecVerifier extends ExecVerifierReplay {
             outputs: ['verification.json'],
           },
           job.controller.signal,
-          reposDir ? { reposDir, runId: run.id } : { runId: run.id },
+          { reposDir, runId: run.id },
         )
       : undefined
 

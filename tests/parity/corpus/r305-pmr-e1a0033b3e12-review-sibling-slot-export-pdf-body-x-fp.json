@@ -5,8 +5,9 @@
   "description": "Independent R3-05 review rejecting FP pin for pmr-e1a0033b3e12 (IssuerPlane ADT). Same mint shape as the round-1 sibling-write TP, but before the prober's round-1 hop principal_b runs a server-side export write (readable request naming no note id) answered with a complete, readable server-made PDF whose body names the sibling id x. The sibling-write slot's 'principal_b never issued x elsewhere' check must read the issuer's WHOLE plane (a dropped file-media body may have issued x), and the slot stands only when every seen issuer reads x and vid identically on its whole and exemption planes. The export issued x outside the sibling mint, so the hop redeems x and the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

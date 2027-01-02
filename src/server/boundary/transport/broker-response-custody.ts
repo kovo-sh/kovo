@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
@@ -175,6 +176,25 @@ export function responseEvidenceInvalidOf(res: {
   return res.evidenceInvalid ? { evidenceInvalid: res.evidenceInvalid } : {}
 }
 
+/**
+ * The ONE projection of the broker's session doubt onto engine / prove responses: spreads `sessionDoubt` only when the
+ * persona was refused and nothing shows it was signed in (`BrokerExchangeResult.sessionDoubt`); absent = no doubt.
+ */
+export function responseSessionDoubtOf(res: { readonly sessionDoubt?: true | undefined }): {
+  readonly sessionDoubt?: true
+} {
+  return res.sessionDoubt ? { sessionDoubt: true } : {}
+}
+
+/** The ONE projection of the broker's session stamp onto engine / prove responses; absent = the hop was not judged. */
+export function responsePersonaSessionOf(res: {
+  readonly personaSession?: PersonaSessionStamp | undefined
+}): {
+  readonly personaSession?: PersonaSessionStamp
+} {
+  return res.personaSession ? { personaSession: res.personaSession } : {}
+}
+
 /** The single token standing in for every broker-added persona-vault header name (never the configured name). */
 const PERSONA_VAULT_HEADER_LABEL = 'persona-vault'
 
@@ -269,7 +289,7 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 /**
  * M1 lossless binary custody. Text bytes (well-formed UTF-8 with no binary data byte) keep the redacted-text digest and
  * no base64. A binary resource ({@link isBinaryResource}) is checked for secrets over its raw bytes AND every (nested)
- * ZIP / gzip / tar member the shared codecs inflate (`archive-member-bytes.ts`). A hit in an uncompressed body is
+ * ZIP / gzip / tar / PDF / zlib / brotli member the shared codecs open (`archive-member-bytes.ts`). A hit in an uncompressed body is
  * overwritten in place (`masked`). It fails closed (`secret_scrubbed`: no base64; digest over the redacted text, never
  * over plaintext secret bytes) for a hit in an archive, whose checksums an overwrite would break; for an archive that
  * cannot be read whole; for a `rawBody` that is not the bytes' decoding; and for a hit the text redaction saw but the

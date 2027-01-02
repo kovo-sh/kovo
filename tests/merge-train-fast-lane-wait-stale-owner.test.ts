@@ -20,11 +20,10 @@ import {
   readFastLaneWait,
   writeFastLaneWait,
 } from '../scripts/lib/merge-train-fast-lane-wait.mts'
-import { acquireQueueLock } from '../scripts/lib/merge-train-queue.mjs'
+import { acquireQueueLock } from '../scripts/lib/merge-train-queue-store.mts'
 
 const WAIT_MODULE = new URL('../scripts/lib/merge-train-fast-lane-wait.mts', import.meta.url).href
 const DAEMON = fileURLToPath(new URL('../scripts/merge-queue-daemon.mjs', import.meta.url))
-const linux = existsSync('/proc/self/stat') && existsSync('/proc/sys/kernel/random/boot_id')
 
 function stateDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'fast-lane-wait-owner-'))
@@ -45,19 +44,15 @@ function marker(dir: string, owner: unknown): void {
   writeFileSync(fastLaneWaitPath(dir), `${JSON.stringify(rec)}\n`)
 }
 
-test(
-  'a marker whose live pid carries another start time (reused pid) is ignored',
-  { skip: !linux },
-  t => {
-    const dir = stateDir(t)
-    const me = bootIdentity(process.pid)
-    assert.ok(me.pidStart, 'this process has a readable start time')
-    marker(dir, { ...me, pidStart: String(Number(me.pidStart) + 1) })
-    assert.equal(readFastLaneWait(dir), null)
-  },
-)
+test('a marker whose live pid carries another start time (reused pid) is ignored', t => {
+  const dir = stateDir(t)
+  const me = bootIdentity(process.pid)
+  assert.ok(me.pidStart, 'this process has a readable start time')
+  marker(dir, { ...me, pidStart: String(Number(me.pidStart) + 1) })
+  assert.equal(readFastLaneWait(dir), null)
+})
 
-test('a marker written on another boot is ignored', { skip: !linux }, t => {
+test('a marker written on another boot is ignored', t => {
   const dir = stateDir(t)
   marker(dir, { ...bootIdentity(process.pid), bootId: 'another-boot-id' })
   assert.equal(readFastLaneWait(dir), null)

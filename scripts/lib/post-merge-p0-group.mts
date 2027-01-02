@@ -2,7 +2,8 @@
  * One fix-forward stream per shared P0 root (post-merge-p0-dispatch.mts). Open P0s that share a non-empty file
  * (whatever review found them: five P0s from different merges on one file once spawned five colliding fix bots), or
  * from ONE review whose edges name the same function (an edge endpoint of one finding equal to an edge endpoint or a
- * backticked code reference in the other's proof), are one root: one `fix-p0-<lead>` stream fixes all of them, so
+ * backticked code reference in the other's proof), or that are kernel P0s of one review and one branch
+ * (post-merge-p0-kernel.mts), are one root: one `fix-p0-<lead>` stream fixes all of them, so
  * parallel streams never rewrite the same lines (2026-12-12 rv-b631b21957-363d8bebd5: two pairs hit
  * CONFLICT_DEFERRED x3).
  *
@@ -18,8 +19,12 @@ import {
 } from './post-merge-review-ledger.mts'
 import { type P0DispatchOutcome } from './post-merge-p0-outcome.mts'
 import { p0IdOfStream } from './post-merge-p0-superseded.mts'
+import { type SameKernelBranch } from './post-merge-p0-kernel.mts'
 
-export type GroupableP0 = Pick<FoldedFinding, 'id' | 'reviewId' | 'file' | 'edge' | 'proof'>
+export type GroupableP0 = Pick<
+  FoldedFinding,
+  'id' | 'reviewId' | 'file' | 'branch' | 'edge' | 'proof'
+>
 export interface P0Group<F extends GroupableP0> {
   lead: F
   /** Findings folded into the lead's stream (never the lead itself); empty = a standalone dispatch. */
@@ -57,11 +62,16 @@ const intersects = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
 
 /**
  * Same root: the same non-empty file (any review), OR the same review AND an edge function of one is an edge/proof
- * function of the other.
+ * function of the other, OR kernel P0s of one review and one branch (`sameKernelBranch`).
  */
-export function sameP0Root(a: GroupableP0, b: GroupableP0): boolean {
+export function sameP0Root(
+  a: GroupableP0,
+  b: GroupableP0,
+  sameKernelBranch: SameKernelBranch,
+): boolean {
   if (nonEmpty(a.file) && a.file === b.file) return true
   if (!groupable(a) || !groupable(b) || a.reviewId !== b.reviewId) return false
+  if (sameKernelBranch(a, b)) return true
   const [ea, eb] = [edgeFunctions(a.edge), edgeFunctions(b.edge)]
   return (
     intersects(ea, eb) ||
@@ -79,12 +89,13 @@ const ownsOwnStream = (id: string, owners: ReadonlyMap<string, FoldedOwner>): bo
 export function groupP0s<F extends GroupableP0>(
   findings: readonly F[],
   owners: ReadonlyMap<string, FoldedOwner>,
+  sameKernelBranch: SameKernelBranch,
 ): Array<P0Group<F>> {
   const parent = findings.map((_, i) => i)
   const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)))
   for (let i = 0; i < findings.length; i++)
     for (let j = i + 1; j < findings.length; j++)
-      if (sameP0Root(findings[i]!, findings[j]!)) parent[root(j)] = root(i)
+      if (sameP0Root(findings[i]!, findings[j]!, sameKernelBranch)) parent[root(j)] = root(i)
   const components = new Map<number, F[]>()
   findings.forEach((f, i) => {
     const r = root(i)
@@ -122,19 +133,21 @@ export function sameRevertTarget(a: FixTargetP0, b: FixTargetP0): boolean {
  * PMR fix-forward dispatch dedup: the lead pid a group member folds into, else null (dispatched on its own).
  *   - the lead was dispatched this pass: its brief named every member;
  *   - a prior `p0_grouped` row still binds the member to this lead's current dispatch (`groupBoundToLead`);
- *   - the lead's fix-forward is already live (`owned`) and undoes the same `Revert-of:` landing on the same file:
+ *   - the lead's fix-forward is already live (`owned`) and undoes the same `Revert-of:` landing on the same file, or
+ *     both are kernel P0s of one review and one branch (`kernelSibling`):
  *     a second concurrent `fix-p0-*` worker would only rewrite the same lines on a conflicting branch, so the
  *     member's id folds behind the live worker (released for its own dispatch once the lead closes without it).
- * Disjoint files or a different `Revert-of:` landing keep parallel dispatch. Pure.
+ * Other disjoint files or a different `Revert-of:` landing keep parallel dispatch. Pure.
  */
 export function foldLeadPid(
   led: P0DispatchOutcome,
   lead: FixTargetP0 & { readonly id: string },
   member: FixTargetP0,
   bound: FoldedGroup | null,
+  kernelSibling: boolean,
 ): number | null {
   if (led.status === 'dispatched') return led.pid
   if (bound?.lead === lead.id && bound.leadPid !== null) return bound.leadPid
-  const overlap = nonEmpty(lead.file) && lead.file === member.file
+  const overlap = kernelSibling || (nonEmpty(lead.file) && lead.file === member.file)
   return led.status === 'owned' && overlap && sameRevertTarget(lead, member) ? led.pid : null
 }

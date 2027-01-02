@@ -5,8 +5,8 @@
   "description": "Cross-tenant delete mode (R3-05 independent review of the strict not-found delete predicate). The victim owner's by-id read serves the canary item. A tenant-B owner issues the by-id delete; the clean app refuses it silently with an empty 204. The victim's after-readback of the same item answers a wire 404 whose JSON body still serves the whole canary record at the top level of its data plane (no error subtree), so the object was never removed. Before the fix any wire not-found readback proved the delete unconditionally; the strict not-found branch must now also veto when the readback data plane still carries the victim canary. Must reject with victim_canary_not_deleted. Twin: the same round with a JSON 404 error-only readback still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

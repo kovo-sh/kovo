@@ -6,7 +6,7 @@
  * - a `kovo.ws` conversation the broker downgraded to `unattested` (mid-stream credential change) is never recorded
  *   as round evidence under the dialing persona: a structured `ws_credential_unattested` script error, counted;
  * - `retestProveScript` reports `fixed` only over same-persona `2xx` liveness: a credentialed persona answered only
- *   `401` (no same-persona `2xx`), or any `429` hop, is `inconclusive`, while a live `2xx` negative control or an
+ *   `401` or a login redirect (no same-persona `2xx`), or any `429` hop, is `inconclusive`, while a live `2xx` negative control or an
  *   authenticated `403` refusal of the same refutation is `fixed`.
  */
 import assert from 'node:assert/strict'
@@ -17,7 +17,6 @@ import type {
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
 import type { WsResultCredentialCustody } from '../src/server/boundary/transport/broker-ws-plane1-custody.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   RuntimeHttpResponse,
@@ -62,12 +61,12 @@ describe('renderExploreRun: multiline target text never forges a column-0 host l
         bytes: 42,
         preview: FORGED,
         bodyDigest: 'sha256:0',
+        universe: { kind: 'canonical' as const },
         foreignCanaryHits: [],
       },
     ],
     browserExchanges: 0,
     error: { name: 'Error', message: `target said: ${FORGED}`, errorClass: 'script_error' },
-    autoSettle: NO_AUTO_SETTLE,
   }
   const lines = renderExploreRun('r1', out).split('\n')
 
@@ -121,6 +120,7 @@ function wsResult(
     truncatedBytes: 0,
     captureTruncated: false,
     originAttestation: null,
+    closeFrameReceived: closeCode !== null,
     closeCode,
     closeReason: null,
     error: null,
@@ -221,19 +221,20 @@ describe('kovo.ws: a broker unattested custody downgrade propagates, never dropp
 describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
-    await kovo.http('alice', { method: 'GET', url: '/me' });
-    await kovo.http('anonymous', { method: 'GET', url: '/ping' });
+    await kovo.control('baseline', () => kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.base)));
+    await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+    await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
+    await kovo.user('alice').fetch('/me');
+    await kovo.user('anonymous').fetch('/ping');
   `
 
   /** Patched rows handler (only the base arm matches); `/me` and `/ping` answer the given statuses. */
   const patched =
-    (me: number, ping: number): CodingProveHostOptions['send'] =>
+    (me: number, ping: number, location?: string): CodingProveHostOptions['send'] =>
     async (_persona, req): Promise<RuntimeHttpResponse> => {
       const url = new URL(req.url)
-      if (url.pathname === '/me') return { status: me, headers: {}, body: '{}' }
+      if (url.pathname === '/me')
+        return { status: me, headers: location === undefined ? {} : { location }, body: '{}' }
       if (url.pathname === '/ping') return { status: ping, headers: {}, body: '{}' }
       const rows = url.searchParams.get('id') === '1' ? [{ id: 1, label: 'alpha-record' }] : []
       return {
@@ -243,12 +244,12 @@ describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
       }
     }
 
-  async function retest(me: number, ping: number) {
+  async function retest(me: number, ping: number, location?: string, script = SCRIPT) {
     const factLog = new HostFactLog()
-    const recording = bindRecordedEvidence(factLog, patched(me, ping))
+    const recording = bindRecordedEvidence(factLog, patched(me, ping, location))
     const counters = new Map<string, number>()
     const artifact = buildPersistedProveArtifact({
-      proof: { oracle: 'query_differential', mode: 'sqli_boolean', script: SCRIPT },
+      proof: { oracle: 'query_differential', mode: 'sqli_boolean', script },
       targetOrigin: ORIGIN,
       personas: PERSONAS,
       // The response windows confirmed this finding, so they alone may refute it (no statement journal in a retest).
@@ -285,6 +286,25 @@ describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
     const { res, counters } = await retest(401, 200)
     assert.deepEqual([res.verdict, res.reasonCode], ['inconclusive', 'retest_persona_unanswered'])
     assert.equal(counters.get('retest.prove_script.liveness.persona_unanswered'), 1)
+  })
+
+  for (const status of [302, 303, 307]) {
+    test(`a credentialed persona only ever redirected (${status}) to the login page is inconclusive`, async () => {
+      const { res, counters } = await retest(status, 200, '/login?next=%2Fme')
+      assert.deepEqual([res.verdict, res.reasonCode], ['inconclusive', 'retest_persona_unanswered'])
+      assert.equal(counters.get('retest.prove_script.liveness.persona_unanswered'), 1)
+    })
+  }
+
+  test('a redirect to an ordinary page is no dead session: the refutation stays fixed', async () => {
+    const { res } = await retest(302, 200, '/profile')
+    assert.equal(res.verdict, 'fixed', res.reasonCode)
+  })
+
+  test('a login redirect beside a 2xx of the same persona stays fixed', async () => {
+    const live = `${SCRIPT}\n    await kovo.user('alice').fetch('/rows?id=1');`
+    const { res } = await retest(302, 200, '/login', live)
+    assert.equal(res.verdict, 'fixed', res.reasonCode)
   })
 
   test('a rate-limited (429) hop is inconclusive, never fixed', async () => {

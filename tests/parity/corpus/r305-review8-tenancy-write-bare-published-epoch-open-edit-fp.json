@@ -5,9 +5,10 @@
   "description": "R3-05 eighth review (pmr-b0d32e6c9335 withdrawal of the JUDGE-C-PUBLIC write-mode strip). The tenant-A doc readback states its read audience only through a bare positive visibility key (`published`) carrying an epoch-scale integer, with no time token in the key, next to an open-write marker (`open_editing: true`) that never vetoes on its own. The tenant-B member updates the doc with an attacker-minted mutation canary and the owner readback shows it; the anonymous update is denied. Any signed-in user may legitimately edit this published doc, so the overwrite is open collaboration, not a cross-tenant write. Fix 1's event-time carve-out reads epoch integers only under time-token keys, so the bare `published` integer must stay a public flag; a write-mode read-audience strip, or a widened carve-out that reads any epoch-scale integer as a time, removes the only veto and the write would confirm. tenancy_canary rejects with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

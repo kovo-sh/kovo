@@ -573,8 +573,8 @@ function check(ctx: RepoInvariantContext): string[] {
     if (!rel.endsWith('.ts')) continue
     const sf = ctx.sourceFile(rel)
     for (const line of creditInVeto(sf)) out.push(`${rel}:${line} ${VETO_MESSAGE}`)
-    for (const line of envelope.deprecatedEnvelopeReads(sf, rel))
-      out.push(`${rel}:${line} ${envelope.ADOPTION_MESSAGE}`)
+    for (const line of envelope.retiredEnvelopeReaders(sf, inScope(rel)))
+      out.push(`${rel}:${line} ${envelope.RETIRED_MESSAGE}`)
     for (const line of envelope.computedPolarityCalls(sf))
       out.push(`${rel}:${line} ${envelope.POLARITY_MESSAGE}`)
     if (inScope(rel)) {
@@ -769,8 +769,8 @@ export const invariant: RepoInvariant = {
     'numeric 200..300 status range, so a per-item 207 Multi-Status is never read as a whole success or a refusal; ' +
     'any other kernel file reading the typed whole-request credit (isWholeOkStatus / outcomeIsWholeOk) never also ' +
     'reads a raw 2xx status range or 2xx status-number membership; no kernel veto (an un-negated rejecting if ' +
-    'condition) reads credit polarity directly or through a scope-resolved local helper; a kernel file reading the ' +
-    'sealed envelope reading (readEnvelope / envelopeReadingAdmits) never reads the deprecated polarity-free ' +
+    'condition) reads credit polarity directly or through a scope-resolved local helper; no protocol-state file, nor ' +
+    'any kernel file reading the sealed envelope reading (readEnvelope / envelopeReadingAdmits), names the retired ' +
     'isStructuredFailure / failureServesPartialData / isAccepted, and every polarity-typed reader is asked a ' +
     "'credit' / 'veto' literal or a forwarded polarity parameter",
   check,
@@ -783,6 +783,7 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/other-leak7.ts': VIOLATING_LEAK7,
       'src/server/kernel/oracles/veto-reader.ts': CLEAN_VETO,
       'src/server/kernel/oracles/envelope-reader.ts': envelope.CLEAN_ENVELOPE,
+      'src/server/kernel/oracles/unrelated-reader.ts': envelope.CLEAN_UNRELATED,
     },
     violating: {
       [READING_HOME]: CLEAN_HOME,
@@ -793,6 +794,7 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/protocol-state-leak7.ts': VIOLATING_LEAK7,
       'src/server/kernel/oracles/veto-reader.ts': VIOLATING_VETO,
       'src/server/kernel/oracles/envelope-reader.ts': envelope.VIOLATING_ENVELOPE,
+      'src/server/kernel/support/protocol-state-retired.ts': envelope.VIOLATING_RETIRED,
     },
   },
 }

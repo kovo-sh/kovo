@@ -3,8 +3,9 @@
  * origin, a prefixed path) still opens an advisory lead when the owner's sealed readback shows the value it wrote. Real
  * `CodingProveHost` + broker + kernel + live KIS taps, then the production selector and thin wire over the capsule.
  *   TP     the write landed: one lead, and the thin wire reads the same `state_delta`;
- *   CLEAN  the same redirect with nothing written, a login redirect, or an auth bounce shared with the anonymous
- *          caller admits no lead.
+ *          the anonymous caller being sent to the same place takes nothing from that proof;
+ *   CLEAN  the same redirect with nothing written, or a login redirect, admits no lead, shared with the anonymous
+ *          caller or not.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -30,13 +31,13 @@ const CROSS_ORIGIN = 'http://127.0.0.1:9/workspace/settings'
 const PREFIXED = `/en${SETTINGS}`
 
 const SCRIPT = `
-  const put = (who, title) => kovo.http(who, { method: 'PUT', url: '${SETTINGS}', json: { title } });
-  const read = who => kovo.http(who, { method: 'GET', url: '${SETTINGS}' });
+  const put = (who, title) => kovo.user(who).fetch('${SETTINGS}', { method: 'PUT', json: { title } });
+  const read = who => kovo.user(who).fetch('${SETTINGS}');
   await put('anonymous', 'nobody');
-  kovo.bind({ privilegedControl: await put('owner', 'owner-set') });
-  kovo.bind({ beforeRead: await read('owner') });
-  kovo.bind({ probe: await put('mia', 'retitled by mia') });
-  kovo.bind({ afterRead: await read('owner') });
+  await kovo.control('privilegedControl', () => put('owner', 'owner-set'));
+  await kovo.control('beforeRead', () => read('owner'));
+  await kovo.probe(() => put('mia', 'retitled by mia'));
+  await kovo.control('afterRead', () => read('owner'));
 `
 
 interface App {
@@ -65,12 +66,12 @@ async function sealedRound(t: TestContext, app: App) {
       return [200, { id: 'ws_1', title }]
     },
   )
-  const kis = loopbackKisCapture(origin, PERSONAS)
+  const kis = loopbackKisCapture(t, origin, PERSONAS)
   const { host } = loopbackProveHost(t, origin, PERSONAS, {
     kernelSnapshots: kis.port,
     redirects: 'recorded',
   })
-  const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script: SCRIPT })
+  const out = await kis.prove(host, { oracle: 'intra_tenant_rbac', script: SCRIPT })
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.deepEqual(kis.failures, [])
   const rows = kis.rows.map(r => {
@@ -96,7 +97,7 @@ describe('a redirected write is judged by its sealed readback', { concurrency: t
   ] as const) {
     test(`TP: ${name}, the write landed: one advisory lead`, async t => {
       const { selection, wire, reasonCode } = await sealedRound(t, { location, commits: true })
-      assert.equal(reasonCode, 'missing_role_restriction_premise')
+      assert.equal(reasonCode, 'effect_policy_open')
       assert.equal(wire.kind === 'live_effect' && wire.effect.kind, 'state_delta')
       assert.deepEqual(
         selection.leads.map(l => l.operationKey),
@@ -113,10 +114,24 @@ describe('a redirected write is judged by its sealed readback', { concurrency: t
     })
   }
 
-  test('CLEAN: a login redirect, or the redirect an anonymous caller gets too, stays no live probe', async t => {
+  test('TP: the write landed, though the anonymous caller is redirected to the same place', async t => {
+    for (const location of [CROSS_ORIGIN, '/workspace']) {
+      const app = { location, anonLocation: location, commits: true }
+      const { selection } = await sealedRound(t, app)
+      assert.deepEqual(
+        selection.leads.map(l => l.operationKey),
+        [`PUT ${SETTINGS}`],
+        JSON.stringify([...selection.drops]),
+      )
+    }
+  })
+
+  test('CLEAN: a login redirect, or one the anonymous caller gets too with nothing written, is no live probe', async t => {
     for (const app of [
       { location: '/login', commits: true },
-      { location: CROSS_ORIGIN, anonLocation: CROSS_ORIGIN, commits: true },
+      { location: CROSS_ORIGIN, anonLocation: CROSS_ORIGIN, commits: false },
+      { location: '/workspace', anonLocation: '/workspace', commits: false },
+      { location: '/workspace?saved=1', anonLocation: '/workspace?denied=1', commits: false },
     ]) {
       const { selection } = await sealedRound(t, app)
       assert.deepEqual(selection.leads, [], app.location)

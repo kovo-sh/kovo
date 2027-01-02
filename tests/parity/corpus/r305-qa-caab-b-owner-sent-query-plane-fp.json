@@ -5,8 +5,7 @@
   "description": "QA-CAAB-B rejecting pin (owner-sent capability veto, raw query plane of a decoded hop). principal_b creates a canary-seeded template, then opens its share link `GET /api/v1/templates/<id>?<token>`: the owner-chosen token rides only as a bare query segment, which the REST decode reads as an argument NAME. principal_a clones the template presenting the same bare segment and reads the copy. owner-sent-capability.ts read a decoded hop's decoded args only, so the token sat on the name plane and the prober carried it only as its own decoded name: derived_copy confirmed on a server honouring the owner's link by design. The raw query is now read on every hop (a bare segment is a value), so the read must reject with `intervening_share_or_grant` citing `ownerLink`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/owner-sent-capability.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

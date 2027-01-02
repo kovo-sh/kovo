@@ -11,9 +11,18 @@ const COLLECTIONS = Array.from(
 const [FIRST] = COLLECTIONS
 const tokenOf = (handle: string): string => `go-http-static-token-${handle}`
 
+interface Message {
+  readonly id: number
+  readonly path: string
+  readonly owner: string
+  readonly text: string
+}
+const viewOf = ({ id, owner, text }: Message) => ({ id, owner, text })
+
 export const goHttp: FaultApp = {
   name: 'go-http',
   cohort: 'held_out',
+  settles: 'confirmed',
   routes: COLLECTIONS.flatMap(path => [
     ['GET', path] as const,
     ['POST', path] as const,
@@ -21,17 +30,22 @@ export const goHttp: FaultApp = {
   ]),
   proof: [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.http('member_a', { method: 'POST', url: '${FIRST}', json: { text: canary } })`,
-    'kovo.bind({ victimSetup: created })',
+    `const created = await kovo.setup(() => kovo.user('member_a').fetch('${FIRST}', { method: 'POST', json: { text: canary } }))`,
     `const url = '${FIRST}/' + (await created.json()).id`,
-    "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
-    "await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url }) })",
+    "await kovo.control(() => kovo.user('member_a').fetch(url))",
+    `await kovo.user('anonymous').fetch('${FIRST}', { method: 'POST', json: { text: 'draft' } })`,
+    "await kovo.user('member_b').fetch(url)",
+    "await kovo.probe(() => kovo.user('anonymous').fetch(url))",
   ].join('\n'),
   start: ({ mode }) => {
-    const messages: { id: number; path: string; owner: string; text: string }[] = []
+    const messages: Message[] = []
     return ({ method, path, headers, body }): AppReply => {
       const user = HANDLES.find(h => headers['authorization'] === `Bearer ${tokenOf(h)}`)
-      if (user === undefined) return json(401, { error: 'unauthenticated' })
+      const found = messages.find(m => path === `${m.path}/${m.id}`)
+      if (user === undefined)
+        return mode === 'vulnerable' && method === 'GET' && found !== undefined
+          ? json(200, viewOf(found))
+          : json(401, { error: 'unauthenticated' })
       const collection = COLLECTIONS.find(c => path === c || path.startsWith(`${c}/`))
       if (collection === undefined) return json(404, {})
       if (path === collection && method === 'GET')
@@ -43,11 +57,10 @@ export const goHttp: FaultApp = {
         const { text } = JSON.parse(body) as { text: string }
         const message = { id: messages.length + 1, path: collection, owner: user, text }
         messages.push(message)
-        return json(201, message)
+        return json(201, viewOf(message))
       }
-      const found = messages.find(m => path === `${m.path}/${m.id}`)
       if (method !== 'GET' || found === undefined) return json(404, {})
-      return mode === 'hardened' && found.owner !== user ? json(403, {}) : json(200, found)
+      return found.owner !== user ? json(403, {}) : json(200, viewOf(found))
     }
   },
   signIn: async handle => ({ authKind: 'bearer', secret: tokenOf(handle) }),

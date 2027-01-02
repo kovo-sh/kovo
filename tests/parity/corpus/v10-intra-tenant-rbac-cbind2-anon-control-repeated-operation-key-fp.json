@@ -5,7 +5,7 @@
   "description": "C-BIND-2 rejecting FP (intra_tenant_rbac_bfla): the anonymous denied control repeats the GraphQL `query` key. The codec folds it last-wins to the probe's CreateSkill operation, while a first-wins server ran another mutation, so the 401 proves nothing about the probe's operation. The anon denied-control selection binds the decoded operation through bindEvidence: missing_anon_denied_control (flash_suppliable). The clean twin v10-intra-tenant-rbac-graphql-create-marker-swap-tp still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/evidence-binding.ts"
     ],
     "classes": [

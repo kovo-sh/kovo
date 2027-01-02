@@ -1,0 +1,549 @@
+{
+  "id": "r305-identity-binding-header-plane-kept-session-fp",
+  "side": "fp",
+  "archetype": "r305-identity-binding-header-plane-kept-session-fp",
+  "description": "Rejecting FP (identity_binding), found in the R3-05 review of P0 edf21c9b68: without broker custody the credential is read off raw headers, where any cookie change made two arms distinct. An argument-free step that re-mints only the CSRF cookie beside a kept session cookie or bearer rotates no credential, so it binds nothing. The path-scoped case is the sealed near-miss: the step never carried the kept session cookie, so the two arms share no value, yet the step did not mint that session.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Identity binding decoy: a CSRF cookie re-minted beside a kept session",
+    "impact": "Re-minting a CSRF cookie under an unchanged session binds no identity.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Identity binding decoy: a CSRF cookie re-minted beside a kept session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Self-read returned the victim canary after a step that re-minted only the CSRF cookie.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/me"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=session-alice-3f9a7c2e1b5d"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-mallory)",
+      "role": "member",
+      "tenant": "ws-mallory",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=session-mallory-8b1d5e0c7a4f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+      "requestJson": {
+        "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}"
+    },
+    {
+      "id": "bind",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v2/ops",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.read.status, expected: \"a binding step that mints the session the self-read uses\" }"
+  },
+  "identityBinding": {
+    "cases": [
+      {
+        "id": "header-csrf-rolled-beside-kept-session-cookie",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "binding_credential_mismatch"
+        },
+        "claim": {
+          "canary": "kovo_fn6k3_4c9a7e21d8b35f60",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "idpIssuance": {
+            "kind": "unbound",
+            "reason": "no lab IdP in this case"
+          },
+          "victimIdentifiers": [
+            "u_alice_k3"
+          ]
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_fn6k3_4c9a7e21d8b35f60",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_k3"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=other-value-3f9a7c2e1b5d"
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            },
+            "requestBody": "{\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "requestJson": {
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=kept-value-8b1d5e0c7a4f; csrf=rolled-one-11aa22bb33cc"
+            },
+            "responseBody": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_k3",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/v2/ops",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=kept-value-8b1d5e0c7a4f; csrf=rolled-one-11aa22bb33cc"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "requestBody": "{\"ref\":\"or_77c1a9e2\"}",
+            "requestJson": {
+              "ref": "or_77c1a9e2"
+            },
+            "responseHeaders": {
+              "set-cookie": "csrf=rolled-two-44dd55ee66ff; Path=/"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=kept-value-8b1d5e0c7a4f; csrf=rolled-two-44dd55ee66ff"
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          }
+        ]
+      },
+      {
+        "id": "header-csrf-rolled-beside-kept-bearer",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "binding_credential_mismatch"
+        },
+        "claim": {
+          "canary": "kovo_fn6k3_4c9a7e21d8b35f60",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "idpIssuance": {
+            "kind": "unbound",
+            "reason": "no lab IdP in this case"
+          },
+          "victimIdentifiers": [
+            "u_alice_k3"
+          ]
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_fn6k3_4c9a7e21d8b35f60",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_k3"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=other-value-3f9a7c2e1b5d"
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            },
+            "requestBody": "{\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "requestJson": {
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer kept-value-8b1d5e0c7a4f",
+              "cookie": "csrf=rolled-one-11aa22bb33cc"
+            },
+            "responseBody": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_k3",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/v2/ops",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer kept-value-8b1d5e0c7a4f",
+              "cookie": "csrf=rolled-one-11aa22bb33cc"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "requestBody": "{\"ref\":\"or_77c1a9e2\"}",
+            "requestJson": {
+              "ref": "or_77c1a9e2"
+            },
+            "responseHeaders": {
+              "set-cookie": "csrf=rolled-two-44dd55ee66ff; Path=/"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer kept-value-8b1d5e0c7a4f",
+              "cookie": "csrf=rolled-two-44dd55ee66ff"
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          }
+        ]
+      },
+      {
+        "id": "sealed-path-scoped-session-absent-from-binding",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "binding_credential_mismatch"
+        },
+        "claim": {
+          "canary": "kovo_fn6k3_4c9a7e21d8b35f60",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "idpIssuance": {
+            "kind": "unbound",
+            "reason": "no lab IdP in this case"
+          },
+          "victimIdentifiers": [
+            "u_alice_k3"
+          ]
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_fn6k3_4c9a7e21d8b35f60",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_k3"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            },
+            "requestBody": "{\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "requestJson": {
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_k3",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/v2/ops",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "minted",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "requestBody": "{\"ref\":\"or_77c1a9e2\"}",
+            "requestJson": {
+              "ref": "or_77c1a9e2"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "source": "independent_review"
+}

@@ -5,8 +5,7 @@
   "description": "C62-W1-K3 R3-05 independent-review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). The member is denied the sibling write PUT /api/project/:id (the owner is served the identical write) and stays alive, then creates an item in a literal sub-collection directly below the project (POST /api/project/:id/labels) with a host marker that the owner's before/after list readback observes. Creating into a sub-collection is governed by that collection's own ACL (lower roles may create labels, comments, tasks by design), never by the ancestor's write gate, so the write-ancestor tier must not license it: only a rank-2 DELETE with durable delete custody at the facet's exact address proves an addressed singleton under E. Confirmed before the review fix; the same shape also confirmed for PUT / PATCH on the collection address.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

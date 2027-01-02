@@ -34,7 +34,7 @@ import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -105,6 +105,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -215,7 +216,7 @@ const RESET_ROWS = [ROWS.victim, ROWS.carol]
 interface Scenario {
   readonly twin: Twin
   readonly mode: 'write' | 'delete'
-  /** The script body: bob's pre-probe readback of his planted row, then alice's one `kovo.diff` probe. */
+  /** The script body: bob's pre-probe readback of his planted row, then alice's one `kovo.probe`. */
   readonly script: string
 }
 
@@ -265,18 +266,14 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     },
     locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
     captureScope: signal => lab.captureScope(signal),
+    streamScope: signal => lab.streamScope(signal),
     digestScope: signal => lab.digestScope(signal),
     drainSessions: scope => lab.drainSessions(scope),
     locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
     scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
     locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-    discover: signal => lab.discover(signal),
     capturePlant: (at, targets, ownership, signal) =>
       lab.capturePlant(at, targets, ownership, signal),
-    captureCreatePre: (canary, ownership, signal) =>
-      lab.captureCreatePre(canary, ownership, signal),
-    captureCreatePost: (canary, ownership, signal) =>
-      lab.captureCreatePost(canary, ownership, signal),
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -338,12 +335,12 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
 }
 
 /** bob's own readback of his planted row: the owner readback `grantSeedOwnerMint` binds the seed marker on. */
-const OWNER_READ = `await kovo.http('bob', { method: 'GET', url: '${VICTIM}' });`
+const OWNER_READ = `await kovo.user('bob').fetch('${VICTIM}');`
 const DELETE_SCRIPT = `${OWNER_READ}
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' }) });`
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'DELETE' }));`
 const WRITE_SCRIPT = `${OWNER_READ}
   kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } }) });`
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { status: 200 } }));`
 
 const dump = (r: Awaited<ReturnType<typeof prove>>): string =>
   JSON.stringify([r.out, ...r.counters])

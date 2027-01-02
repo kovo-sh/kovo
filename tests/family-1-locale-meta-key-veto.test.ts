@@ -32,10 +32,16 @@ const batchClaim = (foreign: Record<string, unknown>) =>
     ownRecordId: 'sec_own_1',
     foreignRecordId: 'sec_foreign_2',
     requestedIds: ['sec_own_1', 'sec_foreign_2'],
-    singleForeignControlDenied: rec({ id: 'sc-1', status: 403 }),
+    singleForeignControlDenied: rec({
+      id: 'sc-1',
+      method: 'POST',
+      status: 403,
+      requestBody: JSON.stringify({ ids: ['sec_foreign_2'] }),
+    }),
     batchRequest: rec({
       id: 'b-1',
       method: 'POST',
+      requestBody: JSON.stringify({ ids: ['sec_own_1', 'sec_foreign_2'] }),
       timestampMs: T0 + 100,
       actorId: 'member_alpha',
       json: {

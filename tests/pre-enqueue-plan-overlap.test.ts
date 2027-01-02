@@ -104,12 +104,10 @@ test('coordinator side: the plan line is read from the live log; no line or off-
     const signal = new AbortController().signal
     let exited = false
     const arrival = awaitPlanLine({ logPath: log, exited: () => exited, signal, pollMs: 5 })
-    setTimeout(() => {
-      appendFileSync(
-        log,
-        `${formatPlanLine({ plan: { tests: TESTS, selection: 'graph' }, planMs: 9 })}\n`,
-      )
-    }, 20)
+    // A long plan line reaches the log in pieces.
+    const line = `${formatPlanLine({ plan: { tests: TESTS, selection: 'graph' }, planMs: 9 })}\n`
+    setTimeout(() => appendFileSync(log, line.slice(0, 40)), 20)
+    setTimeout(() => appendFileSync(log, line.slice(40)), 60)
     assert.deepEqual(await arrival, {
       kind: 'planned',
       plan: { tests: TESTS, selection: 'graph' },

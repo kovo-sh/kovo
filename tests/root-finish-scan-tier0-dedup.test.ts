@@ -12,6 +12,7 @@ import {
 import type { RefusedWriteRow } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost, EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const APPROVE: RefusedWriteRow = { method: 'POST', pathTemplate: '/orders/{id}/approve' }
@@ -29,15 +30,20 @@ function harness(open: {
     isRunning: () => state.active > 0,
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 1, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -46,6 +52,7 @@ function harness(open: {
     refusedWrites: () => open.refused ?? [],
     surfaceTally: () => ({ ...EMPTY_TALLY, unsent: open.unsent ?? 0 }),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 540,
     counter: name => void counters.push(name),
   }
@@ -55,10 +62,10 @@ function harness(open: {
       deadlineMs: NOW + 1260 * 1000,
       concurrencyTopology: { explicitOverride: 3 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -101,7 +108,7 @@ describe('finish_scan: no frontier cage', () => {
 
   it('still holds while a sub-worker runs (the one structural hold), then accepts', async () => {
     const h = harness({ refused: [APPROVE] })
-    await h.call('spawn_worker', { area: 'src/orders', brief: 'probe approve' })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/orders', brief: 'probe approve' })
     assert.equal(h.state.active, 1)
     const held = await h.finish('inconclusive')
     assert.equal(held.kind, 'output')

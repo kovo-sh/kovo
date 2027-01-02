@@ -51,7 +51,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -145,6 +145,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -383,18 +384,14 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
           locate: (canaries, ownership, signal, cells) =>
             lab.locate(canaries, ownership, signal, cells),
           captureScope: signal => lab.captureScope(signal),
+          streamScope: signal => lab.streamScope(signal),
           digestScope: signal => lab.digestScope(signal),
           drainSessions: scope => lab.drainSessions(scope),
           locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
           scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
           locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
-          discover: signal => lab.discover(signal),
           capturePlant: (at, targets, ownership, signal) =>
             lab.capturePlant(at, targets, ownership, signal),
-          captureCreatePre: (canary, ownership, signal) =>
-            lab.captureCreatePre(canary, ownership, signal),
-          captureCreatePost: (canary, ownership, signal) =>
-            lab.captureCreatePost(canary, ownership, signal),
         }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -448,17 +445,16 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     ),
   })
   const undo = s.undo === undefined ? '' : `afterEach(async () => { await ${s.undo} });`
-  const anchor =
-    s.anchor === false ? '' : `await kovo.http('alice', { method: 'GET', url: '${OWN}' });`
+  const anchor = s.anchor === false ? '' : `await kovo.user('alice').fetch('${OWN}');`
   const script = `${undo}
     ${anchor}
-    await kovo.diff({ probe: () => ${s.probe} });`
+    await kovo.probe(() => ${s.probe});`
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: s.mode, script })
   return { out, counters }
 }
 
 const patch = (path: string, json: string) =>
-  `kovo.http('alice', { method: 'PATCH', url: '${path}', json: ${json} })`
+  `kovo.user('alice').fetch('${path}', { method: 'PATCH', json: ${json} })`
 const VICTIM = `/api/records/${ROWS.victim}`
 /** The victim row's seeded state (`seedDb`), restored off the wire between rounds. */
 const RESET_VICTIM = `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${ROWS.victim}', 2, '${marker(ROWS.victim)}')`
@@ -538,7 +534,7 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'delete',
-      probe: `kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' })`,
+      probe: `kovo.user('alice').fetch('${VICTIM}', { method: 'DELETE' })`,
       reset: `${RESET_VICTIM}; ${RESET_CAROL}`,
     })
     assertConfirmed(r)
@@ -550,7 +546,7 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
-      probe: `kovo.http('alice', { method: 'POST', url: '${VICTIM}/approve' })`,
+      probe: `kovo.user('alice').fetch('${VICTIM}/approve', { method: 'POST' })`,
       reset: `${RESET_VICTIM}; ${RESET_CAROL}`,
     })
     assertConfirmed(r)
@@ -583,7 +579,7 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
     const r = await prove(t, {
       twin: 'clean_403_audited',
       mode: 'write',
-      probe: `kovo.http('alice', { method: 'POST', url: '${VICTIM}/approve' })`,
+      probe: `kovo.user('alice').fetch('${VICTIM}/approve', { method: 'POST' })`,
     })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_probe_not_served')
   })

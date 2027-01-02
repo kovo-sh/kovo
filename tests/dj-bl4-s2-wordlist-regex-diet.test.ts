@@ -7,7 +7,6 @@
  *     header vocabulary: a paired TP (a header-less anonymous 401 control confirms) and clean twins (the same control
  *     presenting any floor credential header is not anonymous and rejects).
  *   - family-1 stub classification keeps epoch timestamps and `estado` HTTP codes as metadata.
- *   - `tenancy-peer-midtier.ts` no longer re-exports `peerTierOf`.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -23,7 +22,6 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
 import { isJobOrHandleStub } from '../src/server/kernel/oracles/family-2.ts'
-import * as midtier from '../src/server/kernel/oracles/tenancy-peer-midtier.ts'
 
 const ORIGIN = 'https://app.example.test'
 const SIGNING_KEY = 'dj-bl4-s2-wordlist-regex-diet-test-key'
@@ -65,6 +63,7 @@ function entry(
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     requestHeaders: o.requestHeaders ?? (o.actor ? { authorization: `Bearer tok-${o.actor}` } : {}),
     responseHeaders: { 'content-type': 'application/json' },
@@ -74,6 +73,7 @@ function entry(
     origin: ORIGIN,
     step,
     timestampMs: o.timestampMs,
+    seq: o.timestampMs,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),
@@ -205,7 +205,7 @@ test('@kernel clean-twin: an anonymous control presenting any floor or anti-forg
     const res = verifyWithControlHeaders({ [name]: 'junk-invalid-credential-999' })
     assert.equal(res.confirmed, false, `${name} on the anonymous control must reject`)
     assert.ok(
-      res.reason.startsWith('victim_setup_idor_missing_denied_control'),
+      res.reason.startsWith('owner_planted_missing_denied_control'),
       `${name}: ${res.reason}`,
     )
   }
@@ -247,8 +247,4 @@ test('@kernel family-1 stub classification stays structural: epoch timestamps an
   ]
   for (const [json, status, method] of stubs)
     assert.equal(isJobOrHandleStub(json, undefined, status, method), true, JSON.stringify(json))
-})
-
-test('@kernel tenancy-peer-midtier no longer re-exports peerTierOf', () => {
-  assert.equal('peerTierOf' in midtier, false)
 })

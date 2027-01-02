@@ -5,8 +5,9 @@
   "description": "Gen10 W1 R3-05 pin for the CWE-306 single-tenant private listing witness: an anonymous canonical listing of /api/notes returns the victim's freshly minted note and the anonymous create is 401, but a named non-victim tenant ALSO reads the same listing 2xx with the victim note, so the listing is public/shared by design. An unauth listing is credited only by an owner-only witness (a non-victim tenant denied the identical listing after setup); a public listing must reject with `missing_same_operation_denied_control`. Clean twin (the non-victim tenant listing denied 403 after setup) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "authentication",

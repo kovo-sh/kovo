@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-r305-exp134-s2b-csrf-preflight-unrequested-headers",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/csrf_bypass_csrf_cookie_samesite_blocks_cross_site+csrf_bypass_csrf_probe_requires_cors_preflight+csrf_bypass_probe_not_cross_origin"
 }

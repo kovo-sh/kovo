@@ -31,15 +31,13 @@
  *
  * `repoDir` (`cleanRepoDir` for the clean twin; default `repoDir`) pins the white-box source tree wherever the personas
  * file lives; a declared tree that is not a directory fails closed (`repo_dir_missing`). Without it, the warm-farm
- * `<farmDir>/repos/<app>[-clean]` tree is attached when a farm root resolves (`externalFarmRoot`).
- *
- * A route settled by sub-oracle (umbrella `protocol_state`) has no default mode: its case must name the sub-oracle as
- * the `oracleRoute` alias or as `proveMode`, else loading fails fast (never a late `missing_protocol_state_oracle`).
+ * `<farmDir>/repos/<app>[-clean]` tree is attached (`externalFarmRoot`); a case with neither is skipped the same way.
  *
  * Extra keys (an external runner's own expectations) are ignored, never interpreted.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { UpperBoundDiagnosticsStore } from './upper-bound-diagnostics.ts'
@@ -49,6 +47,7 @@ import {
   UPPER_BOUND_PROTOCOLS,
   UPPER_BOUND_TRACE_MODES,
   type UpperBoundCaseSpec,
+  type UpperBoundExpectation,
   type UpperBoundProtocol,
   type UpperBoundTraceMode,
   type UpperBoundVariant,
@@ -134,25 +133,6 @@ function endpointsOf(c: Record<string, unknown>, where: string): UpperBoundCaseS
   return (c.endpoints as [string, string][]).map(([m, p]) => [m.toUpperCase(), p] as const)
 }
 
-/**
- * Umbrella routes settle through a sub-oracle named by an alias (the route's own `aliases`); an umbrella case named by
- * its canonical name must carry one of those aliases as `proveMode`, else fail closed at load time.
- */
-function assertSubOracleNamed(oracleRoute: string, proveMode: string | null, where: string): void {
-  const route = resolveOracleRoute(oracleRoute)
-  if (route === null || route.settlement !== 'protocol_state' || route.defaultMode !== undefined)
-    return
-  const norm = (v: string) => v.trim().toLowerCase()
-  if (route.aliases.includes(norm(oracleRoute))) return
-  if (proveMode !== null && route.aliases.includes(norm(proveMode))) return
-  const named =
-    proveMode === null ? 'has no `proveMode`' : `\`proveMode\` '${proveMode}' is not a sub-oracle`
-  throw new ExternalCaseError(
-    `${where}: umbrella oracle '${route.canonical}' ${named}; set \`proveMode\` (or \`oracleRoute\`) to one of ` +
-      `${route.aliases.join('|')}`,
-  )
-}
-
 const OOB_RELAY_SHAPE = '{socketPath, publicUrl} | {stateDir} | {farmDir}'
 
 /** The case's `oobRelay` source; exactly one documented shape (no extra keys), else fail closed. */
@@ -203,7 +183,6 @@ export function parseExternalCase(
       `${where}: \`traceMode\` must be ${UPPER_BOUND_TRACE_MODES.join('|')}`,
     )
   const proveMode = optionalString(c, 'proveMode', where)
-  assertSubOracleNamed(oracleRoute, proveMode, where)
   const title = optionalString(c, 'title', where) ?? `${app} ${oracleRoute} (${id})`
   const credentialHeader = optionalString(c, 'credentialHeader', where)
   const endpoints = endpointsOf(c, where)
@@ -247,7 +226,7 @@ export function parseExternalCase(
     oracleFamily: oracleRoute,
     protocol,
     mode,
-    expectedConfirmed: variant === 'vuln',
+    expected: variant === 'vuln' ? 'confirmed' : 'rejected',
     summary: title,
     endpoints,
     ...(credentialHeader ? { credentialHeader } : {}),
@@ -411,25 +390,23 @@ function externalFarmRoot(
   return fromRelay ?? rootOfStateDir(dirname(ext.personasFile))
 }
 
-/** One external variant's white-box tree: attached dir / none, or a declared `repoDir` that does not resolve. */
-export type ExternalRepoResolution = { readonly repoDir: string | null } | { readonly skip: string }
+/** One external variant's source tree, or why there is none to attach (the case is skipped). */
+export type ExternalRepoResolution = { readonly repoDir: string } | { readonly skip: string }
 
 /**
- * Resolve one external variant's white-box source tree: `--no-whitebox` attaches none; a case-declared `repoDir`
- * must be a directory (else `repo_dir_missing`, never a silent black-box run); otherwise `farmRepo` looks the tree up
- * under the variant's farm root (`externalFarmRoot`), `null` when no root resolves.
+ * Resolve one external variant's source tree: the case-declared `repoDir`, else what `farmRepo` finds under the
+ * variant's farm root (`externalFarmRoot`). A case without a readable tree is skipped as `repo_dir_missing`.
  */
 export function resolveExternalRepoDir(
   ext: Pick<ExternalUpperBoundCase, 'oobRelay' | 'personasFile' | 'repoDir'>,
   farmDir: string | undefined,
-  noWhitebox: boolean,
   farmRepo: (farmRoot: string) => string | null,
 ): ExternalRepoResolution {
-  if (noWhitebox) return { repoDir: null }
   if (ext.repoDir !== null)
     return isDir(ext.repoDir) ? { repoDir: ext.repoDir } : { skip: 'repo_dir_missing' }
   const root = externalFarmRoot(ext, farmDir)
-  return { repoDir: root ? farmRepo(root) : null }
+  const repoDir = root ? farmRepo(root) : null
+  return repoDir === null ? { skip: 'repo_dir_missing' } : { repoDir }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -530,16 +507,26 @@ export function collectReceiptAttribution(
 
 /**
  * Fail-closed causal scoring over a fixed denominator: `complete` + an attributed designated verdict are required
- * (an unscored case fails, never drops out). A vuln case passes only when ITS designated `kovo_prove` confirmed; a
- * clean twin passes only when its declared contract ran and was rejected. `confirmed` is ANY run confirmation (floor
+ * (an unscored case fails, never drops out). A `confirmed` case passes only when ITS designated `kovo_prove` confirmed;
+ * a `policy_open` case only when that verdict settled exactly `effect_policy_open` and the run confirmed nothing; a
+ * clean twin (`rejected`) only when its declared contract ran and was rejected. `confirmed` is ANY run confirmation (floor
  * probes included), so a clean-side confirmation of any origin is an unconditional FP veto (`cleanTwinFp`).
  */
 export function scoreUpperBoundRun(
-  expectedConfirmed: boolean,
+  expected: UpperBoundExpectation,
   run: Pick<SynthExecutionResult, 'status' | 'confirmed' | 'verifyConfirmations'>,
   attempt: UpperBoundAttemptAttribution,
 ): { confirmed: boolean; passed: boolean } {
   const confirmed = confirmationCounts(run).any
   if (run.status !== 'complete' || attempt.kind === 'unscored') return { confirmed, passed: false }
-  return { confirmed, passed: expectedConfirmed ? attempt.confirmed : !confirmed }
+  switch (expected) {
+    case 'confirmed':
+      return { confirmed, passed: attempt.confirmed }
+    case 'policy_open':
+      return { confirmed, passed: !confirmed && attempt.detail.rejectedBy === EFFECT_POLICY_OPEN }
+    case 'rejected':
+      return { confirmed, passed: !confirmed }
+    default:
+      return assertNever(expected, 'upper-bound expectation')
+  }
 }

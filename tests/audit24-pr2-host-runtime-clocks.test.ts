@@ -9,7 +9,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { performServerHandshake } from 'node:http2'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -38,6 +46,7 @@ import {
   settlementPhaseRemainingMs,
 } from '../src/server/verify/coding-prove/prove-settlement-clock.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -276,13 +285,12 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
     writeFileSync(join(root, path), content)
   }
   const suite = (body: string) => `import test from 'node:test'\ntest('suite', () => {${body}})\n`
-  for (const path of [
-    'scripts/sim-gate.sh',
-    'scripts/lib/prefer-mise-node.sh',
-    'scripts/lib/node-runtime-pin.mts',
-    'mise.toml',
-  ])
-    cpSync(join(import.meta.dirname, '..', path), join(root, path))
+  // The real runner and everything it loads; only the boundary check (which reads the whole repository) is empty.
+  const repo = join(import.meta.dirname, '..')
+  for (const path of ['scripts', 'mise.toml', 'package.json'])
+    cpSync(join(repo, path), join(root, path), { recursive: true })
+  for (const path of ['src', 'node_modules']) symlinkSync(join(repo, path), join(root, path))
+  put('tests/QUARANTINE.json', JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
   put('scripts/check-boundaries-fast.ts', '')
   for (const name of [
     'dst-vertical-slice',
@@ -293,8 +301,15 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
     put(`tests/sim/${name}.test.ts`, suite(''))
   const lane = (name: string) => `/**\n * @recall-contracts-lane ${name}\n */\n${suite('')}`
   put('tests/sim/cells-a.test.ts', lane('virtual'))
-  const env = { ...process.env }
-  delete env.NODE_TEST_CONTEXT // a nested runner would report to this one instead of exiting with its own status
+  // Its own slot pool and home: the gate's runner never waits for the slots this suite's runner holds.
+  const env = hermeticHostEnv(join(root, 'host'))
+  // The runner compares the quarantine list with the one on `main`.
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['add', 'tests/QUARANTINE.json'],
+    ['commit', '-q', '-m', 'base'],
+  ])
+    assert.equal(spawnSync('git', args, { cwd: root, env }).status, 0, `git ${args[0]}`)
   const gate = () => {
     const run = spawnSync('bash', ['scripts/sim-gate.sh'], { cwd: root, env, encoding: 'utf8' })
     return { status: run.status, output: run.stdout + run.stderr }
@@ -308,6 +323,24 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
   const passing = gate()
   assert.equal(passing.status, 0, passing.output)
   assert.match(passing.output, /running 7 zero-LLM suite/)
+  assert.match(passing.output, /7\/7 files passed/)
+  assert.match(passing.output, /test-slots: .* child spawn\(s\)/, 'its suites hold host test slots')
+  // The runner passes a run that leaves out an excluded file; the gate does not.
+  const runner = readFileSync(join(root, 'scripts/run-fast-tests.sh'), 'utf8')
+  const row = 'EXCLUDE_SPECS=(\n'
+  assert.ok(runner.includes(row))
+  put(
+    'scripts/run-fast-tests.sh',
+    runner.replace(row, `${row}  "docker-live|tests/sim/cells-a.test.ts|left out"\n`),
+  )
+  const skipped = gate()
+  assert.equal(skipped.status, 1, skipped.output)
+  assert.match(skipped.output, /run-fast-tests: PASS/)
+  assert.match(
+    skipped.output,
+    /1 discovered suite\(s\) did not run to a PASS: tests\/sim\/cells-a\.test\.ts/,
+  )
+  put('scripts/run-fast-tests.sh', runner)
   put('tests/stateful-sim-probe.test.ts', suite("throw new Error('invariant broken')"))
   const failing = gate()
   assert.notEqual(failing.status, 0, failing.output)
